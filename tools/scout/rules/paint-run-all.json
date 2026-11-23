@@ -22,6 +22,7 @@
     "06",
     "07",
     "08",
+    "08-frames",
     "09"
   ],
   "_order_note": "04 стоит ДО 03: роли частей берут фронт (азимут) из камеры, и только если этап 4 passed. Нумерация папок этапов от этого не меняется.",
@@ -465,6 +466,33 @@
         }
       ],
       "needs_catalog": true
+    },
+    "08-frames": {
+      "_about": "Кадры страницы «как сейчас»/«с материалом»/маска для ворот цвета этапа 9 (T-20261123-26/1): tools/assets/frames_stage.py, условия съёмки — data/flat3d/material-recipes.json#frame_render. Сбой съёмки не блокирует 09: этап 9 видит «нет кадров» → решение 09.frame_gate uncertain. Тяжёлый (Chromium + swiftshader ≈ 2 ядра, ≤1 ГБ): только под heavy-slot, на наших ядрах — на образе Salad нет node/Chromium.",
+      "produces": [
+        "08-frames"
+      ],
+      "needs": [
+        "08-material"
+      ],
+      "steps": [
+        {
+          "argv": [
+            "{py}",
+            "{root}/tools/assets/frames_stage.py",
+            "stage",
+            "--run",
+            "{run}",
+            "--sku",
+            "{sku}"
+          ],
+          "heavy": {
+            "prio": 1,
+            "min_gb": 1,
+            "cores": 2
+          }
+        }
+      ]
     },
     "09": {
       "produces": [

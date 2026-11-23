@@ -204,6 +204,10 @@ def classify_frame_gate(run: str, sku: str, rules: dict, stage_runs: dict | None
         out['reason'] = f'ворота кадра упали: {type(e).__name__}: {str(e)[:120]}'
         return out
     out.update(status=r['status'], reason=r.get('reason') or '')
+    if r['status'] == 'missing':                                                 # шаг съёмки 08-frames сам написал, почему кадров нет — показываем его причину
+        chk = PS.read_check(d)
+        if chk and not chk.get('passed') and chk.get('reason'):
+            out['reason'] = 'съёмка кадров не удалась: ' + str(chk['reason'])[:200]
     if r.get('dE') is not None:
         out['metrics'] = {'frame_dE': {'value': r['dE'], 'threshold': r.get('dE_max'), 'op': '<=', 'ok': r['dE'] <= r['dE_max']},
                           'frame_dC': {'value': r['dC'], 'threshold': r.get('dC_min'), 'op': '>=', 'ok': r['dC'] >= r['dC_min']}, 'frame_dL': {'value': r.get('dL')}}
