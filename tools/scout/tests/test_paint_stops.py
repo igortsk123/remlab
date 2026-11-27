@@ -341,6 +341,26 @@ with tempfile.TemporaryDirectory() as run:
     ok(rc == 0 and '№106' in out and 'zz_new_metric' not in PST.render(PST.summarize(PST.collect([run], R, CR), R)), 'note --explains убирает «новую» из сводки: причина названа человеком (№106)')
 with tempfile.TemporaryDirectory() as run:
     ok(cli('summary', run)[0] == 2, 'summary на пустой папке → 2')
+# «ожидаемый хеш справочника» (Fable (Б) 27.11 19:22): ключ у сводки; не совпал → красная, код 3, причина; ключ не дан — как раньше; эталона в репо нет
+print('ожидаемый хеш справочника')
+with tempfile.TemporaryDirectory() as run:
+    good(run, 'e1', '06-visible')
+    chk(run, 'e1', '06-visible', False, metrics={'zz_new_metric': met(0.7, 0.3)})
+    js = os.path.join(run, 'сводка.json')
+    rc, out, _ = cli('summary', run)
+    ok(rc == 0 and 'хеш ' + R['hash'] in out and 'ожидаем' not in out, 'ключ не дан: код 0, хеш печатается, про «ожидаемый» ни слова (как раньше)')
+    rc, out, _ = cli('check')
+    ok(rc == 0 and 'хеш ' + R['hash'] in out, 'check печатает хеш справочника (его записывают при заморозке)')
+    rc, out, _ = cli('summary', run, '--expected-reasons-hash', R['hash'], '--json', js)
+    ok(rc == 0 and 'совпал с ожидаемым (' + R['hash'] + ')' in out and 'КРАСНАЯ' not in out and json.load(open(js, encoding='utf-8'))['reasons_hash_ok'] is True, 'ожидаемый хеш совпал: код 0, строка «совпал», в json reasons_hash_ok = true')
+    rc, out, _ = cli('summary', run, '--expected-reasons-hash', R['hash'].upper())
+    ok(rc == 0 and 'совпал' in out, 'регистр букв в хеше не важен')
+    rc, out, _ = cli('summary', run, '--expected-reasons-hash', '000000000000', '--json', js)
+    ok(rc == 3 and 'КРАСНАЯ СВОДКА' in out and R['hash'] in out and '000000000000' in out and 'после заморозки' in out, 'не совпал: код 3, «КРАСНАЯ СВОДКА», оба хеша и причина названы')
+    ok(json.load(open(js, encoding='utf-8'))['reasons_hash_ok'] is False and 'НОВЫХ ПРИЧИН НА 10 ТОВАРОВ' in out, 'при несовпадении сводка всё равно построена (числа видны) и json записан: reasons_hash_ok = false')
+    rc, out, err = cli('summary', run, '--expected-reasons-hash', 'abc')
+    ok(rc == 2 and '12 знаков' in err and 'сводка не построена' in err and not out.strip(), 'кривой ключ (не 12 знаков 0-9a-f): код 2 и причина, сводки нет — не молчание')
+
 
 # 11а. T-175/11 (директор 27.11, ❓1/❓3/❓4): хеш справочника, «товаров без единой остановки N из M», «жёстких остановок без разбора: N», «кругов с обходом: N»
 print('сводка: хеш справочника, чистые товары, остановки без разбора, обход')

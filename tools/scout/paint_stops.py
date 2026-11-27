@@ -15,7 +15,9 @@
 ЖУРНАЛ. Автоматические строки — `<run>/<sku>/run_all.json` → `stops` (пишет `paint_run_all.execute` в конце; `journal` — задним числом по готовому прогону); ручные и отказы старта — `<run>/<sku>/stops.jsonl`
 (дописывается построчно, ничего не перезаписывает). Сводка всегда пересчитывает автоматические строки заново по файлам этапов (одинаково для старых и новых прогонов) и добавляет ручные.
 
-  paint_stops.py summary ПАПКА… [--no-recursive] [--json ФАЙЛ] [--fable]   сводка по набору прогонов: товаров, остановки по номерам, новые причины, «новых на 10 товаров»; --fable — таблица «Fable 24 ↔ сводка»
+  paint_stops.py summary ПАПКА… [--no-recursive] [--json ФАЙЛ] [--fable] [--expected-reasons-hash ХЕШ]   сводка по набору прогонов: товаров, остановки по номерам, новые причины, «новых на 10 товаров»; --fable — таблица «Fable 24 ↔ сводка»;
+                                     --expected-reasons-hash — хеш справочника, записанный в момент заморозки (его печатает `check` и каждая сводка): не совпал → сводка красная, код 3, с причиной;
+                                     ключ не дан — как раньше (хеш только печатается). Эталона в репо нет: хеш подаётся на каждом запуске сводки на экзамене
   paint_stops.py stops ПРОГОН ТОВАР                                          строки остановок одного товара
   paint_stops.py journal ПРОГОН ТОВАР                                        записать автоматические строки в run_all.json (прогоны, завершённые до этой правки)
   paint_stops.py note ПРОГОН ТОВАР (--reason N | --text ТЕКСТ) [--stage …] [--explains этап/мерка|№ признака]   ручная строка (разбор человеком); без номера — «новая: ТЕКСТ»
@@ -450,6 +452,10 @@ def render(S: dict) -> str:
     out.append(f"Жёстких остановок без разбора: {S['hard_unreviewed']}" + (' — ' + ', '.join(S['hard_unreviewed_list'][:10]) + (' …' if S['hard_unreviewed'] > 10 else '') + ' (разбор — note --reason 101…111 или --text, директор после круга)' if S['hard_unreviewed'] else ''))
     out.append(f"Кругов с обходом проверки входа: {S['bypass_runs']}")
     out.append(f"Справочник причин: хеш {S['reasons_hash']} (файл вне метки набора правил; на экзамене заморожен — между наборами с разным хешем «новые» не сравнивать)")
+    if S.get('reasons_hash_ok') is True:
+        out.append(f"Хеш справочника совпал с ожидаемым ({S['reasons_hash_expected']}): справочник с заморозки не менялся")
+    elif S.get('reasons_hash_ok') is False:
+        out.append(f"КРАСНАЯ СВОДКА: хеш справочника {S['reasons_hash']} ≠ ожидаемого {S['reasons_hash_expected']} — справочник причин менялся после заморозки, «новые причины» и «на 10» с прежними запусками сравнивать нельзя (код возврата 3)")
     out.append(f"НОВЫХ ПРИЧИН НА 10 ТОВАРОВ: {S['new_per_10']} ({S['new_distinct']} различных на {S['products']} товаров); только жёстких: {S['new_per_10_hard']}")
     real = [x for x in S['labels'] if x != 'нет']
     out.append('Метка набора правил в журналах (T-175/12, пишется и в каждую строку остановки): ' + ', '.join(S['labels'])
@@ -487,6 +493,7 @@ def main(argv: list) -> int:
     s.add_argument('--no-recursive', action='store_true')
     s.add_argument('--json', default='')
     s.add_argument('--fable', action='store_true')
+    s.add_argument('--expected-reasons-hash', default=None, help='хеш справочника причин с момента заморозки (12 знаков из `check`/сводки); не совпал — сводка красная, код 3')
     t = sp.add_parser('stops')
     t.add_argument('run')
     t.add_argument('sku')
@@ -509,14 +516,22 @@ def main(argv: list) -> int:
         print(f'справочник сломан: {e}', file=sys.stderr)
         return 1
     if a.cmd == 'check':
-        print(f"справочник причин: {len(R['reasons'])} строк, номера уникальны, форматы верны")
+        print(f"справочник причин: {len(R['reasons'])} строк, номера уникальны, форматы верны; хеш {R['hash']}")
         return 0
     if a.cmd == 'summary':
+        exp = a.expected_reasons_hash
+        if exp is not None:
+            exp = exp.strip().lower()
+            if not re.fullmatch(r'[0-9a-f]{12}', exp):
+                print(f'--expected-reasons-hash: нужно 12 знаков 0-9a-f (хеш из `paint_stops.py check`), дано «{a.expected_reasons_hash}» — сводка не построена', file=sys.stderr)
+                return 2
         recs = collect(a.paths, R, recursive=not a.no_recursive)
         if not recs:
             print('в указанных папках нет прогонов покраски (нет run_all.json и check.json этапов)', file=sys.stderr)
             return 2
         S = summarize(recs, R)
+        S['reasons_hash_expected'] = exp
+        S['reasons_hash_ok'] = None if exp is None else exp == S['reasons_hash']
         print(render(S))
         if a.fable:
             print('\n' + render_fable(S, R))
@@ -524,7 +539,7 @@ def main(argv: list) -> int:
             with open(a.json, 'w', encoding='utf-8') as f:
                 json.dump({**S, 'by_reason': {str(k): {**v, 'skus': sorted(v['skus'])} for k, v in S['by_reason'].items()}, 'new': {k: {**v, 'skus': sorted(v['skus'])} for k, v in S['new'].items()},
                            'products_detail': [{'run': r['run'], 'sku': r['sku'], 'title': r['title'], 'final': r['final'], 'lines': r['lines']} for r in recs]}, f, ensure_ascii=False, indent=1)
-        return 0
+        return 3 if S['reasons_hash_ok'] is False else 0
     if a.cmd == 'stops':
         for ln in derive_stops(a.run, a.sku, R):
             print(f"{ln['kind']:11} {ln['stage']:12} №{ln['reason'] if ln['reason'] is not None else '—':<4} {ln['name']}" + (f"  | {ln['text'][:110]}" if ln['text'] else ''))
