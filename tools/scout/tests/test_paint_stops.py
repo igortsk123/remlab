@@ -291,6 +291,30 @@ with tempfile.TemporaryDirectory() as run:
     ok('stops' not in d2 and d2.get('stops_error', '').startswith('RuntimeError') and log2['stages'], 'сбой записи остановок: прогон завершён, ошибка видна в журнале (stops_error), не молча')
     ok(PST.write_journal(run, 'j1', PST.derive_auto(run, 'j1', R, CR)) and PST.write_journal(run, 'нет-такого', []) is False, '`journal` дописывает старый прогон; нет run_all.json — False')
 
+# 9б. метка набора правил (T-175/12) — рядом с остановкой
+print('метка набора правил')
+with tempfile.TemporaryDirectory() as run:
+    good(run, 'm1', '04-camera')
+    chk(run, 'm1', '04-camera', False, metrics={'extra': met(0.2, 0.1)})
+    pc = os.path.join(run, 'm1', '04-camera', 'check.json')                  # write_check ставит метку своего дерева сам; подменяем, чтобы проверка не зависела от дерева
+    doc = json.load(open(pc, encoding='utf-8'))
+    doc['rules_label'] = {'id': 'abc123def456', 'n': 3}
+    json.dump(doc, open(pc, 'w', encoding='utf-8'), ensure_ascii=False)
+    ls = by(lines(run, 'm1'), 'refused')
+    ok(ls and ls[0]['rules_label'] == 'abc123def456', 'строка остановки несёт метку из check.json этапа')
+    PST.add_note(run, 'm1', 101, 'поза', '04-camera', R=R)
+    ok(by(lines(run, 'm1'), 'manual')[0]['rules_label'] == 'нет', 'ручная строка без журнала прогона — метка «нет», не падение')
+    journal(run, 'm2', rules_label={'id': 'zzz'})
+    good(run, 'm2', '04-camera')
+    chk(run, 'm2', '04-camera', False, metrics={'extra': met(0.2, 0.1)})
+    pc = os.path.join(run, 'm2', '04-camera', 'check.json')
+    doc = json.load(open(pc, encoding='utf-8'))
+    doc.pop('rules_label', None)
+    json.dump(doc, open(pc, 'w', encoding='utf-8'), ensure_ascii=False)
+    ok(by(lines(run, 'm2'), 'refused')[0]['rules_label'] == 'zzz', 'нет метки в check.json этапа — берётся из run_all.json')
+    S = PST.summarize(PST.collect([run], R, CR), R)
+    ok(sorted(S['labels']) == ['abc123def456', 'zzz'] and 'РАЗНЫМИ наборами правил' in PST.render(S), 'сводка называет метки и предупреждает о разных наборах')
+
 # 10. команды: check / summary / stops / note; коды выхода
 print('команды')
 

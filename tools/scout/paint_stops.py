@@ -139,6 +139,21 @@ def _read_json(path: str):
         return None
 
 
+def _lab(d) -> str:
+    return (d.get('id') if isinstance(d, dict) else d) or ''
+
+
+def label_of(run: str, sku: str, stage: str = '', log: dict | None = None) -> str:
+    """Метка набора правил (T-175/12) рядом с остановкой: из check.json остановившегося этапа (там её пишет `write_check`), иначе из журнала прогона, иначе из 09; нет нигде — «нет» (прогон до метки)."""
+    sd = os.path.join(run, PS.safe_name(sku))
+    log = log if log is not None else (_read_json(os.path.join(sd, 'run_all.json')) or {})
+    for src in (_read_json(os.path.join(sd, stage, 'check.json')) if stage and os.path.isdir(os.path.join(sd, stage)) else None, log, _read_json(os.path.join(sd, '09-check', 'check.json'))):
+        v = _lab((src or {}).get('rules_label'))
+        if v:
+            return v
+    return 'нет'
+
+
 def metric_names(text: str) -> list:
     """Имена мерок из текста причины («охват: a 58 > 45; b 1 > 0.2» → [a, b]); пусто, если в тексте их нет."""
     return list(dict.fromkeys(_METRIC.findall(text or '')))
@@ -174,7 +189,9 @@ def derive_auto(run: str, sku: str, R: dict | None = None, cr: dict | None = Non
     lines = []
 
     def add(**kw):
-        lines.append(make_line(R, sku, **kw))
+        ln = make_line(R, sku, **kw)
+        ln['rules_label'] = label_of(run, sku, kw['stage'] if kw['stage'] in cr['required_stages'] else '09-check', log)
+        lines.append(ln)
 
     stopped = log.get('stopped') if isinstance(log.get('stopped'), dict) else None
     abs_stages = set()
@@ -280,6 +297,7 @@ def append_line(run: str, sku: str, line: dict, who: str = '') -> dict:
     d = os.path.join(run, PS.safe_name(sku))
     os.makedirs(d, exist_ok=True)
     line = dict(line, ts=time.strftime('%Y-%m-%d %H:%M:%S'), **({'who': who} if who else {}))
+    line.setdefault('rules_label', label_of(run, sku))
     with open(os.path.join(d, MANUAL), 'a', encoding='utf-8') as f:
         f.write(json.dumps(line, ensure_ascii=False) + '\n')
     return line
@@ -355,9 +373,10 @@ def collect(paths: list, R: dict | None = None, cr: dict | None = None, recursiv
                 continue
             seen.add(key)
             c9 = PS.read_check(os.path.join(run, sku, '09-check')) or {}
-            lab = ((_read_json(os.path.join(run, sku, 'run_all.json')) or {}).get('rules_label') or c9.get('rules_label') or {})
-            recs.append({'run': run, 'sku': sku, 'title': _title(run, sku), 'final': ((c9.get('extra') or {}).get('final_ru') or 'нет итога 09'),
-                         'rules_label': (lab.get('id') if isinstance(lab, dict) else lab) or 'нет', 'lines': derive_stops(run, sku, R, cr)})
+            ls = derive_stops(run, sku, R, cr)
+            lab = _lab((_read_json(os.path.join(run, sku, 'run_all.json')) or {}).get('rules_label')) or _lab(c9.get('rules_label')) \
+                or next((l['rules_label'] for l in ls if l.get('rules_label') not in (None, '', 'нет')), '') or 'нет'
+            recs.append({'run': run, 'sku': sku, 'title': _title(run, sku), 'final': ((c9.get('extra') or {}).get('final_ru') or 'нет итога 09'), 'rules_label': lab, 'lines': ls})
     return recs
 
 
@@ -412,7 +431,10 @@ def render(S: dict) -> str:
         out.append('Новых причин нет — все остановки набора есть в справочнике.')
     out.append('')
     out.append(f"НОВЫХ ПРИЧИН НА 10 ТОВАРОВ: {S['new_per_10']} ({S['new_distinct']} различных на {S['products']} товаров); только жёстких: {S['new_per_10_hard']}")
-    out.append('Метка набора правил в журналах (T-175/12): ' + ', '.join(S['labels']) + (' — поля в этих журналах нет (прогоны до метки)' if S['labels'] == ['нет'] else ''))
+    real = [x for x in S['labels'] if x != 'нет']
+    out.append('Метка набора правил в журналах (T-175/12, пишется и в каждую строку остановки): ' + ', '.join(S['labels'])
+               + (' — поля в этих журналах нет (прогоны до метки)' if not real else '')
+               + (' — ВНИМАНИЕ: набор считался под РАЗНЫМИ наборами правил, «новых на 10» между ними сравнивать нельзя' if len(real) > 1 else ''))
     return '\n'.join(out)
 
 
