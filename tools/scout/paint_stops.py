@@ -24,6 +24,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -33,6 +34,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REASONS = os.path.join(HERE, 'rules', 'paint-stop-reasons.json')
 MANUAL = 'stops.jsonl'
+MANUAL_STAGE = 'ручной разбор'                                            # этап ручной строки без --stage: разбор относится ко всему товару
 sys.path.insert(0, HERE)
 import paint_check as PC  # noqa: E402  (классификация этапов — тот же код, что в этапе 9 и в обвязке)
 import paint_stage as PS  # noqa: E402
@@ -48,8 +50,9 @@ _METRIC = re.compile(r'\b([a-z][a-z0-9_]{2,})\s+-?\d[\d.,]*\s*(?:>=|<=|>|<)')   
 # ----------------------------------------------------------------------------------------- справочник ---------
 def load_reasons(path: str = REASONS) -> dict:
     """Справочник причин + проверка формата: номера целые и уникальные, имя есть, `match` из известных ключей, регулярные выражения собираются. Ошибка — ValueError со списком."""
-    with open(path, encoding='utf-8') as f:
-        doc = json.load(f)
+    with open(path, 'rb') as f:
+        raw = f.read()
+    doc = json.loads(raw.decode('utf-8'))
     bad, ids = [], set()
     for r in doc.get('reasons') or []:
         i = r.get('id')
@@ -83,6 +86,7 @@ def load_reasons(path: str = REASONS) -> dict:
     if bad:
         raise ValueError('paint-stop-reasons.json: ' + '; '.join(bad))
     doc['by_id'] = {r['id']: r for r in doc['reasons']}
+    doc['hash'] = hashlib.sha256(raw).hexdigest()[:12]                      # хеш ФАЙЛА справочника: он вне метки набора правил (rules-label.json:exclude) — сводка печатает его сама
     return doc
 
 
@@ -320,7 +324,7 @@ def add_note(run: str, sku: str, reason: int | None, text: str = '', stage: str 
         raise ValueError(f'номера {reason} нет в справочнике (rules/paint-stop-reasons.json); новая причина — без --reason, с --text')
     if reason is None and not text.strip():
         raise ValueError('нужен --reason или --text')
-    return append_line(run, sku, make_line(R, sku, stage or 'ручной разбор', 'manual', text=text, src='manual', reason_id=reason, explains=explains), who=who)
+    return append_line(run, sku, make_line(R, sku, stage or MANUAL_STAGE, 'manual', text=text, src='manual', reason_id=reason, explains=explains), who=who)
 
 
 # ----------------------------------------------------------------------------------------------- набор --------
@@ -409,15 +413,28 @@ def summarize(recs: list, R: dict) -> dict:
                 e['hard' if hard else 'soft'] += 1
                 e['skus'].add(r['title'] if r.get('title') else r['sku'])
     nh = sum(1 for n in new.values() if n['hard'])
+    by_sku = {}
+    for r in recs:
+        by_sku.setdefault(r['sku'], []).append(r)
+    clean_skus = sum(1 for rs in by_sku.values() if not any(l['kind'] in HARD + SOFT for x in rs for l in x['lines']))     # товар без остановки и пометки ни в одном из его прогонов
+    unrev = []                                                              # жёсткая остановка (товар × этап) без ручного разбора: нет ручной строки ни с этим этапом, ни «на весь товар»
+    for r in recs:
+        man = {l['stage'] for l in r['lines'] if l['kind'] == 'manual'}
+        for st in sorted({l['stage'] for l in r['lines'] if l['kind'] in HARD and l['kind'] != 'manual'}):
+            if MANUAL_STAGE not in man and st not in man:
+                unrev.append(f"{r.get('title') or r['sku']}/{st}")
+    bypass_runs = sum(1 for r in recs if any(l['kind'] == 'bypass' for l in r['lines']))
     per10 = round(len(new) / len(skus) * 10, 2) if skus else 0.0
     per10_hard = round(nh / len(skus) * 10, 2) if skus else 0.0
     return {'products': len(skus), 'product_runs': len(recs), 'clean_products': clean, 'hard_events': hard_ev, 'soft_events': soft_ev, 'consequences': cons,
             'by_reason': dict(sorted(by_id.items())), 'new': new, 'new_distinct': len(new), 'new_hard': nh, 'new_soft': len(new) - nh,
-            'new_per_10': per10, 'new_per_10_hard': per10_hard, 'labels': sorted({r['rules_label'] for r in recs})}
+            'new_per_10': per10, 'new_per_10_hard': per10_hard, 'labels': sorted({r['rules_label'] for r in recs}),
+            'clean_skus': clean_skus, 'hard_unreviewed': len(unrev), 'hard_unreviewed_list': unrev, 'bypass_runs': bypass_runs, 'reasons_hash': R.get('hash') or 'нет'}
 
 
 def render(S: dict) -> str:
-    out = [f"Сводка остановок покраски: {S['product_runs']} прогонов товара, {S['products']} различных товаров; без единой остановки/пометки — {S['clean_products']}",
+    out = [f"Сводка остановок покраски: {S['product_runs']} прогонов товара, {S['products']} различных товаров",
+           f"Товаров без единой остановки {S['clean_skus']} из {S['products']}",
            f"Остановок (товар × этап): жёстких {S['hard_events']}, мягких {S['soft_events']}; следствий (этап не запускался из-за остановки раньше, не считаются) — {S['consequences']}",
            '', '  №    жёстк. мягк.  причина (товары)']
     for i, e in S['by_reason'].items():
@@ -430,6 +447,9 @@ def render(S: dict) -> str:
     else:
         out.append('Новых причин нет — все остановки набора есть в справочнике.')
     out.append('')
+    out.append(f"Жёстких остановок без разбора: {S['hard_unreviewed']}" + (' — ' + ', '.join(S['hard_unreviewed_list'][:10]) + (' …' if S['hard_unreviewed'] > 10 else '') + ' (разбор — note --reason 101…111 или --text, директор после круга)' if S['hard_unreviewed'] else ''))
+    out.append(f"Кругов с обходом проверки входа: {S['bypass_runs']}")
+    out.append(f"Справочник причин: хеш {S['reasons_hash']} (файл вне метки набора правил; на экзамене заморожен — между наборами с разным хешем «новые» не сравнивать)")
     out.append(f"НОВЫХ ПРИЧИН НА 10 ТОВАРОВ: {S['new_per_10']} ({S['new_distinct']} различных на {S['products']} товаров); только жёстких: {S['new_per_10_hard']}")
     real = [x for x in S['labels'] if x != 'нет']
     out.append('Метка набора правил в журналах (T-175/12, пишется и в каждую строку остановки): ' + ', '.join(S['labels'])

@@ -379,6 +379,22 @@ g = RL.text_key_gaps(tk_root('nk3', {'_meta': {'about': 'текст'}}, {}), dic
 ok(any('_meta.engine' in x and 'устарела' in x for x in g), 'запись note_objects про ключ, которого нет в файлах правил → красный «устарела»')
 ok(RL.text_key_gaps(REPO) == [], 'реальный репо: сторож чист')
 
+print('== файлы правил не про покраску — вне метки (T-175/11: справочник остановок + настройки сторожа тяжёлых слотов; одна смена метки)')
+REAL = RL.load_cfg()
+NOT_PAINT = ('paint-stop-reasons.json', 'heavy-slot-guard.json')
+ok(all(n in (REAL.get('exclude') or []) for n in NOT_PAINT), 'в rules-label.json:exclude оба файла: ' + ', '.join(NOT_PAINT))
+ok(all('tools/scout/rules/' + n not in RL.rule_files(REPO, REAL) for n in NOT_PAINT), 'реальный репо: ни один из двух не входит в набор файлов метки')
+ok('не про покраску' in open(RL.CFG_PATH, encoding='utf-8').read(), 'в _about rules-label.json записано правило «файлы правил не про покраску — сразу в exclude»')
+for n in NOT_PAINT:
+    X1 = tree('np1-' + n, {'part.json': R, n: {'a': 1}})
+    X2 = tree('np2-' + n, {'part.json': R, n: {'a': 2, 'новая_причина': 111}})
+    ok(RL.label(X1, REAL)['id'] == RL.label(X2, REAL)['id'], f'{n}: правка файла метку НЕ двигает (реальный конфиг)')
+    NOEX = dict(REAL, exclude=[x for x in REAL['exclude'] if x != n])
+    ok(RL.label(X1, NOEX)['id'] != RL.label(X2, NOEX)['id'], f'−КОНТРОЛЬ {n}: без записи в exclude та же правка метку ДВИГАЕТ (тест ловит)')
+X3 = tree('np3', {'part.json': R, 'paint-stop-reasons.json': {'a': 1}})
+X4 = tree('np4', {'part.json': {**R, 'order': ['b', 'a']}, 'paint-stop-reasons.json': {'a': 1}})
+ok(RL.label(X3, REAL)['id'] != RL.label(X4, REAL)['id'], 'правило покраски (part.json) метку по-прежнему двигает — exclude не отключил метку целиком')
+
 shutil.rmtree(BASE, ignore_errors=True)
 print(f'rules_label: ошибок {FAIL}')
 sys.exit(1 if FAIL else 0)

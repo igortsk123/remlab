@@ -342,6 +342,36 @@ with tempfile.TemporaryDirectory() as run:
 with tempfile.TemporaryDirectory() as run:
     ok(cli('summary', run)[0] == 2, 'summary на пустой папке → 2')
 
+# 11а. T-175/11 (директор 27.11, ❓1/❓3/❓4): хеш справочника, «товаров без единой остановки N из M», «жёстких остановок без разбора: N», «кругов с обходом: N»
+print('сводка: хеш справочника, чистые товары, остановки без разбора, обход')
+with tempfile.TemporaryDirectory() as run:
+    good(run, 'c1', '99')
+    for sku in ('h1', 'h2'):
+        good(run, sku, '06-visible')
+        chk(run, sku, '06-visible', False, metrics={'zz_new_metric': met(0.7, 0.3)})
+    journal(run, 'b1', origin={'bypass': {'reason': 'проба на старой форме', 'items': ['камера 04'], 'reasons': ['камера 04 не пройдена']}})
+    S = PST.summarize(PST.collect([run], R, CR), R)
+    txt = PST.render(S)
+    ok(S['products'] == 4 and S['clean_skus'] == 1 and 'Товаров без единой остановки 1 из 4' in txt, 'без единой остановки: 1 из 4 (c1 чист; h1, h2 — жёсткая остановка; b1 — пометка обхода)')
+    ok(S['hard_unreviewed'] == 2 and 'Жёстких остановок без разбора: 2' in txt and 'h1/06-visible' in txt, 'жёстких остановок без разбора: 2 (h1, h2), названы товар/этап')
+    ok(S['bypass_runs'] == 1 and 'Кругов с обходом проверки входа: 1' in txt, 'кругов с обходом: 1')
+    ok(len(S['reasons_hash']) == 12 and 'хеш ' + S['reasons_hash'] in txt and S['reasons_hash'] == R['hash'], 'сводка печатает хеш справочника (12 знаков, хеш файла)')
+    PST.add_note(run, 'h1', 106, text='разбор', R=R)                                 # без --stage: на весь товар
+    S = PST.summarize(PST.collect([run], R, CR), R)
+    ok(S['hard_unreviewed'] == 1 and 'Жёстких остановок без разбора: 1' in PST.render(S), 'ручной разбор h1 (на весь товар) → без разбора остаётся 1')
+    PST.add_note(run, 'h2', 106, text='не тот этап', stage='02-other', R=R)           # разбор ДРУГОГО этапа не закрывает остановку этого
+    S = PST.summarize(PST.collect([run], R, CR), R)
+    ok(S['hard_unreviewed'] == 1 and any('h2/06-visible' in x for x in S['hard_unreviewed_list']),'разбор другого этапа остановку 06-visible не закрывает — по-прежнему без разбора')
+    PST.add_note(run, 'h2', 106, text='тот этап', stage='06-visible', R=R)
+    S = PST.summarize(PST.collect([run], R, CR), R)
+    ok(S['hard_unreviewed'] == 0 and 'Жёстких остановок без разбора: 0' in PST.render(S), 'разбор нужного этапа → 0 без разбора')
+with tempfile.TemporaryDirectory() as d:                                             # хеш двигается правкой файла справочника и печатается тот, что загружен
+    p = os.path.join(d, 'paint-stop-reasons.json')
+    with open(PST.REASONS, 'rb') as f, open(p, 'wb') as g:
+        g.write(f.read() + b'\n ')
+    R2 = PST.load_reasons(p)
+    ok(R2['hash'] != R['hash'] and 'хеш ' + R2['hash'] in PST.render(PST.summarize([], R2)), 'правка справочника → другой хеш, и сводка печатает его')
+
 # 11. настоящие старые прогоны (на pakardev; в CI их нет — пропуск): те же причины, что в ответе Fable 24
 print('старые прогоны')
 HOME = os.path.expanduser('~/remlab-logs')
