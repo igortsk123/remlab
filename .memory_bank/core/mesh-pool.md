@@ -3,7 +3,7 @@ tier: 1
 topic: mesh-pool
 scope: Пул нод Salad — группы, тарифы, деньги, стопоры
 tier2: "../domain/mesh-pool-ops.md"
-updated: 2026-11-24
+updated: 2026-11-28
 importance: high
 source: manual
 status: working
@@ -16,10 +16,10 @@ review_after: 2026-12-05
 
 **Запуск и остановка прогона — [[mesh-run]].**
 
-**Что это.** Группы SaladCloud (Hunyuan3D) под `tools/scout/salad/`; тариф, окно, цена — ТОЛЬКО из
-`tools/scout/rules/salad-groups.json` (ADR-0177). Путь меша — [[mesh-pipeline]].
+**Что это.** Группы Salad (`tools/scout/salad/`): форма — `trial-trellis2-*` (TRELLIS.2), фото — `render-4090m13`; Hunyuan `mesh-q-low-1` снята 07.11.
+Тариф, окно, цена — ТОЛЬКО `tools/scout/rules/salad-groups.json` (ADR-0177). Путь меша — [[mesh-pipeline]].
 
-**Карты и тариф (ADR-0315):** любые NVIDIA ≥ 16 ГБ, кроме RTX 50xx и 4090 (живая группа); тариф только `low` (TG 2626).
+**Карты (ADR-0315, Hunyuan — история):** ≥16 ГБ, кроме 50xx/4090; тариф только `low` (TG 2626).
 Фильтр ОЗУ выключен (`node_ram.min_gb 0`, ADR-0316): обрывы — вытеснение тарифом, не OOM. Квота 50 реплик; GPU/образ — новой группой (`recreate_group.py`).
 
 **Транспорт (ADR-0317):** очередь Salad (Job Queue) — группа с `queue_connection` при создании, посредник `queue_proxy.py` (порт 8001)
@@ -35,6 +35,6 @@ review_after: 2026-12-05
 раздачи; кредиты кончились — только по `no_credits_available` (урок 404); ручной старт — с `--rub-cap` (ADR-0317); открытая автоволна
 держит потолок lease и гасит пробу (`money_guard.py:budget_breach`); конец волны — `launched` следующей (`wave_guard.py`, Tier 2 § 9). **ADR-0198:** `/start` — только `stopped/failed` и «незнакомым» (`batch_show.py:ensure_group_started`).
 
-**Чистка приёмника** — только через API `DELETE /prefix/...` (ADR-0178), сторож `sink_keeper.sh`, порог — `sink_health.tight` (предел−2 ГБ; ADR-0199).
+**Чистка приёмника** — только API `DELETE /prefix/...` (ADR-0178/0199), сторож `sink_keeper.sh`.
 
 **Tier 2:** `../domain/mesh-pool-ops.md` (регламент, остановки, 06/07 на Salad, сбои API) · ADR-0135, 0154, 0174–0178, 0198–0200, 0313–0317.

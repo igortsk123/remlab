@@ -27,7 +27,7 @@ review_after: 2026-12-05
   рендер 3D-моделей товаров (`scene_mesh.py`; приёмка `mesh_gate`, фронт — `mesh_front`+`orient_selftest`, VLM-фоллбэк — `tools/scout/orient_worker.py:61`); проход Б — «только улучшить» (с 17.10 gpt-image-2.5-sunburst medium — `tools/scout/systemd/remlab-render.service`; промпт improve-v3 по умолчанию, в сервисе v4 по `IMPROVE_PROMPT=v4` — ADR-0302/0305, Tier 2). Ремонт по кропам
   (ADR-0127) — страховка. Демо — [[demo-planner]] (на плане — SVG-схемы, `index.html:shape`).
 - **В списке = в 3D (ADR-0417):** ткани — `tools/scout/textile_abstract.py`; мерка — `tools/scout/priced_vs_3d.py`.
-- **Меши (ADR-0131/0132):** только свой Hunyuan3D 2.1 на Salad — [[mesh-pipeline]]. **А4/А6:** `viz_qa.py` гейтит батчи (exit 3); A/B `viz_ab.py`.
+- **Меши:** форма — TRELLIS.2 на Salad (ADR-0455/0461, с 20–22.11; Hunyuan3D 2.1 ADR-0131 — старый каталог) — [[mesh-pipeline]]. **А4/А6:** `viz_qa.py` гейтит батчи (exit 3); A/B `viz_ab.py`.
 
 **Фото нейросети:** sunburst medium (ADR-0302, бенч 07.11 подтвердил); досъёмка — `tools/scout/publish_demo.sh`.
 **Растения:** ADR-0423/0426. **Камера рендера:** ADR-0424. Сцена 3D — [[apartment-configurator]].
