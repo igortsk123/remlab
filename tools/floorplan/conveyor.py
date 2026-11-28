@@ -558,6 +558,13 @@ def text_applied(old: dict, new: dict, hit: set[str] | None = None) -> bool:
     return now in SCALE_TEXT and was not in SCALE_TEXT
 
 
+def person_applied(new: dict) -> bool:
+    """Числа человека (try-ploshchadi-01) легли на план: общая площадь стала опорой с источником `person` или площадь комнаты взята
+    у человека (`area_from_person`). Иначе — `no_match`, страница как была. Площадь, в отличие от размеров сторон текста агента, —
+    законная опора («Размеры не подтверждены» → «по общей площади»), поэтому `text_applied` (только размеры сторон) тут не годится."""
+    return 'area_from_person' in (new.get('flags') or []) or (new.get('scale') or {}).get('areaSrc') == 'person'
+
+
 class ListingRebuild(Rebuild):
     """«Размеры своими словами» (план agent-trial-08, Р2-текст; T-20261109-33): текст агента после `done` → план перечитывается
     `pipeline.py job --cache-only --cap-usd 0` (исходный лист под арендой пересборки + кэш чтения плана, 0 $) → мебель обычным
@@ -566,9 +573,10 @@ class ListingRebuild(Rebuild):
     Комнаты, с которых агент раньше снял проверку (`rooms` claim), снимаются и в новой версии. Текст в журнал не пишется."""
 
     def __init__(self, w, lease: dict, wd: Path, hb, result_path: Path, job_id: str, rooms, text: str, mime: str, ext: str,
-                 edits=None, opening_edits=None):
+                 edits=None, opening_edits=None, person: bool = False):
         super().__init__(w, lease, wd, hb, result_path, job_id=job_id, rooms=rooms, edits=edits, opening_edits=opening_edits)
         self.text, self.mime, self.ext = text, mime, ext
+        self.person = person                         # `text` — JSON чисел человека (try-ploshchadi-01), не текст агента
         self.final_only = True
         self.new_result: dict | None = None
         self.carried: list[str] = []
@@ -602,10 +610,14 @@ class ListingRebuild(Rebuild):
         """План заново с текстом → None (новый результат в `self.new_result`) или код исхода."""
         pw = self.wd / 'plan'
         lst = pw / 'listing.txt'
-        lst.write_text('\n'.join(self.carried + [self.text[:5000]]), encoding='utf-8')
+        lst.write_text('\n'.join(self.carried + ([] if self.person else [self.text[:5000]])), encoding='utf-8')
         cmd = self.cfg.pipeline + ['job', '--input', str(inp), '--mime', self.mime, '--workdir', str(pw),
                                    '--vlm-root', str(self.cfg.vlm_root), f'--job-id={self.jid}', '--cap-usd', '0', '--cache-only',
                                    '--listing-file', str(lst)]
+        if self.person:                              # числа человека — отдельным файлом, не строками текста: свой источник в результате
+            pj = pw / 'person.json'
+            pj.write_text(self.text[:5000], encoding='utf-8')
+            cmd += ['--person-file', str(pj)]
         if self.cfg.an_cache:
             cmd += ['--an-cache', self.cfg.an_cache]
         t0 = time.time()
@@ -631,13 +643,13 @@ class ListingRebuild(Rebuild):
         inp = self.source()
         if isinstance(inp, str):
             return inp
-        self.carried, self.hit = carry_over(self.canon, self.text)     # имена и размеры — как прочитаны, не правки агента
+        self.carried, self.hit = carry_over(self.canon, '' if self.person else self.text)   # имена и размеры — как прочитаны, не правки агента
         self.log(f'прошлые размеры из текста: перенесено комнат {len(self.carried)}, новый текст касается {len(self.hit)}')
         bad = self.reread(inp)
         if bad:
             return bad
         old, new = self.canon, self.new_result
-        if not text_applied(old, new, self.hit):
+        if not (person_applied(new) if self.person else text_applied(old, new, self.hit)):
             self.log(f'текст не лёг на план: масштаб {(old.get("scale") or {}).get("status")} → {(new.get("scale") or {}).get("status")}')
             return 'failed:no_match'
         n = sum(1 for p in new['panels'] for r in p['rooms'] if (r.get('dims') or {}).get('src') == 'listing')

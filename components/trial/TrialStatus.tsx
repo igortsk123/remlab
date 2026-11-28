@@ -6,12 +6,14 @@
 // языке страницы (план agent-trial-08, П).
 
 import Link from "next/link";
+import { AreasAsk } from "@/components/trial/AreasAsk";
 import { TrialResult } from "@/components/trial/TrialResult";
 import { useElapsed, useFileName, useTrialJob } from "@/components/trial/useTrialJob";
 import { WaitCard, type WaitStep } from "@/components/trial/WaitCard";
 import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
 import type { TrialJobView } from "@/contracts/trial";
+import { askOpen } from "@/lib/trial/areas-form";
 import { textOf, withLang, type TrialLang, type TrialText } from "@/lib/trial/i18n";
 import { clock, errorText, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote } from "@/lib/trial/steps";
 
@@ -66,13 +68,19 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   if (job.status === "failed" || job.status === "cancelled") {
     return <Message {...m} title={t.msg.failedTitle} text={job.status === "cancelled" ? t.msg.cancelledText : errorText(job.errorCode, lang)} />;
   }
+  // «Спросить площади» (план try-ploshchadi-01): вопрос читателя подписей — карточкой над ожиданием; ключ правки — из ссылки агента
+  const k = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("k");
+  const question = job.ask && k && askOpen(job, k) ? <AreasAsk id={id} k={k} lang={lang} ask={job.ask} onDone={retry} /> : null;
   return (
-    <WaitCard text={t.wait} live timer={timer(elapsed)} progress={progressOf(job)} note={waitingNote(job, lang)} steps={jobSteps(job, lang, fileName)}>
-      {offline ? (
-        <p className={s.offline}>{t.wait.offline} <button className={s.linkBtn} type="button" onClick={retry}>{t.wait.retryNow}</button></p>
-      ) : null}
-      <KeepLink t={t.wait} />
-    </WaitCard>
+    <>
+      {question}
+      <WaitCard text={t.wait} live timer={timer(elapsed)} progress={progressOf(job)} note={waitingNote(job, lang)} steps={jobSteps(job, lang, fileName)}>
+        {offline ? (
+          <p className={s.offline}>{t.wait.offline} <button className={s.linkBtn} type="button" onClick={retry}>{t.wait.retryNow}</button></p>
+        ) : null}
+        <KeepLink t={t.wait} />
+      </WaitCard>
+    </>
   );
 }
 

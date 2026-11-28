@@ -50,7 +50,7 @@ export async function rebuildFirst(env = process.env): Promise<boolean> {
 
 type ClaimRow = {
   id: string; job_id: string; attempt: number; lease_token: string; lease_until: string; rooms: unknown; base_version: number;
-  kind: "furnish" | "listing" | "edit" | "reparse"; listing_text: string | null; confirm: boolean;
+  kind: "furnish" | "listing" | "edit" | "reparse"; listing_text: string | null; confirm: boolean; source: string | null;
 };
 type EditRow = { panel: string; src_id: string; anchor: unknown; name: string; kind: string; w_cm: number | null; d_cm: number | null; built: boolean;
   dims_ok: boolean };
@@ -101,14 +101,15 @@ export async function claimRebuild(workerId: string, skills: RebuildSkills = fal
         and (x.kind = 'furnish' or (x.kind = 'listing' and ${listing}) or (x.kind = 'edit' and ${edit}) or (x.kind = 'reparse' and ${reparse}))
       order by x.created_at, x.id for update of x skip locked limit 1)
     returning r.id, r.job_id, r.attempt, r.lease_token, ${iso(sql`r.lease_until`)} as lease_until, r.rooms, r.base_version, r.kind,
-      r.listing_text, coalesce((r.progress->>'confirm')::boolean, false) as confirm`);
+      r.listing_text, coalesce((r.progress->>'confirm')::boolean, false) as confirm, r.progress->>'source' as source`);
   if (!r) return null;
   const [j] = await rows<{ result: unknown; released_rooms: unknown; input_mime: string; listing_text: string | null }>(sql`select result,
     released_rooms, input_mime, listing_text from trial_jobs where id = ${r.job_id}`);
   return {
     id: r.id, jobId: r.job_id, attempt: r.attempt, leaseToken: r.lease_token, leaseUntil: r.lease_until,
     rooms: union(j?.released_rooms, r.rooms), baseVersion: r.base_version, result: j ? jsonOf(j.result) : null, kind: r.kind,
-    ...(r.kind === "listing" ? { listingText: r.listing_text ?? "", inputMime: j?.input_mime ?? "" } : {}),
+    ...(r.kind === "listing" ? { listingText: r.listing_text ?? "", inputMime: j?.input_mime ?? "",
+      ...(r.source === "person" ? { listingSource: "person" as const } : {}) } : {}),
     ...(r.kind === "reparse" ? { listingText: j?.listing_text ?? "", inputMime: j?.input_mime ?? "",
       bundle: (await readBundle(dir, r.job_id, r.base_version)) ?? undefined } : {}),
     ...(edit ? { edits: await editsOf(r.job_id), openingEdits: await openingEditsOf(r.job_id) } : {}),
