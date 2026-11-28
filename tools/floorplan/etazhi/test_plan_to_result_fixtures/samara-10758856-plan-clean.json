@@ -1,0 +1,687 @@
+{
+ "version": 1,
+ "name": "2-room apartment, 64.75 m2",
+ "units": "m",
+ "meta": {
+  "source": "image",
+  "scale_note": "No dimension lines are printed, so the scale comes from the printed room areas (net m2). The areas give about 63 px per metre (Гардероб 3.09, Комната 10.38, Кухня-столовая 15.20 and С/у 5.14 roughly agree). Confidence is moderate, about +/-5%. Polygons follow wall centerlines, so they are larger than the printed net areas.",
+  "notes": "The top of the sheet is cropped. The top strip shows parts of the neighbouring units, so it was not traced. The protruding wall stub right of Комната 10,38 (balcony/neighbour) was left out. No door swing is visible for С/у 4,90, so its door is left out. The door from Прихожая into Комната 10,38 has no arc visible; it was placed in the gap of the shared wall and is a guess. The kitchen door position was estimated from a partial arc. Window extents are approximate. No windows are traced on the top wall. These were left out: the bedroom rug, the cells along the bottom of С/у 5,14 (likely laundry) and the white cabinets on the left of the kitchen."
+ },
+ "levels": [
+  {
+   "id": "L0",
+   "walls": [
+    {
+     "id": "w1",
+     "from": [
+      0,
+      0
+     ],
+     "to": [
+      8.6,
+      0
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w2",
+     "from": [
+      8.6,
+      0
+     ],
+     "to": [
+      8.6,
+      3.05
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w3",
+     "from": [
+      8.6,
+      3.05
+     ],
+     "to": [
+      7.8,
+      3.05
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w4",
+     "from": [
+      7.8,
+      3.05
+     ],
+     "to": [
+      7.8,
+      9.15
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w5",
+     "from": [
+      7.8,
+      9.15
+     ],
+     "to": [
+      0,
+      9.15
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w6",
+     "from": [
+      0,
+      9.15
+     ],
+     "to": [
+      0,
+      0
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w7",
+     "from": [
+      0,
+      1.9
+     ],
+     "to": [
+      2.9,
+      1.9
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w8",
+     "from": [
+      2.9,
+      0
+     ],
+     "to": [
+      2.9,
+      3.05
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w9a",
+     "from": [
+      2.2,
+      3.05
+     ],
+     "to": [
+      4.1,
+      3.05
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w9b",
+     "from": [
+      4.1,
+      3.05
+     ],
+     "to": [
+      7.8,
+      3.05
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w10",
+     "from": [
+      2.2,
+      3.05
+     ],
+     "to": [
+      2.2,
+      4.9
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w11",
+     "from": [
+      2.2,
+      4.9
+     ],
+     "to": [
+      4.1,
+      4.9
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w12",
+     "from": [
+      4.1,
+      3.05
+     ],
+     "to": [
+      4.1,
+      6.2
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w13",
+     "from": [
+      0,
+      6.2
+     ],
+     "to": [
+      2.2,
+      6.2
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w14",
+     "from": [
+      2.2,
+      6.2
+     ],
+     "to": [
+      4.1,
+      6.2
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w15",
+     "from": [
+      4.1,
+      6.2
+     ],
+     "to": [
+      7.8,
+      6.2
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w16",
+     "from": [
+      2.2,
+      6.2
+     ],
+     "to": [
+      2.2,
+      9.15
+     ],
+     "kind": "interior"
+    }
+   ],
+   "openings": [
+    {
+     "id": "d_entry",
+     "wall": "w6",
+     "type": "door",
+     "offset": 4.82,
+     "width": 0.85
+    },
+    {
+     "id": "d_bed1",
+     "wall": "w8",
+     "type": "door",
+     "offset": 2.15,
+     "width": 0.8
+    },
+    {
+     "id": "d_gard",
+     "wall": "w12",
+     "type": "door",
+     "offset": 0.9,
+     "width": 0.6
+    },
+    {
+     "id": "d_bed2",
+     "wall": "w12",
+     "type": "door",
+     "offset": 2.05,
+     "width": 0.8
+    },
+    {
+     "id": "d_bath2",
+     "wall": "w13",
+     "type": "door",
+     "offset": 0.75,
+     "width": 0.7
+    },
+    {
+     "id": "d_kitchen",
+     "wall": "w14",
+     "type": "door",
+     "offset": 0.6,
+     "width": 0.8
+    },
+    {
+     "id": "win1",
+     "wall": "w2",
+     "type": "window",
+     "offset": 0.3,
+     "width": 2.4
+    },
+    {
+     "id": "win2",
+     "wall": "w4",
+     "type": "window",
+     "offset": 0.75,
+     "width": 2.3
+    },
+    {
+     "id": "win3",
+     "wall": "w4",
+     "type": "window",
+     "offset": 3.45,
+     "width": 2.4
+    }
+   ],
+   "rooms": [
+    {
+     "id": "r_bath1",
+     "name": "С/у 1",
+     "polygon": [
+      [
+       0,
+       0
+      ],
+      [
+       2.9,
+       0
+      ],
+      [
+       2.9,
+       1.9
+      ],
+      [
+       0,
+       1.9
+      ]
+     ],
+     "area": 4.9,
+     "floor": "tile"
+    },
+    {
+     "id": "r_bed1",
+     "name": "Комната 1",
+     "polygon": [
+      [
+       2.9,
+       0
+      ],
+      [
+       8.6,
+       0
+      ],
+      [
+       8.6,
+       3.05
+      ],
+      [
+       2.9,
+       3.05
+      ]
+     ],
+     "area": 15.33
+    },
+    {
+     "id": "r_gard",
+     "name": "Гардероб",
+     "polygon": [
+      [
+       2.2,
+       3.05
+      ],
+      [
+       4.1,
+       3.05
+      ],
+      [
+       4.1,
+       4.9
+      ],
+      [
+       2.2,
+       4.9
+      ]
+     ],
+     "area": 3.09
+    },
+    {
+     "id": "r_bed2",
+     "name": "Комната 2",
+     "polygon": [
+      [
+       4.1,
+       3.05
+      ],
+      [
+       7.8,
+       3.05
+      ],
+      [
+       7.8,
+       6.2
+      ],
+      [
+       4.1,
+       6.2
+      ]
+     ],
+     "area": 10.38
+    },
+    {
+     "id": "r_hall",
+     "name": "Прихожая",
+     "polygon": [
+      [
+       0,
+       1.9
+      ],
+      [
+       2.9,
+       1.9
+      ],
+      [
+       2.9,
+       3.05
+      ],
+      [
+       2.2,
+       3.05
+      ],
+      [
+       2.2,
+       4.9
+      ],
+      [
+       4.1,
+       4.9
+      ],
+      [
+       4.1,
+       6.2
+      ],
+      [
+       0,
+       6.2
+      ]
+     ],
+     "area": 10.71
+    },
+    {
+     "id": "r_bath2",
+     "name": "С/у 2",
+     "polygon": [
+      [
+       0,
+       6.2
+      ],
+      [
+       2.2,
+       6.2
+      ],
+      [
+       2.2,
+       9.15
+      ],
+      [
+       0,
+       9.15
+      ]
+     ],
+     "area": 5.14,
+     "floor": "tile"
+    },
+    {
+     "id": "r_kitchen",
+     "name": "Кухня-столовая",
+     "polygon": [
+      [
+       2.2,
+       6.2
+      ],
+      [
+       7.8,
+       6.2
+      ],
+      [
+       7.8,
+       9.15
+      ],
+      [
+       2.2,
+       9.15
+      ]
+     ],
+     "area": 15.2
+    }
+   ],
+   "furniture": [
+    {
+     "id": "f1",
+     "type": "toilet",
+     "center": [
+      0.5,
+      0.45
+     ],
+     "size": [
+      0.4,
+      0.65
+     ]
+    },
+    {
+     "id": "f2",
+     "type": "basin",
+     "center": [
+      1.7,
+      0.3
+     ],
+     "size": [
+      0.5,
+      0.4
+     ]
+    },
+    {
+     "id": "f3",
+     "type": "bathtub",
+     "center": [
+      2.5,
+      1.0
+     ],
+     "size": [
+      0.7,
+      1.6
+     ]
+    },
+    {
+     "id": "f4",
+     "type": "wardrobe",
+     "center": [
+      3.2,
+      1.05
+     ],
+     "size": [
+      1.8,
+      0.5
+     ],
+     "rotation": 270
+    },
+    {
+     "id": "f5",
+     "type": "bed-double",
+     "center": [
+      5.6,
+      1.1
+     ],
+     "size": [
+      2.0,
+      1.8
+     ],
+     "rotation": 90
+    },
+    {
+     "id": "f6",
+     "type": "wardrobe",
+     "center": [
+      0.3,
+      2.7
+     ],
+     "size": [
+      1.35,
+      0.5
+     ],
+     "rotation": 270
+    },
+    {
+     "id": "f7",
+     "type": "bed-single",
+     "center": [
+      6.6,
+      3.5
+     ],
+     "size": [
+      2.0,
+      0.9
+     ],
+     "rotation": 180
+    },
+    {
+     "id": "f8",
+     "type": "desk",
+     "center": [
+      7.3,
+      5.3
+     ],
+     "size": [
+      1.5,
+      0.55
+     ],
+     "rotation": 90
+    },
+    {
+     "id": "f9",
+     "type": "chair",
+     "center": [
+      6.7,
+      5.35
+     ],
+     "size": [
+      0.45,
+      0.45
+     ],
+     "rotation": 270
+    },
+    {
+     "id": "f10",
+     "type": "basin",
+     "center": [
+      1.95,
+      6.9
+     ],
+     "size": [
+      0.5,
+      0.4
+     ],
+     "rotation": 90
+    },
+    {
+     "id": "f11",
+     "type": "toilet",
+     "center": [
+      1.8,
+      7.9
+     ],
+     "size": [
+      0.4,
+      0.65
+     ],
+     "rotation": 90
+    },
+    {
+     "id": "f12",
+     "type": "kitchen-counter",
+     "center": [
+      4.15,
+      8.8
+     ],
+     "size": [
+      2.4,
+      0.6
+     ],
+     "rotation": 180
+    },
+    {
+     "id": "f13",
+     "type": "table-dining",
+     "center": [
+      6.05,
+      7.0
+     ],
+     "size": [
+      0.8,
+      1.2
+     ]
+    },
+    {
+     "id": "f14",
+     "type": "chair",
+     "center": [
+      5.45,
+      6.75
+     ],
+     "size": [
+      0.45,
+      0.45
+     ],
+     "rotation": 270
+    },
+    {
+     "id": "f15",
+     "type": "chair",
+     "center": [
+      5.45,
+      7.3
+     ],
+     "size": [
+      0.45,
+      0.45
+     ],
+     "rotation": 270
+    },
+    {
+     "id": "f16",
+     "type": "chair",
+     "center": [
+      6.7,
+      6.75
+     ],
+     "size": [
+      0.45,
+      0.45
+     ],
+     "rotation": 90
+    },
+    {
+     "id": "f17",
+     "type": "chair",
+     "center": [
+      6.7,
+      7.3
+     ],
+     "size": [
+      0.45,
+      0.45
+     ],
+     "rotation": 90
+    }
+   ],
+   "stairs": []
+  }
+ ]
+}

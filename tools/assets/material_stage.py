@@ -1309,6 +1309,16 @@ def check() -> int:
     for word, cid in recipes["vl_labels"].items():
         if cid not in recipes["recipes"]:
             bad.append(f"vl_labels[{word}] → класс {cid} без рецепта")
+    fr = recipes.get("frame_render") or {}
+    cam, vw = fr.get("camera") or {}, fr.get("viewer") or {}
+    if not isinstance(fr.get("stage"), str) or set(fr.get("sources") or {}) != {"now", "mat"} or not all(isinstance(v, str) for v in (fr.get("sources") or {}).values()):
+        bad.append(f"frame_render: stage/sources: {fr.get('stage')!r}/{fr.get('sources')!r} (нужны строка и now+mat)")
+    if not all(isinstance(cam.get(k), (int, float)) for k in ("theta_snap_deg", "theta_default_deg", "polar_deg")) or cam.get("theta_snap_deg", 0) <= 0 or not isinstance(cam.get("radius"), str):
+        bad.append(f"frame_render.camera: {cam!r} (нужны числа theta_snap_deg>0, theta_default_deg, polar_deg и строка radius)")
+    if not all(isinstance(vw.get(k), (int, float)) and vw[k] > 0 for k in ("width", "height", "settle_ms", "load_timeout_s")) or not isinstance(fr.get("render_timeout_s"), (int, float)):
+        bad.append(f"frame_render.viewer/render_timeout_s: {vw!r}/{fr.get('render_timeout_s')!r} (нужны положительные числа)")
+    if not all(isinstance((fr.get("libs") or {}).get(k), str) for k in ("model_viewer", "meshopt_decoder")) or not isinstance(fr.get("chromium_args"), list):
+        bad.append("frame_render: libs.model_viewer/meshopt_decoder (строки) и chromium_args (список)")
     for p in bad:
         print("ОШИБКА:", p)
     print("material_stage check:", "ок" if not bad else f"{len(bad)} замечаний")

@@ -16,7 +16,7 @@ export async function POST(req: Request): Promise<Response> {
   if (denied) return denied;
   const body = await parseBody(req, trialClaimIn);
   if (body instanceof Response) return body;
-  await touchWorker(body.workerId, body.version);
+  await touchWorker(body.workerId, body.version, body.paused ? body.pauseReason : undefined);
   if (body.paused) return trialJson({ ok: true, job: null });
   if (!body.rebuilds) return trialJson({ ok: true, job: await claim(body.workerId) });
   const first = await rebuildFirst();

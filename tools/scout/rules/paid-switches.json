@@ -1,0 +1,27 @@
+{
+  "_about": "СПИСОК «ПЛАТНЫХ ВКЛЮЧАТЕЛЕЙ» (T-20261128 prewarm, Fable 28.11, инциденты render-4090m13 14:56 и 15:22): переменные окружения, которыми код ВКЛЮЧАЕТ общую платную машину рендера (Salad). Правило: в коде умолчание «ВЫКЛ»; включает ТОЛЬКО явное значение `on_value` (ровно «1»); боевая служба ставит его сама в исходнике юнита (`unit`). Сторож — `tools/scout/tests/test_paid_switches.py` (в CI): для каждой строки находит чтение переменной в `file`, падает, если умолчание равно `on_value`/«истине», если сравнение не с `on_value` (форма `!= '0'` включает при пустой переменной), если в `unit` нет `Environment=…VAR=1`. Новый платный включатель — строка сюда ДО кода; тест без строки не узнает про переменную (это правило автора, не автоматика).",
+  "on_value": "1",
+  "switches": [
+    {
+      "env": "TRIAL_TOUR_WARM",
+      "enables": "крючки воркера /try (`render_tour.begin` → `render_machine.py on --by tour-<id>`): включает общую платную машину рендера, как только задание взято",
+      "file": "tools/floorplan/worker.py",
+      "unit": "tools/floorplan/systemd/remlab-trial-worker.service",
+      "incident": "28.11 14:56:27 render-4090m13, тестовый воркер rab-8"
+    },
+    {
+      "env": "RENDER_PREWARM",
+      "enables": "заготовка кадров `Prewarmer` (`turn_on('prewarm')` → `render_machine.py on --by prewarm`) и гасилка/постановщик тура `TourWarmer` (одним флагом, решение Fable 28.11: DEV с гасилкой не должен гасить машину, на которой рендерит прод)",
+      "file": "tools/scout/draft_service.py",
+      "unit": "tools/scout/systemd/remlab-render.service",
+      "incident": "28.11 15:22:09 on by=prewarm, боевая служба remlab-render"
+    }
+  ],
+  "reviewed_not_switches": [
+    "IMPROVE_MODE (draft_service/draft_render) — штатный платный путь кнопки «Улучшить» по заказу человека, не фоновый включатель машины",
+    "RENDER_HOT_WARM, RENDER_PREP_FAST, RENDER_XIMG, RENDER_EXPORT_SERVER, RENDER_QA_GATE, RENDER_DELETE_ASYNC (render_exec) — настройки скорости/проверки на наших ядрах, машину Salad не включают",
+    "PREWARM (draft_service) — прогрев мешей демо локально, не платное",
+    "FP_* (tools/floorplan/bench.py, fpcore.py) — геометрия разбора на наших ядрах",
+    "TS-код (app/, lib/) — не просматривался"
+  ]
+}

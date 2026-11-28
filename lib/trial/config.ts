@@ -52,5 +52,11 @@ export const trialRebuildQuota = (env = process.env) => envInt(env.TRIAL_REBUILD
 /** Витрина `/demo` в контейнере приложения (docker-compose: `./demo:/srv/demo:ro`) — источник закреплённой страницы тура. */
 export const trialDemoDir = (env = process.env): string => env.DEMO_DIR || "/srv/demo";
 
+/** Каким путём читается планировка (T-try-etazhi-1, ADR-0498): `etazhi` — агент по подписке, путь Этажей (страница шагов «читается → проверяется»,
+ *  мебели и пересборок нет); всё прочее — прежний путь. Включает директор вместе с `TRIAL_READER=etazhi` у воркера (`tools/floorplan/worker.py`):
+ *  у сайта и воркера значение одно, иначе страница обещает не то, что делает воркер. */
+export type TrialReader = "legacy" | "etazhi";
+export const trialReader = (env = process.env): TrialReader => (env.TRIAL_READER?.trim().toLowerCase() === "etazhi" ? "etazhi" : "legacy");
+
 /** Заголовки всех ответов пробы: ключ ссылки не уходит в Referer и не оседает в кэшах. */
 export const TRIAL_HEADERS = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" } as const;

@@ -18,6 +18,10 @@ TRIAL_FURNISH=0) → POST …/result; heartbeat сразу после claim, с�
 (https://remont-lab.online), TRIAL_WORKER_ID (dev-<хост>), TRIAL_WORK_DIR (~/remlab-logs/trial), TRIAL_JOB_TIMEOUT_S (900),
 TRIAL_MEM_MIN_GB (3), TRIAL_DEV_KEEP_HOURS (24 — рабочие папки заданий с файлом владельца; потом удаляются),
 TRIAL_FP_CACHE (кэш analyze стенда, по умолчанию нет).
+Путь чтения (T-try-etazhi-1, ADR-0498): TRIAL_READER=legacy|etazhi (умолчание legacy — прежний `pipeline.py`). etazhi — чтение путём Этажей из снимка
+(`try_etazhi.py job`: проверка SHA256SUMS снимка перед каждым заданием, агент Opus по подписке, сторож, переходник в result.json); мебели и фото тура нет,
+пересборки не берутся; TRIAL_ETAZHI_SNAP — снимок (по умолчанию ZHIVOY), TRIAL_ETAZHI_DAY_CAP — прогонов агента в сутки на всю /try (10),
+TRIAL_ETAZHI_WEEK_STOP — % недели, с которого «очередь занята» (60), TRIAL_ETAZHI_TIMEOUT_S (2400), TRIAL_ETAZHI_PY (питон раннера снимка).
 
   python tools/floorplan/worker.py            # цикл (так запускает юнит remlab-trial-worker.service)
   python tools/floorplan/worker.py --check    # настройки (без токена) и предохранитель сейчас; заданий не берёт
@@ -105,6 +109,11 @@ class Cfg:
     # готовые снимки карточек комнат после итоговой версии (`cards.spawn`, T-20261112-29); по умолчанию выкл. — тесты не зовут systemd-run,
     # боевой воркер и перевыпуск включают из окружения (`from_env`, TRIAL_CARDS=0 — выключить)
     cards: bool = False
+    # какой путь читает планировку (T-try-etazhi-1, ADR-0498): `legacy` — прежний `pipeline.py job` (умолчание), `etazhi` — путь Этажей из снимка
+    # (`try_etazhi.py job`: агент Opus по подписке → чистка → сторож → переходник). При etazhi мебель и фото тура выключены, пересборки не берём.
+    reader: str = 'legacy'
+    etazhi_snap: str | None = None                 # TRIAL_ETAZHI_SNAP: папка снимка или файл-указатель; пусто — ZHIVOY
+    etazhi_timeout_s: float = 2400.0               # агент + подписи + наложение + сторож (TRIAL_ETAZHI_TIMEOUT_S)
 
     @classmethod
     def from_env(cls, env=os.environ) -> 'Cfg':
@@ -113,13 +122,17 @@ class Cfg:
                 return float(env.get(k, d))
             except ValueError:
                 return d
+        reader = (env.get('TRIAL_READER') or 'legacy').strip().lower()
+        if reader not in ('legacy', 'etazhi'):
+            raise ValueError(f'TRIAL_READER={reader!r}: ждали legacy или etazhi')   # опечатка не должна молча дать прежний путь
         return cls(url=env.get('TRIAL_API_URL', 'https://remont-lab.online').rstrip('/'),
                    token=env.get('TRIAL_WORKER_TOKEN', ''),
                    worker_id=env.get('TRIAL_WORKER_ID') or f'dev-{socket.gethostname()}'[:64],
                    base=Path(env.get('TRIAL_WORK_DIR') or '~/remlab-logs/trial').expanduser(),
                    job_timeout_s=f('TRIAL_JOB_TIMEOUT_S', 900.0), mem_min_gb=f('TRIAL_MEM_MIN_GB', 3.0),
                    keep_hours=f('TRIAL_DEV_KEEP_HOURS', 24.0), an_cache=env.get('TRIAL_FP_CACHE') or None,
-                   furnish=env.get('TRIAL_FURNISH', '1') != '0',
+                   furnish=env.get('TRIAL_FURNISH', '1') != '0' and reader != 'etazhi',     # etazhi: мебели нет (слово владельца 4214)
+                   reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
                    cards=env.get('TRIAL_CARDS', '1') != '0')
@@ -289,6 +302,8 @@ class Worker:
         self.streak, self.pause_until = 0, 0.0
         self.health = (0.0, True)
         self.last_reason = None
+        self.marks_at = 0.0                           # когда последний раз забирали отметки владельца (`sync_marks`)
+        self.etazhi_seen: tuple = (0.0, None)         # (когда считали, причина «очередь занята»)
         self.last_clean = 0.0
         self.stop = threading.Event()
         self.child: subprocess.Popen | None = None
@@ -321,7 +336,59 @@ class Worker:
             return f'heavy_queue {n} waiting'
         if not self.health_ok():
             return 'prod_health'
+        if self.cfg.reader == 'etazhi':
+            busy = self.etazhi_busy()
+            if busy:
+                return f'etazhi_queue_busy: {busy}'   # задание остаётся в очереди («очередь занята, результат позже»), не отказ
         return None
+
+    def sync_marks(self, now: float | None = None) -> int:
+        """Отметки владельца на /try («можно строить / нужна правка» + комментарий) → журнал владельца (`owner_marks.sync`). Только при etazhi (отметки
+        бывают лишь у результата с строкой итога), не чаще раза в 30 с; сеть/сервер недоступны — тихо до следующего раза. → сколько записано."""
+        if self.cfg.reader != 'etazhi':
+            return 0
+        now = time.time() if now is None else now
+        if now - self.marks_at < 30:
+            return 0
+        self.marks_at = now
+        import owner_marks
+
+        def get():
+            try:
+                st, body = self.api.call('GET', '/api/trial/worker/marks')
+            except NetError:
+                return None
+            return (body or {}).get('marks') if st == 200 else None
+
+        def post(ids):
+            try:
+                st, _ = self.api.call('POST', '/api/trial/worker/marks', {'ids': ids})
+                return st
+            except NetError:
+                return None
+        try:
+            n = owner_marks.sync(get, post, log=log)
+        except Exception as e:  # noqa: BLE001 — журнал не должен ронять цикл заданий
+            log(f'отметки владельца: {type(e).__name__}: {e}')
+            return 0
+        if n:
+            log(f'отметки владельца → журнал: {n}')
+        return n
+
+    def job_prefix(self) -> list:
+        """Программа чтения листа: прежний `pipeline.py` или (TRIAL_READER=etazhi) `try_etazhi.py` — оба принимают `job --input … --workdir …`."""
+        return [sys.executable, str(HERE / 'try_etazhi.py')] if self.cfg.reader == 'etazhi' else list(self.cfg.pipeline)
+
+    def etazhi_busy(self, now: float | None = None) -> str | None:
+        """Потолок прогонов агента за сутки на ВСЮ /try и страж недели (`try_etazhi.queue_busy`). Счётчик лимита — не чаще раза в минуту."""
+        now = time.time() if now is None else now
+        at, why = self.etazhi_seen
+        if now - at < 60:
+            return why
+        import try_etazhi
+        why = try_etazhi.queue_busy(self.cfg.base, now=now)
+        self.etazhi_seen = (now, why)
+        return why
 
     # ── цикл ──
     def loop(self, max_iter: int | None = None) -> None:
@@ -329,13 +396,14 @@ class Worker:
         while not self.stop.is_set() and (max_iter is None or it < max_iter):
             it += 1
             self.janitor()
+            self.sync_marks()
             reason = self.breaker()
             if reason != self.last_reason:
                 log(f'предохранитель: {reason}' if reason else 'предохранитель: снят — беру задания')
                 self.last_reason = reason
             try:
                 st, body = self.api.call('POST', '/api/trial/worker/claim',
-                                         {'workerId': self.cfg.worker_id, 'version': VERSION, 'paused': bool(reason),
+                                         {'workerId': self.cfg.worker_id, 'version': VERSION, 'paused': bool(reason), **({'pauseReason': str(reason)[:200]} if reason else {}),
                                           **({'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True} if self.cfg.furnish else {})},
                                          read_max=CLAIM_READ_MAX)
             except NetError as e:
@@ -525,7 +593,9 @@ class Worker:
             return self.fail(lease, wd, 'internal', st >= 500, f'input http {st}')
         if (info or {}).get('too_large'):
             return self.fail(lease, wd, 'too_large', False, f'input > {INPUT_MAX} B')
-        cmd = self.cfg.pipeline + ['job', '--input', str(inp), '--mime', mime, '--workdir', str(wd),
+        etazhi = self.cfg.reader == 'etazhi'
+        # путь Этажей (T-try-etazhi-1): тот же вид команды, но процесс — `try_etazhi.py job` (снимок по ZHIVOY, агент, сторож, переходник)
+        cmd = self.job_prefix() + ['job', '--input', str(inp), '--mime', mime, '--workdir', str(wd),
                                    '--vlm-root', str(self.cfg.vlm_root), f'--job-id={jid}',   # id с «-» в начале — не флаг (T-20261111-07)
                                    '--cap-usd', str(min(float(job.get('budgetUsd') or 0.10), 0.10))]
         if job.get('listingText'):
@@ -533,13 +603,16 @@ class Worker:
             cmd += ['--listing-file', str(wd / 'listing.txt')]
         if self.cfg.an_cache:
             cmd += ['--an-cache', self.cfg.an_cache]
-        rc, why = self.run_child(cmd, wd / 'pipeline.log', self.cfg.job_timeout_s, hb,   # стены — класс загрузки тура (T-31)
+        if etazhi:
+            cmd += ['--runs-dir', str(self.cfg.base)] + (['--snap', self.cfg.etazhi_snap] if self.cfg.etazhi_snap else [])
+        limit_s = self.cfg.etazhi_timeout_s if etazhi else self.cfg.job_timeout_s
+        rc, why = self.run_child(cmd, wd / 'pipeline.log', limit_s, hb,   # стены — класс загрузки тура (T-31)
                                  env={**os.environ, 'HEAVY_SLOT_PRIO': str(conveyor.SLOT_PRIO_TRIAL)})
         if why == 'lost':
             self.done.append((jid, 'lost'))
             return
         if why == 'timeout':
-            return self.fail(lease, wd, 'timeout', False, f'pipeline > {self.cfg.job_timeout_s:g}s')
+            return self.fail(lease, wd, 'timeout', False, f'{"etazhi" if etazhi else "pipeline"} > {limit_s:g}s')
         if why == 'stop':                             # воркер останавливают: задание — назад в очередь без траты попытки
             return self.fail(lease, wd, 'waiting_capacity', True, 'worker stopping', 5)
         res_p, err_p = wd / 'result.json', wd / 'error.json'
@@ -548,9 +621,9 @@ class Worker:
             last = None
             if (res.get('source') or {}).get('preview'):   # картинка чертежа — до версий страницы, которые на неё ссылаются
                 self.send_source(jid, wd)
-            if self.cfg.furnish:                     # стены готовы → версии страницы по очереди (`conveyor.py`), `done` — последним
+            if self.cfg.furnish or etazhi:           # стены готовы → версии страницы по очереди (`conveyor.py`), `done` — последним; etazhi — только стены
                 cv = conveyor.Conveyor(self, lease, wd, hb, res_p)
-                end = cv.run()
+                end = cv.run() if self.cfg.furnish else cv.walls_only()
                 last = cv.last
                 if end == 'lost':
                     self.done.append((jid, 'lost'))
@@ -564,7 +637,7 @@ class Worker:
             e = json.loads(err_p.read_text())
             code = e.get('code') or 'pipeline_error'
             return self.fail(lease, wd, code, bool(e.get('retryable')), str(e.get('detail') or ''),
-                             30 if code == 'waiting_capacity' else None)
+                             (int(e.get('retryAfterSec') or 0) or 30) if code == 'waiting_capacity' else None)   # etazhi: лимит подписки — позже, не через 30 с
         # убит сигналом (OOM, earlyoom) или упал без отчёта — один повтор (попыток 2); в причине — сигнал и хвост журнала
         why = child_failure('pipeline', rc, wd / 'pipeline.log')
         log(f'{jid}: {why}')

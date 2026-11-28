@@ -44,7 +44,6 @@ nc-models/nc_eval.py	vneshniy	~/remlab-logs/etazhi-walls/nc-models/nc_eval.py	96
 nc-models/vetka_a_12.py	vneshniy	~/remlab-logs/etazhi-walls/nc-models/vetka_a_12.py	16f3931db64c82ea82fbb55c6564c4ea5e7c901f47b6b3b761b95bc793193832
 nc-models/vetka_a_12d.py	vneshniy	~/remlab-logs/etazhi-walls/nc-models/vetka_a_12d.py	8255806eb4decd3a0f489a2612499555f4a2bf1fa4f3e73e660b19409cf8db88
 nc-models/vetka_a_cmp_bd.py	vneshniy	~/remlab-logs/etazhi-walls/nc-models/vetka_a_cmp_bd.py	2a454c31ccc9593aa1c1db9d0df7e3dfb251ff68b94b838a43b2fd1f6d92035e
-neutral_names.py	2234	neutral_names.py	2f6941d0cf4486deacf7cbe618e881a2a30786a93f91287faddf8fe332472788
 oblomki10.py	2234	oblomki10.py	f450a530901859fd60a6c34be53ca824ef7b6f9e1956a71596f4337759def123
 oblomki_78.py	2234	oblomki_78.py	13e77fd2824f2c4080ad263d0d66e28e511ca5c74425ff5832b6b8d4d55c6e8d
 oblomki_cand.py	2234	oblomki_cand.py	a34c79d3dc429135ec416496649d155dd587e864bbdcd2b6eb4b7fbfbcdcf9d3
@@ -66,7 +65,6 @@ passport_inventory88_comb.py	2234	passport_inventory88_comb.py	23544613de4f070ae
 passport_inventory88_v2.json	2234	passport_inventory88_v2.json	baeb086158503705d8d718e3d76165699ef188ce63ae12e74704ee00d7691f0f
 passport_load.py	2234	passport_load.py	110d8c4732ed09778decef7826ed669409a08f58056fd2456abeeee6770a103d
 passport_sverka.py	2234	passport_sverka.py	bf0c857135142d9c9c192a0ddbf74d0485cc535d3ececa328401dd6e376769d6
-plan_to_result.py	2234	plan_to_result.py	99cbd5091a1412a4e021633c9ae3771de1e1017eb9eecd429d6d270d0cef5747
 planwalk-src/repo/docs/PROMPT.md	vneshniy	~/remlab-logs/planwalk-src/repo/docs/PROMPT.md	0d6648ee56e1649d20bd63a1448cd8d8317ad8406e3a5e667c12ae214fe6b248
 planwalk-src/repo/package.json	vneshniy	~/remlab-logs/planwalk-src/repo/package.json	15696aa756c8a1f2b643a60ad3181a5e631c3fe67785e83ce91ceb70fac28c08
 planwalk-src/repo/src/core/caps.js	vneshniy	~/remlab-logs/planwalk-src/repo/src/core/caps.js	6b75f86e1e69dd8c7ef8caa97b893696c28e42900ba4e872d125fb2e31abdd40

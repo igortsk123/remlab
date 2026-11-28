@@ -253,7 +253,7 @@ ok(not re.search(r'\b\d{9,}\b', txt), 'ID товаров в коде и прав
 with tempfile.TemporaryDirectory() as run:
     pl = RA.plan(run, 'k', dict(A, product_role='комод'), REAL, CR)
     acts = {i['stage']: i['action'] for i in pl}
-    ok(len(pl) == 8 and acts['07'] == 'run' and acts['08'] == 'blocked' and acts['09'] == 'run' and acts['01-02'] == 'run', 'настоящий план строится без запуска: 07 подключён; 08 без каталога заблокирован, 09 идёт')
+    ok(len(pl) == 9 and acts['07'] == 'run' and acts['08'] == 'blocked' and acts['08-frames'] == 'blocked' and acts['09'] == 'run' and acts['01-02'] == 'run', 'настоящий план строится без запуска: 07 подключён; 08 без каталога заблокирован, съёмка кадров 08-frames за ним, 09 идёт')
     c07 = [i for i in pl if i['stage'] == '07'][0]['steps'][0]['argv']
     sku_dir = os.path.join(run, 'k')
     ok(c07[-7:] == ['run_stage', run, 'k', '--photo', 'p.png', '--parts-npz', os.path.join(sku_dir, '03-parts', 'parts.npz')], 'этап 3 в плане идёт → этап 7 берёт его части явным --parts-npz (основной путь)')

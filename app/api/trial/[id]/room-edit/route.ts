@@ -1,7 +1,7 @@
 import { trialRoomEditIn } from "@/contracts/trial";
 import { foreignOrigin } from "@/lib/http/origin";
 import { guard } from "@/lib/ratelimit/http";
-import { fail, parseBody, trialJson, validId } from "@/lib/trial/http";
+import { etazhiClosed, fail, parseBody, trialJson, validId } from "@/lib/trial/http";
 import { askRoomEdit } from "@/lib/trial/repo-room-edit";
 
 export const runtime = "nodejs";
@@ -16,6 +16,8 @@ export const dynamic = "force-dynamic";
 // Ручка `/api/*`, которую пропускает песочница тура (`lib/trial/tour-page.ts:roomEditPath`).
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   if (foreignOrigin(req)) return fail(403, "forbidden");
+  const closed = etazhiClosed(); // T-try-etazhi-1: путь Этажей этих пересборок не ведёт — закрыто явно, не молча старым путём
+  if (closed) return closed;
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;

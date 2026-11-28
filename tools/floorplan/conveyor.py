@@ -367,6 +367,21 @@ class Conveyor:
             return self.stopped
         return self._finish(t0)
 
+    def walls_only(self) -> str:
+        """Путь Этажей (T-try-etazhi-1, `TRIAL_READER=etazhi`): ОДНА версия «стены» — без мебели (слово владельца 4214: мебель потом, по кнопке) и без пересборок.
+        Версия нужна странице: тур, вкладка «План квартиры», «лист | ответ». Не собралась (комнат с коробкой нет) — `bundleVersion 0`, страница говорит
+        «не получилось собрать 3D», задание закрывается (результат с строкой итога всё равно отдаётся). → 'result' | 'lost' | 'stop'."""
+        t0 = time.time()
+        self.step('v1-walls', None, None, None)
+        if self.stopped:
+            return self.stopped
+        self.timings['v1_s'] = round(time.time() - t0, 1)
+        if self.cur is None:
+            self.log('версия 1 не собрана — 3D нет, задание закрываю без версии данных')
+        else:
+            self.log(f'etazhi: только стены, мебели нет (версия за {self.timings["v1_s"]} с)')
+        return 'result'
+
     def _finish(self, t0: float) -> str:
         self.timings['total_s'] = round(time.time() - t0, 1)
         complete = bool(self.last and self.last['trial']['complete'])

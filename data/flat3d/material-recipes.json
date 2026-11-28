@@ -219,7 +219,52 @@
   "dC_min": -3.0,
   "min_mask_px": 50,
   "mask_alpha_min": 230,
-  "_frames": "Кадры (T-20261123-25): папка этапа `08-frames` товара — now.png («как сейчас», 07 в лёгкой копии), mat.png (08 «с материалом»), mask.png (07 на прозрачном фоне; маска предмета = alpha ≥ mask_alpha_min). Снимает рендер страницы (render14.js р.4: model-viewer, нейтральный свет; в репозиторий пока не перенесён). Нет кадров или маска меньше min_mask_px — «не измерено» (uncertain), не отказ и не проход."
+  "_frames": "Кадры (T-20261123-25): папка этапа `08-frames` товара — now.png («как сейчас», 07 в лёгкой копии), mat.png (08 «с материалом»), mask.png (07 на прозрачном фоне; маска предмета = alpha ≥ mask_alpha_min). Снимает шаг `08-frames` (`tools/assets/frames_stage.py` + `render_frames.js`, условия съёмки — `frame_render`). Нет кадров или маска меньше min_mask_px — «не измерено» (uncertain), не отказ и не проход."
+ },
+ "frame_render": {
+  "_about": "Условия съёмки кадров страницы (T-20261123-26/1, шаг 08-frames): ОДНИ И ТЕ ЖЕ у «как сейчас» и «с материалом», иначе ΔE меряет свет, а не материал; пороги ворот (`frame_gate`) подобраны под этот свет — менять свет и пороги только вместе. Читает tools/assets/frames_stage.py (числа в код не копируются).",
+  "stage": "08-frames",
+  "sources": {
+   "now": "07-fill/filled.glb",
+   "mat": "08-material/material.glb"
+  },
+  "camera": {
+   "theta_from": "06-visible/check.json#extra.camera.az",
+   "theta_snap_deg": 90,
+   "theta_default_deg": 0,
+   "polar_deg": 75,
+   "radius": "105%",
+   "_about": "азимут камеры фото (этап 4) округляется до ближайших 90° — вид «спереди», как на странице (у 45 из 48 товаров совпало с front_theta страницы; у 3 страница перевёрнута флагом flip). Нет азимута — theta_default_deg, пометка в check.json"
+  },
+  "light": {
+   "environment_image": "neutral",
+   "exposure": 1,
+   "shadow_intensity": 0
+  },
+  "viewer": {
+   "width": 480,
+   "height": 520,
+   "settle_ms": 4000,
+   "load_timeout_s": 100
+  },
+  "libs": {
+   "model_viewer": "https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js",
+   "meshopt_decoder": "https://cdn.jsdelivr.net/npm/meshoptimizer@0.20.0/meshopt_decoder.js",
+   "_about": "без meshopt-декодера GLB с EXT_meshopt (лёгкие копии) не открываются; обе библиотеки с CDN: нет сети — нет кадров, решение uncertain"
+  },
+  "chromium_args": [
+   "--use-gl=angle",
+   "--use-angle=swiftshader",
+   "--enable-unsafe-swiftshader",
+   "--ignore-gpu-blocklist"
+  ],
+  "light_copy": {
+   "size": 1024,
+   "quality": 80,
+   "_about": "тот же `runtime_mesh.build_light`, что у сайта (лестница веса, ≤5 МБ, P-040): кадр = то, что увидит покупатель"
+  },
+  "render_timeout_s": 600,
+  "keep_work": false
  },
  "_vl_about": "Метки частей от Qwen3-VL (`parts.json: vl`, когда этап 3 их даст) → класс. Слово метки ищется в нижнем регистре; нет совпадения — часть «не уверен». Сейчас метки не заполняются.",
  "vl_labels": {
