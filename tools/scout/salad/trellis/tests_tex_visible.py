@@ -1306,7 +1306,7 @@ class FrontCheck(unittest.TestCase):
 
 
 class ProductJsonCli(unittest.TestCase):
-    """`tex_visible.main --product-json`: после 06 запускается «зад корпусной» (T-43/❓2), только если этап прошёл и роль есть; роль — из product.json."""
+    """`tex_visible.main --product-json`: роль из product.json идёт в `run(role=…)` (семейство для «тени щели»); нет файла/роли — пустая роль. Шага «зад корпусной» после 06 больше нет (T-175, 28.11)."""
 
     def _main(self, passed, pj_content):
         import json as _json
@@ -1316,9 +1316,8 @@ class ProductJsonCli(unittest.TestCase):
             pj = os.path.join(t, 'product.json')
             if pj_content is not None:
                 open(pj, 'w', encoding='utf-8').write(_json.dumps(pj_content))
-            old_run, old_bp, old_argv = TV.run, TV.BPS.run_stage, sys.argv
-            TV.run = lambda *a, **k: {'passed': passed}
-            TV.BPS.run_stage = lambda run, sku, role, **k: calls.append((role, k)) or {'applied': True, 'reason': ''}
+            old_run, old_argv = TV.run, sys.argv
+            TV.run = lambda *a, **k: calls.append(k.get('role')) or {'passed': passed}
             sys.argv = ['tex_visible.py', 'm.glb', 'p.png', 'pose', t, 'sku1', '--product-json', pj]
             try:
                 import contextlib
@@ -1326,21 +1325,20 @@ class ProductJsonCli(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     rc = TV.main()
             finally:
-                TV.run, TV.BPS.run_stage, sys.argv = old_run, old_bp, old_argv
+                TV.run, sys.argv = old_run, old_argv
         return rc, calls, out.getvalue()
 
-    def test_role_from_product_json_after_passed_stage(self):
+    def test_role_from_product_json_goes_to_run(self):
         rc, calls, out = self._main(True, {'role': 'комод'})
         self.assertEqual(rc, 0)
-        self.assertEqual(calls, [('комод', {'keep_original': False, 'pose_run': 'pose', 'refusal': ''})])      # pose_run — откуда берётся согласие кромок на ноде (в папке товара pose.json нет)
-        self.assertIn('back_panel', out)
+        self.assertEqual(calls, ['комод'])
+        self.assertNotIn('back_panel', out)
 
-    def test_failed_stage_still_records_refusal_and_no_file(self):
-        rc, calls, _ = self._main(False, {'role': 'комод'})                                  # этап отказал: шаг зовётся с причиной → запись правила «этап 6 не прошёл», зад не трогается
-        self.assertEqual(rc, 1)
-        self.assertEqual(calls, [('комод', {'keep_original': False, 'pose_run': 'pose', 'refusal': 'отказ без причины'})])
-        rc, calls, _ = self._main(True, None)                                                  # нет файла: роль пустая → шаг отработает воздержанием (причина в back_panel.json), не падение
-        self.assertEqual(calls, [('', {'keep_original': False, 'pose_run': 'pose', 'refusal': ''})])
+    def test_failed_stage_and_missing_file(self):
+        rc, calls, _ = self._main(False, {'role': 'комод'})
+        self.assertEqual((rc, calls), (1, ['комод']))
+        rc, calls, _ = self._main(True, None)                                                  # нет файла: роль пустая, не падение
+        self.assertEqual((rc, calls), (0, ['']))
 
 
 class TestToneSameSide(unittest.TestCase):

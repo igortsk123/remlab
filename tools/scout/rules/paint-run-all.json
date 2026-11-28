@@ -11,7 +11,7 @@
   "card_flags": ["--card", "--card-json", "--product-json"],
   "_card_flags_about": "T-20261127-174/2, ОБЩЕЕ ПРАВИЛО: скрипт шага, чей argparse принимает карточку/запись товара (эти флаги), получает её в рецепте ({card} или {work}/product.json). Нет в рецепте → сторож paint_run_all.card_gaps (tests/test_paint_run_all_card.py, CI) красный: шаг молча работал без типа (07: no_type у всех правил типа). Новый шаг/флаг карточки — добавить сюда флаг или в card_exempt причину.",
   "card_exempt": {
-    "tex_visible.py": "--product-json нужен только для «зад корпусной» внутри самого tex_visible (Salad-путь stage_trial); в run-all зад — отдельный шаг 06/back_panel_stage с --product-role, второй вызов дал бы двойную правку зада"
+    "tex_visible.py": "--product-json нужен только в Salad-пути (stage_trial): роль товара идёт в семейство для «тени щели» (R-SHADOW-LEAK); в run-all флаг не передаётся — как было до удаления шага «зад корпусной» (T-175, 28.11)"
   },
   "camera_stage": "04-camera",
   "order": [
@@ -274,19 +274,6 @@
         {
           "argv": [
             "{py}",
-            "{root}/tools/scout/back_panel_stage.py",
-            "--run",
-            "{run}",
-            "--sku",
-            "{sku}",
-            "--product-role",
-            "{product_role}"
-          ],
-          "_about": "T-43/❓2: зад корпусной после 06 — только тип с политикой body+active (rules/edge-sharpen.json: back_panel.paint_gate); иначе воздержание с причиной в 06-visible/back_panel.json; rc 0 всегда"
-        },
-        {
-          "argv": [
-            "{py}",
             "{root}/tools/scout/part_material_stage.py",
             "--run",
             "{run}",
@@ -313,7 +300,7 @@
           "enabled_by": {"file": "tools/scout/rules/part-material.json", "key": "enabled"},
           "abstain_report": "06-visible/part_material.json",
           "write_files": {"{work}/card.json": "$card_flat"},
-          "_about": "T-63 Ш4а (выключено — шаг выпадает из плана и не берёт слот heavy-slot, enabled_by): материал части — ровный тон роль-части («цвет большинства», подбор светом сайта) после 06 и back_panel; rules/part-material.json, ВЫКЛ по умолчанию: пока enabled=false шаг ничего не пишет (06-visible байт в байт). Нет ролей/камеры/gltfpack — воздержание с причиной в 06-visible/part_material.json, rc 0 всегда. T-99/7: --raw-photo/--card — как в руке A (тон по сырому фото; плоская карточка work/card.json); abstain_report — при rules.abstain_is_stop воздержание = СТОП прогона."
+          "_about": "T-63 Ш4а (выключено — шаг выпадает из плана и не берёт слот heavy-slot, enabled_by): материал части — ровный тон роль-части («цвет большинства», подбор светом сайта) после 06; rules/part-material.json, ВЫКЛ по умолчанию: пока enabled=false шаг ничего не пишет (06-visible байт в байт). Нет ролей/камеры/gltfpack — воздержание с причиной в 06-visible/part_material.json, rc 0 всегда. T-99/7: --raw-photo/--card — как в руке A (тон по сырому фото; плоская карточка work/card.json); abstain_report — при rules.abstain_is_stop воздержание = СТОП прогона."
         },
         {
           "argv": [

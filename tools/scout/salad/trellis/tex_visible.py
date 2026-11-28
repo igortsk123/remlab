@@ -37,7 +37,6 @@ import tex_coverage as TC  # noqa: E402
 import vertex_normals as VNM  # noqa: E402      # нормали вершин для NORMAL в GLB (T-20261124-10/4)
 import paint_stage as PS  # noqa: E402
 import front_axis as FA  # noqa: E402       # общий свидетель «перёда» (T-21/2): доли известного по сторонам; нет модуля — ошибка импорта, не молчание
-import back_panel_stage as BPS  # noqa: E402    # зад корпусной после переноса (T-43/❓2): тип по паспорту, камера и фото-сторона из этого же выхода
 import crease_mask as CM  # noqa: E402     # мерки полос у изломов и карта уверенности текселя (T-194/1, T-194/2); текстуру не меняет
 import shadow_leak as SLK  # noqa: E402     # R-SHADOW-LEAK (T-20261124-15): тень щели в известном — мерка всегда для мягкого, лечение по rules/tex-visible.json shadow_leak.enabled
 import mesh_type_passports as MTP  # noqa: E402   # роль → семья типа (мягкое/корпусное/…) для допуска правила
@@ -1692,7 +1691,7 @@ def main() -> int:
     ap.add_argument('run_dir')
     ap.add_argument('--body-only', action='store_true', help='камера красная только внизу (bottom_shape_mismatch): перенос выше нижней полосы, ножки — этапу 8')
     ap.add_argument('sku')
-    ap.add_argument('--product-json', default='', help='product.json товара {sid,name,role,params} (путь во входе задания Salad): роль → допуск «зад корпусной» по паспорту типа (после 06, back_panel_stage); нет файла/роли — шаг не запускается')
+    ap.add_argument('--product-json', default='', help='product.json товара {sid,name,role,params} (путь во входе задания Salad): роль → семейство типа для «тени щели» (R-SHADOW-LEAK); нет файла/роли — как без типа')
     a = ap.parse_args()
     role = ''
     if a.product_json:
@@ -1701,10 +1700,6 @@ def main() -> int:
         except (OSError, ValueError):
             role = ''
     r = run(a.glb, a.photo, a.pose_run, a.run_dir, a.sku, body_only=a.body_only, role=role)
-    if a.product_json:
-        bp = BPS.run_stage(a.run_dir, a.sku, role, keep_original=False, pose_run=a.pose_run,      # согласие кромок — из pose.json прогона позы во входе (в папке товара на ноде его нет)
-                           refusal='' if r.get('passed') else str(r.get('reason') or 'отказ без причины'))   # этап отказал — выход 06 не годится, зад не трогаем, но запись правила пишется
-        r['back_panel'] = {'applied': bp['applied'], 'reason': bp['reason']}
     print(json.dumps(r, ensure_ascii=False, default=str)[:2000])
     return 0 if r['passed'] else 1
 

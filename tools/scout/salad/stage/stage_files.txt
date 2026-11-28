@@ -9,8 +9,6 @@ tools/scout/mesh_color_check.py
 tools/scout/mesh_render.py
 tools/scout/edge_sharpen.py
 tools/scout/plate_strip.py
-tools/scout/back_panel_stage.py
-tools/scout/back_relief.py
 tools/scout/rule_record.py
 tools/scout/texel_pad.py
 tools/scout/front_axis.py
