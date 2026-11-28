@@ -31,7 +31,10 @@ def put(name, text):
     open(os.path.join(W, name + '.tmp'), 'w').write(text); os.replace(os.path.join(W, name + '.tmp'), os.path.join(W, name))
 open(os.path.join(W, 'argv.json'), 'w').write(json.dumps(a))
 put('stage', 'raster'); time.sleep(0.25)
-put('stage', 'labels'); put('spent', '0.012'); time.sleep(0.25)
+put('stage', 'labels'); put('spent', '0.012')
+if os.environ.get('FAKE_ASK'):           # читатель подписей лёг в кэш и написал вопрос человеку (ask_areas.write_ask)
+    put('ask.json', os.environ['FAKE_ASK'])
+time.sleep(0.25)
 if mode == 'slow':
     time.sleep(60)
 if mode == 'crash':
@@ -66,8 +69,17 @@ if '--cache-only' in a:                  # план заново с тексто
         put('result.json', json.dumps({'version': 1, 'units': 'cm', 'fake': True, 'reread': True,
                                        'scale': {'status': 'listing' if n else 'not_verified'}, 'panels': [{'id': 'p0', 'rooms': rooms}]}))
         sys.exit(0)
+    if '--person-file' in a:             # числа человека (try-ploshchadi-01): свой файл, источник площади — person
+        open(os.path.join(W, 'person-seen.json'), 'w').write(open(a[a.index('--person-file') + 1], encoding='utf-8').read())
+        applied = os.environ.get('FAKE_PERSON', 'ok') == 'ok'
+        rooms = [{'id': 'r1', 'kind': 'living', 'flags': []}, {'id': 'k1', 'kind': 'kitchen', 'flags': []},
+                 {'id': 'b1', 'kind': 'bedroom', 'flags': []}]
+        put('result.json', json.dumps({'version': 1, 'units': 'cm', 'fake': True, 'reread': True,
+                                       'scale': {'status': 'listing', **({'areaSrc': 'person'} if applied else {})},
+                                       'flags': ['area_from_person'] if applied else [], 'panels': [{'id': 'p0', 'rooms': rooms}]}))
+        sys.exit(0)
     ok = ' на ' in open(a[a.index('--listing-file') + 1], encoding='utf-8').read()
-    keep = os.environ.get('FAKE_KEEP_FLAG', '').split(',')         # эти комнаты и с текстом ждут проверки
+    keep =os.environ.get('FAKE_KEEP_FLAG', '').split(',')         # эти комнаты и с текстом ждут проверки
     rooms = [{'id': 'r1', 'kind': 'living'}, {'id': 'k1', 'kind': 'kitchen'}, {'id': 'b1', 'kind': 'bedroom'}]
     for r in rooms:
         r['flags'] = ['dims_mismatch'] if r['id'] in keep or (not ok and r['id'] == 'r1') else []
@@ -192,6 +204,7 @@ class Prod:
         self.bundles = []                       # принятые версии: {'sha', 'data'} — как манифест `trial_jobs.bundle_version/hash`
         self.rebuilds = []                      # очередь пересборок «Обустроить» (claim отдаёт после заданий)
         self.rebuild_codes = []                 # ответы …/rebuild/publish по очереди: (код, error)
+        self.ask_codes = []                     # ответы …/worker/ask по очереди (пусто — 200)
         self.health = 200
         self.lock = threading.Lock()
 
@@ -309,6 +322,11 @@ def make_handler(prod: Prod):
                         return self.send(200, {'ok': True, 'version': len(prod.bundles), 'repeated': True})
                     prod.bundles.append({'sha': b['sha256'], 'data': json.loads(raw)})
                     return self.send(200, {'ok': True, 'version': len(prod.bundles), 'repeated': False})
+            if self.path == '/api/trial/worker/ask':             # = app/api/trial/worker/ask/route.ts: вопрос человеку под арендой задания
+                if not self.fenced(b):
+                    return self.send(409, {'error': 'lease_lost'})
+                code = prod.ask_codes.pop(0) if prod.ask_codes else 200
+                return self.send(code, {'ok': code == 200, 'stored': code == 200})
             if self.path == '/api/trial/worker/fail':
                 return self.send(200 if self.fenced(b) else 409, {'ok': True, 'status': 'queued'})
             if self.path == f"/api/trial/worker/{b.get('id')}/source":   # = app/api/trial/worker/[id]/source/route.ts (Bearer, без аренды)
@@ -1080,6 +1098,83 @@ def test_listing_rereads_plan_free_and_publishes_one_version_with_result(prod, m
     assert _states(prod) == [({'living': 'ready', 'kitchen-1': 'not_furnished', 'bedroom-1': 'ready'}, True)]
     assert prod.by('/api/trial/worker/bundle') == [] and prod.by('/api/trial/worker/rebuild/fail') == []
     assert TEXT_OK not in capsys.readouterr().out
+
+
+PERSON = json.dumps({'v': 1, 'total': 52, 'rooms': [{'x': 294, 'y': 313, 'm2': 9.5}], 'doubtful': False})
+
+
+def test_person_numbers_go_by_their_own_file_and_source(prod, mk, tmp_path, capsys):
+    """Числа человека (try-ploshchadi-01): пересборка вида listing с `listingSource: person` → план заново из кэша (0 $), числа — отдельным
+    файлом `--person-file`, НЕ строкой текста (в listing.txt их нет); результат с источником `person` уходит одной версией; чисел нет в журнале."""
+    _listing(prod, text=PERSON, listingSource='person')
+    w = mk(furnish=True)
+    w.loop(max_iter=1)
+    assert w.done == [(RID, 'rebuilt')]
+    wd = next((tmp_path / 'trial' / JID).glob('r1-*'))
+    argv = json.loads((wd / 'plan' / 'argv.json').read_text())
+    assert '--cache-only' in argv and argv[argv.index('--cap-usd') + 1] == '0'
+    assert argv[argv.index('--person-file') + 1].endswith('person.json')
+    assert json.loads((wd / 'plan' / 'person-seen.json').read_text()) == json.loads(PERSON)
+    assert '52' not in (wd / 'plan' / 'listing.txt').read_text(encoding='utf-8')            # текст агента и числа человека не смешаны
+    sent = prod.by('/api/trial/worker/rebuild/publish')
+    assert len(sent) == 1 and sent[0]['result']['scale']['areaSrc'] == 'person'
+    assert prod.by('/api/trial/worker/rebuild/fail') == [] and prod.by('/api/trial/worker/bundle') == []
+    assert '"total": 52' not in capsys.readouterr().out
+
+
+def test_agent_text_never_gets_person_file(prod, mk, tmp_path):
+    _listing(prod)
+    w = mk(furnish=True)
+    w.loop(max_iter=1)
+    wd = next((tmp_path / 'trial' / JID).glob('r1-*'))
+    assert '--person-file' not in json.loads((wd / 'plan' / 'argv.json').read_text())
+
+
+def test_person_numbers_that_did_not_land_are_no_match(prod, mk, monkeypatch):
+    """Числа к плану не легли (ни общей, ни комнаты по точке) — `no_match` без повтора, страница как была."""
+    monkeypatch.setenv('FAKE_PERSON', 'noop')
+    _listing(prod, text=PERSON, listingSource='person')
+    w = mk(furnish=True)
+    w.loop(max_iter=1)
+    assert [(f['code'], f['retryable']) for f in prod.by('/api/trial/worker/rebuild/fail')] == [('no_match', False)]
+    assert prod.bundles == [] and prod.by('/api/trial/worker/rebuild/publish') == []
+
+
+ASK = json.dumps({'v': 1, 'screen': 'rooms', 'found': 0, 'figures': 0, 'named': 2, 'cyr': True,
+                  'rooms': [{'n': 1, 'name': 'Кухня', 'x': 294, 'y': 313, 'areaM2': None},
+                            {'n': 2, 'name': 'Комната', 'x': 474, 'y': 477, 'areaM2': None}]}, ensure_ascii=False)
+
+
+def test_ask_goes_to_site_once_under_the_lease(prod, mk, monkeypatch):
+    """Читатель написал ask.json — воркер шлёт вопрос на сайт ОДИН раз (аренда та же), основное чтение его не ждёт: результат уходит как всегда."""
+    monkeypatch.setenv('FAKE_ASK', ASK)
+    prod.add_job()
+    w = mk()
+    w.loop(max_iter=2)
+    assert w.done == [(JID, 'done')]
+    sent = prod.by('/api/trial/worker/ask')
+    assert len(sent) == 1 and sent[0]['ask']['screen'] == 'rooms' and len(sent[0]['ask']['rooms']) == 2
+    assert sent[0]['id'] == JID and sent[0]['attempt'] == 1 and sent[0]['leaseToken'] == 'L' * 32 and 'sheet' not in sent[0]
+    assert len(prod.by('/api/trial/worker/result')) == 1
+
+
+def test_no_ask_file_nothing_sent(prod, mk):
+    prod.add_job()
+    w = mk()
+    w.loop(max_iter=2)
+    assert prod.by('/api/trial/worker/ask') == [] and len(prod.by('/api/trial/worker/result')) == 1
+
+
+def test_ask_rejected_does_not_break_the_job_and_is_not_hammered(prod, mk, monkeypatch):
+    """Сайт ответил отказом (400) — задание идёт дальше, повторов нет; ответ 500 — повтор на следующем ударе."""
+    monkeypatch.setenv('FAKE_ASK', ASK)
+    prod.ask_codes += [500, 400]
+    prod.add_job()
+    w = mk()
+    w.loop(max_iter=2)
+    assert w.done == [(JID, 'done')]
+    assert len(prod.by('/api/trial/worker/ask')) == 2                    # 500 → ещё раз; 400 → больше не шлём
+    assert len(prod.by('/api/trial/worker/result')) == 1
 
 
 def test_listing_no_match_publishes_nothing(prod, mk):
