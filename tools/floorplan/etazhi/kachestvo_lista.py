@@ -25,6 +25,14 @@ import cv2
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.join(HERE, '..', '..', 'ops'))
+try:
+    from run_card import carded  # noqa: E402  (П1.161 шаг 5: карточка прогона RUN.json в папке выходной таблицы; сбой карточки прогон не валит)
+except ImportError as _rc_err:  # файл скопирован плоско, без tools/ops: нет модуля → прогон идёт без карточки
+    print('kachestvo_lista: карточка прогона недоступна (%s) — прогон идёт без неё' % _rc_err, file=sys.stderr)
+
+    def carded(run_dir, task=None, intermediate=None):
+        return lambda fn: fn
 RULES_PATH = os.path.join(HERE, 'rules', 'kachestvo-lista.json')
 CLEANUP_PATH = os.path.join(HERE, '..', 'cleanup.py')
 MAX_SIDE = 2400          # картинки крупнее сжимаем для скорости; «мелко» считаем в точках исходника (делим на масштаб)
@@ -406,6 +414,13 @@ def _row(r, root, rules, frozen, labels=None):
             ','.join(x['key'] for x in d['flags']), fz] + [f.get(c, '') for c in FEATURE_COLS] + [d['main'], d['note']]
 
 
+def _card_dir(*a, **kw):
+    """папка прогона для карточки RUN.json = папка выходной таблицы (второй аргумент run/dopisat: out_tsv / tsv)"""
+    p = a[1] if len(a) > 1 else (kw.get('out_tsv') or kw.get('tsv'))
+    return os.path.dirname(os.path.abspath(p))
+
+
+@carded(_card_dir)
 def run(index_csv, out_tsv, frozen_dir=None, base=None, labels=None):
     rules = load_rules()
     base = base or os.path.dirname(os.path.abspath(index_csv))
@@ -431,6 +446,7 @@ def run(index_csv, out_tsv, frozen_dir=None, base=None, labels=None):
     print('листов: %d, посчитано: %d → %s' % (n, ok, out_tsv))
 
 
+@carded(_card_dir)
 def dopisat(index_csv, tsv, frozen_dir=None, base=None, labels=None):
     """Режим «только новые»: считает листы индекса, которых ещё нет в tsv (по столбцу «лист»), и дописывает их в конец.
     Старые строки не пересчитываются и не меняются (байт в байт). Пишет атомарно: копия + новые строки во временный файл рядом → os.replace.

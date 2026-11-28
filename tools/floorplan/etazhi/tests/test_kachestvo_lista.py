@@ -4,6 +4,7 @@
 Запуск: python tools/floorplan/etazhi/tests/test_kachestvo_lista.py (нужны numpy и opencv; оценщик доворота — tools/floorplan/cleanup.py)."""
 import copy
 import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -244,7 +245,9 @@ with tempfile.TemporaryDirectory() as td:
     check('dopisat: новый лист дописан в конец, старые строки байт в байт', n3 == 1 and bytes3.startswith(bytes1) and [r['лист'] for r in rows3] == ['kazan-1', 'kazan-2', 'kazan-5'], str([r['лист'] for r in rows3]))
     check('dopisat: размытый новый лист посчитан как плохой', rows3[2]['вердикт'] == 'плохой', rows3[2]['вердикт'])
     check('dopisat: index.csv только читается (байты те же)', open(idx, 'rb').read() == idx_bytes)
-    check('dopisat: временных файлов рядом не осталось (атомарная запись)', sorted(os.listdir(td)) == ['kachestvo.tsv', 'walls'], str(sorted(os.listdir(td))))
+    check('dopisat: временных файлов рядом не осталось (атомарная запись); добавилась только карточка RUN.json', sorted(os.listdir(td)) == ['RUN.json', 'kachestvo.tsv', 'walls'], str(sorted(os.listdir(td))))
+    card = json.load(open(os.path.join(td, 'RUN.json'), encoding='utf-8'))
+    check('карточка прогона: RUN.json в папке таблицы, закончена, статус ok (прогон прошёл)', card.get('status') == 'ok' and bool(card.get('finished_utc')), str(card.get('status')))
     full = os.path.join(td, 'full.tsv')
     K.run(idx, full, nofrozen)
     check('dopisat даёт те же строки, что полный прогон run (без пересчёта старых)', open(full, 'rb').read() == bytes3)
@@ -256,6 +259,8 @@ with tempfile.TemporaryDirectory() as td:
     except ValueError:
         refused = True
     check('−контроль: заголовок не наш → отказ, файл не тронут', refused and open(badtsv, encoding='utf-8').read() == 'лист\tдругое\nkazan-1\tx\n')
+    card2 = json.load(open(os.path.join(td, 'RUN.json'), encoding='utf-8'))
+    check('−контроль: прогон отказал (чужой заголовок) → карточка fail, а не ok, причина записана', card2.get('status') == 'fail' and 'ValueError' in (card2.get('note') or ''), '%s %s' % (card2.get('status'), card2.get('note')))
     oldtsv = os.path.join(td, 'staryj.tsv')
     old_hdr = '\t'.join(K.COLS[:-2])               # заголовок редакции 1 (без «главная», «пометка»)
     open(oldtsv, 'w', encoding='utf-8').write(old_hdr + '\n')
