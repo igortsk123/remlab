@@ -66,7 +66,9 @@ check('размытие: переход чернил шире исходного
 M = cv2.getRotationMatrix2D((700, 480), 8.0, 1.0)
 rot = cv2.warpAffine(base, M, (1400, 960), flags=cv2.INTER_CUBIC, borderValue=(245, 245, 245))
 dR, kR = keys(rot)
-check('повёрнут на 8°: флаг «повёрнут» (мягкий) → «граница», не «хороший»', bool(kR & {'skew', 'skew_strong'}) and dR['verdict'] == 'граница', '%s; угол %s' % (sorted(kR), dR['features']['skew_deg']))
+check('повёрнут на 8°: справка «повёрнут» есть, но в вердикт не идёт (ред.2: слепой глаз подтвердил косо 1 из 6) → «хороший»',
+      bool(kR & {'skew', 'skew_strong'}) and dR['verdict'] == 'хороший' and 'справка' in dR['reasons'] and all(x['kind'] == 'info' for x in dR['flags']),
+      '%s; угол %s; %s' % (sorted(kR), dR['features']['skew_deg'], dR['verdict']))
 check('повёрнут на 8°: угол оценён оценщиком доворота 7…9°', dR['features']['skew_deg'] is not None and 7.0 <= dR['features']['skew_deg'] <= 9.0, str(dR['features']['skew_deg']))
 
 # обрезать по стене: края кадра идут по наружным стенам сверху и слева
@@ -119,10 +121,54 @@ check('−контроль: порог угла 30° — «косо» на 8° �
 off = copy.deepcopy(RULES)
 off['flags']['small_sheet']['enabled'] = False
 check('−контроль: флаг выключен (enabled=false) — молчит', 'small_sheet' not in {x['key'] for x in K.flags(dH['features'], off)})
-check('граница: один мягкий флаг → «граница», не «плохой»', K.verdict(dict(f0, short_side=400), RULES)['verdict'] == 'граница')
-check('два мягких флага → «плохой»', K.verdict(dict(f0, short_side=400, edge_run=0.9), RULES)['verdict'] == 'плохой')
-check('жёсткий флаг один (перспектива ≥ 5°) → «плохой»', K.verdict(dict(f0, persp=6.0), RULES)['verdict'] == 'плохой')
-check('повёрнут + перспектива-мягкая (два мягких) → «плохой»', K.verdict(dict(f0, skew_deg=9.0, persp=3.5), RULES)['verdict'] == 'плохой')
+check('граница: один мягкий флаг (обрезан) → «граница», не «плохой»', K.verdict(dict(f0, edge_run=0.9), RULES)['verdict'] == 'граница')
+check('два мягких флага (обрезан + фото бумаги) → «плохой», главная причина одна', (lambda d: d['verdict'] == 'плохой' and d['main'] in ('обрезано', 'фото бумаги'))(
+    K.verdict(dict(f0, edge_run=0.9, bg_range=0.7), RULES)))
+check('жёсткий флаг один (сильное размытие) → «плохой»', K.verdict(dict(f0, edge_w_px=4.0, blur_ratio=1.5), RULES)['verdict'] == 'плохой')
+
+# ред.2 (решение Fable 28.11): справочные флаги в вердикт не идут
+for nm, ff in (('перспектива ≥ 5°', dict(f0, persp=6.0)), ('повёрнут ≥ 5° + перспектива ≥ 3°', dict(f0, skew_deg=9.0, persp=3.5)),
+               ('короткая сторона 400 (мягкая ступень «мелко» снята)', dict(f0, short_side=400)), ('мелкие знаки без мелкой стороны', dict(f0, glyph_h=5.0, n_glyphs=40))):
+    dd = K.verdict(ff, RULES)
+    check('справка не влияет на вердикт: %s → «хороший», флаги — справка' % nm, dd['verdict'] == 'хороший' and dd['flags'] and all(x['kind'] == 'info' for x in dd['flags']), str(dd['flags']))
+
+# «мелко» — только жёсткая ступень «заведомо»: короткая сторона < 500 И знаки < 7 при ≥ 20 знаках
+ds = K.verdict(dict(f0, short_side=450, glyph_h=5.5, n_glyphs=40), RULES)
+check('заведомо мелко: сторона 450 и знаки 5,5 точки → «плохой», главная «мелко»', ds['verdict'] == 'плохой' and ds['main'] == 'мелко' and 'small_certain' in {x['key'] for x in ds['flags']}, str(ds['flags']))
+check('−контроль: сторона 450, но знаки 12 → не «заведомо» (хороший)', K.verdict(dict(f0, short_side=450, glyph_h=12.0, n_glyphs=40), RULES)['verdict'] == 'хороший')
+check('−контроль: знаки 5,5, но сторона 900 → не «заведомо» (хороший)', K.verdict(dict(f0, short_side=900, glyph_h=5.5, n_glyphs=40), RULES)['verdict'] == 'хороший')
+check('−контроль: сторона 450, знаки 5,5, но знаков меньше 20 (не судим) → без «заведомо»', 'small_certain' not in {x['key'] for x in K.verdict(dict(f0, short_side=450, glyph_h=5.5, n_glyphs=12), RULES)['flags']})
+
+# одна главная причина; зависимые от размытия гасятся
+dm = K.verdict(dict(f0, edge_w_px=4.0, blur_ratio=1.5, n_big=3, second_share=0.4, main_share=0.5), RULES)
+km = {x['key'] for x in dm['flags']}
+check('размыто: «не один план» и «чернила вне главного» погашены, главная — «размыто»', dm['verdict'] == 'плохой' and dm['main'] == 'размыто' and not (km & {'multi_plan', 'ink_outside'}), '%s %s' % (dm['main'], sorted(km)))
+dn = K.verdict(dict(f0, n_big=3, second_share=0.4, main_share=0.5), RULES)
+check('−контроль: без размытия те же признаки не гасятся (два плана — «плохой»)', dn['verdict'] == 'плохой' and 'multi_plan' in {x['key'] for x in dn['flags']}, str(dn['flags']))
+
+# «нет цифр»: грубый мягкий по числу знаков; точный — по читателю подписей
+dg = K.verdict(dict(f0, n_glyphs=10), RULES)
+check('нет цифр (грубо): мало знаков → один мягкий → «граница», в причине слово «грубая»', dg['verdict'] == 'граница' and 'грубая' in dg['reasons'], dg['reasons'])
+de = K.verdict(dict(f0, n_glyphs=60), RULES, 0)
+check('нет цифр (точно): читатель подписей нашёл 0 → флаг есть, слово «точный»', 'no_digits' in {x['key'] for x in de['flags']} and 'точный' in de['reasons'], de['reasons'])
+dp = K.verdict(dict(f0, n_glyphs=10), RULES, 7)
+check('читатель нашёл 7 подписей → грубая оценка не применяется', 'no_digits' not in {x['key'] for x in dp['flags']} and dp['verdict'] == 'хороший', str(dp['flags']))
+
+# пометка «предварительно» у плохого; у остальных пусто
+check('плохой по виду — пометка «плохой по виду — предварительно», у хорошего/границы пометки нет', ds['note'] == 'плохой по виду — предварительно' and dg['note'] == '' and K.verdict(f0, RULES)['note'] == '')
+
+# чёрные поля скриншота срезаются: поля ≠ «обрезан» и ≠ «чернила вне главного»
+bars = cv2.copyMakeBorder(base, 0, 0, 120, 120, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+bars = cv2.copyMakeBorder(bars, 90, 90, 0, 0, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+dBr, kBr = keys(bars)
+check('чёрные поля скриншота: срезаны (bars_px > 0), ложного «обрезан»/«чернила вне главного» нет, лист «хороший»',
+      min(dBr['features']['bars_px']) > 50 and not (kBr & {'cut', 'ink_outside', 'multi_plan'}) and dBr['verdict'] == 'хороший', '%s %s %s' % (dBr['features']['bars_px'], sorted(kBr), dBr['verdict']))
+nostrip = copy.deepcopy(RULES)
+nostrip['border_strip']['enabled'] = False
+dBn = K.classify_image(bars, nostrip)
+check('−контроль: срез выключен — поля считаются чернилами (флагов больше или признаки хуже)', dBn['features']['bars_px'] == [0, 0, 0, 0] and
+      ({x['key'] for x in dBn['flags']} - kBr or dBn['features']['edge_run'] > dBr['features']['edge_run']), '%s %s' % (sorted({x['key'] for x in dBn['flags']}), dBn['features']['edge_run']))
+check('чистый лист: чёрных полей нет (bars_px = 0)', f0['bars_px'] == [0, 0, 0, 0], str(f0['bars_px']))
 
 # заморозка: лист из списка в выборку не попадает; сумма не сошлась — отказ
 with tempfile.TemporaryDirectory() as td:
@@ -210,6 +256,20 @@ with tempfile.TemporaryDirectory() as td:
     except ValueError:
         refused = True
     check('−контроль: заголовок не наш → отказ, файл не тронут', refused and open(badtsv, encoding='utf-8').read() == 'лист\tдругое\nkazan-1\tx\n')
+    oldtsv = os.path.join(td, 'staryj.tsv')
+    old_hdr = '\t'.join(K.COLS[:-2])               # заголовок редакции 1 (без «главная», «пометка»)
+    open(oldtsv, 'w', encoding='utf-8').write(old_hdr + '\n')
+    try:
+        K.dopisat(idx, oldtsv, nofrozen)
+        refused_old = False
+    except ValueError as e:
+        refused_old = 'редакция 2' in str(e)
+    check('−контроль: таблица ред.1 (старый заголовок) → отказ с подсказкой про полный прогон, файл не тронут', refused_old and open(oldtsv, encoding='utf-8').read() == old_hdr + '\n')
+    check('таблица ред.2: два последних столбца — «главная», «пометка»; у плохого заполнены', K.COLS[-2:] == ['главная', 'пометка'] and rows3[2]['главная'] != '' and rows3[2]['пометка'] == 'плохой по виду — предварительно',
+          '%s %s' % (K.COLS[-2:], rows3[2]['главная']))
+    lab = os.path.join(td, 'podpisi.tsv')
+    open(lab, 'w', encoding='utf-8').write('лист\tподписей\nkazan-1\t0\nkazan-2\t9\n')
+    check('читатель подписей: файл --podpisi читается (лист → число)', K.load_labels(lab) == {'kazan-1': 0, 'kazan-2': 9} and K.load_labels(None) is None, str(K.load_labels(lab)))
 
 print('\nИТОГО: %d проверок, красных %d' % (n, len(fails)))
 sys.exit(1 if fails else 0)

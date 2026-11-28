@@ -6,7 +6,8 @@
 Ответ — не балл, а флаги с причиной словами и числом. «Плохой» = любой ЖЁСТКИЙ флаг или два МЯГКИХ. Пороги — rules/kachestvo-lista.json (у каждого «откуда»).
 
   python kachestvo_lista.py features <картинка>             → признаки и вердикт одного листа
-  python kachestvo_lista.py run <index.csv> <out.tsv> [--zamorozheno <папка>]  → таблица по всем листам индекса (только чтение картинок)
+  python kachestvo_lista.py run <index.csv> <out.tsv> [--zamorozheno <папка>] [--podpisi <tsv: лист, подписей>]  → таблица по всем листам индекса (только чтение картинок);
+      --podpisi — число подписей, найденных читателем подписей (где лист уже прочитан): ноль подписей = точный флаг «нет цифр», иначе грубая оценка по числу знаков
   python kachestvo_lista.py dopisat <index.csv> <kachestvo.tsv> [--zamorozheno <папка>]  → только НОВЫЕ листы (нет в таблице по «лист») дописать в конец;
       старые строки не трогает, пишет атомарно (временный файл рядом + os.replace), второй запуск подряд — 0 новых; index.csv только читает
 
@@ -63,16 +64,48 @@ def _runs(mask1d, gap):
     return best
 
 
-def features(bgr):
-    """→ dict признаков листа (числа). bgr — картинка как есть (uint8, 3 канала)."""
+def strip_dark_bars(bgr, cfg):
+    """Срезает сплошные ЧЁРНЫЕ полосы по краям кадра (поля скриншота телефона, чёрная рамка): это не чертёж, но считались толстыми чернилами
+    («обрезан», «чернила вне главного», «два плана» — разбор снятых листов 28.11: kazan-13752938, kazan-7852938). Полоса — строки/столбцы,
+    где ≥ cfg.share пикселей темнее cfg.dark (чистый чёрный), толщиной ≥ cfg.min_frac стороны (стена листа тоньше и не чисто чёрная).
+    → (картинка без полос, [сверху, снизу, слева, справа] в точках)"""
+    if not cfg or not cfg.get('enabled', True):
+        return bgr, [0, 0, 0, 0]
+    g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    cut = []
+    for axis in (1, 0):                        # сперва строки (верх/низ), потом столбцы (лево/право)
+        dark = (g < cfg['dark']).mean(axis=axis) >= cfg['share']
+        n = len(dark)
+        a = 0
+        while a < n and dark[a] and a < cfg['max_frac'] * n:
+            a += 1
+        b = 0
+        while b < n and dark[n - 1 - b] and b < cfg['max_frac'] * n:
+            b += 1
+        if a < max(6, cfg['min_frac'] * n):
+            a = 0
+        if b < max(6, cfg['min_frac'] * n):
+            b = 0
+        cut += [a, b]
+        if axis == 1:
+            g = g[a:n - b, :]
+            bgr = bgr[a:n - b, :]
+        else:
+            bgr = bgr[:, a:n - b]
+    return np.ascontiguousarray(bgr), cut
+
+
+def features(bgr, strip=None):
+    """→ dict признаков листа (числа). bgr — картинка как есть (uint8, 3 канала). strip — настройки среза чёрных полей (rules.border_strip); None — не срезать."""
     h0, w0 = bgr.shape[:2]
     s = min(1.0, MAX_SIDE / float(max(h0, w0)))
     if s < 1.0:
         bgr = cv2.resize(bgr, (int(round(w0 * s)), int(round(h0 * s))), interpolation=cv2.INTER_AREA)
+    bgr, bars = strip_dark_bars(bgr, strip)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     h, w = gray.shape
     long_, short_ = max(h, w), min(h, w)
-    f = {'w': w0, 'h': h0, 'short_side': min(w0, h0), 'scale': round(s, 4)}
+    f = {'w': w0, 'h': h0, 'short_side': min(w0, h0), 'scale': round(s, 4), 'bars_px': [int(round(x / s)) for x in bars]}
 
     # фон: закрытие по большому ядру убирает тёмные чернила, остаётся «бумага» с её тенями
     k = max(15, int(0.03 * long_)) | 1
@@ -193,8 +226,8 @@ def _fmt(x):
     return ('%g' % x) if isinstance(x, (int, float)) else str(x)
 
 
-def flags(f, rules):
-    """→ список {key, kind: hard|soft, why} — по каждому включённому признаку, чей порог пробит. Порог и «откуда» — в rules[key]"""
+def flags(f, rules, n_labels=None):
+    """→ список {key, kind: hard|soft|info, why} — по каждому включённому признаку, чей порог пробит. Порог и «откуда» — в rules[key]"""
     out = []
     r = rules['flags']
 
@@ -237,15 +270,27 @@ def flags(f, rules):
     if f['tex_share'] >= r['not_drawing']['min_tex_share'] and f['bg_range'] >= r['not_drawing']['min_bg_range']:
         add('not_drawing', 'не плоский чертёж (3D, рендер или фото с тенями): текстуры %s%% вдали от линий, фон неровный %s (граница: %s%% и %s)' % (
             _fmt(round(100 * f['tex_share'], 1)), _fmt(f['bg_range']), _fmt(round(100 * r['not_drawing']['min_tex_share'], 1)), _fmt(r['not_drawing']['min_bg_range'])))
-    if f['n_glyphs'] < r['no_text']['min_glyphs']:
-        add('no_text', 'почти нет знаков: %d мелких значков (нужно ≥ %d) — подписей и размеров не видно' % (f['n_glyphs'], r['no_text']['min_glyphs']))
+    sc = r['small_certain']
+    if f['short_side'] < sc['max_short_side'] and f['n_glyphs'] >= sc['min_glyphs_to_judge'] and 0 < f['glyph_h'] < sc['max_glyph_h']:
+        add('small_certain', 'заведомо мелко: короткая сторона %d точек (нужно ≥ %d) и знаки %s точек высотой (нужно ≥ %s) — цифр не разобрать' % (
+            f['short_side'], sc['max_short_side'], _fmt(f['glyph_h']), _fmt(sc['max_glyph_h'])))
+    nd = r['no_digits']
+    if n_labels is not None:                     # лист уже прочитан читателем подписей: точный ответ (число найденных подписей)
+        if n_labels == 0:
+            add('no_digits', 'нет цифр: читатель подписей не нашёл на листе ни одной подписи (точный ответ)')
+    elif f['n_glyphs'] < nd['min_glyphs']:       # листа не читали — ГРУБАЯ оценка по числу мелких значков
+        add('no_digits', 'цифр, скорее всего, нет: мелких знаков %d (нужно ≥ %d) — грубая оценка по числу значков, не точная' % (f['n_glyphs'], nd['min_glyphs']))
     return out
 
 
-def verdict(f, rules):
-    """→ {'verdict': 'хороший'|'плохой'|'граница', 'flags': [...], 'reasons': 'слова'}.
-    плохой = любой жёсткий флаг или ≥ rules.soft_to_bad мягких; граница = ровно один мягкий (глаз смотрит такие отдельно)"""
-    fl = flags(f, rules)
+def verdict(f, rules, n_labels=None):
+    """→ {'verdict': 'хороший'|'плохой'|'граница', 'flags': [...], 'reasons': 'слова', 'main': 'главная причина', 'note': 'пометка'}.
+    Редакция 2 (решение Fable 28.11 по слепому глазу): флаги kind=info («справка») в вердикт не идут; зависимые от «размыто» («не один план», «чернила вне главного»)
+    гасятся; плохой = любой жёсткий флаг или ≥ rules.soft_to_bad мягких; граница = ровно один мягкий; главная причина — одна, по порядку rules.main_order."""
+    fl = flags(f, rules, n_labels)
+    keys = {x['key'] for x in fl}
+    if keys & set(rules.get('blur_keys', [])):
+        fl = [x for x in fl if x['key'] not in rules.get('suppressed_by_blur', [])]
     hard = [x for x in fl if x['kind'] == 'hard']
     soft = [x for x in fl if x['kind'] == 'soft']
     if hard or len(soft) >= rules['soft_to_bad']:
@@ -254,13 +299,23 @@ def verdict(f, rules):
         v = 'граница'
     else:
         v = 'хороший'
-    return {'verdict': v, 'flags': fl, 'reasons': '; '.join(x['why'] for x in fl)}
+    counted = [x['key'] for x in fl if x['kind'] in ('hard', 'soft')]
+    main = ''
+    for k in rules.get('main_order', []):
+        if k in counted:
+            main = rules['groups'].get(k, k)
+            break
+    if not main and counted:
+        main = rules['groups'].get(counted[0], counted[0])
+    why = ['справка: ' + x['why'] if x['kind'] == 'info' else x['why'] for x in fl]
+    return {'verdict': v, 'flags': fl, 'reasons': '; '.join(why), 'main': main if v != 'хороший' else '',
+            'note': rules.get('note_bad', '') if v == 'плохой' else ''}
 
 
-def classify_image(bgr, rules=None):
+def classify_image(bgr, rules=None, n_labels=None):
     rules = rules or load_rules()
-    f = features(bgr)
-    d = verdict(f, rules)
+    f = features(bgr, rules.get('border_strip'))
+    d = verdict(f, rules, n_labels)
     d['features'] = f
     return d
 
@@ -317,10 +372,26 @@ def sheet_name(row):
 
 FEATURE_COLS = ['short_side', 'n_glyphs', 'glyph_h', 'stroke', 'edge_w_px', 'blur_ratio', 'skew_deg', 'persp', 'bg_range', 'paper_sat',
                 'edge_run', 'margin', 'main_share', 'second_share', 'n_big', 'sat_share', 'tex_share', 'tone_share', 'ink_share']
-COLS = ['лист', 'вердикт', 'причины', 'старая_метка', 'вид_листа', 'флаги', 'заморожен'] + FEATURE_COLS
+COLS = ['лист', 'вердикт', 'причины', 'старая_метка', 'вид_листа', 'флаги', 'заморожен'] + FEATURE_COLS + ['главная', 'пометка']   # ред.2: + главная причина, пометка
 
 
-def _row(r, root, rules, frozen):
+def load_labels(path):
+    """таблица читателя подписей: лист → число найденных подписей (TSV/CSV, столбцы «лист» и «подписей»; можно не давать)"""
+    if not path:
+        return None
+    out = {}
+    with open(path, encoding='utf-8', newline='') as fi:
+        text = fi.read()
+    dl = '\t' if '\t' in text.split('\n', 1)[0] else ','
+    for r in csv.DictReader(text.splitlines(), delimiter=dl):
+        try:
+            out[r['лист']] = int(r['подписей'])
+        except (KeyError, ValueError):
+            pass
+    return out
+
+
+def _row(r, root, rules, frozen, labels=None):
     """строка таблицы для листа индекса; None — листа нет на диске (картинки нет)"""
     p = os.path.join(root, r['папка'], sheet_name(r), r['plan_file'])
     if not os.path.exists(p):
@@ -328,14 +399,14 @@ def _row(r, root, rules, frozen):
     fz = 'да' if sheet_name(r) in frozen else ''
     img = cv2.imread(p, cv2.IMREAD_COLOR)
     if img is None:
-        return [sheet_name(r), 'нет', 'картинка не читается', r.get('качество', ''), r.get('вид_листа', ''), '', fz] + [''] * len(FEATURE_COLS)
-    d = classify_image(img, rules)
+        return [sheet_name(r), 'нет', 'картинка не читается', r.get('качество', ''), r.get('вид_листа', ''), '', fz] + [''] * len(FEATURE_COLS) + ['', '']
+    d = classify_image(img, rules, (labels or {}).get(sheet_name(r)))
     f = d['features']
     return [sheet_name(r), d['verdict'], d['reasons'], r.get('качество', ''), r.get('вид_листа', ''),
-            ','.join(x['key'] for x in d['flags']), fz] + [f.get(c, '') for c in FEATURE_COLS]
+            ','.join(x['key'] for x in d['flags']), fz] + [f.get(c, '') for c in FEATURE_COLS] + [d['main'], d['note']]
 
 
-def run(index_csv, out_tsv, frozen_dir=None, base=None):
+def run(index_csv, out_tsv, frozen_dir=None, base=None, labels=None):
     rules = load_rules()
     base = base or os.path.dirname(os.path.abspath(index_csv))
     root = os.path.dirname(base)
@@ -349,7 +420,7 @@ def run(index_csv, out_tsv, frozen_dir=None, base=None):
         for r in rows:
             if r.get('дубль_от'):
                 continue
-            row = _row(r, root, rules, frozen)
+            row = _row(r, root, rules, frozen, labels)
             if row is None:
                 continue
             n += 1
@@ -360,7 +431,7 @@ def run(index_csv, out_tsv, frozen_dir=None, base=None):
     print('листов: %d, посчитано: %d → %s' % (n, ok, out_tsv))
 
 
-def dopisat(index_csv, tsv, frozen_dir=None, base=None):
+def dopisat(index_csv, tsv, frozen_dir=None, base=None, labels=None):
     """Режим «только новые»: считает листы индекса, которых ещё нет в tsv (по столбцу «лист»), и дописывает их в конец.
     Старые строки не пересчитываются и не меняются (байт в байт). Пишет атомарно: копия + новые строки во временный файл рядом → os.replace.
     Нет новых — файл не трогается (второй запуск подряд — 0). index.csv только читается. Возвращает число дописанных строк."""
@@ -376,7 +447,8 @@ def dopisat(index_csv, tsv, frozen_dir=None, base=None):
             hdr = next(rd, None)
             if hdr is not None:
                 if hdr != COLS:
-                    raise ValueError('заголовок %s не совпадает с таблицей программы — не дописываю' % tsv)
+                    raise ValueError('заголовок %s не совпадает с таблицей программы (редакция 2 добавила столбцы «главная», «пометка») — не дописываю; '
+                                     'сначала полный прогон: kachestvo_lista.py run <index.csv> <tsv>' % tsv)
                 head_ok = True
                 have = {x[0] for x in rd if x}
     new = []
@@ -384,7 +456,7 @@ def dopisat(index_csv, tsv, frozen_dir=None, base=None):
         n = sheet_name(r)
         if r.get('дубль_от') or n in have:
             continue
-        row = _row(r, root, rules, frozen)
+        row = _row(r, root, rules, frozen, labels)
         if row is not None:
             new.append(row)
             have.add(n)                      # одно имя дважды в индексе — одна строка
@@ -421,10 +493,10 @@ if __name__ == '__main__':
         print(json.dumps(d, ensure_ascii=False, indent=1))
     elif len(a) >= 3 and a[0] == 'dopisat':
         fz = a[a.index('--zamorozheno') + 1] if '--zamorozheno' in a else None
-        dopisat(a[1], a[2], fz)
+        dopisat(a[1], a[2], fz, labels=load_labels(a[a.index('--podpisi') + 1] if '--podpisi' in a else None))
     elif len(a) >= 3 and a[0] == 'run':
         fz = a[a.index('--zamorozheno') + 1] if '--zamorozheno' in a else None
-        run(a[1], a[2], fz)
+        run(a[1], a[2], fz, labels=load_labels(a[a.index('--podpisi') + 1] if '--podpisi' in a else None))
     else:
         print(__doc__)
         sys.exit(2)
