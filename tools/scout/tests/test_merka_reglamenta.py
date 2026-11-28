@@ -32,7 +32,7 @@ def reg(groups=None, rules=None):
     return {'version': 3, 'decide_by_max': '2026-12-01', 'groups': groups or {}, 'rules': rules or []}
 
 
-def world(registry=None, files=None, threshold=None, settings=None, config=True):
+def world(registry=None, files=None, threshold=None, settings=None, config=True, cfg_patch=None):
     """Мини-репозиторий: правила a.json, реестр, настройки и порог сторожа выключателей, настройки стража (unreviewed_hours)."""
     d = tempfile.mkdtemp(prefix='mk-')
     os.makedirs(os.path.join(d, RULES), exist_ok=True)
@@ -45,6 +45,11 @@ def world(registry=None, files=None, threshold=None, settings=None, config=True)
     json.dump(threshold if threshold is not None else {'max_uncovered': 2, 'known': [RULES + 'a.json#enabled', RULES + 'a.json#nested.on']}, open(os.path.join(d, RULES, 'switch-guard-threshold.json'), 'w'), ensure_ascii=False)
     if config:
         cfg = json.load(open(RG.CONFIG, encoding='utf-8'))
+        for k, v in (cfg_patch or {}).items():                                                                        # None — убрать ключ
+            if v is None:
+                cfg.pop(k, None)
+            else:
+                cfg[k] = v
         json.dump(cfg, open(os.path.join(d, RULES, 'rules-guard.json'), 'w'), ensure_ascii=False)
     return d
 
@@ -116,19 +121,57 @@ def test_small_numbers_are_said_straight():
 
 def test_row5_main_number_is_rule_and_decision_repeats_task_plan_are_reference():
     old = (NOW - datetime.timedelta(days=20)).isoformat()
-    lines = [msg(1, 50), close(1, 40, 'P-072'), msg(2, 30), close(2, 20, 'P-072'), msg(3, 10), close(3, 5, 'P-071'),            # P-072 ×2 → повтор; P-071 ×1 — нет
+    lines = [msg(1, 500), close(1, 495, 'P-072'), msg(2, 300), close(2, 295, 'P-072'), msg(3, 10), close(3, 5, 'P-071'),       # P-072: два сообщения с разрывом 200 мин → повтор; P-071 ×1 — нет
              {'t': 'msg', 'bot': 'tg-remlab', 'id': 7, 'ts': old, 'chat': '1', 'user': 'в', 'nachalo': 'старое'},
              {'t': 'zakryt', 'bot': 'tg-remlab', 'id': 7, 'ts': old, 'adres': 'P-071'},                                       # P-071 вне 14 дней — второго нет
-             msg(8, 9), close(8, 8, 'задача T-20261127-175'), msg(9, 7), close(9, 6, 'задача T-20261127-175'),               # Fable 28.11: повтор и по задаче — считается
-             msg(10, 5), close(10, 4, 'ADR-0494'), msg(11, 3), close(11, 2, 'ADR-0494 пояснение'),                            # и по решению; хвост-пояснение адрес не меняет
+             msg(8, 9), close(8, 8, 'задача T-20261127-175'), msg(9, 7), close(9, 6, 'задача T-20261127-175'),               # Fable 28.11: задача — только справкой
+             msg(10, 400), close(10, 399, 'ADR-0494'), msg(11, 100), close(11, 99, 'ADR-0494 пояснение'),                     # решение: разрыв 300 мин → повтор; хвост-пояснение адрес не меняет
+             msg(14, 90), close(14, 89, 'P-073'), msg(15, 50), close(15, 49, 'P-073'),                                        # P-073 ×2 с разрывом 40 мин → один разговор: не в счёте, в справке
              msg(12, 2), close(12, 1, 'план p-1'), msg(13, 2), close(13, 1, 'план p-2')]                                      # разные планы — не повтор
     r = by(measure(world(), journal(lines)))[5]
-    # Fable 28.11 (второй ответ): в главное число и ✔/✗ — только правило/решение/урок; задача и план — справкой рядом
+    # Fable 28.11: главное число и ✔/✗ — адресов правила/решения/урока с повтором через ≥ 60 мин; задача и план — справкой рядом
     assert r['count'] == 2 and r['status'] == M.NOT_OK and r['by_kind'] == {'правило/решение': 2}, r
-    assert 'в счёте: ADR-0494 ×2' in r['note'] and 'P-072 ×2' in r['note'], r
+    assert r['multi_count'] == 3 and r['one_talk'] == 1 and r['gap_min'] == 60, r
+    assert 'в счёте: ADR-0494 ×2' in r['note'] and 'P-072 ×2' in r['note'] and 'наибольший разрыв 3.3 ч' in r['note'], r      # разрыв P-072 — 200 мин
+    assert 'справка, один разговор (разрыв < 60 мин), на ✔/✗ не влияет: P-073 ×2' in r['note'] and 'наибольший разрыв 40 мин' in r['note'], r
     assert r['ref_count'] == 1 and r['ref_by_kind'] == {'задача': 1} and 'справка, не влияет на ✔/✗: задача T-20261127-175 ×2' in r['note'], r
     assert 'P-071' not in r['note'] and 'план' not in r['note'], r                                                          # одиночные и вне окна — нигде
-    assert 'СПРАВКА рядом' in r['denominator'] and 'повторы по задаче/плану/прочим — 1 (задача 1)' in r['denominator'], r
+    assert 'СПРАВКА рядом' in r['denominator'] and 'с ≥2 сообщениями вообще — 3 (из них один разговор — 1)' in r['denominator'], r
+    assert 'повторы по задаче/плану/прочим — 1 (задача 1)' in r['denominator'] and '≥ 60 мин (ближе — один разговор): 2' in r['denominator'], r
+
+
+def pair(gap_min, addr='P-072'):
+    """Два сообщения на один адрес, второе пришло через gap_min минут после первого."""
+    return journal([msg(1, 300), close(1, 299, addr), msg(2, 300 - gap_min), close(2, 299 - gap_min, addr)])
+
+
+def test_row5_threshold_59_is_one_talk_60_and_61_are_repeat():
+    for g, rep in ((59, 0), (60, 1), (61, 1)):                                                                              # ≥ 60: ровно 60 — уже повтор
+        r = by(measure(world(), pair(g)))[5]
+        assert r['count'] == rep and r['status'] == (M.NOT_OK if rep else M.OK) and r['multi_count'] == 1 and r['one_talk'] == 1 - rep, (g, r)
+    r = by(measure(world(), pair(59)))[5]
+    assert 'справка, один разговор (разрыв < 60 мин)' in r['note'] and 'в счёте' not in r['note'] and r['value'] == '0', r
+    for a in ('ADR-0494', 'урок 1100'):
+        assert by(measure(world(), pair(59, a)))[5]['count'] == 0 and by(measure(world(), pair(61, a)))[5]['count'] == 1, a
+    # цепочка: 0, 40, 80 мин — каждое ближе 60 к предыдущему → один разговор (разговор = цепочка, а не «от первого»)
+    j = journal([msg(1, 300), close(1, 299, 'P-072'), msg(2, 260), close(2, 259, 'P-072'), msg(3, 220), close(3, 219, 'P-072')])
+    r = by(measure(world(), j))[5]
+    assert r['count'] == 0 and r['one_talk'] == 1 and 'P-072 ×3' in r['note'], r
+    j = journal([msg(1, 300), close(1, 299, 'P-072'), msg(2, 260), close(2, 259, 'P-072'), msg(3, 190), close(3, 189, 'P-072')])    # 40 и 70 мин → два разговора
+    assert by(measure(world(), j))[5]['count'] == 1
+
+
+def test_row5_threshold_is_a_setting_with_default_and_broken_value_says_so():
+    real = json.load(open(RG.CONFIG, encoding='utf-8'))
+    assert real.get('repeat_gap_min') == 60, real                                                                           # боевая настройка: 60 минут
+    assert real.get('_repeat_gap_min'), 'у настройки есть пояснение (_repeat_gap_min)'
+    assert by(measure(world(cfg_patch={'repeat_gap_min': 30}), pair(59)))[5]['count'] == 1                                  # порог 30: 59 мин — уже повтор
+    assert by(measure(world(cfg_patch={'repeat_gap_min': 120}), pair(61)))[5]['count'] == 0                                 # порог 120: 61 мин — один разговор
+    assert by(measure(world(cfg_patch={'repeat_gap_min': None}), pair(61)))[5]['count'] == 1                                # ключа нет → 60 по умолчанию
+    assert by(measure(world(cfg_patch={'repeat_gap_min': None}), pair(59)))[5]['count'] == 0
+    assert by(measure(world(config=False), pair(61)))[5]['count'] == 1                                                      # нет настроек стража → 60
+    for bad in (0, -5, 'час', True, [60]):                                                                                   # не число / не положительное → источник сломан, код 3, а не тихие 60
+        assert_broken(measure(world(cfg_patch={'repeat_gap_min': bad}), pair(61)), (5,), 'repeat_gap_min')
 
 
 def test_task_and_plan_repeats_alone_do_not_move_row5_mark():
@@ -146,7 +189,7 @@ def test_task_and_plan_repeats_alone_do_not_move_row5_mark():
 
 def test_lesson_address_by_prefix_counts_in_row5_and_row4():
     """«урок N» — по префиксу, на синтетическом журнале (живой журнал такой адрес пока не принимает → на живом ноль)."""
-    lines = [msg(1, 50), close(1, 45, 'урок 1100'), msg(2, 40), close(2, 30, 'урок 1100 пояснение'), msg(3, 20), close(3, 15, 'урок 1101')]
+    lines = [msg(1, 500), close(1, 495, 'урок 1100'), msg(2, 300), close(2, 290, 'урок 1100 пояснение'), msg(3, 20), close(3, 15, 'урок 1101')]
     res = measure(world(), journal(lines))
     r = by(res)
     assert r[5]['count'] == 1 and r[5]['status'] == M.NOT_OK and r[5]['by_kind'] == {'урок': 1} and 'в счёте: урок 1100 ×2' in r[5]['note'], r[5]
@@ -168,7 +211,7 @@ def test_razobrano_is_not_closing_row4_and_is_blind_spot_in_row5():
     assert r[5]['status'] == M.OK and r[5]['count'] == 0 and r[5]['blind'] == 3, r[5]                                  # одинаковый текст трёх «разобрано» — НЕ повтор
     assert 'СЛЕПОЕ ПЯТНО' in r[5]['denominator'] and 'без адреса 3 из 3' in r[5]['denominator'], r[5]
     assert M.exit_code(res, check=True) == 0
-    mixed = only + [msg(4, 80), close(4, 70, 'P-072'), msg(5, 60), close(5, 50, 'P-072')]                                 # 3 «разобрано» + два P-072 по 10 мин
+    mixed = only + [msg(4, 300), close(4, 290, 'P-072'), msg(5, 200), close(5, 190, 'P-072')]                             # 3 «разобрано» + два P-072 по 10 мин, разрыв 100 мин
     r = by(measure(world(), journal(mixed)))
     assert r[4]['status'] == M.OK and r[4]['closed'] == 2 and abs(r[4]['median_sec'] - 600) < 1e-6 and r[4]['cheap'] == 3, r[4]   # медиана только по P-072 (10 мин), не по 5 строкам
     assert r[5]['count'] == 1 and r[5]['blind'] == 3 and 'P-072 ×2' in r[5]['note'], r[5]

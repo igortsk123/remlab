@@ -10,8 +10,9 @@
   3. сообщений владельца без разбора дольше 2 ч — журнал сообщений владельца (`zhurnal_vladeltsa`) · цель 0
   4. время от слова владельца до закрытия строки — МЕДИАНА только по строкам с адресом работы (P-/ADR-/задача/план) — тот же журнал (msg → zakryt) · цель меньше часа;
      «разобрано» без адреса — НЕ закрытие, а «прочитано» (Fable 28.11): в медиану не входит, печатается числом «закрыто словом «разобрано»: N из M»
-  5. повторных поправок владельца по одному правилу/решению/уроку — журнал: строки, закрытые ОДНИМ И ТЕМ ЖЕ адресом правила P-, решения ADR-, урока (≥ 2 за 14 дней) · цель 0;
-     повторы по задаче, плану и прочим адресам — справкой рядом, на главное число и ✔/✗ не влияют; «разобрано» без адреса — числом как СЛЕПОЕ ПЯТНО строки 5, по похожести текста повторы не ищем (Fable 28.11)
+  5. повторных поправок владельца по одному правилу/решению/уроку — считаем АДРЕСА: адрес правила P-, решения ADR-, урока, на который закрыты ≥ 2 сообщения за 14 дней, а два из них разделены
+     ≥ `repeat_gap_min` минут (по приходу; настройка в rules-guard.json, по умолчанию 60) · цель 0. Ближе порога — один разговор, не повтор (`P-072` ×2 подряд — одна поправка); такие адреса и адреса с ≥ 2 сообщениями
+     вообще — справкой рядом. Повторы по задаче, плану и прочим адресам — справкой рядом, на ✔/✗ не влияют; «разобрано» без адреса — числом как СЛЕПОЕ ПЯТНО строки 5, по похожести текста повторы не ищем (Fable 28.11)
   6. ложных блокировок гейта у чужих сессий — счётчика НЕТ → «не меряется: нет источника» + какой счётчик завести (не ноль и не прочерк)
 
 У КАЖДОЙ СТРОКИ — знаменатель («из скольких») и срок/окно. Журнал сообщений живёт с 27.11: строки 3–5 считаются на малом числе — это печатается прямо в строке.
@@ -25,7 +26,7 @@
   python tools/ops/merka_reglamenta.py                  # шесть строк + знаменатели
   python tools/ops/merka_reglamenta.py --check          # rc=1, если снятая строка не в цели
   python tools/ops/merka_reglamenta.py --json out.json  # + таблица в файл
-Числа, сроки и пути — `tools/scout/rules/rules-guard.json` (journal_path, unreviewed_hours) и константы-цели ниже (цели — из таблицы Fable, не настройка). Стандартная библиотека."""
+Числа, сроки и пути — `tools/scout/rules/rules-guard.json` (journal_path, unreviewed_hours, repeat_gap_min) и константы-цели ниже (цели — из таблицы Fable, не настройка). Стандартная библиотека."""
 from __future__ import annotations
 
 import argparse
@@ -47,6 +48,7 @@ OFF_MAX = 20                                   # выключенных не б�
 OFF_DEADLINE = datetime.date(2026, 12, 12)
 MEDIAN_TARGET_MIN = 60                         # «меньше часа»
 REPEAT_DAYS = 14                               # «0 за две недели»
+REPEAT_GAP_MIN = 60                            # по умолчанию; настройка — `repeat_gap_min` в rules-guard.json (там и пояснение): два сообщения на один адрес ближе этого — один разговор, не повтор (Fable 28.11)
 MAIN_KINDS = ('правило/решение', 'урок')       # повторы только по этим видам адреса идут в главное число и ✔/✗ строки 5 (Fable 28.11)
 CODE_ADDR = re.compile(r'^(P-\d{3}|ADR-\d{4})\b')   # адрес правила / решения в `adres` закрытой строки журнала
 GATE_LOG = '~/.local/state/remlab/gate-blocks.jsonl'   # счётчика ещё НЕТ: путь и формат — предложение (см. GATE_PROPOSAL); если файл появится, строка 6 начнёт мериться
@@ -216,10 +218,23 @@ def row4(rows, err, info, now: datetime.datetime) -> dict:
                % (len(closed), len(rows), small, said, len(pend), _dur(max(ages)) if ages else '—', _dur(allm)), target, '', median_sec=med, closed=len(closed), total=len(rows), cheap=cheap)
 
 
-def row5(rows, err, info, now: datetime.datetime) -> dict:
+def talks(msgs, gap_sec: float):
+    """→ (разговоров, наибольший разрыв между соседними по приходу сообщениями, сек). Разговор = цепочка сообщений, где каждое пришло позже предыдущего меньше чем через gap_sec;
+    разрыв ≥ gap_sec открывает новый разговор. Сообщения без времени прихода в разрывы не входят."""
+    ts = sorted(t for t in (_ts(r) for r in msgs) if t)
+    gaps = [(b - a).total_seconds() for a, b in zip(ts, ts[1:])]
+    return 1 + sum(1 for g in gaps if g >= gap_sec), (max(gaps) if gaps else 0.0)
+
+
+def row5(rows, err, info, now: datetime.datetime, gap_min: float = REPEAT_GAP_MIN) -> dict:
     name, target = 'повторных поправок владельца по одному правилу/решению/уроку', 'цель 0 за %d дн.' % REPEAT_DAYS
     if err:
         return broken(5, name, err, target)
+    if not isinstance(gap_min, (int, float)) or isinstance(gap_min, bool) or gap_min <= 0:
+        return broken(5, name, 'настройка repeat_gap_min в rules-guard.json — не положительное число (%r)' % (gap_min,), target)
+    gap_sec = float(gap_min) * 60.0
+    # Fable 28.11 (третий ответ): считаем АДРЕСА, не сообщения. Повтор = два сообщения на один адрес с разрывом ≥ gap_min (иначе один разговор: `P-072` ×2 подряд — одна поправка).
+    # Главное число и ✔/✗ — адресов правила/решения/урока с повтором через ≥ gap_min; рядом справкой — адресов с ≥2 сообщениями вообще, и повторы по задаче/плану/прочим.
     # Fable 28.11 (второй ответ): главное число и ✔/✗ — ТОЛЬКО повторы по правилу P-, решению ADR-, уроку; повторы по задаче, плану и прочим адресам — справкой рядом, на ✔/✗ не влияют.
     # «разобрано» без адреса — числом как слепое пятно, по похожести текста не считаем
     since = now - datetime.timedelta(days=REPEAT_DAYS)
@@ -235,8 +250,11 @@ def row5(rows, err, info, now: datetime.datetime) -> dict:
     stamps = [t for t in (_ts(r) for r in rows) if t]
     days = (now - min(stamps)).total_seconds() / 86400.0 if stamps else 0.0
     small = ' · МАЛОЕ ЧИСЛО: журнал идёт %.1f сут из %d — «0» ещё ничего не доказывает' % (days, REPEAT_DAYS) if days < REPEAT_DAYS else ''
-    main = {k: v for k, v in rep.items() if addr_kind(k) in MAIN_KINDS}
-    ref = {k: v for k, v in rep.items() if k not in main}
+    multi = {k: v for k, v in rep.items() if addr_kind(k) in MAIN_KINDS}                 # адресов правила/решения/урока с ≥2 сообщениями (справка)
+    ref = {k: v for k, v in rep.items() if k not in multi}                               # то же по задаче/плану/прочим (справка)
+    info_t = {k: talks(v, gap_sec) for k, v in multi.items()}
+    main = {k: v for k, v in multi.items() if info_t[k][0] >= 2}                         # повтор через ≥ gap_min — в счёте
+    one = {k: v for k, v in multi.items() if k not in main}                              # ≥2 сообщений, но один разговор
     kinds_main, kinds_ref = {}, {}
     for k in main:
         kinds_main[addr_kind(k)] = kinds_main.get(addr_kind(k), 0) + 1
@@ -246,16 +264,22 @@ def row5(rows, err, info, now: datetime.datetime) -> dict:
     def split(kinds, order):
         return ', '.join('%s %d' % (kd, kinds[kd]) for kd in order if kd in kinds) or 'нет'
 
-    def lst(d):
-        return '; '.join('%s ×%d (№%s)' % (k, len(v), ','.join(str(r['id']) for r in v[:5])) for k, v in sorted(d.items()))
-    note = ('справка, не влияет на ✔/✗: ' + lst(ref)) if ref else ''
+    def lst(d, with_gap=False):
+        return '; '.join('%s ×%d (№%s%s)' % (k, len(v), ','.join(str(r['id']) for r in v[:5]), (', наибольший разрыв %s' % _dur(info_t[k][1])) if with_gap else '') for k, v in sorted(d.items()))
+    parts = []
     if main:
-        note = 'в счёте: ' + lst(main) + ('; ' + note if note else '')
+        parts.append('в счёте: ' + lst(main, True))
+    if one:
+        parts.append('справка, один разговор (разрыв < %g мин), на ✔/✗ не влияет: %s' % (gap_min, lst(one, True)))
+    if ref:
+        parts.append('справка, не влияет на ✔/✗: ' + lst(ref))
+    note = '; '.join(parts)
     return row(5, name, OK if not main else NOT_OK, str(len(main)),
-               'из %d закрытых строк за %d дн. (с адресом работы %d); в счёте — адресов с ≥2 строками: %d (%s)%s; СПРАВКА рядом (на ✔/✗ не влияет): повторы по задаче/плану/прочим — %d (%s); '
+               'из %d закрытых строк за %d дн. (с адресом работы %d); в счёте — адресов правила/решения/урока, где два сообщения разделены ≥ %g мин (ближе — один разговор): %d (%s)%s; '
+               'СПРАВКА рядом (на ✔/✗ не влияет): адресов правила/решения/урока с ≥2 сообщениями вообще — %d (из них один разговор — %d); повторы по задаче/плану/прочим — %d (%s); '
                'СЛЕПОЕ ПЯТНО: закрыто словом «разобрано» без адреса %d из %d — повторы среди них не считаются (по похожести текста не ищем)'
-               % (len(closed), REPEAT_DAYS, len(closed) - blind, len(main), split(kinds_main, ('правило/решение', 'урок')), small, len(ref), split(kinds_ref, ('задача', 'план', 'другое')), blind, len(closed)),
-               target, note, count=len(main), ref_count=len(ref), closed=len(closed), blind=blind, by_kind=kinds_main, ref_by_kind=kinds_ref)
+               % (len(closed), REPEAT_DAYS, len(closed) - blind, gap_min, len(main), split(kinds_main, ('правило/решение', 'урок')), small, len(multi), len(one), len(ref), split(kinds_ref, ('задача', 'план', 'другое')), blind, len(closed)),
+               target, note, count=len(main), multi_count=len(multi), one_talk=len(one), ref_count=len(ref), closed=len(closed), blind=blind, gap_min=gap_min, by_kind=kinds_main, ref_by_kind=kinds_ref)
 
 
 def row6(now: datetime.datetime) -> dict:
@@ -292,9 +316,10 @@ def measure(root: str = ROOT, journal: str | None = None, now: datetime.datetime
         cfg = None
         cfg_err = str(e)
     hours = float(cfg['unreviewed_hours']) if cfg else 2.0
+    gap_min = cfg.get('repeat_gap_min', REPEAT_GAP_MIN) if cfg else REPEAT_GAP_MIN       # порог «один разговор / повтор» — в rules-guard.json; нет ключа/файла — 60
     jpath = journal or os.environ.get('OWNER_JOURNAL') or (cfg['journal_path'] if cfg else ZV.DEFAULT_PATH)
     rows, jerr, jinfo = load_journal(jpath)
-    out = [row1(root, today), row2(root, today), row3(rows, jerr, jinfo, now, hours), row4(rows, jerr, jinfo, now), row5(rows, jerr, jinfo, now), row6(now)]
+    out = [row1(root, today), row2(root, today), row3(rows, jerr, jinfo, now, hours), row4(rows, jerr, jinfo, now), row5(rows, jerr, jinfo, now, gap_min), row6(now)]
     if cfg is None:
         out[2]['note'] = (out[2]['note'] + '; ' if out[2]['note'] else '') + 'настройки стража не читаются (%s) — порог 2 ч взят по умолчанию' % cfg_err
     return {'now': now.isoformat(), 'today': today.isoformat(), 'journal': jinfo, 'rows': out}
