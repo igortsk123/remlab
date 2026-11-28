@@ -386,6 +386,12 @@ def collect(paths: list, R: dict | None = None, cr: dict | None = None, recursiv
     return recs
 
 
+def count_bypass_runs(recs: list) -> int:
+    """Кругов с обходом проверки входа: сколько записей (товар × прогон) стартовали с обходом (есть строка `bypass` — ключ «старое происхождение» и др.).
+    ЕДИНСТВЕННЫЙ счёт: его зовут сводка остановок (`summarize`) и страж правил (`tools/ops/rules_guard.py`) — не дублировать (T-175 хвост, Fable proverka-t175-10 § 3)."""
+    return sum(1 for r in recs if any(l['kind'] == 'bypass' for l in r['lines']))
+
+
 def summarize(recs: list, R: dict) -> dict:
     """Счёт по набору: товаров, остановки по номерам (один товар×этап = одна остановка), новые причины (различные ключи), «новых на 10 товаров» = различных новых / товаров × 10."""
     skus = sorted({r['sku'] for r in recs})
@@ -425,7 +431,7 @@ def summarize(recs: list, R: dict) -> dict:
         for st in sorted({l['stage'] for l in r['lines'] if l['kind'] in HARD and l['kind'] != 'manual'}):
             if MANUAL_STAGE not in man and st not in man:
                 unrev.append(f"{r.get('title') or r['sku']}/{st}")
-    bypass_runs = sum(1 for r in recs if any(l['kind'] == 'bypass' for l in r['lines']))
+    bypass_runs = count_bypass_runs(recs)
     per10 = round(len(new) / len(skus) * 10, 2) if skus else 0.0
     per10_hard = round(nh / len(skus) * 10, 2) if skus else 0.0
     return {'products': len(skus), 'product_runs': len(recs), 'clean_products': clean, 'hard_events': hard_ev, 'soft_events': soft_ev, 'consequences': cons,

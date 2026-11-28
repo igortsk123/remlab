@@ -381,9 +381,9 @@ ok(RL.text_key_gaps(REPO) == [], 'реальный репо: сторож чис
 
 print('== файлы правил не про покраску — вне метки (T-175/11: справочник остановок + настройки сторожа тяжёлых слотов; одна смена метки)')
 REAL = RL.load_cfg()
-NOT_PAINT = ('paint-stop-reasons.json', 'heavy-slot-guard.json')
-ok(all(n in (REAL.get('exclude') or []) for n in NOT_PAINT), 'в rules-label.json:exclude оба файла: ' + ', '.join(NOT_PAINT))
-ok(all('tools/scout/rules/' + n not in RL.rule_files(REPO, REAL) for n in NOT_PAINT), 'реальный репо: ни один из двух не входит в набор файлов метки')
+NOT_PAINT = ('paint-stop-reasons.json', 'heavy-slot-guard.json', 'rules-guard.json')   # rules-guard.json — настройки стража правил (T-175 хвост): правка папок прогонов метку набора не меняет
+ok(all(n in (REAL.get('exclude') or []) for n in NOT_PAINT), 'в rules-label.json:exclude все файлы: ' + ', '.join(NOT_PAINT))
+ok(all('tools/scout/rules/' + n not in RL.rule_files(REPO, REAL) for n in NOT_PAINT), 'реальный репо: ни один из них не входит в набор файлов метки')
 ok('не про покраску' in open(RL.CFG_PATH, encoding='utf-8').read(), 'в _about rules-label.json записано правило «файлы правил не про покраску — сразу в exclude»')
 for n in NOT_PAINT:
     X1 = tree('np1-' + n, {'part.json': R, n: {'a': 1}})
