@@ -156,5 +156,60 @@ with tempfile.TemporaryDirectory() as td:
     check('сумма списка не сошлась → отказ', bad)
 check('нет папки заморозки → пустое множество (признаки считаются, выборку не строим)', K.load_frozen('/нет/такой/папки') == set())
 
+# режим «только новые» (dopisat): новый лист дописан; повторный запуск — 0; дубль_от и лист без картинки пропущены; старые строки не тронуты
+import csv  # noqa: E402
+with tempfile.TemporaryDirectory() as td:
+    setdir = os.path.join(td, 'walls', 'set')
+    os.makedirs(setdir)
+    idx = os.path.join(setdir, 'index.csv')
+    tsv = os.path.join(td, 'kachestvo.tsv')
+    nofrozen = os.path.join(td, 'нет-заморозки')
+
+    def put(name, img):
+        os.makedirs(os.path.join(setdir, name), exist_ok=True)
+        cv2.imwrite(os.path.join(setdir, name, 'plan.png'), img)
+
+    def write_index(names, dups=()):
+        with open(idx, 'w', encoding='utf-8', newline='') as fo:
+            w = csv.writer(fo)
+            w.writerow(['city', 'id', 'папка', 'plan_file', 'дубль_от', 'качество', 'вид_листа'])
+            for nm in names:
+                c, i = nm.split('-')
+                w.writerow([c, i, 'set', 'plan.png', 'kazan-1' if nm in dups else '', 'чистая', ''])
+
+    put('kazan-1', base)
+    put('kazan-2', half)
+    put('kazan-3', base)
+    write_index(['kazan-1', 'kazan-2', 'kazan-3', 'kazan-4'], dups=('kazan-3',))     # kazan-3 — дубль, у kazan-4 нет картинки
+    idx_bytes = open(idx, 'rb').read()
+    n1 = K.dopisat(idx, tsv, nofrozen)
+    rows1 = list(csv.DictReader(open(tsv, encoding='utf-8'), delimiter='\t'))
+    check('dopisat: новые листы дописаны (kazan-1, kazan-2), дубль_от и лист без картинки пропущены', n1 == 2 and [r['лист'] for r in rows1] == ['kazan-1', 'kazan-2'], str([r['лист'] for r in rows1]))
+    check('dopisat: вердикты те же, что у classify_image (хороший / мелкий лист)', rows1[0]['вердикт'] == d0['verdict'] and 'small_sheet' in rows1[1]['флаги'], '%s / %s' % (rows1[0]['вердикт'], rows1[1]['флаги']))
+    bytes1 = open(tsv, 'rb').read()
+    n2 = K.dopisat(idx, tsv, nofrozen)
+    check('dopisat: повторный запуск подряд — 0 новых, файл не тронут', n2 == 0 and open(tsv, 'rb').read() == bytes1)
+    put('kazan-5', blur)
+    write_index(['kazan-1', 'kazan-2', 'kazan-3', 'kazan-4', 'kazan-5'], dups=('kazan-3',))
+    idx_bytes = open(idx, 'rb').read()
+    n3 = K.dopisat(idx, tsv, nofrozen)
+    bytes3 = open(tsv, 'rb').read()
+    rows3 = list(csv.DictReader(open(tsv, encoding='utf-8'), delimiter='\t'))
+    check('dopisat: новый лист дописан в конец, старые строки байт в байт', n3 == 1 and bytes3.startswith(bytes1) and [r['лист'] for r in rows3] == ['kazan-1', 'kazan-2', 'kazan-5'], str([r['лист'] for r in rows3]))
+    check('dopisat: размытый новый лист посчитан как плохой', rows3[2]['вердикт'] == 'плохой', rows3[2]['вердикт'])
+    check('dopisat: index.csv только читается (байты те же)', open(idx, 'rb').read() == idx_bytes)
+    check('dopisat: временных файлов рядом не осталось (атомарная запись)', sorted(os.listdir(td)) == ['kachestvo.tsv', 'walls'], str(sorted(os.listdir(td))))
+    full = os.path.join(td, 'full.tsv')
+    K.run(idx, full, nofrozen)
+    check('dopisat даёт те же строки, что полный прогон run (без пересчёта старых)', open(full, 'rb').read() == bytes3)
+    badtsv = os.path.join(td, 'chuzhoy.tsv')
+    open(badtsv, 'w', encoding='utf-8').write('лист\tдругое\nkazan-1\tx\n')
+    try:
+        K.dopisat(idx, badtsv, nofrozen)
+        refused = False
+    except ValueError:
+        refused = True
+    check('−контроль: заголовок не наш → отказ, файл не тронут', refused and open(badtsv, encoding='utf-8').read() == 'лист\tдругое\nkazan-1\tx\n')
+
 print('\nИТОГО: %d проверок, красных %d' % (n, len(fails)))
 sys.exit(1 if fails else 0)

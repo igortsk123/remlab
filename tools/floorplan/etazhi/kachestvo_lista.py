@@ -7,6 +7,8 @@
 
   python kachestvo_lista.py features <картинка>             → признаки и вердикт одного листа
   python kachestvo_lista.py run <index.csv> <out.tsv> [--zamorozheno <папка>]  → таблица по всем листам индекса (только чтение картинок)
+  python kachestvo_lista.py dopisat <index.csv> <kachestvo.tsv> [--zamorozheno <папка>]  → только НОВЫЕ листы (нет в таблице по «лист») дописать в конец;
+      старые строки не трогает, пишет атомарно (временный файл рядом + os.replace), второй запуск подряд — 0 новых; index.csv только читает
 
 Оценщик доворота — готовый tools/floorplan/cleanup.main_angle (второй не пишем); «перспектива» — cleanup.perspective.
 Заморозка (п.7 otvet-72): лист из списков исключения в выборку для глаза/владельцу не попадает (`pick_sample` бросает ValueError)."""
@@ -313,6 +315,26 @@ def sheet_name(row):
     return '%s-%s' % (row['city'], row['id'])
 
 
+FEATURE_COLS = ['short_side', 'n_glyphs', 'glyph_h', 'stroke', 'edge_w_px', 'blur_ratio', 'skew_deg', 'persp', 'bg_range', 'paper_sat',
+                'edge_run', 'margin', 'main_share', 'second_share', 'n_big', 'sat_share', 'tex_share', 'tone_share', 'ink_share']
+COLS = ['лист', 'вердикт', 'причины', 'старая_метка', 'вид_листа', 'флаги', 'заморожен'] + FEATURE_COLS
+
+
+def _row(r, root, rules, frozen):
+    """строка таблицы для листа индекса; None — листа нет на диске (картинки нет)"""
+    p = os.path.join(root, r['папка'], sheet_name(r), r['plan_file'])
+    if not os.path.exists(p):
+        return None
+    fz = 'да' if sheet_name(r) in frozen else ''
+    img = cv2.imread(p, cv2.IMREAD_COLOR)
+    if img is None:
+        return [sheet_name(r), 'нет', 'картинка не читается', r.get('качество', ''), r.get('вид_листа', ''), '', fz] + [''] * len(FEATURE_COLS)
+    d = classify_image(img, rules)
+    f = d['features']
+    return [sheet_name(r), d['verdict'], d['reasons'], r.get('качество', ''), r.get('вид_листа', ''),
+            ','.join(x['key'] for x in d['flags']), fz] + [f.get(c, '') for c in FEATURE_COLS]
+
+
 def run(index_csv, out_tsv, frozen_dir=None, base=None):
     rules = load_rules()
     base = base or os.path.dirname(os.path.abspath(index_csv))
@@ -320,35 +342,76 @@ def run(index_csv, out_tsv, frozen_dir=None, base=None):
     rows = list(csv.DictReader(open(index_csv, encoding='utf-8')))
     frozen = load_frozen(frozen_dir or rules.get('frozen_dir'))
     print('заморожено листов: %d%s' % (len(frozen), '' if frozen else ' (папки/списков нет — выборку для глаза и показа НЕ строить)'))
-    cols = ['лист', 'вердикт', 'причины', 'старая_метка', 'вид_листа', 'флаги', 'заморожен'] + FEATURE_COLS
     n = ok = 0
     with open(out_tsv, 'w', encoding='utf-8', newline='') as fo:
         wr = csv.writer(fo, delimiter='\t')
-        wr.writerow(cols)
+        wr.writerow(COLS)
         for r in rows:
             if r.get('дубль_от'):
                 continue
-            p = os.path.join(root, r['папка'], sheet_name(r), r['plan_file'])
-            if not os.path.exists(p):
+            row = _row(r, root, rules, frozen)
+            if row is None:
                 continue
             n += 1
-            img = cv2.imread(p, cv2.IMREAD_COLOR)
-            if img is None:
-                wr.writerow([sheet_name(r), 'нет', 'картинка не читается', r.get('качество', ''), r.get('вид_листа', ''), '',
-                             'да' if sheet_name(r) in frozen else ''] + [''] * len(FEATURE_COLS))
-                continue
-            d = classify_image(img, rules)
-            f = d['features']
-            wr.writerow([sheet_name(r), d['verdict'], d['reasons'], r.get('качество', ''), r.get('вид_листа', ''),
-                         ','.join(x['key'] for x in d['flags']), 'да' if sheet_name(r) in frozen else ''] + [f.get(c, '') for c in FEATURE_COLS])
-            ok += 1
+            wr.writerow(row)
+            ok += row[1] != 'нет'
             if n % 50 == 0:
                 print('… %d' % n, flush=True)
     print('листов: %d, посчитано: %d → %s' % (n, ok, out_tsv))
 
 
-FEATURE_COLS = ['short_side', 'n_glyphs', 'glyph_h', 'stroke', 'edge_w_px', 'blur_ratio', 'skew_deg', 'persp', 'bg_range', 'paper_sat',
-                'edge_run', 'margin', 'main_share', 'second_share', 'n_big', 'sat_share', 'tex_share', 'tone_share', 'ink_share']
+def dopisat(index_csv, tsv, frozen_dir=None, base=None):
+    """Режим «только новые»: считает листы индекса, которых ещё нет в tsv (по столбцу «лист»), и дописывает их в конец.
+    Старые строки не пересчитываются и не меняются (байт в байт). Пишет атомарно: копия + новые строки во временный файл рядом → os.replace.
+    Нет новых — файл не трогается (второй запуск подряд — 0). index.csv только читается. Возвращает число дописанных строк."""
+    rules = load_rules()
+    base = base or os.path.dirname(os.path.abspath(index_csv))
+    root = os.path.dirname(base)
+    frozen = load_frozen(frozen_dir or rules.get('frozen_dir'))
+    have = set()
+    head_ok = False
+    if os.path.exists(tsv):
+        with open(tsv, encoding='utf-8', newline='') as fi:
+            rd = csv.reader(fi, delimiter='\t')
+            hdr = next(rd, None)
+            if hdr is not None:
+                if hdr != COLS:
+                    raise ValueError('заголовок %s не совпадает с таблицей программы — не дописываю' % tsv)
+                head_ok = True
+                have = {x[0] for x in rd if x}
+    new = []
+    for r in csv.DictReader(open(index_csv, encoding='utf-8')):
+        n = sheet_name(r)
+        if r.get('дубль_от') or n in have:
+            continue
+        row = _row(r, root, rules, frozen)
+        if row is not None:
+            new.append(row)
+            have.add(n)                      # одно имя дважды в индексе — одна строка
+    if not new:
+        print('новых листов: 0 (в таблице %d)' % len(have))
+        return 0
+    tmp = tsv + '.tmp-%d' % os.getpid()
+    try:
+        with open(tmp, 'wb') as fo:
+            if head_ok:
+                with open(tsv, 'rb') as fi:
+                    old = fi.read()
+                fo.write(old if old.endswith(b'\n') else old + b'\n')
+        with open(tmp, 'a', encoding='utf-8', newline='') as fo:
+            wr = csv.writer(fo, delimiter='\t')
+            if not head_ok:
+                wr.writerow(COLS)
+            wr.writerows(new)
+        os.replace(tmp, tsv)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)                   # свой временный файл; таблица остаётся целой
+        raise
+    print('дописано листов: %d (плохой %d, граница %d, хороший %d, нет %d) → %s' % (
+        len(new), sum(x[1] == 'плохой' for x in new), sum(x[1] == 'граница' for x in new), sum(x[1] == 'хороший' for x in new),
+        sum(x[1] == 'нет' for x in new), tsv))
+    return len(new)
 
 
 if __name__ == '__main__':
@@ -356,6 +419,9 @@ if __name__ == '__main__':
     if len(a) >= 2 and a[0] == 'features':
         d = classify_image(cv2.imread(a[1], cv2.IMREAD_COLOR))
         print(json.dumps(d, ensure_ascii=False, indent=1))
+    elif len(a) >= 3 and a[0] == 'dopisat':
+        fz = a[a.index('--zamorozheno') + 1] if '--zamorozheno' in a else None
+        dopisat(a[1], a[2], fz)
     elif len(a) >= 3 and a[0] == 'run':
         fz = a[a.index('--zamorozheno') + 1] if '--zamorozheno' in a else None
         run(a[1], a[2], fz)
