@@ -1,652 +1,173 @@
 {
- "generated": "2026-11-19",
+ "generated": "2026-11-28",
  "paragraphs": [
   {
-   "line": 85,
-   "chapter": "Чем отличаются Россия и Англия",
-   "text": "Сегодня (с 13.10, `b2b-06`): рынок, валюта и доля сертификата записаны в карточке застройщика (`data/partners/*.json`), сумма считается одной формулой (`lib/pa",
-   "refs": [
-    "b2b-06",
-    "b2b-11",
-    "demo-31"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-06-apartment-as-data",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-11-uk-market-pack",
-     "status": "partial"
-    },
-    {
-     "slug": "demo-31-en-demo-mask",
-     "status": "completed"
-    },
-    {
-     "slug": "demo-31-one-layout-fixed-cams",
-     "status": "completed"
-    }
-   ],
-   "verdict": "ok"
+   "line": 36,
+   "chapter": "Где работаем",
+   "text": "Сегодня: правила деления денег с агентами и площадками решены, но выплат пока нет: как именно платить, решает владелец.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 115,
-   "chapter": "Застройщик подключает жилой комплекс",
-   "text": "Сегодня (с 13.10, `b2b-06`): карточка застройщика есть — файл `data/partners/<застройщик>.json` (ЖК, срок сдачи, квартиры, цена с датой, доля сертификата, рыно",
-   "refs": [
-    "b2b-06",
-    "b2b-13"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-06-apartment-as-data",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-13-plan-ingestion",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 56,
+   "chapter": "Если на плане нет площадей",
+   "text": "Сегодня: вопрос про площади в работе. Экраны согласованы с владельцем, на сайте их ещё нет.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 134,
-   "chapter": "Менеджер отправляет покупателю ссылку",
-   "text": "Сегодня (с 14.10, `b2b-02`): ссылка с номером отправки (`/demo/?s=…`), страница менеджера и бот менеджеров (`modules/sends/*`) работают; менеджер привязывается",
-   "refs": [
-    "b2b-02"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-02-lead-flow-developer",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 62,
+   "chapter": "Квартира с мебелью",
+   "text": "Сегодня: обставляем гостиную и спальни. Кухня, санузел и прихожая пока пустые, с подписью.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 152,
-   "chapter": "Покупатель открывает свою квартиру",
-   "text": "Сегодня (с 14.10, `conv-09`, `b2b-12`): у пяти стилей полный набор — диван, столик, ТВ-тумба, ковёр, торшер, 9–12 предметов (снятое с продажи дозаполняется из ",
-   "refs": [
-    "conv-09",
-    "b2b-12"
-   ],
-   "plans": [
-    {
-     "slug": "conv-09-set-to-variant-integrity",
-     "status": "partial"
-    },
-    {
-     "slug": "b2b-12-demo-3d-polish",
-     "status": "completed"
-    }
-   ],
-   "verdict": "ok"
+   "line": 72,
+   "chapter": "Ссылка и окно для чужого сайта",
+   "text": "Сегодня: окно для чужого сайта есть, но сайты, где оно разрешено, подключаем вручную.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 183,
-   "chapter": "Покупатель всё меняет под себя",
-   "text": "Сегодня (с 18.10, `demo-16`, ADR-0307; ранее `b2b-05`, `b2b-12`, `demo-15`): свою расстановку можно положить в избранное сердечком в шапке окна — она получает ",
-   "refs": [
-    "demo-16",
-    "b2b-05",
-    "b2b-12",
-    "demo-15",
-    "demo-17",
-    "demo-19",
-    "b2b-08"
-   ],
-   "plans": [
-    {
-     "slug": "demo-16-home-styles-basket",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-05-demo-save-share",
-     "status": "partial"
-    },
-    {
-     "slug": "b2b-12-demo-3d-polish",
-     "status": "completed"
-    },
-    {
-     "slug": "demo-15-favourites-actions",
-     "status": "completed"
-    },
-    {
-     "slug": "demo-17-favorites-screen",
-     "status": "completed"
-    },
-    {
-     "slug": "demo-19-owner-live-test-2010",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-08-render-independence",
-     "status": "completed"
-    }
-   ],
-   "verdict": "ok"
+   "line": 100,
+   "chapter": "Делает картинку",
+   "text": "Сегодня: цена «Улучшить» ещё не назначена, это решение владельца.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 208,
-   "chapter": "Кухня, отделка и техника",
-   "text": "Сегодня (с 18.10, `demo-16`; 16.10 `demo-07`, ADR-0297/0299): вкладки главной — пять стилей, внутри стиля комнаты квартиры в порядке плана; кухня, спальни, сан",
-   "refs": [
-    "demo-16",
-    "demo-07"
-   ],
-   "plans": [
-    {
-     "slug": "demo-16-home-styles-basket",
-     "status": "completed"
-    },
-    {
-     "slug": "demo-07-wall-options",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 114,
+   "chapter": "Кухня и ремонт",
+   "text": "Сегодня: готовы гостиная и спальни. Кухня есть только в виде вариантов застройщика, санузлы помечены «скоро».*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 222,
-   "chapter": "Покупатель обращается к менеджеру",
-   "text": "Сегодня (с 13.10, `b2b-02`): по ссылке менеджера кнопки ведут к нему — WhatsApp или Telegram с готовым текстом, звонок; без ссылки менеджера это заглушка для п",
-   "refs": [
-    "b2b-02"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-02-lead-flow-developer",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 146,
+   "chapter": "Чего не продаём",
+   "text": "Сегодня: комиссия по ссылкам «в магазин» идёт. Выплаты агентам и площадкам ещё не устроены: как платить, решает владелец.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 241,
-   "chapter": "Менеджер видит интерес и ведёт сделку",
-   "text": "Сегодня (с 14.10, `b2b-03`, `b2b-02`): действия по ссылке менеджера считаются (открыл, выбирал, сохранил коллекцию, открыл 3D, нажал «консультация»), менеджер ",
-   "refs": [
-    "b2b-03",
-    "b2b-02"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-03-analytics-funnel",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-02-lead-flow-developer",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 162,
+   "chapter": "Сертификат на мебель",
+   "text": "Сегодня: на демонстрации в России одна сумма 600 000 ₽, в Англии раздельно £4 500 и £8 000.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 434,
-   "chapter": "3.1. Обогащение карточки по шагам",
-   "text": "Сегодня (с 14.10, `conv-02`): обогащение снова включено — через шлюз Vercel, 200 карточек в день, потолок $5 в сутки; пробная партия 20 карточек — качество 0,8",
-   "refs": [
-    "conv-02"
-   ],
-   "plans": [
-    {
-     "slug": "conv-02-style-single-vector",
-     "status": "draft"
-    }
-   ],
-   "verdict": "ok"
+   "line": 168,
+   "chapter": "Ссылки менеджеров",
+   "text": "Сегодня: бот менеджеров готов, но на боевом сайте ещё не подключён.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 457,
-   "chapter": "3.2. Стиль по осям признаков по шагам",
-   "text": "Сегодня (`conv-01`, `conv-02`): главный стиль — нынешний метод (признаки + текст), порог «в стиле» 6,6 (две трети, ADR-0277); стенд осей признаков на 300 товар",
-   "refs": [
-    "conv-01",
-    "conv-02"
-   ],
-   "plans": [
-    {
-     "slug": "conv-01-style-gold-and-bench",
-     "status": "partial"
-    },
-    {
-     "slug": "conv-02-style-single-vector",
-     "status": "draft"
-    }
-   ],
-   "verdict": "ok"
+   "line": 178,
+   "chapter": "Окно на сайт площадки",
+   "text": "Сегодня: разрешённые сайты добавляем вручную. Условия для площадок решает владелец.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 501,
-   "chapter": "4.3. Волна на видеокартах по шагам",
-   "text": "Сегодня (с 14.10, `conv-11`): волна стартует сама только по разрешению владельца с потолком суммы (`tools/scout/salad/wave_guard.py`); разрешения пока нет — ст",
-   "refs": [
-    "conv-11"
-   ],
-   "plans": [
-    {
-     "slug": "conv-11-mesh-wave-autostart",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 202,
+   "chapter": "Сторож",
+   "text": "Сегодня: проверки ловят большую часть ошибок, но ещё не все. Доводим их кругами: правка, экзамен, разбор.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 521,
-   "chapter": "4.4. Разбор сделанного по шагам (`batch_show.py`, функция `post_steps`)",
-   "text": "Сегодня (`conv-04`): карантин второй версии работает с 14.10: признаки — коллаж по маске вырезки и подложка, пропорции только справочно (владелец принял 44 мод",
-   "refs": [
-    "conv-04"
-   ],
-   "plans": [
-    {
-     "slug": "conv-04-mesh-quarantine",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 246,
+   "chapter": "Ночные проверки",
+   "text": "Сегодня: в наличии около восемнадцати тысяч товаров из двадцати четырёх (замер 18.11). Английского посредника ещё нет.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 536,
-   "chapter": "4.6. Публикация моделей по шагам",
-   "text": "Сегодня (с 14.10, `demo-01`): у всех моделей вариантов демонстрации, декора и шести первых кандидатов каждой ленты есть свежие лёгкие копии (85 моделей, обычны",
-   "refs": [
-    "demo-01",
-    "conv-06"
-   ],
-   "plans": [
-    {
-     "slug": "demo-01-scene-engine",
-     "status": "completed"
-    },
-    {
-     "slug": "conv-06-process-tests",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 266,
+   "chapter": "Настройка по разметке человека",
+   "text": "Сегодня: размечено 165 карточек, машина совпадает с человеком в трёх случаях из четырёх. Подстройка меняет ленты замен, но ещё не меняет готовые комплекты.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 557,
-   "chapter": "5.1. Комплекты по шагам (`compose2.py`)",
-   "text": "Сегодня (`conv-09`): у всех ста двадцати шести комплектов снят хотя бы один товар; предохранитель лечения с 14.10 не считает доверенный массовый уход в архив у",
-   "refs": [
-    "conv-09",
-    "conv-08"
-   ],
-   "plans": [
-    {
-     "slug": "conv-09-set-to-variant-integrity",
-     "status": "partial"
-    },
-    {
-     "slug": "conv-08-rules-single-source",
-     "status": "completed"
-    }
-   ],
-   "verdict": "ok"
+   "line": 272,
+   "chapter": "Спальня и прихожая",
+   "text": "Сегодня: оценки прихожей каждую ночь пишутся в общую базу, оценки спальни пока лежат отдельно.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 572,
-   "chapter": "5.2. Расстановка по шагам (`services/planner-solver`)",
-   "text": "Сегодня (`conv-06`): шесть сцен без телевизионной зоны — регресс времён заморозки расстановки; пять демонстрационных сцен добавлены в экзамен 14.10.*",
-   "refs": [
-    "conv-06"
-   ],
-   "plans": [
-    {
-     "slug": "conv-06-process-tests",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 296,
+   "chapter": "Проверка формы",
+   "text": "Сегодня: автоматические проверки формы ещё не ловят весь брак. Пока каждую форму смотрит человек.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 598,
-   "chapter": "5.3. Сборка демонстрации по шагам (`flat215_demo.py`)",
-   "text": "Сегодня (`conv-09`): снятое дозаполняется заменами из ленты, видны все 5 собранных стилей; неоклассика не публикуется — нет подходящего ковра; лента замен — по",
-   "refs": [
-    "conv-09",
-    "demo-19",
-    "conv-12"
-   ],
-   "plans": [
-    {
-     "slug": "conv-09-set-to-variant-integrity",
-     "status": "partial"
-    },
-    {
-     "slug": "demo-19-owner-live-test-2010",
-     "status": "completed"
-    },
-    {
-     "slug": "conv-12-bank-contracts-revival",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 310,
+   "chapter": "Пробный товар до «ок»",
+   "text": "Сегодня: из двадцати девяти пробных товаров все пять признаков хорошей покраски не проходит ни один. Идут круги правок. На сайте пока стоят старые модели.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 614,
-   "chapter": "Одна страница, два рынка",
-   "text": "Сегодня (с 13.10, `b2b-11`): переключатель RU · EN в строке вкладок, язык из адреса, выбора или браузера; перевод — слой показа поверх русских данных, названия",
-   "refs": [
-    "b2b-11"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-11-uk-market-pack",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 338,
+   "chapter": "Спальни и прихожая",
+   "text": "Сегодня: гостиная и спальня расставляются в квартирах. Большой набор шаблонов спальни и шаблоны прихожей пока работают в тени, без показа. На российских планах",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 638,
-   "chapter": "Коллекции и ссылки",
-   "text": "Сегодня (с 07.11, home-figma-02): сердечко и «поделиться» в шапке окна и вход в «Избранное» с главной скрыты — в окне только «×» (`tools/scout/flat215-demo/ind",
-   "refs": [
-    "b2b-05",
-    "demo-03",
-    "demo-15",
-    "demo-17"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-05-demo-save-share",
-     "status": "partial"
-    },
-    {
-     "slug": "demo-03-demo-scenario-tests",
-     "status": "partial"
-    },
-    {
-     "slug": "demo-15-favourites-actions",
-     "status": "completed"
-    },
-    {
-     "slug": "demo-17-favorites-screen",
-     "status": "completed"
-    }
-   ],
-   "verdict": "ok"
+   "line": 354,
+   "chapter": "3D прямо в окне",
+   "text": "Сегодня: старая отдельная страница 3D ещё открывается, но в работе не используется.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 651,
-   "chapter": "Кадры",
-   "text": "Сегодня (с 14.10, `demo-03`): точки съёмки по умолчанию отступают вдоль стены от близкого высокого предмета (торшер в углу больше не закрывает второй ракурс; б",
-   "refs": [
-    "demo-03"
-   ],
-   "plans": [
-    {
-     "slug": "demo-03-demo-scenario-tests",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 368,
+   "chapter": "«Улучшить»",
+   "text": "Сегодня: цена «Улучшить» не назначена, это решение владельца.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 657,
-   "chapter": "Кадры",
-   "text": "Сегодня (с 16.10, `demo-05`, ADR-0288/0295/0296): правки видны сразу — после замены или перестановки в окне кадра вместо устаревшего фото живая 3D-сцена этой р",
-   "refs": [
-    "demo-05",
-    "demo-19"
-   ],
-   "plans": [
-    {
-     "slug": "demo-05-scene-artifacts-3d",
-     "status": "partial"
-    },
-    {
-     "slug": "demo-19-owner-live-test-2010",
-     "status": "completed"
-    }
-   ],
-   "verdict": "ok"
+   "line": 404,
+   "chapter": "Копии и данные людей",
+   "text": "Сегодня: копии базы лежат на сервере и на нашем компьютере. Внешнее хранилище для копий не подключено, это решение владельца.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   },
   {
-   "line": 663,
-   "chapter": "Кадры",
-   "text": "Сегодня (с 17.10, ADR-0300, ADR-0302…0305): «Фото» в окне варианта — только фотография нейросети этой самой расстановки; нет её — окно открывается в 3D из точк",
-   "refs": [
-    "demo-19",
-    "demo-05"
-   ],
-   "plans": [
-    {
-     "slug": "demo-19-owner-live-test-2010",
-     "status": "completed"
-    },
-    {
-     "slug": "demo-05-scene-artifacts-3d",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 688,
-   "chapter": "Что считается",
-   "text": "Сегодня (с 14.10, `b2b-03`, `b2b-02`): события считаются по словарю выше, сигналы менеджеру уходят в бот (`modules/sends/dispatch.ts`).*",
-   "refs": [
-    "b2b-03",
-    "b2b-02"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-03-analytics-funnel",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-02-lead-flow-developer",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 705,
-   "chapter": "Что это",
-   "text": "Сегодня (`b2b-05`): базовая квартира в объёме — английская демо на 58 м² (`data/flat3d/apartment.json`, застройщик `demo-uk`); из демонстрации по кнопке открыв",
-   "refs": [
-    "b2b-05",
-    "demo-uk"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-05-demo-save-share",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 717,
-   "chapter": "Что можно менять",
-   "text": "Сегодня (`b2b-10`, `flat3d-sims-ux`): кухня в базовой квартире — одна прямая линия четырёх уровней, душевой кастомизации нет, ковролин только в спальне; двигат",
-   "refs": [
-    "b2b-10",
-    "flat3d-sims-ux"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-10-rooms-beyond-living",
-     "status": "partial"
-    },
-    {
-     "slug": "flat3d-sims-ux",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 725,
-   "chapter": "Цена и сохранение",
-   "text": "Сегодня (с 13.10, `b2b-06`; дальше — `flat3d-sims-ux`): сохранение из демонстрационного варианта работает, ссылка `?c=` открывает ту квартиру и тот набор, что ",
-   "refs": [
-    "b2b-06",
-    "flat3d-sims-ux"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-06-apartment-as-data",
-     "status": "completed"
-    },
-    {
-     "slug": "flat3d-sims-ux",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 734,
-   "chapter": "Английская версия",
-   "text": "Сегодня (с 14.10, `b2b-11`, `b2b-12`): в английском режиме подписи, роли, стили и подсказки переведены (кнопка — «Reset position»); названия товаров и магазины",
-   "refs": [
-    "b2b-11",
-    "b2b-12"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-11-uk-market-pack",
-     "status": "partial"
-    },
-    {
-     "slug": "b2b-12-demo-3d-polish",
-     "status": "completed"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 760,
-   "chapter": "Сигналы в Telegram",
-   "text": "Сегодня (`b2b-02`): сигналы и кнопки статуса в боте сделаны (`modules/sends/*`), бот @reblabmanager_bot подключён 14.10; менеджер привязывается своим номером —",
-   "refs": [
-    "b2b-02"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-02-lead-flow-developer",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 774,
-   "chapter": "Подключение комплекса",
-   "text": "Сегодня (с 14.10, `b2b-02`, `b2b-03`, `b2b-06`, `b2b-07`): сущность отправки `send` (`contracts/send.ts`, таблицы `sends` и `send_events`), страница менеджера ",
-   "refs": [
-    "b2b-02",
-    "b2b-03",
-    "b2b-06",
-    "b2b-07",
-    "send",
-    "sends"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-02-lead-flow-developer",
-     "status": "partial"
-    },
-    {
-     "slug": "b2b-03-analytics-funnel",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-06-apartment-as-data",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-07-embed-kit",
-     "status": "completed"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 794,
-   "chapter": "Три места, где всё работает",
-   "text": "Сегодня (`b2b-09`): контейнер remlab-dev собран и проверен (`infra/dev`), но домашний компьютер работает по-прежнему без него — переезд по решению владельца.*",
-   "refs": [
-    "b2b-09"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-09-ops-reliability",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 804,
-   "chapter": "Здоровье и тревоги",
-   "text": "Сегодня (с 14.10, `b2b-09`, `conv-06`): здоровье проверяет базу и витрину (без базы — 503), сторож на сервере раз в 2 минуты шлёт тревогу в Telegram, раз в сут",
-   "refs": [
-    "b2b-09",
-    "conv-06"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-09-ops-reliability",
-     "status": "partial"
-    },
-    {
-     "slug": "conv-06-process-tests",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 813,
-   "chapter": "Бэкапы и восстановление",
-   "text": "Сегодня (с 14.10, `b2b-09`): копия ночного дампа каждую ночь уходит на домашний компьютер (14 копий), по воскресеньям — репетиция восстановления во временной б",
-   "refs": [
-    "b2b-09"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-09-ops-reliability",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
-  },
-  {
-   "line": 825,
-   "chapter": "Безопасность и данные людей",
-   "text": "Сегодня (с 13.10, `b2b-01`): контакты «отправить себе» лежат только в базе (`share_requests`, удаляются через 90 дней), папки с ними под адресами сайта больше ",
-   "refs": [
-    "b2b-01",
-    "b2b-07",
-    "b2b-04"
-   ],
-   "plans": [
-    {
-     "slug": "b2b-01-security-hardening",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-07-embed-kit",
-     "status": "completed"
-    },
-    {
-     "slug": "b2b-04-legal-pdn-gdpr",
-     "status": "partial"
-    }
-   ],
-   "verdict": "ok"
+   "line": 420,
+   "chapter": "Кухни и ремонт",
+   "text": "Сегодня: кухня в 3D на паузе, есть только кухня, совмещённая с гостиной. Санузлы и прихожая в квартире пока пустые.*",
+   "refs": [],
+   "plans": [],
+   "verdict": "BOOK-ORPHAN"
   }
  ]
 }
