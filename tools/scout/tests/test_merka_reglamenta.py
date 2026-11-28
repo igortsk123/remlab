@@ -101,7 +101,8 @@ def test_median_is_closing_minus_arrival():
     assert r['closed'] == 3 and abs(r['median_sec'] - 600) < 1e-6 and r['value'] == '10 мин' and r['status'] == M.OK and r['cheap'] == 0, r
     j = journal([msg(1, 300), close(1, 299, 'разобрано'), msg(2, 200), close(2, 199, 'разобрано: прочитано'), msg(3, 100), close(3, 90, 'T-2')])
     r = by(measure(world(), j))[4]
-    assert r['cheap'] == 2 and 'из закрытых 2 с адресом «разобрано»' in r['denominator'], r                          # доля дешёвых закрытий видна рядом с медианой
+    assert r['cheap'] == 2 and r['closed'] == 1 and abs(r['median_sec'] - 600) < 1e-6, r                              # «разобрано» в медиану НЕ входит: только T-2 (10 мин), а не 1/1/10
+    assert 'закрыто словом «разобрано» (прочитано, без адреса работы): 2 из 3' in r['denominator'], r              # число — рядом с медианой
     j = journal([msg(1, 300), close(1, 200, 'T-1'), msg(2, 280), close(2, 100, 'T-2')])                          # 100 и 180 мин → 140: не меньше часа
     r = by(measure(world(), j))[4]
     assert r['status'] == M.NOT_OK and abs(r['median_sec'] - 140 * 60) < 1e-6, r
@@ -113,15 +114,38 @@ def test_small_numbers_are_said_straight():
         assert 'МАЛОЕ ЧИСЛО' in r[n]['denominator'], (n, r[n])
 
 
-def test_repeats_only_rule_addresses_and_two_week_window():
+def test_repeats_by_any_matched_address_and_two_week_window():
     old = (NOW - datetime.timedelta(days=20)).isoformat()
     lines = [msg(1, 50), close(1, 40, 'P-072'), msg(2, 30), close(2, 20, 'P-072'), msg(3, 10), close(3, 5, 'P-071'),            # P-072 ×2 → повтор; P-071 ×1 — нет
              {'t': 'msg', 'bot': 'tg-remlab', 'id': 7, 'ts': old, 'chat': '1', 'user': 'в', 'nachalo': 'старое'},
              {'t': 'zakryt', 'bot': 'tg-remlab', 'id': 7, 'ts': old, 'adres': 'P-071'},                                       # P-071 вне 14 дней — второго нет
-             msg(8, 9), close(8, 8, 'задача T-20261127-175'), msg(9, 7), close(9, 6, 'задача T-20261127-175')]                # повтор НЕ правила — справка, не в счёте
+             msg(8, 9), close(8, 8, 'задача T-20261127-175'), msg(9, 7), close(9, 6, 'задача T-20261127-175'),               # Fable 28.11: повтор и по задаче — считается
+             msg(10, 5), close(10, 4, 'ADR-0494'), msg(11, 3), close(11, 2, 'ADR-0494 пояснение'),                            # и по решению; хвост-пояснение адрес не меняет
+             msg(12, 2), close(12, 1, 'план p-1'), msg(13, 2), close(13, 1, 'план p-2')]                                      # разные планы — не повтор
     r = by(measure(world(), journal(lines)))[5]
-    assert r['count'] == 1 and 'P-072' in r['note'] and 'P-071' not in r['note'], r
-    assert 'задача T-20261127-175 ×2' in r['denominator'], r
+    assert r['count'] == 3 and r['status'] == M.NOT_OK, r
+    for k in ('P-072 ×2', 'задача T-20261127-175 ×2', 'ADR-0494 ×2'):
+        assert k in r['note'], (k, r)
+    assert 'P-071' not in r['note'] and 'план' not in r['note'], r
+    assert r['by_kind'] == {'правило/решение': 2, 'задача': 1}, r                                                          # разбивка по видам адреса — в строке
+
+
+def test_razobrano_is_not_closing_row4_and_is_blind_spot_in_row5():
+    """Fable 28.11 п.1–2: «разобрано» без адреса — «прочитано»: не в медиане, не в повторах (даже при одинаковом тексте), число — рядом."""
+    only = [msg(i, 100 - i) for i in (1, 2, 3)] + [close(i, 90 - i, 'разобрано прочитано, дела нет') for i in (1, 2, 3)]
+    res = measure(world(), journal(only))
+    r = by(res)
+    assert r[4]['status'] == M.NO_DATA and 'нет данных' in r[4]['value'] and r[4]['cheap'] == 3, r[4]                # одни «разобрано» → медианы нет, а не «✔ 1 мин»
+    assert 'закрыто словом «разобрано» (прочитано, без адреса работы): 3 из 3' in r[4]['denominator'], r[4]
+    assert r[5]['status'] == M.OK and r[5]['count'] == 0 and r[5]['blind'] == 3, r[5]                                  # одинаковый текст трёх «разобрано» — НЕ повтор
+    assert 'СЛЕПОЕ ПЯТНО' in r[5]['denominator'] and 'без адреса 3 из 3' in r[5]['denominator'], r[5]
+    assert M.exit_code(res, check=True) == 0
+    mixed = only + [msg(4, 80), close(4, 70, 'P-072'), msg(5, 60), close(5, 50, 'P-072')]                                 # 3 «разобрано» + два P-072 по 10 мин
+    r = by(measure(world(), journal(mixed)))
+    assert r[4]['status'] == M.OK and r[4]['closed'] == 2 and abs(r[4]['median_sec'] - 600) < 1e-6 and r[4]['cheap'] == 3, r[4]   # медиана только по P-072 (10 мин), не по 5 строкам
+    assert r[5]['count'] == 1 and r[5]['blind'] == 3 and 'P-072 ×2' in r[5]['note'], r[5]
+    slow = [msg(21, 600), close(21, 100, 'T-9'), msg(22, 500), close(22, 90, 'T-8')] + only                                   # 500 и 410 мин с адресом + три быстрых «разобрано»
+    assert by(measure(world(), journal(slow)))[4]['status'] == M.NOT_OK, 'быстрые «разобрано» не прячут медленные закрытия с адресом'
 
 
 def test_row1_counts_same_overdue_as_registry_audit_on_real_registry():

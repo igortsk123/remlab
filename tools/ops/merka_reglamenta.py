@@ -8,8 +8,10 @@
   1. групп с вышедшим сроком без решения — реестр правил (`rules_guard.deadlines`, тот же счёт, что у `rule_registry_audit`) · цель 0
   2. выключателей вне реестра: новых / вне реестра и списка всего / выключенных всего — сторож выключателей (`rule_switch_guard`) · цель 0 новых; выключенных не больше 20 к 2026-12-12
   3. сообщений владельца без разбора дольше 2 ч — журнал сообщений владельца (`zhurnal_vladeltsa`) · цель 0
-  4. время от слова владельца до закрытия строки — МЕДИАНА — тот же журнал (msg → zakryt) · цель меньше часа
-  5. повторных поправок владельца по одному правилу — журнал: строки, закрытые одним адресом правила `P-NNN` (≥ 2 за 14 дней) · цель 0
+  4. время от слова владельца до закрытия строки — МЕДИАНА только по строкам с адресом работы (P-/ADR-/задача/план) — тот же журнал (msg → zakryt) · цель меньше часа;
+     «разобрано» без адреса — НЕ закрытие, а «прочитано» (Fable 28.11): в медиану не входит, печатается числом «закрыто словом «разобрано»: N из M»
+  5. повторных поправок владельца по одному адресу — журнал: строки, закрытые ОДНИМ И ТЕМ ЖЕ адресом (правило P-, решение ADR-, задача, план; ≥ 2 за 14 дней) · цель 0;
+     «разобрано» без адреса — числом как СЛЕПОЕ ПЯТНО строки 5, по похожести текста повторы не ищем (Fable 28.11)
   6. ложных блокировок гейта у чужих сессий — счётчика НЕТ → «не меряется: нет источника» + какой счётчик завести (не ноль и не прочерк)
 
 У КАЖДОЙ СТРОКИ — знаменатель («из скольких») и срок/окно. Журнал сообщений живёт с 27.11: строки 3–5 считаются на малом числе — это печатается прямо в строке.
@@ -45,7 +47,7 @@ OFF_MAX = 20                                   # выключенных не б�
 OFF_DEADLINE = datetime.date(2026, 12, 12)
 MEDIAN_TARGET_MIN = 60                         # «меньше часа»
 REPEAT_DAYS = 14                               # «0 за две недели»
-RULE_ADDR = re.compile(r'^(P-\d{3})\b')        # адрес правила в `adres` закрытой строки журнала
+CODE_ADDR = re.compile(r'^(P-\d{3}|ADR-\d{4})\b')   # адрес правила / решения в `adres` закрытой строки журнала
 GATE_LOG = '~/.local/state/remlab/gate-blocks.jsonl'   # счётчика ещё НЕТ: путь и формат — предложение (см. GATE_PROPOSAL); если файл появится, строка 6 начнёт мериться
 GATE_PROPOSAL = ('завести счётчик: Stop-хук `tools/session-reminder.mjs` при каждом {"decision":"block"} дописывает строку в `%s` — '
                  '{"t":"block","ts":ISO,"session":id,"own":true|false|null,"role":"директор|другая","reason":"…"}; ложная блокировка = блок с own=false (сессию остановили за чужие файлы); '
@@ -91,6 +93,22 @@ def load_journal(path: str):
     if nonblank and not events:
         return None, 'журнал не разобран: %d непустых строк, ни одна не JSON-объект' % nonblank, {'path': path, 'bad': bad}
     return ZV.fold(events), None, {'events': len(events), 'bad': bad, 'path': path}
+
+
+def addr_key(adres):
+    """Ключ повтора по адресу закрытия или None, если адреса работы нет: «разобрано …» (Fable 28.11: это «прочитано», не закрытие).
+    P-NNN / ADR-NNNN — по коду, прочие (задача T-…, план …, урок …, ответ владельцу) — по первым двум словам."""
+    a = ' '.join(str(adres or '').split())
+    if not a or a.startswith('разобрано'):
+        return None
+    m = CODE_ADDR.match(a)
+    return m.group(1) if m else ' '.join(a.split()[:2])
+
+
+def addr_kind(key: str) -> str:
+    if CODE_ADDR.match(key):
+        return 'правило/решение'
+    return key.split()[0] if key.split()[0] in ('задача', 'план') else 'другое'
 
 
 def _ts(r: dict, key: str = 'ts'):
@@ -173,50 +191,55 @@ def row4(rows, err, info, now: datetime.datetime) -> dict:
     name, target = 'время «пришло → закрыто» — медиана', 'цель меньше %d мин' % MEDIAN_TARGET_MIN
     if err:
         return broken(4, name, err, target)
-    closed = []
+    # Fable 28.11: «разобрано» без адреса работы — НЕ закрытие, а «прочитано». Медиана — только по строкам с настоящим адресом; «разобрано» — числом рядом
+    closed, cheap = [], 0
     for r in rows:
         a, b = _ts(r), _ts(r, 'closed_ts')
         if r.get('adres') and a and b:
-            closed.append(max(0.0, (b - a).total_seconds()))
+            if addr_key(r['adres']) is None:
+                cheap += 1
+            else:
+                closed.append(max(0.0, (b - a).total_seconds()))
     pend = ZV.pending(rows)
     ages = [(now - _ts(r)).total_seconds() for r in pend if _ts(r)]
+    said = 'закрыто словом «разобрано» (прочитано, без адреса работы): %d из %d' % (cheap, len(rows))
     if not closed:
-        return row(4, name, NO_DATA, 'не меряется: нет данных — закрытых строк 0 из %d' % len(rows), 'в журнале %d сообщений, ждут разбора %d; закрытие строки — `zhurnal-vladeltsa zakryt`' % (len(rows), len(pend)), target)
+        return row(4, name, NO_DATA, 'не меряется: нет данных — закрытых с адресом работы 0 из %d' % len(rows), 'в журнале %d сообщений; %s; ждут разбора %d; закрытие с адресом — `zhurnal-vladeltsa zakryt`' % (len(rows), said, len(pend)), target,
+                   cheap=cheap, closed=0, total=len(rows))
     med = _median(closed)
     allm = _median(closed + ages)
-    small = ' · МАЛОЕ ЧИСЛО: %d закрытых — медиана шаткая' % len(closed) if len(closed) < 30 else ''
+    small = ' · МАЛОЕ ЧИСЛО: %d закрытых с адресом — медиана шаткая' % len(closed) if len(closed) < 30 else ''
     # честно: «по закрытым» занижает (самые долгие ещё открыты) — рядом оценка по всем, где ждущие считаются возрастом на сейчас (нижняя граница их срока)
-    # «разобрано» — самый дешёвый адрес закрытия (прочитал, дела нет): много таких закрытий делает медиану льстивой — доля печатается рядом
-    cheap = sum(1 for r in rows if r.get('adres') and _ts(r) and _ts(r, 'closed_ts') and str(r['adres']).startswith('разобрано'))
-    return row(4, name, OK if med < MEDIAN_TARGET_MIN * 60 else NOT_OK, _dur(med), 'по %d закрытым из %d сообщений%s; из закрытых %d с адресом «разобрано» (прочитано, без задачи/правила — медиана льстивая, если их много); ждут ещё %d (самое старое %s); медиана с ждущими по возрасту — %s (закрытые занижают: долгие ещё открыты)'
-               % (len(closed), len(rows), small, cheap, len(pend), _dur(max(ages)) if ages else '—', _dur(allm)), target, '', median_sec=med, closed=len(closed), total=len(rows), cheap=cheap)
+    return row(4, name, OK if med < MEDIAN_TARGET_MIN * 60 else NOT_OK, _dur(med), 'по %d закрытым с адресом работы (P-/ADR-/задача/план) из %d сообщений%s; %s; ждут ещё %d (самое старое %s); медиана с ждущими по возрасту — %s (закрытые занижают: долгие ещё открыты)'
+               % (len(closed), len(rows), small, said, len(pend), _dur(max(ages)) if ages else '—', _dur(allm)), target, '', median_sec=med, closed=len(closed), total=len(rows), cheap=cheap)
 
 
 def row5(rows, err, info, now: datetime.datetime) -> dict:
-    name, target = 'повторных поправок владельца по одному правилу', 'цель 0 за %d дн.' % REPEAT_DAYS
+    name, target = 'повторных поправок владельца по одному адресу (правило/решение/задача/план)','цель 0 за %d дн.' % REPEAT_DAYS
     if err:
         return broken(5, name, err, target)
+    # Fable 28.11: повтор — по ЛЮБОМУ совпавшему адресу (правило P-, решение ADR-, задача, план); «разобрано» без адреса — числом как слепое пятно, по похожести текста не считаем
     since = now - datetime.timedelta(days=REPEAT_DAYS)
     closed = [r for r in rows if r.get('adres') and (_ts(r, 'closed_ts') or now) >= since]
-    by = {}
+    by, blind = {}, 0
     for r in closed:
-        m = RULE_ADDR.match(str(r['adres']))
-        if m:
-            by.setdefault(m.group(1), []).append(r)
+        key = addr_key(r['adres'])
+        if key is None:
+            blind += 1
+        else:
+            by.setdefault(key, []).append(r)
     rep = {k: v for k, v in by.items() if len(v) >= 2}
     stamps = [t for t in (_ts(r) for r in rows) if t]
     days = (now - min(stamps)).total_seconds() / 86400.0 if stamps else 0.0
-    other = {}
-    for r in closed:
-        a = str(r['adres'])
-        if not RULE_ADDR.match(a):
-            other.setdefault(' '.join(a.split()[:2]), []).append(r)
-    other_rep = {k: len(v) for k, v in other.items() if len(v) >= 2 and not k.startswith('разобрано')}
     small = ' · МАЛОЕ ЧИСЛО: журнал идёт %.1f сут из %d — «0» ещё ничего не доказывает' % (days, REPEAT_DAYS) if days < REPEAT_DAYS else ''
+    kinds = {}
+    for k, v in rep.items():
+        kinds[addr_kind(k)] = kinds.get(addr_kind(k), 0) + 1
+    split = ', '.join('%s %d' % (kd, kinds[kd]) for kd in ('правило/решение', 'задача', 'план', 'другое') if kd in kinds) or 'нет'
     items = '; '.join('%s ×%d (№%s)' % (k, len(v), ','.join(str(r['id']) for r in v[:5])) for k, v in sorted(rep.items()))
-    return row(5, name, OK if not rep else NOT_OK, str(len(rep)), 'из %d закрытых строк за %d дн. (из них на правила P-NNN — %d, правил с ≥2 строками — %d)%s; прочие повторные адреса (справка, не в счёте): %s'
-               % (len(closed), REPEAT_DAYS, sum(len(v) for v in by.values()), len(rep), small, ', '.join('%s ×%d' % kv for kv in sorted(other_rep.items())) or 'нет'), target, items,
-               count=len(rep), closed=len(closed))
+    return row(5, name, OK if not rep else NOT_OK, str(len(rep)), 'из %d закрытых строк за %d дн. (с адресом работы %d, адресов с ≥2 строками %d: %s)%s; СЛЕПОЕ ПЯТНО: закрыто словом «разобрано» без адреса %d из %d — повторы среди них не считаются (по похожести текста не ищем)'
+               % (len(closed), REPEAT_DAYS, len(closed) - blind, len(rep), split, small, blind, len(closed)), target, items,
+               count=len(rep), closed=len(closed), blind=blind, by_kind=kinds)
 
 
 def row6(now: datetime.datetime) -> dict:
