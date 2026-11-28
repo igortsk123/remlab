@@ -233,7 +233,7 @@ def read_verdict(form: str, sku: str, rules: dict) -> dict:
     for p in paths:
         if not os.path.isfile(p):
             continue
-        out = {'status': None, 'flags': None, 'called': [], 'where': p, 'problem': None}
+        out = {'status': None, 'flags': None, 'called': [], 'where': p, 'problem': None, 'not_run': [], 'na': []}
         d = _load_json(p)
         if not isinstance(d, dict) or not d:
             out['problem'] = f'запись Ш0 {p} битая или пустая'
@@ -248,6 +248,14 @@ def read_verdict(form: str, sku: str, rules: dict) -> dict:
         out['called'] = called
         if not called:
             out['problem'] = f'в записи Ш0 {p} не названо ни одной вызванной проверки (checks пуст) — вердикт ничем не подтверждён'
+            return out
+        nr = [str(x) for x in (d.get('not_run') or [])]                                   # проверки, что Ш0 НЕ выполнил (form_gate.not_run), и вызванные с отметкой skipped — не «прошли»
+        nr += [str(c.get('name')) for c in (checks if isinstance(checks, list) else []) if isinstance(c, dict) and c.get('skipped') and str(c.get('name')) not in nr]
+        out['not_run'] = nr
+        out['na'] = [{'name': str(c.get('name')), 'why': (str(c.get('note') or '').strip() or 'причина в записи не названа')} for c in (checks if isinstance(checks, list) else [])
+                     if isinstance(c, dict) and str(c.get('name')) in (F.get('na_when_no_value') or []) and c.get('value') is None and not c.get('skipped')]   # без числа и не в not_run → «неприменимо: причина»
+        if nr:
+            out['problem'] = f'в записи Ш0 {p} проверки НЕ ВЫПОЛНЕНЫ (status «{st}» их не заменяет): {nr}'
             return out
         miss = [n for n in F.get('required_checks') or [] if n not in called]
         if miss:
@@ -279,7 +287,8 @@ def check_generator(form: str | None, sku: str, rec: dict | None, rules: dict) -
         return _item(I_GEN, REFUSE, f'генератор «{gen}», ступень «{stage}»; Ш0 не пройдена: {v["problem"]}')
     if v['status'] not in (F.get('accept_status') or ['pass']):
         return _item(I_GEN, REFUSE, f'Ш0 не пройдена: status «{v["status"]}» (флаги: {v["flags"]}); допустимо {F.get("accept_status") or ["pass"]} ({v["where"]})')
-    return _item(I_GEN, OK, f'генератор «{gen}», ступень «{stage}»; Ш0 {v["status"]}, вызвано проверок: {len(v["called"])} ({v["where"]})', generator=gen, stage=stage, sh0={'status': v['status'], 'called': v['called'], 'where': v['where']})
+    na = ''.join(f"; {x['name']}: неприменимо: {x['why']}" for x in v['na'])
+    return _item(I_GEN, OK, f'генератор «{gen}», ступень «{stage}»; Ш0 {v["status"]}, вызвано проверок: {len(v["called"])} ({v["where"]}){na}', generator=gen, stage=stage, sh0={'status': v['status'], 'called': v['called'], 'where': v['where'], 'na': v['na']})
 
 
 def check_camera(fact: dict | None) -> dict:
@@ -485,7 +494,8 @@ def gate_rows(rows: dict, *, catalog: str | None = None, allow_old: str | None =
 
 
 def render_rows(g: dict) -> str:
-    out = [f"проверка входа круга: товаров {g['n']}, " + ('можно начинать' if g['ok'] else f"КРУГ НЕ СТАРТУЕТ — отказ у {len(g['refused'])}: {', '.join(g['refused'][:8])}{'…' if len(g['refused']) > 8 else ''}")]
+    out = [f"проверка входа круга: товаров {g['n']}, " + ('можно начинать' if g['ok'] else f"КРУГ НЕ СТАРТУЕТ — отказ у {len(g['refused'])}: {', '.join(g['refused'][:8])}{'…' if len(g['refused']) > 8 else ''}")
+           + f"; кругов с обходом: {1 if g['bypass'] else 0}"]
     for sku, r in g['results'].items():
         bad = [i for i in r['items'] if i['status'] in (REFUSE, BYPASS)]
         if bad:
@@ -505,7 +515,7 @@ def starter_gate(rows: dict, *, who: str, out_dir: str | None = None, dry: bool 
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
         with open(os.path.join(out_dir, 'origin-check.json'), 'w', encoding='utf-8') as f:
-            json.dump({'who': who, 'checked': time.strftime('%Y-%m-%d %H:%M:%S'), 'dry': dry, 'ok': g['ok'], 'refused': g['refused'], 'bypass': g['bypass'], 'allow_old': allow_old,
+            json.dump({'who': who, 'checked': time.strftime('%Y-%m-%d %H:%M:%S'), 'dry': dry, 'ok': g['ok'], 'refused': g['refused'], 'bypass': g['bypass'], 'bypass_circles': 1 if g['bypass'] else 0, 'allow_old': allow_old,
                        'products': {s: {'ok': r['ok'], 'origin': r['origin'], 'items': [{k: i[k] for k in ('item', 'status', 'reason')} for i in r['items']]} for s, r in g['results'].items()}},
                       f, ensure_ascii=False, indent=1)
     if not g['ok'] and not dry:

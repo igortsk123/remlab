@@ -27,6 +27,8 @@
     "accept_status": ["pass"],
     "known_status": ["pass", "needs_review", "shape_reject", "camera_or_mask_uncertain"],
     "required_checks": ["glb_sane"],
+    "na_when_no_value": ["back_dup_mask"],
+    "_na_why": "проверка из na_when_no_value: в записи Ш0 есть, числа нет (value пуст), в not_run её нет и skipped нет — это НЕ «прошла», а «неприменимо: причина» (причина — note записи, не пусто); ворота показывают её отдельно и в origin, отказа нет (Fable, альфа 27.11)",
     "_sh0_why": "Ш0 читается ТОЛЬКО из записи form_checks.json рядом с формой (директор 27.11): нет файла, битый/пустой, status не из known_status, checks (что вызвано) пуст или без required_checks, запись чужого товара — отказ «Ш0 не пройдена». eye_accepted и вложенный в запись происхождения вердикт НЕ читаются: путь forms_render --accept молча сбоил с кодом 0, «пройдена» не подразумевается.",
     "_accept_status_why": "Ш0 «пройдена» = status pass в записи form_checks.json (см. _sh0_why). Остальное — отказ с флагами; обход ключом."
   },

@@ -27,6 +27,7 @@ sys.path.insert(0, HERE)
 import paint_check as PC  # noqa: E402  (классификация этапов — тот же код, что в этапе 9)
 import paint_stage as PS  # noqa: E402
 import circle_origin as CO  # noqa: E402  (откуда вход: форма, карточка, профиль правил — проверка на старте круга, T-175/10)
+import paint_stops as PST  # noqa: E402  (журнал остановок товара с номером причины, T-175/11)
 
 _PH = re.compile(r'\{(\w+)\}')
 
@@ -444,6 +445,10 @@ def execute(run: str, sku: str, a: dict, rules: dict, check_rules: dict, only: l
         log['stages'].append(entry)
         _save(ctx, log)
     log['finished'] = time.strftime('%Y-%m-%d %H:%M:%S')
+    try:                                                                                # остановки товара — строками с номером причины из справочника (T-175/11); сбой записи прогон не роняет, но виден в журнале
+        log['stops'] = PST.derive_auto(run, sku, cr=check_rules, log=log)
+    except Exception as e:
+        log['stops_error'] = f'{type(e).__name__}: {str(e)[:200]}'
     _save(ctx, log)
     return log
 
