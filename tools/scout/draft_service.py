@@ -1182,23 +1182,37 @@ def _prewarm_demo() -> None:
         print(f'прогрев демо не удался: {str(e)[:90]}', flush=True)
 
 
-def _render_prewarm_start() -> None:
-    """Поток заготовки кадров (`render_prewarm.py`). Без исполнителя «машина рендера» он сам пишет «no_gpu» в статус и ничего не считает."""
+def _render_warm_flags(env=None) -> tuple:
+    """Что запускать при старте службы: (заготовка кадров `Prewarmer`, гасилка тура `TourWarmer`). ПО УМОЛЧАНИЮ ВСЁ ВЫКЛ (T-20261128 prewarm, инцидент 28.11 15:22: `Prewarmer` сам включил общую платную машину рендера);
+    включает ТОЛЬКО явная `RENDER_PREWARM=1` (боевой юнит `tools/scout/systemd/remlab-render.service` ставит её сам); любое другое значение и отсутствие — выкл. Список платных включателей — `rules/paid-switches.json`.
+    Гасилка тура — на ТОМ ЖЕ флаге (решение Fable 28.11): машина общая с боевой службой, DEV с гасилкой мог бы погасить машину, на которой рендерит прод; кто вправе включать — тот и гасит, страховка — автостоп 20 мин.
+    Отдельного флага с умолчанием «вкл» не делать."""
+    env = os.environ if env is None else env
+    pw = env.get('RENDER_PREWARM', '0') == '1'
+    tw = pw
+    return pw, tw
+
+
+def _render_prewarm_start(prewarm: bool = True, tourwarm: bool = True) -> None:
+    """Поток заготовки кадров (`render_prewarm.py`) и гасилки тура (`render_tour.py`). Без исполнителя «машина рендера» заготовка сама пишет «no_gpu» в статус и ничего не считает.
+    `prewarm` — запускать заготовку (она МОЖЕТ включить платную машину: `turn_on('prewarm')`); `tourwarm` — запускать гасилку/постановщик тура (машину сам не включает)."""
     try:
-        import render_prewarm as RPW
         cy = _cy()
         m = getattr(cy['ex'], 'primary', cy['ex'])
         machine = m.machine() if hasattr(m, 'machine') else None
         if machine is None:
             print('заготовка кадров: исполнитель без машины рендера — не запускаю', flush=True)
             return
-        pw = RPW.Prewarmer(cy['q'], cy['ex'], cy['versions'], machine, _legacy_order)
-        cy['q'].prewarm = pw
-        pw.start()
-        import render_tour as RT                              # фото всех комнат и стилей тура + выключение машины, включённой туром (T-20261118-20/13): запросы воркера — файлами в `RT.SPOOL`
-        tw = RT.TourWarmer(cy['q'], cy['ex'], cy['versions'], machine, _legacy_order)
-        cy['q'].tourwarm = tw
-        tw.start()
+        if prewarm:
+            import render_prewarm as RPW
+            pw = RPW.Prewarmer(cy['q'], cy['ex'], cy['versions'], machine, _legacy_order)
+            cy['q'].prewarm = pw
+            pw.start()
+        if tourwarm:
+            import render_tour as RT                          # фото всех комнат и стилей тура + выключение машины, включённой туром (T-20261118-20/13): запросы воркера — файлами в `RT.SPOOL`
+            tw = RT.TourWarmer(cy['q'], cy['ex'], cy['versions'], machine, _legacy_order)
+            cy['q'].tourwarm = tw
+            tw.start()
     except Exception as e:  # noqa: BLE001
         print(f'заготовка кадров не запущена: {e!r}', flush=True)
 
@@ -1210,8 +1224,11 @@ if __name__ == '__main__':
     print(f'черновой рендер слушает :{port}', flush=True)
     if os.environ.get('PREWARM', '1') == '1':
         threading.Thread(target=_prewarm_demo, daemon=True).start()
-    if os.environ.get('RENDER_PREWARM', '1') == '1':      # заготовка кадров всех комнат под текущим ключом (T-20261118-07): поднимает очередь рендера сразу, не по первому заказу
-        threading.Thread(target=_render_prewarm_start, daemon=True).start()
+    _pw_on, _tw_on = _render_warm_flags()                 # заготовка кадров всех комнат под текущим ключом (T-20261118-07): по умолчанию ВЫКЛ, `RENDER_PREWARM=1` включает (T-20261128 prewarm)
+    if _pw_on or _tw_on:
+        threading.Thread(target=_render_prewarm_start, args=(_pw_on, _tw_on), daemon=True).start()
+    else:
+        print('заготовка кадров и гасилка тура выключены (RENDER_PREWARM не «1»)', flush=True)
     resume = JOBS.load()                    # до первого запроса: страницы спросят про свои номера сразу после старта
     srv = ThreadingHTTPServer((os.environ.get('DRAFT_HOST', '0.0.0.0'), port), H)
     if resume:                              # порт уже открыт — запрос к себе дождётся serve_forever

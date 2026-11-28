@@ -121,7 +121,55 @@ with tempfile.TemporaryDirectory() as run:
     ok(g['extra']['final'] == 'ready' and g['extra']['decisions']['items']['09.frame_gate']['state'] == 'pass', 'кадры в норме → готов, решение pass')
     ok(not b['passed'] and b['extra']['final'] == 'not_ready' and 'frame_gate' in b['extra']['blocking'] and '09.frame_gate' in b['extra']['decisions']['fail'], 'ворота не прошли → товар «не готов», решение fail')
     ok(b['extra']['frame_gate']['status'] == 'refused' and 'ΔC' in b['extra']['frame_gate']['reason'], 'причина в check.json простыми цифрами (ΔC)')
-    ok(n['passed'] and n['extra']['final'] == 'ready' and n['extra']['decisions']['items']['09.frame_gate']['state'] == 'uncertain' and n['extra']['decisions']['state'] == 'uncertain', 'кадров нет → старый итог «готов» не тронут, решение uncertain, итог решений uncertain')
+    ok(n['passed'] and n['extra']['final'] == 'ready_with_notes' and n['extra']['decisions']['items']['09.frame_gate']['state'] == 'uncertain' and n['extra']['decisions']['state'] == 'uncertain', 'кадров нет, рецепта нет → не «ок»: готов с пометкой, решение uncertain')
+    ok(g['extra']['final'] == 'ready' and not g['extra']['notes'] and g['extra']['frame_gate']['status'] == 'ok', '− контроль: ворота прошли → «готов» без пометок, как раньше')
+
+    # 3б. «не измерено» в итоге 09 (П1.154, Fable 28.11): решает рецепт САМОГО прогона (run_all.json: этап в плане), не дата и не список прогонов
+    FST = R['frame_gate']['stage']
+
+    def journal(sku, stages):
+        with open(os.path.join(run, PS.safe_name(sku), 'run_all.json'), 'w', encoding='utf-8') as f:
+            json.dump({'sku': sku, 'stages': [{'stage': st, 'action': 'run'} for st in stages]}, f)
+
+    def check(sku, rules=R):
+        return PC.check_product(run, sku, rules, cov_fn=COV, ribbon=False)
+    ok(R['frame_gate'].get('missing_policy') == 'block_if_in_recipe', 'константа политики в rules/paint-check.json: block_if_in_recipe')
+    full(run, 'inrec')
+    journal('inrec', ['08', FST, '09'])
+    full(run, 'notrec')
+    journal('notrec', ['08', '09'])
+    a, b2 = check('inrec'), check('notrec')
+    ok(not a['passed'] and a['extra']['final'] == 'not_ready' and a['extra']['blocking'] == ['frame_gate'] and a['extra']['frame_gate']['recipe'] == 'in_recipe'
+       and 'не измерены' in a['extra']['frame_gate']['reason'] and 'был в рецепте' in a['extra']['frame_gate']['reason'] and a['extra']['frame_gate']['status'] == 'missing', 'шаг был в рецепте, кадров нет → «не готов» с причиной «не измерены» (статус missing, не refused)')
+    ok(a['extra']['decisions']['items']['09.frame_gate']['state'] == 'uncertain' and '09.frame_gate' not in a['extra']['decisions']['fail'], 'в решениях реестра это uncertain, не fail (не измерено ≠ не прошло)')
+    ok(b2['passed'] and b2['extra']['final'] == 'ready_with_notes' and b2['extra']['frame_gate']['recipe'] == 'not_in_recipe' and any('в рецепте прогона не было' in x for x in b2['extra']['notes']), 'шага в рецепте не было → пометка «ready_with_notes» с причиной, не блок')
+    ok(n['extra']['frame_gate']['recipe'] == 'no_recipe' and any('рецепт прогона не записан' in x for x in n['extra']['notes']), 'рецепта нет (старый прогон) → пометка «рецепт не записан»')
+    full(run, 'shot')                                                              # журнала нет, но шаг съёмки отработал и записал отказ → он был в рецепте
+    sd = PS.stage_dir(run, 'shot', FST)
+    PS.write_check(sd, FST, 'shot', passed=False, metric={'name': 'm', 'value': 0.0, 'threshold': 1.0, 'op': '>='}, reason='нет Node.js', outputs=[])
+    sh = check('shot')
+    ok(sh['extra']['final'] == 'not_ready' and sh['extra']['frame_gate']['recipe'] == 'in_recipe' and 'съёмка кадров не удалась: нет Node.js' in sh['extra']['frame_gate']['reason'], 'папка шага есть и съёмка упала (журнал перезаписан) → был в рецепте → «не готов», причина съёмки видна')
+    full(run, 'inok')
+    journal('inok', ['08', FST, '09'])
+    frames(os.path.join(run, 'inok', FST))
+    ok(check('inok')['extra']['final'] == 'ready', '− контроль: шаг в рецепте и кадры в норме → «готов»')
+    full(run, 'inbad')
+    journal('inbad', ['08', FST, '09'])
+    frames(os.path.join(run, 'inbad', FST), mat_rgb=(190, 175, 150))
+    ok(check('inbad')['extra']['final'] == 'not_ready' and check('inbad')['extra']['frame_gate']['status'] == 'refused', '− контроль: шаг в рецепте, ворота не прошли → «не готов» (отказ, как раньше)')
+    # константа переключает одной строкой
+    note_all = dict(R, frame_gate=dict(R['frame_gate'], missing_policy='note'))
+    block_all = dict(R, frame_gate=dict(R['frame_gate'], missing_policy='block'))
+    ok(check('inrec', note_all)['extra']['final'] == 'ready_with_notes' and check('noframes', note_all)['extra']['final'] == 'ready_with_notes', 'missing_policy=note: везде пометка, блока нет')
+    ok(check('inrec', block_all)['extra']['final'] == 'not_ready' and check('notrec', block_all)['extra']['final'] == 'not_ready' and check('noframes', block_all)['extra']['final'] == 'not_ready', 'missing_policy=block: «не готов» и без рецепта')
+    off = dict(R, frame_gate=dict(R['frame_gate'], enabled=False))
+    ok(check('noframes', off)['extra']['final'] == 'ready' and not check('noframes', off)['extra']['notes'], 'ворота выключены → без пометки и блока (как до задачи)')
+    for sku in ('good', 'bad', 'noframes', 'inrec', 'notrec'):                    # свежие check.json под политику по умолчанию — для сводки
+        check(sku)
+    tsv = [ln.split('\t') for ln in open(PC.write_run_summary(run, R), encoding='utf-8').read().splitlines()]
+    col = tsv[0].index('frame_gate')
+    got = {r[0]: r[col] for r in tsv[1:]}
+    ok(got.get('good') == 'прошёл' and got.get('bad') == 'отказ' and got.get('inrec') == 'не измерено (блок)' and got.get('notrec') == 'не измерено (пометка)' and got.get('noframes') == 'не измерено (пометка)', f'сводка run_summary.tsv: колонка frame_gate — {got}')
 
 # 4. реестр и код: порог один (в json рецептов), ID товаров нет
 txt = open(PD.RULES, encoding='utf-8').read()
