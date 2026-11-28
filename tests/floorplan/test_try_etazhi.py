@@ -1,0 +1,468 @@
+"""/try читает путём Этажей (T-try-etazhi-1, ADR-0498): снимок и его проверка, потолок прогонов и страж недели, вид labels5 для экранов площадей,
+слова сторожа, масштаб по площадям, процесс-задание с ПОДМЕНОЙ агента (агент по подписке в тестах и CI не зовётся), настройка воркера.
+
+Настоящий `plan_to_result.py` лежит только в снимке на DEV; в CI вместо него — заглушка той же формы (комнаты → контуры), а прогон с настоящим снимком
+идёт, когда ZHIVOY на месте (пропуск иначе)."""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
+sys.path.insert(1, str(ROOT / 'tools' / 'ops'))
+import try_etazhi as te  # noqa: E402
+import worker as wk  # noqa: E402
+
+STUB_P2R = r'''
+import argparse, json, os
+ap = argparse.ArgumentParser()
+for k in ('--plan', '--sheet', '--out', '--fit', '--scale-status'):
+    ap.add_argument(k)
+a = ap.parse_args()
+plan = json.load(open(a.plan, encoding='utf-8'))
+rooms = []
+for j, r in enumerate(plan['levels'][0]['rooms']):
+    c = [[x * 100, y * 100] for x, y in r['polygon']]
+    xs, ys = [p[0] for p in c], [p[1] for p in c]
+    rooms.append({'id': 'p0-r%d' % j, 'name': r.get('name') or '', 'kind': 'other', 'contour': c,
+                  'bbox': {'x': min(xs), 'y': min(ys), 'w': max(xs) - min(xs), 'd': max(ys) - min(ys)},
+                  'areaM2': 1.0, 'flags': ['outdoor'] if r.get('use') == 'balcony' else []})
+panel = {'id': 'p0', 'title': 'Plan 1', 'rooms': rooms, 'walls': [{'z0': 0.0, 'z1': 260.0, 'polys': []}], 'openings': []}
+if a.fit:
+    f = json.load(open(a.fit))
+    panel['sheet'] = {'x0': f['shift_px'][0], 'y0': f['shift_px'][1], 'pxPerCm': f['scale_px_per_unit_cm']}
+res = {'version': 1, 'units': 'cm', 'source': {'mime': 'image/png', 'pages': 1, 'usedPages': 1, 'imageW': 100, 'imageH': 100},
+       'scale': {'status': a.scale_status, 'ppm': None, 'inliers': 0, 'n': 0}, 'panels': [panel], 'flags': ['neural_plan_v1'], 'timings': {}, 'costUsd': 0.0}
+os.makedirs(a.out, exist_ok=True)
+json.dump(res, open(a.out + '/result.json', 'w'))
+'''
+
+
+def sq(x, y, w, d):
+    return [[x, y], [x + w, y], [x + w, y + d], [x, y + d]]
+
+
+PLAN = {'units': 'm', 'levels': [{'id': 'L1', 'rooms': [
+    {'name': 'Гостиная', 'use': 'living', 'polygon': sq(0, 0, 5, 4)},          # 20
+    {'name': 'Спальня', 'use': 'bedroom', 'polygon': sq(5, 0, 4, 3)},          # 12
+    {'name': 'Кухня', 'use': 'kitchen', 'polygon': sq(0, 4, 3, 3)},            # 9
+    {'name': 'Лоджия', 'use': 'balcony', 'polygon': sq(3, 4, 3, 1)},           # 3 — не в счёт
+]}]}                                                                           # сумма без лоджии 41 м²
+
+L5 = {'rooms': [
+    {'name': 'Гостиная', 'area_text': '20.0', 'area_m2': 20.0, 'pt': [250, 200], 'type': 'living', 'unsure': False},
+    {'name': 'Спальня', 'area_text': '12.0', 'area_m2': 12.0, 'pt': [700, 150], 'type': 'bedroom', 'unsure': False},
+    {'name': 'Кухня', 'area_text': '9.0', 'area_m2': 9.0, 'pt': [150, 500], 'type': 'kitchen', 'unsure': False},
+    {'name': 'Лоджия*', 'area_text': '3.0', 'area_m2': 3.0, 'pt': [400, 520], 'type': 'balcony', 'unsure': False}],
+    'dims': [], 'totals': [{'label': 'Общая площадь квартиры', 'text': '41.0000'}]}
+
+
+def make_snapshot(tmp: Path, stub=STUB_P2R) -> Path:
+    d = tmp / 'voronka' / 'versii' / '20261128-0400'
+    d.mkdir(parents=True)
+    files = {'run_sb100.agent.py': '# runner\n', 'reader_v2.py': '# reader\n', 'plan_to_result.py': stub}
+    for n, t in files.items():
+        (d / n).write_text(t, encoding='utf-8')
+    lines = [f'{te.sha_file(d / n)}  {n}' for n in files]
+    (d / 'SHA256SUMS').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    (tmp / 'voronka' / 'ZHIVOY').write_text(f'versii/{d.name}\n{te.sha_file(d / "SHA256SUMS")}\n', encoding='utf-8')
+    return d
+
+
+# ── снимок ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_snapshot_by_zhivoy_and_by_path(tmp_path):
+    d = make_snapshot(tmp_path)
+    s = te.resolve_snapshot(None, zhivoy=str(tmp_path / 'voronka' / 'ZHIVOY'))
+    assert s['name'] == '20261128-0400' and s['files'] == 3 and s['date'] == '28.11.2026 04:00 (Лондон)'
+    assert s['sums_sha'] == te.sha_file(d / 'SHA256SUMS')
+    assert te.resolve_snapshot(str(d))['dir'] == str(d.resolve())          # TRIAL_ETAZHI_SNAP — путь снимка
+
+
+def test_snapshot_changed_file_is_explicit_refusal(tmp_path):
+    d = make_snapshot(tmp_path)
+    (d / 'reader_v2.py').write_text('# подменили\n', encoding='utf-8')
+    with pytest.raises(te.EtazhiError) as e:
+        te.resolve_snapshot(str(d))
+    assert e.value.code == 'pipeline_error' and e.value.retryable is False
+    assert 'не сошёлся с SHA256SUMS' in e.value.detail and 'reader_v2.py' in e.value.detail
+
+
+def test_snapshot_pointer_hash_and_missing_sums(tmp_path):
+    d = make_snapshot(tmp_path)
+    z = tmp_path / 'voronka' / 'ZHIVOY'
+    z.write_text(f'versii/{d.name}\n{"0" * 64}\n', encoding='utf-8')           # указатель смотрит на другой список сумм
+    with pytest.raises(te.EtazhiError) as e:
+        te.resolve_snapshot(None, zhivoy=str(z))
+    assert 'указатель' in e.value.detail
+    (d / 'SHA256SUMS').unlink()
+    with pytest.raises(te.EtazhiError) as e2:
+        te.resolve_snapshot(str(d))
+    assert 'нет SHA256SUMS' in e2.value.detail
+    with pytest.raises(te.EtazhiError):
+        te.resolve_snapshot(str(tmp_path / 'нет-такого'))
+
+
+# ── потолок в сутки и страж недели ──────────────────────────────────────────────────────────────────────────
+
+def nums(p5=10, p7=20, now=None):
+    now = now or time.time()
+    return lambda: (p5, int(now) + 3600, p7, int(now) + 86400)
+
+
+def test_day_cap_counts_last_24h_only(tmp_path):
+    now = 1_800_000_000.0
+    te.record_run(tmp_path, 'A', now - 90000)                                  # вчера (> 24 ч) — не в счёт
+    for i in range(9):
+        te.record_run(tmp_path, f'J{i}', now - 100 - i)
+    assert te.runs_last_day(tmp_path, now) == 9
+    assert te.queue_busy(tmp_path, env={}, now=now, numbers=nums(now=now)) is None
+    te.record_run(tmp_path, 'J9', now - 5)
+    why = te.queue_busy(tmp_path, env={}, now=now, numbers=nums(now=now))
+    assert why and 'потолок прогонов за сутки: 10 из 10' in why
+    assert te.queue_busy(tmp_path, env={'TRIAL_ETAZHI_DAY_CAP': '11'}, now=now, numbers=nums(now=now)) is None   # настройка
+
+
+def test_week_guard_and_five_hour_and_broken_counter(tmp_path):
+    now = time.time()
+    assert te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p7=59, now=now)) is None
+    assert 'неделя 60 %' in te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p7=60, now=now))
+    assert 'пятичасовое окно 70 %' in te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p5=70, now=now))
+    assert te.queue_busy(tmp_path, env={'TRIAL_ETAZHI_WEEK_STOP': '80'}, now=now, numbers=nums(p7=70, now=now)) is None
+    # сброс уже прошёл — окно открыто
+    assert te.queue_busy(tmp_path, env={}, now=now, numbers=lambda: (99, int(now) - 5, 99, int(now) - 5)) is None
+
+    def broken():
+        raise ValueError('нет счётчика лимита')
+    assert 'счётчик лимита недоступен' in te.queue_busy(tmp_path, env={}, now=now, numbers=broken)   # без счётчика не гоним
+
+
+# ── labels5 → экраны площадей ───────────────────────────────────────────────────────────────────────────────
+
+def test_labels5_view_for_ask_screens():
+    import ask_areas
+    v = te.labels5_as_labels4(L5)
+    assert [r['name'] for r in v['rooms']] == ['Гостиная', 'Спальня', 'Кухня', 'Лоджия*'] and v['areas'] == [{'label': 'Общая площадь квартиры', 'm2': 41.0}]
+    assert ask_areas.build_ask(v)['screen'] == 'none'                           # ≥ 3 комнат с цифрой — не спрашиваем
+    few = {'rooms': L5['rooms'][:2] + [dict(L5['rooms'][2], area_m2=None, area_text=None)], 'totals': []}
+    ask = ask_areas.build_ask(te.labels5_as_labels4(few))
+    assert ask['screen'] == 'check' and ask['found'] == 2 and [r['n'] for r in ask['rooms']] == [1, 2, 3]
+    none = {'rooms': [dict(r, area_m2=None, area_text=None) for r in L5['rooms']], 'totals': []}
+    assert ask_areas.build_ask(te.labels5_as_labels4(none))['screen'] == 'rooms'
+    assert ask_areas.build_ask(te.labels5_as_labels4({'rooms': [], 'totals': []}))['screen'] == 'total'
+    assert te.labels5_as_labels4(None) == {'rooms': [], 'areas': []}
+
+
+def test_write_ask_files(tmp_path):
+    from PIL import Image
+    sheet = tmp_path / 'sheet.png'
+    Image.new('RGB', (200, 100), 'white').save(sheet)
+    few = {'rooms': L5['rooms'][:2], 'totals': []}
+    ask = te.write_ask(tmp_path, sheet, few)
+    assert ask and ask['screen'] == 'check' and (tmp_path / 'ask.json').exists() and (tmp_path / 'ask-sheet.jpg').exists()
+    import ask_areas
+    assert ask_areas.ask_payload(tmp_path)['ask']['screen'] == 'check'          # воркер шлёт на сайт тем же путём, что у прежнего чтения
+
+
+# ── слова сторожа ───────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_human_guard_words():
+    assert te.human_guard('проверено')['state'] == 'ready'
+    p = te.human_guard('проверено частично (чернила листа не объяснены ответом)')
+    assert p['state'] == 'partial' and 'чернила листа не объяснены' in p['text']
+    f = te.human_guard('звонок П3,П7 (справка: П1)')
+    assert f['state'] == 'fix' and [r['code'] for r in f['rules']] == ['П3', 'П7'] and 'у комнаты нет входа' in f['text']
+    assert te.human_guard('звонок Нал')['rules'][0]['text'].startswith('начерченный план не лёг')
+    r = te.human_guard('отказ', {'исход': 'отказ — в ответе комнат 0'})
+    assert r['state'] == 'refused' and 'комнат 0' in r['text']
+    assert te.human_guard('?')['state'] == 'refused'
+
+
+# ── масштаб по площадям ─────────────────────────────────────────────────────────────────────────────────────────
+
+def result_of(rooms):
+    return {'panels': [{'rooms': [{'name': n, 'contour': c, 'flags': fl} for n, c, fl in rooms]}]}
+
+
+RES_OK = result_of([('Гостиная', [[x * 100, y * 100] for x, y in sq(0, 0, 5, 4)], []), ('Спальня', [[x * 100, y * 100] for x, y in sq(5, 0, 4, 3)], []),
+                    ('Кухня', [[x * 100, y * 100] for x, y in sq(0, 4, 3, 3)], []), ('Лоджия', [[x * 100, y * 100] for x, y in sq(3, 4, 3, 1)], ['outdoor'])])
+
+
+def test_scale_from_sheet_total_confirmed():
+    sc = te.decide_scale(RES_OK, L5)
+    assert sc['status'] == 'area' and sc['areaSrc'] == 'sheet' and sc['areaM2'] == 41.0 and abs(sc['lin']) < 0.01 and 'scale_from_area' in sc['flags']
+
+
+def test_scale_conflict_is_not_verified_and_not_silently_fixed():
+    big = {**L5, 'totals': [{'label': 'Общая площадь квартиры', 'text': '70.0'}]}      # ответ в 1,7 раза меньше площади листа
+    sc = te.decide_scale(RES_OK, big)
+    assert sc['status'] == 'not_verified' and 'scale_area_conflict' in sc['flags'] and sc['lin'] < -0.2
+
+
+def test_scale_no_area_is_honest_not_verified():
+    none = {'rooms': [dict(r, area_m2=None, area_text=None) for r in L5['rooms']], 'totals': []}
+    sc = te.decide_scale(RES_OK, none)
+    assert sc['status'] == 'not_verified' and sc['areaM2'] is None and 'scale_no_area' in sc['flags']   # типовой масштаб не подставляем
+    assert te.decide_scale(RES_OK, None)['status'] == 'not_verified'
+
+
+def test_scale_sum_of_parts_needs_every_room_read():
+    nototal = {**L5, 'totals': []}
+    sc = te.decide_scale(RES_OK, nototal)                                       # сумма комнат листа без лоджии = 41
+    assert sc['status'] == 'area' and 'area_sum_of_parts' in sc['flags']
+    hole = {**nototal, 'rooms': [dict(L5['rooms'][0], area_m2=None)] + L5['rooms'][1:]}
+    assert te.parts_area(hole) is None                                          # не у каждой комнаты цифра — суммы нет
+    assert te.parts_area({'rooms': L5['rooms'][:2]}) is None                    # меньше трёх комнат — не опора
+
+
+def test_scale_person_total_and_listing_text():
+    sc = te.decide_scale(RES_OK, {'rooms': [], 'totals': []}, person={'total': 41.5, 'rooms': []})
+    assert sc['status'] == 'area' and sc['areaSrc'] == 'person'
+    sc2 = te.decide_scale(RES_OK, {'rooms': [], 'totals': []}, listing_text='Продаётся квартира, общая площадь 41 м²')
+    assert sc2['status'] == 'area' and sc2['areaSrc'] == 'text'
+    sc3 = te.decide_scale(RES_OK, L5, listing_text='общая площадь 60 м²')           # объявление и лист разошлись — не угадываем
+    assert sc3['status'] == 'not_verified' and 'area_conflict' in sc3['flags']
+
+
+# ── процесс-задание с подменой агента ─────────────────────────────────────────────────────────────────────────
+
+def fake_chain(tmp, verdict='проверено', plan=PLAN, l5=L5, guard=None, fit=True, refuse=None, calls=None):
+    def labels5(ctx):
+        (ctx.run / 'vlm2' / ctx.sid).mkdir(parents=True, exist_ok=True)
+        (ctx.run / 'vlm2' / ctx.sid / 'calls.jsonl').write_text(json.dumps({'usd': 0.0046}) + '\n')
+        calls.append('labels5') if calls is not None else None
+        return l5
+
+    def agent(ctx):
+        calls.append('agent') if calls is not None else None
+        d = ctx.opus
+        (d / 'overlay').mkdir(parents=True, exist_ok=True)
+        if refuse:
+            if refuse == 'stop':
+                (ctx.run / 'STOP').write_text('неделя 61 % ≥ 60 % (сброс 03.12)')
+            return 0
+        (d / 'answer.txt').write_text('ответ агента')
+        (d / 'plan-clean.json').write_text(json.dumps(plan), encoding='utf-8')
+        (d / 'guard.json').write_text(json.dumps(guard or {'исход': 'готово'}, ensure_ascii=False), encoding='utf-8')
+        (d / 'overlay.json').write_text(json.dumps({'overlay_status': 'легло'}), encoding='utf-8')
+        if fit:
+            (d / 'overlay' / 'fit.json').write_text(json.dumps({'shift_px': [10, 20], 'scale_px_per_unit_cm': 0.5}))
+        (ctx.run / 'table.tsv').write_text('# шапка\nлист\tOpus проверено/звонок\n%s\t%s\n' % (ctx.sid, verdict), encoding='utf-8')
+        return 0
+    snap_dir = make_snapshot(tmp / 'snap')
+    return {'snapshot': lambda spec: te.resolve_snapshot(str(snap_dir)), 'labels5': labels5, 'agent': agent}
+
+
+def job_args(tmp, sheet, **kw):
+    base = dict(input=str(sheet), mime='image/png', workdir=str(tmp / 'wd'), listing_file=None, vlm_root=None, job_id='AbCdEfGhIjKlMnOpQrStUv', cap_usd=0.1,
+                an_cache=None, no_slot=True, cache_only=False, person_file=None, snap=None, runs_dir=str(tmp / 'runs'))
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+@pytest.fixture
+def sheet(tmp_path):
+    from PIL import Image
+    p = tmp_path / 'in.png'
+    im = Image.new('RGB', (400, 300), 'white')
+    for x in range(40, 360):
+        for y in (60, 240):
+            im.putpixel((x, y), (0, 0, 0))
+    im.save(p)
+    return p
+
+
+def test_job_ready_result_has_scale_preview_and_summary_line(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    calls = []
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, fake_chain(tmp_path, calls=calls)) == 0
+    assert calls == ['labels5', 'agent']                                         # подписи читаются ОДИН раз и раньше агента
+    wd = Path(a.workdir)
+    res = json.loads((wd / 'result.json').read_text(encoding='utf-8'))
+    assert res['scale']['status'] == 'area' and res['scale']['areaSrc'] == 'sheet' and res['scale']['areaM2'] == 41.0
+    e = res['etazhi']
+    assert e['reader'] == 'etazhi' and e['snapshot']['name'] == '20261128-0400' and len(e['snapshot']['sha256']) == 64
+    assert e['verdict'] == 'ready' and e['verdictText'].startswith('Готово') and e['rules'] == []
+    assert res['costUsd'] == pytest.approx(0.0046) and res['panels'][0]['sheet'] == {'x0': 10, 'y0': 20, 'pxPerCm': 0.5}
+    assert 'etazhi_reader' in res['flags'] and 'etazhi_no_fit' not in res['flags']
+    assert res['source']['preview']['crops'][0]['panel'] == 'p0' and (wd / 'source.webp').exists()   # вкладка «План квартиры»
+    assert (wd / 'spent').read_text() == '0.004600' and (wd / 'stage').read_text() == 'export'
+    assert not (wd / 'error.json').exists()
+
+
+def test_job_fix_verdict_in_plain_words_and_no_fit(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    ch = fake_chain(tmp_path, verdict='звонок П3,П7', fit=False, guard={'исход': 'на правку: П3 П7'})
+    assert te.run_job(a, ch) == 0
+    res = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))
+    assert res['etazhi']['verdict'] == 'fix' and [r['code'] for r in res['etazhi']['rules']] == ['П3', 'П7']
+    assert 'etazhi_no_fit' in res['flags'] and 'sheet' not in res['panels'][0] and 'preview' not in res['source']   # привязки к листу нет — вкладки нет
+
+
+def test_job_scale_not_confirmed_when_no_area(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    none = {'rooms': [dict(r, area_m2=None, area_text=None) for r in L5['rooms']], 'totals': []}
+    assert te.run_job(a, fake_chain(tmp_path, l5=none)) == 0
+    res = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))
+    assert res['scale']['status'] == 'not_verified' and 'areaM2' not in res['scale'] and 'scale_no_area' in res['flags']
+
+
+def test_job_agent_limit_waits_not_fails(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, fake_chain(tmp_path, refuse='stop')) == 3
+    err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
+    assert err['code'] == 'waiting_capacity' and err['retryable'] is True and err['retryAfterSec'] == 1800 and 'неделя 61 %' in err['detail']
+    assert not (Path(a.workdir) / 'result.json').exists()
+
+
+def test_job_agent_without_answer_is_explicit_error(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, fake_chain(tmp_path, refuse='nothing')) == 3
+    err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
+    assert err['code'] == 'pipeline_error' and err['retryable'] is False and 'etazhi' in err['detail']
+
+
+def test_job_no_rooms_is_no_plan(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, fake_chain(tmp_path, plan={'units': 'm', 'levels': [{'id': 'L1', 'rooms': []}]}, verdict='отказ', guard={'исход': 'отказ — в ответе комнат 0'})) == 3
+    err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
+    assert err['code'] == 'no_plan' and err['retryable'] is False
+
+
+def test_job_changed_snapshot_refuses_before_any_read(tmp_path, sheet):
+    calls = []
+    ch = fake_chain(tmp_path, calls=calls)
+    snap_dir = tmp_path / 'snap' / 'voronka' / 'versii' / '20261128-0400'
+    (snap_dir / 'plan_to_result.py').write_text('# другой код\n', encoding='utf-8')
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, ch) == 3
+    err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
+    assert err['code'] == 'pipeline_error' and 'не сошёлся с SHA256SUMS' in err['detail'] and 'plan_to_result.py' in err['detail']
+    assert calls == []                                                           # ни подписи, ни агент не вызывались
+
+
+def test_job_cache_only_is_closed_not_silently_legacy(tmp_path, sheet):
+    a = job_args(tmp_path, sheet, cache_only=True)
+    assert te.run_job(a, fake_chain(tmp_path)) == 3
+    assert 'не поддержан' in json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))['detail']
+
+
+def test_job_listing_text_goes_to_agent_addendum(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    lf = tmp_path / 'listing.txt'
+    lf.write_text('3-комн. квартира 41 м², высота потолков 3,1 м', encoding='utf-8')
+    seen = {}
+    ch = fake_chain(tmp_path)
+    inner = ch['labels5']
+
+    def labels5(ctx):
+        seen['dlya'] = json.loads((ctx.plans / ctx.sid / 'listing.json').read_text(encoding='utf-8'))['obyavlenie']['dlya_llm']
+        return inner(ctx)
+    ch['labels5'] = labels5
+    a = job_args(tmp_path, sheet, listing_file=str(lf))
+    assert te.run_job(a, ch) == 0
+    assert '41 м²' in seen['dlya'] and te.dlya_llm('') == te.NO_LISTING and len(te.dlya_llm('x ' * 2000)) <= te.LISTING_MAX
+    res = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))
+    assert res['ceilingCm'] == 310.0                                             # высота потолков из объявления — как у прежнего пути
+
+
+def test_runner_command_is_snapshot_code_only(tmp_path, sheet, monkeypatch):
+    """Команда раннера: код только из снимка, агент по подписке, подписи — тем же файлом (второго вызова нет), потолок денег, 1 ядро."""
+    snap = te.resolve_snapshot(str(make_snapshot(tmp_path / 's')))
+    ctx = te.Ctx(tmp_path / 'wd', snap, 'AbCdEfGhIjKlMnOpQrStUv', sheet, '', lambda s: None, 5.0, sys.executable, slot=False, runs_base=tmp_path / 'runs')
+    te.prepare_plans(ctx)
+    got = {}
+
+    class R:
+        returncode = 0
+
+    def fake_run(cmd, **kw):
+        got['cmd'], got['env'] = cmd, kw['env']
+        return R()
+    monkeypatch.setattr(te.subprocess, 'run', fake_run)
+    assert te.agent_step(ctx) == 0
+    cmd = got['cmd']
+    assert cmd[1] == '-I' and cmd[2] == str(Path(snap['dir']) / 'run_sb100.agent.py')
+    assert cmd[cmd.index('--reader') + 1] == 'agent' and cmd[cmd.index('--agent-dir') + 1] == str(Path(snap['dir']) / 'tools' / 'floorplan')
+    assert cmd[cmd.index('--snap') + 1] == snap['dir'] and '--labels5' in cmd and cmd[cmd.index('--par') + 1] == '1'
+    assert float(cmd[cmd.index('--cap') + 1]) <= 1 and float(cmd[cmd.index('--labels5-cap') + 1]) == te.LABELS5_CAP_USD
+    assert got['env']['OMP_NUM_THREADS'] == got['env']['OPENBLAS_NUM_THREADS'] == got['env']['MKL_NUM_THREADS'] == '1' and got['env']['VORONKA_DIR'] == snap['dir']
+    assert te.runs_last_day(tmp_path / 'runs') == 1                              # прогон агента записан в суточный счёт
+    assert json.loads((ctx.plans / ctx.sid / 'listing.json').read_text(encoding='utf-8'))['obyavlenie']['dlya_llm'] == te.NO_LISTING
+
+
+# ── воркер ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_cfg_reader_switch():
+    c = wk.Cfg.from_env({})
+    assert c.reader == 'legacy' and c.furnish is True and c.etazhi_snap is None
+    e = wk.Cfg.from_env({'TRIAL_READER': 'etazhi', 'TRIAL_ETAZHI_SNAP': '/x/y', 'TRIAL_ETAZHI_TIMEOUT_S': '99'})
+    assert e.reader == 'etazhi' and e.furnish is False and e.etazhi_snap == '/x/y' and e.etazhi_timeout_s == 99.0   # мебели нет, пересборок нет
+    assert wk.Cfg.from_env({'TRIAL_READER': ' Legacy '}).reader == 'legacy' and wk.Cfg.from_env({'TRIAL_READER': ''}).reader == 'legacy'
+    with pytest.raises(ValueError):
+        wk.Cfg.from_env({'TRIAL_READER': 'etazi'})                               # опечатка не даёт молча прежний путь
+
+
+def test_worker_program_and_busy_pause(tmp_path, monkeypatch):
+    leg = wk.Worker(wk.Cfg(base=tmp_path), api=object())
+    assert leg.job_prefix() == leg.cfg.pipeline and leg.cfg.reader == 'legacy'
+    w = wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi', furnish=False), api=object(), waiting=lambda: 0)
+    assert w.job_prefix()[1].endswith('try_etazhi.py')
+    monkeypatch.setattr(w, 'health_ok', lambda: True)
+    monkeypatch.setattr(wk, 'mem_available_gb', lambda p: 20.0)
+    import try_etazhi
+    monkeypatch.setattr(try_etazhi, 'queue_busy', lambda base, now=None: 'потолок прогонов за сутки: 10 из 10')
+    assert w.breaker().startswith('etazhi_queue_busy: потолок')                 # claim пойдёт с paused: задание остаётся в очереди
+    monkeypatch.setattr(try_etazhi, 'queue_busy', lambda base, now=None: None)
+    w.etazhi_seen = (0.0, None)
+    assert w.breaker() is None
+    lw = wk.Worker(wk.Cfg(base=tmp_path), api=object(), waiting=lambda: 0)       # прежний путь: потолок и счётчик недели не спрашиваются
+    monkeypatch.setattr(lw, 'health_ok', lambda: True)
+    monkeypatch.setattr(try_etazhi, 'queue_busy', lambda *a, **k: (_ for _ in ()).throw(AssertionError('legacy не должен звать')))
+    assert lw.breaker() is None
+
+
+def test_worker_busy_is_cached_for_a_minute(tmp_path, monkeypatch):
+    import try_etazhi
+    n = []
+    monkeypatch.setattr(try_etazhi, 'queue_busy', lambda base, now=None: n.append(1) or None)
+    w = wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi', furnish=False), api=object())
+    t = time.time()
+    for k in range(5):
+        w.etazhi_busy(now=t + k)
+    assert len(n) == 1
+    w.etazhi_busy(now=t + 61)
+    assert len(n) == 2                                                           # счётчик лимита — не чаще раза в минуту
+
+
+# ── настоящий снимок (только на DEV, где он есть) ───────────────────────────────────────────────────────────────
+
+ZH = Path(te.ZHIVOY_DEFAULT).expanduser()
+
+
+@pytest.mark.skipif(not ZH.exists(), reason='снимка ZHIVOY нет (CI)')
+def test_real_snapshot_resolves_and_converts(tmp_path):
+    s = te.resolve_snapshot(None)
+    assert s['name'] and len(s['sums_sha']) == 64 and s['files'] > 100
+    plan = tmp_path / 'plan-clean.json'
+    plan.write_text(json.dumps(PLAN), encoding='utf-8')
+    from PIL import Image
+    sh = tmp_path / 'sheet.png'
+    Image.new('RGB', (200, 150), 'white').save(sh)
+    ctx = te.Ctx(tmp_path / 'wd', s, 'AbCdEfGhIjKlMnOpQrStUv', sh, '', lambda x: None, 5.0, sys.executable)
+    ctx.root.mkdir(parents=True)
+    res = te.to_result(ctx, {'plan': plan, 'fit': None}, 'not_verified')
+    assert res['version'] == 1 and res['panels'][0]['rooms'] and len(res['panels'][0]['rooms']) == 4
+    sc = te.decide_scale(res, L5)
+    assert sc['status'] == 'area' and abs(sc['lin']) < 0.12                      # настоящий переходник даёт контуры по осям, как у заглушки

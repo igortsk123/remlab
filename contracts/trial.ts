@@ -31,6 +31,11 @@ export const trialJobView = z.object({
   /** Сколько заданий заберут раньше этого (то же условие и порядок, что у claim); null — не в очереди. */
   queueAhead: z.number().int().nonnegative().nullable(),
   workerAlive: z.boolean(),
+  /** Каким путём читается планировка на этом сайте (`TRIAL_READER`, T-try-etazhi-1): `etazhi` — агент по подписке; шаги страницы свои, мебели и
+   *  пересборок («Обустроить», размеры словами, числа площадей) нет. */
+  reader: z.enum(["legacy", "etazhi"]).default("legacy"),
+  /** `etazhi` и задание в очереди, а воркер сам себя притормозил (потолок прогонов в сутки / страж недели): «очередь занята, результат позже». */
+  queueBusy: z.boolean().default(false),
   errorCode: trialErrorCode.nullable(),
   resultVersion: z.number().int().nonnegative(),
   /** Опубликованная версия данных страницы (`/api/trial/<id>/bundle`, ETag `"v<N>"`); 0 — ещё нет. */
@@ -340,6 +345,25 @@ const areaCheck = z.object({
   note: z.string().max(60).optional(),
 });
 
+/** Строка итога чтения путём Этажей (T-try-etazhi-1, ADR-0498; `tools/floorplan/try_etazhi.py:build_result`): чем прочитано и что сказал сторож
+ *  бытовыми словами. Есть только у результата с `TRIAL_READER=etazhi`; прежний путь поля не пишет. Из результата её берёт и отметка владельца
+ *  (`lib/trial/repo-marks.ts`) — на сервере, не из тела запроса. */
+export const etazhiBlock = z.object({
+  reader: z.literal("etazhi"),
+  /** снимок кода чтения: имя папки (`20261128-0400`), sha256 его SHA256SUMS, дата для человека */
+  snapshot: z.object({ name: z.string().min(1).max(40), sha256: z.string().regex(/^[0-9a-f]{64}$/), date: z.string().max(60) }),
+  /** итог сторожа: `ready` — «проверено», `partial` — частично, `fix` — «на правку», `refused` — не прочитано */
+  verdict: z.enum(["ready", "partial", "fix", "refused"]),
+  verdictText: z.string().max(400),
+  rules: z.array(z.object({ code: z.string().max(12), text: z.string().max(200) })).max(12),
+  scale: z.object({ status: z.enum(["area", "not_verified"]), lin: num.nullable() }),
+  /** начало sha256 листа задания (16 знаков) */
+  sheetSha: z.string().regex(/^[0-9a-f]{16}$/),
+  readAt: z.string().max(40),
+});
+
+export type EtazhiBlock = z.infer<typeof etazhiBlock>;
+
 export const floorplanResult = z.object({
   version: z.literal(1),
   units: z.literal("cm"),
@@ -366,6 +390,8 @@ export const floorplanResult = z.object({
   ceilingCm: num.min(220).max(500).optional(),
   /** сверка площади каждого этажа с напечатанной (T-20261116-60); нет площадей на листе — поля нет */
   areaChecks: z.array(areaCheck).max(20).optional(),
+  /** чтение путём Этажей (T-try-etazhi-1): строка итога для страницы проверки владельца; нет поля — прежний путь */
+  etazhi: etazhiBlock.optional(),
   flags,
   timings: z.record(z.string().max(40), num.nonnegative()),
   costUsd: num.nonnegative(),
@@ -382,6 +408,8 @@ export const trialClaimIn = z.object({
   version: z.string().max(64).optional(),
   /** true — воркер сам себя притормозил: только отметиться «жив», задание не брать. */
   paused: z.boolean().optional(),
+  /** почему притормозил (T-try-etazhi-1): `etazhi_queue_busy: …` — потолок прогонов/страж недели; страница говорит «очередь занята, результат позже» */
+  pauseReason: z.string().max(200).optional(),
   /** true — воркер умеет пересборки «Обустроить» (`rebuild` в ответе); старый воркер их не получает. */
   rebuilds: z.boolean().optional(),
   /** true — воркер умеет и пересборки по тексту агента (`kind: "listing"`); без этого такие строки ему не отдаются. */
@@ -436,3 +464,17 @@ export type TrialClaimed = {
   id: string; kind: string; attempt: number; leaseToken: string; leaseUntil: string;
   inputMime: string; inputBytes: number; inputHash: string | null; listingText: string | null; budgetUsd: number;
 };
+
+// ── Отметка владельца к заданию (T-try-etazhi-1): «можно строить» / «нужна правка» + комментарий; только по ссылке владельца (`lib/trial/owner-key.ts`) ──
+export const trialMarkKind = z.enum(["build", "fix"]);
+export const TRIAL_MARK_COMMENT_MAX = 2000;
+export const trialMarkIn = z.object({ mark: trialMarkKind, comment: z.string().max(TRIAL_MARK_COMMENT_MAX).default("") });
+/** Строка отметки для страницы и воркера (журнал владельца на DEV). Поля читателя взяты сервером из результата задания. */
+export const trialMarkRow = z.object({
+  id: z.number().int().positive(), jobId: z.string(), mark: trialMarkKind, comment: z.string(), createdAt: z.string(),
+  sheetSha: z.string(), reader: z.string(), snapshot: z.string().nullable(), snapshotSha: z.string().nullable(),
+  verdict: z.string().nullable(), rules: z.array(z.object({ code: z.string(), text: z.string() })),
+});
+export type TrialMarkRow = z.infer<typeof trialMarkRow>;
+/** Воркер подтверждает: эти отметки записаны в журнал владельца. */
+export const trialMarksAckIn = z.object({ ids: z.array(z.number().int().positive()).min(1).max(100) });
