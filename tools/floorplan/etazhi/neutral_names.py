@@ -70,7 +70,8 @@ def neutral(plan, words):
         for r in rooms:
             old = r.get('name')
             nm = old
-            outdoor = r.get('ceiling') is False or r.get('use') in ('balcony', 'outdoor')
+            outdoor = (r.get('ceiling') is False or r.get('use') in ('balcony', 'outdoor')
+                       or bool(OUTDOOR_RE.search(str(old or ''))))      # поле чертёжника ИЛИ слово «балкон/лоджия» в имени (28.11: без слов на листе имя балкона не стирается)
             if words is False:
                 why = None
                 if outdoor:
