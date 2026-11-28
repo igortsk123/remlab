@@ -425,9 +425,9 @@ class Worker:
             pass
 
     # ── фото тура (T-20261118-20/13/2): крючки воркера для `tools/scout/render_tour.py` — машина фото включается, как только задание взято, рендеры комнат ставятся по принятым версиям.
-    # Любой сбой — строка в журнал: разбор и сборка тура от фото не зависят. Выключить крючки: `TRIAL_TOUR_WARM=0`; правила и срок жизни — `render_machine.tour` (salad-groups.json)
+    # Любой сбой — строка в журнал: разбор и сборка тура от фото не зависят. ПО УМОЛЧАНИЮ ВЫКЛ (инцидент 28.11: тестовый воркер включил общую платную машину рендера); включить: `TRIAL_TOUR_WARM=1` (юнит remlab-trial-worker.service ставит её сам; любое другое значение и отсутствие — выкл); правила и срок жизни — `render_machine.tour` (salad-groups.json)
     def _tour_mod(self):
-        if os.environ.get('TRIAL_TOUR_WARM', '1') == '0':
+        if os.environ.get('TRIAL_TOUR_WARM', '0') != '1':
             return None
         try:
             sc = str(HERE.parent / 'scout')

@@ -734,6 +734,39 @@ def test_tour_hooks_off_by_env_by_default_in_checks(prod, mk, monkeypatch):
     assert spy.calls == []                           # `TRIAL_TOUR_WARM=0` (фикстура mk): ни включения машины, ни постановки
 
 
+@pytest.mark.parametrize('val', [None, '0', '', 'true', 'yes', 'on', '2'])
+def test_tour_hooks_off_unless_exactly_one(prod, mk, monkeypatch, val):
+    """T-20261128 tour-warm: крючки фото тура включают ПЛАТНУЮ общую машину рендера — по умолчанию (нет переменной) и при любом значении, кроме ровно «1», машину не трогают."""
+    spy = _TourSpy()
+    monkeypatch.setitem(sys.modules, 'render_tour', spy)
+    if val is None:
+        monkeypatch.delenv('TRIAL_TOUR_WARM', raising=False)
+    else:
+        monkeypatch.setenv('TRIAL_TOUR_WARM', val)
+    prod.add_job()
+    w = mk(furnish=True)
+    w.loop(max_iter=1)
+    assert w.done == [(JID, 'done')]
+    assert spy.calls == [], (val, spy.calls)
+
+
+def test_tour_hooks_on_only_with_explicit_one(prod, mk, monkeypatch):
+    """Контроль к тесту выше: с явной `TRIAL_TOUR_WARM=1` те же крючки работают (begin → 3×publish → finish)."""
+    spy = _TourSpy()
+    monkeypatch.setitem(sys.modules, 'render_tour', spy)
+    monkeypatch.setenv('TRIAL_TOUR_WARM', '1')
+    prod.add_job()
+    w = mk(furnish=True)
+    w.loop(max_iter=1)
+    assert [c[0] for c in spy.calls] == ['begin', 'publish', 'publish', 'publish', 'finish'], spy.calls
+
+
+def test_tour_unit_source_enables_hooks_explicitly():
+    """Исходник юнита (его ставит worker_install.sh) включает крючки явно, раз в коде умолчание выкл."""
+    txt = (ROOT / 'tools' / 'floorplan' / 'systemd' / 'remlab-trial-worker.service').read_text(encoding='utf-8')
+    assert [l for l in txt.splitlines() if l.strip() == 'Environment=TRIAL_TOUR_WARM=1'], 'нет Environment=TRIAL_TOUR_WARM=1 в исходнике юнита'
+
+
 def test_conveyor_living_failure_is_room_refusal_and_job_done(prod, mk, monkeypatch):
     for mode, code, over in (('crash', 'stage_failed', {}), ('slow', 'stage_timeout', {'living_timeout_s': 1.0})):
         prod.reqs.clear()
