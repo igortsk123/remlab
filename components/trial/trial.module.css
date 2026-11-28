@@ -64,7 +64,7 @@
 .askCard .warn { margin-top: 14px; }
 .warn b { display: block; margin-bottom: 2px; }
 .askFix { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
-@media (min-width: 520px) { .askFix { flex-direction: row; align-items: center; } .askFix .askField { width: 250px; } }
+@media (min-width: 520px) { .askFix { flex-direction: row; align-items: center; } .askFix .askField { flex: 1 1 170px; min-width: 170px; max-width: 250px; } .warn .askFix button { flex: none; width: auto; margin-top: 0; } }   /* .wait .btn (landing) тянет кнопку на всю ширину — здесь рядом с полем */   /* в узкой карточке результата поле не сжимается до крошки */
 
 /* ── готово: масштаб не подтверждён ── */
 .warn.warn { margin: 12px 0 0; color: var(--color-text-warning-primary); background: var(--color-bg-warning-primary); border: 1px solid var(--color-border-secondary);
