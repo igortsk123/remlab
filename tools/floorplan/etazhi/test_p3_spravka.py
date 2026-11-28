@@ -47,8 +47,8 @@ def sheet(feats, model='opus', overlay='легло', rules=None):
 # --- файл правил: П3 ни у одной модели не жёсткий, остальное как было ---
 H = S.RULES['hard_by_model']
 check('F1 П3 нет в hard_by_model ни у opus, ни у gpt, ни у other', all('П3' not in H[m] for m in ('opus', 'gpt', 'other')))
-check('F2 прочие жёсткие не тронуты: opus П7/П10/П7с; gpt и other П1/П2/П7/П10/П7с (+ П3н шага 1б)',
-      H['opus'] == ['П7', 'П10', 'П7с', 'П3н'] and H['gpt'] == ['П1', 'П2', 'П7', 'П10', 'П7с', 'П3н'] and H['other'] == ['П1', 'П2', 'П7', 'П10', 'П7с', 'П3н'], json.dumps(H, ensure_ascii=False)[:200])
+check('F2 прочие жёсткие не тронуты: opus П7/П10; gpt и other П1/П2/П7/П10 (+ П3н шага 1б; П7с — справка с шага 3)',
+      H['opus'] == ['П7', 'П10', 'П3н'] and H['gpt'] == ['П1', 'П2', 'П7', 'П10', 'П3н'] and H['other'] == ['П1', 'П2', 'П7', 'П10', 'П3н'], json.dumps(H, ensure_ascii=False)[:200])
 check('F3 в _why выключателя — дата и TG 4158', '28.11.2026' in H['_why'] and 'TG 4158' in H['_why'])
 
 # --- лист с одним П3: не звонок, П3 в справке ---

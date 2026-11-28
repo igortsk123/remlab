@@ -31,6 +31,9 @@ def rules(**over):
     for _m in ('opus', 'gpt', 'other'):      # отладка 174 шаг 1 (TG 4158): в файле П3 — справка; механизмы П3 здесь проверяем при П3 жёстком, как до шага 1
         if 'П3' not in r['hard_by_model'][_m]:
             r['hard_by_model'][_m].insert(0, 'П3')
+    for _m in ('opus', 'gpt', 'other'):      # отладка 174 шаг 3 (TG 4186): в файле П7с — справка; механизмы П7с здесь проверяем при П7с жёстком, как до шага 3
+        if 'П7с' not in r['hard_by_model'][_m]:
+            r['hard_by_model'][_m].append('П7с')
     for k, v in over.items():
         r[k].update(v) if isinstance(v, dict) else r.__setitem__(k, v)
     return r
