@@ -35,9 +35,6 @@ def rules(**kv):
     for _m in ('opus', 'gpt', 'other'):      # отладка 174 шаг 1 (TG 4158): в файле П3 — справка; механизмы П3 здесь проверяем при П3 жёстком, как до шага 1
         if 'П3' not in r['hard_by_model'][_m]:
             r['hard_by_model'][_m].insert(0, 'П3')
-    for _m in ('opus', 'gpt', 'other'):      # отладка 174 шаг 3 (TG 4186): в файле П7с — справка; механизмы П7с здесь проверяем при П7с жёстком, как до шага 3
-        if 'П7с' not in r['hard_by_model'][_m]:
-            r['hard_by_model'][_m].append('П7с')
     for k, v in kv.items():
         r['demote_to_info'][k] = v
     return r
@@ -78,10 +75,7 @@ check('K12 −КОНТРОЛЬ: порог 0,95 → при 0,80 звонок (K1
 b, i = S.split_features([('П3', 'без входа', False), ('П7с', 'x', False)], 'opus', 'легло', rules(), ov=ov(line=0.70))
 check('K13 П3 не затронут кругом 3: остаётся звонком; П7с — звонок', [x[0] for x in b] == ['П3', 'П7с'])
 check('K14 clean_overlay: пустой список стен → доля 0 → чисто при на линии ≥ 0,75', S.clean_overlay('легло', {'на_линии': 0.9, 'стены': []}, rules()['demote_to_info']) is True)
-R_FILE = json.loads(json.dumps(S.RULES))      # отладка 174 шаг 3: правила файла + П7с жёсткий (в файле теперь справка)
-for _m in ('opus', 'gpt', 'other'):
-    R_FILE['hard_by_model'][_m].append('П7с')
-check('K15 старый вызов split_features без ov (правила как в файле, clean_only=true; П7с жёсткий): П7с звонок', [x[0] for x in S.split_features(F, 'opus', 'легло', R_FILE)[0]] == ['П7с'])
+check('K15 старый вызов split_features без ov (правила как в файле, clean_only=true): П7с звонок', [x[0] for x in S.split_features(F, 'opus', 'легло', S.RULES)[0]] == ['П7с'])
 check('K16 по умолчанию (принятый набор): demote_to_info ВЫКЛ (круг 3 не принят; clean_only=true в файле), p3_loggia_soft ВЫКЛ, p2_few_labels ВЫКЛ', S.RULES["demote_to_info"].get("enabled") is False and S.RULES["demote_to_info"].get("clean_only") is True and S.RULES["p3_loggia_soft"].get("enabled") is False and (S.RULES.get("p2_few_labels") or {}).get("enabled") is False)
 print('ИТОГ: %d проверок, красных %d' % (n, len(fails)))
 sys.exit(1 if fails else 0)
