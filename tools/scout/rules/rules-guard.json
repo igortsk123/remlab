@@ -10,6 +10,8 @@
  "_off_days": "выключатель вне реестра выключен дольше N суток → в счётчик «на удаление» (дату первого наблюдения ведёт сам страж)",
  "unreviewed_hours": 2,
  "_unreviewed_hours": "сообщение владельца без разбора дольше N часов → Telegram",
+ "repeat_gap_min": 60,
+ "_repeat_gap_min": "мерка регламента (tools/ops/merka_reglamenta.py, строка 5; Fable 28.11): два сообщения владельца, закрытые одним адресом правила/решения/урока, считаются ПОВТОРОМ поправки, только если пришли с разрывом не меньше N минут; ближе — один разговор (P-072 ×2 подряд = одна поправка). Нет ключа — 60. Страж правил этот ключ не читает",
  "journal_path": "~/.local/state/remlab/owner-journal/journal.jsonl",
  "_journal_path": "журнал сообщений владельца (JSONL). Формат и разбор — tools/ops/zhurnal_vladeltsa.py (страж его импортирует); путь: $OWNER_JOURNAL перекрывает этот; нет файла — K = «?»",
  "bypass_runs_dirs": ["/home/pakar/remlab-logs/t172-b/runT", "/home/pakar/remlab-logs/t172-a/runX4"],
