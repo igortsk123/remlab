@@ -7,8 +7,10 @@
 Найдено имя не из исключений → FAIL со списком «файл → лист».
 Строка итога (судить только по ней, урок 28.11): прошёл — «СТРАЖ ЗАМОРОЗКИ ПРОШЛИ: N» (N — файлов проверено, > 0);
 нет списков (CI GitHub) — «СТРАЖ ЗАМОРОЗКИ ПРОПУЩЕНО: … проверено 0 — это НЕ зелёный», rc 0. Настоящая проверка — prepush на рабочей машине (там страж ВСЕГДА, ALWAYS).
+Нет списков при FROZEN_LISTS_REQUIRED=1 (её ставит prepush_check.py, Fable 28.11) — «СТРАЖ ЗАМОРОЗКИ КРАСНЫЙ: списков заморозки нет (…), а prepush требует их —
+проверка не сделана», rc 1: на рабочей машине без списков (папку сдвинули, другая машина) prepush не покажет зелёный без проверки.
   python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py   (CI job planner — пропуск; prepush — всегда)
-  FROZEN_LISTS_DIR=<папка>   — другая папка списков; FROZEN_EXCEPTIONS=<файл> — другой файл исключений (−контроль: несуществующий → красный на main)
+  FROZEN_LISTS_REQUIRED=1    — списки обязательны (prepush); FROZEN_LISTS_DIR=<папка>   — другая папка списков; FROZEN_EXCEPTIONS=<файл> — другой файл исключений (−контроль: несуществующий → красный на main)
   GUARD_REPO=<дерево git>   — проверить другое дерево (−контроль: worktree старой ветки с фикстурами экзамена → красный)"""
 import os
 import re
@@ -20,6 +22,7 @@ REPO = os.environ.get('GUARD_REPO') or os.path.abspath(os.path.join(HERE, '..', 
 LISTS = os.environ.get('FROZEN_LISTS_DIR') or '/home/pakar/remlab-logs/etazhi-walls/zamorozheno-spiski'
 SPISKI = ('ekzamen-99.txt', 'zapas-68.txt')
 EXC = os.environ.get('FROZEN_EXCEPTIONS') or os.path.join(LISTS, 'dopushcheny-v-repo.tsv')
+REQUIRED = os.environ.get('FROZEN_LISTS_REQUIRED') == '1'      # ставит prepush_check.py (STEP_ENV): там пропуск — КРАСНЫЙ, не зелёный (Fable 28.11)
 
 
 def names_of(path):
@@ -27,6 +30,9 @@ def names_of(path):
 
 
 if not all(os.path.isfile(os.path.join(LISTS, f)) for f in SPISKI):
+    if REQUIRED:
+        print('СТРАЖ ЗАМОРОЗКИ КРАСНЫЙ: списков заморозки нет (%s), а prepush требует их — проверка не сделана' % LISTS)
+        sys.exit(1)
     print('СТРАЖ ЗАМОРОЗКИ ПРОПУЩЕНО: списков заморозки нет (%s), проверено 0 — это НЕ зелёный; настоящая проверка — prepush на рабочей машине' % LISTS)
     sys.exit(0)
 
