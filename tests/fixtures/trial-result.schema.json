@@ -187,7 +187,8 @@
           "enum": [
             "text",
             "sheet",
-            "both"
+            "both",
+            "person"
           ]
         }
       },

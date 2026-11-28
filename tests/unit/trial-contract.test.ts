@@ -48,7 +48,7 @@ describe("floorplanResult (Zod)", () => {
       editKeyHash: "h".repeat(64), editKey: "K".repeat(22),
     });
     expect(Object.keys(v).sort()).toEqual(
-      ["askSizes", "bundleVersion", "createdAt", "elapsedSec", "errorCode", "finishedAt", "id", "listing", "listingError", "queueAhead", "rebuild",
+      ["ask", "askSizes", "bundleVersion", "createdAt", "elapsedSec", "errorCode", "finishedAt", "id", "listing", "listingError", "queueAhead", "rebuild",
         "rebuildError", "resultVersion", "roomEdit", "roomEditError", "stage", "stages", "status", "tourUpdate", "workerAlive"]);
     expect(v).toMatchObject({ rebuild: null, rebuildError: null, roomEdit: null, roomEditError: null, tourUpdate: null });
   });

@@ -49,8 +49,47 @@ export const trialJobView = z.object({
   roomEditError: z.enum(["stale", "lease_lost", "timeout", "pipeline_error", "internal"]).nullable().default(null),
   /** «Перечитать планировку» оператором (T-20261111-02): тур обновляется — нейтрально, без кода ошибки (не удалась — тур прежний). */
   tourUpdate: z.enum(["applying"]).nullable().default(null),
+  /** «Спросить площади» (план try-ploshchadi-01): вопрос читателя подписей человеку, пока план читается. null — спрашивать нечего (на листе ≥ 3
+   *  цифр) или читатель ещё не ответил. `answered`: человек прислал числа (`sent`) или пропустил (`skipped`). Лист — `/api/trial/<id>/ask-sheet`. */
+  ask: z.object({
+    screen: z.enum(["check", "rooms", "total"]),
+    rooms: z.array(z.object({ n: z.number().int().positive(), name: z.string(), x: z.number(), y: z.number(), areaM2: z.number().nullable() })),
+    sheet: z.boolean(),
+    answered: z.enum(["sent", "skipped"]).nullable(),
+  }).nullable().default(null),
 });
 export type TrialJobView = z.infer<typeof trialJobView>;
+
+// ── «Спросить площади» (план try-ploshchadi-01; файлы в папке задания, без базы) ───────────────────────────────────
+/** Вопрос от воркера (`tools/floorplan/ask_areas.py:build_ask`): экран и названные комнаты читателя; `sheet` — лист JPEG base64. */
+export const trialAskDoc = z.object({
+  v: z.literal(1),
+  screen: z.enum(["check", "rooms", "total"]),
+  rooms: z.array(z.object({
+    n: z.number().int().positive().max(99), name: z.string().min(1).max(60), x: z.number().int().min(0).max(1000), y: z.number().int().min(0).max(1000),
+    areaM2: z.number().positive().max(500).nullable(),
+  })).max(24),
+  found: z.number().int().nonnegative(), figures: z.number().int().nonnegative(), named: z.number().int().nonnegative(), cyr: z.boolean(),
+});
+export type TrialAskDoc = z.infer<typeof trialAskDoc>;
+export const TRIAL_ASK_SHEET_MAX_BASE64 = 900_000;
+export const trialAskIn = z.object({
+  id: z.string(), attempt: z.number().int().positive(), leaseToken: z.string().min(16).max(64),
+  ask: trialAskDoc, sheet: z.string().max(TRIAL_ASK_SHEET_MAX_BASE64).regex(/^[A-Za-z0-9+/=]+$/).optional(),
+});
+export type TrialAskIn = z.infer<typeof trialAskIn>;
+
+/** Числа человека (экраны а/б/в, плашка г). Поля необязательные: пусто — не присылать; `skip` — «Пропустить». `n` — номер в списке (= комната
+ *  читателя). `force` — человек подтвердил цифры после вопроса «проверьте цифры» (сумма комнат больше общей / расхождение втрое с листом). */
+export const trialAreasIn = z.object({
+  k: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  skip: z.boolean().optional(),
+  total: z.number().finite().nullable().optional(),
+  rooms: z.array(z.object({ n: z.number().int().positive().max(99), m2: z.number().finite() })).max(24).optional(),
+  force: z.boolean().optional(),
+});
+export type TrialAreasIn = z.infer<typeof trialAreasIn>;
 
 // ── «Обустроить» / «Обустроить всё» (план agent-trial-08, Р1; `db/init/024-trial-rebuilds.sql`) ─────────────────
 /** id комнаты страницы (`living`, `bedroom-1`, `living-2`) — как `trial_bundle.py` и `variant.room_id`. */
@@ -320,7 +359,7 @@ export const floorplanResult = z.object({
     n: z.number().int().nonnegative(),
     /** общая площадь, если найдена (у `area` — опора масштаба, иначе сверка): м² и откуда — текст, лист или оба */
     areaM2: num.positive().optional(),
-    areaSrc: z.enum(["text", "sheet", "both"]).optional(),
+    areaSrc: z.enum(["text", "sheet", "both", "person"]).optional(),   // person — «со слов человека» (try-ploshchadi-01), отдельно от подписей листа
   }),
   panels: z.array(panel).min(1).max(6),   // T-27/2: 4 → 6 (Nethercote: дом, постройки, 1-й, 2-й этаж, подвал)
   /** высота потолков из текста объявления, см (T-20261110-38: «Высота потолков 3,1 м»); нет — тур берёт 270 */
@@ -367,6 +406,8 @@ export type TrialRebuildClaimed = {
   result: unknown;
   /** `listing` — пересборка по тексту агента: `listingText` — его текст (только воркеру), `baseVersion` — версия данных на момент claim. */
   kind: "furnish" | "listing" | "edit" | "reparse"; listingText?: string; inputMime?: string;
+  /** `listing` от человека («Спросить площади», try-ploshchadi-01): `listingText` — JSON чисел человека, не текст агента. */
+  listingSource?: "person";
   /** `reparse` (оператор, T-20261111-02): `listingText` — ИСХОДНЫЙ текст объявления задания (может быть пустым), `bundle` — точные байты
    *  текущей версии данных страницы (`baseVersion`): сторож регресса сравнивает с ней новую страницу. */
   bundle?: string;
