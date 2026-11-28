@@ -568,28 +568,46 @@ def f7g(plan, rooms, k, labels_own, T):
 
 def f7s(plan, rooms, k):
     """T-98/19: П7с «контур комнаты держится на стенах ответа» — доля периметра комнаты в пределах p7s.tol_m от оси какой-либо стены ответа ≥ p7s.min_share (комнаты ≥ min_room_m2, не балкон).
-    Не нужны цифры листа (годится для класса Д). Ловит комнату, чей контур разошёлся со стенами (в т.ч. «раздуть ×1,25» контрольной поломки). Оговорка: поломка, в которой стены двигаются вместе с комнатой, этим не видна — её ловит только П7г (цифры)."""
+    Не нужны цифры листа (годится для класса Д). Ловит комнату, чей контур разошёлся со стенами (в т.ч. «раздуть ×1,25» контрольной поломки). Оговорка: поломка, в которой стены двигаются вместе с комнатой, этим не видна — её ловит только П7г (цифры).
+    Отладка 174 шаг В (p7s.open_shared): отрезок контура, общий с соседней комнатой (≤ tol_m от её контура), без стены под ним — открытая зона (кухня-гостиная, ниша, коридор без двери) —
+    не в числителе и не в знаменателе; остаток < min_rest_m — комната не считается. Раздутая комната, вылезшая на соседа поверх стены, этим не прощается: под её границей стена."""
     c = RULES['p7s']
     lines = [LineString([(w['from'][0] * k, w['from'][1] * k), (w['to'][0] * k, w['to'][1] * k)]) for w in (level0(plan) or {}).get('walls') or [] if isinstance(w.get('from'), list) and isinstance(w.get('to'), list)]
     if not lines:
         return None, 'в ответе нет стен'
     wu = unary_union(lines).buffer(c['tol_m'])
-    bad = []
+    oc = c.get('open_shared') or {}
+    op = bool(oc.get('enabled'))                    # отладка 174 шаг В: граница с соседом без стены (открытая зона) — не в счёте доли
+    bad, short = [], []
     n = 0
-    for r in rooms:
+    excl = 0.0
+    for i, r in enumerate(rooms):
         if r['geom'].area < c['min_room_m2'] or is_balcony(r['name']):
             continue
         b = r['geom'].exterior
         if b.length <= 0:
             continue
+        num, den = float(b.intersection(wu).length), float(b.length)
+        if op:
+            nb = [o['geom'].exterior for j, o in enumerate(rooms) if j != i]
+            if nb:
+                ex = float(b.intersection(unary_union(nb).buffer(c['tol_m'])).difference(wu).length)      # общий с соседом отрезок без стены под ним: вне wu, значит не в числителе
+                den -= ex
+                excl += ex
+            if den < oc['min_rest_m']:
+                short.append(r['name'])
+                continue
         n += 1
-        sh = float(b.intersection(wu).length / b.length)
+        sh = num / den
         if sh < c['min_share']:
             bad.append((r['name'], sh))
+    tail = ''
+    if op and (excl > 0 or short):
+        tail = ' · границы с соседом без стены не в счёте: %.1f м' % excl + ('; остаток контура < %.0f м — не считал: %s' % (oc['min_rest_m'], ', '.join('«%s»' % x for x in short[:4])) if short else '')
     if n == 0:
-        return None, 'нет комнат ≥ %.0f м²' % c['min_room_m2']
+        return None, ('нет комнат ≥ %.0f м²' % c['min_room_m2']) + tail
     return (not bad), ('контуры комнат держатся на стенах (%d комн., порог %.2f на ±%.2f м)' % (n, c['min_share'], c['tol_m']) if not bad else
-                       'контур комнаты разошёлся со стенами ответа: ' + '; '.join('«%s» — %.0f %% периметра на стенах' % (nm, 100 * s) for nm, s in bad[:4]) + ('…' if len(bad) > 4 else ''))
+                       'контур комнаты разошёлся со стенами ответа: ' + '; '.join('«%s» — %.0f %% периметра на стенах' % (nm, 100 * s) for nm, s in bad[:4]) + ('…' if len(bad) > 4 else '')) + tail
 
 
 def f10(det):
