@@ -10,7 +10,7 @@
   python -I tools/ops/make_snapshot_sha.py --zapisat-spisok <новый.tsv> [--base-2234 …] [--base-2105 …]      # пересоздать список файлов не из репо
 
 СОСТАВ (раскладка — как у снимка 2234, плоская: раннер берёт `--snap <папка>`, `import storozh` из корня, `floorplan/` рядом с overlay_status):
-  • из `git archive <SHA>` репо: storozh.py, storozh_rules.json, ru_eval.py, ext.py, plan_to_result.py (из tools/floorplan/etazhi/) и floorplan/{input_step,cleanup,apartment_cut}.py
+  • из `git archive <SHA>` репо: storozh.py, storozh_rules.json, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py (из tools/floorplan/etazhi/) и floorplan/{input_step,cleanup,apartment_cut}.py
     (из tools/floorplan/; ключ --floorplan 2234 берёт эти три из 2234 — они в репо ушли вперёд: входной шаг 4c отличается от проверенного экзаменом);
   • run_sb100.py — из снимка 20261127-2105 (причина в шапке: verdict из сторожа + overlay в guard — нужен пакету);
   • ВСЁ ОСТАЛЬНОЕ — из снимка 2234 побайтно, кроме замены пути папки снимка в .py/.sh/.mjs (как делал make_snapshot.py: путь старой папки → путь новой);
@@ -43,6 +43,7 @@ REPO_MAP = [                                   # (путь в репо, путь
     ('tools/floorplan/etazhi/ru_eval.py', 'ru_eval.py'),
     ('tools/floorplan/etazhi/ext.py', 'ext.py'),
     ('tools/floorplan/etazhi/plan_to_result.py', 'plan_to_result.py'),      # T-try-etazhi-0 (28.11): переходник Этажей → result.json /try — из репо, не из 2234
+    ('tools/floorplan/etazhi/neutral_names.py', 'neutral_names.py'),      # 28.11 (T-171/хвост, чистка балкона): модуль в репо, из базы 2234 больше не берётся
 ]
 FLOORPLAN_MAP = [('tools/floorplan/%s' % n, 'floorplan/%s' % n) for n in ('input_step.py', 'cleanup.py', 'apartment_cut.py',
                                                                           'quarter_turn.py', 'deskew_min.json')]      # резерв 74: cleanup читает deskew_min.json при импорте, input_step импортирует quarter_turn — оба рядом в плоском floorplan/
@@ -338,7 +339,7 @@ def main():
         elif k not in ('_why',) and isinstance(v, (bool, str)):
             sw.append((k, v))
     mf = ['# MANIFEST снимка %s — что ВКЛЮЧЕНО и на каком коде (резерв 74, итоговая проверка; rab-9, 28.11)' % name,
-          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
+          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
           '- код: репо %s, SHA **%s** (origin/main на момент сборки; sha256 каждого файла — SNIMOK.md и SHA256SUMS)' % (a.repo, full),
           '- принятый набор сторожа (выключатели `storozh_rules.json` корня снимка; значения — как в репо, кроме строки «правки» ниже):']
     mf += ['  - `%s` = %s' % (k, str(v).lower() if isinstance(v, bool) else v) for k, v in sw]

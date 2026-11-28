@@ -21,7 +21,9 @@
 СТОП: «FAIL НЕ ЗАПУЩЕНА … нет pytest», счётчик в итоге, код 1 (проверка, которая не запустилась, не молчит и не равна «0 находок»; поставь pytest в venv). pytest без целей (весь репо) — CI.
 Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI.
 ВСЕГДА и первыми — команды `ALWAYS` (реестр конвейера `tools/ops/conveyor_check.py` и линт особых случаев `conveyor_ids.py`,
-T-20261112-121): при любой правке;
+T-20261112-121; страж заморозки `tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py`, T-try-etazhi-0 28.11 — в CI GitHub он без списков
+«ПРОПУЩЕНО», настоящая проверка только здесь — поэтому здесь ему ставится FROZEN_LISTS_REQUIRED=1 (`STEP_ENV`): нет списков → КРАСНЫЙ, не зелёный,
+Fable 28.11): при любой правке, в порядке `ALWAYS`;
 не успела в потолок — стоп, как упавшая.
 Окружение — как у job: его `env:`, CI=true, GITHUB_ACTIONS=true, RUNNER_TEMP; `python` — venv scout, если есть.
 БЕЗ ЖИВОЙ БАЗЫ (урок 757, T-20261119-111): в CI нет контейнера `remlab-devdb`, а на DEV он есть — тест, который молча ходил
@@ -56,7 +58,11 @@ ZERO = '0' * 40
 # проверки при ЛЮБОЙ правке, первыми; не успела — стоп, а не «проверит CI» (реестр конвейера, T-20261112-121:
 # ручную правку собранного файла или новый писатель в обход генератора ловим до пуша, какой бы файл ни поменялся)
 # + линт особых случаев (ID товара/тура в коде, шаг 6): пока предупреждение — печатает WARN, пуш не держит; кривой реестр — стоп
-ALWAYS = ('python tools/ops/conveyor_check.py', 'python tools/ops/conveyor_ids.py')
+# + страж заморозки (T-try-etazhi-0, 28.11): имена листов экзамена/запаса в тестах и фикстурах; списки вне репо — в CI GitHub пропуск, поэтому всегда здесь
+ALWAYS = ('python tools/ops/conveyor_check.py', 'python tools/ops/conveyor_ids.py', 'python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py')
+# окружение отдельных команд только в prepush (в ci.yml его нет): страж заморозки — списки обязательны; без них на рабочей машине пропуск = КРАСНЫЙ
+# (Fable 28.11: сдвинули папку или другая машина — иначе prepush зелёный без проверки)
+STEP_ENV = {'python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py': {'FROZEN_LISTS_REQUIRED': '1'}}
 
 
 def _strip_installs(cmd: str) -> str:
@@ -261,6 +267,7 @@ def select(units: list, changed: list, root: str) -> list:
                if p != f and mentions(p, src(p), f, cnt.get(os.path.basename(f), 0) == 1)]
         if why:
             indirect.append(dict(u, why=sorted(set(why))))
+    always.sort(key=lambda u: ALWAYS.index(u['cmd']))     # порядок ALWAYS, не ci.yml (страж заморозки в ci.yml выше реестра конвейера)
     return always + direct + indirect
 
 
@@ -324,6 +331,7 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
                 print(f"FAIL НЕ ЗАПУЩЕНА: в {py} нет pytest — поставь (pip install pytest в venv scout): {u['cmd'].splitlines()[0][:110]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
                 continue
         env = dict(strip_git_env(os.environ), **u['env'], CI='true', GITHUB_ACTIONS='true', RUNNER_TEMP=runner_temp)
+        env.update(STEP_ENV.get(u['cmd'], {}))
         if not os.environ.get('REMLAB_TMP') and os.path.isdir(os.path.expanduser('~/remlab-scratch')):
             env['REMLAB_TMP'] = os.path.expanduser('~/remlab-scratch/tmp')   # CI=true иначе увело бы временное в /tmp (квота)
         if nodb:
@@ -428,7 +436,7 @@ def here_root() -> str:
 HELP = """prepush_check.py — проверка ПЕРЕД ПУШЕМ: быстрые самопроверки CI, которые касаются изменённых файлов.
 
 ЧТО ДЕЛАЕТ. Берёт список изменённых файлов, находит в .github/workflows/ci.yml команды, которые их запускают или читают (карта «путь → команда» строится из
-ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py и conveyor_ids.py. pytest-шаги сужаются до тестов, которые изменены или упоминают
+ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py, conveyor_ids.py и страж заморозки test_no_frozen_sheets_in_repo.py. pytest-шаги сужаются до тестов, которые изменены или упоминают
 изменённый файл; правка conftest.py / __init__.py тянет ВСЕ тесты их каталога и подкаталогов из pytest-шагов CI. pnpm, docker, playwright, pip и pytest без целей
 (весь репо) — не локально: их проверяет CI. Команды идут без живой базы (docker подменён, как в CI).
 
@@ -679,6 +687,8 @@ jobs:
     check('python tools/scout/tests/test_img_fallback.py' in s, 'настоящий ci.yml: правка страницы демо запускает test_img_fallback (07.11, 6f2395bc)', s)
     s = [u['cmd'] for u in select(real, ['README.md'], ROOT_DEFAULT)]
     check(s[:len(ALWAYS)] == list(ALWAYS), 'настоящий ci.yml: реестр конвейера и линт особых случаев — при любой правке и первыми (T-20261112-121)', s[:3])
+    check('python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py' in s[:len(ALWAYS)],
+          'настоящий ci.yml: страж заморозки — при любой правке (README.md), как conveyor_check «всегда» (T-try-etazhi-0, 28.11)', s[:4])
     # настоящий ci.yml (27.11, CI main 36fbcb001 красный): файл правил спальни, упомянутый тестом planner-solver (эталонный хеш), → этот тест; другие правила — свои тесты
     s = [u['cmd'] for u in select(real, ['tools/scout/rules/bedroom-composition.json'], ROOT_DEFAULT)]
     check(any('-m pytest' in c and 'services/planner-solver/tests/test_bedroom_single_narrow.py' in c for c in s),
@@ -765,6 +775,43 @@ jobs:
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
     check(strip_git_env({'GIT_DIR': 'x', 'GIT_AUTHOR_NAME': 'a', 'PATH': 'p', 'GITHUB_ACTIONS': 't'}) == {'PATH': 'p', 'GITHUB_ACTIONS': 't'},
           'strip_git_env убирает только GIT_*, GITHUB_* остаётся')
+    # страж заморозки (Fable 28.11, TRY0G4): prepush ставит ему FROZEN_LISTS_REQUIRED=1 — без списков на рабочей машине КРАСНЫЙ, не «ПРОПУЩЕНО»
+    guard_cmd = 'python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py'
+    check(guard_cmd in ALWAYS and STEP_ENV.get(guard_cmd) == {'FROZEN_LISTS_REQUIRED': '1'} and set(STEP_ENV) == {guard_cmd},
+          'STEP_ENV: FROZEN_LISTS_REQUIRED=1 — только стражу заморозки (он в ALWAYS)', STEP_ENV)
+    os.environ.pop('FROZEN_LISTS_REQUIRED', None)
+    os.makedirs(os.path.join(nd, 'tools', 'floorplan', 'etazhi'))
+    with open(os.path.join(nd, 'tools', 'floorplan', 'etazhi', 'test_no_frozen_sheets_in_repo.py'), 'w', encoding='utf-8') as f:
+        f.write("import os, sys\nv = os.environ.get('FROZEN_LISTS_REQUIRED')\nprint('переменная стража:', v)\nsys.exit(0 if v == '1' else 5)\n")
+    with open(os.path.join(nd, 'tools', 'scout', 'env_probe.py'), 'w', encoding='utf-8') as f:
+        f.write("import os, sys\nsys.exit(0 if 'FROZEN_LISTS_REQUIRED' not in os.environ else 6)\n")
+    buf = io.StringIO()
+    rc = run_units([{'job': 'planner', 'cmd': guard_cmd, 'env': {}, 'paths': [], 'slow': False, 'why': ['всегда'], 'always': True}], nd, 30, rt2, py=sys.executable, out=buf)
+    check(rc == 0, 'страж получает переменную: шаг стража в run_units видит FROZEN_LISTS_REQUIRED=1', (rc, buf.getvalue()))
+    rc = run_units(unit('env_probe'), nd, 30, rt2, py=sys.executable, out=io.StringIO())
+    check(rc == 0, 'другим шагам FROZEN_LISTS_REQUIRED не ставится (только стражу)', rc)
+    # ± настоящий страж: нет списков с переменной → КРАСНЫЙ; без переменной → ПРОПУЩЕНО, 0; со списками (подставные имена, не листы) и переменной → ПРОШЛИ: N
+    guard = os.path.join(ROOT_DEFAULT, 'tools', 'floorplan', 'etazhi', 'test_no_frozen_sheets_in_repo.py')
+    genv = {k: v for k, v in strip_git_env(os.environ).items() if not k.startswith('FROZEN_')}
+    genv['GUARD_REPO'] = ROOT_DEFAULT
+    missing = os.path.join(rt2, 'net-spiskov-zamorozki')
+
+    def run_guard(**kw):
+        r = subprocess.run([sys.executable, guard], cwd=ROOT_DEFAULT, env=dict(genv, **kw), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    rc, o = run_guard(FROZEN_LISTS_DIR=missing, FROZEN_LISTS_REQUIRED='1')
+    check(rc == 1 and 'СТРАЖ ЗАМОРОЗКИ КРАСНЫЙ: списков заморозки нет' in o and 'проверка не сделана' in o and 'ПРОПУЩЕНО' not in o,
+          '(+) страж: нет списков и FROZEN_LISTS_REQUIRED=1 → КРАСНЫЙ, код 1', (rc, o))
+    rc, o = run_guard(FROZEN_LISTS_DIR=missing)
+    check(rc == 0 and 'СТРАЖ ЗАМОРОЗКИ ПРОПУЩЕНО' in o and 'КРАСНЫЙ' not in o, '(−) страж: нет списков без переменной (CI GitHub) → ПРОПУЩЕНО, код 0', (rc, o))
+    fake_lists = os.path.join(rt2, 'spiski-podstavnye')
+    os.makedirs(fake_lists)
+    for fn, pre in (('ekzamen-99.txt', 'selftest-ek'), ('zapas-68.txt', 'selftest-zp')):
+        with open(os.path.join(fake_lists, fn), 'w', encoding='utf-8') as f:
+            f.write(''.join('%s-%03d\n' % (pre, i) for i in range(60)))
+    rc, o = run_guard(FROZEN_LISTS_DIR=fake_lists, FROZEN_LISTS_REQUIRED='1')
+    m = re.search(r'СТРАЖ ЗАМОРОЗКИ ПРОШЛИ: (\d+)', o)
+    check(rc == 0 and m is not None and int(m.group(1)) > 0, '(+) страж: списки есть и FROZEN_LISTS_REQUIRED=1 → «ПРОШЛИ: N», N > 0', (rc, o[-300:]))
     print(f'prepush_check selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 

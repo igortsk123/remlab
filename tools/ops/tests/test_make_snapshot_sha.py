@@ -216,3 +216,13 @@ def test_real_list_is_explicit_and_clean():
         assert not p.startswith(("tools/", "floorplan/")), p                         # то, что идёт из репо, в списке не повторяется
     for r in rows:
         assert re.fullmatch(r"[0-9a-f]{64}", r[3]), r
+
+
+def test_neutral_names_comes_from_repo(two_runs):
+    """28.11 (чистка балкона): neutral_names.py — из репо на SHA (как storozh.py), побайтно; в списке «не из репо» его больше нет"""
+    dest = two_runs[0]
+    blob = subprocess.run(["git", "-C", str(REPO), "show", "%s:tools/floorplan/etazhi/neutral_names.py" % head_sha()], capture_output=True, check=True, stdin=subprocess.DEVNULL).stdout
+    assert (dest / "neutral_names.py").read_bytes() == blob
+    assert "\nneutral_names.py\t" not in REAL_LIST.read_text(encoding="utf-8")
+    sums = (dest / "SHA256SUMS").read_text(encoding="utf-8")
+    assert "%s  neutral_names.py" % sha(blob) in sums

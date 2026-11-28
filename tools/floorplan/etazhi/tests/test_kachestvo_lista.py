@@ -189,15 +189,15 @@ with tempfile.TemporaryDirectory() as td:
     p1 = os.path.join(td, 'sotnya.txt')
     open(p1, 'w', encoding='utf-8').write('kazan-14813541 0123456789abcdef0123456789abcdef\nspb-10228580 fedcba9876543210fedcba9876543210\n')
     p2 = os.path.join(td, 'rezerv74.txt')
-    body = 'kazan-10546377\n'
+    body = 'kazan-14000003\n'
     open(p2, 'w', encoding='utf-8').write(body)
     open(p1, 'w', encoding='utf-8').write('kazan-14813541\nspb-10228580\n')
     with open(os.path.join(td, 'MD5SUMS.txt'), 'w', encoding='utf-8') as fo:      # формат боевой папки: как вывод md5sum
         for fn in ('sotnya.txt', 'rezerv74.txt'):
             fo.write(hashlib.md5(open(os.path.join(td, fn), 'rb').read()).hexdigest() + '  ' + fn + '\n')
     frozen = K.load_frozen(td)
-    check('списки заморозки читаются: имена листов, суммы MD5SUMS.txt сошлись', frozen == {'kazan-14813541', 'spb-10228580', 'kazan-10546377'}, str(sorted(frozen)))
-    rows = [{'лист': 'kazan-14813541'}, {'лист': 'kazan-14000001'}, {'лист': 'kazan-10546377'}, {'лист': 'omsk-14000002'}]
+    check('списки заморозки читаются: имена листов, суммы MD5SUMS.txt сошлись', frozen == {'kazan-14813541', 'spb-10228580', 'kazan-14000003'}, str(sorted(frozen)))
+    rows = [{'лист': 'kazan-14813541'}, {'лист': 'kazan-14000001'}, {'лист': 'kazan-14000003'}, {'лист': 'omsk-14000002'}]
     left = K.exclude_frozen(rows, frozen)
     check('выборка: замороженные листы выброшены, прочие остались', [r['лист'] for r in left] == ['kazan-14000001', 'omsk-14000002'])
     try:
