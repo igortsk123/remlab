@@ -11,6 +11,8 @@
   • N — группы пробных правил (и правила со своим сроком), у которых decide_by вышел (по Лондону); тот же счёт, что у `rule_registry_audit` (тест сверяет оба);
   • M — НОВЫЕ выключатели вне реестра и вне списка настроек (сверх `known` порога сторожа выключателей) + файлы правил, не отнесённые к области сторожа. Старые (`known`) считает
     сам сторож выключателей — они только убывают, здесь печатаются справкой («старых … из порога …»), в M не входят;
+  • последнее поле «кругов с обходом: N» — сколько кругов покраски стартовали с обходом проверки входа (ключ «старое происхождение» и др.); счёт — `paint_stops.count_bypass_runs` по журналам прогонов
+    из `bypass_runs_dirs` (rules-guard.json), тот же, что в сводке остановок. Папки не заданы / нет / не читаются — «?» и причина в подробностях. В «четыре нуля», `--check` и гейт директора НЕ входит — только на виду (Fable proverka-t175-10 § 3);
   • K — строки журнала сообщений владельца со статусом «ждёт разбора» (журнал ведёт плагин Telegram, задача 175/4). Нет файла журнала — K = «?» (не ноль и не «чисто»: не мерится);
   • D — выключатели вне реестра, ВЫКЛЮЧЕНЫ дольше `off_days` (14) суток. «С какого дня выключен» код не знает из файла — страж сам ведёт дату первого наблюдения
     (state.json, `off_first_seen`): первые 14 суток после установки D честно 0 по незнанию, дальше считает.
@@ -193,7 +195,27 @@ def registry_problem(reg) -> str | None:
     return None
 
 
-def evaluate(root: str, cfg: dict, state: dict, now: 'datetime.datetime', today: 'datetime.date', journal_path: str | None = None) -> dict:
+def bypass_runs(dirs) -> tuple:
+    """Кругов с обходом проверки входа (ключ «старое происхождение» и др.) → (N, None) или (None, причина по-русски). Счёт — ТОЛЬКО `paint_stops.count_bypass_runs` по журналам прогонов
+    (`paint_stops.collect`), тот же, что в сводке остановок: здесь не дублируется. Папки не заданы / ни одной нет / модуль не читается — не «0», а «?» с причиной."""
+    if not dirs:
+        return None, 'папки прогонов не заданы (bypass_runs_dirs в rules-guard.json)'
+    paths = [os.path.expanduser(str(p)) for p in dirs]
+    live = [p for p in paths if os.path.isdir(p)]
+    if not live:
+        return None, 'нет ни одной папки прогонов: %s' % ', '.join(paths)
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scout'))
+        try:
+            import paint_stops as PST
+        finally:
+            sys.path.pop(0)
+        return PST.count_bypass_runs(PST.collect(live, PST.load_reasons())), None
+    except (ImportError, OSError, ValueError, SystemExit) as e:
+        return None, 'счёт обходов не сработал (paint_stops): %s' % e
+
+
+def evaluate(root: str, cfg: dict, state: dict, now: 'datetime.datetime', today: 'datetime.date', journal_path: str | None = None, runs_dirs=None) -> dict:
     """Реестр не читается → счётчики «просрочено» и «вне реестра» НЕЛЬЗЯ мерить (без реестра все выключатели «новые» — ложные «новых 23»): они None, в строке «?», а причина — `registry_error`
     (T-175 fix, Fable 27 (б)). Первые наблюдения выключенных сохраняются как были — сломанный реестр не стирает 14-дневный счёт."""
     reg = _load(os.path.join(root, 'tools', 'scout', 'rules', 'rule-registry.json'))
@@ -210,7 +232,9 @@ def evaluate(root: str, cfg: dict, state: dict, now: 'datetime.datetime', today:
     else:
         due, seen = off_remove(sw['uncovered'], state, today, int(cfg['off_days']))
     j = read_journal(journal_path or os.environ.get('OWNER_JOURNAL') or cfg['journal_path'], now, float(cfg['unreviewed_hours']))
+    byp, byp_err = bypass_runs(runs_dirs if runs_dirs is not None else cfg.get('bypass_runs_dirs'))
     res = {
+        'bypass_runs': byp, 'bypass_error': byp_err,
         'now': now.isoformat(), 'today': today.isoformat(), 'registry_error': rerr, 'switch_error': None if rerr else serr,
         'overdue': None if rerr else len(overdue), 'overdue_items': ['%s — срок %s, прошло %d дн.' % (d['what'], d['decide_by'].isoformat(), -d['days_left']) for d in overdue],
         'outside': None if nomeas else m, 'outside_items': m_items, 'outside_old': None if nomeas else max(0, len(sw['uncovered']) - len(sw['new'])), 'outside_max': sw['max'], 'switch_errors': sw['errors'],
@@ -225,14 +249,16 @@ def evaluate(root: str, cfg: dict, state: dict, now: 'datetime.datetime', today:
 
 def line_of(res: dict) -> str:
     k = '?' if res['unreviewed'] is None else str(res['unreviewed'])
+    # «кругов с обходом: N» — всегда последним полем; в «четыре нуля» и в гейт директора НЕ входит (читает его по своим четырём шаблонам), числа обходов видны владельцу (Fable proverka-t175-10 § 3)
+    tail = ', кругов с обходом: %s' % ('?' if res.get('bypass_runs') is None else res['bypass_runs'])
     if res.get('registry_error'):
         # три счётчика, зависящих от реестра, не мерятся — «?»; гейт директора по «реестр не читается» блокирует (tools/stop-gate-own.mjs: strazhAnswer)
-        return 'правила: реестр не читается (%s), просрочено ?, вне реестра: ? (старый долг ?), сообщений владельца без разбора %s, выключателей на удаление ?' % (res['registry_error'], k)
+        return 'правила: реестр не читается (%s), просрочено ?, вне реестра: ? (старый долг ?), сообщений владельца без разбора %s, выключателей на удаление ?%s' % (res['registry_error'], k, tail)
     if res.get('switch_error'):
         # реестр цел — «просрочено» мерится; сторож выключателей не отработал — его два счётчика «?»
-        return 'правила: сторож выключателей не работает (%s), просрочено %d, вне реестра: ? (старый долг ?), сообщений владельца без разбора %s, выключателей на удаление ?' % (res['switch_error'], res['overdue'], k)
-    return 'правила: просрочено %d, вне реестра: новых %d (старый долг %d), сообщений владельца без разбора %s, выключателей на удаление %d' % (
-        res['overdue'], res['outside'], res['outside_old'], k, res['off_remove'])
+        return 'правила: сторож выключателей не работает (%s), просрочено %d, вне реестра: ? (старый долг ?), сообщений владельца без разбора %s, выключателей на удаление ?%s' % (res['switch_error'], res['overdue'], k, tail)
+    return 'правила: просрочено %d, вне реестра: новых %d (старый долг %d), сообщений владельца без разбора %s, выключателей на удаление %d%s' % (
+        res['overdue'], res['outside'], res['outside_old'], k, res['off_remove'], tail)
 
 
 def is_clean(res: dict) -> bool:
@@ -253,6 +279,8 @@ def details(res: dict) -> list:
     else:
         out.append('  справка: вне реестра старых %d из порога %s (только убывают — сторож выключателей); срок ближайшей группы: %s' % (
             res['outside_old'], res['outside_max'], min((d['decide_by'] for d in res['deadlines']), default='—')))
+    if res.get('bypass_error'):
+        out.append('  справка: кругов с обходом не мерится: %s' % res['bypass_error'])
     if res['journal'].get('error'):
         out.append('  · журнал сообщений владельца не читается (%s): %s — K не мерится' % (res['journal']['path'], res['journal']['error']))
     elif not res['journal']['exists']:
@@ -374,6 +402,7 @@ def main(argv=None, sender=send_telegram) -> int:
     ap.add_argument('--config', default=CONFIG)
     ap.add_argument('--state-dir', default=None, help='вместо state_dir из настроек (тесты)')
     ap.add_argument('--journal', default=None, help='вместо journal_path из настроек (тесты)')
+    ap.add_argument('--runs', action='append', default=None, metavar='ПАПКА', help='вместо bypass_runs_dirs из настроек: папки прогонов для «кругов с обходом» (можно несколько; тесты)')
     ap.add_argument('--now', default='', help='ISO-время «сейчас» (тесты); по умолчанию — настоящее')
     a = ap.parse_args(argv)
     cfg = load_config(a.config)
@@ -383,7 +412,7 @@ def main(argv=None, sender=send_telegram) -> int:
     today = RA.london_today() if not a.now else now.astimezone(zoneinfo.ZoneInfo('Europe/London')).date()
     sp = state_path(cfg, a.state_dir)
     state = load_state(sp)
-    res = evaluate(a.root, cfg, state, now, today, a.journal)
+    res = evaluate(a.root, cfg, state, now, today, a.journal, a.runs)
     print(res['line'])
     for ln in details(res):
         print(ln)

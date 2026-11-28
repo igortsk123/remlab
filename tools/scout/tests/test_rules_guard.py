@@ -233,7 +233,7 @@ def test_real_repo_line_is_zero_today_and_has_four_counters():
     res = RG.evaluate(ROOT, CFG, {}, NOW, TODAY, os.path.join(tempfile.mkdtemp(prefix='rgm-'), 'нет.jsonl'))
     assert res['overdue'] == 0 and res['outside'] == 0 and res['off_remove'] == 0, res['line']
     import re
-    assert re.fullmatch(r'правила: просрочено 0, вне реестра: новых 0 \(старый долг \d+\), сообщений владельца без разбора \?, выключателей на удаление 0', res['line']), res['line']
+    assert re.fullmatch(r'правила: просрочено 0, вне реестра: новых 0 \(старый долг \d+\), сообщений владельца без разбора \?, выключателей на удаление 0, кругов с обходом: \?', res['line']), res['line']
 
 
 def test_broken_check_says_so_not_zero():
@@ -302,6 +302,82 @@ def test_unreadable_registry_is_reported_not_counted_as_new_switches():
     d = world()
     os.remove(os.path.join(d, RULES, 'rule-registry.json'))
     assert RG.main(['--check', '--root', d, '--state-dir', os.path.join(tempfile.mkdtemp(prefix='rgs-'), 'st'), '--journal', no_journal]) == 1
+
+
+def make_runs(bypass_skus, plain_skus):
+    """Папка синтетических прогонов покраски: у `bypass_skus` в run_all.json круг стартовал с обходом проверки входа (origin.bypass, как пишет paint_run_all), у `plain_skus` — без."""
+    d = tempfile.mkdtemp(prefix='rgr-')
+    for sku, byp in [(s, True) for s in bypass_skus] + [(s, False) for s in plain_skus]:
+        os.makedirs(os.path.join(d, sku))
+        log = {'stages': []}
+        if byp:
+            log['origin'] = {'bypass': {'reason': 'проба на старой форме', 'items': ['камера 04'], 'reasons': ['камера 04 не пройдена']}}
+        json.dump(log, open(os.path.join(d, sku, 'run_all.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+    return d
+
+
+def test_line_counts_runs_with_bypass_zero_then_n_and_control():
+    """T-175 хвост (Fable proverka-t175-10 § 3): последнее поле строки «кругов с обходом: N» — из журналов прогонов; 0 → N на синтетике; −контроль: убрали обход — число падает; не мерится — «?», не «0»."""
+    no_journal = os.path.join(tempfile.mkdtemp(prefix='rgm-'), 'нет.jsonl')
+    d = world()
+    r0 = RG.evaluate(d, CFG, {}, NOW, TODAY, no_journal, [make_runs([], ['p1', 'p2'])])
+    assert r0['bypass_runs'] == 0 and r0['bypass_error'] is None and r0['line'].endswith(', кругов с обходом: 0'), r0['line']
+    runs = make_runs(['b1', 'b2'], ['p1'])
+    r2 = RG.evaluate(d, CFG, {}, NOW, TODAY, no_journal, [runs])
+    assert r2['bypass_runs'] == 2 and r2['line'].endswith(', кругов с обходом: 2'), r2['line']
+    assert r2['line'].startswith('правила: просрочено 0, вне реестра: новых 0 (старый долг 2), сообщений владельца без разбора ?, выключателей на удаление 0, '), r2['line']    # прежние поля на месте, порядок прежний
+    assert RG.is_clean(r2) == RG.is_clean(r0), 'обходы — на виду, но в «четыре нуля» и --check не входят'
+    # −контроль: у b2 убрали обход → число падает до 1 (счёт идёт по файлам, не «всегда N»)
+    json.dump({'stages': []}, open(os.path.join(runs, 'b2', 'run_all.json'), 'w'))
+    assert RG.evaluate(d, CFG, {}, NOW, TODAY, no_journal, [runs])['bypass_runs'] == 1
+    # две папки прогонов — складываются
+    assert RG.evaluate(d, CFG, {}, NOW, TODAY, no_journal, [runs, make_runs(['c1', 'c2', 'c3'], [])])['bypass_runs'] == 4
+    # не мерится — «?» и причина, не «0»: папки не заданы (настройки по умолчанию пусты), папки нет, пустое значение
+    for dirs, why in ((None, 'не заданы'), ([], 'не заданы'), ([os.path.join(tempfile.mkdtemp(prefix='rgr-'), 'нет-такой')], 'нет ни одной папки')):
+        r = RG.evaluate(d, CFG, {}, NOW, TODAY, no_journal, dirs)
+        assert r['bypass_runs'] is None and why in r['bypass_error'] and r['line'].endswith(', кругов с обходом: ?'), (dirs, r['line'])
+        assert any('кругов с обходом не мерится' in x and why in x for x in RG.details(r)), dirs
+    # поле стоит последним и в двух «сломанных» вариантах строки
+    bad_reg = world()
+    os.remove(os.path.join(bad_reg, RULES, 'rule-registry.json'))
+    assert RG.evaluate(bad_reg, CFG, {}, NOW, TODAY, no_journal, [make_runs(['b1'], [])])['line'].endswith(', кругов с обходом: 1')
+    bad_sw = world(files={'a.json': {'enabled': False}})
+    os.remove(os.path.join(bad_sw, RULES, 'switch-guard-threshold.json'))
+    r = RG.evaluate(bad_sw, CFG, {}, NOW, TODAY, no_journal, [make_runs(['b1', 'b2'], [])])
+    assert r['switch_error'] and r['line'].endswith(', кругов с обходом: 2'), r['line']
+
+
+def test_bypass_count_is_the_one_from_paint_stops_not_a_copy():
+    """Один счёт на сводку остановок и страж: подменили `paint_stops.count_bypass_runs` — страж показал подмену (значит, своего счёта у стража нет); сводка и страж согласны на одних и тех же прогонах."""
+    import paint_stops as PST  # noqa: E402
+    runs = make_runs(['b1', 'b2', 'b3'], ['p1'])
+    n, err = RG.bypass_runs([runs])
+    S = PST.summarize(PST.collect([runs], PST.load_reasons()), PST.load_reasons())
+    assert err is None and n == 3 and S['bypass_runs'] == 3, (n, S['bypass_runs'])
+    real = PST.count_bypass_runs
+    try:
+        PST.count_bypass_runs = lambda recs: 99
+        assert RG.bypass_runs([runs]) == (99, None)
+    finally:
+        PST.count_bypass_runs = real
+
+
+def test_cli_runs_key_prints_field_and_notify_writes_it_to_line_file():
+    import contextlib
+    import io
+    no_journal = os.path.join(tempfile.mkdtemp(prefix='rgm-'), 'нет.jsonl')
+    runs = make_runs(['b1', 'b2'], ['p1'])
+    st = os.path.join(tempfile.mkdtemp(prefix='rgs-'), 'st')
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = RG.main(['--notify', '--root', world(), '--state-dir', st, '--journal', no_journal, '--runs', runs], sender=lambda text: 0)
+    first = buf.getvalue().splitlines()[0]
+    assert rc == 0 and first.endswith(', кругов с обходом: 2'), first
+    assert open(os.path.join(st, 'line.txt'), encoding='utf-8').read().strip() == first
+    rep = json.load(open(os.path.join(st, 'report.json'), encoding='utf-8'))
+    assert rep['bypass_runs'] == 2 and rep['bypass_error'] is None
+    # в настройках ключ есть и это список (директор заполнит путями прогонов); пустой — поле «?», страж не падает
+    assert isinstance(CFG.get('bypass_runs_dirs'), list), CFG.get('bypass_runs_dirs')
 
 
 if __name__ == '__main__':

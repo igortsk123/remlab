@@ -12,6 +12,8 @@
  "_unreviewed_hours": "сообщение владельца без разбора дольше N часов → Telegram",
  "journal_path": "~/.local/state/remlab/owner-journal/journal.jsonl",
  "_journal_path": "журнал сообщений владельца (JSONL). Формат и разбор — tools/ops/zhurnal_vladeltsa.py (страж его импортирует); путь: $OWNER_JOURNAL перекрывает этот; нет файла — K = «?»",
- "state_dir": "~/.local/state/remlab/rules-guard",
+ "bypass_runs_dirs": [],
+ "_bypass_runs_dirs": "папки прогонов покраски (run_all.json / check.json этапов), по которым страж считает «кругов с обходом: N» (счёт — paint_stops.count_bypass_runs, как в сводке остановок). Пусто — в строке «?» и причина в подробностях, не «0». Заполняет директор (T-175 хвост)",
+ "state_dir":"~/.local/state/remlab/rules-guard",
  "_state_dir": "state.json (первые наблюдения, отметки отправки), line.txt (строка для обхода/гейта), report.json — вне git, на машине запуска"
 }
