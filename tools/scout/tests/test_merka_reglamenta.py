@@ -114,7 +114,7 @@ def test_small_numbers_are_said_straight():
         assert 'МАЛОЕ ЧИСЛО' in r[n]['denominator'], (n, r[n])
 
 
-def test_repeats_by_any_matched_address_and_two_week_window():
+def test_row5_main_number_is_rule_and_decision_repeats_task_plan_are_reference():
     old = (NOW - datetime.timedelta(days=20)).isoformat()
     lines = [msg(1, 50), close(1, 40, 'P-072'), msg(2, 30), close(2, 20, 'P-072'), msg(3, 10), close(3, 5, 'P-071'),            # P-072 ×2 → повтор; P-071 ×1 — нет
              {'t': 'msg', 'bot': 'tg-remlab', 'id': 7, 'ts': old, 'chat': '1', 'user': 'в', 'nachalo': 'старое'},
@@ -123,11 +123,39 @@ def test_repeats_by_any_matched_address_and_two_week_window():
              msg(10, 5), close(10, 4, 'ADR-0494'), msg(11, 3), close(11, 2, 'ADR-0494 пояснение'),                            # и по решению; хвост-пояснение адрес не меняет
              msg(12, 2), close(12, 1, 'план p-1'), msg(13, 2), close(13, 1, 'план p-2')]                                      # разные планы — не повтор
     r = by(measure(world(), journal(lines)))[5]
-    assert r['count'] == 3 and r['status'] == M.NOT_OK, r
-    for k in ('P-072 ×2', 'задача T-20261127-175 ×2', 'ADR-0494 ×2'):
-        assert k in r['note'], (k, r)
-    assert 'P-071' not in r['note'] and 'план' not in r['note'], r
-    assert r['by_kind'] == {'правило/решение': 2, 'задача': 1}, r                                                          # разбивка по видам адреса — в строке
+    # Fable 28.11 (второй ответ): в главное число и ✔/✗ — только правило/решение/урок; задача и план — справкой рядом
+    assert r['count'] == 2 and r['status'] == M.NOT_OK and r['by_kind'] == {'правило/решение': 2}, r
+    assert 'в счёте: ADR-0494 ×2' in r['note'] and 'P-072 ×2' in r['note'], r
+    assert r['ref_count'] == 1 and r['ref_by_kind'] == {'задача': 1} and 'справка, не влияет на ✔/✗: задача T-20261127-175 ×2' in r['note'], r
+    assert 'P-071' not in r['note'] and 'план' not in r['note'], r                                                          # одиночные и вне окна — нигде
+    assert 'СПРАВКА рядом' in r['denominator'] and 'повторы по задаче/плану/прочим — 1 (задача 1)' in r['denominator'], r
+
+
+def test_task_and_plan_repeats_alone_do_not_move_row5_mark():
+    """Fable 28.11: повторы только по задаче/плану/прочим — главное число 0, ✔; они видны справкой рядом."""
+    lines = [msg(1, 50), close(1, 49, 'задача T-20261127-175'), msg(2, 40), close(2, 39, 'задача T-20261127-175 доп'),
+             msg(3, 30), close(3, 29, 'план etazhi-1'), msg(4, 20), close(4, 19, 'план etazhi-1'), msg(5, 15), close(5, 14, 'план etazhi-1'),
+             msg(6, 12), close(6, 11, 'ответ владельцу'), msg(7, 10), close(7, 9, 'ответ владельцу')]
+    res = measure(world(), journal(lines))
+    r = by(res)[5]
+    assert r['count'] == 0 and r['status'] == M.OK and r['value'] == '0', r
+    assert r['ref_count'] == 3 and r['ref_by_kind'] == {'задача': 1, 'план': 1, 'другое': 1}, r
+    assert 'справка, не влияет на ✔/✗: ' in r['note'] and 'план etazhi-1 ×3' in r['note'] and 'в счёте' not in r['note'], r
+    assert M.exit_code(res, check=True) == 0, 'справочные повторы не краснят --check'
+
+
+def test_lesson_address_by_prefix_counts_in_row5_and_row4():
+    """«урок N» — по префиксу, на синтетическом журнале (живой журнал такой адрес пока не принимает → на живом ноль)."""
+    lines = [msg(1, 50), close(1, 45, 'урок 1100'), msg(2, 40), close(2, 30, 'урок 1100 пояснение'), msg(3, 20), close(3, 15, 'урок 1101')]
+    res = measure(world(), journal(lines))
+    r = by(res)
+    assert r[5]['count'] == 1 and r[5]['status'] == M.NOT_OK and r[5]['by_kind'] == {'урок': 1} and 'в счёте: урок 1100 ×2' in r[5]['note'], r[5]
+    assert r[5]['ref_count'] == 0 and r[5]['blind'] == 0, r[5]
+    assert r[4]['closed'] == 3 and r[4]['cheap'] == 0, r[4]                                                               # «урок» — адрес работы: в медиане строки 4
+    assert M.addr_key('урок 1100 хвост') == 'урок 1100' and M.addr_kind('урок 1100') == 'урок' and M.addr_kind('Урок 5') == 'урок'
+    assert M.addr_kind('P-072') == 'правило/решение' and M.addr_kind('ADR-0494') == 'правило/решение'
+    assert M.addr_kind('задача T-1') == 'задача' and M.addr_kind('план x') == 'план' and M.addr_kind('ответ владельцу') == 'другое'
+    assert M.addr_key('разобрано что-то там') is None and M.addr_key('') is None and M.addr_key(None) is None
 
 
 def test_razobrano_is_not_closing_row4_and_is_blind_spot_in_row5():

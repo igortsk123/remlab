@@ -10,8 +10,8 @@
   3. сообщений владельца без разбора дольше 2 ч — журнал сообщений владельца (`zhurnal_vladeltsa`) · цель 0
   4. время от слова владельца до закрытия строки — МЕДИАНА только по строкам с адресом работы (P-/ADR-/задача/план) — тот же журнал (msg → zakryt) · цель меньше часа;
      «разобрано» без адреса — НЕ закрытие, а «прочитано» (Fable 28.11): в медиану не входит, печатается числом «закрыто словом «разобрано»: N из M»
-  5. повторных поправок владельца по одному адресу — журнал: строки, закрытые ОДНИМ И ТЕМ ЖЕ адресом (правило P-, решение ADR-, задача, план; ≥ 2 за 14 дней) · цель 0;
-     «разобрано» без адреса — числом как СЛЕПОЕ ПЯТНО строки 5, по похожести текста повторы не ищем (Fable 28.11)
+  5. повторных поправок владельца по одному правилу/решению/уроку — журнал: строки, закрытые ОДНИМ И ТЕМ ЖЕ адресом правила P-, решения ADR-, урока (≥ 2 за 14 дней) · цель 0;
+     повторы по задаче, плану и прочим адресам — справкой рядом, на главное число и ✔/✗ не влияют; «разобрано» без адреса — числом как СЛЕПОЕ ПЯТНО строки 5, по похожести текста повторы не ищем (Fable 28.11)
   6. ложных блокировок гейта у чужих сессий — счётчика НЕТ → «не меряется: нет источника» + какой счётчик завести (не ноль и не прочерк)
 
 У КАЖДОЙ СТРОКИ — знаменатель («из скольких») и срок/окно. Журнал сообщений живёт с 27.11: строки 3–5 считаются на малом числе — это печатается прямо в строке.
@@ -47,6 +47,7 @@ OFF_MAX = 20                                   # выключенных не б�
 OFF_DEADLINE = datetime.date(2026, 12, 12)
 MEDIAN_TARGET_MIN = 60                         # «меньше часа»
 REPEAT_DAYS = 14                               # «0 за две недели»
+MAIN_KINDS = ('правило/решение', 'урок')       # повторы только по этим видам адреса идут в главное число и ✔/✗ строки 5 (Fable 28.11)
 CODE_ADDR = re.compile(r'^(P-\d{3}|ADR-\d{4})\b')   # адрес правила / решения в `adres` закрытой строки журнала
 GATE_LOG = '~/.local/state/remlab/gate-blocks.jsonl'   # счётчика ещё НЕТ: путь и формат — предложение (см. GATE_PROPOSAL); если файл появится, строка 6 начнёт мериться
 GATE_PROPOSAL = ('завести счётчик: Stop-хук `tools/session-reminder.mjs` при каждом {"decision":"block"} дописывает строку в `%s` — '
@@ -108,7 +109,8 @@ def addr_key(adres):
 def addr_kind(key: str) -> str:
     if CODE_ADDR.match(key):
         return 'правило/решение'
-    return key.split()[0] if key.split()[0] in ('задача', 'план') else 'другое'
+    head = key.split()[0].lower()
+    return head if head in ('задача', 'план', 'урок') else 'другое'      # «урок N» — по префиксу (журнал такой адрес пока не принимает: на живом ноль, Fable 28.11)
 
 
 def _ts(r: dict, key: str = 'ts'):
@@ -210,15 +212,16 @@ def row4(rows, err, info, now: datetime.datetime) -> dict:
     allm = _median(closed + ages)
     small = ' · МАЛОЕ ЧИСЛО: %d закрытых с адресом — медиана шаткая' % len(closed) if len(closed) < 30 else ''
     # честно: «по закрытым» занижает (самые долгие ещё открыты) — рядом оценка по всем, где ждущие считаются возрастом на сейчас (нижняя граница их срока)
-    return row(4, name, OK if med < MEDIAN_TARGET_MIN * 60 else NOT_OK, _dur(med), 'по %d закрытым с адресом работы (P-/ADR-/задача/план) из %d сообщений%s; %s; ждут ещё %d (самое старое %s); медиана с ждущими по возрасту — %s (закрытые занижают: долгие ещё открыты)'
+    return row(4, name, OK if med < MEDIAN_TARGET_MIN * 60 else NOT_OK, _dur(med), 'по %d закрытым с адресом работы (P-/ADR-/урок/задача/план) из %d сообщений%s; %s; ждут ещё %d (самое старое %s); медиана с ждущими по возрасту — %s (закрытые занижают: долгие ещё открыты)'
                % (len(closed), len(rows), small, said, len(pend), _dur(max(ages)) if ages else '—', _dur(allm)), target, '', median_sec=med, closed=len(closed), total=len(rows), cheap=cheap)
 
 
 def row5(rows, err, info, now: datetime.datetime) -> dict:
-    name, target = 'повторных поправок владельца по одному адресу (правило/решение/задача/план)','цель 0 за %d дн.' % REPEAT_DAYS
+    name, target = 'повторных поправок владельца по одному правилу/решению/уроку', 'цель 0 за %d дн.' % REPEAT_DAYS
     if err:
         return broken(5, name, err, target)
-    # Fable 28.11: повтор — по ЛЮБОМУ совпавшему адресу (правило P-, решение ADR-, задача, план); «разобрано» без адреса — числом как слепое пятно, по похожести текста не считаем
+    # Fable 28.11 (второй ответ): главное число и ✔/✗ — ТОЛЬКО повторы по правилу P-, решению ADR-, уроку; повторы по задаче, плану и прочим адресам — справкой рядом, на ✔/✗ не влияют.
+    # «разобрано» без адреса — числом как слепое пятно, по похожести текста не считаем
     since = now - datetime.timedelta(days=REPEAT_DAYS)
     closed = [r for r in rows if r.get('adres') and (_ts(r, 'closed_ts') or now) >= since]
     by, blind = {}, 0
@@ -232,14 +235,27 @@ def row5(rows, err, info, now: datetime.datetime) -> dict:
     stamps = [t for t in (_ts(r) for r in rows) if t]
     days = (now - min(stamps)).total_seconds() / 86400.0 if stamps else 0.0
     small = ' · МАЛОЕ ЧИСЛО: журнал идёт %.1f сут из %d — «0» ещё ничего не доказывает' % (days, REPEAT_DAYS) if days < REPEAT_DAYS else ''
-    kinds = {}
-    for k, v in rep.items():
-        kinds[addr_kind(k)] = kinds.get(addr_kind(k), 0) + 1
-    split = ', '.join('%s %d' % (kd, kinds[kd]) for kd in ('правило/решение', 'задача', 'план', 'другое') if kd in kinds) or 'нет'
-    items = '; '.join('%s ×%d (№%s)' % (k, len(v), ','.join(str(r['id']) for r in v[:5])) for k, v in sorted(rep.items()))
-    return row(5, name, OK if not rep else NOT_OK, str(len(rep)), 'из %d закрытых строк за %d дн. (с адресом работы %d, адресов с ≥2 строками %d: %s)%s; СЛЕПОЕ ПЯТНО: закрыто словом «разобрано» без адреса %d из %d — повторы среди них не считаются (по похожести текста не ищем)'
-               % (len(closed), REPEAT_DAYS, len(closed) - blind, len(rep), split, small, blind, len(closed)), target, items,
-               count=len(rep), closed=len(closed), blind=blind, by_kind=kinds)
+    main = {k: v for k, v in rep.items() if addr_kind(k) in MAIN_KINDS}
+    ref = {k: v for k, v in rep.items() if k not in main}
+    kinds_main, kinds_ref = {}, {}
+    for k in main:
+        kinds_main[addr_kind(k)] = kinds_main.get(addr_kind(k), 0) + 1
+    for k in ref:
+        kinds_ref[addr_kind(k)] = kinds_ref.get(addr_kind(k), 0) + 1
+
+    def split(kinds, order):
+        return ', '.join('%s %d' % (kd, kinds[kd]) for kd in order if kd in kinds) or 'нет'
+
+    def lst(d):
+        return '; '.join('%s ×%d (№%s)' % (k, len(v), ','.join(str(r['id']) for r in v[:5])) for k, v in sorted(d.items()))
+    note = ('справка, не влияет на ✔/✗: ' + lst(ref)) if ref else ''
+    if main:
+        note = 'в счёте: ' + lst(main) + ('; ' + note if note else '')
+    return row(5, name, OK if not main else NOT_OK, str(len(main)),
+               'из %d закрытых строк за %d дн. (с адресом работы %d); в счёте — адресов с ≥2 строками: %d (%s)%s; СПРАВКА рядом (на ✔/✗ не влияет): повторы по задаче/плану/прочим — %d (%s); '
+               'СЛЕПОЕ ПЯТНО: закрыто словом «разобрано» без адреса %d из %d — повторы среди них не считаются (по похожести текста не ищем)'
+               % (len(closed), REPEAT_DAYS, len(closed) - blind, len(main), split(kinds_main, ('правило/решение', 'урок')), small, len(ref), split(kinds_ref, ('задача', 'план', 'другое')), blind, len(closed)),
+               target, note, count=len(main), ref_count=len(ref), closed=len(closed), blind=blind, by_kind=kinds_main, ref_by_kind=kinds_ref)
 
 
 def row6(now: datetime.datetime) -> dict:
