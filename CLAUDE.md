@@ -1,8 +1,7 @@
 # remlab (remont-lab)
 
-B2C-сервис **«Смета-first» (v0.4, ADR-0016)**: расчёт ремонта/материалов → смета-список с
-реф-ссылками (комиссия, в т.ч. с юзерских ссылок) → хвосты: AI-визуализация и мастера-лиды.
-Мастер-план — `plans/MASTER-cost-first.md` (М0–М7). Рынок РФ (Гдеслон) → UK.
+**С 28.11 (ADR-0496):** бесплатная платформа «планировка → 3D с реальной мебелью», доход — комиссия
+с продаж. «Смета-first» (ADR-0016, `plans/MASTER-cost-first.md`) — история. Рынок РФ → UK.
 Стек: TS strict + Next.js + Drizzle + Zod + self-host postgres/pgvector + Gemini +
 YooKassa + PostHog (`core/architecture.md`).
 Стадия: **ядро сметы М1–М3 в проде** (`remont-lab.online`), Директ (автопилот dry-run).
