@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Качество листа: «по этой картинке можно начертить план?» — программой, без нейросети, $0 (T-хвост-28.11/качество-листа, Fable otvet-72).
 
-Плохой лист = человеку по нему план не начертить без догадок: мелко, размыто, снято с перекосом/под углом, обрезано, не один план, не чертёж (3D/рендер),
-почти нет знаков. Это НЕ «нейросеть ошиблась» (вторая мерка — счёт полезности, п.6 otvet-72).
+Плохой лист (ред.3, слова владельца: «хороший — если линии чёткие; плохой — если это фотография или линии не особо чёткие»): размыто, штрих тонкий, знаки мелкие,
+фото бумаги, не чертёж (фото/рендер), повёрнут, под углом. Нет подписей, мебель, несколько планов, лист мелкий по размеру, обрезан — справка, листа плохим не делают. Это НЕ «нейросеть ошиблась» (вторая мерка — счёт полезности, п.6 otvet-72).
 Ответ — не балл, а флаги с причиной словами и числом. «Плохой» = любой ЖЁСТКИЙ флаг или два МЯГКИХ. Пороги — rules/kachestvo-lista.json (у каждого «откуда»).
 
   python kachestvo_lista.py features <картинка>             → признаки и вердикт одного листа
@@ -239,10 +239,10 @@ def flags(f, rules, n_labels=None):
     out = []
     r = rules['flags']
 
-    def add(key, why):
+    def add(key, why, kind=None):
         spec = r[key]
         if spec.get('enabled', True):
-            out.append({'key': key, 'kind': spec['kind'], 'why': why})
+            out.append({'key': key, 'kind': kind or spec['kind'], 'why': why})
 
     if f['short_side'] < r['small_sheet']['min_short_side']:
         add('small_sheet', 'лист мелкий: короткая сторона %d точек (нужно ≥ %d)' % (f['short_side'], r['small_sheet']['min_short_side']))
@@ -275,18 +275,22 @@ def flags(f, rules, n_labels=None):
         add('multi_plan', 'на листе не один план: %d крупных куска, второй — %s%% чернил' % (f['n_big'], _fmt(round(100 * f['second_share']))))
     if f['main_share'] < r['ink_outside']['min_main_share']:
         add('ink_outside', 'много чернил вне главного чертежа: в главном только %s%%' % _fmt(round(100 * f['main_share'])))
-    if f['tex_share'] >= r['not_drawing']['min_tex_share'] and f['bg_range'] >= r['not_drawing']['min_bg_range']:
-        add('not_drawing', 'не плоский чертёж (3D, рендер или фото с тенями): текстуры %s%% вдали от линий, фон неровный %s (граница: %s%% и %s)' % (
-            _fmt(round(100 * f['tex_share'], 1)), _fmt(f['bg_range']), _fmt(round(100 * r['not_drawing']['min_tex_share'], 1)), _fmt(r['not_drawing']['min_bg_range'])))
+    if (f['tex_share'] >= r['not_drawing']['min_tex_share'] and f['bg_range'] >= r['not_drawing']['min_bg_range']
+            and f['tone_share'] >= r['not_drawing'].get('min_tone_share', 0.0)):
+        add('not_drawing', 'не плоский чертёж (3D, рендер или фото с тенями): текстуры %s%% вдали от линий, фон неровный %s, полутонов %s%% (граница: %s%%, %s, %s%%)' % (
+            _fmt(round(100 * f['tex_share'], 1)), _fmt(f['bg_range']), _fmt(round(100 * f['tone_share'])), _fmt(round(100 * r['not_drawing']['min_tex_share'], 1)),
+            _fmt(r['not_drawing']['min_bg_range']), _fmt(round(100 * r['not_drawing'].get('min_tone_share', 0.0)))))
     sc = r['small_certain']
     if f['short_side'] < sc['max_short_side'] and f['n_glyphs'] >= sc['min_glyphs_to_judge'] and 0 < f['glyph_h'] < sc['max_glyph_h']:
         add('small_certain', 'заведомо мелко: короткая сторона %d точек (нужно ≥ %d) и знаки %s точек высотой (нужно ≥ %s) — цифр не разобрать' % (
             f['short_side'], sc['max_short_side'], _fmt(f['glyph_h']), _fmt(sc['max_glyph_h'])))
+    if f['n_glyphs'] < r['no_text']['min_glyphs']:
+        add('no_text', 'почти нет знаков: %d мелких значков (нужно ≥ %d) — подписей и размеров не видно' % (f['n_glyphs'], r['no_text']['min_glyphs']))
     nd = r['no_digits']
     if n_labels is not None:                     # лист уже прочитан читателем подписей: точный ответ (число найденных подписей)
         if n_labels == 0:
-            add('no_digits', 'нет цифр: читатель подписей не нашёл на листе ни одной подписи (точный ответ)')
-    elif f['n_glyphs'] < nd['min_glyphs']:       # листа не читали — ГРУБАЯ оценка по числу мелких значков
+            add('no_digits', 'нет цифр: читатель подписей не нашёл на листе ни одной подписи (точный ответ)', nd.get('exact_kind'))
+    elif f['n_glyphs'] < nd['min_glyphs']:       # листа не читали — ГРУБАЯ оценка по числу мелких значков (kind из правил: справка)
         add('no_digits', 'цифр, скорее всего, нет: мелких знаков %d (нужно ≥ %d) — грубая оценка по числу значков, не точная' % (f['n_glyphs'], nd['min_glyphs']))
     return out
 
@@ -299,6 +303,10 @@ def verdict(f, rules, n_labels=None):
     keys = {x['key'] for x in fl}
     if keys & set(rules.get('blur_keys', [])):
         fl = [x for x in fl if x['key'] not in rules.get('suppressed_by_blur', [])]
+    keys = {x['key'] for x in fl}
+    for dep, causes in rules.get('suppress_when', {}).items():     # зависимый флаг — следствие другого (тот же признак): считается одной причиной
+        if dep in keys and keys & set(causes):
+            fl = [x for x in fl if x['key'] != dep]
     hard = [x for x in fl if x['kind'] == 'hard']
     soft = [x for x in fl if x['kind'] == 'soft']
     if hard or len(soft) >= rules['soft_to_bad']:

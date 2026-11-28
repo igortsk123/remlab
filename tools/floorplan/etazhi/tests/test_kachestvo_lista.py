@@ -67,8 +67,8 @@ check('размытие: переход чернил шире исходного
 M = cv2.getRotationMatrix2D((700, 480), 8.0, 1.0)
 rot = cv2.warpAffine(base, M, (1400, 960), flags=cv2.INTER_CUBIC, borderValue=(245, 245, 245))
 dR, kR = keys(rot)
-check('повёрнут на 8°: справка «повёрнут» есть, но в вердикт не идёт (ред.2: слепой глаз подтвердил косо 1 из 6) → «хороший»',
-      bool(kR & {'skew', 'skew_strong'}) and dR['verdict'] == 'хороший' and 'справка' in dR['reasons'] and all(x['kind'] == 'info' for x in dR['flags']),
+check('повёрнут на 8°: флаг «повёрнут» (мягкий, как в ред.1) → «граница», не «хороший»',
+      bool(kR & {'skew', 'skew_strong'}) and dR['verdict'] == 'граница' and all(x['kind'] == 'soft' for x in dR['flags']),
       '%s; угол %s; %s' % (sorted(kR), dR['features']['skew_deg'], dR['verdict']))
 check('повёрнут на 8°: угол оценён оценщиком доворота 7…9°', dR['features']['skew_deg'] is not None and 7.0 <= dR['features']['skew_deg'] <= 9.0, str(dR['features']['skew_deg']))
 
@@ -122,22 +122,35 @@ check('−контроль: порог угла 30° — «косо» на 8° �
 off = copy.deepcopy(RULES)
 off['flags']['small_sheet']['enabled'] = False
 check('−контроль: флаг выключен (enabled=false) — молчит', 'small_sheet' not in {x['key'] for x in K.flags(dH['features'], off)})
-check('граница: один мягкий флаг (обрезан) → «граница», не «плохой»', K.verdict(dict(f0, edge_run=0.9), RULES)['verdict'] == 'граница')
-check('два мягких флага (обрезан + фото бумаги) → «плохой», главная причина одна', (lambda d: d['verdict'] == 'плохой' and d['main'] in ('обрезано', 'фото бумаги'))(
-    K.verdict(dict(f0, edge_run=0.9, bg_range=0.7), RULES)))
+check('граница: один мягкий флаг (фото бумаги) → «граница», не «плохой»', K.verdict(dict(f0, bg_range=0.7), RULES)['verdict'] == 'граница')
+check('два мягких флага (под углом + фото бумаги) → «плохой», главная причина одна', (lambda d: d['verdict'] == 'плохой' and d['main'] in ('под углом', 'фото бумаги'))(
+    K.verdict(dict(f0, persp=3.5, bg_range=0.7), RULES)))
+check('обрезан — справка (композиция, не резкость): сам лист плохим не делает', (lambda d: d['verdict'] == 'хороший' and d['flags'] and all(x['kind'] == 'info' for x in d['flags']))(K.verdict(dict(f0, edge_run=0.9), RULES)))
 check('жёсткий флаг один (сильное размытие) → «плохой»', K.verdict(dict(f0, edge_w_px=4.0, blur_ratio=1.5), RULES)['verdict'] == 'плохой')
 
-# ред.2 (решение Fable 28.11): справочные флаги в вердикт не идут
-for nm, ff in (('перспектива ≥ 5°', dict(f0, persp=6.0)), ('повёрнут ≥ 5° + перспектива ≥ 3°', dict(f0, skew_deg=9.0, persp=3.5)),
-               ('короткая сторона 400 (мягкая ступень «мелко» снята)', dict(f0, short_side=400)), ('мелкие знаки без мелкой стороны', dict(f0, glyph_h=5.0, n_glyphs=40))):
+# ред.3 (линейка — разметка владельца): флаги ред.1 возвращены, «лист мелкий» и «почти нет знаков» — справка
+check('перспектива ≥ 7° (порог «снято под углом» подобран по A) → жёсткий флаг → «плохой»', K.verdict(dict(f0, persp=8.0), RULES)['verdict'] == 'плохой')
+check('перспектива 6° (ниже подобранного порога жёсткого) — только мягкий «чуть под углом» → «граница»', K.verdict(dict(f0, persp=6.0), RULES)['verdict'] == 'граница')
+check('повёрнут ≥ 5° + перспектива ≥ 3° (два мягких) → «плохой»', K.verdict(dict(f0, skew_deg=9.0, persp=3.5), RULES)['verdict'] == 'плохой')
+check('одна мягкая перспектива 3,5° → «граница»', K.verdict(dict(f0, persp=3.5), RULES)['verdict'] == 'граница')
+check('текст мелкий (знаки 5 точек, сторона листа большая) → мягкий → «граница»', K.verdict(dict(f0, glyph_h=5.0, n_glyphs=40), RULES)['verdict'] == 'граница')
+for nm, ff in (('короткая сторона 400 («лист мелкий» — справка)', dict(f0, short_side=400)), ('мало знаков 5 («почти нет знаков» — справка)', dict(f0, n_glyphs=5, glyph_h=0.0))):
     dd = K.verdict(ff, RULES)
-    check('справка не влияет на вердикт: %s → «хороший», флаги — справка' % nm, dd['verdict'] == 'хороший' and dd['flags'] and all(x['kind'] == 'info' for x in dd['flags']), str(dd['flags']))
+    check('справка не влияет на вердикт: %s → «хороший»' % nm, dd['verdict'] == 'хороший' and dd['flags'] and all(x['kind'] == 'info' for x in dd['flags']), str(dd['flags']))
+check('−контроль: тот же лист с одной стороной 400 И мелкими знаками → «заведомо мелко» → «плохой»', K.verdict(dict(f0, short_side=400, glyph_h=5.0, n_glyphs=40), RULES)['verdict'] == 'плохой')
+# не чертёж: нужны полутона (рендер/3D дают много серого, резкий чёрно-белый чертёж с шумом бумаги — мало)
+nd_on = K.flags(dict(f0, tex_share=0.1, bg_range=0.5, tone_share=0.5), RULES)
+nd_off = K.flags(dict(f0, tex_share=0.1, bg_range=0.5, tone_share=0.1), RULES)
+check('не чертёж: текстура + неровный фон + полутона 50 % → флаг', 'not_drawing' in {x['key'] for x in nd_on})
+check('−контроль: те же текстура и фон, но полутонов 10 % (резкий ч/б чертёж) → флага нет', 'not_drawing' not in {x['key'] for x in nd_off})
+check('несколько планов и чернила вне главного — справка: содержание кадра, лист плохим не делают (в том числе вдвоём)',
+      all(K.verdict(ff, RULES)['verdict'] == 'хороший' for ff in (dict(f0, n_big=2, second_share=0.4, main_share=0.8), dict(f0, n_big=2, second_share=0.4, main_share=0.5))))
 
-# «мелко» — только жёсткая ступень «заведомо»: короткая сторона < 500 И знаки < 7 при ≥ 20 знаках
+# жёсткая ступень «заведомо мелко»: короткая сторона < 500 И знаки < 7 при ≥ 20 знаках
 ds = K.verdict(dict(f0, short_side=450, glyph_h=5.5, n_glyphs=40), RULES)
 check('заведомо мелко: сторона 450 и знаки 5,5 точки → «плохой», главная «мелко»', ds['verdict'] == 'плохой' and ds['main'] == 'мелко' and 'small_certain' in {x['key'] for x in ds['flags']}, str(ds['flags']))
 check('−контроль: сторона 450, но знаки 12 → не «заведомо» (хороший)', K.verdict(dict(f0, short_side=450, glyph_h=12.0, n_glyphs=40), RULES)['verdict'] == 'хороший')
-check('−контроль: знаки 5,5, но сторона 900 → не «заведомо» (хороший)', K.verdict(dict(f0, short_side=900, glyph_h=5.5, n_glyphs=40), RULES)['verdict'] == 'хороший')
+check('−контроль: знаки 5,5, но сторона 900 → не «заведомо» (только мягкий «текст мелкий» → граница)', 'small_certain' not in {x['key'] for x in K.verdict(dict(f0, short_side=900, glyph_h=5.5, n_glyphs=40), RULES)['flags']})
 check('−контроль: сторона 450, знаки 5,5, но знаков меньше 20 (не судим) → без «заведомо»', 'small_certain' not in {x['key'] for x in K.verdict(dict(f0, short_side=450, glyph_h=5.5, n_glyphs=12), RULES)['flags']})
 
 # одна главная причина; зависимые от размытия гасятся
@@ -145,11 +158,11 @@ dm = K.verdict(dict(f0, edge_w_px=4.0, blur_ratio=1.5, n_big=3, second_share=0.4
 km = {x['key'] for x in dm['flags']}
 check('размыто: «не один план» и «чернила вне главного» погашены, главная — «размыто»', dm['verdict'] == 'плохой' and dm['main'] == 'размыто' and not (km & {'multi_plan', 'ink_outside'}), '%s %s' % (dm['main'], sorted(km)))
 dn = K.verdict(dict(f0, n_big=3, second_share=0.4, main_share=0.5), RULES)
-check('−контроль: без размытия те же признаки не гасятся (два плана — «плохой»)', dn['verdict'] == 'плохой' and 'multi_plan' in {x['key'] for x in dn['flags']}, str(dn['flags']))
+check('−контроль: без размытия те же признаки не гасятся (остаются справкой, лист «хороший»)', dn['verdict'] == 'хороший' and 'multi_plan' in {x['key'] for x in dn['flags']}, str(dn['flags']))
 
-# «нет цифр»: грубый мягкий по числу знаков; точный — по читателю подписей
+# «нет цифр»: грубая оценка по числу знаков — справка; точный ответ читателя подписей — мягкий флаг
 dg = K.verdict(dict(f0, n_glyphs=10), RULES)
-check('нет цифр (грубо): мало знаков → один мягкий → «граница», в причине слово «грубая»', dg['verdict'] == 'граница' and 'грубая' in dg['reasons'], dg['reasons'])
+check('нет цифр (грубо): мало знаков → только справка → «хороший», в причине слово «грубая»', dg['verdict'] == 'хороший' and 'грубая' in dg['reasons'] and all(x['kind'] == 'info' for x in dg['flags']), dg['reasons'])
 de = K.verdict(dict(f0, n_glyphs=60), RULES, 0)
 check('нет цифр (точно): читатель подписей нашёл 0 → флаг есть, слово «точный»', 'no_digits' in {x['key'] for x in de['flags']} and 'точный' in de['reasons'], de['reasons'])
 dp = K.verdict(dict(f0, n_glyphs=10), RULES, 7)
@@ -275,6 +288,31 @@ with tempfile.TemporaryDirectory() as td:
     lab = os.path.join(td, 'podpisi.tsv')
     open(lab, 'w', encoding='utf-8').write('лист\tподписей\nkazan-1\t0\nkazan-2\t9\n')
     check('читатель подписей: файл --podpisi читается (лист → число)', K.load_labels(lab) == {'kazan-1': 0, 'kazan-2': 9} and K.load_labels(None) is None, str(K.load_labels(lab)))
+
+# скрипт подбора порогов (Дополнение 2 к брифу ред.3): процедура детерминирована, двигает пороги, не виды, файл A — по md5
+import kachestvo_lista_podbor as PB  # noqa: E402
+check('подбор: сетка включает оба края и шаг', PB._grid(2.0, 3.0, 0.25) == [2.0, 2.25, 2.5, 2.75, 3.0])
+synth = []
+for i in range(10):      # 10 листов: «плохие» — два мягких (пересечение порога thin_stroke и small_text), «годные» — чистые
+    synth.append({'лист': 'b%d' % i, 'ответ': 'плохой', 'группа': '116-ред1-плохой', 'f': dict(f0, stroke=2.0, glyph_h=5.0, n_glyphs=40)})
+    synth.append({'лист': 'g%d' % i, 'ответ': 'годный', 'группа': '60-ред1-хороший', 'f': dict(f0)})
+v1 = PB.fit(synth, RULES)
+v2 = PB.fit(synth, RULES)
+check('подбор: два запуска дают одни пороги (детерминизм)', v1 == v2, str(v1))
+nm, tpp, prec = PB.score(synth, PB.with_values(RULES, v1))
+check('подбор: на разделимых данных точность 100 %, все «плохие» названы', (nm, tpp, prec) == (10, 10, 1.0), str((nm, tpp, prec)))
+kinds0 = {k: v['kind'] for k, v in RULES['flags'].items()}
+kinds1 = {k: v['kind'] for k, v in PB.with_values(RULES, v1)['flags'].items()}
+check('подбор: виды флагов не меняются, двигаются только пороги', kinds0 == kinds1)
+with tempfile.TemporaryDirectory() as td:
+    bad = os.path.join(td, 'A.tsv')
+    open(bad, 'w', encoding='utf-8').write('лист\tответ_владельца\tгруппа\nx\tплохой\t116-ред1-плохой\n')
+    try:
+        PB.load_a(bad)
+        rejected = False
+    except SystemExit:
+        rejected = True
+    check('подбор: не тот файл A (md5) отвергнут', rejected)
 
 print('\nИТОГО: %d проверок, красных %d' % (n, len(fails)))
 sys.exit(1 if fails else 0)
