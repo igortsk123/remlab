@@ -23,7 +23,7 @@
 | `estimate.md` | estimate | Смета — калькуляторы, /go/ реф | `../domain/pricing-works-ru.md` | 2026-11-18 |
 | `etazhi-plans.md` | etazhi-plans | Этажи — РФ-планы → 3D: чтение нейросетью, проверки, набор | `../domain/etazhi-vneshnee-issledovanie-2026-11-26.md` | 2026-11-28 |
 | `furniture.md` | furniture | Мебель — сеты, визуализация | `../domain/viz-fidelity-playbook.md` | 2026-11-19 |
-| `goals.md` | goals | Цели v0.4 — сценарий, монетизация, порядок ступеней | `../plans/MASTER-cost-first.md` | 2026-11-18 |
+| `goals.md` | goals | Цели v0.4 — сценарий, монетизация, порядок ступеней | `../plans/MASTER-cost-first.md` | 2026-11-28 |
 | `knowledge-db.md` | knowledge-db | Source-KB из книг — спека, KB0–KB9 | `../../remlab_knowledge_db_v1/spec/SPEC_source_kb_v1.md` | 2026-11-06 |
 | `layout.md` | layout | Расстановка: правила, зоны, прод-ядро | `../domain/occupancy-rules.md` | 2026-11-26 |
 | `leads.md` | leads | Лид-канал — заявка, TG-бот | — | 2026-10-18 |
