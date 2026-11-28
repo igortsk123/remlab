@@ -339,7 +339,7 @@ def main():
         elif k not in ('_why',) and isinstance(v, (bool, str)):
             sw.append((k, v))
     mf = ['# MANIFEST снимка %s — что ВКЛЮЧЕНО и на каком коде (резерв 74, итоговая проверка; rab-9, 28.11)' % name,
-          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
+          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
           '- код: репо %s, SHA **%s** (origin/main на момент сборки; sha256 каждого файла — SNIMOK.md и SHA256SUMS)' % (a.repo, full),
           '- принятый набор сторожа (выключатели `storozh_rules.json` корня снимка; значения — как в репо, кроме строки «правки» ниже):']
     mf += ['  - `%s` = %s' % (k, str(v).lower() if isinstance(v, bool) else v) for k, v in sw]
