@@ -1,6 +1,6 @@
 {
  "_about": "Порог сторожа выключателей (T-20261127-173): число выключателей вне реестра и вне списка настроек только убывает. known — их имена на дату записи. Опустить — `python tools/ops/rule_switch_guard.py --lower`; поднять — только правкой, решение директора.",
- "max_uncovered": 76,
+ "max_uncovered": 75,
  "known": [
   "data/flat3d/material-recipes.json#glass_tone.keep_map.on",
   "data/flat3d/material-recipes.json#sheen_tint.on",
@@ -12,7 +12,6 @@
   "tools/scout/rules/camera-check.json#plate_check",
   "tools/scout/rules/camera-check.json#thin.enabled",
   "tools/scout/rules/camera-check.json#vertical_axis.check_enabled",
-  "tools/scout/rules/edge-sharpen.json#back_panel.paint_gate.mode",
   "tools/scout/rules/form-flat.json#dry_run",
   "tools/scout/rules/form-reseed.json#use_would_flag",
   "tools/scout/rules/loop5.json#queue.enabled",
