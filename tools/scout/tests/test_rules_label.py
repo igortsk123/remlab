@@ -379,9 +379,9 @@ g = RL.text_key_gaps(tk_root('nk3', {'_meta': {'about': 'текст'}}, {}), dic
 ok(any('_meta.engine' in x and 'устарела' in x for x in g), 'запись note_objects про ключ, которого нет в файлах правил → красный «устарела»')
 ok(RL.text_key_gaps(REPO) == [], 'реальный репо: сторож чист')
 
-print('== файлы правил не про покраску — вне метки (T-175/11: справочник остановок + настройки сторожа тяжёлых слотов; одна смена метки)')
+print('== файлы правил не про покраску — вне метки (T-175/11: справочник остановок + настройки сторожа тяжёлых слотов; T-20261128 prewarm: список платных включателей paid-switches.json — правка списка метку не меняет)')
 REAL = RL.load_cfg()
-NOT_PAINT = ('paint-stop-reasons.json', 'heavy-slot-guard.json', 'rules-guard.json')   # rules-guard.json — настройки стража правил (T-175 хвост): правка папок прогонов метку набора не меняет
+NOT_PAINT = ('paint-stop-reasons.json', 'heavy-slot-guard.json', 'rules-guard.json', 'paid-switches.json')   # rules-guard.json — настройки стража правил (T-175 хвост): правка папок прогонов метку не меняет; paid-switches.json — список платных включателей (T-20261128 prewarm, вердикт Fable 28.11)
 ok(all(n in (REAL.get('exclude') or []) for n in NOT_PAINT), 'в rules-label.json:exclude все файлы: ' + ', '.join(NOT_PAINT))
 ok(all('tools/scout/rules/' + n not in RL.rule_files(REPO, REAL) for n in NOT_PAINT), 'реальный репо: ни один из них не входит в набор файлов метки')
 ok('не про покраску' in open(RL.CFG_PATH, encoding='utf-8').read(), 'в _about rules-label.json записано правило «файлы правил не про покраску — сразу в exclude»')

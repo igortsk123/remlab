@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "name": "СИНТЕТИКА: гардероб, кладовая, гардеробная по-английски + безымянная жилая комната",
+  "units": "m",
+  "meta": {
+    "source": "synthetic",
+    "synthetic": true,
+    "note": "СИНТЕТИЧЕСКИЙ минимальный plan-clean для теста test_plan_to_result_kinds.py (T-try-etazhi-0 v2, 28.11): в наборах подстройки (сотня 2, 174, подбор 341) комнат cloak|dressing|store нет. Не ответ нейросети, не лист объявления. Гардероб/кладовая/гардеробная больше жилой «Room» — гостиной должна стать «Room», не они (rab10c, ADR-0497 п. 5)."
+  },
+  "levels": [
+    {
+      "id": "L0",
+      "walls": [],
+      "openings": [],
+      "rooms": [
+        {"id": "r_cloak", "name": "Cloakroom", "polygon": [[0, 0], [6, 0], [6, 5], [0, 5]]},
+        {"id": "r_store", "name": "Store room", "polygon": [[6, 0], [11, 0], [11, 5], [6, 5]]},
+        {"id": "r_dress", "name": "Dressing room", "polygon": [[11, 0], [16, 0], [16, 5], [11, 5]]},
+        {"id": "r_room", "name": "Room", "polygon": [[0, 5], [3, 5], [3, 8], [0, 8]]}
+      ],
+      "furniture": [],
+      "stairs": []
+    }
+  ]
+}
