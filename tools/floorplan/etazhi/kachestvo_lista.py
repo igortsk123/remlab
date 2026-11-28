@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Качество листа: «по этой картинке можно начертить план?» — программой, без нейросети, $0 (T-хвост-28.11/качество-листа, Fable otvet-72).
+
+Плохой лист = человеку по нему план не начертить без догадок: мелко, размыто, снято с перекосом/под углом, обрезано, не один план, не чертёж (3D/рендер),
+почти нет знаков. Это НЕ «нейросеть ошиблась» (вторая мерка — счёт полезности, п.6 otvet-72).
+Ответ — не балл, а флаги с причиной словами и числом. «Плохой» = любой ЖЁСТКИЙ флаг или два МЯГКИХ. Пороги — rules/kachestvo-lista.json (у каждого «откуда»).
+
+  python kachestvo_lista.py features <картинка>             → признаки и вердикт одного листа
+  python kachestvo_lista.py run <index.csv> <out.tsv> [--zamorozheno <папка>]  → таблица по всем листам индекса (только чтение картинок)
+
+Оценщик доворота — готовый tools/floorplan/cleanup.main_angle (второй не пишем); «перспектива» — cleanup.perspective.
+Заморозка (п.7 otvet-72): лист из списков исключения в выборку для глаза/владельцу не попадает (`pick_sample` бросает ValueError)."""
+import csv
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import sys
+
+import cv2
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RULES_PATH = os.path.join(HERE, 'rules', 'kachestvo-lista.json')
+CLEANUP_PATH = os.path.join(HERE, '..', 'cleanup.py')
+MAX_SIDE = 2400          # картинки крупнее сжимаем для скорости; «мелко» считаем в точках исходника (делим на масштаб)
+
+_cleanup = None
+
+
+def cleanup():
+    """готовый оценщик доворота из tools/floorplan/cleanup.py (подгружаем по пути — пакетов tools/ нет в sys.path у CI-скрипта)"""
+    global _cleanup
+    if _cleanup is None:
+        spec = importlib.util.spec_from_file_location('fp_cleanup_kl', CLEANUP_PATH)
+        _cleanup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_cleanup)
+    return _cleanup
+
+
+def load_rules(path=None):
+    with open(path or RULES_PATH, encoding='utf-8') as f:
+        return json.load(f)
+
+
+# ───────────────────────── признаки ─────────────────────────
+
+def _runs(mask1d, gap):
+    """самый длинный непрерывный участок True (дыры ≤ gap склеиваем) → длина"""
+    best = cur = hole = 0
+    for v in mask1d:
+        if v:
+            cur += hole + 1 if cur else 1
+            hole = 0
+            best = max(best, cur)
+        elif cur:
+            hole += 1
+            if hole > gap:
+                cur = hole = 0
+    return best
+
+
+def features(bgr):
+    """→ dict признаков листа (числа). bgr — картинка как есть (uint8, 3 канала)."""
+    h0, w0 = bgr.shape[:2]
+    s = min(1.0, MAX_SIDE / float(max(h0, w0)))
+    if s < 1.0:
+        bgr = cv2.resize(bgr, (int(round(w0 * s)), int(round(h0 * s))), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    h, w = gray.shape
+    long_, short_ = max(h, w), min(h, w)
+    f = {'w': w0, 'h': h0, 'short_side': min(w0, h0), 'scale': round(s, 4)}
+
+    # фон: закрытие по большому ядру убирает тёмные чернила, остаётся «бумага» с её тенями
+    k = max(15, int(0.03 * long_)) | 1
+    bg = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    bg = cv2.GaussianBlur(bg, (0, 0), k / 2.0).astype(np.float32)
+    diff = bg - gray.astype(np.float32)
+    ink = (diff > np.maximum(40.0, 0.25 * bg)).astype(np.uint8)
+    n_ink = int(ink.sum())
+    f['ink_share'] = round(n_ink / float(h * w), 4)
+
+    # неровный фон (фото бумаги, а не скан): разброс «бумаги» по листу, p95−p5 к медиане; тот же фон — оттенок
+    small = cv2.resize(bg, (64, max(8, int(64.0 * h / w))), interpolation=cv2.INTER_AREA)
+    p5, p50, p95 = np.percentile(small, [5, 50, 95])
+    f['bg_range'] = round(float((p95 - p5) / max(p50, 1.0)), 4)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    paper = (ink == 0) & (np.abs(gray.astype(np.float32) - bg) < 12) & (bg > 150)
+    f['paper_sat'] = round(float(hsv[..., 1][paper].mean()) if paper.sum() > 100 else 0.0, 2)
+
+    # знаки: мелкие связные пятна чернил = текст/цифры; медиана их высоты (в точках исходника)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    bw, bh, ar = st[1:, cv2.CC_STAT_WIDTH], st[1:, cv2.CC_STAT_HEIGHT], st[1:, cv2.CC_STAT_AREA]
+    glyph = (bh >= 3) & (bh <= 0.04 * long_) & (bw <= 3.0 * bh) & (ar >= 5) & (bw >= 1)
+    f['n_glyphs'] = int(glyph.sum())
+    f['glyph_h'] = round(float(np.median(bh[glyph])) / s, 2) if glyph.sum() >= 5 else 0.0
+
+    # толщина штриха (стены): расстояние до фона по гребню у крупных пятен, ×2 → толщина в точках исходника
+    dt = cv2.distanceTransform(ink, cv2.DIST_L2, 3)
+    big_ids = np.where(ar >= 0.002 * h * w)[0] + 1
+    if len(big_ids):
+        big = np.isin(lab, big_ids)
+        ridge = (dt == cv2.dilate(dt, np.ones((3, 3), np.uint8))) & (dt >= 1.0) & big
+        f['stroke'] = round(float(2.0 * np.median(dt[ridge])) / s, 2) if ridge.sum() > 20 else 0.0
+    else:
+        f['stroke'] = 0.0
+
+    # резкость по краям чернил: ширина перехода = контраст / крутизна (90-й перцентиль) на кромке чернил
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3) / 8.0
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3) / 8.0
+    g = np.hypot(gx, gy)
+    band = cv2.dilate(cv2.morphologyEx(ink, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)), np.ones((3, 3), np.uint8)) > 0
+    # ширина перехода в каждом окне 7×7 на кромке чернил = перепад яркости окна / крутизна в нём; берём окна с перепадом ≥ 60 (резкий край любого контраста
+    # даёт ≈ 2 точки; бледные тонкие линии и сетка листа в счёт не идут — их перепад мал), медиана по окнам
+    k7 = np.ones((7, 7), np.uint8)
+    gf = gray.astype(np.float32)
+    rng7 = cv2.dilate(gf, k7) - cv2.erode(gf, k7)
+    gmax = cv2.dilate(g, k7)
+    sel = band & (rng7 >= 60.0)
+    if sel.sum() > 200:
+        f['edge_w'] = round(float(np.median(rng7[sel] / np.maximum(gmax[sel], 1.0))), 3)
+        f['edge_w_px'] = round(f['edge_w'] / s, 3)
+        f['blur_ratio'] = round(f['edge_w_px'] / max(f['stroke'], 1.0), 3)
+    else:
+        f['edge_w'] = f['edge_w_px'] = f['blur_ratio'] = 0.0
+
+    # косо: готовый оценщик доворота; перспектива — готовая оценка схождения линий
+    cl = cleanup()
+    try:
+        th, info = cl.main_angle(gray)
+        f['skew_deg'] = round(abs(float(th)), 2) if th is not None else None
+        f['skew_why'] = info.get('reason', '') if th is None else ''
+    except Exception as e:  # оценщик упал — признак пуст, лист не падает
+        f['skew_deg'], f['skew_why'] = None, 'сбой оценщика: %s' % type(e).__name__
+    try:
+        pers, pinfo = cl.perspective(gray)
+        f['persp'] = float(pinfo.get('worst', 0.0))
+    except Exception:
+        f['persp'] = 0.0
+
+    # обрезано: чернила на кромке кадра — самый длинный непрерывный участок (дыры ≤ 2 % стороны) в доле стороны, по четырём сторонам
+    # в счёт идут только ТОЛСТЫЕ чернила (толще половины штриха стены, не тоньше 3 точек): тонкая рамка страницы и сетка у кромки обрезкой не считаются
+    kt = max(3, int(round(0.5 * f['stroke'] * s)))
+    ink_t = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kt, kt)))
+    bd = max(2, int(0.004 * short_))
+    sides = (ink_t[:bd, :].max(axis=0), ink_t[-bd:, :].max(axis=0), ink_t[:, :bd].max(axis=1), ink_t[:, -bd:].max(axis=1))
+    runs = [_runs(sd, int(0.02 * len(sd))) / float(len(sd)) for sd in sides]
+    f['edge_run'] = round(max(runs), 3)
+    f['edge_runs'] = [round(x, 3) for x in runs]
+    ys, xs = np.where(cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0)
+    if len(xs) > 50:
+        x0, x1 = np.percentile(xs, [0.5, 99.5])
+        y0, y1 = np.percentile(ys, [0.5, 99.5])
+        f['margin'] = round(float(min(x0 / w, (w - 1 - x1) / w, y0 / h, (h - 1 - y1) / h)), 4)
+    else:
+        f['margin'] = 0.0
+
+    # не один план: после раздутия чернил — отдельные крупные куски; доля чернил вне главного
+    kd = max(5, int(0.03 * long_)) | 1
+    blob = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kd, kd)))
+    nb, lb, sb, _ = cv2.connectedComponentsWithStats(blob, connectivity=8)
+    if nb > 1:
+        ink_in = np.bincount(lb[ink > 0].ravel(), minlength=nb)[1:]
+        order = np.argsort(-ink_in)
+        tot = max(int(ink_in.sum()), 1)
+        f['main_share'] = round(float(ink_in[order[0]]) / tot, 3)
+        f['second_share'] = round(float(ink_in[order[1]]) / tot, 3) if nb > 2 else 0.0
+        bigs = 0
+        for i in order[:6]:
+            if ink_in[i] >= 0.2 * ink_in[order[0]] and sb[i + 1, cv2.CC_STAT_AREA] >= 0.03 * h * w:
+                bigs += 1
+        f['n_big'] = bigs
+    else:
+        f['main_share'], f['second_share'], f['n_big'] = 1.0, 0.0, 0
+
+    # не чертёж (3D/рендер): цвет, тон, текстура вдали от чернил
+    f['sat_share'] = round(float(((hsv[..., 1] > 60) & (hsv[..., 2] > 60)).mean()), 4)
+    far = cv2.dilate(ink, np.ones((9, 9), np.uint8)) == 0
+    mu = cv2.blur(gray.astype(np.float32), (5, 5))
+    sd = np.sqrt(np.maximum(cv2.blur(gray.astype(np.float32) ** 2, (5, 5)) - mu * mu, 0))
+    nfar = int(far.sum())
+    f['tex_share'] = round(float((far & (sd > 6.0)).sum()) / max(nfar, 1), 4)
+    f['tone_share'] = round(float(((gray > 50) & (gray < 200)).mean()), 4)
+    return f
+
+
+# ───────────────────────── вердикт ─────────────────────────
+
+def _fmt(x):
+    return ('%g' % x) if isinstance(x, (int, float)) else str(x)
+
+
+def flags(f, rules):
+    """→ список {key, kind: hard|soft, why} — по каждому включённому признаку, чей порог пробит. Порог и «откуда» — в rules[key]"""
+    out = []
+    r = rules['flags']
+
+    def add(key, why):
+        spec = r[key]
+        if spec.get('enabled', True):
+            out.append({'key': key, 'kind': spec['kind'], 'why': why})
+
+    if f['short_side'] < r['small_sheet']['min_short_side']:
+        add('small_sheet', 'лист мелкий: короткая сторона %d точек (нужно ≥ %d)' % (f['short_side'], r['small_sheet']['min_short_side']))
+    if f['n_glyphs'] >= r['small_text']['min_glyphs_to_judge'] and 0 < f['glyph_h'] < r['small_text']['min_glyph_h']:
+        add('small_text', 'текст мелкий: знаки %s точек высотой (нужно ≥ %s)' % (_fmt(f['glyph_h']), _fmt(r['small_text']['min_glyph_h'])))
+    if f['stroke'] and f['stroke'] < r['thin_stroke']['min_stroke']:
+        add('thin_stroke', 'стены тонкие: штрих %s точки (нужно ≥ %s)' % (_fmt(f['stroke']), _fmt(r['thin_stroke']['min_stroke'])))
+    if f['edge_w_px'] >= r['blur_strong']['min_edge_w_px']:
+        add('blur_strong', 'сильно размыто: переход чернил %s точки (допустимо < %s)' % (_fmt(f['edge_w_px']), _fmt(r['blur_strong']['min_edge_w_px'])))
+    elif f['edge_w_px'] > r['blur']['min_edge_w_px'] and f['blur_ratio'] > r['blur']['min_blur_ratio']:
+        add('blur', 'немного размыто: переход чернил %s точки, %s толщины штриха (допустимо ≤ %s и ≤ %s)' % (
+            _fmt(f['edge_w_px']), _fmt(f['blur_ratio']), _fmt(r['blur']['min_edge_w_px']), _fmt(r['blur']['min_blur_ratio'])))
+    in_range = f['skew_deg'] is not None and f['skew_deg'] <= r['skew']['max_deg']        # > 30° — не доворот, а «план под 45°» (как у cleanup.DESKEW_MAX): угол неопределён, не флагуем
+    if in_range and f['skew_deg'] >= r['skew_strong']['min_deg']:
+        add('skew_strong', 'лист повёрнут: главные линии идут под %s° к осям (ровно — меньше %s°), нужен доворот' % (_fmt(f['skew_deg']), _fmt(r['skew_strong']['min_deg'])))
+    elif in_range and f['skew_deg'] >= r['skew']['min_deg']:
+        add('skew', 'слегка повёрнут: главные линии идут под %s° к осям (ровно — меньше %s°)' % (_fmt(f['skew_deg']), _fmt(r['skew']['min_deg'])))
+    if f['persp'] >= r['perspective_strong']['min_worst']:
+        add('perspective_strong', 'снято под углом (перспектива): линии сходятся, разброс %s° (допустимо < %s°)' % (_fmt(f['persp']), _fmt(r['perspective_strong']['min_worst'])))
+    elif f['persp'] >= r['perspective']['min_worst']:
+        add('perspective', 'чуть под углом (перспектива): разброс линий %s° (допустимо < %s°)' % (_fmt(f['persp']), _fmt(r['perspective']['min_worst'])))
+    if f['bg_range'] >= r['photo_bg']['min_bg_range']:
+        add('photo_bg', 'фото бумаги, не скан: фон неровный, разброс яркости %s (допустимо < %s)' % (_fmt(f['bg_range']), _fmt(r['photo_bg']['min_bg_range'])))
+    if f['edge_run'] >= r['cut']['min_edge_run']:
+        add('cut', 'лист обрезан: чернила упираются в край кадра на %s%% стороны (допустимо < %s%%)' % (
+            _fmt(round(100 * f['edge_run'])), _fmt(round(100 * r['cut']['min_edge_run']))))
+    if f['margin'] < r['no_margin']['max_margin']:
+        add('no_margin', 'нет полей: чернила в %s%% от края кадра (нужно ≥ %s%%)' % (_fmt(round(100 * f['margin'], 1)), _fmt(round(100 * r['no_margin']['max_margin'], 1))))
+    if f['n_big'] >= r['multi_plan']['min_big'] and f['second_share'] >= r['multi_plan']['min_second_share']:
+        add('multi_plan', 'на листе не один план: %d крупных куска, второй — %s%% чернил' % (f['n_big'], _fmt(round(100 * f['second_share']))))
+    if f['main_share'] < r['ink_outside']['min_main_share']:
+        add('ink_outside', 'много чернил вне главного чертежа: в главном только %s%%' % _fmt(round(100 * f['main_share'])))
+    if f['tex_share'] >= r['not_drawing']['min_tex_share'] and f['bg_range'] >= r['not_drawing']['min_bg_range']:
+        add('not_drawing', 'не плоский чертёж (3D, рендер или фото с тенями): текстуры %s%% вдали от линий, фон неровный %s (граница: %s%% и %s)' % (
+            _fmt(round(100 * f['tex_share'], 1)), _fmt(f['bg_range']), _fmt(round(100 * r['not_drawing']['min_tex_share'], 1)), _fmt(r['not_drawing']['min_bg_range'])))
+    if f['n_glyphs'] < r['no_text']['min_glyphs']:
+        add('no_text', 'почти нет знаков: %d мелких значков (нужно ≥ %d) — подписей и размеров не видно' % (f['n_glyphs'], r['no_text']['min_glyphs']))
+    return out
+
+
+def verdict(f, rules):
+    """→ {'verdict': 'хороший'|'плохой'|'граница', 'flags': [...], 'reasons': 'слова'}.
+    плохой = любой жёсткий флаг или ≥ rules.soft_to_bad мягких; граница = ровно один мягкий (глаз смотрит такие отдельно)"""
+    fl = flags(f, rules)
+    hard = [x for x in fl if x['kind'] == 'hard']
+    soft = [x for x in fl if x['kind'] == 'soft']
+    if hard or len(soft) >= rules['soft_to_bad']:
+        v = 'плохой'
+    elif soft:
+        v = 'граница'
+    else:
+        v = 'хороший'
+    return {'verdict': v, 'flags': fl, 'reasons': '; '.join(x['why'] for x in fl)}
+
+
+def classify_image(bgr, rules=None):
+    rules = rules or load_rules()
+    f = features(bgr)
+    d = verdict(f, rules)
+    d['features'] = f
+    return d
+
+
+# ───────────────────────── заморозка и выборка ─────────────────────────
+
+SHEET_RE = re.compile(r'\b([a-z]+-\d{4,})\b')
+
+
+def load_frozen(folder):
+    """имена листов из списков исключения (сотня, 68 запасных, резерв 74, 99 экзамена, общий): любой .txt папки, имя листа = «город-номер».
+    Суммы — файл MD5SUMS.txt папки (строки `md5  имя`, как `md5sum`): каждая строка сверяется с файлом; не сошлась или файла нет — ошибка
+    (список мог измениться). Файла сумм нет — читаем без сверки (так в тесте без сумм); нет папки — пустое множество."""
+    names = set()
+    if not folder or not os.path.isdir(folder):
+        return names
+    sums = {}
+    sp = os.path.join(folder, 'MD5SUMS.txt')
+    if os.path.exists(sp):
+        for ln in open(sp, encoding='utf-8'):
+            parts = ln.split()
+            if len(parts) == 2:
+                sums[parts[1].lstrip('*')] = parts[0].lower()
+    for fn, want in sums.items():
+        p = os.path.join(folder, fn)
+        if not os.path.isfile(p) or hashlib.md5(open(p, 'rb').read()).hexdigest() != want:
+            raise ValueError('сумма списка заморозки не сошлась: %s' % fn)
+    for fn in sorted(os.listdir(folder)):
+        p = os.path.join(folder, fn)
+        if not os.path.isfile(p) or fn == 'MD5SUMS.txt' or not fn.endswith('.txt'):
+            continue
+        names.update(SHEET_RE.findall(open(p, 'rb').read().decode('utf-8', 'replace')))
+    return names
+
+
+def pick_sample(rows, frozen, key=lambda r: r['лист']):
+    """выборка для глаза/владельцу — лист из заморозки в неё не попадает (бросаем, а не молча пропускаем: ошибка кода видна)"""
+    bad = [key(r) for r in rows if key(r) in frozen]
+    if bad:
+        raise ValueError('в выборку попал замороженный лист: %s' % ', '.join(sorted(bad)[:5]))
+    return list(rows)
+
+
+def exclude_frozen(rows, frozen, key=lambda r: r['лист']):
+    """оставить только не замороженное — для построения выборки"""
+    return [r for r in rows if key(r) not in frozen]
+
+
+# ───────────────────────── прогон по индексу ─────────────────────────
+
+def sheet_name(row):
+    return '%s-%s' % (row['city'], row['id'])
+
+
+def run(index_csv, out_tsv, frozen_dir=None, base=None):
+    rules = load_rules()
+    base = base or os.path.dirname(os.path.abspath(index_csv))
+    root = os.path.dirname(base)
+    rows = list(csv.DictReader(open(index_csv, encoding='utf-8')))
+    frozen = load_frozen(frozen_dir or rules.get('frozen_dir'))
+    print('заморожено листов: %d%s' % (len(frozen), '' if frozen else ' (папки/списков нет — выборку для глаза и показа НЕ строить)'))
+    cols = ['лист', 'вердикт', 'причины', 'старая_метка', 'вид_листа', 'флаги', 'заморожен'] + FEATURE_COLS
+    n = ok = 0
+    with open(out_tsv, 'w', encoding='utf-8', newline='') as fo:
+        wr = csv.writer(fo, delimiter='\t')
+        wr.writerow(cols)
+        for r in rows:
+            if r.get('дубль_от'):
+                continue
+            p = os.path.join(root, r['папка'], sheet_name(r), r['plan_file'])
+            if not os.path.exists(p):
+                continue
+            n += 1
+            img = cv2.imread(p, cv2.IMREAD_COLOR)
+            if img is None:
+                wr.writerow([sheet_name(r), 'нет', 'картинка не читается', r.get('качество', ''), r.get('вид_листа', ''), '',
+                             'да' if sheet_name(r) in frozen else ''] + [''] * len(FEATURE_COLS))
+                continue
+            d = classify_image(img, rules)
+            f = d['features']
+            wr.writerow([sheet_name(r), d['verdict'], d['reasons'], r.get('качество', ''), r.get('вид_листа', ''),
+                         ','.join(x['key'] for x in d['flags']), 'да' if sheet_name(r) in frozen else ''] + [f.get(c, '') for c in FEATURE_COLS])
+            ok += 1
+            if n % 50 == 0:
+                print('… %d' % n, flush=True)
+    print('листов: %d, посчитано: %d → %s' % (n, ok, out_tsv))
+
+
+FEATURE_COLS = ['short_side', 'n_glyphs', 'glyph_h', 'stroke', 'edge_w_px', 'blur_ratio', 'skew_deg', 'persp', 'bg_range', 'paper_sat',
+                'edge_run', 'margin', 'main_share', 'second_share', 'n_big', 'sat_share', 'tex_share', 'tone_share', 'ink_share']
+
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    if len(a) >= 2 and a[0] == 'features':
+        d = classify_image(cv2.imread(a[1], cv2.IMREAD_COLOR))
+        print(json.dumps(d, ensure_ascii=False, indent=1))
+    elif len(a) >= 3 and a[0] == 'run':
+        fz = a[a.index('--zamorozheno') + 1] if '--zamorozheno' in a else None
+        run(a[1], a[2], fz)
+    else:
+        print(__doc__)
+        sys.exit(2)
