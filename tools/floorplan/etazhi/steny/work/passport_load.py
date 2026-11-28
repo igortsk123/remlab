@@ -1,7 +1,8 @@
 """Загрузка паспорта листа: новый режим читателя (vlm2/<id>/labels5.json: area_text, dims с направлением) предпочтительнее старого (vlm/<id>/labels4).
 load(sid) → (список помещений [{name,type,pt,area_m2,area_text,dims_m,unsure}], источник 'labels5'|'labels4'|None, список всех размерных чисел или None)
 dims_m комнаты из labels5 — только если у неё ровно два числа, одно 'h' и одно 'v' (иначе None: длины без привязки в Д×Ш не берём).
-printed_for_plan(sid, plan, k, fit) → ({id комнаты плана: напечатанная площадь м² (сумма, если в контуре несколько помещений паспорта)}, статус паспорта) — цифры ВОРОТ из паспорта, не из ответа нейросети."""
+printed_for_plan(sid, plan, k, fit) → ({id комнаты плана: напечатанная площадь м² (сумма, если в контуре несколько помещений паспорта)}, статус паспорта) — цифры ВОРОТ из паспорта, не из ответа нейросети.
+Объявление листа (listing.json) — find_listing(sid) по всем папкам листов; не найдено — статус NO_LISTING_REASON (не «не свидетель»), лист в счётчике NO_LISTING."""
 import json
 import os
 import re
@@ -41,19 +42,40 @@ def _balc(p):
     return p.get('type') == 'balcony' or any(w in str(p.get('name') or '').lower() for w in OUT_WORDS)
 
 
+PRIORITY = ('ru-plans-1000', 'ru-plans')   # при листе в нескольких папках — прежний порядок (побайтно как до T-171/urok); остальные папки — по имени
+NO_LISTING = set()                         # листы, у которых объявление (listing.json) не найдено ни в одной папке листов — счётчик для отборщиков и отчётов
+NO_LISTING_REASON = 'объявления листа нет (listing.json не найден ни в одной папке листов)'
+
+
+def find_listing(sid):
+    """T-171/urok-pustoy-nabor: объявление листа ищется ОДНИМ правилом во ВСЕХ папках листов `<R>/<папка>/<лист>/listing.json`
+    (новая папка листов подхватывается сама, без правки списка); `SB_PLANS_DIR` (как у сторожа) — тоже. → путь или None (не найдено)."""
+    env = os.environ.get('SB_PLANS_DIR')
+    cands = [f'{R}/{d}/{sid}/listing.json' for d in PRIORITY]
+    if env:
+        cands.append(os.path.join(env, sid, 'listing.json'))
+    try:
+        cands += [f'{R}/{d}/{sid}/listing.json' for d in sorted(os.listdir(R)) if d not in PRIORITY]
+    except OSError:
+        pass
+    return next((p for p in cands if os.path.isfile(p)), None)
+
+
 def _listing(sid):
-    """T-171: листы набора 1000 лежат в ru-plans-1000, стенда — в ru-plans (в снимке был только второй путь)."""
-    for d in ('ru-plans-1000', 'ru-plans'):
-        p = f'{R}/{d}/{sid}/listing.json'
-        if os.path.exists(p):
-            return p
-    return f'{R}/ru-plans/{sid}/listing.json'
+    """Путь объявления листа (find_listing); не найдено — прежний путь по умолчанию (для старых вызовов `open(PL._listing(sid))` в try)."""
+    return find_listing(sid) or f'{R}/ru-plans/{sid}/listing.json'
 
 
 def sheet_status(sid, pas):
-    """Правило трёх сумм (Fable 9): True — сверен; None — сумму сверить нельзя; False — не свидетель."""
+    """Правило трёх сумм (Fable 9): True — сверен; None — сумму сверить нельзя; False — не свидетель.
+    Объявления нет вовсе — тоже False, но лист попадает в NO_LISTING (отдельная причина, см. printed_for_plan)."""
+    p = find_listing(sid)
+    if p is None:
+        NO_LISTING.add(sid)
+        return False
+    NO_LISTING.discard(sid)
     try:
-        tot = float(str(json.load(open(_listing(sid), encoding='utf-8')).get('square_total')).replace(',', '.'))
+        tot = float(str(json.load(open(p, encoding='utf-8')).get('square_total')).replace(',', '.'))
     except Exception:  # noqa: BLE001
         return False
     if not pas:
@@ -90,7 +112,7 @@ def printed_for_plan(sid, plan, k, fit):
     pas, src, _ = load(sid)
     st = sheet_status(sid, pas)
     if st is False:
-        return {}, 'паспорт не свидетель (пуст или не сверен)'
+        return {}, (NO_LISTING_REASON if sid in NO_LISTING else 'паспорт не свидетель (пуст или не сверен)')
     s_, (tx, ty) = fit['scale_px_per_unit_cm'], fit['shift_px']
     W, H = fit['sheet_px']
     flip = bool(fit.get('flipy'))
