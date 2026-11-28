@@ -475,6 +475,7 @@
       "needs": [
         "08-material"
       ],
+      "outputs": [{"file": "08-frames/now.png", "consumers": [{"stage": "09", "via": "code", "script": "tools/scout/paint_check.py", "code": "tools/scout/rules/paint-check.json", "pattern": "08-frames"}]}, {"file": "08-frames/mat.png", "consumers": [{"stage": "09", "via": "code", "script": "tools/scout/paint_check.py", "code": "tools/scout/rules/paint-check.json", "pattern": "08-frames"}]}, {"file": "08-frames/mask.png", "consumers": [{"stage": "09", "via": "code", "script": "tools/scout/paint_check.py", "code": "tools/scout/rules/paint-check.json", "pattern": "08-frames"}]}, {"file": "08-frames/check.json", "consumers": [{"stage": "09", "via": "code", "script": "tools/scout/paint_check.py", "code": "tools/scout/rules/paint-check.json", "pattern": "08-frames"}]}],
       "steps": [
         {
           "argv": [

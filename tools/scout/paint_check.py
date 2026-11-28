@@ -190,6 +190,33 @@ def run_frame_gate(frames_dir: str) -> dict:
     return dict(r, dE_max=fg['dE_max'], dC_min=fg['dC_min'])
 
 
+def frame_recipe_state(run: str, sku: str, stage: str, frames_dir: str) -> str:
+    """Был ли шаг съёмки кадров в рецепте САМОГО прогона (`<run>/<sku>/run_all.json`: этап в плане) — не по дате и не по списку прогонов (Fable 28.11).
+    in_recipe — этап в плане (или папка кадров есть: шаг отработал, журнал мог перезаписать частичный `--only`); not_in_recipe — журнал есть, этапа в нём нет; no_recipe — журнала нет."""
+    try:
+        with open(os.path.join(run, PS.safe_name(sku), 'run_all.json'), encoding='utf-8') as f:
+            names = [s.get('stage') for s in (json.load(f).get('stages') or [])]
+    except (OSError, ValueError, AttributeError):
+        names = None
+    if (names is not None and stage in names) or os.path.isdir(frames_dir):
+        return 'in_recipe'
+    return 'no_recipe' if names is None else 'not_in_recipe'
+
+
+FRAME_MISSING_WHY = {'in_recipe': 'шаг съёмки 08-frames был в рецепте прогона', 'not_in_recipe': 'шага съёмки 08-frames в рецепте прогона не было',
+                     'no_recipe': 'рецепт прогона не записан (run_all.json нет)'}
+
+
+def frame_missing(run: str, sku: str, rules: dict, frames_dir: str, reason: str) -> dict:
+    """Ворота «не измерено» → что с этим делает итог. Одна константа `frame_gate.missing_policy` в rules/paint-check.json:
+    block_if_in_recipe (по умолчанию) — «не готов», если шаг был в рецепте прогона, иначе пометка; note — всегда пометка; block — всегда «не готов»."""
+    c = rules.get('frame_gate') or {}
+    policy = c.get('missing_policy') or 'block_if_in_recipe'
+    state = frame_recipe_state(run, sku, c.get('stage', '08-frames'), frames_dir)
+    block = policy == 'block' or (policy == 'block_if_in_recipe' and state == 'in_recipe')
+    return {'recipe': state, 'missing_block': block, 'missing_note': not block, 'reason': f'ворота цвета 08 не измерены: {FRAME_MISSING_WHY[state]}; {reason}'[:300]}
+
+
 def classify_frame_gate(run: str, sku: str, rules: dict, stage_runs: dict | None = None, fg_fn=None) -> dict:
     """Ворота кадра страницы как стадия 9: ok / refused (ΔE или ΔC вне порога) / missing (нет кадров, маска мала, ворота не импортируются — «не измерено», не «прошло»)."""
     out = {'stage': 'frame_gate', 'status': 'missing', 'reason': 'ворота кадра выключены', 'hard_failed': [], 'soft_failed': [], 'metrics': {}}
@@ -202,12 +229,14 @@ def classify_frame_gate(run: str, sku: str, rules: dict, stage_runs: dict | None
         r = (fg_fn or run_frame_gate)(d)
     except Exception as e:                                                       # ворота упали — не «ок»: нет измерения
         out['reason'] = f'ворота кадра упали: {type(e).__name__}: {str(e)[:120]}'
+        out.update(frame_missing(run, sku, rules, d, out['reason']))
         return out
     out.update(status=r['status'], reason=r.get('reason') or '')
     if r['status'] == 'missing':                                                 # шаг съёмки 08-frames сам написал, почему кадров нет — показываем его причину
         chk = PS.read_check(d)
         if chk and not chk.get('passed') and chk.get('reason'):
             out['reason'] = 'съёмка кадров не удалась: ' + str(chk['reason'])[:200]
+        out.update(frame_missing(run, sku, rules, d, out['reason']))
     if r.get('dE') is not None:
         out['metrics'] = {'frame_dE': {'value': r['dE'], 'threshold': r.get('dE_max'), 'op': '<=', 'ok': r['dE'] <= r['dE_max']},
                           'frame_dC': {'value': r['dC'], 'threshold': r.get('dC_min'), 'op': '>=', 'ok': r['dC'] >= r['dC_min']}, 'frame_dL': {'value': r.get('dL')}}
@@ -241,9 +270,9 @@ def classify_coverage(glb: str | None, rules: dict, out_dir: str, cov_fn=None) -
 # ----------------------------------------------------------------------------------------------- товар --------
 def judge_product(stages: list, cov: dict, rules: dict, pal: dict | None = None, surf: dict | None = None, fgate: dict | None = None) -> dict:
     """Итог товара: ready | ready_with_notes | not_ready, первая блокирующая причина, список пометок."""
-    allst = stages + [cov] + ([pal] if pal else []) + ([surf] if surf else []) + ([fgate] if fgate and fgate['status'] in ('refused', 'soft') else [])    # кадров нет — не блок (в решениях это uncertain)
+    allst = stages + [cov] + ([pal] if pal else []) + ([surf] if surf else []) + ([fgate] if fgate and (fgate['status'] in ('refused', 'soft') or fgate.get('missing_block')) else [])    # «не измерено»: блок только если шаг был в рецепте прогона (frame_missing); в решениях это uncertain
     block = [s for s in allst if s['status'] in ('refused', 'missing')]
-    notes = [f"{s['stage']}: {s['reason']}" for s in allst if s['status'] == 'soft']
+    notes = [f"{s['stage']}: {s['reason']}" for s in allst if s['status'] == 'soft'] + ([f"frame_gate: {fgate['reason']}"] if fgate and fgate.get('missing_note') else [])
     if block:
         b = block[0]
         return {'final': 'not_ready', 'reason': f"{b['stage']}: {b['reason']}", 'notes': notes, 'blocking': [s['stage'] for s in block]}
@@ -306,7 +335,7 @@ def check_product(run: str, sku: str, rules: dict, stage_runs: dict | None = Non
         frame = build_ribbon(sku, stages, cov, verdict, rules, os.path.join(out_dir, PS.FRAME), pal)
     n_block = len(verdict['blocking'])
     missing = [s['stage'] for s in stages if s['status'] == 'missing']
-    hard = [s['stage'] for s in stages if s['status'] == 'refused'] + (['coverage'] if cov['status'] == 'refused' else []) + (['palette'] if pal['status'] == 'refused' else []) + (['surface'] if surf['status'] in ('refused', 'missing') else []) + (['frame_gate'] if fgate['status'] == 'refused' else [])
+    hard = [s['stage'] for s in stages if s['status'] == 'refused'] + (['coverage'] if cov['status'] == 'refused' else []) + (['palette'] if pal['status'] == 'refused' else []) + (['surface'] if surf['status'] in ('refused', 'missing') else []) + (['frame_gate'] if fgate['status'] == 'refused' or fgate.get('missing_block') else [])
     doc = PS.write_check(
         out_dir, STAGE, sku, passed=verdict['final'] != 'not_ready',
         metric={'name': 'blocking_stages', 'value': n_block, 'threshold': 0, 'op': '<='},
@@ -317,7 +346,7 @@ def check_product(run: str, sku: str, rules: dict, stage_runs: dict | None = Non
         stages=[{k: s[k] for k in ('stage', 'status', 'reason', 'hard_failed', 'soft_failed', 'metrics', 'run')} for s in stages],
         coverage={k: cov.get(k) for k in ('status', 'verdict', 'reason', 'metrics', 'glb', 'seconds')},
         palette={k: pal.get(k) for k in ('status', 'reason', 'metrics', 'rgb')},
-        surface={k: surf.get(k) for k in ('status', 'reason', 'metrics')}, frame_gate={k: fgate.get(k) for k in ('status', 'reason', 'metrics')}, decisions=dec)
+        surface={k: surf.get(k) for k in ('status', 'reason', 'metrics')}, frame_gate={k: fgate.get(k) for k in ('status', 'reason', 'metrics', 'recipe', 'missing_block')}, decisions=dec)
     return doc
 
 
@@ -403,6 +432,15 @@ def _cov_text(s: dict) -> list:
 
 
 # ------------------------------------------------------------------------------------------- таблица прогона --
+def _frame_word(fg: dict | None, rules: dict) -> str:
+    """Ворота цвета 08 в сводке: прошёл / отказ / «не измерено» (с рецептом: блок или пометка) — не пусто и не «ок», пока не измерено."""
+    if not fg:
+        return ''
+    if fg.get('status') == 'missing':
+        return 'не измерено' + (' (блок)' if fg.get('missing_block') else ' (пометка)' if fg.get('recipe') else '')
+    return rules['words'].get(fg.get('status'), '')
+
+
 def table_rows(run: str, rules: dict) -> list:
     rows = []
     for sku in sorted(d for d in os.listdir(run) if os.path.isdir(os.path.join(run, d, STAGE))):
@@ -415,6 +453,7 @@ def table_rows(run: str, rules: dict) -> list:
         rows.append({'sku': sku, 'final': ex.get('final_ru', ''), **{s: rules['words'].get(st.get(s, 'missing'), '') for s in rules['required_stages']},
                      'coverage': rules['words'].get(cov.get('status', 'missing'), '') + (f" ({cov.get('verdict')})" if cov.get('verdict') else ''),
                      'palette': rules['words'].get((ex.get('palette') or {}).get('status', 'missing'), '') if ex.get('palette') else '',
+                     'frame_gate': _frame_word(ex.get('frame_gate'), rules),
                      'magenta_surface_pct': (((ex.get('palette') or {}).get('metrics') or {}).get('magenta_surface_pct') or {}).get('value'),
                      'first_reason': (c.get('reason') or '')[:160], 'soft_notes': ' | '.join(ex.get('notes') or [])[:240],
                      **{k: ((cov.get('metrics') or {}).get(k) or {}).get('value') for k in rules['coverage']['show_metrics']}})
@@ -423,7 +462,7 @@ def table_rows(run: str, rules: dict) -> list:
 
 def write_run_summary(run: str, rules: dict) -> str:
     rows = table_rows(run, rules)
-    cols = ['sku', 'final'] + rules['required_stages'] + ['coverage', 'palette', 'magenta_surface_pct', 'first_reason', 'soft_notes'] + rules['coverage']['show_metrics']
+    cols = ['sku', 'final'] + rules['required_stages'] + ['coverage', 'palette', 'frame_gate', 'magenta_surface_pct', 'first_reason', 'soft_notes'] + rules['coverage']['show_metrics']
     path = os.path.join(run, 'run_summary.tsv')
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:

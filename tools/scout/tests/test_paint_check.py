@@ -20,6 +20,7 @@ R = PC.load_rules()
 PAL_CLEAN = {'share': 0.0, 'photo_share': 0.0, 'rgb': None}
 PC.run_palette = lambda glb, photo, guard: dict(PAL_CLEAN)
 PC.run_surface = lambda glb, run, sku, out_dir, sr=None: {'stage': 'surface', 'status': 'ok', 'reason': '', 'hard_failed': [], 'soft_failed': [], 'metrics': {}, 'glb': glb}   # мерки поверхности (numpy/trimesh) здесь не гоним: их тест — test_paint_surface_checks.py
+PC.run_frame_gate = lambda d: {'status': 'ok', 'reason': '', 'dE': 0.0, 'dC': 0.0, 'dL': 0.0, 'dE_max': 1.0, 'dC_min': -1.0}   # ворота кадра — заглушка «прошёл»: эти проверки про этапы 01–08, охват и палитру; ворота — test_paint_frame_gate.py
 STAGES = R['required_stages']
 FAIL = 0
 
