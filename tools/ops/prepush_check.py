@@ -21,7 +21,8 @@
 СТОП: «FAIL НЕ ЗАПУЩЕНА … нет pytest», счётчик в итоге, код 1 (проверка, которая не запустилась, не молчит и не равна «0 находок»; поставь pytest в venv). pytest без целей (весь репо) — CI.
 Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI.
 ВСЕГДА и первыми — команды `ALWAYS` (реестр конвейера `tools/ops/conveyor_check.py` и линт особых случаев `conveyor_ids.py`,
-T-20261112-121): при любой правке;
+T-20261112-121; страж заморозки `tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py`, T-try-etazhi-0 28.11 — в CI GitHub он без списков
+«ПРОПУЩЕНО», настоящая проверка только здесь): при любой правке, в порядке `ALWAYS`;
 не успела в потолок — стоп, как упавшая.
 Окружение — как у job: его `env:`, CI=true, GITHUB_ACTIONS=true, RUNNER_TEMP; `python` — venv scout, если есть.
 БЕЗ ЖИВОЙ БАЗЫ (урок 757, T-20261119-111): в CI нет контейнера `remlab-devdb`, а на DEV он есть — тест, который молча ходил
@@ -56,7 +57,8 @@ ZERO = '0' * 40
 # проверки при ЛЮБОЙ правке, первыми; не успела — стоп, а не «проверит CI» (реестр конвейера, T-20261112-121:
 # ручную правку собранного файла или новый писатель в обход генератора ловим до пуша, какой бы файл ни поменялся)
 # + линт особых случаев (ID товара/тура в коде, шаг 6): пока предупреждение — печатает WARN, пуш не держит; кривой реестр — стоп
-ALWAYS = ('python tools/ops/conveyor_check.py', 'python tools/ops/conveyor_ids.py')
+# + страж заморозки (T-try-etazhi-0, 28.11): имена листов экзамена/запаса в тестах и фикстурах; списки вне репо — в CI GitHub пропуск, поэтому всегда здесь
+ALWAYS = ('python tools/ops/conveyor_check.py', 'python tools/ops/conveyor_ids.py', 'python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py')
 
 
 def _strip_installs(cmd: str) -> str:
@@ -261,6 +263,7 @@ def select(units: list, changed: list, root: str) -> list:
                if p != f and mentions(p, src(p), f, cnt.get(os.path.basename(f), 0) == 1)]
         if why:
             indirect.append(dict(u, why=sorted(set(why))))
+    always.sort(key=lambda u: ALWAYS.index(u['cmd']))     # порядок ALWAYS, не ci.yml (страж заморозки в ci.yml выше реестра конвейера)
     return always + direct + indirect
 
 
@@ -428,7 +431,7 @@ def here_root() -> str:
 HELP = """prepush_check.py — проверка ПЕРЕД ПУШЕМ: быстрые самопроверки CI, которые касаются изменённых файлов.
 
 ЧТО ДЕЛАЕТ. Берёт список изменённых файлов, находит в .github/workflows/ci.yml команды, которые их запускают или читают (карта «путь → команда» строится из
-ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py и conveyor_ids.py. pytest-шаги сужаются до тестов, которые изменены или упоминают
+ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py, conveyor_ids.py и страж заморозки test_no_frozen_sheets_in_repo.py. pytest-шаги сужаются до тестов, которые изменены или упоминают
 изменённый файл; правка conftest.py / __init__.py тянет ВСЕ тесты их каталога и подкаталогов из pytest-шагов CI. pnpm, docker, playwright, pip и pytest без целей
 (весь репо) — не локально: их проверяет CI. Команды идут без живой базы (docker подменён, как в CI).
 
@@ -679,6 +682,8 @@ jobs:
     check('python tools/scout/tests/test_img_fallback.py' in s, 'настоящий ci.yml: правка страницы демо запускает test_img_fallback (07.11, 6f2395bc)', s)
     s = [u['cmd'] for u in select(real, ['README.md'], ROOT_DEFAULT)]
     check(s[:len(ALWAYS)] == list(ALWAYS), 'настоящий ci.yml: реестр конвейера и линт особых случаев — при любой правке и первыми (T-20261112-121)', s[:3])
+    check('python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py' in s[:len(ALWAYS)],
+          'настоящий ci.yml: страж заморозки — при любой правке (README.md), как conveyor_check «всегда» (T-try-etazhi-0, 28.11)', s[:4])
     # настоящий ci.yml (27.11, CI main 36fbcb001 красный): файл правил спальни, упомянутый тестом planner-solver (эталонный хеш), → этот тест; другие правила — свои тесты
     s = [u['cmd'] for u in select(real, ['tools/scout/rules/bedroom-composition.json'], ROOT_DEFAULT)]
     check(any('-m pytest' in c and 'services/planner-solver/tests/test_bedroom_single_narrow.py' in c for c in s),
