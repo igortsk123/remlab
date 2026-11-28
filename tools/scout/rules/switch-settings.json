@@ -77,6 +77,7 @@
   "tools/scout/rules/painted-accepted.json": "принятые покраски — данные"
  },
  "settings": {
+  "data/flat3d/material-recipes.json#frame_render.keep_work": "отладка съёмки кадров 08-frames: не удалять рабочую папку work/ после шага (разбор человеком); false — штатное значение, не правило товара (T-226/1, П1.154)",
   "tools/scout/rules/part-llm-roles.json#map.*": "карта «имя части → класс»: данные сопоставления, не выключатель",
   "tools/scout/rules/paint-run-all.json#stages.*.needs_catalog": "условие шага (нужен каталог) — свойство шага, не правило товара",
   "tools/scout/rules/paint-surface-checks.json#*.soft": "`soft` у мерки = жёсткость проверки: false — ЖЁСТКАЯ (блокирует, paint_surface_checks.py:817–831), true — мягкая; False — штатное значение, не «выключено» (T-175/В-реестр)",
