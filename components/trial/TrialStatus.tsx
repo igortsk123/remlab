@@ -14,6 +14,7 @@ import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
 import type { TrialJobView } from "@/contracts/trial";
 import { askOpen } from "@/lib/trial/areas-form";
+import { okOwnerKey } from "@/lib/trial/owner-check";
 import { textOf, withLang, type TrialLang, type TrialText } from "@/lib/trial/i18n";
 import { clock, errorText, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote } from "@/lib/trial/steps";
 
@@ -63,6 +64,9 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   if (state.kind === "missing") return <Message {...m} title={t.msg.missingTitle} text={t.msg.missingText} />;
   if (state.kind === "expired") return <Message {...m} title={t.msg.expiredTitle} text={t.msg.expiredText} />;
   const { job } = state;
+  // путь Этажей по ссылке владельца (`?o=`): готовое задание ведёт на страницу проверки и БЕЗ 3D — итог читателя нужен именно тогда, когда тура не вышло
+  const owner = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("o");
+  if (job.reader === "etazhi" && job.status === "done" && okOwnerKey(owner)) return <TrialResult id={id} job={job} lang={lang} steps={jobSteps(job, lang, fileName)} refresh={retry} />;
   if (geometryReady(job)) return <TrialResult id={id} job={job} lang={lang} steps={jobSteps(job, lang, fileName)} refresh={retry} />;
   if (tourMissing(job)) return <Message {...m} title={t.msg.failedTitle} text={t.msg.noTourText} />;
   if (job.status === "failed" || job.status === "cancelled") {

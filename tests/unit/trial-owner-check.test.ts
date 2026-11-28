@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type TrialMarkRow } from "@/contracts/trial";
+import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
+import { checkHref, okEditKey, okOwnerKey, readerLine, savedLine, scaleSentence, sheetImageHref, tourLink, verdictTone } from "@/lib/trial/owner-check";
+import { stepsOf, waitingNote } from "@/lib/trial/steps";
+
+// Путь Этажей на странице /try (T-try-etazhi-1, ADR-0498): ключ владельца в адресе, строка итога, масштаб словами, шаги хода и «очередь занята».
+const OWN = "K".repeat(40);
+const BLOCK: EtazhiBlock = etazhiBlock.parse({
+  reader: "etazhi", snapshot: { name: "20261128-0400", sha256: "cc572784ba580ec4c9a20e99148cf495d86f1b186b18126544f0f38843580ddc", date: "28.11.2026 04:00" },
+  verdict: "partial", verdictText: "Две комнаты без проверки", rules: [], scale: { status: "area", lin: 0.02 }, sheetSha: "0123456789abcdef", readAt: "2026-11-28T21:00:00Z",
+});
+const T0 = "2026-11-28T21:00:00.000Z";
+const job = (over: Partial<TrialJobView> = {}): TrialJobView => trialJobView.parse({
+  id: "x".repeat(22), status: "queued", stage: "queued", stages: [], createdAt: T0, finishedAt: null, elapsedSec: 0, queueAhead: 0, workerAlive: true,
+  errorCode: null, resultVersion: 0, bundleVersion: 0, rebuild: null, rebuildError: null, askSizes: false, listing: null, listingError: null,
+  roomEdit: null, roomEditError: null, tourUpdate: null, ask: null, reader: "etazhi", queueBusy: false, ...over,
+});
+const at = (sec: number) => new Date(Date.parse(T0) + sec * 1000).toISOString();
+
+describe("ключ владельца в адресе", () => {
+  it("верный ключ открывает, чужой/короткий/без настроенного — нет; из адреса берётся только правильной формы", () => {
+    const env = { TRIAL_OWN_KEY: OWN } as unknown as NodeJS.ProcessEnv;
+    expect(ownerKeyMatches(OWN, env)).toBe(true);
+    expect(ownerKeyMatches("L".repeat(40), env)).toBe(false);
+    expect(ownerKeyMatches(OWN, {} as NodeJS.ProcessEnv)).toBe(false);
+    expect(ownerKeyMatches("K".repeat(31), { TRIAL_OWN_KEY: "K".repeat(31) } as unknown as NodeJS.ProcessEnv)).toBe(false);   // ключ короче 32 знаков — пропуска нет
+    expect(ownerKeyParam(`http://x/try/a/check?o=${OWN}`)).toBe(OWN);
+    expect(ownerKeyParam("http://x/try/a/check?o=bad key")).toBeNull();
+    expect(ownerKeyParam("http://x/try/a/check")).toBeNull();
+  });
+  it("формы ключей и адреса страницы проверки", () => {
+    const k = "a".repeat(22);
+    expect(okOwnerKey(OWN) && !okOwnerKey("short") && !okOwnerKey(null)).toBe(true);
+    expect(okEditKey(k) && !okEditKey(k + "x") && !okEditKey(undefined)).toBe(true);
+    expect(checkHref("id1", OWN, k)).toBe(`/try/id1/check?o=${OWN}&k=${k}`);
+    expect(checkHref("id1", OWN, "bad")).toBe(`/try/id1/check?o=${OWN}`);
+    expect(sheetImageHref("id1", k)).toBe(`/try/id1/tour/source?k=${k}`);
+    expect(tourLink("id1", k)).toBe(`/try/id1/tour?lang=ru&k=${k}`);
+  });
+});
+
+describe("строка итога", () => {
+  it("читатель, снимок с датой и началом контрольной суммы, лист", () => {
+    expect(readerLine(BLOCK)).toBe("Прочитано путём Этажей · снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784… · лист 01234567…");
+  });
+  it("тон по исходу сторожа", () => {
+    expect([verdictTone("ready"), verdictTone("partial"), verdictTone("fix"), verdictTone("refused")]).toEqual(["ok", "warn", "warn", "bad"]);
+  });
+  it("масштаб: подтверждён по площади — размеры примерные; иначе честно «не подтверждён» и метров нет, типовой масштаб не подставляется", () => {
+    const base = { ppm: 0.5, inliers: 0, n: 0 };
+    expect(scaleSentence({ ...base, status: "area", areaM2: 54.3, areaSrc: "both" })).toMatchObject({ ok: true, text: expect.stringContaining("лист и объявление сошлись") });
+    const mism = scaleSentence({ ...base, ppm: null, status: "not_verified", areaM2: 54 });
+    expect(mism.ok).toBe(false);
+    expect(mism.text).toMatch(/не подтверждён.*не сошлась.*Размеры в метрах не показываем/);
+    expect(scaleSentence({ ...base, ppm: null, status: "not_verified" })).toMatchObject({ ok: false, text: expect.stringMatching(/нет общей площади/) });
+  });
+  it("«сохранено»: кнопка, комментарий (обрезан), время по Лондону", () => {
+    const m: TrialMarkRow = { id: 1, jobId: "j", mark: "fix", comment: "кухня " + "я".repeat(200), createdAt: "2026-11-28T21:05:00.000Z", sheetSha: "a", reader: "etazhi",
+      snapshot: null, snapshotSha: null, verdict: null, rules: [] };
+    const s = savedLine(m);
+    expect(s).toMatch(/^Сохранено: нужна правка — «кухня я+…» · 28 ноября, 21:05 \(Лондон\)$/);
+    expect(savedLine({ ...m, mark: "build", comment: "" })).toBe("Сохранено: можно строить · 28 ноября, 21:05 (Лондон)");
+  });
+});
+
+describe("ход при чтении путём Этажей", () => {
+  it("четыре шага: получен → читается → проверяется → готово; прежний путь — прежние три", () => {
+    expect(stepsOf(job(), "ru").map((s) => s.title)).toEqual(["План получен", "Лист читается", "Ответ проверяется", "3D готово"]);
+    expect(stepsOf(job({ reader: "legacy" }), "ru")).toHaveLength(3);
+  });
+  it("состояния: в очереди — читается впереди; labels — читается; walls — проверяется; готово — все готовы", () => {
+    const st = (j: TrialJobView) => stepsOf(j, "en").map((s) => s.state);
+    expect(st(job())).toEqual(["done", "next", "next", "next"]);
+    expect(st(job({ status: "running", stage: "labels", stages: [{ stage: "raster", at: at(2) }, { stage: "labels", at: at(9) }] }))).toEqual(["done", "run", "next", "next"]);
+    expect(st(job({ status: "running", stage: "walls", stages: [{ stage: "raster", at: at(2) }, { stage: "walls", at: at(80) }] }))).toEqual(["done", "done", "run", "next"]);
+    expect(st(job({ status: "done", stage: "done", finishedAt: at(120), stages: [{ stage: "raster", at: at(2) }, { stage: "walls", at: at(80) }, { stage: "done", at: at(120) }] })))
+      .toEqual(["done", "done", "done", "done"]);
+  });
+  it("«очередь занята» — только у ждущего задания при читателе etazhi; не «машина выключена»", () => {
+    expect(waitingNote(job({ queueBusy: true }), "ru")).toMatch(/^Очередь занята, результат позже/);
+    expect(waitingNote(job({ queueBusy: true }), "en")).toMatch(/queue is full/);
+    expect(waitingNote(job({ queueBusy: true, workerAlive: false }), "ru")).toMatch(/^Очередь занята/);
+    expect(waitingNote(job({ queueBusy: true, reader: "legacy" }), "ru")).not.toMatch(/Очередь занята/);
+    expect(waitingNote(job({ status: "running" }), "ru")).toMatch(/агент/);
+  });
+});

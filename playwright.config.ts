@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { TRIAL_BASE, TRIAL_DB, TRIAL_PORT, trialServerEnv } from "./e2e/trial-env";
+import { TRIAL_BASE, TRIAL_DB, TRIAL_ETAZHI_BASE, TRIAL_ETAZHI_PORT, TRIAL_PORT, trialEtazhiEnv, trialServerEnv } from "./e2e/trial-env";
 
 const PORT = 3000;
 const baseURL = `http://127.0.0.1:${PORT}`;
@@ -31,7 +31,9 @@ export default defineConfig({
     },
     // проба для агентов (e2e/trial.spec.ts): свой сервер на тестовой базе — только когда она есть (CI: TEST_DATABASE_URL)
     ...(TRIAL_DB
-      ? [{ command: `pnpm start -p ${TRIAL_PORT}`, url: `${TRIAL_BASE}/try`, env: trialServerEnv(TRIAL_DB), reuseExistingServer: false, timeout: 120_000 }]
+      ? [{ command: `pnpm start -p ${TRIAL_PORT}`, url: `${TRIAL_BASE}/try`, env: trialServerEnv(TRIAL_DB), reuseExistingServer: false, timeout: 120_000 },
+        // путь Этажей (e2e/trial-etazhi.spec.ts): читатель etazhi + ключ владельца, та же база
+        { command: `pnpm start -p ${TRIAL_ETAZHI_PORT}`, url: `${TRIAL_ETAZHI_BASE}/try`, env: trialEtazhiEnv(TRIAL_DB), reuseExistingServer: false, timeout: 120_000 }]
       : []),
   ],
 });

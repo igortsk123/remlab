@@ -1,0 +1,46 @@
+/* Страница проверки владельца /try/<id>/check (T-try-etazhi-1). Только семантические токены UUI (ui-rules.md); карточки и кнопки — общие с лендингом (`landing.module.css`). */
+
+.page.page { padding: 24px 0 56px; }
+@media (min-width: 768px) { .page.page { padding: 40px 0 72px; } }
+.wrapCheck { max-width: 1100px; margin: 0 auto; padding: 0 16px; display: grid; gap: 16px; }
+.title.title { font-size: 26px; line-height: 1.2; letter-spacing: -.01em; font-weight: 700; margin: 10px 0 0; }
+@media (min-width: 768px) { .title.title { font-size: 34px; } }
+.meta { font-size: 13px; line-height: 1.45; color: var(--color-text-tertiary); margin: 6px 0 0; overflow-wrap: anywhere; }
+
+.box { padding: 16px; }
+@media (min-width: 768px) { .box { padding: 24px; } }
+.verdict { border-radius: 12px; padding: 14px 16px; border: 1px solid var(--color-border-secondary); }
+.verdict[data-tone="ok"] { background: var(--color-bg-success-primary); border-color: var(--color-border-secondary); }
+.verdict[data-tone="warn"] { background: var(--color-bg-warning-primary); }
+.verdict[data-tone="bad"] { background: var(--color-bg-error-primary); border-color: var(--color-border-error_subtle); }
+.verdictHead { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.3; }
+.verdict[data-tone="ok"] .verdictHead { color: var(--color-text-success-primary); }
+.verdict[data-tone="warn"] .verdictHead { color: var(--color-text-warning-primary); }
+.verdict[data-tone="bad"] .verdictHead { color: var(--color-text-error-primary); }
+.rules { margin: 8px 0 0; padding-left: 20px; font-size: 15px; }
+.rules li { margin: 2px 0; }
+.rules b { font-weight: 700; }
+.scale { margin: 12px 0 0; font-size: 15px; }
+.scale[data-ok="0"] { color: var(--color-text-warning-primary); }
+
+.pair { display: grid; gap: 16px; }
+@media (min-width: 900px) { .pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; } }
+.col h2 { margin: 0 0 8px; font-size: 16px; font-weight: 700; }
+.sheet { border: 1px solid var(--color-border-secondary); border-radius: 12px; overflow: hidden; background: #fff; }
+.sheet img { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; }
+@media (min-width: 900px) { .sheet img { max-height: 560px; } }
+.answer { border: 1px dashed var(--color-border-primary); border-radius: 12px; padding: 16px; display: grid; gap: 10px; }
+.answer p { margin: 0; font-size: 15px; color: var(--color-text-tertiary); }
+.cap { font-size: 13px; color: var(--color-text-tertiary); margin: 8px 0 0; }
+
+.mark h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.mark p { margin: 4px 0 10px; font-size: 14px; color: var(--color-text-tertiary); }
+.mark textarea { display: block; width: 100%; min-height: 96px; resize: vertical; font: inherit; font-size: 16px; line-height: 1.4; color: var(--color-text-primary);
+  background: var(--color-bg-primary_alt); border: 1px solid var(--color-border-primary); border-radius: 10px; padding: 10px 12px; }
+.mark textarea:focus { outline: 2px solid var(--color-brand-500); outline-offset: 1px; }
+.buttons { display: grid; gap: 10px; margin-top: 12px; }
+@media (min-width: 480px) { .buttons { grid-template-columns: 1fr 1fr; } }
+.buttons button:disabled { opacity: .45; cursor: default; }
+.saved { margin: 10px 0 0; font-size: 14px; color: var(--color-text-success-primary); }
+.err { margin: 10px 0 0; font-size: 14px; color: var(--color-text-error-primary); }
+.legacy { margin: 0; font-size: 15px; }

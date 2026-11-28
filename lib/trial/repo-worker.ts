@@ -17,9 +17,10 @@ export const spentSet = (v?: number) => sql`spent_usd = greatest(spent_usd, ${v 
 const stagePush = (stage: string) => sql`stages || jsonb_build_array(jsonb_build_object('stage', ${stage}::text, 'at', ${NOW_ISO}))`;
 
 /** «Воркер жив» — на каждом опросе, в том числе когда он сам себя притормозил. */
-export async function touchWorker(id: string, version?: string): Promise<void> {
-  await db().execute(sql`insert into trial_workers (id, last_seen, version) values (${id}, now(), ${version ?? null})
-    on conflict (id) do update set last_seen = now(), version = excluded.version`);
+export async function touchWorker(id: string, version?: string, pausedReason?: string): Promise<void> {
+  // paused_reason — почему воркер сам себя притормозил (T-try-etazhi-1: «очередь занята»); живой опрос без паузы его снимает
+  await db().execute(sql`insert into trial_workers (id, last_seen, version, paused_reason) values (${id}, now(), ${version ?? null}, ${pausedReason ?? null})
+    on conflict (id) do update set last_seen = now(), version = excluded.version, paused_reason = excluded.paused_reason`);
 }
 
 /** Исчерпанные попытки с истёкшей арендой → failed/lease_lost (иначе висели бы «running» навсегда). */

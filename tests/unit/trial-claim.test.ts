@@ -7,6 +7,7 @@ import { askDbTests } from "./_trial-ask-db";
 import { autoPhotoDbTests } from "./_trial-auto-photos-db";
 import { bundleDbTests } from "./_trial-bundle-db";
 import { confirmDbTests } from "./_trial-confirm-db";
+import { marksDbTests } from "./_trial-marks-db";
 import { listingDbTests } from "./_trial-listing-db";
 import { photoDbTests } from "./_trial-photo-db";
 import { rebuildDbTests } from "./_trial-rebuild-db";
@@ -73,6 +74,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   beforeEach(async () => {
     await pg`delete from trial_jobs`;
     await pg`delete from trial_workers`;
+    await pg`delete from trial_owner_marks`;
     await pg`delete from rate_limits where key like 'trial%'`;
     await fs.rm(DIR, { recursive: true, force: true });
     await fs.mkdir(DIR, { recursive: true });
@@ -470,4 +472,5 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   autoPhotoDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   sourceDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));
   askDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
+  marksDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
 });

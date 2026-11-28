@@ -17,19 +17,29 @@ const STEPS: { key: string; title: Record<TrialLang, string>; last: number }[] =
   { key: "read", title: { en: "Rooms and sizes read", ru: "Комнаты и размеры прочитаны" }, last: 2 },
   { key: "build", title: { en: "3D ready", ru: "3D готово" }, last: 5 },
 ];
-const stepOfStage = (i: number) => STEPS.findIndex((s) => i <= s.last);
+// Чтение путём Этажей (`reader: etazhi`, T-try-etazhi-1): «в очереди → читается → проверяется → готово»; стадии воркера (`try_etazhi.py`): raster и labels — лист
+// читают подписи и агент, walls — ответ проверяют (сторож, наложение), export — собирается 3D (только стены, мебели нет).
+const STEPS_ETAZHI: typeof STEPS = [
+  { key: "received", title: { en: "Plan received", ru: "План получен" }, last: 0 },
+  { key: "read", title: { en: "The agent reads the sheet", ru: "Лист читается" }, last: 2 },
+  { key: "check", title: { en: "The answer is checked", ru: "Ответ проверяется" }, last: 4 },
+  { key: "build", title: { en: "3D ready", ru: "3D готово" }, last: 5 },
+];
+const stepsFor = (job: Pick<TrialJobView, "reader">) => (job.reader === "etazhi" ? STEPS_ETAZHI : STEPS);
 
 /** Шаги для списка: готовые — с временем конца (с момента загрузки), текущий крутится, дальше — серые. */
 export function stepsOf(job: TrialJobView, lang: TrialLang): Step[] {
+  const list = stepsFor(job);
+  const stepOfStage = (i: number) => list.findIndex((s) => i <= s.last);
   const t0 = Date.parse(job.createdAt);
   const startedAt = new Map<TrialStage, number>();
   for (const s of job.stages) if (!startedAt.has(s.stage)) startedAt.set(s.stage, Date.parse(s.at));
   if (job.status === "done" && !startedAt.has("done") && job.finishedAt) startedAt.set("done", Date.parse(job.finishedAt));
   const stageIdx = ORDER.indexOf(job.stage);
   // взят воркером, а первой стадии ещё нет (stage = queued) — уже «читаем»; в очереди тот же шаг, но не крутится
-  const cur = job.status === "done" ? STEPS.length : Math.max(1, stepOfStage(Math.max(0, stageIdx)));
+  const cur = job.status === "done" ? list.length : Math.max(1, stepOfStage(Math.max(0, stageIdx)));
   const final = job.status === "failed" || job.status === "cancelled";
-  return STEPS.map((s, i) => {
+  return list.map((s, i) => {
     if (i === 0) return { key: s.key, title: s.title[lang], state: "done" as const, atSec: 0 };
     const state: StepState = i < cur ? "done" : i === cur && !final && job.status !== "queued" ? "run" : "next";
     // конец шага = начало первой следующей стадии, которая была на самом деле (воркер мог стадию пропустить)
@@ -69,6 +79,15 @@ export const tourMissing = (job: TrialJobView): boolean => job.status === "done"
 /** Строка под полоской: очередь, «машина занята» или как в макете. */
 export function waitingNote(job: TrialJobView, lang: TrialLang): string {
   const ru = lang === "ru";
+  // путь Этажей: потолок прогонов в сутки / страж недели — не «машина выключена», а «очередь занята» (T-try-etazhi-1)
+  if (job.reader === "etazhi" && job.status === "queued" && job.queueBusy) {
+    return ru
+      ? "Очередь занята, результат позже. План сохранён и запустится сам: страницу можно закрыть и вернуться по ссылке."
+      : "The queue is full, so the result will come later. Your plan is saved and will start on its own; you can close this page and come back.";
+  }
+  if (job.reader === "etazhi" && job.status === "running" && job.workerAlive) {
+    return ru ? "Лист читает агент, это несколько минут: время каждого шага — по факту." : "An agent is reading the sheet; it takes a few minutes. Each step shows its real time.";
+  }
   if (!job.workerAlive && (job.status === "queued" || job.status === "running")) {
     return ru
       ? "Наша 3D-машина сейчас занята. План сохранён и запустится сам: страницу можно закрыть и вернуться по ссылке."
