@@ -219,10 +219,12 @@ def _retry_truncated(ask, plan, kind, sub, image, cap):
     return 'still'
 
 
-def ensure_vlm(image: Path, vdir: Path, plan: str = PLAN, ask=None, cap_usd: float = CAP_USD) -> dict:
+def ensure_vlm(image: Path, vdir: Path, plan: str = PLAN, ask=None, cap_usd: float = CAP_USD, on_labels=None) -> dict:
     """Ответы VLM (`kinds`: labels3|panels|unlabeled) в `vdir/raw-<plan>-<вид>.txt`: есть файл — кэш (0 $), нет — вопрос
     параллельно (сеть — вне слота CPU). Каждый вопрос — в своей подпапке со своим `calls.jsonl` и потолком
-    cap_usd / 3: худший случай трёх одновременных вызовов не выходит за потолок задания. Оборванный ответ (finish=length) —
+    cap_usd / 3: худший случай трёх одновременных вызовов не выходит за потолок задания. `on_labels(путь ответа подписей)` — «читатель»
+    для вопроса человеку (`ask_areas.write_ask`, план try-ploshchadi-01): зовётся, как только ответ подписей лёг в кэш (свежий или
+    уже лежавший), не дожидаясь двух остальных вопросов; ОТДЕЛЬНОГО платного вызова у читателя нет. Оборванный ответ (finish=length) —
     один повтор с низким «думанием» на остаток потолка задания (`_retry_truncated`, T-27), по очереди после первых вызовов.
     → {'usd': потрачено сейчас, 'cached': [...], 'asked': [...], 'retried': {вид: ok|still|budget}}"""
     import vlm
@@ -232,6 +234,17 @@ def ensure_vlm(image: Path, vdir: Path, plan: str = PLAN, ask=None, cap_usd: flo
     todo = [k for k in KS if not (vdir / f'raw-{plan}-{k}.txt').exists()]
     share = cap_usd / len(KS)
     before = {k: _spent(vdir / k) for k in todo}
+
+    def labels_ready(kind):
+        if on_labels is not None and kind.startswith('labels'):
+            try:
+                on_labels(vdir / f'raw-{plan}-{kind}.txt')
+            except Exception as e:  # noqa: BLE001 — вопрос человеку не ценой чтения плана
+                print(f'on_labels: {type(e).__name__}: {e}', flush=True)
+
+    for k in KS:
+        if k not in todo:
+            labels_ready(k)
 
     def one(kind):
         sub = vdir / kind
@@ -249,6 +262,7 @@ def ensure_vlm(image: Path, vdir: Path, plan: str = PLAN, ask=None, cap_usd: flo
         tmp = vdir / f'.raw-{plan}-{kind}.tmp'
         shutil.copyfile(raw, tmp)
         os.replace(tmp, vdir / f'raw-{plan}-{kind}.txt')
+        labels_ready(kind)
 
     errs = []
     if todo:
@@ -764,6 +778,8 @@ def panel_result(pi: int, P: dict, model: dict, G_by: dict, scale_ok: bool, nd: 
         got = float(mr.get('area_m2') or 0.0)
         area, afl = area_shown(names, G_by, got)          # T-20261111-12: подписанная площадь — для показа, контур — сверка
         fl += afl
+        if any(G_by.get(n, {}).get('area_src') == 'person' for n in names):
+            fl.append('area_person')                      # площадь комнаты — со слов человека, не с листа (try-ploshchadi-01)
         room = {'id': f'p{pi}-r{rid}'[:40], 'name': ' + '.join(dict.fromkeys(shown))[:80],
                 'kind': kind, 'contour': contour,
                 # bbox — проекция контура (refine контракта: расхождение < 1 см)
@@ -1014,10 +1030,14 @@ def redraw_stage(res: dict, rmode: str, *, image: Path, vlm_dir: Path, plan: str
 
 def run(image_path, listing_text, workdir, *, source: dict | None = None, vlm_dir=None, vlm_root=None, ask=None,
         cap_usd: float = CAP_USD, stage=None, slot: bool = True, an_cache=None, plan: str = PLAN, job: str = '-',
-        timings: dict | None = None, flags: list | None = None, spent=None, cache_only: bool = False) -> dict:
+        timings: dict | None = None, flags: list | None = None, spent=None, cache_only: bool = False,
+        person_file=None) -> dict:
     """Лист (PNG/JPEG) + текст объявления → `floorplanResult` (dict). VLM — из `vlm_dir` (или
     `vlm_root/<sha256 листа>`); нет ответа — платный вопрос с потолком `cap_usd` на задание.
-    `cache_only` — перечитать план с новым текстом (Р2-текст): только кэш VLM, 0 $; кэша нет — `source_gone`."""
+    `cache_only` — перечитать план с новым текстом (Р2-текст): только кэш VLM, 0 $; кэша нет — `source_gone`.
+    `person_file` — числа человека (`ask_areas.load_person`): общая площадь с источником `person` и площади комнат тем же полем
+    `area_m2`, что подписи листа (try-ploshchadi-01)."""
+    import ask_areas
     import bench
     import cv2
     image, workdir = Path(image_path).resolve(), Path(workdir)
@@ -1037,7 +1057,9 @@ def run(image_path, listing_text, workdir, *, source: dict | None = None, vlm_di
     if cache_only and any(not (vlm_dir / f'raw-{plan}-{k}.txt').exists() for k in kinds(vlm_dir, plan)):
         raise TrialError('source_gone', False, 'vlm cache missing')
     try:
-        v = ensure_vlm(image, vlm_dir, plan, ask, cap_usd)
+        # вопрос человеку (try-ploshchadi-01): только на первом чтении загрузки; пересчёт по кэшу (`cache_only`) заново не спрашивает
+        v = ensure_vlm(image, vlm_dir, plan, ask, cap_usd,
+                       on_labels=None if cache_only else (lambda p: ask_areas.write_ask(workdir, image, p)))
     except TrialError as e:
         if spent:
             spent(getattr(e, 'usd', 0.0))
@@ -1063,6 +1085,12 @@ def run(image_path, listing_text, workdir, *, source: dict | None = None, vlm_di
         area, afl = listing.pick_area(listing.total_area(listing_text or ''), listing.sheet_area(areas_raw))
         fl += afl
         G = bench.blind_gold(plan, image, str(vlm_dir), str(lst) if lst else None)
+        person = ask_areas.load_person(person_file)
+        if person:                                    # числа человека: свой источник `person`, не подписи листа (try-ploshchadi-01)
+            h_px, w_px = cv2.imread(str(image), cv2.IMREAD_GRAYSCALE).shape[:2]
+            area, pfl, _ = ask_areas.apply_person(G, person, listing.sheet_area(areas_raw), listing.total_area(listing_text or ''),
+                                                  (w_px, h_px))
+            fl = [f for f in fl if f not in afl] + [f for f in pfl]       # флаги общей площади — пересчитаны вместе с человеком
         C = bench.auto_cfg(cv2.imread(str(image), cv2.IMREAD_COLOR))
         T['labels'] = time.time() - t0
         t1 = time.time()
@@ -1153,7 +1181,7 @@ def job_main(a) -> int:
         listing = Path(a.listing_file).read_text(errors='replace') if a.listing_file else ''
         res = run(sheet, listing, W, source=source, vlm_root=a.vlm_root, cap_usd=a.cap_usd, stage=stage,
                   slot=not a.no_slot, an_cache=a.an_cache, job=a.job_id, timings={'raster': time.time() - t0},
-                  flags=flags, spent=spent, cache_only=a.cache_only)
+                  flags=flags, spent=spent, cache_only=a.cache_only, person_file=a.person_file)
         add_preview(res, sheet, W)
         _atomic(W / 'result.json', json.dumps(res, separators=(',', ':')))
         return 0
@@ -1190,6 +1218,7 @@ def main(argv=None) -> int:
     j.add_argument('--an-cache')
     j.add_argument('--no-slot', action='store_true')
     j.add_argument('--cache-only', action='store_true', help='только кэш VLM (0 $); нет — код source_gone')
+    j.add_argument('--person-file', help='числа человека (JSON, `ask_areas.load_person`): общая площадь и площади комнат со слов человека')
     a = ap.parse_args(argv)
     if a.cmd == 'job':
         return job_main(a)

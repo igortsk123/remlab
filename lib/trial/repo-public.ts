@@ -3,7 +3,8 @@
 
 import { sql } from "drizzle-orm";
 import { trialErrorCode, trialJobView, type TrialJobView } from "@/contracts/trial";
-import { TRIAL_WORKER_ALIVE_SEC } from "@/lib/trial/config";
+import { readAreasState, readAsk } from "@/lib/trial/ask-store";
+import { TRIAL_WORKER_ALIVE_SEC, trialDir } from "@/lib/trial/config";
 import { scaleAsks, sizeAsk } from "@/lib/trial/size-ask";
 import { claimable, iso, jsonOf, rows } from "@/lib/trial/sql";
 
@@ -63,7 +64,16 @@ export async function jobView(id: string): Promise<TrialJobView | "expired" | un
     bundleVersion: r.bundle_version, ...rebuildOf(r.rebuild, r.status),
     // результат готов — его масштаб (данных страницы может и не быть); иначе — последняя опубликованная версия данных
     askSizes: scaleAsks(r.scale_status) || await sizeAsk(r.id, r.bundle_version),
+    ask: await askView(r.id),
   });
+}
+
+/** «Спросить площади» (план try-ploshchadi-01): вопрос читателя из папки задания + отметка «числа ушли / пропустил». Нет вопроса — null. */
+async function askView(id: string): Promise<TrialJobView["ask"]> {
+  const dir = trialDir();
+  const a = await readAsk(dir, id);
+  if (!a) return null;
+  return { screen: a.doc.screen, rooms: a.doc.rooms, sheet: a.sheet, answered: await readAreasState(dir, id) };
 }
 
 /** Результат готового задания. "expired" — снят по сроку; "not_ready" — ещё нет (или задание не удалось). */

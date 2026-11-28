@@ -22,8 +22,12 @@ const no = (status: number, error: string): ListingAsk => ({ ok: false, status, 
 // управляющие символы (кроме перевода строки и табуляции) — пробелом: NUL Postgres не примет, остальное — мусор для разбора
 const clean = (t: string): string => t.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ");
 
-export async function askListing(id: string, inp: TrialListingIn, env = process.env): Promise<ListingAsk> {
+/** `person` — числа человека («Спросить площади», план try-ploshchadi-01): `inp.text` — JSON `{total, rooms, doubtful}`, источник `person` ложится в
+ *  `progress` строки (воркер получает `listingSource`). Принимается и пока план ЧИТАЕТСЯ (queued/running без v1): пересборка ждёт `done`
+ *  штатно (claim берёт только `done`), основное чтение человека не ждёт. Ждущий текст заменяем только текстом того же источника. */
+export async function askListing(id: string, inp: TrialListingIn, env = process.env, opts: { person?: boolean } = {}): Promise<ListingAsk> {
   const text = clean(inp.text);
+  const person = opts.person === true;
   return db().transaction(async (tx) => {
     const [job] = await q<JobRow>(tx, sql`select status, edit_key_hash, bundle_version, input_path is not null as has_source,
         coalesce(result_expires_at < now(), false) as past_term from trial_jobs where id = ${id} for update`);
@@ -34,11 +38,12 @@ export async function askListing(id: string, inp: TrialListingIn, env = process.
         where job_id = ${id} and request_id = ${inp.request_id}`);
     if (same) return { ok: true, repeated: true, replaced: false, listing: same };
     // нужен результат чтения: опубликованная версия данных (v1, задание может ещё идти) или готовый результат (`done`)
-    if (job.status !== "done" && (job.status !== "running" || job.bundle_version < 1)) return no(409, "not_ready");
+    const reading = job.status === "queued" || (job.status === "running" && job.bundle_version < 1);
+    if (job.status !== "done" && (job.status !== "running" || job.bundle_version < 1) && !(person && reading)) return no(409, "not_ready");
     if (!job.has_source) return no(409, "source_gone");
-    const [active] = await q<{ id: string; kind: string; status: string }>(tx, sql`select id, kind, status from trial_rebuilds
-        where job_id = ${id} and status in ('queued', 'running')`);
-    if (active?.kind === "listing" && active.status === "queued") {
+    const [active] = await q<{ id: string; kind: string; status: string; source: string | null }>(tx, sql`select id, kind, status,
+        progress->>'source' as source from trial_rebuilds where job_id = ${id} and status in ('queued', 'running')`);
+    if (active?.kind === "listing" && active.status === "queued" && (active.source === "person") === person) {
       await tx.execute(sql`update trial_rebuilds set listing_text = ${text}, request_id = ${inp.request_id} where id = ${active.id}`);
       return { ok: true, repeated: false, replaced: true, listing: { id: active.id, status: "queued" } };
     }
@@ -48,8 +53,9 @@ export async function askListing(id: string, inp: TrialListingIn, env = process.
         where job_id = ${id} and kind not in ('edit', 'reparse') and created_at > now() - interval '24 hours'`);
     if ((day?.n ?? 0) >= trialRebuildDaily(env)) return no(429, "rebuild_limit");
     const rid = randomToken();
-    await tx.execute(sql`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, kind, listing_text)
-        values (${rid}, ${id}, ${inp.request_id}, '[]'::jsonb, ${job.bundle_version}, 'listing', ${text})`);
+    await tx.execute(sql`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, kind, listing_text, progress)
+        values (${rid}, ${id}, ${inp.request_id}, '[]'::jsonb, ${job.bundle_version}, 'listing', ${text},
+          ${person ? JSON.stringify({ source: "person" }) : null}::jsonb)`);
     return { ok: true, repeated: false, replaced: false, listing: { id: rid, status: "queued" } };
   });
 }
