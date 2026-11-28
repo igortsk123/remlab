@@ -22,6 +22,50 @@
 .sizes .sizesErr { margin: 8px 0 0; color: var(--color-text-warning-primary); }
 .sizes button:disabled { opacity: .45; cursor: default; }
 
+/* ── спросить площади (план try-ploshchadi-01; макет владельца TG 3980/3985, экраны а/б/в) ── */
+.askCard.askCard { padding: 20px 16px; max-width: 1100px; margin: 0 auto 20px; }
+@media (min-width: 768px) { .askCard.askCard { padding: 32px; } }
+.askGrid { display: grid; gap: 20px; }
+@media (min-width: 900px) { .askGrid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; } }
+.askPill { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--color-brand-700); background: var(--color-brand-50);
+  border: 1px solid var(--color-brand-100); padding: 4px 10px; border-radius: 999px; margin-bottom: 12px; }
+.askPill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--color-brand-500); }
+.askTitle.askTitle { font-size: 26px; line-height: 1.2; letter-spacing: -.01em; font-weight: 700; margin: 0; }
+@media (min-width: 768px) { .askTitle.askTitle { font-size: 34px; } }
+.askLead { color: var(--color-text-tertiary); font-size: 17px; margin: 10px 0 0; }
+.askSheet { position: relative; margin-top: 20px; border: 1px solid var(--color-border-secondary); border-radius: 12px; overflow: hidden; background: #fff; }
+.askSheet img { display: block; width: 100%; height: auto; max-height: 340px; object-fit: contain; }
+@media (min-width: 900px) { .askSheet img { max-height: none; } }
+.askDot { position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px; border-radius: 50%; background: var(--color-brand-500); color: #fff;
+  font-size: 13px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 0 0 2px #fff; }
+.askCap { font-size: 13px; color: var(--color-text-tertiary); margin: 8px 0 0; }
+.askRooms { display: grid; gap: 10px; margin-top: 18px; }
+.askRow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 112px; align-items: center; gap: 10px; }
+.askNum { width: 24px; height: 24px; border-radius: 50%; background: var(--color-brand-500); color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; }
+.askRow label, .askTotal label { font-size: 16px; font-weight: 500; }
+.askFound { font-size: 12px; font-weight: 600; color: var(--color-brand-700); background: var(--color-brand-50); border: 1px solid var(--color-brand-100);
+  border-radius: 999px; padding: 1px 8px; margin-left: 6px; white-space: nowrap; }
+.askField { position: relative; }
+.askField input { display: block; width: 100%; min-height: 48px; font: inherit; font-size: 16px; color: var(--color-text-primary); background: var(--color-bg-primary_alt);
+  border: 1px solid var(--color-border-primary); border-radius: 10px; padding: 10px 40px 10px 12px; }
+.askField input:focus { outline: 2px solid var(--color-brand-500); outline-offset: 1px; }
+.askField input[aria-invalid="true"] { border-color: var(--color-text-warning-primary); }
+.askField span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--color-text-tertiary); font-size: 14px; pointer-events: none; }
+.askTotal { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--color-border-secondary); display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 10px; align-items: center; }
+.askTotal small { display: block; color: var(--color-text-tertiary); font-size: 14px; font-weight: 400; }
+.askSingle { margin-top: 20px; }
+.askSingle label { display: block; font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+.askSingle .askField { max-width: 240px; }
+.askActions { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; }
+@media (min-width: 520px) { .askActions { flex-direction: row; } }
+.askNote { margin: 14px 0 0; font-size: 14px; color: var(--color-text-tertiary); }
+.askCard .sizesErr, .warn .sizesErr { margin: 8px 0 0; font-size: 14px; color: var(--color-text-warning-primary); }
+.warn .sizesOk { margin: 8px 0 0; font-size: 14px; color: var(--color-text-success-primary); }
+.askCard .warn { margin-top: 14px; }
+.warn b { display: block; margin-bottom: 2px; }
+.askFix { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+@media (min-width: 520px) { .askFix { flex-direction: row; align-items: center; } .askFix .askField { flex: 1 1 170px; min-width: 170px; max-width: 250px; } .warn .askFix button { flex: none; width: auto; margin-top: 0; } }   /* .wait .btn (landing) тянет кнопку на всю ширину — здесь рядом с полем */   /* в узкой карточке результата поле не сжимается до крошки */
+
 /* ── готово: масштаб не подтверждён ── */
 .warn.warn { margin: 12px 0 0; color: var(--color-text-warning-primary); background: var(--color-bg-warning-primary); border: 1px solid var(--color-border-secondary);
   border-radius: 12px; padding: 10px 12px; font-size: 14px; }

@@ -7,11 +7,13 @@
     "tour-auto-photos.json",
     "paint-stop-reasons.json",
     "heavy-slot-guard.json",
+    "rules-guard.json",
     "paid-switches.json"
   ],
-  "_exclude_why": "paint-stop-reasons.json — справочник причин остановок (tools/scout/paint_stops.py, T-20261127-175/11): сторож и отчёт, значений покраски не меняет; без exclude каждая новая причина двигала бы метку набора и ворота №10 отказывали бы; его хеш печатает сводка остановок, на экзамене справочник заморожен. heavy-slot-guard.json — настройки сторожа тяжёлых слотов машины (tools/ops/heavy_slot.py): к покраске не относится. Оба — одной сменой метки (директор/Fable 27.11). paid-switches.json — список платных включателей машины рендера (T-20261128 prewarm, сторож tools/scout/tests/test_paid_switches.py): имена переменных окружения и пути, к покраске не относится; вердикт Fable 28.11: новый файл сдвинул метку (114 файлов, 25d413d227e7) — в exclude, его правки метку не двигают.",
+  "_exclude_why": "paint-stop-reasons.json — справочник причин остановок (tools/scout/paint_stops.py, T-20261127-175/11): сторож и отчёт, значений покраски не меняет; без exclude каждая новая причина двигала бы метку набора и ворота №10 отказывали бы; его хеш печатает сводка остановок, на экзамене справочник заморожен. heavy-slot-guard.json — настройки сторожа тяжёлых слотов машины (tools/ops/heavy_slot.py): к покраске не относится. rules-guard.json — настройки стража правил (tools/ops/rules_guard.py, T-20261127-175/3: сроки, пути, папки прогонов `bypass_runs_dirs`): значений покраски не меняет; без exclude каждая новая папка прогона двигала бы метку набора (Fable proverka-t175, 28.11). Первые три — вне метки (директор/Fable 27–28.11). paid-switches.json — список платных включателей машины рендера (T-20261128 prewarm, сторож tools/scout/tests/test_paid_switches.py): имена переменных окружения и пути, к покраске не относится; вердикт Fable 28.11: правки списка метку не двигают.",
   "env": [
     "DELIGHT_RULES",
+    "RT_WEIGHT_RULES",
     "SHADOW_LEAK",
     "FORM_RESEED",
     "TEX_VISIBLE_ISLAND",
@@ -86,6 +88,15 @@
     "tools/scout/mesh_color_check.py": "проверка цвета меша: читаем сам; его импорты (catalog_items → очередь мешей → комнаты/демо) — каталог, не покраска"
   },
   "env_ignore": {
+    "GLTFPACK": "путь к программе gltfpack (runtime_mesh.py:54, лёгкая копия для кадров 08-frames), не правило; версию программы метка не меряет — как BLENDER",
+    "SCENE3D_CULL": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
+    "SCENE3D_SMOOTH": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
+    "SCENE3D_SMOOTH_COS": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
+    "SCENE3D_BACKFACE": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
+    "SCENE3D_LIGHT_A": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
+    "SCENE3D_LIGHT_B": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
+    "SCENE3D_LIGHT_LINEAR": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
+    "SCENE3D_QUALITY": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
     "<динамическое>:env_keys.py": "чтение ключей API по имени из таблицы ключей — секреты, правилами не являются",
     "<динамическое>:rules_label.py": "сама метка читает переменные из списка env этого файла — их и учитывает",
     "<динамическое>:tex_fill.py": "печать числа потоков (OMP/OPENBLAS/MKL_NUM_THREADS) в отчёт, скорость, не правило",
@@ -115,6 +126,7 @@
   },
   "env_files": [
     "DELIGHT_RULES",
+    "RT_WEIGHT_RULES",
     "FILL_RULES",
     "PASSPORTS_PATH",
     "SCOUT_ROLES_PATH"

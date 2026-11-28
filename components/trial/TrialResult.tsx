@@ -7,6 +7,7 @@
 // переходу это не мешает, тур покажет своё.
 
 import { useEffect, useState } from "react";
+import { AreasPlate } from "@/components/trial/AreasAsk";
 import { SizesBox } from "@/components/trial/SizesBox";
 import { WaitCard, type WaitStep } from "@/components/trial/WaitCard";
 import l from "@/components/trial/landing.module.css";
@@ -54,7 +55,12 @@ export function TrialResult({ id, job, lang, steps, refresh }: Props) {
   const [asked, setAsked] = useState(false);
   const canAsk = !!k && /^[A-Za-z0-9_-]{22}$/.test(k) && (job.askSizes || job.listing !== null);
   if (canAsk && !asked) setAsked(true);
-  const ask = asked || canAsk;
+  // «Спросить площади» (план try-ploshchadi-01, экран г): площадей нет, а человек их не указал (пропустил или не успел ответить) — плашка с полем общей
+  // площади вместо окошка «напишите размеры». Однажды показанную не прячем: после «Уточнить» в ней идёт ход пересчёта (`job.listing`).
+  const [plated, setPlated] = useState(false);
+  const plateNow = !!k && /^[A-Za-z0-9_-]{22}$/.test(k) && job.ask !== null && job.ask.answered !== "sent" && !!sum && !sum.scaleOk;
+  if (plateNow && !plated) setPlated(true);
+  const ask = asked || canAsk || plated;
   useEffect(() => {
     if (ask) return;
     const go = setTimeout(() => window.location.replace(href), OPEN_TOUR_DELAY_MS);
@@ -66,7 +72,8 @@ export function TrialResult({ id, job, lang, steps, refresh }: Props) {
     <WaitCard text={t.wait} title={t.done.title} heading testId="trial-done" timer={timer(job.elapsedSec)} progress={1} note={note} steps={steps}>
       {!ask && sum && !sum.scaleOk ? <p className={s.warn}><b>{t.done.scaleTitle}</b> {t.done.scaleText}</p> : null}
       {!ask && sum?.scaleArea ? <p className={s.note} data-testid="trial-scale-area">{t.done.scaleArea}</p> : null}
-      {ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : <div className={l.ready} role="status"><b>{t.done.opening}</b></div>}
+      {plated && k ? <AreasPlate id={id} k={k} lang={lang} job={job} onSent={refresh} />
+        : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : <div className={l.ready} role="status"><b>{t.done.opening}</b></div>}
       <a className={`${l.btn} ${l.btnPrimary}`} href={href} data-testid="trial-open-tour">{t.done.open}</a>
     </WaitCard>
   );

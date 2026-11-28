@@ -3,7 +3,7 @@ tier: 1
 topic: mesh-run
 scope: Прогон мешей — РАБОЧИЙ вариант, старт, остановка
 tier2: "../domain/mesh-run-playbook.md"
-updated: 2026-11-18
+updated: 2026-11-28
 importance: high
 source: manual
 status: working
@@ -16,14 +16,12 @@ review_after: 2026-12-05
 
 Что НЕ повторять — Tier 2 §5.
 
-## Рабочий вариант (образ с 23.10; группы и карты — 22–27.10)
-- **Образ:** `ghcr.io/igortsk123/mesh-hunyuan` тег `memtrim-d8c51952` (поверх `cu124-localpaint2`, память
-  отдаётся после стадии) — `tools/scout/salad/migrate_groups.py:42`; Hunyuan3D 2.1, CUDA 12.4.1.
-- **Карты:** любые NVIDIA ≥ 16 ГБ, кроме RTX 50xx и 4090 (ADR-0315; живая группа); фильтр ОЗУ машины выключен (ADR-0316).
-- **Группы:** боевая — очередь Salad `mesh-q-low-1` (автоволны с 07.11); SSH `mesh-low-10`/`mesh-batch-7` — запас (SSH с 24.10 не работает, `salad-groups.json`).
-  Тариф, окно, цена — [[mesh-pool]].
-- **Что генерим:** только демо — профиль `demo` (ADR-0314) + квота комнат; общую очередь не включать (09.11; Tier 2 § «Меши конвейером»).
-- **Цена:** замер 27.10 — 0,92 ₽/меш; потолок 2 ₽ (ADR-0370).
+> **С 20–22.11 формы делает TRELLIS.2** (ADR-0455/0461, `tools/scout/salad/trellis/trellis_trial.py`, ворота `tools/scout/rules/circle-origin.json`);
+> ниже — ИСТОРИЯ Hunyuan: группа снята 07.11, волн нет с 23.11 (`batch-window.log`; сверка 28.11 `~/remlab-logs/common-manager/report-sverka-generator.md`).
+
+## История: вариант Hunyuan (образ с 23.10)
+- Образ `mesh-hunyuan:memtrim-d8c51952` (`tools/scout/salad/migrate_groups.py:42`); карты ≥16 ГБ кроме 50xx/4090 (ADR-0315/0316);
+  группа `mesh-q-low-1` (снята 07.11), SSH-запас не работает; только профиль `demo` (ADR-0314); 0,92 ₽/меш, потолок 2 ₽ (ADR-0370). Деньги — [[mesh-pool]].
 
 ## Три команды
 - **Старт** (единственный законный): `tools/scout/mesh_wave_start.sh --launch --rub-cap N` (₽ обязателен вручную);

@@ -210,6 +210,7 @@ class Heartbeat(threading.Thread):
         self.path, self.with_stage = path, with_stage        # пересборка «Обустроить» — своя ручка, без шага
         self.stop_ev, self.lost = threading.Event(), threading.Event()
         self.sent = []
+        self.ask_sent = False
 
     def stage(self) -> str:
         try:
@@ -247,11 +248,34 @@ class Heartbeat(threading.Thread):
         elif st != 200:
             log(f'{self.lease["id"]}: heartbeat {st}')
 
+    def ask_once(self) -> None:
+        """Вопрос человеку (try-ploshchadi-01): читатель подписей лёг в кэш и написал `<папка>/ask.json` — на сайт один раз
+        (`POST /api/trial/worker/ask`, аренда та же). Только у заданий (не у пересборок); не вышло — повтор на следующем ударе."""
+        if self.ask_sent or not self.with_stage:
+            return
+        import ask_areas
+        pl = ask_areas.ask_payload(self.wd)
+        if pl is None:
+            return
+        try:
+            st, _ = self.w.api.call('POST', '/api/trial/worker/ask', {**self.lease, **pl})
+        except NetError as e:
+            log(f'{self.lease["id"]}: ask: {e}')
+            return
+        if st == 409:
+            self.lost.set()
+        elif st == 200:
+            self.ask_sent = True
+        else:
+            log(f'{self.lease["id"]}: ask {st}')
+            self.ask_sent = st < 500                  # 4xx — повтор не поможет (не тот вид), не долбим
+
     def run(self) -> None:
         """Первый удар — сразу после claim (raster), дальше — при каждой смене шага (прод ставит метку времени шага
         только на heartbeat, `lib/trial/repo-worker.ts:heartbeat`) и не реже раза в heartbeat_s."""
         last_t, last_s = 0.0, None
         while not self.stop_ev.is_set() and not self.lost.is_set():
+            self.ask_once()
             s = (self.stage(), json.dumps(self.progress(), sort_keys=True))   # смена хода по комнатам — тоже удар сразу
             if s != last_s or time.time() - last_t >= self.w.cfg.heartbeat_s:
                 self.beat()
@@ -425,9 +449,9 @@ class Worker:
             pass
 
     # ── фото тура (T-20261118-20/13/2): крючки воркера для `tools/scout/render_tour.py` — машина фото включается, как только задание взято, рендеры комнат ставятся по принятым версиям.
-    # Любой сбой — строка в журнал: разбор и сборка тура от фото не зависят. Выключить крючки: `TRIAL_TOUR_WARM=0`; правила и срок жизни — `render_machine.tour` (salad-groups.json)
+    # Любой сбой — строка в журнал: разбор и сборка тура от фото не зависят. ПО УМОЛЧАНИЮ ВЫКЛ (инцидент 28.11: тестовый воркер включил общую платную машину рендера); включить: `TRIAL_TOUR_WARM=1` (юнит remlab-trial-worker.service ставит её сам; любое другое значение и отсутствие — выкл); правила и срок жизни — `render_machine.tour` (salad-groups.json)
     def _tour_mod(self):
-        if os.environ.get('TRIAL_TOUR_WARM', '1') == '0':
+        if os.environ.get('TRIAL_TOUR_WARM', '0') != '1':
             return None
         try:
             sc = str(HERE.parent / 'scout')
@@ -588,7 +612,8 @@ class Worker:
             self.fail_rebuild(lease, wd, 'internal', False, 'reparse without mime or bundle')
             return
         # текст агента в журнал не пишем — только его длину
-        what = f'текст агента ({len(rb["listingText"])} зн.)' if text else ('правка комнаты' if edit else
+        person = text and rb.get('listingSource') == 'person'      # «текст» — JSON чисел человека (try-ploshchadi-01)
+        what = (f'числа человека ({len(rb["listingText"])} зн.)' if person else f'текст агента ({len(rb["listingText"])} зн.)') if text else ('правка комнаты' if edit else
                                                                           '«перечитать планировку»' if reparse else '«Обустроить»')
         log(f'{jid}: {what} {rid} (попытка {lease["attempt"]}, комнаты {rb.get("rooms")}, правок {len(edits)}, проёмов {len(ops)}, '
             f'версия страницы {rb.get("baseVersion")})')
@@ -606,7 +631,7 @@ class Worker:
                 end = cv.rebuild()
             elif text:
                 cv = conveyor.ListingRebuild(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], str(rb['listingText']),
-                                             mime, EXT[mime], edits=edits, opening_edits=ops)
+                                             mime, EXT[mime], edits=edits, opening_edits=ops, person=person)
                 end = cv.rebuild()
             elif edit:
                 end = conveyor.EditRebuild(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops,

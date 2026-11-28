@@ -14,6 +14,8 @@ WorkingDirectory=%h/igor/remlab
 EnvironmentFile=-%h/.config/remlab/env
 Environment=TRIAL_API_URL=https://remont-lab.online TRIAL_WORK_DIR=%h/remlab-logs/trial PYTHONUNBUFFERED=1
 Environment=TMPDIR=%h/remlab-scratch/tmp
+# Крючки фото тура (платная машина рендера Salad) в коде ВЫКЛ по умолчанию (T-20261128 tour-warm, инцидент 28.11); боевой воркер включает их явно:
+Environment=TRIAL_TOUR_WARM=1
 ExecStartPre=/usr/bin/mkdir -p %h/remlab-logs/trial %h/remlab-scratch/tmp
 ExecStart=%h/venvs/scout/bin/python -u tools/floorplan/worker.py
 StandardOutput=append:%h/remlab-logs/trial/worker.log
