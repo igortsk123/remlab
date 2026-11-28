@@ -4,14 +4,14 @@
 import { sql } from "drizzle-orm";
 import { trialErrorCode, trialJobView, type TrialJobView } from "@/contracts/trial";
 import { readAreasState, readAsk } from "@/lib/trial/ask-store";
-import { TRIAL_WORKER_ALIVE_SEC, trialDir } from "@/lib/trial/config";
+import { TRIAL_WORKER_ALIVE_SEC, trialDir, trialReader } from "@/lib/trial/config";
 import { scaleAsks, sizeAsk } from "@/lib/trial/size-ask";
 import { claimable, iso, jsonOf, rows } from "@/lib/trial/sql";
 
 type ViewRow = {
   id: string; status: string; stage: string; stages: unknown; created_at: string; finished_at: string | null;
   elapsed_sec: number; error_code: string | null; result_version: number; bundle_version: number; queue_ahead: number | null;
-  worker_alive: boolean; rebuild: Last | string | null; scale_status: string | null;
+  worker_alive: boolean; queue_busy: boolean; rebuild: Last | string | null; scale_status: string | null;
 };
 type Last = { status?: string; code?: string | null; kind?: string };
 type RebuildPart = Pick<TrialJobView, "rebuild" | "rebuildError" | "listing" | "listingError" | "roomEdit" | "roomEditError" | "tourUpdate">;
@@ -51,20 +51,24 @@ export async function jobView(id: string): Promise<TrialJobView | "expired" | un
       case when j.status = 'queued' then (select count(*)::int from trial_jobs o
         where ${claimable(sql.raw("o"))} and (o.created_at, o.id) < (j.created_at, j.id)) end as queue_ahead,
       exists (select 1 from trial_workers w where w.last_seen > now() - make_interval(secs => ${TRIAL_WORKER_ALIVE_SEC}::int)) as worker_alive,
+      exists (select 1 from trial_workers w where w.last_seen > now() - make_interval(secs => ${TRIAL_WORKER_ALIVE_SEC}::int)
+        and w.paused_reason like 'etazhi_queue_busy%') as queue_busy,
       (select jsonb_build_object('status', r.status, 'code', r.error_code, 'kind', r.kind) from trial_rebuilds r where r.job_id = j.id
         order by r.created_at desc, r.id desc limit 1) as rebuild
     from trial_jobs j where j.id = ${id}`);
   if (!r) return undefined;
   if (r.status === "expired") return "expired";
   const code = trialErrorCode.safeParse(r.error_code);
+  const etazhi = trialReader() === "etazhi";   // T-try-etazhi-1: путь Этажей — окошки «размеры словами» и «площади» (пересборки) не показываем: воркер их не берёт
   return trialJobView.parse({
     id: r.id, status: r.status, stage: r.stage, stages: jsonOf(r.stages), createdAt: r.created_at, finishedAt: r.finished_at,
     elapsedSec: r.elapsed_sec, queueAhead: r.queue_ahead, workerAlive: r.worker_alive,
+    reader: etazhi ? "etazhi" : "legacy", queueBusy: etazhi && r.status === "queued" && r.queue_busy,
     errorCode: r.status === "failed" ? (code.success ? code.data : "internal") : null, resultVersion: r.result_version,
     bundleVersion: r.bundle_version, ...rebuildOf(r.rebuild, r.status),
     // результат готов — его масштаб (данных страницы может и не быть); иначе — последняя опубликованная версия данных
-    askSizes: scaleAsks(r.scale_status) || await sizeAsk(r.id, r.bundle_version),
-    ask: await askView(r.id),
+    askSizes: etazhi ? false : scaleAsks(r.scale_status) || await sizeAsk(r.id, r.bundle_version),
+    ask: etazhi ? null : await askView(r.id),
   });
 }
 
