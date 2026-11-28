@@ -233,7 +233,7 @@ def test_real_repo_line_is_zero_today_and_has_four_counters():
     res = RG.evaluate(ROOT, CFG, {}, NOW, TODAY, os.path.join(tempfile.mkdtemp(prefix='rgm-'), 'нет.jsonl'))
     assert res['overdue'] == 0 and res['outside'] == 0 and res['off_remove'] == 0, res['line']
     import re
-    assert re.fullmatch(r'правила: просрочено 0, вне реестра: новых 0 \(старый долг \d+\), сообщений владельца без разбора \?, выключателей на удаление 0, кругов с обходом: \?', res['line']), res['line']
+    assert re.fullmatch(r'правила: просрочено 0, вне реестра: новых 0 \(старый долг \d+\), сообщений владельца без разбора \?, выключателей на удаление 0, кругов с обходом: (\?|\d+)', res['line']), res['line']
 
 
 def test_broken_check_says_so_not_zero():
@@ -334,7 +334,7 @@ def test_line_counts_runs_with_bypass_zero_then_n_and_control():
     assert RG.evaluate(d, CFG, {}, NOW, TODAY, no_journal, [runs, make_runs(['c1', 'c2', 'c3'], [])])['bypass_runs'] == 4
     # не мерится — «?» и причина, не «0»: папки не заданы (настройки по умолчанию пусты), папки нет, пустое значение
     for dirs, why in ((None, 'не заданы'), ([], 'не заданы'), ([os.path.join(tempfile.mkdtemp(prefix='rgr-'), 'нет-такой')], 'нет ни одной папки')):
-        r = RG.evaluate(d, CFG, {}, NOW, TODAY, no_journal, dirs)
+        r = RG.evaluate(d, dict(CFG, bypass_runs_dirs=[]), {}, NOW, TODAY, no_journal, dirs)     # настройки с пустым списком: dirs=None → «не заданы» независимо от боевого списка
         assert r['bypass_runs'] is None and why in r['bypass_error'] and r['line'].endswith(', кругов с обходом: ?'), (dirs, r['line'])
         assert any('кругов с обходом не мерится' in x and why in x for x in RG.details(r)), dirs
     # поле стоит последним и в двух «сломанных» вариантах строки
