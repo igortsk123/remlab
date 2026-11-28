@@ -9,6 +9,8 @@
      подпись ровно в одной комнате, в каждой комнате ровно одна подпись. Подгонка ненадёжна (опора < 0,5 или опора − контроль < 0,25) → «не могу проверить» = НЕТ.
   П3 входы: проём (дверь/проход; окна не считаются) касается комнаты (расстояние от центра проёма до комнаты ≤ 0,30 м); входная дверь = дверь на внешней стене,
      касающаяся ровно одной комнаты; все комнаты достижимы от комнат с входной дверью по проёмам, касающимся ≥ 2 комнат.
+  П3н «ни одного проёма» (отладка 174 шаг 1б, Fable 28.11 19:16 — узкое П3): у комнаты площадью ≥ порога (storozh_rules.json p3n) нет ни двери/прохода, касающегося её
+     (≤ TOUCH_M, как у П3; окна не проёмы), ни открытой границы с соседней (open_pairs). Вход квартиры и путь от него — не здесь (П3, справка).
   П4 сумма комнат без балконов против площади объявления: площадь комнаты = заявленная area, если она есть у ВСЕХ комнат, иначе по контуру (контуры идут по осям стен: +4…+23 % к объявлению).
      Полоса: заявленные площади 0,90…1,10; по контуру 0,90…1,35; если у части комнат нет русских названий (балконы не отличить) верх +15 % / 1,50.
 """
@@ -345,6 +347,26 @@ def f3(plan, rooms, k):
     return True, 'входная дверь есть, все %d комнат достижимы' % len(rooms)
 
 
+def f3n(plan, rooms, k, cfg=None):
+    """Отладка 174 шаг 1б (Fable 28.11 19:16, узкое П3): «у комнаты ни одного проёма». Комната с площадью по контуру ≥ p3n.min_room_m2, которой не касается
+    ни дверь, ни проход (≤ TOUCH_M — та же мерка, что у П3; окна не проёмы, как в opening_points) и у которой нет открытой границы с соседней (open_pairs = проход).
+    Входная дверь и путь от неё не проверяются (это П3 — справка). Порог и выключатель — storozh_rules.json (p3n); выключено → (None, причина): признак не считается."""
+    c = (RULES.get('p3n') or {}) if cfg is None else cfg
+    if not c.get('enabled'):
+        return None, 'П3н выключен (storozh_rules.json p3n)'
+    amin = float(c['min_room_m2'])
+    touched = set()
+    for o in opening_points(plan, k):
+        pt = Point(*o['c'])
+        touched.update(i for i, r in enumerate(rooms) if r['geom'].distance(pt) <= TOUCH_M)
+    for a, b in open_pairs(plan, rooms, k):
+        touched.update((a, b))
+    lost = [i for i in range(len(rooms)) if i not in touched and rooms[i]['geom'].area >= amin]
+    if lost:
+        return False, 'ни одного проёма (ни двери/прохода, ни открытой границы): ' + ', '.join('%s %.1f м²' % (rooms[i]['name'] or ('#%d' % (i + 1)), rooms[i]['geom'].area) for i in lost[:6]) + ('…' if len(lost) > 6 else '')
+    return True, 'у каждой комнаты ≥ %g м² есть проём или открытая граница' % amin
+
+
 RULES = json.load(open(os.environ.get('SB_RULES') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'storozh_rules.json'), encoding='utf-8'))   # T-98/19: правила звонок/справка по модели, П4 — всё здесь
 
 
@@ -652,6 +674,9 @@ def guard(sid, var, model, plan, key, overlay=None, ov=None):
     if tr is not None and p2 is not None:
         r2 = '[привязка %s, %d пар] ' % (tr['how'], tr['n']) + r2
     p3, r3 = f3(plan, rooms, k)
+    p3n, r3n = f3n(plan, rooms, k)
+    if p3n is not None:                                  # отладка 174 шаг 1б: выключен — в res ничего не пишется (guard.json прежний)
+        res.update(П3н=p3n, п3н=r3n)
     p4, r4 = f4(plan, rooms, k, total)
     p5, r5 = f5(rooms)
     p6, r6 = f6(plan, words_r5(sid))
@@ -666,7 +691,7 @@ def guard(sid, var, model, plan, key, overlay=None, ov=None):
     names = [r['name'] for r in rooms]
     res['названия_русские'] = sum(1 for n in names if has_ru_name(n))
     # T-98/19 (Fable 16): ЖЁСТКИЙ звонок только у признаков из storozh_rules.json для этой модели ответа; остальные «нет» — справка (в таблицу, без звонка)
-    all_f = [(nm, r, p) for nm, (p, r) in zip(('П1', 'П2', 'П3', 'П4', 'П5', 'П6', 'П7', 'П8', 'П7з', 'П10', 'П7с'), ((p1, r1), (p2, r2), (p3, r3), (p4, r4), (p5, r5), (p6, r6), (p7, r7), (p8, r8), (p7z, r7z), (p10, r10), (p7s, r7s))) if p is False]
+    all_f = [(nm, r, p) for nm, (p, r) in zip(('П1', 'П2', 'П3', 'П3н', 'П4', 'П5', 'П6', 'П7', 'П8', 'П7з', 'П10', 'П7с'), ((p1, r1), (p2, r2), (p3, r3), (p3n, r3n), (p4, r4), (p5, r5), (p6, r6), (p7, r7), (p8, r8), (p7z, r7z), (p10, r10), (p7s, r7s))) if p is False]
     bad, info = split_features(all_f, model, overlay, ov=ov)
     info = with_area_flag(res, info, plan, rooms, d7, overlay, ov)
     return finish(res, bad, info, overlay, ov=ov)
@@ -1122,7 +1147,7 @@ def break_inflate_walls(plan):
 
 BREAKS = ('удалить комнату', 'слить две', 'убрать дверь', 'раздуть ×1,25', 'раздуть ×1,25 со стенами')
 BREAKS_INFO = ('раздуть ×1,25 со стенами',)           # справочно: честный потолок, в порог ≥ 90 % не входит
-SEE = ('П1', 'П2', 'П3', 'П4', 'П7', 'П7с')
+SEE = ('П1', 'П2', 'П3', 'П3н', 'П4', 'П7', 'П7с')      # П3н (шаг 1б): поломка «убрать дверь» — его случай, «видит_жёстко» по нему
 
 
 def break_control(sid, var, model, plan, key, base=None):

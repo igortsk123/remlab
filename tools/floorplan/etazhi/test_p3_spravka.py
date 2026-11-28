@@ -1,6 +1,7 @@
 """Отладка 174, шаг 1 (план PLAN-otladka-174.md; Fable утвердил, владелец TG 4158 «выключай дверь»): П3 «нет входной двери / без входа» — справка, не звонок, у всех моделей.
 Синтетика, $0, без сети и чужих папок; правила — свой storozh_rules.json. Код сторожа не менялся: выключатель — hard_by_model.
 Проверки: лист с одним П3 → исход не «звонок», П3 в «справка»; П3 + другой жёсткий → звонок по другому, П3 в справке; −контроль: П3 вернули в жёсткие → снова звонок П3.
+Шаг 1б (Fable 28.11 19:16, узкое П3): «П3н» — звонок, если у комнаты ≥ 2 м² ни одного проёма (ни двери/прохода, ни открытой границы); вход/путь — справка П3; −контроли (выкл, не жёсткий, порог).
 Запуск: python tools/floorplan/etazhi/test_p3_spravka.py (нужны numpy, pillow, shapely)."""
 import json
 import os
@@ -46,8 +47,8 @@ def sheet(feats, model='opus', overlay='легло', rules=None):
 # --- файл правил: П3 ни у одной модели не жёсткий, остальное как было ---
 H = S.RULES['hard_by_model']
 check('F1 П3 нет в hard_by_model ни у opus, ни у gpt, ни у other', all('П3' not in H[m] for m in ('opus', 'gpt', 'other')))
-check('F2 прочие жёсткие не тронуты: opus П7/П10/П7с; gpt и other П1/П2/П7/П10/П7с',
-      H['opus'] == ['П7', 'П10', 'П7с'] and H['gpt'] == ['П1', 'П2', 'П7', 'П10', 'П7с'] and H['other'] == ['П1', 'П2', 'П7', 'П10', 'П7с'], json.dumps(H, ensure_ascii=False)[:200])
+check('F2 прочие жёсткие не тронуты: opus П7/П10/П7с; gpt и other П1/П2/П7/П10/П7с (+ П3н шага 1б)',
+      H['opus'] == ['П7', 'П10', 'П7с', 'П3н'] and H['gpt'] == ['П1', 'П2', 'П7', 'П10', 'П7с', 'П3н'] and H['other'] == ['П1', 'П2', 'П7', 'П10', 'П7с', 'П3н'], json.dumps(H, ensure_ascii=False)[:200])
 check('F3 в _why выключателя — дата и TG 4158', '28.11.2026' in H['_why'] and 'TG 4158' in H['_why'])
 
 # --- лист с одним П3: не звонок, П3 в справке ---
@@ -79,6 +80,92 @@ g, v = sheet([P3N], 'opus', rules=R_OLD)
 check('K1 −КОНТРОЛЬ: П3 снова жёсткий → один П3 = «звонок П3» (P1 краснеет)', g['звонки'] == ['П3'] and v == 'звонок П3', v)
 g, v = sheet([P3N, P7], 'opus', rules=R_OLD)
 check('K2 −КОНТРОЛЬ: П3 жёсткий + П7 → звонок П3,П7 (P4 краснеет)', g['звонки'] == ['П3', 'П7'], v)
+
+# ===== Шаг 1б (Fable 28.11 19:16, узкое П3): «П3н» — тревога только если у комнаты ≥ 2 м² НИ ОДНОГО проёма =====
+# Синтетическая квартира (метры): A 4×3 (вход с улицы), B 3×3 (дверь A↔B), C у стены x=7 справа от B. Варианты C: без проёмов / с открытой границей / с дверью / маленькая.
+def flat(c_w=2.0, c_h=1.5, wall_bc=True, door_bc=False, entrance=True, window_c=False):
+    rooms = [{'id': 'A', 'name': 'Гостиная', 'polygon': [[0, 0], [4, 0], [4, 3], [0, 3]]},
+             {'id': 'B', 'name': 'Кухня', 'polygon': [[4, 0], [7, 0], [7, 3], [4, 3]]},
+             {'id': 'C', 'name': 'Кладовая', 'polygon': [[7, 0], [7 + c_w, 0], [7 + c_w, c_h], [7, c_h]]}]
+    walls = [{'id': 'w0', 'from': [0, 0], 'to': [4, 0], 'thickness': 0.4, 'kind': 'exterior'},
+             {'id': 'w1', 'from': [4, 0], 'to': [4, 3], 'thickness': 0.3, 'kind': 'interior'},
+             {'id': 'w3', 'from': [7 + c_w, 0], 'to': [7 + c_w, c_h], 'thickness': 0.4, 'kind': 'exterior'}]
+    if wall_bc:
+        walls.append({'id': 'w2', 'from': [7, 0], 'to': [7, 3], 'thickness': 0.3, 'kind': 'interior'})
+    ops = [{'id': 'd1', 'type': 'door', 'wall': 'w1', 'offset': 1.0, 'width': 0.8}]
+    if entrance:
+        ops.append({'id': 'd0', 'type': 'door', 'wall': 'w0', 'offset': 1.5, 'width': 0.9})
+    if door_bc:
+        ops.append({'id': 'd2', 'type': 'door', 'wall': 'w2', 'offset': 0.3, 'width': 0.8})
+    if window_c:
+        ops.append({'id': 'o1', 'type': 'window', 'wall': 'w3', 'offset': 0.3, 'width': 0.8})
+    return {'units': 'm', 'levels': [{'rooms': rooms, 'walls': walls, 'openings': ops}]}
+
+
+def feats_of(plan):
+    """признаки П3 и П3н как в guard (те же функции, k = 1 для метров) → all_f провалившихся"""
+    rooms = S.get_rooms(plan, 1.0)
+    p3, r3 = S.f3(plan, rooms, 1.0)
+    p3n, r3n = S.f3n(plan, rooms, 1.0)
+    return p3, r3, p3n, r3n, [(nm, r, p) for nm, p, r in (('П3', p3, r3), ('П3н', p3n, r3n)) if p is False]
+
+
+check('N0 файл правил: p3n вкл, порог 2 м², П3н в воротах наложения, _why с датой и «Fable 19:16»',
+      S.RULES['p3n']['enabled'] is True and S.RULES['p3n']['min_room_m2'] == 2.0 and 'П3н' in S.RULES['overlay_gate']['features']
+      and '28.11.2026' in S.RULES['p3n']['_why'] and '28.11.2026' in H['_why'] and 'Fable 19:16' in H['_why'])
+
+# (+) комната ≥ 2 м² без проёмов и без открытой границы → звонок «П3н» (у всех моделей); окно проёмом не считается
+for win in (False, True):
+    p3, r3, p3n, r3n, af = feats_of(flat(window_c=win))
+    check('N1%s C 3,0 м² без дверей и открытой границы%s → П3н «нет», причина с именем и площадью' % ('б' if win else 'а', ', с окном' if win else ''),
+          p3n is False and 'Кладовая 3.0 м²' in r3n and 'Гостиная' not in r3n and 'Кухня' not in r3n and p3 is False, r3n)
+for m in ('opus', 'gpt', 'other', 'неизвестная'):
+    g, v = sheet(af, m)
+    check('N2 %s: П3н → звонок «П3н», П3 в справке' % m, g['звонки'] == ['П3н'] and g['справка'] == ['П3'] and v == 'звонок П3н (справка: П3)', v)
+g, v = sheet(af, 'gpt', None)
+check('N3 без наложения (GPT, overlay=None) → звонок П3н', g['звонки'] == ['П3н'], v)
+g, v = sheet(af, 'opus', 'частично')
+check('N4 ворота наложения: «частично» → П3н в справке («рисунок не подтвердил»), как П1–П3', 'П3н' not in g['звонки'] and 'П3н' in g['справка'], v)
+
+# (−) та же комната с открытой границей к соседней → не звонок
+p3, r3, p3n, r3n, af = feats_of(flat(wall_bc=False))
+g, v = sheet(af, 'opus')
+check('N5 C с открытой границей к B (нет стены) → П3н «да», не звонок', p3n is True and g['звонки'] == [] and not v.startswith('звонок'), '%s | %s' % (r3n, v))
+
+# (−) входной двери нет, но у каждой комнаты есть проём → не звонок, П3 в справке
+p3, r3, p3n, r3n, af = feats_of(flat(door_bc=True, entrance=False))
+g, v = sheet(af, 'opus')
+check('N6 нет входной двери, у всех проём → П3 «нет» (входная), П3н «да»; «проверено (справка: П3)»',
+      p3 is False and r3.startswith('нет входной двери') and p3n is True and g['звонки'] == [] and v == 'проверено (справка: П3)', '%s | %s | %s' % (r3, r3n, v))
+
+# (−) нет пути от входной у комнаты с проёмом — тоже не звонок: C с дверью только в B, а A↔B без двери
+pl = flat(door_bc=True)
+pl['levels'][0]['openings'] = [o for o in pl['levels'][0]['openings'] if o['id'] != 'd1']
+p3, r3, p3n, r3n, af = feats_of(pl)
+g, v = sheet(af, 'opus')
+check('N7 нет пути от входной (B и C связаны дверью, но не с A) → П3 «без входа», П3н «да», не звонок',
+      p3 is False and r3.startswith('без входа') and p3n is True and g['звонки'] == [], '%s | %s | %s' % (r3, r3n, v))
+
+# (−) комната < 2 м² без проёмов → не звонок; граница порога — ровно 2,0 м² звонит
+p3, r3, p3n, r3n, af = feats_of(flat(c_w=1.0))
+g, v = sheet(af, 'opus')
+check('N8 C 1,5 м² без проёмов → П3н «да» (меньше порога), не звонок; П3 «без входа» в справке', p3n is True and p3 is False and g['звонки'] == [] and v == 'проверено (справка: П3)', '%s | %s' % (r3n, v))
+p3, r3, p3n, r3n, af = feats_of(flat(c_w=2.0, c_h=1.0))
+check('N9 граница: C ровно 2,0 м² без проёмов → П3н «нет» (порог «не меньше»)', p3n is False and 'Кладовая 2.0 м²' in r3n, r3n)
+
+# −контроли
+p3, r3, p3n, r3n, af = feats_of(flat())
+check('K3 −КОНТРОЛЬ: p3n выкл → признак не считается (None), звонка нет', S.f3n(flat(), S.get_rooms(flat(), 1.0), 1.0, {'enabled': False})[0] is None)
+R_NO = json.loads(json.dumps(S.RULES))
+for m in ('opus', 'gpt', 'other'):
+    R_NO['hard_by_model'][m].remove('П3н')
+g, v = sheet(af, 'opus', rules=R_NO)
+check('K4 −КОНТРОЛЬ: П3н убран из жёстких → тот же лист «проверено» (N2 краснеет)', g['звонки'] == [] and v.startswith('проверено'), v)
+R_BIG = json.loads(json.dumps(S.RULES))
+R_BIG['p3n']['min_room_m2'] = 3.5
+check('K5 −КОНТРОЛЬ: порог 3,5 м² → C 3,0 м² не звонит (порог берётся из правил)', S.f3n(flat(), S.get_rooms(flat(), 1.0), 1.0, R_BIG['p3n'])[0] is True)
+p3x, r3x, p3nx, r3nx, _ = feats_of(flat(wall_bc=False, entrance=False))
+check('K6 −КОНТРОЛЬ: open_pairs учтён — без стены B|C и без входа П3н «да», а со стеной (N1) «нет»', p3nx is True, r3nx)
 
 print('ИТОГ: %d проверок, красных %d' % (n, len(fails)))
 
