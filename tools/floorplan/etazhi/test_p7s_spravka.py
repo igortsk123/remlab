@@ -50,8 +50,8 @@ def sheet(feats, model='opus', overlay='легло', rules=None, ov=None):
 # --- файл правил
 H = S.RULES['hard_by_model']
 check('F1 П7с нет в hard_by_model ни у opus, ни у gpt, ни у other', all('П7с' not in H[m] for m in ('opus', 'gpt', 'other')), json.dumps({m: H[m] for m in ('opus', 'gpt', 'other')}, ensure_ascii=False))
-check('F2 прочие жёсткие не тронуты: opus П7/П10/П3н; gpt и other П1/П2/П7/П10/П3н',
-      H['opus'] == ['П7', 'П10', 'П3н'] and H['gpt'] == ['П1', 'П2', 'П7', 'П10', 'П3н'] and H['other'] == ['П1', 'П2', 'П7', 'П10', 'П3н'])
+check('F2 прочие жёсткие не тронуты: opus П7/П10; gpt и other П1/П2/П7/П10 (П3н — справка с шага 1в)',
+      H['opus'] == ['П7', 'П10'] and H['gpt'] == ['П1', 'П2', 'П7', 'П10'] and H['other'] == ['П1', 'П2', 'П7', 'П10'])
 check('F3 в _why выключателя — «28.11» и «TG 4186»', 'ШАГ 3 (28.11' in H['_why'] and 'TG 4186' in H['_why'])
 check('F4 demote_to_info не тронут (выкл, П7с, clean_only)', S.RULES['demote_to_info']['enabled'] is False and S.RULES['demote_to_info']['features'] == ['П7с'] and S.RULES['demote_to_info']['clean_only'] is True)
 
@@ -69,7 +69,7 @@ check('P3 opus П7 + П7с → звонок П7, П7с в справке', g['з
 g, v = sheet([P10, P7S], 'gpt')
 check('P4 gpt П10 + П7с → звонок П10, П7с в справке', g['звонки'] == ['П10'] and g['справка'] == ['П7с'], v)
 g, v = sheet([P3N, P7S], 'opus')
-check('P5 opus П3н + П7с → звонок П3н (узкое П3 шага 1б), П7с в справке', g['звонки'] == ['П3н'] and g['справка'] == ['П7с'] and v == 'звонок П3н (справка: П7с)', v)
+check('P5 opus П3н + П7с → не звонок (П3н — справка с шага 1в), справка П3н,П7с', g['звонки'] == [] and g['справка'] == ['П3н', 'П7с'] and v == 'проверено (справка: П3н,П7с)', v)
 g, v = sheet([P1, P7S], 'opus')
 check('P6 opus П1 + П7с → не звонок (П1 у opus справка, как раньше), справка П1,П7с', g['звонки'] == [] and g['справка'] == ['П1', 'П7с'], v)
 
