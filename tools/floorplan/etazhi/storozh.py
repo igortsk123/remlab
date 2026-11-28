@@ -692,7 +692,7 @@ def guard(sid, var, model, plan, key, overlay=None, ov=None):
     res['названия_русские'] = sum(1 for n in names if has_ru_name(n))
     # T-98/19 (Fable 16): ЖЁСТКИЙ звонок только у признаков из storozh_rules.json для этой модели ответа; остальные «нет» — справка (в таблицу, без звонка)
     all_f = [(nm, r, p) for nm, (p, r) in zip(('П1', 'П2', 'П3', 'П3н', 'П4', 'П5', 'П6', 'П7', 'П8', 'П7з', 'П10', 'П7с'), ((p1, r1), (p2, r2), (p3, r3), (p3n, r3n), (p4, r4), (p5, r5), (p6, r6), (p7, r7), (p8, r8), (p7z, r7z), (p10, r10), (p7s, r7s))) if p is False]
-    bad, info = split_features(all_f, model, overlay, ov=ov)
+    bad, info = split_features(all_f, model, overlay, ov=ov, extra_info=p4_info_set(has_lab))      # шаг А: П4 на листе с подписями — справка
     info = with_area_flag(res, info, plan, rooms, d7, overlay, ov)
     return finish(res, bad, info, overlay, ov=ov)
 
@@ -767,10 +767,11 @@ def clean_overlay(overlay, ov, cfg):
     return (fab / tot if tot else 0.0) < cfg.get('clean_fab_max', 0.05)
 
 
-def split_features(all_f, model, overlay, rules=None, ov=None):
+def split_features(all_f, model, overlay, rules=None, ov=None, extra_info=()):
     """ОДНО место разбора «жёсткий звонок / справка» (guard и тест регресса по сохранённым ответам). all_f — [(имя, причина, p)] провалившихся признаков листа.
     Жёсткие — по модели ответа (storozh_rules.json: hard_by_model, П4 по p4.mode); ворота наложения (overlay_gate) гасят П1–П3 в справку; T-171 задача 3: demote_to_info — признаки в справку
-    (П7с: по делу 2 из 7), p3_loggia_soft — П3 в справку, если без входа только лоджии/балконы. Правила выключены — разбор прежний (порядок справки тот же)."""
+    (П7с: по делу 2 из 7), p3_loggia_soft — П3 в справку, если без входа только лоджии/балконы. Правила выключены — разбор прежний (порядок справки тот же).
+    extra_info — признаки, которые на ЭТОМ листе только справка (отладка 174 шаг А: П4 на листе со своими подписями — p4_info_set); пусто — разбор прежний."""
     R = rules or RULES
     hard = set(R['hard_by_model'].get(model) or R['hard_by_model']['other'])
     if R['p4']['mode'] == 'hard':
@@ -785,6 +786,9 @@ def split_features(all_f, model, overlay, rules=None, ov=None):
     bad, info, info_g = [], [], []
     for n, r, _ in all_f:
         h = n in hard and n not in soft and not (n == 'П3' and p3s.get('enabled') and p3_only_loggia(r, p3s))
+        if h and n in extra_info:                      # шаг А: на листе со своими цифрами П4 — справка (их проверяют П7/П7g)
+            info.append((n, 'на листе свои подписи площадей — П4 справкой (звонит только без них): ' + r))
+            continue
         if not h:
             info.append((n, r))
         elif gated and n in gate.get('features', []):
@@ -792,6 +796,13 @@ def split_features(all_f, model, overlay, rules=None, ov=None):
         else:
             bad.append((n, r))
     return bad, info + info_g
+
+
+def p4_info_set(has_lab, rules=None):
+    """Отладка 174 шаг А (Fable otvet-75): П4 (сумма против объявления) — звонок только там, где у листа НЕТ своих подписей площадей; has_lab — та же граница, что вызов f7g
+    (≥ 3 подписей, метры). Ключ p4.only_without_labels.enabled; выкл или лист без подписей — пусто (П4 как раньше). → множество признаков «только справка» для split_features."""
+    c = (rules or RULES)['p4'].get('only_without_labels') or {}
+    return {'П4'} if (c.get('enabled') and has_lab) else set()
 
 
 def read_walls(path):
