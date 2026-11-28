@@ -28,6 +28,9 @@ def check(name, cond, extra=''):
 def rules(**over):
     r = json.loads(json.dumps(S.RULES))
     r["overlay_fail"]["partial_alarm"] = {"enabled": False}      # круг 2г здесь не проверяем — он в test_krug2g.py
+    for _m in ('opus', 'gpt', 'other'):      # отладка 174 шаг 1 (TG 4158): в файле П3 — справка; механизмы П3 здесь проверяем при П3 жёстком, как до шага 1
+        if 'П3' not in r['hard_by_model'][_m]:
+            r['hard_by_model'][_m].insert(0, 'П3')
     for k, v in over.items():
         r[k].update(v) if isinstance(v, dict) else r.__setitem__(k, v)
     return r
