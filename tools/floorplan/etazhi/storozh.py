@@ -551,7 +551,10 @@ def _p7g_ref(rr):
 def f7g(plan, rooms, k, labels_own, T):
     """T-98/19 (директор, владелец TG 3494 «цифра вернее рисунка»): П7 теперь по ГЕОМЕТРИИ ответа, а не по заявленной площади (она подгонялась и скрывала «раздуть ×1,25»).
     Комната с цифрой на листе: q = (а) / медиана (а) ДРУГИХ комнат листа (leave-one-out; < 3 комнат — общая медиана); q вне полосы p7g.band → звонок.
-    Малые (< min_label_m2) и балконы по имени — не считаются (q для них — справочно). → (ok|None, причина, детали: rr, qmap {j: q}, вне, проверено)"""
+    Малые (< min_label_m2) комнаты — не считаются (q для них — справочно). → (ok|None, причина, детали: rr, qmap {j: q}, вне, проверено)
+    Отладка 174 «лоджия не меньше своей цифры» (Fable otvet-77): балкон/лоджия по имени С СОБСТВЕННОЙ цифрой листа (та же привязка, что у комнат в room_ratios) —
+    q к той же норме (медиана — только по комнатам, балконы в норму не входят) в своей полосе p7g.band_balkon (низ 0,75 как у комнат, верх 5,0 = 1,50 / коэф. 0,3; порога площади нет);
+    ключа band_balkon нет → балконы не проверяются (как до шага: тексты и детали побайтно прежние). Лист без комнат для нормы → None, как раньше (балкон один не проверяется)."""
     rr = room_ratios(plan, rooms, k, labels_own, T)
     if not rr:
         return None, 'нет комнат с цифрой листа', {'rr': []}
@@ -560,10 +563,21 @@ def f7g(plan, rooms, k, labels_own, T):
     if not elig:
         return None, 'нет комнат с цифрой ≥ %.0f м² (не балкон)' % RULES['p7g']['min_label_m2'], {'rr': rr, 'qmap': qmap}
     bad = [r for r in elig if not lo <= qmap[r['j']] <= hi]
-    det = {'rr': rr, 'qmap': qmap, 'как': how, 'вне': [(r['имя'], r['цифра'], round(r['а'], 2), round(qmap[r['j']], 2)) for r in bad], 'проверено': len(elig)}
+    bb = RULES['p7g'].get('band_balkon')
+    balk = [r for r in rr if is_balcony(r['имя'])] if bb else []
+    blo, bhi = (bb['lo'], bb['hi']) if bb else (None, None)
+    bad_b = [r for r in balk if not blo <= qmap[r['j']] <= bhi]
+    det = {'rr': rr, 'qmap': qmap, 'как': how, 'вне': [(r['имя'], r['цифра'], round(r['а'], 2), round(qmap[r['j']], 2)) for r in bad + bad_b], 'проверено': len(elig)}
+    if bb:
+        det['балконов_проверено'] = len(balk)
     txt = ('площадь по геометрии сходится с цифрами листа (%d комн., норма — %s, полоса %.2f…%.2f)' % (len(elig), how, lo, hi)) if not bad else \
         'геометрия ≠ цифре листа: ' + '; '.join('«%s»: на листе %.1f, в ответе %.1f (%.2f от нормы листа)' % (r['имя'], r['цифра'], r['а'] * r['цифра'], qmap[r['j']]) for r in bad[:4]) + ('…' if len(bad) > 4 else '')
-    return (not bad), txt, det
+    if balk and not bad_b:
+        txt += '; балконов с цифрой %d — не меньше своей цифры (полоса балкона %.2f…%.2f)' % (len(balk), blo, bhi)
+    elif bad_b:
+        txt = (txt if bad else 'геометрия ≠ цифре листа') + ('; ' if bad else ': ') + '; '.join(
+            '«%s»: на листе %.1f, в ответе %.1f (%.2f от нормы листа, полоса балкона %.2f…%.2f)' % (r['имя'], r['цифра'], r['а'] * r['цифра'], qmap[r['j']], blo, bhi) for r in bad_b[:3]) + ('…' if len(bad_b) > 3 else '')
+    return (not bad and not bad_b), txt, det
 
 
 def f7s(plan, rooms, k):
