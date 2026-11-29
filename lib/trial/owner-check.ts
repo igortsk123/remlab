@@ -56,8 +56,8 @@ export function sizeNote(scale: FloorplanResult["scale"]): string | null {
   return `Размер не сходится с вашими цифрами: общая площадь ${scale.areaM2.toLocaleString("ru-RU")} м² не сошлась с начерченным.`;
 }
 
-/** Что ещё не сделано на этом пути (строка «пока нет»). */
-export const PENDING_TEXT = "правка стен, улучшение плохих фото, ссылка Этажей";
+/** Что ещё не сделано на этом пути (строка «пока нет»). Ссылка Этажей — на проде с С2 (76a4734c4), из списка снята. */
+export const PENDING_TEXT = "правка стен, улучшение плохих фото";
 
 /** Картинка листа во вкладке тура «План квартиры» (`tour-source.ts`): только по ключу правки. */
 export const sheetImageHref = (id: string, k: string): string => `/try/${encodeURIComponent(id)}/tour/source?k=${k}`;

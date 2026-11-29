@@ -111,7 +111,8 @@ test("ход: в очереди → читается → проверяется 
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
-  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка стен, улучшение плохих фото, ссылка Этажей");
+  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка стен, улучшение плохих фото");
+  await expect(page.getByTestId("check-soon")).not.toContainText("ссылка");
   await expect(page.getByTestId("check-sheet")).toHaveJSProperty("complete", true);
   expect(await page.getByTestId("check-sheet").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByTestId("check-3d")).toHaveCount(0);
@@ -316,23 +317,35 @@ test("С4: окна и двери — лист и план в одном мас�
   expect(eds.find((e) => e.op_key === "p0|s2")?.removed).toBe(true);
 
   // воркер Этажей (умеет только edit) берёт пересборку, берёт ИСХОДНЫЙ план, кладёт план с правками (исходный цел) и новую версию данных;
-  // страница сама видит «готово» и рисует новую версию без «Правок: N». Правки здесь сделаны, как сделал бы воркер, только снятие s2.
-  const cl = await request.post(`${BASE}/api/trial/worker/claim`, { headers: AUTH, data: { workerId: "e2e-etazhi", version: "e2e", rebuilds: true, edit: true } });
-  const got = ((await cl.json()) as { rebuild: { id: string; attempt: number; leaseToken: string; kind: string; baseVersion: number } | null }).rebuild!;
-  expect([got.id, got.kind]).toEqual([rb[0]!.id, "edit"]);
-  expect((await (await request.get(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH })).json()).plan).toEqual(plan);
-  const lv0 = plan.levels[0] as unknown as { openings: unknown[] };
-  const edited = { ...plan, levels: [{ ...lv0, openings: lv0.openings.filter((_, i) => i !== 2) }] };
-  expect((await request.post(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH, data: { id, plan: edited, edited: true } })).status()).toBe(200);
+  // страница сама видит «готово» и рисует новую версию без «Правок: N».
+  // TRY_S4_WORKER="<python> <драйвер>" (DEV) — НАСТОЯЩИЙ воркер: claim → etazhi_edit (все три правки на канон → trial_bundle → publish) →
+  // plan_edits.from_result → план с правками. Без него (CI: нет venv сборщика) — подмена: правки, как сделал бы воркер, только снятие s2.
+  const REAL = process.env.TRY_S4_WORKER;
+  if (REAL) {
+    test.setTimeout(480_000);
+    const [py, drv] = REAL.split(" ");
+    const { execFile } = await import("node:child_process");
+    const out = await new Promise<string>((ok, no) => execFile(py!, [drv!, BASE, TRIAL_TOKEN, process.cwd(), "360"], { timeout: 400_000 },
+      (e, so, se) => (e ? no(new Error(`${e.message}\n${so}\n${se.slice(-3000)}`)) : ok(so))));
+    expect(out).toContain("rebuilt");
+  } else {
+    const cl = await request.post(`${BASE}/api/trial/worker/claim`, { headers: AUTH, data: { workerId: "e2e-etazhi", version: "e2e", rebuilds: true, edit: true } });
+    const got = ((await cl.json()) as { rebuild: { id: string; attempt: number; leaseToken: string; kind: string; baseVersion: number } | null }).rebuild!;
+    expect([got.id, got.kind]).toEqual([rb[0]!.id, "edit"]);
+    expect((await (await request.get(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH })).json()).plan).toEqual(plan);
+    const lv0 = plan.levels[0] as unknown as { openings: unknown[] };
+    const edited = { ...plan, levels: [{ ...lv0, openings: lv0.openings.filter((_, i) => i !== 2) }] };
+    expect((await request.post(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH, data: { id, plan: edited, edited: true } })).status()).toBe(200);
+    const nb = s4BundleText(id, res.panels.map((p) => ({ ...p, openings: p.openings.filter((_, i) => i !== 2) })));
+    const pub = await request.post(`${BASE}/api/trial/worker/rebuild/publish`, { headers: AUTH,
+      data: { id: got.id, attempt: got.attempt, leaseToken: got.leaseToken, jobId: id, bundle: nb, sha256: await sha256(nb) } });
+    expect(pub.status(), await pub.text()).toBe(200);
+  }
   expect((await (await request.get(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH })).json()).plan).toEqual(plan);   // исходный не тронут
-  const nb = s4BundleText(id, res.panels.map((p) => ({ ...p, openings: p.openings.filter((_, i) => i !== 2) })));
-  const pub = await request.post(`${BASE}/api/trial/worker/rebuild/publish`, { headers: AUTH,
-    data: { id: got.id, attempt: got.attempt, leaseToken: got.leaseToken, jobId: id, bundle: nb, sha256: await sha256(nb) } });
-  expect(pub.status(), await pub.text()).toBe(200);
-  await expect(page.getByTestId("plan-msg")).toContainText("Готово: план и 3D пересобраны с вашими правками.", { timeout: 15_000 });
+  await expect(page.getByTestId("plan-msg")).toContainText("Готово: план и 3D пересобраны с вашими правками.", { timeout: 20_000 });
   await expect(page.getByTestId("plan-rebuild")).toHaveCount(0);
   await expect(page.getByTestId("plan-savebar")).toHaveCount(0);
-  await expect(p2d.locator("[data-op]")).toHaveCount(nOps - 1);
+  await expect(p2d.locator("[data-op]")).toHaveCount(REAL ? nOps : nOps - 1);          // настоящий: −окно s2 +новое окно; подмена: только −s2
   await snap(page, "s4-5-gotovo");
 
   // нажатие на любую картинку — окно на весь экран в полном качестве (лист — картинкой, план — рисунком)
@@ -363,6 +376,14 @@ test("С4: окна и двери — лист и план в одном мас�
   const shown = (await (await request.get(new URL(src, BASE).toString())).json()) as { levels: { rooms: { area?: number }[] }[] };
   const a3d = shown.levels[0]!.rooms[0]!.area;
   expect(a3d).toBeGreaterThan(0);
+  if (REAL) {   // 3D — план с тремя правками: s2 снят, новое окно есть, дверь шире на 10 см
+    type Op = { id: string; type?: string; kind?: string; width?: number };
+    const o0 = (plan.levels[0] as unknown as { openings: Op[] }).openings, o1 = (shown.levels[0] as unknown as { openings: Op[] }).openings;
+    expect(o1).toHaveLength(o0.length);
+    expect(o1.map((o) => o.id)).not.toContain(o0[2]!.id);
+    expect(o1.filter((o) => !o0.some((p) => p.id === o.id))).toHaveLength(1);
+    expect(o1.find((o) => o.id === o0[0]!.id)!.width).not.toBe(o0[0]!.width);
+  }
   expect(new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(a3d!)).toBe(a2d);
   full = true; await snap(page, "s4-7-3d"); full = false;
   expect(errors).toEqual([]);

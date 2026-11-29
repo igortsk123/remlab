@@ -106,7 +106,7 @@ describe("страница итога Э4 (С1): строка итога, пом
     expect(sizeNote({ status: "listing", ppm: 50, inliers: 0, n: 0, areaM2: 61 })).toMatch(/^Размер не сходится с вашими цифрами: общая площадь 61 м²/);
     expect(sizeNote({ status: "area", ppm: 50, inliers: 0, n: 0, areaM2: 61 })).toBeNull();
     expect(sizeNote({ status: "not_verified", ppm: 50, inliers: 0, n: 0 })).toBeNull();
-    expect(PENDING_TEXT).toBe("правка стен, улучшение плохих фото, ссылка Этажей");   // окна и двери правятся с С4
+    expect(PENDING_TEXT).toBe("правка стен, улучшение плохих фото");   // окна и двери правятся с С4, ссылка Этажей — с С2
   });
   it("адреса листа, плана и просмотрщика — с ключом владельца; просмотрщику — полный адрес плана", () => {
     expect(ownerSheetHref("id1", OWN)).toBe(`/api/trial/id1/sheet?o=${OWN}`);
