@@ -466,15 +466,31 @@ export type TrialClaimed = {
 };
 
 // ── Отметка владельца к заданию (T-try-etazhi-1): «можно строить» / «нужна правка» + комментарий; только по ссылке владельца (`lib/trial/owner-key.ts`) ──
-export const trialMarkKind = z.enum(["build", "fix"]);
+// `learn` — «Комментарий для обучения» со страницы итога Э4 (план try-skvoznoy-02, С1; `db/init/041-trial-owner-marks-learn.sql` — ОДНИМ выкладыванием с этим списком)
+export const trialMarkKind = z.enum(["build", "fix", "learn"]);
 export const TRIAL_MARK_COMMENT_MAX = 2000;
-export const trialMarkIn = z.object({ mark: trialMarkKind, comment: z.string().max(TRIAL_MARK_COMMENT_MAX).default("") });
+export const trialMarkIn = z.object({ mark: trialMarkKind, comment: z.string().max(TRIAL_MARK_COMMENT_MAX).default("") })
+  .refine((b) => b.mark !== "learn" || b.comment.trim().length > 0, { message: "learn needs a comment", path: ["comment"] });
 /** Строка отметки для страницы и воркера (журнал владельца на DEV). Поля читателя взяты сервером из результата задания. */
 export const trialMarkRow = z.object({
   id: z.number().int().positive(), jobId: z.string(), mark: trialMarkKind, comment: z.string(), createdAt: z.string(),
   sheetSha: z.string(), reader: z.string(), snapshot: z.string().nullable(), snapshotSha: z.string().nullable(),
   verdict: z.string().nullable(), rules: z.array(z.object({ code: z.string(), text: z.string() })),
+  /** номер записи прогона (`generation_runs`, запись шагов Э2); нет — строка журнала без номера */
+  traceRunId: z.string().max(64).nullable().optional(),
 });
 export type TrialMarkRow = z.infer<typeof trialMarkRow>;
+export type TrialMarkKind = z.infer<typeof trialMarkKind>;
 /** Воркер подтверждает: эти отметки записаны в журнал владельца. */
 export const trialMarksAckIn = z.object({ ids: z.array(z.number().int().positive()).min(1).max(100) });
+
+// ── Плоский план Этажей (plan.v1 рисовальщика Planwalk, `<задание>/opus/plan-clean.json`) для кнопки «Посмотреть в 3D» на странице итога Э4 (С1) ──
+// Воркер DEV шлёт `POST /api/trial/worker/<id>/plan` {id, plan}; владелец (ключ `o`) берёт `GET /api/trial/<id>/plan?o=` → просмотрщик `?plan=`.
+/** Потолок плана: = `MAX_PLAN_CHARS` просмотрщика Planwalk (2 млн знаков). */
+export const TRIAL_PLAN_MAX = 2_000_000;
+/** Сервер проверяет только оболочку plan.v1 (версия и этажи); геометрию разбирает и проверяет сам просмотрщик. */
+export const trialPlanV1 = z.looseObject({
+  version: z.literal(1),
+  levels: z.array(z.looseObject({ id: z.string().min(1).max(40), walls: z.array(z.unknown()).min(1) })).min(1).max(12),
+});
+export const trialPlanIn = z.object({ id: z.string().min(1).max(64), plan: trialPlanV1 });

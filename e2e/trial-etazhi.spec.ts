@@ -5,18 +5,21 @@ import postgres from "postgres";
 import { TRIAL_DB, TRIAL_ETAZHI_BASE, TRIAL_ETAZHI_OWN_KEY, TRIAL_TOKEN } from "./trial-env";
 
 // /try читает путём Этажей (T-try-etazhi-1, ADR-0498): свой сервер (TRIAL_READER=etazhi, ключ владельца) на той же тестовой базе; поддельный воркер.
-// Четыре состояния для приёмки глазами — «готово» / «на правку» / «масштаб не подтверждён» / «очередь занята» — снимки 375×667 и 1280×800 при заданной
+// Четыре состояния для приёмки глазами — «готово» / «на правку» / «масштаб не подтверждён» / «очередь занята» — снимки 375×667 и 1440×900 при заданной
 // TRY_SNIMKI (папка). Ход «в очереди → читается → проверяется → готово», переход на страницу проверки по ссылке владельца, отметка владельца в базе,
-// 404 без ключа владельца. Без TEST_DATABASE_URL — пропуск. Гонять по одному (`--workers=1`): очередь общая.
+// 404 без ключа владельца. Страница итога Э4 (С1, макет А): лист на весь экран, «Комментарий для обучения» → learn → загрузка, «Посмотреть в 3D» при плане. Без TEST_DATABASE_URL — пропуск. Гонять по одному (`--workers=1`): очередь общая.
 test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
 test.describe.configure({ mode: "serial" });
 
 const BASE = TRIAL_ETAZHI_BASE;
 const OWN = TRIAL_ETAZHI_OWN_KEY;
 const FIXTURE = path.join(process.cwd(), "tests/fixtures/trial-result-A.json");
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(4000, 7)]);
+// лист и план Этажей для страницы итога Э4 (С1): условный лист и его plan.v1; кадр «на настоящем задании» — TRY_E4_REAL=<папка с sheet.jpg и plan-clean.json>
+const REAL = process.env.TRY_E4_REAL;
+const SHEET = REAL ? path.join(REAL, "sheet.jpg") : path.join(process.cwd(), "tests/fixtures/trial-ask-sheet.jpg");
+const PLAN = REAL ? path.join(REAL, "plan-clean.json") : path.join(process.cwd(), "tests/fixtures/trial-plan-clean.json");
 const AUTH = { Authorization: `Bearer ${TRIAL_TOKEN}` };
-const VIEWS = [{ tag: "375x667", width: 375, height: 667 }, { tag: "1280x800", width: 1280, height: 800 }];
+const VIEWS = [{ tag: "375x667", width: 375, height: 667 }, { tag: "1440x900", width: 1440, height: 900 }];
 let pg: ReturnType<typeof postgres>;
 
 test.beforeAll(async () => {
@@ -32,7 +35,7 @@ type Lease = { id: string; attempt: number; leaseToken: string };
 async function upload(page: Page): Promise<{ id: string; k: string }> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
-  await page.locator('input[type="file"]').setInputFiles({ name: "plan-E.png", mimeType: "image/png", buffer: PNG });
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan-E.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(SHEET) });
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru&o=${OWN}$`), { timeout: 15_000 });
   const u = new URL(page.url());
@@ -59,9 +62,17 @@ async function snap(page: Page, name: string) {
     await page.setViewportSize({ width: v.width, height: v.height });
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(dir, `${name}-${v.tag}.png`), fullPage: true });
+    await page.screenshot({ path: path.join(dir, `${name}-${v.tag}.png`), fullPage: !full });
   }
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+let full = false; // окно на весь экран (лист с увеличением, 3D) — кадр окна, не страницы
+
+/** План Этажей задания от «воркера» (как `worker.py` после результата): `POST /api/trial/worker/<id>/plan` {id, plan}. */
+async function putPlan(api: APIRequestContext, id: string) {
+  const plan = JSON.parse(await fs.readFile(PLAN, "utf8")) as unknown;
+  const r = await api.post(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH, data: { id, plan } });
+  expect(r.status(), await r.text()).toBe(200);
 }
 
 const block = (verdict: "ready" | "partial" | "fix" | "refused", over: Record<string, unknown> = {}) => ({
@@ -95,33 +106,86 @@ test("ход: в очереди → читается → проверяется 
   await snap(page, "hod-proveryaetsya");
   await finish(request, lease, block("ready"), { status: "area", areaM2: 54.3, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
-  await expect(page.getByTestId("check-verdict")).toContainText("Проверено: ответ сошёлся с листом");
+  // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно, «пока нет»; плана ещё нет — кнопки 3D нет
+  await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
+  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка окон и дверей, улучшение плохих фото, ссылка Этажей");
+  await expect(page.getByTestId("check-sheet")).toHaveJSProperty("complete", true);
+  expect(await page.getByTestId("check-sheet").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByTestId("check-3d")).toHaveCount(0);
+  await expect(page.getByTestId("mark-build")).toHaveCount(0);       // макет А: вместо двух кнопок — «Комментарий для обучения»
   await snap(page, "a-gotovo");
-  await page.getByTestId("mark-build").click();
-  await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: можно строить");
-  expect(await mark(id)).toMatchObject([{ mark: "build", comment: "", reader: "etazhi", snapshot: "20261128-0400", verdict: "ready", sheet_sha: "0123456789abcdef", synced_at: null }]);
+  // лист на весь экран: увеличение и «где я» — на телефоне и на ПК (открыт заново под каждый экран); увеличенный лист в кадре
+  for (const v of VIEWS) {
+    await page.setViewportSize({ width: v.width, height: v.height });
+    await page.getByTestId("check-sheet-open").click();
+    await expect(page.getByTestId("sheet-zoom")).toBeVisible();
+    const img = page.getByTestId("sheet-zoom").getByRole("img", { name: "Лист, который вы загрузили" });
+    await expect(img).toBeVisible();
+    await page.getByTestId("sheet-zoom-in").click();
+    await page.getByTestId("sheet-zoom-in").click();
+    await expect(page.getByTestId("sheet-zoom-pct")).toHaveText("225 %");
+    const box = (await img.boundingBox())!;
+    expect(box.x < v.width && box.y < v.height && box.x + box.width > 0 && box.y + box.height > 0, JSON.stringify(box)).toBe(true);
+    expect(box.width).toBeGreaterThan(v.width);                      // увеличен шире экрана
+    const dir = process.env.TRY_SNIMKI;
+    if (dir) await page.screenshot({ path: path.join(dir, `a-list-uvelichen-${v.tag}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("sheet-zoom")).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // «Комментарий для обучения» → отметка learn → снова загрузка с тем же ключом владельца
+  await page.getByLabel("Комментарий для обучения").fill("На кухне два окна, а прочитано одно");
+  await page.getByTestId("learn-send").click();
+  await page.waitForURL(new RegExp(`/try\\?lang=ru&o=${OWN}$`), { timeout: 15_000 });
+  await expect(page.locator('input[type="file"]')).toHaveCount(1);
+  expect(await mark(id)).toMatchObject([{ mark: "learn", comment: "На кухне два окна, а прочитано одно", reader: "etazhi", snapshot: "20261128-0400",
+    verdict: "ready", sheet_sha: "0123456789abcdef", synced_at: null }]);
 });
 
-test("на правку: правила сторожа бытовыми словами, комментарий владельца → в базу; передумал — главная последняя", async ({ page, request }) => {
+test("на правку: правила сторожа бытовыми словами, пометка «размер не сходится»; пустой комментарий не уходит", async ({ page, request }) => {
   const { id, k } = await upload(page);
   const lease = await claim(request, id);
-  await finish(request, lease, block("fix"), { status: "area", areaM2: 48, areaSrc: "text" });
+  await finish(request, lease, block("fix"), { status: "listing", areaM2: 48, areaSrc: "text" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=`), { timeout: 20_000 });
-  await expect(page.getByTestId("check-verdict")).toContainText("На правку: ответ расходится с листом");
+  await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка нашла расхождения");
   await expect(page.getByTestId("check-verdict")).toContainText("П3");
   await expect(page.getByTestId("check-verdict")).toContainText("у комнаты «Кладовая» нет входа");
-  await page.getByLabel("Комментарий").fill("Кладовая слита с коридором");
+  await expect(page.getByTestId("check-size-note")).toContainText("Размер не сходится с вашими цифрами: общая площадь 48 м²");
+  await page.getByTestId("learn-send").click();                    // пусто — не уходит, страница на месте
+  await expect(page.getByTestId("owner-check").getByRole("alert")).toContainText("Напишите, что прочитано не так");
+  expect(await mark(id)).toHaveLength(0);
+  await page.getByLabel("Комментарий для обучения").fill("Кладовая слита с коридором");
   await snap(page, "b-na-pravku");
-  await page.getByTestId("mark-fix").click();
-  await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: нужна правка — «Кладовая слита с коридором»");
-  await page.getByTestId("mark-build").click();                    // передумал
-  await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: можно строить");
-  expect((await mark(id)).map((m) => [m.mark, m.comment])).toEqual([["fix", "Кладовая слита с коридором"], ["build", ""]]);
-  await page.reload();                                              // после перезагрузки — последняя
-  await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: можно строить");
-  expect(k).toHaveLength(22);
+  await page.getByTestId("learn-send").click();
+  await page.waitForURL(new RegExp(`/try\\?lang=ru&o=${OWN}$`), { timeout: 15_000 });
+  expect((await mark(id)).map((m) => [m.mark, m.comment])).toEqual([["learn", "Кладовая слита с коридором"]]);
+  await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);       // вернулся — видно, что ушло
+  await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: комментарий для обучения — «Кладовая слита с коридором»");
+});
+
+test("план Этажей есть → «Посмотреть в 3D» открывает его в просмотрщике; без ключа план не отдаётся", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const lease = await claim(request, id);
+  await finish(request, lease, block("ready"), { status: "area", areaM2: 63, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-3d")).toHaveCount(0);
+  await putPlan(request, id);
+  expect((await request.get(`${BASE}/api/trial/${id}/plan`)).status()).toBe(404);
+  await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);
+  const btn = page.getByTestId("check-3d");
+  await expect(btn).toBeVisible();
+  await snap(page, "d-s-planom");
+  const href = (await btn.getAttribute("href"))!;
+  expect(href.startsWith("/vendor/planwalk/planwalk.html?plan=")).toBe(true);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${BASE}${href}`);
+  await expect(page.locator("canvas").first()).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(1500);
+  full = true; await snap(page, "d-3d"); full = false;
+  expect(errors).toEqual([]);
 });
 
 test("масштаб не подтверждён: честная строка, метров нет, типовой масштаб не подставлен", async ({ page, request }) => {
@@ -162,6 +226,11 @@ test("без ключа владельца страницы проверки и 
   }
   const post = await request.post(`${BASE}/api/trial/${id}/mark`, { data: { mark: "build" } });
   expect(post.status()).toBe(404);
+  for (const q of ["", "?o=" + "Z".repeat(40), `?k=${k}`]) {                // лист и план Этажей — тоже только по ключу владельца
+    expect((await request.get(`${BASE}/api/trial/${id}/sheet${q}`)).status(), `sheet${q}`).toBe(404);
+    expect((await request.get(`${BASE}/api/trial/${id}/plan${q}`)).status(), `plan${q}`).toBe(404);
+  }
+  expect((await request.get(`${BASE}/api/trial/${id}/sheet?o=${OWN}`)).status()).toBe(200);
   const ok = await request.get(`${BASE}/try/${id}/check?o=${OWN}`);
   expect(ok.status()).toBe(200);
   expect(await mark(id)).toHaveLength(0);

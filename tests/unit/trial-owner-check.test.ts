@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type TrialMarkRow } from "@/contracts/trial";
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
-import { checkHref, okEditKey, okOwnerKey, readerLine, savedLine, scaleSentence, sheetImageHref, tourLink, verdictTone } from "@/lib/trial/owner-check";
+import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
+import {
+  MARK_LABEL, PENDING_TEXT, checkHref, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, readerLine, resultLine, savedLine, scaleSentence, sheetImageHref,
+  sizeNote, startHref, tourLink, verdictTone, viewer3dHref,
+} from "@/lib/trial/owner-check";
 import { stepsOf, waitingNote } from "@/lib/trial/steps";
 
 // Путь Этажей на странице /try (T-try-etazhi-1, ADR-0498): ключ владельца в адресе, строка итога, масштаб словами, шаги хода и «очередь занята».
@@ -83,5 +87,43 @@ describe("ход при чтении путём Этажей", () => {
     expect(waitingNote(job({ queueBusy: true, workerAlive: false }), "ru")).toMatch(/^Очередь занята/);
     expect(waitingNote(job({ queueBusy: true, reader: "legacy" }), "ru")).not.toMatch(/Очередь занята/);
     expect(waitingNote(job({ status: "running" }), "ru")).toMatch(/агент/);
+  });
+});
+
+describe("страница итога Э4 (С1): строка итога, пометка размера, 3D, learn", () => {
+  it("строка итога бытовыми словами; номер записи — если есть", () => {
+    expect(resultLine({ ...BLOCK, verdict: "ready" }, "2381")).toBe("Прочитано, проверка прошла · запись № 2381");
+    expect(resultLine(BLOCK)).toBe("Прочитано, проверено частично");
+    expect(resultLine({ ...BLOCK, verdict: "refused" }, null)).toBe("Лист не прочитан");
+  });
+  it("«размер не сходится» — только когда площадь есть и не сошлась", () => {
+    expect(sizeNote({ status: "listing", ppm: 50, inliers: 0, n: 0, areaM2: 61 })).toMatch(/^Размер не сходится с вашими цифрами: общая площадь 61 м²/);
+    expect(sizeNote({ status: "area", ppm: 50, inliers: 0, n: 0, areaM2: 61 })).toBeNull();
+    expect(sizeNote({ status: "not_verified", ppm: 50, inliers: 0, n: 0 })).toBeNull();
+    expect(PENDING_TEXT).toBe("правка окон и дверей, улучшение плохих фото, ссылка Этажей");
+  });
+  it("адреса листа, плана и просмотрщика — с ключом владельца; просмотрщику — полный адрес плана", () => {
+    expect(ownerSheetHref("id1", OWN)).toBe(`/api/trial/id1/sheet?o=${OWN}`);
+    expect(ownerPlanHref("id1", OWN)).toBe(`/api/trial/id1/plan?o=${OWN}`);
+    const v = viewer3dHref("https://remont-lab.online", "id1", OWN);
+    expect(v.startsWith("/vendor/planwalk/planwalk.html?plan=")).toBe(true);
+    expect(new URL(v, "https://x").searchParams.get("plan")).toBe(`https://remont-lab.online/api/trial/id1/plan?o=${OWN}`);
+    expect(startHref(OWN)).toBe(`/try?lang=ru&o=${OWN}`);
+  });
+  it("learn: подпись, без комментария — отказ; прежние виды — как были", () => {
+    expect(MARK_LABEL.learn).toBe("Комментарий для обучения");
+    expect(trialMarkIn.safeParse({ mark: "learn", comment: "  " }).success).toBe(false);
+    expect(trialMarkIn.safeParse({ mark: "learn", comment: "два окна" }).success).toBe(true);
+    expect(trialMarkIn.safeParse({ mark: "build" }).success).toBe(true);
+    const m = { id: 1, jobId: "j", mark: "learn", comment: "два окна", createdAt: T0, sheetSha: "s", reader: "etazhi", snapshot: null, snapshotSha: null, verdict: null, rules: [] } as TrialMarkRow;
+    expect(savedLine(m)).toContain("комментарий для обучения");
+  });
+  it("план от воркера: только plan.v1 с этажами и стенами", () => {
+    const plan = { version: 1, levels: [{ id: "L1", walls: [{ a: [0, 0], b: [1, 0] }], extra: 1 }], meta: { x: 1 } };
+    const ok = trialPlanIn.safeParse({ id: "a", plan });
+    expect(ok.success && ok.data.plan).toEqual(plan);                                   // лишние поля просмотрщика не срезаются
+    expect(trialPlanIn.safeParse({ id: "a", plan: { version: 2, levels: plan.levels } }).success).toBe(false);
+    expect(trialPlanIn.safeParse({ id: "a", plan: { version: 1, levels: [] } }).success).toBe(false);
+    expect(trialPlanIn.safeParse({ id: "a", plan: { version: 1, levels: [{ id: "L1", walls: [] }] } }).success).toBe(false);
   });
 });

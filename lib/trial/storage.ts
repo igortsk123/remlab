@@ -74,6 +74,34 @@ export async function openPreview(dir: string, name: string | null): Promise<{ h
   return openRegular(previewPath(dir, name));
 }
 
+/** Плоский план Этажей (plan.v1, кнопка «Посмотреть в 3D» на странице итога Э4): `<id>.plan.json` рядом с превью. Колонки в базе нет —
+ *  есть файл, есть кнопка; уходит вместе с результатом (`retention.ts`). */
+export const PLAN_NAME_RE = /^[A-Za-z0-9_-]{22}\.plan\.json$/;
+export const planName = (id: string) => `${id}.plan.json`;
+
+export function planPath(dir: string, id: string): string | null {
+  const name = planName(id);
+  if (!PLAN_NAME_RE.test(name)) return null;
+  const base = path.resolve(dir);
+  const full = path.resolve(base, name);
+  return path.dirname(full) === base ? full : null;
+}
+
+/** Записать план подменой (читатель не видит половину файла). */
+export async function writePlan(dir: string, id: string, text: string): Promise<void> {
+  const full = planPath(dir, id);
+  if (!full) throw new Error("bad plan name");
+  await fs.mkdir(path.dirname(full), { recursive: true });
+  const tmp = `${full}.${process.pid}.part`;
+  await fs.writeFile(tmp, text, { mode: 0o600 });
+  await fs.rename(tmp, full);
+}
+
+/** Открыть план на чтение — как `openInput` (без симлинков, только обычный файл). */
+export async function openPlan(dir: string, id: string): Promise<{ handle: fs.FileHandle; size: number } | null> {
+  return openRegular(planPath(dir, id));
+}
+
 async function openRegular(full: string | null): Promise<{ handle: fs.FileHandle; size: number } | null> {
   if (!full) return null;
   let handle: fs.FileHandle;

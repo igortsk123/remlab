@@ -10,7 +10,7 @@ import type { db } from "@/lib/db";
 import { TRIAL_STALE_HOURS, TRIAL_TOMBSTONE_DAYS, trialDir, trialFileHours, trialKeepSourceForTour, trialResultDays } from "@/lib/trial/config";
 import { removeBundles } from "@/lib/trial/bundle";
 import { terminalSet } from "@/lib/trial/sql";
-import { INPUT_NAME_RE, PREVIEW_NAME_RE, previewName, previewPath, removeInput } from "@/lib/trial/storage";
+import { INPUT_NAME_RE, PLAN_NAME_RE, PREVIEW_NAME_RE, planPath, previewName, previewPath, removeInput } from "@/lib/trial/storage";
 import { TOKEN_RE } from "@/lib/token";
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
@@ -40,7 +40,7 @@ async function orphans(tx: Tx, now: Date, dir: string): Promise<number> {
   const names = await fs.readdir(dir).catch(() => [] as string[]);
   const old: string[] = [];
   for (const n of names) {
-    if (!n.endsWith(".part") && !INPUT_NAME_RE.test(n) && !PREVIEW_NAME_RE.test(n)) continue;
+    if (!n.endsWith(".part") && !INPUT_NAME_RE.test(n) && !PREVIEW_NAME_RE.test(n) && !PLAN_NAME_RE.test(n)) continue;
     const st = await fs.lstat(path.join(dir, n)).catch(() => null);
     if (st && st.mtimeMs < now.getTime() - ORPHAN_AGE_MS) old.push(n);
   }
@@ -50,6 +50,12 @@ async function orphans(tx: Tx, now: Date, dir: string): Promise<number> {
     ? new Set((await q<{ name: string }>(tx, sql`select input_path as name from trial_jobs where input_path in (${list})
         union select preview_path from trial_jobs where preview_path in (${list})`)).map((r) => r.name))
     : new Set<string>();
+  // план Этажей (`<id>.plan.json`) колонки не имеет: свой, пока задание живо (не надгробие)
+  const planIds = old.filter((n) => PLAN_NAME_RE.test(n)).map((n) => n.slice(0, -".plan.json".length));
+  if (planIds.length) {
+    const alive = await q<{ id: string }>(tx, sql`select id from trial_jobs where status <> 'expired' and id in (${sql.join(planIds.map((i) => sql`${i}`), sql`, `)})`);
+    for (const r of alive) known.add(`${r.id}.plan.json`);
+  }
   let n = 0;
   for (const name of old) {
     if (known.has(name)) continue;
@@ -90,10 +96,12 @@ export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: t
   await tx.execute(sql`update trial_rebuilds r set listing_text = null from trial_jobs j
     where j.id = r.job_id and j.status = 'expired' and r.listing_text is not null`);
   let bundlesKept = 0;
-  for (const r of results) { // данные страницы и превью чертежа уходят вместе с результатом; не вышло — повторят `orphanBundleDirs`/`orphans`
+  for (const r of results) { // данные страницы, превью чертежа и план Этажей уходят вместе с результатом; не вышло — повторят `orphanBundleDirs`/`orphans`
     await removeBundles(dir, r.id, rm).catch(() => { bundlesKept++; });
     const pv = previewPath(dir, previewName(r.id));
     if (pv) await rm(pv, { force: true }).catch(() => undefined);
+    const pl = planPath(dir, r.id);
+    if (pl) await rm(pl, { force: true }).catch(() => undefined);
   }
   const tomb = await q<{ id: string }>(tx, sql`delete from trial_jobs where status = 'expired'
     and result_expires_at < ${new Date(now.getTime() - TRIAL_TOMBSTONE_DAYS * 86_400_000).toISOString()} returning id`);

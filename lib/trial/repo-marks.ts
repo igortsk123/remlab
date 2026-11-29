@@ -1,26 +1,29 @@
-// Отметки владельца к заданию пробы (T-try-etazhi-1; `db/init/040-trial-etazhi-marks.sql`): «можно строить» / «нужна правка» + комментарий.
+// Отметки владельца к заданию пробы (T-try-etazhi-1; `db/init/040-trial-etazhi-marks.sql`): «можно строить» / «нужна правка» + комментарий;
+// `learn` — «Комментарий для обучения» со страницы итога Э4 (С1, `041-trial-owner-marks-learn.sql`).
 // Поля читателя (лист, снимок, исход сторожа и правила) пишет СЕРВЕР из результата задания (`result.etazhi`) — тело запроса их не несёт.
 // Воркер DEV забирает несинхронизированные строки и пишет их в журнал владельца (`tools/floorplan/owner_marks.py`), потом подтверждает.
 
 import { sql } from "drizzle-orm";
-import { etazhiBlock, trialMarkRow, type TrialMarkRow } from "@/contracts/trial";
+import { etazhiBlock, trialMarkRow, type TrialMarkKind, type TrialMarkRow } from "@/contracts/trial";
 import { iso, jsonOf, rows } from "@/lib/trial/sql";
 
 type Row = {
   id: string; job_id: string; mark: string; comment: string; created_at: string; sheet_sha: string; reader: string;
-  snapshot: string | null; snapshot_sha: string | null; verdict: string | null; rules: unknown;
+  snapshot: string | null; snapshot_sha: string | null; verdict: string | null; rules: unknown; trace_run_id: string | null;
 };
-const COLS = sql`id, job_id, mark, comment, ${iso(sql`created_at`)} as created_at, sheet_sha, reader, snapshot, snapshot_sha, verdict, rules`;
+/** Номер записи прогона (запись шагов Э2): `result.traceRunId` задания (или `result.etazhi.traceRunId`); нет — null, строка журнала без номера. */
+const TRACE = sql`(select left(coalesce(j.result->>'traceRunId', j.result->'etazhi'->>'traceRunId'), 64) from trial_jobs j where j.id = trial_owner_marks.job_id)`;
+const COLS = sql`id, job_id, mark, comment, ${iso(sql`created_at`)} as created_at, sheet_sha, reader, snapshot, snapshot_sha, verdict, rules, ${TRACE} as trace_run_id`;
 
 const view = (r: Row): TrialMarkRow => trialMarkRow.parse({
   id: Number(r.id), jobId: r.job_id, mark: r.mark, comment: r.comment, createdAt: r.created_at, sheetSha: r.sheet_sha, reader: r.reader,
-  snapshot: r.snapshot, snapshotSha: r.snapshot_sha, verdict: r.verdict, rules: jsonOf(r.rules) ?? [],
+  snapshot: r.snapshot, snapshotSha: r.snapshot_sha, verdict: r.verdict, rules: jsonOf(r.rules) ?? [], traceRunId: r.trace_run_id ?? null,
 });
 
 export type AddMark = { ok: true; mark: TrialMarkRow } | { ok: false; error: "not_found" | "not_done" | "not_etazhi" };
 
 /** Новая отметка. Только у готового задания, прочитанного путём Этажей (в результате есть `etazhi`); читатель/снимок/исход — из результата. */
-export async function addMark(jobId: string, mark: "build" | "fix", comment: string): Promise<AddMark> {
+export async function addMark(jobId: string, mark: TrialMarkKind, comment: string): Promise<AddMark> {
   const [j] = await rows<{ status: string; etazhi: unknown }>(sql`select status, result->'etazhi' as etazhi from trial_jobs where id = ${jobId}`);
   if (!j) return { ok: false, error: "not_found" };
   if (j.status !== "done") return { ok: false, error: "not_done" };
