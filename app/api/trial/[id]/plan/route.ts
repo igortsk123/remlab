@@ -5,6 +5,8 @@ import { editKeyMatches, editKeyParam } from "@/lib/trial/edit-key";
 import { fail, validId } from "@/lib/trial/http";
 import { planTitle } from "@/lib/trial/owner-check";
 import { isOwnerRequest } from "@/lib/trial/owner-key";
+import { planForWalk } from "@/lib/trial/plan-current";
+import { latestBundle } from "@/lib/trial/repo-bundle";
 import { readPlan } from "@/lib/trial/repo-plan";
 
 export const runtime = "nodejs";
@@ -14,7 +16,8 @@ export const dynamic = "force-dynamic";
 // (`lib/trial/owner-key.ts`, ADR-0418) ИЛИ ключ правки агента `?k=` этого задания (кнопка «Пройтись в 3D» в туре); без ключей, без задания или без плана —
 // 404 как «нет такого», чужой `?k=` — 403. Просмотрщик берёт план по `?plan=<этот адрес>`.
 // Верхнее `name` плана (у агента — английское описание квартиры, его просмотрщик ставит заголовком) подменяется при отдаче на «План квартиры»
-// (`?lang=en` — «Apartment plan»; директор 29.11); файл `<id>.plan.json` не меняется. План ≤ 2 млн знаков (`TRIAL_PLAN_MAX`) — читается целиком.
+// (`?lang=en` — «Apartment plan»; директор 29.11); имя и площадь каждой комнаты — из текущей версии данных тура на языке `?lang` (одно с 2D, `plan-current.ts`,
+// T-try-brodilka-versiya); файл `<id>.plan.json` не меняется. План ≤ 2 млн знаков (`TRIAL_PLAN_MAX`) — читается целиком.
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
@@ -38,20 +41,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     await f.handle.close().catch(() => undefined);
   }
   const lang = new URL(req.url).searchParams.get("lang") === "en" ? "en" : "ru";
-  const body = withTitle(text, planTitle(lang));
+  // имена и площади комнат — из ТЕКУЩЕЙ версии данных тура, как в 2D (`plan-current.ts`); пакета ещё нет — план как лежит (только заголовок)
+  const latest = await latestBundle(id).catch(() => "not_ready" as const);
+  const body = planForWalk(text, typeof latest === "object" ? latest.json : null, lang, planTitle(lang));
   return new Response(body, { headers: {
     ...TRIAL_HEADERS, "Content-Type": "application/json; charset=utf-8", "Content-Length": String(Buffer.byteLength(body, "utf8")),
     "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow",
   } });
-}
-
-/** План с нашим заголовком; не объект JSON (не должно быть: файл пишет сервер из проверенного plan.v1) — как лежит. */
-function withTitle(text: string, title: string): string {
-  try {
-    const p = JSON.parse(text) as unknown;
-    if (!p || typeof p !== "object" || Array.isArray(p)) return text;
-    return JSON.stringify({ ...(p as Record<string, unknown>), name: title });
-  } catch {
-    return text;
-  }
 }
