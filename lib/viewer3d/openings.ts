@@ -11,7 +11,7 @@
 import * as THREE from "three";
 
 import type { Opening } from "@/contracts/apartment";
-import { openingIR, viewRooms, type IrBackdrop, type OpeningIR, type OpeningMaterial } from "@/lib/viewer3d/opening-ir";
+import { openingIR, viewRooms, VIEW_BACK_CM, type IrBackdrop, type OpeningIR, type OpeningMaterial } from "@/lib/viewer3d/opening-ir";
 import { WINDOW_VIEWS, windowView } from "@/lib/viewer3d/window-views";
 
 const CM = 0.01;
@@ -115,15 +115,39 @@ function viewMaterial(assetId: string, mirror = false): THREE.MeshBasicMaterial 
   return mat;
 }
 
-/** Плоскость вида за окном (`IrBackdrop`): своя часть картинки, лицом в комнату, на `back` см за стеной. */
-function backdropMesh(bd: IrBackdrop): THREE.Mesh {
-  const geo = new THREE.PlaneGeometry((bd.u1 - bd.u0) * CM, (bd.top - bd.bottom) * CM);
+/** Отступ от занятого соседней коробкой отрезка стены: картинка вида не доходит до неё на столько, см. */
+export const VIEW_BLOCK_MARGIN_CM = 1;
+
+/**
+ * Куски отрезка `[a, b]` вдоль стены, свободные от `blocked` (отрезки вдоль стены, занятые другими коробками комнаты —
+ * `rooms.ts:blockedAlong`), с отступом `VIEW_BLOCK_MARGIN_CM` от каждого. Без `blocked` — сам отрезок. Совсем короткие (<1 мм) отбрасываем.
+ */
+function freeSpans(a: number, b: number, blocked: [number, number][] | undefined): [number, number][] {
+  let spans: [number, number][] = [[a, b]];
+  for (const [lo, hi] of blocked ?? []) {
+    const bl = lo - VIEW_BLOCK_MARGIN_CM, bh = hi + VIEW_BLOCK_MARGIN_CM;
+    spans = spans.flatMap(([s0, s1]): [number, number][] => {
+      if (bh <= s0 || bl >= s1) return [[s0, s1]];
+      const out: [number, number][] = [];
+      if (bl > s0) out.push([s0, bl]);
+      if (bh < s1) out.push([bh, s1]);
+      return out;
+    });
+  }
+  return spans.filter(([s0, s1]) => s1 - s0 > 0.1);
+}
+
+/** Плоскость вида за окном (`IrBackdrop`): своя часть картинки, лицом в комнату, на `back` см за стеной. `[a, b]` — кусок плоскости вдоль стены
+ *  (по умолчанию вся); картинка на нём — та же точка в той же точке стены, что у целой плоскости. */
+function backdropMesh(bd: IrBackdrop, [a, b]: [number, number] = [bd.u0, bd.u1]): THREE.Mesh {
+  const geo = new THREE.PlaneGeometry((b - a) * CM, (bd.top - bd.bottom) * CM);
   const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const ku = (bd.uv.u1 - bd.uv.u0) / (bd.u1 - bd.u0);
   for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, bd.uv.u0 + uv.getX(i) * (bd.uv.u1 - bd.uv.u0), bd.uv.v0 + uv.getY(i) * (bd.uv.v1 - bd.uv.v0));
+    uv.setXY(i, bd.uv.u0 + (a + uv.getX(i) * (b - a) - bd.u0) * ku, bd.uv.v0 + uv.getY(i) * (bd.uv.v1 - bd.uv.v0));
   }
   const m = new THREE.Mesh(geo, viewMaterial(bd.assetId));
-  m.position.set(((bd.u0 + bd.u1) / 2) * CM, ((bd.bottom + bd.top) / 2) * CM, -bd.back * CM);
+  m.position.set(((a + b) / 2) * CM, ((bd.bottom + bd.top) / 2) * CM, -bd.back * CM);
   m.name = "window-view";
   return m;
 }
@@ -138,9 +162,11 @@ function backdropMesh(bd: IrBackdrop): THREE.Mesh {
 const SKIRT_U_CM = 1000;
 const SKIRT_V_CM = 300;
 const SKIRT_GAP_CM = 1;
-function skirtMesh(bd: IrBackdrop, index: number): THREE.Mesh {
+/** На какой глубине за стеной (см от линии стены наружу) стоят плоскость вида и кайма `n` проёмов этой стены: от плоскости до самой дальней каймы. */
+export const viewDepthSpan = (n: number): [number, number] => [VIEW_BACK_CM, VIEW_BACK_CM + SKIRT_GAP_CM + 0.5 * Math.max(0, n - 1)];
+function skirtMesh(bd: IrBackdrop, index: number, [u0, u1]: [number, number]): THREE.Mesh {
   const ku = (bd.uv.u1 - bd.uv.u0) / (bd.u1 - bd.u0), kv = (bd.uv.v1 - bd.uv.v0) / (bd.top - bd.bottom);
-  const u0 = bd.u0 - SKIRT_U_CM, u1 = bd.u1 + SKIRT_U_CM, bottom = bd.bottom - SKIRT_V_CM, top = bd.top + SKIRT_V_CM;
+  const bottom = bd.bottom - SKIRT_V_CM, top = bd.top + SKIRT_V_CM;
   const geo = new THREE.PlaneGeometry((u1 - u0) * CM, (top - bottom) * CM);
   const uv = geo.attributes.uv as THREE.BufferAttribute;
   for (let i = 0; i < uv.count; i++) {
@@ -153,10 +179,11 @@ function skirtMesh(bd: IrBackdrop, index: number): THREE.Mesh {
   return m;
 }
 
-/** Меши проёма из его описания (`opening-ir.ts`) — те же коробки, что получает серверный кадр. */
-export function meshesFromIR(ir: OpeningIR): THREE.Group {
+/** Меши проёма из его описания (`opening-ir.ts`) — те же коробки, что получает серверный кадр. `blocked` — отрезки вдоль стены, где за ней
+ *  стоит другая коробка комнаты: плоскость вида (и кайма, `buildOpenings`) туда не заходит (`freeSpans`). */
+export function meshesFromIR(ir: OpeningIR, blocked?: [number, number][]): THREE.Group {
   const g = new THREE.Group();
-  if (ir.backdrop) g.add(backdropMesh(ir.backdrop));
+  if (ir.backdrop) for (const s of freeSpans(ir.backdrop.u0, ir.backdrop.u1, blocked)) g.add(backdropMesh(ir.backdrop, s));
   const groups = new Map<string, THREE.Group>();
   for (const [name, gr] of Object.entries(ir.groups)) {
     const sub = new THREE.Group();
@@ -187,6 +214,10 @@ export interface OpeningVisualOpts {
   /** Без картинки вида за проёмами: за стеной балкон (`outdoor.ts`), через окно и дверь видна сама сцена — плита, ограждение,
    *  панорама вокруг дома (T-20261111-20/2; картинка в 30 см за окном закрывала балкон). */
   noView?: boolean;
+  /** Отрезки вдоль стены `[от, до]` (оси проёмов), за которыми стоит другая коробка комнаты (ядро или пристройка): плоскость вида и
+   *  кайма за окном туда не заходят — иначе «картинка улицы» встаёт внутри соседней коробки и закрывает её (T-try-okno-p1).
+   *  Считает `rooms.ts:blockedAlong`; не задано — как раньше. */
+  blocked?: [number, number][];
 }
 
 /** Полотно закрыто: все двери закрыты (комната без соседей), проём — вход по флагу `isEntrance`, или стена входа по прежней
@@ -205,8 +236,8 @@ export function buildOpenings(openings: Opening[], side: string, opts: OpeningVi
       wallHeightCm: opts.heightCm, entrance: closedLeaf(o, side, opts),
       view: opts.noView ? undefined : { assetId: id, horizon01: view.horizon01, aspect: view.aspect }, viewRoomLo: rooms[i]!.lo, viewRoomHi: rooms[i]!.hi,
     });
-    const m = meshesFromIR(ir);
-    if (ir.backdrop) m.add(skirtMesh(ir.backdrop, i));
+    const m = meshesFromIR(ir, opts.blocked);
+    if (ir.backdrop) for (const s of freeSpans(ir.backdrop.u0 - SKIRT_U_CM, ir.backdrop.u1 + SKIRT_U_CM, opts.blocked)) m.add(skirtMesh(ir.backdrop, i, s));
     g.add(m);
   });
   return g;
