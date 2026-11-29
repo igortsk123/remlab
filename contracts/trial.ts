@@ -550,7 +550,7 @@ export const trialKomnatySajt = z.object({
 export type TrialKomnatySajt = z.infer<typeof trialKomnatySajt>;
 /** Документ экрана Э2 (`komnaty_tablica.ekran`, v=1): заголовок и столбцы по TG 1965, строка на комнату, общая (всегда жёлтая), переспросы строкой;
  *  `sajt` дописывает воркер (`worker.py:send_komnaty`), когда числа взяты с сайта по ссылке Этажей в тексте объявления. */
-export const trialKomnatyDoc = z.object({
+const komnatyEkran = z.object({
   v: z.literal(1),
   title: z.array(z.string().max(200)).max(4),
   cols: z.array(z.string().max(40)).max(4),
@@ -574,6 +574,17 @@ export const trialKomnatyDoc = z.object({
   refusal: z.object({ put: z.string().max(40) }).nullable().optional(),
   /** T-gemini-labels8b (ответ 98б): сколько целых квартир на листе (Gemini labels8b `apartments`; старый ответ — 1). ≥ 2 — страница пишет «несколько квартир». */
   apartments: z.number().int().min(1).max(20).optional(),
+});
+/** Квартир на листе, между которыми человек выбирает на Э2 (`kvartira-vybor.json: variantov_max`); больше — только строка «несколько квартир». */
+export const KOMNATY_KVARTIR_MAX = 4;
+const kvartiraNomer = z.number().int().min(1).max(20);
+export const trialKomnatyDoc = komnatyEkran.extend({
+  /** Совет 106 § 3.4: на листе 2–4 целых квартиры — экран КАЖДОЙ (`try_etazhi.s_variantami`; та же сборка, без новых вызовов модели), `summa` — сумма
+   *  комнат по листу, м². Страница переключает их без ожидания; номера строк `n` — внутри своей квартиры. Нет — переключателя нет. */
+  kvartiry: z.array(z.object({ apt: kvartiraNomer, summa: z.number().nonnegative().max(10_000).nullable(), doc: komnatyEkran }))
+    .min(2).max(KOMNATY_KVARTIR_MAX).optional(),
+  /** Квартира, взятая по умолчанию (её экран — сам документ): ближе к общей из объявления (`try_etazhi.odna_kvartira`). */
+  kvartira: kvartiraNomer.optional(),
   /** задание Gemini таблицы комнат (владельцу): сервер вынимает при приёме, в сохранённом документе поля нет (`repo-zadaniya.ts`) */
   zadaniya: trialZadaniya.optional(),
 });
@@ -601,6 +612,8 @@ export const trialKomnatyGoIn = z.object({
   pravki: z.array(trialKomnatyPravka).max(200).default([]),
   /** Комментарий человека (поле появляется при `manyApts`): дословно в приписку Opus, кодом не разбирается (98б § 5 п.1). */
   comment: z.string().trim().max(KOMNATY_COMMENT_MAX).optional(),
+  /** Квартира, выбранная переключателем (есть у документа `kvartiry`): правки — к строкам её экрана, сборка строит её (`worker.py` → `komnaty-kvartira.txt`). */
+  kvartira: kvartiraNomer.optional(),
 });
 export type TrialKomnatyGoIn = z.infer<typeof trialKomnatyGoIn>;
 /** Шаг вызова модели — поля `generation_steps` (воркер собирает `tools/floorplan/try_trace.py`; ключей и картинок base64 там нет). */
@@ -626,7 +639,7 @@ export const trialWorkerTraceIn = z.object({
 export type TrialWorkerTraceIn = z.infer<typeof trialWorkerTraceIn>;
 /** Что получает воркер при claim (С1): + таблица комнат — `go` с правками после «Далее», иначе null (задание с `wait` не отдаётся). */
 export type TrialClaimedS1 = TrialClaimed & {
-  komnaty: { state: "go" | null; pravki: TrialKomnatyPravka[]; comment?: string };
+  komnaty: { state: "go" | null; pravki: TrialKomnatyPravka[]; comment?: string; kvartira?: number };
 };
 /** Вид страницы (С1): + экран Э2 (`wait` — таблица и «Далее», `go` — «Строим план») и номер записи шагов (`/trace N`, Э4). */
 export const trialJobViewS1 = trialJobView.extend({

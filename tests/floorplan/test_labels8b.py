@@ -358,6 +358,64 @@ def test_skvoznoj_vybor_cheloveka_iz_fajla(tmp_path, sheet, monkeypatch, capsys)
     assert 'на листе 2 квартир, взята 1: выбрал человек; по умолчанию была бы 2' in capsys.readouterr().out
 
 
+def _e2_i_daleye(tmp_path, sheet, monkeypatch, vybor: str | None):
+    """Э2 (фаза komnaty) с двумя квартирами → документ экрана; затем «Далее» (фаза build в той же папке) с выбором человека из файла воркера."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_razbor', lambda ctx, src: None)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    lf = tmp_path / 'listing.txt'
+    lf.write_text('Общая площадь 25 м²', encoding='utf-8')
+    ch = {**TPP.T.fake_chain(tmp_path, plan=TPP.T.PLAN), 'labels6': lambda ctx: _dve()}
+    a = TPP.T.job_args(tmp_path, sheet, listing_file=str(lf), phase='komnaty')
+    assert te.run_job(a, ch) == 0
+    wd = Path(a.workdir)
+    doc = json.loads((wd / te.EKRAN_FILE).read_text(encoding='utf-8'))
+    (wd / 'komnaty-pravki.json').write_text('[]', encoding='utf-8')
+    if vybor is not None:
+        (wd / te.KVARTIRA_FAJL).write_text(vybor, encoding='utf-8')
+    assert te.run_job(TPP.T.job_args(tmp_path, sheet, listing_file=str(lf), phase='build'), ch) == 0
+    return doc, json.loads((wd / 'komnaty.json').read_text(encoding='utf-8'))
+
+
+def _imena(rows):
+    return [(r['n'], r['name']) for r in rows]
+
+
+def test_e2_pereklyuchatel_i_vybor_kvartiry(tmp_path, sheet, monkeypatch):
+    """Документ Э2 несёт экран КАЖДОЙ квартиры (`kvartiry`) и квартиру по умолчанию (`kvartira`); экран по умолчанию = сам документ.
+    Человек выбрал 1 → сборка после «Далее» строит таблицу квартиры 1 с теми же номерами строк, что на её экране (правки идут к ним)."""
+    doc, kom = _e2_i_daleye(tmp_path, sheet, monkeypatch, '1')
+    assert doc['kvartira'] == 2 and [k['apt'] for k in doc['kvartiry']] == [1, 2] and [k['summa'] for k in doc['kvartiry']] == [29.9, 25.5]
+    ek = {k['apt']: k['doc'] for k in doc['kvartiry']}
+    assert _imena(ek[2]['rows']) == _imena(doc['rows']) and ek[2]['total'] == doc['total']
+    assert all('kvartiry' not in d and 'zadaniya' not in d and d['v'] == doc['v'] for d in ek.values())
+    assert {r['apt'] for r in ek[1]['rows'] if 'apt' in r} == {1} and {r['apt'] for r in ek[2]['rows'] if 'apt' in r} == {2}
+    assert kom['kvartira']['vzyata'] == 1
+    assert [(s['nomer'], s['nazvanie']) for s in kom['stroki']] == _imena(ek[1]['rows'])
+
+
+def test_minus_e2_bez_vybora_kvartira_po_umolchaniyu(tmp_path, sheet, monkeypatch):
+    """−контроль: «Далее» без выбора (файл пустой — старый воркер / человек не трогал) — таблица квартиры по умолчанию, как до кнопки."""
+    doc, kom = _e2_i_daleye(tmp_path, sheet, monkeypatch, '')
+    assert kom['kvartira']['vzyata'] == 2 and 'выбрал' not in kom['kvartira']['prichina']
+    assert [(s['nomer'], s['nazvanie']) for s in kom['stroki']] == _imena(doc['rows'])
+
+
+def test_minus_odna_kvartira_pereklyuchatelya_net(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    one = {**_dve(), 'rooms': _dve()['rooms'][:2], 'apartments': 1}
+    a = TPP.T.job_args(tmp_path, sheet, phase='komnaty')
+    assert te.run_job(a, {**TPP.T.fake_chain(tmp_path), 'labels6': lambda ctx: one}) == 0
+    doc = json.loads((Path(a.workdir) / te.EKRAN_FILE).read_text(encoding='utf-8'))
+    assert 'kvartiry' not in doc and 'kvartira' not in doc
+
+
+def test_s_variantami_bez_variantov_kak_est():
+    d = {'v': 1, 'rows': []}
+    assert te.s_variantami(d, None) == {'v': 1, 'rows': []} and te.s_variantami(d, {'varianty': []}) == {'v': 1, 'rows': []}
+
+
 def _vhod_sverki(wd, **kw):
     src, kv = te.odna_kvartira(_dve(), 'Общая площадь 25 м²')
     vhod = {'src': src, 'chitatel': 'labels6-try', 'pp': None, 'person_text': '', 'listing_text': 'Общая площадь 25 м²',
@@ -372,6 +430,20 @@ def test_sverka_peresobiraet_varianty(tmp_path):
     var = json.loads((tmp_path / te.VARIANTY_FILE).read_text(encoding='utf-8'))
     assert [v['apt'] for v in var['varianty']] == [1, 2] and {v['tab']['sverka'] for v in var['varianty']} == {'sboj'}
     assert json.loads((tmp_path / 'komnaty.json').read_text(encoding='utf-8'))['kvartira']['vzyata'] == 2
+    doc = json.loads((tmp_path / te.EKRAN_FILE).read_text(encoding='utf-8'))            # экран, что сверка шлёт на сайт, — с переключателем
+    assert doc['kvartira'] == 2 and [k['apt'] for k in doc['kvartiry']] == [1, 2]
+
+
+def test_sverka_sboj_variantov_pereklyuchatel_ostaetsya(tmp_path, monkeypatch):
+    """Пересборка вариантов упала — переключатель с прежнего экрана не пропадает (сверка служебная)."""
+    _vhod_sverki(tmp_path)
+    te.run_sverka(tmp_path, lambda: None, None, wait_s=1, poll_s=0.01)                     # первый экран — с переключателем
+    was = json.loads((tmp_path / te.EKRAN_FILE).read_text(encoding='utf-8'))
+    _vhod_sverki(tmp_path)                                                                 # сверка снова идёт
+    monkeypatch.setattr(te, 'varianty_kvartir', lambda *a, **kw: 1 / 0)
+    sent = []
+    assert 'пометка снята' in te.run_sverka(tmp_path, lambda: None, lambda d: (sent.append(d), 200)[1], wait_s=1, poll_s=0.01)
+    assert sent[0]['kvartiry'] == was['kvartiry'] and sent[0]['kvartira'] == 2
 
 
 def test_minus_sverka_bez_vseh_kvartir_variantov_net(tmp_path):

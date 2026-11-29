@@ -143,6 +143,9 @@ const en = {
     // несколько квартир на листе (T-pravila-98-dobavki, 98б § 5 п.2): строка-просьба и поле комментария под таблицей
     manyApts: "The plan may show several apartments — leave a comment on how to find yours",
     manyAptsLabel: "Comment", manyAptsPlaceholder: "For example: the flat on the left, outlined in red",
+    // переключатель квартир (совет 106 § 3.4): на листе 2–4 целых квартиры — таблица каждой, выбранная строится
+    manyAptsVybor: (n: number) => `The plan shows ${n} apartments — pick yours, or describe in the comment how to find it`,
+    kvartiraN: (n: number) => `Apartment ${n}`, kvartiryLabel: "Your apartment",
     sajtHar: "listing details", sajtOpis: "description",
   },
   // Экран отказа «не план» (T-try-ne-plan; текст и кнопки — владелец TG 2253): код листа и читатель оба сказали «не план»
@@ -245,6 +248,8 @@ const ru: TrialText = {
     sajtTotal: "общая", sajtLiving: "жилая", sajtKitchen: "кухня",
     manyApts: "Возможно, на планировке несколько квартир — оставьте комментарий, как найти вашу",
     manyAptsLabel: "Комментарий", manyAptsPlaceholder: "Например: квартира слева, обведена красным",
+    manyAptsVybor: (n: number) => `На планировке ${n} ${ruPlural(n, "квартира", "квартиры", "квартир")} — выберите вашу или опишите в комментарии, как её найти`,
+    kvartiraN: (n: number) => `Квартира ${n}`, kvartiryLabel: "Ваша квартира",
     sajtHar: "характеристики", sajtOpis: "описание",
   },
   notPlan: {

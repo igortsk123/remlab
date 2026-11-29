@@ -49,9 +49,17 @@ export function pravkiFit(doc: TrialKomnatyDoc | null, pravki: TrialKomnatyPravk
   return pravki.every((p) => (p.stroka === "obshchaya" ? p.pole === "ploshchad" : rows.has(p.stroka)) && KOMNATY_POLYA.includes(p.pole));
 }
 
+/** Экран, к строкам которого относятся правки «Далее» (совет 106 § 3.4): квартира не выбрана — сам документ; выбрана — экран этой квартиры из
+ *  `kvartiry`. Выбрана, а такой нет (переключателя не было, чужой номер) — null: «Далее» отвечает 422, сборка не строит квартиру, которой человек не видел. */
+export function fitDocOf(doc: TrialKomnatyDoc | null, kvartira: number | undefined): TrialKomnatyDoc | null {
+  if (kvartira === undefined) return doc;
+  return doc?.kvartiry?.find((v) => v.apt === kvartira)?.doc ?? null;
+}
+
 export type KomnatyGo = { ok: true; repeated: boolean } | { ok: false; status: number; error: string };
 
-/** «Далее»: 404 нет · 410 снято · 403 ключ не тот · 409 `not_waiting` (таблицы нет / уже строим с другой отправкой) · 422 правка не к строке. */
+/** «Далее»: 404 нет · 410 снято · 403 ключ не тот · 409 `not_waiting` (таблицы нет / уже строим с другой отправкой) · 422 правка не к строке
+ *  (`bad_row`) или квартиры нет на экране (`bad_kvartira`). */
 export async function goKomnaty(id: string, inp: TrialKomnatyGoIn): Promise<KomnatyGo> {
   const [j] = await rows<{ edit_key_hash: string | null; status: string; komnaty_state: string | null; komnaty: unknown; komnaty_pravki: unknown }>(
     sql`select edit_key_hash, status, komnaty_state, komnaty, komnaty_pravki from trial_jobs where id = ${id}`);
@@ -61,8 +69,11 @@ export async function goKomnaty(id: string, inp: TrialKomnatyGoIn): Promise<Komn
   const prior = j.komnaty_pravki == null ? null : jsonOf<{ request_id?: string }>(j.komnaty_pravki);
   if (j.komnaty_state === "go") return prior?.request_id === inp.request_id ? { ok: true, repeated: true } : { ok: false, status: 409, error: "not_waiting" };
   if (j.komnaty_state !== "wait") return { ok: false, status: 409, error: "not_waiting" };
-  if (!pravkiFit(j.komnaty == null ? null : jsonOf<TrialKomnatyDoc>(j.komnaty), inp.pravki)) return { ok: false, status: 422, error: "bad_row" };
-  const body = JSON.stringify({ request_id: inp.request_id, pravki: inp.pravki, ...(inp.comment ? { comment: inp.comment } : {}) });
+  const fit = fitDocOf(j.komnaty == null ? null : jsonOf<TrialKomnatyDoc>(j.komnaty), inp.kvartira);
+  if (inp.kvartira !== undefined && !fit) return { ok: false, status: 422, error: "bad_kvartira" };
+  if (!pravkiFit(fit, inp.pravki)) return { ok: false, status: 422, error: "bad_row" };
+  const body = JSON.stringify({ request_id: inp.request_id, pravki: inp.pravki, ...(inp.comment ? { comment: inp.comment } : {}),
+    ...(inp.kvartira !== undefined ? { kvartira: inp.kvartira } : {}) });
   const r = await rows<{ id: string }>(sql`update trial_jobs set komnaty_state = 'go', komnaty_pravki = ${body}::jsonb, komnaty_at = now(),
       komnaty_go_at = coalesce(komnaty_go_at, now()), next_run_at = now() where id = ${id} and komnaty_state = 'wait' and status = 'queued' returning id`);
   return r.length ? { ok: true, repeated: false } : { ok: false, status: 409, error: "not_waiting" };
