@@ -6,18 +6,21 @@ import { landingText } from "@/components/trial/landing-text";
 import { WaitCard, type WaitStep } from "@/components/trial/WaitCard";
 import l from "@/components/trial/landing.module.css";
 import { textOf, type TrialLang } from "@/lib/trial/i18n";
+import { etazhiTitle, type EtazhiKey } from "@/lib/trial/steps";
 
-const SAMPLE: Pick<WaitStep, "key" | "state" | "at">[] = [
-  { key: "a", state: "done", at: "0:04" },
-  { key: "b", state: "done", at: "0:51" },
-  { key: "c", state: "done", at: "1:18" },
-  { key: "d", state: "run", at: "…" },
-  { key: "e", state: "next" },
+// Образец — те же шаги и тексты, что на экране задания (`lib/trial/steps.ts:ETAZHI_TITLES`); время — по часам системы, без времени у таблицы
+const SAMPLE: (Pick<WaitStep, "state" | "at"> & { key: EtazhiKey })[] = [
+  { key: "received", state: "done", at: "0:00" },
+  { key: "read", state: "done", at: "0:38" },
+  { key: "table", state: "done" },
+  { key: "build", state: "run", at: "…" },
+  { key: "ready", state: "next" },
 ];
 
 export function LandingWaiting({ lang }: { lang: TrialLang }) {
   const t = landingText(lang).waiting;
-  const steps: WaitStep[] = SAMPLE.map((s, i) => ({ ...s, title: t.steps[i]![0], sub: t.steps[i]![1] || undefined }));
+  const subs: Partial<Record<EtazhiKey, string>> = t.subs;
+  const steps: WaitStep[] = SAMPLE.map((s) => ({ ...s, title: etazhiTitle(s.key, lang), sub: subs[s.key] }));
   return (
     <section className={l.alt} id="waiting">
       <div className={`${l.wrap} ${l.waitGrid}`}>
@@ -26,7 +29,7 @@ export function LandingWaiting({ lang }: { lang: TrialLang }) {
           <p className={l.lead}>{t.lead}</p>
         </div>
         <div inert style={{ display: "contents" }}>
-          <WaitCard text={textOf(lang).wait} timer="01:42" progress={0.68} note={t.note} steps={steps}>
+          <WaitCard text={textOf(lang).wait} timer="01:10" progress={0.68} note={t.note} steps={steps}>
             <div className={l.ready}><b>{t.ready}</b></div>
             <div className={l.links}>
               <div><a className={`${l.btn} ${l.btnPrimary}`} href="#example">{t.open}</a></div>

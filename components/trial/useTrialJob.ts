@@ -84,6 +84,30 @@ export function useElapsed(state: JobState): number {
   return running ? state.job.elapsedSec + (performance.now() - state.at) / 1000 : state.job.elapsedSec;
 }
 
+// Метка «таблица комнат показана» (секунды от загрузки): время, пока таблица у человека, в таймер не входит (`lib/trial/steps.ts:pauseOf`).
+// Сервер момент показа не отдаёт — ставим по тому опросу, на котором страница САМА увидела переход в «ждёт Далее» (до него видела другое состояние);
+// страницу открыли уже на таблице — метки нет, `pauseOf` возьмёт начало последней стадии первого захода. Живёт во вкладке (sessionStorage).
+const markKey = (id: string) => `remlab-trial-tbl:${id}`;
+export function useTableMark(id: string, state: JobState): number | null {
+  const [mark, setMark] = useState<number | null>(null);
+  const seenOther = useRef(false);
+  useEffect(() => {
+    try {
+      const v = Number(sessionStorage.getItem(markKey(id)));
+      if (Number.isFinite(v) && v > 0) setMark(v);
+    } catch { /* нет хранилища — без метки */ }
+  }, [id]);
+  useEffect(() => {
+    if (state.kind !== "ok") return;
+    if (state.job.komnaty?.state !== "wait") { seenOther.current = true; return; }
+    if (!seenOther.current || mark !== null) return;
+    const v = state.job.elapsedSec;
+    setMark(v);
+    try { sessionStorage.setItem(markKey(id), String(v)); } catch { /* нет хранилища */ }
+  }, [state, mark, id]);
+  return mark;
+}
+
 // Имя файла для строки «Plan received» (как в макете): сервер его не отдаёт, помним в этой вкладке. Хранилище может
 // быть недоступно (приватный режим) — тогда строки просто нет.
 const fileKey = (id: string) => `remlab-trial-file:${id}`;

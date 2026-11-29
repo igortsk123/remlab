@@ -46,8 +46,8 @@ const en = {
   },
   waiting: {
     h2: "While we finish the tour", lead: "The 3D opens first, furniture and the image follow.",
-    steps: [["Plan received", "floorplan-flat-215.pdf"], ["Rooms and sizes read", "7 rooms · 77.2 m²"], ["3D ready", ""],
-      ["Furnishing living room and bedrooms", ""], ["AI image of the living room", ""]] as Pair[],
+    // названия шагов образца — из `lib/trial/steps.ts:ETAZHI_TITLES` (один источник с экраном /try/<id>); здесь только подписи под ними
+    subs: { received: "floorplan-flat-215.pdf", table: "7 rooms · 77.2 m²" },
     note: "Times vary by floor plan", ready: "Your links are ready", open: "Open your link", buyer: "Buyer link",
     phTitle: "AI image loading…", phText: "it'll appear here",
     mailTitle: "Rather not wait?", mailText: "We'll email you the links.", mailPh: "you@agency.co.uk", mailLabel: "Email", mailBtn: "Email me",
@@ -112,8 +112,7 @@ const ru: LandingText = {
   },
   waiting: {
     h2: "Пока мы доделываем тур", lead: "Сначала откроется 3D, мебель и картинка появятся следом.",
-    steps: [["План получен", "floorplan-flat-215.pdf"], ["Комнаты и размеры прочитаны", "7 комнат · 77,2 м²"], ["3D готово", ""],
-      ["Расставляем мебель в гостиной и спальнях", ""], ["AI-картинка гостиной", ""]],
+    subs: { received: "floorplan-flat-215.pdf", table: "7 комнат · 77,2 м²" },
     note: "Время зависит от плана", ready: "Ваши ссылки готовы", open: "Открыть вашу ссылку", buyer: "Ссылка для покупателя",
     phTitle: "AI-картинка загружается…", phText: "появится здесь",
     mailTitle: "Не хотите ждать?", mailText: "Пришлём ссылки на почту.", mailPh: "you@agency.ru", mailLabel: "Почта", mailBtn: "Прислать",

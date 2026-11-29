@@ -69,14 +69,14 @@ describe("строка итога", () => {
 });
 
 describe("ход при чтении путём Этажей", () => {
-  it("четыре шага: получен → читается → проверяется → готово; прежний путь — прежние три", () => {
-    expect(stepsOf(job(), "ru").map((s) => s.title)).toEqual(["План получен", "Лист читается", "Ответ проверяется", "3D готово"]);
+  it("шаги (T-try-taimer-shagi): получен → читается → таблица → 3D строится → проверяется → готово; прежний путь — прежние три", () => {
+    expect(stepsOf(job(), "ru").map((s) => s.title)).toEqual(["План получен", "Лист читается", "Таблица размеров — ваша очередь", "3D-план строится", "Ответ проверяется", "Готово"]);
     expect(stepsOf(job({ reader: "legacy" }), "ru")).toHaveLength(3);
   });
-  it("состояния: в очереди — читается впереди; labels — читается; walls — проверяется; готово — все готовы", () => {
+  it("состояния: в очереди — читается впереди; labels — читается; walls — проверяется; готово — все готовы (без таблицы её шагов у готового нет)", () => {
     const st = (j: TrialJobView) => stepsOf(j, "en").map((s) => s.state);
-    expect(st(job())).toEqual(["done", "next", "next", "next"]);
-    expect(st(job({ status: "running", stage: "labels", stages: [{ stage: "raster", at: at(2) }, { stage: "labels", at: at(9) }] }))).toEqual(["done", "run", "next", "next"]);
+    expect(st(job())).toEqual(["done", "next", "next", "next", "next", "next"]);
+    expect(st(job({ status: "running", stage: "labels", stages: [{ stage: "raster", at: at(2) }, { stage: "labels", at: at(9) }] }))).toEqual(["done", "run", "next", "next", "next", "next"]);
     expect(st(job({ status: "running", stage: "walls", stages: [{ stage: "raster", at: at(2) }, { stage: "walls", at: at(80) }] }))).toEqual(["done", "done", "run", "next"]);
     expect(st(job({ status: "done", stage: "done", finishedAt: at(120), stages: [{ stage: "raster", at: at(2) }, { stage: "walls", at: at(80) }, { stage: "done", at: at(120) }] })))
       .toEqual(["done", "done", "done", "done"]);

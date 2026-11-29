@@ -43,9 +43,10 @@ function useSummary(id: string, version: number, k: string | null): Summary | nu
   return sum;
 }
 
-type Props = { id: string; job: TrialJobView; lang: TrialLang; steps: WaitStep[]; refresh?: () => void };
+/** `workSec` — время работы системы (без времени у таблицы комнат); не передано — все секунды с загрузки. */
+type Props = { id: string; job: TrialJobView; lang: TrialLang; steps: WaitStep[]; workSec?: number; refresh?: () => void };
 
-export function TrialResult({ id, job, lang, steps, refresh }: Props) {
+export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
   const t = textOf(lang);
   // ключ правки агента едет из его ссылки `/try/<id>?k=…` в тур — без него «Обустроить» на странице нет (только просмотр)
   const k = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("k");
@@ -71,9 +72,10 @@ export function TrialResult({ id, job, lang, steps, refresh }: Props) {
     return () => clearTimeout(go);
   }, [href, ask]);
 
-  const note = [t.done.readyIn(clock(job.elapsedSec)), sum?.rooms ? t.done.rooms(sum.rooms) : null].filter(Boolean).join(" · ");
+  const worked = workSec ?? job.elapsedSec;
+  const note = [t.done.readyIn(clock(worked)), sum?.rooms ? t.done.rooms(sum.rooms) : null].filter(Boolean).join(" · ");
   return (
-    <WaitCard text={t.wait} title={t.done.title} heading testId="trial-done" timer={timer(job.elapsedSec)} progress={1} note={note} steps={steps}>
+    <WaitCard text={t.wait} title={t.done.title} heading testId="trial-done" timer={timer(worked)} progress={1} note={note} steps={steps}>
       {!ask && sum && !sum.scaleOk ? <p className={s.warn}><b>{t.done.scaleTitle}</b> {t.done.scaleText}</p> : null}
       {!ask && sum?.scaleArea ? <p className={s.note} data-testid="trial-scale-area">{t.done.scaleArea}</p> : null}
       {plated && k ? <AreasPlate id={id} k={k} lang={lang} job={job} onSent={refresh} />
