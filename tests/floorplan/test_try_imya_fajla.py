@@ -118,7 +118,7 @@ def bez_modeli(monkeypatch):
     zvali = []
     monkeypatch.setattr(KT, 'razbor', lambda *a, **k: zvali.append(a[0]) or {'otvet': {}, 'model': 'm', 'versiya': '1', 'usd': 0.0, 'sec': 0.1,
                                                                              'json_ok': True})
-    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: None)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
     return zvali
 
 
