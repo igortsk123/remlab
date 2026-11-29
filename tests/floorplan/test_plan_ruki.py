@@ -289,6 +289,7 @@ def test_job_storona_v_plan_i_3d(tmp_path, sheet, monkeypatch):
     res, pc, wd = _run(tmp_path, sheet, monkeypatch, p, kom([row(0, 'A', 20.0, dlina=C(round(w + 0.4, 3))), row(1, 'B', 12.0)]))
     r0 = next(r for r in res['panels'][0]['rooms'] if r['id'] == 'p0-r0')
     assert r0['ruki']['status'] == 'primeneno' and r0['ruki']['tekst'].startswith('по вашим цифрам') and r0['bbox']['w'] == pytest.approx(540.0)
+    assert r0['ruki']['tekst_en'].startswith('per your figures (the plan had ')              # try_etazhi кладёт и EN (совет 107 § 1)
     assert 'ruki_primeneno' in res['flags'] and 'scale_po_cheloveku' not in res['flags']
     assert json.loads(pc.read_text(encoding='utf-8')) == json.loads(pc.with_name('plan-ruki.json').read_text(encoding='utf-8'))   # кнопка 3D — по правке
     assert json.loads(pc.with_name('plan-clean.do-ruki.json').read_text(encoding='utf-8')) == p
