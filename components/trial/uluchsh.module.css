@@ -21,7 +21,7 @@
 @media (min-width: 768px) { .pair { grid-template-columns: 1fr 1fr; gap: 18px; } }
 .pair figure { margin: 0; min-width: 0; }
 .pair figcaption { font-size: 13px; font-weight: 600; color: var(--color-text-tertiary); margin-bottom: 6px; }
-.pair a { display: block; }
+.pair a, .picBtn { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .pair img { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; background: #fff;
   border: 1px solid var(--color-border-secondary); border-radius: 8px; }
 .none { margin: 0; padding: 24px 12px; text-align: center; font-size: 14px; color: var(--color-text-tertiary); border: 1px dashed var(--color-border-secondary); border-radius: 8px; }

@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { newRequestId } from "@/components/trial/SizesBox";
+import { OwnerSteps } from "@/components/trial/StepTools";
 import { UluchshatelBanner } from "@/components/trial/UluchshatelModal";
 import k from "@/components/trial/komnaty.module.css";
 import l from "@/components/trial/landing.module.css";
@@ -112,6 +113,7 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
       <h1 className={s.askTitle}>{lead}</h1>
       {more.map((p) => <p key={p} className={s.askLead}>{p}</p>)}
       <UluchshatelBanner id={id} lang={lang} />
+      <OwnerSteps id={id} only={["labels"]} />
       {doc.note ? <p className={k.note} role="note">{doc.note}</p> : null}
       {/* сверка с листом (OCR) ещё идёт — таблица рабочая, пометки «проверьте» дорисуются сами (опрос статуса); T-try-bystro-tablica */}
       <p className={sverka ? k.sverka : undefined} role="status" aria-live="polite" data-testid="komnaty-sverka" hidden={!sverka}>{sverka ?? ""}</p>

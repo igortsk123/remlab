@@ -3,9 +3,10 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, planTitle, readerLine, resultLine, savedLine, scaleSentence, sheetImageHref,
-  sizeNote, startHref, tourLink, verdictTone, viewer3dHref,
+  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, readerLine, resultLine, savedLine, scaleSentence,
+  sheetImageHref, sizeNote, startHref, tourLink, uluchshenieLine, uluchshenieTask, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
+import { ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
 import { stepsOf, waitingNote } from "@/lib/trial/steps";
 
 // Путь Этажей на странице /try (T-try-etazhi-1, ADR-0498): ключ владельца в адресе, строка итога, масштаб словами, шаги хода и «очередь занята».
@@ -21,6 +22,39 @@ const job = (over: Partial<TrialJobView> = {}): TrialJobView => trialJobView.par
   roomEdit: null, roomEditError: null, tourUpdate: null, ask: null, reader: "etazhi", queueBusy: false, ...over,
 });
 const at = (sec: number) => new Date(Date.parse(T0) + sec * 1000).toISOString();
+
+describe("строка улучшателя на Э4 (T-try-S3, часть 2)", () => {
+  const U = { chitali: "ishodnik+uluchshennoe", versiya: ZADANIE_VERSIYA, md5: "432cce77", W: 400, H: 300, snapshotP: "20261129-1520-uluchsh-P", stroka: "Строка Б.", ploshchad: "Общая площадь квартиры: 41,5 м²" } as const;
+  const withU = (u: unknown): EtazhiBlock => etazhiBlock.parse({ ...BLOCK, uluchshenie: u });
+  it("поля нет — строки нет (улучшателя не было, прежний путь)", () => {
+    expect(BLOCK.uluchshenie).toBeUndefined();
+    expect(uluchshenieLine(BLOCK)).toBeNull();
+  });
+  it("читали исходник + улучшенное / только исходник с причиной словами", () => {
+    expect(uluchshenieLine(withU(U))).toBe("читали: исходник + улучшенное");
+    expect(uluchshenieLine(withU({ chitali: "ishodnik", versiya: "A9c", why: "chertezh" }))).toBe("читали: только исходник — улучшенная схема не прошла проверку чертежа");
+    expect(uluchshenieLine(withU({ chitali: "ishodnik", versiya: "A9c", why: "vremya" }))).toBe("читали: только исходник — улучшение не успело за 3 минуты");
+    expect(uluchshenieLine(withU({ chitali: "ishodnik", versiya: "A9c" }))).toBe("читали: только исходник");
+    expect(uluchshenieLine(withU({ chitali: "ishodnik", versiya: "A9c", why: "новая_причина" }))).toBe("читали: только исходник — новая_причина");   // неизвестный код — как есть
+  });
+  it("«Посмотреть задание»: задание версии с размером листа, строка площади, строка Б; чужая версия — null", () => {
+    const t = uluchshenieTask(withU(U).uluchshenie!);
+    expect(t).toContain(`версия ${ZADANIE_VERSIYA} (md5 432cce77)`);
+    expect(t).toContain('viewBox="0 0 400 300"');
+    expect(t).not.toContain("{W}");
+    expect(t).toContain("Общая площадь квартиры: 41,5 м²");
+    expect(t).toContain("строка Б, снимок 20261129-1520-uluchsh-P):\nСтрока Б.");
+    expect(uluchshenieTask(withU({ chitali: "ishodnik", versiya: "A8" }).uluchshenie!)).toBeNull();
+  });
+  it("контракт: лишнее/битое не принимает", () => {
+    expect(etazhiBlock.safeParse({ ...BLOCK, uluchshenie: { chitali: "что-то", versiya: "A9c" } }).success).toBe(false);
+    expect(etazhiBlock.safeParse({ ...BLOCK, uluchshenie: { chitali: "ishodnik", versiya: "A9c", md5: "ZZ" } }).success).toBe(false);
+    expect(etazhiBlock.safeParse({ ...BLOCK, uluchshenie: { chitali: "ishodnik", versiya: "A9c", stroka: "я".repeat(1501) } }).success).toBe(false);
+  });
+  it("улучшенный лист — по ключу владельца", () => {
+    expect(ownerUluchshHref("id1", OWN)).toBe(`/api/trial/id1/uluchsh/image?o=${OWN}`);
+  });
+});
 
 describe("ключ владельца в адресе", () => {
   it("верный ключ открывает, чужой/короткий/без настроенного — нет; из адреса берётся только правильной формы", () => {
@@ -106,7 +140,7 @@ describe("страница итога Э4 (С1): строка итога, пом
     expect(sizeNote({ status: "listing", ppm: 50, inliers: 0, n: 0, areaM2: 61 })).toMatch(/^Размер не сходится с вашими цифрами: общая площадь 61 м²/);
     expect(sizeNote({ status: "area", ppm: 50, inliers: 0, n: 0, areaM2: 61 })).toBeNull();
     expect(sizeNote({ status: "not_verified", ppm: 50, inliers: 0, n: 0 })).toBeNull();
-    expect(PENDING_TEXT).toBe("правка стен, улучшение плохих фото");   // окна и двери правятся с С4, ссылка Этажей — с С2
+    expect(PENDING_TEXT).toBe("правка стен");   // окна и двери правятся с С4, ссылка Этажей — с С2, улучшение плохих фото — с С3
   });
   it("адреса листа, плана и просмотрщика — с ключом владельца; просмотрщику — полный адрес плана", () => {
     expect(ownerSheetHref("id1", OWN)).toBe(`/api/trial/id1/sheet?o=${OWN}`);
@@ -119,12 +153,12 @@ describe("страница итога Э4 (С1): строка итога, пом
     expect(startHref(OWN)).toBe(`/try?lang=ru&o=${OWN}`);
   });
   it("learn: подпись, без комментария — отказ; прежние виды — как были", () => {
-    expect(MARK_LABEL.learn).toBe("Комментарий для обучения");
+    expect(MARK_LABEL.learn).toBe("Общий комментарий");
     expect(trialMarkIn.safeParse({ mark: "learn", comment: "  " }).success).toBe(false);
     expect(trialMarkIn.safeParse({ mark: "learn", comment: "два окна" }).success).toBe(true);
     expect(trialMarkIn.safeParse({ mark: "build" }).success).toBe(true);
     const m = { id: 1, jobId: "j", mark: "learn", comment: "два окна", createdAt: T0, sheetSha: "s", reader: "etazhi", snapshot: null, snapshotSha: null, verdict: null, rules: [] } as TrialMarkRow;
-    expect(savedLine(m)).toContain("комментарий для обучения");
+    expect(savedLine(m)).toContain("общий комментарий");
   });
   it("план от воркера: только plan.v1 с этажами и стенами", () => {
     const plan = { version: 1, levels: [{ id: "L1", walls: [{ a: [0, 0], b: [1, 0] }], extra: 1 }], meta: { x: 1 } };

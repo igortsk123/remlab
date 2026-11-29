@@ -21,6 +21,7 @@ import { openingEditDbTests } from "./_trial-opening-edit-db";
 import { roomEditDbTests } from "./_trial-room-edit-db";
 import { sourceDbTests } from "./_trial-source-db";
 import { uluchshDbTests } from "./_trial-uluchsh-db";
+import { zadaniyaDbTests } from "./_trial-zadaniya-db";
 import { png, sampleResult, withOneRowStats } from "./_trial-helpers";
 
 // Очередь пробы на НАСТОЯЩЕЙ Postgres (agent-trial-01, T-A; поправки Codex 09.11): гонки claim, ограждение аренды
@@ -484,4 +485,5 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   ownerE4DbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   ownerS4DbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   uluchshDbTests(() => ({ pg, seed, dir: DIR, token: TOKEN }));
+  zadaniyaDbTests(() => ({ pg, repo: L.repo, seed, token: TOKEN }));
 });

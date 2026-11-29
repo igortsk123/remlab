@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Снимок читателя П для /try С3 (план `try-uluchshatel-01`, совет 93 п.1): живой снимок ZHIVOY побайтно + ОДНА правка `opus_agent.build_message`
-по образцу пробы 21 (`proba-perer/agent-P/diff.txt`): задание читателя → строка Б (`STROKA-B.txt` e59f94e6, файлом В снимке рядом с opus_agent.py —
+по образцу пробы 21 (`proba-perer/agent-P/diff.txt`): задание читателя → строка Б (`STROKA-B3.txt` a02a7830, файлом В снимке рядом с opus_agent.py —
 зафиксирован его SHA256SUMS) → PNG схемы улучшателя → исходная JPEG листа. Схема — файл `TRY_ULUCHSH_SHEMA` (путь PNG от воркера); нет переменной или
 файла — исключение (отказ листа с причиной), а не тихое чтение без схемы под именем П.
 
@@ -9,7 +9,7 @@
 По умолчанию база — указатель ZHIVOY (строка 1 — папка, строка 2 — sha256 её SHA256SUMS; сверяется), назначение —
 `voronka/versii/<ГГГГММДД-ЧЧММ>-uluchsh-P`. ZHIVOY не меняется (сверка до и после). База сперва сверяется со своим SHA256SUMS (лишний/нет/не тот
 хеш — отказ). В .py/.sh/.mjs и KAK-ZAPUSKAT.md абсолютный путь папки базы заменён на путь новой (как у прочих сборщиков voronka). Изменены по
-содержанию ТОЛЬКО opus_agent.py (+ путь) и добавлен STROKA-B.txt; MANIFEST.md, SHA256SUMS, SNIMOK.md пишутся заново. Только чтение источников; $0.
+содержанию ТОЛЬКО opus_agent.py (+ путь) и добавлен STROKA-B3.txt; MANIFEST.md, SHA256SUMS, SNIMOK.md пишутся заново. Только чтение источников; $0.
 Код возврата: 0 собрано · 1 отказ с причиной."""
 from __future__ import annotations
 
@@ -24,10 +24,10 @@ HERE = Path(__file__).resolve().parent
 W = Path(os.path.expanduser('~/remlab-logs/etazhi-walls'))
 ZHIVOY = W / 'voronka' / 'ZHIVOY'
 VERSII = W / 'voronka' / 'versii'
-STROKA_SRC = HERE / 'uluchsh' / 'STROKA-B.txt'
-STROKA_MD5 = 'e59f94e626dbfe45a809de05de09e322'
+STROKA_SRC = HERE / 'uluchsh' / 'STROKA-B3.txt'
+STROKA_MD5 = 'a02a78301192e2c0a85c82de943ecaf4'
 OA = 'tools/floorplan/opus_agent.py'
-STROKA_REL = 'tools/floorplan/STROKA-B.txt'
+STROKA_REL = 'tools/floorplan/STROKA-B3.txt'
 TEXT_EXT = ('.py', '.sh', '.mjs')
 REGEN = {'MANIFEST.md', 'SHA256SUMS', 'SNIMOK.md'}
 
@@ -37,9 +37,9 @@ OLD_BM = '''def build_message(prompt, img):
         {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': base64.b64encode(img).decode()}}]}}
 '''
 NEW_BM = '''def build_message(prompt, img, cid=None):
-    """/try С3, читатель П (проба 21, агент Б): задание читателя → STROKA-B.txt снимка отдельным текстом → схема улучшателя (PNG) → исходная JPEG.
+    """/try С3, читатель П (проба 21, агент Б): задание читателя → STROKA-B3.txt снимка отдельным текстом → схема улучшателя (PNG) → исходная JPEG.
     Схема — файл TRY_ULUCHSH_SHEMA (от воркера /try). Нет переменной или файла — исключение (отказ листа с причиной), не чтение без схемы."""
-    stroka = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'STROKA-B.txt'), encoding='utf-8').read().strip()
+    stroka = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'STROKA-B3.txt'), encoding='utf-8').read().strip()
     shema = open(os.environ['TRY_ULUCHSH_SHEMA'], 'rb').read()
     return {'type': 'user', 'message': {'role': 'user', 'content': [
         {'type': 'text', 'text': prompt},
@@ -139,7 +139,7 @@ def sobrat(base_spec: Path, dest: Path, zhivoy: Path = ZHIVOY, versii: Path = VE
         plan[rel] = [data, mode, src]
     plan[OA][0] = pravka_oa(plan[OA][0].decode('utf-8')).encode('utf-8')
     plan[OA][2] += ' + build_message читателя П (строка Б → схема PNG → лист)'
-    plan[STROKA_REL] = [stroka, 0o644, 'репо tools/floorplan/uluchsh/STROKA-B.txt md5 %s' % STROKA_MD5]
+    plan[STROKA_REL] = [stroka, 0o644, 'репо tools/floorplan/uluchsh/STROKA-B3.txt md5 %s' % STROKA_MD5]
     def ozhid(rel: str) -> bytes:
         b = (base / rel).read_bytes()
         return b.decode('utf-8').replace(sb, sd).encode('utf-8') if rel in nrep else b
@@ -153,7 +153,7 @@ def sobrat(base_spec: Path, dest: Path, zhivoy: Path = ZHIVOY, versii: Path = VE
     mf = (base / 'MANIFEST.md').read_text(encoding='utf-8').replace(sb, sd)
     mf = ('# MANIFEST %s (/try С3, читатель П; план try-uluchshatel-01, совет 93 п.1; сборщик tools/floorplan/try_uluchsh_snimok.py)\n'
           '- база: %s ПОБАЙТНО (SHA256SUMS базы сошлись, %d файлов), путь папки заменён в %d файлах\n'
-          '- изменён ТОЛЬКО %s: build_message — задание → STROKA-B.txt → PNG схемы (TRY_ULUCHSH_SHEMA) → JPEG листа (как agent-P пробы 21); вызов — с cid\n'
+          '- изменён ТОЛЬКО %s: build_message — задание → STROKA-B3.txt → PNG схемы (TRY_ULUCHSH_SHEMA) → JPEG листа (как agent-P пробы 21); вызов — с cid\n'
           '- добавлен %s (md5 %s)\n- не менялись: ZHIVOY, прочие снимки voronka\n\n## MANIFEST базы (пути — этой папки)\n\n'
           % (name, base.name, len(sums), len(nrep), OA, STROKA_REL, STROKA_MD5)) + mf
     plan['MANIFEST.md'] = [mf.encode('utf-8'), 0o664, 'сгенерирован сборкой']
@@ -168,7 +168,7 @@ def sobrat(base_spec: Path, dest: Path, zhivoy: Path = ZHIVOY, versii: Path = VE
     if bad:
         raise Otkaz('записанное не совпало с планом: %s' % bad[:5])
     if sorted(r for _, r in allsums) != sorted(set(sums) | {STROKA_REL}):
-        raise Otkaz('состав ≠ база + STROKA-B.txt')
+        raise Otkaz('состав ≠ база + STROKA-B3.txt')
     (dest / 'SHA256SUMS').write_text(''.join('%s  %s\n' % (h, r) for h, r in sorted(allsums, key=lambda x: x[1])), encoding='utf-8')
     with open(dest / 'SNIMOK.md', 'w', encoding='utf-8') as f:
         f.write('# Снимок читателя П %s\n\n' % name)

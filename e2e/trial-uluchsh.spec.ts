@@ -7,7 +7,7 @@ import { TRIAL_DB, TRIAL_ETAZHI_BASE, TRIAL_ETAZHI_OWN_KEY, TRIAL_TOKEN } from "
 
 // /try С3 улучшатель на Э2 (план try-uluchshatel-01): загрузка → поддельный воркер присылает таблицу комнат и шаг улучшателя «идёт» → по ссылке
 // владельца (`?o=`) над таблицей плашка со временем → воркер присылает «готово» и WEBP → «Посмотреть улучшенное» → окно: исходное / улучшенное /
-// задание A8 / комментарий → «Сохранить» → отметка `learn` с шагом `uluchshatel` уходит воркеру в журнал (её читает агент разбора). Без ключа владельца
+// задание A9c / комментарий → «Сохранить» → отметка `learn` с шагом `uluchshatel` уходит воркеру в журнал (её читает агент разбора). Без ключа владельца
 // плашки нет. Лист и перерисовка — проба 21 (kazan-14560304, c8/A). Снимки 375×667 и 1280×800 — при заданной TRY_SNIMKI. Без TEST_DATABASE_URL — пропуск.
 test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
 test.describe.configure({ mode: "serial" });
@@ -55,11 +55,11 @@ async function upload(page: Page): Promise<{ id: string; k: string }> {
   return { id: u.pathname.split("/").pop()!, k: u.searchParams.get("k")! };
 }
 
-async function toE2(request: APIRequestContext, id: string) {
+async function toE2(request: APIRequestContext, id: string, doc: unknown = DOC) {
   const r = await request.post(`${BASE}/api/trial/worker/claim`, { headers: AUTH, data: { workerId: "e2e-uluchsh", version: "e2e" } });
   const a = ((await r.json()) as { job: { id: string; attempt: number; leaseToken: string } | null }).job!;
   expect(a.id).toBe(id);
-  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc: DOC } });
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc } });
   expect(sent.status(), await sent.text()).toBe(200);
 }
 
@@ -90,6 +90,7 @@ test("плашка «идёт» → «готово» → окно исходно
   await expect(banner).toContainText(`${W.bad} — ${W.wait} · ${W.going} 0:`);
   await expect(banner).toContainText(W.usual);
   await expect(banner.getByTestId("uluchsh-look")).toHaveCount(0);
+  await expect(page.getByTestId("step-uluchshatel")).toHaveCount(0);                // результата ещё нет — кнопок шага нет
   await page.evaluate(() => window.scrollTo(0, 0));
   await snap(page, "e2-uluchsh-idet");
 
@@ -104,9 +105,9 @@ test("плашка «идёт» → «готово» → окно исходно
   await expect(img).toBeVisible();
   await expect.poll(() => img.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(100);   // картинка WEBP пришла, не битая
   await expect.poll(() => modal.getByRole("img", { name: W.source }).evaluate((e: HTMLImageElement) => e.naturalWidth)).toBe(398);
-  await modal.getByText(`${W.zadanie} · ${W.version} 67b1d30f`).click();
+  await modal.getByText(`${W.zadanie} · ${W.version} 432cce77`).click();
   await expect(modal.getByTestId("uluchsh-zadanie")).toContainText('viewBox="0 0 398 418"');
-  await modal.getByText(`${W.zadanie} · ${W.version} 67b1d30f`).click();
+  await modal.getByText(`${W.zadanie} · ${W.version} 432cce77`).click();
   await modal.getByTestId("uluchsh-comment").fill("Перерисовка потеряла дверь в санузел");
   await snap(page, "e2-uluchsh-okno");
   await modal.getByTestId("uluchsh-save").click();
@@ -126,6 +127,41 @@ test("плашка «идёт» → «готово» → окно исходно
   await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
 });
 
+test("Э2: у шага Gemini — «Задание» и «Комментарий» только по ключу владельца; комментарий → learn labels; гостю и без ключа — ничего", async ({ page, request, browser }) => {
+  const { id, k } = await upload(page);
+  const zad = { shag: "labels", nazvanie: "Таблица комнат (Gemini)", model: "gemini-3.8-flash", versiya: "labels7-try", md5: "aaaa1111", text: "Ты читаешь подписи комнат. ТЕКСТ-GEMINI" };
+  await toE2(request, id, { ...DOC, zadaniya: [zad] });
+  await page.goto(`${BASE}/try/${id}?k=${k}&o=${OWN}&lang=ru`);
+  const form = page.getByTestId("trial-komnaty");
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  const box = form.getByTestId("step-labels");
+  await expect(box).toBeVisible({ timeout: 10_000 });
+  await expect(box.getByTestId("step-labels-task-text")).toHaveCount(0);
+  await box.getByTestId("step-labels-task").click();
+  await expect(box.getByTestId("step-labels-task-text")).toContainText("версия labels7-try (md5 aaaa1111)");
+  await expect(box.getByTestId("step-labels-task-text")).toContainText("ТЕКСТ-GEMINI");
+  await snap(page, "e2-knopki-zadanie");
+  await expect(box.getByTestId("step-labels-save")).toBeDisabled();
+  await box.getByTestId("step-labels-comment").fill("Санузел назван ванной");
+  await box.getByTestId("step-labels-save").click();
+  await expect(box.getByTestId("step-labels-msg")).toHaveText("Сохранено");
+  await expect(form.getByTestId("komnaty-next")).toBeVisible();                   // таблица не отправлена кнопкой шага
+  const m = (await pg`select mark, reader, rules, comment from trial_owner_marks where job_id = ${id}`)[0]!;
+  expect(m).toMatchObject({ mark: "learn", reader: "labels", rules: [{ code: "labels", text: "labels7-try:aaaa1111" }], comment: "Санузел назван ванной" });
+  const st = await request.get(`${BASE}/api/trial/${id}?k=${k}`);                 // публичный статус текста задания не несёт
+  expect(await st.text()).not.toContain("ТЕКСТ-GEMINI");
+
+  const guest = await (await browser.newContext()).newPage();
+  await guest.goto(`${BASE}/try/${id}?k=${k}&lang=ru`);
+  await expect(guest.getByTestId("trial-komnaty")).toBeVisible({ timeout: 15_000 });
+  await guest.waitForTimeout(1500);
+  await expect(guest.getByTestId("step-labels")).toHaveCount(0);
+  await expect(guest.getByTestId("owner-steps")).toHaveCount(0);
+  expect((await request.get(`${BASE}/api/trial/${id}/zadaniya`)).status()).toBe(404);
+  expect((await request.get(`${BASE}/api/trial/${id}/zadaniya?k=${k}`)).status()).toBe(404);
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});
+
 test("«не вышло» — причина словами; без ключа владельца плашки нет и ручки отвечают 404", async ({ page, request, browser }) => {
   const { id, k } = await upload(page);
   await toE2(request, id);
@@ -134,6 +170,16 @@ test("«не вышло» — причина словами; без ключа �
   const banner = page.getByTestId("uluchsh-banner");
   await expect(banner).toContainText(`${W.fail}: ${W.why.chertezh} — ${W.failTail}`, { timeout: 15_000 });
   await snap(page, "e2-uluchsh-ne-vyshlo");
+  const step = page.getByTestId("step-uluchshatel");                               // результат есть (пусть «не вышло») — на Э2 кнопки шага: Задание / Комментарий / Сохранить
+  await expect(step).toBeVisible();
+  await step.getByTestId("step-uluchshatel-task").click();
+  await expect(step.getByTestId("step-uluchshatel-task-text")).toContainText("версия A9c (md5 432cce77)");
+  await expect(step.getByTestId("step-uluchshatel-task-text")).toContainText("viewBox=");
+  await snap(page, "e2-knopki-uluchshatel");
+  await step.getByTestId("step-uluchshatel-comment").fill("Схема не прошла — стены съехали");
+  await step.getByTestId("step-uluchshatel-save").click();
+  await expect(step.getByTestId("step-uluchshatel-msg")).toHaveText("Сохранено");
+  expect((await pg`select mark, reader, comment from trial_owner_marks where job_id = ${id}`)[0]).toMatchObject({ mark: "learn", reader: "uluchshatel", comment: "Схема не прошла — стены съехали" });
 
   const guest = await (await browser.newContext()).newPage();
   await guest.goto(`${BASE}/try/${id}?k=${k}&lang=ru`);

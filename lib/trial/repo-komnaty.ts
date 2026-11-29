@@ -6,22 +6,27 @@ import { sql } from "drizzle-orm";
 import { KOMNATY_POLYA, type TrialKomnatyDoc, type TrialKomnatyGoIn, type TrialKomnatyPravka } from "@/contracts/trial";
 import { editKeyMatches } from "@/lib/trial/edit-key";
 import { fence, spentSet } from "@/lib/trial/repo-worker";
+import { saveZadaniya, splitDoc } from "@/lib/trial/repo-zadaniya";
 import { jsonOf, rows } from "@/lib/trial/sql";
 
 export type KomnatyAck = { ok: true } | { ok: false; status: number; error: string };
 
 /** Таблица от воркера: задание ждёт «Далее». 409 — аренда потеряна. */
-export async function acceptWorkerKomnaty(f: { id: string; attempt: number; leaseToken: string; spentUsd?: number }, doc: TrialKomnatyDoc): Promise<KomnatyAck> {
+export async function acceptWorkerKomnaty(f: { id: string; attempt: number; leaseToken: string; spentUsd?: number }, whole: TrialKomnatyDoc): Promise<KomnatyAck> {
+  const { doc, zad } = splitDoc(whole);                          // задание Gemini — владельцу отдельно, в публичный документ не попадает
   const r = await rows<{ id: string }>(sql`update trial_jobs set status = 'queued', attempt = greatest(0, attempt - 1), lease_token = null,
       lease_until = null, komnaty = ${JSON.stringify(doc)}::jsonb, komnaty_state = 'wait', komnaty_pravki = null, komnaty_at = now(),
       ${spentSet(f.spentUsd)} where ${fence(f)} returning id`);
-  return r.length ? { ok: true } : { ok: false, status: 409, error: "lease_lost" };
+  if (!r.length) return { ok: false, status: 409, error: "lease_lost" };
+  await saveZadaniya(f.id, zad);
+  return { ok: true };
 }
 
 /** Подсветка фоновой сверки OCR (T-try-bystro-tablica): документ меняется, только пока задание ЖДЁТ «Далее» и номера строк те же (правки человека
  *  живут на странице и ссылаются на них). 425 `not_yet` — воркер ещё не отдал таблицу (сверка повторит); 409 `not_waiting` — «Далее» уже нажато или
  *  задания нет на этом шаге (сверка больше не нужна); 422 `bad_row` — другие строки. */
-export async function sverkaKomnaty(id: string, doc: TrialKomnatyDoc): Promise<KomnatyAck> {
+export async function sverkaKomnaty(id: string, whole: TrialKomnatyDoc): Promise<KomnatyAck> {
+  const { doc, zad } = splitDoc(whole);
   const [j] = await rows<{ status: string; komnaty_state: string | null; komnaty: unknown }>(
     sql`select status, komnaty_state, komnaty from trial_jobs where id = ${id}`);
   if (!j) return { ok: false, status: 404, error: "not_found" };
@@ -33,7 +38,9 @@ export async function sverkaKomnaty(id: string, doc: TrialKomnatyDoc): Promise<K
   const next: TrialKomnatyDoc = doc.sajt == null && prev.sajt != null ? { ...doc, sajt: prev.sajt } : doc;
   const r = await rows<{ id: string }>(sql`update trial_jobs set komnaty = ${JSON.stringify(next)}::jsonb
       where id = ${id} and komnaty_state = 'wait' and status = 'queued' returning id`);
-  return r.length ? { ok: true } : { ok: false, status: 409, error: "not_waiting" };
+  if (!r.length) return { ok: false, status: 409, error: "not_waiting" };
+  await saveZadaniya(id, zad);
+  return { ok: true };
 }
 
 /** Правки руками ↔ строки документа: строка есть, у общей — только площадь. Значения не сверяются (журнал человека как есть). */

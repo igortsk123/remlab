@@ -3,7 +3,7 @@
 // Страница итога владельца `/try/<id>/check?o=…` (T-try-etazhi-1, ADR-0498; Э4 плана try-skvoznoy-02, срез С1, макет E4-A — владелец TG 2032/2034):
 // строка итога бытовыми словами (прочитано / что сказал сторож / номер записи), лист человека крупно (нажать — на весь экран с увеличением и «где я»),
 // справа — как было: тур и, если есть план Этажей, «Посмотреть в 3D» (Planwalk). Пометка «размер не сходится», строка «пока нет».
-// Внизу «Комментарий для обучения» → отметка `learn` (журнал владельца, `tools/floorplan/owner_marks.py`) → снова загрузка (Э1) с тем же ключом.
+// Внизу «Общий комментарий» (раньше «Комментарий для обучения») → отметка `learn` (журнал владельца, `tools/floorplan/owner_marks.py`) → снова загрузка (Э1) с тем же ключом.
 // Ключ владельца `o` — из адреса; сервер сверяет его на каждом запросе (без него — 404).
 // С4 (T-try-S4; макет remlab-logs/try-s4-maket, поправки владельца): слева «Исходная планировка», справа «3D план» — наш план с правкой окон и
 // дверей (`PlanEdit2D`); оба рисунка в одной рамке и одном масштабе (рамка панели на листе `sheet`; нет её или лист другой формы — «масштаб
@@ -15,6 +15,8 @@ import c from "@/components/trial/check.module.css";
 import s from "@/components/trial/plan-edit.module.css";
 import { ExpandIcon, PlanEdit2D } from "@/components/trial/PlanEdit2D";
 import { SheetZoom } from "@/components/trial/SheetZoom";
+import { OwnerSteps } from "@/components/trial/StepTools";
+import { UluchshenieNote } from "@/components/trial/UluchshenieNote";
 import {
   floorplanResult, trialMarkRow, trialOwnerPlanView, type EtazhiBlock, type FloorplanResult, type TrialMarkRow, type TrialOwnerPanel, type TrialOwnerPlanView,
 } from "@/contracts/trial";
@@ -191,6 +193,8 @@ export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | nu
           {e.verdictText ? <p className={c.verdictText}>{e.verdictText}</p> : null}
           {e.rules.length ? <ul className={c.rules}>{e.rules.map((r: EtazhiBlock["rules"][number]) => <li key={r.code}><b>{r.code}</b> — {r.text}</li>)}</ul> : null}
           <p className={c.meta} data-testid="check-reader">{readerLine(e)}</p>
+          <UluchshenieNote id={id} o={o} e={e} />
+          <OwnerSteps id={id} o={o} only={["labels", "reader"]} />
         </div>
       ) : <p className={`${l.card} ${c.box} ${c.legacy}`}>{summary ? "Это задание прочитано прежним путём — строки итога нет." : "Результата ещё нет: задание не готово."}</p>}
 
@@ -240,7 +244,7 @@ export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | nu
 
       <div className={`${l.card} ${c.box} ${c.mark}`}>
         <h2>{MARK_LABEL.learn}</h2>
-        <textarea value={comment} maxLength={2000} onChange={(ev) => setComment(ev.target.value)} aria-label="Комментарий для обучения"
+        <textarea value={comment} maxLength={2000} onChange={(ev) => setComment(ev.target.value)} aria-label="Общий комментарий"
           placeholder="Что прочитано не так? Например: на кухне два окна" data-testid="learn-comment" />
         <div className={c.sendRow}>
           <button className={`${l.btn} ${l.btnPrimary}`} type="button" disabled={busy} onClick={() => void send()} data-testid="learn-send">Отправить</button>

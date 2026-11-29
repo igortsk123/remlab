@@ -119,7 +119,7 @@ export function uluchshDbTests(c: () => Ctx): void {
         expect(v.uluchsh.comment).toBe("перерисовка потеряла балкон");
       });
       const m = (await c().pg`select mark, reader, snapshot, snapshot_sha, verdict, rules, comment, sheet_sha from trial_owner_marks where job_id = ${id}`)[0]!;
-      expect(m).toMatchObject({ mark: "learn", reader: "uluchshatel", snapshot: "A8-67b1d30f", snapshot_sha: "67b1d30f05da26db86bab4035bf1e439",
+      expect(m).toMatchObject({ mark: "learn", reader: "uluchshatel", snapshot: "A9c-432cce77", snapshot_sha: "432cce77448083a5d1a0201dc73f2cde",
         verdict: "ok", rules: [{ code: "uluchshatel", text: "ok" }], comment: "перерисовка потеряла балкон", sheet_sha: "h".repeat(64) });
       const { GET } = await import("@/app/api/trial/worker/marks/route");
       const r = await GET(new Request("http://app/api/trial/worker/marks", { headers: { authorization: `Bearer ${c().token}` } }));

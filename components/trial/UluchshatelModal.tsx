@@ -3,16 +3,18 @@
 // /try С3 улучшатель на Э2 (план try-uluchshatel-01, совет 93; TG 2137): плашка над таблицей комнат и окно «исходное / улучшенное / задание /
 // комментарий». ТОЛЬКО по ссылке владельца: ключ `?o=` из адреса; без ключа ручка отвечает 404 — плашки нет (демо-гости и покупатель служебного не
 // видят, ADR-0418). Лист не плохой — шага не было (state null) — плашки тоже нет. Время идёт на странице от секунд сервера и обновляется раз в 5 с.
-// Окно на весь экран С4 (`SheetZoom.tsx`) — после его вливания; здесь — простое «открыть крупно» в новой вкладке той же ручки.
+// Крупно (нажать на любую картинку) — окно на весь экран С4 (`SheetZoom.tsx`): увеличение, сдвиг, «где я».
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import l from "@/components/trial/landing.module.css";
+import { SheetZoom } from "@/components/trial/SheetZoom";
+import { StepBox } from "@/components/trial/StepTools";
 import u from "@/components/trial/uluchsh.module.css";
 import { ULUCHSH_COMMENT_MAX, type TrialUluchshView } from "@/contracts/trial-uluchsh";
 import type { TrialLang } from "@/lib/trial/i18n";
 import { okOwnerKey } from "@/lib/trial/owner-check";
 import { ULUCHSH_POLL_MS, bannerText, uluchshWords } from "@/lib/trial/uluchsh";
-import { ZADANIE_A8_MD5, zadanieText } from "@/lib/trial/uluchsh-zadanie";
+import { ZADANIE_MD5, ZADANIE_VERSIYA, zadanieText } from "@/lib/trial/uluchsh-zadanie";
 
 const api = (id: string, o: string, tail = "") => `/api/trial/${encodeURIComponent(id)}/uluchsh${tail}?o=${encodeURIComponent(o)}`;
 
@@ -49,11 +51,22 @@ export function UluchshatelBanner({ id, lang }: { id: string; lang: TrialLang })
   });
   const [view, sec, reload] = useUluchsh(id, o);
   const [open, setOpen] = useState(false);
+  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
+  const canLook = view?.state === "ok" || view?.state === "fail";
+  useEffect(() => {                                    // размер листа — для текста задания (`{W}×{H}`); картинку браузер кладёт в кэш для окна
+    if (!o || !canLook) return;
+    const img = new Image();
+    img.onload = () => setDims({ w: img.naturalWidth, h: img.naturalHeight });
+    img.src = `/api/trial/${encodeURIComponent(id)}/sheet?o=${encodeURIComponent(o)}`;
+  }, [id, o, canLook]);
   if (!o || !view) return null;
   const text = bannerText(view.state, view.why, sec, lang);
   if (!text) return null;
   const w = uluchshWords(lang);
-  const canLook = view.state === "ok" || view.state === "fail";
+  const sendComment = async (comment: string) => {
+    const res = await fetch(api(id, o), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment }) });
+    return res.ok;
+  };
   return (
     <>
       <div className={u.banner} role="status" data-state={view.state} data-testid="uluchsh-banner">
@@ -64,6 +77,8 @@ export function UluchshatelBanner({ id, lang }: { id: string; lang: TrialLang })
           </button>
         ) : null}
       </div>
+      {/* кнопки шага («Задание» / «Комментарий» / «Сохранить») — как у Gemini и Opus; результат улучшателя есть (ok / fail) — иначе кнопок нет */}
+      {canLook ? <StepBox shag="uluchshatel" title="Улучшатель плохих фото" head={`Задание улучшателю — версия ${ZADANIE_VERSIYA} (md5 ${ZADANIE_MD5.slice(0, 8)}):`} text={zadanieText(dims?.w ?? null, dims?.h ?? null)} send={sendComment} /> : null}
       {open ? <UluchshatelModal id={id} o={o} lang={lang} view={view} onClose={() => { setOpen(false); reload(); }} /> : null}
     </>
   );
@@ -77,6 +92,10 @@ export function UluchshatelModal({ id, o, lang, view, onClose }: ModalProps) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
+  const [zoom, setZoom] = useState<string | null>(null);
+  const closeZoom = useCallback(() => setZoom(null), []);
+  const zoomRef = useRef<string | null>(null);
+  zoomRef.current = zoom;
   const box = useRef<HTMLDivElement>(null);
   const sheet = `/api/trial/${encodeURIComponent(id)}/sheet?o=${encodeURIComponent(o)}`;
   const image = api(id, o, "/image");
@@ -84,7 +103,7 @@ export function UluchshatelModal({ id, o, lang, view, onClose }: ModalProps) {
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     box.current?.focus();
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !zoomRef.current) onClose(); };   // Esc при открытом «на весь экран» закрывает только его (SheetZoom)
     document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("keydown", esc); prev?.focus?.(); };
   }, [onClose]);
@@ -103,6 +122,7 @@ export function UluchshatelModal({ id, o, lang, view, onClose }: ModalProps) {
   }
 
   return (
+    <>
     <div className={u.overlay} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={box} className={u.modal} role="dialog" aria-modal="true" aria-label={w.title} tabIndex={-1} data-testid="uluchsh-modal">
         <div className={u.head}>
@@ -114,24 +134,24 @@ export function UluchshatelModal({ id, o, lang, view, onClose }: ModalProps) {
           <figure>
             <figcaption>{w.source}</figcaption>
             {view.source ? (
-              <a href={sheet} target="_blank" rel="noreferrer" title={w.full}>
+              <button type="button" className={u.picBtn} onClick={() => setZoom(sheet)} title={w.full} aria-label={`${w.source}: ${w.full}`} data-testid="uluchsh-zoom-source">
                 {/* eslint-disable-next-line @next/next/no-img-element -- служебная картинка по ключу владельца, без оптимизатора */}
                 <img src={sheet} alt={w.source} onLoad={(e) => setDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
-              </a>
+              </button>
             ) : <p className={u.none}>{w.noImage}</p>}
           </figure>
           <figure>
             <figcaption>{w.improved}</figcaption>
             {view.image ? (
-              <a href={image} target="_blank" rel="noreferrer" title={w.full}>
+              <button type="button" className={u.picBtn} onClick={() => setZoom(image)} title={w.full} aria-label={`${w.improved}: ${w.full}`} data-testid="uluchsh-zoom-image">
                 {/* eslint-disable-next-line @next/next/no-img-element -- служебная картинка по ключу владельца, без оптимизатора */}
                 <img src={image} alt={w.improved} data-testid="uluchsh-image" />
-              </a>
+              </button>
             ) : <p className={u.none}>{w.noImage}</p>}
           </figure>
         </div>
         <details className={u.zadanie}>
-          <summary>{w.zadanie} · {w.version} {ZADANIE_A8_MD5.slice(0, 8)}</summary>
+          <summary>{w.zadanie} · {w.version} {ZADANIE_MD5.slice(0, 8)}</summary>
           <pre data-testid="uluchsh-zadanie">{zadanieText(dims?.w ?? null, dims?.h ?? null)}</pre>
         </details>
         {/* не <form>: окно открыто внутри формы таблицы Э2 (вложенная форма — нельзя); кнопка type="button" таблицу не отправляет */}
@@ -149,5 +169,7 @@ export function UluchshatelModal({ id, o, lang, view, onClose }: ModalProps) {
         </div>
       </div>
     </div>
+    {zoom ? <SheetZoom src={zoom} onClose={closeZoom} /> : null}
+    </>
   );
 }

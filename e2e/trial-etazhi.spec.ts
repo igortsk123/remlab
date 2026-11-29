@@ -111,7 +111,7 @@ test("ход: в очереди → читается → проверяется 
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
-  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка стен, улучшение плохих фото");
+  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка стен");
   await expect(page.getByTestId("check-soon")).not.toContainText("ссылка");
   await expect(page.getByTestId("check-sheet")).toHaveJSProperty("complete", true);
   expect(await page.getByTestId("check-sheet").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
@@ -138,7 +138,7 @@ test("ход: в очереди → читается → проверяется 
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   // «Комментарий для обучения» → отметка learn → снова загрузка с тем же ключом владельца
-  await page.getByLabel("Комментарий для обучения").fill("На кухне два окна, а прочитано одно");
+  await page.getByLabel("Общий комментарий").fill("На кухне два окна, а прочитано одно");
   await page.getByTestId("learn-send").click();
   await page.waitForURL(new RegExp(`/try\\?lang=ru&o=${OWN}$`), { timeout: 15_000 });
   await expect(page.locator('input[type="file"]')).toHaveCount(1);
@@ -158,14 +158,14 @@ test("на правку: правила сторожа бытовыми слов
   await page.getByTestId("learn-send").click();                    // пусто — не уходит, страница на месте
   await expect(page.getByTestId("owner-check").getByRole("alert")).toContainText("Напишите, что прочитано не так");
   expect(await mark(id)).toHaveLength(0);
-  await page.getByLabel("Комментарий для обучения").fill("Кладовая слита с коридором");
+  await page.getByLabel("Общий комментарий").fill("Кладовая слита с коридором");
   await snap(page, "b-na-pravku");
   await page.getByTestId("learn-send").click();
   await page.waitForURL(new RegExp(`/try\\?lang=ru&o=${OWN}$`), { timeout: 15_000 });
   expect((await mark(id)).map((m) => [m.mark, m.comment])).toEqual([["learn", "Кладовая слита с коридором"]]);
   await putPlan(request, id);                                       // план не прошёл проверку — 3D всё равно есть, с пометкой (TG 2037)
   await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);       // вернулся — видно, что ушло
-  await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: комментарий для обучения — «Кладовая слита с коридором»");
+  await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: общий комментарий — «Кладовая слита с коридором»");
   await expect(page.getByTestId("check-3d")).toBeVisible();
   await expect(page.getByTestId("check-3d-maybe")).toHaveText(/^Возможно неверно: /);
 });
@@ -192,6 +192,52 @@ test("план Этажей есть → «Посмотреть в 3D» откр
   await page.waitForTimeout(1500);
   full = true; await snap(page, "d-3d"); full = false;
   expect(errors).toEqual([]);
+});
+
+test("Э4: строка улучшателя — «исходник + улучшенное», «Посмотреть задание», улучшенный лист на весь экран; «только исходник» — с причиной; без улучшателя строки нет", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const lease = await claim(request, id);
+  const webp = (await fs.readFile(path.join(process.cwd(), "tests/fixtures/trial-uluchsh/uluchsh.webp"))).toString("base64");
+  const up = await request.post(`${BASE}/api/trial/worker/${id}/uluchsh`, { headers: AUTH, data: { id, state: "ok", webp } });
+  expect(up.status(), await up.text()).toBe(200);
+  const U = { chitali: "ishodnik+uluchshennoe", versiya: "A9c", md5: "432cce77", W: 398, H: 418, snapshotP: "20261129-1832-uluchsh-P", ploshchad: "Общая площадь квартиры: 41,5 м²",
+    stroka: "Вторая картинка — чистая схема, нарисованная с этого листа; её подписи могут быть неполными." };
+  await finish(request, lease, block("ready", { uluchshenie: U }), { status: "area", areaM2: 41.5, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-uluchsh-line")).toHaveText("читали: исходник + улучшенное");
+  await expect(page.getByTestId("step-uluchshatel-task-text")).toHaveCount(0);
+  await snap(page, "e-uluchsh-chitali");
+  await page.getByTestId("step-uluchshatel-task").click();
+  const text = page.getByTestId("step-uluchshatel-task-text");
+  await expect(text).toContainText("версия A9c (md5 432cce77)");
+  await expect(text).toContainText('viewBox="0 0 398 418"');
+  await expect(text).toContainText("Общая площадь квартиры: 41,5 м²");
+  await expect(text).toContainText("Вторая картинка — чистая схема");
+  await snap(page, "e-uluchsh-zadanie");
+  await page.getByTestId("step-uluchshatel-task").click();
+  await expect(text).toHaveCount(0);
+  await page.getByTestId("check-uluchsh-look").click();
+  const zoomImg = page.locator("img[src*='/uluchsh/image']");
+  await expect(zoomImg).toBeVisible();
+  await expect.poll(() => zoomImg.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(100);
+  full = true; await snap(page, "e-uluchsh-krupno"); full = false;
+  await page.keyboard.press("Escape");
+  await expect(zoomImg).toHaveCount(0);
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+
+  const b = await upload(page);                                     // только исходник: причина словами, «Посмотреть улучшенное» нет
+  const lb = await claim(request, b.id);
+  await finish(request, lb, block("ready", { uluchshenie: { chitali: "ishodnik", why: "chertezh", versiya: "A9c", md5: "432cce77" } }), { status: "area", areaM2: 41.5, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${b.id}/check\\?o=`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-uluchsh-line")).toHaveText("читали: только исходник — улучшенная схема не прошла проверку чертежа");
+  await expect(page.getByTestId("check-uluchsh-look")).toHaveCount(0);
+  await snap(page, "e-uluchsh-tolko-ishodnik");
+
+  const c = await upload(page);                                     // улучшателя не было: строки нет
+  const lc = await claim(request, c.id);
+  await finish(request, lc, block("ready"), { status: "area", areaM2: 41.5, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${c.id}/check\\?o=`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-uluchsh")).toHaveCount(0);
 });
 
 test("масштаб не подтверждён: честная строка, метров нет, типовой масштаб не подставлен", async ({ page, request }) => {
@@ -387,6 +433,57 @@ test("С4: окна и двери — лист и план в одном мас�
   expect(new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(a3d!)).toBe(a2d);
   full = true; await snap(page, "s4-7-3d"); full = false;
   expect(errors).toEqual([]);
+});
+
+const ZAD = (shag: "labels" | "reader") => ({
+  shag, nazvanie: shag === "labels" ? "Таблица комнат (Gemini)" : "Чтение плана (Opus)", model: shag === "labels" ? "gemini-3.8-flash" : "claude-opus-5-5",
+  versiya: shag === "labels" ? "labels7-try" : "P-9e6f2346", md5: shag === "labels" ? "aaaa1111" : "bbbb2222",
+  text: shag === "labels" ? "Ты читаешь подписи комнат на плане. ТЕКСТ-GEMINI" : "Ты читаешь план этажа. ТЕКСТ-OPUS",
+});
+
+test("служебные кнопки Э4: у Gemini, улучшателя и Opus — «Задание» и «Комментарий» → learn с шагом; тексты в публичный результат не уходят", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const lease = await claim(request, id);
+  const webp = (await fs.readFile(path.join(process.cwd(), "tests/fixtures/trial-uluchsh/uluchsh.webp"))).toString("base64");
+  expect((await request.post(`${BASE}/api/trial/worker/${id}/uluchsh`, { headers: AUTH, data: { id, state: "ok", webp } })).status()).toBe(200);
+  const U = { chitali: "ishodnik", why: "chertezh", versiya: "A9c", md5: "432cce77" };
+  await finish(request, lease, block("ready", { uluchshenie: U, zadaniya: [ZAD("labels"), ZAD("reader")] }), { status: "area", areaM2: 41.5, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  for (const shag of ["labels", "uluchshatel", "reader"]) await expect(page.getByTestId(`step-${shag}`)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("step-labels-task-text")).toHaveCount(0);
+  await page.getByTestId("step-labels-task").click();
+  await expect(page.getByTestId("step-labels-task-text")).toContainText("версия labels7-try (md5 aaaa1111)");
+  await expect(page.getByTestId("step-labels-task-text")).toContainText("ТЕКСТ-GEMINI");
+  await page.getByTestId("step-reader-task").click();
+  await expect(page.getByTestId("step-reader-task-text")).toContainText("ТЕКСТ-OPUS");
+  await snap(page, "e-knopki-zadanie");
+  await expect(page.getByTestId("step-reader-save")).toBeDisabled();             // пустой комментарий не уходит
+  await page.getByTestId("step-reader-comment").fill("Читатель не увидел вход в кладовую");
+  await page.getByTestId("step-reader-save").click();
+  await expect(page.getByTestId("step-reader-msg")).toHaveText("Сохранено");
+  await page.getByTestId("step-labels-comment").fill("Ванная подписана как санузел");
+  await page.getByTestId("step-labels-save").click();
+  await expect(page.getByTestId("step-labels-msg")).toHaveText("Сохранено");
+  await page.getByTestId("step-uluchshatel-comment").fill("Перерисовка теряет двери");
+  await page.getByTestId("step-uluchshatel-save").click();
+  await expect(page.getByTestId("step-uluchshatel-msg")).toHaveText("Сохранено");
+  await snap(page, "e-knopki-sohraneno");
+  const ms = await pg`select mark, reader, rules, comment from trial_owner_marks where job_id = ${id} and mark = 'learn' order by id`;
+  expect(ms.map((m) => ({ reader: m.reader, rules: m.rules, comment: m.comment }))).toEqual([
+    { reader: "reader", rules: [{ code: "reader", text: "P-9e6f2346:bbbb2222" }], comment: "Читатель не увидел вход в кладовую" },
+    { reader: "labels", rules: [{ code: "labels", text: "labels7-try:aaaa1111" }], comment: "Ванная подписана как санузел" },
+    { reader: "uluchshatel", rules: [{ code: "uluchshatel", text: "ok" }], comment: "Перерисовка теряет двери" },
+  ]);
+
+  const res = await request.get(`${BASE}/api/trial/${id}/result?k=${k}`);       // публичный результат: ни текстов, ни ключа zadaniya
+  const body = await res.text();
+  expect(body).not.toContain("ТЕКСТ-OPUS");
+  expect(body).not.toContain("ТЕКСТ-GEMINI");
+  expect(body).not.toContain("zadaniya");
+  for (const q of ["", `?k=${k}`, "?o=" + "Z".repeat(40)]) expect((await request.get(`${BASE}/api/trial/${id}/zadaniya${q}`)).status(), q).toBe(404);
+  expect((await request.post(`${BASE}/api/trial/${id}/zadaniya`, { data: { shag: "reader", comment: "x" } })).status()).toBe(404);
+  const own = await request.get(`${BASE}/api/trial/${id}/zadaniya?o=${OWN}`);
+  expect(((await own.json()) as { zadaniya: { shag: string }[] }).zadaniya.map((z) => z.shag)).toEqual(["labels", "reader"]);
 });
 
 test("без ключа владельца страницы проверки и отметки нет; с чужим — тоже", async ({ page, request }) => {

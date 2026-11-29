@@ -60,12 +60,12 @@ def test_sobrat(base, tmp_path, monkeypatch):
     assert zh.read_bytes() == zh0
     assert r['files'] == 6
     sums = S.read_sums(dest)
-    assert set(sums) == {'tools/floorplan/opus_agent.py', 'tools/floorplan/STROKA-B.txt', 'run_sb100.agent.py', 'reader_v2.py', 'KAK-ZAPUSKAT.md', 'MANIFEST.md'}
+    assert set(sums) == {'tools/floorplan/opus_agent.py', 'tools/floorplan/STROKA-B3.txt', 'run_sb100.agent.py', 'reader_v2.py', 'KAK-ZAPUSKAT.md', 'MANIFEST.md'}
     for rel, h in sums.items():
         assert hashlib.sha256((dest / rel).read_bytes()).hexdigest() == h, rel
     assert str(b) not in (dest / 'run_sb100.agent.py').read_text(encoding='utf-8') and str(dest) in (dest / 'run_sb100.agent.py').read_text(encoding='utf-8')
     assert (dest / 'reader_v2.py').read_bytes() == (b / 'reader_v2.py').read_bytes()
-    assert hashlib.md5((dest / 'tools/floorplan/STROKA-B.txt').read_bytes()).hexdigest() == S.STROKA_MD5
+    assert hashlib.md5((dest / 'tools/floorplan/STROKA-B3.txt').read_bytes()).hexdigest() == S.STROKA_MD5
     oa = (dest / 'tools/floorplan/opus_agent.py').read_text(encoding='utf-8')
     assert oa.count('def build_message(prompt, img, cid=None):') == 1 and oa.count(S.NEW_CALL) == 1 and S.OLD_BM not in oa
 
