@@ -200,10 +200,19 @@ def kletka(plan: dict | None, drugie: dict, R: dict, calc: float | None = None) 
     return k
 
 
-def _storony_plan(i: int, l5: dict, O: dict, R: dict) -> tuple[dict | None, dict | None, bool]:
+def _metry(d: dict, c: dict) -> float:
+    """Размерное число листа → метры: `value_m` читателя, иначе число (≥ 100 — мм)."""
+    vm = d.get('value_m')
+    if isinstance(vm, (int, float)) and not isinstance(vm, bool):
+        return float(vm)
+    return c['znach'] / 1000.0 if c['znach'] >= 100 else c['znach']
+
+
+def _storony_plan(i: int, l5: dict, O: dict, R: dict, ploshchad: dict | None = None) -> tuple[dict | None, dict | None, bool]:
     """Стороны комнаты `i` с листа → (длина, ширина, пара «a×b»). Размерные числа labels5 этой комнаты (`dims[].room == i`):
-    пара — два числа, которые OCR видит одной строкой «a×b» (признак прямоугольной комнаты); иначе ровно два числа, одно вдоль
-    горизонтали и одно вдоль вертикали (как `passport_load`); иначе сторон нет (не угадываем)."""
+    пара — два числа одной строкой «a×b» (OCR или, без OCR, рядом); иначе единственная пара, чьё произведение сходится с напечатанной
+    площадью комнаты `ploshchad` (`para_po_ploshchadi`); иначе ровно два числа, одно вдоль горизонтали и одно вдоль вертикали
+    (как `passport_load`); иначе сторон нет (не угадываем)."""
     ds = [d for d in (l5.get('dims') or []) if isinstance(d, dict) and d.get('room') == i and not isinstance(d.get('room'), bool)]
     cs = [(d, chislo(d.get('text'))) for d in ds]
     cs = [(d, c) for d, c in cs if c is not None]
@@ -228,17 +237,26 @@ def _storony_plan(i: int, l5: dict, O: dict, R: dict) -> tuple[dict | None, dict
                 break
         if pick:
             break
+    if not pick and ploshchad and R.get('para_po_ploshchadi'):
+        # пара по площади (директор, приёмка 29.11): из чисел комнаты — пара, чьё произведение сходится с НАПЕЧАТАННОЙ площадью по той же
+        # формуле допуска; берётся, только если такая пара единственная (две и больше — не угадываем)
+        sk = []
+        for x in range(len(cs)):
+            for y in range(x + 1, len(cs)):
+                a, b = cs[x][1], cs[y][1]
+                if a['znach'] is None or b['znach'] is None:
+                    continue
+                va, vb = _metry(cs[x][0], a), _metry(cs[y][0], b)
+                pa, pb = polshaga(a['dec'], va / a['znach'] if a['znach'] else 1.0), polshaga(b['dec'], vb / b['znach'] if b['znach'] else 1.0)
+                if not rashoditsya(va * vb, va * pb + vb * pa, ploshchad['znach'], ploshchad['polshaga'], float(R['dopusk_dolya'])):
+                    sk.append((cs[x], cs[y]))
+        if len(sk) == 1:
+            pick = sk[0]
     if not pick and len(cs) == 2 and {cs[0][0].get('dir'), cs[1][0].get('dir')} == {'h', 'v'}:
         pick = (cs[0], cs[1])
     if not pick:
         return None, None, False
-    vs = []
-    for d, c in pick:
-        vm = d.get('value_m')
-        vm = float(vm) if isinstance(vm, (int, float)) and not isinstance(vm, bool) else None
-        if vm is None and c['znach'] is not None:
-            vm = c['znach'] / 1000.0 if c['znach'] >= 100 else c['znach']
-        vs.append(plan_vel(c, O, R, vm, R.get('storona_m')))
+    vs = [plan_vel(c, O, R, _metry(d, c) if c['znach'] is not None else None, R.get('storona_m')) for d, c in pick]
     if all(v['znach'] is not None for v in vs):
         vs.sort(key=lambda v: -v['znach'])
     else:                                       # одна сторона «?» — какая из них длина, не знаем: обе «?», число листа остаётся в `tekst`
@@ -246,10 +264,36 @@ def _storony_plan(i: int, l5: dict, O: dict, R: dict) -> tuple[dict | None, dict
     return vs[0], vs[1], para
 
 
-def _tekst_stroki(names: list[str], text: str) -> list[dict]:
-    """Слова человека / текст объявления → для каждой комнаты листа {'dims': (длина, ширина, полшага_д, полшага_ш)|None, 'area': (м², полшага)|None}
-    — разбор кодом `listing.parse_listing` + `listing.match` (по имени, синонимам, виду и номеру; повтор имени — не берём)."""
+def vidy(name: str) -> frozenset:
+    """Все виды комнаты в имени (корни `listing.KIND_ROOTS`, кроме общего «комната»): «Кухня-гостиная» → {kitchen, living}, «Кухня 4 м2» → {kitchen}."""
     import listing
+    out = set()
+    for t in re.findall(r'[a-zа-яё]+', str(name or '').lower().replace('ё', 'е')):
+        for kind, roots in listing.KIND_ROOTS:
+            if kind != 'room' and any(t == r or (len(r) >= 3 and t.startswith(r)) for r in roots):
+                out.add(kind)
+                break
+    return frozenset(out)
+
+
+def sravnimy(imya_lista: str, tip: str | None, stroka_teksta: str, R: dict) -> bool:
+    """Комнату листа и строку текста можно сравнивать? Объединённую комнату (тип из `obedinyonnye_tipy` или ≥ 2 видов в имени) — только
+    со строкой о той же объединённой комнате (те же виды); и наоборот: строку о нескольких видах — только с такой же комнатой."""
+    vl, vt = vidy(imya_lista), vidy(stroka_teksta)
+    obed_l = tip in (R.get('obedinyonnye_tipy') or []) or len(vl) >= 2
+    obed_t = len(vt) >= 2
+    if not (obed_l or obed_t):
+        return True
+    return obed_l == obed_t and vl == vt
+
+
+def _tekst_stroki(names: list[str], text: str, tipy: list | None = None, R: dict | None = None) -> list[dict]:
+    """Слова человека / текст объявления → для каждой комнаты листа {'dims': (длина, ширина, полшага_д, полшага_ш)|None, 'area': (м², полшага)|None}
+    — разбор кодом `listing.parse_listing` + `listing.match` (по имени, синонимам, виду и номеру; повтор имени — не берём). Пара, где одна
+    сторона — объединённая комната, а другая — нет (`sravnimy`), отбрасывается: «кухня 4 м²» не сверяется с «Кухня-гостиная 17,9»."""
+    import listing
+    R = R or rules()
+    tipy = tipy or [None] * len(names)
     out = [{'dims': None, 'area': None} for _ in names]
     if not (text or '').strip() or not names:
         return out
@@ -259,6 +303,8 @@ def _tekst_stroki(names: list[str], text: str) -> list[dict]:
     got, _orph = listing.match([{'name': n, 'dims': None} for n in names], rows)
     for i, g in enumerate(got):
         raw = g.get('text_row')
+        if raw is not None and not sravnimy(names[i], tipy[i], raw, R):
+            continue
         if g.get('dims_src') == 'text' and g.get('dims'):
             a, b = sorted((float(g['dims'][0]), float(g['dims'][1])), reverse=True)
             out[i]['dims'] = (a, b, polshaga(_dec_iz(raw, a)), polshaga(_dec_iz(raw, b)))
@@ -291,8 +337,9 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
     # строки — ВСЕ комнаты листа (образец владельца TG 1965, заменяет TG 3985): безымянная — «Помещение N», N — номер по порядку всех комнат;
     # со словами человека/объявления сопоставляются только комнаты с названием на листе («Помещение N» — наше слово, его в тексте нет)
     named = [i for i, r in enumerate(rooms) if _imya(r)]
-    per_n = _tekst_stroki([_imya(rooms[i]) for i in named], person_text)
-    lis_n = _tekst_stroki([_imya(rooms[i]) for i in named], listing_text)
+    tipy_n = [rooms[i].get('type') for i in named]
+    per_n = _tekst_stroki([_imya(rooms[i]) for i in named], person_text, tipy_n, R)
+    lis_n = _tekst_stroki([_imya(rooms[i]) for i in named], listing_text, tipy_n, R)
     pusto = {'dims': None, 'area': None}
     per = [per_n[named.index(i)] if i in named else pusto for i in range(len(rooms))]
     lis = [lis_n[named.index(i)] if i in named else pusto for i in range(len(rooms))]
@@ -304,7 +351,7 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
         if ac is None and isinstance(r.get('area_m2'), (int, float)) and not isinstance(r.get('area_m2'), bool):
             ac = chislo(str(r['area_m2']))
         ap = plan_vel(ac, O, R, None, R.get('ploshchad_m2'))
-        dl, sh, para = _storony_plan(i, l5, O, R)
+        dl, sh, para = _storony_plan(i, l5, O, R, ap if ap and ap['znach'] is not None and ap['v_ocr'] is not False else None)
         cells = {}
         for pole, pv, j in (('dlina', dl, 0), ('shirina', sh, 1)):
             dr = {}

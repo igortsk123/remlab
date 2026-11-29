@@ -117,9 +117,9 @@ def test_poschitannaya_calc_bez_zhyoltogo():
 
 
 def test_net_nigde_i_storony_bez_pary():
-    l5 = {'rooms': [room('Холл', '4,1')], 'dims': [dim('2,1', 0, 'h', 2.1), dim('1,9', 0, 'h', 1.9), dim('3,0', 0, 'v', 3.0)], 'totals': []}
-    r = KT.build(l5, ocr('Холл', '4,1', '2,1', '1,9', '3,0'), R=RO)['stroki'][0]
-    assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET     # три числа без пары — сторон не угадываем
+    l5 = {'rooms': [room('Холл', '7,5')], 'dims': [dim('2,1', 0, 'h', 2.1), dim('1,9', 0, 'h', 1.9), dim('3,0', 0, 'v', 3.0)], 'totals': []}
+    r = KT.build(l5, ocr('Холл', '7,5', '2,1', '1,9', '3,0'), R=RO)['stroki'][0]
+    assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET     # три числа без пары, ни одна не даёт 7,5 — не угадываем
     assert t_obsh_net(l5)
 
 
@@ -232,6 +232,37 @@ def test_bez_ocr_para_po_blizosti():
     far = {**near, 'dims': [{**near['dims'][0], 'pt': [100, 100]}, {**near['dims'][1], 'pt': [800, 900]}]}
     r = KT.build(far, None)['stroki'][0]                                # одно направление, далеко — не пара и не h+v: сторон не угадываем
     assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET
+
+
+def test_para_po_ploshchadi_edinstvennaya():
+    """Директор 29.11 (omsk «Помещение 4»): три числа у комнаты, площадь 4.1 → пара 2.82×1.45 (=4,09), стороны с плана; две подходящих пары — не угадываем."""
+    l5 = {'rooms': [room(None, '4.1 м²')], 'dims': [{**dim('2.82', 0, 'h', 2.82), 'pt': [516, 712]}, {**dim('1.45', 0, 'v', 1.45), 'pt': [430, 750]},
+                                                    {**dim('1.22', 0, 'h', 1.22), 'pt': [719, 792]}], 'totals': []}
+    r = KT.build(l5, None)['stroki'][0]
+    assert (r['dlina']['znach'], r['dlina']['src'], r['shirina']['znach'], r['shirina']['src']) == (2.82, 'plan', 1.45, 'plan')
+    assert r['para'] is False and r['ploshchad']['znach'] == 4.1 and r['ploshchad']['zhyoltoe'] is None
+    dvoe = {**l5, 'dims': l5['dims'] + [{**dim('2.83', 0, 'v', 2.83), 'pt': [900, 100]}]}      # 2.82×1.45 и 2.83×1.45 — обе сходятся
+    r = KT.build(dvoe, None)['stroki'][0]
+    assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET
+    bez = {**l5, 'rooms': [room(None, '9,0')]}                                                # ни одна пара не сходится с площадью
+    assert KT.build(bez, None)['stroki'][0]['dlina']['zhyoltoe'] == KT.ZH_NET
+    vyk = {**KT.rules(), 'para_po_ploshchadi': False}
+    assert KT.build(l5, None, R=vyk)['stroki'][0]['dlina']['zhyoltoe'] == KT.ZH_NET
+
+
+def test_obedinyonnaya_ne_s_odinochnoy():
+    """Директор 29.11 (krasnodar): «Кухня-гостиная 17,9» листа не сверяется с «Кухня 4 м2» объявления; с «кухня-гостиная 18» — сверяется."""
+    l5 = {'rooms': [room('Кухня-гостиная', '17,9 м²', typ='kitchen_living'), room('С/У', '3,2 м²', typ='bathroom')], 'dims': [], 'totals': []}
+    k = KT.build(l5, None, listing_text='Кухня 4 м2')['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe'], k['listing']) == (17.9, 'plan', None, None)
+    k = KT.build(l5, None, listing_text='Кухня-гостиная 14 м2')['stroki'][0]['ploshchad']
+    assert k['zhyoltoe'] == KT.ZH_RASH and k['listing'] == 14.0
+    one = {'rooms': [room('Кухня', '9,8', typ='kitchen')], 'dims': [], 'totals': []}
+    assert KT.build(one, None, person_text='кухня-гостиная 20 м²')['stroki'][0]['ploshchad']['person'] is None   # и наоборот
+    assert KT.build(one, None, person_text='кухня 9,8 м²')['stroki'][0]['ploshchad']['person'] == 9.8
+    R = KT.rules()
+    assert KT.sravnimy('Кухня-столовая', None, 'кухня-столовая 12 м2', R) and not KT.sravnimy('Кухня-столовая', None, 'столовая 6 м2', R)
+    assert KT.vidy('Кухня-гостиная') == {'kitchen', 'living'} and KT.vidy('Комната 1') == frozenset()
 
 
 def test_labels6_try_zadanie():
