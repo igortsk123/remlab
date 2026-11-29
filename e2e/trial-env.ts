@@ -15,3 +15,11 @@ export const trialServerEnv = (db: string): Record<string, string> => ({
   TRIAL_DAILY_CAP: "1000",
   REMLAB_FAKE_AI: "1",
 });
+
+// Путь Этажей (T-try-etazhi-1): второй сервер на той же базе — читатель etazhi и ключ владельца; прежние проверки идут на первом (читатель legacy).
+export const TRIAL_ETAZHI_PORT = Number(process.env.TRIAL_ETAZHI_E2E_PORT) || 3002;
+export const TRIAL_ETAZHI_BASE = `http://127.0.0.1:${TRIAL_ETAZHI_PORT}`;
+export const TRIAL_ETAZHI_OWN_KEY = "E2eOwnerKey0123456789abcdefABCDEFghij";
+export const trialEtazhiEnv = (db: string): Record<string, string> => ({
+  ...trialServerEnv(db), TRIAL_DIR: ".data/trial-e2e-etazhi", TRIAL_READER: "etazhi", TRIAL_OWN_KEY: TRIAL_ETAZHI_OWN_KEY,
+});

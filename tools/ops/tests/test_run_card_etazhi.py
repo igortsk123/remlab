@@ -1,4 +1,4 @@
-"""Тесты карточки прогона у запускателей Этажей (П1.161 шаг 5, Fable otvet-52): `tools/ops/run_card.py` + декоратор `@carded` на входах `ru_eval.main`, `storozh.run`, `storozh.selftest`.
+"""Тесты карточки прогона у запускателей Этажей (П1.161 шаг 5, Fable otvet-52): `tools/ops/run_card.py` + декоратор `@carded` на входах `ru_eval.main`, `storozh.run`, `storozh.selftest`, `kachestvo_lista.run`, `kachestvo_lista.dopisat`.
 
 Что проверяем (без агента, шлюза, сети, cv2; только tmp_path):
   1. прогон-заглушка БЕЗ карточки → проверка `check_card` КРАСНАЯ (и CLI `check` — код 1); недописанная карточка (прогон упал без finish) — тоже красная;
@@ -32,10 +32,13 @@ LAUNCHERS = [
     ("tools/floorplan/etazhi/ru_eval.py", "main"),
     ("tools/floorplan/etazhi/storozh.py", "run"),
     ("tools/floorplan/etazhi/storozh.py", "selftest"),
+    ("tools/floorplan/etazhi/kachestvo_lista.py", "run"),
+    ("tools/floorplan/etazhi/kachestvo_lista.py", "dopisat"),
 ]
 # файлы Этажей с `__main__`, которым карточка не нужна, — с причиной (новый файл с __main__ сюда или в LAUNCHERS — иначе красный)
 EXEMPT = {
     "neg_ext.py": "−контроль теста test_ext.py: пишет только в рабочую папку-аргумент (копия ext.py), в печать; прогона с результатами нет",
+    "kachestvo_lista_podbor.py": "подбор порогов по файлу A: читает таблицу и картинки, печатает отчёт; пишет только кэш признаков (--feat) и файл правил (--write), которые назвал вызывающий; таблицы прогона нет — карточка не нужна",
     "neutral_names.py": "модуль чистки имён комнат: его только импортируют (clean_all, storozh); main() — ручная проверка одного plan.json (печать отчёта), результатов прогона не пишет",
     "plan_to_result.py": "переходник plan.v1 → result.json: копируется в корень снимка (make_snapshot_sha, REPO_MAP) и запускается там отдельно (python3 -I), импортов из репо нет — импорт run_card для @carded сломал бы запуск в снимке",
 }

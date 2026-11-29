@@ -14,6 +14,7 @@ import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
 import { floorplanResult, type TrialJobView } from "@/contracts/trial";
 import { textOf, tourHref, type TrialLang } from "@/lib/trial/i18n";
+import { checkHref, okOwnerKey } from "@/lib/trial/owner-check";
 import { clock, timer } from "@/lib/trial/steps";
 
 /** Пауза перед переходом: видно, что все шаги готовы, и успеваешь прочесть плашку масштаба. */
@@ -48,7 +49,10 @@ export function TrialResult({ id, job, lang, steps, refresh }: Props) {
   const t = textOf(lang);
   // ключ правки агента едет из его ссылки `/try/<id>?k=…` в тур — без него «Обустроить» на странице нет (только просмотр)
   const k = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("k");
-  const href = tourHref(id, lang, k);
+  // путь Этажей по ссылке владельца (`?o=`, T-try-etazhi-1): вместо тура — страница проверки (итог читателя, лист, кнопки); остальным — тур как всегда
+  const o = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("o");
+  const ownerCheck = job.reader === "etazhi" && okOwnerKey(o);
+  const href = ownerCheck ? checkHref(id, o, k) : tourHref(id, lang, k);
   const sum = useSummary(id, job.resultVersion, k);
   // Р2-текст: размеров нет — у агента окошко «напишите размеры»; сам в тур не уводим (он пишет), кнопка «Открыть тур» остаётся.
   // Однажды показанное окошко не прячем, пока агент на странице (опрос мог сменить признак, а он уже печатает).
@@ -73,8 +77,8 @@ export function TrialResult({ id, job, lang, steps, refresh }: Props) {
       {!ask && sum && !sum.scaleOk ? <p className={s.warn}><b>{t.done.scaleTitle}</b> {t.done.scaleText}</p> : null}
       {!ask && sum?.scaleArea ? <p className={s.note} data-testid="trial-scale-area">{t.done.scaleArea}</p> : null}
       {plated && k ? <AreasPlate id={id} k={k} lang={lang} job={job} onSent={refresh} />
-        : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : <div className={l.ready} role="status"><b>{t.done.opening}</b></div>}
-      <a className={`${l.btn} ${l.btnPrimary}`} href={href} data-testid="trial-open-tour">{t.done.open}</a>
+        : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : <div className={l.ready} role="status"><b>{ownerCheck ? "Открываю страницу проверки…" : t.done.opening}</b></div>}
+      <a className={`${l.btn} ${l.btnPrimary}`} href={href} data-testid="trial-open-tour">{ownerCheck ? "Страница проверки" : t.done.open}</a>
     </WaitCard>
   );
 }

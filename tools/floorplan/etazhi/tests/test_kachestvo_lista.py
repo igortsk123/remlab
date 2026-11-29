@@ -1,0 +1,318 @@
+"""Качество листа программой (T-хвост-28.11/качество-листа, Fable otvet-72 п.4, п.7): синтетика ± и заморозка, $0, без сети и чужих папок.
+Чистый лист (стены, подписи) → «хороший», без флагов; тот же лист размыть / повернуть на 8° / обрезать по стене / уменьшить вдвое → флаг появился;
+−контроли: ослабленный порог — флага нет; лист из списка заморозки в выборку не попадает; сумма списка не сошлась — отказ.
+Запуск: python tools/floorplan/etazhi/tests/test_kachestvo_lista.py (нужны numpy и opencv; оценщик доворота — tools/floorplan/cleanup.py)."""
+import copy
+import hashlib
+import json
+import os
+import sys
+import tempfile
+
+import cv2
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import kachestvo_lista as K  # noqa: E402
+
+fails = []
+n = 0
+
+
+def check(name, ok, info=''):
+    global n
+    n += 1
+    print(('OK    ' if ok else 'КРАСНЫЙ ') + name + ((' — ' + info) if info else ''))
+    if not ok:
+        fails.append(name)
+
+
+def sheet():
+    """чистый лист 1400×960: наружные стены 8 точек, перегородки, подписи комнат крупным шрифтом; фон бумаги 245 с лёгким шумом"""
+    rng = np.random.RandomState(7)
+    img = np.full((960, 1400, 3), 245, np.uint8)
+    x0, y0, x1, y1 = 150, 110, 1250, 850
+    cv2.rectangle(img, (x0, y0), (x1, y1), (20, 20, 20), 8)
+    for (a, b, c, d) in ((520, y0, 520, 520), (x0, 520, 900, 520), (900, y0, 900, y1), (520, 520, 520, y1), (900, 600, x1, 600)):
+        cv2.line(img, (a, b), (c, d), (20, 20, 20), 8)
+    k = 0
+    for (cx, cy) in ((200, 260), (580, 260), (950, 260), (200, 680), (580, 680), (960, 700), (960, 400), (300, 150), (700, 150), (1050, 150)):
+        cv2.putText(img, '%d.%d' % (12 + k, 3 + k), (cx, cy), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (20, 20, 20), 2, cv2.LINE_AA)
+        k += 1
+    noise = rng.normal(0, 1.5, img.shape)
+    return np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+
+
+def keys(img, rules=None):
+    d = K.classify_image(img, rules or K.load_rules())
+    return d, {x['key'] for x in d['flags']}
+
+
+RULES = K.load_rules()
+base = sheet()
+d0, k0 = keys(base)
+check('чистый лист: вердикт «хороший», флагов нет', d0['verdict'] == 'хороший' and not k0, '%s %s' % (d0['verdict'], d0['reasons']))
+f0 = d0['features']
+check('чистый лист: признаки разумны (знаков ≥ 8, высота знака ≥ 7, штрих ≥ 3)', f0['n_glyphs'] >= 8 and f0['glyph_h'] >= 7 and f0['stroke'] >= 3,
+      'знаков %s, высота %s, штрих %s' % (f0['n_glyphs'], f0['glyph_h'], f0['stroke']))
+
+# размыть
+blur = cv2.GaussianBlur(base, (0, 0), 3.5)
+dB, kB = keys(blur)
+check('размытый: флаг размытия, лист «плохой»', bool(kB & {'blur', 'blur_strong'}) and dB['verdict'] == 'плохой', '%s; edge_w %s' % (sorted(kB), dB['features']['edge_w_px']))
+check('размытие: переход чернил шире исходного', dB['features']['edge_w_px'] > 2 * f0['edge_w_px'], '%s → %s' % (f0['edge_w_px'], dB['features']['edge_w_px']))
+
+# повернуть на 8°
+M = cv2.getRotationMatrix2D((700, 480), 8.0, 1.0)
+rot = cv2.warpAffine(base, M, (1400, 960), flags=cv2.INTER_CUBIC, borderValue=(245, 245, 245))
+dR, kR = keys(rot)
+check('повёрнут на 8°: флаг «повёрнут» (мягкий, как в ред.1) → «граница», не «хороший»',
+      bool(kR & {'skew', 'skew_strong'}) and dR['verdict'] == 'граница' and all(x['kind'] == 'soft' for x in dR['flags']),
+      '%s; угол %s; %s' % (sorted(kR), dR['features']['skew_deg'], dR['verdict']))
+check('повёрнут на 8°: угол оценён оценщиком доворота 7…9°', dR['features']['skew_deg'] is not None and 7.0 <= dR['features']['skew_deg'] <= 9.0, str(dR['features']['skew_deg']))
+
+# обрезать по стене: края кадра идут по наружным стенам сверху и слева
+cut = base[106:, 146:]
+dC, kC = keys(cut)
+check('обрезан по стене: флаг «обрезан»', 'cut' in kC, '%s; кромка %s' % (sorted(kC), dC['features']['edge_run']))
+
+# уменьшить вдвое
+half = cv2.resize(base, (700, 480), interpolation=cv2.INTER_AREA)
+dH, kH = keys(half)
+check('уменьшен вдвое: флаг «лист мелкий»', 'small_sheet' in kH, '%s; сторона %s' % (sorted(kH), dH['features']['short_side']))
+check('уменьшен вдвое: высота знака упала', dH['features']['glyph_h'] < f0['glyph_h'], '%s → %s' % (f0['glyph_h'], dH['features']['glyph_h']))
+
+# 3D/рендер: градиентная заливка с текстурой и неровный фон
+rng = np.random.RandomState(3)
+r3 = base.copy().astype(np.float32)
+yy, xx = np.mgrid[0:960, 0:1400]
+r3 *= (0.45 + 0.55 * (xx / 1400.0))[..., None]                       # тень поперёк листа
+r3 += rng.normal(0, 14, r3.shape)                                       # зерно/текстура пола
+r3 = np.clip(r3, 0, 255).astype(np.uint8)
+d3, k3 = keys(r3)
+check('рендер с тенью и текстурой: флаг «не чертёж»', 'not_drawing' in k3, '%s; текстура %s, фон %s' % (sorted(k3), d3['features']['tex_share'], d3['features']['bg_range']))
+
+# два плана рядом
+two = np.full((960, 2800, 3), 245, np.uint8)
+two[:, :1400] = base
+two[:, 1400:] = base
+dT, kT = keys(two)
+check('два плана рядом: флаг «не один план»', 'multi_plan' in kT, '%s; второй %s' % (sorted(kT), dT['features']['second_share']))
+
+# ложные срабатывания, найденные на показе 28.11: тонкая рамка страницы и бледная сетка — не «обрезан» и не «размыт»; лист на 45° — не «косо» (угол неопределён)
+grid = base.copy()
+grid[::20, :] = np.minimum(grid[::20, :], 225)
+grid[:, ::20] = np.minimum(grid[:, ::20], 225)
+cv2.rectangle(grid, (0, 0), (1399, 959), (70, 70, 70), 1)
+dG, kG = keys(grid)
+check('рамка страницы (1 точка) и бледная сетка: нет флагов «обрезан» и «размыт»', not (kG & {'cut', 'blur', 'blur_strong'}), '%s; кромка %s, переход %s' % (sorted(kG), dG['features']['edge_run'], dG['features']['edge_w_px']))
+canvas = np.full((1400, 1400, 3), 245, np.uint8)
+small = cv2.resize(base, (980, 672), interpolation=cv2.INTER_AREA)
+canvas[364:1036, 210:1190] = small
+r45 = cv2.warpAffine(canvas, cv2.getRotationMatrix2D((700, 700), 45.0, 1.0), (1400, 1400), flags=cv2.INTER_CUBIC, borderValue=(245, 245, 245))
+d45, k45 = keys(r45)
+check('лист на 45° (угол неопределён): флагов «косо» нет', not (k45 & {'skew', 'skew_strong'}), '%s; угол %s' % (sorted(k45), d45['features']['skew_deg']))
+
+# −контроли: ослабили порог — флага нет
+weak = copy.deepcopy(RULES)
+weak['flags']['skew_strong']['min_deg'] = 30.0
+weak['flags']['skew']['min_deg'] = 30.0
+check('−контроль: порог угла 30° — «косо» на 8° не срабатывает', not (set(x['key'] for x in K.flags(dR['features'], weak)) & {'skew', 'skew_strong'}))
+off = copy.deepcopy(RULES)
+off['flags']['small_sheet']['enabled'] = False
+check('−контроль: флаг выключен (enabled=false) — молчит', 'small_sheet' not in {x['key'] for x in K.flags(dH['features'], off)})
+check('граница: один мягкий флаг (фото бумаги) → «граница», не «плохой»', K.verdict(dict(f0, bg_range=0.7), RULES)['verdict'] == 'граница')
+check('два мягких флага (под углом + фото бумаги) → «плохой», главная причина одна', (lambda d: d['verdict'] == 'плохой' and d['main'] in ('под углом', 'фото бумаги'))(
+    K.verdict(dict(f0, persp=3.5, bg_range=0.7), RULES)))
+check('обрезан — справка (композиция, не резкость): сам лист плохим не делает', (lambda d: d['verdict'] == 'хороший' and d['flags'] and all(x['kind'] == 'info' for x in d['flags']))(K.verdict(dict(f0, edge_run=0.9), RULES)))
+check('жёсткий флаг один (сильное размытие) → «плохой»', K.verdict(dict(f0, edge_w_px=4.0, blur_ratio=1.5), RULES)['verdict'] == 'плохой')
+
+# ред.3 (линейка — разметка владельца): флаги ред.1 возвращены, «лист мелкий» и «почти нет знаков» — справка
+check('перспектива ≥ 7° (порог «снято под углом» подобран по A) → жёсткий флаг → «плохой»', K.verdict(dict(f0, persp=8.0), RULES)['verdict'] == 'плохой')
+check('перспектива 6° (ниже подобранного порога жёсткого) — только мягкий «чуть под углом» → «граница»', K.verdict(dict(f0, persp=6.0), RULES)['verdict'] == 'граница')
+check('повёрнут ≥ 5° + перспектива ≥ 3° (два мягких) → «плохой»', K.verdict(dict(f0, skew_deg=9.0, persp=3.5), RULES)['verdict'] == 'плохой')
+check('одна мягкая перспектива 3,5° → «граница»', K.verdict(dict(f0, persp=3.5), RULES)['verdict'] == 'граница')
+check('текст мелкий (знаки 5 точек, сторона листа большая) → мягкий → «граница»', K.verdict(dict(f0, glyph_h=5.0, n_glyphs=40), RULES)['verdict'] == 'граница')
+for nm, ff in (('короткая сторона 400 («лист мелкий» — справка)', dict(f0, short_side=400)), ('мало знаков 5 («почти нет знаков» — справка)', dict(f0, n_glyphs=5, glyph_h=0.0))):
+    dd = K.verdict(ff, RULES)
+    check('справка не влияет на вердикт: %s → «хороший»' % nm, dd['verdict'] == 'хороший' and dd['flags'] and all(x['kind'] == 'info' for x in dd['flags']), str(dd['flags']))
+check('−контроль: тот же лист с одной стороной 400 И мелкими знаками → «заведомо мелко» → «плохой»', K.verdict(dict(f0, short_side=400, glyph_h=5.0, n_glyphs=40), RULES)['verdict'] == 'плохой')
+# не чертёж: нужны полутона (рендер/3D дают много серого, резкий чёрно-белый чертёж с шумом бумаги — мало)
+nd_on = K.flags(dict(f0, tex_share=0.1, bg_range=0.5, tone_share=0.5), RULES)
+nd_off = K.flags(dict(f0, tex_share=0.1, bg_range=0.5, tone_share=0.1), RULES)
+check('не чертёж: текстура + неровный фон + полутона 50 % → флаг', 'not_drawing' in {x['key'] for x in nd_on})
+check('−контроль: те же текстура и фон, но полутонов 10 % (резкий ч/б чертёж) → флага нет', 'not_drawing' not in {x['key'] for x in nd_off})
+check('несколько планов и чернила вне главного — справка: содержание кадра, лист плохим не делают (в том числе вдвоём)',
+      all(K.verdict(ff, RULES)['verdict'] == 'хороший' for ff in (dict(f0, n_big=2, second_share=0.4, main_share=0.8), dict(f0, n_big=2, second_share=0.4, main_share=0.5))))
+
+# жёсткая ступень «заведомо мелко»: короткая сторона < 500 И знаки < 7 при ≥ 20 знаках
+ds = K.verdict(dict(f0, short_side=450, glyph_h=5.5, n_glyphs=40), RULES)
+check('заведомо мелко: сторона 450 и знаки 5,5 точки → «плохой», главная «мелко»', ds['verdict'] == 'плохой' and ds['main'] == 'мелко' and 'small_certain' in {x['key'] for x in ds['flags']}, str(ds['flags']))
+check('−контроль: сторона 450, но знаки 12 → не «заведомо» (хороший)', K.verdict(dict(f0, short_side=450, glyph_h=12.0, n_glyphs=40), RULES)['verdict'] == 'хороший')
+check('−контроль: знаки 5,5, но сторона 900 → не «заведомо» (только мягкий «текст мелкий» → граница)', 'small_certain' not in {x['key'] for x in K.verdict(dict(f0, short_side=900, glyph_h=5.5, n_glyphs=40), RULES)['flags']})
+check('−контроль: сторона 450, знаки 5,5, но знаков меньше 20 (не судим) → без «заведомо»', 'small_certain' not in {x['key'] for x in K.verdict(dict(f0, short_side=450, glyph_h=5.5, n_glyphs=12), RULES)['flags']})
+
+# одна главная причина; зависимые от размытия гасятся
+dm = K.verdict(dict(f0, edge_w_px=4.0, blur_ratio=1.5, n_big=3, second_share=0.4, main_share=0.5), RULES)
+km = {x['key'] for x in dm['flags']}
+check('размыто: «не один план» и «чернила вне главного» погашены, главная — «размыто»', dm['verdict'] == 'плохой' and dm['main'] == 'размыто' and not (km & {'multi_plan', 'ink_outside'}), '%s %s' % (dm['main'], sorted(km)))
+dn = K.verdict(dict(f0, n_big=3, second_share=0.4, main_share=0.5), RULES)
+check('−контроль: без размытия те же признаки не гасятся (остаются справкой, лист «хороший»)', dn['verdict'] == 'хороший' and 'multi_plan' in {x['key'] for x in dn['flags']}, str(dn['flags']))
+
+# «нет цифр»: грубая оценка по числу знаков — справка; точный ответ читателя подписей — мягкий флаг
+dg = K.verdict(dict(f0, n_glyphs=10), RULES)
+check('нет цифр (грубо): мало знаков → только справка → «хороший», в причине слово «грубая»', dg['verdict'] == 'хороший' and 'грубая' in dg['reasons'] and all(x['kind'] == 'info' for x in dg['flags']), dg['reasons'])
+de = K.verdict(dict(f0, n_glyphs=60), RULES, 0)
+check('нет цифр (точно): читатель подписей нашёл 0 → флаг есть, слово «точный»', 'no_digits' in {x['key'] for x in de['flags']} and 'точный' in de['reasons'], de['reasons'])
+dp = K.verdict(dict(f0, n_glyphs=10), RULES, 7)
+check('читатель нашёл 7 подписей → грубая оценка не применяется', 'no_digits' not in {x['key'] for x in dp['flags']} and dp['verdict'] == 'хороший', str(dp['flags']))
+
+# пометка «предварительно» у плохого; у остальных пусто
+check('плохой по виду — пометка «плохой по виду — предварительно», у хорошего/границы пометки нет', ds['note'] == 'плохой по виду — предварительно' and dg['note'] == '' and K.verdict(f0, RULES)['note'] == '')
+
+# чёрные поля скриншота срезаются: поля ≠ «обрезан» и ≠ «чернила вне главного»
+bars = cv2.copyMakeBorder(base, 0, 0, 120, 120, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+bars = cv2.copyMakeBorder(bars, 90, 90, 0, 0, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+dBr, kBr = keys(bars)
+check('чёрные поля скриншота: срезаны (bars_px > 0), ложного «обрезан»/«чернила вне главного» нет, лист «хороший»',
+      min(dBr['features']['bars_px']) > 50 and not (kBr & {'cut', 'ink_outside', 'multi_plan'}) and dBr['verdict'] == 'хороший', '%s %s %s' % (dBr['features']['bars_px'], sorted(kBr), dBr['verdict']))
+nostrip = copy.deepcopy(RULES)
+nostrip['border_strip']['enabled'] = False
+dBn = K.classify_image(bars, nostrip)
+check('−контроль: срез выключен — поля считаются чернилами (флагов больше или признаки хуже)', dBn['features']['bars_px'] == [0, 0, 0, 0] and
+      ({x['key'] for x in dBn['flags']} - kBr or dBn['features']['edge_run'] > dBr['features']['edge_run']), '%s %s' % (sorted({x['key'] for x in dBn['flags']}), dBn['features']['edge_run']))
+check('чистый лист: чёрных полей нет (bars_px = 0)', f0['bars_px'] == [0, 0, 0, 0], str(f0['bars_px']))
+
+# заморозка: лист из списка в выборку не попадает; сумма не сошлась — отказ
+with tempfile.TemporaryDirectory() as td:
+    p1 = os.path.join(td, 'sotnya.txt')
+    open(p1, 'w', encoding='utf-8').write('kazan-14813541 0123456789abcdef0123456789abcdef\nspb-10228580 fedcba9876543210fedcba9876543210\n')
+    p2 = os.path.join(td, 'rezerv74.txt')
+    body = 'kazan-14000003\n'
+    open(p2, 'w', encoding='utf-8').write(body)
+    open(p1, 'w', encoding='utf-8').write('kazan-14813541\nspb-10228580\n')
+    with open(os.path.join(td, 'MD5SUMS.txt'), 'w', encoding='utf-8') as fo:      # формат боевой папки: как вывод md5sum
+        for fn in ('sotnya.txt', 'rezerv74.txt'):
+            fo.write(hashlib.md5(open(os.path.join(td, fn), 'rb').read()).hexdigest() + '  ' + fn + '\n')
+    frozen = K.load_frozen(td)
+    check('списки заморозки читаются: имена листов, суммы MD5SUMS.txt сошлись', frozen == {'kazan-14813541', 'spb-10228580', 'kazan-14000003'}, str(sorted(frozen)))
+    rows = [{'лист': 'kazan-14813541'}, {'лист': 'kazan-14000001'}, {'лист': 'kazan-14000003'}, {'лист': 'omsk-14000002'}]
+    left = K.exclude_frozen(rows, frozen)
+    check('выборка: замороженные листы выброшены, прочие остались', [r['лист'] for r in left] == ['kazan-14000001', 'omsk-14000002'])
+    try:
+        K.pick_sample(rows, frozen)
+        raised = False
+    except ValueError:
+        raised = True
+    check('−контроль: замороженный лист в выборке → ошибка кода, не молчаливый пропуск', raised)
+    check('выборка без замороженных проходит', len(K.pick_sample(left, frozen)) == 2)
+    open(p2, 'a', encoding='utf-8').write('kazan-1\n')           # файл изменили, сумма прежняя
+    try:
+        K.load_frozen(td)
+        bad = False
+    except ValueError:
+        bad = True
+    check('сумма списка не сошлась → отказ', bad)
+check('нет папки заморозки → пустое множество (признаки считаются, выборку не строим)', K.load_frozen('/нет/такой/папки') == set())
+
+# режим «только новые» (dopisat): новый лист дописан; повторный запуск — 0; дубль_от и лист без картинки пропущены; старые строки не тронуты
+import csv  # noqa: E402
+with tempfile.TemporaryDirectory() as td:
+    setdir = os.path.join(td, 'walls', 'set')
+    os.makedirs(setdir)
+    idx = os.path.join(setdir, 'index.csv')
+    tsv = os.path.join(td, 'kachestvo.tsv')
+    nofrozen = os.path.join(td, 'нет-заморозки')
+
+    def put(name, img):
+        os.makedirs(os.path.join(setdir, name), exist_ok=True)
+        cv2.imwrite(os.path.join(setdir, name, 'plan.png'), img)
+
+    def write_index(names, dups=()):
+        with open(idx, 'w', encoding='utf-8', newline='') as fo:
+            w = csv.writer(fo)
+            w.writerow(['city', 'id', 'папка', 'plan_file', 'дубль_от', 'качество', 'вид_листа'])
+            for nm in names:
+                c, i = nm.split('-')
+                w.writerow([c, i, 'set', 'plan.png', 'kazan-1' if nm in dups else '', 'чистая', ''])
+
+    put('kazan-1', base)
+    put('kazan-2', half)
+    put('kazan-3', base)
+    write_index(['kazan-1', 'kazan-2', 'kazan-3', 'kazan-4'], dups=('kazan-3',))     # kazan-3 — дубль, у kazan-4 нет картинки
+    idx_bytes = open(idx, 'rb').read()
+    n1 = K.dopisat(idx, tsv, nofrozen)
+    rows1 = list(csv.DictReader(open(tsv, encoding='utf-8'), delimiter='\t'))
+    check('dopisat: новые листы дописаны (kazan-1, kazan-2), дубль_от и лист без картинки пропущены', n1 == 2 and [r['лист'] for r in rows1] == ['kazan-1', 'kazan-2'], str([r['лист'] for r in rows1]))
+    check('dopisat: вердикты те же, что у classify_image (хороший / мелкий лист)', rows1[0]['вердикт'] == d0['verdict'] and 'small_sheet' in rows1[1]['флаги'], '%s / %s' % (rows1[0]['вердикт'], rows1[1]['флаги']))
+    bytes1 = open(tsv, 'rb').read()
+    n2 = K.dopisat(idx, tsv, nofrozen)
+    check('dopisat: повторный запуск подряд — 0 новых, файл не тронут', n2 == 0 and open(tsv, 'rb').read() == bytes1)
+    put('kazan-5', blur)
+    write_index(['kazan-1', 'kazan-2', 'kazan-3', 'kazan-4', 'kazan-5'], dups=('kazan-3',))
+    idx_bytes = open(idx, 'rb').read()
+    n3 = K.dopisat(idx, tsv, nofrozen)
+    bytes3 = open(tsv, 'rb').read()
+    rows3 = list(csv.DictReader(open(tsv, encoding='utf-8'), delimiter='\t'))
+    check('dopisat: новый лист дописан в конец, старые строки байт в байт', n3 == 1 and bytes3.startswith(bytes1) and [r['лист'] for r in rows3] == ['kazan-1', 'kazan-2', 'kazan-5'], str([r['лист'] for r in rows3]))
+    check('dopisat: размытый новый лист посчитан как плохой', rows3[2]['вердикт'] == 'плохой', rows3[2]['вердикт'])
+    check('dopisat: index.csv только читается (байты те же)', open(idx, 'rb').read() == idx_bytes)
+    check('dopisat: временных файлов рядом не осталось (атомарная запись); добавилась только карточка RUN.json', sorted(os.listdir(td)) == ['RUN.json', 'kachestvo.tsv', 'walls'], str(sorted(os.listdir(td))))
+    card = json.load(open(os.path.join(td, 'RUN.json'), encoding='utf-8'))
+    check('карточка прогона: RUN.json в папке таблицы, закончена, статус ok (прогон прошёл)', card.get('status') == 'ok' and bool(card.get('finished_utc')), str(card.get('status')))
+    full = os.path.join(td, 'full.tsv')
+    K.run(idx, full, nofrozen)
+    check('dopisat даёт те же строки, что полный прогон run (без пересчёта старых)', open(full, 'rb').read() == bytes3)
+    badtsv = os.path.join(td, 'chuzhoy.tsv')
+    open(badtsv, 'w', encoding='utf-8').write('лист\tдругое\nkazan-1\tx\n')
+    try:
+        K.dopisat(idx, badtsv, nofrozen)
+        refused = False
+    except ValueError:
+        refused = True
+    check('−контроль: заголовок не наш → отказ, файл не тронут', refused and open(badtsv, encoding='utf-8').read() == 'лист\tдругое\nkazan-1\tx\n')
+    card2 = json.load(open(os.path.join(td, 'RUN.json'), encoding='utf-8'))
+    check('−контроль: прогон отказал (чужой заголовок) → карточка fail, а не ok, причина записана', card2.get('status') == 'fail' and 'ValueError' in (card2.get('note') or ''), '%s %s' % (card2.get('status'), card2.get('note')))
+    oldtsv = os.path.join(td, 'staryj.tsv')
+    old_hdr = '\t'.join(K.COLS[:-2])               # заголовок редакции 1 (без «главная», «пометка»)
+    open(oldtsv, 'w', encoding='utf-8').write(old_hdr + '\n')
+    try:
+        K.dopisat(idx, oldtsv, nofrozen)
+        refused_old = False
+    except ValueError as e:
+        refused_old = 'редакция 2' in str(e)
+    check('−контроль: таблица ред.1 (старый заголовок) → отказ с подсказкой про полный прогон, файл не тронут', refused_old and open(oldtsv, encoding='utf-8').read() == old_hdr + '\n')
+    check('таблица ред.2: два последних столбца — «главная», «пометка»; у плохого заполнены', K.COLS[-2:] == ['главная', 'пометка'] and rows3[2]['главная'] != '' and rows3[2]['пометка'] == 'плохой по виду — предварительно',
+          '%s %s' % (K.COLS[-2:], rows3[2]['главная']))
+    lab = os.path.join(td, 'podpisi.tsv')
+    open(lab, 'w', encoding='utf-8').write('лист\tподписей\nkazan-1\t0\nkazan-2\t9\n')
+    check('читатель подписей: файл --podpisi читается (лист → число)', K.load_labels(lab) == {'kazan-1': 0, 'kazan-2': 9} and K.load_labels(None) is None, str(K.load_labels(lab)))
+
+# скрипт подбора порогов (Дополнение 2 к брифу ред.3): процедура детерминирована, двигает пороги, не виды, файл A — по md5
+import kachestvo_lista_podbor as PB  # noqa: E402
+check('подбор: сетка включает оба края и шаг', PB._grid(2.0, 3.0, 0.25) == [2.0, 2.25, 2.5, 2.75, 3.0])
+synth = []
+for i in range(10):      # 10 листов: «плохие» — два мягких (пересечение порога thin_stroke и small_text), «годные» — чистые
+    synth.append({'лист': 'b%d' % i, 'ответ': 'плохой', 'группа': '116-ред1-плохой', 'f': dict(f0, stroke=2.0, glyph_h=5.0, n_glyphs=40)})
+    synth.append({'лист': 'g%d' % i, 'ответ': 'годный', 'группа': '60-ред1-хороший', 'f': dict(f0)})
+v1 = PB.fit(synth, RULES)
+v2 = PB.fit(synth, RULES)
+check('подбор: два запуска дают одни пороги (детерминизм)', v1 == v2, str(v1))
+nm, tpp, prec = PB.score(synth, PB.with_values(RULES, v1))
+check('подбор: на разделимых данных точность 100 %, все «плохие» названы', (nm, tpp, prec) == (10, 10, 1.0), str((nm, tpp, prec)))
+kinds0 = {k: v['kind'] for k, v in RULES['flags'].items()}
+kinds1 = {k: v['kind'] for k, v in PB.with_values(RULES, v1)['flags'].items()}
+check('подбор: виды флагов не меняются, двигаются только пороги', kinds0 == kinds1)
+with tempfile.TemporaryDirectory() as td:
+    bad = os.path.join(td, 'A.tsv')
+    open(bad, 'w', encoding='utf-8').write('лист\tответ_владельца\tгруппа\nx\tплохой\t116-ред1-плохой\n')
+    try:
+        PB.load_a(bad)
+        rejected = False
+    except SystemExit:
+        rejected = True
+    check('подбор: не тот файл A (md5) отвергнут', rejected)
+
+print('\nИТОГО: %d проверок, красных %d' % (n, len(fails)))
+sys.exit(1 if fails else 0)

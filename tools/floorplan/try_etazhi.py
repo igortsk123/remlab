@@ -1,0 +1,643 @@
+#!/usr/bin/env python3
+"""T-try-etazhi-1 (ADR-0498; владелец TG 4214/4216/4233): /try читает планировку ПУТЁМ ЭТАЖЕЙ — тем, что мы отлаживаем, а не прежним `pipeline.py`.
+
+Включается настройкой воркера `TRIAL_READER=etazhi` (`worker.py`; умолчание `legacy` — всё как было). Этот файл — процесс-«задание» вместо
+`pipeline.py job` (те же аргументы, те же файлы выхода: `stage`, `spent`, `result.json`, `error.json`, `source.webp`), поэтому воркер, сердцебиение и
+сайт не знают разницы. Весь код чтения — из СНИМКА (папка `voronka/versii/<время>` по указателю ZHIVOY, или путь из `TRIAL_ETAZHI_SNAP`); ни строки
+из живой `voronka`. Перед КАЖДЫМ прогоном SHA256SUMS снимка сверяется (и хеш самого списка — с указателем): не сошлось — явный отказ задания с причиной.
+
+Цепочка одного листа (всё — готовые части снимка, здесь только склейка):
+  лист → `pipeline.prepare` (PDF/картинка → sheet.png) → папка листа `plans/<id>/{plan.png,listing.json}` (добавка для агента — из текста объявления)
+  → ОДИН вызов читателя подписей `reader_v2` (labels5, ≈ $0,0046) → `run_sb100.agent.py` снимка: агент Opus по подписке (`opus_agent`, лимит недели) →
+  чистка → сверка с подписями (labels5 того же вызова) → статус наложения → сторож → `plan_to_result.py` снимка → `result.json`.
+Ответ labels5 идёт и сторожу, и экранам площадей: `labels5_as_labels4` — тонкий вид «как у labels4» для `ask_areas` (логику экранов не трогаем).
+
+Масштаб (`decide_scale`): по общей площади — человека / объявления / подписей листа (статус `area`), когда сумма комнат ответа сходится с ней; нет площади
+или не сошлось — «масштаб не подтверждён» (`not_verified`, страница: лист | ответ без 3D в метрах). Типовой масштаб не подставляется.
+Мебели и фото тура на этом пути нет (воркер: furnish выкл); «перечитать / текст / числа» воркер при etazhi не берёт (claim без пересборок).
+
+  python tools/floorplan/try_etazhi.py job --input … --mime … --workdir … --job-id … [--listing-file …] [--person-file …] [--snap …]
+  python tools/floorplan/try_etazhi.py check [--snap …]          # снимок и очередь сейчас (задание не берёт)
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import csv
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'ops'))
+sys.path.insert(0, str(HERE))
+
+ZHIVOY_DEFAULT = '~/remlab-logs/etazhi-walls/voronka/ZHIVOY'   # строка 1 — папка снимка (от папки указателя), строка 2 — sha256 его SHA256SUMS
+RUNNER = 'run_sb100.agent.py'
+READER_PY_DEFAULT = '~/venvs/nc-models/bin/python'             # как у экзамена (KAK-ZAPUSKAT / run_rezerv); нет файла — тот же питон, что у воркера
+DAY_CAP_DEFAULT = 10                                           # прогонов агентом за 24 ч на ВСЮ /try (TRIAL_ETAZHI_DAY_CAP)
+WEEK_STOP_DEFAULT = 60                                         # % недели: с него «очередь занята» (как opus_agent.WEEK_STOP; TRIAL_ETAZHI_WEEK_STOP)
+FIVE_PAUSE_DEFAULT = 70                                        # % пятичасового окна (как opus_agent.FIVE_PAUSE)
+LABELS5_CAP_USD = 0.30                                         # потолок денег на ОДИН лист: один вызов labels5 (≈ $0,005, худший $0,054)
+NO_LISTING = 'no listing text was provided for this sheet; the sheet itself is all there is'
+LISTING_MAX = 1500                                             # знаков текста объявления в добавке для агента
+SCALE_LIN = (-0.10, 0.12)                                      # √(сумма комнат ответа / общая площадь) − 1: контуры идут по осям стен (+4…+23 % по площади)
+SENTINEL_AGENT_WAIT = 'agent'
+
+
+class EtazhiError(Exception):
+    """Сбой задания на пути Этажей: код — из закрытого списка сайта (`trialErrorCode`), `retryable` — повторит ли воркер."""
+
+    def __init__(self, code: str, retryable: bool, detail: str, retry_after: int | None = None):
+        super().__init__(detail)
+        self.code, self.retryable, self.detail, self.retry_after = code, retryable, detail, retry_after
+
+
+def log(msg: str) -> None:
+    print(f'[try_etazhi] {msg}', flush=True)
+
+
+def _atomic(path: Path, text: str) -> None:
+    tmp = path.with_name('.' + path.name + '.tmp')
+    tmp.write_text(text, encoding='utf-8')
+    os.replace(tmp, path)
+
+
+def sha_file(p) -> str:
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            h.update(b)
+    return h.hexdigest()
+
+
+# ── снимок ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+def verify_snapshot(d) -> tuple[int | None, list]:
+    """SHA256SUMS снимка = его копии (образец — `run_sb100.verify_snapshot`). → (число файлов, расхождения); нет списка — (None, ['нет SHA256SUMS'])."""
+    d = str(d)
+    p = d + '/SHA256SUMS'
+    if not os.path.exists(p):
+        return None, ['нет SHA256SUMS']
+    bad, n = [], 0
+    for ln in open(p, encoding='utf-8'):
+        if not ln.strip():
+            continue
+        h, f = ln.split(None, 1)
+        f = f.strip().lstrip('*')
+        n += 1
+        if not os.path.exists(d + '/' + f) or sha_file(d + '/' + f) != h:
+            bad.append(f)
+    return n, bad
+
+
+def snapshot_date(name: str) -> str:
+    m = re.match(r'^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$', name)
+    return f'{m.group(3)}.{m.group(2)}.{m.group(1)} {m.group(4)}:{m.group(5)} (Лондон)' if m else name
+
+
+def resolve_snapshot(spec: str | None = None, zhivoy: str | None = None) -> dict:
+    """Снимок кода для чтения: `spec` (TRIAL_ETAZHI_SNAP) — папка снимка или файл-указатель; пусто — ZHIVOY. Сверяет SHA256SUMS всех файлов и (у указателя)
+    хеш самого списка. → {'dir', 'name', 'sums_sha', 'files', 'date'}; не сошлось — EtazhiError(pipeline_error, без повтора) с причиной."""
+    zp = Path(os.path.expanduser(zhivoy or os.environ.get('TRIAL_ETAZHI_ZHIVOY') or ZHIVOY_DEFAULT))
+    src = Path(os.path.expanduser(spec)) if spec else zp
+    ptr_sha = None
+    if src.is_file():
+        lines = [x.strip() for x in src.read_text(encoding='utf-8').splitlines() if x.strip()]
+        if not lines:
+            raise EtazhiError('pipeline_error', False, f'etazhi: указатель снимка {src} пуст')
+        d = (src.parent / lines[0]).resolve()
+        ptr_sha = lines[1] if len(lines) > 1 else None
+    elif src.is_dir():
+        d = src.resolve()
+    else:
+        raise EtazhiError('pipeline_error', False, f'etazhi: снимок {src} не найден')
+    n, bad = verify_snapshot(d)
+    if n is None or bad:
+        raise EtazhiError('pipeline_error', False, f'etazhi: снимок {d.name} не сошёлся с SHA256SUMS: {", ".join(bad[:8])}{" …" if len(bad) > 8 else ""}')
+    sums = sha_file(d / 'SHA256SUMS')
+    if ptr_sha and sums != ptr_sha:
+        raise EtazhiError('pipeline_error', False, f'etazhi: SHA256SUMS снимка {d.name} ({sums[:12]}…) ≠ указатель ({ptr_sha[:12]}…)')
+    for need in (RUNNER, 'reader_v2.py', 'plan_to_result.py'):
+        if not (d / need).exists():
+            raise EtazhiError('pipeline_error', False, f'etazhi: в снимке {d.name} нет {need}')
+    return {'dir': str(d), 'name': d.name, 'sums_sha': sums, 'files': n, 'date': snapshot_date(d.name)}
+
+
+# ── потолок прогонов и страж недели ────────────────────────────────────────────────────────────────────────────
+
+def runs_file(base) -> Path:
+    return Path(base) / 'etazhi-runs.jsonl'
+
+
+def runs_last_day(base, now: float | None = None) -> int:
+    now = time.time() if now is None else now
+    n = 0
+    try:
+        for ln in open(runs_file(base), encoding='utf-8'):
+            try:
+                if now - float(json.loads(ln).get('t', 0)) < 86400:
+                    n += 1
+            except (ValueError, TypeError, AttributeError):
+                continue
+    except OSError:
+        pass
+    return n
+
+
+def record_run(base, job_id: str, now: float | None = None) -> None:
+    Path(base).mkdir(parents=True, exist_ok=True)
+    with open(runs_file(base), 'a', encoding='utf-8') as f:
+        f.write(json.dumps({'t': time.time() if now is None else now, 'job': job_id}) + '\n')
+
+
+def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
+    """`limit-tekst --chisla` → (п5, сброс5, п7, сброс7) — тот же счётчик, что у `opus_agent`. Нет/не разобран — ValueError (без счётчика не гоним)."""
+    cmd = cmd or os.environ.get('OPUS_AGENT_LIMIT_CMD') or os.path.expanduser('~/.local/bin/limit-tekst')
+    if not os.path.exists(cmd):
+        raise ValueError(f'нет счётчика лимита {cmd}')
+    p = subprocess.run([cmd, '--chisla'], capture_output=True, text=True, timeout=60)
+    a = [int(x) for x in p.stdout.split()]
+    if p.returncode != 0 or len(a) != 4:
+        raise ValueError(f'счётчик лимита ответил не «п5 сброс5 п7 сброс7» (rc={p.returncode}): {p.stdout[:80]!r}')
+    return tuple(a)  # type: ignore[return-value]
+
+
+def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_numbers) -> str | None:
+    """Причина «очередь занята, результат позже» или None (можно брать задание): потолок прогонов за сутки на всю /try и страж недели
+    (неделя ≥ WEEK_STOP %, пятичасовое окно ≥ FIVE_PAUSE % — как у обёртки экзамена `opus_agent`). Счётчик не читается — занято (без него не гоним)."""
+    now = time.time() if now is None else now
+    try:
+        cap = int(env.get('TRIAL_ETAZHI_DAY_CAP', DAY_CAP_DEFAULT))
+    except ValueError:
+        cap = DAY_CAP_DEFAULT
+    n = runs_last_day(base, now)
+    if n >= cap:
+        return f'потолок прогонов за сутки: {n} из {cap}'
+    try:
+        week = int(env.get('TRIAL_ETAZHI_WEEK_STOP', WEEK_STOP_DEFAULT))
+        five = int(env.get('TRIAL_ETAZHI_FIVE_PAUSE', FIVE_PAUSE_DEFAULT))
+    except ValueError:
+        week, five = WEEK_STOP_DEFAULT, FIVE_PAUSE_DEFAULT
+    try:
+        p5, r5, p7, r7 = numbers()
+    except (ValueError, OSError, subprocess.SubprocessError) as e:
+        return f'счётчик лимита недоступен: {e}'
+    if p7 >= week and r7 > now:
+        return f'неделя {p7} % ≥ {week} % (сброс {time.strftime("%d.%m %H:%M UTC", time.gmtime(r7))})'
+    if p5 >= five and r5 > now:
+        return f'пятичасовое окно {p5} % ≥ {five} % (сброс {time.strftime("%H:%M UTC", time.gmtime(r5))})'
+    return None
+
+
+# ── подписи листа ───────────────────────────────────────────────────────────────────────────────────────────
+
+def _f(v) -> float | None:
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) if v == v else None
+    if isinstance(v, str):
+        try:
+            return float(v.strip().replace(',', '.'))
+        except ValueError:
+            return None
+    return None
+
+
+def labels5_as_labels4(l5: dict | None) -> dict:
+    """Ответ читателя labels5 → вид, который понимают экраны площадей (`ask_areas.build_ask`, ответ `labels4`): `rooms` (название, точка в сетке 0–1000,
+    площадь, «не уверен») и `areas` — напечатанные общие площади (`totals`). Размеры labels5 (`dims`) экранам не нужны. Поля, которого экрану не хватает,
+    нет: название, точка, цифра и «не уверен» у labels5 есть все."""
+    l5 = l5 or {}
+    rooms = []
+    for r in l5.get('rooms') or []:
+        if not isinstance(r, dict):
+            continue
+        pt = r.get('pt')
+        rooms.append({'name': r.get('name'), 'area_m2': _f(r.get('area_m2')), 'dims_m': None,
+                      'pt': list(pt) if isinstance(pt, (list, tuple)) and len(pt) == 2 else None, 'unsure': bool(r.get('unsure')), 'type': r.get('type')})
+    areas = []
+    for t in l5.get('totals') or []:
+        if isinstance(t, dict) and _f(t.get('text')) and _f(t.get('text')) > 0:
+            areas.append({'label': str(t.get('label') or ''), 'm2': _f(t.get('text'))})
+    return {'rooms': rooms, 'areas': areas}
+
+
+def write_ask(wd: Path, sheet: Path, l5: dict | None) -> dict | None:
+    """Экран площадей из ответа labels5 (тот же `ask.json` + `ask-sheet.jpg`, что у прежнего пути; воркер шлёт их на сайт один раз). Ничего не бросает."""
+    try:
+        import ask_areas
+        raw = Path(wd) / 'labels5-as-labels4.txt'
+        _atomic(raw, json.dumps(labels5_as_labels4(l5), ensure_ascii=False))
+        return ask_areas.write_ask(Path(wd), sheet, raw)
+    except Exception as e:  # noqa: BLE001 — сбой вопроса не роняет чтение
+        log(f'ask: {type(e).__name__}: {e}')
+        return None
+
+
+# ── ответ сторожа бытовыми словами ───────────────────────────────────────────────────────────────────────────────
+
+RULE_WORDS = {
+    'П1': 'число комнат в ответе не сходится с числом подписей на листе',
+    'П2': 'на плане слиты или лишние комнаты',
+    'П3': 'у комнаты нет входа',
+    'П4': 'сумма площадей комнат не сходится с площадью объявления',
+    'П7': 'площадь комнаты не сходится с цифрой на листе',
+    'П7с': 'контур комнаты не держится на стенах',
+    'П10': 'лишняя маленькая комната вне плана',
+    'Нал': 'начерченный план не лёг на лист',
+}
+
+
+def human_guard(verdict: str, g: dict | None = None) -> dict:
+    """Ярлык сторожа (`storozh.verdict`: «проверено …» / «проверено частично (…)» / «звонок П3,П7 …» / «отказ») → {'state': ready|partial|fix|refused,
+    'text': бытовыми словами, 'rules': [{'code', 'text'}]}. Коды правил — из ярлыка; что не так — словами из `RULE_WORDS`."""
+    v = (verdict or '').strip()
+    g = g or {}
+    if v.startswith('проверено частично'):
+        why = re.search(r'\(([^)]*)\)', v)
+        extra = why.group(1) if why else ''
+        return {'state': 'partial', 'text': 'Готово, но проверено не всё' + (f': {extra}' if extra else ''), 'rules': []}
+    if v.startswith('проверено'):
+        return {'state': 'ready', 'text': 'Готово: проверка не нашла, к чему придраться', 'rules': []}
+    if v.startswith('звонок'):
+        codes = [c for c in re.split(r'[,\s]+', v[len('звонок'):].split('(')[0]) if c]
+        rules = [{'code': c, 'text': RULE_WORDS.get(c, 'признак из правил проверки')} for c in codes]
+        what = '; '.join(r['text'] for r in rules) or 'проверка нашла расхождение'
+        return {'state': 'fix', 'text': f'На правку: {what}', 'rules': rules}
+    why = str(g.get('исход') or '').strip()
+    return {'state': 'refused', 'text': 'Прочитать не удалось' + (f': {why}' if why else ''), 'rules': []}
+
+
+# ── масштаб ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _ring_m2(contour: list) -> float:
+    s = 0.0
+    for i, (x1, y1) in enumerate(contour):
+        x2, y2 = contour[(i + 1) % len(contour)]
+        s += x1 * y2 - x2 * y1
+    return abs(s) / 2.0 / 1e4
+
+
+def parts_area(l5: dict | None) -> dict | None:
+    """Общей площади на листе нет — сумма напечатанных площадей комнат (без лоджий/балконов), но только когда у КАЖДОЙ названной комнаты цифра прочитана
+    (иначе сумма неполная — не опора). Флаг `area_sum_of_parts`."""
+    rows = [r for r in (l5 or {}).get('rooms') or [] if isinstance(r, dict) and (r.get('name') or r.get('area_text') or r.get('area_m2') is not None)]
+    inner = [r for r in rows if str(r.get('type') or '') != 'balcony' and not re.search(r'лодж|балкон|terrace|balcon', str(r.get('name') or ''), re.I)]
+    if len(inner) < 3 or any(_f(r.get('area_m2')) is None or r.get('unsure') for r in inner):
+        return None
+    v = round(sum(_f(r['area_m2']) for r in inner), 2)   # type: ignore[misc]
+    return {'m2': v, 'src': 'sheet', 'approx': False, 'excl': [], 'conv': 'rooms', 'raw': 'сумма площадей комнат листа', 'flags': ['area_sum_of_parts']}
+
+
+def decide_scale(res: dict, l5: dict | None, listing_text: str = '', person: dict | None = None) -> dict:
+    """Опора масштаба по общей площади → {'status': area|not_verified, 'areaM2', 'areaSrc', 'flags', 'lin'}.
+    Площадь: человек (`person.total`) → объявление (`listing.total_area`) → подписи листа (labels5 `totals`, а нет — сумма комнат листа), сведённые
+    `listing.pick_area` (разошлись > 5 % — не угадываем). Сумма комнат ответа (без лоджий и исключённого подписью) сходится с ней в линейной мере
+    `SCALE_LIN` — `area`; иначе `not_verified` (+ `scale_area_conflict` / `scale_no_area`). Размеры ответа НЕ пересчитываются: масштаб либо подтверждён, либо нет."""
+    import listing
+    import pipeline
+    sheet_a = listing.sheet_area(labels5_as_labels4(l5)['areas']) or parts_area(l5)
+    text_a = listing.total_area(listing_text or '')
+    fl: list = []
+    mine = None
+    if person and person.get('total') is not None:
+        cyr = any(re.search(r'[а-яё]', str(r.get('name') or ''), re.I) for p in res.get('panels', []) for r in p.get('rooms', []))
+        mine = {'m2': round(float(person['total']), 2), 'src': 'text', 'approx': False, 'excl': [], 'conv': 'rooms' if cyr else 'gia', 'raw': 'со слов человека', 'flags': []}
+    area, afl = listing.pick_area(mine or text_a, sheet_a)
+    fl += afl
+    if mine and area:
+        area = area if area['src'] == 'both' else dict(area, src='person')
+    if not area:
+        return {'status': 'not_verified', 'areaM2': None, 'areaSrc': None, 'flags': fl + (['scale_no_area'] if not afl else []), 'lin': None}
+    got = 0.0
+    for p in res.get('panels', []):
+        for r in p.get('rooms', []):
+            if 'outdoor' in (r.get('flags') or []) or pipeline._excluded([str(r.get('name') or '')], area.get('excl')):
+                continue
+            got += _ring_m2(r['contour'])
+    if got <= 0:
+        return {'status': 'not_verified', 'areaM2': area['m2'], 'areaSrc': area['src'], 'flags': fl + ['scale_no_area'], 'lin': None}
+    lin = round(math.sqrt(got / float(area['m2'])) - 1, 4)
+    fl += list(area.get('flags') or [])
+    if SCALE_LIN[0] <= lin <= SCALE_LIN[1]:
+        return {'status': 'area', 'areaM2': area['m2'], 'areaSrc': area['src'], 'flags': fl + ['scale_from_area'], 'lin': lin}
+    return {'status': 'not_verified', 'areaM2': area['m2'], 'areaSrc': area['src'], 'flags': fl + ['scale_area_conflict'], 'lin': lin}
+
+
+# ── цепочка снимка ─────────────────────────────────────────────────────────────────────────────────────────────
+
+class Ctx:
+    """Папки одного задания на пути Этажей и всё, что нужно шагам цепочки."""
+
+    def __init__(self, wd: Path, snap: dict, job_id: str, sheet: Path, listing_text: str, stage, timeout_s: float, py: str, slot: bool = True,
+                 runs_base: Path | None = None):
+        self.wd, self.snap, self.job_id, self.sheet = Path(wd), snap, job_id, Path(sheet)
+        self.listing_text, self.stage, self.timeout_s, self.py, self.slot = listing_text or '', stage, timeout_s, py, slot
+        self.sid = 'try-' + re.sub(r'[^A-Za-z0-9_-]', '', job_id)[:16]
+        self.root = self.wd / 'etazhi'
+        self.plans = self.root / 'plans'
+        self.run = self.root / 'run'
+        self.runs_base = runs_base
+        self.t = {}
+
+    @property
+    def vdir(self) -> Path:
+        return Path(self.snap['dir'])
+
+    @property
+    def opus(self) -> Path:
+        return self.run / self.sid / 'opus'
+
+
+def dlya_llm(listing_text: str) -> str:
+    t = ' '.join((listing_text or '').split())[:LISTING_MAX]
+    return t or NO_LISTING
+
+
+def prepare_plans(ctx: Ctx) -> None:
+    """Папка листа для снимка: `plans/<id>/plan.png` (лист задания) и `listing.json` с добавкой для агента (`obyavlenie.dlya_llm` — текст объявления)."""
+    d = ctx.plans / ctx.sid
+    d.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ctx.sheet, d / 'plan.png')
+    (d / 'listing.json').write_text(json.dumps({'obyavlenie': {'dlya_llm': dlya_llm(ctx.listing_text)}}, ensure_ascii=False), encoding='utf-8')
+    ctx.run.mkdir(parents=True, exist_ok=True)
+
+
+def _env(ctx: Ctx, **kv) -> dict:
+    env = {**os.environ, 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1'}
+    env.update({k: str(v) for k, v in kv.items()})
+    return env
+
+
+def labels5_step(ctx: Ctx) -> dict | None:
+    """ОДИН вызов читателя подписей `reader_v2` из снимка (labels5, платно ≈ $0,0046, потолок LABELS5_CAP_USD) → `<run>/vlm2/<id>/labels5.json`.
+    `run_sb100.agent.py` ниже берёт этот же файл (лежащий ответ не перезапрашивается) — второго вызова нет. → ответ или None (читатель не ответил)."""
+    l5dir = ctx.run / 'vlm2'
+    l5dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    r = subprocess.run([ctx.py, '-I', str(ctx.vdir / 'reader_v2.py'), '--cap', f'{LABELS5_CAP_USD:.3f}', '--total-cap', f'{LABELS5_CAP_USD:.3f}', ctx.sid],
+                       env=_env(ctx, READER2_OUT=l5dir, READER2_PLANS=ctx.plans), capture_output=True, text=True, timeout=400)
+    ctx.t['labels5'] = round(time.time() - t0, 1)
+    p = l5dir / ctx.sid / 'labels5.json'
+    if not p.exists():
+        log(f'labels5: СБОЙ {(r.stdout + r.stderr)[-200:]!r}')
+        return None
+    return json.loads(p.read_text(encoding='utf-8'))
+
+
+def labels5_usd(ctx: Ctx) -> float:
+    p = ctx.run / 'vlm2' / ctx.sid / 'calls.jsonl'
+    try:
+        rows = [json.loads(x) for x in open(p, encoding='utf-8') if x.strip()]
+        return float(rows[-1].get('usd') or 0.0) if rows else 0.0
+    except (OSError, ValueError):
+        return 0.0
+
+
+def agent_step(ctx: Ctx) -> int:
+    """Агент по подписке → чистка → сверка → наложение → сторож: `run_sb100.agent.py` снимка на одном листе (вход — папка листа, выход — `<run>/<id>/opus/*`).
+    Под общей очередью тяжёлых (1 ядро), потоки библиотек = 1. Пока агент читает — стадия «labels» (читается), как только ответ лёг — «walls» (проверяется)."""
+    if ctx.runs_base:
+        record_run(ctx.runs_base, ctx.job_id)                   # прогон агента пошёл в счёт суточного потолка
+    cmd = [ctx.py, '-I', str(ctx.vdir / RUNNER), '--sheets-dir', str(ctx.plans), '--sheets', ctx.sid, '--reader', 'agent',
+           '--agent-dir', str(ctx.vdir / 'tools' / 'floorplan'), '--agent-effort', 'medium', '--labels5', '--cap', '1', '--labels5-cap', f'{LABELS5_CAP_USD:.2f}',
+           '--par', '1', '--snap', str(ctx.vdir), '--out', str(ctx.run)]
+    stop = threading.Event()
+
+    def watch():                                                # ответ агента лёг на диск → дальше проверка
+        while not stop.wait(2.0):
+            if (ctx.opus / 'answer.txt').exists() or (ctx.run / 'STOP').exists():
+                ctx.stage('walls')
+                return
+    th = threading.Thread(target=watch, daemon=True)
+    th.start()
+    slot: contextlib.AbstractContextManager
+    if ctx.slot:
+        import heavy_slot as hs
+        slot = hs.heavy_slot('trial-etazhi', min_gb=2.0, timeout=ctx.timeout_s, cmd=f'trial-etazhi {ctx.job_id}')
+    else:
+        slot = contextlib.nullcontext({'waited_s': 0.0})
+    t0 = time.time()
+    try:
+        with slot as s:
+            ctx.t['slot_wait'] = round(float((s or {}).get('waited_s') or 0.0), 1) if isinstance(s, dict) else 0.0
+            ctx.t['agent_t0'] = time.time()
+            with open(ctx.root / 'runner.log', 'ab') as out:
+                rc = subprocess.run(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir)), stdout=out, stderr=subprocess.STDOUT, timeout=ctx.timeout_s).returncode
+    finally:
+        stop.set()
+    ctx.t['agent'] = round(time.time() - t0 - ctx.t.get('slot_wait', 0.0), 1)
+    return rc
+
+
+def _table_verdict(run: Path) -> str | None:
+    p = run / 'table.tsv'
+    if not p.exists():
+        return None
+    rows = [ln for ln in open(p, encoding='utf-8') if ln.strip() and not ln.startswith('#')]
+    if len(rows) < 2:
+        return None
+    r = next(csv.reader([rows[1]], delimiter='\t'))
+    return r[1] if len(r) > 1 else None
+
+
+def _reason_of_refusal(ctx: Ctx) -> tuple[bool, str]:
+    """Агент отказал / не отработал: (ждать ли — лимит подписки и неделя, причина). Читает STOP-файл и журнал вызовов `opus_agent`."""
+    stop = ctx.run / 'STOP'
+    if stop.exists():
+        return True, 'стоп агента: ' + stop.read_text(encoding='utf-8', errors='replace').strip()[:200]
+    try:
+        rows = [json.loads(x) for x in open(ctx.run / 'vetka-a' / 'calls.jsonl', encoding='utf-8') if x.strip()]
+    except (OSError, ValueError):
+        rows = []
+    err = str((rows[-1].get('error') or '') if rows else '')
+    if re.search(r'лимит|неделя|limit|quota|пауза', err, re.I):
+        return True, err[:200]
+    return False, err[:200] or 'агент не дал ответа'
+
+
+def collect(ctx: Ctx) -> dict:
+    """Что осталось на диске после цепочки → {'plan': plan-clean.json, 'guard': guard.json, 'overlay': overlay.json, 'fit': fit.json|None, 'verdict': ярлык}.
+    Нет ответа/плана: лимит подписки и неделя → EtazhiError(waiting_capacity, повтор позже); в ответе 0 комнат → no_plan; прочее → pipeline_error."""
+    d = ctx.opus
+    pc, gj = d / 'plan-clean.json', d / 'guard.json'
+    if not pc.exists() or not gj.exists():
+        wait, why = _reason_of_refusal(ctx)
+        if wait:
+            raise EtazhiError('waiting_capacity', True, f'etazhi: {why}', 1800)
+        raise EtazhiError('pipeline_error', False, f'etazhi: ответ агента не разобран ({why})')
+    g = json.loads(gj.read_text(encoding='utf-8'))
+    plan = json.loads(pc.read_text(encoding='utf-8'))
+    verdict = _table_verdict(ctx.run) or ''
+    if not verdict:
+        ish = str(g.get('исход') or '')
+        verdict = 'отказ' if ish.startswith('отказ') else ('проверено' if ish.startswith('готово') else '?')
+    if not any(lv.get('rooms') for lv in plan.get('levels') or []):
+        raise EtazhiError('no_plan', False, f'etazhi: в ответе нет комнат ({str(g.get("исход") or "")[:120]})')
+    ov = {}
+    try:
+        ov = json.loads((d / 'overlay.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        pass
+    fit = None
+    try:
+        f = json.loads((d / 'overlay' / 'fit.json').read_text(encoding='utf-8'))
+        if f.get('shift_px') and f.get('scale_px_per_unit_cm'):   # неудачная привязка — без этих полей (plan_to_result на ней падает): без рамки листа
+            fit = d / 'overlay' / 'fit.json'
+    except (OSError, ValueError, TypeError):
+        pass
+    return {'plan': pc, 'guard': g, 'overlay': ov, 'fit': fit, 'verdict': verdict}
+
+
+def to_result(ctx: Ctx, col: dict, status: str) -> dict:
+    """`plan_to_result.py` из СНИМКА (отдельным процессом, `-I`) → `result.json` (см) в `<root>/out`; привязка к листу — из наложения, если она удалась."""
+    out = ctx.root / 'out'
+    cmd = [sys.executable, '-I', str(ctx.vdir / 'plan_to_result.py'), '--plan', str(col['plan']), '--sheet', str(ctx.sheet), '--out', str(out), '--scale-status', status]
+    if col['fit']:
+        cmd += ['--fit', str(col['fit'])]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    p = out / 'result.json'
+    if r.returncode != 0 or not p.exists():
+        raise EtazhiError('pipeline_error', False, f'etazhi: переходник plan_to_result: {(r.stdout + r.stderr)[-300:]}')
+    return json.loads(p.read_text(encoding='utf-8'))
+
+
+def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
+    """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
+    (вкладка «План квартиры»). Размеры ответа не пересчитываются."""
+    import listing
+    import pipeline
+    res = to_result(ctx, col, 'not_verified')
+    sc = decide_scale(res, l5, ctx.listing_text, person)
+    res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
+    if sc.get('areaM2'):
+        res['scale']['areaM2'] = round(float(sc['areaM2']), 1)
+        res['scale']['areaSrc'] = sc['areaSrc']
+    res['flags'] = list(dict.fromkeys(res.get('flags', []) + sc['flags'] + ['etazhi_reader']))
+    guard = human_guard(col['verdict'], col['guard'])
+    if not col['fit']:
+        res['flags'].append('etazhi_no_fit')
+    res['costUsd'] = round(labels5_usd(ctx), 6)
+    res['timings'] = {k: float(v) for k, v in ctx.t.items() if isinstance(v, (int, float)) and k != 'agent_t0'}
+    res['etazhi'] = {
+        'reader': 'etazhi',
+        'snapshot': {'name': ctx.snap['name'], 'sha256': ctx.snap['sums_sha'], 'date': ctx.snap['date']},
+        'verdict': guard['state'], 'verdictText': guard['text'], 'rules': guard['rules'],
+        'scale': {'status': sc['status'], 'lin': sc['lin']},
+        'sheetSha': sha_file(ctx.sheet)[:16],
+        'readAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() if now is None else now)),
+    }
+    pipeline.add_preview(res, ctx.sheet, ctx.wd)
+    return pipeline.apply_ceiling(res, listing.ceiling_height(ctx.listing_text))
+
+
+# ── процесс-задание ────────────────────────────────────────────────────────────────────────────────────────────
+
+def run_job(a, chain=None) -> int:
+    """То же, что `pipeline.job_main`: файлы выхода те же. `chain` — подмена шагов (тесты: агент по подписке в тестах и CI не зовётся)."""
+    import pipeline
+    W = Path(a.workdir)
+    W.mkdir(parents=True, exist_ok=True)
+
+    def stage(s):
+        _atomic(W / 'stage', s)
+
+    def spent(usd):
+        _atomic(W / 'spent', f'{float(usd):.6f}')
+    chain = chain or {}
+    try:
+        if a.cache_only:
+            raise EtazhiError('pipeline_error', False, 'etazhi: пересчёт по кэшу на этом пути не поддержан (воркер пересборки при etazhi не берёт)')
+        stage('raster')
+        snap = chain.get('snapshot', resolve_snapshot)(a.snap or os.environ.get('TRIAL_ETAZHI_SNAP') or None)
+        log(f'снимок {snap["name"]} · {snap["files"]} файлов сошлись · SHA256SUMS {snap["sums_sha"][:12]}…')
+        sheet, source, flags = pipeline.prepare(Path(a.input), a.mime, W)
+        listing_text = Path(a.listing_file).read_text(errors='replace') if a.listing_file else ''
+        py = os.path.expanduser(os.environ.get('TRIAL_ETAZHI_PY') or READER_PY_DEFAULT)
+        if not os.path.exists(py):
+            py = sys.executable
+        timeout = float(os.environ.get('TRIAL_ETAZHI_TIMEOUT_S') or 2400)
+        ctx = Ctx(W, snap, a.job_id, sheet, listing_text, stage, timeout, py, slot=not a.no_slot,
+                  runs_base=Path(os.path.expanduser(a.runs_dir)) if a.runs_dir else None)
+        prepare_plans(ctx)
+        stage('labels')                                     # читается: подписи листа (один вызов) и агент
+        l5 = chain.get('labels5', labels5_step)(ctx)
+        spent(labels5_usd(ctx))
+        if l5 is not None and os.environ.get('TRIAL_ETAZHI_ASK') == '1':
+            write_ask(W, sheet, l5)                         # экран площадей — по включению (числа человека ждут пересчёта, он на этом пути не подключён)
+        rc = chain.get('agent', agent_step)(ctx)
+        log(f'цепочка снимка: rc={rc}, {json.dumps(ctx.t, ensure_ascii=False)}')
+        stage('export')
+        col = collect(ctx)
+        person = None
+        if a.person_file:
+            import ask_areas
+            person = ask_areas.load_person(a.person_file)
+        res = build_result(ctx, col, l5, person)
+        res['source'] = {**source, **{k: v for k, v in res['source'].items() if k == 'preview'}}
+        res['timings']['raster'] = round(float(res['timings'].get('raster', 0.0)), 2)
+        res['flags'] = list(dict.fromkeys(list(flags) + res['flags']))
+        _atomic(W / 'result.json', json.dumps(res, separators=(',', ':'), ensure_ascii=False))
+        return 0
+    except EtazhiError as e:
+        _atomic(W / 'error.json', json.dumps({'code': e.code, 'retryable': e.retryable, 'detail': e.detail, **({'retryAfterSec': e.retry_after} if e.retry_after else {})},
+                                             ensure_ascii=False))
+        log(f'отказ задания: {e.code} retryable={e.retryable} {e.detail}')
+        return 3
+    except pipeline.TrialError as e:
+        _atomic(W / 'error.json', json.dumps({'code': e.code, 'retryable': e.retryable, 'detail': e.detail}, ensure_ascii=False))
+        return 3
+    except subprocess.TimeoutExpired as e:
+        _atomic(W / 'error.json', json.dumps({'code': 'timeout', 'retryable': False, 'detail': f'etazhi: {str(e.cmd)[:80]} > {e.timeout:g} с'}))
+        return 3
+    except Exception as e:  # noqa: BLE001 — сбой кода: повтор не поможет, причина — в деталях
+        import traceback
+        _atomic(W / 'error.json', json.dumps({'code': 'pipeline_error', 'retryable': False, 'detail': f'{type(e).__name__}: {e}\n{traceback.format_exc()[-1500:]}'}))
+        return 1
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest='cmd', required=True)
+    j = sp.add_parser('job')
+    j.add_argument('--input', required=True)
+    j.add_argument('--mime', required=True)
+    j.add_argument('--workdir', required=True)
+    j.add_argument('--listing-file')
+    j.add_argument('--vlm-root')                           # аргументы `pipeline.py job` — принимаются, чтобы воркер звал тот же вид команды
+    j.add_argument('--job-id', default='-')
+    j.add_argument('--cap-usd', type=float, default=0.10)
+    j.add_argument('--an-cache')
+    j.add_argument('--no-slot', action='store_true')
+    j.add_argument('--cache-only', action='store_true')
+    j.add_argument('--person-file')
+    j.add_argument('--snap')
+    j.add_argument('--runs-dir')
+    c = sp.add_parser('check')
+    c.add_argument('--snap')
+    c.add_argument('--runs-dir', default='~/remlab-logs/trial')
+    a = ap.parse_args(argv)
+    if a.cmd == 'job':
+        return run_job(a)
+    try:
+        s = resolve_snapshot(a.snap or os.environ.get('TRIAL_ETAZHI_SNAP') or None)
+        print(json.dumps({'snapshot': s, 'прогонов_за_сутки': runs_last_day(os.path.expanduser(a.runs_dir)), 'очередь_занята': queue_busy(os.path.expanduser(a.runs_dir))},
+                         ensure_ascii=False, indent=1))
+        return 0
+    except EtazhiError as e:
+        print(f'отказ: {e.detail}')
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

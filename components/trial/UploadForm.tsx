@@ -5,6 +5,7 @@
 // Почты нет до T9 (минимизация ПДн). XHR, а не fetch: на медленной связи 15 МБ грузятся долго — показываем проценты.
 // Язык (план agent-trial-08, П) — тексты формы и ошибок, и он же уходит дальше: `/try/<id>?lang=…` → тур.
 
+import { okOwnerKey } from "@/lib/trial/owner-check";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import l from "@/components/trial/landing.module.css";
@@ -75,7 +76,10 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
       const r = await send(data, setProgress);
       if (r.status === 201 && r.body.url) {
         if (r.body.id) rememberFileName(r.body.id, file.name);
-        router.push(withLang(r.body.url, lang));
+        // ссылка владельца (`/try?o=…`, T-try-etazhi-1): ключ едет дальше на страницу задания — по готовности она ведёт на страницу проверки
+        const o = new URLSearchParams(window.location.search).get("o");
+        const to = withLang(r.body.url, lang);
+        router.push(o && okOwnerKey(o) ? `${to}${to.includes("?") ? "&" : "?"}o=${o}` : to);
         return;
       }
       setError(uploadErrorText(r.body.error, lang, r.retryAfterSec));
