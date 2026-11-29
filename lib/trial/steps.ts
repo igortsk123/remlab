@@ -1,60 +1,159 @@
 // Что показывает страница задания `/try/<id>` (план agent-trial-01, T-C): шаги по образцу блока «waiting» лендинга
-// (макет v3-en-final, TG 420), таймер от загрузки, очередь и тексты ошибок по закрытому списку
-// `contracts/trial.ts:trialErrorCode`. Тексты — на русском и английском (план agent-trial-08, П). Чистые функции —
-// проверяет `tests/unit/trial-steps.test.ts`.
+// (макет v3-en-final, TG 420), таймер работы системы (без времени, пока человек правит таблицу комнат — владелец 29.11,
+// TG 2361), очередь и тексты ошибок по закрытому списку `contracts/trial.ts:trialErrorCode`. Тексты — на русском и
+// английском (план agent-trial-08, П). Чистые функции — проверяют `tests/unit/trial-steps.test.ts`, `trial-taimer.test.ts`.
 
 import type { TrialErrorCode, TrialJobView, TrialStage } from "@/contracts/trial";
 import { ruPlural, type TrialLang } from "@/lib/trial/i18n";
 import { TRIAL_UPLOAD_LIMITS } from "@/lib/trial/upload-limits";
 
-export type StepState = "done" | "run" | "next";
-export type Step = { key: string; title: string; state: StepState; atSec: number | null };
+/** `hold` — ход человека (таблица комнат): не крутится и время не идёт. */
+export type StepState = "done" | "run" | "hold" | "next";
+export type Step = { key: string; title: string; state: StepState; atSec: number | null; sub?: string };
+/** Задание как видит страница: у вида С1 есть таблица комнат (`komnaty`); у вида без неё поле просто нет. */
+export type JobLike = TrialJobView & { komnaty?: { state: "wait" | "go" } | null };
 
 const ORDER: TrialStage[] = ["queued", "raster", "labels", "walls", "repair", "export", "done"];
+const stageIdx = (s: TrialStage) => ORDER.indexOf(s);
+const secOf = (job: Pick<TrialJobView, "createdAt">, iso: string) => Math.max(0, (Date.parse(iso) - Date.parse(job.createdAt)) / 1000);
+
 // Шаги макета: стадии воркера сведены в три. `last` — индекс последней стадии шага в ORDER.
 const STEPS: { key: string; title: Record<TrialLang, string>; last: number }[] = [
   { key: "received", title: { en: "Plan received", ru: "План получен" }, last: 0 },
   { key: "read", title: { en: "Rooms and sizes read", ru: "Комнаты и размеры прочитаны" }, last: 2 },
   { key: "build", title: { en: "3D ready", ru: "3D готово" }, last: 5 },
 ];
-// Чтение путём Этажей (`reader: etazhi`, T-try-etazhi-1): «в очереди → читается → проверяется → готово»; стадии воркера (`try_etazhi.py`): raster и labels — лист
-// читают подписи и агент, walls — ответ проверяют (сторож, наложение), export — собирается 3D (только стены, мебели нет).
-const STEPS_ETAZHI: typeof STEPS = [
-  { key: "received", title: { en: "Plan received", ru: "План получен" }, last: 0 },
-  { key: "read", title: { en: "The agent reads the sheet", ru: "Лист читается" }, last: 2 },
-  { key: "check", title: { en: "The answer is checked", ru: "Ответ проверяется" }, last: 4 },
-  { key: "build", title: { en: "3D ready", ru: "3D готово" }, last: 5 },
-];
-const stepsFor = (job: Pick<TrialJobView, "reader">) => (job.reader === "etazhi" ? STEPS_ETAZHI : STEPS);
 
-/** Шаги для списка: готовые — с временем конца (с момента загрузки), текущий крутится, дальше — серые. */
-export function stepsOf(job: TrialJobView, lang: TrialLang): Step[] {
-  const list = stepsFor(job);
+// ── Путь Этажей (`reader: etazhi`, T-try-etazhi-1; таблица комнат — С1) ──────────────────────────────────────────────────
+// ОДИН список шагов: страница /try/<id>, образец на лендинге (`LandingWaiting`) и тур (`flat215-demo`) берут тексты отсюда.
+// Воркер идёт в ДВА захода: до таблицы (`raster → labels`, фаза komnaty) и после «Далее» человека (`raster → labels → walls → export → done`,
+// фаза build; в `stages` стадии поэтому встречаются дважды). После «Далее»: `labels` — агент строит план, `walls` — ответ проверяют
+// (сторож, наложение), `export` — собирается 3D (мебели нет). Улучшения листа в стадиях нет — шага «Лист улучшается» пока нет.
+export type EtazhiKey = "received" | "read" | "table" | "build" | "check" | "ready";
+export const ETAZHI_TITLES: Record<EtazhiKey, Record<TrialLang, string>> = {
+  received: { en: "Plan received", ru: "План получен" },
+  read: { en: "Reading the sheet", ru: "Лист читается" },
+  table: { en: "Room sizes: your turn", ru: "Таблица размеров — ваша очередь" },
+  build: { en: "Building the 3D plan", ru: "3D-план строится" },
+  check: { en: "Checking the result", ru: "Ответ проверяется" },
+  ready: { en: "Ready", ru: "Готово" },
+};
+const TABLE_HOLD: Record<TrialLang, string> = { en: "timer paused", ru: "время не идёт" };
+export const etazhiTitle = (key: EtazhiKey, lang: TrialLang): string => ETAZHI_TITLES[key][lang];
+const isEtazhi = (job: Pick<TrialJobView, "reader">) => job.reader === "etazhi";
+
+// ── Время работы системы ───────────────────────────────────────────────────────────────────────────────────────────────
+/** Пауза «человек у таблицы», секунды от загрузки: с показа таблицы (`from`) до «Далее» (`to`; null — ещё идёт). */
+export type Pause = { from: number; to: number | null };
+
+/** Номер записи `stages`, с которой после «Далее» воркер пошёл заново (стадия «назад»: raster после labels); нет — -1. */
+function restartOf(job: Pick<TrialJobView, "stages">): number {
+  const st = job.stages;
+  for (let i = 1; i < st.length; i++) if (stageIdx(st[i]!.stage) < stageIdx(st[i - 1]!.stage)) return i;
+  return -1;
+}
+
+/** Пауза таблицы. Начало — `markSec` (страница сама увидела таблицу: секунды от загрузки на том опросе); нет метки — начало последней стадии
+ *  первого захода (`labels`: таблица приходит сразу за ней, занижает паузу на секунды). Конец — второй `raster` в `stages` (воркер снова взял
+ *  задание после «Далее»). Таблицы нет (`komnaty` пуст) — паузы нет. Точных полей «таблица показана» и «Далее» в виде задания пока нет. */
+export function pauseOf(job: JobLike, markSec?: number | null): Pause | null {
+  if (!job.komnaty) return null;
+  const st = job.stages, i = restartOf(job);
+  const before = i >= 0 ? st[i - 1] : st[st.length - 1];
+  const est = before ? secOf(job, before.at) : 0;
+  const to = i >= 0 && job.komnaty.state !== "wait" ? secOf(job, st[i]!.at) : null;
+  const from = Math.min(markSec != null && markSec >= 0 ? markSec : est, to ?? Infinity);
+  return { from, to };
+}
+
+/** Секунда «по часам системы»: время паузы вычтено. Пока таблица у человека — время стоит на начале паузы. */
+export function workAt(p: Pause | null, sec: number): number {
+  if (!p || sec <= p.from) return sec;
+  if (p.to === null || sec < p.to) return p.from;
+  return sec - (p.to - p.from);
+}
+
+/** Таймер экрана «Готовим ваш тур»: `elapsedSec` (с загрузки, как отдаёт сервер или идёт на странице) без времени у таблицы. */
+export const workSec = (job: JobLike, elapsedSec: number, markSec?: number | null): number => workAt(pauseOf(job, markSec), elapsedSec);
+
+const labelOf = (step: { key: string; title: Record<TrialLang, string> }, lang: TrialLang) => step.title[lang];
+
+/** Шаги для списка: готовые — с временем конца (по часам системы), текущий крутится, дальше — серые. `markSec` — см. `pauseOf`. */
+export function stepsOf(job: JobLike, lang: TrialLang, markSec?: number | null): Step[] {
+  return isEtazhi(job) ? stepsEtazhi(job, lang, markSec) : stepsLegacy(job, lang, markSec);
+}
+
+function stepsLegacy(job: JobLike, lang: TrialLang, markSec?: number | null): Step[] {
+  const list = STEPS, pause = pauseOf(job, markSec);
   const stepOfStage = (i: number) => list.findIndex((s) => i <= s.last);
   const t0 = Date.parse(job.createdAt);
   const startedAt = new Map<TrialStage, number>();
   for (const s of job.stages) if (!startedAt.has(s.stage)) startedAt.set(s.stage, Date.parse(s.at));
   if (job.status === "done" && !startedAt.has("done") && job.finishedAt) startedAt.set("done", Date.parse(job.finishedAt));
-  const stageIdx = ORDER.indexOf(job.stage);
+  const stageIdxNow = ORDER.indexOf(job.stage);
   // взят воркером, а первой стадии ещё нет (stage = queued) — уже «читаем»; в очереди тот же шаг, но не крутится
-  const cur = job.status === "done" ? list.length : Math.max(1, stepOfStage(Math.max(0, stageIdx)));
+  const cur = job.status === "done" ? list.length : Math.max(1, stepOfStage(Math.max(0, stageIdxNow)));
   const final = job.status === "failed" || job.status === "cancelled";
   return list.map((s, i) => {
-    if (i === 0) return { key: s.key, title: s.title[lang], state: "done" as const, atSec: 0 };
+    if (i === 0) return { key: s.key, title: labelOf(s, lang), state: "done" as const, atSec: 0 };
     const state: StepState = i < cur ? "done" : i === cur && !final && job.status !== "queued" ? "run" : "next";
     // конец шага = начало первой следующей стадии, которая была на самом деле (воркер мог стадию пропустить)
     let end: number | undefined;
     for (let k = s.last + 1; k < ORDER.length && end === undefined; k++) end = startedAt.get(ORDER[k]!);
-    const atSec = state === "done" && end !== undefined ? Math.max(0, Math.round((end - t0) / 1000)) : null;
-    return { key: s.key, title: s.title[lang], state, atSec };
+    const atSec = state === "done" && end !== undefined ? Math.round(workAt(pause, Math.max(0, (end - t0) / 1000))) : null;
+    return { key: s.key, title: labelOf(s, lang), state, atSec };
   });
 }
 
-/** Доля готовности для полоски: 0…1. */
-export function progressOf(job: TrialJobView): number {
+function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null): Step[] {
+  const pause = pauseOf(job, markSec), km = job.komnaty?.state ?? null, i2 = restartOf(job);
+  const done = job.status === "done", final = job.status === "failed" || job.status === "cancelled";
+  const tableFlow = km !== null || i2 >= 0;
+  const phase2 = i2 >= 0 || km === "go";
+  // начала стадий второго захода (после «Далее»; без таблицы — единственного): первое вхождение с записи `from`
+  const from = Math.max(0, i2);
+  const startOf = (...names: TrialStage[]): number | null => {
+    const s = job.stages.slice(from).find((x) => names.includes(x.stage));
+    return s ? secOf(job, s.at) : null;
+  };
+  const tWalls = startOf("walls", "repair"), tExport = startOf("export");
+  const tDone = startOf("done") ?? (done && job.finishedAt ? secOf(job, job.finishedAt) : null);
+  const first = (...t: (number | null)[]) => t.find((x) => x !== null) ?? null;
+  // «только реально бывшие»: у идущего задания будущие шаги показаны серыми, у готового — только те, что были
+  const seenCheck = tWalls !== null;
+  const si = Math.max(0, stageIdx(job.stage));
+  // таблица и «3D строится» — пока таблица возможна (первый заход) или была; чтение дошло до проверки без неё — их в списке нет
+  const keys: EtazhiKey[] = ["received", "read", ...(tableFlow || (!done && si < 3) ? (["table", "build"] as const) : []), ...(seenCheck || !done ? (["check"] as const) : []), "ready"];
+  const now: EtazhiKey = done ? "ready" : km === "wait" ? "table" : si >= 5 ? "ready" : si >= 3 ? "check" : phase2 ? "build" : "read";
+  const cur = done ? keys.length : keys.indexOf(now);
+  const endOf: Record<EtazhiKey, number | null> = {
+    received: 0,
+    read: tableFlow && pause ? pause.from : first(tWalls, tExport, tDone),
+    table: null,
+    build: first(tWalls, tExport, tDone),
+    check: first(tExport, tDone),
+    ready: tDone,
+  };
+  return keys.map((key, i) => {
+    const title = etazhiTitle(key, lang);
+    if (key === "received") return { key, title, state: "done" as const, atSec: 0 };
+    if (i < cur) {
+      const e = endOf[key];
+      return { key, title, state: "done" as const, atSec: e === null ? null : Math.floor(workAt(pause, e)) };   // вниз, как таймер (`elapsedSec` сервера — тоже вниз): последний шаг = таймер
+    }
+    if (i === cur && key === "table" && !final) return { key, title, state: "hold" as const, atSec: null, sub: TABLE_HOLD[lang] };
+    // в очереди (первый заход) не крутится; «Далее» нажато, воркер ещё не взял — система уже в работе: строит
+    const spin = i === cur && !final && (job.status !== "queued" || km === "go");
+    return { key, title, state: (spin ? "run" : "next") as StepState, atSec: null };
+  });
+}
+
+/** Доля готовности для полоски: 0…1. После «Далее» стадии идут заново — полоска не откатывается назад (не ниже того, что было у таблицы). */
+export function progressOf(job: JobLike): number {
   if (job.status === "done") return 1;
   const i = ORDER.indexOf(job.stage);
-  return Math.min(0.95, (Math.max(0, i) + (job.status === "running" ? 0.5 : 0)) / ORDER.length);
+  const base = Math.min(0.95, (Math.max(0, i) + (job.status === "running" ? 0.5 : 0)) / ORDER.length);
+  return restartOf(job) >= 0 || job.komnaty?.state === "go" ? Math.max(0.3, base) : base;
 }
 
 /** Время шага «м:сс» (больше часа — «ч:мм:сс»). */

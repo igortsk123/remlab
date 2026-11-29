@@ -36,7 +36,10 @@ export function WaitCard({ text, timer, progress, note, steps, live, title, head
     <div className={`${l.card} ${l.wait}`} data-testid={testId ?? (live ? "trial-wait" : undefined)}>
       <div className={l.waitH}>
         {heading ? <h1 className={l.waitTitle}>{head}</h1> : <b>{head}</b>}
-        <span className={l.timer} aria-label={text.timerLabel}>{timer}</span>
+        <span className={l.timerBox}>
+          <span className={l.timer} aria-label={text.timerLabel}>{timer}</span>
+          <small className={l.timerCap} aria-hidden="true">{text.timerCap}</small>
+        </span>
       </div>
       <div className={l.bar}><i style={{ width: `${Math.round(progress * 100)}%` }} /></div>
       <small role={live ? "status" : undefined}>{note}</small>

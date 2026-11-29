@@ -66,7 +66,7 @@ const en = {
     upload: "Upload a floor plan", uploading: "Uploading…", example: "See an example", mb: "MB", kb: "KB",
   },
   wait: {
-    title: "Getting your tour ready", timerLabel: "Time since upload", progressLabel: "Progress",
+    title: "Getting your tour ready", timerLabel: "System working time", timerCap: "system time", progressLabel: "Progress",
     loading: "Loading…", offline: "Connection lost. Trying again…", retryNow: "Retry now",
     keepTitle: "No need to wait here", keepText: "Keep this link. The tour will be on it when it's ready.", copy: "Copy link",
   },
@@ -163,7 +163,7 @@ const ru: TrialText = {
     upload: "Загрузить план", uploading: "Загружаем…", example: "Посмотреть пример", mb: "МБ", kb: "КБ",
   },
   wait: {
-    title: "Готовим ваш тур", timerLabel: "Время с загрузки", progressLabel: "Ход работы",
+    title: "Готовим ваш тур", timerLabel: "Время работы системы", timerCap: "работа системы", progressLabel: "Ход работы",
     loading: "Загрузка…", offline: "Связь пропала. Пробуем снова…", retryNow: "Повторить сейчас",
     keepTitle: "Ждать здесь не обязательно", keepText: "Сохраните ссылку: тур появится по ней, когда будет готов.", copy: "Скопировать",
   },

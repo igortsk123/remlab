@@ -109,7 +109,7 @@ test("загрузка → задание в базе → шаги → гото�
   }
   await expect(stepState(page, "3D ready")).toHaveAttribute("data-state", "run");
   await expect(stepState(page, "Rooms and sizes read")).toHaveAttribute("data-state", "done");
-  await expect(page.getByTestId("trial-wait").getByLabel("Time since upload")).toHaveText(/^\d\d:\d\d$/);
+  await expect(page.getByTestId("trial-wait").getByLabel("System working time")).toHaveText(/^\d\d:\d\d$/);
 
   await publish(request, lease, "pending", "listing"); // масштаб подтверждён — окошка размеров нет, переход сам
   await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
@@ -171,7 +171,7 @@ test("по-русски: форма → ожидание → готово → т
   await expect(page.locator('[lang="ru"]').first()).toBeAttached();
   const wait = page.getByTestId("trial-wait");
   await expect(wait.getByText("Готовим ваш тур")).toBeVisible();
-  await expect(wait.getByLabel("Время с загрузки")).toHaveText(/^\d\d:\d\d$/);
+  await expect(wait.getByLabel("Время работы системы")).toHaveText(/^\d\d:\d\d$/);
   const step = (title: string) => page.getByRole("list", { name: "Ход работы" }).locator("li", { hasText: title });
   await expect(step("План получен")).toHaveAttribute("data-state", "done");
   await expect(page.getByText("Ждать здесь не обязательно")).toBeVisible();

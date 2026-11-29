@@ -9,15 +9,14 @@ import Link from "next/link";
 import { AreasAsk } from "@/components/trial/AreasAsk";
 import { KomnatyTable } from "@/components/trial/KomnatyTable";
 import { TrialResult } from "@/components/trial/TrialResult";
-import { useElapsed, useFileName, useTrialJob } from "@/components/trial/useTrialJob";
+import { useElapsed, useFileName, useTableMark, useTrialJob } from "@/components/trial/useTrialJob";
 import { WaitCard, type WaitStep } from "@/components/trial/WaitCard";
 import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
-import type { TrialJobView } from "@/contracts/trial";
 import { askOpen } from "@/lib/trial/areas-form";
 import { okOwnerKey } from "@/lib/trial/owner-check";
 import { textOf, withLang, type TrialLang, type TrialText } from "@/lib/trial/i18n";
-import { clock, errorText, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote } from "@/lib/trial/steps";
+import { clock, errorText, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote, workSec, type JobLike } from "@/lib/trial/steps";
 
 function Message({ t, lang, title, text, retry }: { t: TrialText["msg"]; lang: TrialLang; title: string; text: string; retry?: () => void }) {
   return (
@@ -32,10 +31,10 @@ function Message({ t, lang, title, text, retry }: { t: TrialText["msg"]; lang: T
   );
 }
 
-export function jobSteps(job: TrialJobView, lang: TrialLang, fileName?: string): WaitStep[] {
-  return stepsOf(job, lang).map((st) => ({
+export function jobSteps(job: JobLike, lang: TrialLang, fileName?: string, markSec?: number | null): WaitStep[] {
+  return stepsOf(job, lang, markSec).map((st) => ({
     key: st.key, title: st.title, state: st.state,
-    sub: st.key === "received" ? fileName : undefined,
+    sub: st.key === "received" ? fileName : st.sub,
     at: st.atSec !== null ? clock(st.atSec) : st.state === "run" ? "…" : undefined,
   }));
 }
@@ -59,6 +58,7 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   const { state, offline, retry } = useTrialJob(id);
   const elapsed = useElapsed(state);
   const fileName = useFileName(id);
+  const mark = useTableMark(id, state);
   const m = { t: t.msg, lang };
   if (state.kind === "loading") return <div className={`${l.card} ${l.wait} ${s.msgCard}`} role="status"><p className={s.note}>{t.wait.loading}</p></div>;
   if (state.kind === "error") return <Message {...m} title={t.msg.errorTitle} text={t.msg.errorText} retry={retry} />;
@@ -67,8 +67,10 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   const { job } = state;
   // путь Этажей по ссылке владельца (`?o=`): готовое задание ведёт на страницу проверки и БЕЗ 3D — итог читателя нужен именно тогда, когда тура не вышло
   const owner = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("o");
-  if (job.reader === "etazhi" && job.status === "done" && okOwnerKey(owner)) return <TrialResult id={id} job={job} lang={lang} steps={jobSteps(job, lang, fileName)} refresh={retry} />;
-  if (geometryReady(job)) return <TrialResult id={id} job={job} lang={lang} steps={jobSteps(job, lang, fileName)} refresh={retry} />;
+  const steps = jobSteps(job, lang, fileName, mark);
+  const worked = workSec(job, job.elapsedSec, mark);   // готовое задание: время работы системы, без времени у таблицы
+  if (job.reader === "etazhi" && job.status === "done" && okOwnerKey(owner)) return <TrialResult id={id} job={job} lang={lang} steps={steps} workSec={worked} refresh={retry} />;
+  if (geometryReady(job)) return <TrialResult id={id} job={job} lang={lang} steps={steps} workSec={worked} refresh={retry} />;
   if (tourMissing(job)) return <Message {...m} title={t.msg.failedTitle} text={t.msg.noTourText} />;
   if (job.status === "failed" || job.status === "cancelled") {
     return <Message {...m} title={t.msg.failedTitle} text={job.status === "cancelled" ? t.msg.cancelledText : errorText(job.errorCode, lang)} />;
@@ -83,7 +85,7 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   return (
     <>
       {question}
-      <WaitCard text={t.wait} live timer={timer(elapsed)} progress={progressOf(job)} note={note} steps={jobSteps(job, lang, fileName)}
+      <WaitCard text={t.wait} live timer={timer(workSec(job, elapsed, mark))} progress={progressOf(job)} note={note} steps={steps}
         title={km?.state === "go" ? t.komnaty.building : undefined} heading={km?.state === "go" || undefined}>
         {offline ? (
           <p className={s.offline}>{t.wait.offline} <button className={s.linkBtn} type="button" onClick={retry}>{t.wait.retryNow}</button></p>
