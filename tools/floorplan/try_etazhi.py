@@ -791,15 +791,21 @@ def plan_po_pravilam(ctx, col: dict) -> float | None:
     «двухуровневая» — без лестниц и лишних уровней; высота потолка: слова человека / объявление → `level.height` Opus → Gemini, с листа — в пределах.
     План для 3D (`opus/plan-clean.json`: его же берут переходник и воркер для кнопки 3D) переписывается, только если изменился;
     прежний — рядом `plan-clean.do-pravil.json`. Ответ агента `plan.json` не трогаем. → высота, м (для `ceilingCm`), или None.
-    Сбой правил — строка в журнал и прежний путь (высота из слов / объявления, план как есть)."""
+    Повторный проход build в той же папке (сбой, аренда; совет 104 § 3): plan-clean.json уже переписан правилами и правками человека —
+    начинаем с ответа агента: `do-pravil`, если есть; нет — `do-ruki` (правила тогда ничего не меняли, это ответ агента); результат пишем заново.
+    Сбой правил — строка в журнал и прежний путь (высота из слов / объявления, план — ответ агента)."""
     import listing
     h_txt = listing.ceiling_height(tekst_dlya_chisla(ctx, listing.ceiling_height))
+    pc = Path(col['plan'])
+    src = next((p for p in (pc.with_name('plan-clean.do-pravil.json'), pc.with_name('plan-clean.do-ruki.json')) if p.exists()), pc)
     try:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))               # в конец: модули tools/floorplan не заслоняет
         import plan_pravila as PP
-        pc = Path(col['plan'])
-        plan = json.loads(pc.read_text(encoding='utf-8'))
+        raw = src.read_text(encoding='utf-8')
+        plan = json.loads(raw)
+        if src != pc:
+            log(f'правила плана: повторный проход — начинаю с {src.name}')
         tekst = '\n'.join(x for x in (slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or '', getattr(ctx, 'obyavlenie', '') or '') if x)
         plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx))
         for n in notes:
@@ -807,8 +813,10 @@ def plan_po_pravilam(ctx, col: dict) -> float | None:
         if plan2 is not plan:
             bak = pc.with_name('plan-clean.do-pravil.json')
             if not bak.exists():
-                bak.write_text(pc.read_text(encoding='utf-8'), encoding='utf-8')
+                _atomic(bak, raw)
             _atomic(pc, json.dumps(plan2, ensure_ascii=False))
+        elif src != pc:
+            _atomic(pc, raw)                                    # повтор, правила без изменений: план для 3D — снова ответ агента
         return h
     except Exception as e:  # noqa: BLE001 — правила не роняют задание
         log(f'правила плана: сбой {type(e).__name__}: {e} — план как есть, высота из слов/объявления')
@@ -843,7 +851,10 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
         import plan_ruki as PRK
         kom = json.loads(kp.read_text(encoding='utf-8'))
         pc = Path(col['plan'])
-        raw = pc.read_text(encoding='utf-8')
+        bak = pc.with_name('plan-clean.do-ruki.json')
+        # повторный проход build (совет 104 § 3): план ДО правок человека — его копия `do-ruki`, а не plan-clean.json (там правки уже лежат);
+        # копию не перезаписываем. Шаг А берёт исходный fit.json к плану до правок — как в первый раз.
+        raw = (bak if bak.exists() else pc).read_text(encoding='utf-8')
         plan = json.loads(raw)
         fit = json.loads(Path(col['fit']).read_text(encoding='utf-8')) if col.get('fit') else None
         l6 = None
@@ -854,10 +865,12 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
         out = {'zh': zh, 'do': None, 'fit': col.get('fit'), 'ruki': {}, 'sverka': {}}
         if plan2 is plan:
             _atomic(pc.with_name('plan-ruki.json'), raw)
+            if pc.read_text(encoding='utf-8') != raw:
+                _atomic(pc, raw)                            # повтор, правки больше не ложатся: план для 3D — до правок
         else:
             txt = json.dumps(plan2, ensure_ascii=False)
-            bak = pc.with_name('plan-clean.do-ruki.json')
-            _atomic(bak, raw)
+            if not bak.exists():
+                _atomic(bak, raw)
             _atomic(pc.with_name('plan-ruki.json'), txt)
             _atomic(pc, txt)                                # кнопка 3D и переходник берут plan-clean.json
             out['do'] = bak

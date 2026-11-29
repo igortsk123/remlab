@@ -326,3 +326,70 @@ def test_job_sboj_modulya_ne_ronyaet(tmp_path, sheet, monkeypatch):
     p = dva()
     res, pc, wd = _run(tmp_path, sheet, monkeypatch, p, kom([row(0, 'A', 20.0, dlina=C(5.2))]))
     assert json.loads(pc.read_text(encoding='utf-8')) == p and not (wd / 'ruki.json').exists() and res['panels'][0]['rooms']
+
+
+# ── повторный проход build в той же папке (совет 104 § 3: повтор после сбоя / аренды) ─────────────────────────────
+
+def s_lestnicej(p):
+    """Тот же план + лестница подъезда на одноуровневом плане: правило владельца её снимает (`plan_pravila`) — есть копия `do-pravil`."""
+    p = json.loads(json.dumps(p))
+    p['levels'][0]['stairs'] = [{'id': 's1', 'from': [6, 1], 'to': [6, 3], 'width': 1, 'steps': 14}]
+    return p
+
+
+def _dvazhdy(tmp_path, sheet, monkeypatch, plan_in, komnaty):
+    """run_job дважды в одной папке. Второй раз агент ответ не перезапрашивает (как раннер: лежащий ответ берётся с диска) —
+    plan-clean.json остаётся тем, что оставил первый проход. → (файлы после 1-го, файлы после 2-го, папка, plan-clean)."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_razbor', lambda ctx, src: None)
+    br = te.build_result
+    monkeypatch.setattr(te, 'build_result', lambda ctx, col, l5, person=None, now=None: br(ctx, col, l5, person, now=1764446400.0))   # readAt — одно время
+
+    def komnaty_step(ctx, l5, l6, ocr=None):
+        (Path(ctx.wd) / 'komnaty.json').write_text(json.dumps(komnaty, ensure_ascii=False), encoding='utf-8')
+        return komnaty
+    a = T.job_args(tmp_path, sheet)
+    chain = T.fake_chain(tmp_path, plan=plan_in)
+    chain['komnaty'] = komnaty_step
+    agent = chain['agent']
+    chain['agent'] = lambda ctx: 0 if (ctx.opus / 'answer.txt').exists() else agent(ctx)
+    wd = Path(a.workdir)
+
+    def snimok():
+        pc = list(wd.rglob('opus/plan-clean.json'))[0]
+        names = {'result': wd / 'result.json', 'ruki': wd / 'ruki.json', 'fit-ruki': pc.parent / 'overlay' / 'fit-ruki.json', 'plan-clean': pc,
+                 'do-ruki': pc.with_name('plan-clean.do-ruki.json'), 'do-pravil': pc.with_name('plan-clean.do-pravil.json'),
+                 'plan-ruki': pc.with_name('plan-ruki.json'), 'sverka': pc.with_name('sverka.json')}
+        return {k: (v.read_bytes() if v.exists() else None) for k, v in names.items()}, pc
+    assert te.run_job(a, chain) == 0
+    s1, _ = snimok()
+    assert te.run_job(a, chain) == 0
+    s2, pc = snimok()
+    return s1, s2, wd, pc
+
+
+@pytest.mark.parametrize('kak', ['storona', 'obshchaya'])
+def test_job_build_dvazhdy_pobajtno(tmp_path, sheet, monkeypatch, kak):
+    """Правка человека не удваивается: result.json, ruki.json, fit-ruki.json (и план для 3D) после второго прохода побайтно те же;
+    do-ruki == план после правил (без лестницы), do-pravil == ответ агента."""
+    p = s_lestnicej(dva())
+    if kak == 'storona':
+        k = kom([row(0, 'A', 20.0, dlina=C(round(vnutr(dva(), 0)['w'] + 0.4, 3))), row(1, 'B', 12.0)])
+    else:
+        k = kom([row(0, 'A', 20.0), row(1, 'B', 12.0)], total=round(PR.izmereniya(dva(), R)['_S'] * 1.08, 4))
+    s1, s2, wd, pc = _dvazhdy(tmp_path, sheet, monkeypatch, p, k)
+    for f in ('result', 'ruki', 'fit-ruki', 'plan-clean', 'plan-ruki', 'sverka', 'do-ruki', 'do-pravil'):
+        assert s1[f] is not None and s2[f] == s1[f], f
+    assert json.loads(s2['do-pravil']) == p
+    assert json.loads(s2['do-ruki']) == dict(p, levels=[dict(p['levels'][0], stairs=[])])     # план после правил = до правок человека
+    assert json.loads(s2['plan-clean']) != json.loads(s2['do-ruki'])                          # правка человека в плане для 3D есть (одна)
+
+
+def test_job_build_dvazhdy_bez_pravil_do_ruki_ishodnyj(tmp_path, sheet, monkeypatch):
+    """Правила ничего не меняют (копии do-pravil нет): второй проход берёт план с do-ruki, а не уже поправленный plan-clean."""
+    p = dva()
+    s1, s2, wd, pc = _dvazhdy(tmp_path, sheet, monkeypatch, p, kom([row(0, 'A', 20.0, dlina=C(round(vnutr(p, 0)['w'] + 0.4, 3))), row(1, 'B', 12.0)]))
+    assert s1['do-pravil'] is None and s2['do-pravil'] is None
+    for f in ('result', 'ruki', 'fit-ruki', 'plan-clean', 'do-ruki'):
+        assert s2[f] == s1[f], f
+    assert json.loads(s2['do-ruki']) == p
