@@ -19,7 +19,7 @@ from __future__ import annotations
 import copy
 import math
 
-KINDS = ('door', 'window')
+KINDS = ('door', 'window', 'opening')   # = contracts/trial.ts:trialOpeningKind; «проём» (арка, проход) — S2 плана try-redaktor-plana-01
 MATCH_CM = 30.0      # распознанный проём после перечитывания плана: центр не дальше — тот же
 NEAR_CM = 35.0       # = rules/trial-room.json opening_near_cm: комната у проёма (по обе стороны внутренней стены — обе)
 TOUCH_CM = 60.0      # > opening_far_cm (50): стена комнаты задета — её 3D и мебель пересобрать

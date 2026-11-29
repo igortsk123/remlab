@@ -11,12 +11,13 @@ export const trialJson = (body: unknown, status = 200, extra: Record<string, str
 export const fail = (status: number, error: string, extra: Record<string, string> = {}): Response =>
   trialJson({ ok: false, error }, status, extra);
 
-/** Чтение путём Этажей (`TRIAL_READER=etazhi`, T-try-etazhi-1) не ведёт пересборок «Обустроить», «размеры словами», «числа площадей», правки комнат и
- *  проёмов, «Подтвердить планировку» — воркер их при etazhi не берёт. Ручки, которые их ставят, отвечают 409 `reader_etazhi` с понятной фразой,
- *  а не молча ставят строку, которую никто не выполнит. null — прежний путь, можно продолжать. */
+/** Чтение путём Этажей (`TRIAL_READER=etazhi`, T-try-etazhi-1) не ведёт пересборок «Обустроить», «размеры словами», «числа площадей» —
+ *  воркер их при etazhi не берёт. Открыты: «Подтвердить планировку» (мебель, T-try-mebel-etazhi) и правки комнат и проёмов агента (S1 плана
+ *  try-redaktor-plana-01, директор 29.11; `etazhi_edit.py`). Ручки закрытых отвечают 409 `reader_etazhi` с понятной фразой, а не молча
+ *  ставят строку, которую никто не выполнит. null — прежний путь, можно продолжать. */
 export const ETAZHI_CLOSED_TEXT = {
-  ru: "Эта проверка читает план путём Этажей: «обустроить», «размеры словами», «числа площадей» и правка комнат здесь закрыты.",
-  en: "This check reads the plan the Etazhi way: furnishing, sizes in words, area numbers and room edits are closed here.",
+  ru: "Эта проверка читает план путём Этажей: «обустроить», «размеры словами» и «числа площадей» здесь закрыты.",
+  en: "This check reads the plan the Etazhi way: furnishing, sizes in words and area numbers are closed here.",
 } as const;
 export const etazhiClosed = (env = process.env): Response | null =>
   trialReader(env) === "etazhi" ? trialJson({ ok: false, error: "reader_etazhi", message: ETAZHI_CLOSED_TEXT }, 409) : null;

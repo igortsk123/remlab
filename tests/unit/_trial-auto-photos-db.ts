@@ -207,6 +207,21 @@ export function autoPhotoDbTests(c: () => Ctx): void {
       expect(await batches(id)).toEqual([]);
     });
 
+    it("путь Этажей (TRIAL_READER=etazhi): подтверждение публикует мебель, автофото тура не ставит; прежний путь — ставит", async () => {
+      const id = await doneJob();
+      const was = process.env.TRIAL_READER;
+      try {
+        process.env.TRIAL_READER = "etazhi";
+        await publish(id, tourBundle(id, { rev: 1 }));
+        expect(await version(id)).toBeGreaterThan(1);
+        expect(await batches(id)).toEqual([]);
+        expect(await tasks(id)).toEqual([]);
+        delete process.env.TRIAL_READER;
+        await publish(id, tourBundle(id, { rev: 2 }));
+        expect((await batches(id)).map((b) => b.status)).toEqual(["queued"]);
+      } finally { if (was === undefined) delete process.env.TRIAL_READER; else process.env.TRIAL_READER = was; }
+    });
+
     it("сбой постановки (нет таблицы задач) откатывает только точку сохранения: подтверждение опубликовано, партий 0; дальше — как было", async () => {
       const id = await doneJob();
       const before = await version(id);

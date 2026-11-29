@@ -1,7 +1,7 @@
 import { trialConfirmIn } from "@/contracts/trial";
 import { foreignOrigin } from "@/lib/http/origin";
 import { guard } from "@/lib/ratelimit/http";
-import { etazhiClosed, fail, parseBody, trialJson, validId } from "@/lib/trial/http";
+import { fail, parseBody, trialJson, validId } from "@/lib/trial/http";
 import { askConfirm } from "@/lib/trial/repo-confirm";
 
 export const runtime = "nodejs";
@@ -11,10 +11,10 @@ export const dynamic = "force-dynamic";
 // комнат, окон и дверей и галочки «размеры верны» (`rooms_ok`) → ОДНА пересборка `edit` (и без черновиков). 202 — поставлена (повтор того же
 // `request_id` — тот же ответ, `repeated`), 403 — нет права, 409 — `not_ready` / `stale` (+ текущая версия) / `busy` (идёт пересборка),
 // 422 — `bad_rooms` (галочка у комнаты не этой версии), 429 — `edit_limit`. Ход — `GET rebuild-status`. Ручка из списка песочницы тура.
+// Путь Этажей (TRIAL_READER=etazhi) — ОТКРЫТА (T-try-mebel-etazhi, владелец TG 2362, совет 101): после подтверждения воркер строит мебель гостиной и спален
+// (`tools/floorplan/etazhi_edit.py`, `confirm`); прочие пересборки агента на этом пути закрыты (`etazhiClosed` у areas/listing/rebuild; room-edit и opening-edit открыты — S1).
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   if (foreignOrigin(req)) return fail(403, "forbidden");
-  const closed = etazhiClosed(); // T-try-etazhi-1: путь Этажей этих пересборок не ведёт — закрыто явно, не молча старым путём
-  if (closed) return closed;
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;

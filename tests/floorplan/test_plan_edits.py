@@ -88,6 +88,41 @@ def test_from_result_skips_opening_without_wall_like_the_adapter():
     assert 'd_entry' not in ids and 'ghost' in ids and 'd_room1' in ids
 
 
+def test_opening_kind_goes_to_plan_as_passage():
+    """S2 (план try-redaktor-plana-01): «проём» человека → тип plan.v1 `passage` (обратное переходнику); распознанную дверь сделали
+    проёмом — тоже passage (прежде любой правленый не-окно становился дверью); на внутренней стене ложится (окну нужна наружная)."""
+    res = result_of(PLAN)
+    ed, done = OE.apply(res, [edit(res, 's1', kind='opening', widthCm=160), edit(res, 'uArch0001', kind='opening', c=[497.0, 150.0], widthCm=120)])
+    assert len(done) == 2
+    got = {o['key']: o for o in ed['panels'][0]['openings']}
+    assert got['s1']['kind'] == 'opening' and got['uArch0001']['kind'] == 'opening' and got['uArch0001']['exterior'] is False
+    ops = {o['id']: o for o in PE.from_result(PLAN, ed)['levels'][0]['openings']}
+    assert ops['d_room1']['type'] == 'passage' and ops['d_room1']['width'] == pytest.approx(1.6)
+    assert ops['u_Arch0001']['type'] == 'passage' and ops['u_Arch0001']['width'] == pytest.approx(1.2)
+    assert PTR.convert_level(PE.from_result(PLAN, ed)['levels'][0], 100.0, 0, [])['openings'][1]['kind'] == 'opening'   # туда-обратно
+
+
+def test_room_edit_name_and_area_go_to_plan_walls_stay():
+    """S1/S3: правка комнаты агента на пути Этажей → в план для 3D имя и площадь Ш × Д (та же, что 2D), стены и полигоны не двигаются;
+    комната без правки — как была. −Контроль: правка без размера площадь не меняет."""
+    import room_edits as RE
+    res = result_of(PLAN)
+    ed, done = RE.apply(res, [{'panel': 'p0', 'srcId': 'p0-r1', 'anchor': {'x': 0, 'y': 0}, 'name': 'Спальня', 'kind': 'bedroom',
+                               'wCm': 380, 'dCm': 552, 'built': False},
+                              {'panel': 'p0', 'srcId': 'p0-r0', 'anchor': {'x': 0, 'y': 0}, 'name': 'Кухня-столовая', 'kind': '', 'wCm': None,
+                               'dCm': None, 'built': False}])
+    assert len(done) == 2
+    logs = []
+    out = PE.from_result(PLAN, ed, log=logs.append)
+    lv, src = out['levels'][0], PLAN['levels'][0]
+    assert lv['rooms'][1]['name'] == 'Спальня' and lv['rooms'][1]['area'] == pytest.approx(20.98)
+    assert lv['rooms'][0]['name'] == 'Кухня-столовая' and 'area' not in lv['rooms'][0]
+    assert lv['rooms'][2] == src['rooms'][2] and lv['walls'] == src['walls'] and lv['rooms'][1]['polygon'] == src['rooms'][1]['polygon']
+    assert lv['openings'] == src['openings'] and logs == []
+    assert PE.room_areas(PE.fill_areas(out))['p0-r1'] == pytest.approx(20.98)   # 3D показывает ту же площадь
+    assert 'area' not in src['rooms'][1]                              # исходный план не меняется
+
+
 def test_door_near_corner_stays_on_its_wall_and_window_needs_exterior_wall():
     res = result_of(PLAN)
     ed, _ = OE.apply(res, [edit(res, 's0', c=[640.0, 640.0], widthCm=80),
@@ -180,6 +215,32 @@ def test_etazhi_edit_publishes_and_sends_plan_with_edits(tmp_path, monkeypatch):
     lv = post['plan']['levels'][0]
     assert 'd_bath' not in [o['id'] for o in lv['openings']]
     assert all(r['area'] > 0 for r in lv['rooms'])                   # площадь для 3D = та же, что 2D
+
+
+def test_etazhi_room_edit_of_agent_rebuilds_room_and_sends_plan(tmp_path, monkeypatch):
+    """S1: правка комнаты агента (claim `edits`) на пути Этажей — одна версия «стены и проёмы»: комната правки задета (её стадия
+    пересоберёт), площадь Ш × Д в версии и в плане для 3D; мебели нет (без подтверждения)."""
+    res = result_of(PLAN)
+    seen = {}
+
+    class Fake(etazhi_edit.EtazhiEdit):
+        def step(self, tag, scene, parts, fallback, publish=True):
+            r1 = next(r for r in self.result['panels'][0]['rooms'] if r['id'] == 'p0-r1')
+            seen['step'] = (tag, sorted(self.dirty), r1['areaM2'], r1['name'], self.mebel)
+            self.cur, self.outcome = {'trial': {'complete': True}}, 'published'
+            return scene, parts
+
+    monkeypatch.setattr(etazhi_edit, 'EtazhiEdit', Fake)
+    api = FakeApi(plan=PLAN)
+    w = wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi', furnish=False), api=api)
+    rb = rebuild('edit', res, [])
+    rb['edits'] = [{'panel': 'p0', 'srcId': 'p0-r1', 'anchor': {'x': 0.5, 'y': 0.27}, 'name': 'Спальня', 'kind': 'bedroom', 'wCm': 380,
+                    'dCm': 552, 'built': False, 'dimsOk': False}]
+    w.process_rebuild(rb)
+    assert seen['step'] == ('v1-final', [('p0', 'p0-r1')], 20.98, 'Спальня', False)
+    assert (RID, 'rebuilt') in w.done
+    post = next(b for m, p, b in api.calls if m == 'POST' and p == f'/api/trial/worker/{JID}/plan')
+    assert post['edited'] is True and post['plan']['levels'][0]['rooms'][1]['area'] == pytest.approx(20.98)
 
 
 def test_etazhi_edit_with_nothing_applied_is_no_match(tmp_path):

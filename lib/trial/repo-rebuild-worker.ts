@@ -6,14 +6,14 @@
 
 import { sql, type SQL } from "drizzle-orm";
 import type {
-  TrialOpeningEdit, TrialRebuildClaimed, TrialRebuildFailIn, TrialRebuildLease, TrialRebuildProgressIn, TrialRoomEdit,
+  TrialOpeningEdit, TrialOpeningKind, TrialRebuildClaimed, TrialRebuildFailIn, TrialRebuildLease, TrialRebuildProgressIn, TrialRoomEdit,
 } from "@/contracts/trial";
 import type { TrialReparseMap } from "@/contracts/trial-bundle";
 import { db } from "@/lib/db";
 import { randomToken } from "@/lib/token";
 import { enqueueAutoPhotosSafe } from "@/lib/trial/auto-photos-queue";
 import { pruneBundles, readBundle, writeBundle } from "@/lib/trial/bundle";
-import { TRIAL_LEASE_SEC, trialDir, trialRebuildQuota } from "@/lib/trial/config";
+import { TRIAL_LEASE_SEC, trialDir, trialReader, trialRebuildQuota } from "@/lib/trial/config";
 import { KEEP_VERSIONS, pinAfterPublish, type Published } from "@/lib/trial/repo-bundle";
 import { applyReparseMap } from "@/lib/trial/repo-reparse-map";
 import { claimable, iso, jsonOf, rows } from "@/lib/trial/sql";
@@ -69,7 +69,7 @@ export async function editsOf(jobId: string, drafts = false): Promise<TrialRoomE
     wCm: e.w_cm, dCm: e.d_cm, built: e.built, dimsOk: e.dims_ok }));
 }
 
-type OpeningRow = { op_key: string; panel: string; src_idx: number | null; src_c: unknown; kind: "door" | "window"; c: unknown;
+type OpeningRow = { op_key: string; panel: string; src_idx: number | null; src_c: unknown; kind: TrialOpeningKind; c: unknown;
   width_cm: number; removed: boolean; built: boolean };
 /** Окна и двери агента (T-20261110-39) — тому же воркеру: накладываются на копию `result` после правок комнат. Только подтверждённые
  *  (`drafts` — только черновики, как у `editsOf`). */
@@ -192,7 +192,8 @@ export async function publishRebuild(
     }
     // агент подтвердил планировку — автофото тура в очередь той же транзакцией (outbox, T-20261112-115 Ф2); сети здесь нет.
     // Своей точкой сохранения: сбой постановки не откатывает подтверждение (T-115/3)
-    if (cur.kind === "edit" && cur.confirm) await enqueueAutoPhotosSafe(tx, { jobId: cur.job_id, version: next, rebuildId: f.id, json });
+    // Путь Этажей (TRIAL_READER=etazhi): после «Подтвердить» — только мебель, фото тура (Salad) не ставим (T-try-mebel-etazhi)
+    if (cur.kind === "edit" && cur.confirm && trialReader() !== "etazhi") await enqueueAutoPhotosSafe(tx, { jobId: cur.job_id, version: next, rebuildId: f.id, json });
     return { version: next, repeated: same };
   });
   if (out === "lease_lost" || out === "stale" || out === "result_unexpected") return out;

@@ -19,9 +19,10 @@ TRIAL_FURNISH=0) → POST …/result; heartbeat сразу после claim, с�
 TRIAL_MEM_MIN_GB (3), TRIAL_DEV_KEEP_HOURS (24 — рабочие папки заданий с файлом владельца; потом удаляются),
 TRIAL_FP_CACHE (кэш analyze стенда, по умолчанию нет).
 Путь чтения (T-try-etazhi-1, ADR-0498): TRIAL_READER=legacy|etazhi (умолчание legacy — прежний `pipeline.py`). etazhi — чтение путём Этажей из снимка
-(`try_etazhi.py job`: проверка SHA256SUMS снимка перед каждым заданием, агент Opus по подписке, сторож, переходник в result.json); мебели и фото тура нет,
-из пересборок — только правка окон и дверей владельца (С4: `etazhi_edit.EtazhiEdit` — одна версия «стены и проёмы», затем план с правками
-для 3D, `send_edited_plan`); TRIAL_ETAZHI_SNAP — снимок (по умолчанию ZHIVOY), TRIAL_ETAZHI_DAY_CAP — прогонов агента в сутки на всю /try (100; стоп
+(`try_etazhi.py job`: проверка SHA256SUMS снимка перед каждым заданием, агент Opus по подписке, сторож, переходник в result.json); первый проход —
+только стены, фото тура нет; из пересборок — только `edit` (`etazhi_edit.EtazhiEdit`): правка окон и дверей владельца (С4 — одна версия «стены и
+проёмы», затем план с правками для 3D, `send_edited_plan`) и «Подтвердить планировку» (`confirm`) → мебель гостиной и спален (T-try-mebel-etazhi,
+TG 2362; TRIAL_ETAZHI_FURNISH=0 — откат: подтверждение без мебели); TRIAL_ETAZHI_SNAP — снимок (по умолчанию ZHIVOY), TRIAL_ETAZHI_DAY_CAP — прогонов агента в сутки на всю /try (100; стоп
 недели снят, TG 1963/1966), TRIAL_ETAZHI_TIMEOUT_S (2400), TRIAL_ETAZHI_PY (питон раннера снимка).
 С1 (план try-skvoznoy-02): сервер с экраном Э2 шлёт в claim `komnaty` → фаза `komnaty` (таблица комнат → POST …/komnaty, задание ЖДЁТ «Далее»,
 агент не зовётся); после «Далее» — `build` в той же папке с журналом правок. В конце задания (готово или сбой) — шаги вызовов на POST …/trace
@@ -123,6 +124,9 @@ class Cfg:
     reader: str = 'legacy'
     etazhi_snap: str | None = None                 # TRIAL_ETAZHI_SNAP: папка снимка или файл-указатель; пусто — ZHIVOY
     etazhi_timeout_s: float = 2400.0               # агент + подписи + наложение + сторож (TRIAL_ETAZHI_TIMEOUT_S)
+    # «Подтвердить планировку» на пути Этажей → мебель гостиной и спален (`etazhi_edit`, T-try-mebel-etazhi, TG 2362); TRIAL_ETAZHI_FURNISH=0 — откат:
+    # подтверждение как правка окон и дверей («стены и проёмы»). Первый проход etazhi мебели не строит в любом случае (`furnish` выше).
+    etazhi_furnish: bool = True
 
     @classmethod
     def from_env(cls, env=os.environ) -> 'Cfg':
@@ -142,6 +146,7 @@ class Cfg:
                    keep_hours=f('TRIAL_DEV_KEEP_HOURS', 24.0), an_cache=env.get('TRIAL_FP_CACHE') or None,
                    furnish=env.get('TRIAL_FURNISH', '1') != '0' and reader != 'etazhi',     # etazhi: мебели нет (слово владельца 4214)
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
+                   etazhi_furnish=env.get('TRIAL_ETAZHI_FURNISH', '1') != '0',
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
                    cards=env.get('TRIAL_CARDS', '1') != '0')
@@ -911,7 +916,8 @@ class Worker:
             f'версия страницы {rb.get("baseVersion")})')
         hb = Heartbeat(self, lease, wd, path='/api/trial/worker/rebuild/heartbeat', with_stage=False)
         hb.start()
-        self.tour_begin(jid)                          # ① «Обустроить» / правка / текст агента: те же рендеры по новой версии — машину греем так же
+        if not etazhi:                                # путь Этажей: фото тура нет (и после «Подтвердить» — только мебель), машину рендера не греем
+            self.tour_begin(jid)                      # ① «Обустроить» / правка / текст агента: те же рендеры по новой версии — машину греем так же
         t0 = time.time()
         cv = None
         try:
@@ -927,7 +933,8 @@ class Worker:
                 end = cv.rebuild()
             elif edit and etazhi:
                 import etazhi_edit
-                cv = etazhi_edit.EtazhiEdit(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops)
+                cv = etazhi_edit.EtazhiEdit(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops,
+                                            confirm=rb.get('confirm') is True, furnish=self.cfg.etazhi_furnish)
                 end = cv.rebuild()
             elif edit:
                 end = conveyor.EditRebuild(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops,
@@ -940,7 +947,8 @@ class Worker:
         finally:
             hb.stop_ev.set()
             hb.join(5)
-            self.tour_end(jid)
+            if not etazhi:
+                self.tour_end(jid)
         log(f'{jid}: пересборка {rid} → {end}, {time.time() - t0:.1f} с')
         if end == 'published':
             self.streak = 0

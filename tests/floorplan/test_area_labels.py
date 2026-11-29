@@ -77,17 +77,15 @@ def test_panel_result_shows_label_and_keeps_contour():
 
 @pytest.mark.parametrize('check', ['area_label_ok', 'area_label_off'])
 def test_agent_edit_scales_shown_and_contour_area_together(check):
-    """T-20261112-28: правка размера тянет ПОКАЗАННУЮ площадь (подпись листа) тем же sx·sy, что окошко правки (`tcfArea`), площадь
-    контура — тем же масштабом, контур — от центра охвата; флаги сверки с подписью (`area_from_label`, ok/off) остаются, добавляется
-    `user_dims`; исходные контур и охват — в `plan`. Прежний контракт T-20261111-12 (площадь от контура, подпись снимается) отменён:
-    у «Спальни 1» 14,9 (контур 11,29) окошко обещало 16,2, а выходило 12,3."""
+    """Правка размера: показанная площадь = Ш × Д до сотых (S3 плана try-redaktor-plana-01, владелец TG 2366; прежде, T-20261112-28, —
+    подпись × sx·sy), площадь контура — тем же масштабом sx·sy, контур — от центра охвата; флаги сверки с подписью (`area_from_label`,
+    ok/off) остаются, добавляется `user_dims`; исходные контур и охват — в `plan`."""
     contour = [[0, 0], [200, 0], [200, 200], [0, 200]]
-    room = {'id': 'r', 'kind': 'hall', 'name': 'Corridor', 'areaM2': 3.8, 'areaContourM2': 4.0,
+    room = {'id': 'r', 'kind': 'hall', 'name': 'Corridor', 'areaM2': 3.8, 'areaContourM2': 4.2,
             'flags': [check, 'area_from_label'], 'bbox': {'x': 0, 'y': 0, 'w': 200, 'd': 200}, 'contour': [list(p) for p in contour]}
     RE._scaled(room, 300, 250)                                    # sx = 1,5, sy = 1,25
-    assert room['areaM2'] == pytest.approx(3.8 * 1.5 * 1.25, abs=0.01)     # показанная (подпись) × sx·sy — как окошко правки,
-    assert room['areaContourM2'] == pytest.approx(4.0 * 1.5 * 1.25, abs=0.01)   # не контур × sx·sy (это 7,5)
-    assert abs(room['areaM2'] - 7.5) > 0.3
+    assert room['areaM2'] == 7.5                                  # Ш × Д = 3 × 2,5, не подпись × sx·sy (7,13)
+    assert room['areaContourM2'] == pytest.approx(4.2 * 1.5 * 1.25, abs=0.01)   # контур × sx·sy (7,88) — сверка с подписью
     assert room['contour'] == [[-50.0, -25.0], [250.0, -25.0], [250.0, 225.0], [-50.0, 225.0]]   # от центра охвата (100, 100)
     assert room['bbox'] == {'x': -50.0, 'y': -25.0, 'w': 300.0, 'd': 250.0}
     assert room['flags'][:2] == [check, 'area_from_label'] and 'user_dims' in room['flags']
