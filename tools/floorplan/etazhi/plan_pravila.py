@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Правила владельца к плану агента (plan.v1) перед 3D /try — высота потолка с листа и лестница подъезда (T-v98-kod-a, 29.11).
+Владелец TG 2288 (диктовка) + TG 2310 «4. да, если есть и в пределах»; ответ Fable 98 § 5 п.2–3, § 6 п.6, решения — 98б.
+
+1. Высота потолка. «H=2,55» на листе — высота потолка, её — в 3D. Источники по порядку:
+   слова человека / объявление (`listing.ceiling_height`, как было) → `level.height` ответа Opus → «ceiling_height_text» таблицы Gemini.
+   С листа (Opus, Gemini) берём только в пределах POTOLOK_M; вне пределов или нет — прежняя высота (объявление или стандартная).
+   Выбранная высота пишется в `level.height` плана для 3D (просмотрщик Planwalk) и идёт в `ceilingCm` итога (тур, стены — `pipeline.apply_ceiling`):
+   одно число для обоих 3D. Высота листа вне пределов из плана для 3D убирается (иначе Planwalk поднял бы стены, например, на 25,5 м).
+2. Лестница. Один план квартиры — этаж многоквартирного дома: лестница на нём — подъезд. План, где комнаты есть только на одном уровне,
+   и слова человека / объявление без «двухуровневая / двухэтажная / 2 уровня» → лестницы и уровни без комнат из плана убираем
+   (остаётся уровень с комнатами), заметка — в журнал задания. Комнаты на двух уровнях или слова «двухуровневая» — без изменений.
+
+Модуль чистый: без зависимостей и без файлов; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
+Тест — tests/floorplan/test_plan_pravila.py (CI, job planner)."""
+import copy
+import re
+
+# Пределы высоты потолка с ЛИСТА, м (владелец TG 2310, ответ 98б): жилая квартира 2,4–3,5 м. Вне — не высота (опечатка, размер, площадь «2,2»
+# двери, «25,5» без запятой): берём прежнюю. Единственное место порога. У объявления свои пределы — `listing.CEIL_M` (2,2–4,0), их не меняем.
+POTOLOK_M = (2.4, 3.5)
+UNIT_M = {'m': 1.0, 'cm': 0.01, 'mm': 0.001}
+
+# Слова «квартира в двух уровнях» в словах человека или объявлении (ru/en). «Двухуровневый потолок» — отделка, не уровни (см. NE_UROVNI).
+DVA_UROVNYA = re.compile(r'двух\s*-?\s*уровн|(?<!\d)2\s*-?\s*(?:х\s*)?уровн|двух\s*-?\s*этажн|(?<!\d)2\s*-?\s*(?:х\s*)?этажн|'
+                         r'\bв\s+(?:два|2)\s+(?:уровня|этажа)\b|\btwo[\s-]+(?:level|stor(?:e)?y)|\bduplex\b|\bmaisonette\b|\bsplit[\s-]+level', re.I)
+NE_UROVNI = re.compile(r'^\w*\s+(?:натяжн\w*\s+)?потол', re.I)          # сразу после совпадения: «…уровневые (натяжные) потолки»
+CHISLO = re.compile(r'(\d+(?:[.,]\d+)?)')
+
+
+def v_predelah(m) -> float | None:
+    """Высота, м, если в POTOLOK_M, иначе None."""
+    try:
+        v = float(m)
+    except (TypeError, ValueError):
+        return None
+    return round(v, 3) if POTOLOK_M[0] <= v <= POTOLOK_M[1] else None
+
+
+def vysota_teksta(t) -> float | None:
+    """Высота из надписи листа как напечатана («H=2,55», «h=2.50 м», «2550», «255 см») → м в пределах, иначе None.
+    Без единиц: ≥ 1000 — мм, ≥ 100 — см, иначе м. Несколько разных чисел — не угадываем (None)."""
+    if t is None:
+        return None
+    if isinstance(t, (int, float)):
+        t = str(t)
+    vals = set()
+    for m in CHISLO.finditer(str(t)):
+        v = float(m.group(1).replace(',', '.'))
+        vals.add(round(v / 1000 if v >= 1000 else v / 100 if v >= 100 else v, 3))
+    return v_predelah(vals.pop()) if len(vals) == 1 else None
+
+
+def urovni_s_komnatami(plan) -> list:
+    return [lv for lv in (plan.get('levels') or []) if lv.get('rooms')]
+
+
+def vysota_plana(plan) -> float | None:
+    """`level.height` ответа Opus (в единицах плана) первого уровня с комнатами → м в пределах, иначе None."""
+    k = UNIT_M.get(plan.get('units') or 'm')
+    lv = (urovni_s_komnatami(plan) or [None])[0]
+    if not k or not lv or lv.get('height') is None:
+        return None
+    try:
+        return v_predelah(float(lv['height']) * k)
+    except (TypeError, ValueError):
+        return None
+
+
+def dva_urovnya_v_tekste(tekst) -> bool:
+    """Слова «двухуровневая / двухэтажная / 2 уровня / duplex…» есть (кроме «двухуровневые потолки»)."""
+    t = tekst or ''
+    return any(not NE_UROVNI.match(t[m.end():]) for m in DVA_UROVNYA.finditer(t))
+
+
+def bez_lestnic(plan, tekst) -> tuple[dict, str | None]:
+    """Одноуровневый план без слов «двухуровневая» → копия плана без лестниц и уровней без комнат + заметка; иначе (тот же план, None)."""
+    lvs = plan.get('levels') or []
+    s_k = urovni_s_komnatami(plan)
+    if not lvs or len(s_k) > 1 or dva_urovnya_v_tekste(tekst):
+        return plan, None
+    keep = s_k[0] if s_k else lvs[0]
+    n_st = sum(len(lv.get('stairs') or []) for lv in lvs)
+    lishnie = len(lvs) - 1
+    if not n_st and not lishnie and keep.get('elevation') in (None, 0, 0.0):
+        return plan, None
+    p2 = {k: v for k, v in plan.items() if k != 'levels'}
+    lv = copy.deepcopy(keep)
+    if 'stairs' in lv:
+        lv['stairs'] = []
+    lv.pop('elevation', None)                    # один уровень квартиры стоит на полу, не на высоте второго этажа
+    p2['levels'] = [lv]
+    return p2, (f'лестниц убрано {n_st}, лишних уровней {lishnie} (уровень {lv.get("id") or "?"}): план одного уровня, '
+                f'в словах человека и объявлении нет «двухуровневая» — лестница подъезда (владелец TG 2288)')
+
+
+def s_vysotoj(plan, h_m) -> dict:
+    """Копия плана: `level.height` каждого уровня = h_m (в единицах плана); h_m нет — высота вне пределов убирается, в пределах остаётся."""
+    k = UNIT_M.get(plan.get('units') or 'm') or 1.0
+    p2 = copy.deepcopy(plan)
+    for lv in p2.get('levels') or []:
+        if h_m is not None:
+            lv['height'] = round(h_m / k, 4)
+        elif lv.get('height') is not None:
+            try:
+                ok = v_predelah(float(lv['height']) * k) is not None
+            except (TypeError, ValueError):
+                ok = False
+            if not ok:
+                lv.pop('height')
+    return p2
+
+
+def primenit(plan, tekst='', h_teksta=None, gemini=None) -> tuple[dict, float | None, str, list]:
+    """Оба правила → (план для 3D, высота м или None, откуда высота, заметки для журнала).
+    tekst — слова человека + объявление; h_teksta — `listing.ceiling_height` (прежний путь, м); gemini — «ceiling_height_text» как напечатано."""
+    notes = []
+    p, n = bez_lestnic(plan, tekst)
+    if n:
+        notes.append(n)
+    h_op, h_gem = vysota_plana(p), vysota_teksta(gemini)
+    if h_teksta:
+        h, src = float(h_teksta), 'объявление'
+    elif h_op is not None:
+        h, src = h_op, 'лист (Opus)'
+    elif h_gem is not None:
+        h, src = h_gem, 'лист (Gemini)'
+    else:
+        h, src = None, 'нет'
+    lvs = p.get('levels') or []
+    syraya = [lv.get('height') for lv in lvs if lv.get('height') is not None]
+    if h is None and (syraya or gemini):
+        notes.append(f'высота с листа вне {POTOLOK_M[0]}–{POTOLOK_M[1]} м (Opus {syraya or "—"}, Gemini {gemini!r}) — прежняя')
+    elif h is not None:
+        notes.append(f'высота потолка {h} м — {src}')
+    p2 = s_vysotoj(p, h)
+    return (p2 if p2 != plan else plan), h, src, notes
