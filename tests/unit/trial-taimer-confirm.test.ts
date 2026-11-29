@@ -33,11 +33,12 @@ describe("steps.ts и подстановка текстов", () => {
 });
 
 type Model = { st: string; queued?: boolean; done?: number; total?: number; rooms?: Record<string, { st: string }> };
-type Room = { id: string; furniture_outcome?: string; furniture_state?: string };
+type Room = { id: string; kind?: string; furniture_outcome?: string; furniture_code?: string; furniture_state?: string };
+type FurnOutcome = { state: string; total?: number; ready?: number; pending?: number; refused?: { room: string; kind: string; outcome?: string | null; code?: string | null }[] };
 function world(o: { flags?: string[]; en?: boolean; steps?: boolean; st: "idle" | "run" | "done" | "fail"; m?: Record<string, unknown>; mk?: Record<string, unknown> | null;
-  confirmed?: boolean; rooms?: Room[]; items?: boolean }) {
+  confirmed?: boolean; rooms?: Room[]; items?: boolean; fo?: FurnOutcome }) {
   const store = new Map<string, string>();
-  const D = { trial: { flags: o.flags ?? ["neural_plan_v1"] }, variants: [{ id: "v1", room_id: "living", items: o.items ? [{}] : [] }],
+  const D = { trial: { flags: o.flags ?? ["neural_plan_v1"], ...(o.fo ? { furniture_outcome: o.fo } : {}) }, variants: [{ id: "v1", room_id: "living", items: o.items ? [{}] : [] }],
     apartment_rooms: o.rooms ?? [{ id: "living", furniture_state: "pending", furniture_outcome: "pending" }] };
   const stubs = {
     D, LANG: o.en ? "en" : "ru", roomIdOf: (v: { room_id?: string }) => String((v && v.room_id) || "living"), trRebuilding: () => false,
@@ -151,7 +152,7 @@ describe("страница: список шагов после «Подтвер�
 });
 
 describe("страница: мебель не встала нигде — строка с причиной (по furniture_outcome; фикстура)", () => {
-  const rooms = (...o: string[]): Room[] => o.map((x, i) => ({ id: `r${i}`, furniture_outcome: x, furniture_state: x }));
+  const rooms = (...o: string[]): Room[] => o.map((x, i) => ({ id: `r${i}`, kind: "living", furniture_outcome: x, furniture_state: x }));
   const note = (w: ReturnType<typeof world>) => { const b = mkBox(); w.api.trPlanFurnFail(b); return b.html; };
   it("подтверждено, мебели нет, комнаты «нет товаров»: «Мебель не получилось расставить: нет товаров — комнаты показаны без мебели»", () => {
     const h = note(world({ st: "idle", confirmed: true, rooms: rooms("no_products", "no_products") }));
@@ -169,6 +170,59 @@ describe("страница: мебель не встала нигде — стр
   it("мебель где-то встала (есть предметы) — строки нет; старый путь (флага нет) — строки нет", () => {
     expect(note(world({ st: "idle", confirmed: true, items: true, rooms: rooms("no_products") }))).toBe("");
     expect(note(world({ st: "idle", confirmed: true, flags: [], rooms: rooms("no_products") }))).toBe("");
+  });
+});
+
+describe("страница: мебель не встала — настоящая форма сервера `trial.furniture_outcome` (router-2, 22cae62bd) и общий список отказов", () => {
+  const note = (w: ReturnType<typeof world>) => { const b = mkBox(); w.api.trPlanFurnFail(b); return b.html; };
+  const none = (...codes: [string, string?][]): FurnOutcome => ({ state: "none", total: codes.length, ready: 0, pending: 0,
+    refused: codes.map(([code, outcome], i) => ({ room: `r${i}`, kind: "living", outcome: outcome ?? code, code })) });
+  it("state none, гостиная no_space_walkthrough: строка с причиной простыми словами, RU и EN", () => {
+    const fo = none(["no_space_walkthrough", "no_space"]);
+    expect(note(world({ st: "idle", confirmed: true, fo }))).toContain("Мебель не получилось расставить: проходная комната, нет места — комнаты показаны без мебели");
+    expect(note(world({ st: "idle", confirmed: true, en: true, fo }))).toContain("We couldn’t place the furniture: walk-through room, no space — the rooms are shown without furniture");
+  });
+  it("новые причины: scale_unverified / no_window / failed — свои тексты (не «нет товаров»), RU и EN", () => {
+    const fo = none(["scale_unverified"], ["no_window"], ["failed"]);
+    expect(note(world({ st: "idle", confirmed: true, fo }))).toContain("не смогли проверить размеры, нет окна, что-то пошло не так — комнаты");
+    expect(note(world({ st: "idle", confirmed: true, en: true, fo }))).toContain("couldn’t verify the sizes, no window, something went wrong — the rooms");
+    expect(note(world({ st: "idle", confirmed: true, fo }))).not.toContain("нет товаров");
+  });
+  it("state none: причины каждая один раз; не-отказы (size_unverified, not_furnished) в причины не идут", () => {
+    const fo = none(["no_products"], ["no_products"], ["no_space"], ["size_unverified"], ["not_furnished"]);
+    const h = note(world({ st: "idle", confirmed: true, fo }));
+    expect(h).toContain("Мебель не получилось расставить: нет товаров, нет места — комнаты показаны без мебели");
+  });
+  it("state none, но в refused[] только не-отказы (ждёт проверки размера) — строки нет", () => {
+    expect(note(world({ st: "idle", confirmed: true, fo: none(["size_unverified"], ["not_furnished"]) }))).toBe("");
+  });
+  it("state partial / pending / ready / no_rooms — строки НЕТ, даже если в refused[] есть отказ", () => {
+    for (const state of ["partial", "pending", "ready", "no_rooms"]) {
+      const fo = { ...none(["no_space_walkthrough"]), state };
+      expect(note(world({ st: "idle", confirmed: true, fo }))).toBe("");
+    }
+  });
+  it("форма сервера главнее комнат: state partial — строки нет, хотя у комнат в данных отказы", () => {
+    const fo: FurnOutcome = { state: "partial", total: 2, ready: 1, pending: 0, refused: [{ room: "r0", kind: "living", outcome: "no_products", code: "no_products" }] };
+    expect(note(world({ st: "idle", confirmed: true, fo, rooms: [{ id: "a", kind: "living", furniture_state: "refused", furniture_outcome: "no_products" }] }))).toBe("");
+  });
+  it("старое задание без trial.furniture_outcome: все комнаты-цели в отказе — строка есть (в т.ч. новые коды и state refused)", () => {
+    const R: Room[] = [{ id: "a", kind: "living", furniture_state: "refused", furniture_outcome: "no_space", furniture_code: "no_space_walkthrough" },
+      { id: "b", kind: "bedroom", furniture_state: "refused", furniture_outcome: "no_window" }, { id: "k", kind: "kitchen", furniture_state: "not_furnished" },
+      { id: "o", kind: "living", outdoor: true, furniture_state: "pending" } as Room];
+    expect(note(world({ st: "idle", confirmed: true, rooms: R }))).toContain("Мебель не получилось расставить: проходная комната, нет места, нет окна — комнаты показаны без мебели");
+    expect(note(world({ st: "idle", confirmed: true, rooms: [{ id: "a", kind: "living", furniture_state: "refused" }] }))).toContain("нет товаров");
+  });
+  it("старое задание: есть хоть одна обставленная или ждущая комната-цель — строки нет", () => {
+    const bad: Room = { id: "a", kind: "living", furniture_state: "refused", furniture_outcome: "no_products" };
+    expect(note(world({ st: "idle", confirmed: true, rooms: [bad, { id: "b", kind: "bedroom", furniture_state: "ready", furniture_outcome: "furnished" }] }))).toBe("");
+    expect(note(world({ st: "idle", confirmed: true, rooms: [bad, { id: "b", kind: "bedroom", furniture_state: "pending", furniture_outcome: "pending" }] }))).toBe("");
+  });
+  it("общий список отказов один: TR_REFUSED рядом с TR_OUT, узкого регэкспа из трёх кодов в trPlanFurnFail нет", () => {
+    expect(nofurn).toContain("const TR_REFUSED=");
+    const fn = at("function trPlanFurnFail(box){", "\nfunction trMkLoad");
+    expect(fn).not.toContain("no_products|no_space|not_readable");
+    for (const c of ["no_products", "no_space", "no_space_walkthrough", "not_readable", "scale_unverified", "no_window", "failed"]) expect(nofurn).toContain(c);
   });
 });
 

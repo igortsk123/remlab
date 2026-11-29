@@ -1866,6 +1866,9 @@ const TR_OUT={furnished:'furnished',ready:'furnished',partial:'furnished',pendin
   not_furnished:'not_furnished',none:'not_furnished',largest_living_only:'not_furnished',room_kind_not_furnished:'not_furnished',one_living_furnished:'not_furnished',
   size_unverified:'awaiting',awaiting_check:'awaiting',   // «ждёт проверки размера» (Р1): без мебели, агент может нажать «Обустроить»
   no_furniture:'no_furniture'};   // «мебели нет и не будет» (T-try-E8): путь Этажей — только стены; код можно слать и из сборщика, и выводится страницей (`trNoFurnPath`)
+// ОТКАЗЫ МЕБЕЛИ — один список кодов (`apartment_rooms[].furniture_outcome`/`furniture_code`, `trial.furniture_outcome.refused[]`; не отказ: pending / size_unverified / not_furnished);
+// по нему строка «Мебель не получилось расставить» (`trPlanFurnFail`), тексты причин — `refusalShort` ниже
+const TR_REFUSED=/^(no_products|no_space|no_space_walkthrough|not_readable|no_entry|scale_unverified|no_window|failed)$/;
 const trRoom=id=>TRIAL()?(D.apartment_rooms||[]).find(x=>x&&x.id===id):undefined;
 // БАЛКОН, ЛОДЖИЯ, ТЕРРАСА (T-20261111-20/2, владелец TG 1624: «все элементы, как на плане»): уличное помещение (`apartment_rooms[].outdoor`,
 // сборщик `trial_bundle.py`) — на плане тонкой обводкой ограждения без стен дома и без строки состояния (`flatPlan`), в 3D — плитой с
@@ -1944,6 +1947,11 @@ function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
   if(o==='no_space')return short?noSpaceShort():noSpaceTxt(r.furniture_outcome==='no_space_walkthrough'||r.furniture_code==='no_space_walkthrough');
   const own=!short&&r.furniture_outcome&&!/^(no_products|failed)$/.test(r.furniture_outcome)?(TR_EN()?r.furniture_text_en:r.furniture_text):'';
   return own||(short?refusedShort():refusedTxt()); }
+// причина отказа по коду (сначала точный `code`, потом `outcome`), коротко и простыми словами; нет надписи — «нет товаров»
+const refusalShort=(code,outcome)=>{ const k=[code,outcome].find(c=>TR_REFUSED.test(c||'')), E=TR_EN();
+  return ({no_space_walkthrough:E?'walk-through room, no space':'проходная комната, нет места', scale_unverified:E?'couldn’t verify the sizes':'не смогли проверить размеры',
+    no_window:E?'no window':'нет окна', failed:E?'something went wrong':'что-то пошло не так',
+    no_space:noSpaceShort(), not_readable:unreadShort(), no_entry:noEntryShort(), no_products:refusedShort()})[k]||refusedShort(); };
 const varNoneTxt=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),false):(varNotFurn(v)?notFurnTxt():refusedTxt());
 const varNoneShort=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),true):(varNotFurn(v)?notFurnShort():refusedShort());
 // NOFURN END
@@ -3001,13 +3009,17 @@ function trStepsOn(){ return !!(trEtazhiPath()&&window.__TOUR_STEPS); }
 // «Расставляем мебель: N из M комнат» / «Placing furniture: N of M rooms» — ход мебели ТОЛЬКО здесь (совет 104); `d`/`t` — `rebuild.done/total`
 function trFurnTxt(d,t,en){ t=Math.max(0,Math.floor(t)); d=Math.min(t,Math.max(0,Math.floor(d)));
   return en?`Placing furniture: ${d} of ${t} ${t===1?'room':'rooms'}`:`Расставляем мебель: ${d} из ${t} ${t===1?'комнаты':'комнат'}`; }
-// подтвердили, а мебель не встала нигде: строка на плане с причиной по исходу комнат (`furniture_outcome`: no_products / no_space / not_readable, как в `outcomeTxt`);
-// имя поля и форму от сервера (`etazhi_edit.py`, router-2) ждём — пока читаем уже существующее поле комнат `apartment_rooms[].furniture_outcome`. Нет такого исхода — строки нет
+// подтвердили, а мебель не встала нигде: строка на плане с причинами. Форма сервера (`trial_bundle.furniture_summary`, router-2): `D.trial.furniture_outcome`
+// {state, refused:[{room,kind,outcome,code}]} — строка при `state==='none'`, причины по `refused[]` (`partial`/`pending`/`ready` — строки нет). Старое задание без него —
+// все комнаты-цели (гостиные, спальни) в отказе (`furniture_state==='refused'` или код из `TR_REFUSED`); есть хоть одна обставленная или ждущая — строки нет
 function trPlanFurnFail(box){
   if(!trEtazhiPath()||!(TCF.ed&&TCF.ed.confirmedAt)||(D.variants||[]).some(v=>v&&(v.items||[]).length))return;
-  const bad=(D.apartment_rooms||[]).filter(r=>r&&/^(no_products|no_space|not_readable)$/.test(roomOutcome(r.id)||''));
+  const fo=(D.trial||{}).furniture_outcome, isBad=r=>TR_REFUSED.test(r.code||'')||TR_REFUSED.test(r.outcome||''); let bad;
+  if(fo&&fo.state){ if(fo.state!=='none')return; bad=(fo.refused||[]).filter(x=>x&&isBad(x)); }
+  else{ const goal=(D.apartment_rooms||[]).filter(r=>r&&!r.outdoor&&(r.kind==='living'||r.kind==='bedroom'));
+    bad=goal.map(r=>({code:r.furniture_code,outcome:r.furniture_outcome,st:r.furniture_state})).filter(x=>x.st==='refused'||isBad(x)); if(bad.length<goal.length)bad=[]; }
   if(!bad.length)return;
-  const why=[...new Set(bad.map(r=>outcomeTxt(r.id,true)))].join(', ');
+  const why=[...new Set(bad.map(x=>refusalShort(x.code,x.outcome)))].join(', ');
   box.insertAdjacentHTML('beforeend',`<div class="hint tr-note" data-tr-furnfail="1"><span class="dot"></span><span>${escHtml(TR_EN()?`We couldn’t place the furniture: ${why} — the rooms are shown without furniture`:`Мебель не получилось расставить: ${why} — комнаты показаны без мебели`)}</span></div>`);
 }
 function trMkLoad(rid){ try{ const o=JSON.parse(sessionStorage.getItem('tr-confirm-mk')||'null'); if(o&&o.rid===rid)return o; }catch(e){} return {rid}; }
