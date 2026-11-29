@@ -308,6 +308,86 @@ def test_novaya_stroka_i_ne_ponyal():
     assert [q['vid'] for q in t['pereprosy']] == ['ne_ponyal'] and '17 м²' in t['pereprosy'][0]['tekst']
 
 
+# ── T-try-E8 (В): имена строк — тот же источник, что у плана (`etazhi/neutral_names.table_name`) ─────────────────
+
+def test_imena_strok_kak_v_plane_odnim_istochnikom():
+    """Голые номера листа («2», «4», «2а») → «Комната N» (номер листа сохраняется), английское — перевод, русское и безымянная — как были. Источник один:
+    `neutral_names.table_name`, своей копии правил в таблице нет; модуль не кладётся в sys.modules['neutral_names'] (сторож сверяет его со снимком)."""
+    sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
+    try:
+        import neutral_names as NN                                          # noqa: E402 — только чтобы сверить ответ с единственным источником
+    finally:
+        sys.path.pop(0)
+    sys.modules.pop('neutral_names', None)                                  # тест не оставляет модуль в процессе
+    names = ['2', '4', '2а', 'Hall', '5 (room)', 'Кухня', 'Спальня 2', None]
+    l5 = {'rooms': [room(n, '10,0') for n in names], 'dims': [], 'totals': []}
+    t = KT.build(l5, ocr('Кухня', '10,0'), R=RO)
+    assert [r['nazvanie'] for r in t['stroki']] == ['Комната 2', 'Комната 4', 'Комната 2а', 'Прихожая', 'Комната 5', 'Кухня', 'Спальня 2', 'Помещение 8']
+    assert [r['nazvanie'] for r in t['stroki']][:5] == [NN.table_name(n) for n in names[:5]]
+    assert 'neutral_names' not in sys.modules
+    assert [r['imya_na_liste'] for r in t['stroki']] == [True] * 7 + [False]                # «есть ли имя на листе» не меняется
+    assert t['stroki'][0]['imya_v_ocr'] is True and t['stroki'][3]['imya_v_ocr'] is not None   # слова «комната» в OCR искать не надо — они наши
+    assert [s['nazvanie'] for s in KT.spisok_strok(l5)][:3] == ['Комната 2', 'Комната 4', 'Комната 2а']       # и модель разбора видит те же имена
+
+
+def test_golyj_nomer_i_vid_chitatelya_imya_po_vidu():
+    """Приёмка менеджера 29.11: балкон «2а» не «Комната 2а» («Комната» = жилая). Голый номер + вид читателя балкон/лоджия/терраса/санузел/туалет/кухня →
+    имя вида из словаря neutral_names + номер; жилые виды читателя (гостиная, спальня…) — только догадка: «Комната N»."""
+    spec = [('2а', 'balcony'), ('3', 'loggia'), ('4', 'terrace'), ('5', 'bathroom'), ('6', 'wc'), ('7', 'kitchen'), ('8', 'bedroom'), ('9', 'living'), ('10', 'other'), ('11', None)]
+    l5 = {'rooms': [room(n, '5,0', typ=t) for n, t in spec], 'dims': [], 'totals': []}
+    t = KT.build(l5, ocr('5,0'), R=RO)
+    assert [r['nazvanie'] for r in t['stroki']] == ['Балкон 2а', 'Лоджия 3', 'Лоджия 4', 'Санузел 5', 'Туалет 6', 'Кухня 7', 'Комната 8', 'Комната 9', 'Комната 10', 'Комната 11']
+    assert [r['ulica'] for r in t['stroki']][:3] == [True, True, True]                      # «на улице» и раньше шло по типу — не потеряно
+    assert not any(r['nazvanie'].startswith('Комната') for r in t['stroki'][:6])           # у видов балкон…кухня слова «Комната» нет
+    l5 = {'rooms': [room('c/y', '3,0', typ='bathroom'), room('c/y', '3,0', typ='other')], 'dims': [], 'totals': []}      # «с/у» латиницей (живые листы krasnodar/omsk)
+    assert [r['nazvanie'] for r in KT.build(l5, ocr('3,0'), R=RO)['stroki']] == ['Санузел', 'Комната']
+
+
+def test_kuhnya_po_vidu_chitatelya_nahoditsya_slovami_cheloveka():
+    """Читатель дал строке «3» вид «кухня» → имя «Кухня 3», и «кухня 11 м2» сопоставляется со строкой кодом (раньше голый «3» слово «кухня» не находил)."""
+    l5 = {'rooms': [room('1', '16,5'), room('2', '15,8'), room('3', '10,7', typ='kitchen')], 'dims': [], 'totals': []}
+    t = KT.build(l5, ocr('10,7'), person_text='кухня 11 м2', R=RO)
+    assert [r['nazvanie'] for r in t['stroki']] == ['Комната 1', 'Комната 2', 'Кухня 3']
+    k = t['stroki'][2]['ploshchad']
+    assert k['person'] == 11.0 and k['citata'] == 'кухня 11 м2' and t['pereprosy'] == []
+
+
+# ── T-try-E8 (Г): «кухня 11 м²» ↔ единственная комната с такой площадью (±10 %) ───────────────────────────────
+
+def _kuhnya_11(rooms, ssylka='ne_ponyal'):
+    l5 = {'rooms': rooms, 'dims': [], 'totals': []}
+    p = pp(it(ssylka, '11', 'кухня 11 м2', nazvanie='кухня'))
+    return KT.build(l5, ocr('10,7', '4,0', '17,0'), person_text='кухня 11 м2', person_parsed=p, R=RO)
+
+
+def test_kuhnya_11_edinstvennaya_komnata_v_dopuske():
+    """Живой случай msk-14882126: на листе «2», «4», «6»…, человек написал «кухня 11 м2», комната 10,7 м² — одна → строка «Кухня», не «Не поняли»."""
+    t = _kuhnya_11([room('2', '10,7'), room('4', '4,0'), room('6', '17,0')])
+    assert [r['nazvanie'] for r in t['stroki']] == ['Кухня', 'Комната 4', 'Комната 6']
+    r = t['stroki'][0]
+    assert r['imya_iz_slov'] is True and [x['imya_iz_slov'] for x in t['stroki'][1:]] == [False, False]
+    assert r['ploshchad']['znach'] == 10.7 and r['ploshchad']['person'] == 11.0 and r['ploshchad']['citata'] == 'кухня 11 м2' and r['ploshchad']['zhyoltoe'] is None
+    assert t['pereprosy'] == [] and len(t['stroki']) == 3                                  # ни «Не поняли», ни лишней строки
+    t2 = _kuhnya_11([room('2', '10,7'), room('4', '4,0'), room('6', '17,0')], ssylka='novaya')
+    assert [r['nazvanie'] for r in t2['stroki']] == ['Кухня', 'Комната 4', 'Комната 6'] and t2['pereprosy'] == []     # «новая» — то же
+
+
+def test_kuhnya_11_dve_komnaty_v_dopuske_sprashivaem():
+    t = _kuhnya_11([room('2', '10,7'), room('4', '11,6'), room('6', '17,0')])             # 10,7 и 11,6 — обе в ±10 % от 11
+    assert [r['nazvanie'] for r in t['stroki']] == ['Комната 2', 'Комната 4', 'Комната 6']
+    assert [q['vid'] for q in t['pereprosy']] == ['ne_ponyal'] and '11 м2' in t['pereprosy'][0]['tekst']
+    assert t['stroki'][0]['ploshchad']['person'] is None and t['stroki'][1]['ploshchad']['person'] is None         # цифра никому не приписана
+
+
+def test_kuhnya_11_nikakaya_ne_podhodit_ili_vid_drugoj():
+    t = _kuhnya_11([room('2', '14,0'), room('4', '4,0'), room('6', '17,0')])             # 14 — вне ±10 % от 11
+    assert [q['vid'] for q in t['pereprosy']] == ['ne_ponyal'] and t['stroki'][0]['nazvanie'] == 'Комната 2'
+    t = _kuhnya_11([room('Спальня', '10,7'), room('4', '4,0'), room('6', '17,0')])        # единственная, но уже «Спальня» — не переименовываем
+    assert [q['vid'] for q in t['pereprosy']] == ['ne_ponyal'] and t['stroki'][0]['nazvanie'] == 'Спальня'
+    t = _kuhnya_11([room('2', '10,7'), room('Кухня', '10,9'), room('6', '17,0')])         # «Кухня» уже есть на листе и сама подходит — вторую не выдумываем
+    assert [r['nazvanie'] for r in t['stroki']] == ['Комната 2', 'Кухня', 'Комната 6'] and not any(r['imya_iz_slov'] for r in t['stroki'])
+
+
 # ── разбор текста моделью: проверка кодом, вызов, трейс ─────────────────────────────────────────────────────
 
 def test_proverit_razbor_vydumka_ne_prohodit():
@@ -367,8 +447,9 @@ def test_pravila_s_why_i_bez_id_listov():
     for k in R:
         if not k.startswith('_'):
             assert any(w.startswith('_why') for w in R), k
-    for k in ('proverka_ocr', 'ocr_povoroty', 'nechyotkij_dolya', 'svidetel_arifmetika', 'perespros_razy', 'summa_bolshe_obshchey_dolya', 'razbor_model'):
+    for k in ('proverka_ocr', 'ocr_povoroty', 'nechyotkij_dolya', 'svidetel_arifmetika', 'perespros_razy', 'summa_bolshe_obshchey_dolya', 'razbor_model', 'imya_po_ploshchadi_dolya'):
         assert k in R, k
+    assert R['imya_po_ploshchadi_dolya'] == 0.1 and 'TG 2176' in R['_why_imya_po_ploshchadi']        # число — из правил, с «откуда»
     assert isinstance(R['proverka_ocr'], bool) and R['ocr_povoroty'] and all(p in (0, 90, 180, 270) for p in R['ocr_povoroty'])   # значения — решение директора
     assert R['sverka_tekst'].strip()                                    # пометка «сверяем с листом» (T-try-bystro-tablica)
     src = (ROOT / 'tools' / 'floorplan' / 'komnaty_tablica.py').read_text(encoding='utf-8')
