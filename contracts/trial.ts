@@ -559,6 +559,8 @@ export const trialKomnatyDoc = z.object({
   rows: z.array(z.object({
     n: z.number().int().nonnegative(), name: z.string().max(120), outside: z.boolean(),
     cells: z.object({ dlina: komnatyCell, shirina: komnatyCell, ploshchad: komnatyCell }),
+    /** T-gemini-labels8b: номер квартиры листа, к которой относится строка (Gemini labels8b `apt`); нет — строка не с листа или старый ответ */
+    apt: z.number().int().min(1).max(20).optional(),
   })).max(60),
   total: z.object({ name: z.string().max(120), cell: komnatyCell, living: z.number().finite().nullable() }),
   asks: z.array(z.string().max(300)).max(20),
@@ -570,6 +572,8 @@ export const trialKomnatyDoc = z.object({
   sverka: z.string().max(300).nullable().optional(),
   /** T-try-ne-plan: «не план» (код листа И читатель) — вместо таблицы экран отказа; слова — `lib/trial/i18n.ts`, здесь только путь решения (для журнала). */
   refusal: z.object({ put: z.string().max(40) }).nullable().optional(),
+  /** T-gemini-labels8b (ответ 98б): сколько целых квартир на листе (Gemini labels8b `apartments`; старый ответ — 1). ≥ 2 — страница пишет «несколько квартир». */
+  apartments: z.number().int().min(1).max(20).optional(),
   /** задание Gemini таблицы комнат (владельцу): сервер вынимает при приёме, в сохранённом документе поля нет (`repo-zadaniya.ts`) */
   zadaniya: trialZadaniya.optional(),
 });

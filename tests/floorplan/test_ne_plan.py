@@ -40,10 +40,12 @@ def ans(plan=..., kind='screenshot', rooms=True, **kw):
 # ── задание читателя ─────────────────────────────────────────────────────────────────────────────────────────
 
 def test_zadanie_labels7_poryadok_versiya_imena_failov():
-    assert L6.PROMPT == L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA
-    assert L6.VERSIYA == 'labels7-try' and L6.FAIL == 'labels6-try'
-    assert L6.PROMPT.startswith('STEP 0 - IS THIS AN APARTMENT FLOOR PLAN?') and L6.PROMPT.endswith('at most 8 words, in Russian.')
-    assert L6.PROMPT.index('STEP 0') < L6.PROMPT.index('This is a real-estate floor plan sheet') < L6.PROMPT.index('ANSWER FORMAT ADDITION')
+    z7 = L6.zadanie('labels7-try')                                  # labels7-try — по-прежнему в словаре (откат одной строкой VERSIYA)
+    assert z7 == L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA
+    assert L6.VERSIYA == 'labels8b-try' and L6.FAIL == 'labels6-try'   # включено 8b (совет 106 § 2.1); имена файлов прежние
+    assert z7.startswith('STEP 0 - IS THIS AN APARTMENT FLOOR PLAN?') and z7.endswith('at most 8 words, in Russian.')
+    for z in (z7, L6.PROMPT):                                        # «план ли это» — первым и в живом 8b
+        assert z.startswith('STEP 0') and z.index('STEP 0') < z.index('This is a real-estate floor plan sheet') < z.index('ANSWER FORMAT ADDITION')
     for frag in ('plan = "unsure", never "no"', 'a wrong "no" turns a real customer away', 'no text at all (walls only - no names, no numbers)'):
         assert frag in L6.PROMPT, frag
     for k in ('floor_plan', 'photo_of_floor_plan', 'screenshot_with_floor_plan', 'render_3d', 'screenshot', 'room_photo', 'document', 'map', 'site_plan', 'building_floor', 'other'):
@@ -66,8 +68,8 @@ def test_chitatel_pishet_faily_pod_prezhnimi_imenami_i_versiya_v_trasse(tmp_path
     assert json.loads((out / 'a-1' / 'labels6-try.json').read_text(encoding='utf-8'))['plan'] == 'no'                # имя файла прежнее
     assert (out / 'a-1' / 'raw-T-labels6-try.txt').exists() and (out / 'ledger-labels6-try.jsonl').exists()
     s = json.loads((out / 'a-1' / 'trace-try.jsonl').read_text(encoding='utf-8'))
-    assert (s['promptId'], s['promptVersion']) == ('labels6-try', 'labels7-try')                                      # имя шага прежнее, версия — новая
-    assert json.loads((out / 'a-1' / 'calls.jsonl').read_text(encoding='utf-8'))['versiya'] == 'labels7-try'
+    assert (s['promptId'], s['promptVersion']) == ('labels6-try', L6.VERSIYA)                                         # имя шага прежнее, версия — живая
+    assert json.loads((out / 'a-1' / 'calls.jsonl').read_text(encoding='utf-8'))['versiya'] == L6.VERSIYA
 
 
 # ── разбор plan / kind / what ───────────────────────────────────────────────────────────────────────────────
