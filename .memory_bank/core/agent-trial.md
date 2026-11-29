@@ -3,7 +3,7 @@ tier: 1
 topic: agent-trial
 scope: Проба агента (UK) — воркер, стадии, тур /try
 tier2: "../plans/MASTER-agent-trial.md"
-updated: 2026-11-18
+updated: 2026-11-29
 importance: high
 source: _intake/session-scratch.md
 status: working
@@ -15,6 +15,8 @@ review_after: 2026-12-10
 # Проба агента — Tier 1
 
 План (+ объявление) → стены → комнаты → гостиная и спальни → фото; итог — `/demo` под план (ADR-0372).
+
+С 29.11 — план `plans/try-skvoznoy-02.md` (ADR-0503).
 
 ## По коду
 - **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/022-trial-jobs.sql` … 038); лимиты — ADR-0371
