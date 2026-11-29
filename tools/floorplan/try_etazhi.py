@@ -466,6 +466,16 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
         doc['zadaniya'] = was['zadaniya']
     _atomic(wd / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
     _atomic(wd / EKRAN_FILE, json.dumps(doc, ensure_ascii=False))
+    if vhod.get('src_vse') and vhod.get('kvartira'):           # совет 106 § 3.4: варианты по квартирам — с той же подсветкой; сбой — прежние остаются
+        try:
+            var = varianty_kvartir(vhod['src_vse'], vhod['kvartira'],
+                                   lambda s: _variant_tab(KT, s, lines, vhod.get('person_text') or '', vhod.get('listing_text') or '',
+                                                          vhod.get('chitatel'), vhod.get('pp'), vhod.get('npl'), tab['sverka']),
+                                   vhod.get('listing_text') or '', vhod.get('person_text') or '')
+            if var:
+                _atomic(wd / VARIANTY_FILE, json.dumps(var, ensure_ascii=False))
+        except Exception:  # noqa: BLE001, S110 — сверка служебная: варианты без подсветки лучше, чем сбой сверки
+            pass
     _atomic(vp, json.dumps({**vhod, 'sverka': tab['sverka']}, ensure_ascii=False))
     what = 'подсветка готова' if lines is not None else 'OCR не получился — таблица без подсветки, пометка снята'
     if post is None:
@@ -519,12 +529,26 @@ def _m2(v: float) -> str:
     return ('%.2f' % v).rstrip('0').rstrip('.').replace('.', ',')
 
 
-def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '') -> tuple:
+KVARTIRA_FAJL = 'komnaty-kvartira.txt'      # выбор человека на Э2 — номер квартиры (кладёт воркер при «Далее»; страница и воркер — после vlit9)
+VARIANTY_FILE = 'komnaty-varianty.json'     # таблица на КАЖДУЮ квартиру листа (фаза komnaty) — для переключателя на Э2 без новых вызовов Gemini
+
+
+def vybor_cheloveka(wd) -> int | None:
+    """Номер квартиры, выбранной человеком на Э2 (`<задание>/komnaty-kvartira.txt`): нет файла / не целое ≥ 1 — None (квартира по умолчанию)."""
+    try:
+        t = (Path(wd) / KVARTIRA_FAJL).read_text(encoding='utf-8').strip()
+    except OSError:
+        return None
+    return int(t) if t.isdigit() and int(t) >= 1 else None
+
+
+def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '', vzyat: int | None = None) -> tuple:
     """Лист с несколькими целыми квартирами (ответ Gemini 8b: apartments ≥ 2, apt у комнат) → ответ только с комнатами ОДНОЙ квартиры, чтобы
     таблица не смешивала квартиры: той, чья сумма площадей комнат ближе к общей площади из объявления (нет — из слов человека); общей нет →
     `bez_obshchej_apt`. Почти равные суммы (`ravenstvo_m2`) — меньший номер. Размеры чужих комнат уходят, индексы `room` перенумерованы;
-    несколько итогов листа — остаётся ближайший к сумме взятой. → (ответ, {'apartments', 'vzyata', 'prichina', 'summy'} | None).
-    Одна квартира или старый ответ без ключей — (ответ как есть, None). Вход не меняется. Выбор кнопкой — потом (совет 106 § 3.4)."""
+    несколько итогов листа — остаётся ближайший к сумме взятой. → (ответ, {'apartments', 'vzyata', 'po_umolchaniyu', 'prichina', 'summy'} | None).
+    `vzyat` — квартира, выбранная человеком на Э2 (совет 106 § 3.4): есть на листе — берётся она; нет такой — по умолчанию, причина в строке.
+    Одна квартира или старый ответ без ключей — (ответ как есть, None). Вход не меняется."""
     import listing
     import reader_labels6_try as L6
     if not isinstance(src, dict):
@@ -553,6 +577,13 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
         a = min(x for x in apts if abs(summy[x] - tot) <= best + float(R['ravenstvo_m2']))
         drugie = ', '.join('кв. %d — %s' % (x, _m2(summy[x])) for x in apts if x != a)
         prichina = 'сумма комнат %s м² ближе к общей %s м² из %s (%s)' % (_m2(summy[a]), _m2(tot), otkuda, drugie)
+    umolch = a
+    if vzyat is not None:
+        if isinstance(vzyat, int) and not isinstance(vzyat, bool) and vzyat in apts:
+            prichina = ('выбрал человек' if vzyat == a else 'выбрал человек; по умолчанию была бы %d: %s' % (a, prichina))
+            a = vzyat
+        else:
+            prichina += '; выбор человека %r — нет такой квартиры на листе, взята по умолчанию' % (vzyat,)
     novyj = {}
     keep = []
     for i, r in enumerate(src.get('rooms') or []):
@@ -575,7 +606,38 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
         if chis:
             totals = [totals[min(chis)[1]]]
     out = {**src, 'rooms': keep, 'dims': dims, 'totals': totals, 'apartments': n}
-    return out, {'apartments': n, 'vzyata': a, 'prichina': prichina, 'summy': {str(x): summy[x] for x in apts}}
+    return out, {'apartments': n, 'vzyata': a, 'po_umolchaniyu': umolch, 'prichina': prichina, 'summy': {str(x): summy[x] for x in apts}}
+
+
+def varianty_kvartir(src: dict | None, kv: dict | None, sobrat, listing_text: str = '', person_text: str = '') -> dict | None:
+    """Таблица на КАЖДУЮ квартиру листа (совет 106 § 3.4, директор 29.11): переключатель на Э2 покажет её сразу, без нового вызова Gemini.
+    `src` — ответ читателя со ВСЕМИ квартирами, `kv` — выбор по умолчанию (`odna_kvartira`), `sobrat(ответ одной квартиры)` → таблица
+    (`KT.build` с теми же строками OCR, словами и разбором). Квартир больше `variantov_max` — None (только строка «несколько квартир»).
+    → {'apartments', 'po_umolchaniyu', 'varianty': [{'apt', 'summa', 'tab'}]} | None."""
+    import reader_labels6_try as L6
+    if not isinstance(src, dict) or not kv:
+        return None
+    R = json.loads(KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    apts = sorted({r['apt'] for r in L6.kvartiry(src).get('rooms') or [] if isinstance(r, dict)})
+    if len(apts) < 2 or len(apts) > int(R['variantov_max']):
+        return None
+    out = []
+    for a in apts:
+        s, info = odna_kvartira(src, listing_text, person_text, vzyat=a)
+        tab = sobrat(s)
+        kvartiry_v_tablicu(tab, s)
+        tab['kvartira'] = {**info, 'prichina': 'вариант для выбора на Э2'}
+        out.append({'apt': a, 'summa': info['summy'][str(a)], 'tab': tab})
+    return {'apartments': kv['apartments'], 'po_umolchaniyu': kv['po_umolchaniyu'], 'varianty': out}
+
+
+def _variant_tab(KT, s, lines, person_text, listing_text, chit, pp, npl, sverka) -> dict:
+    """Таблица одной квартиры — той же сборкой, что таблица по умолчанию (`komnaty_step` / `run_sverka`): правок руками у варианта нет."""
+    tab = KT.build(s, lines, person_text=person_text, listing_text=listing_text, chitatel=chit, person_parsed=pp, edits=None)
+    tab.update(npl or {})
+    if sverka:
+        tab['sverka'] = sverka
+    return tab
 
 
 def gemini_podpisi(ctx) -> str:
@@ -827,9 +889,9 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
             npl = {}
         if (npl.get('chitatel_plan') or {}).get('plan') == 'no':   # читатель сказал «нет»: что он вписал в rooms/dims/totals — не брать (ответ 97 ❓2)
             src = {**src, 'rooms': [], 'dims': [], 'totals': []}
-        kv = None
-        try:                                                     # совет 106 § 2.1: несколько квартир на листе — в таблицу комнаты одной
-            src, kv = odna_kvartira(src, getattr(ctx, 'sajt_text', '') or '', slova_cheloveka(ctx))
+        kv, src_vse = None, src
+        try:                                                     # совет 106 § 2.1: несколько квартир на листе — в таблицу комнаты одной (выбор человека на Э2 — § 3.4)
+            src, kv = odna_kvartira(src, getattr(ctx, 'sajt_text', '') or '', slova_cheloveka(ctx), vzyat=vybor_cheloveka(ctx.wd))
         except Exception as e:  # noqa: BLE001 — сбой выбора не роняет таблицу (останутся все комнаты, как до 8b)
             log(f'komnaty: выбор квартиры — {type(e).__name__}: {e}')
         if kv:
@@ -853,10 +915,20 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
             tab['kvartira'] = kv                                 # какая квартира взята и почему (журнал; кнопка выбора — потом)
         if sverka:
             tab['sverka'] = sverka
+        if kv and edits is None:                                 # фаза komnaty (до «Далее»): таблица на каждую квартиру — переключатель на Э2 (§ 3.4)
+            try:
+                pt_, lt_ = slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or ''
+                var = varianty_kvartir(src_vse, kv, lambda s: _variant_tab(KT, s, lines, pt_, lt_, chit, pp, npl, sverka), lt_, pt_)
+                if var:
+                    _atomic(Path(ctx.wd) / VARIANTY_FILE, json.dumps(var, ensure_ascii=False))
+                    log(f'варианты таблицы по квартирам: {", ".join("кв. %d — %s м²" % (v["apt"], _m2(v["summa"])) for v in var["varianty"])}')
+            except Exception as e:  # noqa: BLE001 — без вариантов таблица по умолчанию остаётся
+                log(f'komnaty: варианты по квартирам — {type(e).__name__}: {e}')
         if ocr == 'fon':                                         # вход фоновой сверки (та же сборка, только со строками OCR) — пишет run_job ПОСЛЕ экрана
             ctx.vhod = {'src': src, 'chitatel': chit, 'pp': pp, 'person_text': slova_cheloveka(ctx),
                        'listing_text': getattr(ctx, 'sajt_text', '') or '', 'sverka': sverka or 'gotovo', 'npl': npl,   # npl — чтобы сверка не затёрла экран отказа
-                       'kvartira': kv}                                                                   # src уже одной квартиры
+                       'kvartira': kv,                                                                   # src уже одной квартиры
+                       **({'src_vse': src_vse} if kv else {})}                                          # все квартиры — сверка пересоберёт варианты
 
         _atomic(Path(ctx.wd) / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
         ctx.t['komnaty'] = round(time.time() - t0, 1)
