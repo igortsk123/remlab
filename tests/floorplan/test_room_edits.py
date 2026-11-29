@@ -69,3 +69,21 @@ def test_dims_ok_without_dims_only_trust_flag():
     assert res2['panels'][0]['rooms'][1]['flags'].count('user_dims') == 1
     res3, _ = RE.apply(_res(), [{**_e('b', w=360, d=320), 'dimsOk': True}])
     assert res3['panels'][0]['rooms'][1]['edited'] == {'w': 360, 'd': 320}
+
+
+def test_area_is_width_times_length_to_hundredths():
+    """S3 (план try-redaktor-plana-01, TG 2366): площадь правленой комнаты = Ш × Д до сотых. Г-образная «Кухня» с подписью листа 10 м²
+    при охвате 626×302: ввели 380 × 552 → 20,98 (прежде показанная × sx·sy = 10·(380/626)·(552/302) = 11,1 — «18,3 вместо 20,98» владельца);
+    граница округления 555,5 × 200 → 11,11; площадь контура тянется масштабом, флаг сверки с подписью остаётся."""
+    res = _res()
+    k = {'id': 'k', 'kind': 'kitchen', 'name': 'Кухня', 'flags': ['area_from_label'], 'areaM2': 10.0, 'areaContourM2': 15.11,
+         'bbox': {'x': 0, 'y': 500, 'w': 626, 'd': 302}, 'contour': [[0, 500], [626, 500], [626, 650], [300, 650], [300, 802], [0, 802]]}
+    res['panels'][0]['rooms'].append(k)
+    out, done = RE.apply(res, [_e('k', w=380, d=552, anchor=(313 / 800, 651 / 802))])
+    kk = out['panels'][0]['rooms'][2]
+    assert done and kk['areaM2'] == 20.98 and kk['areaContourM2'] == round(15.11 * (380 / 626) * (552 / 302), 2)
+    assert 'area_from_label' in kk['flags'] and 'user_dims' in kk['flags']
+    out, _ = RE.apply(_res(), [_e('b', w=555.5, d=200)])
+    assert out['panels'][0]['rooms'][1]['areaM2'] == 11.11
+    out, _ = RE.apply(_res(), [_e('a', name='Зал')])                  # без размеров площадь не трогается
+    assert out['panels'][0]['rooms'][0]['areaM2'] == 20.0

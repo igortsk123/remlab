@@ -2,8 +2,10 @@
 «Подтвердить планировку» → мебель (T-try-mebel-etazhi; владелец TG 2362, совет 101).
 
 Первый проход пути Этажей строит только стены (`conveyor.Conveyor.walls_only`: мебели до подтверждения нет — TG 2362, «4214»).
-* Правка окон и дверей без подтверждения — ОДНА версия «стены и проёмы» без стадий мебели: правки ложатся на копию канона
-  (`conveyor.Rebuild.overlay` → `opening_edits.apply`, как в туре), сборщик собирает версию с ракурсами, она уходит на `…/rebuild/publish`.
+* Правка окон, дверей и проёмов (владелец — С4; агент своим ключом — S1 плана try-redaktor-plana-01) и комнат агента (имя, вид, Ш × Д —
+  площадь Ш × Д до сотых, S3) без подтверждения — ОДНА версия «стены и проёмы» без стадий мебели: правки ложатся на копию канона
+  (`conveyor.Rebuild.overlay` → `room_edits.apply`, `opening_edits.apply`, как в туре), сборщик собирает версию с ракурсами, она уходит на
+  `…/rebuild/publish`. Стены 2D и 3D не двигаются (тяга стен — S4); в план для 3D идут проёмы, имя и площадь комнаты (`plan_edits`).
 * «Подтвердить планировку» (`confirm`, ручка `confirm/route.ts`) при включённой настройке (`TRIAL_ETAZHI_FURNISH`, умолчание 1; откат 0) — пересборка
   старого пути `conveyor.EditRebuild` целиком: стены → гостиная (`trial_demo.py`, общая очередь тяжёлых, наши ядра) → спальни (`trial_bedroom.py`) →
   ОДНА итоговая версия с мебелью. Человек подтвердил план — комнаты, что ждут проверки размера, обставляются «как есть» (`approx_consent`, все `*`:
@@ -62,7 +64,8 @@ class EtazhiEdit(conveyor.EditRebuild):
             self.log(f'правки не к чему приложить: проёмов {len(self.opening_edits)}, приложено {len(self.applied_ops)}, комнат {len(self.edits)}'
                      + (' (подтверждение без мебели: TRIAL_ETAZHI_FURNISH=0)' if self.confirm else ''))
             return 'failed:no_match'
-        self.log(f'etazhi: правка окон и дверей — задетые комнаты {sorted(self.dirty)}; одна версия «стены и проёмы», без мебели')
+        self.log(f'etazhi: правка плана (комнаты {len(self.applied)}, окна и двери {len(self.applied_ops)}) — задетые комнаты {sorted(self.dirty)}; '
+                 'одна версия «стены и проёмы», без мебели')
         self.step('v1-final', None, None, None)
         self.timings['rebuild_s'] = round(time.time() - t0, 1)
         if self.stopped:

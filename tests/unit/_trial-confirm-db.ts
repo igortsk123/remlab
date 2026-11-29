@@ -134,16 +134,26 @@ export function confirmDbTests(c: () => Ctx): void {
       expect((await get("rebuild-status", id)).body).toMatchObject({ rebuild: { status: "queued", total: 0, done: 0, etaS: expect.any(Number) } });
     });
 
-    it("путь Этажей (TRIAL_READER=etazhi): «Подтвердить» открыта — одна пересборка с confirm (мебель); правки комнат агента — по-прежнему 409 reader_etazhi", async () => {
+    it("путь Этажей (TRIAL_READER=etazhi): правки комнат и проёмов агента открыты (S1), «Подтвердить» — одна пересборка с confirm и правками; «Обустроить» — 409 reader_etazhi", async () => {
       const id = await doneJob();
       const was = process.env.TRIAL_READER;
       try {
         process.env.TRIAL_READER = "etazhi";
-        expect(await post("room-edit", id, draft())).toMatchObject({ status: 409, body: { error: "reader_etazhi" } });
+        expect(await post("room-edit", id, draft())).toMatchObject({ status: 200, body: { ok: true, draft: true, edit: null } });
+        const ops = (o: Record<string, unknown>) => ({ k: KEY, request_id: rq(), base_version: 1, panel: "p0", draft: true,
+          ops: [{ key: "s0", kind: "door", c: [400, 150], w_cm: 80, removed: false, ...o }] });
+        expect(await post("opening-edit", id, ops({ w_cm: 200 }))).toMatchObject({ status: 422, body: { error: "door_width" } });
+        expect(await post("opening-edit", id, ops({ kind: "opening", w_cm: 200 }))).toMatchObject({ status: 200, body: { draft: true } });
+        expect(await rebuilds(id)).toEqual([]);                                 // черновики — без пересборки
+        const rebuild = await import("@/app/api/trial/[id]/rebuild/route");     // прочие пересборки агента на этом пути закрыты
+        const rr = await rebuild.POST(new Request(`http://app/api/trial/${id}/rebuild`, { method: "POST", body: "{}" }), { params: Promise.resolve({ id }) });
+        expect(rr.status).toBe(409);
+        expect(((await rr.json()) as { error: string }).error).toBe("reader_etazhi");
         const r = await post("confirm", id, confirm());
-        expect(r).toMatchObject({ status: 202, body: { ok: true, repeated: false, rebuild: { status: "queued" } } });
+        expect(r).toMatchObject({ status: 202, body: { ok: true, repeated: false, rebuild: { status: "queued" }, confirmed: { rooms: 1, openings: 1 } } });
         expect(await rebuilds(id)).toEqual([{ id: (r.body.rebuild as { id: string }).id, kind: "edit", status: "queued" }]);
-        expect((await (await W()).claimRebuild("w1", { edit: true }))!).toMatchObject({ kind: "edit", confirm: true });
+        expect((await (await W()).claimRebuild("w1", { edit: true }))!).toMatchObject({ kind: "edit", confirm: true,
+          edits: [{ srcId: "r2", wCm: 460, dCm: 345 }], openingEdits: [{ panel: "p0", key: "s0", kind: "opening", widthCm: 200 }] });
       } finally { if (was === undefined) delete process.env.TRIAL_READER; else process.env.TRIAL_READER = was; }
     });
 

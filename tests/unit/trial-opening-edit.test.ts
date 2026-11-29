@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { trialOpeningEditIn, type TrialOpeningEditIn } from "@/contracts/trial";
+import { TRIAL_DOOR_CM, trialOpeningEditIn, type TrialOpeningEditIn } from "@/contracts/trial";
+import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 import { openingRows, panelNow } from "@/lib/trial/repo-opening-edit";
 import { injectTour, openingEditPath } from "@/lib/trial/tour-page";
 
@@ -18,8 +19,9 @@ describe("окна и двери: контракт и правила", () => {
   it("тело: ключ s<номер> или u<токен>, тип окно/дверь, ширина 30…600, 1…30 проёмов; иное не проходит", () => {
     expect(trialOpeningEditIn.parse(ok).ops[0]).toEqual(op());
     expect(trialOpeningEditIn.safeParse({ ...ok, ops: [op({ key: "uA1b2C3d4" })] }).success).toBe(true);
+    expect(trialOpeningEditIn.safeParse({ ...ok, ops: [op({ kind: "opening", w_cm: 250 })] }).success).toBe(true);   // S2: «проём»
     for (const bad of [{ ops: [] }, { ops: Array.from({ length: 31 }, () => op()) }, { ops: [op({ key: "x1" })] }, { ops: [op({ key: "u123" })] },
-      { ops: [op({ kind: "opening" })] }, { ops: [op({ w_cm: 29 })] }, { ops: [op({ w_cm: 601 })] }, { ops: [op({ c: [1] })] }, { panel: "" },
+      { ops: [op({ kind: "arch" })] }, { ops: [op({ w_cm: 29 })] }, { ops: [op({ w_cm: 601 })] }, { ops: [op({ c: [1] })] }, { panel: "" },
       { k: "short" }]) {
       expect(trialOpeningEditIn.safeParse({ ...ok, ...bad }).success).toBe(false);
     }
@@ -48,6 +50,41 @@ describe("окна и двери: контракт и правила", () => {
       removed: true }]);
     expect(openingRows(now, [op({ key: "s7" })])).toBe("bad_opening");
     expect(openingRows(now, [op({ key: "uCCCCCC1", c: [1000, 200] })])).toBe("bad_opening");
+  });
+
+  it("S2 (план try-redaktor-plana-01, TG 2372): дверь 45–160 из plan-editor.json, окну и проёму границ нет; не шире стены", () => {
+    expect(TRIAL_DOOR_CM).toEqual({ min: PLAN_EDITOR.door_min_cm, max: PLAN_EDITOR.door_max_cm });
+    expect([PLAN_EDITOR.door_min_cm, PLAN_EDITOR.door_max_cm, PLAN_EDITOR.door_default_cm, PLAN_EDITOR.window_default_cm,
+      PLAN_EDITOR.opening_default_cm]).toEqual([45, 160, 80, 120, 90]);
+    for (const k of ["door_min_cm", "door_max_cm", "door_default_cm", "window_default_cm", "opening_default_cm"]) {
+      expect(String((PLAN_EDITOR as Record<string, unknown>)[`_${k}`] ?? "").length, k).toBeGreaterThan(30);
+    }
+    expect(PLAN_EDITOR._door_min_cm).toContain("checkatrade.com");
+    expect(PLAN_EDITOR._door_max_cm).toMatch(/howarth-timber\.co\.uk.*doorsuperstore\.co\.uk/);
+    // стены — рёбра контуров: гостиная 500×400, спальня 300×400 справа (общая стена x≈505 длиной 400)
+    const rect = (x: number, w: number) => [[x, 0], [x + w, 0], [x + w, 400], [x, 400]];
+    const now = panelNow({ trial: { panels: [{ id: "p0", rooms: [{ bbox: box(0), contour: rect(0, 500) }, { bbox: box(510, 300), contour: rect(510, 300) }],
+      openings: [{ kind: "door", c: [505, 200], widthCm: 80 }, { kind: "door", c: [250, 400], widthCm: 184 }] }] } }, "p0")!;
+    expect(now.edges).toHaveLength(8);
+    const one = (o: Record<string, unknown>) => openingRows(now, [op({ key: "s0", ...o })]);
+    expect(one({ w_cm: 44 })).toBe("door_width");
+    expect(one({ w_cm: 161 })).toBe("door_width");
+    expect(one({ w_cm: 45 })).toMatchObject([{ kind: "door", w: 45 }]);
+    expect(one({ w_cm: 160 })).toMatchObject([{ kind: "door", w: 160 }]);
+    expect(one({ kind: "opening", w_cm: 250 })).toMatchObject([{ kind: "opening", w: 250 }]);       // дверь → проём шире 160: можно
+    expect(one({ kind: "window", w_cm: 30 })).toMatchObject([{ kind: "window", w: 30 }]);
+    expect(one({ key: "uNEWOPEN1", kind: "opening", c: [700, 0], w_cm: 300 })).toMatchObject([{ kind: "opening", w: 300 }]);
+    expect(one({ key: "uNEWOPEN1", kind: "opening", c: [660, 0], w_cm: 302 })).toBe("wall_short");   // стена спальни 300
+    expect(one({ key: "uNEWOPEN1", kind: "window", c: [250, 0], w_cm: 503 })).toBe("wall_short");
+    // распознанная дверь 184 см: сдвинуть или снять можно (ширину не трогали), растянуть ещё — нет, сделать проёмом — да
+    expect(one({ key: "s1", c: [240, 400], w_cm: 184 })).toMatchObject([{ key: "s1", kind: "door", w: 184 }]);
+    expect(one({ key: "s1", c: [250, 400], w_cm: 184, removed: true })).toMatchObject([{ key: "s1", removed: true }]);
+    expect(one({ key: "s1", c: [250, 400], w_cm: 190 })).toBe("door_width");
+    expect(one({ key: "s1", kind: "opening", c: [250, 400], w_cm: 184 })).toMatchObject([{ key: "s1", kind: "opening", w: 184 }]);
+    // −контроль: без контуров (старая сборка) — стену не проверяем, дверь — проверяем
+    const flat = panelNow(bundle, "p0")!;
+    expect(openingRows(flat, [op({ key: "uNEWOPEN1", kind: "window", c: [250, 0], w_cm: 590 })])).toMatchObject([{ w: 590 }]);
+    expect(openingRows(flat, [op({ w_cm: 170 })])).toBe("door_width");
   });
 
   it("песочница тура пропускает ручку окон и дверей ЭТОГО задания и только её", () => {

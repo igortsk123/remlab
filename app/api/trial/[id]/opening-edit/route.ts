@@ -1,7 +1,7 @@
 import { trialOpeningEditIn } from "@/contracts/trial";
 import { foreignOrigin } from "@/lib/http/origin";
 import { guard } from "@/lib/ratelimit/http";
-import { etazhiClosed, fail, parseBody, trialJson, validId } from "@/lib/trial/http";
+import { fail, parseBody, trialJson, validId } from "@/lib/trial/http";
 import { askOpeningEdit } from "@/lib/trial/repo-opening-edit";
 
 export const runtime = "nodejs";
@@ -12,10 +12,10 @@ export const dynamic = "force-dynamic";
 // (`kind: edit`, та же очередь и лимит, что у правки комнаты). Ответы — как у `room-edit`; 422 `bad_opening` — нет такого проёма или
 // центр вне плана, `too_many` — правок проёмов у задания слишком много. Черновик (`draft: true`, T-20261111-16) — как у `room-edit`:
 // 200 `{draft: true}` без пересборки, 429 `draft_limit`. Ручка из списка песочницы тура (`lib/trial/tour-page.ts`).
+// Вид — окно, дверь или проём (S2 плана try-redaktor-plana-01); 422 `door_width` — дверь вне 45–160 см (`rules/plan-editor.json`),
+// `wall_short` — проём шире стены. Путь Этажей — открыта (S1, директор 29.11): правку ведёт `tools/floorplan/etazhi_edit.py`.
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   if (foreignOrigin(req)) return fail(403, "forbidden");
-  const closed = etazhiClosed(); // T-try-etazhi-1: путь Этажей этих пересборок не ведёт — закрыто явно, не молча старым путём
-  if (closed) return closed;
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;

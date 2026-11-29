@@ -4,7 +4,7 @@
 // «N из M», оценка времени и сколько прошло). Только чтение, без замков.
 
 import { sql } from "drizzle-orm";
-import type { TrialDroppedDraft, TrialEditsView, TrialRebuildStatus, TrialRoomStatus } from "@/contracts/trial";
+import type { TrialDroppedDraft, TrialEditsView, TrialOpeningKind, TrialRebuildStatus, TrialRoomStatus } from "@/contracts/trial";
 import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
@@ -26,7 +26,7 @@ async function jobFor(id: string, k: string): Promise<JobRow | Denied> {
 
 type RoomRow = { room_key: string; panel: string; src_id: string; name: string; kind: string; w_cm: number | null; d_cm: number | null;
   draft: Record<string, unknown> | null; pending: boolean; dims_ok: boolean };
-type OpRow = { op_key: string; panel: string; kind: "door" | "window"; c: unknown; width_cm: number; removed: boolean;
+type OpRow = { op_key: string; panel: string; kind: TrialOpeningKind; c: unknown; width_cm: number; removed: boolean;
   draft: Record<string, unknown> | null };
 
 export async function editsView(id: string, k: string, dir = trialDir()): Promise<TrialEditsView | Denied> {
@@ -59,7 +59,7 @@ export async function editsView(id: string, k: string, dir = trialDir()): Promis
     }),
     openings: or.map((o) => {
       const d = o.draft ? jsonOf<Record<string, unknown>>(o.draft) : null;
-      return { panel: o.panel, key: o.op_key.slice(o.panel.length + 1), kind: d ? (d.kind as "door" | "window") : o.kind,
+      return { panel: o.panel, key: o.op_key.slice(o.panel.length + 1), kind: d ? (d.kind as TrialOpeningKind) : o.kind,
         c: jsonOf<[number, number]>(d ? d.c : o.c), w_cm: d ? Number(d.width_cm) : o.width_cm, removed: d ? d.removed === true : o.removed };
     }),
   };
