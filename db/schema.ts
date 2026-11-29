@@ -661,6 +661,13 @@ export const trialJobs = pgTable(
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     resultExpiresAt: timestamp("result_expires_at", { withTimezone: true }),
+    // /try С1 (`db/init/050-trial-komnaty.sql`): экран таблицы комнат ждёт «Далее» и номер записи шагов задания
+    komnatyState: text("komnaty_state"),
+    komnaty: jsonb("komnaty").$type<Record<string, unknown>>(),
+    komnatyPravki: jsonb("komnaty_pravki").$type<Record<string, unknown>>(),
+    komnatyAt: timestamp("komnaty_at", { withTimezone: true }),
+    traceRunId: text("trace_run_id"),
+    traceSeq: integer("trace_seq"),
   },
   (t) => [
     index("trial_jobs_queue_idx").on(t.status, t.nextRunAt),

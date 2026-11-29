@@ -5,11 +5,18 @@
 // (часы телефона не участвуют: совпадает с `finished_at − created_at`).
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { trialJobView, type TrialJobView } from "@/contracts/trial";
+import { trialJobViewS1, type TrialJobViewS1 } from "@/contracts/trial";
 
 export type JobState =
   | { kind: "loading" } | { kind: "missing" } | { kind: "expired" } | { kind: "error" }
-  | { kind: "ok"; job: TrialJobView; at: number };
+  | { kind: "ok"; job: TrialJobViewS1; at: number };
+
+/** Ключ правки из ссылки загрузившего (`?k=`): с ним сервер отдаёт таблицу комнат Э2 (С1). Нет — без таблицы. */
+const keyQuery = (): string => {
+  if (typeof window === "undefined") return "";
+  const k = new URLSearchParams(window.location.search).get("k");
+  return k ? `?k=${encodeURIComponent(k)}` : "";
+};
 
 const POLL_MS = 1500;
 const FINAL = new Set(["done", "failed", "cancelled", "expired"]);
@@ -25,13 +32,13 @@ export function useTrialJob(id: string): { state: JobState; offline: boolean; re
     if (timer.current) clearTimeout(timer.current);
     let next: number | null = POLL_MS;
     try {
-      const res = await fetch(`/api/trial/${encodeURIComponent(id)}`, { cache: "no-store" });
+      const res = await fetch(`/api/trial/${encodeURIComponent(id)}${keyQuery()}`, { cache: "no-store" });
       if (res.status === 404) { setState({ kind: "missing" }); next = null; }
       else if (res.status === 410) { setState({ kind: "expired" }); next = null; }
       else if (!res.ok) throw new Error(String(res.status));
       else {
         const body = (await res.json()) as { job?: unknown };
-        const job = trialJobView.parse(body.job);
+        const job = trialJobViewS1.parse(body.job);
         setState({ kind: "ok", job, at: performance.now() });
         // текст агента «размеры своими словами» ещё ждёт или применяется — опрос не бросаем и после `done` (Р2-текст)
         if (FINAL.has(job.status) && job.listing !== "accepted" && job.listing !== "applying") next = null;

@@ -1,0 +1,44 @@
+// /try С1 (план try-skvoznoy-02, Э2): таблица комнат ЖДЁТ «Далее». Воркер присылает документ экрана под арендой → задание встаёт `komnaty_state = wait`
+// (снова queued, аренда снята, попытка возвращена; `claimable` его не отдаёт, «зависшим» не считается, в счёт очереди не идёт — ждёт сколько угодно,
+// TG 1961). «Далее» человека (ключ правки из ссылки) → `go` + журнал правок; задание снова в очереди, воркер строит план с правками.
+
+import { sql } from "drizzle-orm";
+import { KOMNATY_POLYA, type TrialKomnatyDoc, type TrialKomnatyGoIn, type TrialKomnatyPravka } from "@/contracts/trial";
+import { editKeyMatches } from "@/lib/trial/edit-key";
+import { fence, spentSet } from "@/lib/trial/repo-worker";
+import { jsonOf, rows } from "@/lib/trial/sql";
+
+export type KomnatyAck = { ok: true } | { ok: false; status: number; error: string };
+
+/** Таблица от воркера: задание ждёт «Далее». 409 — аренда потеряна. */
+export async function acceptWorkerKomnaty(f: { id: string; attempt: number; leaseToken: string; spentUsd?: number }, doc: TrialKomnatyDoc): Promise<KomnatyAck> {
+  const r = await rows<{ id: string }>(sql`update trial_jobs set status = 'queued', attempt = greatest(0, attempt - 1), lease_token = null,
+      lease_until = null, komnaty = ${JSON.stringify(doc)}::jsonb, komnaty_state = 'wait', komnaty_pravki = null, komnaty_at = now(),
+      ${spentSet(f.spentUsd)} where ${fence(f)} returning id`);
+  return r.length ? { ok: true } : { ok: false, status: 409, error: "lease_lost" };
+}
+
+/** Правки руками ↔ строки документа: строка есть, у общей — только площадь. Значения не сверяются (журнал человека как есть). */
+export function pravkiFit(doc: TrialKomnatyDoc | null, pravki: TrialKomnatyPravka[]): boolean {
+  const rows = new Set((doc?.rows ?? []).map((r) => r.n));
+  return pravki.every((p) => (p.stroka === "obshchaya" ? p.pole === "ploshchad" : rows.has(p.stroka)) && KOMNATY_POLYA.includes(p.pole));
+}
+
+export type KomnatyGo = { ok: true; repeated: boolean } | { ok: false; status: number; error: string };
+
+/** «Далее»: 404 нет · 410 снято · 403 ключ не тот · 409 `not_waiting` (таблицы нет / уже строим с другой отправкой) · 422 правка не к строке. */
+export async function goKomnaty(id: string, inp: TrialKomnatyGoIn): Promise<KomnatyGo> {
+  const [j] = await rows<{ edit_key_hash: string | null; status: string; komnaty_state: string | null; komnaty: unknown; komnaty_pravki: unknown }>(
+    sql`select edit_key_hash, status, komnaty_state, komnaty, komnaty_pravki from trial_jobs where id = ${id}`);
+  if (!j) return { ok: false, status: 404, error: "not_found" };
+  if (j.status === "expired") return { ok: false, status: 410, error: "expired" };
+  if (!editKeyMatches(inp.k, j.edit_key_hash)) return { ok: false, status: 403, error: "forbidden" };
+  const prior = j.komnaty_pravki == null ? null : jsonOf<{ request_id?: string }>(j.komnaty_pravki);
+  if (j.komnaty_state === "go") return prior?.request_id === inp.request_id ? { ok: true, repeated: true } : { ok: false, status: 409, error: "not_waiting" };
+  if (j.komnaty_state !== "wait") return { ok: false, status: 409, error: "not_waiting" };
+  if (!pravkiFit(j.komnaty == null ? null : jsonOf<TrialKomnatyDoc>(j.komnaty), inp.pravki)) return { ok: false, status: 422, error: "bad_row" };
+  const body = JSON.stringify({ request_id: inp.request_id, pravki: inp.pravki });
+  const r = await rows<{ id: string }>(sql`update trial_jobs set komnaty_state = 'go', komnaty_pravki = ${body}::jsonb, komnaty_at = now(),
+      next_run_at = now() where id = ${id} and komnaty_state = 'wait' and status = 'queued' returning id`);
+  return r.length ? { ok: true, repeated: false } : { ok: false, status: 409, error: "not_waiting" };
+}

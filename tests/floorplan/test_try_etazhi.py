@@ -121,19 +121,21 @@ def test_day_cap_counts_last_24h_only(tmp_path):
     for i in range(9):
         te.record_run(tmp_path, f'J{i}', now - 100 - i)
     assert te.runs_last_day(tmp_path, now) == 9
-    assert te.queue_busy(tmp_path, env={}, now=now, numbers=nums(now=now)) is None
+    ten = {'TRIAL_ETAZHI_DAY_CAP': '10'}
+    assert te.queue_busy(tmp_path, env=ten, now=now, numbers=nums(now=now)) is None
     te.record_run(tmp_path, 'J9', now - 5)
-    why = te.queue_busy(tmp_path, env={}, now=now, numbers=nums(now=now))
+    why = te.queue_busy(tmp_path, env=ten, now=now, numbers=nums(now=now))
     assert why and 'потолок прогонов за сутки: 10 из 10' in why
     assert te.queue_busy(tmp_path, env={'TRIAL_ETAZHI_DAY_CAP': '11'}, now=now, numbers=nums(now=now)) is None   # настройка
+    assert te.DAY_CAP_DEFAULT == 100 and te.queue_busy(tmp_path, env={}, now=now, numbers=nums(now=now)) is None   # С1: потолок суток 100 (TG 1963/1966)
 
 
-def test_week_guard_and_five_hour_and_broken_counter(tmp_path):
+def test_week_no_longer_stops_five_hour_and_broken_counter(tmp_path):
     now = time.time()
     assert te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p7=59, now=now)) is None
-    assert 'неделя 60 %' in te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p7=60, now=now))
+    assert te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p7=95, now=now)) is None              # стоп недели снят (С1, TG 1963/1966)
+    assert te.queue_busy(tmp_path, env={'TRIAL_ETAZHI_WEEK_STOP': '60'}, now=now, numbers=nums(p7=70, now=now)) is None   # старая настройка не действует
     assert 'пятичасовое окно 70 %' in te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p5=70, now=now))
-    assert te.queue_busy(tmp_path, env={'TRIAL_ETAZHI_WEEK_STOP': '80'}, now=now, numbers=nums(p7=70, now=now)) is None
     # сброс уже прошёл — окно открыто
     assert te.queue_busy(tmp_path, env={}, now=now, numbers=lambda: (99, int(now) - 5, 99, int(now) - 5)) is None
 
@@ -358,7 +360,9 @@ def test_job_cache_only_is_closed_not_silently_legacy(tmp_path, sheet):
     assert 'не поддержан' in json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))['detail']
 
 
-def test_job_listing_text_goes_to_agent_addendum(tmp_path, sheet, monkeypatch):
+def test_job_person_text_not_in_agent_addendum(tmp_path, sheet, monkeypatch):
+    """Урок 1103: слова человека из загрузки агенту до рисования не идут — добавка агента только из объявления по ссылке (С2), сейчас NO_LISTING.
+    Цифры человека доходят до агента только таблицей (Э2). Высота потолков из слов — как у прежнего пути (не агенту, а в итог)."""
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
     lf = tmp_path / 'listing.txt'
     lf.write_text('3-комн. квартира 41 м², высота потолков 3,1 м', encoding='utf-8')
@@ -372,7 +376,8 @@ def test_job_listing_text_goes_to_agent_addendum(tmp_path, sheet, monkeypatch):
     ch['labels5'] = labels5
     a = job_args(tmp_path, sheet, listing_file=str(lf))
     assert te.run_job(a, ch) == 0
-    assert '41 м²' in seen['dlya'] and te.dlya_llm('') == te.NO_LISTING and len(te.dlya_llm('x ' * 2000)) <= te.LISTING_MAX
+    assert seen['dlya'] == te.NO_LISTING and '41 м²' not in seen['dlya']
+    assert te.dlya_llm('') == te.NO_LISTING and len(te.dlya_llm('x ' * 2000)) <= te.LISTING_MAX
     res = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))
     assert res['ceilingCm'] == 310.0                                             # высота потолков из объявления — как у прежнего пути
 

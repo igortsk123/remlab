@@ -2,9 +2,10 @@
 // ни текста объявления, ни аренды, ни воркера, ни деталей ошибки (поправки Codex 09.11).
 
 import { sql } from "drizzle-orm";
-import { trialErrorCode, trialJobView, type TrialJobView } from "@/contracts/trial";
+import { trialErrorCode, trialJobViewS1, trialKomnatyDoc, type TrialJobView, type TrialJobViewS1 } from "@/contracts/trial";
 import { readAreasState, readAsk } from "@/lib/trial/ask-store";
 import { TRIAL_WORKER_ALIVE_SEC, trialDir, trialReader } from "@/lib/trial/config";
+import { editKeyMatches } from "@/lib/trial/edit-key";
 import { scaleAsks, sizeAsk } from "@/lib/trial/size-ask";
 import { claimable, iso, jsonOf, rows } from "@/lib/trial/sql";
 
@@ -12,7 +13,16 @@ type ViewRow = {
   id: string; status: string; stage: string; stages: unknown; created_at: string; finished_at: string | null;
   elapsed_sec: number; error_code: string | null; result_version: number; bundle_version: number; queue_ahead: number | null;
   worker_alive: boolean; queue_busy: boolean; rebuild: Last | string | null; scale_status: string | null;
+  edit_key_hash: string | null; komnaty_state: string | null; komnaty: unknown; trace_seq: number | null;
 };
+
+/** Экран Э2 (С1): состояние видно всем (страница покупателя покажет «Строим план»), сама таблица (цитаты слов человека) — только с ключом правки. */
+function komnatyView(r: ViewRow, k: string | null | undefined): TrialJobViewS1["komnaty"] {
+  if (r.komnaty_state !== "wait" && r.komnaty_state !== "go") return null;
+  const own = !!k && editKeyMatches(k, r.edit_key_hash);
+  const doc = own && r.komnaty_state === "wait" && r.komnaty != null ? trialKomnatyDoc.safeParse(jsonOf(r.komnaty)) : null;
+  return { state: r.komnaty_state, doc: doc?.success ? doc.data : null };
+}
 type Last = { status?: string; code?: string | null; kind?: string };
 type RebuildPart = Pick<TrialJobView, "rebuild" | "rebuildError" | "listing" | "listingError" | "roomEdit" | "roomEditError" | "tourUpdate">;
 
@@ -42,8 +52,8 @@ function rebuildOf(raw: ViewRow["rebuild"], jobStatus: string): RebuildPart {
   return { ...NONE, rebuild: r.status, rebuildError: errOf(r, REBUILD_ERRORS) as TrialJobView["rebuildError"] };
 }
 
-/** undefined — нет такого задания; "expired" — результат снят по сроку (410). */
-export async function jobView(id: string): Promise<TrialJobView | "expired" | undefined> {
+/** undefined — нет такого задания; "expired" — результат снят по сроку (410). `k` — ключ правки из ссылки (таблица Э2 только с ним). */
+export async function jobView(id: string, k?: string | null): Promise<TrialJobViewS1 | "expired" | undefined> {
   const [r] = await rows<ViewRow>(sql`select j.id, j.status, j.stage, j.stages, ${iso(sql`j.created_at`)} as created_at,
       ${iso(sql`j.finished_at`)} as finished_at,
       greatest(0, floor(extract(epoch from coalesce(j.finished_at, now()) - j.created_at)))::int as elapsed_sec,
@@ -54,13 +64,14 @@ export async function jobView(id: string): Promise<TrialJobView | "expired" | un
       exists (select 1 from trial_workers w where w.last_seen > now() - make_interval(secs => ${TRIAL_WORKER_ALIVE_SEC}::int)
         and w.paused_reason like 'etazhi_queue_busy%') as queue_busy,
       (select jsonb_build_object('status', r.status, 'code', r.error_code, 'kind', r.kind) from trial_rebuilds r where r.job_id = j.id
-        order by r.created_at desc, r.id desc limit 1) as rebuild
+        order by r.created_at desc, r.id desc limit 1) as rebuild,
+      j.edit_key_hash, j.komnaty_state, case when j.komnaty_state = 'wait' then j.komnaty end as komnaty, j.trace_seq
     from trial_jobs j where j.id = ${id}`);
   if (!r) return undefined;
   if (r.status === "expired") return "expired";
   const code = trialErrorCode.safeParse(r.error_code);
   const etazhi = trialReader() === "etazhi";   // T-try-etazhi-1: путь Этажей — окошки «размеры словами» и «площади» (пересборки) не показываем: воркер их не берёт
-  return trialJobView.parse({
+  return trialJobViewS1.parse({
     id: r.id, status: r.status, stage: r.stage, stages: jsonOf(r.stages), createdAt: r.created_at, finishedAt: r.finished_at,
     elapsedSec: r.elapsed_sec, queueAhead: r.queue_ahead, workerAlive: r.worker_alive,
     reader: etazhi ? "etazhi" : "legacy", queueBusy: etazhi && r.status === "queued" && r.queue_busy,
@@ -69,6 +80,7 @@ export async function jobView(id: string): Promise<TrialJobView | "expired" | un
     // результат готов — его масштаб (данных страницы может и не быть); иначе — последняя опубликованная версия данных
     askSizes: etazhi ? false : scaleAsks(r.scale_status) || await sizeAsk(r.id, r.bundle_version),
     ask: etazhi ? null : await askView(r.id),
+    komnaty: komnatyView(r, k), traceRunId: r.trace_seq,
   });
 }
 

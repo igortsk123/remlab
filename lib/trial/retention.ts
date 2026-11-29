@@ -9,7 +9,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { db } from "@/lib/db";
 import { TRIAL_STALE_HOURS, TRIAL_TOMBSTONE_DAYS, trialDir, trialFileHours, trialKeepSourceForTour, trialResultDays } from "@/lib/trial/config";
 import { removeBundles } from "@/lib/trial/bundle";
-import { terminalSet } from "@/lib/trial/sql";
+import { notWaiting, terminalSet } from "@/lib/trial/sql";
 import { INPUT_NAME_RE, PREVIEW_NAME_RE, previewName, previewPath, removeInput } from "@/lib/trial/storage";
 import { TOKEN_RE } from "@/lib/token";
 
@@ -79,8 +79,10 @@ async function orphanBundleDirs(tx: Tx, now: Date, dir: string, rm: typeof fs.rm
 
 export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: typeof fs.rm = fs.rm): Promise<TrialRetention[]> {
   const dir = trialDir(env);
+  // ждущее «Далее» (С1, Э2) — не зависшее; после «Далее» сутки считаются от нажатия (`komnaty_at`), а не от загрузки
   const stale = await q<{ id: string }>(tx, sql`update trial_jobs set status = 'failed', error_code = 'stale', ${terminalSet(env)}
-    where status in ('queued', 'running') and created_at < ${new Date(now.getTime() - TRIAL_STALE_HOURS * 3_600_000).toISOString()}
+    where status in ('queued', 'running') and ${notWaiting()}
+      and coalesce(komnaty_at, created_at) < ${new Date(now.getTime() - TRIAL_STALE_HOURS * 3_600_000).toISOString()}
     returning id`);
   const f = await files(tx, now, dir, rm, trialKeepSourceForTour(env));
   const results = await q<{ id: string }>(tx, sql`update trial_jobs set status = 'expired', result = null, result_hash = null,
