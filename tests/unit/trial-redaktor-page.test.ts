@@ -13,7 +13,7 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 
 // от таблицы текстов до `TRE_KEY`: TRE_TXT, блок TRED PURE, TRED, trErrKey и тексты Р1
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
-const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey"];
+const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -53,6 +53,57 @@ describe("Р1 · честная причина вместо «Не получи�
     expect(html).toContain("err=trErrKey(r,j); break outer;");
     expect(html).toContain("const c=r?trErrKey(r,j):'offline';");
     expect(html).not.toContain("say(j.error||'_')");
+  });
+});
+
+// НАСТОЯЩИЙ ПАКЕТ ПЛАНА (задание Этажей, `bundle-1-v1-walls.json`, одна панель; без ключей, id задания и листа): прямоугольные «Комната 1/2», Г-образная
+// «Кухня» (охват 626×302 = 18,91 м², контур 15,11 м², подпись листа 10) и «Санузел», стоящий внутри охвата кухни; проёмы — как на листе
+const PANEL = {
+  id: "p0",
+  rooms: [
+    { id: "other-1", name: "Комната 1", bbox: { x: 11, y: 11, w: 626, d: 233 }, areaM2: 14.59, contour: [[11, 11], [637, 11], [637, 244], [11, 244]], flags: [] },
+    { id: "living", name: "Комната 2", bbox: { x: 11, y: 244, w: 626, d: 314 }, areaM2: 19.66, contour: [[11, 244], [637, 244], [637, 558], [11, 558]], flags: [] },
+    { id: "kitchen-1", name: "Кухня", bbox: { x: 11, y: 558, w: 626, d: 302 }, areaM2: 10, contour: [[11, 558], [637, 558], [637, 860], [429, 860], [429, 675], [224, 675], [224, 860], [11, 860]], flags: ["area_from_label"] },
+    { id: "bathroom-1", name: "Санузел", bbox: { x: 224, y: 675, w: 205, d: 185 }, areaM2: 3.79, contour: [[224, 675], [429, 675], [429, 860], [224, 860]], flags: [] },
+  ],
+  openings: [
+    { kind: "window", c: [637, 105.5], widthCm: 115, exterior: true }, { kind: "window", c: [637, 394], widthCm: 180, exterior: true },
+    { kind: "window", c: [637, 698], widthCm: 118, exterior: true }, { kind: "door", c: [124.5, 860], widthCm: 87, exterior: true },
+    { kind: "door", c: [104, 244], widthCm: 78, exterior: false }, { kind: "door", c: [105, 558], widthCm: 76, exterior: false },
+    { kind: "door", c: [224, 803.5], widthCm: 77, exterior: false },
+  ],
+};
+
+describe("Р2 · площадь = ширина × длина до сотых", () => {
+  it("3,8 × 5,52 → 20,98 (владелец TG 2366), а не 18,3", () => {
+    expect(L.trAreaWL(3.8, 5.52)).toBe(20.98);
+    // прежняя пропорция при «заполнении охвата» 0,872 (A0/(W0·L0) у непрямоугольной комнаты) — то самое 18,3
+    const old = (a0: number, w0: number, d0: number, w: number, d: number) => a0 * (w / w0) * (d / d0);
+    expect(Math.round(old(0.872 * 20.976, 3.8, 5.52, 3.8, 5.52) * 10) / 10).toBe(18.3);
+  });
+  it("округление до сотых: 5,555 × 2 → 11,11; границы 0,5 × 0,5 и 50 × 50; ноль и мусор → 0", () => {
+    expect(L.trAreaWL(5.555, 2)).toBe(11.11);
+    expect(L.trAreaWL(0.5, 0.5)).toBe(0.25);
+    expect(L.trAreaWL(50, 50)).toBe(2500);
+    expect(L.trAreaWL(0, 3)).toBe(0);
+    expect(L.trAreaWL(NaN, 3)).toBe(0);
+  });
+  it("ввод площади → стороны в том же отношении, до сотых: 20,98 при 3,8/5,52 → 3,80 × 5,52", () => {
+    expect(L.trAreaToDims(20.98, 3.8, 5.52)).toEqual([3.8, 5.52]);
+    const [w, l] = L.trAreaToDims(20, 4, 4);
+    expect([w, l]).toEqual([4.47, 4.47]);
+    expect(L.trAreaToDims(0, 4, 4)).toEqual([4, 4]);
+  });
+  it("настоящий пакет: охват Кухни 6,26 × 3,02 → 18,91; 3,8 × 5,52 даёт 20,98 при любом контуре и подписи листа (areaM2 = 10 не участвует)", () => {
+    const k = PANEL.rooms.find((r) => r.id === "kitchen-1")!;
+    expect(L.trAreaWL(k.bbox.w / 100, k.bbox.d / 100)).toBe(18.91);
+    expect(L.trAreaWL(3.8, 5.52)).toBe(20.98);
+  });
+  it("страница: окно правки и подпись плана считают trAreaWL; пропорции tcfArea на странице нет", () => {
+    expect(html).not.toContain("tcfArea");
+    expect(html).toContain("value=\"${trFmt(trAreaWL(W1,L1),2)}\"");
+    expect(html).toContain("Ai.value=trFmt(trAreaWL(w,l),2)");
+    expect(html).toContain("a:d.w>0&&d.d>0?trAreaWL(d.w/100,d.d/100):a0");
   });
 });
 

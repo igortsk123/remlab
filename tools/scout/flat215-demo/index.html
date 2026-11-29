@@ -2531,6 +2531,13 @@ function tredErr(known,status,j){
   const n=+status||0, w=c||(n?String(n):'');
   return {key:'_'+w, txt:['Не получилось сохранить'+(w?' (код '+w+')':'')+'. Попробуйте ещё раз','Couldn’t save'+(w?' (code '+w+')':'')+'. Please try again']};
 }
+// Р2. Площадь комнаты, введённой человеком, = ширина × длина (охват по осям, метры), до сотых (0,01 м²): 3,8 × 5,52 → 20,98. Одна формула с
+// сервером (`tools/floorplan/room_edits.py:_scaled`, S3): окно, подпись на плане и тур показывают одно число. Прежняя пропорция
+// A0·(w/W0)·(l/L0) от «показанной» площади у непрямоугольной комнаты давала 18,3 вместо 20,98
+const tredR2=v=>Math.round(v*100+1e-9)/100;
+const trAreaWL=(w,l)=>w>0&&l>0?tredR2(w*l):0;
+// ввод площади → стороны: отношение сторон сохраняется (k = √(a / (w·l))), обе — до сотых; нет данных — как были
+function trAreaToDims(a,w,l){ if(!(a>0&&w>0&&l>0))return [w,l]; const k=Math.sqrt(a/(w*l)); return [tredR2(w*k), tredR2(l*k)]; }
 // TRED PURE END
 const TRED=tredLim(window);
 // ответ сервера → ключ в `TRE_TXT`: честная причина вместо «Не получилось сохранить» (`reader_etazhi`, `door_width`, 5xx с кодом)
@@ -2583,7 +2590,7 @@ function trEditOpen(id){
   const EN=TR_EN(), ar=trRoom(id)||{}, hr=homeRooms().find(x=>x.id===id)||{};
   const dr=TCF.rooms[id]||null;   // черновик (`GET edits`): окно открывается с его именем и размерами
   const title=dr&&dr.name?dr.name:String(hr.title||(EN?ar.titleEn:ar.titleRu)||ar.titleRu||'');
-  const W0=pr.w/100, L0=pr.d/100, A0=+ar.areaM2||+hr.areaM2||W0*L0;
+  const W0=pr.w/100, L0=pr.d/100;
   let rid='', sent='';
   const W1=dr&&dr.w?dr.w/100:W0, L1=dr&&dr.d?dr.d/100:L0;
   const T=(ru,en)=>EN?en:ru, base=title.replace(/\s*\d+$/,'');
@@ -2593,7 +2600,7 @@ function trEditOpen(id){
     `<div class="tr-ed-kinds">${TRE_KINDS.map(k=>`<button type="button" class="chip${base===k[0]||base===k[1]?' on':''}">${EN?k[1]:k[0]}</button>`).join('')}</div>`+
     `<label for="tr-ed-w">${T('Ширина × длина, м','Width × length, m')}</label><div class="tr-ed-row"><input id="tr-ed-w" inputmode="decimal" value="${trFmt(W1,2)}">`+
     `<span>×</span><input id="tr-ed-l" inputmode="decimal" aria-label="${T('Длина, м','Length, m')}" value="${trFmt(L1,2)}"></div>`+
-    `<label for="tr-ed-a">${T('Площадь, м²','Area, m²')}</label><input id="tr-ed-a" inputmode="decimal" value="${trFmt(tcfArea(A0,W0,L0,W1,L1),1)}">`+
+    `<label for="tr-ed-a">${T('Площадь, м²','Area, m²')}</label><input id="tr-ed-a" inputmode="decimal" value="${trFmt(trAreaWL(W1,L1),2)}">`+
     `<p class="tr-ed-hint">${T('3D пересчитаем, когда нажмёте «Подтвердить планировку» над планом','We’ll rebuild the 3D when you press “Confirm the layout” above the plan')}</p>`+
     `<p class="tr-ed-err" role="alert" hidden></p>`+
     `<div class="tr-ed-acts"><button type="button" class="btn ghost" data-tr-ed="cancel">${T('Отмена','Cancel')}</button>`+
@@ -2602,12 +2609,11 @@ function trEditOpen(id){
   const q=s=>bk.querySelector(s), N=q('#tr-ed-n'), Wi=q('#tr-ed-w'), Li=q('#tr-ed-l'), Ai=q('#tr-ed-a'), err=q('.tr-ed-err'), sv=q('[data-tr-ed=save]');
   const chips=[...bk.querySelectorAll('.tr-ed-kinds .chip')];
   const say=c=>{err.hidden=!c; err.textContent=c?(TRE_TXT[c]||TRE_TXT._)[EN?1:0]:'';};
-  // площадь ↔ размеры: пропорция от показанной (A0 при W0 × L0), а не произведение — та же `tcfArea`, что у сборки после пересчёта
-  // (`tools/floorplan/room_edits.py:_scaled`): что окошко пообещало, то и будет в туре
-  const areaOf=(w,l)=>tcfArea(A0,W0,L0,w,l);
+  // площадь ↔ размеры: ширина × длина до сотых (`trAreaWL`), как у сервера (`tools/floorplan/room_edits.py:_scaled`): что окошко
+  // пообещало, то и будет в туре; ввод площади возвращает стороны в том же отношении (`trAreaToDims`)
   Ai.oninput=()=>{const a=trNum(Ai.value), w=trNum(Wi.value), l=trNum(Li.value); say(''); if(!(a>0&&w>0&&l>0))return;
-    const k=Math.sqrt(a/areaOf(w,l)); Wi.value=trFmt(w*k,2); Li.value=trFmt(l*k,2);};
-  Wi.oninput=Li.oninput=()=>{const w=trNum(Wi.value), l=trNum(Li.value); say(''); if(w>0&&l>0)Ai.value=trFmt(areaOf(w,l),1);};
+    const [nw,nl]=trAreaToDims(a,w,l); Wi.value=trFmt(nw,2); Li.value=trFmt(nl,2);};
+  Wi.oninput=Li.oninput=()=>{const w=trNum(Wi.value), l=trNum(Li.value); say(''); if(w>0&&l>0)Ai.value=trFmt(trAreaWL(w,l),2);};
   N.oninput=()=>{say(''); chips.forEach(c=>c.classList.toggle('on',c.textContent===N.value.trim()));};
   chips.forEach(c=>c.onclick=()=>{N.value=c.textContent; chips.forEach(x=>x.classList.toggle('on',x===c)); say('');});
   const close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true);};
@@ -2619,7 +2625,8 @@ function trEditOpen(id){
   sv.onclick=async()=>{
     const name=N.value.trim(), w=trNum(Wi.value), l=trNum(Li.value);
     if(!name)return say('name');
-    if(!(w>=0.5&&w<=50&&l>=0.5&&l<=50))return say('dims');
+    const lo=TRED.side_min_cm/100, hi=TRED.side_max_cm/100;
+    if(!(w>=lo&&w<=hi&&l>=lo&&l<=hi))return say('dims');
     sv.disabled=true; sv.textContent=T('Сохраняю…','Saving…'); say('');
     const w_cm=Math.round(w*100), d_cm=Math.round(l*100), val=JSON.stringify([name,w_cm,d_cm]);
     if(val!==sent){sent=val; rid=trReqId();}                          // те же значения — тот же request_id (второй работы не будет), новые — новый
@@ -2873,8 +2880,6 @@ const tcfClock=s=>{s=Math.max(0,Math.round(s)); return Math.floor(s/60)+':'+Stri
 const tcfLeft=(eta,el,sinceMs)=>eta==null?null:eta-(el||0)-(sinceMs||0)/1000;
 const tcfEtaTxt=(left,en)=>left==null?'':left<=0?(en?'almost there':'ещё немного'):'≈ '+tcfClock(left);
 const tcfPlural=(n,en)=>en?(n===1?'edit':'edits'):(n%10===1&&n%100!==11?'правка':(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)?'правки':'правок'));
-// площадь правленой комнаты — пропорцией от построенной (у непрямоугольной площадь ≠ ширина × длина), как в окне правки
-const tcfArea=(a0,w0,d0,w,d)=>a0>0&&w0>0&&d0>0&&w>0&&d>0?a0*(w/w0)*(d/d0):a0;
 // имя черновика для показа: имя не меняли — сервер хранит подпись плана (`repo-room-edit.ts`: «Bedroom 1» с листа), страница показывает
 // своё (русский тур — «Спальня 1»); пусто = «как было» (T-20261112-28). Сменённое агентом — как ввёл
 const tcfDraftName=(name,plan)=>{const n=String(name||'').trim(); return n&&n!==String(plan||'').trim()?n:'';};
@@ -3121,9 +3126,9 @@ function tcfPlanLine(id){
 }
 // имя и площадь комнаты на плане с учётом черновика
 function tcfLabel(id,title,a0){
-  const d=TCF.rooms[id], pr=d&&trPanelRoom(id);
+  const d=TCF.rooms[id];
   if(!d)return {title, a:a0};
-  return {title:d.name||title, a:pr?Math.round(tcfArea(+a0||0,pr.w,pr.d,d.w,d.d)*100)/100:a0};   // как в данных: до сотых
+  return {title:d.name||title, a:d.w>0&&d.d>0?trAreaWL(d.w/100,d.d/100):a0};   // правленая: ширина × длина до сотых, как в окне правки и в данных (S3)
 }
 // Главная: плашка с таймером на фото правленой комнаты, фото приглушено («это прежняя версия»); строка в плитке выбора (компьютер)
 function tcfTiles(){
