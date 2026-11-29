@@ -330,6 +330,28 @@ def test_imena_strok_kak_v_plane_odnim_istochnikom():
     assert [s['nazvanie'] for s in KT.spisok_strok(l5)][:3] == ['Комната 2', 'Комната 4', 'Комната 2а']       # и модель разбора видит те же имена
 
 
+def test_golyj_nomer_i_vid_chitatelya_imya_po_vidu():
+    """Приёмка менеджера 29.11: балкон «2а» не «Комната 2а» («Комната» = жилая). Голый номер + вид читателя балкон/лоджия/терраса/санузел/туалет/кухня →
+    имя вида из словаря neutral_names + номер; жилые виды читателя (гостиная, спальня…) — только догадка: «Комната N»."""
+    spec = [('2а', 'balcony'), ('3', 'loggia'), ('4', 'terrace'), ('5', 'bathroom'), ('6', 'wc'), ('7', 'kitchen'), ('8', 'bedroom'), ('9', 'living'), ('10', 'other'), ('11', None)]
+    l5 = {'rooms': [room(n, '5,0', typ=t) for n, t in spec], 'dims': [], 'totals': []}
+    t = KT.build(l5, ocr('5,0'), R=RO)
+    assert [r['nazvanie'] for r in t['stroki']] == ['Балкон 2а', 'Лоджия 3', 'Лоджия 4', 'Санузел 5', 'Туалет 6', 'Кухня 7', 'Комната 8', 'Комната 9', 'Комната 10', 'Комната 11']
+    assert [r['ulica'] for r in t['stroki']][:3] == [True, True, True]                      # «на улице» и раньше шло по типу — не потеряно
+    assert not any(r['nazvanie'].startswith('Комната') for r in t['stroki'][:6])           # у видов балкон…кухня слова «Комната» нет
+    l5 = {'rooms': [room('c/y', '3,0', typ='bathroom'), room('c/y', '3,0', typ='other')], 'dims': [], 'totals': []}      # «с/у» латиницей (живые листы krasnodar/omsk)
+    assert [r['nazvanie'] for r in KT.build(l5, ocr('3,0'), R=RO)['stroki']] == ['Санузел', 'Комната']
+
+
+def test_kuhnya_po_vidu_chitatelya_nahoditsya_slovami_cheloveka():
+    """Читатель дал строке «3» вид «кухня» → имя «Кухня 3», и «кухня 11 м2» сопоставляется со строкой кодом (раньше голый «3» слово «кухня» не находил)."""
+    l5 = {'rooms': [room('1', '16,5'), room('2', '15,8'), room('3', '10,7', typ='kitchen')], 'dims': [], 'totals': []}
+    t = KT.build(l5, ocr('10,7'), person_text='кухня 11 м2', R=RO)
+    assert [r['nazvanie'] for r in t['stroki']] == ['Комната 1', 'Комната 2', 'Кухня 3']
+    k = t['stroki'][2]['ploshchad']
+    assert k['person'] == 11.0 and k['citata'] == 'кухня 11 м2' and t['pereprosy'] == []
+
+
 # ── T-try-E8 (Г): «кухня 11 м²» ↔ единственная комната с такой площадью (±10 %) ───────────────────────────────
 
 def _kuhnya_11(rooms, ssylka='ne_ponyal'):

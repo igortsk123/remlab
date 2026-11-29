@@ -433,7 +433,7 @@ def _komnaty(l5: dict | None) -> list:
     return [r for r in ((l5 or {}).get('rooms') or []) if isinstance(r, dict)]
 
 
-def _imya_plana(name: str) -> str:
+def _imya_plana(name: str, tip=None) -> str:
     """Имя строки как в плане — ОДИН источник `etazhi/neutral_names.table_name` (голый «2» → «Комната 2», «Hall» → «Прихожая»; T-try-E8 (В)).
     Грузится по пути файла под своим именем и НЕ попадает в `sys.modules['neutral_names']` — сторож (`try_polnyj`) проверяет, что `neutral_names`
     взят из снимка кода, и чужой модуль в процессе его бы остановил. Не загрузился (нет shapely) — имя как на листе."""
@@ -446,14 +446,21 @@ def _imya_plana(name: str) -> str:
             sp.loader.exec_module(_NN)
         except Exception:  # noqa: BLE001 — нет shapely и т.п.: имена как на листе
             _NN = False
-    return _NN.table_name(name) if _NN else name
+    return _NN.table_name(name, tip) if _NN else name
 
 
 _NN = None
 
 
+def _imya_sopost(r: dict) -> str:
+    """Имя комнаты для сопоставления со словами человека/объявления: имя вида по типу читателя («Кухня 3», «Балкон 2а»), иначе имя с листа —
+    «кухня 11 м2» находит строку «3», которую читатель назвал кухней по виду."""
+    d = _imya_plana(_imya(r), r.get('type'))
+    return d if vidy(d) else _imya(r)
+
+
 def _nazvaniya(rooms: list, R: dict) -> list:
-    return [_imya_plana(_imya(r)) or (R.get('bez_nazvaniya') or 'Помещение %d') % (i + 1) for i, r in enumerate(rooms)]
+    return [_imya_plana(_imya(r), r.get('type')) or (R.get('bez_nazvaniya') or 'Помещение %d') % (i + 1) for i, r in enumerate(rooms)]
 
 
 # ── слова человека: модель по тексту (ответ 88 ❓1) ─────────────────────────────────────────────────────────
@@ -598,7 +605,7 @@ def nuzhen_razbor(person_text: str, l5: dict | None, R: dict | None = None) -> b
         return False
     rooms = _komnaty(l5)
     named = [i for i, r in enumerate(rooms) if _imya(r)]
-    kod = _tekst_stroki([_imya(rooms[i]) for i in named], t, [rooms[i].get('type') for i in named], R)
+    kod = _tekst_stroki([_imya_sopost(rooms[i]) for i in named], t, [rooms[i].get('type') for i in named], R)
     ost = t
     for g in kod:
         if g.get('raw'):
@@ -707,8 +714,8 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
     # со словами человека/объявления КОДОМ сопоставляются только комнаты с названием на листе («Помещение N» — наше слово, его в тексте нет)
     named = [i for i, r in enumerate(rooms) if _imya(r)]
     tipy_n = [rooms[i].get('type') for i in named]
-    per_n = _tekst_stroki([_imya(rooms[i]) for i in named], person_text, tipy_n, R)
-    lis_n = _tekst_stroki([_imya(rooms[i]) for i in named], listing_text, tipy_n, R)
+    per_n = _tekst_stroki([_imya_sopost(rooms[i]) for i in named], person_text, tipy_n, R)
+    lis_n = _tekst_stroki([_imya_sopost(rooms[i]) for i in named], listing_text, tipy_n, R)
     pusto = {'dims': None, 'area': None, 'raw': None}
     per = [per_n[named.index(i)] if i in named else pusto for i in range(len(rooms))]
     lis = [lis_n[named.index(i)] if i in named else pusto for i in range(len(rooms))]
