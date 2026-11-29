@@ -7,6 +7,7 @@
 
 import Link from "next/link";
 import { AreasAsk } from "@/components/trial/AreasAsk";
+import { KomnatyTable } from "@/components/trial/KomnatyTable";
 import { TrialResult } from "@/components/trial/TrialResult";
 import { useElapsed, useFileName, useTrialJob } from "@/components/trial/useTrialJob";
 import { WaitCard, type WaitStep } from "@/components/trial/WaitCard";
@@ -74,11 +75,16 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   }
   // «Спросить площади» (план try-ploshchadi-01): вопрос читателя подписей — карточкой над ожиданием; ключ правки — из ссылки агента
   const k = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("k");
+  // С1 (план try-skvoznoy-02): Э2 — таблица комнат ждёт «Далее» загрузившего (таблицу сервер отдаёт только с его ключом); Э3 — «Строим план»
+  const km = job.komnaty;
+  if (km?.state === "wait" && km.doc && k) return <KomnatyTable id={id} k={k} lang={lang} doc={km.doc} onDone={retry} />;
   const question = job.ask && k && askOpen(job, k) ? <AreasAsk id={id} k={k} lang={lang} ask={job.ask} onDone={retry} /> : null;
+  const note = km?.state === "wait" ? t.komnaty.waitingNote : km?.state === "go" ? t.komnaty.buildingNote : waitingNote(job, lang);
   return (
     <>
       {question}
-      <WaitCard text={t.wait} live timer={timer(elapsed)} progress={progressOf(job)} note={waitingNote(job, lang)} steps={jobSteps(job, lang, fileName)}>
+      <WaitCard text={t.wait} live timer={timer(elapsed)} progress={progressOf(job)} note={note} steps={jobSteps(job, lang, fileName)}
+        title={km?.state === "go" ? t.komnaty.building : undefined} heading={km?.state === "go" || undefined}>
         {offline ? (
           <p className={s.offline}>{t.wait.offline} <button className={s.linkBtn} type="button" onClick={retry}>{t.wait.retryNow}</button></p>
         ) : null}

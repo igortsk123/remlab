@@ -4,11 +4,11 @@
 // attempt < max_attempts, исчерпанные с истёкшей арендой — отдельным UPDATE в failed/lease_lost.
 
 import { sql } from "drizzle-orm";
-import type { TrialClaimed, TrialFailIn, TrialHeartbeatIn } from "@/contracts/trial";
+import type { TrialClaimedS1, TrialFailIn, TrialHeartbeatIn, TrialKomnatyPravka } from "@/contracts/trial";
 import { db } from "@/lib/db";
 import { randomToken } from "@/lib/token";
 import { TRIAL_LEASE_SEC } from "@/lib/trial/config";
-import { claimable, iso, rows, terminalSet } from "@/lib/trial/sql";
+import { claimable, iso, jsonOf, rows, terminalSet } from "@/lib/trial/sql";
 
 const NOW_ISO = iso(sql`now()`);
 export const fence = (f: { id: string; attempt: number; leaseToken: string }) => sql`id = ${f.id} and status = 'running'
@@ -33,12 +33,19 @@ export async function exhaustExpired(): Promise<number> {
 type ClaimRow = {
   id: string; kind: string; attempt: number; lease_token: string; lease_until: string; input_mime: string;
   input_bytes: number; input_hash: string | null; listing_text: string | null; budget_usd: string;
+  komnaty_state: string | null; komnaty_pravki: unknown;
 };
+
+/** С1 (Э2): после «Далее» — `go` и журнал правок человека; иначе null (задание с `wait` claim не отдаёт — `claimable`). */
+const komnatyOf = (r: ClaimRow): TrialClaimedS1["komnaty"] => ({
+  state: r.komnaty_state === "go" ? "go" : null,
+  pravki: r.komnaty_state === "go" && r.komnaty_pravki != null ? (jsonOf<{ pravki?: TrialKomnatyPravka[] }>(r.komnaty_pravki).pravki ?? []) : [],
+});
 
 /** Одно задание под аренду. Выбор — СКАЛЯРНЫМ подзапросом `where id = (select … skip locked limit 1)`: он выполняется один раз
  *  (InitPlan). Вариант `from (select … skip locked limit 1) c where j.id = c.id` при малой статистике идёт Nested Loop с подзапросом
  *  внутри — тот перезапускается на каждую строку, свою же обновлённую пропускает и отдаёт следующую: один claim брал ВСЕ (T-20261109-37). */
-export async function claim(workerId: string): Promise<TrialClaimed | null> {
+export async function claim(workerId: string): Promise<TrialClaimedS1 | null> {
   await exhaustExpired();
   const token = randomToken(24);
   const [r] = await rows<ClaimRow>(sql`update trial_jobs j set status = 'running', attempt = j.attempt + 1,
@@ -46,11 +53,11 @@ export async function claim(workerId: string): Promise<TrialClaimed | null> {
       heartbeat_at = now(), started_at = coalesce(j.started_at, now())
     where j.id = (select id from trial_jobs t where ${claimable(sql.raw("t"))} order by created_at, id for update skip locked limit 1)
     returning j.id, j.kind, j.attempt, j.lease_token, ${iso(sql`j.lease_until`)} as lease_until, j.input_mime, j.input_bytes,
-      j.input_hash, j.listing_text, j.budget_usd`);
+      j.input_hash, j.listing_text, j.budget_usd, j.komnaty_state, j.komnaty_pravki`);
   if (!r) return null;
   return {
     id: r.id, kind: r.kind, attempt: r.attempt, leaseToken: r.lease_token, leaseUntil: r.lease_until, inputMime: r.input_mime,
-    inputBytes: r.input_bytes, inputHash: r.input_hash, listingText: r.listing_text, budgetUsd: Number(r.budget_usd),
+    inputBytes: r.input_bytes, inputHash: r.input_hash, listingText: r.listing_text, budgetUsd: Number(r.budget_usd), komnaty: komnatyOf(r),
   };
 }
 

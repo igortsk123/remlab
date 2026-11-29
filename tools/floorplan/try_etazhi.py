@@ -7,8 +7,10 @@
 из живой `voronka`. Перед КАЖДЫМ прогоном SHA256SUMS снимка сверяется (и хеш самого списка — с указателем): не сошлось — явный отказ задания с причиной.
 
 Цепочка одного листа (всё — готовые части снимка, здесь только склейка):
-  лист → `pipeline.prepare` (PDF/картинка → sheet.png) → папка листа `plans/<id>/{plan.png,listing.json}` (добавка для агента — из текста объявления)
-  → ОДИН вызов читателя подписей `reader_v2` (labels5, ≈ $0,0046) → таблица комнат `komnaty.json` (читатель `labels6-try` ≈ $0,003 + `komnaty_tablica`) → `run_sb100.agent.py` снимка: агент Opus по подписке (`opus_agent`, лимит недели) →
+  лист → `pipeline.prepare` (PDF/картинка → sheet.png) → папка листа `plans/<id>/{plan.png,listing.json}` (добавка для агента — только объявление по ссылке,
+  иначе NO_LISTING; слова человека агенту не идут — урок 1103)
+  → ОДИН вызов читателя подписей `reader_v2` (labels5, ≈ $0,0046) → таблица комнат `komnaty.json` (читатель `labels6-try` ≈ $0,003 + `komnaty_tablica`)
+  → [фаза `komnaty`: экран Э2 `komnaty-ekran.json`, конец; фаза `build` после «Далее» — с правками `komnaty-pravki.json`, дальше] → `run_sb100.agent.py` снимка: агент Opus по подписке (`opus_agent`) →
   чистка → сверка с подписями (labels5 того же вызова) → статус наложения → сторож → `plan_to_result.py` снимка → `result.json`.
 Ответ labels5 идёт и сторожу, и экранам площадей: `labels5_as_labels4` — тонкий вид «как у labels4» для `ask_areas` (логику экранов не трогаем).
 
@@ -16,7 +18,7 @@
 или не сошлось — «масштаб не подтверждён» (`not_verified`, страница: лист | ответ без 3D в метрах). Типовой масштаб не подставляется.
 Мебели и фото тура на этом пути нет (воркер: furnish выкл); «перечитать / текст / числа» воркер при etazhi не берёт (claim без пересборок).
 
-  python tools/floorplan/try_etazhi.py job --input … --mime … --workdir … --job-id … [--listing-file …] [--person-file …] [--snap …]
+  python tools/floorplan/try_etazhi.py job --input … --mime … --workdir … --job-id … [--listing-file …] [--person-file …] [--snap …] [--phase all|komnaty|build]
   python tools/floorplan/try_etazhi.py check [--snap …]          # снимок и очередь сейчас (задание не берёт)
 """
 from __future__ import annotations
@@ -43,14 +45,17 @@ sys.path.insert(0, str(HERE))
 ZHIVOY_DEFAULT = '~/remlab-logs/etazhi-walls/voronka/ZHIVOY'   # строка 1 — папка снимка (от папки указателя), строка 2 — sha256 его SHA256SUMS
 RUNNER = 'run_sb100.agent.py'
 READER_PY_DEFAULT = '~/venvs/nc-models/bin/python'             # как у экзамена (KAK-ZAPUSKAT / run_rezerv); нет файла — тот же питон, что у воркера
-DAY_CAP_DEFAULT = 10                                           # прогонов агентом за 24 ч на ВСЮ /try (TRIAL_ETAZHI_DAY_CAP)
-WEEK_STOP_DEFAULT = 60                                         # % недели: с него «очередь занята» (как opus_agent.WEEK_STOP; TRIAL_ETAZHI_WEEK_STOP)
-FIVE_PAUSE_DEFAULT = 70                                        # % пятичасового окна (как opus_agent.FIVE_PAUSE)
+DAY_CAP_DEFAULT = 100                                          # прогонов агентом за 24 ч на ВСЮ /try (TRIAL_ETAZHI_DAY_CAP; С1 — 100, TG 1963/1966)
+FIVE_PAUSE_DEFAULT = 70                                        # % пятичасового окна (как opus_agent.FIVE_PAUSE); стопа недели у /try нет (TG 1963/1966)
 LABELS5_CAP_USD = 0.30                                         # потолок денег на ОДИН лист: один вызов labels5 (≈ $0,005, худший $0,054)
 NO_LISTING = 'no listing text was provided for this sheet; the sheet itself is all there is'
 LISTING_MAX = 1500                                             # знаков текста объявления в добавке для агента
 SCALE_LIN = (-0.10, 0.12)                                      # √(сумма комнат ответа / общая площадь) − 1: контуры идут по осям стен (+4…+23 % по площади)
 SENTINEL_AGENT_WAIT = 'agent'
+# С1 (план try-skvoznoy-02): задание в две фазы. `komnaty` — подписи и таблица комнат → `komnaty-ekran.json` (экран Э2), агент НЕ зовётся;
+# `build` — после «Далее» человека (правки — `komnaty-pravki.json`), в той же папке: лежащие ответы читателей не перезапрашиваются. `all` — одним ходом (проверка руками).
+PHASES = ('all', 'komnaty', 'build')
+EKRAN_FILE = 'komnaty-ekran.json'
 
 
 class EtazhiError(Exception):
@@ -172,8 +177,8 @@ def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
 
 
 def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_numbers) -> str | None:
-    """Причина «очередь занята, результат позже» или None (можно брать задание): потолок прогонов за сутки на всю /try и страж недели
-    (неделя ≥ WEEK_STOP %, пятичасовое окно ≥ FIVE_PAUSE % — как у обёртки экзамена `opus_agent`). Счётчик не читается — занято (без него не гоним)."""
+    """Причина «очередь занята, результат позже» или None (можно брать задание): потолок прогонов за сутки на всю /try и пятичасовое окно
+    ≥ FIVE_PAUSE % (как у обёртки экзамена `opus_agent`). Стопа недели у /try нет (С1, TG 1963/1966). Счётчик не читается — занято (без него не гоним)."""
     now = time.time() if now is None else now
     try:
         cap = int(env.get('TRIAL_ETAZHI_DAY_CAP', DAY_CAP_DEFAULT))
@@ -183,16 +188,13 @@ def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_num
     if n >= cap:
         return f'потолок прогонов за сутки: {n} из {cap}'
     try:
-        week = int(env.get('TRIAL_ETAZHI_WEEK_STOP', WEEK_STOP_DEFAULT))
         five = int(env.get('TRIAL_ETAZHI_FIVE_PAUSE', FIVE_PAUSE_DEFAULT))
     except ValueError:
-        week, five = WEEK_STOP_DEFAULT, FIVE_PAUSE_DEFAULT
+        five = FIVE_PAUSE_DEFAULT
     try:
-        p5, r5, p7, r7 = numbers()
+        p5, r5, _p7, _r7 = numbers()
     except (ValueError, OSError, subprocess.SubprocessError) as e:
         return f'счётчик лимита недоступен: {e}'
-    if p7 >= week and r7 > now:
-        return f'неделя {p7} % ≥ {week} % (сброс {time.strftime("%d.%m %H:%M UTC", time.gmtime(r7))})'
     if p5 >= five and r5 > now:
         return f'пятичасовое окно {p5} % ≥ {five} % (сброс {time.strftime("%H:%M UTC", time.gmtime(r5))})'
     return None
@@ -265,6 +267,9 @@ def labels6_dir(ctx) -> Path:
 def _komnaty_labels6(ctx) -> dict | None:
     """ОДИН вызов читателя `labels6-try` по листу (≈ $0,003, потолок LABELS5_CAP_USD) → ответ того же вида, что labels5, или None."""
     d = labels6_dir(ctx)
+    have = d / ctx.sid / 'labels6-try.json'
+    if have.exists():                                    # фаза `build` после «Далее» — та же папка: ответ уже есть, второй платный вызов не нужен
+        return json.loads(have.read_text(encoding='utf-8'))
     r = subprocess.run([ctx.py, '-I', str(HERE / LABELS6), '--cap', f'{LABELS5_CAP_USD:.3f}', '--plans', str(ctx.plans), '--out', str(d), ctx.sid],
                        env=_env(ctx), capture_output=True, text=True, timeout=400)
     p = d / ctx.sid / 'labels6-try.json'
@@ -292,20 +297,28 @@ def _komnaty_razbor(ctx, l6: dict | None, chat=None) -> dict | None:
     import komnaty_tablica as KT
     if not (ctx.listing_text or '').strip() or not KT.nuzhen_razbor(ctx.listing_text, l6):
         return None
+    cache = Path(ctx.wd) / 'komnaty-razbor.json'
+    key = hashlib.sha256((ctx.listing_text + '\0' + json.dumps(l6, sort_keys=True, ensure_ascii=False)).encode('utf-8')).hexdigest()
+    try:                                                         # фаза «строим» после «Далее» — тот же разбор, второй платный вызов не нужен
+        was = json.loads(cache.read_text(encoding='utf-8'))
+        if was.get('_kluch') == key:
+            return {**was['otvet'], 'model': was['model'], 'versiya': was['versiya']}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
     res = KT.razbor(ctx.listing_text, l6, chat=chat, trace=trace_path(ctx))
     d = labels6_dir(ctx) / ctx.sid
     d.mkdir(parents=True, exist_ok=True)
     with open(d / 'calls.jsonl', 'a', encoding='utf-8') as f:
         f.write(json.dumps({'id': ctx.sid, 'versiya': res['versiya'], 'model': res['model'], 'usd': res['usd'], 'sec': res['sec'], 'json_ok': res['json_ok']},
                            ensure_ascii=False) + '\n')
-    _atomic(Path(ctx.wd) / 'komnaty-razbor.json', json.dumps(res, ensure_ascii=False))
+    _atomic(cache, json.dumps({**res, '_kluch': key}, ensure_ascii=False))
     return {**res['otvet'], 'model': res['model'], 'versiya': res['versiya']}
 
 
 def komnaty_step(ctx, l5: dict, labels6=None, razbor=None) -> dict | None:
     """Подписи листа читателем `labels6-try` (не ответил — таблица по labels5 с пометкой `chitatel`) + OCR листа с поворотами (только подсветка,
     TG 1997) + слова человека (код, затем модель по тексту — `razbor`, ответ 88 ❓1) + журнал правок руками `<задание>/komnaty-pravki.json`
-    (экрана пока нет) → `<задание>/komnaty.json`. Лист и подписи не правит. Объявление по ссылке — этап 2 (пока пусто).
+    (экран Э2, «Далее» — план try-skvoznoy-02) → `<задание>/komnaty.json`. Лист и подписи не правит. Объявление по ссылке — этап 2 (пока пусто).
     Ничего не бросает: сбой — строка в журнал, чтение идёт дальше (сбой разбора — таблица без него)."""
     try:
         import komnaty_tablica as KT
@@ -433,6 +446,7 @@ class Ctx:
         self.plans = self.root / 'plans'
         self.run = self.root / 'run'
         self.runs_base = runs_base
+        self.obyavlenie = ''                                    # текст объявления по ссылке — этап 2 плана (не текст загрузки человека)
         self.t = {}
 
     @property
@@ -444,17 +458,19 @@ class Ctx:
         return self.run / self.sid / 'opus'
 
 
-def dlya_llm(listing_text: str) -> str:
-    t = ' '.join((listing_text or '').split())[:LISTING_MAX]
+def dlya_llm(obyavlenie_text: str) -> str:
+    """Добавка для агента — ТОЛЬКО текст объявления по ссылке (этап 2 плана; пока не подключён — всегда NO_LISTING). Слова человека из загрузки
+    («размеры своими словами») агенту до рисования не идут (урок 1103, план try-skvoznoy-02 С1): они — в таблицу комнат и масштаб после ответа."""
+    t = ' '.join((obyavlenie_text or '').split())[:LISTING_MAX]
     return t or NO_LISTING
 
 
 def prepare_plans(ctx: Ctx) -> None:
-    """Папка листа для снимка: `plans/<id>/plan.png` (лист задания) и `listing.json` с добавкой для агента (`obyavlenie.dlya_llm` — текст объявления)."""
+    """Папка листа для снимка: `plans/<id>/plan.png` (лист задания) и `listing.json` с добавкой для агента (`obyavlenie.dlya_llm` — объявление по ссылке)."""
     d = ctx.plans / ctx.sid
     d.mkdir(parents=True, exist_ok=True)
     shutil.copy(ctx.sheet, d / 'plan.png')
-    (d / 'listing.json').write_text(json.dumps({'obyavlenie': {'dlya_llm': dlya_llm(ctx.listing_text)}}, ensure_ascii=False), encoding='utf-8')
+    (d / 'listing.json').write_text(json.dumps({'obyavlenie': {'dlya_llm': dlya_llm(ctx.obyavlenie)}}, ensure_ascii=False), encoding='utf-8')
     ctx.run.mkdir(parents=True, exist_ok=True)
 
 
@@ -469,6 +485,9 @@ def labels5_step(ctx: Ctx) -> dict | None:
     `run_sb100.agent.py` ниже берёт этот же файл (лежащий ответ не перезапрашивается) — второго вызова нет. → ответ или None (читатель не ответил)."""
     l5dir = ctx.run / 'vlm2'
     l5dir.mkdir(parents=True, exist_ok=True)
+    have = l5dir / ctx.sid / 'labels5.json'
+    if have.exists():                                           # фаза «строим» в папке фазы «таблица»: ответ уже есть, второго вызова нет
+        return json.loads(have.read_text(encoding='utf-8'))
     t0 = time.time()
     r = subprocess.run([ctx.py, '-I', str(ctx.vdir / 'reader_v2.py'), '--cap', f'{LABELS5_CAP_USD:.3f}', '--total-cap', f'{LABELS5_CAP_USD:.3f}', ctx.sid],
                        env=_env(ctx, READER2_OUT=l5dir, READER2_PLANS=ctx.plans), capture_output=True, text=True, timeout=400)
@@ -640,7 +659,10 @@ def run_job(a, chain=None) -> int:
     def spent(usd):
         _atomic(W / 'spent', f'{float(usd):.6f}')
     chain = chain or {}
+    phase = getattr(a, 'phase', None) or 'all'
     try:
+        if phase not in PHASES:
+            raise EtazhiError('pipeline_error', False, f'etazhi: фаза {phase!r} — ждали {"|".join(PHASES)}')
         if a.cache_only:
             raise EtazhiError('pipeline_error', False, 'etazhi: пересчёт по кэшу на этом пути не поддержан (воркер пересборки при etazhi не берёт)')
         stage('raster')
@@ -660,11 +682,17 @@ def run_job(a, chain=None) -> int:
         spent(labels5_usd(ctx))
         if l5 is not None and os.environ.get('TRIAL_ETAZHI_ASK') == '1':
             write_ask(W, sheet, l5)                         # экран площадей — по включению (числа человека ждут пересчёта, он на этом пути не подключён)
+        tab = None
         if l5 is not None:                                  # таблица комнат (ход А, этап 1а): читатель labels6-try → komnaty.json; сбой не роняет чтение
             # подменён читатель labels5 (тест, проба) — платный labels6-try тоже не зовём, пока его не подменили явно (`chain['labels6']`)
             l6 = chain.get('labels6') or (_komnaty_labels6 if 'labels5' not in chain else (lambda _c: None))
-            chain.get('komnaty', komnaty_step)(ctx, l5, l6)
+            tab = chain.get('komnaty', komnaty_step)(ctx, l5, l6)
             spent(labels5_usd(ctx) + labels6_usd(ctx))
+        if phase == 'komnaty':                              # С1: экран Э2 и ЖДЁМ «Далее» человека — агент не зовётся (TG 1961)
+            import komnaty_tablica as KT
+            _atomic(W / EKRAN_FILE, json.dumps(KT.ekran(tab if isinstance(tab, dict) else None), ensure_ascii=False))
+            log('таблица комнат готова — ждём «Далее»')
+            return 0
         rc = chain.get('agent', agent_step)(ctx)
         log(f'цепочка снимка: rc={rc}, {json.dumps(ctx.t, ensure_ascii=False)}')
         stage('export')
@@ -713,6 +741,7 @@ def main(argv=None) -> int:
     j.add_argument('--person-file')
     j.add_argument('--snap')
     j.add_argument('--runs-dir')
+    j.add_argument('--phase', choices=PHASES, default='all')
     c = sp.add_parser('check')
     c.add_argument('--snap')
     c.add_argument('--runs-dir', default='~/remlab-logs/trial')

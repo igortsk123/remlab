@@ -7,6 +7,7 @@ import { askDbTests } from "./_trial-ask-db";
 import { autoPhotoDbTests } from "./_trial-auto-photos-db";
 import { bundleDbTests } from "./_trial-bundle-db";
 import { confirmDbTests } from "./_trial-confirm-db";
+import { komnatyDbTests } from "./_trial-komnaty-db";
 import { marksDbTests } from "./_trial-marks-db";
 import { listingDbTests } from "./_trial-listing-db";
 import { photoDbTests } from "./_trial-photo-db";
@@ -473,4 +474,5 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   sourceDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));
   askDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   marksDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
+  komnatyDbTests(() => ({ pg, repo: L.repo, seed, token: TOKEN }));
 });

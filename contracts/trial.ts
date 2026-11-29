@@ -478,3 +478,78 @@ export const trialMarkRow = z.object({
 export type TrialMarkRow = z.infer<typeof trialMarkRow>;
 /** Воркер подтверждает: эти отметки записаны в журнал владельца. */
 export const trialMarksAckIn = z.object({ ids: z.array(z.number().int().positive()).min(1).max(100) });
+
+// ── С1 /try (план try-skvoznoy-02): экран Э2 «таблица комнат» ждёт «Далее»; запись шагов задания в generation_runs/steps ──
+/** Клетка таблицы: число (м или м²), жёлтая ли и почему (слова — из `tools/floorplan/komnaty_rules.json`), откуда число. */
+const komnatyCell = z.object({
+  v: z.number().finite().nullable(),
+  yellow: z.boolean(),
+  why: z.string().max(300).nullable(),
+  src: z.enum(["ruki", "person", "plan", "listing", "calc"]).nullable(),
+});
+export const KOMNATY_POLYA = ["dlina", "shirina", "ploshchad"] as const;
+/** Документ экрана Э2 (`komnaty_tablica.ekran`, v=1): заголовок и столбцы по TG 1965, строка на комнату, общая (всегда жёлтая), переспросы строкой. */
+export const trialKomnatyDoc = z.object({
+  v: z.literal(1),
+  title: z.array(z.string().max(200)).max(4),
+  cols: z.array(z.string().max(40)).max(4),
+  note: z.string().max(300).nullable(),
+  empty: z.string().max(300).nullable(),
+  rows: z.array(z.object({
+    n: z.number().int().nonnegative(), name: z.string().max(120), outside: z.boolean(),
+    cells: z.object({ dlina: komnatyCell, shirina: komnatyCell, ploshchad: komnatyCell }),
+  })).max(60),
+  total: z.object({ name: z.string().max(120), cell: komnatyCell, living: z.number().finite().nullable() }),
+  asks: z.array(z.string().max(300)).max(20),
+});
+export type TrialKomnatyDoc = z.infer<typeof trialKomnatyDoc>;
+export const TRIAL_KOMNATY_MAX_BYTES = 256 * 1024;
+/** Воркер: таблица готова — задание встаёт ЖДАТЬ «Далее» (аренда снимается, попытка не тратится). */
+export const trialWorkerKomnatyIn = z.object({ ...lease, doc: trialKomnatyDoc, spentUsd: spent });
+/** Правка руками на Э2 (журнал было → стало): строка — `n` строки или «obshchaya» (общая, только площадь). Число — м / м², null — стёрто. */
+export const trialKomnatyPravka = z.object({
+  stroka: z.union([z.number().int().nonnegative(), z.literal("obshchaya")]),
+  pole: z.enum(KOMNATY_POLYA),
+  bylo: z.number().finite().nullable(),
+  stalo: z.number().positive().max(10_000).nullable(),
+  vremya: z.string().datetime(),
+});
+export type TrialKomnatyPravka = z.infer<typeof trialKomnatyPravka>;
+/** «Далее» на Э2: `k` — ключ правки из ссылки загрузившего, `request_id` — повтор нажатия, `pravki` — можно пусто (ничего не меняли). */
+export const trialKomnatyGoIn = z.object({
+  k: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  pravki: z.array(trialKomnatyPravka).max(200).default([]),
+});
+export type TrialKomnatyGoIn = z.infer<typeof trialKomnatyGoIn>;
+/** Шаг вызова модели — поля `generation_steps` (воркер собирает `tools/floorplan/try_trace.py`; ключей и картинок base64 там нет). */
+const traceText = z.string().max(400_000).nullable().optional();
+export const trialTraceStep = z.object({
+  stepName: z.string().min(1).max(80), kind: z.enum(["vision", "image", "text"]), provider: z.string().min(1).max(80), model: z.string().min(1).max(120),
+  promptId: z.string().max(120).nullable().optional(), promptVersion: z.string().max(120).nullable().optional(), promptText: traceText,
+  params: z.record(z.string(), z.unknown()).nullable().optional(), inputText: traceText, outputText: traceText,
+  status: z.enum(["ok", "error"]), errorKind: z.string().max(80).nullable().optional(), errorMessage: z.string().max(2000).nullable().optional(),
+  latencyMs: z.number().int().nonnegative().nullable().optional(), costUsd: z.number().nonnegative().max(100).nullable().optional(),
+  startedAt: z.string().datetime(), finishedAt: z.string().datetime().nullable().optional(),
+});
+export type TrialTraceStep = z.infer<typeof trialTraceStep>;
+export const TRIAL_TRACE_MAX_BYTES = 2 * 1024 * 1024;
+/** Воркер: шаги задания в конце (готово или сбой) — под ТЕКУЩЕЙ арендой; повтор той же аренды — тот же прогон. */
+export const trialWorkerTraceIn = z.object({
+  ...lease,
+  status: z.enum(["ok", "error"]),
+  error: z.string().max(2000).nullable().optional(),
+  steps: z.array(trialTraceStep).max(200),
+  meta: z.record(z.string(), z.unknown()).default({}),
+});
+export type TrialWorkerTraceIn = z.infer<typeof trialWorkerTraceIn>;
+/** Что получает воркер при claim (С1): + таблица комнат — `go` с правками после «Далее», иначе null (задание с `wait` не отдаётся). */
+export type TrialClaimedS1 = TrialClaimed & {
+  komnaty: { state: "go" | null; pravki: TrialKomnatyPravka[] };
+};
+/** Вид страницы (С1): + экран Э2 (`wait` — таблица и «Далее», `go` — «Строим план») и номер записи шагов (`/trace N`, Э4). */
+export const trialJobViewS1 = trialJobView.extend({
+  komnaty: z.object({ state: z.enum(["wait", "go"]), doc: trialKomnatyDoc.nullable() }).nullable().default(null),
+  traceRunId: z.number().int().positive().nullable().default(null),
+});
+export type TrialJobViewS1 = z.infer<typeof trialJobViewS1>;

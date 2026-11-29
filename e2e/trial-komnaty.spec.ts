@@ -1,0 +1,146 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import postgres from "postgres";
+import { textOf } from "../lib/trial/i18n";
+import { TRIAL_DB, TRIAL_ETAZHI_BASE, TRIAL_TOKEN } from "./trial-env";
+
+// /try С1 (план try-skvoznoy-02, Э2–Э3): загрузка → поддельный воркер присылает таблицу комнат → страница показывает Э2 и ЖДЁТ «Далее»
+// (воркеру задание не отдаётся) → человек правит клетку и жмёт «Далее» → «Строим план» (Э3) → claim отдаёт правки → шаги в базу → результат,
+// номер записи шагов — в статусе (`traceRunId`). Снимки Э2 375×667 и 1280×800 — при заданной TRY_SNIMKI (папка). Без TEST_DATABASE_URL — пропуск.
+test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
+test.describe.configure({ mode: "serial" });
+
+const BASE = TRIAL_ETAZHI_BASE;
+const FIXTURE = path.join(process.cwd(), "tests/fixtures/trial-result-A.json");
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(4000, 7)]);
+const AUTH = { Authorization: `Bearer ${TRIAL_TOKEN}` };
+const VIEWS = [{ tag: "375x667", width: 375, height: 667 }, { tag: "1280x800", width: 1280, height: 800 }];
+const T = textOf("ru").komnaty;
+let pg: ReturnType<typeof postgres>;
+
+test.beforeAll(async () => {
+  pg = postgres(TRIAL_DB!, { max: 2, onnotice: () => undefined });
+  const dir = path.join(process.cwd(), "db/init");                               // новые поля trial_jobs (050) — даже если этот файл идёт первым
+  await pg.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(2026110999)`;
+    for (const f of (await fs.readdir(dir)).filter((n) => /^\d{3}-.*\.sql$/.test(n)).sort()) await tx.unsafe(await fs.readFile(path.join(dir, f), "utf8"));
+  });
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where status in ('queued', 'running')`;
+});
+test.afterAll(async () => { await pg?.end(); });
+
+type Lease = { id: string; attempt: number; leaseToken: string };
+type Claimed = Lease & { komnaty: { state: "go" | null; pravki: unknown[] } };
+const ip = () => `10.7.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+
+// как у образца TG 1965: заголовок, «Комната · Длина · Ширина · Площадь», «Помещение N», жёлтое с причиной, общая — всегда жёлтая
+const c = (v: number | null, why: string | null = null) => ({ v, yellow: !!why, why, src: v === null ? null : "plan" });
+const DOC = {
+  v: 1, title: ["Вот что удалось найти на плане.", "Проверьте цифры: можно поправить любую клетку или сразу нажать «Далее»."],
+  cols: ["Комната", "Длина", "Ширина", "Площадь"], note: "План нечёткий — проверьте цифры", empty: null,
+  rows: [
+    { n: 0, name: "Кухня", outside: false, cells: { dlina: c(3.4), shirina: c(2.9), ploshchad: c(9.9) } },
+    { n: 1, name: "Комната 1", outside: false, cells: { dlina: c(5.1), shirina: c(null, "нет на плане"), ploshchad: c(17.3) } },
+    { n: 2, name: "Помещение 3", outside: false, cells: { dlina: c(2.1), shirina: c(1.6), ploshchad: c(3.6, "по плану 3,4 — разные цифры") } },
+    { n: 3, name: "Ванная", outside: false, cells: { dlina: c(2.2), shirina: c(1.7), ploshchad: c(3.7) } },
+    { n: 4, name: "Лоджия", outside: true, cells: { dlina: c(3.0), shirina: c(1.2), ploshchad: c(3.6) } },
+  ],
+  total: { name: "Общая площадь (без балкона и лоджии)", cell: c(41.2, "проверьте: сложено из комнат"), living: 17.3 },
+  asks: ["У «Комнаты 1» нет ширины — впишите, если знаете."],
+};
+
+async function upload(page: Page): Promise<{ id: string; k: string }> {
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
+  await page.goto(`${BASE}/try?lang=ru`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan-K.png", mimeType: "image/png", buffer: PNG });
+  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru`), { timeout: 15_000 });
+  const u = new URL(page.url());
+  return { id: u.pathname.split("/").pop()!, k: u.searchParams.get("k")! };
+}
+
+async function claim(api: APIRequestContext): Promise<Claimed | null> {
+  const r = await api.post(`${BASE}/api/trial/worker/claim`, { headers: AUTH, data: { workerId: "e2e-komnaty", version: "e2e" } });
+  expect(r.status()).toBe(200);
+  return ((await r.json()) as { job: Claimed | null }).job;
+}
+
+async function snap(page: Page, name: string) {
+  const dir = process.env.TRY_SNIMKI;
+  if (!dir) return;
+  await fs.mkdir(dir, { recursive: true });
+  for (const v of VIEWS) {
+    await page.setViewportSize({ width: v.width, height: v.height });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: path.join(dir, `${name}-${v.tag}.png`), fullPage: true });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
+test("загрузка → Э2 ждёт «Далее» → правка → «Строим план» → правки у воркера → шаги в базу → результат", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const a = (await claim(request))!;
+  expect(a.id).toBe(id);
+  expect(a.komnaty).toEqual({ state: null, pravki: [] });
+  const lease = { id, attempt: a.attempt, leaseToken: a.leaseToken };
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { ...lease, doc: DOC, spentUsd: 0.007 } });
+  expect(sent.status(), await sent.text()).toBe(200);
+
+  const form = page.getByTestId("trial-komnaty");
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  await expect(form.getByRole("heading", { name: DOC.title[0] })).toBeVisible();
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(DOC.rows.length);
+  await expect(form.getByLabel("Кухня: Длина")).toHaveValue("3,4");
+  await expect(form.getByText("нет на плане")).toBeVisible();
+  await expect(form.getByText(DOC.total.name).first()).toBeVisible();
+  await expect(form.getByText("План нечёткий — проверьте цифры")).toBeVisible();
+  await snap(page, "e2-tablica");
+  expect(await claim(request)).toBeNull();                                         // ждёт «Далее»: воркеру не отдаётся
+  const cnt = (await pg`select count(*)::int as n from trial_jobs where id = ${id} and komnaty_state = 'wait' and lease_token is null`)[0]!;
+  expect(cnt.n).toBe(1);
+
+  await form.getByLabel("Комната 1: Ширина").fill("abc");
+  await form.getByTestId("komnaty-next").click();
+  await expect(form.getByRole("alert")).toContainText(T.badNumber);              // кривое число — «Далее» не уходит
+  expect(await claim(request)).toBeNull();
+  await form.getByLabel("Комната 1: Ширина").fill("3,4");
+  await form.getByLabel(DOC.total.name).fill("123,4");                            // длинное число — влезает ли в поле на 375 (кадр)
+  await snap(page, "e2-pravka");
+  await form.getByTestId("komnaty-next").click();
+  await expect(page.getByText(T.building).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("trial-komnaty")).toHaveCount(0);
+  await snap(page, "e3-stroim");
+
+  const b = (await claim(request))!;
+  expect(b.id).toBe(id);
+  expect(b.komnaty.state).toBe("go");
+  expect(b.komnaty.pravki).toEqual([expect.objectContaining({ stroka: 1, pole: "shirina", bylo: null, stalo: 3.4 }),
+    expect.objectContaining({ stroka: "obshchaya", pole: "ploshchad", bylo: 41.2, stalo: 123.4 })]);
+  const lease2 = { id, attempt: b.attempt, leaseToken: b.leaseToken };
+  const step = { stepName: "try_agent", kind: "text", provider: "claude-cli", model: "claude-opus-5-5", status: "ok", latencyMs: 60_000, costUsd: 0,
+    startedAt: new Date().toISOString(), outputText: "ответ агента" };
+  const tr = await request.post(`${BASE}/api/trial/worker/trace`, { headers: AUTH, data: { ...lease2, status: "ok", steps: [step], meta: { phase: "build" } } });
+  expect(tr.status(), await tr.text()).toBe(200);
+  const seq = ((await tr.json()) as { seq: number }).seq;
+  const result = JSON.parse(await fs.readFile(FIXTURE, "utf8")) as Record<string, unknown>;
+  const fin = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH, data: { ...lease2, result, spentUsd: 0.1 } });
+  expect(fin.status(), await fin.text()).toBe(200);
+  const st = await request.get(`${BASE}/api/trial/${id}?k=${k}`);
+  expect(await st.json()).toMatchObject({ ok: true, job: { status: "done", traceRunId: seq, komnaty: { state: "go", doc: null } } });
+});
+
+test("без ключа на странице таблица не видна — только «ждёт Далее»", async ({ page, request, browser }) => {
+  const { id } = await upload(page);
+  const a = (await claim(request))!;
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc: DOC } });
+  expect(sent.status()).toBe(200);
+  const other = await (await browser.newContext()).newPage();
+  await other.goto(`${BASE}/try/${id}?lang=ru`);
+  await expect(other.getByText(T.waitingNote)).toBeVisible({ timeout: 15_000 });
+  await expect(other.getByTestId("trial-komnaty")).toHaveCount(0);
+  const st = await request.get(`${BASE}/api/trial/${id}`);
+  expect(JSON.stringify(await st.json())).not.toContain("Помещение 3");
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});

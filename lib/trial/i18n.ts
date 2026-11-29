@@ -129,6 +129,15 @@ const en = {
     plateText: "The plan shows no areas and you haven't added any. Enter the total area and we'll refine.",
     plateField: "Total area of the flat", platePlaceholder: "Total, e.g. 45", plateSend: "Refine",
   },
+  // Э2 «таблица комнат» и Э3 «строим план» (план try-skvoznoy-02, С1): заголовок, столбцы и жёлтые пометки приходят с таблицей
+  komnaty: {
+    next: "Next", sending: "Sending…", living: "living area",
+    m: "m", m2: "m²", changed: "changed", outside: "outside the flat", asksTitle: "Please check",
+    building: "Building the plan", buildingNote: "Thanks — we're building the plan from your table.",
+    waitingNote: "The room table is waiting for the uploader to press Next.",
+    badNumber: "Enter a number, for example 3.2 or 14.5.", error: "Couldn't send. Please try again.",
+    forbidden: "Only the uploader's link can confirm the table.", gone: "This table has already been sent.",
+  },
 };
 
 export type TrialText = typeof en;
@@ -210,6 +219,14 @@ const ru: TrialText = {
     plateTitle: "Размеры не подтверждены",
     plateText: "На плане нет площадей, и вы их не указали. Впишите общую площадь — уточним.",
     plateField: "Общая площадь квартиры", platePlaceholder: "Общая, например 45", plateSend: "Уточнить",
+  },
+  komnaty: {
+    next: "Далее", sending: "Отправляем…", living: "жилая",
+    m: "м", m2: "м²", changed: "изменено", outside: "вне квартиры", asksTitle: "Проверьте",
+    building: "Строим план", buildingNote: "Спасибо — строим план по вашей таблице.",
+    waitingNote: "Таблица комнат ждёт «Далее» от того, кто загрузил план.",
+    badNumber: "Впишите число, например 3,2 или 14,5.", error: "Не удалось отправить. Попробуйте ещё раз.",
+    forbidden: "Подтвердить таблицу можно только по ссылке загрузившего.", gone: "Таблица уже отправлена.",
   },
 };
 

@@ -20,8 +20,11 @@ TRIAL_MEM_MIN_GB (3), TRIAL_DEV_KEEP_HOURS (24 — рабочие папки з�
 TRIAL_FP_CACHE (кэш analyze стенда, по умолчанию нет).
 Путь чтения (T-try-etazhi-1, ADR-0498): TRIAL_READER=legacy|etazhi (умолчание legacy — прежний `pipeline.py`). etazhi — чтение путём Этажей из снимка
 (`try_etazhi.py job`: проверка SHA256SUMS снимка перед каждым заданием, агент Opus по подписке, сторож, переходник в result.json); мебели и фото тура нет,
-пересборки не берутся; TRIAL_ETAZHI_SNAP — снимок (по умолчанию ZHIVOY), TRIAL_ETAZHI_DAY_CAP — прогонов агента в сутки на всю /try (10),
-TRIAL_ETAZHI_WEEK_STOP — % недели, с которого «очередь занята» (60), TRIAL_ETAZHI_TIMEOUT_S (2400), TRIAL_ETAZHI_PY (питон раннера снимка).
+пересборки не берутся; TRIAL_ETAZHI_SNAP — снимок (по умолчанию ZHIVOY), TRIAL_ETAZHI_DAY_CAP — прогонов агента в сутки на всю /try (100; стоп
+недели снят, TG 1963/1966), TRIAL_ETAZHI_TIMEOUT_S (2400), TRIAL_ETAZHI_PY (питон раннера снимка).
+С1 (план try-skvoznoy-02): сервер с экраном Э2 шлёт в claim `komnaty` → фаза `komnaty` (таблица комнат → POST …/komnaty, задание ЖДЁТ «Далее»,
+агент не зовётся); после «Далее» — `build` в той же папке с журналом правок. В конце задания (готово или сбой) — шаги вызовов на POST …/trace
+(generation_runs), копия фактуры в TRIAL_FAKTURA_DIR (~/remlab-logs/try-faktura/<id>/), план агента — POST …/<id>/plan (кнопка 3D).
 
   python tools/floorplan/worker.py            # цикл (так запускает юнит remlab-trial-worker.service)
   python tools/floorplan/worker.py --check    # настройки (без токена) и предохранитель сейчас; заданий не берёт
@@ -50,6 +53,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'ops'))
 sys.path.insert(0, str(HERE))
 import conveyor  # noqa: E402 — стадии мебели после стен
+import try_trace  # noqa: E402 — запись шагов /try и копия фактуры (С1)
 from conveyor import child_failure  # noqa: E402
 
 VERSION = 'trial-worker/1'
@@ -64,6 +68,9 @@ CLAIM_READ_MAX = 24 * 1024 * 1024    # claim `reparse` несёт и точны�
 USER_CODES = {'pdf_unreadable', 'unsupported', 'too_large', 'no_plan', 'budget'}   # вина файла, не DEV: в серию сбоев не идут
 PREVIEW_FILE = 'source.webp'         # = pipeline.PREVIEW_NAME
 SOURCE_MAX = 3 * 1024 * 1024         # = lib/trial/storage.ts:PREVIEW_MAX_BYTES
+KOMNATY_EKRAN = 'komnaty-ekran.json'  # = try_etazhi.EKRAN_FILE: экран Э2 (С1) — задание ждёт «Далее»
+KOMNATY_KEEP_DAYS = 30               # папку ждущего «Далее» держим, пока жив файл задания на проде (`trialFileHours`): правки — к её номерам строк
+PLAN_MAX = 2 * 1024 * 1024           # план агента для «Посмотреть в 3D» (planwalk, Э4) — не больше 2 МБ
 
 
 def log(msg: str) -> None:
@@ -308,6 +315,7 @@ class Worker:
         self.stop = threading.Event()
         self.child: subprocess.Popen | None = None
         self.done: list = []                         # (id, итог) — для тестов и журнала
+        self.trace_for: tuple | None = None          # (аренда, папка, фаза) задания Этажей, чьи шаги ещё не записаны (`flush_trace`)
 
     # ── предохранитель ──
     def health_ok(self) -> bool:
@@ -490,6 +498,8 @@ class Worker:
         return rc, why
 
     def fail(self, lease: dict, wd: Path, code: str, retryable: bool, detail: str = '', retry_after: int | None = None) -> None:
+        if code != 'waiting_capacity':                # «позже» — не конец задания: шаги запишет попытка, которая его закончит
+            self.flush_trace(lease, False, f'{code}: {detail}')
         body = {**lease, 'code': code, 'retryable': retryable, 'detail': detail[:2000], 'spentUsd': self.spent(wd)}
         if retry_after:
             body['retryAfterSec'] = int(retry_after)
@@ -563,22 +573,45 @@ class Worker:
             log(f'claim: странное задание {jid[:40]!r} {mime!r}')
             self.fail(lease, self.cfg.base, 'internal', False, 'bad job id or mime')
             return
-        wd = self.cfg.base / jid / f'a{lease["attempt"]}-{time.strftime("%H%M%S")}'
+        phase, prior = self.phase_of(job)
+        wd = prior or self.cfg.base / jid / f'a{lease["attempt"]}-{time.strftime("%H%M%S")}'
         wd.mkdir(parents=True, exist_ok=True)
-        log(f'{jid}: взял (попытка {lease["attempt"]}, {mime}, {job.get("inputBytes")} Б)')
+        log(f'{jid}: взял (попытка {lease["attempt"]}, {mime}, {job.get("inputBytes")} Б, фаза {phase}{", папка таблицы" if prior else ""})')
         self.tour_begin(jid)                          # ① фото планировки получено: машина фото — на прогрев, пока идут разбор и расстановка
         hb = Heartbeat(self, lease, wd)
         hb.start()
         t0 = time.time()
         try:
-            self._process(job, lease, mime, wd, hb)
+            self._process(job, lease, mime, wd, hb, phase)
         finally:
             hb.stop_ev.set()
             hb.join(5)
             self.tour_end(jid)
             log(f'{jid}: {time.time() - t0:.1f} с')
 
-    def _process(self, job: dict, lease: dict, mime: str, wd: Path, hb: Heartbeat) -> None:
+    def phase_of(self, job: dict) -> tuple[str, Path | None]:
+        """С1 (план try-skvoznoy-02, Э2): сервер с экраном таблицы шлёт в claim `komnaty`. Нет «Далее» (state null) → фаза `komnaty`: таблица и
+        ЖДАТЬ, агент не зовётся. `go` → `build` в папке, где лежит таблица (ответы читателей не перезапрашиваются, номера строк правок — её).
+        Старый сервер (ключа нет) и не путь Этажей → `all`, как было: откат — одной настройкой `TRIAL_READER`."""
+        km = job.get('komnaty')
+        if self.cfg.reader != 'etazhi' or not isinstance(km, dict):
+            return 'all', None
+        if km.get('state') != 'go':
+            return 'komnaty', None
+        jd = self.cfg.base / str(job.get('id'))
+        dirs = [d for d in jd.glob('a*') if d.is_dir() and not d.is_symlink() and (d / KOMNATY_EKRAN).is_file()
+                and not (d / 'result.json').exists()] if jd.is_dir() else []
+        return 'build', (max(dirs, key=lambda d: (d / KOMNATY_EKRAN).stat().st_mtime) if dirs else None)
+
+    def _process(self, job: dict, lease: dict, mime: str, wd: Path, hb: Heartbeat, phase: str = 'all') -> None:
+        # С1: шаги задания в базу и фактура за 24 ч — в конце (готово или сбой), ПОД арендой: `result`/`fail` сначала зовут `flush_trace`
+        self.trace_for = (lease, wd, phase) if self.cfg.reader == 'etazhi' else None
+        try:
+            self._run_job(job, lease, mime, wd, hb, phase)
+        finally:
+            self.trace_for = None
+
+    def _run_job(self, job: dict, lease: dict, mime: str, wd: Path, hb: Heartbeat, phase: str) -> None:
         jid = lease['id']
         inp = wd / ('input' + EXT[mime])
         try:
@@ -605,6 +638,12 @@ class Worker:
             cmd += ['--an-cache', self.cfg.an_cache]
         if etazhi:
             cmd += ['--runs-dir', str(self.cfg.base)] + (['--snap', self.cfg.etazhi_snap] if self.cfg.etazhi_snap else [])
+            if phase != 'all':
+                cmd += ['--phase', phase]
+            if phase == 'build':                     # журнал правок руками с экрана Э2 (можно пусто — «Далее» без правок)
+                (wd / 'komnaty-pravki.json').write_text(json.dumps((job.get('komnaty') or {}).get('pravki') or [], ensure_ascii=False))
+                if (wd / 'error.json').exists():     # повтор сборки в той же папке: отказ прошлой попытки — в сторону, не за новый
+                    (wd / 'error.json').replace(wd / f'error-a{lease["attempt"]}-{time.strftime("%H%M%S")}.json')
         limit_s = self.cfg.etazhi_timeout_s if etazhi else self.cfg.job_timeout_s
         rc, why = self.run_child(cmd, wd / 'pipeline.log', limit_s, hb,   # стены — класс загрузки тура (T-31)
                                  env={**os.environ, 'HEAVY_SLOT_PRIO': str(conveyor.SLOT_PRIO_TRIAL)})
@@ -616,11 +655,15 @@ class Worker:
         if why == 'stop':                             # воркер останавливают: задание — назад в очередь без траты попытки
             return self.fail(lease, wd, 'waiting_capacity', True, 'worker stopping', 5)
         res_p, err_p = wd / 'result.json', wd / 'error.json'
+        if rc == 0 and phase == 'komnaty' and (wd / KOMNATY_EKRAN).exists():
+            return self.send_komnaty(lease, wd)
         if rc == 0 and res_p.exists():
             res = json.loads(res_p.read_text())
             last = None
             if (res.get('source') or {}).get('preview'):   # картинка чертежа — до версий страницы, которые на неё ссылаются
                 self.send_source(jid, wd)
+            if etazhi:                                # план агента — для «Посмотреть в 3D» (planwalk) на странице итога
+                self.send_plan(jid, wd)
             if self.cfg.furnish or etazhi:           # стены готовы → версии страницы по очереди (`conveyor.py`), `done` — последним; etazhi — только стены
                 cv = conveyor.Conveyor(self, lease, wd, hb, res_p)
                 end = cv.run() if self.cfg.furnish else cv.walls_only()
@@ -657,6 +700,81 @@ class Worker:
         st = self._post(f'/api/trial/worker/{jid}/source', {'id': jid, 'webp': base64.b64encode(data).decode('ascii')}, tries=3)
         log(f'{jid}: превью чертежа {len(data)} Б → {st}')
         return st == 200
+
+    @staticmethod
+    def plan_file(wd: Path, jid: str) -> Path:
+        """План агента задания (`<задание>/etazhi/run/<sid>/opus/plan-clean.json`, где `try_etazhi.Ctx.opus`)."""
+        return wd / 'etazhi' / 'run' / try_trace.sid_of(jid) / 'opus' / 'plan-clean.json'
+
+    def send_plan(self, jid: str, wd: Path) -> bool:
+        """План агента → прод `POST …/<id>/plan` (Bearer) — кнопка «Посмотреть в 3D» (planwalk) на Э4. Тело `{id, plan}`; файла нет или он
+        больше 2 МБ — тихо пропустить (кнопки не будет); сбой — только журнал."""
+        try:
+            data = self.plan_file(wd, jid).read_bytes()
+        except OSError:
+            return False
+        if not data or len(data) > PLAN_MAX:
+            log(f'{jid}: план агента {len(data)} Б — не шлю')
+            return False
+        try:
+            plan = json.loads(data)
+        except ValueError:
+            log(f'{jid}: план агента — не JSON, не шлю')
+            return False
+        st = self._post(f'/api/trial/worker/{jid}/plan', {'id': jid, 'plan': plan}, tries=3)
+        log(f'{jid}: план агента {len(data)} Б → {st}')
+        return st == 200
+
+    def send_komnaty(self, lease: dict, wd: Path) -> None:
+        """Таблица комнат готова (фаза `komnaty`) → прод: задание ЖДЁТ «Далее» (аренда снимается, попытка не тратится). Сбой — задание в
+        очередь заново (`internal`, повторяемый): таблицу соберёт следующая попытка по лежащим ответам читателей."""
+        jid = lease['id']
+        try:
+            doc = json.loads((wd / KOMNATY_EKRAN).read_text(encoding='utf-8'))
+        except (OSError, ValueError) as e:
+            return self.fail(lease, wd, 'pipeline_error', False, f'komnaty-ekran: {e}')
+        st = self._post('/api/trial/worker/komnaty', {**lease, 'doc': doc, 'spentUsd': self.spent(wd)})
+        if st == 200:
+            self.streak = 0
+            self.done.append((jid, 'komnaty'))
+            log(f'{jid}: таблица комнат на экране — ждём «Далее»')
+        elif st == 409:
+            self.done.append((jid, 'lost'))
+            log(f'{jid}: таблица не принята — аренда потеряна')
+        elif st in (413, 422):
+            self.fail(lease, wd, 'pipeline_error', False, f'komnaty rejected {st}')
+        else:
+            self.fail(lease, wd, 'internal', True, f'komnaty http {st}')
+
+    def flush_trace(self, lease: dict, ok: bool, error: str | None = None) -> int | None:
+        """Шаги задания (вызовы моделей, `try_trace.collect`; шаг = вызов) → `POST /api/trial/worker/trace` под ТЕКУЩЕЙ арендой — до result/fail
+        (после них аренда закрыта). Отказы без вызова, правки руками, вердикт сторожа, путь фактуры — в meta прогона. Копия фактуры за пределы
+        24 ч — `try_trace.faktura`. Один раз на задание; сбой — только журнал: задание от записи шагов не зависит. → номер прогона или None."""
+        tf, self.trace_for = getattr(self, 'trace_for', None), None
+        if not tf or tf[0]['id'] != lease['id']:
+            return None
+        _, wd, phase = tf
+        jid = lease['id']
+        try:
+            steps = try_trace.collect(wd, jid)
+            meta = {'phase': phase, 'faktura': try_trace.faktura(wd, jid, steps), 'otkazy': try_trace.otkazy(wd, jid),
+                    'snap': self.cfg.etazhi_snap or None}
+            pr = wd / 'komnaty-pravki.json'
+            if pr.is_file():
+                meta['pravki'] = json.loads(pr.read_text(encoding='utf-8'))
+            try:
+                e = json.loads((wd / 'result.json').read_text(encoding='utf-8')).get('etazhi') or {}
+            except (OSError, ValueError):
+                e = {}
+            meta.update({k: e[k] for k in ('verdict', 'verdictText', 'snapshot') if k in e})
+            body = try_trace.fit_body({**lease, 'status': 'ok' if ok else 'error', 'error': (error or '')[:2000] or None, 'steps': steps, 'meta': meta})
+            st, resp = self.post_json('/api/trial/worker/trace', body, tries=3)
+            seq = (resp or {}).get('seq') if st == 200 else None
+            log(f'{jid}: запись шагов ({len(steps)}) → {st}{f", прогон {seq}" if seq else ""}; фактура {meta["faktura"]}')
+            return seq
+        except Exception as e:  # noqa: BLE001 — запись шагов не роняет задание
+            log(f'{jid}: запись шагов — {type(e).__name__}: {e}')
+            return None
 
     # ── пересборка «Обустроить» (план agent-trial-08, Р1; T-20261109-27) ──
     def process_rebuild(self, rb: dict) -> None:
@@ -752,6 +870,7 @@ class Worker:
         self.done.append((lease['id'], f'fail:{code}:{st}'))
 
     def result(self, lease: dict, wd: Path, res: dict) -> bool:
+        self.flush_trace(lease, True)
         body = {**lease, 'result': res, 'spentUsd': self.spent(wd)}
         st = self._post('/api/trial/worker/result', body)
         if st == 200:
@@ -782,7 +901,8 @@ class Worker:
             if d.is_symlink() or not d.is_dir():
                 continue
             if TOKEN_RE.match(d.name):
-                keep = self.cfg.keep_hours * 3600
+                # задание ждёт «Далее» на экране таблицы (С1) — папку с ответами читателей держим, пока на проде жив файл задания
+                keep = KOMNATY_KEEP_DAYS * 86400 if _waits_next(d) else self.cfg.keep_hours * 3600
             elif d.name == 'vlm-cache':
                 for v in d.iterdir():
                     if v.is_dir() and not v.is_symlink() and now - _newest(v) > self.cfg.vlm_keep_days * 86400:
@@ -797,6 +917,12 @@ class Worker:
         if gone:
             log(f'уборка: удалено папок {len(gone)}')
         return gone
+
+
+def _waits_next(d: Path) -> bool:
+    """В папке задания есть попытка с экраном таблицы и без итога — задание ждёт «Далее» (С1)."""
+    return any(a.is_dir() and not a.is_symlink() and (a / KOMNATY_EKRAN).is_file() and not (a / 'result.json').exists()
+               and not (a / 'error.json').exists() for a in d.glob('a*'))
 
 
 def _newest(d: Path) -> float:

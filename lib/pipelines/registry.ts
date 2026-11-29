@@ -42,6 +42,19 @@ export const PIPELINES: Record<string, PipelineDef> = {
       { name: "ideas", kind: "text", provider: "gemini", promptId: "ideas" },
     ],
   },
+  // /try путём Этажей (план try-skvoznoy-02, С1): шаги пишет воркер DEV выгрузкой в конце задания (`lib/trial/repo-trace.ts`), не рекордер.
+  // Шаг = вызов модели; разбор слов человека — только если код `listing.py` разобрал не всё; агент — по подписке ($0).
+  "try-etazhi": {
+    id: "try-etazhi",
+    version: "s1",
+    title: "/try: подписи листа → таблица комнат (Э2, «Далее») → агент Этажей → сторож",
+    steps: [
+      { name: "try_labels5", kind: "vision", provider: "vercel-gateway", promptId: "labels5" },
+      { name: "try_labels6", kind: "vision", provider: "vercel-gateway", promptId: "labels6-try" },
+      { name: "try_razbor_teksta", kind: "text", provider: "vercel-gateway", promptId: "razbor" },
+      { name: "try_agent", kind: "vision", provider: "claude-subscription", promptId: "etazhi-agent" },
+    ],
+  },
 };
 
 export function getPipeline(id: string = DEFAULT_PIPELINE): PipelineDef {

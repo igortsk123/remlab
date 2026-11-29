@@ -12,7 +12,8 @@ TG 1965: безымянная — «Помещение N») + строка «О�
 OCR листа (TG 1997) — только подсветка: значение не меняет и не стирает; число «с плана», которого нет в OCR (лист + повороты 90°/270°, TG 1997а),
 — жёлтое `ne_v_ocr`, если его не подтверждает арифметика (длина × ширина = площадь строки; сумма площадей = общая — TG 2000) и лист не «нечёткий»
 (OCR почти ничего не видит — флаг листа `nechyotkij` и строка над таблицей вместо подсветки, TG 1997б).
-Журнал правок руками — `pravki` (было → стало, время): вход `--edits`, экрана нет. Пороги — `komnaty_rules.json` (с `_why`).
+Журнал правок руками — `pravki` (было → стало, время): вход `--edits` / `<задание>/komnaty-pravki.json` с экрана Э2 (`ekran` — документ экрана,
+план try-skvoznoy-02). Пороги и слова — `komnaty_rules.json` (с `_why`).
 
   python tools/floorplan/komnaty_tablica.py list --labels5 L6.json --sheet лист.png [--person-file …] [--person-parsed razbor.json] [--edits pravki.json]
                                                 [--listing-file …] [--ocr-cache …] --out komnaty.json
@@ -858,6 +859,44 @@ def vydumano(tab: dict, lines: list | None, R: dict | None = None) -> list:
         if not v_ocr(c, O):
             bad.append({'komnata': name, 'pole': pole, 'tekst': pl.get('tekst')})
     return bad
+
+
+EKRAN_V = 1
+
+
+def _ekran_kletka(k: dict | None, R: dict) -> dict:
+    """Клетка экрана Э2: число, жёлтая ли и почему (бытовыми словами `zhyoltoe_teksty`), откуда. Подробности (OCR, свидетель) — только в komnaty.json."""
+    k = k or {}
+    v = k.get('znach')
+    v = round(float(v), 4) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+    zh = k.get('zhyoltoe')
+    why = None
+    if zh:
+        t = (R.get('zhyoltoe_teksty') or {}).get(zh) or 'проверьте'
+        why = t.replace('{na_plane}', str(k.get('na_plane') or (k.get('plan') or {}).get('tekst') or '?')).replace('{citata}', str(k.get('citata') or '')[:120])
+    return {'v': v, 'yellow': bool(zh), 'why': why, 'src': k.get('src')}
+
+
+def ekran(tab: dict | None, R: dict | None = None) -> dict:
+    """Таблица комнат → документ экрана Э2 (`contracts/trial.ts:trialKomnatyDoc`, v=1): заголовок и столбцы по TG 1965, строка на комнату
+    (`n` — номер строки таблицы, им же адресуется правка руками), общая — всегда жёлтая, переспросы строкой, «План нечёткий» над таблицей.
+    Все слова — из правил (`komnaty_rules.json`); страница только рисует. Таблицы нет (подписи не прочитаны) — пустой экран с `empty`."""
+    R = R or rules()
+    tab = tab or {}
+    stroki = tab.get('stroki') or []
+    obsh = tab.get('obshchaya') or {}
+    zh = obsh.get('zhilaya') or {}
+    total = {'name': str(obsh.get('nazvanie') or R.get('obshchaya_nazvanie') or 'Общая площадь'), 'cell': _ekran_kletka(obsh.get('ploshchad'), R),
+             'living': zh.get('znach') if isinstance(zh.get('znach'), (int, float)) else None}
+    if tab:
+        total['cell']['yellow'] = True                                   # общая — жёлтая всегда (TG 1984)
+        total['cell']['why'] = total['cell']['why'] or (R.get('zhyoltoe_teksty') or {}).get(ZH_OBSH)
+    return {'v': EKRAN_V, 'title': [str(x) for x in (tab.get('zagolovok') or R.get('zagolovok') or [])],
+            'cols': [str(x) for x in (tab.get('stolbcy') or R.get('stolbcy') or [])][:4],
+            'note': tab.get('nad_tablicey') or None, 'empty': None if stroki else R.get('ekran_pusto'),
+            'rows': [{'n': int(r['nomer']), 'name': str(r.get('nazvanie') or ''), 'outside': bool(r.get('ulica')),
+                      'cells': {p: _ekran_kletka(r.get(p), R) for p in POLYA}} for r in stroki],
+            'total': total, 'asks': [str(p.get('tekst')) for p in tab.get('pereprosy') or [] if p.get('tekst')]}
 
 
 def _json_file(p):
