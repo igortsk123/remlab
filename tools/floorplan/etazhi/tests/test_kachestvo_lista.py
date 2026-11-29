@@ -122,11 +122,11 @@ check('−контроль: порог угла 30° — «косо» на 8° �
 off = copy.deepcopy(RULES)
 off['flags']['small_sheet']['enabled'] = False
 check('−контроль: флаг выключен (enabled=false) — молчит', 'small_sheet' not in {x['key'] for x in K.flags(dH['features'], off)})
-check('граница: один мягкий флаг (фото бумаги) → «граница», не «плохой»', K.verdict(dict(f0, bg_range=0.7), RULES)['verdict'] == 'граница')
-check('два мягких флага (под углом + фото бумаги) → «плохой», главная причина одна', (lambda d: d['verdict'] == 'плохой' and d['main'] in ('под углом', 'фото бумаги'))(
-    K.verdict(dict(f0, persp=3.5, bg_range=0.7), RULES)))
+check('граница: один мягкий флаг (тонкий штрих) → «граница», не «плохой»', K.verdict(dict(f0, stroke=4.0), RULES)['verdict'] == 'граница')
+check('два мягких флага (под углом + тонкий штрих) → «плохой», главная причина одна', (lambda d: d['verdict'] == 'плохой' and d['main'] == 'под углом')(
+    K.verdict(dict(f0, persp=3.5, stroke=4.0), RULES)))
 check('обрезан — справка (композиция, не резкость): сам лист плохим не делает', (lambda d: d['verdict'] == 'хороший' and d['flags'] and all(x['kind'] == 'info' for x in d['flags']))(K.verdict(dict(f0, edge_run=0.9), RULES)))
-check('жёсткий флаг один (сильное размытие) → «плохой»', K.verdict(dict(f0, edge_w_px=4.0, blur_ratio=1.5), RULES)['verdict'] == 'плохой')
+check('жёсткий флаг один (сильное размытие) → «плохой»', K.verdict(dict(f0, edge_w=4.0, blur_ratio=1.5), RULES)['verdict'] == 'плохой')
 
 # ред.3 (линейка — разметка владельца): флаги ред.1 возвращены, «лист мелкий» и «почти нет знаков» — справка
 check('перспектива ≥ 7° (порог «снято под углом» подобран по A) → жёсткий флаг → «плохой»', K.verdict(dict(f0, persp=8.0), RULES)['verdict'] == 'плохой')
@@ -154,7 +154,7 @@ check('−контроль: знаки 5,5, но сторона 900 → не «�
 check('−контроль: сторона 450, знаки 5,5, но знаков меньше 20 (не судим) → без «заведомо»', 'small_certain' not in {x['key'] for x in K.verdict(dict(f0, short_side=450, glyph_h=5.5, n_glyphs=12), RULES)['flags']})
 
 # одна главная причина; зависимые от размытия гасятся
-dm = K.verdict(dict(f0, edge_w_px=4.0, blur_ratio=1.5, n_big=3, second_share=0.4, main_share=0.5), RULES)
+dm = K.verdict(dict(f0, edge_w=4.0, blur_ratio=1.5, n_big=3, second_share=0.4, main_share=0.5), RULES)
 km = {x['key'] for x in dm['flags']}
 check('размыто: «не один план» и «чернила вне главного» погашены, главная — «размыто»', dm['verdict'] == 'плохой' and dm['main'] == 'размыто' and not (km & {'multi_plan', 'ink_outside'}), '%s %s' % (dm['main'], sorted(km)))
 dn = K.verdict(dict(f0, n_big=3, second_share=0.4, main_share=0.5), RULES)
@@ -338,6 +338,110 @@ with tempfile.TemporaryDirectory() as td:
     except SystemExit:
         rejected = True
     check('подбор: не тот файл A (md5) отвергнут', rejected)
+
+# ───────── ред.5 (29.11, T-kachestvo-red5, ответ советника 95): флаг «фото», виды флагов, переход в точках разбора ─────────
+def draw_sheet(S, paper=245, noise=1.5, fill=None, seed=7):
+    """тот же чертёж, что sheet(), в S раз крупнее (стены, шрифт, координаты); paper — яркость фона, fill — серая заливка комнат"""
+    rng = np.random.RandomState(seed)
+    W, H = int(1400 * S), int(960 * S)
+    img = np.full((H, W, 3), paper, np.uint8)
+    x0, y0, x1, y1 = int(150 * S), int(110 * S), int(1250 * S), int(850 * S)
+    if fill is not None:
+        cv2.rectangle(img, (x0, y0), (x1, y1), fill, -1)
+    th = max(1, int(round(8 * S)))
+    cv2.rectangle(img, (x0, y0), (x1, y1), (20, 20, 20), th)
+    for (a, b, c, d) in ((520, 110, 520, 520), (150, 520, 900, 520), (900, 110, 900, 850), (520, 520, 520, 850), (900, 600, 1250, 600)):
+        cv2.line(img, (int(a * S), int(b * S)), (int(c * S), int(d * S)), (20, 20, 20), th)
+    k = 0
+    for (cx, cy) in ((200, 260), (580, 260), (950, 260), (200, 680), (580, 680), (960, 700), (960, 400), (300, 150), (700, 150), (1050, 150)):
+        cv2.putText(img, '%d.%d' % (12 + k, 3 + k), (int(cx * S), int(cy * S)), cv2.FONT_HERSHEY_SIMPLEX, 0.9 * S, (20, 20, 20), max(1, int(round(2 * S))), cv2.LINE_AA)
+        k += 1
+    if noise:
+        img = np.clip(img.astype(np.float32) + rng.normal(0, noise, img.shape), 0, 255).astype(np.uint8)
+    return img
+
+
+def photo_of(img):
+    return K.classify_image(img, RULES)['features']['photo_score']
+
+
+check('ред.5: признаки «фото» у чистого листа посчитаны (top1, white_share, photo_score), сумма большая', all(f0[c] is not None for c in ('top1', 'white_share', 'photo_score')) and f0['photo_score'] >= 0.6 and 'photo' not in k0,
+      'top1 %s, белого %s, сумма %s' % (f0['top1'], f0['white_share'], f0['photo_score']))
+check('ред.5: три новых числа и переход в точках разбора — в столбцах таблицы', all(c in K.FEATURE_COLS for c in ('top1', 'white_share', 'photo_score', 'edge_w')))
+white = draw_sheet(1.0, paper=255, noise=0)
+q30 = cv2.imdecode(cv2.imencode('.jpg', white, [cv2.IMWRITE_JPEG_QUALITY, 30])[1], cv2.IMREAD_COLOR)
+dQ, kQ = keys(q30)
+check('ред.5: белый лист с чёрными линиями, JPEG q=30 → не фото', 'photo' not in kQ and dQ['features']['photo_score'] >= 0.6, 'сумма %s; %s' % (dQ['features']['photo_score'], sorted(kQ)))
+q30n = cv2.imdecode(cv2.imencode('.jpg', base, [cv2.IMWRITE_JPEG_QUALITY, 30])[1], cv2.IMREAD_COLOR)
+check('ред.5: тот же чертёж с шумом бумаги, JPEG q=30 → не фото', 'photo' not in keys(q30n)[1], 'сумма %s' % photo_of(q30n))
+ph_rng = np.random.RandomState(11)
+yy2, xx2 = np.mgrid[0:960, 0:1400]
+fotoish = np.clip(base.astype(np.float32) - (30.0 * xx2 / 1400.0)[..., None] + ph_rng.normal(0, 2.0, base.shape), 0, 255).astype(np.uint8)
+dF, kF = keys(fotoish)
+check('ред.5: тот же лист с плавным перепадом на 30 уровней и шумом σ=2 → фото (флаг photo, жёсткий, «плохой», главная «фото»)',
+      'photo' in kF and dF['verdict'] == 'плохой' and dF['main'] == 'фото' and [x['kind'] for x in dF['flags'] if x['key'] == 'photo'] == ['hard'],
+      'сумма %s; %s; %s' % (dF['features']['photo_score'], sorted(kF), dF['main']))
+gray_fill = draw_sheet(1.0, paper=255, noise=0, fill=(190, 190, 190))
+dGf, kGf = keys(gray_fill)
+check('ред.5: серая ровная заливка комнат → не фото', 'photo' not in kGf, 'сумма %s' % dGf['features']['photo_score'])
+blue = draw_sheet(1.0, paper=255, noise=0)
+blue = np.where(blue > 200, np.array([235, 200, 150], np.uint8), blue).astype(np.uint8)       # голубая подложка (BGR), белого нет совсем
+dBl, kBl = keys(blue)
+check('ред.5: голубая подложка без белого → не фото (одна плоская заливка: top1 высокий)', 'photo' not in kBl and dBl['features']['white_share'] < 0.05 and dBl['features']['top1'] > 0.6,
+      'top1 %s, белого %s' % (dBl['features']['top1'], dBl['features']['white_share']))
+# −контроль: чертёж с широкой тёмной рамкой — неровный фон (photo_bg срабатывает, но это только справка), а фото — нет
+framed = cv2.copyMakeBorder(white[110:850, 150:1250], 160, 160, 160, 160, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+framed[:200, :] = 90
+framed[-200:, :] = 90
+dFr, kFr = keys(framed)
+check('ред.5 −контроль: чистый чертёж с широкой тёмной рамкой: photo_bg срабатывает (справка), photo — нет, лист «хороший»',
+      'photo_bg' in kFr and 'photo' not in kFr and dFr['verdict'] == 'хороший' and all(x['kind'] == 'info' for x in dFr['flags'] if x['key'] == 'photo_bg'),
+      '%s; bg_range %s; сумма %s; %s' % (sorted(kFr), dFr['features']['bg_range'], dFr['features']['photo_score'], dFr['verdict']))
+tiny = np.full((30, 30, 3), 255, np.uint8)
+dTn = K.classify_image(tiny, RULES)
+check('ред.5: фона меньше 1000 точек — признак не считается (None), флага «фото» нет', dTn['features']['photo_score'] is None and 'photo' not in {x['key'] for x in dTn['flags']})
+
+# виды флагов и пороги ред.5
+KINDS5 = {'photo': 'hard', 'not_drawing': 'hard', 'perspective_strong': 'hard', 'small_certain': 'hard', 'blur_strong': 'hard',
+          'perspective': 'soft', 'small_text': 'soft', 'blur': 'soft', 'thin_stroke': 'soft', 'skew': 'soft', 'skew_strong': 'soft',
+          'photo_bg': 'info', 'no_text': 'info', 'no_digits': 'info', 'cut': 'info', 'multi_plan': 'info', 'ink_outside': 'info', 'small_sheet': 'info'}
+check('ред.5: виды флагов — по таблице ❓4 ответа 95', all(RULES['flags'][k]['kind'] == v for k, v in KINDS5.items()), str({k: RULES['flags'][k]['kind'] for k in KINDS5 if RULES['flags'][k]['kind'] != KINDS5[k]}))
+check('ред.5: порог «фото» 0,30; пороги перспективы, мелкого текста, блеклости фона не двигались',
+      RULES['flags']['photo']['max_score'] == 0.30 and RULES['flags']['perspective']['min_worst'] == 3.0 and RULES['flags']['small_text']['min_glyph_h'] == 7.0 and RULES['flags']['photo_bg']['min_bg_range'] == 0.5
+      and RULES['flags']['blur']['min_edge_w'] == 2.2 and RULES['flags']['blur_strong']['min_edge_w'] == 3.25)
+check('ред.5: порядок главной причины: not_drawing → photo → blur_strong → …', RULES['main_order'][:3] == ['not_drawing', 'photo', 'blur_strong'] and RULES['groups']['photo'] == 'фото')
+check('ред.5: photo_score 0,29 → фото, 0,31 → нет, 0,30 → нет (порог строгий «<»)', ['photo' in {x['key'] for x in K.flags(dict(f0, photo_score=s), RULES)} for s in (0.29, 0.31, 0.30)] == [True, False, False])
+check('ред.5: признак не посчитан (None) → флага нет', 'photo' not in {x['key'] for x in K.flags(dict(f0, photo_score=None), RULES)})
+check('ред.5: один флаг «фото» без других → «плохой», причина словом владельца «фото», пометка «предварительно»',
+      (lambda d: d['verdict'] == 'плохой' and d['main'] == 'фото' and d['note'] == 'плохой по виду — предварительно' and [x['key'] for x in d['flags']] == ['photo'])(K.verdict(dict(f0, photo_score=0.1), RULES)))
+check('ред.5: «фото» + «не чертёж» → главная «не чертёж» (3D-рендер подписан как не чертёж, не как фото)',
+      K.verdict(dict(f0, photo_score=0.1, tex_share=0.1, bg_range=0.6, tone_share=0.5), RULES)['main'] == 'не чертёж')
+check('ред.5: «фото» + «размыто сильно» → главная «фото»', K.verdict(dict(f0, photo_score=0.1, edge_w=4.0, blur_ratio=1.5), RULES)['main'] == 'фото')
+check('ред.5: фото бумаги по bg_range 0,7 (прежний photo_bg) — справка: лист «хороший», в причине «справка:»', (lambda d: d['verdict'] == 'хороший' and 'справка: фото бумаги' in d['reasons'])(K.verdict(dict(f0, bg_range=0.7), RULES)))
+check('ред.5: перспектива 3,5° и мелкий текст — по одному «граница» (мягкие), вдвоём «плохой»',
+      K.verdict(dict(f0, persp=3.5), RULES)['verdict'] == 'граница' and K.verdict(dict(f0, glyph_h=5.0, n_glyphs=40), RULES)['verdict'] == 'граница'
+      and K.verdict(dict(f0, persp=3.5, glyph_h=5.0, n_glyphs=40), RULES)['verdict'] == 'плохой')
+soft_photo = copy.deepcopy(RULES)
+soft_photo['flags']['photo']['kind'] = 'soft'
+check('ред.5 −контроль: при мягком виде «фото» тот же лист — «граница»; при жёстком — «плохой»', K.verdict(dict(f0, photo_score=0.1), soft_photo)['verdict'] == 'граница' and K.verdict(dict(f0, photo_score=0.1), RULES)['verdict'] == 'плохой')
+weak_photo = copy.deepcopy(RULES)
+weak_photo['flags']['photo']['max_score'] = 0.05
+check('ред.5 −контроль: порог «фото» ослаблен до 0,05 — лист с суммой 0,1 не фото', 'photo' not in {x['key'] for x in K.flags(dict(f0, photo_score=0.1), weak_photo)})
+
+# переход чернил — в точках разбора (ответ 95 ❓3): резкий лист длиннее ~3700 точек — не «размыто»; тот же размытый — «сильно размыто»
+big = draw_sheet(2.86, paper=255, noise=0)
+dBg, kBg = keys(big)
+check('ред.5: резкий план 4000 точек → ни «размыто», ни «сильно размыто» (масштаб 0,6 не раздувает «пол» меры)', not (kBg & {'blur', 'blur_strong'}) and dBg['features']['scale'] < 0.7,
+      'сторона %s, масштаб %s, переход %s (в исходнике %s)' % (max(dBg['features']['w'], dBg['features']['h']), dBg['features']['scale'], dBg['features']['edge_w'], dBg['features']['edge_w_px']))
+dBb, kBb = keys(cv2.GaussianBlur(big, (0, 0), 3.5))
+check('ред.5: тот же план 4000 точек, размытый σ=3,5 → «сильно размыто»', 'blur_strong' in kBb and dBb['verdict'] == 'плохой', 'переход %s; %s' % (dBb['features']['edge_w'], sorted(kBb)))
+check('ред.5: переход считается по edge_w (2,04 точки разбора; в исходнике 3,27) → без флага; −контроль: тот же edge_w_px без edge_w прежним порогом дал бы флаг',
+      not ({'blur', 'blur_strong'} & {x['key'] for x in K.flags(dict(f0, edge_w=2.04, edge_w_px=3.27, blur_ratio=1.0), RULES)}) and 'blur_strong' in {x['key'] for x in K.flags(dict(f0, edge_w=3.3, edge_w_px=2.0, blur_ratio=1.0), RULES)})
+
+# md5 правил ред.5: правка видов/порогов без осознанной смены этой суммы (и без новой страницы глазам владельца) — красный
+RULES_MD5_RED5 = 'db87efa57dd5d383fe8a6f686a95df24'
+_md5 = hashlib.md5(open(K.RULES_PATH, 'rb').read()).hexdigest()
+check('md5 правил ред.5 (rules/kachestvo-lista.json) = %s' % RULES_MD5_RED5, _md5 == RULES_MD5_RED5, _md5)
 
 print('\nИТОГО: %d проверок, красных %d' % (n, len(fails)))
 sys.exit(1 if fails else 0)

@@ -4,6 +4,8 @@
 Плохой лист (ред.3, слова владельца: «хороший — если линии чёткие; плохой — если это фотография или линии не особо чёткие»): размыто, штрих тонкий, знаки мелкие,
 фото бумаги, не чертёж (фото/рендер), повёрнут, под углом. Нет подписей, мебель, несколько планов, лист мелкий по размеру, обрезан — справка, листа плохим не делают. Это НЕ «нейросеть ошиблась» (вторая мерка — счёт полезности, п.6 otvet-72).
 Ответ — не балл, а флаги с причиной словами и числом. «Плохой» = любой ЖЁСТКИЙ флаг или два МЯГКИХ. Пороги — rules/kachestvo-lista.json (у каждого «откуда»).
+Ред.5 (29.11, слово владельца TG 2194/2199: «отличать фото от не фото; фото — плохой план»; ответ советника 95): новый жёсткий флаг `photo` по признаку «доля ровного/белого фона»
+(photo_features: top1 + white_share < 0,30); photo_bg — справка; perspective и small_text — снова мягкие; blur/blur_strong меряются в точках разбора (edge_w); главная причина — not_drawing → photo → ….
 
   python kachestvo_lista.py features <картинка>             → признаки и вердикт одного листа
   python kachestvo_lista.py run <index.csv> <out.tsv> [--zamorozheno <папка>] [--podpisi <tsv: лист, подписей>]  → таблица по всем листам индекса (только чтение картинок);
@@ -109,6 +111,27 @@ def bg_median(gray):
     return float(np.median(gray)) / 255.0
 
 
+PHOTO_MIN_BG_PX = 1000     # фона (вдали от чернил) меньше этого — признак «фото» не считается, флага нет
+
+
+def photo_features(gray, bg0):
+    """Признак «фото» (ред.5, ответ советника 95): у цифрового плана фон — один ровный цвет (чаще чисто белый), у фото бумаги — «каша» из десятков оттенков и до чисто белого не доходит.
+    Фон = пиксели дальше 3 точек от чернил (расширение 7×7); по их гистограмме серого (256 корзин): top1 — доля главного оттенка, white_share — доля ≥ 245;
+    photo_score = top1 + white_share (цифровой план 0,4…1,0; фото 0,02…0,17). gray — серый после сжатия и среза чёрных полей, bg0 — закрытие gray без сглаживания.
+    → {top1, white_share, photo_score}; фона < PHOTO_MIN_BG_PX точек → все три None."""
+    gf = gray.astype(np.float32)
+    bgf = bg0.astype(np.float32)
+    ink = (bgf - gf) > np.maximum(40.0, 0.25 * bgf)
+    near_ink = cv2.dilate(ink.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    vals = gray[~near_ink]
+    if vals.size <= PHOTO_MIN_BG_PX:
+        return {'top1': None, 'white_share': None, 'photo_score': None}
+    hist = np.bincount(vals.ravel(), minlength=256).astype(np.float64)
+    top1 = float(hist.max() / hist.sum())
+    white = float((vals >= 245).mean())
+    return {'top1': round(top1, 4), 'white_share': round(white, 4), 'photo_score': round(top1 + white, 4)}
+
+
 def features(bgr, strip=None, invert_below=None):
     """→ dict признаков листа (числа). bgr — картинка как есть (uint8, 3 канала). strip — настройки среза чёрных полей (rules.border_strip); None — не срезать.
     invert_below — порог яркости фона (rules.flags.inverse.max_bg_median): если задан и фон листа темнее — лист ОБРАЩАЕТСЯ (255 − x) до расчёта чернил;
@@ -132,12 +155,13 @@ def features(bgr, strip=None, invert_below=None):
 
     # фон: закрытие по большому ядру убирает тёмные чернила, остаётся «бумага» с её тенями
     k = max(15, int(0.03 * long_)) | 1
-    bg = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    bg = cv2.GaussianBlur(bg, (0, 0), k / 2.0).astype(np.float32)
+    bg0 = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))      # закрытие без сглаживания — для признака «фото» (ред.5)
+    bg = cv2.GaussianBlur(bg0, (0, 0), k / 2.0).astype(np.float32)
     diff = bg - gray.astype(np.float32)
     ink = (diff > np.maximum(40.0, 0.25 * bg)).astype(np.uint8)
     n_ink = int(ink.sum())
     f['ink_share'] = round(n_ink / float(h * w), 4)
+    f.update(photo_features(gray, bg0))
 
     # неровный фон (фото бумаги, а не скан): разброс «бумаги» по листу, p95−p5 к медиане; тот же фон — оттенок
     small = cv2.resize(bg, (64, max(8, int(64.0 * h / w))), interpolation=cv2.INTER_AREA)
@@ -268,11 +292,16 @@ def flags(f, rules, n_labels=None):
         add('small_text', 'текст мелкий: знаки %s точек высотой (нужно ≥ %s)' % (_fmt(f['glyph_h']), _fmt(r['small_text']['min_glyph_h'])))
     if f['stroke'] and f['stroke'] < r['thin_stroke']['min_stroke']:
         add('thin_stroke', 'стены тонкие: штрих %s точки (нужно ≥ %s)' % (_fmt(f['stroke']), _fmt(r['thin_stroke']['min_stroke'])))
-    if f['edge_w_px'] >= r['blur_strong']['min_edge_w_px']:
-        add('blur_strong', 'сильно размыто: переход чернил %s точки (допустимо < %s)' % (_fmt(f['edge_w_px']), _fmt(r['blur_strong']['min_edge_w_px'])))
-    elif f['edge_w_px'] > r['blur']['min_edge_w_px'] and f['blur_ratio'] > r['blur']['min_blur_ratio']:
+    if f.get('photo_score') is not None and f['photo_score'] < r['photo']['max_score']:       # ред.5: фото — жёсткий флаг (слово владельца TG 2199), словом владельца «фото»
+        add('photo', 'фото: ровного цвета и чисто белого фона почти нет — %s%% фона (у цифрового плана больше %s%%)' % (
+            _fmt(round(100 * f['photo_score'], 1)), _fmt(round(100 * r['photo']['max_score']))))
+    # ред.5 (ответ 95, ❓3): переход чернил сравниваем в точках РАЗБОРА (edge_w), а не пересчитанный в точки исходника (edge_w_px = edge_w / масштаб):
+    # у резкого края переход ≈ 2 точки разбора (нижний предел меры), деление на масштаб < 1 превращало его в «сильно размыто» на любом резком листе длиннее ~3700 точек
+    if f['edge_w'] >= r['blur_strong']['min_edge_w']:
+        add('blur_strong', 'сильно размыто: переход чернил %s точки (допустимо < %s)' % (_fmt(f['edge_w']), _fmt(r['blur_strong']['min_edge_w'])))
+    elif f['edge_w'] > r['blur']['min_edge_w'] and f['blur_ratio'] > r['blur']['min_blur_ratio']:
         add('blur', 'немного размыто: переход чернил %s точки, %s толщины штриха (допустимо ≤ %s и ≤ %s)' % (
-            _fmt(f['edge_w_px']), _fmt(f['blur_ratio']), _fmt(r['blur']['min_edge_w_px']), _fmt(r['blur']['min_blur_ratio'])))
+            _fmt(f['edge_w']), _fmt(f['blur_ratio']), _fmt(r['blur']['min_edge_w']), _fmt(r['blur']['min_blur_ratio'])))
     in_range = f['skew_deg'] is not None and f['skew_deg'] <= r['skew']['max_deg']        # > 30° — не доворот, а «план под 45°» (как у cleanup.DESKEW_MAX): угол неопределён, не флагуем
     if in_range and f['skew_deg'] >= r['skew_strong']['min_deg']:
         add('skew_strong', 'лист повёрнут: главные линии идут под %s° к осям (ровно — меньше %s°), нужен доворот' % (_fmt(f['skew_deg']), _fmt(r['skew_strong']['min_deg'])))
@@ -407,7 +436,8 @@ def sheet_name(row):
 
 
 FEATURE_COLS = ['short_side', 'n_glyphs', 'glyph_h', 'stroke', 'edge_w_px', 'blur_ratio', 'skew_deg', 'persp', 'bg_range', 'paper_sat',
-                'edge_run', 'margin', 'main_share', 'second_share', 'n_big', 'sat_share', 'tex_share', 'tone_share', 'ink_share']
+                'edge_run', 'margin', 'main_share', 'second_share', 'n_big', 'sat_share', 'tex_share', 'tone_share', 'ink_share',
+                'edge_w', 'top1', 'white_share', 'photo_score']          # ред.5: + переход в точках разбора, признак «фото» (три числа)
 COLS = ['лист', 'вердикт', 'причины', 'старая_метка', 'вид_листа', 'флаги', 'заморожен'] + FEATURE_COLS + ['главная', 'пометка']   # ред.2: + главная причина, пометка
 
 
