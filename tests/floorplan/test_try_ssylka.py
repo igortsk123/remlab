@@ -239,12 +239,142 @@ def test_state_shared_between_slots(tmp_path):
     assert net.calls[1][0] - net.calls[0][0] >= ts.GAP_SERVER
 
 
+# ---------- загрузка /try: файл ИЛИ ссылка, или оба (TG 2089) ----------
+JPEG = b'\xff\xd8\xff\xe0' + b'J' * 5000                       # «картинка плана из объявления» (в тесте — заглушка с настоящей сигнатурой)
+FILE_BYTES = b'\x89PNG\r\n\x1a\n' + b'F' * 4000                 # «файл человека»
+
+
+@pytest.fixture
+def user_file(tmp_path):
+    p = tmp_path / 'upload' / 'moi-list.png'
+    p.parent.mkdir()
+    p.write_bytes(FILE_BYTES)
+    return p
+
+
+def test_input_link_only_listing_plan_becomes_sheet(tmp_path):
+    """(а) только ссылка: картинка плана объявления = ЛИСТ; поля объявления отданы."""
+    slot, _, net = make_slot(tmp_path, [page(KAZAN), JPEG])
+    r = ts.prepare_input(URL, None, tmp_path / 'work', slot)
+    assert r['case'] == 'link_only' and r['status'] == 'ok' and r['message'] is None and r['warnings'] == []
+    assert r['sheet']['source'] == 'listing_plan' and Path(r['sheet']['path']).read_bytes() == JPEG
+    assert r['sheet']['path'].endswith('listing-plan/kazan-14434035.jpeg')
+    assert r['listing_fields']['total_area'] == 102.0 and (r['listing_fields']['plan_w'], r['listing_fields']['plan_h']) == (1309, 910)
+    assert r['link']['status'] == 'ok'
+    f = r['faktura']
+    assert f['role'] == 'sheet' and f['plan_sha256'] == r['sheet']['sha256'] and f['url'] == URL and f['obyavlenie']['total_area'] == 102.0
+    assert len(net.calls) == 2                                  # страница + картинка плана
+
+
+def test_input_file_and_link_sheet_from_file_listing_image_is_spravka(tmp_path, user_file):
+    """(б) файл + ссылка: лист из ФАЙЛА, поля из объявления, картинка объявления — справкой в фактуру (не листом)."""
+    slot, _, net = make_slot(tmp_path, [page(KAZAN), JPEG])
+    r = ts.prepare_input(URL, str(user_file), tmp_path / 'work', slot)
+    assert r['case'] == 'file_and_link' and r['status'] == 'ok' and r['warnings'] == []
+    assert r['sheet']['source'] == 'file' and r['sheet']['path'] == str(user_file)
+    assert Path(r['sheet']['path']).read_bytes() == FILE_BYTES                     # файл человека не тронут
+    assert r['listing_fields']['total_area'] == 102.0 and r['listing_fields']['kitchen_area'] == 20.0
+    f = r['faktura']
+    assert f['role'] == 'spravka' and Path(f['plan_file']).read_bytes() == JPEG and f['plan_file'] != r['sheet']['path']
+    assert f['plan_sha256'] != r['sheet']['sha256']
+    assert len(net.calls) == 2
+
+
+def test_input_file_only_no_request(tmp_path, user_file):
+    """(в) только файл — как раньше: ссылки нет, запроса к сайту нет, полей объявления нет."""
+    slot, _, net = make_slot(tmp_path, [])
+    r = ts.prepare_input(None, str(user_file), None, slot)                           # work_dir не нужен
+    assert r['case'] == 'file_only' and r['status'] == 'ok' and r['sheet']['source'] == 'file'
+    assert r['listing_fields'] is None and r['link'] is None and r['faktura'] is None and net.calls == []
+    r2 = ts.prepare_input('   ', str(user_file), None, slot)                          # пустая ссылка = нет ссылки
+    assert r2['case'] == 'file_only' and net.calls == []
+
+
+def test_input_nothing_and_missing_file(tmp_path):
+    slot, _, net = make_slot(tmp_path, [])
+    r = ts.prepare_input(None, None, None, slot)
+    assert r['case'] == 'nothing' and r['status'] == 'need_input' and 'файл или вставьте ссылку' in r['message'] and r['sheet'] is None
+    r2 = ts.prepare_input(None, str(tmp_path / 'net.png'), None, slot)
+    assert r2['status'] == 'file_missing' and r2['sheet'] is None and net.calls == []
+
+
+@pytest.mark.parametrize('body, why', [(CAPTCHA_RU, 'captcha'), (CAPTCHA_EN, 'captcha'), (b'', 'fail')])
+def test_input_link_only_failed_link_needs_file(tmp_path, body, why):
+    """Только ссылка и она не прочиталась (капча любого вида / отказ): листа нет → «загрузите файл»; повтора нет."""
+    slot, _, net = make_slot(tmp_path, [body], servers={'a': 'host-a'})
+    r = ts.prepare_input(URL, None, tmp_path / 'work', slot)
+    assert r['case'] == 'link_only' and r['status'] == 'need_file' and r['sheet'] is None and r['listing_fields'] is None
+    assert r['link']['status'] == why and 'загрузите файл' in r['message'] and len(net.calls) == 1
+
+
+def test_input_file_and_failed_link_still_reads_file(tmp_path, user_file):
+    """Файл + ссылка, а сайт просит капчу: лист из файла (ok), причина — в link и warnings; поля объявления не взяты."""
+    slot, _, net = make_slot(tmp_path, [CAPTCHA_RU], servers={'a': 'host-a'})
+    r = ts.prepare_input(URL, str(user_file), tmp_path / 'work', slot)
+    assert r['case'] == 'file_and_link' and r['status'] == 'ok' and r['sheet']['source'] == 'file'
+    assert r['listing_fields'] is None and r['faktura'] is None and r['link']['status'] == 'captcha'
+    assert len(r['warnings']) == 1 and 'лист из файла' in r['warnings'][0] and len(net.calls) == 1
+
+
+def test_input_foreign_link(tmp_path, user_file):
+    """Чужая ссылка: без запроса. С файлом — лист из файла; без файла — «эту ссылку не читаем… загрузите файл»."""
+    slot, _, net = make_slot(tmp_path, [])
+    cian = 'https://www.cian.ru/sale/flat/123456789/'
+    r = ts.prepare_input(cian, str(user_file), tmp_path / 'work', slot)
+    assert r['status'] == 'ok' and r['sheet']['source'] == 'file' and r['link']['status'] == 'foreign' and r['warnings']
+    r2 = ts.prepare_input(cian, None, tmp_path / 'work', slot)
+    assert r2['status'] == 'need_file' and r2['sheet'] is None and 'эту ссылку не читаем' in r2['message'] and net.calls == []
+
+
+def test_input_link_only_no_plan_in_listing(tmp_path):
+    """Страница прочиталась, схемы планировки в объявлении нет: листа нет → «загрузите файл», поля объявления всё равно отданы (экран предзаполнит таблицу)."""
+    html = ts.decode_page(page(KAZAN))
+    noplan = html.replace('"layouts":', '"layouts_x":').encode('utf-8')
+    assert eo.parse_listing(noplan.decode())['layouts'] == []
+    slot, _, net = make_slot(tmp_path, [noplan])
+    r = ts.prepare_input(URL, None, tmp_path / 'work', slot)
+    assert r['status'] == 'need_file' and r['sheet'] is None and 'нет схемы' in r['message']
+    assert r['listing_fields']['total_area'] == 102.0 and len(net.calls) == 1
+
+
+def test_input_link_only_plan_not_raster_or_not_downloaded(tmp_path):
+    """Схема из объявления — не растр (svg/html) или не скачалась: листом не становится."""
+    for img in (b'<svg xmlns="http://www.w3.org/2000/svg">' + b' ' * 4000, b'<html>' + b'x' * 4000, b''):
+        slot, _, _ = make_slot(tmp_path, [page(KAZAN), img])
+        r = ts.prepare_input(URL, None, tmp_path / ('w%d' % len(img)), slot)
+        assert r['status'] == 'need_file' and r['sheet'] is None and 'не скачалась' in r['message'], img[:20]
+        assert r['listing_fields']['total_area'] == 102.0 and r['faktura']['plan_file'] is None
+
+
+def test_input_file_and_link_listing_image_failure_is_warning_only(tmp_path, user_file):
+    slot, _, _ = make_slot(tmp_path, [page(KAZAN), b''])
+    r = ts.prepare_input(URL, str(user_file), tmp_path / 'work', slot)
+    assert r['status'] == 'ok' and r['sheet']['source'] == 'file' and r['listing_fields']['total_area'] == 102.0 and r['faktura']['plan_file'] is None and r['warnings']
+
+
+def test_input_work_dir_required_with_link(tmp_path):
+    slot, _, _ = make_slot(tmp_path, [])
+    with pytest.raises(ValueError):
+        ts.prepare_input(URL, None, None, slot)
+
+
+def test_cli_prepare_file_only(capsys, user_file):
+    rc = ts.main(['--file', str(user_file)])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and out['case'] == 'file_only' and out['sheet']['source'] == 'file'
+
+
+def test_cli_prepare_nothing_exit_code(capsys, tmp_path):
+    rc = ts.main(['--file', str(tmp_path / 'net.png')])
+    assert rc == 4 and json.loads(capsys.readouterr().out)['status'] == 'file_missing'
+
+
 # ---------- единый источник истины: вшитый разбор == живой obyavlenie.py сбора ----------
 SBOR = next((Path(p) for p in (os.environ.get('ETAZHI_WALLS'), os.path.expanduser('~/remlab-logs/etazhi-walls'), '/home/pakar/remlab-logs/etazhi-walls') if p and (Path(p) / 'obyavlenie.py').exists()),
             Path(os.path.expanduser('~/remlab-logs/etazhi-walls')))
 
 
-@pytest.mark.skipif(not (SBOR / 'obyavlenie.py').exists(), reason='папки сбора нет (CI): сверка с живым obyavlenie.py идёт на машине сбора')
+@pytest.mark.skipif(not (SBOR / 'obyavlenie.py').exists(), reason='нет папки сбора (~/remlab-logs/etazhi-walls или $ETAZHI_WALLS с obyavlenie.py): сверка вшитого разбора с живым obyavlenie.py идёт только на машине сбора, в CI пропуск штатный')
 def test_parser_same_as_sbor():
     spec = importlib.util.spec_from_file_location('obyavlenie_sbor', SBOR / 'obyavlenie.py')
     orig = importlib.util.module_from_spec(spec)

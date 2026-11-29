@@ -14,7 +14,10 @@
 Чужая ссылка (cian/avito/не карточка) не читается: статус `foreign`, слова для человека — в `message`. В командную строку сервера попадает только ссылка, собранная
 из проверенных города и номера (`https://<город>.etagi.com/realty/<N>/`), не строка пользователя.
 
-Результат (dict): status ok | foreign | captcha | paused | fail | ne_obyavlenie; при ok — `listing` (как listing.json сбора), `obyavlenie` (как поле сбора:
+Загрузка /try (TG 2089) — `prepare_input(url, file_path, work_dir)`: файл ИЛИ ссылка, или оба; три случая link_only / file_and_link / file_only и контракт выхода — в её докстроке;
+CLI: `--file F [--url U] --work-dir D` (код выхода 0 ok · 4 файл не найден · 5 нужен файл/ввод).
+
+Результат read_url (dict): status ok | foreign | captcha | paused | fail | ne_obyavlenie; при ok — `listing` (как listing.json сбора), `obyavlenie` (как поле сбора:
 комнаты, площади, кухня, этаж, адрес, …), `plan` {url,w,h} (самая большая схема листа), `fields` — плоская выжимка для экрана.
 Код выхода CLI: 0 ok · 2 foreign · 3 captcha/paused · 4 fail/ne_obyavlenie. Платного нет ($0), агента и шлюза нет."""
 from __future__ import annotations
@@ -209,9 +212,78 @@ def fetch_plan(plan_url, out_path, slot):
     r = slot.request(plan_url, 'plan')
     if r['status'] != 'ok':
         return '!' + r['status']
+    if not is_raster(r['data']):                              # svg застройщика, html-ошибка и т.п. листом не станут (сбор: новостройки с svg отдельно)
+        return '!не растровая картинка'
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     Path(out_path).write_bytes(r['data'])
     return str(out_path)
+
+
+def is_raster(data):
+    """jpeg / png / webp по первым байтам (расширению из ссылки не верим)."""
+    return data[:3] == b'\xff\xd8\xff' or data[:8] == b'\x89PNG\r\n\x1a\n' or (data[:4] == b'RIFF' and data[8:12] == b'WEBP')
+
+
+def _sha256(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def prepare_input(url=None, file_path=None, work_dir=None, slot=None):
+    """Загрузка /try (слово владельца TG 2089): хотя бы одно из двух — файл ИЛИ ссылка etagi, или оба. Три случая + «ничего»:
+      · link_only     — только ссылка: картинка плана из объявления становится ЛИСТОМ (`sheet.source = listing_plan`), поля объявления — `listing_fields`;
+      · file_and_link — лист из ФАЙЛА (`sheet.source = file`), поля из объявления, картинка объявления — только справкой в фактуру (`faktura.role = spravka`), читатель листа её не видит;
+      · file_only     — как раньше: ссылки нет, запроса к сайту нет, `listing_fields` = None;
+      · nothing       — ни того, ни другого: status `need_input`.
+    Ссылка не прочиталась (капча/отказ/чужая/нет схемы): при файле лист всё равно из файла (`status ok`, причина — в `link` и `warnings`); без файла `status = need_file`
+    (`message` — слова для человека; `listing_fields` отдаём, если страница прочиталась, — экран может предзаполнить таблицу). Выход-контракт (dict):
+      case, status (ok | need_file | need_input | file_missing), message, warnings[], sheet {path, source, sha256} | None, listing_fields (= res['fields']) | None,
+      link {status, message, url, server, took_s} | None, faktura {role, url, fetched_at, server, listing, obyavlenie, plan, plan_file, plan_sha256} | None.
+    work_dir нужен, когда есть ссылка (сюда ложится картинка плана: <work_dir>/listing-plan/<город>-<номер>.<расш.>)."""
+    url = (url or '').strip() or None
+    out = {'case': None, 'status': 'ok', 'message': None, 'warnings': [], 'sheet': None, 'listing_fields': None, 'link': None, 'faktura': None}
+    if file_path and not Path(file_path).is_file():
+        out.update(case='file_only' if not url else 'file_and_link', status='file_missing', message='файл не найден')
+        return out
+    out['case'] = 'file_and_link' if (file_path and url) else 'link_only' if url else 'file_only' if file_path else 'nothing'
+    if file_path:
+        out['sheet'] = {'path': str(file_path), 'source': 'file', 'sha256': _sha256(file_path)}
+    if not url:
+        if not file_path:
+            out.update(status='need_input', message='загрузите файл или вставьте ссылку etagi')
+        return out
+    if not work_dir:
+        raise ValueError('work_dir нужен, когда есть ссылка')
+    res = read_url(url, slot, plan_out=os.path.join(str(work_dir), 'listing-plan'))
+    out['link'] = {k: res.get(k) for k in ('status', 'message', 'url', 'server', 'took_s')}
+    plan_file = res.get('plan_file')
+    plan_ok = bool(plan_file) and not str(plan_file).startswith('!')
+    if res['status'] == 'ok':
+        out['listing_fields'] = res['fields']
+        out['faktura'] = {'role': 'spravka' if file_path else 'sheet', 'url': res['url'], 'fetched_at': res['obyavlenie'].get('fetched_at'), 'server': res.get('server'),
+                          'listing': res['listing'], 'obyavlenie': res['obyavlenie'], 'plan': res['plan'], 'plan_file': plan_file if plan_ok else None,
+                          'plan_sha256': _sha256(plan_file) if plan_ok else None}
+        if not res['plan']:
+            why = 'в объявлении нет схемы планировки'
+        elif not plan_ok:
+            why = 'схема из объявления не скачалась (%s)' % str(plan_file).lstrip('!')
+        else:
+            why = None
+    else:
+        why = res.get('message') or 'ссылка не прочиталась'
+    if file_path:
+        if why:
+            out['warnings'].append('ссылка: %s — лист из файла, поля объявления не взяты' % why if res['status'] != 'ok' else 'ссылка: %s' % why)
+        return out
+    if why:                                                   # только ссылка и листа нет
+        out.update(status='need_file', message='%s — загрузите файл' % why)
+        return out
+    out['sheet'] = {'path': plan_file, 'source': 'listing_plan', 'sha256': out['faktura']['plan_sha256']}
+    return out
 
 
 def read_html_file(path, url=None):
@@ -229,10 +301,20 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='ссылка etagi → поля объявления (С2 /try)')
     ap.add_argument('--url', action='append', default=[], help='ссылка на объявление etagi; можно несколько')
     ap.add_argument('--html', help='сохранённая страница (.html/.html.gz): разобрать без сети')
+    ap.add_argument('--file', help='загрузка /try (TG 2089): файл листа; вместе с одним --url и --work-dir — режим prepare_input (файл ИЛИ ссылка, или оба)')
+    ap.add_argument('--work-dir', help='папка для картинки плана из объявления (режим prepare_input)')
     ap.add_argument('--plan-out', help='папка: класть картинку плана (<город>-<номер>.<расш.>) — ещё один запрос в слоте')
     ap.add_argument('--save-html', help='папка: класть сырую страницу (<город>-<номер>.html.gz) для разбора позже')
     ap.add_argument('--out', help='записать результат в файл (иначе — в stdout)')
     a = ap.parse_args(argv)
+    if a.file or (a.work_dir and a.url):
+        r = prepare_input(a.url[0] if a.url else None, a.file, a.work_dir)
+        txt = json.dumps(r, ensure_ascii=False, indent=1)
+        if a.out:
+            Path(a.out).write_text(txt, encoding='utf-8')
+        else:
+            print(txt)
+        return {'ok': 0, 'file_missing': 4}.get(r['status'], 5)
     if a.html:
         res = [read_html_file(a.html, a.url[0] if a.url else None)]
     elif a.url:
