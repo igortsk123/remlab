@@ -506,11 +506,15 @@ export const trialKomnatyDoc = z.object({
   })).max(60),
   total: z.object({ name: z.string().max(120), cell: komnatyCell, living: z.number().finite().nullable() }),
   asks: z.array(z.string().max(300)).max(20),
+  /** Сверка с листом (OCR, только подсветка) ещё идёт в фоне — мягкая пометка над таблицей (`komnaty_rules.json:sverka_tekst`); null/нет — готово или не нужна. */
+  sverka: z.string().max(300).nullable().optional(),
 });
 export type TrialKomnatyDoc = z.infer<typeof trialKomnatyDoc>;
 export const TRIAL_KOMNATY_MAX_BYTES = 256 * 1024;
 /** Воркер: таблица готова — задание встаёт ЖДАТЬ «Далее» (аренда снимается, попытка не тратится). */
 export const trialWorkerKomnatyIn = z.object({ ...lease, doc: trialKomnatyDoc, spentUsd: spent });
+/** Фоновая сверка OCR досчитала подсветку (T-try-bystro-tablica): тот же документ с жёлтыми «проверьте» — без аренды (задание уже ждёт «Далее»). */
+export const trialWorkerKomnatySverkaIn = z.object({ id: lease.id, doc: trialKomnatyDoc });
 /** Правка руками на Э2 (журнал было → стало): строка — `n` строки или «obshchaya» (общая, только площадь). Число — м / м², null — стёрто. */
 export const trialKomnatyPravka = z.object({
   stroka: z.union([z.number().int().nonnegative(), z.literal("obshchaya")]),

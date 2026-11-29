@@ -2,6 +2,13 @@
    Телефон 375: имя комнаты гибкое, три числа по 68px (поле ввода с запасом под «123,4»); жёлтое — фон предупреждения, причина строкой под комнатой. */
 .note { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 15px; color: var(--color-text-warning-primary);
   background: var(--color-bg-warning-primary); border: 1px solid var(--color-border-secondary); }
+/* Сверка с листом ещё идёт (OCR в фоне, T-try-bystro-tablica): мягкая пометка — не тревога; числа с плана — пунктирная жёлтая рамка, пока не сверены */
+.sverka { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 14px; line-height: 1.35;
+  color: var(--color-text-secondary); background: var(--color-bg-warning-primary); border: 1px dashed var(--color-border-secondary); }
+.sverka::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-text-warning-primary); animation: sverkaPulse 1.4s ease-in-out infinite; }
+@keyframes sverkaPulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .sverka::before { animation: none; } }
+.field[data-sverka="1"] input { border-style: dashed; border-color: var(--color-text-warning-primary); }
 .table { width: 100%; margin-top: 18px; border-collapse: collapse; table-layout: fixed; font-size: 15px; }
 .table th, .table td { padding: 6px 2px; vertical-align: middle; }
 .table thead th { font-size: 13px; font-weight: 600; color: var(--color-text-tertiary); text-align: left; border-bottom: 1px solid var(--color-border-secondary); }

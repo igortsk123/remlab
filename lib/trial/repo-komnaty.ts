@@ -18,6 +18,22 @@ export async function acceptWorkerKomnaty(f: { id: string; attempt: number; leas
   return r.length ? { ok: true } : { ok: false, status: 409, error: "lease_lost" };
 }
 
+/** Подсветка фоновой сверки OCR (T-try-bystro-tablica): документ меняется, только пока задание ЖДЁТ «Далее» и номера строк те же (правки человека
+ *  живут на странице и ссылаются на них). 425 `not_yet` — воркер ещё не отдал таблицу (сверка повторит); 409 `not_waiting` — «Далее» уже нажато или
+ *  задания нет на этом шаге (сверка больше не нужна); 422 `bad_row` — другие строки. */
+export async function sverkaKomnaty(id: string, doc: TrialKomnatyDoc): Promise<KomnatyAck> {
+  const [j] = await rows<{ status: string; komnaty_state: string | null; komnaty: unknown }>(
+    sql`select status, komnaty_state, komnaty from trial_jobs where id = ${id}`);
+  if (!j) return { ok: false, status: 404, error: "not_found" };
+  if (j.komnaty_state == null && (j.status === "queued" || j.status === "running")) return { ok: false, status: 425, error: "not_yet" };
+  if (j.komnaty_state !== "wait" || j.komnaty == null) return { ok: false, status: 409, error: "not_waiting" };
+  const was = jsonOf<TrialKomnatyDoc>(j.komnaty).rows.map((r) => r.n).join(",");
+  if (was !== doc.rows.map((r) => r.n).join(",")) return { ok: false, status: 422, error: "bad_row" };
+  const r = await rows<{ id: string }>(sql`update trial_jobs set komnaty = ${JSON.stringify(doc)}::jsonb
+      where id = ${id} and komnaty_state = 'wait' and status = 'queued' returning id`);
+  return r.length ? { ok: true } : { ok: false, status: 409, error: "not_waiting" };
+}
+
 /** Правки руками ↔ строки документа: строка есть, у общей — только площадь. Значения не сверяются (журнал человека как есть). */
 export function pravkiFit(doc: TrialKomnatyDoc | null, pravki: TrialKomnatyPravka[]): boolean {
   const rows = new Set((doc?.rows ?? []).map((r) => r.n));

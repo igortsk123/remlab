@@ -17,7 +17,7 @@ import komnaty_tablica as KT  # noqa: E402
 import ocr_stroki as OS  # noqa: E402
 import reader_labels6_try as L6  # noqa: E402
 
-RO = KT.rules()                                                        # по правилам: OCR — подсветка (TG 1997)
+RO = {**KT.rules(), 'proverka_ocr': True, 'ocr_povoroty': [0, 90, 270]}   # OCR — подсветка (TG 1997); явно, не из боевых правил: флаг можно менять без падений
 RB = {**RO, 'proverka_ocr': False}                                     # без OCR совсем
 RJ = {**RO, 'nechyotkij_dolya': 0}                                     # «нечёткий лист» выключен — проверить саму подсветку на маленьких листах
 
@@ -48,7 +48,7 @@ def test_para_dlina_bolshee_shirina_menshee():
 
 
 def test_para_kirillicheskaya_h_i_poryadok_v_stroke():
-    O = KT.ocr_chisla(ocr('4,50 х 3,20'), KT.rules())                  # «х» — кириллица, большее первым
+    O = KT.ocr_chisla(ocr('4,50 х 3,20'), RO)                          # «х» — кириллица, большее первым
     assert (3.2, 4.5) in O['pary']
 
 
@@ -369,7 +369,8 @@ def test_pravila_s_why_i_bez_id_listov():
             assert any(w.startswith('_why') for w in R), k
     for k in ('proverka_ocr', 'ocr_povoroty', 'nechyotkij_dolya', 'svidetel_arifmetika', 'perespros_razy', 'summa_bolshe_obshchey_dolya', 'razbor_model'):
         assert k in R, k
-    assert R['proverka_ocr'] is True and R['ocr_povoroty'] == [0, 90, 270]
+    assert isinstance(R['proverka_ocr'], bool) and R['ocr_povoroty'] and all(p in (0, 90, 180, 270) for p in R['ocr_povoroty'])   # значения — решение директора
+    assert R['sverka_tekst'].strip()                                    # пометка «сверяем с листом» (T-try-bystro-tablica)
     src = (ROOT / 'tools' / 'floorplan' / 'komnaty_tablica.py').read_text(encoding='utf-8')
     assert not re.search(r'\b[a-z]+-\d{6,}\b', src), 'id листа в коде'
     assert re.fullmatch(r'[0-9a-f]{12}', KT.build({}, None)['pravila'])
@@ -445,7 +446,8 @@ def test_shag_try_pishet_komnaty_json(tmp_path, monkeypatch):
                           run=tmp_path / 'run', sid='try-1')
     l5 = {'rooms': [room('Кухня', '11,9'), room(None, '2,0')], 'dims': [], 'totals': []}
     l6 = {'rooms': [room('Кухня', '11,9'), room(None, '2,0'), room('Лоджия', '3,1')], 'dims': [], 'totals': []}
-    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: ocr('Кухня 11,9', '2,0', '3,1'))
+    monkeypatch.setattr(KT, 'rules', lambda path=None: dict(RO))       # явные правила: OCR включён
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: ocr('Кухня 11,9', '2,0', '3,1'))
     tab = te.komnaty_step(ctx, l5, lambda c: l6, lambda c, l: None)
     got = json.loads((tmp_path / 'komnaty.json').read_text(encoding='utf-8'))
     assert got == tab and got['chitatel'] == 'labels6-try' and [r['nazvanie'] for r in got['stroki']] == ['Кухня', 'Помещение 2', 'Лоджия']
