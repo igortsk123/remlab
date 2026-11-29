@@ -10,6 +10,8 @@
     cut_bgr(bgr) → (bgr, info)          # info['status'] 'cut'|'mark'|'off'; info['transform'] = {'box': [x0,y0,x1,y1], 'scale': 1.0, 'rot': 0.0, 'src': [W,H]}
     cut_sheet(pil_rgb) → (pil_rgb, info) # то, что зовёт pipeline.prepare(); без флага — тот же объект
 Обратное преобразование для привязки ответа к исходному листу: x_src = x_cut + x0, y_src = y_cut + y0 (масштаб 1, поворота нет).
+Крупный чертёж (T-v98-kod-c, владелец TG 2288): выделение МАЛО (доля площади < `apartment_cut_rules.json` → big_drawing.max_selection_share) при крупном невыделенном чертеже на листе →
+режем по крупному чертежу (method 'крупный чертёж', selection_method — какое выделение было); пороги — только в json, нет файла — правило не действует.
 Только OpenCV/numpy. Пороги заданы до счёта (`etazhi-walls/vhod/ozhidanie-vyrezka.md`)."""
 import os
 
@@ -283,15 +285,76 @@ def apply_mask(bgr, mask):
     return out[y0:y1, x0:x1], [int(x0), int(y0), int(x1), int(y1)]
 
 
-def cut_bgr(bgr):
-    """→ (bgr, info). status: 'cut' | 'mark' (выделения нет или автопроверка не прошла — лист как есть)"""
+RULES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'apartment_cut_rules.json')
+
+
+def load_rules(path=None):
+    """правила вырезки из apartment_cut_rules.json (пороги — там, с «откуда»); файла нет, он не читается или правило выключено → None (правило «крупный чертёж» не действует, всё как было)"""
+    import json
+    try:
+        with open(path or RULES_PATH, encoding='utf-8') as f:
+            r = json.load(f).get('big_drawing')
+    except (OSError, ValueError):
+        return None
+    return r if r and r.get('enabled', True) else None
+
+
+def _big_unselected(bgr, sel, rl):
+    """крупнейший НЕвыделенный чертёж листа: куски чернил, раздутые как в признаке multi_plan (ядро dilate_frac·L), площадью ≥ min_big_area_frac листа и БЕЗ пересечения с выделением
+    (кусок, внутри которого лежит выделение, — это тот же план этажа, а не соседний чертёж). → (маска чертежа, {'sel_share', 'big_area', 'sel_area'}) или None"""
+    H, W = bgr.shape[:2]
+    L = max(H, W)
+    g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    kd = max(5, int(rl['dilate_frac'] * L)) | 1
+    blob = cv2.dilate(_ink(g).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kd, kd)))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(blob, connectivity=8)
+    selb = sel > 0
+    best = None
+    for i in range(1, n):
+        a = int(st[i, cv2.CC_STAT_AREA])
+        if a < rl['min_big_area_frac'] * H * W or (best is not None and a <= best[0]):
+            continue
+        comp = lab == i
+        if (comp & selb).any():
+            continue
+        best = (a, i)
+    if best is None:
+        return None
+    a, i = best
+    sel_area = int(selb.sum())
+    return _fill_holes((lab == i).astype(np.uint8) * 255), {'sel_share': round(sel_area / float(a), 3), 'big_area': a, 'sel_area': sel_area}
+
+
+def cut_bgr(bgr, rules=None):
+    """→ (bgr, info). status: 'cut' | 'mark' (выделения нет или автопроверка не прошла — лист как есть).
+    Выделение МАЛО при крупном невыделенном чертеже (доля площади < rules.big_drawing.max_selection_share) — режем по крупному чертежу, не по выделению (владелец TG 2288).
+    rules=None — из apartment_cut_rules.json (нет файла → правило не действует); rules={} — выключено явно."""
     H, W = bgr.shape[:2]
     info = {'status': 'mark', 'why': {}}
+    rl = load_rules() if rules is None else (rules.get('big_drawing') if rules.get('big_drawing', {}).get('enabled', True) else None)
     for name, fn in DETECTORS:
         m, inf = fn(bgr)
         if m is None:
             info['why'][name] = inf.get('reason', '')
             continue
+        if rl:
+            big = _big_unselected(bgr, m, rl)
+            if big is not None and big[1]['sel_share'] < rl['max_selection_share']:
+                bm, binfo = big
+                sheet, box = apply_mask(bgr, bm)
+                L = max(H, W)
+                g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                sel = sum(1 for cx, cy in _text_blobs(g, L) if bm[int(cy), int(cx)] > 0)
+                out_n = len(_text_blobs(cv2.cvtColor(sheet, cv2.COLOR_BGR2GRAY), L))
+                info.update({'method': 'крупный чертёж', 'selection_method': name, 'mask_share': round(float((bm > 0).mean()), 3), 'detector': inf, 'big': binfo,
+                             'labels_sel': sel, 'labels_out': out_n})
+                if out_n < sel - max(1, round(0.03 * sel)):
+                    info['status'] = 'mark'
+                    info['why']['крупный чертёж'] = f'автопроверка: подписей {sel} → {out_n} — не режу'
+                    return bgr, info
+                info['status'] = 'cut'
+                info['transform'] = {'box': box, 'scale': 1.0, 'rot': 0.0, 'src': [W, H]}
+                return sheet, info
         m2 = m
         m3, img, nb, na, painted = close_notches(bgr, m2)
         g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
