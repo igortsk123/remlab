@@ -264,9 +264,120 @@ def test_skvoznoj_dve_kvartiry_po_slovam_v_zhurnal(tmp_path, sheet, monkeypatch,
 
 def test_minus_skvoznoj_bez_vybora_tablica_smeshivaet(tmp_path, sheet, monkeypatch):
     """−контроль: без выбора квартиры (как до совета 106) в таблицу уходят комнаты обеих квартир — тест выше это ловит."""
-    monkeypatch.setattr(te, 'odna_kvartira', lambda src, *a: (src, None))
+    monkeypatch.setattr(te, 'odna_kvartira', lambda src, *a, **kw: (src, None))
     kom = _skvoznoj(tmp_path, sheet, monkeypatch)
     assert 'kvartira' not in kom and {s['apt'] for s in kom['stroki'] if s.get('pt')} == {1, 2}
+    assert not list(Path(tmp_path).rglob(te.VARIANTY_FILE))                          # нет выбора — нет и вариантов
+
+
+# ── выбор квартиры человеком и таблица на каждую квартиру (совет 106 § 3.4, директор 29.11; Э2 — после vlit9) ─────────
+
+def test_odna_kvartira_vybor_cheloveka():
+    src = _dve()
+    out, kv = te.odna_kvartira(src, 'Общая площадь 25,4 м²', vzyat=1)                 # по объявлению — 2, человек выбрал 1
+    assert kv['vzyata'] == 1 and kv['po_umolchaniyu'] == 2
+    assert kv['prichina'].startswith('выбрал человек; по умолчанию была бы 2: сумма комнат 25,5 м²')
+    assert [r['area_text'] for r in out['rooms']] == ['9,8', '20,1'] and [(d['text'], d['room']) for d in out['dims']] == [('3,1', 0), ('9,9', None)]
+    _, kv = te.odna_kvartira(src, 'Общая площадь 25,4 м²', vzyat=2)
+    assert kv['vzyata'] == kv['po_umolchaniyu'] == 2 and kv['prichina'] == 'выбрал человек'
+    for bad in (5, 0, True):                                                          # нет такой на листе / мусор — по умолчанию, причина в строке
+        _, kv = te.odna_kvartira(src, 'Общая площадь 25,4 м²', vzyat=bad)
+        assert kv['vzyata'] == 2 and 'нет такой квартиры на листе, взята по умолчанию' in kv['prichina'], bad
+    _, kv = te.odna_kvartira(src, 'Общая площадь 25,4 м²')
+    assert kv['vzyata'] == 2 and 'выбрал' not in kv['prichina']                       # −контроль: без выбора — как было
+    one = {'rooms': [{'name': 'Кухня', 'apt': 1}], 'apartments': 1}
+    assert te.odna_kvartira(one, '', vzyat=2) == (one, None)                          # одна квартира — выбор не нужен
+
+
+def test_vybor_cheloveka_iz_fajla(tmp_path):
+    assert te.vybor_cheloveka(tmp_path) is None                                       # нет файла — по умолчанию
+    for text, want in (('2\n', 2), (' 1 ', 1), ('0', None), ('-1', None), ('два', None), ('', None)):
+        (tmp_path / te.KVARTIRA_FAJL).write_text(text, encoding='utf-8')
+        assert te.vybor_cheloveka(tmp_path) == want, text
+
+
+def _sobrat(s):
+    """Синтетическая «таблица»: строка на комнату ответа с её точкой (как у KT.build) — без OCR и правил."""
+    return {'stroki': [{'nomer': i, 'pt': r.get('pt'), 'area': r.get('area_text')} for i, r in enumerate(s.get('rooms') or [])]}
+
+
+def test_varianty_kvartir_sintetika():
+    _, kv = te.odna_kvartira(_dve(), 'Общая площадь 25,4 м²')
+    var = te.varianty_kvartir(_dve(), kv, _sobrat, 'Общая площадь 25,4 м²')
+    assert var['apartments'] == 2 and var['po_umolchaniyu'] == 2
+    assert [(v['apt'], v['summa']) for v in var['varianty']] == [(1, 29.9), (2, 25.5)]
+    for v in var['varianty']:                                                         # в таблице варианта — только комнаты его квартиры
+        assert {s['apt'] for s in v['tab']['stroki']} == {v['apt']} and len(v['tab']['stroki']) == 2
+        assert v['tab']['kvartira']['vzyata'] == v['apt'] and v['tab']['kvartira']['prichina'] == 'вариант для выбора на Э2'
+        assert v['tab']['apartments'] == 2
+    assert [s['area'] for s in var['varianty'][1]['tab']['stroki']] == ['8,0', '17,5']
+
+
+def test_varianty_kvartir_minus():
+    one = {'rooms': [{'name': 'Кухня', 'area_text': '9,8', 'pt': [1, 1], 'apt': 1}], 'apartments': 1}
+    assert te.varianty_kvartir(one, None, _sobrat) is None                            # одна квартира — вариантов нет
+    assert te.varianty_kvartir(_dve(), None, _sobrat) is None                        # нет выбора по умолчанию — нет и вариантов
+    R = json.loads(te.KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    mnogo = {'rooms': [{'name': 'К', 'area_text': '10', 'pt': [i * 100, 10], 'apt': i} for i in range(1, R['variantov_max'] + 2)],
+             'apartments': R['variantov_max'] + 1}
+    _, kvm = te.odna_kvartira(mnogo, '')
+    assert kvm['apartments'] == R['variantov_max'] + 1 and te.varianty_kvartir(mnogo, kvm, _sobrat) is None   # лист этажа — без переключателя
+    rovno = {**mnogo, 'rooms': mnogo['rooms'][:R['variantov_max']], 'apartments': R['variantov_max']}
+    assert len(te.varianty_kvartir(rovno, te.odna_kvartira(rovno, '')[1], _sobrat)['varianty']) == R['variantov_max'] == 4
+    assert R['_why_variantov_max']
+
+
+def test_skvoznoj_varianty_v_fajl(tmp_path, sheet, monkeypatch, capsys):
+    """Задание /try целиком (настоящий KT.build): две квартиры → komnaty.json — квартира по умолчанию, komnaty-varianty.json — таблица на каждую."""
+    kom = _skvoznoj(tmp_path, sheet, monkeypatch)
+    var = json.loads(next(Path(tmp_path).rglob(te.VARIANTY_FILE)).read_text(encoding='utf-8'))
+    assert kom['kvartira']['vzyata'] == var['po_umolchaniyu'] == 2 and var['apartments'] == 2
+    assert [v['apt'] for v in var['varianty']] == [1, 2]
+    for v in var['varianty']:
+        assert {s['apt'] for s in v['tab']['stroki'] if s.get('pt')} == {v['apt']}
+    d2 = next(v['tab'] for v in var['varianty'] if v['apt'] == 2)                      # вариант по умолчанию = таблица по умолчанию
+    assert [s.get('nazvanie') for s in d2['stroki']] == [s.get('nazvanie') for s in kom['stroki']]
+    assert 'варианты таблицы по квартирам: кв. 1 — 29,9 м², кв. 2 — 25,5 м²' in capsys.readouterr().out
+
+
+def test_skvoznoj_vybor_cheloveka_iz_fajla(tmp_path, sheet, monkeypatch, capsys):
+    """«Далее» с выбором человека (файл кладёт воркер): по объявлению была бы 2, человек выбрал 1 → в таблице комнаты квартиры 1, строка в журнал."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_razbor', lambda ctx, src: None)
+    fc = TPP.T.fake_chain
+    monkeypatch.setattr(TPP.T, 'fake_chain', lambda *a, **kw: {**fc(*a, **kw), 'labels6': lambda ctx: _dve()})
+    lf = tmp_path / 'listing.txt'
+    lf.write_text('Общая площадь 25 м²', encoding='utf-8')
+    a = TPP.T.job_args(tmp_path, sheet, listing_file=str(lf))
+    Path(a.workdir).mkdir(parents=True, exist_ok=True)
+    (Path(a.workdir) / te.KVARTIRA_FAJL).write_text('1', encoding='utf-8')
+    assert te.run_job(a, TPP.T.fake_chain(tmp_path, plan=TPP.T.PLAN)) == 0
+    kom = json.loads((Path(a.workdir) / 'komnaty.json').read_text(encoding='utf-8'))
+    assert kom['kvartira']['vzyata'] == 1 and kom['kvartira']['po_umolchaniyu'] == 2
+    assert {s['apt'] for s in kom['stroki'] if s.get('pt')} == {1}
+    assert 'на листе 2 квартир, взята 1: выбрал человек; по умолчанию была бы 2' in capsys.readouterr().out
+
+
+def _vhod_sverki(wd, **kw):
+    src, kv = te.odna_kvartira(_dve(), 'Общая площадь 25 м²')
+    vhod = {'src': src, 'chitatel': 'labels6-try', 'pp': None, 'person_text': '', 'listing_text': 'Общая площадь 25 м²',
+            'sverka': 'idet', 'npl': {}, 'kvartira': kv, 'src_vse': _dve(), **kw}
+    (wd / te.VHOD_FILE).write_text(json.dumps(vhod, ensure_ascii=False), encoding='utf-8')
+
+
+def test_sverka_peresobiraet_varianty(tmp_path):
+    _vhod_sverki(tmp_path)
+    out = te.run_sverka(tmp_path, lambda: None, None, wait_s=1, poll_s=0.01)
+    assert 'пометка снята' in out
+    var = json.loads((tmp_path / te.VARIANTY_FILE).read_text(encoding='utf-8'))
+    assert [v['apt'] for v in var['varianty']] == [1, 2] and {v['tab']['sverka'] for v in var['varianty']} == {'sboj'}
+    assert json.loads((tmp_path / 'komnaty.json').read_text(encoding='utf-8'))['kvartira']['vzyata'] == 2
+
+
+def test_minus_sverka_bez_vseh_kvartir_variantov_net(tmp_path):
+    _vhod_sverki(tmp_path, src_vse=None)
+    te.run_sverka(tmp_path, lambda: None, None, wait_s=1, poll_s=0.01)
+    assert (tmp_path / 'komnaty.json').exists() and not (tmp_path / te.VARIANTY_FILE).exists()
 
 
 # ── слова о двух уровнях на листе и высота от Gemini (совет 102 (а)/(б)) ──────────────────────────────────────
