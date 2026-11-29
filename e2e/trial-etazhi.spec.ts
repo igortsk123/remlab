@@ -486,6 +486,58 @@ test("служебные кнопки Э4: у Gemini, улучшателя и Op
   expect(((await own.json()) as { zadaniya: { shag: string }[] }).zadaniya.map((z) => z.shag)).toEqual(["labels", "reader"]);
 });
 
+// Пометки правок человека у комнат (совет 107 § 1, ответ 99 ❓2): результаты мерки plan-ruki (router-1, pr-mera/out) с `rooms[].ruki`/`rooms[].sverka`,
+// как их кладёт сборка (`try_etazhi.py`); сборщик фикстур — ~/remlab-logs/router-2-chk/ruki_fixtures.py. oGP7 — правка уложена (серая) + сверка С5
+// (жёлтые), 27BsTF — не уложилась (жёлтая «— поправьте»), фикстура A без правок — пометок нет. «Поправить» нет: Э2 после «Далее» закрыта, редактор не влит.
+const RUKI = path.join(process.cwd(), "tests/fixtures/trial-ruki");
+for (const c of [
+  { name: "oGP7", file: "oGP7-result.json", grey: ["Комната 1 — по вашим цифрам (на плане было 4,05 м)"],
+    yellow: ["Комната 2 — размер не сходится с листом: 1,79 м против 1,23 м; площадь не сходится с листом: 6,7 м² против 4,5 м²"], count: 5 },
+  { name: "27BsTF", file: "27BsTF-result.json", grey: [],
+    yellow: ["Комната 1 — ваш размер 5,18 м не получилось уложить: стена наружная, её не двигаем — поправьте"], count: 1 },
+  { name: "bez-pravok", file: null, grey: [], yellow: [], count: 0 },
+]) {
+  test(`Э4: пометки правок человека у комнат — ${c.name}`, async ({ page, request }) => {
+    const { id, k } = await upload(page);
+    const lease = await claim(request, id);
+    if (c.file) {
+      const res = JSON.parse(await fs.readFile(path.join(RUKI, c.file), "utf8")) as Record<string, unknown>;
+      const r = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH, data: { ...lease, result: { ...res, etazhi: block("ready") }, spentUsd: 0.1 } });
+      expect(r.status(), await r.text()).toBe(200);
+    } else {
+      await finish(request, lease, block("ready"), { status: "area", areaM2: 54.3, areaSrc: "both" });
+    }
+    await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);
+    await expect(page.getByTestId("check-verdict")).toBeVisible();
+    const notes = page.getByTestId("check-room-note");
+    await expect(notes).toHaveCount(c.count);
+    for (const t of c.grey) await expect(notes.filter({ hasText: t })).toHaveAttribute("data-tone", "grey");
+    for (const t of c.yellow) await expect(notes.filter({ hasText: t })).toHaveAttribute("data-tone", "yellow");
+    if (!c.count) await expect(page.getByTestId("check-room-notes")).toHaveCount(0);
+    await expect(page.getByTestId("check-plan-card").getByRole("link", { name: "Поправить" })).toHaveCount(0);
+    // строки помещаются на телефоне: ни одна пометка не шире карточки
+    await page.setViewportSize({ width: 375, height: 667 });
+    const card = (await page.getByTestId("check-plan-card").boundingBox())!;
+    for (const b of await notes.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right))) expect(b).toBeLessThanOrEqual(card.x + card.width + 0.5);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const dir = process.env.TRY_SNIMKI;
+    if (dir && c.count) {
+      await fs.mkdir(dir, { recursive: true });
+      for (const v of VIEWS) {
+        await page.setViewportSize({ width: v.width, height: v.height });
+        await page.getByTestId("check-room-notes").scrollIntoViewIfNeeded();
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: path.join(dir, `pometki-${c.name}-${v.tag}.png`) });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    // ручка итога отдаёт пометки только с ключом владельца
+    const own = await request.get(`${BASE}/api/trial/${id}/mark?o=${OWN}`);
+    expect(((await own.json()) as { summary: { notes: unknown[] } }).summary.notes).toHaveLength(c.count);
+    expect((await request.get(`${BASE}/api/trial/${id}/mark?k=${k}`)).status()).toBe(404);
+  });
+}
+
 test("без ключа владельца страницы проверки и отметки нет; с чужим — тоже", async ({ page, request }) => {
   const { id, k } = await upload(page);
   const lease = await claim(request, id);
