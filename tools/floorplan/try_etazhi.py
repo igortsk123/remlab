@@ -491,8 +491,27 @@ def zadanie_labels(ctx) -> dict | None:
         rows = [json.loads(x) for x in (labels6_dir(ctx) / ctx.sid / 'trace-try.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
     except (OSError, ValueError):
         return None
-    s = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('promptText')), None)
+    # в тот же файл шагов пишет и улучшатель (`try_uluchshatel.trace_file`) — его шаг не задание Gemini
+    s = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('promptText') and r.get('stepName') != ULUCHSH_SHAG), None)
     return _zadanie('labels', 'Таблица комнат (Gemini)', s.get('model'), s.get('promptVersion'), s['promptText']) if s else None
+
+
+ULUCHSH_SHAG = 'try_uluchshatel'                                # имя шага вызова улучшателя в трассе (`try_uluchshatel.run_one`)
+
+
+def zadanie_uluchsh(ctx) -> dict | None:
+    """Задание улучшателя плохого листа (A9c), как ушло (совет 110 § 1): шаг `try_uluchshatel` с текстом в трассе задания — его пишет сам улучшатель
+    в момент вызова агента. Улучшатель выключен, не звался, взял ответ из кэша, упёрся в лимит до вызова — текста в трассе нет → None (кнопки нет).
+    Версия — `A9c-<начало md5 файла задания>` (как снимок отметок улучшателя `repo-uluchsh.ULUCHSH_SNAPSHOT`), md5 — начало md5 всего текста."""
+    try:
+        rows = [json.loads(x) for x in (labels6_dir(ctx) / ctx.sid / 'trace-try.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    except (OSError, ValueError):
+        return None
+    s = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('stepName') == ULUCHSH_SHAG and r.get('promptText')), None)
+    if s is None:
+        return None
+    versiya = '-'.join(str(s.get('promptVersion') or '').split(' md5 '))
+    return _zadanie('uluchsh', 'Улучшатель плохих фото (Opus)', s.get('model'), versiya, s['promptText'])
 
 
 def _iz_runnera(src: str):
@@ -1188,7 +1207,8 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     }
     if ctx.uluchsh:                                             # что читали: исходник или исходник + улучшенное (Э4); без улучшателя поля нет
         res['etazhi']['uluchshenie'] = {k: v for k, v in ctx.uluchsh.items() if v is not None}
-    zad = [z for z in (zadanie_labels(ctx), zadanie_reader(ctx)) if z]   # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult)
+    # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult); улучшатель — только если звался (совет 110 § 1)
+    zad = [z for z in (zadanie_labels(ctx), zadanie_uluchsh(ctx), zadanie_reader(ctx)) if z]
     if zad:
         res['etazhi']['zadaniya'] = zad
     pipeline.add_preview(res, ctx.sheet, ctx.wd)

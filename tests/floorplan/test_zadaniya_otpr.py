@@ -115,6 +115,40 @@ def test_labels_net_trassy_ili_teksta_knopki_net(tmp_path):
     assert te.zadanie_labels(SimpleNamespace(run=tmp_path / 'd' / 'run', sid=SID)) is None
 
 
+# ── улучшатель плохого листа (A9c): шаг `try_uluchshatel` в той же трассе — только если звался (совет 110 § 1) ───────────────────
+
+T_UL = 'You redraw a bad photo of a floor plan as a clean schema.\nW=1200 H=900, area 54 m2.\n'
+SHAG_LABELS = {'stepName': 'try_labels6', 'promptText': 'MAIN RULE: write down only what you can see.', 'promptVersion': 'labels7-try', 'model': 'google/gemini-3.8-flash'}
+
+
+def shag_ul(text=T_UL, provider='claude-subscription'):
+    """Строка трассы как пишет `try_uluchshatel._step` → `try_trace._step`: вызов агента — с текстом; кэш — без текста."""
+    r = {'stepName': 'try_uluchshatel', 'kind': 'vision', 'provider': provider, 'model': 'claude-opus-5-5', 'promptId': 'uluchshatel' if text else None,
+         'promptVersion': 'A9c md5 432cce77' if text else None}
+    return {**r, 'promptText': text} if text else r
+
+
+def test_uluchsh_kak_ushlo_iz_trassy(tmp_path):
+    ctx = papka(tmp_path, tmp_path, None, None, trace=[shag_ul(), SHAG_LABELS])
+    assert te.zadanie_uluchsh(ctx) == {'shag': 'uluchsh', 'nazvanie': 'Улучшатель плохих фото (Opus)', 'model': 'claude-opus-5-5', 'versiya': 'A9c-432cce77',
+                                      'md5': md5_8(T_UL), 'text': T_UL}
+    assert te.zadanie_labels(ctx)['versiya'] == 'labels7-try'
+
+
+def test_labels_ne_beryot_zadanie_uluchshatelya(tmp_path):
+    """Улучшатель позвался ПОСЛЕ читателя (тот же файл трассы, дозапись) — кнопка Gemini всё равно показывает задание Gemini."""
+    ctx = papka(tmp_path, tmp_path, None, None, trace=[SHAG_LABELS, shag_ul()])
+    assert te.zadanie_labels(ctx)['text'] == SHAG_LABELS['promptText'] and te.zadanie_uluchsh(ctx)['text'] == T_UL
+
+
+def test_uluchsh_ne_zvalsya_knopki_net(tmp_path):
+    assert te.zadanie_uluchsh(papka(tmp_path / 'a', tmp_path, None, None)) is None                                   # трассы нет
+    assert te.zadanie_uluchsh(papka(tmp_path / 'b', tmp_path, None, None, trace=[SHAG_LABELS])) is None              # выключен: шага нет
+    assert te.zadanie_uluchsh(papka(tmp_path / 'c', tmp_path, None, None, trace=[shag_ul(None, 'cache')])) is None    # ответ из кэша — модели ничего не ушло
+    dlinnyj = [shag_ul('я' * (te.ZADANIE_MAX + 1))]
+    assert te.zadanie_uluchsh(papka(tmp_path / 'd', tmp_path, None, None, trace=dlinnyj)) is None                    # сервер отбросил бы весь список
+
+
 # ── Opus: PROMPT снимка + приписка, сверка по text_sha256 ───────────────────────────────────────────────────────────
 
 def test_reader_posle_p4_beryot_dobavku_agenta(tmp_path, monkeypatch):
@@ -178,7 +212,7 @@ L6 = {'plan': 'yes', 'kind': 'floor_plan', 'rooms': T.L5['rooms'], 'dims': [], '
 T_GEMINI = 'MAIN RULE: write down only what you can see on this image.'
 
 
-def chain(tmp: Path, otpechatok=None):
+def chain(tmp: Path, otpechatok=None, ul=None):
     snap = snimok(tmp / 'snap')
     ch = T.fake_chain(tmp)
     ch['snapshot'] = lambda spec: te.resolve_snapshot(str(snap))
@@ -187,7 +221,8 @@ def chain(tmp: Path, otpechatok=None):
     def labels6(ctx):
         d = te.labels6_dir(ctx) / ctx.sid
         d.mkdir(parents=True, exist_ok=True)
-        (d / 'trace-try.jsonl').write_text(json.dumps({'promptText': T_GEMINI, 'promptVersion': 'labels7-try', 'model': 'gemini-3.8-flash'}) + '\n', encoding='utf-8')
+        rows = ([ul] if ul else []) + [{'promptText': T_GEMINI, 'promptVersion': 'labels7-try', 'model': 'gemini-3.8-flash'}]   # улучшатель пишет в ту же трассу
+        (d / 'trace-try.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
         return L6
 
     def agent(ctx):                                                    # подмена агента: как opus_agent.one — отпечаток текста, что ушёл бы (PROMPT + приписка из listing.json)
@@ -222,6 +257,23 @@ def test_job_otpechatok_ne_tot_v_rezultate_tolko_gemini(tmp_path, sheet, monkeyp
     assert te.run_job(a, chain(tmp_path, otpechatok='0' * 64)) == 0
     res = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))
     assert [x['shag'] for x in res['etazhi']['zadaniya']] == ['labels'] and res['etazhi']['verdict'] == 'ready'
+
+
+def test_job_rezultat_neset_zadanie_uluchshatelya(tmp_path, sheet, monkeypatch):
+    """Улучшатель звался — в результате три задания по порядку шагов; Э2 (документ таблицы) задание улучшателя не несёт — там только Gemini.
+    −контроль: шаг улучшателя из кэша (без текста) — заданий два, как без улучшателя."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    a = T.job_args(tmp_path, sheet, phase='komnaty')
+    assert te.run_job(a, chain(tmp_path, ul=shag_ul())) == 0
+    assert [z['shag'] for z in json.loads((Path(a.workdir) / te.EKRAN_FILE).read_text(encoding='utf-8'))['zadaniya']] == ['labels']
+    b = T.job_args(tmp_path / 'all', sheet)
+    assert te.run_job(b, chain(tmp_path / 'all', ul=shag_ul())) == 0
+    z = json.loads((Path(b.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']['zadaniya']
+    assert [x['shag'] for x in z] == ['labels', 'uluchsh', 'reader'] and z[1]['text'] == T_UL and z[1]['md5'] == md5_8(T_UL) and z[0]['text'] == T_GEMINI
+    c = T.job_args(tmp_path / 'kesh', sheet)
+    assert te.run_job(c, chain(tmp_path / 'kesh', ul=shag_ul(None, 'cache'))) == 0
+    assert [x['shag'] for x in json.loads((Path(c.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']['zadaniya']] == ['labels', 'reader']
 
 
 def test_fonovaya_sverka_ne_teryaet_zadanie(tmp_path, sheet, monkeypatch, ro):
