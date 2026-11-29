@@ -83,12 +83,17 @@ def _num(v):
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def _fm(v: float) -> str:
-    return ('%.2f' % v).rstrip('0').rstrip('.').replace('.', ',')
+def _fm(v: float, en: bool = False) -> str:
+    s = ('%.2f' % v).rstrip('0').rstrip('.')
+    return s if en else s.replace('.', ',')
 
 
-def _ed(pole: str) -> str:
-    return 'м²' if pole == 'ploshchad' else 'м'
+def _ed(pole: str, en: bool = False) -> str:
+    return ('m²' if en else 'м²') if pole == 'ploshchad' else ('m' if en else 'м')
+
+
+def _skleit(a: str | None, b: str | None) -> str | None:
+    return b if not a else (a if not b else a + '; ' + b)
 
 
 # ── цифры человека и измерения плана ─────────────────────────────────────────────────────────────────────────
@@ -540,7 +545,7 @@ def primenit(plan: dict, komnaty: dict | None, l6: dict | None = None, fit: dict
     if not cif:
         zh['pochemu'] = 'правок человека нет'
         return plan, fit, zh
-    T = R['teksty']
+    T, TE = R['teksty'], R.get('teksty_en') or R['teksty']
     rows = {r.get('nomer'): r for r in (komnaty or {}).get('stroki') or [] if isinstance(r, dict)}
     if l6:                                                      # точка подписи строки — из ответа читателя, если в таблице её нет
         kom = copy.deepcopy(komnaty)
@@ -659,15 +664,18 @@ def primenit(plan: dict, komnaty: dict | None, l6: dict | None = None, fit: dict
     # журнал и пометки комнат
     for n, e in enumerate(cif):
         st, why, shag = status[n]
-        txt = None
+        txt = txt_en = None                                     # то же по-английски — `teksty_en` (Э4 и тур при EN, совет 107 § 1)
         if st == 'ne_ulozhilos':
             txt = T['ne_ulozhilos'].format(znach='%s %s' % (_fm(e['znach']), _ed(e['pole'])), prichina=T['prichiny'].get(why, why))
+            txt_en = TE['ne_ulozhilos'].format(znach='%s %s' % (_fm(e['znach'], True), _ed(e['pole'], True)), prichina=TE['prichiny'].get(why, why))
         elif st == 'primeneno' and shag == 'B' and e['bylo'] is not None:
             txt = T['primeneno'].format(bylo='%s %s' % (_fm(e['bylo']), _ed(e['pole'])))
+            txt_en = TE['primeneno'].format(bylo='%s %s' % (_fm(e['bylo'], True), _ed(e['pole'], True)))
         stalo = _znach_plana(e, Mf, OS) if e['bylo'] is not None else None
         zh['pravki'].append({'stroka': e['stroka'], 'pole': e['pole'], 'znach': e['znach'], 'src': e['src'], 'nazvanie': e['nazvanie'],
                              'komnata': e.get('j'), 'privyazka': e.get('privyazka'), 'bylo': None if e['bylo'] is None else round(e['bylo'], 3),
-                             'stalo': None if stalo is None else round(stalo, 3), 'status': st, 'shag': shag, 'prichina': why, 'tekst': txt})
+                             'stalo': None if stalo is None else round(stalo, 3), 'status': st, 'shag': shag, 'prichina': why, 'tekst': txt,
+                             'tekst_en': txt_en})
     for p in zh['pravki']:
         if p['stroka'] == 'obshchaya':
             zh['obshchaya'] = {k2: p[k2] for k2 in ('znach', 'bylo', 'stalo', 'status', 'prichina')}
@@ -678,11 +686,13 @@ def primenit(plan: dict, komnaty: dict | None, l6: dict | None = None, fit: dict
         j = p['komnata']
         if j is None or p['status'] == 'sovpalo':
             continue
-        kk = zh['komnaty'].setdefault(str(j), {'status': p['status'], 'bylo': p['bylo'], 'pole': p['pole'], 'tekst': None, 'shag': p['shag']})
+        kk = zh['komnaty'].setdefault(str(j), {'status': p['status'], 'bylo': p['bylo'], 'pole': p['pole'], 'tekst': None, 'tekst_en': None,
+                                               'shag': p['shag']})
         if p['status'] == 'ne_ulozhilos' and kk['status'] != 'ne_ulozhilos':
-            kk.update(status='ne_ulozhilos', bylo=p['bylo'], pole=p['pole'], tekst=None, shag=None)
+            kk.update(status='ne_ulozhilos', bylo=p['bylo'], pole=p['pole'], tekst=None, tekst_en=None, shag=None)
         if p['tekst'] and p['status'] == kk['status']:
-            kk['tekst'] = p['tekst'] if not kk['tekst'] else kk['tekst'] + '; ' + p['tekst']
+            kk['tekst'] = _skleit(kk['tekst'], p['tekst'])
+            kk['tekst_en'] = _skleit(kk.get('tekst_en'), p.get('tekst_en'))
     st_all = [p['status'] for p in zh['pravki']]
     if 'primeneno' in st_all:
         zh['flagi'].append('ruki_primeneno')
@@ -722,7 +732,7 @@ def sverka_komnat(komnaty: dict, plan: dict, fit: dict | None = None, zh: dict |
         sheet_px = tuple(fit['sheet_px'])
     sv = TS.sverit(komnaty, _ided(plan), sheet_px=sheet_px, fit=fit)
     chel = {(p['stroka'], p['pole']) for p in (zh or {}).get('pravki') or []}
-    T = R['teksty']
+    T, TE = R['teksty'], R.get('teksty_en') or R['teksty']
     out = {}
     for pm in sv.get('pometki') or []:
         pole = pm.get('pole') if pm.get('vid') == 'storona' else 'ploshchad'
@@ -730,10 +740,12 @@ def sverka_komnat(komnaty: dict, plan: dict, fit: dict | None = None, zh: dict |
         if (pm.get('nomer'), pole) in chel or not kid.startswith('#') or '.' in kid:
             continue
         j = int(kid[1:])
-        t = (T['sverka_storona'] if pm.get('vid') == 'storona' else T['sverka_ploshchad']).format(tablica=_fm(pm['tablica']), vektor=_fm(pm['vektor']))
-        kk = out.setdefault(j, {'tekst': None, 'pometki': []})
+        klyuch = 'sverka_storona' if pm.get('vid') == 'storona' else 'sverka_ploshchad'
+        t = T[klyuch].format(tablica=_fm(pm['tablica']), vektor=_fm(pm['vektor']))
+        t_en = TE[klyuch].format(tablica=_fm(pm['tablica'], True), vektor=_fm(pm['vektor'], True))
+        kk = out.setdefault(j, {'tekst': None, 'tekst_en': None, 'pometki': []})
         kk['pometki'].append({'vid': pm.get('vid'), 'pole': pole, 'nomer': pm.get('nomer'), 'tablica': pm['tablica'], 'vektor': pm['vektor'], 'src': pm.get('src')})
-        kk['tekst'] = t if not kk['tekst'] else kk['tekst'] + '; ' + t
+        kk['tekst'], kk['tekst_en'] = _skleit(kk['tekst'], t), _skleit(kk['tekst_en'], t_en)
     return sv, out
 
 

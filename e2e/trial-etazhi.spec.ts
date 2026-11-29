@@ -492,10 +492,12 @@ test("служебные кнопки Э4: у Gemini, улучшателя и Op
 const RUKI = path.join(process.cwd(), "tests/fixtures/trial-ruki");
 for (const c of [
   { name: "oGP7", file: "oGP7-result.json", grey: ["Комната 1 — по вашим цифрам (на плане было 4,05 м)"],
-    yellow: ["Комната 2 — размер не сходится с листом: 1,79 м против 1,23 м; площадь не сходится с листом: 6,7 м² против 4,5 м²"], count: 5 },
+    yellow: ["Комната 2 — размер не сходится с листом: 1,79 м против 1,23 м; площадь не сходится с листом: 6,7 м² против 4,5 м²"], count: 5,
+    en: ["Комната 1 — per your figures (the plan had 4.05 m)", "Санузел — size does not match the sheet: 1.78 m vs 1.23 m; area does not match the sheet: 3.6 m² vs 2.4 m²"] },
   { name: "27BsTF", file: "27BsTF-result.json", grey: [],
-    yellow: ["Комната 1 — ваш размер 5,18 м не получилось уложить: стена наружная, её не двигаем — поправьте"], count: 1 },
-  { name: "bez-pravok", file: null, grey: [], yellow: [], count: 0 },
+    yellow: ["Комната 1 — ваш размер 5,18 м не получилось уложить: стена наружная, её не двигаем — поправьте"], count: 1,
+    en: ["Комната 1 — your size 5.18 m could not be fitted: it is an outer wall, we do not move it — please correct"] },
+  { name: "bez-pravok", file: null, grey: [], yellow: [], count: 0, en: [] },
 ]) {
   test(`Э4: пометки правок человека у комнат — ${c.name}`, async ({ page, request }) => {
     const { id, k } = await upload(page);
@@ -528,6 +530,22 @@ for (const c of [
         await page.getByTestId("check-room-notes").scrollIntoViewIfNeeded();
         await page.waitForTimeout(250);
         await page.screenshot({ path: path.join(dir, `pometki-${c.name}-${v.tag}.png`) });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    // EN: переключатель внизу держит ключи владельца (до 29.11 вёл на 404), пометки — tekst_en (plan-ruki.json:teksty_en)
+    await page.getByTestId("trial-lang").getByRole("link", { name: "English" }).click();
+    await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}&lang=en$`), { timeout: 15_000 });
+    await expect(page.getByTestId("check-verdict")).toBeVisible();
+    await expect(notes).toHaveCount(c.count);
+    for (const t of c.en) await expect(notes.filter({ hasText: t })).toHaveCount(1);
+    if (c.count) await expect(notes.filter({ hasText: "не сходится" })).toHaveCount(0);
+    if (dir && c.count) {
+      for (const v of VIEWS) {
+        await page.setViewportSize({ width: v.width, height: v.height });
+        await page.getByTestId("check-room-notes").scrollIntoViewIfNeeded();
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: path.join(dir, `pometki-${c.name}-en-${v.tag}.png`) });
       }
       await page.setViewportSize({ width: 1440, height: 900 });
     }

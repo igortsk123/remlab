@@ -15,7 +15,7 @@ export function LangSwitch({ lang, path, label }: { lang: TrialLang; path: strin
         <span key={code}>
           {i > 0 ? <i aria-hidden="true">·</i> : null}
           {code === lang ? <b lang={code}>{name}</b> : (
-            <a href={`${path}?lang=${code}`} lang={code} hrefLang={code} onClick={() => remember(code)}>{name}</a>
+            <a href={`${path}${path.includes("?") ? "&" : "?"}lang=${code}`} lang={code} hrefLang={code} onClick={() => remember(code)}>{name}</a>
           )}
         </span>
       ))}

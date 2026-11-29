@@ -21,9 +21,10 @@ import {
   floorplanResult, trialMarkRow, trialOwnerPlanView, type EtazhiBlock, type FloorplanResult, type TrialMarkRow, type TrialOwnerPanel, type TrialOwnerPlanView,
 } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, maybeWrong, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
+  MARK_LABEL, PENDING_TEXT, maybeWrong, noteText, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
   startHref, tourLink, verdictTone, viewer3dHref, type RoomNote,
 } from "@/lib/trial/owner-check";
+import type { TrialLang } from "@/lib/trial/i18n";
 import { sameSheet, sheetRect, viewBox, type Box, type OpOut } from "@/lib/trial/plan-edit";
 
 type Summary = { etazhi: EtazhiBlock | null; scale: FloorplanResult["scale"]; rooms: number; hasPlan: boolean; traceRunId: number | null; notes: RoomNote[] };
@@ -74,7 +75,7 @@ function SheetPic({ src, panel, size, vb, onOpen, onBroken }: {
   );
 }
 
-export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | null }) {
+export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k: string | null; lang?: TrialLang }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
@@ -243,7 +244,7 @@ export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | nu
           {summary?.notes.length ? (
             <ul className={c.roomNotes} data-testid="check-room-notes">
               {summary.notes.map((n, i) => (
-                <li key={`${n.id}-${i}`} data-tone={n.tone} data-testid="check-room-note">{n.name ? <><b>{n.name}</b> — </> : null}{n.text}</li>
+                <li key={`${n.id}-${i}`} data-tone={n.tone} data-testid="check-room-note">{n.name ? <><b>{n.name}</b> — </> : null}{noteText(n, lang)}</li>
               ))}
             </ul>
           ) : null}
