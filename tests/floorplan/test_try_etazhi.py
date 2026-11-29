@@ -342,6 +342,43 @@ def test_job_no_rooms_is_no_plan(tmp_path, sheet, monkeypatch):
     assert err['code'] == 'no_plan' and err['retryable'] is False
 
 
+def test_job_full_guard_path_runs_after_agent_before_collect(tmp_path, sheet, monkeypatch):
+    """T-try-steny: сторож считается полным путём снимка ПОСЛЕ агента и ДО сбора результата; ярлык берётся оттуда (подмена подкладывает «звонок Ст»)."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    calls = []
+    ch = fake_chain(tmp_path, calls=calls)
+
+    def polnyj(ctx):
+        calls.append('polnyj')
+        (ctx.run / 'table.tsv').write_text('# шапка\nлист\tOpus проверено/звонок\n%s\tзвонок П7с,Ст\n' % ctx.sid, encoding='utf-8')
+        return None
+    ch['polnyj'] = polnyj
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, ch) == 0
+    assert calls == ['labels5', 'agent', 'polnyj']
+    res = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))
+    assert res['etazhi']['verdict'] == 'fix' and [r['code'] for r in res['etazhi']['rules']] == ['П7с', 'Ст']
+
+
+def test_job_full_guard_path_failure_is_explicit_error_not_short_path(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    ch = fake_chain(tmp_path)
+    ch['polnyj'] = lambda ctx: 'etazhi: полный путь сторожа не посчитан (rc=1; см. runner.log)'
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, ch) == 3
+    err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
+    assert err['code'] == 'pipeline_error' and err['retryable'] is False and 'полный путь сторожа' in err['detail']
+    assert not (Path(a.workdir) / 'result.json').exists()
+
+
+def test_job_full_guard_path_not_called_when_agent_is_replaced(tmp_path, sheet, monkeypatch):
+    """Подмена агента (тест, CI) — настоящий полный путь не зовётся: он читает код снимка, которого в CI нет (прежние тесты задания идут как шли)."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    import try_polnyj
+    monkeypatch.setattr(try_polnyj, 'step', lambda ctx: pytest.fail('полный путь не должен зваться при подменённом агенте'))
+    assert te.run_job(job_args(tmp_path, sheet), fake_chain(tmp_path)) == 0
+
+
 def test_job_changed_snapshot_refuses_before_any_read(tmp_path, sheet):
     calls = []
     ch = fake_chain(tmp_path, calls=calls)

@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""T-try-steny: /try считает сторожа ПОЛНЫМ путём — тем же, что пересчёт `pereschet_snimkom.py` и стенд (а не коротким `guard(ov)` раннера `run_sb100.agent.py`).
+
+Зачем. Раннер снимка после ответа агента зовёт `guard(ov)` БЕЗ стен и чисел 2б/2в, поэтому звонок «Ст» на /try не появлялся, а ярлык был другим на ≈3 % листов
+(8 из 243, находка common 29.11). Полный путь снимка по сохранённому ответу агента: clean_all → наложение заново → стены (`with_walls`) + числа 2б/2в
+(`with_ext_live`, как стенд) → сторож `guard(ov)` → ярлык `run_sb100.verdict`. Весь код — из СНИМКА (sys.path = снимок, без репозитория); перед счётом снимок
+уже сверен `resolve_snapshot`, после счёта — список модулей, загруженных вне снимка: непустой → отказ. Снимок не пишется (байткод выключен, `vetka_fit` — через `python -B`).
+
+Две части:
+  • `step(ctx)` — для `try_etazhi.run_job` после агента: под общей очередью тяжёлых запускает `main()` отдельным процессом питона раннера (`-I`), потом
+    ПОДКЛАДЫВАЕТ результат туда, откуда читает `collect` (plan-clean.json, overlay.json, overlay/, guard.json, ярлык в table.tsv); то, что дал раннер, лежит рядом
+    (`<opus>/put-agent/*`, `<run>/table.agent.tsv`). → None, если всё посчитано (или считать нечего — агент не дал ответа), иначе строка причины.
+  • `main()` — сам счёт (`python -I try_polnyj.py --snap … --run … --sid … --plans …`); рабочее и итог — `<run>/<лист>/opus/polnyj/` (`itog.json`: ярлык, звонки,
+    справка, примечание). Сам по себе ничего вне этой папки не пишет.
+Модуль не импортирует `try_etazhi` (тот запускается как __main__ — второй экземпляр сломал бы `except EtazhiError`)."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import csv
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ITOG = 'itog.json'
+PUT_AGENT = 'put-agent'                                        # то, что дал раннер (короткий путь), — для справки и отладки
+POLNYJ_TIMEOUT_S = 1200
+
+
+def sha(p) -> str:
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            h.update(b)
+    return h.hexdigest()
+
+
+def load(p):
+    with open(p, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def outside_modules(snap: str) -> list:
+    """Модули, загруженные из /home/pakar мимо снимка (venv и стандартная библиотека не в счёт) → [(имя, путь)]. Как в `pereschet_snimkom.py`."""
+    out = []
+    py_roots = tuple(os.path.realpath(p) + '/' for p in {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix})
+    for nm, m in sorted(sys.modules.items()):
+        f = getattr(m, '__file__', None)
+        if not f:
+            continue
+        f = os.path.realpath(f)
+        if f.startswith('/home/pakar/') and not f.startswith('/home/pakar/venvs/') and not f.startswith(py_roots) and not f.startswith(snap + '/') and f != os.path.realpath(__file__):
+            out.append((nm, f))
+    return out
+
+
+def compute(snap: str, run: str, sid: str, plans: str) -> dict:
+    """Полный путь снимка на одном листе по ответу агента `<run>/<sid>/opus/plan.json` → itog (и файлы в `<run>/<sid>/opus/polnyj/`).
+    Цепочка и окружение — копия `pereschet_snimkom.py` (путь `polnyj`); отличие одно: вход — рабочая папка /try, а не сохранённый прогон экзамена."""
+    sys.dont_write_bytecode = True
+    snap = os.path.realpath(snap)
+    run = os.path.realpath(run)
+    d = '%s/%s/opus' % (run, sid)
+    wd = d + '/polnyj'
+    os.makedirs(wd, exist_ok=True)
+    cache = wd + '/words_flags.json'                           # кэш «слова на листе»: копия кэша раннера (оригинал не трогаем), нет — стартовая копия снимка
+    if not os.path.exists(cache):
+        src = run + '/words_flags.json'
+        if not os.path.exists(src):
+            src = snap + '/words_flags.json'
+        if os.path.exists(src):
+            shutil.copy(src, cache)
+        else:
+            Path(cache).write_text('{}', encoding='utf-8')
+    wrap = wd + '/python-B.sh'                                  # vetka_fit в подпроцессе: тот же python, но без записи байткода в снимок
+    with open(wrap, 'w', encoding='utf-8') as f:
+        f.write('#!/bin/sh\nexec %s -B "$@"\n' % sys.executable)
+    os.chmod(wrap, 0o755)
+    for k in ('INK_PALE', 'INK_THICK', 'INK_LAYERS', 'KEEP_FRAME', 'SB_RULES', 'AREA_FLAG_DIR', 'REMLAB_FLOORPLAN', 'CORRECT_V2', 'SOFT_INK'):
+        os.environ.pop(k, None)
+    os.environ.update(VORONKA_DIR=snap, SB_PLANS_DIR=plans, CLEAN_E004='1', CLEAN_NAMES='1', VETKA_MAX_TOK='32000', WORDS_FLAGS_CACHE=cache,
+                      LABELS_SRC='labels5', OVERLAY_PY=wrap)
+    sys.path[:0] = [snap]
+    import clean_all as CA  # noqa: E402
+    import ru_eval as RE  # noqa: E402
+    import vetka_a_eval as E  # noqa: E402
+    import storozh as S  # noqa: E402
+    import overlay_status as OV  # noqa: E402
+    import run_sb100 as RS  # noqa: E402  (ярлык исхода — verdict прогонщика СНИМКА)
+    for nm, mod in (('clean_all', CA), ('ru_eval', RE), ('storozh', S), ('overlay_status', OV), ('run_sb100', RS)):
+        if os.path.dirname(os.path.realpath(mod.__file__)) != snap:
+            raise SystemExit('СТОП: %s взят не из снимка: %s' % (nm, mod.__file__))
+    if S.RULES != load(snap + '/storozh_rules.json'):
+        raise SystemExit('СТОП: S.RULES ≠ storozh_rules.json снимка')
+    RE.VK = run                                                 # подписи — labels5 этого задания: <run>/vlm2/<лист>/labels5.json
+    E.A = run + '/vetka-a'                                      # картинки листа — <run>/vetka-a/input/<лист>__{b,d}.jpg
+    S.PLANS = plans
+    live = hasattr(S, 'with_ext_live')                          # снимок со стенами и числами 2б/2в — полная цепочка; старый снимок — как его раннер
+    takes_ov = 'ov' in S.guard.__code__.co_varnames[:S.guard.__code__.co_argcount]
+    VF = None
+    if live:                                                    # как стенд y2: vetka_fit снимка для ext — с CORRECT_V2=1 SOFT_INK=1 на время импорта
+        os.environ.update(CORRECT_V2='1', SOFT_INK='1')
+        sp = importlib.util.spec_from_file_location('snap_vetka_fit', snap + '/vetka_fit.py')
+        VF = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(VF)
+        os.environ.pop('CORRECT_V2', None)
+        os.environ.pop('SOFT_INK', None)
+
+    gj = d + '/guard.json'
+    var = (load(gj).get('вар') if os.path.exists(gj) else None) or 'b'
+    plan = load(d + '/plan.json')
+    sheet = '%s/%s/%s' % (plans, sid, next(n for n in sorted(os.listdir('%s/%s' % (plans, sid))) if n.startswith('plan.')))
+    words = CA.words_from_sheet(sheet)
+    plan2, _rep = CA.clean_all(plan, words)
+    json.dump(plan2, open(wd + '/plan-clean.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    note = ''
+    try:
+        ov = OV.column(OV.measure(wd + '/plan-clean.json', sheet, wd + '/overlay'))
+    except Exception as e:  # noqa: BLE001 — как прогонщик: сбой наложения → «не проверено» с причиной
+        ov = {'overlay_status': 'не проверено', 'причина': 'сбой: %s: %s' % (type(e).__name__, str(e)[:100])}
+    json.dump(ov, open(wd + '/overlay.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1, default=str)
+    st_ov = (ov or {}).get('overlay_status')
+    kw = {}
+    if live:
+        wcsv = wd + '/overlay/walls.csv'
+        ov2 = S.with_walls(ov, wd + '/overlay') if os.path.exists(wcsv) else dict(ov or {})
+        wrows = list(csv.DictReader(open(wcsv, encoding='utf-8'))) if os.path.exists(wcsv) else []
+        fit = load(wd + '/overlay/fit.json') if os.path.exists(wd + '/overlay/fit.json') else None
+        if wrows and fit and ov2:
+            imp = {v: '%s/vetka-a/input/%s__%s.jpg' % (run, sid, v) for v in ('d', 'b')}
+            try:
+                ov2, _st = S.with_ext_live(ov2, sid, plan2, plan, imp['d'], imp['b'], fit, wrows, VF, rules=S.RULES)
+            except Exception as ex:  # noqa: BLE001 — исход без чисел 2б/2в, причина — примечанием (как стенд y2 и пересчёт)
+                note = 'ext_сбой: %s: %s' % (type(ex).__name__, str(ex)[:160])
+        kw['ov'] = ov2
+    elif takes_ov:
+        kw['ov'] = ov
+    S._FITS.clear()
+    g = S.guard(sid, var, 'opus', plan2, '%s/%s/opus' % (sid, var), overlay=st_ov, **kw)
+    if os.path.exists(gj):                                      # поля раннера (слова на листе, validate) — как были; признаки сторожа — свежие
+        g0 = load(gj)
+        for k in ('чистка', 'validate'):
+            if k in g0 and k not in g:
+                g[k] = g0[k]
+    json.dump(g, open(wd + '/guard.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1, default=str)
+    v = RS.verdict(g)
+    ext = outside_modules(snap)
+    itog = {'verdict': v, 'zvonki': list(g.get('звонки') or []), 'spravka': list(g.get('справка') or []), 'note': note, 'put': 'polnyj' if live else 'snimok-bez-ext',
+            'modules_outside': [[nm, f] for nm, f in ext], 'overlay_status': st_ov}
+    json.dump(itog, open(wd + '/' + ITOG, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    if ext:
+        raise SystemExit('СТОП: модули загружены мимо снимка: %s' % '; '.join('%s %s' % x for x in ext))
+    return itog
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--snap', required=True)
+    ap.add_argument('--run', required=True, help='папка прогона раннера: <лист>/opus/{plan.json,guard.json}, vlm2/, vetka-a/input')
+    ap.add_argument('--sid', required=True)
+    ap.add_argument('--plans', required=True)
+    a = ap.parse_args(argv)
+    itog = compute(a.snap, a.run, a.sid, a.plans)
+    print('[try_polnyj] %s · звонки %s · справка %s%s' % (itog['verdict'], ','.join(itog['zvonki']) or '—', ','.join(itog['spravka']) or '—',
+                                                      (' · ' + itog['note']) if itog['note'] else ''), flush=True)
+    return 0
+
+
+# ── подкладка результата туда, откуда читает collect ───────────────────────────────────────────────────────────
+
+def _put_table_verdict(run: Path, verdict: str) -> bool:
+    """Ярлык листа в `<run>/table.tsv` (строка данных, столбец 1) → `verdict`; прежний файл — `table.agent.tsv`. Нет файла/строки — False."""
+    p = Path(run) / 'table.tsv'
+    if not p.exists():
+        return False
+    lines = p.read_text(encoding='utf-8').split('\n')
+    k = [i for i, ln in enumerate(lines) if ln.strip() and not ln.startswith('#')]
+    if len(k) < 2:
+        return False
+    row = lines[k[1]].split('\t')
+    if len(row) < 2:
+        return False
+    keep = Path(run) / 'table.agent.tsv'
+    if not keep.exists():
+        shutil.copy(p, keep)
+    row[1] = verdict
+    lines[k[1]] = '\t'.join(row)
+    tmp = p.with_name('.table.tsv.tmp')
+    tmp.write_text('\n'.join(lines), encoding='utf-8')
+    os.replace(tmp, p)
+    return True
+
+
+def install(opus: Path, run: Path) -> dict:
+    """Результат полного пути (`<opus>/polnyj/*`) — на места раннера, откуда читает `collect`; то, что было, — в `<opus>/put-agent/`. → itog."""
+    opus, run = Path(opus), Path(run)
+    wd = opus / 'polnyj'
+    itog = load(wd / ITOG)
+    keep = opus / PUT_AGENT
+    keep.mkdir(exist_ok=True)
+    for n in ('plan-clean.json', 'overlay.json', 'guard.json'):
+        if (opus / n).exists() and not (keep / n).exists():
+            shutil.copy(opus / n, keep / n)
+        shutil.copy(wd / n, opus / n)
+    if (opus / 'overlay').exists() and not (keep / 'overlay').exists():
+        shutil.copytree(opus / 'overlay', keep / 'overlay')
+    if (wd / 'overlay').exists():
+        shutil.copytree(wd / 'overlay', opus / 'overlay', dirs_exist_ok=True)
+        if not (wd / 'overlay' / 'fit.json').exists() and (opus / 'overlay' / 'fit.json').exists():   # привязки у полного пути нет — старой не оставляем
+            os.replace(opus / 'overlay' / 'fit.json', keep / 'fit.json.agent')
+    _put_table_verdict(run, itog['verdict'])
+    return itog
+
+
+def step(ctx) -> str | None:
+    """Полный путь сторожа после агента (см. шапку). `ctx` — `try_etazhi.Ctx` (wd, run, plans, sid, vdir, py, slot, timeout_s, opus). Ничего не бросает:
+    → None (посчитано; или ответа агента нет — считать нечего, дальше `collect` скажет причину) или строка причины отказа задания."""
+    opus = Path(ctx.opus)
+    if not (opus / 'plan.json').exists():
+        return None
+    cmd = [ctx.py, '-I', str(HERE / 'try_polnyj.py'), '--snap', str(ctx.vdir), '--run', str(ctx.run), '--sid', ctx.sid, '--plans', str(ctx.plans)]
+    env = {**os.environ, 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1', 'VORONKA_DIR': str(ctx.vdir)}
+    timeout = min(float(ctx.timeout_s), POLNYJ_TIMEOUT_S)
+    slot: contextlib.AbstractContextManager
+    if ctx.slot:
+        import heavy_slot as hs
+        slot = hs.heavy_slot('trial-etazhi-polnyj', min_gb=2.0, timeout=ctx.timeout_s, cmd=f'trial-etazhi-polnyj {ctx.job_id}')
+    else:
+        slot = contextlib.nullcontext({'waited_s': 0.0})
+    t0 = time.time()
+    try:
+        with slot:
+            with open(Path(ctx.root) / 'runner.log', 'ab') as out:
+                rc = subprocess.run(cmd, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        return f'etazhi: полный путь сторожа дольше {timeout:g} с'
+    except Exception as e:  # noqa: BLE001 — очередь/запуск: причина в деталях отказа
+        return f'etazhi: полный путь сторожа не запустился: {type(e).__name__}: {e}'
+    ctx.t['polnyj'] = round(time.time() - t0, 1)
+    if rc != 0 or not (opus / 'polnyj' / ITOG).exists():
+        return f'etazhi: полный путь сторожа не посчитан (rc={rc}; см. runner.log)'
+    itog = install(opus, Path(ctx.run))
+    if itog.get('note'):
+        print(f'[try_etazhi] полный путь: {itog["note"]}', flush=True)
+    return None
+
+
+if __name__ == '__main__':
+    sys.exit(main())
