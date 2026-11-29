@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import l from "@/components/trial/landing.module.css";
 import { rememberFileName } from "@/components/trial/useTrialJob";
+import { etagiLink } from "@/lib/trial/etagi-link";
 import { textOf, withLang, type TrialLang } from "@/lib/trial/i18n";
 import { uploadErrorText } from "@/lib/trial/steps";
 
@@ -46,6 +47,8 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
   const t = textOf(lang).form;
   const router = useRouter();
   const box = useRef<HTMLDetailsElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const auto = useRef<string | null>(null); // ссылка, которую поле получило от имени файла (не от человека)
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -59,6 +62,13 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
     if (!TYPES.test(f.name)) { setFile(null); setError(uploadErrorText("unsupported_type", lang)); return; }
     if (f.size > MAX_BYTES) { setFile(null); setError(uploadErrorText("too_large", lang)); return; }
     setFile(f);
+    // имя `<город>-<номер>` — ссылка Этажей в поле объявления (T-try-imya-fajla, TG 2267): только в пустое или в ту, что вписали мы сами
+    const a = area.current;
+    if (!a || (a.value.trim() && a.value.trim() !== auto.current)) return;
+    const link = etagiLink(f.name);
+    a.value = link ?? "";
+    auto.current = link;
+    if (link && box.current) box.current.open = true;
   };
   const drop = (e: DragEvent<HTMLLabelElement>) => { e.preventDefault(); setOver(false); choose(e.dataTransfer.files[0]); };
 
@@ -105,7 +115,7 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
       </label>
       <details className={l.field} ref={box}>
         <summary><span>{t.sizesSummary} <em>· {t.optional}</em></span></summary>
-        <textarea name="listing" aria-label={t.sizesLabel} placeholder={t.sizesPlaceholder} maxLength={5000} disabled={busy} />
+        <textarea ref={area} name="listing" data-testid="try-listing" aria-label={t.sizesLabel} placeholder={t.sizesPlaceholder} maxLength={5000} disabled={busy} />
       </details>
       {error ? <p className={l.err} role="alert">{error}</p> : null}
       <div className={l.actions}>

@@ -66,7 +66,7 @@ STAGES = ('raster', 'labels', 'walls', 'repair', 'export')
 REBUILD_CODES = ('stale', 'timeout', 'pipeline_error', 'internal', 'waiting_capacity', 'nothing_to_furnish', 'source_gone', 'no_match',
                  'cache_miss', 'edits_conflict', 'regress')   # последние три — «перечитать планировку» (T-20261111-02)
 CLAIM_READ_MAX = 24 * 1024 * 1024    # claim `reparse` несёт и точные байты версии (≤ 8 МБ, экранированные в JSON) — как `reissue.READ_MAX`
-USER_CODES = {'pdf_unreadable', 'unsupported', 'too_large', 'no_plan', 'budget'}   # вина файла, не DEV: в серию сбоев не идут
+USER_CODES = {'pdf_unreadable', 'unsupported', 'too_large', 'no_plan', 'not_plan', 'budget'}   # вина файла, не DEV: в серию сбоев не идут (not_plan — «это не план», T-try-ne-plan)
 PREVIEW_FILE = 'source.webp'         # = pipeline.PREVIEW_NAME
 SOURCE_MAX = 3 * 1024 * 1024         # = lib/trial/storage.ts:PREVIEW_MAX_BYTES
 KOMNATY_EKRAN = 'komnaty-ekran.json'  # = try_etazhi.EKRAN_FILE: экран Э2 (С1) — задание ждёт «Далее»
@@ -174,6 +174,40 @@ def heavy_waiting() -> int:
     except Exception as e:  # noqa: BLE001 — нет папки очереди и т. п.: предохранитель по очереди не срабатывает
         log(f'heavy-slot status: {type(e).__name__}: {e}')
         return 0
+
+
+SAJT_FILE = 'sajt.json'               # «взято с сайта» для экрана Э2 — пишет `sajt_po_ssylke`, читает `send_komnaty`
+SAJT_TEKST = 'sajt.txt'               # текст объявления с сайта — процессу Этажей (`try_etazhi.py --sajt-file`)
+
+
+def sajt_po_ssylke(job: dict, wd: Path) -> dict | None:
+    """В тексте объявления задания — ссылка Этажей (страница /try вписывает её по имени файла, человек может вставить сам) → объявление из наших
+    index.csv (`etazhi/s_sajta.py`, T-try-imya-fajla, TG 2247/2267): {'tekst', 'sajt', …} и `<wd>/sajt.json` для строки «Взято с сайта»;
+    не нашли — None, прошлый `sajt.json` убран. Сбой поиска — None и строка в журнал: задание идёт как без данных с сайта."""
+    p = wd / SAJT_FILE
+    p.unlink(missing_ok=True)
+    if not str(job.get('listingText') or '').strip():
+        return None
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import s_sajta
+        got = s_sajta.dlya_teksta(job.get('listingText'))
+    except Exception as e:  # noqa: BLE001 — поиск по ссылке не роняет задание
+        log(f'{job.get("id")}: объявление по ссылке — {type(e).__name__}: {e}')
+        return None
+    if got:
+        p.write_text(json.dumps(got['sajt'], ensure_ascii=False), encoding='utf-8')
+        log(f'{job.get("id")}: объявление по ссылке {got["gorod"]}/{got["nomer"]} ({got["fajl"]}) — в таблицу текстом объявления')
+    return got
+
+
+def sajt_ekrana(wd: Path) -> dict | None:
+    try:
+        d = json.loads((wd / SAJT_FILE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
 
 
 class Api:
@@ -551,6 +585,14 @@ class Worker:
         except Exception as e:  # noqa: BLE001 — крючок не роняет разбор
             log(f'{jid}: фото тура — «фото получено» не сработало ({e!r})')
 
+    @staticmethod
+    def ekran_otkaz(wd: Path) -> bool:
+        """Экран Э2 этого задания — экран отказа «не план» (поле `refusal`, T-try-ne-plan)? Нет файла/не читается — нет."""
+        try:
+            return bool((json.loads((Path(wd) / KOMNATY_EKRAN).read_text(encoding='utf-8')) or {}).get('refusal'))
+        except (OSError, ValueError, AttributeError):
+            return False
+
     def tour_publish(self, jid: str, data: bytes, tag: str) -> None:
         try:
             rt = self._tour_mod()
@@ -579,7 +621,8 @@ class Worker:
         wd = prior or self.cfg.base / jid / f'a{lease["attempt"]}-{time.strftime("%H%M%S")}'
         wd.mkdir(parents=True, exist_ok=True)
         log(f'{jid}: взял (попытка {lease["attempt"]}, {mime}, {job.get("inputBytes")} Б, фаза {phase}{", папка таблицы" if prior else ""})')
-        self.tour_begin(jid)                          # ① фото планировки получено: машина фото — на прогрев, пока идут разбор и расстановка
+        if self.cfg.reader != 'etazhi':               # ① фото планировки получено: машина фото — на прогрев, пока идут разбор и расстановка
+            self.tour_begin(jid)                      # путь Этажей (T-try-ne-plan): машину греем ПОСЛЕ ступени 0 + первого чтения — «не план» её не включает (`_run_job`)
         hb = Heartbeat(self, lease, wd)
         hb.start()
         t0 = time.time()
@@ -636,6 +679,9 @@ class Worker:
         if job.get('listingText'):
             (wd / 'listing.txt').write_text(str(job['listingText'])[:5000])
             cmd += ['--listing-file', str(wd / 'listing.txt')]
+        if etazhi and (sajt := sajt_po_ssylke(job, wd)):     # ссылка Этажей в тексте — объявление из наших index.csv (T-try-imya-fajla, TG 2267)
+            (wd / SAJT_TEKST).write_text(sajt['tekst'][:5000], encoding='utf-8')
+            cmd += ['--sajt-file', str(wd / SAJT_TEKST)]
         if self.cfg.an_cache:
             cmd += ['--an-cache', self.cfg.an_cache]
         if etazhi:
@@ -647,6 +693,8 @@ class Worker:
                 if (wd / 'error.json').exists():     # повтор сборки в той же папке: отказ прошлой попытки — в сторону, не за новый
                     (wd / 'error.json').replace(wd / f'error-a{lease["attempt"]}-{time.strftime("%H%M%S")}.json')
         limit_s = self.cfg.etazhi_timeout_s if etazhi else self.cfg.job_timeout_s
+        if etazhi and phase == 'build':               # проверка «план ли это» и первое чтение — в фазе komnaty, «Далее»/«Всё равно попробовать» человек нажал сам: греем машину
+            self.tour_begin(jid)
         rc, why = self.run_child(cmd, wd / 'pipeline.log', limit_s, hb,   # стены — класс загрузки тура (T-31)
                                  env={**os.environ, 'HEAVY_SLOT_PRIO': str(conveyor.SLOT_PRIO_TRIAL)})
         if why == 'lost':
@@ -657,6 +705,8 @@ class Worker:
         if why == 'stop':                             # воркер останавливают: задание — назад в очередь без траты попытки
             return self.fail(lease, wd, 'waiting_capacity', True, 'worker stopping', 5)
         res_p, err_p = wd / 'result.json', wd / 'error.json'
+        if etazhi and rc == 0 and phase in ('komnaty', 'all') and not self.ekran_otkaz(wd):   # ступень 0 + первое чтение прошли и это план → машина фото на прогрев
+            self.tour_begin(jid)
         if rc == 0 and phase == 'komnaty' and (wd / KOMNATY_EKRAN).exists():
             return self.send_komnaty(lease, wd)
         if rc == 0 and res_p.exists():
@@ -776,6 +826,9 @@ class Worker:
             doc = json.loads((wd / KOMNATY_EKRAN).read_text(encoding='utf-8'))
         except (OSError, ValueError) as e:
             return self.fail(lease, wd, 'pipeline_error', False, f'komnaty-ekran: {e}')
+        sajt = sajt_ekrana(wd)
+        if sajt:                                     # «Взято с сайта» под таблицей (T-try-imya-fajla) — то, что ушло в таблицу текстом объявления
+            doc['sajt'] = sajt
         st = self._post('/api/trial/worker/komnaty', {**lease, 'doc': doc, 'spentUsd': self.spent(wd)})
         if st == 200:
             self.streak = 0

@@ -4,15 +4,18 @@
 // жёлтое — «проверьте» с причиной, общая площадь жёлтая всегда, переспросы строкой под таблицей. Слова таблицы приходят с документом
 // (`tools/floorplan/komnaty_tablica.py:ekran`), страница только рисует. «Далее» можно нажать, ничего не меняя; правки руками уходят журналом
 // «было → стало» (`POST /api/trial/<id>/komnaty`, ключ `k` из ссылки). Без «Далее» план не строится — задание ждёт (TG 1961).
+// С3: плашка улучшателя плохого фото — только по ссылке владельца (`?o=`), сама ходит за состоянием (`UluchshatelModal.tsx`).
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { newRequestId } from "@/components/trial/SizesBox";
+import { UluchshatelBanner } from "@/components/trial/UluchshatelModal";
 import k from "@/components/trial/komnaty.module.css";
 import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
 import type { TrialKomnatyDoc } from "@/contracts/trial";
 import { textOf, type TrialLang, type TrialText } from "@/lib/trial/i18n";
 import { buildPravki, cellKey, initialValues, showNum, type CellKey, type Pole, type Values } from "@/lib/trial/komnaty-form";
+import { sajtLine } from "@/lib/trial/komnaty-sajt";
 
 type Words = TrialText["komnaty"];
 type Cell = TrialKomnatyDoc["total"]["cell"];
@@ -21,11 +24,12 @@ function errorOf(status: number, t: Words): string {
   return status === 403 ? t.forbidden : status === 409 ? t.gone : t.error;
 }
 
-function Input({ id, cell, value, changed, unit, label, bad, t, onChange }: {
-  id: CellKey; cell: Cell; value: string; changed: boolean; unit: string; label: string; bad: boolean; t: Words; onChange: (v: string) => void;
+function Input({ id, cell, value, changed, unit, label, bad, sverka, t, onChange }: {
+  id: CellKey; cell: Cell; value: string; changed: boolean; unit: string; label: string; bad: boolean; sverka: boolean; t: Words; onChange: (v: string) => void;
 }) {
   return (
-    <div className={k.field} data-yellow={cell.yellow ? "1" : undefined} data-changed={changed ? "1" : undefined}>
+    <div className={k.field} data-yellow={cell.yellow ? "1" : undefined} data-changed={changed ? "1" : undefined}
+      data-sverka={sverka && !cell.yellow && cell.src === "plan" ? "1" : undefined}>
       <input id={`km-${id}`} inputMode="decimal" autoComplete="off" value={value} placeholder="—" aria-label={label}
         aria-invalid={bad || undefined} title={changed ? t.changed : cell.why ?? undefined} onChange={(e) => onChange(e.target.value)} />
       <span aria-hidden="true">{unit}</span>
@@ -46,6 +50,19 @@ function Whys({ items, span }: { items: [string, Cell][]; span: number }) {
 
 type Props = { id: string; k: string; lang: TrialLang; doc: TrialKomnatyDoc; onDone?: () => void };
 
+/** Пометка «сверяем с листом» не висит вечно: фоновая сверка не ответила за это время — пометку прячем (таблица и так рабочая). */
+const SVERKA_MAX_MS = 180_000;
+
+function useSverka(text: string | null | undefined): string | null {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!text) return;
+    const t = setTimeout(() => setLate(true), SVERKA_MAX_MS);
+    return () => clearTimeout(t);
+  }, [text]);
+  return text && !late ? text : null;
+}
+
 export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
   const t = textOf(lang).komnaty;
   const [init] = useState<Values>(() => initialValues(doc, lang));
@@ -56,7 +73,8 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
   const [err, setErr] = useState<string | null>(null);
   const [bad, setBad] = useState<CellKey | null>(null);
   const cols = doc.cols.length === 4 ? doc.cols : ["", "", "", ""];
-  const unit = (p: Pole) => (p === "ploshchad" ? t.m2 : t.m);
+  const sverka = useSverka(doc.sverka);
+  const unit =(p: Pole) => (p === "ploshchad" ? t.m2 : t.m);
   const set = (c: CellKey) => (v: string) => {
     setValues((x) => ({ ...x, [c]: v }));
     times.current[c] = new Date().toISOString();
@@ -64,7 +82,7 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
   };
   const input = (c: CellKey, cell: Cell, p: Pole, label: string) =>
     <Input id={c} cell={cell} value={values[c] ?? ""} changed={(values[c] ?? "").trim() !== (init[c] ?? "")} unit={unit(p)} label={label}
-      bad={bad === c} t={t} onChange={set(c)} />;
+      bad={bad === c} sverka={!!sverka} t={t} onChange={set(c)} />;
 
   async function send(e: FormEvent) {
     e.preventDefault();
@@ -87,11 +105,15 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
   }
 
   const [lead, ...more] = doc.title;
+  const sajt = sajtLine(doc.sajt, lang);
   return (
     <form className={`${l.card} ${s.askCard}`} data-testid="trial-komnaty" onSubmit={(e) => void send(e)} noValidate>
       <h1 className={s.askTitle}>{lead}</h1>
       {more.map((p) => <p key={p} className={s.askLead}>{p}</p>)}
+      <UluchshatelBanner id={id} lang={lang} />
       {doc.note ? <p className={k.note} role="note">{doc.note}</p> : null}
+      {/* сверка с листом (OCR) ещё идёт — таблица рабочая, пометки «проверьте» дорисуются сами (опрос статуса); T-try-bystro-tablica */}
+      <p className={sverka ? k.sverka : undefined} role="status" aria-live="polite" data-testid="komnaty-sverka" hidden={!sverka}>{sverka ?? ""}</p>
       {doc.empty ? <p className={k.note} role="note">{doc.empty}</p> : null}
       <table className={k.table}>
         <thead><tr>{cols.map((c, i) => <th key={i} scope="col">{c}</th>)}</tr></thead>
@@ -110,6 +132,11 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
           <Whys span={4} items={[[doc.total.name, doc.total.cell]]} />
         </tbody>
       </table>
+      {sajt ? (
+        <p className={k.sajt} data-testid="komnaty-sajt">
+          {sajt}{doc.sajt?.url ? <> — <a href={doc.sajt.url} target="_blank" rel="noopener noreferrer nofollow">{t.sajtLink}</a></> : null}
+        </p>
+      ) : null}
       {doc.asks.length ? (
         <div className={k.asks}><b>{t.asksTitle}</b><ul>{doc.asks.map((a) => <li key={a}>{a}</li>)}</ul></div>
       ) : null}

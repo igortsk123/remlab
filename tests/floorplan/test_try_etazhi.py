@@ -350,14 +350,14 @@ L6_NO = {'plan': 'no', 'kind': 'screenshot', 'what': 'снимок экрана'
 def refusal_chain(tmp, calls, l6=L6_NO, kod=KOD_NE):
     ch = fake_chain(tmp, calls=calls)
     ch['labels6'] = lambda c: l6
-    ch['komnaty'] = lambda c, l5, l6_: te.komnaty_step(c, l5, l6_, None, lambda cc: kod)
+    ch['komnaty'] = lambda c, l5, l6_, **kw: te.komnaty_step(c, l5, l6_, None, kod=lambda cc: kod, **kw)
     return ch
 
 
 def test_job_ne_plan_phase_komnaty_ekran_otkaza_bez_agenta(tmp_path, sheet, monkeypatch):
     """T-try-ne-plan: два голоса «не план» → фаза komnaty отдаёт экран отказа (задание ждёт человека), агент и машина рендера не нужны."""
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
-    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: None)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
     calls = []
     a = job_args(tmp_path, sheet, phase='komnaty')
     assert te.run_job(a, refusal_chain(tmp_path, calls)) == 0
@@ -374,7 +374,7 @@ def test_job_ne_plan_phase_komnaty_ekran_otkaza_bez_agenta(tmp_path, sheet, monk
 
 def test_job_ne_plan_phase_all_otkaz_not_plan(tmp_path, sheet, monkeypatch):
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
-    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: None)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
     calls = []
     a = job_args(tmp_path, sheet)
     assert te.run_job(a, refusal_chain(tmp_path, calls)) == 3
@@ -386,7 +386,7 @@ def test_job_ne_plan_phase_all_otkaz_not_plan(tmp_path, sheet, monkeypatch):
 def test_job_ne_plan_phase_build_vsyo_ravno_poprobovat_idyot_dalshe_i_zhurnal(tmp_path, sheet, monkeypatch):
     """«Всё равно попробовать» = «Далее» без правок → фаза build: отказ не повторяется, чтение идёт обычным путём, в журнале «не план, попробовал»."""
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
-    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: None)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
     calls = []
     a = job_args(tmp_path, sheet, phase='build')
     assert te.run_job(a, refusal_chain(tmp_path, calls)) == 0
@@ -398,7 +398,7 @@ def test_job_ne_plan_phase_build_vsyo_ravno_poprobovat_idyot_dalshe_i_zhurnal(tm
 def test_job_ne_plan_odin_golos_ne_otkaz(tmp_path, sheet, monkeypatch):
     """Код «не план», читатель «план» с комнатами: расхождение — строка в журнал, экран — обычная таблица."""
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
-    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: None)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
     calls = []
     l6 = {'plan': 'yes', 'kind': 'floor_plan', 'what': 'план квартиры', 'rooms': L5['rooms'], 'dims': [], 'totals': []}
     a = job_args(tmp_path, sheet, phase='komnaty')

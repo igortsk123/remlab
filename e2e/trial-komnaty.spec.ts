@@ -131,6 +131,49 @@ test("загрузка → Э2 ждёт «Далее» → правка → «С
   expect(await st.json()).toMatchObject({ ok: true, job: { status: "done", traceRunId: seq, komnaty: { state: "go", doc: null } } });
 });
 
+// T-try-bystro-tablica (владелец TG 2265–2276): таблица на экране сразу, OCR (только подсветка) — в фоне; пока считается — мягкая пометка «сверяем»
+test("таблица сразу с пометкой «сверяем» → правка человека → подсветка дорисовалась, правка цела → после «Далее» сверка не меняет", async ({ page, request }) => {
+  const SVERKA = "Сверяем числа с листом — через минуту отметим жёлтым, что стоит проверить. Таблицу уже можно читать и править.";
+  const plain = { ...DOC, note: null, sverka: SVERKA,
+    rows: DOC.rows.map((r) => ({ ...r, cells: { dlina: c(r.cells.dlina.v), shirina: c(r.cells.shirina.v), ploshchad: c(r.cells.ploshchad.v) } })) };
+  const lit = { ...DOC, note: null, sverka: null };                              // OCR пришёл: «проверьте» на месте, пометки нет
+  const { id } = await upload(page);
+  const early = await request.post(`${BASE}/api/trial/worker/komnaty/sverka`, { headers: AUTH, data: { id, doc: lit } });
+  expect(early.status()).toBe(425);                                                // таблицы ещё нет у сервера — сверка повторит
+  const a = (await claim(request))!;
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc: plain } });
+  expect(sent.status(), await sent.text()).toBe(200);
+
+  const form = page.getByTestId("trial-komnaty");
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  await expect(form.getByTestId("komnaty-sverka")).toHaveText(SVERKA);
+  await expect(form.getByText("нет на плане")).toHaveCount(0);                    // подсветки ещё нет
+  await expect(form.locator('[data-sverka="1"]').first()).toBeVisible();          // числа с плана — пунктиром «сверяем»
+  await snap(page, "e2-sverka-idet");
+  await form.getByLabel("Кухня: Длина").fill("3,6");                              // человек правит, пока OCR считается
+
+  const other = { ...lit, rows: lit.rows.slice(1) };
+  const bad = await request.post(`${BASE}/api/trial/worker/komnaty/sverka`, { headers: AUTH, data: { id, doc: other } });
+  expect(bad.status()).toBe(422);                                                  // другие строки — не принимаем
+  const noAuth = await request.post(`${BASE}/api/trial/worker/komnaty/sverka`, { data: { id, doc: lit } });
+  expect(noAuth.status()).toBe(401);
+  const ok = await request.post(`${BASE}/api/trial/worker/komnaty/sverka`, { headers: AUTH, data: { id, doc: lit } });
+  expect(ok.status(), await ok.text()).toBe(200);
+
+  await expect(form.getByText("нет на плане")).toBeVisible({ timeout: 10_000 });  // подсветка дорисовалась (опрос статуса)
+  await expect(form.getByTestId("komnaty-sverka")).toBeHidden();
+  await expect(form.locator('[data-sverka="1"]')).toHaveCount(0);
+  await expect(form.getByLabel("Кухня: Длина")).toHaveValue("3,6");               // правка человека цела
+  await snap(page, "e2-sverka-gotovo");
+  await form.getByTestId("komnaty-next").click();
+  await expect(page.getByText(T.building).first()).toBeVisible({ timeout: 10_000 });
+  const late = await request.post(`${BASE}/api/trial/worker/komnaty/sverka`, { headers: AUTH, data: { id, doc: lit } });
+  expect(late.status()).toBe(409);                                                 // «Далее» нажато — сверка больше ничего не меняет
+  const b = (await claim(request))!;
+  expect(b.komnaty.pravki).toEqual([expect.objectContaining({ stroka: 0, pole: "dlina", bylo: 3.4, stalo: 3.6 })]);
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where id = ${id}`;
+});
+
 test("без ключа на странице таблица не видна — только «ждёт Далее»", async ({ page, request, browser }) => {
   const { id } = await upload(page);
   const a = (await claim(request))!;

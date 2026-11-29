@@ -355,3 +355,53 @@ def test_janitor_keeps_dir_waiting_for_next(tmp_path):
         os.utime(p, (old, old))
     gone = w.janitor(now=time.time())
     assert str(tmp_path / ('D' * 22)) in gone and (tmp_path / ('W' * 22)).exists()   # ждущее «Далее» — держим (до 30 дней)
+
+
+# ——— T-try-ne-plan: машина рендера греется ПОСЛЕ ступени 0 + первого чтения, «не план» её не включает; код not_plan — вина файла
+
+def _tour_spy(monkeypatch):
+    spy = TW._TourSpy()
+    monkeypatch.setitem(sys.modules, 'render_tour', spy)
+    monkeypatch.setenv('TRIAL_TOUR_WARM', '1')
+    return spy
+
+
+def test_ne_plan_kod_not_plan_vina_faila_ne_seriya_sboev():
+    assert 'not_plan' in wk.USER_CODES and 'no_plan' in wk.USER_CODES
+
+
+def test_tour_begin_posle_pervogo_chteniya_ne_pri_vzyatii(prod, mk, monkeypatch):
+    """Путь Этажей, фаза komnaty, это план: «взял» машину НЕ греет; после чтения листа — один begin (до экрана), в конце finish."""
+    spy = _tour_spy(monkeypatch)
+    prod.add_job(komnaty={'state': None, 'pravki': []})
+    w = mk()
+    w.loop(max_iter=2)
+    assert w.done == [(JID, 'komnaty')]
+    assert [c[0] for c in spy.calls] == ['begin', 'finish'], spy.calls
+    paths = _paths(prod)
+    assert paths.index('/api/trial/worker/komnaty') >= 0 and prod.by('/api/trial/worker/fail') == []
+
+
+def test_tour_begin_ne_pri_otkaze_ne_plan(prod, mk, monkeypatch):
+    """Экран отказа («не план», поле refusal) — машина рендера не включается ни при «взял», ни после (−контроль: тест выше — begin есть)."""
+    monkeypatch.setenv('FAKE_EKRAN', json.dumps({**EKRAN, 'refusal': {'put': 'kod+chitatel'}}, ensure_ascii=False))
+    spy = _tour_spy(monkeypatch)
+    prod.add_job(komnaty={'state': None, 'pravki': []})
+    w = mk()
+    w.loop(max_iter=2)
+    assert w.done == [(JID, 'komnaty')]
+    assert [c[0] for c in spy.calls] == ['finish'], spy.calls                 # begin нет
+    assert prod.by('/api/trial/worker/komnaty')[0]['doc']['refusal'] == {'put': 'kod+chitatel'}   # экран отказа ушёл на сайт как есть
+
+
+def test_tour_begin_v_faze_build_posle_vsyo_ravno_poprobovat(prod, mk, monkeypatch):
+    """«Далее» / «Всё равно попробовать» (фаза build): человек подтвердил — машину греем в начале сборки, один раз."""
+    spy = _tour_spy(monkeypatch)
+    prod.add_job(komnaty={'state': None, 'pravki': []})
+    w = mk()
+    w.loop(max_iter=2)
+    spy.calls.clear()
+    prod.add_job(attempt=1, leaseToken='M' * 32, komnaty={'state': 'go', 'pravki': []})
+    w.loop(max_iter=2)
+    assert w.done[-1] == (JID, 'done')
+    assert [c[0] for c in spy.calls].count('begin') == 1 and spy.calls[-1][0] == 'finish', spy.calls

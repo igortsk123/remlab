@@ -493,7 +493,18 @@ const komnatyCell = z.object({
   src: z.enum(["ruki", "person", "plan", "listing", "calc"]).nullable(),
 });
 export const KOMNATY_POLYA = ["dlina", "shirina", "ploshchad"] as const;
-/** Документ экрана Э2 (`komnaty_tablica.ekran`, v=1): заголовок и столбцы по TG 1965, строка на комнату, общая (всегда жёлтая), переспросы строкой. */
+const komnatyM2 = z.number().positive().max(10_000).nullable();
+/** «Взято с сайта» (T-try-imya-fajla, TG 2247/2267): в тексте объявления — ссылка Этажей (страница подставляет её по имени файла, человек может
+ *  вставить сам), объявление найдено в наших index.csv (`tools/floorplan/etazhi/s_sajta.py`) — его числа ушли в таблицу как текст объявления.
+ *  Ссылка — только https. Нет — строки под таблицей нет. */
+export const trialKomnatySajt = z.object({
+  url: z.string().max(300).regex(/^https:\/\/[^\s"'<>]+$/).nullable(),
+  rooms: z.number().int().positive().max(50).nullable(),
+  total: komnatyM2, living: komnatyM2, kitchen: komnatyM2,
+});
+export type TrialKomnatySajt = z.infer<typeof trialKomnatySajt>;
+/** Документ экрана Э2 (`komnaty_tablica.ekran`, v=1): заголовок и столбцы по TG 1965, строка на комнату, общая (всегда жёлтая), переспросы строкой;
+ *  `sajt` дописывает воркер (`worker.py:send_komnaty`), когда числа взяты с сайта по ссылке Этажей в тексте объявления. */
 export const trialKomnatyDoc = z.object({
   v: z.literal(1),
   title: z.array(z.string().max(200)).max(4),
@@ -506,6 +517,9 @@ export const trialKomnatyDoc = z.object({
   })).max(60),
   total: z.object({ name: z.string().max(120), cell: komnatyCell, living: z.number().finite().nullable() }),
   asks: z.array(z.string().max(300)).max(20),
+  sajt: trialKomnatySajt.nullable().optional(),
+  /** Сверка с листом (OCR, только подсветка) ещё идёт в фоне — мягкая пометка над таблицей (`komnaty_rules.json:sverka_tekst`); null/нет — готово или не нужна. */
+  sverka: z.string().max(300).nullable().optional(),
   /** T-try-ne-plan: «не план» (код листа И читатель) — вместо таблицы экран отказа; слова — `lib/trial/i18n.ts`, здесь только путь решения (для журнала). */
   refusal: z.object({ put: z.string().max(40) }).nullable().optional(),
 });
@@ -513,6 +527,8 @@ export type TrialKomnatyDoc = z.infer<typeof trialKomnatyDoc>;
 export const TRIAL_KOMNATY_MAX_BYTES = 256 * 1024;
 /** Воркер: таблица готова — задание встаёт ЖДАТЬ «Далее» (аренда снимается, попытка не тратится). */
 export const trialWorkerKomnatyIn = z.object({ ...lease, doc: trialKomnatyDoc, spentUsd: spent });
+/** Фоновая сверка OCR досчитала подсветку (T-try-bystro-tablica): тот же документ с жёлтыми «проверьте» — без аренды (задание уже ждёт «Далее»). */
+export const trialWorkerKomnatySverkaIn = z.object({ id: lease.id, doc: trialKomnatyDoc });
 /** Правка руками на Э2 (журнал было → стало): строка — `n` строки или «obshchaya» (общая, только площадь). Число — м / м², null — стёрто. */
 export const trialKomnatyPravka = z.object({
   stroka: z.union([z.number().int().nonnegative(), z.literal("obshchaya")]),

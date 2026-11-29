@@ -5,6 +5,10 @@
   words=False (слов нет: только номера/площади/размеры или пусто) → «Комната N» (N = номер комнаты с листа, если он есть в имени: «3», «5 (room)», «17 Room»; иначе следующий свободный);
                 исключения — только по видимому в ответе: плита/столешница → Кухня; унитаз+ванна → Санузел; ванна → Ванная; унитаз → Туалет; помещение без потолка/балкон (geometry: ceiling:false, use) → Лоджия/Балкон;
   words=None  (неизвестно) → только перевод английских имён, остальное не трогаем.
+                правило по проёмам (T-try-E8, директор router 29.11, владелец TG 2176; на ВСЕ планы): «Комната N» — только помещению с ОКНОМ; без окна и касается входной двери квартиры → «Прихожая»;
+                без окна, вытянутое (короткая сторона ≤ 1,5 м или длинная/короткая ≥ 2,5) и проходное (≥ CORRIDOR_MIN_DOORS = 2 двери) → «Коридор»; прочее без окна → «Помещение N»; гардероб/кладовую не выдумываем.
+                Окно/вход — из проёмов ТОГО ЖЕ плана (как П3 сторожа: проём касается комнаты ≤ 0,30 м; входная дверь = дверь, касающаяся ровно одной комнаты). В плане нет ни одного окна
+                (или нет стен/проёмов) → данных нет → прежнее «Комната N».
 Геометрию не трогает. Выключатель в конвейере: CLEAN_NAMES=1; по умолчанию ВЫКЛ. $0.   Слова на листе пока даёт глаз (`words_eye.json`); распознаватель текста листа — отдельная задача.
   python3 -I neutral_names.py --plan plan.json --words 0|1|none [--out plan-names.json]"""
 import argparse
@@ -13,11 +17,19 @@ import json
 import re
 import sys
 
+import math
+
 from shapely.geometry import Point, Polygon
 
 KITCHEN = {'stove', 'kitchen-counter', 'hob', 'cooker'}
 TOILET = {'toilet', 'wc'}
 BATH = {'bathtub', 'shower', 'bath'}
+UNIT_M = {'m': 1.0, 'cm': 0.01, 'mm': 0.001, 'ft': 0.3048, 'in': 0.0254}     # единицы plan.v1 → метры (как UNITS у storozh)
+TOUCH_M = 0.30          # проём «касается» комнаты: расстояние от центра проёма до комнаты ≤ 0,30 м — как у П3 сторожа (storozh.TOUCH_M)
+NARROW_M = 1.5          # «Коридор»: короткая сторона помещения ≤ 1,5 м — число из брифа директора (T-try-E8, TG 2176), не подбор
+ELONG = 2.5             # «Коридор»: длинная/короткая сторона ≥ 2,5 — оттуда же
+CORRIDOR_MIN_DOORS = 2  # «Коридор» — ещё и ПРОХОД: у вытянутого помещения ≥ 2 двери (одна дверь — кладовая/гардероб/туалет, их не называем коридором). Добавка рабочего к брифу по кадрам мерки
+#                         (10 смен глазом 29.11: кладовые, гардеробные и туалеты 1,4–3,8 м² с одной дверью выходили «Коридором»); 1 — буква брифа (только форма); отчёт E8 даёт числа обоих
 OUTDOOR_RE = re.compile(r'балкон|лодж|balcon|loggia|terrace', re.I)
 # порядок важен: длинные раньше коротких
 DICT = [('kitchen-living', 'Кухня-гостиная'), ('kitchen-living room', 'Кухня-гостиная'), ('kitchen living room', 'Кухня-гостиная'), ('living room', 'Гостиная'), ('living', 'Гостиная'),
@@ -59,15 +71,93 @@ def translate(name):
     return 'Комната', num
 
 
+TABLE_KINDS = ('balcony', 'loggia', 'terrace', 'bathroom', 'wc', 'kitchen')      # виды читателя, по которым голому номеру даём имя вида (не «Комната»: «Комната» = жилая)
+
+
+def table_name(name, kind=None):
+    """Имя строки ТАБЛИЦЫ КОМНАТ /try (T-try-E8 (В), директор router 29.11) — тот же источник имён, что у плана. Таблица строится ДО стен и проёмов
+    (шаг `komnaty`, плана ещё нет), поэтому правило по окнам/дверям здесь неприменимо — берём то, что знаем по листу: голый номер листа
+    («2», «4», «2а») → «Комната 2» (номер сохраняется — человек находит свою комнату на листе); НО если читатель дал вид — балкон/лоджия/терраса,
+    санузел, туалет, кухня (`kind`, поле type) — имя по виду из словаря `DICT` («Балкон 2а», «Санузел 4»): балкон жилой «Комнатой» не называем
+    (приёмка менеджера 29.11); остальные виды читателя (гостиная, спальня, прихожая…) — только догадка, имя не даём. Английское имя → перевод
+    `translate` («Hall» → «Прихожая», «5 (room)» → «Комната 5»); русское слово («Кухня», «Спальня 2») — как есть. Пусто → пусто."""
+    s = ' '.join(str(name or '').split())
+    if not s:
+        return s
+    if re.fullmatch(r'\d+\s?[A-Za-zА-Яа-яЁё]?', s):
+        num = s.replace(' ', '')
+        k = str(kind or '').lower()
+        if k in TABLE_KINDS:
+            ru = 'Лоджия' if k == 'terrace' else translate(k)[0]          # «терраса» — как у plan (OUTDOOR_RE): Лоджия
+            return f'{ru} {num}'
+        return 'Комната ' + num
+    if is_english(s):
+        ru, num = translate(s)
+        k = str(kind or '').lower()
+        if ru == 'Комната' and k in TABLE_KINDS:                       # слова нет в словаре («c/y» — латиницей «с/у»), а вид читателя есть → имя по виду
+            ru = 'Лоджия' if k == 'terrace' else translate(k)[0]
+            return ru + (f' {num}' if num else '')
+        return ru + (f' {num}' if num and ru in ('Комната', 'Спальня') else '')
+    return s
+
+
+def room_signs(plan, lv):
+    """T-try-E8: признаки помещений уровня из ЕГО проёмов и стен → {индекс комнаты: {'window', 'entry', 'narrow'}} или None, когда данных о проёмах нет
+    (нет комнат/стен/окон: ни одного окна в плане = окна не прочитаны, судить «без окна» нельзя → прежнее поведение).
+    window — окно касается комнаты (≤ TOUCH_M); entry — входная дверь = дверь, касающаяся РОВНО одной комнаты (определение П3 сторожа, вид стены не важен);
+    narrow — вытянутое: короткая сторона ≤ NARROW_M или длинная/короткая ≥ ELONG (по минимальному повёрнутому прямоугольнику, м)."""
+    try:
+        k = UNIT_M.get(plan.get('units') or 'm', 1.0)
+        rooms = lv.get('rooms') or []
+        walls = {w.get('id'): w for w in (lv.get('walls') or [])}
+        geoms = []
+        for r in rooms:
+            pg = Polygon([(x * k, y * k) for x, y in r['polygon']])
+            geoms.append(pg if pg.is_valid else pg.buffer(0))
+        pts = []                                              # (тип, центр проёма, м)
+        for o in lv.get('openings') or []:
+            w = walls.get(o.get('wall'))
+            if not w or o.get('type') not in ('door', 'window'):
+                continue
+            (ax, ay), (bx, by) = [(c[0] * k, c[1] * k) for c in (w['from'], w['to'])]
+            ln = math.hypot(bx - ax, by - ay)
+            if ln < 0.01:
+                continue
+            t = (float(o['offset']) + float(o['width']) / 2) * k
+            pts.append((o['type'], Point(ax + (bx - ax) / ln * t, ay + (by - ay) / ln * t)))
+        if not rooms or not any(t == 'window' for t, _p in pts):
+            return None
+        out = {i: {'window': False, 'entry': False, 'narrow': False, 'doors': 0} for i in range(len(rooms))}
+        for typ, pt in pts:
+            touch = [i for i, g in enumerate(geoms) if g.distance(pt) <= TOUCH_M]
+            if typ == 'window':
+                for i in touch:
+                    out[i]['window'] = True
+            else:
+                for i in touch:
+                    out[i]['doors'] += 1
+                if len(touch) == 1:
+                    out[touch[0]]['entry'] = True
+        for i, g in enumerate(geoms):
+            xs, ys = g.minimum_rotated_rectangle.exterior.coords.xy
+            sd = sorted(math.hypot(xs[j + 1] - xs[j], ys[j + 1] - ys[j]) for j in range(2))
+            out[i]['narrow'] = bool(sd[0] <= NARROW_M or (sd[0] > 0 and sd[1] / sd[0] >= ELONG))
+        return out
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        return None
+
+
 def neutral(plan, words):
-    rep = {'слова_на_листе': words, 'переименовано': [], 'оставлено_по_видимому': [], 'переведено': 0, 'нейтральных': 0}
+    rep = {'слова_на_листе': words, 'переименовано': [], 'оставлено_по_видимому': [], 'по_проёмам': [], 'переведено': 0, 'нейтральных': 0}
     new = copy.deepcopy(plan)
     for lv in new['levels']:
         furn = lv.get('furniture', [])
         rooms = lv.get('rooms', [])
         used = {sheet_number(r.get('name')) for r in rooms} - {None}
         nxt = 0
-        for r in rooms:
+        signs = room_signs(plan, lv) if words is False else None
+        cnt, taken = {'Комната': 0, 'Помещение': 0}, {'Комната': set(used), 'Помещение': set(used)}      # слов нет: счёт «Комната N» / «Помещение N» (номера листа заняты в обоих)
+        for ri, r in enumerate(rooms):
             old = r.get('name')
             nm = old
             outdoor = (r.get('ceiling') is False or r.get('use') in ('balcony', 'outdoor')
@@ -89,17 +179,27 @@ def neutral(plan, words):
                         nm, why = 'Ванная', 'видна ванна'
                     elif inside & TOILET:
                         nm, why = 'Туалет', 'виден унитаз'
+                sg = (signs or {}).get(ri)
                 if why:
                     rep['оставлено_по_видимому'].append((r.get('id'), nm, why))
+                elif sg and not sg['window'] and sg['entry']:
+                    nm = 'Прихожая'                                       # без окна, касается входной двери квартиры
+                    rep['по_проёмам'].append((r.get('id'), nm, 'без окна, у входной двери'))
+                elif sg and not sg['window'] and sg['narrow'] and sg['doors'] >= CORRIDOR_MIN_DOORS:
+                    nm = 'Коридор'                                        # без окна, вытянутое, проходное (≥ 2 двери)
+                    rep['по_проёмам'].append((r.get('id'), nm, 'без окна, вытянутое, проход'))
                 else:
+                    word = 'Помещение' if (sg and not sg['window']) else 'Комната'     # у каждого слова свой счёт: «Комната 1», «Помещение 1»
                     num = sheet_number(old)
                     if not num:
-                        nxt += 1
-                        while str(nxt) in used:
-                            nxt += 1
-                        num = str(nxt)
-                        used.add(num)
-                    nm = f'Комната {num}'
+                        cnt[word] += 1
+                        while str(cnt[word]) in taken[word]:
+                            cnt[word] += 1
+                        num = str(cnt[word])
+                    taken[word].add(num)
+                    nm = f'{word} {num}'           # «Помещение» — без окна, не вход и не вытянутое: жилой не назовём; «Комната» — с окном или данных о проёмах нет
+                    if word == 'Помещение':
+                        rep['по_проёмам'].append((r.get('id'), nm, 'без окна'))
                     rep['нейтральных'] += 1
             elif is_english(old):                                   # слова есть или неизвестно: только перевод
                 ru, num = translate(old)

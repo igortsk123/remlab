@@ -250,26 +250,26 @@ def _ctx(tmp_path):
 
 def test_net_s_komnatami_tablica_pustaya_i_chitatel_plan_v_komnaty_json(tmp_path, monkeypatch):
     import try_etazhi as te
-    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: None)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
     ctx = _ctx(tmp_path)
     l5 = {'rooms': [], 'dims': [], 'totals': []}
     l6 = {'plan': 'no', 'kind': 'screenshot', 'what': 'снимок экрана', **ROOMS}                                                        # модель вписала комнату вопреки заданию
-    tab = te.komnaty_step(ctx, l5, lambda c: l6, lambda c, l: None, lambda c: KOD_NE)
+    tab = te.komnaty_step(ctx, l5, lambda c: l6, lambda c, l: None, kod=lambda c: KOD_NE)
     assert tab['stroki'] == []                                                          # «нет» + комнаты → таблица пустая, вписанное не берётся
     got = json.loads((tmp_path / 'komnaty.json').read_text(encoding='utf-8'))
     assert got['chitatel_plan'] == {'plan': 'no', 'plan_raw': 'no', 'kind': 'screenshot', 'what': 'снимок экрана'}
     assert got['ne_plan']['otkaz'] is True and got['ne_plan']['put'] == 'kod+chitatel' and got['ne_plan']['kod']['ne_plan'] is True
     assert json.loads((tmp_path / te.NE_PLAN_ZHURNAL).read_text(encoding='utf-8'))['ne_plan']['otkaz'] is True
     # −контроль: «да» с комнатой — таблица есть, отказа нет
-    ok = te.komnaty_step(ctx, l5, lambda c: {**l6, 'plan': 'yes', 'kind': 'floor_plan'}, lambda c, l: None, lambda c: KOD_PLAN)
+    ok = te.komnaty_step(ctx, l5, lambda c: {**l6, 'plan': 'yes', 'kind': 'floor_plan'}, lambda c, l: None, kod=lambda c: KOD_PLAN)
     assert [r['nazvanie'] for r in ok['stroki']] == ['Кухня'] and ok['ne_plan']['otkaz'] is False
 
 
 def test_sboj_koda_lista_ne_roniaet_tablicu_i_ne_otkaz(tmp_path, monkeypatch):
     import try_etazhi as te
-    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: None)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
     ctx = _ctx(tmp_path)
-    tab = te.komnaty_step(ctx, {'rooms': [], 'dims': [], 'totals': []}, lambda c: ans(plan='no', kind='screenshot', rooms=False), lambda c, l: None, lambda c: 1 / 0)
+    tab = te.komnaty_step(ctx, {'rooms': [], 'dims': [], 'totals': []}, lambda c: ans(plan='no', kind='screenshot', rooms=False), lambda c, l: None, kod=lambda c: 1 / 0)
     assert tab is not None and tab['ne_plan']['otkaz'] is False and tab['ne_plan']['kod'] is None
-    tab = te.komnaty_step(ctx, {'rooms': [], 'dims': [], 'totals': []}, lambda c: None, lambda c, l: None, lambda c: KOD_NE)     # читатель не ответил — отказа нет
+    tab = te.komnaty_step(ctx, {'rooms': [], 'dims': [], 'totals': []}, lambda c: None, lambda c, l: None, kod=lambda c: KOD_NE)     # читатель не ответил — отказа нет
     assert tab['chitatel'] == 'labels5' and tab['ne_plan']['otkaz'] is False

@@ -1836,6 +1836,7 @@ let D=null, cur=0, items=[], sel=null, S=1, PAD=18;
 // `v.pending` — вариант «мебель подбирается»: `items: []` сам по себе значил бы готовую пустую комнату
 // `apartment_rooms[].furniture_state` — исход по комнате кодом (`roomOutcome`): furnished / pending / no_products / not_furnished. Тексты — на
 // странице по коду и языку (RU/EN, владелец 09.11 TG 486), не из данных: «нет подходящих товаров» — честная надпись, не вечная крутилка
+// NOFURN START — исход комнаты пробы и тексты (тест `tests/unit/trial-no-furniture.test.ts` берёт блок отсюда)
 const TRIAL=()=>!!(D&&D.trial);
 const TR_EN=()=>LANG==='en';
 // ТОВАР КАК В /demo (T-20261110-25, владелец 10.11 TG 744): данные с товарами (`D.trial.goods`, сборщик `trial_bundle.py:attach_goods`)
@@ -1850,7 +1851,8 @@ const TR_OUT={furnished:'furnished',ready:'furnished',partial:'furnished',pendin
   not_readable:'not_readable',no_entry:'not_readable',scale_unverified:'no_products',no_window:'no_products',   // нет входа — текст свой (T-11)
   no_space:'no_space',no_space_walkthrough:'no_space',   // товары были, места под диван и ТВ нет (T-20261110-09) — не «нет товаров»
   not_furnished:'not_furnished',none:'not_furnished',largest_living_only:'not_furnished',room_kind_not_furnished:'not_furnished',one_living_furnished:'not_furnished',
-  size_unverified:'awaiting',awaiting_check:'awaiting'};   // «ждёт проверки размера» (Р1): без мебели, агент может нажать «Обустроить»
+  size_unverified:'awaiting',awaiting_check:'awaiting',   // «ждёт проверки размера» (Р1): без мебели, агент может нажать «Обустроить»
+  no_furniture:'no_furniture'};   // «мебели нет и не будет» (T-try-E8): путь Этажей — только стены; код можно слать и из сборщика, и выводится страницей (`trNoFurnPath`)
 const trRoom=id=>TRIAL()?(D.apartment_rooms||[]).find(x=>x&&x.id===id):undefined;
 // БАЛКОН, ЛОДЖИЯ, ТЕРРАСА (T-20261111-20/2, владелец TG 1624: «все элементы, как на плане»): уличное помещение (`apartment_rooms[].outdoor`,
 // сборщик `trial_bundle.py`) — на плане тонкой обводкой ограждения без стен дома и без строки состояния (`flatPlan`), в 3D — плитой с
@@ -1872,11 +1874,17 @@ function trPhotoErr(code){ const EN=TR_EN(), T={
   no_product_sheet:['Для фото этой комнаты не хватает снимков товаров. Попробуйте другой стиль.','There are not enough product pictures for a photo of this room. Try another style.'],
   failed:['Фото сейчас не получилось. Попробуйте ещё раз через несколько минут.','The photo did not work this time. Please try again in a few minutes.']}[code];
   return T?T[EN?1:0]:''; }
+// ПУТЬ ЭТАЖЕЙ — «только стены, мебели нет» (T-try-etazhi-1, `conveyor.walls_only`; мебель — по кнопке, решение владельца TG 2103/4214): сборщик оставляет комнатам
+// состояние `pending`, а подбора нет — крутилка «Подбираем мебель…» висела бесконечно (живая проверка директора 29.11, T-try-E8). Признак — из данных, не по номеру задания:
+// флаг результата `neural_plan_v1` в `D.trial.flags` (его ставит переходник Этажей `plan_to_result.py`) И ни у одного варианта нет предметов. Пока идёт «Обустроить»
+// (`trRebuilding`) — комната честно «подбирается». Старый путь пробы и /demo флага не имеют — как было.
+const trNoFurnPath=()=>TRIAL()&&(((D.trial||{}).flags)||[]).includes('neural_plan_v1')&&!(D.variants||[]).some(v=>v&&(v.items||[]).length);
 // комната «ждёт проверки», по которой идёт «Обустроить», — уже «подбирается» (крутилка, опрос версии), а не пустая с кнопкой
 function roomOutcome(id){ const r=trRoom(id); if(!r)return undefined;
   const o=TR_OUT[r.furniture_outcome]||TR_OUT[r.furniture_code]||TR_OUT[r.furniture_state];
+  if(o==='pending'&&trNoFurnPath()&&!trRebuilding(id))return 'no_furniture';
   return o==='awaiting'&&trRebuilding(id)?'pending':o; }
-const TR_NONE=/^(no_products|no_space|not_readable|not_furnished|awaiting)$/;
+const TR_NONE=/^(no_products|no_space|not_readable|not_furnished|awaiting|no_furniture)$/;
 // отказ варианта: исход комнаты — отказ любого рода, или сам вариант без предметов с исходом-отказом
 const varRefused=v=>!!(v&&TRIAL()&&(TR_NONE.test(roomOutcome(roomIdOf(v))||'')||(/^(failed|none|no_products|not_furnished|refused)$/.test(v.furniture_state||'')&&!(v.items||[]).length)));
 const varPending=v=>!!(v&&(v.pending||v.furniture_state==='pending'||(TRIAL()&&roomOutcome(roomIdOf(v))==='pending'))&&!(v.items||[]).length&&!varRefused(v));
@@ -1886,6 +1894,8 @@ const pendTxt=()=>TR_EN()?'Choosing furniture…':'Подбираем мебел
 const refusedTxt=()=>TR_EN()?'No matching furniture found':'Подходящей мебели не нашлось';
 const refusedShort=()=>TR_EN()?'no products':'нет товаров';
 const notFurnTxt=()=>TR_EN()?'We don’t furnish this room':'Эту комнату не обставляем', notFurnShort=()=>TR_EN()?'not furnished':'не обставляется';
+const noFurnTxt=()=>TR_EN()?'No furniture':'Без мебели';   // путь Этажей: спокойная строка вместо крутилки (T-try-E8); короткая и длинная — одна
+const TR_QUIET=/^(not_furnished|no_furniture)$/, trNoneFill=o=>TR_QUIET.test(o||'')?'#9AA098':'#8A4A1F';   // тихий серый: «не обставляем» и «без мебели» — не отказ
 const unreadTxt=()=>TR_EN()?'We couldn’t read this room on the plan':'Не удалось разобрать эту комнату на плане', unreadShort=()=>TR_EN()?'not read':'не разобрана';
 // у комнаты на плане нет ни двери, ни прохода (`no_entry`, T-20261110-11) — говорим это, а не «не разобрана»
 const noEntryTxt=()=>TR_EN()?'We couldn’t find a door into this room':'Не нашли вход в комнату на плане', noEntryShort=()=>TR_EN()?'no door':'нет входа';
@@ -1899,6 +1909,7 @@ const noSpaceTxt=walk=>walk?(TR_EN()?'Walk-through room: no space for a sofa and
 function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
   if(o==='awaiting')return short?awaitShort():awaitTxt();
   if(o==='not_furnished')return short?notFurnShort():notFurnTxt();
+  if(o==='no_furniture')return noFurnTxt();
   if(o==='not_readable'&&(r.furniture_outcome==='no_entry'||r.furniture_code==='no_entry'))return short?noEntryShort():noEntryTxt();
   if(o==='not_readable')return short?unreadShort():unreadTxt();
   if(o==='no_space')return short?noSpaceShort():noSpaceTxt(r.furniture_outcome==='no_space_walkthrough'||r.furniture_code==='no_space_walkthrough');
@@ -1906,6 +1917,7 @@ function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
   return own||(short?refusedShort():refusedTxt()); }
 const varNoneTxt=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),false):(varNotFurn(v)?notFurnTxt():refusedTxt());
 const varNoneShort=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),true):(varNotFurn(v)?notFurnShort():refusedShort());
+// NOFURN END
 // масштаб плана (`D.trial.scale`: verified / listing / area / not_verified, `contracts/trial.ts`) не подтверждён — размеры примерные, говорим это
 const scaleUnconfirmed=()=>TRIAL()&&D.trial.scale==='not_verified';
 const scaleTxt=()=>TR_EN()?'Scale not confirmed, sizes are approximate':'Масштаб не подтверждён, размеры примерные';
@@ -3741,8 +3753,8 @@ function flatPlan(){
       const aw=TRIAL()&&br&&roomOutcome(br.id)==='awaiting', can=aw&&trCanFurnish();
       if(can)L.push({t:awaitShort(),k:0.8,a:{fill:'#96601F'}});
       L.push(can?{t:TR_EN()?'Furnish as is':'Обустроить как есть',k:0.85,a:{fill:'#96601F','font-weight':'700','text-decoration':'underline','data-tr-furnish':br.id,role:'button',style:'cursor:pointer'}}
-        :aw?{t:awaitShort(),k:0.85,a:{fill:'#96601F','data-outcome':'awaiting'}}:pend?{t:pendTxt(),k:0.85,a:{fill:'#5C655E'}}:none?{t:varNoneShort(allVariants()[rv.index]),k:0.85,a:{fill:'#8A4A1F','data-refused':'1'}}:go?{t:'Обустроить →',k:0.9,a:{fill:'#3B76A2','font-weight':'600'}}
-        :o==='pending'?{t:pendTxt(),k:0.85,a:{fill:'#5C655E','data-outcome':o}}:o&&TR_NONE.test(o)?{t:outcomeTxt(br.id,true),k:0.85,a:{fill:o==='not_furnished'?'#9AA098':'#8A4A1F','data-outcome':o}}:{t:'скоро',k:0.85,a:{fill:'#9AA098'}});
+        :aw?{t:awaitShort(),k:0.85,a:{fill:'#96601F','data-outcome':'awaiting'}}:pend?{t:pendTxt(),k:0.85,a:{fill:'#5C655E'}}:none?{t:varNoneShort(allVariants()[rv.index]),k:0.85,a:{fill:trNoneFill(roomOutcome(roomIdOf(allVariants()[rv.index]))),'data-refused':'1'}}:go?{t:'Обустроить →',k:0.9,a:{fill:'#3B76A2','font-weight':'600'}}
+        :o==='pending'?{t:pendTxt(),k:0.85,a:{fill:'#5C655E','data-outcome':o}}:o&&TR_NONE.test(o)?{t:outcomeTxt(br.id,true),k:0.85,a:{fill:trNoneFill(o),'data-outcome':o}}:{t:'скоро',k:0.85,a:{fill:'#9AA098'}});
     }
     if(r.outdoor&&!f)L.length=Math.min(L.length,2);   // балкон: имя и площадь, без «не обставляется» — и так видно, что он на улице
     // проба, агент с ключом: карандаш у имени (правка комнаты, T-20261110-36); правленая — «✓ скорректировано» под площадью
