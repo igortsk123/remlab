@@ -14,7 +14,7 @@ import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
 import type { TrialKomnatyDoc } from "@/contracts/trial";
 import { textOf, type TrialLang, type TrialText } from "@/lib/trial/i18n";
-import { buildPravki, cellKey, initialValues, showNum, type CellKey, type Pole, type Values } from "@/lib/trial/komnaty-form";
+import { buildPravki, cellKey, initialValues, showNum, whyItems, type CellKey, type Pole, type Values } from "@/lib/trial/komnaty-form";
 import { sajtLine } from "@/lib/trial/komnaty-sajt";
 
 type Words = TrialText["komnaty"];
@@ -37,13 +37,14 @@ function Input({ id, cell, value, changed, unit, label, bad, sverka, t, onChange
   );
 }
 
-/** Жёлтые пометки строки — одной строкой под ней: «Длина: на плане 3,4 — проверьте». */
+/** Жёлтые пометки строки — одной строкой под ней: «Длина: на плане 3,4 — проверьте». Одна причина у нескольких клеток («длина × ширина ≠
+ *  площади» красит всю строку, TG 2352) — один раз и без столбца. */
 function Whys({ items, span }: { items: [string, Cell][]; span: number }) {
-  const ys = items.filter(([, c]) => c.yellow && c.why);
+  const ys = whyItems(items);
   if (!ys.length) return null;
   return (
     <tr className={k.whyRow}>
-      <td colSpan={span}>{ys.map(([col, c]) => <span key={col}>{items.length > 1 ? `${col}: ` : ""}{c.why}</span>)}</td>
+      <td colSpan={span}>{ys.map((w) => <span key={w}>{w}</span>)}</td>
     </tr>
   );
 }

@@ -169,9 +169,14 @@ def build_result(html, canon, city, oid, server=None, fetched_at=None):
 
 
 def fields_of(ob, info, plan):
-    """Плоская выжимка для экрана Э1/Э2: то, что нужно таблице и подсказке (комнаты, площади, кухня, этаж, адрес, картинка плана)."""
+    """Плоская выжимка для экрана Э1/Э2: то, что нужно таблице и подсказке (комнаты, площади, кухня, этаж, адрес, картинка плана).
+    Откуда число (владелец TG 2357: описание главнее листа, характеристики карточки — ниже, «их человек просто тыкает»): `kitchen_area`,
+    `total_area` — характеристики; `rooms_areas`, `kitchen_area_description` — текст описания; `living_area` — по `living_area_source`. Всё — в `istochnik`."""
     return {'rooms': info.get('rooms'), 'rooms_text': ob.get('rooms_text'), 'total_area': ob.get('total_area'), 'living_area': ob.get('living_area'),
-            'kitchen_area': ob.get('kitchen_area'), 'rooms_areas': ob.get('rooms_areas'), 'floor': ob.get('floor'), 'floors': ob.get('floors'),
+            'kitchen_area': ob.get('kitchen_area'), 'kitchen_area_description': ob.get('kitchen_area_description'), 'rooms_areas': ob.get('rooms_areas'),
+            'istochnik': {'total_area': 'характеристики', 'kitchen_area': 'характеристики', 'living_area': ob.get('living_area_source'),
+                          'rooms_areas': 'описание', 'kitchen_area_description': 'описание'},
+            'floor': ob.get('floor'), 'floors': ob.get('floors'),
             'address': ob.get('address'), 'plan_url': plan['url'] if plan else None, 'plan_w': plan['w'] if plan else None, 'plan_h': plan['h'] if plan else None,
             'dlya_llm': ob.get('dlya_llm')}
 

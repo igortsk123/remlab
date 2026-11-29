@@ -35,12 +35,26 @@ describe("имя файла → ссылка Этажей и «взято с с�
     }
   });
 
-  it("строка: только непустые поля, RU с запятой, EN с точкой; чисел нет — строки нет", () => {
-    expect(sajtLine(SAJT, "ru")).toBe("Взято с сайта Этажей: общая 87,5 м², кухня 12 м²");
-    expect(sajtLine({ ...SAJT, living: 50.2 }, "en")).toBe("Taken from the Etagi website: total 87.5 m², living 50.2 m², kitchen 12 m²");
+  it("строка: только непустые поля, RU с запятой, EN с точкой, откуда число (характеристики / описание, TG 2357); чисел нет — строки нет", () => {
+    expect(sajtLine(SAJT, "ru")).toBe("Взято с сайта Этажей: характеристики — общая 87,5 м², кухня 12 м²");
+    expect(sajtLine({ ...SAJT, living: 50.2 }, "en")).toBe("Taken from the Etagi website: listing details — total 87.5 m², living 50.2 m², kitchen 12 m²");
+    expect(sajtLine({ ...SAJT, kitchen: 20, opisanie: [{ name: "Кухня", v: 14.4 }] }, "ru"))
+      .toBe("Взято с сайта Этажей: характеристики — общая 87,5 м², кухня 20 м²; описание — Кухня 14,4 м²");
+    expect(sajtLine({ ...SAJT, total: null, kitchen: null, opisanie: [{ name: "Кухня", v: 14.4 }] }, "en"))
+      .toBe("Taken from the Etagi website: description — Кухня 14.4 m²");
     expect(sajtLine({ ...SAJT, total: null, kitchen: null }, "ru")).toBeNull();
+    expect(sajtLine({ ...SAJT, total: null, kitchen: null, opisanie: [] }, "ru")).toBeNull();
     expect(sajtLine(null, "ru")).toBeNull();
     expect(sajtLine(undefined, "en")).toBeNull();
+  });
+
+  it("клетка Э2: источник «описание» (выше листа) принимается; `sajt.opisanie` — имя и м², не больше 12", () => {
+    const cell = { v: 14.4, yellow: true, why: "на плане 10 — проверьте", src: "opisanie" };
+    expect(trialKomnatyDoc.parse({ ...DOC, total: { ...DOC.total, cell } }).total.cell.src).toBe("opisanie");
+    const opisanie = [{ name: "Кухня", v: 14.4 }];
+    expect(trialKomnatyDoc.parse({ ...DOC, sajt: { ...SAJT, opisanie } }).sajt?.opisanie).toEqual(opisanie);
+    expect(trialKomnatyDoc.safeParse({ ...DOC, sajt: { ...SAJT, opisanie: Array(13).fill(opisanie[0]) } }).success).toBe(false);
+    expect(trialKomnatyDoc.safeParse({ ...DOC, sajt: { ...SAJT, opisanie: [{ name: "", v: 1 }] } }).success).toBe(false);
   });
 
   it("документ Э2: `sajt` необязателен; ссылка только https, без кавычек и пробелов", () => {

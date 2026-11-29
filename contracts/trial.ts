@@ -490,17 +490,20 @@ const komnatyCell = z.object({
   v: z.number().finite().nullable(),
   yellow: z.boolean(),
   why: z.string().max(300).nullable(),
-  src: z.enum(["ruki", "person", "plan", "listing", "calc"]).nullable(),
+  /** `opisanie` — из текста описания объявления (выше листа), `listing` — характеристики карточки / текст объявления (ниже листа), TG 2357. */
+  src: z.enum(["ruki", "person", "opisanie", "plan", "listing", "calc"]).nullable(),
 });
 export const KOMNATY_POLYA = ["dlina", "shirina", "ploshchad"] as const;
 const komnatyM2 = z.number().positive().max(10_000).nullable();
 /** «Взято с сайта» (T-try-imya-fajla, TG 2247/2267): в тексте объявления — ссылка Этажей (страница подставляет её по имени файла, человек может
  *  вставить сам), объявление найдено в наших index.csv (`tools/floorplan/etazhi/s_sajta.py`) — его числа ушли в таблицу как текст объявления.
- *  Ссылка — только https. Нет — строки под таблицей нет. */
+ *  Ссылка — только https. Нет — строки под таблицей нет. `total/living/kitchen` — характеристики карточки; `opisanie` — числа из текста
+ *  описания (помещение, м²; владелец TG 2357: описание главнее листа, характеристики ниже) — строка говорит, откуда число. */
 export const trialKomnatySajt = z.object({
   url: z.string().max(300).regex(/^https:\/\/[^\s"'<>]+$/).nullable(),
   rooms: z.number().int().positive().max(50).nullable(),
   total: komnatyM2, living: komnatyM2, kitchen: komnatyM2,
+  opisanie: z.array(z.object({ name: z.string().min(1).max(60), v: z.number().positive().max(10_000) })).max(12).optional(),
 });
 export type TrialKomnatySajt = z.infer<typeof trialKomnatySajt>;
 /** Документ экрана Э2 (`komnaty_tablica.ekran`, v=1): заголовок и столбцы по TG 1965, строка на комнату, общая (всегда жёлтая), переспросы строкой;

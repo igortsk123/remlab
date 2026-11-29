@@ -35,6 +35,21 @@ export function cellsOf(doc: TrialKomnatyDoc): { key: CellKey; stroka: number | 
   return out;
 }
 
+/** Пометки жёлтых клеток строки для строки под ней: «Столбец: причина»; одна причина у нескольких клеток (правило «длина × ширина ≠ площади»
+ *  красит всю строку, TG 2352) — один раз и без столбца, чтобы на телефоне поместилось в строку. Столбец не пишем и у одноклеточной строки (общая). */
+export function whyItems(items: [string, { yellow: boolean; why: string | null }][]): string[] {
+  const ys = items.filter(([, c]) => c.yellow && c.why);
+  const count = new Map<string, number>();
+  for (const [, c] of ys) count.set(c.why!, (count.get(c.why!) ?? 0) + 1);
+  const out: string[] = [];
+  for (const [col, c] of ys) {
+    const w = c.why!;
+    const s = count.get(w)! > 1 || items.length === 1 ? w : `${col}: ${w}`;
+    if (!out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
 export const initialValues = (doc: TrialKomnatyDoc, lang: TrialLang): Values =>
   Object.fromEntries(cellsOf(doc).map((c) => [c.key, showNum(c.v, lang)]));
 

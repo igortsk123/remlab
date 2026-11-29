@@ -108,7 +108,8 @@ def test_poschitannaya_calc_bez_zhyoltogo():
     k = KT.build(l5, ocr('Спальня 3,2x4,5'), R=RO)['stroki'][0]['ploshchad']
     assert (k['znach'], k['src'], k['zhyoltoe']) == (14.4, 'calc', None)
     k = KT.build({**l5, 'rooms': [room('Спальня', '13,1')]}, ocr('Спальня 3,2x4,5', '13,1'), R=RO)['stroki'][0]['ploshchad']
-    assert (k['znach'], k['src'], k['zhyoltoe'], k['calc']) == (13.1, 'plan', None, 14.4)      # «посчитано» в сверку не идёт
+    assert (k['znach'], k['src'], k['calc']) == (13.1, 'plan', 14.4)      # «посчитано» в сверку двух источников не идёт и число не меняет,
+    assert k['zhyoltoe'] == KT.ZH_DSH                                     # но 3,2 × 4,5 листа ≠ 13,1 листа — строка «проверьте» (TG 2352)
 
 
 def test_net_nigde_i_storony_bez_pary():
@@ -619,3 +620,99 @@ def test_obedinyonnaya_ne_s_odinochnoy():
     R = KT.rules()
     assert KT.sravnimy('Кухня-столовая', None, 'кухня-столовая 12 м2', R) and not KT.sravnimy('Кухня-столовая', None, 'столовая 6 м2', R)
     assert KT.vidy('Кухня-гостиная') == {'kitchen', 'living'} and KT.vidy('Комната 1') == frozenset()
+
+
+# ── длина × ширина ≠ площади → вся строка жёлтая (владелец TG 2352, порог proverka_dsh_dolya 3 %) ───────────────────────────────
+
+def _dsh(area, a='4,0', b='3,0', **kw):
+    l5 = {'rooms': [room('Спальня', area)], 'dims': [dim(a, 0, 'h'), dim(b, 0, 'v')], 'totals': []}
+    return KT.build(l5, None, R=RB, **kw)
+
+
+def test_dsh_ne_ploshchad_vsya_stroka_zhyoltaya():
+    t = _dsh('14,0')                                                    # 4 × 3 = 12 против 14 — 14 %
+    r = t['stroki'][0]
+    assert r['dsh_ne_ploshchad'] is True
+    assert [r[p]['zhyoltoe'] for p in KT.POLYA] == [KT.ZH_DSH] * 3
+    assert [r[p]['znach'] for p in KT.POLYA] == [4.0, 3.0, 14.0]        # числа не трогаем — только подсветка
+    assert t['schet']['dsh_strok'] == 1 and t['schet'][KT.ZH_DSH] == 3
+    e = KT.ekran(t)['rows'][0]['cells']
+    why = KT.rules()['zhyoltoe_teksty'][KT.ZH_DSH]
+    assert all(e[p]['yellow'] and e[p]['why'] == why for p in KT.POLYA) and len(why) <= 40   # коротко — на телефоне в строку
+
+
+def test_dsh_porog_3_procenta_a_ne_5():
+    assert not _dsh('12,3')['stroki'][0]['dsh_ne_ploshchad']             # −контроль: 12 против 12,3 — 2,4 % < 3 %
+    r = _dsh('15,0', '4,5', '3,2')['stroki'][0]                          # 14,4 против 15,0 — 4 %: 5 % «расхождения» пропустил бы, 3 % — нет
+    assert r['dsh_ne_ploshchad'] and r['ploshchad']['zhyoltoe'] == KT.ZH_DSH
+    assert not KT.rashoditsya(14.4, 0.05, 15.0, 0.05, KT.rules()['dopusk_dolya'])
+    assert KT.rules()['proverka_dsh_dolya'] == 0.03 and 'TG 2352' in KT.rules()['_why_proverka_dsh']
+    assert KT.rules()['dopusk_dolya'] == 0.05 and KT.rules()['svidetel_dopusk_dolya'] == 0      # другие правила не тронуты
+
+
+def test_dsh_okruglenie_18_ne_zhyoltoe():
+    r = _dsh('18', '4,2', '4,3')['stroki'][0]                            # 18,06 против «18» — округление
+    assert not r['dsh_ne_ploshchad'] and all(r[p]['zhyoltoe'] is None for p in KT.POLYA)
+    r = _dsh('18', '4,2', '4,5')['stroki'][0]                            # 18,9 против «18» (±0,5) — в пределах полшага печатных цифр
+    assert not r['dsh_ne_ploshchad']
+
+
+def test_dsh_poschitannaya_ne_v_schet_i_vyklyuchatel():
+    r = _dsh(None)['stroki'][0]                                          # площади нет — посчитана нами (calc), правило не работает
+    assert r['ploshchad']['src'] == 'calc' and not r['dsh_ne_ploshchad']
+    l5 = {'rooms': [room('Спальня', '14,0')], 'dims': [dim('4,0', 0, 'h'), dim('3,0', 0, 'v')], 'totals': []}
+    assert not KT.build(l5, None, R={**RB, 'proverka_dsh_dolya': None})['stroki'][0]['dsh_ne_ploshchad']
+
+
+def test_dsh_svoya_prichina_i_ruki_sohranyayutsya():
+    t = _dsh('14,0', person_text='спальня 16 м²')                          # площадь — со слов человека (жёлтая «на плане 14,0»), стороны — лист
+    r = t['stroki'][0]
+    assert r['dsh_ne_ploshchad'] and r['ploshchad']['zhyoltoe'] == KT.ZH_RASH and r['dlina']['zhyoltoe'] == KT.ZH_DSH
+    ruki = [{'stroka': 0, 'pole': 'ploshchad', 'bylo': 14.0, 'stalo': 13.0, 'vremya': '2026-11-29T19:00:00Z'}]
+    r = _dsh('14,0', edits=ruki)['stroki'][0]                            # человек вписал 13 руками — его клетка не красится, стороны — да
+    assert r['dsh_ne_ploshchad'] and r['ploshchad']['zhyoltoe'] is None and r['shirina']['zhyoltoe'] == KT.ZH_DSH
+    ruki[0]['stalo'] = 12.0                                              # вписал 12 = 4 × 3 — строка чистая
+    assert not _dsh('14,0', edits=ruki)['stroki'][0]['dsh_ne_ploshchad']
+
+
+# ── объявление с сайта: описание выше листа, характеристики ниже (владелец TG 2357) ──────────────────────────────────────────
+
+def _metka():
+    return KT._s_sajta().rules()['slova']['opisanie']
+
+
+def _sajt(har='', opis=''):
+    return har + (('\n' + _metka() + '\n' + opis) if opis else '')
+
+
+def _kuhnya(area):
+    return {'rooms': [room('Кухня', area, typ='kitchen')], 'dims': [], 'totals': []}
+
+
+def test_opisanie_glavnee_lista():
+    t = KT.build(_kuhnya('10'), None, listing_text=_sajt('Кухня 6 м²', 'Кухня 11,2 м²'), R=RB)
+    k = t['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe'], k['na_plane'], k['opisanie'], k['listing']) == (11.2, 'opisanie', KT.ZH_RASH, '10', 11.2, 6.0)
+    assert KT.ekran(t)['rows'][0]['cells']['ploshchad']['why'] == 'на плане 10 — проверьте'
+    assert t['schet']['opisanie'] == 1
+
+
+def test_harakteristiki_nizhe_lista():
+    k = KT.build(_kuhnya('11,2'), None, listing_text=_sajt('Кухня 6 м²'), R=RB)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src']) == (11.2, 'plan') and k['zhyoltoe'] == KT.ZH_RASH     # в клетке лист, характеристики — только сверка
+    k = KT.build(_kuhnya('11,2'), None, listing_text=_sajt('Кухня 6 м²', 'Кухня 11,2 м²'), R=RB)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe']) == (11.2, 'plan', None)              # описание подтвердило лист — характеристики не красят
+
+
+def test_opisanie_minus_kontrol_i_poryadok():
+    k = KT.build(_kuhnya('10'), None, listing_text='Кухня 11,2 м²', R=RB)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['opisanie']) == (10.0, 'plan', None)               # −контроль: без метки — характеристики, как было
+    k = KT.build(_kuhnya('10'), None, person_text='кухня 9,8 м²', listing_text=_sajt('', 'Кухня 11,2 м²'), R=RB)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe']) == (10.0, 'plan', None)               # слова человека подтвердили лист — описание ниже их
+    k = KT.build(_kuhnya('10'), None, listing_text=_sajt('', 'Кухня 33 м²'), R=RB)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe']) == (10.0, 'plan', KT.ZH_RASH)         # ×3 — скорее чужое число: лист остаётся, жёлтое
+    k = KT.build(_kuhnya(None), None, listing_text=_sajt('Кухня 6 м²', 'Кухня 11,2 м²'), R=RB)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe']) == (11.2, 'opisanie', KT.ZH_OPISANIE)  # листа нет — описание, жёлтое «из описания»
+    ruki = [{'stroka': 0, 'pole': 'ploshchad', 'bylo': 11.2, 'stalo': 9.0, 'vremya': '2026-11-29T19:00:00Z'}]
+    k = KT.build(_kuhnya('10'), None, listing_text=_sajt('', 'Кухня 11,2 м²'), edits=ruki, R=RB)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src']) == (9.0, 'ruki')                                     # руки — главнее всего
