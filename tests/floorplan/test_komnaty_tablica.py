@@ -1,7 +1,7 @@
-"""Таблица комнат /try, ход А (план try-dva-hoda-01, этап 1а; владелец TG 1948/1961; советник — ответ 87): длина = большее, ширина = меньшее;
-по умолчанию число листа идёт как прочитано (владелец TG 1980: OCR не надо, запреты — заданием читателя labels6-try); с `proverka_ocr`
-(тесты RO) величина «с плана» — только если её число есть в OCR листа (иначе «?»); жёлтое «расхождение» — одна формула на площадь и стороны;
-безымянная комната — строка «Помещение N» (образец владельца TG 1965); слова человека — `src: person`; посчитанная площадь — `calc` без жёлтого. Сети и модели в тесте нет."""
+"""Таблица комнат /try, ход А (план try-dva-hoda-01, этап 1; владелец TG 1948/1961/1965/1980/1984/1987/1997/2000; советник — ответы 87, 88).
+Длина = большее, ширина = меньшее; число листа идёт как прочитано; OCR — только подсветка `ne_v_ocr` (TG 1997) с поворотами, арифметикой-свидетелем
+и флагом нечёткого листа; жёлтое «расхождение» — одна формула на площадь и стороны; «Помещение N»; приоритет руками > текст > план > объявление >
+посчитано; переспросы строкой; разбор текста моделью проверяется кодом; общая площадь — всегда жёлтая. Сети и модели в тесте нет (модель — подделка)."""
 import json
 import re
 import sys
@@ -17,7 +17,9 @@ import komnaty_tablica as KT  # noqa: E402
 import ocr_stroki as OS  # noqa: E402
 import reader_labels6_try as L6  # noqa: E402
 
-RO = {**KT.rules(), 'proverka_ocr': True}                              # проверка по OCR включена (её код остаётся; по умолчанию выкл.)
+RO = KT.rules()                                                        # по правилам: OCR — подсветка (TG 1997)
+RB = {**RO, 'proverka_ocr': False}                                     # без OCR совсем
+RJ = {**RO, 'nechyotkij_dolya': 0}                                     # «нечёткий лист» выключен — проверить саму подсветку на маленьких листах
 
 
 def room(name, area=None, pt=(500, 500), typ='other'):
@@ -28,9 +30,11 @@ def dim(text, room_i, d='h', vm=None):
     return {'text': text, 'value_m': vm, 'pt': [100, 100], 'dir': d, 'room': room_i}
 
 
-def ocr(*texts):
-    return [[t, 0.95] for t in texts]
+def ocr(*texts, pov=0):
+    return [[t, 0.95, pov] for t in texts]
 
+
+# ── стороны, формула, «Помещение N» ──────────────────────────────────────────────────────────────────────────
 
 def test_para_dlina_bolshee_shirina_menshee():
     l5 = {'rooms': [room('Спальня', '14,4')], 'dims': [dim('3,2', 0, 'h', 3.2), dim('4,5', 0, 'h', 4.5)], 'totals': []}
@@ -48,16 +52,6 @@ def test_para_kirillicheskaya_h_i_poryadok_v_stroke():
     assert (3.2, 4.5) in O['pary']
 
 
-def test_ploshchad_bez_ocr_vopros():
-    l5 = {'rooms': [room('Кухня', '9,8')], 'dims': [], 'totals': []}
-    for lines in (None, [], ocr('Кухня', '9,6')):                    # OCR нет / пустой / там другое число
-        k = KT.build(l5, lines, R=RO)['stroki'][0]['ploshchad']
-        assert k['znach'] == '?' and k['zhyoltoe'] == KT.ZH_NECH and k['src'] is None
-        assert k['plan']['tekst'] == '9,8'
-    t = KT.build(l5, None, R=RO)
-    assert t['schet']['plan_ne_v_ocr'] == 1 and t['schet']['plan'] == 0
-
-
 def test_vopros_chitatelya_nechitaemo():
     l5 = {'rooms': [room('Кухня', '12,?')], 'dims': [], 'totals': []}
     k = KT.build(l5, ocr('Кухня', '12,7'), R=RO)['stroki'][0]['ploshchad']
@@ -71,10 +65,11 @@ def test_18_protiv_17_6_ne_zhyoltoe():
     assert k['zhyoltoe'] is None
 
 
-def test_12_4_protiv_14_0_zhyoltoe():
+def test_12_4_protiv_14_0_chelovek_pobezhdaet_zhyoltoe():
+    """Ответ 88 ❓2: текст человека побеждает план, клетка жёлтая «на плане 12,4» (12,4 ↔ 14,0 — не ×3, не 10ⁿ)."""
     l5 = {'rooms': [room('Спальня', '12,4')], 'dims': [], 'totals': []}
     k = KT.build(l5, ocr('Спальня', '12,4'), person_text='спальня 14,0 м²', R=RO)['stroki'][0]['ploshchad']
-    assert k['src'] == 'plan' and k['zhyoltoe'] == KT.ZH_RASH and k['s_chem'] == ['person']
+    assert (k['znach'], k['src'], k['zhyoltoe'], k['na_plane'], k['s_chem']) == (14.0, 'person', KT.ZH_RASH, '12,4', ['person'])
 
 
 def test_formula_odna_na_storony_i_ploshchad():
@@ -84,16 +79,16 @@ def test_formula_odna_na_storony_i_ploshchad():
     assert not KT.rashoditsya(17.6, KT.polshaga(1), 18.0, KT.polshaga(0), R['dopusk_dolya'])
     l5 = {'rooms': [room('Спальня')], 'dims': [dim('3,2', 0, 'h', 3.2), dim('4,5', 0, 'v', 4.5)], 'totals': []}
     r = KT.build(l5, ocr('3,2', '4,5', 'Спальня'), person_text='спальня 5,2 на 3,2 м', R=RO)['stroki'][0]
-    assert r['dlina']['zhyoltoe'] == KT.ZH_RASH and r['shirina']['zhyoltoe'] is None
+    assert r['dlina']['zhyoltoe'] == KT.ZH_RASH and r['dlina']['src'] == 'person' and r['shirina']['zhyoltoe'] is None
 
 
 def test_bezymyannaya_pomeshchenie_n():
-    """Образец владельца TG 1965 (заменяет TG 3985): строки — все комнаты, безымянная — «Помещение N», N по порядку всех комнат."""
+    """Образец владельца TG 1965: строки — все комнаты, безымянная — «Помещение N», N по порядку всех комнат."""
     l5 = {'rooms': [room(None, '4,90'), room('Кухня', '9,8'), room('  ', '2,0')], 'dims': [], 'totals': [{'label': 'Общая площадь', 'text': '45,2'}]}
     t = KT.build(l5, ocr('Кухня', '9,8', '4,90', '2,0', 'Общая площадь 45,2'), person_text='помещение 1 7 м²\nкомната 3 5 м²', R=RO)
     assert [r['nazvanie'] for r in t['stroki']] == ['Помещение 1', 'Кухня', 'Помещение 3']
     assert [r['imya_na_liste'] for r in t['stroki']] == [False, True, False]
-    assert t['stroki'][0]['ploshchad']['znach'] == 4.9 and t['stroki'][0]['ploshchad']['person'] is None   # «Помещение N» — наше слово, с текстом не сводим
+    assert t['stroki'][0]['ploshchad']['znach'] == 4.9 and t['stroki'][0]['ploshchad']['person'] is None   # «Помещение N» — с текстом кодом не сводим
     assert (t['obshchaya']['ploshchad']['znach'], t['obshchaya']['ploshchad']['src']) == (45.2, 'plan')
     assert t['zagolovok'][0] == 'Вот что удалось найти на плане.' and t['stolbcy'] == ['Комната', 'Длина', 'Ширина', 'Площадь']
 
@@ -101,7 +96,7 @@ def test_bezymyannaya_pomeshchenie_n():
 def test_tekst_cheloveka_src_person():
     l5 = {'rooms': [room('Кухня')], 'dims': [], 'totals': []}
     k = KT.build(l5, ocr('Кухня'), person_text='кухня 12 м²', R=RO)['stroki'][0]['ploshchad']
-    assert (k['znach'], k['src'], k['zhyoltoe']) == (12.0, 'person', None)
+    assert (k['znach'], k['src'], k['zhyoltoe']) == (12.0, 'person', None)        # разобрал код — не толкование модели
     k2 = KT.build(l5, ocr('Кухня'), listing_text='Кухня 8 м2', R=RO)['stroki'][0]['ploshchad']
     assert (k2['znach'], k2['src']) == (8.0, 'listing')
 
@@ -109,29 +104,26 @@ def test_tekst_cheloveka_src_person():
 def test_poschitannaya_calc_bez_zhyoltogo():
     l5 = {'rooms': [room('Спальня')], 'dims': [dim('3,2', 0, 'h', 3.2), dim('4,5', 0, 'h', 4.5)], 'totals': []}
     k = KT.build(l5, ocr('Спальня 3,2x4,5'), person_text='спальня 20 м²', R=RO)['stroki'][0]['ploshchad']
-    assert k['src'] == 'person'                                         # человек есть — посчитанное не показываем вместо него
+    assert k['src'] == 'person'
     k = KT.build(l5, ocr('Спальня 3,2x4,5'), R=RO)['stroki'][0]['ploshchad']
     assert (k['znach'], k['src'], k['zhyoltoe']) == (14.4, 'calc', None)
     k = KT.build({**l5, 'rooms': [room('Спальня', '13,1')]}, ocr('Спальня 3,2x4,5', '13,1'), R=RO)['stroki'][0]['ploshchad']
-    assert (k['znach'], k['src'], k['zhyoltoe'], k['calc']) == (13.1, 'plan', None, 14.4)      # 13,1 ≠ 14,4, но «посчитано» в сверку не идёт
+    assert (k['znach'], k['src'], k['zhyoltoe'], k['calc']) == (13.1, 'plan', None, 14.4)      # «посчитано» в сверку не идёт
 
 
 def test_net_nigde_i_storony_bez_pary():
-    l5 = {'rooms': [room('Холл', '7,5')], 'dims': [dim('2,1', 0, 'h', 2.1), dim('1,9', 0, 'h', 1.9), dim('3,0', 0, 'v', 3.0)], 'totals': []}
+    l5 = {'rooms': [room('Холл', '7,5')], 'dims': [dim('2,1', 0, 'h', 2.1), {**dim('1,9', 0, 'h', 1.9), 'pt': [700, 800]}, dim('3,0', 0, 'v', 3.0)],
+          'totals': []}                                                                         # 2,1 и 1,9 далеко друг от друга — не «a×b»
     r = KT.build(l5, ocr('Холл', '7,5', '2,1', '1,9', '3,0'), R=RO)['stroki'][0]
-    assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET     # три числа без пары, ни одна не даёт 7,5 — не угадываем
-    assert t_obsh_net(l5)
-
-
-def t_obsh_net(l5):
+    assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET
     k = KT.build(l5, ocr('Холл'), R=RO)['obshchaya']['ploshchad']
-    return k['zhyoltoe'] == KT.ZH_NET
+    assert k['znach'] is None and k['zhyoltoe'] == KT.ZH_NET                                  # нет общей — «нет нигде»
 
 
 def test_storona_vopros_obe_vopros():
     l5 = {'rooms': [room('Кухня')], 'dims': [dim('3,?', 0, 'h'), dim('2,8', 0, 'v', 2.8)], 'totals': []}
     r = KT.build(l5, ocr('Кухня', '2,8'), R=RO)['stroki'][0]
-    assert r['dlina']['znach'] == '?' and r['shirina']['znach'] == '?'                        # какая из них длина — не знаем
+    assert r['dlina']['znach'] == '?' and r['shirina']['znach'] == '?'
     assert r['ploshchad']['src'] is None and r['ploshchad']['zhyoltoe'] == KT.ZH_NET
 
 
@@ -140,34 +132,250 @@ def test_mm_v_metry_i_ocr_po_tekstu():
     r = KT.build(l5, ocr('3200', '4100', 'Комната'), R=RO)['stroki'][0]
     assert (r['dlina']['znach'], r['shirina']['znach']) == (4.1, 3.2)
     assert r['dlina']['plan']['polshaga'] == pytest.approx(0.0005)
+    assert r['dlina']['zhyoltoe'] is None                                                      # 4100 в OCR — подсветки нет
 
 
-def test_tolko_cifry_ne_zaschityvaetsya():
+# ── OCR — только подсветка (ДОП 4) ───────────────────────────────────────────────────────────────────────────
+
+def test_ocr_tolko_podsvetka_znachenie_ne_menyaet():
+    """TG 1997: число листа, которого нет в OCR, остаётся числом листа и жёлтое ne_v_ocr (не «?», не стирается); OCR нет — подсветки нет."""
+    l5 = {'rooms': [room('Кухня', '9,8')], 'dims': [], 'totals': []}
+    for lines in ([], ocr('Кухня', '9,6')):
+        k = KT.build(l5, lines, R=RJ)['stroki'][0]['ploshchad']
+        assert (k['znach'], k['src'], k['zhyoltoe']) == (9.8, 'plan', KT.ZH_NE_V_OCR) and k['plan']['tekst'] == '9,8'
+    k = KT.build(l5, None, R=RJ)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['zhyoltoe'], k['plan']['v_ocr']) == (9.8, None, None)
+    k = KT.build(l5, ocr('Кухня', '9,8'), R=RJ)['stroki'][0]['ploshchad']
+    assert k['zhyoltoe'] is None
+    t = KT.build(l5, ocr('Кухня'), R=RJ)
+    assert t['schet']['plan_ne_v_ocr'] == 1 and t['schet'][KT.ZH_NE_V_OCR] == 1 and t['schet']['plan'] == 1
+    k = KT.build(l5, ocr('Кухня'), person_text='кухня 9,8 м²', R=RJ)['stroki'][0]['ploshchad']
+    assert k['zhyoltoe'] is None                                                              # то же число у человека — подтверждено
+
+
+def test_ocr_tolko_cifry_ne_zaschityvaetsya():
     l5 = {'rooms': [room('Кухня', '4,54')], 'dims': [], 'totals': []}
-    t = KT.build(l5, ocr('Кухня', '454'), R=RO)
+    t = KT.build(l5, ocr('Кухня', '454'), R=RJ)
     k = t['stroki'][0]['ploshchad']
-    assert k['znach'] == '?' and k['plan']['tolko_cifry'] is True
+    assert (k['znach'], k['zhyoltoe'], k['plan']['tolko_cifry']) == (4.54, KT.ZH_NE_V_OCR, True)
     assert t['schet']['plan_tolko_cifry'] == 1
 
 
-def test_vydumano_lovit_podmenu():
-    l5 = {'rooms': [room('Кухня', '9,8')], 'dims': [], 'totals': []}
-    t = KT.build(l5, ocr('Кухня', '9,8'), R=RO)
-    assert KT.vydumano(t, ocr('Кухня', '9,8')) == []
-    assert KT.vydumano(t, ocr('Кухня', '9,6')) == [{'komnata': 'Кухня', 'pole': 'ploshchad', 'tekst': '9,8'}]   # ± контроль
+def test_ocr_povorot_nahodit_bokovuyu_podpis():
+    """ДОП 4 (а): число нашёл только лист, повёрнутый на 90°, — засчитано, отмечено `povorot`; счёт «без поворота» отдельно."""
+    l5 = {'rooms': [room('Кухня', '9,8')], 'dims': [dim('3,97', 0, 'v', 3.97), dim('2,5', 0, 'h', 2.5)], 'totals': []}
+    lines = ocr('Кухня', '9,8', '2,5') + ocr('3,97', pov=90)
+    t = KT.build(l5, lines, R=RJ)
+    d = t['stroki'][0]['dlina']
+    assert (d['znach'], d['zhyoltoe'], d['plan']['v_ocr'], d['plan']['povorot']) == (3.97, None, True, True)
+    assert t['schet']['plan_povorot'] == 1 and t['ocr']['chisel'] == 3 and t['ocr']['chisel_bez_povorota'] == 2
+    t0 = KT.build(l5, [x for x in lines if x[2] == 0], R={**RJ, 'svidetel_arifmetika': False})
+    assert t0['stroki'][0]['dlina']['zhyoltoe'] == KT.ZH_NE_V_OCR                              # без поворота — жёлтое
 
+
+def test_nechyotkij_list_flag_vmesto_podsvetki():
+    """ДОП 4 (б): OCR нашёл меньше доли nechyotkij_dolya чисел листа — ne_v_ocr не красится, флаг листа и строка над таблицей."""
+    R = KT.rules()
+    l5 = {'rooms': [room('Кухня', '9,8'), room('Спальня', '12,1'), room('Коридор', '5,3')], 'dims': [], 'totals': [{'label': 'Общая', 'text': '40,2'}]}
+    t = KT.build(l5, ocr('Кухня', '9,8'), R=R)                                                # 1 из 4 найдено — нечёткий
+    assert t['nechyotkij'] is True and t['nad_tablicey'] == R['nechyotkij_tekst'] == 'План нечёткий — проверьте цифры'
+    assert all(r['ploshchad']['zhyoltoe'] is None for r in t['stroki']) and t['ocr']['dolya'] == 0.25
+    t = KT.build(l5, ocr('Кухня', '9,8', '12,1', '5,3'), R=R)                                 # 3 из 4 — чёткий, общая подсвечена (и всегда жёлтая)
+    assert t['nechyotkij'] is False and t['nad_tablicey'] is None
+    t = KT.build({**l5, 'rooms': l5['rooms'][:1], 'totals': []}, ocr('Кухня'), R=R)          # чисел меньше nechyotkij_min_chisel — не судим
+    assert t['nechyotkij'] is False and t['stroki'][0]['ploshchad']['zhyoltoe'] == KT.ZH_NE_V_OCR
+
+
+def test_arifmetika_svidetel_storony_i_summa():
+    """ДОП 4 (в), TG 2000: длина × ширина = площадь строки / сумма площадей = общая — число, не найденное OCR, не красится,
+    если в равенстве есть другое число, найденное OCR; три нечитаемых, сошедшихся между собой, — красятся (могла досчитать модель)."""
+    l5 = {'rooms': [room('Спальня', '14,4')], 'dims': [dim('3,2', 0, 'h', 3.2), dim('4,5', 0, 'v', 4.5)], 'totals': []}
+    r = KT.build(l5, ocr('Спальня', '14,4'), R=RJ)['stroki'][0]
+    assert r['dlina']['zhyoltoe'] is None and r['shirina']['zhyoltoe'] is None and r['dlina']['svidetel'] is True
+    r = KT.build(l5, ocr('Спальня'), R=RJ)['stroki'][0]
+    assert r['dlina']['zhyoltoe'] == KT.ZH_NE_V_OCR and r['ploshchad']['zhyoltoe'] == KT.ZH_NE_V_OCR
+    r = KT.build({**l5, 'rooms': [room('Спальня', '16,0')]}, ocr('Спальня', '16,0'), R=RJ)['stroki'][0]
+    assert r['dlina']['zhyoltoe'] == KT.ZH_NE_V_OCR                                           # 3,2×4,5 ≠ 16 — не свидетель
+    s = {'rooms': [room('Комната', '10,0'), room('Кухня', '5,0'), room('Балкон', '2,0', typ='balcony')], 'dims': [],
+         'totals': [{'label': 'Общая площадь', 'text': '15,0'}]}
+    t = KT.build(s, ocr('Комната', '10,0', 'Общая площадь 15,0', 'Балкон 2,0'), R=RJ)          # 10 + 5 = 15 без балкона
+    assert t['stroki'][1]['ploshchad']['zhyoltoe'] is None and t['stroki'][1]['ploshchad']['svidetel'] is True
+    assert t['schet']['plan_svidetel'] == 1
+    t = KT.build(s, ocr('Комната', '10,0', 'Общая площадь 15,0', 'Балкон 2,0'), R={**RJ, 'svidetel_arifmetika': False})
+    assert t['stroki'][1]['ploshchad']['zhyoltoe'] == KT.ZH_NE_V_OCR
+    # контроль подмены: 5,37 вместо 5,0 — в 5 % от общей тонет, но свидетель сходится только до округления цифр → жёлтое
+    s2 = {**s, 'rooms': [room('Комната', '10,0'), room('Кухня', '5,37'), s['rooms'][2]]}
+    t = KT.build(s2, ocr('Комната', '10,0', 'Общая площадь 15,0', 'Балкон 2,0'), R=RJ)
+    assert t['stroki'][1]['ploshchad']['zhyoltoe'] == KT.ZH_NE_V_OCR and t['stroki'][1]['ploshchad']['svidetel'] is False
+    assert KT.rules()['svidetel_dopusk_dolya'] == 0
+
+
+# ── общая площадь, приоритет, переспросы (ДОП 3) ────────────────────────────────────────────────────────────
+
+def test_obshchaya_vsegda_zhyoltaya():
+    """TG 1984: строка «Общая площадь (без балкона и лоджии)» — всегда, всегда жёлтая (даже подтверждённая)."""
+    l5 = {'rooms': [room('Кухня', '9,8')], 'dims': [], 'totals': [{'label': 'Общая площадь', 'text': '40,2'}]}
+    t = KT.build(l5, ocr('Кухня 9,8', 'Общая площадь 40,2'), person_text='общая площадь 40,2 м²', R=RO)
+    o = t['obshchaya']
+    assert o['nazvanie'] == 'Общая площадь (без балкона и лоджии)' and o['ploshchad']['znach'] == 40.2 and o['ploshchad']['zhyoltoe'] == KT.ZH_OBSH
+    assert KT.build({'rooms': [], 'dims': [], 'totals': []}, None)['obshchaya']['ploshchad']['zhyoltoe'] == KT.ZH_NET
+
+
+def pp(*komnaty, obshchaya=None, zhilaya=None):
+    return {'komnaty': list(komnaty), 'obshchaya': obshchaya, 'zhilaya': zhilaya}
+
+
+def it(ssylka, ploshchad=None, citata='', primerno=False, stroki=(), nazvanie='', dlina=None, shirina=None):
+    return {'ssylka': ssylka, 'stroki': list(stroki), 'nazvanie': nazvanie, 'ploshchad': ploshchad, 'dlina': dlina, 'shirina': shirina,
+            'primerno': primerno, 'citata': citata}
+
+
+def test_prioritet_ruki_tekst_plan_calc():
+    """Ответ 88 ❓2: руками > текст > план > посчитано; победа текста — жёлтое с «на плане X» и цитатой; руками — не жёлтое, журнал в komnaty.json."""
+    l5 = {'rooms': [room(None, '17,3'), room(None, '12,2')], 'dims': [], 'totals': []}
+    p = pp(it(1, '15.3', 'Зал квадратный 15.3 кв.м.'), it(2, '12,2', 'Спальня 12,2'))
+    t = KT.build(l5, ocr('17,3', '12,2'), person_parsed=p, R=RO)
+    z, s = t['stroki'][0]['ploshchad'], t['stroki'][1]['ploshchad']
+    assert (z['znach'], z['src'], z['zhyoltoe'], z['na_plane'], z['citata']) == (15.3, 'person', KT.ZH_RASH, '17,3', 'Зал квадратный 15.3 кв.м.')
+    assert (s['znach'], s['src'], s['zhyoltoe']) == (12.2, 'plan', None)
+    ed = [{'stroka': 0, 'pole': 'ploshchad', 'bylo': 15.3, 'stalo': 16.0, 'vremya': '2026-11-29T12:00:00'},
+          {'stroka': 0, 'pole': 'ploshchad', 'bylo': 16.0, 'stalo': 17.0, 'vremya': '2026-11-29T12:05:00'}]
+    t = KT.build(l5, ocr('17,3', '12,2'), person_parsed=p, edits=list(reversed(ed)), R=RO)
+    z = t['stroki'][0]['ploshchad']
+    assert (z['znach'], z['src'], z['zhyoltoe'], z['na_plane']) == (17.0, 'ruki', None, '17,3')   # последняя по времени
+    assert len(t['pravki']) == 2 and {'bylo', 'stalo', 'vremya', 'stroka', 'pole'} <= set(t['pravki'][0])
+    t = KT.build(l5, ocr('17,3', '12,2'), edits=[{'stroka': 'obshchaya', 'pole': 'ploshchad', 'bylo': None, 'stalo': 31.0, 'vremya': 't'}], R=RO)
+    assert (t['obshchaya']['ploshchad']['src'], t['obshchaya']['ploshchad']['zhyoltoe']) == ('ruki', KT.ZH_OBSH)  # общая — жёлтая всегда
+
+
+def test_tekst_modeli_bez_plana_zhyoltyy_s_citatoy_i_primerno():
+    l5 = {'rooms': [room(None), room(None, '19,80')], 'dims': [], 'totals': []}
+    p = pp(it(1, '5', 'Кухня — 5 м²'), it(2, '20', 'кухня-гостиная почти 20 кв.м', primerno=True))
+    t = KT.build(l5, ocr('19,80'), person_parsed=p, R=RO)
+    a, b = t['stroki'][0]['ploshchad'], t['stroki'][1]['ploshchad']
+    assert (a['znach'], a['src'], a['zhyoltoe'], a['citata']) == (5.0, 'person', KT.ZH_TEKST, 'Кухня — 5 м²')
+    assert (b['znach'], b['src'], b['zhyoltoe']) == (19.8, 'plan', None)                        # «почти 20» точное число листа не перезаписывает
+
+
+def test_perespros_razy_i_x10():
+    R = KT.rules()
+    assert KT.pereprosit(14.5, 145, R) and KT.pereprosit(3.45, 3450, R) and KT.pereprosit(10, 31, R)
+    assert not KT.pereprosit(14.5, 14.0, R) and not KT.pereprosit(12.4, 14.0, R) and not KT.pereprosit(10, 25, R)
+    l5 = {'rooms': [room('Кухня', '14,5')], 'dims': [], 'totals': []}
+    t = KT.build(l5, ocr('Кухня 14,5'), person_text='кухня 145 м²', R=RO)
+    k = t['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe'], k['perespros']) == (14.5, 'plan', KT.ZH_PERESPROS, 145.0)     # опечатка ×10 не побеждает
+    assert [p['tekst'] for p in t['pereprosy']] == ['Кухня: вы имели в виду 14,5?']
+
+
+def test_perespros_summa_bolshe_obshchey():
+    l5 = {'rooms': [room('Комната', '30,0'), room('Кухня', '15,0'), room('Лоджия', '6,0', typ='loggia')], 'dims': [],
+          'totals': [{'label': 'Общая площадь', 'text': '40,0'}]}
+    t = KT.build(l5, ocr('30,0', '15,0', '6,0', 'Общая площадь 40,0'), R=RO)
+    assert [p['vid'] for p in t['pereprosy']] == ['summa'] and t['pereprosy'][0]['summa'] == 45.0            # лоджия не в сумме
+    assert t['pereprosy'][0]['tekst'] == 'Общая 40 меньше суммы комнат 45 — проверьте'
+    ok = {**l5, 'totals': [{'label': 'Общая площадь', 'text': '45,0'}]}
+    assert KT.build(ok, ocr('30,0', '15,0', '6,0', 'Общая площадь 45,0'), R=RO)['pereprosy'] == []
+
+
+def test_neskolko_ne_perezapisyvaet_i_sverka_summy():
+    l5 = {'rooms': [room('Спальня', '14,54'), room('Гардеробная', '7,21')], 'dims': [], 'totals': []}
+    p = pp(it('neskolko', '21,75', 'мастер-спальня общей площадью – 21,75 кв.м', stroki=[1, 2]))
+    t = KT.build(l5, ocr('14,54', '7,21'), person_parsed=p, R=RO)
+    assert [r['ploshchad']['znach'] for r in t['stroki']] == [14.54, 7.21] and all(r['ploshchad']['person'] is None for r in t['stroki'])
+    q = t['pereprosy'][0]
+    assert (q['vid'], q['summa_strok'], q['shoditsya'], q['tekst']) == ('neskolko', 21.75, True, '21,75 — это Спальня и Гардеробная вместе?')
+
+
+def test_obshchaya_s_balkonom_ne_beryotsya_zhilaya_otdelno():
+    l5 = {'rooms': [room('Комната', '14,1')], 'dims': [], 'totals': []}
+    p = pp(obshchaya={'znach': '35,3', 's_balkonom': True, 'primerno': False, 'citata': '35,3 м² (с балконом)'},
+           zhilaya={'znach': '14,1', 'citata': 'жилая — 14.1'})
+    t = KT.build(l5, ocr('14,1'), person_parsed=p, R=RO)
+    assert t['obshchaya']['ploshchad']['znach'] is None and t['obshchaya']['zhilaya']['znach'] == 14.1
+    assert [q['vid'] for q in t['pereprosy']] == ['s_balkonom'] and 'с балконом' in t['pereprosy'][0]['tekst']
+    p['obshchaya']['s_balkonom'] = False
+    t = KT.build(l5, ocr('14,1'), person_parsed=p, R=RO)
+    assert (t['obshchaya']['ploshchad']['znach'], t['obshchaya']['ploshchad']['src']) == (35.3, 'person')
+
+
+def test_novaya_stroka_i_ne_ponyal():
+    l5 = {'rooms': [room('Кухня', '9,8')], 'dims': [], 'totals': []}
+    p = pp(it('novaya', '3,8', 'Лоджия — 3,8 м²', nazvanie='Лоджия'), it('ne_ponyal', '17', 'В гостиной площадью 17 м²'))
+    t = KT.build(l5, ocr('9,8'), person_parsed=p, R=RO)
+    n = t['stroki'][1]
+    assert (n['nazvanie'], n['iz_teksta'], n['ulica'], n['ploshchad']['znach'], n['ploshchad']['zhyoltoe']) == ('Лоджия', True, True, 3.8, KT.ZH_TEKST)
+    assert [q['vid'] for q in t['pereprosy']] == ['ne_ponyal'] and '17 м²' in t['pereprosy'][0]['tekst']
+
+
+# ── разбор текста моделью: проверка кодом, вызов, трейс ─────────────────────────────────────────────────────
+
+def test_proverit_razbor_vydumka_ne_prohodit():
+    text = 'Продаётся квартира 47,2 м². Комната – 14,40, Кухня – 8,05. Телевизор 75" в зале. Потолки 2.7 м'
+    o = {'komnaty': [it(1, '14,40', 'Комната – 14,40'), it(2, '8,05', 'Кухня — 8,05'),                         # тире другое — то же
+                     it(3, '9,5', 'Комната – 9,5'), it(1, '75', 'Телевизор 75" в зале'.replace('75', '76')), it(9, '8,05', 'Кухня – 8,05'),
+                     it('neskolko', '8,05', 'Кухня – 8,05', stroki=[1]), it(2, None, 'Кухня – 8,05')],
+         'obshchaya': {'znach': '47,2', 'citata': 'квартира 47,2 м²'}, 'zhilaya': {'znach': '30', 'citata': 'жилая 30'}}
+    v = KT.proverit_razbor(o, text, 3)
+    assert [(x['ssylka'], x['ploshchad']) for x in v['komnaty']] == [(1, '14,40'), (2, '8,05'), ('ne_ponyal', '8,05'), ('ne_ponyal', '8,05')]
+    assert [x['pochemu'] for x in v['otbrosheno']] == ['цитаты нет в тексте', 'цитаты нет в тексте', 'нет числа', 'цитаты нет в тексте']
+    assert v['obshchaya']['znach'] == '47,2' and v['zhilaya'] is None
+    o2 = {'komnaty': [it(1, '14,4', 'Комната – 14,40')]}                                       # 14,4 = 14,40 по значению
+    assert KT.proverit_razbor(o2, text, 3)['komnaty'][0]['ploshchad'] == '14,4'
+    o3 = {'komnaty': [it(1, '15', 'Комната – 14,40')]}                                         # числа нет в цитате
+    assert KT.proverit_razbor(o3, text, 3)['otbrosheno'][0]['pochemu'].startswith('числа')
+
+
+def test_razbor_vyzov_trace_i_kod_snachala(tmp_path):
+    l5 = {'rooms': [room('Кухня', '9,8'), room(None, '14,1')], 'dims': [dim('3,2', 1, 'h')], 'totals': []}
+    assert [s['nazvanie'] for s in KT.spisok_strok(l5)] == ['Кухня', 'Помещение 2'] and KT.spisok_strok(l5)[1]['chisla'] == ['14,1', '3,2']
+    assert not KT.nuzhen_razbor('кухня 9,8 м²', l5)                     # код разобрал всё — модель не зовём
+    assert not KT.nuzhen_razbor('светлая кухня', l5)
+    assert KT.nuzhen_razbor('кухня 9,8 м²\nжилая — 14.1', l5)
+    asked = []
+
+    def chat(model, msg, **kw):
+        asked.append((model, msg[0]['content'], kw))
+        return {'choices': [{'message': {'content': '```json\n{"komnaty":[{"ssylka":2,"ploshchad":"14.1","citata":"жилая — 14.1"}],'
+                                                    '"obshchaya":null,"zhilaya":{"znach":"14.1","citata":"жилая — 14.1"}}\n```'},
+                             'finish_reason': 'stop'}], 'usage': {'cost': 0.0004}}
+    tr = tmp_path / 'trace-try.jsonl'
+    res = KT.razbor('кухня 9,8 м²\nжилая — 14.1', l5, chat=chat, trace=tr)
+    assert asked[0][0] == KT.rules()['razbor_model'] == 'google/gemini-3.8-flash' and asked[0][2]['temperature'] == 0
+    assert KT.RAZBOR_ZADANIE in asked[0][1] and '"Помещение 2"' in asked[0][1] and 'жилая — 14.1' in asked[0][1]
+    assert 'image' not in json.dumps(asked[0][1])                                               # картинки модель разбора не видит
+    assert res['usd'] == 0.0004 and res['json_ok'] and res['otvet']['zhilaya']['znach'] == '14.1'
+    s = json.loads(tr.read_text(encoding='utf-8'))
+    assert {'stepName', 'kind', 'provider', 'model', 'promptId', 'promptVersion', 'promptText', 'params', 'inputText', 'outputText', 'status',
+            'errorKind', 'errorMessage', 'latencyMs', 'costUsd', 'startedAt', 'finishedAt'} <= set(s)
+    assert (s['stepName'], s['status'], s['costUsd'], s['promptText']) == ('try_razbor_teksta', 'ok', 0.0004, KT.RAZBOR_ZADANIE)
+    for k in ('startedAt', 'finishedAt'):                                                       # UTC с поясом (директор 29.11)
+        assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z', s[k]), s[k]
+    assert KT.utc_iso(0) == '1970-01-01T00:00:00.000Z'
+
+    def boom(model, msg, **kw):
+        raise TimeoutError('шлюз молчит')
+    with pytest.raises(TimeoutError):
+        KT.razbor('жилая 14', l5, chat=boom, trace=tr)
+    assert json.loads(tr.read_text(encoding='utf-8').splitlines()[-1])['status'] == 'error'
+
+
+# ── правила, OCR-кэш, читатель, шаг /try ───────────────────────────────────────────────────────────────────
 
 def test_pravila_s_why_i_bez_id_listov():
     R = KT.rules()
     for k in R:
         if not k.startswith('_'):
             assert any(w.startswith('_why') for w in R), k
+    for k in ('proverka_ocr', 'ocr_povoroty', 'nechyotkij_dolya', 'svidetel_arifmetika', 'perespros_razy', 'summa_bolshe_obshchey_dolya', 'razbor_model'):
+        assert k in R, k
+    assert R['proverka_ocr'] is True and R['ocr_povoroty'] == [0, 90, 270]
     src = (ROOT / 'tools' / 'floorplan' / 'komnaty_tablica.py').read_text(encoding='utf-8')
     assert not re.search(r'\b[a-z]+-\d{6,}\b', src), 'id листа в коде'
     assert re.fullmatch(r'[0-9a-f]{12}', KT.build({}, None)['pravila'])
 
 
-def test_ocr_kesh_po_sha(tmp_path):
+def test_ocr_kesh_po_sha_i_povorotam(tmp_path):
     ws = tmp_path / 'ws'
     ws.mkdir()
     (ws / 'words_rules.json').write_text('{"a": 1}', encoding='utf-8')
@@ -175,94 +383,19 @@ def test_ocr_kesh_po_sha(tmp_path):
     sheet.write_bytes(b'png-1')
     cache = tmp_path / 'c.json'
     assert OS.cache_get(cache, sheet, ws) is None
-    OS.cache_put(cache, sheet, ws, [['Кухня 9,8', 0.9]])
-    assert OS.cache_get(cache, sheet, ws) == [['Кухня 9,8', 0.9]]
-    assert KT.ocr_stroki(sheet, cache, ws, py='/nonexistent/python') == [['Кухня 9,8', 0.9]]    # попадание кэша — без venv
-    sheet.write_bytes(b'png-2')                                                                # другой файл под тем же именем — промах
+    OS.cache_put(cache, sheet, ws, [['Кухня 9,8', 0.9]])                                       # старый вид записи: без поворотов = 0°
+    assert OS.cache_get(cache, sheet, ws) == [['Кухня 9,8', 0.9, 0]]
+    assert OS.cache_get(cache, sheet, ws, [0, 90]) is None                                     # поворотов в кэше нет — промах
+    assert KT.ocr_stroki(sheet, cache, ws, py='/nonexistent/python', povoroty=[0]) == [['Кухня 9,8', 0.9, 0]]
+    OS.cache_put(cache, sheet, ws, [['Кухня 9,8', 0.9, 0], ['3,97', 0.8, 90]], [0, 90, 270])
+    assert OS.cache_get(cache, sheet, ws, [0]) == [['Кухня 9,8', 0.9, 0]]
+    assert KT.ocr_stroki(sheet, cache, ws, py='/nonexistent/python') == [['Кухня 9,8', 0.9, 0], ['3,97', 0.8, 90]]   # повороты — из правил
+    sheet.write_bytes(b'png-2')
     assert OS.cache_get(cache, sheet, ws) is None
-    assert KT.ocr_stroki(sheet, cache, ws, py='/nonexistent/python') is None                   # нет venv — None, не падаем
+    assert KT.ocr_stroki(sheet, cache, ws, py='/nonexistent/python') is None
     sheet.write_bytes(b'png-1')
-    (ws / 'words_rules.json').write_text('{"a": 2}', encoding='utf-8')                         # другие правила OCR — промах
+    (ws / 'words_rules.json').write_text('{"a": 2}', encoding='utf-8')
     assert OS.cache_get(cache, sheet, ws) is None
-
-
-def test_shag_try_pishet_komnaty_json(tmp_path, monkeypatch):
-    import try_etazhi as te
-    sheet = tmp_path / 'sheet.png'
-    sheet.write_bytes(b'x')
-    ctx = SimpleNamespace(wd=tmp_path, sheet=sheet, listing_text='кухня 12 м²', vdir=tmp_path / 'nosnap', runs_base=None, t={})
-    l5 = {'rooms': [room('Кухня', '11,9'), room(None, '2,0')], 'dims': [], 'totals': []}
-    l6 = {'rooms': [room('Кухня', '11,9'), room(None, '2,0'), room('Лоджия', '3,1')], 'dims': [], 'totals': []}
-    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: 1 / 0)                                    # OCR выключен правилом — не зовётся
-    tab = te.komnaty_step(ctx, l5, lambda c: l6)
-    got = json.loads((tmp_path / 'komnaty.json').read_text(encoding='utf-8'))
-    assert got == tab and got['chitatel'] == 'labels6-try' and [r['nazvanie'] for r in got['stroki']] == ['Кухня', 'Помещение 2', 'Лоджия']
-    assert got['stroki'][0]['ploshchad']['src'] == 'plan' and got['stroki'][0]['ploshchad']['person'] == 12.0
-    tab = te.komnaty_step(ctx, l5, lambda c: None)                                             # labels6-try не ответил — таблица по labels5, с пометкой
-    assert tab['chitatel'] == 'labels5' and len(tab['stroki']) == 2
-    assert te.komnaty_step(ctx, l5, lambda c: 1 / 0) is None                                   # сбой шага не роняет задание
-
-
-def test_bez_ocr_chislo_kak_prochitano():
-    """Владелец TG 1980: OCR не надо — число листа идёт как прочитано; «?» читателя — «нечитаемо»; вне пределов — не берётся."""
-    assert KT.rules()['proverka_ocr'] is False
-    l5 = {'rooms': [room('Кухня', '9,8'), room('Спальня', '12,?'), room('Кладовая', '2300')], 'dims': [], 'totals': []}
-    t = KT.build(l5, None)
-    k, q, big = (r['ploshchad'] for r in t['stroki'])
-    assert (k['znach'], k['src'], k['zhyoltoe'], k['plan']['v_ocr']) == (9.8, 'plan', None, None)
-    assert q['znach'] == '?' and q['zhyoltoe'] == KT.ZH_NECH
-    assert big['src'] != 'plan'
-    assert t['proverka_ocr'] is False and t['chitatel'] == 'labels6-try'
-    assert t['schet']['plan'] == 1 and t['schet']['plan_ne_v_ocr'] == 0
-
-
-def test_bez_ocr_18_i_12_4_kak_v_brife():
-    l5 = {'rooms': [room('Гостиная', '17,6'), room('Спальня', '12,4')], 'dims': [], 'totals': []}
-    g, s = (r['ploshchad'] for r in KT.build(l5, None, person_text='гостиная 18 м²\nспальня 14,0 м²')['stroki'])
-    assert (g['src'], g['zhyoltoe']) == ('plan', None)
-    assert (s['src'], s['zhyoltoe'], s['s_chem']) == ('plan', KT.ZH_RASH, ['person'])
-
-
-def test_bez_ocr_para_po_blizosti():
-    """Без OCR пара «a×b» — два числа комнаты одного направления рядом (para_blizko); 3,2×4,5 → длина 4,5, ширина 3,2, площадь calc 14,4."""
-    near = {'rooms': [room('Спальня')], 'dims': [{**dim('3,2', 0, 'h', 3.2), 'pt': [300, 400]}, {**dim('4,5', 0, 'h', 4.5), 'pt': [340, 402]}], 'totals': []}
-    r = KT.build(near, None)['stroki'][0]
-    assert r['para'] is True and (r['dlina']['znach'], r['shirina']['znach']) == (4.5, 3.2)
-    assert (r['ploshchad']['znach'], r['ploshchad']['src'], r['ploshchad']['zhyoltoe']) == (14.4, 'calc', None)
-    far = {**near, 'dims': [{**near['dims'][0], 'pt': [100, 100]}, {**near['dims'][1], 'pt': [800, 900]}]}
-    r = KT.build(far, None)['stroki'][0]                                # одно направление, далеко — не пара и не h+v: сторон не угадываем
-    assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET
-
-
-def test_para_po_ploshchadi_edinstvennaya():
-    """Директор 29.11 (omsk «Помещение 4»): три числа у комнаты, площадь 4.1 → пара 2.82×1.45 (=4,09), стороны с плана; две подходящих пары — не угадываем."""
-    l5 = {'rooms': [room(None, '4.1 м²')], 'dims': [{**dim('2.82', 0, 'h', 2.82), 'pt': [516, 712]}, {**dim('1.45', 0, 'v', 1.45), 'pt': [430, 750]},
-                                                    {**dim('1.22', 0, 'h', 1.22), 'pt': [719, 792]}], 'totals': []}
-    r = KT.build(l5, None)['stroki'][0]
-    assert (r['dlina']['znach'], r['dlina']['src'], r['shirina']['znach'], r['shirina']['src']) == (2.82, 'plan', 1.45, 'plan')
-    assert r['para'] is False and r['ploshchad']['znach'] == 4.1 and r['ploshchad']['zhyoltoe'] is None
-    dvoe = {**l5, 'dims': l5['dims'] + [{**dim('2.83', 0, 'v', 2.83), 'pt': [900, 100]}]}      # 2.82×1.45 и 2.83×1.45 — обе сходятся
-    r = KT.build(dvoe, None)['stroki'][0]
-    assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET
-    bez = {**l5, 'rooms': [room(None, '9,0')]}                                                # ни одна пара не сходится с площадью
-    assert KT.build(bez, None)['stroki'][0]['dlina']['zhyoltoe'] == KT.ZH_NET
-    vyk = {**KT.rules(), 'para_po_ploshchadi': False}
-    assert KT.build(l5, None, R=vyk)['stroki'][0]['dlina']['zhyoltoe'] == KT.ZH_NET
-
-
-def test_obedinyonnaya_ne_s_odinochnoy():
-    """Директор 29.11 (krasnodar): «Кухня-гостиная 17,9» листа не сверяется с «Кухня 4 м2» объявления; с «кухня-гостиная 18» — сверяется."""
-    l5 = {'rooms': [room('Кухня-гостиная', '17,9 м²', typ='kitchen_living'), room('С/У', '3,2 м²', typ='bathroom')], 'dims': [], 'totals': []}
-    k = KT.build(l5, None, listing_text='Кухня 4 м2')['stroki'][0]['ploshchad']
-    assert (k['znach'], k['src'], k['zhyoltoe'], k['listing']) == (17.9, 'plan', None, None)
-    k = KT.build(l5, None, listing_text='Кухня-гостиная 14 м2')['stroki'][0]['ploshchad']
-    assert k['zhyoltoe'] == KT.ZH_RASH and k['listing'] == 14.0
-    one = {'rooms': [room('Кухня', '9,8', typ='kitchen')], 'dims': [], 'totals': []}
-    assert KT.build(one, None, person_text='кухня-гостиная 20 м²')['stroki'][0]['ploshchad']['person'] is None   # и наоборот
-    assert KT.build(one, None, person_text='кухня 9,8 м²')['stroki'][0]['ploshchad']['person'] == 9.8
-    R = KT.rules()
-    assert KT.sravnimy('Кухня-столовая', None, 'кухня-столовая 12 м2', R) and not KT.sravnimy('Кухня-столовая', None, 'столовая 6 м2', R)
-    assert KT.vidy('Кухня-гостиная') == {'kitchen', 'living'} and KT.vidy('Комната 1') == frozenset()
 
 
 def test_labels6_try_zadanie():
@@ -278,7 +411,7 @@ def test_labels6_try_zadanie():
         assert got == [L6.PROMPT_LABELS5]
 
 
-def test_labels6_try_chitatel_potolok_i_propusk(tmp_path):
+def test_labels6_try_chitatel_potolok_propusk_i_trace(tmp_path):
     from PIL import Image
     (tmp_path / 'p' / 'a-1').mkdir(parents=True)
     Image.new('RGB', (40, 30), 'white').save(tmp_path / 'p' / 'a-1' / 'plan.png')
@@ -291,10 +424,115 @@ def test_labels6_try_chitatel_potolok_i_propusk(tmp_path):
     out = tmp_path / 'o'
     p = str(tmp_path / 'p')
     assert L6.main(['--cap', '0.30', '--dry', '--plans', p, '--out', str(out), 'a-1'], chat=chat) == 0 and asked == []
-    assert L6.main(['--cap', '0.001', '--plans', p, '--out', str(out), 'a-1'], chat=chat) == 0 and asked == []   # потолок ниже худшего случая
+    assert L6.main(['--cap', '0.001', '--plans', p, '--out', str(out), 'a-1'], chat=chat) == 0 and asked == []
     assert L6.main(['--cap', '0.30', '--plans', p, '--out', str(out), 'a-1', 'net-2'], chat=chat) == 0
     assert len(asked) == 1 and asked[0][1] == L6.PROMPT and asked[0][2]['temperature'] == 0 and asked[0][2]['direct_fallback'] is False
     assert json.loads((out / 'a-1' / 'labels6-try.json').read_text(encoding='utf-8'))['rooms'][0]['name'] == 'Кухня'
     assert json.loads((out / 'ledger-labels6-try.jsonl').read_text(encoding='utf-8'))['usd'] == 0.0031
+    s = json.loads((out / 'a-1' / 'trace-try.jsonl').read_text(encoding='utf-8'))              # шаг трейсинга (TG 2011)
+    assert (s['stepName'], s['kind'], s['status'], s['costUsd'], s['promptText']) == ('try_labels6', 'vision', 'ok', 0.0031, L6.PROMPT)
+    assert 'base64' not in s['inputText'] and len(json.loads(s['inputText'])['sha256']) == 64
+    assert s['startedAt'].endswith('Z') and s['finishedAt'].endswith('Z') and s['startedAt'] <= s['finishedAt']
     L6.main(['--cap', '0.30', '--plans', p, '--out', str(out), 'a-1'], chat=chat)
-    assert len(asked) == 1                                                                     # лежащий ответ не перезапрашивается
+    assert len(asked) == 1
+
+
+def test_shag_try_pishet_komnaty_json(tmp_path, monkeypatch):
+    import try_etazhi as te
+    sheet = tmp_path / 'sheet.png'
+    sheet.write_bytes(b'x')
+    ctx = SimpleNamespace(wd=tmp_path, sheet=sheet, listing_text='кухня 12 м²', vdir=tmp_path / 'nosnap', runs_base=None, t={},
+                          run=tmp_path / 'run', sid='try-1')
+    l5 = {'rooms': [room('Кухня', '11,9'), room(None, '2,0')], 'dims': [], 'totals': []}
+    l6 = {'rooms': [room('Кухня', '11,9'), room(None, '2,0'), room('Лоджия', '3,1')], 'dims': [], 'totals': []}
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c: ocr('Кухня 11,9', '2,0', '3,1'))
+    tab = te.komnaty_step(ctx, l5, lambda c: l6, lambda c, l: None)
+    got = json.loads((tmp_path / 'komnaty.json').read_text(encoding='utf-8'))
+    assert got == tab and got['chitatel'] == 'labels6-try' and [r['nazvanie'] for r in got['stroki']] == ['Кухня', 'Помещение 2', 'Лоджия']
+    assert got['stroki'][0]['ploshchad']['src'] == 'plan' and got['stroki'][0]['ploshchad']['person'] == 12.0 and got['ocr']['naideno'] == 3
+    tab = te.komnaty_step(ctx, l5, lambda c: None, lambda c, l: None)
+    assert tab['chitatel'] == 'labels5' and len(tab['stroki']) == 2
+    tab = te.komnaty_step(ctx, l5, lambda c: l6, lambda c, l: 1 / 0)                         # сбой разбора — таблица без него
+    assert tab is not None and tab['razbor'] is None
+    (tmp_path / 'komnaty-pravki.json').write_text(json.dumps([{'stroka': 1, 'pole': 'ploshchad', 'bylo': 2.0, 'stalo': 2.4, 'vremya': 't'}]), encoding='utf-8')
+    tab = te.komnaty_step(ctx, l5, lambda c: l6, lambda c, l: None)
+    assert (tab['stroki'][1]['ploshchad']['znach'], tab['stroki'][1]['ploshchad']['src']) == (2.4, 'ruki') and len(tab['pravki']) == 1
+    assert te.komnaty_step(ctx, l5, lambda c: 1 / 0) is None
+
+
+def test_shag_try_razbor_cena_i_trace(tmp_path):
+    import try_etazhi as te
+    ctx = SimpleNamespace(wd=tmp_path, listing_text='кухня 9,8 м²\nжилая — 14.1', run=tmp_path / 'run', sid='try-1')
+    l6 = {'rooms': [room('Кухня', '9,8')], 'dims': [], 'totals': []}
+
+    def chat(model, msg, **kw):
+        return {'choices': [{'message': {'content': '{"komnaty":[],"obshchaya":null,"zhilaya":{"znach":"14.1","citata":"жилая — 14.1"}}'},
+                             'finish_reason': 'stop'}], 'usage': {'cost': 0.0005}}
+    pp_ = te._komnaty_razbor(ctx, l6, chat=chat)
+    assert pp_['zhilaya']['znach'] == '14.1' and pp_['model'] == 'google/gemini-3.8-flash'
+    assert te.labels6_usd(ctx) == 0.0005                                                       # цена разбора — в costUsd/spent задания
+    assert json.loads(te.trace_path(ctx).read_text(encoding='utf-8'))['stepName'] == 'try_razbor_teksta'
+    assert json.loads((tmp_path / 'komnaty-razbor.json').read_text(encoding='utf-8'))['usd'] == 0.0005
+    ctx.listing_text = 'кухня 9,8 м²'
+    assert te._komnaty_razbor(ctx, l6, chat=lambda *a, **k: 1 / 0) is None                    # код разобрал всё — модель не зовём
+
+
+def test_bez_ocr_chislo_kak_prochitano():
+    """proverka_ocr=false (TG 1980): число листа как прочитано, без подсветки; «?» читателя — «нечитаемо»; вне пределов — не берётся."""
+    l5 = {'rooms': [room('Кухня', '9,8'), room('Спальня', '12,?'), room('Кладовая', '2300')], 'dims': [], 'totals': []}
+    t = KT.build(l5, ocr('Кухня'), R=RB)
+    k, q, big = (r['ploshchad'] for r in t['stroki'])
+    assert (k['znach'], k['src'], k['zhyoltoe'], k['plan']['v_ocr']) == (9.8, 'plan', None, None)
+    assert q['znach'] == '?' and q['zhyoltoe'] == KT.ZH_NECH
+    assert big['src'] != 'plan'
+    assert t['proverka_ocr'] is False and t['chitatel'] == 'labels6-try'
+    assert t['schet']['plan'] == 1 and t['schet']['plan_ne_v_ocr'] == 0
+
+
+def test_bez_ocr_18_i_12_4_kak_v_brife():
+    l5 = {'rooms': [room('Гостиная', '17,6'), room('Спальня', '12,4')], 'dims': [], 'totals': []}
+    g, s = (r['ploshchad'] for r in KT.build(l5, None, person_text='гостиная 18 м²\nспальня 14,0 м²')['stroki'])
+    assert (g['src'], g['zhyoltoe']) == ('plan', None)
+    assert (s['src'], s['zhyoltoe'], s['s_chem']) == ('person', KT.ZH_RASH, ['person'])
+
+
+def test_para_po_blizosti():
+    """Пара «a×b» у читателя — два числа комнаты одного направления рядом (para_blizko); 3,2×4,5 → длина 4,5, ширина 3,2, площадь calc 14,4."""
+    near = {'rooms': [room('Спальня')], 'dims': [{**dim('3,2', 0, 'h', 3.2), 'pt': [300, 400]}, {**dim('4,5', 0, 'h', 4.5), 'pt': [340, 402]}], 'totals': []}
+    r = KT.build(near, None)['stroki'][0]
+    assert r['para'] is True and (r['dlina']['znach'], r['shirina']['znach']) == (4.5, 3.2)
+    assert (r['ploshchad']['znach'], r['ploshchad']['src'], r['ploshchad']['zhyoltoe']) == (14.4, 'calc', None)
+    far = {**near, 'dims': [{**near['dims'][0], 'pt': [100, 100]}, {**near['dims'][1], 'pt': [800, 900]}]}
+    r = KT.build(far, None)['stroki'][0]
+    assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET
+
+
+def test_para_po_ploshchadi_edinstvennaya():
+    """Директор 29.11 (omsk «Помещение 4»): три числа у комнаты, площадь 4.1 → пара 2.82×1.45 (=4,09); две подходящих пары — не угадываем."""
+    l5 = {'rooms': [room(None, '4.1 м²')], 'dims': [{**dim('2.82', 0, 'h', 2.82), 'pt': [516, 712]}, {**dim('1.45', 0, 'v', 1.45), 'pt': [430, 750]},
+                                                    {**dim('1.22', 0, 'h', 1.22), 'pt': [719, 792]}], 'totals': []}
+    r = KT.build(l5, None)['stroki'][0]
+    assert (r['dlina']['znach'], r['dlina']['src'], r['shirina']['znach'], r['shirina']['src']) == (2.82, 'plan', 1.45, 'plan')
+    assert r['para'] is False and r['ploshchad']['znach'] == 4.1 and r['ploshchad']['zhyoltoe'] is None
+    dvoe = {**l5, 'dims': l5['dims'] + [{**dim('2.83', 0, 'v', 2.83), 'pt': [900, 100]}]}
+    r = KT.build(dvoe, None)['stroki'][0]
+    assert r['dlina']['zhyoltoe'] == KT.ZH_NET and r['shirina']['zhyoltoe'] == KT.ZH_NET
+    bez = {**l5, 'rooms': [room(None, '9,0')]}
+    assert KT.build(bez, None)['stroki'][0]['dlina']['zhyoltoe'] == KT.ZH_NET
+    vyk = {**KT.rules(), 'para_po_ploshchadi': False}
+    assert KT.build(l5, None, R=vyk)['stroki'][0]['dlina']['zhyoltoe'] == KT.ZH_NET
+
+
+def test_obedinyonnaya_ne_s_odinochnoy():
+    """Директор 29.11 (krasnodar): «Кухня-гостиная 17,9» листа не сверяется с «Кухня 4 м2» объявления; с «кухня-гостиная 14» — сверяется."""
+    l5 = {'rooms': [room('Кухня-гостиная', '17,9 м²', typ='kitchen_living'), room('С/У', '3,2 м²', typ='bathroom')], 'dims': [], 'totals': []}
+    k = KT.build(l5, None, listing_text='Кухня 4 м2')['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe'], k['listing']) == (17.9, 'plan', None, None)
+    k = KT.build(l5, None, listing_text='Кухня-гостиная 14 м2')['stroki'][0]['ploshchad']
+    assert k['zhyoltoe'] == KT.ZH_RASH and k['listing'] == 14.0
+    one = {'rooms': [room('Кухня', '9,8', typ='kitchen')], 'dims': [], 'totals': []}
+    assert KT.build(one, None, person_text='кухня-гостиная 20 м²')['stroki'][0]['ploshchad']['person'] is None
+    assert KT.build(one, None, person_text='кухня 9,8 м²')['stroki'][0]['ploshchad']['person'] == 9.8
+    R = KT.rules()
+    assert KT.sravnimy('Кухня-столовая', None, 'кухня-столовая 12 м2', R) and not KT.sravnimy('Кухня-столовая', None, 'столовая 6 м2', R)
+    assert KT.vidy('Кухня-гостиная') == {'kitchen', 'living'} and KT.vidy('Комната 1') == frozenset()

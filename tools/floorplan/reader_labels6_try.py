@@ -14,6 +14,7 @@
 """
 import argparse
 import base64
+import hashlib
 import io
 import json
 import os
@@ -65,6 +66,12 @@ ZAPRETY_A8 = (
 PROMPT = ZAPRETY_A8 + PROMPT_LABELS5
 
 
+def utc_iso() -> str:
+    """Время шага трейса — UTC ISO «…Z» с миллисекундами (как komnaty_tablica.utc_iso; директор 29.11)."""
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
 def jpeg(path):
     from PIL import Image
     im = Image.open(path)
@@ -109,15 +116,32 @@ def read_one(sid, plans, out, chat=None) -> dict:
     msg = [{'role': 'user', 'content': [{'type': 'text', 'text': PROMPT},
                                         {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(data).decode()}}]}]
     t0 = time.time()
-    resp = chat(MODEL, msg, timeout=180, tries=3, direct_fallback=False, temperature=0, max_tokens=MAX_TOK, reasoning_effort='low')
+    d = os.path.join(out, sid)
+    os.makedirs(d, exist_ok=True)
+    params = {'temperature': 0, 'max_tokens': MAX_TOK, 'reasoning_effort': 'low'}
+    # шаг трейсинга /try (владелец TG 2011): поля generation_steps, картинка — путём и sha256 (base64 в лог не идёт)
+    shag = {'stepName': 'try_labels6', 'kind': 'vision', 'provider': 'vercel-gateway', 'model': MODEL, 'promptId': 'labels6-try', 'promptVersion': VERSIYA,
+            'promptText': PROMPT, 'params': params,
+            'inputText': json.dumps({'list': sid, 'kartinka': str(img), 'sha256': hashlib.sha256(data).hexdigest(), 'bajt': len(data)}, ensure_ascii=False),
+            'startedAt': utc_iso()}
+    tr = os.path.join(d, 'trace-try.jsonl')
+    try:
+        resp = chat(MODEL, msg, timeout=180, tries=3, direct_fallback=False, **params)
+    except Exception as e:  # noqa: BLE001 — шаг с ошибкой в трейс, исключение наверх
+        open(tr, 'a', encoding='utf-8').write(json.dumps({**shag, 'outputText': None, 'status': 'error', 'errorKind': type(e).__name__,
+                                                          'errorMessage': str(e)[:500], 'latencyMs': int((time.time() - t0) * 1000), 'costUsd': 0.0,
+                                                          'finishedAt': utc_iso()}, ensure_ascii=False) + '\n')
+        raise
     ch = resp['choices'][0]
     usage = resp.get('usage') or {}
     usd = float(usage.get('cost') or usage.get('total_cost') or 0.0)
     raw = ch['message']['content'] or ''
-    d = os.path.join(out, sid)
-    os.makedirs(d, exist_ok=True)
     open(os.path.join(d, 'raw-T-%s.txt' % VERSIYA), 'w', encoding='utf-8').write(raw)
     j = parse(raw)
+    open(tr, 'a', encoding='utf-8').write(json.dumps({**shag, 'outputText': raw, 'status': 'ok' if j is not None else 'error',
+                                                      'errorKind': None if j is not None else 'json', 'errorMessage': None,
+                                                      'latencyMs': int((time.time() - t0) * 1000), 'costUsd': usd,
+                                                      'finishedAt': utc_iso()}, ensure_ascii=False) + '\n')
     if j is not None:
         tmp = os.path.join(d, '.%s.json.tmp' % VERSIYA)
         json.dump(j, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

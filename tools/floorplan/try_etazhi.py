@@ -252,7 +252,7 @@ def _komnaty_ocr(ctx) -> list | None:
     ws = Path(ctx.vdir) if (Path(ctx.vdir) / 'words_on_sheet.py').exists() else None
     base = Path(ctx.runs_base) if ctx.runs_base else Path(ctx.wd)
     base.mkdir(parents=True, exist_ok=True)
-    return KT.ocr_stroki(ctx.sheet, base / 'ocr-stroki.json', ws)
+    return KT.ocr_stroki(ctx.sheet, base / 'ocr-stroki.json', ws)                  # повороты — `ocr_povoroty` правил (ДОП 4)
 
 
 LABELS6 = 'reader_labels6_try.py'                               # читатель таблицы: задание labels5 + запреты A8 (владелец TG 1980), в репозитории рядом
@@ -281,17 +281,46 @@ def labels6_usd(ctx) -> float:
         return 0.0
 
 
-def komnaty_step(ctx, l5: dict, labels6=None) -> dict | None:
-    """Подписи листа читателем `labels6-try` (запреты на выдумку — заданием, владелец TG 1980; не ответил — таблица по labels5 с пометкой
-    `chitatel`) + слова человека (поле текста задания) → `<задание>/komnaty.json`. OCR листа — только при `proverka_ocr` правил (сейчас выкл.).
-    Лист и подписи не правит. Объявление по ссылке — этап 2 (пока пусто). Ничего не бросает: сбой — строка в журнал, чтение идёт дальше."""
+def trace_path(ctx) -> Path:
+    """Шаги трейсинга /try этого задания (владелец TG 2011; в generation_runs /try пока не пишет — отдельный шаг плана)."""
+    return labels6_dir(ctx) / ctx.sid / 'trace-try.jsonl'
+
+
+def _komnaty_razbor(ctx, l6: dict | None, chat=None) -> dict | None:
+    """Слова человека: код `listing.py` разобрал не всё → ОДИН вызов модели разбора по тексту + списку строк листа (ответ 88 ❓1).
+    Цена — строкой в calls.jsonl читателя (входит в labels6_usd → costUsd/spent), шаг — в trace-try.jsonl. Ответ — <задание>/komnaty-razbor.json."""
+    import komnaty_tablica as KT
+    if not (ctx.listing_text or '').strip() or not KT.nuzhen_razbor(ctx.listing_text, l6):
+        return None
+    res = KT.razbor(ctx.listing_text, l6, chat=chat, trace=trace_path(ctx))
+    d = labels6_dir(ctx) / ctx.sid
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / 'calls.jsonl', 'a', encoding='utf-8') as f:
+        f.write(json.dumps({'id': ctx.sid, 'versiya': res['versiya'], 'model': res['model'], 'usd': res['usd'], 'sec': res['sec'], 'json_ok': res['json_ok']},
+                           ensure_ascii=False) + '\n')
+    _atomic(Path(ctx.wd) / 'komnaty-razbor.json', json.dumps(res, ensure_ascii=False))
+    return {**res['otvet'], 'model': res['model'], 'versiya': res['versiya']}
+
+
+def komnaty_step(ctx, l5: dict, labels6=None, razbor=None) -> dict | None:
+    """Подписи листа читателем `labels6-try` (не ответил — таблица по labels5 с пометкой `chitatel`) + OCR листа с поворотами (только подсветка,
+    TG 1997) + слова человека (код, затем модель по тексту — `razbor`, ответ 88 ❓1) + журнал правок руками `<задание>/komnaty-pravki.json`
+    (экрана пока нет) → `<задание>/komnaty.json`. Лист и подписи не правит. Объявление по ссылке — этап 2 (пока пусто).
+    Ничего не бросает: сбой — строка в журнал, чтение идёт дальше (сбой разбора — таблица без него)."""
     try:
         import komnaty_tablica as KT
         t0 = time.time()
         l6 = (labels6 or _komnaty_labels6)(ctx)
         src, chit = (l6, 'labels6-try') if l6 is not None else (l5, 'labels5')
         lines = _komnaty_ocr(ctx) if KT.rules().get('proverka_ocr') else None
-        tab = KT.build(src, lines, person_text=ctx.listing_text, listing_text='', chitatel=chit)
+        try:
+            pp = (razbor or _komnaty_razbor)(ctx, src)
+        except Exception as e:  # noqa: BLE001 — без разбора текста таблица всё равно строится
+            log(f'komnaty: разбор текста — {type(e).__name__}: {e}')
+            pp = None
+        pr = Path(ctx.wd) / 'komnaty-pravki.json'
+        edits = json.loads(pr.read_text(encoding='utf-8')) if pr.exists() else None
+        tab = KT.build(src, lines, person_text=ctx.listing_text, listing_text='', chitatel=chit, person_parsed=pp, edits=edits)
         _atomic(Path(ctx.wd) / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
         ctx.t['komnaty'] = round(time.time() - t0, 1)
         return tab
