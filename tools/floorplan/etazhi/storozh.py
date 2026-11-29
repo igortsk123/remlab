@@ -566,11 +566,52 @@ def f7g(plan, rooms, k, labels_own, T):
     return (not bad), txt, det
 
 
-def f7s(plan, rooms, k):
+def _op_cfg(rules=None):
+    """Отладка 174 шаг В′: p7s.open_pairs включён → его словарь, иначе None (П7с — как шаг В: прощается граница с любым соседом)."""
+    c = ((rules or RULES).get('p7s') or {}).get('open_pairs')
+    return c if c and c.get('enabled') else None
+
+
+def room_type(name, reader_typ, rules=None):
+    """Отладка 174 шаг В′ (OZHIDANIE-shag-V2): тип комнаты для open_pair_ok — тип цифры читателя (labels5 `type`, ru_eval.Lab.typ → room_ratios 'тип'),
+    иначе по имени после чистки (p7s.open_pairs.name_types — первое вхождение подстроки), иначе None («неизвестен»). Имя ответа до чистки не берётся (сюда приходит план после чистки)."""
+    c = ((rules or RULES).get('p7s') or {}).get('open_pairs') or {}
+    t = (c.get('reader_types') or {}).get(str(reader_typ or '').strip().lower())
+    if t:
+        return t
+    s = str(name or '').strip().lower()
+    for key, t in c.get('name_types') or []:
+        if key in s:
+            return t
+    return None
+
+
+def open_pair_ok(ta, tb, narrow, rules=None):
+    """Отладка 174 шаг В′ (Fable otvet-79; OZHIDANIE-shag-V2): можно ли простить общее ребро без стены между комнатами типов ta и tb (из room_type).
+    Прощается, если обе комнаты проходные, или одна подсобная, а вторая не санузел/ванная/туалет и не балкон. Не прощается: неизвестен, балкон, жилая
+    («Комната» без типа) и закрытые — кроме пары с подсобной. narrow=True — ещё без пар прихожая/коридор/холл ↔ кухня/кухня-гостиная/гостиная/столовая.
+    Группы и списки — storozh_rules.json p7s.open_pairs (одно место; его же позовёт шаг Г п.3)."""
+    c = ((rules or RULES).get('p7s') or {})['open_pairs']
+    grp = {t: g for g, ts in c['groups'].items() if not g.startswith('_') for t in ts}
+    ga, gb = (grp.get(ta, 'неизвестен') if ta else 'неизвестен'), (grp.get(tb, 'неизвестен') if tb else 'неизвестен')
+    if 'неизвестен' in (ga, gb) or 'балкон' in (ga, gb):
+        return False
+    wet = set(c['wet'])
+    ok = (ga == gb == 'проходные') or (ga == 'подсобные' and tb not in wet) or (gb == 'подсобные' and ta not in wet)
+    if ok and narrow:
+        h, lv = set(c['narrow_drop']['hall']), set(c['narrow_drop']['living'])
+        if (ta in h and tb in lv) or (tb in h and ta in lv):
+            return False
+    return ok
+
+
+def f7s(plan, rooms, k, det=None):
     """T-98/19: П7с «контур комнаты держится на стенах ответа» — доля периметра комнаты в пределах p7s.tol_m от оси какой-либо стены ответа ≥ p7s.min_share (комнаты ≥ min_room_m2, не балкон).
     Не нужны цифры листа (годится для класса Д). Ловит комнату, чей контур разошёлся со стенами (в т.ч. «раздуть ×1,25» контрольной поломки). Оговорка: поломка, в которой стены двигаются вместе с комнатой, этим не видна — её ловит только П7г (цифры).
     Отладка 174 шаг В (p7s.open_shared): отрезок контура, общий с соседней комнатой (≤ tol_m от её контура), без стены под ним — открытая зона (кухня-гостиная, ниша, коридор без двери) —
-    не в числителе и не в знаменателе; остаток < min_rest_m — комната не считается. Раздутая комната, вылезшая на соседа поверх стены, этим не прощается: под её границей стена."""
+    не в числителе и не в знаменателе; остаток < min_rest_m — комната не считается. Раздутая комната, вылезшая на соседа поверх стены, этим не прощается: под её границей стена.
+    Отладка 174 шаг В′ (p7s.open_pairs): прощается граница только с соседом, пара с которым open_pair_ok (тип — room_type: цифра читателя из det['rr'] → имя → неизвестен);
+    ключ выкл — как шаг В. det — детали f7g (нет подписей — {} / None: тип только по имени)."""
     c = RULES['p7s']
     lines = [LineString([(w['from'][0] * k, w['from'][1] * k), (w['to'][0] * k, w['to'][1] * k)]) for w in (level0(plan) or {}).get('walls') or [] if isinstance(w.get('from'), list) and isinstance(w.get('to'), list)]
     if not lines:
@@ -578,6 +619,11 @@ def f7s(plan, rooms, k):
     wu = unary_union(lines).buffer(c['tol_m'])
     oc = c.get('open_shared') or {}
     op = bool(oc.get('enabled'))                    # отладка 174 шаг В: граница с соседом без стены (открытая зона) — не в счёте доли
+    pc = _op_cfg()                                  # отладка 174 шаг В′: прощать только пары open_pair_ok (группы комнат); выкл — как шаг В
+    if op and pc:
+        rt = {x['j']: x.get('тип') for x in (det or {}).get('rr') or []}
+        tp = [room_type(r['name'], rt.get(j)) for j, r in enumerate(rooms)]
+        nw = bool(pc.get('narrow'))
     bad, short = [], []
     n = 0
     excl = 0.0
@@ -589,7 +635,7 @@ def f7s(plan, rooms, k):
             continue
         num, den = float(b.intersection(wu).length), float(b.length)
         if op:
-            nb = [o['geom'].exterior for j, o in enumerate(rooms) if j != i]
+            nb = [o['geom'].exterior for j, o in enumerate(rooms) if j != i and (not pc or open_pair_ok(tp[i], tp[j], nw))]
             if nb:
                 ex = float(b.intersection(unary_union(nb).buffer(c['tol_m'])).difference(wu).length)      # общий с соседом отрезок без стены под ним: вне wu, значит не в числителе
                 den -= ex
@@ -702,7 +748,7 @@ def guard(sid, var, model, plan, key, overlay=None, ov=None):
     p7, r7, d7 = f7g(plan, rooms, k, labels_own, T) if has_lab else (None, 'нет подписей листа', {})        # T-98/19: П7 по ГЕОМЕТРИИ (было — по заявленной площади ответа, она подгонялась)
     p7z, r7z = f7z(rooms, labels_own, T) if has_lab else (None, 'нет подписей листа')                        # старый П7 — теперь только справка «П7з»
     p10, r10 = f10(d7) if has_lab else (None, 'нет подписей листа')
-    p7s, r7s = f7s(plan, rooms, k)
+    p7s, r7s = f7s(plan, rooms, k, d7)
     p8, r8 = f8(plan, rooms, k)
     res.update(П7с=p7s, п7с=r7s, П7з=p7z, п7з=r7z, П10=p10, п10=r10, п7_детали={kk: v for kk, v in d7.items() if kk != 'rr'}, комнат_с_цифрой=len(d7.get('rr') or []))
     res.update(П1=p1, П2=p2, П3=p3, П4=p4, П5=p5, П6=p6, П7=p7, П8=p8, п1=r1, п2=r2, п3=r3, п4=r4, п5=r5, п6=r6, п7=r7, п8=r8, чужих_подписей=n_foreign, лишних_подписей=n_extra)
