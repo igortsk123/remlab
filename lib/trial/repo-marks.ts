@@ -9,15 +9,20 @@ import { iso, jsonOf, rows } from "@/lib/trial/sql";
 
 type Row = {
   id: string; job_id: string; mark: string; comment: string; created_at: string; sheet_sha: string; reader: string;
-  snapshot: string | null; snapshot_sha: string | null; verdict: string | null; rules: unknown; trace_run_id: string | null;
+  snapshot: string | null; snapshot_sha: string | null; verdict: string | null; rules: unknown; trace_run_id: number | null;
 };
-/** Номер записи прогона (запись шагов Э2): `result.traceRunId` задания (или `result.etazhi.traceRunId`); нет — null, строка журнала без номера. */
-const TRACE = sql`(select left(coalesce(j.result->>'traceRunId', j.result->'etazhi'->>'traceRunId'), 64) from trial_jobs j where j.id = trial_owner_marks.job_id)`;
+/** Номер записи прогона (запись шагов Э2) — `trial_jobs.trace_seq` (= `generation_runs.seq`, `/trace N`; пишет `repo-trace.ts`); нет — null, строка без номера. */
+const TRACE = sql`(select j.trace_seq from trial_jobs j where j.id = trial_owner_marks.job_id)`;
+/** Тот же номер для страницы итога Э4 (GET отметки, `summary.traceRunId`). */
+export async function traceSeq(jobId: string): Promise<number | null> {
+  const [r] = await rows<{ trace_seq: number | null }>(sql`select trace_seq from trial_jobs where id = ${jobId}`);
+  return r?.trace_seq ?? null;
+}
 const COLS = sql`id, job_id, mark, comment, ${iso(sql`created_at`)} as created_at, sheet_sha, reader, snapshot, snapshot_sha, verdict, rules, ${TRACE} as trace_run_id`;
 
 const view = (r: Row): TrialMarkRow => trialMarkRow.parse({
   id: Number(r.id), jobId: r.job_id, mark: r.mark, comment: r.comment, createdAt: r.created_at, sheetSha: r.sheet_sha, reader: r.reader,
-  snapshot: r.snapshot, snapshotSha: r.snapshot_sha, verdict: r.verdict, rules: jsonOf(r.rules) ?? [], traceRunId: r.trace_run_id ?? null,
+  snapshot: r.snapshot, snapshotSha: r.snapshot_sha, verdict: r.verdict, rules: jsonOf(r.rules) ?? [], traceRunId: r.trace_run_id == null ? null : Number(r.trace_run_id),
 });
 
 export type AddMark = { ok: true; mark: TrialMarkRow } | { ok: false; error: "not_found" | "not_done" | "not_etazhi" };

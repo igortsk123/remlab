@@ -2,6 +2,7 @@
 // масштаб бытовыми словами, подпись отметки. Чистые функции — проверяет `tests/unit/trial-owner-check.test.ts`. Страница только по-русски: она для владельца.
 
 import type { EtazhiBlock, FloorplanResult, TrialMarkRow } from "@/contracts/trial";
+import type { TrialLang } from "@/lib/trial/i18n";
 
 /** Ключи правки/владельца в ссылках: форма та же, что проверяют ручки (`validId`-подобная для `k`, `owner-key.ts` для `o`). */
 const K_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -16,12 +17,14 @@ export const checkHref = (id: string, o: string, k?: string | null): string =>
 // ── Страница итога Э4 (план try-skvoznoy-02, С1; макет remlab-logs/try-E4-maket/E4-A.html): всё — по ключу владельца `o` (ADR-0418) ──
 /** Лист человека для страницы итога: исходный файл-картинка или превью (`app/api/trial/[id]/sheet`). */
 export const ownerSheetHref = (id: string, o: string): string => `/api/trial/${encodeURIComponent(id)}/sheet?o=${o}`;
-/** Плоский план Этажей (plan.v1) задания. */
-export const ownerPlanHref = (id: string, o: string): string => `/api/trial/${encodeURIComponent(id)}/plan?o=${o}`;
+/** Плоский план Этажей (plan.v1) задания; `lang` — язык заголовка плана в просмотрщике (сервер подменяет `name`, см. `planTitle`). */
+export const ownerPlanHref = (id: string, o: string, lang: TrialLang = "ru"): string => `/api/trial/${encodeURIComponent(id)}/plan?o=${o}&lang=${lang}`;
 /** Просмотрщик Planwalk (свой, `public/vendor/planwalk/`, MIT): план — по адресу в `?plan=` (просмотрщик берёт только полный http(s)-адрес). */
 export const PLANWALK_PAGE = "/vendor/planwalk/planwalk.html";
-export const viewer3dHref = (origin: string, id: string, o: string): string =>
-  `${PLANWALK_PAGE}?plan=${encodeURIComponent(origin + ownerPlanHref(id, o))}`;
+export const viewer3dHref = (origin: string, id: string, o: string, lang: TrialLang = "ru"): string =>
+  `${PLANWALK_PAGE}?plan=${encodeURIComponent(origin + ownerPlanHref(id, o, lang))}`;
+/** Заголовок плана в просмотрщике вместо `name` агента (у агента — английское описание квартиры; директор 29.11), файл плана не меняется. */
+export const planTitle = (lang: TrialLang): string => (lang === "en" ? "Apartment plan" : "План квартиры");
 /** «Отправить» → снова загрузка (Э1) с тем же ключом владельца. */
 export const startHref = (o: string): string => `/try?lang=ru&o=${o}`;
 
@@ -32,7 +35,7 @@ const PLAIN: Record<EtazhiBlock["verdict"], string> = {
   refused: "Лист не прочитан",
 };
 /** Строка итога бытовыми словами: что сказал сторож и номер записи (запись шагов, Э2); номера нет — строка без него. */
-export function resultLine(e: EtazhiBlock, runId: string | null = null): string {
+export function resultLine(e: EtazhiBlock, runId: number | null = null): string {
   return `${PLAIN[e.verdict]}${runId ? ` · запись № ${runId}` : ""}`;
 }
 

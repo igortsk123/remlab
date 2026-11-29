@@ -53,9 +53,9 @@ export function ownerE4DbTests(c: () => Ctx): void {
       return POST(new Request(`http://app/api/trial/worker/${id}/plan`, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body),
         headers: { "content-type": "application/json", ...(auth ? { authorization: `Bearer ${c().token}` } : {}) } }), { params: Promise.resolve({ id }) });
     };
-    const getPlan = async (id: string, o: string | null) => {
+    const getPlan = async (id: string, o: string | null, lang = "") => {
       const { GET } = await import("@/app/api/trial/[id]/plan/route");
-      return GET(new Request(`http://app/api/trial/${id}/plan${q(o)}`), { params: Promise.resolve({ id }) });
+      return GET(new Request(`http://app/api/trial/${id}/plan${q(o)}${lang ? `&lang=${lang}` : ""}`), { params: Promise.resolve({ id }) });
     };
     const sheet = async (id: string, o: string | null) => {
       const { GET } = await import("@/app/api/trial/[id]/sheet/route");
@@ -72,23 +72,28 @@ export function ownerE4DbTests(c: () => Ctx): void {
       await expect(ins("maybe")).rejects.toThrow();
     });
 
-    it("learn: только с комментарием; номер записи — из результата; воркер получает learn вместе с прежними видами", async () => {
-      const id = await done({ traceRunId: "2381" });
+    it("learn: только с комментарием; номер записи — trace_seq задания (числом); воркер получает learn вместе с прежними видами", async () => {
+      const id = await done({ traceRunId: "9999" });                                    // в результате номера не ищем: источник один — trace_seq
+      await c().pg`update trial_jobs set trace_seq = 2381 where id = ${id}`;
       await withKey(async () => {
         expect((await mark(id, { mark: "learn", comment: "   " })).status).toBe(400);
         const a = await mark(id, { mark: "learn", comment: " на кухне два окна " });
-        expect(a, JSON.stringify(a.body)).toMatchObject({ status: 201, body: { mark: { mark: "learn", comment: "на кухне два окна", traceRunId: "2381" } } });
+        expect(a, JSON.stringify(a.body)).toMatchObject({ status: 201, body: { mark: { mark: "learn", comment: "на кухне два окна", traceRunId: 2381 } } });
+        expect((await summary(id)).traceRunId).toBe(2381);
         expect((await mark(id, { mark: "fix", comment: "раз" })).status).toBe(201);
         expect((await mark(id, { mark: "build" })).status).toBe(201);
       });
       const { GET } = await import("@/app/api/trial/worker/marks/route");
       const r = await GET(new Request("http://app/api/trial/worker/marks", { headers: { authorization: `Bearer ${c().token}` } }));
       expect(r.status).toBe(200);
-      const b = (await r.json()) as { marks: { mark: string; traceRunId: string | null }[] };
+      const b = (await r.json()) as { marks: { mark: string; traceRunId: number | null }[] };
       expect(b.marks.map((m) => m.mark)).toEqual(["learn", "fix", "build"]);
-      expect(b.marks.every((m) => m.traceRunId === "2381")).toBe(true);
+      expect(b.marks.every((m) => m.traceRunId === 2381)).toBe(true);
       const plain = await done();                                                         // без номера записи — строка без номера, не отказ
-      await withKey(async () => { expect((await mark(plain, { mark: "learn", comment: "x" })).body.mark.traceRunId).toBeNull(); });
+      await withKey(async () => {
+        expect((await mark(plain, { mark: "learn", comment: "x" })).body.mark.traceRunId).toBeNull();
+        expect((await summary(plain)).traceRunId).toBeNull();
+      });
     });
 
     it("лист человека: только по ключу владельца (без ключа и с чужим — 404); файл снят — превью; нет ничего — 404", async () => {
@@ -129,7 +134,10 @@ export function ownerE4DbTests(c: () => Ctx): void {
         const r = await getPlan(id, OWN);
         expect(r.status).toBe(200);
         expect(r.headers.get("content-type")).toContain("application/json");
-        expect(await r.json()).toEqual(PLAN);
+        expect(await r.json()).toEqual({ ...PLAN, name: "План квартиры" });              // заголовок в просмотрщике — наш, не английское описание агента
+        expect(await (await getPlan(id, OWN, "en")).json()).toEqual({ ...PLAN, name: "Apartment plan" });
+        expect(await (await getPlan(id, OWN, "xx")).json()).toEqual({ ...PLAN, name: "План квартиры" });
+        expect(JSON.parse(await fs.readFile(path.join(c().dir, `${id}.plan.json`), "utf8"))).toEqual(PLAN);   // файл не тронут
         expect((await summary(id)).hasPlan).toBe(true);
       });
       await c().pg`update trial_jobs set result_expires_at = now() - interval '1 minute' where id = ${id}`;

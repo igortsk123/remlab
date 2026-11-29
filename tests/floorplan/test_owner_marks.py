@@ -47,7 +47,7 @@ def test_sync_writes_once_acks_and_skips_duplicates(tmp_path):
 
 def test_learn_line_has_record_number_and_faktura():
     """С1/Э4: «Комментарий для обучения» (learn) — строка журнала с номером записи прогона и папкой фактуры; нет номера — None, строка всё равно пишется."""
-    r = om.journal_line({**MARK, 'mark': 'learn', 'comment': 'на кухне два окна', 'traceRunId': '2381'}, 'tg-remlab', '555')
+    r = om.journal_line({**MARK, 'mark': 'learn', 'comment': 'на кухне два окна', 'traceRunId': 2381}, 'tg-remlab', '555')
     assert r['knopka'] == 'комментарий для обучения' and 'комментарий для обучения' in r['nachalo'] and r['kommentarij'] == 'на кухне два окна'
     assert r['zapis'] == '2381' and r['faktura'] == '~/remlab-logs/try-faktura/AbCdEfGhIjKlMnOpQrStUv/'
     assert r['tip'] == 'otmetka-try' and r['id'] == om.NUMBER_BASE + 7                 # тот же путь в журнал и напоминание, что у прежних кнопок
@@ -60,7 +60,7 @@ def test_sync_mixed_old_and_learn_marks(tmp_path):
     """Прежние отметки (build/fix) и learn в одной выдаче: все три в журнал, все подтверждены — выдача старых видов не падает."""
     j = tmp_path / 'journal.jsonl'
     acks = []
-    marks = [MARK, {**MARK, 'id': 8, 'mark': 'build', 'comment': ''}, {**MARK, 'id': 9, 'mark': 'learn', 'comment': 'дверь не там', 'traceRunId': '77'}]
+    marks = [MARK, {**MARK, 'id': 8, 'mark': 'build', 'comment': ''}, {**MARK, 'id': 9, 'mark': 'learn', 'comment': 'дверь не там', 'traceRunId': 77}]
     assert om.sync(lambda: marks, lambda ids: acks.append(ids) or 200, j, 'tg-remlab') == 3
     rows = [json.loads(x) for x in j.read_text(encoding='utf-8').splitlines()]
     assert [r['knopka'] for r in rows] == ['нужна правка', 'можно строить', 'комментарий для обучения']

@@ -16,7 +16,7 @@ import {
   viewer3dHref,
 } from "@/lib/trial/owner-check";
 
-type Summary = { etazhi: EtazhiBlock | null; scale: FloorplanResult["scale"]; rooms: number; hasPlan: boolean; traceRunId: string | null };
+type Summary = { etazhi: EtazhiBlock | null; scale: FloorplanResult["scale"]; rooms: number; hasPlan: boolean; traceRunId: number | null };
 type Load = { kind: "loading" } | { kind: "denied" } | { kind: "error" } | { kind: "ok"; mark: TrialMarkRow | null; summary: Summary | null };
 
 export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | null }) {
@@ -42,7 +42,7 @@ export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | nu
         const r = b.summary ? floorplanResult.shape.scale.safeParse(b.summary.scale) : null;
         const summary: Summary | null = b.summary && r?.success ? {
           etazhi: (b.summary.etazhi as EtazhiBlock | null) ?? null, scale: r.data, rooms: Number(b.summary.rooms ?? 0),
-          hasPlan: b.summary.hasPlan === true, traceRunId: typeof b.summary.traceRunId === "string" ? b.summary.traceRunId : null,
+          hasPlan: b.summary.hasPlan === true, traceRunId: Number.isInteger(b.summary.traceRunId) && (b.summary.traceRunId as number) > 0 ? (b.summary.traceRunId as number) : null,
         } : null;
         const mark = b.mark ? trialMarkRow.parse(b.mark) : null;
         if (alive) setLoad({ kind: "ok", mark, summary });

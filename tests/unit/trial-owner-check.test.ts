@@ -3,7 +3,7 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, readerLine, resultLine, savedLine, scaleSentence, sheetImageHref,
+  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, planTitle, readerLine, resultLine, savedLine, scaleSentence, sheetImageHref,
   sizeNote, startHref, tourLink, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { stepsOf, waitingNote } from "@/lib/trial/steps";
@@ -92,7 +92,7 @@ describe("ход при чтении путём Этажей", () => {
 
 describe("страница итога Э4 (С1): строка итога, пометка размера, 3D, learn", () => {
   it("строка итога бытовыми словами; номер записи — если есть", () => {
-    expect(resultLine({ ...BLOCK, verdict: "ready" }, "2381")).toBe("Прочитано, проверка прошла · запись № 2381");
+    expect(resultLine({ ...BLOCK, verdict: "ready" }, 2381)).toBe("Прочитано, проверка прошла · запись № 2381");
     expect(resultLine(BLOCK)).toBe("Прочитано, проверено частично");
     expect(resultLine({ ...BLOCK, verdict: "refused" }, null)).toBe("Лист не прочитан");
   });
@@ -110,10 +110,12 @@ describe("страница итога Э4 (С1): строка итога, пом
   });
   it("адреса листа, плана и просмотрщика — с ключом владельца; просмотрщику — полный адрес плана", () => {
     expect(ownerSheetHref("id1", OWN)).toBe(`/api/trial/id1/sheet?o=${OWN}`);
-    expect(ownerPlanHref("id1", OWN)).toBe(`/api/trial/id1/plan?o=${OWN}`);
+    expect(ownerPlanHref("id1", OWN)).toBe(`/api/trial/id1/plan?o=${OWN}&lang=ru`);
+    expect(ownerPlanHref("id1", OWN, "en")).toBe(`/api/trial/id1/plan?o=${OWN}&lang=en`);
     const v = viewer3dHref("https://remont-lab.online", "id1", OWN);
     expect(v.startsWith("/vendor/planwalk/planwalk.html?plan=")).toBe(true);
-    expect(new URL(v, "https://x").searchParams.get("plan")).toBe(`https://remont-lab.online/api/trial/id1/plan?o=${OWN}`);
+    expect(new URL(v, "https://x").searchParams.get("plan")).toBe(`https://remont-lab.online/api/trial/id1/plan?o=${OWN}&lang=ru`);
+    expect([planTitle("ru"), planTitle("en")]).toEqual(["План квартиры", "Apartment plan"]);   // заголовок плана в просмотрщике (директор 29.11)
     expect(startHref(OWN)).toBe(`/try?lang=ru&o=${OWN}`);
   });
   it("learn: подпись, без комментария — отказ; прежние виды — как были", () => {

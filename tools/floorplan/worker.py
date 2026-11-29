@@ -70,7 +70,7 @@ PREVIEW_FILE = 'source.webp'         # = pipeline.PREVIEW_NAME
 SOURCE_MAX = 3 * 1024 * 1024         # = lib/trial/storage.ts:PREVIEW_MAX_BYTES
 KOMNATY_EKRAN = 'komnaty-ekran.json'  # = try_etazhi.EKRAN_FILE: экран Э2 (С1) — задание ждёт «Далее»
 KOMNATY_KEEP_DAYS = 30               # папку ждущего «Далее» держим, пока жив файл задания на проде (`trialFileHours`): правки — к её номерам строк
-PLAN_MAX = 2 * 1024 * 1024           # план агента для «Посмотреть в 3D» (planwalk, Э4) — не больше 2 МБ
+PLAN_MAX = 2_000_000                 # план агента для «Посмотреть в 3D» (planwalk, Э4): = TRIAL_PLAN_MAX сервера (contracts/trial.ts), больше — не шлём
 
 
 def log(msg: str) -> None:
