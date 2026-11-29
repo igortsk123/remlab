@@ -26,6 +26,7 @@ STATUSES = ['легло', 'частично', 'не легло', 'не пров�
 RULES_ON = json.loads(json.dumps(S.RULES))
 RULES_ON["overlay_fail"]["enabled"] = True
 RULES_ON["overlay_fail"]["partial_alarm"] = {"enabled": False}      # круг 2г (частично → звонок) здесь не проверяем — он в test_krug2g.py
+RULES_ON["d_ready"] = {"enabled": False}      # «без подписей → готово» (Д + «легло») здесь не проверяем — он в test_d_ready.py
 RULES_OFF = json.loads(json.dumps(RULES_ON))
 RULES_OFF['overlay_fail']['enabled'] = False
 RULES_EMPTY = json.loads(json.dumps(RULES_ON))

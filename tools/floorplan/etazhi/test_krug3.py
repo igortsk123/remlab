@@ -32,6 +32,9 @@ def rules(**kv):
     r['p3_loggia_soft']['enabled'] = False
     r['walls_fail']['mode'] = 'off'
     r['demote_to_info']['enabled'] = True
+    for _m in ('opus', 'gpt', 'other'):      # отладка 174 шаг 1 (TG 4158): в файле П3 — справка; механизмы П3 здесь проверяем при П3 жёстком, как до шага 1
+        if 'П3' not in r['hard_by_model'][_m]:
+            r['hard_by_model'][_m].insert(0, 'П3')
     for k, v in kv.items():
         r['demote_to_info'][k] = v
     return r
