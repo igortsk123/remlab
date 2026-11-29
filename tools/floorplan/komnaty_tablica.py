@@ -433,8 +433,27 @@ def _komnaty(l5: dict | None) -> list:
     return [r for r in ((l5 or {}).get('rooms') or []) if isinstance(r, dict)]
 
 
+def _imya_plana(name: str) -> str:
+    """Имя строки как в плане — ОДИН источник `etazhi/neutral_names.table_name` (голый «2» → «Комната 2», «Hall» → «Прихожая»; T-try-E8 (В)).
+    Грузится по пути файла под своим именем и НЕ попадает в `sys.modules['neutral_names']` — сторож (`try_polnyj`) проверяет, что `neutral_names`
+    взят из снимка кода, и чужой модуль в процессе его бы остановил. Не загрузился (нет shapely) — имя как на листе."""
+    global _NN
+    if _NN is None:
+        try:
+            import importlib.util
+            sp = importlib.util.spec_from_file_location('komnaty_neutral_names', HERE / 'etazhi' / 'neutral_names.py')
+            _NN = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(_NN)
+        except Exception:  # noqa: BLE001 — нет shapely и т.п.: имена как на листе
+            _NN = False
+    return _NN.table_name(name) if _NN else name
+
+
+_NN = None
+
+
 def _nazvaniya(rooms: list, R: dict) -> list:
-    return [_imya(r) or (R.get('bez_nazvaniya') or 'Помещение %d') % (i + 1) for i, r in enumerate(rooms)]
+    return [_imya_plana(_imya(r)) or (R.get('bez_nazvaniya') or 'Помещение %d') % (i + 1) for i, r in enumerate(rooms)]
 
 
 # ── слова человека: модель по тексту (ответ 88 ❓1) ─────────────────────────────────────────────────────────
@@ -645,6 +664,28 @@ def _per_model(it: dict) -> dict:
     return out
 
 
+def komnata_po_ploshchadi(it: dict, ploshchadi: list, names: list, zanyato: set, R: dict) -> int | None:
+    """Слова человека «кухня 11 м²» (вид в названии, площадь — число) и ни одной комнаты с таким именем на листе → номер ЕДИНСТВЕННОЙ комнаты,
+    чья площадь с плана в допуске ±`imya_po_ploshchadi_dolya` (10 %) от названной, без своего вида в имени («Комната 2», «2») или с тем же видом
+    и ещё не занятой другой фразой; если комната этого вида на листе уже есть (по имени) — не ищем. Две и больше (или ни одной) → None: спрашивать,
+    как раньше. Площадь — только с плана (клетка `plan_vel`), не из слов."""
+    p = _znach_teksta(it.get('ploshchad'))
+    kind = vidy(it.get('nazvanie'))
+    if not p or not kind:
+        return None
+    if any(kind & vidy(n) for n in names):                  # такая комната на листе уже есть (по имени) — фраза о ней, вторую «кухню» не заводим
+        return None
+    dol = float(R.get('imya_po_ploshchadi_dolya') or 0.10)
+    hit = []
+    for i, a in enumerate(ploshchadi):
+        v = a.get('znach') if isinstance(a, dict) else None
+        if i in zanyato or not isinstance(v, (int, float)) or abs(v - p['znach']) > dol * p['znach']:
+            continue
+        if not vidy(names[i]):                                # без своего вида в имени («Комната 2», «Помещение 3»); «Спальня», «Прихожая» — не трогаем
+            hit.append(i)
+    return hit[0] if len(hit) == 1 else None
+
+
 def _pravki(edits) -> dict:
     """Журнал правок руками [{'stroka': nomer|'obshchaya', 'pole', 'bylo', 'stalo', 'vremya'}] → последняя правка на клетку {(stroka, pole): правка}."""
     out = {}
@@ -673,7 +714,7 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
     lis = [lis_n[named.index(i)] if i in named else pusto for i in range(len(rooms))]
     pp = person_parsed or {}
     per_m = [{} for _ in rooms]
-    pereprosy, novye = [], []
+    pereprosy, novye, otlozheno, imya_iz_slov = [], [], [], set()
     for it in pp.get('komnaty') or []:
         s = it.get('ssylka')
         if isinstance(s, int) and 1 <= s <= len(rooms):
@@ -683,6 +724,8 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
             p = _znach_teksta(it.get('ploshchad'))
             st = [x for x in it.get('stroki') or [] if 1 <= x <= len(rooms)]
             pereprosy.append({'vid': 'neskolko', 'stroki': [x - 1 for x in st], 'znach': p['znach'] if p else None, 'citata': it.get('citata')})
+        elif _znach_teksta(it.get('ploshchad')) and vidy(it.get('nazvanie')):
+            otlozheno.append((it, s == 'novaya'))        # «кухня 11 м²» без своей строки: ищем единственную подходящую комнату по площади (п.1б, после чисел листа)
         elif s == 'novaya':
             novye.append(it)
         else:
@@ -698,6 +741,22 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
         ap = plan_vel(ac, O, R, None, R.get('ploshchad_m2'))
         dl, sh, para = _storony_plan(i, l5, O, R, ap if _est(ap) else None)
         ryady.append((ap, dl, sh, para))
+    # 1б) слова человека о помещении, которого нет среди названий листа («кухня 11 м²», а на листе «2», «4»…): единственная комната с площадью в допуске
+    #     ±imya_po_ploshchadi_dolya (10 %) и без вида в имени получает это имя и число; две и больше — как раньше (переспрос / новая строка)
+    zanyato = {i for i in range(len(rooms)) if per[i]['area'] or per[i]['dims'] or per_m[i]}
+    for it, novaya in otlozheno:
+        i = komnata_po_ploshchadi(it, [ap for ap, _dl, _sh, _p in ryady], names, zanyato, R)
+        if i is None:
+            if novaya:
+                novye.append(it)
+            else:
+                pereprosy.append({'vid': 'ne_ponyal', 'citata': it.get('citata')})
+            continue
+        zanyato.add(i)
+        names[i] = str(it.get('nazvanie') or '').strip()[:1].upper() + str(it.get('nazvanie') or '').strip()[1:]
+        imya_iz_slov.add(i)
+        for pole, v in _per_model(it).items():
+            per_m[i].setdefault(pole, v)
     import listing
     tot = [t for t in (l5.get('totals') or []) if isinstance(t, dict) and chislo(t.get('text'))]
     keyed = [t for t in tot if listing.TOTAL_KEY.search(str(t.get('label') or ''))]
@@ -735,8 +794,9 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
         if lis[i]['area']:
             dr['listing'] = lis[i]['area'][:2]
         cells['ploshchad'] = kletka(ap, dr, R, calc, ruki=ruki.get((i, 'ploshchad')), svid=(i, 'ploshchad') in svid, nechyotkij=nechyotkij)
-        name_ocr = all(w in O['tekst'] for w in re.findall(r'[а-яa-z]{3,}', names[i].lower().replace('ё', 'е'))) if O['tekst'] else False
-        stroki.append({'nomer': i, 'nazvanie': names[i], 'imya_na_liste': bool(_imya(r)), 'iz_teksta': False, 'tip': r.get('type'), 'pt': r.get('pt'),
+        name_ocr = all(w in O['tekst'] for w in re.findall(r'[а-яa-z]{3,}', _imya(r).lower().replace('ё', 'е'))) if O['tekst'] else False      # слова С ЛИСТА, не наше «Комната»
+        stroki.append({'nomer': i, 'nazvanie': names[i], 'imya_na_liste': bool(_imya(r)), 'imya_iz_slov': i in imya_iz_slov, 'iz_teksta': False,
+                       'tip': r.get('type'), 'pt': r.get('pt'),
                        'ulica': uli[i], 'imya_v_ocr': name_ocr if _imya(r) else None, 'para': para, **cells})
     for it in novye:                                 # помещение из текста, которого нет среди строк листа — новой строкой, жёлтой с цитатой
         i = len(stroki)
