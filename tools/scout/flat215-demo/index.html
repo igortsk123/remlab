@@ -2247,7 +2247,10 @@ function trAwaiting(){ if(!TRIAL())return [];
 function trRebuilding(id){ return TRB.state==='run'&&(TRB.want==='*'||(Array.isArray(TRB.want)&&TRB.want.indexOf(id)>=0)); }
 // кнопки «Обустроить» / «Обустроить всё» (шапка, пометка под планом, план, карточка): у агента с ключом и не во время пересборки —
 // пока она идёт, второе нажатие всё равно гасится, видимая кнопка только путает (T-20261109-31)
-function trCanFurnish(){ return !!trKey()&&TRB.state!=='run'&&!trListingBusy()&&TRE.state!=='run'&&!TRO.on&&!tcfBusy(); }   // и не пока применяются размеры агента (Р2-текст) или правка комнаты
+// TG 2316: временно — входа «Обустроить как есть / всё» в туре пробы нет ни у кого (ни с ключом агента, ни без): мебель — только через «сохранили планировку → Далее».
+// Серверный путь (`/api/trial/<id>/rebuild`, воркер `rebuilds`) цел; вернуть вход = поставить false
+const TR_FURNISH_OFF=true;
+function trCanFurnish(){ return !TR_FURNISH_OFF&&!!trKey()&&TRB.state!=='run'&&!trListingBusy()&&TRE.state!=='run'&&!TRO.on&&!tcfBusy(); }   // и не пока применяются размеры агента (Р2-текст) или правка комнаты
 const TRB_TXT={
   stale:['Тур обновился, пока вы смотрели. Обновите страницу и нажмите ещё раз','The tour was updated meanwhile. Reload the page and try again','reload'],
   nothing_to_furnish:['Эти комнаты уже обустроены. Обновите страницу','These rooms are already furnished. Reload the page','reload'],
@@ -2269,7 +2272,7 @@ function trBanner(){
   if(TRB.state==='run')return `<div class="tr-rb" data-tr-rebuild="run" role="status"><span class="tr-spin" aria-hidden="true"></span><div>`+
     `<b>${pendTxt()}</b><div class="st">${EN?'Usually a few minutes. The page will refresh by itself.':'Обычно несколько минут. Страница обновится сама.'}</div></div></div>`;
   if(TRB.state!=='fail')return '';
-  const t=TRB_TXT[TRB.err]||TRB_TXT._, act=t[2];
+  const t=TRB_TXT[TRB.err]||TRB_TXT._, act=TR_FURNISH_OFF&&t[2]==='retry'?'':t[2];   // повторить пересборку нечем — входа нет (TG 2316)
   return `<div class="tr-rb fail" data-tr-rebuild="fail" data-code="${escHtml(TRB.err||'')}" role="alert"><div>${EN?t[1]:t[0]}</div>`+
     (act?`<button class="btn" type="button" data-tr-act="${act}">${act==='reload'?(EN?'Reload':'Обновить'):(EN?'Try again':'Ещё раз')}</button>`:'')+`</div>`;
 }
@@ -2287,7 +2290,7 @@ function trRebuildSeen(j){
 }
 function trReqId(){ const a=new Uint8Array(12); crypto.getRandomValues(a); return Array.from(a,x=>'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[x&63]).join(''); }
 async function trFurnish(want){
-  const k=trKey(), id=trJobId(); if(!k||!id||TRB.state==='run'||trListingBusy()||TRE.state==='run')return;
+  const k=trKey(), id=trJobId(); if(TR_FURNISH_OFF||!k||!id||TRB.state==='run'||trListingBusy()||TRE.state==='run')return;
   const rooms=want==='*'?'all':[].concat(want);
   TRB.want=want==='*'?'*':rooms; TRB.state='run'; TRB.err=''; trRedraw();
   let r, j={};
