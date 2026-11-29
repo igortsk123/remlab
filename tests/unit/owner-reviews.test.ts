@@ -45,4 +45,19 @@ describe("отметки владельца", () => {
     const j = (await r.json()) as { rows: { itemKey: string; verdict: string }[] };
     expect(j.rows.map((x) => x.verdict)).toEqual(["left", "same"]);
   });
+  it("проверка листа (вид sheet): agree/disagree с комментарием принимаются, чужой вердикт и мусор в ключе — 400, ответы отдаются по курсору", async () => {
+    expect((await post({ kind: "sheet", key: "kachestvo-red5:kazan-14378246", verdict: "agree" })).status).toBe(200);
+    expect((await post({ kind: "sheet", key: "kachestvo-red5:spb-10228580", verdict: "disagree", comment: "это не фото, а скан" })).status).toBe(200);
+    expect((await post({ kind: "sheet", key: "kachestvo-red5:kazan-1", verdict: "yes" })).status).toBe(400);
+    expect((await post({ kind: "sheet", key: "kachestvo-red5:kazan-1", verdict: "left" })).status).toBe(400);
+    expect((await post({ kind: "sheet", key: "<b>", verdict: "agree" })).status).toBe(400);
+    expect((await post({ kind: "sheet", key: "kachestvo-red5:kazan-1", verdict: "disagree", comment: "я".repeat(1001) })).status).toBe(400);
+    expect((await post({ kind: "pair", key: "pary-1124:5", verdict: "agree" })).status).toBe(400);
+    const r = await GET(new Request("http://x/api/lab/review?kind=sheet&after=0", { headers: { "x-forwarded-for": "10.9.0.5" } }));
+    const j = (await r.json()) as { rows: { itemKey: string; verdict: string; comment: string | null }[] };
+    expect(j.rows.map((x) => [x.itemKey, x.verdict, x.comment])).toEqual([
+      ["kachestvo-red5:kazan-14378246", "agree", null],
+      ["kachestvo-red5:spb-10228580", "disagree", "это не фото, а скан"],
+    ]);
+  });
 });

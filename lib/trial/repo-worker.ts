@@ -37,10 +37,11 @@ type ClaimRow = {
 };
 
 /** С1 (Э2): после «Далее» — `go` и журнал правок человека; иначе null (задание с `wait` claim не отдаёт — `claimable`). */
-const komnatyOf = (r: ClaimRow): TrialClaimedS1["komnaty"] => ({
-  state: r.komnaty_state === "go" ? "go" : null,
-  pravki: r.komnaty_state === "go" && r.komnaty_pravki != null ? (jsonOf<{ pravki?: TrialKomnatyPravka[] }>(r.komnaty_pravki).pravki ?? []) : [],
-});
+const komnatyOf = (r: ClaimRow): TrialClaimedS1["komnaty"] => {
+  const go = r.komnaty_state === "go" && r.komnaty_pravki != null ? jsonOf<{ pravki?: TrialKomnatyPravka[]; comment?: string }>(r.komnaty_pravki) : null;
+  const comment = go?.comment?.trim();
+  return { state: r.komnaty_state === "go" ? "go" : null, pravki: go?.pravki ?? [], ...(comment ? { comment } : {}) };
+};
 
 /** Одно задание под аренду. Выбор — СКАЛЯРНЫМ подзапросом `where id = (select … skip locked limit 1)`: он выполняется один раз
  *  (InitPlan). Вариант `from (select … skip locked limit 1) c where j.id = c.id` при малой статистике идёт Nested Loop с подзапросом

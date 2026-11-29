@@ -111,6 +111,13 @@
    "complete": false,
    "flags": [],
    "furniture": "pending",
+   "furniture_outcome": {
+    "pending": 1,
+    "ready": 0,
+    "refused": [],
+    "state": "pending",
+    "total": 1
+   },
    "job_id": "AbCdEfGhIjKlMnOpQrStUv",
    "panels": [
     {
@@ -426,6 +433,13 @@
     "band_lowered"
    ],
    "furniture": "ready",
+   "furniture_outcome": {
+    "pending": 0,
+    "ready": 1,
+    "refused": [],
+    "state": "ready",
+    "total": 1
+   },
    "job_id": "AbCdEfGhIjKlMnOpQrStUv",
    "panels": [
     {
@@ -1021,6 +1035,20 @@
     "band_lowered"
    ],
    "furniture": "ready",
+   "furniture_outcome": {
+    "pending": 0,
+    "ready": 2,
+    "refused": [
+     {
+      "code": "no_products",
+      "kind": "bedroom",
+      "outcome": "no_products",
+      "room": "bedroom-2"
+     }
+    ],
+    "state": "partial",
+    "total": 3
+   },
    "job_id": "AbCdEfGhIjKlMnOpQrStUv",
    "panels": [
     {

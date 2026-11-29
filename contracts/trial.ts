@@ -377,6 +377,11 @@ export const etazhiBlock = z.object({
   reader: z.literal("etazhi"),
   /** снимок кода чтения: имя папки (`20261128-0400`), sha256 его SHA256SUMS, дата для человека */
   snapshot: z.object({ name: z.string().min(1).max(40), sha256: z.string().regex(/^[0-9a-f]{64}$/), date: z.string().max(60) }),
+  /** площади таблицы Э2 на момент «Далее» (T-pravila-98-dobavki, (в)): по ним Э4 серым отмечает расхождение с контуром плана; нет поля — серого нет */
+  tablica: z.object({
+    obshchaya: num.positive().nullable(),
+    komnaty: z.array(z.object({ n: z.number().int().nonnegative(), name: z.string().max(80), m2: num.positive() })).max(60),
+  }).optional(),
   /** итог сторожа: `ready` — «проверено», `partial` — частично, `fix` — «на правку», `refused` — не прочитано */
   verdict: z.enum(["ready", "partial", "fix", "refused"]),
   verdictText: z.string().max(400),
@@ -561,14 +566,21 @@ export const trialKomnatyDoc = z.object({
   rows: z.array(z.object({
     n: z.number().int().nonnegative(), name: z.string().max(120), outside: z.boolean(),
     cells: z.object({ dlina: komnatyCell, shirina: komnatyCell, ploshchad: komnatyCell }),
+    /** T-gemini-labels8b: номер квартиры листа, к которой относится строка (Gemini labels8b `apt`); нет — строка не с листа или старый ответ */
+    apt: z.number().int().min(1).max(20).optional(),
   })).max(60),
   total: z.object({ name: z.string().max(120), cell: komnatyCell, living: z.number().finite().nullable() }),
   asks: z.array(z.string().max(300)).max(20),
+  /** Gemini нашёл ≥ 2 целых квартир и ни одна не выделена (`komnaty_tablica.ekran`, поле `apartments` ответа labels8b; T-pravila-98-dobavki): под таблицей
+   *  строка-просьба и поле комментария «как найти вашу» (слова — `lib/trial/i18n.ts` komnaty.manyApts). Нет поля — не показываем. */
+  manyApts: z.boolean().optional(),
   sajt: trialKomnatySajt.nullable().optional(),
   /** Сверка с листом (OCR, только подсветка) ещё идёт в фоне — мягкая пометка над таблицей (`komnaty_rules.json:sverka_tekst`); null/нет — готово или не нужна. */
   sverka: z.string().max(300).nullable().optional(),
   /** T-try-ne-plan: «не план» (код листа И читатель) — вместо таблицы экран отказа; слова — `lib/trial/i18n.ts`, здесь только путь решения (для журнала). */
   refusal: z.object({ put: z.string().max(40) }).nullable().optional(),
+  /** T-gemini-labels8b (ответ 98б): сколько целых квартир на листе (Gemini labels8b `apartments`; старый ответ — 1). ≥ 2 — страница пишет «несколько квартир». */
+  apartments: z.number().int().min(1).max(20).optional(),
   /** задание Gemini таблицы комнат (владельцу): сервер вынимает при приёме, в сохранённом документе поля нет (`repo-zadaniya.ts`) */
   zadaniya: trialZadaniya.optional(),
 });
@@ -587,11 +599,15 @@ export const trialKomnatyPravka = z.object({
   vremya: z.string().datetime(),
 });
 export type TrialKomnatyPravka = z.infer<typeof trialKomnatyPravka>;
+/** Предел комментария человека на Э2 («как найти вашу квартиру»), знаков. */
+export const KOMNATY_COMMENT_MAX = 1000;
 /** «Далее» на Э2: `k` — ключ правки из ссылки загрузившего, `request_id` — повтор нажатия, `pravki` — можно пусто (ничего не меняли). */
 export const trialKomnatyGoIn = z.object({
   k: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
   request_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
   pravki: z.array(trialKomnatyPravka).max(200).default([]),
+  /** Комментарий человека (поле появляется при `manyApts`): дословно в приписку Opus, кодом не разбирается (98б § 5 п.1). */
+  comment: z.string().trim().max(KOMNATY_COMMENT_MAX).optional(),
 });
 export type TrialKomnatyGoIn = z.infer<typeof trialKomnatyGoIn>;
 /** Шаг вызова модели — поля `generation_steps` (воркер собирает `tools/floorplan/try_trace.py`; ключей и картинок base64 там нет). */
@@ -617,7 +633,7 @@ export const trialWorkerTraceIn = z.object({
 export type TrialWorkerTraceIn = z.infer<typeof trialWorkerTraceIn>;
 /** Что получает воркер при claim (С1): + таблица комнат — `go` с правками после «Далее», иначе null (задание с `wait` не отдаётся). */
 export type TrialClaimedS1 = TrialClaimed & {
-  komnaty: { state: "go" | null; pravki: TrialKomnatyPravka[] };
+  komnaty: { state: "go" | null; pravki: TrialKomnatyPravka[]; comment?: string };
 };
 /** Вид страницы (С1): + экран Э2 (`wait` — таблица и «Далее», `go` — «Строим план») и номер записи шагов (`/trace N`, Э4). */
 export const trialJobViewS1 = trialJobView.extend({

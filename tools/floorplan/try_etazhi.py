@@ -395,6 +395,12 @@ def sverka_doc(tab: dict, R: dict | None = None) -> dict:
     np_ = (tab or {}).get('ne_plan') or {}
     if np_.get('otkaz'):                                        # T-try-ne-plan: экран отказа вместо таблицы («Загрузить другой» / «Всё равно попробовать» = то же «Далее»)
         doc['refusal'] = {'put': str(np_.get('put') or '')}
+    if tab and isinstance(tab.get('apartments'), int):          # T-gemini-labels8b: число квартир на листе и квартира строки (слова «несколько квартир» — у страницы)
+        doc['apartments'] = tab['apartments']
+        apt = {s.get('nomer'): s.get('apt') for s in tab.get('stroki') or [] if isinstance(s, dict)}
+        for r in doc.get('rows') or []:
+            if isinstance(apt.get(r.get('n')), int):
+                r['apt'] = apt[r['n']]
     return doc
 
 
@@ -443,6 +449,9 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
                    chitatel=vhod.get('chitatel'),
                    person_parsed=vhod.get('pp'), edits=None)
     tab.update(vhod.get('npl') or {})                           # T-try-ne-plan: решение «не план» не теряется при пересборке (экран отказа остаётся)
+    kvartiry_v_tablicu(tab, vhod['src'])                        # T-gemini-labels8b: квартиры — как в первой сборке
+    if vhod.get('kvartira'):
+        tab['kvartira'] = vhod['kvartira']                      # совет 106 § 2.1: какая квартира взята — не теряется при пересборке
     tab['sverka'] = 'gotovo' if lines is not None else 'sboj'
     doc = sverka_doc(tab)
     try:
@@ -453,6 +462,8 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
         return f'строки таблицы с OCR другие ({len(doc["rows"])} против {len(was.get("rows") or [])}) — ничего не меняю'
     if (wd / 'komnaty-pravki.json').exists():                  # «Далее» пришло, пока считали
         return f'«Далее» уже нажато (OCR {t_ocr} с) — ничего не меняю'
+    if was is not None and was.get('zadaniya'):                 # кнопка «Задание» (Gemini) не теряется, если воркер шлёт уже этот экран
+        doc['zadaniya'] = was['zadaniya']
     _atomic(wd / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
     _atomic(wd / EKRAN_FILE, json.dumps(doc, ensure_ascii=False))
     _atomic(vp, json.dumps({**vhod, 'sverka': tab['sverka']}, ensure_ascii=False))
@@ -468,6 +479,213 @@ LABELS6 = 'reader_labels6_try.py'                               # читател
 
 def labels6_dir(ctx) -> Path:
     return Path(ctx.run) / 'vlm6'                               # своя папка: calls.jsonl labels5 (labels5_usd) не смешивается
+
+
+def kvartiry_v_tablicu(tab: dict | None, src: dict | None) -> dict | None:
+    """T-gemini-labels8b (ответ 98б): "apt"/"apartments" ответа Gemini → `komnaty.json`: `apartments` (сколько целых квартир на листе) и у строки
+    `apt` — квартира её комнаты листа (по точке `pt`, она переходит в строку из ответа). Старый ответ без ключей → apartments 1, apt 1;
+    строка без точки листа (из слов человека) — apt None. Какую квартиру показать — решает таблица (`komnaty_tablica`, рабочий rab-18)."""
+    import reader_labels6_try as L6
+    if not isinstance(tab, dict):
+        return tab
+    k = L6.kvartiry(src if isinstance(src, dict) else {'rooms': []})
+    po_pt = {}
+    for r in k.get('rooms') or []:
+        pt = r.get('pt') if isinstance(r, dict) else None
+        if isinstance(pt, list) and len(pt) == 2 and all(isinstance(x, (int, float)) for x in pt):
+            po_pt.setdefault((float(pt[0]), float(pt[1])), r['apt'])
+    tab['apartments'] = k['apartments']
+    for s in tab.get('stroki') or []:
+        pt = s.get('pt') if isinstance(s, dict) else None
+        if isinstance(s, dict):
+            s['apt'] = (po_pt.get((float(pt[0]), float(pt[1])), 1) if isinstance(pt, list) and len(pt) == 2
+                        and all(isinstance(x, (int, float)) for x in pt) else None)
+    return tab
+
+
+KVARTIRA_VYBOR = HERE / 'labels_try' / 'kvartira-vybor.json'    # правило выбора квартиры (с _why), совет 106 § 2.1 / директор 29.11
+
+
+def _chislo_m2(s) -> float | None:
+    """Площадь из строки листа ('43,5', '43.5 м²') → число; '?' / нет цифр → None."""
+    import re
+    if isinstance(s, (int, float)) and not isinstance(s, bool):
+        return float(s)
+    m = re.search(r'\d+(?:[.,]\d+)?', str(s or '')) if '?' not in str(s or '') else None
+    return float(m.group(0).replace(',', '.')) if m else None
+
+
+def _m2(v: float) -> str:
+    return ('%.2f' % v).rstrip('0').rstrip('.').replace('.', ',')
+
+
+def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '') -> tuple:
+    """Лист с несколькими целыми квартирами (ответ Gemini 8b: apartments ≥ 2, apt у комнат) → ответ только с комнатами ОДНОЙ квартиры, чтобы
+    таблица не смешивала квартиры: той, чья сумма площадей комнат ближе к общей площади из объявления (нет — из слов человека); общей нет →
+    `bez_obshchej_apt`. Почти равные суммы (`ravenstvo_m2`) — меньший номер. Размеры чужих комнат уходят, индексы `room` перенумерованы;
+    несколько итогов листа — остаётся ближайший к сумме взятой. → (ответ, {'apartments', 'vzyata', 'prichina', 'summy'} | None).
+    Одна квартира или старый ответ без ключей — (ответ как есть, None). Вход не меняется. Выбор кнопкой — потом (совет 106 § 3.4)."""
+    import listing
+    import reader_labels6_try as L6
+    if not isinstance(src, dict):
+        return src, None
+    k = L6.kvartiry(src)
+    n = k.get('apartments') or 1
+    rooms = k.get('rooms') or []
+    if n < 2 or not rooms:
+        return src, None
+    R = json.loads(KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    apts = sorted({r['apt'] for r in rooms if isinstance(r, dict)})
+    summy = {a: round(sum(v for r in rooms if isinstance(r, dict) and r['apt'] == a
+                          for v in [_chislo_m2(r.get('area_m2') if r.get('area_m2') is not None else r.get('area_text'))] if v), 2)
+             for a in apts}
+    tot, otkuda = None, ''
+    for text, gde in ((listing_text, 'объявления'), (person_text, 'слов человека')):
+        t = listing.total_area(text or '')
+        if t:
+            tot, otkuda = float(t['m2']), gde
+            break
+    if tot is None:
+        a = int(R['bez_obshchej_apt']) if int(R['bez_obshchej_apt']) in apts else apts[0]
+        prichina = 'общей площади в объявлении нет — первая'
+    else:
+        best = min(abs(summy[x] - tot) for x in apts)
+        a = min(x for x in apts if abs(summy[x] - tot) <= best + float(R['ravenstvo_m2']))
+        drugie = ', '.join('кв. %d — %s' % (x, _m2(summy[x])) for x in apts if x != a)
+        prichina = 'сумма комнат %s м² ближе к общей %s м² из %s (%s)' % (_m2(summy[a]), _m2(tot), otkuda, drugie)
+    novyj = {}
+    keep = []
+    for i, r in enumerate(src.get('rooms') or []):
+        if isinstance(r, dict) and i < len(rooms) and isinstance(rooms[i], dict) and rooms[i]['apt'] == a:
+            novyj[i] = len(keep)
+            keep.append(r)
+    dims = []
+    for d in src.get('dims') or []:
+        if not isinstance(d, dict):
+            continue
+        ri = d.get('room')
+        if isinstance(ri, int) and not isinstance(ri, bool):
+            if ri not in novyj:
+                continue
+            d = {**d, 'room': novyj[ri]}
+        dims.append(d)
+    totals = [t for t in src.get('totals') or [] if isinstance(t, dict)]
+    if R.get('itogi_blizhe_k_summe') and len(totals) > 1:
+        chis = [(abs(v - summy[a]), j) for j, t in enumerate(totals) for v in [_chislo_m2(t.get('text'))] if v]
+        if chis:
+            totals = [totals[min(chis)[1]]]
+    out = {**src, 'rooms': keep, 'dims': dims, 'totals': totals, 'apartments': n}
+    return out, {'apartments': n, 'vzyata': a, 'prichina': prichina, 'summy': {str(x): summy[x] for x in apts}}
+
+
+def gemini_podpisi(ctx) -> str:
+    """Подписи листа по ответу Gemini одной строкой: имена помещений (всех квартир) и итоги (подпись и число) — для слов о двух уровнях
+    на листе (`plan_pravila.dva_urovnya_na_liste`, совет 102 (а)). Нет ответа — пусто."""
+    try:
+        d = json.loads((labels6_dir(ctx) / ctx.sid / 'labels6-try.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return ''
+    if not isinstance(d, dict):
+        return ''
+    out = [r.get('name') for r in d.get('rooms') or [] if isinstance(r, dict)]
+    out += [t.get(k) for t in d.get('totals') or [] if isinstance(t, dict) for k in ('label', 'text')]
+    return '\n'.join(x for x in out if isinstance(x, str) and x.strip())
+
+
+# ── задания моделей владельцу (кнопки «Задание» на Э2/Э4; T-try-S3 ч.2, совет 104 п.1): текст — КАК УШЁЛ модели ───────────────────────────────
+ZADANIE_MAX = 40_000                                            # = contracts/trial.ts TRIAL_ZADANIE_MAX: длиннее — сервер отбросил бы весь список
+
+
+def _zadanie(shag: str, nazvanie: str, model: str, versiya: str, text) -> dict | None:
+    """Запись задания по контракту `trialZadanie`; пустой или длиннее ZADANIE_MAX текст — None (не обрезаем: md5 тогда был бы не того текста)."""
+    if not isinstance(text, str) or not text or len(text) > ZADANIE_MAX:
+        return None
+    return {'shag': shag, 'nazvanie': nazvanie[:80], 'model': str(model or '').split('/')[-1][:60], 'versiya': str(versiya or '')[:60],
+            'md5': hashlib.md5(text.encode('utf-8')).hexdigest()[:8], 'text': text}
+
+
+def zadanie_labels(ctx) -> dict | None:
+    """Задание Gemini таблицы комнат, как ушло: трасса читателя labels6-try (`vlm6/<id>/trace-try.jsonl` — promptText, promptVersion, model —
+    пишет сам читатель в момент вызова). Нет трассы или текста — None (кнопки у шага нет)."""
+    try:
+        rows = [json.loads(x) for x in (labels6_dir(ctx) / ctx.sid / 'trace-try.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    except (OSError, ValueError):
+        return None
+    s = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('promptText')), None)
+    return _zadanie('labels', 'Таблица комнат (Gemini)', s.get('model'), s.get('promptVersion'), s['promptText']) if s else None
+
+
+def _iz_runnera(src: str):
+    """Из исходника раннера снимка — РАЗБОРОМ, не импортом (импорт исполнил бы прогон): путь задания (`prompt0 = open('…/PROMPT.md'…).read()`) и
+    функция приписки `addendum(plans, sid)`. → (путь | None, функция | None)."""
+    import ast
+    put = fn = None
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'prompt0' for t in node.targets):
+            c = node.value
+            if (isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Call) and c.func.value.args
+                    and isinstance(c.func.value.args[0], ast.Constant) and isinstance(c.func.value.args[0].value, str)):
+                put = c.func.value.args[0].value
+        elif isinstance(node, ast.FunctionDef) and node.name == 'addendum':
+            fn = node
+    if fn is None:
+        return put, None
+    ns = {'json': json, 'os': os}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), RUNNER, 'exec'), ns)   # noqa: S102 — код снимка, сверенного по SHA256SUMS
+    return put, ns['addendum']
+
+
+def _dobavki(ctx, addendum) -> list:
+    """Приписки `addendum(plans, sid)` кодом раннера — с той добавкой, что ушла агенту. После агента `try_ploshchad` (П4) кладёт в `listing.json`
+    свою строку «общая N м²», а исходную добавку агента — ключом `try_ploshchad.AGENT_KEY` (живой 43a40: агенту — «no listing…», в файле —
+    «общая 31 м²»): есть ключ — приписка с ним (во временной папке листа); затем — с нынешним файлом как есть (П4 ещё не писал). → [str, …]"""
+    import tempfile
+
+    import try_ploshchad
+    out = []
+    p = Path(ctx.plans) / ctx.sid / 'listing.json'
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        j = json.loads(p.read_text(encoding='utf-8'))
+        ob = j.get('obyavlenie') or {}
+        if try_ploshchad.AGENT_KEY in ob:
+            with tempfile.TemporaryDirectory(prefix='zad-listing-') as t:
+                (Path(t) / ctx.sid).mkdir()
+                (Path(t) / ctx.sid / 'listing.json').write_text(
+                    json.dumps({**j, 'obyavlenie': {**ob, 'dlya_llm': ob[try_ploshchad.AGENT_KEY]}}, ensure_ascii=False), encoding='utf-8')
+                out.append(addendum(t, ctx.sid))
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        if p.exists():
+            out.append(addendum(str(ctx.plans), ctx.sid))
+    return out
+
+
+def zadanie_reader(ctx) -> dict | None:
+    """Задание Opus (чтение плана), как ушло: текст = задание PROMPT.md + приписка из объявления — тем же кодом раннера снимка (`prompt0 + addendum`).
+    Отдаём, ТОЛЬКО если sha256 собранного текста = `text_sha256` вызова агента (`vetka-a/calls.jsonl`, id `<лист>__b`): иначе (другой раннер, читатель П
+    со схемой улучшателя, вызова не было) — None и строка в журнал. Версия — `P-` + начало md5 PROMPT.md, md5 — начало md5 всего текста."""
+    try:
+        rows = [json.loads(x) for x in open(ctx.run / 'vetka-a' / 'calls.jsonl', encoding='utf-8') if x.strip()]
+    except (OSError, ValueError):
+        return None
+    rec = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('id') == f'{ctx.sid}__b' and r.get('text_sha256')), None)
+    if rec is None:
+        return None
+    try:
+        d = Path(ctx.snap['dir'])
+        put, addendum = _iz_runnera((d / RUNNER).read_text(encoding='utf-8'))
+        dops = _dobavki(ctx, addendum) if addendum else []
+        for p in dict.fromkeys(x for x in (put, str(d / 'planwalk-src' / 'repo' / 'docs' / 'PROMPT.md')) if x):
+            try:
+                prompt = Path(p).read_text(encoding='utf-8')
+            except OSError:
+                continue
+            for dop in dict.fromkeys(dops or ['']):
+                if hashlib.sha256((prompt + dop).encode('utf-8')).hexdigest() == rec['text_sha256']:
+                    return _zadanie('reader', 'Чтение плана (Opus)', rec.get('model'), 'P-' + hashlib.md5(prompt.encode('utf-8')).hexdigest()[:8], prompt + dop)
+        log(f'задание Opus: собранный текст не сошёлся с text_sha256 вызова ({rec["text_sha256"][:12]}…) — кнопке не отдаю')
+    except Exception as e:  # noqa: BLE001 — задание владельцу не роняет чтение
+        log(f'задание Opus: сбой {type(e).__name__}: {e} — кнопке не отдаю')
+    return None
 
 
 def _komnaty_labels6(ctx) -> dict | None:
@@ -609,6 +827,13 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
             npl = {}
         if (npl.get('chitatel_plan') or {}).get('plan') == 'no':   # читатель сказал «нет»: что он вписал в rooms/dims/totals — не брать (ответ 97 ❓2)
             src = {**src, 'rooms': [], 'dims': [], 'totals': []}
+        kv = None
+        try:                                                     # совет 106 § 2.1: несколько квартир на листе — в таблицу комнаты одной
+            src, kv = odna_kvartira(src, getattr(ctx, 'sajt_text', '') or '', slova_cheloveka(ctx))
+        except Exception as e:  # noqa: BLE001 — сбой выбора не роняет таблицу (останутся все комнаты, как до 8b)
+            log(f'komnaty: выбор квартиры — {type(e).__name__}: {e}')
+        if kv:
+            log(f'на листе {kv["apartments"]} квартир, взята {kv["vzyata"]}: {kv["prichina"]}')
         on = bool(KT.rules().get('proverka_ocr'))
         get = ocr_lines or _komnaty_ocr
         lines = get(ctx, ocr == 'zhdat') if on else None
@@ -623,11 +848,16 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
         tab = KT.build(src, lines, person_text=slova_cheloveka(ctx), listing_text=getattr(ctx, 'sajt_text', '') or '', chitatel=chit,
                        person_parsed=pp, edits=edits)
         tab.update(npl)                                          # T-try-ne-plan: chitatel_plan (plan/kind/what) и ne_plan (отказ, путь, журнал расхождений) — в komnaty.json
+        kvartiry_v_tablicu(tab, src)                             # T-gemini-labels8b: apartments и apt строк (старый ответ → 1)
+        if kv:
+            tab['kvartira'] = kv                                 # какая квартира взята и почему (журнал; кнопка выбора — потом)
         if sverka:
             tab['sverka'] = sverka
         if ocr == 'fon':                                         # вход фоновой сверки (та же сборка, только со строками OCR) — пишет run_job ПОСЛЕ экрана
             ctx.vhod = {'src': src, 'chitatel': chit, 'pp': pp, 'person_text': slova_cheloveka(ctx),
-                       'listing_text': getattr(ctx, 'sajt_text', '') or '', 'sverka': sverka or 'gotovo', 'npl': npl}   # npl — чтобы сверка не затёрла экран отказа
+                       'listing_text': getattr(ctx, 'sajt_text', '') or '', 'sverka': sverka or 'gotovo', 'npl': npl,   # npl — чтобы сверка не затёрла экран отказа
+                       'kvartira': kv}                                                                   # src уже одной квартиры
+
         _atomic(Path(ctx.wd) / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
         ctx.t['komnaty'] = round(time.time() - t0, 1)
         return tab
@@ -931,38 +1161,145 @@ def plan_po_pravilam(ctx, col: dict) -> float | None:
     «двухуровневая» — без лестниц и лишних уровней; высота потолка: слова человека / объявление → `level.height` Opus → Gemini, с листа — в пределах.
     План для 3D (`opus/plan-clean.json`: его же берут переходник и воркер для кнопки 3D) переписывается, только если изменился;
     прежний — рядом `plan-clean.do-pravil.json`. Ответ агента `plan.json` не трогаем. → высота, м (для `ceilingCm`), или None.
-    Сбой правил — строка в журнал и прежний путь (высота из слов / объявления, план как есть)."""
+    Повторный проход build в той же папке (сбой, аренда; совет 104 § 3): plan-clean.json уже переписан правилами и правками человека —
+    начинаем с ответа агента: `do-pravil`, если есть; нет — `do-ruki` (правила тогда ничего не меняли, это ответ агента); результат пишем заново.
+    Сбой правил — строка в журнал и прежний путь (высота из слов / объявления, план — ответ агента)."""
     import listing
     h_txt = listing.ceiling_height(tekst_dlya_chisla(ctx, listing.ceiling_height))
+    pc = Path(col['plan'])
+    src = next((p for p in (pc.with_name('plan-clean.do-pravil.json'), pc.with_name('plan-clean.do-ruki.json')) if p.exists()), pc)
     try:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))               # в конец: модули tools/floorplan не заслоняет
         import plan_pravila as PP
-        pc = Path(col['plan'])
-        plan = json.loads(pc.read_text(encoding='utf-8'))
+        raw = src.read_text(encoding='utf-8')
+        plan = json.loads(raw)
+        if src != pc:
+            log(f'правила плана: повторный проход — начинаю с {src.name}')
         tekst = '\n'.join(x for x in (slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or '', getattr(ctx, 'obyavlenie', '') or '') if x)
-        plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx))
+        plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx), podpisi=gemini_podpisi(ctx))   # слова о двух уровнях на листе
         for n in notes:
             log(f'правила плана: {n}')
         if plan2 is not plan:
             bak = pc.with_name('plan-clean.do-pravil.json')
             if not bak.exists():
-                bak.write_text(pc.read_text(encoding='utf-8'), encoding='utf-8')
+                _atomic(bak, raw)
             _atomic(pc, json.dumps(plan2, ensure_ascii=False))
+        elif src != pc:
+            _atomic(pc, raw)                                    # повтор, правила без изменений: план для 3D — снова ответ агента
         return h
     except Exception as e:  # noqa: BLE001 — правила не роняют задание
         log(f'правила плана: сбой {type(e).__name__}: {e} — план как есть, высота из слов/объявления')
         return h_txt
 
 
+def _sheet_px(ctx, fit: dict | None):
+    """(W, H) листа в пикселях: из fit.json наложения, иначе по самому листу; не прочитать — None (сверка С5 считает лист квадратным)."""
+    if isinstance(fit, dict) and isinstance(fit.get('sheet_px'), (list, tuple)) and len(fit['sheet_px']) == 2:
+        return tuple(float(v) for v in fit['sheet_px'])
+    try:
+        from PIL import Image
+        with Image.open(ctx.sheet) as im:
+            return float(im.size[0]), float(im.size[1])
+    except Exception:  # noqa: BLE001 — нет листа / не картинка: сверка идёт без размера
+        return None
+
+
+def plan_po_rukam(ctx, col: dict) -> dict | None:
+    """Цифры человека из таблицы комнат → в план для 3D КОДОМ, после правил и до переходника (T-plan-ruki, TG 2364, ответ советника 99;
+    `etazhi/plan_ruki.py`: шаг А — общий множитель, шаг Б — сдвиг одной внутренней стены, проверка с откатом). Затем сверка С5 таблицы
+    с планом ПОСЛЕ правок (`try_sverka`, совет 100) → `opus/sverka.json`. Нет `komnaty.json` (фаза без таблицы) — None, всё как прежде.
+    Правки уложены — `opus/plan-clean.json` переписан (прежний — `plan-clean.do-ruki.json`), fit — `overlay/fit-ruki.json`; `opus/plan-ruki.json`
+    пишется всегда (без правок — побайтно `plan-clean.json`). → {'zh': журнал, 'do': план до правок|None, 'fit': fit после|None,
+    'ruki': {j: пометка}, 'sverka': {j: пометка}}. Сбой — строка в журнал и None (план как есть)."""
+    kp = Path(ctx.wd) / 'komnaty.json'
+    if not kp.exists():
+        return None
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import plan_ruki as PRK
+        kom = json.loads(kp.read_text(encoding='utf-8'))
+        pc = Path(col['plan'])
+        bak = pc.with_name('plan-clean.do-ruki.json')
+        # повторный проход build (совет 104 § 3): план ДО правок человека — его копия `do-ruki`, а не plan-clean.json (там правки уже лежат);
+        # копию не перезаписываем. Шаг А берёт исходный fit.json к плану до правок — как в первый раз.
+        raw = (bak if bak.exists() else pc).read_text(encoding='utf-8')
+        plan = json.loads(raw)
+        fit = json.loads(Path(col['fit']).read_text(encoding='utf-8')) if col.get('fit') else None
+        l6 = None
+        with contextlib.suppress(OSError, ValueError):
+            l6 = json.loads((labels6_dir(ctx) / ctx.sid / 'labels6-try.json').read_text(encoding='utf-8'))
+        sp = _sheet_px(ctx, fit)
+        plan2, fit2, zh = PRK.primenit(plan, kom, l6, fit, sheet_px=sp)
+        out = {'zh': zh, 'do': None, 'fit': col.get('fit'), 'ruki': {}, 'sverka': {}}
+        if plan2 is plan:
+            _atomic(pc.with_name('plan-ruki.json'), raw)
+            if pc.read_text(encoding='utf-8') != raw:
+                _atomic(pc, raw)                            # повтор, правки больше не ложатся: план для 3D — до правок
+        else:
+            txt = json.dumps(plan2, ensure_ascii=False)
+            if not bak.exists():
+                _atomic(bak, raw)
+            _atomic(pc.with_name('plan-ruki.json'), txt)
+            _atomic(pc, txt)                                # кнопка 3D и переходник берут plan-clean.json
+            out['do'] = bak
+        if col.get('fit'):
+            fr = Path(col['fit']).with_name('fit-ruki.json')
+            _atomic(fr, Path(col['fit']).read_text(encoding='utf-8') if fit2 is fit else json.dumps(fit2, ensure_ascii=False, indent=1) + '\n')
+            out['fit'] = fr
+        out['ruki'] = {int(j): v for j, v in (zh.get('komnaty') or {}).items()}
+        sv, marks = PRK.sverka_komnat(kom, plan2, fit2, zh, sheet_px=sp)
+        _atomic(pc.with_name('sverka.json'), json.dumps(sv, ensure_ascii=False, indent=1) + '\n')
+        out['sverka'] = marks
+        st = [p['status'] for p in zh['pravki']]
+        ctx.t['ruki'] = {'pravok': len(st), 'primeneno': st.count('primeneno'), 'ne_ulozhilos': st.count('ne_ulozhilos'), 'k': zh['k'],
+                         'sverka_pometok': len(sv.get('pometki') or [])}
+        log(f'правки человека в план: {json.dumps(ctx.t["ruki"], ensure_ascii=False)}')
+        return out
+    except Exception as e:  # noqa: BLE001 — правки человека не роняют задание
+        log(f'правки человека в план: сбой {type(e).__name__}: {e} — план как есть')
+        return None
+
+
+def ruki_v_result(res: dict, ruki: dict | None) -> dict:
+    """Пометки правок человека и сверки С5 — в комнаты `result.json` (`p0-r{j}`, уровень 0) ПОСЛЕ переходника (снимок не трогаем):
+    `rooms[].ruki` {status primeneno|ne_ulozhilos, bylo, pole, tekst, tekst_en} и `rooms[].sverka` {tekst, tekst_en, pometki}; флаги журнала — в `res.flags`."""
+    if not ruki:
+        return res
+    for p in (res.get('panels') or [])[:1]:
+        for r in p.get('rooms') or []:
+            m = re.fullmatch(r'p0-r(\d+)', str(r.get('id') or ''))
+            if not m:
+                continue
+            j = int(m.group(1))
+            if j in ruki['ruki']:
+                k = ruki['ruki'][j]
+                r['ruki'] = {'status': k['status'], 'bylo': k['bylo'], 'pole': k['pole'], 'tekst': k['tekst'], 'tekst_en': k.get('tekst_en')}
+            if j in ruki['sverka']:
+                r['sverka'] = ruki['sverka'][j]
+    res['flags'] = list(dict.fromkeys(list(res.get('flags') or []) + list(ruki['zh'].get('flagi') or [])))
+    return res
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
-    (вкладка «План квартиры»). Размеры ответа не пересчитываются."""
+    (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
     import listing
     import pipeline
     potolok = plan_po_pravilam(ctx, col)                # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
-    res = to_result(ctx, col, 'not_verified')
+    ruki = plan_po_rukam(ctx, col)
+    res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     sc = decide_scale(res, l5, tekst_dlya_chisla(ctx, listing.total_area), person)
+    if ruki:
+        ruki['zh']['decide_scale'] = {k: sc.get(k) for k in ('status', 'areaM2', 'areaSrc', 'lin', 'flags')}
+        if ruki['do']:                                  # план изменён правками: переходник ещё раз — по нему (и fit после шага А)
+            res = to_result(ctx, dict(col, fit=ruki['fit']), 'not_verified')
+        if 'scale_po_cheloveku' in (ruki['zh'].get('flagi') or []):    # шаг А по цифрам человека: план в его масштабе (ответ 99 «что остаётся честным»)
+            tot = (ruki['zh'].get('obshchaya') or {}).get('znach')
+            sc = dict(sc, status='area', areaM2=tot or sc.get('areaM2'), areaSrc='person', flags=list(sc['flags']) + ['scale_po_cheloveku'])
+        _atomic(Path(ctx.wd) / 'ruki.json', json.dumps(ruki['zh'], ensure_ascii=False, indent=1) + '\n')
+        res = ruki_v_result(res, ruki)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
     if sc.get('areaM2'):
         res['scale']['areaM2'] = round(float(sc['areaM2']), 1)
@@ -983,6 +1320,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     }
     if ctx.uluchsh:                                             # что читали: исходник или исходник + улучшенное (Э4); без улучшателя поля нет
         res['etazhi']['uluchshenie'] = {k: v for k, v in ctx.uluchsh.items() if v is not None}
+    zad = [z for z in (zadanie_labels(ctx), zadanie_reader(ctx)) if z]   # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult)
+    if zad:
+        res['etazhi']['zadaniya'] = zad
     pipeline.add_preview(res, ctx.sheet, ctx.wd)
     return pipeline.apply_ceiling(res, potolok)
 
@@ -1079,7 +1419,11 @@ def run_job(a, chain=None) -> int:
                     pass
                 log('не план, попробовал: человек выбрал «Всё равно попробовать» — читаем как обычно')
         if phase == 'komnaty':                              # С1: экран Э2 и ЖДЁМ «Далее» человека — агент не зовётся (TG 1961)
-            _atomic(W / EKRAN_FILE, json.dumps(sverka_doc(tab if isinstance(tab, dict) else None), ensure_ascii=False))   # при отказе в документе поле refusal (sverka_doc)
+            doc = sverka_doc(tab if isinstance(tab, dict) else None)    # при отказе в документе поле refusal (sverka_doc)
+            zl = zadanie_labels(ctx)
+            if zl:                                          # кнопка «Задание» у Gemini на Э2: сервер вынимает при приёме (repo-zadaniya.splitDoc)
+                doc['zadaniya'] = [zl]
+            _atomic(W / EKRAN_FILE, json.dumps(doc, ensure_ascii=False))
             if ctx.vhod is not None:                        # вход фоновой сверки — ПОСЛЕ экрана: сверка не перезапишет свежую подсветку старым экраном
                 _atomic(W / VHOD_FILE, json.dumps(ctx.vhod, ensure_ascii=False))
             ctx.t['do_tablicy'] = round(time.time() - t_job, 1)

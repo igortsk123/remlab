@@ -11,6 +11,9 @@
   ОДНА итоговая версия с мебелью. Человек подтвердил план — комнаты, что ждут проверки размера, обставляются «как есть» (`approx_consent`, все `*`:
   страница пишет «размеры примерные»), иначе на пути Этажей (масштаб по площадям, часто «не подтверждён») гостиная не обставилась бы никогда.
   Ход «Расставляем мебель · N из M» — `progress.json` (гостиная и спальни этой версии) → пульс аренды → `…/rebuild/heartbeat`.
+  Спальни для мебели (совет 104 § 3): имена Этажей (kod-d) зовут вторую жилую «Комната N» (kind other) — до стадий `spalni` делает её
+  спальней на копии результата (`result-spalni.json`, флаг `bedroom_assigned`, имя не меняется); пороги — `rules/etazhi-spalni.json`.
+  Итог мебели версии — `trial.furniture_outcome` пакета (`trial_bundle.furniture_summary`).
 * Фото тура (рендеры Salad) на пути Этажей нет ни в каком случае (`_tour` — пусто): только мебель.
 Агент Opus и платное не зовутся: лист заново не читается. После публикации воркер переносит итог проёмов на исходный план агента для 3D
 (`plan_edits.from_result`, `worker.send_edited_plan`). Модуль отдельный (директор 29.11): `try_etazhi.py` и `conveyor.py` не меняются.
@@ -18,11 +21,50 @@
 from __future__ import annotations
 
 import json
+import re
+import sys
 import time
+from pathlib import Path
 
 import conveyor
+import opening_edits
 
 VSE = '*'                                    # = conveyor.Rebuild.chosen: все комнаты, что ждут проверки размера
+HERE = Path(__file__).resolve().parent
+SPALNI = json.loads((HERE.parent / 'scout' / 'rules' / 'etazhi-spalni.json').read_text(encoding='utf-8'))
+BEDROOM_ASSIGNED = 'bedroom_assigned'
+
+
+def _living_candidate(name) -> bool:
+    """Одно определение «жилой-кандидат» с запасным правилом гостиной переходника (`etazhi/plan_to_result.living_candidate`)."""
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    from plan_to_result import living_candidate
+    return living_candidate(name)
+
+
+def spalni(result: dict) -> list:
+    """Спальни ДЛЯ МЕБЕЛИ на копии результата (совет 104 § 3; пороги — `rules/etazhi-spalni.json`, у каждого `_why`): на панели с гостиной
+    комната kind other становится bedroom (флаг `bedroom_assigned`, имя не меняется), если она жилая-кандидат (`living_candidate`: «Комната N»,
+    безымянная, «жилая»), не «Помещение N», не балкон (`outdoor`), площадью ≥ `spalnya_min_m2` и с окном у стены — если окна на панели
+    известны. Однушка (гостиная — единственная жилая) и панель без гостиной — 0 спален. Меняет `result` на месте → [(панель, id, имя, м²)]."""
+    got = []
+    for p in result.get('panels') or []:
+        rooms = p.get('rooms') or []
+        if not any(r.get('kind') == 'living' for r in rooms):
+            continue
+        okna = [o['c'] for o in p.get('openings') or [] if o.get('kind') == 'window' and isinstance(o.get('c'), list) and len(o['c']) >= 2]
+        for r in rooms:
+            n = str(r.get('name') or '').lower()
+            if (r.get('kind') != 'other' or 'outdoor' in (r.get('flags') or []) or not _living_candidate(n)
+                    or re.search(SPALNI['ne_zhilaya_imya'], n) or float(r.get('areaM2') or 0) < SPALNI['spalnya_min_m2']):
+                continue
+            if okna and not any(opening_edits.wall_dist(r, c) <= SPALNI['okno_cm'] for c in okna):
+                continue
+            r['kind'] = conveyor.BEDROOM
+            r['flags'] = list(r.get('flags') or []) + [BEDROOM_ASSIGNED]
+            got.append((p.get('id'), r.get('id'), r.get('name'), r.get('areaM2')))
+    return got
 
 
 class EtazhiEdit(conveyor.EditRebuild):
@@ -34,6 +76,12 @@ class EtazhiEdit(conveyor.EditRebuild):
         self.mebel = bool(self.confirm and furnish)
         if self.mebel:
             self.want = [VSE]                    # подтвердил план — согласие «размеры примерные» для всех ждущих проверки
+            res = json.loads(json.dumps(self.result))       # копия: канон (`self.canon`) не трогаем
+            got = spalni(res)
+            if got:
+                self.result_path = self._write('result-spalni.json', res)
+                self.result = res
+            self.log('etazhi: спальни для мебели (совет 104) — ' + (', '.join(f'{p}/{i} «{nm}» {a} м²' for p, i, nm, a in got) or 'нет'))
 
     def _tour(self, tag: str, data: bytes) -> None:
         """Фото тура (Salad) на пути Этажей не ставим — ни после правки, ни после мебели (бриф T-try-mebel-etazhi)."""

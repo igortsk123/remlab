@@ -608,6 +608,55 @@
           ],
           "additionalProperties": false
         },
+        "tablica": {
+          "type": "object",
+          "properties": {
+            "obshchaya": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "komnaty": {
+              "maxItems": 60,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "n": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "m2": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "n",
+                  "name",
+                  "m2"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "obshchaya",
+            "komnaty"
+          ],
+          "additionalProperties": false
+        },
         "verdict": {
           "type": "string",
           "enum": [

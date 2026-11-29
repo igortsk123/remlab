@@ -80,6 +80,20 @@ SCENE_READY = ('ok', 'partial')
 # `furniture_state` — машина состояний (дирижёр), `furniture_outcome` — код для страницы (выбор надписи на любом языке),
 # `furniture_code` — точная причина стадии (диагностика). Тексты — готовые на обоих языках, страница может взять свои по коду.
 ROOM_STATES = ('pending', 'ready', 'refused', 'not_furnished', 'awaiting_check')
+
+
+def furniture_summary(apartment_rooms: list) -> dict:
+    """Итог мебели версии для страницы (`trial.furniture_outcome`, совет 104 § 1 podbiraem): по комнатам-целям (гостиные и спальни, не балконы)
+    — сколько обставлено, ждёт, отказало (комната, код для надписи `furniture_outcome` и причина стадии `furniture_code`). `state`:
+    `ready` — все цели обставлены; `partial` — часть; `none` — подтвердили, а ни одна не встала (строка «Мебель не получилось расставить: … —
+    комнаты показаны без мебели»); `pending` — ещё считается/ждёт; `no_rooms` — целей нет. Только сводка уже посчитанного — своих правил нет."""
+    goal = [a for a in apartment_rooms if a.get('kind') in (LIVING, BEDROOM) and not a.get('outdoor')]
+    ready = sum(1 for a in goal if a['furniture_state'] == 'ready')
+    pending = sum(1 for a in goal if a['furniture_state'] == 'pending')
+    refused = [{'room': a['id'], 'kind': a['kind'], 'outcome': a.get('furniture_outcome'), 'code': a.get('furniture_code')}
+               for a in goal if a['furniture_state'] not in ('ready', 'pending')]
+    state = ('no_rooms' if not goal else 'pending' if pending else 'ready' if ready == len(goal) else 'partial' if ready else 'none')
+    return {'state': state, 'total': len(goal), 'ready': ready, 'pending': pending, 'refused': refused}
 # «ЖДЁТ ПРОВЕРКИ РАЗМЕРА» (владелец 09.11, TG 531/533): гостиную/спальню, где распознавание пометило «размер не сошёлся», конвейер сам
 # НЕ обставляет — агент поправит размер и нажмёт «Обустроить» (`release` — комнаты, с которых проверка снята). `done` не держит.
 SIZE_CHECK_FLAGS = ('dims_mismatch',)      # флаги комнаты из распознавания (`tools/floorplan/pipeline.py:_room_flags`)
@@ -2150,7 +2164,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
         except OSError as e:
             print(f'WARN:trial_img_queue: {repr(e)[:160]}', flush=True)
     note =SCALE_NOTE.get(result['scale']['status'])
-    trial = {'job_id': job_id, 'scale': result['scale']['status'],
+    trial = {'job_id': job_id, 'scale': result['scale']['status'], 'furniture_outcome': furniture_summary(apartment_rooms),
              **({'scale_note': {'ru': note[0], 'en': note[1]}} if note else {}), 'furniture': SCENE_FURNITURE[scene['status']] if scene else 'pending',
              'complete': all(r['furniture_state'] != 'pending' for r in apartment_rooms),
              'flags': sorted(set(result.get('flags') or []) | set(flags) | set(storey_flags) | set((scene or {}).get('flags') or [])
