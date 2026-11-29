@@ -2513,6 +2513,34 @@ const TRE_TXT={
   dims:['Размеры: от 0,5 до 50 м','Sizes must be between 0.5 and 50 m'],
   offline:['Нет связи. Проверьте интернет и сохраните ещё раз','No connection. Check the internet and save again'],
   _:['Не получилось сохранить. Попробуйте ещё раз','Couldn’t save. Please try again']};
+// РЕДАКТОР ПЛАНА — ЧИСТЫЕ ФУНКЦИИ (план try-redaktor-plana-01, фаза 2; владелец TG 2366/2367/2368/2372). Без обращений к странице: пределы и
+// данные приходят аргументами, тест достаёт блок из страницы как есть. Пределы двери, окна и проёма — `tools/scout/rules/plan-editor.json`
+// (страница получает их подстановкой `window.__TOUR_EDITOR`, `lib/trial/tour-page.ts`); запасные значения `TRED_DEF` — те же числа (тест сверяет)
+// TRED PURE START
+const TRED_DEF={door_min_cm:45, door_max_cm:160, door_default_cm:80, window_default_cm:120, opening_default_cm:90,
+  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5};
+// пределы: запасные + числа из подстановки сервера (`_why` и прочий текст не берём)
+function tredLim(w){ const o=Object.assign({},TRED_DEF), s=(w&&w.__TOUR_EDITOR)||{};
+  Object.keys(TRED_DEF).forEach(k=>{if(typeof s[k]==='number'&&isFinite(s[k])&&s[k]>0)o[k]=s[k];}); return o; }
+// Р1. Ответ сервера → ключ текста и (для не известного странице кода) сам текст. Известный код — своя строка страницы; неизвестный с
+// `message {ru,en}` — фраза сервера; иначе — «Не получилось сохранить (код 502)» с кодом (раньше — безликое «Не получилось сохранить»)
+function tredErr(known,status,j){
+  const c=j&&typeof j.error==='string'?j.error:'', m=j&&j.message;
+  if(c&&Object.prototype.hasOwnProperty.call(known,c))return {key:c, txt:null};
+  if(c&&m&&typeof m.ru==='string'&&typeof m.en==='string'&&m.ru&&m.en)return {key:'~'+c, txt:[m.ru,m.en]};
+  const n=+status||0, w=c||(n?String(n):'');
+  return {key:'_'+w, txt:['Не получилось сохранить'+(w?' (код '+w+')':'')+'. Попробуйте ещё раз','Couldn’t save'+(w?' (code '+w+')':'')+'. Please try again']};
+}
+// TRED PURE END
+const TRED=tredLim(window);
+// ответ сервера → ключ в `TRE_TXT`: честная причина вместо «Не получилось сохранить» (`reader_etazhi`, `door_width`, 5xx с кодом)
+function trErrKey(r,j){ const e=tredErr(TRE_TXT,r&&r.status,j); if(e.txt)TRE_TXT[e.key]=e.txt; return e.key; }
+Object.assign(TRE_TXT,{
+  reader_etazhi:['Сохранение правок здесь пока закрыто: план читается путём Этажей. Это не ошибка вашей ссылки, ничего не потеряно','Saving edits is closed here for now: the plan is read the Etazhi way. This is not a problem with your link, nothing is lost'],
+  wall_short:['Здесь стена слишком короткая. Выберите стену подлиннее','This wall is too short. Pick a longer one'],
+  bad_request:['Сервер не принял правку. Обновите страницу и поправьте ещё раз','The server didn’t accept the edit. Reload the page and edit again'],
+  bad_json:['Сервер не принял правку. Обновите страницу и поправьте ещё раз','The server didn’t accept the edit. Reload the page and edit again'],
+  too_large:['Слишком много правок за раз. Сохраните часть и продолжайте','Too many edits at once. Save some and go on']});
 const TRE_KEY='tr-room-edit';
 // «правку сохраняли в этой вкладке» — «не получилось» показываем только тому, кто правил (как у «Обустроить»)
 function trEditMine(v){ try{ if(v===undefined)return !!sessionStorage.getItem(TRE_KEY); if(v)sessionStorage.setItem(TRE_KEY,'1'); else sessionStorage.removeItem(TRE_KEY); }catch(e){} return false; }
@@ -2606,7 +2634,7 @@ function trEditOpen(id){
       if(!had)TCF.ed=Object.assign({drafts:0, roomsOk:[], openings:[], rooms:[]},TCF.ed||{},{drafts:tcfCount()+1});
       tcfRedraw(); tcfRefresh(); return;}
     if(r.status===202){close(); TRE.state='run'; TRE.err=''; trEditMine(true); trRedraw(); trialPoll(1500); return;}   // сервер без черновиков (старый)
-    say(j.error||'_');
+    say(trErrKey(r,j));
   };
   // на сенсорном экране поле само не берёт фокус: клавиатура — только по нажатию в поле (её скрытие на iOS 26 ломает липкий низ, T-20261112-32)
   if(!matchMedia('(pointer:coarse)').matches)setTimeout(()=>{try{N.focus({preventScroll:true});}catch(e){}},0);
@@ -2805,7 +2833,7 @@ async function troSave(){
       if(!r){err='offline'; break outer;}
       if(r.status===200&&j.ok)continue;                                   // черновик записан или снят («как было»)
       if(r.status===202){queued=true; continue;}                          // сервер без черновиков (старый) — пересборка, как раньше
-      err=j.error||'_'; break outer;
+      err=trErrKey(r,j); break outer;
     }
   }catch(e){ err='offline'; }
   TRO.busy=false;
@@ -3195,7 +3223,7 @@ async function tcfSend(bk,close,u){
     TCF.m={st:'run', queued:true, done:0, total:0, eta:null, el:0, rooms:{}}; TCF.at=Date.now(); TCF.st='run'; TCF.sig='';
     tcfRedraw(); tcfWatch(400); return;
   }
-  const c=r?(j.error||'_'):'offline';
+  const c=r?trErrKey(r,j):'offline';
   u.err.hidden=false; u.err.textContent=(TRE_TXT[c]||TRE_TXT._)[TR_EN()?1:0];
 }
 document.addEventListener('click',e=>{
