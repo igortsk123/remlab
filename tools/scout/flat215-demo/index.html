@@ -1936,8 +1936,17 @@ const awaitTxt=()=>TR_EN()?'Size may be inaccurate, furniture not placed yet':'�
 // места нет (решатель не нашёл, куда встать дивану и ТВ), а товары были; две двери и больше — «проходная» (T-20261110-09)
 const noSpaceTxt=walk=>walk?(TR_EN()?'Walk-through room: no space for a sofa and TV':'Проходная комната: не нашлось места под диван и ТВ')
   :(TR_EN()?'No space for a sofa and TV':'Не нашлось места под диван и ТВ'), noSpaceShort=()=>TR_EN()?'no space':'нет места';
-// текст исхода комнаты по коду и языку: «не обставляется», «не разобрана», «нет места» и «нет подходящих товаров» — разные. Код причины без своей
-// надписи (масштаб, нет окна …) — текст сборщика на языке показа (`furniture_text_en`/`furniture_text`), нет его — «нет товаров»
+// ПРИЧИНЫ ОТКАЗА СВОИМИ СЛОВАМИ — один источник (T-try-taimer-2 ч.2в): и строка плана (`refusalShort`), и подпись комнаты с карточкой (`outcomeTxt`) берут тексты отсюда.
+// [коротко RU, коротко EN, длинно RU, длинно EN]. Исход комнаты у этих кодов один — `no_products` (цвет, кнопки, фильтры на нём), меняется только текст по коду
+const TR_WHY={
+  scale_unverified:['не смогли проверить размеры','couldn’t verify the sizes','Не смогли проверить размеры комнаты по плану','We couldn’t verify the room sizes from the plan'],
+  no_window:['нет окна','no window','В комнате нет окна — мебель не расставили','The room has no window, so we didn’t place furniture'],
+  failed:['что-то пошло не так','something went wrong','Мебель не получилось расставить','We couldn’t place the furniture']};
+const trWhy=(k,short)=>{ const t=TR_WHY[k]; return t?t[(TR_EN()?1:0)+(short?0:2)]:''; };
+// код причины комнаты — тот же, по которому `roomOutcome` взял исход (сперва `furniture_outcome`, потом `furniture_code`, `furniture_state`); без своего текста — ''
+const trWhyCode=r=>{ const k=[r.furniture_outcome,r.furniture_code,r.furniture_state].find(c=>TR_OUT[c]); return TR_WHY[k]?k:''; };
+// текст исхода комнаты по коду и языку: «не обставляется», «не разобрана», «нет места», «нет подходящих товаров» и причины из `TR_WHY` (масштаб, нет окна,
+// не получилось) — разные. Прочий код отказа без своей надписи — текст сборщика на языке показа (`furniture_text_en`/`furniture_text`), нет его — «нет товаров»
 function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
   if(o==='awaiting')return short?awaitShort():awaitTxt();
   if(o==='not_furnished')return short?notFurnShort():notFurnTxt();
@@ -1945,12 +1954,13 @@ function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
   if(o==='not_readable'&&(r.furniture_outcome==='no_entry'||r.furniture_code==='no_entry'))return short?noEntryShort():noEntryTxt();
   if(o==='not_readable')return short?unreadShort():unreadTxt();
   if(o==='no_space')return short?noSpaceShort():noSpaceTxt(r.furniture_outcome==='no_space_walkthrough'||r.furniture_code==='no_space_walkthrough');
+  const why=o==='no_products'?trWhyCode(r):''; if(why)return trWhy(why,short);
   const own=!short&&r.furniture_outcome&&!/^(no_products|failed)$/.test(r.furniture_outcome)?(TR_EN()?r.furniture_text_en:r.furniture_text):'';
   return own||(short?refusedShort():refusedTxt()); }
 // причина отказа по коду (сначала точный `code`, потом `outcome`), коротко и простыми словами; нет надписи — «нет товаров»
 const refusalShort=(code,outcome)=>{ const k=[code,outcome].find(c=>TR_REFUSED.test(c||'')), E=TR_EN();
-  return ({no_space_walkthrough:E?'walk-through room, no space':'проходная комната, нет места', scale_unverified:E?'couldn’t verify the sizes':'не смогли проверить размеры',
-    no_window:E?'no window':'нет окна', failed:E?'something went wrong':'что-то пошло не так',
+  return ({no_space_walkthrough:E?'walk-through room, no space':'проходная комната, нет места', scale_unverified:trWhy('scale_unverified',1),
+    no_window:trWhy('no_window',1), failed:trWhy('failed',1),
     no_space:noSpaceShort(), not_readable:unreadShort(), no_entry:noEntryShort(), no_products:refusedShort()})[k]||refusedShort(); };
 const varNoneTxt=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),false):(varNotFurn(v)?notFurnTxt():refusedTxt());
 const varNoneShort=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),true):(varNotFurn(v)?notFurnShort():refusedShort());
