@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<rect id="fon" x="0" y="0" width="512" height="512" fill="#fff"/>
+<g id="steny" fill="#000" stroke="none">
+  <rect x="83" y="160" width="345" height="6"/>
+  <rect x="83" y="160" width="22" height="6"/>
+  <rect x="83" y="166" width="22" height="27"/>
+  <rect x="83" y="237" width="22" height="26"/>
+  <rect x="83" y="257" width="25" height="6"/>
+  <rect x="100" y="263" width="6" height="25"/>
+  <rect x="100" y="335" width="6" height="15"/>
+  <rect x="100" y="344" width="188" height="6"/>
+  <rect x="282" y="290" width="6" height="60"/>
+  <rect x="422" y="160" width="6" height="35"/>
+  <rect x="422" y="237" width="6" height="25"/>
+  <rect x="278" y="256" width="150" height="6"/>
+  <rect x="278" y="250" width="6" height="18"/>
+  <rect x="222" y="166" width="4" height="34"/>
+  <rect x="222" y="196" width="21" height="4"/>
+  <rect x="262" y="196" width="26" height="4"/>
+  <rect x="284" y="166" width="4" height="34"/>
+  <rect x="222" y="248" width="4" height="32"/>
+  <rect x="106" y="262" width="120" height="4"/>
+  <rect x="186" y="266" width="4" height="6"/>
+  <rect x="186" y="280" width="4" height="8"/>
+  <rect x="190" y="276" width="32" height="4"/>
+  <rect x="186" y="308" width="4" height="36"/>
+  <rect x="190" y="308" width="10" height="4"/>
+  <rect x="215" y="308" width="30" height="4"/>
+  <rect x="265" y="308" width="17" height="4"/>
+  <rect x="228" y="312" width="4" height="32"/>
+</g>
+<g id="okna" fill="none" stroke="#000" stroke-width="1.5">
+  <g class="okno"><line x1="100" y1="193" x2="100" y2="237"/><line x1="105" y1="193" x2="105" y2="237"/></g>
+  <g class="okno"><line x1="100" y1="288" x2="100" y2="335"/><line x1="106" y1="288" x2="106" y2="335"/></g>
+  <g class="okno"><line x1="422" y1="195" x2="422" y2="237"/><line x1="428" y1="195" x2="428" y2="237"/></g>
+</g>
+<g id="dveri" fill="none" stroke="#000" stroke-width="1.5">
+  <g class="dver" data-znak="razryv"><line class="proem" x1="243" y1="198" x2="262" y2="198"/><line class="stvorka" x1="262" y1="198" x2="262" y2="179"/><path class="duga" d="M 262 179 A 19 19 0 0 0 243 198"/></g>
+  <g class="dver" data-znak="razryv"><line class="proem" x1="186" y1="272" x2="186" y2="280"/><line class="stvorka" x1="186" y1="272" x2="178" y2="272"/><path class="duga" d="M 178 272 A 8 8 0 0 0 186 280"/></g>
+  <g class="dver" data-znak="razryv"><line class="proem" x1="200" y1="310" x2="215" y2="310"/><line class="stvorka" x1="200" y1="310" x2="200" y2="325"/><path class="duga" d="M 200 325 A 15 15 0 0 0 215 310"/></g>
+  <g class="dver" data-znak="razryv"><line class="proem" x1="245" y1="310" x2="265" y2="310"/><line class="stvorka" x1="265" y1="310" x2="265" y2="330"/><path class="duga" d="M 265 330 A 20 20 0 0 1 245 310"/></g>
+  <g class="dver" data-znak="razryv"><line class="proem" x1="284" y1="268" x2="284" y2="290"/><line class="stvorka" x1="284" y1="268" x2="262" y2="268"/><path class="duga" d="M 262 268 A 22 22 0 0 0 284 290"/></g>
+</g>
+<g id="prohody" fill="none" stroke="#000" stroke-width="1" stroke-dasharray="4 3">
+  <line class="proem" x1="224" y1="200" x2="224" y2="248"/>
+  <line class="proem" x1="286" y1="200" x2="286" y2="250"/>
+</g>
+<g id="balkony" fill="none" stroke="#000" stroke-width="2"></g>
+<g id="pomeshcheniya" fill="#000" font-family="Arial" text-anchor="middle"></g>
+<g id="razmery" fill="#000" font-family="Arial" text-anchor="middle"></g>
+<g id="nadpisi" fill="#000" font-family="Arial" text-anchor="middle"></g>
+<g id="somneniya" fill="none" stroke="#000" stroke-width="1" stroke-dasharray="2 2"></g>
+</svg>
