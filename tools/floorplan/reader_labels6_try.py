@@ -8,6 +8,13 @@
 (не считать, не округлять), нечитаемая цифра — «?», названия не переводить, нет на листе — пусто.
 T-try-ne-plan (ответ советника 97): версия задания `labels7-try` = PROVERKA_PLANA («план ли это», ключи plan/kind/what) + ZAPRETY_A8 + PROMPT_LABELS5 + FORMAT_PLANA;
 имена файлов и шага трейса прежние (`FAIL = 'labels6-try'`), чтобы try_etazhi/try_trace/тесты /try не менялись.
+T-gemini-labels8b (ответы советника 98 § 3.2 и 98б, ADR-0508): ещё две версии задания, выбор — словарём `ZADANIYA` и одной строкой `VERSIYA`
+(по умолчанию прежняя `labels7-try`; включение — после мерки, словом директора; откат — та же строка):
+  `labels8-try`  = … + PROMPT_LABELS5 + PRAVILA_RF (`labels_try/PRAVILA-labels7.txt`, md5 e61ceea1) + FORMAT_PLANA2 (unlabeled, ceiling_height_text);
+  `labels8b-try` = … + PROMPT_LABELS5 + PRAVILA_RF 8b (`labels_try/PRAVILA-labels8b.txt`, md5 d1850e46: несколько целых квартир без выделения —
+                   все, с номером "apt") + FORMAT_PLANA3 (= FORMAT_PLANA2 + "apt" у комнаты и "apartments").
+Ответ без "apt"/"apartments" (старые версии) → apt = 1, apartments = 1 (`kvartiry`, при записи ответа и у потребителя).
+Мерка: `--versiya`; отказы подряд — счётчик, стоп на `--stop-otkazov` (3).
 Платно (Gemini flash через шлюз, ≈ $0,003 за лист; ключ берёт `llm_gateway`, сам ключ здесь не читается). Потолок `--cap` на весь запуск;
 уже лежащий ответ не перезапрашивается.
 
@@ -25,7 +32,6 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSIYA = 'labels7-try'                                              # версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`); T-try-ne-plan: + проверка «план ли это»
 FAIL = 'labels6-try'                                                 # имя ФАЙЛОВ (labels6-try.json, raw-T-…, ledger-…) и шага трейса (promptId) — прежнее, потребители не трогаются
 MODEL = 'google/gemini-3.8-flash'                                    # как у labels5
 PRICE_IN, PRICE_OUT = 0.75e-6, 3.75e-6
@@ -88,7 +94,76 @@ FORMAT_PLANA = (
     "\"kind\": one of floor_plan, photo_of_floor_plan, screenshot_with_floor_plan, render_3d, screenshot, room_photo, document, map, "
     "site_plan, building_floor, other; \"what\": what the image shows, at most 8 words, in Russian.")
 
-PROMPT = PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + FORMAT_PLANA
+# ответ советника 98 § 3.2 — текст ДОСЛОВНО: заменяет FORMAT_PLANA в labels8-try (два ключа: unlabeled у комнаты, ceiling_height_text)
+FORMAT_PLANA2 = (
+    " ANSWER FORMAT ADDITION: the JSON starts with three more keys before \"rooms\": \"plan\": \"yes\" | \"no\" | \"unsure\"; "
+    "\"kind\": one of floor_plan, photo_of_floor_plan, screenshot_with_floor_plan, render_3d, screenshot, room_photo, document, map, "
+    "site_plan, building_floor, other; \"what\": what the image shows, at most 8 words, in Russian. "
+    "Every room in \"rooms\" also has \"unlabeled\": true | false. After \"totals\" add \"ceiling_height_text\": the printed ceiling height "
+    "copied as printed (example 'H=2,55'), or null if it is not printed.")
+
+# ответ советника 98б § «Gemini» — FORMAT_PLANA3 = FORMAT_PLANA2 + в конце (ДОСЛОВНО)
+FORMAT_PLANA3 = FORMAT_PLANA2 + (
+    " Every room also has \"apt\": int (1 when there is one apartment). After \"ceiling_height_text\" add \"apartments\": int, "
+    "the number of complete apartments drawn (1 when one apartment or one is highlighted).")
+
+# «как читать российские планы» — файлы советника слово в слово (одна строка); md5 сверяется при сборке задания: файл поправили — задание не собирается
+PRAVILA_DIR = os.path.join(HERE, 'labels_try')
+PRAVILA_FAJLY = {
+    'labels7': ('PRAVILA-labels7.txt', 'e61ceea196761225fa12ccb8f32cdc5d'),     # ответ 98 § 3.2 (`common-sovetnik/v98/PRAVILA-labels7.txt`)
+    'labels8b': ('PRAVILA-labels8b.txt', 'd1850e4669fd51b42e270c31845543bb'),   # ответ 98б: несколько целых квартир — все, "apt"/"apartments"
+}
+
+
+def pravila_rf(kod: str) -> str:
+    """Текст правил из файла (md5 — как у советника) → ' ' + текст одной строкой: стоит после PROMPT_LABELS5 (тот кончается «}]}» без пробела)."""
+    f, md5 = PRAVILA_FAJLY[kod]
+    b = open(os.path.join(PRAVILA_DIR, f), 'rb').read()
+    if hashlib.md5(b).hexdigest() != md5:
+        raise ValueError('задание %s: md5 файла %s не %s — текст советника изменён' % (kod, f, md5[:8]))
+    return ' ' + b.decode('utf-8').strip()
+
+
+ZADANIYA = {                                                         # версия → сборка задания (файлы правил читаются только у выбранной)
+    'labels7-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + FORMAT_PLANA,
+    'labels8-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + pravila_rf('labels7') + FORMAT_PLANA2,
+    'labels8b-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + pravila_rf('labels8b') + FORMAT_PLANA3,
+}
+# версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). ← ВЫКАТ labels8b = эта строка 'labels8b-try' (после мерки, словом директора); откат — обратно
+VERSIYA = 'labels7-try'
+
+
+def zadanie(versiya: str | None = None) -> str:
+    return ZADANIYA[versiya or VERSIYA]()
+
+
+PROMPT = zadanie(VERSIYA)
+APT_MAX = 20                                                         # больше квартир на листе — не число квартир (мусор ответа)
+
+
+def _cel(v):
+    """Целое 1…APT_MAX (int или float без дробной части; bool — нет) или None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float('inf'), float('-inf')) or v != int(v):
+        return None
+    v = int(v)
+    return v if 1 <= v <= APT_MAX else None
+
+
+def kvartiry(d):
+    """Ответ читателя → копия с "apt" у каждой комнаты и "apartments" (ответ 98б): нет ключа или мусор → 1; квартир не меньше наибольшего apt
+    (модель назвала apt 2, а apartments 1 — квартир 2). Не dict — как есть; вход не меняется."""
+    if not isinstance(d, dict):
+        return d
+    d = dict(d)
+    rooms = []
+    for r in d.get('rooms') if isinstance(d.get('rooms'), list) else []:
+        if isinstance(r, dict):
+            r = dict(r, apt=_cel(r.get('apt')) or 1)
+        rooms.append(r)
+    if 'rooms' in d:
+        d['rooms'] = rooms
+    d['apartments'] = max([_cel(d.get('apartments')) or 1] + [r['apt'] for r in rooms if isinstance(r, dict)])
+    return d
 
 
 def utc_iso() -> str:
@@ -130,8 +205,11 @@ def parse(raw: str):
     return d if isinstance(d, dict) else None
 
 
-def read_one(sid, plans, out, chat=None) -> dict:
-    """Один вызов читателя по листу → запись журнала {'id','usd','json_ok',…}; ответ — <out>/<id>/labels6-try.json."""
+def read_one(sid, plans, out, chat=None, versiya: str | None = None) -> dict:
+    """Один вызов читателя по листу → запись журнала {'id','usd','json_ok',…}; ответ — <out>/<id>/labels6-try.json (с "apt"/"apartments", `kvartiry`;
+    сырой ответ — raw-T-…). `versiya` — версия задания (мерка), по умолчанию VERSIYA."""
+    versiya = versiya or VERSIYA
+    PROMPT = zadanie(versiya)  # noqa: N806 — то же имя, что у модуля: текст задания этого вызова
     img = sheet_path(plans, sid)
     data, _wh = jpeg(img)
     if chat is None:
@@ -145,7 +223,7 @@ def read_one(sid, plans, out, chat=None) -> dict:
     os.makedirs(d, exist_ok=True)
     params = {'temperature': 0, 'max_tokens': MAX_TOK, 'reasoning_effort': 'low'}
     # шаг трейсинга /try (владелец TG 2011): поля generation_steps, картинка — путём и sha256 (base64 в лог не идёт)
-    shag = {'stepName': 'try_labels6', 'kind': 'vision', 'provider': 'vercel-gateway', 'model': MODEL, 'promptId': FAIL, 'promptVersion': VERSIYA,
+    shag = {'stepName': 'try_labels6', 'kind': 'vision', 'provider': 'vercel-gateway', 'model': MODEL, 'promptId': FAIL, 'promptVersion': versiya,
             'promptText': PROMPT, 'params': params,
             'inputText': json.dumps({'list': sid, 'kartinka': str(img), 'sha256': hashlib.sha256(data).hexdigest(), 'bajt': len(data)}, ensure_ascii=False),
             'startedAt': utc_iso()}
@@ -169,9 +247,9 @@ def read_one(sid, plans, out, chat=None) -> dict:
                                                       'finishedAt': utc_iso()}, ensure_ascii=False) + '\n')
     if j is not None:
         tmp = os.path.join(d, '.%s.json.tmp' % FAIL)
-        json.dump(j, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        json.dump(kvartiry(j), open(tmp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
         os.replace(tmp, os.path.join(d, '%s.json' % FAIL))
-    rec = {'id': sid, 'versiya': VERSIYA, 'finish': ch.get('finish_reason'), 'sec': round(time.time() - t0, 1), 'usd': usd, 'json_ok': j is not None,
+    rec = {'id': sid, 'versiya': versiya, 'finish': ch.get('finish_reason'), 'sec': round(time.time() - t0, 1), 'usd': usd, 'json_ok': j is not None,
            'at': time.strftime('%H:%M:%S')}
     open(os.path.join(d, 'calls.jsonl'), 'a', encoding='utf-8').write(json.dumps(rec, ensure_ascii=False) + '\n')
     open(os.path.join(out, 'ledger-%s.jsonl' % FAIL), 'a', encoding='utf-8').write(json.dumps(rec, ensure_ascii=False) + '\n')
@@ -184,12 +262,19 @@ def main(argv=None, chat=None) -> int:
     ap.add_argument('--plans', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--dry', action='store_true')
+    ap.add_argument('--versiya', default=VERSIYA, choices=sorted(ZADANIYA), help='версия задания (мерка); по умолчанию — VERSIYA')
+    ap.add_argument('--stop-otkazov', type=int, default=3, help='стоп после стольких отказов ПОДРЯД (сбой вызова или ответ не JSON)')
     ap.add_argument('ids', nargs='+')
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
+    zadanie(a.versiya)                                                  # задание собирается до первого платного вызова (md5 файлов правил)
     run_usd = 0.0
     worst = 3000 * PRICE_IN + MAX_TOK * PRICE_OUT                       # худший случай одного вызова
+    otkazov = otkazov_vsego = 0
     for sid in a.ids:
+        if otkazov >= a.stop_otkazov:
+            print('СТОП: %d отказов подряд — дальше не зову' % otkazov)
+            break
         if os.path.exists(os.path.join(a.out, sid, '%s.json' % FAIL)):
             print(sid, 'уже есть — пропуск')
             continue
@@ -202,10 +287,18 @@ def main(argv=None, chat=None) -> int:
         if a.dry:
             print(sid, 'сухо: худший случай $%.3f' % worst)
             continue
-        rec = read_one(sid, a.plans, a.out, chat)
+        try:
+            rec = read_one(sid, a.plans, a.out, chat, a.versiya)
+        except Exception as e:  # noqa: BLE001 — сбой вызова = отказ (шаг с ошибкой уже в трейсе); счётчик подряд решает, идти ли дальше
+            otkazov += 1
+            otkazov_vsego += 1
+            print(sid, 'ОТКАЗ %s: %s' % (type(e).__name__, str(e)[:200]), '| подряд %d' % otkazov, flush=True)
+            continue
         run_usd += rec['usd']
+        otkazov = 0 if rec['json_ok'] else otkazov + 1
+        otkazov_vsego += 0 if rec['json_ok'] else 1
         print(sid, json.dumps(rec, ensure_ascii=False), '| запуск $%.4f' % run_usd, flush=True)
-    print('РАСХОД запуска $%.4f из $%s (%s)' % (run_usd, a.cap, VERSIYA))
+    print('РАСХОД запуска $%.4f из $%s (%s), отказов %d' % (run_usd, a.cap, a.versiya, otkazov_vsego))
     return 0
 
 

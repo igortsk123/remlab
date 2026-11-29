@@ -395,6 +395,12 @@ def sverka_doc(tab: dict, R: dict | None = None) -> dict:
     np_ = (tab or {}).get('ne_plan') or {}
     if np_.get('otkaz'):                                        # T-try-ne-plan: экран отказа вместо таблицы («Загрузить другой» / «Всё равно попробовать» = то же «Далее»)
         doc['refusal'] = {'put': str(np_.get('put') or '')}
+    if tab and isinstance(tab.get('apartments'), int):          # T-gemini-labels8b: число квартир на листе и квартира строки (слова «несколько квартир» — у страницы)
+        doc['apartments'] = tab['apartments']
+        apt = {s.get('nomer'): s.get('apt') for s in tab.get('stroki') or [] if isinstance(s, dict)}
+        for r in doc.get('rows') or []:
+            if isinstance(apt.get(r.get('n')), int):
+                r['apt'] = apt[r['n']]
     return doc
 
 
@@ -443,6 +449,7 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
                    chitatel=vhod.get('chitatel'),
                    person_parsed=vhod.get('pp'), edits=None)
     tab.update(vhod.get('npl') or {})                           # T-try-ne-plan: решение «не план» не теряется при пересборке (экран отказа остаётся)
+    kvartiry_v_tablicu(tab, vhod['src'])                        # T-gemini-labels8b: квартиры — как в первой сборке
     tab['sverka'] = 'gotovo' if lines is not None else 'sboj'
     doc = sverka_doc(tab)
     try:
@@ -468,6 +475,42 @@ LABELS6 = 'reader_labels6_try.py'                               # читател
 
 def labels6_dir(ctx) -> Path:
     return Path(ctx.run) / 'vlm6'                               # своя папка: calls.jsonl labels5 (labels5_usd) не смешивается
+
+
+def kvartiry_v_tablicu(tab: dict | None, src: dict | None) -> dict | None:
+    """T-gemini-labels8b (ответ 98б): "apt"/"apartments" ответа Gemini → `komnaty.json`: `apartments` (сколько целых квартир на листе) и у строки
+    `apt` — квартира её комнаты листа (по точке `pt`, она переходит в строку из ответа). Старый ответ без ключей → apartments 1, apt 1;
+    строка без точки листа (из слов человека) — apt None. Какую квартиру показать — решает таблица (`komnaty_tablica`, рабочий rab-18)."""
+    import reader_labels6_try as L6
+    if not isinstance(tab, dict):
+        return tab
+    k = L6.kvartiry(src if isinstance(src, dict) else {'rooms': []})
+    po_pt = {}
+    for r in k.get('rooms') or []:
+        pt = r.get('pt') if isinstance(r, dict) else None
+        if isinstance(pt, list) and len(pt) == 2 and all(isinstance(x, (int, float)) for x in pt):
+            po_pt.setdefault((float(pt[0]), float(pt[1])), r['apt'])
+    tab['apartments'] = k['apartments']
+    for s in tab.get('stroki') or []:
+        pt = s.get('pt') if isinstance(s, dict) else None
+        if isinstance(s, dict):
+            s['apt'] = (po_pt.get((float(pt[0]), float(pt[1])), 1) if isinstance(pt, list) and len(pt) == 2
+                        and all(isinstance(x, (int, float)) for x in pt) else None)
+    return tab
+
+
+def gemini_podpisi(ctx) -> str:
+    """Подписи листа по ответу Gemini одной строкой: имена помещений (всех квартир) и итоги (подпись и число) — для слов о двух уровнях
+    на листе (`plan_pravila.dva_urovnya_na_liste`, совет 102 (а)). Нет ответа — пусто."""
+    try:
+        d = json.loads((labels6_dir(ctx) / ctx.sid / 'labels6-try.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return ''
+    if not isinstance(d, dict):
+        return ''
+    out = [r.get('name') for r in d.get('rooms') or [] if isinstance(r, dict)]
+    out += [t.get(k) for t in d.get('totals') or [] if isinstance(t, dict) for k in ('label', 'text')]
+    return '\n'.join(x for x in out if isinstance(x, str) and x.strip())
 
 
 def _komnaty_labels6(ctx) -> dict | None:
@@ -623,6 +666,7 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
         tab = KT.build(src, lines, person_text=slova_cheloveka(ctx), listing_text=getattr(ctx, 'sajt_text', '') or '', chitatel=chit,
                        person_parsed=pp, edits=edits)
         tab.update(npl)                                          # T-try-ne-plan: chitatel_plan (plan/kind/what) и ne_plan (отказ, путь, журнал расхождений) — в komnaty.json
+        kvartiry_v_tablicu(tab, src)                             # T-gemini-labels8b: apartments и apt строк (старый ответ → 1)
         if sverka:
             tab['sverka'] = sverka
         if ocr == 'fon':                                         # вход фоновой сверки (та же сборка, только со строками OCR) — пишет run_job ПОСЛЕ экрана
@@ -941,7 +985,7 @@ def plan_po_pravilam(ctx, col: dict) -> float | None:
         pc = Path(col['plan'])
         plan = json.loads(pc.read_text(encoding='utf-8'))
         tekst = '\n'.join(x for x in (slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or '', getattr(ctx, 'obyavlenie', '') or '') if x)
-        plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx))
+        plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx), podpisi=gemini_podpisi(ctx))   # слова о двух уровнях на листе
         for n in notes:
             log(f'правила плана: {n}')
         if plan2 is not plan:

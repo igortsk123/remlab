@@ -1,0 +1,234 @@
+"""T-gemini-labels8b (ответы советника 98 § 3.2 и 98б, ADR-0508; совет 102 «мелочи» (а)/(б)).
+Версии задания Gemini листа /try — одной строкой (labels7-try по умолчанию, labels8-try = PRAVILA-labels7 + FORMAT_PLANA2, labels8b-try =
+PRAVILA-labels8b + FORMAT_PLANA3), файлы правил с md5; "apt"/"apartments" (старый ответ → 1) до komnaty.json и документа Э2; счётчик отказов подряд;
+слова «антресоль / второй свет / 2 уровень» НА ЛИСТЕ — в правило лестницы; высота с листа от Gemini. Сети и моделей нет."""
+import hashlib
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plan_pravila as PP  # noqa: E402
+import reader_labels6_try as L6  # noqa: E402
+import test_plan_pravila as TPP  # noqa: E402  — сквозной прогон задания с подменой агента
+import try_etazhi as te  # noqa: E402
+
+sheet = TPP.sheet                                                   # фикстура листа
+
+
+# ── версии задания ──────────────────────────────────────────────────────────────────────────────────────────
+
+def test_po_umolchaniyu_prezhnee_zadanie():
+    assert L6.VERSIYA == 'labels7-try' and L6.PROMPT == L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA
+    assert L6.zadanie() == L6.PROMPT and sorted(L6.ZADANIYA) == ['labels7-try', 'labels8-try', 'labels8b-try']
+
+
+def test_fajly_pravil_kak_u_sovetnika():
+    for kod, (f, md5) in L6.PRAVILA_FAJLY.items():
+        b = (Path(L6.PRAVILA_DIR) / f).read_bytes()
+        assert hashlib.md5(b).hexdigest() == md5, kod
+        assert b.decode('utf-8').startswith('HOW RUSSIAN PLANS ARE LABELLED') and b.count(b'\n') <= 1, kod     # одна строка
+
+
+def test_sostav_labels8_i_labels8b():
+    base = L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5
+    z8, z8b = L6.zadanie('labels8-try'), L6.zadanie('labels8b-try')
+    assert z8 == base + L6.pravila_rf('labels7') + L6.FORMAT_PLANA2 and z8b == base + L6.pravila_rf('labels8b') + L6.FORMAT_PLANA3
+    assert '}]} HOW RUSSIAN PLANS' in z8 and z8.endswith('or null if it is not printed.')
+    assert 'read the largest complete one' in z8 and '"apt"' not in z8                               # v7: выбирает сама, ключей квартир нет
+    assert 'do not choose one: read the rooms of all complete apartments' in z8b and 'read the largest complete one' not in z8b
+    assert L6.FORMAT_PLANA3.startswith(L6.FORMAT_PLANA2) and z8b.endswith('(1 when one apartment or one is highlighted).')
+    for k in ('"unlabeled"', '"ceiling_height_text"'):
+        assert k in L6.FORMAT_PLANA2 and k not in L6.FORMAT_PLANA
+
+
+def test_minus_fajl_pravil_izmenen_zadanie_ne_sobiraetsya(tmp_path, monkeypatch):
+    (tmp_path / 'PRAVILA-labels8b.txt').write_bytes((Path(L6.PRAVILA_DIR) / 'PRAVILA-labels8b.txt').read_bytes() + b' ')
+    monkeypatch.setattr(L6, 'PRAVILA_DIR', str(tmp_path))
+    with pytest.raises(ValueError, match='md5'):
+        L6.zadanie('labels8b-try')
+    assert L6.zadanie('labels7-try') == L6.PROMPT                                                 # прежнее задание файлов не читает
+
+
+# ── квартиры в ответе ───────────────────────────────────────────────────────────────────────────────────────
+
+def test_staryj_otvet_bez_klyuchej_odna_kvartira():
+    d = {'rooms': [{'name': 'Кухня', 'pt': [1, 1]}, {'name': None, 'pt': [5, 5]}], 'dims': [], 'totals': []}
+    k = L6.kvartiry(d)
+    assert k['apartments'] == 1 and [r['apt'] for r in k['rooms']] == [1, 1] and 'apt' not in d['rooms'][0]   # вход не тронут
+    assert L6.kvartiry({'plan': 'no', 'rooms': [], 'dims': [], 'totals': []})['apartments'] == 1
+    assert L6.kvartiry(None) is None and L6.kvartiry([1]) == [1]
+
+
+def test_dve_kvartiry_i_musor():
+    k = L6.kvartiry({'rooms': [{'apt': 1}, {'apt': 2.0}, {'apt': 'x'}, {'apt': True}, {'apt': 0}, {'apt': 99}, 'мусор'], 'apartments': 2})
+    assert [r['apt'] if isinstance(r, dict) else r for r in k['rooms']] == [1, 2, 1, 1, 1, 1, 'мусор'] and k['apartments'] == 2
+    assert L6.kvartiry({'rooms': [{'apt': 3}], 'apartments': 1})['apartments'] == 3                 # apt 3 при «1 квартира» — квартир 3
+    assert L6.kvartiry({'rooms': [], 'apartments': float('inf')})['apartments'] == 1
+    assert L6.kvartiry({'rooms': [], 'apartments': 2})['apartments'] == 2                            # число квартир модели без комнат — как есть
+
+
+# ── читатель: версия, файл ответа, счётчик отказов ──────────────────────────────────────────────────────────
+
+def _list(tmp_path, *ids):
+    from PIL import Image
+    for i in ids:
+        (tmp_path / 'p' / i).mkdir(parents=True)
+        Image.new('RGB', (40, 30), 'white').save(tmp_path / 'p' / i / 'plan.png')
+    return tmp_path / 'p'
+
+
+def test_chitatel_labels8b_versiya_v_trasse_i_kvartiry_v_fajle(tmp_path):
+    plans, asked = _list(tmp_path, 'a-1'), []
+    otvet = {'plan': 'yes', 'kind': 'floor_plan', 'what': 'два плана', 'rooms': [{'name': '1', 'pt': [1, 1], 'apt': 1}, {'name': '1', 'pt': [9, 9], 'apt': 2}],
+             'dims': [], 'totals': [], 'ceiling_height_text': 'H=2,70', 'apartments': 2}
+
+    def chat(model, msg, **kw):
+        asked.append(msg[0]['content'][0]['text'])
+        return {'choices': [{'message': {'content': json.dumps(otvet)}, 'finish_reason': 'stop'}], 'usage': {'cost': 0.004}}
+    out = tmp_path / 'o'
+    assert L6.main(['--cap', '0.30', '--versiya', 'labels8b-try', '--plans', str(plans), '--out', str(out), 'a-1'], chat=chat) == 0
+    assert asked == [L6.zadanie('labels8b-try')]
+    j = json.loads((out / 'a-1' / 'labels6-try.json').read_text(encoding='utf-8'))
+    assert j['apartments'] == 2 and [r['apt'] for r in j['rooms']] == [1, 2] and j['ceiling_height_text'] == 'H=2,70'
+    s = json.loads((out / 'a-1' / 'trace-try.jsonl').read_text(encoding='utf-8'))
+    assert s['promptVersion'] == 'labels8b-try' and s['promptText'] == L6.zadanie('labels8b-try')
+    assert json.loads((out / 'a-1' / 'calls.jsonl').read_text(encoding='utf-8'))['versiya'] == 'labels8b-try'
+
+
+def test_chitatel_staryj_otvet_v_fajle_s_odnoj_kvartiroj(tmp_path):
+    plans = _list(tmp_path, 'a-1')
+
+    def chat(model, msg, **kw):
+        return {'choices': [{'message': {'content': json.dumps({'rooms': [{'name': 'Кухня', 'pt': [1, 1]}], 'dims': [], 'totals': []})},
+                             'finish_reason': 'stop'}], 'usage': {'cost': 0.003}}
+    assert L6.main(['--cap', '0.30', '--plans', str(plans), '--out', str(tmp_path / 'o'), 'a-1'], chat=chat) == 0
+    j = json.loads((tmp_path / 'o' / 'a-1' / 'labels6-try.json').read_text(encoding='utf-8'))
+    assert j['apartments'] == 1 and j['rooms'][0]['apt'] == 1
+    assert json.loads((tmp_path / 'o' / 'a-1' / 'raw-T-labels6-try.txt').read_text(encoding='utf-8')) == {
+        'rooms': [{'name': 'Кухня', 'pt': [1, 1]}], 'dims': [], 'totals': []}                       # сырой ответ — как прислала модель
+
+
+def test_minus_tri_otkaza_podryad_stop(tmp_path, capsys):
+    plans, calls = _list(tmp_path, 'a-1', 'a-2', 'a-3', 'a-4', 'a-5'), []
+
+    def chat(model, msg, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            return {'choices': [{'message': {'content': 'не JSON'}, 'finish_reason': 'stop'}], 'usage': {'cost': 0.001}}
+        raise TimeoutError('шлюз молчит')
+    assert L6.main(['--cap', '0.30', '--plans', str(plans), '--out', str(tmp_path / 'o'), 'a-1', 'a-2', 'a-3', 'a-4', 'a-5'], chat=chat) == 0
+    out = capsys.readouterr().out
+    assert len(calls) == 3 and 'СТОП: 3 отказов подряд' in out and 'отказов 3' in out
+
+
+def test_otkazy_ne_podryad_ne_stop(tmp_path):
+    plans, calls = _list(tmp_path, 'a-1', 'a-2', 'a-3', 'a-4'), []
+    ok = {'rooms': [], 'dims': [], 'totals': []}
+
+    def chat(model, msg, **kw):
+        calls.append(1)
+        c = 'не JSON' if len(calls) in (1, 2, 4) else json.dumps(ok)
+        return {'choices': [{'message': {'content': c}, 'finish_reason': 'stop'}], 'usage': {'cost': 0.001}}
+    L6.main(['--cap', '0.30', '--plans', str(plans), '--out', str(tmp_path / 'o'), 'a-1', 'a-2', 'a-3', 'a-4'], chat=chat)
+    assert len(calls) == 4
+
+
+# ── komnaty.json и документ Э2 ──────────────────────────────────────────────────────────────────────────────
+
+def test_kvartiry_v_tablicu_i_v_dokument():
+    src = {'rooms': [{'name': 'Кухня', 'pt': [100, 200], 'apt': 1}, {'name': 'Кухня', 'pt': [700, 200], 'apt': 2}], 'apartments': 2}
+    tab = {'stroki': [{'nomer': 0, 'pt': [100, 200]}, {'nomer': 1, 'pt': [700, 200]}, {'nomer': 2, 'pt': None}]}
+    te.kvartiry_v_tablicu(tab, src)
+    assert tab['apartments'] == 2 and [s['apt'] for s in tab['stroki']] == [1, 2, None]
+    doc = {'rows': [{'n': 0}, {'n': 1}, {'n': 2}]}
+    import komnaty_tablica as KT
+    real = KT.ekran
+    try:
+        KT.ekran = lambda t, R: json.loads(json.dumps(doc))
+        d = te.sverka_doc(tab, {})
+    finally:
+        KT.ekran = real
+    assert d['apartments'] == 2 and [r.get('apt') for r in d['rows']] == [1, 2, None]
+
+
+def test_kvartiry_staryj_otvet_i_labels5():
+    tab = {'stroki': [{'nomer': 0, 'pt': [1, 1]}]}
+    assert te.kvartiry_v_tablicu(tab, {'rooms': [{'name': 'Кухня', 'pt': [1, 1]}]})['apartments'] == 1 and tab['stroki'][0]['apt'] == 1
+    assert te.kvartiry_v_tablicu({'stroki': []}, None)['apartments'] == 1                         # читателя нет — одна квартира
+    assert te.kvartiry_v_tablicu(None, {}) is None
+
+
+def test_skvoznoj_komnaty_json_s_kvartirami(tmp_path, sheet, monkeypatch):
+    """Задание /try целиком: ответ Gemini с двумя квартирами → komnaty.json (apartments, apt строк) → документ Э2 (apartments, apt строк)."""
+    l6 = {'plan': 'yes', 'kind': 'floor_plan', 'what': 'два плана', 'rooms': [
+        {'name': 'Кухня', 'area_text': '9,8', 'area_m2': 9.8, 'pt': [200, 300], 'type': 'kitchen', 'unsure': False, 'apt': 1},
+        {'name': 'Комната', 'area_text': '17,5', 'area_m2': 17.5, 'pt': [700, 300], 'type': 'living', 'unsure': False, 'apt': 2}],
+        'dims': [], 'totals': [], 'apartments': 2}
+    fc = TPP.T.fake_chain
+    monkeypatch.setattr(TPP.T, 'fake_chain', lambda *a, **kw: {**fc(*a, **kw), 'labels6': lambda ctx: l6})   # читатель листа — подменой цепочки
+    TPP._run(tmp_path, sheet, monkeypatch, TPP.T.PLAN)
+    W = next(Path(tmp_path).rglob('komnaty.json')).parent
+    kom = json.loads((W / 'komnaty.json').read_text(encoding='utf-8'))
+    assert kom['apartments'] == 2 and sorted(s['apt'] for s in kom['stroki'] if s.get('pt')) == [1, 2]
+    ekr = te.sverka_doc(kom)                                                        # настоящий KT.ekran (файл экрана пишет фаза komnaty)
+    assert ekr['apartments'] == 2 and sorted(r['apt'] for r in ekr['rows'] if 'apt' in r) == [1, 2]
+
+
+# ── слова о двух уровнях на листе и высота от Gemini (совет 102 (а)/(б)) ──────────────────────────────────────
+
+def plan1(stairs=1):
+    return TPP.plan(TPP.lv('L0', stairs=stairs))
+
+
+@pytest.mark.parametrize('podpisi', ['Антресоль\n5,50', 'второй свет', 'ВТОРОЙ  СВЕТ', '2 уровень', '2-й уровень', 'Уровень 2', 'второй уровень',
+                                     'План 2 уровня', 'двухуровневая квартира'])
+def test_slova_na_liste_lestnica_ostaetsya(podpisi):
+    p = plan1()
+    p2, n = PP.bez_lestnic(p, '', podpisi)
+    assert p2 is p and n and 'на листе' in n
+
+
+@pytest.mark.parametrize('podpisi', ['', None, 'Кухня\nКомната\n2 этаж', 'План 4 этажа', 'Двухуровневый потолок', 'уровень 25', 'Холл 2,30'])
+def test_minus_bez_slov_na_liste_lestnica_ubrana(podpisi):
+    p2, n = PP.bez_lestnic(plan1(), '', podpisi)
+    assert p2['levels'][0]['stairs'] == [] and n and 'на листе' not in n
+
+
+def test_slova_na_liste_bez_lestnicy_zametki_net():
+    p = plan1(stairs=0)
+    assert PP.bez_lestnic(p, '', 'антресоль') == (p, None)
+
+
+def test_gemini_podpisi_iz_otveta(tmp_path):
+    ctx = SimpleNamespace(run=str(tmp_path), sid='a-1')
+    assert te.gemini_podpisi(ctx) == ''
+    d = tmp_path / 'vlm6' / 'a-1'
+    d.mkdir(parents=True)
+    (d / 'labels6-try.json').write_text(json.dumps({'rooms': [{'name': 'Холл'}, {'name': None}, {'name': 'антресоль'}, 'x'],
+                                                    'totals': [{'label': '2 уровень', 'text': '23,9'}]}, ensure_ascii=False), encoding='utf-8')
+    assert te.gemini_podpisi(ctx) == 'Холл\nантресоль\n2 уровень\n23,9'
+    (d / 'labels6-try.json').write_text('[1]', encoding='utf-8')
+    assert te.gemini_podpisi(ctx) == ''
+
+
+def test_skvoznoj_antresol_na_liste_i_vysota_gemini(tmp_path, sheet, monkeypatch):
+    """Задание /try: план одного уровня с лестницей, на листе «антресоль» → лестница осталась; высоты у Opus нет → «h=2,73» Gemini в 3D."""
+    monkeypatch.setattr(te, 'gemini_podpisi', lambda ctx: 'Холл\nантресоль')
+    monkeypatch.setattr(te, 'gemini_potolok', lambda ctx: 'h=2,73')
+    p = TPP.with_level(stairs=[{'id': 's1', 'from': [0, 0], 'to': [0, 3], 'width': 1, 'steps': 14}])
+    res, pc, _ = TPP._run(tmp_path, sheet, monkeypatch, p)
+    assert len(pc['levels'][0]['stairs']) == 1 and res['ceilingCm'] == 273.0
+
+
+def test_minus_skvoznoj_bez_slov_lestnica_ubrana(tmp_path, sheet, monkeypatch):
+    monkeypatch.setattr(te, 'gemini_podpisi', lambda ctx: 'Холл\nКухня')
+    p = TPP.with_level(stairs=[{'id': 's1', 'from': [0, 0], 'to': [0, 3], 'width': 1, 'steps': 14}])
+    _res, pc, _ = TPP._run(tmp_path, sheet, monkeypatch, p)
+    assert pc['levels'][0]['stairs'] == []

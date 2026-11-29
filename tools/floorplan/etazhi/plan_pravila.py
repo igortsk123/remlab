@@ -10,6 +10,9 @@
 2. Лестница. Один план квартиры — этаж многоквартирного дома: лестница на нём — подъезд. План, где комнаты есть только на одном уровне,
    и слова человека / объявление без «двухуровневая / двухэтажная / 2 уровня» → лестницы и уровни без комнат из плана убираем
    (остаётся уровень с комнатами), заметка — в журнал задания. Комнаты на двух уровнях или слова «двухуровневая» — без изменений.
+   Слова, НАПЕЧАТАННЫЕ НА ЛИСТЕ (подписи Gemini: имена помещений и итоги; совет 102 п. «мелочи» (а), T-gemini-labels8b), — тоже: те же слова
+   и ещё «антресоль», «второй свет», «2 уровень / уровень 2 / второй уровень» (`dva_urovnya_na_liste`). Ошибка в эту сторону безвредна:
+   лестница остаётся, как было до правила.
 
 Модуль чистый: без зависимостей и без файлов; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
 Тест — tests/floorplan/test_plan_pravila.py (CI, job planner)."""
@@ -25,6 +28,9 @@ UNIT_M = {'m': 1.0, 'cm': 0.01, 'mm': 0.001}
 DVA_UROVNYA = re.compile(r'двух\s*-?\s*уровн|(?<!\d)2\s*-?\s*(?:х\s*)?уровн|двух\s*-?\s*этажн|(?<!\d)2\s*-?\s*(?:х\s*)?этажн|'
                          r'\bв\s+(?:два|2)\s+(?:уровня|этажа)\b|\btwo[\s-]+(?:level|stor(?:e)?y)|\bduplex\b|\bmaisonette\b|\bsplit[\s-]+level', re.I)
 NE_UROVNI = re.compile(r'^\w*\s+(?:натяжн\w*\s+)?потол', re.I)          # сразу после совпадения: «…уровневые (натяжные) потолки»
+# Только для подписей НА ЛИСТЕ: помещение «Антресоль», зона «Второй свет», «1 уровень / 2-й уровень / уровень 2 / второй уровень».
+# «2 этаж» на листе — номер этажа дома, не уровень квартиры (не здесь и не в DVA_UROVNYA).
+NA_LISTE = re.compile(r'антресол|втор\w*\s+свет|(?<!\d)[12]\s*-?\s*(?:[йо]\s*)?уровен|уровень\s*[12](?!\d)|(?:перв|втор)\w*\s+уровен', re.I)
 CHISLO = re.compile(r'(\d+(?:[.,]\d+)?)')
 
 
@@ -73,12 +79,29 @@ def dva_urovnya_v_tekste(tekst) -> bool:
     return any(not NE_UROVNI.match(t[m.end():]) for m in DVA_UROVNYA.finditer(t))
 
 
-def bez_lestnic(plan, tekst) -> tuple[dict, str | None]:
-    """Одноуровневый план без слов «двухуровневая» → копия плана без лестниц и уровней без комнат + заметка; иначе (тот же план, None)."""
+def dva_urovnya_na_liste(podpisi) -> str | None:
+    """Подписи листа (Gemini) говорят о двух уровнях → найденное слово (для журнала), иначе None."""
+    t = podpisi or ''
+    m = NA_LISTE.search(t)
+    if m:
+        return m.group(0)
+    for m in DVA_UROVNYA.finditer(t):
+        if not NE_UROVNI.match(t[m.end():]):
+            return m.group(0)
+    return None
+
+
+def bez_lestnic(plan, tekst, podpisi=None) -> tuple[dict, str | None]:
+    """Одноуровневый план без слов «двухуровневая» (в словах человека и объявлении — `tekst`, на листе — `podpisi`) → копия плана без лестниц
+    и уровней без комнат + заметка; иначе тот же план и None (слова листа при лестнице на плане — заметка, почему лестница осталась)."""
     lvs = plan.get('levels') or []
     s_k = urovni_s_komnatami(plan)
     if not lvs or len(s_k) > 1 or dva_urovnya_v_tekste(tekst):
         return plan, None
+    slovo = dva_urovnya_na_liste(podpisi)
+    if slovo:
+        est = sum(len(lv.get('stairs') or []) for lv in lvs) or len(lvs) > 1
+        return plan, (f'на листе «{slovo}» — план двух уровней, лестницы и уровни не трогаю' if est else None)
     keep = s_k[0] if s_k else lvs[0]
     n_st = sum(len(lv.get('stairs') or []) for lv in lvs)
     lishnie = len(lvs) - 1
@@ -111,11 +134,12 @@ def s_vysotoj(plan, h_m) -> dict:
     return p2
 
 
-def primenit(plan, tekst='', h_teksta=None, gemini=None) -> tuple[dict, float | None, str, list]:
+def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None) -> tuple[dict, float | None, str, list]:
     """Оба правила → (план для 3D, высота м или None, откуда высота, заметки для журнала).
-    tekst — слова человека + объявление; h_teksta — `listing.ceiling_height` (прежний путь, м); gemini — «ceiling_height_text» как напечатано."""
+    tekst — слова человека + объявление; h_teksta — `listing.ceiling_height` (прежний путь, м); gemini — «ceiling_height_text» как напечатано;
+    podpisi — подписи листа (Gemini: имена помещений и итоги) одной строкой — слова о двух уровнях на листе."""
     notes = []
-    p, n = bez_lestnic(plan, tekst)
+    p, n = bez_lestnic(plan, tekst, podpisi)
     if n:
         notes.append(n)
     h_op, h_gem = vysota_plana(p), vysota_teksta(gemini)
