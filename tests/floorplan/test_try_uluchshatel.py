@@ -410,3 +410,176 @@ def test_v_fakturu_ne_pishet_po_chuzhomu_id(tmp_path):
     (d / "uluchsh.json").write_text("{}")
     U.v_fakturu(d, "../../etc", {"TRIAL_FAKTURA_DIR": str(tmp_path / "fakt")})
     assert not (tmp_path / "fakt").exists()
+
+
+# ── ворота совмещения (ответ 103 § 4) и задание A9d (ответ 106 § 2.3): синтетика, листов и агента нет ────────────────────────────────────────────
+
+def _cv():
+    cv2 = pytest.importorskip('cv2')
+    return cv2, pytest.importorskip('numpy')
+
+
+def _lines_plan(variant=0):
+    """(лист, схема): лист — серый фон 245, стены 8 точек, мелкие «подписи»; схема — те же стены чистыми линиями на белом, без подписей. variant 1 — другая планировка."""
+    cv2, np = _cv()
+    H, W = 960, 1400
+    walls = [((150, 110), (1250, 110)), ((1250, 110), (1250, 850)), ((1250, 850), (150, 850)), ((150, 850), (150, 110))]
+    inner = [((520, 110), (520, 520)), ((150, 520), (900, 520)), ((900, 110), (900, 850)), ((520, 520), (520, 850)), ((900, 600), (1250, 600))]
+    if variant == 1:
+        inner = [((400, 110), (400, 700)), ((400, 300), (1250, 300)), ((800, 300), (800, 850)), ((150, 700), (800, 700)), ((1000, 300), (1000, 600))]
+    sheet = np.full((H, W, 3), 245, np.uint8)
+    schema = np.full((H, W, 3), 255, np.uint8)
+    for p, q in walls + inner:
+        cv2.line(sheet, p, q, (30, 30, 30), 8)
+        cv2.line(schema, p, q, (0, 0, 0), 6)
+    for i, (cx, cy) in enumerate([(200, 260), (580, 260), (950, 200), (200, 680), (580, 680), (960, 700)]):
+        cv2.putText(sheet, '%.1f m2' % (10 + i * 1.7), (cx, cy), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (30, 30, 30), 2)
+    return sheet, schema
+
+
+def _save(tmp_path, name, img):
+    cv2, _ = _cv()
+    p = tmp_path / name
+    cv2.imwrite(str(p), img)
+    return p
+
+
+def _shift(img, dx, dy, deg=0.0):
+    cv2, np = _cv()
+    h, w = img.shape[:2]
+    M = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), deg, 1.0)
+    M[0, 2] += dx
+    M[1, 2] += dy
+    return cv2.warpAffine(img, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=(255, 255, 255))
+
+
+def test_sovm_ishodnik_protiv_sebya(tmp_path):
+    sheet, schema = _lines_plan()
+    r = U.sovmeshchenie(_save(tmp_path, 'l.png', sheet), _save(tmp_path, 's.png', schema))
+    assert r['legla'] is True and r['pokrytie'] >= 0.99 and r['lishnee'] <= 0.01, r
+    assert abs(r['povorot_grad']) < 0.5 and 0.99 <= r['masshtab'] <= 1.01 and r['sdvig'] < 0.005
+
+
+def test_sovm_sdvig_v_predelah_sovmeshchaetsya(tmp_path):
+    sheet, schema = _lines_plan()
+    r = U.sovmeshchenie(_save(tmp_path, 'l.png', sheet), _save(tmp_path, 's.png', _shift(schema, 20, -14, 1.0)))          # ≈ 1,7 % стороны, 1°
+    assert r['legla'] is True and r['pokrytie'] >= 0.99 and r['lishnee'] <= 0.01, r                                      # после совмещения — как исходник против себя
+    assert 0.005 < r['sdvig'] <= 0.02
+
+
+def test_sovm_sdvig_5_procentov_predel_i_bez_predela(tmp_path):
+    """5 % стороны больше предела 2 % (ответ 103 § 3): с правилами из файла — «не легла: сдвиг»; ECC при этом совмещает — с поднятым пределом числа как у исходника."""
+    sheet, schema = _lines_plan()
+    lp, sp = _save(tmp_path, 'l.png', sheet), _save(tmp_path, 's.png', _shift(schema, 70, 0))                          # 70 из 1400 = 5 %
+    r = U.sovmeshchenie(lp, sp)
+    assert r['legla'] is False and 'сдвиг' in r['prichina'], r
+    wide = {**U.pravila_sovm(), 'sdvig_max': 0.08}
+    r2 = U.sovmeshchenie(lp, sp, wide)
+    assert r2['legla'] is True and r2['pokrytie'] >= 0.99 and r2['lishnee'] <= 0.01 and 0.04 < r2['sdvig'] < 0.06, r2
+
+
+def test_sovm_povorot_bolshe_3_gradusov_ne_legla(tmp_path):
+    sheet, schema = _lines_plan()
+    r = U.sovmeshchenie(_save(tmp_path, 'l.png', sheet), _save(tmp_path, 's.png', _shift(schema, 0, 0, 7.0)))
+    assert r['legla'] is False and ('поворот' in r['prichina'] or 'схема закрывает' in r['prichina']), r
+
+
+def test_sovm_shema_drugogo_lista_otkaz(tmp_path):
+    sheet, _ = _lines_plan(0)
+    _, other = _lines_plan(1)
+    r = U.sovmeshchenie(_save(tmp_path, 'l.png', sheet), _save(tmp_path, 's.png', other))
+    assert r['legla'] is False and r['prichina'], r
+
+
+def test_sovm_vydumannye_linii_lishnee(tmp_path):
+    cv2, _ = _cv()
+    sheet, schema = _lines_plan()
+    for y in (170, 240, 330, 420, 480, 560, 640, 720, 790):                                                           # много чужих стен — нет на листе
+        cv2.line(schema, (170, y), (1230, y + 25), (0, 0, 0), 6)
+    r = U.sovmeshchenie(_save(tmp_path, 'l.png', sheet), _save(tmp_path, 's.png', schema))
+    assert r['legla'] is False and r['lishnee'] > U.pravila_sovm()['L'] and 'без чернил' in r['prichina'], r
+
+
+def test_sovm_pustaya_shema_i_net_kartinki(tmp_path):
+    cv2, np = _cv()
+    sheet, _ = _lines_plan()
+    lp = _save(tmp_path, 'l.png', sheet)
+    r = U.sovmeshchenie(lp, _save(tmp_path, 's.png', np.full(sheet.shape, 255, np.uint8)))
+    assert r['legla'] is False and 'нет линий' in r['prichina']
+    assert U.sovmeshchenie(lp, tmp_path / 'net.png')['legla'] is False
+
+
+def test_sovm_P_i_L_iz_pravil_a_ne_iz_koda(tmp_path):
+    sheet, schema = _lines_plan()
+    lp, sp = _save(tmp_path, 'l.png', sheet), _save(tmp_path, 's.png', schema)
+    base = U.pravila_sovm()
+    assert U.sovmeshchenie(lp, sp, {**base, 'P': 1.01})['legla'] is False                                              # P выше возможного — отказ только из-за правила
+    assert U.sovmeshchenie(lp, sp, {**base, 'L': -0.01})['legla'] is False
+    assert U.sovmeshchenie(lp, sp, {**base, 'P': 0.0, 'L': 1.0})['legla'] is True
+
+
+def test_sovm_pravila_v_repo_vyklyucheny_i_s_pochemu():
+    R = U.pravila_sovm()
+    assert R['enabled'] is False and U.sovm_vklyuchen(R) is False and 0 < R['P'] < 1 and 0 < R['L'] < 1
+    assert R['_why_enabled'] and R['_why_P'] and R['_why_L'] and R['_why_predely'] and R['_why_ecc']                    # каждое число — с «почему»
+    assert (R['povorot_max_grad'], R['masshtab_min'], R['masshtab_max'], R['sdvig_max'], R['ecc_shagov'], R['ecc_dopusk']) == (3.0, 0.95, 1.05, 0.02, 150, 1e-05)
+
+
+def _wall_png(sheet, wall_only=True):
+    """Вместо Chrome: схема = стены самого листа чёрным по белому (идеальная перерисовка) — для проверки включённых ворот на настоящем листе."""
+    def f(svg, W, H, out_png, tmp_root, env=None):
+        cv2, np = _cv()
+        g = cv2.cvtColor(cv2.imread(str(sheet), cv2.IMREAD_COLOR), cv2.COLOR_BGR2GRAY)
+        _, wall = U._chernila_lista(g, max(g.shape), U.pravila_sovm())
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(out_png), (255 * (1 - wall)).astype(np.uint8))
+    return f
+
+
+def test_vorota_vkl_ne_legla_fail_chertezh_chitatel_tolko_ishodnik(tmp_path, env):
+    on = {**U.pravila_sovm(), 'enabled': True}
+    rec, wd, posts = go(PLOKHOJ, tmp_path, env, Agent(), sovm=on)                                                   # fake_png — белая картинка: линий нет → не легла
+    assert rec['state'] == 'fail' and rec['why'] == 'chertezh' and rec['text'].startswith('схема не совпала с вашим планом — строим по исходнику')
+    assert rec['sovmeshchenie']['legla'] is False and 'нет линий' in rec['sovmeshchenie']['prichina']
+    assert posts[-1][:2] == ('fail', 'chertezh')
+    r = U.dlya_chteniya(wd, 0.0, now=1.0)
+    assert r['shema'] is None and r['why'] == 'chertezh' and r['zhdat'] is False                                    # читателю — только исходник
+
+
+def test_vorota_vkl_legla_ulucshenie_ok_i_chisla_v_zapisi(tmp_path, env):
+    on = {**U.pravila_sovm(), 'enabled': True}
+    rec, wd, posts = go(PLOKHOJ, tmp_path, env, Agent(), sovm=on, svg2png=_wall_png(PLOKHOJ))
+    assert rec['state'] == 'ok' and rec['sovmeshchenie']['legla'] is True and rec['sovmeshchenie']['pokrytie'] >= 0.9, rec.get('sovmeshchenie')
+    steps = [json.loads(x) for x in U.trace_file(wd, 'JOBtest_uluchsh_000001').read_text(encoding='utf-8').splitlines()]
+    assert any('sovmeshchenie' in (s.get('params') or {}) for s in steps)                                         # числа ворот — в записи шагов
+
+
+def test_vorota_vykl_pobajtno_kak_ranshe(tmp_path, env):
+    off = {**U.pravila_sovm(), 'enabled': False}
+    rec, wd, posts = go(PLOKHOJ, tmp_path, env, Agent(), sovm=off)
+    assert rec['state'] == 'ok' and 'sovmeshchenie' not in rec
+    steps = [json.loads(x) for x in U.trace_file(wd, 'JOBtest_uluchsh_000001').read_text(encoding='utf-8').splitlines()]
+    assert not any('sovmeshchenie' in (s.get('params') or {}) for s in steps)
+    assert 'sovmeshchenie' not in json.loads((wd / 'etazhi' / 'uluchsh' / 'uluchsh.json').read_text(encoding='utf-8'))
+
+
+def test_vorota_kesh_ne_smeshivaet_vkl_i_vykl(tmp_path, env):
+    on = {**U.pravila_sovm(), 'enabled': True}
+    off = {**U.pravila_sovm(), 'enabled': False}
+    a = Agent()
+    r1, _, _ = go(PLOKHOJ, tmp_path / 'a', env, a, sovm=off)
+    r2, _, _ = go(PLOKHOJ, tmp_path / 'b', env, a, sovm=on)                                                          # тот же лист, ворота включили — не из кэша «выкл»
+    assert r1['kesh'] is False and r2['kesh'] is False and len(a.calls) == 2
+
+
+def test_zadanie_A9d_dve_vstavki_A9c_ne_tronut():
+    a9c, a9d = U.ZADANIYA['A9c'], U.ZADANIYA['A9d']
+    assert U.md5(a9c[0]) == a9c[1] == '432cce77448083a5d1a0201dc73f2cde' and U.md5(a9d[0]) == a9d[1] and a9d[1] != a9c[1]
+    c, d = a9c[0].read_text(encoding='utf-8'), a9d[0].read_text(encoding='utf-8')
+    V1 = ' Ширина двери — ширина разрыва на листе. Дверь, поставленная по правилу (data-znak="net"), — шириной, как другие межкомнатные двери этого листа; других нет — по размерам листа: межкомнатная 0,8 м, в ванную и туалет 0,7 м, входная 0,9 м.'
+    assert d.count(V1) == 1 and d.count('шириной, как сказано в «Двери», с data-znak="net".') == 1
+    back = d.replace(V1, '').replace('шириной, как сказано в «Двери», ', '')
+    assert back == c                                                                                                   # убрали обе вставки — ровно A9c, больше ничего не менялось
+    assert 'ближе к углу комнаты.' + V1 in d and 'примерно посередине этой стены, шириной' in d
+    t = U.zadanie(432, 540, 'A9d')
+    assert 'viewBox="0 0 432 540"' in t and '{W}' not in t and U.VERSIYA == 'A9c'                                      # по умолчанию по-прежнему A9c
