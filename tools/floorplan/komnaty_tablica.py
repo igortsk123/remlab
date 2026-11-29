@@ -5,20 +5,23 @@
 владельца TG 1965, заменяет TG 3985: безымянная — «Помещение N», N по порядку всех комнат): длина, ширина, площадь. У каждой величины — откуда (`src`: plan | person | listing | calc)
 и жёлтая ли клетка (`zhyoltoe`: null | net_nigde | nechitaemo | rashozhdenie). Шаг НИЧЕГО не чистит и не правит лист и подписи — только сводит.
 
-Источники раздельны (ответ 87 ❓3 п.1): лист — labels5 как есть (только картинка); слова человека и объявление — разбор кодом `listing.py`
-(вызов модели по тексту — не на этом этапе). Запрет на выдумку — кодом: величина «с плана» берётся, только если то же число есть среди чисел
-OCR листа (`words_on_sheet.ocr_items`, тот же движок и правила; кэш по sha256 файла листа); нет — «?» и `nechitaemo`. Промпт labels5 не трогаем (урок 1105).
-Длина = большее, ширина = меньшее. Площадь из сторон — `calc` (серым, в сверку не идёт). Сторона из площади — только при паре «a×b» на листе;
-на этапе 1а пара определяется по OCR, а обе её стороны тогда уже известны — досчёта стороны нет. Площадь полигона сюда не идёт (это сторож П7/П4).
+Источники раздельны (ответ 87 ❓3 п.1): лист — читатель `labels6-try` (`reader_labels6_try.py`: задание labels5 слово в слово + запреты A8;
+labels5 не трогаем, урок 1105) по одной картинке; слова человека и объявление — разбор кодом `listing.py` (вызов модели по тексту — не на этом этапе).
+Запрет на выдумку — заданием читателя (владелец TG 1980: «OCR пока не надо… достаточно хорошего промпта»): числа листа идут как прочитаны.
+Проверка по OCR листа (`proverka_ocr` в правилах, сейчас выкл.): число «с плана», которого нет среди чисел OCR, — «?» и `nechitaemo`;
+независимо от неё `vydumano()` считает такие числа — мерка для отчёта. Длина = большее, ширина = меньшее. Площадь из сторон — `calc`
+(обычной цифрой, в сверку не идёт). Сторона из площади — только при паре «a×b» на листе, а у пары обе стороны уже известны — досчёта стороны
+на этапе 1а нет. Площадь полигона сюда не идёт (это сторож П7/П4).
 Пороги — `komnaty_rules.json` (с `_why`). Сети нет; OCR — на наших ядрах подпроцессом в venv ocr-trial.
 
-  python tools/floorplan/komnaty_tablica.py list --labels5 L5.json --sheet лист.png [--person-file …] [--listing-file …] [--ocr-cache …] --out komnaty.json
+  python tools/floorplan/komnaty_tablica.py list --labels5 L6.json --sheet лист.png [--person-file …] [--listing-file …] [--ocr-cache …] --out komnaty.json
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -130,6 +133,10 @@ def plan_vel(c: dict | None, O: dict, R: dict, znach_m: float | None = None, pre
         return {'tekst': c['tekst'], 'znach': None, 'polshaga': None, 'v_ocr': False, 'tolko_cifry': False, 'pochemu': 'знак «?» у читателя'}
     z = c['znach'] if znach_m is None else znach_m
     mn = (z / c['znach']) if c['znach'] else 1.0
+    if not R.get('proverka_ocr'):                   # владелец TG 1980: проверки OCR нет — число листа идёт как прочитано (v_ocr = None: не проверялось)
+        if predel and not predel[0] <= z <= predel[1]:
+            return {'tekst': c['tekst'], 'znach': None, 'polshaga': None, 'v_ocr': None, 'tolko_cifry': False, 'pochemu': 'вне разумных пределов'}
+        return {'tekst': c['tekst'], 'znach': round(z, 4), 'polshaga': polshaga(c['dec'], mn), 'v_ocr': None, 'tolko_cifry': False, 'pochemu': None}
     ok = v_ocr(c, O)
     tc = (not ok) and bool(_cifry(c)) and _cifry(c) in O['cifry']
     if not ok and tc and R.get('ocr_tolko_cifry'):
@@ -171,7 +178,7 @@ def kletka(plan: dict | None, drugie: dict, R: dict, calc: float | None = None) 
     for s in ('person', 'listing'):
         if drugie.get(s):
             k[s] = drugie[s][0]
-    ok = bool(plan and plan['znach'] is not None and plan['v_ocr'])
+    ok = bool(plan and plan['znach'] is not None and plan['v_ocr'] is not False)      # v_ocr None — проверка выключена, число как прочитано
     if ok:
         k['znach'], k['src'] = plan['znach'], 'plan'
         for s in ('person', 'listing'):
@@ -201,10 +208,22 @@ def _storony_plan(i: int, l5: dict, O: dict, R: dict) -> tuple[dict | None, dict
     cs = [(d, chislo(d.get('text'))) for d in ds]
     cs = [(d, c) for d, c in cs if c is not None]
     pick, para = None, False
+    blizko = float(R.get('para_blizko') or 0)
+
+    def ryadom(d1, d2):                         # «a×b» без OCR: два числа одной комнаты одной строкой — то же направление и центры рядом (сетка 0–1000)
+        p1, p2 = d1.get('pt'), d2.get('pt')
+        if not (isinstance(p1, (list, tuple)) and isinstance(p2, (list, tuple)) and len(p1) == 2 and len(p2) == 2):
+            return False
+        try:
+            return d1.get('dir') == d2.get('dir') and math.hypot(float(p1[0]) - float(p2[0]), float(p1[1]) - float(p2[1])) <= blizko
+        except (TypeError, ValueError):
+            return False
     for x in range(len(cs)):
         for y in range(x + 1, len(cs)):
             a, b = cs[x][1], cs[y][1]
-            if a['znach'] is not None and b['znach'] is not None and (round(min(a['znach'], b['znach']), 4), round(max(a['znach'], b['znach']), 4)) in O['pary']:
+            v_ocr_pare = (a['znach'] is not None and b['znach'] is not None
+                          and (round(min(a['znach'], b['znach']), 4), round(max(a['znach'], b['znach']), 4)) in O['pary'])
+            if v_ocr_pare or (not R.get('proverka_ocr') and ryadom(cs[x][0], cs[y][0])):
                 pick, para = (cs[x], cs[y]), True
                 break
         if pick:
@@ -261,8 +280,10 @@ def _imya(r: dict) -> str:
     return ' '.join(str(r.get('name') or '').split())
 
 
-def build(l5: dict | None, lines: list | None, person_text: str = '', listing_text: str = '', R: dict | None = None) -> dict:
-    """labels5 + строки OCR листа + слова человека + текст объявления → таблица комнат (`komnaty.json`). Чистая функция, без сети и диска."""
+def build(l5: dict | None, lines: list | None, person_text: str = '', listing_text: str = '', R: dict | None = None,
+          chitatel: str = 'labels6-try') -> dict:
+    """Подписи листа (ответ читателя `chitatel`, вид labels5) + строки OCR листа (нужны только при `proverka_ocr`) + слова человека + текст
+    объявления → таблица комнат (`komnaty.json`). Чистая функция, без сети и диска."""
     R = R or rules()
     l5 = l5 or {}
     O = ocr_chisla(lines, R)
@@ -306,7 +327,7 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
     tp = plan_vel(chislo(pick.get('text')), O, R, None, R.get('obshchaya_m2')) if pick else None
     dr = {s: v for s, v in (('person', _obshchaya_tekst(person_text)), ('listing', _obshchaya_tekst(listing_text))) if v}
     obsh = {'ploshchad': kletka(tp, dr, R), 'podpis': (pick or {}).get('label')}
-    return {'versiya': 1, 'pravila': rules_ver(), 'zagolovok': R.get('zagolovok'), 'stolbcy': R.get('stolbcy'),
+    return {'versiya': 1, 'pravila': rules_ver(), 'chitatel': chitatel, 'proverka_ocr': bool(R.get('proverka_ocr')), 'zagolovok': R.get('zagolovok'), 'stolbcy': R.get('stolbcy'),
             'ocr': {'est': bool(lines), 'strok': len(lines or []), 'chisel': len(O['chisla'])},
             'stroki': stroki, 'obshchaya': obsh, 'schet': schet(stroki, obsh)}
 
@@ -329,7 +350,7 @@ def schet(stroki: list, obsh: dict) -> dict:
                 c['plan_vopros'] += 1
             else:
                 c['plan_prochitano'] += 1
-                if not p['v_ocr']:
+                if p['v_ocr'] is False:
                     c['plan_ne_v_ocr'] += 1
                     c['plan_tolko_cifry'] += int(bool(p.get('tolko_cifry')))
     c['strok'] = len(stroki)
@@ -364,15 +385,16 @@ def main(argv=None) -> int:
     a1.add_argument('--out', required=True)
     a = ap.parse_args(argv)
     l5 = json.loads(Path(a.labels5).read_text(encoding='utf-8'))
-    lines = ocr_stroki(a.sheet, a.ocr_cache, a.ws_dir)
+    lines = ocr_stroki(a.sheet, a.ocr_cache, a.ws_dir) if (rules().get('proverka_ocr') or a.ocr_cache) else None   # OCR — по правилу или для мерки
     pt = Path(a.person_file).read_text(encoding='utf-8', errors='replace') if a.person_file else ''
     lt = Path(a.listing_file).read_text(encoding='utf-8', errors='replace') if a.listing_file else ''
     tab = build(l5, lines, pt, lt)
-    tab['vydumano'] = vydumano(tab, lines)
+    if lines:
+        tab['vydumano'] = vydumano(tab, lines)
     tmp = Path(a.out).with_name('.' + Path(a.out).name + '.tmp')
     tmp.write_text(json.dumps(tab, ensure_ascii=False, indent=1), encoding='utf-8')
     os.replace(tmp, a.out)
-    print(json.dumps({'out': a.out, **tab['schet'], 'vydumano': len(tab['vydumano'])}, ensure_ascii=False))
+    print(json.dumps({'out': a.out, **tab['schet'], 'vydumano': len(tab.get('vydumano') or [])}, ensure_ascii=False))
     return 0
 
 

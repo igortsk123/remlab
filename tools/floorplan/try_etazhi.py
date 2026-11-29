@@ -8,7 +8,7 @@
 
 Цепочка одного листа (всё — готовые части снимка, здесь только склейка):
   лист → `pipeline.prepare` (PDF/картинка → sheet.png) → папка листа `plans/<id>/{plan.png,listing.json}` (добавка для агента — из текста объявления)
-  → ОДИН вызов читателя подписей `reader_v2` (labels5, ≈ $0,0046) → таблица комнат `komnaty.json` (`komnaty_tablica`, OCR листа, $0) → `run_sb100.agent.py` снимка: агент Opus по подписке (`opus_agent`, лимит недели) →
+  → ОДИН вызов читателя подписей `reader_v2` (labels5, ≈ $0,0046) → таблица комнат `komnaty.json` (читатель `labels6-try` ≈ $0,003 + `komnaty_tablica`) → `run_sb100.agent.py` снимка: агент Opus по подписке (`opus_agent`, лимит недели) →
   чистка → сверка с подписями (labels5 того же вызова) → статус наложения → сторож → `plan_to_result.py` снимка → `result.json`.
 Ответ labels5 идёт и сторожу, и экранам площадей: `labels5_as_labels4` — тонкий вид «как у labels4» для `ask_areas` (логику экранов не трогаем).
 
@@ -255,13 +255,43 @@ def _komnaty_ocr(ctx) -> list | None:
     return KT.ocr_stroki(ctx.sheet, base / 'ocr-stroki.json', ws)
 
 
-def komnaty_step(ctx, l5: dict) -> dict | None:
-    """labels5 (как есть) + OCR листа + слова человека (поле текста задания) → `<задание>/komnaty.json`. Лист и подписи не правит.
-    Объявление по ссылке — этап 2 (пока пусто). Ничего не бросает: сбой — строка в журнал, чтение идёт дальше."""
+LABELS6 = 'reader_labels6_try.py'                               # читатель таблицы: задание labels5 + запреты A8 (владелец TG 1980), в репозитории рядом
+
+
+def labels6_dir(ctx) -> Path:
+    return Path(ctx.run) / 'vlm6'                               # своя папка: calls.jsonl labels5 (labels5_usd) не смешивается
+
+
+def _komnaty_labels6(ctx) -> dict | None:
+    """ОДИН вызов читателя `labels6-try` по листу (≈ $0,003, потолок LABELS5_CAP_USD) → ответ того же вида, что labels5, или None."""
+    d = labels6_dir(ctx)
+    r = subprocess.run([ctx.py, '-I', str(HERE / LABELS6), '--cap', f'{LABELS5_CAP_USD:.3f}', '--plans', str(ctx.plans), '--out', str(d), ctx.sid],
+                       env=_env(ctx), capture_output=True, text=True, timeout=400)
+    p = d / ctx.sid / 'labels6-try.json'
+    if not p.exists():
+        log(f'labels6-try: СБОЙ {(r.stdout + r.stderr)[-200:]!r}')
+        return None
+    return json.loads(p.read_text(encoding='utf-8'))
+
+
+def labels6_usd(ctx) -> float:
+    try:
+        return round(sum(float(json.loads(x).get('usd') or 0.0) for x in open(labels6_dir(ctx) / ctx.sid / 'calls.jsonl', encoding='utf-8') if x.strip()), 6)
+    except (OSError, ValueError, AttributeError):
+        return 0.0
+
+
+def komnaty_step(ctx, l5: dict, labels6=None) -> dict | None:
+    """Подписи листа читателем `labels6-try` (запреты на выдумку — заданием, владелец TG 1980; не ответил — таблица по labels5 с пометкой
+    `chitatel`) + слова человека (поле текста задания) → `<задание>/komnaty.json`. OCR листа — только при `proverka_ocr` правил (сейчас выкл.).
+    Лист и подписи не правит. Объявление по ссылке — этап 2 (пока пусто). Ничего не бросает: сбой — строка в журнал, чтение идёт дальше."""
     try:
         import komnaty_tablica as KT
         t0 = time.time()
-        tab = KT.build(l5, _komnaty_ocr(ctx), person_text=ctx.listing_text, listing_text='')
+        l6 = (labels6 or _komnaty_labels6)(ctx)
+        src, chit = (l6, 'labels6-try') if l6 is not None else (l5, 'labels5')
+        lines = _komnaty_ocr(ctx) if KT.rules().get('proverka_ocr') else None
+        tab = KT.build(src, lines, person_text=ctx.listing_text, listing_text='', chitatel=chit)
         _atomic(Path(ctx.wd) / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
         ctx.t['komnaty'] = round(time.time() - t0, 1)
         return tab
@@ -553,7 +583,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     guard = human_guard(col['verdict'], col['guard'])
     if not col['fit']:
         res['flags'].append('etazhi_no_fit')
-    res['costUsd'] = round(labels5_usd(ctx), 6)
+    res['costUsd'] = round(labels5_usd(ctx) + labels6_usd(ctx), 6)
     res['timings'] = {k: float(v) for k, v in ctx.t.items() if isinstance(v, (int, float)) and k != 'agent_t0'}
     res['etazhi'] = {
         'reader': 'etazhi',
@@ -601,8 +631,11 @@ def run_job(a, chain=None) -> int:
         spent(labels5_usd(ctx))
         if l5 is not None and os.environ.get('TRIAL_ETAZHI_ASK') == '1':
             write_ask(W, sheet, l5)                         # экран площадей — по включению (числа человека ждут пересчёта, он на этом пути не подключён)
-        if l5 is not None:
-            chain.get('komnaty', komnaty_step)(ctx, l5)     # таблица комнат (ход А, этап 1а): komnaty.json, без сети; сбой не роняет чтение
+        if l5 is not None:                                  # таблица комнат (ход А, этап 1а): читатель labels6-try → komnaty.json; сбой не роняет чтение
+            # подменён читатель labels5 (тест, проба) — платный labels6-try тоже не зовём, пока его не подменили явно (`chain['labels6']`)
+            l6 = chain.get('labels6') or (_komnaty_labels6 if 'labels5' not in chain else (lambda _c: None))
+            chain.get('komnaty', komnaty_step)(ctx, l5, l6)
+            spent(labels5_usd(ctx) + labels6_usd(ctx))
         rc = chain.get('agent', agent_step)(ctx)
         log(f'цепочка снимка: rc={rc}, {json.dumps(ctx.t, ensure_ascii=False)}')
         stage('export')
