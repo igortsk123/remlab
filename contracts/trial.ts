@@ -345,6 +345,24 @@ const areaCheck = z.object({
   note: z.string().max(60).optional(),
 });
 
+/** Задание модели, как оно ушло (T-try-S3 ч.2, служебные кнопки владельца; `db/init/052-trial-zadaniya.sql`): шаг — `labels` (Gemini, таблица комнат),
+ *  `reader` (Opus, чтение плана); версия и начало md5 текста. Воркер кладёт список в `komnaty.doc.zadaniya` и `etazhi.zadaniya`; сервер вынимает его
+ *  при приёме и хранит отдельно — публичные ответы текстов не несут, владельцу они отдаются по `?o=`. */
+export const TRIAL_ZADANIE_MAX = 40_000;
+export const trialZadanieShag = z.enum(["labels", "reader"]);
+export const trialZadanie = z.object({
+  shag: trialZadanieShag,
+  nazvanie: z.string().max(80),
+  model: z.string().max(60),
+  versiya: z.string().max(60),
+  md5: z.string().regex(/^[0-9a-f]{8}$/),
+  text: z.string().max(TRIAL_ZADANIE_MAX),
+});
+export const trialZadaniya = z.array(trialZadanie).max(4);
+export type TrialZadanie = z.infer<typeof trialZadanie>;
+/** Страница владельца → сервер: комментарий к шагу с моделью (`learn` с этим шагом; улучшатель — своя ручка `/uluchsh`). */
+export const trialStepCommentIn = z.object({ shag: trialZadanieShag, comment: z.string().trim().min(1).max(2000) });
+
 /** Строка итога чтения путём Этажей (T-try-etazhi-1, ADR-0498; `tools/floorplan/try_etazhi.py:build_result`): чем прочитано и что сказал сторож
  *  бытовыми словами. Есть только у результата с `TRIAL_READER=etazhi`; прежний путь поля не пишет. Из результата её берёт и отметка владельца
  *  (`lib/trial/repo-marks.ts`) — на сервере, не из тела запроса. */
@@ -377,6 +395,8 @@ export const etazhiBlock = z.object({
     ploshchad: z.string().max(80).optional(),
     shemaSha: z.string().regex(/^[0-9a-f]{16}$/).optional(),
   }).optional(),
+  /** задания Gemini/Opus (владельцу): сервер вынимает при приёме результата, в сохранённом результате поля нет */
+  zadaniya: trialZadaniya.optional(),
 });
 
 export type EtazhiBlock = z.infer<typeof etazhiBlock>;
@@ -537,6 +557,8 @@ export const trialKomnatyDoc = z.object({
   sajt: trialKomnatySajt.nullable().optional(),
   /** Сверка с листом (OCR, только подсветка) ещё идёт в фоне — мягкая пометка над таблицей (`komnaty_rules.json:sverka_tekst`); null/нет — готово или не нужна. */
   sverka: z.string().max(300).nullable().optional(),
+  /** задание Gemini таблицы комнат (владельцу): сервер вынимает при приёме, в сохранённом документе поля нет (`repo-zadaniya.ts`) */
+  zadaniya: trialZadaniya.optional(),
 });
 export type TrialKomnatyDoc = z.infer<typeof trialKomnatyDoc>;
 export const TRIAL_KOMNATY_MAX_BYTES = 256 * 1024;

@@ -55,11 +55,11 @@ async function upload(page: Page): Promise<{ id: string; k: string }> {
   return { id: u.pathname.split("/").pop()!, k: u.searchParams.get("k")! };
 }
 
-async function toE2(request: APIRequestContext, id: string) {
+async function toE2(request: APIRequestContext, id: string, doc: unknown = DOC) {
   const r = await request.post(`${BASE}/api/trial/worker/claim`, { headers: AUTH, data: { workerId: "e2e-uluchsh", version: "e2e" } });
   const a = ((await r.json()) as { job: { id: string; attempt: number; leaseToken: string } | null }).job!;
   expect(a.id).toBe(id);
-  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc: DOC } });
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc } });
   expect(sent.status(), await sent.text()).toBe(200);
 }
 
@@ -123,6 +123,41 @@ test("плашка «идёт» → «готово» → окно исходно
   expect(got.find((x) => x.jobId === id)).toMatchObject({ mark: "learn", rules: [{ code: "uluchshatel" }], comment: "Перерисовка потеряла дверь в санузел" });
   await page.keyboard.press("Escape");
   await expect(modal).toHaveCount(0);
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});
+
+test("Э2: у шага Gemini — «Задание» и «Комментарий» только по ключу владельца; комментарий → learn labels; гостю и без ключа — ничего", async ({ page, request, browser }) => {
+  const { id, k } = await upload(page);
+  const zad = { shag: "labels", nazvanie: "Таблица комнат (Gemini)", model: "gemini-3.8-flash", versiya: "labels7-try", md5: "aaaa1111", text: "Ты читаешь подписи комнат. ТЕКСТ-GEMINI" };
+  await toE2(request, id, { ...DOC, zadaniya: [zad] });
+  await page.goto(`${BASE}/try/${id}?k=${k}&o=${OWN}&lang=ru`);
+  const form = page.getByTestId("trial-komnaty");
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  const box = form.getByTestId("step-labels");
+  await expect(box).toBeVisible({ timeout: 10_000 });
+  await expect(box.getByTestId("step-labels-task-text")).toHaveCount(0);
+  await box.getByTestId("step-labels-task").click();
+  await expect(box.getByTestId("step-labels-task-text")).toContainText("версия labels7-try (md5 aaaa1111)");
+  await expect(box.getByTestId("step-labels-task-text")).toContainText("ТЕКСТ-GEMINI");
+  await snap(page, "e2-knopki-zadanie");
+  await expect(box.getByTestId("step-labels-save")).toBeDisabled();
+  await box.getByTestId("step-labels-comment").fill("Санузел назван ванной");
+  await box.getByTestId("step-labels-save").click();
+  await expect(box.getByTestId("step-labels-msg")).toHaveText("Сохранено");
+  await expect(form.getByTestId("komnaty-next")).toBeVisible();                   // таблица не отправлена кнопкой шага
+  const m = (await pg`select mark, reader, rules, comment from trial_owner_marks where job_id = ${id}`)[0]!;
+  expect(m).toMatchObject({ mark: "learn", reader: "labels", rules: [{ code: "labels", text: "labels7-try:aaaa1111" }], comment: "Санузел назван ванной" });
+  const st = await request.get(`${BASE}/api/trial/${id}?k=${k}`);                 // публичный статус текста задания не несёт
+  expect(await st.text()).not.toContain("ТЕКСТ-GEMINI");
+
+  const guest = await (await browser.newContext()).newPage();
+  await guest.goto(`${BASE}/try/${id}?k=${k}&lang=ru`);
+  await expect(guest.getByTestId("trial-komnaty")).toBeVisible({ timeout: 15_000 });
+  await guest.waitForTimeout(1500);
+  await expect(guest.getByTestId("step-labels")).toHaveCount(0);
+  await expect(guest.getByTestId("owner-steps")).toHaveCount(0);
+  expect((await request.get(`${BASE}/api/trial/${id}/zadaniya`)).status()).toBe(404);
+  expect((await request.get(`${BASE}/api/trial/${id}/zadaniya?k=${k}`)).status()).toBe(404);
   await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
 });
 

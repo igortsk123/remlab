@@ -205,16 +205,16 @@ test("Э4: строка улучшателя — «исходник + улучш
   await finish(request, lease, block("ready", { uluchshenie: U }), { status: "area", areaM2: 41.5, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
   await expect(page.getByTestId("check-uluchsh-line")).toHaveText("читали: исходник + улучшенное");
-  await expect(page.getByTestId("check-uluchsh-task-text")).toHaveCount(0);
+  await expect(page.getByTestId("step-uluchshatel-task-text")).toHaveCount(0);
   await snap(page, "e-uluchsh-chitali");
-  await page.getByTestId("check-uluchsh-task").click();
-  const text = page.getByTestId("check-uluchsh-task-text");
+  await page.getByTestId("step-uluchshatel-task").click();
+  const text = page.getByTestId("step-uluchshatel-task-text");
   await expect(text).toContainText("версия A9c (md5 432cce77)");
   await expect(text).toContainText('viewBox="0 0 398 418"');
   await expect(text).toContainText("Общая площадь квартиры: 41,5 м²");
   await expect(text).toContainText("Вторая картинка — чистая схема");
   await snap(page, "e-uluchsh-zadanie");
-  await page.getByTestId("check-uluchsh-task").click();
+  await page.getByTestId("step-uluchshatel-task").click();
   await expect(text).toHaveCount(0);
   await page.getByTestId("check-uluchsh-look").click();
   const zoomImg = page.locator("img[src*='/uluchsh/image']");
@@ -433,6 +433,57 @@ test("С4: окна и двери — лист и план в одном мас�
   expect(new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(a3d!)).toBe(a2d);
   full = true; await snap(page, "s4-7-3d"); full = false;
   expect(errors).toEqual([]);
+});
+
+const ZAD = (shag: "labels" | "reader") => ({
+  shag, nazvanie: shag === "labels" ? "Таблица комнат (Gemini)" : "Чтение плана (Opus)", model: shag === "labels" ? "gemini-3.8-flash" : "claude-opus-5-5",
+  versiya: shag === "labels" ? "labels7-try" : "P-9e6f2346", md5: shag === "labels" ? "aaaa1111" : "bbbb2222",
+  text: shag === "labels" ? "Ты читаешь подписи комнат на плане. ТЕКСТ-GEMINI" : "Ты читаешь план этажа. ТЕКСТ-OPUS",
+});
+
+test("служебные кнопки Э4: у Gemini, улучшателя и Opus — «Задание» и «Комментарий» → learn с шагом; тексты в публичный результат не уходят", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const lease = await claim(request, id);
+  const webp = (await fs.readFile(path.join(process.cwd(), "tests/fixtures/trial-uluchsh/uluchsh.webp"))).toString("base64");
+  expect((await request.post(`${BASE}/api/trial/worker/${id}/uluchsh`, { headers: AUTH, data: { id, state: "ok", webp } })).status()).toBe(200);
+  const U = { chitali: "ishodnik", why: "chertezh", versiya: "A9c", md5: "432cce77" };
+  await finish(request, lease, block("ready", { uluchshenie: U, zadaniya: [ZAD("labels"), ZAD("reader")] }), { status: "area", areaM2: 41.5, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  for (const shag of ["labels", "uluchshatel", "reader"]) await expect(page.getByTestId(`step-${shag}`)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("step-labels-task-text")).toHaveCount(0);
+  await page.getByTestId("step-labels-task").click();
+  await expect(page.getByTestId("step-labels-task-text")).toContainText("версия labels7-try (md5 aaaa1111)");
+  await expect(page.getByTestId("step-labels-task-text")).toContainText("ТЕКСТ-GEMINI");
+  await page.getByTestId("step-reader-task").click();
+  await expect(page.getByTestId("step-reader-task-text")).toContainText("ТЕКСТ-OPUS");
+  await snap(page, "e-knopki-zadanie");
+  await expect(page.getByTestId("step-reader-save")).toBeDisabled();             // пустой комментарий не уходит
+  await page.getByTestId("step-reader-comment").fill("Читатель не увидел вход в кладовую");
+  await page.getByTestId("step-reader-save").click();
+  await expect(page.getByTestId("step-reader-msg")).toHaveText("Сохранено");
+  await page.getByTestId("step-labels-comment").fill("Ванная подписана как санузел");
+  await page.getByTestId("step-labels-save").click();
+  await expect(page.getByTestId("step-labels-msg")).toHaveText("Сохранено");
+  await page.getByTestId("step-uluchshatel-comment").fill("Перерисовка теряет двери");
+  await page.getByTestId("step-uluchshatel-save").click();
+  await expect(page.getByTestId("step-uluchshatel-msg")).toHaveText("Сохранено");
+  await snap(page, "e-knopki-sohraneno");
+  const ms = await pg`select mark, reader, rules, comment from trial_owner_marks where job_id = ${id} and mark = 'learn' order by id`;
+  expect(ms.map((m) => ({ reader: m.reader, rules: m.rules, comment: m.comment }))).toEqual([
+    { reader: "reader", rules: [{ code: "reader", text: "P-9e6f2346:bbbb2222" }], comment: "Читатель не увидел вход в кладовую" },
+    { reader: "labels", rules: [{ code: "labels", text: "labels7-try:aaaa1111" }], comment: "Ванная подписана как санузел" },
+    { reader: "uluchshatel", rules: [{ code: "uluchshatel", text: "ok" }], comment: "Перерисовка теряет двери" },
+  ]);
+
+  const res = await request.get(`${BASE}/api/trial/${id}/result?k=${k}`);       // публичный результат: ни текстов, ни ключа zadaniya
+  const body = await res.text();
+  expect(body).not.toContain("ТЕКСТ-OPUS");
+  expect(body).not.toContain("ТЕКСТ-GEMINI");
+  expect(body).not.toContain("zadaniya");
+  for (const q of ["", `?k=${k}`, "?o=" + "Z".repeat(40)]) expect((await request.get(`${BASE}/api/trial/${id}/zadaniya${q}`)).status(), q).toBe(404);
+  expect((await request.post(`${BASE}/api/trial/${id}/zadaniya`, { data: { shag: "reader", comment: "x" } })).status()).toBe(404);
+  const own = await request.get(`${BASE}/api/trial/${id}/zadaniya?o=${OWN}`);
+  expect(((await own.json()) as { zadaniya: { shag: string }[] }).zadaniya.map((z) => z.shag)).toEqual(["labels", "reader"]);
 });
 
 test("без ключа владельца страницы проверки и отметки нет; с чужим — тоже", async ({ page, request }) => {

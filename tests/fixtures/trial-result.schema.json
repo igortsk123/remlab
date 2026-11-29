@@ -736,6 +736,51 @@
             "versiya"
           ],
           "additionalProperties": false
+        },
+        "zadaniya": {
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "shag": {
+                "type": "string",
+                "enum": [
+                  "labels",
+                  "reader"
+                ]
+              },
+              "nazvanie": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "model": {
+                "type": "string",
+                "maxLength": 60
+              },
+              "versiya": {
+                "type": "string",
+                "maxLength": 60
+              },
+              "md5": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}$"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 40000
+              }
+            },
+            "required": [
+              "shag",
+              "nazvanie",
+              "model",
+              "versiya",
+              "md5",
+              "text"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
