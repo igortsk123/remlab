@@ -16,7 +16,7 @@ export async function acceptWorkerKomnaty(f: { id: string; attempt: number; leas
   const { doc, zad } = splitDoc(whole);                          // задание Gemini — владельцу отдельно, в публичный документ не попадает
   const r = await rows<{ id: string }>(sql`update trial_jobs set status = 'queued', attempt = greatest(0, attempt - 1), lease_token = null,
       lease_until = null, komnaty = ${JSON.stringify(doc)}::jsonb, komnaty_state = 'wait', komnaty_pravki = null, komnaty_at = now(),
-      ${spentSet(f.spentUsd)} where ${fence(f)} returning id`);
+      komnaty_shown_at = coalesce(komnaty_shown_at, now()), ${spentSet(f.spentUsd)} where ${fence(f)} returning id`);
   if (!r.length) return { ok: false, status: 409, error: "lease_lost" };
   await saveZadaniya(f.id, zad);
   return { ok: true };
@@ -64,6 +64,6 @@ export async function goKomnaty(id: string, inp: TrialKomnatyGoIn): Promise<Komn
   if (!pravkiFit(j.komnaty == null ? null : jsonOf<TrialKomnatyDoc>(j.komnaty), inp.pravki)) return { ok: false, status: 422, error: "bad_row" };
   const body = JSON.stringify({ request_id: inp.request_id, pravki: inp.pravki });
   const r = await rows<{ id: string }>(sql`update trial_jobs set komnaty_state = 'go', komnaty_pravki = ${body}::jsonb, komnaty_at = now(),
-      next_run_at = now() where id = ${id} and komnaty_state = 'wait' and status = 'queued' returning id`);
+      komnaty_go_at = coalesce(komnaty_go_at, now()), next_run_at = now() where id = ${id} and komnaty_state = 'wait' and status = 'queued' returning id`);
   return r.length ? { ok: true, repeated: false } : { ok: false, status: 409, error: "not_waiting" };
 }

@@ -614,7 +614,9 @@ export type TrialClaimedS1 = TrialClaimed & {
 };
 /** Вид страницы (С1): + экран Э2 (`wait` — таблица и «Далее», `go` — «Строим план») и номер записи шагов (`/trace N`, Э4). */
 export const trialJobViewS1 = trialJobView.extend({
-  komnaty: z.object({ state: z.enum(["wait", "go"]), doc: trialKomnatyDoc.nullable() }).nullable().default(null),
+  // `shownAt` — таблица пришла и отдаётся человеку, `goAt` — «Далее»: ISO, пишутся один раз (T-try-taimer-2); у старых заданий null — страница считает паузу сама
+  komnaty: z.object({ state: z.enum(["wait", "go"]), doc: trialKomnatyDoc.nullable(), shownAt: z.string().nullable().default(null), goAt: z.string().nullable().default(null) })
+    .nullable().default(null),
   traceRunId: z.number().int().positive().nullable().default(null),
 });
 export type TrialJobViewS1 = z.infer<typeof trialJobViewS1>;

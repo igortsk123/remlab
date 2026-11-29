@@ -78,9 +78,9 @@ export function komnatyDbTests(c: () => Ctx): void {
       const f = await waiting();
       const { jobView } = await import("@/lib/trial/repo-public");
       const own = await jobView(f.id, KEY);
-      expect(own !== "expired" && own?.komnaty).toEqual({ state: "wait", doc: DOC });
+      expect(own !== "expired" && own?.komnaty).toEqual({ state: "wait", doc: DOC, shownAt: expect.any(String), goAt: null });
       const other = await jobView(f.id, "Z".repeat(22));
-      expect(other !== "expired" && other?.komnaty).toEqual({ state: "wait", doc: null });
+      expect(other !== "expired" && other?.komnaty).toEqual({ state: "wait", doc: null, shownAt: expect.any(String), goAt: null });
       expect((await jobView(f.id)) as unknown).toMatchObject({ komnaty: { state: "wait", doc: null }, traceRunId: null });
       expect((await next(f.id, {})).status).toBe(202);
       expect((await jobView(f.id, KEY)) as unknown).toMatchObject({ komnaty: { state: "go", doc: null } });
@@ -100,6 +100,34 @@ export function komnatyDbTests(c: () => Ctx): void {
       expect(a.attempt).toBe(1);
       expect(a.komnaty).toEqual({ state: "go", pravki });
       expect((await next(f.id, { request_id: "go-00000003" })).status).toBe(409);
+    });
+
+    // T-try-taimer-2: точная пауза таймера — два момента в виде задания, пишутся один раз и не перезаписываются (`komnaty_at` — как было)
+    it("komnaty.shownAt / goAt: таблица пришла — shownAt; «Далее» — goAt; повтор «Далее» и новая таблица их не двигают", async () => {
+      const { jobView } = await import("@/lib/trial/repo-public");
+      const view = async (id: string) => { const v = await jobView(id, KEY); return v !== "expired" ? v?.komnaty : undefined; };
+      const f = await taken();
+      expect(await view(f.id)).toBeNull();                           // таблицы ещё нет — и полей нет
+      expect(await workerKomnaty(f)).toEqual({ status: 200, body: { ok: true } });
+      const shown = (await view(f.id))!.shownAt!;
+      expect(Date.parse(shown)).toBeGreaterThan(0);
+      expect((await view(f.id))!.goAt).toBeNull();
+      await c().pg`update trial_jobs set komnaty_shown_at = komnaty_shown_at - interval '1 minute' where id = ${f.id}`;     // «давно показана»: ниже видно, что не перезаписали
+      const shownOld = (await view(f.id))!.shownAt!;
+      expect(Date.parse(shownOld)).toBeLessThan(Date.parse(shown));
+      expect((await next(f.id, {})).status).toBe(202);
+      const go = (await view(f.id))!;
+      expect(go).toMatchObject({ state: "go", shownAt: shownOld });
+      expect(Date.parse(go.goAt!)).toBeGreaterThanOrEqual(Date.parse(shownOld));
+      await c().pg`update trial_jobs set komnaty_go_at = komnaty_go_at - interval '1 minute' where id = ${f.id}`;
+      const goOld = (await view(f.id))!.goAt!;
+      expect((await next(f.id, {})).body).toEqual({ ok: true, repeated: true });                                           // повтор «Далее»
+      expect((await view(f.id))!.goAt).toBe(goOld);
+      const before = (await c().pg`select komnaty_at from trial_jobs where id = ${f.id}`)[0]!.komnaty_at as Date;
+      expect(before).toBeInstanceOf(Date);                                                                                   // `komnaty_at` по-прежнему пишется
+      const a = (await c().repo.claim("w-2"))!;
+      expect(await workerKomnaty({ id: f.id, attempt: a.attempt, leaseToken: a.leaseToken })).toEqual({ status: 200, body: { ok: true } });   // таблица пришла снова
+      expect(await view(f.id)).toMatchObject({ state: "wait", shownAt: shownOld, goAt: goOld });
     });
 
     it("без таблицы «Далее» не пускает: 409", async () => {
