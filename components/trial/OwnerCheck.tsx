@@ -21,12 +21,12 @@ import {
   floorplanResult, trialMarkRow, trialOwnerPlanView, type EtazhiBlock, type FloorplanResult, type TrialMarkRow, type TrialOwnerPanel, type TrialOwnerPlanView,
 } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, maybeWrong, okEditKey, ownerOpeningEditHref, ownerSheetHref, readerLine, resultLine, savedLine, scaleSentence, sizeNote, startHref,
-  tourLink, verdictTone, viewer3dHref,
+  MARK_LABEL, PENDING_TEXT, maybeWrong, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
+  startHref, tourLink, verdictTone, viewer3dHref, type RoomNote,
 } from "@/lib/trial/owner-check";
 import { sameSheet, sheetRect, viewBox, type Box, type OpOut } from "@/lib/trial/plan-edit";
 
-type Summary = { etazhi: EtazhiBlock | null; scale: FloorplanResult["scale"]; rooms: number; hasPlan: boolean; traceRunId: number | null };
+type Summary = { etazhi: EtazhiBlock | null; scale: FloorplanResult["scale"]; rooms: number; hasPlan: boolean; traceRunId: number | null; notes: RoomNote[] };
 type Load = { kind: "loading" } | { kind: "denied" } | { kind: "error" } | { kind: "ok"; mark: TrialMarkRow | null; summary: Summary | null };
 type Msg = { ok: boolean; text: string } | null;
 
@@ -152,11 +152,12 @@ export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | nu
         const res = await fetch(url, { cache: "no-store" });
         if (res.status === 404) return alive && setLoad({ kind: "denied" });
         if (!res.ok) throw new Error(String(res.status));
-        const b = (await res.json()) as { mark?: unknown; summary?: { etazhi?: unknown; scale?: unknown; rooms?: number; hasPlan?: unknown; traceRunId?: unknown } | null };
+        const b = (await res.json()) as { mark?: unknown; summary?: { etazhi?: unknown; scale?: unknown; rooms?: number; hasPlan?: unknown; traceRunId?: unknown; notes?: unknown } | null };
         const r = b.summary ? floorplanResult.shape.scale.safeParse(b.summary.scale) : null;
         const summary: Summary | null = b.summary && r?.success ? {
           etazhi: (b.summary.etazhi as EtazhiBlock | null) ?? null, scale: r.data, rooms: Number(b.summary.rooms ?? 0),
           hasPlan: b.summary.hasPlan === true, traceRunId: Number.isInteger(b.summary.traceRunId) && (b.summary.traceRunId as number) > 0 ? (b.summary.traceRunId as number) : null,
+          notes: noteList(b.summary.notes),            // пометки собрал сервер (`resultRoomNotes`); чужая форма — отброшена
         } : null;
         const mark = b.mark ? trialMarkRow.parse(b.mark) : null;
         if (alive) setLoad({ kind: "ok", mark, summary });
@@ -237,6 +238,15 @@ export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | nu
           {sc?.ok ? <p className={c.scale} data-ok="1" data-testid="check-scale">{sc.text}</p> : null}
           {note ? <p className={c.note} data-testid="check-size-note"><i aria-hidden="true">!</i><span>{note}</span></p>
             : sc && !sc.ok ? <p className={c.scale} data-ok="0" data-testid="check-scale">{sc.text}</p> : null}
+          {/* правки человека у комнат (совет 107 § 1): серая — по его цифрам, жёлтая — не уложилась / не сходится с листом. «Поправить» нет:
+              таблица Э2 закрыта после «Далее», редактор плана ещё не влит */}
+          {summary?.notes.length ? (
+            <ul className={c.roomNotes} data-testid="check-room-notes">
+              {summary.notes.map((n, i) => (
+                <li key={`${n.id}-${i}`} data-tone={n.tone} data-testid="check-room-note">{n.name ? <><b>{n.name}</b> — </> : null}{n.text}</li>
+              ))}
+            </ul>
+          ) : null}
           {summary ? <p className={c.cap}>Комнат в ответе: {summary.rooms}. Мебели в этой пробе нет — только стены и комнаты.</p> : null}
           <p className={c.soon} data-testid="check-soon"><b>пока нет</b><span>{PENDING_TEXT}</span></p>
         </div>
