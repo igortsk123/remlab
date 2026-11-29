@@ -1067,11 +1067,20 @@ def finish(res, bad, info, overlay, rules=None, ov=None):
             else:
                 res['тень_стены'] = why
     res['наложение'] = overlay
+    # Отладка 174, «без подписей → готово» (путь А; владелец TG 1933, ADR-0501; советник router, ответ 85; условия до счёта — otladka/OZHIDANIE-bez-podpisej-A.md):
+    # лист класса Д без жёстких звонков, наложение из d_ready.overlay_statuses («легло») и не «частично» → «готово» со справкой «Д» (новый вид исхода не заводится).
+    # Нал, Ст, П3/П3н, П4 к этому месту уже в bad — отдельно не проверяются. d_ready.enabled=false → исход побайтно прежний.
+    dr = (rules or RULES).get('d_ready') or {}
+    d_ready = bool(res['класс'] == 'Д' and not bad and dr.get('enabled') and overlay in dr.get('overlay_statuses', []) and not partial)
+    if d_ready:
+        info = list(info) + [('Д', 'без подписей: сверено по стенам и объявлению')]
     res['звонки'] = [n for n, _ in bad]
     res['справка'] = [n for n, _ in info]
     sp = ('' if not info else ' · справка (не звонок): ' + '; '.join('%s: %s' % b for b in info))
     if res['класс'] == 'Д':
-        if not bad:
+        if d_ready:
+            res['исход'] = 'готово' + sp
+        elif not bad:
             res['исход'] = 'сверено только с объявлением (П1, П2, П7 проверить нечем)' + (' · %s (наложение «%s»)' % ('рисунок лёг частично' if why_partial == 'рисунок лёг не весь' else why_partial, overlay) if partial else '') + sp
         else:
             res['исход'] = 'на правку — ' + '; '.join('%s: %s' % b for b in bad) + sp
