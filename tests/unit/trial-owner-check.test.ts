@@ -3,7 +3,7 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, readerLine, resultLine, roomNotes, savedLine, scaleSentence,
+  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
   sheetImageHref, sizeNote, startHref, tourLink, uluchshenieLine, uluchshenieTask, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
@@ -190,5 +190,25 @@ describe("пометки комнат Э4: правки человека и св
     expect(roomNotes(undefined)).toEqual([]);
     expect(roomNotes([{ id: "p0-r0", name: "А" }, null, 7, "x", [1]])).toEqual([]);
     expect(roomNotes([{ id: "p0-r0", ruki: { status: "primeneno", tekst: null } }, { id: "p0-r1", ruki: { status: "sovpalo", tekst: "x" } }, { id: "p0-r2", sverka: { tekst: "  " } }])).toEqual([]);
+  });
+  it("весь результат (все этажи) для ручки итога; ответ ручки — только целые пометки (совет 107 § 1)", () => {
+    const g = { id: "p0-r0", name: "Комната 2", ruki: { status: "primeneno", tekst: "по вашим цифрам (на плане было 4,33 м)" } };
+    const y = { id: "p1-r0", name: "Кухня", sverka: { tekst: "площадь не сходится с листом: 4,1 м² против 3,2 м²" } };
+    const all = resultRoomNotes({ panels: [{ rooms: [g, { id: "p0-r1" }] }, { rooms: [y] }, null, { rooms: 5 }] });
+    expect(all.map((n) => [n.id, n.tone])).toEqual([["p0-r0", "grey"], ["p1-r0", "yellow"]]);
+    expect(resultRoomNotes(null)).toEqual([]);
+    expect(resultRoomNotes({ panels: "x" })).toEqual([]);
+    expect(noteList(all)).toEqual(all);
+    expect(noteList([{ id: "a", name: "", tone: "red", text: "x" }, { tone: "grey", text: " " }, null, { tone: "yellow", text: "t" }]))
+      .toEqual([{ id: "", name: "", tone: "yellow", text: "t" }]);
+    expect(noteList(undefined)).toEqual([]);
+  });
+  it("EN: tekst_en правки и сверки едет до страницы; при EN — он, у старых заданий без него — русский (plan-ruki.json:teksty_en)", () => {
+    const rooms = [{ id: "p0-r0", name: "Кухня", ruki: { status: "primeneno", tekst: "по вашим цифрам (на плане было 4,05 м)", tekst_en: "per your figures (the plan had 4.05 m)" },
+      sverka: { tekst: "площадь не сходится с листом: 4,1 м² против 3,2 м²", tekst_en: " " } }];
+    const ns = noteList(resultRoomNotes({ panels: [{ rooms }] }));
+    expect(ns.map((n) => n.textEn)).toEqual(["per your figures (the plan had 4.05 m)", undefined]);
+    expect(ns.map((n) => noteText(n, "en"))).toEqual(["per your figures (the plan had 4.05 m)", "площадь не сходится с листом: 4,1 м² против 3,2 м²"]);
+    expect(ns.map((n) => noteText(n, "ru"))).toEqual(["по вашим цифрам (на плане было 4,05 м)", "площадь не сходится с листом: 4,1 м² против 3,2 м²"]);
   });
 });

@@ -134,6 +134,19 @@ export function confirmDbTests(c: () => Ctx): void {
       expect((await get("rebuild-status", id)).body).toMatchObject({ rebuild: { status: "queued", total: 0, done: 0, etaS: expect.any(Number) } });
     });
 
+    it("путь Этажей (TRIAL_READER=etazhi): «Подтвердить» открыта — одна пересборка с confirm (мебель); правки комнат агента — по-прежнему 409 reader_etazhi", async () => {
+      const id = await doneJob();
+      const was = process.env.TRIAL_READER;
+      try {
+        process.env.TRIAL_READER = "etazhi";
+        expect(await post("room-edit", id, draft())).toMatchObject({ status: 409, body: { error: "reader_etazhi" } });
+        const r = await post("confirm", id, confirm());
+        expect(r).toMatchObject({ status: 202, body: { ok: true, repeated: false, rebuild: { status: "queued" } } });
+        expect(await rebuilds(id)).toEqual([{ id: (r.body.rebuild as { id: string }).id, kind: "edit", status: "queued" }]);
+        expect((await (await W()).claimRebuild("w1", { edit: true }))!).toMatchObject({ kind: "edit", confirm: true });
+      } finally { if (was === undefined) delete process.env.TRIAL_READER; else process.env.TRIAL_READER = was; }
+    });
+
     // T-20261112-40 (план trial-buyer-gate-01): ссылка покупателя закрыта до подтверждения — и тур, и API данных; ключ агента проходит
     it("ворота покупателя: до кнопки без ключа — 403 (тур, result, bundle), с ключом — открыто; после кнопки — открыто всем", async () => {
       const id = await doneJob();

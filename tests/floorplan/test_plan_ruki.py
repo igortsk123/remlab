@@ -104,6 +104,7 @@ def test_dve_komnaty_storona_plyus_04_sdvig_obshchej_steny():
     assert summa(p2) == pytest.approx(summa(p))                                            # сумма площадей прежняя
     assert wall(p2, 'e1')['to'][0] == pytest.approx(5.4) and wall(p2, 'e2')['from'][0] == pytest.approx(5.4)   # наружные — по новой стене
     assert zh['komnaty']['0']['tekst'].startswith('по вашим цифрам (на плане было ')
+    assert zh['komnaty']['0']['tekst_en'].startswith('per your figures (the plan had ') and ' m)' in zh['komnaty']['0']['tekst_en']   # EN — Э4 и тур (совет 107 § 1)
     assert p['levels'][0]['walls'][-1]['from'] == [5, 0]                                    # вход не изменён
 
 
@@ -139,6 +140,7 @@ def test_mezhdu_dvumya_naruzhnymi_ne_ulozhilos_plan_ne_tronut():
     p2, _f, zh = PR.primenit(p, kom([row(0, 'A', 20.0, dlina=C(round(m0['w'] + 0.3, 3))), row(1, 'C', 15.0)]))
     assert p2 is p and zh['pravki'][0]['status'] == 'ne_ulozhilos' and zh['pravki'][0]['prichina'] == 'naruzhnaya'
     assert 'стена наружная' in zh['komnaty']['0']['tekst'] and 'ruki_ne_ulozhilos' in zh['flagi']
+    assert zh['komnaty']['0']['tekst_en'].startswith('your size ') and 'outer wall' in zh['komnaty']['0']['tekst_en'] and ',' not in zh['pravki'][0]['tekst_en'].split(':')[0]
 
 
 def test_proyom_na_sdvigaemoj_stene_edet_s_nej_na_primykayushchej_stoit():
@@ -257,6 +259,7 @@ def test_sverka_pometka_lista_a_pravka_cheloveka_bez_pometki():
     sv, marks = PR.sverka_komnat(k, p2, f2, zh)
     assert 0 not in marks                                                                  # правка человека уложена — пометки нет
     assert marks[1]['tekst'].startswith('размер не сходится с листом: 3,6 м против ') and marks[1]['pometki'][0]['src'] == 'plan'
+    assert marks[1]['tekst_en'].startswith('size does not match the sheet: 3.6 m vs ')
     assert sv['privyazka']['kak'] == 'по чернилам'
 
 
@@ -286,6 +289,7 @@ def test_job_storona_v_plan_i_3d(tmp_path, sheet, monkeypatch):
     res, pc, wd = _run(tmp_path, sheet, monkeypatch, p, kom([row(0, 'A', 20.0, dlina=C(round(w + 0.4, 3))), row(1, 'B', 12.0)]))
     r0 = next(r for r in res['panels'][0]['rooms'] if r['id'] == 'p0-r0')
     assert r0['ruki']['status'] == 'primeneno' and r0['ruki']['tekst'].startswith('по вашим цифрам') and r0['bbox']['w'] == pytest.approx(540.0)
+    assert r0['ruki']['tekst_en'].startswith('per your figures (the plan had ')              # try_etazhi кладёт и EN (совет 107 § 1)
     assert 'ruki_primeneno' in res['flags'] and 'scale_po_cheloveku' not in res['flags']
     assert json.loads(pc.read_text(encoding='utf-8')) == json.loads(pc.with_name('plan-ruki.json').read_text(encoding='utf-8'))   # кнопка 3D — по правке
     assert json.loads(pc.with_name('plan-clean.do-ruki.json').read_text(encoding='utf-8')) == p

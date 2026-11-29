@@ -1531,6 +1531,17 @@ button.tr-acc-st{cursor:pointer}
 .tcf-bar-p.tcf-more i{width:35%!important;animation:tcfMore 1.6s ease-in-out infinite;transition:none}
 @keyframes tcfMore{from{left:-35%}to{left:100%}}
 .tcf-run.tcf-done{background:var(--ok-bg)}
+/* шаги после «Подтвердить» (путь Этажей): строка на шаг — значок, название, минуты справа */
+.tcf-run.tcf-steps{flex-wrap:wrap;align-items:flex-start}
+.tcf-sl{flex:1 1 220px;min-width:0;margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+.tcf-s{display:flex;align-items:center;gap:10px;min-height:22px}
+.tcf-s .tr-spin{width:18px;height:18px;margin:0;flex:none}
+.tcf-s .tcf-tick{flex:none;width:18px;height:18px;border-radius:50%;background:var(--ok-ink);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:700}
+.tcf-s .tcf-dot{flex:none;width:18px;height:18px;border-radius:50%;box-sizing:border-box;border:2px solid var(--line)}
+.tcf-s .tcf-stt{flex:1;min-width:0}
+.tcf-s .tcf-stm{flex:none;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.tcf-s-run .tcf-stt{font-weight:600}.tcf-s-next .tcf-stt{color:var(--muted)}
+.tcf-steps>.btn{align-self:center}
 .tcf-run.tcf-done .tcf-tick{flex:none;width:22px;height:22px;border-radius:50%;background:var(--ok-ink);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700}
 @media(prefers-reduced-motion:reduce){.tcf-bar-p i{transition:none}.tcf-bar-p.tcf-more i{animation:none;left:0;width:100%!important;opacity:.5}}
 /* плитка правленой комнаты (Главная): таймер над подписью комнаты (верх карточки занят подсказкой `homeTips`), фото чуть приглушено */
@@ -1855,6 +1866,9 @@ const TR_OUT={furnished:'furnished',ready:'furnished',partial:'furnished',pendin
   not_furnished:'not_furnished',none:'not_furnished',largest_living_only:'not_furnished',room_kind_not_furnished:'not_furnished',one_living_furnished:'not_furnished',
   size_unverified:'awaiting',awaiting_check:'awaiting',   // «ждёт проверки размера» (Р1): без мебели, агент может нажать «Обустроить»
   no_furniture:'no_furniture'};   // «мебели нет и не будет» (T-try-E8): путь Этажей — только стены; код можно слать и из сборщика, и выводится страницей (`trNoFurnPath`)
+// ОТКАЗЫ МЕБЕЛИ — один список кодов (`apartment_rooms[].furniture_outcome`/`furniture_code`, `trial.furniture_outcome.refused[]`; не отказ: pending / size_unverified / not_furnished);
+// по нему строка «Мебель не получилось расставить» (`trPlanFurnFail`), тексты причин — `refusalShort` ниже
+const TR_REFUSED=/^(no_products|no_space|no_space_walkthrough|not_readable|no_entry|scale_unverified|no_window|failed)$/;
 const trRoom=id=>TRIAL()?(D.apartment_rooms||[]).find(x=>x&&x.id===id):undefined;
 // БАЛКОН, ЛОДЖИЯ, ТЕРРАСА (T-20261111-20/2, владелец TG 1624: «все элементы, как на плане»): уличное помещение (`apartment_rooms[].outdoor`,
 // сборщик `trial_bundle.py`) — на плане тонкой обводкой ограждения без стен дома и без строки состояния (`flatPlan`), в 3D — плитой с
@@ -1933,6 +1947,11 @@ function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
   if(o==='no_space')return short?noSpaceShort():noSpaceTxt(r.furniture_outcome==='no_space_walkthrough'||r.furniture_code==='no_space_walkthrough');
   const own=!short&&r.furniture_outcome&&!/^(no_products|failed)$/.test(r.furniture_outcome)?(TR_EN()?r.furniture_text_en:r.furniture_text):'';
   return own||(short?refusedShort():refusedTxt()); }
+// причина отказа по коду (сначала точный `code`, потом `outcome`), коротко и простыми словами; нет надписи — «нет товаров»
+const refusalShort=(code,outcome)=>{ const k=[code,outcome].find(c=>TR_REFUSED.test(c||'')), E=TR_EN();
+  return ({no_space_walkthrough:E?'walk-through room, no space':'проходная комната, нет места', scale_unverified:E?'couldn’t verify the sizes':'не смогли проверить размеры',
+    no_window:E?'no window':'нет окна', failed:E?'something went wrong':'что-то пошло не так',
+    no_space:noSpaceShort(), not_readable:unreadShort(), no_entry:noEntryShort(), no_products:refusedShort()})[k]||refusedShort(); };
 const varNoneTxt=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),false):(varNotFurn(v)?notFurnTxt():refusedTxt());
 const varNoneShort=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),true):(varNotFurn(v)?notFurnShort():refusedShort());
 // NOFURN END
@@ -2835,7 +2854,7 @@ function tcfModel(j,ver,was){
   return {st:'run', queued:b.status==='queued', done:+b.done||0, total:+b.total||0, eta:typeof b.etaS==='number'?b.etaS:null, el:+b.elapsedS||0, rooms};
 }
 // TCF PURE END
-const TCF={ed:null, rooms:{}, hit:{}, st:'idle', m:null, at:0, sig:'', poll:0, tick:0, doneAt:0, rid:'', busy:false};
+const TCF={ed:null, rooms:{}, hit:{}, st:'idle', m:null, at:0, sig:'', poll:0, tick:0, doneAt:0, rid:'', busy:false, mk:null};
 const TCF_KEY='tr-confirm';
 function tcfMine(v){ try{ if(v===undefined)return !!sessionStorage.getItem(TCF_KEY); if(v)sessionStorage.setItem(TCF_KEY,'1'); else sessionStorage.removeItem(TCF_KEY); }catch(e){} return false; }
 const tcfSleep=ms=>new Promise(ok=>setTimeout(ok,ms));
@@ -2904,6 +2923,7 @@ function tcfSeen(j,boot){
   const was=TCF.st==='run'||tcfMine(), m=tcfModel(j,window.__TOUR_VER||0,was);
   if(boot&&m.st==='done'&&!was)return;                    // итог чужого пересчёта при загрузке — страница уже с ним
   TCF.m=m; TCF.at=Date.now();
+  if(trStepsOn())trMarks(j,m);
   if(m.st==='run')Object.keys(m.rooms||{}).forEach(id=>{TCF.hit[id]=1;});   // какие комнаты пересчитывались — для «Готово»
   const sig=JSON.stringify([m.st,m.done,m.total,m.queued,Object.keys(m.rooms||{}).map(k=>k+':'+m.rooms[k].st)]);
   if(m.st==='fail'||m.st==='done')tcfMine(false);
@@ -2956,34 +2976,89 @@ function trWalkGl(){ if(TR_WGL)return TR_WGL;
     return TR_WGL=/swiftshader|llvmpipe|software|basic render/i.test(r)?'soft':'ok'; }catch(e){ return TR_WGL='none'; } }
 function trWalkHref(){ const v=+window.__TOUR_VER||0;
   const plan=location.origin+'/api/trial/'+encodeURIComponent(trJobId())+'/plan?k='+encodeURIComponent(trKey())+'&lang='+(TR_EN()?'en':'ru')+(v?'&v='+v:'');
-  return '/vendor/planwalk/planwalk.html?plan='+encodeURIComponent(plan); }
+  return '/vendor/planwalk/planwalk.html?plan='+encodeURIComponent(plan)+'&lang='+(TR_EN()?'en':'ru')+'&issues=0'; }
 function trWalkHtml(){
   if(!trEditable())return '';
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, g=trWalkGl();
   if(g==='none')return `<p class="tr-w3d-note" data-tr-walk="none">${T('3D на этом устройстве не откроется: нет поддержки графики','3D will not open on this device: no graphics support')}</p>`;
-  return `<a class="btn tr-w3d" data-tr-walk="1" href="${escHtml(trWalkHref())}" target="_blank" rel="noopener" onclick="return trWalkOpen(this,event)">${T('Пройтись в 3D','Walk through in 3D')}</a>`+
+  return `<a class="btn tr-w3d" data-tr-walk="1" href="${escHtml(trWalkHref())}" target="_blank" rel="noopener">${T('Пройтись в 3D','Walk through in 3D')}</a>`+
     (g==='soft'?`<p class="tr-w3d-note" data-tr-walk="soft">${T('Графика слабая: 3D может открыться медленно','The graphics are weak: 3D may open slowly')}</p>`:'');
 }
-// Проверки Planwalk («Issues: N warnings» с английским текстом, значок «⚠ N») — служебное: покупателю и агенту не показываем (ADR-0299; T-try-brodilka-bez-paneli).
-// В просмотрщике настройки «не показывать» нет, `public/vendor/planwalk/` не правим: окно открываем сами (тот же origin) и кладём в его <head> стиль, прячущий панель и значок
-// (`!important` — порядок загрузки не важен). Не вышло открыть окно или клик с Ctrl/Shift — обычный переход по ссылке (return true).
-const TR_WALK_HIDE='.pw-issues,.pw-issues-btn{display:none!important}';
-function trWalkOpen(a,e){
-  if(e&&(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button))return true;
-  let w=null; try{ w=window.open(a.href,'_blank'); }catch(_){ w=null; }
-  if(!w)return true;
-  let n=0; const t=setInterval(()=>{ let done=false;
-    try{ if(w.closed||++n>600)done=true;
-      else if(String(w.location.pathname).indexOf('/vendor/planwalk/')===0&&w.document.head){
-        if(!w.document.getElementById('tr-nopanel')){ const s=w.document.createElement('style'); s.id='tr-nopanel'; s.textContent=TR_WALK_HIDE; w.document.head.appendChild(s); }
-        done=true; } }catch(_){ /* окно ещё чужое/пустое — ждём */ }
-    if(done)clearInterval(t); },20);
-  return false; }
+// Проверки Planwalk («Issues: N warnings» с английским текстом, значок «⚠ N») — служебное: покупателю и агенту не показываем (ADR-0299).
+// Один способ — параметр адреса `&issues=0` у кнопки «Пройтись в 3D»: просмотрщик сам не показывает панель и значок при любом способе открытия
+// (T-try-brodilka-issues-0; прежний обход стилем через window.open убран). Без параметра (страница владельца /check?o=, прямой planwalk.html) — как было.
+// ШАГИ ПОСЛЕ «ПОДТВЕРДИТЬ» (T-try-taimer-2 ч.2, владелец TG 2361/2362): путь Этажей — список «3D-план строится → Расставляем мебель · N из M → Готово» с минутами
+// от «Подтвердить» вместо одной полосы «Пересчитываем». Тексты — `window.__TOUR_STEPS` (подставляет `tour-page.ts:injectTour` из `lib/trial/steps.ts`: один источник),
+// ход мебели — `trFurnTxt` (только здесь, не в `steps.ts`). Вида задания у страницы нет: данные — ход пересборки `rebuild-status` и метки страницы
+// (`TCF.mk`: секунды от «Подтвердить» на опросе, в sessionStorage — переживают перезагрузку). «Ответ проверяется» — стадий проверки страница не видит, шага нет.
+// До «Подтвердить» этого блока нет: строка «Мебель расставим после подтверждения» (`trPlanFurnNote`) как была.
+function trEtazhiPath(){ return !!(TRIAL()&&(((D.trial||{}).flags)||[]).includes('neural_plan_v1')); }
+function trStepsOn(){ return !!(trEtazhiPath()&&window.__TOUR_STEPS); }
+// «Расставляем мебель: N из M комнат» / «Placing furniture: N of M rooms» — ход мебели ТОЛЬКО здесь (совет 104); `d`/`t` — `rebuild.done/total`
+function trFurnTxt(d,t,en){ t=Math.max(0,Math.floor(t)); d=Math.min(t,Math.max(0,Math.floor(d)));
+  return en?`Placing furniture: ${d} of ${t} ${t===1?'room':'rooms'}`:`Расставляем мебель: ${d} из ${t} ${t===1?'комнаты':'комнат'}`; }
+// подтвердили, а мебель не встала нигде: строка на плане с причинами. Форма сервера (`trial_bundle.furniture_summary`, router-2): `D.trial.furniture_outcome`
+// {state, refused:[{room,kind,outcome,code}]} — строка при `state==='none'`, причины по `refused[]` (`partial`/`pending`/`ready` — строки нет). Старое задание без него —
+// все комнаты-цели (гостиные, спальни) в отказе (`furniture_state==='refused'` или код из `TR_REFUSED`); есть хоть одна обставленная или ждущая — строки нет
+function trPlanFurnFail(box){
+  if(!trEtazhiPath()||!(TCF.ed&&TCF.ed.confirmedAt)||(D.variants||[]).some(v=>v&&(v.items||[]).length))return;
+  const fo=(D.trial||{}).furniture_outcome, isBad=r=>TR_REFUSED.test(r.code||'')||TR_REFUSED.test(r.outcome||''); let bad;
+  if(fo&&fo.state){ if(fo.state!=='none')return; bad=(fo.refused||[]).filter(x=>x&&isBad(x)); }
+  else{ const goal=(D.apartment_rooms||[]).filter(r=>r&&!r.outdoor&&(r.kind==='living'||r.kind==='bedroom'));
+    bad=goal.map(r=>({code:r.furniture_code,outcome:r.furniture_outcome,st:r.furniture_state})).filter(x=>x.st==='refused'||isBad(x)); if(bad.length<goal.length)bad=[]; }
+  if(!bad.length)return;
+  const why=[...new Set(bad.map(x=>refusalShort(x.code,x.outcome)))].join(', ');
+  box.insertAdjacentHTML('beforeend',`<div class="hint tr-note" data-tr-furnfail="1"><span class="dot"></span><span>${escHtml(TR_EN()?`We couldn’t place the furniture: ${why} — the rooms are shown without furniture`:`Мебель не получилось расставить: ${why} — комнаты показаны без мебели`)}</span></div>`);
+}
+function trMkLoad(rid){ try{ const o=JSON.parse(sessionStorage.getItem('tr-confirm-mk')||'null'); if(o&&o.rid===rid)return o; }catch(e){} return {rid}; }
+// метки хода по ответу `rebuild-status`: когда увидели первую комнату в работе (конец «3D-план строится»), когда расставлены все (конец «Расставляем мебель»), конец пересборки
+function trMarks(j,m){
+  const b=j&&j.rebuild; if(!b||b.kind!=='edit')return;
+  const k=TCF.mk=(TCF.mk&&TCF.mk.rid===b.id)?TCF.mk:trMkLoad(b.id), el=+b.elapsedS||0;
+  if(m.st==='run'){
+    const on=m.done>0||Object.keys(m.rooms||{}).some(id=>/^(building|ready)$/.test(m.rooms[id].st));
+    k.total=m.total; if(on){k.started=1; if(k.build==null)k.build=el;}
+    if(m.total>0&&m.done>=m.total&&k.furn==null)k.furn=el;
+  }else if(m.st==='done'&&k.fin==null)k.fin=el;
+  try{ sessionStorage.setItem('tr-confirm-mk',JSON.stringify(k)); }catch(e){}
+}
+// шаги: «3D-план строится» и «Готово» — тексты `steps.ts` (`__TOUR_STEPS`), строка мебели — `trFurnTxt`; нет хода мебели (`furn` пуст) — шага нет
+function trStepsOf(r,en){
+  const X=window.__TOUR_STEPS[en?'en':'ru'];
+  const furn=r.furn&&Number.isFinite(r.furn.total)&&r.furn.total>0&&Number.isFinite(r.furn.done)?r.furn:null;
+  const keys=['build'].concat(furn?['furnish']:[],['ready']);
+  const full=!!furn&&Math.floor(furn.done)>=Math.floor(furn.total);
+  const now=r.st==='done'||full?'ready':furn&&r.started?'furnish':'build';
+  const cur=r.st==='done'?keys.length:keys.indexOf(now);
+  const sec=v=>v!=null&&Number.isFinite(v)?Math.max(0,Math.floor(v)):null;
+  const end={build:sec(r.buildEndS)!=null?sec(r.buildEndS):(furn?null:sec(r.doneS)), furnish:sec(r.furnEndS), ready:sec(r.doneS)};
+  return keys.map((key,i)=>{
+    let title=X[key];
+    if(key==='furnish'&&furn)title=trFurnTxt(furn.done,furn.total,en);
+    if(i<cur)return {key,title,state:'done',atSec:end[key]};
+    return {key,title,state:i===cur&&!(key==='build'&&r.queued)?'run':'next',atSec:null};
+  });
+}
+function trStepsRun(){
+  const m=TCF.m||{}, k=TCF.mk||{}, done=m.st==='done', total=done?(+k.total||0):(+m.total||0);
+  const num=v=>v==null?null:+v;
+  return {st:done?'done':'run', queued:!done&&!!m.queued, furn:total>0?{done:done?total:(+m.done||0),total}:null, started:!!k.started,
+    buildEndS:num(k.build), furnEndS:num(k.furn), doneS:num(k.fin)};
+}
+function trStepsHtml(done){
+  const li=trStepsOf(trStepsRun(),TR_EN()).map(s=>{
+    const ic=s.state==='done'?'<span class="tcf-tick" aria-hidden="true">✓</span>':s.state==='run'?'<i class="tr-spin" aria-hidden="true"></i>':'<span class="tcf-dot" aria-hidden="true"></span>';
+    return `<li class="tcf-s tcf-s-${s.state}" data-tcf-step="${s.key}" data-state="${s.state}">${ic}<span class="tcf-stt">${escHtml(s.title)}</span>`+
+      (s.atSec!=null?`<span class="tcf-stm">${tcfClock(s.atSec)}</span>`:'')+'</li>';}).join('');
+  return `<div class="tcf-run tcf-steps${done?' tcf-done':''}" data-tcf="${done?'done':'run'}" role="status"><ol class="tcf-sl">${li}</ol>`+
+    (done?`<button class="btn cta" type="button" data-tcf-act="reload">${tcfT('Обновить','Refresh')}</button>`:'')+'</div>';
+}
 // полоса над планом: кнопка «Подтвердить планировку» (рядом «Окна и двери») или ход пересчёта / «Готово» / «не получилось»
 function tcfBarHtml(ob){
   const T=tcfT;
+  if((TCF.st==='run'||TCF.st==='done')&&trStepsOn())return trStepsHtml(TCF.st==='done');
   if(TCF.st==='run'){const m=TCF.m||{}, k=m.total;
-    const head=k?`${T('Пересчитываем','Recalculating')}: ${Math.min(m.done,k)} ${T('из','of')} ${k} ${T(k===1?'комнаты':'комнат',k===1?'room':'rooms')}`:T('Пересчитываем планировку','Recalculating the layout');
+    const head=k&&trEtazhiPath()?trFurnTxt(m.done,k,TR_EN()):k?`${T('Пересчитываем','Recalculating')}: ${Math.min(m.done,k)} ${T('из','of')} ${k} ${T(k===1?'комнаты':'комнат',k===1?'room':'rooms')}`:T('Пересчитываем планировку','Recalculating the layout');
     return `<div class="tcf-run" data-tcf="run" role="status"><span class="tr-spin" aria-hidden="true"></span><div class="tcf-tx"><b>${escHtml(head)}</b>`+
       `<div class="tcf-pr"><div class="tcf-bar-p" aria-hidden="true"><i></i></div><span class="tcf-eta" data-tcf-eta="*">${tcfEtaTxt(tcfLeftOf('*'),TR_EN())}</span></div></div></div>`;}
   if(TCF.st==='done')return `<div class="tcf-run tcf-done" data-tcf="done" role="status"><span class="tcf-tick" aria-hidden="true">✓</span><div class="tcf-tx"><b>${T('Готово','Done')}</b>`+
@@ -3880,7 +3955,7 @@ function flatPlan(){
   if(TRIAL())trSrcPlan(box,svg,TRO_ON);               // агент: его чертёж рядом (T-20261112-52)
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
-  if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanInfo(box,R);}
+  if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanInfo(box,R);}
 
 }
 // ЧЕРТЁЖ АГЕНТА РЯДОМ С НАШИМ ПЛАНОМ (T-20261112-52; владелец TG 855, выбор TG 1000 вариант А, TG 1002): «2D-планировка» — загруженный

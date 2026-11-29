@@ -48,8 +48,8 @@ def _grid(a, b, st):
     return [round(a + i * st, 4) for i in range(n + 1)]
 
 TUNE = [
-    ('blur', 'min_edge_w_px', _grid(2.2, 3.4, 0.1), 2.7),
-    ('blur_strong', 'min_edge_w_px', _grid(3.0, 5.0, 0.25), 3.5),
+    ('blur', 'min_edge_w', _grid(2.2, 3.4, 0.1), 2.7),
+    ('blur_strong', 'min_edge_w', _grid(3.0, 5.0, 0.25), 3.5),
     ('thin_stroke', 'min_stroke', _grid(2.0, 6.0, 0.25), 3.0),
     ('small_text', 'min_glyph_h', _grid(5.0, 10.0, 0.5), 7.0),
     ('skew', 'min_deg', _grid(1.0, 4.0, 0.5), 2.0),

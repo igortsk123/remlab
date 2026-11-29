@@ -13,7 +13,7 @@ import { db } from "@/lib/db";
 import { randomToken } from "@/lib/token";
 import { enqueueAutoPhotosSafe } from "@/lib/trial/auto-photos-queue";
 import { pruneBundles, readBundle, writeBundle } from "@/lib/trial/bundle";
-import { TRIAL_LEASE_SEC, trialDir, trialRebuildQuota } from "@/lib/trial/config";
+import { TRIAL_LEASE_SEC, trialDir, trialReader, trialRebuildQuota } from "@/lib/trial/config";
 import { KEEP_VERSIONS, pinAfterPublish, type Published } from "@/lib/trial/repo-bundle";
 import { applyReparseMap } from "@/lib/trial/repo-reparse-map";
 import { claimable, iso, jsonOf, rows } from "@/lib/trial/sql";
@@ -192,7 +192,8 @@ export async function publishRebuild(
     }
     // агент подтвердил планировку — автофото тура в очередь той же транзакцией (outbox, T-20261112-115 Ф2); сети здесь нет.
     // Своей точкой сохранения: сбой постановки не откатывает подтверждение (T-115/3)
-    if (cur.kind === "edit" && cur.confirm) await enqueueAutoPhotosSafe(tx, { jobId: cur.job_id, version: next, rebuildId: f.id, json });
+    // Путь Этажей (TRIAL_READER=etazhi): после «Подтвердить» — только мебель, фото тура (Salad) не ставим (T-try-mebel-etazhi)
+    if (cur.kind === "edit" && cur.confirm && trialReader() !== "etazhi") await enqueueAutoPhotosSafe(tx, { jobId: cur.job_id, version: next, rebuildId: f.id, json });
     return { version: next, repeated: same };
   });
   if (out === "lease_lost" || out === "stale" || out === "result_unexpected") return out;

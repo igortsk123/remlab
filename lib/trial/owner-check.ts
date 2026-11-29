@@ -3,6 +3,7 @@
 
 import type { EtazhiBlock, FloorplanResult, TrialMarkRow } from "@/contracts/trial";
 import type { TrialLang } from "@/lib/trial/i18n";
+import RULES from "@/tools/floorplan/komnaty_rules.json";
 import { ZADANIE_VERSIYA, zadanieText } from "@/lib/trial/uluchsh-zadanie";
 
 /** Ключи правки/владельца в ссылках: форма та же, что проверяют ручки (`validId`-подобная для `k`, `owner-key.ts` для `o`). */
@@ -59,11 +60,14 @@ export function sizeNote(scale: FloorplanResult["scale"]): string | null {
 
 /** Пометка комнаты на Э4 (T-plan-ruki, ответ советника 99 ❓2 и совет 100): серая — цифра человека уложена в план («по вашим цифрам…»),
  *  жёлтая — не уложилась («…— поправьте») или размер не сходится с листом (сверка С5). Тексты пишет код плана (`plan-ruki.json`), страница их не придумывает. */
-export type RoomNote = { id: string; name: string; tone: "grey" | "yellow"; text: string };
+export type RoomNote = { id: string; name: string; tone: "grey" | "yellow"; text: string; textEn?: string };
 type Obj = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null);
-/** Комнаты `result.json` (`rooms[].ruki` {status, tekst}, `rooms[].sverka` {tekst}) → пометки по порядку комнат; у комнаты сперва правка, потом сверка.
+const en = (v: unknown): { textEn?: string } => (str(v) ? { textEn: str(v) } : {});
+/** Текст пометки на языке страницы: EN — `tekst_en` (`plan-ruki.json:teksty_en`), у старых заданий его нет — русский. */
+export const noteText = (n: RoomNote, lang: TrialLang): string => (lang === "en" && n.textEn ? n.textEn : n.text);
+/** Комнаты `result.json` (`rooms[].ruki` {status, tekst, tekst_en}, `rooms[].sverka` {tekst, tekst_en}) → пометки по порядку комнат; у комнаты сперва правка, потом сверка.
  *  Чужие формы и пустые тексты — пропускаются (старые задания без полей — пустой список). */
 export function roomNotes(rooms: readonly unknown[] | null | undefined): RoomNote[] {
   const out: RoomNote[] = [];
@@ -75,12 +79,28 @@ export function roomNotes(rooms: readonly unknown[] | null | undefined): RoomNot
     const ruki = obj(o.ruki);
     const rt = str(ruki?.tekst);
     if (rt && (ruki?.status === "primeneno" || ruki?.status === "ne_ulozhilos")) {
-      out.push({ id, name, tone: ruki?.status === "primeneno" ? "grey" : "yellow", text: rt });
+      out.push({ id, name, tone: ruki?.status === "primeneno" ? "grey" : "yellow", text: rt, ...en(ruki?.tekst_en) });
     }
-    const st = str(obj(o.sverka)?.tekst);
-    if (st) out.push({ id, name, tone: "yellow", text: st });
+    const sv = obj(o.sverka);
+    const st = str(sv?.tekst);
+    if (st) out.push({ id, name, tone: "yellow", text: st, ...en(sv?.tekst_en) });
   }
   return out;
+}
+/** Пометки всего результата (все этажи по порядку) — для ручки итога Э4 (`GET …/mark`, `summary.notes`). Схема результата (`floorplanResult`)
+ *  поля `ruki`/`sverka` срезает, поэтому читаем сырой `result.json`. */
+export function resultRoomNotes(result: unknown): RoomNote[] {
+  const panels = obj(result)?.panels;
+  return Array.isArray(panels) ? panels.flatMap((p) => { const rs = obj(p)?.rooms; return roomNotes(Array.isArray(rs) ? rs : []); }) : [];
+}
+/** Пометки из ответа ручки (`summary.notes`) → только целые {id, name, tone grey|yellow, text непустой}. */
+export function noteList(v: unknown): RoomNote[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((n) => {
+    const o = obj(n);
+    const text = str(o?.text);
+    return o && text && (o.tone === "grey" || o.tone === "yellow") ? [{ id: str(o.id), name: str(o.name), tone: o.tone, text, ...en(o.textEn) }] : [];
+  });
 }
 
 /** Что ещё не сделано на этом пути (строка «пока нет»). Ссылка Этажей — на проде с С2 (76a4734c4), из списка снята. */
@@ -136,6 +156,46 @@ export function scaleSentence(scale: FloorplanResult["scale"]): { ok: boolean; t
     return { ok: false, text: `Масштаб не подтверждён: площадь ${scale.areaM2.toLocaleString("ru-RU")} м² не сошлась с начерченным. Размеры в метрах не показываем — только лист рядом с ответом.` };
   }
   return { ok: false, text: "Масштаб не подтверждён: на листе и в объявлении нет общей площади. Размеры в метрах не показываем — только лист рядом с ответом." };
+}
+
+// ── Серая «по чертежу» на Э4 (T-pravila-98-dobavki, (в); ответ 98 § 5 п.1): площадь контура комнаты после Opus против площади таблицы Э2 ──
+export type ChertezhNote = { kind: "room" | "total"; name: string | null; tablM2: number; chertezhM2: number; razn: number };
+const DOPUSK = { komnata: Number(RULES.chertezh_dopusk_komnata), obshchaya: Number(RULES.chertezh_dopusk_obshchaya) };
+const normName = (s: string): string => s.toLowerCase().replace(/ё/g, "е").replace(/[^a-zа-я0-9]+/g, " ").trim();
+/** Площадь кольца контура (см) → м², формулой площади многоугольника. */
+export function contourM2(ring: ReadonlyArray<readonly [number, number]>): number {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) { const p = ring[i]!, q = ring[(i + 1) % ring.length]!; a += p[0] * q[1] - q[0] * p[1]; }
+  return Math.abs(a) / 2 / 10000;
+}
+const outdoor = (flags: readonly string[]): boolean => flags.some((f) => f === "outdoor" || f === "outdoor_outline");
+/**
+ * Где таблица Э2 и нарисованный план расходятся больше допуска (пороги — `tools/floorplan/komnaty_rules.json`, 7 % комната / 10 % общая).
+ * Комната таблицы сопоставляется с комнатой плана по имени и только когда имя во всём плане одно (двое «Спальня» — не гадаем, серого нет);
+ * общая — сумма контуров всех жилых комнат (балкон, лоджия, терраса не считаются). Нет таблицы в результате — пусто.
+ */
+export function chertezhNotes(result: Pick<FloorplanResult, "panels" | "etazhi">): ChertezhNote[] {
+  const t = result.etazhi?.tablica;
+  if (!t) return [];
+  const rooms = result.panels.flatMap((p) => p.rooms).filter((r) => !outdoor(r.flags));
+  const out: ChertezhNote[] = [];
+  const razn = (tabl: number, ch: number): number => Math.abs(ch - tabl) / tabl;
+  for (const row of t.komnaty) {
+    const same = rooms.filter((r) => normName(r.name) === normName(row.name));
+    if (same.length !== 1 || normName(row.name) === "") continue;
+    const ch = contourM2(same[0]!.contour), d = razn(row.m2, ch);
+    if (d > DOPUSK.komnata) out.push({ kind: "room", name: row.name, tablM2: row.m2, chertezhM2: ch, razn: d });
+  }
+  if (t.obshchaya && rooms.length) {
+    const ch = rooms.reduce((s, r) => s + contourM2(r.contour), 0), d = razn(t.obshchaya, ch);
+    if (d > DOPUSK.obshchaya) out.push({ kind: "total", name: null, tablM2: t.obshchaya, chertezhM2: ch, razn: d });
+  }
+  return out;
+}
+const m2Ru = (v: number): string => v.toLocaleString("ru-RU", { maximumFractionDigits: 1 });
+/** Серая строка: «Спальня: по чертежу 13,5 м², в таблице 10 м²». */
+export function chertezhLine(n: ChertezhNote): string {
+  return `${n.name ?? "Общая площадь"}: по чертежу ${m2Ru(n.chertezhM2)} м², в таблице ${m2Ru(n.tablM2)} м²`;
 }
 
 export const MARK_LABEL = { build: "Можно строить", fix: "Нужна правка", learn: "Общий комментарий" } as const;

@@ -62,7 +62,7 @@ export async function goKomnaty(id: string, inp: TrialKomnatyGoIn): Promise<Komn
   if (j.komnaty_state === "go") return prior?.request_id === inp.request_id ? { ok: true, repeated: true } : { ok: false, status: 409, error: "not_waiting" };
   if (j.komnaty_state !== "wait") return { ok: false, status: 409, error: "not_waiting" };
   if (!pravkiFit(j.komnaty == null ? null : jsonOf<TrialKomnatyDoc>(j.komnaty), inp.pravki)) return { ok: false, status: 422, error: "bad_row" };
-  const body = JSON.stringify({ request_id: inp.request_id, pravki: inp.pravki });
+  const body = JSON.stringify({ request_id: inp.request_id, pravki: inp.pravki, ...(inp.comment ? { comment: inp.comment } : {}) });
   const r = await rows<{ id: string }>(sql`update trial_jobs set komnaty_state = 'go', komnaty_pravki = ${body}::jsonb, komnaty_at = now(),
       komnaty_go_at = coalesce(komnaty_go_at, now()), next_run_at = now() where id = ${id} and komnaty_state = 'wait' and status = 'queued' returning id`);
   return r.length ? { ok: true, repeated: false } : { ok: false, status: 409, error: "not_waiting" };

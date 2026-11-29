@@ -24,7 +24,16 @@ const variant = z.looseObject({
 
 export const trialBundle = z.looseObject({
   /** `complete` — ни одной комнаты-цели (гостиные, спальни) в «подбирается»: только тогда задание может стать `done`. */
-  trial: z.looseObject({ job_id: z.string(), complete: z.boolean().optional() }),
+  /** `furniture_outcome` — итог мебели версии (`trial_bundle.furniture_summary`, совет 104): `none` — ни одна гостиная/спальня не встала
+   *  (страница: «Мебель не получилось расставить: … — комнаты показаны без мебели»), `refused` — комнаты и коды причин. Старые пакеты — без него. */
+  trial: z.looseObject({
+    job_id: z.string(), complete: z.boolean().optional(),
+    furniture_outcome: z.looseObject({
+      state: z.enum(["ready", "partial", "none", "pending", "no_rooms"]), total: z.number().int().min(0), ready: z.number().int().min(0),
+      pending: z.number().int().min(0),
+      refused: z.array(z.looseObject({ room: z.string(), kind: z.string(), outcome: z.string().nullish(), code: z.string().nullish() })).max(200),
+    }).optional(),
+  }),
   room: geo,
   rooms_geo: z.record(z.string(), geo),
   /** По каждой комнате исход мебели: подбирается / готово / отказ / не обставляется (кухня, санузел, прихожая) / ждёт проверки размера

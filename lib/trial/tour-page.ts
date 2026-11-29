@@ -4,6 +4,7 @@
 
 import { CARD_KEY_RE } from "@/contracts/trial-cards";
 import { partners } from "@/lib/partners/registry";
+import { confirmStepText } from "@/lib/trial/steps";
 import { TOKEN_RE } from "@/lib/token";
 
 /** Что нельзя делать со страницы пробы никогда: любые ручки `/api/*` (кадры, заявка менеджеру, коллекции, счётчики) и реестр кадров. */
@@ -58,6 +59,9 @@ function cardsJs(cards: Record<string, string>): string {
   return JSON.stringify(Object.fromEntries(ok)).replace(/</g, "\\u003c");
 }
 
+/** Тексты шагов после «Подтвердить» (RU/EN) — из `steps.ts` (один источник со списком шагов задания); `<` экранирован. */
+const stepsJs = (): string => JSON.stringify({ ru: confirmStepText("ru"), en: confirmStepText("en") }).replace(/</g, "\\u003c");
+
 /** `version` — номер результата на момент отдачи HTML: страница опрашивает `version.json` и обновляется, когда он вырастет.
  *  `cards` — готовые снимки карточек комнат «ключ расстановки → адрес» (`tour-cards.ts:pageCards`, T-20261112-29). */
 export function injectTour(html: string, id: string, version = 0, cards: Record<string, string> = {}): string {
@@ -68,6 +72,7 @@ export function injectTour(html: string, id: string, version = 0, cards: Record<
   const boot = `<script>(function(){
 window.__TOUR_VER=${Number.isInteger(version) ? version : 0};
 window.__TOUR_CARDS=${cardsJs(cards)};
+window.__TOUR_STEPS=${stepsJs()};
 var PRE=${JSON.stringify(prefix)};
 if(!/\\/$/.test(location.pathname))history.replaceState(history.state,'',location.pathname+'/'+location.search+location.hash);
 var P=Storage.prototype,G=P.getItem,S=P.setItem,R=P.removeItem,K=P.key,L=Object.getOwnPropertyDescriptor(P,'length');

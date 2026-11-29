@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'floorplan'))
 import try_etazhi as te  # noqa: E402
 import try_ploshchad as tpl  # noqa: E402
+import try_pripiska as tpr  # noqa: E402
 
 STAND_RE = re.compile(r'общая\s*([\d,\.]+)')         # регулярка сторожа снимка (storozh.listing_total) — ЭТАЛОН проверки формата, в сборке строки её нет
 
@@ -139,3 +140,61 @@ def test_zapisat_puts_source_in_itog_and_guard(tmp_path):
     assert itog[tpl.KEY] == want
     assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'звонки': ['Ст'], tpl.KEY: want}
     assert json.loads((opus / 'polnyj' / 'itog.json').read_text(encoding='utf-8'))[tpl.KEY] == want
+
+
+# ── приписка Opus: общая площадь + комментарий человека с Э2 (T-pravila-98-dobavki, otvet-98б § 5 п.1) ────────────────────────────────────────
+
+NO_LISTING = te.NO_LISTING
+
+
+def _wd(tmp_path, tab_=None, comment=None):
+    if tab_ is not None:
+        (tmp_path / 'komnaty.json').write_text(json.dumps(tab_, ensure_ascii=False), encoding='utf-8')
+    if comment is not None:
+        (tmp_path / tpr.COMMENT_FILE).write_text(comment, encoding='utf-8')
+    return tmp_path
+
+
+def test_pripiska_area_from_listing(tmp_path):
+    d = tpr.dobavka(_wd(tmp_path), 'комнат 2; общая 62,6 м²; кухня 9 м²', '')
+    assert d['text'] == 'Apartment total area: 62.6 m2 (from the listing).'
+    assert (d['ploshchad']['m2'], d['ploshchad']['ot'], d['kommentarij']) == (62.6, 'from the listing', None)
+
+
+def test_pripiska_area_from_person_hands_words_and_text(tmp_path):
+    assert tpr.dobavka(_wd(tmp_path, tab('ruki', 61.5, listing=59.0)), 'общая 58 м²', '')['text'] == 'Apartment total area: 61.5 m2 (from the person).'   # руки главнее
+    assert tpr.dobavka(_wd(tmp_path, tab('plan', 62.0, person=60.0, listing=59.0, plan={'znach': 62.0})), 'общая 58 м²', '')['text'] == \
+        'Apartment total area: 60 m2 (from the person).'                                                                                 # слова человека в таблице — выше объявления
+    assert tpr.dobavka(tmp_path / 'net-papki', '', 'Квартира, общая площадь 54,3 м²')['text'] == 'Apartment total area: 54.3 m2 (from the person).'   # только свободный текст
+
+
+def test_pripiska_no_data_no_line_and_unchanged_addendum(tmp_path):
+    """Нет площади и комментария — строки нет (не «0»), добавка агента побайтно прежняя; цифра с самого листа (клетка «план») площадью не считается."""
+    d = tpr.dobavka(_wd(tmp_path, tab('plan', 62.0, plan={'znach': 62.0})), '', '')
+    assert d['text'] == '' and d['ploshchad'] == {'m2': None, 'ot': None, 'istochnik': None}
+    assert tpr.s_pripiskoj(NO_LISTING, d) == NO_LISTING and tpr.s_pripiskoj('комнат 2; общая 62,6 м²', d) == 'комнат 2; общая 62,6 м²'
+    assert tpr.dobavka(tmp_path / 'net-papki', 'общая 3 м²', '')['text'] == ''                      # вне пределов квартиры — не площадь
+
+
+def test_pripiska_comment_verbatim(tmp_path):
+    d = tpr.dobavka(_wd(tmp_path, comment='  Моя квартира —\n слева,   обведена красным  \n'), '', '')
+    assert d['kommentarij'] == 'Моя квартира — слева, обведена красным'
+    assert d['text'] == 'Comment from the person (verbatim): Моя квартира — слева, обведена красным'
+    assert len(tpr.kommentarij(_wd(tmp_path, comment='я' * 5000))) == tpr.COMMENT_MAX
+    assert tpr.kommentarij(_wd(tmp_path, comment=' \n ')) is None and tpr.kommentarij(tmp_path / 'net-papki') is None
+
+
+def test_pripiska_area_and_comment_into_addendum(tmp_path):
+    wd = _wd(tmp_path, comment='квартира слева')
+    d = tpr.dobavka(wd, 'комнат 2; общая 62,6 м²', '')
+    assert d['text'].splitlines() == ['Apartment total area: 62.6 m2 (from the listing).', 'Comment from the person (verbatim): квартира слева']
+    assert tpr.s_pripiskoj('комнат 2; общая 62,6 м²', d) == 'комнат 2; общая 62,6 м²\n' + d['text']       # после объявления
+    assert tpr.s_pripiskoj(NO_LISTING, d) == d['text']                                                  # заглушка заменена: объявления нет, приписка есть
+    assert tpr.s_pripiskoj('', d) == d['text']
+    assert tpr.chisla_m2(55.0) == '55' and tpr.chisla_m2(62.6) == '62.6' and tpr.chisla_m2(54.25) == '54.25'
+
+
+def test_pripiska_regex_of_guard_still_reads_first_total(tmp_path):
+    """Сторож снимка берёт ПЕРВОЕ «общая N» из listing.json: английская строка приписки его не сбивает (в ней нет слова «общая»)."""
+    d = tpr.dobavka(_wd(tmp_path), 'комнат 2; общая 62,6 м²', '')
+    assert STAND_RE.search(tpr.s_pripiskoj('комнат 2; общая 62,6 м²', d)).group(1) == '62,6'
