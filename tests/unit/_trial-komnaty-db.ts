@@ -86,6 +86,18 @@ export function komnatyDbTests(c: () => Ctx): void {
       expect((await jobView(f.id, KEY)) as unknown).toMatchObject({ komnaty: { state: "go", doc: null } });
     });
 
+    // T-pravila-98-dobavki (98б § 5 п.2): несколько квартир на листе — человек оставляет комментарий, он дословно доходит до воркера (в приписку Opus)
+    it("«Далее» с комментарием: claim отдаёт comment без пробелов по краям; без него поля нет; длиннее 1000 знаков — 400", async () => {
+      const f = await waiting();
+      expect((await next(f.id, { comment: "x".repeat(1001) })).status).toBe(400);
+      expect(await next(f.id, { comment: "  квартира слева, обведена красным  " })).toEqual({ status: 202, body: { ok: true, repeated: false } });
+      const a = (await c().repo.claim("w-c"))!;
+      expect(a.komnaty).toEqual({ state: "go", pravki: [], comment: "квартира слева, обведена красным" });
+      const g = await waiting();
+      expect((await next(g.id, { comment: "   " })).status).toBe(202);
+      expect((await c().repo.claim("w-d"))!.komnaty).toEqual({ state: "go", pravki: [] });
+    });
+
     it("«Далее»: чужой ключ 403, кривая строка 422, правки в claim, повтор 202, другой запрос 409", async () => {
       const f = await waiting();
       expect((await next(f.id, { k: "Z".repeat(22) })).status).toBe(403);

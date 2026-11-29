@@ -140,6 +140,9 @@ const en = {
     // «Взято с сайта» (T-try-imya-fajla): объявление нашли по имени файла — строка под таблицей
     sajt: "Taken from the Etagi website", sajtLink: "listing",
     sajtTotal: "total", sajtLiving: "living", sajtKitchen: "kitchen",
+    // несколько квартир на листе (T-pravila-98-dobavki, 98б § 5 п.2): строка-просьба и поле комментария под таблицей
+    manyApts: "The plan may show several apartments — leave a comment on how to find yours",
+    manyAptsLabel: "Comment", manyAptsPlaceholder: "For example: the flat on the left, outlined in red",
     sajtHar: "listing details", sajtOpis: "description",
   },
   // Экран отказа «не план» (T-try-ne-plan; текст и кнопки — владелец TG 2253): код листа и читатель оба сказали «не план»
@@ -240,6 +243,8 @@ const ru: TrialText = {
     forbidden: "Подтвердить таблицу можно только по ссылке загрузившего.", gone: "Таблица уже отправлена.",
     sajt: "Взято с сайта Этажей", sajtLink: "объявление",
     sajtTotal: "общая", sajtLiving: "жилая", sajtKitchen: "кухня",
+    manyApts: "Возможно, на планировке несколько квартир — оставьте комментарий, как найти вашу",
+    manyAptsLabel: "Комментарий", manyAptsPlaceholder: "Например: квартира слева, обведена красным",
     sajtHar: "характеристики", sajtOpis: "описание",
   },
   notPlan: {

@@ -13,7 +13,7 @@ import { UluchshatelBanner } from "@/components/trial/UluchshatelModal";
 import k from "@/components/trial/komnaty.module.css";
 import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
-import type { TrialKomnatyDoc } from "@/contracts/trial";
+import { KOMNATY_COMMENT_MAX, type TrialKomnatyDoc } from "@/contracts/trial";
 import { textOf, type TrialLang, type TrialText } from "@/lib/trial/i18n";
 import { buildPravki, cellKey, initialValues, showNum, whyItems, type CellKey, type Pole, type Values } from "@/lib/trial/komnaty-form";
 import { sajtLine } from "@/lib/trial/komnaty-sajt";
@@ -73,6 +73,7 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
   const rid = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [comment, setComment] = useState("");
   const [bad, setBad] = useState<CellKey | null>(null);
   const cols = doc.cols.length === 4 ? doc.cols : ["", "", "", ""];
   const sverka = useSverka(doc.sverka);
@@ -95,7 +96,7 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
     setBusy(true); setErr(null);
     try {
       const res = await fetch(`/api/trial/${encodeURIComponent(id)}/komnaty`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ k: key, request_id: rid.current, pravki: b.pravki }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ k: key, request_id: rid.current, pravki: b.pravki, ...(doc.manyApts && comment.trim() ? { comment: comment.trim() } : {}) }),
       });
       if (res.ok) { onDone?.(); return; }
       setErr(errorOf(res.status, t));
@@ -142,6 +143,14 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
       ) : null}
       {doc.asks.length ? (
         <div className={k.asks}><b>{t.asksTitle}</b><ul>{doc.asks.map((a) => <li key={a}>{a}</li>)}</ul></div>
+      ) : null}
+      {/* на листе несколько целых квартир, выделенной нет (98б § 5 п.2): просьба и поле комментария — он дословно уходит в приписку Opus; «Далее» не блокируем */}
+      {doc.manyApts ? (
+        <div className={k.many} data-testid="komnaty-many">
+          <p role="note">{t.manyApts}</p>
+          <textarea rows={2} maxLength={KOMNATY_COMMENT_MAX} value={comment} aria-label={t.manyAptsLabel} placeholder={t.manyAptsPlaceholder}
+            onChange={(e) => { setComment(e.target.value); rid.current = null; setErr(null); }} data-testid="komnaty-many-comment" />
+        </div>
       ) : null}
       {err ? <p className={s.sizesErr} role="alert">{err}</p> : null}
       <div className={s.askActions}>
