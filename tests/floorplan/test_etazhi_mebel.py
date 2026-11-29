@@ -113,6 +113,97 @@ def test_legacy_edit_still_warms_tour(prod, mk, tur):
     assert w.done == [(RID, 'rebuilt')] and ('begin', JID) in tur and ('finish', JID) in tur
 
 
+def _box(i, kind, name, x, y, w, d, flags=()):
+    return {'id': i, 'kind': kind, 'name': name, 'flags': list(flags), 'areaM2': round(w * d / 1e4, 2),
+            'bbox': {'x': x, 'y': y, 'w': w, 'd': d}, 'contour': [[x, y], [x + w, y], [x + w, y + d], [x, y + d]]}
+
+
+def _flat(okna=True):
+    """Квартира Этажей после kod-d: гостиная — самая большая «Комната 1»; прочие жилые — «Комната N», kind other (совет 104 § 3)."""
+    rooms = [_box('p0-r0', 'living', 'Комната 1', 0, 0, 500, 400), _box('p0-r1', 'other', 'Комната 2', 500, 0, 350, 300),
+             _box('p0-r2', 'other', 'Комната 3', 850, 0, 260, 260),                   # 6,76 м² < 7 — не спальня
+             _box('p0-r3', 'other', 'Помещение 4', 0, 400, 300, 300),                  # нежилое kod-d
+             _box('p0-r4', 'other', 'Комната 5', 300, 400, 300, 300, ['outdoor']),     # балкон
+             _box('p0-r5', 'other', 'Комната 6', 600, 400, 300, 300),                  # без окна
+             _box('p0-r6', 'kitchen', 'Кухня', 900, 400, 300, 300), _box('p0-r7', 'other', 'Гардероб', 1200, 0, 300, 300),
+             _box('p0-r8', 'other', '', 1200, 300, 300, 300)]                          # безымянная, с окном
+    ops = [{'kind': 'window', 'c': [250, 0], 'widthCm': 120}, {'kind': 'window', 'c': [675, 0], 'widthCm': 120},
+           {'kind': 'window', 'c': [980, 0], 'widthCm': 90}, {'kind': 'window', 'c': [150, 700], 'widthCm': 90},
+           {'kind': 'window', 'c': [450, 700], 'widthCm': 90}, {'kind': 'window', 'c': [1500, 450], 'widthCm': 90},
+           {'kind': 'door', 'c': [750, 400], 'widthCm': 80}]
+    return {'version': 1, 'units': 'cm', 'fake': True, 'scale': {'status': 'verified'},
+            'panels': [{'id': 'p0', 'rooms': rooms, 'openings': ops if okna else []}]}
+
+
+def test_spalni_rule_living_candidates_with_window_and_7m2():
+    """Совет 104 § 3: спальня для мебели — жилая-кандидат, не «Помещение», не балкон, ≥ 7 м², с окном (окна известны); имя не меняется.
+    −контроль: < 7 м², «Помещение», балкон, без окна, кухня, гардероб — не спальни."""
+    import etazhi_edit as EE
+    res = _flat()
+    got = EE.spalni(res)
+    assert [g[1] for g in got] == ['p0-r1', 'p0-r8']
+    rooms = {r['id']: r for r in res['panels'][0]['rooms']}
+    assert rooms['p0-r1']['kind'] == 'bedroom' and rooms['p0-r1']['name'] == 'Комната 2' and 'bedroom_assigned' in rooms['p0-r1']['flags']
+    assert all(rooms[i]['kind'] != 'bedroom' and 'bedroom_assigned' not in rooms[i]['flags']
+               for i in ('p0-r2', 'p0-r3', 'p0-r4', 'p0-r5', 'p0-r6', 'p0-r7'))
+    assert rooms['p0-r0']['kind'] == 'living'
+    # окна не распознаны — условие окна не проверяется (+контроль): «Комната 6» без окна тоже спальня
+    assert [g[1] for g in EE.spalni(_flat(okna=False))] == ['p0-r1', 'p0-r5', 'p0-r8']
+    assert EE.SPALNI['spalnya_min_m2'] == 7.0 and all(len(EE.SPALNI['_' + k]) > 40 for k in ('spalnya_min_m2', 'ne_zhilaya_imya', 'okno_cm'))
+
+
+def test_spalni_one_room_flat_and_no_living_zero():
+    """Однушка (жилая — одна гостиная) — 0 спален; панель без гостиной — 0 (правило не придумывает гостиную)."""
+    import etazhi_edit as EE
+    one = _flat()
+    one['panels'][0]['rooms'] = [r for r in one['panels'][0]['rooms'] if r['id'] in ('p0-r0', 'p0-r6', 'p0-r7')]
+    assert EE.spalni(one) == []
+    nol = _flat()
+    nol['panels'][0]['rooms'][0]['kind'] = 'other'
+    assert EE.spalni(nol) == []
+
+
+def test_confirm_etazhi_assigns_bedrooms_and_furnishes_them(prod, mk, tmp_path):
+    """Подтверждение на пути Этажей: «Комната N» → спальня для мебели (`result-spalni.json`, канон не тронут), спальни обставлены,
+    имя не меняется; без подтверждения правило не действует (−контроль). Итог `trial.furniture_outcome` — тест сборщика и `test_furniture_summary_states`."""
+    res = _boxed()
+    for r, nm in zip(res['panels'][0]['rooms'][2:], ('Комната 3', 'Комната 4')):
+        r.update(kind='other', name=nm)
+    _edit_rebuild(prod, [], confirm=True, result=res)
+    w = mk(reader='etazhi', furnish=False)
+    w.loop(max_iter=1)
+    assert w.done == [(RID, 'rebuilt')]
+    data = prod.bundles[0]['data']
+    beds = [r for r in data['apartment_rooms'] if r['kind'] == 'bedroom']
+    assert len(beds) == 2 and all(r['furniture_state'] == 'ready' for r in beds)
+    sp = json.loads((_wd(tmp_path) / 'result-spalni.json').read_text())['panels'][0]['rooms']
+    assert [r['id'] for r in sp if 'bedroom_assigned' in r['flags']] == ['b1', 'b2']
+    assert [r['name'] for r in sp][2:] == ['Комната 3', 'Комната 4']               # имя на странице — как было
+    assert all(r['kind'] == 'other' for r in res['panels'][0]['rooms'][2:])       # канон задания не тронут
+    _edit_rebuild(prod, [_edit('r1', 450, 300)], result=res, leaseToken='S' * 32)
+    mk(reader='etazhi', furnish=False).loop(max_iter=1)
+    assert [r['kind'] for r in prod.bundles[1]['data']['apartment_rooms']].count('bedroom') == 0
+
+
+def test_furniture_summary_states():
+    """`trial.furniture_outcome`: none — подтвердили, а ни одна цель не встала (строка «Мебель не получилось расставить»), с причинами."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'scout'))
+    from trial_bundle import furniture_summary as fs
+    L = {'id': 'living', 'kind': 'living', 'furniture_state': 'refused', 'furniture_outcome': 'no_space', 'furniture_code': 'no_space'}
+    B = {'id': 'bedroom-1', 'kind': 'bedroom', 'furniture_state': 'refused', 'furniture_outcome': 'no_products', 'furniture_code': 'no_products'}
+    K = {'id': 'kitchen-1', 'kind': 'kitchen', 'furniture_state': 'not_furnished'}
+    O = {'id': 'living-2', 'kind': 'living', 'furniture_state': 'not_furnished', 'outdoor': True}
+    got = fs([L, B, K, O])
+    assert got['state'] == 'none' and got['total'] == 2 and got['ready'] == 0
+    assert got['refused'] == [{'room': 'living', 'kind': 'living', 'outcome': 'no_space', 'code': 'no_space'},
+                              {'room': 'bedroom-1', 'kind': 'bedroom', 'outcome': 'no_products', 'code': 'no_products'}]
+    assert fs([{**L, 'furniture_state': 'ready'}, B])['state'] == 'partial'
+    assert fs([{**L, 'furniture_state': 'pending'}, B])['state'] == 'pending'
+    assert fs([K])['state'] == 'no_rooms'
+
+
 def test_cfg_etazhi_furnish_env():
     base = {'TRIAL_READER': 'etazhi'}
     c = wk.Cfg.from_env(base)
