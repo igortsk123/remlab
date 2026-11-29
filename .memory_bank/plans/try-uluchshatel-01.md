@@ -3,9 +3,9 @@ tier: 2
 topic: try-uluchshatel
 title: "/try С3: улучшатель плохих фото служебным шагом — плашка, ход, окно «исходное / улучшенное / задание / комментарий»"
 scope: Включение перерисовки A8 в /try только на листах «плохой» по проверке листа OpenCV; показ владельцу и комментарии через страницу
-status: draft
+status: in_progress
 updated: 2026-11-29
-owner_source: TG 2122/2124/2125/2126/2127/2128/2130/2132
+owner_source: TG 2122/2124/2125/2126/2127/2128/2130/2132/2137 (ок плана и кода 2137)
 parent: try-skvoznoy-02 (срез С3)
 adviser: fable-1126/otvet-93-try-uluchshatel.md (bc266201)
 importance: high
