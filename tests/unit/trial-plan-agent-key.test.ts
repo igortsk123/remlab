@@ -15,6 +15,7 @@ const PLAN = { version: 1, name: "english description", levels: [{ id: "L1", wal
 const state: { access: { keyHash: string | null; confirmed: boolean } | undefined } = { access: undefined };
 vi.mock("@/lib/ratelimit/http", () => ({ guard: async () => null }));
 vi.mock("@/lib/trial/buyer-gate", () => ({ tourAccess: async () => state.access }));
+vi.mock("@/lib/trial/repo-bundle", () => ({ latestBundle: async () => "not_ready" }));   // имена из текущей версии — тест `trial-plan-brodilka-versiya`
 vi.mock("@/lib/trial/repo-plan", () => ({
   readPlan: async () => ({ handle: { readFile: async () => JSON.stringify(PLAN), close: async () => undefined }, size: 1 }),
 }));
