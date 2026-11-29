@@ -1,0 +1,310 @@
+{
+ "version": 1,
+ "name": "One-room apartment with large kitchen, hallway, bathroom",
+ "units": "m",
+ "meta": {
+  "source": "image",
+  "scale_note": "No printed dimensions. Scale comes from the printed room areas and the listed total of 38 m2. I fitted the total interior area to about 38 m2, which gives about 0.0072 m per displayed pixel. The individual printed areas do not fit one scale well: 3.7 implies a smaller scale, while 18.5 and 13.0 imply a larger one. Confidence is moderate, roughly ±10%.",
+  "notes": "No room names are printed, only areas. Names are inferred from the listing (1 room, kitchen 18.5 m2): 18.5 is the kitchen, 13.0 the room, 3.4 the hallway, and the 3.7 room behind a door is assumed to be the bathroom. No windows are drawn, so none were added. No furniture is drawn. The kitchen, room and hallway are open to each other through partial partitions. Their shared boundaries at x=2.93 and y=2.63 are my choice."
+ },
+ "levels": [
+  {
+   "id": "L0",
+   "walls": [
+    {
+     "id": "w_top1",
+     "from": [
+      0,
+      0
+     ],
+     "to": [
+      2.83,
+      0
+     ],
+     "kind": "exterior",
+     "thickness": 0.14
+    },
+    {
+     "id": "w_top2",
+     "from": [
+      2.83,
+      0
+     ],
+     "to": [
+      8.18,
+      0
+     ],
+     "kind": "exterior",
+     "thickness": 0.14
+    },
+    {
+     "id": "w_right1",
+     "from": [
+      8.18,
+      0
+     ],
+     "to": [
+      8.18,
+      2.63
+     ],
+     "kind": "exterior",
+     "thickness": 0.14
+    },
+    {
+     "id": "w_right2",
+     "from": [
+      8.18,
+      2.63
+     ],
+     "to": [
+      8.18,
+      4.87
+     ],
+     "kind": "exterior",
+     "thickness": 0.14
+    },
+    {
+     "id": "w_bot1",
+     "from": [
+      8.18,
+      4.87
+     ],
+     "to": [
+      2.93,
+      4.87
+     ],
+     "kind": "exterior",
+     "thickness": 0.14
+    },
+    {
+     "id": "w_bot2",
+     "from": [
+      2.93,
+      4.87
+     ],
+     "to": [
+      0,
+      4.87
+     ],
+     "kind": "exterior",
+     "thickness": 0.14
+    },
+    {
+     "id": "w_left2",
+     "from": [
+      0,
+      4.87
+     ],
+     "to": [
+      0,
+      2.33
+     ],
+     "kind": "exterior",
+     "thickness": 0.14
+    },
+    {
+     "id": "w_left1",
+     "from": [
+      0,
+      2.33
+     ],
+     "to": [
+      0,
+      0
+     ],
+     "kind": "exterior",
+     "thickness": 0.14
+    },
+    {
+     "id": "w_bath_e",
+     "from": [
+      2.83,
+      0
+     ],
+     "to": [
+      2.83,
+      2.33
+     ],
+     "kind": "interior",
+     "thickness": 0.15
+    },
+    {
+     "id": "w_bath_s",
+     "from": [
+      0,
+      2.33
+     ],
+     "to": [
+      2.83,
+      2.33
+     ],
+     "kind": "interior",
+     "thickness": 0.13
+    },
+    {
+     "id": "w_kit_room",
+     "from": [
+      4.65,
+      2.63
+     ],
+     "to": [
+      8.18,
+      2.63
+     ],
+     "kind": "interior",
+     "thickness": 0.13
+    },
+    {
+     "id": "w_hall_room",
+     "from": [
+      2.93,
+      3.47
+     ],
+     "to": [
+      2.93,
+      4.87
+     ],
+     "kind": "interior",
+     "thickness": 0.15
+    }
+   ],
+   "openings": [
+    {
+     "id": "d_entry",
+     "wall": "w_left2",
+     "type": "door",
+     "offset": 0.76,
+     "width": 0.95
+    },
+    {
+     "id": "d_bath",
+     "wall": "w_bath_s",
+     "type": "door",
+     "offset": 0.77,
+     "width": 0.9
+    }
+   ],
+   "rooms": [
+    {
+     "id": "r_bath",
+     "name": "Комната 1",
+     "polygon": [
+      [
+       0,
+       0
+      ],
+      [
+       2.83,
+       0
+      ],
+      [
+       2.83,
+       2.33
+      ],
+      [
+       0,
+       2.33
+      ]
+     ],
+     "area": 3.7,
+     "floor": "tile"
+    },
+    {
+     "id": "r_kitchen",
+     "name": "Комната 2",
+     "polygon": [
+      [
+       2.83,
+       0
+      ],
+      [
+       8.18,
+       0
+      ],
+      [
+       8.18,
+       2.63
+      ],
+      [
+       4.65,
+       2.63
+      ],
+      [
+       2.93,
+       2.63
+      ],
+      [
+       2.93,
+       2.33
+      ],
+      [
+       2.83,
+       2.33
+      ]
+     ],
+     "area": 18.5
+    },
+    {
+     "id": "r_room",
+     "name": "Комната 3",
+     "polygon": [
+      [
+       2.93,
+       2.63
+      ],
+      [
+       4.65,
+       2.63
+      ],
+      [
+       8.18,
+       2.63
+      ],
+      [
+       8.18,
+       4.87
+      ],
+      [
+       2.93,
+       4.87
+      ]
+     ],
+     "area": 13.0
+    },
+    {
+     "id": "r_hall",
+     "name": "Комната 4",
+     "polygon": [
+      [
+       0,
+       2.33
+      ],
+      [
+       2.83,
+       2.33
+      ],
+      [
+       2.93,
+       2.33
+      ],
+      [
+       2.93,
+       2.63
+      ],
+      [
+       2.93,
+       4.87
+      ],
+      [
+       0,
+       4.87
+      ]
+     ],
+     "area": 3.4
+    }
+   ],
+   "furniture": [],
+   "stairs": []
+  }
+ ]
+}

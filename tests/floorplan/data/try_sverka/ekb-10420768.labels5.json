@@ -1,0 +1,47 @@
+{
+ "rooms": [
+  {
+   "name": null,
+   "area_text": "21,4",
+   "area_m2": 21.4,
+   "area_reduced_text": null,
+   "pt": [
+    564,
+    359
+   ],
+   "type": "living",
+   "unsure": false
+  },
+  {
+   "name": null,
+   "area_text": "3,9",
+   "area_m2": 3.9,
+   "area_reduced_text": null,
+   "pt": [
+    287,
+    584
+   ],
+   "type": "hall",
+   "unsure": false
+  },
+  {
+   "name": null,
+   "area_text": "4,2",
+   "area_m2": 4.2,
+   "area_reduced_text": null,
+   "pt": [
+    336,
+    748
+   ],
+   "type": "bathroom",
+   "unsure": false
+  }
+ ],
+ "dims": [],
+ "totals": [
+  {
+   "label": "C",
+   "text": "29,5 м²"
+  }
+ ]
+}
