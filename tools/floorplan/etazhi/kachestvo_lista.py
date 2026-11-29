@@ -112,6 +112,9 @@ def bg_median(gray):
 
 
 PHOTO_MIN_BG_PX = 1000     # фона (вдали от чернил) меньше этого — признак «фото» не считается, флага нет
+FLAT_BAND = 20             # ред.6: ровность фона = доля пикселей фона в пределах ±20 уровней серого от медианы фона (определение меры; порог — в rules.flags.photo.flat_scan)
+FLAT_INK_PCT = 10          # ред.6: «чёрность» чернил = 10-й перцентиль серого в чернилах (определение меры)
+FLAT_MIN_INK_PX = 200      # ред.6: чернил меньше этого — контраст не считается (None)
 
 
 def photo_features(gray, bg0):
@@ -125,11 +128,28 @@ def photo_features(gray, bg0):
     near_ink = cv2.dilate(ink.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
     vals = gray[~near_ink]
     if vals.size <= PHOTO_MIN_BG_PX:
-        return {'top1': None, 'white_share': None, 'photo_score': None}
+        return {'top1': None, 'white_share': None, 'photo_score': None, 'flat_share': None, 'bg_level': None, 'ink_contrast': None}
     hist = np.bincount(vals.ravel(), minlength=256).astype(np.float64)
     top1 = float(hist.max() / hist.sum())
     white = float((vals >= 245).mean())
-    return {'top1': round(top1, 4), 'white_share': round(white, 4), 'photo_score': round(top1 + white, 4)}
+    # ред.6 (фон): ровный ли фон и контрастны ли чернила — чтобы чистый скан на кремовом/цветном фоне не называть фото (доля белого у него мала из-за шума JPEG)
+    med = float(np.median(vals))
+    flat = float((np.abs(vals.astype(np.float32) - med) <= FLAT_BAND).mean())
+    inkv = gray[ink]
+    contrast = med - float(np.percentile(inkv, FLAT_INK_PCT)) if inkv.size >= FLAT_MIN_INK_PX else None
+    return {'top1': round(top1, 4), 'white_share': round(white, 4), 'photo_score': round(top1 + white, 4),
+            'flat_share': round(flat, 4), 'bg_level': round(med, 1), 'ink_contrast': round(contrast, 1) if contrast is not None else None}
+
+
+def flat_scan(f, r):
+    """ред.6: лист с ровным светлым фоном и чёрными чернилами — чистый скан или цифровой план, а не фото, даже если доля белого мала (кремовый/цветной фон + шум JPEG).
+    Все три числа посчитаны и не хуже порогов rules.flags.photo.flat_scan; выключено (enabled=false) или число не посчитано — False (тогда решает только photo_score)."""
+    c = r['photo'].get('flat_scan') or {}
+    if not c.get('enabled'):
+        return False
+    if f.get('flat_share') is None or f.get('bg_level') is None or f.get('ink_contrast') is None:
+        return False
+    return f['flat_share'] >= c['min_flat_share'] and f['bg_level'] >= c['min_bg_level'] and f['ink_contrast'] >= c['min_ink_contrast']
 
 
 def features(bgr, strip=None, invert_below=None):
@@ -292,7 +312,7 @@ def flags(f, rules, n_labels=None):
         add('small_text', 'текст мелкий: знаки %s точек высотой (нужно ≥ %s)' % (_fmt(f['glyph_h']), _fmt(r['small_text']['min_glyph_h'])))
     if f['stroke'] and f['stroke'] < r['thin_stroke']['min_stroke']:
         add('thin_stroke', 'стены тонкие: штрих %s точки (нужно ≥ %s)' % (_fmt(f['stroke']), _fmt(r['thin_stroke']['min_stroke'])))
-    if f.get('photo_score') is not None and f['photo_score'] < r['photo']['max_score']:       # ред.5: фото — жёсткий флаг (слово владельца TG 2199), словом владельца «фото»
+    if f.get('photo_score') is not None and f['photo_score'] < r['photo']['max_score'] and not flat_scan(f, r):       # ред.5: фото — жёсткий флаг (слово владельца TG 2199), словом владельца «фото»; ред.6: кроме ровного светлого фона с чёрными чернилами
         add('photo', 'фото: ровного цвета и чисто белого фона почти нет — %s%% фона (у цифрового плана больше %s%%)' % (
             _fmt(round(100 * f['photo_score'], 1)), _fmt(round(100 * r['photo']['max_score']))))
     # ред.5 (ответ 95, ❓3): переход чернил сравниваем в точках РАЗБОРА (edge_w), а не пересчитанный в точки исходника (edge_w_px = edge_w / масштаб):
@@ -437,7 +457,8 @@ def sheet_name(row):
 
 FEATURE_COLS = ['short_side', 'n_glyphs', 'glyph_h', 'stroke', 'edge_w_px', 'blur_ratio', 'skew_deg', 'persp', 'bg_range', 'paper_sat',
                 'edge_run', 'margin', 'main_share', 'second_share', 'n_big', 'sat_share', 'tex_share', 'tone_share', 'ink_share',
-                'edge_w', 'top1', 'white_share', 'photo_score']          # ред.5: + переход в точках разбора, признак «фото» (три числа)
+                'edge_w', 'top1', 'white_share', 'photo_score',          # ред.5: + переход в точках разбора, признак «фото» (три числа)
+                'flat_share', 'bg_level', 'ink_contrast']                # ред.6: + ровность фона, яркость фона, контраст чернил
 COLS = ['лист', 'вердикт', 'причины', 'старая_метка', 'вид_листа', 'флаги', 'заморожен'] + FEATURE_COLS + ['главная', 'пометка']   # ред.2: + главная причина, пометка
 
 
