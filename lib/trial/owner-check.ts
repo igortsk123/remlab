@@ -3,6 +3,7 @@
 
 import type { EtazhiBlock, FloorplanResult, TrialMarkRow } from "@/contracts/trial";
 import type { TrialLang } from "@/lib/trial/i18n";
+import RULES from "@/tools/floorplan/komnaty_rules.json";
 import { ZADANIE_VERSIYA, zadanieText } from "@/lib/trial/uluchsh-zadanie";
 
 /** Ключи правки/владельца в ссылках: форма та же, что проверяют ручки (`validId`-подобная для `k`, `owner-key.ts` для `o`). */
@@ -110,6 +111,46 @@ export function scaleSentence(scale: FloorplanResult["scale"]): { ok: boolean; t
     return { ok: false, text: `Масштаб не подтверждён: площадь ${scale.areaM2.toLocaleString("ru-RU")} м² не сошлась с начерченным. Размеры в метрах не показываем — только лист рядом с ответом.` };
   }
   return { ok: false, text: "Масштаб не подтверждён: на листе и в объявлении нет общей площади. Размеры в метрах не показываем — только лист рядом с ответом." };
+}
+
+// ── Серая «по чертежу» на Э4 (T-pravila-98-dobavki, (в); ответ 98 § 5 п.1): площадь контура комнаты после Opus против площади таблицы Э2 ──
+export type ChertezhNote = { kind: "room" | "total"; name: string | null; tablM2: number; chertezhM2: number; razn: number };
+const DOPUSK = { komnata: Number(RULES.chertezh_dopusk_komnata), obshchaya: Number(RULES.chertezh_dopusk_obshchaya) };
+const normName = (s: string): string => s.toLowerCase().replace(/ё/g, "е").replace(/[^a-zа-я0-9]+/g, " ").trim();
+/** Площадь кольца контура (см) → м², формулой площади многоугольника. */
+export function contourM2(ring: ReadonlyArray<readonly [number, number]>): number {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) { const p = ring[i]!, q = ring[(i + 1) % ring.length]!; a += p[0] * q[1] - q[0] * p[1]; }
+  return Math.abs(a) / 2 / 10000;
+}
+const outdoor = (flags: readonly string[]): boolean => flags.some((f) => f === "outdoor" || f === "outdoor_outline");
+/**
+ * Где таблица Э2 и нарисованный план расходятся больше допуска (пороги — `tools/floorplan/komnaty_rules.json`, 7 % комната / 10 % общая).
+ * Комната таблицы сопоставляется с комнатой плана по имени и только когда имя во всём плане одно (двое «Спальня» — не гадаем, серого нет);
+ * общая — сумма контуров всех жилых комнат (балкон, лоджия, терраса не считаются). Нет таблицы в результате — пусто.
+ */
+export function chertezhNotes(result: Pick<FloorplanResult, "panels" | "etazhi">): ChertezhNote[] {
+  const t = result.etazhi?.tablica;
+  if (!t) return [];
+  const rooms = result.panels.flatMap((p) => p.rooms).filter((r) => !outdoor(r.flags));
+  const out: ChertezhNote[] = [];
+  const razn = (tabl: number, ch: number): number => Math.abs(ch - tabl) / tabl;
+  for (const row of t.komnaty) {
+    const same = rooms.filter((r) => normName(r.name) === normName(row.name));
+    if (same.length !== 1 || normName(row.name) === "") continue;
+    const ch = contourM2(same[0]!.contour), d = razn(row.m2, ch);
+    if (d > DOPUSK.komnata) out.push({ kind: "room", name: row.name, tablM2: row.m2, chertezhM2: ch, razn: d });
+  }
+  if (t.obshchaya && rooms.length) {
+    const ch = rooms.reduce((s, r) => s + contourM2(r.contour), 0), d = razn(t.obshchaya, ch);
+    if (d > DOPUSK.obshchaya) out.push({ kind: "total", name: null, tablM2: t.obshchaya, chertezhM2: ch, razn: d });
+  }
+  return out;
+}
+const m2Ru = (v: number): string => v.toLocaleString("ru-RU", { maximumFractionDigits: 1 });
+/** Серая строка: «Спальня: по чертежу 13,5 м², в таблице 10 м²». */
+export function chertezhLine(n: ChertezhNote): string {
+  return `${n.name ?? "Общая площадь"}: по чертежу ${m2Ru(n.chertezhM2)} м², в таблице ${m2Ru(n.tablM2)} м²`;
 }
 
 export const MARK_LABEL = { build: "Можно строить", fix: "Нужна правка", learn: "Общий комментарий" } as const;

@@ -725,3 +725,35 @@ def test_opisanie_minus_kontrol_i_poryadok():
     ruki = [{'stroka': 0, 'pole': 'ploshchad', 'bylo': 11.2, 'stalo': 9.0, 'vremya': '2026-11-29T19:00:00Z'}]
     k = KT.build(_kuhnya('10'), None, listing_text=_sajt('', 'Кухня 11,2 м²'), edits=ruki, R=RB)['stroki'][0]['ploshchad']
     assert (k['znach'], k['src']) == (9.0, 'ruki')                                     # руки — главнее всего
+
+
+# ── несколько квартир на листе (T-pravila-98-dobavki, otvet-98б § 5 п.2): поле `apartments` ответа Gemini → строка и поле комментария под таблицей ──
+
+_NET = object()
+
+
+def _l5_kv(apartments):
+    l5 = {'rooms': [room('Кухня', '9,8')], 'dims': [], 'totals': []}
+    if apartments is not _NET:
+        l5['apartments'] = apartments
+    return l5
+
+
+@pytest.mark.parametrize('val,want', [(2, True), (3, True), (2.0, True), ('2', True), (1, False), (0, False), (-2, False), (None, False),
+                                      (True, False), ('много', False), (2.5, False), (_NET, False)])
+def test_neskolko_kvartir_pole_apartments(val, want):
+    """Есть `apartments` ≥ 2 — таблица помечена, документ экрана несёт `manyApts`; нет поля / 1 / не число / bool — ничего (−контроль: старый ответ)."""
+    t = KT.build(_l5_kv(val), None, R=RB)
+    assert t['neskolko_kvartir'] is want
+    e = KT.ekran(t)
+    assert ('manyApts' in e) is want and (not want or e['manyApts'] is True)
+    assert t['stroki'][0]['nazvanie'] == 'Кухня' and len(e['rows']) == 1       # таблица и «Далее» не затронуты
+
+
+def test_neskolko_kvartir_porog_v_pravilah_i_pustaya_tablica():
+    assert KT.rules()['neskolko_kvartir_min'] == 2 and KT.rules()['_why_neskolko_kvartir']
+    t = KT.build(_l5_kv(3), None, R={**RB, 'neskolko_kvartir_min': 4})        # порог — из правил, не из кода
+    assert t['kvartir'] == 3 and t['neskolko_kvartir'] is False and 'manyApts' not in KT.ekran(t)
+    assert 'manyApts' not in KT.ekran(None)                                   # таблицы нет — документа-признака тоже
+    e = KT.ekran(KT.build({'rooms': [], 'dims': [], 'totals': [], 'apartments': 2}, None, R=RB))
+    assert e['manyApts'] is True and e['rows'] == []                          # комнат нет, но квартир несколько — просьба остаётся, «Далее» работает

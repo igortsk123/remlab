@@ -32,6 +32,12 @@
 .field span { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--color-text-tertiary); pointer-events: none; }
 @media (min-width: 768px) { .field span { right: 9px; font-size: 13px; } }
 .asks { margin-top: 16px; font-size: 15px; }
+/* Несколько квартир на листе: просьба (спокойная, не тревога) и поле комментария */
+.many { margin-top: 16px; font-size: 15px; }
+.many p { margin: 0 0 8px; line-height: 1.4; color: var(--color-text-secondary); }
+.many textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; color: var(--color-text-primary); resize: vertical;
+  background: var(--color-bg-primary_alt); border: 1px solid var(--color-border-primary); border-radius: 8px; padding: 8px 10px; }
+.many textarea:focus { outline: 2px solid var(--color-brand-500); outline-offset: 1px; }
 .asks ul { margin: 6px 0 0; padding-left: 20px; color: var(--color-text-secondary); }
 .asks li + li { margin-top: 4px; }
 /* «Взято с сайта Этажей: общая …, кухня … — объявление» (T-try-imya-fajla): справка под таблицей, тише таблицы, ссылка — цветом бренда */

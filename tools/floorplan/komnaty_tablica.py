@@ -61,6 +61,18 @@ def rules_ver(path: str | Path | None = None) -> str:
     return hashlib.sha256(Path(path or RULES_PATH).read_bytes()).hexdigest()[:12]
 
 
+def kvartir(l5: dict | None) -> int | None:
+    """Число целых квартир на листе по ответу Gemini (`apartments`, labels8b; T-pravila-98-dobavki). Нет поля (ответ старых версий), не число, не целое, меньше 1 — None."""
+    v = (l5 or {}).get('apartments')
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    if isinstance(v, str) and v.strip().isdigit():
+        v = int(v.strip())
+    return v if isinstance(v, int) and v >= 1 else None
+
+
 # ── числа ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _dec(tok: str) -> int:
@@ -943,11 +955,13 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
                               and not rashoditsya(p['summa_strok'], 0.05 * len(vs), p['znach'], 0.5, float(R['dopusk_dolya'])))
         p['tekst'] = tekst_perespros(p, stroki, R)
     zhurnal = [e for e in (edits or []) if isinstance(e, dict)]
+    nk = kvartir(l5)                                 # несколько целых квартир на листе — строка и поле комментария под таблицей (98б § 5 п.2)
     return {'versiya': 2, 'pravila': rules_ver(), 'chitatel': chitatel, 'proverka_ocr': bool(R.get('proverka_ocr')), 'zagolovok': R.get('zagolovok'),
             'stolbcy': R.get('stolbcy'),
             'ocr': {'est': O['est'], 'chisel': len(O['chisla']), 'chisel_bez_povorota': len(O['chisla0']), 'proveryaemo': len(proveryaemo), 'naideno': naideno,
                     'dolya': None if dolya_ocr is None else round(dolya_ocr, 3)},
             'nechyotkij': nechyotkij, 'nad_tablicey': R.get('nechyotkij_tekst') if nechyotkij else None,
+            'kvartir': nk, 'neskolko_kvartir': nk is not None and nk >= int(R.get('neskolko_kvartir_min') or 2),
             'stroki': stroki, 'obshchaya': obsh, 'pereprosy': pereprosy, 'pravki': zhurnal,
             'razbor': {k: pp.get(k) for k in ('model', 'versiya', 'otbrosheno') if k in pp} or None,
             'schet': schet(stroki, obsh)}
@@ -1055,7 +1069,8 @@ def ekran(tab: dict | None, R: dict | None = None) -> dict:
             'note': tab.get('nad_tablicey') or None, 'empty': None if stroki else R.get('ekran_pusto'),
             'rows': [{'n': int(r['nomer']), 'name': str(r.get('nazvanie') or ''), 'outside': bool(r.get('ulica')),
                       'cells': {p: _ekran_kletka(r.get(p), R) for p in POLYA}} for r in stroki],
-            'total': total, 'asks': [str(p.get('tekst')) for p in tab.get('pereprosy') or [] if p.get('tekst')]}
+            'total': total, 'asks': [str(p.get('tekst')) for p in tab.get('pereprosy') or [] if p.get('tekst')],
+            **({'manyApts': True} if tab.get('neskolko_kvartir') else {})}
 
 
 def _json_file(p):
