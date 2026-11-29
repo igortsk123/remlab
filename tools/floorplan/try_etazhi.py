@@ -453,6 +453,8 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
         return f'строки таблицы с OCR другие ({len(doc["rows"])} против {len(was.get("rows") or [])}) — ничего не меняю'
     if (wd / 'komnaty-pravki.json').exists():                  # «Далее» пришло, пока считали
         return f'«Далее» уже нажато (OCR {t_ocr} с) — ничего не меняю'
+    if was is not None and was.get('zadaniya'):                 # кнопка «Задание» (Gemini) не теряется, если воркер шлёт уже этот экран
+        doc['zadaniya'] = was['zadaniya']
     _atomic(wd / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
     _atomic(wd / EKRAN_FILE, json.dumps(doc, ensure_ascii=False))
     _atomic(vp, json.dumps({**vhod, 'sverka': tab['sverka']}, ensure_ascii=False))
@@ -468,6 +470,102 @@ LABELS6 = 'reader_labels6_try.py'                               # читател
 
 def labels6_dir(ctx) -> Path:
     return Path(ctx.run) / 'vlm6'                               # своя папка: calls.jsonl labels5 (labels5_usd) не смешивается
+
+
+# ── задания моделей владельцу (кнопки «Задание» на Э2/Э4; T-try-S3 ч.2, совет 104 п.1): текст — КАК УШЁЛ модели ───────────────────────────────
+ZADANIE_MAX = 40_000                                            # = contracts/trial.ts TRIAL_ZADANIE_MAX: длиннее — сервер отбросил бы весь список
+
+
+def _zadanie(shag: str, nazvanie: str, model: str, versiya: str, text) -> dict | None:
+    """Запись задания по контракту `trialZadanie`; пустой или длиннее ZADANIE_MAX текст — None (не обрезаем: md5 тогда был бы не того текста)."""
+    if not isinstance(text, str) or not text or len(text) > ZADANIE_MAX:
+        return None
+    return {'shag': shag, 'nazvanie': nazvanie[:80], 'model': str(model or '').split('/')[-1][:60], 'versiya': str(versiya or '')[:60],
+            'md5': hashlib.md5(text.encode('utf-8')).hexdigest()[:8], 'text': text}
+
+
+def zadanie_labels(ctx) -> dict | None:
+    """Задание Gemini таблицы комнат, как ушло: трасса читателя labels6-try (`vlm6/<id>/trace-try.jsonl` — promptText, promptVersion, model —
+    пишет сам читатель в момент вызова). Нет трассы или текста — None (кнопки у шага нет)."""
+    try:
+        rows = [json.loads(x) for x in (labels6_dir(ctx) / ctx.sid / 'trace-try.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    except (OSError, ValueError):
+        return None
+    s = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('promptText')), None)
+    return _zadanie('labels', 'Таблица комнат (Gemini)', s.get('model'), s.get('promptVersion'), s['promptText']) if s else None
+
+
+def _iz_runnera(src: str):
+    """Из исходника раннера снимка — РАЗБОРОМ, не импортом (импорт исполнил бы прогон): путь задания (`prompt0 = open('…/PROMPT.md'…).read()`) и
+    функция приписки `addendum(plans, sid)`. → (путь | None, функция | None)."""
+    import ast
+    put = fn = None
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'prompt0' for t in node.targets):
+            c = node.value
+            if (isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Call) and c.func.value.args
+                    and isinstance(c.func.value.args[0], ast.Constant) and isinstance(c.func.value.args[0].value, str)):
+                put = c.func.value.args[0].value
+        elif isinstance(node, ast.FunctionDef) and node.name == 'addendum':
+            fn = node
+    if fn is None:
+        return put, None
+    ns = {'json': json, 'os': os}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), RUNNER, 'exec'), ns)   # noqa: S102 — код снимка, сверенного по SHA256SUMS
+    return put, ns['addendum']
+
+
+def _dobavki(ctx, addendum) -> list:
+    """Приписки `addendum(plans, sid)` кодом раннера — с той добавкой, что ушла агенту. После агента `try_ploshchad` (П4) кладёт в `listing.json`
+    свою строку «общая N м²», а исходную добавку агента — ключом `try_ploshchad.AGENT_KEY` (живой 43a40: агенту — «no listing…», в файле —
+    «общая 31 м²»): есть ключ — приписка с ним (во временной папке листа); затем — с нынешним файлом как есть (П4 ещё не писал). → [str, …]"""
+    import tempfile
+
+    import try_ploshchad
+    out = []
+    p = Path(ctx.plans) / ctx.sid / 'listing.json'
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        j = json.loads(p.read_text(encoding='utf-8'))
+        ob = j.get('obyavlenie') or {}
+        if try_ploshchad.AGENT_KEY in ob:
+            with tempfile.TemporaryDirectory(prefix='zad-listing-') as t:
+                (Path(t) / ctx.sid).mkdir()
+                (Path(t) / ctx.sid / 'listing.json').write_text(
+                    json.dumps({**j, 'obyavlenie': {**ob, 'dlya_llm': ob[try_ploshchad.AGENT_KEY]}}, ensure_ascii=False), encoding='utf-8')
+                out.append(addendum(t, ctx.sid))
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        if p.exists():
+            out.append(addendum(str(ctx.plans), ctx.sid))
+    return out
+
+
+def zadanie_reader(ctx) -> dict | None:
+    """Задание Opus (чтение плана), как ушло: текст = задание PROMPT.md + приписка из объявления — тем же кодом раннера снимка (`prompt0 + addendum`).
+    Отдаём, ТОЛЬКО если sha256 собранного текста = `text_sha256` вызова агента (`vetka-a/calls.jsonl`, id `<лист>__b`): иначе (другой раннер, читатель П
+    со схемой улучшателя, вызова не было) — None и строка в журнал. Версия — `P-` + начало md5 PROMPT.md, md5 — начало md5 всего текста."""
+    try:
+        rows = [json.loads(x) for x in open(ctx.run / 'vetka-a' / 'calls.jsonl', encoding='utf-8') if x.strip()]
+    except (OSError, ValueError):
+        return None
+    rec = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('id') == f'{ctx.sid}__b' and r.get('text_sha256')), None)
+    if rec is None:
+        return None
+    try:
+        d = Path(ctx.snap['dir'])
+        put, addendum = _iz_runnera((d / RUNNER).read_text(encoding='utf-8'))
+        dops = _dobavki(ctx, addendum) if addendum else []
+        for p in dict.fromkeys(x for x in (put, str(d / 'planwalk-src' / 'repo' / 'docs' / 'PROMPT.md')) if x):
+            try:
+                prompt = Path(p).read_text(encoding='utf-8')
+            except OSError:
+                continue
+            for dop in dict.fromkeys(dops or ['']):
+                if hashlib.sha256((prompt + dop).encode('utf-8')).hexdigest() == rec['text_sha256']:
+                    return _zadanie('reader', 'Чтение плана (Opus)', rec.get('model'), 'P-' + hashlib.md5(prompt.encode('utf-8')).hexdigest()[:8], prompt + dop)
+        log(f'задание Opus: собранный текст не сошёлся с text_sha256 вызова ({rec["text_sha256"][:12]}…) — кнопке не отдаю')
+    except Exception as e:  # noqa: BLE001 — задание владельцу не роняет чтение
+        log(f'задание Opus: сбой {type(e).__name__}: {e} — кнопке не отдаю')
+    return None
 
 
 def _komnaty_labels6(ctx) -> dict | None:
@@ -1090,6 +1188,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     }
     if ctx.uluchsh:                                             # что читали: исходник или исходник + улучшенное (Э4); без улучшателя поля нет
         res['etazhi']['uluchshenie'] = {k: v for k, v in ctx.uluchsh.items() if v is not None}
+    zad = [z for z in (zadanie_labels(ctx), zadanie_reader(ctx)) if z]   # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult)
+    if zad:
+        res['etazhi']['zadaniya'] = zad
     pipeline.add_preview(res, ctx.sheet, ctx.wd)
     return pipeline.apply_ceiling(res, potolok)
 
@@ -1186,7 +1287,11 @@ def run_job(a, chain=None) -> int:
                     pass
                 log('не план, попробовал: человек выбрал «Всё равно попробовать» — читаем как обычно')
         if phase == 'komnaty':                              # С1: экран Э2 и ЖДЁМ «Далее» человека — агент не зовётся (TG 1961)
-            _atomic(W / EKRAN_FILE, json.dumps(sverka_doc(tab if isinstance(tab, dict) else None), ensure_ascii=False))   # при отказе в документе поле refusal (sverka_doc)
+            doc = sverka_doc(tab if isinstance(tab, dict) else None)    # при отказе в документе поле refusal (sverka_doc)
+            zl = zadanie_labels(ctx)
+            if zl:                                          # кнопка «Задание» у Gemini на Э2: сервер вынимает при приёме (repo-zadaniya.splitDoc)
+                doc['zadaniya'] = [zl]
+            _atomic(W / EKRAN_FILE, json.dumps(doc, ensure_ascii=False))
             if ctx.vhod is not None:                        # вход фоновой сверки — ПОСЛЕ экрана: сверка не перезапишет свежую подсветку старым экраном
                 _atomic(W / VHOD_FILE, json.dumps(ctx.vhod, ensure_ascii=False))
             ctx.t['do_tablicy'] = round(time.time() - t_job, 1)
