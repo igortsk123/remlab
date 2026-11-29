@@ -403,7 +403,7 @@ def test_labels6_try_zadanie():
     import ast
     for frag in ('do not guess', 'exactly as it is printed', 'do not round', "put '?' in its place", 'do not translate', 'is null; never fill it in'):
         assert frag in L6.ZAPRETY_A8, frag
-    assert L6.PROMPT == L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 and L6.VERSIYA == 'labels6-try'
+    assert L6.PROMPT == L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA and L6.VERSIYA == 'labels7-try' and L6.FAIL == 'labels6-try'   # T-try-ne-plan (ответ 97 ❓2)
     snap = Path('/home/pakar/remlab-logs/etazhi-walls/voronka/versii/20261128-0400/reader_v2.py')
     if snap.exists():
         tree = ast.parse(snap.read_text(encoding='utf-8'))

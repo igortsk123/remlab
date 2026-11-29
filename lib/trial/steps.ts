@@ -119,6 +119,10 @@ const ERRORS: Record<TrialErrorCode, Record<TrialLang, string>> = {
     en: "We couldn't find a floor plan in this file. Please upload a plan that shows the walls and room names.",
     ru: "В этом файле не нашлось плана квартиры. Загрузите план, на котором видны стены и названия комнат.",
   },
+  not_plan: {   // T-try-ne-plan: пустой итог агента / «не план» без экрана выбора — текст владельца (TG 2253)
+    en: "This doesn't look like a floor plan. We couldn't find walls or room labels in the picture. Upload the plan from the listing, or a photo of a paper plan taken from above.",
+    ru: "Не похоже на план квартиры. Мы не нашли на картинке стен и подписей комнат. Загрузите план из объявления или фото бумажного плана сверху.",
+  },
   budget: DAY_LIMIT,
   vlm_error: {
     en: "Something went wrong on our side while reading the plan. Please try again.",

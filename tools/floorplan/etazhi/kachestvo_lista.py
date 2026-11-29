@@ -26,6 +26,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(HERE, '..', '..', 'ops'))
+sys.path.append(HERE)      # ne_plan.py рядом (T-try-ne-plan): kachestvo_lista бывает загружен по пути, без etazhi в sys.path
 try:
     from run_card import carded  # noqa: E402  (П1.161 шаг 5: карточка прогона RUN.json в папке выходной таблицы; сбой карточки прогон не валит)
 except ImportError as _rc_err:  # файл скопирован плоско, без tools/ops: нет модуля → прогон идёт без карточки
@@ -333,6 +334,7 @@ def classify_image(bgr, rules=None, n_labels=None):
     f = features(bgr, rules.get('border_strip'))
     d = verdict(f, rules, n_labels)
     d['features'] = f
+    d['flags'] += importlib.import_module('ne_plan').flags_info(bgr, rules.get('border_strip'), strip_dark_bars)   # T-try-ne-plan: справка «похоже, не план» (info, вердикт не меняет)
     return d
 
 
