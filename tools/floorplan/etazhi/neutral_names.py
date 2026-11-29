@@ -9,6 +9,15 @@
                 без окна, вытянутое (короткая сторона ≤ 1,5 м или длинная/короткая ≥ 2,5) и проходное (≥ CORRIDOR_MIN_DOORS = 2 двери) → «Коридор»; прочее без окна → «Помещение N»; гардероб/кладовую не выдумываем.
                 Окно/вход — из проёмов ТОГО ЖЕ плана (как П3 сторожа: проём касается комнаты ≤ 0,30 м; входная дверь = дверь, касающаяся ровно одной комнаты). В плане нет ни одного окна
                 (или нет стен/проёмов) → данных нет → прежнее «Комната N».
+  Догадки «~» (T-v98-kod-d; владелец TG 2288 + TG 2310 «2. да»; Fable otvet-98 § 5 п.4, otvet-98b § 5 п.3): задание Opus v4 ставит безымянной комнате «~Тип»
+                («~Bathroom», «~WC», «~Kitchen», «~Hall», «~Corridor», «~Balcony», «~Living room», «~Bedroom», «~Room»). При ЛЮБОМ флаге слов «~» снимается, тип принимается
+                только с доказательством из плана (`guess_name`): сантехника/плита/кровать в `furniture` этой комнаты; поле ceiling:false/use → Балкон (Лоджия — если догадка
+                «лоджия»); «~Balcony» узкое и вне оболочки остальных комнат → Балкон; входная дверь (без окна; при неизвестных окнах — только «~Hall») → Прихожая; узкое с
+                дверями в ≥ CORRIDOR_MIN_ROOMS разных комнат (без окна; при неизвестных — только «~Corridor») → Коридор, «~Corridor» ещё и по правилу E8; кровать → Спальня и «~Living room» (самая большая без
+                сантехники) → Гостиная — только при ≥ LIVING_MIN жилых, в однушке — «Комната». Нет доказательства → «Комната N» («Помещение N», если окна известны и окна нет;
+                «~Balcony/~Loggia» без доказательства — всегда «Помещение N»: нежилое, мебель не ставится — директор router 29.11, цикл 2).
+  Подписи РФ (`rf_label`, при любом флаге слов): «С/У», «с/у», «S/U», «C/У» → Санузел (bathroom, не wc); «1ж», «2ж» → «Комната 1/2» (жилая, номер с листа);
+                римские I…XI → номер подсобного: «Помещение III» (по сантехнике — её имя).
 Геометрию не трогает. Выключатель в конвейере: CLEAN_NAMES=1; по умолчанию ВЫКЛ. $0.   Слова на листе пока даёт глаз (`words_eye.json`); распознаватель текста листа — отдельная задача.
   python3 -I neutral_names.py --plan plan.json --words 0|1|none [--out plan-names.json]"""
 import argparse
@@ -20,10 +29,25 @@ import sys
 import math
 
 from shapely.geometry import Point, Polygon
+from shapely.ops import unary_union
 
 KITCHEN = {'stove', 'kitchen-counter', 'hob', 'cooker'}
 TOILET = {'toilet', 'wc'}
 BATH = {'bathtub', 'shower', 'bath'}
+BED = {'bed-double', 'bed-single', 'bed'}           # кровать — доказательство «Спальни» (типы мебели задания Opus v4)
+WET = KITCHEN | TOILET | BATH                       # «сантехника и плита»: комната с ними не жилая
+GUESS = '~'                                         # Opus v4: «~» перед именем = тип угадан, не напечатан (T-v98-kod-d)
+CORRIDOR_MIN_ROOMS = 3  # «Коридор» по догадке: узкое и с дверями в ≥ 3 РАЗНЫЕ комнаты (владелец TG 2288 «3+ комнат → внутренний коридор с дверями в комнаты»; бриф T-v98-kod-d)
+LIVING_MIN = 2          # «Гостиная» (догадка «~Living room») и «Спальня» (кровать) — только при ≥ 2 жилых комнатах; в однушке — «Комната» (владелец TG 2310 «2. да», otvet-98b § 5 п.3)
+BALCONY_MAX_W = 2.0     # «~Balcony» без поля ceiling:false: короткая сторона ≤ 2,0 м (или длинная/короткая ≥ ELONG) …
+BALCONY_OUT = 0.25      # … и ≥ 25 % площади ВНЕ выпуклой оболочки остальных комнат («узкое за наружной стеной», TG 2288 п.7). Мера 29.11 на 49 настоящих балконах/лоджиях
+#                         ответов Opus (/try + сотня P4): 44/49 проходят (1,5 м и 50 % — 30/49: угловой балкон выступает за оболочку на 25–50 %, лоджии бывают 1,6–2,0 м);
+#                         порог действует ТОЛЬКО на догадку модели «~Balcony», обычную комнату балконом не сделает
+SANUZEL_RE = re.compile(r'^[СсCcSs]\s*/\s*[УуYyUu]\.?$')                  # «С/У», «с/у», «S/U», «C/У» (латиница вперемешку — живые листы krasnodar/omsk) → Санузел
+ZHILAYA_RE = re.compile(r'^(\d+)\s*[жЖ]\.?$')                              # «1ж», «2 ж» → жилая комната № 1, № 2
+ROMAN = ('I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI')  # подсобные помещения I…XI (номер, не имя)
+ROMAN_LOOK = str.maketrans('ІіХх', 'IiXx')                                  # кириллические двойники в подписи читателя
+LIVING_RE = re.compile(r'комнат|(?<!не)жил|спальн|гостин|детск|кабинет|bedroom|living|^room\b', re.I)    # напечатанное имя жилой (кухня-гостиная — нет, см. is_living)
 UNIT_M = {'m': 1.0, 'cm': 0.01, 'mm': 0.001, 'ft': 0.3048, 'in': 0.0254}     # единицы plan.v1 → метры (как UNITS у storozh)
 TOUCH_M = 0.30          # проём «касается» комнаты: расстояние от центра проёма до комнаты ≤ 0,30 м — как у П3 сторожа (storozh.TOUCH_M)
 NARROW_M = 1.5          # «Коридор»: короткая сторона помещения ≤ 1,5 м — число из брифа директора (T-try-E8, TG 2176), не подбор
@@ -47,9 +71,41 @@ def is_english(name):
 
 
 def sheet_number(name):
-    """номер комнаты с листа из имени: «3», «5 (room)», «17 Room», «1 Комната» → '3', '5', '17', '1'; иначе None."""
-    m = re.match(r'^\s*(\d+)\b', str(name or ''))
+    """номер комнаты с листа из имени: «3», «5 (room)», «17 Room», «1 Комната», «1ж» → '3', '5', '17', '1', '1'; иначе None."""
+    m = re.match(r'^\s*(\d+)(?=\s*[жЖ]?\b)', str(name or ''))
     return m.group(1) if m else None
+
+
+def is_guess(name):
+    """Opus v4: имя «~Тип» — догадка модели, на листе не напечатано."""
+    return str(name or '').lstrip().startswith(GUESS)
+
+
+def guess_type(name):
+    """«~Kitchen» → 'Кухня', «~Living room» → 'Гостиная', «~Кухня» → 'Кухня' (тип догадки по-русски, словарь `DICT`)."""
+    s = str(name or '').strip().lstrip(GUESS).strip()
+    if not s or is_english(s):
+        return translate(s)[0] if s else 'Комната'
+    return s[:1].upper() + s[1:]
+
+
+def rf_label(name):
+    """Словарь подписей РФ-планов (T-v98-kod-d, TG 2288): → (слово, номер|None) или None.
+    «С/У», «с/у», «S/U», «C/У», «4 (с/у)», «с/у 4» → ('Санузел', None|'4'); «1ж», «2 ж» → ('Комната', '1'|'2'); римские I…XI → ('Помещение', 'III')."""
+    s = ' '.join(str(name or '').split())
+    if not s:
+        return None
+    m = ZHILAYA_RE.match(s)
+    if m:
+        return 'Комната', m.group(1)
+    r = s.translate(ROMAN_LOOK).upper()
+    if r in ROMAN:
+        return 'Помещение', r
+    num = None
+    m = re.match(r'^(\d+)\s*\((.+)\)$', s) or re.match(r'^(\d+)\s+(\D.*)$', s) or re.match(r'^(.*?\S)\s+(\d+)$', s)
+    if m:
+        num, s = (m.group(1), m.group(2)) if m.group(1).isdigit() else (m.group(2), m.group(1))
+    return ('Санузел', num) if SANUZEL_RE.match(s.strip()) else None
 
 
 def translate(name):
@@ -84,6 +140,13 @@ def table_name(name, kind=None):
     s = ' '.join(str(name or '').split())
     if not s:
         return s
+    rf = rf_label(s)                                                   # подписи РФ (T-v98-kod-d): С/У → Санузел, 1ж → Комната 1, римские → подсобное
+    if rf:
+        word, num = rf
+        k = str(kind or '').lower()
+        if word == 'Помещение' and k in TABLE_KINDS:                   # «III» + вид читателя «санузел» → «Санузел III»
+            word = 'Лоджия' if k == 'terrace' else translate(k)[0]
+        return word + (f' {num}' if num else '')
     if re.fullmatch(r'\d+\s?[A-Za-zА-Яа-яЁё]?', s):
         num = s.replace(' ', '')
         k = str(kind or '').lower()
@@ -101,19 +164,30 @@ def table_name(name, kind=None):
     return s
 
 
-def room_signs(plan, lv):
-    """T-try-E8: признаки помещений уровня из ЕГО проёмов и стен → {индекс комнаты: {'window', 'entry', 'narrow'}} или None, когда данных о проёмах нет
-    (нет комнат/стен/окон: ни одного окна в плане = окна не прочитаны, судить «без окна» нельзя → прежнее поведение).
-    window — окно касается комнаты (≤ TOUCH_M); entry — входная дверь = дверь, касающаяся РОВНО одной комнаты (определение П3 сторожа, вид стены не важен);
-    narrow — вытянутое: короткая сторона ≤ NARROW_M или длинная/короткая ≥ ELONG (по минимальному повёрнутому прямоугольнику, м)."""
+def room_facts(plan, lv):
+    """Факты помещений уровня из ЕГО стен и проёмов → {'rooms': {индекс: {'window', 'entry', 'narrow', 'doors', 'nbrs'}}, 'geoms': [Polygon, м], 'windows': bool}
+    или None (нет комнат / контур не читается). window — окно касается комнаты (≤ TOUCH_M); entry — входная дверь = дверь, касающаяся РОВНО одной комнаты
+    (определение П3 сторожа, вид стены не важен); doors — число дверей; nbrs — РАЗНЫЕ комнаты по ту сторону её дверей (T-v98-kod-d, «коридор с дверями в 3+ комнат»);
+    narrow — вытянутое: короткая сторона ≤ NARROW_M или длинная/короткая ≥ ELONG (по минимальному повёрнутому прямоугольнику, м) — от проёмов не зависит.
+    windows — в плане есть хоть одно окно (нет = окна не прочитаны, «без окна» судить нельзя). Проёмы не читаются (нет стен, битые поля) → проёмов нет."""
     try:
         k = UNIT_M.get(plan.get('units') or 'm', 1.0)
         rooms = lv.get('rooms') or []
-        walls = {w.get('id'): w for w in (lv.get('walls') or [])}
         geoms = []
         for r in rooms:
             pg = Polygon([(x * k, y * k) for x, y in r['polygon']])
             geoms.append(pg if pg.is_valid else pg.buffer(0))
+        if not rooms:
+            return None
+        out = {i: {'window': False, 'entry': False, 'narrow': False, 'doors': 0, 'nbrs': set()} for i in range(len(rooms))}
+        for i, g in enumerate(geoms):
+            xs, ys = g.minimum_rotated_rectangle.exterior.coords.xy
+            sd = sorted(math.hypot(xs[j + 1] - xs[j], ys[j + 1] - ys[j]) for j in range(2))
+            out[i]['narrow'] = bool(sd[0] <= NARROW_M or (sd[0] > 0 and sd[1] / sd[0] >= ELONG))
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        return None
+    try:
+        walls = {w.get('id'): w for w in (lv.get('walls') or [])}
         pts = []                                              # (тип, центр проёма, м)
         for o in lv.get('openings') or []:
             w = walls.get(o.get('wall'))
@@ -125,41 +199,173 @@ def room_signs(plan, lv):
                 continue
             t = (float(o['offset']) + float(o['width']) / 2) * k
             pts.append((o['type'], Point(ax + (bx - ax) / ln * t, ay + (by - ay) / ln * t)))
-        if not rooms or not any(t == 'window' for t, _p in pts):
-            return None
-        out = {i: {'window': False, 'entry': False, 'narrow': False, 'doors': 0} for i in range(len(rooms))}
-        for typ, pt in pts:
-            touch = [i for i, g in enumerate(geoms) if g.distance(pt) <= TOUCH_M]
-            if typ == 'window':
-                for i in touch:
-                    out[i]['window'] = True
-            else:
-                for i in touch:
-                    out[i]['doors'] += 1
-                if len(touch) == 1:
-                    out[touch[0]]['entry'] = True
-        for i, g in enumerate(geoms):
-            xs, ys = g.minimum_rotated_rectangle.exterior.coords.xy
-            sd = sorted(math.hypot(xs[j + 1] - xs[j], ys[j + 1] - ys[j]) for j in range(2))
-            out[i]['narrow'] = bool(sd[0] <= NARROW_M or (sd[0] > 0 and sd[1] / sd[0] >= ELONG))
-        return out
     except (KeyError, TypeError, ValueError, IndexError, AttributeError):
-        return None
+        pts = []
+    for typ, pt in pts:
+        touch = [i for i, g in enumerate(geoms) if g.distance(pt) <= TOUCH_M]
+        if typ == 'window':
+            for i in touch:
+                out[i]['window'] = True
+        else:
+            for i in touch:
+                out[i]['doors'] += 1
+                out[i]['nbrs'] |= set(touch) - {i}
+            if len(touch) == 1:
+                out[touch[0]]['entry'] = True
+    return {'rooms': out, 'geoms': geoms, 'windows': any(t == 'window' for t, _p in pts)}
+
+
+def room_signs(plan, lv):
+    """T-try-E8: признаки помещений уровня (`room_facts`) → {индекс комнаты: {...}} или None, когда данных о проёмах нет
+    (нет комнат/стен/окон: ни одного окна в плане = окна не прочитаны, судить «без окна» нельзя → прежнее поведение)."""
+    f = room_facts(plan, lv)
+    return f['rooms'] if f and f['windows'] else None
+
+
+def _fixtures(lv):
+    """{индекс комнаты: типы мебели с центром внутри} — в единицах плана (как раньше в neutral)."""
+    furn = lv.get('furniture') or []
+    out = {}
+    for ri, r in enumerate(lv.get('rooms') or []):
+        try:
+            poly = Polygon(r['polygon'])
+            if not poly.is_valid:
+                poly = poly.buffer(0)
+            out[ri] = {f.get('type') for f in furn if f.get('center') and poly.contains(Point(f['center']))}
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            out[ri] = set()
+    return out
+
+
+def _outdoor_field(r):
+    return r.get('ceiling') is False or r.get('use') in ('balcony', 'outdoor')
+
+
+def living_rooms(lv, facts, fix):
+    """Индексы ЖИЛЫХ комнат уровня (otvet-98b § 5 п.3): напечатанные «комната», «жилая», «спальня», «гостиная», «1ж»…, догадки «~Living room/~Bedroom/~Room»
+    и голые номера листа с окном (не узкие) — без плиты/сантехники, не балкон; при известных окнах — только с окном (кроме напечатанных имён)."""
+    out = set()
+    for i, r in enumerate(lv.get('rooms') or []):
+        nm = str(r.get('name') or '')
+        if _outdoor_field(r) or OUTDOOR_RE.search(nm) or fix.get(i, set()) & WET or re.search(r'кухн|kitchen', nm, re.I):
+            continue
+        fi = (facts or {}).get('rooms', {}).get(i)
+        known = bool(facts and facts['windows'] and fi)
+        if is_guess(nm):
+            ok = guess_type(nm) in ('Гостиная', 'Спальня', 'Комната') and not (known and not fi['window'])
+        else:
+            rf = rf_label(nm)
+            ok = (rf[0] == 'Комната') if rf else bool(LIVING_RE.search(nm) or (re.fullmatch(r'\s*\d+\s*', nm) and known and fi['window'] and not fi['narrow']))
+        if ok:
+            out.add(i)
+    return out
+
+
+def guess_name(lv, ri, facts, fix, living):
+    """Догадка «~Тип» → (имя, почему) по доказательству из плана, или (None, None) — доказательства нет (→ «Комната N» / «Помещение N»)."""
+    rooms = lv.get('rooms') or []
+    r = rooms[ri]
+    old = str(r.get('name') or '')
+    g = guess_type(old)
+    ins = fix.get(ri, set())
+    fi = (facts or {}).get('rooms', {}).get(ri)
+    known = bool(facts and facts['windows'] and fi)
+    no_window, has_window = known and not fi['window'], known and fi['window']
+    if _outdoor_field(r):
+        return ('Лоджия' if re.search(r'лодж|loggia', old, re.I) else 'Балкон'), 'поле ceiling:false/use (улица)'
+    if ins & KITCHEN:
+        return ('Кухня-гостиная' if g in ('Гостиная', 'Кухня-гостиная') else 'Кухня'), 'видна плита/столешница'
+    if ins & TOILET and ins & BATH:
+        return 'Санузел', 'видны унитаз и ванна'
+    if ins & BATH:
+        return 'Ванная', 'видна ванна/душ'
+    if ins & TOILET:
+        return 'Туалет', 'виден унитаз'
+    if g in ('Балкон', 'Лоджия') and fi:
+        me = facts['geoms'][ri]
+        xs, ys = me.minimum_rotated_rectangle.exterior.coords.xy
+        sd = sorted(math.hypot(xs[j + 1] - xs[j], ys[j + 1] - ys[j]) for j in range(2))
+        others = [facts['geoms'][j] for j in range(len(rooms)) if j != ri and not _outdoor_field(rooms[j]) and not OUTDOOR_RE.search(str(rooms[j].get('name') or ''))]
+        if (sd[0] <= BALCONY_MAX_W or (sd[0] > 0 and sd[1] / sd[0] >= ELONG)) and others and me.area > 0 \
+                and me.difference(unary_union(others).convex_hull).area / me.area >= BALCONY_OUT:
+            return g, 'узкое, за пределами остальных комнат'
+    if fi and fi['entry'] and (no_window or (g == 'Прихожая' and not has_window)):
+        return 'Прихожая', 'у входной двери' + (', без окна' if no_window else '')
+    if fi and fi['narrow'] and len(fi['nbrs']) >= CORRIDOR_MIN_ROOMS and (no_window or (g == 'Коридор' and not has_window)):
+        return 'Коридор', f'узкое, двери в {len(fi["nbrs"])} комнат'
+    if g == 'Коридор' and fi and no_window and fi['narrow'] and fi['doors'] >= CORRIDOR_MIN_DOORS:     # догадка + правило E8 (без окна, вытянутое, проход) — как у безымянной
+        return 'Коридор', 'догадка + без окна, вытянутое, проход (E8)'
+    if len(living) >= LIVING_MIN:
+        if ins & BED:
+            return 'Спальня', f'видна кровать, жилых {len(living)}'
+        if g == 'Гостиная' and ri in living:
+            dry = [facts['geoms'][j].area if facts else 0 for j in range(len(rooms))
+                   if not fix.get(j, set()) & WET and not _outdoor_field(rooms[j])]
+            if facts and facts['geoms'][ri].area >= max(dry):
+                return 'Гостиная', f'самая большая без сантехники, жилых {len(living)}'
+    return None, None
 
 
 def neutral(plan, words):
-    rep = {'слова_на_листе': words, 'переименовано': [], 'оставлено_по_видимому': [], 'по_проёмам': [], 'переведено': 0, 'нейтральных': 0}
+    rep = {'слова_на_листе': words, 'переименовано': [], 'оставлено_по_видимому': [], 'по_проёмам': [], 'переведено': 0, 'нейтральных': 0,
+           'догадки': [], 'подписи_рф': []}
     new = copy.deepcopy(plan)
     for lv in new['levels']:
         furn = lv.get('furniture', [])
         rooms = lv.get('rooms', [])
-        used = {sheet_number(r.get('name')) for r in rooms} - {None}
-        nxt = 0
-        signs = room_signs(plan, lv) if words is False else None
-        cnt, taken = {'Комната': 0, 'Помещение': 0}, {'Комната': set(used), 'Помещение': set(used)}      # слов нет: счёт «Комната N» / «Помещение N» (номера листа заняты в обоих)
+        used = {sheet_number(r.get('name')) for r in rooms if not is_guess(r.get('name'))} - {None}
+        has_guess = any(is_guess(r.get('name')) for r in rooms)
+        facts = room_facts(plan, lv) if (words is False or has_guess) else None
+        signs = (facts['rooms'] if facts and facts['windows'] else None) if words is False else None      # = room_signs(plan, lv)
+        fix = _fixtures(lv) if has_guess else {}
+        living = living_rooms(lv, facts, fix) if has_guess else set()
+        cnt, taken = {'Комната': 0, 'Помещение': 0}, {'Комната': set(used), 'Помещение': set(used)}      # счёт «Комната N» / «Помещение N» (номера листа заняты в обоих)
+
+        def take(word, num=None):
+            if not num:
+                cnt[word] += 1
+                while str(cnt[word]) in taken[word]:
+                    cnt[word] += 1
+                num = str(cnt[word])
+            taken[word].add(num)
+            return f'{word} {num}'
+
         for ri, r in enumerate(rooms):
             old = r.get('name')
             nm = old
+            if is_guess(old):                                          # T-v98-kod-d: догадка Opus «~Тип» — при любом флаге слов, только по доказательству
+                nm, why = guess_name(lv, ri, facts, fix, living)
+                if not nm:
+                    fi = (facts or {}).get('rooms', {}).get(ri)
+                    if guess_type(old) in ('Балкон', 'Лоджия'):         # директор router 29.11 (цикл 2): балкон без доказательства — нежилое «Помещение N», мебель не ставится
+                        word, why = 'Помещение', 'догадка балкона без доказательства → нежилое'
+                    else:
+                        word = 'Помещение' if (facts and facts['windows'] and fi and not fi['window']) else 'Комната'
+                        why = 'догадка без доказательства'
+                    nm = take(word)
+                    rep['нейтральных'] += 1
+                rep['догадки'].append((r.get('id'), old, nm, why))
+                if nm != old:
+                    rep['переименовано'].append((r.get('id'), old, nm))
+                r['name'] = nm
+                continue
+            rf = rf_label(old)
+            if rf:                                                     # T-v98-kod-d: подписи РФ — при любом флаге слов
+                word, num = rf
+                why = 'подпись РФ'
+                if word == 'Санузел':
+                    nm = 'Санузел'
+                elif word == 'Комната':
+                    nm = take('Комната', num)
+                else:                                                  # римский номер подсобного: имя — только по сантехнике/плите
+                    ins = _fixtures(lv).get(ri, set())
+                    nm = ('Кухня' if ins & KITCHEN else 'Санузел' if ins & TOILET and ins & BATH else 'Ванная' if ins & BATH else 'Туалет' if ins & TOILET
+                          else f'Помещение {num}')
+                rep['подписи_рф'].append((r.get('id'), old, nm, why))
+                if nm != old:
+                    rep['переименовано'].append((r.get('id'), old, nm))
+                r['name'] = nm
+                continue
             outdoor = (r.get('ceiling') is False or r.get('use') in ('balcony', 'outdoor')
                        or bool(OUTDOOR_RE.search(str(old or ''))))      # поле чертёжника ИЛИ слово «балкон/лоджия» в имени (28.11: без слов на листе имя балкона не стирается)
             if words is False:
@@ -190,27 +396,14 @@ def neutral(plan, words):
                     rep['по_проёмам'].append((r.get('id'), nm, 'без окна, вытянутое, проход'))
                 else:
                     word = 'Помещение' if (sg and not sg['window']) else 'Комната'     # у каждого слова свой счёт: «Комната 1», «Помещение 1»
-                    num = sheet_number(old)
-                    if not num:
-                        cnt[word] += 1
-                        while str(cnt[word]) in taken[word]:
-                            cnt[word] += 1
-                        num = str(cnt[word])
-                    taken[word].add(num)
-                    nm = f'{word} {num}'           # «Помещение» — без окна, не вход и не вытянутое: жилой не назовём; «Комната» — с окном или данных о проёмах нет
+                    nm = take(word, sheet_number(old))      # «Помещение» — без окна, не вход и не вытянутое: жилой не назовём; «Комната» — с окном или данных о проёмах нет
                     if word == 'Помещение':
                         rep['по_проёмам'].append((r.get('id'), nm, 'без окна'))
                     rep['нейтральных'] += 1
             elif is_english(old):                                   # слова есть или неизвестно: только перевод
                 ru, num = translate(old)
                 if ru == 'Комната':
-                    if not num:
-                        nxt += 1
-                        while str(nxt) in used:
-                            nxt += 1
-                        num = str(nxt)
-                        used.add(num)
-                    nm = f'Комната {num}'
+                    nm = take('Комната', num)                       # счёт общий с догадками и «1ж» — без «Комната 1» дважды
                 else:
                     nm = ru + (f' {num}' if num and ru in ('Спальня',) else '')
                 rep['переведено'] += 1

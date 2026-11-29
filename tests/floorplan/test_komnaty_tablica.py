@@ -340,7 +340,16 @@ def test_golyj_nomer_i_vid_chitatelya_imya_po_vidu():
     assert [r['ulica'] for r in t['stroki']][:3] == [True, True, True]                      # «на улице» и раньше шло по типу — не потеряно
     assert not any(r['nazvanie'].startswith('Комната') for r in t['stroki'][:6])           # у видов балкон…кухня слова «Комната» нет
     l5 = {'rooms': [room('c/y', '3,0', typ='bathroom'), room('c/y', '3,0', typ='other')], 'dims': [], 'totals': []}      # «с/у» латиницей (живые листы krasnodar/omsk)
-    assert [r['nazvanie'] for r in KT.build(l5, ocr('3,0'), R=RO)['stroki']] == ['Санузел', 'Комната']
+    assert [r['nazvanie'] for r in KT.build(l5, ocr('3,0'), R=RO)['stroki']] == ['Санузел', 'Санузел']     # T-v98-kod-d (TG 2288): «с/у» = санузел при любом виде читателя
+
+
+def test_podpisi_rf_v_tablice():
+    """T-v98-kod-d (владелец TG 2288): словарь подписей РФ-планов в строках таблицы — тот же `neutral_names.rf_label`, что у плана:
+    «С/У», «S/U», «C/У» → Санузел; «1ж», «2 ж» → «Комната 1/2» (жилая, номер листа); римские → «Помещение III», с видом читателя — имя вида."""
+    spec = [('С/У', None), ('S/U', None), ('C/У', 'wc'), ('1ж', None), ('2 ж', 'living'), ('III', None), ('IV', 'wc'), ('Кухня', 'kitchen')]
+    l5 = {'rooms': [room(n, '5,0', typ=t) for n, t in spec], 'dims': [], 'totals': []}
+    assert [r['nazvanie'] for r in KT.build(l5, ocr('5,0'), R=RO)['stroki']] == ['Санузел', 'Санузел', 'Санузел', 'Комната 1', 'Комната 2', 'Помещение III',
+                                                                               'Туалет IV', 'Кухня']
 
 
 def test_kuhnya_po_vidu_chitatelya_nahoditsya_slovami_cheloveka():
