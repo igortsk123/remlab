@@ -7,7 +7,7 @@ import { TRIAL_DB, TRIAL_ETAZHI_BASE, TRIAL_TOKEN } from "./trial-env";
 // /try: имя файла → ссылка Этажей в поле объявления → «Взято с сайта» под таблицей (T-try-imya-fajla, владелец TG 2247/2267/2268).
 // Форма сама вписывает `https://voronezh.etagi.com/realty/9786631/` в пустое поле при выборе `voronezh-9786631.jpeg` (видно, можно стереть; свой текст
 // человека не трогает) → ссылка уходит текстом объявления → поддельный воркер присылает таблицу с общей 87,5 и `sajt` → строка «Взято с сайта Этажей:
-// общая 87,5 м², кухня 12 м² — объявление». Поиск в наших index.csv — сторона воркера (tests/floorplan/test_try_imya_fajla.py).
+// характеристики — общая 87,5 м², кухня 12 м² — объявление» (метка источника — T-tablica, TG 2357). Поиск в наших index.csv — сторона воркера (tests/floorplan/test_try_imya_fajla.py).
 // Снимки 375×667 и 1440×900 — при заданной TRY_SNIMKI (папка). Без TEST_DATABASE_URL — пропуск.
 test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
 test.describe.configure({ mode: "serial" });
@@ -97,7 +97,7 @@ test("имя voronezh-9786631.jpeg → ссылка в поле → «Взято
   expect(await toTable(page, request, { ...DOC, sajt: SAJT })).toBe(LINK);          // ссылка ушла воркеру текстом объявления
   const form = page.getByTestId("trial-komnaty");
   const line = form.getByTestId("komnaty-sajt");
-  await expect(line).toHaveText("Взято с сайта Этажей: общая 87,5 м², кухня 12 м² — объявление");
+  await expect(line).toHaveText("Взято с сайта Этажей: характеристики — общая 87,5 м², кухня 12 м² — объявление");
   await expect(line.getByRole("link", { name: "объявление" })).toHaveAttribute("href", LINK);
   await expect(form.getByLabel(DOC.total.name)).toHaveValue("87,5");               // проверка площадей — та же общая
   await expect(form.getByLabel("Кухня: Площадь")).toHaveValue("12");
@@ -107,7 +107,7 @@ test("имя voronezh-9786631.jpeg → ссылка в поле → «Взято
   const sv = await request.post(`${BASE}/api/trial/worker/komnaty/sverka`, { headers: AUTH, data: { id, doc: { ...DOC, sverka: null } } });
   expect(sv.status(), await sv.text()).toBe(200);
   await page.reload();
-  await expect(page.getByTestId("trial-komnaty").getByTestId("komnaty-sajt")).toHaveText("Взято с сайта Этажей: общая 87,5 м², кухня 12 м² — объявление");
+  await expect(page.getByTestId("trial-komnaty").getByTestId("komnaty-sajt")).toHaveText("Взято с сайта Этажей: характеристики — общая 87,5 м², кухня 12 м² — объявление");
 });
 
 test("−контроль: файл не из нашего сбора — поле пустое, строки «Взято с сайта» нет", async ({ page, request }) => {

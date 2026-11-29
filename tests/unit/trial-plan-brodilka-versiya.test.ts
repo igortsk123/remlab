@@ -127,6 +127,10 @@ vi.mock("@/lib/trial/repo-plan", () => ({
   readPlan: async () => ({ handle: { readFile: async () => JSON.stringify(PLAN), close: async () => undefined }, size: 1 }),
 }));
 vi.mock("@/lib/trial/repo-bundle", () => ({ latestBundle: async () => state.bundle }));
+vi.mock("@/lib/trial/owner-key", async (orig) => ({
+  ...(await orig<typeof import("@/lib/trial/owner-key")>()),
+  isOwnerRequest: (req: Request) => new URL(req.url).searchParams.get("o") === "own-test",
+}));
 
 async function get(query: string) {
   const { GET } = await import("@/app/api/trial/[id]/plan/route");
@@ -148,6 +152,14 @@ describe("ручка плана: бродилка получает версию 
     expect(rooms3d((await get(`?k=${K_GOOD}&lang=ru`)).plan!)[3]).toMatchObject({ name: "Санузел", area: 3.79 });
     state.bundle = { version: 3, json: bundleOf(ROOMS.map((x) => (x.id === "bathroom-1" ? { ...x, ru: "Ванная", en: "Bathroom", area: 4.2 } : x))) };
     expect(rooms3d((await get(`?k=${K_GOOD}&lang=ru`)).plan!)[3]).toMatchObject({ name: "Ванная", area: 4.2 });
+  });
+
+  it("владелец (?o=): план как лежит — 2D итога Э4 считает по нему же (planFacts), заголовок наш", async () => {
+    const r = await get(`?o=own-test&lang=en`);
+    expect(r.status).toBe(200);
+    expect(r.plan!.name).toBe("Apartment plan");
+    expect(rooms3d(r.plan!).map((x) => x.area)).toEqual(PLAN.levels[0]!.rooms.map((x) => (x as { area?: number }).area));
+    expect(rooms3d(r.plan!)[0]!.name).toBe("Комната 1");
   });
 
   it("пакета ещё нет — 200, имена из плана, заголовок наш", async () => {
