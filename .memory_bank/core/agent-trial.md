@@ -16,7 +16,7 @@ review_after: 2026-12-10
 
 План (+ объявление) → стены → комнаты → гостиная и спальни → фото; итог — `/demo` под план (ADR-0372).
 
-С 29.11 — план `plans/try-skvoznoy-02.md` (ADR-0503).
+С 29.11 — план `plans/try-skvoznoy-02.md` (ADR-0503), выкат 29.11 — ADR-0504.
 
 ## По коду
 - **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/022-trial-jobs.sql` … 038); лимиты — ADR-0371
