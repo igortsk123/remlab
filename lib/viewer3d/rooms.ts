@@ -18,7 +18,7 @@ import { finishPassport } from "@/lib/viewer3d/finish-passport";
 import { jointStrips } from "@/lib/viewer3d/joints";
 import { roomCurtains } from "@/lib/configurator/curtains";
 import { ceilingLampIR, wallFixturesIR } from "@/lib/viewer3d/fixtures-ir";
-import { buildOpenings, meshesFromBoxes } from "@/lib/viewer3d/openings";
+import { buildOpenings, meshesFromBoxes, viewDepthSpan } from "@/lib/viewer3d/openings";
 import { openingIR, wallRects } from "@/lib/viewer3d/opening-ir";
 import { buildOutdoor, outdoorRects, touchesOutdoor, type Rect } from "@/lib/viewer3d/outdoor";
 
@@ -118,16 +118,50 @@ export interface RoomVisual {
   floors: THREE.Mesh[];
 }
 
+/** Коробки комнаты в координатах квартиры: ядро и все пристройки, кроме балконов (`outdoor` — не коробка, под открытым небом). */
+export const boxesOf = (room: Pick<Room, "x" | "y" | "w" | "d" | "annexes">): Rect[] => [
+  { x: room.x, y: room.y, w: room.w, d: room.d },
+  ...(room.annexes ?? []).filter((a) => !a.outdoor).map((a) => ({ x: room.x + a.x, y: room.y + a.y, w: a.w, d: a.d })),
+];
+
+/**
+ * ВИД ЗА ОКНОМ НЕ ЗАХОДИТ В СОСЕДНЮЮ КОРОБКУ (T-try-okno-p1, владелец TG 2317/2322). Плоскость вида и кайма (`openings.ts`) стоят за стеной
+ * на глубине `viewDepthSpan` и тянутся вдоль неё на метры; если за стеной этой коробки стоит другая коробка той же комнаты (пристройка-закуток
+ * за стеной ядра или ядро за стеной пристройки), «картинка улицы» встаёт внутри неё и закрывает окно в её стене. Здесь — отрезки вдоль стены
+ * `[от, до]` (в осях проёмов стены, как `openingsOnSide`), где на этой глубине стоит любая из `boxes`. Одно правило для любых коробок.
+ */
+function blockedAlong(f: WallFrame, side: WallSide, boxes: Rect[], openingsCount: number): [number, number][] {
+  const [dLo, dHi] = viewDepthSpan(openingsCount);
+  const out: [number, number][] = [];
+  for (const b of boxes) {
+    // глубина (наружу от линии стены) — по оси, перпендикулярной стене; вдоль стены — по оси стены
+    let deep0: number, deep1: number;
+    switch (side) {
+      case "north": [deep0, deep1] = [b.y - f.oy, b.y + b.d - f.oy]; break;
+      case "south": [deep0, deep1] = [f.oy - (b.y + b.d), f.oy - b.y]; break;
+      case "west": [deep0, deep1] = [f.ox - (b.x + b.w), f.ox - b.x]; break;
+      case "east": [deep0, deep1] = [b.x - f.ox, b.x + b.w - f.ox]; break;
+    }
+    if (!(deep0 < dHi && deep1 > dLo)) continue;
+    const a0 = f.dx !== 0 ? (b.x - f.ox) * f.dx : (b.y - f.oy) * f.dy;
+    const a1 = f.dx !== 0 ? (b.x + b.w - f.ox) * f.dx : (b.y + b.d - f.oy) * f.dy;
+    out.push([Math.min(a0, a1), Math.max(a0, a1)]);
+  }
+  return out;
+}
+
 /** Столярка проёмов одной стены, уже поставленная на место в квартире. Отдельно — чтобы тест сверял её с серверным кадром
  *  (`tests/unit/opening-ir.test.ts`, эталон `tools/assets/opening_golden.py`) без материалов стен. */
 export function joineryOf(
   room: Room,
   side: WallSide,
-  opts: { entranceWall?: string; doorsClosed?: boolean; outdoors?: Rect[] } = {},
+  opts: { entranceWall?: string; doorsClosed?: boolean; outdoors?: Rect[]; boxes?: Rect[] } = {},
 ): THREE.Group | null {
   const wallOpenings = openingsOnSide(room, side);
   if (wallOpenings.length === 0) return null;
   const f = frameOf(room, side);
+  // вид за окном не заходит ни в какую коробку комнаты (ядро + пристройки); у пристройки своих `annexes` нет — коробки приходят от ядра
+  const blocked = blockedAlong(f, side, opts.boxes ?? boxesOf(room), wallOpenings.length);
   const joinery = buildOpenings(wallOpenings, side, {
     heightCm: room.heightCm,
     entranceWall: opts.entranceWall,
@@ -135,6 +169,7 @@ export function joineryOf(
     windowView: room.windowView,
     lengthCm: f.lengthCm,
     noView: touchesOutdoor(room, side, opts.outdoors ?? outdoorRects(room)),   // за стеной балкон — сквозь окно и дверь видна сцена, не картинка (T-20261111-20/2)
+    blocked,
   });
   joinery.position.set(f.ox * CM, 0, f.oy * CM);
   joinery.rotation.y = f.rotY;
@@ -151,6 +186,8 @@ export function buildRoom(
     ceiling?: boolean; lamp?: boolean; entranceWall?: string; doorsClosed?: boolean; accent?: { side: WallSide; material: Material };
     /** Балконы комнаты (координаты квартиры) — для пристройки, у которой своих `annexes` нет; не задано — из `room.annexes`. */
     outdoors?: Rect[];
+    /** Коробки комнаты (ядро + пристройки без балконов, координаты квартиры) — для пристройки; не задано — из `room` (`boxesOf`). */
+    boxes?: Rect[];
   } = {},
 ): RoomVisual {
   const group = new THREE.Group();
@@ -251,7 +288,7 @@ export function buildRoom(
     }
     const sub: Room = { ...room, id: `${room.id}~${i}`, x: room.x + a.x, y: room.y + a.y, w: a.w, d: a.d, openings: a.openings };
     delete sub.annexes;
-    const box = buildRoom(ctx, sub, floorMat, wallMat, { ceiling: opts.ceiling !== false, doorsClosed: true, lamp: false, outdoors: outdoorRects(room) });
+    const box = buildRoom(ctx, sub, floorMat, wallMat, { ceiling: opts.ceiling !== false, doorsClosed: true, lamp: false, outdoors: outdoorRects(room), boxes: boxesOf(room) });
     group.add(box.group);
     floors.push(...box.floors);
   });
