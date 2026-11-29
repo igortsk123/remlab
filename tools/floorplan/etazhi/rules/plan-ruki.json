@@ -55,5 +55,25 @@
     },
     "sverka_storona": "размер не сходится с листом: {tablica} м против {vektor} м",
     "sverka_ploshchad": "площадь не сходится с листом: {tablica} м² против {vektor} м²"
+  },
+  "teksty_en": {
+    "_why": "То же по-английски (совет 107 § 1, директор router 29.11): Э4 и тур при EN берут tekst_en (rooms[].ruki.tekst_en, rooms[].sverka.tekst_en); ключи — как у teksty, числа с точкой, единицы m / m².",
+    "primeneno": "per your figures (the plan had {bylo})",
+    "ne_ulozhilos": "your size {znach} could not be fitted: {prichina} — please correct",
+    "prichiny": {
+      "naruzhnaya": "it is an outer wall, we do not move it",
+      "slishkom_mnogo": "too far from the plan — please check the number",
+      "sosed_uzko": "the next room would become narrower than 0.9 m",
+      "sosed_cifra": "it would break the size of the next room",
+      "sosed_forma": "the next room has a complex shape",
+      "ne_nashli": "we could not find this room on the plan",
+      "forma": "the room is not rectangular",
+      "net_steny": "the room has no wall that can be moved",
+      "proyom": "a door or window would not fit on the wall",
+      "otkat": "the plan did not add up after the change, so it was undone",
+      "obshchaya": "the total area does not match the rooms of the plan"
+    },
+    "sverka_storona": "size does not match the sheet: {tablica} m vs {vektor} m",
+    "sverka_ploshchad": "area does not match the sheet: {tablica} m² vs {vektor} m²"
   }
 }

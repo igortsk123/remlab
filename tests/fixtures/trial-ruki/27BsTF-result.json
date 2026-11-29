@@ -234,7 +234,8 @@
       "status": "ne_ulozhilos",
       "bylo": 4.625,
       "pole": "dlina",
-      "tekst": "ваш размер 5,18 м не получилось уложить: стена наружная, её не двигаем — поправьте"
+      "tekst": "ваш размер 5,18 м не получилось уложить: стена наружная, её не двигаем — поправьте",
+      "tekst_en": "your size 5.18 m could not be fitted: it is an outer wall, we do not move it — please correct"
      }
     }
    ],

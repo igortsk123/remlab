@@ -59,11 +59,14 @@ export function sizeNote(scale: FloorplanResult["scale"]): string | null {
 
 /** Пометка комнаты на Э4 (T-plan-ruki, ответ советника 99 ❓2 и совет 100): серая — цифра человека уложена в план («по вашим цифрам…»),
  *  жёлтая — не уложилась («…— поправьте») или размер не сходится с листом (сверка С5). Тексты пишет код плана (`plan-ruki.json`), страница их не придумывает. */
-export type RoomNote = { id: string; name: string; tone: "grey" | "yellow"; text: string };
+export type RoomNote = { id: string; name: string; tone: "grey" | "yellow"; text: string; textEn?: string };
 type Obj = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null);
-/** Комнаты `result.json` (`rooms[].ruki` {status, tekst}, `rooms[].sverka` {tekst}) → пометки по порядку комнат; у комнаты сперва правка, потом сверка.
+const en = (v: unknown): { textEn?: string } => (str(v) ? { textEn: str(v) } : {});
+/** Текст пометки на языке страницы: EN — `tekst_en` (`plan-ruki.json:teksty_en`), у старых заданий его нет — русский. */
+export const noteText = (n: RoomNote, lang: TrialLang): string => (lang === "en" && n.textEn ? n.textEn : n.text);
+/** Комнаты `result.json` (`rooms[].ruki` {status, tekst, tekst_en}, `rooms[].sverka` {tekst, tekst_en}) → пометки по порядку комнат; у комнаты сперва правка, потом сверка.
  *  Чужие формы и пустые тексты — пропускаются (старые задания без полей — пустой список). */
 export function roomNotes(rooms: readonly unknown[] | null | undefined): RoomNote[] {
   const out: RoomNote[] = [];
@@ -75,10 +78,11 @@ export function roomNotes(rooms: readonly unknown[] | null | undefined): RoomNot
     const ruki = obj(o.ruki);
     const rt = str(ruki?.tekst);
     if (rt && (ruki?.status === "primeneno" || ruki?.status === "ne_ulozhilos")) {
-      out.push({ id, name, tone: ruki?.status === "primeneno" ? "grey" : "yellow", text: rt });
+      out.push({ id, name, tone: ruki?.status === "primeneno" ? "grey" : "yellow", text: rt, ...en(ruki?.tekst_en) });
     }
-    const st = str(obj(o.sverka)?.tekst);
-    if (st) out.push({ id, name, tone: "yellow", text: st });
+    const sv = obj(o.sverka);
+    const st = str(sv?.tekst);
+    if (st) out.push({ id, name, tone: "yellow", text: st, ...en(sv?.tekst_en) });
   }
   return out;
 }
@@ -94,7 +98,7 @@ export function noteList(v: unknown): RoomNote[] {
   return v.flatMap((n) => {
     const o = obj(n);
     const text = str(o?.text);
-    return o && text && (o.tone === "grey" || o.tone === "yellow") ? [{ id: str(o.id), name: str(o.name), tone: o.tone, text }] : [];
+    return o && text && (o.tone === "grey" || o.tone === "yellow") ? [{ id: str(o.id), name: str(o.name), tone: o.tone, text, ...en(o.textEn) }] : [];
   });
 }
 

@@ -3,7 +3,7 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
+  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
   sheetImageHref, sizeNote, startHref, tourLink, uluchshenieLine, uluchshenieTask, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
@@ -202,5 +202,13 @@ describe("пометки комнат Э4: правки человека и св
     expect(noteList([{ id: "a", name: "", tone: "red", text: "x" }, { tone: "grey", text: " " }, null, { tone: "yellow", text: "t" }]))
       .toEqual([{ id: "", name: "", tone: "yellow", text: "t" }]);
     expect(noteList(undefined)).toEqual([]);
+  });
+  it("EN: tekst_en правки и сверки едет до страницы; при EN — он, у старых заданий без него — русский (plan-ruki.json:teksty_en)", () => {
+    const rooms = [{ id: "p0-r0", name: "Кухня", ruki: { status: "primeneno", tekst: "по вашим цифрам (на плане было 4,05 м)", tekst_en: "per your figures (the plan had 4.05 m)" },
+      sverka: { tekst: "площадь не сходится с листом: 4,1 м² против 3,2 м²", tekst_en: " " } }];
+    const ns = noteList(resultRoomNotes({ panels: [{ rooms }] }));
+    expect(ns.map((n) => n.textEn)).toEqual(["per your figures (the plan had 4.05 m)", undefined]);
+    expect(ns.map((n) => noteText(n, "en"))).toEqual(["per your figures (the plan had 4.05 m)", "площадь не сходится с листом: 4,1 м² против 3,2 м²"]);
+    expect(ns.map((n) => noteText(n, "ru"))).toEqual(["по вашим цифрам (на плане было 4,05 м)", "площадь не сходится с листом: 4,1 м² против 3,2 м²"]);
   });
 });
