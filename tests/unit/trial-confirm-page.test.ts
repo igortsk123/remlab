@@ -101,10 +101,20 @@ describe("таймеры и подписи", () => {
     expect(api.tcfPlural(1, true)).toBe("edit");
     expect(api.tcfPlural(3, true)).toBe("edits");
   });
-  it("площадь черновика и окна правки — ширина × длина до сотых (фаза 2 try-redaktor-plana-01, S3 `room_edits._scaled`); пропорции `tcfArea` нет", () => {
+  // было: площадь пропорцией от построенной (`tcfArea`); стало: ширина × длина до сотых (фаза 2 try-redaktor-plana-01, S3 `room_edits._scaled`),
+  // одна формула `trAreaWL` из блока TRED PURE. Те же числа, что у двух прежних проверок; подробно (3,8 × 5,52 → 20,98) — `trial-redaktor-page.test.ts`
+  const tred = html.slice(html.indexOf("// TRED PURE START"), html.indexOf("// TRED PURE END"));
+  const trAreaWL = new Function(`${tred};return trAreaWL;`)() as (w: number, l: number) => number;
+  it("площадь черновика — Ш × Д (было: пропорцией 12 → 13,2 при 400×300 → 440×300; стало: 4,4 × 3 = 13,2 тем же числом), нулевая сторона — не 12", () => {
+    expect(trAreaWL(4.4, 3)).toBeCloseTo(13.2, 6);
+    expect(trAreaWL(0, 3)).toBe(0);
+    expect(html).toContain("trAreaWL(d.w/100,d.d/100)");   // черновик на плане считается этой же формулой
+  });
+  it("площадь в окне правки — одна формула, без второй (было: tcfArea(14,9, 328,4×364,4 → 358×364) = 16,23, а не 12,3; стало: 3,58 × 3,64 = 13,03 как у сервера)", () => {
+    expect(trAreaWL(3.58, 3.64)).toBe(13.03);
+    expect(trAreaWL(3.8, 5.52)).toBe(20.98);
     expect(html).not.toContain("tcfArea");
-    expect(html).toContain("trAreaWL(d.w/100,d.d/100)");
-    expect(html).toContain("Wi.value=trFmt(nw,2)");   // подробно (3,8 × 5,52 → 20,98) — `trial-redaktor-page.test.ts`
+    expect(html).toContain("Wi.value=trFmt(nw,2)");
   });
   it("имя черновика: не меняли — пусто (страница покажет своё «Спальня 1», не «Bedroom 1» с листа), сменили — как ввели", () => {
     expect(api.tcfDraftName("Bedroom 1", "Bedroom 1")).toBe("");

@@ -14,7 +14,7 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 // от таблицы текстов до `TRE_KEY`: TRE_TXT, блок TRED PURE, TRED, trErrKey и тексты Р1
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
 const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
-  "trDraftPanel", "trOverlap", "trOverlapNew"];
+  "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -184,6 +184,59 @@ describe("Р3 · комната перестраивается на плане �
     expect(html).toContain("data-tr-overlap");
     expect(html).toContain("tcfUnmap(panel,troC(op))");
     expect(html).toContain("function trPlanLayout(PN,BASE)");
+  });
+});
+
+describe("Р4 · тяга общей стены", () => {
+  const rooms = PANEL.rooms;
+  const lim = { side_min_cm: PLAN_EDITOR.side_min_cm ?? 50, wall_gap_cm: 10 };
+  const edgeY = { a: [11, 244] as Pt, u: [1, 0] as Pt, L: 626 };            // общая стена «Комнаты 1» и «Комнаты 2» (y = 244)
+  it("стена найдена по геометрии: ребро и ребро соседа на той же линии — без id", () => {
+    const w = L.trWallFrom(rooms, edgeY, 12);
+    expect(w.axis).toBe("y"); expect(w.pos).toBe(244);
+    expect(w.edges.map((e: { room: string }) => e.room).sort()).toEqual(["living", "other-1"]);
+    expect(L.trWallFrom(rooms, { a: [0, 0], u: [0.6, 0.8], L: 100 }, 12).skew).toBe(true);   // косую не тянем
+  });
+  it("сдвиг на +50 см: одна комната растёт, другая убывает на столько же — сумма площадей та же; дверь на стене едет, чужая стоит", () => {
+    const w = L.trWallFrom(rooms, edgeY, 12);
+    const r = L.trWallMove(rooms, PANEL.openings, w, 50, lim, 45);
+    expect(r.ok).toBe(true);
+    const a = Object.fromEntries(r.areas.map((x: { id: string; before: number; after: number }) => [x.id, x]));
+    expect([a["other-1"].before, a["other-1"].after]).toEqual([14.59, 17.72]);
+    expect([a.living.before, a.living.after]).toEqual([19.66, 16.53]);
+    expect(Math.round((a["other-1"].after + a.living.after) * 100)).toBe(Math.round((a["other-1"].before + a.living.before) * 100));
+    expect(r.moves).toEqual([{ i: 4, c: [104, 294] }]);               // дверь (104, 244) — на самой стене; остальные стоят
+    expect(r.rooms.find((x: { id: string }) => x.id === "living").bbox).toEqual({ x: 11, y: 294, w: 626, d: 264 });
+    expect(rooms[1]!.bbox.y).toBe(244);                               // исходные данные не тронуты
+  });
+  it("сторона меньше 0,5 м — отказ с причиной side_min; в пределах — можно", () => {
+    const w = L.trWallFrom(rooms, edgeY, 12);
+    expect(L.trWallMove(rooms, [], w, 270, lim, 45)).toMatchObject({ ok: false, reason: "side_min", room: "living" });   // 314 − 270 = 44
+    expect(L.trWallMove(rooms, [], w, -200, lim, 45)).toMatchObject({ ok: false, reason: "side_min", room: "other-1" });  // 233 − 200 = 33
+    expect(L.trWallMove(rooms, [], w, 260, lim, 45).ok).toBe(true);   // 314 − 260 = 54 ≥ 50
+  });
+  it("стена вплотную к соседней (ребро короче 10 см) — отказ wall_gap", () => {
+    const e = { a: [429, 860] as Pt, u: [0, -1] as Pt, L: 185 };      // стена Санузела со стороны Кухни
+    const w = L.trWallFrom(rooms, e, 12);
+    expect(w.axis).toBe("x");
+    expect(L.trWallMove(rooms, [], w, -200, lim, 45)).toMatchObject({ ok: false, reason: "wall_gap" });
+    expect(L.trWallMove(rooms, [], w, 25, lim, 45).ok).toBe(true);
+  });
+  it("trApplyGeo: контуры и центры проёмов ложатся на панель; без сдвига — та же панель", () => {
+    const w = L.trWallFrom(rooms, edgeY, 12), r = L.trWallMove(rooms, PANEL.openings, w, 50, lim, 45);
+    const ov = { rooms: Object.fromEntries(r.rooms.map((x: { id: string }) => [x.id, x])), c: { "p0|s4": [104, 294] } };
+    const p = L.trApplyGeo(PANEL, ov);
+    expect(p.rooms[1].areaM2).toBe(16.53); expect(p.rooms[0].areaM2).toBe(17.72);
+    expect(p.rooms[2]).toBe(PANEL.rooms[2]);
+    expect(p.openings[4].c).toEqual([104, 294]); expect(p.openings[0]).toBe(PANEL.openings[0]);
+    expect(L.trApplyGeo(PANEL, null)).toBe(PANEL);
+  });
+  it("страница: «Двигать стену», честная пометка «пока не сохраняется», «Сбросить стены», окна и двери при сдвиге не сохраняются", () => {
+    expect(html).toContain('data-tr-op-kind="wall"');
+    expect(html).toContain("function troWallStart()");
+    expect(html).toContain("data-tr-op=\"wallreset\"");
+    expect(html).toContain("if(TRG.ov){TRO.err='walls_unsaved'; return flatPlan();}");
+    expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR)");
   });
 });
 
