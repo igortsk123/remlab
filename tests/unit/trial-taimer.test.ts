@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrialJobView } from "@/contracts/trial";
-import { ETAZHI_TITLES, etazhiTitle, furnishTitle, pauseOf, progressOf, stepsOf, workAt, workSec, type JobLike } from "@/lib/trial/steps";
+import { ETAZHI_TITLES, etazhiTitle, pauseOf, progressOf, stepsOf, workAt, workSec, type JobLike } from "@/lib/trial/steps";
 import { landingText } from "@/components/trial/landing-text";
 import { textOf } from "@/lib/trial/i18n";
 
@@ -138,50 +138,6 @@ describe("точная пауза: komnaty.shownAt / goAt", () => {
     expect(s.find((x) => x.key === "read")!.atSec).toBe(11);
     expect(s.find((x) => x.key === "build")!.atSec).toBe(Math.floor(299.4 - (GO - SHOWN)));
     expect(s.at(-1)!.atSec).toBe(Math.floor(313.6 - (GO - SHOWN)));
-  });
-});
-
-// T-try-taimer-2, п.5а (совет 101, директор router 29.11): после «Подтвердить» — шаг «Расставляем мебель · N из M»; данные — «N из M» ручки пересборки
-describe("шаг «Расставляем мебель · N из M» (данные от ручки; нет данных — шага нет)", () => {
-  const titlesOf = (j: JobLike, lang: "ru" | "en", f?: { done: number; total: number } | null) => stepsOf(j, lang, 11, f).map((s) => s.title);
-  const states = (j: JobLike, f?: { done: number; total: number } | null) => stepsOf(j, "en", 11, f).map((s) => `${s.key}:${s.state}`);
-
-  it("текст RU / EN с числами; в строку на телефоне", () => {
-    expect(furnishTitle("ru", { done: 3, total: 8 })).toBe("Расставляем мебель · 3 из 8");
-    expect(furnishTitle("en", { done: 3, total: 8 })).toBe("Placing furniture · 3 of 8");
-    expect(furnishTitle("ru", { done: 12, total: 12 }).length).toBeLessThanOrEqual(34);
-    expect(furnishTitle("en", { done: 99, total: 99 }).length).toBeLessThanOrEqual(34);
-    expect(ETAZHI_TITLES.furnish).toEqual({ en: "Placing furniture", ru: "Расставляем мебель" });
-  });
-
-  it("мебель идёт: план готов, шаг крутится между проверкой и «Готово»; номер растёт, «Готово» ещё впереди", () => {
-    expect(titlesOf(done(), "ru", { done: 3, total: 8 })).toEqual(["План получен", "Лист читается", "Таблица размеров — ваша очередь", "3D-план строится", "Ответ проверяется", "Расставляем мебель · 3 из 8", "Готово"]);
-    expect(states(done(), { done: 3, total: 8 })).toEqual(["received:done", "read:done", "table:done", "build:done", "check:done", "furnish:run", "ready:next"]);
-    expect(titlesOf(done(), "en", { done: 5, total: 8 })[5]).toBe("Placing furniture · 5 of 8");
-    expect(states(done(), { done: 0, total: 8 })[5]).toBe("furnish:run");        // 0 из 8 — уже идёт
-  });
-
-  it("мебель расставлена (N = M): шаг закрыт и без времени, «Готово» — как у плана", () => {
-    expect(states(done(), { done: 8, total: 8 })).toEqual(["received:done", "read:done", "table:done", "build:done", "check:done", "furnish:done", "ready:done"]);
-    expect(stepsOf(done(), "ru", 11, { done: 8, total: 8 }).find((s) => s.key === "furnish")!.atSec).toBeNull();
-  });
-
-  it("нет данных (null, undefined, M = 0, не число): шага нет — список как раньше", () => {
-    const plain = titlesOf(done(), "ru");
-    for (const f of [null, undefined, { done: 0, total: 0 }, { done: 1, total: Number.NaN }]) expect(titlesOf(done(), "ru", f)).toEqual(plain);
-    expect(plain).not.toContain("Расставляем мебель");
-  });
-
-  it("не удалось и ждёт таблицу: мебель не крутится / шага нет; N вне 0…M поджимается", () => {
-    const failed = base({ status: "failed", stage: "done", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2, ...WALLS] });
-    expect(stepsOf(failed, "en", 11, { done: 2, total: 8 }).some((s) => s.state === "run" || s.state === "hold")).toBe(false);
-    expect(states(wait(), { done: 2, total: 8 }).some((x) => x === "furnish:run")).toBe(false);
-    expect(furnishTitle("ru", { done: 20, total: 8 })).toBe("Расставляем мебель · 8 из 8");
-    expect(furnishTitle("en", { done: -3, total: 8 })).toBe("Placing furniture · 0 of 8");
-  });
-
-  it("прежний путь (legacy) шага мебели не получает", () => {
-    expect(stepsOf(base({ reader: "legacy", status: "done", stage: "done", finishedAt: at(80), stages: [{ stage: "raster", at: at(1) }, { stage: "done", at: at(80) }] }) as JobLike, "ru", null, { done: 1, total: 4 })).toHaveLength(3);
   });
 });
 

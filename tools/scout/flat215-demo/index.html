@@ -1531,6 +1531,17 @@ button.tr-acc-st{cursor:pointer}
 .tcf-bar-p.tcf-more i{width:35%!important;animation:tcfMore 1.6s ease-in-out infinite;transition:none}
 @keyframes tcfMore{from{left:-35%}to{left:100%}}
 .tcf-run.tcf-done{background:var(--ok-bg)}
+/* шаги после «Подтвердить» (путь Этажей): строка на шаг — значок, название, минуты справа */
+.tcf-run.tcf-steps{flex-wrap:wrap;align-items:flex-start}
+.tcf-sl{flex:1 1 220px;min-width:0;margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+.tcf-s{display:flex;align-items:center;gap:10px;min-height:22px}
+.tcf-s .tr-spin{width:18px;height:18px;margin:0;flex:none}
+.tcf-s .tcf-tick{flex:none;width:18px;height:18px;border-radius:50%;background:var(--ok-ink);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:700}
+.tcf-s .tcf-dot{flex:none;width:18px;height:18px;border-radius:50%;box-sizing:border-box;border:2px solid var(--line)}
+.tcf-s .tcf-stt{flex:1;min-width:0}
+.tcf-s .tcf-stm{flex:none;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.tcf-s-run .tcf-stt{font-weight:600}.tcf-s-next .tcf-stt{color:var(--muted)}
+.tcf-steps>.btn{align-self:center}
 .tcf-run.tcf-done .tcf-tick{flex:none;width:22px;height:22px;border-radius:50%;background:var(--ok-ink);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700}
 @media(prefers-reduced-motion:reduce){.tcf-bar-p i{transition:none}.tcf-bar-p.tcf-more i{animation:none;left:0;width:100%!important;opacity:.5}}
 /* плитка правленой комнаты (Главная): таймер над подписью комнаты (верх карточки занят подсказкой `homeTips`), фото чуть приглушено */
@@ -2835,7 +2846,7 @@ function tcfModel(j,ver,was){
   return {st:'run', queued:b.status==='queued', done:+b.done||0, total:+b.total||0, eta:typeof b.etaS==='number'?b.etaS:null, el:+b.elapsedS||0, rooms};
 }
 // TCF PURE END
-const TCF={ed:null, rooms:{}, hit:{}, st:'idle', m:null, at:0, sig:'', poll:0, tick:0, doneAt:0, rid:'', busy:false};
+const TCF={ed:null, rooms:{}, hit:{}, st:'idle', m:null, at:0, sig:'', poll:0, tick:0, doneAt:0, rid:'', busy:false, mk:null};
 const TCF_KEY='tr-confirm';
 function tcfMine(v){ try{ if(v===undefined)return !!sessionStorage.getItem(TCF_KEY); if(v)sessionStorage.setItem(TCF_KEY,'1'); else sessionStorage.removeItem(TCF_KEY); }catch(e){} return false; }
 const tcfSleep=ms=>new Promise(ok=>setTimeout(ok,ms));
@@ -2904,6 +2915,7 @@ function tcfSeen(j,boot){
   const was=TCF.st==='run'||tcfMine(), m=tcfModel(j,window.__TOUR_VER||0,was);
   if(boot&&m.st==='done'&&!was)return;                    // итог чужого пересчёта при загрузке — страница уже с ним
   TCF.m=m; TCF.at=Date.now();
+  if(trStepsOn())trMarks(j,m);
   if(m.st==='run')Object.keys(m.rooms||{}).forEach(id=>{TCF.hit[id]=1;});   // какие комнаты пересчитывались — для «Готово»
   const sig=JSON.stringify([m.st,m.done,m.total,m.queued,Object.keys(m.rooms||{}).map(k=>k+':'+m.rooms[k].st)]);
   if(m.st==='fail'||m.st==='done')tcfMine(false);
@@ -2979,11 +2991,74 @@ function trWalkOpen(a,e){
         done=true; } }catch(_){ /* окно ещё чужое/пустое — ждём */ }
     if(done)clearInterval(t); },20);
   return false; }
+// ШАГИ ПОСЛЕ «ПОДТВЕРДИТЬ» (T-try-taimer-2 ч.2, владелец TG 2361/2362): путь Этажей — список «3D-план строится → Расставляем мебель · N из M → Готово» с минутами
+// от «Подтвердить» вместо одной полосы «Пересчитываем». Тексты — `window.__TOUR_STEPS` (подставляет `tour-page.ts:injectTour` из `lib/trial/steps.ts`: один источник),
+// ход мебели — `trFurnTxt` (только здесь, не в `steps.ts`). Вида задания у страницы нет: данные — ход пересборки `rebuild-status` и метки страницы
+// (`TCF.mk`: секунды от «Подтвердить» на опросе, в sessionStorage — переживают перезагрузку). «Ответ проверяется» — стадий проверки страница не видит, шага нет.
+// До «Подтвердить» этого блока нет: строка «Мебель расставим после подтверждения» (`trPlanFurnNote`) как была.
+function trEtazhiPath(){ return !!(TRIAL()&&(((D.trial||{}).flags)||[]).includes('neural_plan_v1')); }
+function trStepsOn(){ return !!(trEtazhiPath()&&window.__TOUR_STEPS); }
+// «Расставляем мебель: N из M комнат» / «Placing furniture: N of M rooms» — ход мебели ТОЛЬКО здесь (совет 104); `d`/`t` — `rebuild.done/total`
+function trFurnTxt(d,t,en){ t=Math.max(0,Math.floor(t)); d=Math.min(t,Math.max(0,Math.floor(d)));
+  return en?`Placing furniture: ${d} of ${t} ${t===1?'room':'rooms'}`:`Расставляем мебель: ${d} из ${t} ${t===1?'комнаты':'комнат'}`; }
+// подтвердили, а мебель не встала нигде: строка на плане с причиной по исходу комнат (`furniture_outcome`: no_products / no_space / not_readable, как в `outcomeTxt`);
+// имя поля и форму от сервера (`etazhi_edit.py`, router-2) ждём — пока читаем уже существующее поле комнат `apartment_rooms[].furniture_outcome`. Нет такого исхода — строки нет
+function trPlanFurnFail(box){
+  if(!trEtazhiPath()||!(TCF.ed&&TCF.ed.confirmedAt)||(D.variants||[]).some(v=>v&&(v.items||[]).length))return;
+  const bad=(D.apartment_rooms||[]).filter(r=>r&&/^(no_products|no_space|not_readable)$/.test(roomOutcome(r.id)||''));
+  if(!bad.length)return;
+  const why=[...new Set(bad.map(r=>outcomeTxt(r.id,true)))].join(', ');
+  box.insertAdjacentHTML('beforeend',`<div class="hint tr-note" data-tr-furnfail="1"><span class="dot"></span><span>${escHtml(TR_EN()?`We couldn’t place the furniture: ${why} — the rooms are shown without furniture`:`Мебель не получилось расставить: ${why} — комнаты показаны без мебели`)}</span></div>`);
+}
+function trMkLoad(rid){ try{ const o=JSON.parse(sessionStorage.getItem('tr-confirm-mk')||'null'); if(o&&o.rid===rid)return o; }catch(e){} return {rid}; }
+// метки хода по ответу `rebuild-status`: когда увидели первую комнату в работе (конец «3D-план строится»), когда расставлены все (конец «Расставляем мебель»), конец пересборки
+function trMarks(j,m){
+  const b=j&&j.rebuild; if(!b||b.kind!=='edit')return;
+  const k=TCF.mk=(TCF.mk&&TCF.mk.rid===b.id)?TCF.mk:trMkLoad(b.id), el=+b.elapsedS||0;
+  if(m.st==='run'){
+    const on=m.done>0||Object.keys(m.rooms||{}).some(id=>/^(building|ready)$/.test(m.rooms[id].st));
+    k.total=m.total; if(on){k.started=1; if(k.build==null)k.build=el;}
+    if(m.total>0&&m.done>=m.total&&k.furn==null)k.furn=el;
+  }else if(m.st==='done'&&k.fin==null)k.fin=el;
+  try{ sessionStorage.setItem('tr-confirm-mk',JSON.stringify(k)); }catch(e){}
+}
+// шаги: «3D-план строится» и «Готово» — тексты `steps.ts` (`__TOUR_STEPS`), строка мебели — `trFurnTxt`; нет хода мебели (`furn` пуст) — шага нет
+function trStepsOf(r,en){
+  const X=window.__TOUR_STEPS[en?'en':'ru'];
+  const furn=r.furn&&Number.isFinite(r.furn.total)&&r.furn.total>0&&Number.isFinite(r.furn.done)?r.furn:null;
+  const keys=['build'].concat(furn?['furnish']:[],['ready']);
+  const full=!!furn&&Math.floor(furn.done)>=Math.floor(furn.total);
+  const now=r.st==='done'||full?'ready':furn&&r.started?'furnish':'build';
+  const cur=r.st==='done'?keys.length:keys.indexOf(now);
+  const sec=v=>v!=null&&Number.isFinite(v)?Math.max(0,Math.floor(v)):null;
+  const end={build:sec(r.buildEndS)!=null?sec(r.buildEndS):(furn?null:sec(r.doneS)), furnish:sec(r.furnEndS), ready:sec(r.doneS)};
+  return keys.map((key,i)=>{
+    let title=X[key];
+    if(key==='furnish'&&furn)title=trFurnTxt(furn.done,furn.total,en);
+    if(i<cur)return {key,title,state:'done',atSec:end[key]};
+    return {key,title,state:i===cur&&!(key==='build'&&r.queued)?'run':'next',atSec:null};
+  });
+}
+function trStepsRun(){
+  const m=TCF.m||{}, k=TCF.mk||{}, done=m.st==='done', total=done?(+k.total||0):(+m.total||0);
+  const num=v=>v==null?null:+v;
+  return {st:done?'done':'run', queued:!done&&!!m.queued, furn:total>0?{done:done?total:(+m.done||0),total}:null, started:!!k.started,
+    buildEndS:num(k.build), furnEndS:num(k.furn), doneS:num(k.fin)};
+}
+function trStepsHtml(done){
+  const li=trStepsOf(trStepsRun(),TR_EN()).map(s=>{
+    const ic=s.state==='done'?'<span class="tcf-tick" aria-hidden="true">✓</span>':s.state==='run'?'<i class="tr-spin" aria-hidden="true"></i>':'<span class="tcf-dot" aria-hidden="true"></span>';
+    return `<li class="tcf-s tcf-s-${s.state}" data-tcf-step="${s.key}" data-state="${s.state}">${ic}<span class="tcf-stt">${escHtml(s.title)}</span>`+
+      (s.atSec!=null?`<span class="tcf-stm">${tcfClock(s.atSec)}</span>`:'')+'</li>';}).join('');
+  return `<div class="tcf-run tcf-steps${done?' tcf-done':''}" data-tcf="${done?'done':'run'}" role="status"><ol class="tcf-sl">${li}</ol>`+
+    (done?`<button class="btn cta" type="button" data-tcf-act="reload">${tcfT('Обновить','Refresh')}</button>`:'')+'</div>';
+}
 // полоса над планом: кнопка «Подтвердить планировку» (рядом «Окна и двери») или ход пересчёта / «Готово» / «не получилось»
 function tcfBarHtml(ob){
   const T=tcfT;
+  if((TCF.st==='run'||TCF.st==='done')&&trStepsOn())return trStepsHtml(TCF.st==='done');
   if(TCF.st==='run'){const m=TCF.m||{}, k=m.total;
-    const head=k?`${T('Пересчитываем','Recalculating')}: ${Math.min(m.done,k)} ${T('из','of')} ${k} ${T(k===1?'комнаты':'комнат',k===1?'room':'rooms')}`:T('Пересчитываем планировку','Recalculating the layout');
+    const head=k&&trEtazhiPath()?trFurnTxt(m.done,k,TR_EN()):k?`${T('Пересчитываем','Recalculating')}: ${Math.min(m.done,k)} ${T('из','of')} ${k} ${T(k===1?'комнаты':'комнат',k===1?'room':'rooms')}`:T('Пересчитываем планировку','Recalculating the layout');
     return `<div class="tcf-run" data-tcf="run" role="status"><span class="tr-spin" aria-hidden="true"></span><div class="tcf-tx"><b>${escHtml(head)}</b>`+
       `<div class="tcf-pr"><div class="tcf-bar-p" aria-hidden="true"><i></i></div><span class="tcf-eta" data-tcf-eta="*">${tcfEtaTxt(tcfLeftOf('*'),TR_EN())}</span></div></div></div>`;}
   if(TCF.st==='done')return `<div class="tcf-run tcf-done" data-tcf="done" role="status"><span class="tcf-tick" aria-hidden="true">✓</span><div class="tcf-tx"><b>${T('Готово','Done')}</b>`+
@@ -3880,7 +3955,7 @@ function flatPlan(){
   if(TRIAL())trSrcPlan(box,svg,TRO_ON);               // агент: его чертёж рядом (T-20261112-52)
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
-  if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanInfo(box,R);}
+  if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanInfo(box,R);}
 
 }
 // ЧЕРТЁЖ АГЕНТА РЯДОМ С НАШИМ ПЛАНОМ (T-20261112-52; владелец TG 855, выбор TG 1000 вариант А, TG 1002): «2D-планировка» — загруженный
