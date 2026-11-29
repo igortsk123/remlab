@@ -282,6 +282,37 @@ describe("Р5 · вид проёма и пределы ширины", () => {
   });
 });
 
+describe("Р6 · оранжевые «Добавить окно / дверь / проём» под планом", () => {
+  const src = cut("const TRO_ADD_TXT=", "function troAdd(kind)");
+  function bar(over: { en?: boolean; can?: boolean; panels?: number; add?: string; busy?: boolean } = {}) {
+    const f = new Function("TRIAL", "trCanEdit", "troPanels", "TR_EN", "TRO", `${src};return troAddHtml;`)(
+      () => true, () => over.can !== false, () => Array(over.panels ?? 1).fill({}), () => !!over.en, { add: over.add ?? "", busy: !!over.busy });
+    return f() as string;
+  }
+  it("три кнопки .btn.cta в порядке окно · дверь · проём, подписи RU и EN", () => {
+    const ru = bar(), en = bar({ en: true });
+    expect([...ru.matchAll(/class="btn cta"[^>]*data-tr-add="(\w+)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2]])).toEqual([
+      ["window", "Добавить окно"], ["door", "Добавить дверь"], ["opening", "Добавить проём"]]);
+    expect([...en.matchAll(/data-tr-add="\w+"[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual(["Add window", "Add door", "Add opening"]);
+  });
+  it("нет права править или нет плана — кнопок нет; идёт сохранение — выключены; режим вставки — нажатая кнопка", () => {
+    expect(bar({ can: false })).toBe("");
+    expect(bar({ panels: 0 })).toBe("");
+    expect(bar({ busy: true })).toContain("disabled");
+    expect(bar({ add: "door" })).toMatch(/data-tr-add="door" aria-pressed="true"/);
+    expect(bar()).not.toContain('aria-pressed="true"');
+  });
+  it("страница: кнопки вставлены под svg плана, щелчок по стене ставит проём стандартной ширины и берёт его в руку, Esc выходит, на телефоне ≥ 44 px", () => {
+    const i = html.indexOf("else box.appendChild(svg);\n  if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());");
+    expect(i).toBeGreaterThan(0);
+    expect(html).toContain("troKind(kind);");
+    expect(html).toContain("troGrab(s,e,TRO.ops[id],'m',true)");
+    expect(html).toContain("e.key==='Escape'&&TRO.add");
+    expect(html).toMatch(/\.tr-add \.btn\{[^}]*min-height:44px/);
+    expect(html).toContain("data-tr-add-hover");
+  });
+});
+
 describe("пределы из plan-editor.json — один источник", () => {
   it("запасные значения страницы = файл правил", () => {
     for (const k of ["door_min_cm", "door_max_cm", "door_default_cm", "window_default_cm", "opening_default_cm"] as const) expect(L.TRED_DEF?.[k], k).toBe(PLAN_EDITOR[k]);

@@ -1473,6 +1473,9 @@ button.tr-acc-st{cursor:pointer}
 .tr-ed-row{display:flex;align-items:center;gap:8px}.tr-ed-row input{text-align:center}.tr-ed-row span{color:var(--muted);flex:none}
 .tr-ed-hint{font-size:13.5px;color:var(--muted);margin:12px 0 0}
 .tr-ed-err{font-size:14px;color:#96601F;margin:10px 0 0}
+.tr-add{display:flex;gap:8px;flex-wrap:wrap;width:100%;box-sizing:border-box;margin:10px 0}
+.tr-add .btn{flex:1 1 0;min-width:104px;min-height:44px;padding:8px 10px;font-size:14px}
+.tr-add .btn[aria-pressed="true"]{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 35%,transparent)}
 .tr-wall-note{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px 10px;border-left:3px solid #C7652B;background:#FBF3EC;border-radius:6px;font-size:14px;color:#2A2F2C}
 .tr-wall-note .btn{min-height:44px}
 .tr-ed-warn{font-size:14px;color:#A1452B;margin:10px 0 0;border-left:3px solid #C7652B;padding-left:8px}
@@ -2282,7 +2285,7 @@ const TRB={state:'idle', want:null, err:'', base:0};
 // правка комнаты карандашом на плане (T-20261110-36; ниже `trEditOpen`): run — пересборка комнаты идёт, fail — не легла (текст по коду)
 const TRE={state:'idle', err:''};
 // окна и двери агента на плане (T-20261110-39; ниже `troEnter`): on — режим открыт, ops — рабочая копия проёмов, sel — выбранный, pick — точка на стене
-const TRO={on:false, ops:{}, sel:null, drag:null, pick:null, busy:false, err:'', wall:null};
+const TRO={on:false, ops:{}, sel:null, drag:null, pick:null, busy:false, err:'', wall:null, add:'', hover:null};
 // «КАК У ПОКУПАТЕЛЯ» (T-20261110-40, владелец 10.11 TG 935): `&buyer=1` в ссылке агента — ключ не читаем, страница ровно покупательская
 // (нет «Обустроить», карандаша, «Окна и двери», подсказка «Размеры уточнит агент»); правка планировки — только с ключом
 const trBuyer=()=>/[?&]buyer=1(?:&|$)/.test(location.search);
@@ -2822,7 +2825,7 @@ function troInfo(op){
   return `${k} · ${Math.round(op.w)} ${EN?'cm':'см'} · ${EN?'to the corner':'до угла'} ${Math.round(gap)} ${EN?'cm':'см'}`;
 }
 function troEnter(){ if(!trCanEdit())return; troInit(); TRO.on=true; trRedraw(); }
-function troExit(){ TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.drag=null; TRO.pick=null; TRO.err=''; TRO.wall=null; trRedraw(); }
+function troExit(){ TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.drag=null; TRO.pick=null; TRO.err=''; TRO.wall=null; TRO.add=''; TRO.hover=null; trRedraw(); }
 // Р4: пометка «стены сдвинуты» и «Сбросить стены» — в полосе над планом, пока сдвиг есть (он живёт только на странице)
 function troWallNote(){
   if(!TRG.ov)return ''; const EN=TR_EN(), T=(ru,en)=>EN?en:ru;
@@ -2836,7 +2839,7 @@ function troBarHtml(){
   // вне режима — «Подтвердить планировку» и «Окна и двери» одной полосой; во время пересчёта — его ход (`tcfBarHtml`)
   if(!TRO.on)return tcfBarHtml(trCanEdit()&&troPanels().length?`<button class="btn" type="button" data-tr-op="open">${T('Окна и двери','Windows & doors')}</button>`:'')+troWallNote();
   const op=TRO.ops[TRO.sel], n=troTouched().length;
-  const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
+  const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить '+TRO_ADD_TXT[TRO.add][0]+'. Esc или щелчок мимо — отмена','Click a wall to place the '+TRO_ADD_TXT[TRO.add][1]+'. Esc or click away to cancel'))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
     :T('Нажмите на стену, чтобы добавить окно или дверь. Нажмите на проём, чтобы тянуть его за края, двигать за середину или удалить.',
       'Tap a wall to add a window or door. Tap an opening to stretch it by the ends, move it by the middle or delete it.');
   return troWallNote()+`<div class="tr-op-bar" data-tr-op-bar><div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
@@ -2874,6 +2877,10 @@ function troOverlay(svg){
       'paint-order':'stroke','data-tr-wall-lbl':'1'}); tx.textContent=troWallInfo();
     try{const vb=svg.viewBox.baseVal, bb=tx.getBBox();
       if(vb&&vb.width){let dx=0; if(bb.x<vb.x)dx=vb.x-bb.x; else if(bb.x+bb.width>vb.x+vb.width)dx=vb.x+vb.width-bb.x-bb.width; if(dx)tx.setAttribute('x',h[0]+dx);}}catch(x){}
+  }else if(TRO.add){const H=TRO.hover, tf=H&&troTf(H.panel);   // режим вставки: ближайшая стена под курсором подсвечена
+    if(tf){const a=troToM(tf,H.edge.a), b=troToM(tf,troAt(H.edge,H.edge.L));
+      mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':0.2});
+      mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#C7652B','stroke-width':Math.max(0.08,px*5),'stroke-linecap':'round','data-tr-add-hover':'1'});}
   }else if(TRO.pick){const tf=troTf(TRO.pick.panel); if(!tf)return; const p=troToM(tf,troAt(TRO.pick.edge,TRO.pick.edge.s));
     mk('circle',{cx:p[0],cy:p[1],r:px*8,fill:'var(--accent,#C7652B)',stroke:'#fff','stroke-width':px*3,'data-tr-op-pick':'1'});}
 }
@@ -2916,6 +2923,7 @@ function troDown(svg,e){
   const m=svg.getScreenCTM(); if(!m)return;
   const pt=svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY; const q=pt.matrixTransform(m.inverse()), p=[q.x,q.y], tol=TRO_TOL_PX/m.a;
   const d2=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  if(TRO.add)return troAddDown(svg,e,p,tol);
   if(TRO.wall){const tf=troTf(TRO.wall.panel), h=tf&&troToM(tf,troWallMid(TRO.wall,TRO.wall.delta));   // тянут точку стены; мимо — режим стены снят
     if(h&&d2(p,h)<=tol*1.3)return troWallGrab(svg,e); TRO.wall=null;}
   const sel=TRO.ops[TRO.sel];
@@ -2925,11 +2933,45 @@ function troDown(svg,e){
   Object.entries(TRO.ops).forEach(([id,op])=>{if(op.removed)return; const E=troEnds(op); if(!E)return; const d=trSegDist(p,E[0],E[1]);
     if(d<=tol&&(!hit||d<hit.d))hit={id,op,d};});
   if(hit){TRO.sel=hit.id; TRO.pick=null; flatPlan(); const s=document.querySelector('.tr-op-wrap svg'); if(s)troGrab(s,e,hit.op,'m',true); return;}
+  TRO.sel=null; TRO.pick=troWallAt(p,tol); flatPlan();
+}
+// ближайшая к точке `p` (метры схемы) стена (ребро контура) в пределах `tol` м: {panel, edge} или null
+function troWallAt(p,tol){
   let wall=null;
   troPanels().forEach(pn=>{const tf=troTf(pn.id); if(!tf)return; const e2=troEdge(pn,troToCm(tf,p),TRO_MIN);
     if(e2&&e2.d<=tol*100&&(!wall||e2.d<wall.edge.d))wall={panel:pn.id, edge:e2};});
-  TRO.sel=null; TRO.pick=wall; flatPlan();
+  return wall;
 }
+// Р6. «ДОБАВИТЬ ОКНО / ДВЕРЬ / ПРОЁМ»: три оранжевые кнопки под планом. Нажали → режим «щёлкните по стене» (ближайшая стена подсвечивается); щелчок
+// ставит проём вида кнопки стандартной ширины (из plan-editor.json, не шире стены), он сразу выбран и тянется; режим снят. Esc или щелчок мимо — выход
+const TRO_ADD_TXT={window:['окно','window'], door:['дверь','door'], opening:['проём','opening']};
+function troAddHtml(){
+  if(!(TRIAL()&&trCanEdit()&&troPanels().length))return ''; const EN=TR_EN(), off=TRO.busy?' disabled':'';
+  const b=k=>`<button class="btn cta" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>${EN?'Add ':'Добавить '}${TRO_ADD_TXT[k][EN?1:0]}</button>`;
+  return `<div class="tr-add" data-tr-add-bar>${b('window')}${b('door')}${b('opening')}</div>`;
+}
+function troAdd(kind){
+  if(!trCanEdit()||TRO.busy||!TRO_ADD_TXT[kind])return;
+  if(!TRO.on)troEnter();
+  if(TRG.ov)return troWallBlock();
+  TRO.add=TRO.add===kind?'':kind; TRO.hover=null; TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.err=''; flatPlan();
+}
+function troAddOff(){ if(!TRO.add&&!TRO.hover)return; TRO.add=''; TRO.hover=null; flatPlan(); }
+// щелчок в режиме вставки: стена → проём стандартной ширины, выбран и тянется; мимо стены — выход из режима
+function troAddDown(svg,e,p,tol){
+  const kind=TRO.add, wall=troWallAt(p,tol); TRO.add=''; TRO.hover=null;
+  if(!wall){flatPlan(); return;}
+  const before=Object.keys(TRO.ops).length; TRO.pick=wall; troKind(kind);
+  const ids=Object.keys(TRO.ops), id=ids.length>before?ids[ids.length-1]:null;   // отказ (стена короче двери) — проёма нет, причина в полосе
+  if(!id)return;
+  TRO.sel=id; flatPlan(); const s=document.querySelector('.tr-op-wrap svg'); if(s)troGrab(s,e,TRO.ops[id],'m',true);
+}
+function troHover(svg,e){
+  const m=svg.getScreenCTM(); if(!m)return; const pt=svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY; const q=pt.matrixTransform(m.inverse());
+  const w=troWallAt([q.x,q.y],TRO_TOL_PX/m.a), same=(!w&&!TRO.hover)||(w&&TRO.hover&&w.panel===TRO.hover.panel&&w.edge.a[0]===TRO.hover.edge.a[0]&&w.edge.a[1]===TRO.hover.edge.a[1]&&w.edge.L===TRO.hover.edge.L);
+  if(same)return; TRO.hover=w; troOverlay(svg);
+}
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&TRO.add&&TRIAL()){e.stopPropagation(); troAddOff();} },true);
 // тянуть: край — второй край стоит, ширина 30…600 см и в пределах ребра; середина — сдвиг вдоль ребра, проём целиком на ребре
 function troGrab(svg,e,op,h,fresh){
   if(TRG.ov)return troWallBlock();
@@ -3043,6 +3085,8 @@ async function troSave(){
   tcfRedraw();
 }
 document.addEventListener('click',e=>{
+  const ad=e.target&&e.target.closest&&e.target.closest('[data-tr-add]');
+  if(ad&&TRIAL()){e.preventDefault(); e.stopPropagation(); return troAdd(ad.getAttribute('data-tr-add'));}
   const b=e.target&&e.target.closest&&e.target.closest('[data-tr-op],[data-tr-op-kind]'); if(!b||!TRIAL())return;
   e.preventDefault(); e.stopPropagation();
   const k=b.getAttribute('data-tr-op-kind'); if(k)return troKind(k);
@@ -4216,8 +4260,10 @@ function flatPlan(){
   });
   LB.forEach(l=>{el('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'}).textContent=l.t;});
   if(TRO_ON){const wr=document.createElement('div'); wr.className='tr-op-wrap'; wr.appendChild(svg); box.appendChild(wr); svg.setAttribute('data-tr-op-svg','1');
-    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; e.preventDefault(); troDown(svg,e);}); troPaint(svg);}
+    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; e.preventDefault(); troDown(svg,e);});
+    svg.addEventListener('pointermove',e=>{if(TRO.add&&e.pointerType!=='touch')troHover(svg,e);}); troPaint(svg);}
   else box.appendChild(svg);
+  if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());   // Р6: «Добавить окно / дверь / проём» — под планом
   if(TRIAL())trSrcPlan(box,svg,TRO_ON);               // агент: его чертёж рядом (T-20261112-52)
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
