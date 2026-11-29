@@ -72,6 +72,12 @@
 .answer { border: 1px dashed var(--color-border-primary); border-radius: 12px; padding: 16px; display: grid; gap: 10px; }
 .answer p { margin: 0; font-size: 15px; color: var(--color-text-tertiary); }
 .cap { font-size: 13px; color: var(--color-text-tertiary); margin: 8px 0 0; }
+/* пометки правок человека у комнат (ответ 99 ❓2, совет 107 § 1): серая — уложено по его цифрам, жёлтая — не уложилось или не сходится с листом */
+.roomNotes { list-style: none; margin: 12px 2px 0; padding: 0; display: grid; gap: 6px; font-size: 14px; line-height: 1.4; }
+.roomNotes li { overflow-wrap: anywhere; }
+.roomNotes li[data-tone="grey"] { color: var(--color-text-tertiary); }
+.roomNotes li[data-tone="yellow"] { color: var(--color-text-warning-primary); }
+.roomNotes b { font-weight: 600; color: inherit; }
 
 .mark h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .mark p { margin: 4px 0 10px; font-size: 14px; color: var(--color-text-tertiary); }

@@ -82,6 +82,21 @@ export function roomNotes(rooms: readonly unknown[] | null | undefined): RoomNot
   }
   return out;
 }
+/** Пометки всего результата (все этажи по порядку) — для ручки итога Э4 (`GET …/mark`, `summary.notes`). Схема результата (`floorplanResult`)
+ *  поля `ruki`/`sverka` срезает, поэтому читаем сырой `result.json`. */
+export function resultRoomNotes(result: unknown): RoomNote[] {
+  const panels = obj(result)?.panels;
+  return Array.isArray(panels) ? panels.flatMap((p) => { const rs = obj(p)?.rooms; return roomNotes(Array.isArray(rs) ? rs : []); }) : [];
+}
+/** Пометки из ответа ручки (`summary.notes`) → только целые {id, name, tone grey|yellow, text непустой}. */
+export function noteList(v: unknown): RoomNote[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((n) => {
+    const o = obj(n);
+    const text = str(o?.text);
+    return o && text && (o.tone === "grey" || o.tone === "yellow") ? [{ id: str(o.id), name: str(o.name), tone: o.tone, text }] : [];
+  });
+}
 
 /** Что ещё не сделано на этом пути (строка «пока нет»). Ссылка Этажей — на проде с С2 (76a4734c4), из списка снята. */
 export const PENDING_TEXT = "правка стен";

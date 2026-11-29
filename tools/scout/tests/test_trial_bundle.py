@@ -95,6 +95,7 @@ def test_empty_room_is_explicitly_pending_not_ready():
     assert d['rooms_enabled'] == ['living']
     assert _outcomes(d)['living'] == ('pending', None, None)
     assert d['apartment_rooms'][0]['furniture_outcome'] == 'pending' and d['trial']['complete'] is False
+    assert d['trial']['furniture_outcome'] == {'state': 'pending', 'total': 1, 'ready': 0, 'pending': 1, 'refused': []}
     assert d['quiz'] == QUIZ
 
 
@@ -457,6 +458,10 @@ def test_scene_no_products_leaves_room_empty_with_owner_text():
         state, code, text = _outcomes(d)['living']
         assert state == 'refused' and code == (refusal or {}).get('code', 'no_products') and text.startswith('Нет подходящих товаров')
         assert d['trial']['furniture'] == 'failed' and d['trial']['complete'] is True
+        # итог мебели версии (совет 104 § 1): ни одна цель не встала — `none` с причиной, страница пишет «Мебель не получилось расставить»
+        fo = d['trial']['furniture_outcome']
+        assert (fo['state'], fo['total'], fo['ready']) == ('none', 1, 0) and fo['refused'][0]['room'] == 'living'
+        assert fo['refused'][0]['code'] == (refusal or {}).get('code', 'no_products')
     with pytest.raises(TB.BundleRefused, match='scene_mismatch'):     # подбор не дошёл до конца — сборщик такую сцену не берёт
         build(res, {**scene_for(res), 'status': 'pending'})
 

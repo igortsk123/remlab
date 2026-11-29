@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -132,6 +133,29 @@ export function zadaniyaDbTests(c: () => Ctx): void {
       const r = await GET(new Request("http://app/api/trial/worker/marks", { headers: { authorization: `Bearer ${c().token}` } }));
       const b = (await r.json()) as { marks: { mark: string; reader: string; rules: { code: string }[]; comment: string }[] };
       expect(b.marks).toEqual([expect.objectContaining({ mark: "learn", reader: "labels", rules: [{ code: "labels", text: "labels7-try:aaaa1111" }], comment: "ванная не найдена" })]);
+    });
+
+    it("реальный прогон: задания живого задания 43a40 (выход воркера, _trial-zadaniya-real.json) → POST таблицы и результата → GET ?o= те же md5 и тексты; без ?o= — 404", async () => {
+      type Z = ReturnType<typeof zad>;
+      const real = JSON.parse(await fs.readFile(path.join(process.cwd(), "tests/unit/_trial-zadaniya-real.json"), "utf8")) as { komnaty: Z[]; etazhi: Z[] };
+      const md5 = (t: string) => createHash("md5").update(t, "utf8").digest("hex").slice(0, 8);
+      for (const z of [...real.komnaty, ...real.etazhi]) expect(md5(z.text), z.shag).toBe(z.md5);                     // md5 воркера = md5 текста
+      const etazhi = {
+        reader: "etazhi", snapshot: { name: "20261129-0953-bez-podpisej-A", sha256: "c".repeat(64), date: "29.11" }, verdict: "ready", verdictText: "проверено",
+        rules: [], scale: { status: "not_verified", lin: null }, sheetSha: "d".repeat(16), readAt: "2026-11-29T18:52:00Z", zadaniya: real.etazhi,
+      };
+      const a = await taken();
+      expect((await wpost(import("@/app/api/trial/worker/komnaty/route"), { ...a, doc: { ...DOC, zadaniya: real.komnaty } })).status).toBe(200);
+      const b = await taken();
+      expect((await wpost(import("@/app/api/trial/worker/result/route"), { ...b, result: sampleResult({ etazhi }) })).status).toBe(200);
+      await withKey(async () => {
+        for (const [id, want] of [[a.id, real.komnaty], [b.id, real.etazhi]] as const) {
+          for (const o of [null, "X".repeat(40)]) expect((await list(id, o)).status).toBe(404);
+          const got = ((await (await list(id, OWN)).json()) as { zadaniya: Z[] }).zadaniya;
+          expect(got).toEqual(want);
+          expect(got.map((z) => md5(z.text))).toEqual(want.map((z) => z.md5));
+        }
+      });
     });
 
     it("тексты заданий уходят вместе с результатом (срок вышел — колонка пуста)", async () => {
