@@ -2629,6 +2629,17 @@ function trApplyGeo(panel,ov){
   const openings=(panel.openings||[]).map((o,i)=>{const key=o&&typeof o.key==='string'?o.key:'s'+i, c=o&&ov.c[panel.id+'|'+key]; if(!c)return o; hit=true; return Object.assign({},o,{key, c});});
   return hit?Object.assign({},panel,{rooms, openings}):panel;
 }
+// Р5. ШИРИНА ПО ВИДУ ПРОЁМА (`door` | `window` | `opening`): дверь — `door_min_cm … door_max_cm` из plan-editor.json (как на сервере, `TRIAL_DOOR_CM`);
+// окно и проём — общие `open_min_cm … open_max_cm` (30–600) и не шире стены (`L` — длина ребра, см). `why`: door_width | open_width | wall_short
+function trOpeningCheck(kind,w,L,lim){
+  if(!(w>0))return {ok:false, why:kind==='door'?'door_width':'open_width'};
+  if(kind==='door'){ if(w<lim.door_min_cm||w>lim.door_max_cm)return {ok:false, why:'door_width'}; }
+  else if(w<lim.open_min_cm||w>lim.open_max_cm)return {ok:false, why:'open_width'};
+  if(L>0&&w>L+0.5)return {ok:false, why:'wall_short'};
+  return {ok:true, why:''};
+}
+// стандартная ширина нового проёма вида `kind` (не шире стены `L`)
+const trOpeningStd=(kind,L,lim)=>Math.min(kind==='door'?lim.door_default_cm:kind==='window'?lim.window_default_cm:lim.opening_default_cm, L>0?L:Infinity);
 // TRED PURE END
 const TRED=tredLim(window);
 // ответ сервера → ключ в `TRE_TXT`: честная причина вместо «Не получилось сохранить» (`reader_etazhi`, `door_width`, 5xx с кодом)
@@ -2636,6 +2647,9 @@ function trErrKey(r,j){ const e=tredErr(TRE_TXT,r&&r.status,j); if(e.txt)TRE_TXT
 Object.assign(TRE_TXT,{
   reader_etazhi:['Сохранение правок здесь пока закрыто: план читается путём Этажей. Это не ошибка вашей ссылки, ничего не потеряно','Saving edits is closed here for now: the plan is read the Etazhi way. This is not a problem with your link, nothing is lost'],
   wall_short:['Здесь стена слишком короткая. Выберите стену подлиннее','This wall is too short. Pick a longer one'],
+  // Р5: пределы — из plan-editor.json (через `TRED`), в текст подставлены числа; сервер отвечает теми же 422 `door_width`
+  door_width:[`Дверь бывает от ${TRED.door_min_cm} до ${TRED.door_max_cm} см. Шире — сделайте проём`, `A door is ${TRED.door_min_cm} to ${TRED.door_max_cm} cm wide. For wider, make an opening`],
+  open_width:[`Окно и проём — от ${TRED.open_min_cm} до ${TRED.open_max_cm} см и не шире стены`, `A window or opening is ${TRED.open_min_cm} to ${TRED.open_max_cm} cm and no wider than the wall`],
   bad_request:['Сервер не принял правку. Обновите страницу и поправьте ещё раз','The server didn’t accept the edit. Reload the page and edit again'],
   bad_json:['Сервер не принял правку. Обновите страницу и поправьте ещё раз','The server didn’t accept the edit. Reload the page and edit again'],
   too_large:['Слишком много правок за раз. Сохраните часть и продолжайте','Too many edits at once. Save some and go on']});
@@ -2760,7 +2774,7 @@ document.addEventListener('keydown',e=>{
 // распознанный (ложная дверь). Всё — в см панели распознавания: проём живёт на ребре контура комнаты (`edge`: начало `a`, направление `u`,
 // длина `L`), положение — смещение центра `t` вдоль ребра. «Сохранить» — POST `/api/trial/<id>/opening-edit` по панели (только тронутые
 // проёмы); дальше — как у правки комнаты: «пересобираю», опрос `version.json`, перезагрузка
-const TRO_W={door:80, window:120}, TRO_MIN=30, TRO_MAX=600, TRO_TOL_PX=22, TRO_CHUNK=30;
+const TRO_W={door:TRED.door_default_cm, window:TRED.window_default_cm, opening:TRED.opening_default_cm}, TRO_MIN=TRED.open_min_cm, TRO_MAX=TRED.open_max_cm, TRO_TOL_PX=22, TRO_CHUNK=30;
 Object.assign(TRE_TXT,{
   bad_opening:['План обновился. Обновите страницу и поправьте ещё раз','The plan was updated. Reload the page and edit again'],
   too_many:['Слишком много правок окон и дверей в этом туре','Too many window and door edits in this tour'],
@@ -2880,6 +2894,7 @@ function troPopup(wrap,svg){
   const kind=op?op.kind:'';
   pop.innerHTML=`<button type="button" class="chip${kind==='window'?' on':''}" data-tr-op-kind="window">${EN?'Window':'Окно'}</button>`+
     `<button type="button" class="chip${kind==='door'?' on':''}" data-tr-op-kind="door">${EN?'Door':'Дверь'}</button>`+
+    `<button type="button" class="chip${kind==='opening'?' on':''}" data-tr-op-kind="opening">${EN?'Opening':'Проём'}</button>`+
     (op?`<button type="button" class="del" data-tr-op="del">${EN?'Delete':'Удалить'}</button>`:`<button type="button" class="chip" data-tr-op-kind="wall">${EN?'Move wall':'Двигать стену'}</button>`);
   wrap.appendChild(pop);
   const half=pop.offsetWidth/2, x=Math.max(half+4,Math.min(r.width-half-4,s.x-r.left)), y=s.y-r.top;
@@ -2893,7 +2908,8 @@ function troPopup(wrap,svg){
     pop.style.top=(low-r.top)+'px'; pop.style.transform='translate(-50%,14px)';}
 }
 function troPaint(svg){ troOverlay(svg); const w=svg.parentNode; if(w)troPopup(w,svg);
-  const i=document.querySelector('[data-tr-op-info]'), op=TRO.ops[TRO.sel]; if(i&&op)i.textContent=troInfo(op); }
+  const i=document.querySelector('[data-tr-op-info]'), op=TRO.ops[TRO.sel];
+  if(i&&op)i.textContent=TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5)
 // нажатие в режиме: ручка выбранного → тянуть; проём → выбрать (и сразу можно двигать); стена → «что поставить»; мимо — снять выбор
 function troDown(svg,e){
   if(TRO.busy)return;
@@ -2924,9 +2940,12 @@ function troGrab(svg,e,op,h,fresh){
   const mv=ev=>{const s=TRO_sAt(svg,op,ev,tf); if(s==null)return; if(!moved&&Math.abs(s-s0)<2)return; moved=true;
     const L=op.edge.L, lo=t0-w0/2, hi=t0+w0/2;
     if(h==='m'){op.w=w0; op.t=Math.max(w0/2,Math.min(L-w0/2,t0+(s-s0)));}
-    else{const fix=h==='a'?hi:lo, end=Math.max(0,Math.min(L,s)); let w=Math.abs(fix-end); w=Math.max(TRO_MIN,Math.min(TRO_MAX,w));
+    else{const fix=h==='a'?hi:lo, end=Math.max(0,Math.min(L,s)); let w=Math.abs(fix-end);
+      if(op.kind==='door'){const ck=trOpeningCheck('door',Math.round(w),L,TRED);     // дверь: за 45–160 — отказ и подсказка, дверь остаётся на последней допустимой ширине
+        if(!ck.ok){TRO.err=ck.why; troPaint(svg); return;}}
+      TRO.err=''; w=Math.max(TRO_MIN,Math.min(TRO_MAX,w));
       const c=h==='a'?fix-w/2:fix+w/2; op.w=Math.min(w,L); op.t=Math.max(op.w/2,Math.min(L-op.w/2,c));}
-    op.touched=true; troPaint(svg);};
+    TRO.err=''; op.touched=true; troPaint(svg);};
   const up=()=>{svg.removeEventListener('pointermove',mv); svg.removeEventListener('pointerup',up); svg.removeEventListener('pointercancel',up);
     TRO.drag=null; if(moved)flatPlan();};
   TRO.drag={h}; svg.addEventListener('pointermove',mv); svg.addEventListener('pointerup',up); svg.addEventListener('pointercancel',up);
@@ -2940,8 +2959,11 @@ function troKind(kind){
   if(kind==='wall')return troWallStart();
   if(TRG.ov)return troWallBlock();
   const op=TRO.ops[TRO.sel];
+  // Р5: смена вида и новый проём — в пределах ширины ВИДА (дверь 45–160 из plan-editor.json): за пределы — отказ и подсказка, вид не меняется
+  if(op&&op.kind!==kind){const c=trOpeningCheck(kind,op.w>0?op.w:TRO_W[kind],op.edge.L,TRED); if(!c.ok){TRO.err=c.why; return flatPlan();}}
+  if(!op&&TRO.pick){const e=TRO.pick.edge, c=trOpeningCheck(kind,trOpeningStd(kind,e.L,TRED),e.L,TRED); if(!c.ok){TRO.err=c.why; TRO.pick=null; return flatPlan();}}
   if(op){if(op.kind!==kind){op.kind=kind; op.touched=true; if(!(op.w>0))op.w=TRO_W[kind];}}
-  else if(TRO.pick){const e=TRO.pick.edge, w=Math.min(TRO_W[kind],e.L), key='u'+trReqId().slice(0,12);
+  else if(TRO.pick){const e=TRO.pick.edge, w=trOpeningStd(kind,e.L,TRED), key='u'+trReqId().slice(0,12);
     const nw={panel:TRO.pick.panel, key, kind, w, edge:e, t:Math.max(w/2,Math.min(e.L-w/2,e.s)), c0:null, exterior:false, src:false, removed:false, touched:true};
     TRO.ops[nw.panel+'|'+key]=nw; TRO.pick=null;}
   // ВЫБОР ТИПА ЗАКРЫВАЕТ ОКОШКО (T-20261111-05 п.5, владелец TG 997: «нажимаю на окно или дверь — надо сразу закрывать»): как «Удалить» —
@@ -2996,13 +3018,15 @@ function troDel(){ if(TRG.ov)return troWallBlock(); const op=TRO.ops[TRO.sel]; i
 async function troSave(){
   const ops=troTouched(); if(!ops.length||TRO.busy)return;
   if(TRG.ov){TRO.err='walls_unsaved'; return flatPlan();}   // сдвиг стены не сохраняется (S4), координаты проёмов на нём — не исходные
+  const bad=ops.filter(op=>!op.removed).map(op=>trOpeningCheck(op.kind,Math.round(op.w),0,TRED)).find(c=>!c.ok);   // Р5: пределы вида до отправки, как на сервере
+  if(bad){TRO.err=bad.why; return flatPlan();}
   tcfPanels();   // обновить `tcfUnmap`: черновые размеры комнат → исходные координаты
   TRO.busy=true; TRO.err=''; flatPlan();
   let queued=false, err='';
   try{
     const by={}; ops.forEach(op=>(by[op.panel]=by[op.panel]||[]).push(op));
     outer: for(const panel of Object.keys(by))for(let i=0;i<by[panel].length;i+=TRO_CHUNK){
-      const part=by[panel].slice(i,i+TRO_CHUNK).map(op=>({key:op.key, kind:op.kind==='window'?'window':'door', c:tcfUnmap(panel,troC(op)),   // сервер держит проёмы на исходных стенах (Р3)
+      const part=by[panel].slice(i,i+TRO_CHUNK).map(op=>({key:op.key, kind:op.kind, c:tcfUnmap(panel,troC(op)),   // сервер держит проёмы на исходных стенах (Р3)
         w_cm:Math.max(TRO_MIN,Math.min(TRO_MAX,Math.round(op.w))), removed:!!op.removed}));
       const {r,j}=await tcfPost('opening-edit',{k:trKey(), request_id:trReqId(), panel, ops:part, draft:true});
       if(!r){err='offline'; break outer;}

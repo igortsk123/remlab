@@ -14,7 +14,7 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 // от таблицы текстов до `TRE_KEY`: TRE_TXT, блок TRED PURE, TRED, trErrKey и тексты Р1
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
 const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
-  "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo"];
+  "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -237,6 +237,48 @@ describe("Р4 · тяга общей стены", () => {
     expect(html).toContain("data-tr-op=\"wallreset\"");
     expect(html).toContain("if(TRG.ov){TRO.err='walls_unsaved'; return flatPlan();}");
     expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR)");
+  });
+});
+
+describe("Р5 · вид проёма и пределы ширины", () => {
+  const lim = (win: Record<string, unknown> = {}) => load({ __TOUR_EDITOR: { ...editorLimits(), ...win } });
+  it("дверь 45–160 из plan-editor.json: 170 и 44 — отказ door_width; границы — можно", () => {
+    const P = lim();
+    expect(P.trOpeningCheck("door", 170, 400, P.TRED)).toEqual({ ok: false, why: "door_width" });
+    expect(P.trOpeningCheck("door", 44, 400, P.TRED)).toEqual({ ok: false, why: "door_width" });
+    expect(P.trOpeningCheck("door", PLAN_EDITOR.door_min_cm, 400, P.TRED).ok).toBe(true);
+    expect(P.trOpeningCheck("door", PLAN_EDITOR.door_max_cm, 400, P.TRED).ok).toBe(true);
+  });
+  it("предел берётся из файла, а не вшит: файл поменяли (door_max 140) — 150 уже отказ, и число в подсказке другое", () => {
+    const P = lim({ door_max_cm: 140 });
+    expect(P.trOpeningCheck("door", 150, 400, P.TRED).ok).toBe(false);
+    expect(P.TRE_TXT.door_width[0]).toContain("140");
+    expect(lim().TRE_TXT.door_width[0]).toContain(String(PLAN_EDITOR.door_max_cm));
+  });
+  it("подсказка двери: числа пределов, предлагает проём; RU и EN", () => {
+    const [ru, en] = lim().TRE_TXT.door_width as string[];
+    expect(ru).toMatch(/45.*160/); expect(ru).toMatch(/проём/); expect(en).toMatch(/45.*160/); expect(en).toMatch(/opening/);
+  });
+  it("окно и проём — общие 30–600 и не шире стены (дверь шире 160 как проём — можно)", () => {
+    const P = lim();
+    expect(P.trOpeningCheck("window", 600, 800, P.TRED).ok).toBe(true);
+    expect(P.trOpeningCheck("window", 29, 800, P.TRED)).toEqual({ ok: false, why: "open_width" });
+    expect(P.trOpeningCheck("opening", 601, 900, P.TRED)).toEqual({ ok: false, why: "open_width" });
+    expect(P.trOpeningCheck("opening", 170, 400, P.TRED).ok).toBe(true);
+    expect(P.trOpeningCheck("window", 200, 150, P.TRED)).toEqual({ ok: false, why: "wall_short" });
+    expect(P.trOpeningCheck("door", 80, 70, P.TRED)).toEqual({ ok: false, why: "wall_short" });
+  });
+  it("стандартная ширина нового: дверь 80, окно 120, проём 90, не шире стены", () => {
+    const P = lim();
+    expect([P.trOpeningStd("door", 400, P.TRED), P.trOpeningStd("window", 400, P.TRED), P.trOpeningStd("opening", 400, P.TRED)]).toEqual([80, 120, 90]);
+    expect(P.trOpeningStd("window", 100, P.TRED)).toBe(100);
+  });
+  it("страница: чип «Проём», вид уходит на сервер как есть, пределы до отправки, TRO_W из TRED", () => {
+    expect(html).toContain('data-tr-op-kind="opening"');
+    expect(html).toContain("kind:op.kind, c:tcfUnmap(");
+    expect(html).not.toContain("kind:op.kind==='window'?'window':'door'");
+    expect(html).toContain("const TRO_W={door:TRED.door_default_cm, window:TRED.window_default_cm, opening:TRED.opening_default_cm}");
+    expect(html).toContain("trOpeningCheck('door',Math.round(w),L,TRED)");
   });
 });
 
