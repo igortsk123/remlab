@@ -14,7 +14,7 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 // от таблицы текстов до `TRE_KEY`: TRE_TXT, блок TRED PURE, TRED, trErrKey и тексты Р1
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
 const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
-  "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd"];
+  "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd", "trAreaOpen", "trDimsDraft"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -102,7 +102,7 @@ describe("Р2 · площадь = ширина × длина до сотых", (
   });
   it("страница: окно правки и подпись плана считают trAreaWL; пропорции tcfArea на странице нет", () => {
     expect(html).not.toContain("tcfArea");
-    expect(html).toContain("value=\"${trFmt(trAreaWL(W1,L1),2)}\"");
+    expect(html).toContain("value=\"${trFmt(AO.area,2)}\"");
     expect(html).toContain("Ai.value=trFmt(trAreaWL(w,l),2)");
     expect(html).toContain("a:d.w>0&&d.d>0?trAreaWL(d.w/100,d.d/100):a0");
   });
@@ -180,7 +180,7 @@ describe("Р3 · комната перестраивается на плане �
   it("страница: сохранение черновика и «Отмена» перестраивают план; окно показывает «Наезжает на»; плана-«рамка»", () => {
     expect(html).toContain("const prev=()=>{");
     expect(html).toContain("tcfReplan(); tcfPlanRedraw();");
-    expect(html).toContain("TCF.rooms[id]={name, w:w_cm, d:d_cm}; TRE_PREV.id=''; close(); tcfReplan();");
+    expect(html).toContain("TCF.rooms[id]={name, w:dd.w, d:dd.d}; TRE_PREV.id='';");
     expect(html).toContain("data-tr-overlap");
     expect(html).toContain("tcfUnmap(panel,troC(op))");
     expect(html).toContain("function trPlanLayout(PN,BASE)");
@@ -310,6 +310,63 @@ describe("Р6 · оранжевые «Добавить окно / дверь / �
     expect(html).toContain("e.key==='Escape'&&TRO.add");
     expect(html).toMatch(/\.tr-add \.btn\{[^}]*min-height:44px/);
     expect(html).toContain("data-tr-add-hover");
+  });
+});
+
+// ПРИЁМКА, ЦИКЛ 1 (менеджер, кадры 05/08/01): окно правки не меняет площадь «за спиной» · подпись тяги стены не на имени комнаты · кадр без сдвига
+const tcfLabel = (() => {
+  const src = cut("function tcfLabel(id,title,a0){", "// Главная:");
+  return (TCF: Record<string, unknown>, id: string, a0: number): { title: string; a: number } =>
+    src ? (new Function("TCF", "TRG", "trAreaWL", `${src};return tcfLabel;`)(TCF, { ov: null }, L.trAreaWL) as (i: string, t: string, a: number) => { title: string; a: number })(id, "Кухня", a0) : { title: "", a: -1 };
+})();
+describe("Ц1 · окно правки открывается с показанной площадью", () => {
+  const k = PANEL.rooms.find((r) => r.id === "kitchen-1")!;
+  it("Кухня 10 м² в охвате 7 × 3,02: окно показывает 10, а не 21,14; комната не прямоугольная — стороны площадь не пересчитывают", () => {
+    expect(L.trAreaWL(7, 3.02)).toBe(21.14);
+    expect(L.trAreaOpen(10, 7, 3.02)).toEqual({ area: 10, rect: false });
+    const real = L.trAreaOpen(k.areaM2, k.bbox.w / 100, k.bbox.d / 100);
+    expect(real).toEqual({ area: 10, rect: false });
+  });
+  it("прямоугольная (площадь контура = Ш × Д в пределах 3 %) — площадь как на плане, пересчёт сторонами разрешён; нет площади — Ш × Д", () => {
+    expect(L.trAreaOpen(19.66, 6.26, 3.14)).toEqual({ area: 19.66, rect: true });
+    expect(L.trAreaOpen(20.2, 6.26, 3.14)).toEqual({ area: 20.2, rect: true });      // 2,7 % — ещё прямоугольная
+    expect(L.trAreaOpen(21, 6.26, 3.14).rect).toBe(false);                             // 6,4 %
+    expect(L.trAreaOpen(0, 3.8, 5.52)).toEqual({ area: 20.98, rect: true });
+  });
+  it("открыть и сохранить без правок: стороны в пределах 10 см от построенных → в черновике размеров нет, площадь на плане прежняя (10)", () => {
+    const wCm = Math.round(7 * 100), dCm = Math.round(3.02 * 100);
+    expect(L.trDimsDraft(wCm, dCm, { w: 700.4, d: 301.7 })).toEqual({ w: 0, d: 0 });
+    const dd = L.trDimsDraft(wCm, dCm, { w: 700.4, d: 301.7 });
+    expect(tcfLabel({ rooms: { "kitchen-1": { name: "Кухня 2", w: dd.w, d: dd.d } } }, "kitchen-1", 10).a).toBe(10);
+    // человек сдвинул сторону (3,8 вместо 3,02) — размеры в правке есть, площадь Ш × Д
+    const ch = L.trDimsDraft(700, 380, { w: 700.4, d: 301.7 });
+    expect(ch).toEqual({ w: 700, d: 380 });
+    expect(tcfLabel({ rooms: { "kitchen-1": { name: "Кухня", w: ch.w, d: ch.d } } }, "kitchen-1", 10).a).toBe(26.6);
+    // ровно на пороге (10 см) — уже правка
+    expect(L.trDimsDraft(710.5, 301.7, { w: 700.4, d: 301.7 }).w).toBe(710.5);
+  });
+  it("страница: окно берёт площадь плана (tcfLabel), Ш × Д только у прямоугольной после правки стороны, подсказка про контур RU и EN, плитка «Подтвердить» не показывает 0 × 0", () => {
+    expect(html).toContain("const AO=trAreaOpen(tcfLabel(id,title,+hr.areaM2||0).a,W1,L1);");
+    expect(html).toContain("if(AO.rect&&w>0&&l>0)Ai.value=trFmt(trAreaWL(w,l),2)");
+    expect(html).toContain("Комната не прямоугольная: площадь считаем по контуру");
+    expect(html).toContain("The room isn’t rectangular: we take the area from its outline");
+    expect(html).toContain("const w=(d&&d.w>0?d.w:pr.w)/100, l=(d&&d.d>0?d.d:pr.d)/100");
+  });
+});
+describe("Ц1 · подпись тяги стены и кадр без сдвига", () => {
+  it("подпись у ручки сбоку (начало слева от текста, над линией у горизонтальной стены), а не по центру на имени комнаты", () => {
+    const i = html.indexOf("data-tr-wall-lbl"), s = html.slice(Math.max(0, i - 420), i + 40);
+    expect(s).toContain("'text-anchor':'start'");
+    expect(s).toContain("x:h[0]+px*20");
+    expect(s).toContain("hz?h[1]-px*14:h[1]+px*5");
+    expect(s).not.toContain("h[1]+px*34");
+  });
+  it("у правого края схемы подпись переходит налево от ручки", () => {
+    expect(html).toContain("tx.setAttribute('text-anchor','end'); tx.setAttribute('x',h[0]-px*20);");
+  });
+  it("страница не шире окна: у тела, шапки и плана нет фиксированной ширины больше вьюпорта (кадр 01 — снимок окна, не вырезка элемента)", () => {
+    expect(html).not.toMatch(/#flatRooms\s*\{[^}]*min-width\s*:\s*\d{4,}px/);
+    expect(html).not.toMatch(/\.tr-add\s*\{[^}]*(?:min-width|width)\s*:\s*\d{4,}px/);
   });
 });
 

@@ -2546,6 +2546,13 @@ const tredR2=v=>Math.round(v*100+1e-9)/100;
 const trAreaWL=(w,l)=>w>0&&l>0?tredR2(w*l):0;
 // ввод площади → стороны: отношение сторон сохраняется (k = √(a / (w·l))), обе — до сотых; нет данных — как были
 function trAreaToDims(a,w,l){ if(!(a>0&&w>0&&l>0))return [w,l]; const k=Math.sqrt(a/(w*l)); return [tredR2(w*k), tredR2(l*k)]; }
+// Окно правки открывается с ПОКАЗАННОЙ на плане площадью комнаты `a0`, а не с Ш × Д охвата: у непрямоугольной комнаты это разные числа
+// (Кухня 10 м² в охвате 7 × 3,02 = 21,14), и «Сохранить» ради имени не должен менять площадь. Ш × Д — только после правки стороны человеком;
+// комната не прямоугольная (площадь контура от Ш × Д дальше чем на 3 %) — стороны площадь не пересчитывают (rect=false)
+const TRED_RECT_TOL=0.03, TRED_SIDE_EPS_CM=10;
+function trAreaOpen(a0,w,l){ const wl=trAreaWL(w,l); if(!(a0>0))return {area:wl, rect:true}; return {area:tredR2(a0), rect:!(wl>0)||Math.abs(a0-wl)<=TRED_RECT_TOL*a0}; }
+// размеры в черновике правки: стороны в пределах порога сервера (10 см, `nextDims`) от построенных `cur` {w,d} = человек их не трогал → размеров нет (0)
+function trDimsDraft(wcm,dcm,cur){ return Math.abs(wcm-cur.w)<TRED_SIDE_EPS_CM&&Math.abs(dcm-cur.d)<TRED_SIDE_EPS_CM?{w:0,d:0}:{w:wcm,d:dcm}; }
 // Геометрия плана, см листа. Контур комнаты — `contour` (нет — охват `bbox`)
 const tredPoly=r=>{const b=r.bbox; return (r.contour||[]).length>=3?r.contour:[[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.d],[b.x,b.y+b.d]];};
 function tredSegD(p,a,b){ const dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy, t=L?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/L)):0;
@@ -2701,6 +2708,7 @@ function trEditOpen(id){
   const W0=pr.w/100, L0=pr.d/100;
   let rid='', sent='';
   const W1=dr&&dr.w?dr.w/100:W0, L1=dr&&dr.d?dr.d/100:L0;
+  const AO=trAreaOpen(tcfLabel(id,title,+hr.areaM2||0).a,W1,L1);   // площадь = как на плане; не прямоугольная — стороны её не трогают
   const T=(ru,en)=>EN?en:ru, base=title.replace(/\s*\d+$/,'');
   const bk=document.createElement('div'); bk.className='tr-ed-back'; bk.setAttribute('data-tr-edit',id);
   bk.innerHTML=`<div class="tr-ed" role="dialog" aria-modal="true" aria-labelledby="tr-ed-h"><h3 id="tr-ed-h">${escHtml(title||T('Комната','Room'))}</h3>`+
@@ -2708,7 +2716,8 @@ function trEditOpen(id){
     `<div class="tr-ed-kinds">${TRE_KINDS.map(k=>`<button type="button" class="chip${base===k[0]||base===k[1]?' on':''}">${EN?k[1]:k[0]}</button>`).join('')}</div>`+
     `<label for="tr-ed-w">${T('Ширина × длина, м','Width × length, m')}</label><div class="tr-ed-row"><input id="tr-ed-w" inputmode="decimal" value="${trFmt(W1,2)}">`+
     `<span>×</span><input id="tr-ed-l" inputmode="decimal" aria-label="${T('Длина, м','Length, m')}" value="${trFmt(L1,2)}"></div>`+
-    `<label for="tr-ed-a">${T('Площадь, м²','Area, m²')}</label><input id="tr-ed-a" inputmode="decimal" value="${trFmt(trAreaWL(W1,L1),2)}">`+
+    `<label for="tr-ed-a">${T('Площадь, м²','Area, m²')}</label><input id="tr-ed-a" inputmode="decimal" value="${trFmt(AO.area,2)}">`+
+    (AO.rect?'':`<p class="tr-ed-hint" data-tr-ed-nr>${T('Комната не прямоугольная: площадь считаем по контуру','The room isn’t rectangular: we take the area from its outline')}</p>`)+
     `<p class="tr-ed-hint">${T('3D пересчитаем, когда нажмёте «Подтвердить планировку» над планом','We’ll rebuild the 3D when you press “Confirm the layout” above the plan')}</p>`+
     `<p class="tr-ed-warn" role="status" hidden></p>`+
     `<p class="tr-ed-err" role="alert" hidden></p>`+
@@ -2729,7 +2738,7 @@ function trEditOpen(id){
     wn.hidden=!hit.length; wn.textContent=hit.length?T('Наезжает на: ','Overlaps: ')+hit.map(nm).join(', ')+T('. Можно сохранить — соседние комнаты не двигаются','. You can still save — the neighbouring rooms don’t move'):'';};
   Ai.oninput=()=>{const a=trNum(Ai.value), w=trNum(Wi.value), l=trNum(Li.value); say(''); if(!(a>0&&w>0&&l>0))return;
     const [nw,nl]=trAreaToDims(a,w,l); Wi.value=trFmt(nw,2); Li.value=trFmt(nl,2); prev();};
-  Wi.oninput=Li.oninput=()=>{const w=trNum(Wi.value), l=trNum(Li.value); say(''); if(w>0&&l>0)Ai.value=trFmt(trAreaWL(w,l),2); prev();};
+  Wi.oninput=Li.oninput=()=>{const w=trNum(Wi.value), l=trNum(Li.value); say(''); if(AO.rect&&w>0&&l>0)Ai.value=trFmt(trAreaWL(w,l),2); prev();};   // Ш × Д — после правки стороны, и только у прямоугольной
   N.oninput=()=>{say(''); chips.forEach(c=>c.classList.toggle('on',c.textContent===N.value.trim()));};
   chips.forEach(c=>c.onclick=()=>{N.value=c.textContent; chips.forEach(x=>x.classList.toggle('on',x===c)); say('');});
   const close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true); if(TRE_PREV.id){TRE_PREV.id=''; tcfReplan(); tcfPlanRedraw();}};   // отмена — план как был
@@ -2752,7 +2761,7 @@ function trEditOpen(id){
     const had=!!TCF.rooms[id];
     if(r.status===200&&j.unchanged){                                   // вернули как было (меньше 10 см и то же имя) — черновик снят
       delete TCF.rooms[id]; TRE_PREV.id=''; close(); tcfReplan(); if(had&&TCF.ed)TCF.ed.drafts=Math.max(0,tcfCount()-1); tcfRedraw(); tcfRefresh(); return;}
-    if(r.status===200&&j.ok){TCF.rooms[id]={name, w:w_cm, d:d_cm}; TRE_PREV.id=''; close(); tcfReplan();   // план остаётся перестроенным, пока нет подтверждения
+    if(r.status===200&&j.ok){const dd=trDimsDraft(w_cm,d_cm,pr); TCF.rooms[id]={name, w:dd.w, d:dd.d}; TRE_PREV.id='';   // стороны не трогали — размеров в правке нет, площадь прежняя close(); tcfReplan();   // план остаётся перестроенным, пока нет подтверждения
       if(!had)TCF.ed=Object.assign({drafts:0, roomsOk:[], openings:[], rooms:[]},TCF.ed||{},{drafts:tcfCount()+1});
       tcfRedraw(); tcfRefresh(); return;}
     if(r.status===202){close(); TRE.state='run'; TRE.err=''; trEditMine(true); trRedraw(); trialPoll(1500); return;}   // сервер без черновиков (старый)
@@ -2873,11 +2882,12 @@ function troOverlay(svg){
     mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':0.2});
     mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#C7652B','stroke-width':Math.max(0.08,px*5),'stroke-dasharray':`${px*10} ${px*6}`,'data-tr-wall-line':'1'});
     mk('circle',{cx:h[0],cy:h[1],r:px*11,fill:'#C7652B',stroke:'#fff','stroke-width':px*3,'data-tr-wall-h':'1'});
-    const tx=mk('text',{x:h[0],y:h[1]+px*34,'text-anchor':'middle','font-size':px*14,'font-weight':'600',fill:W.err?'#A1452B':'#2A2F2C',stroke:'#fff','stroke-width':px*4,
+    // подпись — у ручки сбоку: у горизонтальной стены справа и над линией, у вертикальной справа от ручки; на имя комнаты не ложится
+    const hz=w.axis==='y', tx=mk('text',{x:h[0]+px*20,y:hz?h[1]-px*14:h[1]+px*5,'text-anchor':'start','font-size':px*14,'font-weight':'600',fill:W.err?'#A1452B':'#2A2F2C',stroke:'#fff','stroke-width':px*4,
       'paint-order':'stroke','data-tr-wall-lbl':'1'});
     tx.textContent=W.err?(TR_EN()?'limit':'предел'):W.delta?(W.delta>0?'+':'−')+Math.abs(W.delta)+(TR_EN()?' cm':' см'):'';   // коротко; площади и причина отказа — в полосе (`troWallInfo`)
     try{const vb=svg.viewBox.baseVal, bb=tx.getBBox();
-      if(vb&&vb.width){let dx=0; if(bb.x<vb.x)dx=vb.x-bb.x; else if(bb.x+bb.width>vb.x+vb.width)dx=vb.x+vb.width-bb.x-bb.width; if(dx)tx.setAttribute('x',h[0]+dx);}}catch(x){}
+      if(vb&&vb.width&&bb.x+bb.width>vb.x+vb.width){tx.setAttribute('text-anchor','end'); tx.setAttribute('x',h[0]-px*20);}}catch(x){}   // у правого края схемы — слева от ручки
   }else if(TRO.add){const H=TRO.hover, tf=H&&troTf(H.panel);   // режим вставки: ближайшая стена под курсором подсвечена
     if(tf){const a=troToM(tf,H.edge.a), b=troToM(tf,troAt(H.edge,H.edge.L));
       mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':0.2});
@@ -3453,7 +3463,7 @@ function tcfDialog(){
   const num=(v,n)=>{const t=(Math.round(v*Math.pow(10,n))/Math.pow(10,n)).toFixed(n); return EN?t:t.replace('.',',');};
   const rows=ids.map(r=>{
     const d=TCF.rooms[r.id], pr=trPanelRoom(r.id), L=tcfLabel(r.id,String(r.title||r.id),+r.areaM2||0);
-    const w=(d?d.w:pr.w)/100, l=(d?d.d:pr.d)/100, a=L.a||w*l, on=tcfDefaultOk(d,was.indexOf(r.id)>=0,scale);
+    const w=(d&&d.w>0?d.w:pr.w)/100, l=(d&&d.d>0?d.d:pr.d)/100, a=L.a||w*l, on=tcfDefaultOk(d,was.indexOf(r.id)>=0,scale);
     return `<li class="tcf-row"><label><span class="tcf-t"><b>${escHtml(L.title)}</b>`+(d?`<span class="tcf-chg">${T('изменено','edited')}</span>`:'')+
       `<span class="tcf-sz">${num(w,2)} × ${num(l,2)} ${T('м','m')} · ${num(a,1)} ${T('м²','m²')}</span>`+
       `<span class="tcf-chk"${on?' hidden':''}>${T('Проверьте по плану','Check against the plan')}</span>`+
