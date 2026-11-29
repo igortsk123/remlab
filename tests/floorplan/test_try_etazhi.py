@@ -364,6 +364,7 @@ def test_job_person_text_not_in_agent_addendum(tmp_path, sheet, monkeypatch):
     """Урок 1103: слова человека из загрузки агенту до рисования не идут — добавка агента только из объявления по ссылке (С2), сейчас NO_LISTING.
     Цифры человека доходят до агента только таблицей (Э2). Высота потолков из слов — как у прежнего пути (не агенту, а в итог)."""
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_razbor', lambda ctx, src: None)   # платный разбор текста моделью не зовём: в CI ключа нет (красный CI 29.11)
     lf = tmp_path / 'listing.txt'
     lf.write_text('3-комн. квартира 41 м², высота потолков 3,1 м', encoding='utf-8')
     seen = {}
