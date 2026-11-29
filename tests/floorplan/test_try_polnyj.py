@@ -263,9 +263,16 @@ def test_step_end_to_end_on_stub_snapshot(tmp_path, log):
     (opus / 'plan.json').write_text(json.dumps({'levels': [{'rooms': [{'name': 'Кухня'}]}]}), encoding='utf-8')
     (opus / 'guard.json').write_text(json.dumps({'исход': 'готово', 'звонки': [], 'вар': 'b'}), encoding='utf-8')
     (run / 'table.tsv').write_text('# шапка\nлист\tOpus проверено/звонок\n%s\tпроверено\n' % sid, encoding='utf-8')
+    (plans / sid / 'listing.json').write_text(json.dumps({'obyavlenie': {'dlya_llm': te.NO_LISTING}}, ensure_ascii=False), encoding='utf-8')
+    ctx.listing_text = 'Квартира, общая площадь 54,3 м²'                  # T-try-P4-ploshchad: площадь человека → сторожу строкой «общая N м²» ПЕРЕД полным путём
     assert tp.step(ctx) is None
     assert te._table_verdict(run) == 'звонок Ст' and json.loads((opus / 'guard.json').read_text(encoding='utf-8'))['звонки'] == ['Ст']
     assert 'polnyj' in ctx.t
+    ob = json.loads((plans / sid / 'listing.json').read_text(encoding='utf-8'))['obyavlenie']
+    assert ob['dlya_llm'] == 'общая 54,3 м²' and ob['dlya_llm_agent'] == te.NO_LISTING
+    want = {'m2': 54.3, 'istochnik': 'текст человека', 'pochemu': None}
+    assert json.loads((opus / 'guard.json').read_text(encoding='utf-8'))['ploshchad_p4'] == want
+    assert json.loads((opus / 'polnyj' / 'itog.json').read_text(encoding='utf-8'))['ploshchad_p4'] == want
 
 
 def test_step_timeout_and_broken_stub_give_reason(tmp_path, monkeypatch, log):

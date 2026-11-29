@@ -225,6 +225,8 @@ def step(ctx) -> str | None:
     opus = Path(ctx.opus)
     if not (opus / 'plan.json').exists():
         return None
+    import try_ploshchad                                       # T-try-P4-ploshchad: площадь от человека → строка «общая N м²» для П4 (ПОСЛЕ агента — вход агента не меняется)
+    pl = try_ploshchad.podgotovit(ctx)
     cmd = [ctx.py, '-I', str(HERE / 'try_polnyj.py'), '--snap', str(ctx.vdir), '--run', str(ctx.run), '--sid', ctx.sid, '--plans', str(ctx.plans)]
     env = {**os.environ, 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1', 'VORONKA_DIR': str(ctx.vdir)}
     timeout = min(float(ctx.timeout_s), POLNYJ_TIMEOUT_S)
@@ -247,6 +249,8 @@ def step(ctx) -> str | None:
     if rc != 0 or not (opus / 'polnyj' / ITOG).exists():
         return f'etazhi: полный путь сторожа не посчитан (rc={rc}; см. runner.log)'
     itog = install(opus, Path(ctx.run))
+    try_ploshchad.zapisat(opus, itog, pl)
+    print(f'[try_etazhi] П4: площадь {pl["m2"] if pl["m2"] is not None else "—"} ({pl["istochnik"] or pl["pochemu"]})', flush=True)
     if itog.get('note'):
         print(f'[try_etazhi] полный путь: {itog["note"]}', flush=True)
     return None
