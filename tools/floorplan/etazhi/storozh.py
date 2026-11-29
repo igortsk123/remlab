@@ -528,7 +528,7 @@ def room_ratios(plan, rooms, k, labels_own, T):
         ref = rooms[j]['area'] if rooms[j]['area'] is not None else ia[j]
         lb = min(vs, key=lambda t: abs(t[2] - ref))
         if lb[2] > 0:
-            out.append({'j': j, 'имя': rooms[j]['name'], 'цифра': lb[2], 'а': ia[j] / lb[2]})
+            out.append({'j': j, 'имя': rooms[j]['name'], 'цифра': lb[2], 'а': ia[j] / lb[2], 'тип': getattr(lb, 'typ', None)})      # тип — от читателя подписей (ru_eval.Lab), шаг Б
     return out
 
 
@@ -599,8 +599,54 @@ def f10(det):
     c = RULES['p10']
     lo, hi = RULES['p7g']['band']['lo'], RULES['p7g']['band']['hi']
     qm = det['qmap']
-    bad = [r for r in det['rr'] if (not any(ch.isalpha() for ch in r['имя']) or ROOM_N.match(r['имя'])) and not is_balcony(r['имя']) and r['цифра'] <= c['max_label_m2'] and not lo <= qm[r['j']] <= hi]
-    return (not bad), ('нет малых безымянных комнат вне нормы' if not bad else 'комната вне контура? «%s»: малая безымянная, на листе %.1f м², в ответе %.1f (балкон/лоджия?)' % (bad[0]['имя'], bad[0]['цифра'], bad[0]['а'] * bad[0]['цифра']) + ('; ещё %d' % (len(bad) - 1) if len(bad) > 1 else ''))
+    tb = _p10_types()
+    bad = []
+    for r in _p10_cand(det, c):
+        t = _p10_typ(r)
+        if tb and t in tb['util']:                       # шаг Б п.2: гардероб/кладовая/шкаф по типу подписи — не звонок, справка «П10п» (f10s)
+            continue
+        l, h = tb['band'] if (tb and t in tb['bal']) else (lo, hi)      # шаг Б п.1: балкон/лоджия по типу подписи — полоса балкона
+        if not l <= qm[r['j']] <= h:
+            bad.append(r)
+    txt = 'комната вне контура? «%s»: малая безымянная, на листе %.1f м², в ответе %.1f (балкон/лоджия?)' % (bad[0]['имя'], bad[0]['цифра'], bad[0]['а'] * bad[0]['цифра']) if bad else ''
+    if bad and tb and _p10_typ(bad[0]) in tb['bal']:
+        txt += ' [тип подписи «%s», полоса балкона %.2f…%.2f]' % (_p10_typ(bad[0]), tb['band'][0], tb['band'][1])
+    return (not bad), ('нет малых безымянных комнат вне нормы' if not bad else txt + ('; ещё %d' % (len(bad) - 1) if len(bad) > 1 else ''))
+
+
+def _p10_cand(det, c):
+    """П10: малые безымянные комнаты с цифрой листа (имя без букв или «Комната N», не балкон по имени, цифра ≤ p10.max_label_m2)."""
+    return [r for r in det['rr'] if (not any(ch.isalpha() for ch in r['имя']) or ROOM_N.match(r['имя'])) and not is_balcony(r['имя']) and r['цифра'] <= c['max_label_m2']]
+
+
+def _p10_typ(r):
+    return str(r.get('тип') or '').strip().lower()
+
+
+def _p10_types(rules=None):
+    """Отладка 174 шаг Б (OZHIDANIE-shag-B-p10): storozh_rules.json p10.by_label_type → {'bal': типы балкона, 'util': типы подсобных, 'band': (lo, hi) балкона}; ключа нет — None (П10 как до шага)."""
+    tb = ((rules or RULES).get('p10') or {}).get('by_label_type')
+    if not tb:
+        return None
+    return {'bal': {str(t).lower() for t in tb.get('balcony_types') or []}, 'util': {str(t).lower() for t in tb.get('utility_types') or []},
+            'band': (float(tb['band_balcony']['lo']), float(tb['band_balcony']['hi']))}
+
+
+def f10s(det):
+    """Отладка 174 шаг Б п.2: справка «П10п» — малое подсобное (тип подписи читателя — гардероб/кладовая/шкаф) вне обычной полосы: П10 по нему не звонит, строка в справку.
+    Ключа p10.by_label_type нет или таких комнат нет → (None, причина): признак не пишется (guard.json прежний)."""
+    tb = _p10_types()
+    if not tb or not det or not det.get('rr'):
+        return None, 'П10п выключен (storozh_rules.json p10.by_label_type)' if not tb else 'нет комнат с цифрой листа'
+    lo, hi = RULES['p7g']['band']['lo'], RULES['p7g']['band']['hi']
+    qm = det['qmap']
+    sub = [r for r in _p10_cand(det, RULES['p10']) if _p10_typ(r) in tb['util']]
+    if not sub:
+        return None, 'малых подсобных по типу подписи нет'
+    out = [r for r in sub if not lo <= qm[r['j']] <= hi]
+    if not out:
+        return True, 'малое подсобное в норме: %d' % len(sub)
+    return False, 'малое подсобное: %d — ' % len(out) + '; '.join('«%s» (тип подписи «%s»): на листе %.1f м², в ответе %.1f' % (r['имя'], _p10_typ(r), r['цифра'], r['а'] * r['цифра']) for r in out[:4]) + ('…' if len(out) > 4 else '')
 
 
 def f8(plan, rooms, k):
@@ -684,6 +730,9 @@ def guard(sid, var, model, plan, key, overlay=None, ov=None):
     p7, r7, d7 = f7g(plan, rooms, k, labels_own, T) if has_lab else (None, 'нет подписей листа', {})        # T-98/19: П7 по ГЕОМЕТРИИ (было — по заявленной площади ответа, она подгонялась)
     p7z, r7z = f7z(rooms, labels_own, T) if has_lab else (None, 'нет подписей листа')                        # старый П7 — теперь только справка «П7з»
     p10, r10 = f10(d7) if has_lab else (None, 'нет подписей листа')
+    p10p, r10p = f10s(d7) if has_lab else (None, 'нет подписей листа')
+    if p10p is not None:                                 # отладка 174 шаг Б: ключа p10.by_label_type нет — в res ничего не пишется (guard.json прежний)
+        res.update(П10п=p10p, п10п=r10p)
     p7s, r7s = f7s(plan, rooms, k)
     p8, r8 = f8(plan, rooms, k)
     res.update(П7с=p7s, п7с=r7s, П7з=p7z, п7з=r7z, П10=p10, п10=r10, п7_детали={kk: v for kk, v in d7.items() if kk != 'rr'}, комнат_с_цифрой=len(d7.get('rr') or []))
@@ -691,7 +740,7 @@ def guard(sid, var, model, plan, key, overlay=None, ov=None):
     names = [r['name'] for r in rooms]
     res['названия_русские'] = sum(1 for n in names if has_ru_name(n))
     # T-98/19 (Fable 16): ЖЁСТКИЙ звонок только у признаков из storozh_rules.json для этой модели ответа; остальные «нет» — справка (в таблицу, без звонка)
-    all_f = [(nm, r, p) for nm, (p, r) in zip(('П1', 'П2', 'П3', 'П3н', 'П4', 'П5', 'П6', 'П7', 'П8', 'П7з', 'П10', 'П7с'), ((p1, r1), (p2, r2), (p3, r3), (p3n, r3n), (p4, r4), (p5, r5), (p6, r6), (p7, r7), (p8, r8), (p7z, r7z), (p10, r10), (p7s, r7s))) if p is False]
+    all_f = [(nm, r, p) for nm, (p, r) in zip(('П1', 'П2', 'П3', 'П3н', 'П4', 'П5', 'П6', 'П7', 'П8', 'П7з', 'П10', 'П7с', 'П10п'), ((p1, r1), (p2, r2), (p3, r3), (p3n, r3n), (p4, r4), (p5, r5), (p6, r6), (p7, r7), (p8, r8), (p7z, r7z), (p10, r10), (p7s, r7s), (p10p, r10p))) if p is False]
     bad, info = split_features(all_f, model, overlay, ov=ov)
     info = with_area_flag(res, info, plan, rooms, d7, overlay, ov)
     return finish(res, bad, info, overlay, ov=ov)
