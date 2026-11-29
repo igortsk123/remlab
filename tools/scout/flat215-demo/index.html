@@ -1483,6 +1483,8 @@ button.tr-acc-st{cursor:pointer}
 .tr-op-open.tcf-bar{justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .tcf-bar .btn{padding:7px 14px;font-size:14px;min-height:40px}
 .tcf-bar .tcf-go{font-weight:600}
+.tcf-bar .tr-w3d{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.tcf-bar .tr-w3d-note{flex:1 1 100%;margin:0;font-size:12.5px;color:var(--muted)}
 .tcf-bar .tcf-go small{font-size:13px;font-weight:500;opacity:.85;margin-left:4px}
 .tcf-bar .tcf-go.tcf-ok{background:var(--ok-bg);border-color:transparent;color:var(--ok-ink)}
 .tcf-bar .tcf-go.tcf-ok:hover{background:var(--ok-bg);border-color:var(--ok-ink)}
@@ -1884,6 +1886,22 @@ function roomOutcome(id){ const r=trRoom(id); if(!r)return undefined;
   const o=TR_OUT[r.furniture_outcome]||TR_OUT[r.furniture_code]||TR_OUT[r.furniture_state];
   if(o==='pending'&&trNoFurnPath()&&!trRebuilding(id))return 'no_furniture';
   return o==='awaiting'&&trRebuilding(id)?'pending':o; }
+// ВКЛАДКИ ТУРА ПРОБЫ (T-try-podbiraem, владелец TG 2362): пока в данных тура нет ни одного варианта с мебелью, вкладки «Интерьер» НЕТ вовсе
+// (не спрятана — не в разметке), открыт «План квартиры» (там «Подтвердить планировку»); как только мебель есть — вкладка возвращается.
+// Общее правило тура, не по номеру задания. /demo (не проба) — как было: `TRIAL()` ложь.
+const trNoInterior=()=>TRIAL()&&!(D.variants||[]).some(v=>v&&(v.items||[]).length);
+let TR_TAB_ROOM=null;
+function trTabsSync(){
+  const v=document.getElementById('hmView'); if(!v)return;
+  const b=v.querySelector('[data-view="room"]');
+  if(trNoInterior()){ if(b){TR_TAB_ROOM=b; b.remove();} }
+  else if(!b&&TR_TAB_ROOM){ if(!TR_TAB_ROOM.onclick)TR_TAB_ROOM.onclick=()=>{if(curScreen()==='room')return; showTab('room'); pageScrollTo(0);}; v.insertBefore(TR_TAB_ROOM,v.firstChild); }
+}
+// строка на плане, пока мебели нет по правилу (путь Этажей) и планировка не подтверждена: честно, без крутилки (владелец TG 2316/2362)
+function trPlanFurnNote(box){
+  if(!trNoInterior()||!trNoFurnPath()||(TCF.ed&&TCF.ed.confirmedAt))return;
+  box.insertAdjacentHTML('beforeend',`<div class="hint tr-note" data-tr-nofurn="1"><span class="dot"></span><span>${TR_EN()?'We’ll place the furniture after you confirm the layout':'Мебель расставим после подтверждения планировки'}</span></div>`);
+}
 const TR_NONE=/^(no_products|no_space|not_readable|not_furnished|awaiting|no_furniture)$/;
 // отказ варианта: исход комнаты — отказ любого рода, или сам вариант без предметов с исходом-отказом
 const varRefused=v=>!!(v&&TRIAL()&&(TR_NONE.test(roomOutcome(roomIdOf(v))||'')||(/^(failed|none|no_products|not_furnished|refused)$/.test(v.furniture_state||'')&&!(v.items||[]).length)));
@@ -2928,6 +2946,24 @@ function tcfProg(p){
   if(i)i.style.width=(over?35:Math.max(4,Math.min(100,100*(1-l/Math.max(1,m.eta)))))+'%';
 }
 const tcfT=(ru,en)=>TR_EN()?en:ru;
+// «ПРОЙТИСЬ В 3D» (T-try-podbiraem, владелец TG 2368): на «Плане квартиры» агенту — 3D всей квартиры по плану (просмотрщик Planwalk, свой, `/vendor/planwalk/`;
+// мебели в нём нет — это нормально), в новой вкладке, чтобы не потерять правки. План просмотрщик берёт по `?plan=<адрес>`: ручка `/api/trial/<id>/plan?k=`
+// (ключ правки этого задания). Видеокарта: нет WebGL — вместо кнопки честная подпись; программный отрисовщик (SwiftShader и т.п.) — кнопка и подпись «может открыться медленно»
+let TR_WGL=null;
+function trWalkGl(){ if(TR_WGL)return TR_WGL;
+  try{ const c=document.createElement('canvas'), g=c.getContext('webgl2')||c.getContext('webgl'); if(!g)return TR_WGL='none';
+    const x=g.getExtension('WEBGL_debug_renderer_info'), r=x?String(g.getParameter(x.UNMASKED_RENDERER_WEBGL)):'';
+    return TR_WGL=/swiftshader|llvmpipe|software|basic render/i.test(r)?'soft':'ok'; }catch(e){ return TR_WGL='none'; } }
+function trWalkHref(){ const v=+window.__TOUR_VER||0;
+  const plan=location.origin+'/api/trial/'+encodeURIComponent(trJobId())+'/plan?k='+encodeURIComponent(trKey())+'&lang='+(TR_EN()?'en':'ru')+(v?'&v='+v:'');
+  return '/vendor/planwalk/planwalk.html?plan='+encodeURIComponent(plan); }
+function trWalkHtml(){
+  if(!trEditable())return '';
+  const EN=TR_EN(), T=(ru,en)=>EN?en:ru, g=trWalkGl();
+  if(g==='none')return `<p class="tr-w3d-note" data-tr-walk="none">${T('3D на этом устройстве не откроется: нет поддержки графики','3D will not open on this device: no graphics support')}</p>`;
+  return `<a class="btn tr-w3d" data-tr-walk="1" href="${escHtml(trWalkHref())}" target="_blank" rel="noopener">${T('Пройтись в 3D','Walk through in 3D')}</a>`+
+    (g==='soft'?`<p class="tr-w3d-note" data-tr-walk="soft">${T('Графика слабая: 3D может открыться медленно','The graphics are weak: 3D may open slowly')}</p>`:'');
+}
 // полоса над планом: кнопка «Подтвердить планировку» (рядом «Окна и двери») или ход пересчёта / «Готово» / «не получилось»
 function tcfBarHtml(ob){
   const T=tcfT;
@@ -2943,7 +2979,7 @@ function tcfBarHtml(ob){
   const n=tcfCount(), ok=!n&&!!(TCF.ed&&TCF.ed.confirmedAt);
   const go=ok?`<button class="btn tcf-go tcf-ok" type="button" data-tcf-act="open">${T('Планировка подтверждена ✓','Layout confirmed ✓')}</button>`
     :`<button class="btn cta tcf-go" type="button" data-tcf-act="open">${T('Подтвердить планировку','Confirm the layout')}${n?` <small>(${n} ${tcfPlural(n,TR_EN())})</small>`:''}</button>`;
-  return `<div class="tr-op-open tcf-bar">${go}${ob}</div>`;
+  return `<div class="tr-op-open tcf-bar">${go}${ob}${trWalkHtml()}</div>`;
 }
 // строка под подписью комнаты на плане: черновик — «не подтверждено», пересчёт — «в очереди / считаем · ≈ 0:45», готово — «✓ готово»
 function tcfPlanLine(id){
@@ -3541,6 +3577,8 @@ function drawDoorCtl(){
 
 // ——— вкладки и схема квартиры
 function showTab(which){
+  trTabsSync();
+  if(which==='room'&&trNoInterior())which='plan';   // проба без мебели: «Интерьера» нет, любой вход на него ведёт на «План квартиры»
   const room=which==='room', fav=which==='fav';
   document.getElementById('screen-plan').hidden=which!=='plan';
   document.getElementById('screen-room').hidden=!room;
@@ -3550,7 +3588,7 @@ function showTab(which){
   // Переключатель «Интерьер / План квартиры» — на витрине и на плане, в избранном нет (там своё «← Назад»)
   {const e=document.getElementById('hmMix'); if(e)e.hidden=!room||![...e.children].some(c=>!c.hidden);}
   homeTips(); homeBotShow();
-  {const v=document.getElementById('hmView'); if(v){v.hidden=fav;
+  {const v=document.getElementById('hmView'); if(v){v.hidden=fav||v.querySelectorAll('[data-view]').length<2;   // одна вкладка — переключатель не нужен
     v.querySelectorAll('[data-view]').forEach(b=>{const on=b.dataset.view===which; b.classList.toggle('on',on); b.setAttribute('aria-selected',String(on));});}}
   document.body.classList.toggle('on-fav',fav);   // экран избранного: строка ЖК, кнопки и строка «Избранное» скрыты (CSS)
   syncHash(which);
@@ -3827,7 +3865,7 @@ function flatPlan(){
   if(TRIAL())trSrcPlan(box,svg,TRO_ON);               // агент: его чертёж рядом (T-20261112-52)
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
-  if(TRIAL()){trPlanNotes(box); trPlanInfo(box,R);}
+  if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanInfo(box,R);}
 
 }
 // ЧЕРТЁЖ АГЕНТА РЯДОМ С НАШИМ ПЛАНОМ (T-20261112-52; владелец TG 855, выбор TG 1000 вариант А, TG 1002): «2D-планировка» — загруженный
@@ -3842,6 +3880,38 @@ function trSrcLoad(){
   if(TR_SRC.url||TR_SRC.bad||TR_SRC.busy)return; TR_SRC.busy=true;
   fetch(trSrcUrl()).then(r=>r.ok?r.blob():Promise.reject(r.status)).then(b=>{TR_SRC.url=URL.createObjectURL(b);})
     .catch(()=>{TR_SRC.bad=true;}).finally(()=>{TR_SRC.busy=false; flatPlan();});
+}
+// ЛИСТ НА ВЕСЬ ЭКРАН (T-try-podbiraem, владелец TG 2369): нажатие на 2D-планировку — картинка листа в окне на весь экран. Закрытие: крестик,
+// фон, Esc. Увеличение: щипок двумя пальцами (телефон; `user-scalable=no` — своё), колесо с Ctrl и двойное нажатие; прокрутка — пальцем/колесом.
+function trSrcZoom(){
+  if(!TR_SRC.url||document.getElementById('trSrcZoom'))return;
+  const EN=TR_EN(), bk=document.createElement('div'); bk.id='trSrcZoom'; bk.setAttribute('role','dialog'); bk.setAttribute('aria-modal','true');
+  bk.setAttribute('aria-label',EN?'2D plan':'2D-планировка');
+  bk.style.cssText='position:fixed;inset:0;z-index:9500;background:rgba(30,27,25,.94);display:flex';
+  bk.innerHTML=`<div data-z="sc" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;display:flex;min-width:0;min-height:0">`+
+    `<img data-z="img" alt="${EN?'2D plan':'2D-планировка'}" draggable="false" style="margin:auto;display:block;max-width:100%;max-height:100%;object-fit:contain;background:#fff"></div>`+
+    `<button type="button" data-z="x" aria-label="${EN?'Close':'Закрыть'}" style="position:absolute;top:max(10px,env(safe-area-inset-top));right:12px;width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#292524;font-size:28px;line-height:44px;cursor:pointer;box-shadow:0 1px 6px rgba(0,0,0,.4)">×</button>`;
+  const sc=bk.querySelector('[data-z="sc"]'), im=bk.querySelector('[data-z="img"]'); im.src=TR_SRC.url;
+  let k=1, base=0;                                   // k — во сколько раз крупнее «вписанного»; base — ширина вписанного, пикселей
+  const fit=()=>{const r=sc.getBoundingClientRect(), nw=im.naturalWidth||1, nh=im.naturalHeight||1; base=Math.min(r.width/nw,r.height/nh)*nw;};
+  const apply=(nk,cx,cy)=>{ nk=Math.max(1,Math.min(6,nk)); if(!base)fit(); const r=sc.getBoundingClientRect(), ox=(sc.scrollLeft+cx-r.left)/(im.offsetWidth||1), oy=(sc.scrollTop+cy-r.top)/(im.offsetHeight||1);
+    k=nk; if(k===1){im.style.maxWidth='100%'; im.style.maxHeight='100%'; im.style.width=''; im.style.height='';}
+    else{im.style.maxWidth='none'; im.style.maxHeight='none'; im.style.width=Math.round(base*k)+'px'; im.style.height='auto';}
+    sc.scrollLeft=ox*im.offsetWidth-(cx-r.left); sc.scrollTop=oy*im.offsetHeight-(cy-r.top); };
+  im.onload=fit; if(im.complete)fit();
+  const close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true);}, esc=e=>{if(e.key==='Escape'){e.preventDefault(); e.stopPropagation(); close();}};
+  document.addEventListener('keydown',esc,true);
+  bk.querySelector('[data-z="x"]').onclick=close;
+  bk.addEventListener('click',e=>{ if(e.target===bk||e.target===sc)close(); });                      // фон вокруг картинки
+  im.ondblclick=e=>apply(k>1?1:2.5,e.clientX,e.clientY);
+  sc.addEventListener('wheel',e=>{ if(!e.ctrlKey)return; e.preventDefault(); apply(k*(e.deltaY<0?1.15:1/1.15),e.clientX,e.clientY); },{passive:false});
+  const P=new Map(); let d0=0, k0=1;
+  sc.addEventListener('pointerdown',e=>{P.set(e.pointerId,e); if(P.size===2){const [a,b]=[...P.values()]; d0=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY); k0=k;}});
+  sc.addEventListener('pointermove',e=>{ if(!P.has(e.pointerId))return; P.set(e.pointerId,e);
+    if(P.size===2&&d0>0){const [a,b]=[...P.values()]; apply(k0*Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)/d0,(a.clientX+b.clientX)/2,(a.clientY+b.clientY)/2);} });
+  ['pointerup','pointercancel'].forEach(n=>sc.addEventListener(n,e=>{P.delete(e.pointerId); if(P.size<2)d0=0;}));
+  document.body.appendChild(bk);
+  bk.querySelector('[data-z="x"]').focus();
 }
 function trSrcPlan(box,svg,edit){
   const S=(D.trial||{}).source, TF=(D.plan||{}).trTf||[], EN=TR_EN(), T=(ru,en)=>EN?en:ru;
@@ -3862,11 +3932,13 @@ function trSrcPlan(box,svg,edit){
   const note=S.pdf&&all>used&&used>0?`<p class="tr-src-note">${used===1?T('Показана первая страница из '+all,'Showing the first page of '+all)
     :T(`Показаны первые ${used} страницы из ${all}`,`Showing the first ${used} pages of ${all}`)}</p>`:'';
   const cap=(a,b)=>`<p class="tr-src-cap"><span>${a}</span>${b||''}</p>`;
-  const open=`<a href="${escHtml(trSrcUrl(true))}" target="_blank" rel="noopener">${T('Открыть файл','Open file')}</a>`;
+  // отдельной ссылки на исходный файл нет (владелец TG 2369): нажатие на сам лист — он увеличивается на весь экран (`trSrcZoom`)
+  if(TR_SRC.url){src.style.cursor='zoom-in'; src.setAttribute('tabindex','0'); src.setAttribute('data-tr-zoom','1');
+    src.onclick=trSrcZoom; src.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault(); trSrcZoom();}};}
   const node=svg.parentNode===box?svg:svg.parentNode;   // наш план (в режиме «Окна и двери» — в своей обёртке)
   const col=(cls,html)=>{const d=document.createElement('div'); d.className=cls; d.innerHTML=html; return d;};
   if(!matchMedia('(max-width:700px)').matches){        // компьютер: слева чертёж, справа наш план (в DOM наш первым — `#flatRooms svg`)
-    const two=col('tr-src2',''), our=col('c',cap(T('3D-планировка','3D plan'))), s=col('c s',cap(T('2D-планировка','2D plan'),open));
+    const two=col('tr-src2',''), our=col('c',cap(T('3D-планировка','3D plan'))), s=col('c s',cap(T('2D-планировка','2D plan')));
     box.insertBefore(two,node); our.appendChild(node); s.appendChild(src); s.insertAdjacentHTML('beforeend',note); two.append(our,s); return;
   }
   if(edit)return;                                     // телефон, правка окон и дверей: только наш план
@@ -3878,7 +3950,7 @@ function trSrcPlan(box,svg,edit){
   if(bar)bar.insertBefore(seg,bar.firstChild); else box.insertBefore(seg,node);
   if(TR_SRC.view!=='2d')return;
   node.style.display='none';                          // наш остаётся в DOM (первым) — его ищут по `#flatRooms svg`
-  const one=col('tr-src1',cap('',open)); one.appendChild(src); one.insertAdjacentHTML('beforeend',note); node.after(one);
+  const one=col('tr-src1',''); one.appendChild(src); one.insertAdjacentHTML('beforeend',note); node.after(one);
 }
 // комнаты схемы плана ↔ комнаты реестра квартиры (`homeRooms`) — по id: у схемы id реестра (T-20261022-04; сборка падает, если
 // комнаты схемы в реестре нет — `flat215_demo.apartment_area_check`)
