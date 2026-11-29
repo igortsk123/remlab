@@ -1034,7 +1034,7 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
 
 def ruki_v_result(res: dict, ruki: dict | None) -> dict:
     """Пометки правок человека и сверки С5 — в комнаты `result.json` (`p0-r{j}`, уровень 0) ПОСЛЕ переходника (снимок не трогаем):
-    `rooms[].ruki` {status primeneno|ne_ulozhilos, bylo, pole, tekst} и `rooms[].sverka` {tekst, pometki}; флаги журнала — в `res.flags`."""
+    `rooms[].ruki` {status primeneno|ne_ulozhilos, bylo, pole, tekst, tekst_en} и `rooms[].sverka` {tekst, tekst_en, pometki}; флаги журнала — в `res.flags`."""
     if not ruki:
         return res
     for p in (res.get('panels') or [])[:1]:
@@ -1045,7 +1045,7 @@ def ruki_v_result(res: dict, ruki: dict | None) -> dict:
             j = int(m.group(1))
             if j in ruki['ruki']:
                 k = ruki['ruki'][j]
-                r['ruki'] = {'status': k['status'], 'bylo': k['bylo'], 'pole': k['pole'], 'tekst': k['tekst']}
+                r['ruki'] = {'status': k['status'], 'bylo': k['bylo'], 'pole': k['pole'], 'tekst': k['tekst'], 'tekst_en': k.get('tekst_en')}
             if j in ruki['sverka']:
                 r['sverka'] = ruki['sverka'][j]
     res['flags'] = list(dict.fromkeys(list(res.get('flags') or []) + list(ruki['zh'].get('flagi') or [])))
