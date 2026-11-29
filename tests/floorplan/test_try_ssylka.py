@@ -110,6 +110,10 @@ def test_saved_page_fields_kazan():
     assert (f['floor'], f['floors']) == (7, 10)
     assert f['address'] == 'ул. Габдуллы Кариева, 5, Казань, квартира'
     assert f['rooms_areas']['гостиная'] == 23.0 and f['rooms_areas']['комната'] == 17.1 and f['rooms_areas']['гардеробная'] == 5.6
+    # откуда число (TG 2357): кухня 20 — характеристики карточки, 14,4 — текст описания; таблица ставит описание выше листа, характеристики ниже
+    assert (f['kitchen_area'], f['kitchen_area_description'], f['rooms_areas']['кухня']) == (20.0, 14.4, 14.4)
+    assert f['istochnik'] == {'total_area': 'характеристики', 'kitchen_area': 'характеристики', 'living_area': None, 'rooms_areas': 'описание',
+                              'kitchen_area_description': 'описание'}
     assert (f['plan_w'], f['plan_h']) == (1309, 910) and f['plan_url'].startswith('https://cdn.esoft.digital/') and f['plan_url'].endswith('.jpeg')
     assert f['dlya_llm'].startswith('комнат 3; общая 102 м²; кухня 20 м²')
     ob = r['obyavlenie']

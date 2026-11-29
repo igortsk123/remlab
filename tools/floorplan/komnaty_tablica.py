@@ -7,7 +7,8 @@ TG 1965: безымянная — «Помещение N») + строка «О�
 
 Источники раздельны (ответ 87 ❓3): лист — читатель `labels6-try` по одной картинке; слова человека — сперва кодом `listing.py`, неразобранное —
 моделью ТОЛЬКО по тексту + списку строк листа (`razbor`, ответ 88 ❓1); лист модель разбора не видит, слова человека — читатель листа не видит.
-Приоритет (ответ 88 ❓2): руками > текст человека > план > объявление > посчитано. Победа текста над планом — клетка жёлтая «на плане X» + цитата;
+Приоритет (ответ 88 ❓2; TG 2357): руками > текст человека > описание объявления > план > характеристики объявления > посчитано. Победа текста
+или описания над планом — клетка жёлтая «на плане X» (+ цитата у текста); длина × ширина ≠ площади строки больше чем на 3 % — вся строка жёлтая (TG 2352);
 число, расходящееся с планом в ≥ 3 раза или ровно в 10ⁿ, не побеждает — переспрос строкой под таблицей (без блокировки «Далее»).
 OCR листа (TG 1997) — только подсветка: значение не меняет и не стирает; число «с плана», которого нет в OCR (лист + повороты 90°/270°, TG 1997а),
 — жёлтое `ne_v_ocr`, если его не подтверждает арифметика (длина × ширина = площадь строки; сумма площадей = общая — TG 2000) и лист не «нечёткий»
@@ -45,6 +46,8 @@ ZH_NE_V_OCR = 'ne_v_ocr'           # число листа есть, OCR его 
 ZH_TEKST = 'iz_teksta'             # число — толкование текста человека моделью, лист его не подтверждает — видно цитату (ответ 88 ❓2 п.1)
 ZH_PERESPROS = 'perespros'         # текст расходится с планом в ≥ 3 раза / ровно 10ⁿ — оставлен план, вопрос под таблицей
 ZH_OBSH = 'obshchaya'              # общая площадь — жёлтая всегда (TG 1984)
+ZH_DSH = 'dsh_ne_ploshchad'        # длина × ширина строки не равна её площади (> proverka_dsh_dolya) — вся строка «проверьте» (владелец TG 2352)
+ZH_OPISANIE = 'iz_opisaniya'       # число из описания объявления, листа нет — «проверьте» (владелец TG 2357)
 _NUM = re.compile(r'\d+(?:[.,]\d+)?')
 _NUM_Q = re.compile(r'[\d?]+(?:[.,][\d?]+)?')
 POLYA = ('dlina', 'shirina', 'ploshchad')
@@ -198,25 +201,30 @@ def ocr_stroki(sheet: str | Path, cache: str | Path | None = None, ws_dir: str |
 # ── сведение одной клетки ────────────────────────────────────────────────────────────────────────────────────
 
 def kletka(plan: dict | None, drugie: dict, R: dict, calc: float | None = None, ruki=None, svid: bool = False, nechyotkij: bool = False) -> dict:
-    """Одна клетка. `drugie` — {'person': {'znach','polshaga','citata','primerno','iz': kod|model}|None, 'listing': (знач, полшага)|None};
-    `ruki` — {'stalo': число|None} последней правки руками; `svid` — число листа подтверждено арифметикой; `nechyotkij` — лист нечёткий.
-    Приоритет: руками > текст человека > план > объявление > «?» листа > посчитано > пусто (ответ 88 ❓2)."""
-    k = {'znach': None, 'src': None, 'zhyoltoe': None, 'plan': plan, 'person': None, 'listing': None, 'calc': calc, 's_chem': [],
-         'na_plane': None, 'citata': None, 'perespros': None, 'svidetel': bool(svid)}
-    per, lis = drugie.get('person'), drugie.get('listing')
+    """Одна клетка. `drugie` — {'person': {'znach','polshaga','citata','primerno','iz': kod|model}|None, 'opisanie': (знач, полшага)|None,
+    'listing': (знач, полшага)|None}; `ruki` — {'stalo': число|None} последней правки руками; `svid` — число листа подтверждено арифметикой;
+    `nechyotkij` — лист нечёткий. `opisanie` — число из ТЕКСТА описания объявления, `listing` — характеристики карточки / прочий текст объявления.
+    Приоритет: руками > текст человека > описание объявления > план > характеристики > «?» листа > посчитано > пусто (ответ 88 ❓2; описание выше
+    листа — владелец TG 2357). Описание, расходящееся с планом, встаёт в клетку жёлтым «на плане N»; в ≥ 3 раза / 10ⁿ — скорее чужое число:
+    план остаётся, клетка жёлтая. Характеристики при листе в клетку не идут — только сверка (жёлтое при расхождении, если описание не подтвердило)."""
+    k = {'znach': None, 'src': None, 'zhyoltoe': None, 'plan': plan, 'person': None, 'opisanie': None, 'listing': None, 'calc': calc, 's_chem': [],
+         'na_plane': None, 'citata': None, 'perespros': None, 'svidetel': bool(svid), 'polshaga': None}
+    per, opi, lis = drugie.get('person'), drugie.get('opisanie'), drugie.get('listing')
     if per:
         k['person'], k['citata'] = per['znach'], per.get('citata')
+    if opi:
+        k['opisanie'] = opi[0]
     if lis:
         k['listing'] = lis[0]
     pz = plan['znach'] if plan and plan['znach'] is not None else None
     dol = float(R['dopusk_dolya'])
     if ruki is not None:                            # слово человека в клетке — подтверждено (журнал правок), не жёлтое
-        k['znach'], k['src'] = ruki.get('stalo'), 'ruki'
+        k['znach'], k['src'], k['polshaga'] = ruki.get('stalo'), 'ruki', 0.0
         if pz is not None and (ruki.get('stalo') is None or abs(float(ruki['stalo']) - pz) > 1e-9):
             k['na_plane'] = plan['tekst']
         return k
     if pz is not None:
-        k['znach'], k['src'] = pz, 'plan'
+        k['znach'], k['src'], k['polshaga'] = pz, 'plan', plan['polshaga']
         podtv = False
         if per and not per.get('primerno'):
             if rashoditsya(pz, plan['polshaga'], per['znach'], per['polshaga'], dol):
@@ -225,9 +233,19 @@ def kletka(plan: dict | None, drugie: dict, R: dict, calc: float | None = None, 
                     k['zhyoltoe'], k['perespros'] = ZH_PERESPROS, per['znach']
                 else:
                     k['znach'], k['src'], k['zhyoltoe'], k['na_plane'] = per['znach'], 'person', ZH_RASH, plan['tekst']
+                    k['polshaga'] = per['polshaga']
                 return k
             podtv = True
-        if lis:
+        opi_podtv = False
+        if opi and not podtv:                       # слова человека подтвердили план — описание ниже их, не спорит
+            if rashoditsya(pz, plan['polshaga'], opi[0], opi[1], dol):
+                k['s_chem'].append('opisanie')
+                k['zhyoltoe'] = ZH_RASH
+                if not pereprosit(pz, opi[0], R):
+                    k['znach'], k['src'], k['na_plane'], k['polshaga'] = opi[0], 'opisanie', plan['tekst'], opi[1]
+                return k
+            podtv = opi_podtv = True
+        if lis and not opi_podtv:                   # описание подтвердило план — характеристики (ниже обоих) не красят
             if rashoditsya(pz, plan['polshaga'], lis[0], lis[1], dol):
                 k['s_chem'].append('listing')
                 k['zhyoltoe'] = ZH_RASH
@@ -237,11 +255,13 @@ def kletka(plan: dict | None, drugie: dict, R: dict, calc: float | None = None, 
             k['zhyoltoe'] = ZH_NE_V_OCR
         return k
     if per:
-        k['znach'], k['src'] = per['znach'], 'person'
+        k['znach'], k['src'], k['polshaga'] = per['znach'], 'person', per['polshaga']
         if per.get('iz') == 'model' or per.get('primerno'):
             k['zhyoltoe'] = ZH_TEKST
+    elif opi:                                       # листа нет — число описания, жёлтое «из описания объявления» (TG 2357: число описания в клетке — жёлтое)
+        k['znach'], k['src'], k['polshaga'], k['zhyoltoe'] = opi[0], 'opisanie', opi[1], ZH_OPISANIE
     elif lis:
-        k['znach'], k['src'] = lis[0], 'listing'
+        k['znach'], k['src'], k['polshaga'] = lis[0], 'listing', lis[1]
     elif plan:
         k['znach'], k['zhyoltoe'] = '?', ZH_NECH
     elif calc is not None:
@@ -249,6 +269,67 @@ def kletka(plan: dict | None, drugie: dict, R: dict, calc: float | None = None, 
     else:
         k['zhyoltoe'] = ZH_NET
     return k
+
+
+def _chislo_kletki(k: dict) -> float | None:
+    v = k.get('znach')
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def dsh_ne_ploshchad(cells: dict, R: dict) -> bool:
+    """Правило строки (владелец TG 2352: «умножай длину на ширину; не сходится с площадью — подсвечивать всё жёлтым»): у строки есть длина, ширина
+    и площадь (любой источник, кроме «посчитано» нами) и |Д×Ш − S| > max(proverka_dsh_dolya × S, полшага округления: Д·½ш + Ш·½д + ½S).
+    Не «расхождение двух источников» (dopusk_dolya, 5 %) и не свидетель OCR (svidetel_dopusk_dolya, 0 — только снимает ne_v_ocr): своя доля, 3 %."""
+    dolya = R.get('proverka_dsh_dolya')
+    if dolya is None:
+        return False
+    d, s, p = (cells.get(x) or {} for x in POLYA)
+    if any(k.get('src') in (None, 'calc') or _chislo_kletki(k) is None for k in (d, s, p)):
+        return False
+    dz, sz, pz = _chislo_kletki(d), _chislo_kletki(s), _chislo_kletki(p)
+    pd, ps, pp = (float(k.get('polshaga') or 0.0) for k in (d, s, p))
+    return abs(dz * sz - pz) > max(float(dolya) * pz, dz * ps + sz * pd + pp) + 1e-9
+
+
+def dsh_pokrasit(cells: dict, R: dict) -> bool:
+    """Длина × ширина ≠ площади → все три клетки строки жёлтые `ZH_DSH`; клетка, уже жёлтая по своей причине, её сохраняет (она точнее), клетка
+    «руками» — нет (слово человека подтверждено журналом правок). → сработало ли правило (признак строки `dsh_ne_ploshchad`)."""
+    if not dsh_ne_ploshchad(cells, R):
+        return False
+    for x in POLYA:
+        k = cells[x]
+        if k.get('src') != 'ruki' and not k.get('zhyoltoe'):
+            k['zhyoltoe'] = ZH_DSH
+    return True
+
+
+_SS = None
+
+
+def _s_sajta():
+    """`etazhi/s_sajta.py` (метка части «описание» в тексте объявления с сайта — один источник, его правила) — по пути файла, под своим именем,
+    как `_imya_plana`: в `sys.modules['s_sajta']` не попадает. Не загрузился — None (весь текст объявления — характеристики, как было)."""
+    global _SS
+    if _SS is None:
+        try:
+            import importlib.util
+            sp = importlib.util.spec_from_file_location('komnaty_s_sajta', HERE / 'etazhi' / 's_sajta.py')
+            _SS = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(_SS)
+        except Exception:  # noqa: BLE001
+            _SS = False
+    return _SS or None
+
+
+def chasti_obyavleniya(listing_text: str) -> tuple[str, str]:
+    """Текст объявления → (характеристики, описание) по метке `s_sajta` (TG 2357). Нет метки / модуля — (весь текст, '')."""
+    ss = _s_sajta()
+    if not ss or not (listing_text or '').strip():
+        return listing_text or '', ''
+    try:
+        return ss.chasti(listing_text)
+    except Exception:  # noqa: BLE001 — нет правил s_sajta: как было
+        return listing_text or '', ''
 
 
 # ── стороны листа ────────────────────────────────────────────────────────────────────────────────────────────
@@ -714,11 +795,14 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
     # со словами человека/объявления КОДОМ сопоставляются только комнаты с названием на листе («Помещение N» — наше слово, его в тексте нет)
     named = [i for i, r in enumerate(rooms) if _imya(r)]
     tipy_n = [rooms[i].get('type') for i in named]
+    har_text, opi_text = chasti_obyavleniya(listing_text)          # объявление с сайта: характеристики (ниже листа) и описание (выше листа), TG 2357
     per_n = _tekst_stroki([_imya_sopost(rooms[i]) for i in named], person_text, tipy_n, R)
-    lis_n = _tekst_stroki([_imya_sopost(rooms[i]) for i in named], listing_text, tipy_n, R)
+    lis_n = _tekst_stroki([_imya_sopost(rooms[i]) for i in named], har_text, tipy_n, R)
+    opi_n = _tekst_stroki([_imya_sopost(rooms[i]) for i in named], opi_text, tipy_n, R)
     pusto = {'dims': None, 'area': None, 'raw': None}
     per = [per_n[named.index(i)] if i in named else pusto for i in range(len(rooms))]
     lis = [lis_n[named.index(i)] if i in named else pusto for i in range(len(rooms))]
+    opi = [opi_n[named.index(i)] if i in named else pusto for i in range(len(rooms))]
     pp = person_parsed or {}
     per_m = [{} for _ in rooms]
     pereprosy, novye, otlozheno, imya_iz_slov = [], [], [], set()
@@ -789,6 +873,8 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
             pk = _per_kod(per[i], j, pole) or per_m[i].get(pole)
             if pk:
                 dr['person'] = pk
+            if opi[i]['dims']:
+                dr['opisanie'] = (opi[i]['dims'][j], opi[i]['dims'][2 + j])
             if lis[i]['dims']:
                 dr['listing'] = (lis[i]['dims'][j], lis[i]['dims'][2 + j])
             cells[pole] = kletka(pv, dr, R, ruki=ruki.get((i, pole)), svid=(i, pole) in svid, nechyotkij=nechyotkij)
@@ -798,19 +884,24 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
         pk = _per_kod(per[i], None, 'ploshchad') or per_m[i].get('ploshchad')
         if pk:
             dr['person'] = pk
+        if opi[i]['area']:
+            dr['opisanie'] = opi[i]['area'][:2]
         if lis[i]['area']:
             dr['listing'] = lis[i]['area'][:2]
         cells['ploshchad'] = kletka(ap, dr, R, calc, ruki=ruki.get((i, 'ploshchad')), svid=(i, 'ploshchad') in svid, nechyotkij=nechyotkij)
+        dsh = dsh_pokrasit(cells, R)                 # длина × ширина ≠ площади → вся строка жёлтая (TG 2352)
         name_ocr = all(w in O['tekst'] for w in re.findall(r'[а-яa-z]{3,}', _imya(r).lower().replace('ё', 'е'))) if O['tekst'] else False      # слова С ЛИСТА, не наше «Комната»
         stroki.append({'nomer': i, 'nazvanie': names[i], 'imya_na_liste': bool(_imya(r)), 'imya_iz_slov': i in imya_iz_slov, 'iz_teksta': False,
                        'tip': r.get('type'), 'pt': r.get('pt'),
-                       'ulica': uli[i], 'imya_v_ocr': name_ocr if _imya(r) else None, 'para': para, **cells})
+                       'ulica': uli[i], 'imya_v_ocr': name_ocr if _imya(r) else None, 'para': para, 'dsh_ne_ploshchad': dsh, **cells})
     for it in novye:                                 # помещение из текста, которого нет среди строк листа — новой строкой, жёлтой с цитатой
         i = len(stroki)
         pm = _per_model(it)
         cells = {pole: kletka(None, {'person': pm[pole]} if pole in pm else {}, R, ruki=ruki.get((i, pole))) for pole in POLYA}
+        dsh = dsh_pokrasit(cells, R)
         stroki.append({'nomer': i, 'nazvanie': it.get('nazvanie') or (R.get('bez_nazvaniya') or 'Помещение %d') % (i + 1), 'imya_na_liste': False,
-                       'iz_teksta': True, 'tip': None, 'pt': None, 'ulica': ulica(it.get('nazvanie'), None, R), 'imya_v_ocr': None, 'para': False, **cells})
+                       'iz_teksta': True, 'tip': None, 'pt': None, 'ulica': ulica(it.get('nazvanie'), None, R), 'imya_v_ocr': None, 'para': False,
+                       'dsh_ne_ploshchad': dsh, **cells})
 
     # 4) общая площадь: лист / человек (код, затем модель; «с балконом» — не берём) / объявление; всегда жёлтая
     dr = {}
@@ -824,7 +915,7 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
             dr['person'] = {'znach': z['znach'], 'polshaga': polshaga(z['dec']), 'citata': mo.get('citata'), 'primerno': mo.get('primerno'), 'iz': 'model'}
     elif mo and mo.get('s_balkonom'):
         pereprosy.append({'vid': 's_balkonom', 'znach': (_znach_teksta(mo.get('znach')) or {}).get('znach'), 'citata': mo.get('citata')})
-    la = _obshchaya_tekst(listing_text)
+    la = _obshchaya_tekst(har_text)                  # общая — из характеристик; общую из описания часть «описание» не несёт (s_sajta.opisanie — помещения)
     if la:
         dr['listing'] = la[:2]
     ko = kletka(tp, dr, R, ruki=ruki.get(('obshchaya', 'ploshchad')), svid=('obshchaya', 'ploshchad') in svid, nechyotkij=nechyotkij)
@@ -885,9 +976,10 @@ def tekst_perespros(p: dict, stroki: list, R: dict) -> str:
 
 def schet(stroki: list, obsh: dict) -> dict:
     """Счёт величин таблицы: откуда, сколько жёлтых по видам; мерка OCR: «с плана, но не в OCR», «нашёл только поворот», «подтвердила арифметика»."""
-    c = {'velichin': 0, 'plan': 0, 'person': 0, 'listing': 0, 'calc': 0, 'ruki': 0, 'zhyoltyh': 0,
-         'plan_prochitano': 0, 'plan_ne_v_ocr': 0, 'plan_povorot': 0, 'plan_svidetel': 0, 'plan_tolko_cifry': 0, 'plan_vopros': 0}
-    for z in (ZH_NET, ZH_NECH, ZH_RASH, ZH_NE_V_OCR, ZH_TEKST, ZH_PERESPROS, ZH_OBSH):
+    c = {'velichin': 0, 'plan': 0, 'person': 0, 'opisanie': 0, 'listing': 0, 'calc': 0, 'ruki': 0, 'zhyoltyh': 0,
+         'plan_prochitano': 0, 'plan_ne_v_ocr': 0, 'plan_povorot': 0, 'plan_svidetel': 0, 'plan_tolko_cifry': 0, 'plan_vopros': 0,
+         'dsh_strok': sum(1 for r in stroki if r.get('dsh_ne_ploshchad'))}
+    for z in (ZH_NET, ZH_NECH, ZH_RASH, ZH_NE_V_OCR, ZH_TEKST, ZH_PERESPROS, ZH_OBSH, ZH_DSH, ZH_OPISANIE):
         c[z] = 0
     cells = [r[p] for r in stroki for p in POLYA] + [obsh['ploshchad']]
     for k in cells:

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TrialKomnatyDoc } from "@/contracts/trial";
-import { buildPravki, initialValues, readNum, showNum } from "@/lib/trial/komnaty-form";
+import { buildPravki, initialValues, readNum, showNum, whyItems } from "@/lib/trial/komnaty-form";
 import { scrubParams, scrubText } from "@/lib/trial/trace-scrub";
 
 // Экран Э2 (план try-skvoznoy-02, С1): числа клеток, журнал правок «было → стало» для «Далее»; вырезка ключей в записи шагов.
@@ -24,6 +24,17 @@ describe("таблица комнат: числа", () => {
     expect(readNum("12.25")).toBe(12.25);
     expect(readNum("")).toBeNull();
     for (const bad of ["abc", "0", "-2", "10001", "3,5,1", "1e3"]) expect(readNum(bad)).toBe("bad");
+  });
+  it("пометки строки: одна причина у нескольких клеток (длина × ширина ≠ площади, TG 2352) — один раз без столбца; разные — со столбцом", () => {
+    const y = (why: string | null, yellow = true) => ({ yellow, why });
+    const dsh = "длина × ширина ≠ площади — проверьте";
+    expect(whyItems([["Длина", y(dsh)], ["Ширина", y(dsh)], ["Площадь", y(dsh)]])).toEqual([dsh]);
+    expect(whyItems([["Длина", y(dsh)], ["Ширина", y(dsh)], ["Площадь", y("на плане 13,1 — проверьте")]]))
+      .toEqual([dsh, "Площадь: на плане 13,1 — проверьте"]);
+    expect(whyItems([["Длина", y("проверьте эту цифру по плану")], ["Ширина", y(null, false)], ["Площадь", y("x", false)]]))
+      .toEqual(["Длина: проверьте эту цифру по плану"]);
+    expect(whyItems([["Общая площадь", y("по ней считаем масштаб — проверьте")]])).toEqual(["по ней считаем масштаб — проверьте"]);
+    expect(whyItems([["Длина", y(null, false)]])).toEqual([]);
   });
 });
 

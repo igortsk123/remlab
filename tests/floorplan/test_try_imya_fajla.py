@@ -72,9 +72,11 @@ def test_naideno_primer_vladelca(R):
 def test_pustye_polya_ne_pishutsya_komnaty_bez_povtorov(R):
     t = s_sajta.dlya_teksta('https://krasnodar.etagi.com/realty/12862402/', R)['tekst']
     assert 'Жилая площадь 27,8 м²' in t and 'Кухня 19,6 м²' in t and 'Общая площадь 61,3 м²' in t
-    assert t.split('Комнаты:\n')[1].split('\n') == ['Прихожая 9,2 м²', 'Спальня 1 15,2 м²', 'Спальня 2 12,6 м²']   # кухня — полем, без повтора
+    har, opis = s_sajta.chasti(t, R)                                     # room_areas — текст страницы: часть «описание», с кухней-гостиной (TG 2357)
+    assert opis.split('\n') == ['Прихожая 9,2 м²', 'Кухня-гостиная 19,6 м²', 'Спальня 1 15,2 м²', 'Спальня 2 12,6 м²']
+    assert 'Кухня 19,6 м²' in har and 'Прихожая' not in har
     one = s_sajta.dlya_teksta(VORONEZH, R)['tekst']
-    assert 'Жилая' not in one and 'Комнаты:' not in one and 'None' not in one                       # жилой и комнат нет — строк нет
+    assert 'Жилая' not in one and R['slova']['opisanie'] not in one and 'None' not in one        # жилой и описания нет — строк нет
 
 
 def test_ne_naideno_i_ne_ssylka_etazhej(R):
@@ -85,6 +87,42 @@ def test_ne_naideno_i_ne_ssylka_etazhej(R):
         assert s_sajta.dlya_teksta(t, R) is None, t
     # первая НАЙДЕННАЯ ссылка: ненайденная раньше по тексту не мешает
     assert s_sajta.dlya_teksta(f'https://voronezh.etagi.com/realty/1234567/ и {VORONEZH}', R)['nomer'] == '9786631'
+
+
+KAZAN = 'https://kazan.etagi.com/realty/14434035/'
+KAZAN_STR = (Path(__file__).resolve().parent / 'data' / 'etagi' / 'kazan-14434035.html.gz')   # та же страница, что в test_try_ssylka (без ФИО и телефона)
+
+
+@pytest.fixture
+def R_kazan(tmp_path, monkeypatch, R):
+    """index.csv + сохранённая сбором страница `_raw/kazan-14434035.html.gz`: в характеристиках кухня 20, в описании «Кухня — 14,4 м²»."""
+    d = tmp_path / 'sbor' / 'ru-plans-test'
+    with open(d / 'index.csv', 'a', encoding='utf-8', newline='') as f:
+        csv.DictWriter(f, fieldnames=POLYA).writerow({**{k: '' for k in POLYA}, 'city': 'kazan', 'id': '14434035', 'url': KAZAN, 'rooms': '3',
+                                                       'square_total': '102', 'square_kitchen': '20'})
+    (d / '_raw').mkdir()
+    (d / '_raw' / 'kazan-14434035.html.gz').write_bytes(KAZAN_STR.read_bytes())
+    return R
+
+
+def test_opisanie_so_stranicy_otdelno_ot_harakteristik(R_kazan):
+    got = s_sajta.dlya_teksta(KAZAN, R_kazan)
+    har, opis = s_sajta.chasti(got['tekst'], R_kazan)
+    assert 'Кухня 20 м²' in har and 'Кухня 14,4 м²' not in har                                # характеристики: кухня 20
+    assert 'Кухня 14,4 м²' in opis.split('\n') and 'Гостиная 23 м²' in opis.split('\n')       # описание: «Кухня — 14,4 м²», «Гостиная — 23 м²»
+    assert got['sajt']['kitchen'] == 20.0 and {'name': 'Кухня', 'v': 14.4} in got['sajt']['opisanie']
+    assert s_sajta.chasti('Кухня 9 м²', R_kazan) == ('Кухня 9 м²', '')                         # без метки — всё характеристики (слова человека)
+
+
+def test_tablica_opisanie_vyshe_lista_harakteristiki_nizhe(tmp_path, R_kazan, bez_modeli):
+    sajt = s_sajta.dlya_teksta(KAZAN, R_kazan)['tekst']
+    l5 = {'rooms': [_room('Кухня', '10')], 'dims': [], 'totals': []}
+    k = te.komnaty_step(_ctx(tmp_path, KAZAN, sajt), l5, lambda c: None)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe'], k['na_plane']) == (14.4, 'opisanie', KT.ZH_RASH, '10')   # описание 14,4 > лист 10, «на плане 10»
+    l5 = {'rooms': [_room('Кухня', '14,4')], 'dims': [], 'totals': []}
+    k = te.komnaty_step(_ctx(tmp_path, KAZAN, sajt), l5, lambda c: None)['stroki'][0]['ploshchad']
+    assert (k['znach'], k['src'], k['zhyoltoe']) == (14.4, 'plan', None)               # описание подтвердило лист — 20 характеристик не красит
+    assert bez_modeli == []
 
 
 def test_bez_ssylok(R):
