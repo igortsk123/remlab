@@ -528,7 +528,7 @@ def room_ratios(plan, rooms, k, labels_own, T):
         ref = rooms[j]['area'] if rooms[j]['area'] is not None else ia[j]
         lb = min(vs, key=lambda t: abs(t[2] - ref))
         if lb[2] > 0:
-            out.append({'j': j, 'имя': rooms[j]['name'], 'цифра': lb[2], 'а': ia[j] / lb[2]})
+            out.append({'j': j, 'имя': rooms[j]['name'], 'цифра': lb[2], 'а': ia[j] / lb[2], 'тип': getattr(lb, 'typ', None)})      # тип — от читателя подписей (ru_eval.Lab), шаг Б
     return out
 
 

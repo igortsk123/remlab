@@ -184,13 +184,26 @@ def _declared_frame(d):
     return None if f is None else str(f)
 
 
+class Lab(tuple):
+    """Подпись листа: обычный кортеж (x, y, площадь) — распаковка, сравнение и индексы как раньше; тип помещения от читателя подписей (поле `type` labels4/labels5:
+    balcony, wardrobe, hall …) — атрибутом .typ (None — читатель тип не дал). Отладка 174 шаг Б (OZHIDANIE-shag-B-p10): тип идёт к сторожу тем же путём, что цифра, без нового чтения."""
+
+    def __new__(cls, x, y, a, typ=None):
+        o = super().__new__(cls, (x, y, a))
+        o.typ = typ
+        return o
+
+    def __getnewargs__(self):
+        return (self[0], self[1], self[2], self.typ)
+
+
 def _labels_of(d, frame=None, wh=None, sid=None):
-    """[(x, y, площадь)] из подписей. frame=None — как раньше (без пересчёта). frame='grid1000' — x·W/1000, y·H/1000 по размеру листа wh=(W, H); поле `frame` в самих подписях главнее
+    """[(x, y, площадь)] из подписей (кортежи Lab: тип читателя — .typ). frame=None — как раньше (без пересчёта). frame='grid1000' — x·W/1000, y·H/1000 по размеру листа wh=(W, H); поле `frame` в самих подписях главнее
     (px — не пересчитывать). Не сетка (pt вне 0…1000), неизвестное поле frame или нет размера листа — ОТКАЗ: возвращает None и пишет причину в LAST_REFUSAL[sid]."""
     out = []
     for r in d.get('rooms', []):
         if r.get('area_m2') is not None and r.get('pt'):
-            out.append((float(r['pt'][0]), float(r['pt'][1]), float(r['area_m2'])))
+            out.append(Lab(float(r['pt'][0]), float(r['pt'][1]), float(r['area_m2']), r.get('type')))
     if frame is None:
         return out
     decl = _declared_frame(d)
@@ -209,7 +222,7 @@ def _labels_of(d, frame=None, wh=None, sid=None):
         elif not wh:
             why = 'нет размера листа (картинка листа не найдена) — сетку в пиксели не перевести'
         else:
-            return [(x * wh[0] / GRID, y * wh[1] / GRID, a) for (x, y, a) in out]
+            return [Lab(lb[0] * wh[0] / GRID, lb[1] * wh[1] / GRID, lb[2], lb.typ) for lb in out]
     LAST_REFUSAL[sid] = why
     sys.stderr.write('РАМКА ПОДПИСЕЙ — отказ (%s): %s\n' % (sid, why))
     return None
