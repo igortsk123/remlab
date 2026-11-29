@@ -8,12 +8,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import l from "@/components/trial/landing.module.css";
 import { SheetZoom } from "@/components/trial/SheetZoom";
+import { StepBox } from "@/components/trial/StepTools";
 import u from "@/components/trial/uluchsh.module.css";
 import { ULUCHSH_COMMENT_MAX, type TrialUluchshView } from "@/contracts/trial-uluchsh";
 import type { TrialLang } from "@/lib/trial/i18n";
 import { okOwnerKey } from "@/lib/trial/owner-check";
 import { ULUCHSH_POLL_MS, bannerText, uluchshWords } from "@/lib/trial/uluchsh";
-import { ZADANIE_MD5, zadanieText } from "@/lib/trial/uluchsh-zadanie";
+import { ZADANIE_MD5, ZADANIE_VERSIYA, zadanieText } from "@/lib/trial/uluchsh-zadanie";
 
 const api = (id: string, o: string, tail = "") => `/api/trial/${encodeURIComponent(id)}/uluchsh${tail}?o=${encodeURIComponent(o)}`;
 
@@ -50,11 +51,22 @@ export function UluchshatelBanner({ id, lang }: { id: string; lang: TrialLang })
   });
   const [view, sec, reload] = useUluchsh(id, o);
   const [open, setOpen] = useState(false);
+  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
+  const canLook = view?.state === "ok" || view?.state === "fail";
+  useEffect(() => {                                    // размер листа — для текста задания (`{W}×{H}`); картинку браузер кладёт в кэш для окна
+    if (!o || !canLook) return;
+    const img = new Image();
+    img.onload = () => setDims({ w: img.naturalWidth, h: img.naturalHeight });
+    img.src = `/api/trial/${encodeURIComponent(id)}/sheet?o=${encodeURIComponent(o)}`;
+  }, [id, o, canLook]);
   if (!o || !view) return null;
   const text = bannerText(view.state, view.why, sec, lang);
   if (!text) return null;
   const w = uluchshWords(lang);
-  const canLook = view.state === "ok" || view.state === "fail";
+  const sendComment = async (comment: string) => {
+    const res = await fetch(api(id, o), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment }) });
+    return res.ok;
+  };
   return (
     <>
       <div className={u.banner} role="status" data-state={view.state} data-testid="uluchsh-banner">
@@ -65,6 +77,8 @@ export function UluchshatelBanner({ id, lang }: { id: string; lang: TrialLang })
           </button>
         ) : null}
       </div>
+      {/* кнопки шага («Задание» / «Комментарий» / «Сохранить») — как у Gemini и Opus; результат улучшателя есть (ok / fail) — иначе кнопок нет */}
+      {canLook ? <StepBox shag="uluchshatel" title="Улучшатель плохих фото" head={`Задание улучшателю — версия ${ZADANIE_VERSIYA} (md5 ${ZADANIE_MD5.slice(0, 8)}):`} text={zadanieText(dims?.w ?? null, dims?.h ?? null)} send={sendComment} /> : null}
       {open ? <UluchshatelModal id={id} o={o} lang={lang} view={view} onClose={() => { setOpen(false); reload(); }} /> : null}
     </>
   );

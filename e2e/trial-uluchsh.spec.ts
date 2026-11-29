@@ -90,6 +90,7 @@ test("плашка «идёт» → «готово» → окно исходно
   await expect(banner).toContainText(`${W.bad} — ${W.wait} · ${W.going} 0:`);
   await expect(banner).toContainText(W.usual);
   await expect(banner.getByTestId("uluchsh-look")).toHaveCount(0);
+  await expect(page.getByTestId("step-uluchshatel")).toHaveCount(0);                // результата ещё нет — кнопок шага нет
   await page.evaluate(() => window.scrollTo(0, 0));
   await snap(page, "e2-uluchsh-idet");
 
@@ -169,6 +170,16 @@ test("«не вышло» — причина словами; без ключа �
   const banner = page.getByTestId("uluchsh-banner");
   await expect(banner).toContainText(`${W.fail}: ${W.why.chertezh} — ${W.failTail}`, { timeout: 15_000 });
   await snap(page, "e2-uluchsh-ne-vyshlo");
+  const step = page.getByTestId("step-uluchshatel");                               // результат есть (пусть «не вышло») — на Э2 кнопки шага: Задание / Комментарий / Сохранить
+  await expect(step).toBeVisible();
+  await step.getByTestId("step-uluchshatel-task").click();
+  await expect(step.getByTestId("step-uluchshatel-task-text")).toContainText("версия A9c (md5 432cce77)");
+  await expect(step.getByTestId("step-uluchshatel-task-text")).toContainText("viewBox=");
+  await snap(page, "e2-knopki-uluchshatel");
+  await step.getByTestId("step-uluchshatel-comment").fill("Схема не прошла — стены съехали");
+  await step.getByTestId("step-uluchshatel-save").click();
+  await expect(step.getByTestId("step-uluchshatel-msg")).toHaveText("Сохранено");
+  expect((await pg`select mark, reader, comment from trial_owner_marks where job_id = ${id}`)[0]).toMatchObject({ mark: "learn", reader: "uluchshatel", comment: "Схема не прошла — стены съехали" });
 
   const guest = await (await browser.newContext()).newPage();
   await guest.goto(`${BASE}/try/${id}?k=${k}&lang=ru`);

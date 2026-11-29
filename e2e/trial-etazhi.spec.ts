@@ -138,7 +138,7 @@ test("ход: в очереди → читается → проверяется 
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   // «Комментарий для обучения» → отметка learn → снова загрузка с тем же ключом владельца
-  await page.getByLabel("Комментарий для обучения").fill("На кухне два окна, а прочитано одно");
+  await page.getByLabel("Общий комментарий").fill("На кухне два окна, а прочитано одно");
   await page.getByTestId("learn-send").click();
   await page.waitForURL(new RegExp(`/try\\?lang=ru&o=${OWN}$`), { timeout: 15_000 });
   await expect(page.locator('input[type="file"]')).toHaveCount(1);
@@ -158,14 +158,14 @@ test("на правку: правила сторожа бытовыми слов
   await page.getByTestId("learn-send").click();                    // пусто — не уходит, страница на месте
   await expect(page.getByTestId("owner-check").getByRole("alert")).toContainText("Напишите, что прочитано не так");
   expect(await mark(id)).toHaveLength(0);
-  await page.getByLabel("Комментарий для обучения").fill("Кладовая слита с коридором");
+  await page.getByLabel("Общий комментарий").fill("Кладовая слита с коридором");
   await snap(page, "b-na-pravku");
   await page.getByTestId("learn-send").click();
   await page.waitForURL(new RegExp(`/try\\?lang=ru&o=${OWN}$`), { timeout: 15_000 });
   expect((await mark(id)).map((m) => [m.mark, m.comment])).toEqual([["learn", "Кладовая слита с коридором"]]);
   await putPlan(request, id);                                       // план не прошёл проверку — 3D всё равно есть, с пометкой (TG 2037)
   await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);       // вернулся — видно, что ушло
-  await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: комментарий для обучения — «Кладовая слита с коридором»");
+  await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: общий комментарий — «Кладовая слита с коридором»");
   await expect(page.getByTestId("check-3d")).toBeVisible();
   await expect(page.getByTestId("check-3d-maybe")).toHaveText(/^Возможно неверно: /);
 });

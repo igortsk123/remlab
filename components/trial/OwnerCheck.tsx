@@ -3,7 +3,7 @@
 // Страница итога владельца `/try/<id>/check?o=…` (T-try-etazhi-1, ADR-0498; Э4 плана try-skvoznoy-02, срез С1, макет E4-A — владелец TG 2032/2034):
 // строка итога бытовыми словами (прочитано / что сказал сторож / номер записи), лист человека крупно (нажать — на весь экран с увеличением и «где я»),
 // справа — как было: тур и, если есть план Этажей, «Посмотреть в 3D» (Planwalk). Пометка «размер не сходится», строка «пока нет».
-// Внизу «Комментарий для обучения» → отметка `learn` (журнал владельца, `tools/floorplan/owner_marks.py`) → снова загрузка (Э1) с тем же ключом.
+// Внизу «Общий комментарий» (раньше «Комментарий для обучения») → отметка `learn` (журнал владельца, `tools/floorplan/owner_marks.py`) → снова загрузка (Э1) с тем же ключом.
 // Ключ владельца `o` — из адреса; сервер сверяет его на каждом запросе (без него — 404).
 // С4 (T-try-S4; макет remlab-logs/try-s4-maket, поправки владельца): слева «Исходная планировка», справа «3D план» — наш план с правкой окон и
 // дверей (`PlanEdit2D`); оба рисунка в одной рамке и одном масштабе (рамка панели на листе `sheet`; нет её или лист другой формы — «масштаб
@@ -244,7 +244,7 @@ export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | nu
 
       <div className={`${l.card} ${c.box} ${c.mark}`}>
         <h2>{MARK_LABEL.learn}</h2>
-        <textarea value={comment} maxLength={2000} onChange={(ev) => setComment(ev.target.value)} aria-label="Комментарий для обучения"
+        <textarea value={comment} maxLength={2000} onChange={(ev) => setComment(ev.target.value)} aria-label="Общий комментарий"
           placeholder="Что прочитано не так? Например: на кухне два окна" data-testid="learn-comment" />
         <div className={c.sendRow}>
           <button className={`${l.btn} ${l.btnPrimary}`} type="button" disabled={busy} onClick={() => void send()} data-testid="learn-send">Отправить</button>

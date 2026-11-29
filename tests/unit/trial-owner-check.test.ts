@@ -153,12 +153,12 @@ describe("страница итога Э4 (С1): строка итога, пом
     expect(startHref(OWN)).toBe(`/try?lang=ru&o=${OWN}`);
   });
   it("learn: подпись, без комментария — отказ; прежние виды — как были", () => {
-    expect(MARK_LABEL.learn).toBe("Комментарий для обучения");
+    expect(MARK_LABEL.learn).toBe("Общий комментарий");
     expect(trialMarkIn.safeParse({ mark: "learn", comment: "  " }).success).toBe(false);
     expect(trialMarkIn.safeParse({ mark: "learn", comment: "два окна" }).success).toBe(true);
     expect(trialMarkIn.safeParse({ mark: "build" }).success).toBe(true);
     const m = { id: 1, jobId: "j", mark: "learn", comment: "два окна", createdAt: T0, sheetSha: "s", reader: "etazhi", snapshot: null, snapshotSha: null, verdict: null, rules: [] } as TrialMarkRow;
-    expect(savedLine(m)).toContain("комментарий для обучения");
+    expect(savedLine(m)).toContain("общий комментарий");
   });
   it("план от воркера: только plan.v1 с этажами и стенами", () => {
     const plan = { version: 1, levels: [{ id: "L1", walls: [{ a: [0, 0], b: [1, 0] }], extra: 1 }], meta: { x: 1 } };

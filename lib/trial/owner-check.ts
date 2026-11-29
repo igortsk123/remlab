@@ -112,7 +112,7 @@ export function scaleSentence(scale: FloorplanResult["scale"]): { ok: boolean; t
   return { ok: false, text: "Масштаб не подтверждён: на листе и в объявлении нет общей площади. Размеры в метрах не показываем — только лист рядом с ответом." };
 }
 
-export const MARK_LABEL = { build: "Можно строить", fix: "Нужна правка", learn: "Комментарий для обучения" } as const;
+export const MARK_LABEL = { build: "Можно строить", fix: "Нужна правка", learn: "Общий комментарий" } as const;
 
 const DAY = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/London", day: "numeric", month: "long" });
 const CLOCK = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
