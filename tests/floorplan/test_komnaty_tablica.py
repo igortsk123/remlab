@@ -447,8 +447,9 @@ def test_pravila_s_why_i_bez_id_listov():
     for k in R:
         if not k.startswith('_'):
             assert any(w.startswith('_why') for w in R), k
-    for k in ('proverka_ocr', 'ocr_povoroty', 'nechyotkij_dolya', 'svidetel_arifmetika', 'perespros_razy', 'summa_bolshe_obshchey_dolya', 'razbor_model'):
+    for k in ('proverka_ocr', 'ocr_povoroty', 'nechyotkij_dolya', 'svidetel_arifmetika', 'perespros_razy', 'summa_bolshe_obshchey_dolya', 'razbor_model', 'imya_po_ploshchadi_dolya'):
         assert k in R, k
+    assert R['imya_po_ploshchadi_dolya'] == 0.1 and 'TG 2176' in R['_why_imya_po_ploshchadi']        # число — из правил, с «откуда»
     assert R['proverka_ocr'] is True and R['ocr_povoroty'] == [0, 90, 270]
     src = (ROOT / 'tools' / 'floorplan' / 'komnaty_tablica.py').read_text(encoding='utf-8')
     assert not re.search(r'\b[a-z]+-\d{6,}\b', src), 'id листа в коде'

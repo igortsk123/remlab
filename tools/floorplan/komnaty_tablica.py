@@ -682,7 +682,7 @@ def komnata_po_ploshchadi(it: dict, ploshchadi: list, names: list, zanyato: set,
         return None
     if any(kind & vidy(n) for n in names):                  # такая комната на листе уже есть (по имени) — фраза о ней, вторую «кухню» не заводим
         return None
-    dol = float(R.get('imya_po_ploshchadi_dolya') or 0.10)
+    dol = float(R['imya_po_ploshchadi_dolya'])
     hit = []
     for i, a in enumerate(ploshchadi):
         v = a.get('znach') if isinstance(a, dict) else None
