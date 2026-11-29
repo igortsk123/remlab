@@ -551,7 +551,8 @@ def _p7g_ref(rr):
 def f7g(plan, rooms, k, labels_own, T):
     """T-98/19 (директор, владелец TG 3494 «цифра вернее рисунка»): П7 теперь по ГЕОМЕТРИИ ответа, а не по заявленной площади (она подгонялась и скрывала «раздуть ×1,25»).
     Комната с цифрой на листе: q = (а) / медиана (а) ДРУГИХ комнат листа (leave-one-out; < 3 комнат — общая медиана); q вне полосы p7g.band → звонок.
-    Малые (< min_label_m2) и балконы по имени — не считаются (q для них — справочно). → (ok|None, причина, детали: rr, qmap {j: q}, вне, проверено)"""
+    Малые (< min_label_m2) и балконы по имени — не считаются (q для них — справочно). → (ok|None, причина, детали: rr, qmap {j: q}, вне, проверено)
+    Отладка 174 шаг Г (p7g.g_own_ratio / g_contour_small / g_open_pair): из вне полосы звонят только те, кого не объясняют нормировка, вычет стен и открытая зона — p7g_shag_g."""
     rr = room_ratios(plan, rooms, k, labels_own, T)
     if not rr:
         return None, 'нет комнат с цифрой листа', {'rr': []}
@@ -559,11 +560,80 @@ def f7g(plan, rooms, k, labels_own, T):
     lo, hi = RULES['p7g']['band']['lo'], RULES['p7g']['band']['hi']
     if not elig:
         return None, 'нет комнат с цифрой ≥ %.0f м² (не балкон)' % RULES['p7g']['min_label_m2'], {'rr': rr, 'qmap': qmap}
-    bad = [r for r in elig if not lo <= qmap[r['j']] <= hi]
+    out = [r for r in elig if not lo <= qmap[r['j']] <= hi]
+    bad, gone = p7g_shag_g(plan, rooms, k, rr, elig, out)          # отладка 174 шаг Г: из «вне полосы» звонят только те, кого не объясняют п.1–п.3
     det = {'rr': rr, 'qmap': qmap, 'как': how, 'вне': [(r['имя'], r['цифра'], round(r['а'], 2), round(qmap[r['j']], 2)) for r in bad], 'проверено': len(elig)}
+    if gone:
+        det['снято_г'] = gone
     txt = ('площадь по геометрии сходится с цифрами листа (%d комн., норма — %s, полоса %.2f…%.2f)' % (len(elig), how, lo, hi)) if not bad else \
         'геометрия ≠ цифре листа: ' + '; '.join('«%s»: на листе %.1f, в ответе %.1f (%.2f от нормы листа)' % (r['имя'], r['цифра'], r['а'] * r['цифра'], qmap[r['j']]) for r in bad[:4]) + ('…' if len(bad) > 4 else '')
+    if gone:
+        txt += ' · не звонит (шаг Г): ' + '; '.join('«%s» %s' % (g['имя'], ', '.join(g['пункты'])) for g in gone[:4]) + ('…' if len(gone) > 4 else '')
     return (not bad), txt, det
+
+
+def open_edge_len(line, others, wu, tol):
+    """Отладка 174 (шаги В и Г) — ОДНО определение «ребра без стены»: длина части линии line (контур комнаты), общей с контурами others (≤ tol от них),
+    под которой нет стены ответа (wu — объединение осей стен с буфером tol; None — стен нет, тогда вся общая часть). Шаг В (f7s, p7s.open_shared) считает
+    ту же величину b.intersection(unary_union(nb).buffer(tol)).difference(wu).length — при сведении веток f7s зовёт эту функцию."""
+    if not others:
+        return 0.0
+    sh = line.intersection(unary_union(others).buffer(tol))
+    return float(sh.difference(wu).length if wu is not None else sh.length)
+
+
+def p7g_shag_g(plan, rooms, k, rr, elig, out, rules=None):
+    """Отладка 174 шаг Г (Fable otvet-75; otladka/OZHIDANIE-shag-G-p7.md; разбор p7-diagnoz): комната из «вне полосы» (out) НЕ звонит, если её объясняет хоть один пункт:
+    п.1 g_own_ratio — а (площадь / своя цифра) в полосе: вне полосы только нормировка по медиане других комнат;
+    п.2 g_contour_small — «мала» (а < lo), но по КОНТУРУ (оси стен, без вычета полутолщины; та же нормировка leave-one-out по elig) q ≥ lo: мала только из-за вычета стен
+        (< min_rooms_for_median комнат — п.2 не применяется, звонок остаётся);
+    п.3 g_open_pair — есть сосед через общее ребро без стены (open_edge_len ≥ min_open_m, допуск p7s.tol_m), и (площадь комнаты + соседа) / (своя цифра + цифра соседа, если есть) в pair.
+    → (кто звонит [строки elig], снятые [{'имя','цифра','а','q','пункты'}])."""
+    c = (rules or RULES)['p7g']
+    lo, hi = c['band']['lo'], c['band']['hi']
+    g1 = bool((c.get('g_own_ratio') or {}).get('enabled'))
+    g2 = bool((c.get('g_contour_small') or {}).get('enabled'))
+    c3 = c.get('g_open_pair') or {}
+    g3 = bool(c3.get('enabled'))
+    if not out or not (g1 or g2 or g3):
+        return list(out), []
+    qc = {}
+    if g2 and len(elig) >= c['min_rooms_for_median']:
+        cr = {r['j']: rooms[r['j']]['geom'].area / r['цифра'] for r in elig}
+        for r in out:
+            qc[r['j']] = cr[r['j']] / float(np.median([v for j, v in cr.items() if j != r['j']]))
+    ia = wu = None
+    if g3:
+        ia = inner_areas(plan, rooms, k)
+        tol = (rules or RULES)['p7s']['tol_m']
+        lines = [LineString([(w['from'][0] * k, w['from'][1] * k), (w['to'][0] * k, w['to'][1] * k)]) for w in (level0(plan) or {}).get('walls') or []
+                 if isinstance(w.get('from'), list) and isinstance(w.get('to'), list)]
+        wu = unary_union(lines).buffer(tol) if lines else None
+        fig = {r['j']: r['цифра'] for r in rr}
+    bad, gone = [], []
+    for r in out:
+        j = r['j']
+        why = []
+        if g1 and lo <= r['а'] <= hi:
+            why.append('п.1 своя цифра: а %.2f' % r['а'])
+        if g2 and r['а'] < lo and j in qc and qc[j] >= lo:
+            why.append('п.2 по контуру q %.2f' % qc[j])
+        if g3 and wu is not None:
+            G = rooms[j]['geom']
+            for i, o in enumerate(rooms):
+                if i == j or G.distance(o['geom']) > tol:
+                    continue
+                if open_edge_len(G.exterior, [o['geom'].exterior], wu, tol) < c3['min_open_m']:
+                    continue
+                s = (ia[j] + ia[i]) / (r['цифра'] + fig.get(i, 0.0))
+                if c3['pair'][0] <= s <= c3['pair'][1]:
+                    why.append('п.3 с «%s» без стены: %.2f' % (o['name'], s))
+                    break
+        if why:
+            gone.append({'имя': r['имя'], 'цифра': r['цифра'], 'а': round(r['а'], 3), 'пункты': why})
+        else:
+            bad.append(r)
+    return bad, gone
 
 
 def f7s(plan, rooms, k):
