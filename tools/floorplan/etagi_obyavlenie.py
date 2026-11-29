@@ -1,5 +1,5 @@
 """Разбор страницы объявления etagi — КОПИЯ из сбора (срез С2 /try, rab5/try-S2, 29.11). Функции взяты БУКВА В БУКВУ (ast-сегменты), не переписаны:
-  · parse_page, dlya_llm и помощники — из ~/remlab-logs/etazhi-walls/obyavlenie.py (sha256 3b6e53505c76);
+  · parse_page, dlya_llm и помощники — из ~/remlab-logs/etazhi-walls/obyavlenie.py (sha256 753e65d51466);
   · parse_listing, addr_of, BLOCK_MAX, UA — из ~/remlab-logs/etazhi-walls/ru_collect_svezhie2h.py (sha256 cbe21519fa47);
   · is_blocked_bytes — признаки блока те же, что в is_blocked сбора (оба вида капчи, урок 1129), но по байтам, а не по файлу.
 Почему копия: сбор лежит ВНЕ репозитория (на CI его нет), а тест на сохранённой странице должен идти в CI. Единый источник истины держит сторож расхождений:
@@ -140,7 +140,17 @@ def parse_balcony(text, chars):
     return b
 
 
+CTRL = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f]')
+
+
+def strip_ctrl(h):
+    """T-sbor-x00: сайт вставляет \\x00 (и теоретически другие управляющие) в слова описания случайно при каждом запросе — защита от копирования.
+    Убираем ДО разбора полей, иначе «сан\\x00узел» не находится регулярками. \\xa0 и обычные пробелы не трогаем."""
+    return CTRL.sub('', h)
+
+
 def parse_page(h, listing):
+    h = strip_ctrl(h)
     h = h.replace('\\u002F', '/')
     chars = {}
     i = h.find('id="characteristics"')

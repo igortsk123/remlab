@@ -150,8 +150,7 @@ def decode_page(data):
 
 def build_result(html, canon, city, oid, server=None, fetched_at=None):
     """Страница → результат. Листинг собираем так же, как сбор (`add`: info = extra + url/kind/title/rooms/square_total/plan_url/plan_size), поле — parse_page."""
-    html = html.replace('\x00', '')       # сайт вставляет в текст описания случайные \x00 (защита от копирования): в сохранённых сбором листах — у 122 из 547, и у 20 из них
-                                          # (3,7 %) из-за этого теряются/меняются санузел, балкон, район (проверка 29.11). Без \x00 разбор один и тот же при каждом запросе.
+    # шум \x00 в описании (защита сайта от копирования) чистит сам parse_page сбора (strip_ctrl, вшит в etagi_obyavlenie.py) — здесь своей чистки нет, источник истины один
     d = eo.parse_listing(html.replace('\\u002F', '/'))
     lay = max(d['layouts'], key=lambda x: x['w'] * x['h']) if d['layouts'] else None
     kind = 'новостройка' if d['newcomplex'] not in (None, 'null') else 'вторичка'

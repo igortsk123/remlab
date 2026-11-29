@@ -8,7 +8,7 @@ import sys
 W = os.path.expanduser('~/remlab-logs/etazhi-walls')
 OB = W + '/obyavlenie.py'
 CO = W + '/ru_collect_svezhie2h.py'
-OB_NAMES = ['NUM', 'WORDNUM', 'f2', 'strip_tags', 'PHONE', 'DROP_LINE', 'clean_text', 'description_lines', 'snippets', 'parse_bathroom', 'parse_balcony', 'parse_page', 'dlya_llm']
+OB_NAMES = ['NUM', 'WORDNUM', 'f2', 'strip_tags', 'PHONE', 'DROP_LINE', 'clean_text', 'description_lines', 'snippets', 'parse_bathroom', 'parse_balcony', 'CTRL', 'strip_ctrl', 'parse_page', 'dlya_llm']
 CO_NAMES = ['BLOCK_MAX', 'UA', 'is_blocked_bytes', 'parse_listing', 'addr_of']
 
 
@@ -58,8 +58,8 @@ import re
 
 
 ''')
-    for nm in ('f2', 'strip_tags', 'PHONE', 'DROP_LINE', 'clean_text', 'description_lines', 'snippets', 'parse_bathroom', 'parse_balcony', 'parse_page', 'dlya_llm'):
-        parts.append(ob[nm] + ('\n\n\n' if ob[nm].startswith('def ') else '\n\n'))
+    for nm in ('f2', 'strip_tags', 'PHONE', 'DROP_LINE', 'clean_text', 'description_lines', 'snippets', 'parse_bathroom', 'parse_balcony', 'CTRL', 'strip_ctrl', 'parse_page', 'dlya_llm'):
+        parts.append(ob[nm] + ('\n\n\n' if ob[nm].startswith('def ') or nm == 'CTRL' else '\n\n'))
     for nm in ('parse_listing', 'addr_of'):
         parts.append(co[nm] + '\n\n\n')
     open(sys.argv[1], 'w', encoding='utf-8').write(''.join(parts).rstrip('\n') + '\n')
