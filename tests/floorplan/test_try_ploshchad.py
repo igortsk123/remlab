@@ -285,3 +285,17 @@ def test_pripiska_module_has_no_person_branches():
     for name in ('ploshchad', 'kommentarij', 'stroka_ploshchadi', 'stroka_kommentariya', 'COMMENT_FILE', 'COMMENT_MAX', 'OT_CHELOVEKA'):
         assert not hasattr(tpr, name), name
     assert tpr.stroka_kvartiry(3, 4) == 'Trace apartment 3 of 4 (counting complete apartments left to right, then top to bottom).'
+
+
+def test_pripiska_empty_choice_file_is_default_and_k_is_vzyata_not_po_umolchaniyu(tmp_path, monkeypatch):
+    """Формат router-1: `komnaty-kvartira.txt` — одна строка, номер от 1; ПУСТОЙ файл = человек не выбирал → по умолчанию. В приписку идёт `vzyata` (выбор человека), не `po_umolchaniyu`."""
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path)
+    was = listing_bytes(ctx)
+    for fajl, want_k in (('', 2), ('\n', 2), ('1\n', 1)):                                  # по объявлению (25,4 м²) по умолчанию — 2; человек выбрал 1
+        (ctx.plans / ctx.sid / 'listing.json').write_bytes(was)
+        (ctx.wd / te.KVARTIRA_FAJL).write_text(fajl, encoding='utf-8')
+        _, kv = te.odna_kvartira(_dve(), 'Общая площадь 25,4 м²', '', vzyat=te.vybor_cheloveka(ctx.wd))
+        assert kv['po_umolchaniyu'] == 2 and kv['vzyata'] == want_k
+        kv_v_tablicu(ctx, kv)
+        assert tpr.pripisat(ctx) == {'text': tpr.stroka_kvartiry(want_k, 2), 'K': want_k, 'N': 2}, repr(fajl)
