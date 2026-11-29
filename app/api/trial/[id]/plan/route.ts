@@ -1,5 +1,7 @@
 import { guard } from "@/lib/ratelimit/http";
+import { tourAccess } from "@/lib/trial/buyer-gate";
 import { TRIAL_HEADERS } from "@/lib/trial/config";
+import { editKeyMatches, editKeyParam } from "@/lib/trial/edit-key";
 import { fail, validId } from "@/lib/trial/http";
 import { planTitle } from "@/lib/trial/owner-check";
 import { isOwnerRequest } from "@/lib/trial/owner-key";
@@ -9,14 +11,24 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // Плоский план Этажей (plan.v1) для просмотрщика Planwalk («Посмотреть в 3D» на странице итога Э4, С1). ТОЛЬКО по ссылке владельца: верный `?o=`
-// (`lib/trial/owner-key.ts`, ADR-0418); без него, без задания или без плана — 404 как «нет такого». Просмотрщик берёт его по `?plan=<этот адрес>`.
+// (`lib/trial/owner-key.ts`, ADR-0418) ИЛИ ключ правки агента `?k=` этого задания (кнопка «Пройтись в 3D» в туре); без ключей, без задания или без плана —
+// 404 как «нет такого», чужой `?k=` — 403. Просмотрщик берёт план по `?plan=<этот адрес>`.
 // Верхнее `name` плана (у агента — английское описание квартиры, его просмотрщик ставит заголовком) подменяется при отдаче на «План квартиры»
 // (`?lang=en` — «Apartment plan»; директор 29.11); файл `<id>.plan.json` не меняется. План ≤ 2 млн знаков (`TRIAL_PLAN_MAX`) — читается целиком.
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;
-  if (!validId(id) || !isOwnerRequest(req)) return fail(404, "not_found");
+  if (!validId(id)) return fail(404, "not_found");
+  if (!isOwnerRequest(req)) {
+    // кнопка «Пройтись в 3D» в туре агента (T-try-podbiraem, владелец TG 2368; директор 29.11): тот же план — по ключу правки `?k=` ЭТОГО задания
+    // (проверка как у `edits`: хэш в базе, постоянное время). Нет ни `?o=`, ни `?k=` — 404 как прежде; `?k=` не подошёл — 403; нет задания — 404.
+    const k = editKeyParam(req);
+    if (k === null) return fail(404, "not_found");
+    const a = await tourAccess(id);
+    if (!a) return fail(404, "not_found");
+    if (!editKeyMatches(k, a.keyHash)) return fail(403, "forbidden");
+  }
   const f = await readPlan(id);
   if (!f) return fail(404, "not_found");
   let text: string;

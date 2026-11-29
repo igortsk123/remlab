@@ -100,6 +100,23 @@ describe("тур пробы: вкладки до появления мебели
     expect(typeof kids[0]!.onclick).toBe("function");
   });
 
+  // условие вкладки — «есть версия с мебелью», а НЕ «планировка подтверждена» (директор, совет 101): иначе вкладка открылась бы пустой, пока мебель строится
+  it("планировка подтверждена, мебели ещё нет → вкладки «Интерьер» нет, открыт «План»", () => {
+    const w = world({ trial: true, items: false, flags: ["neural_plan_v1"], confirmed: true });
+    expect(w.api.trNoInterior()).toBe(true);
+    w.api.showTab("room");
+    expect(tabs(w)).toEqual(["plan"]);
+    expect(w.els["screen-plan"]!.hidden).toBe(false);
+    expect(w.calls).not.toContain("draw");
+  });
+  it("есть версия с мебелью (подтверждение в данных не нужно и не смотрится) → вкладка «Интерьер» есть и открывается", () => {
+    for (const confirmed of [true, false]) {
+      const w = world({ trial: true, items: true, flags: ["neural_plan_v1"], confirmed });
+      w.api.showTab("room");
+      expect(tabs(w)).toEqual(["room", "plan"]);
+      expect(w.els["screen-room"]!.hidden).toBe(false);
+    }
+  });
   it("/demo (не проба): вкладки не трогаются — обе на месте, «Интерьер» открывается", () => {
     const w = world({ trial: false, items: false });
     w.api.showTab("room");
@@ -125,6 +142,57 @@ describe("тур пробы: строка про мебель на плане (�
       w.api.trPlanFurnNote(w.box);
       expect(w.box.html).toBe("");
     }
+  });
+});
+
+// «ПРОЙТИСЬ В 3D» (владелец TG 2368): кнопка агента на плане → Planwalk с планом по `?k=`; нет WebGL — честная подпись вместо кнопки
+const walkGlSrc = at("let TR_WGL=null;", "\n") + "\n" + at("function trWalkGl(){", "\nfunction trWalkHref");
+const walkHrefSrc = at("function trWalkHref(){", "\nfunction trWalkHtml");
+const walkHtmlSrc = at("function trWalkHtml(){", "\n}\n") + "\n}";
+function walk(o: { editable?: boolean; gl: "none" | "ok" | "soft" | "throws"; en?: boolean; ver?: number }) {
+  const ctx = o.gl === "none" ? null : { getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 1 }), getParameter: () => (o.gl === "soft" ? "Google SwiftShader" : "NVIDIA GeForce") };
+  const stubs = {
+    trEditable: () => o.editable !== false, TR_EN: () => !!o.en, trJobId: () => "J".repeat(22), trKey: () => "k".repeat(22), escHtml: (s: string) => String(s).replace(/&/g, "&amp;"),
+    window: { __TOUR_VER: o.ver ?? 0 }, location: { origin: "https://remont-lab.online" },
+    document: { createElement: () => ({ getContext: () => { if (o.gl === "throws") throw new Error("x"); return ctx; } }) } };
+  const names = Object.keys(stubs);
+  return new Function(...names, `${walkGlSrc}\n${walkHrefSrc}\n${walkHtmlSrc}\nreturn {trWalkHtml, trWalkHref};`)(...names.map((n) => (stubs as Record<string, unknown>)[n]));
+}
+
+describe("«Пройтись в 3D» на плане агента", () => {
+  it("кнопка — ссылка на Planwalk в новой вкладке, план по ключу правки, язык и версия в адресе", () => {
+    const h = walk({ gl: "ok", ver: 4 }).trWalkHtml();
+    expect(h).toContain('data-tr-walk="1"');
+    expect(h).toContain("Пройтись в 3D");
+    expect(h).toContain('target="_blank"');
+    const href = decodeURIComponent(/href="([^"]+)"/.exec(h)![1]!.replace(/&amp;/g, "&"));
+    expect(href).toContain("/vendor/planwalk/planwalk.html?plan=https://remont-lab.online/api/trial/" + "J".repeat(22) + "/plan?k=" + "k".repeat(22));
+    expect(href).toContain("lang=ru&v=4");
+    expect(h).not.toContain("data-tr-walk=\"soft\"");
+  });
+  it("EN — «Walk through in 3D», lang=en", () => {
+    const h = walk({ gl: "ok", en: true }).trWalkHtml();
+    expect(h).toContain("Walk through in 3D");
+    expect(decodeURIComponent(h)).toContain("lang=en");
+  });
+  it("слабая графика (программный отрисовщик): кнопка есть + подпись «может открыться медленно» (RU/EN)", () => {
+    expect(walk({ gl: "soft" }).trWalkHtml()).toMatch(/data-tr-walk="1"[\s\S]*data-tr-walk="soft"[\s\S]*3D может открыться медленно/);
+    expect(walk({ gl: "soft", en: true }).trWalkHtml()).toContain("3D may open slowly");
+  });
+  it("нет WebGL (или getContext падает): вместо кнопки честная подпись, ссылки нет", () => {
+    for (const gl of ["none", "throws"] as const) {
+      const h = walk({ gl }).trWalkHtml();
+      expect(h).toContain('data-tr-walk="none"');
+      expect(h).toContain("3D на этом устройстве не откроется");
+      expect(h).not.toContain("<a ");
+    }
+    expect(walk({ gl: "none", en: true }).trWalkHtml()).toContain("3D will not open on this device");
+  });
+  it("без ключа агента (покупатель, buyer=1) — кнопки и подписи нет", () => {
+    expect(walk({ gl: "ok", editable: false }).trWalkHtml()).toBe("");
+  });
+  it("кнопка стоит в полосе над планом рядом с «Подтвердить планировку»", () => {
+    expect(at("function tcfBarHtml(ob){", "\n}\n")).toContain("${go}${ob}${trWalkHtml()}");
   });
 });
 
