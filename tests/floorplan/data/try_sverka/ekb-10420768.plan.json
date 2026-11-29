@@ -1,0 +1,360 @@
+{
+ "version": 1,
+ "name": "Studio apartment with entrance hall and combined bathroom",
+ "units": "m",
+ "meta": {
+  "source": "image",
+  "scale_note": "There are no printed dimensions, so the scale comes from the printed room areas. Bathroom 4.2 m2 gives about 0.009 m per pixel. The studio net interior then works out to about 21.4 m2, which matches its printed area. Fairly confident, about ±5%.",
+  "notes": "The bathroom opening has no leaf drawn; I modelled it as a door because it leads into a bathroom. The hall and studio are open to each other between the left wall and the end of the studio's bottom wall. The hall polygon comes out a bit smaller than the printed 3.9 m2. Bar stools, the washing machine/counter in the bathroom and small symbols are left out. The sink is part of the kitchen counter run."
+ },
+ "levels": [
+  {
+   "id": "L0",
+   "walls": [
+    {
+     "id": "w_top",
+     "from": [
+      0.225,
+      0.13
+     ],
+     "to": [
+      7.41,
+      0.13
+     ],
+     "kind": "exterior",
+     "thickness": 0.25
+    },
+    {
+     "id": "w_right",
+     "from": [
+      7.41,
+      0.13
+     ],
+     "to": [
+      7.41,
+      3.52
+     ],
+     "kind": "exterior",
+     "thickness": 0.4
+    },
+    {
+     "id": "w_mid",
+     "from": [
+      1.57,
+      3.52
+     ],
+     "to": [
+      7.41,
+      3.52
+     ],
+     "kind": "exterior",
+     "thickness": 0.24
+    },
+    {
+     "id": "w_bathright",
+     "from": [
+      2.98,
+      3.52
+     ],
+     "to": [
+      2.98,
+      6.9
+     ],
+     "kind": "exterior",
+     "thickness": 0.24
+    },
+    {
+     "id": "w_bottom",
+     "from": [
+      0.225,
+      6.9
+     ],
+     "to": [
+      2.98,
+      6.9
+     ],
+     "kind": "exterior",
+     "thickness": 0.23
+    },
+    {
+     "id": "w_left",
+     "from": [
+      0.225,
+      0.13
+     ],
+     "to": [
+      0.225,
+      6.9
+     ],
+     "kind": "exterior",
+     "thickness": 0.45
+    },
+    {
+     "id": "w_hallbath",
+     "from": [
+      0.225,
+      5.0
+     ],
+     "to": [
+      2.98,
+      5.0
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    }
+   ],
+   "openings": [
+    {
+     "id": "d_entry",
+     "wall": "w_left",
+     "type": "door",
+     "offset": 3.85,
+     "width": 0.9
+    },
+    {
+     "id": "win1",
+     "wall": "w_right",
+     "type": "window",
+     "offset": 0.75,
+     "width": 1.85
+    },
+    {
+     "id": "d_bath",
+     "wall": "w_hallbath",
+     "type": "door",
+     "offset": 1.09,
+     "width": 0.78
+    }
+   ],
+   "rooms": [
+    {
+     "id": "r_studio",
+     "name": "Кухня",
+     "polygon": [
+      [
+       0.225,
+       0.13
+      ],
+      [
+       7.41,
+       0.13
+      ],
+      [
+       7.41,
+       3.52
+      ],
+      [
+       0.225,
+       3.52
+      ]
+     ],
+     "area": 21.4
+    },
+    {
+     "id": "r_hall",
+     "name": "Комната 1",
+     "polygon": [
+      [
+       0.225,
+       3.52
+      ],
+      [
+       2.98,
+       3.52
+      ],
+      [
+       2.98,
+       5.0
+      ],
+      [
+       0.225,
+       5.0
+      ]
+     ],
+     "area": 3.9
+    },
+    {
+     "id": "r_bath",
+     "name": "Санузел",
+     "polygon": [
+      [
+       0.225,
+       5.0
+      ],
+      [
+       2.98,
+       5.0
+      ],
+      [
+       2.98,
+       6.9
+      ],
+      [
+       0.225,
+       6.9
+      ]
+     ],
+     "area": 4.2,
+     "floor": "tile"
+    }
+   ],
+   "furniture": [
+    {
+     "id": "f_bed",
+     "type": "bed-double",
+     "center": [
+      4.01,
+      1.01
+     ],
+     "size": [
+      2.1,
+      1.6
+     ],
+     "rotation": 0
+    },
+    {
+     "id": "f_sofa",
+     "type": "sofa",
+     "center": [
+      6.08,
+      0.66
+     ],
+     "size": [
+      1.6,
+      0.88
+     ],
+     "rotation": 0
+    },
+    {
+     "id": "f_coffee",
+     "type": "table-coffee",
+     "center": [
+      6.08,
+      1.78
+     ],
+     "size": [
+      0.8,
+      0.5
+     ]
+    },
+    {
+     "id": "f_dining",
+     "type": "table-dining",
+     "center": [
+      2.59,
+      1.01
+     ],
+     "size": [
+      0.62,
+      1.58
+     ]
+    },
+    {
+     "id": "f_kitchen",
+     "type": "kitchen-counter",
+     "center": [
+      0.75,
+      1.03
+     ],
+     "size": [
+      1.55,
+      0.6
+     ],
+     "rotation": 270
+    },
+    {
+     "id": "f_wardrobe1",
+     "type": "wardrobe",
+     "center": [
+      3.29,
+      3.08
+     ],
+     "size": [
+      1.0,
+      0.58
+     ],
+     "rotation": 180
+    },
+    {
+     "id": "f_desk",
+     "type": "desk",
+     "center": [
+      4.52,
+      3.08
+     ],
+     "size": [
+      1.41,
+      0.58
+     ],
+     "rotation": 180
+    },
+    {
+     "id": "f_chair",
+     "type": "chair",
+     "center": [
+      4.53,
+      2.66
+     ],
+     "size": [
+      0.5,
+      0.3
+     ],
+     "rotation": 0
+    },
+    {
+     "id": "f_tv",
+     "type": "tv-unit",
+     "center": [
+      6.08,
+      3.08
+     ],
+     "size": [
+      1.68,
+      0.58
+     ],
+     "rotation": 180
+    },
+    {
+     "id": "f_wardrobe2",
+     "type": "wardrobe",
+     "center": [
+      2.56,
+      4.28
+     ],
+     "size": [
+      1.25,
+      0.6
+     ],
+     "rotation": 90
+    },
+    {
+     "id": "f_tub",
+     "type": "bathtub",
+     "center": [
+      2.53,
+      5.93
+     ],
+     "size": [
+      1.7,
+      0.67
+     ],
+     "rotation": 90
+    },
+    {
+     "id": "f_toilet",
+     "type": "toilet",
+     "center": [
+      0.81,
+      5.69
+     ],
+     "size": [
+      0.4,
+      0.68
+     ],
+     "rotation": 270
+    }
+   ],
+   "stairs": []
+  }
+ ]
+}
