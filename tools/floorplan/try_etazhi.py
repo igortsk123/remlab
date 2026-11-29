@@ -450,6 +450,7 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
                    person_parsed=vhod.get('pp'), edits=None)
     tab.update(vhod.get('npl') or {})                           # T-try-ne-plan: решение «не план» не теряется при пересборке (экран отказа остаётся)
     kvartiry_v_tablicu(tab, vhod['src'])                        # T-gemini-labels8b: квартиры — как в первой сборке
+    nomera_v_tablicu(tab, vhod['src'])                          # T-nomera-komnat: номера — как в первой сборке (тот же вход)
     if vhod.get('kvartira'):
         tab['kvartira'] = vhod['kvartira']                      # совет 106 § 2.1: какая квартира взята — не теряется при пересборке
     tab['sverka'] = 'gotovo' if lines is not None else 'sboj'
@@ -479,6 +480,19 @@ LABELS6 = 'reader_labels6_try.py'                               # читател
 
 def labels6_dir(ctx) -> Path:
     return Path(ctx.run) / 'vlm6'                               # своя папка: calls.jsonl labels5 (labels5_usd) не смешивается
+
+
+def nomera_v_tablicu(tab: dict | None, src: dict | None) -> None:
+    """T-nomera-komnat (совет 96 ❓2): номера комнат — поле `nomera` таблицы (`etazhi/nomera.sobrat`: номер листа или наш свободный);
+    из него строки Э2, кружки на листе и сверка после Opus. Сбой — таблица без номеров, как прежде."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import nomera as NM
+        if isinstance(tab, dict):
+            tab['nomera'] = NM.sobrat(tab, src)
+    except Exception as e:  # noqa: BLE001 — номера не роняют таблицу
+        log(f'номера комнат: сбой {type(e).__name__}: {e} — таблица без номеров')
 
 
 def kvartiry_v_tablicu(tab: dict | None, src: dict | None) -> dict | None:
@@ -849,6 +863,7 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
                        person_parsed=pp, edits=edits)
         tab.update(npl)                                          # T-try-ne-plan: chitatel_plan (plan/kind/what) и ne_plan (отказ, путь, журнал расхождений) — в komnaty.json
         kvartiry_v_tablicu(tab, src)                             # T-gemini-labels8b: apartments и apt строк (старый ответ → 1)
+        nomera_v_tablicu(tab, src)                               # T-nomera-komnat: номера комнат (совет 96 ❓2)
         if kv:
             tab['kvartira'] = kv                                 # какая квартира взята и почему (журнал; кнопка выбора — потом)
         if sverka:
