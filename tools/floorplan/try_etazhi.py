@@ -8,7 +8,7 @@
 
 Цепочка одного листа (всё — готовые части снимка, здесь только склейка):
   лист → `pipeline.prepare` (PDF/картинка → sheet.png) → папка листа `plans/<id>/{plan.png,listing.json}` (добавка для агента — из текста объявления)
-  → ОДИН вызов читателя подписей `reader_v2` (labels5, ≈ $0,0046) → `run_sb100.agent.py` снимка: агент Opus по подписке (`opus_agent`, лимит недели) →
+  → ОДИН вызов читателя подписей `reader_v2` (labels5, ≈ $0,0046) → таблица комнат `komnaty.json` (`komnaty_tablica`, OCR листа, $0) → `run_sb100.agent.py` снимка: агент Opus по подписке (`opus_agent`, лимит недели) →
   чистка → сверка с подписями (labels5 того же вызова) → статус наложения → сторож → `plan_to_result.py` снимка → `result.json`.
 Ответ labels5 идёт и сторожу, и экранам площадей: `labels5_as_labels4` — тонкий вид «как у labels4» для `ask_areas` (логику экранов не трогаем).
 
@@ -241,6 +241,32 @@ def write_ask(wd: Path, sheet: Path, l5: dict | None) -> dict | None:
         return ask_areas.write_ask(Path(wd), sheet, raw)
     except Exception as e:  # noqa: BLE001 — сбой вопроса не роняет чтение
         log(f'ask: {type(e).__name__}: {e}')
+        return None
+
+
+# ── таблица комнат (ход А, план try-dva-hoda-01 этап 1а) ──────────────────────────────────────────────────────────
+
+def _komnaty_ocr(ctx) -> list | None:
+    """Строки OCR листа: движок и правила `words_on_sheet` снимка (нет в снимке — замороженная копия репозитория), кэш по sha256 листа."""
+    import komnaty_tablica as KT
+    ws = Path(ctx.vdir) if (Path(ctx.vdir) / 'words_on_sheet.py').exists() else None
+    base = Path(ctx.runs_base) if ctx.runs_base else Path(ctx.wd)
+    base.mkdir(parents=True, exist_ok=True)
+    return KT.ocr_stroki(ctx.sheet, base / 'ocr-stroki.json', ws)
+
+
+def komnaty_step(ctx, l5: dict) -> dict | None:
+    """labels5 (как есть) + OCR листа + слова человека (поле текста задания) → `<задание>/komnaty.json`. Лист и подписи не правит.
+    Объявление по ссылке — этап 2 (пока пусто). Ничего не бросает: сбой — строка в журнал, чтение идёт дальше."""
+    try:
+        import komnaty_tablica as KT
+        t0 = time.time()
+        tab = KT.build(l5, _komnaty_ocr(ctx), person_text=ctx.listing_text, listing_text='')
+        _atomic(Path(ctx.wd) / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
+        ctx.t['komnaty'] = round(time.time() - t0, 1)
+        return tab
+    except Exception as e:  # noqa: BLE001 — таблица не роняет чтение
+        log(f'komnaty: {type(e).__name__}: {e}')
         return None
 
 
@@ -575,6 +601,8 @@ def run_job(a, chain=None) -> int:
         spent(labels5_usd(ctx))
         if l5 is not None and os.environ.get('TRIAL_ETAZHI_ASK') == '1':
             write_ask(W, sheet, l5)                         # экран площадей — по включению (числа человека ждут пересчёта, он на этом пути не подключён)
+        if l5 is not None:
+            chain.get('komnaty', komnaty_step)(ctx, l5)     # таблица комнат (ход А, этап 1а): komnaty.json, без сети; сбой не роняет чтение
         rc = chain.get('agent', agent_step)(ctx)
         log(f'цепочка снимка: rc={rc}, {json.dumps(ctx.t, ensure_ascii=False)}')
         stage('export')
