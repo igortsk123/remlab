@@ -16,9 +16,10 @@ const KINDS = {
   quarantine: ["accept", "reject", "cut"],
   orient: ["cur", "new", "y0", "y90", "y180", "y270"],
   pair: ["left", "right", "same"], // слепые пары «было/стало» (T-20261124-18 Р4): ключ — «<страница>:<пара>», вердикт — какая половина лучше
+  sheet: ["agree", "disagree"], // проверка листа программой (T-kachestvo-red5, 29.11): ключ — «kachestvo-red5:<лист>», вердикт — согласен ли владелец с ответом программы, комментарий — слова
 } as const;
 const Body = z.object({
-  kind: z.enum(["style", "style_note", "quarantine", "orient", "pair"]),
+  kind: z.enum(["style", "style_note", "quarantine", "orient", "pair", "sheet"]),
   key: z.string().min(1).max(160).regex(/^[\p{L}\p{N}_:|.\- ]+$/u),
   verdict: z.string().max(10),
   comment: z.string().trim().max(1000).optional(),
