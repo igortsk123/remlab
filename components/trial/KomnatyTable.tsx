@@ -13,6 +13,7 @@ import s from "@/components/trial/trial.module.css";
 import type { TrialKomnatyDoc } from "@/contracts/trial";
 import { textOf, type TrialLang, type TrialText } from "@/lib/trial/i18n";
 import { buildPravki, cellKey, initialValues, showNum, type CellKey, type Pole, type Values } from "@/lib/trial/komnaty-form";
+import { sajtLine } from "@/lib/trial/komnaty-sajt";
 
 type Words = TrialText["komnaty"];
 type Cell = TrialKomnatyDoc["total"]["cell"];
@@ -87,6 +88,7 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
   }
 
   const [lead, ...more] = doc.title;
+  const sajt = sajtLine(doc.sajt, lang);
   return (
     <form className={`${l.card} ${s.askCard}`} data-testid="trial-komnaty" onSubmit={(e) => void send(e)} noValidate>
       <h1 className={s.askTitle}>{lead}</h1>
@@ -110,6 +112,11 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
           <Whys span={4} items={[[doc.total.name, doc.total.cell]]} />
         </tbody>
       </table>
+      {sajt ? (
+        <p className={k.sajt} data-testid="komnaty-sajt">
+          {sajt}{doc.sajt?.url ? <> — <a href={doc.sajt.url} target="_blank" rel="noopener noreferrer nofollow">{t.sajtLink}</a></> : null}
+        </p>
+      ) : null}
       {doc.asks.length ? (
         <div className={k.asks}><b>{t.asksTitle}</b><ul>{doc.asks.map((a) => <li key={a}>{a}</li>)}</ul></div>
       ) : null}

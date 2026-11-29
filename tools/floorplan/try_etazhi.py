@@ -18,7 +18,7 @@
 или не сошлось — «масштаб не подтверждён» (`not_verified`, страница: лист | ответ без 3D в метрах). Типовой масштаб не подставляется.
 Мебели и фото тура на этом пути нет (воркер: furnish выкл); «перечитать / текст / числа» воркер при etazhi не берёт (claim без пересборок).
 
-  python tools/floorplan/try_etazhi.py job --input … --mime … --workdir … --job-id … [--listing-file …] [--person-file …] [--snap …] [--phase all|komnaty|build]
+  python tools/floorplan/try_etazhi.py job --input … --mime … --workdir … --job-id … [--listing-file …] [--sajt-file …] [--person-file …] [--snap …] [--phase all|komnaty|build]
   python tools/floorplan/try_etazhi.py check [--snap …]          # снимок и очередь сейчас (задание не берёт)
 """
 from __future__ import annotations
@@ -291,21 +291,47 @@ def trace_path(ctx) -> Path:
     return labels6_dir(ctx) / ctx.sid / 'trace-try.jsonl'
 
 
+def slova_cheloveka(ctx) -> str:
+    """Слова загрузившего без ссылок Этажей (T-try-imya-fajla, TG 2267: страница сама вписывает ссылку по имени файла): цифры адреса — не размеры,
+    иначе разбор позвал бы платную модель на номер объявления, а площадь взялась бы из него. Сами данные объявления — `ctx.sajt_text`.
+    Сбой правил ссылок — текст как есть (таблица не падает)."""
+    t = ctx.listing_text or ''
+    if 'etagi' not in t.lower():
+        return t
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))               # в конец: модули tools/floorplan не заслоняет
+        import s_sajta
+        return s_sajta.bez_ssylok(t)
+    except Exception as e:  # noqa: BLE001
+        log(f'ссылки Этажей в тексте — {type(e).__name__}: {e}')
+        return t
+
+
+def tekst_dlya_chisla(ctx, najti) -> str:
+    """Для площади и потолка (`najti` — `listing.total_area` / `ceiling_height`): слова человека, а нет в них числа — объявление с сайта.
+    Не складываем: две разные площади дали бы None — человек главнее."""
+    s, sajt = slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or ''
+    return s if not sajt.strip() or najti(s) is not None else sajt
+
+
 def _komnaty_razbor(ctx, l6: dict | None, chat=None) -> dict | None:
     """Слова человека: код `listing.py` разобрал не всё → ОДИН вызов модели разбора по тексту + списку строк листа (ответ 88 ❓1).
-    Цена — строкой в calls.jsonl читателя (входит в labels6_usd → costUsd/spent), шаг — в trace-try.jsonl. Ответ — <задание>/komnaty-razbor.json."""
+    Цена — строкой в calls.jsonl читателя (входит в labels6_usd → costUsd/spent), шаг — в trace-try.jsonl. Ответ — <задание>/komnaty-razbor.json.
+    Объявление с сайта (`ctx.sajt_text`) модель не зовёт: оно разбирается только кодом ($0)."""
     import komnaty_tablica as KT
-    if not (ctx.listing_text or '').strip() or not KT.nuzhen_razbor(ctx.listing_text, l6):
+    slova = slova_cheloveka(ctx)
+    if not slova.strip() or not KT.nuzhen_razbor(slova, l6):
         return None
     cache = Path(ctx.wd) / 'komnaty-razbor.json'
-    key = hashlib.sha256((ctx.listing_text + '\0' + json.dumps(l6, sort_keys=True, ensure_ascii=False)).encode('utf-8')).hexdigest()
+    key = hashlib.sha256((slova + '\0' + json.dumps(l6, sort_keys=True, ensure_ascii=False)).encode('utf-8')).hexdigest()
     try:                                                         # фаза «строим» после «Далее» — тот же разбор, второй платный вызов не нужен
         was = json.loads(cache.read_text(encoding='utf-8'))
         if was.get('_kluch') == key:
             return {**was['otvet'], 'model': was['model'], 'versiya': was['versiya']}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    res = KT.razbor(ctx.listing_text, l6, chat=chat, trace=trace_path(ctx))
+    res = KT.razbor(slova, l6, chat=chat, trace=trace_path(ctx))
     d = labels6_dir(ctx) / ctx.sid
     d.mkdir(parents=True, exist_ok=True)
     with open(d / 'calls.jsonl', 'a', encoding='utf-8') as f:
@@ -318,7 +344,8 @@ def _komnaty_razbor(ctx, l6: dict | None, chat=None) -> dict | None:
 def komnaty_step(ctx, l5: dict, labels6=None, razbor=None) -> dict | None:
     """Подписи листа читателем `labels6-try` (не ответил — таблица по labels5 с пометкой `chitatel`) + OCR листа с поворотами (только подсветка,
     TG 1997) + слова человека (код, затем модель по тексту — `razbor`, ответ 88 ❓1) + журнал правок руками `<задание>/komnaty-pravki.json`
-    (экран Э2, «Далее» — план try-skvoznoy-02) → `<задание>/komnaty.json`. Лист и подписи не правит. Объявление по ссылке — этап 2 (пока пусто).
+    (экран Э2, «Далее» — план try-skvoznoy-02) → `<задание>/komnaty.json`. Лист и подписи не правит. Объявление по ссылке Этажей — из наших
+    index.csv (`ctx.sajt_text`: воркер нашёл строку по ссылке в тексте, T-try-imya-fajla) — столбцом «объявление»; живой сайт — этап 2.
     Ничего не бросает: сбой — строка в журнал, чтение идёт дальше (сбой разбора — таблица без него)."""
     try:
         import komnaty_tablica as KT
@@ -333,7 +360,8 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None) -> dict | None:
             pp = None
         pr = Path(ctx.wd) / 'komnaty-pravki.json'
         edits = json.loads(pr.read_text(encoding='utf-8')) if pr.exists() else None
-        tab = KT.build(src, lines, person_text=ctx.listing_text, listing_text='', chitatel=chit, person_parsed=pp, edits=edits)
+        tab = KT.build(src, lines, person_text=slova_cheloveka(ctx), listing_text=getattr(ctx, 'sajt_text', '') or '', chitatel=chit,
+                       person_parsed=pp, edits=edits)
         _atomic(Path(ctx.wd) / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
         ctx.t['komnaty'] = round(time.time() - t0, 1)
         return tab
@@ -438,9 +466,10 @@ class Ctx:
     """Папки одного задания на пути Этажей и всё, что нужно шагам цепочки."""
 
     def __init__(self, wd: Path, snap: dict, job_id: str, sheet: Path, listing_text: str, stage, timeout_s: float, py: str, slot: bool = True,
-                 runs_base: Path | None = None):
+                 runs_base: Path | None = None, sajt_text: str = ''):
         self.wd, self.snap, self.job_id, self.sheet = Path(wd), snap, job_id, Path(sheet)
         self.listing_text, self.stage, self.timeout_s, self.py, self.slot = listing_text or '', stage, timeout_s, py, slot
+        self.sajt_text = sajt_text or ''                        # объявление из наших index.csv по ссылке Этажей в тексте (`--sajt-file`, T-try-imya-fajla)
         self.sid = 'try-' + re.sub(r'[^A-Za-z0-9_-]', '', job_id)[:16]
         self.root = self.wd / 'etazhi'
         self.plans = self.root / 'plans'
@@ -622,7 +651,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     import listing
     import pipeline
     res = to_result(ctx, col, 'not_verified')
-    sc = decide_scale(res, l5, ctx.listing_text, person)
+    sc = decide_scale(res, l5, tekst_dlya_chisla(ctx, listing.total_area), person)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
     if sc.get('areaM2'):
         res['scale']['areaM2'] = round(float(sc['areaM2']), 1)
@@ -642,7 +671,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         'readAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() if now is None else now)),
     }
     pipeline.add_preview(res, ctx.sheet, ctx.wd)
-    return pipeline.apply_ceiling(res, listing.ceiling_height(ctx.listing_text))
+    return pipeline.apply_ceiling(res, listing.ceiling_height(tekst_dlya_chisla(ctx, listing.ceiling_height)))
 
 
 # ── процесс-задание ────────────────────────────────────────────────────────────────────────────────────────────
@@ -675,7 +704,10 @@ def run_job(a, chain=None) -> int:
             py = sys.executable
         timeout = float(os.environ.get('TRIAL_ETAZHI_TIMEOUT_S') or 2400)
         ctx = Ctx(W, snap, a.job_id, sheet, listing_text, stage, timeout, py, slot=not a.no_slot,
-                  runs_base=Path(os.path.expanduser(a.runs_dir)) if a.runs_dir else None)
+                  runs_base=Path(os.path.expanduser(a.runs_dir)) if a.runs_dir else None,
+                  sajt_text=Path(a.sajt_file).read_text(errors='replace') if getattr(a, 'sajt_file', None) else '')
+        if ctx.sajt_text:
+            log(f'объявление с сайта по ссылке ({len(ctx.sajt_text)} зн.): в таблицу столбцом «объявление», без модели разбора')
         prepare_plans(ctx)
         stage('labels')                                     # читается: подписи листа (один вызов) и агент
         l5 = chain.get('labels5', labels5_step)(ctx)
@@ -736,6 +768,7 @@ def main(argv=None) -> int:
     j.add_argument('--mime', required=True)
     j.add_argument('--workdir', required=True)
     j.add_argument('--listing-file')
+    j.add_argument('--sajt-file')                       # объявление из наших index.csv по ссылке Этажей в тексте (воркер, T-try-imya-fajla)
     j.add_argument('--vlm-root')                           # аргументы `pipeline.py job` — принимаются, чтобы воркер звал тот же вид команды
     j.add_argument('--job-id', default='-')
     j.add_argument('--cap-usd', type=float, default=0.10)
