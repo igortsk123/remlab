@@ -111,6 +111,9 @@ services:
       - TRIAL_QUEUE_MAX=${TRIAL_QUEUE_MAX:-5}
       - TRIAL_FILE_RETENTION_HOURS=${TRIAL_FILE_RETENTION_HOURS:-}
       - TRIAL_RESULT_RETENTION_DAYS=${TRIAL_RESULT_RETENTION_DAYS:-30}
+      # Путь чтения /try (ADR-0498, ADR-0503): etazhi — путь Этажей (стены без мебели, таблица комнат, Э4); legacy — прежний.
+      # Должен совпадать с TRIAL_READER воркера DEV (~/.config/remlab/env). Откат — TRIAL_READER=legacy в /opt/remlab/.env + воркер.
+      - TRIAL_READER=${TRIAL_READER:-etazhi}
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial
