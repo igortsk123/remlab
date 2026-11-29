@@ -102,6 +102,12 @@ test("имя voronezh-9786631.jpeg → ссылка в поле → «Взято
   await expect(form.getByLabel(DOC.total.name)).toHaveValue("87,5");               // проверка площадей — та же общая
   await expect(form.getByLabel("Кухня: Площадь")).toHaveValue("12");
   await snap(page, "e2-vzyato-s-sajta");
+  // фоновая сверка OCR (T-try-bystro-tablica) шлёт документ без `sajt` — строка «Взято с сайта» остаётся (сверка меняет только подсветку)
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  const sv = await request.post(`${BASE}/api/trial/worker/komnaty/sverka`, { headers: AUTH, data: { id, doc: { ...DOC, sverka: null } } });
+  expect(sv.status(), await sv.text()).toBe(200);
+  await page.reload();
+  await expect(page.getByTestId("trial-komnaty").getByTestId("komnaty-sajt")).toHaveText("Взято с сайта Этажей: общая 87,5 м², кухня 12 м² — объявление");
 });
 
 test("−контроль: файл не из нашего сбора — поле пустое, строки «Взято с сайта» нет", async ({ page, request }) => {

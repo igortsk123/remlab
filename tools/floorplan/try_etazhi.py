@@ -248,13 +248,131 @@ def write_ask(wd: Path, sheet: Path, l5: dict | None) -> dict | None:
 
 # ── таблица комнат (ход А, план try-dva-hoda-01 этап 1а) ──────────────────────────────────────────────────────────
 
-def _komnaty_ocr(ctx) -> list | None:
-    """Строки OCR листа: движок и правила `words_on_sheet` снимка (нет в снимке — замороженная копия репозитория), кэш по sha256 листа."""
-    import komnaty_tablica as KT
+def _ocr_where(ctx) -> tuple[Path, Path | None]:
+    """(кэш OCR, папка words_on_sheet): движок и правила снимка (нет в снимке — замороженная копия репозитория), кэш по sha256 листа — общий на прогоны."""
     ws = Path(ctx.vdir) if (Path(ctx.vdir) / 'words_on_sheet.py').exists() else None
     base = Path(ctx.runs_base) if ctx.runs_base else Path(ctx.wd)
     base.mkdir(parents=True, exist_ok=True)
-    return KT.ocr_stroki(ctx.sheet, base / 'ocr-stroki.json', ws)                  # повороты — `ocr_povoroty` правил (ДОП 4)
+    return base / 'ocr-stroki.json', ws
+
+
+def _komnaty_ocr(ctx, run: bool = True) -> list | None:
+    """Строки OCR листа (повороты — `ocr_povoroty` правил, ДОП 4). `run=False` — только из кэша (OCR не запускается: нет в кэше — None)."""
+    import komnaty_tablica as KT
+    cache, ws = _ocr_where(ctx)
+    if not run:
+        import ocr_stroki as OS
+        return OS.cache_get(cache, ctx.sheet, ws or KT.WS_DIR_DEFAULT, list(KT.rules().get('ocr_povoroty') or [0]))
+    return KT.ocr_stroki(ctx.sheet, cache, ws)
+
+
+# ── сверка с листом в фоне (T-try-bystro-tablica; владелец TG 2265–2276: «человек ждать не должен») ──────────────────────────────
+# OCR листа с поворотами — около минуты, а он только ПОДСВЕТКА (TG 1997). Фаза `komnaty` поэтому не ждёт его: таблица уходит на экран сразу после читателей
+# с мягкой пометкой «сверяем с листом» (`sverka_tekst` правил), а OCR считает отдельный процесс `try_etazhi.py sverka`, запущенный в начале фазы. Досчитал →
+# та же `KT.build` с теми же входами (`komnaty-vhod.json`) и строками OCR → `komnaty.json` и экран атомарно → `POST /api/trial/worker/komnaty/sverka`
+# (сервер меняет документ, только пока задание ждёт «Далее» и строки те же; правки человека живут на странице до «Далее» и не теряются).
+# «Далее» уже нажато (есть `komnaty-pravki.json`) — сверка ничего не трогает. Фаза `build` OCR не запускает: берёт кэш, если сверка успела, иначе без подсветки.
+VHOD_FILE = 'komnaty-vhod.json'
+SVERKA_LOG = 'sverka.log'
+SVERKA_WAIT_S = 600                                            # сколько фоновая сверка ждёт таблицу (вход) после своего OCR
+SVERKA_POST_S = 180                                            # сколько повторять отправку, пока воркер ещё не отдал таблицу (ответ 425 not_yet)
+
+
+def ocr_ready() -> bool:
+    """Установлен ли OCR (venv ocr-trial, как `komnaty_tablica.ocr_stroki`): нет — фон не запускаем, пометки «сверяем» нет (её некому снять)."""
+    import komnaty_tablica as KT
+    return os.path.exists(os.path.expanduser(os.environ.get('OCR_TRIAL_PY') or KT.OCR_PY_DEFAULT))
+
+
+def ocr_mode(phase: str) -> str:
+    """Как таблица берёт OCR: `all` — ждёт его (как было, одним ходом), `komnaty` — не ждёт (фон), `build` — только кэш."""
+    return {'komnaty': 'fon', 'build': 'kesh'}.get(phase, 'zhdat')
+
+
+def spawn_sverka(ctx, a) -> bool:
+    """Фоновая сверка `try_etazhi.py sverka` — своя сессия (воркер её не ждёт и не гасит вместе с заданием), вывод — в `<задание>/sverka.log`."""
+    cmd = [sys.executable, str(Path(__file__).resolve()), 'sverka', '--workdir', str(ctx.wd), f'--job-id={ctx.job_id}', '--sheet', str(ctx.sheet),
+           '--snap-dir', str(ctx.vdir)] + (['--runs-dir', str(ctx.runs_base)] if ctx.runs_base else [])
+    try:
+        with open(Path(ctx.wd) / SVERKA_LOG, 'a', encoding='utf-8') as out:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True, cwd=str(ctx.wd))
+        return True
+    except OSError as e:
+        log(f'сверка: не запустилась — {e}')
+        return False
+
+
+def sverka_doc(tab: dict, R: dict | None = None) -> dict:
+    """Документ экрана Э2 + пометка «сверяем с листом», пока подсветка OCR считается (`tab['sverka'] == 'idet'`)."""
+    import komnaty_tablica as KT
+    R = R or KT.rules()
+    doc = KT.ekran(tab, R)
+    doc['sverka'] = (R.get('sverka_tekst') or None) if tab and tab.get('sverka') == 'idet' else None
+    return doc
+
+
+def post_sverka(url: str, token: str, job_id: str, doc: dict, wait_s: float = SVERKA_POST_S, pause_s: float = 3.0) -> int | None:
+    """Документ с подсветкой → `POST /api/trial/worker/komnaty/sverka`. 425 (воркер ещё не отдал таблицу) — повтор до wait_s; → код ответа или None (сеть)."""
+    import urllib.error
+    import urllib.request
+    body = json.dumps({'id': job_id, 'doc': doc}, ensure_ascii=False).encode('utf-8')
+    t0, st = time.time(), None
+    while True:
+        req = urllib.request.Request(url.rstrip('/') + '/api/trial/worker/komnaty/sverka', data=body, method='POST',
+                                     headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                st = r.status
+        except urllib.error.HTTPError as e:
+            st = e.code
+        except (urllib.error.URLError, OSError):
+            st = None
+        if st not in (425, None) or time.time() - t0 >= wait_s:
+            return st
+        time.sleep(pause_s)
+
+
+def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: float = 0.5) -> str:
+    """Тело фоновой сверки: OCR → дождаться входа таблицы → пересобрать с подсветкой → файлы атомарно → отправить. → исход строкой (журнал, тесты).
+    `ocr()` — строки OCR (None — сбой: таблица остаётся без подсветки, как при выключенном OCR); `post(doc)` — отправка (None — не отправлять)."""
+    import komnaty_tablica as KT
+    wd = Path(wd)
+    t0 = time.time()
+    lines = ocr()
+    t_ocr = round(time.time() - t0, 1)
+    vp = wd / VHOD_FILE
+    while not vp.exists() and time.time() - t0 < wait_s:
+        time.sleep(poll_s)
+    try:
+        vhod = json.loads(vp.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return f'нет входа таблицы за {wait_s:g} с (OCR {t_ocr} с) — ничего не меняю'
+    if vhod.get('sverka') != 'idet':
+        return f'таблица уже с OCR (OCR {t_ocr} с) — ничего не меняю'
+    if (wd / 'komnaty-pravki.json').exists():
+        return f'«Далее» уже нажато (OCR {t_ocr} с) — ничего не меняю'
+    # OCR не получился — таблица та же, без подсветки (как при выключенном OCR), но пометку «сверяем» снять: иначе она висела бы на странице
+    tab = KT.build(vhod['src'], lines, person_text=vhod.get('person_text') or '', listing_text=vhod.get('listing_text') or '',
+                   chitatel=vhod.get('chitatel'),
+                   person_parsed=vhod.get('pp'), edits=None)
+    tab['sverka'] = 'gotovo' if lines is not None else 'sboj'
+    doc = sverka_doc(tab)
+    try:
+        was = json.loads((wd / EKRAN_FILE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        was = None
+    if was is not None and [r['n'] for r in was.get('rows') or []] != [r['n'] for r in doc['rows']]:
+        return f'строки таблицы с OCR другие ({len(doc["rows"])} против {len(was.get("rows") or [])}) — ничего не меняю'
+    if (wd / 'komnaty-pravki.json').exists():                  # «Далее» пришло, пока считали
+        return f'«Далее» уже нажато (OCR {t_ocr} с) — ничего не меняю'
+    _atomic(wd / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
+    _atomic(wd / EKRAN_FILE, json.dumps(doc, ensure_ascii=False))
+    _atomic(vp, json.dumps({**vhod, 'sverka': tab['sverka']}, ensure_ascii=False))
+    what = 'подсветка готова' if lines is not None else 'OCR не получился — таблица без подсветки, пометка снята'
+    if post is None:
+        return f'{what} (OCR {t_ocr} с), отправки нет'
+    st = post(doc)
+    return f'{what} (OCR {t_ocr} с, всего {time.time() - t0:.1f} с) → сайт {st}'
 
 
 LABELS6 = 'reader_labels6_try.py'                               # читатель таблицы: задание labels5 + запреты A8 (владелец TG 1980), в репозитории рядом
@@ -341,18 +459,23 @@ def _komnaty_razbor(ctx, l6: dict | None, chat=None) -> dict | None:
     return {**res['otvet'], 'model': res['model'], 'versiya': res['versiya']}
 
 
-def komnaty_step(ctx, l5: dict, labels6=None, razbor=None) -> dict | None:
+def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', ocr_lines=None) -> dict | None:
     """Подписи листа читателем `labels6-try` (не ответил — таблица по labels5 с пометкой `chitatel`) + OCR листа с поворотами (только подсветка,
     TG 1997) + слова человека (код, затем модель по тексту — `razbor`, ответ 88 ❓1) + журнал правок руками `<задание>/komnaty-pravki.json`
     (экран Э2, «Далее» — план try-skvoznoy-02) → `<задание>/komnaty.json`. Лист и подписи не правит. Объявление по ссылке Этажей — из наших
     index.csv (`ctx.sajt_text`: воркер нашёл строку по ссылке в тексте, T-try-imya-fajla) — столбцом «объявление»; живой сайт — этап 2.
+    `ocr` (`ocr_mode`): `zhdat` — ждать OCR (как было), `fon` — не ждать: нет в кэше — таблица без подсветки с пометкой `sverka: idet` (досчитает
+    фоновая сверка по `komnaty-vhod.json`), `kesh` — только кэш. `ocr_lines` — подмена получения строк OCR (тесты): (ctx, run) → строки | None.
     Ничего не бросает: сбой — строка в журнал, чтение идёт дальше (сбой разбора — таблица без него)."""
     try:
         import komnaty_tablica as KT
         t0 = time.time()
         l6 = (labels6 or _komnaty_labels6)(ctx)
         src, chit = (l6, 'labels6-try') if l6 is not None else (l5, 'labels5')
-        lines = _komnaty_ocr(ctx) if KT.rules().get('proverka_ocr') else None
+        on = bool(KT.rules().get('proverka_ocr'))
+        get = ocr_lines or _komnaty_ocr
+        lines = get(ctx, ocr == 'zhdat') if on else None
+        sverka = 'idet' if on and ocr == 'fon' and lines is None else None
         try:
             pp = (razbor or _komnaty_razbor)(ctx, src)
         except Exception as e:  # noqa: BLE001 — без разбора текста таблица всё равно строится
@@ -362,6 +485,11 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None) -> dict | None:
         edits = json.loads(pr.read_text(encoding='utf-8')) if pr.exists() else None
         tab = KT.build(src, lines, person_text=slova_cheloveka(ctx), listing_text=getattr(ctx, 'sajt_text', '') or '', chitatel=chit,
                        person_parsed=pp, edits=edits)
+        if sverka:
+            tab['sverka'] = sverka
+        if ocr == 'fon':                                         # вход фоновой сверки (та же сборка, только со строками OCR) — пишет run_job ПОСЛЕ экрана
+            ctx.vhod = {'src': src, 'chitatel': chit, 'pp': pp, 'person_text': slova_cheloveka(ctx),
+                       'listing_text': getattr(ctx, 'sajt_text', '') or '', 'sverka': sverka or 'gotovo'}
         _atomic(Path(ctx.wd) / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
         ctx.t['komnaty'] = round(time.time() - t0, 1)
         return tab
@@ -477,6 +605,7 @@ class Ctx:
         self.runs_base = runs_base
         self.obyavlenie = ''                                    # текст объявления по ссылке — этап 2 плана (не текст загрузки человека)
         self.t = {}
+        self.vhod = None                                        # вход фоновой сверки OCR (фаза komnaty), см. `run_sverka`
 
     @property
     def vdir(self) -> Path:
@@ -679,6 +808,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
 def run_job(a, chain=None) -> int:
     """То же, что `pipeline.job_main`: файлы выхода те же. `chain` — подмена шагов (тесты: агент по подписке в тестах и CI не зовётся)."""
     import pipeline
+    t_job = time.time()
     W = Path(a.workdir)
     W.mkdir(parents=True, exist_ok=True)
 
@@ -710,20 +840,47 @@ def run_job(a, chain=None) -> int:
             log(f'объявление с сайта по ссылке ({len(ctx.sajt_text)} зн.): в таблицу столбцом «объявление», без модели разбора')
         prepare_plans(ctx)
         stage('labels')                                     # читается: подписи листа (один вызов) и агент
+        import komnaty_tablica as KT
+        mode = ocr_mode(phase)
+        if mode == 'fon':                                   # OCR (только подсветка) — фоновым процессом с самого начала фазы; таблица его не ждёт
+            spawn = chain.get('sverka_spawn') or (spawn_sverka if 'labels5' not in chain else None)   # подменён читатель (тест, проба) — фон не зовём без явной подмены
+            need = KT.rules().get('proverka_ocr') and _komnaty_ocr(ctx, False) is None and ocr_ready()
+            if not (need and spawn and spawn(ctx, a)):
+                mode = 'kesh'                               # в кэше уже есть / OCR выключен или не установлен / фон не запустился — без пометки «сверяем»
+        # подменён читатель labels5 (тест, проба) — платный labels6-try тоже не зовём, пока его не подменили явно (`chain['labels6']`)
+        l6fn = chain.get('labels6') or (_komnaty_labels6 if 'labels5' not in chain else (lambda _c: None))
+        box: dict = {}
+
+        def _l6():
+            t6 = time.time()
+            try:
+                box['l6'] = l6fn(ctx)
+            except Exception as e:  # noqa: BLE001 — сбой читателя таблицы разбирает komnaty_step (строка в журнал, чтение идёт дальше)
+                box['err'] = e
+            box['t'] = round(time.time() - t6, 1)
+        th = threading.Thread(target=_l6, daemon=True)      # читатели labels5 и labels6-try независимы (оба — по листу) — идут параллельно
+        th.start()
         l5 = chain.get('labels5', labels5_step)(ctx)
+        th.join()
+        ctx.t['labels6'] = box.get('t')                     # журнал: оба читателя шли рядом — до таблицы ≈ max(labels5, labels6), не сумма
         spent(labels5_usd(ctx))
         if l5 is not None and os.environ.get('TRIAL_ETAZHI_ASK') == '1':
             write_ask(W, sheet, l5)                         # экран площадей — по включению (числа человека ждут пересчёта, он на этом пути не подключён)
         tab = None
         if l5 is not None:                                  # таблица комнат (ход А, этап 1а): читатель labels6-try → komnaty.json; сбой не роняет чтение
-            # подменён читатель labels5 (тест, проба) — платный labels6-try тоже не зовём, пока его не подменили явно (`chain['labels6']`)
-            l6 = chain.get('labels6') or (_komnaty_labels6 if 'labels5' not in chain else (lambda _c: None))
-            tab = chain.get('komnaty', komnaty_step)(ctx, l5, l6)
+
+            def l6(_c):
+                if 'err' in box:
+                    raise box['err']
+                return box.get('l6')
+            tab = chain.get('komnaty', komnaty_step)(ctx, l5, l6, ocr=mode)
             spent(labels5_usd(ctx) + labels6_usd(ctx))
         if phase == 'komnaty':                              # С1: экран Э2 и ЖДЁМ «Далее» человека — агент не зовётся (TG 1961)
-            import komnaty_tablica as KT
-            _atomic(W / EKRAN_FILE, json.dumps(KT.ekran(tab if isinstance(tab, dict) else None), ensure_ascii=False))
-            log('таблица комнат готова — ждём «Далее»')
+            _atomic(W / EKRAN_FILE, json.dumps(sverka_doc(tab if isinstance(tab, dict) else None), ensure_ascii=False))
+            if ctx.vhod is not None:                        # вход фоновой сверки — ПОСЛЕ экрана: сверка не перезапишет свежую подсветку старым экраном
+                _atomic(W / VHOD_FILE, json.dumps(ctx.vhod, ensure_ascii=False))
+            ctx.t['do_tablicy'] = round(time.time() - t_job, 1)
+            log(f'таблица комнат готова — ждём «Далее»; ctx.t {json.dumps(ctx.t, ensure_ascii=False)}')
             return 0
         rc = chain.get('agent', agent_step)(ctx)
         import try_polnyj                                   # T-try-steny: сторож — ПОЛНЫМ путём снимка (стены, числа 2б/2в), не коротким guard раннера; при подмене агента (тест) — не зовётся
@@ -782,9 +939,25 @@ def main(argv=None) -> int:
     c = sp.add_parser('check')
     c.add_argument('--snap')
     c.add_argument('--runs-dir', default='~/remlab-logs/trial')
+    s = sp.add_parser('sverka')                            # фоновая сверка OCR фазы komnaty (запускает `spawn_sverka`, не человек)
+    s.add_argument('--workdir', required=True)
+    s.add_argument('--job-id', required=True)
+    s.add_argument('--sheet', required=True)
+    s.add_argument('--snap-dir', required=True)
+    s.add_argument('--runs-dir')
     a = ap.parse_args(argv)
     if a.cmd == 'job':
         return run_job(a)
+    if a.cmd == 'sverka':
+        ctx = Ctx(Path(a.workdir), {'dir': a.snap_dir}, a.job_id, Path(a.sheet), '', lambda _s: None, 0.0, sys.executable, slot=False,
+                  runs_base=Path(a.runs_dir) if a.runs_dir else None)
+        url, token = os.environ.get('TRIAL_API_URL', 'https://remont-lab.online'), os.environ.get('TRIAL_WORKER_TOKEN', '')
+        post = (lambda doc: post_sverka(url, token, a.job_id, doc)) if token else None
+        try:
+            log(f'сверка {a.job_id}: ' + run_sverka(Path(a.workdir), lambda: _komnaty_ocr(ctx), post))
+        except Exception as e:  # noqa: BLE001 — сверка — только подсветка: сбой не трогает таблицу и задание
+            log(f'сверка {a.job_id}: {type(e).__name__}: {e}')
+        return 0
     try:
         s = resolve_snapshot(a.snap or os.environ.get('TRIAL_ETAZHI_SNAP') or None)
         print(json.dumps({'snapshot': s, 'прогонов_за_сутки': runs_last_day(os.path.expanduser(a.runs_dir)), 'очередь_занята': queue_busy(os.path.expanduser(a.runs_dir))},
