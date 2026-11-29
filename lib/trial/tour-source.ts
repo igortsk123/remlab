@@ -22,7 +22,11 @@ export async function sourceResponse(id: string, kind: SourceKind, deps: SourceD
   if (!deps.source || !(await agentOnly(deps.gate, id))) return plain(404, "not found");
   const row = await deps.source(id);
   if (!row) return plain(404, "not found");
-  const dir = deps.dir ?? trialDir();
+  return serveSource(row, kind, deps.dir ?? trialDir());
+}
+
+/** Отдать превью или исходный файл задания — ПОСЛЕ проверки доступа вызывающим (агент — `sourceResponse`, владелец — `ownerSheetResponse`). */
+export async function serveSource(row: SourceRow, kind: SourceKind, dir: string): Promise<Response> {
   const preview = kind === "source";
   if (preview ? !row.preview : !row.input && !row.inputGone) return plain(404, "not found");
   if (!preview && (row.inputGone || !MIMES.has(row.mime))) return plain(410, "deleted");
@@ -41,4 +45,16 @@ export async function sourceResponse(id: string, kind: SourceKind, deps: SourceD
     "Content-Security-Policy": !preview && row.mime === "application/pdf" ? "sandbox"
       : "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
   } });
+}
+
+/** Лист для страницы итога владельца (Э4, ключ `o` проверен вызывающим; ADR-0418): исходный файл, если это картинка и он ещё не снят по сроку,
+ *  иначе превью WEBP (у PDF и после срока файла). Ничего нет — 404. */
+export async function ownerSheetResponse(row: SourceRow | undefined, dir = trialDir()): Promise<Response> {
+  if (!row) return plain(404, "not found");
+  if (row.input && !row.inputGone && row.mime.startsWith("image/") && MIMES.has(row.mime)) {
+    const r = await serveSource(row, "sourceFile", dir);
+    if (r.ok || !row.preview) return r;                                  // файла на диске нет — превью, если есть
+  }
+  if (row.preview) return serveSource(row, "source", dir);
+  return plain(404, "not found");
 }

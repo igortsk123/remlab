@@ -1,6 +1,6 @@
 """Отметки владельца на /try → журнал владельца на DEV (T-try-etazhi-1, ADR-0498; владелец TG 4214/4216).
 
-Владелец на странице проверки (`/try/<id>/check?o=…`) жмёт «можно строить» / «нужна правка» и пишет комментарий — сервер кладёт строку в
+Владелец на странице проверки (`/try/<id>/check?o=…`) жмёт «можно строить» / «нужна правка» (с Э4 С1 — «Комментарий для обучения», `learn`) и пишет комментарий — сервер кладёт строку в
 `trial_owner_marks` (поля читателя — из результата задания). Здесь воркер DEV забирает несинхронизированные строки (`GET /api/trial/worker/marks`),
 дописывает каждую в журнал владельца и подтверждает (`POST …/marks {ids}`).
 
@@ -18,7 +18,10 @@ from pathlib import Path
 
 NUMBER_BASE = 9_000_000
 NACHALO = 80
-KNOPKA = {'build': 'можно строить', 'fix': 'нужна правка'}
+# learn — «Комментарий для обучения» со страницы итога Э4 (план try-skvoznoy-02, С1; `db/init/041-trial-owner-marks-learn.sql`)
+KNOPKA = {'build': 'можно строить', 'fix': 'нужна правка', 'learn': 'комментарий для обучения'}
+# фактура задания на DEV (лист, ответы читателя, plan-clean.json) — куда смотрит разбор строки «для обучения»
+FAKTURA = '~/remlab-logs/try-faktura/{job}/'
 JOURNAL_DEFAULT = '~/.local/state/remlab/owner-journal/journal.jsonl'
 
 
@@ -43,6 +46,9 @@ def journal_line(mark: dict, bot: str = 'tg-remlab', chat: str = 'owner') -> dic
         'zadanie': mark.get('jobId'), 'list_sha': mark.get('sheetSha'), 'chitatel': mark.get('reader'),
         'snimok': mark.get('snapshot'), 'snimok_sha': mark.get('snapshotSha'), 'ishod': mark.get('verdict'), 'pravila': rules,
         'knopka': knopka, 'kommentarij': str(mark.get('comment') or ''), 'vremya': str(mark.get('createdAt') or ''),
+        # С1/Э4: номер записи прогона (запись шагов Э2; нет — None, строка без номера) и папка фактуры для разбора
+        'zapis': (str(mark['traceRunId']) if mark.get('traceRunId') not in (None, '') else None),
+        'faktura': FAKTURA.format(job=mark.get('jobId')),
     }
 
 

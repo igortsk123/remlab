@@ -13,6 +13,45 @@ export const okOwnerKey = (o: unknown): o is string => typeof o === "string" && 
 export const checkHref = (id: string, o: string, k?: string | null): string =>
   `/try/${encodeURIComponent(id)}/check?o=${o}${okEditKey(k) ? `&k=${k}` : ""}`;
 
+// ── Страница итога Э4 (план try-skvoznoy-02, С1; макет remlab-logs/try-E4-maket/E4-A.html): всё — по ключу владельца `o` (ADR-0418) ──
+/** Лист человека для страницы итога: исходный файл-картинка или превью (`app/api/trial/[id]/sheet`). */
+export const ownerSheetHref = (id: string, o: string): string => `/api/trial/${encodeURIComponent(id)}/sheet?o=${o}`;
+/** Плоский план Этажей (plan.v1) задания. */
+export const ownerPlanHref = (id: string, o: string): string => `/api/trial/${encodeURIComponent(id)}/plan?o=${o}`;
+/** Просмотрщик Planwalk (свой, `public/vendor/planwalk/`, MIT): план — по адресу в `?plan=` (просмотрщик берёт только полный http(s)-адрес). */
+export const PLANWALK_PAGE = "/vendor/planwalk/planwalk.html";
+export const viewer3dHref = (origin: string, id: string, o: string): string =>
+  `${PLANWALK_PAGE}?plan=${encodeURIComponent(origin + ownerPlanHref(id, o))}`;
+/** «Отправить» → снова загрузка (Э1) с тем же ключом владельца. */
+export const startHref = (o: string): string => `/try?lang=ru&o=${o}`;
+
+const PLAIN: Record<EtazhiBlock["verdict"], string> = {
+  ready: "Прочитано, проверка прошла",
+  partial: "Прочитано, проверено частично",
+  fix: "Прочитано, проверка нашла расхождения",
+  refused: "Лист не прочитан",
+};
+/** Строка итога бытовыми словами: что сказал сторож и номер записи (запись шагов, Э2); номера нет — строка без него. */
+export function resultLine(e: EtazhiBlock, runId: string | null = null): string {
+  return `${PLAIN[e.verdict]}${runId ? ` · запись № ${runId}` : ""}`;
+}
+
+/** План, не пропущенный проверкой, показываем всё равно — с пометкой «возможно неверно» словами сторожа (владелец TG 2037). Прошёл — null. */
+export function maybeWrong(e: EtazhiBlock): string | null {
+  if (e.verdict === "ready") return null;
+  const why = e.verdictText.trim() || e.rules.map((r) => r.text).join("; ");
+  return `Возможно неверно${why ? `: ${why}` : ""}.`.replace(/\.\.$/, ".");
+}
+
+/** Пометка (только пометка, TG 1987): общая площадь есть, но с начерченным не сошлась. Сошлась или площади нет — null. */
+export function sizeNote(scale: FloorplanResult["scale"]): string | null {
+  if (scale.status === "area" || !scale.areaM2) return null;
+  return `Размер не сходится с вашими цифрами: общая площадь ${scale.areaM2.toLocaleString("ru-RU")} м² не сошлась с начерченным.`;
+}
+
+/** Что ещё не сделано на этом пути (строка «пока нет»). */
+export const PENDING_TEXT = "правка окон и дверей, улучшение плохих фото, ссылка Этажей";
+
 /** Картинка листа во вкладке тура «План квартиры» (`tour-source.ts`): только по ключу правки. */
 export const sheetImageHref = (id: string, k: string): string => `/try/${encodeURIComponent(id)}/tour/source?k=${k}`;
 export const sheetFileHref = (id: string, k: string): string => `/try/${encodeURIComponent(id)}/tour/source/file?k=${k}`;
@@ -37,7 +76,7 @@ export function scaleSentence(scale: FloorplanResult["scale"]): { ok: boolean; t
   return { ok: false, text: "Масштаб не подтверждён: на листе и в объявлении нет общей площади. Размеры в метрах не показываем — только лист рядом с ответом." };
 }
 
-export const MARK_LABEL = { build: "Можно строить", fix: "Нужна правка" } as const;
+export const MARK_LABEL = { build: "Можно строить", fix: "Нужна правка", learn: "Комментарий для обучения" } as const;
 
 const DAY = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/London", day: "numeric", month: "long" });
 const CLOCK = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
