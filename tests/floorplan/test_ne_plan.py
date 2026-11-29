@@ -292,7 +292,7 @@ def test_kind_refusal_vkl_net_i_kind_iz_spiska_otkaz_dazhe_esli_kod_skazal_plan(
     assert decide(kod, l6, R_OFF)['otkaz'] is (kod is KOD_NE)                                  # ВЫКЛ — как раньше: без «не план» кода отказа нет
 
 
-@pytest.mark.parametrize('kind', ['floor_plan', 'photo_of_floor_plan', 'render_3d'])
+@pytest.mark.parametrize('kind', ['floor_plan', 'photo_of_floor_plan', 'screenshot_with_floor_plan', 'render_3d'])
 @pytest.mark.parametrize('rules', [R_OFF, R_ON], ids=['vykl', 'vkl'])
 def test_nastoyashchij_list_ne_otkaz_pri_vkl_i_vykl(kind, rules):
     for kod in (KOD_PLAN, KOD_NE):                                                             # в т.ч. когда код ложно сказал «не план» (kazan-14248123 в мерке)
@@ -366,3 +366,61 @@ def test_kind_refusal_na_otvetah_merki_vkl_vykl():
     assert (_otkazov(R_OFF, 'real57'), _otkazov(R_ON, 'real57')) == (0, 0)                      # 57 настоящих листов (в т.ч. kazan-14248123 с ложным «не план» кода): 0 ложных
 
 
+
+
+# ── включение второго пути (решение советника 105, TG 2380) и счётчик «вероятно ложных» ────────────────────────────────────────────────────────────
+
+def test_kind_refusal_vkljuchen_v_pravilah_s_pochemu_spisok_kind_ne_izmenen():
+    ke = R['kind_refusal']
+    assert ke['enabled'] is True and ke['kinds'] == ['screenshot', 'document', 'map', 'room_photo']
+    assert '74' in ke['_why'] and '0/67' in ke['_why'] and '105' in ke['_why'] and 'enabled' in ke['_why']          # мерка, решение, откат — слова в самом правиле
+    assert decide(KOD_PLAN, ans(plan='no', kind='room_photo', rooms=False), R)['put'] == 'kind'                    # действующие правила (файл): фото комнаты → отказ путём kind
+
+
+def _zadanie(base, jid, put, kind, poprobyval=False, gotovo=False, age_h=0.0, plan='no'):
+    import os
+    d = Path(base) / jid / 'a1-000000'
+    d.mkdir(parents=True)
+    doc = {'chitatel_plan': {'plan': plan, 'plan_raw': plan, 'kind': kind, 'what': 'x'}, 'ne_plan': {'otkaz': put is not None, 'put': put, 'kod': {'ne_plan': put == 'kod+chitatel', 'photo': False, 'why': ''}, 'zhurnal': []}}
+    if poprobyval:
+        doc.update({'poprobyval': True, 'itog': 'не план, попробовал'})
+    z = d / 'ne-plan-zhurnal.json'
+    z.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
+    if gotovo:
+        (d / 'result.json').write_text('{}', encoding='utf-8')
+    t = __import__('time').time() - age_h * 3600
+    os.utime(z, (t, t))
+
+
+def test_schetchik_stroka_kind_obojdeno_veroyatno_lozhnyh(tmp_path):
+    import ne_plan_schetchik as SC
+    _zadanie(tmp_path, 'j1', 'kind', 'room_photo')                                                  # отказ путём kind, человек не нажимал
+    _zadanie(tmp_path, 'j2', 'kind', 'document', poprobyval=True)                                   # обойдён, до плана не дошло — настоящий «не план»
+    _zadanie(tmp_path, 'j3', 'kod+chitatel', 'screenshot', poprobyval=True, gotovo=True)            # ложный первого пути
+    _zadanie(tmp_path, 'j4', None, 'floor_plan', plan='yes')                                        # не отказ — в счёт не идёт
+    _zadanie(tmp_path, 'j5', 'kind', 'map', poprobyval=True, gotovo=True, age_h=30)                 # старше суток — вне окна
+    s = SC.schet(SC.zapisi(tmp_path))
+    assert (s['otkazov'], s['kind'], s['obojdeno'], s['veroyatno_lozhnyh'], s['lozhnyh_kind'], s['otkat']) == (3, 2, 2, 1, 0, False)
+    assert SC.stroka(s) == 'отказов 3, из них путём kind 2, обойдено 2, вероятно ложных 1 (из них путём kind 0) за 24 ч'
+    assert [x['zadanie'] for x in s['lozhnye']] == ['j3']
+
+
+def test_schetchik_porog_otkata_dva_lozhnyh_kind_za_sutki(tmp_path):
+    import ne_plan_schetchik as SC
+    _zadanie(tmp_path, 'a', 'kind', 'screenshot', poprobyval=True, gotovo=True)
+    assert SC.schet(SC.zapisi(tmp_path))['otkat'] is False                                          # один ложный — ещё нет
+    _zadanie(tmp_path, 'b', 'kind', 'document', poprobyval=True, gotovo=True)
+    s = SC.schet(SC.zapisi(tmp_path))
+    assert s['lozhnyh_kind'] == 2 and s['otkat'] is True and 'ПОРОГ ОТКАТА' in SC.stroka(s)
+    assert SC.main([str(tmp_path)]) == 3                                                            # код выхода 3 — сторож может откатить по нему
+
+
+def test_schetchik_odin_lozhnyj_iz_20_ne_otkat_lozhnye_pervogo_puti_porog_ne_dvigayut(tmp_path):
+    import ne_plan_schetchik as SC
+    s = SC.schet([{'zadanie': str(i), 'put': 'kind', 'kind': 'screenshot', 'plan': 'no', 'kod': 'план', 'poprobyval': i == 0, 'gotovo': i == 0, 'mtime': 0} for i in range(20)])
+    assert s['kind'] == 20 and s['lozhnyh_kind'] == 1 and s['otkat'] is False                      # 1/20 = 5 % — не больше 5 %, и L < 2
+    z = [{'zadanie': str(i), 'put': 'kind', 'kind': 'screenshot', 'plan': 'no', 'kod': 'план', 'poprobyval': False, 'gotovo': False, 'mtime': 0} for i in range(25)]
+    z += [{'zadanie': 'x', 'put': 'kod+chitatel', 'kind': 'screenshot', 'plan': 'no', 'kod': 'не план', 'poprobyval': True, 'gotovo': True, 'mtime': 0}] * 5   # ложные ПЕРВОГО пути порог kind не двигают
+    s = SC.schet(z)
+    assert s['kind'] == 25 and s['veroyatno_lozhnyh'] == 5 and s['lozhnyh_kind'] == 0 and s['otkat'] is False
+    assert SC.schet([])['otkat'] is False and SC.main([str(tmp_path / 'net-takoj-papki')]) == 0     # пустая база — строка с нулями, не ошибка
