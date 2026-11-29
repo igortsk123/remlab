@@ -38,6 +38,8 @@ T = {'ax': 1.0, 'bx': 0.0, 'ay': 1.0, 'by': 0.0}          # подписи уж�
 R0 = S.RULES
 OFF = copy.deepcopy(R0)
 OFF['p10'].pop('by_label_type', None)
+UTIL = copy.deepcopy(R0)                                   # шаг Б1: в ветке п.2 выключен (utility_types: []); механизм п.2 проверяем на копии правил со списком шага Б
+UTIL['p10']['by_label_type']['utility_types'] = ['wardrobe', 'storage']
 
 
 def box(x0, y0, x1, y1):
@@ -76,8 +78,9 @@ def p10(small, digit, typ, rules=None, name='Комната 4'):
 
 # --- правила ---
 tb = R0['p10'].get('by_label_type') or {}
-check('R1 storozh_rules.json p10.by_label_type: балкон [balcony, loggia], подсобные [wardrobe, storage], полоса балкона 0,75…5,0, _why с OZHIDANIE-shag-B-p10; прочее в p10/p7g прежнее',
-      tb.get('balcony_types') == ['balcony', 'loggia'] and tb.get('utility_types') == ['wardrobe', 'storage'] and tb.get('band_balcony') == {'lo': 0.75, 'hi': 5.0}
+check('R1 storozh_rules.json p10.by_label_type: балкон [balcony, loggia], подсобные [] (Б1: п.2 выключен, _why_utility_types с OZHIDANIE-shag-B1), полоса балкона 0,75…5,0, _why с OZHIDANIE-shag-B-p10; прочее в p10/p7g прежнее',
+      tb.get('balcony_types') == ['balcony', 'loggia'] and tb.get('utility_types') == [] and 'OZHIDANIE-shag-B1' in tb.get('_why_utility_types', '')
+      and tb.get('band_balcony') == {'lo': 0.75, 'hi': 5.0}
       and 'OZHIDANIE-shag-B-p10' in tb.get('_why', '') and R0['p10']['max_label_m2'] == 6.0 and R0['p7g']['band'] == {'lo': 0.75, 'hi': 1.5}, json.dumps(tb, ensure_ascii=False)[:100])
 H = R0['hard_by_model']
 check('R2 П10п нет в жёстких ни у одной модели (справка), П10 жёсткий как был', all('П10п' not in v for k, v in H.items() if not k.startswith('_'))
@@ -112,13 +115,20 @@ check('B3 балкон по типу, q 5,25 > 5,0 → П10 звонит', a is 
 a, ta, *_ = p10((5, 3, 9, 4), 2.0, 'Balcony ')
 check('B4 тип без учёта регистра и пробелов', a is True, ta)
 
-# --- п.2 тип wardrobe/storage → не звонит, справка П10п ---
-a, ta, b, tb_, q = p10((5, 3, 9, 4), 1.5, 'storage')
-check('U1 кладовая по типу, q ≈ 2,67 → П10 НЕ звонит; П10п = «нет» со строкой «малое подсобное: 1»', a is True and b is False and tb_.startswith('малое подсобное: 1 — «Комната 4» (тип подписи «storage»)'), '%s | %s' % (ta, tb_))
-a, ta, b, tb_, q = p10((5, 3, 6.4, 4), 2.31, 'wardrobe')
-check('U2 гардероб по типу, q ≈ 0,61 → П10 НЕ звонит; П10п «малое подсобное: 1»', a is True and b is False and 'wardrobe' in tb_, tb_)
-a, ta, b, tb_, q = p10((5, 3, 7, 4), 2.0, 'wardrobe')
-check('U3 гардероб в полосе (q 1,0) → П10 да, П10п да («в норме»)', a is True and b is True and 'в норме: 1' in tb_, tb_)
+# --- Б1: п.2 в ветке выключен ключом (utility_types: []) → гардероб/кладовая как до шага Б, в справку не уходит ---
+for typ, sm, dg in (('storage', (5, 3, 9, 4), 1.5), ('wardrobe', (5, 3, 6.4, 4), 2.31)):
+    a, ta, b, tb_, q = p10(sm, dg, typ)
+    a0, ta0, _b0, _tb0, _q0 = p10(sm, dg, typ, OFF)
+    check('U0 Б1: %s по типу вне полосы (q %.2f) → П10 звонит, текст побайтно как без ключа; П10п не пишется (не уходит в справку)' % (typ, q),
+          a is False and a0 is False and ta == ta0 and b is None and tb_ == 'малых подсобных по типу подписи нет', '%s | %s' % (ta, tb_))
+
+# --- п.2 механизм (копия правил UTIL со списком шага Б): тип wardrobe/storage → не звонит, справка П10п ---
+a, ta, b, tb_, q = p10((5, 3, 9, 4), 1.5, 'storage', UTIL)
+check('U1 [UTIL] кладовая по типу, q ≈ 2,67 → П10 НЕ звонит; П10п = «нет» со строкой «малое подсобное: 1»', a is True and b is False and tb_.startswith('малое подсобное: 1 — «Комната 4» (тип подписи «storage»)'), '%s | %s' % (ta, tb_))
+a, ta, b, tb_, q = p10((5, 3, 6.4, 4), 2.31, 'wardrobe', UTIL)
+check('U2 [UTIL] гардероб по типу, q ≈ 0,61 → П10 НЕ звонит; П10п «малое подсобное: 1»', a is True and b is False and 'wardrobe' in tb_, tb_)
+a, ta, b, tb_, q = p10((5, 3, 7, 4), 2.0, 'wardrobe', UTIL)
+check('U3 [UTIL] гардероб в полосе (q 1,0) → П10 да, П10п да («в норме»)', a is True and b is True and 'в норме: 1' in tb_, tb_)
 bad, info = S.split_features([('П10п', 'малое подсобное: 1 — x', False)], 'opus', 'легло', R0)
 bad2, info2 = S.split_features([('П10п', 'x', False)], 'other', 'легло', R0)
 check('U4 П10п у opus и other — справка, не звонок', bad == [] and [v[0] for v in info] == ['П10п'] and bad2 == [] and [v[0] for v in info2] == ['П10п'])
