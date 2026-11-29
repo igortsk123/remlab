@@ -24,9 +24,14 @@ sheet = TPP.sheet                                                   # фикст
 
 # ── версии задания ──────────────────────────────────────────────────────────────────────────────────────────
 
-def test_po_umolchaniyu_prezhnee_zadanie():
-    assert L6.VERSIYA == 'labels7-try' and L6.PROMPT == L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA
-    assert L6.zadanie() == L6.PROMPT and sorted(L6.ZADANIYA) == ['labels7-try', 'labels8-try', 'labels8b-try']
+L7 = L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA                       # живое до включения 8b (эталон мерки)
+
+
+def test_vklyucheno_labels8b_otkat_odnoj_strokoj():
+    assert L6.VERSIYA == 'labels8b-try' and L6.PROMPT == L6.zadanie('labels8b-try') == L6.zadanie()
+    assert L6.zadanie('labels7-try') == L7 and sorted(L6.ZADANIYA) == ['labels7-try', 'labels8-try', 'labels8b-try']
+    src = (Path(L6.__file__)).read_text(encoding='utf-8')
+    assert src.count("\nVERSIYA = '") == 1                                                    # откат — одна строка
 
 
 def test_fajly_pravil_kak_u_sovetnika():
@@ -39,7 +44,12 @@ def test_fajly_pravil_kak_u_sovetnika():
 def test_sostav_labels8_i_labels8b():
     base = L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5
     z8, z8b = L6.zadanie('labels8-try'), L6.zadanie('labels8b-try')
-    assert z8 == base + L6.pravila_rf('labels7') + L6.FORMAT_PLANA2 and z8b == base + L6.pravila_rf('labels8b') + L6.FORMAT_PLANA3
+    p8b = L6.pravila_rf('labels8b').strip()
+    assert z8 == base + L6.pravila_rf('labels7') + L6.FORMAT_PLANA2
+    # совет 106 § 2.1 (урок 1105): 8b — ПОСЛЕ запретов и ДО задания labels5; текст правил не тронут (md5 файла — тест ниже)
+    assert z8b == L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + p8b + ' ' + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA3
+    assert z8b.index('MAIN RULE:') < z8b.index('HOW RUSSIAN PLANS') < z8b.index('This is a real-estate floor plan sheet')
+    assert 'never fill it in. HOW RUSSIAN PLANS' in z8b and (p8b + ' This is a real-estate') in z8b   # стыки — по одному пробелу
     assert '}]} HOW RUSSIAN PLANS' in z8 and z8.endswith('or null if it is not printed.')
     assert 'read the largest complete one' in z8 and '"apt"' not in z8                               # v7: выбирает сама, ключей квартир нет
     assert 'do not choose one: read the rooms of all complete apartments' in z8b and 'read the largest complete one' not in z8b
@@ -53,7 +63,7 @@ def test_minus_fajl_pravil_izmenen_zadanie_ne_sobiraetsya(tmp_path, monkeypatch)
     monkeypatch.setattr(L6, 'PRAVILA_DIR', str(tmp_path))
     with pytest.raises(ValueError, match='md5'):
         L6.zadanie('labels8b-try')
-    assert L6.zadanie('labels7-try') == L6.PROMPT                                                 # прежнее задание файлов не читает
+    assert L6.zadanie('labels7-try') == L7                                                        # прежнее задание файлов не читает
 
 
 # ── квартиры в ответе ───────────────────────────────────────────────────────────────────────────────────────
@@ -176,9 +186,87 @@ def test_skvoznoj_komnaty_json_s_kvartirami(tmp_path, sheet, monkeypatch):
     TPP._run(tmp_path, sheet, monkeypatch, TPP.T.PLAN)
     W = next(Path(tmp_path).rglob('komnaty.json')).parent
     kom = json.loads((W / 'komnaty.json').read_text(encoding='utf-8'))
-    assert kom['apartments'] == 2 and sorted(s['apt'] for s in kom['stroki'] if s.get('pt')) == [1, 2]
+    # общей площади нет → в таблицу только квартира 1 (совет 106 § 2.1), число квартир на листе — 2
+    assert kom['apartments'] == 2 and [s['apt'] for s in kom['stroki'] if s.get('pt')] == [1]
+    assert kom['kvartira']['vzyata'] == 1 and 'нет' in kom['kvartira']['prichina']
     ekr = te.sverka_doc(kom)                                                        # настоящий KT.ekran (файл экрана пишет фаза komnaty)
-    assert ekr['apartments'] == 2 and sorted(r['apt'] for r in ekr['rows'] if 'apt' in r) == [1, 2]
+    assert ekr['apartments'] == 2 and [r['apt'] for r in ekr['rows'] if 'apt' in r] == [1]
+
+
+# ── одна квартира в таблицу (совет 106 § 2.1) ────────────────────────────────────────────────────────────────
+
+def _dve(apt2_area='17,5', totals=None):
+    return {'plan': 'yes', 'rooms': [
+        {'name': 'Кухня', 'area_text': '9,8', 'area_m2': 9.8, 'pt': [200, 300], 'apt': 1},
+        {'name': 'Комната', 'area_text': '20,1', 'area_m2': 20.1, 'pt': [250, 400], 'apt': 1},
+        {'name': 'Кухня', 'area_text': '8,0', 'area_m2': 8.0, 'pt': [700, 300], 'apt': 2},
+        {'name': 'Комната', 'area_text': apt2_area, 'area_m2': None, 'pt': [750, 400], 'apt': 2}],
+        'dims': [{'text': '3,1', 'room': 0}, {'text': '4,0', 'room': 2}, {'text': '2,5', 'room': 3}, {'text': '9,9', 'room': None}],
+        'totals': totals if totals is not None else [], 'apartments': 2}
+
+
+def test_odna_kvartira_staryj_otvet_kak_est():
+    d = {'rooms': [{'name': 'Кухня', 'area_m2': 9.8, 'pt': [1, 1]}], 'dims': [], 'totals': []}     # старый ответ без ключей
+    assert te.odna_kvartira(d, 'Общая площадь 50 м²') == (d, None)
+    one = {'rooms': [{'name': 'Кухня', 'apt': 1}], 'apartments': 1}
+    assert te.odna_kvartira(one, '') == (one, None) and te.odna_kvartira(None) == (None, None)
+
+
+def test_odna_kvartira_po_obyavleniyu():
+    src = _dve(totals=[{'label': 'Общая', 'text': '29,9'}, {'label': 'Общая', 'text': '25,6'}])
+    out, kv = te.odna_kvartira(src, 'Квартира. Общая площадь 25,4 м²', 'Общая площадь 30 м²')
+    assert kv['vzyata'] == 2 and kv['apartments'] == 2 and kv['summy'] == {'1': 29.9, '2': 25.5}
+    assert 'ближе к общей 25,4 м² из объявления' in kv['prichina'] and 'кв. 1 — 29,9' in kv['prichina']   # объявление раньше слов человека
+    assert [r['area_text'] for r in out['rooms']] == ['8,0', '17,5'] and out['apartments'] == 2
+    assert [(d['text'], d['room']) for d in out['dims']] == [('4,0', 0), ('2,5', 1), ('9,9', None)]   # чужие размеры ушли, индексы новые
+    assert out['totals'] == [{'label': 'Общая', 'text': '25,6'}]                                     # итог своей квартиры
+    assert len(src['rooms']) == 4 and len(src['totals']) == 2                                       # вход не тронут
+
+
+def test_odna_kvartira_slova_cheloveka_i_bez_obshchej():
+    _, kv = te.odna_kvartira(_dve(), '', 'площадь 30 м2')
+    assert kv['vzyata'] == 1 and 'из слов человека' in kv['prichina']
+    out, kv = te.odna_kvartira(_dve(), '', '')
+    R = json.loads(te.KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    assert kv['vzyata'] == R['bez_obshchej_apt'] == 1 and kv['prichina'] == 'общей площади в объявлении нет — первая'
+    assert [r['area_text'] for r in out['rooms']] == ['9,8', '20,1']
+
+
+def test_odna_kvartira_ravenstvo_menshij_nomer():
+    _, kv = te.odna_kvartira(_dve(apt2_area='22,1'), 'Общая площадь 30,0 м²')                       # 29,9 и 30,1 — почти поровну
+    assert kv['vzyata'] == 1
+    _, kv = te.odna_kvartira(_dve(apt2_area='24,0'), 'Общая площадь 31,9 м²')                       # 29,9 и 32,0 — ближе вторая
+    assert kv['vzyata'] == 2
+
+
+def test_pravilo_vybora_s_why():
+    R = json.loads(te.KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    for k in ('bez_obshchej_apt', 'ravenstvo_m2', 'itogi_blizhe_k_summe'):
+        assert k in R and R.get('_why_' + k), k
+    assert R['_why']
+
+
+def _skvoznoj(tmp_path, sheet, monkeypatch):
+    l6 = _dve()
+    fc = TPP.T.fake_chain
+    monkeypatch.setattr(TPP.T, 'fake_chain', lambda *a, **kw: {**fc(*a, **kw), 'labels6': lambda ctx: l6})
+    TPP._run(tmp_path, sheet, monkeypatch, TPP.T.PLAN, listing='Общая площадь 25 м²')
+    return json.loads(next(Path(tmp_path).rglob('komnaty.json')).read_text(encoding='utf-8'))
+
+
+def test_skvoznoj_dve_kvartiry_po_slovam_v_zhurnal(tmp_path, sheet, monkeypatch, capsys):
+    """Задание /try целиком: две квартиры, человек написал общую 25 м² → в таблице комнаты квартиры 2, строка в журнале шагов."""
+    kom = _skvoznoj(tmp_path, sheet, monkeypatch)
+    assert kom['apartments'] == 2 and kom['kvartira']['vzyata'] == 2
+    assert {s['apt'] for s in kom['stroki'] if s.get('pt')} == {2} and len([s for s in kom['stroki'] if s.get('pt')]) == 2
+    assert 'на листе 2 квартир, взята 2: сумма комнат 25,5 м² ближе к общей 25 м² из слов человека' in capsys.readouterr().out
+
+
+def test_minus_skvoznoj_bez_vybora_tablica_smeshivaet(tmp_path, sheet, monkeypatch):
+    """−контроль: без выбора квартиры (как до совета 106) в таблицу уходят комнаты обеих квартир — тест выше это ловит."""
+    monkeypatch.setattr(te, 'odna_kvartira', lambda src, *a: (src, None))
+    kom = _skvoznoj(tmp_path, sheet, monkeypatch)
+    assert 'kvartira' not in kom and {s['apt'] for s in kom['stroki'] if s.get('pt')} == {1, 2}
 
 
 # ── слова о двух уровнях на листе и высота от Gemini (совет 102 (а)/(б)) ──────────────────────────────────────

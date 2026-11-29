@@ -450,6 +450,8 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
                    person_parsed=vhod.get('pp'), edits=None)
     tab.update(vhod.get('npl') or {})                           # T-try-ne-plan: решение «не план» не теряется при пересборке (экран отказа остаётся)
     kvartiry_v_tablicu(tab, vhod['src'])                        # T-gemini-labels8b: квартиры — как в первой сборке
+    if vhod.get('kvartira'):
+        tab['kvartira'] = vhod['kvartira']                      # совет 106 § 2.1: какая квартира взята — не теряется при пересборке
     tab['sverka'] = 'gotovo' if lines is not None else 'sboj'
     doc = sverka_doc(tab)
     try:
@@ -497,6 +499,81 @@ def kvartiry_v_tablicu(tab: dict | None, src: dict | None) -> dict | None:
             s['apt'] = (po_pt.get((float(pt[0]), float(pt[1])), 1) if isinstance(pt, list) and len(pt) == 2
                         and all(isinstance(x, (int, float)) for x in pt) else None)
     return tab
+
+
+KVARTIRA_VYBOR = HERE / 'labels_try' / 'kvartira-vybor.json'    # правило выбора квартиры (с _why), совет 106 § 2.1 / директор 29.11
+
+
+def _chislo_m2(s) -> float | None:
+    """Площадь из строки листа ('43,5', '43.5 м²') → число; '?' / нет цифр → None."""
+    import re
+    if isinstance(s, (int, float)) and not isinstance(s, bool):
+        return float(s)
+    m = re.search(r'\d+(?:[.,]\d+)?', str(s or '')) if '?' not in str(s or '') else None
+    return float(m.group(0).replace(',', '.')) if m else None
+
+
+def _m2(v: float) -> str:
+    return ('%.2f' % v).rstrip('0').rstrip('.').replace('.', ',')
+
+
+def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '') -> tuple:
+    """Лист с несколькими целыми квартирами (ответ Gemini 8b: apartments ≥ 2, apt у комнат) → ответ только с комнатами ОДНОЙ квартиры, чтобы
+    таблица не смешивала квартиры: той, чья сумма площадей комнат ближе к общей площади из объявления (нет — из слов человека); общей нет →
+    `bez_obshchej_apt`. Почти равные суммы (`ravenstvo_m2`) — меньший номер. Размеры чужих комнат уходят, индексы `room` перенумерованы;
+    несколько итогов листа — остаётся ближайший к сумме взятой. → (ответ, {'apartments', 'vzyata', 'prichina', 'summy'} | None).
+    Одна квартира или старый ответ без ключей — (ответ как есть, None). Вход не меняется. Выбор кнопкой — потом (совет 106 § 3.4)."""
+    import listing
+    import reader_labels6_try as L6
+    if not isinstance(src, dict):
+        return src, None
+    k = L6.kvartiry(src)
+    n = k.get('apartments') or 1
+    rooms = k.get('rooms') or []
+    if n < 2 or not rooms:
+        return src, None
+    R = json.loads(KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    apts = sorted({r['apt'] for r in rooms if isinstance(r, dict)})
+    summy = {a: round(sum(v for r in rooms if isinstance(r, dict) and r['apt'] == a
+                          for v in [_chislo_m2(r.get('area_m2') if r.get('area_m2') is not None else r.get('area_text'))] if v), 2)
+             for a in apts}
+    tot, otkuda = None, ''
+    for text, gde in ((listing_text, 'объявления'), (person_text, 'слов человека')):
+        t = listing.total_area(text or '')
+        if t:
+            tot, otkuda = float(t['m2']), gde
+            break
+    if tot is None:
+        a = int(R['bez_obshchej_apt']) if int(R['bez_obshchej_apt']) in apts else apts[0]
+        prichina = 'общей площади в объявлении нет — первая'
+    else:
+        best = min(abs(summy[x] - tot) for x in apts)
+        a = min(x for x in apts if abs(summy[x] - tot) <= best + float(R['ravenstvo_m2']))
+        drugie = ', '.join('кв. %d — %s' % (x, _m2(summy[x])) for x in apts if x != a)
+        prichina = 'сумма комнат %s м² ближе к общей %s м² из %s (%s)' % (_m2(summy[a]), _m2(tot), otkuda, drugie)
+    novyj = {}
+    keep = []
+    for i, r in enumerate(src.get('rooms') or []):
+        if isinstance(r, dict) and i < len(rooms) and isinstance(rooms[i], dict) and rooms[i]['apt'] == a:
+            novyj[i] = len(keep)
+            keep.append(r)
+    dims = []
+    for d in src.get('dims') or []:
+        if not isinstance(d, dict):
+            continue
+        ri = d.get('room')
+        if isinstance(ri, int) and not isinstance(ri, bool):
+            if ri not in novyj:
+                continue
+            d = {**d, 'room': novyj[ri]}
+        dims.append(d)
+    totals = [t for t in src.get('totals') or [] if isinstance(t, dict)]
+    if R.get('itogi_blizhe_k_summe') and len(totals) > 1:
+        chis = [(abs(v - summy[a]), j) for j, t in enumerate(totals) for v in [_chislo_m2(t.get('text'))] if v]
+        if chis:
+            totals = [totals[min(chis)[1]]]
+    out = {**src, 'rooms': keep, 'dims': dims, 'totals': totals, 'apartments': n}
+    return out, {'apartments': n, 'vzyata': a, 'prichina': prichina, 'summy': {str(x): summy[x] for x in apts}}
 
 
 def gemini_podpisi(ctx) -> str:
@@ -652,6 +729,13 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
             npl = {}
         if (npl.get('chitatel_plan') or {}).get('plan') == 'no':   # читатель сказал «нет»: что он вписал в rooms/dims/totals — не брать (ответ 97 ❓2)
             src = {**src, 'rooms': [], 'dims': [], 'totals': []}
+        kv = None
+        try:                                                     # совет 106 § 2.1: несколько квартир на листе — в таблицу комнаты одной
+            src, kv = odna_kvartira(src, getattr(ctx, 'sajt_text', '') or '', slova_cheloveka(ctx))
+        except Exception as e:  # noqa: BLE001 — сбой выбора не роняет таблицу (останутся все комнаты, как до 8b)
+            log(f'komnaty: выбор квартиры — {type(e).__name__}: {e}')
+        if kv:
+            log(f'на листе {kv["apartments"]} квартир, взята {kv["vzyata"]}: {kv["prichina"]}')
         on = bool(KT.rules().get('proverka_ocr'))
         get = ocr_lines or _komnaty_ocr
         lines = get(ctx, ocr == 'zhdat') if on else None
@@ -667,11 +751,15 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
                        person_parsed=pp, edits=edits)
         tab.update(npl)                                          # T-try-ne-plan: chitatel_plan (plan/kind/what) и ne_plan (отказ, путь, журнал расхождений) — в komnaty.json
         kvartiry_v_tablicu(tab, src)                             # T-gemini-labels8b: apartments и apt строк (старый ответ → 1)
+        if kv:
+            tab['kvartira'] = kv                                 # какая квартира взята и почему (журнал; кнопка выбора — потом)
         if sverka:
             tab['sverka'] = sverka
         if ocr == 'fon':                                         # вход фоновой сверки (та же сборка, только со строками OCR) — пишет run_job ПОСЛЕ экрана
             ctx.vhod = {'src': src, 'chitatel': chit, 'pp': pp, 'person_text': slova_cheloveka(ctx),
-                       'listing_text': getattr(ctx, 'sajt_text', '') or '', 'sverka': sverka or 'gotovo', 'npl': npl}   # npl — чтобы сверка не затёрла экран отказа
+                       'listing_text': getattr(ctx, 'sajt_text', '') or '', 'sverka': sverka or 'gotovo', 'npl': npl,   # npl — чтобы сверка не затёрла экран отказа
+                       'kvartira': kv}                                                                   # src уже одной квартиры
+
         _atomic(Path(ctx.wd) / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
         ctx.t['komnaty'] = round(time.time() - t0, 1)
         return tab

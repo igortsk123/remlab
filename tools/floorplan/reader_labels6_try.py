@@ -9,10 +9,11 @@
 T-try-ne-plan (ответ советника 97): версия задания `labels7-try` = PROVERKA_PLANA («план ли это», ключи plan/kind/what) + ZAPRETY_A8 + PROMPT_LABELS5 + FORMAT_PLANA;
 имена файлов и шага трейса прежние (`FAIL = 'labels6-try'`), чтобы try_etazhi/try_trace/тесты /try не менялись.
 T-gemini-labels8b (ответы советника 98 § 3.2 и 98б, ADR-0508): ещё две версии задания, выбор — словарём `ZADANIYA` и одной строкой `VERSIYA`
-(по умолчанию прежняя `labels7-try`; включение — после мерки, словом директора; откат — та же строка):
+(включена `labels8b-try` — после мерки против живого `labels7-try`, совет 106 § 2.1; откат — та же строка на `labels7-try`):
   `labels8-try`  = … + PROMPT_LABELS5 + PRAVILA_RF (`labels_try/PRAVILA-labels7.txt`, md5 e61ceea1) + FORMAT_PLANA2 (unlabeled, ceiling_height_text);
-  `labels8b-try` = … + PROMPT_LABELS5 + PRAVILA_RF 8b (`labels_try/PRAVILA-labels8b.txt`, md5 d1850e46: несколько целых квартир без выделения —
-                   все, с номером "apt") + FORMAT_PLANA3 (= FORMAT_PLANA2 + "apt" у комнаты и "apartments").
+  `labels8b-try` = PROVERKA_PLANA + ZAPRETY_A8 + PRAVILA_RF 8b (`labels_try/PRAVILA-labels8b.txt`, md5 d1850e46: несколько целых квартир без
+                   выделения — все, с номером "apt"; ПОСЛЕ запретов, урок 1105) + PROMPT_LABELS5 + FORMAT_PLANA3 (= FORMAT_PLANA2 + "apt" и "apartments").
+Несколько квартир → в таблицу /try комнаты одной (`try_etazhi.odna_kvartira`, правило `labels_try/kvartira-vybor.json`).
 Ответ без "apt"/"apartments" (старые версии) → apt = 1, apartments = 1 (`kvartiry`, при записи ответа и у потребителя).
 Мерка: `--versiya`; отказы подряд — счётчик, стоп на `--stop-otkazov` (3).
 Платно (Gemini flash через шлюз, ≈ $0,003 за лист; ключ берёт `llm_gateway`, сам ключ здесь не читается). Потолок `--cap` на весь запуск;
@@ -127,10 +128,12 @@ def pravila_rf(kod: str) -> str:
 ZADANIYA = {                                                         # версия → сборка задания (файлы правил читаются только у выбранной)
     'labels7-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + FORMAT_PLANA,
     'labels8-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + pravila_rf('labels7') + FORMAT_PLANA2,
-    'labels8b-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + pravila_rf('labels8b') + FORMAT_PLANA3,
+    # совет 106 § 2.1 (урок 1105): правила 8b — сразу ПОСЛЕ запретов и ДО задания labels5: их исключение («тип можно вывести») идёт за общим запретом
+    'labels8b-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + pravila_rf('labels8b').strip() + ' ' + PROMPT_LABELS5 + FORMAT_PLANA3,
 }
-# версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). ← ВЫКАТ labels8b = эта строка 'labels8b-try' (после мерки, словом директора); откат — обратно
-VERSIYA = 'labels7-try'
+# версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). Включено labels8b после мерки против живого labels7-try (совет 106 § 2.1);
+# ОТКАТ — эта строка 'labels7-try'
+VERSIYA = 'labels8b-try'
 
 
 def zadanie(versiya: str | None = None) -> str:
