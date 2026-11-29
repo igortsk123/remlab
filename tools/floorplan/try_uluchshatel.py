@@ -384,8 +384,24 @@ def sovmeshchenie(sheet, png, rules=None) -> dict:
     if int(ink_wall.sum()) < R['min_pikselej'] or int(lines.sum()) < R['min_pikselej']:
         out['prichina'] = 'на %s нет линий' % ('листе' if int(ink_wall.sum()) < R['min_pikselej'] else 'схеме')
         return out
+    d = max(1.0, R['ryadom'] * S)
+    dt_s = cv2.distanceTransform((1 - ink_all).astype(np.uint8), cv2.DIST_L2, 3)
+
+    def chisla(Mx):
+        """pokrytie и lishnee для линий схемы, переведённых матрицей Mx (None — как есть)."""
+        wl = lines if Mx is None else cv2.warpAffine(lines, Mx, (w, h), flags=cv2.INTER_NEAREST + cv2.WARP_INVERSE_MAP)
+        dt_l = cv2.distanceTransform((1 - wl).astype(np.uint8), cv2.DIST_L2, 3)
+        pk = float((dt_l[ink_wall > 0] <= d).mean())
+        ls = float((dt_s[wl > 0] > d).mean()) if int(wl.sum()) else 1.0
+        return pk, ls
+
+    # 1) как есть: схему рисуют в размере листа, поэтому вес — у «как есть»; ECC лишь доводит небольшой сдвиг/поворот (ответ 103 § 4)
+    pk0, ls0 = chisla(None)
+    best = ('как есть', pk0, ls0, 0.0, 1.0, 0.0)
+    ecc_zametka = ''
     crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, int(R['ecc_shagov']), float(R['ecc_dopusk']))
     M = np.eye(2, 3, dtype=np.float32)
+    ecc_ok = True
     try:
         for lv in (8, 4, 2, 1):                                        # от грубого к точному; шаги и допуск — на каждый уровень
             sz = (max(8, w // lv), max(8, h // lv))
@@ -398,32 +414,36 @@ def sovmeshchenie(sheet, png, rules=None) -> dict:
             M = Ml.copy()
             M[:, 2] *= lv
     except cv2.error as e:
-        out['prichina'] = 'совмещение не сошлось (ECC: %s)' % str(e).strip().splitlines()[-1][:80]
-        return out
-    A = M[:, :2]
-    sx, sy = math.hypot(A[0, 0], A[1, 0]), math.hypot(A[0, 1], A[1, 1])
-    ugol = math.degrees(math.atan2(A[1, 0], A[0, 0]))
-    cx, cy = w / 2.0, h / 2.0
-    sdvig = math.hypot(A[0, 0] * cx + A[0, 1] * cy + M[0, 2] - cx, A[1, 0] * cx + A[1, 1] * cy + M[1, 2] - cy) / S
-    out.update(povorot_grad=round(ugol, 2), masshtab=round(math.sqrt(sx * sy), 3), sdvig=round(sdvig, 4))
+        ecc_ok = False
+        ecc_zametka = 'совмещение не сошлось (ECC: %s)' % str(e).strip().splitlines()[-1][:80]
+    if ecc_ok:
+        A = M[:, :2]
+        sx, sy = math.hypot(A[0, 0], A[1, 0]), math.hypot(A[0, 1], A[1, 1])
+        ugol = math.degrees(math.atan2(A[1, 0], A[0, 0]))
+        cx, cy = w / 2.0, h / 2.0
+        sdvig = math.hypot(A[0, 0] * cx + A[0, 1] * cy + M[0, 2] - cx, A[1, 0] * cx + A[1, 1] * cy + M[1, 2] - cy) / S
+        lim = []
+        if abs(ugol) > R['povorot_max_grad']:
+            lim.append('поворот %.1f° > %g°' % (ugol, R['povorot_max_grad']))
+        if not (R['masshtab_min'] <= sx <= R['masshtab_max'] and R['masshtab_min'] <= sy <= R['masshtab_max']):
+            lim.append('масштаб %.2f×%.2f вне %g…%g' % (sx, sy, R['masshtab_min'], R['masshtab_max']))
+        if sdvig > R['sdvig_max']:
+            lim.append('сдвиг %.1f %% стороны > %g %%' % (100 * sdvig, 100 * R['sdvig_max']))
+        if lim:
+            ecc_zametka = 'ECC ушло за пределы: ' + '; '.join(lim)
+        else:                                                          # в пределах — берём лучшее из «как есть» и «после ECC» (по pokrytie − lishnee)
+            pk1, ls1 = chisla(M)
+            if pk1 - ls1 > pk0 - ls0:
+                best = ('ECC', pk1, ls1, ugol, math.sqrt(sx * sy), sdvig)
+    _, pokr, lish, ugol, mass, sdv = best
+    out.update(povorot_grad=round(ugol, 2), masshtab=round(mass, 3), sdvig=round(sdv, 4), pokrytie=round(pokr, 3), lishnee=round(lish, 3), sovmeshcheno=best[0])
     bad = []
-    if abs(ugol) > R['povorot_max_grad']:
-        bad.append('поворот %.1f° > %g°' % (ugol, R['povorot_max_grad']))
-    if not (R['masshtab_min'] <= sx <= R['masshtab_max'] and R['masshtab_min'] <= sy <= R['masshtab_max']):
-        bad.append('масштаб %.2f×%.2f вне %g…%g' % (sx, sy, R['masshtab_min'], R['masshtab_max']))
-    if sdvig > R['sdvig_max']:
-        bad.append('сдвиг %.1f %% стороны > %g %%' % (100 * sdvig, 100 * R['sdvig_max']))
-    wl = cv2.warpAffine(lines, M, (w, h), flags=cv2.INTER_NEAREST + cv2.WARP_INVERSE_MAP)
-    d = max(1.0, R['ryadom'] * S)
-    dt_l = cv2.distanceTransform((1 - wl).astype(np.uint8), cv2.DIST_L2, 3)
-    dt_s = cv2.distanceTransform((1 - ink_all).astype(np.uint8), cv2.DIST_L2, 3)
-    pokr = float((dt_l[ink_wall > 0] <= d).mean())
-    lish = float((dt_s[wl > 0] > d).mean()) if int(wl.sum()) else 1.0
-    out.update(pokrytie=round(pokr, 3), lishnee=round(lish, 3))
     if pokr < P:
         bad.append('схема закрывает %.0f %% стен листа, нужно ≥ %.0f %%' % (100 * pokr, 100 * P))
     if lish > L:
         bad.append('%.0f %% линий схемы без чернил на листе, допустимо ≤ %.0f %%' % (100 * lish, 100 * L))
+    if bad and ecc_zametka:
+        bad.append(ecc_zametka)
     out['legla'] = not bad
     out['prichina'] = '; '.join(bad)
     return out

@@ -460,6 +460,14 @@ def test_sovm_ishodnik_protiv_sebya(tmp_path):
     assert abs(r['povorot_grad']) < 0.5 and 0.99 <= r['masshtab'] <= 1.01 and r['sdvig'] < 0.005
 
 
+def test_sovm_ves_u_kak_est_ecc_tolko_dovodit(tmp_path):
+    """Схему рисуют в размере листа: ровная схема принимается «как есть» (без ECC); сдвинутая в пределах — берётся результат ECC (коррекция по мерке 29.11)."""
+    sheet, schema = _lines_plan()
+    lp = _save(tmp_path, 'l.png', sheet)
+    assert U.sovmeshchenie(lp, _save(tmp_path, 's0.png', schema))['sovmeshcheno'] == 'как есть'
+    assert U.sovmeshchenie(lp, _save(tmp_path, 's1.png', _shift(schema, 20, -14, 1.0)))['sovmeshcheno'] == 'ECC'
+
+
 def test_sovm_sdvig_v_predelah_sovmeshchaetsya(tmp_path):
     sheet, schema = _lines_plan()
     r = U.sovmeshchenie(_save(tmp_path, 'l.png', sheet), _save(tmp_path, 's.png', _shift(schema, 20, -14, 1.0)))          # ≈ 1,7 % стороны, 1°
