@@ -189,7 +189,7 @@ describe("Р3 · комната перестраивается на плане �
 
 describe("Р4 · тяга общей стены", () => {
   const rooms = PANEL.rooms;
-  const lim = { side_min_cm: PLAN_EDITOR.side_min_cm ?? 50, wall_gap_cm: 10 };
+  const lim = { side_min_cm: 50, wall_gap_cm: 10 };
   const edgeY = { a: [11, 244] as Pt, u: [1, 0] as Pt, L: 626 };            // общая стена «Комнаты 1» и «Комнаты 2» (y = 244)
   it("стена найдена по геометрии: ребро и ребро соседа на той же линии — без id", () => {
     const w = L.trWallFrom(rooms, edgeY, 12);

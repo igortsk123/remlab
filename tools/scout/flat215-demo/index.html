@@ -2537,7 +2537,7 @@ function tredErr(known,status,j){
   if(c&&Object.prototype.hasOwnProperty.call(known,c))return {key:c, txt:null};
   if(c&&m&&typeof m.ru==='string'&&typeof m.en==='string'&&m.ru&&m.en)return {key:'~'+c, txt:[m.ru,m.en]};
   const n=+status||0, w=c||(n?String(n):'');
-  return {key:'_'+w, txt:['Не получилось сохранить'+(w?' (код '+w+')':'')+'. Попробуйте ещё раз','Couldn’t save'+(w?' (code '+w+')':'')+'. Please try again']};
+  return {key:'_'+w, txt:[`Не получилось сохранить${w?` (код ${w})`:''}. Попробуйте ещё раз`,`Couldn’t save${w?` (code ${w})`:''}. Please try again`]};
 }
 // Р2. Площадь комнаты, введённой человеком, = ширина × длина (охват по осям, метры), до сотых (0,01 м²): 3,8 × 5,52 → 20,98. Одна формула с
 // сервером (`tools/floorplan/room_edits.py:_scaled`, S3): окно, подпись на плане и тур показывают одно число. Прежняя пропорция
@@ -2839,7 +2839,7 @@ function troBarHtml(){
   // вне режима — «Подтвердить планировку» и «Окна и двери» одной полосой; во время пересчёта — его ход (`tcfBarHtml`)
   if(!TRO.on)return tcfBarHtml(trCanEdit()&&troPanels().length?`<button class="btn" type="button" data-tr-op="open">${T('Окна и двери','Windows & doors')}</button>`:'')+troWallNote();
   const op=TRO.ops[TRO.sel], n=troTouched().length;
-  const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить '+TRO_ADD_TXT[TRO.add][0]+'. Esc или щелчок мимо — отмена','Click a wall to place the '+TRO_ADD_TXT[TRO.add][1]+'. Esc or click away to cancel'))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
+  const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить ','Click a wall to place the ')+TRO_ADD_TXT[TRO.add][EN?1:0]+T('. Esc или щелчок мимо — отмена','. Esc or click away to cancel'))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
     :T('Нажмите на стену, чтобы добавить окно или дверь. Нажмите на проём, чтобы тянуть его за края, двигать за середину или удалить.',
       'Tap a wall to add a window or door. Tap an opening to stretch it by the ends, move it by the middle or delete it.');
   return troWallNote()+`<div class="tr-op-bar" data-tr-op-bar><div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
