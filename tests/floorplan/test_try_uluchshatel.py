@@ -73,24 +73,48 @@ def go(sheet, tmp_path, env, agent, **kw):
 # ── копии пробы 21 побайтно ──────────────────────────────────────────────────────────────────────────────────
 
 def test_kopii_md5():
-    assert U.md5(U.ZADANIE) == U.ZADANIE_MD5 == '67b1d30f05da26db86bab4035bf1e439'
-    assert U.md5(U.STROKA) == U.STROKA_MD5 == 'e59f94e626dbfe45a809de05de09e322'
+    assert U.VERSIYA == 'A9c'
+    assert U.md5(U.ZADANIE) == U.ZADANIE_MD5 == '432cce77448083a5d1a0201dc73f2cde'                      # задание A9c (ответ 98в) — дословно
+    assert U.md5(U.ZADANIYA['A8'][0]) == U.ZADANIYA['A8'][1] == '67b1d30f05da26db86bab4035bf1e439'      # A8 — только для мерки A8 против A9c
+    assert U.md5(U.STROKA) == U.STROKA_MD5 == 'a02a78301192e2c0a85c82de943ecaf4'                        # строка Б — STROKA-B3 (ответ 98)
     assert U.md5(U.STANDART) == U.STANDART_MD5 == 'e319ac02904a7643bd48d17788cea4fa'
 
 
 def test_zadanie_ts_kopiya_toga_zhe():
-    """Текст A8 для окна владельца (`lib/trial/uluchsh-zadanie.ts`, JSON-строка — в сборку Next не попадают .md) = файл задания."""
+    """Текст задания для окна владельца (`lib/trial/uluchsh-zadanie.ts`, JSON-строка — в сборку Next не попадают .md) = файл активной версии."""
     ts = (ROOT / 'lib' / 'trial' / 'uluchsh-zadanie.ts').read_text(encoding='utf-8')
     import re
-    m = re.search(r'export const ZADANIE_A8 = (".*?");\n', ts, re.S)
-    assert m, 'нет ZADANIE_A8 в uluchsh-zadanie.ts'
+    m = re.search(r'export const ZADANIE = (".*?");\n', ts, re.S)
+    assert m, 'нет ZADANIE в uluchsh-zadanie.ts'
     assert hashlib.md5(json.loads(m.group(1)).encode('utf-8')).hexdigest() == U.ZADANIE_MD5
-    assert U.ZADANIE_MD5 in ts
+    assert 'export const ZADANIE_MD5 = "%s"' % U.ZADANIE_MD5 in ts and 'export const ZADANIE_VERSIYA = "%s"' % U.VERSIYA in ts
 
 
 def test_zadanie_podstavlyaet_razmer():
     t = U.zadanie(432, 540)
     assert '{W}' not in t and '{H}' not in t and 'viewBox="0 0 432 540"' in t
+
+
+def test_zadanie_versii_i_ploshchad():
+    """A9c — про толщину стен одним правилом; A8 — прежний. Площадь — строкой в самом конце, нет площади — строки нет."""
+    a9, a8 = U.zadanie(432, 540), U.zadanie(432, 540, 'A8')
+    assert 'Толщин стен на плане одна, самое большее две' in a9 and 'Толщин стен на плане' not in a8
+    assert 'Общая площадь квартиры:' not in a9 and not a9.rstrip().endswith('м²')                # без площади — строки нет
+    z = U.zadanie(432, 540, ploshchad=62.6)
+    assert z.rstrip('\n').endswith('\n\nОбщая площадь квартиры: 62,6 м²') and z.startswith(a9.split('\n')[0])
+    assert U.zadanie(432, 540, ploshchad=54.0).rstrip('\n').endswith('Общая площадь квартиры: 54 м²')
+    with pytest.raises(KeyError):
+        U.zadanie(432, 540, 'A9b')
+
+
+def test_ploshchad_iz_obyavleniya_tem_zhe_razborom_chto_p4():
+    """Свой разбор не пишем: `try_ploshchad.ploshchad_p4` (поле «общая» выжимки объявления Этажей); нет объявления/числа — None."""
+    ob = 'комнат 2; общая 62,6 м²; жилая 40 м²; кухня 9 м²'
+    r = U.ploshchad_obyavleniya(ob)
+    assert r['m2'] == 62.6 and r['istochnik']
+    assert U.stroka_ploshchadi(62.6) == 'Общая площадь квартиры: 62,6 м²'
+    assert U.ploshchad_obyavleniya('')['m2'] is None and U.ploshchad_obyavleniya('no listing text was provided')['m2'] is None
+    assert U.ploshchad_obyavleniya('общая 3 м²')['m2'] is None                          # вне 10…5000 — не площадь
 
 
 # ── решение: только плохой ──────────────────────────────────────────────────────────────────────────────────
@@ -134,6 +158,77 @@ def test_plokhoj_ulucshen(tmp_path, env):
     steps = [json.loads(x) for x in U.trace_file(wd, 'JOBtest_uluchsh_000001').read_text(encoding='utf-8').splitlines()]
     assert [s['stepName'] for s in steps] == ['try_uluchsh_reshenie', 'try_uluchshatel']
     assert steps[1]['status'] == 'ok' and steps[1]['costUsd'] == 0.0 and steps[1]['promptText'].startswith('Нарисуй план')
+
+
+def test_versiya_zadaniya_v_zapisi_shagov_i_ploshchad_v_vyzove(tmp_path, env):
+    """Ответы A8 и A9c различаются по записи шагов (promptVersion/params) и по итогу; площадь из объявления — в конце задания, что видит агент."""
+    a = Agent()
+    rec, wd, _ = go(PLOKHOJ, tmp_path, env, a, obyavlenie='комнат 2; общая 62,6 м²; жилая 40 м²')
+    assert rec['zadanie_versiya'] == 'A9c' and rec['zadanie_md5'] == U.ZADANIE_MD5 and rec['ploshchad']['m2'] == 62.6
+    assert a.calls[0][0].rstrip('\n').endswith('Общая площадь квартиры: 62,6 м²')
+    assert (U.papka(wd) / 'zadanie.txt').read_text(encoding='utf-8') == a.calls[0][0]
+    st = [json.loads(x) for x in U.trace_file(wd, 'JOBtest_uluchsh_000001').read_text(encoding='utf-8').splitlines()][1]
+    assert st['promptVersion'] == 'A9c md5 432cce77' and st['params']['zadanie'] == 'A9c' and st['params']['ploshchad_m2'] == 62.6
+    assert 'Толщин стен на плане одна' in st['promptText']
+    a8 = Agent()
+    rec8, wd8, _ = go(PLOKHOJ, tmp_path / 'a8', env, a8, versiya='A8')
+    st8 = [json.loads(x) for x in U.trace_file(wd8, 'JOBtest_uluchsh_000001').read_text(encoding='utf-8').splitlines()][1]
+    assert st8['promptVersion'] == 'A8 md5 67b1d30f' and rec8['zadanie_versiya'] == 'A8' and rec8['ploshchad']['m2'] is None
+    assert 'Общая площадь квартиры:' not in a8.calls[0][0] and 'Толщин стен на плане' not in a8.calls[0][0]
+    assert len(a.calls) == 1 and len(a8.calls) == 1                     # общий кэш (путь KESH один): версия и площадь — в ключе, A8 не берёт ответ A9c
+
+
+def test_kesh_uchityvaet_versiyu_i_ploshchad(tmp_path, env):
+    a = Agent()
+    go(PLOKHOJ, tmp_path, env, a, obyavlenie='общая 62,6 м²')
+    rec, _, _ = go(PLOKHOJ, tmp_path / 'b', env, a, obyavlenie='общая 62,6 м²')
+    assert rec['kesh'] is True and len(a.calls) == 1                    # то же самое — из кэша
+    rec, _, _ = go(PLOKHOJ, tmp_path / 'c', env, a, obyavlenie='общая 70 м²')
+    assert rec['kesh'] is False and len(a.calls) == 2                   # другая площадь — другое задание
+    rec, _, _ = go(PLOKHOJ, tmp_path / 'd', env, a, versiya='A8')
+    assert rec['kesh'] is False and len(a.calls) == 3                   # другая версия — другой ответ
+
+
+# ── A9c: пустая подпись помещения (data-tip, data-x, data-y) проходит проверку чертежа ───────────────────────
+
+PUSTAYA = '<g class="pomeshchenie" data-nomer="" data-ploshchad="" data-ot-ruki="net" data-tip="%s" data-x="%s" data-y="%s"/>'
+PERVAYA = '<g class="pomeshchenie" data-nomer="" data-ploshchad="6.43" data-ot-ruki="net"><text x="190" y="130" font-size="9">Площадь 6.43 м²</text></g>'
+
+
+def _proverit(tmp_path, svg):
+    p = tmp_path / 'shema.svg'
+    p.write_text(svg, encoding='utf-8')
+    return U.proverka_chertezha(p, 398, 418), p
+
+
+def test_pustoe_pomeshchenie_prohodit(tmp_path):
+    assert PERVAYA in SVG_OK
+    r0, _ = _proverit(tmp_path, SVG_OK)
+    assert r0['proshla'] and r0['info']['пустых_помещений'] == 0
+    svg = SVG_OK.replace(PERVAYA, PUSTAYA % ('komnata', 190, 125))
+    r, p = _proverit(tmp_path, svg)
+    assert r['proshla'], r['prichiny']
+    assert r['info']['пустых_помещений'] == 1
+    assert p.read_text(encoding='utf-8') == svg                         # файл схемы не меняется — проверка идёт по копии
+    assert not list(tmp_path.glob('*.proverka*'))
+    for tip in U.TIPY:
+        assert _proverit(tmp_path, SVG_OK.replace(PERVAYA, PUSTAYA % (tip, 190, 125)))[0]['proshla'], tip
+
+
+@pytest.mark.parametrize('pustaya', [PUSTAYA % ('divan', 190, 125),                 # тип не из списка
+                                     PUSTAYA % ('komnata', 999, 125),               # точка вне листа
+                                     PUSTAYA % ('komnata', 'x', 125),               # точка не число
+                                     PUSTAYA.replace(' data-x="%s" data-y="%s"', '') % 'komnata',   # нет точки
+                                     PUSTAYA.replace('data-tip="%s"', '') .replace('%s', '190', 1).replace('%s', '125', 1)])    # нет типа
+def test_pustoe_pomeshchenie_s_dyrkoj_ne_prohodit(tmp_path, pustaya):
+    r, _ = _proverit(tmp_path, SVG_OK.replace(PERVAYA, pustaya))
+    assert not r['proshla'] and any(x.startswith('Ф7') for x in r['prichiny']), r
+
+
+def test_pustoe_pomeshchenie_s_ploshchadyu_ne_prohodit(tmp_path):
+    """Пустая группа с data-ploshchad — нарушение формата (площадь без строки «Площадь», Ф9/Ф7): не маскируем."""
+    bad = PUSTAYA.replace('data-ploshchad=""', 'data-ploshchad="5,0"') % ('komnata', 190, 125)
+    assert not _proverit(tmp_path, SVG_OK.replace(PERVAYA, bad))[0]['proshla']
 
 
 def test_vyklyuchatel_vykl(tmp_path, env):
@@ -269,3 +364,49 @@ def test_chrome_nastoyashchij(tmp_path):
     assert im.size == (398, 418)
     assert im.getextrema()[0] < 50 and im.getpixel((5, 5)) > 240        # чёрные стены есть, фон белый
     assert list((tmp_path / 'tmp').iterdir()) == []
+
+
+# ── часть 2: фоновый процесс `job` и копия в фактуру ─────────────────────────────────────────────────────
+
+def _job(tmp_path, env, monkeypatch, agent, **kw):
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    calls = []
+    monkeypatch.setattr(U, "agent_opus", lambda snap_dir, effort=U.EFFORT: agent)
+    monkeypatch.setattr(U, "svg_v_png", fake_png)
+    rec = U.job(wd, "JOBtest_uluchsh_000001", PLOKHOJ, tmp_path / "snap", env={**env, "TRIAL_FAKTURA_DIR": str(tmp_path / "fakt")},
+                post_json=lambda path, body: calls.append((path, body["state"], body.get("why"), "webp" in body)) or 200, **kw)
+    return rec, wd, calls
+
+
+def test_job_shlet_sostoyaniya_i_kladet_v_fakturu(tmp_path, env, monkeypatch):
+    rec, wd, calls = _job(tmp_path, env, monkeypatch, Agent())
+    assert rec["state"] == "ok" and rec["zadanie_versiya"] == "A9c"
+    assert calls == [("/api/trial/worker/JOBtest_uluchsh_000001/uluchsh", "wait", None, False), ("/api/trial/worker/JOBtest_uluchsh_000001/uluchsh", "ok", None, True)]
+    f = tmp_path / "fakt" / "JOBtest_uluchsh_000001" / "uluchsh"
+    assert {p.name for p in f.iterdir()} == {"uluchsh.json", "zadanie.txt", "shema.svg", "uluchsh.webp"}     # агент разбора комментариев увидит улучшенное и задание
+    assert json.loads((f / "uluchsh.json").read_text(encoding="utf-8"))["state"] == "ok"
+
+
+def test_job_sboj_koda_ne_derzhit_chtenie(tmp_path, env, monkeypatch):
+    """Любой сбой внутри процесса — итог fail/oshibka в файле и на сервере: чтение не ждёт 3 минуты зря."""
+    def boom(prompt, img):
+        raise RuntimeError("сломалось")
+    rec, wd, calls = _job(tmp_path, env, monkeypatch, boom)
+    assert rec["state"] == "fail" and rec["why"] == "oshibka" and "RuntimeError" in rec["text"]
+    assert json.loads((U.papka(wd) / "uluchsh.json").read_text(encoding="utf-8"))["state"] == "fail" and calls[-1][1:3] == ("fail", "oshibka")
+
+
+def test_job_ne_plohoj_list_ne_v_fakturu(tmp_path, env, monkeypatch):
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    rec = U.job(wd, "JOBtest_uluchsh_000001", KHOROSHIJ, tmp_path / "snap", env={**env, "TRIAL_FAKTURA_DIR": str(tmp_path / "fakt")}, post_json=lambda *a: pytest.fail("не плохой — на сервер не шлём"))
+    assert rec["state"] is None and not (tmp_path / "fakt").exists()
+
+
+def test_v_fakturu_ne_pishet_po_chuzhomu_id(tmp_path):
+    d = tmp_path / "u"
+    d.mkdir()
+    (d / "uluchsh.json").write_text("{}")
+    U.v_fakturu(d, "../../etc", {"TRIAL_FAKTURA_DIR": str(tmp_path / "fakt")})
+    assert not (tmp_path / "fakt").exists()

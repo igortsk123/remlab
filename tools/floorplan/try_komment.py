@@ -82,9 +82,10 @@ KLASSY = {
 }
 SHAGI_ZAPASNYE = ['labels5', 'labels6-try', 'ocr', 'razbor_teksta', 'proverka_foto', 'uluchshatel', 'agent_opus', 'storozh', 'masshtab', 'pravki_cheloveka', 'stranica', 'net_shaga']
 TEXT_FILES = ['result.json', 'komnaty.json', 'komnaty-razbor.json', 'labels5.json', 'labels6-try.json', 'guard.json', 'plan-clean.json', 'answer.txt', 'breaks.json',
-              'overlay.json']
+              'overlay.json', 'uluchsh/uluchsh.json', 'uluchsh/zadanie.txt']
 SHEET_NAMES = ['sheet.jpg', 'sheet.jpeg', 'sheet.png', 'sheet.webp']
 OVERLAY_NAMES = ['overlay.png', 'overlay/overlay.png', 'overlay.jpg']
+ULUCHSH_NAMES = ['uluchsh/uluchsh.webp']                     # улучшенное фото улучшателя (T-try-S3 ч.2): `try_uluchshatel.v_fakturu` кладёт его в фактуру задания
 TRACE_NAMES = ['trace-try.jsonl', 'run/trace-try.jsonl']
 MEDIA = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}
 SECRET_RX = re.compile(r'(sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|(?i:(?:api[_-]?key|token|secret|authorization|password))["\']?\s*[:=]\s*["\']?(?:Bearer\s+|Basic\s+)?[^\s"\',}]{6,})')
@@ -293,7 +294,7 @@ def load_faktura(d: Path | None) -> dict:
     f['step_names'] = [str(s.get('stepName')) for s in raw if s.get('stepName')]
     for s in raw:
         f['full']['trace:%s' % s.get('stepName')] = f['full'].get('trace:%s' % s.get('stepName'), '') + ' ' + str(s.get('inputText') or '') + ' ' + str(s.get('outputText') or '')
-    for label, names in (('лист владельца', SHEET_NAMES), ('наш план поверх листа', OVERLAY_NAMES)):
+    for label, names in (('лист владельца', SHEET_NAMES), ('улучшенное фото (улучшатель)', ULUCHSH_NAMES), ('наш план поверх листа', OVERLAY_NAMES)):
         for nm in names:
             p = d / nm
             if p.is_file():
@@ -393,6 +394,9 @@ def comment_block(r: dict, f: dict) -> tuple[str, list[dict]]:
                 r.get('zadanie'), str(r.get('list_sha') or '')[:12], r.get('chitatel'), r.get('snimok'), r.get('ishod'), ', '.join(r.get('pravila') or []) or '—',
                 r.get('zapis') or 'нет', r.get('vremya'))]
     blocks = []
+    if 'uluchshatel' in ' '.join(r.get('pravila') or []):
+        head.append('комментарий к УЛУЧШЕНИЮ плохого фото: шаг — `uluchshatel` (shag); улучшенное фото, задание улучшателю и его итог — в фактуре (uluchsh/uluchsh.webp, '
+                    'uluchsh/zadanie.txt, uluchsh/uluchsh.json); версия задания — в записи шагов (promptVersion).')
     if f['missing']:
         head.append('ФАКТУРЫ НЕТ (папка не найдена: %s) — разбор только по тексту, класс предварительный.' % (r.get('faktura') or '—'))
     else:

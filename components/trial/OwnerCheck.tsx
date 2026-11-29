@@ -15,6 +15,7 @@ import c from "@/components/trial/check.module.css";
 import s from "@/components/trial/plan-edit.module.css";
 import { ExpandIcon, PlanEdit2D } from "@/components/trial/PlanEdit2D";
 import { SheetZoom } from "@/components/trial/SheetZoom";
+import { UluchshenieNote } from "@/components/trial/UluchshenieNote";
 import {
   floorplanResult, trialMarkRow, trialOwnerPlanView, type EtazhiBlock, type FloorplanResult, type TrialMarkRow, type TrialOwnerPanel, type TrialOwnerPlanView,
 } from "@/contracts/trial";
@@ -191,6 +192,7 @@ export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | nu
           {e.verdictText ? <p className={c.verdictText}>{e.verdictText}</p> : null}
           {e.rules.length ? <ul className={c.rules}>{e.rules.map((r: EtazhiBlock["rules"][number]) => <li key={r.code}><b>{r.code}</b> — {r.text}</li>)}</ul> : null}
           <p className={c.meta} data-testid="check-reader">{readerLine(e)}</p>
+          <UluchshenieNote id={id} o={o} e={e} />
         </div>
       ) : <p className={`${l.card} ${c.box} ${c.legacy}`}>{summary ? "Это задание прочитано прежним путём — строки итога нет." : "Результата ещё нет: задание не готово."}</p>}
 

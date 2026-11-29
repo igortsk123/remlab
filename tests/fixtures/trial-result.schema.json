@@ -677,6 +677,65 @@
         "readAt": {
           "type": "string",
           "maxLength": 40
+        },
+        "uluchshenie": {
+          "type": "object",
+          "properties": {
+            "chitali": {
+              "type": "string",
+              "enum": [
+                "ishodnik",
+                "ishodnik+uluchshennoe"
+              ]
+            },
+            "why": {
+              "type": "string",
+              "maxLength": 24
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "versiya": {
+              "type": "string",
+              "maxLength": 16
+            },
+            "md5": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}$"
+            },
+            "W": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "H": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "snapshotP": {
+              "type": "string",
+              "maxLength": 60
+            },
+            "stroka": {
+              "type": "string",
+              "maxLength": 1500
+            },
+            "ploshchad": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "shemaSha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            }
+          },
+          "required": [
+            "chitali",
+            "versiya"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

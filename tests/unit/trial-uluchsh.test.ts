@@ -4,10 +4,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { trialUluchshIn, ULUCHSH_STATES, ULUCHSH_WHY } from "@/contracts/trial-uluchsh";
 import { ULUCHSH_SLOW_SEC, bannerText, elapsed, uluchshWords } from "@/lib/trial/uluchsh";
-import { ZADANIE_A8, ZADANIE_A8_MD5, zadanieText } from "@/lib/trial/uluchsh-zadanie";
+import { ZADANIE, ZADANIE_MD5, zadanieText } from "@/lib/trial/uluchsh-zadanie";
 import { ULUCHSH_NAME_RE, uluchshPath } from "@/lib/trial/uluchsh-store";
 
-// /try С3 улучшатель: слова плашки, текст задания A8 (= файл в tools/, md5 67b1d30f), контракт воркера, имя картинки. Без базы.
+// /try С3 улучшатель: слова плашки, текст задания A9c (= файл в tools/, md5 432cce77), контракт воркера, имя картинки. Без базы.
 
 describe("улучшатель (С3): плашка, задание, контракт", () => {
   it("время «м:сс» и плашка по состоянию; после 2 мин — «дольше обычного»; шага не было — плашки нет", () => {
@@ -24,10 +24,10 @@ describe("улучшатель (С3): плашка, задание, контра
     for (const lang of ["ru", "en"] as const) for (const w of ULUCHSH_WHY) expect(uluchshWords(lang).why[w].length).toBeGreaterThan(5);
   });
 
-  it("задание A8 на странице = файл tools/floorplan/uluchsh/ZADANIE-A8.md побайтно; размер подставляется", () => {
-    const file = readFileSync(path.join(process.cwd(), "tools/floorplan/uluchsh/ZADANIE-A8.md"));
-    expect(createHash("md5").update(file).digest("hex")).toBe(ZADANIE_A8_MD5);
-    expect(createHash("md5").update(ZADANIE_A8, "utf8").digest("hex")).toBe(ZADANIE_A8_MD5);
+  it("задание A9c на странице = файл tools/floorplan/uluchsh/ZADANIE-A9c.md побайтно; размер подставляется", () => {
+    const file = readFileSync(path.join(process.cwd(), "tools/floorplan/uluchsh/ZADANIE-A9c.md"));
+    expect(createHash("md5").update(file).digest("hex")).toBe(ZADANIE_MD5);
+    expect(createHash("md5").update(ZADANIE, "utf8").digest("hex")).toBe(ZADANIE_MD5);
     expect(zadanieText(432, 540)).toContain('viewBox="0 0 432 540"');
     expect(zadanieText(null, null)).toContain("{W}");
   });

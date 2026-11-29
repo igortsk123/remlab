@@ -111,7 +111,7 @@ test("ход: в очереди → читается → проверяется 
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
-  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка стен, улучшение плохих фото");
+  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка стен");
   await expect(page.getByTestId("check-soon")).not.toContainText("ссылка");
   await expect(page.getByTestId("check-sheet")).toHaveJSProperty("complete", true);
   expect(await page.getByTestId("check-sheet").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
@@ -192,6 +192,52 @@ test("план Этажей есть → «Посмотреть в 3D» откр
   await page.waitForTimeout(1500);
   full = true; await snap(page, "d-3d"); full = false;
   expect(errors).toEqual([]);
+});
+
+test("Э4: строка улучшателя — «исходник + улучшенное», «Посмотреть задание», улучшенный лист на весь экран; «только исходник» — с причиной; без улучшателя строки нет", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const lease = await claim(request, id);
+  const webp = (await fs.readFile(path.join(process.cwd(), "tests/fixtures/trial-uluchsh/uluchsh.webp"))).toString("base64");
+  const up = await request.post(`${BASE}/api/trial/worker/${id}/uluchsh`, { headers: AUTH, data: { id, state: "ok", webp } });
+  expect(up.status(), await up.text()).toBe(200);
+  const U = { chitali: "ishodnik+uluchshennoe", versiya: "A9c", md5: "432cce77", W: 398, H: 418, snapshotP: "20261129-1832-uluchsh-P", ploshchad: "Общая площадь квартиры: 41,5 м²",
+    stroka: "Вторая картинка — чистая схема, нарисованная с этого листа; её подписи могут быть неполными." };
+  await finish(request, lease, block("ready", { uluchshenie: U }), { status: "area", areaM2: 41.5, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-uluchsh-line")).toHaveText("читали: исходник + улучшенное");
+  await expect(page.getByTestId("check-uluchsh-task-text")).toHaveCount(0);
+  await snap(page, "e-uluchsh-chitali");
+  await page.getByTestId("check-uluchsh-task").click();
+  const text = page.getByTestId("check-uluchsh-task-text");
+  await expect(text).toContainText("версия A9c (md5 432cce77)");
+  await expect(text).toContainText('viewBox="0 0 398 418"');
+  await expect(text).toContainText("Общая площадь квартиры: 41,5 м²");
+  await expect(text).toContainText("Вторая картинка — чистая схема");
+  await snap(page, "e-uluchsh-zadanie");
+  await page.getByTestId("check-uluchsh-task").click();
+  await expect(text).toHaveCount(0);
+  await page.getByTestId("check-uluchsh-look").click();
+  const zoomImg = page.locator("img[src*='/uluchsh/image']");
+  await expect(zoomImg).toBeVisible();
+  await expect.poll(() => zoomImg.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(100);
+  full = true; await snap(page, "e-uluchsh-krupno"); full = false;
+  await page.keyboard.press("Escape");
+  await expect(zoomImg).toHaveCount(0);
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+
+  const b = await upload(page);                                     // только исходник: причина словами, «Посмотреть улучшенное» нет
+  const lb = await claim(request, b.id);
+  await finish(request, lb, block("ready", { uluchshenie: { chitali: "ishodnik", why: "chertezh", versiya: "A9c", md5: "432cce77" } }), { status: "area", areaM2: 41.5, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${b.id}/check\\?o=`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-uluchsh-line")).toHaveText("читали: только исходник — улучшенная схема не прошла проверку чертежа");
+  await expect(page.getByTestId("check-uluchsh-look")).toHaveCount(0);
+  await snap(page, "e-uluchsh-tolko-ishodnik");
+
+  const c = await upload(page);                                     // улучшателя не было: строки нет
+  const lc = await claim(request, c.id);
+  await finish(request, lc, block("ready"), { status: "area", areaM2: 41.5, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${c.id}/check\\?o=`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-uluchsh")).toHaveCount(0);
 });
 
 test("масштаб не подтверждён: честная строка, метров нет, типовой масштаб не подставлен", async ({ page, request }) => {

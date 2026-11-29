@@ -7,14 +7,14 @@ import { sql } from "drizzle-orm";
 import type { TrialUluchshView, UluchshState, UluchshWhy } from "@/contracts/trial-uluchsh";
 import { trialDir } from "@/lib/trial/config";
 import { iso, rows } from "@/lib/trial/sql";
-import { ZADANIE_A8_MD5 } from "@/lib/trial/uluchsh-zadanie";
+import { ZADANIE_MD5, ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
 import { writeUluchsh } from "@/lib/trial/uluchsh-store";
 
 /** Код шага в `rules` отметки (≤ 12 знаков, как правила читателя). */
 export const ULUCHSH_RULE = "uluchshatel";
-/** Поле `reader` отметки: улучшатель, не читатель; `snapshot` — версия задания A8. */
+/** Поле `reader` отметки: улучшатель, не читатель; `snapshot` — версия задания (A9c). */
 export const ULUCHSH_READER = "uluchshatel";
-export const ULUCHSH_SNAPSHOT = `A8-${ZADANIE_A8_MD5.slice(0, 8)}`;
+export const ULUCHSH_SNAPSHOT = `${ZADANIE_VERSIYA}-${ZADANIE_MD5.slice(0, 8)}`;
 
 export type UluchshSaved = { ok: true } | { ok: false; error: "not_found" | "expired" };
 
@@ -60,7 +60,7 @@ export async function addUluchshComment(id: string, comment: string): Promise<Ul
   const rules = [{ code: ULUCHSH_RULE, text: j.uluchsh_why ? `${j.uluchsh_state}:${j.uluchsh_why}` : j.uluchsh_state }];
   const [r] = await rows<{ id: string; created_at: string }>(sql`insert into trial_owner_marks
       (job_id, sheet_sha, reader, snapshot, snapshot_sha, verdict, rules, mark, comment)
-    values (${id}, ${j.input_hash ?? ""}, ${ULUCHSH_READER}, ${ULUCHSH_SNAPSHOT}, ${ZADANIE_A8_MD5}, ${j.uluchsh_state}, ${JSON.stringify(rules)}::jsonb,
+    values (${id}, ${j.input_hash ?? ""}, ${ULUCHSH_READER}, ${ULUCHSH_SNAPSHOT}, ${ZADANIE_MD5}, ${j.uluchsh_state}, ${JSON.stringify(rules)}::jsonb,
       'learn', ${comment})
     returning id, ${iso(sql`created_at`)} as created_at`);
   return { ok: true, id: Number(r!.id), createdAt: r!.created_at };

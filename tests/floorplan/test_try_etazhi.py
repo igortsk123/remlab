@@ -489,9 +489,217 @@ def test_worker_busy_is_cached_for_a_minute(tmp_path, monkeypatch):
     assert len(n) == 2                                                           # счётчик лимита — не чаще раза в минуту
 
 
+# ── улучшатель плохого листа: запуск, выбор читателя, запись в результат (T-try-S3, часть 2) ───────────────────────
+
+import try_uluchshatel as ul  # noqa: E402
+
+
+def mk_ctx(tmp_path, sheet, sajt=''):
+    snap = te.resolve_snapshot(str(make_snapshot(tmp_path / 's')))
+    ctx = te.Ctx(tmp_path / 'wd', snap, 'AbCdEfGhIjKlMnOpQrStUv', sheet, '', lambda s: None, 5.0, sys.executable, slot=False, runs_base=tmp_path / 'runs', sajt_text=sajt)
+    te.prepare_plans(ctx)
+    return ctx
+
+
+def put_ul(ctx, rec=None, shema=True, t0=1000.0):
+    """Папка улучшателя задания: метка запуска и итог шага (как их кладут `spawn_uluchsh` и `try_uluchshatel.job`)."""
+    d = ul.papka(ctx.wd)
+    d.mkdir(parents=True, exist_ok=True)
+    if t0 is not None:
+        (d / te.ULUCHSH_START).write_text(json.dumps({'t0': t0}))
+    if rec is not None:
+        (d / 'uluchsh.json').write_text(json.dumps(rec, ensure_ascii=False))
+    if shema:
+        (d / 'shema.png').write_bytes(b'\x89PNG')
+    return d
+
+
+OK_REC = {'state': 'ok', 'why': None, 'text': 'готово', 'zadanie_versiya': 'A9c', 'zadanie_md5': '432cce77448083a5d1a0201dc73f2cde', 'W': 400, 'H': 300,
+          'ploshchad': {'m2': 41.5, 'istochnik': 'объявление'}, 'reshenie': {'nuzhno': True}}
+
+
+def test_uluchsh_spawn_off_without_switch(tmp_path, sheet, monkeypatch):
+    monkeypatch.delenv('TRIAL_ULUCHSH', raising=False)
+    ctx = mk_ctx(tmp_path, sheet)
+    monkeypatch.setattr(te.subprocess, 'Popen', lambda *a, **k: pytest.fail('процесс не должен запускаться'))
+    assert te.spawn_uluchsh(ctx, None) is False
+    assert not (ul.papka(ctx.wd) / te.ULUCHSH_START).exists()
+
+
+def test_uluchsh_spawn_command_marker_and_no_second_process(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ULUCHSH', 'on')
+    ctx = mk_ctx(tmp_path, sheet, sajt='Общая площадь: 41,5 м²')
+    got = []
+
+    class P:
+        pid = 4242
+
+    def fake_popen(cmd, **kw):
+        got.append((cmd, kw))
+        return P()
+    monkeypatch.setattr(te.subprocess, 'Popen', fake_popen)
+    assert te.spawn_uluchsh(ctx, None) is True
+    cmd, kw = got[0]
+    assert cmd[1].endswith('try_uluchshatel.py') and cmd[2] == 'job' and kw['start_new_session'] is True    # своя сессия: воркер процесс не ждёт и не гасит
+    assert cmd[cmd.index('--workdir') + 1] == str(ctx.wd) and f'--job-id={ctx.job_id}' in cmd
+    assert cmd[cmd.index('--sheet') + 1] == str(ctx.sheet) and cmd[cmd.index('--snap-dir') + 1] == ctx.snap['dir']
+    assert cmd[cmd.index('--runs-dir') + 1] == str(tmp_path / 'runs')
+    assert Path(cmd[cmd.index('--obyavlenie-file') + 1]).read_text(encoding='utf-8') == 'Общая площадь: 41,5 м²'
+    st = json.loads((ul.papka(ctx.wd) / te.ULUCHSH_START).read_text())
+    assert st['pid'] == 4242 and st['versiya'] == ul.VERSIYA and abs(st['t0'] - time.time()) < 60
+    assert te.spawn_uluchsh(ctx, None) is True and len(got) == 1               # фаза «строим» в той же папке: второго процесса нет
+
+
+def test_uluchsh_spawn_oserror_leaves_no_marker(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ULUCHSH', 'on')
+    ctx = mk_ctx(tmp_path, sheet)
+
+    def boom(*a, **k):
+        raise OSError('нет процессов')
+    monkeypatch.setattr(te.subprocess, 'Popen', boom)
+    assert te.spawn_uluchsh(ctx, None) is False
+    assert not (ul.papka(ctx.wd) / te.ULUCHSH_START).exists()                  # метки нет → чтение не ждёт зря
+
+
+def test_uluchsh_vybor_ready_switches_to_reader_p(tmp_path, sheet, monkeypatch):
+    ctx = mk_ctx(tmp_path, sheet)
+    p_snap = make_snapshot(tmp_path / 'p')
+    d = put_ul(ctx, OK_REC)
+    monkeypatch.setenv('TRIAL_ULUCHSH_SNAP', str(p_snap))
+    r = te.uluchsh_vybor(ctx, now=lambda: 1001.0, sleep=lambda s: pytest.fail('готово — ждать нечего'))
+    assert r['chitali'] == 'ishodnik+uluchshennoe' and r['snapshotP'] == p_snap.name and r['why'] is None
+    assert r['versiya'] == 'A9c' and r['md5'] == '432cce77' and (r['W'], r['H']) == (400, 300)
+    assert r['ploshchad'].startswith('Общая площадь квартиры: 41,5') and r['stroka'] == (ul.STROKA).read_text(encoding='utf-8').strip()
+    assert ctx.snap['dir'] == str(p_snap.resolve()) and ctx.agent_env == {'TRY_ULUCHSH_SHEMA': str(d / 'shema.png')}   # читает снимок П и видит схему
+
+
+def test_uluchsh_vybor_waits_then_takes_ready(tmp_path, sheet, monkeypatch):
+    ctx = mk_ctx(tmp_path, sheet)
+    d = put_ul(ctx, {'state': 'wait', 'zadanie_versiya': 'A9c'}, shema=False)
+    monkeypatch.setenv('TRIAL_ULUCHSH_SNAP', str(make_snapshot(tmp_path / 'p')))
+    clock = {'t': 1010.0}
+
+    def sleep(s):
+        clock['t'] += 50
+        if clock['t'] > 1100:                                                  # улучшатель закончил, пока чтение ждало
+            (d / 'uluchsh.json').write_text(json.dumps(OK_REC))
+            (d / 'shema.png').write_bytes(b'\x89PNG')
+    r = te.uluchsh_vybor(ctx, now=lambda: clock['t'], sleep=sleep)
+    assert r['chitali'] == 'ishodnik+uluchshennoe' and clock['t'] < 1000.0 + ul.WAIT_MAX_S
+
+
+def test_uluchsh_vybor_timeout_reads_original_only(tmp_path, sheet, monkeypatch):
+    ctx = mk_ctx(tmp_path, sheet)
+    put_ul(ctx, {'state': 'wait', 'zadanie_versiya': 'A9c'}, shema=False)
+    monkeypatch.setenv('TRIAL_ULUCHSH_SNAP', str(make_snapshot(tmp_path / 'p')))
+    clock = {'t': 1000.0}
+
+    def sleep(s):
+        clock['t'] += 60
+    snap0 = dict(ctx.snap)
+    r = te.uluchsh_vybor(ctx, now=lambda: clock['t'], sleep=sleep)
+    assert r['chitali'] == 'ishodnik' and r['why'] == 'vremya' and ctx.snap == snap0 and ctx.agent_env == {}   # не успело — прежний читатель
+    assert clock['t'] - 1000.0 >= ul.WAIT_MAX_S
+
+
+@pytest.mark.parametrize('rec,shema,want', [
+    ({'state': 'fail', 'why': 'chertezh', 'text': 'нет ни одного помещения', 'zadanie_versiya': 'A9c'}, True, 'chertezh'),
+    ({'state': 'fail', 'why': 'limit', 'text': 'лимит подписки', 'zadanie_versiya': 'A9c'}, False, 'limit'),
+    ({'state': 'off', 'zadanie_versiya': 'A9c'}, False, None),
+    ({'state': None, 'zadanie_versiya': 'A9c', 'reshenie': {'nuzhno': False, 'verdict': 'хороший'}}, False, 'ne_plohoj'),
+])
+def test_uluchsh_vybor_failures_read_original_with_reason(tmp_path, sheet, monkeypatch, rec, shema, want):
+    ctx = mk_ctx(tmp_path, sheet)
+    put_ul(ctx, rec, shema=shema)
+    monkeypatch.setenv('TRIAL_ULUCHSH_SNAP', str(make_snapshot(tmp_path / 'p')))
+    snap0 = dict(ctx.snap)
+    r = te.uluchsh_vybor(ctx, now=lambda: 1001.0, sleep=lambda s: None)
+    assert r['chitali'] == 'ishodnik' and r['why'] == want and ctx.snap == snap0 and ctx.agent_env == {}
+    assert r['snapshotP'] is None and r['stroka'] is None
+
+
+def test_uluchsh_vybor_no_marker_and_no_snapshot_p(tmp_path, sheet, monkeypatch):
+    ctx = mk_ctx(tmp_path, sheet)
+    monkeypatch.delenv('TRIAL_ULUCHSH', raising=False)
+    assert te.uluchsh_vybor(ctx, sleep=lambda s: pytest.fail('метки нет — не ждём'))['why'] == 'vyklyuchen'
+    monkeypatch.setenv('TRIAL_ULUCHSH', 'on')
+    assert te.uluchsh_vybor(ctx, sleep=lambda s: pytest.fail('метки нет — не ждём'))['why'] == 'net_zapuska'
+    put_ul(ctx, OK_REC)
+    monkeypatch.delenv('TRIAL_ULUCHSH_SNAP', raising=False)
+    snap0 = dict(ctx.snap)
+    r = te.uluchsh_vybor(ctx, now=lambda: 1001.0)
+    assert r['chitali'] == 'ishodnik' and r['why'] == 'net_snimka' and ctx.snap == snap0   # схема есть, снимка П нет — не читаем «под именем П» без него
+    monkeypatch.setenv('TRIAL_ULUCHSH_SNAP', str(tmp_path / 'нет-такого'))
+    r = te.uluchsh_vybor(ctx, now=lambda: 1001.0)
+    assert r['chitali'] == 'ishodnik' and r['why'] == 'net_snimka' and 'не найден' in r['text']
+
+
+def test_agent_step_passes_scheme_to_reader_p(tmp_path, sheet, monkeypatch):
+    ctx = mk_ctx(tmp_path, sheet)
+    ctx.agent_env = {'TRY_ULUCHSH_SHEMA': '/x/shema.png'}
+    got = {}
+
+    class R:
+        returncode = 0
+
+    def fake_run(cmd, **kw):
+        got['env'] = kw['env']
+        return R()
+    monkeypatch.setattr(te.subprocess, 'run', fake_run)
+    te.agent_step(ctx)
+    assert got['env']['TRY_ULUCHSH_SHEMA'] == '/x/shema.png' and got['env']['VORONKA_DIR'] == ctx.snap['dir']
+    ctx2 = mk_ctx(tmp_path / 'b', sheet)
+    te.agent_step(ctx2)
+    assert 'TRY_ULUCHSH_SHEMA' not in got['env'] or got['env']['TRY_ULUCHSH_SHEMA'] != '/x/shema.png'   # без улучшения схемы агенту не даём
+
+
+def test_job_result_has_uluchshenie_block_only_when_step_ran(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    chain = fake_chain(tmp_path)
+    chain['uluchsh_vybor'] = lambda ctx: {'chitali': 'ishodnik', 'why': 'chertezh', 'text': 'нет ни одного помещения', 'versiya': 'A9c', 'md5': '432cce77',
+                                          'W': None, 'snapshotP': None}
+    assert te.run_job(a, chain) == 0
+    e = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']
+    assert e['uluchshenie'] == {'chitali': 'ishodnik', 'why': 'chertezh', 'text': 'нет ни одного помещения', 'versiya': 'A9c', 'md5': '432cce77'}   # пустые поля не пишем
+    a2 = job_args(tmp_path / 'b', sheet)
+    assert te.run_job(a2, fake_chain(tmp_path / 'b')) == 0                      # агент подменён, выбор не подменён → улучшатель не зовётся
+    assert 'uluchshenie' not in json.loads((Path(a2.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']
+
+
+def test_job_vybor_failure_is_original_only_not_job_failure(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    chain = fake_chain(tmp_path)
+
+    def boom(ctx):
+        raise RuntimeError('сбой выбора')
+    chain['uluchsh_vybor'] = boom
+    assert te.run_job(a, chain) == 0 and not (Path(a.workdir) / 'error.json').exists()
+    u = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']['uluchshenie']
+    assert u['chitali'] == 'ishodnik' and u['why'] == 'oshibka' and 'RuntimeError' in u['text']
+
+
+def test_job_spawns_uluchsh_in_table_phase_and_all_not_in_build(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    seen = []
+
+    def run(phase):
+        a = job_args(tmp_path / phase, sheet, phase=phase)
+        chain = fake_chain(tmp_path / phase)
+        chain['uluchsh_spawn'] = lambda ctx, args: seen.append(phase) or True
+        chain['labels6'] = lambda ctx: None
+        chain['komnaty'] = lambda ctx, l5, l6, ocr='zhdat': None
+        chain['sverka_spawn'] = lambda ctx, args: False
+        te.run_job(a, chain)
+    for ph in ('komnaty', 'all', 'build'):
+        run(ph)
+    assert seen == ['komnaty', 'all']                                          # «строим» ждёт, а не запускает
+
+
 # ── настоящий снимок (только на DEV, где он есть) ───────────────────────────────────────────────────────────────
 
-ZH = Path(te.ZHIVOY_DEFAULT).expanduser()
+ZH =Path(te.ZHIVOY_DEFAULT).expanduser()
 
 
 @pytest.mark.skipif(not ZH.exists(), reason='снимка ZHIVOY нет (CI)')

@@ -7,7 +7,7 @@ import { TRIAL_DB, TRIAL_ETAZHI_BASE, TRIAL_ETAZHI_OWN_KEY, TRIAL_TOKEN } from "
 
 // /try С3 улучшатель на Э2 (план try-uluchshatel-01): загрузка → поддельный воркер присылает таблицу комнат и шаг улучшателя «идёт» → по ссылке
 // владельца (`?o=`) над таблицей плашка со временем → воркер присылает «готово» и WEBP → «Посмотреть улучшенное» → окно: исходное / улучшенное /
-// задание A8 / комментарий → «Сохранить» → отметка `learn` с шагом `uluchshatel` уходит воркеру в журнал (её читает агент разбора). Без ключа владельца
+// задание A9c / комментарий → «Сохранить» → отметка `learn` с шагом `uluchshatel` уходит воркеру в журнал (её читает агент разбора). Без ключа владельца
 // плашки нет. Лист и перерисовка — проба 21 (kazan-14560304, c8/A). Снимки 375×667 и 1280×800 — при заданной TRY_SNIMKI. Без TEST_DATABASE_URL — пропуск.
 test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
 test.describe.configure({ mode: "serial" });
@@ -104,9 +104,9 @@ test("плашка «идёт» → «готово» → окно исходно
   await expect(img).toBeVisible();
   await expect.poll(() => img.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(100);   // картинка WEBP пришла, не битая
   await expect.poll(() => modal.getByRole("img", { name: W.source }).evaluate((e: HTMLImageElement) => e.naturalWidth)).toBe(398);
-  await modal.getByText(`${W.zadanie} · ${W.version} 67b1d30f`).click();
+  await modal.getByText(`${W.zadanie} · ${W.version} 432cce77`).click();
   await expect(modal.getByTestId("uluchsh-zadanie")).toContainText('viewBox="0 0 398 418"');
-  await modal.getByText(`${W.zadanie} · ${W.version} 67b1d30f`).click();
+  await modal.getByText(`${W.zadanie} · ${W.version} 432cce77`).click();
   await modal.getByTestId("uluchsh-comment").fill("Перерисовка потеряла дверь в санузел");
   await snap(page, "e2-uluchsh-okno");
   await modal.getByTestId("uluchsh-save").click();

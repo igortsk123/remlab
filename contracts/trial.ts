@@ -360,6 +360,23 @@ export const etazhiBlock = z.object({
   /** начало sha256 листа задания (16 знаков) */
   sheetSha: z.string().regex(/^[0-9a-f]{16}$/),
   readAt: z.string().max(40),
+  /** что читали (T-try-S3 ч.2): `ishodnik` — только исходный лист, `ishodnik+uluchshennoe` — читатель П (схема улучшателя + исходник). Нет поля — улучшателя не было (плохого листа нет / путь прежний). */
+  uluchshenie: z.object({
+    chitali: z.enum(["ishodnik", "ishodnik+uluchshennoe"]),
+    /** почему только исходник: `chertezh|oshibka|potolok|limit|vremya|vyklyuchen|net_zapuska|ne_plohoj|net_snimka` */
+    why: z.string().max(24).optional(),
+    text: z.string().max(200).optional(),
+    /** версия задания улучшателю и начало его md5 — `A9c`, `432cce77` */
+    versiya: z.string().max(16),
+    md5: z.string().regex(/^[0-9a-f]{8}$/).optional(),
+    W: z.number().int().positive().optional(),
+    H: z.number().int().positive().optional(),
+    /** снимок читателя П (имя папки), строка Б и строка «Общая площадь квартиры: X м²», как ушли читателю/улучшателю */
+    snapshotP: z.string().max(60).optional(),
+    stroka: z.string().max(1500).optional(),
+    ploshchad: z.string().max(80).optional(),
+    shemaSha: z.string().regex(/^[0-9a-f]{16}$/).optional(),
+  }).optional(),
 });
 
 export type EtazhiBlock = z.infer<typeof etazhiBlock>;

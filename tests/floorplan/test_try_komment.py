@@ -316,3 +316,20 @@ def test_default_paths_follow_env(tmp_path):
     e = {'TRY_KOMMENT_FAKTURA': str(tmp_path / 'f'), 'TRY_KOMMENT_OUT': str(tmp_path / 'o')}
     assert tk.faktura_root(e) == tmp_path / 'f' and tk.out_root(e) == tmp_path / 'o'
     assert tk.faktura_root({}).name == 'try-faktura' and tk.out_root({}).name == 'try-komment'
+
+
+def test_uluchsh_comment_sees_improved_photo_task_and_hint(tmp_path):
+    """T-try-S3 ч.2: комментарий к улучшению (правило `uluchshatel`) — агент разбора видит улучшенное фото, итог и задание из фактуры `uluchsh/`."""
+    d = make_faktura(tmp_path)
+    (d / "uluchsh").mkdir()
+    (d / "uluchsh" / "uluchsh.webp").write_bytes(b"RIFF" + b"0" * 100 + b"WEBP")
+    (d / "uluchsh" / "uluchsh.json").write_text(json.dumps({"state": "ok", "zadanie_versiya": "A9c"}), encoding="utf-8")
+    (d / "uluchsh" / "zadanie.txt").write_text("Нарисуй план квартиры. Общая площадь квартиры: 41,5 м²", encoding="utf-8")
+    f = tk.load_faktura(d)
+    assert [lab for lab, _p in f["images"]] == ["лист владельца", "улучшенное фото (улучшатель)"]
+    assert "uluchsh/uluchsh.json" in f["texts"] and "Общая площадь квартиры: 41,5" in f["texts"]["uluchsh/zadanie.txt"]
+    r = {**row(), "pravila": ["uluchshatel"]}
+    head, _blocks = tk.comment_block(r, f)
+    assert "УЛУЧШЕНИЮ" in head and "uluchsh/zadanie.txt" in head
+    head2, _ = tk.comment_block(row(), f)
+    assert "УЛУЧШЕНИЮ" not in head2                                                    # обычный комментарий без подсказки

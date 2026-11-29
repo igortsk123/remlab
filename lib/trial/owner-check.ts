@@ -3,6 +3,7 @@
 
 import type { EtazhiBlock, FloorplanResult, TrialMarkRow } from "@/contracts/trial";
 import type { TrialLang } from "@/lib/trial/i18n";
+import { ZADANIE_VERSIYA, zadanieText } from "@/lib/trial/uluchsh-zadanie";
 
 /** Ключи правки/владельца в ссылках: форма та же, что проверяют ручки (`validId`-подобная для `k`, `owner-key.ts` для `o`). */
 const K_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -57,7 +58,10 @@ export function sizeNote(scale: FloorplanResult["scale"]): string | null {
 }
 
 /** Что ещё не сделано на этом пути (строка «пока нет»). Ссылка Этажей — на проде с С2 (76a4734c4), из списка снята. */
-export const PENDING_TEXT = "правка стен, улучшение плохих фото";
+export const PENDING_TEXT = "правка стен";
+
+/** Улучшенный лист (WEBP улучшателя) — по ключу владельца; есть, когда `uluchshenie.chitali === "ishodnik+uluchshennoe"`. */
+export const ownerUluchshHref = (id: string, o: string): string => `/api/trial/${encodeURIComponent(id)}/uluchsh/image?o=${o}`;
 
 /** Картинка листа во вкладке тура «План квартиры» (`tour-source.ts`): только по ключу правки. */
 export const sheetImageHref = (id: string, k: string): string => `/try/${encodeURIComponent(id)}/tour/source?k=${k}`;
@@ -67,6 +71,31 @@ export const tourLink = (id: string, k?: string | null): string => `/try/${encod
 /** «Прочитано путём Этажей · снимок 20261128-0400 от 28.11.2026 04:00 (Лондон) · контрольная сумма cc5727…» */
 export function readerLine(e: EtazhiBlock): string {
   return `Прочитано путём Этажей · снимок ${e.snapshot.name} от ${e.snapshot.date} · контрольная сумма ${e.snapshot.sha256.slice(0, 8)}… · лист ${e.sheetSha.slice(0, 8)}…`;
+}
+
+type Uluchshenie = NonNullable<EtazhiBlock["uluchshenie"]>;
+const ULUCHSH_WHY_RU: Record<string, string> = {
+  chertezh: "улучшенная схема не прошла проверку чертежа", oshibka: "улучшить не получилось", potolok: "на сегодня достигнут потолок чтений",
+  limit: "лимит подписки", vremya: "улучшение не успело за 3 минуты", vyklyuchen: "улучшение выключено", net_zapuska: "улучшение не запускалось",
+  ne_plohoj: "лист не плохой — улучшать не нужно", net_snimka: "не нашёлся снимок читателя с улучшением",
+};
+
+/** Строка Э4 «читали: исходник + улучшенное» / «читали: только исходник (причина)». Улучшателя не было (поля нет) — null. */
+export function uluchshenieLine(e: EtazhiBlock): string | null {
+  const u = e.uluchshenie;
+  if (!u) return null;
+  if (u.chitali === "ishodnik+uluchshennoe") return "читали: исходник + улучшенное";
+  const why = u.why ? (ULUCHSH_WHY_RU[u.why] ?? u.why) : "";
+  return `читали: только исходник${why ? ` — ${why}` : ""}`;
+}
+
+/** Текст, который ушёл улучшателю и читателю П: задание версии из записи (нет такой версии в сборке — null), строка площади и строка Б. */
+export function uluchshenieTask(u: Uluchshenie): string | null {
+  if (u.versiya !== ZADANIE_VERSIYA) return null;
+  const parts = [`Задание улучшателю — версия ${u.versiya}${u.md5 ? ` (md5 ${u.md5})` : ""}:\n${zadanieText(u.W ?? null, u.H ?? null)}`];
+  if (u.ploshchad) parts.push(`${u.ploshchad}`);
+  if (u.stroka) parts.push(`Читателю вместе со схемой (строка Б${u.snapshotP ? `, снимок ${u.snapshotP}` : ""}):\n${u.stroka}`);
+  return parts.join("\n\n");
 }
 
 const SRC: Record<string, string> = { text: "из текста объявления", sheet: "с самого листа", both: "лист и объявление сошлись", person: "ваша" };
