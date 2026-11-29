@@ -1,0 +1,146 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import postgres from "postgres";
+import { uluchshWords } from "../lib/trial/uluchsh";
+import { TRIAL_DB, TRIAL_ETAZHI_BASE, TRIAL_ETAZHI_OWN_KEY, TRIAL_TOKEN } from "./trial-env";
+
+// /try С3 улучшатель на Э2 (план try-uluchshatel-01): загрузка → поддельный воркер присылает таблицу комнат и шаг улучшателя «идёт» → по ссылке
+// владельца (`?o=`) над таблицей плашка со временем → воркер присылает «готово» и WEBP → «Посмотреть улучшенное» → окно: исходное / улучшенное /
+// задание A8 / комментарий → «Сохранить» → отметка `learn` с шагом `uluchshatel` уходит воркеру в журнал (её читает агент разбора). Без ключа владельца
+// плашки нет. Лист и перерисовка — проба 21 (kazan-14560304, c8/A). Снимки 375×667 и 1280×800 — при заданной TRY_SNIMKI. Без TEST_DATABASE_URL — пропуск.
+test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
+test.describe.configure({ mode: "serial" });
+
+const BASE = TRIAL_ETAZHI_BASE;
+const OWN = TRIAL_ETAZHI_OWN_KEY;
+const FIX = path.join(process.cwd(), "tests/fixtures/trial-uluchsh");
+const AUTH = { Authorization: `Bearer ${TRIAL_TOKEN}` };
+const VIEWS = [{ tag: "375x667", width: 375, height: 667 }, { tag: "1280x800", width: 1280, height: 800 }];
+const W = uluchshWords("ru");
+let pg: ReturnType<typeof postgres>;
+
+test.beforeAll(async () => {
+  pg = postgres(TRIAL_DB!, { max: 2, onnotice: () => undefined });
+  const dir = path.join(process.cwd(), "db/init");                               // новые поля trial_jobs (051) — даже если этот файл идёт первым
+  await pg.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(2026110999)`;
+    for (const f of (await fs.readdir(dir)).filter((n) => /^\d{3}-.*\.sql$/.test(n)).sort()) await tx.unsafe(await fs.readFile(path.join(dir, f), "utf8"));
+  });
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where status in ('queued', 'running')`;
+});
+test.afterAll(async () => { await pg?.end(); });
+
+const ip = () => `10.8.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+const c = (v: number | null, why: string | null = null) => ({ v, yellow: !!why, why, src: v === null ? null : "plan" });
+const DOC = {
+  v: 1, title: ["Вот что удалось найти на плане.", "Проверьте цифры: можно поправить любую клетку или сразу нажать «Далее»."],
+  cols: ["Комната", "Длина", "Ширина", "Площадь"], note: null, empty: null,
+  rows: [
+    { n: 0, name: "Кухня", outside: false, cells: { dlina: c(3.1), shirina: c(2.8), ploshchad: c(8.7) } },
+    { n: 1, name: "Комната 1", outside: false, cells: { dlina: c(4.6), shirina: c(3.2), ploshchad: c(14.7) } },
+    { n: 2, name: "Санузел", outside: false, cells: { dlina: c(2.0), shirina: c(1.6), ploshchad: c(3.2) } },
+  ],
+  total: { name: "Общая площадь (без балкона и лоджии)", cell: c(33.1, "проверьте: сложено из комнат"), living: 14.7 },
+  asks: [],
+};
+
+async function upload(page: Page): Promise<{ id: string; k: string }> {
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
+  await page.goto(`${BASE}/try?lang=ru`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan.jpeg", mimeType: "image/jpeg", buffer: await fs.readFile(path.join(FIX, "list.jpeg")) });
+  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru`), { timeout: 15_000 });
+  const u = new URL(page.url());
+  return { id: u.pathname.split("/").pop()!, k: u.searchParams.get("k")! };
+}
+
+async function toE2(request: APIRequestContext, id: string) {
+  const r = await request.post(`${BASE}/api/trial/worker/claim`, { headers: AUTH, data: { workerId: "e2e-uluchsh", version: "e2e" } });
+  const a = ((await r.json()) as { job: { id: string; attempt: number; leaseToken: string } | null }).job!;
+  expect(a.id).toBe(id);
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc: DOC } });
+  expect(sent.status(), await sent.text()).toBe(200);
+}
+
+const uluchsh = (request: APIRequestContext, id: string, data: Record<string, unknown>) =>
+  request.post(`${BASE}/api/trial/worker/${id}/uluchsh`, { headers: AUTH, data: { id, ...data } });
+
+async function snap(page: Page, name: string) {
+  const dir = process.env.TRY_SNIMKI;
+  if (!dir) return;
+  await fs.mkdir(dir, { recursive: true });
+  for (const v of VIEWS) {
+    await page.setViewportSize({ width: v.width, height: v.height });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(dir, `${name}-${v.tag}.png`), fullPage: false });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
+test("плашка «идёт» → «готово» → окно исходное/улучшенное/задание → комментарий → learn у воркера", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  await toE2(request, id);
+  expect((await uluchsh(request, id, { state: "wait" })).status()).toBe(200);
+
+  await page.goto(`${BASE}/try/${id}?k=${k}&o=${OWN}&lang=ru`);
+  const form = page.getByTestId("trial-komnaty");
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  const banner = form.getByTestId("uluchsh-banner");
+  await expect(banner).toContainText(`${W.bad} — ${W.wait} · ${W.going} 0:`);
+  await expect(banner).toContainText(W.usual);
+  await expect(banner.getByTestId("uluchsh-look")).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await snap(page, "e2-uluchsh-idet");
+
+  const webp = (await fs.readFile(path.join(FIX, "uluchsh.webp"))).toString("base64");
+  expect((await uluchsh(request, id, { state: "ok", webp })).status()).toBe(200);
+  await expect(banner).toContainText(W.ok, { timeout: 10_000 });                    // опрос раз в 5 с
+  await banner.getByTestId("uluchsh-look").click();
+  const modal = page.getByTestId("uluchsh-modal");
+  await expect(modal).toBeVisible();
+  await expect(modal.getByRole("img", { name: W.source })).toBeVisible();
+  const img = modal.getByTestId("uluchsh-image");
+  await expect(img).toBeVisible();
+  await expect.poll(() => img.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(100);   // картинка WEBP пришла, не битая
+  await expect.poll(() => modal.getByRole("img", { name: W.source }).evaluate((e: HTMLImageElement) => e.naturalWidth)).toBe(398);
+  await modal.getByText(`${W.zadanie} · ${W.version} 67b1d30f`).click();
+  await expect(modal.getByTestId("uluchsh-zadanie")).toContainText('viewBox="0 0 398 418"');
+  await modal.getByText(`${W.zadanie} · ${W.version} 67b1d30f`).click();
+  await modal.getByTestId("uluchsh-comment").fill("Перерисовка потеряла дверь в санузел");
+  await snap(page, "e2-uluchsh-okno");
+  await modal.getByTestId("uluchsh-save").click();
+  await expect(modal.getByRole("status")).toHaveText(W.saved);
+  await expect(form.getByTestId("komnaty-next")).toBeVisible();                   // таблица не отправлена кнопкой окна
+  const st = await request.get(`${BASE}/api/trial/${id}?k=${k}`);
+  expect(((await st.json()) as { job: { komnaty: { state: string } } }).job.komnaty.state).toBe("wait");
+
+  // отметка — в базе и у воркера (журнал владельца → агент разбора: «комментарий для обучения», правило uluchshatel)
+  const m = (await pg`select mark, reader, rules, comment from trial_owner_marks where job_id = ${id}`)[0]!;
+  expect(m).toMatchObject({ mark: "learn", reader: "uluchshatel", rules: [{ code: "uluchshatel", text: "ok" }], comment: "Перерисовка потеряла дверь в санузел" });
+  const marks = await request.get(`${BASE}/api/trial/worker/marks`, { headers: AUTH });
+  const got = ((await marks.json()) as { marks: { jobId: string; mark: string; rules: { code: string }[]; comment: string }[] }).marks;
+  expect(got.find((x) => x.jobId === id)).toMatchObject({ mark: "learn", rules: [{ code: "uluchshatel" }], comment: "Перерисовка потеряла дверь в санузел" });
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});
+
+test("«не вышло» — причина словами; без ключа владельца плашки нет и ручки отвечают 404", async ({ page, request, browser }) => {
+  const { id, k } = await upload(page);
+  await toE2(request, id);
+  expect((await uluchsh(request, id, { state: "fail", why: "chertezh" })).status()).toBe(200);
+  await page.goto(`${BASE}/try/${id}?k=${k}&o=${OWN}&lang=ru`);
+  const banner = page.getByTestId("uluchsh-banner");
+  await expect(banner).toContainText(`${W.fail}: ${W.why.chertezh} — ${W.failTail}`, { timeout: 15_000 });
+  await snap(page, "e2-uluchsh-ne-vyshlo");
+
+  const guest = await (await browser.newContext()).newPage();
+  await guest.goto(`${BASE}/try/${id}?k=${k}&lang=ru`);
+  await expect(guest.getByTestId("trial-komnaty")).toBeVisible({ timeout: 15_000 });
+  await expect(guest.getByTestId("uluchsh-banner")).toHaveCount(0);
+  expect((await request.get(`${BASE}/api/trial/${id}/uluchsh`)).status()).toBe(404);
+  expect((await request.get(`${BASE}/api/trial/${id}/uluchsh/image?k=${k}`)).status()).toBe(404);
+  expect((await request.get(`${BASE}/api/trial/${id}/uluchsh?o=${"X".repeat(40)}`)).status()).toBe(404);
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});

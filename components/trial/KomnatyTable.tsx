@@ -4,9 +4,11 @@
 // жёлтое — «проверьте» с причиной, общая площадь жёлтая всегда, переспросы строкой под таблицей. Слова таблицы приходят с документом
 // (`tools/floorplan/komnaty_tablica.py:ekran`), страница только рисует. «Далее» можно нажать, ничего не меняя; правки руками уходят журналом
 // «было → стало» (`POST /api/trial/<id>/komnaty`, ключ `k` из ссылки). Без «Далее» план не строится — задание ждёт (TG 1961).
+// С3: плашка улучшателя плохого фото — только по ссылке владельца (`?o=`), сама ходит за состоянием (`UluchshatelModal.tsx`).
 
 import { useRef, useState, type FormEvent } from "react";
 import { newRequestId } from "@/components/trial/SizesBox";
+import { UluchshatelBanner } from "@/components/trial/UluchshatelModal";
 import k from "@/components/trial/komnaty.module.css";
 import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
@@ -91,6 +93,7 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
     <form className={`${l.card} ${s.askCard}`} data-testid="trial-komnaty" onSubmit={(e) => void send(e)} noValidate>
       <h1 className={s.askTitle}>{lead}</h1>
       {more.map((p) => <p key={p} className={s.askLead}>{p}</p>)}
+      <UluchshatelBanner id={id} lang={lang} />
       {doc.note ? <p className={k.note} role="note">{doc.note}</p> : null}
       {doc.empty ? <p className={k.note} role="note">{doc.empty}</p> : null}
       <table className={k.table}>

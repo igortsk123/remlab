@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 398 418" width="398" height="418">
+<rect id="fon" x="0" y="0" width="398" height="418" fill="#fff"/>
+<g id="steny" fill="#000" stroke="none">
+  <rect x="70" y="30" width="162" height="10"/>
+  <rect x="70" y="30" width="10" height="355"/>
+  <rect x="222" y="30" width="10" height="52"/>
+  <rect x="220" y="82" width="5" height="18"/>
+  <rect x="220" y="128" width="5" height="20"/>
+  <rect x="80" y="145" width="145" height="4"/>
+  <rect x="230" y="75" width="15" height="7"/>
+  <rect x="305" y="75" width="55" height="7"/>
+  <rect x="350" y="75" width="10" height="310"/>
+  <rect x="224" y="168" width="11" height="5"/>
+  <rect x="280" y="168" width="70" height="5"/>
+  <rect x="220" y="185" width="5" height="190"/>
+  <rect x="70" y="375" width="18" height="10"/>
+  <rect x="205" y="375" width="45" height="10"/>
+  <rect x="345" y="375" width="15" height="10"/>
+</g>
+<g id="okna" fill="none" stroke="#000" stroke-width="1.5">
+  <g class="okno"><line x1="88" y1="378" x2="205" y2="378"/><line x1="88" y1="382" x2="205" y2="382"/></g>
+  <g class="okno"><line x1="250" y1="378" x2="345" y2="378"/><line x1="250" y1="382" x2="345" y2="382"/></g>
+</g>
+<g id="dveri" fill="none" stroke="#000" stroke-width="1.5">
+  <g class="dver" data-znak="duga"><line class="proem" x1="245" y1="78" x2="305" y2="78"/><line class="stvorka" x1="305" y1="78" x2="305" y2="18"/><path class="duga" d="M 305 18 A 60 60 0 0 0 245 78"/></g>
+  <g class="dver" data-znak="duga"><line class="proem" x1="222" y1="100" x2="222" y2="128"/><line class="stvorka" x1="222" y1="128" x2="250" y2="128"/><path class="duga" d="M 250 128 A 28 28 0 0 0 222 100"/></g>
+  <g class="dver" data-znak="duga"><line class="proem" x1="222" y1="148" x2="222" y2="185"/><line class="stvorka" x1="222" y1="185" x2="185" y2="185"/><path class="duga" d="M 185 185 A 37 37 0 0 1 222 148"/></g>
+  <g class="dver" data-znak="duga"><line class="proem" x1="235" y1="170" x2="280" y2="170"/><line class="stvorka" x1="280" y1="170" x2="280" y2="215"/><path class="duga" d="M 280 215 A 45 45 0 0 1 235 170"/></g>
+</g>
+<g id="prohody" fill="none" stroke="#000" stroke-width="1" stroke-dasharray="4 3"></g>
+<g id="balkony" fill="none" stroke="#000" stroke-width="2"></g>
+<g id="pomeshcheniya" fill="#000" font-family="Arial" text-anchor="middle">
+  <g class="pomeshchenie" data-nomer="" data-ploshchad="6.43" data-ot-ruki="net"><text x="190" y="130" font-size="9">Площадь 6.43 м²</text></g>
+  <g class="pomeshchenie" data-nomer="" data-ploshchad="5.92" data-ot-ruki="net"><text x="310" y="110" font-size="9">Площадь 5.92 м²</text></g>
+  <g class="pomeshchenie" data-nomer="" data-ploshchad="14.63" data-ot-ruki="net"><text x="180" y="327" font-size="9">Площадь 14.63 м²</text></g>
+  <g class="pomeshchenie" data-nomer="" data-ploshchad="10.35" data-ot-ruki="net"><text x="305" y="327" font-size="9">Площадь 10.35 м²</text></g>
+</g>
+<g id="razmery" fill="#000" font-family="Arial" text-anchor="middle">
+  <text x="207" y="92" font-size="6" transform="rotate(-90 207 92)">2 920</text>
+  <text x="290" y="96" font-size="6">2 760</text>
+  <text x="340" y="125" font-size="6" transform="rotate(-90 340 125)">1 890</text>
+  <text x="94" y="152" font-size="6" transform="rotate(-90 94 152)">600</text>
+  <text x="312" y="160" font-size="6">1 590</text>
+  <text x="252" y="185" font-size="6">1 170</text>
+  <text x="340" y="265" font-size="6" transform="rotate(-90 340 265)">6 030</text>
+  <text x="207" y="222" font-size="6" transform="rotate(-90 207 222)">4 715</text>
+  <text x="94" y="225" font-size="6" transform="rotate(-90 94 225)">1 725</text>
+  <text x="112" y="263" font-size="6">1 390</text>
+  <text x="182" y="263" font-size="6">1 750</text>
+  <text x="94" y="300" font-size="6" transform="rotate(-90 94 300)">2 365</text>
+  <text x="150" y="343" font-size="6">3 100</text>
+  <text x="290" y="343" font-size="6">2 760</text>
+</g>
+<g id="nadpisi" fill="#000" font-family="Arial" text-anchor="middle"></g>
+<g id="somneniya" fill="none" stroke="#000" stroke-width="1" stroke-dasharray="2 2"></g>
+</svg>
