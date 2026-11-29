@@ -34,6 +34,7 @@ LAUNCHERS = [
     ("tools/floorplan/etazhi/storozh.py", "selftest"),
     ("tools/floorplan/etazhi/kachestvo_lista.py", "run"),
     ("tools/floorplan/etazhi/plan_ruki.py", "main"),
+    ("tools/floorplan/etazhi/nomera.py", "main"),
     ("tools/floorplan/etazhi/kachestvo_lista.py", "dopisat"),
 ]
 # файлы Этажей с `__main__`, которым карточка не нужна, — с причиной (новый файл с __main__ сюда или в LAUNCHERS — иначе красный)
