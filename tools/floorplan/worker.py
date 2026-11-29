@@ -176,6 +176,40 @@ def heavy_waiting() -> int:
         return 0
 
 
+SAJT_FILE = 'sajt.json'               # «взято с сайта» для экрана Э2 — пишет `sajt_po_ssylke`, читает `send_komnaty`
+SAJT_TEKST = 'sajt.txt'               # текст объявления с сайта — процессу Этажей (`try_etazhi.py --sajt-file`)
+
+
+def sajt_po_ssylke(job: dict, wd: Path) -> dict | None:
+    """В тексте объявления задания — ссылка Этажей (страница /try вписывает её по имени файла, человек может вставить сам) → объявление из наших
+    index.csv (`etazhi/s_sajta.py`, T-try-imya-fajla, TG 2247/2267): {'tekst', 'sajt', …} и `<wd>/sajt.json` для строки «Взято с сайта»;
+    не нашли — None, прошлый `sajt.json` убран. Сбой поиска — None и строка в журнал: задание идёт как без данных с сайта."""
+    p = wd / SAJT_FILE
+    p.unlink(missing_ok=True)
+    if not str(job.get('listingText') or '').strip():
+        return None
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import s_sajta
+        got = s_sajta.dlya_teksta(job.get('listingText'))
+    except Exception as e:  # noqa: BLE001 — поиск по ссылке не роняет задание
+        log(f'{job.get("id")}: объявление по ссылке — {type(e).__name__}: {e}')
+        return None
+    if got:
+        p.write_text(json.dumps(got['sajt'], ensure_ascii=False), encoding='utf-8')
+        log(f'{job.get("id")}: объявление по ссылке {got["gorod"]}/{got["nomer"]} ({got["fajl"]}) — в таблицу текстом объявления')
+    return got
+
+
+def sajt_ekrana(wd: Path) -> dict | None:
+    try:
+        d = json.loads((wd / SAJT_FILE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
 class Api:
     def __init__(self, cfg: Cfg):
         self.cfg = cfg
@@ -636,6 +670,9 @@ class Worker:
         if job.get('listingText'):
             (wd / 'listing.txt').write_text(str(job['listingText'])[:5000])
             cmd += ['--listing-file', str(wd / 'listing.txt')]
+        if etazhi and (sajt := sajt_po_ssylke(job, wd)):     # ссылка Этажей в тексте — объявление из наших index.csv (T-try-imya-fajla, TG 2267)
+            (wd / SAJT_TEKST).write_text(sajt['tekst'][:5000], encoding='utf-8')
+            cmd += ['--sajt-file', str(wd / SAJT_TEKST)]
         if self.cfg.an_cache:
             cmd += ['--an-cache', self.cfg.an_cache]
         if etazhi:
@@ -776,6 +813,9 @@ class Worker:
             doc = json.loads((wd / KOMNATY_EKRAN).read_text(encoding='utf-8'))
         except (OSError, ValueError) as e:
             return self.fail(lease, wd, 'pipeline_error', False, f'komnaty-ekran: {e}')
+        sajt = sajt_ekrana(wd)
+        if sajt:                                     # «Взято с сайта» под таблицей (T-try-imya-fajla) — то, что ушло в таблицу текстом объявления
+            doc['sajt'] = sajt
         st = self._post('/api/trial/worker/komnaty', {**lease, 'doc': doc, 'spentUsd': self.spent(wd)})
         if st == 200:
             self.streak = 0

@@ -493,7 +493,18 @@ const komnatyCell = z.object({
   src: z.enum(["ruki", "person", "plan", "listing", "calc"]).nullable(),
 });
 export const KOMNATY_POLYA = ["dlina", "shirina", "ploshchad"] as const;
-/** Документ экрана Э2 (`komnaty_tablica.ekran`, v=1): заголовок и столбцы по TG 1965, строка на комнату, общая (всегда жёлтая), переспросы строкой. */
+const komnatyM2 = z.number().positive().max(10_000).nullable();
+/** «Взято с сайта» (T-try-imya-fajla, TG 2247/2267): в тексте объявления — ссылка Этажей (страница подставляет её по имени файла, человек может
+ *  вставить сам), объявление найдено в наших index.csv (`tools/floorplan/etazhi/s_sajta.py`) — его числа ушли в таблицу как текст объявления.
+ *  Ссылка — только https. Нет — строки под таблицей нет. */
+export const trialKomnatySajt = z.object({
+  url: z.string().max(300).regex(/^https:\/\/[^\s"'<>]+$/).nullable(),
+  rooms: z.number().int().positive().max(50).nullable(),
+  total: komnatyM2, living: komnatyM2, kitchen: komnatyM2,
+});
+export type TrialKomnatySajt = z.infer<typeof trialKomnatySajt>;
+/** Документ экрана Э2 (`komnaty_tablica.ekran`, v=1): заголовок и столбцы по TG 1965, строка на комнату, общая (всегда жёлтая), переспросы строкой;
+ *  `sajt` дописывает воркер (`worker.py:send_komnaty`), когда числа взяты с сайта по ссылке Этажей в тексте объявления. */
 export const trialKomnatyDoc = z.object({
   v: z.literal(1),
   title: z.array(z.string().max(200)).max(4),
@@ -506,6 +517,7 @@ export const trialKomnatyDoc = z.object({
   })).max(60),
   total: z.object({ name: z.string().max(120), cell: komnatyCell, living: z.number().finite().nullable() }),
   asks: z.array(z.string().max(300)).max(20),
+  sajt: trialKomnatySajt.nullable().optional(),
 });
 export type TrialKomnatyDoc = z.infer<typeof trialKomnatyDoc>;
 export const TRIAL_KOMNATY_MAX_BYTES = 256 * 1024;

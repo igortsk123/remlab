@@ -137,6 +137,9 @@ const en = {
     waitingNote: "The room table is waiting for the uploader to press Next.",
     badNumber: "Enter a number, for example 3.2 or 14.5.", error: "Couldn't send. Please try again.",
     forbidden: "Only the uploader's link can confirm the table.", gone: "This table has already been sent.",
+    // «Взято с сайта» (T-try-imya-fajla): объявление нашли по имени файла — строка под таблицей
+    sajt: "Taken from the Etagi website", sajtLink: "listing",
+    sajtTotal: "total", sajtLiving: "living", sajtKitchen: "kitchen",
   },
 };
 
@@ -227,6 +230,8 @@ const ru: TrialText = {
     waitingNote: "Таблица комнат ждёт «Далее» от того, кто загрузил план.",
     badNumber: "Впишите число, например 3,2 или 14,5.", error: "Не удалось отправить. Попробуйте ещё раз.",
     forbidden: "Подтвердить таблицу можно только по ссылке загрузившего.", gone: "Таблица уже отправлена.",
+    sajt: "Взято с сайта Этажей", sajtLink: "объявление",
+    sajtTotal: "общая", sajtLiving: "жилая", sajtKitchen: "кухня",
   },
 };
 
