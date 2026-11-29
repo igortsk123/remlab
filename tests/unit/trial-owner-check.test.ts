@@ -3,7 +3,7 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, planTitle, readerLine, resultLine, savedLine, scaleSentence, sheetImageHref,
+  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, planTitle, readerLine, resultLine, roomNotes, savedLine, scaleSentence, sheetImageHref,
   sizeNote, startHref, tourLink, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { stepsOf, waitingNote } from "@/lib/trial/steps";
@@ -133,5 +133,28 @@ describe("страница итога Э4 (С1): строка итога, пом
     expect(trialPlanIn.safeParse({ id: "a", plan: { version: 2, levels: plan.levels } }).success).toBe(false);
     expect(trialPlanIn.safeParse({ id: "a", plan: { version: 1, levels: [] } }).success).toBe(false);
     expect(trialPlanIn.safeParse({ id: "a", plan: { version: 1, levels: [{ id: "L1", walls: [] }] } }).success).toBe(false);
+  });
+});
+
+describe("пометки комнат Э4: правки человека и сверка С5 (T-plan-ruki)", () => {
+  it("уложено — серая, не уложилось и сверка — жёлтые; порядок комнат; у комнаты сперва правка", () => {
+    const rooms = [
+      { id: "p0-r0", name: "Комната 2", ruki: { status: "primeneno", bylo: 4.33, pole: "dlina", tekst: "по вашим цифрам (на плане было 4,33 м)" } },
+      { id: "p0-r1", name: "Кухня" },
+      { id: "p0-r2", name: "Санузел", ruki: { status: "ne_ulozhilos", tekst: "ваш размер 2,4 м не получилось уложить: стена наружная, её не двигаем — поправьте" },
+        sverka: { tekst: "площадь не сходится с листом: 4,1 м² против 3,2 м²" } },
+      { id: "p0-r3", name: "Комната 1", sverka: { tekst: "размер не сходится с листом: 3,6 м против 2,73 м", pometki: [] } },
+    ];
+    expect(roomNotes(rooms)).toEqual([
+      { id: "p0-r0", name: "Комната 2", tone: "grey", text: "по вашим цифрам (на плане было 4,33 м)" },
+      { id: "p0-r2", name: "Санузел", tone: "yellow", text: "ваш размер 2,4 м не получилось уложить: стена наружная, её не двигаем — поправьте" },
+      { id: "p0-r2", name: "Санузел", tone: "yellow", text: "площадь не сходится с листом: 4,1 м² против 3,2 м²" },
+      { id: "p0-r3", name: "Комната 1", tone: "yellow", text: "размер не сходится с листом: 3,6 м против 2,73 м" },
+    ]);
+  });
+  it("старое задание без полей, пустой текст, чужой статус и мусор — без пометок", () => {
+    expect(roomNotes(undefined)).toEqual([]);
+    expect(roomNotes([{ id: "p0-r0", name: "А" }, null, 7, "x", [1]])).toEqual([]);
+    expect(roomNotes([{ id: "p0-r0", ruki: { status: "primeneno", tekst: null } }, { id: "p0-r1", ruki: { status: "sovpalo", tekst: "x" } }, { id: "p0-r2", sverka: { tekst: "  " } }])).toEqual([]);
   });
 });

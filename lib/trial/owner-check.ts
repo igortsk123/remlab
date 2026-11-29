@@ -56,6 +56,32 @@ export function sizeNote(scale: FloorplanResult["scale"]): string | null {
   return `Размер не сходится с вашими цифрами: общая площадь ${scale.areaM2.toLocaleString("ru-RU")} м² не сошлась с начерченным.`;
 }
 
+/** Пометка комнаты на Э4 (T-plan-ruki, ответ советника 99 ❓2 и совет 100): серая — цифра человека уложена в план («по вашим цифрам…»),
+ *  жёлтая — не уложилась («…— поправьте») или размер не сходится с листом (сверка С5). Тексты пишет код плана (`plan-ruki.json`), страница их не придумывает. */
+export type RoomNote = { id: string; name: string; tone: "grey" | "yellow"; text: string };
+type Obj = Record<string, unknown>;
+const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null);
+/** Комнаты `result.json` (`rooms[].ruki` {status, tekst}, `rooms[].sverka` {tekst}) → пометки по порядку комнат; у комнаты сперва правка, потом сверка.
+ *  Чужие формы и пустые тексты — пропускаются (старые задания без полей — пустой список). */
+export function roomNotes(rooms: readonly unknown[] | null | undefined): RoomNote[] {
+  const out: RoomNote[] = [];
+  for (const r of rooms ?? []) {
+    const o = obj(r);
+    if (!o) continue;
+    const id = str(o.id);
+    const name = str(o.name);
+    const ruki = obj(o.ruki);
+    const rt = str(ruki?.tekst);
+    if (rt && (ruki?.status === "primeneno" || ruki?.status === "ne_ulozhilos")) {
+      out.push({ id, name, tone: ruki?.status === "primeneno" ? "grey" : "yellow", text: rt });
+    }
+    const st = str(obj(o.sverka)?.tekst);
+    if (st) out.push({ id, name, tone: "yellow", text: st });
+  }
+  return out;
+}
+
 /** Что ещё не сделано на этом пути (строка «пока нет»). Ссылка Этажей — на проде с С2 (76a4734c4), из списка снята. */
 export const PENDING_TEXT = "правка стен, улучшение плохих фото";
 
