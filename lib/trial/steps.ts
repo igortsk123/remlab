@@ -12,8 +12,6 @@ export type StepState = "done" | "run" | "hold" | "next";
 export type Step = { key: string; title: string; state: StepState; atSec: number | null; sub?: string };
 /** Задание как видит страница: у вида С1 есть таблица комнат (`komnaty`); у вида без неё поле просто нет. */
 export type JobLike = TrialJobView & { komnaty?: { state: "wait" | "go"; shownAt?: string | null; goAt?: string | null } | null };
-/** Ход расстановки мебели после «Подтвердить» («N из M» — ручка пересборки `…/rebuild/heartbeat` / `rebuild-status`: `done`, `total`). */
-export type FurnProgress = { done: number; total: number };
 
 const ORDER: TrialStage[] = ["queued", "raster", "labels", "walls", "repair", "export", "done"];
 const stageIdx = (s: TrialStage) => ORDER.indexOf(s);
@@ -31,25 +29,20 @@ const STEPS: { key: string; title: Record<TrialLang, string>; last: number }[] =
 // Воркер идёт в ДВА захода: до таблицы (`raster → labels`, фаза komnaty) и после «Далее» человека (`raster → labels → walls → export → done`,
 // фаза build; в `stages` стадии поэтому встречаются дважды). После «Далее»: `labels` — агент строит план, `walls` — ответ проверяют
 // (сторож, наложение), `export` — собирается 3D (мебели нет). Улучшения листа в стадиях нет — шага «Лист улучшается» пока нет.
-export type EtazhiKey = "received" | "read" | "table" | "build" | "check" | "furnish" | "ready";
+export type EtazhiKey = "received" | "read" | "table" | "build" | "check" | "ready";
 export const ETAZHI_TITLES: Record<EtazhiKey, Record<TrialLang, string>> = {
   received: { en: "Plan received", ru: "План получен" },
   read: { en: "Reading the sheet", ru: "Лист читается" },
   table: { en: "Room sizes: your turn", ru: "Таблица размеров — ваша очередь" },
   build: { en: "Building the 3D plan", ru: "3D-план строится" },
   check: { en: "Checking the result", ru: "Ответ проверяется" },
-  furnish: { en: "Placing furniture", ru: "Расставляем мебель" },   // после «Подтвердить»; с числом — `furnishTitle`
   ready: { en: "Ready", ru: "Готово" },
 };
 const TABLE_HOLD: Record<TrialLang, string> = { en: "timer paused", ru: "время не идёт" };
 export const etazhiTitle = (key: EtazhiKey, lang: TrialLang): string => ETAZHI_TITLES[key][lang];
-/** Ход мебели годится для показа: есть число комнат (`total` > 0). Нет данных (null/0) — шага нет. */
-const furnOk = (f: FurnProgress | null | undefined): f is FurnProgress => !!f && Number.isFinite(f.total) && f.total > 0 && Number.isFinite(f.done);
-/** «Расставляем мебель · N из M» / «Placing furniture · N of M»; `done` — в пределах 0…M. */
-export function furnishTitle(lang: TrialLang, f: FurnProgress): string {
-  const total = Math.max(0, Math.floor(f.total)), done = Math.min(total, Math.max(0, Math.floor(f.done)));
-  return `${etazhiTitle("furnish", lang)} · ${done} ${lang === "ru" ? "из" : "of"} ${total}`;
-}
+/** Тексты шагов после «Подтвердить» на СТРАНИЦЕ ТУРА (`tour-page.ts:injectTour` → `window.__TOUR_STEPS`): те же, что в списке шагов задания.
+ *  Ход мебели «Расставляем мебель: N из M комнат» — только на странице тура (`index.html`), здесь его нет. */
+export const confirmStepText = (lang: TrialLang): { build: string; ready: string } => ({ build: etazhiTitle("build", lang), ready: etazhiTitle("ready", lang) });
 const isEtazhi = (job: Pick<TrialJobView, "reader">) => job.reader === "etazhi";
 
 // ── Время работы системы ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -97,8 +90,8 @@ export const workSec = (job: JobLike, elapsedSec: number, markSec?: number | nul
 const labelOf = (step: { key: string; title: Record<TrialLang, string> }, lang: TrialLang) => step.title[lang];
 
 /** Шаги для списка: готовые — с временем конца (по часам системы), текущий крутится, дальше — серые. `markSec` — см. `pauseOf`. */
-export function stepsOf(job: JobLike, lang: TrialLang, markSec?: number | null, furn?: FurnProgress | null): Step[] {
-  return isEtazhi(job) ? stepsEtazhi(job, lang, markSec, furn) : stepsLegacy(job, lang, markSec);
+export function stepsOf(job: JobLike, lang: TrialLang, markSec?: number | null): Step[] {
+  return isEtazhi(job) ? stepsEtazhi(job, lang, markSec) : stepsLegacy(job, lang, markSec);
 }
 
 function stepsLegacy(job: JobLike, lang: TrialLang, markSec?: number | null): Step[] {
@@ -123,7 +116,7 @@ function stepsLegacy(job: JobLike, lang: TrialLang, markSec?: number | null): St
   });
 }
 
-function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null, furn?: FurnProgress | null): Step[] {
+function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null): Step[] {
   const pause = pauseOf(job, markSec), km = job.komnaty?.state ?? null, i2 = restartOf(job);
   const done = job.status === "done", final = job.status === "failed" || job.status === "cancelled";
   const tableFlow = km !== null || i2 >= 0;
@@ -141,23 +134,19 @@ function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null, fur
   const seenCheck = tWalls !== null;
   const si = Math.max(0, stageIdx(job.stage));
   // таблица и «3D строится» — пока таблица возможна (первый заход) или была; чтение дошло до проверки без неё — их в списке нет
-  const keys: EtazhiKey[] = ["received", "read", ...(tableFlow || (!done && si < 3) ? (["table", "build"] as const) : []), ...(seenCheck || !done ? (["check"] as const) : []),
-    ...(furnOk(furn) ? (["furnish"] as const) : []), "ready"];
+  const keys: EtazhiKey[] = ["received", "read", ...(tableFlow || (!done && si < 3) ? (["table", "build"] as const) : []), ...(seenCheck || !done ? (["check"] as const) : []), "ready"];
   const now: EtazhiKey = done ? "ready" : km === "wait" ? "table" : si >= 5 ? "ready" : si >= 3 ? "check" : phase2 ? "build" : "read";
-  // мебель после «Подтвердить» (шаг есть, только пока ручка отдаёт «N из M»): идёт — крутится на ней (даже когда сам план уже `done`), готова — шаг закрыт
-  const furnishing = furnOk(furn) && Math.floor(furn.done) < Math.floor(furn.total) && (done || si >= 3) && km !== "wait" && !final;
-  const cur = furnishing ? keys.indexOf("furnish") : done ? keys.length : keys.indexOf(now);
+  const cur = done ? keys.length : keys.indexOf(now);
   const endOf: Record<EtazhiKey, number | null> = {
     received: 0,
     read: tableFlow && pause ? pause.from : first(tWalls, tExport, tDone),
     table: null,
     build: first(tWalls, tExport, tDone),
     check: first(tExport, tDone),
-    furnish: null,                                    // времени конца у мебели нет: расстановка — отдельный ход после плана
     ready: tDone,
   };
   return keys.map((key, i) => {
-    const title = key === "furnish" && furnOk(furn) ? furnishTitle(lang, furn) : etazhiTitle(key, lang);
+    const title = etazhiTitle(key, lang);
     if (key === "received") return { key, title, state: "done" as const, atSec: 0 };
     if (i < cur) {
       const e = endOf[key];
