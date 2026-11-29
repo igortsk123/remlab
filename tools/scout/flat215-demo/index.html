@@ -1473,6 +1473,7 @@ button.tr-acc-st{cursor:pointer}
 .tr-ed-row{display:flex;align-items:center;gap:8px}.tr-ed-row input{text-align:center}.tr-ed-row span{color:var(--muted);flex:none}
 .tr-ed-hint{font-size:13.5px;color:var(--muted);margin:12px 0 0}
 .tr-ed-err{font-size:14px;color:#96601F;margin:10px 0 0}
+.tr-ed-warn{font-size:14px;color:#A1452B;margin:10px 0 0;border-left:3px solid #C7652B;padding-left:8px}
 .tr-ed-acts{display:flex;gap:10px;margin-top:16px}.tr-ed-acts .btn{flex:1;min-height:46px}.tr-ed-acts .btn:disabled{opacity:.5;cursor:default}
 @media (max-width:700px){.tr-ed-back{align-items:flex-end}.tr-ed{width:100%;border-radius:var(--radius,16px) var(--radius,16px) 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}}
 /* окна и двери агента на плане (T-20261110-39): кнопка режима, полоса режима над планом, всплывашка у проёма */
@@ -2046,12 +2047,14 @@ function trialPlanFromPanels(){
 }
 // раскладка этажей распознавания в схему плана: комнаты, подписи этажей, проёмы (`trOpeningsOf`) и перевод см панели → метры схемы
 // (`tf`: x = ox + (X − x0)/100) — по нему окна и двери агента переводят щелчок обратно в см панели (T-20261110-39)
-function trPlanLayout(PN){
+function trPlanLayout(PN,BASE){
   const m=v=>v/100, many=PN.length>1, top=many?0.7:0, rooms=[], labels=[], ops=[], tf=[];
   let ox=0;
   PN.forEach((p,k)=>{
-    const rs=(p&&p.rooms||[]).filter(r=>r&&r.id&&r.bbox&&r.bbox.w>0&&r.bbox.d>0); if(!rs.length)return;
-    const x0=Math.min(...rs.map(r=>r.bbox.x)), y0=Math.min(...rs.map(r=>r.bbox.y)), x1=Math.max(...rs.map(r=>r.bbox.x+r.bbox.w));
+    const ok=r=>r&&r.id&&r.bbox&&r.bbox.w>0&&r.bbox.d>0, rs=(p&&p.rooms||[]).filter(ok); if(!rs.length)return;
+    // BASE — панели «как прочитано»: рамка листа (x0, y0, x1) от них, а не от правленых комнат — схема не едет, чертёж агента рядом совпадает (Р3)
+    const rb=BASE&&BASE[k]?(BASE[k].rooms||[]).filter(ok):[], fr=rb.length?rb:rs;
+    const x0=Math.min(...fr.map(r=>r.bbox.x)), y0=Math.min(...fr.map(r=>r.bbox.y)), x1=Math.max(...fr.map(r=>r.bbox.x+r.bbox.w));
     const px=x=>ox+m(x-x0), py=y=>top+m(y-y0);
     rs.forEach(r=>{const b=r.bbox;
       rooms.push({id:r.id, x:px(b.x), y:py(b.y), w:m(b.w), d:m(b.d), outdoor:(r.flags||[]).includes('outdoor')||trOutdoor(r.id),
@@ -2538,6 +2541,47 @@ const tredR2=v=>Math.round(v*100+1e-9)/100;
 const trAreaWL=(w,l)=>w>0&&l>0?tredR2(w*l):0;
 // ввод площади → стороны: отношение сторон сохраняется (k = √(a / (w·l))), обе — до сотых; нет данных — как были
 function trAreaToDims(a,w,l){ if(!(a>0&&w>0&&l>0))return [w,l]; const k=Math.sqrt(a/(w*l)); return [tredR2(w*k), tredR2(l*k)]; }
+// Геометрия плана, см листа. Контур комнаты — `contour` (нет — охват `bbox`)
+const tredPoly=r=>{const b=r.bbox; return (r.contour||[]).length>=3?r.contour:[[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.d],[b.x,b.y+b.d]];};
+function tredSegD(p,a,b){ const dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy, t=L?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/L)):0;
+  return Math.hypot(p[0]-a[0]-t*dx, p[1]-a[1]-t*dy); }
+function tredPolyD(p,P){ let d=Infinity; for(let i=0;i<P.length;i++)d=Math.min(d,tredSegD(p,P[i],P[(i+1)%P.length])); return d; }
+function tredIn(p,P){ let c=false; for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i], b=P[j];
+  if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])c=!c;} return c; }
+// площадь многоугольника, м² до сотых (формула Гаусса): на лету при тяге стены
+function trPolyArea(P){ let s=0; for(let i=0;i<P.length;i++){const a=P[i], b=P[(i+1)%P.length]; s+=a[0]*b[1]-b[0]*a[1];} return tredR2(Math.abs(s)/2/1e4); }
+// Р3. Комната `room` (панель распознавания: bbox{x,y,w,d}, contour, см) с новыми сторонами w × d (см) — та же математика, что у сервера
+// (`tools/floorplan/room_edits.py:_scaled`): контур масштабируется от центра охвата (sx = w/W, sy = d/D), площадь = w × d до сотых.
+// → {room: перестроенная копия, f: точка до → после, inv: после → до}
+function trRoomScale(room,w,d){
+  const b=room.bbox, sx=w/b.w, sy=d/b.d, cx=b.x+b.w/2, cy=b.y+b.d/2, r1=v=>Math.round(v*10)/10;
+  const f=p=>[r1(cx+(p[0]-cx)*sx), r1(cy+(p[1]-cy)*sy)], inv=p=>[cx+(p[0]-cx)/sx, cy+(p[1]-cy)/sy];
+  return {room:Object.assign({},room,{contour:(room.contour||[]).map(f), bbox:{x:r1(cx-w/2), y:r1(cy-d/2), w, d}, areaM2:trAreaWL(w/100,d/100), edited:{w,d}}), f, inv};
+}
+// комната, на ребре контура которой стоит точка `c` (ближайшее ребро в пределах `near` см, как у `trOpeningsOf`) — «чей» проём
+function tredOwner(rooms,c,near){ let best=null;
+  rooms.forEach(r=>{if(!r||!r.bbox)return; const P=tredPoly(r); for(let i=0;i<P.length;i++){const d=tredSegD(c,P[i],P[(i+1)%P.length]); if(d<=near&&(!best||d<best.d))best={d,id:r.id};}});
+  return best&&best.id; }
+// панель с черновыми размерами комнат `sizes` {id: {w,d}} (см): комнаты перестроены, проёмы своей комнаты едут тем же масштабом (как у сервера:
+// `room_edits.py` — «центр проёма своей комнаты переносится тем же масштабом»), соседи на месте. → {panel, inv: точка плана → как прочитано};
+// `inv` нужен «Окнам и дверям»: сервер держит проёмы на исходных стенах (`opening_edits.py`)
+function trDraftPanel(panel,sizes,near){
+  const rs=(panel&&panel.rooms)||[], mp={};
+  const rooms=rs.map(r=>{const s=r&&r.bbox&&sizes&&sizes[r.id]; if(!(s&&s.w>0&&s.d>0&&r.bbox.w>0&&r.bbox.d>0))return r; const t=trRoomScale(r,s.w,s.d); mp[r.id]=t; return t.room;});
+  if(!Object.keys(mp).length)return {panel, inv:c=>c};
+  const openings=((panel&&panel.openings)||[]).map(o=>{if(!o||!Array.isArray(o.c))return o; const id=tredOwner(rs,o.c,near), t=id!=null&&mp[id]; return t?Object.assign({},o,{c:t.f(o.c)}):o;});
+  const inv=c=>{const id=tredOwner(rooms,c,near), t=id!=null&&mp[id]; return t?t.inv(c).map(v=>Math.round(v*10)/10):c;};
+  return {panel:Object.assign({},panel,{rooms,openings}), inv};
+}
+// какие ДРУГИЕ комнаты накрывают внутренность комнаты `id` (точки сетки глубже `gap` см от стен обеих) — для рамки «наезжает на …»
+function trOverlap(rooms,id,gap){
+  const r=rooms.find(x=>x&&x.id===id); if(!r||!r.bbox)return []; const P=tredPoly(r), b=r.bbox, N=14, hit={};
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){const p=[b.x+(x+.5)*b.w/N, b.y+(y+.5)*b.d/N]; if(!tredIn(p,P)||tredPolyD(p,P)<gap)continue;
+    rooms.forEach(o=>{if(!o||o.id===id||!o.bbox)return; const Q=tredPoly(o); if(tredIn(p,Q)&&tredPolyD(p,Q)>=gap)hit[o.id]=(hit[o.id]||0)+1;});}
+  return Object.keys(hit).filter(k=>hit[k]>=2);
+}
+// новый нахлёст: накрывает теперь, а до правки не накрывал (у распознавания контуры и так местами наезжают — это не ошибка человека)
+const trOverlapNew=(before,after,id,gap)=>{const was=new Set(trOverlap(before,id,gap)); return trOverlap(after,id,gap).filter(k=>!was.has(k));};
 // TRED PURE END
 const TRED=tredLim(window);
 // ответ сервера → ключ в `TRE_TXT`: честная причина вместо «Не получилось сохранить» (`reader_etazhi`, `door_width`, 5xx с кодом)
@@ -2602,21 +2646,29 @@ function trEditOpen(id){
     `<span>×</span><input id="tr-ed-l" inputmode="decimal" aria-label="${T('Длина, м','Length, m')}" value="${trFmt(L1,2)}"></div>`+
     `<label for="tr-ed-a">${T('Площадь, м²','Area, m²')}</label><input id="tr-ed-a" inputmode="decimal" value="${trFmt(trAreaWL(W1,L1),2)}">`+
     `<p class="tr-ed-hint">${T('3D пересчитаем, когда нажмёте «Подтвердить планировку» над планом','We’ll rebuild the 3D when you press “Confirm the layout” above the plan')}</p>`+
+    `<p class="tr-ed-warn" role="status" hidden></p>`+
     `<p class="tr-ed-err" role="alert" hidden></p>`+
     `<div class="tr-ed-acts"><button type="button" class="btn ghost" data-tr-ed="cancel">${T('Отмена','Cancel')}</button>`+
     `<button type="button" class="btn cta" data-tr-ed="save">${T('Сохранить','Save')}</button></div></div>`;
   document.body.appendChild(bk);
-  const q=s=>bk.querySelector(s), N=q('#tr-ed-n'), Wi=q('#tr-ed-w'), Li=q('#tr-ed-l'), Ai=q('#tr-ed-a'), err=q('.tr-ed-err'), sv=q('[data-tr-ed=save]');
+  const q=s=>bk.querySelector(s), N=q('#tr-ed-n'), Wi=q('#tr-ed-w'), Li=q('#tr-ed-l'), Ai=q('#tr-ed-a'), err=q('.tr-ed-err'), wn=q('.tr-ed-warn'), sv=q('[data-tr-ed=save]');
   const chips=[...bk.querySelectorAll('.tr-ed-kinds .chip')];
   const say=c=>{err.hidden=!c; err.textContent=c?(TRE_TXT[c]||TRE_TXT._)[EN?1:0]:'';};
   // площадь ↔ размеры: ширина × длина до сотых (`trAreaWL`), как у сервера (`tools/floorplan/room_edits.py:_scaled`): что окошко
   // пообещало, то и будет в туре; ввод площади возвращает стороны в том же отношении (`trAreaToDims`)
+  // Р3: что вводят — сразу на плане за окном (комната перестраивается живьём, соседи стоят); нахлёст на соседей — предупреждением, не запретом
+  const lo=TRED.side_min_cm/100, hi=TRED.side_max_cm/100, okSide=v=>v>=lo&&v<=hi;
+  const prev=()=>{const w=trNum(Wi.value), l=trNum(Li.value);
+    if(okSide(w)&&okSide(l)){TRE_PREV.id=id; TRE_PREV.w=Math.round(w*100); TRE_PREV.d=Math.round(l*100);} else TRE_PREV.id='';
+    tcfReplan(); tcfPlanRedraw();
+    const hit=TRE_PREV.id?(TCF_OV[id]||[]):[], nm=k=>String((homeRooms().find(x=>x.id===k)||{}).title||trPlanName(k)||k);
+    wn.hidden=!hit.length; wn.textContent=hit.length?T('Наезжает на: ','Overlaps: ')+hit.map(nm).join(', ')+T('. Можно сохранить — соседние комнаты не двигаются','. You can still save — the neighbouring rooms don’t move'):'';};
   Ai.oninput=()=>{const a=trNum(Ai.value), w=trNum(Wi.value), l=trNum(Li.value); say(''); if(!(a>0&&w>0&&l>0))return;
-    const [nw,nl]=trAreaToDims(a,w,l); Wi.value=trFmt(nw,2); Li.value=trFmt(nl,2);};
-  Wi.oninput=Li.oninput=()=>{const w=trNum(Wi.value), l=trNum(Li.value); say(''); if(w>0&&l>0)Ai.value=trFmt(trAreaWL(w,l),2);};
+    const [nw,nl]=trAreaToDims(a,w,l); Wi.value=trFmt(nw,2); Li.value=trFmt(nl,2); prev();};
+  Wi.oninput=Li.oninput=()=>{const w=trNum(Wi.value), l=trNum(Li.value); say(''); if(w>0&&l>0)Ai.value=trFmt(trAreaWL(w,l),2); prev();};
   N.oninput=()=>{say(''); chips.forEach(c=>c.classList.toggle('on',c.textContent===N.value.trim()));};
   chips.forEach(c=>c.onclick=()=>{N.value=c.textContent; chips.forEach(x=>x.classList.toggle('on',x===c)); say('');});
-  const close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true);};
+  const close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true); if(TRE_PREV.id){TRE_PREV.id=''; tcfReplan(); tcfPlanRedraw();}};   // отмена — план как был
   const esc=e=>{if(e.key==='Escape'&&!sv.disabled){e.stopPropagation(); close();}};
   document.addEventListener('keydown',esc,true);
   bk.onclick=e=>{if(e.target===bk&&!sv.disabled)close();};
@@ -2625,8 +2677,7 @@ function trEditOpen(id){
   sv.onclick=async()=>{
     const name=N.value.trim(), w=trNum(Wi.value), l=trNum(Li.value);
     if(!name)return say('name');
-    const lo=TRED.side_min_cm/100, hi=TRED.side_max_cm/100;
-    if(!(w>=lo&&w<=hi&&l>=lo&&l<=hi))return say('dims');
+    if(!(okSide(w)&&okSide(l)))return say('dims');
     sv.disabled=true; sv.textContent=T('Сохраняю…','Saving…'); say('');
     const w_cm=Math.round(w*100), d_cm=Math.round(l*100), val=JSON.stringify([name,w_cm,d_cm]);
     if(val!==sent){sent=val; rid=trReqId();}                          // те же значения — тот же request_id (второй работы не будет), новые — новый
@@ -2636,8 +2687,8 @@ function trEditOpen(id){
     if(!r)return say('offline');
     const had=!!TCF.rooms[id];
     if(r.status===200&&j.unchanged){                                   // вернули как было (меньше 10 см и то же имя) — черновик снят
-      close(); delete TCF.rooms[id]; if(had&&TCF.ed)TCF.ed.drafts=Math.max(0,tcfCount()-1); tcfRedraw(); tcfRefresh(); return;}
-    if(r.status===200&&j.ok){close(); TCF.rooms[id]={name, w:w_cm, d:d_cm};
+      delete TCF.rooms[id]; TRE_PREV.id=''; close(); tcfReplan(); if(had&&TCF.ed)TCF.ed.drafts=Math.max(0,tcfCount()-1); tcfRedraw(); tcfRefresh(); return;}
+    if(r.status===200&&j.ok){TCF.rooms[id]={name, w:w_cm, d:d_cm}; TRE_PREV.id=''; close(); tcfReplan();   // план остаётся перестроенным, пока нет подтверждения
       if(!had)TCF.ed=Object.assign({drafts:0, roomsOk:[], openings:[], rooms:[]},TCF.ed||{},{drafts:tcfCount()+1});
       tcfRedraw(); tcfRefresh(); return;}
     if(r.status===202){close(); TRE.state='run'; TRE.err=''; trEditMine(true); trRedraw(); trialPoll(1500); return;}   // сервер без черновиков (старый)
@@ -2695,7 +2746,7 @@ const troC=op=>op.touched?troAt(op.edge,op.t).map(v=>Math.round(v*10)/10):op.c0;
 function troLayoutOps(){
   const PN=troPanels().map(p=>Object.assign({},p,{openings:Object.values(TRO.ops).filter(op=>op.panel===p.id&&!op.removed)
     .map(op=>({kind:op.kind, c:troC(op), widthCm:op.w, exterior:op.exterior, key:op.key, arc:op.arc}))}));   // arc — факт листа (T-51/2)
-  return trPlanLayout(PN).ops;
+  return trPlanLayout(PN,(D.trial||{}).panels).ops;   // та же рамка листа, что у схемы плана (`tcfReplan`)
 }
 const troTouched=()=>Object.values(TRO.ops).filter(op=>op.touched&&!(op.removed&&!op.src&&!op.draft));   // снятый черновик — тоже правка
 // подпись: тип · ширина · до ближнего угла (по ребру)
@@ -2829,12 +2880,13 @@ function troDel(){ const op=TRO.ops[TRO.sel]; if(!op)return; op.removed=true; op
 // request_id; 502 / обрыв связи — повтор того же куска (`tcfPost`), на кнопке «Сохраняю…». Проём вернули как было — сервер снимает черновик
 async function troSave(){
   const ops=troTouched(); if(!ops.length||TRO.busy)return;
+  tcfPanels();   // обновить `tcfUnmap`: черновые размеры комнат → исходные координаты
   TRO.busy=true; TRO.err=''; flatPlan();
   let queued=false, err='';
   try{
     const by={}; ops.forEach(op=>(by[op.panel]=by[op.panel]||[]).push(op));
     outer: for(const panel of Object.keys(by))for(let i=0;i<by[panel].length;i+=TRO_CHUNK){
-      const part=by[panel].slice(i,i+TRO_CHUNK).map(op=>({key:op.key, kind:op.kind==='window'?'window':'door', c:troC(op),
+      const part=by[panel].slice(i,i+TRO_CHUNK).map(op=>({key:op.key, kind:op.kind==='window'?'window':'door', c:tcfUnmap(panel,troC(op)),   // сервер держит проёмы на исходных стенах (Р3)
         w_cm:Math.max(TRO_MIN,Math.min(TRO_MAX,Math.round(op.w))), removed:!!op.removed}));
       const {r,j}=await tcfPost('opening-edit',{k:trKey(), request_id:trReqId(), panel, ops:part, draft:true});
       if(!r){err='offline'; break outer;}
@@ -2928,7 +2980,7 @@ async function tcfGet(path,once){
 }
 // проёмы панелей с черновиками агента: изменённый — новыми значениями, снятый — не рисуем, свой новый (`u…`) — добавлен.
 // Ключ каждого проёма — явный (у сборки без ключа — `s<номер>`): снятый не сдвигает номера соседей
-function tcfPanels(){
+function tcfPanelsOpen(){
   const PN=(D.trial||{}).panels||[], ops=(TCF.ed&&TCF.ed.openings)||[];
   if(!ops.length)return PN;
   return PN.map(p=>{
@@ -2942,13 +2994,35 @@ function tcfPanels(){
     return Object.assign({},p,{openings:out});
   });
 }
+// Р3. ПЛАН С ЧЕРНОВИКАМИ ПРАВОК КОМНАТ: комнаты перестроены по сохранённым черновым размерам (`TCF.rooms`) и по тому, что человек вводит в окне
+// сейчас (`TRE_PREV` — живой предпросмотр); проёмы своей комнаты едут с ней, соседи стоят (`trDraftPanel`). Проёмы режима «Окна и двери» стоят
+// на этой раскладке, а на сервер уходят в исходных координатах (`tcfUnmap`)
+const TRE_PREV={id:'', w:0, d:0};
+let TCF_INV={}, TCF_OV={};
+function tcfSizes(){ const o={}; Object.keys(TCF.rooms).forEach(id=>{const d=TCF.rooms[id]; if(d&&d.w>0&&d.d>0)o[id]={w:d.w, d:d.d};});
+  if(TRE_PREV.id&&TRE_PREV.w>0&&TRE_PREV.d>0)o[TRE_PREV.id]={w:TRE_PREV.w, d:TRE_PREV.d}; return o; }
+function tcfPanels(){
+  const sizes=tcfSizes(), PN=tcfPanelsOpen(); TCF_INV={};
+  if(!Object.keys(sizes).length)return PN;
+  return PN.map(p=>{if(!p||!p.id)return p; const t=trDraftPanel(p,sizes,TR_WALL_NEAR); TCF_INV[p.id]=t.inv; return t.panel;});
+}
+const tcfUnmap=(panelId,c)=>(TCF_INV[panelId]||(x=>x))(c);
+// схема плана заново из панелей с черновиками; рамка листа (x0, y0) — как у прочитанного плана, чтобы чертёж агента рядом не уехал
+function tcfReplan(){
+  if(!(D.plan&&D.plan.trTf))return;
+  try{ const PN=tcfPanels(), L=trPlanLayout(PN,(D.trial||{}).panels); D.plan=Object.assign({},D.plan,{rooms:L.rooms, labels:L.labels, trOpenings:L.ops, trTf:L.tf});
+    TCF_OV={}; const sizes=tcfSizes(), src=(D.trial||{}).panels||[];
+    PN.forEach((p,i)=>{const p0=src[i]; if(!p||!p0||p===p0)return; Object.keys(sizes).forEach(id=>{
+      const k=trOverlapNew(p0.rooms||[],p.rooms||[],id,12); if(k.length)TCF_OV[id]=k;});});
+  }catch(e){}
+}
 // черновики с сервера → комнаты (имя и размеры по id страницы) и проёмы плана
 function tcfApply(ed){
   if(!ed||!ed.ok)return;
   const had=!!(TCF.ed&&(TCF.ed.openings||[]).length);
   TCF.ed=ed; TCF.rooms={};
   (ed.rooms||[]).forEach(r=>{if(r&&r.room)TCF.rooms[r.room]={name:tcfDraftName(r.name,trPlanName(r.room)), w:+r.w_cm||0, d:+r.d_cm||0};});
-  if((had||(ed.openings||[]).length)&&D.plan&&D.plan.trTf){try{D.plan.trOpenings=trPlanLayout(tcfPanels()).ops;}catch(e){}}
+  tcfReplan();   // и проёмы, и контуры правленых комнат (Р3)
 }
 const tcfPlanRedraw=()=>{try{if(curScreen()==='plan')flatPlan();}catch(e){}};
 async function tcfRefresh(){ const ed=await tcfGet('edits'); if(ed){tcfApply(ed); tcfPlanRedraw();} }
@@ -3909,6 +3983,10 @@ function flatPlan(){
       stroke:'#3B76A2','stroke-width':0.05},g);
     if(pts&&roomApprox(r.id))el('polygon',{points:pts,fill:'none',stroke:'#C7652B','stroke-width':0.04,'stroke-dasharray':'0.18 0.12','data-approx':'1'},g);
     else if(roomApprox(r.id))el('rect',{x:r.x+PART,y:r.y+PART,width:r.w-PART*2,height:r.d-PART*2,fill:'none',stroke:'#C7652B','stroke-width':0.04,'stroke-dasharray':'0.18 0.12','data-approx':'1'},g);   // проба: прямоугольник вместо контура — пунктиром
+    // Р3: правленая комната наехала на соседей — рамка и строка «наезжает на …» (не запрет: человек видит и решает)
+    const OVK=TRIAL()&&TCF_OV[r.id]&&!r.outdoor?TCF_OV[r.id]:null;
+    if(OVK){const bx=pts?'polygon':'rect', at=pts?{points:pts}:{x:r.x,y:r.y,width:r.w,height:r.d};
+      el(bx,Object.assign(at,{fill:'none',stroke:'#C7652B','stroke-width':0.06,'stroke-dasharray':'0.22 0.12','data-tr-overlap':OVK.join(',')}),g);}
     const TL=TRIAL()?tcfLabel(r.id,room.title||r.id,room.areaM2):{title:room.title||r.id, a:room.areaM2};   // проба: черновик агента — его имя и площадь
     const name=(roomApprox(r.id)||roomConsent(r.id)?'≈ ':'')+TL.title;
     let cx=r.x+r.w/2, cy=r.y+r.d/2;
@@ -3937,6 +4015,7 @@ function flatPlan(){
     const TCL=TRIAL()&&br&&trEditable()?tcfPlanLine(br.id):null;
     if(TCL)L.splice(f?1:2,0,TCL);
     else if(TRIAL()&&br&&trEditable()&&trEdited(br.id))L.splice(f?1:2,0,{t:TRE_PAD+(TR_EN()?'adjusted':'скорректировано'),k:0.75,a:{fill:'#2F7D4F','font-weight':'600','data-tr-ic':'ok'}});
+    if(OVK&&br)L.splice(f?1:2,0,{t:(TR_EN()?'overlaps ':'наезжает на ')+OVK.map(k=>String((map[k]||{}).title||k)).join(', '),k:0.7,a:{fill:'#A1452B','font-weight':'600','data-tr-ovl':br.id}});
     if(TRLB){const z=trFitLabel(TRLB[r.id],L,r); if(z){fs=z.fs; cx=z.cx; cy=z.cy; L.length=z.n;}}   // проба: подпись целиком в стенах
     const LH=fs*1.2; let y=cy-LH*(L.length-1)/2+fs*0.35;
     L.forEach(l=>{el('text',Object.assign({x:cx,y,'text-anchor':'middle','font-size':fs*l.k},l.a),g).textContent=l.t;

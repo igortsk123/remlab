@@ -13,7 +13,8 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 
 // от таблицы текстов до `TRE_KEY`: TRE_TXT, блок TRED PURE, TRED, trErrKey и тексты Р1
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
-const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims"];
+const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
+  "trDraftPanel", "trOverlap", "trOverlapNew"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -104,6 +105,85 @@ describe("Р2 · площадь = ширина × длина до сотых", (
     expect(html).toContain("value=\"${trFmt(trAreaWL(W1,L1),2)}\"");
     expect(html).toContain("Ai.value=trFmt(trAreaWL(w,l),2)");
     expect(html).toContain("a:d.w>0&&d.d>0?trAreaWL(d.w/100,d.d/100):a0");
+  });
+});
+
+type Pt = [number, number];
+type RoomT = { id: string; bbox: { x: number; y: number; w: number; d: number }; contour: Pt[]; areaM2: number };
+const living = PANEL.rooms[1]!;
+const near = (a: Pt, b: Pt, e = 0.2) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= e;
+
+describe("Р3 · комната перестраивается на плане сразу", () => {
+  it("trRoomScale = математика сервера room_edits._scaled: от центра охвата, контур и охват до 0,1 см, площадь Ш × Д", () => {
+    const t = L.trRoomScale(living, 380, 552);
+    const r = t.room as RoomT;
+    expect(r.bbox).toEqual({ x: 134, y: 125, w: 380, d: 552 });   // центр охвата 324 × 401 остаётся
+    expect(r.contour[0]).toEqual([134, 125]);
+    expect(r.contour[2]).toEqual([514, 677]);
+    expect(r.areaM2).toBe(20.98);
+    expect(t.inv(t.f([200, 300] as Pt)).map((v: number) => Math.round(v))).toEqual([200, 300]);
+    expect(living.bbox).toEqual({ x: 11, y: 244, w: 626, d: 314 });   // исходная комната не тронута
+  });
+  it("trDraftPanel: проём своей комнаты едет с ней, соседи и чужие проёмы стоят; inv возвращает исходные координаты", () => {
+    const t = L.trDraftPanel(PANEL, { living: { w: 380, d: 552 } }, 45);
+    const rooms = t.panel.rooms as RoomT[];
+    expect(rooms[0]).toBe(PANEL.rooms[0]);          // «Комната 1» — тот же объект, не копия
+    expect(rooms[2]).toBe(PANEL.rooms[2]);
+    const win = t.panel.openings[1];                // окно на правой стене «Комнаты 2» (637, 394)
+    expect(win.c[0]).toBeCloseTo(514, 0);
+    expect(near(t.inv(win.c) as Pt, [637, 394], 0.3)).toBe(true);
+    const P = rooms[1]!.contour;
+    const dist = Math.min(...P.map((a, i) => { const b = P[(i + 1) % P.length]!, dx = b[0] - a[0], dy = b[1] - a[1], q = dx * dx + dy * dy, tt = Math.max(0, Math.min(1, ((win.c[0] - a[0]) * dx + (win.c[1] - a[1]) * dy) / q)); return Math.hypot(win.c[0] - a[0] - tt * dx, win.c[1] - a[1] - tt * dy); }));
+    expect(dist).toBeLessThan(1.5);                 // проём остался на стене перестроенной комнаты
+    expect(t.panel.openings[0].c).toEqual([637, 105.5]);   // окно «Комнаты 1» не двигалось
+    expect(t.panel.openings[3].c).toEqual([124.5, 860]);   // дверь кухни — тоже
+    expect(L.trDraftPanel(PANEL, {}, 45).panel).toBe(PANEL);   // нет правок — та же панель
+  });
+  it("нахлёст: «Комната 2» 3,8 × 5,52 наезжает на «Комнату 1» и «Кухню», не на «Санузел»; до правки нахлёста нет; уменьшение — тоже нет", () => {
+    const after = (L.trDraftPanel(PANEL, { living: { w: 380, d: 552 } }, 45).panel.rooms) as RoomT[];
+    expect(L.trOverlapNew(PANEL.rooms, after, "living", 12).sort()).toEqual(["kitchen-1", "other-1"]);
+    expect(L.trOverlap(PANEL.rooms, "living", 12)).toEqual([]);
+    const small = (L.trDraftPanel(PANEL, { living: { w: 500, d: 250 } }, 45).panel.rooms) as RoomT[];
+    expect(L.trOverlapNew(PANEL.rooms, small, "living", 12)).toEqual([]);
+  });
+  it("Санузел внутри охвата Кухни — не нахлёст (контур Г-образный), настоящий пакет", () => {
+    expect(L.trOverlap(PANEL.rooms, "kitchen-1", 12)).toEqual([]);
+    expect(L.trOverlap(PANEL.rooms, "bathroom-1", 12)).toEqual([]);
+  });
+  // страница: те же функции в настоящем коде (`tcfSizes`/`tcfPanels`/`tcfReplan`), заглушки — D, TCF, trPlanLayout
+  const pageSrc = cut("const TRE_PREV=", "// черновики с сервера");
+  function world(rooms: Record<string, { name?: string; w: number; d: number }>, prev?: { id: string; w: number; d: number }) {
+    const calls: unknown[][] = [];
+    const D: Record<string, any> = { trial: { panels: [PANEL] }, plan: { trTf: [], rooms: [] } };
+    const TCF = { rooms, ed: { openings: [] } };
+    const body = `${head}\n${pageSrc}\nif(preview)Object.assign(TRE_PREV,preview);return {tcfSizes,tcfPanels,tcfReplan,tcfUnmap,TRE_PREV,get TCF_OV(){return TCF_OV;}};`;
+    const f = new Function("window", "D", "TCF", "TR_WALL_NEAR", "trPlanLayout", "tcfPanelsOpen", "preview", body)(
+      {}, D, TCF, 45, (pn: unknown, base: unknown) => { calls.push([pn, base]); return { rooms: ["R"], labels: [], ops: [], tf: ["T"] }; }, () => D.trial.panels, prev) as Record<string, any>;
+    return { f, D, calls };
+  }
+  it("tcfPanels/tcfReplan: черновик размеров → панель перестроена, схема плана собрана заново от рамки «как прочитано», неизменная — та же", () => {
+    const w = world({ living: { name: "x", w: 380, d: 552 } });
+    const PN = w.f.tcfPanels() as { rooms: RoomT[] }[];
+    expect(PN[0]!.rooms[1]!.bbox).toEqual({ x: 134, y: 125, w: 380, d: 552 });
+    w.f.tcfReplan();
+    expect(w.calls.length).toBe(1);
+    expect(w.calls[0]![1]).toBe(w.D.trial.panels);        // BASE = панели как прочитано (рамка листа не уезжает)
+    expect(w.D.plan.rooms).toEqual(["R"]);
+    expect(w.f.TCF_OV).toEqual({ living: expect.arrayContaining(["kitchen-1", "other-1"]) });
+    const none = world({});
+    expect(none.f.tcfPanels()).toBe(none.D.trial.panels);
+  });
+  it("живой предпросмотр (TRE_PREV) перекрывает черновик; имя без размеров (w=0) комнату не перестраивает", () => {
+    const w = world({ living: { name: "x", w: 0, d: 0 } }, { id: "kitchen-1", w: 700, d: 302 });
+    expect(w.f.tcfSizes()).toEqual({ "kitchen-1": { w: 700, d: 302 } });
+  });
+  it("страница: сохранение черновика и «Отмена» перестраивают план; окно показывает «Наезжает на»; плана-«рамка»", () => {
+    expect(html).toContain("const prev=()=>{");
+    expect(html).toContain("tcfReplan(); tcfPlanRedraw();");
+    expect(html).toContain("TCF.rooms[id]={name, w:w_cm, d:d_cm}; TRE_PREV.id=''; close(); tcfReplan();");
+    expect(html).toContain("data-tr-overlap");
+    expect(html).toContain("tcfUnmap(panel,troC(op))");
+    expect(html).toContain("function trPlanLayout(PN,BASE)");
   });
 });
 
