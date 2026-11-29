@@ -6,6 +6,8 @@
 Этажей (уроки 1105, 1120, 1123). labels6-try = то же задание labels5 слово в слово (`PROMPT_LABELS5`, тот же вид ответа JSON) + запреты на
 выдумку из задания A8 (`proba-perer/ZADANIE-A8.md`): главное правило (только видимое, не уверен — не угадывай), площадь ровно как на листе
 (не считать, не округлять), нечитаемая цифра — «?», названия не переводить, нет на листе — пусто.
+T-try-ne-plan (ответ советника 97): версия задания `labels7-try` = PROVERKA_PLANA («план ли это», ключи plan/kind/what) + ZAPRETY_A8 + PROMPT_LABELS5 + FORMAT_PLANA;
+имена файлов и шага трейса прежние (`FAIL = 'labels6-try'`), чтобы try_etazhi/try_trace/тесты /try не менялись.
 Платно (Gemini flash через шлюз, ≈ $0,003 за лист; ключ берёт `llm_gateway`, сам ключ здесь не читается). Потолок `--cap` на весь запуск;
 уже лежащий ответ не перезапрашивается.
 
@@ -23,7 +25,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSIYA = 'labels6-try'
+VERSIYA = 'labels7-try'                                              # версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`); T-try-ne-plan: + проверка «план ли это»
+FAIL = 'labels6-try'                                                 # имя ФАЙЛОВ (labels6-try.json, raw-T-…, ledger-…) и шага трейса (promptId) — прежнее, потребители не трогаются
 MODEL = 'google/gemini-3.8-flash'                                    # как у labels5
 PRICE_IN, PRICE_OUT = 0.75e-6, 3.75e-6
 MAX_TOK = 16000
@@ -63,7 +66,29 @@ ZAPRETY_A8 = (
     "('Кухня' stays 'Кухня', 'с/у' stays 'с/у'). "
     "NOT ON THE SHEET - EMPTY: a name, area, dimension or total that is not printed on the sheet is null; never fill it in. ")
 
-PROMPT = ZAPRETY_A8 + PROMPT_LABELS5
+# T-try-ne-plan (ответ советника 97 ❓2, текст ДОСЛОВНО): сперва «план ли это» (до слов «This is a real-estate floor plan sheet»), в конце — три ключа в формат ответа
+PROVERKA_PLANA = (
+    "STEP 0 - IS THIS AN APARTMENT FLOOR PLAN? Look at the whole image before reading anything. "
+    "It IS a floor plan (plan = \"yes\") if it shows the layout of an apartment or a house from above: walls drawn as lines or filled bands "
+    "that enclose rooms. All of these ARE floor plans: a scan or a clean digital drawing; a phone photo of a paper plan, even tilted, shadowed, "
+    "pale, blurred or small in the frame; a screenshot of a listing, website or messenger that contains a floor plan anywhere in it; a plan with "
+    "no text at all (walls only - no names, no numbers); a plan with drawn furniture; a 3D top-down render of an apartment; a technical inventory "
+    "sheet with stamps, tables or text around the plan; a hand-drawn sketch of rooms; a plan of a building floor or section where one apartment "
+    "is highlighted or outlined. "
+    "It is NOT a floor plan (plan = \"no\") only if you clearly see one of these and no apartment layout anywhere in the image: a screenshot of "
+    "an app or a web page without a floor plan (text, buttons, icons, lists); a photo of a room, interior, furniture, kitchen or building; a text "
+    "document, form, contract, table or receipt; a map; a site plan of a residential complex (buildings, roads, yards seen from above); a plan "
+    "of a whole building floor with many apartments and none of them highlighted; a picture of anything else. "
+    "If you are not sure, answer plan = \"unsure\", never \"no\": a wrong \"no\" turns a real customer away, a wrong \"yes\" costs nothing. "
+    "If plan is \"no\": do NOT read anything, answer only {\"plan\": \"no\", \"kind\": ..., \"what\": ..., \"rooms\": [], \"dims\": [], "
+    "\"totals\": []} and stop. If plan is \"yes\" or \"unsure\": do the whole task below exactly as written. ")
+
+FORMAT_PLANA = (
+    " ANSWER FORMAT ADDITION: the JSON starts with three more keys before \"rooms\": \"plan\": \"yes\" | \"no\" | \"unsure\"; "
+    "\"kind\": one of floor_plan, photo_of_floor_plan, screenshot_with_floor_plan, render_3d, screenshot, room_photo, document, map, "
+    "site_plan, building_floor, other; \"what\": what the image shows, at most 8 words, in Russian.")
+
+PROMPT = PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + FORMAT_PLANA
 
 
 def utc_iso() -> str:
@@ -120,7 +145,7 @@ def read_one(sid, plans, out, chat=None) -> dict:
     os.makedirs(d, exist_ok=True)
     params = {'temperature': 0, 'max_tokens': MAX_TOK, 'reasoning_effort': 'low'}
     # шаг трейсинга /try (владелец TG 2011): поля generation_steps, картинка — путём и sha256 (base64 в лог не идёт)
-    shag = {'stepName': 'try_labels6', 'kind': 'vision', 'provider': 'vercel-gateway', 'model': MODEL, 'promptId': 'labels6-try', 'promptVersion': VERSIYA,
+    shag = {'stepName': 'try_labels6', 'kind': 'vision', 'provider': 'vercel-gateway', 'model': MODEL, 'promptId': FAIL, 'promptVersion': VERSIYA,
             'promptText': PROMPT, 'params': params,
             'inputText': json.dumps({'list': sid, 'kartinka': str(img), 'sha256': hashlib.sha256(data).hexdigest(), 'bajt': len(data)}, ensure_ascii=False),
             'startedAt': utc_iso()}
@@ -136,20 +161,20 @@ def read_one(sid, plans, out, chat=None) -> dict:
     usage = resp.get('usage') or {}
     usd = float(usage.get('cost') or usage.get('total_cost') or 0.0)
     raw = ch['message']['content'] or ''
-    open(os.path.join(d, 'raw-T-%s.txt' % VERSIYA), 'w', encoding='utf-8').write(raw)
+    open(os.path.join(d, 'raw-T-%s.txt' % FAIL), 'w', encoding='utf-8').write(raw)
     j = parse(raw)
     open(tr, 'a', encoding='utf-8').write(json.dumps({**shag, 'outputText': raw, 'status': 'ok' if j is not None else 'error',
                                                       'errorKind': None if j is not None else 'json', 'errorMessage': None,
                                                       'latencyMs': int((time.time() - t0) * 1000), 'costUsd': usd,
                                                       'finishedAt': utc_iso()}, ensure_ascii=False) + '\n')
     if j is not None:
-        tmp = os.path.join(d, '.%s.json.tmp' % VERSIYA)
+        tmp = os.path.join(d, '.%s.json.tmp' % FAIL)
         json.dump(j, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-        os.replace(tmp, os.path.join(d, '%s.json' % VERSIYA))
+        os.replace(tmp, os.path.join(d, '%s.json' % FAIL))
     rec = {'id': sid, 'versiya': VERSIYA, 'finish': ch.get('finish_reason'), 'sec': round(time.time() - t0, 1), 'usd': usd, 'json_ok': j is not None,
            'at': time.strftime('%H:%M:%S')}
     open(os.path.join(d, 'calls.jsonl'), 'a', encoding='utf-8').write(json.dumps(rec, ensure_ascii=False) + '\n')
-    open(os.path.join(out, 'ledger-%s.jsonl' % VERSIYA), 'a', encoding='utf-8').write(json.dumps(rec, ensure_ascii=False) + '\n')
+    open(os.path.join(out, 'ledger-%s.jsonl' % FAIL), 'a', encoding='utf-8').write(json.dumps(rec, ensure_ascii=False) + '\n')
     return rec
 
 
@@ -165,7 +190,7 @@ def main(argv=None, chat=None) -> int:
     run_usd = 0.0
     worst = 3000 * PRICE_IN + MAX_TOK * PRICE_OUT                       # худший случай одного вызова
     for sid in a.ids:
-        if os.path.exists(os.path.join(a.out, sid, '%s.json' % VERSIYA)):
+        if os.path.exists(os.path.join(a.out, sid, '%s.json' % FAIL)):
             print(sid, 'уже есть — пропуск')
             continue
         if not sheet_path(a.plans, sid):

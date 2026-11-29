@@ -9,7 +9,7 @@ export const trialStatus = z.enum(["queued", "running", "done", "failed", "cance
 export const trialStage = z.enum(["queued", "raster", "labels", "walls", "repair", "export", "done"]);
 /** Коды ошибок, которые видит страница (закрытый список; подробности — только в `error_detail` базы). */
 export const trialErrorCode = z.enum([
-  "pdf_unreadable", "unsupported", "too_large", "no_plan", "budget", "vlm_error", "pipeline_error", "timeout",
+  "pdf_unreadable", "unsupported", "too_large", "no_plan", "not_plan", "budget", "vlm_error", "pipeline_error", "timeout",
   "lease_lost", "stale", "internal",
 ]);
 /** Коды, которые может прислать воркер: публичные + «вернуть задание, DEV занят» (попытку не тратит). */
@@ -520,6 +520,8 @@ export const trialKomnatyDoc = z.object({
   sajt: trialKomnatySajt.nullable().optional(),
   /** Сверка с листом (OCR, только подсветка) ещё идёт в фоне — мягкая пометка над таблицей (`komnaty_rules.json:sverka_tekst`); null/нет — готово или не нужна. */
   sverka: z.string().max(300).nullable().optional(),
+  /** T-try-ne-plan: «не план» (код листа И читатель) — вместо таблицы экран отказа; слова — `lib/trial/i18n.ts`, здесь только путь решения (для журнала). */
+  refusal: z.object({ put: z.string().max(40) }).nullable().optional(),
 });
 export type TrialKomnatyDoc = z.infer<typeof trialKomnatyDoc>;
 export const TRIAL_KOMNATY_MAX_BYTES = 256 * 1024;

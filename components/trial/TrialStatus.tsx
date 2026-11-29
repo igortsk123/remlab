@@ -8,6 +8,7 @@
 import Link from "next/link";
 import { AreasAsk } from "@/components/trial/AreasAsk";
 import { KomnatyTable } from "@/components/trial/KomnatyTable";
+import { NotPlanCard } from "@/components/trial/NotPlanCard";
 import { TrialResult } from "@/components/trial/TrialResult";
 import { useElapsed, useFileName, useTrialJob } from "@/components/trial/useTrialJob";
 import { WaitCard, type WaitStep } from "@/components/trial/WaitCard";
@@ -77,7 +78,10 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   const k = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("k");
   // С1 (план try-skvoznoy-02): Э2 — таблица комнат ждёт «Далее» загрузившего (таблицу сервер отдаёт только с его ключом); Э3 — «Строим план»
   const km = job.komnaty;
-  if (km?.state === "wait" && km.doc && k) return <KomnatyTable id={id} k={k} lang={lang} doc={km.doc} onDone={retry} />;
+  if (km?.state === "wait" && km.doc && k) {
+    // T-try-ne-plan: «не план» (код листа И читатель) — вместо таблицы экран отказа с выбором (текст владельца TG 2253)
+    return km.doc.refusal ? <NotPlanCard id={id} k={k} lang={lang} onDone={retry} /> : <KomnatyTable id={id} k={k} lang={lang} doc={km.doc} onDone={retry} />;
+  }
   const question = job.ask && k && askOpen(job, k) ? <AreasAsk id={id} k={k} lang={lang} ask={job.ask} onDone={retry} /> : null;
   const note = km?.state === "wait" ? t.komnaty.waitingNote : km?.state === "go" ? t.komnaty.buildingNote : waitingNote(job, lang);
   return (

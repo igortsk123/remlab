@@ -308,6 +308,9 @@ def sverka_doc(tab: dict, R: dict | None = None) -> dict:
     R = R or KT.rules()
     doc = KT.ekran(tab, R)
     doc['sverka'] = (R.get('sverka_tekst') or None) if tab and tab.get('sverka') == 'idet' else None
+    np_ = (tab or {}).get('ne_plan') or {}
+    if np_.get('otkaz'):                                        # T-try-ne-plan: экран отказа вместо таблицы («Загрузить другой» / «Всё равно попробовать» = то же «Далее»)
+        doc['refusal'] = {'put': str(np_.get('put') or '')}
     return doc
 
 
@@ -355,6 +358,7 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
     tab = KT.build(vhod['src'], lines, person_text=vhod.get('person_text') or '', listing_text=vhod.get('listing_text') or '',
                    chitatel=vhod.get('chitatel'),
                    person_parsed=vhod.get('pp'), edits=None)
+    tab.update(vhod.get('npl') or {})                           # T-try-ne-plan: решение «не план» не теряется при пересборке (экран отказа остаётся)
     tab['sverka'] = 'gotovo' if lines is not None else 'sboj'
     doc = sverka_doc(tab)
     try:
@@ -459,7 +463,49 @@ def _komnaty_razbor(ctx, l6: dict | None, chat=None) -> dict | None:
     return {**res['otvet'], 'model': res['model'], 'versiya': res['versiya']}
 
 
-def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', ocr_lines=None) -> dict | None:
+NE_PLAN_ZHURNAL ='ne-plan-zhurnal.json'                       # T-try-ne-plan: решение «не план» по заданию — для мерки и разбора (перезаписывается по фазам)
+
+
+def _kod_lista(ctx) -> dict | None:
+    """Голос КОДА (ступень 0 «похоже, не план» + «фото» ред.5, `etazhi/ne_plan.py`) по картинке листа; листа нет — None."""
+    import cv2
+    p = str(getattr(ctx, 'sheet', '') or '')
+    bgr = cv2.imread(p, cv2.IMREAD_COLOR) if p and os.path.exists(p) else None
+    if bgr is None:
+        return None
+    et = str(HERE / 'etazhi')
+    if et not in sys.path:
+        sys.path.append(et)                                      # append: рядом лежат одноимённые чужим модули — не затенять
+    import ne_plan as NP
+    return NP.kod_govorit(bgr)
+
+
+def ne_plan_step(ctx, l6: dict | None, kod=None) -> dict:
+    """Два голоса «это не план»: читатель `labels7-try` (plan/kind/what) + код листа → {'chitatel_plan', 'ne_plan': {'otkaz', 'put', 'kod', 'zhurnal'}}.
+    Ничего не бросает: сбой кода листа — голос молчит (отказа без двух голосов не бывает), сбой читателя — отказа нет. Решение — в `<задание>/ne-plan-zhurnal.json`."""
+    et = str(HERE / 'etazhi')
+    if et not in sys.path:
+        sys.path.append(et)
+    import ne_plan as NP
+    R = NP.rules()
+    chit = NP.chitatel_plan(l6, R)
+    k = None
+    if l6 is not None:
+        try:
+            k = (kod or _kod_lista)(ctx)
+        except Exception as e:  # noqa: BLE001 — код листа не роняет чтение
+            log(f'ne_plan: код листа — {type(e).__name__}: {e}')
+    res = NP.reshenie(k, chit, l6, R)
+    out = {'chitatel_plan': {x: chit[x] for x in ('plan', 'plan_raw', 'kind', 'what')},
+           'ne_plan': {'otkaz': res['otkaz'], 'put': res['put'], 'kod': k, 'zhurnal': res['zhurnal']}}
+    try:
+        _atomic(Path(ctx.wd) / NE_PLAN_ZHURNAL, json.dumps(out, ensure_ascii=False))
+    except OSError as e:
+        log(f'ne_plan: журнал не записан — {e}')
+    return out
+
+
+def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', ocr_lines=None, kod=None) -> dict | None:
     """Подписи листа читателем `labels6-try` (не ответил — таблица по labels5 с пометкой `chitatel`) + OCR листа с поворотами (только подсветка,
     TG 1997) + слова человека (код, затем модель по тексту — `razbor`, ответ 88 ❓1) + журнал правок руками `<задание>/komnaty-pravki.json`
     (экран Э2, «Далее» — план try-skvoznoy-02) → `<задание>/komnaty.json`. Лист и подписи не правит. Объявление по ссылке Этажей — из наших
@@ -472,6 +518,13 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
         t0 = time.time()
         l6 = (labels6 or _komnaty_labels6)(ctx)
         src, chit = (l6, 'labels6-try') if l6 is not None else (l5, 'labels5')
+        try:                                                     # T-try-ne-plan: «план ли это» — читатель + код; сбой не роняет таблицу
+            npl = ne_plan_step(ctx, l6, kod)
+        except Exception as e:  # noqa: BLE001
+            log(f'ne_plan: {type(e).__name__}: {e}')
+            npl = {}
+        if (npl.get('chitatel_plan') or {}).get('plan') == 'no':   # читатель сказал «нет»: что он вписал в rooms/dims/totals — не брать (ответ 97 ❓2)
+            src = {**src, 'rooms': [], 'dims': [], 'totals': []}
         on = bool(KT.rules().get('proverka_ocr'))
         get = ocr_lines or _komnaty_ocr
         lines = get(ctx, ocr == 'zhdat') if on else None
@@ -485,11 +538,12 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
         edits = json.loads(pr.read_text(encoding='utf-8')) if pr.exists() else None
         tab = KT.build(src, lines, person_text=slova_cheloveka(ctx), listing_text=getattr(ctx, 'sajt_text', '') or '', chitatel=chit,
                        person_parsed=pp, edits=edits)
+        tab.update(npl)                                          # T-try-ne-plan: chitatel_plan (plan/kind/what) и ne_plan (отказ, путь, журнал расхождений) — в komnaty.json
         if sverka:
             tab['sverka'] = sverka
         if ocr == 'fon':                                         # вход фоновой сверки (та же сборка, только со строками OCR) — пишет run_job ПОСЛЕ экрана
             ctx.vhod = {'src': src, 'chitatel': chit, 'pp': pp, 'person_text': slova_cheloveka(ctx),
-                       'listing_text': getattr(ctx, 'sajt_text', '') or '', 'sverka': sverka or 'gotovo'}
+                       'listing_text': getattr(ctx, 'sajt_text', '') or '', 'sverka': sverka or 'gotovo', 'npl': npl}   # npl — чтобы сверка не затёрла экран отказа
         _atomic(Path(ctx.wd) / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
         ctx.t['komnaty'] = round(time.time() - t0, 1)
         return tab
@@ -745,7 +799,7 @@ def collect(ctx: Ctx) -> dict:
         ish = str(g.get('исход') or '')
         verdict = 'отказ' if ish.startswith('отказ') else ('проверено' if ish.startswith('готово') else '?')
     if not any(lv.get('rooms') for lv in plan.get('levels') or []):
-        raise EtazhiError('no_plan', False, f'etazhi: в ответе нет комнат ({str(g.get("исход") or "")[:120]})')
+        raise EtazhiError('not_plan', False, f'etazhi: в ответе нет комнат ({str(g.get("исход") or "")[:120]})')   # пустой итог Opus = тот же отказ (T-try-ne-plan, страховка)
     ov = {}
     try:
         ov = json.loads((d / 'overlay.json').read_text(encoding='utf-8'))
@@ -917,12 +971,24 @@ def run_job(a, chain=None) -> int:
                 return box.get('l6')
             tab = chain.get('komnaty', komnaty_step)(ctx, l5, l6, ocr=mode)
             spent(labels5_usd(ctx) + labels6_usd(ctx))
+        np_ = (tab.get('ne_plan') if isinstance(tab, dict) else None) or {}
+        if np_.get('otkaz'):                                # T-try-ne-plan: два голоса — «не план». Машина рендера и Opus до слова человека не нужны
+            log(f'не план: отказ ({np_.get("put")}) — {"; ".join(np_.get("zhurnal") or [])}')
+            if phase == 'all':
+                raise EtazhiError('not_plan', False, f'etazhi: не план ({np_.get("put")}): {(np_.get("kod") or {}).get("why", "")[:120]}')
+            if phase == 'build':                            # человек нажал «Всё равно попробовать» — один раз на задание, дальше обычный путь; в журнал
+                try:
+                    j = json.loads((W / NE_PLAN_ZHURNAL).read_text(encoding='utf-8'))
+                    _atomic(W / NE_PLAN_ZHURNAL, json.dumps({**j, 'poprobyval': True, 'itog': 'не план, попробовал'}, ensure_ascii=False))
+                except (OSError, ValueError):
+                    pass
+                log('не план, попробовал: человек выбрал «Всё равно попробовать» — читаем как обычно')
         if phase == 'komnaty':                              # С1: экран Э2 и ЖДЁМ «Далее» человека — агент не зовётся (TG 1961)
-            _atomic(W / EKRAN_FILE, json.dumps(sverka_doc(tab if isinstance(tab, dict) else None), ensure_ascii=False))
+            _atomic(W / EKRAN_FILE, json.dumps(sverka_doc(tab if isinstance(tab, dict) else None), ensure_ascii=False))   # при отказе в документе поле refusal (sverka_doc)
             if ctx.vhod is not None:                        # вход фоновой сверки — ПОСЛЕ экрана: сверка не перезапишет свежую подсветку старым экраном
                 _atomic(W / VHOD_FILE, json.dumps(ctx.vhod, ensure_ascii=False))
             ctx.t['do_tablicy'] = round(time.time() - t_job, 1)
-            log(f'таблица комнат готова — ждём «Далее»; ctx.t {json.dumps(ctx.t, ensure_ascii=False)}')
+            log(f'{"экран отказа готов — ждём человека" if np_.get("otkaz") else "таблица комнат готова — ждём «Далее»"}; ctx.t {json.dumps(ctx.t, ensure_ascii=False)}')
             return 0
         rc = chain.get('agent', agent_step)(ctx)
         import try_polnyj                                   # T-try-steny: сторож — ПОЛНЫМ путём снимка (стены, числа 2б/2в), не коротким guard раннера; при подмене агента (тест) — не зовётся

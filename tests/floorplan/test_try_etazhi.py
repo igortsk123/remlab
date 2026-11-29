@@ -334,12 +334,79 @@ def test_job_agent_without_answer_is_explicit_error(tmp_path, sheet, monkeypatch
     assert err['code'] == 'pipeline_error' and err['retryable'] is False and 'etazhi' in err['detail']
 
 
-def test_job_no_rooms_is_no_plan(tmp_path, sheet, monkeypatch):
+def test_job_no_rooms_is_not_plan(tmp_path, sheet, monkeypatch):
+    """Пустой итог Opus (0 комнат) — тот же отказ «не план» (T-try-ne-plan, страховка), а не «ошибка сервера»: код из закрытого списка сайта."""
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
     a = job_args(tmp_path, sheet)
     assert te.run_job(a, fake_chain(tmp_path, plan={'units': 'm', 'levels': [{'id': 'L1', 'rooms': []}]}, verdict='отказ', guard={'исход': 'отказ — в ответе комнат 0'})) == 3
     err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
-    assert err['code'] == 'no_plan' and err['retryable'] is False
+    assert err['code'] == 'not_plan' and err['retryable'] is False
+
+
+KOD_NE = {'ne_plan': True, 'photo': False, 'why': 'похоже, не план: каркаса стен нет'}
+L6_NO = {'plan': 'no', 'kind': 'screenshot', 'what': 'снимок экрана', 'rooms': [], 'dims': [], 'totals': []}
+
+
+def refusal_chain(tmp, calls, l6=L6_NO, kod=KOD_NE):
+    ch = fake_chain(tmp, calls=calls)
+    ch['labels6'] = lambda c: l6
+    ch['komnaty'] = lambda c, l5, l6_, **kw: te.komnaty_step(c, l5, l6_, None, kod=lambda cc: kod, **kw)
+    return ch
+
+
+def test_job_ne_plan_phase_komnaty_ekran_otkaza_bez_agenta(tmp_path, sheet, monkeypatch):
+    """T-try-ne-plan: два голоса «не план» → фаза komnaty отдаёт экран отказа (задание ждёт человека), агент и машина рендера не нужны."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    calls = []
+    a = job_args(tmp_path, sheet, phase='komnaty')
+    assert te.run_job(a, refusal_chain(tmp_path, calls)) == 0
+    assert calls == ['labels5']                                                     # агент не звался
+    doc = json.loads((Path(a.workdir) / te.EKRAN_FILE).read_text(encoding='utf-8'))
+    assert doc['refusal'] == {'put': 'kod+chitatel'} and doc['rows'] == [] and not (Path(a.workdir) / 'error.json').exists()
+    # −контроль: читатель сказал «план» — обычная таблица, без отказа
+    calls2 = []
+    ok = job_args(tmp_path / 'ok', sheet, phase='komnaty')
+    ch = refusal_chain(tmp_path / 'ok', calls2, l6={'plan': 'yes', 'kind': 'floor_plan', 'rooms': L5['rooms'], 'dims': [], 'totals': []}, kod=dict(KOD_NE, ne_plan=False))
+    assert te.run_job(ok, ch) == 0
+    assert 'refusal' not in json.loads((Path(ok.workdir) / te.EKRAN_FILE).read_text(encoding='utf-8'))
+
+
+def test_job_ne_plan_phase_all_otkaz_not_plan(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    calls = []
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, refusal_chain(tmp_path, calls)) == 3
+    err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
+    assert err['code'] == 'not_plan' and err['retryable'] is False and 'kod+chitatel' in err['detail']
+    assert calls == ['labels5'] and not (Path(a.workdir) / 'result.json').exists()
+
+
+def test_job_ne_plan_phase_build_vsyo_ravno_poprobovat_idyot_dalshe_i_zhurnal(tmp_path, sheet, monkeypatch):
+    """«Всё равно попробовать» = «Далее» без правок → фаза build: отказ не повторяется, чтение идёт обычным путём, в журнале «не план, попробовал»."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    calls = []
+    a = job_args(tmp_path, sheet, phase='build')
+    assert te.run_job(a, refusal_chain(tmp_path, calls)) == 0
+    assert calls == ['labels5', 'agent']
+    j = json.loads((Path(a.workdir) / te.NE_PLAN_ZHURNAL).read_text(encoding='utf-8'))
+    assert j['poprobyval'] is True and j['itog'] == 'не план, попробовал' and j['ne_plan']['otkaz'] is True
+
+
+def test_job_ne_plan_odin_golos_ne_otkaz(tmp_path, sheet, monkeypatch):
+    """Код «не план», читатель «план» с комнатами: расхождение — строка в журнал, экран — обычная таблица."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    calls = []
+    l6 = {'plan': 'yes', 'kind': 'floor_plan', 'what': 'план квартиры', 'rooms': L5['rooms'], 'dims': [], 'totals': []}
+    a = job_args(tmp_path, sheet, phase='komnaty')
+    assert te.run_job(a, refusal_chain(tmp_path, calls, l6=l6)) == 0
+    doc = json.loads((Path(a.workdir) / te.EKRAN_FILE).read_text(encoding='utf-8'))
+    assert 'refusal' not in doc and len(doc['rows']) == 4
+    j = json.loads((Path(a.workdir) / te.NE_PLAN_ZHURNAL).read_text(encoding='utf-8'))
+    assert j['ne_plan']['otkaz'] is False and any('расхождение' in x for x in j['ne_plan']['zhurnal'])
 
 
 def test_job_full_guard_path_runs_after_agent_before_collect(tmp_path, sheet, monkeypatch):

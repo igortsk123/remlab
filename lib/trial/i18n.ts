@@ -141,6 +141,13 @@ const en = {
     sajt: "Taken from the Etagi website", sajtLink: "listing",
     sajtTotal: "total", sajtLiving: "living", sajtKitchen: "kitchen",
   },
+  // Экран отказа «не план» (T-try-ne-plan; текст и кнопки — владелец TG 2253): код листа и читатель оба сказали «не план»
+  notPlan: {
+    title: "This doesn't look like a floor plan",
+    text: "We couldn't find walls or room labels in the picture. Upload the plan from the listing, or a photo of a paper plan taken from above.",
+    other: "Upload another", anyway: "Try anyway", sending: "Sending…",
+    error: "Couldn't send. Please try again.", forbidden: "Only the uploader's link can continue.", gone: "This was already sent.",
+  },
 };
 
 export type TrialText = typeof en;
@@ -232,6 +239,12 @@ const ru: TrialText = {
     forbidden: "Подтвердить таблицу можно только по ссылке загрузившего.", gone: "Таблица уже отправлена.",
     sajt: "Взято с сайта Этажей", sajtLink: "объявление",
     sajtTotal: "общая", sajtLiving: "жилая", sajtKitchen: "кухня",
+  },
+  notPlan: {
+    title: "Не похоже на план квартиры",
+    text: "Мы не нашли на картинке стен и подписей комнат. Загрузите план из объявления или фото бумажного плана сверху.",
+    other: "Загрузить другой", anyway: "Всё равно попробовать", sending: "Отправляем…",
+    error: "Не удалось отправить. Попробуйте ещё раз.", forbidden: "Продолжить можно только по ссылке загрузившего.", gone: "Уже отправлено.",
   },
 };
 

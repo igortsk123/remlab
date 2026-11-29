@@ -119,6 +119,27 @@ def test_sverka_adds_highlight_same_rows_and_posts(tmp_path, sheet, monkeypatch,
     assert len(sent) == 1
 
 
+def test_sverka_keeps_ne_plan_refusal(tmp_path, sheet, monkeypatch, ro):
+    """T-try-ne-plan: фоновая сверка пересобирает таблицу и экран — решение «не план» (из входа сверки) не теряется: экран отказа остаётся, komnaty.json с ne_plan."""
+    wd = _komnaty(tmp_path, sheet, monkeypatch, [])
+    vp = wd / te.VHOD_FILE
+    vhod = json.loads(vp.read_text(encoding='utf-8'))
+    npl = {'chitatel_plan': {'plan': 'no', 'plan_raw': 'no', 'kind': 'screenshot', 'what': 'снимок экрана'},
+           'ne_plan': {'otkaz': True, 'put': 'kod+chitatel', 'kod': None, 'zhurnal': []}}
+    vp.write_text(json.dumps({**vhod, 'npl': npl}, ensure_ascii=False), encoding='utf-8')
+    sent = []
+    out = te.run_sverka(wd, lambda: OCR_OK, lambda doc: (sent.append(doc), 200)[1], wait_s=2, poll_s=0.01)
+    assert 'подсветка готова' in out
+    assert sent[0]['refusal'] == {'put': 'kod+chitatel'}
+    assert json.loads((wd / te.EKRAN_FILE).read_text(encoding='utf-8'))['refusal'] == {'put': 'kod+chitatel'}
+    assert json.loads((wd / 'komnaty.json').read_text(encoding='utf-8'))['ne_plan']['otkaz'] is True
+    # −контроль: без решения о плане (обычный вход) экран без refusal
+    wd2 = _komnaty(tmp_path / 'b', sheet, monkeypatch, [])
+    sent2 = []
+    te.run_sverka(wd2, lambda: OCR_OK, lambda doc: (sent2.append(doc), 200)[1], wait_s=2, poll_s=0.01)
+    assert 'refusal' not in sent2[0]
+
+
 def test_sverka_after_next_touches_nothing(tmp_path, sheet, monkeypatch, ro):
     wd = _komnaty(tmp_path, sheet, monkeypatch, [])
     pravki = [{'stroka': 1, 'pole': 'ploshchad', 'bylo': 14.2, 'stalo': 15.0, 'vremya': '2026-11-29T17:00:00Z'}]
