@@ -774,11 +774,53 @@ def to_result(ctx: Ctx, col: dict, status: str) -> dict:
     return json.loads(p.read_text(encoding='utf-8'))
 
 
+def gemini_potolok(ctx) -> str | None:
+    """Высота потолка, как её напечатал лист, по таблице Gemini: `komnaty.json` → `vysota_potolka`, нет — ответ `labels6-try.json` → `ceiling_height_text`."""
+    for p, key in ((Path(ctx.wd) / 'komnaty.json', 'vysota_potolka'), (labels6_dir(ctx) / ctx.sid / 'labels6-try.json', 'ceiling_height_text')):
+        try:
+            v = json.loads(p.read_text(encoding='utf-8')).get(key)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if v not in (None, ''):
+            return str(v)
+    return None
+
+
+def plan_po_pravilam(ctx, col: dict) -> float | None:
+    """Правила владельца к плану агента ДО переходника (T-v98-kod-a, TG 2288/2310; `etazhi/plan_pravila.py`): одноуровневый план без слов
+    «двухуровневая» — без лестниц и лишних уровней; высота потолка: слова человека / объявление → `level.height` Opus → Gemini, с листа — в пределах.
+    План для 3D (`opus/plan-clean.json`: его же берут переходник и воркер для кнопки 3D) переписывается, только если изменился;
+    прежний — рядом `plan-clean.do-pravil.json`. Ответ агента `plan.json` не трогаем. → высота, м (для `ceilingCm`), или None.
+    Сбой правил — строка в журнал и прежний путь (высота из слов / объявления, план как есть)."""
+    import listing
+    h_txt = listing.ceiling_height(tekst_dlya_chisla(ctx, listing.ceiling_height))
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))               # в конец: модули tools/floorplan не заслоняет
+        import plan_pravila as PP
+        pc = Path(col['plan'])
+        plan = json.loads(pc.read_text(encoding='utf-8'))
+        tekst = '\n'.join(x for x in (slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or '', getattr(ctx, 'obyavlenie', '') or '') if x)
+        plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx))
+        for n in notes:
+            log(f'правила плана: {n}')
+        if plan2 is not plan:
+            bak = pc.with_name('plan-clean.do-pravil.json')
+            if not bak.exists():
+                bak.write_text(pc.read_text(encoding='utf-8'), encoding='utf-8')
+            _atomic(pc, json.dumps(plan2, ensure_ascii=False))
+        return h
+    except Exception as e:  # noqa: BLE001 — правила не роняют задание
+        log(f'правила плана: сбой {type(e).__name__}: {e} — план как есть, высота из слов/объявления')
+        return h_txt
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
     (вкладка «План квартиры»). Размеры ответа не пересчитываются."""
     import listing
     import pipeline
+    potolok = plan_po_pravilam(ctx, col)                # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
     res = to_result(ctx, col, 'not_verified')
     sc = decide_scale(res, l5, tekst_dlya_chisla(ctx, listing.total_area), person)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
@@ -800,7 +842,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         'readAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() if now is None else now)),
     }
     pipeline.add_preview(res, ctx.sheet, ctx.wd)
-    return pipeline.apply_ceiling(res, listing.ceiling_height(tekst_dlya_chisla(ctx, listing.ceiling_height)))
+    return pipeline.apply_ceiling(res, potolok)
 
 
 # ── процесс-задание ────────────────────────────────────────────────────────────────────────────────────────────
