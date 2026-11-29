@@ -12,7 +12,7 @@ import { writeUluchsh } from "@/lib/trial/uluchsh-store";
 
 /** Код шага в `rules` отметки (≤ 12 знаков, как правила читателя). */
 export const ULUCHSH_RULE = "uluchshatel";
-/** Поле `reader` отметки: улучшатель, не читатель; `snapshot` — версия задания (A9c). */
+/** Поле `reader` отметки: улучшатель, не читатель; `snapshot` — версия задания (A9d). */
 export const ULUCHSH_READER = "uluchshatel";
 export const ULUCHSH_SNAPSHOT = `${ZADANIE_VERSIYA}-${ZADANIE_MD5.slice(0, 8)}`;
 

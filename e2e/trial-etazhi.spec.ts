@@ -200,7 +200,7 @@ test("Э4: строка улучшателя — «исходник + улучш
   const webp = (await fs.readFile(path.join(process.cwd(), "tests/fixtures/trial-uluchsh/uluchsh.webp"))).toString("base64");
   const up = await request.post(`${BASE}/api/trial/worker/${id}/uluchsh`, { headers: AUTH, data: { id, state: "ok", webp } });
   expect(up.status(), await up.text()).toBe(200);
-  const U = { chitali: "ishodnik+uluchshennoe", versiya: "A9c", md5: "432cce77", W: 398, H: 418, snapshotP: "20261129-1832-uluchsh-P", ploshchad: "Общая площадь квартиры: 41,5 м²",
+  const U = { chitali: "ishodnik+uluchshennoe", versiya: "A9d", md5: "6936f23d", W: 398, H: 418, snapshotP: "20261129-1832-uluchsh-P", ploshchad: "Общая площадь квартиры: 41,5 м²",
     stroka: "Вторая картинка — чистая схема, нарисованная с этого листа; её подписи могут быть неполными." };
   await finish(request, lease, block("ready", { uluchshenie: U }), { status: "area", areaM2: 41.5, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
@@ -209,7 +209,7 @@ test("Э4: строка улучшателя — «исходник + улучш
   await snap(page, "e-uluchsh-chitali");
   await page.getByTestId("step-uluchshatel-task").click();
   const text = page.getByTestId("step-uluchshatel-task-text");
-  await expect(text).toContainText("версия A9c (md5 432cce77)");
+  await expect(text).toContainText("версия A9d (md5 6936f23d)");
   await expect(text).toContainText('viewBox="0 0 398 418"');
   await expect(text).toContainText("Общая площадь квартиры: 41,5 м²");
   await expect(text).toContainText("Вторая картинка — чистая схема");
@@ -227,7 +227,7 @@ test("Э4: строка улучшателя — «исходник + улучш
 
   const b = await upload(page);                                     // только исходник: причина словами, «Посмотреть улучшенное» нет
   const lb = await claim(request, b.id);
-  await finish(request, lb, block("ready", { uluchshenie: { chitali: "ishodnik", why: "chertezh", versiya: "A9c", md5: "432cce77" } }), { status: "area", areaM2: 41.5, areaSrc: "both" });
+  await finish(request, lb, block("ready", { uluchshenie: { chitali: "ishodnik", why: "chertezh", versiya: "A9d", md5: "6936f23d" } }), { status: "area", areaM2: 41.5, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${b.id}/check\\?o=`), { timeout: 20_000 });
   await expect(page.getByTestId("check-uluchsh-line")).toHaveText("читали: только исходник — улучшенная схема не прошла проверку чертежа");
   await expect(page.getByTestId("check-uluchsh-look")).toHaveCount(0);
@@ -446,7 +446,7 @@ test("служебные кнопки Э4: у Gemini, улучшателя и Op
   const lease = await claim(request, id);
   const webp = (await fs.readFile(path.join(process.cwd(), "tests/fixtures/trial-uluchsh/uluchsh.webp"))).toString("base64");
   expect((await request.post(`${BASE}/api/trial/worker/${id}/uluchsh`, { headers: AUTH, data: { id, state: "ok", webp } })).status()).toBe(200);
-  const U = { chitali: "ishodnik", why: "chertezh", versiya: "A9c", md5: "432cce77" };
+  const U = { chitali: "ishodnik", why: "chertezh", versiya: "A9d", md5: "6936f23d" };
   await finish(request, lease, block("ready", { uluchshenie: U, zadaniya: [ZAD("labels"), ZAD("reader")] }), { status: "area", areaM2: 41.5, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
   for (const shag of ["labels", "uluchshatel", "reader"]) await expect(page.getByTestId(`step-${shag}`)).toBeVisible({ timeout: 10_000 });

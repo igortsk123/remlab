@@ -5,7 +5,7 @@
 OpenCV (`etazhi/kachestvo_lista.py`, `verdict` БЕЗ n_labels: решение — один раз, по картинке, пишется в запись шагов). «Граница» и «хороший» — ничего.
 
 Шаг (плохой лист, выключатель включён):
-  лист → JPEG как у читателя (прозрачное → белое, q92, размер листа W×H) → ОДИН вызов агента-перерисовщика по заданию A9c (`uluchsh/ZADANIE-A9c.md`, md5 432cce77; версия — в записи шагов; A8 — для мерки) + «Общая площадь квартиры: X м²» из объявления в конец
+  лист → JPEG как у читателя (прозрачное → белое, q92, размер листа W×H) → ОДИН вызов агента-перерисовщика по заданию A9d (`uluchsh/ZADANIE-A9d.md`, md5 6936f23d — A9c плюс ширина двери, ответ 106 § 2.3; по умолчанию с 29.11; версия — в записи шагов; A9c и A8 — для мерок, `--versiya`) + «Общая площадь квартиры: X м²» из объявления в конец
   через обвязку читателя снимка (`opus_agent`: `OPUS_AGENT_CLAUDE`, без инструментов, из пустой папки, окружение без ключей) — в суточный потолок /try отдельной
   строкой (`etazhi-runs.jsonl`, `shag: uluchsh`), близко к потолку / пятичасовое окно — не зовём (`try_etazhi.queue_busy`)
   → блок <svg> ответа (отказ при `<!DOCTYPE`/`<!ENTITY`, больше 2 МБ) → PNG ровно W×H (headless Chrome: SVG — картинкой `data:` в <img>, скрипты и внешние ссылки
@@ -28,7 +28,7 @@ OpenCV (`etazhi/kachestvo_lista.py`, `verdict` БЕЗ n_labels: решение �
 
   python tools/floorplan/try_uluchshatel.py reshenie <лист>        # вердикт листа и «улучшать или нет» (без агента, $0)
   python tools/floorplan/try_uluchshatel.py sovmeshchenie <лист> <схема.png>   # ворота совмещения: легла ли схема на лист (OpenCV, $0; правила — uluchsh/rules.json)
-  python tools/floorplan/try_uluchshatel.py job --workdir … --job-id … --sheet … --snap-dir … [--runs-dir …] [--obyavlenie-file …] [--versiya A8|A9c]
+  python tools/floorplan/try_uluchshatel.py job --workdir … --job-id … --sheet … --snap-dir … [--runs-dir …] [--obyavlenie-file …] [--versiya A8|A9c|A9d (по умолчанию A9d)]
 """
 from __future__ import annotations
 
@@ -50,12 +50,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 UL = HERE / 'uluchsh'
-ZADANIYA = {                                               # версия → (файл, md5); версия пишется в запись шагов (pver), чтобы ответы A8 и A9c различались
+ZADANIYA = {                                               # версия → (файл, md5); версия пишется в запись шагов (pver), чтобы ответы A8, A9c и A9d различались
     'A8': (UL / 'ZADANIE-A8.md', '67b1d30f05da26db86bab4035bf1e439'),      # проба 21 — только для мерки A8 против A9c
     'A9c': (UL / 'ZADANIE-A9c.md', '432cce77448083a5d1a0201dc73f2cde'),    # ответ советника 98в (вместо A9b, решение директора 29.11): стены одной-двух толщин
-    'A9d': (UL / 'ZADANIE-A9d.md', '6936f23d1a66bac74383020ee86cb8cb'),    # A9c + фраза о ширине двери (ответ 106 § 2.3, два места: «ДВЕРИ», «СВЯЗНОСТЬ») — только для мерки вместе с воротами совмещения
+    'A9d': (UL / 'ZADANIE-A9d.md', '6936f23d1a66bac74383020ee86cb8cb'),    # A9c + фраза о ширине двери (ответ 106 § 2.3, два места: «ДВЕРИ», «СВЯЗНОСТЬ») — ПО УМОЛЧАНИЮ с 29.11 (решение директора по мерке на 20 листах: стандарт 18/20 как у A9c, ширина дверей net 9 из 10)
 }
-VERSIYA = 'A9c'
+VERSIYA = 'A9d'
 ZADANIE, ZADANIE_MD5 = ZADANIYA[VERSIYA]
 STROKA = UL / 'STROKA-B3.txt'
 STROKA_MD5 = 'a02a78301192e2c0a85c82de943ecaf4'           # строка Б читателя П (ответ 98: «мебели на первой картинке нет нарочно»)
@@ -639,7 +639,7 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
     """Шаг улучшателя одного задания. → итог {'state', 'why', 'text', 'reshenie', 'sec', 'kesh'} (state None — лист не плохой, шага нет).
     `post(state, why, webp_path|None)` — отправка на сервер (`otpravit`); `agent(prompt, jpeg) → ответ` — по умолчанию `agent_opus(snap_dir)`.
     `obyavlenie` — текст объявления по ссылке (`Ctx.obyavlenie`): из него «Общая площадь квартиры» в конец задания (нет площади — строки нет).
-    `versiya` — версия задания (по умолчанию A9c; A8 — для мерки); она и её md5 — в итоге, в записи шагов (promptVersion) и в ключе кэша.
+    `versiya` — версия задания (по умолчанию A9d; A9c и A8 — для мерок); она и её md5 — в итоге, в записи шагов (promptVersion) и в ключе кэша.
     `sovm` — правила ворот совмещения (по умолчанию `uluchsh/rules.json`): выключены — шаг как раньше, побайтно; включены — после проверки чертежа схему
     сверяют с листом (`sovmeshchenie`), не легла → `fail`/`chertezh` с причиной, читателю идёт только исходник."""
     t0 = now()

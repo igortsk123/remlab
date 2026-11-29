@@ -384,7 +384,7 @@ export const etazhiBlock = z.object({
     /** почему только исходник: `chertezh|oshibka|potolok|limit|vremya|vyklyuchen|net_zapuska|ne_plohoj|net_snimka` */
     why: z.string().max(24).optional(),
     text: z.string().max(200).optional(),
-    /** версия задания улучшателю и начало его md5 — `A9c`, `432cce77` */
+    /** версия задания улучшателю и начало его md5 — `A9d`, `6936f23d` */
     versiya: z.string().max(16),
     md5: z.string().regex(/^[0-9a-f]{8}$/).optional(),
     W: z.number().int().positive().optional(),

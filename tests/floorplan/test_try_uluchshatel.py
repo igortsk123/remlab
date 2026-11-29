@@ -73,8 +73,9 @@ def go(sheet, tmp_path, env, agent, **kw):
 # ── копии пробы 21 побайтно ──────────────────────────────────────────────────────────────────────────────────
 
 def test_kopii_md5():
-    assert U.VERSIYA == 'A9c'
-    assert U.md5(U.ZADANIE) == U.ZADANIE_MD5 == '432cce77448083a5d1a0201dc73f2cde'                      # задание A9c (ответ 98в) — дословно
+    assert U.VERSIYA == 'A9d'                                                                            # по умолчанию A9d (решение директора 29.11, мерка на 20 листах)
+    assert U.md5(U.ZADANIE) == U.ZADANIE_MD5 == '6936f23d1a66bac74383020ee86cb8cb'                      # задание A9d (A9c + две фразы, ответ 106 § 2.3) — дословно
+    assert U.md5(U.ZADANIYA['A9c'][0]) == U.ZADANIYA['A9c'][1] == '432cce77448083a5d1a0201dc73f2cde'    # A9c — доступно по --versiya, для мерок
     assert U.md5(U.ZADANIYA['A8'][0]) == U.ZADANIYA['A8'][1] == '67b1d30f05da26db86bab4035bf1e439'      # A8 — только для мерки A8 против A9c
     assert U.md5(U.STROKA) == U.STROKA_MD5 == 'a02a78301192e2c0a85c82de943ecaf4'                        # строка Б — STROKA-B3 (ответ 98)
     assert U.md5(U.STANDART) == U.STANDART_MD5 == 'e319ac02904a7643bd48d17788cea4fa'
@@ -164,11 +165,11 @@ def test_versiya_zadaniya_v_zapisi_shagov_i_ploshchad_v_vyzove(tmp_path, env):
     """Ответы A8 и A9c различаются по записи шагов (promptVersion/params) и по итогу; площадь из объявления — в конце задания, что видит агент."""
     a = Agent()
     rec, wd, _ = go(PLOKHOJ, tmp_path, env, a, obyavlenie='комнат 2; общая 62,6 м²; жилая 40 м²')
-    assert rec['zadanie_versiya'] == 'A9c' and rec['zadanie_md5'] == U.ZADANIE_MD5 and rec['ploshchad']['m2'] == 62.6
+    assert rec['zadanie_versiya'] == 'A9d' and rec['zadanie_md5'] == U.ZADANIE_MD5 == '6936f23d1a66bac74383020ee86cb8cb' and rec['ploshchad']['m2'] == 62.6   # по умолчанию A9d
     assert a.calls[0][0].rstrip('\n').endswith('Общая площадь квартиры: 62,6 м²')
     assert (U.papka(wd) / 'zadanie.txt').read_text(encoding='utf-8') == a.calls[0][0]
     st = [json.loads(x) for x in U.trace_file(wd, 'JOBtest_uluchsh_000001').read_text(encoding='utf-8').splitlines()][1]
-    assert st['promptVersion'] == 'A9c md5 432cce77' and st['params']['zadanie'] == 'A9c' and st['params']['ploshchad_m2'] == 62.6
+    assert st['promptVersion'] == 'A9d md5 6936f23d' and st['params']['zadanie'] == 'A9d' and st['params']['ploshchad_m2'] == 62.6
     assert 'Толщин стен на плане одна' in st['promptText']
     a8 = Agent()
     rec8, wd8, _ = go(PLOKHOJ, tmp_path / 'a8', env, a8, versiya='A8')
@@ -381,7 +382,7 @@ def _job(tmp_path, env, monkeypatch, agent, **kw):
 
 def test_job_shlet_sostoyaniya_i_kladet_v_fakturu(tmp_path, env, monkeypatch):
     rec, wd, calls = _job(tmp_path, env, monkeypatch, Agent())
-    assert rec["state"] == "ok" and rec["zadanie_versiya"] == "A9c"
+    assert rec["state"] == "ok" and rec["zadanie_versiya"] == "A9d"
     assert calls == [("/api/trial/worker/JOBtest_uluchsh_000001/uluchsh", "wait", None, False), ("/api/trial/worker/JOBtest_uluchsh_000001/uluchsh", "ok", None, True)]
     f = tmp_path / "fakt" / "JOBtest_uluchsh_000001" / "uluchsh"
     assert {p.name for p in f.iterdir()} == {"uluchsh.json", "zadanie.txt", "shema.svg", "uluchsh.webp"}     # агент разбора комментариев увидит улучшенное и задание
@@ -466,6 +467,21 @@ def test_sovm_ves_u_kak_est_ecc_tolko_dovodit(tmp_path):
     lp = _save(tmp_path, 'l.png', sheet)
     assert U.sovmeshchenie(lp, _save(tmp_path, 's0.png', schema))['sovmeshcheno'] == 'как есть'
     assert U.sovmeshchenie(lp, _save(tmp_path, 's1.png', _shift(schema, 20, -14, 1.0)))['sovmeshcheno'] == 'ECC'
+
+
+def test_po_umolchaniyu_A9d_v_itoge_i_klyuche_kesha_A9c_po_versiya(tmp_path, env):
+    """По умолчанию задание A9d (md5 6936f23d) — в итоге, в записи шагов и в ключе кэша; A9c и A8 остаются по `versiya` (для мерок) и получают свой ключ кэша."""
+    assert U.VERSIYA == 'A9d' and U.ZADANIE_MD5 == '6936f23d1a66bac74383020ee86cb8cb' and sorted(U.ZADANIYA) == ['A8', 'A9c', 'A9d']
+    a = Agent()
+    rec, wd, _ = go(PLOKHOJ, tmp_path, env, a)
+    assert rec['zadanie_versiya'] == 'A9d' and rec['zadanie_md5'] == '6936f23d1a66bac74383020ee86cb8cb'
+    assert json.loads((U.papka(wd) / 'uluchsh.json').read_text(encoding='utf-8'))['zadanie_md5'] == '6936f23d1a66bac74383020ee86cb8cb'
+    assert 'data-znak="net"' in a.calls[0][0] and 'как сказано в «Двери»' in a.calls[0][0]                       # агенту ушёл текст A9d (обе вставки)
+    rec, _, _ = go(PLOKHOJ, tmp_path / 'b', env, a)
+    assert rec['kesh'] is True and len(a.calls) == 1                                                             # тот же ключ — из кэша
+    rec9c, _, _ = go(PLOKHOJ, tmp_path / 'c', env, a, versiya='A9c')
+    assert rec9c['kesh'] is False and len(a.calls) == 2 and rec9c['zadanie_md5'] == '432cce77448083a5d1a0201dc73f2cde'   # A9c — другой ключ, свой ответ
+    assert 'как сказано в «Двери»' not in a.calls[1][0]
 
 
 def test_sovm_sdvig_v_predelah_sovmeshchaetsya(tmp_path):
@@ -590,4 +606,4 @@ def test_zadanie_A9d_dve_vstavki_A9c_ne_tronut():
     assert back == c                                                                                                   # убрали обе вставки — ровно A9c, больше ничего не менялось
     assert 'ближе к углу комнаты.' + V1 in d and 'примерно посередине этой стены, шириной' in d
     t = U.zadanie(432, 540, 'A9d')
-    assert 'viewBox="0 0 432 540"' in t and '{W}' not in t and U.VERSIYA == 'A9c'                                      # по умолчанию по-прежнему A9c
+    assert 'viewBox="0 0 432 540"' in t and '{W}' not in t and U.VERSIYA == 'A9d'                                      # по умолчанию A9d
