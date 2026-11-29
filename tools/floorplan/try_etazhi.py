@@ -694,6 +694,10 @@ def run_job(a, chain=None) -> int:
             log('таблица комнат готова — ждём «Далее»')
             return 0
         rc = chain.get('agent', agent_step)(ctx)
+        import try_polnyj                                   # T-try-steny: сторож — ПОЛНЫМ путём снимка (стены, числа 2б/2в), не коротким guard раннера; при подмене агента (тест) — не зовётся
+        err = chain.get('polnyj', try_polnyj.step if 'agent' not in chain else (lambda _c: None))(ctx)
+        if err:
+            raise EtazhiError('pipeline_error', False, err)
         log(f'цепочка снимка: rc={rc}, {json.dumps(ctx.t, ensure_ascii=False)}')
         stage('export')
         col = collect(ctx)
