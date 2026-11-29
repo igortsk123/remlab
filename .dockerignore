@@ -26,3 +26,6 @@ services/knowledge-db
 
 # lib/trial/auto-photos-pick.ts импортирует правило автофото — без него next build в образе падал (T-115 Ф2, 13.11)
 !tools/scout/rules/tour-auto-photos.json
+
+# lib/trial/owner-check.ts импортирует правила комнат (pravila-98 ц.1, 041e3c68e) — без него next build в образе упал бы (prepush docker_context, vlit9 29.11)
+!tools/floorplan/komnaty_rules.json
