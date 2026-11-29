@@ -18,8 +18,12 @@ sys.path.insert(2, str(ROOT / 'tools' / 'ops'))
 import ne_plan as NP  # noqa: E402
 import reader_labels6_try as L6  # noqa: E402
 
-R = NP.rules()
-KOD_NE = {'ne_plan': True, 'photo': False, 'why': 'похоже, не план: …'}
+R = NP.rules()                                                                            # действующие правила (файл) — только для проверок самого файла
+R_OFF = copy.deepcopy(R)                                                                  # второй путь kind_refusal ВЫКЛ — явно, чтобы тесты двух голосов не зависели от файла
+R_OFF['kind_refusal']['enabled'] = False
+R_ON = copy.deepcopy(R)                                                                   # ВКЛ — тоже явно: оба положения проверяются при любом значении в файле
+R_ON['kind_refusal']['enabled'] = True
+KOD_NE ={'ne_plan': True, 'photo': False, 'why': 'похоже, не план: …'}
 KOD_PLAN = {'ne_plan': False, 'photo': False, 'why': ''}
 ROOMS = {'rooms': [{'name': 'Кухня', 'area_text': '9,8', 'area_m2': 9.8, 'pt': [1, 1], 'type': 'kitchen'}], 'dims': [], 'totals': []}
 EMPTY = {'rooms': [], 'dims': [], 'totals': []}
@@ -92,6 +96,7 @@ def test_razbor_net_pri_polozhitelnom_kind_eto_ne_uveren_i_stroka_v_zhurnal():
 # ── решение: два голоса ─────────────────────────────────────────────────────────────────────────────────────
 
 def decide(kod, l6, rules=None):
+    rules = R_OFF if rules is None else rules                                            # по умолчанию — два голоса, второй путь выкл (независимо от файла правил)
     return NP.reshenie(kod, NP.chitatel_plan(l6, rules), l6, rules)
 
 
@@ -125,13 +130,12 @@ def test_foto_red5_tozhe_golos_koda():
     assert decide({'ne_plan': False, 'photo': True, 'why': ''}, ans(plan='no', kind='room_photo', rooms=False))['otkaz'] is True
 
 
-def test_vyklyuchatel_vtorogo_puti_po_umolchaniyu_vykl_i_oba_polozheniya():
+def test_vyklyuchatel_vtorogo_puti_oba_polozheniya_nezavisimo_ot_fajla():
     ke = R['kind_refusal']
-    assert ke['enabled'] is False and ke['_why'] and ke['kinds'] == ['screenshot', 'document', 'map', 'room_photo']
+    assert isinstance(ke['enabled'], bool) and ke['_why'] and ke['kinds'] == ['screenshot', 'document', 'map', 'room_photo']   # список kind — как решено, не расширять; значение выключателя в файле — решение директора
     only_reader = ans(plan='no', kind='screenshot', rooms=False)
-    assert decide(KOD_PLAN, only_reader)['otkaz'] is False                                # ВЫКЛ: читатель «нет» + kind экран, код «план» → не отказ
-    on = copy.deepcopy(R)
-    on['kind_refusal']['enabled'] = True                                                  # ВКЛ — одной строкой
+    assert decide(KOD_PLAN, only_reader, R_OFF)['otkaz'] is False                        # ВЫКЛ: читатель «нет» + kind экран, код «план» → не отказ
+    on = R_ON                                                                             # ВКЛ
     d = decide(KOD_PLAN, only_reader, on)
     assert d['otkaz'] is True and d['put'] == 'kind' and any('второй путь' in x for x in d['zhurnal'])
     for k in ('document', 'map', 'room_photo'):
@@ -251,6 +255,7 @@ def _ctx(tmp_path):
 def test_net_s_komnatami_tablica_pustaya_i_chitatel_plan_v_komnaty_json(tmp_path, monkeypatch):
     import try_etazhi as te
     monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    monkeypatch.setattr(NP, 'rules', lambda path=None: R_OFF)                              # два голоса; значение выключателя в файле правил тест не задевает
     ctx = _ctx(tmp_path)
     l5 = {'rooms': [], 'dims': [], 'totals': []}
     l6 = {'plan': 'no', 'kind': 'screenshot', 'what': 'снимок экрана', **ROOMS}                                                        # модель вписала комнату вопреки заданию
@@ -268,8 +273,154 @@ def test_net_s_komnatami_tablica_pustaya_i_chitatel_plan_v_komnaty_json(tmp_path
 def test_sboj_koda_lista_ne_roniaet_tablicu_i_ne_otkaz(tmp_path, monkeypatch):
     import try_etazhi as te
     monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    monkeypatch.setattr(NP, 'rules', lambda path=None: R_OFF)                              # два голоса, второй путь выкл (при ВКЛ читатель «нет» + kind экран отказал бы и без кода — см. тест ниже)
     ctx = _ctx(tmp_path)
     tab = te.komnaty_step(ctx, {'rooms': [], 'dims': [], 'totals': []}, lambda c: ans(plan='no', kind='screenshot', rooms=False), lambda c, l: None, kod=lambda c: 1 / 0)
     assert tab is not None and tab['ne_plan']['otkaz'] is False and tab['ne_plan']['kod'] is None
     tab = te.komnaty_step(ctx, {'rooms': [], 'dims': [], 'totals': []}, lambda c: None, lambda c, l: None, kod=lambda c: KOD_NE)     # читатель не ответил — отказа нет
     assert tab['chitatel'] == 'labels5' and tab['ne_plan']['otkaz'] is False
+
+
+# ── второй путь kind_refusal: ВКЛ и ВЫКЛ проверяются явно (R_ON / R_OFF), при любом значении выключателя в файле правил (T-ne-plan-merka, ответы советника 105) ─────────
+
+@pytest.mark.parametrize('kind', ['screenshot', 'document', 'map', 'room_photo'])
+@pytest.mark.parametrize('kod', [KOD_NE, KOD_PLAN], ids=['kod-ne-plan', 'kod-plan'])
+def test_kind_refusal_vkl_net_i_kind_iz_spiska_otkaz_dazhe_esli_kod_skazal_plan(kind, kod):
+    l6 = ans(plan='no', kind=kind, rooms=False)
+    d = decide(kod, l6, R_ON)
+    assert d['otkaz'] is True and d['put'] == ('kod+chitatel' if kod is KOD_NE else 'kind')     # код «план» → путь по kind; код «не план» → прежний путь двух голосов
+    assert decide(kod, l6, R_OFF)['otkaz'] is (kod is KOD_NE)                                  # ВЫКЛ — как раньше: без «не план» кода отказа нет
+
+
+@pytest.mark.parametrize('kind', ['floor_plan', 'photo_of_floor_plan', 'screenshot_with_floor_plan', 'render_3d'])
+@pytest.mark.parametrize('rules', [R_OFF, R_ON], ids=['vykl', 'vkl'])
+def test_nastoyashchij_list_ne_otkaz_pri_vkl_i_vykl(kind, rules):
+    for kod in (KOD_PLAN, KOD_NE):                                                             # в т.ч. когда код ложно сказал «не план» (kazan-14248123 в мерке)
+        assert decide(kod, ans(plan='yes', kind=kind, rooms=True), rules)['otkaz'] is False
+    assert decide(KOD_PLAN, ans(plan='yes', kind=kind, rooms=False), rules)['otkaz'] is False   # пустое чтение без «не план» кода — не отказ
+    assert decide(KOD_PLAN, ans(plan='no', kind=kind, rooms=False), rules)['otkaz'] is False    # «нет» при положительном kind = «не уверен» — не отказ даже при ВКЛ
+    assert decide(KOD_PLAN, ans(plan='unsure', kind=kind, rooms=False), rules)['otkaz'] is False
+
+
+@pytest.mark.parametrize('kind', ['other', 'site_plan', 'building_floor'])
+def test_kind_refusal_vkl_net_s_kind_ne_iz_spiska_ne_otkaz(kind):
+    l6 = ans(plan='no', kind=kind, rooms=False)
+    assert decide(KOD_PLAN, l6, R_ON)['otkaz'] is False                                        # kind не из списка (список НЕ расширяем) — второго пути нет
+    assert decide(KOD_PLAN, l6, R_OFF)['otkaz'] is False
+    assert decide(KOD_NE, l6, R_ON)['otkaz'] is True                                           # прежний путь двух голосов от выключателя не зависит
+
+
+def test_kind_refusal_vkl_komnaty_step_otkaz_po_kind_bez_koda_i_pri_sboe_koda(tmp_path, monkeypatch):
+    import try_etazhi as te
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    monkeypatch.setattr(NP, 'rules', lambda path=None: R_ON)
+    ctx = _ctx(tmp_path)
+    empty = {'rooms': [], 'dims': [], 'totals': []}
+    tab = te.komnaty_step(ctx, empty, lambda c: ans(plan='no', kind='document', rooms=False), lambda c, l: None, kod=lambda c: KOD_PLAN)
+    assert tab['ne_plan']['otkaz'] is True and tab['ne_plan']['put'] == 'kind' and any('второй путь' in x for x in tab['ne_plan']['zhurnal'])
+    tab = te.komnaty_step(ctx, empty, lambda c: ans(plan='no', kind='screenshot', rooms=False), lambda c, l: None, kod=lambda c: 1 / 0)   # сбой кода листа: голос читателя + kind решают
+    assert tab['ne_plan']['otkaz'] is True and tab['ne_plan']['kod'] is None
+    ok = te.komnaty_step(ctx, empty, lambda c: {**ans(plan='yes', kind='floor_plan'), 'plan': 'yes'}, lambda c, l: None, kod=lambda c: KOD_PLAN)   # −контроль: настоящий лист — таблица, не отказ
+    assert ok['ne_plan']['otkaz'] is False and [r['nazvanie'] for r in ok['stroki']] == ['Кухня']
+
+
+# ответы читателя из мерки на настоящих листах: (класс, код «не план», plan, kind, чтение пустое) → сколько листов. Класс da10 — 10 «да» директора (макет экрана с планом внутри),
+# net90 — 90 «нет», real57 — 57 настоящих листов (24 трудных). Картинок и номеров листов в фикстуре нет, только ответы (цикл 2 и цикл 3, T-ne-plan-merka).
+MERKA = {
+    ('da10', 0, 'yes', 'screenshot_with_floor_plan', 0): 5,
+    ('da10', 1, 'yes', 'screenshot_with_floor_plan', 0): 5,
+    ('net90', 0, 'no', 'building_floor', 1): 2,
+    ('net90', 0, 'no', 'document', 1): 9,
+    ('net90', 0, 'no', 'map', 1): 4,
+    ('net90', 0, 'no', 'other', 1): 8,
+    ('net90', 0, 'no', 'room_photo', 1): 17,
+    ('net90', 0, 'no', 'screenshot', 1): 6,
+    ('net90', 0, 'no', 'site_plan', 1): 3,
+    ('net90', 0, 'yes', 'floor_plan', 0): 1,
+    ('net90', 1, 'no', 'document', 1): 3,
+    ('net90', 1, 'no', 'map', 1): 2,
+    ('net90', 1, 'no', 'room_photo', 1): 1,
+    ('net90', 1, 'no', 'screenshot', 1): 32,
+    ('net90', 1, 'yes', 'screenshot_with_floor_plan', 0): 2,
+    ('real57', 0, 'yes', 'floor_plan', 0): 23,
+    ('real57', 0, 'yes', 'floor_plan', 1): 3,
+    ('real57', 0, 'yes', 'photo_of_floor_plan', 0): 28,
+    ('real57', 0, 'yes', 'render_3d', 0): 1,
+    ('real57', 0, 'yes', 'render_3d', 1): 1,
+    ('real57', 1, 'yes', 'photo_of_floor_plan', 0): 1,
+}
+
+
+def _otkazov(rules, klass):
+    n = 0
+    for (c, kod, plan, kind, pusto), cnt in MERKA.items():
+        if c == klass and decide(KOD_NE if kod else KOD_PLAN, ans(plan=plan, kind=kind, rooms=not pusto), rules)['otkaz']:
+            n += cnt
+    return n
+
+
+def test_kind_refusal_na_otvetah_merki_vkl_vykl():
+    assert [sum(v for k, v in MERKA.items() if k[0] == c) for c in ('da10', 'net90', 'real57')] == [10, 90, 57]
+    assert (_otkazov(R_OFF, 'net90'), _otkazov(R_ON, 'net90')) == (38, 74)                      # «нет» директора: связка двух голосов 38 из 90, со вторым путём 74 из 90
+    assert (_otkazov(R_OFF, 'da10'), _otkazov(R_ON, 'da10')) == (0, 0)                          # 10 «да»: ложных отказов нет ни при ВЫКЛ, ни при ВКЛ
+    assert (_otkazov(R_OFF, 'real57'), _otkazov(R_ON, 'real57')) == (0, 0)                      # 57 настоящих листов (в т.ч. kazan-14248123 с ложным «не план» кода): 0 ложных
+
+
+
+
+# ── включение второго пути (решение советника 105, TG 2380) и счётчик «вероятно ложных» ────────────────────────────────────────────────────────────
+
+def test_kind_refusal_vkljuchen_v_pravilah_s_pochemu_spisok_kind_ne_izmenen():
+    ke = R['kind_refusal']
+    assert ke['enabled'] is True and ke['kinds'] == ['screenshot', 'document', 'map', 'room_photo']
+    assert '74' in ke['_why'] and '0/67' in ke['_why'] and '105' in ke['_why'] and 'enabled' in ke['_why']          # мерка, решение, откат — слова в самом правиле
+    assert decide(KOD_PLAN, ans(plan='no', kind='room_photo', rooms=False), R)['put'] == 'kind'                    # действующие правила (файл): фото комнаты → отказ путём kind
+
+
+def _zadanie(base, jid, put, kind, poprobyval=False, gotovo=False, age_h=0.0, plan='no'):
+    import os
+    d = Path(base) / jid / 'a1-000000'
+    d.mkdir(parents=True)
+    doc = {'chitatel_plan': {'plan': plan, 'plan_raw': plan, 'kind': kind, 'what': 'x'}, 'ne_plan': {'otkaz': put is not None, 'put': put, 'kod': {'ne_plan': put == 'kod+chitatel', 'photo': False, 'why': ''}, 'zhurnal': []}}
+    if poprobyval:
+        doc.update({'poprobyval': True, 'itog': 'не план, попробовал'})
+    z = d / 'ne-plan-zhurnal.json'
+    z.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
+    if gotovo:
+        (d / 'result.json').write_text('{}', encoding='utf-8')
+    t = __import__('time').time() - age_h * 3600
+    os.utime(z, (t, t))
+
+
+def test_schetchik_stroka_kind_obojdeno_veroyatno_lozhnyh(tmp_path):
+    import ne_plan_schetchik as SC
+    _zadanie(tmp_path, 'j1', 'kind', 'room_photo')                                                  # отказ путём kind, человек не нажимал
+    _zadanie(tmp_path, 'j2', 'kind', 'document', poprobyval=True)                                   # обойдён, до плана не дошло — настоящий «не план»
+    _zadanie(tmp_path, 'j3', 'kod+chitatel', 'screenshot', poprobyval=True, gotovo=True)            # ложный первого пути
+    _zadanie(tmp_path, 'j4', None, 'floor_plan', plan='yes')                                        # не отказ — в счёт не идёт
+    _zadanie(tmp_path, 'j5', 'kind', 'map', poprobyval=True, gotovo=True, age_h=30)                 # старше суток — вне окна
+    s = SC.schet(SC.zapisi(tmp_path))
+    assert (s['otkazov'], s['kind'], s['obojdeno'], s['veroyatno_lozhnyh'], s['lozhnyh_kind'], s['otkat']) == (3, 2, 2, 1, 0, False)
+    assert SC.stroka(s) == 'отказов 3, из них путём kind 2, обойдено 2, вероятно ложных 1 (из них путём kind 0) за 24 ч'
+    assert [x['zadanie'] for x in s['lozhnye']] == ['j3']
+
+
+def test_schetchik_porog_otkata_dva_lozhnyh_kind_za_sutki(tmp_path):
+    import ne_plan_schetchik as SC
+    _zadanie(tmp_path, 'a', 'kind', 'screenshot', poprobyval=True, gotovo=True)
+    assert SC.schet(SC.zapisi(tmp_path))['otkat'] is False                                          # один ложный — ещё нет
+    _zadanie(tmp_path, 'b', 'kind', 'document', poprobyval=True, gotovo=True)
+    s = SC.schet(SC.zapisi(tmp_path))
+    assert s['lozhnyh_kind'] == 2 and s['otkat'] is True and 'ПОРОГ ОТКАТА' in SC.stroka(s)
+    assert SC.main([str(tmp_path)]) == 3                                                            # код выхода 3 — сторож может откатить по нему
+
+
+def test_schetchik_odin_lozhnyj_iz_20_ne_otkat_lozhnye_pervogo_puti_porog_ne_dvigayut(tmp_path):
+    import ne_plan_schetchik as SC
+    s = SC.schet([{'zadanie': str(i), 'put': 'kind', 'kind': 'screenshot', 'plan': 'no', 'kod': 'план', 'poprobyval': i == 0, 'gotovo': i == 0, 'mtime': 0} for i in range(20)])
+    assert s['kind'] == 20 and s['lozhnyh_kind'] == 1 and s['otkat'] is False                      # 1/20 = 5 % — не больше 5 %, и L < 2
+    z = [{'zadanie': str(i), 'put': 'kind', 'kind': 'screenshot', 'plan': 'no', 'kod': 'план', 'poprobyval': False, 'gotovo': False, 'mtime': 0} for i in range(25)]
+    z += [{'zadanie': 'x', 'put': 'kod+chitatel', 'kind': 'screenshot', 'plan': 'no', 'kod': 'не план', 'poprobyval': True, 'gotovo': True, 'mtime': 0}] * 5   # ложные ПЕРВОГО пути порог kind не двигают
+    s = SC.schet(z)
+    assert s['kind'] == 25 and s['veroyatno_lozhnyh'] == 5 and s['lozhnyh_kind'] == 0 and s['otkat'] is False
+    assert SC.schet([])['otkat'] is False and SC.main([str(tmp_path / 'net-takoj-papki')]) == 0     # пустая база — строка с нулями, не ошибка
