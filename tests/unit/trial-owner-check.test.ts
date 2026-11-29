@@ -3,7 +3,7 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, checkHref, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, readerLine, resultLine, savedLine, scaleSentence, sheetImageHref,
+  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, readerLine, resultLine, savedLine, scaleSentence, sheetImageHref,
   sizeNote, startHref, tourLink, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { stepsOf, waitingNote } from "@/lib/trial/steps";
@@ -95,6 +95,12 @@ describe("страница итога Э4 (С1): строка итога, пом
     expect(resultLine({ ...BLOCK, verdict: "ready" }, "2381")).toBe("Прочитано, проверка прошла · запись № 2381");
     expect(resultLine(BLOCK)).toBe("Прочитано, проверено частично");
     expect(resultLine({ ...BLOCK, verdict: "refused" }, null)).toBe("Лист не прочитан");
+  });
+  it("план не прошёл проверку — не прячем, пометка «возможно неверно» словами сторожа (TG 2037)", () => {
+    expect(maybeWrong({ ...BLOCK, verdict: "ready" })).toBeNull();
+    expect(maybeWrong(BLOCK)).toBe("Возможно неверно: Две комнаты без проверки.");
+    expect(maybeWrong({ ...BLOCK, verdict: "fix", verdictText: "", rules: [{ code: "П3", text: "у кухни нет входа" }] })).toBe("Возможно неверно: у кухни нет входа.");
+    expect(maybeWrong({ ...BLOCK, verdict: "fix", verdictText: "Нет входа." })).toBe("Возможно неверно: Нет входа.");
   });
   it("«размер не сходится» — только когда площадь есть и не сошлась", () => {
     expect(sizeNote({ status: "listing", ppm: 50, inliers: 0, n: 0, areaM2: 61 })).toMatch(/^Размер не сходится с вашими цифрами: общая площадь 61 м²/);

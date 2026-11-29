@@ -36,6 +36,13 @@ export function resultLine(e: EtazhiBlock, runId: string | null = null): string 
   return `${PLAIN[e.verdict]}${runId ? ` · запись № ${runId}` : ""}`;
 }
 
+/** План, не пропущенный проверкой, показываем всё равно — с пометкой «возможно неверно» словами сторожа (владелец TG 2037). Прошёл — null. */
+export function maybeWrong(e: EtazhiBlock): string | null {
+  if (e.verdict === "ready") return null;
+  const why = e.verdictText.trim() || e.rules.map((r) => r.text).join("; ");
+  return `Возможно неверно${why ? `: ${why}` : ""}.`.replace(/\.\.$/, ".");
+}
+
 /** Пометка (только пометка, TG 1987): общая площадь есть, но с начерченным не сошлась. Сошлась или площади нет — null. */
 export function sizeNote(scale: FloorplanResult["scale"]): string | null {
   if (scale.status === "area" || !scale.areaM2) return null;

@@ -12,7 +12,7 @@ import c from "@/components/trial/check.module.css";
 import { SheetZoom } from "@/components/trial/SheetZoom";
 import { floorplanResult, trialMarkRow, type EtazhiBlock, type FloorplanResult, type TrialMarkRow } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, okEditKey, ownerSheetHref, readerLine, resultLine, savedLine, scaleSentence, sizeNote, startHref, tourLink, verdictTone,
+  MARK_LABEL, PENDING_TEXT, maybeWrong, okEditKey, ownerSheetHref, readerLine, resultLine, savedLine, scaleSentence, sizeNote, startHref, tourLink, verdictTone,
   viewer3dHref,
 } from "@/lib/trial/owner-check";
 
@@ -103,6 +103,8 @@ export function OwnerCheck({ id, o, k }: { id: string; o: string; k: string | nu
               <>
                 <p>Наш план квартиры в объёме: вид сверху и прогулка внутри.</p>
                 <a className={`${l.btn} ${l.btnPrimary}`} href={viewer3dHref(origin, id, o)} target="_blank" rel="noopener noreferrer" data-testid="check-3d">Посмотреть в 3D</a>
+                {/* план, не пропущенный проверкой, не скрываем — с пометкой словами сторожа (владелец TG 2037) */}
+                {e && maybeWrong(e) ? <p className={c.maybe} data-testid="check-3d-maybe">{maybeWrong(e)}</p> : null}
               </>
             ) : null}
             <p>Тур и вкладка «План квартиры» — лист рядом с построенным: сверьте комнаты и двери.</p>

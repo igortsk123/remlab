@@ -161,8 +161,11 @@ test("на правку: правила сторожа бытовыми слов
   await page.getByTestId("learn-send").click();
   await page.waitForURL(new RegExp(`/try\\?lang=ru&o=${OWN}$`), { timeout: 15_000 });
   expect((await mark(id)).map((m) => [m.mark, m.comment])).toEqual([["learn", "Кладовая слита с коридором"]]);
+  await putPlan(request, id);                                       // план не прошёл проверку — 3D всё равно есть, с пометкой (TG 2037)
   await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);       // вернулся — видно, что ушло
   await expect(page.getByTestId("mark-saved")).toContainText("Сохранено: комментарий для обучения — «Кладовая слита с коридором»");
+  await expect(page.getByTestId("check-3d")).toBeVisible();
+  await expect(page.getByTestId("check-3d-maybe")).toHaveText(/^Возможно неверно: /);
 });
 
 test("план Этажей есть → «Посмотреть в 3D» открывает его в просмотрщике; без ключа план не отдаётся", async ({ page, request }) => {
@@ -176,6 +179,7 @@ test("план Этажей есть → «Посмотреть в 3D» откр
   await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);
   const btn = page.getByTestId("check-3d");
   await expect(btn).toBeVisible();
+  await expect(page.getByTestId("check-3d-maybe")).toHaveCount(0);   // проверка прошла — пометки нет
   await snap(page, "d-s-planom");
   const href = (await btn.getAttribute("href"))!;
   expect(href.startsWith("/vendor/planwalk/planwalk.html?plan=")).toBe(true);
