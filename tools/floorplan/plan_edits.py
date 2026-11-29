@@ -1,0 +1,187 @@
+"""План Этажей (plan.v1 рисовальщика Planwalk) для «Посмотреть в 3D» после правки окон и дверей владельцем (план try-skvoznoy-02, С4; T-try-S4).
+
+Канон правок — `result` задания (см листа, `opening_edits.apply`: окна и двери владельца на копии результата). Здесь тот же итог переносится на
+ИСХОДНЫЙ план агента (`plan-clean.json`), чтобы 3D показал те же окна и двери, что 2D на странице:
+  * переходник `etazhi/plan_to_result.convert_level` кладёт проёмы уровня `levels[i]` в панель `p{i}` по порядку, пропуская проём без стены
+    и на стене короче 1 см, и переводит единицы плана в см умножением на `k` (`m` → 100) без сдвига. Поэтому распознанный проём `s<n>` панели —
+    ровно n-й из НЕпропущенных проёмов уровня (`kept_openings`);
+  * проём без правки (`user` нет) остаётся в плане как был (поля агента целиком); правленый — та же запись с новой стеной, `offset`, `width`, `type`;
+    снятый (нет в итоговой панели) — убирается; добавленный (`u…`) — новый проём `id = u_<ключ>` на ближайшей стене.
+  * стена правленого проёма — его прежняя, если центр от неё ближе `KEEP_WALL_CM` (у угла дверь не перескакивает на соседнюю), иначе ближайшая;
+    окно — только на наружной стене (страница другого не даёт), дальше `WALL_NEAR_CM` от стен — не ложится (в журнал).
+
+Площадь комнаты — одна для 2D и 3D (директор 29.11): `fill_areas` ставит комнате без площади с листа `area` «внутри стен» — контур по осям стен
+минус полосы стен (толщина своя или по виду, как у Planwalk и переходника: наружная 30, внутренняя 12, перегородка 8 см). Planwalk показывает
+заданную площадь как есть (без «~»), страница берёт её из того же плана. Площадь с листа (`area`) не трогается.
+"""
+from __future__ import annotations
+
+import copy
+import math
+import re
+
+UNIT = {'cm': 1.0, 'm': 100.0, 'mm': 0.1}          # = plan_to_result.UNIT
+THICK_CM = {'exterior': 30.0, 'interior': 12.0, 'partition': 8.0}
+KEEP_WALL_CM = 25.0
+WALL_NEAR_CM = 60.0
+
+
+def unit_k(plan: dict) -> float:
+    return UNIT.get(plan.get('units', 'cm'), 1.0)
+
+
+def _seg(p, a, b) -> tuple[float, float, float]:
+    """(расстояние, проекция вдоль отрезка от `a`, длина) — точка `p` к отрезку a→b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L = math.hypot(dx, dy)
+    if L <= 0:
+        return math.hypot(p[0] - a[0], p[1] - a[1]), 0.0, 0.0
+    t = max(0.0, min(L, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L))
+    return math.hypot(p[0] - a[0] - dx * t / L, p[1] - a[1] - dy * t / L), t, L
+
+
+def _cm(pt, k: float) -> list:
+    return [float(pt[0]) * k, float(pt[1]) * k]
+
+
+def kept_openings(level: dict, k: float) -> list[int]:
+    """Индексы проёмов уровня, которые переходник положил в панель (тот же отбор, что `convert_level`)."""
+    walls = {w.get('id'): w for w in level.get('walls') or []}
+    out = []
+    for j, o in enumerate(level.get('openings') or []):
+        w = walls.get(o.get('wall'))
+        if not w:
+            continue
+        a, b = _cm(w['from'], k), _cm(w['to'], k)
+        if math.hypot(b[0] - a[0], b[1] - a[1]) < 1.0:
+            continue
+        out.append(j)
+    return out
+
+
+def _place(level: dict, k: float, c: list, width_cm: float, kind: str, prefer: str | None) -> dict | None:
+    """Стена и смещение проёма с центром `c` (см) и шириной `width_cm` → {wall, offset, width} в единицах плана; не у стены — None."""
+    best = None
+    for w in level.get('walls') or []:
+        if kind == 'window' and w.get('kind') != 'exterior':
+            continue
+        a, b = _cm(w['from'], k), _cm(w['to'], k)
+        d, t, L = _seg(c, a, b)
+        if L < 1.0:
+            continue
+        if w.get('id') == prefer and d <= KEEP_WALL_CM:
+            best = (-1.0, w, t, L)
+            break
+        if best is None or d < best[0]:
+            best = (d, w, t, L)
+    if best is None or best[0] > WALL_NEAR_CM:
+        return None
+    _, w, t, L = best
+    wid = min(float(width_cm), L)
+    off = max(0.0, min(L - wid, t - wid / 2))
+    return {'wall': w['id'], 'offset': round(off / k, 4), 'width': round(wid / k, 4)}
+
+
+def _new_id(key: str, used: set) -> str:
+    base = 'u_' + re.sub(r'[^A-Za-z0-9_]', '_', key[1:])[:32]
+    oid, n = base, 2
+    while oid in used:
+        oid, n = f'{base}_{n}', n + 1
+    used.add(oid)
+    return oid
+
+
+def from_result(plan: dict, edited: dict, log=None) -> dict:
+    """Копия плана с окнами и дверями итоговой панели `edited` (результат после `opening_edits.apply`). Панели без ключей проёмов
+    (правок нет) — уровень как был. → новый план (исходный не меняется)."""
+    out = copy.deepcopy(plan)
+    k = unit_k(plan)
+    pans = {str(p.get('id')): p for p in edited.get('panels') or []}
+    for i, lv in enumerate(out.get('levels') or []):
+        pan = pans.get(f'p{i}')
+        if pan is None or not any('key' in o for o in pan.get('openings') or []):
+            continue
+        src = lv.get('openings') or []
+        kept = kept_openings(lv, k)
+        skipped = [src[j] for j in range(len(src)) if j not in set(kept)]
+        used = {str(o.get('id')) for o in src}
+        new = []
+        for o in pan.get('openings') or []:
+            key = str(o.get('key') or '')
+            kind = 'window' if o.get('kind') == 'window' else 'door'
+            if key[:1] == 's' and key[1:].isdigit() and int(key[1:]) < len(kept):
+                rec = copy.deepcopy(src[kept[int(key[1:])]])
+                if not o.get('user'):
+                    new.append(rec)
+                    continue
+                at = _place(lv, k, o['c'], float(o['widthCm']), kind, rec.get('wall'))
+                if at is None:
+                    if log:
+                        log(f'3D: проём {key} уровня {i} не у стены — оставлен как прочитан')
+                    new.append(rec)
+                    continue
+                rec.update(at, type=kind)
+                new.append(rec)
+                continue
+            if key[:1] == 'u':
+                at = _place(lv, k, o['c'], float(o['widthCm']), kind, None)
+                if at is None:
+                    if log:
+                        log(f'3D: добавленный проём {key} уровня {i} не у {"наружной " if kind == "window" else ""}стены — в 3D не ложится')
+                    continue
+                new.append({'id': _new_id(key, used), **at, 'type': kind})
+        lv['openings'] = new + skipped
+    return out
+
+
+def _thick(w: dict, k: float) -> float:
+    """Толщина стены в единицах плана: своя, иначе по виду (как Planwalk: exterior 0,30 м, interior 0,12, partition 0,08)."""
+    t = w.get('thickness')
+    if isinstance(t, (int, float)) and t > 0:
+        return float(t)
+    return THICK_CM.get(w.get('kind'), THICK_CM['interior']) / k
+
+
+def net_area_m2(room: dict, level: dict, k: float) -> float | None:
+    """Площадь комнаты внутри стен, м²: контур по осям стен минус полосы стен уровня. Кривой контур — None."""
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import unary_union
+    pts = room.get('polygon') or []
+    if len(pts) < 3:
+        return None
+    pg = Polygon([(float(x), float(y)) for x, y in pts])
+    if not pg.is_valid:
+        pg = pg.buffer(0)
+    if pg.is_empty:
+        return None
+    bands = [LineString([tuple(w['from']), tuple(w['to'])]).buffer(_thick(w, k) / 2, cap_style=2)
+             for w in level.get('walls') or [] if math.dist(w['from'], w['to']) > 0]
+    net = pg.difference(unary_union(bands)) if bands else pg
+    return round(net.area * k * k / 1e4, 2)
+
+
+def fill_areas(plan: dict) -> dict:
+    """Копия плана: комнатам без площади с листа — `area` внутри стен (в единицах плана², как поле plan.v1). Площадь с листа не трогается."""
+    out = copy.deepcopy(plan)
+    k = unit_k(plan)
+    for lv in out.get('levels') or []:
+        for r in lv.get('rooms') or []:
+            a = r.get('area')
+            if isinstance(a, (int, float)) and a > 0:
+                continue
+            m2 = net_area_m2(r, lv, k)
+            if m2 is not None and m2 > 0:
+                r['area'] = round(m2 * 1e4 / (k * k), 6)
+    return out
+
+
+def room_areas(plan: dict) -> dict:
+    """{id комнаты результата `p{i}-r{j}`: площадь м²} — для страницы (2D берёт те же числа, что 3D)."""
+    k = unit_k(plan)
+    out = {}
+    for i, lv in enumerate(plan.get('levels') or []):
+        for j, r in enumerate(lv.get('rooms') or []):
+            a = r.get('area')
+            if isinstance(a, (int, float)) and a > 0:
+                out[f'p{i}-r{j}'] = round(float(a) * k * k / 1e4, 2)
+    return out

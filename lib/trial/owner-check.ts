@@ -18,11 +18,15 @@ export const checkHref = (id: string, o: string, k?: string | null): string =>
 /** Лист человека для страницы итога: исходный файл-картинка или превью (`app/api/trial/[id]/sheet`). */
 export const ownerSheetHref = (id: string, o: string): string => `/api/trial/${encodeURIComponent(id)}/sheet?o=${o}`;
 /** Плоский план Этажей (plan.v1) задания; `lang` — язык заголовка плана в просмотрщике (сервер подменяет `name`, см. `planTitle`). */
-export const ownerPlanHref = (id: string, o: string, lang: TrialLang = "ru"): string => `/api/trial/${encodeURIComponent(id)}/plan?o=${o}&lang=${lang}`;
+export const ownerPlanHref = (id: string, o: string, lang: TrialLang = "ru", v?: number): string =>
+  `/api/trial/${encodeURIComponent(id)}/plan?o=${o}&lang=${lang}${v ? `&v=${v}` : ""}`;
 /** Просмотрщик Planwalk (свой, `public/vendor/planwalk/`, MIT): план — по адресу в `?plan=` (просмотрщик берёт только полный http(s)-адрес). */
 export const PLANWALK_PAGE = "/vendor/planwalk/planwalk.html";
-export const viewer3dHref = (origin: string, id: string, o: string, lang: TrialLang = "ru"): string =>
-  `${PLANWALK_PAGE}?plan=${encodeURIComponent(origin + ownerPlanHref(id, o, lang))}`;
+/** `v` — версия данных (С4: после пересборки с правками окон и дверей просмотрщик берёт новый план, не прежний из кэша). */
+export const viewer3dHref = (origin: string, id: string, o: string, lang: TrialLang = "ru", v?: number): string =>
+  `${PLANWALK_PAGE}?plan=${encodeURIComponent(origin + ownerPlanHref(id, o, lang, v))}`;
+/** Правка окон и дверей владельца (С4): GET — что рисовать, POST — «Сохранить». */
+export const ownerOpeningEditHref = (id: string, o: string): string => `/api/trial/${encodeURIComponent(id)}/owner-opening-edit?o=${o}`;
 /** Заголовок плана в просмотрщике вместо `name` агента (у агента — английское описание квартиры; директор 29.11), файл плана не меняется. */
 export const planTitle = (lang: TrialLang): string => (lang === "en" ? "Apartment plan" : "План квартиры");
 /** «Отправить» → снова загрузка (Э1) с тем же ключом владельца. */
@@ -53,7 +57,7 @@ export function sizeNote(scale: FloorplanResult["scale"]): string | null {
 }
 
 /** Что ещё не сделано на этом пути (строка «пока нет»). */
-export const PENDING_TEXT = "правка окон и дверей, улучшение плохих фото, ссылка Этажей";
+export const PENDING_TEXT = "правка стен, улучшение плохих фото, ссылка Этажей";
 
 /** Картинка листа во вкладке тура «План квартиры» (`tour-source.ts`): только по ключу правки. */
 export const sheetImageHref = (id: string, k: string): string => `/try/${encodeURIComponent(id)}/tour/source?k=${k}`;

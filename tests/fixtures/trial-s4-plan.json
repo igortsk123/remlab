@@ -1,0 +1,308 @@
+{
+ "version": 1,
+ "name": "Условный лист tests/fixtures/trial-ask-sheet.jpg: две комнаты, кухня, ванная, коридор",
+ "units": "m",
+ "meta": {
+  "source": "image",
+  "scale_note": "e2e: 0.01 m/px по наружному прямоугольнику 973 x 652 px листа",
+  "notes": "фикстура страницы итога Э4 (С1): кнопка «Посмотреть в 3D»"
+ },
+ "levels": [
+  {
+   "id": "L0",
+   "walls": [
+    {
+     "id": "w_top",
+     "from": [
+      0,
+      0
+     ],
+     "to": [
+      9.73,
+      0
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w_right",
+     "from": [
+      9.73,
+      0
+     ],
+     "to": [
+      9.73,
+      6.52
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w_bot",
+     "from": [
+      9.73,
+      6.52
+     ],
+     "to": [
+      0,
+      6.52
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w_left",
+     "from": [
+      0,
+      0
+     ],
+     "to": [
+      0,
+      6.52
+     ],
+     "kind": "exterior"
+    },
+    {
+     "id": "w_kitchen_r",
+     "from": [
+      4.97,
+      0
+     ],
+     "to": [
+      4.97,
+      3.57
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w_kitchen_b",
+     "from": [
+      0,
+      2.67
+     ],
+     "to": [
+      4.97,
+      2.67
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w_bath_r",
+     "from": [
+      2.67,
+      2.67
+     ],
+     "to": [
+      2.67,
+      6.52
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w_room1_b",
+     "from": [
+      4.97,
+      3.57
+     ],
+     "to": [
+      9.73,
+      3.57
+     ],
+     "kind": "interior"
+    },
+    {
+     "id": "w_hall_l",
+     "from": [
+      6.37,
+      3.57
+     ],
+     "to": [
+      6.37,
+      6.52
+     ],
+     "kind": "interior"
+    }
+   ],
+   "openings": [
+    {
+     "id": "d_entry",
+     "wall": "w_bot",
+     "type": "door",
+     "offset": 1.4,
+     "width": 0.9
+    },
+    {
+     "id": "d_room1",
+     "wall": "w_room1_b",
+     "type": "door",
+     "offset": 2.4,
+     "width": 0.8
+    },
+    {
+     "id": "d_room2",
+     "wall": "w_hall_l",
+     "type": "door",
+     "offset": 1.2,
+     "width": 0.8
+    },
+    {
+     "id": "d_bath",
+     "wall": "w_bath_r",
+     "type": "door",
+     "offset": 2.4,
+     "width": 0.7
+    },
+    {
+     "id": "d_kitchen",
+     "wall": "w_kitchen_b",
+     "type": "door",
+     "offset": 3.6,
+     "width": 0.8
+    },
+    {
+     "id": "win_k",
+     "wall": "w_top",
+     "type": "window",
+     "offset": 2.4,
+     "width": 1.4
+    },
+    {
+     "id": "win_r1",
+     "wall": "w_top",
+     "type": "window",
+     "offset": 7.3,
+     "width": 1.6
+    },
+    {
+     "id": "win_r2",
+     "wall": "w_left",
+     "type": "window",
+     "offset": 4.6,
+     "width": 1.2
+    }
+   ],
+   "rooms": [
+    {
+     "id": "r_kitchen",
+     "name": "Кухня",
+     "polygon": [
+      [
+       0,
+       0
+      ],
+      [
+       4.97,
+       0
+      ],
+      [
+       4.97,
+       2.67
+      ],
+      [
+       0,
+       2.67
+      ]
+     ],
+     "area": 11.71
+    },
+    {
+     "id": "r_room1",
+     "name": "Комната 1",
+     "polygon": [
+      [
+       4.97,
+       0
+      ],
+      [
+       9.73,
+       0
+      ],
+      [
+       9.73,
+       3.57
+      ],
+      [
+       4.97,
+       3.57
+      ]
+     ],
+     "area": 15.29
+    },
+    {
+     "id": "r_bath",
+     "name": "Ванная",
+     "polygon": [
+      [
+       0,
+       2.67
+      ],
+      [
+       2.67,
+       2.67
+      ],
+      [
+       2.67,
+       6.52
+      ],
+      [
+       0,
+       6.52
+      ]
+     ],
+     "area": 8.95
+    },
+    {
+     "id": "r_room2",
+     "name": "Комната 2",
+     "polygon": [
+      [
+       2.67,
+       2.67
+      ],
+      [
+       4.97,
+       2.67
+      ],
+      [
+       4.97,
+       3.57
+      ],
+      [
+       6.37,
+       3.57
+      ],
+      [
+       6.37,
+       6.52
+      ],
+      [
+       2.67,
+       6.52
+      ]
+     ],
+     "area": 11.77
+    },
+    {
+     "id": "r_hall",
+     "name": "Коридор",
+     "polygon": [
+      [
+       6.37,
+       3.57
+      ],
+      [
+       9.73,
+       3.57
+      ],
+      [
+       9.73,
+       6.52
+      ],
+      [
+       6.37,
+       6.52
+      ]
+     ],
+     "area": 8.63
+    }
+   ]
+  }
+ ]
+}

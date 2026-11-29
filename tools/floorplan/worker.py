@@ -20,7 +20,8 @@ TRIAL_MEM_MIN_GB (3), TRIAL_DEV_KEEP_HOURS (24 — рабочие папки з�
 TRIAL_FP_CACHE (кэш analyze стенда, по умолчанию нет).
 Путь чтения (T-try-etazhi-1, ADR-0498): TRIAL_READER=legacy|etazhi (умолчание legacy — прежний `pipeline.py`). etazhi — чтение путём Этажей из снимка
 (`try_etazhi.py job`: проверка SHA256SUMS снимка перед каждым заданием, агент Opus по подписке, сторож, переходник в result.json); мебели и фото тура нет,
-пересборки не берутся; TRIAL_ETAZHI_SNAP — снимок (по умолчанию ZHIVOY), TRIAL_ETAZHI_DAY_CAP — прогонов агента в сутки на всю /try (100; стоп
+из пересборок — только правка окон и дверей владельца (С4: `etazhi_edit.EtazhiEdit` — одна версия «стены и проёмы», затем план с правками
+для 3D, `send_edited_plan`); TRIAL_ETAZHI_SNAP — снимок (по умолчанию ZHIVOY), TRIAL_ETAZHI_DAY_CAP — прогонов агента в сутки на всю /try (100; стоп
 недели снят, TG 1963/1966), TRIAL_ETAZHI_TIMEOUT_S (2400), TRIAL_ETAZHI_PY (питон раннера снимка).
 С1 (план try-skvoznoy-02): сервер с экраном Э2 шлёт в claim `komnaty` → фаза `komnaty` (таблица комнат → POST …/komnaty, задание ЖДЁТ «Далее»,
 агент не зовётся); после «Далее» — `build` в той же папке с журналом правок. В конце задания (готово или сбой) — шаги вызовов на POST …/trace
@@ -117,7 +118,8 @@ class Cfg:
     # боевой воркер и перевыпуск включают из окружения (`from_env`, TRIAL_CARDS=0 — выключить)
     cards: bool = False
     # какой путь читает планировку (T-try-etazhi-1, ADR-0498): `legacy` — прежний `pipeline.py job` (умолчание), `etazhi` — путь Этажей из снимка
-    # (`try_etazhi.py job`: агент Opus по подписке → чистка → сторож → переходник). При etazhi мебель и фото тура выключены, пересборки не берём.
+    # (`try_etazhi.py job`: агент Opus по подписке → чистка → сторож → переходник). При etazhi мебель и фото тура выключены; из пересборок —
+    # только `edit` (окна и двери владельца, С4 — `etazhi_edit.py`), остальные виды — отказ `internal`.
     reader: str = 'legacy'
     etazhi_snap: str | None = None                 # TRIAL_ETAZHI_SNAP: папка снимка или файл-указатель; пусто — ZHIVOY
     etazhi_timeout_s: float = 2400.0               # агент + подписи + наложение + сторож (TRIAL_ETAZHI_TIMEOUT_S)
@@ -412,7 +414,7 @@ class Worker:
             try:
                 st, body = self.api.call('POST', '/api/trial/worker/claim',
                                          {'workerId': self.cfg.worker_id, 'version': VERSION, 'paused': bool(reason), **({'pauseReason': str(reason)[:200]} if reason else {}),
-                                          **({'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True} if self.cfg.furnish else {})},
+                                          **self.rebuild_skills()},
                                          read_max=CLAIM_READ_MAX)
             except NetError as e:
                 log(f'claim: {e}')
@@ -708,7 +710,7 @@ class Worker:
 
     def send_plan(self, jid: str, wd: Path) -> bool:
         """План агента → прод `POST …/<id>/plan` (Bearer) — кнопка «Посмотреть в 3D» (planwalk) на Э4. Тело `{id, plan}`; файла нет или он
-        больше 2 МБ — тихо пропустить (кнопки не будет); сбой — только журнал."""
+        больше 2 МБ — тихо пропустить (кнопки не будет); сбой — только журнал. Сервер хранит его и как ИСХОДНЫЙ (правки С4 ложатся на него)."""
         try:
             data = self.plan_file(wd, jid).read_bytes()
         except OSError:
@@ -721,9 +723,50 @@ class Worker:
         except ValueError:
             log(f'{jid}: план агента — не JSON, не шлю')
             return False
-        st = self._post(f'/api/trial/worker/{jid}/plan', {'id': jid, 'plan': plan}, tries=3)
-        log(f'{jid}: план агента {len(data)} Б → {st}')
+        return self._plan_out(jid, plan, edited=False)
+
+    def _plan_out(self, jid: str, plan: dict, edited: bool) -> bool:
+        """План → прод. Комнатам без площади с листа — площадь внутри стен (`plan_edits.fill_areas`): одно число для 3D и 2D (С4)."""
+        import plan_edits
+        try:
+            plan = plan_edits.fill_areas(plan)
+        except Exception as e:  # noqa: BLE001 — кривой контур не должен отнять кнопку 3D: план как есть, Planwalk посчитает сам
+            log(f'{jid}: площади плана не посчитаны ({type(e).__name__}: {e}) — шлю как есть')
+        text = json.dumps(plan, ensure_ascii=False, separators=(',', ':'))
+        if len(text) > PLAN_MAX:
+            log(f'{jid}: план {len(text)} зн. — не шлю')
+            return False
+        st = self._post(f'/api/trial/worker/{jid}/plan', {'id': jid, 'plan': plan, **({'edited': True} if edited else {})}, tries=3)
+        log(f'{jid}: план {"с правками окон и дверей " if edited else "агента "}{len(text)} зн. → {st}')
         return st == 200
+
+    def send_edited_plan(self, jid: str, edited_result: dict) -> bool:
+        """После пересборки правки (С4): исходный план агента с сервера (`GET …/<id>/plan`, Bearer) + итог проёмов `edited_result`
+        (`plan_edits.from_result`) → план для 3D (`edited: true` — исходный на сервере не меняется). Сбой — журнал: 3D остаётся прежним."""
+        import plan_edits
+        try:
+            st, body = self.api.call('GET', f'/api/trial/worker/{jid}/plan', read_max=PLAN_MAX + 64 * 1024)
+        except NetError as e:
+            log(f'{jid}: исходный план: {e}')
+            return False
+        plan = (body or {}).get('plan') if st == 200 else None
+        if not isinstance(plan, dict):
+            log(f'{jid}: исходного плана нет ({st}) — 3D без правок')
+            return False
+        try:
+            plan = plan_edits.from_result(plan, edited_result, log=lambda m: log(f'{jid}: {m}'))
+        except Exception as e:  # noqa: BLE001 — перенос правок не должен ронять воркер
+            log(f'{jid}: правки на план 3D не легли ({type(e).__name__}: {e})')
+            return False
+        return self._plan_out(jid, plan, edited=True)
+
+    def rebuild_skills(self) -> dict:
+        """Что воркер умеет из пересборок (claim): прежний путь с мебелью — всё; путь Этажей — только `edit` (окна и двери владельца, С4)."""
+        if self.cfg.furnish:
+            return {'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True}
+        if self.cfg.reader == 'etazhi':
+            return {'rebuilds': True, 'edit': True}
+        return {}
 
     def send_komnaty(self, lease: dict, wd: Path) -> None:
         """Таблица комнат готова (фаза `komnaty`) → прод: задание ЖДЁТ «Далее» (аренда снимается, попытка не тратится). Сбой — задание в
@@ -802,6 +845,11 @@ class Worker:
             log(f'claim: «перечитать планировку» {rid} без листа/версии ({mime!r})')
             self.fail_rebuild(lease, wd, 'internal', False, 'reparse without mime or bundle')
             return
+        etazhi = self.cfg.reader == 'etazhi' and not self.cfg.furnish
+        if etazhi and not edit:                      # путь Этажей строит только стены: из пересборок — правка окон и дверей (С4)
+            log(f'claim: пересборка {rid} вида {rb.get("kind")!r} на пути Этажей не ведётся')
+            self.fail_rebuild(lease, wd, 'internal', False, f'etazhi: only edit rebuilds (got {str(rb.get("kind"))[:20]})')
+            return
         # текст агента в журнал не пишем — только его длину
         person = text and rb.get('listingSource') == 'person'      # «текст» — JSON чисел человека (try-ploshchadi-01)
         what = (f'числа человека ({len(rb["listingText"])} зн.)' if person else f'текст агента ({len(rb["listingText"])} зн.)') if text else ('правка комнаты' if edit else
@@ -824,6 +872,10 @@ class Worker:
                 cv = conveyor.ListingRebuild(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], str(rb['listingText']),
                                              mime, EXT[mime], edits=edits, opening_edits=ops, person=person)
                 end = cv.rebuild()
+            elif edit and etazhi:
+                import etazhi_edit
+                cv = etazhi_edit.EtazhiEdit(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops)
+                end = cv.rebuild()
             elif edit:
                 end = conveyor.EditRebuild(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops,
                                            confirm=rb.get('confirm') is True).rebuild()
@@ -845,6 +897,8 @@ class Worker:
             nr = getattr(cv, 'new_result', None)
             if isinstance(nr, dict) and (nr.get('source') or {}).get('preview'):
                 self.send_source(jid, wd / 'plan')
+            if etazhi and cv is not None:            # С4: те же окна и двери — в план для «Посмотреть в 3D»
+                self.send_edited_plan(jid, cv.result)
         elif end in ('stale', 'lost'):               # stale — сервер уже пометил пересборку; lost — она не наша
             self.done.append((rid, end))
         elif end == 'stop':

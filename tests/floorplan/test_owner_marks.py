@@ -111,7 +111,8 @@ def test_claim_carries_pause_reason(tmp_path, monkeypatch):
     w.loop(max_iter=1)
     claim = next(b for m, p, b in api.calls if p == '/api/trial/worker/claim')
     assert claim['paused'] is True and claim['pauseReason'].startswith('etazhi_queue_busy: потолок')
-    assert 'rebuilds' not in claim and 'listing' not in claim                           # пересборок при etazhi не берём
+    # при etazhi из пересборок — только правка окон и дверей владельца (С4, `etazhi_edit.py`): ни текста, ни «перечитать»
+    assert claim['rebuilds'] is True and claim['edit'] is True and 'listing' not in claim and 'reparse' not in claim
     api.calls.clear()
     monkeypatch.setattr(w, 'breaker', lambda: None)
     w.loop(max_iter=1)

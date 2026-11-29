@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+
+import type { TrialOwnerPanel } from "@/contracts/trial";
+import { ownerPanels, planFacts } from "@/lib/trial/repo-owner-plan";
+import {
+  addAt, areaText, clampOn, geo, initOps, isChanged, labelAt, moveBy, nearestWall, newKey, saveChunks, sameSheet, sheetRect, swingN, touched,
+  viewBox, wallWord, widen, type Op,
+} from "@/lib/trial/plan-edit";
+
+// Правка окон и дверей владельцем на странице итога Э4 (план try-skvoznoy-02, срез С4; T-try-S4): чистая логика страницы (`lib/trial/plan-edit.ts`) и
+// сборка вида из плана для 3D и версии данных (`lib/trial/repo-owner-plan.ts`). Стена проёма — ближайшая (как у воркера `plan_edits._place`),
+// окно — только на наружной; сдвиг и ширина в пределах стены; на сервер — только тронутые; площадь — из плана для 3D, одна с Planwalk.
+
+/** Квартира 6×4 м: наружные стены по краю, перегородка x=300; дверь в перегородке, окно сверху. */
+const PANEL: TrialOwnerPanel = {
+  id: "p0", title: "Квартира", sheet: { x0: 100, y0: 50, pxPerCm: 0.5 },
+  rooms: [{ id: "kitchen", srcId: "p0-r0", name: "Кухня", contour: [[0, 0], [300, 0], [300, 400], [0, 400]], areaM2: 10.5 },
+    { id: "room-1", srcId: "p0-r1", name: "Комната", contour: [[300, 0], [600, 0], [600, 400], [300, 400]], areaM2: null }],
+  walls: [{ a: [0, 0], b: [600, 0], t: 30, exterior: true }, { a: [600, 0], b: [600, 400], t: 30, exterior: true },
+    { a: [600, 400], b: [0, 400], t: 30, exterior: true }, { a: [0, 400], b: [0, 0], t: 30, exterior: true },
+    { a: [300, 0], b: [300, 400], t: 12, exterior: false }],
+  openings: [{ key: "s0", kind: "door", c: [300, 200], widthCm: 80, exterior: false }, { key: "s1", kind: "window", c: [460, 0], widthCm: 120, exterior: true },
+    { key: "s2", kind: "door", c: [2000, 2000], widthCm: 80, exterior: false }],
+};
+const GS = PANEL.walls.map(geo);
+const op = (ops: Op[], key: string) => ops.find((o) => o.key === key)!;
+
+describe("С4: правка окон и дверей — логика страницы", () => {
+  it("проёмы сборки ложатся на ближайшую стену; без стены рядом — не рисуются и не правятся", () => {
+    const ops = initOps(PANEL);
+    expect(ops.map((o) => [o.key, o.wall, Math.round(o.t), o.w])).toEqual([["s0", 4, 200, 80], ["s1", 0, 460, 120]]);
+    expect(ops.every((o) => !isChanged(o))).toBe(true);
+    expect(nearestWall(GS, [150, 40])).toEqual({ wall: 0, s: 150 });
+    expect(nearestWall(GS, [150, 200])).toBeNull();                                   // середина комнаты: стены дальше 60 см
+    expect(nearestWall(GS, [295, 30])).toEqual({ wall: 4, s: 30 });                   // ближе всего перегородка
+    expect(nearestWall(GS, [295, 30], 0, true)).toEqual({ wall: 0, s: 295 });         // окну перегородка не годится — верхняя наружная
+  });
+
+  it("сдвиг и ширина — в пределах стены, от углов не ближе 10 см; ширина 30…600", () => {
+    expect(clampOn(400, 20, 80)).toEqual({ t: 50, w: 80 });
+    expect(clampOn(400, 390, 80)).toEqual({ t: 350, w: 80 });
+    expect(clampOn(400, 200, 10)).toEqual({ t: 200, w: 30 });
+    expect(clampOn(400, 200, 900)).toEqual({ t: 200, w: 380 });
+    const s0 = op(initOps(PANEL), "s0");
+    expect(moveBy(s0, GS, 10).t).toBeCloseTo(210);
+    expect(widen(s0, GS, 10).w).toBe(90);
+    expect(isChanged(moveBy(s0, GS, 10))).toBe(true);
+    expect(isChanged(moveBy(s0, GS, 0.3))).toBe(false);                               // меньше полусантиметра — не правка
+  });
+
+  it("добавить: окно — только на наружную стену; там, где нажали", () => {
+    expect(addAt(GS, 4, [300, 100], "window", "uAAAAAAAAAAAA")).toBeNull();
+    const d = addAt(GS, 4, [300, 100], "door", "uBBBBBBBBBBBB")!;
+    expect([d.wall, d.t, d.w, d.orig]).toEqual([4, 100, 80, null]);
+    const w = addAt(GS, 0, [150, 3], "window", "uCCCCCCCCCCCC")!;
+    expect([w.wall, w.t, w.w]).toEqual([0, 150, 100]);
+    expect(newKey(() => 0.5)).toMatch(/^u[a-z0-9]{12}$/);
+  });
+
+  it("«Сохранить»: только тронутые; свой новый, снятый до сохранения, не уходит; «проём» уходит дверью; куски по 30", () => {
+    let ops = initOps(PANEL);
+    expect(saveChunks(ops, GS)).toEqual([]);
+    ops = ops.map((o) => (o.key === "s0" ? moveBy(widen(o, GS, 10), GS, 30) : o.key === "s1" ? { ...o, removed: true } : o));
+    ops.push({ ...addAt(GS, 0, [150, 0], "window", "uNEWWIN000001")! }, { ...addAt(GS, 2, [100, 400], "door", "uGONE00000001")!, removed: true });
+    expect(touched(ops).map((o) => o.key)).toEqual(["s0", "s1", "uNEWWIN000001"]);
+    expect(saveChunks(ops, GS)).toEqual([[
+      { key: "s0", kind: "door", c: [300, 230], w_cm: 90, removed: false },
+      { key: "s1", kind: "window", c: [460, 0], w_cm: 120, removed: true },
+      { key: "uNEWWIN000001", kind: "window", c: [150, 0], w_cm: 100, removed: false },
+    ]]);
+    const many: Op[] = Array.from({ length: 31 }, (_, i) => ({ key: `u${String(i).padStart(8, "0")}`, kind: "opening", wall: 0, t: 100, w: 80, orig: null, removed: false }));
+    const parts = saveChunks(many, GS);
+    expect(parts.map((p) => p.length)).toEqual([30, 1]);
+    expect(parts[0]![0]!.kind).toBe("door");
+  });
+
+  it("рисунок: рамка с полем; дверь наружной стены — внутрь, перегородки — от середины; стена словами; площадь как в 3D", () => {
+    const vb = viewBox(PANEL);
+    expect(vb).toEqual({ x: -130, y: -130, w: 860, h: 660 });
+    expect(swingN(GS[0]!, 300, [300, 200])).toEqual([-0, 1]);                         // верхняя стена: внутрь — вниз
+    expect(wallWord(GS[0]!, [300, 200])).toBe("на стене сверху");
+    expect(wallWord(GS[1]!, [300, 200])).toBe("на стене справа");
+    expect(wallWord(GS[4]!, [300, 200])).toBe("на перегородке");
+    expect(areaText(10.46)).toBe("10,5 м²");
+    expect(areaText(14.95)).toBe("15 м²");                                            // как в 3D (кадр С4: было «14,9» против «15 m²»)
+  });
+
+  it("подпись комнаты — внутри комнаты и не на дуге двери; не влезает — шрифт меньше, потом только имя", () => {
+    const room = PANEL.rooms[0]!.contour;
+    const L = labelAt(room, "Кухня", "10,5 м²", [{ c: [300, 160], r: 80 }], { n: 26, a: 21 });
+    expect(L.two).toBe(true);
+    expect(L.p[0]).toBeGreaterThan(20);
+    expect(L.p[0]).toBeLessThan(280);
+    expect(Math.hypot(L.p[0] - 300, L.p[1] - 160)).toBeGreaterThan(80);
+    const tiny = labelAt([[0, 0], [60, 0], [60, 60], [0, 60]], "Гардеробная", "2,1 м²", [], { n: 26, a: 21 });
+    expect(tiny.two).toBe(false);
+  });
+
+  it("подпись — не на теле стены: контур по осям, стена 30 см съедает по 15 см с краёв (кадр С4: «2,2 м²» лежало на нижней стене)", () => {
+    const room: [number, number][] = [[0, 0], [300, 0], [300, 100], [0, 100]];
+    const fs = { n: 26, a: 21 };
+    expect(labelAt(room, "Комната 3", "2,2 м²", [], fs).fn).toBe(26);                  // без стен влезает крупно
+    const walls = [geo({ a: [0, 0], b: [300, 0], t: 30, exterior: true }), geo({ a: [0, 100], b: [300, 100], t: 30, exterior: true })];
+    const L = labelAt(room, "Комната 3", "2,2 м²", [], fs, walls);
+    expect(L.fn).toBeLessThan(26);                                                     // со стенами — мельче, но внутри
+    expect(L.p[1] - L.fn * 0.95).toBeGreaterThanOrEqual(15);
+    expect(L.p[1] + (L.two ? L.fa * 1.25 : L.fn * 0.3)).toBeLessThanOrEqual(85);
+  });
+
+  it("не влезло нигде — имя мельче всего там, где дальше от дуги двери, а не в центре на дуге (кадр С4: «Комната 3» на двери)", () => {
+    const room: [number, number][] = [[0, 0], [100, 0], [100, 60], [0, 60]];
+    const arc = { c: [50, 0] as [number, number], r: 30 };                            // дверь в середине верхней стены
+    const L = labelAt(room, "Гардеробная комната", "2,1 м²", [arc], { n: 26, a: 21 });
+    expect(L.two).toBe(false);
+    expect(Math.hypot(L.p[0] - 50, L.p[1] - 0)).toBeGreaterThan(30 + 10);              // центр (50, 30) лежал бы у дуги
+    // со стенами по краю (перегородка слева, как у санузла на телефоне): имя не на теле стены, даже если ближе к дуге
+    const walls = [geo({ a: [0, 0], b: [0, 60], t: 12, exterior: false }), geo({ a: [0, 60], b: [100, 60], t: 30, exterior: true })];
+    const W = labelAt(room, "Комната 3", null, [arc], { n: 14, a: 11 }, walls);
+    const hw = "Комната 3".length * W.fn * 0.35;
+    expect(W.p[0] - hw).toBeGreaterThanOrEqual(6);
+    expect(W.p[1] + W.fn * 0.3).toBeLessThanOrEqual(45);
+  });
+
+  it("лист в том же масштабе: рамка листа в см панели; другой формы (превью PDF, повёрнут) — не тот же лист", () => {
+    expect(sheetRect({ x0: 100, y0: 50, pxPerCm: 0.5 }, { w: 1200, h: 900 })).toEqual({ x: -200, y: -100, w: 2400, h: 1800 });
+    expect(sameSheet({ w: 600, h: 450 }, { w: 1200, h: 900 })).toBe(true);              // уменьшенная копия того же листа
+    expect(sameSheet({ w: 900, h: 1200 }, { w: 1200, h: 900 })).toBe(false);
+  });
+});
+
+describe("С4: вид для страницы из плана для 3D и версии данных", () => {
+  const PLAN = JSON.stringify({ units: "m", levels: [{ rooms: [{ area: 10.5 }, { area: 0 }, {}], walls: [
+    { from: [0, 0], to: [6, 0], kind: "exterior" }, { from: [3, 0], to: [3, 4], kind: "partition" }, { from: [1, 1], to: [1.001, 1] },
+    { from: [0, 0], to: [0, 4], thickness: 0.2 }] }] });
+
+  it("площади по id комнаты результата, стены в см с толщиной своей или по виду; короткая стена и кривой план — мимо", () => {
+    const f = planFacts(PLAN);
+    expect([...f.areas]).toEqual([["p0-r0", 10.5]]);
+    expect(f.walls.get("p0")).toEqual([{ a: [0, 0], b: [600, 0], t: 30, exterior: true }, { a: [300, 0], b: [300, 400], t: 8, exterior: false },
+      { a: [0, 0], b: [0, 400], t: 20, exterior: false }]);
+    expect(planFacts("{").areas.size).toBe(0);
+    expect(planFacts(null).walls.size).toBe(0);
+    expect(planFacts(JSON.stringify({ units: "cm", levels: [{ rooms: [{ area: 105000 }] }] })).areas.get("p0-r0")).toBe(10.5);
+  });
+
+  it("панели сборки: площадь — из плана, не из сборки; проём без ключа — `s<номер>`, кривой проём пропущен с номером", () => {
+    const bundle = { trial: { panels: [{ id: "p0", title: "Квартира", sheet: { x0: 1, y0: 2, pxPerCm: 0 },
+      rooms: [{ id: "kitchen", src_id: "p0-r0", name: "Кухня", areaM2: 99, contour: [[0, 0], [300, 0], [300, 400]] }, { id: "bad", contour: [[0, 0]] }],
+      openings: [{ kind: "door", c: "x", widthCm: 80 }, { kind: "window", c: [460, 0], widthCm: 120, exterior: true }, { key: "uMINE0001", kind: "door", c: [1, 1], widthCm: 70 }] }] } };
+    const [p] = ownerPanels(bundle, planFacts(PLAN));
+    expect(p!.sheet).toBeNull();                                                      // рамка без масштаба — как нет рамки
+    expect(p!.rooms).toEqual([{ id: "kitchen", srcId: "p0-r0", name: "Кухня", contour: [[0, 0], [300, 0], [300, 400]], areaM2: 10.5 }]);
+    expect(p!.walls).toHaveLength(3);
+    expect(p!.openings.map((o) => o.key)).toEqual(["s1", "uMINE0001"]);
+    expect(ownerPanels(null, planFacts(PLAN))).toEqual([]);
+  });
+});

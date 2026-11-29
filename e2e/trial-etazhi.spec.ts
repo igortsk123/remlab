@@ -25,6 +25,7 @@ let pg: ReturnType<typeof postgres>;
 test.beforeAll(async () => {
   pg = postgres(TRIAL_DB!, { max: 2, onnotice: () => undefined });
   await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where status in ('queued', 'running')`;
+  await pg`update trial_rebuilds set status = 'failed', error_code = 'internal', finished_at = now() where status in ('queued', 'running')`;   // С4: claim пересборки — своей
 });
 test.afterAll(async () => { await pg?.end(); });
 
@@ -110,7 +111,7 @@ test("ход: в очереди → читается → проверяется 
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
-  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка окон и дверей, улучшение плохих фото, ссылка Этажей");
+  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка стен, улучшение плохих фото, ссылка Этажей");
   await expect(page.getByTestId("check-sheet")).toHaveJSProperty("complete", true);
   expect(await page.getByTestId("check-sheet").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByTestId("check-3d")).toHaveCount(0);
@@ -218,6 +219,153 @@ test("очередь занята: потолок прогонов — «рез�
   const lease = await claim(request, id);
   await stage(request, lease, "labels");
   await expect(page.getByText(/^Очередь занята/)).toHaveCount(0, { timeout: 15_000 });
+});
+
+// С4 (T-try-S4): окна и двери владельца. Данные — переходник Этажей с рамкой листа и план для 3D с площадями внутри стен (fill_areas воркера);
+// фикстура — trial-ask-sheet.jpg (рамка 64,64 и 1 px/см); настоящий лист — TRY_S4_REAL=<папка с sheet.jpg, result.json, plan-areas.json>
+// (готовит ~/remlab-logs/try-s4-e2e/prep.py). Сборка — панели результата, как у воркера (`trial.panels`, src_id = id комнаты результата).
+const S4 = process.env.TRY_S4_REAL;
+const S4_SHEET = S4 ? path.join(S4, "sheet.jpg") : path.join(process.cwd(), "tests/fixtures/trial-ask-sheet.jpg");
+const S4_RESULT = S4 ? path.join(S4, "result.json") : path.join(process.cwd(), "tests/fixtures/trial-s4-result.json");
+const S4_PLAN = S4 ? path.join(S4, "plan-areas.json") : path.join(process.cwd(), "tests/fixtures/trial-s4-plan.json");
+type S4Room = { id: string; name: string; kind: string; contour: number[][]; bbox: unknown; areaM2?: number };
+const S4_GEO = { w: 400, d: 300, title: "Гостиная", openings: [], radiators: [] };
+type S4Panel = { id: string; title?: string; sheet?: unknown; rooms: S4Room[]; openings: unknown[] };
+
+const sha256 = async (s: string) => (await import("node:crypto")).createHash("sha256").update(s).digest("hex");
+async function s4Bundle(api: APIRequestContext, lease: Lease, panels: S4Panel[]) {
+  const bundle = s4BundleText(lease.id, panels);
+  const r = await api.post(`${BASE}/api/trial/worker/bundle`, { headers: AUTH, data: { ...lease, bundle, sha256: await sha256(bundle) } });
+  expect(r.status(), await r.text()).toBe(200);
+}
+function s4BundleText(jobId: string, panels: S4Panel[]): string {
+  return JSON.stringify({
+    trial: { job_id: jobId, scale: "area", panels: panels.map((p) => ({ id: p.id, title: p.title ?? null, sheet: p.sheet ?? null, walls: [], openings: p.openings,
+      rooms: p.rooms.map((r, j) => ({ id: `room-${j}`, src_id: r.id, name: r.name, kind: r.kind, contour: r.contour, bbox: r.bbox, areaM2: r.areaM2 ?? null })) })) },
+    room: S4_GEO, rooms_geo: { living: S4_GEO },
+    apartment_rooms: [{ id: "living", furniture_state: "awaiting_check", furniture_text: "Размер может быть неточным." }],
+    variants: [{ id: "trial-living", room_id: "living", style: "scandi", items: [], pending: false, furniture_state: "awaiting_check" }],
+    feeds: {}, rules: {}, quiz: { questions: [{ id: "style" }] },
+  });
+}
+
+test("С4: окна и двери — лист и план в одном масштабе, выбор, сдвиг, ширина, добавить, удалить; «Сохранить» → пересборка → готово; во весь экран", async ({ page, request }) => {
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
+  await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });
+  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=`), { timeout: 15_000 });
+  const u = new URL(page.url());
+  const id = u.pathname.split("/").pop()!;
+  const lease = await claim(request, id);
+  const res = JSON.parse(await fs.readFile(S4_RESULT, "utf8")) as { panels: S4Panel[] } & Record<string, unknown>;
+  await s4Bundle(request, lease, res.panels);
+  const plan = JSON.parse(await fs.readFile(S4_PLAN, "utf8")) as { levels: { rooms: { area: number }[] }[] };
+  const total = Math.round(plan.levels[0]!.rooms.reduce((a, r) => a + r.area, 0) * 10) / 10;     // масштаб подтверждён по общей площади
+  const fin = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH,
+    data: { ...lease, result: { ...res, scale: { ...(res.scale as object), status: "area", areaM2: total, areaSrc: "both" }, etazhi: block("ready") }, spentUsd: 0.1 } });
+  expect(fin.status(), await fin.text()).toBe(200);
+  expect((await request.post(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH, data: { id, plan } })).status()).toBe(200);
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=`), { timeout: 20_000 });
+
+  // обзор: слева «Исходная планировка» — лист в том же масштабе, справа «3D план»; площадь — из плана для 3D (внутри стен), одна с 3D
+  await expect(page.getByText("Исходная планировка", { exact: true })).toBeVisible();
+  await expect(page.getByText("3D план", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("check-sheet-same")).toBeVisible();
+  await expect(page.getByTestId("check-sheet-approx")).toHaveCount(0);
+  const p2d = page.getByTestId("plan-2d");
+  await expect(p2d).toBeVisible();
+  const area0 = plan.levels[0]!.rooms[0]!.area;
+  expect(Number(await p2d.locator('[data-room="p0-r0"] [data-area]').getAttribute("data-area"))).toBeCloseTo(area0, 2);
+  const nOps = res.panels[0]!.openings.length;
+  await expect(p2d.locator("[data-op]")).toHaveCount(nOps);
+  await snap(page, "s4-1-obzor");
+
+  // выбор двери → полоса правки; сдвиг и ширина → «Правок: 1»
+  await p2d.locator('[data-hit="s0"]').click();
+  await expect(page.getByTestId("plan-editbar")).toBeVisible();
+  const w0 = Number((await page.getByTestId("plan-width").innerText()).replace(/\D/g, ""));
+  await page.getByTestId("plan-move-fwd").click();
+  await page.getByTestId("plan-wide").click();
+  await expect(page.getByTestId("plan-width")).toContainText(String(w0 + 10));
+  await expect(page.getByTestId("plan-savebar")).toContainText("Правок: 1");
+  await snap(page, "s4-2-vybor");
+  // добавить окно на наружную стену (нажатием на стену); удалить третий проём (s2)
+  await page.getByTestId("plan-add-window").click();
+  await expect(page.getByTestId("plan-addbar")).toBeVisible();
+  const wb = (await p2d.locator("[data-wall]").first().boundingBox())!;      // мишень стены — линия толщиной в штрих: высота рамки 0, жмём в точку стены
+  await page.mouse.click(wb.x + wb.width * 0.3, wb.y + wb.height / 2);
+  await expect(p2d.locator("[data-op]")).toHaveCount(nOps + 1);
+  await p2d.locator('[data-hit="s2"]').click();
+  await page.getByTestId("plan-delete").click();
+  await expect(page.getByTestId("plan-savebar")).toContainText("Правок: 3");
+  await snap(page, "s4-3-pravki");
+
+  // «Сохранить» → пересборка (одна, сразу, без черновика); правки в базе
+  await page.getByTestId("plan-save").click();
+  await expect(page.getByTestId("plan-rebuild")).toBeVisible({ timeout: 10_000 });
+  await expect.poll(async () => (await pg`select 1 from trial_rebuilds where job_id = ${id}`).length,
+    { timeout: 10_000, message: await page.getByTestId("owner-check").innerText() }).toBe(1);
+  await expect(page.getByTestId("plan-msg")).toHaveCount(0);
+  await snap(page, "s4-4-peresborka");
+  const rb = await pg`select id, kind, status from trial_rebuilds where job_id = ${id}`;
+  expect(rb.map((r) => [r.kind, r.status])).toEqual([["edit", "queued"]]);
+  const eds = await pg`select op_key, removed, draft from trial_opening_edits where job_id = ${id} order by op_key`;
+  expect(eds).toHaveLength(3);
+  expect(eds.every((e) => e.draft === null)).toBe(true);
+  expect(eds.find((e) => e.op_key === "p0|s2")?.removed).toBe(true);
+
+  // воркер Этажей (умеет только edit) берёт пересборку, берёт ИСХОДНЫЙ план, кладёт план с правками (исходный цел) и новую версию данных;
+  // страница сама видит «готово» и рисует новую версию без «Правок: N». Правки здесь сделаны, как сделал бы воркер, только снятие s2.
+  const cl = await request.post(`${BASE}/api/trial/worker/claim`, { headers: AUTH, data: { workerId: "e2e-etazhi", version: "e2e", rebuilds: true, edit: true } });
+  const got = ((await cl.json()) as { rebuild: { id: string; attempt: number; leaseToken: string; kind: string; baseVersion: number } | null }).rebuild!;
+  expect([got.id, got.kind]).toEqual([rb[0]!.id, "edit"]);
+  expect((await (await request.get(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH })).json()).plan).toEqual(plan);
+  const lv0 = plan.levels[0] as unknown as { openings: unknown[] };
+  const edited = { ...plan, levels: [{ ...lv0, openings: lv0.openings.filter((_, i) => i !== 2) }] };
+  expect((await request.post(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH, data: { id, plan: edited, edited: true } })).status()).toBe(200);
+  expect((await (await request.get(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH })).json()).plan).toEqual(plan);   // исходный не тронут
+  const nb = s4BundleText(id, res.panels.map((p) => ({ ...p, openings: p.openings.filter((_, i) => i !== 2) })));
+  const pub = await request.post(`${BASE}/api/trial/worker/rebuild/publish`, { headers: AUTH,
+    data: { id: got.id, attempt: got.attempt, leaseToken: got.leaseToken, jobId: id, bundle: nb, sha256: await sha256(nb) } });
+  expect(pub.status(), await pub.text()).toBe(200);
+  await expect(page.getByTestId("plan-msg")).toContainText("Готово: план и 3D пересобраны с вашими правками.", { timeout: 15_000 });
+  await expect(page.getByTestId("plan-rebuild")).toHaveCount(0);
+  await expect(page.getByTestId("plan-savebar")).toHaveCount(0);
+  await expect(p2d.locator("[data-op]")).toHaveCount(nOps - 1);
+  await snap(page, "s4-5-gotovo");
+
+  // нажатие на любую картинку — окно на весь экран в полном качестве (лист — картинкой, план — рисунком)
+  for (const v of VIEWS) {
+    await page.setViewportSize({ width: v.width, height: v.height });
+    for (const [btn, modal, name] of [["check-sheet-open", "sheet-zoom", "list"], ["plan-zoom-open", "plan-zoom", "plan"]] as const) {
+      await page.getByTestId(btn).click();
+      await expect(page.getByTestId(modal)).toBeVisible();
+      const dir = process.env.TRY_SNIMKI;
+      if (dir) { await page.waitForTimeout(250); await page.screenshot({ path: path.join(dir, `s4-6-${name}-ves-ekran-${v.tag}.png`) }); }
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId(modal)).toHaveCount(0);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // 3D — по плану с правками; площадь та же, без «~» (не оценка по контуру)
+  const a2d = (await p2d.locator('[data-room="p0-r0"] [data-area]').textContent())!.replace(/\s*м²$/, "").replace(",", ".");
+  const href = (await page.getByTestId("check-3d").getAttribute("href"))!;
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${BASE}${href}`);
+  await expect(page.locator("canvas").first()).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(1500);
+  // подписи 3D — на холсте; та же цифра: план, который открыл просмотрщик, несёт площадь комнаты (без неё Planwalk пишет «~» по контуру),
+  // и в формате Planwalk (Intl, ≤1 знака) она равна подписи под 2D
+  const src = new URL(href, BASE).searchParams.get("plan")!;
+  const shown = (await (await request.get(new URL(src, BASE).toString())).json()) as { levels: { rooms: { area?: number }[] }[] };
+  const a3d = shown.levels[0]!.rooms[0]!.area;
+  expect(a3d).toBeGreaterThan(0);
+  expect(new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(a3d!)).toBe(a2d);
+  full = true; await snap(page, "s4-7-3d"); full = false;
+  expect(errors).toEqual([]);
 });
 
 test("без ключа владельца страницы проверки и отметки нет; с чужим — тоже", async ({ page, request }) => {

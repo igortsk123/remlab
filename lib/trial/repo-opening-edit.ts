@@ -6,7 +6,7 @@
 // счёта и `busy`; проём из тела, равный построенному, снимает свой черновик.
 
 import { sql } from "drizzle-orm";
-import type { TrialOpeningEditIn } from "@/contracts/trial";
+import type { TrialOpeningEditIn, TrialOwnerOpeningEditIn } from "@/contracts/trial";
 import { db } from "@/lib/db";
 import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
@@ -66,13 +66,22 @@ export function openingRows(now: PanelNow, ops: TrialOpeningEditIn["ops"]): Open
   return out;
 }
 
-export async function askOpeningEdit(id: string, inp: TrialOpeningEditIn, dir = trialDir()): Promise<RoomEditAsk> {
+/** Кто правит: агент своим ключом `k` (тур; черновик можно) или владелец (С4, страница итога Э4: ключ `o` проверил маршрут, черновика нет —
+ *  каждое «Сохранить» сразу пересборка). */
+export type OpeningAuth = { k: string } | { owner: true };
+type OpeningAsk = TrialOwnerOpeningEditIn & { draft?: boolean };
+
+export async function askOpeningEdit(id: string, inp: TrialOpeningEditIn, dir?: string): Promise<RoomEditAsk>;
+export async function askOpeningEdit(id: string, inp: OpeningAsk, dir: string | undefined, auth: OpeningAuth): Promise<RoomEditAsk>;
+export async function askOpeningEdit(id: string, raw: OpeningAsk & { k?: string }, dir = trialDir(), auth?: OpeningAuth): Promise<RoomEditAsk> {
+  const who: OpeningAuth = auth ?? { k: raw.k ?? "" };
+  const inp: OpeningAsk = "owner" in who ? { ...raw, draft: false } : raw;
   return db().transaction(async (tx): Promise<RoomEditAsk> => {
     const [job] = await q<{ status: string; edit_key_hash: string | null; bundle_version: number; past_term: boolean }>(tx, sql`select status,
         edit_key_hash, bundle_version, coalesce(result_expires_at < now(), false) as past_term from trial_jobs where id = ${id} for update`);
     if (!job) return no(404, "not_found");
     if (job.status === "expired" || job.past_term) return no(410, "expired");
-    if (!editKeyMatches(inp.k, job.edit_key_hash)) return no(403, "forbidden");
+    if ("k" in who && !editKeyMatches(who.k, job.edit_key_hash)) return no(403, "forbidden");
     if (await seenRequest(tx, "opening", id, inp.request_id)) {
       if (inp.draft) return { ok: true, repeated: true, unchanged: false, edit: null, draft: true };
       const [last] = await q<{ id: string; status: string }>(tx, sql`select id, status from trial_rebuilds where job_id = ${id} and kind = 'edit'

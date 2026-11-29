@@ -569,3 +569,33 @@ export const trialPlanV1 = z.looseObject({
   levels: z.array(z.looseObject({ id: z.string().min(1).max(40), walls: z.array(z.unknown()).min(1) })).min(1).max(12),
 });
 export const trialPlanIn = z.object({ id: z.string().min(1).max(64), plan: trialPlanV1 });
+
+// ── С4 (план try-skvoznoy-02; T-try-S4): правка окон и дверей ВЛАДЕЛЬЦЕМ на странице итога Э4 — ключ `o` в адресе, без ключа правки `k` ──
+// `POST /api/trial/<id>/owner-opening-edit?o=` — те же правки, что у тура (`trialOpeningEditIn`), но каждое «Сохранить» — сразу пересборка (черновика нет);
+// `GET` того же адреса — что рисовать: версия данных, панели плана (см листа), площади комнат из плана для 3D (одно число для 2D и 3D), ход пересборки.
+/** «Сохранить» владельца: все правки одной панели плана разом. */
+export const trialOwnerOpeningEditIn = trialOpeningEditIn.omit({ k: true, draft: true });
+export type TrialOwnerOpeningEditIn = z.infer<typeof trialOwnerOpeningEditIn>;
+/** План от воркера с меткой «с правками С4»: сервер меняет только текущий план для 3D, исходный (правки ложатся на него) остаётся. */
+export const trialPlanUploadIn = trialPlanIn.extend({ edited: z.literal(true).optional() });
+const ptCm = z.tuple([z.number().finite(), z.number().finite()]);
+/** Панель плана для страницы: комнаты (id страницы, id плана, контур по осям стен, площадь из плана), стены плана (ось a→b, толщина, наружная) —
+ *  на них же воркер кладёт проём в план для 3D (`plan_edits.py`), проёмы с ключами правки. Всё в см листа результата. */
+export const trialOwnerPanel = z.object({
+  id: z.string(),
+  title: z.string().nullable(),
+  sheet: z.object({ x0: z.number(), y0: z.number(), pxPerCm: z.number().positive() }).nullable(),
+  rooms: z.array(z.object({ id: z.string(), srcId: z.string(), name: z.string(), contour: z.array(ptCm), areaM2: z.number().nullable() })),
+  walls: z.array(z.object({ a: ptCm, b: ptCm, t: z.number().positive(), exterior: z.boolean() })),
+  openings: z.array(z.object({ key: z.string(), kind: z.enum(["door", "window", "opening"]), c: ptCm, widthCm: z.number().positive(), exterior: z.boolean() })),
+});
+export type TrialOwnerPanel = z.infer<typeof trialOwnerPanel>;
+/** Ход последней правки: в очереди / собирается / готово / не вышло (код). */
+export const trialOwnerRebuild = z.object({ id: z.string(), state: z.enum(["queued", "running", "done", "failed"]), error: z.string().nullable() });
+export const trialOwnerPlanView = z.object({
+  version: z.number().int().nonnegative(),
+  sheetSize: z.object({ w: z.number().positive(), h: z.number().positive() }).nullable(),
+  panels: z.array(trialOwnerPanel),
+  rebuild: trialOwnerRebuild.nullable(),
+});
+export type TrialOwnerPlanView = z.infer<typeof trialOwnerPlanView>;
