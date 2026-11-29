@@ -184,9 +184,34 @@ check('−контроль: срез выключен — поля считаю�
       ({x['key'] for x in dBn['flags']} - kBr or dBn['features']['edge_run'] > dBr['features']['edge_run']), '%s %s' % (sorted({x['key'] for x in dBn['flags']}), dBn['features']['edge_run']))
 check('чистый лист: чёрных полей нет (bars_px = 0)', f0['bars_px'] == [0, 0, 0, 0], str(f0['bars_px']))
 
+# инверсный лист (T-v98-kod-c, владелец TG 2288): фон тёмный, стены светлые → признак `inverse` (медиана фона < 0,3, справка); обращение листа — только за флагом, по умолчанию выкл
+dark = 255 - base                                      # тот же лист «наоборот»: фон ≈ 10, стены и подписи ≈ 235
+dI, kI = keys(dark)
+check('инверсный лист: флаг «inverse», медиана фона < 0,3', 'inverse' in kI and dI['features']['bg_median'] < 0.3, '%s; фон %s' % (sorted(kI), dI['features']['bg_median']))
+check('инверсный лист: «inverse» — справка (kind=info), сам вердикт не меняет',
+      all(x['kind'] == 'info' for x in dI['flags'] if x['key'] == 'inverse') and K.verdict(dict(dI['features']), RULES)['verdict'] == K.verdict(dict(dI['features'], bg_median=0.9), RULES)['verdict'])
+check('−контроль: обычный светлый лист — «inverse» нет, медиана фона ≥ 0,3', 'inverse' not in k0 and f0['bg_median'] >= 0.3, str(f0['bg_median']))
+tight = copy.deepcopy(RULES)
+tight['flags']['inverse']['max_bg_median'] = 0.0
+check('−контроль: порог 0 — тёмный лист не помечается', 'inverse' not in {x['key'] for x in K.flags(dI['features'], tight)})
+check('порог 0,3 записан в правилах с «откуда» (бриф, совет 98), а не в коде', RULES['flags']['inverse']['max_bg_median'] == 0.3 and 'T-v98-kod-c' in RULES['flags']['inverse']['_why'])
+check('обращение листа по умолчанию ВЫКЛ: rules.invert_sheet.enabled = false, лист не обращён (inverted = false)', RULES['invert_sheet']['enabled'] is False and dI['features']['inverted'] is False)
+on = copy.deepcopy(RULES)
+on['invert_sheet']['enabled'] = True
+dIon = K.classify_image(dark, on)
+check('флаг обращения включён: тёмный лист обращён целиком (255 − x = исходный светлый лист), чернила и стены те же, что у светлого (±5 %)',
+      dIon['features']['inverted'] is True and abs(dIon['features']['ink_share'] - f0['ink_share']) <= 0.05 * f0['ink_share'] and dIon['features']['bars_px'] == [0, 0, 0, 0]
+      and abs(dIon['features']['stroke'] - f0['stroke']) <= 0.05 * f0['stroke'],
+      'ink_share: светлый %s, тёмный как есть %s, тёмный обращён %s' % (f0['ink_share'], dI['features']['ink_share'], dIon['features']['ink_share']))
+check('−контроль: без флага чернила тёмного листа считаются мимо — не совпадают со светлым оригиналом (расхождение > 20 %)',
+      abs(dI['features']['ink_share'] - f0['ink_share']) > 0.2 * f0['ink_share'], '%s против %s' % (dI['features']['ink_share'], f0['ink_share']))
+dLon = K.classify_image(base, on)
+check('−контроль: флаг обращения включён, но лист светлый — не обращается, признаки те же', dLon['features']['inverted'] is False and dLon['features']['ink_share'] == f0['ink_share'])
+check('признак `inverse` старых таблиц: нет bg_median в признаках (кэш feat116.json) — флага нет, ошибки нет', 'inverse' not in {x['key'] for x in K.flags({k: v for k, v in f0.items() if k != 'bg_median'}, RULES)})
+
 # заморозка: лист из списка в выборку не попадает; сумма не сошлась — отказ
 with tempfile.TemporaryDirectory() as td:
-    p1 = os.path.join(td, 'sotnya.txt')
+    p1 =os.path.join(td, 'sotnya.txt')
     open(p1, 'w', encoding='utf-8').write('kazan-14813541 0123456789abcdef0123456789abcdef\nspb-10228580 fedcba9876543210fedcba9876543210\n')
     p2 = os.path.join(td, 'rezerv74.txt')
     body = 'kazan-14000003\n'

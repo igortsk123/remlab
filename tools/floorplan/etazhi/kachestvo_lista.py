@@ -103,17 +103,31 @@ def strip_dark_bars(bgr, cfg):
     return np.ascontiguousarray(bgr), cut
 
 
-def features(bgr, strip=None):
-    """→ dict признаков листа (числа). bgr — картинка как есть (uint8, 3 канала). strip — настройки среза чёрных полей (rules.border_strip); None — не срезать."""
+def bg_median(gray):
+    """медиана яркости листа 0…1 — «яркость фона» (фон — большая часть листа: бумага или чёрное поле инверсного листа)"""
+    return float(np.median(gray)) / 255.0
+
+
+def features(bgr, strip=None, invert_below=None):
+    """→ dict признаков листа (числа). bgr — картинка как есть (uint8, 3 канала). strip — настройки среза чёрных полей (rules.border_strip); None — не срезать.
+    invert_below — порог яркости фона (rules.flags.inverse.max_bg_median): если задан и фон листа темнее — лист ОБРАЩАЕТСЯ (255 − x) до расчёта чернил;
+    None (по умолчанию) — лист не трогаем (обращение за флагом rules.invert_sheet.enabled, по умолчанию выкл). Признак `bg_median` считается всегда, по листу как есть."""
     h0, w0 = bgr.shape[:2]
     s = min(1.0, MAX_SIDE / float(max(h0, w0)))
     if s < 1.0:
         bgr = cv2.resize(bgr, (int(round(w0 * s)), int(round(h0 * s))), interpolation=cv2.INTER_AREA)
+    bgr0 = bgr
     bgr, bars = strip_dark_bars(bgr, strip)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    bgm = bg_median(gray)               # после среза чёрных полей скриншота: поля светлого листа не делают его «инверсным»
+    inverted = invert_below is not None and bgm < invert_below
+    if inverted:                        # тёмный фон — сам лист, а не поля: обращаем ЦЕЛИКОМ (без среза «чёрных полей» — после обращения они белые)
+        bgr, bars = np.ascontiguousarray(255 - bgr0), [0, 0, 0, 0]
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     h, w = gray.shape
     long_, short_ = max(h, w), min(h, w)
-    f = {'w': w0, 'h': h0, 'short_side': min(w0, h0), 'scale': round(s, 4), 'bars_px': [int(round(x / s)) for x in bars]}
+    f = {'w': w0, 'h': h0, 'short_side': min(w0, h0), 'scale': round(s, 4), 'bars_px': [int(round(x / s)) for x in bars],
+         'bg_median': round(bgm, 4), 'inverted': bool(inverted)}
 
     # фон: закрытие по большому ядру убирает тёмные чернила, остаётся «бумага» с её тенями
     k = max(15, int(0.03 * long_)) | 1
@@ -244,6 +258,9 @@ def flags(f, rules, n_labels=None):
         if spec.get('enabled', True):
             out.append({'key': key, 'kind': kind or spec['kind'], 'why': why})
 
+    inv = r.get('inverse')
+    if inv and f.get('bg_median') is not None and f['bg_median'] < inv['max_bg_median']:
+        add('inverse', 'тёмный (инверсный) лист: медиана яркости фона %s (светлый лист — не ниже %s)' % (_fmt(f['bg_median']), _fmt(inv['max_bg_median'])))
     if f['short_side'] < r['small_sheet']['min_short_side']:
         add('small_sheet', 'лист мелкий: короткая сторона %d точек (нужно ≥ %d)' % (f['short_side'], r['small_sheet']['min_short_side']))
     if f['n_glyphs'] >= r['small_text']['min_glyphs_to_judge'] and 0 < f['glyph_h'] < r['small_text']['min_glyph_h']:
@@ -330,7 +347,8 @@ def verdict(f, rules, n_labels=None):
 
 def classify_image(bgr, rules=None, n_labels=None):
     rules = rules or load_rules()
-    f = features(bgr, rules.get('border_strip'))
+    inv = (rules.get('flags', {}).get('inverse') or {}).get('max_bg_median') if (rules.get('invert_sheet') or {}).get('enabled') else None   # обращение — только за флагом (по умолчанию выкл)
+    f = features(bgr, rules.get('border_strip'), inv)
     d = verdict(f, rules, n_labels)
     d['features'] = f
     return d

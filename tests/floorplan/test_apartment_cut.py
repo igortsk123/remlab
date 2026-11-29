@@ -189,6 +189,102 @@ def test_color_mark_on_wall_is_painted_wall_colour_not_notch():
     assert info0['status'] == 'cut' and info0['notches_before'] == 0 == info0['notches_after']
 
 
+# ───────────────── крупный чертёж против мелкого выделенного плана этажа (T-v98-kod-c, владелец TG 2288) ─────────────────
+
+BIG = (520, 120, 960, 680)       # крупный план квартиры, без выделения
+FLOOR = (40, 170, 380, 500)      # мелкий план этажа слева
+SEL = (50, 180, 250, 370)        # выделенная серым квартира внутри плана этажа (≈ 5 % листа: заливка проходит порог детектора 3 %)
+
+
+def sheet_big_and_small_selected():
+    img = np.full((H, W, 3), 255, np.uint8)
+    img[SEL[1]:SEL[3], SEL[0]:SEL[2]] = 177
+    _rooms(img, FLOOR, t=5)
+    _rooms(img, BIG)
+    _text(img, '5.5', (90, 250), 0.5)
+    _text(img, '9.1', (230, 400), 0.5)
+    for i, o in enumerate([(580, 240), (760, 240), (580, 520), (760, 520)]):
+        _text(img, f'{14.3 + i:.1f}', o)
+    return img
+
+
+def sheet_two_equal_one_filled():
+    """две соседние квартиры одного размера с зазором; наша залита серым, соседняя нет: выделение НЕ мало → режем по выделению, как раньше"""
+    img = np.full((H, W, 3), 255, np.uint8)
+    img[140:640, 60:460] = 177
+    _rooms(img, (60, 140, 460, 640))
+    _rooms(img, (540, 140, 940, 640))
+    for o in [(130, 220), (330, 220), (130, 480), (330, 480)]:
+        _text(img, '12.3', o)
+    _text(img, '88.8', (700, 300))
+    return img
+
+
+def test_rules_file_has_threshold_and_source():
+    import json
+    r = json.load(open(ac.RULES_PATH, encoding='utf-8'))['big_drawing']
+    assert r['max_selection_share'] == 0.5 and 'директор router 29.11' in r['_why_share']      # число — в правилах, с «откуда», не в коде
+    assert r['enabled'] is True and r['dilate_frac'] == 0.03 and r['min_big_area_frac'] == 0.03
+
+
+def test_small_selection_with_big_unselected_drawing_cuts_the_big_one():
+    img = sheet_big_and_small_selected()
+    out, info = ac.cut_bgr(img)
+    assert info['status'] == 'cut' and info['method'] == 'крупный чертёж' and info['selection_method'] == 'заливка', info
+    assert info['big']['sel_share'] < 0.5
+    x0, y0, x1, y1 = info['transform']['box']
+    assert x0 >= BIG[0] - 60 and x1 <= BIG[2] + 60 and (x1 - x0) >= (BIG[2] - BIG[0]), info['transform']       # кадр — крупный чертёж, а не мелкий план этажа
+    assert out.shape[1] == x1 - x0 and out.shape[0] == y1 - y0
+    assert out[300 - y0:360 - y0, 560 - x0:900 - x0].min() < 100                                              # крупный чертёж на месте
+    assert info['labels_out'] >= info['labels_sel'] - max(1, round(0.03 * info['labels_sel']))
+    steps = [{'op': 'crop', **info['transform']}]
+    sx, sy = ac.source_point(steps, 10, 10)
+    assert (sx, sy) == (x0 + 10, y0 + 10)                                                                    # обратное преобразование как у прежней вырезки
+
+
+def test_minus_control_rule_off_cuts_small_selection_as_before(monkeypatch):
+    img = sheet_big_and_small_selected()
+    out, info = ac.cut_bgr(img, rules={})                                   # правило выключено явно
+    assert info['status'] == 'cut' and info['method'] == 'заливка', info
+    assert info['transform']['box'][2] < 420                                  # вырезан мелкий план этажа слева
+    monkeypatch.setattr(ac, 'RULES_PATH', '/нет/такого/файла.json')           # файла правил нет → правило не действует
+    assert ac.load_rules() is None
+    out2, info2 = ac.cut_bgr(img)
+    assert info2['method'] == 'заливка' and out2.shape == out.shape
+
+
+def test_minus_control_weak_threshold_does_not_switch():
+    r = {'big_drawing': dict(ac.load_rules(), max_selection_share=0.01)}
+    out, info = ac.cut_bgr(sheet_big_and_small_selected(), rules=r)
+    assert info['method'] == 'заливка', info
+
+
+def test_selection_not_small_cuts_by_selection_as_before():
+    img = sheet_two_equal_one_filled()
+    out, info = ac.cut_bgr(img)
+    assert info['status'] == 'cut' and info['method'] == 'заливка', info              # выделение ≈ крупнейшему чертежу — режем по нему, как раньше
+    out0, info0 = ac.cut_bgr(img, rules={})
+    assert info0['transform'] == info['transform'] and np.array_equal(out0, out)
+
+
+@pytest.mark.parametrize('maker', [sheet_fill, sheet_red, sheet_bold, sheet_field])
+def test_single_selection_without_big_drawing_is_same_as_before(maker):
+    """одно выделение, крупного невыделенного рядом нет (соседняя квартира в том же куске / нет второго плана) → результат тот же, что с выключенным правилом"""
+    img = maker()
+    out, info = ac.cut_bgr(img)
+    out0, info0 = ac.cut_bgr(img, rules={})
+    assert info['status'] == info0['status'] == 'cut' and info['method'] == info0['method'], (info, info0)
+    assert info['transform'] == info0['transform'] and np.array_equal(out, out0)
+
+
+def test_flag_off_big_drawing_does_not_change_sheet(monkeypatch):
+    from PIL import Image
+    monkeypatch.delenv('FP_CUT_APT', raising=False)
+    sheet = Image.fromarray(cv2.cvtColor(sheet_big_and_small_selected(), cv2.COLOR_BGR2RGB))
+    out, info = ac.cut_sheet(sheet)
+    assert out is sheet and info['status'] == 'off'
+
+
 # ───────────────── ложные срабатывания ─────────────────
 
 def test_wall_ring_is_not_fill():
