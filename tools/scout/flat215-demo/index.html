@@ -2961,9 +2961,24 @@ function trWalkHtml(){
   if(!trEditable())return '';
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, g=trWalkGl();
   if(g==='none')return `<p class="tr-w3d-note" data-tr-walk="none">${T('3D на этом устройстве не откроется: нет поддержки графики','3D will not open on this device: no graphics support')}</p>`;
-  return `<a class="btn tr-w3d" data-tr-walk="1" href="${escHtml(trWalkHref())}" target="_blank" rel="noopener">${T('Пройтись в 3D','Walk through in 3D')}</a>`+
+  return `<a class="btn tr-w3d" data-tr-walk="1" href="${escHtml(trWalkHref())}" target="_blank" rel="noopener" onclick="return trWalkOpen(this,event)">${T('Пройтись в 3D','Walk through in 3D')}</a>`+
     (g==='soft'?`<p class="tr-w3d-note" data-tr-walk="soft">${T('Графика слабая: 3D может открыться медленно','The graphics are weak: 3D may open slowly')}</p>`:'');
 }
+// Проверки Planwalk («Issues: N warnings» с английским текстом, значок «⚠ N») — служебное: покупателю и агенту не показываем (ADR-0299; T-try-brodilka-bez-paneli).
+// В просмотрщике настройки «не показывать» нет, `public/vendor/planwalk/` не правим: окно открываем сами (тот же origin) и кладём в его <head> стиль, прячущий панель и значок
+// (`!important` — порядок загрузки не важен). Не вышло открыть окно или клик с Ctrl/Shift — обычный переход по ссылке (return true).
+const TR_WALK_HIDE='.pw-issues,.pw-issues-btn{display:none!important}';
+function trWalkOpen(a,e){
+  if(e&&(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button))return true;
+  let w=null; try{ w=window.open(a.href,'_blank'); }catch(_){ w=null; }
+  if(!w)return true;
+  let n=0; const t=setInterval(()=>{ let done=false;
+    try{ if(w.closed||++n>600)done=true;
+      else if(String(w.location.pathname).indexOf('/vendor/planwalk/')===0&&w.document.head){
+        if(!w.document.getElementById('tr-nopanel')){ const s=w.document.createElement('style'); s.id='tr-nopanel'; s.textContent=TR_WALK_HIDE; w.document.head.appendChild(s); }
+        done=true; } }catch(_){ /* окно ещё чужое/пустое — ждём */ }
+    if(done)clearInterval(t); },20);
+  return false; }
 // полоса над планом: кнопка «Подтвердить планировку» (рядом «Окна и двери») или ход пересчёта / «Готово» / «не получилось»
 function tcfBarHtml(ob){
   const T=tcfT;

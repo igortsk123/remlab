@@ -23,7 +23,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (limited) return limited;
   const { id } = await ctx.params;
   if (!validId(id)) return fail(404, "not_found");
-  if (!isOwnerRequest(req)) {
+  const viaTour = !isOwnerRequest(req);
+  if (viaTour) {
     // кнопка «Пройтись в 3D» в туре агента (T-try-podbiraem, владелец TG 2368; директор 29.11): тот же план — по ключу правки `?k=` ЭТОГО задания
     // (проверка как у `edits`: хэш в базе, постоянное время). Нет ни `?o=`, ни `?k=` — 404 как прежде; `?k=` не подошёл — 403; нет задания — 404.
     const k = editKeyParam(req);
@@ -42,7 +43,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   }
   const lang = new URL(req.url).searchParams.get("lang") === "en" ? "en" : "ru";
   // имена и площади комнат — из ТЕКУЩЕЙ версии данных тура, как в 2D (`plan-current.ts`); пакета ещё нет — план как лежит (только заголовок)
-  const latest = await latestBundle(id).catch(() => "not_ready" as const);
+  // у владельца (`?o=`) 2D итога Э4 берёт площади из самого плана (`planFacts`), и 3D там — тот же план; текущая версия тура — для кнопки тура (`?k=`)
+  const latest = viaTour ? await latestBundle(id).catch(() => "not_ready" as const) : "not_ready";
   const body = planForWalk(text, typeof latest === "object" ? latest.json : null, lang, planTitle(lang));
   return new Response(body, { headers: {
     ...TRIAL_HEADERS, "Content-Type": "application/json; charset=utf-8", "Content-Length": String(Buffer.byteLength(body, "utf8")),

@@ -975,15 +975,21 @@ def plan_po_pravilam(ctx, col: dict) -> float | None:
     «двухуровневая» — без лестниц и лишних уровней; высота потолка: слова человека / объявление → `level.height` Opus → Gemini, с листа — в пределах.
     План для 3D (`opus/plan-clean.json`: его же берут переходник и воркер для кнопки 3D) переписывается, только если изменился;
     прежний — рядом `plan-clean.do-pravil.json`. Ответ агента `plan.json` не трогаем. → высота, м (для `ceilingCm`), или None.
-    Сбой правил — строка в журнал и прежний путь (высота из слов / объявления, план как есть)."""
+    Повторный проход build в той же папке (сбой, аренда; совет 104 § 3): plan-clean.json уже переписан правилами и правками человека —
+    начинаем с ответа агента: `do-pravil`, если есть; нет — `do-ruki` (правила тогда ничего не меняли, это ответ агента); результат пишем заново.
+    Сбой правил — строка в журнал и прежний путь (высота из слов / объявления, план — ответ агента)."""
     import listing
     h_txt = listing.ceiling_height(tekst_dlya_chisla(ctx, listing.ceiling_height))
+    pc = Path(col['plan'])
+    src = next((p for p in (pc.with_name('plan-clean.do-pravil.json'), pc.with_name('plan-clean.do-ruki.json')) if p.exists()), pc)
     try:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))               # в конец: модули tools/floorplan не заслоняет
         import plan_pravila as PP
-        pc = Path(col['plan'])
-        plan = json.loads(pc.read_text(encoding='utf-8'))
+        raw = src.read_text(encoding='utf-8')
+        plan = json.loads(raw)
+        if src != pc:
+            log(f'правила плана: повторный проход — начинаю с {src.name}')
         tekst = '\n'.join(x for x in (slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or '', getattr(ctx, 'obyavlenie', '') or '') if x)
         plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx), podpisi=gemini_podpisi(ctx))   # слова о двух уровнях на листе
         for n in notes:
@@ -991,22 +997,123 @@ def plan_po_pravilam(ctx, col: dict) -> float | None:
         if plan2 is not plan:
             bak = pc.with_name('plan-clean.do-pravil.json')
             if not bak.exists():
-                bak.write_text(pc.read_text(encoding='utf-8'), encoding='utf-8')
+                _atomic(bak, raw)
             _atomic(pc, json.dumps(plan2, ensure_ascii=False))
+        elif src != pc:
+            _atomic(pc, raw)                                    # повтор, правила без изменений: план для 3D — снова ответ агента
         return h
     except Exception as e:  # noqa: BLE001 — правила не роняют задание
         log(f'правила плана: сбой {type(e).__name__}: {e} — план как есть, высота из слов/объявления')
         return h_txt
 
 
+def _sheet_px(ctx, fit: dict | None):
+    """(W, H) листа в пикселях: из fit.json наложения, иначе по самому листу; не прочитать — None (сверка С5 считает лист квадратным)."""
+    if isinstance(fit, dict) and isinstance(fit.get('sheet_px'), (list, tuple)) and len(fit['sheet_px']) == 2:
+        return tuple(float(v) for v in fit['sheet_px'])
+    try:
+        from PIL import Image
+        with Image.open(ctx.sheet) as im:
+            return float(im.size[0]), float(im.size[1])
+    except Exception:  # noqa: BLE001 — нет листа / не картинка: сверка идёт без размера
+        return None
+
+
+def plan_po_rukam(ctx, col: dict) -> dict | None:
+    """Цифры человека из таблицы комнат → в план для 3D КОДОМ, после правил и до переходника (T-plan-ruki, TG 2364, ответ советника 99;
+    `etazhi/plan_ruki.py`: шаг А — общий множитель, шаг Б — сдвиг одной внутренней стены, проверка с откатом). Затем сверка С5 таблицы
+    с планом ПОСЛЕ правок (`try_sverka`, совет 100) → `opus/sverka.json`. Нет `komnaty.json` (фаза без таблицы) — None, всё как прежде.
+    Правки уложены — `opus/plan-clean.json` переписан (прежний — `plan-clean.do-ruki.json`), fit — `overlay/fit-ruki.json`; `opus/plan-ruki.json`
+    пишется всегда (без правок — побайтно `plan-clean.json`). → {'zh': журнал, 'do': план до правок|None, 'fit': fit после|None,
+    'ruki': {j: пометка}, 'sverka': {j: пометка}}. Сбой — строка в журнал и None (план как есть)."""
+    kp = Path(ctx.wd) / 'komnaty.json'
+    if not kp.exists():
+        return None
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import plan_ruki as PRK
+        kom = json.loads(kp.read_text(encoding='utf-8'))
+        pc = Path(col['plan'])
+        bak = pc.with_name('plan-clean.do-ruki.json')
+        # повторный проход build (совет 104 § 3): план ДО правок человека — его копия `do-ruki`, а не plan-clean.json (там правки уже лежат);
+        # копию не перезаписываем. Шаг А берёт исходный fit.json к плану до правок — как в первый раз.
+        raw = (bak if bak.exists() else pc).read_text(encoding='utf-8')
+        plan = json.loads(raw)
+        fit = json.loads(Path(col['fit']).read_text(encoding='utf-8')) if col.get('fit') else None
+        l6 = None
+        with contextlib.suppress(OSError, ValueError):
+            l6 = json.loads((labels6_dir(ctx) / ctx.sid / 'labels6-try.json').read_text(encoding='utf-8'))
+        sp = _sheet_px(ctx, fit)
+        plan2, fit2, zh = PRK.primenit(plan, kom, l6, fit, sheet_px=sp)
+        out = {'zh': zh, 'do': None, 'fit': col.get('fit'), 'ruki': {}, 'sverka': {}}
+        if plan2 is plan:
+            _atomic(pc.with_name('plan-ruki.json'), raw)
+            if pc.read_text(encoding='utf-8') != raw:
+                _atomic(pc, raw)                            # повтор, правки больше не ложатся: план для 3D — до правок
+        else:
+            txt = json.dumps(plan2, ensure_ascii=False)
+            if not bak.exists():
+                _atomic(bak, raw)
+            _atomic(pc.with_name('plan-ruki.json'), txt)
+            _atomic(pc, txt)                                # кнопка 3D и переходник берут plan-clean.json
+            out['do'] = bak
+        if col.get('fit'):
+            fr = Path(col['fit']).with_name('fit-ruki.json')
+            _atomic(fr, Path(col['fit']).read_text(encoding='utf-8') if fit2 is fit else json.dumps(fit2, ensure_ascii=False, indent=1) + '\n')
+            out['fit'] = fr
+        out['ruki'] = {int(j): v for j, v in (zh.get('komnaty') or {}).items()}
+        sv, marks = PRK.sverka_komnat(kom, plan2, fit2, zh, sheet_px=sp)
+        _atomic(pc.with_name('sverka.json'), json.dumps(sv, ensure_ascii=False, indent=1) + '\n')
+        out['sverka'] = marks
+        st = [p['status'] for p in zh['pravki']]
+        ctx.t['ruki'] = {'pravok': len(st), 'primeneno': st.count('primeneno'), 'ne_ulozhilos': st.count('ne_ulozhilos'), 'k': zh['k'],
+                         'sverka_pometok': len(sv.get('pometki') or [])}
+        log(f'правки человека в план: {json.dumps(ctx.t["ruki"], ensure_ascii=False)}')
+        return out
+    except Exception as e:  # noqa: BLE001 — правки человека не роняют задание
+        log(f'правки человека в план: сбой {type(e).__name__}: {e} — план как есть')
+        return None
+
+
+def ruki_v_result(res: dict, ruki: dict | None) -> dict:
+    """Пометки правок человека и сверки С5 — в комнаты `result.json` (`p0-r{j}`, уровень 0) ПОСЛЕ переходника (снимок не трогаем):
+    `rooms[].ruki` {status primeneno|ne_ulozhilos, bylo, pole, tekst} и `rooms[].sverka` {tekst, pometki}; флаги журнала — в `res.flags`."""
+    if not ruki:
+        return res
+    for p in (res.get('panels') or [])[:1]:
+        for r in p.get('rooms') or []:
+            m = re.fullmatch(r'p0-r(\d+)', str(r.get('id') or ''))
+            if not m:
+                continue
+            j = int(m.group(1))
+            if j in ruki['ruki']:
+                k = ruki['ruki'][j]
+                r['ruki'] = {'status': k['status'], 'bylo': k['bylo'], 'pole': k['pole'], 'tekst': k['tekst']}
+            if j in ruki['sverka']:
+                r['sverka'] = ruki['sverka'][j]
+    res['flags'] = list(dict.fromkeys(list(res.get('flags') or []) + list(ruki['zh'].get('flagi') or [])))
+    return res
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
-    (вкладка «План квартиры»). Размеры ответа не пересчитываются."""
+    (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
     import listing
     import pipeline
     potolok = plan_po_pravilam(ctx, col)                # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
-    res = to_result(ctx, col, 'not_verified')
+    ruki = plan_po_rukam(ctx, col)
+    res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     sc = decide_scale(res, l5, tekst_dlya_chisla(ctx, listing.total_area), person)
+    if ruki:
+        ruki['zh']['decide_scale'] = {k: sc.get(k) for k in ('status', 'areaM2', 'areaSrc', 'lin', 'flags')}
+        if ruki['do']:                                  # план изменён правками: переходник ещё раз — по нему (и fit после шага А)
+            res = to_result(ctx, dict(col, fit=ruki['fit']), 'not_verified')
+        if 'scale_po_cheloveku' in (ruki['zh'].get('flagi') or []):    # шаг А по цифрам человека: план в его масштабе (ответ 99 «что остаётся честным»)
+            tot = (ruki['zh'].get('obshchaya') or {}).get('znach')
+            sc = dict(sc, status='area', areaM2=tot or sc.get('areaM2'), areaSrc='person', flags=list(sc['flags']) + ['scale_po_cheloveku'])
+        _atomic(Path(ctx.wd) / 'ruki.json', json.dumps(ruki['zh'], ensure_ascii=False, indent=1) + '\n')
+        res = ruki_v_result(res, ruki)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
     if sc.get('areaM2'):
         res['scale']['areaM2'] = round(float(sc['areaM2']), 1)
