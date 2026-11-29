@@ -13,6 +13,15 @@ from test_worker import JID, RID, _boxed, _edit, _edit_rebuild, mk, prod  # noqa
 import worker as wk
 
 
+@pytest.fixture(autouse=True)
+def _ochered_svobodna(monkeypatch):
+    """Предохранитель лимита пути Этажей (`try_etazhi.queue_busy`: потолок суток + счётчик `limit-tekst`) — заглушкой «свободно», как в test_try_etazhi:
+    в CI нет `~/.local/bin/limit-tekst` (пустой HOME), без заглушки воркер не берёт задание (`etazhi_queue_busy`, 6 красных 29.11). Сам предохранитель
+    проверяет test_try_etazhi (test_queue_busy*, test_worker_program_and_busy_pause)."""
+    import try_etazhi
+    monkeypatch.setattr(try_etazhi, 'queue_busy', lambda base, now=None: None)
+
+
 def _wd(tmp_path):
     return next((tmp_path / 'trial' / JID).glob('r1-*'))
 
