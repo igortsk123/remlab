@@ -2874,7 +2874,8 @@ function troOverlay(svg){
     mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#C7652B','stroke-width':Math.max(0.08,px*5),'stroke-dasharray':`${px*10} ${px*6}`,'data-tr-wall-line':'1'});
     mk('circle',{cx:h[0],cy:h[1],r:px*11,fill:'#C7652B',stroke:'#fff','stroke-width':px*3,'data-tr-wall-h':'1'});
     const tx=mk('text',{x:h[0],y:h[1]+px*34,'text-anchor':'middle','font-size':px*14,'font-weight':'600',fill:W.err?'#A1452B':'#2A2F2C',stroke:'#fff','stroke-width':px*4,
-      'paint-order':'stroke','data-tr-wall-lbl':'1'}); tx.textContent=troWallInfo();
+      'paint-order':'stroke','data-tr-wall-lbl':'1'});
+    tx.textContent=W.err?(TR_EN()?'limit':'предел'):W.delta?(W.delta>0?'+':'−')+Math.abs(W.delta)+(TR_EN()?' cm':' см'):'';   // коротко; площади и причина отказа — в полосе (`troWallInfo`)
     try{const vb=svg.viewBox.baseVal, bb=tx.getBBox();
       if(vb&&vb.width){let dx=0; if(bb.x<vb.x)dx=vb.x-bb.x; else if(bb.x+bb.width>vb.x+vb.width)dx=vb.x+vb.width-bb.x-bb.width; if(dx)tx.setAttribute('x',h[0]+dx);}}catch(x){}
   }else if(TRO.add){const H=TRO.hover, tf=H&&troTf(H.panel);   // режим вставки: ближайшая стена под курсором подсвечена
@@ -2916,7 +2917,8 @@ function troPopup(wrap,svg){
 }
 function troPaint(svg){ troOverlay(svg); const w=svg.parentNode; if(w)troPopup(w,svg);
   const i=document.querySelector('[data-tr-op-info]'), op=TRO.ops[TRO.sel];
-  if(i&&op)i.textContent=TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5)
+  if(i&&TRO.wall)i.textContent=troWallInfo();   // Р4: площади и отказ — в полосе над планом (на схеме подпись короткая, длинная обрезается краями)
+  else if(i&&op)i.textContent=TRO.drag&&TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5); отпустили — она в строке ошибки
 // нажатие в режиме: ручка выбранного → тянуть; проём → выбрать (и сразу можно двигать); стена → «что поставить»; мимо — снять выбор
 function troDown(svg,e){
   if(TRO.busy)return;
