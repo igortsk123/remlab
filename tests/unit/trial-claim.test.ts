@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
 
 import { askDbTests } from "./_trial-ask-db";
+import { workerAliveDbTests } from "./_trial-worker-alive-db";
 import { autoPhotoDbTests } from "./_trial-auto-photos-db";
 import { bundleDbTests } from "./_trial-bundle-db";
 import { confirmDbTests } from "./_trial-confirm-db";
@@ -260,7 +261,8 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
     const ahead = async (id: string) => { const v = await L.pub.jobView(id); return v === "expired" ? -1 : v?.queueAhead; };
     expect([await ahead(ids[0]!), await ahead(ids[1]!), await ahead(ids[2]!)]).toEqual([0, 1, 2]);
     const a = (await L.repo.claim("worker-secret-id"))!;
-    expect([await ahead(ids[0]!), await ahead(ids[1]!), await ahead(ids[2]!)]).toEqual([null, 0, 1]);
+    // идущее задание (живая аренда) тоже впереди — «перед вашим 1» (T-try-zhivoy-vorker, TG 2217; было [null, 0, 1] — «Сейчас начнём» за чужим прогоном)
+    expect([await ahead(ids[0]!), await ahead(ids[1]!), await ahead(ids[2]!)]).toEqual([null, 1, 2]);
     await L.repo.failJob({ id: a.id, attempt: 1, leaseToken: a.leaseToken, code: "pipeline_error", retryable: false, detail: "DETAIL-SECRET" });
     const v = await L.pub.jobView(a.id);
     const s = JSON.stringify(v);
@@ -472,6 +474,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   openingEditDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   confirmDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   autoPhotoDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
+  workerAliveDbTests(() => ({ pg, repo: L.repo, pub: L.pub, seed }));
   sourceDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));
   askDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   marksDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
