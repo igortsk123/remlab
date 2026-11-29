@@ -2976,7 +2976,7 @@ function trWalkGl(){ if(TR_WGL)return TR_WGL;
     return TR_WGL=/swiftshader|llvmpipe|software|basic render/i.test(r)?'soft':'ok'; }catch(e){ return TR_WGL='none'; } }
 function trWalkHref(){ const v=+window.__TOUR_VER||0;
   const plan=location.origin+'/api/trial/'+encodeURIComponent(trJobId())+'/plan?k='+encodeURIComponent(trKey())+'&lang='+(TR_EN()?'en':'ru')+(v?'&v='+v:'');
-  return '/vendor/planwalk/planwalk.html?plan='+encodeURIComponent(plan)+'&issues=0'; }
+  return '/vendor/planwalk/planwalk.html?plan='+encodeURIComponent(plan)+'&lang='+(TR_EN()?'en':'ru')+'&issues=0'; }
 function trWalkHtml(){
   if(!trEditable())return '';
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, g=trWalkGl();

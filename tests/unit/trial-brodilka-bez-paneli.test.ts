@@ -37,6 +37,15 @@ describe("«Пройтись в 3D»: адрес кнопки тура", () => {
       expect(u.searchParams.get("plan")).toContain("/api/trial/"); // плановый адрес не потерян и не «съел» параметр
     }
   });
+  it("язык тура уходит в бродилку: `lang=ru|en` по языку тура, `issues=0` остаётся последним (T-try-brodilka-chistyj-vid)", () => {
+    for (const [o, lang] of [[{}, "ru"], [{ en: true }, "en"], [{ ver: 4 }, "ru"], [{ en: true, ver: 7 }, "en"]] as const) {
+      const href = tour(o).trWalkHref();
+      const u = new URL(href, "https://remont-lab.online");
+      expect(u.searchParams.get("lang")).toBe(lang);              // у САМОЙ бродилки (а не внутри `plan=`)
+      expect(u.searchParams.get("issues")).toBe("0");
+      expect(href.endsWith("&issues=0")).toBe(true);
+    }
+  });
   it("кнопка в разметке ведёт по этому адресу (`&amp;issues=0` в href), ссылка открывается в новой вкладке", () => {
     const h = tour().trWalkHtml();
     expect(h).toMatch(/data-tr-walk="1" href="[^"]*&amp;issues=0"/);
@@ -53,7 +62,7 @@ describe("planwalk.html: параметр `issues=0` прячет панель �
   const sigSrc = at(pw, "function $g({", "{let f=n(\"style\"");
   const ueSrc = at(pw, "let ue=()=>", ";function de()");
   const deSrc = at(pw, "function de(){", ",Y.hidden=");
-  const callSrc = at(pw, "onLayout:()=>{Xe(),Oe(),Dt()}", ");k.registerMenuHead");
+  const callSrc = at(pw, "onLayout:()=>{Xe(),Oe(),Dt()}", "});");
 
   it("просмотрщик читает параметр рядом с `framing`/`materials`: `URLSearchParams(location.search).get(\"issues\")===\"0\"`, и передаёт его в верхнюю полосу", () => {
     expect(callSrc).toContain('hideIssues:new URLSearchParams(location.search).get("issues")==="0"');
@@ -92,5 +101,68 @@ describe("planwalk.html: параметр `issues=0` прячет панель �
     expect(pw.split("hideIssues").length - 1).toBe(4); // сигнатура, `ue`, `C.hidden`, вызов
     const owner = readFileSync("lib/trial/owner-check.ts", "utf8");
     expect(owner).not.toContain("issues=0");
+  });
+});
+
+// «ЧИСТЫЙ ВИД» БРОДИЛКИ (T-try-brodilka-chistyj-vid): тот же `issues=0` прячет служебные кнопки (Examples, Paste JSON, Export GLB/PNG, Standalone HTML, Copy link,
+// Copy long link, Share image, Report a bad reading, About, Help; в «Menu» телефона ещё «Open file» и PL/EN), «Scale estimated» — по языку тура.
+// Кнопки просто НЕ создаются в полосе (меню телефона собирается из детей полосы); управление видом (режимы, Explode, Cutaway/Labels/Textures) остаётся.
+describe("planwalk.html: `issues=0` — чистый вид для покупателя", () => {
+  const toolsSrc = (() => {
+    const i = pw.indexOf("...(hideTools?[]:["); if (i < 0) return "";
+    const end = "at.help)])"; const j = pw.indexOf(end, i); return j < 0 ? "" : pw.slice(i, j + end.length);
+  })();
+  const stub = new Proxy({}, { get: (_t, k) => String(k) });
+  const bar = (hideTools: boolean) => new Function("hideTools", "d", "Ge", "Kn", "T", "G", "Zc", "O", "$e", "p", "v", "f", "x", "at",
+    `return [${toolsSrc}].flat()`)(hideTools, "EXAMPLES", (_t: string, _a: unknown, ...c: unknown[]) => c.flat().join(""), () => 0, 0, {}, () => 0, () => "", () => "",
+    { controls: ["COPY", "COPYLONG", "SHARE"] }, { toolbarButton: "REPORT" }, { button: "ABOUT" }, { open: () => 0 }, stub) as string[];
+
+  it("флаг один и тот же, что у панели: `hideTools=…get(\"issues\")===\"0\"` — создаётся в начале окна", () => {
+    expect(pw).toContain('let hideTools=new URLSearchParams(location.search).get("issues")==="0",r=Object.fromEntries(');
+    expect(pw.split("hideTools").length - 1).toBe(5); // флаг, полоса, вызов Ag, «Open file», PL/EN (держим точечность)
+  });
+  it("полоса: при `issues=0` служебные кнопки не создаются совсем; без него — все на месте, в прежнем порядке", () => {
+    expect(toolsSrc).not.toBe("");
+    expect(bar(true)).toEqual([]);
+    expect(bar(false)).toEqual(["EXAMPLES", "paste", "exportGlb", "exportPng", "standalone", "COPY", "COPYLONG", "SHARE", "REPORT", "ABOUT", "help"]);
+  });
+  it("управление видом (режимы, Explode, Cutaway, Labels, Textures) — вне условия, остаётся при `issues=0`", () => {
+    const barAll = at(pw, 'b=Ge("div",{class:"pw-bar"},', ",_=Ge(\"div\",{class:\"pw-card\"}");
+    const cond = barAll.indexOf("...(hideTools?[]:[");
+    for (const keep of ['qc.map(I=>r[I])', "at.explode", "at.cutaway", "at.labels", "at.textures", 'class:"pw-spacer"']) {
+      const k = barAll.indexOf(keep); expect(k).toBeGreaterThan(-1); expect(k).toBeLessThan(cond);
+    }
+    for (const gone of ["at.paste", "at.exportGlb", "at.exportPng", "at.standalone", "p.controls", "v.toolbarButton", "f.button", "at.help"]) {
+      expect(barAll.indexOf(gone)).toBeGreaterThan(cond);
+    }
+  });
+  it("меню телефона: «Open file» не передаётся, PL/EN в шапке меню не регистрируется — только при `issues=0`", () => {
+    expect(pw).toContain("openFile:hideTools?void 0:()=>N.click(),onLayout");
+    expect(pw).toContain("hideTools||k.registerMenuHead(Wc({h:Ge,onPick:I=>Is(I)}).el),");
+  });
+  it("«Scale estimated»: по языку тура — `lang=ru` русский, `en` штатный; без `issues=0` как было", () => {
+    const callSrc = at(pw, "hideTools?{ru:", ":null)");
+    expect(callSrc).not.toBe("");
+    const arg = (search: string, hideTools: boolean) => new Function("location", "hideTools", `return ${callSrc}:null`)({ search }, hideTools) as { ru: string; ruTip: string } | null;
+    expect(arg("?lang=ru&issues=0", true)).toEqual({ ru: "Масштаб приблизительный", ruTip: "В заметке к плану масштаб указан приблизительно." });
+    expect(arg("?lang=en&issues=0", true)).toEqual({ ru: "", ruTip: "" });
+    expect(arg("?issues=0", true)).toEqual({ ru: "", ruTip: "" });
+    expect(arg("?lang=ru", false)).toBeNull();
+  });
+  it("значок масштаба: текст по `clean`, пустой — штатный; нажатие при `clean` не открывает «About»", () => {
+    const agSrc = at(pw, "function Ag(n,e,clean){", "var Vc=");
+    expect(agSrc).not.toBe("");
+    const run = (clean: { ru: string; ruTip: string } | null) => {
+      let eCalls = 0;
+      const n = (_t: string, a: Record<string, unknown> = {}) => ({ a, textContent: "", title: "", hidden: false, disabled: false, hasAttribute: () => false, scrollTop: 0, onclick: a.onclick as undefined | (() => void) });
+      const Ag = new Function("Bt", "Eg", "Tg", "XS", "Kn", `${agSrc}\nreturn Ag;`)((k: string) => `EN:${k}`, () => false, () => ({}), () => [], () => 0) as
+        (n: unknown, e: () => unknown, c: unknown) => { badge: { textContent: string; title: string; onclick?: () => void } };
+      const r = Ag(n, () => { eCalls++; return { model: false }; }, clean);
+      r.badge.onclick?.();
+      return { text: r.badge.textContent, tip: r.badge.title, eCalls };
+    };
+    expect(run(null)).toEqual({ text: "EN:scaleBadge", tip: "EN:scaleBadgeTip", eCalls: 1 });                      // как было: нажатие → About
+    expect(run({ ru: "Масштаб приблизительный", ruTip: "подсказка" })).toEqual({ text: "Масштаб приблизительный", tip: "подсказка", eCalls: 0 });
+    expect(run({ ru: "", ruTip: "" })).toEqual({ text: "EN:scaleBadge", tip: "EN:scaleBadgeTip", eCalls: 0 });       // en-тур: штатный текст, About не открывается
   });
 });

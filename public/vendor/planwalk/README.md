@@ -11,7 +11,7 @@ sha256 исходной сборки (до правки) — `955ebb3dc66da7cfd0
 
 | Файл | sha256 |
 | --- | --- |
-| `planwalk.html` (наш, с правками; = `dist/planwalk.html` + 4 правки ниже) | `435f57ae7fb46c6835936e58810cf2901d03e236ccb2a67c6c43027445b30f9c` |
+| `planwalk.html` (наш, с правками; = `dist/planwalk.html` + правки 1–4 и «чистый вид» А1–А9 ниже) | `b75840a12d05b8a5f4a28a926bb05d2e1b5db5ffa3ececb70f61b0b268137279` |
 | `LICENSE` | `47bcf4133e8dbf73b780c8477d60522b557623f6962f3e05d10e38bbde62e566` |
 | `THIRD_PARTY_LICENSES.md` | `1edd9be3ba3762e7885e306774b40236d092c0ba5f053a084c35cf82d9b99b6f` |
 
@@ -22,13 +22,23 @@ sha256 исходной сборки (до правки) — `955ebb3dc66da7cfd0
 2. 4551, `let ue=()=>E>0&&S&&T!=="walk";` → `let ue=()=>E>0&&S&&T!=="walk"&&!hideIssues;`;
 3. 4551, `o.hidden=!ue(),C.hidden=E===0,` → `o.hidden=!ue(),C.hidden=E===0||hideIssues,`;
 4. 4594, вызов `$g({…,onLayout:()=>{Xe(),Oe(),Dt()}})` → `$g({…,onLayout:()=>{Xe(),Oe(),Dt()},hideIssues:new URLSearchParams(location.search).get("issues")==="0"})`.
+
+### «Чистый вид» для покупателя (T-try-brodilka-chistyj-vid, 29.11) — тот же `?issues=0`, второго параметра нет
+При `issues=0` служебные кнопки просто НЕ создаются в верхней полосе (значит их нет и в «Menu» на телефоне — меню собирается из детей полосы). Остаётся управление видом.
+А1. 4594, начало создания окна `B1`: `let r=Object.fromEntries(qc.map(…` → `let hideTools=new URLSearchParams(location.search).get("issues")==="0",r=Object.fromEntries(qc.map(…`.
+А2–А3. 4594, полоса `b=Ge("div",{class:"pw-bar"},…)`: элементы от списка примеров до кнопки Help обёрнуты `...(hideTools?[]:[ d, Paste JSON, Export GLB, Export PNG, Standalone HTML, p.controls (Copy link / Copy long link / Share image), v.toolbarButton (Report a bad reading), f.button (About), Help ])`.
+А4. «Scale estimated»: `Ag(n,e)` → `Ag(n,e,clean)` (4421); вызов `f=Ag(Ge,…,hideTools?{ru:<lang=ru?"Масштаб приблизительный":"">,ruTip:<lang=ru?"В заметке к плану масштаб указан приблизительно.":"">}:null)` (4594); текст значка `clean&&clean.ru||Bt("scaleBadge")`, подсказка `clean&&clean.ruTip||Bt("scaleBadgeTip")`; нажатие значка `{clean||u()}` — About покупателю не открывается. Язык значка — из `?lang=` адреса (`ru` — русский; просмотрщик сам знает только en/pl); `lang=ru|en` кнопка тура передаёт (`trWalkHref`).
+А5. 4594, вызов `$g({…,openFile:()=>N.click(),…})` → `openFile:hideTools?void 0:()=>N.click()` («Open file» в меню телефона).
+А6. 4594, `k.registerMenuHead(Wc({…}).el)` → `hideTools||k.registerMenuHead(…)` (переключатель PL/EN в шапке меню).
+Проверка — тот же тест `tests/unit/trial-brodilka-bez-paneli.test.ts` (блок «чистый вид»). Не переведено (отдельная задача): Dollhouse/Orbit/Top/Walk, Explode, Cutaway, Labels, Textures, слово «Menu».
+
 Имена `ue`/`C`/`o`/`S`/`E` в новой сборке будут другими — искать по смыслу (показ панели, значок «⚠», число замечаний). Проверка — `tests/unit/trial-brodilka-bez-paneli.test.ts`
 (вырезает эти правила из файла и считает их; при переименовании упадёт — тогда перенести правки заново, а не ослаблять тест).
 
 Как подключён: страница сама по себе (одним файлом, внешних загрузок нет). План — plan.v1 задания — берёт по адресу
 `?plan=<полный адрес /api/trial/<id>/plan?o=…>` (только ключ владельца; без него 404). Язык просмотрщика — en/pl (`?lang=`),
 русского у него нет. Потолок плана — 2 млн знаков (`MAX_PLAN_CHARS` просмотрщика = `TRIAL_PLAN_MAX` в `contracts/trial.ts`).
-Кнопка тура добавляет `&issues=0`; страница владельца `/check?o=` и прямой `planwalk.html` — без него (проверки видны).
+Кнопка тура добавляет `&lang=ru|en&issues=0`; страница владельца `/check?o=` и прямой `planwalk.html` — без него (проверки видны).
 
 **Обновлять** — новой сборкой planwalk целиком (три файла разом), с новыми sha256 в этой таблице и с переносом наших правок (раздел выше);
 проверить кнопку на задании с планом (e2e `e2e/trial-etazhi.spec.ts`, кадр «3D») и кнопку тура «Пройтись в 3D» (панели/значка нет).
