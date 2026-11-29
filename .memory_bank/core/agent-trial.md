@@ -32,7 +32,7 @@ review_after: 2026-12-10
   `tools/floorplan/reissue.py` и «Обустроить»/«Перечитать» (`lib/trial/tour-bundle.ts:repinCurrentRelease`). Ссылка покупателя
   закрыта до «Подтвердить планировку» (`lib/trial/buyer-gate.ts`, ADR-0386); проёмы — как у застройщика (ADR-0399); исходник —
   агенту по `?k=` (`lib/trial/tour-source.ts`).
-- **Скорость (ADR-0376):** `tools/scout/cams_par.py`, `tools/floorplan/cards.py`. **Товары:** `trial_bundle.py:catalog_goods`, £ —
+- **Товары:** `trial_bundle.py:catalog_goods`, £ —
   `trial_bundle.py:uk_money`.
 - **Правка агентом (ADR-0373):** `tools/floorplan/room_edits.py`, `tools/floorplan/opening_edits.py`; черновики
   `lib/trial/repo-draft.ts`, пересчёт `lib/trial/repo-confirm.ts`. **Перечитать (ADR-0377):** `conveyor.py:Reparse`.
