@@ -8,13 +8,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import l from "@/components/trial/landing.module.css";
 import { SheetZoom } from "@/components/trial/SheetZoom";
-import { StepBox } from "@/components/trial/StepTools";
+import { StepBox, useOwnerZadaniya, zadanieHead } from "@/components/trial/StepTools";
 import u from "@/components/trial/uluchsh.module.css";
+import type { TrialZadanie } from "@/contracts/trial";
 import { ULUCHSH_COMMENT_MAX, type TrialUluchshView } from "@/contracts/trial-uluchsh";
 import type { TrialLang } from "@/lib/trial/i18n";
 import { okOwnerKey } from "@/lib/trial/owner-check";
 import { ULUCHSH_POLL_MS, bannerText, uluchshWords } from "@/lib/trial/uluchsh";
-import { ZADANIE_MD5, ZADANIE_VERSIYA, zadanieText } from "@/lib/trial/uluchsh-zadanie";
 
 const api = (id: string, o: string, tail = "") => `/api/trial/${encodeURIComponent(id)}/uluchsh${tail}?o=${encodeURIComponent(o)}`;
 
@@ -51,14 +51,9 @@ export function UluchshatelBanner({ id, lang }: { id: string; lang: TrialLang })
   });
   const [view, sec, reload] = useUluchsh(id, o);
   const [open, setOpen] = useState(false);
-  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const canLook = view?.state === "ok" || view?.state === "fail";
-  useEffect(() => {                                    // размер листа — для текста задания (`{W}×{H}`); картинку браузер кладёт в кэш для окна
-    if (!o || !canLook) return;
-    const img = new Image();
-    img.onload = () => setDims({ w: img.naturalWidth, h: img.naturalHeight });
-    img.src = `/api/trial/${encodeURIComponent(id)}/sheet?o=${encodeURIComponent(o)}`;
-  }, [id, o, canLook]);
+  // задание, как ушло агенту в ЭТОМ прогоне (воркер шлёт его с ok/fail, совет 110 § 1) — один источник с кнопкой на Э4; перечитать, когда сменилось состояние
+  const zad = useOwnerZadaniya(id, o, view?.state ?? null)?.find((z) => z.shag === "uluchsh") ?? null;
   if (!o || !view) return null;
   const text = bannerText(view.state, view.why, sec, lang);
   if (!text) return null;
@@ -77,21 +72,21 @@ export function UluchshatelBanner({ id, lang }: { id: string; lang: TrialLang })
           </button>
         ) : null}
       </div>
-      {/* кнопки шага («Задание» / «Комментарий» / «Сохранить») — как у Gemini и Opus; результат улучшателя есть (ok / fail) — иначе кнопок нет */}
-      {canLook ? <StepBox shag="uluchshatel" title="Улучшатель плохих фото" head={`Задание улучшателю — версия ${ZADANIE_VERSIYA} (md5 ${ZADANIE_MD5.slice(0, 8)}):`} text={zadanieText(dims?.w ?? null, dims?.h ?? null)} send={sendComment} /> : null}
-      {open ? <UluchshatelModal id={id} o={o} lang={lang} view={view} onClose={() => { setOpen(false); reload(); }} /> : null}
+      {/* кнопки шага («Задание» / «Комментарий» / «Сохранить») — как у Gemini и Opus; есть результат (ok / fail) и задание этого прогона — иначе кнопок нет
+          (агент не звался — ответ из кэша: задания нет; комментарий — в окне) */}
+      {canLook && zad ? <StepBox shag="uluchshatel" title="Улучшатель плохих фото" head={zadanieHead(zad)} text={zad.text} send={sendComment} /> : null}
+      {open ? <UluchshatelModal id={id} o={o} lang={lang} view={view} zad={zad} onClose={() => { setOpen(false); reload(); }} /> : null}
     </>
   );
 }
 
-type ModalProps = { id: string; o: string; lang: TrialLang; view: TrialUluchshView; onClose: () => void };
+type ModalProps = { id: string; o: string; lang: TrialLang; view: TrialUluchshView; zad: TrialZadanie | null; onClose: () => void };
 
-export function UluchshatelModal({ id, o, lang, view, onClose }: ModalProps) {
+export function UluchshatelModal({ id, o, lang, view, zad, onClose }: ModalProps) {
   const w = uluchshWords(lang);
   const [comment, setComment] = useState(view.comment ?? "");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [zoom, setZoom] = useState<string | null>(null);
   const closeZoom = useCallback(() => setZoom(null), []);
   const zoomRef = useRef<string | null>(null);
@@ -136,7 +131,7 @@ export function UluchshatelModal({ id, o, lang, view, onClose }: ModalProps) {
             {view.source ? (
               <button type="button" className={u.picBtn} onClick={() => setZoom(sheet)} title={w.full} aria-label={`${w.source}: ${w.full}`} data-testid="uluchsh-zoom-source">
                 {/* eslint-disable-next-line @next/next/no-img-element -- служебная картинка по ключу владельца, без оптимизатора */}
-                <img src={sheet} alt={w.source} onLoad={(e) => setDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
+                <img src={sheet} alt={w.source} />
               </button>
             ) : <p className={u.none}>{w.noImage}</p>}
           </figure>
@@ -150,10 +145,13 @@ export function UluchshatelModal({ id, o, lang, view, onClose }: ModalProps) {
             ) : <p className={u.none}>{w.noImage}</p>}
           </figure>
         </div>
-        <details className={u.zadanie}>
-          <summary>{w.zadanie} · {w.version} {ZADANIE_MD5.slice(0, 8)}</summary>
-          <pre data-testid="uluchsh-zadanie">{zadanieText(dims?.w ?? null, dims?.h ?? null)}</pre>
-        </details>
+        {/* текст задания — как ушло агенту в этом прогоне (из трассы, совет 110 § 1); агент не звался (кэш) — блока нет */}
+        {zad ? (
+          <details className={u.zadanie}>
+            <summary>{w.zadanie} · {w.version} {zad.versiya}</summary>
+            <pre data-testid="uluchsh-zadanie">{zad.text}</pre>
+          </details>
+        ) : null}
         {/* не <form>: окно открыто внутри формы таблицы Э2 (вложенная форма — нельзя); кнопка type="button" таблицу не отправляет */}
         <div className={u.form}>
           <label htmlFor="uluchsh-comment">{w.comment}</label>

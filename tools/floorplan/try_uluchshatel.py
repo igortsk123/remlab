@@ -734,14 +734,29 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
     return _final(d, job_id, env, {**rec, 'sec': round(now() - t0, 1)})
 
 
-def otpravit(post_json, job_id: str):
-    """`post(state, why, webp)` для `uluchshit` поверх `post_json(путь, тело) → код` воркера: `POST /api/trial/worker/<id>/uluchsh`. Сбой отправки шаг не валит."""
+def zadanie_dlya_okna(wd, job_id: str) -> dict | None:
+    """Задание, как ушло агенту в этом прогоне (кнопка «Задание» в окне Э2, совет 110 § 1): тот же разбор трассы, что у итога
+    (`try_etazhi.zadanie_uluchsh_iz`). Агент не звался (кэш, выкл, лимит) — None. Сбой разбора — None: отправку состояния не валит."""
+    try:
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        import try_etazhi
+        return try_etazhi.zadanie_uluchsh_iz(trace_file(wd, job_id))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def otpravit(post_json, job_id: str, wd=None):
+    """`post(state, why, webp)` для `uluchshit` поверх `post_json(путь, тело) → код` воркера: `POST /api/trial/worker/<id>/uluchsh`. Сбой отправки шаг не валит.
+    `wd` — папка задания: к ok/fail прикладывается задание, как ушло (`zadanie_dlya_okna`); сервер кладёт его к заданиям владельца."""
     def post(state: str, why, webp) -> int | None:
         body = {'id': job_id, 'state': state, 'why': why}
         if webp is not None:
             data = Path(webp).read_bytes()
             if len(data) <= WEBP_MAX:
                 body['webp'] = base64.b64encode(data).decode('ascii')
+        if wd is not None and state in ('ok', 'fail') and (z := zadanie_dlya_okna(wd, job_id)):
+            body['zadanie'] = z
         try:
             return post_json(f'/api/trial/worker/{job_id}/uluchsh', body)
         except Exception:  # noqa: BLE001
@@ -806,7 +821,7 @@ def job(workdir, job_id: str, sheet, snap_dir, runs_dir=None, obyavlenie_file=No
     if post_json is None:
         url, token = env.get('TRIAL_API_URL', 'https://remont-lab.online'), env.get('TRIAL_WORKER_TOKEN', '')
         post_json = post_json_url(url, token) if token else None
-    post = otpravit(post_json, job_id) if post_json else None
+    post = otpravit(post_json, job_id, wd) if post_json else None
     try:
         return uluchshit(sheet, wd, job_id, snap_dir, runs_base=Path(runs_dir) if runs_dir else None, env=env, post=post, obyavlenie=ob, versiya=versiya)
     except Exception as e:  # noqa: BLE001 — шаг служебный: сбой не должен молча держать чтение
