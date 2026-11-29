@@ -666,7 +666,7 @@ export const trialJobs = pgTable(
     komnaty: jsonb("komnaty").$type<Record<string, unknown>>(),
     komnatyPravki: jsonb("komnaty_pravki").$type<Record<string, unknown>>(),
     komnatyAt: timestamp("komnaty_at", { withTimezone: true }),
-    // точная пауза таймера (`db/init/052-trial-komnaty-pause.sql`): таблица пришла / «Далее» — каждое пишется один раз
+    // точная пауза таймера (`db/init/053-trial-komnaty-pause.sql`): таблица пришла / «Далее» — каждое пишется один раз
     komnatyShownAt: timestamp("komnaty_shown_at", { withTimezone: true }),
     komnatyGoAt: timestamp("komnaty_go_at", { withTimezone: true }),
     traceRunId: text("trace_run_id"),
