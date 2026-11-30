@@ -9,7 +9,8 @@
 Две части:
   • `step(ctx)` — для `try_etazhi.run_job` после агента: под общей очередью тяжёлых запускает `main()` отдельным процессом питона раннера (`-I`), потом
     ПОДКЛАДЫВАЕТ результат туда, откуда читает `collect` (plan-clean.json, overlay.json, overlay/, guard.json, ярлык в table.tsv); то, что дал раннер, лежит рядом
-    (`<opus>/put-agent/*`, `<run>/table.agent.tsv`). → None, если всё посчитано (или считать нечего — агент не дал ответа), иначе строка причины.
+    (`<opus>/put-agent/*`, `<run>/table.agent.tsv`); кадр проверки `vetka-a/kadry/<лист>__b-opus.png` перерисован по `overlay/fit.json` (`kadr_proverki`, прежний — `put-agent/kadr-agent.png`).
+    → None, если всё посчитано (или считать нечего — агент не дал ответа), иначе строка причины.
   • `main()` — сам счёт (`python -I try_polnyj.py --snap … --run … --sid … --plans …`); рабочее и итог — `<run>/<лист>/opus/polnyj/` (`itog.json`: ярлык, звонки,
     справка, примечание). Сам по себе ничего вне этой папки не пишет.
 Модуль не импортирует `try_etazhi` (тот запускается как __main__ — второй экземпляр сломал бы `except EtazhiError`)."""
@@ -265,6 +266,10 @@ def step(ctx) -> str | None:
     if err:
         return err
     itog = install(opus, Path(ctx.run))
+    import kadr_proverki                                       # T-20261130-kadr-masshtab: кадр проверки для глаза — по той же привязке `overlay/fit.json`, что и верное наложение
+    why = kadr_proverki.zapisat(opus, Path(ctx.run), ctx.sid)
+    if why:
+        print(f'[try_etazhi] {why}', flush=True)
     try_ploshchad.zapisat(opus, itog, pl)
     print(f'[try_etazhi] П4: площадь {pl["m2"] if pl["m2"] is not None else "—"} ({pl["istochnik"] or pl["pochemu"]})', flush=True)
     if itog.get('note'):

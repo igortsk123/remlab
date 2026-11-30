@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""T-20261130-kadr-masshtab · кадр проверки `vetka-a/kadry/<лист>__b-opus.png` в масштабе ЛИСТА, из той же привязки, что и верное наложение.
+
+Что не так было. Кадр рисовала `vetka_a_eval.evaluate` снимка воронки: она подгоняет план к листу СВОЕЙ подгонкой (`fit_plan`, чернила без стен и без поворота) и
+рисует по ней. На листах с фоном/тенью подгонка садилась в ложный минимум: план вдвое мельче листа и в углу (bYWzzMgN: ≈35 px/м вместо 63), а «support 1.00 (control 0.96)»
+в шапке этого не замечал. Верная привязка плана к листу — `<opus>/overlay/fit.json` (`vetka_fit` внутри `overlay_status.measure`, по ней же считаются стены, числа 2б/2в и ярлык).
+
+Что делает модуль. Рисует тот же кадр (лист | наложение), но линии плана кладёт по `fit.json` — одному источнику: масштаб px/см, сдвиг, поворот и отражение (как
+`steny_core._px`). Своей подгонки и своей шкалы нет. Если размер листа не равен `fit.sheet_px` (кому-то отдали увеличенный лист агента `__m.jpg`, а привязка посчитана на
+`__b.jpg`) — масштаб и сдвиг домножаются на отношение размеров, чтобы линии всё равно легли на лист. Нет привязки (`found` ≠ 'fit') — кадр ложной картинкой не остаётся:
+лист и подпись «привязки нет». Только кадр для глаза: ни на 3D, ни на решения, ни на ярлык не влияет.
+
+  python3 -I kadr_proverki.py --opus <run>/<лист>/opus --run <run> --sid <лист> [--var b]"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+
+UNIT = {'cm': 1.0, 'm': 100.0, 'mm': 0.1}            # единицы плана → см (как overlay_status.UNIT; тест сверяет)
+MAX_W = 2400                                          # ширина готового кадра, как у рисовалки снимка
+WALL_EXT = (200, 90, 0)                               # BGR: наружная стена
+WALL_INT = (200, 0, 160)                              # BGR: остальные
+OPENING = {'door': (0, 0, 255), 'window': (255, 200, 0), 'passage': (0, 200, 255)}
+KADR_AGENT = 'kadr-agent.png'                         # прежний кадр раннера — рядом, в put-agent/
+
+
+def _load(p):
+    with open(p, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def rot_about(Q, deg, c):
+    """Повернуть точки плана (N×2, см) на deg градусов вокруг c — та же формула, что `vetka_fit.rot_about` (тест сверяет)."""
+    a = np.radians(deg)
+    ca, sa = np.cos(a), np.sin(a)
+    d = np.asarray(Q, float) - np.array(c, float)
+    return np.stack([c[0] + d[:, 0] * ca - d[:, 1] * sa, c[1] + d[:, 0] * sa + d[:, 1] * ca], 1)
+
+
+def privyazka(fit: dict, img_wh: tuple) -> tuple | None:
+    """fit.json → (масштаб px/см на ЭТОМ листе, tx, ty, rot_deg, центр поворота, flipy) или None, если привязки нет.
+    Размер листа ≠ fit.sheet_px — поправка k = ширина / sheet_px[0] (лист увеличен или уменьшен после привязки)."""
+    if not isinstance(fit, dict) or fit.get('found') != 'fit' or 'scale_px_per_unit_cm' not in fit or 'shift_px' not in fit:
+        return None
+    s = float(fit['scale_px_per_unit_cm'])
+    tx, ty = (float(v) for v in fit['shift_px'])
+    k = 1.0
+    sp = fit.get('sheet_px')
+    if sp and sp[0] and abs(img_wh[0] - float(sp[0])) > 1.0:
+        k = img_wh[0] / float(sp[0])
+    return s * k, tx * k, ty * k, float(fit.get('rot_deg') or 0.0), fit.get('rot_center_cm'), bool(fit.get('flipy'))
+
+
+def to_px(P, pv):
+    """Точки плана (N×2, СМ) → пиксели листа: поворот, отражение по y, масштаб, сдвиг — порядок как `steny_core._px` и `overlay_status._zone`."""
+    s, tx, ty, rot, rc, flipy = pv
+    Q = np.asarray(P, float).reshape(-1, 2)
+    if rot and rc:
+        Q = rot_about(Q, rot, rc)
+    if flipy:
+        Q = Q * [1.0, -1.0]
+    return Q * s + [tx, ty]
+
+
+def narisovat(sheet, plan: dict, fit: dict, title: str = ''):
+    """Кадр (BGR): слева лист, справа наложение плана по `fit`. `sheet` — BGR-картинка листа. Нет привязки — справа тот же лист с подписью."""
+    import cv2
+    H, W = sheet.shape[:2]
+    pv = privyazka(fit, (W, H))
+    out = sheet.copy()
+    if pv is None:
+        cv2.putText(out, 'no sheet fit: plan overlay not drawn', (12, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2, cv2.LINE_AA)
+    else:
+        k = UNIT.get(plan.get('units', 'cm'), 1.0)
+
+        def f(xy):
+            q = to_px([[xy[0] * k, xy[1] * k]], pv)[0]
+            return (int(round(q[0])), int(round(q[1])))
+        shade = sheet.copy()
+        rng = np.random.RandomState(5)
+        for lv in plan.get('levels') or []:
+            for r in lv.get('rooms') or []:
+                pg = r.get('polygon') or []
+                if len(pg) >= 3:
+                    cv2.fillPoly(shade, [np.array([f(q) for q in pg], np.int32)], tuple(int(v) for v in rng.randint(80, 230, 3)))
+        out = cv2.addWeighted(shade, 0.35, sheet, 0.65, 0)
+        for lv in plan.get('levels') or []:
+            walls = {w['id']: w for w in lv.get('walls') or [] if 'id' in w}
+            for w in walls.values():
+                cv2.line(out, f(w['from']), f(w['to']), WALL_EXT if w.get('kind') == 'exterior' else WALL_INT, 2)
+            for o in lv.get('openings') or []:
+                w = walls.get(o.get('wall'))
+                if not w:
+                    continue
+                a, b = np.array(w['from'], float), np.array(w['to'], float)
+                L = float(np.linalg.norm(b - a))
+                if L < 1e-9:
+                    continue
+                u = (b - a) / L
+                p1, p2 = a + u * o['offset'], a + u * (o['offset'] + o['width'])
+                cv2.line(out, f(p1), f(p2), OPENING.get(o.get('type'), (0, 0, 0)), 5)
+            for r in lv.get('rooms') or []:
+                pg = r.get('polygon') or []
+                nm = str(r.get('name') or r.get('id') or '')
+                if pg and nm.isascii():                          # cv2.putText кириллицу не рисует — без вопросиков
+                    cv2.putText(out, nm[:14], f(np.mean(pg, 0)), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1, cv2.LINE_AA)
+
+    def panel(im, text):
+        bar = np.full((30, im.shape[1], 3), 255, np.uint8)
+        cv2.putText(bar, text, (6, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1, cv2.LINE_AA)
+        return np.vstack([bar, im])
+    if pv is not None and not title:
+        title = 'fit.json: %.3f px/cm, residual median %s px' % (pv[0], (fit or {}).get('residual_median_px'))
+    big = np.hstack([panel(sheet, 'sheet'), panel(out, title[:150])])
+    kk = float(MAX_W) / big.shape[1]
+    if kk < 1:
+        big = cv2.resize(big, None, fx=kk, fy=kk, interpolation=cv2.INTER_AREA)
+    return big
+
+
+def zapisat(opus, run, sid: str, var: str | None = None) -> str | None:
+    """Перерисовать кадр `<run>/vetka-a/kadry/<sid>__<var>-opus.png` по `<opus>/plan-clean.json` и `<opus>/overlay/fit.json`. Прежний кадр раннера — в `<opus>/put-agent/kadr-agent.png`
+    (один раз). Ничего не бросает: → None (нарисовано) или строка причины (кадр остался прежним)."""
+    try:
+        import cv2
+        opus, run = Path(opus), Path(run)
+        if var is None:
+            gj = opus / 'guard.json'
+            var = (_load(gj).get('вар') if gj.exists() else None) or 'b'
+        pc, fj = opus / 'plan-clean.json', opus / 'overlay' / 'fit.json'
+        sheet_p = run / 'vetka-a' / 'input' / ('%s__%s.jpg' % (sid, var))
+        if not pc.exists():
+            return 'кадр проверки: нет plan-clean.json'
+        if not sheet_p.exists():
+            return 'кадр проверки: нет листа %s' % sheet_p.name
+        sheet = cv2.imread(str(sheet_p), cv2.IMREAD_COLOR)
+        if sheet is None:
+            return 'кадр проверки: лист не читается'
+        fit = _load(fj) if fj.exists() else None
+        big = narisovat(sheet, _load(pc), fit, ('%s__%s | opus | ' % (sid, var)) + ('fit.json: %.3f px/cm, residual median %s px' % (
+            float(fit['scale_px_per_unit_cm']), fit.get('residual_median_px')) if fit and fit.get('found') == 'fit' else 'no sheet fit'))
+        kd = run / 'vetka-a' / 'kadry'
+        kd.mkdir(parents=True, exist_ok=True)
+        target = kd / ('%s__%s-opus.png' % (sid, var))
+        keep = opus / 'put-agent'
+        if target.exists() and not (keep / KADR_AGENT).exists():
+            keep.mkdir(exist_ok=True)
+            shutil.copy(target, keep / KADR_AGENT)
+        tmp = kd / ('.%s.tmp.png' % target.stem)
+        if not cv2.imwrite(str(tmp), big):
+            return 'кадр проверки: не записан'
+        os.replace(tmp, target)
+        return None
+    except Exception as e:  # noqa: BLE001 — кадр только для глаза: сбой не валит задание, причина — строкой
+        return 'кадр проверки: %s: %s' % (type(e).__name__, str(e)[:160])
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--opus', required=True)
+    ap.add_argument('--run', required=True)
+    ap.add_argument('--sid', required=True)
+    ap.add_argument('--var')
+    a = ap.parse_args(argv)
+    err = zapisat(a.opus, a.run, a.sid, a.var)
+    print('[kadr_proverki] ' + (err or 'кадр перерисован по fit.json'), flush=True)
+    return 1 if err else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
