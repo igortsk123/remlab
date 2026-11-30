@@ -1100,6 +1100,18 @@ def imena_bez_nomera(R: dict | None = None) -> bool:
     return bool((R.get('imena_bez_nomera') or {}).get('enabled', False))
 
 
+def skleyka_po_ploshchadi(R: dict | None = None) -> bool:
+    """Выключатель `etazhi/rules/imena.json → skleyka_po_ploshchadi.enabled` (владелец 30.11, отметка 9000005): ВКЛ — две подписи в одной комнате плана без доказанной
+    зоны — имя ОДНОЙ строки (площадь ближе), голое число в имени итога — «Помещение N» (`try_etazhi.imena_po_nomeram`). `R` с ключом (проверки) главнее файла.
+    Нет файла или ключа — выкл: имена побайтно как были («A + B»)."""
+    if not (isinstance(R, dict) and 'skleyka_po_ploshchadi' in R):
+        try:
+            R = json.loads(IMENA_PATH.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return False
+    return bool((R.get('skleyka_po_ploshchadi') or {}).get('enabled', False))
+
+
 def bez_nomera(imena: list, R: dict | None = None) -> list:
     """Имена комнат одной квартиры (таблица Э2 или итог плана), одна и та же правка для всех планов: слово вида — БЕЗ номера листа («Спальня 2» одна
     в квартире → «Спальня»); когда в квартире две и больше комнат с одним словом — «Спальня 1», «Спальня 2» (порядковый номер по порядку списка, не номер

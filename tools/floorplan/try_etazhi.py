@@ -1564,11 +1564,52 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
 NEJTRALNOE_IMYA = re.compile(r'^(?:комната|помещение)(?:\s+[\d.,]+[a-zа-я]?)*$', re.I)   # «Комната», «Помещение 3», «Комната 2 2» — без вида
 
 
+SKLEYKA_PLOSHCHAD_DOLYA, SKLEYKA_PLOSHCHAD_M2 = 0.03, 0.05   # остаток склейки → комната без подписи: площадь строки = площадь комнаты (подпись площади, `areaM2`) ± max(3 %, 0,05 м²)
+
+
+def _skleyka_vybor(panel: dict, rows: dict, nom: dict, nsv: dict) -> dict:
+    """Склейка «A + B» (две подписи в одной комнате плана Opus, зона открытого пространства не доказана — `nsv['slitye']`) — не «две комнаты в одной», а ошибка привязки
+    (отметка владельца 9000005, XXd6: прихожая 13,0 и подписи 5 и 7). Комната получает ОДНУ строку таблицы — чья площадь ближе к её `areaM2` (при равенстве — меньший номер строки);
+    остальные строки склейки — комнатам плана БЕЗ подписи с той же площадью (1,5 м² — «Помещение 5»), если такая одна. Зоны открытого пространства (`nsv['zony']`) не трогаем:
+    там « + » доказан (нет стены между точками, площадь сходится). → {j: {'metka', 'stroka'}} — как `nsv['komnaty']`."""
+    area = {}
+    for r in panel.get('rooms') or []:
+        m = re.fullmatch(r'p0-r(\d+)', str(r.get('id') or ''))
+        if m and isinstance(r.get('areaM2'), (int, float)) and not isinstance(r.get('areaM2'), bool):
+            area[m.group(1)] = float(r['areaM2'])
+
+    def pl(s):
+        v = ((rows.get(s) or {}).get('ploshchad') or {}).get('znach')
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    vybor, ostatok = {}, []
+    for j, sl in sorted((nsv.get('slitye') or {}).items()):
+        ss = sorted(s for s in sl.get('stroki') or [] if s in rows and s in nom)
+        if len(ss) < 2 or j in (nsv.get('komnaty') or {}):
+            continue
+        a = area.get(j)
+        luchshaya = min(ss, key=lambda s: (abs(pl(s) - a) if a is not None and pl(s) is not None else float('inf'), s))
+        vybor[j] = {'metka': nom[luchshaya].get('metka'), 'stroka': luchshaya}
+        ostatok += [s for s in ss if s != luchshaya]
+    zanyaty_j = set(nsv.get('komnaty') or {}) | set(nsv.get('slitye') or {}) | set(nsv.get('zony') or {}) | set(nsv.get('novye') or {})
+    svobodnye = [j for j in sorted(area) if j not in zanyaty_j and j not in vybor]
+
+    def podhodit(s, j):
+        return pl(s) is not None and abs(pl(s) - area[j]) <= max(SKLEYKA_PLOSHCHAD_M2, SKLEYKA_PLOSHCHAD_DOLYA * area[j])
+    for s in ostatok:
+        komnaty = [j for j in svobodnye if podhodit(s, j)]
+        if len(komnaty) == 1 and sum(1 for x in ostatok if podhodit(x, komnaty[0])) == 1:    # пара «строка ↔ комната» однозначна в обе стороны — иначе не угадываем
+            vybor[komnaty[0]] = {'metka': nom[s].get('metka'), 'stroka': s}
+            svobodnye.remove(komnaty[0])
+    return vybor
+
+
 def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
     """Имена комнат итога из номеров (совет 96 ❓2; директор router 30.11): комната плана, в которую легла ровно одна точка подписи
     (`nomera.sverit` → `komnaty`), получает имя строки таблицы с её номером — как на Э2 (`KT.imya_s_nomerom`: «Кухня 1», «Комната 2»).
     Имя таблицы нейтральное («Комната/Помещение N»), а у комнаты итога имя по правилу (Прихожая, Коридор, Спальня — `neutral_names`, кровать
-    на листе) — имя по правилу с тем же номером («Прихожая 5»). Две и больше точек в одной комнате (Opus слил) — имена строк через « + ».
+    на листе) — имя по правилу с тем же номером («Прихожая 5»). Две и больше точек в одной комнате (Opus слил): зона открытого пространства (`zony`, стены между точками нет, площадь сходится) —
+    имена строк через « + »; иначе (`slitye`, отметка владельца 9000005) — ОДНА строка с площадью ближе к `areaM2` комнаты (`_skleyka_vybor`), остаток — комнате без подписи с той же
+    площадью; имя итога из голого числа («1.5», «2.7») — не имя: нейтральное «Помещение N». Выключатель `etazhi/rules/imena.json → skleyka_po_ploshchadi` (выкл — как было).
     Комната без точки с нейтральным именем — нейтральное слово со свободным номером сверки (`novye`): номер не совпадёт с чужим номером листа;
     малая (без `novye`) с нейтральным именем, чьё число занято номером листа, — следующий свободный номер (иначе две «Комнаты 3»); только если
     сверена хоть одна комната: без привязки номера листа ни с чем не связаны — имена как были. Меняет `res` на месте (уровень 0, `p0-r{j}`) → [(id, было, стало)]."""
@@ -1590,33 +1631,38 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
         zanyaty.add(str(i))
         return str(i)
     got = []
+    skl = KT.skleyka_po_ploshchadi()                         # отметка 9000005: склейка «A + B» и голые числа; выкл — побайтно как было
     for p in (res.get('panels') or [])[:1]:
+        vybor = _skleyka_vybor(p, rows, nom, nsv) if skl else {}
         for r in p.get('rooms') or []:
             m = re.fullmatch(r'p0-r(\d+)', str(r.get('id') or ''))
             if not m:
                 continue
             j, bylo = m.group(1), str(r.get('name') or '')
-            k, nv = (nsv.get('komnaty') or {}).get(j), (nsv.get('novye') or {}).get(j)
-            sl = (nsv.get('slitye') or {}).get(j) or (nsv.get('zony') or {}).get(j)          # слитые Opus и зона открытого пространства — через « + »
+            be = 'Помещение' if skl and bylo.strip() and not re.search(r'[A-Za-zА-Яа-яЁё]', bylo) else bylo      # «1.5», «2.7» — Opus переписал площадь: не имя, нейтральное слово
+            k, nv = (nsv.get('komnaty') or {}).get(j) or vybor.get(j), (nsv.get('novye') or {}).get(j)
+            sl = None if vybor.get(j) else ((nsv.get('slitye') or {}).get(j) or (nsv.get('zony') or {}).get(j))   # зона открытого пространства — через « + »; слитые Opus — одна строка (vybor)
             stalo = None
             if k and k.get('stroka') in rows:
                 stalo = imya(k['stroka'])
                 nz = ' '.join(str(rows[k['stroka']].get('nazvanie') or '').split())
                 bez_vida = NEJTRALNOE_IMYA.match(nz) or not re.search(r'[A-Za-zА-Яа-яЁё]', nz)       # «Комната 2» или лист без надписей: «2», пусто
-                if bez_vida and bylo.strip() and not NEJTRALNOE_IMYA.match(bylo.strip()):
-                    slovo = re.sub(r'[\s.#№]*\d+$', '', bylo.strip())
+                if bez_vida and be.strip() and not NEJTRALNOE_IMYA.match(be.strip()):
+                    slovo = re.sub(r'[\s.#№]*\d+$', '', be.strip())
                     stalo = slovo if bez else f"{slovo} {k['metka']}"                                       # имя по правилу выше нейтрального, номер — листа (выкл правила — как раньше)
                 elif bez_vida and not NEJTRALNOE_IMYA.match(nz):                                            # голый номер — слово итога или «Помещение»
-                    slovo = (bylo.split() or ['Помещение'])[0]
+                    slovo = (be.split() or ['Помещение'])[0]
                     stalo = slovo if bez and not NEJTRALNOE_IMYA.match(slovo) else f"{slovo} {k['metka']}"
-                elif bez and NEJTRALNOE_IMYA.match(nz) and NEJTRALNOE_IMYA.match(bylo.strip()):             # оба нейтральные (tyumen HoZDNqT5: «Комната 1» итога, строка листа без названия — «Помещение 2»):
-                    stalo = f"{bylo.split()[0]} {k['metka']}"                                                # слово — из итога (правило имён по окну), номер — листа
+                elif bez and NEJTRALNOE_IMYA.match(nz) and NEJTRALNOE_IMYA.match(be.strip()):             # оба нейтральные (tyumen HoZDNqT5: «Комната 1» итога, строка листа без названия — «Помещение 2»):
+                    stalo = f"{be.split()[0]} {k['metka']}"                                                  # слово — из итога (правило имён по окну), номер — листа
             elif sl and all(s in rows for s in sl.get('stroki') or []):
                 stalo = ' + '.join(imya(s) for s in sl['stroki'])
-            elif nv and NEJTRALNOE_IMYA.match(bylo.strip() or 'Помещение'):
-                stalo = f"{(bylo.strip() or 'Помещение').split()[0]} {nv}"
-            elif nsv.get('komnaty') and NEJTRALNOE_IMYA.match(bylo.strip()) and len(bylo.split()) == 2 and bylo.split()[1] in zanyaty:
-                stalo = f'{bylo.split()[0]} {svobodnyj()}'
+            elif nv and NEJTRALNOE_IMYA.match(be.strip() or 'Помещение'):
+                stalo = f"{(be.strip() or 'Помещение').split()[0]} {nv}"
+            elif nsv.get('komnaty') and NEJTRALNOE_IMYA.match(be.strip()) and len(be.split()) == 2 and be.split()[1] in zanyaty:
+                stalo = f'{be.split()[0]} {svobodnyj()}'
+            elif be != bylo and nsv.get('komnaty'):                                                  # голое число без строки таблицы — нейтральное слово со свободным номером
+                stalo = f'{be} {svobodnyj()}'
             stalo = stalo[:1].upper() + stalo[1:] if stalo else stalo                               # «кухня 1» таблицы → «Кухня 1»
             if stalo and stalo != bylo:
                 r['name'] = stalo

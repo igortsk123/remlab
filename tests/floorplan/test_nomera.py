@@ -400,7 +400,7 @@ def test_imya_po_pravilu_vyshe_nejtralnogo_nomer_sohranyaetsya(imena_staroe):
     res = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r0', 'name': 'Комната 1'}, {'id': 'p0-r1', 'name': 'Прихожая'},
                                              {'id': 'p0-r2', 'name': 'Коридор 2'}, {'id': 'p0-r3', 'name': 'Комната 3'}]}]}
     nsv = {'komnaty': {'0': {'metka': '1', 'stroka': 0}, '1': {'metka': '3', 'stroka': 2}, '2': {'metka': '4', 'stroka': 3}},
-           'slitye': {'3': {'metki': ['2', '5'], 'stroki': [1, 4]}}, 'novye': {}}
+           'slitye': {}, 'zony': {'3': {'metki': ['2', '5'], 'stroki': [1, 4]}}, 'novye': {}}   # зона открытого пространства: « + » доказан; слитые Opus — одна строка (test_imena_skleyka)
     TE.imena_po_nomeram(res, kom, nsv)
     im = [r['name'] for r in res['panels'][0]['rooms']]
     assert im == ['Кухня-ниша 1', 'Прихожая 3', 'Коридор 4', 'Комната 2 + Комната 5'], im

@@ -140,7 +140,7 @@ def test_oba_nejtralnye_minus_vyklyuchatel_kak_ranshe(vykl):
 
 def test_slitye_i_nejtralnye_v_itoge(vkl):
     res = _res(['Комната 1', 'Кухня', 'Гостиная'])
-    nsv = {'komnaty': {'1': {'metka': '3', 'stroka': 2}}, 'slitye': {'0': {'metki': ['1', '2'], 'stroki': [0, 1]}}, 'novye': {}}
+    nsv = {'komnaty': {'1': {'metka': '3', 'stroka': 2}}, 'slitye': {}, 'zony': {'0': {'metki': ['1', '2'], 'stroki': [0, 1]}}, 'novye': {}}   # зона: « + » доказан (отметка 9000005)
     TE.imena_po_nomeram(res, _kom(['Кухня', 'Комната', 'Гостиная']), nsv)
     assert _im(res)[0] == 'Кухня + Комната 2'                                            # слитые — каждая часть по правилу: слово без номера, нейтральная с номером
 
