@@ -961,6 +961,10 @@ def test_parts_matched_by_source_room_and_foreign_room_refused():
     # T-20261110-33 (тур aRQVC9): сокращения листа — по синонимам распознавания (`listing.alias_key`), не «Помещение»
     ('ES', 'bathroom', 'Санузел при спальне', 'Ensuite'), ('ST.', 'other', 'Кладовая', 'Store'),
     ('BATH ROOM', 'bathroom', 'Ванная', 'Bath Room'), ('Bed 2', 'bedroom', 'Спальня 2', 'Bedroom 2'),
+    # имена итога Этажей с номером комнаты (директор router 30.11): EN — перевод того же имени с тем же номером; нейтральное — «Room N»
+    ('Кухня 1', 'kitchen', 'Кухня 1', 'Kitchen 1'), ('Комната 2', 'bedroom', 'Комната 2', 'Room 2'), ('Комната 3', 'living', 'Комната 3', 'Room 3'),
+    ('Помещение 1', 'other', 'Помещение 1', 'Room 1'), ('Прихожая 5', 'hall', 'Прихожая 5', 'Hall 5'), ('Санузел 4', 'bathroom', 'Санузел 4', 'Bathroom 4'),
+    ('1 · Спальня 12', 'bedroom', '1 · Спальня 12', '1 · Bedroom 12'), ('Кухня 1 + Комната 2', 'living', 'Кухня 1 + Комната 2', 'Kitchen 1 + Room 2'),
 ])
 def test_room_titles_both_languages(name, kind, ru, en):
     assert TB.room_titles(name, kind) == (ru, en)

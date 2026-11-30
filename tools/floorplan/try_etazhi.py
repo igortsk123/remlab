@@ -1434,6 +1434,86 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
         return None
 
 
+NEJTRALNOE_IMYA = re.compile(r'^(?:комната|помещение)(?:\s+[\d.,]+[a-zа-я]?)*$', re.I)   # «Комната», «Помещение 3», «Комната 2 2» — без вида
+
+
+def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
+    """Имена комнат итога из номеров (совет 96 ❓2; директор router 30.11): комната плана, в которую легла ровно одна точка подписи
+    (`nomera.sverit` → `komnaty`), получает имя строки таблицы с её номером — как на Э2 (`KT.imya_s_nomerom`: «Кухня 1», «Комната 2»).
+    Имя таблицы нейтральное («Комната/Помещение N»), а у комнаты итога имя по правилу (Прихожая, Коридор, Спальня — `neutral_names`, кровать
+    на листе) — имя по правилу с тем же номером («Прихожая 5»). Две и больше точек в одной комнате (Opus слил) — имена строк через « + ».
+    Комната без точки с нейтральным именем — нейтральное слово со свободным номером сверки (`novye`): номер не совпадёт с чужим номером листа;
+    малая (без `novye`) с нейтральным именем, чьё число занято номером листа, — следующий свободный номер (иначе две «Комнаты 3»); только если
+    сверена хоть одна комната: без привязки номера листа ни с чем не связаны — имена как были. Меняет `res` на месте (уровень 0, `p0-r{j}`) → [(id, было, стало)]."""
+    import komnaty_tablica as KT
+    if not isinstance(nsv, dict) or not isinstance(kom, dict):
+        return []
+    rows = {r.get('nomer'): r for r in kom.get('stroki') or [] if isinstance(r, dict)}
+    nom = {n.get('stroka'): n for n in ((kom.get('nomera') or {}).get('nomera') or []) if isinstance(n, dict)}
+
+    def imya(s):
+        return KT.imya_s_nomerom(rows.get(s) or {}, nom.get(s))
+    zanyaty = {str(n.get('metka')) for n in nom.values() if n.get('metka')} | {str(v) for v in (nsv.get('novye') or {}).values()}
+
+    def svobodnyj():
+        i = 1
+        while str(i) in zanyaty:
+            i += 1
+        zanyaty.add(str(i))
+        return str(i)
+    got = []
+    for p in (res.get('panels') or [])[:1]:
+        for r in p.get('rooms') or []:
+            m = re.fullmatch(r'p0-r(\d+)', str(r.get('id') or ''))
+            if not m:
+                continue
+            j, bylo = m.group(1), str(r.get('name') or '')
+            k, sl, nv = (nsv.get('komnaty') or {}).get(j), (nsv.get('slitye') or {}).get(j), (nsv.get('novye') or {}).get(j)
+            stalo = None
+            if k and k.get('stroka') in rows:
+                stalo = imya(k['stroka'])
+                nz = ' '.join(str(rows[k['stroka']].get('nazvanie') or '').split())
+                bez_vida = NEJTRALNOE_IMYA.match(nz) or not re.search(r'[A-Za-zА-Яа-яЁё]', nz)       # «Комната 2» или лист без надписей: «2», пусто
+                if bez_vida and bylo.strip() and not NEJTRALNOE_IMYA.match(bylo.strip()):
+                    stalo = f"{re.sub(r'[\s.#№]*\d+$', '', bylo.strip())} {k['metka']}"                     # имя по правилу выше нейтрального, номер — листа
+                elif bez_vida and not NEJTRALNOE_IMYA.match(nz):                                            # голый номер — слово итога или «Помещение»
+                    stalo = f"{(bylo.split() or ['Помещение'])[0]} {k['metka']}"
+            elif sl and all(s in rows for s in sl.get('stroki') or []):
+                stalo = ' + '.join(imya(s) for s in sl['stroki'])
+            elif nv and NEJTRALNOE_IMYA.match(bylo.strip() or 'Помещение'):
+                stalo = f"{(bylo.strip() or 'Помещение').split()[0]} {nv}"
+            elif nsv.get('komnaty') and NEJTRALNOE_IMYA.match(bylo.strip()) and len(bylo.split()) == 2 and bylo.split()[1] in zanyaty:
+                stalo = f'{bylo.split()[0]} {svobodnyj()}'
+            stalo = stalo[:1].upper() + stalo[1:] if stalo else stalo                               # «кухня 1» таблицы → «Кухня 1»
+            if stalo and stalo != bylo:
+                r['name'] = stalo
+                got.append((r.get('id'), bylo, stalo))
+    return got
+
+
+def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
+    """Сверка номеров комнат по плану Opus ДО правок человека (индексы комнат те же, что у `p0-r{j}`; та же привязка, что сверка С5) → имена итога
+    (`imena_po_nomeram`). Нет таблицы, номеров или плана — имена как были; сбой — строка в журнал, итог не падает."""
+    kp = Path(ctx.wd) / 'komnaty.json'
+    if not kp.exists():                                      # задание без таблицы комнат (старый путь) — имена как были
+        return
+    try:
+        kom = json.loads(kp.read_text(encoding='utf-8'))
+        if not ((kom.get('nomera') or {}).get('nomera')):
+            return
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import nomera as NM
+        plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+        fit = json.loads(Path(fit_path).read_text(encoding='utf-8')) if fit_path else None
+        nsv = NM.sverit(kom['nomera'], kom, plan, fit=fit, sheet_px=_sheet_px(ctx, fit))
+        got = imena_po_nomeram(res, kom, nsv)
+        log(f"имена комнат по номерам ({(nsv.get('privyazka') or {}).get('kak')}, сверено {(nsv.get('itog') or {}).get('svereno')} "
+            f"из {(nsv.get('itog') or {}).get('tochek')}): " + (', '.join(f'{i} «{a}» → «{b}»' for i, a, b in got) or 'без перемен'))
+    except Exception as e:  # noqa: BLE001 — имена по номерам не роняют итог
+        log(f'имена комнат по номерам: сбой {type(e).__name__}: {e} — имена как были')
+
+
 def ruki_v_result(res: dict, ruki: dict | None) -> dict:
     """Пометки правок человека и сверки С5 — в комнаты `result.json` (`p0-r{j}`, уровень 0) ПОСЛЕ переходника (снимок не трогаем):
     `rooms[].ruki` {status primeneno|ne_ulozhilos, bylo, pole, tekst, tekst_en} и `rooms[].sverka` {tekst, tekst_en, pometki}; флаги журнала — в `res.flags`."""
@@ -1500,6 +1580,8 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         res['etazhi']['zadaniya'] = zad
     pipeline.add_preview(res, ctx.sheet, ctx.wd)
     res = pipeline.apply_ceiling(res, potolok)
+    # имена комнат итога — из номеров (одно имя с Э2 и листом с кружками): ДО спален — правило спален смотрит на вид имени, не на номер
+    nomera_v_result(ctx, res, ruki['do'] if ruki and ruki['do'] else col['plan'], col['fit'])
     # спальни для мебели — СРАЗУ в первом результате, тем же правилом, что при «Подтвердить» (`etazhi_edit.spalni`, rules/etazhi-spalni.json):
     # иначе до подтверждения «Комната N» (kind other) в туре — «Эту комнату не обставляем», хотя таблица и правило зовут её спальней
     # (дефект на живом 29.11, лист без надписей: 11,4 и 13,3 м²); теперь спальня до подтверждения — как гостиная: «ждёт проверки размера»
