@@ -1581,6 +1581,8 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
                 log(f"номера листа: {r['tekst']}")
         for j, z in sorted((nsv.get('zony') or {}).items()):
             log(f"номера листа: {' и '.join(z['metki'])} — зона открытого пространства в одной комнате плана (p0-r{j}), сверены вместе")
+        import try_pripiska                                 # T-20261130-pripiska-chuzhoe: «нарисована другая квартира» (ДК) — за выключателем try-pripiska.json → drugaya_kvartira (выкл)
+        try_pripiska.drugaya_kvartira_v_result(res, kom, plan)
         got = imena_po_nomeram(res, kom, nsv)
         if got and got[0][0] == 'откат':
             log(f'имена комнат по номерам: одинаковые имена ({got[0][2]}) — имена как были')

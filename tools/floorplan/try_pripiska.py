@@ -18,6 +18,14 @@ vzyat=vybor_cheloveka(wd))` — человек выбрал → его, нет �
 
 ВЫКЛЮЧАТЕЛЬ: `tools/scout/rules/try-pripiska.json#enabled` (умолчание false). Выкл — `pripisat` не открывает файлов на запись: `listing.json` и задание Opus побайтно как
 были. Вызов — из `try_etazhi.run_job` перед агентом. Чистые функции, ничего не бросают, модель не зовут ($0).
+
+ВТОРАЯ ЧАСТЬ — проверка кодом «нарисована другая квартира» (T-20261130-pripiska-chuzhoe, совет 114 § 3, слово директора router 30.11): `drugaya_kvartira` /
+`drugaya_kvartira_v_result`. ОДНО условие (слово директора router 30.11): на листе N ≥ 2 квартир доля строк таблицы ВЗЯТОЙ квартиры, чья площадь совпала (±`dopusk_ploshchadi`)
+с площадью какой-либо комнаты нарисованного плана, МЕНЬШЕ `dolya_sovpalo` («большинство совпало» — своя квартира; нет — Opus нарисовал другую): «готово» / «проверено частично»
+превращается в «на правку» с кодом `ДК`. Площади плана — после масштаба и тем же путём, что строка таблицы в сверке С5 (`try_sverka`: единицы плана → м, контур комнаты по внутренним
+граням стен, `vnutr_m2`). Привязка точек к плану НЕ участвует: на spb-10463179 подгонка по чернилам вырождена (масштаб 0,03 px/см, «план» 3,5 % листа) и «мимо» там у своей и у
+чужой квартиры одинаково — по привязке своё от чужого не отличить. Зеркальные квартиры (площади почти те же) — большинство совпадёт, (д) молчит: безопасная сторона.
+Пороги и свой выключатель — `try-pripiska.json → drugaya_kvartira` (числа в коде не живут). Выкл — итог побайтно как был. Объявление агенту здесь не участвует.
 """
 from __future__ import annotations
 
@@ -101,6 +109,80 @@ def pripisat(ctx) -> dict | None:
         os.replace(tmp, p)
         return d
     except Exception:  # noqa: BLE001 — приписка служебная: сбой не роняет задание, агент получит добавку как раньше
+        return None
+
+
+DK_KOD = 'ДК'
+DK_TEKST = 'нарисована другая квартира'
+
+
+def _pravila_dk() -> dict:
+    """Блок `drugaya_kvartira` файла правил: {'enabled', 'dolya_sovpalo', 'dopusk_ploshchadi'}. Нет файла / блока / мусор — {} (выключено)."""
+    d = _load(RULES_PATH)
+    b = d.get('drugaya_kvartira') if isinstance(d, dict) else None
+    return b if isinstance(b, dict) else {}
+
+
+def _dolya(v) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 else None
+
+
+def ploshchadi_plana(plan: dict | None) -> list[float]:
+    """Площади комнат плана в м² ПОСЛЕ масштаба (единицы плана → м) по внутренним граням стен — тем же путём, что `vnutr_m2` строки в сверке С5 (`try_sverka`).
+    Нет плана / единицы неизвестны — []."""
+    import try_sverka as S
+    k = S.UNITS.get((plan or {}).get('units') or 'm')
+    if k is None:
+        return []
+    rooms = S.vector_rooms(plan, k)
+    return [float(g.area) for g in S.inner_shapes(plan, rooms, k, S.storozh_rules())]
+
+
+def drugaya_kvartira(kom: dict | None, plan: dict | None, R: dict | None = None) -> dict | None:
+    """Нарисована другая квартира? → {'strok', 'sovpalo', 'dolya', 'porog', 'dopusk'} | None. Чистая функция (флаг не читает — его читает `..._v_result`).
+    Условия: на листе ≥ 2 квартир (`komnaty.json → kvartira.apartments`); у таблицы взятой квартиры есть строки с напечатанной площадью; доля строк, чья площадь
+    совпала (±`dopusk_ploshchadi`) с какой-либо комнатой плана, СТРОГО меньше `dolya_sovpalo`. Порог / допуск не заданы или не 0…1 — молчит; ровно на пороге — молчит."""
+    R = R if R is not None else _pravila_dk()
+    kv = (kom or {}).get('kvartira') if isinstance(kom, dict) else None
+    n = _int(kv.get('apartments')) if isinstance(kv, dict) else None
+    porog, dopusk = _dolya(R.get('dolya_sovpalo')), _dolya(R.get('dopusk_ploshchadi'))
+    if n is None or n < 2 or porog is None or dopusk is None:
+        return None
+    z = []
+    for s in (kom.get('stroki') or []):
+        v = ((s or {}).get('ploshchad') or {}).get('znach') if isinstance(s, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            z.append(float(v))
+    plan_m2 = ploshchadi_plana(plan)
+    if not z or not plan_m2:
+        return None
+    sov = sum(1 for a in z if any(abs(a - b) <= dopusk * max(a, b) for b in plan_m2))
+    if sov / len(z) >= porog:
+        return None
+    return {'strok': len(z), 'sovpalo': sov, 'dolya': round(sov / len(z), 3), 'porog': porog, 'dopusk': dopusk}
+
+
+def drugaya_kvartira_v_result(res: dict, kom: dict | None, plan: dict | None) -> dict | None:
+    """Вызов из `try_etazhi.nomera_v_result`. Выкл (нет блока / `enabled` не true) — `res` не тронут. Сработало и итог листа «готово» / «проверено частично» —
+    становится «на правку: нарисована другая квартира»; уже «на правку» — причина добавляется к прежним; «прочитать не удалось» — не трогаем.
+    Ничего не бросает. → результат `drugaya_kvartira` | None."""
+    try:
+        R = _pravila_dk()
+        if R.get('enabled') is not True:
+            return None
+        d = drugaya_kvartira(kom, plan, R)
+        e = res.get('etazhi') if isinstance(res, dict) else None
+        if not d or not isinstance(e, dict) or e.get('verdict') not in ('ready', 'partial', 'fix'):
+            return None
+        rules = [r for r in (e.get('rules') or []) if isinstance(r, dict)]
+        if any(r.get('code') == DK_KOD for r in rules):
+            return d
+        rules.append({'code': DK_KOD, 'text': DK_TEKST})
+        e['rules'] = rules
+        e['verdictText'] = (str(e.get('verdictText') or '') + '; ' + DK_TEKST) if e['verdict'] == 'fix' else 'На правку: ' + DK_TEKST
+        e['verdict'] = 'fix'
+        return d
+    except Exception:  # noqa: BLE001 — проверка служебная: сбой не роняет итог, ярлык остаётся как был
         return None
 
 

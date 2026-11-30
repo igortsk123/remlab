@@ -1,0 +1,21 @@
+{
+ "found": "fit",
+ "scale_px_per_unit_cm": 0.02415,
+ "shift_px": [
+  6.6,
+  492.6
+ ],
+ "residual_mean_px_capped": 0.0,
+ "residual_median_px": 0.0,
+ "inliers_share_le_3px": 1.0,
+ "flipy": false,
+ "sheet_px": [
+  562,
+  1000
+ ],
+ "start": {
+  "s0": 0.0402
+ },
+ "rot_deg": 0.0,
+ "rot_center_cm": null
+}
