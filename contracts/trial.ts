@@ -346,10 +346,11 @@ const areaCheck = z.object({
 });
 
 /** Задание модели, как оно ушло (T-try-S3 ч.2, служебные кнопки владельца; `db/init/052-trial-zadaniya.sql`): шаг — `labels` (Gemini, таблица комнат),
- *  `reader` (Opus, чтение плана); версия и начало md5 текста. Воркер кладёт список в `komnaty.doc.zadaniya` и `etazhi.zadaniya`; сервер вынимает его
- *  при приёме и хранит отдельно — публичные ответы текстов не несут, владельцу они отдаются по `?o=`. */
+ *  `uluchsh` (улучшатель плохого листа, A9c — только если звался; совет 110 § 1), `reader` (Opus, чтение плана); версия и начало md5 текста.
+ *  Воркер кладёт список в `komnaty.doc.zadaniya` и `etazhi.zadaniya`; сервер вынимает его при приёме и хранит отдельно — публичные ответы текстов
+ *  не несут, владельцу они отдаются по `?o=`. */
 export const TRIAL_ZADANIE_MAX = 40_000;
-export const trialZadanieShag = z.enum(["labels", "reader"]);
+export const trialZadanieShag = z.enum(["labels", "uluchsh", "reader"]);
 export const trialZadanie = z.object({
   shag: trialZadanieShag,
   nazvanie: z.string().max(80),
@@ -361,7 +362,7 @@ export const trialZadanie = z.object({
 export const trialZadaniya = z.array(trialZadanie).max(4);
 export type TrialZadanie = z.infer<typeof trialZadanie>;
 /** Страница владельца → сервер: комментарий к шагу с моделью (`learn` с этим шагом; улучшатель — своя ручка `/uluchsh`). */
-export const trialStepCommentIn = z.object({ shag: trialZadanieShag, comment: z.string().trim().min(1).max(2000) });
+export const trialStepCommentIn = z.object({ shag: z.enum(["labels", "reader"]), comment: z.string().trim().min(1).max(2000) });
 
 /** Строка итога чтения путём Этажей (T-try-etazhi-1, ADR-0498; `tools/floorplan/try_etazhi.py:build_result`): чем прочитано и что сказал сторож
  *  бытовыми словами. Есть только у результата с `TRIAL_READER=etazhi`; прежний путь поля не пишет. Из результата её берёт и отметка владельца
@@ -389,7 +390,7 @@ export const etazhiBlock = z.object({
     /** почему только исходник: `chertezh|oshibka|potolok|limit|vremya|vyklyuchen|net_zapuska|ne_plohoj|net_snimka` */
     why: z.string().max(24).optional(),
     text: z.string().max(200).optional(),
-    /** версия задания улучшателю и начало его md5 — `A9c`, `432cce77` */
+    /** версия задания улучшателю и начало его md5 — `A9d`, `6936f23d` */
     versiya: z.string().max(16),
     md5: z.string().regex(/^[0-9a-f]{8}$/).optional(),
     W: z.number().int().positive().optional(),

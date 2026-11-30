@@ -5,13 +5,15 @@
 OpenCV (`etazhi/kachestvo_lista.py`, `verdict` БЕЗ n_labels: решение — один раз, по картинке, пишется в запись шагов). «Граница» и «хороший» — ничего.
 
 Шаг (плохой лист, выключатель включён):
-  лист → JPEG как у читателя (прозрачное → белое, q92, размер листа W×H) → ОДИН вызов агента-перерисовщика по заданию A9c (`uluchsh/ZADANIE-A9c.md`, md5 432cce77; версия — в записи шагов; A8 — для мерки) + «Общая площадь квартиры: X м²» из объявления в конец
+  лист → JPEG как у читателя (прозрачное → белое, q92, размер листа W×H) → ОДИН вызов агента-перерисовщика по заданию A9d (`uluchsh/ZADANIE-A9d.md`, md5 6936f23d — A9c плюс ширина двери, ответ 106 § 2.3; по умолчанию с 29.11; версия — в записи шагов; A9c и A8 — для мерок, `--versiya`) + «Общая площадь квартиры: X м²» из объявления в конец
   через обвязку читателя снимка (`opus_agent`: `OPUS_AGENT_CLAUDE`, без инструментов, из пустой папки, окружение без ключей) — в суточный потолок /try отдельной
   строкой (`etazhi-runs.jsonl`, `shag: uluchsh`), близко к потолку / пятичасовое окно — не зовём (`try_etazhi.queue_busy`)
   → блок <svg> ответа (отказ при `<!DOCTYPE`/`<!ENTITY`, больше 2 МБ) → PNG ровно W×H (headless Chrome: SVG — картинкой `data:` в <img>, скрипты и внешние ссылки
   не работают; без `--allow-file-access-from-files`; профиль — во временной папке задания, она удаляется после PNG; не больше одного Chrome сразу — замок)
   → проверка чертежа (`uluchsh/proba_standart.py`, md5 e319ac02 — копия пробы 21 как есть; пустая подпись помещения A9c с data-tip/x/y допускается) → WEBP для окна владельца (в браузер — только PNG/WEBP, не SVG).
 Выход — `<wd>/etazhi/uluchsh/`: `shema.png` (W×H — для читателя П), `shema.svg`, `uluchsh.webp`, `zadanie.txt`, `uluchsh.json` (итог), шаги — в `trace-try.jsonl` задания.
+Ворота совмещения (`uluchsh/rules.json`, `enabled`, по умолчанию ВЫКЛ): после проверки чертежа схему кладут на лист (ECC-аффинное, пределы, `pokrytie`/`lishnee`); не легла —
+`fail`/`chertezh`, текст «схема не совпала с вашим планом — строим по исходнику: <причина>», читатель получает только исходник.
 Подписи, таблица, сверка площадей, наложение и сторож — ТОЛЬКО по исходнику: этот шаг цифр не пишет (урок 597). Та же картинка (sha256 листа) — готовое
 улучшение из кэша, без второго вызова (кэшируются «готово» и «проверка чертежа не прошла»; сбои — нет).
 
@@ -25,7 +27,8 @@ OpenCV (`etazhi/kachestvo_lista.py`, `verdict` БЕЗ n_labels: решение �
 Снимок читателя П — `try_uluchsh_snimok.py` (вне репо, `voronka/versii/<время>-uluchsh-P`).
 
   python tools/floorplan/try_uluchshatel.py reshenie <лист>        # вердикт листа и «улучшать или нет» (без агента, $0)
-  python tools/floorplan/try_uluchshatel.py job --workdir … --job-id … --sheet … --snap-dir … [--runs-dir …] [--obyavlenie-file …] [--versiya A8|A9c]
+  python tools/floorplan/try_uluchshatel.py sovmeshchenie <лист> <схема.png>   # ворота совмещения: легла ли схема на лист (OpenCV, $0; правила — uluchsh/rules.json)
+  python tools/floorplan/try_uluchshatel.py job --workdir … --job-id … --sheet … --snap-dir … [--runs-dir …] [--obyavlenie-file …] [--versiya A8|A9c|A9d (по умолчанию A9d)]
 """
 from __future__ import annotations
 
@@ -47,11 +50,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 UL = HERE / 'uluchsh'
-ZADANIYA = {                                               # версия → (файл, md5); версия пишется в запись шагов (pver), чтобы ответы A8 и A9c различались
+ZADANIYA = {                                               # версия → (файл, md5); версия пишется в запись шагов (pver), чтобы ответы A8, A9c и A9d различались
     'A8': (UL / 'ZADANIE-A8.md', '67b1d30f05da26db86bab4035bf1e439'),      # проба 21 — только для мерки A8 против A9c
     'A9c': (UL / 'ZADANIE-A9c.md', '432cce77448083a5d1a0201dc73f2cde'),    # ответ советника 98в (вместо A9b, решение директора 29.11): стены одной-двух толщин
+    'A9d': (UL / 'ZADANIE-A9d.md', '6936f23d1a66bac74383020ee86cb8cb'),    # A9c + фраза о ширине двери (ответ 106 § 2.3, два места: «ДВЕРИ», «СВЯЗНОСТЬ») — ПО УМОЛЧАНИЮ с 29.11 (решение директора по мерке на 20 листах: стандарт 18/20 как у A9c, ширина дверей net 9 из 10)
 }
-VERSIYA = 'A9c'
+VERSIYA = 'A9d'
 ZADANIE, ZADANIE_MD5 = ZADANIYA[VERSIYA]
 STROKA = UL / 'STROKA-B3.txt'
 STROKA_MD5 = 'a02a78301192e2c0a85c82de943ecaf4'           # строка Б читателя П (ответ 98: «мебели на первой картинке нет нарочно»)
@@ -304,6 +308,151 @@ def svg_v_png(svg: str, W: int, H: int, out_png: Path, tmp_root: Path, env=os.en
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ── ворота совмещения (ответ 103 § 4, «С3»): схема улучшателя легла на исходник? ────────────────────────────────────────────────────────────────
+
+RULES = UL / 'rules.json'
+
+
+def pravila_sovm(path=None) -> dict:
+    """Правила ворот — `uluchsh/rules.json` (с `_why`): выключатель, P и L, пределы преобразования, пороги бинаризации. Код чисел не держит."""
+    return json.loads(Path(path or RULES).read_text(encoding='utf-8'))
+
+
+def _bez_teksta(ink, S: int, frac: float):
+    """Оставляет связные куски чернил крупнее `frac` стороны (стены, контур), мелкие («буквы», знаки) убирает."""
+    import cv2
+    import numpy as np
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), 8)
+    keep = np.zeros(n, np.uint8)
+    for i in range(1, n):
+        if max(st[i, cv2.CC_STAT_WIDTH], st[i, cv2.CC_STAT_HEIGHT]) >= frac * S:
+            keep[i] = 1
+    return keep[lab]
+
+
+def _chernila_lista(gray, S: int, R: dict):
+    """Чернила листа по фону (закрытие большим ядром — как `ne_plan`): держится на снимках бумаги со своим светом. → (все чернила, без текста)."""
+    import cv2
+    import numpy as np
+    k = max(15, int(R['fon_yadro'] * S)) | 1
+    bg = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))).astype(np.float32)
+    ink = ((bg - gray.astype(np.float32)) > np.maximum(R['kontrast_min'], R['kontrast_dolya'] * bg)).astype(np.uint8)
+    return ink, _bez_teksta(ink, S, R['tekst_dolya'])
+
+
+def _linii_shemy(gray, S: int, R: dict):
+    """Линии схемы (картинка Chrome: тёмное на белом): тёмное минус мелочь (подписи помещений)."""
+    ink = (gray < R['shema_seroe']).astype(__import__('numpy').uint8)
+    return _bez_teksta(ink, S, R['tekst_dolya'])
+
+
+def _seroe_do_storony(path, side: int):
+    import cv2
+    img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if img is None:
+        return None
+    h, w = img.shape[:2]
+    s = side / float(max(h, w))
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return cv2.resize(g, (max(1, int(round(w * s))), max(1, int(round(h * s)))), interpolation=cv2.INTER_AREA) if s != 1.0 else g
+
+
+def sovmeshchenie(sheet, png, rules=None) -> dict:
+    """Схема `png` (W×H листа) против листа `sheet`: ECC-аффинное совмещение → `pokrytie` (доля чернил стен листа ≤ 1 % стороны от линии схемы) и `lishnee`
+    (доля линий схемы без чернил листа рядом). → {'legla', 'prichina', 'pokrytie', 'lishnee', 'povorot_grad', 'masshtab', 'sdvig', 'P', 'L'}.
+    Легла = ECC сошёлся, пределы (поворот, масштаб, сдвиг) соблюдены, pokrytie ≥ P и lishnee ≤ L. Ничего не пишет, сети нет (OpenCV)."""
+    import cv2
+    import math
+    import numpy as np
+    R = rules or pravila_sovm()
+    P, L = float(R['P']), float(R['L'])
+    out = {'legla': False, 'prichina': '', 'pokrytie': None, 'lishnee': None, 'povorot_grad': None, 'masshtab': None, 'sdvig': None, 'P': P, 'L': L}
+    side = int(R['storona'])
+    g1, g2 = _seroe_do_storony(sheet, side), _seroe_do_storony(png, side)
+    if g1 is None or g2 is None:
+        out['prichina'] = 'картинка листа или схемы не читается'
+        return out
+    if g1.shape != g2.shape and abs(g1.shape[0] / g1.shape[1] - g2.shape[0] / g2.shape[1]) > R['aspekt_dopusk']:
+        out['prichina'] = 'схема другой формы, чем лист (%dx%d и %dx%d)' % (g2.shape[1], g2.shape[0], g1.shape[1], g1.shape[0])
+        return out
+    if g1.shape != g2.shape:
+        g2 = cv2.resize(g2, (g1.shape[1], g1.shape[0]), interpolation=cv2.INTER_AREA)
+    h, w = g1.shape
+    S = max(h, w)
+    ink_all, ink_wall = _chernila_lista(g1, S, R)
+    lines = _linii_shemy(g2, S, R)
+    if int(ink_wall.sum()) < R['min_pikselej'] or int(lines.sum()) < R['min_pikselej']:
+        out['prichina'] = 'на %s нет линий' % ('листе' if int(ink_wall.sum()) < R['min_pikselej'] else 'схеме')
+        return out
+    d = max(1.0, R['ryadom'] * S)
+    dt_s = cv2.distanceTransform((1 - ink_all).astype(np.uint8), cv2.DIST_L2, 3)
+
+    def chisla(Mx):
+        """pokrytie и lishnee для линий схемы, переведённых матрицей Mx (None — как есть)."""
+        wl = lines if Mx is None else cv2.warpAffine(lines, Mx, (w, h), flags=cv2.INTER_NEAREST + cv2.WARP_INVERSE_MAP)
+        dt_l = cv2.distanceTransform((1 - wl).astype(np.uint8), cv2.DIST_L2, 3)
+        pk = float((dt_l[ink_wall > 0] <= d).mean())
+        ls = float((dt_s[wl > 0] > d).mean()) if int(wl.sum()) else 1.0
+        return pk, ls
+
+    # 1) как есть: схему рисуют в размере листа, поэтому вес — у «как есть»; ECC лишь доводит небольшой сдвиг/поворот (ответ 103 § 4)
+    pk0, ls0 = chisla(None)
+    best = ('как есть', pk0, ls0, 0.0, 1.0, 0.0)
+    ecc_zametka = ''
+    crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, int(R['ecc_shagov']), float(R['ecc_dopusk']))
+    M = np.eye(2, 3, dtype=np.float32)
+    ecc_ok = True
+    try:
+        for lv in (8, 4, 2, 1):                                        # от грубого к точному; шаги и допуск — на каждый уровень
+            sz = (max(8, w // lv), max(8, h // lv))
+            sg = max(1.0, R['razmyt'] * S) if lv == 1 else R['razmyt_gruboe']          # грубые уровни — шире размытие (в точках уровня): захват сдвига в несколько процентов
+            t_l = cv2.GaussianBlur(cv2.resize(ink_wall.astype(np.float32), sz, interpolation=cv2.INTER_AREA) if lv > 1 else ink_wall.astype(np.float32), (0, 0), sg)
+            i_l = cv2.GaussianBlur(cv2.resize(lines.astype(np.float32), sz, interpolation=cv2.INTER_AREA) if lv > 1 else lines.astype(np.float32), (0, 0), sg)
+            Ml = M.copy()
+            Ml[:, 2] /= lv
+            _, Ml = cv2.findTransformECC(t_l, i_l, Ml, cv2.MOTION_AFFINE, crit, None, 5)
+            M = Ml.copy()
+            M[:, 2] *= lv
+    except cv2.error as e:
+        ecc_ok = False
+        ecc_zametka = 'совмещение не сошлось (ECC: %s)' % str(e).strip().splitlines()[-1][:80]
+    if ecc_ok:
+        A = M[:, :2]
+        sx, sy = math.hypot(A[0, 0], A[1, 0]), math.hypot(A[0, 1], A[1, 1])
+        ugol = math.degrees(math.atan2(A[1, 0], A[0, 0]))
+        cx, cy = w / 2.0, h / 2.0
+        sdvig = math.hypot(A[0, 0] * cx + A[0, 1] * cy + M[0, 2] - cx, A[1, 0] * cx + A[1, 1] * cy + M[1, 2] - cy) / S
+        lim = []
+        if abs(ugol) > R['povorot_max_grad']:
+            lim.append('поворот %.1f° > %g°' % (ugol, R['povorot_max_grad']))
+        if not (R['masshtab_min'] <= sx <= R['masshtab_max'] and R['masshtab_min'] <= sy <= R['masshtab_max']):
+            lim.append('масштаб %.2f×%.2f вне %g…%g' % (sx, sy, R['masshtab_min'], R['masshtab_max']))
+        if sdvig > R['sdvig_max']:
+            lim.append('сдвиг %.1f %% стороны > %g %%' % (100 * sdvig, 100 * R['sdvig_max']))
+        if lim:
+            ecc_zametka = 'ECC ушло за пределы: ' + '; '.join(lim)
+        else:                                                          # в пределах — берём лучшее из «как есть» и «после ECC» (по pokrytie − lishnee)
+            pk1, ls1 = chisla(M)
+            if pk1 - ls1 > pk0 - ls0:
+                best = ('ECC', pk1, ls1, ugol, math.sqrt(sx * sy), sdvig)
+    _, pokr, lish, ugol, mass, sdv = best
+    out.update(povorot_grad=round(ugol, 2), masshtab=round(mass, 3), sdvig=round(sdv, 4), pokrytie=round(pokr, 3), lishnee=round(lish, 3), sovmeshcheno=best[0])
+    bad = []
+    if pokr < P:
+        bad.append('схема закрывает %.0f %% стен листа, нужно ≥ %.0f %%' % (100 * pokr, 100 * P))
+    if lish > L:
+        bad.append('%.0f %% линий схемы без чернил на листе, допустимо ≤ %.0f %%' % (100 * lish, 100 * L))
+    if bad and ecc_zametka:
+        bad.append(ecc_zametka)
+    out['legla'] = not bad
+    out['prichina'] = '; '.join(bad)
+    return out
+
+
+def sovm_vklyuchen(rules=None) -> bool:
+    return bool((rules or pravila_sovm()).get('enabled'))
+
+
 def png_v_webp(png: Path, out: Path) -> None:
     """Картинка для окна владельца: WEBP, длинная сторона ≤ WEBP_SIDE, ≤ WEBP_MAX (иначе качество ниже)."""
     from PIL import Image
@@ -486,11 +635,13 @@ def _final(d: Path, job_id: str, env, rec: dict) -> dict:
 
 
 def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.environ, agent=None, post=None, svg2png=None, numbers=None,
-              now=time.time, obyavlenie: str = '', versiya: str = VERSIYA) -> dict:
+              now=time.time, obyavlenie: str = '', versiya: str = VERSIYA, sovm: dict | None = None) -> dict:
     """Шаг улучшателя одного задания. → итог {'state', 'why', 'text', 'reshenie', 'sec', 'kesh'} (state None — лист не плохой, шага нет).
     `post(state, why, webp_path|None)` — отправка на сервер (`otpravit`); `agent(prompt, jpeg) → ответ` — по умолчанию `agent_opus(snap_dir)`.
     `obyavlenie` — текст объявления по ссылке (`Ctx.obyavlenie`): из него «Общая площадь квартиры» в конец задания (нет площади — строки нет).
-    `versiya` — версия задания (по умолчанию A9c; A8 — для мерки); она и её md5 — в итоге, в записи шагов (promptVersion) и в ключе кэша."""
+    `versiya` — версия задания (по умолчанию A9d; A9c и A8 — для мерок); она и её md5 — в итоге, в записи шагов (promptVersion) и в ключе кэша.
+    `sovm` — правила ворот совмещения (по умолчанию `uluchsh/rules.json`): выключены — шаг как раньше, побайтно; включены — после проверки чертежа схему
+    сверяют с листом (`sovmeshchenie`), не легла → `fail`/`chertezh` с причиной, читателю идёт только исходник."""
     t0 = now()
     d = papka(wd)
     d.mkdir(parents=True, exist_ok=True)
@@ -498,6 +649,8 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
     _trace(wd, job_id, _step('try_uluchsh_reshenie', 'text', 'opencv', 'kachestvo_lista', params={'n_labels': None},
                              out=json.dumps(r, ensure_ascii=False), ms=(now() - t0) * 1000))
     zmd5 = ZADANIYA[versiya][1]
+    vor = sovm if sovm is not None else pravila_sovm()
+    vorota = sovm_vklyuchen(vor)
     pl = ploshchad_obyavleniya(obyavlenie)
     rec = {'state': None, 'why': None, 'text': '', 'reshenie': r, 'kesh': False, 'zadanie_versiya': versiya, 'zadanie_md5': zmd5, 'ploshchad': pl}
     if not r['nuzhno']:
@@ -510,7 +663,10 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
     raw_sheet = Path(sheet).read_bytes()
     sheet_sha = sha256(raw_sheet)
     rec['sheet_sha256'] = sheet_sha
-    sha = sha256(('%s|%s|%s' % (sheet_sha, zmd5, pl['m2'])).encode())     # тот же лист, другая версия задания или другая площадь — другой ответ: ключ кэша их несёт
+    kl = '%s|%s|%s' % (sheet_sha, zmd5, pl['m2'])                          # тот же лист, другая версия задания или другая площадь — другой ответ: ключ кэша их несёт
+    if vorota:
+        kl += '|sovm:' + hashlib.md5(json.dumps(vor, sort_keys=True).encode()).hexdigest()[:8]   # ворота включены — другие P/L = другое решение; выключены — ключ прежний
+    sha = sha256(kl.encode())
     have = iz_kesha(sha, d, env)
     if have:
         rec.update(state=have['state'], why=have.get('why'), text=have.get('text', ''), kesh=True, W=have.get('W'), H=have.get('H'))
@@ -553,6 +709,14 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
         rec['proverka'] = chk
         if chk['proshla']:
             rec.update(state='ok', text='готово')
+            if vorota:
+                try:
+                    sv = sovmeshchenie(sheet, d / 'shema.png', vor)
+                except Exception as e:  # noqa: BLE001 — сбой самих ворот не отнимает улучшение: как до ворот, причина в записи
+                    sv = {'legla': None, 'prichina': '', 'oshibka': '%s: %s' % (type(e).__name__, str(e)[:120])}
+                rec['sovmeshchenie'] = sv
+                if sv['legla'] is False:
+                    rec.update(state='fail', why='chertezh', text=('схема не совпала с вашим планом — строим по исходнику: ' + sv['prichina'])[:500])
         else:
             rec.update(state='fail', why='chertezh', text='; '.join(chk['prichiny'])[:500])
     except Otkaz as e:
@@ -560,7 +724,8 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
     ok = rec['state'] == 'ok'
     _trace(wd, job_id, _step('try_uluchshatel', 'vision', 'claude-subscription', 'claude-opus-5-5', ptext=prompt or None,
                              pver='%s md5 %s' % (versiya, zmd5[:8]),
-                             params={'effort': EFFORT, 'W': W, 'H': H, 'sheet_sha256': sheet_sha, 'zadanie': versiya, 'ploshchad_m2': pl['m2']},
+                             params={'effort': EFFORT, 'W': W, 'H': H, 'sheet_sha256': sheet_sha, 'zadanie': versiya, 'ploshchad_m2': pl['m2'],
+                                     **({'sovmeshchenie': rec['sovmeshchenie']} if 'sovmeshchenie' in rec else {})},
                              inp=json.dumps({'kartinka': str(sheet), 'sha256': sheet_sha}),
                              out=raw, ok=ok, ekind=None if ok else rec['why'], emsg=None if ok else rec['text'], ms=(now() - t1) * 1000))
     v_kesh(sha, d, rec, env)
@@ -569,14 +734,29 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
     return _final(d, job_id, env, {**rec, 'sec': round(now() - t0, 1)})
 
 
-def otpravit(post_json, job_id: str):
-    """`post(state, why, webp)` для `uluchshit` поверх `post_json(путь, тело) → код` воркера: `POST /api/trial/worker/<id>/uluchsh`. Сбой отправки шаг не валит."""
+def zadanie_dlya_okna(wd, job_id: str) -> dict | None:
+    """Задание, как ушло агенту в этом прогоне (кнопка «Задание» в окне Э2, совет 110 § 1): тот же разбор трассы, что у итога
+    (`try_etazhi.zadanie_uluchsh_iz`). Агент не звался (кэш, выкл, лимит) — None. Сбой разбора — None: отправку состояния не валит."""
+    try:
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        import try_etazhi
+        return try_etazhi.zadanie_uluchsh_iz(trace_file(wd, job_id))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def otpravit(post_json, job_id: str, wd=None):
+    """`post(state, why, webp)` для `uluchshit` поверх `post_json(путь, тело) → код` воркера: `POST /api/trial/worker/<id>/uluchsh`. Сбой отправки шаг не валит.
+    `wd` — папка задания: к ok/fail прикладывается задание, как ушло (`zadanie_dlya_okna`); сервер кладёт его к заданиям владельца."""
     def post(state: str, why, webp) -> int | None:
         body = {'id': job_id, 'state': state, 'why': why}
         if webp is not None:
             data = Path(webp).read_bytes()
             if len(data) <= WEBP_MAX:
                 body['webp'] = base64.b64encode(data).decode('ascii')
+        if wd is not None and state in ('ok', 'fail') and (z := zadanie_dlya_okna(wd, job_id)):
+            body['zadanie'] = z
         try:
             return post_json(f'/api/trial/worker/{job_id}/uluchsh', body)
         except Exception:  # noqa: BLE001
@@ -641,7 +821,7 @@ def job(workdir, job_id: str, sheet, snap_dir, runs_dir=None, obyavlenie_file=No
     if post_json is None:
         url, token = env.get('TRIAL_API_URL', 'https://remont-lab.online'), env.get('TRIAL_WORKER_TOKEN', '')
         post_json = post_json_url(url, token) if token else None
-    post = otpravit(post_json, job_id) if post_json else None
+    post = otpravit(post_json, job_id, wd) if post_json else None
     try:
         return uluchshit(sheet, wd, job_id, snap_dir, runs_base=Path(runs_dir) if runs_dir else None, env=env, post=post, obyavlenie=ob, versiya=versiya)
     except Exception as e:  # noqa: BLE001 — шаг служебный: сбой не должен молча держать чтение
@@ -661,6 +841,9 @@ def main(argv=None) -> int:
     a = list(sys.argv[1:] if argv is None else argv)
     if len(a) == 2 and a[0] == 'reshenie':
         print(json.dumps(reshenie(a[1]), ensure_ascii=False, indent=1))
+        return 0
+    if len(a) == 3 and a[0] == 'sovmeshchenie':
+        print(json.dumps(sovmeshchenie(a[1], a[2]), ensure_ascii=False, indent=1))
         return 0
     if a and a[0] == 'job':
         import argparse

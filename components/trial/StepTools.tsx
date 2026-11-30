@@ -3,7 +3,8 @@
 // Служебные кнопки владельца у шагов с моделью (T-try-S3 ч.2, владелец TG 2376 «где какой промпт, где мне комментарий ставить»): у каждого шага —
 // «Задание» (текст, ушедший модели, с версией и md5) и поле «Комментарий» + «Сохранить» (отметка `learn` с шагом: labels / uluchshatel / reader).
 // ТОЛЬКО по ссылке владельца (ключ `o`, ADR-0418): без ключа ручка отвечает 404 — не рисуется НИЧЕГО (демо-гости и покупатель служебного не видят).
-// `OwnerSteps` сам ходит за заданиями Gemini (`labels`) и Opus (`reader`); улучшатель на Э4 даёт свой текст и свою ручку (`UluchshenieNote`).
+// `OwnerSteps` сам ходит за заданиями Gemini (`labels`) и Opus (`reader`); улучшатель на Э4 — `UluchshenieNote`: его задание (`uluchsh`, как ушло)
+// из того же списка, комментарий — своя ручка `/uluchsh`.
 
 import { useEffect, useId, useState } from "react";
 import l from "@/components/trial/landing.module.css";
@@ -61,12 +62,11 @@ export function StepBox({ shag, title, head, text, send }: { shag: string; title
   );
 }
 
-const headOf = (z: TrialZadanie) => `Задание — ${z.nazvanie}, модель ${z.model} · версия ${z.versiya} (md5 ${z.md5}):`;
+export const zadanieHead = (z: TrialZadanie) => `Задание — ${z.nazvanie}, модель ${z.model} · версия ${z.versiya} (md5 ${z.md5}):`;
 
-/** Задания Gemini/Opus владельцу: `only` — какие шаги показать на этой странице. Нет ключа, 404 или заданий нет — не рисуется ничего. */
-export function OwnerSteps({ id, only, o: given }: { id: string; only: TrialZadanie["shag"][]; o?: string | null }) {
-  const own = useOwnerKey();
-  const o = given ?? own;
+/** Задания задания-пробы владельцу (`GET …/zadaniya?o=`); нет ключа, 404, сеть — null. `rev` — перечитать, когда он сменился (окно Э2: улучшатель
+ *  дошёл до ok/fail, его задание пришло на сервер позже таблицы). */
+export function useOwnerZadaniya(id: string, o: string | null, rev?: string | null): TrialZadanie[] | null {
   const [list, setList] = useState<TrialZadanie[] | null>(null);
   useEffect(() => {
     if (!o) return;
@@ -80,7 +80,15 @@ export function OwnerSteps({ id, only, o: given }: { id: string; only: TrialZada
       } catch { /* сеть — служебное, молча */ }
     })();
     return () => { off = true; };
-  }, [id, o]);
+  }, [id, o, rev]);
+  return o ? list : null;
+}
+
+/** Задания Gemini/Opus владельцу: `only` — какие шаги показать на этой странице. Нет ключа, 404 или заданий нет — не рисуется ничего. */
+export function OwnerSteps({ id, only, o: given }: { id: string; only: TrialZadanie["shag"][]; o?: string | null }) {
+  const own = useOwnerKey();
+  const o = given ?? own;
+  const list = useOwnerZadaniya(id, o);
   if (!o || !list) return null;
   const show = list.filter((z) => only.includes(z.shag));
   if (!show.length) return null;
@@ -90,7 +98,7 @@ export function OwnerSteps({ id, only, o: given }: { id: string; only: TrialZada
   };
   return (
     <div className={c.group} data-testid="owner-steps">
-      {show.map((z) => <StepBox key={z.shag} shag={z.shag} title={z.nazvanie} head={headOf(z)} text={z.text} send={send(z.shag)} />)}
+      {show.map((z) => <StepBox key={z.shag} shag={z.shag} title={z.nazvanie} head={zadanieHead(z)} text={z.text} send={send(z.shag)} />)}
     </div>
   );
 }

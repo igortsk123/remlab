@@ -1,12 +1,13 @@
 // /try: служебные кнопки владельца «Задание / Комментарий» у шагов с моделью (T-try-S3 ч.2, владелец TG 2376; `db/init/052-trial-zadaniya.sql`).
-// Воркер присылает тексты заданий Gemini (`labels`, внутри документа Э2 `doc.zadaniya`) и Opus (`reader`, внутри результата `etazhi.zadaniya`).
+// Воркер присылает тексты заданий Gemini (`labels`, внутри документа Э2 `doc.zadaniya`), улучшателя (`uluchsh`, если звался) и Opus (`reader`, внутри
+// результата `etazhi.zadaniya`). Комментарий к улучшателю — своя ручка `/uluchsh` (шаг `uluchshatel`), здесь только его задание.
 // Сервер вынимает их при приёме и хранит в `trial_jobs.zadaniya` отдельно: публичные ответы (статус, результат по ключу правки) текстов не несут.
 // Комментарий владельца к шагу — отметка `learn` (041) с шагом в `reader` и `rules[0].code` (как у улучшателя, `repo-uluchsh.ts`): её забирает воркер
 // в журнал владельца (`owner_marks.py`, `pravila: ['labels'|'reader']`), а агент разбора — как «комментарий для обучения» (`try_komment.learn_rows`).
 
 import { sql } from "drizzle-orm";
 import type { TrialKomnatyDoc, TrialZadanie } from "@/contracts/trial";
-import { trialZadaniya } from "@/contracts/trial";
+import { trialZadanieShag, trialZadaniya } from "@/contracts/trial";
 import { iso, jsonOf, rows } from "@/lib/trial/sql";
 
 /** Документ Э2 без заданий + сами задания (битый список заданий не мешает таблице: отбрасывается, таблица идёт дальше). */
@@ -36,7 +37,7 @@ export async function saveZadaniya(id: string, list: TrialZadanie[]): Promise<vo
 export async function ownerZadaniya(id: string): Promise<TrialZadanie[]> {
   const [r] = await rows<{ zadaniya: unknown }>(sql`select zadaniya from trial_jobs where id = ${id} and status <> 'expired'`);
   const o = r?.zadaniya == null ? {} : jsonOf<Record<string, unknown>>(r.zadaniya);
-  const z = trialZadaniya.safeParse(["labels", "reader"].map((k) => o[k]).filter(Boolean));
+  const z = trialZadaniya.safeParse(trialZadanieShag.options.map((k) => o[k]).filter(Boolean));
   return z.success ? z.data : [];
 }
 
