@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Вырожденная подгонка плана к листу (T-20261130-podgonka-vyrozhd; совет 117 § 1; директор router 30.11).
+
+Подгонка плана к чернилам (`overlay/fit.json`, её делает `vetka_fit` замороженного снимка — его НЕ трогаем) иногда «ложится на кусочек листа»: spb-10463179 и
+живое bWQn3SF1 — план 3,5 % листа, масштаб ≈ 0,024 px/см; у здоровой kazan-10643283 — 41 %. Доля точек стен в 3 px при этом высокая (точки собрались на одном пятне
+чернил), поэтому порог надёжности её не ловит, а всё, что опирается на подгонку (сверка номеров, имена по номерам, сверка С5, положение правок человека, ДК), получает
+ложное «сверено 0 из N». Здесь — ОДНО место признака и второй попытки; потребители (`try_sverka.fit_T`, `privyazka`, `nomera.sverit`) читают блок `fit['vyrozhd']`.
+
+  proverit(fit, plan, sheet, tablica=None, kljuch=None) → fit (тот же объект, если подгонка здорова / признак не определён) ИЛИ копия с блоком `vyrozhd`:
+    • признак 1 — площадь рамки плана после подгонки / площадь рамки чернил листа (`vetka_fit.ink_mask`, без полей; нет картинки — рамка точек подписей 8b при ≥ min_tochek_8b)
+      меньше `min_dolya_ramki` (порог из json, в коридоре `koridor_dolya_ramki`);
+    • признак 2, независимый — масштаб подгонки против масштаба по площадям √(площадь рамки чернил px² / сумма комнат плана м²)/100: расходятся > `max_otnoshenie_masshtaba`;
+    • вырождена → ВТОРАЯ ПОПЫТКА ТОЙ ЖЕ подгонки (`vetka_fit.cost`, Нелдер–Мид, 3 параметра): допустимый масштаб — масштаб по площадям ± `dopusk_masshtaba`, старт — центр рамки чернил;
+      вышла невырожденной и доля точек в 3 px ≥ fit_min_doli_3px → `vyrozhd.itog = «ispravlena»`, в копии fit — новые масштаб и сдвиг;
+    • вторая тоже вырождена → `vyrozhd.itog = «vyrozhdena»` (масштаб и сдвиг fit не меняются): `fit_T` отдаёт None, `privyazka` — «вырождена» / по площадям только для номеров.
+  Память на задание: по `kljuch` (путь fit.json) вторая попытка считается ОДИН раз на все места, где fit читают (`plan_po_rukam`, `nomera_v_result`).
+Чистая: входы не меняет, на диск не пишет. Модуль `vetka_fit` берёт из `etazhi/steny/work/` (копия под SHA256SUMS), не копирует; cv2/scipy — лениво, при первом вызове `proverit`
+(нет их — подгонка остаётся как была, без блока). Чистые части (`porog`, `priznaki`, `ramka_tochek`, `ramka_plana`) cv2 не требуют."""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import math
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FP = HERE.parent
+if str(FP) not in sys.path:
+    sys.path.append(str(FP))
+import try_sverka as TS  # noqa: E402
+
+VF_PATH = HERE / 'steny' / 'work' / 'vetka_fit.py'
+_VF = None
+_PAMYAT: dict = {}                                       # kljuch → (отпечаток fit, результат)
+ENV_OFF = ('INK_PALE', 'INK_THICK', 'INK_LAYERS', 'CORRECT_V2', 'SOFT_INK', 'FIT_V3')   # как у `try_polnyj`: fit.json на /try считается без этих настроек
+
+
+def _vf():
+    """Модуль vetka_fit репозитория (тот же файл, что в снимке: хэш в steny/work/SHA256SUMS), импорт один раз, настройки окружения на время импорта сняты, байткод не пишем."""
+    global _VF
+    if _VF is None:
+        saved = {k: os.environ.pop(k, None) for k in ENV_OFF}
+        wb = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec = importlib.util.spec_from_file_location('podgonka_vetka_fit', str(VF_PATH))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _VF = mod
+        finally:
+            sys.dont_write_bytecode = wb
+            for k, v in saved.items():
+                if v is not None:
+                    os.environ[k] = v
+    return _VF
+
+
+def rules() -> dict:
+    return TS.rules()['privyazka']['vyrozhd']
+
+
+def porog(V: dict) -> float:
+    """Порог доли рамки из json, но не вне коридора (совет 117: ниже 0,035 не опускать, выше 0,4 не поднимать)."""
+    lo, hi = V['koridor_dolya_ramki']
+    return min(max(float(V['min_dolya_ramki']), float(lo)), float(hi))
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def primenima(fit) -> bool:
+    """Признак считаем только для подгонки, которую вообще берёт `fit_T`: found = fit, без отражения и поворота, масштаб и сдвиг — числа, размер листа известен."""
+    if not isinstance(fit, dict) or fit.get('found') != 'fit' or fit.get('flipy') or fit.get('rot_deg'):
+        return False
+    sh, sp = fit.get('shift_px'), fit.get('sheet_px')
+    return bool(_num(fit.get('scale_px_per_unit_cm')) and fit['scale_px_per_unit_cm'] > 0 and isinstance(sh, (list, tuple)) and len(sh) == 2
+                and all(_num(v) is not None for v in sh) and isinstance(sp, (list, tuple)) and len(sp) == 2 and all(_num(v) for v in sp))
+
+
+def ramka_plana(segs, s: float, sh) -> tuple:
+    """Рамка концов стен плана на листе после подгонки (px): (x0, y0, x1, y1). segs — `vetka_fit.segs_of` (см)."""
+    xs = [v for (x0, _y0, x1, _y1, *_r) in segs for v in (x0, x1)]
+    ys = [v for (_x0, y0, _x1, y1, *_r) in segs for v in (y0, y1)]
+    return (min(xs) * s + sh[0], min(ys) * s + sh[1], max(xs) * s + sh[0], max(ys) * s + sh[1])
+
+
+def _ploshchad(r) -> float:
+    return max(0.0, r[2] - r[0]) * max(0.0, r[3] - r[1])
+
+
+def ramka_tochek(tablica, sheet_px, n_min: int):
+    """Рамка точек подписей 8b взятой квартиры (сетка 0–1000 → px листа) при ≥ n_min точках; иначе None."""
+    pts = []
+    for r in (tablica or {}).get('stroki') or []:
+        pt = r.get('pt') if isinstance(r, dict) else None
+        if isinstance(pt, (list, tuple)) and len(pt) == 2 and all(_num(v) is not None for v in pt):
+            pts.append((float(pt[0]) * sheet_px[0] / 1000.0, float(pt[1]) * sheet_px[1] / 1000.0))
+    if len(pts) < n_min:
+        return None
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def summa_komnat_m2(plan) -> float | None:
+    """Сумма площадей комнат плана в м² (контуры комнат уровня 0 в метрах — `try_sverka.vector_rooms`); нет комнат — None."""
+    k = TS.UNITS.get((plan or {}).get('units') or 'm')
+    if k is None:
+        return None
+    rooms = TS.vector_rooms(plan, k)
+    a = sum(float(r['geom'].area) for r in rooms)
+    return a if a > 0 else None
+
+
+def chernila(sheet, sheet_px):
+    """(рамка чернил px, маска) на размере подгонки (sheet_px); нет листа / не читается / чернил нет — None. Лист другого размера приводится к sheet_px."""
+    if sheet is None or not Path(str(sheet)).exists():
+        return None
+    try:
+        import cv2
+        vf = _vf()
+        g = vf.load_gray(str(sheet))
+        W, H = int(round(sheet_px[0])), int(round(sheet_px[1]))
+        if g.shape != (H, W):
+            if abs(g.shape[1] / g.shape[0] - W / H) > 0.03 * (W / H):          # другая пропорция — это не тот же лист: признак не считаем
+                return None
+            g = cv2.resize(g, (W, H), interpolation=cv2.INTER_AREA)
+        ink = vf.ink_mask(g)
+        if int(ink.sum()) < vf.EMPTY_INK_PX:
+            return None
+        import numpy as np
+        ys, xs = np.nonzero(ink)
+        return (float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())), ink
+    except Exception:  # noqa: BLE001 — сбой чтения листа: признак не определён, подгонка как была
+        return None
+
+
+def priznaki(fit, segs, ramka_ch, sum_m2, V) -> dict:
+    """→ {'dolya_ramki', 'otnoshenie_masshtaba', 'p1', 'p2', 'vyrozhdena'}; ramka_ch — рамка чернил (px) или None (признак не определён → всё None/False)."""
+    o = {'dolya_ramki': None, 'otnoshenie_masshtaba': None, 'p1': False, 'p2': False, 'vyrozhdena': False}
+    if ramka_ch is None:
+        return o
+    s, sh = float(fit['scale_px_per_unit_cm']), fit['shift_px']
+    a_ch = _ploshchad(ramka_ch)
+    if a_ch <= 0:
+        return o
+    o['dolya_ramki'] = _ploshchad(ramka_plana(segs, s, sh)) / a_ch
+    o['p1'] = o['dolya_ramki'] < porog(V)
+    if sum_m2:
+        s_ar = math.sqrt(a_ch / sum_m2) / 100.0                             # px на см
+        q = s / s_ar
+        o['otnoshenie_masshtaba'] = q
+        o['p2'] = max(q, 1.0 / q) > float(V['max_otnoshenie_masshtaba'])
+    o['vyrozhdena'] = o['p1'] or o['p2']
+    return o
+
+
+def _vtoraya(fit, plan, segs, ink, ramka_ch, sum_m2, V) -> dict | None:
+    """Вторая попытка ТОЙ ЖЕ подгонки (цена `vetka_fit.cost`, Нелдер–Мид, один масштаб на обе оси): масштаб — по площадям ±dopusk, старт — центр рамки чернил.
+    → {'s', 'tx', 'ty', 'cost', 'inliers', 'median'} или None (нечего считать)."""
+    import cv2
+    import numpy as np
+    from scipy.optimize import minimize
+    vf = _vf()
+    a_ch = _ploshchad(ramka_ch)
+    if not (a_ch > 0 and sum_m2):
+        return None
+    s_ar = math.sqrt(a_ch / sum_m2) / 100.0
+    lo, hi = s_ar * (1.0 - float(V['dopusk_masshtaba'])), s_ar * (1.0 + float(V['dopusk_masshtaba']))
+    P, _owner = vf.sample(segs, 5.0)
+    dt = cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 3)
+    c_i = ((ramka_ch[0] + ramka_ch[2]) / 2.0, (ramka_ch[1] + ramka_ch[3]) / 2.0)
+    c_p = ((P[:, 0].min() + P[:, 0].max()) / 2.0, (P[:, 1].min() + P[:, 1].max()) / 2.0)
+
+    def f(x):                                                              # цена vetka_fit, масштаб зажат в допуск + штраф за выход
+        s = min(max(float(x[0]), lo), hi)
+        return vf.cost((s, x[1], x[2]), P, dt, False) + 100.0 * abs(float(x[0]) - s) / lo
+
+    starts = []
+    n = max(3, int(V['pogranichnye_starty']))
+    for i in range(n):
+        s = lo + (hi - lo) * i / (n - 1)
+        t0 = (c_i[0] - c_p[0] * s, c_i[1] - c_p[1] * s)
+        starts.append((f([s, *t0]), s, t0))
+    starts.sort(key=lambda a: a[0])
+    best = None
+    for _c, s, t0 in starts[:5]:
+        r = minimize(f, [s, *t0], method='Nelder-Mead',
+                     options={'xatol': 0.01, 'fatol': 1e-4, 'maxiter': 600, 'initial_simplex': np.array([[s, *t0], [s * 1.03, *t0], [s, t0[0] + 12, t0[1]], [s, t0[0], t0[1] + 12]])})
+        if best is None or r.fun < best.fun:
+            best = r
+    s = min(max(float(best.x[0]), lo), hi)
+    tx, ty = float(best.x[1]), float(best.x[2])
+    H, W = dt.shape
+    xi, yi = np.round(P[:, 0] * s + tx).astype(int), np.round(P[:, 1] * s + ty).astype(int)
+    inside = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
+    d = np.full(len(xi), vf.CAP)
+    d[inside] = dt[yi[inside], xi[inside]]
+    return {'s': s, 'tx': tx, 'ty': ty, 'cost': float(vf.cost((s, tx, ty), P, dt, False)), 'inliers': float((d <= 3).mean()), 'median': float(np.median(d))}
+
+
+def _blok(itog, prichina, bylo, stalo=None, popytka=1):
+    b = {'v': 1, 'itog': itog, 'prichina': prichina, 'popytka': popytka, 'bylo': bylo}
+    if stalo is not None:
+        b['stalo'] = stalo
+    return b
+
+
+def _otpechatok(fit) -> str:
+    return hashlib.sha1(json.dumps(fit, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')).hexdigest()
+
+
+def proverit(fit, plan, sheet=None, tablica=None, kljuch=None, R: dict | None = None):
+    """См. модуль. kljuch — ключ памяти на задание (путь fit.json): тот же fit с тем же ключом второй раз не пересчитывается (возвращается тот же результат)."""
+    if kljuch is not None:
+        pm = _PAMYAT.get(kljuch)
+        if pm is not None and pm[0] == _otpechatok(fit):
+            return pm[1]
+    res = _proverit(fit, plan, sheet, tablica, R)
+    if kljuch is not None:
+        _PAMYAT[kljuch] = (_otpechatok(fit), res)
+    return res
+
+
+def _proverit(fit, plan, sheet, tablica, R):
+    if not primenima(fit) or not isinstance(plan, dict):
+        return fit
+    V = R or rules()
+    try:
+        segs = _vf().segs_of(plan)                                          # тот же разбор стен, что у подгонки; нет cv2/scipy (import vetka_fit) — признак не считаем, подгонка как была
+    except Exception:  # noqa: BLE001
+        return fit
+    if not segs:
+        return fit
+    sp = (float(fit['sheet_px'][0]), float(fit['sheet_px'][1]))
+    ch = chernila(sheet, sp)
+    ink = ch[1] if ch else None
+    ramka = ch[0] if ch else ramka_tochek(tablica, sp, int(V['min_tochek_8b']))
+    sum_m2 = summa_komnat_m2(plan) if ch else None                          # масштаб по площадям — только по рамке чернил (рамка точек — не площадь листа)
+    pr = priznaki(fit, segs, ramka, sum_m2, V)
+    if not pr['vyrozhdena']:
+        return fit
+    s0, sh0 = float(fit['scale_px_per_unit_cm']), [float(v) for v in fit['shift_px']]
+    bylo = {'scale': s0, 'shift_px': sh0, 'inliers_share_le_3px': fit.get('inliers_share_le_3px'), 'dolya_ramki': pr['dolya_ramki'],
+            'otnoshenie_masshtaba': pr['otnoshenie_masshtaba'], 'p1': pr['p1'], 'p2': pr['p2'], 'ramka': 'чернила листа' if ch else 'точки 8b'}
+    why = 'площадь плана после подгонки — %s от рамки %s' % ('{:.1%}'.format(pr['dolya_ramki']).replace('.', ','), 'чернил листа' if ch else 'точек подписей 8b')
+    if pr['p2']:
+        why += '; масштаб подгонки в %s раза отличается от масштаба по площадям' % ('{:.1f}'.format(max(pr['otnoshenie_masshtaba'], 1.0 / pr['otnoshenie_masshtaba'])).replace('.', ','))
+    out = dict(fit)
+    if ch is None:                                                          # картинки нет — второй попытки нет: честно «вырождена»
+        out['vyrozhd'] = _blok('vyrozhdena', 'подгонка плана к листу вырождена (%s); картинки листа нет — второй попытки нет' % why, bylo)
+        return out
+    try:
+        v2 = _vtoraya(fit, plan, segs, ink, ch[0], sum_m2, V)
+    except Exception as e:  # noqa: BLE001 — нет scipy/cv2 или сбой счёта: вторая попытка не удалась
+        out['vyrozhd'] = _blok('vyrozhdena', 'подгонка плана к листу вырождена (%s); вторая попытка не посчиталась: %s' % (why, type(e).__name__), bylo)
+        return out
+    if v2 is None:
+        out['vyrozhd'] = _blok('vyrozhdena', 'подгонка плана к листу вырождена (%s); второй попытки нет' % why, bylo)
+        return out
+    nf = dict(fit, scale_px_per_unit_cm=round(v2['s'], 5), shift_px=[round(v2['tx'], 1), round(v2['ty'], 1)], residual_mean_px_capped=round(v2['cost'], 2),
+              residual_median_px=round(v2['median'], 2), inliers_share_le_3px=round(v2['inliers'], 3))
+    pr2 = priznaki(nf, segs, ch[0], sum_m2, V)
+    PV = TS.rules()['privyazka']
+    stalo = {'scale': nf['scale_px_per_unit_cm'], 'shift_px': nf['shift_px'], 'inliers_share_le_3px': nf['inliers_share_le_3px'], 'dolya_ramki': pr2['dolya_ramki'],
+             'otnoshenie_masshtaba': pr2['otnoshenie_masshtaba']}
+    if pr2['vyrozhdena'] or v2['inliers'] < float(PV['fit_min_doli_3px']):
+        out['vyrozhd'] = _blok('vyrozhdena', 'подгонка плана к листу вырождена (%s); вторая попытка (масштаб по площадям ±%d %%) тоже не легла: точек в 3 px %s'
+                               % (why, round(100 * float(V['dopusk_masshtaba'])), '{:.0%}'.format(v2['inliers'])), bylo, stalo, 2)
+        return out
+    nf['vyrozhd'] = _blok('ispravlena', 'вырождена (%s) — исправлена второй попыткой' % why, bylo, stalo, 2)
+    return nf
