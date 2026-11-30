@@ -3368,9 +3368,10 @@ function tcfTick(){
     e.textContent=(e.getAttribute('data-tcf-pre')||'')+t;});
   document.querySelectorAll('.tcf-bar-p').forEach(tcfProg);
   tcfRoomOv();
-  if(TCF.st==='done'&&!tcfIn3D()&&!document.querySelector('.tr-ed-back')&&Date.now()-TCF.doneAt>3000)tcfReload();
+  if(TCF.st==='done'&&!tcfNext()&&!tcfIn3D()&&!document.querySelector('.tr-ed-back')&&Date.now()-TCF.doneAt>3000)tcfReload();   // «Далее» — только по кнопке
 }
 function tcfReload(){ clearInterval(TCF.tick); TCF.tick=0; trSave(null); location.reload(); }
+function tcfGoNext(){ try{ if(location.hash==='#plan')history.replaceState(history.state,'',location.pathname+location.search); }catch(e){} tcfReload(); }
 function tcfProg(p){
   const m=TCF.m||{}, l=tcfLeftOf('*'), over=l==null||l<=0, i=p.firstChild;
   p.classList.toggle('tcf-more',over);
@@ -3471,13 +3472,19 @@ function trStepsRun(){
   return {st:done?'done':'run', queued:!done&&!!m.queued, furn:total>0?{done:done?total:(+m.done||0),total}:null, started:!!k.started,
     buildEndS:num(k.build), furnEndS:num(k.furn), doneS:num(k.fin)};
 }
+// «ДАЛЕЕ» (владелец TG 2308: «не вижу кнопки далее, чтоб к расстановке перейти»; 29.11: «Интерьер» нет до «Подтвердить» + «Далее»). Порядок: план → «Подтвердить
+// планировку» → ход расстановки → «Готово» → кнопка «Далее» открывает «Интерьер»; до неё вкладки нет (страница держит данные до перезагрузки). Правило — по данным,
+// не по номеру задания: путь Этажей, в этой странице мебели ещё нет (`trNoInterior`), а ход мебели был (`furn`). Иначе (правка уже обставленной квартиры) — «Обновить».
+const tcfNext=()=>{ try{ return trStepsOn()&&trNoInterior()&&!!trStepsRun().furn; }catch(e){ return false; } };
+const tcfDoneBtn=()=>tcfNext()?`<button class="btn cta" type="button" data-tcf-act="next">${tcfT('Далее','Next')}</button>`
+  :`<button class="btn cta" type="button" data-tcf-act="reload">${tcfT('Обновить','Refresh')}</button>`;
 function trStepsHtml(done){
   const li=trStepsOf(trStepsRun(),TR_EN()).map(s=>{
     const ic=s.state==='done'?'<span class="tcf-tick" aria-hidden="true">✓</span>':s.state==='run'?'<i class="tr-spin" aria-hidden="true"></i>':'<span class="tcf-dot" aria-hidden="true"></span>';
     return `<li class="tcf-s tcf-s-${s.state}" data-tcf-step="${s.key}" data-state="${s.state}">${ic}<span class="tcf-stt">${escHtml(s.title)}</span>`+
       (s.atSec!=null?`<span class="tcf-stm">${tcfClock(s.atSec)}</span>`:'')+'</li>';}).join('');
   return `<div class="tcf-run tcf-steps${done?' tcf-done':''}" data-tcf="${done?'done':'run'}" role="status"><ol class="tcf-sl">${li}</ol>`+
-    (done?`<button class="btn cta" type="button" data-tcf-act="reload">${tcfT('Обновить','Refresh')}</button>`:'')+'</div>';
+    (done?tcfDoneBtn():'')+'</div>';
 }
 // полоса над планом: кнопка «Подтвердить планировку» (рядом «Окна и двери») или ход пересчёта / «Готово» / «не получилось»
 // «Пройтись в 3D» — ВСЕГДА, пока у задания есть план: до и после «Подтвердить», во время пересчёта, при «Готово» и «не получилось» (T-20261130-tur-mebel; владелец
@@ -3554,7 +3561,7 @@ function tcfRoomOv(){
   if(!want||st.querySelector('.tcf-in,.tcf-toast'))return;
   const T=tcfT, p=document.createElement('div'); p.setAttribute('role','status'); p.setAttribute('data-tcf-ov',want+'|'+id);
   if(want==='done'){p.className='tcf-toast';
-    p.innerHTML=`<span><b>✓ ${T('Готово','Done')}</b></span><button class="btn cta" type="button" data-tcf-act="reload">${T('Обновить','Refresh')}</button>`;}
+    p.innerHTML=`<span><b>✓ ${T('Готово','Done')}</b></span>${tcfDoneBtn()}`;}
   else{p.className='tcf-in';
     const txt=want==='ready'?T('Комната пересчитана, ждём остальные','Room ready, finishing the rest'):want==='queued'?T('Комната в очереди на пересчёт','Room is queued'):T('Пересчитываем комнату','Updating this room');
     p.innerHTML=(want==='building'?'<i class="tr-spin" aria-hidden="true"></i>':'')+`<span>${txt}`+(want==='ready'?'':` <b data-tcf-eta="${escHtml(id)}">${tcfEtaTxt(tcfLeftOf(id),TR_EN())}</b>`)+`</span>`;}
@@ -3625,7 +3632,7 @@ document.addEventListener('click',e=>{
   const b=e.target&&e.target.closest&&e.target.closest('[data-tcf-act]'); if(!b||!TRIAL())return;
   e.preventDefault(); e.stopPropagation();
   const a=b.getAttribute('data-tcf-act');
-  if(a==='reload')tcfReload(); else if(a==='open')tcfDialog();
+  if(a==='reload')tcfReload(); else if(a==='next')tcfGoNext(); else if(a==='open')tcfDialog();
 },true);
 const stage=document.getElementById('stage'), NS='http://www.w3.org/2000/svg';
 const el=(t,a)=>{const n=document.createElementNS(NS,t);for(const k in a)n.setAttribute(k,a[k]);return n;};
