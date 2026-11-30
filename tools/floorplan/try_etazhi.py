@@ -1411,7 +1411,43 @@ def gemini_potolok(ctx) -> str | None:
     return None
 
 
-def plan_po_pravilam(ctx, col: dict) -> float | None:
+def okna_balkona_flag(col: dict) -> list:
+    """Флаг итога `okna_balkona_kodom` — в плане для 3D есть окна балкона, дорисованные кодом (`etazhi/okna_balkona.py`, владелец 30.11): не с листа.
+    План не прочитался — флага нет (итог не роняем)."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import okna_balkona as OB
+        return [OB.SRC] if OB.chislo_dorisovannyh(json.loads(Path(col['plan']).read_text(encoding='utf-8'))) else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def ulichnye_po_chitatelyu(plan: dict, l5: dict | None) -> set:
+    """id комнат плана, которые читатель листа (подписи labels5: тип или имя — балкон/лоджия/терраса, `komnaty_tablica.ulica`) назвал уличными, хотя в плане
+    этого нет (Opus дал имя «5.53 м²», без `use` и `ceiling:false`). Связка — по напечатанной площади: площадь подписи = `room.area` ответа (±0,015 м²),
+    ровно одна такая комната плана и ни одной подписи другого вида с той же площадью (неоднозначно — не берём). Нет подписей / сбой — пусто."""
+    out: set = set()
+    try:
+        ul = _ulica_fn()
+        labs = [r for r in (l5 or {}).get('rooms') or [] if isinstance(r, dict) and isinstance(r.get('area_m2'), (int, float))]
+        k2 = {'m': 1.0, 'cm': 1e-4, 'mm': 1e-6}.get(plan.get('units') or 'm', 1.0)
+        rooms = [r for lv in plan.get('levels') or [] for r in lv.get('rooms') or [] if isinstance(r.get('area'), (int, float))]
+        for lb in labs:
+            if not ul(lb):
+                continue
+            a = float(lb['area_m2'])
+            if any(abs(float(o['area_m2']) - a) <= 0.015 and not ul(o) for o in labs):
+                continue
+            hit = [r for r in rooms if abs(float(r['area']) * k2 - a) <= 0.015]
+            if len(hit) == 1 and hit[0].get('id'):
+                out.add(hit[0]['id'])
+    except Exception:  # noqa: BLE001 — подписи не разобрались: правило работает по плану, как без них
+        return set()
+    return out
+
+
+def plan_po_pravilam(ctx, col: dict, l5: dict | None = None) -> float | None:
     """Правила владельца к плану агента ДО переходника (T-v98-kod-a, TG 2288/2310; `etazhi/plan_pravila.py`): одноуровневый план без слов
     «двухуровневая» — без лестниц и лишних уровней; высота потолка: слова человека / объявление → `level.height` Opus → Gemini, с листа — в пределах.
     План для 3D (`opus/plan-clean.json`: его же берут переходник и воркер для кнопки 3D) переписывается, только если изменился;
@@ -1432,7 +1468,8 @@ def plan_po_pravilam(ctx, col: dict) -> float | None:
         if src != pc:
             log(f'правила плана: повторный проход — начинаю с {src.name}')
         tekst = '\n'.join(x for x in (slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or '', getattr(ctx, 'obyavlenie', '') or '') if x)
-        plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx), podpisi=gemini_podpisi(ctx))   # слова о двух уровнях на листе
+        plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx), podpisi=gemini_podpisi(ctx),   # слова о двух уровнях на листе
+                                            ulichnye=ulichnye_po_chitatelyu(plan, l5))     # балкон по подписям листа — окна правила 4
         for n in notes:
             log(f'правила плана: {n}')
         if plan2 is not plan:
@@ -1690,7 +1727,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
     import listing
     import pipeline
-    potolok = plan_po_pravilam(ctx, col)                # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
+    potolok = plan_po_pravilam(ctx, col, l5)            # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
     ruki = plan_po_rukam(ctx, col)
     res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
@@ -1709,7 +1746,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     if sc.get('areaM2'):
         res['scale']['areaM2'] = round(float(sc['areaM2']), 1)
         res['scale']['areaSrc'] = sc['areaSrc']
-    res['flags'] = list(dict.fromkeys(res.get('flags', []) + sc['flags'] + ['etazhi_reader']))
+    res['flags'] = list(dict.fromkeys(res.get('flags', []) + sc['flags'] + ['etazhi_reader'] + okna_balkona_flag(col)))
     guard = human_guard(col['verdict'], col['guard'])
     if not col['fit']:
         res['flags'].append('etazhi_no_fit')
