@@ -5,7 +5,7 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
+  MARK_LABEL, checkHref, effortLine, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
   sheetImageHref, sizeNote, startHref, tourLink, uluchshenieLine, uluchshenieTask, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
@@ -24,6 +24,34 @@ const job = (over: Partial<TrialJobView> = {}): TrialJobView => trialJobView.par
   roomEdit: null, roomEditError: null, tourUpdate: null, ask: null, reader: "etazhi", queueBusy: false, ...over,
 });
 const at = (sec: number) => new Date(Date.parse(T0) + sec * 1000).toISOString();
+
+describe("строка «качество листа → размышление агента» (T-20261130-effort-po-kachestvu)", () => {
+  const withE = (f: unknown): EtazhiBlock => etazhiBlock.parse({ ...BLOCK, effort: f });
+  const E = { kachestvo: "плохой", prichina: "фото", effort: "xhigh", istochnik: "pravilo" };
+  it("поля нет — строки нет (агента не было)", () => {
+    expect(BLOCK.effort).toBeUndefined();
+    expect(effortLine(BLOCK)).toBeNull();
+  });
+  it("три вердикта → слова и уровень, по-русски и по-английски", () => {
+    expect(effortLine(withE(E))).toBe("Качество листа: плохой (фото) → размышление: максимум");
+    expect(effortLine(withE(E), "en")).toBe("Sheet quality: bad (a photo) → reasoning: maximum");
+    expect(effortLine(withE({ kachestvo: "граница", prichina: "под углом", effort: "high", istochnik: "pravilo" }))).toBe("Качество листа: пограничный (под углом) → размышление: высокое");
+    expect(effortLine(withE({ kachestvo: "граница", prichina: "под углом", effort: "high", istochnik: "pravilo" }), "en")).toBe("Sheet quality: borderline (at an angle) → reasoning: high");
+    expect(effortLine(withE({ kachestvo: "хороший", prichina: "", effort: "medium", istochnik: "pravilo" }))).toBe("Качество листа: хороший → размышление: среднее");
+    expect(effortLine(withE({ kachestvo: "хороший", prichina: "", effort: "medium", istochnik: "pravilo" }), "en")).toBe("Sheet quality: good → reasoning: medium");
+  });
+  it("оценка упала, ручной уровень, правило выключено — честно в строке", () => {
+    expect(effortLine(withE({ kachestvo: "нет", prichina: "", effort: "xhigh", istochnik: "net_ocenki" }))).toBe("Качество листа: не оценён → размышление: максимум (оценка не получилась — взят запас)");
+    expect(effortLine(withE({ ...E, perekryto: "low" }), "en")).toBe("Sheet quality: bad (a photo) → reasoning: maximum; manual setting “low” overridden by the rule");
+    expect(effortLine(withE({ kachestvo: "плохой", prichina: "фото", effort: "high", istochnik: "env" }))).toBe("Качество листа: плохой (фото) → размышление: высокое (задано вручную, правило выключено)");
+    expect(effortLine(withE({ kachestvo: "хороший", prichina: "", effort: "medium", istochnik: "umolchanie" }), "en")).toBe("Sheet quality: good → reasoning: medium (rule off, default level)");
+  });
+  it("схема: уровень только из списка агента; незнакомое слово вердикта не роняет страницу", () => {
+    expect(etazhiBlock.safeParse({ ...BLOCK, effort: { ...E, effort: "ultra" } }).success).toBe(false);
+    expect(etazhiBlock.safeParse({ ...BLOCK, effort: { ...E, kachestvo: "" } }).success).toBe(false);
+    expect(effortLine(withE({ ...E, kachestvo: "новый", prichina: "что-то" }), "en")).toBe("Sheet quality: новый (что-то) → reasoning: maximum");
+  });
+});
 
 describe("строка улучшателя на Э4 (T-try-S3, часть 2)", () => {
   const U = { chitali: "ishodnik+uluchshennoe", versiya: ZADANIE_VERSIYA, md5: "6936f23d", W: 400, H: 300, snapshotP: "20261129-1520-uluchsh-P", stroka: "Строка Б.", ploshchad: "Общая площадь квартиры: 41,5 м²" } as const;

@@ -996,3 +996,74 @@ def test_real_snapshot_resolves_and_converts(tmp_path):
     assert res['version'] == 1 and res['panels'][0]['rooms'] and len(res['panels'][0]['rooms']) == 4
     sc = te.decide_scale(res, L5)
     assert sc['status'] == 'area' and abs(sc['lin']) < 0.12                      # настоящий переходник даёт контуры по осям, как у заглушки
+
+
+# ── T-20261130-effort-po-kachestvu: уровень размышления агента по вердикту OpenCV листа ─────────────────────────────────────
+
+def _cmd_agenta(ctx, monkeypatch, verdict, env=None, rules=None):
+    """Запускает `agent_step` с подменой Popen и вердикта OpenCV; → (команда раннера, запись решения ctx.effort)."""
+    import try_effort
+    monkeypatch.delenv('TRIAL_AGENT_EFFORT', raising=False)
+    if env:
+        monkeypatch.setenv('TRIAL_AGENT_EFFORT', env)
+    if rules is not None:
+        monkeypatch.setattr(try_effort, 'RULES', rules)
+    monkeypatch.setattr(try_effort, 'otsenka', lambda sheet, reshenie=None: {'verdict': verdict, 'prichina': 'фото' if verdict == 'плохой' else '', 'why': ''})
+    got = {}
+
+    class R:
+        returncode, pid = 0, 4242
+
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_run(cmd, **kw):
+        got['cmd'] = cmd
+        return R()
+    monkeypatch.setattr(te.subprocess, 'Popen', fake_run)
+    te.agent_step(ctx)
+    return got['cmd'], ctx.effort
+
+
+@pytest.mark.parametrize('verdict,want', [('плохой', 'xhigh'), ('граница', 'high'), ('хороший', 'medium'), ('нет', 'xhigh')])
+def test_agent_step_effort_by_sheet_quality(tmp_path, sheet, monkeypatch, verdict, want):
+    ctx = mk_ctx(tmp_path, sheet)
+    cmd, rec = _cmd_agenta(ctx, monkeypatch, verdict)
+    assert cmd[cmd.index('--agent-effort') + 1] == want and rec['effort'] == want and rec['istochnik'] == ('net_ocenki' if verdict == 'нет' else 'pravilo')
+    assert json.loads((ctx.wd / 'etazhi' / 'effort.json').read_text(encoding='utf-8'))['effort'] == want
+
+
+def test_agent_step_rule_beats_env_and_off_means_env(tmp_path, sheet, monkeypatch):
+    cmd, rec = _cmd_agenta(mk_ctx(tmp_path, sheet), monkeypatch, 'хороший', env='xhigh')                       # правило включено: env — только «перекрыто»
+    assert cmd[cmd.index('--agent-effort') + 1] == 'medium' and rec['perekryto'] == 'xhigh'
+    off = tmp_path / 'off.json'
+    off.write_text(json.dumps({'enabled': False}), encoding='utf-8')
+    cmd, rec = _cmd_agenta(mk_ctx(tmp_path / 'b', sheet), monkeypatch, 'плохой', env='high', rules=off)           # правило выкл: как раньше — env
+    assert cmd[cmd.index('--agent-effort') + 1] == 'high' and rec['istochnik'] == 'env'
+    cmd, rec = _cmd_agenta(mk_ctx(tmp_path / 'c', sheet), monkeypatch, 'плохой', rules=off)                      # выкл и env нет — medium
+    assert cmd[cmd.index('--agent-effort') + 1] == 'medium' and rec['istochnik'] == 'umolchanie'
+
+
+def test_srok_row_and_result_carry_effort_reason(tmp_path, sheet, monkeypatch):
+    ctx = mk_ctx(tmp_path, sheet)
+    _cmd_agenta(ctx, monkeypatch, 'плохой', env='low')
+    te.zapis_sroka(ctx, 'срок 2 с вышел', 2.0, 2.0)
+    row = [json.loads(x) for x in (ctx.run / 'vetka-a' / 'calls.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()][-1]
+    assert row['effort'] == 'xhigh' and row['istochnik'] == 'pravilo' and row['perekryto'] == 'low' and row['kachestvo']['verdict'] == 'плохой'
+    monkeypatch.undo()                                                           # подмены Popen и вердикта — только для первой половины
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path / 'j', sheet)
+    chain = fake_chain(tmp_path / 'j')
+    plain = chain['agent']
+
+    def agent(c):                                                                # настоящее решение + подменённый агент: поле итога берётся с диска
+        import try_effort
+        try_effort.resolve(c, env={}, reshenie=lambda s: {'verdict': 'граница', 'main': 'под углом', 'reasons': 'под углом'})
+        return plain(c)
+    chain['agent'] = agent
+    assert te.run_job(a, chain) == 0
+    e = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']
+    assert e['effort'] == {'kachestvo': 'граница', 'prichina': 'под углом', 'effort': 'high', 'istochnik': 'pravilo'}
+    a2 = job_args(tmp_path / 'k', sheet)
+    assert te.run_job(a2, fake_chain(tmp_path / 'k')) == 0                       # агент подменён без решения — поля нет
+    assert 'effort' not in json.loads((Path(a2.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']

@@ -123,6 +123,7 @@ test("ход: в очереди → читается → проверяется 
   // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно; плана ещё нет — кнопки 3D нет
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
+  await expect(page.getByTestId("check-effort")).toHaveCount(0);   // агент не решал уровень (поля effort в итоге нет) — служебной строки нет; со строкой — отдельный тест ниже
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
   await expect(page.getByTestId("check-soon")).toHaveCount(0);   // «пока нет: правка стен» снято (T-20261130-2d-otkat): тяга стены сохраняется
   await expect(page.getByTestId("check-sheet")).toHaveJSProperty("complete", true);
@@ -160,6 +161,20 @@ test("ход: в очереди → читается → проверяется 
 
 // «Служебный режим» (владелец 30.11, TG 2363, `lib/trial/sluzhebny.ts`): на итоговой странице без ключа владельца — кнопка; нажатие → ручка → страница проверки
 // с серверным ключом (в адресе страницы итога и в её коде ключа нет). Пока кнопка включена, автоперехода в тур через 2,5 с нет (директор router 30.11).
+// T-20261130-effort-po-kachestvu (TG 2647/2648): служебная строка «качество листа → размышление агента» — отдельный тест (свой лист, свой claim/finish): не раздувает «ход» и С4 по сроку 30 с
+test("служебная строка «качество листа → размышление»: по-русски и по-английски; без поля effort строки нет", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const lease = await claim(request, id);
+  await stage(request, lease, "walls");
+  await finish(request, lease, block("ready", { effort: { kachestvo: "плохой", prichina: "фото", effort: "xhigh", istochnik: "pravilo" } }), { status: "area", areaM2: 54.3, areaSrc: "both" });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-effort")).toHaveText("Качество листа: плохой (фото) → размышление: максимум");
+  await snap(page, "effort-kachestvo-ru");
+  await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}&lang=en`);
+  await expect(page.getByTestId("check-effort")).toHaveText("Sheet quality: bad (a photo) → reasoning: maximum");
+  await snap(page, "effort-kachestvo-en");
+});
+
 test("служебный режим: на итоге без ключа — кнопка; нажатие открывает страницу проверки; у владельца со ссылкой кнопки нет", async ({ page, request }) => {
   const { id, k } = await upload(page, false);
   expect(page.url()).not.toContain(OWN);
@@ -341,6 +356,7 @@ function s4BundleText(jobId: string, panels: S4Panel[]): string {
 }
 
 test("С4: окна и двери — лист и план в одном масштабе, выбор, сдвиг, ширина, добавить, удалить; «Сохранить» → пересборка → готово; во весь экран", async ({ page, request }) => {
+  test.slow(); // С4 снимает много кадров, на базе 27–29 с при нагрузке — 30.11 директор
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });

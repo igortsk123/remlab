@@ -417,6 +417,15 @@ export const etazhiBlock = z.object({
     ploshchad: z.string().max(80).optional(),
     shemaSha: z.string().regex(/^[0-9a-f]{16}$/).optional(),
   }).optional(),
+  /** уровень размышления агента-чертёжника и почему (T-20261130-effort-po-kachestvu, TG 2647/2648): вердикт OpenCV листа (`плохой|граница|хороший|нет`) → уровень по правилу;
+   *  служебная строка страницы проверки. `istochnik`: `pravilo|env|net_ocenki|umolchanie`; `perekryto` — значение TRIAL_AGENT_EFFORT, которое правило перекрыло. Нет поля — агента не было. */
+  effort: z.object({
+    kachestvo: z.string().min(1).max(12),
+    prichina: z.string().max(60),
+    effort: z.enum(["low", "medium", "high", "xhigh", "max"]),
+    istochnik: z.string().min(1).max(16),
+    perekryto: z.string().max(12).optional(),
+  }).optional(),
   /** задания Gemini/Opus (владельцу): сервер вынимает при приёме результата, в сохранённом результате поля нет */
   zadaniya: trialZadaniya.optional(),
 });

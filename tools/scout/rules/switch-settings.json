@@ -32,6 +32,7 @@
   "tools/scout/rules/stablegen-*.json",
   "tools/scout/rules/try-pripiska.json",
   "tools/scout/rules/try-proverka-gpt.json",
+  "tools/scout/rules/try-effort-po-kachestvu.json",
   "tools/scout/rules/okno-lodzhiya.json",
   "data/flat3d/front-axis.json",
   "data/flat3d/material-recipes.json",
@@ -85,6 +86,7 @@
  "settings": {
   "tools/scout/rules/okno-lodzhiya.json#enabled": "окно лоджии/балкона через дверь или проём считается окном комнаты — и для имени (E8), и для мебели гостиной/спальни (T-20261130-okno-cherez-lodzhiyu, директор common 30.11): включено по умолчанию, это уточнение правила владельца «Комната N — помещению с окном», не покраска и не конвейер; выкл — как было побайтно",
   "tools/scout/rules/try-proverka-gpt.json#proverka_gpt.enabled": "проверяльщик формы плана на /try: GPT-6 через Codex правит вектор по фото, сторож — наложение до/после (T-20261130-proverka-gpt, владелец TG 2530–2543); платно по токенам, потолок в сутки; выкл по умолчанию — включает директор после живой пробы; не покраска и не конвейер меша",
+  "tools/scout/rules/try-effort-po-kachestvu.json#enabled": "уровень размышления агента-чертёжника /try по качеству листа OpenCV: плохой — xhigh, граница — high, хороший — medium, оценка упала — xhigh (T-20261130-effort-po-kachestvu, слово владельца TG 2647/2648); включено по слову владельца; выключено — как раньше, TRIAL_AGENT_EFFORT или medium; не покраска и не конвейер меша",
   "tools/scout/rules/try-pripiska.json#enabled":"приписка «Trace apartment K of N» к заданию Opus на /try (T-pravila-98-c2, совет 112): ждёт мерки и слова директора; не покраска и не конвейер меша (выкл по умолчанию)",
   "tools/scout/rules/try-pripiska.json#drugaya_kvartira.enabled": "проверка кодом «нарисована другая квартира» на /try (T-20261130-pripiska-chuzhoe, совет 114 § 3): лист с ≥ 2 квартирами, у другой квартиры листа точки (8b) легли в комнаты плана после подгонки к чернилам, у взятой — нет (совет 116) → «на правку»; ждёт мерки и слова директора; не покраска и не конвейер меша (выкл по умолчанию)",
   "tools/scout/rules/try-pripiska.json#drugaya_kvartira.ten": "тень проверки «нарисована другая квартира» (T-20261130-dk-kontrol, совет 116): ДК считается и пишет ОДНУ строку в журнал задания, итог листа не трогает; ВКЛ по умолчанию с цикла 3 (совет 117 § 3): только журнал, итог не трогает; включение enabled — после тени на боевых с одной настоящей чужой и 0 ложных (enabled выкл; не покраска и не конвейер меша)",

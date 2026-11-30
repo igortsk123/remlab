@@ -1287,6 +1287,7 @@ class Ctx:
         self.varianty = None                                    # таблица на каждую квартиру листа (фаза komnaty, `varianty_kvartir`) → `s_variantami`
         self.uluchsh = None                                     # итог выбора «что читать» (`uluchsh_vybor`) → `etazhi.uluchshenie` результата
         self.agent_env: dict = {}                               # добавка окружения агента (TRY_ULUCHSH_SHEMA — схема улучшателя для читателя П)
+        self.effort = None                                      # решение об уровне размышления агента (`try_effort.resolve`) → `etazhi.effort` результата
 
     @property
     def vdir(self) -> Path:
@@ -1352,8 +1353,10 @@ def agent_step(ctx: Ctx) -> int:
     Под общей очередью тяжёлых (1 ядро), потоки библиотек = 1. Пока агент читает — стадия «labels» (читается), как только ответ лёг — «walls» (проверяется)."""
     if ctx.runs_base:
         record_run(ctx.runs_base, ctx.job_id)                   # прогон агента пошёл в счёт суточного потолка
+    import try_effort                                           # T-20261130-effort-po-kachestvu: уровень размышления — по вердикту OpenCV листа, кодом (правило try-effort-po-kachestvu.json)
+    ctx.effort = try_effort.resolve(ctx)
     cmd = [ctx.py, '-I', str(ctx.vdir / RUNNER), '--sheets-dir', str(ctx.plans), '--sheets', ctx.sid, '--reader', 'agent',
-           '--agent-dir', str(ctx.vdir / 'tools' / 'floorplan'), '--agent-effort', os.environ.get('TRIAL_AGENT_EFFORT') or 'medium', '--labels5', '--cap', '1', '--labels5-cap', f'{LABELS5_CAP_USD:.2f}',
+           '--agent-dir', str(ctx.vdir / 'tools' / 'floorplan'), '--agent-effort', ctx.effort['effort'], '--labels5', '--cap', '1', '--labels5-cap', f'{LABELS5_CAP_USD:.2f}',
            '--par', '1', '--snap', str(ctx.vdir), '--out', str(ctx.run)]
     stop = threading.Event()
 
@@ -1442,7 +1445,9 @@ def zapis_sroka(ctx: Ctx, msg: str, sec: float, srok_s: float) -> None:
         d = ctx.run / 'vetka-a'
         d.mkdir(parents=True, exist_ok=True)
         row = {'id': f'{ctx.sid}__b', 'called': True, 'ok': False, 'error': msg, 'sec': round(sec, 1), 'srok_s': srok_s,
-               'effort': os.environ.get('TRIAL_AGENT_EFFORT') or 'medium', 'at': time.strftime('%Y-%m-%dT%H:%M:%S')}
+               'effort': (ctx.effort or {}).get('effort') or os.environ.get('TRIAL_AGENT_EFFORT') or 'medium', 'at': time.strftime('%Y-%m-%dT%H:%M:%S')}
+        if ctx.effort:                                          # почему этот уровень: вердикт OpenCV, источник (pravilo|env|net_ocenki|umolchanie), перекрытое окружение
+            row.update(kachestvo=ctx.effort['kachestvo'], istochnik=ctx.effort['istochnik'], **({'perekryto': ctx.effort['perekryto']} if ctx.effort.get('perekryto') else {}))
         with open(d / 'calls.jsonl', 'a', encoding='utf-8') as f:
             f.write(json.dumps(row, ensure_ascii=False) + '\n')
     except OSError as e:
@@ -1943,6 +1948,10 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     }
     if ctx.uluchsh:                                             # что читали: исходник или исходник + улучшенное (Э4); без улучшателя поля нет
         res['etazhi']['uluchshenie'] = {k: v for k, v in ctx.uluchsh.items() if v is not None}
+    import try_effort
+    ef = try_effort.stroka(ctx.effort or try_effort.read(ctx))                        # уровень размышления агента и почему (служебная строка страницы проверки); агента не было — поля нет
+    if ef:
+        res['etazhi']['effort'] = ef
     # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult); улучшатель — только если звался (совет 110 § 1)
     zad = [z for z in (zadanie_labels(ctx), zadanie_uluchsh(ctx), zadanie_reader(ctx)) if z]
     if zad:
