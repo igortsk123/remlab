@@ -1089,7 +1089,10 @@ def ekran(tab: dict | None, R: dict | None = None) -> dict:
             'rows': [{'n': int(r['nomer']), 'name': imya_s_nomerom(r, nom.get(r['nomer'])), 'outside': bool(r.get('ulica')),
                       'cells': {p: _ekran_kletka(r.get(p), R) for p in POLYA},
                       **({'metka': str(nom[r['nomer']]['metka'])[:8],                                   # кружок на листе Э2 (сетка листа 0–1000)
-                          'pt': [round(min(max(float(x), 0.0), 1000.0), 1) for x in nom[r['nomer']]['pt']]} if r['nomer'] in nom else {})}
+                          'pt': [round(min(max(float(x), 0.0), 1000.0), 1) for x in nom[r['nomer']]['pt']],
+                          # место кружка внутри своей комнаты (`etazhi/kruzhki.py`, try_etazhi.nomera_v_tablicu); нет листа — страница ставит в pt
+                          **({'kr': [round(min(max(float(x), 0.0), 1000.0), 1) for x in nom[r['nomer']]['kr']]}
+                             if nom[r['nomer']].get('kr') else {})} if r['nomer'] in nom else {})}
                      for r in stroki],
             'total': total, 'asks': [str(p.get('tekst')) for p in tab.get('pereprosy') or [] if p.get('tekst')],
             **({'manyApts': True} if tab.get('neskolko_kvartir') else {})}

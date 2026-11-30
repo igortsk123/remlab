@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { listMarks } from "@/components/trial/KomnatyList";
+import { KRUZHOK_R_DOLYA, KRUZHOK_R_MIN_PX, listMarks } from "@/components/trial/KomnatyList";
 import { editKeyHash } from "@/lib/trial/edit-key";
 
 // ЛИСТ С НОМЕРАМИ КОМНАТ НА Э2 (T-nomera-komnat, коммит 4): ручка `sheet` отдаёт лист загрузившему по ключу правки `?k=` ЭТОГО задания —
@@ -69,5 +71,13 @@ describe("кружки листа = строки с номером и точко
   it("строка без точки (из слов человека) и без номера — без кружка; порядок строк", () => {
     const rows = [row(0, { metka: "2", pt: [100, 200] }), row(1, {}), row(2, { metka: "5" }), row(3, { metka: "1а", pt: [0, 1000] })];
     expect(listMarks({ rows } as never)).toEqual([{ metka: "2", x: 100, y: 200 }, { metka: "1а", x: 0, y: 1000 }]);
+  });
+  it("место кружка — kr (код поставил внутрь комнаты), без kr — сама точка подписи; kr без точки подписи — без кружка", () => {
+    const rows = [row(0, { metka: "6", pt: [211, 611], kr: [212, 612] }), row(1, { metka: "2", pt: [676, 274] }), row(2, { metka: "3", kr: [1, 1] })];
+    expect(listMarks({ rows } as never)).toEqual([{ metka: "6", x: 212, y: 612 }, { metka: "2", x: 676, y: 274 }]);
+  });
+  it("радиус кружка страницы = радиус, по которому код выбирал место (rules/nomera.json → kruzhok)", () => {
+    const R = JSON.parse(readFileSync(join(process.cwd(), "tools/floorplan/etazhi/rules/nomera.json"), "utf8")).kruzhok;
+    expect([KRUZHOK_R_DOLYA, KRUZHOK_R_MIN_PX]).toEqual([R.r_dolya, R.r_min_px]);
   });
 });

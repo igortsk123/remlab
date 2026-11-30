@@ -203,3 +203,86 @@ def test_ruki_s_nomerami_po_ploshchadi_ne_ishchem_bez_nomerov_kak_bylo():
     del staraya['nomera']                                               # старая таблица без номеров — прежняя пара по площади (−контроль)
     p = _ruki(staraya, plan())['pravki'][0]
     assert (p['komnata'], p['privyazka']) == (3, 'po_ploshchadi')
+
+
+# ── кружки номеров на листе Э2 — внутри своей комнаты (`etazhi/kruzhki.py`; директор router 30.11) ────────────────────────────────────────
+# Лист `tests/fixtures/nomera-kruzhki-list.png` — лист объявления без надписей комнат (3 комнаты, 8 подписей: 7 площадей и коридор), уменьшен
+# вдвое (сетка 0–1000 от размера не зависит). Комнаты — прямоугольники по внутренним граням стен, сняты глазом с листа (сетка 0–1000).
+LIST_KR = ROOT / 'tests' / 'fixtures' / 'nomera-kruzhki-list.png'
+KR_PT = {'1': [712, 106], '2': [676, 274], '3': [463, 349], '4': [258, 423], '5': [725, 439], '6': [211, 611], '7': [492, 626], '8': [259, 794]}
+KR_KOMNATY = {'1': [(591, 37, 830, 149)], '2': [(573, 175, 773, 366)], '3': [(352, 175, 561, 555)], '4': [(164, 309, 340, 555)],
+              '5': [(662, 378, 773, 487)], '6': [(164, 573, 254, 646)], '8': [(164, 660, 337, 944)],
+              '7': [(349, 573, 650, 680), (573, 366, 650, 573), (263, 573, 349, 660)]}       # коридор Г-образный: три прямоугольника
+
+
+def _vnutri(m, c, r):
+    """центр кружка внутри своей комнаты и от её стен не ближе 0,9 r (допуск на снятые глазом границы)"""
+    return any(x0 + 0.9 * r <= c[0] <= x1 - 0.9 * r and y0 + 0.9 * r <= c[1] <= y1 - 0.9 * r for (x0, y0, x1, y1) in KR_KOMNATY[m])
+
+
+def test_kruzhki_vnutri_svoih_komnat_na_live_liste():
+    import kruzhki as KR
+    R = KR.rules()
+    r = 1000 * float(R['r_dolya'])                                           # лист квадратный: радиус в сетке одинаков по осям
+    kr = dict(zip(KR_PT, KR.mesta(LIST_KR, list(KR_PT.values()))))
+    assert {m: _vnutri(m, c, r) for m, c in kr.items()} == {m: True for m in KR_PT}, kr
+    # над подписью, где помещается (площадь на листе видна), — у жилых и кухни
+    assert all(kr[m][1] < KR_PT[m][1] - r for m in ('2', '3', '4', '8')), kr
+    # −контроль: прежняя страница ставила кружок на 1,7 r выше подписи вслепую — 6 вышел на стену над туалетом, 7 — в дверной проём
+    naivno = {m: [p[0], p[1] - float(R['nad_podpisyu']) * r] for m, p in KR_PT.items()}
+    assert {m for m in KR_PT if not _vnutri(m, naivno[m], r)} >= {'6', '7'}
+
+
+def _list_sinteticheskij(dver_px):
+    """Лист 600×400: две комнаты (стена x = 300, толщина 12), в стене дверной проём `dver_px`; у левой комнаты в стене подпись-текст тонкими линиями."""
+    import numpy as np
+    im = np.full((400, 600), 255, np.uint8)
+    im[:12, :] = im[-12:, :] = im[:, :12] = im[:, -12:] = 40
+    im[:, 294:306] = 40
+    im[200 - dver_px // 2:200 + dver_px // 2, 294:306] = 255
+    im[132:133, 60:140] = 0                                                        # «текст подписи» — штрих 1 px (0,25 % листа; у букв листов ≈ 0,2 %), не стена
+    return im
+
+
+def test_kruzhok_ne_uhodit_v_sosednyuyu_komnatu_cherez_stenu_ili_uzkij_proyom():
+    import kruzhki as KR
+    R = dict(KR.rules(), r_min_px=40, r_dolya=0.0)                                # r = 40 px: левая комната 282 px — помещается
+    im = _list_sinteticheskij(60)                                                # проём 60 px < 2r — диск не пройдёт
+    (kr,) = KR.mesta(im, [[480, 50]], R)                                         # подпись у самой стены, в 15 px от перегородки
+    x, y = kr[0] * 600 / 1000, kr[1] * 400 / 1000
+    assert 12 + 39 <= x <= 294 - 39 and 12 + 39 <= y <= 400 - 12 - 39, kr       # своя (левая) комната, от стен ≥ r (допуск 1 px — округление)
+    (kr2,) = KR.mesta(im, [[150, 330]], R)                                      # подпись на «тексте»: тонкие линии стеной не считаются
+    assert abs(kr2[0] - 150) < 2 and kr2[1] < 330 - 1.6 * 100, kr2                           # над подписью
+
+
+def test_kruzhok_v_tesnoj_komnate_v_eyo_centre():
+    import numpy as np
+    import kruzhki as KR
+    R = dict(KR.rules(), r_min_px=40, r_dolya=0.0)
+    im = np.full((400, 600), 255, np.uint8)
+    im[:12, :] = im[-12:, :] = im[:, :12] = im[:, -12:] = 40
+    im[:, 94:106] = 40                                                           # чулан 82 px шириной: диск 80 px едва помещается
+    im[180:240, 94:106] = 255                                                    # проём в большую комнату
+    (kr,) = KR.mesta(im, [[30, 500]], R)                                         # подпись в чулане у левой стены
+    x = kr[0] * 600 / 1000
+    assert 12 <= x <= 94, kr                                                     # остался в чулане, не ушёл в большую комнату
+
+
+def test_kruzhki_v_tablice_i_ekrane(tmp_path):
+    import shutil
+    FP = ROOT / 'tools' / 'floorplan'
+    sys.path.insert(0, str(FP))
+    import komnaty_tablica as KT
+    import try_etazhi as TE
+    l5 = {'rooms': [{'name': '', 'area_text': a, 'area_m2': None, 'pt': p, 'type': 'other', 'unsure': False}
+                    for a, p in (('9,0', KR_PT['2']), ('2', KR_PT['6']))], 'dims': [], 'totals': []}
+    shutil.copy(LIST_KR, tmp_path / 'sheet.png')
+    t = KT.build(l5, None)
+    TE.nomera_v_tablicu(t, l5, tmp_path / 'sheet.png')
+    rows = {tuple(r['pt']): r for r in KT.ekran(t)['rows']}
+    assert rows[(676.0, 274.0)]['kr'][1] < 274 and rows[(211.0, 611.0)]['kr'] != [211.0, 611.0 - 44.2]   # кухня — над подписью
+    r = 1000 * 0.026
+    assert _vnutri('6', rows[(211.0, 611.0)]['kr'], r) and _vnutri('2', rows[(676.0, 274.0)]['kr'], r)
+    t2 = KT.build(l5, None)
+    TE.nomera_v_tablicu(t2, l5, tmp_path / 'net.png')                            # листа нет — номера есть, мест нет: страница ставит в pt
+    assert [r.get('kr') for r in KT.ekran(t2)['rows']] == [None, None] and all(r.get('metka') for r in KT.ekran(t2)['rows'])

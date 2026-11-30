@@ -573,6 +573,8 @@ const komnatyEkran = z.object({
      *  `pt` — точка подписи на листе (сетка 0–1000), там кружок с номером. Нет — строка не с листа или старый воркер. */
     metka: z.string().min(1).max(8).optional(),
     pt: z.tuple([z.number().min(0).max(1000), z.number().min(0).max(1000)]).optional(),
+    /** Место кружка (та же сетка): внутри комнаты подписи, от стены не ближе радиуса (`etazhi/kruzhki.py`, директор router 30.11). Нет — сама `pt`. */
+    kr: z.tuple([z.number().min(0).max(1000), z.number().min(0).max(1000)]).optional(),
   })).max(60),
   total: z.object({ name: z.string().max(120), cell: komnatyCell, living: z.number().finite().nullable() }),
   asks: z.array(z.string().max(300)).max(20),
