@@ -1,6 +1,6 @@
 """T-20261130-effort-po-kachestvu: уровень размышления агента-чертёжника /try — по вердикту OpenCV листа, кодом (владелец TG 2647/2648) — без сети и агента.
 
-Что проверяется: три вердикта → три уровня (плохой xhigh, граница high, хороший medium); оценка упала / нет вердикта / лист не читается → net_ocenki (xhigh); правило
+Что проверяется: три вердикта → уровни (плохой high — TG 2793, граница high, хороший medium); оценка упала / нет вердикта / лист не читается → net_ocenki (xhigh); правило
 выключено → TRIAL_AGENT_EFFORT, иначе medium (как раньше); правило включено — оно главнее окружения, окружение пишется «перекрыто»; −контроль: подменённый вердикт
 МЕНЯЕТ уровень, а подмена окружения при включённом правиле — нет; кривой файл правила → умолчания; запись `etazhi/effort.json`, шаг трассы, повтор берёт запись;
 поле результата `etazhi.effort`; проводка в `try_etazhi.agent_step` (`--agent-effort`) и в строку срока `calls.jsonl`."""
@@ -37,7 +37,7 @@ OFF = dict(ef.DEFAULTS, enabled=False)
 
 
 def test_tri_verdikta_tri_urovnya():
-    for v, want in (('плохой', 'xhigh'), ('граница', 'high'), ('хороший', 'medium')):
+    for v, want in (('плохой', 'high'), ('граница', 'high'), ('хороший', 'medium')):              # TG 2793: плохой — high (xhigh не укладывался в 10 мин)
         r = ef.vybrat(ON, ef.otsenka('x', rez(v, 'размыто' if v != 'хороший' else '')), env={})
         assert (r['effort'], r['istochnik'], r['kachestvo']['verdict']) == (want, 'pravilo', v)
     assert ef.vybrat(ON, ef.otsenka('x', rez('плохой', 'размыто')), env={})['kachestvo']['prichina'] == 'размыто'
@@ -73,7 +73,7 @@ def test_pravilo_vykl_kak_ranshe():
 def test_kontrol_minus_podmena_verdikta_menyaet_uroven():
     a = ef.vybrat(ON, ef.otsenka('x', rez('плохой')), {})['effort']
     b = ef.vybrat(ON, ef.otsenka('x', rez('хороший')), {})['effort']
-    assert a != b and (a, b) == ('xhigh', 'medium')
+    assert a != b and (a, b) == ('high', 'medium')
     assert ef.vybrat(ON, ef.otsenka('x', rez('плохой')), {ef.ENV: 'low'})['effort'] == a                    # подмена env при включённом правиле уровень не меняет
 
 
@@ -91,7 +91,7 @@ def test_pravila_fajl(tmp_path):
 
 def test_pravila_v_repo_stoyat_po_slovu_vladeltsa():
     r = ef.rules()
-    assert (r['enabled'], r['plohoj'], r['granica'], r['horoshij'], r['net_ocenki']) == (True, 'xhigh', 'high', 'medium', 'xhigh')
+    assert (r['enabled'], r['plohoj'], r['granica'], r['horoshij'], r['net_ocenki']) == (True, 'high', 'high', 'medium', 'xhigh')
 
 
 def test_resolve_pishet_zapis_i_shag_trassy(tmp_path):

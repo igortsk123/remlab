@@ -1025,7 +1025,7 @@ def _cmd_agenta(ctx, monkeypatch, verdict, env=None, rules=None):
     return got['cmd'], ctx.effort
 
 
-@pytest.mark.parametrize('verdict,want', [('плохой', 'xhigh'), ('граница', 'high'), ('хороший', 'medium'), ('нет', 'xhigh')])
+@pytest.mark.parametrize('verdict,want', [('плохой', 'high'), ('граница', 'high'), ('хороший', 'medium'), ('нет', 'xhigh')])
 def test_agent_step_effort_by_sheet_quality(tmp_path, sheet, monkeypatch, verdict, want):
     ctx = mk_ctx(tmp_path, sheet)
     cmd, rec = _cmd_agenta(ctx, monkeypatch, verdict)
@@ -1049,7 +1049,7 @@ def test_srok_row_and_result_carry_effort_reason(tmp_path, sheet, monkeypatch):
     _cmd_agenta(ctx, monkeypatch, 'плохой', env='low')
     te.zapis_sroka(ctx, 'срок 2 с вышел', 2.0, 2.0)
     row = [json.loads(x) for x in (ctx.run / 'vetka-a' / 'calls.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()][-1]
-    assert row['effort'] == 'xhigh' and row['istochnik'] == 'pravilo' and row['perekryto'] == 'low' and row['kachestvo']['verdict'] == 'плохой'
+    assert row['effort'] == 'high' and row['istochnik'] == 'pravilo' and row['perekryto'] == 'low' and row['kachestvo']['verdict'] == 'плохой'
     monkeypatch.undo()                                                           # подмены Popen и вердикта — только для первой половины
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
     a = job_args(tmp_path / 'j', sheet)

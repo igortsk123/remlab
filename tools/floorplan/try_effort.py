@@ -1,5 +1,5 @@
 """Уровень размышления агента-чертёжника /try — по качеству листа, КОДОМ (T-20261130-effort-po-kachestvu; владелец TG 2647/2648:
-«плохая — Extra High, пограничная — High, хорошая — Medium; это должно кодом выполняться, чтобы не забывалось»).
+«плохая — Extra High, пограничная — High, хорошая — Medium; это должно кодом выполняться, чтобы не забывалось»; 30.11 TG 2793: плохая — High, xhigh слишком долго).
 
 Порядок: вердикт OpenCV (`etazhi/kachestvo_lista.py`, тот же счёт, что у улучшателя `try_uluchshatel.reshenie`) по ИСХОДНОМУ листу задания (не по увеличенным
 байтам, что уходят модели) → уровень по правилу `tools/scout/rules/try-effort-po-kachestvu.json` → `--agent-effort` агента. Оценка упала / листа не прочитать →
@@ -24,7 +24,7 @@ DEFAULT_NO_RULE = 'medium'                                    # правило �
 FILE = 'effort.json'
 STEP = 'try_effort_reshenie'
 BY_VERDICT = {'плохой': 'plohoj', 'граница': 'granica', 'хороший': 'horoshij'}
-DEFAULTS = {'enabled': True, 'plohoj': 'xhigh', 'granica': 'high', 'horoshij': 'medium', 'net_ocenki': 'xhigh'}
+DEFAULTS = {'enabled': True, 'plohoj': 'high', 'granica': 'high', 'horoshij': 'medium', 'net_ocenki': 'xhigh'}
 
 
 def log(msg: str) -> None:
