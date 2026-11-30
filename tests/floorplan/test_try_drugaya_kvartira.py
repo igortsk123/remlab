@@ -1,5 +1,5 @@
 """Проверка кодом «нарисована другая квартира» (T-20261130-pripiska-chuzhoe, совет 114 § 3, слово директора router 30.11): `try_pripiska.drugaya_kvartira` и
-`drugaya_kvartira_v_result` (вызов — из `try_etazhi.nomera_v_result`). Без сети, моделей и данных DEV (идёт в CI).
+`drugaya_kvartira_v_result` (вызов — `try_etazhi.dk_v_result` из `build_result` сразу после `nomera_v_result`, не зависит от номеров). Без сети, моделей и данных DEV (идёт в CI).
 ОДНО условие: доля строк таблицы взятой квартиры, чья площадь (±допуск) совпала с комнатой плана (после масштаба, по внутренним граням — как `vnutr_m2` сверки С5), меньше порога.
 Привязка точек к плану в условии не участвует (на spb-10463179 подгонка по чернилам вырождена: план 3,5 % листа — «мимо» и у своей, и у чужой квартиры).
   • настоящие данные четырёх листов (`tests/floorplan/data/try_drugaya_kvartira/`):
@@ -85,19 +85,19 @@ def test_real_drawn_other_apartment_fires(sid, sov, strok):
     assert d and (d['sovpalo'], d['strok']) == (sov, strok) and d['dolya'] < BLOCK['dolya_sovpalo']
 
 
-def test_real_live_task_through_nomera_v_result(tmp_path, flag):
-    """Боевое задание bWQn3SF1 целиком через `try_etazhi.nomera_v_result` (настоящий komnaty.json с номерами, план, подгонка): было «готово» → «на правку» с ДК."""
+def test_real_live_task_through_dk_v_result(tmp_path, flag):
+    """Боевое задание bWQn3SF1 целиком через `try_etazhi.dk_v_result` (настоящий komnaty.json, план): было «готово» → «на правку» с ДК."""
     wd = tmp_path / 'wd'
     wd.mkdir()
     (wd / 'komnaty.json').write_text(json.dumps(_j('live-bWQn3SF1', 'komnaty'), ensure_ascii=False), encoding='utf-8')
     ctx = SimpleNamespace(wd=wd, sheet=wd / 'sheet.png')
     r = res_of()
-    te.nomera_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json', DATA / 'live-bWQn3SF1.fit.json')
+    te.dk_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json')
     e = r['etazhi']
     assert e['verdict'] == 'fix' and e['verdictText'] == 'На правку: нарисована другая квартира' and e['rules'] == [{'code': 'ДК', 'text': 'нарисована другая квартира'}]
     flag({**REPO_RULES, 'drugaya_kvartira': {**BLOCK, 'enabled': False}})                            # выкл — побайтно как было
     r_off = res_of()
-    te.nomera_v_result(ctx, r_off, DATA / 'live-bWQn3SF1.plan.json', DATA / 'live-bWQn3SF1.fit.json')
+    te.dk_v_result(ctx, r_off, DATA / 'live-bWQn3SF1.plan.json')
     assert json.dumps(r_off, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
 
 
@@ -114,14 +114,66 @@ def test_real_kazan_12618633_own_apartment_is_silent():
 
 
 @pytest.mark.parametrize('sid', ['spb-10463179', 'kazan-12618633'])
-def test_nomera_v_result_flag_on_minus_sheets_untouched(tmp_path, flag, sid):
+def test_dk_v_result_flag_on_minus_sheets_untouched(tmp_path, flag, sid):
     wd = tmp_path / 'wd'
     wd.mkdir()
     kom, _plan = real(sid)
     (wd / 'komnaty.json').write_text(json.dumps(kom, ensure_ascii=False), encoding='utf-8')
     r = res_of()
-    te.nomera_v_result(SimpleNamespace(wd=wd, sheet=wd / 'sheet.png'), r, DATA / f'{sid}.plan.json', DATA / f'{sid}.fit.json')
+    te.dk_v_result(SimpleNamespace(wd=wd, sheet=wd / 'sheet.png'), r, DATA / f'{sid}.plan.json')
     assert json.dumps(r, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
+
+
+# ── вызов ДК: из build_result, не из nomera_v_result (совет 115 § ❗) ─────────────────────────────────────────
+
+def _wd_live(tmp_path, bez_nomerov):
+    wd = tmp_path / 'wd'
+    wd.mkdir(parents=True)
+    kom = _j('live-bWQn3SF1', 'komnaty')
+    if bez_nomerov:
+        kom = {**kom, 'nomera': {}}                                                   # у листа нет номеров комнат (kom.nomera пуст)
+    (wd / 'komnaty.json').write_text(json.dumps(kom, ensure_ascii=False), encoding='utf-8')
+    return SimpleNamespace(wd=wd, sheet=wd / 'sheet.png')
+
+
+def test_two_apartments_sheet_without_numbers_still_fires(tmp_path, flag):
+    """Лист N = 2 без номеров комнат: раньше `nomera_v_result` выходила до ДК и ДК молчала; теперь `dk_v_result` — срабатывает."""
+    ctx = _wd_live(tmp_path, bez_nomerov=True)
+    assert not ((json.loads((ctx.wd / 'komnaty.json').read_text(encoding='utf-8')).get('nomera') or {}).get('nomera'))
+    r = res_of()
+    te.dk_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json')
+    e = r['etazhi']
+    assert e['verdict'] == 'fix' and e['rules'] == [{'code': 'ДК', 'text': 'нарисована другая квартира'}]
+    r2 = res_of()                                                                    # и с номерами — то же
+    te.dk_v_result(_wd_live(tmp_path / 'b', bez_nomerov=False), r2, DATA / 'live-bWQn3SF1.plan.json')
+    assert r2['etazhi']['verdict'] == 'fix'
+
+
+def test_nomera_v_result_does_not_call_dk_any_more(tmp_path, flag):
+    """Одно место вызова: `nomera_v_result` при включённом флаге итог не меняет; в её тексте нет `try_pripiska`."""
+    ctx = _wd_live(tmp_path, bez_nomerov=False)
+    r = res_of()
+    te.nomera_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json', DATA / 'live-bWQn3SF1.fit.json')
+    assert r['etazhi']['verdict'] == 'ready' and r['etazhi']['rules'] == []
+    tree = ast.parse(Path(te.__file__).read_text(encoding='utf-8'))
+    fn = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    assert 'try_pripiska' not in ast.get_source_segment(Path(te.__file__).read_text(encoding='utf-8'), fn['nomera_v_result'])
+    calls = [n.func.id for n in ast.walk(fn['build_result']) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+    assert calls.count('dk_v_result') == 1 and calls.index('nomera_v_result') < calls.index('dk_v_result')          # сразу после номеров, один раз
+
+
+def test_dk_v_result_failure_does_not_drop_result(tmp_path, flag, monkeypatch, capsys):
+    """Сбой ДК (битый план / сбой проверки) — итог как был, строка в журнал; нет таблицы комнат — молчит."""
+    ctx = _wd_live(tmp_path, bez_nomerov=True)
+    r = res_of()
+    before = json.dumps(r, ensure_ascii=False)
+    te.dk_v_result(ctx, r, tmp_path / 'net-takogo-plana.json')
+    assert json.dumps(r, ensure_ascii=False) == before
+    monkeypatch.setattr(tpr, 'drugaya_kvartira_v_result', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('сбой')))
+    te.dk_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json')
+    assert json.dumps(r, ensure_ascii=False) == before
+    te.dk_v_result(SimpleNamespace(wd=tmp_path / 'pusto', sheet=None), r, DATA / 'live-bWQn3SF1.plan.json')
+    assert json.dumps(r, ensure_ascii=False) == before
 
 
 # ── синтетика ─────────────────────────────────────────────────────────────────────────────────────────────

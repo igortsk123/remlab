@@ -1581,8 +1581,6 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
                 log(f"номера листа: {r['tekst']}")
         for j, z in sorted((nsv.get('zony') or {}).items()):
             log(f"номера листа: {' и '.join(z['metki'])} — зона открытого пространства в одной комнате плана (p0-r{j}), сверены вместе")
-        import try_pripiska                                 # T-20261130-pripiska-chuzhoe: «нарисована другая квартира» (ДК) — за выключателем try-pripiska.json → drugaya_kvartira (выкл)
-        try_pripiska.drugaya_kvartira_v_result(res, kom, plan)
         got = imena_po_nomeram(res, kom, nsv)
         if got and got[0][0] == 'откат':
             log(f'имена комнат по номерам: одинаковые имена ({got[0][2]}) — имена как были')
@@ -1591,6 +1589,23 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
             f"из {(nsv.get('itog') or {}).get('tochek')}): " + (', '.join(f'{i} «{a}» → «{b}»' for i, a, b in got) or 'без перемен'))
     except Exception as e:  # noqa: BLE001 — имена по номерам не роняют итог
         log(f'имена комнат по номерам: сбой {type(e).__name__}: {e} — имена как были')
+
+
+def dk_v_result(ctx, res: dict, plan_path) -> None:
+    """«Нарисована другая квартира» (ДК, T-20261130-dk-kontrol, совет 115 § ❗): проверка кодом по таблице комнат и плану Opus ДО правок человека — за выключателем
+    `try-pripiska.json → drugaya_kvartira` (выкл). Зовётся из `build_result` сразу после `nomera_v_result`, СВОИМ `try`: условие от номеров комнат не зависит
+    (раньше стояло внутри `nomera_v_result` и молчало у листа без номеров или при сбое сверки). Меняет только итог `res['etazhi']`, имена не трогает.
+    Нет таблицы комнат или плана — молчит; сбой — строка в журнал, итог не падает."""
+    kp = Path(ctx.wd) / 'komnaty.json'
+    if not kp.exists():
+        return
+    try:
+        kom = json.loads(kp.read_text(encoding='utf-8'))
+        plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+        import try_pripiska                                 # выкл — `res` побайтно как был
+        try_pripiska.drugaya_kvartira_v_result(res, kom, plan)
+    except Exception as e:  # noqa: BLE001 — проверка служебная: сбой не роняет итог
+        log(f'нарисована другая квартира: сбой {type(e).__name__}: {e} — ярлык как был')
 
 
 def ruki_v_result(res: dict, ruki: dict | None) -> dict:
@@ -1662,7 +1677,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     pipeline.add_preview(res, ctx.sheet, ctx.wd)
     res = pipeline.apply_ceiling(res, potolok)
     # имена комнат итога — из номеров (одно имя с Э2 и листом с кружками): ДО спален — правило спален смотрит на вид имени, не на номер
-    nomera_v_result(ctx, res, ruki['do'] if ruki and ruki['do'] else col['plan'], col['fit'])
+    plan_do_pravok = ruki['do'] if ruki and ruki['do'] else col['plan']
+    nomera_v_result(ctx, res, plan_do_pravok, col['fit'])
+    dk_v_result(ctx, res, plan_do_pravok)                     # ДК — своим вызовом, не зависит от номеров комнат (совет 115 § ❗)
     # спальни для мебели — СРАЗУ в первом результате, тем же правилом, что при «Подтвердить» (`etazhi_edit.spalni`, rules/etazhi-spalni.json):
     # иначе до подтверждения «Комната N» (kind other) в туре — «Эту комнату не обставляем», хотя таблица и правило зовут её спальней
     # (дефект на живом 29.11, лист без надписей: 11,4 и 13,3 м²); теперь спальня до подтверждения — как гостиная: «ждёт проверки размера»

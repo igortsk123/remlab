@@ -163,7 +163,7 @@ def drugaya_kvartira(kom: dict | None, plan: dict | None, R: dict | None = None)
 
 
 def drugaya_kvartira_v_result(res: dict, kom: dict | None, plan: dict | None) -> dict | None:
-    """Вызов из `try_etazhi.nomera_v_result`. Выкл (нет блока / `enabled` не true) — `res` не тронут. Сработало и итог листа «готово» / «проверено частично» —
+    """Вызов из `try_etazhi.dk_v_result` (его зовёт `build_result` сразу после `nomera_v_result`, от номеров комнат условие не зависит). Выкл (нет блока / `enabled` не true) — `res` не тронут. Сработало и итог листа «готово» / «проверено частично» —
     становится «на правку: нарисована другая квартира»; уже «на правку» — причина добавляется к прежним; «прочитать не удалось» — не трогаем.
     Ничего не бросает. → результат `drugaya_kvartira` | None."""
     try:
