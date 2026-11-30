@@ -127,7 +127,14 @@ def test_resolve_ne_roniyaet_pri_oshibke(tmp_path):
     rp = tmp_path / 'r.json'
     rp.write_text(json.dumps(ef.DEFAULTS), encoding='utf-8')
     r = ef.resolve(ctx, env={}, reshenie=boom, rules_path=rp)
-    assert (r['effort'], r['istochnik'], r['kachestvo']['verdict']) == ('xhigh', 'net_ocenki', 'нет')
+    assert (r['effort'], r['istochnik'], r['kachestvo']['verdict']) == ('xhigh', 'net_ocenki', 'нет')           # TG 2650: не посчиталось — xhigh, НЕ medium
+    assert 'оценка упала' in r['kachestvo']['prichina']                                                            # причина сбоя — в записи
+    tr = list(ctx.wd.rglob('trace-try.jsonl'))
+    rows = [json.loads(x) for x in tr[0].read_text(encoding='utf-8').splitlines() if x.strip()]
+    assert [x['stepName'] for x in rows] == [ef.STEP]                                                              # строка в журнале шагов есть и при сбое оценки
+    out = json.dumps(rows[0], ensure_ascii=False)
+    assert 'net_ocenki' in out and 'xhigh' in out and 'оценка упала' in out
+    assert ef.read(ctx)['effort'] == 'xhigh'
     bad = SimpleNamespace(wd=tmp_path / 'wd2', sheet=tmp_path / 'net-takogo.png', job_id='x')                # листа нет — тоже перестраховка, без падения
     r2 = ef.resolve(bad, env={}, rules_path=rp)
     assert (r2['effort'], r2['istochnik']) == ('xhigh', 'net_ocenki')
