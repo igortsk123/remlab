@@ -265,6 +265,10 @@ if a == ['--version']:
 sys.stdin.readline()
 open(d + '/count', 'a').write('x\\n')
 mode = open(d + '/mode').read().strip()
+if mode == 'sleep':
+    open(d + '/pid', 'w').write(str(os.getpid()))
+    import time
+    time.sleep(60)
 print(json.dumps({'type': 'system', 'subtype': 'init', 'apiKeySource': 'none'}))
 if mode == 'limit':
     print(json.dumps({'type': 'rate_limit_event', 'rate_limit_info': {'status': 'rejected', 'resetsAt': 1796295600, 'rateLimitType': 'five_hour'}}))
@@ -330,6 +334,33 @@ def test_e2e_preflight_records_account_and_stops_when_all_limited(e2e):
     r = e2e.rows()[-1]
     assert r['stop'] and 'лимит подписки' in r['error'] and (e2e.out / 'STOP').exists()
     assert [t['itog'] for t in r['учётки_попытки']] == ['limit', 'limit', 'limit']
+
+
+def test_e2e_child_dies_with_wrapper(e2e):
+    """opus_agent по таймауту убивает обёртку: вызов claude на учётке не должен остаться жить (иначе дожёвывает подписку)."""
+    import signal
+    import time
+    (e2e.tmp / 'pak' / 'mode').write_text('sleep')
+    msg = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'x'}]}}) + '\n'
+    w = subprocess.Popen([str(FP / 'uchetki_claude.py'), '-p'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ))
+    w.stdin.write(msg)
+    w.stdin.close()
+    pidf = e2e.tmp / 'pak' / 'pid'
+    for _ in range(100):
+        if pidf.exists() and pidf.read_text():
+            break
+        time.sleep(0.1)
+    child = int(pidf.read_text())
+    os.kill(w.pid, signal.SIGKILL)
+    w.wait()
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    os.kill(child, signal.SIGKILL)                                                               # не дожили — прибрать за собой и упасть
+    raise AssertionError('claude на учётке остался жить после гибели обёртки')
 
 
 def test_e2e_limit_script_prints_best_numbers(e2e):

@@ -214,6 +214,15 @@ def claude_cmd(acct: dict, args: list[str], env=None) -> list[str]:
     return SSH + [acct['host'], remote]
 
 
+def _die_with_parent():
+    """Потомок (ssh/claude) гибнет вместе с обёрткой: `opus_agent` по таймауту убивает обёртку, а без этого ssh-вызов дожёвывал бы подписку на удалённой машине. Не Linux — молча без."""
+    try:
+        import ctypes
+        ctypes.CDLL('libc.so.6', use_errno=True).prctl(1, 9)       # PR_SET_PDEATHSIG, SIGKILL
+    except (OSError, AttributeError):
+        pass
+
+
 def attempt_kind(acct: dict, p, oa) -> str:
     """Итог одной попытки: 'ok' | 'limit' (лимит подписки — идём дальше) | 'transport' (ssh не дошёл — идём дальше) | 'fail' (прочий сбой — отдаём потребителю как есть)."""
     parsed = oa.parse_stream(p.stdout)
@@ -252,7 +261,7 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
     tries, p = [], None
     for name in order:
         a = by[name]
-        p = run(claude_cmd(a, args, env), input=data, capture_output=True, text=True, timeout=None)
+        p = run(claude_cmd(a, args, env), input=data, capture_output=True, text=True, timeout=None, preexec_fn=_die_with_parent)
         kind = attempt_kind(a, p, oa)
         tries.append({'uchetka': name, 'itog': kind, 'rc': p.returncode})
         if kind in ('ok', 'fail'):
