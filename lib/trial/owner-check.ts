@@ -155,8 +155,10 @@ export function uluchshenieLine(e: EtazhiBlock): string | null {
 const EFFORT_Q: Record<string, { ru: string; en: string }> = {
   "плохой": { ru: "плохой", en: "bad" }, "граница": { ru: "пограничный", en: "borderline" }, "хороший": { ru: "хороший", en: "good" }, "нет": { ru: "не оценён", en: "not rated" },
 };
+/** ЕДИНСТВЕННОЕ место подписей уровней размышления (владелец TG 2710/2713: максимум — это max, xhigh — предмаксимальный; T-20261130-podpis-effort). */
 const EFFORT_LEVEL: Record<string, { ru: string; en: string }> = {
-  low: { ru: "низкое", en: "low" }, medium: { ru: "среднее", en: "medium" }, high: { ru: "высокое", en: "high" }, xhigh: { ru: "максимум", en: "maximum" }, max: { ru: "предельное", en: "absolute max" },
+  low: { ru: "низкий", en: "low" }, medium: { ru: "средний", en: "medium" }, high: { ru: "высокий", en: "high" },
+  xhigh: { ru: "xhigh (предмаксимальный)", en: "xhigh (near-max)" }, max: { ru: "max (максимум)", en: "max (maximum)" },
 };
 /** Главная причина вердикта OpenCV (слова `kachestvo-lista.json → groups`) — по-английски; незнакомое слово остаётся как есть. */
 const EFFORT_WHY_EN: Record<string, string> = {
@@ -169,7 +171,7 @@ const EFFORT_SRC: Record<string, { ru: string; en: string }> = {
   umolchanie: { ru: " (правило выключено, уровень по умолчанию)", en: " (rule off, default level)" },
 };
 
-/** Служебная строка Э4: «Качество листа: плохой (фото) → размышление: максимум» / “Sheet quality: bad (a photo) → reasoning: maximum”. Агента не было (поля нет) — null. */
+/** Служебная строка Э4: «Качество листа: плохой (фото) → размышление: xhigh (предмаксимальный)» / “Sheet quality: bad (a photo) → reasoning: xhigh (near-max)”. Агента не было (поля нет) — null. */
 export function effortLine(e: EtazhiBlock, lang: TrialLang = "ru"): string | null {
   const f = e.effort;
   if (!f) return null;

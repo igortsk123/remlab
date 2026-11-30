@@ -33,23 +33,38 @@ describe("строка «качество листа → размышление 
     expect(effortLine(BLOCK)).toBeNull();
   });
   it("три вердикта → слова и уровень, по-русски и по-английски", () => {
-    expect(effortLine(withE(E))).toBe("Качество листа: плохой (фото) → размышление: максимум");
-    expect(effortLine(withE(E), "en")).toBe("Sheet quality: bad (a photo) → reasoning: maximum");
-    expect(effortLine(withE({ kachestvo: "граница", prichina: "под углом", effort: "high", istochnik: "pravilo" }))).toBe("Качество листа: пограничный (под углом) → размышление: высокое");
+    expect(effortLine(withE(E))).toBe("Качество листа: плохой (фото) → размышление: xhigh (предмаксимальный)");
+    expect(effortLine(withE(E), "en")).toBe("Sheet quality: bad (a photo) → reasoning: xhigh (near-max)");
+    expect(effortLine(withE({ kachestvo: "граница", prichina: "под углом", effort: "high", istochnik: "pravilo" }))).toBe("Качество листа: пограничный (под углом) → размышление: высокий");
     expect(effortLine(withE({ kachestvo: "граница", prichina: "под углом", effort: "high", istochnik: "pravilo" }), "en")).toBe("Sheet quality: borderline (at an angle) → reasoning: high");
-    expect(effortLine(withE({ kachestvo: "хороший", prichina: "", effort: "medium", istochnik: "pravilo" }))).toBe("Качество листа: хороший → размышление: среднее");
+    expect(effortLine(withE({ kachestvo: "хороший", prichina: "", effort: "medium", istochnik: "pravilo" }))).toBe("Качество листа: хороший → размышление: средний");
     expect(effortLine(withE({ kachestvo: "хороший", prichina: "", effort: "medium", istochnik: "pravilo" }), "en")).toBe("Sheet quality: good → reasoning: medium");
   });
   it("оценка упала, ручной уровень, правило выключено — честно в строке", () => {
-    expect(effortLine(withE({ kachestvo: "нет", prichina: "", effort: "xhigh", istochnik: "net_ocenki" }))).toBe("Качество листа: не оценён → размышление: максимум (оценка не получилась — взят запас)");
-    expect(effortLine(withE({ ...E, perekryto: "low" }), "en")).toBe("Sheet quality: bad (a photo) → reasoning: maximum; manual setting “low” overridden by the rule");
-    expect(effortLine(withE({ kachestvo: "плохой", prichina: "фото", effort: "high", istochnik: "env" }))).toBe("Качество листа: плохой (фото) → размышление: высокое (задано вручную, правило выключено)");
+    expect(effortLine(withE({ kachestvo: "нет", prichina: "", effort: "xhigh", istochnik: "net_ocenki" }))).toBe("Качество листа: не оценён → размышление: xhigh (предмаксимальный) (оценка не получилась — взят запас)");
+    expect(effortLine(withE({ ...E, perekryto: "low" }), "en")).toBe("Sheet quality: bad (a photo) → reasoning: xhigh (near-max); manual setting “low” overridden by the rule");
+    expect(effortLine(withE({ kachestvo: "плохой", prichina: "фото", effort: "high", istochnik: "env" }))).toBe("Качество листа: плохой (фото) → размышление: высокий (задано вручную, правило выключено)");
     expect(effortLine(withE({ kachestvo: "хороший", prichina: "", effort: "medium", istochnik: "umolchanie" }), "en")).toBe("Sheet quality: good → reasoning: medium (rule off, default level)");
+  });
+  it("подписи всех пяти уровней (T-20261130-podpis-effort, TG 2710/2713): «максимум» — только max, xhigh — предмаксимальный", () => {
+    const want: Record<string, [string, string]> = {
+      low: ["низкий", "low"], medium: ["средний", "medium"], high: ["высокий", "high"],
+      xhigh: ["xhigh (предмаксимальный)", "xhigh (near-max)"], max: ["max (максимум)", "max (maximum)"],
+    };
+    for (const [lvl, [ru, en]] of Object.entries(want)) {
+      const e = withE({ ...E, effort: lvl });
+      expect(effortLine(e)).toBe(`Качество листа: плохой (фото) → размышление: ${ru}`);
+      expect(effortLine(e, "en")).toBe(`Sheet quality: bad (a photo) → reasoning: ${en}`);
+    }
+    // −контроль: у xhigh слов «максимум»/«maximum» нет; у max — есть
+    expect(effortLine(withE(E))).not.toMatch(/максимум|maximum/);
+    expect(effortLine(withE(E), "en")).not.toMatch(/maximum/);
+    expect(effortLine(withE({ ...E, effort: "max" }))).toMatch(/максимум/);
   });
   it("схема: уровень только из списка агента; незнакомое слово вердикта не роняет страницу", () => {
     expect(etazhiBlock.safeParse({ ...BLOCK, effort: { ...E, effort: "ultra" } }).success).toBe(false);
     expect(etazhiBlock.safeParse({ ...BLOCK, effort: { ...E, kachestvo: "" } }).success).toBe(false);
-    expect(effortLine(withE({ ...E, kachestvo: "новый", prichina: "что-то" }), "en")).toBe("Sheet quality: новый (что-то) → reasoning: maximum");
+    expect(effortLine(withE({ ...E, kachestvo: "новый", prichina: "что-то" }), "en")).toBe("Sheet quality: новый (что-то) → reasoning: xhigh (near-max)");
   });
 });
 

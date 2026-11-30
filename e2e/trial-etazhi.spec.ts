@@ -179,10 +179,10 @@ test("служебная строка «качество листа → разм
   await stage(request, lease, "walls");
   await finish(request, lease, block("ready", { effort: { kachestvo: "плохой", prichina: "фото", effort: "xhigh", istochnik: "pravilo" } }), { status: "area", areaM2: 54.3, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
-  await expect(page.getByTestId("check-effort")).toHaveText("Качество листа: плохой (фото) → размышление: максимум");
+  await expect(page.getByTestId("check-effort")).toHaveText("Качество листа: плохой (фото) → размышление: xhigh (предмаксимальный)");
   await snap(page, "effort-kachestvo-ru");
   await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}&lang=en`);
-  await expect(page.getByTestId("check-effort")).toHaveText("Sheet quality: bad (a photo) → reasoning: maximum");
+  await expect(page.getByTestId("check-effort")).toHaveText("Sheet quality: bad (a photo) → reasoning: xhigh (near-max)");
   await snap(page, "effort-kachestvo-en");
 });
 
