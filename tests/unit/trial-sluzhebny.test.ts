@@ -39,6 +39,8 @@ describe("кнопка «Служебный режим»: когда видна"
     const page = readFileSync("components/trial/TrialResult.tsx", "utf8");
     expect(page).not.toMatch(/TRIAL_OWN_KEY/);
     expect(page).toContain("sluzhebnyVisible(job.reader, o)");
+    expect(page).toContain("const hold = sluzhebnyVisible(job.reader, o)");     // кнопка на экране → автоперехода в тур нет; выкл → hold=false → переход как был
+    expect(page).toContain("if (ask || hold) return;");
     const status = readFileSync("components/trial/TrialStatus.tsx", "utf8");     // страница «тура не вышло» у задания Этажей — кнопка и там
     expect(status).toContain("sluzhebnyVisible(job.reader, owner)");
     expect(status).not.toMatch(/TRIAL_OWN_KEY/);

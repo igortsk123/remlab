@@ -67,11 +67,13 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
   const plateNow = !!k && /^[A-Za-z0-9_-]{22}$/.test(k) && job.ask !== null && job.ask.answered !== "sent" && !!sum && !sum.scaleOk;
   if (plateNow && !plated) setPlated(true);
   const ask = asked || canAsk || plated;
+  // «Служебный режим» включён и кнопка на экране (директор router 30.11, ответ на ❓ про окно 2,5 с) — сам в тур не уводим: кнопка видна и нажимается, переход руками
+  const hold = sluzhebnyVisible(job.reader, o);
   useEffect(() => {
-    if (ask) return;
+    if (ask || hold) return;
     const go = setTimeout(() => window.location.replace(href), OPEN_TOUR_DELAY_MS);
     return () => clearTimeout(go);
-  }, [href, ask]);
+  }, [href, ask, hold]);
 
   const worked = workSec ?? job.elapsedSec;
   const note = [t.done.readyIn(clock(worked)), sum?.rooms ? t.done.rooms(sum.rooms) : null].filter(Boolean).join(" · ");
@@ -80,9 +82,9 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
       {!ask && sum && !sum.scaleOk ? <p className={s.warn}><b>{t.done.scaleTitle}</b> {t.done.scaleText}</p> : null}
       {!ask && sum?.scaleArea ? <p className={s.note} data-testid="trial-scale-area">{t.done.scaleArea}</p> : null}
       {plated && k ? <AreasPlate id={id} k={k} lang={lang} job={job} onSent={refresh} />
-        : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : <div className={l.ready} role="status"><b>{ownerCheck ? "Открываю страницу проверки…" : t.done.opening}</b></div>}
+        : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : hold ? null : <div className={l.ready} role="status"><b>{ownerCheck ? "Открываю страницу проверки…" : t.done.opening}</b></div>}
       <a className={`${l.btn} ${l.btnPrimary}`} href={href} data-testid="trial-open-tour">{ownerCheck ? "Страница проверки" : t.done.open}</a>
-      {sluzhebnyVisible(job.reader, o) ? <a className={s.staffLink} href={sluzhebnyHref(id, k)} data-testid="trial-staff">{t.done.staff}</a> : null}
+      {hold ? <a className={s.staffLink} href={sluzhebnyHref(id, k)} data-testid="trial-staff">{t.done.staff}</a> : null}
     </WaitCard>
   );
 }

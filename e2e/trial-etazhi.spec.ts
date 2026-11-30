@@ -148,12 +148,8 @@ test("ход: в очереди → читается → проверяется 
 });
 
 // «Служебный режим» (владелец 30.11, TG 2363, `lib/trial/sluzhebny.ts`): на итоговой странице без ключа владельца — кнопка; нажатие → ручка → страница проверки
-// с серверным ключом (в адресе страницы итога и в её коде ключа нет). Автопереход в тур (2,5 с) в тесте гасим — иначе кнопку не успеть нажать.
+// с серверным ключом (в адресе страницы итога и в её коде ключа нет). Пока кнопка включена, автоперехода в тур через 2,5 с нет (директор router 30.11).
 test("служебный режим: на итоге без ключа — кнопка; нажатие открывает страницу проверки; у владельца со ссылкой кнопки нет", async ({ page, request }) => {
-  await page.addInitScript(() => {
-    const st = window.setTimeout.bind(window);
-    (window as unknown as { setTimeout: unknown }).setTimeout = (f: TimerHandler, ms?: number, ...a: unknown[]) => st(f, ms === 2500 ? 3_600_000 : ms, ...a);
-  });
   const { id, k } = await upload(page, false);
   expect(page.url()).not.toContain(OWN);
   const lease = await claim(request, id);
@@ -164,6 +160,9 @@ test("служебный режим: на итоге без ключа — кн�
   await expect(btn).toHaveText("Служебный режим");
   expect(await page.content()).not.toContain(OWN);                   // ключа в коде страницы нет
   await expect(page.getByRole("heading", { name: "Не получилось собрать тур" })).toBeVisible();   // стенд кладёт итог без тура — страница «тура не вышло»: кнопка и тут (страница итога с туром — та же ссылка из `TrialResult`)
+  await page.waitForTimeout(3_500);                                   // дольше 2,5 с: сам в тур не ушёл, кнопка на месте
+  await expect(btn).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/try/${id}`);
   await snap(page, "b-sluzhebny-knopka");
   const box = (await btn.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(44);                     // палец
