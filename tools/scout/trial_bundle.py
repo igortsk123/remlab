@@ -880,7 +880,7 @@ def core_geometry(panel: dict, room: dict, cfg: dict) -> dict:
     if amb:
         raise TR.Refusal('opening_ambiguous', '; '.join(f"{o['kind']} {o['widthCm']:.0f} см в {o['_d']:.0f} см от стены" for o in amb))
     fr = TR.ortho_frame(room['contour'], cfg)
-    ops = [TR._place_opening(fr['poly'], o, fr['T'], cfg) for o in ours]
+    ops = TR.place_openings(fr, ours, cfg)
     rects = [g.bounds for g in largest_free_rectangles(fr['poly'], min_side_cm=cfg['core_min_side_cm'], limit=24)]
     if not rects:
         raise TR.Refusal('no_core')
@@ -926,8 +926,8 @@ def _core_of(panel: dict, room: dict, geo: dict, cfg: dict):
         fr = TR.ortho_frame(room['contour'], cfg)
         # коробка, собранная до T-20261112-51/2, считала проёмы без факта дуги (портал 90 на месте широкой внутренней «двери») — ядро
         # сверяем и по нынешним проёмам, и по прежнему правилу; совпало по прежнему — пристройки строятся по нему (коробка та же)
-        ops_now = [TR._place_opening(fr['poly'], o, fr['T'], cfg) for o in ours]
-        ops_old = [TR._place_opening(fr['poly'], o, fr['T'], cfg, legacy=True) for o in ours]
+        ops_now = TR.place_openings(fr, ours, cfg)
+        ops_old = TR.place_openings(fr, ours, cfg, legacy=True)
     except TR.Refusal:
         return None
     for ops in (ops_now, ops_old) if ops_old != ops_now else (ops_now,):
