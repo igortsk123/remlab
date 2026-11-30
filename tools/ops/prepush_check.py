@@ -8,6 +8,8 @@
     bash tools/ops/prepush-check.sh --files a b c      # подставной список файлов
     bash tools/ops/prepush-check.sh --dry              # только показать, что запустил бы
     bash tools/ops/prepush-check.sh --budget 120       # потолок времени, с (по умолчанию 120)
+    bash tools/ops/prepush-check.sh --jobs 4           # потоков (по умолчанию 4)
+    bash tools/ops/prepush-check.sh --no-memory        # не пропускать «зелёное с прошлого раза» (то же PREPUSH_NO_MEMORY=1)
     git pre-push хук: `tools/ops/prepush-check.sh` читает stdin протокола (local_ref local_sha remote_ref remote_sha)
     python3 tools/ops/prepush_check.py --selftest
 
@@ -31,8 +33,16 @@ Fable 28.11): при любой правке, в порядке `ALWAYS`;
 37 мин, 19.11). Поэтому команды идут с `docker` из подмены в начале PATH: `docker exec …` → «No such container: remlab-devdb», код 1,
 как в CI; обращения пишутся в журнал, и проверка, которая ПРОГЛОТИЛА такую ошибку (код 0), печатает ⚠ — это находка, а не стоп.
 Отключить для разбора: `--with-db` или PREPUSH_WITH_DB=1 (в хуке перед пушем не использовать).
+ПАРАЛЛЕЛЬ, ПОРЯДОК, ПАМЯТЬ (T-20261130-r1-ci-bystree, аудит 122 § 3: «не успел» было 25 из 36 — проверки шли по одной в 120 с):
+  • проверки идут в 4 потока под общим потолком; ALWAYS — первыми, не успевшая ALWAYS — по-прежнему FAIL;
+  • порядок — от быстрых: длительности прошлых зелёных прогонов лежат в файле состояния (~/.cache/remlab-prepush/state.json, env PREPUSH_STATE), неизвестные — как 20 с;
+  • память «зелёное»: проверка пропускается («ok  память»), если с её последнего зелёного прогона не изменились команда, env job, python, origin/main и
+    содержимое её файлов и изменённых файлов, из-за которых она выбрана (отпечаток sha256). Упавшие и не успевшие не запоминаются; ALWAYS не пропускаются никогда.
 Код выхода: 1 — какая-то проверка упала (пуш остановить); 0 — все прошли или не успели в потолок (это не стоп, их проверит CI)."""
+import concurrent.futures
+import hashlib
 import io
+import json
 import os
 import re
 import shlex
@@ -40,6 +50,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -271,6 +282,24 @@ def select(units: list, changed: list, root: str) -> list:
     return always + direct + indirect
 
 
+def split_pytest(sel: list, parts: int = 4, min_files: int = 5) -> list:
+    """Один pytest-шаг с многими файлами (правка общего модуля тянет десятки тестов: 27 файлов tests/floorplan — одна команда на 5+ минут) делим на `parts` команд
+    по кругу, чтобы потоки работали вместе. Шаг «файл::тест» (nodeid) и короткие не трогаем. Набор тестовых файлов в сумме тот же."""
+    out = []
+    for u in sel:
+        pt = u.get('pytest')
+        if not pt or pt.get('nodeid') or len(pt['tests']) < min_files or parts < 2:
+            out.append(u)
+            continue
+        chunks = [pt['tests'][k::parts] for k in range(parts)]
+        for ch in chunks:
+            if not ch:
+                continue
+            cmd = 'python -m pytest ' + ' '.join(shlex.quote(t) for t in ch) + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
+            out.append(dict(u, cmd=cmd, paths=ch, tests=ch, pytest=dict(pt, tests=ch)))
+    return out
+
+
 def _python() -> str:
     v = os.path.expanduser('~/venvs/scout/bin/python')
     return v if os.path.exists(v) else sys.executable
@@ -311,18 +340,106 @@ def nodb_bin(runner_temp: str) -> str:
     return d
 
 
+DEFAULT_DUR = 20.0     # длительность проверки, которой в состоянии ещё нет (для порядка «от быстрых»), с
+STATE_V = 1
+
+
+def default_state_path() -> str:
+    return os.environ.get('PREPUSH_STATE') or os.path.expanduser('~/.cache/remlab-prepush/state.json')
+
+
+def load_state(path: str | None) -> dict:
+    """Состояние прошлых зелёных прогонов: {'v':1,'units':{ключ: {'dur': с, 'fp': отпечаток}}}. Нет файла, битый JSON, чужой вид — пусто, не падаем."""
+    empty = {'v': STATE_V, 'units': {}}
+    if not path:
+        return empty
+    try:
+        with open(path, encoding='utf-8') as f:
+            d = json.load(f)
+        if isinstance(d, dict) and isinstance(d.get('units'), dict):
+            return {'v': STATE_V, 'units': {k: v for k, v in d['units'].items() if isinstance(v, dict)}}
+    except (OSError, ValueError):
+        pass
+    return empty
+
+
+def save_state(path: str | None, updates: dict) -> None:
+    """Дописать записи в файл состояния: перечитать (другой prepush мог записать), слить, заменить файлом-переименованием. Сбой записи — молча (память не обязательна)."""
+    if not path or not updates:
+        return
+    try:
+        st = load_state(path)
+        st['units'].update(updates)
+        if len(st['units']) > 3000:      # не растёт без предела: оставляем недавние
+            keep = sorted(st['units'].items(), key=lambda kv: kv[1].get('t', 0))[-2000:]
+            st['units'] = dict(keep)
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(st, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def unit_key(u: dict) -> str:
+    return hashlib.sha1(u['cmd'].encode('utf-8')).hexdigest()
+
+
+def fingerprint(u: dict, root: str, py: str, salt: str = '') -> str:
+    """Отпечаток проверки для памяти «зелёное»: команда, env job, python, соль (origin/main) и СОДЕРЖИМОЕ каждого файла проверки (u['paths'])
+    и каждого изменённого файла, из-за которого она выбрана (u['why']). Изменился хоть один — отпечаток другой, проверка запустится."""
+    h = hashlib.sha256()
+    h.update(repr((u['cmd'], sorted((u.get('env') or {}).items()), py, salt)).encode('utf-8'))
+    for p in sorted(set(u.get('paths') or []) | set(u.get('why') or [])):
+        fp = os.path.join(root, p)
+        try:
+            with open(fp, 'rb') as f:
+                body = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            body = 'нет файла'
+        h.update(f'\0{p}\0{body}'.encode('utf-8'))
+    return h.hexdigest()
+
+
+def order_units(sel: list, units_state: dict, default: float = DEFAULT_DUR) -> list:
+    """ALWAYS — первыми и в своём порядке; остальные — по длительности прошлого зелёного прогона по возрастанию (неизвестные — `default` с); порядок равных — как был."""
+    def est(u):
+        rec = units_state.get(unit_key(u))
+        return float(rec['dur']) if rec and isinstance(rec.get('dur'), (int, float)) else default
+    always = [u for u in sel if u.get('always')]
+    rest = [u for u in sel if not u.get('always')]
+    return always + sorted(rest, key=est)
+
+
+def git_salt(root: str) -> str:
+    try:
+        r = subprocess.run(['git', '-C', root, 'rev-parse', 'origin/main'], capture_output=True, text=True, timeout=10)
+        return r.stdout.strip() if r.returncode == 0 else ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
 def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | None = None, out=sys.stdout,
-              nodb: bool = True) -> int:
+              nodb: bool = True, jobs: int = 4, state_path: str | None = None, memory: bool = False, salt: str = '') -> int:
+    """Запуск выбранных проверок в `jobs` потоков под общим потолком `budget`.
+    state_path — файл состояния: по нему проверки идут от быстрых (длительность прошлых зелёных прогонов) и пишется результат; без него порядок как в `sel`.
+    memory — пропускать проверку, у которой отпечаток (команда, файлы, соль) тот же, что в последнем её зелёном прогоне; ALWAYS не пропускаются никогда."""
     py = py or _python()
-    t0, fails, late, swallowed, notrun = time.time(), [], [], [], []
+    t0 = time.time()
+    fails, late, swallowed, notrun, skipped = [], [], [], [], []
     shim = nodb_bin(runner_temp) if nodb else ''
-    hits_log = os.path.join(runner_temp, 'nodb-hits.log')
+    lock = threading.Lock()
+    state = load_state(state_path) if state_path else None
+    if state is not None:
+        sel = order_units(sel, state['units'])
+    updates = {}
     have_pytest = None
+    todo = []
     for i, u in enumerate(sel):
-        left = budget - (time.time() - t0)
-        if left <= 1:
-            late = sel[i:]
-            break
+        if budget - (time.time() - t0) <= 1:
+            late.append(u)
+            continue
         if u.get('pytest'):      # нет pytest в этом python — проверка не запустилась: СТОП (код 1) с причиной, не тишина и не «0 находок» (урок дня 27.11, п. 8 приёмки)
             if have_pytest is None:
                 have_pytest = subprocess.run([py, '-c', 'import pytest'], capture_output=True).returncode == 0
@@ -330,10 +447,22 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
                 notrun.append(u)
                 print(f"FAIL НЕ ЗАПУЩЕНА: в {py} нет pytest — поставь (pip install pytest в venv scout): {u['cmd'].splitlines()[0][:110]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
                 continue
+        fp = fingerprint(u, root, py, salt) if state is not None else ''
+        if memory and state is not None and not u.get('always') and fp and state['units'].get(unit_key(u), {}).get('fp') == fp:
+            skipped.append(u)
+            print(f"ok   память  {u['cmd'].splitlines()[0][:110]} (без изменений с зелёного прогона)", file=out, flush=True)
+            continue
+        todo.append((i, u, fp))
+
+    def work(i, u, fp):
+        left = budget - (time.time() - t0)
+        if left <= 1:
+            return ('late', u)
         env = dict(strip_git_env(os.environ), **u['env'], CI='true', GITHUB_ACTIONS='true', RUNNER_TEMP=runner_temp)
         env.update(STEP_ENV.get(u['cmd'], {}))
         if not os.environ.get('REMLAB_TMP') and os.path.isdir(os.path.expanduser('~/remlab-scratch')):
             env['REMLAB_TMP'] = os.path.expanduser('~/remlab-scratch/tmp')   # CI=true иначе увело бы временное в /tmp (квота)
+        hits_log = os.path.join(runner_temp, f'nodb-hits-{i}.log')
         if nodb:
             env['PATH'] = shim + os.pathsep + env.get('PATH', '')
             env['PREPUSH_NODB'] = '1'
@@ -347,21 +476,37 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL)
             p.communicate()
-            late = sel[i:]
-            break
+            return ('late', u)
+        dur = time.time() - t
         ok = p.returncode == 0
-        print(f"{'ok  ' if ok else 'FAIL'} {time.time() - t:5.1f} с  {u['cmd'].splitlines()[0][:110]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
-        if not ok:
-            fails.append(u)
-            print('     ' + '\n     '.join((text or '').strip().splitlines()[-15:]), file=out)
-        elif nodb:
+        hits = []
+        if ok and nodb:
             try:
                 hits = [x for x in open(hits_log, encoding='utf-8', errors='replace').read().splitlines() if x.strip()]
             except OSError:
                 hits = []
-            if hits:     # прошла, но лезла в базу и проглотила ошибку: в CI тоже зелёная, а на живых данных поведение другое
-                swallowed.append((u, len(hits)))
-                print(f'     ⚠ ходила в живую базу {len(hits)} раз и проглотила отказ: {hits[0][:90]}', file=out)
+        with lock:      # строки одной проверки — одним куском, без перемешивания с соседями
+            print(f"{'ok  ' if ok else 'FAIL'} {dur:5.1f} с  {u['cmd'].splitlines()[0][:110]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
+            if not ok:
+                print('     ' + '\n     '.join((text or '').strip().splitlines()[-15:]), file=out, flush=True)
+            elif hits:     # прошла, но лезла в базу и проглотила ошибку: в CI тоже зелёная, а на живых данных поведение другое
+                print(f'     ⚠ ходила в живую базу {len(hits)} раз и проглотила отказ: {hits[0][:90]}', file=out, flush=True)
+        return ('ok' if ok else 'fail', u, dur, fp, len(hits))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, int(jobs))) as ex:
+        results = list(ex.map(lambda a: work(*a), todo))
+    for r in results:
+        if r[0] == 'late':
+            late.append(r[1])
+        elif r[0] == 'fail':
+            fails.append(r[1])
+        else:
+            _, u, dur, fp, nh = r
+            if nh:
+                swallowed.append((u, nh))
+            updates[unit_key(u)] = {'dur': round(dur, 2), 'fp': fp, 't': int(time.time())}
+    if state is not None:
+        save_state(state_path, updates)
     for u in late:
         if u.get('always'):
             fails.append(u)
@@ -372,7 +517,8 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
     if swallowed:
         print(f'prepush: ⚠ {len(swallowed)} проверок ходили в живую базу и проглотили отказ (не стоп; подменить базу в тесте): ' +
               '; '.join(u['cmd'].splitlines()[0][:60] for u, _ in swallowed[:5]), file=out)
-    print(f'prepush: проверок {len(sel)}, упало {len(fails)}, не успел {len(late)}' + (f', НЕ ЗАПУЩЕНО {len(notrun)} (нет pytest)' if notrun else '') +
+    print(f'prepush: проверок {len(sel)}, упало {len(fails)}, не успел {len(late)}' + (f', из памяти {len(skipped)}' if skipped else '') +
+          (f', НЕ ЗАПУЩЕНО {len(notrun)} (нет pytest)' if notrun else '') +
           (' — ПУШ ОСТАНОВЛЕН, почини и повтори (обойти: git push --no-verify)' if fails or notrun else ''), file=out)
     return 1 if fails or notrun else 0
 
@@ -449,6 +595,8 @@ ci.yml, не руками), и гоняет их до пуша. Всегда и 
   --files a b c      подставной список файлов вместо git diff
   --dry              только показать, что запустил бы (проверка → за какой файл), ничего не запускать
   --budget N         потолок времени, секунд (по умолчанию 120); не успевшие проверки не стоп — их проверит CI
+  --jobs N           потоков (по умолчанию 4); проверки идут от быстрых по длительности прошлых зелёных прогонов (~/.cache/remlab-prepush/state.json, PREPUSH_STATE)
+  --no-memory        не пропускать проверки, зелёные с прошлого раза при тех же файлах (то же PREPUSH_NO_MEMORY=1); ALWAYS не пропускаются в любом случае
   --root ПАПКА       корень копии репозитория (по умолчанию — корень git текущей папки)
   --with-db          разрешить живую базу (только для разбора; в хуке перед пушем не использовать; то же PREPUSH_WITH_DB=1)
   --stdin-refs       читать протокол pre-push из stdin при ручном запуске
@@ -470,11 +618,13 @@ def main(argv: list) -> int:
         return _selftest()
     root = argv[argv.index('--root') + 1] if '--root' in argv else here_root()
     budget = float(argv[argv.index('--budget') + 1]) if '--budget' in argv else 120.0
+    jobs = int(argv[argv.index('--jobs') + 1]) if '--jobs' in argv else 4
+    memory = '--no-memory' not in argv and os.environ.get('PREPUSH_NO_MEMORY') != '1'
     changed = changed_files(root, argv, sys.stdin)
     if not changed:
         print('prepush: изменённых файлов нет — проверять нечего')
         return 0
-    sel = select(ci_units(os.path.join(root, '.github', 'workflows', 'ci.yml'), root), changed, root)
+    sel = split_pytest(select(ci_units(os.path.join(root, '.github', 'workflows', 'ci.yml'), root), changed, root), jobs * 2)
     print(f'prepush: файлов {len(changed)}, проверок CI по ним {len(sel)}')
     if '--dry' in argv:
         for u in sel:
@@ -485,7 +635,7 @@ def main(argv: list) -> int:
     nodb = '--with-db' not in argv and os.environ.get('PREPUSH_WITH_DB') != '1'
     print('prepush: без живой базы (docker подменён, как в CI)' if nodb else 'prepush: --with-db — ЖИВАЯ БАЗА ДОСТУПНА (не как в CI)')
     with remlab_tmp.tmpdir('prepush-') as rt:
-        return run_units(sel, root, budget, rt, nodb=nodb)
+        return run_units(sel, root, budget, rt, nodb=nodb, jobs=jobs, state_path=default_state_path(), memory=memory, salt=git_salt(root))
 
 
 def _selftest() -> int:
@@ -812,6 +962,88 @@ jobs:
     rc, o = run_guard(FROZEN_LISTS_DIR=fake_lists, FROZEN_LISTS_REQUIRED='1')
     m = re.search(r'СТРАЖ ЗАМОРОЗКИ ПРОШЛИ: (\d+)', o)
     check(rc == 0 and m is not None and int(m.group(1)) > 0, '(+) страж: списки есть и FROZEN_LISTS_REQUIRED=1 → «ПРОШЛИ: N», N > 0', (rc, o[-300:]))
+    # --- параллель, порядок «от быстрых», память «зелёное» (T-20261130-r1-ci-bystree, аудит 122 § 3) ---
+    mm = tempfile.mkdtemp(prefix='prepush-mem-')
+    os.environ['PREPUSH_STATE'] = os.path.join(mm, 'env-state.json')      # selftest не трогает настоящий ~/.cache/remlab-prepush
+    os.makedirs(os.path.join(mm, 'tools', 'scout'))
+
+    def wf(name, body):
+        with open(os.path.join(mm, 'tools', 'scout', name), 'w', encoding='utf-8') as fh:
+            fh.write(body)
+    wf('ok_a.py', 'print("a")\n')
+    wf('dep.json', '{}\n')
+    wf('bad.py', 'import sys\nprint("красная")\nsys.exit(3)\n')
+    for n in (1, 2, 3, 4):
+        wf(f'sl{n}.py', 'import time\ntime.sleep(1)\n')
+    mk = lambda n, why=None, always=False: dict({'job': 'x', 'cmd': f'python tools/scout/{n}.py', 'env': {}, 'paths': [f'tools/scout/{n}.py'], 'slow': False,
+                                                'why': why or [f'tools/scout/{n}.py']}, **({'always': True} if always else {}))
+    rt3 = tempfile.mkdtemp(prefix='prepush-rt3-')
+    st = os.path.join(mm, 'state.json')
+
+    def go(units, state_path=st, memory=True, budget=60, **kw):
+        b = io.StringIO()
+        c = run_units(units, mm, budget, rt3, py=sys.executable, out=b, state_path=state_path, memory=memory, **kw)
+        return c, b.getvalue()
+    ua = mk('ok_a', why=['tools/scout/dep.json'])
+    rc, o = go([ua])
+    check(rc == 0 and 'память' not in o and 'ok  ' in o, 'память: первый прогон — проверка запущена, в памяти ещё нет', (rc, o))
+    rc, o = go([ua])
+    check(rc == 0 and 'ok   память' in o and 'из памяти 1' in o,'(+) память: тот же unit без правок — пропуск «ok  память»', (rc, o))
+    rc, o = go([ua], memory=False)
+    check(rc == 0 and 'память' not in o, '--no-memory: зелёное с прошлого раза не пропускается', (rc, o))
+    wf('dep.json', '{"x": 1}\n')
+    rc, o = go([ua])
+    check(rc == 0 and 'память' not in o and 'ok  ' in o, '(−) память: изменился файл из why — проверка НЕ пропущена', (rc, o))
+    rc, o = go([ua])
+    check('ok   память' in o, 'память: после этого прогона новый отпечаток — снова пропуск', o)
+    wf('ok_a.py', 'print("a2")\n')
+    rc, o = go([ua])
+    check('память' not in o, '(−) память: изменился сам файл проверки (paths) — НЕ пропущена', o)
+    rc, o = go([ua], salt='другой-origin-main')
+    check('память' not in o, '(−) память: сдвинулся origin/main (соль) — НЕ пропущена', o)
+    ub = mk('bad')
+    for k in (1, 2):
+        rc, o = go([ub])
+        check(rc == 1 and 'FAIL' in o and 'красная' in o and 'память' not in o, f'(−) упавшая проверка не запоминается: прогон {k} — снова FAIL', (rc, o))
+    rc, o = go([mk('ok_a', why=['tools/scout/dep.json'], always=True)])
+    check(rc == 0 and 'память' not in o and 'ok  ' in o, '(−) ALWAYS не пропускается даже при зелёной памяти той же команды', (rc, o))
+    t = time.time()
+    rc, o = go([mk(f'sl{n}') for n in (1, 2, 3, 4)])
+    dt = time.time() - t
+    check(rc == 0 and dt < 3.0 and sum(1 for ln in o.splitlines() if ln.startswith('ok  ')) == 4 and 'упало 0' in o,
+          f'параллель: 4 проверки по ~1 с — {dt:.1f} с (< 3 с, подряд было бы ≥ 4), вывод цел', (rc, dt, o))
+    rc, o = go([mk('sl1'), mk('sl2')], jobs=1, memory=False)
+    check(rc == 0 and o.count('ok  ') == 2, '--jobs 1: по одной, результат тот же', (rc, o))
+    # порядок от быстрых
+    st2 = os.path.join(mm, 'state2.json')
+    fast, slowu, unknown, alw = mk('ok_a'), mk('sl1'), mk('bad'), mk('sl2', always=True)
+    save_state(st2, {unit_key(fast): {'dur': 0.1, 'fp': 'x'}, unit_key(slowu): {'dur': 50.0, 'fp': 'y'}, unit_key(alw): {'dur': 99.0, 'fp': 'z'}})
+    ordered = order_units([slowu, unknown, fast, alw], load_state(st2)['units'])
+    check([u['cmd'] for u in ordered] == [alw['cmd'], fast['cmd'], unknown['cmd'], slowu['cmd']],
+          'порядок: ALWAYS первым, потом известная быстрая, неизвестная (как 20 с), известная медленная', [u['cmd'] for u in ordered])
+    rc, o = go([slowu, fast], state_path=st2, memory=False, jobs=1)
+    check(rc == 0 and o.index('ok_a.py') < o.index('sl1.py'), 'порядок в запуске: известная быстрая идёт раньше известной медленной (--jobs 1)', o)
+    # повреждённое состояние
+    for body in ('не json{', '[1, 2]', '{"units": 5}', ''):
+        st3 = os.path.join(mm, 'state3.json')
+        with open(st3, 'w', encoding='utf-8') as fh:
+            fh.write(body)
+        rc, o = go([ua], state_path=st3)
+        check(rc == 0 and 'ok  ' in o and load_state(st3)['units'], f'повреждённое состояние ({body[:8]!r}) не роняет; файл пересоздан', (rc, o))
+    rc, o = go([ua], state_path=os.path.join(mm, 'нет', 'такой', 'папки', 'state.json'))
+    check(rc == 0 and 'ok  ' in o, 'состояние в несуществующей папке — создаётся, не падаем', (rc, o))
+    rc, o = go([ua], state_path=None, memory=True)
+    check(rc == 0 and 'память' not in o, 'без файла состояния памяти нет (как раньше)', (rc, o))
+    # длинный pytest-шаг делится на части для потоков; набор файлов тот же; «файл::тест» и короткие шаги не трогаем
+    big = {'job': 'x', 'cmd': 'python -m pytest a.py b.py c.py d.py e.py f.py g.py -q', 'env': {}, 'paths': [], 'slow': False, 'why': ['w'],
+           'pytest': {'tests': ['a.py', 'b.py', 'c.py', 'd.py', 'e.py', 'f.py', 'g.py'], 'opts': ['-q'], 'nodeid': False}}
+    sp = split_pytest([big], 4)
+    got_files = sorted(t for u in sp for t in u['pytest']['tests'])
+    check(len(sp) == 4 and got_files == big['pytest']['tests'] and all(u['cmd'].endswith(' -q') and u['why'] == ['w'] for u in sp)
+          and all(set(u['pytest']['tests']) == set(u['paths']) for u in sp), 'split_pytest: 7 файлов → 4 команды, объединение то же, опции и why целы', [u['cmd'] for u in sp])
+    short = dict(big, pytest=dict(big['pytest'], tests=['a.py', 'b.py']))
+    nid = dict(big, pytest=dict(big['pytest'], nodeid=True))
+    check(split_pytest([short, nid], 4) == [short, nid], '(−) split_pytest: короткий шаг и «файл::тест» не делятся')
     print(f'prepush_check selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 
