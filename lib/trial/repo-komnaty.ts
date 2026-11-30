@@ -4,18 +4,27 @@
 
 import { sql } from "drizzle-orm";
 import { KOMNATY_POLYA, type TrialKomnatyDoc, type TrialKomnatyGoIn, type TrialKomnatyPravka } from "@/contracts/trial";
+import { trialKomnatyShow } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
+import { AUTO_GO_REQUEST, chooseByHuman, komnatyAutoGo } from "@/lib/trial/komnaty-auto";
 import { fence, spentSet } from "@/lib/trial/repo-worker";
 import { saveZadaniya, splitDoc } from "@/lib/trial/repo-zadaniya";
 import { jsonOf, rows } from "@/lib/trial/sql";
 
 export type KomnatyAck = { ok: true } | { ok: false; status: number; error: string };
 
-/** Таблица от воркера: задание ждёт «Далее». 409 — аренда потеряна. */
-export async function acceptWorkerKomnaty(f: { id: string; attempt: number; leaseToken: string; spentUsd?: number }, whole: TrialKomnatyDoc): Promise<KomnatyAck> {
+/** Таблица от воркера: задание ждёт «Далее» человека. 409 — аренда потеряна.
+ *  Таблицу человеку НЕ показываем (владелец 30.11, TG 2333, `komnaty-auto.ts`): сразу `go` без правок — как `goKomnaty`, только от системы; показ и «Далее» совпадают
+ *  по времени (пауза таймера нулевая), воркер берёт задание заново и строит план с прочитанными значениями. Показываем, как раньше, когда включён `TRIAL_KOMNATY_SHOW=1`
+ *  или квартиру выбирает человек (`chooseByHuman`). */
+export async function acceptWorkerKomnaty(f: { id: string; attempt: number; leaseToken: string; spentUsd?: number }, whole: TrialKomnatyDoc, show = trialKomnatyShow()): Promise<KomnatyAck> {
   const { doc, zad } = splitDoc(whole);                          // задание Gemini — владельцу отдельно, в публичный документ не попадает
+  const auto = komnatyAutoGo(doc, show);
+  const state = auto
+    ? sql`komnaty_state = 'go', komnaty_pravki = ${JSON.stringify({ request_id: AUTO_GO_REQUEST, pravki: [] })}::jsonb, komnaty_go_at = coalesce(komnaty_go_at, now()), next_run_at = now(),`
+    : sql`komnaty_state = 'wait', komnaty_pravki = null,`;
   const r = await rows<{ id: string }>(sql`update trial_jobs set status = 'queued', attempt = greatest(0, attempt - 1), lease_token = null,
-      lease_until = null, komnaty = ${JSON.stringify(doc)}::jsonb, komnaty_state = 'wait', komnaty_pravki = null, komnaty_at = now(),
+      lease_until = null, komnaty = ${JSON.stringify(doc)}::jsonb, ${state} komnaty_at = now(),
       komnaty_shown_at = coalesce(komnaty_shown_at, now()), ${spentSet(f.spentUsd)} where ${fence(f)} returning id`);
   if (!r.length) return { ok: false, status: 409, error: "lease_lost" };
   await saveZadaniya(f.id, zad);
@@ -59,7 +68,7 @@ export function fitDocOf(doc: TrialKomnatyDoc | null, kvartira: number | undefin
 /** Ни одна квартира не совпала с общей (`doc.vyborNuzhen`, директор 29.11): «Далее» без выбора квартиры не принимается — сборка не строит квартиру
  *  наугад. Переключателя нет — выбор не нужен. */
 export function needKvartira(doc: TrialKomnatyDoc | null, kvartira: number | undefined): boolean {
-  return kvartira === undefined && !!doc?.vyborNuzhen && (doc.kvartiry?.length ?? 0) >= 2;
+  return kvartira === undefined && chooseByHuman(doc);
 }
 
 export type KomnatyGo ={ ok: true; repeated: boolean } | { ok: false; status: number; error: string };

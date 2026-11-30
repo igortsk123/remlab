@@ -7,8 +7,7 @@ import type { TrialErrorCode, TrialJobView, TrialStage } from "@/contracts/trial
 import { ruPlural, type TrialLang } from "@/lib/trial/i18n";
 import { TRIAL_UPLOAD_LIMITS } from "@/lib/trial/upload-limits";
 
-/** `hold` — ход человека (таблица комнат): не крутится и время не идёт. */
-export type StepState = "done" | "run" | "hold" | "next";
+export type StepState = "done" | "run" | "next";
 export type Step = { key: string; title: string; state: StepState; atSec: number | null; sub?: string };
 /** Задание как видит страница: у вида С1 есть таблица комнат (`komnaty`); у вида без неё поле просто нет. */
 export type JobLike = TrialJobView & { komnaty?: { state: "wait" | "go"; shownAt?: string | null; goAt?: string | null } | null };
@@ -26,19 +25,19 @@ const STEPS: { key: string; title: Record<TrialLang, string>; last: number }[] =
 
 // ── Путь Этажей (`reader: etazhi`, T-try-etazhi-1; таблица комнат — С1) ──────────────────────────────────────────────────
 // ОДИН список шагов: страница /try/<id>, образец на лендинге (`LandingWaiting`) и тур (`flat215-demo`) берут тексты отсюда.
-// Воркер идёт в ДВА захода: до таблицы (`raster → labels`, фаза komnaty) и после «Далее» человека (`raster → labels → walls → export → done`,
-// фаза build; в `stages` стадии поэтому встречаются дважды). После «Далее»: `labels` — агент строит план, `walls` — ответ проверяют
-// (сторож, наложение), `export` — собирается 3D (мебели нет). Улучшения листа в стадиях нет — шага «Лист улучшается» пока нет.
-export type EtazhiKey = "received" | "read" | "table" | "build" | "check" | "ready";
+// Воркер идёт в ДВА захода: до таблицы (`raster → labels`, фаза komnaty) и после «Далее» (`raster → labels → walls → export → done`,
+// фаза build; в `stages` стадии поэтому встречаются дважды). «Далее» нажимает сама система (`komnaty-auto.ts`, владелец 30.11 TG 2333) — таблицу
+// человек не видит; при `TRIAL_KOMNATY_SHOW=1` таблица возвращается, и в списке на её время ничего не крутится (пункта «таблица» нет).
+// После «Далее»: `labels` — агент строит план, `walls` — 3D-план сверяют с фото (сторож, наложение), `export` — собирается 3D (мебели нет).
+// Пять пунктов — слова владельца (30.11, TG 2331).
+export type EtazhiKey = "received" | "read" | "build" | "check" | "ready";
 export const ETAZHI_TITLES: Record<EtazhiKey, Record<TrialLang, string>> = {
-  received: { en: "Plan received", ru: "План получен" },
-  read: { en: "Reading the sheet", ru: "Лист читается" },
-  table: { en: "Room sizes: your turn", ru: "Таблица размеров — ваша очередь" },
+  received: { en: "Plan photo received", ru: "Фото плана получено" },
+  read: { en: "Reading the plan", ru: "План читается" },
   build: { en: "Building the 3D plan", ru: "3D-план строится" },
-  check: { en: "Checking the result", ru: "Ответ проверяется" },
+  check: { en: "Checking the 3D plan against the photo", ru: "3D-план сверяется с фото" },
   ready: { en: "Ready", ru: "Готово" },
 };
-const TABLE_HOLD: Record<TrialLang, string> = { en: "timer paused", ru: "время не идёт" };
 export const etazhiTitle = (key: EtazhiKey, lang: TrialLang): string => ETAZHI_TITLES[key][lang];
 /** Тексты шагов после «Подтвердить» на СТРАНИЦЕ ТУРА (`tour-page.ts:injectTour` → `window.__TOUR_STEPS`): те же, что в списке шагов задания.
  *  Ход мебели «Расставляем мебель: N из M комнат» — только на странице тура (`index.html`), здесь его нет. */
@@ -133,14 +132,13 @@ function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null): St
   // «только реально бывшие»: у идущего задания будущие шаги показаны серыми, у готового — только те, что были
   const seenCheck = tWalls !== null;
   const si = Math.max(0, stageIdx(job.stage));
-  // таблица и «3D строится» — пока таблица возможна (первый заход) или была; чтение дошло до проверки без неё — их в списке нет
-  const keys: EtazhiKey[] = ["received", "read", ...(tableFlow || (!done && si < 3) ? (["table", "build"] as const) : []), ...(seenCheck || !done ? (["check"] as const) : []), "ready"];
-  const now: EtazhiKey = done ? "ready" : km === "wait" ? "table" : si >= 5 ? "ready" : si >= 3 ? "check" : phase2 ? "build" : "read";
+  // пять пунктов; «сверяется» у готового задания — только если проверка была. Пока человек правит таблицу (режим показа), система стоит: чтение готово, строится — впереди
+  const keys: EtazhiKey[] = ["received", "read", "build", ...(seenCheck || !done ? (["check"] as const) : []), "ready"];
+  const now: EtazhiKey = done ? "ready" : km === "wait" ? "build" : si >= 5 ? "ready" : si >= 3 ? "check" : phase2 ? "build" : "read";
   const cur = done ? keys.length : keys.indexOf(now);
   const endOf: Record<EtazhiKey, number | null> = {
     received: 0,
     read: tableFlow && pause ? pause.from : first(tWalls, tExport, tDone),
-    table: null,
     build: first(tWalls, tExport, tDone),
     check: first(tExport, tDone),
     ready: tDone,
@@ -152,9 +150,8 @@ function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null): St
       const e = endOf[key];
       return { key, title, state: "done" as const, atSec: e === null ? null : Math.floor(workAt(pause, e)) };   // вниз, как таймер (`elapsedSec` сервера — тоже вниз): последний шаг = таймер
     }
-    if (i === cur && key === "table" && !final) return { key, title, state: "hold" as const, atSec: null, sub: TABLE_HOLD[lang] };
-    // в очереди (первый заход) не крутится; «Далее» нажато, воркер ещё не взял — система уже в работе: строит
-    const spin = i === cur && !final && (job.status !== "queued" || km === "go");
+    // в очереди (первый заход) не крутится; таблица у человека — стоим; «Далее» нажато, воркер ещё не взял — система уже в работе: строит
+    const spin = i === cur && !final && km !== "wait" && (job.status !== "queued" || km === "go");
     return { key, title, state: (spin ? "run" : "next") as StepState, atSec: null };
   });
 }

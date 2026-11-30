@@ -136,7 +136,7 @@ describe("страница: список шагов после «Подтвер�
     const w = world({ st: "done", m: { st: "done" }, mk: { rid: "r", total: 7, fin: 101 } });
     expect(lines(w.api.tcfBarHtml(""))).toEqual(["build:done:3D-план строится", "furnish:done:Расставляем мебель: 7 из 7 комнат", "ready:done:Готово 1:41"]);
   });
-  it("«Ответ проверяется» на странице тура не показывается: стадий проверки страница не видит", () => {
+  it("«3D-план сверяется с фото» на странице тура не показывается: стадий проверки страница не видит", () => {
     const w = world({ st: "done", m: { st: "done" }, mk: { rid: "r", total: 3, build: 5, furn: 9, fin: 10 } });
     expect(lines(w.api.tcfBarHtml("")).map((l) => l.split(":")[0])).toEqual(["build", "furnish", "ready"]);
   });

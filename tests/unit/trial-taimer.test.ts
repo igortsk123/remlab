@@ -5,8 +5,8 @@ import { landingText } from "@/components/trial/landing-text";
 import { textOf } from "@/lib/trial/i18n";
 
 // T-try-taimer-shagi (владелец 29.11, TG 2361): таймер /try считает только время работы системы (загрузка → таблица, «Далее» → итог);
-// пока таблица у человека — пауза. Шаги — по делу: лист читается → таблица (ход человека) → 3D-план строится → ответ проверяется → готово,
-// только реально бывшие. Данные — настоящее задание 43a40flN… (стадии воркера идут ДВАЖДЫ: до таблицы и после «Далее»).
+// пока таблица у человека — пауза. Шаги — слова владельца (30.11, TG 2331): фото плана получено → план читается → 3D-план строится → 3D-план
+// сверяется с фото → готово; пункта «таблица» нет (система сама жмёт «Далее», TG 2333), «сверяется» у готового — только если проверка была. Данные — настоящее задание 43a40flN… (стадии воркера идут ДВАЖДЫ: до таблицы и после «Далее»).
 const T0 = "2026-11-29T18:47:04.218Z";
 const at = (sec: number) => new Date(Date.parse(T0) + sec * 1000).toISOString();
 const base = (over: Partial<JobLike> = {}): JobLike => ({
@@ -145,55 +145,70 @@ describe("шаги: по делу системы, только реально б
   const titles = (j: JobLike, lang: "ru" | "en" = "ru") => stepsOf(j, lang).map((s) => s.title);
   const st = (j: JobLike) => stepsOf(j, "en").map((s) => `${s.key}:${s.state}`);
 
-  it("полный путь: получен → читается → таблица → 3D строится → проверяется → готово (RU и EN)", () => {
-    expect(titles(done())).toEqual(["План получен", "Лист читается", "Таблица размеров — ваша очередь", "3D-план строится", "Ответ проверяется", "Готово"]);
-    expect(titles(done(), "en")).toEqual(["Plan received", "Reading the sheet", "Room sizes: your turn", "Building the 3D plan", "Checking the result", "Ready"]);
+  it("полный путь: ровно 5 пунктов словами владельца, RU и EN", () => {
+    expect(titles(done())).toEqual(["Фото плана получено", "План читается", "3D-план строится", "3D-план сверяется с фото", "Готово"]);
+    expect(titles(done(), "en")).toEqual(["Plan photo received", "Reading the plan", "Building the 3D plan", "Checking the 3D plan against the photo", "Ready"]);
     expect(stepsOf(done(), "en").every((s) => s.state === "done")).toBe(true);
   });
 
-  it("читается лист: первый заход крутится, остальное впереди", () => {
-    expect(st(base({ stage: "labels", stages: PHASE1 }))).toEqual(["received:done", "read:run", "table:next", "build:next", "check:next", "ready:next"]);
+  it("пункта про таблицу («ваша очередь» / «your turn») нет ни в одном состоянии задания, ключа table нет", () => {
+    const all = [done(), wait(), base(), base({ stage: "labels", stages: PHASE1 }), base({ stage: "walls", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2, WALLS[0]!] })];
+    for (const j of all) for (const lang of ["ru", "en"] as const) for (const s of stepsOf(j, lang)) {
+      expect(s.key).not.toBe("table");
+      expect(s.title).not.toMatch(/очередь|your turn|Таблица|Room sizes|Лист читается|Ответ проверяется|Reading the sheet|Checking the result|Plan received|План получен/);
+      expect(s.sub ?? "").not.toMatch(/время не идёт|timer paused/);
+    }
+    expect("table" in ETAZHI_TITLES).toBe(false);
   });
 
-  it("ждёт таблицу: шаг человека горит, без времени и с подписью «время не идёт»; чтение готово со временем показа", () => {
+  it("читается лист: первый заход крутится, остальное впереди", () => {
+    expect(st(base({ stage: "labels", stages: PHASE1 }))).toEqual(["received:done", "read:run", "build:next", "check:next", "ready:next"]);
+  });
+
+  it("ждёт таблицу (показ включён): ничего не крутится, чтение готово со временем показа, «строится» впереди", () => {
     const s = stepsOf(wait(), "ru", 11);
-    expect(s.map((x) => x.state)).toEqual(["done", "done", "hold", "next", "next", "next"]);
-    expect(s[1]!.atSec).toBe(11);                      // лист прочитан к 11-й секунде
-    expect(s[2]).toMatchObject({ atSec: null, sub: "время не идёт" });
-    expect(stepsOf(wait(), "en")[2]!.sub).toBe("timer paused");
+    expect(s.map((x) => x.state)).toEqual(["done", "done", "next", "next", "next"]);
+    expect(s[1]!.atSec).toBe(11);                      // план прочитан к 11-й секунде
+    expect(s.every((x) => x.sub === undefined)).toBe(true);
+  });
+
+  it("система сама нажала «Далее» (показ = «Далее», пауза 0): план читается → сразу «строится», время без паузы", () => {
+    const j = base({ stage: "labels", status: "queued", komnaty: { state: "go", shownAt: at(11), goAt: at(11) }, stages: PHASE1 });
+    expect(pauseOf(j)).toEqual({ from: 11, to: 11 });
+    expect(workSec(j, 40)).toBe(40);                   // пауза нулевая: часы идут с загрузки
+    expect(st(j)).toEqual(["received:done", "read:done", "build:run", "check:next", "ready:next"]);
   });
 
   it("после «Далее»: строится 3D-план → проверяется → готово; времена шагов — по часам системы, без паузы", () => {
     const building = base({ stage: "labels", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2] });
-    expect(st(building)).toEqual(["received:done", "read:done", "table:done", "build:run", "check:next", "ready:next"]);
+    expect(st(building)).toEqual(["received:done", "read:done", "build:run", "check:next", "ready:next"]);
     const s = stepsOf(done(), "ru", 11);
-    expect(s.map((x) => x.atSec)).toEqual([0, 11, null, 95, 104, 109]);   // 299,4 / 307,9 / 313,6 с минус пауза 203,7 с (с 11-й по 214,7-ю), вниз; последний = таймер 109
-    expect(s.find((x) => x.key === "table")!.atSec).toBeNull();                         // у шага человека времени нет
+    expect(s.map((x) => x.atSec)).toEqual([0, 11, 95, 104, 109]);   // 299,4 / 307,9 / 313,6 с минус пауза 203,7 с (с 11-й по 214,7-ю), вниз; последний = таймер 109
   });
 
   it("«Далее» нажато, воркер ещё не взял: 3D-план уже «строится» (ход системы), хоть задание и в очереди", () => {
     const go = base({ stage: "labels", status: "queued", komnaty: { state: "go" }, stages: PHASE1 });
-    expect(st(go)).toEqual(["received:done", "read:done", "table:done", "build:run", "check:next", "ready:next"]);
+    expect(st(go)).toEqual(["received:done", "read:done", "build:run", "check:next", "ready:next"]);
   });
 
   it("идёт проверка и сборка: проверяется — крутится, потом «Готово» крутится на сборке 3D", () => {
     const checking = base({ stage: "walls", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2, WALLS[0]!] });
-    expect(st(checking)).toEqual(["received:done", "read:done", "table:done", "build:done", "check:run", "ready:next"]);
+    expect(st(checking)).toEqual(["received:done", "read:done", "build:done", "check:run", "ready:next"]);
     const exporting = base({ stage: "export", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2, WALLS[0]!, WALLS[1]!] });
-    expect(st(exporting)).toEqual(["received:done", "read:done", "table:done", "build:done", "check:done", "ready:run"]);
+    expect(st(exporting)).toEqual(["received:done", "read:done", "build:done", "check:done", "ready:run"]);
   });
 
-  it("проверки не было (нет стадии walls) — шага «Ответ проверяется» у готового задания нет; таблицы не было — и её шагов нет", () => {
+  it("проверки не было (нет стадии walls) — шага «3D-план сверяется с фото» у готового задания нет; без таблицы — те же пять пунктов", () => {
     const noCheck = base({ status: "done", stage: "done", finishedAt: at(60), elapsedSec: 60, komnaty: { state: "go" },
       stages: [...PHASE1, ...PHASE2, { stage: "export", at: at(50) }, { stage: "done", at: at(60) }] });
-    expect(titles(noCheck, "en")).toEqual(["Plan received", "Reading the sheet", "Room sizes: your turn", "Building the 3D plan", "Ready"]);
+    expect(titles(noCheck, "en")).toEqual(["Plan photo received", "Reading the plan", "Building the 3D plan", "Ready"]);
     const noTable = base({ status: "done", stage: "done", finishedAt: at(80), elapsedSec: 80,
       stages: [{ stage: "raster", at: at(1) }, { stage: "walls", at: at(40) }, { stage: "done", at: at(80) }] });
-    expect(titles(noTable, "en")).toEqual(["Plan received", "Reading the sheet", "Checking the result", "Ready"]);
+    expect(titles(noTable, "en")).toEqual(["Plan photo received", "Reading the plan", "Building the 3D plan", "Checking the 3D plan against the photo", "Ready"]);
   });
 
   it("не удалось: ничего не крутится", () => {
-    expect(stepsOf(base({ status: "failed", stage: "labels", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2] }), "en").some((s) => s.state === "run" || s.state === "hold")).toBe(false);
+    expect(stepsOf(base({ status: "failed", stage: "labels", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2] }), "en").some((s) => s.state === "run")).toBe(false);
   });
 
   it("полоска после «Далее» не откатывается назад к началу", () => {
@@ -209,7 +224,8 @@ describe("один источник текстов шагов и подписи"
       const subs = landingText(lang).waiting.subs;
       expect(Object.keys(subs).every((k) => k in ETAZHI_TITLES)).toBe(true);
       expect(landingText(lang).waiting).not.toHaveProperty("steps");
-      expect(etazhiTitle("table", lang)).toBe(ETAZHI_TITLES.table[lang]);
+      expect(etazhiTitle("check", lang)).toBe(ETAZHI_TITLES.check[lang]);
+      expect(subs).not.toHaveProperty("table");
     }
   });
 
@@ -220,7 +236,7 @@ describe("один источник текстов шагов и подписи"
     for (const lang of ["ru", "en"] as const) expect(textOf(lang).wait.timerLabel).not.toMatch(/с загрузки|since upload/i);
   });
 
-  it("тексты шагов короткие: в строку на телефоне (≤ 34 знаков)", () => {
-    for (const k of Object.keys(ETAZHI_TITLES) as (keyof typeof ETAZHI_TITLES)[]) for (const lang of ["ru", "en"] as const) expect(ETAZHI_TITLES[k][lang].length).toBeLessThanOrEqual(34);
+  it("тексты шагов короткие: в две строки на телефоне (≤ 40 знаков)", () => {
+    for (const k of Object.keys(ETAZHI_TITLES) as (keyof typeof ETAZHI_TITLES)[]) for (const lang of ["ru", "en"] as const) expect(ETAZHI_TITLES[k][lang].length).toBeLessThanOrEqual(40);
   });
 });

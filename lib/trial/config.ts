@@ -58,5 +58,10 @@ export const trialDemoDir = (env = process.env): string => env.DEMO_DIR || "/srv
 export type TrialReader = "legacy" | "etazhi";
 export const trialReader = (env = process.env): TrialReader => (env.TRIAL_READER?.trim().toLowerCase() === "etazhi" ? "etazhi" : "legacy");
 
+/** Таблица комнат (С1) человеку: ВЫКЛ по слову владельца (30.11, TG 2333: «таблицу с размерами не показывай её человеку, сам нажимай „Далее“») — сервер
+ *  при приёме таблицы от воркера сам делает «Далее» без правок (`lib/trial/komnaty-auto.ts`). `TRIAL_KOMNATY_SHOW=1` — таблица как раньше
+ *  (ручной экран и `goKomnaty` остаются в коде). Значение читается при запросе; смена — перезапуск приложения. */
+export const trialKomnatyShow = (env = process.env) => env.TRIAL_KOMNATY_SHOW === "1";
+
 /** Заголовки всех ответов пробы: ключ ссылки не уходит в Referer и не оседает в кэшах. */
 export const TRIAL_HEADERS = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" } as const;

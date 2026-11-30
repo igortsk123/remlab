@@ -74,6 +74,37 @@ export function komnatyDbTests(c: () => Ctx): void {
       expect((await workerKomnaty(f)).status).toBe(409);                      // старая аренда — уже не его
     });
 
+    // владелец 30.11 (TG 2333): таблицу человеку не показываем — сервер сам делает «Далее» без правок (`komnaty-auto.ts`); выключатель TRIAL_KOMNATY_SHOW=1 возвращает таблицу
+    it("показ выключен (по умолчанию): таблица → сразу go без правок, аренда снята, воркер берёт задание сразу; показ = «Далее» (пауза 0); человеку документа нет", async () => {
+      const f = await taken();
+      delete process.env.TRIAL_KOMNATY_SHOW;
+      expect(await workerKomnaty(f)).toEqual({ status: 200, body: { ok: true } });
+      expect(await job(f.id)).toMatchObject({ status: "queued", attempt: 0, lease_token: null, komnaty_state: "go", komnaty_pravki: { request_id: "auto-komnaty-go", pravki: [] } });
+      const t = (await c().pg`select komnaty_shown_at = komnaty_go_at as same, next_run_at <= now() as due from trial_jobs where id = ${f.id}`)[0]!;
+      expect(t).toEqual({ same: true, due: true });
+      const { jobView } = await import("@/lib/trial/repo-public");
+      expect((await jobView(f.id, KEY)) as unknown).toMatchObject({ komnaty: { state: "go", doc: null } });
+      expect((await workerKomnaty(f)).status).toBe(409);                              // старая аренда — уже не его
+      const a = (await c().repo.claim("w-auto"))!;
+      expect(a.komnaty).toEqual({ state: "go", pravki: [] });
+      expect(a.id).toBe(f.id);
+    });
+
+    it("показ выключен, но квартиру выбирает человек (vyborNuzhen, квартир ≥ 2): таблица остаётся — ждёт «Далее»", async () => {
+      const f = await taken();
+      delete process.env.TRIAL_KOMNATY_SHOW;
+      const cl = cell(3.2);
+      const ekran = (apt: number) => ({
+        v: 1, title: ["Вот что удалось найти на плане."], cols: ["Комната", "Длина", "Ширина", "Площадь"], note: null, empty: null,
+        rows: [{ n: 0, name: "Кухня", outside: false, cells: { dlina: cl, shirina: cl, ploshchad: cl }, apt }],
+        total: { name: "Общая площадь", cell: cl, living: null }, asks: [], apartments: 2, manyApts: true,
+      });
+      const doc = { ...ekran(2), sajt: null, sverka: null, vyborNuzhen: true, kvartiry: [{ apt: 1, summa: 29.9, doc: ekran(1) }, { apt: 2, summa: 25.5, doc: ekran(2) }] };
+      expect((await post(import("@/app/api/trial/worker/komnaty/route"), { ...f, doc })).status).toBe(200);
+      expect(await job(f.id)).toMatchObject({ status: "queued", komnaty_state: "wait", komnaty_pravki: null });
+      expect(await c().repo.claim("w-wait")).toBeNull();
+    });
+
     it("документ таблицы — только с ключом и только пока ждёт", async () => {
       const f = await waiting();
       const { jobView } = await import("@/lib/trial/repo-public");

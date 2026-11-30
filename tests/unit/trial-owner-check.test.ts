@@ -105,17 +105,17 @@ describe("строка итога", () => {
 });
 
 describe("ход при чтении путём Этажей", () => {
-  it("шаги (T-try-taimer-shagi): получен → читается → таблица → 3D строится → проверяется → готово; прежний путь — прежние три", () => {
-    expect(stepsOf(job(), "ru").map((s) => s.title)).toEqual(["План получен", "Лист читается", "Таблица размеров — ваша очередь", "3D-план строится", "Ответ проверяется", "Готово"]);
+  it("шаги (слова владельца 30.11): фото получено → план читается → 3D строится → сверяется с фото → готово; прежний путь — прежние три", () => {
+    expect(stepsOf(job(), "ru").map((s) => s.title)).toEqual(["Фото плана получено", "План читается", "3D-план строится", "3D-план сверяется с фото", "Готово"]);
     expect(stepsOf(job({ reader: "legacy" }), "ru")).toHaveLength(3);
   });
-  it("состояния: в очереди — читается впереди; labels — читается; walls — проверяется; готово — все готовы (без таблицы её шагов у готового нет)", () => {
+  it("состояния: в очереди — читается впереди; labels — читается; walls — сверяется; готово — все готовы", () => {
     const st = (j: TrialJobView) => stepsOf(j, "en").map((s) => s.state);
-    expect(st(job())).toEqual(["done", "next", "next", "next", "next", "next"]);
-    expect(st(job({ status: "running", stage: "labels", stages: [{ stage: "raster", at: at(2) }, { stage: "labels", at: at(9) }] }))).toEqual(["done", "run", "next", "next", "next", "next"]);
-    expect(st(job({ status: "running", stage: "walls", stages: [{ stage: "raster", at: at(2) }, { stage: "walls", at: at(80) }] }))).toEqual(["done", "done", "run", "next"]);
+    expect(st(job())).toEqual(["done", "next", "next", "next", "next"]);
+    expect(st(job({ status: "running", stage: "labels", stages: [{ stage: "raster", at: at(2) }, { stage: "labels", at: at(9) }] }))).toEqual(["done", "run", "next", "next", "next"]);
+    expect(st(job({ status: "running", stage: "walls", stages: [{ stage: "raster", at: at(2) }, { stage: "walls", at: at(80) }] }))).toEqual(["done", "done", "done", "run", "next"]);
     expect(st(job({ status: "done", stage: "done", finishedAt: at(120), stages: [{ stage: "raster", at: at(2) }, { stage: "walls", at: at(80) }, { stage: "done", at: at(120) }] })))
-      .toEqual(["done", "done", "done", "done"]);
+      .toEqual(["done", "done", "done", "done", "done"]);
   });
   it("«очередь занята» — только у ждущего задания при читателе etazhi; не «машина выключена»", () => {
     expect(waitingNote(job({ queueBusy: true }), "ru")).toMatch(/^Очередь занята, результат позже/);

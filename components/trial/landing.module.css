@@ -192,8 +192,6 @@
 .wsteps .d { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; margin-top: 1px; font-style: normal; }
 .wsteps li[data-state="done"] .d { background: var(--color-bg-success-primary); color: var(--color-fg-success-primary); }
 .wsteps li[data-state="run"] .d { border: 2px solid var(--color-brand-200); border-top-color: var(--color-brand-500); }
-.wsteps li[data-state="hold"] .d { border: 2px solid var(--color-brand-500); }
-.wsteps li[data-state="hold"] span { color: var(--color-brand-600); }
 .wsteps li[data-state="next"] { color: var(--color-text-quaternary); }
 .wsteps li[data-state="next"] .d { border: 2px solid var(--color-border-primary); }
 .wsteps li span { display: block; font-size: 13px; color: var(--color-text-quaternary); }
