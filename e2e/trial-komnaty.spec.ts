@@ -187,3 +187,84 @@ test("без ключа на странице таблица не видна —
   expect(JSON.stringify(await st.json())).not.toContain("Помещение 3");
   await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
 });
+
+// Совет 106 § 3.4: на листе 2 квартиры — воркер прислал таблицу каждой (`try_etazhi.s_variantami`); по умолчанию — квартира 2. Человек жмёт «Квартира 1» —
+// таблица сразу её (свои строки), правка строки, которой у квартиры 2 нет, → «Далее» → воркер получает номер квартиры и правку под её строки.
+test("несколько квартир: переключатель «Квартира N» → таблица выбранной → «Далее» несёт номер; квартиры нет на экране — 422", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const a = (await claim(request))!;
+  expect(a.id).toBe(id);
+  const K1 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [DOC.rows[0]!, DOC.rows[1]!, { ...DOC.rows[2]!, name: "Коридор" }] };
+  const K2 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [{ ...DOC.rows[0]!, name: "Кухня-гостиная" }, { ...DOC.rows[3]!, n: 1 }] };
+  const doc = { ...K2, kvartira: 2, kvartiry: [{ apt: 1, summa: 30.8, doc: K1 }, { apt: 2, summa: 13.6, doc: K2 }] };
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc } });
+  expect(sent.status(), await sent.text()).toBe(200);
+
+  const form = page.getByTestId("trial-komnaty");
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  await expect(form.getByTestId("komnaty-many")).toContainText(T.manyAptsVybor(2));
+  await expect(form.getByTestId("komnaty-kvartira-2")).toHaveAttribute("aria-pressed", "true");   // по умолчанию — квартира воркера
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(2);
+  await expect(form.getByText("Кухня-гостиная")).toBeVisible();
+  await snap(page, "e2-kvartiry-po-umolchaniyu");
+  await form.getByTestId("komnaty-kvartira-1").click();
+  await expect(form.getByTestId("komnaty-kvartira-1")).toHaveAttribute("aria-pressed", "true");
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(3);
+  await expect(form.getByText("Коридор")).toBeVisible();
+  await form.getByLabel("Коридор: Длина").fill("2,5");
+  await snap(page, "e2-kvartira-1");
+
+  const bad = await request.post(`${BASE}/api/trial/${id}/komnaty`, { data: { k, request_id: "go-00000003", pravki: [], kvartira: 3 } });
+  expect(bad.status()).toBe(422);                                                  // −контроль: такой квартиры на экране нет
+  expect(await claim(request)).toBeNull();
+
+  await form.getByTestId("komnaty-next").click();
+  await expect(page.getByText(T.building).first()).toBeVisible({ timeout: 10_000 });
+  const b = (await claim(request))! as Claimed & { komnaty: { kvartira?: number } };
+  expect(b.id).toBe(id);
+  expect(b.komnaty).toMatchObject({ state: "go", kvartira: 1, pravki: [expect.objectContaining({ stroka: 2, pole: "dlina", bylo: 2.1, stalo: 2.5 })] });
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});
+
+// Директор 29.11: ни одна квартира не ближе к общей из объявления, чем на 10 % (spb-10463179: 39,6 и 40,3 при 56,5) — воркер шлёт `vyborNuzhen` без
+// `kvartira`. Страница: строка «ни одна не совпала — выберите», ни одна кнопка не нажата, таблицы нет; «Далее» без выбора не уходит (и сервер — 422).
+test("ни одна квартира не совпала с площадью объявления: без выбора таблицы нет и «Далее» не уходит; выбрал — уходит с номером", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const a = (await claim(request))!;
+  expect(a.id).toBe(id);
+  const K1 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [DOC.rows[0]!, DOC.rows[1]!, { ...DOC.rows[2]!, name: "Коридор" }] };
+  const K2 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [{ ...DOC.rows[0]!, name: "Кухня-гостиная" }, { ...DOC.rows[3]!, n: 1 }] };
+  const doc = { ...K2, vyborNuzhen: true, kvartiry: [{ apt: 1, summa: 39.6, doc: K1 }, { apt: 2, summa: 40.3, doc: K2 }] };
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc } });
+  expect(sent.status(), await sent.text()).toBe(200);
+
+  const form = page.getByTestId("trial-komnaty");
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  await expect(form.getByTestId("komnaty-many-text")).toHaveText(T.manyAptsNikakaya);
+  await expect(form.getByTestId("komnaty-kvartira-1")).toHaveAttribute("aria-pressed", "false");
+  await expect(form.getByTestId("komnaty-kvartira-2")).toHaveAttribute("aria-pressed", "false");
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(0);                    // таблицы нет, пока не выбрано
+  await expect(form.getByText("Кухня-гостиная")).toHaveCount(0);
+  await snap(page, "e2-kvartira-ne-sovpala");
+
+  const bez = await request.post(`${BASE}/api/trial/${id}/komnaty`, { data: { k, request_id: "go-00000004", pravki: [] } });
+  expect(bez.status()).toBe(422);                                                  // сервер: без выбора — need_kvartira
+  expect(await bez.json()).toMatchObject({ error: "need_kvartira" });
+  await form.getByTestId("komnaty-next").click();
+  await expect(form.getByRole("alert")).toHaveText(T.kvartiraNuzhna);
+  await expect(page.getByText(T.building)).toHaveCount(0);
+  expect(await claim(request)).toBeNull();                                          // ничего не ушло
+  await snap(page, "e2-kvartira-ne-vybrana-dalee");
+
+  await form.getByTestId("komnaty-kvartira-1").click();
+  await expect(form.getByTestId("komnaty-kvartira-1")).toHaveAttribute("aria-pressed", "true");
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(3);
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await snap(page, "e2-kvartira-vybrana");
+  await form.getByTestId("komnaty-next").click();
+  await expect(page.getByText(T.building).first()).toBeVisible({ timeout: 10_000 });
+  const b = (await claim(request))! as Claimed & { komnaty: { kvartira?: number } };
+  expect(b.id).toBe(id);
+  expect(b.komnaty).toMatchObject({ state: "go", kvartira: 1 });                    // K для Opus — из выбора человека
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});

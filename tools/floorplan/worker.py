@@ -695,6 +695,8 @@ class Worker:
                 cmd += ['--phase', phase]
             if phase == 'build':                     # журнал правок руками с экрана Э2 (можно пусто — «Далее» без правок)
                 (wd / 'komnaty-pravki.json').write_text(json.dumps((job.get('komnaty') or {}).get('pravki') or [], ensure_ascii=False))
+                kvn = (job.get('komnaty') or {}).get('kvartira')   # квартира, выбранная на Э2 (совет 106 § 3.4) → try_etazhi.vybor_cheloveka; пусто — по умолчанию
+                (wd / 'komnaty-kvartira.txt').write_text(str(kvn) if isinstance(kvn, int) and not isinstance(kvn, bool) and kvn >= 1 else '', encoding='utf-8')
                 if (wd / 'error.json').exists():     # повтор сборки в той же папке: отказ прошлой попытки — в сторону, не за новый
                     (wd / 'error.json').replace(wd / f'error-a{lease["attempt"]}-{time.strftime("%H%M%S")}.json')
         limit_s = self.cfg.etazhi_timeout_s if etazhi else self.cfg.job_timeout_s

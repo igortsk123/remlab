@@ -394,6 +394,24 @@ def test_tour_begin_ne_pri_otkaze_ne_plan(prod, mk, monkeypatch):
     assert prod.by('/api/trial/worker/komnaty')[0]['doc']['refusal'] == {'put': 'kod+chitatel'}   # экран отказа ушёл на сайт как есть
 
 
+@pytest.mark.parametrize('kvartira, fajl', [(2, '2'), (None, ''), (0, ''), (True, ''), ('2', '')])
+def test_daleye_kladyot_vybor_kvartiry(prod, mk, kvartira, fajl):
+    """«Далее» с квартирой, выбранной на Э2 (совет 106 § 3.4): воркер кладёт номер в `komnaty-kvartira.txt` рядом с правками — его берёт сборка
+    таблицы (`try_etazhi.vybor_cheloveka`). −контроли: нет выбора / 0 / не целое — файл пустой (квартира по умолчанию), прежний выбор не остаётся."""
+    prod.add_job(komnaty={'state': None, 'pravki': []})
+    w = mk()
+    w.loop(max_iter=2)
+    first = next((w.cfg.base / JID).glob('a*'))
+    (first / 'komnaty-kvartira.txt').write_text('3', encoding='utf-8')              # след прошлой сборки в той же папке
+    go = {'state': 'go', 'pravki': [], **({'kvartira': kvartira} if kvartira is not None else {})}
+    prod.add_job(attempt=1, leaseToken='M' * 32, komnaty=go)
+    w.loop(max_iter=2)
+    assert w.done[-1] == (JID, 'done')
+    assert (first / 'komnaty-kvartira.txt').read_text(encoding='utf-8') == fajl
+    import try_etazhi
+    assert try_etazhi.vybor_cheloveka(first) == (2 if fajl else None)
+
+
 def test_tour_begin_v_faze_build_posle_vsyo_ravno_poprobovat(prod, mk, monkeypatch):
     """«Далее» / «Всё равно попробовать» (фаза build): человек подтвердил — машину греем в начале сборки, один раз."""
     spy = _tour_spy(monkeypatch)
