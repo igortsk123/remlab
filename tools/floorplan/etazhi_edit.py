@@ -83,6 +83,11 @@ class EtazhiEdit(conveyor.EditRebuild):
                 self.result = res
             self.log('etazhi: спальни для мебели (совет 104) — ' + (', '.join(f'{p}/{i} «{nm}» {a} м²' for p, i, nm, a in got) or 'нет'))
 
+    def _log_off_wall(self) -> None:
+        """S4 (тяга стены): проём, что после правок комнат стоит не у стены (не влез на сдвинутую), — причина в журнал задания."""
+        for _key, why in opening_edits.off_wall(self.result, self.applied_ops):
+            self.log('etazhi: ' + why)
+
     def _tour(self, tag: str, data: bytes) -> None:
         """Фото тура (Salad) на пути Этажей не ставим — ни после правки, ни после мебели (бриф T-try-mebel-etazhi)."""
         return None
@@ -104,6 +109,7 @@ class EtazhiEdit(conveyor.EditRebuild):
         return None
 
     def rebuild(self) -> str:
+        self._log_off_wall()
         if self.mebel:
             self.log(f'etazhi: «Подтвердить планировку» — мебель (гостиная, спальни), правленые комнаты {sorted(self.dirty)}')
             return super().rebuild()

@@ -226,7 +226,7 @@ def translate(edits: list | None, old: dict, new: dict, pairs: dict) -> tuple[li
             continue
         ax, ay = anchor_of(newp[pid], room)
         anchor = {'x': round(ax, 4), 'y': round(ay, 4)}
-        out.append({**e, 'srcId': nid, 'anchor': anchor})
+        out.append({**{k: v for k, v in e.items() if k != 'contour'}, 'srcId': nid, 'anchor': anchor})   # контур — в координатах прежнего плана: на перечитанный не переносим (остаются габариты)
         cmap.append({'panel': pid, 'from': sid, 'to': nid, 'anchor': anchor})
     return out, cmap, bad
 

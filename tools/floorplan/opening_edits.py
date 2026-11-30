@@ -193,6 +193,24 @@ def translate(edits: list | None, old: dict, new: dict, k: float) -> tuple[list,
     return out, omap, bad
 
 
+def off_wall(result: dict, done: list) -> list:
+    """S4 (тяга стены): приложенные правки проёмов, чей центр после правок комнат не у стены своей панели (дальше `TOUCH_CM` от каждого
+    контура, у распознанных и добавленных одинаково) — проём не влез на сдвинутую стену. → [(ключ, причина)] для журнала задания: правку
+    не отбрасываем (страница отказывает до отправки), но воркер говорит, что проём стоит не у стены. `result` — после `room_edits.apply`."""
+    pans = {p.get('id'): p for p in result.get('panels') or []}
+    out = []
+    for e, pid, _pts in done:
+        c = _pt(e.get('c') or [])
+        rooms = (pans.get(pid) or {}).get('rooms') or []
+        if e.get('removed') or c is None or not rooms:
+            continue
+        d = min(wall_dist(r, c) for r in rooms)
+        if d > TOUCH_CM:
+            out.append((str(e.get('key') or ''), f'проём {e.get("key")} панели {pid}: центр в {round(d)} см от ближайшей стены — не у стены, '
+                        f'не влезает на сдвинутую стену (допуск {int(TOUCH_CM)} см)'))
+    return out
+
+
 def dirty_rooms(result: dict, done: list) -> set:
     """Комнаты (панель, id плана), чьих стен коснулись непостроенные правки проёмов (`built` false)."""
     pans = {p.get('id'): p for p in result.get('panels') or []}
