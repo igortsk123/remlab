@@ -81,9 +81,55 @@ def test_area_is_width_times_length_to_hundredths():
     res['panels'][0]['rooms'].append(k)
     out, done = RE.apply(res, [_e('k', w=380, d=552, anchor=(313 / 800, 651 / 802))])
     kk = out['panels'][0]['rooms'][2]
-    assert done and kk['areaM2'] == 20.98 and kk['areaContourM2'] == round(15.11 * (380 / 626) * (552 / 302), 2)
+    # S4 (директор 30.11): у НЕпрямоугольной комнаты площадь — по контуру (13,95 м² × sx·sy = 15,48), а не Ш × Д охвата (20,98);
+    # у прямоугольника (ниже, `b`) Ш × Д = площадь контура — S3 частный случай, второй формулы нет
+    assert done and kk['areaM2'] == 15.48 and kk['areaContourM2'] == round(15.11 * (380 / 626) * (552 / 302), 2)
     assert 'area_from_label' in kk['flags'] and 'user_dims' in kk['flags']
     out, _ = RE.apply(_res(), [_e('b', w=555.5, d=200)])
     assert out['panels'][0]['rooms'][1]['areaM2'] == 11.11
     out, _ = RE.apply(_res(), [_e('a', name='Зал')])                  # без размеров площадь не трогается
     assert out['panels'][0]['rooms'][0]['areaM2'] == 20.0
+
+
+def _kitchen():
+    res = _res()
+    res['panels'][0]['rooms'].append({'id': 'k', 'kind': 'kitchen', 'name': 'Кухня', 'flags': [], 'areaM2': 13.95,
+        'bbox': {'x': 0, 'y': 500, 'w': 626, 'd': 302}, 'contour': [[0, 500], [626, 500], [626, 650], [300, 650], [300, 802], [0, 802]]})
+    return res
+
+
+def test_l_shaped_kitchen_sides_plus_10_percent_area_by_contour():
+    """S4: Г-образная кухня, стороны +10 % → сервер масштабирует контур, площадь — по контуру (13,95 × 1,21 = 16,88), не Ш × Д охвата (22,87);
+    окно показывает исходную площадь контура × sx·sy — то же число (±0,01)."""
+    w, d = 626 * 1.1, 302 * 1.1
+    out, done = RE.apply(_kitchen(), [_e('k', w=w, d=d, anchor=(313 / 800, 651 / 802))])
+    k = out['panels'][0]['rooms'][2]
+    assert done and k['areaM2'] == round(13.95 * 1.1 * 1.1, 2) == 16.88
+    assert abs(k['areaM2'] - RE.poly_area_cm2([[0, 500], [626, 500], [626, 650], [300, 650], [300, 802], [0, 802]]) / 1e4 * 1.21) <= 0.01
+    assert k['bbox']['w'] == round(w, 1) and k['edited'] == {'w': int(w), 'd': int(d)} and len(k['contour']) == 6
+    assert k['areaM2'] != round(w * d / 1e4, 2)
+
+
+def test_rect_room_is_width_times_length_equals_contour_area():
+    """S3 — частный случай: у прямоугольника площадь контура = Ш × Д, формула одна."""
+    out, _ = RE.apply(_res(), [_e('b', w=360, d=320)])
+    b = out['panels'][0]['rooms'][1]
+    assert b['areaM2'] == 11.52 == round(RE.poly_area_cm2(b['contour']) / 1e4, 2)
+
+
+def test_contour_edit_wall_pull_keeps_sum_of_areas_and_beats_dims():
+    """S4: тяга общей стены a|b (x = 500 → 550): оба контура приходят с правкой; охват и площадь — по контуру, габариты правки игнорируются;
+    исходный охват и контур — в `plan`; сумма площадей та же (20 + 12 = 32)."""
+    a = [[0, 0], [550, 0], [550, 400], [0, 400]]
+    b = [[550, 0], [800, 0], [800, 400], [550, 400]]
+    out, done = RE.apply(_res(), [{**_e('a', w=1, d=1), 'contour': a}, {**_e('b', anchor=(650 / 800, 0.5)), 'contour': b}])
+    ra, rb = out['panels'][0]['rooms'][:2]
+    assert len(done) == 2 and ra['bbox'] == {'x': 0.0, 'y': 0.0, 'w': 550.0, 'd': 400.0} and ra['areaM2'] == 22.0 and rb['areaM2'] == 10.0
+    assert ra['areaM2'] + rb['areaM2'] == 32.0 and ra['edited'] == {'w': 550, 'd': 400} and 'user_dims' in rb['flags']
+    assert ra['plan']['bbox'] == {'x': 0, 'y': 0, 'w': 500, 'd': 400} and ra['plan']['contour'][1] == [500, 0]
+    assert rb['plan']['bbox']['x'] == 500 and rb['bbox']['x'] == 550.0
+
+
+def test_contour_edit_ignored_when_malformed():
+    out, done = RE.apply(_res(), [{**_e('a', w=400, d=300), 'contour': [[0, 0], [1, 1]]}])
+    assert done and out['panels'][0]['rooms'][0]['bbox']['w'] == 400.0       # контур негоден (< 3 точек) → габариты, как раньше

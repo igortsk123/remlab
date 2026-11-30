@@ -19,7 +19,10 @@
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 
+RECT_TOL = float(json.loads((Path(__file__).resolve().parent.parent / 'scout' / 'rules' / 'plan-editor.json').read_text(encoding='utf-8'))['rect_tol'])
 USER_DIMS = 'user_dims'                      # = tools/scout/trial_bundle.USER_DIMS
 ANCHOR_MAX = 0.12                            # доля охвата панели: дальше — правку не к чему приложить (комнаты нет)
 KINDS = ('living', 'bedroom', 'kitchen', 'bathroom', 'hall', 'other')
@@ -64,6 +67,41 @@ def find(result: dict, edit: dict, taken: set, strict: bool = False) -> tuple[di
     return (pan, best[1]) if best else None
 
 
+def poly_area_cm2(contour: list) -> float:
+    """Площадь многоугольника, см² (формула Гаусса, без знака) — как `lib/trial/room-contour.ts:polyAreaCm2`."""
+    pts = [(float(p[0]), float(p[1])) for p in contour or []]
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))) / 2 if len(pts) >= 3 else 0.0
+
+
+def area_m2(contour: list, w: float, d: float) -> float:
+    """Площадь комнаты для показа, м² до сотых — ОДНА формула (S4): прямоугольник (площадь контура = Ш × Д в пределах `rect_tol`, или
+    контура нет) — Ш × Д, как S3; иначе — по контуру. Та же в `lib/trial/room-contour.ts:contourAreaM2` и на странице (`trContourArea`)."""
+    rect, poly = float(w) * float(d), poly_area_cm2(contour)
+    return round((rect if poly <= 0 or abs(poly - rect) <= RECT_TOL * rect else poly) / 1e4, 2)
+
+
+def _bbox_of(contour: list) -> dict:
+    xs, ys = [float(p[0]) for p in contour], [float(p[1]) for p in contour]
+    x, y = min(xs), min(ys)
+    return {'x': round(x, 1), 'y': round(y, 1), 'w': round(max(xs) - x, 1), 'd': round(max(ys) - y, 1)}
+
+
+def _contoured(room: dict, contour: list) -> None:
+    """Правка с контуром (S4, тяга стены): комната получает контур как есть — охват и площадь по нему. Исходные охват и контур — в `plan`
+    (привязка проёмов к стенам и 3D — `plan_edits`), `sx`/`sy` — отношение охватов (центр проёма своей комнаты едет тем же масштабом)."""
+    b = room['bbox']
+    new = _bbox_of(contour)
+    room['plan'] = {'bbox': dict(b), 'contour': [list(p) for p in room.get('contour') or []], 'sx': new['w'] / float(b['w']),
+                    'sy': new['d'] / float(b['d']), 'cx': b['x'] + b['w'] / 2, 'cy': b['y'] + b['d'] / 2}
+    room['contour'] = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in contour]
+    room['bbox'] = new
+    room['areaM2'] = area_m2(room['contour'], new['w'], new['d'])
+    room['areaContourM2'] = round(poly_area_cm2(room['contour']) / 1e4, 2)
+    room['edited'] = {'w': int(round(new['w'])), 'd': int(round(new['d']))}
+    if USER_DIMS not in (room.get('flags') or []):
+        room['flags'] = list(room.get('flags') or []) + [USER_DIMS]
+
+
 def _scaled(room: dict, w: float, d: float) -> None:
     b = room['bbox']
     sx, sy = float(w) / float(b['w']), float(d) / float(b['d'])
@@ -75,7 +113,8 @@ def _scaled(room: dict, w: float, d: float) -> None:
     # (3,8 × 5,52 = 20,98). Прежде (T-20261112-28) — показанная площадь × sx·sy: у непрямоугольной комнаты или с подписью листа
     # выходило 18,3 вместо 20,98. Страница (окно правки, фаза 2 rab-14) считает так же. Площадь контура (`areaContourM2`) тянется
     # масштабом — сверка с подписью (`area_label_off`, «форма приблизительная») остаётся в силе
-    room['areaM2'] = round(float(w) * float(d) / 1e4, 2)
+    # S4: площадь одна — `area_m2` (прямоугольник = Ш × Д как в S3, иначе по контуру: у Г-образной кухни окно и план показывают одно число)
+    room['areaM2'] = area_m2(room['contour'], w, d)
     if room.get('areaContourM2'):
         room['areaContourM2'] = round(float(room['areaContourM2']) * sx * sy, 2)
     room['edited'] = {'w': int(w), 'd': int(d)}
@@ -102,7 +141,11 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
         if e.get('kind') in KINDS:
             room['kind'] = e['kind']
         w, d = e.get('wCm'), e.get('dCm')
-        if isinstance(w, (int, float)) and isinstance(d, (int, float)) and w > 0 and d > 0 and room['bbox']['w'] > 0 and room['bbox']['d'] > 0:
+        ct = e.get('contour')
+        if (isinstance(ct, list) and len(ct) >= 3 and room['bbox']['w'] > 0 and room['bbox']['d'] > 0
+                and all(isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in ct)):
+            _contoured(room, ct)                 # контур правки (S4) главнее габаритов: охват и площадь — по нему
+        elif isinstance(w, (int, float)) and isinstance(d, (int, float)) and w > 0 and d > 0 and room['bbox']['w'] > 0 and room['bbox']['d'] > 0:
             _scaled(room, float(w), float(d))
         elif e.get('dimsOk') is True and USER_DIMS not in (room.get('flags') or []):
             # «размеры верны» в окне «Подтвердить планировку» (T-20261111-16): размер как прочитан, но его подтвердил человек —
