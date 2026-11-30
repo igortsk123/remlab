@@ -328,6 +328,14 @@ def test_porog_fona_svetlyj_list_kak_byl():
 
 
 
+@pytest.fixture
+def imena_staroe(monkeypatch):
+    """Имена по-старому (выключатель `imena_bez_nomera` выкл — слово + номер листа побайтно): эти проверки — контроль «выкл = как раньше»;
+    правило ВКЛ — `test_imena_bez_nomera.py`."""
+    import komnaty_tablica as KT
+    monkeypatch.setattr(KT, 'imena_bez_nomera', lambda R=None: False)
+
+
 # ── имена комнат итога по номерам (коммит 5; директор router 30.11, совет 113 § 3) ─────────────────────────────────────────────
 
 def _list_nVW():
@@ -351,7 +359,7 @@ NSV_NVW = {'komnaty': {'2': {'metka': '1', 'stroka': 0}, '1': {'metka': '2', 'st
            'slitye': {}, 'novye': {'7': '8'}}
 
 
-def test_imena_itoga_po_nomeram_i_spalni_ostayutsya():
+def test_imena_itoga_po_nomeram_i_spalni_ostayutsya(imena_staroe):
     """Имя комнаты итога = имя строки таблицы с номером (как на Э2); нейтральное у таблицы, а у итога имя по правилу (Балкон) — оно с номером
     листа; комната без точки — нейтральное слово со свободным номером. Спальни после переименования — те же 11,4 и 13,3 (правило спален не
     по имени), кухня, санузлы, «вне квартиры», 16,75 без окна — нет. −контроль: без сверки номеров имена не меняются."""
@@ -382,7 +390,7 @@ def test_imena_itoga_po_nomeram_i_spalni_ostayutsya():
     assert got3[0][:2] == ('откат', 'одинаковые имена') and [r['name'] for r in res3['panels'][0]['rooms']] == ['Кухня', 'Кухня 1']
 
 
-def test_imya_po_pravilu_vyshe_nejtralnogo_nomer_sohranyaetsya():
+def test_imya_po_pravilu_vyshe_nejtralnogo_nomer_sohranyaetsya(imena_staroe):
     """Контракт с правилами имён (router-1, neutral_names): «Прихожая/Коридор/Спальня» итога выше нейтрального «Помещение/Комната N» таблицы,
     номер — листа («Прихожая 5», EN «Hall 5»); имя таблицы с видом («Кухня-ниша») выше нейтрального имени итога; слитые Opus — через « + »."""
     import try_etazhi as TE
@@ -463,7 +471,7 @@ def test_perenos_podpis_za_kraem_svoej_komnaty():
     assert sv4['itog']['pereneseno'] == 0 and sv4['slitye']['1']['stroki'] == [0, 1, 2] and set(sv4['novye']) == {'0', '2'}
 
 
-def test_perenos_stroka_v_zhurnal_zadaniya(tmp_path, monkeypatch):
+def test_perenos_stroka_v_zhurnal_zadaniya(tmp_path, monkeypatch, imena_staroe):
     """Совет 114: каждый перенос — строка в журнал задания (частота по журналам), имена итога — как при сверке."""
     import json
     import try_etazhi as TE
@@ -535,7 +543,7 @@ def test_stena_mezhdu_po_maske_kruzhkov():
     assert not KR.stena_mezhdu(w2, [100, 300], [100, 360])                       # через «текст подписи» (y 132 на листе 400) — не стена
 
 
-def test_golaya_cifra_opus_nomer_v_imya_tolko_so_sverkoj():
+def test_golaya_cifra_opus_nomer_v_imya_tolko_so_sverkoj(imena_staroe):
     """T-20261130-golaya-cifra (bWQn3SF1: выбрана кв.1, Opus нарисовал кв.2 и назвал комнаты номерами её листа 1, 5, 7, 8): голая цифра Opus —
     номер листа, не имя. Сверено 0 — в итоге ни одного номера листа Opus; сверено — номер возвращает сверка номеров (по таблице), не Opus."""
     import try_etazhi as TE

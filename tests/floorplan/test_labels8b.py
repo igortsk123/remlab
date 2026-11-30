@@ -468,10 +468,11 @@ def test_e2_pereklyuchatel_i_vybor_kvartiry(tmp_path, sheet, monkeypatch):
     assert {r['apt'] for r in ek[1]['rows'] if 'apt' in r} == {1} and {r['apt'] for r in ek[2]['rows'] if 'apt' in r} == {2}
     assert kom['kvartira']['vzyata'] == 1
     assert _imena_tablicy(kom) == _imena(ek[1]['rows'])
-    # номера комнат у экрана КАЖДОЙ квартиры — тем же путём, что основной (директор router 30.11): имя с номером, кружок на листе
+    # номера комнат у экрана КАЖДОЙ квартиры — тем же путём, что основной (директор router 30.11): кружок на листе — номер листа; имя — без номера
+    # у слова вида («Кухня», TG 2334), с номером у нейтральной («Комната 2»)
     for d in ek.values():
-        assert d['rows'] and all(r.get('metka') and r['name'].endswith(' ' + r['metka']) and r.get('pt') for r in d['rows'])
-    assert [r['name'] for r in ek[1]['rows']] == ['Кухня 1', 'Комната 2']
+        assert d['rows'] and all(r.get('metka') and r.get('pt') for r in d['rows'])
+    assert [r['name'] for r in ek[1]['rows']] == ['Кухня', 'Комната 2']
     # −контроль: сырые имена строк (`stroki.nazvanie`) без номера — сравнение по ним и было ошибкой стыка
     assert [s['nazvanie'] for s in kom['stroki']] == ['Кухня', 'Комната'] != [r['name'] for r in ek[1]['rows']]
 

@@ -1526,6 +1526,7 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
     import komnaty_tablica as KT
     if not isinstance(nsv, dict) or not isinstance(kom, dict) or not (nsv.get('komnaty') or nsv.get('zony')):
         return []                                            # ни одна комната не сверена — номера листа ни с чем не связаны: имена как были
+    bez = KT.imena_bez_nomera()                              # TG 2334: слово вида без номера листа; выкл — побайтно прежние имена
     rows = {r.get('nomer'): r for r in kom.get('stroki') or [] if isinstance(r, dict)}
     nom = {n.get('stroka'): n for n in ((kom.get('nomera') or {}).get('nomera') or []) if isinstance(n, dict)}
 
@@ -1554,9 +1555,13 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
                 nz = ' '.join(str(rows[k['stroka']].get('nazvanie') or '').split())
                 bez_vida = NEJTRALNOE_IMYA.match(nz) or not re.search(r'[A-Za-zА-Яа-яЁё]', nz)       # «Комната 2» или лист без надписей: «2», пусто
                 if bez_vida and bylo.strip() and not NEJTRALNOE_IMYA.match(bylo.strip()):
-                    stalo = f"{re.sub(r'[\s.#№]*\d+$', '', bylo.strip())} {k['metka']}"                     # имя по правилу выше нейтрального, номер — листа
+                    slovo = re.sub(r'[\s.#№]*\d+$', '', bylo.strip())
+                    stalo = slovo if bez else f"{slovo} {k['metka']}"                                       # имя по правилу выше нейтрального, номер — листа (выкл правила — как раньше)
                 elif bez_vida and not NEJTRALNOE_IMYA.match(nz):                                            # голый номер — слово итога или «Помещение»
-                    stalo = f"{(bylo.split() or ['Помещение'])[0]} {k['metka']}"
+                    slovo = (bylo.split() or ['Помещение'])[0]
+                    stalo = slovo if bez and not NEJTRALNOE_IMYA.match(slovo) else f"{slovo} {k['metka']}"
+                elif bez and NEJTRALNOE_IMYA.match(nz) and NEJTRALNOE_IMYA.match(bylo.strip()):             # оба нейтральные (tyumen HoZDNqT5: «Комната 1» итога, строка листа без названия — «Помещение 2»):
+                    stalo = f"{bylo.split()[0]} {k['metka']}"                                                # слово — из итога (правило имён по окну), номер — листа
             elif sl and all(s in rows for s in sl.get('stroki') or []):
                 stalo = ' + '.join(imya(s) for s in sl['stroki'])
             elif nv and NEJTRALNOE_IMYA.match(bylo.strip() or 'Помещение'):
@@ -1567,6 +1572,18 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
             if stalo and stalo != bylo:
                 r['name'] = stalo
                 got.append((r.get('id'), bylo, stalo))
+        if bez:                                              # одно слово — без номера листа; одноимённые в квартире — «Спальня 1», «Спальня 2» по порядку (TG 2334)
+            rooms = p.get('rooms') or []
+            novye = KT.bez_nomera([str(r.get('name') or '') for r in rooms])
+            for r, nn in zip(rooms, novye):
+                if nn != str(r.get('name') or ''):
+                    zapis = next((i for i, g in enumerate(got) if g[0] == r.get('id')), None)
+                    if zapis is None:
+                        got.append((r.get('id'), str(r.get('name') or ''), nn))
+                    else:
+                        got[zapis] = (got[zapis][0], got[zapis][1], nn)
+                    r['name'] = nn
+            got = [g for g in got if g[1] != g[2]]
         imena = [str(r.get('name') or '') for r in p.get('rooms') or []]
         if len(set(imena)) != len(imena):                    # два одинаковых имени — не угадываем: откат всех переименований
             po_id = {i: a for i, a, _b in got}
