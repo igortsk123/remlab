@@ -2526,7 +2526,7 @@ const TRE_TXT={
 // (страница получает их подстановкой `window.__TOUR_EDITOR`, `lib/trial/tour-page.ts`); запасные значения `TRED_DEF` — те же числа (тест сверяет)
 // TRED PURE START
 const TRED_DEF={door_min_cm:45, door_max_cm:160, door_default_cm:80, window_default_cm:120, opening_default_cm:90,
-  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5};
+  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03};
 // пределы: запасные + числа из подстановки сервера (`_why` и прочий текст не берём)
 function tredLim(w){ const o=Object.assign({},TRED_DEF), s=(w&&w.__TOUR_EDITOR)||{};
   Object.keys(TRED_DEF).forEach(k=>{if(typeof s[k]==='number'&&isFinite(s[k])&&s[k]>0)o[k]=s[k];}); return o; }
@@ -2545,12 +2545,13 @@ function tredErr(known,status,j){
 const tredR2=v=>Math.round(v*100+1e-9)/100;
 const trAreaWL=(w,l)=>w>0&&l>0?tredR2(w*l):0;
 // ввод площади → стороны: отношение сторон сохраняется (k = √(a / (w·l))), обе — до сотых; нет данных — как были
-function trAreaToDims(a,w,l){ if(!(a>0&&w>0&&l>0))return [w,l]; const k=Math.sqrt(a/(w*l)); return [tredR2(w*k), tredR2(l*k)]; }
+// `base` — площадь, что соответствует сторонам w × l сейчас (у непрямоугольной комнаты — по контуру); нет — w × l
+function trAreaToDims(a,w,l,base){ if(!(a>0&&w>0&&l>0))return [w,l]; const k=Math.sqrt(a/(base>0?base:w*l)); return [tredR2(w*k), tredR2(l*k)]; }
 // Окно правки открывается с ПОКАЗАННОЙ на плане площадью комнаты `a0`, а не с Ш × Д охвата: у непрямоугольной комнаты это разные числа
 // (Кухня 10 м² в охвате 7 × 3,02 = 21,14), и «Сохранить» ради имени не должен менять площадь. Ш × Д — только после правки стороны человеком;
 // комната не прямоугольная (площадь контура от Ш × Д дальше чем на 3 %) — стороны площадь не пересчитывают (rect=false)
-const TRED_RECT_TOL=0.03, TRED_SIDE_EPS_CM=10;
-function trAreaOpen(a0,w,l){ const wl=trAreaWL(w,l); if(!(a0>0))return {area:wl, rect:true}; return {area:tredR2(a0), rect:!(wl>0)||Math.abs(a0-wl)<=TRED_RECT_TOL*a0}; }
+const TRED_RECT_TOL=TRED_DEF.rect_tol, TRED_SIDE_EPS_CM=10;
+function trAreaOpen(a0,w,l,tol){ const wl=trAreaWL(w,l), t=tol>0?tol:TRED_RECT_TOL; if(!(a0>0))return {area:wl, rect:true}; return {area:tredR2(a0), rect:!(wl>0)||Math.abs(a0-wl)<=t*a0}; }
 // размеры в черновике правки: стороны в пределах порога сервера (10 см, `nextDims`) от построенных `cur` {w,d} = человек их не трогал → размеров нет (0)
 function trDimsDraft(wcm,dcm,cur){ return Math.abs(wcm-cur.w)<TRED_SIDE_EPS_CM&&Math.abs(dcm-cur.d)<TRED_SIDE_EPS_CM?{w:0,d:0}:{w:wcm,d:dcm}; }
 // Геометрия плана, см листа. Контур комнаты — `contour` (нет — охват `bbox`)
@@ -2560,15 +2561,32 @@ function tredSegD(p,a,b){ const dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy, t=L?M
 function tredPolyD(p,P){ let d=Infinity; for(let i=0;i<P.length;i++)d=Math.min(d,tredSegD(p,P[i],P[(i+1)%P.length])); return d; }
 function tredIn(p,P){ let c=false; for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i], b=P[j];
   if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])c=!c;} return c; }
-// площадь многоугольника, м² до сотых (формула Гаусса): на лету при тяге стены
-function trPolyArea(P){ let s=0; for(let i=0;i<P.length;i++){const a=P[i], b=P[(i+1)%P.length]; s+=a[0]*b[1]-b[0]*a[1];} return tredR2(Math.abs(s)/2/1e4); }
+// площадь многоугольника, см² (формула Гаусса, без знака)
+function trPolyAreaCm2(P){ let s=0; for(let i=0;i<P.length;i++){const a=P[i], b=P[(i+1)%P.length]; s+=a[0]*b[1]-b[0]*a[1];} return Math.abs(s)/2; }
+const trPolyArea=P=>tredR2(trPolyAreaCm2(P)/1e4);
+// ПЛОЩАДЬ КОМНАТЫ — ОДНА ФОРМУЛА (S4) с сервером (`tools/floorplan/room_edits.py:area_m2`, `lib/trial/room-contour.ts:contourAreaM2`): прямоугольник
+// (площадь контура = Ш × Д в пределах `rect_tol`, 3 %, или контура нет) — Ш × Д до сотых (S3), любая другая форма — площадь по контуру.
+// `w`, `d` — стороны охвата (см); окно, подпись на плане и тур показывают это одно число
+function trAreaOf(P,w,d,tol){ const rect=w*d, poly=P&&P.length>=3?trPolyAreaCm2(P):0, t=tol>0?tol:TRED_RECT_TOL;
+  return tredR2((poly<=0||Math.abs(poly-rect)<=t*rect?rect:poly)/1e4); }
+// охват контура, см (до 0,1 см, как у сервера: `boxOf`)
+function trBoxOf(P){ const xs=P.map(p=>p[0]), ys=P.map(p=>p[1]), x=Math.min(...xs), y=Math.min(...ys), r1=v=>Math.round(v*10)/10;
+  return {x:r1(x), y:r1(y), w:r1(Math.max(...xs)-x), d:r1(Math.max(...ys)-y)}; }
+const trContourArea=(P,tol)=>{const b=trBoxOf(P); return trAreaOf(P,b.w,b.d,tol);};
 // Р3. Комната `room` (панель распознавания: bbox{x,y,w,d}, contour, см) с новыми сторонами w × d (см) — та же математика, что у сервера
-// (`tools/floorplan/room_edits.py:_scaled`): контур масштабируется от центра охвата (sx = w/W, sy = d/D), площадь = w × d до сотых.
-// → {room: перестроенная копия, f: точка до → после, inv: после → до}
-function trRoomScale(room,w,d){
+// (`tools/floorplan/room_edits.py:_scaled`): контур масштабируется от центра охвата (sx = w/W, sy = d/D), площадь — `trAreaOf` (прямоугольник
+// — w × d до сотых, иначе по контуру). → {room: перестроенная копия, f: точка до → после, inv: после → до}
+function trRoomScale(room,w,d,tol){
   const b=room.bbox, sx=w/b.w, sy=d/b.d, cx=b.x+b.w/2, cy=b.y+b.d/2, r1=v=>Math.round(v*10)/10;
-  const f=p=>[r1(cx+(p[0]-cx)*sx), r1(cy+(p[1]-cy)*sy)], inv=p=>[cx+(p[0]-cx)/sx, cy+(p[1]-cy)/sy];
-  return {room:Object.assign({},room,{contour:(room.contour||[]).map(f), bbox:{x:r1(cx-w/2), y:r1(cy-d/2), w, d}, areaM2:trAreaWL(w/100,d/100), edited:{w,d}}), f, inv};
+  const f=p=>[r1(cx+(p[0]-cx)*sx), r1(cy+(p[1]-cy)*sy)], inv=p=>[cx+(p[0]-cx)/sx, cy+(p[1]-cy)/sy], P=(room.contour||[]).map(f);
+  return {room:Object.assign({},room,{contour:P, bbox:{x:r1(cx-w/2), y:r1(cy-d/2), w, d}, areaM2:trAreaOf(P,w,d,tol), edited:{w,d}}), f, inv};
+}
+// сохранённые на сервере контуры комнат (`GET edits`: тяга стены, S4) поверх панели: комната берёт контур, охват и площадь по нему (`contours`: {id: [[x,y],…]})
+function trApplyContours(panel,contours,tol){
+  if(!panel||!contours)return panel; let hit=false;
+  const rooms=(panel.rooms||[]).map(r=>{const c=r&&contours[r.id]; if(!(Array.isArray(c)&&c.length>=3))return r; hit=true;
+    return Object.assign({},r,{contour:c, bbox:trBoxOf(c), areaM2:trContourArea(c,tol), contoured:true});});
+  return hit?Object.assign({},panel,{rooms}):panel;
 }
 // комната, на ребре контура которой стоит точка `c` (ближайшее ребро в пределах `near` см, как у `trOpeningsOf`) — «чей» проём
 function tredOwner(rooms,c,near){ let best=null;
@@ -2577,9 +2595,9 @@ function tredOwner(rooms,c,near){ let best=null;
 // панель с черновыми размерами комнат `sizes` {id: {w,d}} (см): комнаты перестроены, проёмы своей комнаты едут тем же масштабом (как у сервера:
 // `room_edits.py` — «центр проёма своей комнаты переносится тем же масштабом»), соседи на месте. → {panel, inv: точка плана → как прочитано};
 // `inv` нужен «Окнам и дверям»: сервер держит проёмы на исходных стенах (`opening_edits.py`)
-function trDraftPanel(panel,sizes,near){
+function trDraftPanel(panel,sizes,near,tol){
   const rs=(panel&&panel.rooms)||[], mp={};
-  const rooms=rs.map(r=>{const s=r&&r.bbox&&sizes&&sizes[r.id]; if(!(s&&s.w>0&&s.d>0&&r.bbox.w>0&&r.bbox.d>0))return r; const t=trRoomScale(r,s.w,s.d); mp[r.id]=t; return t.room;});
+  const rooms=rs.map(r=>{const s=r&&r.bbox&&sizes&&sizes[r.id]; if(!(s&&s.w>0&&s.d>0&&r.bbox.w>0&&r.bbox.d>0))return r; const t=trRoomScale(r,s.w,s.d,tol); mp[r.id]=t; return t.room;});
   if(!Object.keys(mp).length)return {panel, inv:c=>c};
   const openings=((panel&&panel.openings)||[]).map(o=>{if(!o||!Array.isArray(o.c))return o; const id=tredOwner(rs,o.c,near), t=id!=null&&mp[id]; return t?Object.assign({},o,{c:t.f(o.c)}):o;});
   const inv=c=>{const id=tredOwner(rooms,c,near), t=id!=null&&mp[id]; return t?t.inv(c).map(v=>Math.round(v*10)/10):c;};
@@ -2608,9 +2626,11 @@ function trWallFrom(rooms,e,tol){
   return {axis:ax, pos, lo, hi, edges, len:hi-lo};
 }
 // стена сдвинута на `delta` см (по нормали): вершины рёбер стены у всех комнат-участниц переезжают, соседние рёбра растягиваются сами; проёмы на самой стене
-// (≤ 30 см от линии, в её пределах) едут с ней, остальные стоят (вышедшие из стены — в `off`, не удаляются). Отказ — {ok:false, reason, room}:
-// `side_min` — сторона комнаты (охват) стала бы меньше `lim.side_min_cm` (0,5 м) — и меньше, чем была; `wall_gap` — соседнее ребро сократилось
-// бы короче `lim.wall_gap_cm` или перевернулось. → {ok, rooms:[{id, contour, bbox, areaM2}], areas:[{id, before, after}], moves:[{i, c}], off:[i]}
+// (≤ 30 см от линии, в её пределах) едут с ней, остальные стоят. Отказ — {ok:false, reason, room}: `side_min` — сторона комнаты (охват) стала бы
+// меньше `lim.side_min_cm` (0,5 м) — и меньше, чем была; `wall_gap` — соседнее ребро сократилось бы короче `lim.wall_gap_cm` или перевернулось;
+// `opening` — проём (окно/дверь/проём), что стоял на стене, на новом месте не влезает (стена короче его ширины или он сошёл с её конца) — молча
+// не теряем: отказ с причиной (S4, снято «окна и двери на сдвинутой стене не сохраняем»). Площадь — одна формула (`trAreaOf`, `lim.rect_tol`).
+// → {ok, rooms:[{id, contour, bbox, areaM2}], areas:[{id, before, after}], moves:[{i, c}], off:[i]} (`off` — проёмы, что не влезли; при отказе нет)
 function trWallMove(rooms,openings,wall,delta,lim,near){
   const k=wall.axis==='y'?1:0, j=1-k, by={}, rd=v=>Math.round(v*10)/10; wall.edges.forEach(m=>{(by[m.room]=by[m.room]||[]).push(m.i);});
   const out=[], areas=[], box=Q=>{const xs=Q.map(p=>p[0]), ys=Q.map(p=>p[1]), x=Math.min(...xs), y=Math.min(...ys);
@@ -2624,14 +2644,24 @@ function trWallMove(rooms,openings,wall,delta,lim,near){
       if(dot<=0||Math.hypot(b2[0]-a2[0],b2[1]-a2[1])<lim.wall_gap_cm)return {ok:false, reason:'wall_gap', room:r.id};}
     const b0=box(P), b1=box(Q);
     if((b1.w<lim.side_min_cm&&b1.w<b0.w)||(b1.d<lim.side_min_cm&&b1.d<b0.d))return {ok:false, reason:'side_min', room:r.id};
-    out.push({id:r.id, contour:Q, bbox:b1, areaM2:trPolyArea(Q)}); areas.push({id:r.id, before:trPolyArea(P), after:trPolyArea(Q)});
+    const A1=trContourArea(Q,lim.rect_tol);
+    out.push({id:r.id, contour:Q, bbox:b1, areaM2:A1}); areas.push({id:r.id, before:trContourArea(P,lim.rect_tol), after:A1});
   }
   const moves=[], off=[], after=rooms.map(r=>{const o=out.find(x=>x.id===(r&&r.id)); return o?Object.assign({},r,{contour:o.contour,bbox:o.bbox}):r;});
   (openings||[]).forEach((o,i)=>{const c=o&&o.c; if(!Array.isArray(c))return;
-    if(Math.abs(c[k]-wall.pos)<=30&&c[j]>=wall.lo-1&&c[j]<=wall.hi+1){const n=[c[0],c[1]]; n[k]=rd(c[k]+delta); moves.push({i, c:n}); return;}
-    if(tredOwner(rooms,c,near)!=null&&tredOwner(after,c,near)==null)off.push(i);});
+    let c2=c;
+    if(Math.abs(c[k]-wall.pos)<=30&&c[j]>=wall.lo-1&&c[j]<=wall.hi+1){const n=[c[0],c[1]]; n[k]=rd(c[k]+delta); moves.push({i, c:n}); c2=n;}
+    // проём стоял на ребре и влезал — на новом месте (с ней или на месте у её соседних рёбер) должен влезать, иначе — `off`
+    const w=+o.widthCm; if(w>0&&tredFit(rooms,c,w,near)&&!tredFit(after,c2,w,near))off.push(i);});
+  if(off.length)return {ok:false, reason:'opening', room:null, off};
   return {ok:true, rooms:out, areas, moves, off};
 }
+// проём шириной `w` с центром `c` стоит на ребре контура комнат `rooms` (ближайшее ребро в пределах `near` см) и целиком в его пределах (+1 см)
+function tredFit(rooms,c,w,near){ let best=null;
+  rooms.forEach(r=>{if(!r||!r.bbox)return; const P=tredPoly(r);
+    for(let i=0;i<P.length;i++){const a=P[i], b=P[(i+1)%P.length], d=tredSegD(c,a,b); if(d>near||(best&&d>=best.d))continue;
+      const L=Math.hypot(b[0]-a[0],b[1]-a[1]); if(!(L>0))continue; best={d, L, t:((c[0]-a[0])*(b[0]-a[0])+(c[1]-a[1])*(b[1]-a[1]))/L};}});
+  return !!best&&w<=best.L+1&&best.t-w/2>=-1&&best.t+w/2<=best.L+1; }
 // сдвиг стен поверх панели: контуры (охват и площадь — по ним) и центры проёмов `ov.c['панель|ключ']`; ключ — как у «Окон и дверей» (`key`, иначе `s<номер>`)
 function trApplyGeo(panel,ov){
   if(!panel||!ov)return panel; let hit=false;
@@ -2708,7 +2738,7 @@ function trEditOpen(id){
   const W0=pr.w/100, L0=pr.d/100;
   let rid='', sent='';
   const W1=dr&&dr.w?dr.w/100:W0, L1=dr&&dr.d?dr.d/100:L0;
-  const AO=trAreaOpen(tcfLabel(id,title,+hr.areaM2||0).a,W1,L1);   // площадь = как на плане; не прямоугольная — стороны её не трогают
+  const AO=trAreaOpen(tcfLabel(id,title,+hr.areaM2||0).a,W1,L1,TRED.rect_tol);   // площадь = как на плане; не прямоугольная — площадь идёт за сторонами по контуру (S4)
   const T=(ru,en)=>EN?en:ru, base=title.replace(/\s*\d+$/,'');
   const bk=document.createElement('div'); bk.className='tr-ed-back'; bk.setAttribute('data-tr-edit',id);
   bk.innerHTML=`<div class="tr-ed" role="dialog" aria-modal="true" aria-labelledby="tr-ed-h"><h3 id="tr-ed-h">${escHtml(title||T('Комната','Room'))}</h3>`+
@@ -2736,9 +2766,14 @@ function trEditOpen(id){
     tcfReplan(); tcfPlanRedraw();
     const hit=TRE_PREV.id?(TCF_OV[id]||[]):[], nm=k=>String((homeRooms().find(x=>x.id===k)||{}).title||trPlanName(k)||k);
     wn.hidden=!hit.length; wn.textContent=hit.length?T('Наезжает на: ','Overlaps: ')+hit.map(nm).join(', ')+T('. Можно сохранить — соседние комнаты не двигаются','. You can still save — the neighbouring rooms don’t move'):'';};
+  // площадь, что соответствует введённым сторонам: ту же формулу считает перестройка плана (`trAreaOf` через `tcfReplan` → `TCF_AREA`) — окно, подпись
+  // на плане и тур показывают одно число; у непрямоугольной комнаты площадь идёт за сторонами по контуру (× (w·l)/(W·L)), не остаётся прежней
+  const areaNow=()=>TRE_PREV.id===id&&TCF_AREA[id]>0?TCF_AREA[id]:null;
   Ai.oninput=()=>{const a=trNum(Ai.value), w=trNum(Wi.value), l=trNum(Li.value); say(''); if(!(a>0&&w>0&&l>0))return;
-    const [nw,nl]=trAreaToDims(a,w,l); Wi.value=trFmt(nw,2); Li.value=trFmt(nl,2); prev();};
-  Wi.oninput=Li.oninput=()=>{const w=trNum(Wi.value), l=trNum(Li.value); say(''); if(AO.rect&&w>0&&l>0)Ai.value=trFmt(trAreaWL(w,l),2); prev();};   // Ш × Д — после правки стороны, и только у прямоугольной
+    // ввод площади → стороны в том же отношении; у непрямоугольной комнаты база — её площадь по контуру при ЭТИХ сторонах
+    const [nw,nl]=trAreaToDims(a,w,l,AO.rect||!(W1*L1>0)?0:AO.area*(w*l)/(W1*L1)); Wi.value=trFmt(nw,2); Li.value=trFmt(nl,2); prev(); const n=areaNow(); if(n!=null&&!AO.rect)Ai.value=trFmt(n,2);};
+  Wi.oninput=Li.oninput=()=>{const w=trNum(Wi.value), l=trNum(Li.value); say(''); prev(); if(!(w>0&&l>0))return; const n=areaNow();
+    Ai.value=trFmt(n!=null?n:AO.rect?trAreaWL(w,l):AO.area,2);};   // число для этих сторон — после перестройки плана (`prev`); вне пределов сторон — как было
   N.oninput=()=>{say(''); chips.forEach(c=>c.classList.toggle('on',c.textContent===N.value.trim()));};
   chips.forEach(c=>c.onclick=()=>{N.value=c.textContent; chips.forEach(x=>x.classList.toggle('on',x===c)); say('');});
   const close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true); if(TRE_PREV.id){TRE_PREV.id=''; tcfReplan(); tcfPlanRedraw();}};   // отмена — план как был
@@ -2761,7 +2796,12 @@ function trEditOpen(id){
     const had=!!TCF.rooms[id];
     if(r.status===200&&j.unchanged){                                   // вернули как было (меньше 10 см и то же имя) — черновик снят
       delete TCF.rooms[id]; TRE_PREV.id=''; close(); tcfReplan(); if(had&&TCF.ed)TCF.ed.drafts=Math.max(0,tcfCount()-1); tcfRedraw(); tcfRefresh(); return;}
-    if(r.status===200&&j.ok){const dd=trDimsDraft(w_cm,d_cm,pr); TCF.rooms[id]={name, w:dd.w, d:dd.d}; TRE_PREV.id='';   // стороны не трогали — размеров в правке нет, площадь прежняя close(); tcfReplan();   // план остаётся перестроенным, пока нет подтверждения
+    if(r.status===200&&j.ok){const dd=trDimsDraft(w_cm,d_cm,pr);
+      // комната с тягой стены (контур): сервер масштабирует ХРАНИМЫЙ контур — страница тоже, пока `GET edits` не вернул его же
+      const kc=dr&&dr.contour?trRoomScale({bbox:trBoxOf(dr.contour), contour:dr.contour}, w_cm, d_cm, TRED.rect_tol).room.contour:null;
+      TCF.rooms[id]={name, w:kc?w_cm:dd.w, d:kc?d_cm:dd.d, contour:kc}; TRE_PREV.id='';
+      // стороны не трогали — размеров в правке нет (`trDimsDraft`), площадь прежняя; план остаётся перестроенным, пока нет подтверждения
+      close(); tcfReplan();
       if(!had)TCF.ed=Object.assign({drafts:0, roomsOk:[], openings:[], rooms:[]},TCF.ed||{},{drafts:tcfCount()+1});
       tcfRedraw(); tcfRefresh(); return;}
     if(r.status===202){close(); TRE.state='run'; TRE.err=''; trEditMine(true); trRedraw(); trialPoll(1500); return;}   // сервер без черновиков (старый)
@@ -2793,8 +2833,12 @@ Object.assign(TRE_TXT,{
   wall_side_min:['Так сторона комнаты стала бы меньше 0,5 м. Стену дальше не сдвинуть','The room side would become shorter than 0.5 m. The wall can’t go further'],
   wall_gap:['Стена подошла слишком близко к соседней. Стену дальше не сдвинуть','The wall is too close to the next one. It can’t go further'],
   wall_skew:['Косую стену тянуть нельзя: двигаются только прямые стены','Slanted walls can’t be moved, only straight ones'],
+  wall_opening:['На этой стене окно или дверь, они не поместятся. Стену дальше не сдвинуть','A window or door on this wall wouldn’t fit. The wall can’t go further'],
   wall_after_ops:['Сначала сохраните окна и двери, потом двигайте стену','Save the windows and doors first, then move the wall'],
-  walls_unsaved:['Сдвиг стены пока не сохраняется. Нажмите «Сбросить стены», тогда окна и двери сохранятся','A moved wall can’t be saved yet. Press “Reset walls”, then windows and doors will save']});
+  wall_sized:['У этой комнаты уже есть размеры, которые не подтверждены. Нажмите «Подтвердить планировку» и тяните стену','This room has sizes that aren’t confirmed yet. Press “Confirm the layout”, then move the wall'],
+  bad_contour:['Стена встала так, что комната стала неправильной формы. Сбросьте стены и сдвиньте ещё раз','The wall left the room an invalid shape. Reset the walls and move it again'],
+  side_min:[`Сторона комнаты не может быть меньше ${String(TRED.side_min_cm/100).replace('.',',')} м`,`A room side can’t be shorter than ${TRED.side_min_cm/100} m`],
+  side_max:[`Сторона комнаты не может быть больше ${String(TRED.side_max_cm/100).replace('.',',')} м`,`A room side can’t be longer than ${TRED.side_max_cm/100} m`]});
 const troPanels=()=>tcfPanels().filter(p=>p&&p.id&&(p.rooms||[]).some(r=>r&&r.bbox));   // проёмы — с черновиками агента (`tcfPanels`)
 const troTf=id=>(((D.plan||{}).trTf)||[]).find(t=>t.id===id)||null;
 const troToM=(tf,p)=>[tf.ox+(p[0]-tf.x0)/100, tf.top+(p[1]-tf.y0)/100];
@@ -2827,6 +2871,8 @@ function troLayoutOps(){
   return trPlanLayout(PN,(D.trial||{}).panels).ops;   // та же рамка листа, что у схемы плана (`tcfReplan`)
 }
 const troTouched=()=>Object.values(TRO.ops).filter(op=>op.touched&&!(op.removed&&!op.src&&!op.draft));   // снятый черновик — тоже правка
+// что уходит на сервер: тронутые проёмы и поехавшие вместе со сдвинутой стеной (S4; их центры — `TRG.ov.c`)
+const troToSend=()=>Object.values(TRO.ops).filter(op=>(op.touched&&!(op.removed&&!op.src&&!op.draft))||(TRG.ov&&TRG.ov.c[op.panel+'|'+op.key]&&!op.removed));
 // подпись: тип · ширина · до ближнего угла (по ребру)
 function troInfo(op){
   const EN=TR_EN(), gap=Math.max(0,Math.min(op.t-op.w/2, op.edge.L-op.t-op.w/2));
@@ -2835,23 +2881,24 @@ function troInfo(op){
 }
 function troEnter(){ if(!trCanEdit())return; troInit(); TRO.on=true; trRedraw(); }
 function troExit(){ TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.drag=null; TRO.pick=null; TRO.err=''; TRO.wall=null; TRO.add=''; TRO.hover=null; trRedraw(); }
-// Р4: пометка «стены сдвинуты» и «Сбросить стены» — в полосе над планом, пока сдвиг есть (он живёт только на странице)
-function troWallNote(){
-  if(!TRG.ov)return ''; const EN=TR_EN(), T=(ru,en)=>EN?en:ru;
-  return `<div class="tr-wall-note" data-tr-wall-note role="status"><span>${T('Стены сдвинуты, но пока не сохраняются: после «Подтвердить планировку» план вернётся как был',
-    'Walls are moved but can’t be saved yet: after “Confirm the layout” the plan goes back as it was')}</span>`+
-    `<button class="btn ghost" type="button" data-tr-op="wallreset">${T('Сбросить стены','Reset walls')}</button></div>`;
+// Р4: пометка «стены сдвинуты, не сохранено», «Сохранить» и «Сбросить стены» — в полосе над планом, пока несохранённый сдвиг есть (S4: сохраняется на сервере)
+function troWallNote(inMode){
+  if(!TRG.ov)return ''; const EN=TR_EN(), T=(ru,en)=>EN?en:ru, off=TRO.busy?' disabled':'';
+  const sv=inMode?'':`<button class="btn cta" type="button" data-tr-op="save"${off}>${TRO.busy?T('Сохраняю…','Saving…'):T('Сохранить стены','Save walls')}</button>`;   // в режиме «Окна и двери» — «Сохранить» полосы ниже
+  return `<div class="tr-wall-note" data-tr-wall-note role="status"><span>${T('Стены сдвинуты, но ещё не сохранены. Нажмите «Сохранить», потом «Подтвердить планировку»',
+    'Walls are moved but not saved yet. Press “Save”, then “Confirm the layout”')}</span>`+
+    sv+`<button class="btn ghost" type="button" data-tr-op="wallreset"${off}>${T('Сбросить стены','Reset walls')}</button></div>`;
 }
 // полоса над планом: вне режима — кнопка «Окна и двери», в режиме — подсказка / подпись выбранного, ошибка, «Отмена» и «Сохранить»
 function troBarHtml(){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru;
   // вне режима — «Подтвердить планировку» и «Окна и двери» одной полосой; во время пересчёта — его ход (`tcfBarHtml`)
   if(!TRO.on)return tcfBarHtml(trCanEdit()&&troPanels().length?`<button class="btn" type="button" data-tr-op="open">${T('Окна и двери','Windows & doors')}</button>`:'')+troWallNote();
-  const op=TRO.ops[TRO.sel], n=troTouched().length;
+  const op=TRO.ops[TRO.sel], n=troToSend().length+(TRG.ov?Object.keys(TRG.ov.rooms).length:0);
   const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить ','Click a wall to place the ')+TRO_ADD_TXT[TRO.add][EN?1:0]+T('. Esc или щелчок мимо — отмена','. Esc or click away to cancel'))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
     :T('Нажмите на стену, чтобы добавить окно или дверь. Нажмите на проём, чтобы тянуть его за края, двигать за середину или удалить.',
       'Tap a wall to add a window or door. Tap an opening to stretch it by the ends, move it by the middle or delete it.');
-  return troWallNote()+`<div class="tr-op-bar" data-tr-op-bar><div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
+  return troWallNote(true)+`<div class="tr-op-bar" data-tr-op-bar><div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
     `<div class="acts"><button class="btn ghost" type="button" data-tr-op="cancel"${TRO.busy?' disabled':''}>${T('Отмена','Cancel')}</button>`+
     `<button class="btn cta" type="button" data-tr-op="save"${TRO.busy||!n?' disabled':''}>${TRO.busy?T('Сохраняю…','Saving…'):T('Сохранить','Save')+(n?' ('+n+')':'')}</button></div></div>`;
 }
@@ -2965,7 +3012,6 @@ function troAddHtml(){
 function troAdd(kind){
   if(!trCanEdit()||TRO.busy||!TRO_ADD_TXT[kind])return;
   if(!TRO.on)troEnter();
-  if(TRG.ov)return troWallBlock();
   TRO.add=TRO.add===kind?'':kind; TRO.hover=null; TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.err=''; flatPlan();
 }
 function troAddOff(){ if(!TRO.add&&!TRO.hover)return; TRO.add=''; TRO.hover=null; flatPlan(); }
@@ -2986,7 +3032,6 @@ function troHover(svg,e){
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&TRO.add&&TRIAL()){e.stopPropagation(); troAddOff();} },true);
 // тянуть: край — второй край стоит, ширина 30…600 см и в пределах ребра; середина — сдвиг вдоль ребра, проём целиком на ребре
 function troGrab(svg,e,op,h,fresh){
-  if(TRG.ov)return troWallBlock();
   const m=svg.getScreenCTM(); if(!m)return;
   const tf=troTf(op.panel), s0=TRO_sAt(svg,op,e,tf), t0=op.t, w0=Math.min(op.w,op.edge.L);
   let moved=false;
@@ -3011,7 +3056,6 @@ function TRO_sAt(svg,op,e,tf){ const m=svg.getScreenCTM(); if(!m||!tf)return nul
 // выбор типа во всплывашке: у выбранного — смена типа; у точки на стене — новый проём шириной по типу (не шире ребра), центр — у нажатия
 function troKind(kind){
   if(kind==='wall')return troWallStart();
-  if(TRG.ov)return troWallBlock();
   const op=TRO.ops[TRO.sel];
   // Р5: смена вида и новый проём — в пределах ширины ВИДА (дверь 45–160 из plan-editor.json): за пределы — отказ и подсказка, вид не меняется
   if(op&&op.kind!==kind){const c=trOpeningCheck(kind,op.w>0?op.w:TRO_W[kind],op.edge.L,TRED); if(!c.ok){TRO.err=c.why; return flatPlan();}}
@@ -3025,14 +3069,16 @@ function troKind(kind){
   TRO.sel=null; TRO.err=''; flatPlan();
 }
 // Р4. ТЯГА СТЕНЫ. Нажали стену → «Двигать стену» → за точку посередине тянут поперёк (шаг 5 см); считает `trWallMove` (блок TRED PURE): суммарная
-// площадь двух комнат сохраняется, сторона < 0,5 м и стена вплотную к соседней — отказ с причиной; проёмы на самой стене едут с ней. Отпустили —
-// сдвиг ложится на план (`TRG`). Сохранить его сервер пока не умеет (S4): честная пометка и «Сбросить стены»; окна и двери при сдвиге не сохраняем
-function troWallBlock(){ TRO.err='walls_unsaved'; TRO.pick=null; TRO.sel=null; flatPlan(); }
+// площадь двух комнат сохраняется, сторона < 0,5 м, стена вплотную к соседней и проём, что на новом месте не влезает, — отказ с причиной; проёмы на
+// самой стене едут с ней. Отпустили — сдвиг ложится на план (`TRG`) до «Сохранить»: тот шлёт серверу контуры комнат (черновиком) и проёмы,
+// что поехали со стеной (S4); окна и двери на сдвинутой стене правятся как обычно, «Сбросить стены» снимает несохранённый сдвиг
 function troWallStart(){
   const pk=TRO.pick; if(!pk)return;
   if(troTouched().length){TRO.err='wall_after_ops'; TRO.pick=null; return flatPlan();}
   const pn=troPanels().find(p=>p.id===pk.panel), w=pn&&trWallFrom(pn.rooms||[],pk.edge,12);
   if(!w||w.skew||!w.edges.length){TRO.err='wall_skew'; TRO.pick=null; return flatPlan();}
+  // у комнаты уже есть несохранённые размеры (окно правки, без контура) — две правки одной комнаты не складываем: сперва «Подтвердить планировку»
+  if(w.edges.some(m=>{const d=TCF.rooms[m.room]; return d&&d.w>0&&d.d>0&&!d.contour;})){TRO.err='wall_sized'; TRO.pick=null; return flatPlan();}
   TRO.wall={panel:pk.panel, wall:w, delta:0, res:null, err:''}; TRO.pick=null; TRO.sel=null; TRO.err=''; flatPlan();
 }
 // середина стены в см листа (с учётом текущего сдвига)
@@ -3046,12 +3092,12 @@ function troWallInfo(){
 }
 function troWallGrab(svg,e){
   const W=TRO.wall, m=svg.getScreenCTM(), tf=W&&troTf(W.panel), base=W&&troPanels().find(p=>p.id===W.panel); if(!m||!tf||!base)return;
-  const k=W.wall.axis==='y'?1:0, lim={side_min_cm:TRED.side_min_cm, wall_gap_cm:TRED.wall_gap_cm};
+  const k=W.wall.axis==='y'?1:0, lim={side_min_cm:TRED.side_min_cm, wall_gap_cm:TRED.wall_gap_cm, rect_tol:TRED.rect_tol};
   try{svg.setPointerCapture(e.pointerId);}catch(x){}
   const mv=ev=>{const pt=svg.createSVGPoint(); pt.x=ev.clientX; pt.y=ev.clientY; const q=pt.matrixTransform(m.inverse()), c=troToCm(tf,[q.x,q.y]);
     const d=Math.round((c[k]-W.wall.pos)/TRED.snap_cm)*TRED.snap_cm; if(d===W.delta&&!W.err)return;
     const r=trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR);
-    if(r.ok){W.delta=d; W.res=r; W.err='';} else W.err='wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте
+    if(r.ok){W.delta=d; W.res=r; W.err='';} else W.err=r.reason==='wall_gap'?'wall_gap':'wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте
     troPaint(svg);};
   const up=()=>{svg.removeEventListener('pointermove',mv); svg.removeEventListener('pointerup',up); svg.removeEventListener('pointercancel',up);
     TRO.drag=null; troWallCommit(base);};
@@ -3066,21 +3112,34 @@ function troWallCommit(base){
   TRG.ov=ov; TRO.wall=null; tcfReplan(); troInit(); flatPlan();
 }
 function troWallReset(){ TRG.ov=null; TRO.wall=null; TRO.err=''; tcfReplan(); if(TRO.on)troInit(); trRedraw(); }
-function troDel(){ if(TRG.ov)return troWallBlock(); const op=TRO.ops[TRO.sel]; if(!op)return; op.removed=true; op.touched=true; TRO.sel=null; TRO.err=''; flatPlan(); }
+function troDel(){ const op=TRO.ops[TRO.sel]; if(!op)return; op.removed=true; op.touched=true; TRO.sel=null; TRO.err=''; flatPlan(); }
 // «Сохранить»: черновиком (`draft: true`, пересчёт — по «Подтвердить планировку»), по панели, кусками ≤ 30 проёмов, у каждого куска свой
 // request_id; 502 / обрыв связи — повтор того же куска (`tcfPost`), на кнопке «Сохраняю…». Проём вернули как было — сервер снимает черновик
+// Тяга стены (S4): сперва контуры задетых комнат (`room-edit` с `contour`, сервер сам считает охват и площадь), потом проёмы — тронутые и поехавшие
+// со стеной (их центры уже на сдвинутой стене: сервер проверяет их по контурам, что только что записал). Любая ошибка — сдвиг остаётся на плане, «Сохранить»
+// можно нажать ещё раз (повтор безвреден: та же правка заменяет черновик). Готово — несохранённый сдвиг снят, контуры приходят из `GET edits`
+// подпись комнаты, с которой сервер сверяет «имя не меняли» (как у окна правки): имя черновика или подпись страницы
+function trRoomTitle(id){ const EN=TR_EN(), dr=TCF.rooms[id], ar=trRoom(id)||{}, hr=homeRooms().find(x=>x.id===id)||{};
+  return dr&&dr.name?dr.name:String(hr.title||(EN?ar.titleEn:ar.titleRu)||ar.titleRu||''); }
 async function troSave(){
-  const ops=troTouched(); if(!ops.length||TRO.busy)return;
-  if(TRG.ov){TRO.err='walls_unsaved'; return flatPlan();}   // сдвиг стены не сохраняется (S4), координаты проёмов на нём — не исходные
+  const ov=TRG.ov, ids=ov?Object.keys(ov.rooms):[], ops=troToSend(); if((!ops.length&&!ids.length)||TRO.busy)return;
   const bad=ops.filter(op=>!op.removed).map(op=>trOpeningCheck(op.kind,Math.round(op.w),0,TRED)).find(c=>!c.ok);   // Р5: пределы вида до отправки, как на сервере
   if(bad){TRO.err=bad.why; return flatPlan();}
   tcfPanels();   // обновить `tcfUnmap`: черновые размеры комнат → исходные координаты
   TRO.busy=true; TRO.err=''; flatPlan();
   let queued=false, err='';
   try{
-    const by={}; ops.forEach(op=>(by[op.panel]=by[op.panel]||[]).push(op));
+    for(const id of ids){                                                 // контуры комнат, задетых тягой
+      const g=ov.rooms[id], {r,j}=await tcfPost('room-edit',{k:trKey(), request_id:trReqId(), room:id, name:trRoomTitle(id),
+        w_cm:Math.round(g.bbox.w), d_cm:Math.round(g.bbox.d), contour:g.contour, draft:true});   // w_cm/d_cm — для старого сервера; новый считает охват сам
+      if(!r){err='offline'; break;}
+      if(r.status===200&&j.ok)continue;
+      if(r.status===202){queued=true; continue;}
+      err=trErrKey(r,j); break;
+    }
+    const by={}; if(!err)ops.forEach(op=>(by[op.panel]=by[op.panel]||[]).push(op));
     outer: for(const panel of Object.keys(by))for(let i=0;i<by[panel].length;i+=TRO_CHUNK){
-      const part=by[panel].slice(i,i+TRO_CHUNK).map(op=>({key:op.key, kind:op.kind, c:tcfUnmap(panel,troC(op)),   // сервер держит проёмы на исходных стенах (Р3)
+      const part=by[panel].slice(i,i+TRO_CHUNK).map(op=>({key:op.key, kind:op.kind, c:tcfUnmap(panel,troC(op)),   // сервер держит проёмы на исходных стенах (Р3); у комнаты с тягой — на её контуре
         w_cm:Math.max(TRO_MIN,Math.min(TRO_MAX,Math.round(op.w))), removed:!!op.removed}));
       const {r,j}=await tcfPost('opening-edit',{k:trKey(), request_id:trReqId(), panel, ops:part, draft:true});
       if(!r){err='offline'; break outer;}
@@ -3090,9 +3149,10 @@ async function troSave(){
     }
   }catch(e){ err='offline'; }
   TRO.busy=false;
-  if(queued){TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.pick=null; TRE.state='run'; TRE.err=''; trEditMine(true); trRedraw(); trialPoll(1500); return;}
+  if(err==='wall_short'&&ov)err='wall_opening';                           // проём не влезает на сдвинутую стену — причина про стену, не «выберите подлиннее»
+  if(queued){TRG.ov=null; TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.pick=null; TRE.state='run'; TRE.err=''; trEditMine(true); trRedraw(); trialPoll(1500); return;}
   if(err){TRO.err=err; flatPlan(); return;}
-  TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.pick=null;
+  TRG.ov=null; TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.pick=null;
   const ed=await tcfGet('edits'); if(ed)tcfApply(ed);                   // черновики с сервера → проёмы плана и «N правок»
   tcfRedraw();
 }
@@ -3194,23 +3254,30 @@ function tcfPanelsOpen(){
 // сейчас (`TRE_PREV` — живой предпросмотр); проёмы своей комнаты едут с ней, соседи стоят (`trDraftPanel`). Проёмы режима «Окна и двери» стоят
 // на этой раскладке, а на сервер уходят в исходных координатах (`tcfUnmap`)
 const TRE_PREV={id:'', w:0, d:0};
-// Р4: сдвинутые стены — только на странице (сервер контур при тяге стены пока не принимает, S4): {rooms:{id:{contour,bbox,areaM2}}, c:{'панель|ключ': центр проёма}}
+// Р4: сдвинутые стены, ЕЩЁ НЕ СОХРАНЁННЫЕ (S4: «Сохранить» шлёт контуры комнат на сервер, дальше они приходят из `GET edits` — `TCF.rooms[id].contour`):
+// {rooms:{id:{contour,bbox,areaM2}}, c:{'панель|ключ': центр проёма}}
 const TRG={ov:null};
-let TCF_INV={}, TCF_OV={};
-function tcfSizes(){ const o={}; Object.keys(TCF.rooms).forEach(id=>{const d=TCF.rooms[id]; if(d&&d.w>0&&d.d>0)o[id]={w:d.w, d:d.d};});
+let TCF_INV={}, TCF_OV={}, TCF_AREA={};
+// размеры черновика, которые перестраивают комнату: у комнаты с контуром с сервера стороны — охват её контура, масштабировать нечего (кроме живого
+// ввода в окне правки, `TRE_PREV`: масштабируется контур)
+function tcfSizes(){ const o={}; Object.keys(TCF.rooms).forEach(id=>{const d=TCF.rooms[id]; if(d&&d.w>0&&d.d>0&&!d.contour)o[id]={w:d.w, d:d.d};});
   if(TRE_PREV.id&&TRE_PREV.w>0&&TRE_PREV.d>0)o[TRE_PREV.id]={w:TRE_PREV.w, d:TRE_PREV.d}; return o; }
+const tcfContours=()=>{const o={}; Object.keys(TCF.rooms).forEach(id=>{const d=TCF.rooms[id]; if(d&&Array.isArray(d.contour)&&d.contour.length>=3)o[id]=d.contour;}); return o;};
 function tcfPanels(){
-  const sizes=tcfSizes(), has=Object.keys(sizes).length, PN=tcfPanelsOpen(); TCF_INV={};
-  if(!has&&!TRG.ov)return PN;
+  const sizes=tcfSizes(), has=Object.keys(sizes).length, cs=tcfContours(), hc=Object.keys(cs).length, PN=tcfPanelsOpen(); TCF_INV={};
+  if(!has&&!hc&&!TRG.ov)return PN;
   // комната с черновыми размерами берёт их, а не сдвиг стены (две правки одной комнаты не складываем)
   const ov=TRG.ov&&{rooms:Object.fromEntries(Object.entries(TRG.ov.rooms).filter(([k])=>!sizes[k])), c:TRG.ov.c};
-  return PN.map(p=>{if(!p||!p.id)return p; const t=has?trDraftPanel(p,sizes,TR_WALL_NEAR):{panel:p, inv:c=>c}; TCF_INV[p.id]=t.inv; return trApplyGeo(t.panel,ov);});
+  return PN.map(p=>{if(!p||!p.id)return p; const b=trApplyContours(p,cs,TRED.rect_tol), t=has?trDraftPanel(b,sizes,TR_WALL_NEAR,TRED.rect_tol):{panel:b, inv:c=>c};
+    TCF_INV[p.id]=t.inv; return trApplyGeo(t.panel,ov);});
 }
 const tcfUnmap=(panelId,c)=>(TCF_INV[panelId]||(x=>x))(c);
 // схема плана заново из панелей с черновиками; рамка листа (x0, y0) — как у прочитанного плана, чтобы чертёж агента рядом не уехал
 function tcfReplan(){
   if(!(D.plan&&D.plan.trTf))return;
   try{ const PN=tcfPanels(), L=trPlanLayout(PN,(D.trial||{}).panels); D.plan=Object.assign({},D.plan,{rooms:L.rooms, labels:L.labels, trOpenings:L.ops, trTf:L.tf});
+    // площадь правленых комнат — из той же перестроенной геометрии (одна формула, S4): подпись на плане и окно правки показывают это число
+    TCF_AREA={}; PN.forEach(p=>((p&&p.rooms)||[]).forEach(r=>{if(r&&(r.edited||r.contoured||r.walled)&&r.areaM2>0)TCF_AREA[r.id]=r.areaM2;}));
     TCF_OV={}; const sizes=tcfSizes(), src=(D.trial||{}).panels||[];
     PN.forEach((p,i)=>{const p0=src[i]; if(!p||!p0||p===p0)return; Object.keys(sizes).forEach(id=>{
       const k=trOverlapNew(p0.rooms||[],p.rooms||[],id,12); if(k.length)TCF_OV[id]=k;});});
@@ -3221,7 +3288,8 @@ function tcfApply(ed){
   if(!ed||!ed.ok)return;
   const had=!!(TCF.ed&&(TCF.ed.openings||[]).length);
   TCF.ed=ed; TCF.rooms={};
-  (ed.rooms||[]).forEach(r=>{if(r&&r.room)TCF.rooms[r.room]={name:tcfDraftName(r.name,trPlanName(r.room)), w:+r.w_cm||0, d:+r.d_cm||0};});
+  (ed.rooms||[]).forEach(r=>{if(r&&r.room)TCF.rooms[r.room]={name:tcfDraftName(r.name,trPlanName(r.room)), w:+r.w_cm||0, d:+r.d_cm||0,
+    contour:Array.isArray(r.contour)&&r.contour.length>=3?r.contour:null};});   // contour — тяга стены (S4): после перезагрузки комната рисуется по нему
   tcfReplan();   // и проёмы, и контуры правленых комнат (Р3)
 }
 const tcfPlanRedraw=()=>{try{if(curScreen()==='plan')flatPlan();}catch(e){}};
@@ -3400,9 +3468,11 @@ function tcfPlanLine(id){
 }
 // имя и площадь комнаты на плане с учётом черновика
 function tcfLabel(id,title,a0){
-  const d=TCF.rooms[id], g=TRG.ov&&TRG.ov.rooms[id];
-  if(!d)return {title, a:g?g.areaM2:a0};   // стену сдвинули — площадь по новому контуру (Р4)
-  return {title:d.name||title, a:d.w>0&&d.d>0?trAreaWL(d.w/100,d.d/100):a0};   // правленая: ширина × длина до сотых, как в окне правки и в данных (S3)
+  const d=TCF.rooms[id], g=TRG.ov&&TRG.ov.rooms[id], A=TCF_AREA[id];
+  // правленая комната: площадь — из перестроенной геометрии (`tcfReplan`): прямоугольник Ш × Д до сотых (S3), иная форма — по контуру (S4); одна
+  // формула с сервером (`trAreaOf`). Нет перестройки (редко: до первой `tcfReplan`) — как раньше
+  if(!d)return {title, a:A>0?A:g?g.areaM2:a0};   // стену сдвинули — площадь по новому контуру (Р4)
+  return {title:d.name||title, a:A>0?A:d.w>0&&d.d>0?trAreaWL(d.w/100,d.d/100):a0};
 }
 // Главная: плашка с таймером на фото правленой комнаты, фото приглушено («это прежняя версия»); строка в плитке выбора (компьютер)
 function tcfTiles(){
