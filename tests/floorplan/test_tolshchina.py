@@ -142,6 +142,24 @@ def test_vid_ne_opredelyon_pustoy_list():
         assert 'thickness_px' not in w
 
 
+def test_slabyy_kontrast_ne_ok():
+    """Плохой ловится: бледный лист (контраст стены ~33 из 255, как фото со складками) → вид определяется, число есть, но ok=False («слабо»)."""
+    plan, g, fit = _list('zalivka', TRUTH)
+    g2 = (245 - (245.0 - g) * 0.15).astype(np.uint8)
+    p2, otch = T.tolshchina_v_plan(plan, g2, fit)
+    for o in otch:
+        assert o['ok'] is not True, o
+
+
+def test_tonkaya_v_pikselyah_ne_ok():
+    """Плохой ловится: стена в 3 px (масштаб 0,25 px/см, стена 0,12 м) — разрешения мало, ±1 px = ±4 см, число не принимаем."""
+    plan = _plan()
+    img, _, (ox, oy) = SZ.render(plan, 'zalivka', 0.25, TRUTH, 7)
+    p2, otch = T.tolshchina_v_plan(plan, img, {'scale_px_per_unit_cm': 0.25, 'shift_px': [ox, oy]})
+    o = {x['id']: x for x in otch}
+    assert o['p']['ok'] is not True, o['p']
+
+
 def test_pole_agenta_ne_trogaem():
     """thickness агента остаётся как был (в любых исходах)."""
     plan, g, fit = _list('zalivka', TRUTH)

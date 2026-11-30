@@ -339,7 +339,8 @@ def izmerit_stenu(g, pa, pb, s_px_cm, bad_m, cfg):
                 w = _width_filled(col, level, half, tol)
             if w is not None and w > 0:
                 widths.append(w)
-    return {'vid': vid, 'n': len(widths), 'widths_px': widths, 'L_m': L_m, 'okna': '%d/%d' % (cnt, len(wins))}
+    dps = [info['Dp'] for _, _, info in wins if info['vid'] == vid]
+    return {'vid': vid, 'n': len(widths), 'widths_px': widths, 'L_m': L_m, 'okna': '%d/%d' % (cnt, len(wins)), 'Dp': float(np.median(dps)) if dps else 0.0}
 
 
 def _seg_pt_dist(P, A, B):
@@ -422,8 +423,13 @@ def tolshchina_v_plan(plan, g, fit, rows=None, cfg=None):
             med = float(np.median(wd))
             spread = float(np.percentile(wd, 90) - np.percentile(wd, 10)) if len(wd) > 1 else 0.0
             ok = r['n'] >= cfg['min_sections'] and spread <= cfg['max_spread_m'] and cfg['limit_min_m'] <= med <= cfg['limit_max_m']
+            wpx = med * 100.0 * s
+            slabo = r.get('Dp', 0.0) < cfg['min_contrast_ok'] or wpx < cfg['min_width_px']
+            ok = ok and not slabo
             if not ok:
-                row['prichina'] = 'n<%d' % cfg['min_sections'] if r['n'] < cfg['min_sections'] else ('разброс %.3f' % spread if spread > cfg['max_spread_m'] else 'вне предела %.2f' % med)
+                row['prichina'] = ('n<%d' % cfg['min_sections'] if r['n'] < cfg['min_sections'] else ('разброс %.3f' % spread if spread > cfg['max_spread_m'] else
+                                   ('вне предела %.2f' % med if not (cfg['limit_min_m'] <= med <= cfg['limit_max_m']) else
+                                    'слабо: контраст %.0f (нужно ≥ %d) или стена %.1f px (нужно ≥ %d)' % (r.get('Dp', 0.0), cfg['min_contrast_ok'], wpx, cfg['min_width_px']))))
             w['thickness_px'] = round(med, 2)
             w['thickness_px_n'] = int(r['n'])
             w['thickness_px_ok'] = bool(ok)
