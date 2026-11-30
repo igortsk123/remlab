@@ -463,6 +463,7 @@ def call_claude(content: list[dict], effort: str) -> dict:
     res, init = parsed['result'], parsed['init']
     out = {'sec': round(time.time() - t0, 1), 'api': (init or {}).get('apiKeySource'), 'rate': parsed.get('rate'), 'removed_env': removed,
            'limit': oa.limit_hit(parsed), 'usage': (res or {}).get('usage'), 'usd_list': (res or {}).get('total_cost_usd')}
+    out.update(oa.uchetka_fields(parsed))                 # какая учётка взята и запасы всех (перебор учёток)
     if p.returncode != 0 or not res or res.get('is_error'):
         out['text'] = ''
         out['error'] = 'rc=%s %s %s' % (p.returncode, str((res or {}).get('result') or '')[:200], p.stderr[:200])

@@ -167,8 +167,13 @@ def record_run(base, job_id: str, now: float | None = None) -> None:
 
 
 def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
-    """`limit-tekst --chisla` → (п5, сброс5, п7, сброс7) — тот же счётчик, что у `opus_agent`. Нет/не разобран — ValueError (без счётчика не гоним)."""
-    cmd = cmd or os.environ.get('OPUS_AGENT_LIMIT_CMD') or os.path.expanduser('~/.local/bin/limit-tekst')
+    """`limit-tekst --chisla` → (п5, сброс5, п7, сброс7) — тот же счётчик, что у `opus_agent`. Нет/не разобран — ValueError (без счётчика не гоним).
+    По умолчанию — ЛУЧШАЯ из учёток по запасу (`uchetki.best_numbers`, список — rules/uchetki.json): ворота смотрят на ту же учётку, что выберет вызов, а не на отдельную логику
+    (T-20261130-uchetki-perebor). OPUS_AGENT_LIMIT_CMD (счётчик одной учётки или обёртка перебора) и аргумент cmd — как раньше."""
+    cmd = cmd or os.environ.get('OPUS_AGENT_LIMIT_CMD')
+    if not cmd:
+        import uchetki
+        return uchetki.best_numbers()
     if not os.path.exists(cmd):
         raise ValueError(f'нет счётчика лимита {cmd}')
     p = subprocess.run([cmd, '--chisla'], capture_output=True, text=True, timeout=60)
