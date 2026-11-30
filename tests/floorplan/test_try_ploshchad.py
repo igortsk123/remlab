@@ -1,5 +1,6 @@
 """T-try-P4-ploshchad: площадь квартиры от человека → сторож П4 (try_ploshchad). Источники по порядку: таблица (руки → слова человека; «план» не берётся) → объявление → текст человека;
 нет ничего — молчит с причиной; строка «общая N м²» собирается одним местом и читается регуляркой сторожа снимка; вход агента не меняется."""
+import hashlib
 import json
 import re
 import sys
@@ -142,59 +143,175 @@ def test_zapisat_puts_source_in_itog_and_guard(tmp_path):
     assert json.loads((opus / 'polnyj' / 'itog.json').read_text(encoding='utf-8'))[tpl.KEY] == want
 
 
-# ── приписка Opus: общая площадь + комментарий человека с Э2 (T-pravila-98-dobavki, otvet-98б § 5 п.1) ────────────────────────────────────────
+# ── приписка Opus: «Trace apartment K of N», НИЧЕГО от человека (T-pravila-98-c2, совет 112 § ❗; С1 и урок 1103) ──────────────────────────────
 
 NO_LISTING = te.NO_LISTING
+TRACE_2_OF_2 = 'Trace apartment 2 of 2 (counting complete apartments left to right, then top to bottom).'
+PROMPT = 'You turn a floor plan image into a JSON file.\nRules…\n'
 
 
-def _wd(tmp_path, tab_=None, comment=None):
-    if tab_ is not None:
-        (tmp_path / 'komnaty.json').write_text(json.dumps(tab_, ensure_ascii=False), encoding='utf-8')
-    if comment is not None:
-        (tmp_path / tpr.COMMENT_FILE).write_text(comment, encoding='utf-8')
-    return tmp_path
+def _dve():
+    return {'plan': 'yes', 'rooms': [
+        {'name': 'Кухня', 'area_text': '9,8', 'area_m2': 9.8, 'pt': [200, 300], 'apt': 1},
+        {'name': 'Комната', 'area_text': '20,1', 'area_m2': 20.1, 'pt': [250, 400], 'apt': 1},
+        {'name': 'Кухня', 'area_text': '8,0', 'area_m2': 8.0, 'pt': [700, 300], 'apt': 2},
+        {'name': 'Комната', 'area_text': '17,5', 'area_m2': None, 'pt': [750, 400], 'apt': 2}],
+        'dims': [], 'totals': [], 'apartments': 2}
 
 
-def test_pripiska_area_from_listing(tmp_path):
-    d = tpr.dobavka(_wd(tmp_path), 'комнат 2; общая 62,6 м²; кухня 9 м²', '')
-    assert d['text'] == 'Apartment total area: 62.6 m2 (from the listing).'
-    assert (d['ploshchad']['m2'], d['ploshchad']['ot'], d['kommentarij']) == (62.6, 'from the listing', None)
+def rules(tmp_path, monkeypatch, enabled):
+    """Файл выключателя во временной папке; enabled None — файла нет."""
+    p = tmp_path / 'rules-try-pripiska.json'
+    if enabled is not None:
+        p.write_text(json.dumps({'_why': 'тест', 'enabled': enabled}), encoding='utf-8')
+    monkeypatch.setattr(tpr, 'RULES_PATH', p)
 
 
-def test_pripiska_area_from_person_hands_words_and_text(tmp_path):
-    assert tpr.dobavka(_wd(tmp_path, tab('ruki', 61.5, listing=59.0)), 'общая 58 м²', '')['text'] == 'Apartment total area: 61.5 m2 (from the person).'   # руки главнее
-    assert tpr.dobavka(_wd(tmp_path, tab('plan', 62.0, person=60.0, listing=59.0, plan={'znach': 62.0})), 'общая 58 м²', '')['text'] == \
-        'Apartment total area: 60 m2 (from the person).'                                                                                 # слова человека в таблице — выше объявления
-    assert tpr.dobavka(tmp_path / 'net-papki', '', 'Квартира, общая площадь 54,3 м²')['text'] == 'Apartment total area: 54.3 m2 (from the person).'   # только свободный текст
+def kv_v_tablicu(ctx, kv, **extra):
+    (ctx.wd / 'komnaty.json').write_text(json.dumps({'kvartira': kv, **extra}, ensure_ascii=False), encoding='utf-8')
 
 
-def test_pripiska_no_data_no_line_and_unchanged_addendum(tmp_path):
-    """Нет площади и комментария — строки нет (не «0»), добавка агента побайтно прежняя; цифра с самого листа (клетка «план») площадью не считается."""
-    d = tpr.dobavka(_wd(tmp_path, tab('plan', 62.0, plan={'znach': 62.0})), '', '')
-    assert d['text'] == '' and d['ploshchad'] == {'m2': None, 'ot': None, 'istochnik': None}
-    assert tpr.s_pripiskoj(NO_LISTING, d) == NO_LISTING and tpr.s_pripiskoj('комнат 2; общая 62,6 м²', d) == 'комнат 2; общая 62,6 м²'
-    assert tpr.dobavka(tmp_path / 'net-papki', 'общая 3 м²', '')['text'] == ''                      # вне пределов квартиры — не площадь
+def listing_bytes(ctx):
+    return (ctx.plans / ctx.sid / 'listing.json').read_bytes()
 
 
-def test_pripiska_comment_verbatim(tmp_path):
-    d = tpr.dobavka(_wd(tmp_path, comment='  Моя квартира —\n слева,   обведена красным  \n'), '', '')
-    assert d['kommentarij'] == 'Моя квартира — слева, обведена красным'
-    assert d['text'] == 'Comment from the person (verbatim): Моя квартира — слева, обведена красным'
-    assert len(tpr.kommentarij(_wd(tmp_path, comment='я' * 5000))) == tpr.COMMENT_MAX
-    assert tpr.kommentarij(_wd(tmp_path, comment=' \n ')) is None and tpr.kommentarij(tmp_path / 'net-papki') is None
+def opus_text(ctx):
+    """Что раннер снимка вставил бы агенту: независимая копия `addendum` (PROMPT + добавка по listing.json)."""
+    d = json.loads((ctx.plans / ctx.sid / 'listing.json').read_text(encoding='utf-8'))
+    t = (d.get('obyavlenie') or {}).get('dlya_llm')
+    return PROMPT + ('\n\nFrom the listing of this apartment (in Russian, may be inexact): "%s". The sheet may show several apartments or only a part of a floor; '
+                     'trace only the apartment that matches these numbers. If a number is not listed, do not assume it is absent.' % t)
 
 
-def test_pripiska_area_and_comment_into_addendum(tmp_path):
-    wd = _wd(tmp_path, comment='квартира слева')
-    d = tpr.dobavka(wd, 'комнат 2; общая 62,6 м²', '')
-    assert d['text'].splitlines() == ['Apartment total area: 62.6 m2 (from the listing).', 'Comment from the person (verbatim): квартира слева']
-    assert tpr.s_pripiskoj('комнат 2; общая 62,6 м²', d) == 'комнат 2; общая 62,6 м²\n' + d['text']       # после объявления
-    assert tpr.s_pripiskoj(NO_LISTING, d) == d['text']                                                  # заглушка заменена: объявления нет, приписка есть
-    assert tpr.s_pripiskoj('', d) == d['text']
-    assert tpr.chisla_m2(55.0) == '55' and tpr.chisla_m2(62.6) == '62.6' and tpr.chisla_m2(54.25) == '54.25'
+def storozh_cheloveka(text, chelovek):
+    """Сторож: в тексте Opus нет ничего человеческого — ни его чисел/слов, ни строк площади и комментария. → список нарушений ([] — чисто)."""
+    bad = [x for x in chelovek if x in text]
+    bad += [s for s in ('Comment from the person', 'Apartment total area', 'from the person') if s in text]
+    return bad
 
 
-def test_pripiska_regex_of_guard_still_reads_first_total(tmp_path):
-    """Сторож снимка берёт ПЕРВОЕ «общая N» из listing.json: английская строка приписки его не сбивает (в ней нет слова «общая»)."""
-    d = tpr.dobavka(_wd(tmp_path), 'комнат 2; общая 62,6 м²', '')
-    assert STAND_RE.search(tpr.s_pripiskoj('комнат 2; общая 62,6 м²', d)).group(1) == '62,6'
+def test_pripiska_flag_off_listing_json_and_opus_text_byte_for_byte(tmp_path, monkeypatch):
+    ctx = ctx_for(tmp_path)
+    kv_v_tablicu(ctx, {'apartments': 2, 'vzyata': 2})
+    was, was_text = listing_bytes(ctx), opus_text(ctx)
+    for enabled in (False, None):                                        # false и «файла нет» — выключено
+        rules(tmp_path, monkeypatch, enabled)
+        assert tpr.vklyucheno() is False and tpr.pripisat(ctx) is None
+        assert listing_bytes(ctx) == was and opus_text(ctx) == was_text   # отпечаток «Задание» (sha256 текста) тот же
+    assert hashlib.sha256(opus_text(ctx).encode()).hexdigest() == hashlib.sha256(was_text.encode()).hexdigest()
+
+
+def test_pripiska_flag_default_in_repo_is_off():
+    d = json.loads(Path(tpr.__file__).resolve().parent.parent.joinpath('scout', 'rules', 'try-pripiska.json').read_text(encoding='utf-8'))
+    assert d['enabled'] is False and d['_why']                           # в репозитории выключено и с причиной
+
+
+def test_pripiska_flag_on_two_apartments_adds_one_line_after_the_stub(tmp_path, monkeypatch):
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path)
+    kv_v_tablicu(ctx, {'apartments': 2, 'vzyata': 2, 'po_umolchaniyu': 2})
+    was = opus_text(ctx)
+    d = tpr.pripisat(ctx)
+    assert d == {'text': TRACE_2_OF_2, 'K': 2, 'N': 2}
+    assert dlya(ctx)['dlya_llm'] == NO_LISTING + '. ' + TRACE_2_OF_2 and opus_text(ctx) != was                # заглушку не трогаем, строка — после неё
+    assert hashlib.sha256(opus_text(ctx).encode()).hexdigest() != hashlib.sha256(was.encode()).hexdigest()   # отпечаток другой — только у листов с ≥ 2 квартирами
+    after = listing_bytes(ctx)
+    assert tpr.pripisat(ctx) == d and listing_bytes(ctx) == after                                              # повтор — без дубля
+    assert opus_text(ctx).count('Trace apartment') == 1
+
+
+def test_pripiska_line_goes_after_listing_text(tmp_path, monkeypatch):
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path, obyavlenie='комнат 2; общая 62,6 м²')
+    kv_v_tablicu(ctx, {'apartments': 3, 'vzyata': 1})
+    tpr.pripisat(ctx)
+    assert dlya(ctx)['dlya_llm'] == 'комнат 2; общая 62,6 м². Trace apartment 1 of 3 (counting complete apartments left to right, then top to bottom).'
+
+
+def test_pripiska_one_apartment_or_no_data_no_line_file_untouched(tmp_path, monkeypatch):
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path)
+    was = listing_bytes(ctx)
+    assert tpr.pripisat(ctx) is None                                                                  # нет komnaty.json
+    for kv in (None, {}, {'apartments': 1, 'vzyata': 1}, {'apartments': 2}, {'vzyata': 1}, {'apartments': True, 'vzyata': 1}, {'apartments': 2, 'vzyata': True},
+               {'apartments': 2, 'vzyata': 0}, {'apartments': 2, 'vzyata': 3}, {'apartments': '2', 'vzyata': '1'}, 'x'):
+        kv_v_tablicu(ctx, kv)
+        assert tpr.pripisat(ctx) is None and listing_bytes(ctx) == was, kv
+    (ctx.wd / 'komnaty.json').write_text('{битый', encoding='utf-8')
+    assert tpr.pripisat(ctx) is None and listing_bytes(ctx) == was                                    # битая таблица — не роняет, строки нет
+
+
+def test_pripiska_k_is_human_choice_else_default_from_router1_functions(tmp_path, monkeypatch):
+    """K — то, что записал komnaty_step после `odna_kvartira(…, vzyat=vybor_cheloveka(wd))`: выбор человека (`komnaty-kvartira.txt`) → он, нет файла → по объявлению."""
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path)
+    was = listing_bytes(ctx)
+    for fajl, want in ((None, 2), ('1', 1), ('2', 2), ('9', 2)):                                          # по объявлению (25,4 м²) — квартира 2; 9 — нет такой, по умолчанию
+        (ctx.plans / ctx.sid / 'listing.json').write_bytes(was)
+        if fajl is not None:
+            (ctx.wd / te.KVARTIRA_FAJL).write_text(fajl, encoding='utf-8')
+        _, kv = te.odna_kvartira(_dve(), 'Общая площадь 25,4 м²', '', vzyat=te.vybor_cheloveka(ctx.wd))
+        kv_v_tablicu(ctx, kv)
+        tpr.pripisat(ctx)
+        assert 'Trace apartment %d of 2 (counting' % want in dlya(ctx)['dlya_llm'], fajl
+
+
+def test_storozh_opus_gets_nothing_from_the_person(tmp_path, monkeypatch):
+    """Сторож (совет 112 § ❗ п.4): человек ввёл 99 м² руками, словами, в тексте загрузки и комментарием — в тексте задания Opus «99» нет, строк площади и комментария нет;
+    только K of N."""
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path, listing_text='Квартира, общая площадь 99 м²')                          # слова человека при загрузке
+    kv_v_tablicu(ctx, {'apartments': 2, 'vzyata': 2, 'po_umolchaniyu': 2},
+                 obshchaya={'ploshchad': {'znach': 99.0, 'src': 'ruki', 'person': 99.0, 'listing': None, 'plan': None}})   # руки
+    (ctx.wd / 'komnaty-pravki.json').write_text(json.dumps([{'tip': 'obshchaya', 'znach': 99}]), encoding='utf-8')
+    (ctx.wd / 'komnaty-comment.txt').write_text('Моя квартира на 99 м², слева', encoding='utf-8')            # комментарий Э2 (файл, как в версии 1)
+    (ctx.wd / 'komnaty-kvartira.txt').write_text('2', encoding='utf-8')
+    tpr.pripisat(ctx)
+    text = opus_text(ctx)
+    assert TRACE_2_OF_2 in text
+    assert storozh_cheloveka(text, ('99', 'Моя квартира', 'слева')) == []
+    assert 'Apartment total area' not in text and 'Comment from the person' not in text
+
+
+def test_minus_storozh_is_red_on_old_cycle1_text():
+    """−контроль самого сторожа: текст, каким его собирала приписка цикла 1 (041e3c68e: площадь от человека + комментарий дословно), — красный."""
+    old = PROMPT + '"Apartment total area: 99 m2 (from the person).\nComment from the person (verbatim): Моя квартира на 99 м², слева"'
+    assert set(storozh_cheloveka(old, ('99', 'Моя квартира'))) >= {'99', 'Моя квартира', 'Comment from the person', 'Apartment total area', 'from the person'}
+    assert storozh_cheloveka(PROMPT + '"' + NO_LISTING + '. ' + TRACE_2_OF_2 + '"', ('99',)) == []
+
+
+def test_pripiska_module_has_no_person_branches():
+    """Из модуля убрано всё человеческое: ни площади от человека, ни комментария (их функций нет)."""
+    for name in ('ploshchad', 'kommentarij', 'stroka_ploshchadi', 'stroka_kommentariya', 'COMMENT_FILE', 'COMMENT_MAX', 'OT_CHELOVEKA'):
+        assert not hasattr(tpr, name), name
+    assert tpr.stroka_kvartiry(3, 4) == 'Trace apartment 3 of 4 (counting complete apartments left to right, then top to bottom).'
+
+
+def test_pripiska_empty_choice_file_is_default_and_k_is_vzyata_not_po_umolchaniyu(tmp_path, monkeypatch):
+    """Формат router-1: `komnaty-kvartira.txt` — одна строка, номер от 1; ПУСТОЙ файл = человек не выбирал → по умолчанию. В приписку идёт `vzyata` (выбор человека), не `po_umolchaniyu`."""
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path)
+    was = listing_bytes(ctx)
+    for fajl, want_k in (('', 2), ('\n', 2), ('1\n', 1)):                                  # по объявлению (25,4 м²) по умолчанию — 2; человек выбрал 1
+        (ctx.plans / ctx.sid / 'listing.json').write_bytes(was)
+        (ctx.wd / te.KVARTIRA_FAJL).write_text(fajl, encoding='utf-8')
+        _, kv = te.odna_kvartira(_dve(), 'Общая площадь 25,4 м²', '', vzyat=te.vybor_cheloveka(ctx.wd))
+        assert kv['po_umolchaniyu'] == 2 and kv['vzyata'] == want_k
+        kv_v_tablicu(ctx, kv)
+        assert tpr.pripisat(ctx) == {'text': tpr.stroka_kvartiry(want_k, 2), 'K': want_k, 'N': 2}, repr(fajl)
+
+
+def test_pripiska_no_match_with_listing_k_is_vzyata_even_without_default(tmp_path, monkeypatch):
+    """После kvartira-knopka (861c4f93f, порог 10 %): общая из объявления не совпала ни с одной квартирой → `po_umolchaniyu` = None, `vybor_nuzhen`. В приписку всё равно идёт `vzyata`: выбор человека, а у старого задания без файла — ближайшая квартира."""
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path)
+    was = listing_bytes(ctx)
+    for fajl in ('', '1\n', '2\n'):
+        (ctx.plans / ctx.sid / 'listing.json').write_bytes(was)
+        (ctx.wd / te.KVARTIRA_FAJL).write_text(fajl, encoding='utf-8')
+        _, kv = te.odna_kvartira(_dve(), 'Общая площадь 90 м²', '', vzyat=te.vybor_cheloveka(ctx.wd))
+        assert kv['po_umolchaniyu'] is None and kv.get('vybor_nuzhen') is True and kv['vzyata'] in (1, 2)
+        if fajl.strip():
+            assert kv['vzyata'] == int(fajl)
+        kv_v_tablicu(ctx, kv)
+        assert tpr.pripisat(ctx) == {'text': tpr.stroka_kvartiry(kv['vzyata'], 2), 'K': kv['vzyata'], 'N': 2}, repr(fajl)

@@ -1,111 +1,112 @@
 #!/usr/bin/env python3
-"""T-pravila-98-dobavki (а): общая площадь квартиры и комментарий человека с Э2 → приписка читателя Opus (правило владельца TG 2310, otvet-98б § 5 п.1).
+"""T-pravila-98-c2 (совет 112 § ❗, переделка цикла 1): приписка к заданию Opus (читатель плана) — ТОЛЬКО «какую квартиру рисовать».
 
-Зачем. Правило Opus v3/v4 «несколько целых квартир, ни одна не выделена — взять ту, чья площадь ближе к общей из задания» не работает, пока в приписке нет
-площади, а слова «как найти вашу квартиру» (поле под таблицей Э2, `komnaty_tablica.ekran → manyApts`) некуда идти. Здесь — ЕДИНСТВЕННОЕ место сборки этих строк;
-чистые функции, ничего не бросают, модель не зовут ($0).
+Зачем. На листе с двумя и более целыми квартирами таблица Э2 берёт одну (`try_etazhi.odna_kvartira`: выбор человека на Э2 — `komnaty-kvartira.txt`,
+`vybor_cheloveka`; нет выбора — квартира, чья сумма ближе к общей из объявления), а Opus не знал какую и мог нарисовать другую: правки человека легли бы
+не на ту квартиру. Здесь одна строка по-английски, без чисел человека:
+    Trace apartment K of N (counting complete apartments left to right, then top to bottom).
 
-Площадь — тем же разбором, что у сторожа П4 (`try_ploshchad.ploshchad_p4`: руки → слова человека в таблице → объявление по ссылке → текст человека; клетка «план»
-с самого листа НЕ берётся — Opus читает лист сам). Нет ни от человека, ни из объявления — строки нет (не «0», не «?»).
-Строка по-английски (задание Opus на английском): `Apartment total area: 62.6 m2 (from the person | from the listing).`
+ЧЕГО ЗДЕСЬ НЕТ (нарочно; С1 плана try-skvoznoy-02 и урок 1103: слова и числа человека до рисования агенту не идут, а сторож П4 сверяет план с той же площадью):
+  • площади от человека — ни рук, ни слов в таблице, ни текста загрузки (в цикле 1 они были — убраны);
+  • комментария человека с Э2 — он живёт только в журнале задания (`komnaty_pravki.comment`), Opus его не получает;
+  • площади из объявления: объявление на этом пути в добавку агента сейчас не идёт вовсе (`Ctx.obyavlenie` = '', добавка — заглушка NO_LISTING),
+    значит «дубля в dlya_llm» нет, но и нужды нет: какую квартиру рисовать теперь говорит строка K of N; новый вход для Opus + круг со сторожем П4 не заводим.
 
-Комментарий — файл `<задание>/komnaty-comment.txt` (его кладёт воркер при «Далее», `komnaty.comment` из claim), дословно: только пробелы и переводы строк
-сворачиваются в один пробел (как у `dlya_llm`), не длиннее COMMENT_MAX; кодом не разбирается. Нет файла / пусто — строки нет.
+K и N — из `<задание>/komnaty.json → kvartira` (`{'apartments': N, 'vzyata': K, …}`): это ровно то, что записал `komnaty_step` после вызова `odna_kvartira(…,
+vzyat=vybor_cheloveka(wd))` — человек выбрал → его, нет → по умолчанию. Одна запись на таблицу и на приписку: расхождения таблицы и плана быть не может, своей копии
+выбора здесь нет. Одна квартира / старый ответ без `apartments` / нет таблицы — `kvartira` пусто — строки нет.
 
-Куда ложится: к строке объявления в `plans/<лист>/listing.json → obyavlenie.dlya_llm` (`s_pripiskoj`): заглушка «no listing text was provided…» заменяется строками
-приписки, иначе строки идут после текста объявления. Вызов — из `try_etazhi.prepare_plans`.
+ВЫКЛЮЧАТЕЛЬ: `tools/scout/rules/try-pripiska.json#enabled` (умолчание false). Выкл — `pripisat` не открывает файлов на запись: `listing.json` и задание Opus побайтно как
+были. Вызов — из `try_etazhi.run_job` перед агентом. Чистые функции, ничего не бросают, модель не зовут ($0).
 """
 from __future__ import annotations
 
 import json
-import sys
+import os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-COMMENT_FILE = 'komnaty-comment.txt'
-COMMENT_MAX = 1000
-OT_CHELOVEKA = 'from the person'
-OT_OBYAVLENIYA = 'from the listing'
+RULES_PATH = HERE.parent / 'scout' / 'rules' / 'try-pripiska.json'
+NO_LISTING_START = 'no listing text was provided'
 
 
-def _p4():
-    if str(HERE) not in sys.path:
-        sys.path.insert(0, str(HERE))
-    import try_ploshchad
-    return try_ploshchad
-
-
-def _load(p: Path):
+def _load(p):
     try:
         return json.loads(Path(p).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
 
 
-def chisla_m2(m2: float) -> str:
-    """62.6 → «62.6», 55.0 → «55» (точка, до сотых, без хвостовых нулей)."""
-    return ('%.2f' % float(m2)).rstrip('0').rstrip('.')
+def vklyucheno() -> bool:
+    """Выключатель приписки. Нет файла / битый / не `true` — выключено."""
+    d = _load(RULES_PATH)
+    return isinstance(d, dict) and d.get('enabled') is True
 
 
-def stroka_ploshchadi(m2: float, ot: str) -> str:
-    return 'Apartment total area: %s m2 (%s).' % (chisla_m2(m2), ot)
+def _int(v) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
-def stroka_kommentariya(text: str) -> str:
-    return 'Comment from the person (verbatim): %s' % text
-
-
-def ploshchad(wd, obyavlenie: str = '', person_text: str = '') -> dict:
-    """→ {'m2': float|None, 'ot': 'from the person'|'from the listing'|None, 'istochnik': str|None}. Ничего не бросает."""
-    try:
-        P4 = _p4()
-        tab = _load(Path(wd) / 'komnaty.json')
-        r = P4.ploshchad_p4(tab if isinstance(tab, dict) else None, obyavlenie or '', person_text or '')
-    except Exception:  # noqa: BLE001 — сбой разбора не роняет задание: строки просто нет
-        return {'m2': None, 'ot': None, 'istochnik': None}
-    if r.get('m2') is None:
-        return {'m2': None, 'ot': None, 'istochnik': None}
-    chelovek = {P4.IST_RUKI, P4.IST_SLOVA, P4.IST_TEKST}
-    return {'m2': float(r['m2']), 'ot': OT_CHELOVEKA if r['istochnik'] in chelovek else OT_OBYAVLENIYA, 'istochnik': r['istochnik']}
-
-
-def kommentarij(wd) -> str | None:
-    """Комментарий человека с Э2 из `<задание>/komnaty-comment.txt`: пробелы свёрнуты, не длиннее COMMENT_MAX; нет файла / пусто — None."""
-    try:
-        raw = (Path(wd) / COMMENT_FILE).read_text(encoding='utf-8')
-    except OSError:
+def kvartira(wd) -> tuple[int, int] | None:
+    """(K, N) из `komnaty.json → kvartira`; одна квартира, нет записи, мусор, K вне 1..N — None."""
+    tab = _load(Path(wd) / 'komnaty.json')
+    kv = tab.get('kvartira') if isinstance(tab, dict) else None
+    if not isinstance(kv, dict):
         return None
-    t = ' '.join(raw.split())[:COMMENT_MAX].strip()
-    return t or None
+    n, k = _int(kv.get('apartments')), _int(kv.get('vzyata'))
+    return (k, n) if n is not None and k is not None and n >= 2 and 1 <= k <= n else None
 
 
-def dobavka(wd, obyavlenie: str = '', person_text: str = '') -> dict:
-    """→ {'text': строки приписки через перевод строки ('' — добавлять нечего), 'ploshchad': {...}, 'kommentarij': str|None}."""
-    pl = ploshchad(wd, obyavlenie, person_text)
-    kom = kommentarij(wd)
-    lines = []
-    if pl['m2'] is not None:
-        lines.append(stroka_ploshchadi(pl['m2'], pl['ot']))
-    if kom:
-        lines.append(stroka_kommentariya(kom))
-    return {'text': '\n'.join(lines), 'ploshchad': pl, 'kommentarij': kom}
+def stroka_kvartiry(k: int, n: int) -> str:
+    return 'Trace apartment %d of %d (counting complete apartments left to right, then top to bottom).' % (k, n)
+
+
+def dobavka(wd) -> dict:
+    """→ {'text': строка приписки ('' — добавлять нечего), 'K': int|None, 'N': int|None}."""
+    kn = kvartira(wd)
+    return {'text': stroka_kvartiry(*kn) if kn else '', 'K': kn[0] if kn else None, 'N': kn[1] if kn else None}
 
 
 def s_pripiskoj(dlya_llm: str, d: dict) -> str:
-    """Добавка агента (`dlya_llm` — объявление или заглушка «no listing text…») + строки приписки. Нечего добавлять — как было, побайтно."""
+    """Добавка агента (`dlya_llm` — объявление или заглушка «no listing text…») + строка приписки. Нечего добавлять — как было, побайтно. Заглушку и текст не заменяем."""
     text = (d or {}).get('text') or ''
     if not text:
         return dlya_llm
-    if not (dlya_llm or '').strip() or _p4()._no_listing(dlya_llm):
+    cur = (dlya_llm or '').rstrip()
+    if not cur:
         return text
-    return dlya_llm.rstrip() + '\n' + text
+    return cur + (' ' if cur.endswith(('.', ';')) else '. ') + text
+
+
+def pripisat(ctx) -> dict | None:
+    """Дописать строку к `plans/<лист>/listing.json → obyavlenie.dlya_llm` (то, что раннер снимка вставит агенту). Выкл / нет данных / сбой — файл не тронут.
+    Повторный вызов тот же результат (уже дописано — не дублируем). → dobavka | None."""
+    try:
+        if not vklyucheno():
+            return None
+        d = dobavka(ctx.wd)
+        if not d['text']:
+            return None
+        p = Path(ctx.plans) / ctx.sid / 'listing.json'
+        j = _load(p)
+        if not isinstance(j, dict):
+            return None
+        ob = j.get('obyavlenie') if isinstance(j.get('obyavlenie'), dict) else {}
+        cur = str(ob.get('dlya_llm') or '')
+        if d['text'] in cur:
+            return d
+        j['obyavlenie'] = {**ob, 'dlya_llm': s_pripiskoj(cur, d)}
+        tmp = p.with_name('.listing.json.tmp')
+        tmp.write_text(json.dumps(j, ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, p)
+        return d
+    except Exception:  # noqa: BLE001 — приписка служебная: сбой не роняет задание, агент получит добавку как раньше
+        return None
 
 
 if __name__ == '__main__':
     import argparse
-    ap = argparse.ArgumentParser(description='приписка Opus: площадь + комментарий (печать, без записи)')
+    ap = argparse.ArgumentParser(description='приписка Opus: строка «Trace apartment K of N» (печать, без записи)')
     ap.add_argument('workdir')
-    ap.add_argument('--obyavlenie', default='')
-    ap.add_argument('--person', default='')
     a = ap.parse_args()
-    print(json.dumps(dobavka(a.workdir, a.obyavlenie, a.person), ensure_ascii=False, indent=1))
+    print(json.dumps({**dobavka(a.workdir), 'enabled': vklyucheno()}, ensure_ascii=False, indent=1))
