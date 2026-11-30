@@ -187,7 +187,15 @@
     }
    ],
    "refused_rooms": [],
-   "scale": "listing"
+   "scale": "listing",
+   "source": {
+    "crops": [],
+    "h": 1,
+    "pages": 1,
+    "pdf": false,
+    "used": 1,
+    "w": 1
+   }
   },
   "variants": [
    {
@@ -509,7 +517,15 @@
     }
    ],
    "refused_rooms": [],
-   "scale": "listing"
+   "scale": "listing",
+   "source": {
+    "crops": [],
+    "h": 1,
+    "pages": 1,
+    "pdf": false,
+    "used": 1,
+    "w": 1
+   }
   },
   "variants": [
    {
@@ -1282,7 +1298,15 @@
     }
    ],
    "refused_rooms": [],
-   "scale": "listing"
+   "scale": "listing",
+   "source": {
+    "crops": [],
+    "h": 1,
+    "pages": 1,
+    "pdf": false,
+    "used": 1,
+    "w": 1
+   }
   },
   "variants": [
    {

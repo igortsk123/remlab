@@ -192,7 +192,7 @@ describe("«Пройтись в 3D» на плане агента", () => {
     expect(walk({ gl: "ok", editable: false }).trWalkHtml()).toBe("");
   });
   it("кнопка стоит в полосе над планом рядом с «Подтвердить планировку»", () => {
-    expect(at("function tcfBarHtml(ob){", "\n}\n")).toContain("${go}${ob}${trWalkHtml()}");
+    expect(at("function tcfBarHtml(ob){", "\n}\n")).toContain("${go}${ob}${wk}");
   });
 });
 

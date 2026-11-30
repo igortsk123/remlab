@@ -29,8 +29,10 @@ export const trialBundle = z.looseObject({
   trial: z.looseObject({
     job_id: z.string(), complete: z.boolean().optional(),
     furniture_outcome: z.looseObject({
-      state: z.enum(["ready", "partial", "none", "pending", "no_rooms"]), total: z.number().int().min(0), ready: z.number().int().min(0),
+      state: z.enum(["ready", "partial", "none", "pending", "no_rooms", "awaiting_confirm"]), total: z.number().int().min(0), ready: z.number().int().min(0),
       pending: z.number().int().min(0),
+      /** сколько комнат-целей ждут «Подтвердить планировку» (путь Этажей, версия «стены» без мебели; поля нет — таких нет) */
+      awaiting_confirm: z.number().int().min(0).optional(),
       refused: z.array(z.looseObject({ room: z.string(), kind: z.string(), outcome: z.string().nullish(), code: z.string().nullish() })).max(200),
     }).optional(),
     /** `pometki` — правки человека у комнат (`trial_bundle.pometki`, совет 107 § 1; правило то же, что у Э4 `owner-check.ts:roomNotes`): серая «по вашим
@@ -42,10 +44,11 @@ export const trialBundle = z.looseObject({
   rooms_geo: z.record(z.string(), geo),
   /** По каждой комнате исход мебели: подбирается / готово / отказ / не обставляется (кухня, санузел, прихожая) / ждёт проверки размера
    *  (`awaiting_check`: распознавание пометило «размер не сошёлся» — автоматически не обставляем, агент поправит размер и нажмёт
-   *  «Обустроить»; `done` не держит); `furniture_text` — текст покупателю (у отказа, «не обставляется» и «ждёт проверки» обязателен),
+   *  «Обустроить»; `done` не держит; `awaiting_confirm` — путь Этажей: версия «стены» без мебели, её запустит «Подтвердить планировку»; подбор НЕ идёт,
+   *  поэтому не `pending` и `complete` не держит, T-20261130-tur-mebel); `furniture_text` — текст покупателю (у отказа, «не обставляется» и «ждёт проверки» обязателен),
    *  `furniture_text_en` — он же по-английски. */
   apartment_rooms: z.array(z.looseObject({
-    id: z.string().min(1).max(40), furniture_state: z.enum(["ready", "pending", "refused", "not_furnished", "awaiting_check"]),
+    id: z.string().min(1).max(40), furniture_state: z.enum(["ready", "pending", "refused", "not_furnished", "awaiting_check", "awaiting_confirm"]),
     furniture_text: z.string().max(300).nullable(), furniture_text_en: z.string().max(300).nullable().optional(),
     /** код для надписи на любом языке: furnished / pending / no_products / no_space / no_space_walkthrough (товары были, места под
      *  диван и ТВ нет; «проходная» — две двери и больше, T-20261110-09) / not_readable / no_entry (на плане нет входа в комнату,
@@ -73,7 +76,7 @@ export function bundleProblem(b: TrialBundle, jobId: string): string | null {
   if (new Set(rooms).size !== rooms.length) return "room_id_repeated";
   if (b.variants.some((v) => !(v.room_id in b.rooms_geo))) return "variant_without_room";
   if (b.variants.some((v) => v.pending && v.items.length > 0)) return "pending_with_items";
-  const textual = new Set(["refused", "not_furnished", "awaiting_check"]);
+  const textual = new Set(["refused", "not_furnished", "awaiting_check", "awaiting_confirm"]);
   if (b.apartment_rooms.some((r) => textual.has(r.furniture_state) && !r.furniture_text?.trim())) return "refused_without_text";
   const furnished = new Set(b.variants.filter((v) => v.items.length > 0).map((v) => v.room_id));
   if (b.apartment_rooms.some((r) => r.furniture_state === "ready" && !furnished.has(r.id))) return "ready_without_items";

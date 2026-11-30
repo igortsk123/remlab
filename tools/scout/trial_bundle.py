@@ -39,6 +39,7 @@
 
   ~/venvs/scout/bin/python trial_bundle.py <job_id> <floorplanResult.json> [--scene scene.json] [--parts parts.json] [--out demo-data.json]
       [--release living,bedroom-1]      # комнаты, с которых снята «проверка размера» (кнопка «Обустроить»)
+      [--walls-only]                    # итоговая версия без стадий мебели (путь Этажей): `awaiting_confirm` вместо `pending`
   ~/venvs/scout/bin/python trial_bundle.py --cache-images [--dry]   # плитки фото всех товаров банков пробы (ночной шаг `trial_images`)
 Код выхода: 0 — собрано, 2 — честный отказ (причина JSON-строкой в stdout).
 """
@@ -79,7 +80,9 @@ SCENE_READY = ('ok', 'partial')
 # ───────────────────────── исход по комнате: код для страницы и тексты (ru, en) ─────────────────────────
 # `furniture_state` — машина состояний (дирижёр), `furniture_outcome` — код для страницы (выбор надписи на любом языке),
 # `furniture_code` — точная причина стадии (диагностика). Тексты — готовые на обоих языках, страница может взять свои по коду.
-ROOM_STATES = ('pending', 'ready', 'refused', 'not_furnished', 'awaiting_check')
+# `awaiting_confirm` — путь Этажей: версия «стены» опубликована БЕЗ стадий мебели (`build(walls_only=True)`), мебель запустит «Подтвердить планировку»;
+# подбор НЕ идёт — поэтому не `pending` (тот держит крутилку и `complete: false`), а своё состояние с честной строкой (T-20261130-tur-mebel)
+ROOM_STATES = ('pending', 'ready', 'refused', 'not_furnished', 'awaiting_check', 'awaiting_confirm')
 
 
 def furniture_summary(apartment_rooms: list) -> dict:
@@ -90,10 +93,12 @@ def furniture_summary(apartment_rooms: list) -> dict:
     goal = [a for a in apartment_rooms if a.get('kind') in (LIVING, BEDROOM) and not a.get('outdoor')]
     ready = sum(1 for a in goal if a['furniture_state'] == 'ready')
     pending = sum(1 for a in goal if a['furniture_state'] == 'pending')
+    waiting = sum(1 for a in goal if a['furniture_state'] == 'awaiting_confirm')   # путь Этажей до «Подтвердить»: подбор не запущен (не отказ и не «идёт»)
     refused = [{'room': a['id'], 'kind': a['kind'], 'outcome': a.get('furniture_outcome'), 'code': a.get('furniture_code')}
-               for a in goal if a['furniture_state'] not in ('ready', 'pending')]
-    state = ('no_rooms' if not goal else 'pending' if pending else 'ready' if ready == len(goal) else 'partial' if ready else 'none')
-    return {'state': state, 'total': len(goal), 'ready': ready, 'pending': pending, 'refused': refused}
+               for a in goal if a['furniture_state'] not in ('ready', 'pending', 'awaiting_confirm')]
+    state = ('no_rooms' if not goal else 'pending' if pending else 'awaiting_confirm' if waiting else 'ready' if ready == len(goal)
+             else 'partial' if ready else 'none')
+    return {'state': state, 'total': len(goal), 'ready': ready, 'pending': pending, **({'awaiting_confirm': waiting} if waiting else {}), 'refused': refused}
 
 
 # ПРАВКИ ЧЕЛОВЕКА У КОМНАТ В ТУРЕ (совет 107 § 1, 112): то же правило, что у Э4 (`lib/trial/owner-check.ts:roomNotes`) — серая «по вашим цифрам…»
@@ -150,6 +155,8 @@ OUTDOOR = 'outdoor'
 OUTCOME_TEXT = {
     'size_unverified': ('Размер может быть неточным — поправьте и нажмите «Обустроить».',
                         'Size may be approximate — adjust and tap “Furnish”.'),
+    # путь Этажей: версия «стены» без мебели; её запускает «Подтвердить планировку» (не отказ и не «подбираем»)
+    'awaiting_confirm': ('Мебель расставим после подтверждения планировки.', 'We’ll place the furniture after you confirm the layout.'),
     'no_products': ('Нет подходящих товаров согласно действующим шаблонам.', 'No suitable products under the current templates.'),
     # товары были, места под диван и ТВ решатель не нашёл (`trial_demo._no_space`, T-20261110-09); две двери и больше — «проходная»
     'no_space': ('Не нашлось места под диван и ТВ.', 'No space for a sofa and TV.'),
@@ -1315,6 +1322,8 @@ def _outcome(state: str, code: str | None = None) -> dict:
         outcome = 'not_furnished'
     elif state == 'awaiting_check':
         outcome = 'size_unverified'
+    elif state == 'awaiting_confirm':
+        outcome = 'awaiting_confirm'
     else:
         outcome = CODE_OUTCOME.get(code or '', 'failed')
         outcome = 'failed' if outcome == 'not_furnished' else outcome
@@ -1986,8 +1995,10 @@ def _part_item(it: dict, goods=None) -> dict:
 
 
 def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None = None, parts: list | None = None,
-          release=(), stats: dict | None = None) -> dict:
+          release=(), stats: dict | None = None, walls_only: bool = False) -> dict:
     """floorplanResult (+ сцена гостиной, + куски стадий) → `demo-data.json`. Нечего показать или утечка магазина — `BundleRefused`.
+    `walls_only` — версия ИТОГОВАЯ и без стадий мебели (путь Этажей до «Подтвердить планировку», правка окон и дверей): комнаты, которым
+    не пришёл кусок стадии, — `awaiting_confirm`, а не `pending` (подбор не идёт — крутилка и `complete: false` были бы вечными).
     Гостиная/спальня с `size_check` — `awaiting_check` (мебель не показываем), кроме id из `release` (агент проверил размер) и главной
     гостиной с готовой сценой (её обставили по запросу)."""
     _check_input(job_id, result, scene)
@@ -2006,6 +2017,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
                                                      scene['room'].get('panel') != panels[panel_of[id(main)]]['id']):
         raise BundleRefused('scene_mismatch', f"сцена про комнату {scene['room'].get('id')}, а гостиная плана — {(main or {}).get('id')}")
     furnished = scene is not None and scene['status'] in SCENE_READY
+    idle = 'awaiting_confirm' if walls_only else 'pending'   # состояние комнаты, которой подбор ещё не вернул кусок
     geos, refused = {}, []
     for panel, room in livings:
         try:
@@ -2108,8 +2120,8 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
             variants.append(_empty_variant(rid, geo, 'failed', {'code': 'one_living_furnished'}))
             outcomes[rid] = _outcome('refused', 'one_living_furnished')
         else:
-            variants.append(_empty_variant(rid, geo, 'pending'))
-            outcomes[rid] = _outcome('pending')
+            variants.append(_empty_variant(rid, geo, idle))
+            outcomes[rid] = _outcome(idle)
     # спальни (и комнаты, которые стадия спален признала спальнями): своя стадия; нет её куска — подбирается
     living_ids = {id(r) for _, r in livings}
     kind_of = {}
@@ -2135,8 +2147,8 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
                 continue
             if got is None:
                 if geo:
-                    variants.append(_empty_variant(rid, geo, 'pending'))
-                    outcomes[rid] = _outcome('pending')
+                    variants.append(_empty_variant(rid, geo, idle))
+                    outcomes[rid] = _outcome(idle)
                 else:
                     outcomes[rid] = _outcome('refused', gcode)
                 continue
@@ -2209,7 +2221,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
     note =SCALE_NOTE.get(result['scale']['status'])
     trial = {'job_id': job_id, 'scale': result['scale']['status'], 'furniture_outcome': furniture_summary(apartment_rooms),
              **({'pometki': pm} if (pm := pometki(panels, ids, result.get('ruki_bez_komnaty'))) else {}),       # правки человека у комнат — строками под планом (совет 107 § 1)
-             **({'scale_note': {'ru': note[0], 'en': note[1]}} if note else {}), 'furniture': SCENE_FURNITURE[scene['status']] if scene else 'pending',
+             **({'scale_note': {'ru': note[0], 'en': note[1]}} if note else {}), 'furniture': SCENE_FURNITURE[scene['status']] if scene else idle,
              'complete': all(r['furniture_state'] != 'pending' for r in apartment_rooms),
              'flags': sorted(set(result.get('flags') or []) | set(flags) | set(storey_flags) | set((scene or {}).get('flags') or [])
                              | ({'goods_unavailable'} if goods.down else set())),
@@ -2243,6 +2255,11 @@ def source_meta(result: dict) -> dict:
     s = result.get('source') or {}
     pv = s.get('preview')
     if not pv:
+        # превью нет (рамка панели не вышла или вырез меньше порога, `source_preview.MIN_SIDE_PX`): картинка-лист — страница покажет её целиком
+        # (`index.html:trSrcMode`); PDF картинкой не показать — как раньше, колонки чертежа нет
+        if str(s.get('mime') or '').startswith('image/') and s.get('imageW') and s.get('imageH'):
+            return {'source': {'w': s['imageW'], 'h': s['imageH'], 'crops': [], 'pdf': False,
+                               'pages': s.get('pages'), 'used': s.get('usedPages')}}
         return {}
     return {'source': {'w': pv['w'], 'h': pv['h'], 'crops': pv['crops'], 'pdf': s.get('mime') == 'application/pdf',
                        'pages': s.get('pages'), 'used': s.get('usedPages')}}
@@ -2520,6 +2537,9 @@ def main() -> int:
     cams = '--no-cams' not in args                 # версия не для страницы (проверка / промежуточная пересборки) — без ракурсов
     if not cams:
         args.remove('--no-cams')
+    walls_only = '--walls-only' in args            # итоговая версия без стадий мебели (путь Этажей): комнаты «ждут подтверждения», не «подбираются»
+    if walls_only:
+        args.remove('--walls-only')
     if len(args) != 2:
         print(__doc__)
         return 0
@@ -2529,7 +2549,7 @@ def main() -> int:
     parts = json.load(open(parts_path, encoding='utf-8')) if parts_path else []
     stats: dict = {}
     try:
-        data = build(job_id, result, scene, parts=parts if isinstance(parts, list) else [parts], release=release, stats=stats)
+        data = build(job_id, result, scene, parts=parts if isinstance(parts, list) else [parts], release=release, stats=stats, walls_only=walls_only)
     except BundleRefused as e:
         print(json.dumps({'refusal': e.code, 'detail': e.detail}, ensure_ascii=False))
         return 2

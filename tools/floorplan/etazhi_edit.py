@@ -124,6 +124,7 @@ class EtazhiEdit(conveyor.EditRebuild):
             return 'failed:no_match'
         self.log(f'etazhi: правка плана (комнаты {len(self.applied)}, окна и двери {len(self.applied_ops)}) — задетые комнаты {sorted(self.dirty)}; '
                  'одна версия «стены и проёмы», без мебели')
+        self.walls = True                            # итоговая версия без стадий мебели: комнаты «ждут подтверждения», не «подбираются» (T-20261130-tur-mebel)
         self.step('v1-final', None, None, None)
         self.timings['rebuild_s'] = round(time.time() - t0, 1)
         if self.stopped:

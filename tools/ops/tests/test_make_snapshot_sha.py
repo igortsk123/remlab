@@ -226,3 +226,11 @@ def test_neutral_names_comes_from_repo(two_runs):
     assert "\nneutral_names.py\t" not in REAL_LIST.read_text(encoding="utf-8")
     sums = (dest / "SHA256SUMS").read_text(encoding="utf-8")
     assert "%s  neutral_names.py" % sha(blob) in sums
+
+
+def test_kruzhki_comes_from_repo(two_runs):
+    """30.11 (storozh ink_fon): сторож импортирует kruzhki (порог фона листа) из корня снимка — kruzhki.py из репо на SHA, побайтно"""
+    dest = two_runs[0]
+    blob = subprocess.run(["git", "-C", str(REPO), "show", "%s:tools/floorplan/etazhi/kruzhki.py" % head_sha()], capture_output=True, check=True, stdin=subprocess.DEVNULL).stdout
+    assert (dest / "kruzhki.py").read_bytes() == blob
+    assert "%s  kruzhki.py" % sha(blob) in (dest / "SHA256SUMS").read_text(encoding="utf-8")

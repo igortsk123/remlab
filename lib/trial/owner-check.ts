@@ -110,9 +110,6 @@ export function noteList(v: unknown): RoomNote[] {
   });
 }
 
-/** Что ещё не сделано на этом пути (строка «пока нет»). Ссылка Этажей — на проде с С2 (76a4734c4), из списка снята. */
-export const PENDING_TEXT = "правка стен";
-
 /** Улучшенный лист (WEBP улучшателя) — по ключу владельца; есть, когда `uluchshenie.chitali === "ishodnik+uluchshennoe"`. */
 export const ownerUluchshHref = (id: string, o: string): string => `/api/trial/${encodeURIComponent(id)}/uluchsh/image?o=${o}`;
 
