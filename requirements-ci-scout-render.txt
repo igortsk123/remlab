@@ -1,0 +1,8 @@
+# Зависимости job `scout-render` в .github/workflows/ci.yml (бывший planner, T-20261130-r1-ci-bystree).
+# Версии не закреплены — как было в planner (`pip install numpy pillow opencv-python-headless trimesh scipy`); урок «chk: job planner целиком»: cv2 5.0 и 5.1 различаются.
+-r services/planner-solver/requirements.txt
+numpy
+pillow
+opencv-python-headless
+trimesh
+scipy

@@ -1,0 +1,7 @@
+# Зависимости job `ops` в .github/workflows/ci.yml (бывший planner, T-20261130-r1-ci-bystree).
+# Инструменты обвязки (tools/ops, tokeny, линты плана и брифов) шли в planner ДО установки numpy/opencv — базового набора хватает.
+-r services/planner-solver/requirements.txt
+# база знаний из книг (services/knowledge-db, KB0–KB5, test_canonical): раньше в CI не гонялась вовсе; fastembed/onnxruntime (VEC-канал) — необязательны, без них pairing деградирует с warning
+jsonschema
+rfc8785
+numpy
