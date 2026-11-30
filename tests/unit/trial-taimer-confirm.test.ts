@@ -121,12 +121,12 @@ describe("страница: список шагов после «Подтвер�
     const w = world({ st: "run", m: { st: "run", done: 7, total: 7, rooms: {} }, mk: { rid: "r", started: 1, build: 42, furn: 95 } });
     expect(lines(w.api.tcfBarHtml(""))).toEqual(["build:done:3D-план строится 0:42", "furnish:done:Расставляем мебель: 7 из 7 комнат 1:35", "ready:run:Готово"]);
   });
-  it("готово: все шаги с галочкой и минутами, «Готово 1:41», кнопка «Обновить»; мебель — из последнего хода (total в метке)", () => {
+  it("готово: все шаги с галочкой и минутами, «Готово 1:41», кнопка «Далее» (страница ещё без мебели); мебель — из последнего хода (total в метке)", () => {
     const w = world({ st: "done", m: { st: "done" }, mk: { rid: "r", started: 1, total: 7, build: 42, furn: 95, fin: 101 } });
     const h = w.api.tcfBarHtml("");
     expect(lines(h)).toEqual(["build:done:3D-план строится 0:42", "furnish:done:Расставляем мебель: 7 из 7 комнат 1:35", "ready:done:Готово 1:41"]);
     expect(h).toContain('data-tcf="done"');
-    expect(h).toContain('data-tcf-act="reload"');
+    expect(h).toContain('data-tcf-act="next"');
   });
   it("без мебели (total 0): «3D-план строится» → «Готово», шага мебели нет", () => {
     const w = world({ st: "done", m: { st: "done" }, mk: { rid: "r", total: 0, fin: 58 } });
@@ -279,5 +279,45 @@ describe("«Пройтись в 3D» — во всех ветках полосы
   it("нет плана (trWalkHtml пуст) — строки с кнопкой нет", () => {
     const h = world({ st: "run", m: { st: "run", done: 1, total: 2, rooms: {} } }).api.tcfBarHtml("");
     expect(h).not.toContain("tcf-walk-row");
+  });
+});
+
+describe("«Далее» после расстановки (T-20261130-tur-mebel, владелец TG 2308)", () => {
+  const MK = { rid: "r", started: 1, total: 7, build: 42, furn: 95, fin: 101 };
+  const done = (o: Partial<Parameters<typeof world>[0]> = {}) => world({ st: "done", m: { st: "done" }, mk: MK, ...o }).api.tcfBarHtml("");
+  it("«Готово» на странице без мебели: кнопка «Далее» вместо «Обновить», действие next", () => {
+    const h = done();
+    expect(h).toContain('data-tcf-act="next"');
+    expect(h).toContain(">Далее<");
+    expect(h).not.toContain("Обновить");
+    expect(h).not.toContain('data-tcf-act="reload"');
+  });
+  it("EN: «Next»", () => {
+    const h = done({ en: true });
+    expect(h).toContain(">Next<");
+    expect(h).not.toContain("Refresh");
+  });
+  it("(−) мебель на странице уже есть (правка обставленной квартиры) — «Обновить» как было", () => {
+    const h = done({ items: true });
+    expect(h).toContain('data-tcf-act="reload"');
+    expect(h).toContain(">Обновить<");
+    expect(h).not.toContain("Далее");
+  });
+  it("(−) хода мебели не было (total 0) — «Далее» вести некуда: «Обновить»", () => {
+    const h = done({ mk: { ...MK, total: 0 } });
+    expect(h).toContain('data-tcf-act="reload"');
+    expect(h).not.toContain("Далее");
+  });
+  it("(−) пока идёт расстановка и до «Подтвердить» — «Далее» нет", () => {
+    expect(world({ st: "run", m: { st: "run", done: 3, total: 7, rooms: {} } }).api.tcfBarHtml("")).not.toContain("Далее");
+    expect(world({ st: "idle" }).api.tcfBarHtml("")).not.toContain("Далее");
+  });
+  it("код страницы: «Далее» не перезагружает страницу само, нажатие открывает «Интерьер», плашка комнаты — та же кнопка", () => {
+    expect(at("function tcfTick(){", "\n}\n")).toContain("!tcfNext()");
+    expect(html).toContain("else if(a==='next')tcfGoNext()");
+    expect(at("function tcfGoNext(){", "\n")).toContain("tcfReload()");
+    expect(html).toContain("</b></span>${tcfDoneBtn()}`;}");
+    // вкладки «Интерьер» нет, пока страница держит данные без мебели (до перезагрузки по «Далее»)
+    expect(at("function trTabsSync(){", "\n}\n")).toContain("trNoInterior()");
   });
 });
