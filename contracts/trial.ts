@@ -188,6 +188,9 @@ export const trialRoomEditIn = z.object({
   /** true — черновик (T-20261111-16): правка сохраняется без пересборки, в сборку идёт по «Подтвердить планировку» (`confirm`).
    *  Новая страница шлёт всегда; без поля (старая страница) — как раньше: правка подтверждена и сразу ставит пересборку `edit`. */
   draft: z.boolean().optional(),
+  /** Новый контур комнаты (S4 плана try-redaktor-plana-01: тяга стены; вершины в см, координаты панели). Есть — сервер сам считает охват и
+   *  площадь по контуру, `w_cm`/`d_cm` клиента игнорирует; нет — как раньше (габариты, контур масштабирует воркер). */
+  contour: z.array(z.tuple([z.number().finite(), z.number().finite()])).min(3).max(PLAN_EDITOR.contour_max_vertices).optional(),
 });
 export type TrialRoomEditIn = z.infer<typeof trialRoomEditIn>;
 /** Правка, как её получает воркер при claim любой пересборки (накладывает на копию `result` перед сборкой). */
@@ -196,6 +199,8 @@ export type TrialRoomEdit = {
   built: boolean;
   /** «размеры верны» в окне подтверждения (T-20261111-16): сборка ставит комнате `user_dims` и без правки размера */
   dimsOk: boolean;
+  /** контур правки (S4, `trial_room_edits.contour`): вершины в см; null — правка без контура */
+  contour?: [number, number][] | null;
 };
 
 // ── Окна и двери агента на плане тура (план trial-room-edit-01, Е4; `db/init/029-trial-opening-edits.sql`) ─────────────────

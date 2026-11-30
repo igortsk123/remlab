@@ -25,6 +25,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (body instanceof Response) return body;
   const r = await askRoomEdit(id, body);
   if (!r.ok) return trialJson({ ok: false, error: r.error, ...(r.version !== undefined ? { version: r.version } : {}) }, r.status);
-  return trialJson({ ok: true, repeated: r.repeated, unchanged: r.unchanged, edit: r.edit, ...(r.draft ? { draft: true } : {}) },
+  return trialJson({ ok: true, repeated: r.repeated, unchanged: r.unchanged, edit: r.edit, ...(r.draft ? { draft: true } : {}),
+    ...(r.areaM2 !== undefined ? { area_m2: r.areaM2 } : {}) },
     r.unchanged || r.draft ? 200 : 202);
 }

@@ -14,6 +14,8 @@ export const PENDING = sql`(confirmed_at is null or draft is not null)`;
 export type RoomDraft = {
   roomKey: string; panel: string; srcId: string; anchor: { x: number; y: number }; name: string; kind: string;
   w: number | null; d: number | null; requestId: string;
+  /** контур (S4, `db/init/055`): вершины в см; null — правка без контура */
+  contour?: [number, number][] | null;
 };
 
 /** Был ли уже такой `request_id` у правки (подтверждённой или черновика) этого задания. */
@@ -29,14 +31,17 @@ export async function writeRoomDraft(tx: Tx, id: string, d: RoomDraft): Promise<
   const [row] = await q<{ confirmed: boolean }>(tx, sql`select confirmed_at is not null as confirmed from trial_room_edits
       where job_id = ${id} and room_key = ${d.roomKey} for update`);
   const anchor = JSON.stringify(d.anchor);
+  const contour = d.contour ? JSON.stringify(d.contour) : null;           // null → столбец null (не jsonb 'null': check `055`)
   if (!row) {
-    await tx.execute(sql`insert into trial_room_edits (job_id, room_key, panel, src_id, anchor, name, kind, w_cm, d_cm, built, request_id)
-        values (${id}, ${d.roomKey}, ${d.panel}, ${d.srcId}, ${anchor}::jsonb, ${d.name}, ${d.kind}, ${d.w}, ${d.d}, false, ${d.requestId})`);
+    await tx.execute(sql`insert into trial_room_edits (job_id, room_key, panel, src_id, anchor, name, kind, w_cm, d_cm, contour, built, request_id)
+        values (${id}, ${d.roomKey}, ${d.panel}, ${d.srcId}, ${anchor}::jsonb, ${d.name}, ${d.kind}, ${d.w}, ${d.d}, ${contour}::jsonb, false, ${d.requestId})`);
   } else if (!row.confirmed) {
     await tx.execute(sql`update trial_room_edits set anchor = ${anchor}::jsonb, name = ${d.name}, kind = ${d.kind}, w_cm = ${d.w}, d_cm = ${d.d},
-        request_id = ${d.requestId}, updated_at = now() where job_id = ${id} and room_key = ${d.roomKey}`);
+        contour = ${contour}::jsonb, request_id = ${d.requestId}, updated_at = now() where job_id = ${id} and room_key = ${d.roomKey}`);
   } else {
-    const draft = JSON.stringify({ name: d.name, kind: d.kind, w_cm: d.w, d_cm: d.d, anchor: d.anchor, request_id: d.requestId });
+    // без `contour` в черновике ключа нет: `draft->'contour'` — SQL null, подтверждение снимает контур (правка сторон окном без тяги)
+    const draft = JSON.stringify({ name: d.name, kind: d.kind, w_cm: d.w, d_cm: d.d, anchor: d.anchor, request_id: d.requestId,
+      ...(d.contour ? { contour: d.contour } : {}) });
     await tx.execute(sql`update trial_room_edits set draft = ${draft}::jsonb, updated_at = now() where job_id = ${id} and room_key = ${d.roomKey}`);
   }
 }
@@ -99,6 +104,7 @@ export async function confirmDrafts(tx: Tx, id: string, rid: string): Promise<{ 
       name = coalesce(draft->>'name', name), kind = coalesce(draft->>'kind', kind),
       w_cm = case when draft is null then w_cm else (draft->>'w_cm')::int end,
       d_cm = case when draft is null then d_cm else (draft->>'d_cm')::int end,
+      contour = case when draft is null then contour else draft->'contour' end,
       anchor = coalesce(draft->'anchor', anchor), request_id = coalesce(draft->>'request_id', request_id),
       draft = null, confirmed_at = now(), rebuild_id = ${rid}, built = false, updated_at = now()
     where job_id = ${id} and ${PENDING} returning room_key as k`);
