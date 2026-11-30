@@ -44,6 +44,7 @@ REPO_MAP = [                                   # (путь в репо, путь
     ('tools/floorplan/etazhi/ext.py', 'ext.py'),
     ('tools/floorplan/etazhi/plan_to_result.py', 'plan_to_result.py'),      # T-try-etazhi-0 (28.11): переходник Этажей → result.json /try — из репо, не из 2234
     ('tools/floorplan/etazhi/neutral_names.py', 'neutral_names.py'),      # 28.11 (T-171/хвост, чистка балкона): модуль в репо, из базы 2234 больше не берётся
+    ('tools/floorplan/etazhi/kruzhki.py', 'kruzhki.py'),      # 30.11 (storozh ink_fon): сторож берёт порог фона листа у кружков (kruzhki.porog_fona) — один источник правила
 ]
 FLOORPLAN_MAP = [('tools/floorplan/%s' % n, 'floorplan/%s' % n) for n in ('input_step.py', 'cleanup.py', 'apartment_cut.py',
                                                                           'quarter_turn.py', 'deskew_min.json')]      # резерв 74: cleanup читает deskew_min.json при импорте, input_step импортирует quarter_turn — оба рядом в плоском floorplan/
