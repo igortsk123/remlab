@@ -13,7 +13,7 @@ import { randomToken } from "@/lib/token";
 import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
-import { checkContour, sameContour, type Pt } from "@/lib/trial/room-contour";
+import { checkContour, sameContour, scaleContour, type Pt } from "@/lib/trial/room-contour";
 import { checkDraftLimit, DraftLimit, dropRoomDraft, seenRequest, writeRoomDraft } from "@/lib/trial/repo-draft";
 import { q, type Tx } from "@/lib/trial/repo-rebuild";
 import { roomKindOf } from "@/lib/trial/room-kind";
@@ -91,15 +91,26 @@ export async function askRoomEdit(id: string, inp: TrialRoomEditIn, dir = trialD
     try { now = text === null ? null : roomNow(JSON.parse(text), inp.room); } catch { now = null; }
     if (!now) return no(422, "bad_room");
     // контур (S4): охват и площадь считает сервер по контуру, `w_cm`/`d_cm` клиента не берём; «как построено» — тот же контур страницы
-    const chk = inp.contour ? checkContour(inp.contour) : null;
+    // Контур уже хранится у комнаты (тянули стену), а пришли только габариты/имя (окно правки): правка — полное состояние комнаты, поэтому
+    // контур не теряем: габариты масштабируют ХРАНИМЫЙ контур (от центра охвата, как `room_edits._scaled`), без габаритов — он остаётся
+    const roomKey0 = `${now.panel}|${now.srcId}`;
+    let cIn: readonly Pt[] | undefined = inp.contour;
+    if (!cIn) {
+      const [prev] = await q<{ c: unknown }>(tx, sql`select coalesce(draft->'contour', contour) as c from trial_room_edits
+          where job_id = ${id} and room_key = ${roomKey0}`);
+      const stored = Array.isArray(prev?.c) ? (prev!.c as Pt[]) : null;
+      const want = nextDims(now, inp.w_cm, inp.d_cm);
+      if (stored) cIn = want ? scaleContour(stored, want.w, want.d) : stored;
+    }
+    const chk = cIn ? checkContour(cIn) : null;
     if (chk && !chk.ok) return no(422, chk.error);
-    const contour = inp.contour && chk?.ok ? (inp.contour.map((p) => [p[0], p[1]]) as [number, number][]) : null;
+    const contour = cIn && chk?.ok ? (cIn.map((p) => [p[0], p[1]]) as [number, number][]) : null;
     const dims = chk?.ok ? { w: r1(chk.bbox.w), d: r1(chk.bbox.d) } : nextDims(now, inp.w_cm, inp.d_cm);
     const sameDims = contour ? sameContour(contour, now.contour) : sameAsBuilt(now, dims);
     const areaM2 = chk?.ok ? chk.areaM2 : undefined;
     // окошко показывает подпись страницы (`titleRu`), сборщик хранит подпись плана (`name`) — любое из них = имя не меняли
     const sameName = inp.name === now.name || inp.name === now.title;
-    const roomKey = `${now.panel}|${now.srcId}`;
+    const roomKey = roomKey0;
     if (sameName && sameDims) {
       if (inp.draft) await dropRoomDraft(tx, id, roomKey);       // вернули к построенному — черновика больше нет
       return { ok: true, repeated: false, unchanged: true, edit: null };

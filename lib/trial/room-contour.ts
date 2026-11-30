@@ -74,6 +74,14 @@ export function checkContour(c: readonly Pt[], lim: ContourLimits = contourLimit
   return { ok: true, bbox, areaM2: contourAreaM2(c, lim.rect_tol) };
 }
 
+/** Контур, масштабированный по осям до охвата `w` × `d` от центра прежнего охвата (так же, как `tools/floorplan/room_edits.py:_scaled`). */
+export function scaleContour(c: readonly Pt[], w: number, d: number): Pt[] {
+  const b = boxOf(c);
+  if (!(b.w > 0) || !(b.d > 0)) return c.map((p): Pt => [p[0], p[1]]);
+  const cx = b.x + b.w / 2, cy = b.y + b.d / 2, sx = w / b.w, sy = d / b.d;
+  return c.map((p): Pt => [r1(cx + (p[0] - cx) * sx), r1(cy + (p[1] - cy) * sy)]);
+}
+
 /** Тот же контур с точностью до `tolCm` по каждой вершине (порядок и число вершин те же) — «правки нет». */
 export function sameContour(a: readonly Pt[] | null | undefined, b: readonly Pt[] | null | undefined, tolCm = 0.5): boolean {
   if (!a || !b || a.length !== b.length) return false;

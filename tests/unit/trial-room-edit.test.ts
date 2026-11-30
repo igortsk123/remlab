@@ -33,7 +33,7 @@ describe("правка комнаты: контракт и правила", () =
 
   it("комната страницы → панель, id плана, подпись, текущие габариты (правка важнее прочитанного), центр в долях охвата панели", () => {
     expect(roomNow(bundle, "bedroom-1")).toEqual({ panel: "p1", srcId: "r2", name: "BEDROOM 1", title: "Спальня 1", kind: "bedroom",
-      orig: box(400), w: 420, d: 310, anchor: { x: 0.75, y: 0.5 } });
+      orig: box(400), w: 420, d: 310, anchor: { x: 0.75, y: 0.5 }, contour: null });
     expect(roomNow(bundle, "living")).toMatchObject({ w: 400, d: 300, anchor: { x: 0.25, y: 0.5 } });
     expect(roomNow(bundle, "kitchen-1")).toBeNull();
     expect(roomNow({}, "living")).toBeNull();
