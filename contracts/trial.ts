@@ -585,6 +585,9 @@ export const trialKomnatyDoc = komnatyEkran.extend({
     .min(2).max(KOMNATY_KVARTIR_MAX).optional(),
   /** Квартира, взятая по умолчанию (её экран — сам документ): ближе к общей из объявления (`try_etazhi.odna_kvartira`). */
   kvartira: kvartiraNomer.optional(),
+  /** Ни одна квартира не совпала с общей из объявления (`kvartira-vybor.json: sovpadenie_dolya`, директор 29.11): по умолчанию не выбрано, `kvartira`
+   *  нет; страница просит выбрать, «Далее» без `kvartira` — 422 `need_kvartira`. Только вместе с `kvartiry`. */
+  vyborNuzhen: z.literal(true).optional(),
   /** задание Gemini таблицы комнат (владельцу): сервер вынимает при приёме, в сохранённом документе поля нет (`repo-zadaniya.ts`) */
   zadaniya: trialZadaniya.optional(),
 });

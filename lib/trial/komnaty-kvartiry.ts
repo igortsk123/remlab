@@ -3,13 +3,16 @@
 
 import type { TrialKomnatyDoc } from "@/contracts/trial";
 
-export type Kvartiry = { list: { apt: number; summa: number | null }[]; def: number };
+export type Kvartiry = { list: { apt: number; summa: number | null }[]; def: number | null; nuzhen: boolean };
 
-/** Переключатель есть, если вариантов ≥ 2 и квартира по умолчанию среди них; иначе null (только строка «несколько квартир» и комментарий). */
+/** Переключатель есть, если вариантов ≥ 2 и квартира по умолчанию среди них — или по умолчанию не выбрано (`vyborNuzhen`: ни одна не совпала
+ *  с общей из объявления; тогда `def` null и без выбора «Далее» не уходит). Иначе null (только строка «несколько квартир» и комментарий). */
 export function kvartiryOf(doc: TrialKomnatyDoc): Kvartiry | null {
   const list = (doc.kvartiry ?? []).map((v) => ({ apt: v.apt, summa: v.summa }));
-  if (list.length < 2 || doc.kvartira === undefined || !list.some((v) => v.apt === doc.kvartira)) return null;
-  return { list, def: doc.kvartira };
+  if (list.length < 2) return null;
+  if (doc.vyborNuzhen) return { list, def: null, nuzhen: true };
+  if (doc.kvartira === undefined || !list.some((v) => v.apt === doc.kvartira)) return null;
+  return { list, def: doc.kvartira, nuzhen: false };
 }
 
 /** Экран выбранной квартиры. Общее для листа (что взято с сайта, идёт ли сверка, «несколько квартир») — из самого документа: воркер дописывает

@@ -146,6 +146,9 @@ const en = {
     // переключатель квартир (совет 106 § 3.4): на листе 2–4 целых квартиры — таблица каждой, выбранная строится
     manyAptsVybor: (n: number) => `The plan shows ${n} apartments — pick yours, or describe in the comment how to find it`,
     kvartiraN: (n: number) => `Apartment ${n}`, kvartiryLabel: "Your apartment",
+    // ни одна квартира не совпала с площадью объявления (директор 29.11): по умолчанию не выбрано, без выбора «Далее» не уходит
+    manyAptsNikakaya: "None of the apartments matches the listing area — pick yours",
+    kvartiraNuzhna: "Pick your apartment above — without it we cannot build the plan",
     sajtHar: "listing details", sajtOpis: "description",
   },
   // Экран отказа «не план» (T-try-ne-plan; текст и кнопки — владелец TG 2253): код листа и читатель оба сказали «не план»
@@ -250,6 +253,8 @@ const ru: TrialText = {
     manyAptsLabel: "Комментарий", manyAptsPlaceholder: "Например: квартира слева, обведена красным",
     manyAptsVybor: (n: number) => `На планировке ${n} ${ruPlural(n, "квартира", "квартиры", "квартир")} — выберите вашу или опишите в комментарии, как её найти`,
     kvartiraN: (n: number) => `Квартира ${n}`, kvartiryLabel: "Ваша квартира",
+    manyAptsNikakaya: "Ни одна квартира не совпала с площадью объявления — выберите вашу",
+    kvartiraNuzhna: "Выберите вашу квартиру выше — без этого план не построить",
     sajtHar: "характеристики", sajtOpis: "описание",
   },
   notPlan: {

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { KOMNATY_KVARTIR_MAX, trialKomnatyDoc, trialKomnatyGoIn, type TrialKomnatyDoc } from "@/contracts/trial";
 import { textOf } from "@/lib/trial/i18n";
-import { fitDocOf, pravkiFit } from "@/lib/trial/repo-komnaty";
+import { fitDocOf, needKvartira, pravkiFit } from "@/lib/trial/repo-komnaty";
 import { docOfKvartira, kvartiryOf } from "@/lib/trial/komnaty-kvartiry";
 
 const cell = { v: 3.2, yellow: false, why: null, src: "plan" as const };
@@ -44,7 +44,7 @@ describe("переключатель квартир на Э2", () => {
 
   it("страница: по умолчанию — квартира воркера, выбор — экран этой квартиры, общее для листа — из документа", () => {
     const doc = trialKomnatyDoc.parse({ ...DOC, sverka: "Сверяем с листом…" }) as TrialKomnatyDoc;
-    expect(kvartiryOf(doc)).toEqual({ list: [{ apt: 1, summa: 29.9 }, { apt: 2, summa: 25.5 }], def: 2 });
+    expect(kvartiryOf(doc)).toEqual({ list: [{ apt: 1, summa: 29.9 }, { apt: 2, summa: 25.5 }], def: 2, nuzhen: false });
     const s1 = docOfKvartira(doc, 1);
     expect(s1.rows.map((r) => r.name)).toEqual(["Кухня", "Комната", "Коридор"]);
     expect(s1.sverka).toBe("Сверяем с листом…");
@@ -75,5 +75,21 @@ describe("переключатель квартир на Э2", () => {
     expect(en.manyAptsVybor(3)).toMatch(/^The plan shows 3 apartments/);
     expect([ru.kvartiraN(2), en.kvartiraN(2)]).toEqual(["Квартира 2", "Apartment 2"]);
     expect(ru.kvartiryLabel).not.toBe(en.kvartiryLabel);
+  });
+
+  it("ни одна не совпала с площадью объявления (vyborNuzhen): по умолчанию не выбрано, «Далее» без выбора — 422 need_kvartira", () => {
+    const doc = trialKomnatyDoc.parse({ ...DOC, kvartira: undefined, vyborNuzhen: true }) as TrialKomnatyDoc;
+    expect(kvartiryOf(doc)).toEqual({ list: [{ apt: 1, summa: 29.9 }, { apt: 2, summa: 25.5 }], def: null, nuzhen: true });
+    expect(needKvartira(doc, undefined)).toBe(true);
+    expect(needKvartira(doc, 1)).toBe(false);
+    expect(pravkiFit(fitDocOf(doc, 1), [pr(2)])).toBe(true);                       // выбрал — правки к его экрану
+    expect(needKvartira(trialKomnatyDoc.parse(DOC) as TrialKomnatyDoc, undefined)).toBe(false);   // −контроль: совпала — выбор не обязателен
+    expect(needKvartira(trialKomnatyDoc.parse({ ...K2, vyborNuzhen: true }) as TrialKomnatyDoc, undefined)).toBe(false);   // без переключателя — нечего выбирать
+    expect(trialKomnatyDoc.safeParse({ ...DOC, vyborNuzhen: false }).success).toBe(false);   // признак только «true»
+    const ru = textOf("ru").komnaty;
+    const en = textOf("en").komnaty;
+    expect(ru.manyAptsNikakaya).toBe("Ни одна квартира не совпала с площадью объявления — выберите вашу");
+    expect(en.manyAptsNikakaya).toMatch(/^None of the apartments matches the listing area/);
+    expect(ru.kvartiraNuzhna).not.toBe(en.kvartiraNuzhna);
   });
 });

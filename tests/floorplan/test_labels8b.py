@@ -327,6 +327,76 @@ def test_varianty_kvartir_minus():
     assert R['_why_variantov_max']
 
 
+# Ответы Gemini 8b мерки l8b-mera2 (c8b, 29.11): комнаты с номером квартиры, как пришли (pt не нужен порогу). Общая — из объявления листа.
+def _r(apt, typ, area, name=None):
+    return {'name': name, 'type': typ, 'area_text': area, 'area_m2': float(area) if area else None, 'apt': apt}
+
+
+SPB_10463179 = {'plan': 'yes', 'apartments': 2, 'dims': [], 'totals': [], 'rooms': [          # две квартиры по ~40 м², в объявлении 56,5
+    _r(1, 'bedroom', '11.0', '6'), _r(1, 'living', '19.1', '5'), _r(1, 'kitchen', '5.1', '4'), _r(1, 'hall', '4.4', '1'),
+    _r(1, 'bathroom', None, '3'), _r(1, 'wc', None, '2'),
+    _r(2, 'bedroom', '11.2', '9'), _r(2, 'living', '17.7', '4'), _r(2, 'hall', '4.9', '1'), _r(2, 'kitchen', '5.2', '3'),
+    _r(2, 'bathroom', None, '2'), _r(2, 'storage', '0.4', '5'), _r(2, 'storage', '0.9', '8')]}
+SPB_OBYAVLENIE = '3к, 56.5м², 2/5 этаж, ул. Московское шоссе, 4, Пушкин, квартира'
+KAZAN_10643283 = {'plan': 'yes', 'apartments': 2, 'dims': [], 'totals': [{'text': '46.62/83.35/87.30'}, {'text': '19.52/40.38/41.73'}], 'rooms': [
+    _r(1, 'bedroom', '15.10', 'Спальня'), _r(1, 'living', '17.32', 'Общая комната'), _r(1, 'kitchen', '14.37', 'Кухня'),
+    _r(1, 'storage', '3.13', 'Кладовая'), _r(1, 'bathroom', '3.06'), _r(1, 'wc', '1.55'), _r(1, 'corridor', '14.62'),
+    _r(1, 'bedroom', '14.20', 'Спальня'), _r(1, 'balcony', '4.26'), _r(1, 'balcony', '3.64'),
+    _r(2, 'living', '19.52', 'Общая комната'), _r(2, 'kitchen', '10.56', 'Кухня'), _r(2, 'hall', '6.50'), _r(2, 'bathroom', '3.80'),
+    _r(2, 'balcony', '4.50')]}
+KAZAN_OBYAVLENIE = '3к, 82.3м², 9/18 этаж, ул. Наиля Юсупова, 9, Казань, квартира'
+
+
+def test_porog_spb_ni_odna_ne_sovpala_vybor_nuzhen():
+    """Директор 29.11: spb-10463179 — 39,6 и 40,3 м² при 56,5 в объявлении (дальше 10 %) → по умолчанию не выбрано, выбор человека обязателен;
+    таблица пока — ближайшей (кв. 2), выбор человека берёт свою и K (номер для Opus) — из выбора."""
+    R = json.loads(te.KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    assert R['sovpadenie_dolya'] == 0.10 and R['_why_sovpadenie_dolya'] and R['summa_bez_ulicy'] is True and R['_why_summa_bez_ulicy']
+    out, kv = te.odna_kvartira(SPB_10463179, SPB_OBYAVLENIE)
+    assert kv['summy'] == {'1': 39.6, '2': 40.3} and kv['po_umolchaniyu'] is None and kv['vybor_nuzhen'] is True
+    assert kv['vzyata'] == 2 and {r['apt'] for r in out['rooms']} == {2}                # пока не выбрано — таблица ближайшей (40,3)
+    assert kv['prichina'].startswith('ни одна квартира не совпала с общей 56,5 м² из объявления (ближе всех кв. 2 — 40,3 м²')
+    _, kv2 = te.odna_kvartira(SPB_10463179, SPB_OBYAVLENIE, vzyat=1)
+    assert kv2['vzyata'] == 1 and kv2['po_umolchaniyu'] is None and kv2['prichina'].startswith('выбрал человек; ни одна')
+    assert {r['apt'] for r in te.odna_kvartira(SPB_10463179, SPB_OBYAVLENIE, vzyat=1)[0]['rooms']} == {1}
+    var = te.varianty_kvartir(SPB_10463179, kv, _sobrat, SPB_OBYAVLENIE)
+    assert var['po_umolchaniyu'] is None and [v['apt'] for v in var['varianty']] == [1, 2]
+    doc = te.s_variantami({'v': 1, 'rows': [], 'kvartira': 2}, var)
+    assert doc['vyborNuzhen'] is True and 'kvartira' not in doc and [k['apt'] for k in doc['kvartiry']] == [1, 2]
+
+
+def test_porog_kazan_yavnoe_sovpadenie_bez_balkonov():
+    """Явное совпадение: kazan-10643283 — кв. 1 без балконов 83,35 м² (итог на листе) при 82,3 в объявлении (1,3 %) → по умолчанию кв. 1, выбора не нужно.
+    −контроль: с балконами (91,25 м², 10,9 %) не совпала бы — правило summa_bez_ulicy нужно."""
+    out, kv = te.odna_kvartira(KAZAN_10643283, KAZAN_OBYAVLENIE)
+    assert kv['summy'] == {'1': 83.35, '2': 40.38} and kv['po_umolchaniyu'] == 1 == kv['vzyata'] and 'vybor_nuzhen' not in kv
+    assert out['totals'] == [{'text': '46.62/83.35/87.30'}]
+    var = te.varianty_kvartir(KAZAN_10643283, kv, _sobrat, KAZAN_OBYAVLENIE)
+    doc = te.s_variantami({'v': 1, 'rows': [], 'vyborNuzhen': True}, var)
+    assert doc['kvartira'] == 1 and 'vyborNuzhen' not in doc
+    assert [v['summa'] for v in var['varianty']] == [83.35, 40.38]                    # на переключателе — сумма без балконов, как общая в объявлении
+    s_balkonami = sum(r['area_m2'] for r in KAZAN_10643283['rooms'] if r['apt'] == 1)
+    assert round(s_balkonami, 2) == 91.25 and abs(s_balkonami - 82.3) > 0.10 * 82.3
+
+
+def test_minus_porog_bez_obshchej_i_vypolnyaetsya_rovno(monkeypatch, tmp_path):
+    """−контроль: общей нет — порог не применяется (первая, как раньше); ровно на границе 10 % — совпала; правило снято — выбор не требуется."""
+    _, kv = te.odna_kvartira(SPB_10463179, '')
+    assert kv['po_umolchaniyu'] == 1 and 'vybor_nuzhen' not in kv
+    _, kv = te.odna_kvartira(SPB_10463179, 'Общая площадь 44,5 м²')                     # кв. 2: 4,2 м² < 10 % от 44,5 (4,45) — совпала
+    assert kv['po_umolchaniyu'] == 2 and 'vybor_nuzhen' not in kv
+    _, kv = te.odna_kvartira(SPB_10463179, 'Общая площадь 45 м²')                       # ближе кв. 2: 4,7 м² > 4,5 — не совпала
+    assert kv['po_umolchaniyu'] is None and kv['vybor_nuzhen'] is True
+    R = json.loads(te.KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    f = tmp_path / 'kv.json'
+    f.write_text(json.dumps({k: v for k, v in R.items() if k not in ('sovpadenie_dolya', 'summa_bez_ulicy')}), encoding='utf-8')
+    monkeypatch.setattr(te, 'KVARTIRA_VYBOR', f)
+    _, kv = te.odna_kvartira(SPB_10463179, SPB_OBYAVLENIE)
+    assert kv['po_umolchaniyu'] == 2 and 'vybor_nuzhen' not in kv                    # без правила — как до него (ближайшая по умолчанию)
+    _, kv = te.odna_kvartira(KAZAN_10643283, KAZAN_OBYAVLENIE)
+    assert kv['summy']['1'] == 91.25                                                  # без summa_bez_ulicy — балконы в сумме
+
+
 def test_skvoznoj_varianty_v_fajl(tmp_path, sheet, monkeypatch, capsys):
     """Задание /try целиком (настоящий KT.build): две квартиры → komnaty.json — квартира по умолчанию, komnaty-varianty.json — таблица на каждую."""
     kom = _skvoznoj(tmp_path, sheet, monkeypatch)
@@ -444,6 +514,22 @@ def test_sverka_sboj_variantov_pereklyuchatel_ostaetsya(tmp_path, monkeypatch):
     sent = []
     assert 'пометка снята' in te.run_sverka(tmp_path, lambda: None, lambda d: (sent.append(d), 200)[1], wait_s=1, poll_s=0.01)
     assert sent[0]['kvartiry'] == was['kvartiry'] and sent[0]['kvartira'] == 2
+
+
+def test_sverka_nesyot_vybor_nuzhen(tmp_path, monkeypatch):
+    """Ни одна не совпала: экран сверки — без kvartira, с vyborNuzhen; упала пересборка вариантов — признак берётся с прежнего экрана."""
+    src, kv = te.odna_kvartira(SPB_10463179, SPB_OBYAVLENIE)
+    vhod = {'src': src, 'chitatel': 'labels6-try', 'pp': None, 'person_text': '', 'listing_text': SPB_OBYAVLENIE,
+            'sverka': 'idet', 'npl': {}, 'kvartira': kv, 'src_vse': SPB_10463179}
+    (tmp_path / te.VHOD_FILE).write_text(json.dumps(vhod, ensure_ascii=False), encoding='utf-8')
+    te.run_sverka(tmp_path, lambda: None, None, wait_s=1, poll_s=0.01)
+    doc = json.loads((tmp_path / te.EKRAN_FILE).read_text(encoding='utf-8'))
+    assert doc['vyborNuzhen'] is True and 'kvartira' not in doc and [k['apt'] for k in doc['kvartiry']] == [1, 2]
+    (tmp_path / te.VHOD_FILE).write_text(json.dumps(vhod, ensure_ascii=False), encoding='utf-8')
+    monkeypatch.setattr(te, 'varianty_kvartir', lambda *a, **kw: 1 / 0)
+    sent = []
+    te.run_sverka(tmp_path, lambda: None, lambda d: (sent.append(d), 200)[1], wait_s=1, poll_s=0.01)
+    assert sent[0]['vyborNuzhen'] is True and 'kvartira' not in sent[0] and sent[0]['kvartiry'] == doc['kvartiry']
 
 
 def test_minus_sverka_bez_vseh_kvartir_variantov_net(tmp_path):

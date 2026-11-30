@@ -98,6 +98,8 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
     rid.current = null; setErr(null); setBad(null);
   };
   const pick = (a: number) => { setApt(a); rid.current = null; setErr(null); setBad(null); };
+  // ни одна квартира не совпала с площадью объявления (директор 29.11): по умолчанию не выбрано — таблицы нет, пока человек не выберет
+  const zhdyom = !!kv?.nuzhen && apt === null;
   const input = (c: CellKey, cell: Cell, p: Pole, label: string) =>
     <Input id={c} cell={cell} value={values[c] ?? ""} changed={(values[c] ?? "").trim() !== (init[c] ?? "")} unit={unit(p)} label={label}
       bad={bad === c} sverka={!!sverka} t={t} onChange={set(c)} />;
@@ -105,6 +107,11 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
   async function send(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
+    if (zhdyom) {                                       // выбор обязателен: «Далее» без квартиры не уходит (сервер тоже ответит 422 need_kvartira)
+      setErr(t.kvartiraNuzhna);
+      document.querySelector<HTMLButtonElement>('[data-testid^="komnaty-kvartira-"]')?.focus();
+      return;
+    }
     const b = buildPravki(shown, values, times.current[kk] ?? {});
     if (!b.ok) { setBad(b.bad); setErr(t.badNumber); document.getElementById(`km-${b.bad}`)?.focus(); return; }
     rid.current ??= newRequestId();
@@ -128,12 +135,14 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
   return (
     <form className={`${l.card} ${s.askCard}`} data-testid="trial-komnaty" onSubmit={(e) => void send(e)} noValidate>
       <h1 className={s.askTitle}>{lead}</h1>
-      {more.map((p) => <p key={p} className={s.askLead}>{p}</p>)}
+      {/* «проверьте цифры… или сразу „Далее“» — про таблицу; пока квартира не выбрана, таблицы нет и «Далее» не уходит */}
+      {zhdyom ? null : more.map((p) => <p key={p} className={s.askLead}>{p}</p>)}
       <UluchshatelBanner id={id} lang={lang} />
       <OwnerSteps id={id} only={["labels"]} />
-      {shown.note ? <p className={k.note} role="note">{shown.note}</p> : null}
+      {shown.note && !zhdyom ? <p className={k.note} role="note">{shown.note}</p> : null}
       {/* сверка с листом (OCR) ещё идёт — таблица рабочая, пометки «проверьте» дорисуются сами (опрос статуса); T-try-bystro-tablica */}
-      <p className={sverka ? k.sverka : undefined} role="status" aria-live="polite" data-testid="komnaty-sverka" hidden={!sverka}>{sverka ?? ""}</p>
+      <p className={sverka ? k.sverka : undefined} role="status" aria-live="polite" data-testid="komnaty-sverka" hidden={!sverka || zhdyom}>{sverka ?? ""}</p>
+      {zhdyom ? null : <>
       {shown.empty ? <p className={k.note} role="note">{shown.empty}</p> : null}
       <table className={k.table} key={kk}>
         <thead><tr>{cols.map((c, i) => <th key={i} scope="col">{c}</th>)}</tr></thead>
@@ -152,19 +161,22 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
           <Whys span={4} items={[[shown.total.name, shown.total.cell]]} />
         </tbody>
       </table>
+      </>}
+      {/* площадь из объявления видна и до выбора квартиры — по ней человек и узнаёт свою */}
       {sajt ? (
         <p className={k.sajt} data-testid="komnaty-sajt">
           {sajt}{doc.sajt?.url ? <> — <a href={doc.sajt.url} target="_blank" rel="noopener noreferrer nofollow">{t.sajtLink}</a></> : null}
         </p>
       ) : null}
-      {shown.asks.length ? (
+      {shown.asks.length && !zhdyom ? (
         <div className={k.asks}><b>{t.asksTitle}</b><ul>{shown.asks.map((a) => <li key={a}>{a}</li>)}</ul></div>
       ) : null}
       {/* на листе несколько целых квартир, выделенной нет (98б § 5 п.2): просьба и поле комментария — он дословно уходит в приписку Opus; «Далее» не блокируем.
-          2–4 квартиры с таблицей каждой (совет 106 § 3.4) — переключатель: таблица выше сразу показывает выбранную, «Далее» строит её */}
+          2–4 квартиры с таблицей каждой (совет 106 § 3.4) — переключатель: таблица выше сразу показывает выбранную, «Далее» строит её.
+          Ни одна не совпала с площадью объявления (директор 29.11) — по умолчанию не выбрано, таблица появится после выбора, без выбора «Далее» не уходит */}
       {doc.manyApts || kv ? (
         <div className={k.many} data-testid="komnaty-many">
-          <p role="note">{kv ? t.manyAptsVybor(kv.list.length) : t.manyApts}</p>
+          <p role="note" data-testid="komnaty-many-text">{kv?.nuzhen ? t.manyAptsNikakaya : kv ? t.manyAptsVybor(kv.list.length) : t.manyApts}</p>
           {kv ? (
             <div className={k.kvartiry} role="group" aria-label={t.kvartiryLabel} data-testid="komnaty-kvartiry">
               {kv.list.map((v) => (

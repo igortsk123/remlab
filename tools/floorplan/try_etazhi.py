@@ -476,7 +476,7 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
     if var:
         s_variantami(doc, var)
     elif was is not None and was.get('kvartiry'):              # переключатель квартир не пропадает со страницы
-        doc.update(kvartiry=was['kvartiry'], kvartira=was.get('kvartira'))
+        doc.update({k: was[k] for k in ('kvartiry', 'kvartira', 'vyborNuzhen') if was.get(k) is not None})
     _atomic(wd / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
     _atomic(wd / EKRAN_FILE, json.dumps(doc, ensure_ascii=False))
     if var:
@@ -534,6 +534,13 @@ def _m2(v: float) -> str:
     return ('%.2f' % v).rstrip('0').rstrip('.').replace('.', ',')
 
 
+def _ulica_fn():
+    """Комната читателя → балкон/лоджия/терраса? Та же проверка, что у таблицы комнат (`komnaty_tablica.ulica`, правила `komnaty_rules.json`)."""
+    import komnaty_tablica as KT
+    R = KT.rules()
+    return lambda r: KT.ulica(str(r.get('name') or ''), r.get('type'), R)
+
+
 KVARTIRA_FAJL = 'komnaty-kvartira.txt'      # выбор человека на Э2 — номер квартиры (кладёт воркер при «Далее» из claim `komnaty.kvartira`; пусто — по умолчанию)
 VARIANTY_FILE = 'komnaty-varianty.json'     # таблица на КАЖДУЮ квартиру листа (фаза komnaty) — для переключателя на Э2 без новых вызовов Gemini
 
@@ -565,7 +572,8 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
         return src, None
     R = json.loads(KVARTIRA_VYBOR.read_text(encoding='utf-8'))
     apts = sorted({r['apt'] for r in rooms if isinstance(r, dict)})
-    summy = {a: round(sum(v for r in rooms if isinstance(r, dict) and r['apt'] == a
+    ulica = _ulica_fn() if R.get('summa_bez_ulicy') else (lambda r: False)      # общая — без балконов и лоджий (как в объявлении и БТИ)
+    summy = {a: round(sum(v for r in rooms if isinstance(r, dict) and r['apt'] == a and not ulica(r)
                           for v in [_chislo_m2(r.get('area_m2') if r.get('area_m2') is not None else r.get('area_text'))] if v), 2)
              for a in apts}
     tot, otkuda = None, ''
@@ -574,6 +582,7 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
         if t:
             tot, otkuda = float(t['m2']), gde
             break
+    nuzhen = False                                               # ни одна квартира не совпала с общей — по умолчанию не выбираем (директор 29.11, совет 112)
     if tot is None:
         a = int(R['bez_obshchej_apt']) if int(R['bez_obshchej_apt']) in apts else apts[0]
         prichina = 'общей площади в объявлении нет — первая'
@@ -581,14 +590,19 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
         best = min(abs(summy[x] - tot) for x in apts)
         a = min(x for x in apts if abs(summy[x] - tot) <= best + float(R['ravenstvo_m2']))
         drugie = ', '.join('кв. %d — %s' % (x, _m2(summy[x])) for x in apts if x != a)
-        prichina = 'сумма комнат %s м² ближе к общей %s м² из %s (%s)' % (_m2(summy[a]), _m2(tot), otkuda, drugie)
-    umolch = a
+        if tot > 0 and best > float(R.get('sovpadenie_dolya', 1e9)) * tot:
+            nuzhen = True
+            prichina = ('ни одна квартира не совпала с общей %s м² из %s (ближе всех кв. %d — %s м², %s) — выбор человека; без него таблица кв. %d'
+                        % (_m2(tot), otkuda, a, _m2(summy[a]), drugie, a))
+        else:
+            prichina = 'сумма комнат %s м² ближе к общей %s м² из %s (%s)' % (_m2(summy[a]), _m2(tot), otkuda, drugie)
+    umolch = None if nuzhen else a
     if vzyat is not None:
         if isinstance(vzyat, int) and not isinstance(vzyat, bool) and vzyat in apts:
-            prichina = ('выбрал человек' if vzyat == a else 'выбрал человек; по умолчанию была бы %d: %s' % (a, prichina))
+            prichina = ('выбрал человек' if vzyat == umolch else 'выбрал человек; ' + (prichina if nuzhen else 'по умолчанию была бы %d: %s' % (a, prichina)))
             a = vzyat
         else:
-            prichina += '; выбор человека %r — нет такой квартиры на листе, взята по умолчанию' % (vzyat,)
+            prichina += '; выбор человека %r — нет такой квартиры на листе, взята %s' % (vzyat, 'ближайшая' if nuzhen else 'по умолчанию')
     novyj = {}
     keep = []
     for i, r in enumerate(src.get('rooms') or []):
@@ -611,7 +625,8 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
         if chis:
             totals = [totals[min(chis)[1]]]
     out = {**src, 'rooms': keep, 'dims': dims, 'totals': totals, 'apartments': n}
-    return out, {'apartments': n, 'vzyata': a, 'po_umolchaniyu': umolch, 'prichina': prichina, 'summy': {str(x): summy[x] for x in apts}}
+    return out, {'apartments': n, 'vzyata': a, 'po_umolchaniyu': umolch, 'prichina': prichina, 'summy': {str(x): summy[x] for x in apts},
+                 **({'vybor_nuzhen': True} if nuzhen else {})}
 
 
 def varianty_kvartir(src: dict | None, kv: dict | None, sobrat, listing_text: str = '', person_text: str = '') -> dict | None:
@@ -644,7 +659,12 @@ def s_variantami(doc: dict, var: dict | None) -> dict:
         return doc
     doc['kvartiry'] = [{'apt': v['apt'], 'summa': v.get('summa'), 'doc': {k: x for k, x in sverka_doc(v['tab']).items() if k != 'zadaniya'}}
                        for v in var['varianty']]
-    doc['kvartira'] = var['po_umolchaniyu']
+    if var.get('po_umolchaniyu') is None:                        # ни одна не совпала с общей (kvartira-vybor.json sovpadenie_dolya): без выбора «Далее» не уходит
+        doc.pop('kvartira', None)
+        doc['vyborNuzhen'] = True
+    else:
+        doc['kvartira'] = var['po_umolchaniyu']
+        doc.pop('vyborNuzhen', None)
     return doc
 
 
