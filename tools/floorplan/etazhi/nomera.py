@@ -204,7 +204,7 @@ def sverit(nomera: dict | None, tab: dict | None, plan: dict, *, fit: dict | Non
     po_stroke = {n['stroka']: n for n in spisok}
     pv = TS.privyazka(tab, _ided(plan), sheet_px=sheet_px, fit=fit, total=total, R=RT)
     T = pv['T']
-    out['privyazka'] = {'kak': T['how'] if T else 'не привязать', 'par': T.get('n') if T else None, 'prichina': pv['prichina']}
+    out['privyazka'] = {'kak': T['how'] if T else ('вырождена' if pv['vyrozhdena'] else 'не привязать'), 'par': T.get('n') if T else None, 'prichina': pv['prichina']}
     vse_metki = {str(n['metka']) for n in spisok}
 
     def itog():

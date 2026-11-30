@@ -184,9 +184,21 @@ def register(rooms: list, labels: list, sheet_px: tuple, PV: dict) -> dict | Non
     return best
 
 
+def vyrozhdena(fit: dict | None) -> str | None:
+    """Подгонка вырождена («план лёг на кусочек листа», T-20261130-podgonka-vyrozhd, совет 117 § 1)? Читает блок `fit['vyrozhd']`, который кладёт ОДНА функция
+    `etazhi/podgonka.py:proverit` (признак и вторая попытка — только там; здесь не считается). → причина строкой или None (блока нет / исправлена второй попыткой)."""
+    v = fit.get('vyrozhd') if isinstance(fit, dict) else None
+    if isinstance(v, dict) and v.get('itog') == 'vyrozhdena':
+        return str(v.get('prichina') or 'подгонка плана к листу вырождена')
+    return None
+
+
 def fit_T(fit: dict | None, PV: dict) -> dict | None:
-    """Пиксель листа → метры плана по fit.json наложения (масштаб px на единицу плана, сдвиг), если подгонка надёжна (доля точек в 3 px), без отражения по Y. Иначе None."""
+    """Пиксель листа → метры плана по fit.json наложения (масштаб px на единицу плана, сдвиг), если подгонка надёжна (доля точек в 3 px), без отражения по Y. Иначе None.
+    Вырожденная подгонка (`vyrozhdena`: вторая попытка тоже не легла) — None: по положению молчат все, кто читает эту функцию (в т. ч. ДК «нарисована другая квартира»)."""
     if not isinstance(fit, dict) or fit.get('found') != 'fit' or fit.get('flipy') or fit.get('rot_deg'):
+        return None
+    if vyrozhdena(fit):
         return None
     s, sh = fit.get('scale_px_per_unit_cm'), fit.get('shift_px')
     if not (isinstance(s, (int, float)) and s > 0 and isinstance(sh, (list, tuple)) and len(sh) == 2):
@@ -221,17 +233,20 @@ def _fm(v) -> str:
 
 
 def privyazka(tablica: dict, plan: dict, *, sheet_px=None, fit: dict | None = None, total: float | None = None, R: dict | None = None,
-              SR: dict | None = None) -> dict:
+              SR: dict | None = None, dlya: str = 'nomera') -> dict:
     """Точки подписей строк таблицы → метры плана: ОДНА привязка для сверки С5 (`sverit`) и номеров комнат (`etazhi/nomera.py`, совет 96 ❓2).
     → {'prichina': почему не привязать|None, 'k', 'rooms' (`vector_rooms`), 'zamechanie', 'L' [(строка, x_px, y_px, площадь листа|None)] без общей,
-    'obsh' {номера строк — подпись равна общей площади}, 'T' (привязка|None), 'pts' {номер строки: Point в метрах}, 'svoi' — подписи в пределах плана}.
+    'obsh' {номера строк — подпись равна общей площади}, 'T' (привязка|None), 'pts' {номер строки: Point в метрах}, 'svoi' — подписи в пределах плана,
+    'vyrozhdena' — причина, если подгонка по чернилам вырождена (`vyrozhdena(fit)`), иначе None}.
+    Вырожденная подгонка (совет 117 § 1): по чернилам НЕ берётся; `dlya='nomera'` (по умолчанию: сверка номеров, имена, положение правок через неё) — запасная привязка по площадям
+    остаётся, `how = «по площадям (подгонка вырождена)»`; `dlya='polozhenie'` (пометки С5 по положению) — по площадям не подставляется, T = None. Нет и её — T = None, причина названа.
     Чистая функция: входы не меняет."""
     R, SR = R or rules(), SR or storozh_rules()
     PV = R['privyazka']
     stroki = [r for r in (tablica or {}).get('stroki') or [] if isinstance(r, dict)]
     units = (plan or {}).get('units') or 'm'
     k = UNITS.get(units)
-    o = {'prichina': None, 'k': k, 'rooms': [], 'zamechanie': None, 'L': [], 'obsh': set(), 'T': None, 'pts': {}, 'svoi': []}
+    o = {'prichina': None, 'k': k, 'rooms': [], 'zamechanie': None, 'L': [], 'obsh': set(), 'T': None, 'pts': {}, 'svoi': [], 'vyrozhdena': None}
     if k is None:
         o['prichina'] = 'единицы плана неизвестны: %r' % (units,)
         return o
@@ -265,15 +280,21 @@ def privyazka(tablica: dict, plan: dict, *, sheet_px=None, fit: dict | None = No
     lab_area = [(x, y, a) for (_r, x, y, a) in L if a is not None]
 
     # наложение по чернилам ПЕРВЫМ, если оно точное (доля точек стен в 3 px ≥ fit_pervym_doli_3px); иначе по площадям; нет — наложение с порогом надёжности
-    Tf = fit_T(fit, PV)
+    vyr = vyrozhdena(fit)
+    o['vyrozhdena'] = vyr
+    Tf = fit_T(fit, PV)                                     # вырождена → None
     T = Tf if Tf and (fit.get('inliers_share_le_3px') or 0) >= PV['fit_pervym_doli_3px'] else None
-    if T is None and len(lab_area) >= 1:
+    if T is None and len(lab_area) >= 1 and not (vyr and dlya == 'polozhenie'):
         T = register(rooms, lab_area, (sw, sh), PV)
+        if T is not None and vyr:
+            T = dict(T, how='по площадям (подгонка вырождена)')
     if T is None:
         T = Tf
     o.update(L=L, obsh=obsh, T=T)
     if T is None:
-        o['prichina'] = 'нет привязки подписей к плану (по площадям — меньше 3 пар, по чернилам — подгонка ненадёжна или не дана)'
+        o['prichina'] = ('подгонка плана к листу вырождена (%s), по площадям не привязать' % vyr if vyr and dlya == 'nomera' else
+                         'подгонка плана к листу вырождена (%s): по положению не проверяем' % vyr if vyr else
+                         'нет привязки подписей к плану (по площадям — меньше 3 пар, по чернилам — подгонка ненадёжна или не дана)')
         return o
 
     # свои подписи: чужие (соседняя квартира на листе) не сверяем
@@ -306,14 +327,14 @@ def sverit(tablica: dict, plan: dict, *, sheet_px=None, fit: dict | None = None,
         out['itog'] = _itog(out, len(stroki))
         return out
 
-    pv = privyazka(tablica, plan, sheet_px=sheet_px, fit=fit, total=total, R=R, SR=SR)
+    pv = privyazka(tablica, plan, sheet_px=sheet_px, fit=fit, total=total, R=R, SR=SR, dlya='polozhenie')     # пометки по положению: на вырожденной подгонке молчат (совет 117 § 1)
     k, rooms = pv['k'], pv['rooms']
     if k is None or not rooms:
         return vse_ne_sverino(pv['prichina'])
     if pv['zamechanie']:
         out['privyazka_zamechanie'] = pv['zamechanie']
     T = pv['T']
-    out['privyazka'] = {'kak': T['how'] if T else 'не привязать', 'par': T.get('n') if T else None}
+    out['privyazka'] = {'kak': T['how'] if T else ('вырождена' if pv['vyrozhdena'] else 'не привязать'), 'par': T.get('n') if T else None}
     if T is None:
         return vse_ne_sverino(pv['prichina'])
     obsh, pts, svoi = pv['obsh'], pv['pts'], pv['svoi']
