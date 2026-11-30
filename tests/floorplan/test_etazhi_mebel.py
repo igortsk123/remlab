@@ -220,3 +220,49 @@ def test_cfg_etazhi_furnish_env():
     assert wk.Cfg.from_env({**base, 'TRIAL_ETAZHI_FURNISH': '0'}).etazhi_furnish is False
     assert wk.Cfg.from_env({**base, 'TRIAL_ETAZHI_FURNISH': '1'}).etazhi_furnish is True
     assert wk.Cfg.from_env({}).furnish is True                         # старый путь не меняется
+
+
+# ── спальни уже в ПЕРВОМ результате (дефект на живом 29.11: до «Подтвердить» спальни листа без надписей — «Эту комнату не обставляем») ──
+
+def _list_bez_nadpisej():
+    from pathlib import Path
+    fx = json.loads((Path(__file__).resolve().parents[1] / 'fixtures' / 'etazhi-spalni-list-bez-nadpisej.json').read_text(encoding='utf-8'))
+    return fx, {'panels': [json.loads(json.dumps(fx['panel']))]}
+
+
+def test_spalni_list_bez_nadpisej_kak_v_tablice():
+    """Лист без надписей: правило даёт спальнями ровно те комнаты, что таблица комнат (11,4 и 13,3 м²); «Комната 5» 16,75 м² без окна у стены,
+    «Комната 3» 2,6 м², балкон, кухня, санузлы — нет. −контроль: в первом результате задания все они были kind other (спален 0)."""
+    import etazhi_edit as EE
+    fx, res = _list_bez_nadpisej()
+    assert [r for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom'] == []
+    got = EE.spalni(res)
+    assert sorted(a for _p, _i, _n, a in got) == fx['spalni_po_tablice_m2'] == [11.4, 13.3]
+    assert all(r['name'].startswith('Комната') for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom')    # имя не меняется
+
+
+def test_pervyj_rezultat_etazhej_uzhe_so_spalnyami(tmp_path, monkeypatch):
+    """Проход задания Этажей (`try_etazhi.run_job`, агент подменён): result.json — сразу со спальнями по тому же правилу, а не только после
+    «Подтвердить» (тогда тур до подтверждения писал у спален «не обставляем»). Комнаты и проёмы — с листа без надписей."""
+    import copy
+
+    import test_try_etazhi as T
+    import try_etazhi as te
+    from PIL import Image
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', __import__('sys').executable)
+    fx, _ = _list_bez_nadpisej()
+    orig = te.to_result
+
+    def to_result(ctx, col, status):
+        r = orig(ctx, col, status)
+        r['panels'] = [dict(r['panels'][0], rooms=copy.deepcopy(fx['panel']['rooms']), openings=copy.deepcopy(fx['panel']['openings']))]
+        return r
+    monkeypatch.setattr(te, 'to_result', to_result)
+    sheet = tmp_path / 'in.png'
+    Image.new('RGB', (400, 300), 'white').save(sheet)
+    a = T.job_args(tmp_path, sheet)
+    assert te.run_job(a, T.fake_chain(tmp_path)) == 0
+    res = json.loads((tmp_path / 'wd' / 'result.json').read_text(encoding='utf-8'))
+    beds = sorted(r['areaM2'] for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom')
+    assert beds == fx['spalni_po_tablice_m2']
+    assert all('bedroom_assigned' in r['flags'] for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom')
