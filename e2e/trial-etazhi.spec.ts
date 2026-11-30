@@ -356,6 +356,7 @@ function s4BundleText(jobId: string, panels: S4Panel[]): string {
 }
 
 test("С4: окна и двери — лист и план в одном масштабе, выбор, сдвиг, ширина, добавить, удалить; «Сохранить» → пересборка → готово; во весь экран", async ({ page, request }) => {
+  test.slow(); // С4 снимает много кадров, на базе 27–29 с при нагрузке — 30.11 директор
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });
