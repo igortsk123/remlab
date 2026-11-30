@@ -650,7 +650,10 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
         dims.append(d)
     totals = [t for t in src.get('totals') or [] if isinstance(t, dict)]
     if R.get('itogi_blizhe_k_summe') and len(totals) > 1:
-        chis = [(abs(v - summy[a]), j) for j, t in enumerate(totals) for v in [_chislo_m2(t.get('text'))] if v]
+        import komnaty_tablica as KT                        # итог из нескольких чисел («46.62/83.35/87.30») — его общая по тому же правилу KT.itog
+        dol = float(KT.rules()['dopusk_dolya'])
+        chis = [(abs(v - summy[a]), j) for j, t in enumerate(totals)
+                for v in [((KT.itog(t.get('text'), summy[a], None, dol)['obshchaya'] or {}).get('znach'))] if v]
         if chis:
             totals = [totals[min(chis)[1]]]
     out = {**src, 'rooms': keep, 'dims': dims, 'totals': totals, 'apartments': n}
