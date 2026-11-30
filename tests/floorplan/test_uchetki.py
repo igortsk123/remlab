@@ -151,7 +151,11 @@ def test_repo_rules_file_is_valid_and_has_four_accounts():
     r = U.load_rules()
     assert [a['name'] for a in r['uchetki']] == ['pakardev', 'algor', 'common', 'router']
     assert U.thresholds(r, {}) == (100, 100, 70, 60)                                             # предпочтение = пороги стражей opus_agent (FIVE_PAUSE, WEEK_STOP)
-    assert (U.thresholds(r, {})[2], U.thresholds(r, {})[3]) == (AG.FIVE_PAUSE, AG.WEEK_STOP)
+    import importlib.util                                                                       # свежая копия: try_komment.main() в соседнем тесте двигает oa.WEEK_STOP у общего модуля
+    sp = importlib.util.spec_from_file_location('opus_agent_fresh_uchetki', FP / 'opus_agent.py')
+    fresh = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(fresh)
+    assert (U.thresholds(r, {})[2], U.thresholds(r, {})[3]) == (fresh.FIVE_PAUSE, fresh.WEEK_STOP)
     assert all(a['limit'].endswith('limit-tekst') and a['claude'].endswith('/claude') for a in r['uchetki'])
     assert [a['name'] for a in U.enabled(r)] == ['pakardev', 'algor', 'common', 'router']
 
