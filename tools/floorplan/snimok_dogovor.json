@@ -1,0 +1,41 @@
+{
+ "_about": "Договор «репо ↔ снимок рисующего» (T-20261130-r2-uchet-pravil-try; совет 122 § 4.1). Снимок (ZHIVOY → versii-kandidat/…) лежит вне репо, CI его не видит: новый ключ раннера в try_etazhi → снимок без него — КАЖДОЕ задание падает на разборе ключей; флаг K of N вкл → раннер снимка не читает kvartira_kn — номер квартиры молча не доходит. Здесь записано, что репо передаёт снимку: ключи и переменные окружения скриптов снимка, ключи listing.json, имена файлов ответа, значения, которые снимок принимает списком. Сторона репо (договор = код) — tools/ops/tests/test_snimok_dogovor.py; сторона снимка — python3 tools/ops/snimok_dogovor.py (rc 0 — сходится, 1 — расхождение, 2 — не прочитано). Обобщает kn_flag_check (строка kvartira_kn с esli_flag).",
+ "zhivoy": "~/remlab-logs/etazhi-walls/voronka/ZHIVOY",
+ "zhivoy_env": "TRIAL_ETAZHI_ZHIVOY",
+ "skripty": {
+  "run_sb100.agent.py": {
+   "repo_vyzov": "tools/floorplan/try_etazhi.py:agent_step",
+   "klyuchi": ["--sheets-dir", "--sheets", "--reader", "--agent-dir", "--agent-effort", "--labels5", "--cap", "--labels5-cap", "--par", "--snap", "--out"],
+   "znacheniya": {"--reader": "agent"},
+   "env": ["VORONKA_DIR"]
+  },
+  "reader_v2.py": {
+   "repo_vyzov": "tools/floorplan/try_etazhi.py:labels5_step",
+   "klyuchi": ["--cap", "--total-cap"],
+   "env": ["READER2_OUT", "READER2_PLANS"]
+  },
+  "plan_to_result.py": {
+   "repo_vyzov": "tools/floorplan/try_etazhi.py:to_result",
+   "klyuchi": ["--plan", "--sheet", "--out", "--scale-status", "--fit"],
+   "env": []
+  }
+ },
+ "listing": [
+  {"klyuch": "dlya_llm", "pishet": "tools/floorplan/try_etazhi.py", "chitaet": "run_sb100.agent.py:addendum", "chto": "добавка агенту — объявление по ссылке"},
+  {"klyuch": "kvartira_kn", "pishet": "tools/floorplan/try_pripiska.py", "chitaet": "run_sb100.agent.py:addendum", "esli_flag": "tools/scout/rules/try-pripiska.json#enabled", "chto": "номер квартиры K из N (kn_flag_check): нужен снимку только при включённом флаге"}
+ ],
+ "otvet": [
+  {"imya": "answer.txt", "chitaet": "tools/floorplan/try_etazhi.py", "pishet": ["run_sb100.agent.py", "nc-models/vetka_a_12.py"], "chto": "ответ агента лёг — срок чтения и стадия «проверяется»"},
+  {"imya": "plan-clean.json", "chitaet": "tools/floorplan/try_etazhi.py", "pishet": ["run_sb100.agent.py"], "chto": "план после чистки"},
+  {"imya": "guard.json", "chitaet": "tools/floorplan/try_etazhi.py", "pishet": ["run_sb100.agent.py"], "chto": "итог сторожа"},
+  {"imya": "overlay.json", "chitaet": "tools/floorplan/try_etazhi.py", "pishet": ["run_sb100.agent.py"], "chto": "числа наложения"},
+  {"imya": "fit.json", "chitaet": "tools/floorplan/try_etazhi.py", "pishet": ["overlay_status.py"], "chto": "привязка плана к листу"},
+  {"imya": "calls.jsonl", "chitaet": "tools/floorplan/try_etazhi.py", "pishet": ["run_sb100.agent.py", "tools/floorplan/opus_agent.py", "reader_v2.py"], "chto": "журнал вызовов: задание агента, расход"},
+  {"imya": "table.tsv", "chitaet": "tools/floorplan/try_etazhi.py", "pishet": ["run_sb100.agent.py"], "chto": "ярлык исхода листа"},
+  {"imya": "STOP", "chitaet": "tools/floorplan/try_etazhi.py", "pishet": ["run_sb100.agent.py", "tools/floorplan/opus_agent.py"], "chto": "стоп агента (лимит, неделя)"},
+  {"imya": "labels5.json", "chitaet": "tools/floorplan/try_etazhi.py", "pishet": ["reader_v2.py"], "chto": "подписи листа"}
+ ],
+ "znacheniya_snimka": [
+  {"env": "TRIAL_AGENT_EFFORT", "fajl": "tools/floorplan/opus_agent.py", "imya": "EFFORTS", "chto": "все допустимые значения env (tools/floorplan/sroki.json) снимок принимает; иначе opus_agent.set_effort откажет на каждом задании"}
+ ]
+}
