@@ -1050,6 +1050,24 @@ def _ekran_kletka(k: dict | None, R: dict) -> dict:
     return {'v': v, 'yellow': bool(zh), 'why': why, 'src': k.get('src')}
 
 
+def imya_s_nomerom(r: dict, n: dict | None) -> str:
+    """Имя строки, как его видит человек (Э2 и комнаты итога — ОДИН источник; номера комнат, совет 96 ❓2): номер из `nomera` таблицы
+    (`etazhi/nomera.sobrat`) после имени — «Спальня 2» (так же пишет лист, и тур переводит его с номером: «Bedroom 2», `trial_bundle.room_titles`);
+    номер уже в имени («Комната 2», «Санузел 4») — имя как есть; в конце имени другое число («Спальня 12») — «1 · Спальня 12»; без имени на листе
+    («Помещение N» по порядку строк) — «Помещение <номер>», чтобы не совпасть с чужим номером листа. Номера нет — имя строки как раньше."""
+    s = ' '.join(str(r.get('nazvanie') or '').split())
+    m = str((n or {}).get('metka') or '')
+    if not m:
+        return s
+    if not r.get('imya_na_liste') and not r.get('imya_iz_slov') and re.fullmatch(r'Помещение \S+', s):
+        return 'Помещение ' + m
+    if re.search(r'(?:^|\s)' + re.escape(m) + r'(?:$|\s)', s):
+        return s
+    if not s:
+        return m
+    return f'{m} · {s}' if re.search(r'\d\s*$', s) else f'{s} {m}'
+
+
 def ekran(tab: dict | None, R: dict | None = None) -> dict:
     """Таблица комнат → документ экрана Э2 (`contracts/trial.ts:trialKomnatyDoc`, v=1): заголовок и столбцы по TG 1965, строка на комнату
     (`n` — номер строки таблицы, им же адресуется правка руками), общая — всегда жёлтая, переспросы строкой, «План нечёткий» над таблицей.
@@ -1057,6 +1075,7 @@ def ekran(tab: dict | None, R: dict | None = None) -> dict:
     R = R or rules()
     tab = tab or {}
     stroki = tab.get('stroki') or []
+    nom = {n['stroka']: n for n in ((tab.get('nomera') or {}).get('nomera') or []) if isinstance(n, dict) and n.get('metka') and n.get('pt')}
     obsh = tab.get('obshchaya') or {}
     zh = obsh.get('zhilaya') or {}
     total = {'name': str(obsh.get('nazvanie') or R.get('obshchaya_nazvanie') or 'Общая площадь'), 'cell': _ekran_kletka(obsh.get('ploshchad'), R),
@@ -1067,8 +1086,11 @@ def ekran(tab: dict | None, R: dict | None = None) -> dict:
     return {'v': EKRAN_V, 'title': [str(x) for x in (tab.get('zagolovok') or R.get('zagolovok') or [])],
             'cols': [str(x) for x in (tab.get('stolbcy') or R.get('stolbcy') or [])][:4],
             'note': tab.get('nad_tablicey') or None, 'empty': None if stroki else R.get('ekran_pusto'),
-            'rows': [{'n': int(r['nomer']), 'name': str(r.get('nazvanie') or ''), 'outside': bool(r.get('ulica')),
-                      'cells': {p: _ekran_kletka(r.get(p), R) for p in POLYA}} for r in stroki],
+            'rows': [{'n': int(r['nomer']), 'name': imya_s_nomerom(r, nom.get(r['nomer'])), 'outside': bool(r.get('ulica')),
+                      'cells': {p: _ekran_kletka(r.get(p), R) for p in POLYA},
+                      **({'metka': str(nom[r['nomer']]['metka'])[:8],                                   # кружок на листе Э2 (сетка листа 0–1000)
+                          'pt': [round(min(max(float(x), 0.0), 1000.0), 1) for x in nom[r['nomer']]['pt']]} if r['nomer'] in nom else {})}
+                     for r in stroki],
             'total': total, 'asks': [str(p.get('tekst')) for p in tab.get('pereprosy') or [] if p.get('tekst')],
             **({'manyApts': True} if tab.get('neskolko_kvartir') else {})}
 

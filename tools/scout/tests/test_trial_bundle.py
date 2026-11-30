@@ -1975,3 +1975,29 @@ def test_unify_cards_peek_does_not_count_offers():
     assert g.peek('1_1', 'диван')['name'] == 'Х' and g.states == {} and g.want_img == {}
     g.offer('1_1', 'диван')
     assert g.states == {'products': {'available': 1}}
+
+
+# ── правки человека у комнат в туре (совет 107 § 1, 112): то же правило, что Э4 — общий пример с vitest ───────────────────────────────
+
+def test_pometki_same_rule_as_e4_fixture():
+    fx = json.loads(open(os.path.join(HERE, "..", "..", "..", "tests", "fixtures", "trial-pometki-komnat.json"), encoding="utf-8").read())
+    got = TB.pometki(fx["result"]["panels"], None, fx["result"]["ruki_bez_komnaty"])
+    assert [{"id": n["src_id"], **{k: v for k, v in n.items() if k not in ("room", "src_id")}} for n in got] == fx["ozhidaem"]
+    assert TB.pometki([]) == [] and TB.pometki([None, {"rooms": 5}, {"rooms": [None, 7, {"id": "x"}]}]) == []   # чужие формы — пропуск
+
+
+def test_build_puts_pometki_with_tour_room_ids():
+    r1 = {**room("r1", "living", name="Lounge"), "ruki": {"status": "primeneno", "tekst": "по вашим цифрам (на плане было 19,0 м²)"}}
+    r2 = {**room("r2", "bedroom", name="Bed"), "sverka": {"tekst": "размер не сходится с листом: 12 против 10 м²", "tekst_en": "size does not match"}}
+    d = build(result(panel("p0", [r1, r2], [WINDOW, DOOR])))
+    tour = {x["src_id"]: x["id"] for p in d["trial"]["panels"] for x in p["rooms"]}
+    assert d["trial"]["pometki"] == [
+        {"room": tour["r1"], "src_id": "r1", "tone": "grey", "text": "по вашим цифрам (на плане было 19,0 м²)"},
+        {"room": tour["r2"], "src_id": "r2", "tone": "yellow", "text": "размер не сходится с листом: 12 против 10 м²", "textEn": "size does not match"}]
+    assert tour["r1"] == "living" and "pometki" not in build(simple())["trial"]           # без правок — поля нет (старые пакеты так же)
+
+
+def test_pometki_cut_to_bundle_contract():
+    long = {"id": "r", "ruki": {"status": "ne_ulozhilos", "tekst": "ж" * 900, "tekst_en": "e" * 900}}
+    got = TB.pometki([{"rooms": [long] * (TB.POMETKI_MAX + 5)}])
+    assert len(got) == TB.POMETKI_MAX == 400 and len(got[0]["text"]) == len(got[0]["textEn"]) == TB.POMETKA_MAX == 400   # как contracts/trial-bundle.ts

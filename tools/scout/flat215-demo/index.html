@@ -1433,6 +1433,9 @@ body.trial #sheet:not(.open){visibility:hidden;transition:transform .22s ease,vi
 .tr-rb.fail .btn{flex:none;padding:5px 12px;font-size:13px;min-height:0}
 #flatRooms>.hint.tr-note{display:flex;gap:8px;align-items:baseline;color:#96601F}
 .tr-note .dot{flex:none;width:8px;height:8px;border-radius:50%;background:#96601F;transform:translateY(-1px)}
+/* правка человека уложена («по вашим цифрам…», `trPlanPometki`) — серая; не уложилась / не сходится с листом — как прочие пометки */
+#flatRooms>.hint.tr-note[data-tr-pometka="grey"]{color:#5C655E}
+.tr-note[data-tr-pometka="grey"] .dot{background:#9AA39C}
 .tr-lnk{border:0;background:none;padding:0;font:inherit;color:var(--accent);font-weight:600;cursor:pointer;white-space:nowrap}
 .tr-sizes{margin-top:12px;padding:12px;border-radius:var(--radius-sm,12px);background:var(--wash-3,#F4F2ED);font-size:14px;line-height:1.4}
 .tr-sizes b{display:block;font-weight:600;color:var(--ink)}
@@ -3327,6 +3330,21 @@ function trPlanFurnFail(box){
   const why=[...new Set(bad.map(x=>refusalShort(x.code,x.outcome)))].join(', ');
   box.insertAdjacentHTML('beforeend',`<div class="hint tr-note" data-tr-furnfail="1"><span class="dot"></span><span>${escHtml(TR_EN()?`We couldn’t place the furniture: ${why} — the rooms are shown without furniture`:`Мебель не получилось расставить: ${why} — комнаты показаны без мебели`)}</span></div>`);
 }
+// TR POMETKI START
+// ПРАВКИ ЧЕЛОВЕКА У КОМНАТ ПОД ПЛАНОМ (совет 107 § 1, 112): то же, что пометки Э4 — серая «по вашим цифрам…», жёлтая «…не получилось уложить — поправьте»
+// и «размер не сходится с листом». Форма сервера — `D.trial.pometki` [{room, tone, text, textEn?}] (`trial_bundle.pometki`), тексты пишет план
+// (`plan-ruki.json`), EN — `textEn` (у старых заданий нет — русский). Только агенту с ключом `k`: покупателю «поправьте» не к месту.
+// «Поправить» нет: таблица Э2 после «Далее» закрыта, редактор плана ещё не влит (как на Э4). Нет поля — строк нет.
+function trPlanPometki(box){
+  if(!trKey())return;
+  const EN=TR_EN();
+  (((D.trial||{}).pometki)||[]).forEach(n=>{
+    if(!n||typeof n.text!=='string'||!n.text.trim()||(n.tone!=='grey'&&n.tone!=='yellow'))return;
+    const r=(n.room&&trRoom(n.room))||{}, t=(EN?r.titleEn:r.titleRu)||r.title||n.name||'', x=EN&&n.textEn?n.textEn:n.text;   // без комнаты плана — имя строки таблицы
+    box.insertAdjacentHTML('beforeend',`<div class="hint tr-note" data-tr-pometka="${n.tone}"><span class="dot"></span><span>${t?`<b>${escHtml(t)}</b> — `:''}${escHtml(x)}</span></div>`);
+  });
+}
+// TR POMETKI END
 function trMkLoad(rid){ try{ const o=JSON.parse(sessionStorage.getItem('tr-confirm-mk')||'null'); if(o&&o.rid===rid)return o; }catch(e){} return {rid}; }
 // метки хода по ответу `rebuild-status`: когда увидели первую комнату в работе (конец «3D-план строится»), когда расставлены все (конец «Расставляем мебель»), конец пересборки
 function trMarks(j,m){
@@ -4279,7 +4297,7 @@ function flatPlan(){
   if(TRIAL())trSrcPlan(box,svg,TRO_ON);               // агент: его чертёж рядом (T-20261112-52)
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
-  if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanInfo(box,R);}
+  if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}
 
 }
 // ЧЕРТЁЖ АГЕНТА РЯДОМ С НАШИМ ПЛАНОМ (T-20261112-52; владелец TG 855, выбор TG 1000 вариант А, TG 1002): «2D-планировка» — загруженный

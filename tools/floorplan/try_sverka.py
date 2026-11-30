@@ -218,33 +218,29 @@ def _fm(v) -> str:
     return ('%.2f' % v).rstrip('0').rstrip('.').replace('.', ',')
 
 
-def sverit(tablica: dict, plan: dict, *, sheet_px=None, fit: dict | None = None, total: float | None = None, R: dict | None = None, SR: dict | None = None) -> dict:
-    """Таблица комнат + plan.v1 → пометки (`sverka.json`). Чистая функция: входы не меняет.
-    sheet_px — (W, H) листа в пикселях (для привязки; нет — считаем лист квадратным и пишем это); fit — fit.json наложения (запасная привязка);
-    total — общая площадь объявления: подпись листа, равная ей, — не комната (как у сторожа); нет — общая из таблицы."""
+def privyazka(tablica: dict, plan: dict, *, sheet_px=None, fit: dict | None = None, total: float | None = None, R: dict | None = None,
+              SR: dict | None = None) -> dict:
+    """Точки подписей строк таблицы → метры плана: ОДНА привязка для сверки С5 (`sverit`) и номеров комнат (`etazhi/nomera.py`, совет 96 ❓2).
+    → {'prichina': почему не привязать|None, 'k', 'rooms' (`vector_rooms`), 'zamechanie', 'L' [(строка, x_px, y_px, площадь листа|None)] без общей,
+    'obsh' {номера строк — подпись равна общей площади}, 'T' (привязка|None), 'pts' {номер строки: Point в метрах}, 'svoi' — подписи в пределах плана}.
+    Чистая функция: входы не меняет."""
     R, SR = R or rules(), SR or storozh_rules()
-    PV, P7 = R['privyazka'], SR['p7g']
+    PV = R['privyazka']
     stroki = [r for r in (tablica or {}).get('stroki') or [] if isinstance(r, dict)]
     units = (plan or {}).get('units') or 'm'
     k = UNITS.get(units)
-    out = {'versiya': 1, 'pravila': rules_ver(), 'privyazka': None, 'stroki': [], 'pometki': [], 'ne_sverino': [], 'p7': None, 'itog': None}
-
-    def vse_ne_sverino(prichina: str):
-        for r in stroki:
-            out['stroki'].append({'nomer': r.get('nomer'), 'nazvanie': r.get('nazvanie'), 'komnata': None, 'storony': None, 'ploshchad': None, 'pometki': [],
-                                  'ne_sverino': [prichina]})
-            out['ne_sverino'].append({'nomer': r.get('nomer'), 'prichina': prichina})
-        out['itog'] = _itog(out, len(stroki))
-        return out
-
+    o = {'prichina': None, 'k': k, 'rooms': [], 'zamechanie': None, 'L': [], 'obsh': set(), 'T': None, 'pts': {}, 'svoi': []}
     if k is None:
-        return vse_ne_sverino('единицы плана неизвестны: %r' % (units,))
+        o['prichina'] = 'единицы плана неизвестны: %r' % (units,)
+        return o
     rooms = vector_rooms(plan, k)
+    o['rooms'] = rooms
     if not rooms:
-        return vse_ne_sverino('в векторе нет комнат')
+        o['prichina'] = 'в векторе нет комнат'
+        return o
     sw, sh = (float(sheet_px[0]), float(sheet_px[1])) if sheet_px else (1000.0, 1000.0)
     if not sheet_px:
-        out['privyazka_zamechanie'] = 'размер листа не задан — лист считаем квадратным'
+        o['zamechanie'] = 'размер листа не задан — лист считаем квадратным'
 
     # подписи: строки с точкой на листе (сетка 0–1000 → пиксели)
     if total is None:
@@ -271,9 +267,10 @@ def sverit(tablica: dict, plan: dict, *, sheet_px=None, fit: dict | None = None,
         T = register(rooms, lab_area, (sw, sh), PV)
     if T is None:
         T = fit_T(fit, PV)
-    out['privyazka'] = {'kak': T['how'] if T else 'не привязать', 'par': T.get('n') if T else None}
+    o.update(L=L, obsh=obsh, T=T)
     if T is None:
-        return vse_ne_sverino('нет привязки подписей к плану (по площадям — меньше 3 пар, по чернилам — подгонка ненадёжна или не дана)')
+        o['prichina'] = 'нет привязки подписей к плану (по площадям — меньше 3 пар, по чернилам — подгонка ненадёжна или не дана)'
+        return o
 
     # свои подписи: чужие (соседняя квартира на листе) не сверяем
     uni = unary_union([r['geom'] for r in rooms]).buffer(R['chuzhaya_m'])
@@ -283,7 +280,39 @@ def sverit(tablica: dict, plan: dict, *, sheet_px=None, fit: dict | None = None,
     pts = {}
     for (r, x, y, _a) in L:
         pts[r['nomer']] = Point(T['ax'] * x + T['bx'], T['ay'] * y + T['by'])
-    svoi = [(r, x, y, a) for (r, x, y, a) in L if uni.contains(pts[r['nomer']])]
+    o['pts'] = pts
+    o['svoi'] = [(r, x, y, a) for (r, x, y, a) in L if uni.contains(pts[r['nomer']])]
+    return o
+
+
+def sverit(tablica: dict, plan: dict, *, sheet_px=None, fit: dict | None = None, total: float | None = None, R: dict | None = None, SR: dict | None = None) -> dict:
+    """Таблица комнат + plan.v1 → пометки (`sverka.json`). Чистая функция: входы не меняет.
+    sheet_px — (W, H) листа в пикселях (для привязки; нет — считаем лист квадратным и пишем это); fit — fit.json наложения (запасная привязка);
+    total — общая площадь объявления: подпись листа, равная ей, — не комната (как у сторожа); нет — общая из таблицы."""
+    R, SR = R or rules(), SR or storozh_rules()
+    P7 = SR['p7g']
+    stroki = [r for r in (tablica or {}).get('stroki') or [] if isinstance(r, dict)]
+    out = {'versiya': 1, 'pravila': rules_ver(), 'privyazka': None, 'stroki': [], 'pometki': [], 'ne_sverino': [], 'p7': None, 'itog': None}
+
+    def vse_ne_sverino(prichina: str):
+        for r in stroki:
+            out['stroki'].append({'nomer': r.get('nomer'), 'nazvanie': r.get('nazvanie'), 'komnata': None, 'storony': None, 'ploshchad': None, 'pometki': [],
+                                  'ne_sverino': [prichina]})
+            out['ne_sverino'].append({'nomer': r.get('nomer'), 'prichina': prichina})
+        out['itog'] = _itog(out, len(stroki))
+        return out
+
+    pv = privyazka(tablica, plan, sheet_px=sheet_px, fit=fit, total=total, R=R, SR=SR)
+    k, rooms = pv['k'], pv['rooms']
+    if k is None or not rooms:
+        return vse_ne_sverino(pv['prichina'])
+    if pv['zamechanie']:
+        out['privyazka_zamechanie'] = pv['zamechanie']
+    T = pv['T']
+    out['privyazka'] = {'kak': T['how'] if T else 'не привязать', 'par': T.get('n') if T else None}
+    if T is None:
+        return vse_ne_sverino(pv['prichina'])
+    obsh, pts, svoi = pv['obsh'], pv['pts'], pv['svoi']
 
     # комната ↔ подпись: подпись в комнате (+0,15 м); в комнате несколько — ближе по значению к заявленной площади (иначе к внутренней), как room_ratios
     shapes = inner_shapes(plan, rooms, k, SR)

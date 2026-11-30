@@ -397,3 +397,12 @@ def test_job_build_dvazhdy_bez_pravil_do_ruki_ishodnyj(tmp_path, sheet, monkeypa
     for f in ('result', 'ruki', 'fit-ruki', 'plan-clean', 'do-ruki'):
         assert s2[f] == s1[f], f
     assert json.loads(s2['do-ruki']) == p
+
+
+def test_ruki_v_result_pravka_bez_komnaty_otdelnym_spiskom():
+    """Правка, не легшая ни на одну комнату (не нашли / номер не сверен, T-nomera-komnat), — в result.ruki_bez_komnaty: Э4 и тур пишут её строкой."""
+    b = [{"name": "5 · Кладовая", "tekst": "ваш размер 1,5 м² не получилось уложить: комната с этим номером на плане не сошлась — поправьте", "tekst_en": "x"}]
+    res = te.ruki_v_result({"panels": [{"rooms": [{"id": "p0-r0"}]}], "flags": []}, {"ruki": {}, "sverka": {}, "zh": {"flagi": ["ruki_ne_ulozhilos"]}, "bez_komnaty": b})
+    assert res["ruki_bez_komnaty"] == b and res["flags"] == ["ruki_ne_ulozhilos"]
+    res2 = te.ruki_v_result({"panels": [], "flags": []}, {"ruki": {}, "sverka": {}, "zh": {}, "bez_komnaty": []})
+    assert "ruki_bez_komnaty" not in res2                                  # нечего — поля нет (старые результаты так же)

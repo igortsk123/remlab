@@ -1,0 +1,205 @@
+"""Номера комнат — один источник (`tools/floorplan/etazhi/nomera.py`; совет 96 ❓2, шаги 3–4; директор router 29.11). Без сети, моделей и данных DEV (идёт в CI):
+синтетика — сетка 2×2 комнаты на осях стен (как test_try_sverka), лист 1000×1000 px при 100 px на метр, подпись в центре комнаты.
+  • sobrat: номер листа («2», «2а», «1ж», «5 (room)», «с/у 4», «III») — его; нет или повтор — наш, следующий свободный, сверху вниз, слева направо;
+    чужой «1» на листе не повторяем («Помещение 1» без имени на листе получает свободный номер); строка из слов человека — без номера;
+  • sverit: чистая сетка — все сверены, расхождений нет; Opus слил две комнаты → `slilis`, обе строки не сверены; потерял комнату → `mimo`;
+    нашёл комнату без точки → `bez_tochki` и новый свободный номер (мелкая < 2 м² — не считается); привязки нет → `net_privyazki`, сверенных 0;
+  • входы не меняются; CLI пишет оба файла."""
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
+import nomera as NM  # noqa: E402
+
+GRID = [(0, 0, 4, 3), (4, 0, 9, 3), (0, 3, 4, 6.5), (4, 3, 9, 6.5)]
+FIT = {'found': 'fit', 'scale_px_per_unit_cm': 1.0, 'shift_px': [0, 0], 'inliers_share_le_3px': 0.9}    # 100 px на метр, без сдвига
+SHEET = (1000, 1000)
+
+
+def _area(x0, y0, x1, y1):
+    return (x1 - x0) * (y1 - y0)
+
+
+def plan(rooms=GRID, names=None):
+    walls = []
+    for (x0, y0, x1, y1) in rooms:
+        for a, b, ext in (((x0, y0), (x1, y0), y0 == 0), ((x1, y0), (x1, y1), x1 >= 9), ((x0, y1), (x1, y1), y1 == 6.5), ((x0, y0), (x0, y1), x0 == 0)):
+            walls.append({'id': 'w%d' % (len(walls) + 1), 'from': list(a), 'to': list(b), 'kind': 'exterior' if ext else 'interior'})
+    rs = [{'id': 'r%d' % (i + 1), 'name': (names or {}).get(i, 'Комната'), 'polygon': [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+           'area': _area(x0, y0, x1, y1)} for i, (x0, y0, x1, y1) in enumerate(rooms)]
+    return {'version': 1, 'units': 'm', 'levels': [{'id': 'L0', 'walls': walls, 'openings': [], 'rooms': rs}]}
+
+
+def cell(v):
+    return {'znach': v, 'src': 'plan' if v is not None else None, 'plan': {'znach': v} if v is not None else None}
+
+
+def tab(names=None, sheet=None, drop=(), areas=True):
+    """Таблица на сетке GRID: строка i — подпись в центре комнаты i. names — имя строки, sheet — имя с листа (imya_na_liste)."""
+    st = []
+    for i, (x0, y0, x1, y1) in enumerate(GRID):
+        if i in drop:
+            continue
+        nm = (names or {}).get(i, 'Помещение %d' % (i + 1))
+        st.append({'nomer': i, 'nazvanie': nm, 'imya_na_liste': i in (sheet or ()), 'imya_iz_slov': False, 'iz_teksta': False,
+                   'pt': [round(50 * (x0 + x1)), round(50 * (y0 + y1))], 'dlina': cell(None), 'shirina': cell(None),
+                   'ploshchad': cell(_area(x0, y0, x1, y1) if areas else None)})
+    return {'stroki': st, 'obshchaya': {'ploshchad': {'znach': None}}}
+
+
+def l5(*names):
+    return {'rooms': [{'name': n} for n in names]}
+
+
+def metki(doc):
+    return {n['stroka']: (n['metka'], n['otkuda']) for n in doc['nomera']}
+
+
+# ── sobrat ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('name,m', [('2', '2'), ('2а', '2а'), ('2 А', '2а'), ('1ж', '1'), ('5 (room)', '5'), ('17 Room', '17'), ('1 Комната', '1'),
+                                    ('с/у 4', '4'), ('III', 'III'), ('Кухня', None), ('11,5', None), ('14.2 м²', None), ('', None), (None, None)])
+def test_metka_lista(name, m):
+    assert NM.metka_lista(name) == m
+
+
+def test_sobrat_nomera_lista_pervymi_nashi_svobodnye_po_poryadku_chteniya():
+    t = tab(names={1: 'Кухня', 0: 'Комната 2', 3: 'Комната 4'}, sheet={0, 1, 3})
+    t['stroki'].append({'nomer': 4, 'nazvanie': 'Кладовая', 'iz_teksta': True, 'pt': None})          # из слов человека — точки нет
+    doc = NM.sobrat(t, l5('2', 'Кухня', '', '4'))
+    assert metki(doc) == {0: ('2', 'list'), 1: ('1', 'nash'), 2: ('3', 'nash'), 3: ('4', 'list')}
+    assert [n['stroka'] for n in doc['nomera']] == [0, 1, 2, 3]                                       # сверху вниз, слева направо
+    assert {n['stroka']: n['nazvanie_na_liste'] for n in doc['nomera']} == {0: None, 1: 'Кухня', 2: None, 3: None}
+    assert doc['nomera'][0]['pt'] == [200.0, 150.0] and doc['v'] == 1
+
+
+def test_sobrat_povtor_nomera_lista_i_chuzhoe_pomeshchenie_1():
+    assert metki(NM.sobrat(tab(), l5('2', '2', '', ''))) == {0: ('2', 'list'), 1: ('1', 'nash'), 2: ('3', 'nash'), 3: ('4', 'nash')}
+    # без ответа читателя — номер из имени строки, только если имя с листа; «Помещение 1» (имени на листе нет) не забирает «1» у листа
+    doc = NM.sobrat(tab(names={0: 'Помещение 1', 1: 'Комната 1', 2: 'Балкон 2а', 3: 'Кухня'}, sheet={1, 2, 3}))
+    assert metki(doc) == {0: ('2', 'nash'), 1: ('1', 'list'), 2: ('2а', 'list'), 3: ('3', 'nash')}
+    assert {n['stroka']: n['nazvanie_na_liste'] for n in doc['nomera']} == {0: None, 1: None, 2: 'Балкон 2а', 3: 'Кухня'}
+
+
+def test_sobrat_poryadok_ryada_ne_lomaetsya_ot_nebolshogo_sdviga():
+    items = [{'pt': [700, 160]}, {'pt': [100, 170]}, {'pt': [400, 120]}, {'pt': [100, 500]}, {'pt': [50, 200]}]
+    assert [t['pt'] for t in NM.poryadok(items, 60)] == [[100, 170], [400, 120], [700, 160], [50, 200], [100, 500]]   # 200 − 120 > 60 — новый ряд
+
+
+# ── sverit ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def run(t, p, **kw):
+    kw.setdefault('sheet_px', SHEET)
+    nom = NM.sobrat(t)
+    t0, p0, n0 = copy.deepcopy(t), copy.deepcopy(p), copy.deepcopy(nom)
+    sv = NM.sverit(nom, t, p, **kw)
+    assert (t, p, nom) == (t0, p0, n0)                                                                # входы не меняются
+    return nom, sv
+
+
+def test_chistaya_setka_vse_sverenye():
+    nom, sv = run(tab(), plan())
+    assert sv['privyazka']['kak'] == 'по площадям'
+    assert sv['sverennye'] == [0, 1, 2, 3] and sv['raskhozhdeniya'] == [] and sv['itog']['sovpali_vse']
+    assert sv['komnaty'] == {str(j): {'metka': m, 'stroka': j} for j, (m, _o) in metki(nom).items()}
+
+
+def test_opus_slil_dve_komnaty():
+    p = plan([(0, 0, 9, 3), (0, 3, 4, 6.5), (4, 3, 9, 6.5)])
+    _nom, sv = run(tab(), p, fit=FIT)
+    assert sv['sverennye'] == [2, 3] and sv['komnaty'] == {'1': {'metka': '3', 'stroka': 2}, '2': {'metka': '4', 'stroka': 3}}
+    assert sv['slitye'] == {'0': {'metki': ['1', '2'], 'stroki': [0, 1]}}
+    (r,) = sv['raskhozhdeniya']
+    assert r['vid'] == 'slilis' and r['j'] == 0 and r['tekst'] == 'номера 1 и 2: на плане одна комната (слились)'
+    assert not sv['itog']['sovpali_vse'] and sv['itog']['slilis'] == 2
+
+
+def test_opus_poteryal_komnatu_mimo():
+    _nom, sv = run(tab(), plan(GRID[:3]), fit=FIT)
+    assert sv['sverennye'] == [0, 1, 2]
+    (r,) = sv['raskhozhdeniya']
+    assert r['vid'] == 'mimo' and r['stroki'] == [3] and r['vne_plana'] is False and 'не попала ни в одну комнату' in r['tekst']
+
+
+def test_komnata_bez_tochki_novyj_nomer_melkaya_ne_schitaetsya():
+    p = plan(GRID + [(9, 0, 10, 1)], names={2: 'Гардеробная'})                 # комната 2 — без подписи на листе; 4 — 1 м², ниша
+    _nom, sv = run(tab(drop={2}), p, fit=FIT)
+    assert sv['sverennye'] == [0, 1, 3] and sv['novye'] == {'2': '4'}                  # наши номера 1, 2, 3 заняты — новый «4»
+    (r,) = sv['raskhozhdeniya']
+    assert r['vid'] == 'bez_tochki' and r['j'] == 2 and r['tekst'] == 'комната плана «Гардеробная» (14 м²) без номера на листе — новый номер 4'
+
+
+def test_net_privyazki_nichego_ne_svereno():
+    _nom, sv = run(tab(areas=False), plan())                                           # площадей нет (по площадям нечем), fit не дан
+    assert sv['privyazka']['kak'] == 'не привязать' and sv['sverennye'] == [] and sv['komnaty'] == {}
+    (r,) = sv['raskhozhdeniya']
+    assert r['vid'] == 'net_privyazki' and r['metki'] == ['1', '2', '3', '4'] and r['tekst'].startswith('номера не сверены: нет привязки')
+    _nom, sv = run(tab(areas=False), plan(), fit=FIT)                                   # по чернилам — сверены
+    assert sv['privyazka']['kak'] == 'по чернилам' and sv['sverennye'] == [0, 1, 2, 3]
+
+
+def test_pustoj_list_i_net_tochek():
+    assert NM.sobrat({'stroki': []})['nomera'] == [] and NM.sobrat(None)['nomera'] == []
+    sv = NM.sverit({'nomera': []}, {'stroki': []}, plan(), sheet_px=SHEET)
+    assert sv['sverennye'] == [] and sv['itog']['sovpali_vse'] is False
+
+
+def test_cli(tmp_path):
+    (tmp_path / 'komnaty.json').write_text(json.dumps(tab(), ensure_ascii=False), encoding='utf-8')
+    (tmp_path / 'plan.json').write_text(json.dumps(plan()), encoding='utf-8')
+    assert NM.main(['sobrat', '--komnaty', str(tmp_path / 'komnaty.json'), '--out', str(tmp_path / 'nomera.json')]) == 0
+    assert NM.main(['sverit', '--nomera', str(tmp_path / 'nomera.json'), '--komnaty', str(tmp_path / 'komnaty.json'), '--plan', str(tmp_path / 'plan.json'),
+                    '--sheet-px', '1000', '1000', '--out', str(tmp_path / 'sv.json')]) == 0
+    assert json.loads((tmp_path / 'sv.json').read_text(encoding='utf-8'))['sverennye'] == [0, 1, 2, 3]
+
+
+# ── правки человека — только на сверенные по номеру комнаты (plan_ruki.sopostavit, совет 96 ❓2; шаг 3) ────────────────────────────
+
+def _s_pravkoj(t, stroka, v):
+    t = copy.deepcopy(t)
+    for r in t['stroki']:
+        if r['nomer'] == stroka:
+            r['ploshchad'] = {'znach': v, 'src': 'ruki', 'plan': {'znach': r['ploshchad']['znach']}}
+    return t
+
+
+def _ruki(t, p):
+    import plan_ruki as PR
+    return PR.primenit(p, t, None, FIT, sheet_px=SHEET)[2]
+
+
+def test_ruki_po_nomeru_tolko_sverennye():
+    t = tab()
+    t['nomera'] = NM.sobrat(t)
+    zh = _ruki(_s_pravkoj(t, 2, 10.5), plan())
+    p = zh['pravki'][0]
+    assert (p['komnata'], p['privyazka']) == (2, 'po_nomeru') and zh['nomera']['itog']['sovpali_vse'] is True and zh['bez_komnaty'] == []
+
+
+def test_ruki_slitaya_komnata_ne_sverena_i_stroka_bez_komnaty():
+    t = tab()
+    t['nomera'] = NM.sobrat(t)
+    slit = plan([(0, 0, 9, 3), (0, 3, 4, 6.5), (4, 3, 9, 6.5)])          # Opus слил строки 0 и 1 — правка строки 0 никуда не ложится
+    zh = _ruki(_s_pravkoj(t, 0, 12.5), slit)
+    p = zh['pravki'][0]
+    assert (p['komnata'], p['status'], p['prichina']) == (None, 'ne_ulozhilos', 'ne_sverena')
+    assert zh['nomera']['itog']['slilis'] == 2 and zh['komnaty'] == {}
+    [b] = zh['bez_komnaty']
+    assert b['stroka'] == 0 and 'комната с этим номером на плане не сошлась' in b['tekst'] and 'did not match' in b['tekst_en']
+
+
+def test_ruki_s_nomerami_po_ploshchadi_ne_ishchem_bez_nomerov_kak_bylo():
+    t = tab()
+    t['stroki'][3]['pt'] = None                                         # точки нет — номера нет; площадь 5×3,5 = 17,5 одна такая
+    t['nomera'] = NM.sobrat(t)
+    zh = _ruki(_s_pravkoj(t, 3, 18.0), plan())
+    assert (zh['pravki'][0]['komnata'], zh['pravki'][0]['prichina']) == (None, 'ne_sverena')
+    staraya = _s_pravkoj(t, 3, 18.0)
+    del staraya['nomera']                                               # старая таблица без номеров — прежняя пара по площади (−контроль)
+    p = _ruki(staraya, plan())['pravki'][0]
+    assert (p['komnata'], p['privyazka']) == (3, 'po_ploshchadi')

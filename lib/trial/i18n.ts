@@ -150,6 +150,9 @@ const en = {
     manyAptsNikakaya: "None of the apartments matches the listing area — pick yours",
     kvartiraNuzhna: "Pick your apartment above — without it we cannot build the plan",
     sajtHar: "listing details", sajtOpis: "description",
+    // лист с номерами комнат над таблицей (T-nomera-komnat, коммит 4): номер в кружке = номер в строке таблицы
+    listTitle: "Room numbers on your plan", listHint: "Numbers match the rows of the table. Tap the plan to zoom in.",
+    listZoom: "Plan with room numbers, full screen", listAlt: "The plan you uploaded, with room numbers",
   },
   // Экран отказа «не план» (T-try-ne-plan; текст и кнопки — владелец TG 2253): код листа и читатель оба сказали «не план»
   notPlan: {
@@ -256,6 +259,8 @@ const ru: TrialText = {
     manyAptsNikakaya: "Ни одна квартира не совпала с площадью объявления — выберите вашу",
     kvartiraNuzhna: "Выберите вашу квартиру выше — без этого план не построить",
     sajtHar: "характеристики", sajtOpis: "описание",
+    listTitle: "Номера комнат на плане", listHint: "Номера — как в строках таблицы. Нажмите на план, чтобы увеличить.",
+    listZoom: "План с номерами комнат на весь экран", listAlt: "Ваш план с номерами комнат",
   },
   notPlan: {
     title: "Не похоже на план квартиры",

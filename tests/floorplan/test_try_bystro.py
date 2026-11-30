@@ -63,7 +63,7 @@ def test_table_written_before_ocr_with_sverka_mark(tmp_path, sheet, monkeypatch,
     assert order.index('spawn') < order.index('labels5')               # фон OCR — с начала фазы, до читателей
     assert 'ocr run=True' not in order and not (wd / 'result.json').exists()
     doc = json.loads((wd / te.EKRAN_FILE).read_text(encoding='utf-8'))
-    assert doc['sverka'] == RO['sverka_tekst'] and [r['name'] for r in doc['rows']] == ['Кухня', 'Спальня']
+    assert doc['sverka'] == RO['sverka_tekst'] and [r['name'] for r in doc['rows']] == ['Кухня 1', 'Спальня 2']   # номер комнаты рядом с именем (T-nomera-komnat)
     assert not any(c['yellow'] for r in doc['rows'] for c in r['cells'].values() if c['src'] == 'plan')   # подсветки ещё нет
     vhod = json.loads((wd / te.VHOD_FILE).read_text(encoding='utf-8'))
     assert vhod['sverka'] == 'idet' and vhod['chitatel'] == 'labels6-try' and vhod['src'] == L6

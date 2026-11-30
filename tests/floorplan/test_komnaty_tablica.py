@@ -758,3 +758,34 @@ def test_neskolko_kvartir_porog_v_pravilah_i_pustaya_tablica():
     assert 'manyApts' not in KT.ekran(None)                                   # таблицы нет — документа-признака тоже
     e = KT.ekran(KT.build({'rooms': [], 'dims': [], 'totals': [], 'apartments': 2}, None, R=RB))
     assert e['manyApts'] is True and e['rows'] == []                          # комнат нет, но квартир несколько — просьба остаётся, «Далее» работает
+
+
+# ── номера комнат одним источником (T-nomera-komnat, совет 96 ❓2): имя строки Э2 и кружок на листе — из `nomera` таблицы ────────
+
+@pytest.mark.parametrize('stroka, metka, imya', [
+    ({'nazvanie': 'Спальня', 'imya_na_liste': True}, '2', 'Спальня 2'),             # номер после имени (как на листе; тур переводит «Bedroom 2»)
+    ({'nazvanie': 'Кухня 1', 'imya_na_liste': True}, '1', 'Кухня 1'),                # номер уже в имени — не дважды
+    ({'nazvanie': 'Комната 2а', 'imya_na_liste': True}, '2а', 'Комната 2а'),
+    ({'nazvanie': 'Помещение 3', 'imya_na_liste': False}, '5', 'Помещение 5'),        # без имени на листе — наш номер, не порядок строк
+    ({'nazvanie': 'Помещение 3', 'imya_na_liste': True}, '5', '5 · Помещение 3'),     # «Помещение 3» напечатано на листе — не наше, не трогаем
+    ({'nazvanie': 'Спальня 12', 'imya_na_liste': True}, '1', '1 · Спальня 12'),       # «1» внутри «12» — не номер
+    ({'nazvanie': 'Спальня', 'imya_na_liste': True}, None, 'Спальня'),               # номера нет — как раньше
+])
+def test_imya_s_nomerom(stroka, metka, imya):
+    assert KT.imya_s_nomerom(stroka, {'metka': metka} if metka else None) == imya
+
+
+def test_ekran_nomera_v_strokah_i_tochki():
+    sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
+    import nomera as NM
+    l5 = {'rooms': [room('1', '9,0', (200, 200), 'kitchen'), room('Спальня', '12', (600, 200), 'bedroom'), room('', '3', (300, 600))],
+          'dims': [], 'totals': []}
+    t = KT.build(l5, None, R=RB)
+    assert [r['name'] for r in KT.ekran(t)['rows']] == ['Кухня 1', 'Спальня', 'Помещение 3']
+    assert all('metka' not in r and 'pt' not in r for r in KT.ekran(t)['rows'])                  # без номеров — экран как прежде
+    t['nomera'] = NM.sobrat(t, l5)
+    rows = KT.ekran(t)['rows']
+    assert [(r['name'], r['metka'], r['pt']) for r in rows] == [
+        ('Кухня 1', '1', [200.0, 200.0]), ('Спальня 2', '2', [600.0, 200.0]), ('Помещение 3', '3', [300.0, 600.0])]
+    t['nomera']['nomera'][0]['pt'] = [-5, 1200]                                                     # точка за краем листа — к краю сетки (контракт 0–1000)
+    assert KT.ekran(t)['rows'][0]['pt'] == [0.0, 1000.0]

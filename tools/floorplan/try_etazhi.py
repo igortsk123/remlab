@@ -450,6 +450,7 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
                    person_parsed=vhod.get('pp'), edits=None)
     tab.update(vhod.get('npl') or {})                           # T-try-ne-plan: решение «не план» не теряется при пересборке (экран отказа остаётся)
     kvartiry_v_tablicu(tab, vhod['src'])                        # T-gemini-labels8b: квартиры — как в первой сборке
+    nomera_v_tablicu(tab, vhod['src'])                          # T-nomera-komnat: номера — как в первой сборке (тот же вход)
     if vhod.get('kvartira'):
         tab['kvartira'] = vhod['kvartira']                      # совет 106 § 2.1: какая квартира взята — не теряется при пересборке
     tab['sverka'] = 'gotovo' if lines is not None else 'sboj'
@@ -494,6 +495,19 @@ LABELS6 = 'reader_labels6_try.py'                               # читател
 
 def labels6_dir(ctx) -> Path:
     return Path(ctx.run) / 'vlm6'                               # своя папка: calls.jsonl labels5 (labels5_usd) не смешивается
+
+
+def nomera_v_tablicu(tab: dict | None, src: dict | None) -> None:
+    """T-nomera-komnat (совет 96 ❓2): номера комнат — поле `nomera` таблицы (`etazhi/nomera.sobrat`: номер листа или наш свободный);
+    из него строки Э2, кружки на листе и сверка после Opus. Сбой — таблица без номеров, как прежде."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import nomera as NM
+        if isinstance(tab, dict):
+            tab['nomera'] = NM.sobrat(tab, src)
+    except Exception as e:  # noqa: BLE001 — номера не роняют таблицу
+        log(f'номера комнат: сбой {type(e).__name__}: {e} — таблица без номеров')
 
 
 def kvartiry_v_tablicu(tab: dict | None, src: dict | None) -> dict | None:
@@ -973,6 +987,7 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
                        person_parsed=pp, edits=edits)
         tab.update(npl)                                          # T-try-ne-plan: chitatel_plan (plan/kind/what) и ne_plan (отказ, путь, журнал расхождений) — в komnaty.json
         kvartiry_v_tablicu(tab, src)                             # T-gemini-labels8b: apartments и apt строк (старый ответ → 1)
+        nomera_v_tablicu(tab, src)                               # T-nomera-komnat: номера комнат (совет 96 ❓2)
         if kv:
             tab['kvartira'] = kv                                 # какая квартира взята и почему (журнал; кнопка выбора — потом)
         if sverka:
@@ -1385,6 +1400,11 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
             _atomic(fr, Path(col['fit']).read_text(encoding='utf-8') if fit2 is fit else json.dumps(fit2, ensure_ascii=False, indent=1) + '\n')
             out['fit'] = fr
         out['ruki'] = {int(j): v for j, v in (zh.get('komnaty') or {}).items()}
+        import komnaty_tablica as KT                        # правка без комнаты плана — строкой с именем, как на Э2 (номер рядом, T-nomera-komnat)
+        nom = {n.get('stroka'): n for n in ((kom.get('nomera') or {}).get('nomera') or []) if isinstance(n, dict)}
+        rows = {r.get('nomer'): r for r in kom.get('stroki') or [] if isinstance(r, dict)}
+        out['bez_komnaty'] = [{'name': KT.imya_s_nomerom(rows.get(b['stroka']) or {'nazvanie': b.get('nazvanie')}, nom.get(b['stroka'])),
+                               'tekst': b['tekst'], 'tekst_en': b.get('tekst_en')} for b in zh.get('bez_komnaty') or []]
         sv, marks = PRK.sverka_komnat(kom, plan2, fit2, zh, sheet_px=sp)
         _atomic(pc.with_name('sverka.json'), json.dumps(sv, ensure_ascii=False, indent=1) + '\n')
         out['sverka'] = marks
@@ -1414,6 +1434,8 @@ def ruki_v_result(res: dict, ruki: dict | None) -> dict:
                 r['ruki'] = {'status': k['status'], 'bylo': k['bylo'], 'pole': k['pole'], 'tekst': k['tekst'], 'tekst_en': k.get('tekst_en')}
             if j in ruki['sverka']:
                 r['sverka'] = ruki['sverka'][j]
+    if ruki.get('bez_komnaty'):                         # правки, не легшие ни на одну комнату (не нашли / номер не сверен) — Э4 и тур пишут строкой
+        res['ruki_bez_komnaty'] = ruki['bez_komnaty']
     res['flags'] = list(dict.fromkeys(list(res.get('flags') or []) + list(ruki['zh'].get('flagi') or [])))
     return res
 

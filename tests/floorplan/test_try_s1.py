@@ -298,6 +298,8 @@ def test_phase_komnaty_writes_screen_and_never_calls_agent(tmp_path, sheet, monk
     doc = json.loads((wd / te.EKRAN_FILE).read_text(encoding='utf-8'))
     assert doc['v'] == KT.EKRAN_V and doc['cols'] == ['Комната', 'Длина', 'Ширина', 'Площадь'] and doc['total']['cell']['yellow'] is True
     assert [r['n'] for r in doc['rows']] == list(range(len(doc['rows']))) and doc['rows']
+    nom = json.loads((wd / 'komnaty.json').read_text(encoding='utf-8'))['nomera']['nomera']      # T-nomera-komnat: номера — в таблице, из них строки Э2
+    assert nom and {(n['stroka'], n['metka']) for n in nom} == {(r['n'], r['metka']) for r in doc['rows'] if 'metka' in r}
     pravki = [{'stroka': 0, 'pole': 'dlina', 'bylo': None, 'stalo': 4.0, 'vremya': '2026-11-29T10:00:00Z'}]
     (wd / 'komnaty-pravki.json').write_text(json.dumps(pravki))
     assert te.run_job(job_args(tmp_path, sheet, phase='build'), ch) == 0          # «Далее»: та же папка, агент зван один раз
