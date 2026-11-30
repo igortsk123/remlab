@@ -32,6 +32,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -51,6 +52,7 @@ LABELS5_CAP_USD = 0.30                                         # потолок 
 NO_LISTING = 'no listing text was provided for this sheet; the sheet itself is all there is'
 LISTING_MAX = 1500                                             # знаков текста объявления в добавке для агента
 SCALE_RULES_PATH = HERE / 'try_scale_rules.json'               # пороги масштаба по площади внутри стен (один источник; SCALE_LIN по осям снят 30.11)
+AGENT_SROK_DEFAULT = 600.0                                     # с: срок чтения листа агентом (TRIAL_AGENT_SROK_S) — ответа нет → обрыв без второй попытки (TG 2561)
 SENTINEL_AGENT_WAIT = 'agent'
 # С1 (план try-skvoznoy-02): задание в две фазы. `komnaty` — подписи и таблица комнат → `komnaty-ekran.json` (экран Э2), агент НЕ зовётся;
 # `build` — после «Далее» человека (правки — `komnaty-pravki.json`), в той же папке: лежащие ответы читателей не перезапрашиваются. `all` — одним ходом (проверка руками).
@@ -1372,13 +1374,79 @@ def agent_step(ctx: Ctx) -> int:
     try:
         with slot as s:
             ctx.t['slot_wait'] = round(float((s or {}).get('waited_s') or 0.0), 1) if isinstance(s, dict) else 0.0
-            ctx.t['agent_t0'] = time.time()
-            with open(ctx.root / 'runner.log', 'ab') as out:
-                rc = subprocess.run(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **ctx.agent_env), stdout=out, stderr=subprocess.STDOUT, timeout=ctx.timeout_s).returncode
+            ctx.t['agent_t0'] = t_a = time.time()
+            with open(ctx.root / 'runner.log', 'ab') as out:     # своя группа процессов: при обрыве останавливаем агента вместе с его `claude`, и только его
+                p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **ctx.agent_env), stdout=out, stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+                rc = wait_agent(ctx, p, agent_srok_s(), t_a)
     finally:
         stop.set()
     ctx.t['agent'] = round(time.time() - t0 - ctx.t.get('slot_wait', 0.0), 1)
     return rc
+
+
+def agent_srok_s(env=None) -> float:
+    """Срок чтения листа агентом, с: `TRIAL_AGENT_SROK_S` (> 0), иначе 600. Срок очереди тяжёлых (`heavy_slot`) — отдельно, сюда не входит."""
+    env = os.environ if env is None else env
+    try:
+        v = float(env.get('TRIAL_AGENT_SROK_S') or AGENT_SROK_DEFAULT)
+    except ValueError:
+        return AGENT_SROK_DEFAULT
+    return v if v > 0 else AGENT_SROK_DEFAULT
+
+
+def stop_group(p: subprocess.Popen, grace_s: float = 10.0) -> None:
+    """Остановить процесс агента со всей его группой. Группа своя (`start_new_session=True` → номер группы = pid из Popen): чужие процессы
+    не задевает (pkill/pgrep -f нельзя). SIGTERM группе → ждём сам процесс ≤ grace_s → SIGKILL остатку группы (внуки — `claude` агента)."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+        if sig == signal.SIGTERM:
+            try:
+                p.wait(timeout=grace_s)
+            except subprocess.TimeoutExpired:
+                pass
+    p.wait()
+
+
+def wait_agent(ctx: Ctx, p: subprocess.Popen, srok_s: float, t_a: float, tick: float = 1.0) -> int:
+    """Ждём раннер агента. Ответ (`opus/answer.txt`) не лёг за `srok_s` от старта → остановить группу (вторая попытка внутри агента так
+    не начнётся) и отказ `read_timeout` без повтора: человек жмёт «загрузить» сам (владелец TG 2561). Ответ лёг — ждём проверку до
+    общего срока задания (`ctx.timeout_s`, как прежде `subprocess.run(timeout=…)`). → код выхода раннера."""
+    answer = ctx.opus / 'answer.txt'
+    while True:
+        try:
+            return p.wait(timeout=tick)
+        except subprocess.TimeoutExpired:
+            pass
+        el = time.time() - t_a
+        if el >= srok_s and not answer.exists():
+            stop_group(p)
+            msg = f'агент: срок {srok_s:g} с вышел, остановлен (pid {p.pid})'
+            ctx.t['agent_srok'] = srok_s
+            ctx.t['agent'] = round(time.time() - t_a, 1)
+            log(f'{msg}; ctx.t {json.dumps({k: v for k, v in ctx.t.items() if k != "agent_t0"}, ensure_ascii=False)}')
+            zapis_sroka(ctx, msg, ctx.t['agent'], srok_s)
+            raise EtazhiError('read_timeout', False, f'etazhi: {msg}, чтение {ctx.t["agent"]:g} с')
+        if el >= ctx.timeout_s:
+            stop_group(p)
+            raise subprocess.TimeoutExpired(p.args, ctx.timeout_s)
+
+
+def zapis_sroka(ctx: Ctx, msg: str, sec: float, srok_s: float) -> None:
+    """Обрыв по сроку — строкой в журнал вызовов агента (`vetka-a/calls.jsonl`): трасса (`try_trace.collect`) покажет шаг агента с ошибкой
+    и временем чтения (сам агент, убитый посреди вызова, строку не допишет). Сбой записи — только журнал: отказ задания от неё не зависит."""
+    try:
+        d = ctx.run / 'vetka-a'
+        d.mkdir(parents=True, exist_ok=True)
+        row = {'id': f'{ctx.sid}__b', 'called': True, 'ok': False, 'error': msg, 'sec': round(sec, 1), 'srok_s': srok_s,
+               'effort': os.environ.get('TRIAL_AGENT_EFFORT') or 'medium', 'at': time.strftime('%Y-%m-%dT%H:%M:%S')}
+        with open(d / 'calls.jsonl', 'a', encoding='utf-8') as f:
+            f.write(json.dumps(row, ensure_ascii=False) + '\n')
+    except OSError as e:
+        log(f'агент: строка срока в calls.jsonl — {e}')
 
 
 def _table_verdict(run: Path) -> str | None:

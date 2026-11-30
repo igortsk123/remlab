@@ -206,6 +206,22 @@ test("задание не удалось → понятный текст и пу
   await expect(page.getByRole("main").getByRole("link", { name: "Upload a floor plan" })).toHaveAttribute("href", "/try?lang=en");
 });
 
+// T-20261130-chtenie-10min (владелец TG 2561): чтение агентом не уложилось в 10 мин — отказ сразу, без второй попытки; человек загружает снова
+test("чтение не уложилось в 10 минут → отказ без повтора, текст и кнопка «Загрузить план»", async ({ page, request }) => {
+  const id = await upload(page, "", "ru");
+  const lease = await claim(request, id);
+  const r = await request.post(`${TRIAL_BASE}/api/trial/worker/fail`, {
+    headers: AUTH, data: { ...lease, code: "read_timeout", retryable: false, detail: "etazhi: агент: срок 600 с вышел, остановлен (pid 1)" },
+  });
+  expect(r.status()).toBe(200);
+  expect((await r.json()).status).toBe("failed");                       // не в очередь: попытки на автоповтор не тратятся
+  await expect(page.getByText("Чтение не уложилось в 10 минут. Загрузите план ещё раз.")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/срок 600 с/)).toHaveCount(0);            // подробности — только в базе
+  await expect(page.getByRole("main").getByRole("link", { name: "Загрузить план" })).toHaveAttribute("href", "/try?lang=ru");
+  const [row] = await pg`select status, error_code from trial_jobs where id = ${id}`;
+  expect(row).toEqual({ status: "failed", error_code: "read_timeout" });
+});
+
 // T-20261110-07: тур без версии данных не открывался никогда — агент видел белую страницу «not ready»
 test("серый тур: пока версии нет — тур «готовится»; версия «только стены» → тур открывается", async ({ page, request }) => {
   const id = await upload(page, "", "ru");

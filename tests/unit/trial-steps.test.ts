@@ -80,6 +80,8 @@ describe("тексты", () => {
     expect(errorText("pdf_unreadable", "en")).toMatch(/PDF/);
     expect(errorText(null, "en")).toMatch(/Something went wrong/);
     expect(errorText(null, "ru")).toMatch(/что-то пошло не так/);
+    expect(errorText("read_timeout", "ru")).toMatch(/^Чтение не уложилось в 10 минут\./);   // обрыв чтения агентом по сроку (TG 2561)
+    expect(errorText("read_timeout", "en")).toMatch(/10 minutes/);
     expect(uploadErrorText("rate_limited", "en")).toMatch(/in a row\. Please try again within the hour/);
     expect(uploadErrorText("rate_limited", "ru")).toMatch(/подряд\. Попробуйте снова в течение часа/);
     // Retry-After в пределах короткого окна (час) — «подряд» и через сколько минут

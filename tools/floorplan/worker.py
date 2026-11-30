@@ -68,6 +68,7 @@ REBUILD_CODES = ('stale', 'timeout', 'pipeline_error', 'internal', 'waiting_capa
                  'cache_miss', 'edits_conflict', 'regress')   # последние три — «перечитать планировку» (T-20261111-02)
 CLAIM_READ_MAX = 24 * 1024 * 1024    # claim `reparse` несёт и точные байты версии (≤ 8 МБ, экранированные в JSON) — как `reissue.READ_MAX`
 USER_CODES = {'pdf_unreadable', 'unsupported', 'too_large', 'no_plan', 'not_plan', 'budget'}   # вина файла, не DEV: в серию сбоев не идут (not_plan — «это не план», T-try-ne-plan)
+CODE_FALLBACK = {'read_timeout': 'timeout'}   # новый код отказа → прежний, если сайт отвечает 400 (контракт ещё не выложен; T-20261130-chtenie-10min)
 PREVIEW_FILE = 'source.webp'         # = pipeline.PREVIEW_NAME
 SOURCE_MAX = 3 * 1024 * 1024         # = lib/trial/storage.ts:PREVIEW_MAX_BYTES
 KOMNATY_EKRAN = 'komnaty-ekran.json'  # = try_etazhi.EKRAN_FILE: экран Э2 (С1) — задание ждёт «Далее»
@@ -545,6 +546,10 @@ class Worker:
         if retry_after:
             body['retryAfterSec'] = int(retry_after)
         st = self._post('/api/trial/worker/fail', body)
+        if st == 400 and code in CODE_FALLBACK:          # сайт ещё не знает новый код (выкладка позже воркера) — шлём прежний, задание не виснет до конца аренды
+            log(f'{lease["id"]}: fail {code} → 400, шлём {CODE_FALLBACK[code]}')
+            code = body['code'] = CODE_FALLBACK[code]
+            st = self._post('/api/trial/worker/fail', body)
         log(f'{lease["id"]}: fail {code} retryable={retryable} → {st}')
         self.done.append((lease['id'], f'fail:{code}:{st}'))
         if code != 'waiting_capacity' and code not in USER_CODES:

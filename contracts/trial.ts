@@ -12,6 +12,7 @@ export const trialStage = z.enum(["queued", "raster", "labels", "walls", "repair
 export const trialErrorCode = z.enum([
   "pdf_unreadable", "unsupported", "too_large", "no_plan", "not_plan", "budget", "vlm_error", "pipeline_error", "timeout",
   "lease_lost", "stale", "internal",
+  "read_timeout",   // чтение листа агентом не уложилось в срок (TRIAL_AGENT_SROK_S, 10 мин) — без повтора, человек загружает снова (TG 2561)
 ]);
 /** Коды, которые может прислать воркер: публичные + «вернуть задание, DEV занят» (попытку не тратит). */
 export const trialFailCode = z.enum([...trialErrorCode.options, "waiting_capacity"]);
