@@ -1494,6 +1494,11 @@ button.tr-acc-st{cursor:pointer}
 .tcf-bar .tcf-go{font-weight:600}
 .tcf-bar .tr-w3d{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 .tcf-bar .tr-w3d-note{flex:1 1 100%;margin:0;font-size:12.5px;color:var(--muted)}
+/* кнопка «Пройтись в 3D» под ходом пересчёта / «Готово» / «не получилось» (вне обычной полосы) */
+.tcf-walk-row{width:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.tcf-walk-row .btn{padding:7px 14px;font-size:14px;min-height:40px}
+.tcf-walk-row .tr-w3d{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.tcf-walk-row .tr-w3d-note{flex:1 1 100%;margin:0;font-size:12.5px;color:var(--muted)}
 .tcf-bar .tcf-go small{font-size:13px;font-weight:500;opacity:.85;margin-left:4px}
 .tcf-bar .tcf-go.tcf-ok{background:var(--ok-bg);border-color:transparent;color:var(--ok-ink)}
 .tcf-bar .tcf-go.tcf-ok:hover{background:var(--ok-bg);border-color:var(--ok-ink)}
@@ -1874,6 +1879,7 @@ const TR_OUT={furnished:'furnished',ready:'furnished',partial:'furnished',pendin
   no_space:'no_space',no_space_walkthrough:'no_space',   // товары были, места под диван и ТВ нет (T-20261110-09) — не «нет товаров»
   not_furnished:'not_furnished',none:'not_furnished',largest_living_only:'not_furnished',room_kind_not_furnished:'not_furnished',one_living_furnished:'not_furnished',
   size_unverified:'awaiting',awaiting_check:'awaiting',   // «ждёт проверки размера» (Р1): без мебели, агент может нажать «Обустроить»
+  awaiting_confirm:'await_confirm',   // путь Этажей: «стены» без мебели, мебель — после «Подтвердить планировку»; подбор НЕ идёт (T-20261130-tur-mebel)
   no_furniture:'no_furniture'};   // «мебели нет и не будет» (T-try-E8): путь Этажей — только стены; код можно слать и из сборщика, и выводится страницей (`trNoFurnPath`)
 // ОТКАЗЫ МЕБЕЛИ — один список кодов (`apartment_rooms[].furniture_outcome`/`furniture_code`, `trial.furniture_outcome.refused[]`; не отказ: pending / size_unverified / not_furnished);
 // по нему строка «Мебель не получилось расставить» (`trPlanFurnFail`), тексты причин — `refusalShort` ниже
@@ -1903,11 +1909,22 @@ function trPhotoErr(code){ const EN=TR_EN(), T={
 // состояние `pending`, а подбора нет — крутилка «Подбираем мебель…» висела бесконечно (живая проверка директора 29.11, T-try-E8). Признак — из данных, не по номеру задания:
 // флаг результата `neural_plan_v1` в `D.trial.flags` (его ставит переходник Этажей `plan_to_result.py`) И ни у одного варианта нет предметов. Пока идёт «Обустроить»
 // (`trRebuilding`) — комната честно «подбирается». Старый путь пробы и /demo флага не имеют — как было.
-const trNoFurnPath=()=>TRIAL()&&(((D.trial||{}).flags)||[]).includes('neural_plan_v1')&&!(D.variants||[]).some(v=>v&&(v.items||[]).length);
+// …или по самим данным: сборщик пометил комнаты `awaiting_confirm` (версия «стены» без мебели) — страница не ждёт флага
+const trAwaitConfirm=()=>TRIAL()&&(D.apartment_rooms||[]).some(r=>r&&(TR_OUT[r.furniture_outcome]||TR_OUT[r.furniture_state])==='await_confirm');
+const trNoFurnPath=()=>TRIAL()&&(((D.trial||{}).flags)||[]).concat(trAwaitConfirm()?['neural_plan_v1']:[]).includes('neural_plan_v1')&&!(D.variants||[]).some(v=>v&&(v.items||[]).length);
+// ПРЕДЕЛ ОЖИДАНИЯ (T-20261130-tur-mebel): «подбирается» без хода дольше `TR_PEND_MAX_MS` — честное «не получилось», а не вечная крутилка. Ход есть, пока идёт
+// пересборка («Обустроить», правка комнаты, «Подтвердить планировку») — тогда отсчёт заново. Исчерпание помним в хранилище вкладки по версии данных: после
+// перезагрузки страница сразу показывает исход, а не ждёт ещё раз; новая версия данных — отсчёт сначала
+const TR_PEND_MAX_MS=10*60*1000, TR_PEND_KEY='tr-pend-exp'; let TR_PEND_LAST=Date.now();
+function trPendFlag(set){ try{ if(set)sessionStorage.setItem(TR_PEND_KEY,String(window.__TOUR_VER)); return sessionStorage.getItem(TR_PEND_KEY)===String(window.__TOUR_VER); }catch(e){ return false; } }
+function trPendBusy(){ try{ return TRB.state==='run'||TRE.state==='run'||TCF.st==='run'; }catch(e){ return false; } }
+function trPendOver(){ if(trPendBusy()){ TR_PEND_LAST=Date.now(); return false; } return Date.now()-TR_PEND_LAST>TR_PEND_MAX_MS; }
+const trPendExpired=()=>TRIAL()&&trPendFlag(false);
 // комната «ждёт проверки», по которой идёт «Обустроить», — уже «подбирается» (крутилка, опрос версии), а не пустая с кнопкой
 function roomOutcome(id){ const r=trRoom(id); if(!r)return undefined;
   const o=TR_OUT[r.furniture_outcome]||TR_OUT[r.furniture_code]||TR_OUT[r.furniture_state];
   if(o==='pending'&&trNoFurnPath()&&!trRebuilding(id))return 'no_furniture';
+  if(o==='pending'&&trPendExpired()&&!trPendBusy())return 'pend_expired';   // ход давно стоит — не крутилка (`TR_PEND_MAX_MS`)
   return o==='awaiting'&&trRebuilding(id)?'pending':o; }
 // ВКЛАДКИ ТУРА ПРОБЫ (T-try-podbiraem, владелец TG 2362): пока в данных тура нет ни одного варианта с мебелью, вкладки «Интерьер» НЕТ вовсе
 // (не спрятана — не в разметке), открыт «План квартиры» (там «Подтвердить планировку»); как только мебель есть — вкладка возвращается.
@@ -1925,7 +1942,7 @@ function trPlanFurnNote(box){
   if(!trNoInterior()||!trNoFurnPath()||(TCF.ed&&TCF.ed.confirmedAt))return;
   box.insertAdjacentHTML('beforeend',`<div class="hint tr-note" data-tr-nofurn="1"><span class="dot"></span><span>${TR_EN()?'We’ll place the furniture after you confirm the layout':'Мебель расставим после подтверждения планировки'}</span></div>`);
 }
-const TR_NONE=/^(no_products|no_space|not_readable|not_furnished|awaiting|no_furniture)$/;
+const TR_NONE=/^(no_products|no_space|not_readable|not_furnished|awaiting|no_furniture|await_confirm|pend_expired)$/;
 // отказ варианта: исход комнаты — отказ любого рода, или сам вариант без предметов с исходом-отказом
 const varRefused=v=>!!(v&&TRIAL()&&(TR_NONE.test(roomOutcome(roomIdOf(v))||'')||(/^(failed|none|no_products|not_furnished|refused)$/.test(v.furniture_state||'')&&!(v.items||[]).length)));
 const varPending=v=>!!(v&&(v.pending||v.furniture_state==='pending'||(TRIAL()&&roomOutcome(roomIdOf(v))==='pending'))&&!(v.items||[]).length&&!varRefused(v));
@@ -1935,8 +1952,10 @@ const pendTxt=()=>TR_EN()?'Choosing furniture…':'Подбираем мебел
 const refusedTxt=()=>TR_EN()?'No matching furniture found':'Подходящей мебели не нашлось';
 const refusedShort=()=>TR_EN()?'no products':'нет товаров';
 const notFurnTxt=()=>TR_EN()?'We don’t furnish this room':'Эту комнату не обставляем', notFurnShort=()=>TR_EN()?'not furnished':'не обставляется';
+// путь Этажей до «Подтвердить»: подбор не запущен — честная строка вместо крутилки (длинная и короткая — на плане); и для данных без флага `neural_plan_v1`
+const awaitConfTxt=()=>TR_EN()?'We’ll place the furniture after you confirm the layout':'Мебель расставим после подтверждения планировки', awaitConfShort=()=>TR_EN()?'after confirmation':'после подтверждения';
 const noFurnTxt=()=>TR_EN()?'No furniture':'Без мебели';   // путь Этажей: спокойная строка вместо крутилки (T-try-E8); короткая и длинная — одна
-const TR_QUIET=/^(not_furnished|no_furniture)$/, trNoneFill=o=>TR_QUIET.test(o||'')?'#9AA098':'#8A4A1F';   // тихий серый: «не обставляем» и «без мебели» — не отказ
+const TR_QUIET=/^(not_furnished|no_furniture|await_confirm)$/, trNoneFill=o=>TR_QUIET.test(o||'')?'#9AA098':'#8A4A1F';   // тихий серый: «не обставляем» и «без мебели» — не отказ
 const unreadTxt=()=>TR_EN()?'We couldn’t read this room on the plan':'Не удалось разобрать эту комнату на плане', unreadShort=()=>TR_EN()?'not read':'не разобрана';
 // у комнаты на плане нет ни двери, ни прохода (`no_entry`, T-20261110-11) — говорим это, а не «не разобрана»
 const noEntryTxt=()=>TR_EN()?'We couldn’t find a door into this room':'Не нашли вход в комнату на плане', noEntryShort=()=>TR_EN()?'no door':'нет входа';
@@ -1960,6 +1979,8 @@ function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
   if(o==='awaiting')return short?awaitShort():awaitTxt();
   if(o==='not_furnished')return short?notFurnShort():notFurnTxt();
   if(o==='no_furniture')return noFurnTxt();
+  if(o==='await_confirm')return short?awaitConfShort():awaitConfTxt();
+  if(o==='pend_expired')return trWhy('failed',short);   // «подбирается» слишком долго без хода — честно: не получилось
   if(o==='not_readable'&&(r.furniture_outcome==='no_entry'||r.furniture_code==='no_entry'))return short?noEntryShort():noEntryTxt();
   if(o==='not_readable')return short?unreadShort():unreadTxt();
   if(o==='no_space')return short?noSpaceShort():noSpaceTxt(r.furniture_outcome==='no_space_walkthrough'||r.furniture_code==='no_space_walkthrough');
@@ -2265,6 +2286,7 @@ function trialPoll(delay){
 async function trPollGo(){
   const base=window.__TOUR_VER, rb=TRB.state==='run', ed=TRE.state==='run';
   const lb=trListingBusy();
+  if(allVariants().some(varPending)&&!trPendFlag(false)&&trPendOver()){ trPendFlag(true); trSave(null); location.reload(); return; }   // предел ожидания (см. `trPendOver`)
   if(!allVariants().some(varPending)&&!rb&&!lb&&!ed)return;
   if(document.visibilityState!=='visible')return trialPoll();
   try{
@@ -3458,8 +3480,10 @@ function trStepsHtml(done){
     (done?`<button class="btn cta" type="button" data-tcf-act="reload">${tcfT('Обновить','Refresh')}</button>`:'')+'</div>';
 }
 // полоса над планом: кнопка «Подтвердить планировку» (рядом «Окна и двери») или ход пересчёта / «Готово» / «не получилось»
+// «Пройтись в 3D» — ВСЕГДА, пока у задания есть план: до и после «Подтвердить», во время пересчёта, при «Готово» и «не получилось» (T-20261130-tur-mebel; владелец
+// TG 2302: «не вижу бродилки»). В обычной полосе кнопка внутри неё (`data-tcf-walk-in`), в остальных ветках — своей строкой под ходом пересчёта
 function tcfBarHtml(ob){
-  const T=tcfT;
+  const T=tcfT, wk=trWalkHtml(), core=()=>{
   if((TCF.st==='run'||TCF.st==='done')&&trStepsOn())return trStepsHtml(TCF.st==='done');
   if(TCF.st==='run'){const m=TCF.m||{}, k=m.total;
     const head=k&&trEtazhiPath()?trFurnTxt(m.done,k,TR_EN()):k?`${T('Пересчитываем','Recalculating')}: ${Math.min(m.done,k)} ${T('из','of')} ${k} ${T(k===1?'комнаты':'комнат',k===1?'room':'rooms')}`:T('Пересчитываем планировку','Recalculating the layout');
@@ -3473,7 +3497,10 @@ function tcfBarHtml(ob){
   const n=tcfCount(), ok=!n&&!!(TCF.ed&&TCF.ed.confirmedAt);
   const go=ok?`<button class="btn tcf-go tcf-ok" type="button" data-tcf-act="open">${T('Планировка подтверждена ✓','Layout confirmed ✓')}</button>`
     :`<button class="btn cta tcf-go" type="button" data-tcf-act="open">${T('Подтвердить планировку','Confirm the layout')}${n?` <small>(${n} ${tcfPlural(n,TR_EN())})</small>`:''}</button>`;
-  return `<div class="tr-op-open tcf-bar">${go}${ob}${trWalkHtml()}</div>`;
+  return `<div class="tr-op-open tcf-bar" data-tcf-walk-in="1">${go}${ob}${wk}</div>`;
+  };
+  const h=core();
+  return !wk||h.indexOf('data-tcf-walk-in')>=0?h:h+`<div class="tcf-walk-row" data-tcf-walk-row="1">${wk}</div>`;
 }
 // строка под подписью комнаты на плане: черновик — «не подтверждено», пересчёт — «в очереди / считаем · ≈ 0:45», готово — «✓ готово»
 function tcfPlanLine(id){
@@ -4260,15 +4287,15 @@ function flatPlan(){
     const pts=r.poly&&r.poly.length>=3?r.poly.map(p=>p.join(',')).join(' '):'';
     if(r.outdoor){const q=pts||[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]].map(p=>p.join(',')).join(' ');   // балкон: плита
       el('polygon',{points:q,fill:'#F1EFE9',stroke:'#6E756F','stroke-width':PART*0.45,'stroke-linejoin':'miter','data-outdoor':'1'},g);}  // и ограждение тонкой линией
-    else if(pts){el('polygon',{points:pts,fill:go?'#E7F0F7':'#FBFAF7',stroke:'#585E58','stroke-width':PART,'stroke-linejoin':'miter'},g);
+    else if(pts){el('polygon',{points:pts,fill:go&&!TRIAL()?'#E7F0F7':'#FBFAF7',stroke:'#585E58','stroke-width':PART,'stroke-linejoin':'miter'},g);   // тур пробы: без синей заливки и кромки (владелец TG 2308)
       // кликабельная комната — как /demo: стены серые, внутри тонкая синяя кромка (у /demo — рамка со сдвигом PART/2); у контура —
       // синяя обводка, обрезанная по комнате, поверх неё снова серая стена (прежде вся стена комнаты была синей, T-20261110-41)
-      if(go){const cid='trgo'+(++TR_CLIP); el('polygon',{points:pts},el('clipPath',{id:cid},g));
+      if(go&&!TRIAL()){const cid='trgo'+(++TR_CLIP); el('polygon',{points:pts},el('clipPath',{id:cid},g));
         el('polygon',{points:pts,fill:'none',stroke:'#3B76A2','stroke-width':PART+0.05,'clip-path':`url(#${cid})`},g);
         el('polygon',{points:pts,fill:'none',stroke:'#585E58','stroke-width':PART,'stroke-linejoin':'miter'},g);}}
-    else el('rect',{x:r.x,y:r.y,width:r.w,height:r.d,fill:go?'#E7F0F7':'#FBFAF7',
+    else el('rect',{x:r.x,y:r.y,width:r.w,height:r.d,fill:go&&!TRIAL()?'#E7F0F7':'#FBFAF7',
       stroke:'#585E58','stroke-width':PART},g);
-    if(go&&!pts)el('rect',{x:r.x+PART/2,y:r.y+PART/2,width:r.w-PART,height:r.d-PART,fill:'none',
+    if(go&&!pts&&!TRIAL())el('rect',{x:r.x+PART/2,y:r.y+PART/2,width:r.w-PART,height:r.d-PART,fill:'none',
       stroke:'#3B76A2','stroke-width':0.05},g);
     if(pts&&roomApprox(r.id))el('polygon',{points:pts,fill:'none',stroke:'#C7652B','stroke-width':0.04,'stroke-dasharray':'0.18 0.12','data-approx':'1'},g);
     else if(roomApprox(r.id))el('rect',{x:r.x+PART,y:r.y+PART,width:r.w-PART*2,height:r.d-PART*2,fill:'none',stroke:'#C7652B','stroke-width':0.04,'stroke-dasharray':'0.18 0.12','data-approx':'1'},g);   // проба: прямоугольник вместо контура — пунктиром

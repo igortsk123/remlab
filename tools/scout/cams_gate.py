@@ -32,7 +32,7 @@ def _pair_ok(cams) -> bool:
     return isinstance(cams, list) and len(cams) == 2 and all(isinstance(c, dict) and num(c.get('x')) and num(c.get('y')) for c in cams)
 
 
-EMPTY_STATES = ('pending', 'refused', 'not_furnished')   # комнаты тура без мебели (`trial_bundle.py:_empty_variant`): `cams: []` по построению
+EMPTY_STATES = ('pending', 'refused', 'not_furnished', 'awaiting_confirm')   # комнаты тура без мебели (`trial_bundle.py:_empty_variant`): `cams: []` по построению
 
 
 def included(v: dict) -> bool:

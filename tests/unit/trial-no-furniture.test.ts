@@ -23,9 +23,13 @@ const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 const a = html.indexOf("// NOFURN START"), b = html.indexOf("// NOFURN END");
 if (a < 0 || b < a) throw new Error("в странице нет блока NOFURN");
 const block = html.slice(a, b);
-const page = (D: Data, lang: "ru" | "en" = "ru", rebuilding: string[] = []) =>
-  new Function("D", "LANG", "roomIdOf", "trRebuilding", `${block};return {roomOutcome,varRefused,varPending,varNoneTxt,varNoneShort,outcomeTxt,trNoFurnPath};`)(
-    D, lang, (v: V) => String((v && v.room_id) || "living"), (id: string) => rebuilding.includes(id)) as Api;
+type Ss = { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void };
+const mkSs = (init: Record<string, string> = {}): Ss => { const m = new Map(Object.entries(init)); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }; };
+const page = (D: Data, lang: "ru" | "en" = "ru", rebuilding: string[] = [], ss?: Ss, busy = false) =>
+  new Function("D", "LANG", "roomIdOf", "trRebuilding", "sessionStorage", "window", "TRB", "TRE", "TCF",
+    `${block};return {roomOutcome,varRefused,varPending,varNoneTxt,varNoneShort,outcomeTxt,trNoFurnPath,trPendFlag,trPendOver};`)(
+    D, lang, (v: V) => String((v && v.room_id) || "living"), (id: string) => rebuilding.includes(id), ss, { __TOUR_VER: 7 },
+    { state: busy ? "run" : "idle" }, { state: "idle" }, { st: "idle" }) as Api & { trPendFlag: (set: boolean) => boolean; trPendOver: () => boolean };
 
 const room = (id: string, st: string): Room => ({ id, furniture_state: st, furniture_outcome: st });
 const walls = (flags: string[] | undefined, items = 0): Full => ({
@@ -83,5 +87,45 @@ describe("путь Этажей: «Без мебели» вместо вечно
     expect(p.varRefused({ id: "set1", room_id: "living", items: [] })).toBe(false);
     expect(p.varPending({ id: "set1", room_id: "living", items: [] })).toBe(false);
     expect(p.trNoFurnPath()).toBe(false);
+  });
+});
+
+// T-20261130-tur-mebel: сборщик пометил комнаты `awaiting_confirm` (версия «стены» без мебели) — страница не ждёт флага и не крутит «Подбираем»; предел ожидания pending.
+const waiting = (flags?: string[]): Full => ({
+  trial: flags ? { flags } : {},
+  apartment_rooms: [room("living", "awaiting_confirm"), room("bedroom-1", "awaiting_confirm")],
+  variants: [{ id: "trial-living", room_id: "living", furniture_state: "awaiting_confirm", pending: false, items: [] }, { id: "trial-bedroom-1", room_id: "bedroom-1", furniture_state: "awaiting_confirm", pending: false, items: [] }],
+});
+describe("«ждёт подтверждения» (awaiting_confirm) — по данным, без флага", () => {
+  it("исход await_confirm, тихая строка про подтверждение на языке показа, крутилки нет", () => {
+    const p = page(waiting()), D = waiting();
+    expect(p.roomOutcome("living")).toBe("await_confirm");
+    expect(p.varPending(vOf(D, 0))).toBe(false);
+    expect(p.outcomeTxt("living", false)).toBe("Мебель расставим после подтверждения планировки");
+    expect(p.outcomeTxt("living", true)).toBe("после подтверждения");
+    expect(page(waiting(), "en").outcomeTxt("living", false)).toBe("We’ll place the furniture after you confirm the layout");
+  });
+  it("(−) обычный pending без флага и без «ждёт подтверждения» — «подбирается» как было", () => {
+    const p = page(walls(undefined));
+    expect(p.roomOutcome("living")).toBe("pending");
+  });
+});
+
+describe("предел ожидания: «подбирается» без хода → «не получилось», не вечная крутилка", () => {
+  it("флаг исчерпания в хранилище вкладки по версии данных → pend_expired; чужая версия — нет", () => {
+    expect(page(walls(undefined), "ru", [], mkSs({ "tr-pend-exp": "7" })).roomOutcome("living")).toBe("pend_expired");
+    expect(page(walls(undefined), "ru", [], mkSs({ "tr-pend-exp": "6" })).roomOutcome("living")).toBe("pending");
+    expect(page(walls(undefined), "ru", [], mkSs()).roomOutcome("living")).toBe("pending");
+  });
+  it("пока идёт пересборка — «подбирается», а не исход «не получилось»", () => {
+    expect(page(walls(undefined), "ru", [], mkSs({ "tr-pend-exp": "7" }), true).roomOutcome("living")).toBe("pending");
+  });
+  it("trPendFlag(true) запоминает версию; ход пересборки не даёт истечь", () => {
+    const ss = mkSs(), p = page(walls(undefined), "ru", [], ss);
+    expect(p.trPendFlag(false)).toBe(false);
+    p.trPendFlag(true);
+    expect(ss.getItem("tr-pend-exp")).toBe("7");
+    expect(p.trPendFlag(false)).toBe(true);
+    expect(page(walls(undefined), "ru", [], mkSs(), true).trPendOver()).toBe(false);
   });
 });

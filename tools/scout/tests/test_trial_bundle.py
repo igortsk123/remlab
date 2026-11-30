@@ -2005,3 +2005,43 @@ def test_pometki_cut_to_bundle_contract():
     long = {"id": "r", "ruki": {"status": "ne_ulozhilos", "tekst": "ж" * 900, "tekst_en": "e" * 900}}
     got = TB.pometki([{"rooms": [long] * (TB.POMETKI_MAX + 5)}])
     assert len(got) == TB.POMETKI_MAX == 400 and len(got[0]["text"]) == len(got[0]["textEn"]) == TB.POMETKA_MAX == 400   # как contracts/trial-bundle.ts
+
+
+# ── T-20261130-tur-mebel: путь Этажей, версия «стены» без мебели — «ждёт подтверждения», а не вечное «подбираем» ───────────────────────
+
+def _walls(res=None):
+    return TB.build(JOB, res or simple(), None, ctx=CTX, walls_only=True)
+
+
+def test_walls_only_room_awaits_confirm_not_pending():
+    d = _walls()
+    v = d['variants'][0]
+    assert v['items'] == [] and v['pending'] is False and v['furniture_state'] == 'awaiting_confirm'
+    assert _outcomes(d)['living'][:2] == ('awaiting_confirm', None)
+    assert d['apartment_rooms'][0]['furniture_outcome'] == 'awaiting_confirm'
+    assert 'подтверждения' in d['apartment_rooms'][0]['furniture_text'] and 'confirm' in d['apartment_rooms'][0]['furniture_text_en']
+    assert d['trial']['furniture'] == 'awaiting_confirm'
+    # не «идёт»: крутилки и «не завершено» нет, но и «ready» не врём
+    assert d['trial']['complete'] is True
+    assert d['trial']['furniture_outcome'] == {'state': 'awaiting_confirm', 'total': 1, 'ready': 0, 'pending': 0, 'awaiting_confirm': 1, 'refused': []}
+
+
+def test_walls_only_default_off_keeps_pending():
+    """Без `walls_only` (подбор идёт: проба, «Подтвердить», «Обустроить») — как было: pending."""
+    d = build(simple())
+    assert _outcomes(d)['living'][0] == 'pending' and d['trial']['furniture'] == 'pending' and d['trial']['complete'] is False
+    assert 'awaiting_confirm' not in d['trial']['furniture_outcome']
+
+
+def test_walls_only_bedroom_without_part_awaits_confirm():
+    res = result(panel('p0', [room('r1', 'living', name='Lounge'), room('r2', 'bedroom', name='Bed')], [WINDOW, DOOR]))
+    d = _walls(res)
+    states = {r['kind']: r['furniture_state'] for r in d['apartment_rooms'] if r['kind'] in ('living', 'bedroom')}
+    assert states == {'living': 'awaiting_confirm', 'bedroom': 'awaiting_confirm'}
+    assert d['trial']['furniture_outcome']['awaiting_confirm'] == 2 and d['trial']['furniture_outcome']['pending'] == 0
+    assert all(v['pending'] is False for v in d['variants'])
+
+
+def test_walls_only_flag_in_cli():
+    src = open(os.path.join(HERE, '..', 'trial_bundle.py'), encoding='utf-8').read()
+    assert "'--walls-only' in args" in src and 'walls_only=walls_only' in src
