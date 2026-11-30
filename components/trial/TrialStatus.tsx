@@ -92,12 +92,12 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
     return <><KomnatyList id={id} k={k} lang={lang} doc={docOfKvartira(km.doc, vybrana)} /><KomnatyTable id={id} k={k} lang={lang} doc={km.doc} apt={vybrana} onApt={setApt} onDone={retry} /></>;
   }
   const question = job.ask && k && askOpen(job, k) ? <AreasAsk id={id} k={k} lang={lang} ask={job.ask} onDone={retry} /> : null;
-  const note = km?.state === "wait" ? t.komnaty.waitingNote : km?.state === "go" ? t.komnaty.buildingNote : waitingNote(job, lang);
+  const note = km?.state === "wait" ? t.komnaty.waitingNote : km?.state === "go" ? (km.auto ? t.komnaty.buildingNoteAuto : t.komnaty.buildingNote) : waitingNote(job, lang);
   return (
     <>
       {question}
       <WaitCard text={t.wait} live timer={timer(workSec(job, elapsed, mark))} progress={progressOf(job)} note={note} steps={steps}
-        title={km?.state === "go" ? t.komnaty.building : undefined} heading={km?.state === "go" || undefined}>
+        title={km?.state === "go" ? (km.auto ? t.komnaty.buildingAuto : t.komnaty.building) : undefined} heading={km?.state === "go" || undefined}>
         {offline ? (
           <p className={s.offline}>{t.wait.offline} <button className={s.linkBtn} type="button" onClick={retry}>{t.wait.retryNow}</button></p>
         ) : null}

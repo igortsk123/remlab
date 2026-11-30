@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AUTO_GO_REQUEST, chooseByHuman, komnatyAutoGo } from "@/lib/trial/komnaty-auto";
 import { trialKomnatyShow } from "@/lib/trial/config";
 import { needKvartira } from "@/lib/trial/repo-komnaty";
+import { textOf } from "@/lib/trial/i18n";
 
 // Владелец 30.11 (TG 2333): таблицу комнат человеку не показывать, система сама жмёт «Далее». Решение — одна чистая функция `komnatyAutoGo`
 // (применяет её `repo-komnaty.ts:acceptWorkerKomnaty`), выключатель `TRIAL_KOMNATY_SHOW=1` возвращает таблицу как раньше.
@@ -42,5 +43,28 @@ describe("таблица комнат: система сама делает «Д
     expect(accept).toContain("next_run_at = now()");
     expect(accept).toContain("komnaty_state = 'wait'");                                  // ручная таблица осталась
     expect(AUTO_GO_REQUEST).toBe("auto-komnaty-go");
+  });
+  // Страница ожидания при авто-«Далее»: человек таблицу не видел — ни «спасибо», ни «таблицы» (директор 30.11, vlit18); при показе таблицы — прежний текст
+  it("тексты ожидания: авто — без «спасибо» и «таблицы», слова владельца про 3D-план (RU и EN); с таблицей — прежние", () => {
+    for (const lang of ["ru", "en"] as const) {
+      const k = textOf(lang).komnaty;
+      for (const x of [k.buildingAuto, k.buildingNoteAuto]) expect(x.toLowerCase()).not.toMatch(/спасибо|таблиц|thank|table/);
+      expect(k.buildingAuto).toMatch(/3D/);
+      expect(k.buildingNoteAuto).toMatch(/3D/);
+    }
+    expect(textOf("ru").komnaty.buildingAuto).toBe("Строим 3D-план");
+    expect(textOf("ru").komnaty.buildingNoteAuto).toBe("Строим 3D-план по вашему листу.");
+    // −контроль: прежние тексты на месте (показ таблицы через TRIAL_KOMNATY_SHOW=1)
+    expect(textOf("ru").komnaty.building).toBe("Строим план");
+    expect(textOf("ru").komnaty.buildingNote).toBe("Спасибо — строим план по вашей таблице.");
+    expect(textOf("en").komnaty.buildingNote).toBe("Thanks — we're building the plan from your table.");
+  });
+  it("страница выбирает текст по km.auto; сервер отдаёт auto только при «Далее» от системы (по коду)", () => {
+    const page = readFileSync("components/trial/TrialStatus.tsx", "utf8");
+    expect(page).toContain("km.auto ? t.komnaty.buildingNoteAuto : t.komnaty.buildingNote");
+    expect(page).toContain("km.auto ? t.komnaty.buildingAuto : t.komnaty.building");
+    const view = readFileSync("lib/trial/repo-public.ts", "utf8");
+    expect(view).toContain("auto: r.komnaty_state === \"go\" && r.komnaty_auto === true");
+    expect(view).toContain("j.komnaty_pravki->>'request_id' = ${AUTO_GO_REQUEST}");
   });
 });

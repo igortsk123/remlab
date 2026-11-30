@@ -128,6 +128,8 @@ test("загрузка → Э2 ждёт «Далее» → правка → «С
   await snap(page, "e2-pravka");
   await form.getByTestId("komnaty-next").click();
   await expect(page.getByText(T.building).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(T.buildingNote)).toBeVisible();                       // человек видел таблицу и нажал «Далее» сам — «Спасибо … по вашей таблице» как раньше
+  await expect(page.getByText(T.buildingNoteAuto)).toHaveCount(0);
   await expect(page.getByTestId("trial-komnaty")).toHaveCount(0);
   await snap(page, "e3-stroim");
 
@@ -147,6 +149,37 @@ test("загрузка → Э2 ждёт «Далее» → правка → «С
   expect(fin.status(), await fin.text()).toBe(200);
   const st = await request.get(`${BASE}/api/trial/${id}?k=${k}`);
   expect(await st.json()).toMatchObject({ ok: true, job: { status: "done", traceRunId: seq, komnaty: { state: "go", doc: null } } });
+});
+
+// «Далее» нажала система (TRIAL_KOMNATY_SHOW выкл, TG 2333): человек таблицу не видел — под заголовком нет «Спасибо» и «таблицы», слова пунктов владельца (TG 2331).
+// Сервер стенда идёт с TRIAL_KOMNATY_SHOW=1, поэтому вид задания подменяем так, как его отдаёт сервер при авто-«Далее» (`komnaty: { state: "go", doc: null, auto: true }`);
+// сам признак `auto` на настоящем сервере проверяет тест с БД (`_trial-komnaty-db.ts`).
+test("авто-«Далее»: «Строим 3D-план», без «спасибо» и «таблицы»; −контроль: человек нажал сам — прежний текст", async ({ page }) => {
+  const { id, k } = await upload(page);
+  await page.route(new RegExp(`/api/trial/${id}(\\?.*)?$`), async (route) => {
+    const r = await route.fetch();
+    const body = (await r.json()) as { job: Record<string, unknown> };
+    body.job.komnaty = { state: "go", doc: null, shownAt: null, goAt: null, auto: true };
+    await route.fulfill({ response: r, json: body });
+  });
+  await page.goto(`${BASE}/try/${id}?k=${k}&lang=ru`);
+  await expect(page.getByRole("heading", { name: T.buildingAuto })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(T.buildingNoteAuto)).toBeVisible();
+  await expect(page.getByText(T.buildingNote)).toHaveCount(0);
+  await expect(page.getByText(T.building, { exact: true })).toHaveCount(0);
+  const body = (await page.locator("body").innerText()).toLowerCase();
+  expect(body).not.toContain("спасибо");
+  expect(body).not.toContain("таблиц");
+  await snap(page, "e3-stroim-avto");
+  await page.setViewportSize({ width: 375, height: 667 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);   // телефон: без горизонтальной прокрутки
+
+  const TE = textOf("en").komnaty;
+  await page.goto(`${BASE}/try/${id}?k=${k}&lang=en`);
+  await expect(page.getByRole("heading", { name: TE.buildingAuto })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(TE.buildingNoteAuto)).toBeVisible();
+  expect((await page.locator("body").innerText()).toLowerCase()).not.toMatch(/thanks|table/);
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where id = ${id}`;   // следующие тесты берут задание из очереди — моё им не нужно
 });
 
 // T-try-bystro-tablica (владелец TG 2265–2276): таблица на экране сразу, OCR (только подсветка) — в фоне; пока считается — мягкая пометка «сверяем»

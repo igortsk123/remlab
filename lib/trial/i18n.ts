@@ -134,6 +134,8 @@ const en = {
     next: "Next", sending: "Sending…", living: "living area",
     m: "m", m2: "m²", changed: "changed", outside: "outside the flat", asksTitle: "Please check",
     building: "Building the plan", buildingNote: "Thanks — we're building the plan from your table.",
+    // «Далее» нажала система — человек таблицу не видел (TG 2333): слова пунктов владельца (TG 2331), без «спасибо» и «таблицы»
+    buildingAuto: "Building the 3D plan", buildingNoteAuto: "Building the 3D plan from your sheet.",
     waitingNote: "The room table is waiting for the uploader to press Next.",
     badNumber: "Enter a number, for example 3.2 or 14.5.", error: "Couldn't send. Please try again.",
     forbidden: "Only the uploader's link can confirm the table.", gone: "This table has already been sent.",
@@ -247,6 +249,7 @@ const ru: TrialText = {
     next: "Далее", sending: "Отправляем…", living: "жилая",
     m: "м", m2: "м²", changed: "изменено", outside: "вне квартиры", asksTitle: "Проверьте",
     building: "Строим план", buildingNote: "Спасибо — строим план по вашей таблице.",
+    buildingAuto: "Строим 3D-план", buildingNoteAuto: "Строим 3D-план по вашему листу.",
     waitingNote: "Таблица комнат ждёт «Далее» от того, кто загрузил план.",
     badNumber: "Впишите число, например 3,2 или 14,5.", error: "Не удалось отправить. Попробуйте ещё раз.",
     forbidden: "Подтвердить таблицу можно только по ссылке загрузившего.", gone: "Таблица уже отправлена.",

@@ -7,6 +7,7 @@ import { readAreasState, readAsk } from "@/lib/trial/ask-store";
 import { trialDir, trialReader } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
 import { scaleAsks, sizeAsk } from "@/lib/trial/size-ask";
+import { AUTO_GO_REQUEST } from "@/lib/trial/komnaty-auto";
 import { inLine, iso, jsonOf, rows, workerOnline } from "@/lib/trial/sql";
 
 type ViewRow = {
@@ -14,7 +15,7 @@ type ViewRow = {
   elapsed_sec: number; error_code: string | null; result_version: number; bundle_version: number; queue_ahead: number | null;
   worker_alive: boolean; queue_busy: boolean; rebuild: Last | string | null; scale_status: string | null;
   edit_key_hash: string | null; komnaty_state: string | null; komnaty: unknown; trace_seq: number | null;
-  komnaty_shown_at: string | null; komnaty_go_at: string | null;
+  komnaty_shown_at: string | null; komnaty_go_at: string | null; komnaty_auto: boolean | null;
 };
 
 /** Экран Э2 (С1): состояние видно всем (страница покупателя покажет «Строим план»), сама таблица (цитаты слов человека) — только с ключом правки. */
@@ -22,7 +23,7 @@ function komnatyView(r: ViewRow, k: string | null | undefined): TrialJobViewS1["
   if (r.komnaty_state !== "wait" && r.komnaty_state !== "go") return null;
   const own = !!k && editKeyMatches(k, r.edit_key_hash);
   const doc = own && r.komnaty_state === "wait" && r.komnaty != null ? trialKomnatyDoc.safeParse(jsonOf(r.komnaty)) : null;
-  return { state: r.komnaty_state, doc: doc?.success ? doc.data : null, shownAt: r.komnaty_shown_at, goAt: r.komnaty_go_at };
+  return { state: r.komnaty_state, doc: doc?.success ? doc.data : null, shownAt: r.komnaty_shown_at, goAt: r.komnaty_go_at, auto: r.komnaty_state === "go" && r.komnaty_auto === true };
 }
 type Last = { status?: string; code?: string | null; kind?: string };
 type RebuildPart = Pick<TrialJobView, "rebuild" | "rebuildError" | "listing" | "listingError" | "roomEdit" | "roomEditError" | "tourUpdate">;
@@ -66,7 +67,8 @@ export async function jobView(id: string, k?: string | null): Promise<TrialJobVi
       (select jsonb_build_object('status', r.status, 'code', r.error_code, 'kind', r.kind) from trial_rebuilds r where r.job_id = j.id
         order by r.created_at desc, r.id desc limit 1) as rebuild,
       j.edit_key_hash, j.komnaty_state, case when j.komnaty_state = 'wait' then j.komnaty end as komnaty, j.trace_seq,
-      ${iso(sql`j.komnaty_shown_at`)} as komnaty_shown_at, ${iso(sql`j.komnaty_go_at`)} as komnaty_go_at
+      ${iso(sql`j.komnaty_shown_at`)} as komnaty_shown_at, ${iso(sql`j.komnaty_go_at`)} as komnaty_go_at,
+      (j.komnaty_pravki->>'request_id' = ${AUTO_GO_REQUEST}) as komnaty_auto
     from trial_jobs j where j.id = ${id}`);
   if (!r) return undefined;
   if (r.status === "expired") return "expired";
