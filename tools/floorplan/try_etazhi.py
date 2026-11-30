@@ -685,7 +685,8 @@ def obshchaya_kvartiry(tab: dict | None, kv: dict | None, R: dict | None = None)
         return None
     summa = round(sum(vz), 2)
     bylo = chislo(ko)
-    if bylo is not None and abs(bylo - summa) <= float(R['sovpadenie_dolya']) * summa:
+    import try_ploshchad
+    if bylo is not None and not try_ploshchad.drugoj_kvartiry(bylo, summa, R):   # одно правило «общая другой квартиры» с П4 (совет 114 § ❗)
         return None
     zt = set(R.get('zhilye_tipy') or [])
     zh = [v for r in stroki if not r.get('ulica') and r.get('tip') in zt for v in [chislo(r.get('ploshchad'))] if v is not None]
