@@ -291,4 +291,19 @@ def test_addendum_source_self_contained():
     fn = next(n for n in ast.parse(Path(A5.__file__).read_text(encoding='utf-8')).body if isinstance(n, ast.FunctionDef) and n.name == 'addendum')
     names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
     builtin = {'isinstance', 'dict', 'int', 'bool', 'open'}
-    assert names - builtin <= {'json', 'd', 'kn', 'k', 'n', 'plans', 'sid'}, names
+    assert names - builtin <= {'json', 'd', 'ob', 'kn', 'k', 'n', 'plans', 'sid'}, names
+
+
+def test_addendum_reads_dlya_llm_key_but_never_quotes_it(tmp_path):
+    """Договор «репо ↔ снимок» (`snimok_dogovor.py`): `addendum` читает ключ `dlya_llm` (условие вызова), но текст объявления и площадь агенту НЕ уходят (урок 1103)."""
+    f = _runner_addendum()
+    secret = 'общая 48,7 м² — объявление по ссылке'
+    got = f(_plans(tmp_path, kn={'K': 2, 'N': 3}, dlya=secret), 'sid')
+    assert got.startswith('\n\nTrace apartment 2 of the 3 ') and secret not in got and '48' not in got
+    (tmp_path / 'b').mkdir()
+    ob = {'kvartira_kn': {'K': 2, 'N': 3}}                                   # −контроль: ключа dlya_llm нет → вызова не будет, добавка пуста
+    (tmp_path / 'b' / 'sid').mkdir()
+    (tmp_path / 'b' / 'sid' / 'listing.json').write_text(json.dumps({'obyavlenie': ob}), encoding='utf-8')
+    assert f(str(tmp_path / 'b'), 'sid') == ''
+    src = Path(A5.__file__).read_text(encoding='utf-8')
+    assert "'dlya_llm'" in ast.unparse(next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == 'addendum'))   # то, что ищет договор
