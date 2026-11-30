@@ -1,0 +1,32 @@
+You are given a floor plan image (`list.png`, also attached) and a vector plan drawn from it by another model (`plan.json`). Your one job is this: **make the vector's shape match the image exactly.**
+
+Compare them carefully. You may run Python in the sandbox to crop, enlarge and measure the image. Wherever the vector differs from the image, fix it so that it matches the image precisely:
+- **Walls.** Every wall on the image is traced along the middle of the wall strip. Nothing that is not a wall is traced (furniture, hatching, dimension lines, text). Diagonal and curved walls stay as drawn, never straightened. Walls that meet share coordinates. Exterior walls are `"exterior"`, and the rest `"interior"`.
+- **Rooms.** Every enclosed space of the apartment is a room, including corridors, hall branches, niches and balconies, with or without a label. Rooms do not overlap, and none lies outside the apartment. Each room's polygon follows its walls. A room's name is its printed label, or its printed number if there is no name, or empty.
+- **Openings.** Every door, window (including those of a balcony or loggia) and open passage is on its wall, in the right place and of the right width.
+
+Do not adjust anything to match printed areas: areas will be fitted later from your geometry. Keep `area` values as they are in the input. Do not invent anything that the image does not show. Keep elements that are already correct unchanged, with the same ids. Give new elements ids starting with `g`. The frame (units "m", x to the right, y downward) stays the same. Furniture and stairs have been removed; do not add them.
+
+### Output
+Reply with exactly one JSON object in one ```json block, and nothing after it:
+
+```json
+{
+  "verdict": "ok | fixed | cannot_check",
+  "edits": [ { "targets": ["w7", "gr1"], "what": "added the hall branch on the upper left, which the image shows enclosed by walls" } ],
+  "plan": { "version": 1, "name": "...", "units": "m", "meta": { }, "levels": [ { "id": "L0", "walls": [ ], "openings": [ ], "rooms": [ ] } ] }
+}
+```
+- `ok`: the shape already matches. `edits` is empty, and `plan` equals the input.
+- `cannot_check`: the image is unreadable. Explain why in `edits[0].what`, and `plan` equals the input.
+
+### Plan format (same as the input)
+```text
+{ "version": 1, "name": "...", "units": "m",
+  "meta": { "source": "image", "scale_note": "...", "notes": "..." },
+  "levels": [ { "id": "L0",
+    "walls":    [ { "id": "w1", "from": [x, y], "to": [x, y], "kind": "exterior|interior", "thickness": 0.3 } ],
+    "openings": [ { "id": "d1", "wall": "w1", "type": "door|window|passage", "offset": 1.0, "width": 0.9 } ],
+    "rooms":    [ { "id": "r1", "name": "Кухня", "polygon": [[x, y], ...], "area": 12.4, "ceiling": false } ] } ] }
+```
+All lengths are in metres. `opening.offset` is the distance along the wall from its `from` end to the near edge of the opening. Optional fields are kept as they are.

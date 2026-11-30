@@ -61,14 +61,15 @@ def outside_modules(snap: str) -> list:
     return out
 
 
-def compute(snap: str, run: str, sid: str, plans: str) -> dict:
+def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = None, out: str = 'polnyj') -> dict:
     """Полный путь снимка на одном листе по ответу агента `<run>/<sid>/opus/plan.json` → itog (и файлы в `<run>/<sid>/opus/polnyj/`).
-    Цепочка и окружение — копия `pereschet_snimkom.py` (путь `polnyj`); отличие одно: вход — рабочая папка /try, а не сохранённый прогон экзамена."""
+    Цепочка и окружение — копия `pereschet_snimkom.py` (путь `polnyj`); отличие одно: вход — рабочая папка /try, а не сохранённый прогон экзамена.
+    `plan_path` / `out` (T-20261130-proverka-gpt): тот же счёт для ДРУГОГО плана (после проверяльщика GPT) в другую папку `<opus>/<out>/`; по умолчанию — как было."""
     sys.dont_write_bytecode = True
     snap = os.path.realpath(snap)
     run = os.path.realpath(run)
     d = '%s/%s/opus' % (run, sid)
-    wd = d + '/polnyj'
+    wd = d + '/' + out
     os.makedirs(wd, exist_ok=True)
     cache = wd + '/words_flags.json'                           # кэш «слова на листе»: копия кэша раннера (оригинал не трогаем), нет — стартовая копия снимка
     if not os.path.exists(cache):
@@ -115,8 +116,8 @@ def compute(snap: str, run: str, sid: str, plans: str) -> dict:
 
     gj = d + '/guard.json'
     var = (load(gj).get('вар') if os.path.exists(gj) else None) or 'b'
-    plan = load(d + '/plan.json')
-    sheet = '%s/%s/%s' % (plans, sid, next(n for n in sorted(os.listdir('%s/%s' % (plans, sid))) if n.startswith('plan.')))
+    plan = load(plan_path or d + '/plan.json')
+    sheet ='%s/%s/%s' % (plans, sid, next(n for n in sorted(os.listdir('%s/%s' % (plans, sid))) if n.startswith('plan.')))
     words = CA.words_from_sheet(sheet)
     plan2, _rep = CA.clean_all(plan, words)
     json.dump(plan2, open(wd + '/plan-clean.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
@@ -166,8 +167,10 @@ def main(argv=None) -> int:
     ap.add_argument('--run', required=True, help='папка прогона раннера: <лист>/opus/{plan.json,guard.json}, vlm2/, vetka-a/input')
     ap.add_argument('--sid', required=True)
     ap.add_argument('--plans', required=True)
+    ap.add_argument('--plan', help='другой план вместо `<opus>/plan.json` (проверяльщик GPT)')
+    ap.add_argument('--out', default='polnyj', help='папка результата внутри `<run>/<лист>/opus/`')
     a = ap.parse_args(argv)
-    itog = compute(a.snap, a.run, a.sid, a.plans)
+    itog = compute(a.snap, a.run, a.sid, a.plans, a.plan, a.out)
     print('[try_polnyj] %s · звонки %s · справка %s%s' % (itog['verdict'], ','.join(itog['zvonki']) or '—', ','.join(itog['spravka']) or '—',
                                                       (' · ' + itog['note']) if itog['note'] else ''), flush=True)
     return 0
@@ -198,10 +201,11 @@ def _put_table_verdict(run: Path, verdict: str) -> bool:
     return True
 
 
-def install(opus: Path, run: Path) -> dict:
-    """Результат полного пути (`<opus>/polnyj/*`) — на места раннера, откуда читает `collect`; то, что было, — в `<opus>/put-agent/`. → itog."""
+def install(opus: Path, run: Path, src: str = 'polnyj') -> dict:
+    """Результат полного пути (`<opus>/polnyj/*`) — на места раннера, откуда читает `collect`; то, что было, — в `<opus>/put-agent/`. → itog.
+    `src` — другая папка результата (проверяльщик GPT: `proverka-gpt/polnyj`); `put-agent/` при этом не перетирается (там уже то, что было до полного пути)."""
     opus, run = Path(opus), Path(run)
-    wd = opus / 'polnyj'
+    wd = opus / src
     itog = load(wd / ITOG)
     keep = opus / PUT_AGENT
     keep.mkdir(exist_ok=True)
@@ -219,15 +223,13 @@ def install(opus: Path, run: Path) -> dict:
     return itog
 
 
-def step(ctx) -> str | None:
-    """Полный путь сторожа после агента (см. шапку). `ctx` — `try_etazhi.Ctx` (wd, run, plans, sid, vdir, py, slot, timeout_s, opus). Ничего не бросает:
-    → None (посчитано; или ответа агента нет — считать нечего, дальше `collect` скажет причину) или строка причины отказа задания."""
+def schitat(ctx, plan_path=None, out: str = 'polnyj') -> str | None:
+    """Запуск счёта полного пути отдельным процессом раннера под общей очередью тяжёлых. → None (посчитано, `<opus>/<out>/itog.json` есть) или строка причины.
+    `plan_path`/`out` — другой план в другую папку (проверяльщик GPT, T-20261130-proverka-gpt); по умолчанию — план агента в `polnyj/`. Ничего не бросает."""
     opus = Path(ctx.opus)
-    if not (opus / 'plan.json').exists():
-        return None
-    import try_ploshchad                                       # T-try-P4-ploshchad: площадь от человека → строка «общая N м²» для П4 (ПОСЛЕ агента — вход агента не меняется)
-    pl = try_ploshchad.podgotovit(ctx)
     cmd = [ctx.py, '-I', str(HERE / 'try_polnyj.py'), '--snap', str(ctx.vdir), '--run', str(ctx.run), '--sid', ctx.sid, '--plans', str(ctx.plans)]
+    if plan_path is not None:
+        cmd += ['--plan', str(plan_path), '--out', out]
     env = {**os.environ, 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1', 'VORONKA_DIR': str(ctx.vdir)}
     timeout = min(float(ctx.timeout_s), POLNYJ_TIMEOUT_S)
     slot: contextlib.AbstractContextManager
@@ -239,15 +241,29 @@ def step(ctx) -> str | None:
     t0 = time.time()
     try:
         with slot:
-            with open(Path(ctx.root) / 'runner.log', 'ab') as out:
-                rc = subprocess.run(cmd, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=timeout).returncode
+            with open(Path(ctx.root) / 'runner.log', 'ab') as logf:
+                rc = subprocess.run(cmd, env=env, stdout=logf, stderr=subprocess.STDOUT, timeout=timeout).returncode
     except subprocess.TimeoutExpired:
         return f'etazhi: полный путь сторожа дольше {timeout:g} с'
     except Exception as e:  # noqa: BLE001 — очередь/запуск: причина в деталях отказа
         return f'etazhi: полный путь сторожа не запустился: {type(e).__name__}: {e}'
-    ctx.t['polnyj'] = round(time.time() - t0, 1)
-    if rc != 0 or not (opus / 'polnyj' / ITOG).exists():
+    ctx.t['polnyj' if plan_path is None else 'polnyj_gpt'] = round(time.time() - t0, 1)
+    if rc != 0 or not (opus / out / ITOG).exists():
         return f'etazhi: полный путь сторожа не посчитан (rc={rc}; см. runner.log)'
+    return None
+
+
+def step(ctx) -> str | None:
+    """Полный путь сторожа после агента (см. шапку). `ctx` — `try_etazhi.Ctx` (wd, run, plans, sid, vdir, py, slot, timeout_s, opus). Ничего не бросает:
+    → None (посчитано; или ответа агента нет — считать нечего, дальше `collect` скажет причину) или строка причины отказа задания."""
+    opus = Path(ctx.opus)
+    if not (opus / 'plan.json').exists():
+        return None
+    import try_ploshchad                                       # T-try-P4-ploshchad: площадь от человека → строка «общая N м²» для П4 (ПОСЛЕ агента — вход агента не меняется)
+    pl = try_ploshchad.podgotovit(ctx)
+    err = schitat(ctx)
+    if err:
+        return err
     itog = install(opus, Path(ctx.run))
     try_ploshchad.zapisat(opus, itog, pl)
     print(f'[try_etazhi] П4: площадь {pl["m2"] if pl["m2"] is not None else "—"} ({pl["istochnik"] or pl["pochemu"]})', flush=True)
