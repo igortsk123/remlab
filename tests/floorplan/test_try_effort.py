@@ -1,6 +1,6 @@
 """T-20261130-effort-po-kachestvu: уровень размышления агента-чертёжника /try — по вердикту OpenCV листа, кодом (владелец TG 2647/2648) — без сети и агента.
 
-Что проверяется: три вердикта → уровни (плохой high — TG 2793, граница high, хороший medium); оценка упала / нет вердикта / лист не читается → net_ocenki (xhigh); правило
+Что проверяется: три вердикта → уровни (плохой high — TG 2793, граница high, хороший medium); оценка упала / нет вердикта / лист не читается → net_ocenki (high); правило
 выключено → TRIAL_AGENT_EFFORT, иначе medium (как раньше); правило включено — оно главнее окружения, окружение пишется «перекрыто»; −контроль: подменённый вердикт
 МЕНЯЕТ уровень, а подмена окружения при включённом правиле — нет; кривой файл правила → умолчания; запись `etazhi/effort.json`, шаг трассы, повтор берёт запись;
 поле результата `etazhi.effort`; проводка в `try_etazhi.agent_step` (`--agent-effort`) и в строку срока `calls.jsonl`."""
@@ -48,8 +48,8 @@ def test_otsenka_upala_net_otsenki():
         o = ef.otsenka('x', fn)
         assert o['verdict'] == 'нет'
         r = ef.vybrat(ON, o, env={})
-        assert (r['effort'], r['istochnik']) == ('xhigh', 'net_ocenki')
-    assert ef.vybrat(dict(ON, net_ocenki='high'), ef.otsenka('x', boom), env={})['effort'] == 'high'     # уровень «нет оценки» — тоже из правила, не из кода
+        assert (r['effort'], r['istochnik']) == ('high', 'net_ocenki')
+    assert ef.vybrat(dict(ON, net_ocenki='medium'), ef.otsenka('x', boom), env={})['effort'] == 'medium'     # уровень «нет оценки» — тоже из правила, не из кода
 
 
 def test_pravilo_glavnee_okruzheniya_i_perekryto():
@@ -57,7 +57,7 @@ def test_pravilo_glavnee_okruzheniya_i_perekryto():
     r = ef.vybrat(ON, ef.otsenka('x', rez('хороший')), env)
     assert (r['effort'], r['istochnik'], r['perekryto']) == ('medium', 'pravilo', 'low')
     r = ef.vybrat(ON, ef.otsenka('x', boom), env)                                                          # нет оценки + env: правило (net_ocenki), env перекрыт
-    assert (r['effort'], r['istochnik'], r['perekryto']) == ('xhigh', 'net_ocenki', 'low')
+    assert (r['effort'], r['istochnik'], r['perekryto']) == ('high', 'net_ocenki', 'low')
     assert ef.vybrat(ON, ef.otsenka('x', rez('хороший')), {})['perekryto'] is None
 
 
@@ -91,7 +91,7 @@ def test_pravila_fajl(tmp_path):
 
 def test_pravila_v_repo_stoyat_po_slovu_vladeltsa():
     r = ef.rules()
-    assert (r['enabled'], r['plohoj'], r['granica'], r['horoshij'], r['net_ocenki']) == (True, 'high', 'high', 'medium', 'xhigh')
+    assert (r['enabled'], r['plohoj'], r['granica'], r['horoshij'], r['net_ocenki']) == (True, 'high', 'high', 'medium', 'high')
 
 
 def test_resolve_pishet_zapis_i_shag_trassy(tmp_path):
@@ -127,17 +127,17 @@ def test_resolve_ne_roniyaet_pri_oshibke(tmp_path):
     rp = tmp_path / 'r.json'
     rp.write_text(json.dumps(ef.DEFAULTS), encoding='utf-8')
     r = ef.resolve(ctx, env={}, reshenie=boom, rules_path=rp)
-    assert (r['effort'], r['istochnik'], r['kachestvo']['verdict']) == ('xhigh', 'net_ocenki', 'нет')           # TG 2650: не посчиталось — xhigh, НЕ medium
+    assert (r['effort'], r['istochnik'], r['kachestvo']['verdict']) == ('high', 'net_ocenki', 'нет')           # TG 2650: не посчиталось — худший случай (с 30.11 ночи high, ответ 125), НЕ medium
     assert 'оценка упала' in r['kachestvo']['prichina']                                                            # причина сбоя — в записи
     tr = list(ctx.wd.rglob('trace-try.jsonl'))
     rows = [json.loads(x) for x in tr[0].read_text(encoding='utf-8').splitlines() if x.strip()]
     assert [x['stepName'] for x in rows] == [ef.STEP]                                                              # строка в журнале шагов есть и при сбое оценки
     out = json.dumps(rows[0], ensure_ascii=False)
-    assert 'net_ocenki' in out and 'xhigh' in out and 'оценка упала' in out
-    assert ef.read(ctx)['effort'] == 'xhigh'
+    assert 'net_ocenki' in out and 'high' in out and 'оценка упала' in out
+    assert ef.read(ctx)['effort'] == 'high'
     bad = SimpleNamespace(wd=tmp_path / 'wd2', sheet=tmp_path / 'net-takogo.png', job_id='x')                # листа нет — тоже перестраховка, без падения
     r2 = ef.resolve(bad, env={}, rules_path=rp)
-    assert (r2['effort'], r2['istochnik']) == ('xhigh', 'net_ocenki')
+    assert (r2['effort'], r2['istochnik']) == ('high', 'net_ocenki')
 
 
 def test_stroka_rezultata():

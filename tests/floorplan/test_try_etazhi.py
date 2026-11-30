@@ -1025,7 +1025,7 @@ def _cmd_agenta(ctx, monkeypatch, verdict, env=None, rules=None):
     return got['cmd'], ctx.effort
 
 
-@pytest.mark.parametrize('verdict,want', [('плохой', 'high'), ('граница', 'high'), ('хороший', 'medium'), ('нет', 'xhigh')])
+@pytest.mark.parametrize('verdict,want', [('плохой', 'high'), ('граница', 'high'), ('хороший', 'medium'), ('нет', 'high')])
 def test_agent_step_effort_by_sheet_quality(tmp_path, sheet, monkeypatch, verdict, want):
     ctx = mk_ctx(tmp_path, sheet)
     cmd, rec = _cmd_agenta(ctx, monkeypatch, verdict)

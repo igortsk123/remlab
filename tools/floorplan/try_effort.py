@@ -24,7 +24,7 @@ DEFAULT_NO_RULE = 'medium'                                    # правило �
 FILE = 'effort.json'
 STEP = 'try_effort_reshenie'
 BY_VERDICT = {'плохой': 'plohoj', 'граница': 'granica', 'хороший': 'horoshij'}
-DEFAULTS = {'enabled': True, 'plohoj': 'high', 'granica': 'high', 'horoshij': 'medium', 'net_ocenki': 'xhigh'}
+DEFAULTS = {'enabled': True, 'plohoj': 'high', 'granica': 'high', 'horoshij': 'medium', 'net_ocenki': 'high'}
 
 
 def log(msg: str) -> None:
