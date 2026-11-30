@@ -167,7 +167,8 @@ def table_name(name, kind=None):
 def room_facts(plan, lv):
     """Факты помещений уровня из ЕГО стен и проёмов → {'rooms': {индекс: {'window', 'entry', 'narrow', 'doors', 'nbrs'}}, 'geoms': [Polygon, м], 'windows': bool}
     или None (нет комнат / контур не читается). window — окно касается комнаты (≤ TOUCH_M); entry — входная дверь = дверь, касающаяся РОВНО одной комнаты
-    (определение П3 сторожа, вид стены не важен); doors — число дверей; nbrs — РАЗНЫЕ комнаты по ту сторону её дверей (T-v98-kod-d, «коридор с дверями в 3+ комнат»);
+    (определение П3 сторожа, вид стены не важен); вход проёмом без двери (`passage`, касается РОВНО одной комнаты) — тоже entry (директор router 30.11,
+    мерка прихожей: Opus рисует вход квартиры то дверью, то проходом); прочие `passage` (между комнатами) не считаются ни дверью, ни входом, как раньше; doors — число дверей; nbrs — РАЗНЫЕ комнаты по ту сторону её дверей (T-v98-kod-d, «коридор с дверями в 3+ комнат»);
     narrow — вытянутое: короткая сторона ≤ NARROW_M или длинная/короткая ≥ ELONG (по минимальному повёрнутому прямоугольнику, м) — от проёмов не зависит.
     windows — в плане есть хоть одно окно (нет = окна не прочитаны, «без окна» судить нельзя). Проёмы не читаются (нет стен, битые поля) → проёмов нет."""
     try:
@@ -191,7 +192,7 @@ def room_facts(plan, lv):
         pts = []                                              # (тип, центр проёма, м)
         for o in lv.get('openings') or []:
             w = walls.get(o.get('wall'))
-            if not w or o.get('type') not in ('door', 'window'):
+            if not w or o.get('type') not in ('door', 'window', 'passage'):
                 continue
             (ax, ay), (bx, by) = [(c[0] * k, c[1] * k) for c in (w['from'], w['to'])]
             ln = math.hypot(bx - ax, by - ay)
@@ -206,6 +207,9 @@ def room_facts(plan, lv):
         if typ == 'window':
             for i in touch:
                 out[i]['window'] = True
+        elif typ == 'passage':                                # проход: только как вход квартиры (касается одной комнаты); дверью не считается
+            if len(touch) == 1:
+                out[touch[0]]['entry'] = True
         else:
             for i in touch:
                 out[i]['doors'] += 1
