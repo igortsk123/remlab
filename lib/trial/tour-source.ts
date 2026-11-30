@@ -47,6 +47,14 @@ export async function serveSource(row: SourceRow, kind: SourceKind, dir: string)
   } });
 }
 
+/** Лист с номерами комнат на Э2 загрузившего (ключ `k` проверен вызывающим; T-nomera-komnat): ТОЛЬКО исходная картинка — на её пикселях читатель
+ *  ставил точки подписей (сетка 0–1000 = `sheet.png`, `pipeline.prepare` без поворота и обрезки). PDF, снятый по сроку файл — 404, без превью:
+ *  превью другой формы (вырезы по этажам), кружки на нём съехали бы — страница карточку листа просто не рисует. */
+export async function inputSheetResponse(row: SourceRow | undefined, dir = trialDir()): Promise<Response> {
+  if (!row || !row.input || row.inputGone || !row.mime.startsWith("image/") || !MIMES.has(row.mime)) return plain(404, "not found");
+  return serveSource(row, "sourceFile", dir);
+}
+
 /** Лист для страницы итога владельца (Э4, ключ `o` проверен вызывающим; ADR-0418): исходный файл, если это картинка и он ещё не снят по сроку,
  *  иначе превью WEBP (у PDF и после срока файла). Ничего нет — 404. */
 export async function ownerSheetResponse(row: SourceRow | undefined, dir = trialDir()): Promise<Response> {
