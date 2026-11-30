@@ -46,7 +46,8 @@
   "tools/floorplan/etazhi/okna_balkona.json",
   "tools/floorplan/etazhi/storozh_rules.json",
   "tools/floorplan/etazhi/rules/*.json",
-  "tools/floorplan/etazhi/steny/work/overlay_status_config.json"
+  "tools/floorplan/etazhi/steny/work/overlay_status_config.json",
+  "tools/floorplan/uvelich_rules.json"
  ],
  "skip_files": {
   "tools/scout/rules/rules-label.json": "состав метки набора правил (T-175/12): список папок, исключений и переменных окружения, выключателей нет",
