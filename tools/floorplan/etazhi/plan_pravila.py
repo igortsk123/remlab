@@ -14,10 +14,13 @@
    и ещё «антресоль», «второй свет», «2 уровень / уровень 2 / второй уровень» (`dva_urovnya_na_liste`). Ошибка в эту сторону безвредна:
    лестница остаётся, как было до правила.
 
-Модуль чистый: без зависимостей и без файлов; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
+3. Узкая дверь < 0,5 м → минимум по виду — модуль `dveri_min.py` рядом (пороги и выключатель — `dveri_min.json`, по умолчанию выкл).
+Модуль чистый: без внешних зависимостей; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
 Тест — tests/floorplan/test_plan_pravila.py (CI, job planner)."""
 import copy
 import re
+
+import dveri_min  # рядом (tools/floorplan/etazhi): правило 3 — узкая дверь < 0,5 м → минимум по виду, за флагом dveri_min.json
 
 # Пределы высоты потолка с ЛИСТА, м (владелец TG 2310, ответ 98б): жилая квартира 2,4–3,5 м. Вне — не высота (опечатка, размер, площадь «2,2»
 # двери, «25,5» без запятой): берём прежнюю. Единственное место порога. У объявления свои пределы — `listing.CEIL_M` (2,2–4,0), их не меняем.
@@ -157,5 +160,5 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None) -> tuple[
         notes.append(f'высота с листа вне {POTOLOK_M[0]}–{POTOLOK_M[1]} м (Opus {syraya or "—"}, Gemini {gemini!r}) — прежняя')
     elif h is not None:
         notes.append(f'высота потолка {h} м — {src}')
-    p2 = s_vysotoj(p, h)
+    p2 = dveri_min.primenit(s_vysotoj(p, h), notes)   # узкая дверь (директор router 30.11): выкл — тот же объект плана
     return (p2 if p2 != plan else plan), h, src, notes
