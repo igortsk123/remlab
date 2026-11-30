@@ -35,7 +35,7 @@ export const trialBundle = z.looseObject({
     }).optional(),
     /** `pometki` — правки человека у комнат (`trial_bundle.pometki`, совет 107 § 1; правило то же, что у Э4 `owner-check.ts:roomNotes`): серая «по вашим
      *  цифрам…», жёлтая «…не получилось уложить — поправьте» / «не сходится с листом»; страница пишет строки под планом только агенту с ключом. Нет правок — поля нет. */
-    pometki: z.array(z.looseObject({ room: z.string(), tone: z.enum(["grey", "yellow"]), text: z.string().min(1).max(400), textEn: z.string().max(400).optional() }))
+    pometki: z.array(z.looseObject({ room: z.string(), name: z.string().max(120).optional(), tone: z.enum(["grey", "yellow"]), text: z.string().min(1).max(400), textEn: z.string().max(400).optional() }))
       .max(400).optional(),   // пределы = `trial_bundle.POMETKA_MAX/POMETKI_MAX` (сборщик режет сам — пакет не отвергнут)
   }),
   room: geo,

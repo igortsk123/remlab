@@ -4,7 +4,7 @@ import { trialKomnatyDoc } from "@/contracts/trial";
 
 // T-nomera-komnat (совет 96 ❓2): номер комнаты и точка подписи на листе — в строке документа Э2 (`komnaty_tablica.ekran`), из них кружки на листе.
 const cell = { v: 3.2, yellow: false, why: null, src: "plan" as const };
-const row = { n: 0, name: "2 · Спальня", outside: false, cells: { dlina: cell, shirina: cell, ploshchad: cell } };
+const row = { n: 0, name: "Спальня 2", outside: false, cells: { dlina: cell, shirina: cell, ploshchad: cell } };
 const DOC = {
   v: 1, title: ["Вот что удалось найти на плане."], cols: ["Комната", "Длина", "Ширина", "Площадь"], note: null, empty: null,
   rows: [row], total: { name: "Общая площадь", cell, living: null }, asks: [],

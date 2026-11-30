@@ -1264,6 +1264,11 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
             _atomic(fr, Path(col['fit']).read_text(encoding='utf-8') if fit2 is fit else json.dumps(fit2, ensure_ascii=False, indent=1) + '\n')
             out['fit'] = fr
         out['ruki'] = {int(j): v for j, v in (zh.get('komnaty') or {}).items()}
+        import komnaty_tablica as KT                        # правка без комнаты плана — строкой с именем, как на Э2 (номер рядом, T-nomera-komnat)
+        nom = {n.get('stroka'): n for n in ((kom.get('nomera') or {}).get('nomera') or []) if isinstance(n, dict)}
+        rows = {r.get('nomer'): r for r in kom.get('stroki') or [] if isinstance(r, dict)}
+        out['bez_komnaty'] = [{'name': KT.imya_s_nomerom(rows.get(b['stroka']) or {'nazvanie': b.get('nazvanie')}, nom.get(b['stroka'])),
+                               'tekst': b['tekst'], 'tekst_en': b.get('tekst_en')} for b in zh.get('bez_komnaty') or []]
         sv, marks = PRK.sverka_komnat(kom, plan2, fit2, zh, sheet_px=sp)
         _atomic(pc.with_name('sverka.json'), json.dumps(sv, ensure_ascii=False, indent=1) + '\n')
         out['sverka'] = marks
@@ -1293,6 +1298,8 @@ def ruki_v_result(res: dict, ruki: dict | None) -> dict:
                 r['ruki'] = {'status': k['status'], 'bylo': k['bylo'], 'pole': k['pole'], 'tekst': k['tekst'], 'tekst_en': k.get('tekst_en')}
             if j in ruki['sverka']:
                 r['sverka'] = ruki['sverka'][j]
+    if ruki.get('bez_komnaty'):                         # правки, не легшие ни на одну комнату (не нашли / номер не сверен) — Э4 и тур пишут строкой
+        res['ruki_bez_komnaty'] = ruki['bez_komnaty']
     res['flags'] = list(dict.fromkeys(list(res.get('flags') or []) + list(ruki['zh'].get('flagi') or [])))
     return res
 

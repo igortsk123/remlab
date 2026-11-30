@@ -12,7 +12,7 @@ const html = readFileSync(process.env.POMETKI_PAGE || "tools/scout/flat215-demo/
 const a = html.indexOf("// TR POMETKI START");
 const src = a < 0 ? "" : html.slice(a, html.indexOf("// TR POMETKI END", a));
 
-type Note = { room?: string; tone?: string; text?: unknown; textEn?: string };
+type Note = { room?: string; name?: string; tone?: string; text?: unknown; textEn?: string };
 type Box = { html: string; insertAdjacentHTML: (p: string, h: string) => void };
 function page(o: { en?: boolean; key?: string; pometki?: Note[] | null }): string {
   const D = { trial: { job_id: "j", ...(o.pometki ? { pometki: o.pometki } : {}) },
@@ -36,7 +36,7 @@ const PM: Note[] = [
 
 describe("пометки комнат: одно правило для Э4 и тура", () => {
   it("Э4 (resultRoomNotes) на общем примере = ожидаемое (то же сверяет сборщик тура)", () => {
-    expect(resultRoomNotes(fx.result).map(({ name: _n, ...x }) => x)).toEqual(fx.ozhidaem);
+    expect(resultRoomNotes(fx.result).map(({ name, ...x }) => (x.id ? x : { ...x, name }))).toEqual(fx.ozhidaem);   // имя — только у правки без комнаты
   });
 });
 
@@ -65,6 +65,10 @@ describe("тур: строки под планом", () => {
       "grey|<b>Kitchen</b> — from your figures (the plan had 8.1 m²)",
       "yellow|<b>Bedroom</b> — ваш размер 4,2 × 3,1 м не получилось уложить — поправьте",
     ]);
+  });
+  it("правка без комнаты плана (room пустой) — имя строки таблицы с номером", () => {
+    expect(rows(page({ pometki: [{ room: "", name: "Кладовая 5", tone: "yellow", text: "комната с этим номером на плане не сошлась" }] })))
+      .toEqual(["yellow|<b>Кладовая 5</b> — комната с этим номером на плане не сошлась"]);
   });
   it("покупатель (нет ключа k) — строк нет; правок нет / старый пакет без поля — строк нет", () => {
     expect(page({ key: "", pometki: PM })).toBe("");

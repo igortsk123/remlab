@@ -215,8 +215,14 @@ def _dev(e: dict, M: dict, OS: dict) -> float:
 # ── строка → комната ────────────────────────────────────────────────────────────────────────────────────────
 
 def sopostavit(komnaty: dict, plan: dict, M: dict, R: dict, fit=None, sheet_px=None) -> tuple:
-    """{nomer строки: (j, 'po_podpisi'|'po_ploshchadi')} и ответ сверки С5. По подписи — привязка `try_sverka.sverit` (одна строка — одна комната);
-    без неё — по площади листа строки ±max(abs, доля), только единственная свободная комната."""
+    """{nomer строки: (j, 'po_nomeru'|'po_podpisi'|'po_ploshchadi')} и ответ сверки. Номера комнат в таблице (`komnaty.nomera`, T-nomera-komnat) —
+    ТОЛЬКО сверенные `etazhi/nomera.sverit` (одна точка — одна комната; слитые, мимо, без привязки — нет пары, правка не ложится: совет 96 ❓2).
+    По площади пару с номерами не ищем вовсе. Старая таблица без номеров — как раньше: по подписи привязкой `try_sverka.sverit`, без неё — по площади."""
+    nom = (komnaty or {}).get('nomera')
+    if isinstance(nom, dict) and nom.get('nomera'):
+        import nomera as NM                                 # тот же каталог etazhi/; только здесь — старый путь без него не зависит
+        nv = NM.sverit(nom, komnaty, plan, fit=fit, sheet_px=sheet_px)
+        return {int(v['stroka']): (int(j), 'po_nomeru') for j, v in nv['komnaty'].items()}, nv
     sv = TS.sverit(komnaty, _ided(plan), sheet_px=sheet_px, fit=fit)
     out = {}
     for row in sv.get('stroki') or []:
@@ -565,11 +571,16 @@ def primenit(plan: dict, komnaty: dict | None, l6: dict | None = None, fit: dict
         return plan, fit, zh
     M = izmereniya(plan, R)
     sop, _sv = sopostavit(komnaty, plan, M, R, fit=fit, sheet_px=sheet_px)
+    po_nomeram = 'sverennye' in _sv                             # номера комнат: без сверенной пары — «номер не сошёлся», а не «не нашли»
+    if po_nomeram:
+        zh['nomera'] = {'itog': _sv.get('itog'), 'privyazka': _sv.get('privyazka'), 'raskhozhdeniya': [r['tekst'] for r in _sv.get('raskhozhdeniya') or []]}
     OS = {}
     for e in cif:
         if e['stroka'] != 'obshchaya':
             jj = sop.get(e['stroka'])
             e['j'], e['privyazka'] = (jj[0], jj[1]) if jj else (None, None)
+            if jj is None and po_nomeram:
+                e['net_pary'] = 'ne_sverena'
             if e['j'] is not None and e['j'] not in OS:
                 OS[e['j']] = osi(rows.get(e['stroka']) or {}, e['j'], M)
     for e in cif:                                               # «было на плане» — до любых правок
@@ -588,7 +599,7 @@ def primenit(plan: dict, komnaty: dict | None, l6: dict | None = None, fit: dict
     status = {}
     for n, e in enumerate(cif):
         if e['bylo'] is None:
-            status[n] = ('ne_ulozhilos', 'ne_nashli', None)
+            status[n] = ('ne_ulozhilos', e.get('net_pary') or 'ne_nashli', None)
         elif _ok(e, Ma, OS, R):
             status[n] = ('sovpalo', None, None) if (n in ok_do and not zh['shag_a']['primenen']) else ('primeneno', None, 'A')
 
@@ -693,6 +704,10 @@ def primenit(plan: dict, komnaty: dict | None, l6: dict | None = None, fit: dict
         if p['tekst'] and p['status'] == kk['status']:
             kk['tekst'] = _skleit(kk['tekst'], p['tekst'])
             kk['tekst_en'] = _skleit(kk.get('tekst_en'), p.get('tekst_en'))
+    # правка без комнаты плана (не нашли / номер не сверен) — пометки у комнаты нет, поэтому отдельным списком: Э4 и тур пишут её строкой
+    # с именем строки таблицы (`result.ruki_bez_komnaty`, try_etazhi.ruki_v_result); иначе человек не узнал бы, что его цифру не взяли
+    zh['bez_komnaty'] = [{'stroka': p['stroka'], 'nazvanie': p['nazvanie'], 'prichina': p['prichina'], 'tekst': p['tekst'], 'tekst_en': p['tekst_en']}
+                         for p in zh['pravki'] if p['stroka'] != 'obshchaya' and p['komnata'] is None and p['tekst']]
     st_all = [p['status'] for p in zh['pravki']]
     if 'primeneno' in st_all:
         zh['flagi'].append('ruki_primeneno')

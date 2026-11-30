@@ -1052,7 +1052,8 @@ def _ekran_kletka(k: dict | None, R: dict) -> dict:
 
 def imya_s_nomerom(r: dict, n: dict | None) -> str:
     """Имя строки, как его видит человек (Э2 и комнаты итога — ОДИН источник; номера комнат, совет 96 ❓2): номер из `nomera` таблицы
-    (`etazhi/nomera.sobrat`) рядом с именем — «1 · Кухня»; номер уже в имени («Комната 2», «Санузел 4») — имя как есть; без имени на листе
+    (`etazhi/nomera.sobrat`) после имени — «Спальня 2» (так же пишет лист, и тур переводит его с номером: «Bedroom 2», `trial_bundle.room_titles`);
+    номер уже в имени («Комната 2», «Санузел 4») — имя как есть; в конце имени другое число («Спальня 12») — «1 · Спальня 12»; без имени на листе
     («Помещение N» по порядку строк) — «Помещение <номер>», чтобы не совпасть с чужим номером листа. Номера нет — имя строки как раньше."""
     s = ' '.join(str(r.get('nazvanie') or '').split())
     m = str((n or {}).get('metka') or '')
@@ -1062,7 +1063,9 @@ def imya_s_nomerom(r: dict, n: dict | None) -> str:
         return 'Помещение ' + m
     if re.search(r'(?:^|\s)' + re.escape(m) + r'(?:$|\s)', s):
         return s
-    return f'{m} · {s}' if s else m
+    if not s:
+        return m
+    return f'{m} · {s}' if re.search(r'\d\s*$', s) else f'{s} {m}'
 
 
 def ekran(tab: dict | None, R: dict | None = None) -> dict:

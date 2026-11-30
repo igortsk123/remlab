@@ -1,5 +1,5 @@
 {
-  "_why": "Пометки правок человека у комнат (совет 107 § 1, 112): ОДНО правило для Э4 (lib/trial/owner-check.ts:resultRoomNotes) и тура (tools/scout/trial_bundle.py:pometki → trial.pometki). Вход — комнаты result.json, выход — пометки по порядку комнат: у комнаты сперва правка, потом сверка с листом. Сверяют оба теста: tests/unit/trial-pometki-tur.test.ts и tools/scout/tests/test_trial_bundle.py.",
+  "_why": "Пометки правок человека у комнат (совет 107 § 1, 112): ОДНО правило для Э4 (lib/trial/owner-check.ts:resultRoomNotes) и тура (tools/scout/trial_bundle.py:pometki → trial.pometki). Вход — комнаты result.json и правки без комнаты (ruki_bez_komnaty), выход — пометки по порядку комнат (у комнаты сперва правка, потом сверка с листом), затем правки без комнаты с именем строки (name — только у них). Сверяют оба теста: tests/unit/trial-pometki-tur.test.ts и tools/scout/tests/test_trial_bundle.py.",
   "result": {
     "panels": [
       {
@@ -13,12 +13,19 @@
         ]
       },
       { "rooms": [ { "id": "p1-r0", "name": "Балкон", "sverka": { "tekst": "размер не сходится с листом: 3,0 против 2,1 м²" } } ] }
+    ],
+    "ruki_bez_komnaty": [
+      { "name": "Кладовая 5", "tekst": "ваш размер 1,5 м² не получилось уложить: комната с этим номером на плане не сошлась — поправьте",
+        "tekst_en": "your size 1.5 m² could not be fitted: this room number did not match a room of the plan — please correct" },
+      { "name": "x", "tekst": "  " }
     ]
   },
   "ozhidaem": [
     { "id": "p0-r0", "tone": "grey", "text": "по вашим цифрам (на плане было 8,1 м²)", "textEn": "from your figures (the plan had 8.1 m²)" },
     { "id": "p0-r1", "tone": "yellow", "text": "ваш размер 4,2 × 3,1 м не получилось уложить: сосед стал бы уже 0,9 м — поправьте" },
     { "id": "p0-r1", "tone": "yellow", "text": "размер не сходится с листом: 12,9 против 11,0 м²", "textEn": "size does not match the sheet: 12.9 vs 11.0 m²" },
-    { "id": "p1-r0", "tone": "yellow", "text": "размер не сходится с листом: 3,0 против 2,1 м²" }
+    { "id": "p1-r0", "tone": "yellow", "text": "размер не сходится с листом: 3,0 против 2,1 м²" },
+    { "id": "", "name": "Кладовая 5", "tone": "yellow", "text": "ваш размер 1,5 м² не получилось уложить: комната с этим номером на плане не сошлась — поправьте",
+      "textEn": "your size 1.5 m² could not be fitted: this room number did not match a room of the plan — please correct" }
   ]
 }

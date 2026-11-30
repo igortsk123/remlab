@@ -91,7 +91,14 @@ export function roomNotes(rooms: readonly unknown[] | null | undefined): RoomNot
  *  поля `ruki`/`sverka` срезает, поэтому читаем сырой `result.json`. */
 export function resultRoomNotes(result: unknown): RoomNote[] {
   const panels = obj(result)?.panels;
-  return Array.isArray(panels) ? panels.flatMap((p) => { const rs = obj(p)?.rooms; return roomNotes(Array.isArray(rs) ? rs : []); }) : [];
+  const rooms = Array.isArray(panels) ? panels.flatMap((p) => { const rs = obj(p)?.rooms; return roomNotes(Array.isArray(rs) ? rs : []); }) : [];
+  return [...rooms, ...bezKomnaty(obj(result)?.ruki_bez_komnaty)];
+}
+/** Правки человека, не легшие ни на одну комнату плана (`result.ruki_bez_komnaty` [{name, tekst, tekst_en}], `try_etazhi.ruki_v_result`: не нашли
+ *  комнату / номер не сверен, T-nomera-komnat) — жёлтой строкой с именем строки таблицы, после пометок комнат. */
+function bezKomnaty(v: unknown): RoomNote[] {
+  return Array.isArray(v) ? v.flatMap((b) => { const o = obj(b); const t = str(o?.tekst);
+    return o && t ? [{ id: "", name: str(o.name), tone: "yellow" as const, text: t, ...en(o.tekst_en) }] : []; }) : [];
 }
 /** Пометки из ответа ручки (`summary.notes`) → только целые {id, name, tone grey|yellow, text непустой}. */
 export function noteList(v: unknown): RoomNote[] {

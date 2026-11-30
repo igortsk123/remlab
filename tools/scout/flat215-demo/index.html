@@ -3023,7 +3023,7 @@ function trPlanPometki(box){
   const EN=TR_EN();
   (((D.trial||{}).pometki)||[]).forEach(n=>{
     if(!n||typeof n.text!=='string'||!n.text.trim()||(n.tone!=='grey'&&n.tone!=='yellow'))return;
-    const r=trRoom(n.room)||{}, t=(EN?r.titleEn:r.titleRu)||r.title||'', x=EN&&n.textEn?n.textEn:n.text;
+    const r=(n.room&&trRoom(n.room))||{}, t=(EN?r.titleEn:r.titleRu)||r.title||n.name||'', x=EN&&n.textEn?n.textEn:n.text;   // без комнаты плана — имя строки таблицы
     box.insertAdjacentHTML('beforeend',`<div class="hint tr-note" data-tr-pometka="${n.tone}"><span class="dot"></span><span>${t?`<b>${escHtml(t)}</b> — `:''}${escHtml(x)}</span></div>`);
   });
 }

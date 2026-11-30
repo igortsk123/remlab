@@ -156,3 +156,50 @@ def test_cli(tmp_path):
     assert NM.main(['sverit', '--nomera', str(tmp_path / 'nomera.json'), '--komnaty', str(tmp_path / 'komnaty.json'), '--plan', str(tmp_path / 'plan.json'),
                     '--sheet-px', '1000', '1000', '--out', str(tmp_path / 'sv.json')]) == 0
     assert json.loads((tmp_path / 'sv.json').read_text(encoding='utf-8'))['sverennye'] == [0, 1, 2, 3]
+
+
+# ── правки человека — только на сверенные по номеру комнаты (plan_ruki.sopostavit, совет 96 ❓2; шаг 3) ────────────────────────────
+
+def _s_pravkoj(t, stroka, v):
+    t = copy.deepcopy(t)
+    for r in t['stroki']:
+        if r['nomer'] == stroka:
+            r['ploshchad'] = {'znach': v, 'src': 'ruki', 'plan': {'znach': r['ploshchad']['znach']}}
+    return t
+
+
+def _ruki(t, p):
+    import plan_ruki as PR
+    return PR.primenit(p, t, None, FIT, sheet_px=SHEET)[2]
+
+
+def test_ruki_po_nomeru_tolko_sverennye():
+    t = tab()
+    t['nomera'] = NM.sobrat(t)
+    zh = _ruki(_s_pravkoj(t, 2, 10.5), plan())
+    p = zh['pravki'][0]
+    assert (p['komnata'], p['privyazka']) == (2, 'po_nomeru') and zh['nomera']['itog']['sovpali_vse'] is True and zh['bez_komnaty'] == []
+
+
+def test_ruki_slitaya_komnata_ne_sverena_i_stroka_bez_komnaty():
+    t = tab()
+    t['nomera'] = NM.sobrat(t)
+    slit = plan([(0, 0, 9, 3), (0, 3, 4, 6.5), (4, 3, 9, 6.5)])          # Opus слил строки 0 и 1 — правка строки 0 никуда не ложится
+    zh = _ruki(_s_pravkoj(t, 0, 12.5), slit)
+    p = zh['pravki'][0]
+    assert (p['komnata'], p['status'], p['prichina']) == (None, 'ne_ulozhilos', 'ne_sverena')
+    assert zh['nomera']['itog']['slilis'] == 2 and zh['komnaty'] == {}
+    [b] = zh['bez_komnaty']
+    assert b['stroka'] == 0 and 'комната с этим номером на плане не сошлась' in b['tekst'] and 'did not match' in b['tekst_en']
+
+
+def test_ruki_s_nomerami_po_ploshchadi_ne_ishchem_bez_nomerov_kak_bylo():
+    t = tab()
+    t['stroki'][3]['pt'] = None                                         # точки нет — номера нет; площадь 5×3,5 = 17,5 одна такая
+    t['nomera'] = NM.sobrat(t)
+    zh = _ruki(_s_pravkoj(t, 3, 18.0), plan())
+    assert (zh['pravki'][0]['komnata'], zh['pravki'][0]['prichina']) == (None, 'ne_sverena')
+    staraya = _s_pravkoj(t, 3, 18.0)
+    del staraya['nomera']                                               # старая таблица без номеров — прежняя пара по площади (−контроль)
+    p = _ruki(staraya, plan())['pravki'][0]
+    assert (p['komnata'], p['privyazka']) == (3, 'po_ploshchadi')

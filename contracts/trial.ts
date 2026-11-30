@@ -561,7 +561,7 @@ export const trialKomnatyDoc = z.object({
     cells: z.object({ dlina: komnatyCell, shirina: komnatyCell, ploshchad: komnatyCell }),
     /** T-gemini-labels8b: номер квартиры листа, к которой относится строка (Gemini labels8b `apt`); нет — строка не с листа или старый ответ */
     apt: z.number().int().min(1).max(20).optional(),
-    /** T-nomera-komnat (совет 96 ❓2): номер комнаты — с листа или наш свободный (`etazhi/nomera.sobrat`), он же в `name` («5 · Кухня»);
+    /** T-nomera-komnat (совет 96 ❓2): номер комнаты — с листа или наш свободный (`etazhi/nomera.sobrat`), он же в `name` («Кухня 5»);
      *  `pt` — точка подписи на листе (сетка 0–1000), там кружок с номером. Нет — строка не с листа или старый воркер. */
     metka: z.string().min(1).max(8).optional(),
     pt: z.tuple([z.number().min(0).max(1000), z.number().min(0).max(1000)]).optional(),

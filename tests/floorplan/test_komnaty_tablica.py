@@ -763,7 +763,7 @@ def test_neskolko_kvartir_porog_v_pravilah_i_pustaya_tablica():
 # ── номера комнат одним источником (T-nomera-komnat, совет 96 ❓2): имя строки Э2 и кружок на листе — из `nomera` таблицы ────────
 
 @pytest.mark.parametrize('stroka, metka, imya', [
-    ({'nazvanie': 'Спальня', 'imya_na_liste': True}, '2', '2 · Спальня'),            # номер рядом с именем
+    ({'nazvanie': 'Спальня', 'imya_na_liste': True}, '2', 'Спальня 2'),             # номер после имени (как на листе; тур переводит «Bedroom 2»)
     ({'nazvanie': 'Кухня 1', 'imya_na_liste': True}, '1', 'Кухня 1'),                # номер уже в имени — не дважды
     ({'nazvanie': 'Комната 2а', 'imya_na_liste': True}, '2а', 'Комната 2а'),
     ({'nazvanie': 'Помещение 3', 'imya_na_liste': False}, '5', 'Помещение 5'),        # без имени на листе — наш номер, не порядок строк
@@ -786,6 +786,6 @@ def test_ekran_nomera_v_strokah_i_tochki():
     t['nomera'] = NM.sobrat(t, l5)
     rows = KT.ekran(t)['rows']
     assert [(r['name'], r['metka'], r['pt']) for r in rows] == [
-        ('Кухня 1', '1', [200.0, 200.0]), ('2 · Спальня', '2', [600.0, 200.0]), ('Помещение 3', '3', [300.0, 600.0])]
+        ('Кухня 1', '1', [200.0, 200.0]), ('Спальня 2', '2', [600.0, 200.0]), ('Помещение 3', '3', [300.0, 600.0])]
     t['nomera']['nomera'][0]['pt'] = [-5, 1200]                                                     # точка за краем листа — к краю сетки (контракт 0–1000)
     assert KT.ekran(t)['rows'][0]['pt'] == [0.0, 1000.0]

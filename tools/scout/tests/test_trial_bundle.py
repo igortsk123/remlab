@@ -1981,7 +1981,7 @@ def test_unify_cards_peek_does_not_count_offers():
 
 def test_pometki_same_rule_as_e4_fixture():
     fx = json.loads(open(os.path.join(HERE, "..", "..", "..", "tests", "fixtures", "trial-pometki-komnat.json"), encoding="utf-8").read())
-    got = TB.pometki(fx["result"]["panels"])
+    got = TB.pometki(fx["result"]["panels"], None, fx["result"]["ruki_bez_komnaty"])
     assert [{"id": n["src_id"], **{k: v for k, v in n.items() if k not in ("room", "src_id")}} for n in got] == fx["ozhidaem"]
     assert TB.pometki([]) == [] and TB.pometki([None, {"rooms": 5}, {"rooms": [None, 7, {"id": "x"}]}]) == []   # чужие формы — пропуск
 

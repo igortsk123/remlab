@@ -103,7 +103,7 @@ RUKI_TON = {'primeneno': 'grey', 'ne_ulozhilos': 'yellow'}
 POMETKA_MAX, POMETKI_MAX = 400, 400        # длина текста и число пометок — как в `contracts/trial-bundle.ts:trial.pometki`
 
 
-def pometki(panels: list, ids: dict | None = None) -> list:
+def pometki(panels: list, ids: dict | None = None, bez_komnaty: list | None = None) -> list:
     """Комнаты результата (`rooms[].ruki` {status, tekst, tekst_en}, `rooms[].sverka` {tekst, tekst_en}) → `trial.pometki`:
     [{room (id комнаты тура), src_id, tone grey|yellow, text, textEn?}] по порядку комнат, у комнаты сперва правка, потом сверка.
     Чужие формы и пустые тексты — пропуск; старые задания без полей — пустой список (страница строк не пишет)."""
@@ -122,6 +122,10 @@ def pometki(panels: list, ids: dict | None = None) -> list:
             sv = r.get('sverka') if isinstance(r.get('sverka'), dict) else {}
             if s(sv.get('tekst')):
                 out.append({**base, 'tone': 'yellow', 'text': s(sv['tekst']), **({'textEn': s(sv.get('tekst_en'))} if s(sv.get('tekst_en')) else {})})
+    for b in bez_komnaty if isinstance(bez_komnaty, list) else []:    # правка без комнаты плана (`result.ruki_bez_komnaty`) — строкой с именем строки
+        if isinstance(b, dict) and s(b.get('tekst')):
+            out.append({'room': '', 'src_id': '', 'name': s(b.get('name'))[:120], 'tone': 'yellow', 'text': s(b['tekst']),
+                        **({'textEn': s(b.get('tekst_en'))} if s(b.get('tekst_en')) else {})})
     return out[:POMETKI_MAX]
 # «ЖДЁТ ПРОВЕРКИ РАЗМЕРА» (владелец 09.11, TG 531/533): гостиную/спальню, где распознавание пометило «размер не сошёлся», конвейер сам
 # НЕ обставляет — агент поправит размер и нажмёт «Обустроить» (`release` — комнаты, с которых проверка снята). `done` не держит.
@@ -2194,7 +2198,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
             print(f'WARN:trial_img_queue: {repr(e)[:160]}', flush=True)
     note =SCALE_NOTE.get(result['scale']['status'])
     trial = {'job_id': job_id, 'scale': result['scale']['status'], 'furniture_outcome': furniture_summary(apartment_rooms),
-             **({'pometki': pm} if (pm := pometki(panels, ids)) else {}),       # правки человека у комнат — строками под планом (совет 107 § 1)
+             **({'pometki': pm} if (pm := pometki(panels, ids, result.get('ruki_bez_komnaty'))) else {}),       # правки человека у комнат — строками под планом (совет 107 § 1)
              **({'scale_note': {'ru': note[0], 'en': note[1]}} if note else {}), 'furniture': SCENE_FURNITURE[scene['status']] if scene else 'pending',
              'complete': all(r['furniture_state'] != 'pending' for r in apartment_rooms),
              'flags': sorted(set(result.get('flags') or []) | set(flags) | set(storey_flags) | set((scene or {}).get('flags') or [])
