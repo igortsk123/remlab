@@ -299,3 +299,19 @@ def test_pripiska_empty_choice_file_is_default_and_k_is_vzyata_not_po_umolchaniy
         assert kv['po_umolchaniyu'] == 2 and kv['vzyata'] == want_k
         kv_v_tablicu(ctx, kv)
         assert tpr.pripisat(ctx) == {'text': tpr.stroka_kvartiry(want_k, 2), 'K': want_k, 'N': 2}, repr(fajl)
+
+
+def test_pripiska_no_match_with_listing_k_is_vzyata_even_without_default(tmp_path, monkeypatch):
+    """После kvartira-knopka (861c4f93f, порог 10 %): общая из объявления не совпала ни с одной квартирой → `po_umolchaniyu` = None, `vybor_nuzhen`. В приписку всё равно идёт `vzyata`: выбор человека, а у старого задания без файла — ближайшая квартира."""
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path)
+    was = listing_bytes(ctx)
+    for fajl in ('', '1\n', '2\n'):
+        (ctx.plans / ctx.sid / 'listing.json').write_bytes(was)
+        (ctx.wd / te.KVARTIRA_FAJL).write_text(fajl, encoding='utf-8')
+        _, kv = te.odna_kvartira(_dve(), 'Общая площадь 90 м²', '', vzyat=te.vybor_cheloveka(ctx.wd))
+        assert kv['po_umolchaniyu'] is None and kv.get('vybor_nuzhen') is True and kv['vzyata'] in (1, 2)
+        if fajl.strip():
+            assert kv['vzyata'] == int(fajl)
+        kv_v_tablicu(ctx, kv)
+        assert tpr.pripisat(ctx) == {'text': tpr.stroka_kvartiry(kv['vzyata'], 2), 'K': kv['vzyata'], 'N': 2}, repr(fajl)
