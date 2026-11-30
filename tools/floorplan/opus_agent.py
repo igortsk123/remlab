@@ -42,8 +42,11 @@ KEY_RX = re.compile(r'(API_?KEY|TOKEN|SECRET|GATEWAY|ANTHROPIC|OPENAI|VERCEL|GEM
 LIMIT_RX = re.compile(r'(usage limit|rate limit|limit reached|limit will reset|quota|overloaded_limit|5-hour limit|weekly limit)', re.I)
 NO_ADDENDUM = 'нет добавки из объявления (dlya_llm)'
 
-CLAUDE = os.environ.get('OPUS_AGENT_CLAUDE') or ''   # путь к программе; пусто — искать claude в PATH
-LIMIT_CMD = os.environ.get('OPUS_AGENT_LIMIT_CMD') or os.path.expanduser('~/.local/bin/limit-tekst')
+_HERE = os.path.dirname(os.path.abspath(__file__))
+# по умолчанию — ПЕРЕБОР учёток по запасу лимита (T-20261130-uchetki-perebor, владелец TG 2373/2376/2377): список — rules/uchetki.json, выбор — uchetki.py;
+# OPUS_AGENT_CLAUDE / OPUS_AGENT_LIMIT_CMD задают одну программу и один счётчик, как раньше (например обёртку одной учётки)
+CLAUDE = os.environ.get('OPUS_AGENT_CLAUDE') or os.path.join(_HERE, 'uchetki_claude.py')   # путь к программе; пусто — искать claude в PATH
+LIMIT_CMD = os.environ.get('OPUS_AGENT_LIMIT_CMD') or os.path.join(_HERE, 'uchetki_limit.py')
 CWD = os.environ.get('OPUS_AGENT_CWD') or os.path.expanduser('~/remlab-logs/t176/cwd-empty')
 
 A = None                                             # <out>/vetka-a — как у платного модуля (задаёт run_sb100: R.A = A)
@@ -91,8 +94,8 @@ def build_message(prompt, img):
 
 
 def parse_stream(stdout):
-    """Из потока событий программы: init, result, статус лимита. Нет result — None (программа оборвалась)."""
-    init = res = lim = None
+    """Из потока событий программы: init, result, статус лимита, учётка (строку `uchetka` добавляет обёртка перебора). Нет result — None (программа оборвалась)."""
+    init = res = lim = uch = None
     for ln in (stdout or '').splitlines():
         try:
             e = json.loads(ln)
@@ -107,7 +110,17 @@ def parse_stream(stdout):
             init = e
         elif t == 'rate_limit_event':
             lim = e.get('rate_limit_info') or {}
-    return {'init': init, 'result': res, 'rate': lim}
+        elif t == 'uchetka':
+            uch = e
+    return {'init': init, 'result': res, 'rate': lim, 'uchetka': uch}
+
+
+def uchetka_fields(parsed):
+    """Какая учётка взята и запасы всех (строка `uchetka` обёртки перебора) — поля для строки журнала вызова. Нет обёртки (одна учётка по env) — пусто. Ключей тут нет."""
+    u = (parsed or {}).get('uchetka') or {}
+    if not u:
+        return {}
+    return {'учётка': u.get('uchetka'), 'запасы_учёток': u.get('zapasy'), 'учётки_пропущены': u.get('propushcheny'), 'учётки_попытки': u.get('popytki')}
 
 
 def limit_hit(parsed):
@@ -293,6 +306,7 @@ def preflight(out_dir, effort=None):
             'накладные входные токены': over, 'убраны из окружения': removed, 'пустая папка': CWD, 'лимит п5/сброс5/п7/сброс7': list(nums),
             'ключи': build_cmd('claude', effort)[1:], 'допуск недели': allow, 'жёсткий потолок недели %': week_hard()}
     info['усилие'] = effort or EFFORT
+    info.update(uchetka_fields(parsed))
     STATE.update(version=ver, removed=removed, preflight=info)
     os.makedirs(out_dir, exist_ok=True)
     with open(out_dir + '/agent-preflight.json', 'w', encoding='utf-8') as f:
@@ -349,6 +363,7 @@ def one(cid, key, prompt, img):
                 p = _run(build_cmd(claude), msg, env)
                 parsed = parse_stream(p.stdout)
                 rec['rc'] = p.returncode
+                rec.update(uchetka_fields(parsed))        # какая учётка взята и запасы всех (перебор учёток)
             except subprocess.TimeoutExpired:
                 last = 'таймаут %d с' % TIMEOUT
                 continue

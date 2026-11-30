@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""T-20261130-uchetki-perebor — перебор учёток Claude (pakardev, algor, common, router) по запасу лимита (владелец 30.11, TG 2373/2376/2377).
+
+ЗАЧЕМ. Вызовы модели по подписке (чтение листа агентом /try, разбор комментариев, экзамены/мерки) шли через ОДНУ учётку: кончился лимит — всё встало до сброса,
+хотя у других машин лимит есть. Теперь перед каждым вызовом смотрим счётчики всех включённых учёток и берём ту, у которой запас больше всего.
+
+ОДИН ИСТОЧНИК ИСТИНЫ — `tools/floorplan/rules/uchetki.json`: список учёток (имя, включена ли, как вызвать claude и `limit-tekst --chisla`), пороги. Учётку выключают там (`enabled`: false).
+
+КАК ПОДКЛЮЧЕНО (код потребителей не знает про учётки — они зовут «программу claude» и «счётчик лимита»):
+  • `uchetki_claude.py` — вместо программы claude (`OPUS_AGENT_CLAUDE`): выбирает учётку, запускает на ней тот же claude с теми же ключами и входом; упал по лимиту (или учётка не
+    ответила по ssh) — сразу следующая по порядку, не пауза. К потоку ответа добавляет строку `{"type":"uchetka",…}` (какая учётка и запасы всех; `opus_agent.parse_stream` её
+    кладёт в строку журнала вызова);
+  • `uchetki_limit.py` — вместо `limit-tekst` (`OPUS_AGENT_LIMIT_CMD`): печатает «п5 сброс5 п7 сброс7» ЛУЧШЕЙ учётки — по нему считают и `opus_agent.gate`, и ворота /try (`try_etazhi.queue_busy`), и
+    `try_komment`: ворота и вызов смотрят на одну и ту же логику, а не на две.
+  • без этих переменных `opus_agent` и `try_etazhi.limit_numbers` берут их же по умолчанию (перебор — поведение по умолчанию).
+
+ВЫБОР. Счётчики опрашиваются параллельно, с таймаутом; не ответила — пропущена с причиной. Сброс окна уже прошёл — процент считается 0. Не берётся учётка с 5 ч ≥ `pyat_chasov` или неделей ≥ `nedelya`
+(по умолчанию 100/100; env `UCHETKI_FIVE_MAX`, `UCHETKI_WEEK_MAX`). Из остальных первая — у кого меньше % 5 часов, при равенстве — меньше % недели, затем порядок в файле. Поправка
+`predpochtenie_pyat_chasov` (70) и `predpochtenie_nedelya` (60) — пороги стражей самого `opus_agent` (пауза с 70 % за 5 часов, стоп пачки с 60 % за неделю): учётки, которые проходят ОБА,
+идут раньше остальных — иначе страж встал бы на учётке с малым процентом одного окна, хотя другая его бы прошла (100/100 — поправка выключена, чистый порядок «5 часов, потом неделя»). Нет ни одной подходящей — «лучшей» отдаётся учётка с ближайшим сбросом того, что её остановило: потребитель, как и раньше, паузится до сброса
+и пишет причину. Не ответила НИ ОДНА — отказ с причиной (счётчик обязателен).
+
+Журнал выбора: `~/remlab-logs/uchetki/zhurnal.jsonl` (env `UCHETKI_LOG`) — время, режим, выбранная, порядок, запасы всех, причины пропусков, попытки. Ключей, токенов, аргументов вызова и текста запроса там нет.
+Модель не зовётся нигде, кроме самого вызова claude потребителем (`--proverka` — только ssh, счётчик и `claude --version/--help`).
+
+  python tools/floorplan/uchetki.py --tablica      # запасы всех учёток и кто выбран
+  python tools/floorplan/uchetki.py --proverka     # доступ к каждой учётке: ssh, счётчик, программа и её ключи
+"""
+from __future__ import annotations
+
+import concurrent.futures as cf
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RULES_DEFAULT = os.path.join(HERE, 'rules', 'uchetki.json')
+LOG_DEFAULT = '~/remlab-logs/uchetki/zhurnal.jsonl'
+SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=6']
+TRANSPORT_RC = 255                                   # ssh не дошёл до машины
+NEED_FLAGS = ('--tools', '--effort', '--setting-sources', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', '--input-format', '--output-format')
+
+
+class NoAccount(Exception):
+    """Ни одна учётка не ответила / нет включённых: причина — в тексте."""
+
+
+# ── правила ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def load_rules(path: str | None = None) -> dict:
+    path = path or os.environ.get('UCHETKI_RULES') or RULES_DEFAULT
+    try:
+        with open(path, encoding='utf-8') as f:
+            r = json.load(f)
+    except (OSError, ValueError) as e:
+        raise NoAccount('файл правил учёток %s не читается: %s' % (path, e))
+    names = [a.get('name') for a in r.get('uchetki') or []]
+    if not names or len(set(names)) != len(names) or not all(isinstance(n, str) and n for n in names):
+        raise NoAccount('в %s нет списка учёток или имена пусты/повторяются' % path)
+    for a in r['uchetki']:
+        for k in ('claude', 'limit'):
+            if not a.get(k):
+                raise NoAccount('учётка %s: нет поля «%s» в %s' % (a['name'], k, path))
+        if a.get('host') and not (a.get('home') and a.get('cwd')):
+            raise NoAccount('учётка %s по ssh: нужны «home» и «cwd» в %s' % (a['name'], path))
+    return r
+
+
+def enabled(rules: dict) -> list[dict]:
+    return [a for a in rules['uchetki'] if a.get('enabled', True) is True]
+
+
+def thresholds(rules: dict, env=None) -> tuple[int, int, int, int]:
+    """(5 ч, неделя, предпочтение 5 ч, предпочтение недели). env UCHETKI_FIVE_MAX / UCHETKI_WEEK_MAX — важнее файла. Битое значение — NoAccount (не молча)."""
+    env = os.environ if env is None else env
+    p = rules.get('porog') or {}
+    out = []
+    # предпочтение 5 ч = порог стража, КОТОРЫЙ ДЕЙСТВУЕТ в этом прогоне: `OPUS_AGENT_FIVE_PAUSE` (/try кладёт туда свой порог ворот, opus_agent.five_pause) важнее файла
+    for key, name, dflt in (('pyat_chasov', 'UCHETKI_FIVE_MAX', 100), ('nedelya', 'UCHETKI_WEEK_MAX', 100), ('predpochtenie_pyat_chasov', 'OPUS_AGENT_FIVE_PAUSE', 100), ('predpochtenie_nedelya', None, 100)):
+        v = (env.get(name) if name else None) or p.get(key, dflt)
+        try:
+            v = int(v)
+            if not 1 <= v <= 100:
+                raise ValueError(v)
+        except (TypeError, ValueError):
+            raise NoAccount('порог «%s» = %r — ждали целое 1…100' % (name or key, v))
+        out.append(v)
+    return tuple(out)  # type: ignore[return-value]
+
+
+# ── счётчики ───────────────────────────────────────────────────────────────────────────────────────────────
+
+def limit_cmd(acct: dict) -> list[str]:
+    if acct.get('host'):
+        return SSH + [acct['host'], shlex.quote(acct['limit']) + ' --chisla']
+    return [os.path.expanduser(acct['limit']), '--chisla']
+
+
+def read_numbers(acct: dict, run=subprocess.run, timeout: int = 25) -> tuple[int, int, int, int]:
+    """`limit-tekst --chisla` учётки → (п5, сброс5, п7, сброс7). Не ответила/мусор — ValueError с причиной."""
+    try:
+        p = run(limit_cmd(acct), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise ValueError('счётчик не ответил за %d с' % timeout)
+    except OSError as e:
+        raise ValueError('счётчик не запустился: %s' % e)
+    try:
+        a = [int(x) for x in (p.stdout or '').split()]
+        if p.returncode != 0 or len(a) != 4:
+            raise ValueError
+    except ValueError:
+        raise ValueError('счётчик ответил не «п5 сброс5 п7 сброс7» (rc=%s): %r %r' % (p.returncode, (p.stdout or '')[:60], (p.stderr or '')[:80]))
+    return tuple(a)  # type: ignore[return-value]
+
+
+def survey(rules: dict, run=subprocess.run, now: float | None = None) -> list[dict]:
+    """Опрос всех включённых учёток параллельно. → [{'name','ok','nums','p5','p7','error'}] в порядке файла. p5/p7 — с учётом прошедшего сброса (окно сбросилось — 0)."""
+    now = time.time() if now is None else now
+    accts = enabled(rules)
+    tmo = int(rules.get('tajmaut_schetchika_s') or 25)
+
+    def one(a):
+        s = {'name': a['name'], 'ok': False, 'nums': None, 'p5': None, 'p7': None, 'error': None}
+        try:
+            n = read_numbers(a, run, tmo)
+        except ValueError as e:
+            s['error'] = str(e)
+            return s
+        s.update(ok=True, nums=n, p5=0 if n[1] <= now else n[0], p7=0 if n[3] <= now else n[2])
+        return s
+    if not accts:
+        return []
+    with cf.ThreadPoolExecutor(max_workers=len(accts)) as ex:
+        return list(ex.map(one, accts))
+
+
+def decide(states: list[dict], th: tuple[int, int, int, int], now: float | None = None) -> tuple[list[str], dict]:
+    """→ (порядок подходящих учёток, {имя: причина пропуска}). Подходящая: ответила, 5 ч < порога, неделя < порога. Порядок: сперва те, что ниже предпочтения (и по 5 ч, и по неделе),
+    потом остальные; внутри — 5 ч, неделя, место в файле."""
+    five_max, week_max, soft5, soft7 = th
+    cand, skipped = [], {}
+    for i, s in enumerate(states):
+        if not s['ok']:
+            skipped[s['name']] = s['error']
+        elif s['p5'] >= five_max:
+            skipped[s['name']] = '5 часов %d %% ≥ %d %%' % (s['p5'], five_max)
+        elif s['p7'] >= week_max:
+            skipped[s['name']] = 'неделя %d %% ≥ %d %%' % (s['p7'], week_max)
+        else:
+            cand.append((((s['p5'] >= soft5) or (s['p7'] >= soft7), s['p5'], s['p7'], i), s['name']))
+    cand.sort()
+    return [n for _, n in cand], skipped
+
+
+def zapasy(states: list[dict]) -> dict:
+    return {s['name']: ({'p5': s['p5'], 'p7': s['p7'], 'sbros5': s['nums'][1], 'sbros7': s['nums'][3]} if s['ok'] else {'oshibka': s['error']}) for s in states}
+
+
+def blocked_best(states: list[dict], th: tuple[int, int, int, int]) -> dict:
+    """Подходящих нет: лучшая из ответивших — та, у которой ближайший сброс того, что её остановило (потребитель паузится до сброса)."""
+    five_max, week_max = th[0], th[1]
+    ok = [s for s in states if s['ok']]
+    if not ok:
+        raise NoAccount('ни одна учётка не ответила: ' + '; '.join('%s — %s' % (s['name'], s['error']) for s in states))
+    def until(s):
+        return max(s['nums'][1] if s['p5'] >= five_max else 0, s['nums'][3] if s['p7'] >= week_max else 0)
+    return min(ok, key=until)
+
+
+def pick(rules: dict | None = None, env=None, run=subprocess.run, now: float | None = None) -> dict:
+    """Выбор перед вызовом. → {'order': [имена подходящих], 'best': состояние лучшей, 'skipped', 'zapasy', 'states', 'blocked': bool}. Нет ответивших — NoAccount."""
+    rules = rules or load_rules()
+    now = time.time() if now is None else now
+    th = thresholds(rules, env)
+    states = survey(rules, run, now)
+    if not states:
+        raise NoAccount('в файле правил нет включённых учёток')
+    order, skipped = decide(states, th, now)
+    blocked = not order
+    best = blocked_best(states, th) if blocked else next(s for s in states if s['name'] == order[0])
+    return {'order': order, 'best': best, 'skipped': skipped, 'zapasy': zapasy(states), 'states': states, 'blocked': blocked}
+
+
+def best_numbers(rules: dict | None = None, env=None, run=subprocess.run, now: float | None = None, log=True) -> tuple[int, int, int, int]:
+    """Числа лучшей учётки — для ворот и счётчика потребителей. Нет ответивших — ValueError (потребитель: без счётчика не гоним)."""
+    try:
+        r = pick(rules, env, run, now)
+    except NoAccount as e:
+        if log:
+            journal({'режим': 'счётчик', 'ошибка': str(e)})
+        raise ValueError(str(e))
+    if log:
+        journal({'режим': 'счётчик', 'выбрана': r['best']['name'], 'порядок': r['order'], 'запасы': r['zapasy'], 'пропущены': r['skipped'], 'без_запаса': r['blocked']})
+    return r['best']['nums']
+
+
+# ── вызов claude ───────────────────────────────────────────────────────────────────────────────────────────
+
+def claude_cmd(acct: dict, args: list[str], env=None) -> list[str]:
+    """Локальная учётка — программа с теми же ключами (окружение чистит вызывающий, opus_agent.clean_env). По ssh — как claude-common.sh: чистое окружение (env -i),
+    пустая папка вне проекта, предел ответа CLAUDE_CODE_MAX_OUTPUT_TOKENS передаётся."""
+    env = os.environ if env is None else env
+    if not acct.get('host'):
+        return [os.path.expanduser(acct['claude'])] + list(args)
+    user = acct['host'].split('@')[0]
+    mot = env.get('CLAUDE_CODE_MAX_OUTPUT_TOKENS')
+    envs = ['HOME=' + acct['home'], 'USER=' + user, 'LOGNAME=' + user, 'PATH=%s/.local/bin:/usr/local/bin:/usr/bin:/bin' % acct['home'], 'LANG=C.UTF-8']
+    if mot:
+        envs.append('CLAUDE_CODE_MAX_OUTPUT_TOKENS=' + mot)
+    ob = acct.get('obertka')                              # claude-po-ssh.sh (ответ 125 п.3, как в claude-common.sh с 30.11 20:40): оборвалась ssh — гасит claude на той стороне, сирот нет
+    prog = (shlex.quote(ob) + ' ' if ob else '') + shlex.quote(acct['claude'])
+    remote = 'mkdir -p %s && cd %s && exec env -i %s %s %s' % (shlex.quote(acct['cwd']), shlex.quote(acct['cwd']), ' '.join(shlex.quote(e) for e in envs),
+                                                                prog, ' '.join(shlex.quote(a) for a in args))
+    return SSH + [acct['host'], remote]
+
+
+def _die_with_parent():
+    """Потомок (ssh/claude) гибнет вместе с обёрткой: `opus_agent` по таймауту убивает обёртку, а без этого ssh-вызов дожёвывал бы подписку на удалённой машине. Не Linux — молча без."""
+    try:
+        import ctypes
+        ctypes.CDLL('libc.so.6', use_errno=True).prctl(1, 9)       # PR_SET_PDEATHSIG, SIGKILL
+    except (OSError, AttributeError):
+        pass
+
+
+def attempt_kind(acct: dict, p, oa) -> str:
+    """Итог одной попытки: 'ok' | 'limit' (лимит подписки — идём дальше) | 'transport' (ssh не дошёл — идём дальше) | 'fail' (прочий сбой — отдаём потребителю как есть)."""
+    parsed = oa.parse_stream(p.stdout)
+    if oa.limit_hit(parsed):
+        return 'limit'
+    if not parsed['result'] and oa.LIMIT_RX.search(p.stderr or ''):
+        return 'limit'
+    if acct.get('host') and p.returncode == TRANSPORT_RC and not parsed['result']:
+        return 'transport'
+    if p.returncode != 0 or not parsed['result'] or parsed['result'].get('is_error'):
+        return 'fail'
+    return 'ok'
+
+
+def run_claude(args: list[str], data: str | None, rules: dict | None = None, env=None, run=subprocess.run, now: float | None = None) -> tuple[int, str, str]:
+    """Один вызов claude с перебором. → (rc, stdout, stderr). Лимит/ssh-обрыв — следующая учётка; прочий сбой и успех — сразу потребителю. Запрос вызова в журнал не пишется."""
+    import opus_agent as oa
+    rules = rules or load_rules()
+    env = os.environ if env is None else env
+    rec = {'режим': 'вызов'}
+    try:
+        r = pick(rules, env, run, now)
+    except NoAccount as e:
+        rec['ошибка'] = str(e)
+        journal(rec)
+        return 1, json.dumps({'type': 'result', 'is_error': True, 'result': 'usage limit: нет доступной учётки — %s' % e}, ensure_ascii=False) + '\n', str(e)
+    by = {a['name']: a for a in enabled(rules)}
+    order = r['order']
+    rec.update(порядок=order, запасы=r['zapasy'], пропущены=r['skipped'], без_запаса=r['blocked'])
+    if r['blocked']:                                   # запаса нет нигде: честный отказ с причиной (потребитель, как и раньше, ждёт сброса)
+        why = '; '.join('%s — %s' % (k, v) for k, v in r['skipped'].items())
+        rec['итог'] = 'нет запаса'
+        journal(rec)
+        ev = {'type': 'uchetka', 'uchetka': None, 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': []}
+        return 1, json.dumps({'type': 'result', 'is_error': True, 'result': 'usage limit: ни у одной учётки нет запаса (%s)' % why}, ensure_ascii=False) + '\n' + json.dumps(ev, ensure_ascii=False) + '\n', why
+    tries, p = [], None
+    for name in order:
+        a = by[name]
+        p = run(claude_cmd(a, args, env), input=data, capture_output=True, text=True, timeout=None, preexec_fn=_die_with_parent)
+        kind = attempt_kind(a, p, oa)
+        tries.append({'uchetka': name, 'itog': kind, 'rc': p.returncode})
+        if kind in ('ok', 'fail'):
+            break
+    rec.update(выбрана=tries[-1]['uchetka'], попытки=tries)
+    journal(rec)
+    ev = {'type': 'uchetka', 'uchetka': tries[-1]['uchetka'], 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': tries}
+    out = p.stdout or ''
+    return p.returncode, out + ('' if out.endswith('\n') or not out else '\n') + json.dumps(ev, ensure_ascii=False) + '\n', p.stderr or ''
+
+
+def run_plain(args: list[str], rules: dict | None = None, env=None, run=subprocess.run) -> tuple[int, str, str]:
+    """Вызов без `-p` (`--version` и т. п.): лучшая учётка, без перебора. Модель не зовётся."""
+    rules = rules or load_rules()
+    r = pick(rules, env, run)
+    a = next(x for x in enabled(rules) if x['name'] == r['best']['name'])
+    p = run(claude_cmd(a, args, env), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    return p.returncode, p.stdout or '', p.stderr or ''
+
+
+# ── журнал ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def journal(rec: dict) -> None:
+    """Строка журнала выбора. Сбой записи не мешает вызову (пишем в stderr)."""
+    path = os.path.expanduser(os.environ.get('UCHETKI_LOG') or LOG_DEFAULT)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(dict(rec, t=time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())), ensure_ascii=False) + '\n')
+    except OSError as e:
+        sys.stderr.write('uchetki: журнал не записан: %s\n' % e)
+
+
+# ── точки входа ────────────────────────────────────────────────────────────────────────────────────────────
+
+def main_claude(argv: list[str]) -> int:
+    """`uchetki_claude.py <ключи claude>` — вместо claude. Вход (JSON сообщения) — со stdin, ответ — в stdout (+ строка `uchetka`)."""
+    try:
+        if '-p' in argv:
+            rc, out, err = run_claude(argv, sys.stdin.buffer.read().decode('utf-8'))
+        else:
+            rc, out, err = run_plain(argv)
+    except NoAccount as e:
+        sys.stderr.write('uchetki: %s\n' % e)
+        return 2
+    sys.stdout.buffer.write(out.encode('utf-8'))
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(err.encode('utf-8', 'replace'))
+    return rc
+
+
+def main_limit(argv: list[str]) -> int:
+    """`uchetki_limit.py --chisla` — вместо limit-tekst: «п5 сброс5 п7 сброс7» лучшей учётки."""
+    if argv and argv[0] == '--chisla':
+        try:
+            print(*best_numbers())
+        except ValueError as e:
+            sys.stderr.write('uchetki: %s\n' % e)
+            return 2
+        return 0
+    return main_tablica()
+
+
+def hm(ts: int) -> str:
+    return time.strftime('%d.%m %H:%M', time.gmtime(ts)) if ts else '—'
+
+
+def main_tablica() -> int:
+    rules = load_rules()
+    try:
+        r = pick(rules)
+    except NoAccount as e:
+        print('нет ответивших учёток: %s' % e)
+        return 2
+    th = thresholds(rules)
+    print('пороги: 5 ч < %d %%, неделя < %d %% · сперва те, у кого 5 ч < %d %% и неделя < %d %%' % th)
+    for s in r['states']:
+        mark = '→ ' if s['name'] == r['best']['name'] else '  '
+        if s['ok']:
+            print('%s%-9s 5 ч %3d %% (сброс %s UTC) · неделя %3d %% (сброс %s UTC)%s' % (mark, s['name'], s['p5'], hm(s['nums'][1]), s['p7'], hm(s['nums'][3]),
+                                                                                 ' · пропущена: ' + r['skipped'][s['name']] if s['name'] in r['skipped'] else ''))
+        else:
+            print('%s%-9s НЕ ОТВЕТИЛА: %s' % (mark, s['name'], s['error']))
+    print('порядок: %s%s' % (' → '.join(r['order']) or '—', ' (запаса нет нигде — лучшая по ближайшему сбросу)' if r['blocked'] else ''))
+    return 0
+
+
+def main_proverka() -> int:
+    """Доступ к каждой учётке (и выключенной): ssh, счётчик, программа и нужные ей ключи. Модель не зовётся."""
+    rules = load_rules()
+    for a in rules['uchetki']:
+        row = {'name': a['name'], 'enabled': a.get('enabled', True)}
+        try:
+            row['schetchik'] = list(read_numbers(a))
+        except ValueError as e:
+            row['schetchik'] = 'НЕТ: %s' % e
+        for key, args in (('versiya', ['--version']), ('help', ['--help'])):
+            try:
+                p = subprocess.run(claude_cmd(a, args), capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+                row[key] = (p.stdout or '').strip() if key == 'versiya' else p.stdout or ''
+                if p.returncode != 0:
+                    row[key] = 'НЕТ: rc=%s %s' % (p.returncode, (p.stderr or '')[:80])
+            except (OSError, subprocess.SubprocessError) as e:
+                row[key] = 'НЕТ: %s' % e
+        h = row.pop('help')
+        row['klyuchi'] = 'все есть' if not h.startswith('НЕТ') and all(f in h for f in NEED_FLAGS) else 'НЕТ: ' + (h if h.startswith('НЕТ') else ', '.join(f for f in NEED_FLAGS if f not in h))
+        print(json.dumps(row, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    mode = sys.argv[1] if len(sys.argv) > 1 else ''
+    sys.exit(main_proverka() if mode == '--proverka' else main_tablica() if mode in ('--tablica', '') else main_limit(sys.argv[1:]))
