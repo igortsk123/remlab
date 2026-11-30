@@ -15,12 +15,15 @@
    лестница остаётся, как было до правила.
 
 3. Узкая дверь < 0,5 м → минимум по виду — модуль `dveri_min.py` рядом (пороги и выключатель — `dveri_min.json`, по умолчанию выкл).
+4. Окна балкона/лоджии, которых нет на плане, — код дорисовывает по наружным стенам (владелец 30.11) — модуль `okna_balkona.py` рядом
+   (пороги и выключатель — `okna_balkona.json`, по умолчанию ВКЛ; окно помечено `src: okna_balkona_kodom`).
 Модуль чистый: без внешних зависимостей; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
 Тест — tests/floorplan/test_plan_pravila.py (CI, job planner)."""
 import copy
 import re
 
 import dveri_min  # рядом (tools/floorplan/etazhi): правило 3 — узкая дверь < 0,5 м → минимум по виду, за флагом dveri_min.json
+import okna_balkona  # рядом: правило 4 — окна балкона/лоджии без окон на плане дорисованы кодом по наружным стенам, за флагом okna_balkona.json
 
 # Пределы высоты потолка с ЛИСТА, м (владелец TG 2310, ответ 98б): жилая квартира 2,4–3,5 м. Вне — не высота (опечатка, размер, площадь «2,2»
 # двери, «25,5» без запятой): берём прежнюю. Единственное место порога. У объявления свои пределы — `listing.CEIL_M` (2,2–4,0), их не меняем.
@@ -137,10 +140,11 @@ def s_vysotoj(plan, h_m) -> dict:
     return p2
 
 
-def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None) -> tuple[dict, float | None, str, list]:
+def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=None) -> tuple[dict, float | None, str, list]:
     """Оба правила → (план для 3D, высота м или None, откуда высота, заметки для журнала).
     tekst — слова человека + объявление; h_teksta — `listing.ceiling_height` (прежний путь, м); gemini — «ceiling_height_text» как напечатано;
-    podpisi — подписи листа (Gemini: имена помещений и итоги) одной строкой — слова о двух уровнях на листе."""
+    podpisi — подписи листа (Gemini: имена помещений и итоги) одной строкой — слова о двух уровнях на листе;
+    ulichnye — id комнат плана, названных читателем листа балконом/лоджией (правило 4, `okna_balkona`)."""
     notes = []
     p, n = bez_lestnic(plan, tekst, podpisi)
     if n:
@@ -161,4 +165,5 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None) -> tuple[
     elif h is not None:
         notes.append(f'высота потолка {h} м — {src}')
     p2 = dveri_min.primenit(s_vysotoj(p, h), notes)   # узкая дверь (директор router 30.11): выкл — тот же объект плана
+    p2 = okna_balkona.primenit(p2, notes, ulichnye=ulichnye)             # окна балкона без окон на плане (владелец 30.11): выкл — тот же объект плана
     return (p2 if p2 != plan else plan), h, src, notes
