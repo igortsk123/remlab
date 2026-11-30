@@ -515,7 +515,7 @@ def nomera_v_tablicu(tab: dict | None, src: dict | None, sheet=None) -> None:
         spisok = [n for n in (tab['nomera'] or {}).get('nomera') or [] if isinstance(n, dict) and n.get('pt')]
         if spisok and sheet and Path(sheet).exists():
             import kruzhki as KR
-            for n, kr in zip(spisok, KR.mesta(Path(sheet), [n['pt'] for n in spisok])):
+            for n, kr in zip(spisok, KR.mesta(Path(sheet), [n['pt'] for n in spisok], log=log)):
                 if kr:
                     n['kr'] = kr
     except Exception as e:  # noqa: BLE001 — кружки не роняют таблицу

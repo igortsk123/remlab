@@ -286,3 +286,42 @@ def test_kruzhki_v_tablice_i_ekrane(tmp_path):
     t2 = KT.build(l5, None)
     TE.nomera_v_tablicu(t2, l5, tmp_path / 'net.png')                            # листа нет — номера есть, мест нет: страница ставит в pt
     assert [r.get('kr') for r in KT.ekran(t2)['rows']] == [None, None] and all(r.get('metka') for r in KT.ekran(t2)['rows'])
+
+
+# Лист `tests/fixtures/nomera-kruzhki-foto-fon.png` — ФОТО листа на сиреневом фоне (прод 30.11, lCS4S5wHXL7NN_2hzom_0w, spb-10463179), уменьшен до 500 px;
+# точки подписей — из его komnaty.json. Медиана 165 < fon_porog 200: старым порогом весь лист «стена» → все кружки в [0, 0].
+LIST_FOTO = ROOT / 'tests' / 'fixtures' / 'nomera-kruzhki-foto-fon.png'
+FOTO_PT = [[267.0, 269.0], [718.0, 218.0], [496.0, 295.0], [713.0, 321.0], [232.0, 412.0], [676.0, 381.0], [757.0, 359.0]]
+
+
+def test_kruzhki_na_foto_lista_s_cvetnym_fonom():
+    """Порог фона — от самого листа: кружки у своих подписей (не дальше poisk_r радиусов), ни одного в углу. −контроль: старый порог
+    (всегда fon_porog, без предохранителя доли) — у точек нет свободного места: None, не [0, 0] (код origin/main давал [0, 0]); предохранитель (доля стен выше порога) — все None, строка в журнал, не [0, 0]."""
+    import cv2
+    import kruzhki as KR
+    R = KR.rules()
+    img = cv2.imread(str(LIST_FOTO))
+    H, W = img.shape[:2]
+    r = KR.radius_px(W, H, R)
+    lim = R['poisk_r'] * r / min(W, H) * 1000 + 1
+    m = KR.mesta(img, FOTO_PT)
+    assert all(c is not None for c in m)
+    assert all(abs(c[0] - p[0]) <= lim and abs(c[1] - p[1]) <= lim for c, p in zip(m, FOTO_PT)), m
+    assert all(c[0] > 50 and c[1] > 50 for c in m), m
+    staroe = dict(R, fon_kontrast=-1000, steny_max_dolya=1.01)
+    assert KR.mesta(img, FOTO_PT, staroe) == [None] * len(FOTO_PT)              # старый порог: весь лист «стена» — у точки нет места; было [0, 0] (origin/main)
+    zh = []
+    assert KR.mesta(img, FOTO_PT, dict(R, steny_max_dolya=0.01), log=zh.append) == [None] * len(FOTO_PT)
+    assert len(zh) == 1 and 'кружки в точках подписей' in zh[0]
+
+
+def test_porog_fona_svetlyj_list_kak_byl():
+    """Светлый лист — порог fon_porog, как было (прежние фикстуры: живой лист и синтетика); тёмный фон — ниже медианы не меньше чем на fon_kontrast."""
+    import cv2
+    import kruzhki as KR
+    R = KR.rules()
+    for im in (cv2.imread(str(LIST_KR), cv2.IMREAD_GRAYSCALE), _list_sinteticheskij(60)):
+        assert KR.porog_fona(im, R) == R['fon_porog']
+    g = cv2.imread(str(LIST_FOTO), cv2.IMREAD_GRAYSCALE)
+    import numpy as np
+    assert KR.porog_fona(g, R) <= float(np.median(g)) - R['fon_kontrast']
