@@ -20,10 +20,11 @@ vzyat=vybor_cheloveka(wd))` — человек выбрал → его, нет �
 были. Вызов — из `try_etazhi.run_job` перед агентом. Чистые функции, ничего не бросают, модель не зовут ($0).
 
 ВТОРАЯ ЧАСТЬ — проверка кодом «нарисована другая квартира» (T-20261130-pripiska-chuzhoe, совет 114 § 3, слово директора router 30.11): `drugaya_kvartira` /
-`drugaya_kvartira_v_result`. Лист с N ≥ 2 квартирами, привязка ЛЕГЛА (не `net_privyazki`), а большинство точек номеров ВЗЯТОЙ квартиры сверка номеров (`nomera.sverit`)
-не нашла в плане (`mimo`, в том числе `vne_plana`) — план Opus нарисован про другое: «готово» превращается в «на правку» с кодом `ДК`. Привязка не легла — молчит
-(причину даёт сверка). «Легла» по подгонке к чернилам должна быть ещё и правдоподобной: нарисованный план занимает заметную долю листа (`plan_min_dolya_lista`) — иначе
-это вырожденная подгонка на кусочке (spb-10463179: масштаб 0,03 px/см, «план» 3,5 % листа) — не «другая квартира», а провал привязки; такой лист (д) не трогает.
+`drugaya_kvartira_v_result`. ОДНО условие (слово директора router 30.11): на листе N ≥ 2 квартир доля строк таблицы ВЗЯТОЙ квартиры, чья площадь совпала (±`dopusk_ploshchadi`)
+с площадью какой-либо комнаты нарисованного плана, МЕНЬШЕ `dolya_sovpalo` («большинство совпало» — своя квартира; нет — Opus нарисовал другую): «готово» / «проверено частично»
+превращается в «на правку» с кодом `ДК`. Площади плана — после масштаба и тем же путём, что строка таблицы в сверке С5 (`try_sverka`: единицы плана → м, контур комнаты по внутренним
+граням стен, `vnutr_m2`). Привязка точек к плану НЕ участвует: на spb-10463179 подгонка по чернилам вырождена (масштаб 0,03 px/см, «план» 3,5 % листа) и «мимо» там у своей и у
+чужой квартиры одинаково — по привязке своё от чужого не отличить. Зеркальные квартиры (площади почти те же) — большинство совпадёт, (д) молчит: безопасная сторона.
 Пороги и свой выключатель — `try-pripiska.json → drugaya_kvartira` (числа в коде не живут). Выкл — итог побайтно как был. Объявление агенту здесь не участвует.
 """
 from __future__ import annotations
@@ -113,11 +114,10 @@ def pripisat(ctx) -> dict | None:
 
 DK_KOD = 'ДК'
 DK_TEKST = 'нарисована другая квартира'
-KAK_CHERNILA = 'по чернилам'           # `privyazka.kak` у `nomera.sverit` / `try_sverka.fit_T` — та же строка (тест сверяет)
 
 
 def _pravila_dk() -> dict:
-    """Блок `drugaya_kvartira` файла правил: {'enabled', 'dolya_mimo', 'plan_min_dolya_lista'}. Нет файла / блока / мусор — {} (выключено)."""
+    """Блок `drugaya_kvartira` файла правил: {'enabled', 'dolya_sovpalo', 'dopusk_ploshchadi'}. Нет файла / блока / мусор — {} (выключено)."""
     d = _load(RULES_PATH)
     b = d.get('drugaya_kvartira') if isinstance(d, dict) else None
     return b if isinstance(b, dict) else {}
@@ -127,52 +127,50 @@ def _dolya(v) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 else None
 
 
-def dolya_plana_na_liste(plan: dict | None, fit: dict | None, sheet_px) -> float | None:
-    """Какую долю листа занимает нарисованный план: рамка всех комнат плана (м) × масштаб подгонки (px на см → ×100 px/м) / размер листа, большая из двух сторон.
-    Нет плана / масштаба / размера листа — None (не проверить)."""
-    try:
-        s = fit.get('scale_px_per_unit_cm')
-        w, h = float(sheet_px[0]), float(sheet_px[1])
-        pts = [p for lv in plan.get('levels') or [] for r in lv.get('rooms') or [] for p in r.get('polygon') or []]
-        if not (isinstance(s, (int, float)) and s > 0 and w > 0 and h > 0 and pts):
-            return None
-        xs, ys = [float(p[0]) for p in pts], [float(p[1]) for p in pts]
-        return max((max(xs) - min(xs)) * s * 100.0 / w, (max(ys) - min(ys)) * s * 100.0 / h)
-    except (AttributeError, TypeError, ValueError, IndexError):
-        return None
+def ploshchadi_plana(plan: dict | None) -> list[float]:
+    """Площади комнат плана в м² ПОСЛЕ масштаба (единицы плана → м) по внутренним граням стен — тем же путём, что `vnutr_m2` строки в сверке С5 (`try_sverka`).
+    Нет плана / единицы неизвестны — []."""
+    import try_sverka as S
+    k = S.UNITS.get((plan or {}).get('units') or 'm')
+    if k is None:
+        return []
+    rooms = S.vector_rooms(plan, k)
+    return [float(g.area) for g in S.inner_shapes(plan, rooms, k, S.storozh_rules())]
 
 
-def drugaya_kvartira(kom: dict | None, nsv: dict | None, plan: dict | None = None, fit: dict | None = None, sheet_px=None, R: dict | None = None) -> dict | None:
-    """Нарисована другая квартира? → {'tochek', 'mimo', 'dolya', 'porog', 'dolya_plana'} | None. Чистая функция (флаг не читает — его читает `..._v_result`).
-    Все условия сразу: на листе ≥ 2 квартир (`komnaty.json → kvartira.apartments`); у сверки номеров есть точки; привязка легла (`itog.net_privyazki` ложь);
-    подгонка по чернилам правдоподобна (нарисованный план ≥ `plan_min_dolya_lista` листа; не удалось посчитать — не проверяем: правдоподобие не доказано,
-    молчим); доля точек `mimo` (в ней и `vne_plana`) от всех точек СТРОГО больше `dolya_mimo`. Порог не задан — молчит."""
+def drugaya_kvartira(kom: dict | None, plan: dict | None, R: dict | None = None) -> dict | None:
+    """Нарисована другая квартира? → {'strok', 'sovpalo', 'dolya', 'porog', 'dopusk'} | None. Чистая функция (флаг не читает — его читает `..._v_result`).
+    Условия: на листе ≥ 2 квартир (`komnaty.json → kvartira.apartments`); у таблицы взятой квартиры есть строки с напечатанной площадью; доля строк, чья площадь
+    совпала (±`dopusk_ploshchadi`) с какой-либо комнатой плана, СТРОГО меньше `dolya_sovpalo`. Порог / допуск не заданы или не 0…1 — молчит; ровно на пороге — молчит."""
     R = R if R is not None else _pravila_dk()
     kv = (kom or {}).get('kvartira') if isinstance(kom, dict) else None
     n = _int(kv.get('apartments')) if isinstance(kv, dict) else None
-    itog = (nsv or {}).get('itog') if isinstance(nsv, dict) else None
-    if n is None or n < 2 or not isinstance(itog, dict) or itog.get('net_privyazki'):
+    porog, dopusk = _dolya(R.get('dolya_sovpalo')), _dolya(R.get('dopusk_ploshchadi'))
+    if n is None or n < 2 or porog is None or dopusk is None:
         return None
-    tochek, mimo = _int(itog.get('tochek')), _int(itog.get('mimo'))
-    porog, plan_min = _dolya(R.get('dolya_mimo')), _dolya(R.get('plan_min_dolya_lista'))
-    if not tochek or mimo is None or porog is None or plan_min is None or mimo / tochek <= porog:
+    z = []
+    for s in (kom.get('stroki') or []):
+        v = ((s or {}).get('ploshchad') or {}).get('znach') if isinstance(s, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            z.append(float(v))
+    plan_m2 = ploshchadi_plana(plan)
+    if not z or not plan_m2:
         return None
-    po_chernilam = ((nsv.get('privyazka') or {}).get('kak') == KAK_CHERNILA)           # привязка из `fit.json`; по площадям — пары подписей и комнат, масштаб не вырожден
-    dp = dolya_plana_na_liste(plan, fit, sheet_px) if po_chernilam else None
-    if po_chernilam and (dp is None or dp < plan_min):
+    sov = sum(1 for a in z if any(abs(a - b) <= dopusk * max(a, b) for b in plan_m2))
+    if sov / len(z) >= porog:
         return None
-    return {'tochek': tochek, 'mimo': mimo, 'dolya': round(mimo / tochek, 3), 'porog': porog, 'dolya_plana': None if dp is None else round(dp, 3)}
+    return {'strok': len(z), 'sovpalo': sov, 'dolya': round(sov / len(z), 3), 'porog': porog, 'dopusk': dopusk}
 
 
-def drugaya_kvartira_v_result(res: dict, kom: dict | None, nsv: dict | None, plan: dict | None = None, fit: dict | None = None, sheet_px=None) -> dict | None:
-    """Вызов из `try_etazhi.nomera_v_result` (там уже есть сверка номеров). Выкл (нет блока / `enabled` не true) — `res` не тронут. Сработало и итог листа «готово» /
-    «проверено частично» — становится «на правку: нарисована другая квартира»; уже «на правку» — причина добавляется к прежним; «прочитать не удалось» — не трогаем.
+def drugaya_kvartira_v_result(res: dict, kom: dict | None, plan: dict | None) -> dict | None:
+    """Вызов из `try_etazhi.nomera_v_result`. Выкл (нет блока / `enabled` не true) — `res` не тронут. Сработало и итог листа «готово» / «проверено частично» —
+    становится «на правку: нарисована другая квартира»; уже «на правку» — причина добавляется к прежним; «прочитать не удалось» — не трогаем.
     Ничего не бросает. → результат `drugaya_kvartira` | None."""
     try:
         R = _pravila_dk()
         if R.get('enabled') is not True:
             return None
-        d = drugaya_kvartira(kom, nsv, plan, fit, sheet_px, R)
+        d = drugaya_kvartira(kom, plan, R)
         e = res.get('etazhi') if isinstance(res, dict) else None
         if not d or not isinstance(e, dict) or e.get('verdict') not in ('ready', 'partial', 'fix'):
             return None

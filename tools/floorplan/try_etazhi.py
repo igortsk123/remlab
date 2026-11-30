@@ -1576,7 +1576,7 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
         sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
         nsv = NM.sverit(kom['nomera'], kom, plan, fit=fit, sheet_px=_sheet_px(ctx, fit), sheet=sheet if Path(sheet).exists() else None)
         import try_pripiska                                 # T-20261130-pripiska-chuzhoe: «нарисована другая квартира» (ДК) — за выключателем try-pripiska.json → drugaya_kvartira (выкл)
-        try_pripiska.drugaya_kvartira_v_result(res, kom, nsv, plan, fit, _sheet_px(ctx, fit))
+        try_pripiska.drugaya_kvartira_v_result(res, kom, plan)
         got = imena_po_nomeram(res, kom, nsv)
         if got and got[0][0] == 'откат':
             log(f'имена комнат по номерам: одинаковые имена ({got[0][2]}) — имена как были')
