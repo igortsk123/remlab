@@ -572,10 +572,14 @@ test("без ключа владельца страницы проверки и 
   }
   const post = await request.post(`${BASE}/api/trial/${id}/mark`, { data: { mark: "build" } });
   expect(post.status()).toBe(404);
-  for (const q of ["", "?o=" + "Z".repeat(40), `?k=${k}`]) {                // лист и план Этажей — тоже только по ключу владельца
-    expect((await request.get(`${BASE}/api/trial/${id}/sheet${q}`)).status(), `sheet${q}`).toBe(404);
+  for (const q of ["", "?o=" + "Z".repeat(40), `?k=${k}`]) {                // план Этажей — только по ключу владельца
     expect((await request.get(`${BASE}/api/trial/${id}/plan${q}`)).status(), `plan${q}`).toBe(404);
   }
+  for (const q of ["", "?o=" + "Z".repeat(40)]) {                             // лист — без ключа и с чужим ключом владельца нет
+    expect((await request.get(`${BASE}/api/trial/${id}/sheet${q}`)).status(), `sheet${q}`).toBe(404);
+  }
+  // Лист загрузившему по СВОЕМУ ключу правки — карточка «номера комнат» на Э2 (кружки, f11780a7c): только исходная картинка
+  expect((await request.get(`${BASE}/api/trial/${id}/sheet?k=${k}`)).status(), "sheet?k=свой").toBe(200);
   expect((await request.get(`${BASE}/api/trial/${id}/sheet?o=${OWN}`)).status()).toBe(200);
   const ok = await request.get(`${BASE}/try/${id}/check?o=${OWN}`);
   expect(ok.status()).toBe(200);
