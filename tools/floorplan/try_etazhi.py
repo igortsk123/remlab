@@ -1446,6 +1446,7 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))
         import plan_ruki as PRK
+        import podgonka as PODG
         kom = json.loads(kp.read_text(encoding='utf-8'))
         pc = Path(col['plan'])
         bak = pc.with_name('plan-clean.do-ruki.json')
@@ -1454,6 +1455,7 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
         raw = (bak if bak.exists() else pc).read_text(encoding='utf-8')
         plan = json.loads(raw)
         fit = json.loads(Path(col['fit']).read_text(encoding='utf-8')) if col.get('fit') else None
+        fit = PODG.proverit(fit, plan, getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png', kom, kljuch=str(col['fit']) if col.get('fit') else None)   # вырожденная подгонка (совет 117 § 1)
         l6 = None
         with contextlib.suppress(OSError, ValueError):
             l6 = json.loads((labels6_dir(ctx) / ctx.sid / 'labels6-try.json').read_text(encoding='utf-8'))
@@ -1572,9 +1574,11 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))
         import nomera as NM
+        import podgonka as PODG
         plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
         fit = json.loads(Path(fit_path).read_text(encoding='utf-8')) if fit_path else None
         sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
+        fit = PODG.proverit(fit, plan, sheet, kom, kljuch=str(fit_path) if fit_path else None)   # вырожденная подгонка (совет 117 § 1): тот же результат, что в plan_po_rukam (память по пути fit.json)
         nsv = NM.sverit(kom['nomera'], kom, plan, fit=fit, sheet_px=_sheet_px(ctx, fit), sheet=sheet if Path(sheet).exists() else None)
         for r in nsv.get('raskhozhdeniya') or []:            # совет 114: строка на каждый перенос — видеть частоту по журналам
             if r.get('vid') == 'perenos':
