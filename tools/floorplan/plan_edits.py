@@ -240,6 +240,24 @@ def fill_areas(plan: dict) -> dict:
     return out
 
 
+SLUZHEBNOE_PLAN = ('tolshchina_lista',)            # ключи корня плана, которые пишет наш код, а Planwalk не знает
+SLUZHEBNOE_STENA = 'thickness_px'                   # стена: `thickness_px`, `thickness_px_n`, `thickness_px_ok`, `thickness_px_vid` (`etazhi/tolshchina.py`)
+
+
+def ubrat_sluzhebnoe(plan: dict) -> dict:
+    """Копия плана без полей замера толщины по пикселям (`tolshchina_lista` в корне, `thickness_px*` у стен): план в Planwalk («Посмотреть в 3D»)
+    идёт по строгой схеме (`additionalProperties: false` у корня и стены), лишний ключ — ошибка проверки. `thickness` агента не трогаем.
+    T-20261130-tolshchina-po-pikselyam, вопрос 131 п.5 / ответ router 30.11; тест `tests/floorplan/test_tolshchina_skvoz.py` сверяет ключи со схемой просмотрщика."""
+    out = copy.deepcopy(plan)
+    for k in SLUZHEBNOE_PLAN:
+        out.pop(k, None)
+    for lv in out.get('levels') or []:
+        for w in lv.get('walls') or []:
+            for k in [k for k in w if str(k).startswith(SLUZHEBNOE_STENA)]:
+                del w[k]
+    return out
+
+
 def room_areas(plan: dict) -> dict:
     """{id комнаты результата `p{i}-r{j}`: площадь м²} — для страницы (2D берёт те же числа, что 3D)."""
     k = unit_k(plan)

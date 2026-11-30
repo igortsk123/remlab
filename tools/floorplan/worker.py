@@ -791,6 +791,10 @@ class Worker:
         """План → прод. Комнатам без площади с листа — площадь внутри стен (`plan_edits.fill_areas`): одно число для 3D и 2D (С4)."""
         import plan_edits
         try:
+            plan = plan_edits.ubrat_sluzhebnoe(plan)        # поля замера толщины по пикселям — наши, Planwalk их не знает (строгая схема)
+        except Exception as e:  # noqa: BLE001 — не отнимать кнопку 3D: план как есть
+            log(f'{jid}: служебные поля плана не убраны ({type(e).__name__}: {e}) — шлю как есть')
+        try:
             plan = plan_edits.fill_areas(plan)
         except Exception as e:  # noqa: BLE001 — кривой контур не должен отнять кнопку 3D: план как есть, Planwalk посчитает сам
             log(f'{jid}: площади плана не посчитаны ({type(e).__name__}: {e}) — шлю как есть')
