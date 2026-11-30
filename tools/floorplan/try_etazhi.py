@@ -471,7 +471,7 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
             var = varianty_kvartir(vhod['src_vse'], vhod['kvartira'],
                                    lambda s: _variant_tab(KT, s, lines, vhod.get('person_text') or '', vhod.get('listing_text') or '',
                                                           vhod.get('chitatel'), vhod.get('pp'), vhod.get('npl'), tab['sverka']),
-                                   vhod.get('listing_text') or '', vhod.get('person_text') or '')
+                                   vhod.get('listing_text') or '', vhod.get('person_text') or '', wd / 'sheet.png')
         except Exception:  # noqa: BLE001 — сверка служебная: варианты без подсветки лучше, чем сбой сверки
             var = None
     if var:
@@ -655,10 +655,12 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
                  **({'vybor_nuzhen': True} if nuzhen else {})}
 
 
-def varianty_kvartir(src: dict | None, kv: dict | None, sobrat, listing_text: str = '', person_text: str = '') -> dict | None:
+def varianty_kvartir(src: dict | None, kv: dict | None, sobrat, listing_text: str = '', person_text: str = '', sheet=None) -> dict | None:
     """Таблица на КАЖДУЮ квартиру листа (совет 106 § 3.4, директор 29.11): переключатель на Э2 покажет её сразу, без нового вызова Gemini.
     `src` — ответ читателя со ВСЕМИ квартирами, `kv` — выбор по умолчанию (`odna_kvartira`), `sobrat(ответ одной квартиры)` → таблица
-    (`KT.build` с теми же строками OCR, словами и разбором). Квартир больше `variantov_max` — None (только строка «несколько квартир»).
+    (`KT.build` с теми же строками OCR, словами и разбором). Дальше — ТОТ ЖЕ путь, что у таблицы по умолчанию: квартиры строк и номера комнат
+    с кружками на листе `sheet` (`nomera_v_tablicu`; директор router 30.11 — иначе при переключении квартиры имена теряли номер: «Кухня» вместо
+    «Кухня 1»). Квартир больше `variantov_max` — None (только строка «несколько квартир»).
     → {'apartments', 'po_umolchaniyu', 'varianty': [{'apt', 'summa', 'tab'}]} | None."""
     import reader_labels6_try as L6
     if not isinstance(src, dict) or not kv:
@@ -672,6 +674,7 @@ def varianty_kvartir(src: dict | None, kv: dict | None, sobrat, listing_text: st
         s, info = odna_kvartira(src, listing_text, person_text, vzyat=a)
         tab = sobrat(s)
         kvartiry_v_tablicu(tab, s)
+        nomera_v_tablicu(tab, s, sheet)
         tab['kvartira'] = {**info, 'prichina': 'вариант для выбора на Э2'}
         out.append({'apt': a, 'summa': info['summy'][str(a)], 'tab': tab})
     return {'apartments': kv['apartments'], 'po_umolchaniyu': kv['po_umolchaniyu'], 'varianty': out}
@@ -1007,7 +1010,8 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
         if kv and edits is None:                                 # фаза komnaty (до «Далее»): таблица на каждую квартиру — переключатель на Э2 (§ 3.4)
             try:
                 pt_, lt_ = slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or ''
-                var = varianty_kvartir(src_vse, kv, lambda s: _variant_tab(KT, s, lines, pt_, lt_, chit, pp, npl, sverka), lt_, pt_)
+                var = varianty_kvartir(src_vse, kv, lambda s: _variant_tab(KT, s, lines, pt_, lt_, chit, pp, npl, sverka), lt_, pt_,
+                                       getattr(ctx, 'sheet', None))
                 if var:
                     _atomic(Path(ctx.wd) / VARIANTY_FILE, json.dumps(var, ensure_ascii=False))
                     ctx.varianty = var                               # → документ Э2 (`s_variantami` в run_job): переключатель квартир

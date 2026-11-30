@@ -451,6 +451,12 @@ def _imena(rows):
     return [(r['n'], r['name']) for r in rows]
 
 
+def _imena_tablicy(tab):
+    """Номер строки и имя ЭКРАНА таблицы (`komnaty.json`): `stroki.nazvanie` сырое, имя с номером комнаты собирает `KT.ekran` (один путь с Э2)"""
+    import komnaty_tablica as KT
+    return _imena(KT.ekran(tab)['rows'])
+
+
 def test_e2_pereklyuchatel_i_vybor_kvartiry(tmp_path, sheet, monkeypatch):
     """Документ Э2 несёт экран КАЖДОЙ квартиры (`kvartiry`) и квартиру по умолчанию (`kvartira`); экран по умолчанию = сам документ.
     Человек выбрал 1 → сборка после «Далее» строит таблицу квартиры 1 с теми же номерами строк, что на её экране (правки идут к ним)."""
@@ -461,14 +467,20 @@ def test_e2_pereklyuchatel_i_vybor_kvartiry(tmp_path, sheet, monkeypatch):
     assert all('kvartiry' not in d and 'zadaniya' not in d and d['v'] == doc['v'] for d in ek.values())
     assert {r['apt'] for r in ek[1]['rows'] if 'apt' in r} == {1} and {r['apt'] for r in ek[2]['rows'] if 'apt' in r} == {2}
     assert kom['kvartira']['vzyata'] == 1
-    assert [(s['nomer'], s['nazvanie']) for s in kom['stroki']] == _imena(ek[1]['rows'])
+    assert _imena_tablicy(kom) == _imena(ek[1]['rows'])
+    # номера комнат у экрана КАЖДОЙ квартиры — тем же путём, что основной (директор router 30.11): имя с номером, кружок на листе
+    for d in ek.values():
+        assert d['rows'] and all(r.get('metka') and r['name'].endswith(' ' + r['metka']) and r.get('pt') for r in d['rows'])
+    assert [r['name'] for r in ek[1]['rows']] == ['Кухня 1', 'Комната 2']
+    # −контроль: сырые имена строк (`stroki.nazvanie`) без номера — сравнение по ним и было ошибкой стыка
+    assert [s['nazvanie'] for s in kom['stroki']] == ['Кухня', 'Комната'] != [r['name'] for r in ek[1]['rows']]
 
 
 def test_minus_e2_bez_vybora_kvartira_po_umolchaniyu(tmp_path, sheet, monkeypatch):
     """−контроль: «Далее» без выбора (файл пустой — старый воркер / человек не трогал) — таблица квартиры по умолчанию, как до кнопки."""
     doc, kom = _e2_i_daleye(tmp_path, sheet, monkeypatch, '')
     assert kom['kvartira']['vzyata'] == 2 and 'выбрал' not in kom['kvartira']['prichina']
-    assert [(s['nomer'], s['nazvanie']) for s in kom['stroki']] == _imena(doc['rows'])
+    assert _imena_tablicy(kom) == _imena(doc['rows']) == _imena(next(k['doc']['rows'] for k in doc['kvartiry'] if k['apt'] == 2))
 
 
 def test_minus_odna_kvartira_pereklyuchatelya_net(tmp_path, sheet, monkeypatch):
