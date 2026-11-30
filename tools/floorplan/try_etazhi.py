@@ -391,6 +391,8 @@ def sverka_doc(tab: dict, R: dict | None = None) -> dict:
     import komnaty_tablica as KT
     R = R or KT.rules()
     doc = KT.ekran(tab, R)
+    if (((tab or {}).get('obshchaya') or {}).get('ploshchad') or {}).get('kvartira') and doc.get('total'):   # общая — сумма комнат квартиры
+        doc['total']['cell']['why'] = json.loads(KVARTIRA_VYBOR.read_text(encoding='utf-8')).get('obshchaya_kvartiry_tekst') or doc['total']['cell']['why']
     doc['sverka'] = (R.get('sverka_tekst') or None) if tab and tab.get('sverka') == 'idet' else None
     np_ = (tab or {}).get('ne_plan') or {}
     if np_.get('otkaz'):                                        # T-try-ne-plan: экран отказа вместо таблицы («Загрузить другой» / «Всё равно попробовать» = то же «Далее»)
@@ -452,6 +454,7 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
     kvartiry_v_tablicu(tab, vhod['src'])                        # T-gemini-labels8b: квартиры — как в первой сборке
     nomera_v_tablicu(tab, vhod['src'], wd / 'sheet.png')        # T-nomera-komnat: номера и места кружков — как в первой сборке (тот же вход и лист)
     if vhod.get('kvartira'):
+        obshchaya_kvartiry(tab, vhod['kvartira'])               # общая и жилая — взятой квартиры, как в первой сборке
         tab['kvartira'] = vhod['kvartira']                      # совет 106 § 2.1: какая квартира взята — не теряется при пересборке
     tab['sverka'] = 'gotovo' if lines is not None else 'sboj'
     doc = sverka_doc(tab)
@@ -655,6 +658,55 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
                  **({'vybor_nuzhen': True} if nuzhen else {})}
 
 
+def obshchaya_kvartiry(tab: dict | None, kv: dict | None, R: dict | None = None) -> dict | None:
+    """Лист с несколькими квартирами (`kv` от `odna_kvartira`): общая и жилая таблицы — ВЗЯТОЙ квартиры (директор router 30.11, правило
+    `kvartira-vybor.json` obshchaya_kvartiry). Общая объявления / итога листа отличается от суммы комнат квартиры (без балконов) больше
+    `sovpadenie_dolya` — чужая: в клетку сумма комнат (src calc, жёлтая, пометка `obshchaya_kvartiry_tekst` — `sverka_doc`), жилая — сумма строк
+    `zhilye_tipy`, переспрос «сумма больше общей» снят. Правка руками и слова человека — главнее, не трогаем. Одна квартира (kv None) — как было.
+    Меняет `tab` на месте; → {'bylo', 'stalo', 'zhilaya'} | None (не меняли)."""
+    import komnaty_tablica as KT
+    if not kv or not isinstance(tab, dict):
+        return None
+    R = R or json.loads(KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    obsh = tab.get('obshchaya')
+    ko = (obsh or {}).get('ploshchad')
+    if not R.get('obshchaya_kvartiry') or not isinstance(ko, dict) or ko.get('src') in ('ruki', 'person'):
+        return None
+
+    def chislo(k):
+        v = (k or {}).get('znach')
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+    stroki = [r for r in tab.get('stroki') or [] if isinstance(r, dict)]
+    vz = [v for r in stroki if not r.get('ulica') for v in [chislo(r.get('ploshchad'))] if v is not None]
+    if not vz:
+        return None
+    summa = round(sum(vz), 2)
+    bylo = chislo(ko)
+    if bylo is not None and abs(bylo - summa) <= float(R['sovpadenie_dolya']) * summa:
+        return None
+    zt = set(R.get('zhilye_tipy') or [])
+    zh = [v for r in stroki if not r.get('ulica') and r.get('tip') in zt for v in [chislo(r.get('ploshchad'))] if v is not None]
+    zhilaya = round(sum(zh), 2) if zh else None
+    ko.update({'znach': summa, 'src': 'calc', 'zhyoltoe': KT.ZH_OBSH, 'perespros': None, 'polshaga': None,
+               'na_plane': ko.get('na_plane') or (ko.get('plan') or {}).get('tekst'),
+               'kvartira': {'bylo': bylo, 'summa': summa, 'apt': kv.get('vzyata')}})
+    obsh['zhilaya'] = {'znach': zhilaya, 'citata': None, 'iz': 'stroki_kvartiry'} if zhilaya is not None else None
+    tab['pereprosy'] = [p for p in tab.get('pereprosy') or [] if not (isinstance(p, dict) and (p.get('vid') == 'summa' or p.get('stroka') == 'obshchaya'))]
+    tab['schet'] = KT.schet(stroki, obsh)
+    return {'bylo': bylo, 'stalo': summa, 'zhilaya': zhilaya}
+
+
+def obshchaya_dlya_masshtaba(wd) -> float | None:
+    """Общая площадь квартиры для масштаба 3D: `komnaty.json` с общей, сложенной из комнат взятой квартиры (`obshchaya_kvartiry`), → число;
+    иначе None (масштаб — как раньше, по объявлению / словам человека)."""
+    try:
+        ko = json.loads((Path(wd) / 'komnaty.json').read_text(encoding='utf-8'))['obshchaya']['ploshchad']
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    v = ko.get('znach') if isinstance(ko, dict) and ko.get('kvartira') else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+
+
 def varianty_kvartir(src: dict | None, kv: dict | None, sobrat, listing_text: str = '', person_text: str = '', sheet=None) -> dict | None:
     """Таблица на КАЖДУЮ квартиру листа (совет 106 § 3.4, директор 29.11): переключатель на Э2 покажет её сразу, без нового вызова Gemini.
     `src` — ответ читателя со ВСЕМИ квартирами, `kv` — выбор по умолчанию (`odna_kvartira`), `sobrat(ответ одной квартиры)` → таблица
@@ -675,6 +727,7 @@ def varianty_kvartir(src: dict | None, kv: dict | None, sobrat, listing_text: st
         tab = sobrat(s)
         kvartiry_v_tablicu(tab, s)
         nomera_v_tablicu(tab, s, sheet)
+        obshchaya_kvartiry(tab, info)                             # общая и жилая — этой квартиры (директор router 30.11)
         tab['kvartira'] = {**info, 'prichina': 'вариант для выбора на Э2'}
         out.append({'apt': a, 'summa': info['summy'][str(a)], 'tab': tab})
     return {'apartments': kv['apartments'], 'po_umolchaniyu': kv['po_umolchaniyu'], 'varianty': out}
@@ -1004,6 +1057,9 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
         kvartiry_v_tablicu(tab, src)                             # T-gemini-labels8b: apartments и apt строк (старый ответ → 1)
         nomera_v_tablicu(tab, src, getattr(ctx, 'sheet', None))  # T-nomera-komnat: номера комнат (совет 96 ❓2) и места кружков на листе
         if kv:
+            ok = obshchaya_kvartiry(tab, kv)                     # общая и жилая — взятой квартиры; масштаб 3D — от неё (build_result)
+            if ok:
+                log(f'общая кв. {kv["vzyata"]}: {ok["bylo"]} → {_m2(ok["stalo"])} м² (сумма её комнат), жилая {ok["zhilaya"]}')
             tab['kvartira'] = kv                                 # какая квартира взята и почему (журнал; кнопка выбора — потом)
         if sverka:
             tab['sverka'] = sverka
@@ -1464,7 +1520,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     potolok = plan_po_pravilam(ctx, col)                # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
     ruki = plan_po_rukam(ctx, col)
     res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
-    sc = decide_scale(res, l5, tekst_dlya_chisla(ctx, listing.total_area), person)
+    kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
+    tekst = ('Общая площадь %s м²' % _m2(kv_obsh)) if kv_obsh else tekst_dlya_chisla(ctx, listing.total_area)
+    sc = decide_scale(res, l5, tekst, person)
     if ruki:
         ruki['zh']['decide_scale'] = {k: sc.get(k) for k in ('status', 'areaM2', 'areaSrc', 'lin', 'flags')}
         if ruki['do']:                                  # план изменён правками: переходник ещё раз — по нему (и fit после шага А)

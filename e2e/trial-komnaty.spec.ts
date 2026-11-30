@@ -278,6 +278,38 @@ test("несколько квартир: кружки на листе — выб
   await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
 });
 
+// Директор router 30.11 (кадр стыка: у кв. 2 стояла общая 41,2 всего листа): общая и жилая — ВЫБРАННОЙ квартиры, как их шлёт воркер
+// (try_etazhi.obshchaya_kvartiry: общая объявления чужая → сумма комнат квартиры, жёлтая «сложено из комнат квартиры»). Кв. 2 → 13,6 без жилой
+// (кухня-гостиная и ванная), кв. 1 → 30,8 и жилая 17,3; назад на кв. 2 — снова 13,6 (−контроль: число не залипает от другой квартиры).
+test("несколько квартир: общая и жилая — выбранной квартиры", async ({ page, request }) => {
+  const { id } = await upload(page);
+  const a = (await claim(request))!;
+  expect(a.id).toBe(id);
+  const why = "сложено из комнат квартиры — проверьте";
+  const K1 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [DOC.rows[0]!, DOC.rows[1]!, { ...DOC.rows[2]!, name: "Коридор" }],
+    total: { ...DOC.total, cell: c(30.8, why), living: 17.3 } };
+  const K2 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [{ ...DOC.rows[0]!, name: "Кухня-гостиная" }, { ...DOC.rows[3]!, n: 1 }],
+    total: { ...DOC.total, cell: c(13.6, why), living: null } };
+  const doc = { ...K2, kvartira: 2, kvartiry: [{ apt: 1, summa: 30.8, doc: K1 }, { apt: 2, summa: 13.6, doc: K2 }] };
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc } });
+  expect(sent.status(), await sent.text()).toBe(200);
+
+  const form = page.getByTestId("trial-komnaty");
+  const obshchaya = form.getByLabel(DOC.total.name);
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  await expect(obshchaya).toHaveValue("13,6");                                      // кв. 2 по умолчанию — её сумма, не 41,2 листа
+  await expect(form.getByText(why)).toBeVisible();
+  await expect(form.getByText(`${T.living} `)).toHaveCount(0);                      // жилых комнат у кв. 2 нет — строки «жилая» нет
+  await snap(page, "e2-obshchaya-kvartira-2");
+  await form.getByTestId("komnaty-kvartira-1").click();
+  await expect(obshchaya).toHaveValue("30,8");
+  await expect(form.getByText(`${T.living} 17,3`)).toBeVisible();
+  await snap(page, "e2-obshchaya-kvartira-1");
+  await form.getByTestId("komnaty-kvartira-2").click();
+  await expect(obshchaya).toHaveValue("13,6");
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});
+
 // Директор 29.11: ни одна квартира не ближе к общей из объявления, чем на 10 % (spb-10463179: 39,6 и 40,3 при 56,5) — воркер шлёт `vyborNuzhen` без
 // `kvartira`. Страница: строка «ни одна не совпала — выберите», ни одна кнопка не нажата, таблицы нет; «Далее» без выбора не уходит (и сервер — 422).
 test("ни одна квартира не совпала с площадью объявления: без выбора таблицы нет и «Далее» не уходит; выбрал — уходит с номером", async ({ page, request }) => {
