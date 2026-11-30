@@ -87,12 +87,11 @@ def _bbox_of(contour: list) -> dict:
 
 
 def _contoured(room: dict, contour: list) -> None:
-    """Правка с контуром (S4, тяга стены): комната получает контур как есть — охват и площадь по нему. Исходные охват и контур — в `plan`
-    (привязка проёмов к стенам и 3D — `plan_edits`), `sx`/`sy` — отношение охватов (центр проёма своей комнаты едет тем же масштабом)."""
-    b = room['bbox']
+    """Правка с контуром (S4, тяга стены): комната получает контур как есть — охват и площадь по нему. `plan` (исходный контур для привязки
+    проёмов масштабом правки размера) НЕ ставим: проёмы и стены панели переезжают вместе с контуром (`follow_walls`), поэтому публикация и
+    привязка (`trial_room.openings_of`) идут по новому контуру. Прежний контур — `moved_from` (3D: `plan_edits.walls_from_result`)."""
     new = _bbox_of(contour)
-    room['plan'] = {'bbox': dict(b), 'contour': [list(p) for p in room.get('contour') or []], 'sx': new['w'] / float(b['w']),
-                    'sy': new['d'] / float(b['d']), 'cx': b['x'] + b['w'] / 2, 'cy': b['y'] + b['d'] / 2}
+    room['moved_from'] = {'bbox': dict(room['bbox']), 'contour': [list(p) for p in room.get('contour') or []]}
     room['contour'] = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in contour]
     room['bbox'] = new
     room['areaM2'] = area_m2(room['contour'], new['w'], new['d'])
@@ -152,7 +151,57 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
             # то же доверие, что у правки размера (проверка снята, фото можно); геометрия, площадь и подпись не меняются
             room['flags'] = list(room.get('flags') or []) + [USER_DIMS]
         done.append((e, pan['id'], str(room['id'])))
+    for pan in res.get('panels') or []:
+        pairs = [(r['moved_from']['contour'], r['contour']) for r in pan.get('rooms') or []
+                 if r.get('moved_from') and len(r['moved_from']['contour']) == len(r.get('contour') or [])]
+        if pairs and pan.get('walls'):
+            pan['walls'] = follow_walls(pan['walls'], pairs)
     return res, done
+
+
+# Стены панели (`walls` — полосы-многоугольники, см) и всё, что лежит у сдвинутой стены, едут за контуром комнаты (S4, тяга стены).
+VERTEX_CM = 25.0          # точка в этом радиусе от вершины прежнего контура — переезжает на столько же, на сколько вершина
+EDGE_CM = 35.0            # точка у ребра прежнего контура (полуширина самой толстой стены 15 см + запас) — едет за ребром
+
+
+def follow_point(p, pairs: list) -> list:
+    """Куда переедет точка `p` (см), когда контуры комнат изменились: `pairs` = [(прежний контур, новый)] с тем же числом вершин. Ближайшее
+    из: вершина (сдвиг как у вершины) или ребро (доля вдоль ребра и отступ от него сохраняются на новом ребре); дальше допусков — на месте.
+    Одно правило для полос стен, проёмов и 3D (`plan_edits`) — без id и списков."""
+    best = None                                   # (расстояние, новая точка) — у ребра
+    bv = None                                     # то же — у вершины: у угла вершина главнее ребра (угол едет целиком)
+    for old, new in pairs:
+        n = len(old)
+        for i in range(n):
+            a, b, a2, b2 = old[i], old[(i + 1) % n], new[i], new[(i + 1) % n]
+            dv = ((p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2) ** 0.5
+            if dv <= VERTEX_CM and (bv is None or dv < bv[0]):
+                bv = (dv, [round(p[0] + a2[0] - a[0], 1), round(p[1] + a2[1] - a[1], 1)])
+            ex, ey = b[0] - a[0], b[1] - a[1]
+            L = (ex * ex + ey * ey) ** 0.5
+            if L <= 0:
+                continue
+            t = ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / L          # вдоль ребра, см
+            off = ((p[0] - a[0]) * -ey + (p[1] - a[1]) * ex) / L        # от ребра (левая нормаль), см
+            if 0 <= t <= L and abs(off) <= EDGE_CM and (best is None or abs(off) < best[0]):
+                fx, fy = b2[0] - a2[0], b2[1] - a2[1]
+                L2 = (fx * fx + fy * fy) ** 0.5
+                if L2 <= 0:
+                    continue
+                best = (abs(off), [round(a2[0] + fx * t / L + -fy / L2 * off, 1), round(a2[1] + fy * t / L + fx / L2 * off, 1)])
+    got = bv or best
+    return got[1] if got else [p[0], p[1]]
+
+
+def follow_walls(obj, pairs: list):
+    """Все точки `[x, y]` (пары чисел) внутри `obj` (полосы стен панели: вложенные списки и словари) — через `follow_point`."""
+    if isinstance(obj, list):
+        if len(obj) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in obj):
+            return follow_point(obj, pairs)
+        return [follow_walls(v, pairs) for v in obj]
+    if isinstance(obj, dict):
+        return {k: follow_walls(v, pairs) for k, v in obj.items()}
+    return obj
 
 
 def translate(edits: list | None, old: dict, new: dict, pairs: dict) -> tuple[list, list, list]:

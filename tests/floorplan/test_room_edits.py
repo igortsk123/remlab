@@ -126,8 +126,23 @@ def test_contour_edit_wall_pull_keeps_sum_of_areas_and_beats_dims():
     ra, rb = out['panels'][0]['rooms'][:2]
     assert len(done) == 2 and ra['bbox'] == {'x': 0.0, 'y': 0.0, 'w': 550.0, 'd': 400.0} and ra['areaM2'] == 22.0 and rb['areaM2'] == 10.0
     assert ra['areaM2'] + rb['areaM2'] == 32.0 and ra['edited'] == {'w': 550, 'd': 400} and 'user_dims' in rb['flags']
-    assert ra['plan']['bbox'] == {'x': 0, 'y': 0, 'w': 500, 'd': 400} and ra['plan']['contour'][1] == [500, 0]
-    assert rb['plan']['bbox']['x'] == 500 and rb['bbox']['x'] == 550.0
+    assert ra['moved_from']['bbox'] == {'x': 0, 'y': 0, 'w': 500, 'd': 400} and ra['moved_from']['contour'][1] == [500, 0]
+    assert 'plan' not in ra and rb['moved_from']['bbox']['x'] == 500 and rb['bbox']['x'] == 550.0
+
+
+def test_wall_bands_follow_pulled_wall():
+    """S4: полосы стен панели едут за контурами: общая стена (x = 500 ± 6) → 550 ± 6; полоса верхней стены растягивается; дальняя стена на месте."""
+    res = _res()
+    res['panels'][0]['walls'] = [{'z0': 0, 'z1': 250, 'polys': [{'outer': [[494, 0], [506, 0], [506, 400], [494, 400]], 'holes': []},
+                                                               {'outer': [[0, -6], [800, -6], [800, 6], [0, 6]], 'holes': []}]}]
+    a = [[0, 0], [550, 0], [550, 400], [0, 400]]
+    b = [[550, 0], [800, 0], [800, 400], [550, 400]]
+    out, _ = RE.apply(res, [{**_e('a'), 'contour': a}, {**_e('b', anchor=(650 / 800, 0.5)), 'contour': b}])
+    p = out['panels'][0]['walls'][0]['polys']
+    assert p[0]['outer'] == [[544, 0], [556, 0], [556, 400], [544, 400]] and p[0]['holes'] == []
+    assert p[1]['outer'][0] == [0, -6] and p[1]['outer'][1] == [800, -6]            # углы у неподвижных вершин
+    assert RE.follow_point([275, 3], [(a[:0] + [[0, 0], [500, 0], [500, 400], [0, 400]], a)]) == [302.5, 3.0]   # у растянутого ребра: доля сохраняется
+    assert RE.follow_point([900, 900], [([[0, 0], [500, 0], [500, 400]], [[0, 0], [550, 0], [550, 400]])]) == [900, 900]   # далеко — на месте
 
 
 def test_contour_edit_ignored_when_malformed():
