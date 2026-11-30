@@ -2101,6 +2101,73 @@ def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | No
         return None
 
 
+PODTYAZHKA_RULES = HERE / 'etazhi' / 'rules' / 'podtyazhka.json'
+
+
+def podtyazhka_vkl(path: Path | None = None) -> tuple:
+    """Выключатели `etazhi/rules/podtyazhka.json → vkl_a / vkl_b` (T-20261130-podtyazhka-sten, план try-podtyazhka-sten-01 § 11). Нет файла/ключа — оба ВЫКЛ."""
+    try:
+        R = json.loads(Path(path or PODTYAZHKA_RULES).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False, False
+    return (R.get('vkl_a') is True, R.get('vkl_b') is True) if isinstance(R, dict) else (False, False)
+
+
+def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None) -> dict | None:
+    """Подтяжка стен плана агента к линиям листа (`etazhi/podtyazhka.py`; владелец TG 2865–2881): после замера толщины, ДО переходника и масштаба по площадям.
+    План — `opus/plan-clean.json` (правила, цифры человека, толщина), привязка — `fit-ruki.json`/`fit.json` (её НЕ меняем — сдвиг только местный, по стене);
+    стены, которые двигал человек (шаг Б `plan_ruki`), не трогаем. Подтянуто — план переписан, вход — в `plan-clean.do-podtyazhki.json`; журнал по стенам и
+    строка «сколько подтянуто / оставлено и почему» — `opus/podtyazhka.json` (на страницу — отдельным шагом: схема итога `etazhi` закрытая).
+    Повторный проход: если `plan-clean.json` — наш же прошлый выход (sha в журнале), берём вход из копии, а не тянем второй раз.
+    Оба выключателя ВЫКЛ — НИЧЕГО не читает и не пишет. Сбой — строка в журнал и None (план как есть). → {'stroka', 'svodka'} или None."""
+    on_a, on_b = podtyazhka_vkl(switch)
+    if not (on_a or on_b):
+        return None
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import cv2
+        import podtyazhka as PT
+        pc = Path(col['plan'])
+        fp = Path((ruki or {}).get('fit') or col.get('fit') or '')
+        if not fp.is_file() or not pc.is_file():
+            log('подтяжка стен: нет плана или привязки — пропуск')
+            return None
+        bak = pc.with_name('plan-clean.do-podtyazhki.json')
+        zp = pc.with_name('podtyazhka.json')
+        raw = pc.read_text(encoding='utf-8')
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            if bak.is_file() and json.loads(zp.read_text(encoding='utf-8')).get('vyhod_sha') == hashlib.sha256(raw.encode('utf-8')).hexdigest():
+                raw = bak.read_text(encoding='utf-8')
+        plan = json.loads(raw)
+        fit = json.loads(fp.read_text(encoding='utf-8'))
+        sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
+        g = cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE)
+        if g is None or 'scale_px_per_unit_cm' not in fit:
+            log('подтяжка стен: нет листа или масштаба привязки — пропуск')
+            return None
+        if fit.get('sheet_px') and [int(g.shape[1]), int(g.shape[0])] != [int(v) for v in fit['sheet_px']]:
+            log('подтяжка стен: лист %dx%d не тот, что у привязки %s — пропуск' % (g.shape[1], g.shape[0], fit['sheet_px']))
+            return None
+        zam = {wid for s in (((ruki or {}).get('zh') or {}).get('shag_b') or {}).get('sdvigi') or [] for wid in (s.get('cepochka') or [])}
+        R = json.loads(Path(switch or PODTYAZHKA_RULES).read_text(encoding='utf-8'))
+        plan2, zh = PT.podtyanut(plan, g, fit, R, zamorozheny=zam)
+        stroka = PT.stroka(zh['svodka'])
+        vyhod = raw
+        if plan2 is not plan:
+            vyhod = json.dumps(plan2, ensure_ascii=False)
+            _atomic(bak, raw)
+        if pc.read_text(encoding='utf-8') != vyhod:
+            _atomic(pc, vyhod)                              # кнопка 3D и переходник берут plan-clean.json
+        _atomic(zp, json.dumps(dict(zh, stroka=stroka, privyazka=fp.name, vyhod_sha=hashlib.sha256(vyhod.encode('utf-8')).hexdigest()),
+                               ensure_ascii=False, indent=1, default=float) + '\n')
+        log('подтяжка стен: %s' % stroka)
+        return {'stroka': stroka, 'svodka': zh['svodka']}
+    except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
+        log('подтяжка стен: сбой %s: %s — план как есть' % (type(e).__name__, e))
+        return None
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
     (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
@@ -2109,6 +2176,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     potolok = plan_po_pravilam(ctx, col, l5)            # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
     ruki = plan_po_rukam(ctx, col)
     tolshchina_po_pikselyam(ctx, col, ruki)             # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
+    podtyazhka_sten(ctx, col, ruki)                     # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям)
     res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
     tekst = ('Общая площадь %s м²' % _m2(kv_obsh)) if kv_obsh else tekst_dlya_chisla(ctx, listing.total_area)
