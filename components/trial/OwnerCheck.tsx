@@ -15,13 +15,14 @@ import c from "@/components/trial/check.module.css";
 import s from "@/components/trial/plan-edit.module.css";
 import { ExpandIcon, PlanEdit2D } from "@/components/trial/PlanEdit2D";
 import { SheetZoom } from "@/components/trial/SheetZoom";
+import { OverlayCard } from "@/components/trial/OverlayCard";
 import { OwnerSteps } from "@/components/trial/StepTools";
 import { UluchshenieNote } from "@/components/trial/UluchshenieNote";
 import {
   floorplanResult, trialMarkRow, trialOwnerPlanView, type EtazhiBlock, type FloorplanResult, type TrialMarkRow, type TrialOwnerPanel, type TrialOwnerPlanView,
 } from "@/contracts/trial";
 import {
-  MARK_LABEL, maybeWrong, noteText, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
+  MARK_LABEL, deviationLine, maybeWrong, noteText, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
   startHref, tourLink, verdictTone, viewer3dHref, type RoomNote,
 } from "@/lib/trial/owner-check";
 import type { TrialLang } from "@/lib/trial/i18n";
@@ -186,6 +187,7 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
   const e = summary?.etazhi ?? null;
   const sc = summary ? scaleSentence(summary.scale) : null;
   const note = summary ? sizeNote(summary.scale) : null;
+  const dev = summary ? deviationLine(summary.scale) : null;
   return (
     <div className={c.wrapCheck} data-testid="owner-check">
       <h1 className={c.srOnly}>Итог проверки листа</h1>
@@ -236,6 +238,7 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
             {okEditKey(k) ? <a className={`${l.btn} ${summary?.hasPlan ? l.btnSecondary : l.btnPrimary}`} href={tourLink(id, k)} data-testid="check-tour">Открыть тур</a>
               : editable ? null : <p className={c.cap}>Ссылка в тур — по ключу правки.</p>}
           </div>
+          {dev ? <p className={c.dev} data-testid="check-deviation">{dev}</p> : null}
           {sc?.ok ? <p className={c.scale} data-ok="1" data-testid="check-scale">{sc.text}</p> : null}
           {note ? <p className={c.note} data-testid="check-size-note"><i aria-hidden="true">!</i><span>{note}</span></p>
             : sc && !sc.ok ? <p className={c.scale} data-ok="0" data-testid="check-scale">{sc.text}</p> : null}
@@ -251,6 +254,8 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
           {summary ? <p className={c.cap}>Комнат в ответе: {summary.rooms}. Мебели в этой пробе нет — только стены и комнаты.</p> : null}
         </div>
       </div>
+
+      {editable && panel && vb ? <OverlayCard src={sheet} panel={panel} size={view?.sheetSize ?? null} vb={vb} markUrl={url} /> : null}
 
       <div className={`${l.card} ${c.box} ${c.mark}`}>
         <h2>{MARK_LABEL.learn}</h2>

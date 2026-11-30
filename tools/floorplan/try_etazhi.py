@@ -50,7 +50,7 @@ FIVE_PAUSE_DEFAULT = 70                                        # % пятича�
 LABELS5_CAP_USD = 0.30                                         # потолок денег на ОДИН лист: один вызов labels5 (≈ $0,005, худший $0,054)
 NO_LISTING = 'no listing text was provided for this sheet; the sheet itself is all there is'
 LISTING_MAX = 1500                                             # знаков текста объявления в добавке для агента
-SCALE_LIN = (-0.10, 0.12)                                      # √(сумма комнат ответа / общая площадь) − 1: контуры идут по осям стен (+4…+23 % по площади)
+SCALE_RULES_PATH = HERE / 'try_scale_rules.json'               # пороги масштаба по площади внутри стен (один источник; SCALE_LIN по осям снят 30.11)
 SENTINEL_AGENT_WAIT = 'agent'
 # С1 (план try-skvoznoy-02): задание в две фазы. `komnaty` — подписи и таблица комнат → `komnaty-ekran.json` (экран Э2), агент НЕ зовётся;
 # `build` — после «Далее» человека (правки — `komnaty-pravki.json`), в той же папке: лежащие ответы читателей не перезапрашиваются. `all` — одним ходом (проверка руками).
@@ -1152,6 +1152,46 @@ def _ring_m2(contour: list) -> float:
     return abs(s) / 2.0 / 1e4
 
 
+def scale_rules() -> dict:
+    return json.loads(SCALE_RULES_PATH.read_text(encoding='utf-8'))
+
+
+def scale_tier(dev: float, rules: dict | None = None) -> str:
+    """`confirmed` (|N| ≤ confirmed_max) / `approx` (до approx_max) / `off` — по доле площади, начерченной внутри стен, от опоры (`try_scale_rules.json`)."""
+    r = rules or scale_rules()
+    a = abs(dev)
+    return 'confirmed' if a <= float(r['confirmed_max']) + 1e-9 else 'approx' if a <= float(r['approx_max']) + 1e-9 else 'off'
+
+
+def drawn_inside_m2(res: dict, plan: dict, excl) -> float | None:
+    """Площадь начерченного ВНУТРИ стен, м²: контур комнаты плана минус полоса полутолщины каждой стены (`try_sverka.wall_cut`; толщины — `storozh_rules.json`
+    p4.wall_thickness_m, как у П4 сторожа). Те же комнаты, что у прежней суммы: балконы/лоджии (`outdoor`) и исключённое подписью не считаются. Комнаты ответа
+    сопоставляются с комнатами плана по номеру `p<уровень>-r<номер>` (так их называет переходник). Нет ни одной комнаты — None."""
+    import pipeline
+    import try_sverka
+    from shapely.geometry import Polygon
+    kk = {'cm': 0.01, 'm': 1.0, 'mm': 0.001}.get(str(plan.get('units') or 'cm'), 0.01)
+    sr = try_sverka.storozh_rules()
+    by_id = {str(r.get('id')): r for p in res.get('panels', []) for r in p.get('rooms', [])}
+    total, n = 0.0, 0
+    for pi, lv in enumerate(plan.get('levels') or []):
+        cut = try_sverka.wall_cut({'levels': [lv]}, kk, sr)
+        for j, r in enumerate(lv.get('rooms') or []):
+            rr = by_id.get(f'p{pi}-r{j}')
+            pts = r.get('polygon') or []
+            if rr is None or len(pts) < 3:
+                continue
+            if 'outdoor' in (rr.get('flags') or []) or pipeline._excluded([str(rr.get('name') or '')], excl):
+                continue
+            g = Polygon([(float(x) * kk, float(y) * kk) for x, y in pts])
+            g = g if g.is_valid else g.buffer(0)
+            if g.is_empty:
+                continue
+            total += float((g if cut is None else g.difference(cut)).area)
+            n += 1
+    return total if n else None
+
+
 def parts_area(l5: dict | None) -> dict | None:
     """Общей площади на листе нет — сумма напечатанных площадей комнат (без лоджий/балконов), но только когда у КАЖДОЙ названной комнаты цифра прочитана
     (иначе сумма неполная — не опора). Флаг `area_sum_of_parts`."""
@@ -1163,11 +1203,13 @@ def parts_area(l5: dict | None) -> dict | None:
     return {'m2': v, 'src': 'sheet', 'approx': False, 'excl': [], 'conv': 'rooms', 'raw': 'сумма площадей комнат листа', 'flags': ['area_sum_of_parts']}
 
 
-def decide_scale(res: dict, l5: dict | None, listing_text: str = '', person: dict | None = None) -> dict:
-    """Опора масштаба по общей площади → {'status': area|not_verified, 'areaM2', 'areaSrc', 'flags', 'lin'}.
+def decide_scale(res: dict, l5: dict | None, listing_text: str = '', person: dict | None = None, plan: dict | None = None) -> dict:
+    """Опора масштаба по общей площади → {'status': area|not_verified, 'areaM2', 'areaSrc', 'flags', 'lin', 'dev', 'drawnM2', 'tier'}.
     Площадь: человек (`person.total`) → объявление (`listing.total_area`) → подписи листа (labels5 `totals`, а нет — сумма комнат листа), сведённые
-    `listing.pick_area` (разошлись > 5 % — не угадываем). Сумма комнат ответа (без лоджий и исключённого подписью) сходится с ней в линейной мере
-    `SCALE_LIN` — `area`; иначе `not_verified` (+ `scale_area_conflict` / `scale_no_area`). Размеры ответа НЕ пересчитываются: масштаб либо подтверждён, либо нет."""
+    `listing.pick_area` (разошлись > 5 % — не угадываем). Начерченное — сумма комнат плана (без лоджий и исключённого подписью) ВНУТРИ стен (`drawn_inside_m2`;
+    `plan` — plan.v1 до правок человека); `dev` = начерчено / опора − 1 по площади. Пороги — `try_scale_rules.json`: ≤ 5 % `confirmed`, до 15 % `approx` (оба —
+    статус `area`, 3D как раньше), больше — `off` = `not_verified` (+ `scale_area_conflict`; нет опоры — `scale_no_area`). Без `plan` (старые вызовы) — по осям
+    стен по контурам ответа + флаг `scale_axes_only`. Размеры ответа НЕ пересчитываются: масштаб либо подтверждён, либо нет."""
     import listing
     import pipeline
     sheet_a = listing.sheet_area(labels5_as_labels4(l5)['areas']) or parts_area(l5)
@@ -1183,19 +1225,31 @@ def decide_scale(res: dict, l5: dict | None, listing_text: str = '', person: dic
         area = area if area['src'] == 'both' else dict(area, src='person')
     if not area:
         return {'status': 'not_verified', 'areaM2': None, 'areaSrc': None, 'flags': fl + (['scale_no_area'] if not afl else []), 'lin': None}
-    got = 0.0
-    for p in res.get('panels', []):
-        for r in p.get('rooms', []):
-            if 'outdoor' in (r.get('flags') or []) or pipeline._excluded([str(r.get('name') or '')], area.get('excl')):
-                continue
-            got += _ring_m2(r['contour'])
+    got = None
+    if plan:
+        try:
+            got = drawn_inside_m2(res, plan, area.get('excl'))
+        except Exception:  # noqa: BLE001 — нет shapely/правил: считаем по осям, флагом
+            got = None
+    if got is None:
+        got = 0.0
+        fl.append('scale_axes_only')
+        for p in res.get('panels', []):
+            for r in p.get('rooms', []):
+                if 'outdoor' in (r.get('flags') or []) or pipeline._excluded([str(r.get('name') or '')], area.get('excl')):
+                    continue
+                got += _ring_m2(r['contour'])
     if got <= 0:
         return {'status': 'not_verified', 'areaM2': area['m2'], 'areaSrc': area['src'], 'flags': fl + ['scale_no_area'], 'lin': None}
-    lin = round(math.sqrt(got / float(area['m2'])) - 1, 4)
+    ref = float(area['m2'])
+    lin = round(math.sqrt(got / ref) - 1, 4)
+    dev = round(got / ref - 1, 4)
+    tier = scale_tier(dev)
     fl += list(area.get('flags') or [])
-    if SCALE_LIN[0] <= lin <= SCALE_LIN[1]:
-        return {'status': 'area', 'areaM2': area['m2'], 'areaSrc': area['src'], 'flags': fl + ['scale_from_area'], 'lin': lin}
-    return {'status': 'not_verified', 'areaM2': area['m2'], 'areaSrc': area['src'], 'flags': fl + ['scale_area_conflict'], 'lin': lin}
+    out = {'areaM2': area['m2'], 'areaSrc': area['src'], 'lin': lin, 'dev': dev, 'drawnM2': round(got, 1), 'tier': tier}
+    if tier != 'off':
+        return dict(out, status='area', flags=fl + ['scale_from_area'])
+    return dict(out, status='not_verified', flags=fl + ['scale_area_conflict'])
 
 
 # ── цепочка снимка ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1673,6 +1727,15 @@ def ruki_v_result(res: dict, ruki: dict | None) -> dict:
     return res
 
 
+def _plan_json(path) -> dict | None:
+    """plan.v1 из файла (до правок человека — по нему считается масштаб); нет файла / не JSON — None (масштаб — по осям, флагом)."""
+    try:
+        v = json.loads(Path(path).read_text(encoding='utf-8'))
+        return v if isinstance(v, dict) else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
     (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
@@ -1683,9 +1746,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
     tekst = ('Общая площадь %s м²' % _m2(kv_obsh)) if kv_obsh else tekst_dlya_chisla(ctx, listing.total_area)
-    sc = decide_scale(res, l5, tekst, person)
+    sc = decide_scale(res, l5, tekst, person, plan=_plan_json(ruki['do'] if ruki and ruki['do'] else col['plan']))
     if ruki:
-        ruki['zh']['decide_scale'] = {k: sc.get(k) for k in ('status', 'areaM2', 'areaSrc', 'lin', 'flags')}
+        ruki['zh']['decide_scale'] = {k: sc.get(k) for k in ('status', 'areaM2', 'areaSrc', 'lin', 'flags', 'dev', 'drawnM2', 'tier')}
         if ruki['do']:                                  # план изменён правками: переходник ещё раз — по нему (и fit после шага А)
             res = to_result(ctx, dict(col, fit=ruki['fit']), 'not_verified')
         if 'scale_po_cheloveku' in (ruki['zh'].get('flagi') or []):    # шаг А по цифрам человека: план в его масштабе (ответ 99 «что остаётся честным»)
@@ -1697,6 +1760,10 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     if sc.get('areaM2'):
         res['scale']['areaM2'] = round(float(sc['areaM2']), 1)
         res['scale']['areaSrc'] = sc['areaSrc']
+    if sc.get('dev') is not None:                                   # «погрешность планировки N %»: площадь внутри стен против опоры; для строки итога и страницы проверки
+        res['scale']['devPct'] = int(round(float(sc['dev']) * 100))
+        res['scale']['drawnM2'] = sc['drawnM2']
+        res['scale']['tier'] = sc['tier']
     res['flags'] = list(dict.fromkeys(res.get('flags', []) + sc['flags'] + ['etazhi_reader']))
     guard = human_guard(col['verdict'], col['guard'])
     if not col['fit']:
