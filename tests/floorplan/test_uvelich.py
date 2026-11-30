@@ -33,17 +33,19 @@ def sheet(w, h, fill=(255, 255, 255), ink=(0, 0, 0), scale=1.0):
     return Image.fromarray(a)
 
 
-def test_factor_small_sheet_k4_cap_and_target():
-    assert U.factor(231, 217, R) == 4.0                          # 1600/231 = 6,9 → потолок ×4
-    assert U.factor(606, 645, R) == pytest.approx(1600 / 645)    # по ДЛИННОЙ стороне
-    assert U.factor(900, 400, R) == pytest.approx(1600 / 900)
-    for w, h in ((50, 60), (231, 217), (400, 999), (999, 999), (700, 100)):
+def test_factor_simple_rule_800():
+    """Длинная < 800 → k = min(4, 800 / длинная); длинная ≥ 800 — 1.0 (владелец TG 2640/2641)."""
+    assert U.factor(231, 217, R) == pytest.approx(800 / 231)     # лист 9NpB: ≈ 3,46 (проба ×3 исправила форму)
+    assert U.factor(606, 645, R) == pytest.approx(800 / 645)     # по ДЛИННОЙ стороне
+    assert U.factor(50, 60, R) == 4.0                            # 800/60 = 13 → потолок ×4
+    for w, h in ((50, 60), (231, 217), (400, 799), (799, 799), (700, 100)):
         k = U.factor(w, h, R)
         assert 1.0 < k <= R['uvelich']['k_max'] <= 4.0           # k ≤ 4 всегда
+        assert max(w, h) * k <= 800.0 + 1e-6 or k == 4.0         # длинная не уходит за 800, пока потолок не мешает
 
 
 def test_factor_big_sheet_untouched_and_switch():
-    for w, h in ((1000, 600), (1291, 964), (1200, 1200)):
+    for w, h in ((800, 600), (900, 400), (1000, 600), (1291, 964), (1200, 1200)):
         assert U.factor(w, h, R) == 1.0
     off = {**R, 'uvelich': {**R['uvelich'], 'on': False}}
     assert U.factor(231, 217, off) == 1.0
@@ -51,15 +53,14 @@ def test_factor_big_sheet_untouched_and_switch():
 
 def test_small_sheet_size_after_and_meta():
     out, m = U.prepare(sheet(231, 217), R)
-    assert out.size == (924, 868)
-    assert m['k'] == 4.0 and m['razmer_do'] == [231, 217] and m['razmer_posle'] == [924, 868]
+    assert out.size[0] == 800 and abs(out.size[1] - 217 * 800 / 231) <= 1
+    assert m['k'] == pytest.approx(800 / 231, abs=1e-3) and m['razmer_do'] == [231, 217] and m['razmer_posle'] == list(out.size)
 
 
-def test_big_sheet_not_touched_pixelwise():
+def test_big_sheet_size_untouched():
     big = sheet(1200, 900)
     out, m = U.prepare(big, R)
-    assert out.size == (1200, 900) and m['k'] == 1.0 and m['kontrast'] is False and m['clip'] is None
-    assert np.array_equal(np.array(out), np.array(big.convert('RGB')))
+    assert out.size == (1200, 900) and m['k'] == 1.0 and m['razmer_posle'] == [1200, 900]
 
 
 def test_input_not_mutated():
@@ -78,16 +79,29 @@ def test_pale_sheet_gets_clahe_and_contrast_grows():
     assert r1 > r0 and s1 > s0
 
 
-def test_contrasty_sheet_no_clahe():
-    _, m = U.prepare(sheet(800, 600, fill=(255, 235, 150)), R)
-    assert m['razmah'] >= R['kontrast']['range_max'] and m['kontrast'] is False
+def test_contrasty_sheet_gets_mild_clahe_and_is_not_spoiled():
+    """Контраст — ВСЕМ листам (TG 2634/2635); уже контрастному — мягко (clip_ok), картинка не портится (−контроль)."""
+    good = sheet(800, 600, fill=(255, 235, 150))
+    out, m = U.prepare(good, R)
+    assert m['razmah'] >= R['kontrast']['range_max'] and m['kontrast'] is True and m['clip'] == R['kontrast']['clip_ok'] < R['kontrast']['clip']
+    a, b = np.array(good).astype(int), np.array(out).astype(int)
+    assert np.abs(a - b).mean() < 12                                  # правка мягкая: среднее отклонение пикселя мало
+    ha, hb = cv2.cvtColor(np.array(good), cv2.COLOR_RGB2HSV)[..., 0].astype(int), cv2.cvtColor(np.array(out), cv2.COLOR_RGB2HSV)[..., 0].astype(int)
+    sat = cv2.cvtColor(np.array(good), cv2.COLOR_RGB2HSV)[..., 1] > 40
+    d = np.minimum(np.abs(ha - hb), 180 - np.abs(ha - hb))
+    assert int(d[sat].max()) <= 5                                     # цвет заливки не уехал
 
 
-def test_contrast_switch_off():
+def test_contrast_switch_off_gives_plain_bytes():
     pale = sheet(800, 600, scale=0.3)
     off = {**R, 'kontrast': {**R['kontrast'], 'on': False}}
     _, m = U.prepare(pale, off)
     assert m['kontrast'] is False and m['kontrast_on'] is False and m['uvelich_on'] is True
+    both_off = {**off, 'uvelich': {**off['uvelich'], 'on': False}}
+    data, m2 = U.for_model(pale, both_off)
+    buf = io.BytesIO()
+    pale.convert('RGB').save(buf, 'JPEG', quality=92)
+    assert data == buf.getvalue() and m2['k'] == 1.0                   # оба выключателя — те же байты, что и раньше (JPEG q92)
 
 
 def test_fill_hue_preserved_within_5():
@@ -116,25 +130,22 @@ def test_gray_uneven_scan_gets_soft_clip():
     assert m['kontrast'] is True and m['myagko'] is True and m['clip'] == R['kontrast']['clip_soft'] < R['kontrast']['clip']
 
 
-def test_for_model_meta_hash_and_plain_jpeg_for_big_sheet():
+def test_for_model_meta_hash_and_jpeg():
     big = sheet(1200, 900)
     data, m = U.for_model(big, R)
     assert m['sha256'] == hashlib.sha256(data).hexdigest() and m['bytes'] == len(data)
-    buf = io.BytesIO()
-    big.convert('RGB').save(buf, 'JPEG', quality=92)
-    assert data == buf.getvalue()                                  # крупный лист — те же байты, что и раньше (JPEG q92)
-    assert Image.open(io.BytesIO(data)).format == 'JPEG'
+    assert Image.open(io.BytesIO(data)).format == 'JPEG' and Image.open(io.BytesIO(data)).size == (1200, 900)
     small, ms = U.for_model(sheet(231, 217), R)
-    assert Image.open(io.BytesIO(small)).size == (924, 868) and ms['razmer_posle'] == [924, 868]
+    assert Image.open(io.BytesIO(small)).size == tuple(ms['razmer_posle']) and ms['razmer_posle'][0] == 800
 
 
 def test_all_thresholds_in_one_rules_file():
     """Пороги — в `uvelich_rules.json`, а не числами в коде: в модуле нет числовых литералов порогов."""
     src = Path(U.__file__).read_text(encoding='utf-8')
     consts = {n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool)}
-    for number in (1000, 1600, 170, 50, 2.5, 1.5, 4, 4.0, 92, 25, 10):
+    for number in (800, 170, 50, 2.5, 1.5, 1.2, 4, 4.0, 92, 25, 10):
         assert number not in consts, number
-    assert R['uvelich']['min_long_px'] == 1000 and R['uvelich']['target_long_px'] == 1600 and R['uvelich']['k_max'] == 4.0
+    assert R['uvelich']['min_long_px'] == 800 and R['uvelich']['k_max'] == 4.0
     assert R['kontrast']['range_max'] == 170 and R['kontrast']['std_max'] == 50 and (R['kontrast']['clip'], R['kontrast']['clip_soft']) == (2.5, 1.5)
 
 
