@@ -1,12 +1,11 @@
-"""Проверка кодом «нарисована другая квартира» (T-20261130-pripiska-chuzhoe, совет 114 § 3, слово директора router 30.11): `try_pripiska.drugaya_kvartira` и
-`drugaya_kvartira_v_result` (вызов — `try_etazhi.dk_v_result` из `build_result` сразу после `nomera_v_result`, не зависит от номеров). Без сети, моделей и данных DEV (идёт в CI).
-ОДНО условие: доля строк таблицы взятой квартиры, чья площадь (±допуск) совпала с комнатой плана (после масштаба, по внутренним граням — как `vnutr_m2` сверки С5), меньше порога.
-Привязка точек к плану в условии не участвует (на spb-10463179 подгонка по чернилам вырождена: план 3,5 % листа — «мимо» и у своей, и у чужой квартиры).
-  • настоящие данные четырёх листов (`tests/floorplan/data/try_drugaya_kvartira/`):
-      live-bWQn3SF1 — боевое задание прода bb29bba7c (spb-10463179, человек выбрал кв. 1, Opus нарисовал кв. 2; НАСТОЯЩИЙ komnaty.json, план и подгонка) — «+», 2 из 7;
-      kazan-10643283 (нарисована 3А при K = 1В) — «+», 1 из 5;
-      spb-10463179 стенд rab-26 (К = 2, нарисована кв. 2 — своя) и kazan-12618633 (4 из 4 точек легли) — «−». Таблицы стенда — сборка из ответа 8b (`NM.sobrat`), не боевой komnaty.json;
-  • синтетика: своя / чужая / зеркальная; выкл (нет файла / блока / enabled не true) — итог листа побайтно как был; пороги — в json (в коде чисел нет)."""
+"""Проверка кодом «нарисована другая квартира» ПО ПОЛОЖЕНИЮ точек (T-20261130-dk-kontrol цикл 2, совет 116, директор router 30.11): `try_pripiska.drugaya_kvartira` /
+`drugaya_kvartira_v_result` (вызов — `try_etazhi.dk_v_result` из `build_result` сразу после `nomera_v_result`), точки всех квартир — `try_etazhi.tochki_kvartir` →
+`komnaty.json → kvartira.tochki`. Без сети, моделей и данных DEV (идёт в CI).
+`dolya(a)` = доля точек квартиры `a`, легших после подгонки по чернилам (`try_sverka.fit_T`) внутрь комнат плана. Срабатывает: у другой квартиры ≥ 0,6 И у взятой ≤ 0,2; у каждой
+считаемой ≥ `min_strok` точек; иначе молчит. Флаги: `enabled` — меняет итог, `ten` — только строка в журнал; оба выкл — всё побайтно как было. Площадного условия нет.
+  • синтетика (план-сетка 9 × 6,5 м на листе 1000 × 1000 px, своя подгонка): A|B, A|зеркало A, легли обе / ни одна / середина, < 3 точек, нет подгонки, пороги из json;
+  • −контроль: `komnaty.json` на настоящих ответах 8b = побайтно как кодом `c47250cfe`, кроме нового `kvartira.tochki` (только при N ≥ 2); П4 и таблица не тронуты;
+  • настоящие данные (`tests/floorplan/data/try_drugaya_kvartira/`): живое bWQn3SF1 и стенды — проходят через `dk_v_result` без падений, при выкл итог побайтно."""
 import ast
 import json
 import sys
@@ -25,18 +24,16 @@ DATA = Path(__file__).parent / 'data' / 'try_drugaya_kvartira'
 REPO_RULES = json.loads(Path(tpr.RULES_PATH).read_text(encoding='utf-8'))
 BLOCK = REPO_RULES['drugaya_kvartira']
 GRID = [(0, 0, 4, 3), (4, 0, 9, 3), (0, 3, 4, 6.5), (4, 3, 9, 6.5)]
+SHEET = (1000, 1000)
+FIT = {'found': 'fit', 'scale_px_per_unit_cm': 0.5, 'shift_px': [100, 100], 'inliers_share_le_3px': 1.0, 'flipy': False, 'rot_deg': 0.0, 'sheet_px': [1000, 1000]}
+# план на листе: x 100…550 px, y 100…425 px (50 px на метр) — точки внутри него «легли»
+IN = [[200, 200], [400, 200], [200, 350], [450, 350]]
+OUT = [[800, 800], [700, 900], [900, 700], [850, 600]]
+MIR = [[1200 - x, y] for x, y in IN]                                        # отражение точек A относительно шва x = 600 (зеркальная копия справа от плана)
 
 
 def _j(sid, name):
     return json.loads((DATA / f'{sid}.{name}.json').read_text(encoding='utf-8'))
-
-
-def real(sid):
-    """→ (komnaty.json задания, plan-clean.json). live — боевой komnaty.json целиком; стенд — таблица + kvartira из meta."""
-    if sid.startswith('live'):
-        return _j(sid, 'komnaty'), _j(sid, 'plan')
-    meta = _j(sid, 'meta')
-    return {**_j(sid, 'tab'), 'kvartira': {'apartments': meta['N'], 'vzyata': meta['K']}}, _j(sid, 'plan')
 
 
 def grid_plan():
@@ -48,17 +45,22 @@ def grid_plan():
     return {'version': 1, 'units': 'm', 'levels': [{'id': 'L0', 'walls': walls, 'openings': [], 'rooms': rs}]}
 
 
-def tab(areas, n=2):
-    return {'stroki': [{'nomer': i, 'nazvanie': 'Помещение %d' % i, 'ploshchad': {'znach': a}} for i, a in enumerate(areas)], 'kvartira': {'apartments': n, 'vzyata': 1}}
+def kom(t1, t2, vzyata=1):
+    """komnaty.json с двумя квартирами листа; `tochki` — точки обеих (только для ДК)."""
+    return {'stroki': [], 'kvartira': {'apartments': 2, 'vzyata': vzyata, 'tochki': {'1': t1, '2': t2}}}
 
 
 def res_of(verdict='ready', rules=None, text='Готово: проверка не нашла, к чему придраться'):
     return {'etazhi': {'reader': 'etazhi', 'verdict': verdict, 'verdictText': text, 'rules': list(rules or [])}, 'panels': []}
 
 
+def dk(k, fit=FIT, plan=None, R=BLOCK, sheet=SHEET):
+    return tpr.drugaya_kvartira(k, plan or grid_plan(), fit, sheet, R)
+
+
 @pytest.fixture
 def flag(tmp_path, monkeypatch):
-    """Файл правил во временной папке; по умолчанию как в репозитории, но ВКЛЮЧЁН блок drugaya_kvartira."""
+    """Файл правил во временной папке: как в репозитории, но `enabled` ВКЛ (`ten` выкл); `flag(doc)` перезаписывает."""
     p = tmp_path / 'try-pripiska.json'
 
     def put(doc):
@@ -70,227 +72,287 @@ def flag(tmp_path, monkeypatch):
     return put
 
 
-# ── настоящие данные ─────────────────────────────────────────────────────────────────────────────────────
-
-def test_repo_flag_is_off_and_thresholds_live_in_json():
-    assert BLOCK['enabled'] is False and BLOCK['_why']
-    assert BLOCK['dolya_sovpalo'] == 0.5 and BLOCK['dopusk_ploshchadi'] == 0.05                   # записано до мерки, на листах не подбиралось
-    assert set(BLOCK) == {'_why', 'enabled', 'dolya_sovpalo', 'dopusk_ploshchadi'}                    # одно условие: старых порогов (точки мимо, доля плана на листе) нет
+def blok(flag, **kw):
+    flag({**REPO_RULES, 'drugaya_kvartira': {**BLOCK, **kw}})
 
 
-@pytest.mark.parametrize('sid,sov,strok', [('live-bWQn3SF1', 2, 7), ('kazan-10643283', 1, 5)])
-def test_real_drawn_other_apartment_fires(sid, sov, strok):
-    kom, plan = real(sid)
-    d = tpr.drugaya_kvartira(kom, plan, BLOCK)
-    assert d and (d['sovpalo'], d['strok']) == (sov, strok) and d['dolya'] < BLOCK['dolya_sovpalo']
+# ── правило в json ───────────────────────────────────────────────────────────────────────────────────────
+
+def test_repo_flags_are_off_and_thresholds_live_in_json():
+    assert BLOCK['enabled'] is False and BLOCK['ten'] is False and BLOCK['_why']
+    assert (BLOCK['min_strok'], BLOCK['dolya_drugoj_ne_menshe'], BLOCK['dolya_vzyatoj_ne_bolshe']) == (3, 0.6, 0.2)       # записано до мерки, на листах не подбиралось
+    assert set(BLOCK) == {'_why', 'enabled', 'ten', 'min_strok', 'dolya_drugoj_ne_menshe', 'dolya_vzyatoj_ne_bolshe'}      # площадных ключей нет
+    assert not hasattr(tpr, 'ploshchadi_plana')                                                                             # площадного условия в коде нет
 
 
-def test_real_live_task_through_dk_v_result(tmp_path, flag):
-    """Боевое задание bWQn3SF1 целиком через `try_etazhi.dk_v_result` (настоящий komnaty.json, план): было «готово» → «на правку» с ДК."""
-    wd = tmp_path / 'wd'
-    wd.mkdir()
-    (wd / 'komnaty.json').write_text(json.dumps(_j('live-bWQn3SF1', 'komnaty'), ensure_ascii=False), encoding='utf-8')
-    ctx = SimpleNamespace(wd=wd, sheet=wd / 'sheet.png')
+def test_switch_registry_knows_both_keys():
+    reg = json.loads((ROOT / 'tools' / 'scout' / 'rules' / 'switch-settings.json').read_text(encoding='utf-8'))
+    flat = json.dumps(reg, ensure_ascii=False)
+    assert 'try-pripiska.json#drugaya_kvartira.enabled' in flat and 'try-pripiska.json#drugaya_kvartira.ten' in flat
+
+
+# ── склейки: A|B и A|зеркало A, взята 1 и взята 2 ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('b', [OUT, MIR], ids=['A|B', 'A|mirrorA'])
+def test_spliced_taken_own_is_silent_taken_other_fires(b):
+    own = dk(kom(IN, b, vzyata=1))                                       # взята A (она на плане) — молчит
+    assert own['srabotalo'] is False and own['dolya'] == {1: [4, 4], 2: [0, 4]} and own['molchit']
+    bad = dk(kom(IN, b, vzyata=2))                                       # взята B, план лёг на A — «нарисована другая»
+    assert bad['srabotalo'] is True and bad['drugaya'] == 1 and bad['dolya'] == {1: [4, 4], 2: [0, 4]} and bad['molchit'] is None
+
+
+def test_both_none_and_middle_are_silent():
+    assert dk(kom(IN, IN, vzyata=2))['molchit'] == 'легли обе' and not dk(kom(IN, IN, vzyata=2))['srabotalo']        # план накрыл всё / подгонка вырождена
+    assert dk(kom(IN, IN, vzyata=1))['srabotalo'] is False
+    none = dk(kom(OUT, OUT[::-1], vzyata=2))
+    assert none['srabotalo'] is False and none['molchit'] == 'не легла ни одна'
+    mid = dk(kom(IN[:2] + OUT[:3], OUT, vzyata=2))                      # у другой 2 из 5 = 0,4 — «середина»
+    assert mid['srabotalo'] is False and mid['molchit'] == 'середина — не уверены'
+    mid_vz = dk(kom(IN, IN[:2] + OUT[:2], vzyata=2))                    # у взятой 0,5 > 0,2 — не «явно нет»
+    assert mid_vz['srabotalo'] is False
+
+
+def test_less_than_min_strok_is_silent():
+    assert dk(kom(IN, OUT[:2], vzyata=2))['srabotalo'] is False                   # у взятой 2 точки — молчит
+    assert dk(kom(IN[:2], OUT, vzyata=2)) ['srabotalo'] is False                  # у другой 2 точки — не считается
+    r = dk(kom(IN[:2], OUT, vzyata=2))
+    assert r['molchit'] == 'нет другой квартиры с достаточным числом точек' and 1 not in r['dolya']
+    assert dk(kom(IN[:3], OUT[:3], vzyata=2))['srabotalo'] is True                # ровно 3 — считается
+
+
+def test_third_apartment_counted_and_best_chosen():
+    k = kom(OUT, OUT, vzyata=1)
+    k['kvartira']['tochki']['3'] = IN
+    d = dk(k)
+    assert d['srabotalo'] is True and d['drugaya'] == 3 and set(d['dolya']) == {1, 2, 3}
+
+
+def test_no_fit_flipped_rotated_weak_or_no_sheet_is_silent_with_reason():
+    k = kom(IN, OUT, vzyata=2)
+    for fit in (None, {**FIT, 'found': 'none'}, {**FIT, 'flipy': True}, {**FIT, 'rot_deg': 5.0}, {**FIT, 'inliers_share_le_3px': 0.3}, {**FIT, 'scale_px_per_unit_cm': 0}):
+        d = dk(k, fit=fit)
+        assert d['srabotalo'] is False and d['molchit'] == 'нет надёжной подгонки плана к чернилам листа', fit
+    assert dk(k, sheet=None)['molchit'] == 'размер листа неизвестен'
+    assert dk(k, plan={'units': 'm', 'levels': [{'rooms': []}]})['molchit'] == 'в плане нет комнат'
+    assert dk(k, plan={'units': 'парсек', 'levels': [{'rooms': []}]})['molchit'] == 'единицы плана неизвестны'
+
+
+def test_thresholds_come_from_json():
+    k = kom(IN[:3] + OUT[:2], OUT, vzyata=2)                                      # у другой 3 из 5 = 0,6 — РОВНО порог (нестрого «≥»)
+    assert dk(k)['srabotalo'] is True
+    assert dk(k, R={**BLOCK, 'dolya_drugoj_ne_menshe': 0.61})['srabotalo'] is False
+    k2 = kom(IN, IN[:1] + OUT[:4], vzyata=2)                                      # у взятой 1 из 5 = 0,2 — РОВНО порог («≤»)
+    assert dk(k2)['srabotalo'] is True
+    assert dk(k2, R={**BLOCK, 'dolya_vzyatoj_ne_bolshe': 0.19})['srabotalo'] is False
+    assert dk(kom(IN, OUT, vzyata=2), R={**BLOCK, 'min_strok': 5})['srabotalo'] is False
+
+
+def test_garbage_input_is_none_or_silent():
+    plan = grid_plan()
+    for k in (None, {}, {'kvartira': None}, {'kvartira': {'vzyata': 1}}, {'kvartira': {'vzyata': 1, 'tochki': 'x'}}, {'kvartira': {'vzyata': 9, 'tochki': {'1': IN}}}):
+        assert tpr.drugaya_kvartira(k, plan, FIT, SHEET, BLOCK) is None, k
+    g = tpr.drugaya_kvartira({'kvartira': {'vzyata': 1, 'tochki': {'1': [[1]], '2': 5}}}, plan, FIT, SHEET, BLOCK)       # мусорные точки — пусто, молчит
+    assert g['srabotalo'] is False and g['dolya'] == {}
+    assert tpr.drugaya_kvartira(kom(IN, OUT), plan, FIT, SHEET, {}) is None                  # порогов в json нет — молчит
+    assert tpr.drugaya_kvartira(kom(IN, OUT), plan, FIT, SHEET, {**BLOCK, 'min_strok': 0}) is None
+    assert tpr.drugaya_kvartira(kom(IN, OUT), plan, FIT, SHEET, {**BLOCK, 'dolya_vzyatoj_ne_bolshe': 2}) is None
+    assert tpr.drugaya_kvartira(kom(IN, OUT), None, FIT, SHEET, BLOCK)['molchit']
+    d = tpr.drugaya_kvartira(kom([[1, 'x'], [float('nan'), 2]] + IN[:3], OUT, vzyata=2), plan, FIT, SHEET, BLOCK)
+    assert d['dolya'][1] == [3, 3]                                                          # мусорные точки пропущены
+
+
+def test_stroka_zhurnala_format():
+    d = dk(kom(OUT, IN, vzyata=1))
+    assert tpr.stroka_zhurnala(d) == 'ДК: взята 1 — 0/4 легло, кв. 2 — 4/4 легло → сработала (нарисована кв. 2, взята 1)'
+    assert tpr.stroka_zhurnala(dk(kom(IN, OUT, vzyata=1))) == 'ДК: взята 1 — 4/4 легло, кв. 2 — 0/4 легло → молчит (взятая легла)'
+    assert tpr.stroka_zhurnala(None) is None
+
+
+# ── v_result: итог, выключатели, ten ─────────────────────────────────────────────────────────────────────
+
+def test_enabled_changes_verdict_ten_only_logs(flag):
+    k, plan = kom(OUT, IN, vzyata=1), grid_plan()
     r = res_of()
-    te.dk_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json')
-    e = r['etazhi']
-    assert e['verdict'] == 'fix' and e['verdictText'] == 'На правку: нарисована другая квартира' and e['rules'] == [{'code': 'ДК', 'text': 'нарисована другая квартира'}]
-    flag({**REPO_RULES, 'drugaya_kvartira': {**BLOCK, 'enabled': False}})                            # выкл — побайтно как было
-    r_off = res_of()
-    te.dk_v_result(ctx, r_off, DATA / 'live-bWQn3SF1.plan.json')
-    assert json.dumps(r_off, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
+    d = tpr.drugaya_kvartira_v_result(r, k, plan, FIT, SHEET)
+    assert d['srabotalo'] and r['etazhi']['verdict'] == 'fix' and r['etazhi']['verdictText'] == 'На правку: нарисована другая квартира'
+    assert r['etazhi']['rules'] == [{'code': 'ДК', 'text': 'нарисована другая квартира'}]
+    blok(flag, enabled=False, ten=True)                                                      # только тень: считает, итог не трогает
+    r2 = res_of()
+    d2 = tpr.drugaya_kvartira_v_result(r2, k, plan, FIT, SHEET)
+    assert d2['srabotalo'] and json.dumps(r2, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
+    assert tpr.ten_vklyuchena() is True and tpr.dk_vklyucheno() is True
 
 
-def test_real_spb_stand_own_apartment_is_silent_exactly_on_threshold():
-    """Стенд spb-10463179: нарисована своя квартира, 3 из 6 = РОВНО порог 0,5 — молчит только потому, что условие строгое («меньше»). −контроль: порог чуть выше → сработало бы."""
-    kom, plan = real('spb-10463179')
-    assert tpr.drugaya_kvartira(kom, plan, BLOCK) is None
-    assert tpr.drugaya_kvartira(kom, plan, {**BLOCK, 'dolya_sovpalo': 0.51}) is not None
-
-
-def test_real_kazan_12618633_own_apartment_is_silent():
-    kom, plan = real('kazan-12618633')
-    assert tpr.drugaya_kvartira(kom, plan, BLOCK) is None
-
-
-@pytest.mark.parametrize('sid', ['spb-10463179', 'kazan-12618633'])
-def test_dk_v_result_flag_on_minus_sheets_untouched(tmp_path, flag, sid):
-    wd = tmp_path / 'wd'
-    wd.mkdir()
-    kom, _plan = real(sid)
-    (wd / 'komnaty.json').write_text(json.dumps(kom, ensure_ascii=False), encoding='utf-8')
-    r = res_of()
-    te.dk_v_result(SimpleNamespace(wd=wd, sheet=wd / 'sheet.png'), r, DATA / f'{sid}.plan.json')
-    assert json.dumps(r, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
-
-
-# ── вызов ДК: из build_result, не из nomera_v_result (совет 115 § ❗) ─────────────────────────────────────────
-
-def _wd_live(tmp_path, bez_nomerov):
-    wd = tmp_path / 'wd'
-    wd.mkdir(parents=True)
-    kom = _j('live-bWQn3SF1', 'komnaty')
-    if bez_nomerov:
-        kom = {**kom, 'nomera': {}}                                                   # у листа нет номеров комнат (kom.nomera пуст)
-    (wd / 'komnaty.json').write_text(json.dumps(kom, ensure_ascii=False), encoding='utf-8')
-    return SimpleNamespace(wd=wd, sheet=wd / 'sheet.png')
-
-
-def test_two_apartments_sheet_without_numbers_still_fires(tmp_path, flag):
-    """Лист N = 2 без номеров комнат: раньше `nomera_v_result` выходила до ДК и ДК молчала; теперь `dk_v_result` — срабатывает."""
-    ctx = _wd_live(tmp_path, bez_nomerov=True)
-    assert not ((json.loads((ctx.wd / 'komnaty.json').read_text(encoding='utf-8')).get('nomera') or {}).get('nomera'))
-    r = res_of()
-    te.dk_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json')
-    e = r['etazhi']
-    assert e['verdict'] == 'fix' and e['rules'] == [{'code': 'ДК', 'text': 'нарисована другая квартира'}]
-    r2 = res_of()                                                                    # и с номерами — то же
-    te.dk_v_result(_wd_live(tmp_path / 'b', bez_nomerov=False), r2, DATA / 'live-bWQn3SF1.plan.json')
-    assert r2['etazhi']['verdict'] == 'fix'
-
-
-def test_nomera_v_result_does_not_call_dk_any_more(tmp_path, flag):
-    """Одно место вызова: `nomera_v_result` при включённом флаге итог не меняет; в её тексте нет `try_pripiska`."""
-    ctx = _wd_live(tmp_path, bez_nomerov=False)
-    r = res_of()
-    te.nomera_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json', DATA / 'live-bWQn3SF1.fit.json')
-    assert r['etazhi']['verdict'] == 'ready' and r['etazhi']['rules'] == []
-    tree = ast.parse(Path(te.__file__).read_text(encoding='utf-8'))
-    fn = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
-    assert 'try_pripiska' not in ast.get_source_segment(Path(te.__file__).read_text(encoding='utf-8'), fn['nomera_v_result'])
-    calls = [n.func.id for n in ast.walk(fn['build_result']) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
-    assert calls.count('dk_v_result') == 1 and calls.index('nomera_v_result') < calls.index('dk_v_result')          # сразу после номеров, один раз
-
-
-def test_dk_v_result_failure_does_not_drop_result(tmp_path, flag, monkeypatch, capsys):
-    """Сбой ДК (битый план / сбой проверки) — итог как был, строка в журнал; нет таблицы комнат — молчит."""
-    ctx = _wd_live(tmp_path, bez_nomerov=True)
+@pytest.mark.parametrize('doc', [None, 'no_block', 'both_false', 'string', 'garbage'])
+def test_both_off_result_byte_for_byte_and_nothing_computed(flag, doc, monkeypatch):
+    if doc is None:
+        flag.path.write_text('{ битый json', encoding='utf-8')
+    elif doc == 'no_block':
+        flag({k: v for k, v in REPO_RULES.items() if k != 'drugaya_kvartira'})
+    elif doc == 'both_false':
+        blok(flag, enabled=False, ten=False)
+    elif doc == 'string':
+        blok(flag, enabled='true', ten='true')
+    else:
+        flag({**REPO_RULES, 'drugaya_kvartira': 'вкл'})
+    monkeypatch.setattr(tpr, 'drugaya_kvartira', lambda *a, **k: (_ for _ in ()).throw(AssertionError('при выкл не считать')))
     r = res_of()
     before = json.dumps(r, ensure_ascii=False)
-    te.dk_v_result(ctx, r, tmp_path / 'net-takogo-plana.json')
-    assert json.dumps(r, ensure_ascii=False) == before
-    monkeypatch.setattr(tpr, 'drugaya_kvartira_v_result', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('сбой')))
-    te.dk_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json')
-    assert json.dumps(r, ensure_ascii=False) == before
-    te.dk_v_result(SimpleNamespace(wd=tmp_path / 'pusto', sheet=None), r, DATA / 'live-bWQn3SF1.plan.json')
+    assert tpr.drugaya_kvartira_v_result(r, kom(OUT, IN), grid_plan(), FIT, SHEET) is None
     assert json.dumps(r, ensure_ascii=False) == before
 
 
-# ── синтетика ─────────────────────────────────────────────────────────────────────────────────────────────
-
-def test_own_apartment_ready_untouched(flag):
-    plan = grid_plan()
-    own = tab(tpr.ploshchadi_plana(plan))
-    assert tpr.drugaya_kvartira(own, plan, BLOCK) is None
-    r = res_of()
-    before = json.dumps(r, ensure_ascii=False)
-    assert tpr.drugaya_kvartira_v_result(r, own, plan) is None and json.dumps(r, ensure_ascii=False) == before
-
-
-def test_other_apartment_fires_and_ready_becomes_fix(flag):
-    plan = grid_plan()
-    other = tab([41.0, 33.3, 27.9, 22.2])                                        # ни одна площадь не среди комнат плана
-    r = res_of()
-    d = tpr.drugaya_kvartira_v_result(r, other, plan)
-    assert d and d['sovpalo'] == 0 and d['strok'] == 4
-    e = r['etazhi']
-    assert e['verdict'] == 'fix' and e['verdictText'] == 'На правку: нарисована другая квартира' and e['rules'] == [{'code': 'ДК', 'text': 'нарисована другая квартира'}]
-
-
-def test_mirror_apartment_areas_close_is_silent(flag):
-    """Зеркальная квартира: площади те же с разницей в пределах ±5 % — большинство совпало, молчим (безопасная сторона)."""
-    plan = grid_plan()
-    mirror = tab([a * f for a, f in zip(tpr.ploshchadi_plana(plan), (1.03, 0.97, 1.04, 0.96))])
-    assert tpr.drugaya_kvartira(mirror, plan, BLOCK) is None
-
-
-def test_half_matched_is_not_a_miss_and_tolerance_is_from_json():
-    plan = grid_plan()
-    pa = tpr.ploshchadi_plana(plan)
-    half = tab([pa[0], pa[1], 41.0, 33.3])                                       # 2 из 4 = ровно порог — молчит
-    assert tpr.drugaya_kvartira(half, plan, BLOCK) is None
-    assert tpr.drugaya_kvartira(half, plan, {**BLOCK, 'dolya_sovpalo': 0.6}) is not None
-    near = tab([pa[0] * 1.08, pa[1] * 1.08, pa[2] * 1.08, pa[3] * 1.08])           # все на 8 % мимо: при допуске 5 % — чужая, при 10 % — своя
-    assert tpr.drugaya_kvartira(near, plan, BLOCK) is not None
-    assert tpr.drugaya_kvartira(near, plan, {**BLOCK, 'dopusk_ploshchadi': 0.1}) is None
-
-
-def test_plan_areas_are_after_scale_units():
-    """Единицы плана (см → м) учитываются так же, как в сверке С5: тот же план в сантиметрах даёт те же площади."""
-    plan = grid_plan()
-    cm = json.loads(json.dumps(plan))
-    cm['units'] = 'cm'
-    for lv in cm['levels']:
-        for r in lv['rooms']:
-            r['polygon'] = [[x * 100, y * 100] for x, y in r['polygon']]
-        for w in lv['walls']:
-            w['from'], w['to'] = [v * 100 for v in w['from']], [v * 100 for v in w['to']]
-    assert [round(a, 3) for a in tpr.ploshchadi_plana(cm)] == [round(a, 3) for a in tpr.ploshchadi_plana(plan)]
-    plan['units'] = 'парсек'
-    assert tpr.ploshchadi_plana(plan) == []
-
-
-def test_silent_when_one_apartment_no_kvartira_no_numbers_no_plan_or_bad_thresholds():
-    plan = grid_plan()
-    other = tab([41.0, 33.3, 27.9, 22.2])
-    assert tpr.drugaya_kvartira(tab([41.0, 33.3], n=1), plan, BLOCK) is None
-    no_kv = {k: v for k, v in other.items() if k != 'kvartira'}
-    assert tpr.drugaya_kvartira(no_kv, plan, BLOCK) is None
-    assert tpr.drugaya_kvartira(tab([None, 'x', 0, -3]), plan, BLOCK) is None             # нет напечатанных площадей
-    assert tpr.drugaya_kvartira(other, {'units': 'm', 'levels': [{'rooms': []}]}, BLOCK) is None
-    assert tpr.drugaya_kvartira(other, None, BLOCK) is None and tpr.drugaya_kvartira(None, plan, BLOCK) is None
-    assert tpr.drugaya_kvartira(other, plan, {'enabled': True}) is None                    # порогов в json нет — молчит, в коде чисел нет
-    assert tpr.drugaya_kvartira(other, plan, {**BLOCK, 'dolya_sovpalo': 'half'}) is None
-    assert tpr.drugaya_kvartira(other, plan, {**BLOCK, 'dopusk_ploshchadi': 7}) is None
-
-
-def test_fix_already_adds_reason_refused_untouched_dk_not_doubled(flag):
-    plan, other = grid_plan(), tab([41.0, 33.3, 27.9, 22.2])
+def test_fix_adds_reason_refused_untouched_dk_not_doubled(flag):
+    k, plan = kom(OUT, IN, vzyata=1), grid_plan()
     r = res_of('fix', [{'code': 'П7', 'text': 'площадь комнаты не сходится с цифрой на листе'}], 'На правку: площадь комнаты не сходится с цифрой на листе')
-    tpr.drugaya_kvartira_v_result(r, other, plan)
-    tpr.drugaya_kvartira_v_result(r, other, plan)                                 # повтор не дублирует
+    tpr.drugaya_kvartira_v_result(r, k, plan, FIT, SHEET)
+    tpr.drugaya_kvartira_v_result(r, k, plan, FIT, SHEET)                                    # повтор не дублирует
     e = r['etazhi']
     assert [x['code'] for x in e['rules']] == ['П7', 'ДК'] and e['verdict'] == 'fix'
     assert e['verdictText'] == 'На правку: площадь комнаты не сходится с цифрой на листе; нарисована другая квартира'
     rr = res_of('refused', text='Прочитать не удалось')
     before = json.dumps(rr, ensure_ascii=False)
-    assert tpr.drugaya_kvartira_v_result(rr, other, plan) is None and json.dumps(rr, ensure_ascii=False) == before
+    tpr.drugaya_kvartira_v_result(rr, k, plan, FIT, SHEET)
+    assert json.dumps(rr, ensure_ascii=False) == before
     rp = res_of('partial', text='Готово, но проверено не всё')
-    tpr.drugaya_kvartira_v_result(rp, other, plan)
+    tpr.drugaya_kvartira_v_result(rp, k, plan, FIT, SHEET)
     assert rp['etazhi']['verdict'] == 'fix'
 
 
-# ── выключатель ───────────────────────────────────────────────────────────────────────────────────────────
+def test_v_result_never_raises_on_garbage(flag):
+    for args in ((None, None, None, None), ({}, {}, {}, 5), ('x', 1, 'f', 'z'), ({'kvartira': {'tochki': 5}}, {'levels': 7}, FIT, SHEET)):
+        assert tpr.drugaya_kvartira_v_result(res_of(), *args) is None
+    assert tpr.drugaya_kvartira_v_result(None, {}, {}, None, None) is None
 
-@pytest.mark.parametrize('doc', [None, 'no_block', 'enabled_false', 'enabled_string', 'block_garbage'])
-def test_flag_off_result_byte_for_byte(flag, doc):
-    plan, other = grid_plan(), tab([41.0, 33.3, 27.9, 22.2])
-    if doc is None:
-        flag.path.write_text('{ битый json', encoding='utf-8')
-    elif doc == 'no_block':
-        flag({k: v for k, v in REPO_RULES.items() if k != 'drugaya_kvartira'})
-    elif doc == 'enabled_false':
-        flag({**REPO_RULES, 'drugaya_kvartira': {**BLOCK, 'enabled': False}})
-    elif doc == 'enabled_string':
-        flag({**REPO_RULES, 'drugaya_kvartira': {**BLOCK, 'enabled': 'true'}})
-    else:
-        flag({**REPO_RULES, 'drugaya_kvartira': 'вкл'})
+
+# ── вызов: dk_v_result из build_result, файлы на диске ───────────────────────────────────────────────────
+
+def _wd(tmp_path, k):
+    wd = tmp_path / 'wd'
+    wd.mkdir(parents=True, exist_ok=True)
+    (wd / 'komnaty.json').write_text(json.dumps(k, ensure_ascii=False), encoding='utf-8')
+    (wd / 'plan.json').write_text(json.dumps(grid_plan()), encoding='utf-8')
+    (wd / 'fit.json').write_text(json.dumps(FIT), encoding='utf-8')
+    return SimpleNamespace(wd=wd, sheet=wd / 'sheet.png'), wd / 'plan.json', wd / 'fit.json'
+
+
+def test_dk_v_result_modes_through_files(tmp_path, flag, monkeypatch):
+    ctx, plan, fit = _wd(tmp_path, kom(OUT, IN, vzyata=1))
+    logs = []
+    monkeypatch.setattr(te, 'log', lambda m: logs.append(m))
+    r = res_of()
+    te.dk_v_result(ctx, r, plan, fit)                                                        # enabled: итог «на правку», журнал молчит
+    assert r['etazhi']['verdict'] == 'fix' and logs == []
+    blok(flag, enabled=False, ten=True)                                                       # ten: итог тот же, одна строка в журнал
+    r2 = res_of()
+    te.dk_v_result(ctx, r2, plan, fit)
+    assert json.dumps(r2, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
+    assert logs == ['ДК: взята 1 — 0/4 легло, кв. 2 — 4/4 легло → сработала (нарисована кв. 2, взята 1)']
+    blok(flag, enabled=False, ten=False)                                                      # оба выкл: ни итога, ни журнала, файлы не читаются
+    logs.clear()
+    r3 = res_of()
+    te.dk_v_result(SimpleNamespace(wd=tmp_path / 'net', sheet=None), r3, tmp_path / 'net.json', tmp_path / 'net2.json')
+    te.dk_v_result(ctx, r3, plan, fit)
+    assert json.dumps(r3, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False) and logs == []
+    blok(flag, enabled=True, ten=True)                                                        # оба: итог меняется и строка есть
+    r4 = res_of()
+    te.dk_v_result(ctx, r4, plan, fit)
+    assert r4['etazhi']['verdict'] == 'fix' and len(logs) == 1
+
+
+def test_dk_v_result_no_fit_file_is_silent_reason_in_log(tmp_path, flag, monkeypatch):
+    ctx, plan, _fit = _wd(tmp_path, kom(OUT, IN, vzyata=1))
+    blok(flag, enabled=True, ten=True)
+    logs = []
+    monkeypatch.setattr(te, 'log', lambda m: logs.append(m))
+    r = res_of()
+    te.dk_v_result(ctx, r, plan, None)
+    assert json.dumps(r, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
+    assert len(logs) == 1 and 'молчит (нет надёжной подгонки плана к чернилам листа)' in logs[0]
+
+
+def test_dk_v_result_failure_does_not_drop_result(tmp_path, flag, monkeypatch):
+    ctx, plan, fit = _wd(tmp_path, kom(OUT, IN, vzyata=1))
     r = res_of()
     before = json.dumps(r, ensure_ascii=False)
-    assert tpr.drugaya_kvartira_v_result(r, other, plan) is None
+    te.dk_v_result(ctx, r, tmp_path / 'net-takogo-plana.json', fit)
+    assert json.dumps(r, ensure_ascii=False) == before
+    monkeypatch.setattr(tpr, 'drugaya_kvartira_v_result', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('сбой')))
+    te.dk_v_result(ctx, r, plan, fit)
+    assert json.dumps(r, ensure_ascii=False) == before
+    te.dk_v_result(SimpleNamespace(wd=tmp_path / 'pusto', sheet=None), r, plan, fit)         # нет komnaty.json — молчит
     assert json.dumps(r, ensure_ascii=False) == before
 
 
-def test_v_result_never_raises_on_garbage(flag):
-    for args in ((None, None), ({}, {}), ('x', 1), ({'kvartira': {'apartments': 2}, 'stroki': 5}, {'levels': 7})):
-        assert tpr.drugaya_kvartira_v_result(res_of(), *args) is None
-    assert tpr.drugaya_kvartira_v_result(None, {}, {}) is None
+def test_build_result_calls_dk_once_after_numbers_with_fit():
+    src = Path(te.__file__).read_text(encoding='utf-8')
+    tree = ast.parse(src)
+    fn = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    assert 'try_pripiska' not in ast.get_source_segment(src, fn['nomera_v_result'])
+    calls = [n for n in ast.walk(fn['build_result']) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+    names = [c.func.id for c in calls]
+    assert names.count('dk_v_result') == 1 and names.index('nomera_v_result') < names.index('dk_v_result')
+    dkc = [c for c in calls if c.func.id == 'dk_v_result'][0]
+    assert len(dkc.args) == 4                                                                # (ctx, res, план до правок, fit)
+
+
+# ── точки всех квартир в komnaty.json и −контроль ────────────────────────────────────────────────────────
+
+def _komnaty(sid, tmp_path):
+    src = json.loads((DATA / f'8b-{sid}.json').read_text(encoding='utf-8'))
+    wd = tmp_path / sid
+    wd.mkdir()
+    (wd / 'sheet.png').write_bytes(b'x')
+    ctx = SimpleNamespace(wd=wd, sheet=wd / 'sheet.png', listing_text='', vdir=wd / 'nosnap', runs_base=None, t={}, run=wd / 'run', sid='try-1')
+    te.komnaty_step(ctx, {'rooms': [], 'dims': [], 'totals': []}, lambda c, s=src: s, lambda c, l: None, ocr='kesh', ocr_lines=lambda c, run=True: None)
+    return src, json.loads((wd / 'komnaty.json').read_text(encoding='utf-8'))
+
+
+@pytest.mark.parametrize('sid', ['spb-10463179', 'kazan-10643283', 'kazan-12618633', 'kazan-14425754'])
+def test_komnaty_json_byte_for_byte_as_c47250cfe_except_tochki(tmp_path, sid):
+    """−контроль: золото — komnaty.json, который кодом `c47250cfe` получился из того же ответа 8b. N ≥ 2: отличается ТОЛЬКО `kvartira.tochki`; N = 1: файл побайтно."""
+    src, got = _komnaty(sid, tmp_path)
+    gold = json.loads((DATA / f'zoloto-komnaty-{sid}.json').read_text(encoding='utf-8'))
+    if src.get('apartments', 1) >= 2:
+        t = got['kvartira'].pop('tochki')
+        assert t and set(t) <= {'1', '2', '3'} and all(len(p) == 2 for pts in t.values() for p in pts)
+    else:
+        assert 'kvartira' not in got
+    assert json.dumps(got, ensure_ascii=False, sort_keys=True) == json.dumps(gold, ensure_ascii=False, sort_keys=True)
+
+
+def test_tochki_kvartir_all_apartments_and_input_untouched():
+    src = json.loads((DATA / '8b-spb-10463179.json').read_text(encoding='utf-8'))
+    before = json.dumps(src, ensure_ascii=False, sort_keys=True)
+    t = te.tochki_kvartir(src)
+    assert set(t) == {'1', '2'} and sum(len(v) for v in t.values()) == sum(1 for r in src['rooms'] if r.get('pt'))
+    assert json.dumps(src, ensure_ascii=False, sort_keys=True) == before
+    assert te.tochki_kvartir(None) == {} and te.tochki_kvartir({'rooms': [{'pt': 'x'}, {'name': 'a'}]}) == {}
+
+
+# ── настоящие данные: живое bWQn3SF1 ─────────────────────────────────────────────────────────────────────
+
+def test_real_live_task_through_dk_v_result_off_is_byte_for_byte(tmp_path, flag):
+    """Боевое задание bWQn3SF1 (прод bb29bba7c): его komnaty.json — до цикла 2, `tochki` нет → ДК молчит при любых флагах; выкл — побайтно."""
+    wd = tmp_path / 'wd'
+    wd.mkdir()
+    k = _j('live-bWQn3SF1', 'komnaty')
+    assert 'tochki' not in k['kvartira']
+    (wd / 'komnaty.json').write_text(json.dumps(k, ensure_ascii=False), encoding='utf-8')
+    ctx = SimpleNamespace(wd=wd, sheet=wd / 'sheet.png')
+    blok(flag, enabled=True, ten=True)
+    r = res_of()
+    te.dk_v_result(ctx, r, DATA / 'live-bWQn3SF1.plan.json', DATA / 'live-bWQn3SF1.fit.json')
+    assert json.dumps(r, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
 
 
 def test_new_code_has_no_numeric_thresholds():
     tree = ast.parse(Path(tpr.__file__).read_text(encoding='utf-8'))
-    allowed = {0, 1, 2, 3}                             # границы доли 0…1, «≥ 2 квартир», знаков округления; порогов (0,5 / 0,05) в коде нет — они в try-pripiska.json
+    allowed = {0, 1, 2}                                # границы доли 0…1, «≥ 2», индексы пары (x, y), размер листа; порогов (0,6 / 0,2 / 3) в коде нет — они в try-pripiska.json
+    allowed_big = {1000.0}                             # сетка 0…1000 листа Gemini — единица измерения, не порог
     for fn in tree.body:
-        if isinstance(fn, ast.FunctionDef) and fn.name in ('_pravila_dk', '_dolya', 'ploshchadi_plana', 'drugaya_kvartira', 'drugaya_kvartira_v_result'):
-            bad = [n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool) and n.value not in allowed]
+        if isinstance(fn, ast.FunctionDef) and fn.name in ('_pravila_dk', 'dk_vklyucheno', 'ten_vklyuchena', '_dolya', 'tochki_po_kvartiram', 'drugaya_kvartira', 'stroka_zhurnala',
+                                                           'drugaya_kvartira_v_result'):
+            bad = [n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool)
+                   and n.value not in allowed and n.value not in allowed_big]
             assert not bad, (fn.name, bad)

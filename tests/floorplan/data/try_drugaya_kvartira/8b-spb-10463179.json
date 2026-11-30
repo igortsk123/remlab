@@ -1,0 +1,384 @@
+{
+ "plan": "yes",
+ "kind": "photo_of_floor_plan",
+ "what": "план этажа с несколькими квартирами",
+ "rooms": [
+  {
+   "name": "6",
+   "area_text": "11.0",
+   "area_m2": 11.0,
+   "area_reduced_text": null,
+   "pt": [
+    267,
+    269
+   ],
+   "type": "bedroom",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 1
+  },
+  {
+   "name": "5",
+   "area_text": "19.1",
+   "area_m2": 19.1,
+   "area_reduced_text": null,
+   "pt": [
+    492,
+    296
+   ],
+   "type": "living",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 1
+  },
+  {
+   "name": "4",
+   "area_text": "5.1",
+   "area_m2": 5.1,
+   "area_reduced_text": null,
+   "pt": [
+    715,
+    218
+   ],
+   "type": "kitchen",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 1
+  },
+  {
+   "name": "1",
+   "area_text": "4.4",
+   "area_m2": 4.4,
+   "area_reduced_text": null,
+   "pt": [
+    676,
+    381
+   ],
+   "type": "hall",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 1
+  },
+  {
+   "name": "3",
+   "area_text": null,
+   "area_m2": null,
+   "area_reduced_text": null,
+   "pt": [
+    714,
+    323
+   ],
+   "type": "bathroom",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 1
+  },
+  {
+   "name": "2",
+   "area_text": null,
+   "area_m2": null,
+   "area_reduced_text": null,
+   "pt": [
+    757,
+    359
+   ],
+   "type": "wc",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 1
+  },
+  {
+   "name": "9",
+   "area_text": "11.2",
+   "area_m2": 11.2,
+   "area_reduced_text": null,
+   "pt": [
+    257,
+    563
+   ],
+   "type": "bedroom",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 2
+  },
+  {
+   "name": "4",
+   "area_text": "17.7",
+   "area_m2": 17.7,
+   "area_reduced_text": null,
+   "pt": [
+    494,
+    562
+   ],
+   "type": "living",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 2
+  },
+  {
+   "name": "1",
+   "area_text": "4.9",
+   "area_m2": 4.9,
+   "area_reduced_text": null,
+   "pt": [
+    662,
+    481
+   ],
+   "type": "hall",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 2
+  },
+  {
+   "name": "3",
+   "area_text": "5.2",
+   "area_m2": 5.2,
+   "area_reduced_text": null,
+   "pt": [
+    740,
+    635
+   ],
+   "type": "kitchen",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 2
+  },
+  {
+   "name": "2",
+   "area_text": null,
+   "area_m2": null,
+   "area_reduced_text": null,
+   "pt": [
+    747,
+    532
+   ],
+   "type": "bathroom",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 2
+  },
+  {
+   "name": "5",
+   "area_text": "0.4",
+   "area_m2": 0.4,
+   "area_reduced_text": null,
+   "pt": [
+    673,
+    567
+   ],
+   "type": "storage",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 2
+  },
+  {
+   "name": "8",
+   "area_text": "0.9",
+   "area_m2": 0.9,
+   "area_reduced_text": null,
+   "pt": [
+    215,
+    469
+   ],
+   "type": "storage",
+   "unsure": false,
+   "unlabeled": false,
+   "apt": 2
+  }
+ ],
+ "dims": [
+  {
+   "text": "2.55",
+   "value_m": 2.55,
+   "pt": [
+    272,
+    192
+   ],
+   "dir": "h",
+   "room": 0
+  },
+  {
+   "text": "4.30",
+   "value_m": 4.3,
+   "pt": [
+    136,
+    270
+   ],
+   "dir": "v",
+   "room": 0
+  },
+  {
+   "text": "4.30",
+   "value_m": 4.3,
+   "pt": [
+    203,
+    270
+   ],
+   "dir": "v",
+   "room": 0
+  },
+  {
+   "text": "3.12",
+   "value_m": 3.12,
+   "pt": [
+    497,
+    190
+   ],
+   "dir": "h",
+   "room": 1
+  },
+  {
+   "text": "5.55",
+   "value_m": 5.55,
+   "pt": [
+    584,
+    294
+   ],
+   "dir": "v",
+   "room": 1
+  },
+  {
+   "text": "2.43",
+   "value_m": 2.43,
+   "pt": [
+    720,
+    180
+   ],
+   "dir": "h",
+   "room": 2
+  },
+  {
+   "text": "1.51",
+   "value_m": 1.51,
+   "pt": [
+    356,
+    388
+   ],
+   "dir": "h",
+   "room": 0
+  },
+  {
+   "text": "1.13",
+   "value_m": 1.13,
+   "pt": [
+    303,
+    465
+   ],
+   "dir": "h",
+   "room": 12
+  },
+  {
+   "text": "1.10",
+   "value_m": 1.1,
+   "pt": [
+    278,
+    489
+   ],
+   "dir": "v",
+   "room": 12
+  },
+  {
+   "text": "4.60",
+   "value_m": 4.6,
+   "pt": [
+    204,
+    584
+   ],
+   "dir": "v",
+   "room": 6
+  },
+  {
+   "text": "2.21",
+   "value_m": 2.21,
+   "pt": [
+    260,
+    670
+   ],
+   "dir": "h",
+   "room": 6
+  },
+  {
+   "text": "5.56",
+   "value_m": 5.56,
+   "pt": [
+    386,
+    563
+   ],
+   "dir": "v",
+   "room": 7
+  },
+  {
+   "text": "2.74",
+   "value_m": 2.74,
+   "pt": [
+    465,
+    452
+   ],
+   "dir": "h",
+   "room": 7
+  },
+  {
+   "text": "3.43",
+   "value_m": 3.43,
+   "pt": [
+    501,
+    670
+   ],
+   "dir": "h",
+   "room": 7
+  },
+  {
+   "text": "1.53",
+   "value_m": 1.53,
+   "pt": [
+    549,
+    473
+   ],
+   "dir": "v",
+   "room": 7
+  },
+  {
+   "text": "3.14",
+   "value_m": 3.14,
+   "pt": [
+    706,
+    446
+   ],
+   "dir": "h",
+   "room": 8
+  },
+  {
+   "text": "2.40",
+   "value_m": 2.4,
+   "pt": [
+    816,
+    634
+   ],
+   "dir": "v",
+   "room": 9
+  },
+  {
+   "text": "2.17",
+   "value_m": 2.17,
+   "pt": [
+    742,
+    673
+   ],
+   "dir": "h",
+   "room": 9
+  },
+  {
+   "text": "2.46",
+   "value_m": 2.46,
+   "pt": [
+    957,
+    672
+   ],
+   "dir": "h",
+   "room": null
+  }
+ ],
+ "totals": [],
+ "ceiling_height_text": null,
+ "apartments": 2
+}

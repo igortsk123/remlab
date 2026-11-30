@@ -661,6 +661,20 @@ def odna_kvartira(src: dict | None, listing_text: str = '', person_text: str = '
                  **({'vybor_nuzhen': True} if nuzhen else {})}
 
 
+def tochki_kvartir(src: dict | None) -> dict:
+    """Точки `pt` (сетка листа 0–1000) комнат ответа 8b со ВСЕМИ квартирами листа: {'<apt>': [[x, y], …]} — только для проверки ДК по положению (`try_pripiska.drugaya_kvartira`,
+    совет 116), в таблицу, П4 и задание Opus не идут. Комнаты без `pt` пропускаются; квартира берётся из `reader_labels6_try.kvartiry` (как в `odna_kvartira`). Вход не меняется."""
+    import reader_labels6_try as L6
+    if not isinstance(src, dict):
+        return {}
+    out: dict = {}
+    for r0, r in zip(src.get('rooms') or [], L6.kvartiry(src).get('rooms') or []):
+        pt = r0.get('pt') if isinstance(r0, dict) else None
+        if isinstance(pt, (list, tuple)) and len(pt) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in pt) and isinstance(r, dict):
+            out.setdefault(str(r['apt']), []).append([float(pt[0]), float(pt[1])])
+    return out
+
+
 def obshchaya_kvartiry(tab: dict | None, kv: dict | None, R: dict | None = None) -> dict | None:
     """Лист с несколькими квартирами (`kv` от `odna_kvartira`): общая и жилая таблицы — ВЗЯТОЙ квартиры (директор router 30.11, правило
     `kvartira-vybor.json` obshchaya_kvartiry). Общая объявления / итога листа отличается от суммы комнат квартиры (без балконов) больше
@@ -1042,6 +1056,8 @@ def komnaty_step(ctx, l5: dict, labels6=None, razbor=None, ocr: str = 'zhdat', o
             src, kv = odna_kvartira(src, getattr(ctx, 'sajt_text', '') or '', slova_cheloveka(ctx), vzyat=vybor_cheloveka(ctx.wd))
         except Exception as e:  # noqa: BLE001 — сбой выбора не роняет таблицу (останутся все комнаты, как до 8b)
             log(f'komnaty: выбор квартиры — {type(e).__name__}: {e}')
+        if kv:                                                   # точки ВСЕХ квартир листа — для ДК по положению (совет 116); `odna_kvartira` и таблица не меняются
+            kv = {**kv, 'tochki': tochki_kvartir(src_vse)}
         if kv:
             log(f'на листе {kv["apartments"]} квартир, взята {kv["vzyata"]}: {kv["prichina"]}')
         on = bool(KT.rules().get('proverka_ocr'))
@@ -1591,19 +1607,25 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
         log(f'имена комнат по номерам: сбой {type(e).__name__}: {e} — имена как были')
 
 
-def dk_v_result(ctx, res: dict, plan_path) -> None:
-    """«Нарисована другая квартира» (ДК, T-20261130-dk-kontrol, совет 115 § ❗): проверка кодом по таблице комнат и плану Opus ДО правок человека — за выключателем
-    `try-pripiska.json → drugaya_kvartira` (выкл). Зовётся из `build_result` сразу после `nomera_v_result`, СВОИМ `try`: условие от номеров комнат не зависит
-    (раньше стояло внутри `nomera_v_result` и молчало у листа без номеров или при сбое сверки). Меняет только итог `res['etazhi']`, имена не трогает.
-    Нет таблицы комнат или плана — молчит; сбой — строка в журнал, итог не падает."""
-    kp = Path(ctx.wd) / 'komnaty.json'
-    if not kp.exists():
-        return
+def dk_v_result(ctx, res: dict, plan_path, fit_path=None) -> None:
+    """«Нарисована другая квартира» (ДК, T-20261130-dk-kontrol, совет 116): проверка кодом по ПОЛОЖЕНИЮ точек квартир листа (`komnaty.json → kvartira.tochki`) на плане Opus ДО правок
+    человека после подгонки к чернилам (`try_pripiska.drugaya_kvartira`) — за выключателями `try-pripiska.json → drugaya_kvartira` (`enabled` меняет итог, `ten` — только строка
+    в журнал; оба выкл — ничего не читаем). Зовётся из `build_result` сразу после `nomera_v_result`, СВОИМ `try`: условие от номеров комнат не зависит. Нет таблицы комнат или
+    плана — молчит; сбой — строка в журнал, итог не падает."""
     try:
+        import try_pripiska
+        R = try_pripiska._pravila_dk()
+        if not try_pripiska.dk_vklyucheno(R):               # оба выкл — файлы не открываем, итог и журнал побайтно как были
+            return
+        kp = Path(ctx.wd) / 'komnaty.json'
+        if not kp.exists():
+            return
         kom = json.loads(kp.read_text(encoding='utf-8'))
         plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
-        import try_pripiska                                 # выкл — `res` побайтно как был
-        try_pripiska.drugaya_kvartira_v_result(res, kom, plan)
+        fit = json.loads(Path(fit_path).read_text(encoding='utf-8')) if fit_path else None
+        d = try_pripiska.drugaya_kvartira_v_result(res, kom, plan, fit, _sheet_px(ctx, fit))
+        if d and try_pripiska.ten_vklyuchena(R):
+            log(try_pripiska.stroka_zhurnala(d))
     except Exception as e:  # noqa: BLE001 — проверка служебная: сбой не роняет итог
         log(f'нарисована другая квартира: сбой {type(e).__name__}: {e} — ярлык как был')
 
@@ -1679,7 +1701,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     # имена комнат итога — из номеров (одно имя с Э2 и листом с кружками): ДО спален — правило спален смотрит на вид имени, не на номер
     plan_do_pravok = ruki['do'] if ruki and ruki['do'] else col['plan']
     nomera_v_result(ctx, res, plan_do_pravok, col['fit'])
-    dk_v_result(ctx, res, plan_do_pravok)                     # ДК — своим вызовом, не зависит от номеров комнат (совет 115 § ❗)
+    dk_v_result(ctx, res, plan_do_pravok, col['fit'])          # ДК — своим вызовом, не зависит от номеров комнат (совет 115 § ❗)
     # спальни для мебели — СРАЗУ в первом результате, тем же правилом, что при «Подтвердить» (`etazhi_edit.spalni`, rules/etazhi-spalni.json):
     # иначе до подтверждения «Комната N» (kind other) в туре — «Эту комнату не обставляем», хотя таблица и правило зовут её спальней
     # (дефект на живом 29.11, лист без надписей: 11,4 и 13,3 м²); теперь спальня до подтверждения — как гостиная: «ждёт проверки размера»
