@@ -665,3 +665,59 @@ def test_a9e_bez_ploshchadi_v_zadanii_i_klyuche_kesha(tmp_path, env):
     assert rec2['kesh'] is True and len(a.calls) == 1
     rec3, _, _ = go(PLOKHOJ, tmp_path / 'c', env, a, obyavlenie='комнат 2; общая 62,6 м²')                # A9d с площадью — свой ключ, площадь в конце, как раньше
     assert rec3['kesh'] is False and a.calls[1][0].rstrip('\n').endswith('Общая площадь квартиры: 62,6 м²')
+
+
+# ── A9e не применяется на листе с несколькими квартирами (решение директора 30.11, мерка T-20261130-a9e) ──────
+
+@pytest.fixture
+def dva_plana(tmp_path):
+    """Лист «два плана рядом»: тот же плохой лист дважды через белую полосу — плохой, с признаком multi_plan (n_big 2, второй 47 % чернил)."""
+    import cv2
+    import numpy as np
+    im = cv2.imread(str(PLOKHOJ))
+    out = tmp_path / 'dva.png'
+    cv2.imwrite(str(out), np.hstack([im, 255 * np.ones((im.shape[0], 40, 3), np.uint8), im]))
+    return out
+
+
+def test_reshenie_mnogo_planov(dva_plana):
+    r = U.reshenie(dva_plana)
+    assert r['nuzhno'] is True and r['mnogo_planov'] is True
+    assert U.reshenie(PLOKHOJ)['mnogo_planov'] is False and U.reshenie(KHOROSHIJ)['mnogo_planov'] is False
+
+
+def test_a9e_zapreshchen_na_liste_s_neskolkimi_kvartirami(dva_plana, tmp_path, env):
+    """+ : A9e, плохой лист с квартир ≥ 2 → агент не зовётся, схемы нет, на сервер ничего, причина `mnogo_planov`; чтение не ждёт и берёт исходник."""
+    a = Agent()
+    rec, wd, posts = go(dva_plana, tmp_path, env, a, versiya='A9e')
+    assert rec['state'] is None and rec['why'] == 'mnogo_planov' and a.calls == [] and posts == []
+    assert not (U.papka(wd) / 'shema.png').exists() and (U.papka(wd) / 'uluchsh.json').is_file()
+    r = U.dlya_chteniya(wd, 0.0, now=1.0)                                       # только что загружено — а ждать нечего
+    assert r == {'shema': None, 'stroka': None, 'zhdat': False, 'why': 'mnogo_planov'}
+    steps = [json.loads(x) for x in U.trace_file(wd, 'JOBtest_uluchsh_000001').read_text(encoding='utf-8').splitlines()]
+    assert [x['stepName'] for x in steps] == ['try_uluchsh_reshenie']
+
+
+def test_a9e_zapret_ne_trogaet_drugoe(dva_plana, tmp_path, env, monkeypatch):
+    """− : один план — A9e работает; A9d на листе с двумя квартирами — работает как раньше; выключатель false — A9e работает; ключа нет — запрет есть."""
+    a = Agent()
+    rec, _, _ = go(PLOKHOJ, tmp_path / 'a', env, a, versiya='A9e')
+    assert rec['state'] == 'ok' and len(a.calls) == 1                           # один план
+    rec, _, _ = go(dva_plana, tmp_path / 'b', env, a, versiya='A9d')
+    assert rec['state'] in ('ok', 'fail') and len(a.calls) == 2                 # другая версия: запрет не про неё
+    rules = tmp_path / 'rules.json'
+    rules.write_text(json.dumps({'a9e_zapret_mnogo_planov': False}), encoding='utf-8')
+    monkeypatch.setattr(U, 'RULES_ZADANIYA', rules)
+    rec, _, _ = go(dva_plana, tmp_path / 'c', env, a, versiya='A9e')
+    assert rec['state'] in ('ok', 'fail') and rec['why'] != 'mnogo_planov' and len(a.calls) == 3   # выключатель false
+    rules.write_text('{}', encoding='utf-8')
+    rec, _, _ = go(dva_plana, tmp_path / 'd', env, a, versiya='A9e')
+    assert rec['why'] == 'mnogo_planov' and len(a.calls) == 3                   # нет ключа — запрет
+    monkeypatch.setattr(U, 'RULES_ZADANIYA', tmp_path / 'net.json')
+    assert U.zapret_mnogo_planov('A9e', {'mnogo_planov': True}) is True        # нет файла — запрет
+    assert U.zapret_mnogo_planov('A9e', {'mnogo_planov': False}) is False and U.zapret_mnogo_planov('A9d', {'mnogo_planov': True}) is False
+
+
+def test_rules_json_vyklyuchatel_zapreta_stoit():
+    R = json.loads((ROOT / 'tools' / 'floorplan' / 'uluchsh' / 'rules.json').read_text(encoding='utf-8'))
+    assert R['a9e_zapret_mnogo_planov'] is True and R['zadanie'] == 'A9d' and R['enabled'] is False        # ворота и версия не менялись

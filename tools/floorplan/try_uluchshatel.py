@@ -72,6 +72,21 @@ def versiya_zadaniya(R: dict | None = None) -> str:
 
 
 VERSIYA = versiya_zadaniya()
+RULES_ZADANIYA = UL / 'rules.json'
+
+
+def zapret_mnogo_planov(versiya: str, r: dict, R: dict | None = None) -> bool:
+    """A9e не применяется на листе, где квартир ≥ 2 (`reshenie['mnogo_planov']`): схему одной модели на двух квартирах ворота отбрасывают (Ф10 «связность»,
+    ECC 70 %) — мерка T-20261130-a9e, решение директора 30.11. Выключатель — ключ `a9e_zapret_mnogo_planov` в `uluchsh/rules.json` (нет ключа/файла — запрет ЕСТЬ).
+    Другие версии (A9d, A9c, A8) запрет не трогает. Единственное место этого правила."""
+    if versiya not in BEZ_PLOSHCHADI or not r.get('mnogo_planov'):
+        return False
+    try:
+        if R is None:
+            R = json.loads(RULES_ZADANIYA.read_text(encoding='utf-8'))
+        return bool(R.get('a9e_zapret_mnogo_planov', True))
+    except (OSError, ValueError, AttributeError):
+        return True
 ZADANIE, ZADANIE_MD5 = ZADANIYA[VERSIYA]
 STROKA = UL / 'STROKA-B3.txt'
 STROKA_MD5 = 'a02a78301192e2c0a85c82de943ecaf4'           # строка Б читателя П (ответ 98: «мебели на первой картинке нет нарочно»)
@@ -133,15 +148,16 @@ def _kachestvo():
 
 
 def reshenie(sheet) -> dict:
-    """Вердикт листа OpenCV БЕЗ n_labels → {'nuzhno', 'verdict', 'main', 'reasons', 'flags'}. Картинка не читается — не улучшаем (verdict «нет»)."""
+    """Вердикт листа OpenCV БЕЗ n_labels → {'nuzhno', 'verdict', 'main', 'reasons', 'flags', 'mnogo_planov'}. Картинка не читается — не улучшаем (verdict «нет»)."""
     import cv2
     KL = _kachestvo()
     img = cv2.imread(str(sheet), cv2.IMREAD_COLOR)
     if img is None:
-        return {'nuzhno': False, 'verdict': 'нет', 'main': '', 'reasons': 'картинка не читается', 'flags': []}
+        return {'nuzhno': False, 'verdict': 'нет', 'main': '', 'reasons': 'картинка не читается', 'flags': [], 'mnogo_planov': False}
     d = KL.classify_image(img, None, None)
     return {'nuzhno': d['verdict'] == 'плохой', 'verdict': d['verdict'], 'main': d['main'], 'reasons': d['reasons'],
-            'flags': [x['key'] for x in d['flags'] if x['kind'] in ('hard', 'soft')]}
+            'flags': [x['key'] for x in d['flags'] if x['kind'] in ('hard', 'soft')],
+            'mnogo_planov': any(x['key'] == 'multi_plan' for x in d['flags'])}      # на листе не один план (квартир ≥ 2) — справка, в вердикт не идёт
 
 
 # ── вход агента и задание ────────────────────────────────────────────────────────────────────────────────────
@@ -676,6 +692,9 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
         if post is not None:
             post('off', None, None)
         return _itog(d, {**rec, 'sec': round(now() - t0, 1)})
+    if zapret_mnogo_planov(versiya, r):
+        rec.update(state=None, why='mnogo_planov', text='на листе несколько квартир — задание %s тут не применяется, читаем только исходник' % versiya)
+        return _itog(d, {**rec, 'sec': round(now() - t0, 1)})                       # state None: dlya_chteniya не ждёт, why идёт в «читали» (contracts: z.string().max(24))
     raw_sheet = Path(sheet).read_bytes()
     sheet_sha = sha256(raw_sheet)
     rec['sheet_sha256'] = sheet_sha
