@@ -1297,7 +1297,7 @@ def agent_step(ctx: Ctx) -> int:
     if ctx.runs_base:
         record_run(ctx.runs_base, ctx.job_id)                   # прогон агента пошёл в счёт суточного потолка
     cmd = [ctx.py, '-I', str(ctx.vdir / RUNNER), '--sheets-dir', str(ctx.plans), '--sheets', ctx.sid, '--reader', 'agent',
-           '--agent-dir', str(ctx.vdir / 'tools' / 'floorplan'), '--agent-effort', 'medium', '--labels5', '--cap', '1', '--labels5-cap', f'{LABELS5_CAP_USD:.2f}',
+           '--agent-dir', str(ctx.vdir / 'tools' / 'floorplan'), '--agent-effort', os.environ.get('TRIAL_AGENT_EFFORT') or 'medium', '--labels5', '--cap', '1', '--labels5-cap', f'{LABELS5_CAP_USD:.2f}',
            '--par', '1', '--snap', str(ctx.vdir), '--out', str(ctx.run)]
     stop = threading.Event()
 
