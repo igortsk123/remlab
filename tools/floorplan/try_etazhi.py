@@ -1446,8 +1446,8 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
     малая (без `novye`) с нейтральным именем, чьё число занято номером листа, — следующий свободный номер (иначе две «Комнаты 3»); только если
     сверена хоть одна комната: без привязки номера листа ни с чем не связаны — имена как были. Меняет `res` на месте (уровень 0, `p0-r{j}`) → [(id, было, стало)]."""
     import komnaty_tablica as KT
-    if not isinstance(nsv, dict) or not isinstance(kom, dict):
-        return []
+    if not isinstance(nsv, dict) or not isinstance(kom, dict) or not (nsv.get('komnaty') or nsv.get('zony')):
+        return []                                            # ни одна комната не сверена — номера листа ни с чем не связаны: имена как были
     rows = {r.get('nomer'): r for r in kom.get('stroki') or [] if isinstance(r, dict)}
     nom = {n.get('stroka'): n for n in ((kom.get('nomera') or {}).get('nomera') or []) if isinstance(n, dict)}
 
@@ -1468,7 +1468,8 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
             if not m:
                 continue
             j, bylo = m.group(1), str(r.get('name') or '')
-            k, sl, nv = (nsv.get('komnaty') or {}).get(j), (nsv.get('slitye') or {}).get(j), (nsv.get('novye') or {}).get(j)
+            k, nv = (nsv.get('komnaty') or {}).get(j), (nsv.get('novye') or {}).get(j)
+            sl = (nsv.get('slitye') or {}).get(j) or (nsv.get('zony') or {}).get(j)          # слитые Opus и зона открытого пространства — через « + »
             stalo = None
             if k and k.get('stroka') in rows:
                 stalo = imya(k['stroka'])
@@ -1488,6 +1489,13 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
             if stalo and stalo != bylo:
                 r['name'] = stalo
                 got.append((r.get('id'), bylo, stalo))
+        imena = [str(r.get('name') or '') for r in p.get('rooms') or []]
+        if len(set(imena)) != len(imena):                    # два одинаковых имени — не угадываем: откат всех переименований
+            po_id = {i: a for i, a, _b in got}
+            for r in p.get('rooms') or []:
+                if r.get('id') in po_id:
+                    r['name'] = po_id[r['id']]
+            return [('откат', 'одинаковые имена', ', '.join(sorted({n for n in imena if imena.count(n) > 1})))]
     return got
 
 
@@ -1506,8 +1514,12 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
         import nomera as NM
         plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
         fit = json.loads(Path(fit_path).read_text(encoding='utf-8')) if fit_path else None
-        nsv = NM.sverit(kom['nomera'], kom, plan, fit=fit, sheet_px=_sheet_px(ctx, fit))
+        sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
+        nsv = NM.sverit(kom['nomera'], kom, plan, fit=fit, sheet_px=_sheet_px(ctx, fit), sheet=sheet if Path(sheet).exists() else None)
         got = imena_po_nomeram(res, kom, nsv)
+        if got and got[0][0] == 'откат':
+            log(f'имена комнат по номерам: одинаковые имена ({got[0][2]}) — имена как были')
+            return
         log(f"имена комнат по номерам ({(nsv.get('privyazka') or {}).get('kak')}, сверено {(nsv.get('itog') or {}).get('svereno')} "
             f"из {(nsv.get('itog') or {}).get('tochek')}): " + (', '.join(f'{i} «{a}» → «{b}»' for i, a, b in got) or 'без перемен'))
     except Exception as e:  # noqa: BLE001 — имена по номерам не роняют итог
