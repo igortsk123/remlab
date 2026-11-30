@@ -39,6 +39,8 @@ export const ETAZHI_TITLES: Record<EtazhiKey, Record<TrialLang, string>> = {
   ready: { en: "Ready", ru: "Готово" },
 };
 export const etazhiTitle = (key: EtazhiKey, lang: TrialLang): string => ETAZHI_TITLES[key][lang];
+/** Пометка у шага «сверяется» на время проверки формы плана нейросетью (стадия `repair`, воркер ставит её в `try_proverka_gpt.step`). */
+export const CHECKING_PLAN: Record<TrialLang, string> = { en: "Checking the plan…", ru: "Проверяем план…" };
 /** Тексты шагов после «Подтвердить» на СТРАНИЦЕ ТУРА (`tour-page.ts:injectTour` → `window.__TOUR_STEPS`): те же, что в списке шагов задания.
  *  Ход мебели «Расставляем мебель: N из M комнат» — только на странице тура (`index.html`), здесь его нет. */
 export const confirmStepText = (lang: TrialLang): { build: string; ready: string } => ({ build: etazhiTitle("build", lang), ready: etazhiTitle("ready", lang) });
@@ -152,7 +154,8 @@ function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null): St
     }
     // в очереди (первый заход) не крутится; таблица у человека — стоим; «Далее» нажато, воркер ещё не взял — система уже в работе: строит
     const spin = i === cur && !final && km !== "wait" && (job.status !== "queued" || km === "go");
-    return { key, title, state: (spin ? "run" : "next") as StepState, atSec: null };
+    // стадия `repair` на пути Этажей — проверяльщик формы плана (GPT, T-20261130-proverka-gpt): к шагу «сверяется» — пометка «Проверяем план…»
+    return { key, title, state: (spin ? "run" : "next") as StepState, atSec: null, ...(spin && key === "check" && job.stage === "repair" ? { sub: CHECKING_PLAN[lang] } : {}) };
   });
 }
 
