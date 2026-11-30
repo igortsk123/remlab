@@ -151,6 +151,20 @@ new, rep = neutral(plan_o(['Лоджия', 'Room', 'Room'], windows=(1,), doors=
 check('(E8) улица (балкон) по-прежнему по имени/полю, не по проёмам', names(new)[0] == 'Лоджия')
 new, rep = neutral(plan_o(['3', '5', '2'], windows=(0,), doors=(1,)), False)
 check('(E8) номер с листа сохраняется у «Помещение N» (2 → «Помещение 2»), у Прихожей номера нет', names(new) == ['Комната 3', 'Прихожая', 'Помещение 2'])
+# --- 30.11 (директор router, мерка прихожей: kazan-13668456 — Opus нарисовал вход квартиры проходом `passage`, прихожая осталась «Помещение 1»)
+PV = [{'id': 'pv', 'wall': 'wext', 'type': 'passage', 'offset': 5.0, 'width': 1.0}]                  # проход по центру комнаты 1, касается только её
+new, rep = neutral(plan_o(['Room', 'Room'], windows=(0,), extra_open=PV), False)
+check('(passage) вход квартиры проходом без двери, без окна → Прихожая', names(new) == ['Комната 1', 'Прихожая'])
+new, rep = neutral(plan_o(['Room', 'Room', 'Room'], windows=(0,), polys=adj, extra_open=[{'id': 'pm', 'wall': 'wext', 'type': 'passage', 'offset': 7.1, 'width': 1.0}]), False)
+check('(passage, −) проход между двумя комнатами (касается обеих) — не вход: «Помещение N»', names(new) == ['Комната 1', 'Помещение 1', 'Помещение 2'])
+new, rep = neutral(plan_o(['Room', 'Room'], windows=(0, 1), extra_open=PV), False)
+check('(passage, −) комната с окном и входом-проходом остаётся «Комната N»', names(new) == ['Комната 1', 'Комната 2'])
+CORR_PV = [('passage', p) if t == 'door' and p in ((1.5, 1.3), (4.5, 1.3)) else (t, p) for t, p in CORR_O]      # у коридора C двери в A и B → проходы
+new, rep = neutral(plan_p(CORR, CORR_PV), False)
+check('(passage, −) проход дверью не считается: коридор C только с проходами — «Помещение N», остальное как было',
+      names(new) == ['Комната 1', 'Комната 2', 'Помещение 1', 'Помещение 2', 'Коридор', 'Комната 3', 'Комната 4', 'Помещение 3', 'Комната 5'])
+new, rep = neutral(plan_o(['Room', 'Room'], extra_open=PV), False)
+check('(passage, −) окон в плане нет → данных нет, проход окна не заменяет: «Комната N»', names(new) == ['Комната 1', 'Комната 2'])
 src = plan_o(['Room'] * 3, windows=(0,), doors=(1,))
 before = json.dumps(src, sort_keys=True)
 neutral(src, False)
