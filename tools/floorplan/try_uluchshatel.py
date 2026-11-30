@@ -54,8 +54,39 @@ ZADANIYA = {                                               # версия → (�
     'A8': (UL / 'ZADANIE-A8.md', '67b1d30f05da26db86bab4035bf1e439'),      # проба 21 — только для мерки A8 против A9c
     'A9c': (UL / 'ZADANIE-A9c.md', '432cce77448083a5d1a0201dc73f2cde'),    # ответ советника 98в (вместо A9b, решение директора 29.11): стены одной-двух толщин
     'A9d': (UL / 'ZADANIE-A9d.md', '6936f23d1a66bac74383020ee86cb8cb'),    # A9c + фраза о ширине двери (ответ 106 § 2.3, два места: «ДВЕРИ», «СВЯЗНОСТЬ») — ПО УМОЛЧАНИЮ с 29.11 (решение директора по мерке на 20 листах: стандарт 18/20 как у A9c, ширина дверей net 9 из 10)
+    'A9e': (UL / 'ZADANIE-A9e.md', 'a5f6f8c0cf02fddfe2adf7f8083ba58a'),    # A9d минус решения модели за программу (совет 118 § 3, T-20261130-a9e): квартира не выбирается, дверей «по правилу» и метров нет, «толщин одна-две» убрано; строку «Общая площадь квартиры» код НЕ дописывает (BEZ_PLOSHCHADI) — по ключу `zadanie` в uluchsh/rules.json, до PASS мерки — A9d
 }
-VERSIYA = 'A9d'
+BEZ_PLOSHCHADI = frozenset({'A9e'})                         # версии, у которых строка «Общая площадь квартиры: X м²» в конец задания не дописывается (и площадь не входит в ключ кэша)
+VERSIYA_PO_UMOLCHANIYU = 'A9d'
+
+
+def versiya_zadaniya(R: dict | None = None) -> str:
+    """Версия задания — ключ `zadanie` в `uluchsh/rules.json`. Ключа, файла или такой версии нет — A9d (по умолчанию до PASS мерки A9e); откат — вернуть `"A9d"`."""
+    try:
+        if R is None:
+            R = json.loads((UL / 'rules.json').read_text(encoding='utf-8'))
+        v = R.get('zadanie')
+    except (OSError, ValueError, AttributeError):
+        v = None
+    return v if v in ZADANIYA else VERSIYA_PO_UMOLCHANIYU
+
+
+VERSIYA = versiya_zadaniya()
+RULES_ZADANIYA = UL / 'rules.json'
+
+
+def zapret_mnogo_planov(versiya: str, r: dict, R: dict | None = None) -> bool:
+    """A9e не применяется на листе, где квартир ≥ 2 (`reshenie['mnogo_planov']`): схему одной модели на двух квартирах ворота отбрасывают (Ф10 «связность»,
+    ECC 70 %) — мерка T-20261130-a9e, решение директора 30.11. Выключатель — ключ `a9e_zapret_mnogo_planov` в `uluchsh/rules.json` (нет ключа/файла — запрет ЕСТЬ).
+    Другие версии (A9d, A9c, A8) запрет не трогает. Единственное место этого правила."""
+    if versiya not in BEZ_PLOSHCHADI or not r.get('mnogo_planov'):
+        return False
+    try:
+        if R is None:
+            R = json.loads(RULES_ZADANIYA.read_text(encoding='utf-8'))
+        return bool(R.get('a9e_zapret_mnogo_planov', True))
+    except (OSError, ValueError, AttributeError):
+        return True
 ZADANIE, ZADANIE_MD5 = ZADANIYA[VERSIYA]
 STROKA = UL / 'STROKA-B3.txt'
 STROKA_MD5 = 'a02a78301192e2c0a85c82de943ecaf4'           # строка Б читателя П (ответ 98: «мебели на первой картинке нет нарочно»)
@@ -117,15 +148,16 @@ def _kachestvo():
 
 
 def reshenie(sheet) -> dict:
-    """Вердикт листа OpenCV БЕЗ n_labels → {'nuzhno', 'verdict', 'main', 'reasons', 'flags'}. Картинка не читается — не улучшаем (verdict «нет»)."""
+    """Вердикт листа OpenCV БЕЗ n_labels → {'nuzhno', 'verdict', 'main', 'reasons', 'flags', 'mnogo_planov'}. Картинка не читается — не улучшаем (verdict «нет»)."""
     import cv2
     KL = _kachestvo()
     img = cv2.imread(str(sheet), cv2.IMREAD_COLOR)
     if img is None:
-        return {'nuzhno': False, 'verdict': 'нет', 'main': '', 'reasons': 'картинка не читается', 'flags': []}
+        return {'nuzhno': False, 'verdict': 'нет', 'main': '', 'reasons': 'картинка не читается', 'flags': [], 'mnogo_planov': False}
     d = KL.classify_image(img, None, None)
     return {'nuzhno': d['verdict'] == 'плохой', 'verdict': d['verdict'], 'main': d['main'], 'reasons': d['reasons'],
-            'flags': [x['key'] for x in d['flags'] if x['kind'] in ('hard', 'soft')]}
+            'flags': [x['key'] for x in d['flags'] if x['kind'] in ('hard', 'soft')],
+            'mnogo_planov': any(x['key'] == 'multi_plan' for x in d['flags'])}      # на листе не один план (квартир ≥ 2) — справка, в вердикт не идёт
 
 
 # ── вход агента и задание ────────────────────────────────────────────────────────────────────────────────────
@@ -144,13 +176,13 @@ def jpeg_lista(sheet) -> tuple[bytes, int, int]:
 
 
 def zadanie(W: int, H: int, versiya: str = VERSIYA, ploshchad: float | None = None) -> str:
-    """Задание версии `versiya` (файл — дословно, md5 сверяется) с размером листа; в конец — «Общая площадь квартиры: X м²» (98б § 5 п.1), если площадь есть."""
+    """Задание версии `versiya` (файл — дословно, md5 сверяется) с размером листа; в конец — «Общая площадь квартиры: X м²» (98б § 5 п.1), если площадь есть и версия не из `BEZ_PLOSHCHADI` (A9e)."""
     path, want = ZADANIYA[versiya]
     raw = path.read_bytes()
     if hashlib.md5(raw).hexdigest() != want:
         raise Otkaz('oshibka', 'md5 задания %s не тот' % versiya)
     t = raw.decode('utf-8').replace('{W}', str(W)).replace('{H}', str(H))
-    if ploshchad is not None:
+    if ploshchad is not None and versiya not in BEZ_PLOSHCHADI:
         t = t.rstrip('\n') + '\n\n' + stroka_ploshchadi(ploshchad) + '\n'
     return t
 
@@ -660,10 +692,14 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
         if post is not None:
             post('off', None, None)
         return _itog(d, {**rec, 'sec': round(now() - t0, 1)})
+    if zapret_mnogo_planov(versiya, r):
+        rec.update(state=None, why='mnogo_planov', text='на листе несколько квартир — задание %s тут не применяется, читаем только исходник' % versiya)
+        return _itog(d, {**rec, 'sec': round(now() - t0, 1)})                       # state None: dlya_chteniya не ждёт, why идёт в «читали» (contracts: z.string().max(24))
     raw_sheet = Path(sheet).read_bytes()
     sheet_sha = sha256(raw_sheet)
     rec['sheet_sha256'] = sheet_sha
-    kl = '%s|%s|%s' % (sheet_sha, zmd5, pl['m2'])                          # тот же лист, другая версия задания или другая площадь — другой ответ: ключ кэша их несёт
+    m2z = None if versiya in BEZ_PLOSHCHADI else pl['m2']                   # площадь, что ушла в задание (A9e — никакая)
+    kl = '%s|%s|%s' % (sheet_sha, zmd5, m2z)                          # тот же лист, другая версия задания или другая площадь — другой ответ: ключ кэша их несёт
     if vorota:
         kl += '|sovm:' + hashlib.md5(json.dumps(vor, sort_keys=True).encode()).hexdigest()[:8]   # ворота включены — другие P/L = другое решение; выключены — ключ прежний
     sha = sha256(kl.encode())
@@ -695,7 +731,7 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
     raw = None
     t1 = now()
     try:
-        prompt = zadanie(W, H, versiya, pl['m2'])
+        prompt = zadanie(W, H, versiya, m2z)
         (d / 'zadanie.txt').write_text(prompt, encoding='utf-8')
         if runs_base:
             zapisat_progon(runs_base, job_id)
@@ -724,7 +760,7 @@ def uluchshit(sheet, wd, job_id: str, snap_dir=None, *, runs_base=None, env=os.e
     ok = rec['state'] == 'ok'
     _trace(wd, job_id, _step('try_uluchshatel', 'vision', 'claude-subscription', 'claude-opus-5-5', ptext=prompt or None,
                              pver='%s md5 %s' % (versiya, zmd5[:8]),
-                             params={'effort': EFFORT, 'W': W, 'H': H, 'sheet_sha256': sheet_sha, 'zadanie': versiya, 'ploshchad_m2': pl['m2'],
+                             params={'effort': EFFORT, 'W': W, 'H': H, 'sheet_sha256': sheet_sha, 'zadanie': versiya, 'ploshchad_m2': m2z,
                                      **({'sovmeshchenie': rec['sovmeshchenie']} if 'sovmeshchenie' in rec else {})},
                              inp=json.dumps({'kartinka': str(sheet), 'sha256': sheet_sha}),
                              out=raw, ok=ok, ekind=None if ok else rec['why'], emsg=None if ok else rec['text'], ms=(now() - t1) * 1000))
