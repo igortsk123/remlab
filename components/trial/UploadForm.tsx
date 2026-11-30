@@ -1,7 +1,7 @@
 "use client";
 
 // Форма первого экрана лендинга `/try` (план agent-trial-01, T-C; вид — макет v3-en-final, TG 420): файл плана (PDF или фото,
-// ≤ 15 МБ) и необязательный текст с размерами → `POST /api/trial` (multipart, потоком на сервере) → `/try/<id>`.
+// ≤ 15 МБ) и ОБЯЗАТЕЛЬНЫЙ текст (хотя бы общая площадь; TG 2725, `lib/trial/listing-rule.ts`) → `POST /api/trial` (multipart, потоком на сервере) → `/try/<id>`.
 // Почты нет до T9 (минимизация ПДн). XHR, а не fetch: на медленной связи 15 МБ грузятся долго — показываем проценты.
 // Язык (план agent-trial-08, П) — тексты формы и ошибок, и он же уходит дальше: `/try/<id>?lang=…` → тур.
 
@@ -12,6 +12,7 @@ import l from "@/components/trial/landing.module.css";
 import { rememberFileName } from "@/components/trial/useTrialJob";
 import { etagiLink } from "@/lib/trial/etagi-link";
 import { textOf, withLang, type TrialLang } from "@/lib/trial/i18n";
+import { LISTING_REQUIRED, listingFilled } from "@/lib/trial/listing-rule";
 import { uploadErrorText } from "@/lib/trial/steps";
 
 const MAX_BYTES = 15 * 1024 * 1024; // = lib/trial/config.ts:TRIAL_FILE_MAX_BYTES (серверный модуль сюда не тянем)
@@ -53,8 +54,9 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [over, setOver] = useState(false);
-  // как в макете: на широком экране поле размеров раскрыто сразу
-  useEffect(() => { if (box.current && window.innerWidth >= 768) box.current.open = true; }, []);
+  const [need, setNeed] = useState(false); // текст пуст при «Отправить» — сообщение под полем (TG 2725)
+  // текст обязателен (TG 2725) — поле раскрыто на любом экране (было: только на широком, как в макете)
+  useEffect(() => { if (box.current) box.current.open = true; }, []);
 
   const choose = (f: File | undefined) => {
     setError(null);
@@ -69,14 +71,23 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
     a.value = link ?? "";
     auto.current = link;
     if (link && box.current) box.current.open = true;
+    if (link) setNeed(false); // ссылка вписалась — текст есть, сообщение «напишите площадь» убираем
   };
   const drop = (e: DragEvent<HTMLLabelElement>) => { e.preventDefault(); setOver(false); choose(e.dataTransfer.files[0]); };
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!file) { setError(uploadErrorText("no_file", lang)); return; }
+    const listing = String(new FormData(e.currentTarget).get("listing") ?? "").trim();
+    if (!listingFilled(listing)) {                    // тупая проверка (TG 2725): пусто или одни пробелы — не отправляем
+      setError(null);
+      setNeed(true);
+      if (box.current) box.current.open = true;
+      area.current?.focus();
+      return;
+    }
     const data = new FormData();
-    data.set("listing", String(new FormData(e.currentTarget).get("listing") ?? "").trim());
+    data.set("listing", listing);
     // TODO(legal): строка согласия — решение владельца
     data.set("consent", "yes");
     data.set("file", file);
@@ -114,8 +125,11 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
           className="sr-only" onChange={(e) => choose(e.target.files?.[0])} disabled={busy} />
       </label>
       <details className={l.field} ref={box}>
-        <summary><span>{t.sizesSummary} <em>· {t.optional}</em></span></summary>
-        <textarea ref={area} name="listing" data-testid="try-listing" aria-label={t.sizesLabel} placeholder={t.sizesPlaceholder} maxLength={5000} disabled={busy} />
+        <summary><span>{t.sizesSummary} <em>· {t.required}</em></span></summary>
+        <textarea ref={area} name="listing" data-testid="try-listing" aria-label={t.sizesLabel} placeholder={t.sizesPlaceholder} maxLength={5000} disabled={busy}
+          aria-required="true" aria-invalid={need} aria-describedby={need ? "try-listing-need" : undefined}
+          onInput={() => { if (need) setNeed(false); }} />
+        {need ? <p className={l.err} id="try-listing-need" data-testid="try-listing-need" role="alert">{uploadErrorText(LISTING_REQUIRED, lang)}</p> : null}
       </details>
       {error ? <p className={l.err} role="alert">{error}</p> : null}
       <div className={l.actions}>

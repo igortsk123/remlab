@@ -2,7 +2,8 @@
 """Замер пробы «от загрузки до готового» (MASTER-agent-trial T9, задача T-20261109-14): грузит план в `/api/trial` так же,
 как страница `/try`, опрашивает статус, пишет журнал стадий и считает p50/p95 — всего, отдельно тёплый/холодный.
 
-    python3 tools/ops/trial_e2e.py --input D=~/plans/D.pdf --listing D=~/plans/D.txt --input E=~/plans/E.jpg -n 3 --live
+    python3 tools/ops/trial_e2e.py --input D=~/plans/D.pdf --listing D=~/plans/D.txt --input E=~/plans/E.jpg --listing E=~/plans/E.txt -n 3 --live
+    (текст к каждому плану обязателен — хотя бы общая площадь, TG 2725: без `--listing` сайт отвечает 400 listing_required)
     python3 tools/ops/trial_e2e.py --report-only ~/remlab-logs/trial-e2e/run-1530     # пересобрать таблицу из runs.json
 
 Адрес — `--base` (по умолчанию прод). Любой адрес, кроме localhost, требует `--live`: каждая загрузка создаёт НАСТОЯЩЕЕ
@@ -516,7 +517,10 @@ def main(argv: list[str] | None = None) -> int:
         if p.stat().st_size > 15 * 1024 * 1024:
             ap.error(f"{p}: больше 15 МБ — прод ответит 413")
         lp = listings.get(name)
-        items.append(Item(name, p, lp.read_text(encoding="utf-8").strip()[:5000] if lp else ""))
+        text = lp.read_text(encoding="utf-8").strip()[:5000] if lp else ""
+        if not text:   # сайт без текста отвечает 400 listing_required (TG 2725, lib/trial/listing-rule.ts) — не грузим зря
+            ap.error(f"{name}: нужен --listing {name}=<файл с текстом> (хотя бы общая площадь) — без текста сайт откажет 400 listing_required")
+        items.append(Item(name, p, text))
     cfg = Cfg(base=a.base, poll=a.poll, gap=a.gap, retry_cap=a.retry_cap, timeout=a.timeout, cold_gap=a.cold_gap,
               no_worker_sec=a.no_worker_sec, temp=a.temp, fresh_input=a.fresh_input, batch=a.batch)
     total = a.n * len(items)

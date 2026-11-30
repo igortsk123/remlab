@@ -115,7 +115,8 @@ test("−контроль: файл не из нашего сбора — пол
   await page.goto(`${BASE}/try?lang=ru`);
   await page.locator('input[type="file"]').setInputFiles({ name: "IMG-20261129.jpeg", mimeType: "image/jpeg", buffer: await fs.readFile(SHEET) });
   await expect(page.getByTestId("try-listing")).toHaveValue("");
-  expect(await toTable(page, request, DOC)).toBeNull();
+  await page.getByTestId("try-listing").fill("без размеров");               // текст обязателен (TG 2725): человек пишет своё — не ссылка
+  expect(await toTable(page, request, DOC)).toBe("без размеров");
   await expect(page.getByTestId("trial-komnaty").getByLabel(DOC.total.name)).toHaveValue("87,5");
   await expect(page.getByTestId("komnaty-sajt")).toHaveCount(0);
 });

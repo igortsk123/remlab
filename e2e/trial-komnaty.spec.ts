@@ -32,6 +32,8 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await pg?.end(); });
 
 type Lease = { id: string; attempt: number; leaseToken: string };
+/** Текст к плану обязателен (TG 2725): без чисел — таблица комнат и опрос площадей те же, что раньше без текста. */
+const BEZ_RAZMEROV = "без размеров";
 type Claimed = Lease & { komnaty: { state: "go" | null; pravki: unknown[] } };
 const ip = () => `10.7.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
 
@@ -72,6 +74,7 @@ async function upload(page: Page, buffer: Buffer = PNG): Promise<{ id: string; k
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-K.png", mimeType: "image/png", buffer });
+  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru`), { timeout: 15_000 });
   const u = new URL(page.url());
@@ -405,6 +408,7 @@ test("Э2: лист с номерами комнат — кружков стол
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-N.jpg", mimeType: "image/jpeg", buffer: img });
+  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru`), { timeout: 15_000 });
   const u = new URL(page.url());

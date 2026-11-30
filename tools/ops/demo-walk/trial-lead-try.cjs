@@ -1,5 +1,5 @@
 // Сквозной прогон /try как агент (ведущий, TG 611; образец — `.t-lead-try.cjs` ведущего; T-20261110-24 — ключ наших машин):
-//   TRIAL_OWN_KEY=… node tools/ops/demo-walk/trial-lead-try.cjs <картинка> <outdir> [ru|en] [текст размеров]
+//   TRIAL_OWN_KEY=… node tools/ops/demo-walk/trial-lead-try.cjs <картинка> <outdir> <ru|en> <текст: хотя бы общая площадь — обязателен, TG 2725>
 // /try → загрузка → страница ожидания (снимки по ходу) → «Открыть тур» → тур (главная + окно каждой комнаты), времена шагов.
 // ПЛАТНО: каждая загрузка — настоящее задание на проде (VLM на DEV). Адрес — TRIAL_BASE (по умолчанию прод).
 // Наши машины без лимита загрузки (`lib/trial/own-key.ts`): ключ — только из окружения, заголовком `x-trial-own-key` и только
@@ -8,7 +8,7 @@ const fs=require('fs');const path=require('path');const root=path.resolve(__dirn
 const pnpm=root+'node_modules/.pnpm/';
 const pw=require(pnpm+fs.readdirSync(pnpm).find(d=>d.startsWith('playwright-core@'))+'/node_modules/playwright-core');
 const [IMG,OUT,LANG='ru',LISTING='']=process.argv.slice(2);
-if(!IMG||!OUT){console.error('нужно: <картинка> <outdir> [ru|en] [текст размеров]');process.exit(2);}
+if(!IMG||!OUT||!LISTING.trim()){console.error('нужно: <картинка> <outdir> <ru|en> <текст: хотя бы общая площадь> — без текста сайт не грузит (TG 2725)');process.exit(2);}
 fs.mkdirSync(OUT,{recursive:true});
 const BASE=(process.env.TRIAL_BASE||'https://remont-lab.online').replace(/\/+$/,''), OWN=process.env.TRIAL_OWN_KEY||'';
 const t0=Date.now(), T=()=>((Date.now()-t0)/1000).toFixed(1)+' с', log=(...a)=>console.log(T(),...a);
@@ -22,7 +22,7 @@ log(OWN?'ключ наших машин: есть':'ключ наших маши
 const p=await ctx.newPage(); const errs=[]; p.on('pageerror',e=>errs.push(String(e)));
 await p.goto(BASE+'/try?lang='+LANG,{waitUntil:'load',timeout:60000});
 await p.locator('input[type="file"]').setInputFiles(IMG);
-if(LISTING){await p.locator('details summary').first().click(); await p.locator('textarea[name="listing"]').fill(LISTING);}
+await p.locator('textarea[name="listing"]').fill(LISTING); // поле раскрыто на любом экране (TG 2725) — по заголовку не жмём, он бы свернул
 await p.screenshot({path:OUT+'/01-form.png'});
 await p.locator('form button[type="submit"]').click(); log('отправил');
 await p.waitForURL(/\/try\/[A-Za-z0-9_-]{22}/,{timeout:120000}); log('страница ожидания',p.url().replace(/k=[^&]+/,'k=…'));

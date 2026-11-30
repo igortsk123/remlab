@@ -11,6 +11,7 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import busboy from "busboy";
 import { TRIAL_BODY_MAX_BYTES, TRIAL_FILE_MAX_BYTES, TRIAL_LISTING_MAX } from "@/lib/trial/config";
+import { LISTING_REQUIRED, listingFilled } from "@/lib/trial/listing-rule";
 import { sniffMime, type TrialMime } from "@/lib/trial/storage";
 
 export type Staged = { partPath: string; mime: TrialMime; bytes: number; inputHash: string; listing: string | null };
@@ -93,6 +94,7 @@ export async function receiveUpload(req: Request, dir: string, id: string): Prom
     if (!mime) throw new Reject(415, "unsupported_type");
     if (listing.length > TRIAL_LISTING_MAX) throw new Reject(400, "listing_too_long");
     if (!CONSENT_YES.has((fields.get("consent") ?? "").toLowerCase())) throw new Reject(400, "consent_required");
+    if (!listingFilled(listing)) throw new Reject(400, LISTING_REQUIRED);   // текст обязателен (TG 2725): обход формы не пройдёт
     const fileSha = hash.digest("hex");
     const inputHash = createHash("sha256").update(`${fileSha}\n${listing}`).digest("hex");
     return { ok: true, partPath, mime, bytes: st.bytes, inputHash, listing: listing || null };

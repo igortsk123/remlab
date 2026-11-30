@@ -185,6 +185,8 @@ def make_handler(state: StubState):
                 return self._send(400, {"ok": False, "error": "listing_too_long"})
             if (fields.get("consent") or "").lower() not in CONSENT_YES:
                 return self._send(400, {"ok": False, "error": "consent_required"})
+            if not listing:   # текст к плану обязателен (TG 2725; lib/trial/listing-rule.ts) — как на сайте
+                return self._send(400, {"ok": False, "error": "listing_required"})
             code, out, extra = state.create(mime, len(file_bytes), listing)
             return self._send(code, out, extra)
 

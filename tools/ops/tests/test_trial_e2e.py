@@ -42,6 +42,7 @@ def plans(tmp_path):
     (d / "D.png").write_bytes(PNG)
     (d / "E.pdf").write_bytes(PDF)
     (d / "D.txt").write_text("Living room 4.20m x 3.60m\n", encoding="utf-8")
+    (d / "E.txt").write_text("total 45 sq m\n", encoding="utf-8")   # латиницей: заглушка разбирает поля email-парсером, кириллицу не держит
     return d
 
 
@@ -109,7 +110,7 @@ def test_fresh_input_changes_hash_keeps_signature(plans):
 def test_series_end_to_end(stub, plans, tmp_path):
     st, base = stub()
     out = tmp_path / "out"
-    rc = te.main(args(base, plans, out, "--input", f"E={plans / 'E.pdf'}", "-n", "2"))
+    rc = te.main(args(base, plans, out, "--input", f"E={plans / 'E.pdf'}", "--listing", f"E={plans / 'E.txt'}", "-n", "2"))
     assert rc == 0
     run, data, journal = load(out)
     runs = data["runs"]
@@ -124,7 +125,7 @@ def test_series_end_to_end(stub, plans, tmp_path):
         assert r["polls"] <= 30  # 0,5 с при опросе 0,05 с ≈ 10–15 запросов
     # страница отправляет то же: текст объявления и согласие дошли, тип файла распознан
     assert st.uploads[0]["listing"] == "Living room 4.20m x 3.60m" and st.uploads[0]["mime"] == "image/png"
-    assert st.uploads[1]["mime"] == "application/pdf" and st.uploads[1]["listing"] == ""
+    assert st.uploads[1]["mime"] == "application/pdf" and st.uploads[1]["listing"] == "total 45 sq m"
     evs = [e["ev"] for e in journal]
     assert evs.count("uploaded") == 4 and evs.count("result") == 4
     stages_seen = {e["stage"] for e in journal if e["ev"] == "view"}
@@ -196,10 +197,29 @@ def test_batch_measures_queue(stub, plans, tmp_path):
 
 def test_remote_base_requires_live_and_dry_run_uploads_nothing(plans, tmp_path, capsys):
     out = tmp_path / "out"
-    assert te.main(["--input", str(plans / "D.png"), "--base", "https://example.invalid", "--out", str(out)]) == 2
-    assert te.main(["--input", str(plans / "D.png"), "--out", str(out), "--dry-run", "-n", "11"]) == 0
+    lst = ["--listing", f"D={plans / 'D.txt'}"]
+    assert te.main(["--input", str(plans / "D.png"), *lst, "--base", "https://example.invalid", "--out", str(out)]) == 2
+    assert te.main(["--input", str(plans / "D.png"), *lst, "--out", str(out), "--dry-run", "-n", "11"]) == 0
     assert not out.exists()
     assert "daily_cap" in capsys.readouterr().out
+
+
+def test_listing_required_like_site(stub, plans, tmp_path, capsys):
+    """Текст к плану обязателен (TG 2725): замерщик без --listing не грузит (выход 2, строка «нужен --listing»);
+    заглушка, как сайт, на пустой текст отвечает 400 listing_required."""
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit) as e:
+        te.main(["--input", f"E={plans / 'E.pdf'}", "--out", str(out), "--dry-run"])
+    assert e.value.code == 2 and "нужен --listing E=" in capsys.readouterr().err
+    st, base = stub()
+    import urllib.error
+    import urllib.request
+    for listing in ("", "   "):
+        body, ctype = te.multipart(PNG, "D.png", "image/png", listing)
+        with pytest.raises(urllib.error.HTTPError) as he:
+            urllib.request.urlopen(urllib.request.Request(base + "/api/trial", data=body, headers={"Content-Type": ctype}, method="POST"), timeout=10)
+        assert he.value.code == 400 and json.loads(he.value.read())["error"] == "listing_required"
+    assert st.uploads == []
 
 
 def test_bad_input_rejected_before_upload(tmp_path):

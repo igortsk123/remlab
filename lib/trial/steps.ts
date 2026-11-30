@@ -5,6 +5,7 @@
 
 import type { TrialErrorCode, TrialJobView, TrialStage } from "@/contracts/trial";
 import { ruPlural, type TrialLang } from "@/lib/trial/i18n";
+import { LISTING_REQUIRED } from "@/lib/trial/listing-rule";
 import { TRIAL_UPLOAD_LIMITS } from "@/lib/trial/upload-limits";
 
 export type StepState = "done" | "run" | "next";
@@ -264,6 +265,11 @@ const UPLOAD_ERRORS: Record<string, Record<TrialLang, string>> = {
   too_large: TOO_LARGE,
   unsupported_type: WRONG_TYPE,
   no_file: { en: "Please choose a floor plan file first.", ru: "Сначала выберите файл с планом." },
+  // текст к плану обязателен (TG 2725; правило — lib/trial/listing-rule.ts): тот же текст под полем формы и при отказе ручки
+  [LISTING_REQUIRED]: {
+    en: 'Write at least the total flat area, e.g. "45 m²"',
+    ru: "Напишите хотя бы общую площадь квартиры, например «45 м²»",
+  },
   listing_too_long: {
     en: "The room sizes text is too long. Please keep it under 5,000 characters.",
     ru: "Текст с размерами слишком длинный: не больше 5000 знаков.",

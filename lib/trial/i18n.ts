@@ -61,8 +61,8 @@ const en = {
   },
   form: {
     drop: "Drop your floor plan here", kinds: "PDF or photo", choose: "choose a file", chooseOther: "choose another file",
-    sizesSummary: "Add room measurements if you have them", optional: "optional",
-    sizesLabel: "Room sizes from the listing", sizesPlaceholder: "e.g. living room 4.8 m × 3.6 m",
+    sizesSummary: "Flat area and room sizes", required: "required: at least the total area",   // обязательно (TG 2725)
+    sizesLabel: "Room sizes from the listing", sizesPlaceholder: "e.g. total 45 m², living room 4.8 m × 3.6 m",
     upload: "Upload a floor plan", uploading: "Uploading…", example: "See an example", mb: "MB", kb: "KB",
   },
   wait: {
@@ -180,8 +180,8 @@ const ru: TrialText = {
   },
   form: {
     drop: "Перетащите сюда план квартиры", kinds: "PDF или фото", choose: "выбрать файл", chooseOther: "выбрать другой файл",
-    sizesSummary: "Добавьте размеры комнат, если они есть", optional: "необязательно",
-    sizesLabel: "Размеры комнат из объявления", sizesPlaceholder: "например, гостиная 4,8 м × 3,6 м",
+    sizesSummary: "Площадь квартиры и размеры комнат", required: "обязательно: хотя бы общая площадь",
+    sizesLabel: "Размеры комнат из объявления", sizesPlaceholder: "например, общая 45 м², гостиная 4,8 м × 3,6 м",
     upload: "Загрузить план", uploading: "Загружаем…", example: "Посмотреть пример", mb: "МБ", kb: "КБ",
   },
   wait: {

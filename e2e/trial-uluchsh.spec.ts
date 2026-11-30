@@ -52,6 +52,7 @@ async function upload(page: Page): Promise<{ id: string; k: string }> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan.jpeg", mimeType: "image/jpeg", buffer: await fs.readFile(path.join(FIX, "list.jpeg")) });
+  await page.getByTestId("try-listing").fill("без размеров");               // текст обязателен (TG 2725)
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru`), { timeout: 15_000 });
   const u = new URL(page.url());

@@ -31,12 +31,15 @@ test.afterAll(async () => { await pg?.end(); });
 
 const ip = () => `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
 type Lease = { id: string; attempt: number; leaseToken: string };
+/** Текст к плану обязателен (TG 2725): без чисел — ветки «размеров нет» те же, что раньше без текста. */
+const BEZ_RAZMEROV = "без размеров";
 
 /** Загрузка со ссылки владельца `/try?o=…`: ключ едет на страницу задания (UploadForm). */
 async function upload(page: Page, withOwner = true): Promise<{ id: string; k: string }> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru${withOwner ? `&o=${OWN}` : ""}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-E.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(SHEET) });
+  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru${withOwner ? `&o=${OWN}` : ""}$`), { timeout: 15_000 });
   const u = new URL(page.url());
@@ -368,6 +371,7 @@ test("С4: окна и двери — лист и план в одном мас�
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });
+  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=`), { timeout: 15_000 });
   const u = new URL(page.url());
@@ -658,6 +662,7 @@ test("Наложение: лист и план в одном svg, ползуно
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });
+  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=`), { timeout: 15_000 });
   const id = new URL(page.url()).pathname.split("/").pop()!;

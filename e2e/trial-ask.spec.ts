@@ -38,6 +38,7 @@ async function upload(page: Page, lang: "en" | "ru"): Promise<{ id: string; k: s
   await page.goto(lang === "en" ? `${TRIAL_BASE}/try` : `${TRIAL_BASE}/try?lang=ru`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-D.png", mimeType: "image/png", buffer: PNG });
   await expect(page.getByText("plan-D.png")).toBeVisible();
+  await page.getByTestId("try-listing").fill("без размеров");               // текст обязателен (TG 2725); без чисел — опрос площадей тот же
   await page.locator("form").getByRole("button", { name: lang === "en" ? "Upload a floor plan" : "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=${lang}$`), { timeout: 15_000 });
   const u = new URL(page.url());

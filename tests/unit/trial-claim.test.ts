@@ -343,6 +343,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   const mkUpload = (ip: string, extra: Record<string, string> = {}) => {
     const fd = new FormData();
     fd.append("consent", "yes");
+    fd.append("listing", "общая 45 м²");               // текст обязателен (TG 2725)
     fd.append("file", new Blob([new Uint8Array(png(300))]), "p.png");
     return new Request("http://app/api/trial", { method: "POST", body: fd, headers: { "x-forwarded-for": ip, ...extra } });
   };

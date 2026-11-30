@@ -37,10 +37,12 @@ test.afterAll(async () => { await pg?.end(); });
 const ip = () => `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
 const UP = {
   en: { h1: "Turn a floor plan into a furnished 3D tour in minutes", sizes: "Room sizes from the listing",
-    open: "Add room measurements if you have them", button: "Upload a floor plan" },
+    open: "Flat area and room sizes", button: "Upload a floor plan" },
   ru: { h1: "План квартиры — в 3D\u2011тур с мебелью за несколько минут", sizes: "Размеры комнат из объявления",
-    open: "Добавьте размеры комнат, если они есть", button: "Загрузить план" },
+    open: "Площадь квартиры и размеры комнат", button: "Загрузить план" },
 };
+/** Текст к плану обязателен (TG 2725): там, где раньше грузили без текста, — текст без чисел (ни площади, ни размеров: ветки «размеров нет» те же). */
+const BEZ_RAZMEROV = "без размеров";
 async function upload(page: Page, listing = "Lounge 3.77 x 4.20 m", lang: "en" | "ru" = "en"): Promise<string> {
   const t = UP[lang];
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
@@ -49,7 +51,8 @@ async function upload(page: Page, listing = "Lounge 3.77 x 4.20 m", lang: "en" |
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-D.png", mimeType: "image/png", buffer: PNG });
   await expect(page.getByText("plan-D.png")).toBeVisible();
   const sizes = page.getByLabel(t.sizes);
-  if (!(await sizes.isVisible())) await page.getByText(t.open).click(); // узкий экран — свёрнуто
+  await expect(sizes).toBeVisible();                                       // текст обязателен (TG 2725) — поле раскрыто на любом экране
+  await expect(page.locator("form summary")).toContainText(t.open);
   await sizes.fill(listing);
   await page.locator("form").getByRole("button", { name: t.button }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=${lang}$`), { timeout: 15_000 }); // язык и ключ агента (Р1) идут дальше
@@ -127,7 +130,7 @@ test("загрузка → задание в базе → шаги → гото�
 
 // Р2-текст (T-20261109-33): размеров нет — у агента окошко «напишите размеры», в тур сам не уводим; текст принимается и после `done`
 test("масштаб не подтверждён → окошко «размеры словами», без автоперехода; текст принят, в статусе его нет", async ({ page, request }) => {
-  const id = await upload(page, "");
+  const id = await upload(page, BEZ_RAZMEROV);
   const lease = await claim(request, id);
   const result = JSON.parse(await fs.readFile(FIXTURE, "utf8")) as { scale: Record<string, unknown> };
   result.scale = { status: "not_verified", ppm: null, inliers: 0, n: 0 };
@@ -152,7 +155,7 @@ test("масштаб не подтверждён → окошко «размер
 });
 
 test("текст на v1, пока задание идёт: «принято, применим после сборки» → после done «применяем»", async ({ page, request }) => {
-  const id = await upload(page, "");
+  const id = await upload(page, BEZ_RAZMEROV);
   const lease = await claim(request, id);
   await publish(request, lease);
   const box = page.getByTestId("trial-sizes");
@@ -208,7 +211,7 @@ test("задание не удалось → понятный текст и пу
 
 // T-20261130-chtenie-10min (владелец TG 2561): чтение агентом не уложилось в 10 мин — отказ сразу, без второй попытки; человек загружает снова
 test("чтение не уложилось в 10 минут → отказ без повтора, текст и кнопка «Загрузить план»", async ({ page, request }) => {
-  const id = await upload(page, "", "ru");
+  const id = await upload(page, BEZ_RAZMEROV, "ru");
   const lease = await claim(request, id);
   const r = await request.post(`${TRIAL_BASE}/api/trial/worker/fail`, {
     headers: AUTH, data: { ...lease, code: "read_timeout", retryable: false, detail: "etazhi: агент: срок 600 с вышел, остановлен (pid 1)" },
@@ -224,7 +227,7 @@ test("чтение не уложилось в 10 минут → отказ бе�
 
 // T-20261110-07: тур без версии данных не открывался никогда — агент видел белую страницу «not ready»
 test("серый тур: пока версии нет — тур «готовится»; версия «только стены» → тур открывается", async ({ page, request }) => {
-  const id = await upload(page, "", "ru");
+  const id = await upload(page, BEZ_RAZMEROV, "ru");
   const lease = await claim(request, id);
   const k = new URL(page.url()).searchParams.get("k")!;
   const tour = `${TRIAL_BASE}/try/${id}/tour/?lang=ru&k=${k}`;
@@ -244,7 +247,7 @@ test("серый тур: пока версии нет — тур «готови�
 // T-20261112-40 (план trial-buyer-gate-01, владелец 12.11 TG 1778–1780): ссылка покупателя не работает, пока агент не подтвердил планировку
 test("ссылка покупателя: до «Подтвердить планировку» — «Ссылка не активирована», данных нет; после — тот же адрес открывает тур",
   async ({ page, browser, request }) => {
-    const id = await upload(page, "", "ru");
+    const id = await upload(page, BEZ_RAZMEROV, "ru");
     const k = new URL(page.url()).searchParams.get("k")!;
     const lease = await claim(request, id);
     await publish(request, lease, "awaiting_check");
@@ -320,6 +323,42 @@ test("лендинг: тексты макета, «See an example» ведёт �
   await expect(page.locator("#waiting [inert]")).toHaveCount(1); // почта в образце — картинка, не поле
   await page.locator("form").getByRole("button", { name: "Upload a floor plan" }).click(); // без файла — подсказка, не запрос
   await expect(page.locator("form").getByRole("alert")).toHaveText("Please choose a floor plan file first.");
+});
+
+// Текст к плану обязателен (владелец TG 2725, T-20261130-kommentarij-obyazatelen): форма не шлёт пустое, ручка не принимает обход формы
+test("текст обязателен: пусто или пробелы → сообщение под полем, фокус в поле, запроса нет (RU/EN); ручка без текста — 400", async ({ page, request }) => {
+  const NEED = { en: 'Write at least the total flat area, e.g. "45 m²"', ru: "Напишите хотя бы общую площадь квартиры, например «45 м²»" };
+  let posts = 0;
+  page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/trial") posts += 1; });
+  for (const lang of ["en", "ru"] as const) {
+    await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
+    await page.goto(lang === "en" ? `${TRIAL_BASE}/try` : `${TRIAL_BASE}/try?lang=ru`);
+    await page.locator('input[type="file"]').setInputFiles({ name: "plan-D.png", mimeType: "image/png", buffer: PNG });
+    const field = page.getByTestId("try-listing");
+    await expect(field).toBeVisible();                                    // поле раскрыто на любом экране
+    await expect(page.locator("form summary")).toContainText(lang === "en" ? "required: at least the total area" : "обязательно: хотя бы общая площадь");
+    for (const v of ["", "   \n "]) {
+      await field.fill(v);
+      await page.locator("form").getByRole("button", { name: UP[lang].button }).click();
+      const need = page.getByTestId("try-listing-need");
+      await expect(need).toHaveText(NEED[lang]);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      await expect(page).toHaveURL(lang === "en" ? /\/try$/ : /\/try\?lang=ru$/);
+    }
+    await field.fill("45 м²");                                            // начал писать — сообщение ушло
+    await expect(page.getByTestId("try-listing-need")).toHaveCount(0);
+  }
+  expect(posts).toBe(0);
+  // обход формы: та же ручка без текста или с пробелами — 400 listing_required (правило одно — lib/trial/listing-rule.ts)
+  for (const listing of [undefined, "  "]) {
+    const r = await request.post(`${TRIAL_BASE}/api/trial`, {
+      headers: { "x-forwarded-for": ip() },
+      multipart: { consent: "yes", ...(listing === undefined ? {} : { listing }), file: { name: "plan-D.png", mimeType: "image/png", buffer: PNG } },
+    });
+    expect(r.status(), await r.text()).toBe(400);
+    expect(((await r.json()) as { error?: string }).error).toBe("listing_required");
+  }
 });
 
 test("ключ ссылки неизвестен → «We can't find this tour»", async ({ page }) => {
