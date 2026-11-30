@@ -6,7 +6,7 @@
 
 import { sql, type SQL } from "drizzle-orm";
 import type {
-  TrialOpeningEdit, TrialRebuildClaimed, TrialRebuildFailIn, TrialRebuildLease, TrialRebuildProgressIn, TrialRoomEdit,
+  TrialOpeningEdit, TrialOpeningKind, TrialRebuildClaimed, TrialRebuildFailIn, TrialRebuildLease, TrialRebuildProgressIn, TrialRoomEdit,
 } from "@/contracts/trial";
 import type { TrialReparseMap } from "@/contracts/trial-bundle";
 import { db } from "@/lib/db";
@@ -69,7 +69,7 @@ export async function editsOf(jobId: string, drafts = false): Promise<TrialRoomE
     wCm: e.w_cm, dCm: e.d_cm, built: e.built, dimsOk: e.dims_ok }));
 }
 
-type OpeningRow = { op_key: string; panel: string; src_idx: number | null; src_c: unknown; kind: "door" | "window"; c: unknown;
+type OpeningRow = { op_key: string; panel: string; src_idx: number | null; src_c: unknown; kind: TrialOpeningKind; c: unknown;
   width_cm: number; removed: boolean; built: boolean };
 /** Окна и двери агента (T-20261110-39) — тому же воркеру: накладываются на копию `result` после правок комнат. Только подтверждённые
  *  (`drafts` — только черновики, как у `editsOf`). */

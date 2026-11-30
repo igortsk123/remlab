@@ -6,7 +6,7 @@
 // счёта и `busy`; проём из тела, равный построенному, снимает свой черновик.
 
 import { sql } from "drizzle-orm";
-import type { TrialOpeningEditIn, TrialOwnerOpeningEditIn } from "@/contracts/trial";
+import { TRIAL_DOOR_CM, type TrialOpeningEditIn, type TrialOpeningKind, type TrialOwnerOpeningEditIn } from "@/contracts/trial";
 import { db } from "@/lib/db";
 import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
@@ -21,14 +21,32 @@ export const OPENING_EDITS_MAX = 120;
 /** Центр проёма — не дальше этого от охвата комнат панели (см). */
 const BOX_PAD_CM = 100;
 
+/** Стена проёма — ребро контура комнаты не дальше этого от центра (см; = `rules/trial-room.json:opening_near_cm`, допуск оси стены). */
+const WALL_NEAR_CM = 35;
+
 type Pt = [number, number];
 type PageOpening = { kind?: string; c?: Pt; widthCm?: number; key?: string; srcC?: Pt };
-type PlanRoom = { bbox?: { x: number; y: number; w: number; d: number } };
+type PlanRoom = { bbox?: { x: number; y: number; w: number; d: number }; contour?: Pt[] };
 type Bundle = { trial?: { panels?: { id: string; rooms?: PlanRoom[]; openings?: PageOpening[] }[] } };
 /** Проём панели в версии данных: ключ страницы, тип, центр, ширина и центр как прочитан (у распознанного). */
 export type OpeningNow = { key: string; kind: string; c: Pt; w: number; srcC: Pt | null };
-export type PanelNow = { openings: OpeningNow[]; box: { x0: number; y0: number; x1: number; y1: number } };
-export type OpeningRow = { key: string; srcIdx: number | null; srcC: Pt | null; kind: "door" | "window"; c: Pt; w: number; removed: boolean };
+/** `edges` — рёбра контуров комнат панели (стены, на которые страница ставит проём; S2: ширина ≤ длины стены). */
+export type PanelNow = { openings: OpeningNow[]; box: { x0: number; y0: number; x1: number; y1: number }; edges?: [Pt, Pt][] };
+export type OpeningRow = { key: string; srcIdx: number | null; srcC: Pt | null; kind: TrialOpeningKind; c: Pt; w: number; removed: boolean };
+/** Отказ правки проёма (422): `bad_opening` — проёма нет / центр вне плана; `door_width` — дверь вне `TRIAL_DOOR_CM`; `wall_short` — шире стены. */
+export type OpeningRefusal = "bad_opening" | "door_width" | "wall_short";
+
+function segDist(p: Pt, a: Pt, b: Pt): number {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+  const t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+/** Самая длинная стена у центра проёма (см) или null — у центра нет ребра контура (старая сборка без контуров — не проверяем). */
+export function wallLenAt(now: PanelNow, c: Pt): number | null {
+  const near = (now.edges ?? []).filter(([a, b]) => segDist(c, a, b) <= WALL_NEAR_CM);
+  return near.length ? Math.max(...near.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]))) : null;
+}
 
 const no = (status: number, error: string, version?: number): RoomEditAsk => ({ ok: false, status, error, ...(version !== undefined ? { version } : {}) });
 
@@ -42,12 +60,21 @@ export function panelNow(bundle: unknown, panel: string): PanelNow | null {
     const key = typeof o.key === "string" ? o.key : `s${i}`;
     return [{ key, kind: String(o.kind), c: [+o.c[0], +o.c[1]], w: +Number(o.widthCm), srcC: key.startsWith("s") ? (o.srcC ?? [+o.c[0], +o.c[1]]) : null }];
   });
-  return { openings, box: { x0: Math.min(...bs.map((b) => b.x)), y0: Math.min(...bs.map((b) => b.y)),
+  const edges = (p.rooms ?? []).flatMap((r): [Pt, Pt][] => {
+    const P = Array.isArray(r.contour) ? r.contour.filter((v) => Array.isArray(v) && v.length >= 2) : [];
+    return P.length >= 3 ? P.map((v, i): [Pt, Pt] => {
+      const n = P[(i + 1) % P.length] ?? v;
+      return [[+v[0], +v[1]], [+n[0], +n[1]]];
+    }) : [];
+  });
+  return { openings, edges, box: { x0: Math.min(...bs.map((b) => b.x)), y0: Math.min(...bs.map((b) => b.y)),
     x1: Math.max(...bs.map((b) => b.x + b.w)), y1: Math.max(...bs.map((b) => b.y + b.d)) } };
 }
 
-/** Правки страницы → строки таблицы (только изменённые) или ошибка: проёма с таким ключом `s…` нет, центр вне плана. */
-export function openingRows(now: PanelNow, ops: TrialOpeningEditIn["ops"]): OpeningRow[] | "bad_opening" {
+/** Правки страницы → строки таблицы (только изменённые) или отказ (`OpeningRefusal`). Пределы (S2 плана try-redaktor-plana-01, TG 2372)
+ *  — только у того, что человек поставил или растянул: дверь — `TRIAL_DOOR_CM` (распознанную дверь 184 см можно сдвинуть или снять, не
+ *  растягивая; шире — «сделайте проём»), любой вид — не шире стены у центра (+1 см на округление). Окну и проёму своих границ нет. */
+export function openingRows(now: PanelNow, ops: TrialOpeningEditIn["ops"]): OpeningRow[] | OpeningRefusal {
   const out: OpeningRow[] = [];
   const { x0, y0, x1, y1 } = now.box;
   for (const op of ops) {
@@ -59,6 +86,10 @@ export function openingRows(now: PanelNow, ops: TrialOpeningEditIn["ops"]): Open
     // снятый — центр как в сборке (у него стоит мебель, эти комнаты и пересобрать), не где его бросили перед «Удалить»
     const c: Pt = op.removed && cur ? cur.c : [Math.round(x * 10) / 10, Math.round(y * 10) / 10], w = Math.round(op.w_cm);
     if (cur && !op.removed && cur.kind === op.kind && Math.hypot(cur.c[0] - c[0], cur.c[1] - c[1]) < 1 && Math.abs(cur.w - w) < 1) continue;
+    const sized = !op.removed && (!cur || Math.abs(cur.w - w) >= 1 || cur.kind !== op.kind);   // ширину или вид задал человек
+    if (sized && op.kind === "door" && (w < TRIAL_DOOR_CM.min || w > TRIAL_DOOR_CM.max)) return "door_width";
+    const wall = sized ? wallLenAt(now, c) : null;
+    if (wall !== null && w > wall + 1) return "wall_short";
     const src = op.key.startsWith("s");
     out.push({ key: op.key, srcIdx: src ? Number(op.key.slice(1)) : null, srcC: src ? (cur?.srcC ?? null) : null, kind: op.kind, c, w,
       removed: op.removed });
@@ -95,13 +126,13 @@ export async function askOpeningEdit(id: string, raw: OpeningAsk & { k?: string 
     try { now = text === null ? null : panelNow(JSON.parse(text), inp.panel); } catch { now = null; }
     if (!now) return no(422, "bad_opening");
     const rows = openingRows(now, inp.ops);
-    if (rows === "bad_opening") return no(422, "bad_opening");
+    if (typeof rows === "string") return no(422, rows);
     if (inp.draft) {                                         // черновик: без пересборки и без суточного счёта (T-20261111-16)
       // свой проём (`u…`), подтверждённый, но в сборку ещё не вошедший (в версии его нет), сняли: черновик «снят» на его строку —
       // «Подтвердить» уберёт строку целиком (`confirmDrafts`), иначе он построился бы (T-20261111-16/2)
       const inBuild = new Set(now.openings.map((x) => x.key));
       for (const op of inp.ops.filter((o) => o.removed && o.key.startsWith("u") && !inBuild.has(o.key))) {
-        const [u] = await q<{ kind: "door" | "window"; c: unknown; width_cm: number }>(tx, sql`select kind, c, width_cm from trial_opening_edits
+        const [u] = await q<{ kind: TrialOpeningKind; c: unknown; width_cm: number }>(tx, sql`select kind, c, width_cm from trial_opening_edits
             where job_id = ${id} and op_key = ${`${inp.panel}|${op.key}`} and confirmed_at is not null and not built`);
         if (u) rows.push({ key: op.key, srcIdx: null, srcC: null, kind: u.kind, c: jsonOf<Pt>(u.c), w: u.width_cm, removed: true });
       }

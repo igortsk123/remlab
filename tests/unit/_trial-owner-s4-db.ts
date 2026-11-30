@@ -9,7 +9,7 @@ import { sampleResult } from "./_trial-helpers";
 
 // Правка окон и дверей ВЛАДЕЛЬЦЕМ на странице итога Э4 (план try-skvoznoy-02, срез С4; T-try-S4) на НАСТОЯЩЕЙ Postgres: ручка
 // `owner-opening-edit` — только по ключу владельца `?o=` (без него 404), «Сохранить» сразу пересборка (черновика нет, даже если страница его
-// попросит), отказы `stale` / `busy` / `edit_limit`; ручка агента `opening-edit` (ключ `k`) на пути Этажей остаётся закрытой; вид для страницы —
+// попросит), отказы `stale` / `busy` / `edit_limit`; ручка агента `opening-edit` (ключ `k`) на пути Этажей открыта (S1 плана try-redaktor-plana-01) — чужой ключ 403; вид для страницы —
 // стены и площади из плана для 3D, проёмы с ключами из версии данных, размер листа, ход пересборки; план от воркера — исходный и текущий
 // (`edited` меняет только текущий; задание до С4 — исходным становится прежний текущий), воркер берёт исходный по Bearer.
 // Подключается внутрь `describe` trial-claim.test.ts (тот чистит таблицы и папку перед каждым тестом).
@@ -108,13 +108,13 @@ export function ownerS4DbTests(c: () => Ctx): void {
       });
     });
 
-    it("«Сохранить» — сразу пересборка (черновик страница не заказывает), ход виден; ручка агента `k` на Этажах закрыта", async () => {
+    it("«Сохранить» — сразу пересборка (черновик страница не заказывает), ход виден; ручка агента `k` на Этажах открыта (S1): чужой ключ — 403, пересборки нет", async () => {
       const id = await doneJob();
       await withEnv(async () => {
         const { POST } = await import("@/app/api/trial/[id]/opening-edit/route");
         const agent = await POST(new Request(`http://app/api/trial/${id}/opening-edit`, { method: "POST",
-          body: JSON.stringify({ ...body(), k: KEY }) }), { params: Promise.resolve({ id }) });
-        expect(agent.status).toBe(409);
+          body: JSON.stringify({ ...body(), k: "G".repeat(22) }) }), { params: Promise.resolve({ id }) });
+        expect(agent.status).toBe(403);
         expect((await post(id, body(), null)).status).toBe(404);
         const r = await post(id, body({ draft: true, ops: [op(), op({ key: "uNEWWIN01", kind: "window", c: [150, 0], w_cm: 100 })] }));
         expect(r).toMatchObject({ status: 202, body: { ok: true, unchanged: false, edit: { status: "queued" } } });

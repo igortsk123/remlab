@@ -10,6 +10,9 @@
   * стена правленого проёма — его прежняя, если центр от неё ближе `KEEP_WALL_CM` (у угла дверь не перескакивает на соседнюю), иначе ближайшая;
     окно — только на наружной стене (страница другого не даёт), дальше `WALL_NEAR_CM` от стен — не ложится (в журнал).
 
+Правки агента (S1–S3 плана try-redaktor-plana-01): «проём» (`opening`) → тип `passage` plan.v1; правленая комната (`rooms_from_result`) — имя
+человека и площадь Ш × Д в `area` (стены и полигоны 3D не двигаются, как и 2D; тяга стен — S4).
+
 Площадь комнаты — одна для 2D и 3D (директор 29.11): `fill_areas` ставит комнате без площади с листа `area` «внутри стен» — контур по осям стен
 минус полосы стен (толщина своя или по виду, как у Planwalk и переходника: наружная 30, внутренняя 12, перегородка 8 см). Planwalk показывает
 заданную площадь как есть (без «~»), страница берёт её из того же плана. Площадь с листа (`area`) не трогается.
@@ -91,14 +94,41 @@ def _new_id(key: str, used: set) -> str:
     return oid
 
 
+def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> int:
+    """Правки комнат агента (S1 плана try-redaktor-plana-01) → комнаты уровня для 3D: комната `p<i>-r<j>` переходника = j-я комната
+    уровня (`plan_to_result.convert_level`). Имя, данное человеком (`user_name`), — в `name`; размер (`edited`) — площадь `area` = Ш × Д
+    (S3, та же, что на 2D: `room_edits._scaled`). Стены 3D не двигаются (как 2D-план: стены и проёмы панели как прочитаны; тяга стен — S4).
+    → сколько комнат правлено."""
+    src = level.get('rooms') or []
+    n = 0
+    for r in panel.get('rooms') or []:
+        if not (r.get('edited') or r.get('user_name')):
+            continue
+        m = re.fullmatch(rf'p{i}-r(\d+)', str(r.get('id') or ''))
+        if m is None or int(m.group(1)) >= len(src):
+            if log:
+                log(f'3D: правленая комната {r.get("id")} уровня {i} не сопоставлена с планом — без правки')
+            continue
+        room = src[int(m.group(1))]
+        if r.get('user_name') and r.get('name'):
+            room['name'] = str(r['name'])[:80]
+        if r.get('edited') and r.get('areaM2'):
+            room['area'] = round(float(r['areaM2']) * 1e4 / (k * k), 4)        # в единицах плана² (обратное переходнику)
+        n += 1
+    return n
+
+
 def from_result(plan: dict, edited: dict, log=None) -> dict:
-    """Копия плана с окнами и дверями итоговой панели `edited` (результат после `opening_edits.apply`). Панели без ключей проёмов
-    (правок нет) — уровень как был. → новый план (исходный не меняется)."""
+    """Копия плана с правками итоговой панели `edited` (результат после `room_edits.apply` и `opening_edits.apply`): имя и площадь
+    правленых комнат (`rooms_from_result`), окна и двери. Панели без ключей проёмов — проёмы уровня как были. → новый план (исходный не
+    меняется)."""
     out = copy.deepcopy(plan)
     k = unit_k(plan)
     pans = {str(p.get('id')): p for p in edited.get('panels') or []}
     for i, lv in enumerate(out.get('levels') or []):
         pan = pans.get(f'p{i}')
+        if pan is not None:
+            rooms_from_result(lv, pan, i, k, log)
         if pan is None or not any('key' in o for o in pan.get('openings') or []):
             continue
         src = lv.get('openings') or []
@@ -108,7 +138,8 @@ def from_result(plan: dict, edited: dict, log=None) -> dict:
         new = []
         for o in pan.get('openings') or []:
             key = str(o.get('key') or '')
-            kind = 'window' if o.get('kind') == 'window' else 'door'
+            # вид результата → тип plan.v1 (обратное `plan_to_result`: passage → opening); «проём» человека — passage (S2)
+            kind = {'window': 'window', 'opening': 'passage'}.get(o.get('kind'), 'door')
             if key[:1] == 's' and key[1:].isdigit() and int(key[1:]) < len(kept):
                 rec = copy.deepcopy(src[kept[int(key[1:])]])
                 if not o.get('user'):

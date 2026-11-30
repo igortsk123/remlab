@@ -8,14 +8,13 @@ const block = html.slice(html.indexOf("// TCF PURE START"), html.indexOf("// TCF
 type Resp = { status: number } | null;
 type Model = { st: string; err?: string; done?: number; total?: number; eta?: number | null; el?: number; queued?: boolean;
   rooms?: Record<string, { st: string; eta: number | null }> };
-const api = new Function(`${block};return {tcfRetry,TCF_WAIT,tcfClock,tcfLeft,tcfEtaTxt,tcfPlural,tcfArea,tcfDraftName,tcfDefaultOk,tcfModel};`)() as {
+const api = new Function(`${block};return {tcfRetry,TCF_WAIT,tcfClock,tcfLeft,tcfEtaTxt,tcfPlural,tcfDraftName,tcfDefaultOk,tcfModel};`)() as {
   tcfRetry: (go: () => Promise<Resp>, wait: (ms: number) => Promise<void>, say?: (n: number) => void) => Promise<Resp>;
   TCF_WAIT: number[];
   tcfClock: (s: number) => string;
   tcfLeft: (eta: number | null, el: number, sinceMs: number) => number | null;
   tcfEtaTxt: (left: number | null, en: boolean) => string;
   tcfPlural: (n: number, en: boolean) => string;
-  tcfArea: (a0: number, w0: number, d0: number, w: number, d: number) => number;
   tcfDraftName: (name: unknown, plan: unknown) => string;
   tcfDefaultOk: (draft: unknown, was: boolean, scale: string) => boolean;
   tcfModel: (j: unknown, ver: number, was: boolean) => Model;
@@ -102,13 +101,20 @@ describe("таймеры и подписи", () => {
     expect(api.tcfPlural(1, true)).toBe("edit");
     expect(api.tcfPlural(3, true)).toBe("edits");
   });
-  it("площадь черновика — пропорцией от построенной", () => {
-    expect(api.tcfArea(12, 400, 300, 440, 300)).toBeCloseTo(13.2, 6);
-    expect(api.tcfArea(12, 400, 300, 0, 300)).toBe(12);
+  // было: площадь пропорцией от построенной (`tcfArea`); стало: ширина × длина до сотых (фаза 2 try-redaktor-plana-01, S3 `room_edits._scaled`),
+  // одна формула `trAreaWL` из блока TRED PURE. Те же числа, что у двух прежних проверок; подробно (3,8 × 5,52 → 20,98) — `trial-redaktor-page.test.ts`
+  const tred = html.slice(html.indexOf("// TRED PURE START"), html.indexOf("// TRED PURE END"));
+  const trAreaWL = new Function(`${tred};return trAreaWL;`)() as (w: number, l: number) => number;
+  it("площадь черновика — Ш × Д (было: пропорцией 12 → 13,2 при 400×300 → 440×300; стало: 4,4 × 3 = 13,2 тем же числом), нулевая сторона — не 12", () => {
+    expect(trAreaWL(4.4, 3)).toBeCloseTo(13.2, 6);
+    expect(trAreaWL(0, 3)).toBe(0);
+    expect(html).toContain("trAreaWL(d.w/100,d.d/100)");   // черновик на плане считается этой же формулой
   });
-  it("площадь в окне правки — той же tcfArea, что и после пересчёта (T-20261112-28: 14,9 → 16,2, а не 12,3)", () => {
-    expect(html).toContain("const areaOf=(w,l)=>tcfArea(A0,W0,L0,w,l);");
-    expect(Math.round(api.tcfArea(14.9, 328.4, 364.4, 358, 364) * 100) / 100).toBe(16.23);   // = room_edits._scaled
+  it("площадь в окне правки — одна формула, без второй (было: tcfArea(14,9, 328,4×364,4 → 358×364) = 16,23, а не 12,3; стало: 3,58 × 3,64 = 13,03 как у сервера)", () => {
+    expect(trAreaWL(3.58, 3.64)).toBe(13.03);
+    expect(trAreaWL(3.8, 5.52)).toBe(20.98);
+    expect(html).not.toContain("tcfArea");
+    expect(html).toContain("Wi.value=trFmt(nw,2)");
   });
   it("имя черновика: не меняли — пусто (страница покажет своё «Спальня 1», не «Bedroom 1» с листа), сменили — как ввели", () => {
     expect(api.tcfDraftName("Bedroom 1", "Bedroom 1")).toBe("");

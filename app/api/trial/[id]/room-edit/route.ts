@@ -1,7 +1,7 @@
 import { trialRoomEditIn } from "@/contracts/trial";
 import { foreignOrigin } from "@/lib/http/origin";
 import { guard } from "@/lib/ratelimit/http";
-import { etazhiClosed, fail, parseBody, trialJson, validId } from "@/lib/trial/http";
+import { fail, parseBody, trialJson, validId } from "@/lib/trial/http";
 import { askRoomEdit } from "@/lib/trial/repo-room-edit";
 
 export const runtime = "nodejs";
@@ -13,11 +13,10 @@ export const dynamic = "force-dynamic";
 // `stale` (страница устарела — перечитать) / `busy` (идёт другая пересборка), 422 — нет такой комнаты, 429 — лимит правок в сутки.
 // Черновик (`draft: true`, T-20261111-16): 200 `{draft: true, edit: null}` — сохранён без пересборки (до «Подтвердить планировку»;
 // `busy` и суточный лимит не действуют), 429 `draft_limit` — черновиков слишком много.
-// Ручка `/api/*`, которую пропускает песочница тура (`lib/trial/tour-page.ts:roomEditPath`).
+// Ручка `/api/*`, которую пропускает песочница тура (`lib/trial/tour-page.ts:roomEditPath`). Путь Этажей — открыта (S1 плана
+// try-redaktor-plana-01, директор 29.11): правку ведёт `tools/floorplan/etazhi_edit.py` (версия «стены и проёмы», 3D — `plan_edits`).
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   if (foreignOrigin(req)) return fail(403, "forbidden");
-  const closed = etazhiClosed(); // T-try-etazhi-1: путь Этажей этих пересборок не ведёт — закрыто явно, не молча старым путём
-  if (closed) return closed;
   const limited = await guard(req, "trialRead");
   if (limited) return limited;
   const { id } = await ctx.params;

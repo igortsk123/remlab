@@ -4,6 +4,7 @@
 // Координаты результата — сантиметры, x вправо, y вниз по листу (= «вглубь» сцены, как `lib/viewer3d/rooms.ts`).
 
 import { z } from "zod";
+import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 
 export const trialStatus = z.enum(["queued", "running", "done", "failed", "cancelled", "expired"]);
 export const trialStage = z.enum(["queued", "raster", "labels", "walls", "repair", "export", "done"]);
@@ -201,11 +202,17 @@ export type TrialRoomEdit = {
 export const TRIAL_OPENING_CM_MIN = 30;
 export const TRIAL_OPENING_CM_MAX = 600;
 export const TRIAL_OPENING_OPS_MAX = 30;
+/** Вид проёма правки: окно, дверь или проём без полотна (арка, проход; S2 плана try-redaktor-plana-01, TG 2372). */
+export const trialOpeningKind = z.enum(["door", "window", "opening"]);
+export type TrialOpeningKind = z.infer<typeof trialOpeningKind>;
+/** Ширина двери, которую ставит человек (`tools/scout/rules/plan-editor.json`, у порогов `_why` с источниками): вне — 422 `door_width`
+ *  (`lib/trial/repo-opening-edit.ts:openingRows`; снять дверь любой ширины можно). Окну и проёму своих границ нет — общие 30–600 и стена. */
+export const TRIAL_DOOR_CM = { min: PLAN_EDITOR.door_min_cm, max: PLAN_EDITOR.door_max_cm } as const;
 /** Одна правка проёма: `key` — `s<номер>` (распознанный, как его отдала страница) или `u<токен>` (новый, токен даёт страница);
  *  `c` — центр на стене, `w_cm` — ширина, см листа (`trial.panels[]`); `removed` — снять. */
 export const trialOpeningOpIn = z.object({
   key: z.string().regex(/^(s\d{1,3}|u[A-Za-z0-9_-]{6,32})$/),
-  kind: z.enum(["door", "window"]),
+  kind: trialOpeningKind,
   c: z.tuple([z.number().finite(), z.number().finite()]),
   w_cm: z.number().finite().min(TRIAL_OPENING_CM_MIN).max(TRIAL_OPENING_CM_MAX),
   removed: z.boolean(),
@@ -223,7 +230,7 @@ export const trialOpeningEditIn = z.object({
 export type TrialOpeningEditIn = z.infer<typeof trialOpeningEditIn>;
 /** Правка проёма, как её получает воркер при claim любой пересборки (`tools/floorplan/opening_edits.py`). */
 export type TrialOpeningEdit = {
-  panel: string; key: string; srcIdx: number | null; srcC: [number, number] | null; kind: "door" | "window"; c: [number, number];
+  panel: string; key: string; srcIdx: number | null; srcC: [number, number] | null; kind: TrialOpeningKind; c: [number, number];
   widthCm: number; removed: boolean; built: boolean;
 };
 
@@ -270,7 +277,7 @@ export type TrialEditsView = {
   /** Черновики, снятые перечитыванием плана после последнего подтверждения (пусто — ничего не снято). */
   dropped: TrialDroppedDraft[];
   rooms: { room: string | null; panel: string; srcId: string; name: string; kind: string; w_cm: number | null; d_cm: number | null }[];
-  openings: { panel: string; key: string; kind: "door" | "window"; c: [number, number]; w_cm: number; removed: boolean }[];
+  openings: { panel: string; key: string; kind: TrialOpeningKind; c: [number, number]; w_cm: number; removed: boolean }[];
 };
 
 const num = z.number().finite();
