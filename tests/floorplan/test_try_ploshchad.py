@@ -64,6 +64,66 @@ def test_out_of_range_numbers_are_not_taken():
     assert tpl.ploshchad_p4(tab('ruki', 90000.0), '', '')['m2'] is None
 
 
+def _kazan_spb(nm):
+    """Таблицы по квартирам настоящим KT.build — как в test_obshchaya_kvartiry (листы test_labels8b: kazan-10643283, spb-10463179)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import komnaty_tablica as KT
+    import test_labels8b as TL
+    src, ob = {'kazan': (TL.KAZAN_10643283, TL.KAZAN_OBYAVLENIE), 'spb': (TL.SPB_10463179, TL.SPB_OBYAVLENIE)}[nm]
+    _, kv = te.odna_kvartira(src, ob)
+    var = te.varianty_kvartir(src, kv, lambda s: KT.build(s, [], person_text='', listing_text=ob, chitatel=None, person_parsed=None, edits=None), ob)
+    return [v['tab'] for v in var['varianty']], ob
+
+
+def test_chuzhaya_obshchaya_kazan_kv2_p4_molchit_kv1_kak_ranshe():
+    """Совет 114 § ❗: kazan-10643283, объявление 82,3 м² — квартира 1 листа (83,35). Взята кв. 2 (40,38) — П4 общую объявления не берёт и молчит с причиной;
+    сумму комнат листа не подставляет. Взята кв. 1 — сверяет с объявлением, как раньше. −контроль: до правки кв. 2 брала 82,3 («таблица: объявление»)."""
+    (t1, t2), ob = _kazan_spb('kazan')
+    assert t2['obshchaya']['ploshchad']['listing'] == 82.3                     # клетка держит чужую общую — именно её П4 брала
+    r2 = tpl.ploshchad_p4(t2, ob, '')
+    assert (r2['m2'], r2['istochnik'], r2['pochemu']) == (None, None, 'общая объявления — другой квартиры на листе')
+    r1 = tpl.ploshchad_p4(t1, ob, '')
+    assert (r1['m2'], r1['istochnik'], r1['pochemu']) == (82.3, tpl.IST_TABLICA_OB, None)
+
+
+def test_chuzhaya_obshchaya_spb_obe_kvartiry_molchat():
+    """spb-10463179: 56,5 в объявлении, квартиры 39,6 и 39,9 — общая не совпала ни с одной (> 10 %), П4 молчит у обеих (таблица уже сложила общую из комнат — её П4 не берёт)."""
+    tabs, ob = _kazan_spb('spb')
+    for t in tabs:
+        assert t['obshchaya']['ploshchad']['kvartira'] and t['obshchaya']['ploshchad']['src'] == 'calc'
+        r = tpl.ploshchad_p4(t, ob, '')
+        assert (r['m2'], r['pochemu']) == (None, tpl.CHUZHAYA)
+
+
+def _mnogo(summy, vzyata, **kl):
+    t = tab(**kl)
+    t['kvartira'] = {'apartments': len(summy), 'vzyata': vzyata, 'summy': {str(i + 1): s for i, s in enumerate(summy)}}
+    return t
+
+
+def test_chuzhaya_tekst_po_ssylke_tozhe_ne_beryotsya():
+    r = tpl.ploshchad_p4(_mnogo([83.35, 40.38], 2, src='plan', znach=40.38), 'комнат 3; общая 82,3 м²; жилая 46,6 м²', '')
+    assert (r['m2'], r['pochemu']) == (None, tpl.CHUZHAYA)
+    assert tpl.ploshchad_p4(_mnogo([83.35, 40.38], 1, src='plan', znach=83.35), 'комнат 3; общая 82,3 м²', '')['m2'] == 82.3
+
+
+def test_chuzhaya_ruki_i_slova_cheloveka_glavnee():
+    assert tpl.ploshchad_p4(_mnogo([83.35, 40.38], 2, src='ruki', znach=41.0, listing=82.3), 'общая 82,3 м²', '')['istochnik'] == tpl.IST_RUKI
+    assert tpl.ploshchad_p4(_mnogo([83.35, 40.38], 2, src='plan', znach=40.38, person=40.0, listing=82.3), '', '')['istochnik'] == tpl.IST_SLOVA
+    r = tpl.ploshchad_p4(_mnogo([83.35, 40.38], 2, src='plan', znach=40.38, listing=82.3), '', 'общая площадь 40 м²')
+    assert (r['m2'], r['istochnik']) == (40.0, tpl.IST_TEKST)                     # свободный текст человека — его слова, берём
+
+
+def test_chuzhaya_granica_desyat_procentov_i_odna_kvartira_kak_bylo():
+    R = json.loads(tpl.KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    d = float(R['sovpadenie_dolya'])
+    assert d == 0.10
+    assert not tpl.drugoj_kvartiry(40.0 * (1 + d) - 0.01, 40.0) and tpl.drugoj_kvartiry(40.0 * (1 + d) + 0.01, 40.0)
+    assert not tpl.drugoj_kvartiry(82.3, None)                                   # одна квартира — суммы нет, правило не действует
+    r = tpl.ploshchad_p4(tab('plan', 40.38, listing=82.3), 'общая 82,3 м²', '')     # таблица без kvartira (одна квартира) — как было
+    assert (r['m2'], r['istochnik']) == (82.3, tpl.IST_TABLICA_OB)
+
+
 def test_stroka_format_is_read_by_stand_regex_without_loss():
     for v, text in ((62.6, 'общая 62,6 м²'), (34.0, 'общая 34 м²'), (100.25, 'общая 100,25 м²'), (65.4, 'общая 65,4 м²')):
         s = tpl.stroka_p4(v)

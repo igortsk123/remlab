@@ -12,6 +12,10 @@
   2. объявление по ссылке Этажей (С2): число в клетке таблицы (`listing`) → иначе `listing.total_area(Ctx.obyavlenie)`;
   3. свободный текст человека (`Ctx.listing_text`): `listing.total_area`;
   нет ничего → П4 молчит; причина в записи шагов: «площади от человека нет»; на листе площадь есть, а человек её не называл — «площадь только с листа - от человека нет».
+  Лист с несколькими квартирами (совет 114 § ❗, директор router 30.11): общая объявления (клетка `listing` и текст по ссылке) — другой квартиры, если она
+  отличается от суммы комнат ВЗЯТОЙ квартиры (без балконов; `komnaty.json → kvartira.summy`) больше `kvartira-vybor.json sovpadenie_dolya` — то же правило,
+  что у таблицы (`try_etazhi.obshchaya_kvartiry`). Тогда П4 её не берёт (иначе хвалит план чужой квартиры) и сумму комнат листа тоже не берёт (сверка плана
+  с самим листом); остаются руки и слова человека; нет их — молчит с причиной «общая объявления — другой квартиры на листе».
 
 Вход агента НЕ меняется: строка кладётся в `listing.json` ПОСЛЕ агента (вызов — из `try_polnyj.step`, перед полным путём сторожа), прежний `dlya_llm` агента
 сохраняется рядом ключом `dlya_llm_agent`. Источник и причина — `ploshchad_p4` в `itog.json` и `guard.json` (оба копируются в фактуру задания, `try_trace.faktura`).
@@ -24,6 +28,8 @@ from pathlib import Path
 
 NET_OT_CHELOVEKA = 'площади от человека нет'
 TOLKO_S_LISTA = 'площадь только с листа - от человека нет'
+CHUZHAYA = 'общая объявления — другой квартиры на листе'
+KVARTIRA_VYBOR = Path(__file__).resolve().parent / 'labels_try' / 'kvartira-vybor.json'   # sovpadenie_dolya — один порог с выбором квартиры и общей таблицы
 KEY = 'ploshchad_p4'
 AGENT_KEY = 'dlya_llm_agent'
 
@@ -71,19 +77,46 @@ def ploshchad_p4(tab: dict | None, obyavlenie: str = '', person_text: str = '') 
         if _dop(cell.get('znach')):
             return {'m2': float(cell['znach']), 'istochnik': IST_RUKI, 'pochemu': None}
         stert = True
+    chuzhaya = False
     if not stert:
         if _dop(cell.get('person')):
             return {'m2': float(cell['person']), 'istochnik': IST_SLOVA, 'pochemu': None}
+        summa = summa_vzyatoj(tab)
         if _dop(cell.get('listing')):
-            return {'m2': float(cell['listing']), 'istochnik': IST_TABLICA_OB, 'pochemu': None}
+            if not drugoj_kvartiry(float(cell['listing']), summa):
+                return {'m2': float(cell['listing']), 'istochnik': IST_TABLICA_OB, 'pochemu': None}
+            chuzhaya = True
         v = _iz_polya_ssylki(obyavlenie)
         v = _iz_teksta(obyavlenie) if v is None else v
-        if v is not None:
-            return {'m2': v, 'istochnik': IST_OB, 'pochemu': None}
+        if v is not None and not chuzhaya:
+            if not drugoj_kvartiry(v, summa):
+                return {'m2': v, 'istochnik': IST_OB, 'pochemu': None}
+            chuzhaya = True
         v = _iz_teksta(person_text)
         if v is not None:
             return {'m2': v, 'istochnik': IST_TEKST, 'pochemu': None}
-    return {'m2': None, 'istochnik': None, 'pochemu': TOLKO_S_LISTA if tolko_plan else NET_OT_CHELOVEKA}
+    return {'m2': None, 'istochnik': None, 'pochemu': CHUZHAYA if chuzhaya else (TOLKO_S_LISTA if tolko_plan else NET_OT_CHELOVEKA)}
+
+
+def summa_vzyatoj(tab: dict | None) -> float | None:
+    """Лист с несколькими квартирами: сумма комнат взятой квартиры без балконов — та, по которой квартиру выбирали (`try_etazhi.odna_kvartira` → `komnaty.json
+    kvartira.summy[vzyata]`); нет — из пометки общей (`obshchaya.ploshchad.kvartira.summa`, `obshchaya_kvartiry`). Одна квартира / старая таблица — None."""
+    if not isinstance(tab, dict):
+        return None
+    kv = tab.get('kvartira') if isinstance(tab.get('kvartira'), dict) else {}
+    s = (kv.get('summy') or {}).get(str(kv.get('vzyata'))) if isinstance(kv.get('summy'), dict) else None
+    if s is None:
+        ko = ((tab.get('obshchaya') or {}).get('ploshchad') or {}) if isinstance(tab.get('obshchaya'), dict) else {}
+        s = (ko.get('kvartira') or {}).get('summa') if isinstance(ko, dict) and isinstance(ko.get('kvartira'), dict) else None
+    return float(s) if isinstance(s, (int, float)) and not isinstance(s, bool) and s > 0 else None
+
+
+def drugoj_kvartiry(v: float, summa: float | None, R: dict | None = None) -> bool:
+    """Общая `v` — другой квартиры листа: отличается от суммы комнат взятой больше `sovpadenie_dolya` этой суммы (то же правило, что `obshchaya_kvartiry`)."""
+    if summa is None:
+        return False
+    R = R or json.loads(KVARTIRA_VYBOR.read_text(encoding='utf-8'))
+    return abs(float(v) - summa) > float(R['sovpadenie_dolya']) * summa
 
 
 def _load(p: Path):
