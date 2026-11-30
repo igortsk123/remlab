@@ -5,7 +5,8 @@
 * Правка окон, дверей и проёмов (владелец — С4; агент своим ключом — S1 плана try-redaktor-plana-01) и комнат агента (имя, вид, Ш × Д —
   площадь Ш × Д до сотых, S3) без подтверждения — ОДНА версия «стены и проёмы» без стадий мебели: правки ложатся на копию канона
   (`conveyor.Rebuild.overlay` → `room_edits.apply`, `opening_edits.apply`, как в туре), сборщик собирает версию с ракурсами, она уходит на
-  `…/rebuild/publish`. Стены 2D и 3D не двигаются (тяга стен — S4); в план для 3D идут проёмы, имя и площадь комнаты (`plan_edits`).
+  `…/rebuild/publish`. Стены сдвигаются только контуром комнаты (S4: тяга общей стены, стороны непрямоугольной комнаты) — и на 2D, и в 3D; без
+  контура стены как прочитаны. В план для 3D идут проёмы, имя, площадь и стены комнаты (`plan_edits`).
 * «Подтвердить планировку» (`confirm`, ручка `confirm/route.ts`) при включённой настройке (`TRIAL_ETAZHI_FURNISH`, умолчание 1; откат 0) — пересборка
   старого пути `conveyor.EditRebuild` целиком: стены → гостиная (`trial_demo.py`, общая очередь тяжёлых, наши ядра) → спальни (`trial_bedroom.py`) →
   ОДНА итоговая версия с мебелью. Человек подтвердил план — комнаты, что ждут проверки размера, обставляются «как есть» (`approx_consent`, все `*`:
@@ -86,6 +87,11 @@ class EtazhiEdit(conveyor.EditRebuild):
                 self.result = res
             self.log('etazhi: спальни для мебели (совет 104) — ' + (', '.join(f'{p}/{i} «{nm}» {a} м²' for p, i, nm, a in got) or 'нет'))
 
+    def _log_off_wall(self) -> None:
+        """S4 (тяга стены): проём, что после правок комнат стоит не у стены (не влез на сдвинутую), — причина в журнал задания."""
+        for _key, why in opening_edits.off_wall(self.result, self.applied_ops):
+            self.log('etazhi: ' + why)
+
     def _tour(self, tag: str, data: bytes) -> None:
         """Фото тура (Salad) на пути Этажей не ставим — ни после правки, ни после мебели (бриф T-try-mebel-etazhi)."""
         return None
@@ -107,6 +113,7 @@ class EtazhiEdit(conveyor.EditRebuild):
         return None
 
     def rebuild(self) -> str:
+        self._log_off_wall()
         if self.mebel:
             self.log(f'etazhi: «Подтвердить планировку» — мебель (гостиная, спальни), правленые комнаты {sorted(self.dirty)}')
             return super().rebuild()

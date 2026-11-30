@@ -379,6 +379,35 @@ export function confirmDbTests(c: () => Ctx): void {
       expect((await (await W()).claimRebuild("w1", { edit: true }))).toMatchObject({ kind: "edit", openingEdits: [] });
     });
 
+    it("S4: тяга общей стены — контуры двух комнат черновиком, `GET edits` их отдаёт, проём на сдвинутой стене проверяется по ним, подтверждение → воркеру", async () => {
+      await c().pg.unsafe(await fs.readFile(path.join(process.cwd(), "db/init/055-trial-room-contour.sql"), "utf8"));       // повтор файла безвреден
+      const id = await doneJob();
+      // стена гостиной и спальни-1 (x = 400) вытянута на 50 см; w_cm/d_cm клиента — враньё: охват и площадь считает сервер
+      const living = [[0, 0], [450, 0], [450, 300], [0, 300]], bed = [[450, 0], [800, 0], [800, 300], [450, 300]];
+      expect(await post("room-edit", id, draft({ room: "living", name: "Гостиная", w_cm: 999, d_cm: 999, contour: living })))
+        .toMatchObject({ status: 200, body: { ok: true, draft: true, area_m2: 13.5 } });
+      expect(await post("room-edit", id, draft({ w_cm: 999, d_cm: 999, contour: bed }))).toMatchObject({ status: 200, body: { draft: true, area_m2: 10.5 } });
+      expect(await post("room-edit", id, draft({ contour: [[0, 0], [10, 0]] }))).toMatchObject({ status: 400 });
+      expect(await post("room-edit", id, draft({ contour: [[450, 0], [800, 300], [800, 0], [450, 300]] }))).toMatchObject({ status: 422, body: { error: "bad_contour" } });
+      expect(await post("room-edit", id, draft({ contour: [[450, 0], [480, 0], [480, 300], [450, 300]] }))).toMatchObject({ status: 422, body: { error: "side_min" } });
+      expect(await c().pg`select room_key, w_cm, d_cm, contour from trial_room_edits where job_id = ${id} order by room_key`).toEqual([
+        { room_key: "p0|r1", w_cm: 450, d_cm: 300, contour: living }, { room_key: "p0|r2", w_cm: 350, d_cm: 300, contour: bed }]);
+      // страница после перезагрузки: контуры в `GET edits`
+      const view = (await get("edits", id)).body as { rooms: { srcId: string; w_cm: number; contour: unknown }[] };
+      expect(view.rooms.map((r) => [r.srcId, r.w_cm, r.contour])).toEqual([["r1", 450, living], ["r2", 350, bed]]);
+      // проём на сдвинутой стене (x = 450): длина стены 300 — окно 300 влезает, 310 нет (по контуру опубликованной версии стены x = 450 нет вовсе)
+      const win = (w: number) => ({ k: KEY, request_id: rq(), base_version: 1, panel: "p0", draft: true,
+        ops: [{ key: "uMOVEDWIN1", kind: "window", c: [450, 150], w_cm: w, removed: false }] });
+      expect(await post("opening-edit", id, win(310))).toMatchObject({ status: 422, body: { error: "wall_short" } });
+      expect(await post("opening-edit", id, win(300))).toMatchObject({ status: 200, body: { draft: true } });
+      // подтверждение: контур из черновика попадает в столбец и едет воркеру
+      expect(await post("confirm", id, confirm())).toMatchObject({ status: 202, body: { confirmed: { rooms: 2, openings: 1 } } });
+      expect((await c().pg`select room_key, contour from trial_room_edits where job_id = ${id} order by room_key`)[1])
+        .toMatchObject({ room_key: "p0|r2", contour: bed });
+      expect((await (await W()).claimRebuild("w1", { edit: true }))!).toMatchObject({ kind: "edit", confirm: true,
+        edits: [{ srcId: "r1", wCm: 450, contour: living }, { srcId: "r2", wCm: 350, dCm: 300, contour: bed }] });
+    });
+
     it("лимит черновиков: сверх — 429 draft_limit, порция откатывается; кнопка подтверждает все", async () => {
       const id = await doneJob();
       const { TRIAL_ROOM_EDIT_LIMITS } = await import("@/lib/trial/upload-limits");

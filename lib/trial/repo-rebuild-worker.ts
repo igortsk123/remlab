@@ -53,7 +53,7 @@ type ClaimRow = {
   kind: "furnish" | "listing" | "edit" | "reparse"; listing_text: string | null; confirm: boolean; source: string | null;
 };
 type EditRow = { panel: string; src_id: string; anchor: unknown; name: string; kind: string; w_cm: number | null; d_cm: number | null; built: boolean;
-  dims_ok: boolean };
+  dims_ok: boolean; contour: unknown };
 /** Что умеет воркер: `listing` — пересборки по тексту агента (Р2-текст), `edit` — правки комнат (T-20261110-36), `reparse` — перечитать
  *  планировку по оператору (T-20261111-02; только вместе с `edit`: правки агента к ней обязательны). `true` — старая форма: listing. */
 export type RebuildSkills = boolean | { listing?: boolean; edit?: boolean; reparse?: boolean };
@@ -63,10 +63,11 @@ export type RebuildSkills = boolean | { listing?: boolean; edit?: boolean; repar
  *  значения (черновик лежит в `draft`). `drafts` — наоборот, только строки-черновики: их получает `reparse`, чтобы перевести на новые
  *  номера той же картой (T-20261111-16/2), в сборку они не идут. */
 export async function editsOf(jobId: string, drafts = false): Promise<TrialRoomEdit[]> {
-  const got = await rows<EditRow>(sql`select panel, src_id, anchor, name, kind, w_cm, d_cm, built, dims_ok from trial_room_edits
+  const got = await rows<EditRow>(sql`select panel, src_id, anchor, name, kind, w_cm, d_cm, built, dims_ok, contour from trial_room_edits
     where job_id = ${jobId} and confirmed_at is ${drafts ? sql`null` : sql`not null`} order by created_at, room_key`);
   return got.map((e) => ({ panel: e.panel, srcId: e.src_id, anchor: jsonOf<{ x: number; y: number }>(e.anchor), name: e.name, kind: e.kind,
-    wCm: e.w_cm, dCm: e.d_cm, built: e.built, dimsOk: e.dims_ok }));
+    wCm: e.w_cm, dCm: e.d_cm, built: e.built, dimsOk: e.dims_ok,
+    contour: e.contour === null || e.contour === undefined ? null : jsonOf<[number, number][]>(e.contour) }));
 }
 
 type OpeningRow = { op_key: string; panel: string; src_idx: number | null; src_c: unknown; kind: TrialOpeningKind; c: unknown;

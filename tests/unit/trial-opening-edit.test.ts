@@ -87,6 +87,33 @@ describe("окна и двери: контракт и правила", () => {
     expect(openingRows(flat, [op({ w_cm: 170 })])).toBe("door_width");
   });
 
+  it("S4: стену тянули (неподтверждённый контур комнаты) — проём едет с ней, не влезающий — wall_short, не молчаливая потеря", () => {
+    // одна комната 500×400, правая стена (дверь s0 в (500,200)) вытянута до x=700; охват панели в версии — 0…500, центр 700 вне него (+100 см)
+    const old = [[0, 0], [500, 0], [500, 400], [0, 400]];
+    const b = { trial: { panels: [{ id: "p0", rooms: [{ id: "living", src_id: "r0", bbox: box(0), contour: old }],
+      openings: [{ kind: "door", c: [500, 200], widthCm: 80 }] }] } };
+    const moved = (x: number) => [[0, 0], [x, 0], [x, 400], [0, 400]];
+    const base = panelNow(b, "p0")!;
+    expect(base.pulled).toBeUndefined();
+    expect(openingRows(base, [op({ key: "s0", c: [700, 200], w_cm: 80 })])).toBe("bad_opening");                     // −контроль: без контура отказ
+    const over = new Map<string, [number, number][]>([["r0", moved(700) as [number, number][]]]);
+    const now = panelNow(b, "p0", over)!;
+    expect(now.pulled).toBe(true);
+    expect(now.box).toEqual({ x0: 0, y0: 0, x1: 700, y1: 400 });
+    expect(openingRows(now, [op({ key: "s0", c: [700, 200], w_cm: 80 })])).toMatchObject([{ key: "s0", c: [700, 200], w: 80, srcC: [500, 200] }]);
+    // новое окно на сдвинутой стене: длина стены 400 — 380 влезает, 410 нет
+    expect(openingRows(now, [op({ key: "uNEWWIN01", kind: "window", c: [700, 200], w_cm: 380 })])).toMatchObject([{ w: 380 }]);
+    expect(openingRows(now, [op({ key: "uNEWWIN01", kind: "window", c: [700, 200], w_cm: 410 })])).toBe("wall_short");
+    // тяга ужала комнату до 70 × 70: дверь 80 см, поехавшая вместе со стеной, не влезает (wall_short); без тяги — сдвиг как раньше (ширину не трогали)
+    const sq = (n: number) => [[0, 0], [n, 0], [n, n], [0, n]] as [number, number][];
+    const small = { trial: { panels: [{ id: "p0", rooms: [{ id: "living", src_id: "r0", bbox: { x: 0, y: 0, w: 70, d: 70 }, contour: sq(70) }],
+      openings: [{ kind: "door", c: [35, 0], widthCm: 80 }] }] } };
+    expect(openingRows(panelNow(small, "p0")!, [op({ key: "s0", c: [35, 70], w_cm: 80 })])).toMatchObject([{ c: [35, 70], w: 80 }]);
+    expect(openingRows(panelNow(small, "p0", new Map([["r0", sq(70)]]))!, [op({ key: "s0", c: [35, 70], w_cm: 80 })])).toBe("wall_short");
+    // комната без неподтверждённого контура — как раньше (чужой src_id не задевает)
+    expect(panelNow(b, "p0", new Map([["r9", sq(70)]]))!.pulled).toBeUndefined();
+  });
+
   it("песочница тура пропускает ручку окон и дверей ЭТОГО задания и только её", () => {
     const id = "a".repeat(22);
     const html = injectTour("<html><head></head><body></body></html>", id, 1);

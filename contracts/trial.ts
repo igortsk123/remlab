@@ -188,6 +188,9 @@ export const trialRoomEditIn = z.object({
   /** true — черновик (T-20261111-16): правка сохраняется без пересборки, в сборку идёт по «Подтвердить планировку» (`confirm`).
    *  Новая страница шлёт всегда; без поля (старая страница) — как раньше: правка подтверждена и сразу ставит пересборку `edit`. */
   draft: z.boolean().optional(),
+  /** Новый контур комнаты (S4 плана try-redaktor-plana-01: тяга стены; вершины в см, координаты панели). Есть — сервер сам считает охват и
+   *  площадь по контуру, `w_cm`/`d_cm` клиента игнорирует; нет — как раньше (габариты, контур масштабирует воркер). */
+  contour: z.array(z.tuple([z.number().finite(), z.number().finite()])).min(3).max(PLAN_EDITOR.contour_max_vertices).optional(),
 });
 export type TrialRoomEditIn = z.infer<typeof trialRoomEditIn>;
 /** Правка, как её получает воркер при claim любой пересборки (накладывает на копию `result` перед сборкой). */
@@ -196,6 +199,8 @@ export type TrialRoomEdit = {
   built: boolean;
   /** «размеры верны» в окне подтверждения (T-20261111-16): сборка ставит комнате `user_dims` и без правки размера */
   dimsOk: boolean;
+  /** контур правки (S4, `trial_room_edits.contour`): вершины в см; null — правка без контура */
+  contour?: [number, number][] | null;
 };
 
 // ── Окна и двери агента на плане тура (план trial-room-edit-01, Е4; `db/init/029-trial-opening-edits.sql`) ─────────────────
@@ -276,7 +281,10 @@ export type TrialEditsView = {
   ok: true; version: number; drafts: number; confirmedAt: string | null; roomsOk: string[];
   /** Черновики, снятые перечитыванием плана после последнего подтверждения (пусто — ничего не снято). */
   dropped: TrialDroppedDraft[];
-  rooms: { room: string | null; panel: string; srcId: string; name: string; kind: string; w_cm: number | null; d_cm: number | null }[];
+  /** `contour` — контур комнаты после тяги стены (S4; null — комнату тянули только габаритами или не тянули): страница после перезагрузки
+   *  рисует тягу из него, а не масштабирует прежний контур. */
+  rooms: { room: string | null; panel: string; srcId: string; name: string; kind: string; w_cm: number | null; d_cm: number | null;
+    contour?: [number, number][] | null }[];
   openings: { panel: string; key: string; kind: TrialOpeningKind; c: [number, number]; w_cm: number; removed: boolean }[];
 };
 

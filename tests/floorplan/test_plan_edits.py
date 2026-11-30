@@ -251,3 +251,55 @@ def test_etazhi_edit_with_nothing_applied_is_no_match(tmp_path):
     fail = next(b for m, p, b in api.calls if p == '/api/trial/worker/rebuild/fail')
     assert fail['code'] == 'no_match'
     assert not any(m == 'POST' and p.endswith('/plan') for m, p, b in api.calls)
+
+
+# ── S4: тяга общей стены → 2D (room_edits) и 3D (plan_edits) ──
+
+def _pull_edits(res, dx_cm=50.0):
+    """Правки с контурами трёх комнат у стены x = 497 см (Кухня, Комната 1, Комната 2): вершины на линии стены уезжают на dx_cm."""
+    import room_edits as RE
+    edits = []
+    for r in res['panels'][0]['rooms']:
+        if not any(abs(p[0] - 497.0) < 1 for p in r['contour']):
+            continue
+        new = [[p[0] + (dx_cm if abs(p[0] - 497.0) < 1 else 0.0), p[1]] for p in r['contour']]
+        edits.append({'panel': 'p0', 'srcId': r['id'], 'anchor': {'x': 0.5, 'y': 0.5}, 'name': '', 'kind': '', 'wCm': None, 'dCm': None,
+                      'built': False, 'contour': new})
+    return RE, edits
+
+
+def test_wall_pull_moves_3d_walls_and_polygons_and_keeps_far_walls():
+    res = result_of(PLAN)
+    RE, edits = _pull_edits(res)
+    assert len(edits) == 3
+    edited, done = RE.apply(res, edits)
+    assert len(done) == 3
+    out = PE.from_result(PLAN, edited)
+    lv = {w['id']: w for w in out['levels'][0]['walls']}
+    assert lv['w_kitchen_r']['from'] == [5.47, 0.0] and lv['w_kitchen_r']['to'] == [5.47, 3.57]       # сама стена — на +0,5 м
+    assert lv['w_kitchen_b']['from'] == [0.0, 2.67] and lv['w_kitchen_b']['to'] == [5.47, 2.67]       # растянулась за вершиной
+    assert lv['w_room1_b']['from'] == [5.47, 3.57] and lv['w_room1_b']['to'] == [9.73, 3.57]
+    assert lv['w_top']['from'] == [0.0, 0.0] and lv['w_top']['to'] == [9.73, 0.0] and lv['w_left']['from'] == [0.0, 0.0]   # дальние — на месте
+    assert lv['w_bath_r']['from'] == [2.67, 2.67]
+    rooms = out['levels'][0]['rooms']
+    assert rooms[0]['polygon'][1] == [5.47, 0.0] and rooms[1]['polygon'][0] == [5.47, 0.0] and rooms[2]['polygon'][0] == [0.0, 2.67]
+    assert PLAN['levels'][0]['walls'][4]['from'] == [4.97, 0]                                           # исходный план не тронут
+
+
+def test_wall_pull_2d_sum_of_areas_and_openings_follow_wall():
+    res = result_of(PLAN)
+    RE, edits = _pull_edits(res)
+    edited, _ = RE.apply(res, edits)
+    ids = [e['srcId'] for e in edits]
+    by = {r['id']: r for r in res['panels'][0]['rooms']}
+    before = sum(RE.poly_area_cm2(by[i]['contour']) for i in ids) / 1e4
+    after = {r['id']: r['areaM2'] for r in edited['panels'][0]['rooms']}
+    # Кухня растёт, Комната 1 (справа) уменьшается, у Комнаты 2 прирастает выступ у той же стены: сумма площадей трёх комнат прежняя
+    assert abs(sum(after[i] for i in ids) - before) <= 0.03 and after[ids[0]] > RE.poly_area_cm2(by[ids[0]]['contour']) / 1e4
+    assert not OE.off_wall(edited, [])                                                                  # пока правок проёмов нет
+    # проём, поставленный страницей на сдвинутую стену (x = 547), — у стены; а оставленный на старой линии (x = 440 → 0) — нет
+    on = {'panel': 'p0', 'key': 'u1', 'kind': 'window', 'c': [547.0, 100.0], 'widthCm': 90, 'removed': False, 'built': False}
+    off = {'panel': 'p0', 'key': 'u2', 'kind': 'window', 'c': [700.0, 800.0], 'widthCm': 90, 'removed': False, 'built': False}
+    edited2, done = OE.apply(edited, [on, off])
+    got = OE.off_wall(edited2, done)
+    assert [k for k, _ in got] == ['u2'] and 'не у стены' in got[0][1]

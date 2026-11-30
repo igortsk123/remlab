@@ -14,7 +14,8 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 // от таблицы текстов до `TRE_KEY`: TRE_TXT, блок TRED PURE, TRED, trErrKey и тексты Р1
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
 const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
-  "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd", "trAreaOpen", "trDimsDraft"];
+  "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd", "trAreaOpen", "trDimsDraft",
+  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -103,8 +104,8 @@ describe("Р2 · площадь = ширина × длина до сотых", (
   it("страница: окно правки и подпись плана считают trAreaWL; пропорции tcfArea на странице нет", () => {
     expect(html).not.toContain("tcfArea");
     expect(html).toContain("value=\"${trFmt(AO.area,2)}\"");
-    expect(html).toContain("Ai.value=trFmt(trAreaWL(w,l),2)");
-    expect(html).toContain("a:d.w>0&&d.d>0?trAreaWL(d.w/100,d.d/100):a0");
+    expect(html).toContain("Ai.value=trFmt(n!=null?n:AO.rect?trAreaWL(w,l):AO.area,2)");
+    expect(html).toContain("d.w>0&&d.d>0?trAreaWL(d.w/100,d.d/100):a0");
   });
 });
 
@@ -180,7 +181,7 @@ describe("Р3 · комната перестраивается на плане �
   it("страница: сохранение черновика и «Отмена» перестраивают план; окно показывает «Наезжает на»; плана-«рамка»", () => {
     expect(html).toContain("const prev=()=>{");
     expect(html).toContain("tcfReplan(); tcfPlanRedraw();");
-    expect(html).toContain("TCF.rooms[id]={name, w:dd.w, d:dd.d}; TRE_PREV.id='';");
+    expect(html).toContain("TCF.rooms[id]={name, w:kc?w_cm:dd.w, d:kc?d_cm:dd.d, contour:kc}; TRE_PREV.id='';");
     expect(html).toContain("data-tr-overlap");
     expect(html).toContain("tcfUnmap(panel,troC(op))");
     expect(html).toContain("function trPlanLayout(PN,BASE)");
@@ -231,12 +232,70 @@ describe("Р4 · тяга общей стены", () => {
     expect(p.openings[4].c).toEqual([104, 294]); expect(p.openings[0]).toBe(PANEL.openings[0]);
     expect(L.trApplyGeo(PANEL, null)).toBe(PANEL);
   });
-  it("страница: «Двигать стену», честная пометка «пока не сохраняется», «Сбросить стены», окна и двери при сдвиге не сохраняются", () => {
+  it("страница (S4): «Двигать стену», пометка «не сохранено» с «Сохранить стены» и «Сбросить стены», тяга уходит на сервер контурами, окна и двери едут со стеной", () => {
     expect(html).toContain('data-tr-op-kind="wall"');
     expect(html).toContain("function troWallStart()");
     expect(html).toContain("data-tr-op=\"wallreset\"");
-    expect(html).toContain("if(TRG.ov){TRO.err='walls_unsaved'; return flatPlan();}");
+    expect(html).not.toContain("walls_unsaved");        // отказа «стены не сохраняются» больше нет
+    expect(html).not.toContain("troWallBlock");         // и блокировки окон и дверей при сдвиге — тоже
+    expect(html).toContain("tcfPost('room-edit',{k:trKey(), request_id:trReqId(), room:id, name:trRoomTitle(id),");
+    expect(html).toContain("contour:g.contour, draft:true}");
+    expect(html).toContain("const troToSend=()=>");
+    expect(html).toContain("TRG.ov=null; TRO.on=false; TRO.ops={}");   // после «Сохранить» несохранённый сдвиг снят, контуры приходят из `GET edits`
+    expect(html).toContain("if(err==='wall_short'&&ov)err='wall_opening';");
+    // тексты отказов Р4 и сервера (S4) — в `Object.assign(TRE_TXT, …)` ниже, RU и EN у каждого
+    for (const c of ["wall_opening", "wall_sized", "bad_contour", "side_min", "side_max"]) expect(html, c).toMatch(new RegExp(`\\n  ${c}:\\[[\`'][^\\n]+,[\`'][^\\n]+\\](,|\\}\\);)\\n`));
     expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR)");
+  });
+});
+
+// S4: тяга стены сохраняется на сервере — страница считает площадь той же формулой, что сервер (`room-contour.ts:contourAreaM2`, `room_edits.area_m2`)
+describe("S4 · контур комнаты: одна площадь на окне, плане и туре", () => {
+  const k = PANEL.rooms.find((r) => r.id === "kitchen-1")!;
+  const rooms = PANEL.rooms;
+  const lim = { side_min_cm: 50, wall_gap_cm: 10, rect_tol: 0.03 };
+  it("trAreaOf: прямоугольник — Ш × Д до сотых, Г-образная — площадь контура (те же числа, что у сервера: 20,98 и 13,95)", () => {
+    expect(L.trAreaOf([[0, 0], [380, 0], [380, 552], [0, 552]], 380, 552)).toBe(20.98);
+    const lk: Pt[] = [[0, 500], [626, 500], [626, 650], [300, 650], [300, 802], [0, 802]];
+    expect(L.trContourArea(lk)).toBe(13.95);
+    expect(L.trBoxOf(lk)).toEqual({ x: 0, y: 500, w: 626, d: 302 });
+    expect(L.trAreaOf(null, 380, 552)).toBe(20.98);                                    // контура нет — Ш × Д
+    // форма — свойство контура: прямоугольный при заявленных сторонах, что не совпадают с его охватом, — всё равно Ш × Д (как `room_edits.area_m2`)
+    expect(L.trAreaOf([[600, 0], [1000, 0], [1000, 350], [600, 350]], 358, 364)).toBe(13.03);
+    expect(L.trAreaOf(lk, 700, 400)).toBe(13.95);
+    expect(L.trContourArea([[0, 0], [400, 0], [400, 295], [395, 300], [0, 300]])).toBe(12);   // скос ≤ 3 % — всё ещё прямоугольник
+  });
+  it("trRoomScale: Г-образная Кухня +10 % по сторонам — площадь контура × 1,21, не Ш × Д охвата", () => {
+    const t = L.trRoomScale(k, k.bbox.w * 1.1, k.bbox.d * 1.1);
+    expect(t.room.areaM2).toBe(L.trContourArea(t.room.contour));
+    expect(t.room.areaM2).not.toBe(L.trAreaWL((k.bbox.w * 1.1) / 100, (k.bbox.d * 1.1) / 100));
+  });
+  it("trApplyContours: сохранённый контур ложится на комнату (охват и площадь по нему), остальные — те же объекты; без контуров — та же панель", () => {
+    const c: Pt[] = [[11, 244], [687, 244], [687, 558], [11, 558]];
+    const p = L.trApplyContours(PANEL, { living: c });
+    expect(p.rooms[1]).toMatchObject({ contour: c, bbox: { x: 11, y: 244, w: 676, d: 314 }, areaM2: 21.23, contoured: true });
+    expect(p.rooms[0]).toBe(PANEL.rooms[0]);
+    expect(L.trApplyContours(PANEL, {})).toBe(PANEL);
+    expect(L.trApplyContours(PANEL, { living: [[0, 0], [1, 1]] })).toBe(PANEL);        // не контур — не трогаем
+  });
+  it("trWallMove: проём, что на новом месте не влезает, — отказ opening с номером проёма (молча не теряем); влезает — едет со стеной", () => {
+    const edgeX = { a: [429, 860] as Pt, u: [0, -1] as Pt, L: 185 };                    // стена Санузела со стороны Кухни, x = 429
+    const w = L.trWallFrom(rooms, edgeX, 12);
+    const door = { kind: "door", c: [429, 770], widthCm: 76, exterior: false };         // дверь на самой стене
+    expect(L.trWallMove(rooms, [door], w, 25, lim, 45)).toMatchObject({ ok: true, moves: [{ i: 0, c: [454, 770] }], off: [] });
+    // верх Санузела (y = 675) на +100: боковые стены Санузела и Кухни становятся по 85 см, дверь Санузла (77 см, центр y = 803,5) на них уже не влезает
+    const top = L.trWallFrom(rooms, { a: [224, 675] as Pt, u: [1, 0] as Pt, L: 205 }, 12);
+    expect(L.trWallMove(rooms, PANEL.openings, top, 100, lim, 45)).toMatchObject({ ok: false, reason: "opening", off: [6] });
+    expect(L.trWallMove(rooms, PANEL.openings, top, 30, lim, 45).ok).toBe(true);          // на +30 боковая стена 155 см — дверь на месте
+    expect(L.trWallMove(rooms, [], top, 100, lim, 45).ok).toBe(true);                      // нет проёмов — нечему не влезть
+  });
+  it("tredFit: проём целиком в пределах ребра — да; вылез за край или ребро короче проёма — нет", () => {
+    expect(L.tredFit(rooms, [124.5, 860], 87, 45)).toBe(true);
+    expect(L.tredFit(rooms, [20, 860], 87, 45)).toBe(false);                             // сошёл с конца стены (x от 11)
+    expect(L.tredFit(rooms, [300, 100], 87, 3)).toBe(false);                             // стены рядом нет
+  });
+  it("запасные пределы страницы (TRED_DEF) = plan-editor.json, в том числе контур и допуск прямоугольника", () => {
+    for (const key of ["side_min_cm", "side_max_cm", "wall_gap_cm", "snap_cm", "contour_max_vertices", "rect_tol"] as const) expect(L.TRED_DEF?.[key], key).toBe(PLAN_EDITOR[key]);
   });
 });
 
@@ -316,8 +375,8 @@ describe("Р6 · оранжевые «Добавить окно / дверь / �
 // ПРИЁМКА, ЦИКЛ 1 (менеджер, кадры 05/08/01): окно правки не меняет площадь «за спиной» · подпись тяги стены не на имени комнаты · кадр без сдвига
 const tcfLabel = (() => {
   const src = cut("function tcfLabel(id,title,a0){", "// Главная:");
-  return (TCF: Record<string, unknown>, id: string, a0: number): { title: string; a: number } =>
-    src ? (new Function("TCF", "TRG", "trAreaWL", `${src};return tcfLabel;`)(TCF, { ov: null }, L.trAreaWL) as (i: string, t: string, a: number) => { title: string; a: number })(id, "Кухня", a0) : { title: "", a: -1 };
+  return (TCF: Record<string, unknown>, id: string, a0: number, area: Record<string, number> = {}): { title: string; a: number } =>
+    src ? (new Function("TCF", "TRG", "TCF_AREA", "trAreaWL", `${src};return tcfLabel;`)(TCF, { ov: null }, area, L.trAreaWL) as (i: string, t: string, a: number) => { title: string; a: number })(id, "Кухня", a0) : { title: "", a: -1 };
 })();
 describe("Ц1 · окно правки открывается с показанной площадью", () => {
   const k = PANEL.rooms.find((r) => r.id === "kitchen-1")!;
@@ -346,8 +405,8 @@ describe("Ц1 · окно правки открывается с показан�
     expect(L.trDimsDraft(710.5, 301.7, { w: 700.4, d: 301.7 }).w).toBe(710.5);
   });
   it("страница: окно берёт площадь плана (tcfLabel), Ш × Д только у прямоугольной после правки стороны, подсказка про контур RU и EN, плитка «Подтвердить» не показывает 0 × 0", () => {
-    expect(html).toContain("const AO=trAreaOpen(tcfLabel(id,title,+hr.areaM2||0).a,W1,L1);");
-    expect(html).toContain("if(AO.rect&&w>0&&l>0)Ai.value=trFmt(trAreaWL(w,l),2)");
+    expect(html).toContain("const AO=trAreaOpen(tcfLabel(id,title,+hr.areaM2||0).a,W1,L1,TRED.rect_tol);");
+    expect(html).toContain("AO.rect?trAreaWL(w,l):AO.area");
     expect(html).toContain("Комната не прямоугольная: площадь считаем по контуру");
     expect(html).toContain("The room isn’t rectangular: we take the area from its outline");
     expect(html).toContain("const w=(d&&d.w>0?d.w:pr.w)/100, l=(d&&d.d>0?d.d:pr.d)/100");

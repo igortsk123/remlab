@@ -13,6 +13,7 @@ import { randomToken } from "@/lib/token";
 import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
+import { checkContour, sameContour, scaleContour, type Pt } from "@/lib/trial/room-contour";
 import { checkDraftLimit, DraftLimit, dropRoomDraft, seenRequest, writeRoomDraft } from "@/lib/trial/repo-draft";
 import { q, type Tx } from "@/lib/trial/repo-rebuild";
 import { roomKindOf } from "@/lib/trial/room-kind";
@@ -21,13 +22,15 @@ import { TRIAL_ROOM_EDIT_LIMITS } from "@/lib/trial/upload-limits";
 export const EDIT_THRESHOLD_CM = 10;
 
 export type RoomEditAsk =
-  | { ok: true; repeated: boolean; unchanged: boolean; edit: { id: string; status: string } | null; draft?: true }
+  | { ok: true; repeated: boolean; unchanged: boolean; edit: { id: string; status: string } | null; draft?: true; areaM2?: number }
   | { ok: false; status: number; error: string; version?: number };
 
 type Box = { x: number; y: number; w: number; d: number };
-type PlanRoom = { id: string; src_id: unknown; name?: string | null; kind: string; bbox: Box; edited?: { w: number; d: number } | null };
+type PlanRoom = { id: string; src_id: unknown; contour?: unknown; name?: string | null; kind: string; bbox: Box; edited?: { w: number; d: number } | null };
 export type RoomNow = {
   panel: string; srcId: string; name: string; title: string; kind: string; orig: Box; w: number; d: number; anchor: { x: number; y: number };
+  /** контур комнаты, как его видит страница (после построенных правок); null — в плане его нет */
+  contour: Pt[] | null;
 };
 type Bundle = { trial?: { panels?: { id: string; rooms?: PlanRoom[] }[] }; apartment_rooms?: { id?: string; titleRu?: string }[] };
 type JobRow = { status: string; edit_key_hash: string | null; bundle_version: number; past_term: boolean };
@@ -49,7 +52,9 @@ export function roomNow(bundle: unknown, room: string): RoomNow | null {
     const sx = Math.max(...bs.map((b) => b.x + b.w)) - x0 || 1, sy = Math.max(...bs.map((b) => b.y + b.d)) - y0 || 1;
     const c = { x: (r.bbox.x + r.bbox.w / 2 - x0) / sx, y: (r.bbox.y + r.bbox.d / 2 - y0) / sy };
     return { panel: p.id, srcId: String(r.src_id), name: String(r.name ?? ""), title, kind: r.kind, orig: r.bbox,
-      w: r.edited?.w ?? r.bbox.w, d: r.edited?.d ?? r.bbox.d, anchor: { x: +c.x.toFixed(4), y: +c.y.toFixed(4) } };
+      w: r.edited?.w ?? r.bbox.w, d: r.edited?.d ?? r.bbox.d, anchor: { x: +c.x.toFixed(4), y: +c.y.toFixed(4) },
+      contour: Array.isArray(r.contour) && r.contour.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+        ? (r.contour as Pt[]) : null };
   }
   return null;
 }
@@ -85,11 +90,27 @@ export async function askRoomEdit(id: string, inp: TrialRoomEditIn, dir = trialD
     let now: RoomNow | null = null;
     try { now = text === null ? null : roomNow(JSON.parse(text), inp.room); } catch { now = null; }
     if (!now) return no(422, "bad_room");
-    const dims = nextDims(now, inp.w_cm, inp.d_cm);
-    const sameDims = sameAsBuilt(now, dims);
+    // контур (S4): охват и площадь считает сервер по контуру, `w_cm`/`d_cm` клиента не берём; «как построено» — тот же контур страницы
+    // Контур уже хранится у комнаты (тянули стену), а пришли только габариты/имя (окно правки): правка — полное состояние комнаты, поэтому
+    // контур не теряем: габариты масштабируют ХРАНИМЫЙ контур (от центра охвата, как `room_edits._scaled`), без габаритов — он остаётся
+    const roomKey0 = `${now.panel}|${now.srcId}`;
+    let cIn: readonly Pt[] | undefined = inp.contour;
+    if (!cIn) {
+      const [prev] = await q<{ c: unknown }>(tx, sql`select coalesce(draft->'contour', contour) as c from trial_room_edits
+          where job_id = ${id} and room_key = ${roomKey0}`);
+      const stored = Array.isArray(prev?.c) ? (prev!.c as Pt[]) : null;
+      const want = nextDims(now, inp.w_cm, inp.d_cm);
+      if (stored) cIn = want ? scaleContour(stored, want.w, want.d) : stored;
+    }
+    const chk = cIn ? checkContour(cIn) : null;
+    if (chk && !chk.ok) return no(422, chk.error);
+    const contour = cIn && chk?.ok ? (cIn.map((p) => [p[0], p[1]]) as [number, number][]) : null;
+    const dims = chk?.ok ? { w: r1(chk.bbox.w), d: r1(chk.bbox.d) } : nextDims(now, inp.w_cm, inp.d_cm);
+    const sameDims = contour ? sameContour(contour, now.contour) : sameAsBuilt(now, dims);
+    const areaM2 = chk?.ok ? chk.areaM2 : undefined;
     // окошко показывает подпись страницы (`titleRu`), сборщик хранит подпись плана (`name`) — любое из них = имя не меняли
     const sameName = inp.name === now.name || inp.name === now.title;
-    const roomKey = `${now.panel}|${now.srcId}`;
+    const roomKey = roomKey0;
     if (sameName && sameDims) {
       if (inp.draft) await dropRoomDraft(tx, id, roomKey);       // вернули к построенному — черновика больше нет
       return { ok: true, repeated: false, unchanged: true, edit: null };
@@ -98,22 +119,22 @@ export async function askRoomEdit(id: string, inp: TrialRoomEditIn, dir = trialD
     const name = (sameName ? now.name || now.title : inp.name).slice(0, 60) || inp.name;
     if (inp.draft) {                                             // черновик: без пересборки и без суточного счёта (T-20261111-16)
       await writeRoomDraft(tx, id, { roomKey, panel: now.panel, srcId: now.srcId, anchor: now.anchor, name, kind, w: dims?.w ?? null,
-        d: dims?.d ?? null, requestId: inp.request_id });
+        d: dims?.d ?? null, requestId: inp.request_id, contour });
       await checkDraftLimit(tx, id);
-      return { ok: true, repeated: false, unchanged: false, edit: null, draft: true };
+      return { ok: true, repeated: false, unchanged: false, edit: null, draft: true, ...(areaM2 !== undefined ? { areaM2 } : {}) };
     }
     const gate = await editGate(tx, id);
     if (!gate.ok) return gate;
     const edit = await queueEdit(tx, id, inp.request_id, job.bundle_version, gate.active);
     // старая страница (без `draft`): правка подтверждена сразу и едет с этой пересборкой; черновик этой комнаты (если был) она заменяет
-    await tx.execute(sql`insert into trial_room_edits (job_id, room_key, panel, src_id, anchor, name, kind, w_cm, d_cm, built, request_id,
+    await tx.execute(sql`insert into trial_room_edits (job_id, room_key, panel, src_id, anchor, name, kind, w_cm, d_cm, contour, built, request_id,
           confirmed_at, rebuild_id)
         values (${id}, ${roomKey}, ${now.panel}, ${now.srcId}, ${JSON.stringify(now.anchor)}::jsonb, ${name}, ${kind},
-          ${dims?.w ?? null}, ${dims?.d ?? null}, false, ${inp.request_id}, now(), ${edit.id})
+          ${dims?.w ?? null}, ${dims?.d ?? null}, ${contour ? JSON.stringify(contour) : null}::jsonb, false, ${inp.request_id}, now(), ${edit.id})
         on conflict (job_id, room_key) do update set name = excluded.name, kind = excluded.kind, w_cm = excluded.w_cm, d_cm = excluded.d_cm,
-          anchor = excluded.anchor, built = false, request_id = excluded.request_id, updated_at = now(), confirmed_at = now(),
+          contour = excluded.contour, anchor = excluded.anchor, built = false, request_id = excluded.request_id, updated_at = now(), confirmed_at = now(),
           rebuild_id = excluded.rebuild_id, draft = null`);
-    return { ok: true, repeated: false, unchanged: false, edit };
+    return { ok: true, repeated: false, unchanged: false, edit, ...(areaM2 !== undefined ? { areaM2 } : {}) };
   }).catch((e: unknown): RoomEditAsk => {
     if (e instanceof DraftLimit) return no(429, "draft_limit");
     throw e;

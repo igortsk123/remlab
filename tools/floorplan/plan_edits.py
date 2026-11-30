@@ -23,6 +23,8 @@ import copy
 import math
 import re
 
+import room_edits
+
 UNIT = {'cm': 1.0, 'm': 100.0, 'mm': 0.1}          # = plan_to_result.UNIT
 THICK_CM = {'exterior': 30.0, 'interior': 12.0, 'partition': 8.0}
 KEEP_WALL_CM = 25.0
@@ -97,7 +99,8 @@ def _new_id(key: str, used: set) -> str:
 def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> int:
     """Правки комнат агента (S1 плана try-redaktor-plana-01) → комнаты уровня для 3D: комната `p<i>-r<j>` переходника = j-я комната
     уровня (`plan_to_result.convert_level`). Имя, данное человеком (`user_name`), — в `name`; размер (`edited`) — площадь `area` = Ш × Д
-    (S3, та же, что на 2D: `room_edits._scaled`). Стены 3D не двигаются (как 2D-план: стены и проёмы панели как прочитаны; тяга стен — S4).
+    (S3, та же, что на 2D: `room_edits._scaled`; у комнаты с контуром, S4, — по контуру, `room_edits.area_m2`). Стены 3D идут за 2D-планом:
+    сдвинутая стена (контур комнаты, S4) — и в 3D на новом месте (`walls_from_result`, `follow_point`), без контура — как прочитаны.
     → сколько комнат правлено."""
     src = level.get('rooms') or []
     n = 0
@@ -118,6 +121,36 @@ def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> i
     return n
 
 
+def walls_from_result(level: dict, panel: dict, k: float, log=None) -> int:
+    """Тяга стены (S4 плана try-redaktor-plana-01) → 3D: у комнат панели с контуром правки (`room_edits._contoured`: `moved_from` — прежний
+    контур) стены уровня и полигоны комнат едут за контуром тем же правилом, что полосы стен 2D (`room_edits.follow_point`: у вершины — как
+    вершина, у ребра — доля вдоль и отступ сохраняются). Проёмы стоят на стене (`wall` + `offset`) — едут с ней; правленые страницей — `_place`
+    после этого. Правило геометрическое: без id стен и комнат. → сколько точек (концы стен, вершины полигонов) сдвинуто."""
+    pairs = [(r['moved_from']['contour'], r['contour']) for r in panel.get('rooms') or []
+             if r.get('moved_from') and len(r['moved_from'].get('contour') or []) == len(r.get('contour') or []) >= 3]
+    if not pairs:
+        return 0
+    n = 0
+
+    def move(pt):
+        nonlocal n
+        p = _cm(pt, k)
+        q = room_edits.follow_point(p, pairs)
+        if q == p:
+            return list(pt)
+        n += 1
+        return [round(q[0] / k, 4), round(q[1] / k, 4)]
+
+    for w in level.get('walls') or []:
+        w['from'], w['to'] = move(w['from']), move(w['to'])
+    for r in level.get('rooms') or []:
+        if r.get('polygon'):
+            r['polygon'] = [move(p) for p in r['polygon']]
+    if log:
+        log(f'3D: тяга стены — сдвинуто точек {n} (контуров комнат {len(pairs)})')
+    return n
+
+
 def from_result(plan: dict, edited: dict, log=None) -> dict:
     """Копия плана с правками итоговой панели `edited` (результат после `room_edits.apply` и `opening_edits.apply`): имя и площадь
     правленых комнат (`rooms_from_result`), окна и двери. Панели без ключей проёмов — проёмы уровня как были. → новый план (исходный не
@@ -129,6 +162,7 @@ def from_result(plan: dict, edited: dict, log=None) -> dict:
         pan = pans.get(f'p{i}')
         if pan is not None:
             rooms_from_result(lv, pan, i, k, log)
+            walls_from_result(lv, pan, k, log)
         if pan is None or not any('key' in o for o in pan.get('openings') or []):
             continue
         src = lv.get('openings') or []

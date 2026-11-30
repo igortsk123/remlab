@@ -26,12 +26,17 @@ const WALL_NEAR_CM = 35;
 
 type Pt = [number, number];
 type PageOpening = { kind?: string; c?: Pt; widthCm?: number; key?: string; srcC?: Pt };
-type PlanRoom = { bbox?: { x: number; y: number; w: number; d: number }; contour?: Pt[] };
+type PlanRoom = { bbox?: { x: number; y: number; w: number; d: number }; contour?: Pt[]; src_id?: unknown };
+/** Контуры комнат панели, которых в опубликованной версии ещё нет (тяга стены, S4: черновик или подтверждённая, но не собранная правка),
+ *  по id комнаты прочитанного плана (`src_id`): стена, на которую страница ставит проём, уже на новом месте. */
+export type ContourOver = ReadonlyMap<string, Pt[]>;
 type Bundle = { trial?: { panels?: { id: string; rooms?: PlanRoom[]; openings?: PageOpening[] }[] } };
 /** Проём панели в версии данных: ключ страницы, тип, центр, ширина и центр как прочитан (у распознанного). */
 export type OpeningNow = { key: string; kind: string; c: Pt; w: number; srcC: Pt | null };
 /** `edges` — рёбра контуров комнат панели (стены, на которые страница ставит проём; S2: ширина ≤ длины стены). */
-export type PanelNow = { openings: OpeningNow[]; box: { x0: number; y0: number; x1: number; y1: number }; edges?: [Pt, Pt][] };
+export type PanelNow = { openings: OpeningNow[]; box: { x0: number; y0: number; x1: number; y1: number }; edges?: [Pt, Pt][];
+  /** панель читалась с неподтверждёнными контурами комнат: сдвинутый проём проверяется на длину стены, как поставленный заново */
+  pulled?: boolean };
 export type OpeningRow = { key: string; srcIdx: number | null; srcC: Pt | null; kind: TrialOpeningKind; c: Pt; w: number; removed: boolean };
 /** Отказ правки проёма (422): `bad_opening` — проёма нет / центр вне плана; `door_width` — дверь вне `TRIAL_DOOR_CM`; `wall_short` — шире стены. */
 export type OpeningRefusal = "bad_opening" | "door_width" | "wall_short";
@@ -51,8 +56,17 @@ export function wallLenAt(now: PanelNow, c: Pt): number | null {
 const no = (status: number, error: string, version?: number): RoomEditAsk => ({ ok: false, status, error, ...(version !== undefined ? { version } : {}) });
 
 /** Панель плана в версии данных → её проёмы с ключами (у сборки без правок проёмов ключа нет — `s<номер>`) и охват комнат. */
-export function panelNow(bundle: unknown, panel: string): PanelNow | null {
-  const p = (bundle as Bundle)?.trial?.panels?.find((x) => x.id === panel);
+export function panelNow(bundle: unknown, panel: string, over?: ContourOver): PanelNow | null {
+  const p0 = (bundle as Bundle)?.trial?.panels?.find((x) => x.id === panel);
+  // комната с неподтверждённым контуром: контур и охват — новые (проёмы страница ставит по ним)
+  const has = (r: PlanRoom) => r.src_id !== undefined && r.src_id !== null && !!over?.has(String(r.src_id));
+  const pulled = !!p0 && (p0.rooms ?? []).some(has);
+  const p = p0 && pulled ? { ...p0, rooms: (p0.rooms ?? []).map((r): PlanRoom => {
+    const c = has(r) ? over?.get(String(r.src_id)) : undefined;
+    if (!c) return r;
+    const xs = c.map((v) => v[0]), ys = c.map((v) => v[1]), x = Math.min(...xs), y = Math.min(...ys);
+    return { ...r, contour: c, bbox: { x, y, w: Math.max(...xs) - x, d: Math.max(...ys) - y } };
+  }) } : p0;
   const bs = (p?.rooms ?? []).map((r) => r.bbox).filter((b): b is NonNullable<PlanRoom["bbox"]> => !!b);
   if (!p || !bs.length) return null;
   const openings = (p.openings ?? []).flatMap((o, i): OpeningNow[] => {
@@ -67,7 +81,7 @@ export function panelNow(bundle: unknown, panel: string): PanelNow | null {
       return [[+v[0], +v[1]], [+n[0], +n[1]]];
     }) : [];
   });
-  return { openings, edges, box: { x0: Math.min(...bs.map((b) => b.x)), y0: Math.min(...bs.map((b) => b.y)),
+  return { openings, edges, ...(pulled ? { pulled } : {}), box: { x0: Math.min(...bs.map((b) => b.x)), y0: Math.min(...bs.map((b) => b.y)),
     x1: Math.max(...bs.map((b) => b.x + b.w)), y1: Math.max(...bs.map((b) => b.y + b.d)) } };
 }
 
@@ -88,7 +102,9 @@ export function openingRows(now: PanelNow, ops: TrialOpeningEditIn["ops"]): Open
     if (cur && !op.removed && cur.kind === op.kind && Math.hypot(cur.c[0] - c[0], cur.c[1] - c[1]) < 1 && Math.abs(cur.w - w) < 1) continue;
     const sized = !op.removed && (!cur || Math.abs(cur.w - w) >= 1 || cur.kind !== op.kind);   // ширину или вид задал человек
     if (sized && op.kind === "door" && (w < TRIAL_DOOR_CM.min || w > TRIAL_DOOR_CM.max)) return "door_width";
-    const wall = sized ? wallLenAt(now, c) : null;
+    // стену тянули (S4): проём, поехавший с ней, должен влезть на сдвинутую стену — иначе «не влезает» (`wall_short`), а не молчаливая потеря
+    const moved = !!cur && !op.removed && Math.hypot(cur.c[0] - c[0], cur.c[1] - c[1]) >= 1;
+    const wall = sized || (now.pulled && moved) ? wallLenAt(now, c) : null;
     if (wall !== null && w > wall + 1) return "wall_short";
     const src = op.key.startsWith("s");
     out.push({ key: op.key, srcIdx: src ? Number(op.key.slice(1)) : null, srcC: src ? (cur?.srcC ?? null) : null, kind: op.kind, c, w,
@@ -123,7 +139,8 @@ export async function askOpeningEdit(id: string, raw: OpeningAsk & { k?: string 
     if (job.bundle_version !== inp.base_version) return no(409, "stale", job.bundle_version);
     const text = await readBundle(dir, id, job.bundle_version);
     let now: PanelNow | null = null;
-    try { now = text === null ? null : panelNow(JSON.parse(text), inp.panel); } catch { now = null; }
+    const over = await pulledContours(tx, id, inp.panel);
+    try { now = text === null ? null : panelNow(JSON.parse(text), inp.panel, over); } catch { now = null; }
     if (!now) return no(422, "bad_opening");
     const rows = openingRows(now, inp.ops);
     if (typeof rows === "string") return no(422, rows);
@@ -165,6 +182,20 @@ export async function askOpeningEdit(id: string, raw: OpeningAsk & { k?: string 
     if (e instanceof DraftLimit) return no(429, "draft_limit");
     throw e;
   });
+}
+
+/** Контуры комнат панели из правок, что в опубликованную версию ещё не вошли (черновик или подтверждённая, но не собранная): в той же
+ *  транзакции, что и правка проёма. Черновик — полное состояние комнаты (нет ключа контура — тяги нет), иначе — столбец `contour`. */
+async function pulledContours(tx: Tx, id: string, panel: string): Promise<ContourOver> {
+  const rs = await q<{ src_id: string; c: unknown }>(tx, sql`select src_id, case when draft is not null then draft->'contour' else contour end as c
+      from trial_room_edits where job_id = ${id} and panel = ${panel} and (draft is not null or not built)`);
+  const out = new Map<string, Pt[]>();
+  for (const r of rs) {
+    const c = typeof r.c === "string" ? jsonOf<unknown>(r.c) : r.c;
+    if (Array.isArray(c) && c.length >= 3 && c.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])))
+      out.set(String(r.src_id), c.map((p): Pt => [Number(p[0]), Number(p[1])]));
+  }
+  return out;
 }
 
 async function checkOpeningsMax(tx: Tx, id: string): Promise<void> {
