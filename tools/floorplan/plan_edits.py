@@ -99,7 +99,8 @@ def _new_id(key: str, used: set) -> str:
 def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> int:
     """Правки комнат агента (S1 плана try-redaktor-plana-01) → комнаты уровня для 3D: комната `p<i>-r<j>` переходника = j-я комната
     уровня (`plan_to_result.convert_level`). Имя, данное человеком (`user_name`), — в `name`; размер (`edited`) — площадь `area` = Ш × Д
-    (S3, та же, что на 2D: `room_edits._scaled`). Стены 3D не двигаются (как 2D-план: стены и проёмы панели как прочитаны; тяга стен — S4).
+    (S3, та же, что на 2D: `room_edits._scaled`; у комнаты с контуром, S4, — по контуру, `room_edits.area_m2`). Стены 3D идут за 2D-планом:
+    сдвинутая стена (контур комнаты, S4) — и в 3D на новом месте (`walls_from_result`, `follow_point`), без контура — как прочитаны.
     → сколько комнат правлено."""
     src = level.get('rooms') or []
     n = 0
