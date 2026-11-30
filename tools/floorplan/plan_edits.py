@@ -22,6 +22,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+from pathlib import Path
 
 import room_edits
 
@@ -240,21 +241,105 @@ def fill_areas(plan: dict) -> dict:
     return out
 
 
-SLUZHEBNOE_PLAN = ('tolshchina_lista',)            # ключи корня плана, которые пишет наш код, а Planwalk не знает
-SLUZHEBNOE_STENA = 'thickness_px'                   # стена: `thickness_px`, `thickness_px_n`, `thickness_px_ok`, `thickness_px_vid` (`etazhi/tolshchina.py`)
+PLANWALK_HTML = Path(__file__).resolve().parents[2] / 'public' / 'vendor' / 'planwalk' / 'planwalk.html'
+PLANWALK_KINDS = {'walls': 'wall', 'openings': 'opening', 'rooms': 'room', 'stairs': 'stair', 'furniture': 'furniture'}   # список этажа → объект схемы
+SLUZHEBNOE_PLAN = ('tolshchina_lista',)            # запас, если схему просмотрщика не прочитать: ключи корня плана, которые пишет наш код
+SLUZHEBNOE_STENA = 'thickness_px'                   # запас: у стены `thickness_px`, `thickness_px_n`, `thickness_px_ok`, `thickness_px_vid` (`etazhi/tolshchina.py`)
 
 
-def ubrat_sluzhebnoe(plan: dict) -> dict:
-    """Копия плана без полей замера толщины по пикселям (`tolshchina_lista` в корне, `thickness_px*` у стен): план в Planwalk («Посмотреть в 3D»)
-    идёт по строгой схеме (`additionalProperties: false` у корня и стены), лишний ключ — ошибка проверки. `thickness` агента не трогаем.
-    T-20261130-tolshchina-po-pikselyam, вопрос 131 п.5 / ответ router 30.11; тест `tests/floorplan/test_tolshchina_skvoz.py` сверяет ключи со схемой просмотрщика."""
+def _skobki(t: str, i: int) -> str:
+    """Текст объекта `{…}` в минифицированной схеме с позиции открывающей скобки (в строках схемы скобок нет)."""
+    d = 0
+    for j in range(i, len(t)):
+        d += (t[j] == '{') - (t[j] == '}')
+        if d == 0:
+            return t[i:j + 1]
+    raise ValueError('скобки схемы Planwalk не сошлись')
+
+
+def _klyuchi_verhnie(obj: str) -> list:
+    """Ключи верхнего уровня объекта `{a:…,b:…}` (строки в кавычках пропускаем)."""
+    keys, d, i = [], 0, 0
+    while i < len(obj):
+        c = obj[i]
+        if c == '"':
+            i = obj.index('"', i + 1) + 1
+            continue
+        if c in '{[':
+            d += 1
+        elif c in '}]':
+            d -= 1
+        elif d == 1 and obj[i - 1] in '{,':
+            m = re.match(r'[A-Za-z_][A-Za-z0-9_]*(?=:)', obj[i:])
+            if m:
+                keys.append(m.group(0))
+                i += len(m.group(0))
+                continue
+        i += 1
+    return keys
+
+
+_PLANWALK_CACHE: dict = {}
+
+
+def planwalk_klyuchi(path=None) -> dict:
+    """Допустимые ключи plan.v1 по СТРОГОЙ схеме просмотрщика (`public/vendor/planwalk/planwalk.html`, `additionalProperties:false`):
+    {'root', 'level', 'wall', 'opening', 'room', 'stair', 'furniture': [ключи]}. Разбор вендорного файла, не списком руками: обновили просмотрщик —
+    правило обновилось само. Не нашли объект схемы / скобки не сошлись → ValueError (звавший решает, что делать). `meta` в схеме свободный — не здесь."""
+    p = Path(path) if path else PLANWALK_HTML
+    if str(p) in _PLANWALK_CACHE:
+        return _PLANWALK_CACHE[str(p)]
+    t = p.read_text(encoding='utf-8')
+    out = {}
+    for name in ('level', 'wall', 'opening', 'room', 'stair', 'furniture'):
+        m = re.search(r'(?<![A-Za-z_$])%s:\{type:"object"' % name, t)
+        if not m:
+            raise ValueError(f'в planwalk.html нет схемы «{name}»')
+        obj = _skobki(t, m.start() + len(name) + 1)
+        k = obj.find('properties:{')
+        if k < 0 or 'additionalProperties:!1' not in obj[:k]:
+            raise ValueError(f'схема «{name}» в planwalk.html не строгая или без properties')
+        out[name] = _klyuchi_verhnie(_skobki(t, m.start() + len(name) + 1 + k + len('properties:')))
+    m = re.search(r'additionalProperties:!1,properties:\{version:\{const:1\}', t)
+    if not m:
+        raise ValueError('в planwalk.html нет схемы корня плана')
+    out['root'] = _klyuchi_verhnie(_skobki(t, m.start() + len('additionalProperties:!1,properties:')))
+    _PLANWALK_CACHE[str(p)] = out
+    return out
+
+
+def ubrat_sluzhebnoe(plan: dict, log=None, path=None) -> dict:
+    """Копия плана для Planwalk («Посмотреть в 3D»): на каждом уровне (корень, этаж, стена, проём, комната, лестница, мебель) остаются только ключи,
+    которые разрешает строгая схема просмотрщика (`planwalk_klyuchi`); `meta` свободный — не трогаем. Всё остальное — наши служебные поля
+    (`thickness_px*`, `tolshchina_lista`, `src`/`storona`/`komnata` у дорисованных дверей и окон балкона…) — в копию не идёт: просмотрщик показывает
+    по каждому красную плашку «properties ignored» и значок ошибок на странице клиента. План на диске и `thickness` агента не меняются (копия).
+    Схему не прочитать (нет файла, формат вендорного файла сменился) → запасной путь: убираем только известные нам поля замера толщины, `log` скажет.
+    T-20261130-planwalk-lishnie-klyuchi (директор router 30.11); ранее — T-20261130-tolshchina-po-pikselyam. Тест: `tests/floorplan/test_planwalk_klyuchi.py`."""
     out = copy.deepcopy(plan)
-    for k in SLUZHEBNOE_PLAN:
-        out.pop(k, None)
+    try:
+        ok = planwalk_klyuchi(path)
+    except (OSError, ValueError) as e:
+        if log:
+            log(f'схема Planwalk не прочитана ({type(e).__name__}: {e}) — убираю только поля замера толщины')
+        for k in SLUZHEBNOE_PLAN:
+            out.pop(k, None)
+        for lv in out.get('levels') or []:
+            for w in (lv.get('walls') or []) if isinstance(lv, dict) else []:
+                for k in [k for k in w if str(k).startswith(SLUZHEBNOE_STENA)]:
+                    del w[k]
+        return out
+    for k in [k for k in out if k not in ok['root'] and k != 'meta']:
+        del out[k]
     for lv in out.get('levels') or []:
-        for w in lv.get('walls') or []:
-            for k in [k for k in w if str(k).startswith(SLUZHEBNOE_STENA)]:
-                del w[k]
+        if not isinstance(lv, dict):
+            continue
+        for k in [k for k in lv if k not in ok['level']]:
+            del lv[k]
+        for key, kind in PLANWALK_KINDS.items():
+            for x in lv.get(key) or []:
+                if isinstance(x, dict):
+                    for k in [k for k in x if k not in ok[kind]]:
+                        del x[k]
     return out
 
 
