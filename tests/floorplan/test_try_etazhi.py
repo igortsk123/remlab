@@ -494,13 +494,17 @@ def test_runner_command_is_snapshot_code_only(tmp_path, sheet, monkeypatch):
     te.prepare_plans(ctx)
     got = {}
 
-    class R:
-        returncode = 0
+    class R:                                                    # подмена Popen раннера агента: вышел сразу с кодом 0
+        returncode, pid = 0, 4242
+
+        def wait(self, timeout=None):
+            return 0
 
     def fake_run(cmd, **kw):
         got['cmd'], got['env'] = cmd, kw['env']
+        assert kw['start_new_session'] is True                  # своя группа: обрыв по сроку гасит только этого агента
         return R()
-    monkeypatch.setattr(te.subprocess, 'run', fake_run)
+    monkeypatch.setattr(te.subprocess, 'Popen', fake_run)
     assert te.agent_step(ctx) == 0
     cmd = got['cmd']
     assert cmd[1] == '-I' and cmd[2] == str(Path(snap['dir']) / 'run_sb100.agent.py')
@@ -706,13 +710,16 @@ def test_agent_step_passes_scheme_to_reader_p(tmp_path, sheet, monkeypatch):
     ctx.agent_env = {'TRY_ULUCHSH_SHEMA': '/x/shema.png'}
     got = {}
 
-    class R:
-        returncode = 0
+    class R:                                                    # подмена Popen раннера агента: вышел сразу с кодом 0
+        returncode, pid = 0, 4242
+
+        def wait(self, timeout=None):
+            return 0
 
     def fake_run(cmd, **kw):
         got['env'] = kw['env']
         return R()
-    monkeypatch.setattr(te.subprocess, 'run', fake_run)
+    monkeypatch.setattr(te.subprocess, 'Popen', fake_run)
     te.agent_step(ctx)
     assert got['env']['TRY_ULUCHSH_SHEMA'] == '/x/shema.png' and got['env']['VORONKA_DIR'] == ctx.snap['dir']
     ctx2 = mk_ctx(tmp_path / 'b', sheet)
@@ -724,13 +731,16 @@ def test_agent_env_carries_five_pause_same_as_gate(tmp_path, sheet, monkeypatch)
     """Порог паузы окна у /try — один источник: ворота (`queue_busy`) и окружение прогона агента (OPUS_AGENT_FIVE_PAUSE); 30.11 ворота 85 %, агент внутри — 70 % → спал до сброса."""
     got = {}
 
-    class R:
-        returncode = 0
+    class R:                                                    # подмена Popen раннера агента: вышел сразу с кодом 0
+        returncode, pid = 0, 4242
+
+        def wait(self, timeout=None):
+            return 0
 
     def fake_run(cmd, **kw):
         got['env'] = kw['env']
         return R()
-    monkeypatch.setattr(te.subprocess, 'run', fake_run)
+    monkeypatch.setattr(te.subprocess, 'Popen', fake_run)
     monkeypatch.delenv('OPUS_AGENT_FIVE_PAUSE', raising=False)
     monkeypatch.setenv('TRIAL_ETAZHI_FIVE_PAUSE', '85')
     te.agent_step(mk_ctx(tmp_path, sheet))
@@ -747,6 +757,122 @@ def test_agent_env_carries_five_pause_same_as_gate(tmp_path, sheet, monkeypatch)
     assert te.five_pause({'TRIAL_ETAZHI_FIVE_PAUSE': 'x'}) == 70 and te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': 'x'}) == {'OPUS_AGENT_FIVE_PAUSE': 70}
     assert te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': '0'}) == {'OPUS_AGENT_FIVE_PAUSE': 70}
     assert te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': '90'}) == {'OPUS_AGENT_FIVE_PAUSE': 90}
+
+
+# ── срок чтения агентом: одна попытка, обрыв без второй (T-20261130-chtenie-10min, владелец TG 2561) ──────────────────────
+
+SLOW_RUNNER = r'''
+import os, subprocess, sys, time
+c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])   # «claude» агента — внук в той же группе
+open(os.environ['TEST_AGENT_PIDS'], 'w').write('%d %d' % (os.getpid(), c.pid))
+time.sleep(120)                                                                 # первая попытка висит; вторая так и не начнётся
+'''
+
+FAST_RUNNER = r'''
+import sys, time
+from pathlib import Path
+out, sid = Path(sys.argv[sys.argv.index('--out') + 1]), sys.argv[sys.argv.index('--sheets') + 1]
+d = out / sid / 'opus'
+d.mkdir(parents=True, exist_ok=True)
+(d / 'answer.txt').write_text('ответ агента', encoding='utf-8')
+time.sleep(2.5)                                                                 # проверка после ответа дольше срока чтения — не обрываем
+'''
+
+
+def _alive(pid: int) -> bool:
+    try:
+        st = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+    except OSError:
+        return False
+    return st != 'Z'
+
+
+def _runner(ctx, text):
+    (Path(ctx.snap['dir']) / te.RUNNER).write_text(text, encoding='utf-8')     # снимок уже сверен при входе; тест подменяет раннер на диске
+
+
+def test_agent_srok_env_default_and_garbage():
+    assert te.agent_srok_s({}) == 600.0 == te.AGENT_SROK_DEFAULT
+    assert te.agent_srok_s({'TRIAL_AGENT_SROK_S': '2'}) == 2.0
+    assert te.agent_srok_s({'TRIAL_AGENT_SROK_S': 'x'}) == 600.0 and te.agent_srok_s({'TRIAL_AGENT_SROK_S': '0'}) == 600.0
+
+
+def test_agent_over_srok_stopped_with_group_not_retryable(tmp_path, sheet, monkeypatch):
+    """Ответ не лёг за срок → раннер и его внук («claude») мертвы, отказ read_timeout без повтора, строка журнала с pid, шаг агента в трассе с временем."""
+    ctx = mk_ctx(tmp_path, sheet)
+    ctx.timeout_s = 60.0
+    _runner(ctx, SLOW_RUNNER)
+    pids = tmp_path / 'pids'
+    monkeypatch.setenv('TEST_AGENT_PIDS', str(pids))
+    monkeypatch.setenv('TRIAL_AGENT_SROK_S', '2')
+    t0 = time.time()
+    with pytest.raises(te.EtazhiError) as e:
+        te.agent_step(ctx)
+    assert time.time() - t0 < 20                                                 # не 120 с сна раннера и не 60 с общего срока
+    runner_pid, claude_pid = map(int, pids.read_text().split())
+    assert e.value.code == 'read_timeout' and e.value.retryable is False
+    assert f'агент: срок 2 с вышел, остановлен (pid {runner_pid})' in e.value.detail
+    end = time.time() + 10
+    while (_alive(runner_pid) or _alive(claude_pid)) and time.time() < end:
+        time.sleep(0.1)
+    assert not _alive(runner_pid) and not _alive(claude_pid)                     # вся своя группа остановлена
+    assert ctx.t['agent_srok'] == 2.0 and 2.0 <= ctx.t['agent'] < 20
+    rows = [json.loads(x) for x in (ctx.run / 'vetka-a' / 'calls.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    assert rows[-1]['called'] is True and rows[-1]['ok'] is False and rows[-1]['srok_s'] == 2.0 and 'срок 2 с вышел' in rows[-1]['error']
+    import try_trace
+    st = [s for s in try_trace.collect(ctx.wd, ctx.job_id) if s['stepName'] == 'try_agent']
+    assert len(st) == 1 and st[0]['status'] == 'error' and 2000 <= st[0]['latencyMs'] < 20000 and 'срок 2 с' in st[0]['errorMessage']
+    assert try_trace.otkazy(ctx.wd, ctx.job_id) == []                             # это вызов с ошибкой, не «отказ без вызова»
+
+
+def test_agent_answer_in_srok_runs_as_before(tmp_path, sheet, monkeypatch):
+    """Ответ лёг в срок → проверка после него идёт до конца, даже дольше срока чтения; код раннера как есть, строк срока нет."""
+    ctx = mk_ctx(tmp_path, sheet)
+    ctx.timeout_s = 60.0
+    _runner(ctx, FAST_RUNNER)
+    monkeypatch.setenv('TRIAL_AGENT_SROK_S', '1')
+    assert te.agent_step(ctx) == 0
+    assert (ctx.opus / 'answer.txt').exists() and 'agent_srok' not in ctx.t and ctx.t['agent'] >= 2.0
+    assert not (ctx.run / 'vetka-a' / 'calls.jsonl').exists()
+
+
+def test_agent_total_timeout_after_answer_still_stops_group(tmp_path, sheet, monkeypatch):
+    """Общий срок задания (как прежде `subprocess.run(timeout=…)`) — TimeoutExpired, процесс тоже остановлен."""
+    ctx = mk_ctx(tmp_path, sheet)
+    ctx.timeout_s = 1.0
+    _runner(ctx, FAST_RUNNER)
+    monkeypatch.setenv('TRIAL_AGENT_SROK_S', '30')
+    with pytest.raises(te.subprocess.TimeoutExpired):
+        te.agent_step(ctx)
+
+
+def test_job_read_timeout_is_final_error_not_retry(tmp_path, sheet, monkeypatch):
+    """Задание: отказ по сроку → error.json read_timeout, retryable=false (воркер не берёт второй раз), результата нет."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    ch = fake_chain(tmp_path)
+
+    def agent(ctx):
+        raise te.EtazhiError('read_timeout', False, 'etazhi: агент: срок 600 с вышел, остановлен (pid 1)')
+    ch['agent'] = agent
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, ch) == 3
+    err = json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
+    assert err['code'] == 'read_timeout' and err['retryable'] is False and 'срок 600 с' in err['detail']
+    assert not (Path(a.workdir) / 'result.json').exists()
+
+
+def test_worker_fail_read_timeout_falls_back_when_site_rejects():
+    """Сайт ещё без нового кода (400) → воркер шлёт прежний `timeout`, задание не висит до конца аренды; принял — второго запроса нет."""
+    for first, want in ((400, ['read_timeout', 'timeout']), (200, ['read_timeout'])):
+        sent = []
+
+        def post(path, body, sent=sent, first=first):
+            sent.append(body['code'])
+            return first if len(sent) == 1 else 200
+        me = SimpleNamespace(flush_trace=lambda *a, **k: None, _post=post, spent=lambda wd: 0.0, done=[], streak=0,
+                             cfg=SimpleNamespace(fail_streak=99, fail_pause_s=1.0), pause_until=0.0)
+        wk.Worker.fail(me, {'id': 'j1', 'attempt': 1, 'leaseToken': 't'}, Path('.'), 'read_timeout', False, 'срок')
+        assert sent == want and me.done[-1][1].startswith(f'fail:{want[-1]}:')
 
 
 def test_job_result_has_uluchshenie_block_only_when_step_ran(tmp_path, sheet, monkeypatch):

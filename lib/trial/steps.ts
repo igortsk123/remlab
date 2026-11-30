@@ -240,6 +240,10 @@ const ERRORS: Record<TrialErrorCode, Record<TrialLang, string>> = {
     en: "This plan took too long to process. Please try again, or try a clearer copy of the plan.",
     ru: "План обрабатывался слишком долго. Попробуйте ещё раз или загрузите более чёткую копию плана.",
   },
+  read_timeout: {   // чтение листа агентом оборвано по сроку (10 мин), второй попытки нет — человек загружает план снова (TG 2561)
+    en: "Reading the plan didn't fit into 10 minutes. Please upload it again.",
+    ru: "Чтение не уложилось в 10 минут. Загрузите план ещё раз.",
+  },
   lease_lost: BUILD_FAIL,
   stale: { en: "This plan waited too long and was not processed. Please upload it again.", ru: "План слишком долго ждал и не был обработан. Загрузите его ещё раз." },
   internal: INTERNAL,
