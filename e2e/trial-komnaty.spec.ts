@@ -187,3 +187,150 @@ test("без ключа на странице таблица не видна —
   expect(JSON.stringify(await st.json())).not.toContain("Помещение 3");
   await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
 });
+
+// Совет 106 § 3.4: на листе 2 квартиры — воркер прислал таблицу каждой (`try_etazhi.s_variantami`); по умолчанию — квартира 2. Человек жмёт «Квартира 1» —
+// таблица сразу её (свои строки), правка строки, которой у квартиры 2 нет, → «Далее» → воркер получает номер квартиры и правку под её строки.
+test("несколько квартир: переключатель «Квартира N» → таблица выбранной → «Далее» несёт номер; квартиры нет на экране — 422", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const a = (await claim(request))!;
+  expect(a.id).toBe(id);
+  const K1 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [DOC.rows[0]!, DOC.rows[1]!, { ...DOC.rows[2]!, name: "Коридор" }] };
+  const K2 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [{ ...DOC.rows[0]!, name: "Кухня-гостиная" }, { ...DOC.rows[3]!, n: 1 }] };
+  const doc = { ...K2, kvartira: 2, kvartiry: [{ apt: 1, summa: 30.8, doc: K1 }, { apt: 2, summa: 13.6, doc: K2 }] };
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc } });
+  expect(sent.status(), await sent.text()).toBe(200);
+
+  const form = page.getByTestId("trial-komnaty");
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  await expect(form.getByTestId("komnaty-many")).toContainText(T.manyAptsVybor(2));
+  await expect(form.getByTestId("komnaty-kvartira-2")).toHaveAttribute("aria-pressed", "true");   // по умолчанию — квартира воркера
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(2);
+  await expect(form.getByText("Кухня-гостиная")).toBeVisible();
+  await snap(page, "e2-kvartiry-po-umolchaniyu");
+  await form.getByTestId("komnaty-kvartira-1").click();
+  await expect(form.getByTestId("komnaty-kvartira-1")).toHaveAttribute("aria-pressed", "true");
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(3);
+  await expect(form.getByText("Коридор")).toBeVisible();
+  await form.getByLabel("Коридор: Длина").fill("2,5");
+  await snap(page, "e2-kvartira-1");
+
+  const bad = await request.post(`${BASE}/api/trial/${id}/komnaty`, { data: { k, request_id: "go-00000003", pravki: [], kvartira: 3 } });
+  expect(bad.status()).toBe(422);                                                  // −контроль: такой квартиры на экране нет
+  expect(await claim(request)).toBeNull();
+
+  await form.getByTestId("komnaty-next").click();
+  await expect(page.getByText(T.building).first()).toBeVisible({ timeout: 10_000 });
+  const b = (await claim(request))! as Claimed & { komnaty: { kvartira?: number } };
+  expect(b.id).toBe(id);
+  expect(b.komnaty).toMatchObject({ state: "go", kvartira: 1, pravki: [expect.objectContaining({ stroka: 2, pole: "dlina", bylo: 2.1, stalo: 2.5 })] });
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});
+
+// Директор 29.11: ни одна квартира не ближе к общей из объявления, чем на 10 % (spb-10463179: 39,6 и 40,3 при 56,5) — воркер шлёт `vyborNuzhen` без
+// `kvartira`. Страница: строка «ни одна не совпала — выберите», ни одна кнопка не нажата, таблицы нет; «Далее» без выбора не уходит (и сервер — 422).
+test("ни одна квартира не совпала с площадью объявления: без выбора таблицы нет и «Далее» не уходит; выбрал — уходит с номером", async ({ page, request }) => {
+  const { id, k } = await upload(page);
+  const a = (await claim(request))!;
+  expect(a.id).toBe(id);
+  const K1 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [DOC.rows[0]!, DOC.rows[1]!, { ...DOC.rows[2]!, name: "Коридор" }] };
+  const K2 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true, rows: [{ ...DOC.rows[0]!, name: "Кухня-гостиная" }, { ...DOC.rows[3]!, n: 1 }] };
+  const doc = { ...K2, vyborNuzhen: true, kvartiry: [{ apt: 1, summa: 39.6, doc: K1 }, { apt: 2, summa: 40.3, doc: K2 }] };
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc } });
+  expect(sent.status(), await sent.text()).toBe(200);
+
+  const form = page.getByTestId("trial-komnaty");
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  await expect(form.getByTestId("komnaty-many-text")).toHaveText(T.manyAptsNikakaya);
+  await expect(form.getByTestId("komnaty-kvartira-1")).toHaveAttribute("aria-pressed", "false");
+  await expect(form.getByTestId("komnaty-kvartira-2")).toHaveAttribute("aria-pressed", "false");
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(0);                    // таблицы нет, пока не выбрано
+  await expect(form.getByText("Кухня-гостиная")).toHaveCount(0);
+  await snap(page, "e2-kvartira-ne-sovpala");
+
+  const bez = await request.post(`${BASE}/api/trial/${id}/komnaty`, { data: { k, request_id: "go-00000004", pravki: [] } });
+  expect(bez.status()).toBe(422);                                                  // сервер: без выбора — need_kvartira
+  expect(await bez.json()).toMatchObject({ error: "need_kvartira" });
+  await form.getByTestId("komnaty-next").click();
+  await expect(form.getByRole("alert")).toHaveText(T.kvartiraNuzhna);
+  await expect(page.getByText(T.building)).toHaveCount(0);
+  expect(await claim(request)).toBeNull();                                          // ничего не ушло
+  await snap(page, "e2-kvartira-ne-vybrana-dalee");
+
+  await form.getByTestId("komnaty-kvartira-1").click();
+  await expect(form.getByTestId("komnaty-kvartira-1")).toHaveAttribute("aria-pressed", "true");
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(3);
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await snap(page, "e2-kvartira-vybrana");
+  await form.getByTestId("komnaty-next").click();
+  await expect(page.getByText(T.building).first()).toBeVisible({ timeout: 10_000 });
+  const b = (await claim(request))! as Claimed & { komnaty: { kvartira?: number } };
+  expect(b.id).toBe(id);
+  expect(b.komnaty).toMatchObject({ state: "go", kvartira: 1 });                    // K для Opus — из выбора человека
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});
+
+// T-nomera-komnat, коммит 4: над таблицей — лист человека с НОМЕРАМИ КОМНАТ (кружок = номер строки; строка без точки — без кружка). Лист отдаётся
+// по ключу правки этого задания (`sheet?k=`): чужой ключ — 403, без ключа — 404. Телефон: карточка свёрнута; ПК: раскрыта. Нажатие — во весь экран.
+// Кадры RU/EN 375×667 и 1280×800 — при TRY_SNIMKI; свой лист и документ для кадров — TRY_KRUZHKI_SHEET (картинка) и TRY_KRUZHKI_DOC (документ Э2).
+const SHEET = path.join(process.cwd(), "tests/fixtures/trial-ask-sheet.jpg");      // 1100×780: Кухня, Комната 1, Ванная, Комната 2, Коридор
+const NOM = [["1", 273, 250], ["2", 727, 308], ["3", 177, 667], ["4", 468, 731], ["5", 791, 731]] as const;
+const DOC_NOM = { ...DOC, note: null, rows: [
+  ...["Кухня 1", "Комната 2", "Ванная 3", "Комната 4", "Коридор 5"].map((name, i) => ({
+    n: i, name, outside: false, metka: NOM[i]![0], pt: [NOM[i]![1], NOM[i]![2]], cells: { dlina: c(3.1), shirina: c(2.8), ploshchad: c(8.7) } })),
+  { n: 5, name: "Кладовая", outside: false, cells: { dlina: c(null), shirina: c(null), ploshchad: c(1.5) } },       // из слов человека — точки нет
+] };
+
+test("Э2: лист с номерами комнат — кружков столько, сколько строк с точкой; лист только по своему ключу; RU/EN, 375 и ПК", async ({ page, request }) => {
+  const own = process.env.TRY_KRUZHKI_SHEET;
+  const img = await fs.readFile(own || SHEET);
+  const doc = process.env.TRY_KRUZHKI_DOC ? JSON.parse(await fs.readFile(process.env.TRY_KRUZHKI_DOC, "utf8")) as typeof DOC_NOM : DOC_NOM;
+  const withPt = doc.rows.filter((r) => "metka" in r && "pt" in r && r.metka && r.pt).length;
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
+  await page.goto(`${BASE}/try?lang=ru`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan-N.jpg", mimeType: "image/jpeg", buffer: img });
+  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru`), { timeout: 15_000 });
+  const u = new URL(page.url());
+  const id = u.pathname.split("/").pop()!;
+  const k = u.searchParams.get("k")!;
+  const a = (await claim(request))!;
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc } });
+  expect(sent.status(), await sent.text()).toBe(200);
+
+  expect((await request.get(`${BASE}/api/trial/${id}/sheet?k=${k}`)).status()).toBe(200);
+  expect((await request.get(`${BASE}/api/trial/${id}/sheet?k=${"x".repeat(22)}`)).status()).toBe(403);
+  expect((await request.get(`${BASE}/api/trial/${id}/sheet`)).status()).toBe(404);
+
+  const shot = async (lang: "ru" | "en") => {
+    const dir = process.env.TRY_SNIMKI;
+    for (const v of VIEWS) {
+      await page.setViewportSize({ width: v.width, height: v.height });
+      await page.goto(`${BASE}/try/${id}?k=${k}&lang=${lang}`);
+      const card = page.getByTestId("komnaty-list");
+      await expect(card).toBeVisible({ timeout: 15_000 });
+      await expect(card.locator("summary")).toHaveText(textOf(lang).komnaty.listTitle);
+      if (v.width < 768) {
+        await expect(card).not.toHaveAttribute("open", "");                        // телефон: свёрнуто, таблица сразу под заголовком
+        if (dir) await page.screenshot({ path: path.join(dir, `e2-list-svernut-${lang}-${v.tag}.png`), fullPage: true });
+        await card.locator("summary").click();
+      }
+      await expect(card).toHaveAttribute("open", "");
+      await expect(card.getByTestId("komnaty-list-mark")).toHaveCount(withPt);
+      if (dir) {
+        await fs.mkdir(dir, { recursive: true });
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: path.join(dir, `e2-list-${lang}-${v.tag}.png`), fullPage: true });
+      }
+    }
+    await card0(page).getByTestId("komnaty-list-open").click();
+    await expect(page.getByTestId("plan-zoom")).toBeVisible();
+    await expect(page.getByTestId("plan-zoom").getByTestId("komnaty-list-mark").first()).toBeAttached();
+    if (dir) await page.screenshot({ path: path.join(dir, `e2-list-zoom-${lang}-1280x800.png`) });
+    await page.getByTestId("sheet-zoom-close").click();
+  };
+  await shot("ru");
+  await shot("en");
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where id = ${id}`;
+});
+
+const card0 = (page: Page) => page.getByTestId("komnaty-list");

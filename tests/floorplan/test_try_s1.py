@@ -298,6 +298,8 @@ def test_phase_komnaty_writes_screen_and_never_calls_agent(tmp_path, sheet, monk
     doc = json.loads((wd / te.EKRAN_FILE).read_text(encoding='utf-8'))
     assert doc['v'] == KT.EKRAN_V and doc['cols'] == ['Комната', 'Длина', 'Ширина', 'Площадь'] and doc['total']['cell']['yellow'] is True
     assert [r['n'] for r in doc['rows']] == list(range(len(doc['rows']))) and doc['rows']
+    nom = json.loads((wd / 'komnaty.json').read_text(encoding='utf-8'))['nomera']['nomera']      # T-nomera-komnat: номера — в таблице, из них строки Э2
+    assert nom and {(n['stroka'], n['metka']) for n in nom} == {(r['n'], r['metka']) for r in doc['rows'] if 'metka' in r}
     pravki = [{'stroka': 0, 'pole': 'dlina', 'bylo': None, 'stalo': 4.0, 'vremya': '2026-11-29T10:00:00Z'}]
     (wd / 'komnaty-pravki.json').write_text(json.dumps(pravki))
     assert te.run_job(job_args(tmp_path, sheet, phase='build'), ch) == 0          # «Далее»: та же папка, агент зван один раз
@@ -392,6 +394,24 @@ def test_tour_begin_ne_pri_otkaze_ne_plan(prod, mk, monkeypatch):
     assert w.done == [(JID, 'komnaty')]
     assert [c[0] for c in spy.calls] == ['finish'], spy.calls                 # begin нет
     assert prod.by('/api/trial/worker/komnaty')[0]['doc']['refusal'] == {'put': 'kod+chitatel'}   # экран отказа ушёл на сайт как есть
+
+
+@pytest.mark.parametrize('kvartira, fajl', [(2, '2'), (None, ''), (0, ''), (True, ''), ('2', '')])
+def test_daleye_kladyot_vybor_kvartiry(prod, mk, kvartira, fajl):
+    """«Далее» с квартирой, выбранной на Э2 (совет 106 § 3.4): воркер кладёт номер в `komnaty-kvartira.txt` рядом с правками — его берёт сборка
+    таблицы (`try_etazhi.vybor_cheloveka`). −контроли: нет выбора / 0 / не целое — файл пустой (квартира по умолчанию), прежний выбор не остаётся."""
+    prod.add_job(komnaty={'state': None, 'pravki': []})
+    w = mk()
+    w.loop(max_iter=2)
+    first = next((w.cfg.base / JID).glob('a*'))
+    (first / 'komnaty-kvartira.txt').write_text('3', encoding='utf-8')              # след прошлой сборки в той же папке
+    go = {'state': 'go', 'pravki': [], **({'kvartira': kvartira} if kvartira is not None else {})}
+    prod.add_job(attempt=1, leaseToken='M' * 32, komnaty=go)
+    w.loop(max_iter=2)
+    assert w.done[-1] == (JID, 'done')
+    assert (first / 'komnaty-kvartira.txt').read_text(encoding='utf-8') == fajl
+    import try_etazhi
+    assert try_etazhi.vybor_cheloveka(first) == (2 if fajl else None)
 
 
 def test_tour_begin_v_faze_build_posle_vsyo_ravno_poprobovat(prod, mk, monkeypatch):

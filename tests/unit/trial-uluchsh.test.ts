@@ -7,7 +7,7 @@ import { ULUCHSH_SLOW_SEC, bannerText, elapsed, uluchshWords } from "@/lib/trial
 import { ZADANIE, ZADANIE_MD5, zadanieText } from "@/lib/trial/uluchsh-zadanie";
 import { ULUCHSH_NAME_RE, uluchshPath } from "@/lib/trial/uluchsh-store";
 
-// /try С3 улучшатель: слова плашки, текст задания A9c (= файл в tools/, md5 432cce77), контракт воркера, имя картинки. Без базы.
+// /try С3 улучшатель: слова плашки, текст задания A9d (= файл в tools/, md5 6936f23d), контракт воркера, имя картинки. Без базы.
 
 describe("улучшатель (С3): плашка, задание, контракт", () => {
   it("время «м:сс» и плашка по состоянию; после 2 мин — «дольше обычного»; шага не было — плашки нет", () => {
@@ -24,8 +24,8 @@ describe("улучшатель (С3): плашка, задание, контра
     for (const lang of ["ru", "en"] as const) for (const w of ULUCHSH_WHY) expect(uluchshWords(lang).why[w].length).toBeGreaterThan(5);
   });
 
-  it("задание A9c на странице = файл tools/floorplan/uluchsh/ZADANIE-A9c.md побайтно; размер подставляется", () => {
-    const file = readFileSync(path.join(process.cwd(), "tools/floorplan/uluchsh/ZADANIE-A9c.md"));
+  it("задание A9d на странице = файл tools/floorplan/uluchsh/ZADANIE-A9d.md побайтно; размер подставляется", () => {
+    const file = readFileSync(path.join(process.cwd(), "tools/floorplan/uluchsh/ZADANIE-A9d.md"));
     expect(createHash("md5").update(file).digest("hex")).toBe(ZADANIE_MD5);
     expect(createHash("md5").update(ZADANIE, "utf8").digest("hex")).toBe(ZADANIE_MD5);
     expect(zadanieText(432, 540)).toContain('viewBox="0 0 432 540"');

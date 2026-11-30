@@ -14,6 +14,8 @@
   Ход «Расставляем мебель · N из M» — `progress.json` (гостиная и спальни этой версии) → пульс аренды → `…/rebuild/heartbeat`.
   Спальни для мебели (совет 104 § 3): имена Этажей (kod-d) зовут вторую жилую «Комната N» (kind other) — до стадий `spalni` делает её
   спальней на копии результата (`result-spalni.json`, флаг `bedroom_assigned`, имя не меняется); пороги — `rules/etazhi-spalni.json`.
+  С 29.11 то же правило зовёт и первый проход (`try_etazhi.build_result`): спальни есть в туре ещё до «Подтвердить»; здесь оно
+  досчитывает старые задания (их result.json собран без него) — у новых комнат kind other для него уже не осталось.
   Итог мебели версии — `trial.furniture_outcome` пакета (`trial_bundle.furniture_summary`).
 * Фото тура (рендеры Salad) на пути Этажей нет ни в каком случае (`_tour` — пусто): только мебель.
 Агент Opus и платное не зовутся: лист заново не читается. После публикации воркер переносит итог проёмов на исходный план агента для 3D
@@ -22,7 +24,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 import time
 from pathlib import Path
@@ -46,9 +47,11 @@ def _living_candidate(name) -> bool:
 
 def spalni(result: dict) -> list:
     """Спальни ДЛЯ МЕБЕЛИ на копии результата (совет 104 § 3; пороги — `rules/etazhi-spalni.json`, у каждого `_why`): на панели с гостиной
-    комната kind other становится bedroom (флаг `bedroom_assigned`, имя не меняется), если она жилая-кандидат (`living_candidate`: «Комната N»,
-    безымянная, «жилая»), не «Помещение N», не балкон (`outdoor`), площадью ≥ `spalnya_min_m2` и с окном у стены — если окна на панели
-    известны. Однушка (гостиная — единственная жилая) и панель без гостиной — 0 спален. Меняет `result` на месте → [(панель, id, имя, м²)]."""
+    комната kind other становится bedroom (флаг `bedroom_assigned`, имя не меняется), если она жилая-кандидат (`living_candidate`: нейтральное
+    имя — «Комната N», «Помещение N», безымянная, «жилая»; явное нежилое слово — кладовая, гардероб, коридор… — нет), не балкон (`outdoor`),
+    площадью ≥ `spalnya_min_m2` и с окном у стены — если окна на панели известны. Нейтральное имя спальню не решает (директор router 30.11):
+    «Комната 2» и «Помещение 2» — одно и то же, решают тип, площадь и окно (иначе переименование имён снимало бы спальни).
+    Однушка (гостиная — единственная жилая) и панель без гостиной — 0 спален. Меняет `result` на месте → [(панель, id, имя, м²)]."""
     got = []
     for p in result.get('panels') or []:
         rooms = p.get('rooms') or []
@@ -58,7 +61,7 @@ def spalni(result: dict) -> list:
         for r in rooms:
             n = str(r.get('name') or '').lower()
             if (r.get('kind') != 'other' or 'outdoor' in (r.get('flags') or []) or not _living_candidate(n)
-                    or re.search(SPALNI['ne_zhilaya_imya'], n) or float(r.get('areaM2') or 0) < SPALNI['spalnya_min_m2']):
+                    or float(r.get('areaM2') or 0) < SPALNI['spalnya_min_m2']):
                 continue
             if okna and not any(opening_edits.wall_dist(r, c) <= SPALNI['okno_cm'] for c in okna):
                 continue

@@ -7,7 +7,7 @@ import { TRIAL_DB, TRIAL_ETAZHI_BASE, TRIAL_ETAZHI_OWN_KEY, TRIAL_TOKEN } from "
 
 // /try С3 улучшатель на Э2 (план try-uluchshatel-01): загрузка → поддельный воркер присылает таблицу комнат и шаг улучшателя «идёт» → по ссылке
 // владельца (`?o=`) над таблицей плашка со временем → воркер присылает «готово» и WEBP → «Посмотреть улучшенное» → окно: исходное / улучшенное /
-// задание A9c / комментарий → «Сохранить» → отметка `learn` с шагом `uluchshatel` уходит воркеру в журнал (её читает агент разбора). Без ключа владельца
+// задание A9d / комментарий → «Сохранить» → отметка `learn` с шагом `uluchshatel` уходит воркеру в журнал (её читает агент разбора). Без ключа владельца
 // плашки нет. Лист и перерисовка — проба 21 (kazan-14560304, c8/A). Снимки 375×667 и 1280×800 — при заданной TRY_SNIMKI. Без TEST_DATABASE_URL — пропуск.
 test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
 test.describe.configure({ mode: "serial" });
@@ -44,6 +44,9 @@ const DOC = {
   total: { name: "Общая площадь (без балкона и лоджии)", cell: c(33.1, "проверьте: сложено из комнат"), living: 14.7 },
   asks: [],
 };
+// задание, как ушло агенту в этом прогоне (`try_etazhi.zadanie_uluchsh_iz` из трассы → `try_uluchshatel.otpravit` с ok/fail; совет 110 § 1)
+const ZAD = { shag: "uluchsh", nazvanie: "Улучшатель плохих фото (Opus)", model: "claude-opus-5-5", versiya: "A9d-6936f23d", md5: "5e1f00aa",
+  text: 'Перерисуй план чертежом. <svg viewBox="0 0 398 418"> ТЕКСТ-УЛУЧШАТЕЛЯ' };
 
 async function upload(page: Page): Promise<{ id: string; k: string }> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
@@ -95,7 +98,8 @@ test("плашка «идёт» → «готово» → окно исходно
   await snap(page, "e2-uluchsh-idet");
 
   const webp = (await fs.readFile(path.join(FIX, "uluchsh.webp"))).toString("base64");
-  expect((await uluchsh(request, id, { state: "ok", webp })).status()).toBe(200);
+  expect((await uluchsh(request, id, { state: "wait", zadanie: ZAD })).status()).toBe(400);     // задание — только с ok/fail
+  expect((await uluchsh(request, id, { state: "ok", webp, zadanie: ZAD })).status()).toBe(200);  // задание, как ушло агенту (try_uluchshatel.otpravit)
   await expect(banner).toContainText(W.ok, { timeout: 10_000 });                    // опрос раз в 5 с
   await banner.getByTestId("uluchsh-look").click();
   const modal = page.getByTestId("uluchsh-modal");
@@ -105,9 +109,10 @@ test("плашка «идёт» → «готово» → окно исходно
   await expect(img).toBeVisible();
   await expect.poll(() => img.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(100);   // картинка WEBP пришла, не битая
   await expect.poll(() => modal.getByRole("img", { name: W.source }).evaluate((e: HTMLImageElement) => e.naturalWidth)).toBe(398);
-  await modal.getByText(`${W.zadanie} · ${W.version} 432cce77`).click();
+  await modal.getByText(`${W.zadanie} · ${W.version} A9d-6936f23d`).click();
   await expect(modal.getByTestId("uluchsh-zadanie")).toContainText('viewBox="0 0 398 418"');
-  await modal.getByText(`${W.zadanie} · ${W.version} 432cce77`).click();
+  await expect(modal.getByTestId("uluchsh-zadanie")).toContainText("ТЕКСТ-УЛУЧШАТЕЛЯ");   // текст из трассы этого прогона, не копия на сайте
+  await modal.getByText(`${W.zadanie} · ${W.version} A9d-6936f23d`).click();
   await modal.getByTestId("uluchsh-comment").fill("Перерисовка потеряла дверь в санузел");
   await snap(page, "e2-uluchsh-okno");
   await modal.getByTestId("uluchsh-save").click();
@@ -169,12 +174,18 @@ test("«не вышло» — причина словами; без ключа �
   await page.goto(`${BASE}/try/${id}?k=${k}&o=${OWN}&lang=ru`);
   const banner = page.getByTestId("uluchsh-banner");
   await expect(banner).toContainText(`${W.fail}: ${W.why.chertezh} — ${W.failTail}`, { timeout: 15_000 });
+  const step = page.getByTestId("step-uluchshatel");
+  await page.waitForTimeout(1500);
+  await expect(step).toHaveCount(0);                                               // −контроль: задания прогона нет (агент не звался) — кнопок шага нет
+  expect((await uluchsh(request, id, { state: "fail", why: "chertezh", zadanie: { ...ZAD, shag: "labels" } })).status()).toBe(400);   // чужой шаг — нет
+  expect((await uluchsh(request, id, { state: "fail", why: "chertezh", zadanie: ZAD })).status()).toBe(200);
+  await page.reload();
+  await expect(banner).toContainText(`${W.fail}: ${W.why.chertezh} — ${W.failTail}`, { timeout: 15_000 });
   await snap(page, "e2-uluchsh-ne-vyshlo");
-  const step = page.getByTestId("step-uluchshatel");                               // результат есть (пусть «не вышло») — на Э2 кнопки шага: Задание / Комментарий / Сохранить
-  await expect(step).toBeVisible();
+  await expect(step).toBeVisible();                                                // результат (пусть «не вышло») и задание — кнопки шага: Задание / Комментарий / Сохранить
   await step.getByTestId("step-uluchshatel-task").click();
-  await expect(step.getByTestId("step-uluchshatel-task-text")).toContainText("версия A9c (md5 432cce77)");
-  await expect(step.getByTestId("step-uluchshatel-task-text")).toContainText("viewBox=");
+  await expect(step.getByTestId("step-uluchshatel-task-text")).toContainText(`версия A9d-6936f23d (md5 ${ZAD.md5})`);
+  await expect(step.getByTestId("step-uluchshatel-task-text")).toContainText("ТЕКСТ-УЛУЧШАТЕЛЯ");
   await snap(page, "e2-knopki-uluchshatel");
   await step.getByTestId("step-uluchshatel-comment").fill("Схема не прошла — стены съехали");
   await step.getByTestId("step-uluchshatel-save").click();

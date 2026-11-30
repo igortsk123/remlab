@@ -1,0 +1,17 @@
+/* Э2: лист с номерами комнат над таблицей (T-nomera-komnat, `KomnatyList.tsx`): в тон карточки таблицы, токены проекта (ui-rules.md).
+   Кружок — цвет бренда, номер белым; лист вписан в ширину карточки (телефон 375 — целиком, без прокрутки), ПК — не выше 520px. */
+.list { margin-bottom: 12px; }
+.head { cursor: pointer; font-size: 16px; font-weight: 600; color: var(--color-text-primary); padding: 2px 0; }
+.head::marker { color: var(--color-text-tertiary); }
+.pic { display: flex; justify-content: center; width: 100%; margin: 12px 0 0; padding: 0; border: 1px solid var(--color-border-secondary); border-radius: 10px;
+  background: #fff; overflow: hidden; cursor: zoom-in; }
+/* рамка = ровно картинка (без полей): слой кружков в процентах ложится точно на лист при любой ширине */
+.frame { position: relative; display: block; max-width: 100%; min-width: 0; }
+.frame img { display: block; max-width: 100%; max-height: 520px; width: auto; height: auto; }
+.pic:focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
+.marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.marks circle { fill: var(--color-brand-600); stroke: #fff; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.marks text { fill: #fff; font-weight: 700; font-family: inherit; }
+.hint { margin: 8px 0 0; font-size: 14px; line-height: 1.4; color: var(--color-text-secondary); }
+.zoomPic { position: relative; background: #fff; }
+.zoomPic img { display: block; width: 100%; height: 100%; max-width: none; }

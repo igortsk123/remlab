@@ -143,7 +143,16 @@ const en = {
     // несколько квартир на листе (T-pravila-98-dobavki, 98б § 5 п.2): строка-просьба и поле комментария под таблицей
     manyApts: "The plan may show several apartments — leave a comment on how to find yours",
     manyAptsLabel: "Comment", manyAptsPlaceholder: "For example: the flat on the left, outlined in red",
+    // переключатель квартир (совет 106 § 3.4): на листе 2–4 целых квартиры — таблица каждой, выбранная строится
+    manyAptsVybor: (n: number) => `The plan shows ${n} apartments — pick yours, or describe in the comment how to find it`,
+    kvartiraN: (n: number) => `Apartment ${n}`, kvartiryLabel: "Your apartment",
+    // ни одна квартира не совпала с площадью объявления (директор 29.11): по умолчанию не выбрано, без выбора «Далее» не уходит
+    manyAptsNikakaya: "None of the apartments matches the listing area — pick yours",
+    kvartiraNuzhna: "Pick your apartment above — without it we cannot build the plan",
     sajtHar: "listing details", sajtOpis: "description",
+    // лист с номерами комнат над таблицей (T-nomera-komnat, коммит 4): номер в кружке = номер в строке таблицы
+    listTitle: "Room numbers on your plan", listHint: "Numbers match the rows of the table. Tap the plan to zoom in.",
+    listZoom: "Plan with room numbers, full screen", listAlt: "The plan you uploaded, with room numbers",
   },
   // Экран отказа «не план» (T-try-ne-plan; текст и кнопки — владелец TG 2253): код листа и читатель оба сказали «не план»
   notPlan: {
@@ -245,7 +254,13 @@ const ru: TrialText = {
     sajtTotal: "общая", sajtLiving: "жилая", sajtKitchen: "кухня",
     manyApts: "Возможно, на планировке несколько квартир — оставьте комментарий, как найти вашу",
     manyAptsLabel: "Комментарий", manyAptsPlaceholder: "Например: квартира слева, обведена красным",
+    manyAptsVybor: (n: number) => `На планировке ${n} ${ruPlural(n, "квартира", "квартиры", "квартир")} — выберите вашу или опишите в комментарии, как её найти`,
+    kvartiraN: (n: number) => `Квартира ${n}`, kvartiryLabel: "Ваша квартира",
+    manyAptsNikakaya: "Ни одна квартира не совпала с площадью объявления — выберите вашу",
+    kvartiraNuzhna: "Выберите вашу квартиру выше — без этого план не построить",
     sajtHar: "характеристики", sajtOpis: "описание",
+    listTitle: "Номера комнат на плане", listHint: "Номера — как в строках таблицы. Нажмите на план, чтобы увеличить.",
+    listZoom: "План с номерами комнат на весь экран", listAlt: "Ваш план с номерами комнат",
   },
   notPlan: {
     title: "Не похоже на план квартиры",
