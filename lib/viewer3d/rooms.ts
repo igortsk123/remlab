@@ -18,13 +18,10 @@ import { finishPassport } from "@/lib/viewer3d/finish-passport";
 import { jointStrips } from "@/lib/viewer3d/joints";
 import { roomCurtains } from "@/lib/configurator/curtains";
 import { ceilingLampIR, wallFixturesIR } from "@/lib/viewer3d/fixtures-ir";
-import { buildOpenings, meshesFromBoxes, viewDepthSpan } from "@/lib/viewer3d/openings";
+import { buildOpenings, meshesFromBoxes, SKIRT_U_CM, viewDepthSpan } from "@/lib/viewer3d/openings";
 import { openingIR, wallRects } from "@/lib/viewer3d/opening-ir";
 import { buildOutdoor, outdoorRects, touchesOutdoor, type Rect } from "@/lib/viewer3d/outdoor";
 import { edgeFrames, polyBounds, viewBlockedSpans } from "@/lib/viewer3d/poly-geometry";
-
-/** На сколько кайма вида (`openings.ts:SKIRT_U_CM`) выходит за концы стены — сколько вдоль неё проверять, что за ней нет комнаты. */
-const VIEW_SKIRT_REACH_CM = 1000;
 
 const CM = 0.01;
 const INSET_CM = 1;
@@ -352,7 +349,7 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
       .map((o) => ({ ...o, offsetCm: o.offsetCm + fr.shiftCm }));
     // плоскость вида и кайма за окном не заходят туда, где «за стеной» — сама комната (вогнутая вершина контура)
     const [dLo, dHi] = viewDepthSpan(wallOpenings.length);
-    const blocked = wallOpenings.length === 0 ? [] : viewBlockedSpans(poly, fr, [dLo, (dLo + dHi) / 2, dHi], -VIEW_SKIRT_REACH_CM, fr.lengthCm + VIEW_SKIRT_REACH_CM);
+    const blocked = wallOpenings.length === 0 ? [] : viewBlockedSpans(poly, fr, [dLo, (dLo + dHi) / 2, dHi], -SKIRT_U_CM, fr.lengthCm + SKIRT_U_CM);
     const joinery = wallOpenings.length === 0 ? null : buildOpenings(wallOpenings, side, {
       heightCm: room.heightCm, entranceWall: opts.entranceWall, doorsClosed: opts.doorsClosed, windowView: room.windowView,
       lengthCm: fr.lengthCm, noView: false, blocked,
