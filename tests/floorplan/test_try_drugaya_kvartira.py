@@ -79,7 +79,7 @@ def blok(flag, **kw):
 # ── правило в json ───────────────────────────────────────────────────────────────────────────────────────
 
 def test_repo_flags_are_off_and_thresholds_live_in_json():
-    assert BLOCK['enabled'] is False and BLOCK['ten'] is False and BLOCK['_why']
+    assert BLOCK['enabled'] is False and BLOCK['ten'] is True and BLOCK['_why'] and 'совет 117' in BLOCK['_why']       # с цикла 3: тень вкл по умолчанию, итог не трогает; enabled выкл
     assert (BLOCK['min_strok'], BLOCK['dolya_drugoj_ne_menshe'], BLOCK['dolya_vzyatoj_ne_bolshe']) == (3, 0.6, 0.2)       # записано до мерки, на листах не подбиралось
     assert set(BLOCK) == {'_why', 'enabled', 'ten', 'min_strok', 'dolya_drugoj_ne_menshe', 'dolya_vzyatoj_ne_bolshe'}      # площадных ключей нет
     assert not hasattr(tpr, 'ploshchadi_plana')                                                                             # площадного условия в коде нет
@@ -163,9 +163,54 @@ def test_garbage_input_is_none_or_silent():
 
 def test_stroka_zhurnala_format():
     d = dk(kom(OUT, IN, vzyata=1))
-    assert tpr.stroka_zhurnala(d) == 'ДК: взята 1 — 0/4 легло, кв. 2 — 4/4 легло → сработала (нарисована кв. 2, взята 1)'
-    assert tpr.stroka_zhurnala(dk(kom(IN, OUT, vzyata=1))) == 'ДК: взята 1 — 4/4 легло, кв. 2 — 0/4 легло → молчит (взятая легла)'
+    assert tpr.stroka_zhurnala(d) == 'ДК: взята 1: 0/4; кв. 2: 4/4 | привязка: по чернилам | вывод: другая (нарисована кв. 2, взята 1)'
+    assert tpr.stroka_zhurnala(dk(kom(IN, OUT, vzyata=1))) == 'ДК: взята 1: 4/4; кв. 2: 0/4 | привязка: по чернилам | вывод: своя (взятая легла)'
     assert tpr.stroka_zhurnala(None) is None
+    # порядок: взятая первой, потом остальные по номеру; доли — «легло/точек» у каждой
+    k = kom(IN[:3] + OUT[:2], OUT[:4], vzyata=2)
+    k['kvartira']['tochki']['3'] = IN
+    assert tpr.stroka_zhurnala(dk(k)).startswith('ДК: взята 2: 0/4; кв. 1: 3/5; кв. 3: 4/4 | привязка: по чернилам | вывод: ')
+
+
+def test_vyvod_words_for_every_case():
+    """Вывод строки тени — одно слово: другая / своя / середина / не легла (+ обе / мало точек / нет подгонки / нет данных)."""
+    cases = {
+        'другая': dk(kom(IN, OUT, vzyata=2)),
+        'своя': dk(kom(IN, OUT, vzyata=1)),
+        'середина': dk(kom(IN[:2] + OUT[:3], OUT, vzyata=2)),
+        'не легла': dk(kom(OUT, OUT[::-1], vzyata=2)),
+        'обе': dk(kom(IN, IN, vzyata=2)),
+        'мало точек': dk(kom(IN[:2], OUT, vzyata=2)),
+        'нет подгонки': dk(kom(IN, OUT, vzyata=2), fit=None),
+        'нет данных': dk(kom(IN, OUT, vzyata=2), sheet=None),
+    }
+    for word, d in cases.items():
+        assert d['vyvod'] == word, (word, d)
+        assert ('| вывод: %s (' % word) in tpr.stroka_zhurnala(d)
+    assert cases['другая']['srabotalo'] is True and all(not d['srabotalo'] for w, d in cases.items() if w != 'другая')
+    mid_vz = dk(kom(IN, IN[:2] + OUT[:2], vzyata=2))                                    # у взятой 0,5, у другой 1,0 — обе
+    assert mid_vz['vyvod'] == 'обе'
+    mid_own = dk(kom(IN[:1] + OUT[:3], OUT, vzyata=1))                                  # у взятой 0,25 (между 0,2 и 0,6), другой нет — середина, не «своя»
+    assert mid_own['vyvod'] == 'середина' and not mid_own['srabotalo']
+
+
+def test_privyazka_and_dolya_shown_when_no_fit():
+    """Нет подгонки — доли не считались («—/N»), вид привязки назван, причина в скобках; точки считаются и без подгонки."""
+    s = tpr.stroka_zhurnala(dk(kom(IN, OUT[:3], vzyata=2), fit=None))
+    assert s == 'ДК: взята 2: —/3; кв. 1: —/4 | привязка: нет подгонки | вывод: нет подгонки (нет надёжной подгонки плана к чернилам листа)'
+    s2 = tpr.stroka_zhurnala(dk(kom(IN, OUT[:2], vzyata=2)))                              # у взятой 2 точки < min_strok — «—/2», у другой посчитано
+    assert s2.startswith('ДК: взята 2: —/2; кв. 1: 4/4 | привязка: по чернилам | вывод: мало точек')
+    s3 = tpr.stroka_zhurnala(dk(kom(IN, OUT, vzyata=2), plan={'units': 'парсек', 'levels': []}))
+    assert 'привязка: не определена' in s3 and 'вывод: нет данных' in s3
+
+
+def test_vid_privyazki_is_one_place():
+    assert tpr.vid_privyazki({'ax': 1}) == 'по чернилам' and tpr.vid_privyazki(None) == 'нет подгонки'
+    src = Path(te.__file__).read_text(encoding='utf-8')
+    assert 'вывод:' not in src and 'привязка:' not in src                                  # строки тени в try_etazhi нет — только вызов stroka_zhurnala
+    tree = ast.parse(src)
+    fn = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'dk_v_result'][0]
+    assert 'stroka_zhurnala' in ast.get_source_segment(src, fn)
 
 
 # ── v_result: итог, выключатели, ten ─────────────────────────────────────────────────────────────────────
@@ -240,14 +285,15 @@ def test_dk_v_result_modes_through_files(tmp_path, flag, monkeypatch):
     ctx, plan, fit = _wd(tmp_path, kom(OUT, IN, vzyata=1))
     logs = []
     monkeypatch.setattr(te, 'log', lambda m: logs.append(m))
+    blok(flag, enabled=True, ten=False)
     r = res_of()
-    te.dk_v_result(ctx, r, plan, fit)                                                        # enabled: итог «на правку», журнал молчит
+    te.dk_v_result(ctx, r, plan, fit)                                                        # enabled без ten: итог «на правку», журнал молчит
     assert r['etazhi']['verdict'] == 'fix' and logs == []
     blok(flag, enabled=False, ten=True)                                                       # ten: итог тот же, одна строка в журнал
     r2 = res_of()
     te.dk_v_result(ctx, r2, plan, fit)
     assert json.dumps(r2, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
-    assert logs == ['ДК: взята 1 — 0/4 легло, кв. 2 — 4/4 легло → сработала (нарисована кв. 2, взята 1)']
+    assert logs == ['ДК: взята 1: 0/4; кв. 2: 4/4 | привязка: по чернилам | вывод: другая (нарисована кв. 2, взята 1)']
     blok(flag, enabled=False, ten=False)                                                      # оба выкл: ни итога, ни журнала, файлы не читаются
     logs.clear()
     r3 = res_of()
@@ -268,7 +314,30 @@ def test_dk_v_result_no_fit_file_is_silent_reason_in_log(tmp_path, flag, monkeyp
     r = res_of()
     te.dk_v_result(ctx, r, plan, None)
     assert json.dumps(r, ensure_ascii=False) == json.dumps(res_of(), ensure_ascii=False)
-    assert len(logs) == 1 and 'молчит (нет надёжной подгонки плана к чернилам листа)' in logs[0]
+    assert logs == ['ДК: взята 1: —/4; кв. 2: —/4 | привязка: нет подгонки | вывод: нет подгонки (нет надёжной подгонки плана к чернилам листа)']
+
+
+def test_repo_default_ten_on_enabled_off_result_and_komnaty_byte_for_byte(tmp_path, monkeypatch):
+    """−контроль цикла 3: правила из РЕПОЗИТОРИЯ как есть (ten вкл, enabled выкл) — итог листа и komnaty.json побайтно как на 671ce1afa; в журнал ровно одна строка тени."""
+    monkeypatch.setattr(tpr, 'RULES_PATH', Path(tpr.RULES_PATH))
+    assert tpr._pravila_dk()['ten'] is True and tpr._pravila_dk()['enabled'] is False
+    ctx, plan, fit = _wd(tmp_path, kom(OUT, IN, vzyata=1))
+    kb, pb, fb = (ctx.wd / 'komnaty.json').read_bytes(), plan.read_bytes(), fit.read_bytes()
+    logs = []
+    monkeypatch.setattr(te, 'log', lambda m: logs.append(m))
+    for verdict in ('ready', 'partial', 'fix', 'refused'):
+        r = res_of(verdict)
+        before = json.dumps(r, ensure_ascii=False)
+        te.dk_v_result(ctx, r, plan, fit)
+        assert json.dumps(r, ensure_ascii=False) == before
+    assert len(logs) == 4 and all(s.startswith('ДК: взята 1: 0/4; кв. 2: 4/4 | привязка: по чернилам | вывод: другая') for s in logs)
+    assert (ctx.wd / 'komnaty.json').read_bytes() == kb and plan.read_bytes() == pb and fit.read_bytes() == fb
+    logs.clear()                                                                              # лист с одной квартирой (нет tochki) — тень молчит
+    one = {'stroki': [], 'kvartira': {'apartments': 1, 'vzyata': 1}}
+    ctx1, plan1, fit1 = _wd(tmp_path / 'one', one)
+    te.dk_v_result(ctx1, res_of(), plan1, fit1)
+    te.dk_v_result(SimpleNamespace(wd=tmp_path / 'net', sheet=None), res_of(), plan1, fit1)
+    assert logs == []
 
 
 def test_dk_v_result_failure_does_not_drop_result(tmp_path, flag, monkeypatch):

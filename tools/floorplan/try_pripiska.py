@@ -161,7 +161,8 @@ def tochki_po_kvartiram(kom: dict | None) -> dict[int, list[tuple[float, float]]
 
 
 def drugaya_kvartira(kom: dict | None, plan: dict | None, fit: dict | None, sheet_px, R: dict | None = None) -> dict | None:
-    """Чья квартира легла на план? → {'vzyata', 'dolya': {apt: [легло, всего]}, 'drugaya': apt | None, 'srabotalo': bool, 'molchit': причина | None} | None.
+    """Чья квартира легла на план? → {'vzyata', 'dolya': {apt: [легло, всего]}, 'tochek': {apt: всего}, 'privyazka': вид привязки | None, 'drugaya': apt | None, 'srabotalo': bool,
+    'molchit': причина | None, 'vyvod': одно слово для строки тени} | None.
     None — считать нечего: нет `kvartira.tochki` (лист с одной квартирой, старое задание), нет взятой, пороги не заданы / не 0…1. Чистая функция (флаги не читает —
     их читает `..._v_result`). Подгонка — `try_sverka.fit_T` (по чернилам); нет её / нет комнат / размера листа — молчит с причиной."""
     R = R if R is not None else _pravila_dk()
@@ -171,24 +172,25 @@ def drugaya_kvartira(kom: dict | None, plan: dict | None, fit: dict | None, shee
     pts = tochki_po_kvartiram(kom)
     if vz is None or vz not in pts or hi is None or lo is None or mn is None or mn < 1:
         return None
-    out = {'vzyata': vz, 'dolya': {}, 'drugaya': None, 'srabotalo': False, 'molchit': None}
+    out = {'vzyata': vz, 'dolya': {}, 'tochek': {a: len(p) for a, p in pts.items()}, 'privyazka': None, 'drugaya': None, 'srabotalo': False, 'molchit': None, 'vyvod': None}
 
-    def molchu(prichina: str) -> dict:
-        out['molchit'] = prichina
+    def molchu(prichina: str, vyvod: str) -> dict:
+        out['molchit'], out['vyvod'] = prichina, vyvod
         return out
     import try_sverka as S
     from shapely.geometry import Point
     k = S.UNITS.get((plan or {}).get('units') or 'm') if isinstance(plan, dict) else None
     if k is None:
-        return molchu('единицы плана неизвестны')
+        return molchu('единицы плана неизвестны', 'нет данных')
     rooms = S.vector_rooms(plan, k)
     if not rooms:
-        return molchu('в плане нет комнат')
+        return molchu('в плане нет комнат', 'нет данных')
     T = S.fit_T(fit, S.rules()['privyazka'])
+    out['privyazka'] = vid_privyazki(T)
     if T is None:
-        return molchu('нет надёжной подгонки плана к чернилам листа')
+        return molchu('нет надёжной подгонки плана к чернилам листа', 'нет подгонки')
     if not (isinstance(sheet_px, (list, tuple)) and len(sheet_px) == 2 and all(isinstance(v, (int, float)) and v > 0 for v in sheet_px)):
-        return molchu('размер листа неизвестен')
+        return molchu('размер листа неизвестен', 'нет данных')
     sw, sh = float(sheet_px[0]), float(sheet_px[1])
     okno = float(S.rules()['okno_podpisi_m'])
     geoms = [r['geom'].buffer(okno) for r in rooms]
@@ -198,26 +200,39 @@ def drugaya_kvartira(kom: dict | None, plan: dict | None, fit: dict | None, shee
         legli = sum(1 for (x, y) in ps if any(g.contains(Point(T['ax'] * x * sw / 1000.0 + T['bx'], T['ay'] * y * sh / 1000.0 + T['by'])) for g in geoms))
         out['dolya'][a] = [legli, len(ps)]
     if vz not in out['dolya']:
-        return molchu('у взятой квартиры меньше %d точек' % mn)
+        return molchu('у взятой квартиры меньше %d точек' % mn, 'мало точек')
     d = {a: v[0] / v[1] for a, v in out['dolya'].items()}
     drugie = {a: x for a, x in d.items() if a != vz}
     if not drugie:
-        return molchu('нет другой квартиры с достаточным числом точек')
+        return molchu('нет другой квартиры с достаточным числом точек', 'мало точек')
     luchshaya = max(drugie, key=lambda a: (drugie[a], -a))
-    if d[vz] > lo:
-        return molchu('легли обе' if drugie[luchshaya] >= hi else 'взятая легла')
+    if d[vz] > lo:                                      # взятая легла хоть сколько-то: срабатывать нельзя; слово — для разбора
+        if drugie[luchshaya] >= hi:
+            return molchu('легли обе', 'обе')
+        return molchu('взятая легла', 'своя') if d[vz] >= hi else molchu('середина — не уверены', 'середина')
     if drugie[luchshaya] >= hi:
-        out['drugaya'], out['srabotalo'] = luchshaya, True
+        out['drugaya'], out['srabotalo'], out['vyvod'] = luchshaya, True, 'другая'
         return out
-    return molchu('не легла ни одна' if drugie[luchshaya] <= lo else 'середина — не уверены')
+    return molchu('не легла ни одна', 'не легла') if drugie[luchshaya] <= lo else molchu('середина — не уверены', 'середина')
+
+
+def vid_privyazki(T: dict | None) -> str:
+    """Вид привязки плана к листу для строки тени — ОДНО место. Сейчас: «по чернилам» (`fit_T` дал подгонку) / «нет подгонки». Признак «вырождена» (rab-32, совет 117 § 1)
+    придёт сюда же отдельным значением; здесь он НЕ считается."""
+    return 'по чернилам' if T else 'нет подгонки'
 
 
 def stroka_zhurnala(d: dict | None) -> str | None:
-    """Строка для журнала задания (`ten`): «ДК: взята 1 — 0/5 легло, кв. 2 — 4/4 → сработала» / «→ молчит (причина)»."""
+    """Строка тени для журнала задания, ОДНА функция (второй копии нет):
+    «ДК: взята 2: 0/5; кв. 1: 3/10 | привязка: по чернилам | вывод: середина (середина — не уверены)». Доли — легло/точек у каждой квартиры («—/N» — не считались: нет подгонки
+    или точек меньше `min_strok`); вывод — одно слово: другая / своя / середина / не легла (плюс обе / мало точек / нет подгонки / нет данных, когда вывода по положению нет)."""
     if not isinstance(d, dict):
         return None
-    ch = ', '.join(('взята %d' if a == d['vzyata'] else 'кв. %d') % a + ' — %d/%d легло' % tuple(v) for a, v in sorted(d['dolya'].items(), key=lambda t: (t[0] != d['vzyata'], t[0])))
-    return 'ДК: ' + (ch + ' → ' if ch else '') + ('сработала (нарисована кв. %d, взята %d)' % (d['drugaya'], d['vzyata']) if d['srabotalo'] else 'молчит (%s)' % d['molchit'])
+    tochek = d.get('tochek') or {a: v[1] for a, v in d['dolya'].items()}
+    ch = '; '.join(('взята %d' if a == d['vzyata'] else 'кв. %d') % a + ': %s/%d' % (d['dolya'][a][0] if a in d['dolya'] else '—', n) for a, n in sorted(tochek.items(), key=lambda t: (t[0] != d['vzyata'], t[0])))
+    pr = d.get('privyazka') or 'не определена'            # до подгонки не дошли (единицы плана / нет комнат)
+    pochemu = ('нарисована кв. %d, взята %d' % (d['drugaya'], d['vzyata'])) if d['srabotalo'] else d['molchit']
+    return 'ДК: %s | привязка: %s | вывод: %s (%s)' % (ch, pr, d.get('vyvod') or '?', pochemu)
 
 
 def drugaya_kvartira_v_result(res: dict, kom: dict | None, plan: dict | None, fit: dict | None = None, sheet_px=None) -> dict | None:
