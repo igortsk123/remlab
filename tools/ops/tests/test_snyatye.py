@@ -1,6 +1,6 @@
 """Снятые правила /try не возвращаются тихо (T-20261130-r2-uchet-pravil-try; совет 122 § 2): учёт — `tools/scout/rules/snyatye.json`.
 Один тест на все снятые правила: ни ключа в файле правил, ни функции, ни слова, ни текста справки, ни файла снятого правила.
-−контроль: тот же поиск на копии с подложенным следом — красный (поиск не пустой). Заменяет test_p11t_tolshchina.py (П11т — строка в snyatye.json).
+−контроль: тот же поиск на копии с подложенным следом — красный (поиск не пустой). Заменил test_p11t_tolshchina.py (убран git rm; П11т — строка в snyatye.json).
 Синтетика, $0, без сети; временное — tmp_path. Запуск: `python -m pytest tools/ops/tests/test_snyatye.py -q -p no:cacheprovider`."""
 from __future__ import annotations
 

@@ -8,6 +8,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import rule_registry_audit as RA  # noqa: E402
 import rule_switch_guard as SG  # noqa: E402
@@ -116,6 +118,55 @@ def test_test_ne_najden_i_povtor_id_krasnyj(tmp_path):
 def test_ne_v_ci_tolko_zametka(tmp_path):
     t, errs, probs = audit(mir(tmp_path), [pr()], ci='')
     assert errs == [] and t['ne_v_ci'] and any('не прописан в ci.yml' in p[2] for p in probs)
+
+
+# ── тест в CI: строкой или папкой pytest (T-20261130-r1-ci-bystree перевёл job на `pytest <папка>`) ──
+
+CI_PAPKA = '\n'.join([
+    '  floorplan:',
+    '    steps:',
+    '      - run: python -m pytest tests/floorplan -q -p no:cacheprovider',
+    '      # test_staryj: прежняя строка по файлу — комментарий, не прогон',
+    '      # - run: python -m pytest tools/zakomm -q',
+    '      - run: python -m pytest tools/ops/tests --ignore=tools/ops/tests/tyazh -q -p no:cacheprovider   # папкой',
+    '      - run: cd services/kdb && python -m pytest -q -p no:cacheprovider',
+    '      - run: python tools/one/test_odin.py',
+    '      - run: python -m pytest tools/para/test_para.py -k horosh -q',
+])
+
+
+@pytest.mark.parametrize('ref', [
+    'tests/floorplan/test_x.py::test_horoshij',               # файл в папке pytest
+    'tests/floorplan/glubzhe/test_y.py',                      # pytest идёт в подпапки
+    'tools/ops/tests/test_sroki.py::test_poryadok',           # вторая папка, после опций
+    'services/kdb/tests/test_k.py::test_a',                    # cd X && pytest без пути = папка X
+    'tools/one/test_odin.py',                                  # строкой, как раньше
+    'tools/para/test_para.py::test_horosh',                    # файлом pytest
+])
+def test_v_ci_papkoj_ili_strokoj_horoshij(ref):
+    assert RA.v_ci(ref, CI_PAPKA), ref
+
+
+@pytest.mark.parametrize('ref', [
+    'tests/other/test_x.py::test_a',                           # папки нет в ci.yml
+    'tools/zakomm/test_z.py',                                  # папка только в комментарии
+    'tools/ops/tests/tyazh/test_t.py',                         # под --ignore
+    'tests/floorplan/helper.py',                               # pytest такой файл не собирает
+    'tests/floorplan/test_x.py::pomoshchnik',                  # функция не test* — pytest её не вызовет
+    'tests/floorplanx/test_x.py',                              # похожий префикс — не та папка
+    '',
+])
+def test_v_ci_mimo_krasnyj(ref):
+    assert not RA.v_ci(ref, CI_PAPKA), ref
+
+
+def test_v_ci_audit_try_papka_ne_zametka(tmp_path):
+    """В audit_try тест из папки, которую гоняет pytest, — не «не в ci»; та же папка закомментирована — снова заметка."""
+    root = mir(tmp_path)
+    t, errs, _ = audit(root, [pr()], ci='      - run: python -m pytest tests -q')
+    assert errs == [] and t['ne_v_ci'] == []
+    t, _, _ = audit(root, [pr()], ci='      # - run: python -m pytest tests -q')
+    assert t['ne_v_ci']
 
 
 # ── сторож выключателей: область tools/floorplan/**, try_rules ──

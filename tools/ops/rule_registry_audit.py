@@ -10,7 +10,8 @@
     боевым кодом (вызов/ссылка вне своего определения, вне тестов); есть, но не используется → «символ есть, но не вызывается»;
   • flag `файл.json#a.b` — значение ключа должно быть включено (True / «enforce» / «on» / «active»); выключено → «код есть, но observe/выключен», что бы ни писал runtime;
     при выключенном флаге runtime=enforce — ОШИБКА (реестр не должен говорить «применяет», пока выключатель выключен): ставь runtime=off;
-  • test / test_positive / test_negative `путь::функция` — файл есть, функция найдена через ast, файл прописан в ci.yml;
+  • test / test_positive / test_negative `путь::функция` — файл есть, функция найдена через ast, файл прописан в ci.yml: строкой или папкой
+    (`pytest <папка>`, T-20261130-r1-ci-bystree; файл `test_*.py`, не под `--ignore`, функция `test*`) — `v_ci`;
   • active = consumer определён и используется + runtime=enforce и флаг включён + тест в CI + ПОЛОЖИТЕЛЬНЫЙ и ОТРИЦАТЕЛЬНЫЙ тесты на пример типа + `run_id` прогона.
     Иначе — ОШИБКА (rc=1, CI красный): правило с такими пробелами должно быть trial;
   • trial/proposed с объявленными, но НЕ существующими путями/символами — ошибка (битая ссылка);
@@ -37,6 +38,7 @@ import argparse
 import ast
 import collections
 import datetime
+import functools
 import glob
 import hashlib
 import json
@@ -179,6 +181,72 @@ def test_exists(root: str, ref: str) -> tuple:
         if tree is None or not any(isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)) and x.name == n for x in ast.walk(tree)):
             return False, 'функция «%s» не найдена (ast) в %s' % (n, p)
     return True, ''
+
+
+_PYTEST_OPT_VAL = ('-p', '-k', '-m', '-c', '-o', '-n', '-W', '--rootdir', '--deselect', '--maxfail', '--durations', '--tb', '--confcutdir',
+                   '--basetemp', '--junitxml', '--timeout', '--log-level')
+
+
+@functools.lru_cache(maxsize=8)
+def ci_pytest_papki(ci: str) -> tuple:
+    """Папки, которые ci.yml гоняет pytest'ом целиком (T-20261130-r1-ci-bystree: «pytest ПАПКОЙ») → [(папка, [исключённые --ignore])].
+    Только живые строки (комментарий — не прогон); `cd X && python -m pytest` без путей = папка X (её pytest.ini/testpaths внутри X);
+    путь с `.py` или `::` — это файл, не папка (его ловит поиск строкой)."""
+    out = []
+    for line in ci.split('\n'):
+        s = line.strip()
+        if s.startswith('#') or 'pytest' not in s:
+            continue
+        s = re.sub(r'^-?\s*run:\s*', '', s)
+        s = re.split(r'\s#', s, maxsplit=1)[0]
+        cd = ''
+        for seg in re.split(r'&&|;|\|\|', s):
+            t = seg.split()
+            if not t:
+                continue
+            if t[0] == 'cd' and len(t) > 1:
+                cd = os.path.normpath(os.path.join(cd, t[1]))
+                continue
+            if 'pytest' not in t:
+                continue
+            args, ign, skip = [], [], False
+            for a in t[t.index('pytest') + 1:]:
+                if skip:
+                    skip = False
+                    continue
+                if a.startswith('--ignore='):
+                    ign.append(os.path.normpath(os.path.join(cd, a.split('=', 1)[1])))
+                elif a == '--ignore':
+                    skip = True                      # значение отдельным словом — не папка
+                elif a in _PYTEST_OPT_VAL:
+                    skip = True
+                elif not a.startswith('-'):
+                    args.append(a)
+            papki = [a for a in args if '::' not in a and not a.endswith('.py')]
+            if not args and cd:
+                papki = ['.']
+            out += [(os.path.normpath(os.path.join(cd, p)), tuple(ign)) for p in papki]
+    return tuple(out)
+
+
+def v_ci(ref: str, ci: str) -> bool:
+    """Тест `путь[::функция]` прогоняется CI: путь есть в ci.yml строкой — или файл лежит в папке, которую ci.yml гоняет pytest'ом (`pytest <папка>`),
+    имя файла собирает pytest (`test_*.py` / `*_test.py`), не под `--ignore`, а функция (если указана) — `test*`: хелпер pytest не вызовет."""
+    p, n = split_ref(ref)
+    if not p:
+        return False
+    if p in ci:
+        return True
+    b = os.path.basename(p)
+    if not (b.endswith('.py') and (b.startswith('test_') or b.endswith('_test.py'))):
+        return False
+    if n and not n.startswith('test'):
+        return False
+    p = os.path.normpath(p)
+    for papka, ign in ci_pytest_papki(ci):
+        if (papka == '.' or p.startswith(papka + os.sep)) and not any(p == i or p.startswith(i + os.sep) for i in ign):
+            return True
+    return False
 
 
 def flag_state(root: str, flag: str | None):
@@ -487,8 +555,8 @@ def audit(registry_path: str = REGISTRY, passports_path: str = PASSPORTS, ci_pat
             if not ok:
                 add(rid, C_BROKEN, '%s: %s' % (k, why), True)
                 continue
-            if split_ref(ref)[0] not in ci:
-                add(rid, C_NOTEST, '%s: %s не прописан в ci.yml' % (k, split_ref(ref)[0]), active)
+            if not v_ci(ref, ci):
+                add(rid, C_NOTEST, '%s: %s не прописан в ci.yml (ни строкой, ни папкой pytest)' % (k, split_ref(ref)[0]), active)
         if code_ok and not r['test'] and not r['test_positive']:
             add(rid, C_NOTEST, '%s: теста нет' % st, active)
         if active:
@@ -588,7 +656,7 @@ def audit_try(reg: dict, root: str, ci: str, add) -> dict | None:
             ok, why = test_exists(root, r[k])
             if not ok:
                 add(rid, C_BROKEN, '/try %s: %s' % (k, why), True)
-            elif split_ref(r[k])[0] not in ci:
+            elif not v_ci(r[k], ci):
                 out['ne_v_ci'].append('%s %s' % (rid, split_ref(r[k])[0]))
         if not (r['test_positive'] and r['test_negative']):
             out['bez_pary'].append(rid)

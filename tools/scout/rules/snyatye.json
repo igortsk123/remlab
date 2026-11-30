@@ -6,7 +6,7 @@
    "chto": "толщина стен по наложению (сторож П11т)",
    "snyato": "2026-11-29",
    "pochemu": "слово директора 29.11: мерка 0 из ≥ 3 листов — правило не ловило ни одного брака; код и ключ убраны",
-   "byl_test": "tools/floorplan/etazhi/test_p11t_tolshchina.py (строка ci.yml:419) — убрать файл и строку ci.yml при вливании: суть перенесена сюда",
+   "byl_test": "tools/floorplan/etazhi/test_p11t_tolshchina.py и его строка в ci.yml — убраны (T-20261130-r2-na-r1, git rm): суть перенесена сюда",
    "klyuchi": [
     {"fajl": "tools/floorplan/etazhi/storozh_rules.json", "klyuch": "p11t"}
    ],
