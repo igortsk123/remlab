@@ -6,6 +6,8 @@
 Ответ — не балл, а флаги с причиной словами и числом. «Плохой» = любой ЖЁСТКИЙ флаг или два МЯГКИХ. Пороги — rules/kachestvo-lista.json (у каждого «откуда»).
 Ред.5 (29.11, слово владельца TG 2194/2199: «отличать фото от не фото; фото — плохой план»; ответ советника 95): новый жёсткий флаг `photo` по признаку «доля ровного/белого фона»
 (photo_features: top1 + white_share < 0,30); photo_bg — справка; perspective и small_text — снова мягкие; blur/blur_strong меряются в точках разбора (edge_w); главная причина — not_drawing → photo → ….
+Ред.6 (29.11): flat_scan — ровный светлый фон с чёрными чернилами не «фото». Ред.7 (30.11, слово владельца TG 2742, T-20261130-foto-cvetnoj-plan): drawn_fill — цветной нарисованный план с градиентной заливкой
+(насыщенный цвет + осевые прямые axis_edge + без перспективы + резкие края) не «фото»; снимок с цветным оттенком, повёрнутый или объёмный (картинка дома) остаётся «фото».
 
   python kachestvo_lista.py features <картинка>             → признаки и вердикт одного листа
   python kachestvo_lista.py run <index.csv> <out.tsv> [--zamorozheno <папка>] [--podpisi <tsv: лист, подписей>]  → таблица по всем листам индекса (только чтение картинок);
@@ -141,6 +143,46 @@ def photo_features(gray, bg0):
             'flat_share': round(flat, 4), 'bg_level': round(med, 1), 'ink_contrast': round(contrast, 1) if contrast is not None else None}
 
 
+AXIS_SIDE = 1200           # ред.7: ось-мера считается на листе, сжатом до этой длинной стороны (определение меры)
+AXIS_EDGE_MAG = 80.0       # ред.7: «сильный перепад» = модуль Собеля 3×3 (без деления на 8) больше этого — ступень ≈ 20 уровней серого
+AXIS_LINE_FRAC = 0.03      # ред.7: «длинная прямая» = отрезок не короче 3 % длинной стороны (не меньше 15 точек)
+AXIS_MIN_EDGE_PX = 200     # ред.7: сильных перепадов меньше этого — доля осей не считается (None)
+
+
+def axis_edge(gray):
+    """ред.7 (T-20261130-foto-cvetnoj-plan): доля сильных перепадов яркости, лежащих на ДЛИННЫХ горизонтальных/вертикальных прямых (открытие 1×L и L×1 по карте перепадов).
+    Нарисованный на компьютере план (стены, границы заливки) — прямые вдоль осей: 0,76…0,80 на золотых планах застройщика; у фото — «снято под углом», сцена объёмная, края неровные:
+    у картинок домов 0,09…0,13, у фото бумаги с цветным оттенком ≤ 0,50. → число 0…1; сильных перепадов < AXIS_MIN_EDGE_PX — None."""
+    h, w = gray.shape[:2]
+    sc = min(1.0, AXIS_SIDE / float(max(h, w)))
+    g = cv2.resize(gray, (max(8, int(w * sc)), max(8, int(h * sc))), interpolation=cv2.INTER_AREA) if sc < 1.0 else gray
+    gf = g.astype(np.float32)
+    ex = cv2.Sobel(gf, cv2.CV_32F, 1, 0, ksize=3)
+    ey = cv2.Sobel(gf, cv2.CV_32F, 0, 1, ksize=3)
+    ed = (np.sqrt(ex * ex + ey * ey) > AXIS_EDGE_MAG).astype(np.uint8)
+    ne = int(ed.sum())
+    if ne < AXIS_MIN_EDGE_PX:
+        return None
+    ln = max(15, int(AXIS_LINE_FRAC * max(g.shape)))
+    hz = cv2.morphologyEx(ed, cv2.MORPH_OPEN, np.ones((1, ln), np.uint8))
+    vt = cv2.morphologyEx(ed, cv2.MORPH_OPEN, np.ones((ln, 1), np.uint8))
+    return round(float(((hz > 0) | (vt > 0)).sum()) / ne, 4)
+
+
+def drawn_fill(f, r):
+    """ред.7: нарисованный на компьютере ЦВЕТНОЙ план с градиентной заливкой — не «фото», даже если ровного цвета и белого фона почти нет (заливка с переливом даёт сотни оттенков).
+    Все четыре числа посчитаны и не хуже порогов rules.flags.photo.drawn_fill: (1) насыщенного цвета на листе не меньше min_sat_share (заливка, а не серая бумага),
+    (2) прямых осевых границ не меньше min_axis_edge (план, а не сцена), (3) перспективы меньше max_persp, (4) переход чернил не шире max_edge_w (резкие края цифрового рисунка).
+    Выключено (enabled=false) или число не посчитано — False (тогда решает только photo_score)."""
+    c = r['photo'].get('drawn_fill') or {}
+    if not c.get('enabled'):
+        return False
+    if f.get('sat_share') is None or f.get('axis_edge') is None or f.get('persp') is None or not f.get('edge_w'):
+        return False
+    return (f['sat_share'] >= c['min_sat_share'] and f['axis_edge'] >= c['min_axis_edge']
+            and f['persp'] < c['max_persp'] and f['edge_w'] <= c['max_edge_w'])
+
+
 def flat_scan(f, r):
     """ред.6: лист с ровным светлым фоном и чёрными чернилами — чистый скан или цифровой план, а не фото, даже если доля белого мала (кремовый/цветной фон + шум JPEG).
     Все три числа посчитаны и не хуже порогов rules.flags.photo.flat_scan; выключено (enabled=false) или число не посчитано — False (тогда решает только photo_score)."""
@@ -182,6 +224,7 @@ def features(bgr, strip=None, invert_below=None):
     n_ink = int(ink.sum())
     f['ink_share'] = round(n_ink / float(h * w), 4)
     f.update(photo_features(gray, bg0))
+    f['axis_edge'] = axis_edge(gray)     # ред.7: доля осевых прямых — нужна исключению drawn_fill
 
     # неровный фон (фото бумаги, а не скан): разброс «бумаги» по листу, p95−p5 к медиане; тот же фон — оттенок
     small = cv2.resize(bg, (64, max(8, int(64.0 * h / w))), interpolation=cv2.INTER_AREA)
@@ -312,7 +355,7 @@ def flags(f, rules, n_labels=None):
         add('small_text', 'текст мелкий: знаки %s точек высотой (нужно ≥ %s)' % (_fmt(f['glyph_h']), _fmt(r['small_text']['min_glyph_h'])))
     if f['stroke'] and f['stroke'] < r['thin_stroke']['min_stroke']:
         add('thin_stroke', 'стены тонкие: штрих %s точки (нужно ≥ %s)' % (_fmt(f['stroke']), _fmt(r['thin_stroke']['min_stroke'])))
-    if f.get('photo_score') is not None and f['photo_score'] < r['photo']['max_score'] and not flat_scan(f, r):       # ред.5: фото — жёсткий флаг (слово владельца TG 2199), словом владельца «фото»; ред.6: кроме ровного светлого фона с чёрными чернилами
+    if f.get('photo_score') is not None and f['photo_score'] < r['photo']['max_score'] and not flat_scan(f, r) and not drawn_fill(f, r):       # ред.5: фото — жёсткий флаг (слово владельца TG 2199), словом владельца «фото»; ред.6: кроме ровного светлого фона с чёрными чернилами; ред.7: и кроме цветного нарисованного плана с градиентной заливкой
         add('photo', 'фото: ровного цвета и чисто белого фона почти нет — %s%% фона (у цифрового плана больше %s%%)' % (
             _fmt(round(100 * f['photo_score'], 1)), _fmt(round(100 * r['photo']['max_score']))))
     # ред.5 (ответ 95, ❓3): переход чернил сравниваем в точках РАЗБОРА (edge_w), а не пересчитанный в точки исходника (edge_w_px = edge_w / масштаб):
@@ -458,7 +501,8 @@ def sheet_name(row):
 FEATURE_COLS = ['short_side', 'n_glyphs', 'glyph_h', 'stroke', 'edge_w_px', 'blur_ratio', 'skew_deg', 'persp', 'bg_range', 'paper_sat',
                 'edge_run', 'margin', 'main_share', 'second_share', 'n_big', 'sat_share', 'tex_share', 'tone_share', 'ink_share',
                 'edge_w', 'top1', 'white_share', 'photo_score',          # ред.5: + переход в точках разбора, признак «фото» (три числа)
-                'flat_share', 'bg_level', 'ink_contrast']                # ред.6: + ровность фона, яркость фона, контраст чернил
+                'flat_share', 'bg_level', 'ink_contrast',                # ред.6: + ровность фона, яркость фона, контраст чернил
+                'axis_edge']                                             # ред.7: + доля сильных перепадов на длинных осевых прямых
 COLS = ['лист', 'вердикт', 'причины', 'старая_метка', 'вид_листа', 'флаги', 'заморожен'] + FEATURE_COLS + ['главная', 'пометка']   # ред.2: + главная причина, пометка
 
 
