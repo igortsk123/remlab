@@ -807,7 +807,6 @@ def guard(sid, var, model, plan, key, overlay=None, ov=None):
     all_f = [(nm, r, p) for nm, (p, r) in zip(('П1', 'П2', 'П3', 'П3н', 'П4', 'П5', 'П6', 'П7', 'П8', 'П7з', 'П10', 'П7с', 'П10п'), ((p1, r1), (p2, r2), (p3, r3), (p3n, r3n), (p4, r4), (p5, r5), (p6, r6), (p7, r7), (p8, r8), (p7z, r7z), (p10, r10), (p7s, r7s), (p10p, r10p))) if p is False]
     bad, info = split_features(all_f, model, overlay, ov=ov)
     info = with_area_flag(res, info, plan, rooms, d7, overlay, ov)
-    info = with_p11t(res, info, sid, plan, ov)
     return finish(res, bad, info, overlay, ov=ov)
 
 
@@ -816,70 +815,6 @@ def with_area_flag(res, info, plan, rooms, d7, overlay, ov):
     if not (RULES.get('area_flag') or {}).get('enabled'):
         return info
     return info + area_flag_info(res, plan, rooms, d7, overlay, ov)
-
-
-def _p11t_module():
-    """T-v98-kod-b: модуль tolshchina — рядом с этим файлом (репо) или в tools/floorplan/etazhi снимка (make_snapshot_sha кладёт storozh.py в корень снимка)."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    for d in (here, os.path.join(here, 'tools', 'floorplan', 'etazhi')):
-        if os.path.exists(os.path.join(d, 'tolshchina.py')):
-            if d not in sys.path:
-                sys.path.insert(0, d)
-            break
-    import tolshchina as TL  # noqa: E402
-    return TL
-
-
-def p11t_sheet(sid):
-    """лист PLANS/<лист>/plan.* — тот, по которому считалось наложение; нет — None"""
-    d = os.path.join(PLANS, sid)
-    try:
-        names = sorted(n for n in os.listdir(d) if n.startswith('plan.') and not n.endswith('.json'))
-    except OSError:
-        return None
-    return os.path.join(d, names[0]) if names else None
-
-
-def with_p11t(res, info, sid, plan, ov):
-    """T-v98-kod-b П11т «толщина стены не из своих» (владелец TG 2312, Fable 98в): СПРАВКА «П11т: подозрение: мебель — …», не звонок, стены не убираются.
-    Выключатель p11t.enabled (storozh_rules.json) ВЫКЛ — info возвращается как есть, res не тронут (вывод побайтно прежний).
-    ВКЛ: замер по листу и привязке наложения (ov['fit'] — fit.json, кладёт with_walls) → res['толщина_стен']; нет привязки/листа или сбой — статус с причиной, справки нет, сторож не падает.
-    walls-thick.csv (толщина каждой стены) — рядом с walls.csv наложения (ov['каталог_наложения'])."""
-    cfg = RULES.get('p11t') or {}
-    if not cfg.get('enabled'):
-        return info
-    o = ov or {}
-    fj = o.get('fit')
-    sheet = p11t_sheet(sid)
-    try:
-        TL = _p11t_module()
-        tf = TL.tf_from_fit(fj) if fj else None
-        if tf is None:
-            res['толщина_стен'] = {'статус': 'не посчитано: нет привязки наложения (fit.json)'}
-            return info
-        if sheet is None:
-            res['толщина_стен'] = {'статус': 'не посчитано: нет листа %s/plan.*' % sid}
-            return info
-        gray = TL.load_gray(sheet)
-        if list(fj.get('sheet_px') or [gray.shape[1], gray.shape[0]]) != [gray.shape[1], gray.shape[0]]:
-            res['толщина_стен'] = {'статус': 'не посчитано: лист %dx%d не тот, по которому привязка (%s)' % (gray.shape[1], gray.shape[0], fj.get('sheet_px'))}
-            return info
-        sp = TL.spravka(plan, gray, tf, cfg)
-    except Exception as e:  # noqa: BLE001 — справка не должна ронять сторожа: сбой — статусом
-        res['толщина_стен'] = {'статус': 'сбой: %s: %s' % (type(e).__name__, str(e)[:160])}
-        return info
-    res['толщина_стен'] = TL.plain({'статус': 'посчитано', 'свои': sp['свои'], 'группы': sp['группы'], 'лист_годен': sp['лист_годен'], 'привязка': sp['привязка'],
-                                    'мебель': sp['мебель'], 'на_заметку': sp['на_заметку'], 'измерено': sp['измерено'], 'стен': sp['стен'],
-                                    'стены': [{'стена': x['стена'], 'толщина_см': x['толщина_см'], 'вид': x['вид']} for x in sp['стены']]})
-    d = o.get('каталог_наложения')
-    if d and os.path.isdir(d):
-        try:
-            TL.write_csv(os.path.join(d, 'walls-thick.csv'), sp)
-        except OSError as e:
-            res['толщина_стен']['csv'] = 'не записан: %s' % e
-    if sp['мебель']:
-        info = info + [('П11т', 'подозрение: мебель — ' + '; '.join('%s: %s' % (x['стена'], x['почему']) for x in sp['мебель']))]
-    return info
 
 
 def _area_flag_module():
@@ -990,17 +925,11 @@ def read_walls(path):
 
 def with_walls(ov, overlay_dir):
     """копия чисел наложения (overlay.json) + список стен из walls.csv — вход звонка «стены» (walls_fail); overlay.json на диске не меняется.
-    T-v98-kod-b: при p11t.enabled — ещё привязка fit.json (ov['fit']) и папка наложения (ov['каталог_наложения']) для справки П11т; выкл — как раньше."""
+    Справка по толщине стен снята (слово директора 29.11: на мерке верных 0 из ≥ 3) — привязка fit.json и папка наложения в ov больше не кладутся."""
     o = dict(ov or {})
     w = read_walls(overlay_dir + '/walls.csv')
     if w is not None:
         o['стены'] = w
-    if (RULES.get('p11t') or {}).get('enabled'):
-        try:
-            o['fit'] = json.load(open(overlay_dir + '/fit.json', encoding='utf-8'))
-        except (OSError, ValueError):
-            pass
-        o['каталог_наложения'] = overlay_dir
     return o
 
 
