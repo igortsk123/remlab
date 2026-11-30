@@ -3,14 +3,16 @@
 
 Зачем. На листе с двумя и более целыми квартирами таблица Э2 берёт одну (`try_etazhi.odna_kvartira`: выбор человека на Э2 — `komnaty-kvartira.txt`,
 `vybor_cheloveka`; нет выбора — квартира, чья сумма ближе к общей из объявления), а Opus не знал какую и мог нарисовать другую: правки человека легли бы
-не на ту квартиру. Здесь одна строка по-английски, без чисел человека:
-    Trace apartment K of N (counting complete apartments left to right, then top to bottom).
+не на ту квартиру. Здесь только K и N, без чисел человека. T-20261130-kofn-podacha (совет 118 § 3): они НЕ пишутся строкой внутрь `dlya_llm` (там они доходили до Opus цитатой
+«из объявления, может быть неточно» рядом со спорящей фразой «matches these numbers»), а кладутся рядом отдельным ключом `listing.json → obyavlenie.kvartira_kn = {K, N}`;
+предложение «This sheet shows N complete apartments. Trace only apartment K (counting complete apartments left to right, then top to bottom); leave the others out.» вне цитаты
+ставит `addendum` раннера снимка (versii-kandidat/…-kofn-podacha и потомки; старый раннер ключа не читает — задание у него прежнее). `dlya_llm` не меняется никогда.
 
 ЧЕГО ЗДЕСЬ НЕТ (нарочно; С1 плана try-skvoznoy-02 и урок 1103: слова и числа человека до рисования агенту не идут, а сторож П4 сверяет план с той же площадью):
   • площади от человека — ни рук, ни слов в таблице, ни текста загрузки (в цикле 1 они были — убраны);
   • комментария человека с Э2 — он живёт только в журнале задания (`komnaty_pravki.comment`), Opus его не получает;
   • площади из объявления: объявление на этом пути в добавку агента сейчас не идёт вовсе (`Ctx.obyavlenie` = '', добавка — заглушка NO_LISTING),
-    значит «дубля в dlya_llm» нет, но и нужды нет: какую квартиру рисовать теперь говорит строка K of N; новый вход для Opus + круг со сторожем П4 не заводим.
+    значит «дубля в dlya_llm» нет, но и нужды нет: какую квартиру рисовать теперь говорит ключ K/N; новый вход для Opus + круг со сторожем П4 не заводим.
 
 K и N — из `<задание>/komnaty.json → kvartira` (`{'apartments': N, 'vzyata': K, …}`): это ровно то, что записал `komnaty_step` после вызова `odna_kvartira(…,
 vzyat=vybor_cheloveka(wd))` — человек выбрал → его, нет → по умолчанию. Одна запись на таблицу и на приписку: расхождения таблицы и плана быть не может, своей копии
@@ -75,20 +77,18 @@ def dobavka(wd) -> dict:
     return {'text': stroka_kvartiry(*kn) if kn else '', 'K': kn[0] if kn else None, 'N': kn[1] if kn else None}
 
 
-def s_pripiskoj(dlya_llm: str, d: dict) -> str:
-    """Добавка агента (`dlya_llm` — объявление или заглушка «no listing text…») + строка приписки. Нечего добавлять — как было, побайтно. Заглушку и текст не заменяем."""
-    text = (d or {}).get('text') or ''
-    if not text:
-        return dlya_llm
-    cur = (dlya_llm or '').rstrip()
-    if not cur:
-        return text
-    return cur + (' ' if cur.endswith(('.', ';')) else '. ') + text
+KN_KEY = 'kvartira_kn'
+
+
+def kn_klyuch(d: dict) -> dict | None:
+    """Ключ для `listing.json → obyavlenie.kvartira_kn`: {'K': int, 'N': int} (N ≥ 2, 1 ≤ K ≤ N) из `dobavka`; нечего класть — None. `dlya_llm` не участвует."""
+    k, n = (d or {}).get('K'), (d or {}).get('N')
+    return {'K': k, 'N': n} if _int(k) is not None and _int(n) is not None and n >= 2 and 1 <= k <= n else None
 
 
 def pripisat(ctx) -> dict | None:
-    """Дописать строку к `plans/<лист>/listing.json → obyavlenie.dlya_llm` (то, что раннер снимка вставит агенту). Выкл / нет данных / сбой — файл не тронут.
-    Повторный вызов тот же результат (уже дописано — не дублируем). → dobavka | None."""
+    """Положить K и N ключом `plans/<лист>/listing.json → obyavlenie.kvartira_kn` (его читает `addendum` раннера снимка и ставит предложение вне цитаты); `dlya_llm` НЕ трогаем.
+    Выкл / нет данных / сбой — файл не тронут. Повторный вызов тот же результат (ключ уже тот же — файл не пишем). → dobavka | None."""
     try:
         if not vklyucheno():
             return None
@@ -100,10 +100,12 @@ def pripisat(ctx) -> dict | None:
         if not isinstance(j, dict):
             return None
         ob = j.get('obyavlenie') if isinstance(j.get('obyavlenie'), dict) else {}
-        cur = str(ob.get('dlya_llm') or '')
-        if d['text'] in cur:
+        kn = kn_klyuch(d)
+        if kn is None:
+            return None
+        if ob.get(KN_KEY) == kn:
             return d
-        j['obyavlenie'] = {**ob, 'dlya_llm': s_pripiskoj(cur, d)}
+        j['obyavlenie'] = {**ob, KN_KEY: kn}
         tmp = p.with_name('.listing.json.tmp')
         tmp.write_text(json.dumps(j, ensure_ascii=False), encoding='utf-8')
         os.replace(tmp, p)
