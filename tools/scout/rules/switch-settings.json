@@ -37,7 +37,16 @@
   "data/flat3d/front-axis.json",
   "data/flat3d/material-recipes.json",
   "data/flat3d/parts-sam-rules.json",
-  "data/flat3d/sides-eval.json"
+  "data/flat3d/sides-eval.json",
+  "tools/floorplan/apartment_cut_rules.json",
+  "tools/floorplan/komnaty_rules.json",
+  "tools/floorplan/labels_try/kvartira-vybor.json",
+  "tools/floorplan/uluchsh/rules.json",
+  "tools/floorplan/etazhi/dveri_min.json",
+  "tools/floorplan/etazhi/okna_balkona.json",
+  "tools/floorplan/etazhi/storozh_rules.json",
+  "tools/floorplan/etazhi/rules/*.json",
+  "tools/floorplan/etazhi/steny/work/overlay_status_config.json"
  ],
  "skip_files": {
   "tools/scout/rules/rules-label.json": "состав метки набора правил (T-175/12): список папок, исключений и переменных окружения, выключателей нет",
@@ -81,7 +90,20 @@
   "tools/scout/rules/mesh-type-passports.json": "паспорта типов — данные (правила брака — в реестре)",
   "tools/scout/rules/mesh-asset-decisions.json": "решения по ассетам — данные",
   "tools/scout/rules/mesh-grey-top-labels.json": "метки серого верха — данные",
-  "tools/scout/rules/painted-accepted.json": "принятые покраски — данные"
+  "tools/scout/rules/painted-accepted.json": "принятые покраски — данные",
+  "tools/scout/rules/snyatye.json": "учёт СНЯТЫХ правил /try (T-20261130-r2-uchet-pravil-try): что не должно вернуться в код; выключателей нет, тест — tools/ops/tests/test_snyatye.py",
+  "tools/floorplan/sroki.json": "сроки слоёв /try и допустимые значения TRIAL_* (T-20261130-r2-uchet-pravil-try): числа и списки, выключателей нет; проверка — tools/ops/snimok_dogovor.py --env",
+  "tools/floorplan/snimok_dogovor.json": "договор репо ↔ снимок рисующего (T-20261130-r2-uchet-pravil-try): ключи и имена файлов, выключателей нет; проверка — tools/ops/snimok_dogovor.py",
+  "tools/floorplan/deskew_min.json": "пороги выравнивания листа /try — числа, выключателей нет",
+  "tools/floorplan/door_time_limit.json": "срок поиска дверей /try — числа, выключателей нет",
+  "tools/floorplan/ink_layers.json": "слои чернил листа /try — числа, выключателей нет",
+  "tools/floorplan/try_scale_rules.json": "пороги масштаба /try — числа (правило — R-TRY-SCALE в реестре), выключателей нет",
+  "tools/floorplan/try_sverka_rules.json": "пороги сверки таблицы комнат /try — числа (правило — R-TRY-SVERKA в реестре), выключателей нет",
+  "tools/floorplan/gold/*.json": "эталонные планы для проверок чтения — данные, не правила",
+  "tools/floorplan/etazhi/test_plan_to_result_fixtures/*": "фикстуры тестов plan_to_result — данные",
+  "tools/floorplan/etazhi/tests/fixtures/*": "фикстуры тестов Этажей — данные",
+  "tools/floorplan/etazhi/fixtures/*": "фикстуры Этажей — данные",
+  "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга"
  },
  "settings": {
   "tools/scout/rules/okno-lodzhiya.json#enabled": "окно лоджии/балкона через дверь или проём считается окном комнаты — и для имени (E8), и для мебели гостиной/спальни (T-20261130-okno-cherez-lodzhiyu, директор common 30.11): включено по умолчанию, это уточнение правила владельца «Комната N — помещению с окном», не покраска и не конвейер; выкл — как было побайтно",
@@ -96,6 +118,7 @@
   "tools/scout/rules/paint-surface-checks.json#*.soft": "`soft` у мерки = жёсткость проверки: false — ЖЁСТКАЯ (блокирует, paint_surface_checks.py:817–831), true — мягкая; False — штатное значение, не «выключено» (T-175/В-реестр)",
   "tools/scout/rules/mesh-queue-demo.json#set_items.enabled": "очередь мешей для /demo (добавлять товары наборов комнаты) — не конвейер покраски и не правило типа (T-175/В-реестр)",
   "tools/scout/rules/mesh-ready.json#photo_current.others": "готовность мешей по актуальному фото (учитывать не только банк) — учёт каталога/очереди, не конвейер покраски (T-175/В-реестр)",
+  "tools/floorplan/etazhi/rules/s-sajta.json#ssylka_https": "защита ввода ссылки на объявление (только https) на /try — проверка входа, не правило чтения плана",
   "tools/scout/rules/upholstery.json#enabled": "признак ткани обивки в каталоге/онбординге (ADR-0330): пишет в свою таблицу, ждёт приёмки выборки 50 ведущим; не конвейер покраски (T-175/В-реестр)"
  }
 }

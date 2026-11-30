@@ -1,0 +1,50 @@
+{
+ "_about": "Сроки слоёв /try и допустимые значения переменных окружения воркера TRIAL_* — ОДНО место (T-20261130-r2-uchet-pravil-try; совет 122 § 4.3, § 4.4). Числа сроков живут в коде (ссылка kod), здесь — их копия для сверки: tools/ops/tests/test_sroki.py красный, если копия разошлась с кодом, порядок слоёв нарушен или код читает TRIAL_*, которого здесь нет. Проверка значений на живом воркере — python3 tools/ops/snimok_dogovor.py --env (rc 1 — значение не из списка или порядок сроков нарушен).",
+ "sroki": {
+  "agent": {"s": 600, "env": "TRIAL_AGENT_SROK_S", "kod": "tools/floorplan/try_etazhi.py:AGENT_SROK_DEFAULT", "chto": "чтение листа агентом: ответа нет за срок — обрыв группы, отказ read_timeout без повтора (TG 2561)"},
+  "etazhi": {"s": 2400, "env": "TRIAL_ETAZHI_TIMEOUT_S", "kod": "tools/floorplan/worker.py:Cfg.etazhi_timeout_s", "chto": "весь путь Этажей одного задания (агент + подписи + наложение + сторож): и срок воркера над дочерним процессом, и общий срок внутри try_etazhi (ctx.timeout_s) — одна переменная"},
+  "zadanie": {"s": 900, "env": "TRIAL_JOB_TIMEOUT_S", "kod": "tools/floorplan/worker.py:Cfg.job_timeout_s", "chto": "срок задания прежнего пути чтения (TRIAL_READER=legacy); на пути Этажей не действует"},
+  "uluchshatel": {"s": 180, "env": null, "kod": "tools/floorplan/try_uluchshatel.py:WAIT_MAX_S", "chto": "чтение ждёт улучшенную схему листа не дольше (совет 93 п.5); идёт ДО агента"},
+  "sverka": {"s": 600, "env": null, "kod": "tools/floorplan/try_etazhi.py:SVERKA_WAIT_S", "chto": "фоновая сверка ждёт таблицу комнат после своего OCR"},
+  "sverka_post": {"s": 180, "env": null, "kod": "tools/floorplan/try_etazhi.py:SVERKA_POST_S", "chto": "фоновая сверка повторяет отправку, пока воркер не отдал таблицу (425 not_yet)"}
+ },
+ "poryadok": [
+  {"levo": ["agent"], "znak": "<", "pravo": ["etazhi"], "pochemu": "срок агента внутри срока задания: иначе срок агента не наступит никогда — задание оборвёт воркер без кода read_timeout"},
+  {"levo": ["uluchshatel", "agent"], "znak": "<", "pravo": ["etazhi"], "pochemu": "улучшатель идёт до агента — оба срока подряд должны уложиться в срок задания"},
+  {"levo": ["sverka"], "znak": "<=", "pravo": ["etazhi"], "pochemu": "фоновая сверка не ждёт таблицу дольше, чем живёт задание"},
+  {"levo": ["sverka_post"], "znak": "<=", "pravo": ["sverka"], "pochemu": "повтор отправки — часть ожидания сверки"}
+ ],
+ "_poryadok_why": "Страница ожидания (таймер, ветка trial-taimer) в main ещё нет — строку «страница не обещает меньше, чем ждёт код» добавить при её вливании.",
+ "env": {
+  "TRIAL_AGENT_EFFORT": {"tip": "odno_iz", "znacheniya": ["low", "medium", "high", "xhigh", "max"], "pusto": "medium", "chto": "уровень размышления агента; значение вне списка — снимок (opus_agent.set_effort) откажет, и ВСЕ задания станут ошибкой (совет 122 § 4.4)"},
+  "TRIAL_AGENT_SROK_S": {"tip": "chislo", "min": 1, "pusto": 600, "chto": "срок чтения агентом, с (мусор и ≤ 0 код молча заменяет на 600 — здесь это ошибка)"},
+  "TRIAL_API_URL": {"tip": "url", "chto": "адрес сайта для воркера"},
+  "TRIAL_BEDROOM_TIMEOUT_S": {"tip": "chislo", "min": 1, "chto": "срок мебели спален (прежний путь)"},
+  "TRIAL_CARDS": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "снимки карточек комнат; код: всё, кроме 0, — вкл"},
+  "TRIAL_DEV_KEEP_HOURS": {"tip": "chislo", "min": 1, "chto": "сколько часов хранить папки заданий на DEV"},
+  "TRIAL_ETAZHI_ASK": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "экран площадей на пути Этажей; код: только 1 — вкл"},
+  "TRIAL_ETAZHI_DAY_CAP": {"tip": "celoe", "min": 0, "chto": "потолок прогонов агента за сутки на всю /try"},
+  "TRIAL_ETAZHI_FIVE_PAUSE": {"tip": "celoe", "min": 1, "max": 100, "chto": "порог паузы пятичасового окна, %; вне 1…100 агент не примет (код молча вернёт 70)"},
+  "TRIAL_ETAZHI_FURNISH": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "мебель после подтверждения планировки; код: всё, кроме 0, — вкл"},
+  "TRIAL_ETAZHI_PY": {"tip": "put", "chto": "питон раннера снимка"},
+  "TRIAL_ETAZHI_SNAP": {"tip": "put", "chto": "папка снимка или файл-указатель; пусто — ZHIVOY"},
+  "TRIAL_ETAZHI_TIMEOUT_S": {"tip": "chislo", "min": 1, "pusto": 2400, "chto": "срок пути Этажей, с"},
+  "TRIAL_ETAZHI_ZHIVOY": {"tip": "put", "chto": "указатель живого снимка"},
+  "TRIAL_FAKTURA_DIR": {"tip": "put", "chto": "папка фактуры (трасса, улучшатель)"},
+  "TRIAL_FP_CACHE": {"tip": "put", "chto": "кэш разбора листа (прежний путь)"},
+  "TRIAL_FURNISH": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "мебель на прежнем пути; код: всё, кроме 0, — вкл"},
+  "TRIAL_JOB_TIMEOUT_S": {"tip": "chislo", "min": 1, "pusto": 900, "chto": "срок задания прежнего пути, с"},
+  "TRIAL_LIVING_TIMEOUT_S": {"tip": "chislo", "min": 1, "chto": "срок мебели гостиной (прежний путь)"},
+  "TRIAL_MARKS_BOT": {"tip": "sekret", "chto": "бот пометок владельца — значение не печатается"},
+  "TRIAL_MARKS_CHAT": {"tip": "tekst", "chto": "чат пометок владельца"},
+  "TRIAL_MEM_MIN_GB": {"tip": "chislo", "min": 0, "chto": "свободной памяти не меньше, ГБ, — иначе задание не берётся"},
+  "TRIAL_READER": {"tip": "odno_iz", "znacheniya": ["legacy", "etazhi"], "pusto": "legacy", "chto": "какой путь читает план (код: иное — ValueError при старте)"},
+  "TRIAL_SCENES_ROOT": {"tip": "put", "chto": "папка сцен тура"},
+  "TRIAL_TOUR_WARM": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "платная машина фото тура: только 1 — вкл (инцидент 28.11)"},
+  "TRIAL_ULUCHSH": {"tip": "odno_iz", "znacheniya": ["on", "off", "1", "0"], "pusto": "off", "chto": "улучшатель плохих фото; код: on/1/da/yes/true — вкл, остальное — выкл (опечатка «onn» молча выключила бы)"},
+  "TRIAL_ULUCHSH_SNAP": {"tip": "put", "chto": "снимок улучшателя"},
+  "TRIAL_WORKER_ID": {"tip": "tekst", "chto": "имя воркера"},
+  "TRIAL_WORKER_TOKEN": {"tip": "sekret", "chto": "токен воркера — значение не печатается и не сверяется"},
+  "TRIAL_WORK_DIR": {"tip": "put", "chto": "папка заданий"}
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "_about": "Снятые правила /try — их следов в коде быть не должно (T-20261130-r2-uchet-pravil-try; совет 122 § 2). Снятое правило возвращается тихо: ключ остался в файле правил, функцию кто-то позвал, справка снова в исходе. Тест tools/ops/tests/test_snyatye.py красный, если в указанных файлах нашёлся ключ, функция, слово или текст справки снятого правила, или если указанный файл снова появился (−контроль: подложенный след ловится). Новое снятое правило — строкой сюда, отдельный тест-файл не нужен.",
+ "pravila": [
+  {
+   "id": "П11т",
+   "chto": "толщина стен по наложению (сторож П11т)",
+   "snyato": "2026-11-29",
+   "pochemu": "слово директора 29.11: мерка 0 из ≥ 3 листов — правило не ловило ни одного брака; код и ключ убраны",
+   "byl_test": "tools/floorplan/etazhi/test_p11t_tolshchina.py и его строка в ci.yml — убраны (T-20261130-r2-na-r1, git rm): суть перенесена сюда",
+   "klyuchi": [
+    {"fajl": "tools/floorplan/etazhi/storozh_rules.json", "klyuch": "p11t"}
+   ],
+   "funkcii": [
+    {"fajl": "tools/floorplan/etazhi/storozh.py", "imena": ["with_p11t", "p11t_sheet", "_p11t_module"]}
+   ],
+   "slova": [
+    {"fajl": "tools/floorplan/etazhi/storozh.py", "slova": ["tolshchina", "p11t", "п11т", "толщина_стен", "каталог_наложения"]}
+   ],
+   "spravka": [
+    {"fajl": "tools/floorplan/etazhi/storozh.py", "tekst": ["П11т"]}
+   ],
+   "fajly_net": ["tools/floorplan/etazhi/tolshchina.py"]
+  }
+ ]
+}

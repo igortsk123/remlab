@@ -13,6 +13,7 @@
   • реестр: имя (или его родитель-блок) — в поле `flag` правила или в `flags: [...]` правила/группы `rule-registry.json`;
   • список: `settings` в `tools/scout/rules/switch-settings.json` — «имя или шаблон (`*` — любая часть) → почему это не правило» (причина обязательна).
 Файл правил, которого нет ни в `scan`, ни в `skip_files` (с причиной), — ошибка: новый файл правил надо отнести к области сторожа или объяснить, почему он не про покраску/конвейер.
+Файлы правил — `tools/scout/rules/*.json` и (с T-20261130-r2-uchet-pravil-try) `tools/floorplan/**/*.json` — правила /try; их выключатели — в `try_rules` реестра.
 
 СЧЁТЧИК ТОЛЬКО УБЫВАЕТ. `tools/scout/rules/switch-guard-threshold.json`: `max_uncovered` (число выключателей вне реестра и вне списка) и `known` (их имена на дату записи).
   • новый выключатель вне реестра и списка (его нет в `known`) — ошибка; число больше порога — ошибка;
@@ -39,6 +40,7 @@ REGISTRY = os.path.join(ROOT, 'tools', 'scout', 'rules', 'rule-registry.json')
 SETTINGS = os.path.join(ROOT, 'tools', 'scout', 'rules', 'switch-settings.json')
 THRESHOLD = os.path.join(ROOT, 'tools', 'scout', 'rules', 'switch-guard-threshold.json')
 RULES_GLOB = 'tools/scout/rules/*.json'
+RULES_GLOBS = (RULES_GLOB, 'tools/floorplan/**/*.json')      # правила /try — в tools/floorplan (T-20261130-r2-uchet-pravil-try): новый файл там тоже — в scan или в skip_files
 SELF_FILES = ('rule-registry.json', 'switch-settings.json', 'switch-guard-threshold.json')   # сами файлы сторожа выключателями не считаются
 MODE_KEYS = ('mode', 'state')
 MODE_VALUES = ('off', 'on', 'observe', 'dry', 'shadow', 'enforce', 'active', 'dry_run', 'dry-run')
@@ -89,7 +91,7 @@ def collect(root: str, cfg: dict) -> tuple:
     for k, why in skip.items():
         if not (isinstance(why, str) and why.strip()):
             errs.append('skip_files «%s»: нет причины (почему файл не про покраску/конвейер)' % k)
-    files = sorted(glob.glob(os.path.join(root, RULES_GLOB)))
+    files = sorted(set(f for g in RULES_GLOBS for f in glob.glob(os.path.join(root, g), recursive=True)))
     rels = [_rel(root, f) for f in files if os.path.basename(f) not in SELF_FILES]
     unclassified = [r for r in rels if not match_any(r, scan) and not match_any(r, skip)]
     # scan может вести и за пределы rules/ (data/flat3d/…): берём все файлы, подходящие под шаблоны
@@ -110,11 +112,11 @@ def collect(root: str, cfg: dict) -> tuple:
 
 
 def registry_flags(reg) -> set:
-    """Имена выключателей, названных реестром: `flag` правила, `flags[]` правила и группы."""
+    """Имена выключателей, названных реестром: `flag` правила, `flags[]` правила и группы; правила /try (`try_rules`) — так же."""
     out = set()
     if not isinstance(reg, dict):
         return out
-    for r in reg.get('rules') or []:
+    for r in list(reg.get('rules') or []) + list(reg.get('try_rules') or []):
         if isinstance(r, dict):
             if isinstance(r.get('flag'), str) and r['flag']:
                 out.add(r['flag'])

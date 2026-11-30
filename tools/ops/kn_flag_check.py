@@ -1,68 +1,59 @@
 #!/usr/bin/env python3
 """Сторож «K of N»: флаг включён, а раннер снимка не читает `kvartira_kn` → ТРЕВОГА (T-20261130-kofn-podacha · фаза 2, условие советника 118; директор common 30.11).
 
-ЗАЧЕМ. Номер выбранной квартиры K из N доходит до рисующего Opus двумя половинами: `try_pripiska.pripisat` кладёт `obyavlenie.kvartira_kn` в `plans/<лист>/listing.json`
-(включает `tools/scout/rules/try-pripiska.json#enabled`), а `addendum` раннера СНИМКА (`run_sb100.agent.py`, снимок …-kofn-podacha и потомки) читает ключ и пишет отдельное
-предложение. Флаг вкл, а раннер живого снимка ключ не читает — номер квартиры молча никуда не уходит (старый `addendum` его не видит): листы с двумя квартирами рисуются как раньше,
-а «включено» числится. Скрипт ловит это расхождение.
+С T-20261130-r2-uchet-pravil-try (совет 122 § 4.1) — частный случай договора «репо ↔ снимок» `tools/ops/snimok_dogovor.py`: строка `kvartira_kn` с `esli_flag` в
+`tools/floorplan/snimok_dogovor.json`. Флаг, указатель снимка и разбор `addendum` — оттуда (один источник); здесь — прежние команда, сообщения и коды выхода
+(обход и тест `tools/ops/tests/test_kn_flag_check.py` зовут его как раньше). Полная проверка снимка (ключи раннера, файлы ответа, EFFORTS) — `snimok_dogovor.py`.
 
-Что проверяет: (1) флаг `enabled` в файле правил репо (как `try_pripiska.vklyucheno`: только `true`); (2) снимок — по указателю ZHIVOY (строка 1 — папка от папки указателя) или `--snap`;
-(3) в нём `run_sb100.agent.py`: функция `addendum` (разбор AST, как `try_etazhi._iz_runnera`) упоминает `kvartira_kn`.
+ЗАЧЕМ. Номер выбранной квартиры K из N доходит до рисующего Opus двумя половинами: `try_pripiska.pripisat` кладёт `obyavlenie.kvartira_kn` в `plans/<лист>/listing.json`
+(включает `tools/scout/rules/try-pripiska.json#enabled`), а `addendum` раннера СНИМКА (`run_sb100.agent.py`) читает ключ и пишет отдельное предложение. Флаг вкл, а раннер
+живого снимка ключ не читает — номер квартиры молча никуда не уходит, а «включено» числится.
 Исходы: флаг выкл → «ок» (раннер любой); флаг вкл + раннер читает → «ок»; флаг вкл + НЕ читает → ТРЕВОГА (rc 1); не прочитать файл/указатель/функцию → «не проверено» (rc 2, это тоже тревога обхода).
   python3 tools/ops/kn_flag_check.py [--root <корень репо>] [--zhivoy <указатель>] [--snap <папка снимка>]
 Строка для обхода: `python3 tools/ops/kn_flag_check.py; echo rc=$?` — rc 0 тихо; rc 1 или 2 — тревога владельцу."""
 import argparse
-import ast
 import json
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ZHIVOY = '~/remlab-logs/etazhi-walls/voronka/ZHIVOY'
-RUNNER = 'run_sb100.agent.py'      # `try_etazhi.RUNNER`
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import snimok_dogovor as SD  # noqa: E402
+
+ROOT = SD.ROOT
 KEY = 'kvartira_kn'
 
 
-def flag_on(root: str) -> bool | None:
+def _dogovor() -> dict:
+    with open(SD.DOGOVOR, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def _stroka(dog: dict) -> dict:
+    return next(x for x in dog['listing'] if x['klyuch'] == KEY)
+
+
+ZHIVOY = _dogovor()['zhivoy']
+RUNNER, _, FUNC = _stroka(_dogovor())['chitaet'].rpartition(':')      # run_sb100.agent.py:addendum
+
+
+def flag_on(root: str):
     """`try-pripiska.json#enabled` — True только при литерале true (как `try_pripiska.vklyucheno`). Файл не прочитан — None."""
-    try:
-        with open(os.path.join(root, 'tools', 'scout', 'rules', 'try-pripiska.json'), encoding='utf-8') as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        return None
-    return isinstance(d, dict) and d.get('enabled') is True
+    return SD.flag_vkl(root, _stroka(_dogovor())['esli_flag'])
 
 
-def snap_dir(zhivoy: str, snap: str | None) -> str | None:
-    if snap:
-        return os.path.expanduser(snap)
-    zp = os.path.expanduser(zhivoy)
-    try:
-        with open(zp, encoding='utf-8') as f:
-            first = f.readline().strip()
-    except OSError:
-        return None
-    return os.path.join(os.path.dirname(zp), first) if first else None
-
-
-def runner_reads_key(snap: str) -> bool | None:
+def runner_reads_key(snap: str):
     """Функция `addendum` раннера снимка упоминает `kvartira_kn`. Раннер или функция не найдены — None."""
-    try:
-        with open(os.path.join(snap, RUNNER), encoding='utf-8') as f:
-            tree = ast.parse(f.read())
-    except (OSError, SyntaxError, ValueError):
-        return None
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == 'addendum':
-            return any(isinstance(n, ast.Constant) and isinstance(n.value, str) and KEY in n.value for n in ast.walk(node))
-    return None
+    node = SD._func(SD._tree(os.path.join(snap, RUNNER)), FUNC)
+    return None if node is None else any(KEY in s for s in SD._strs(node))
 
 
 def check(root: str, zhivoy: str = ZHIVOY, snap: str | None = None) -> tuple[int, str]:
+    dog = _dogovor()
     fl = flag_on(root)
     if fl is None:
         return 2, 'не проверено: файл правил try-pripiska.json не прочитан (%s)' % root
-    sd = snap_dir(zhivoy, snap)
+    sd, _ = SD.snap_dir(dog, zhivoy, snap)
     reads = runner_reads_key(sd) if sd else None
     where = '%s · снимок %s' % ('флаг ВКЛ' if fl else 'флаг выкл', os.path.basename(sd.rstrip('/')) if sd else '?')
     if not fl:

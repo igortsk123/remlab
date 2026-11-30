@@ -10,7 +10,8 @@
     боевым кодом (вызов/ссылка вне своего определения, вне тестов); есть, но не используется → «символ есть, но не вызывается»;
   • flag `файл.json#a.b` — значение ключа должно быть включено (True / «enforce» / «on» / «active»); выключено → «код есть, но observe/выключен», что бы ни писал runtime;
     при выключенном флаге runtime=enforce — ОШИБКА (реестр не должен говорить «применяет», пока выключатель выключен): ставь runtime=off;
-  • test / test_positive / test_negative `путь::функция` — файл есть, функция найдена через ast, файл прописан в ci.yml;
+  • test / test_positive / test_negative `путь::функция` — файл есть, функция найдена через ast, файл прописан в ci.yml: строкой или папкой
+    (`pytest <папка>`, T-20261130-r1-ci-bystree; файл `test_*.py`, не под `--ignore`, функция `test*`) — `v_ci`;
   • active = consumer определён и используется + runtime=enforce и флаг включён + тест в CI + ПОЛОЖИТЕЛЬНЫЙ и ОТРИЦАТЕЛЬНЫЙ тесты на пример типа + `run_id` прогона.
     Иначе — ОШИБКА (rc=1, CI красный): правило с такими пробелами должно быть trial;
   • trial/proposed с объявленными, но НЕ существующими путями/символами — ошибка (битая ссылка);
@@ -37,6 +38,7 @@ import argparse
 import ast
 import collections
 import datetime
+import functools
 import glob
 import hashlib
 import json
@@ -179,6 +181,72 @@ def test_exists(root: str, ref: str) -> tuple:
         if tree is None or not any(isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)) and x.name == n for x in ast.walk(tree)):
             return False, 'функция «%s» не найдена (ast) в %s' % (n, p)
     return True, ''
+
+
+_PYTEST_OPT_VAL = ('-p', '-k', '-m', '-c', '-o', '-n', '-W', '--rootdir', '--deselect', '--maxfail', '--durations', '--tb', '--confcutdir',
+                   '--basetemp', '--junitxml', '--timeout', '--log-level')
+
+
+@functools.lru_cache(maxsize=8)
+def ci_pytest_papki(ci: str) -> tuple:
+    """Папки, которые ci.yml гоняет pytest'ом целиком (T-20261130-r1-ci-bystree: «pytest ПАПКОЙ») → [(папка, [исключённые --ignore])].
+    Только живые строки (комментарий — не прогон); `cd X && python -m pytest` без путей = папка X (её pytest.ini/testpaths внутри X);
+    путь с `.py` или `::` — это файл, не папка (его ловит поиск строкой)."""
+    out = []
+    for line in ci.split('\n'):
+        s = line.strip()
+        if s.startswith('#') or 'pytest' not in s:
+            continue
+        s = re.sub(r'^-?\s*run:\s*', '', s)
+        s = re.split(r'\s#', s, maxsplit=1)[0]
+        cd = ''
+        for seg in re.split(r'&&|;|\|\|', s):
+            t = seg.split()
+            if not t:
+                continue
+            if t[0] == 'cd' and len(t) > 1:
+                cd = os.path.normpath(os.path.join(cd, t[1]))
+                continue
+            if 'pytest' not in t:
+                continue
+            args, ign, skip = [], [], False
+            for a in t[t.index('pytest') + 1:]:
+                if skip:
+                    skip = False
+                    continue
+                if a.startswith('--ignore='):
+                    ign.append(os.path.normpath(os.path.join(cd, a.split('=', 1)[1])))
+                elif a == '--ignore':
+                    skip = True                      # значение отдельным словом — не папка
+                elif a in _PYTEST_OPT_VAL:
+                    skip = True
+                elif not a.startswith('-'):
+                    args.append(a)
+            papki = [a for a in args if '::' not in a and not a.endswith('.py')]
+            if not args and cd:
+                papki = ['.']
+            out += [(os.path.normpath(os.path.join(cd, p)), tuple(ign)) for p in papki]
+    return tuple(out)
+
+
+def v_ci(ref: str, ci: str) -> bool:
+    """Тест `путь[::функция]` прогоняется CI: путь есть в ci.yml строкой — или файл лежит в папке, которую ci.yml гоняет pytest'ом (`pytest <папка>`),
+    имя файла собирает pytest (`test_*.py` / `*_test.py`), не под `--ignore`, а функция (если указана) — `test*`: хелпер pytest не вызовет."""
+    p, n = split_ref(ref)
+    if not p:
+        return False
+    if p in ci:
+        return True
+    b = os.path.basename(p)
+    if not (b.endswith('.py') and (b.startswith('test_') or b.endswith('_test.py'))):
+        return False
+    if n and not n.startswith('test'):
+        return False
+    p = os.path.normpath(p)
+    for papka, ign in ci_pytest_papki(ci):
+        if (papka == '.' or p.startswith(papka + os.sep)) and not any(p == i or p.startswith(i + os.sep) for i in ign):
+            return True
+    return False
 
 
 def flag_state(root: str, flag: str | None):
@@ -487,8 +555,8 @@ def audit(registry_path: str = REGISTRY, passports_path: str = PASSPORTS, ci_pat
             if not ok:
                 add(rid, C_BROKEN, '%s: %s' % (k, why), True)
                 continue
-            if split_ref(ref)[0] not in ci:
-                add(rid, C_NOTEST, '%s: %s не прописан в ci.yml' % (k, split_ref(ref)[0]), active)
+            if not v_ci(ref, ci):
+                add(rid, C_NOTEST, '%s: %s не прописан в ci.yml (ни строкой, ни папкой pytest)' % (k, split_ref(ref)[0]), active)
         if code_ok and not r['test'] and not r['test_positive']:
             add(rid, C_NOTEST, '%s: теста нет' % st, active)
         if active:
@@ -505,11 +573,124 @@ def audit(registry_path: str = REGISTRY, passports_path: str = PASSPORTS, ci_pat
                 add(rid, C_BROKEN, 'active требует consumer (определён и вызывается) + runtime=enforce + включённый флаг', True)
             if run_dir:
                 check_run(r, run_dir, passports, root, add)
+    out['try'] = audit_try(reg, root, ci, add)
     for t, v in passports.items():
         pol = ((v.get('paint') or {}).get('hidden_pattern')) if isinstance(v, dict) else None
         if not pol:
             out['problems'].append({'rule_id': 'тип «%s»' % t, 'cls': C_NOPOLICY, 'why': 'нет paint.hidden_pattern (план А1 р.6)', 'error': False, 'strict': True})
     return out
+
+
+TRY_ID_RE = re.compile(r'^R-TRY-[A-Z0-9]+(-[A-Z0-9]+)*$')
+TRY_RUNTIMES = ('enforce', 'info', 'shadow', 'off')        # info — справка; shadow — тень (только журнал); off — выключено
+TRY_REQ = ('rule_id', 'title', 'source', 'consumer', 'runtime', 'flag', 'test', 'test_positive', 'test_negative')
+
+
+def audit_try(reg: dict, root: str, ci: str, add) -> dict | None:
+    """Правила /try (`try_rules` реестра; T-20261130-r2-uchet-pravil-try, совет 122 § 1) — свой список: без типов мешей, групп и run_id покраски.
+    Ошибки: битая запись/ссылка (consumer не определён, тест не найден, флаг без ключа), runtime против флага, новое правило без пары тестов
+    «хороший молчит / плохой ловит» вне `try_porog.bez_pary_known`, число таких больше `try_porog.bez_pary_max` (счётчик только убывает).
+    → сводка {n, vkl, vykl, env, pod_vykl, bez_pary, porog} или None, если списка нет."""
+    rules = reg.get('try_rules')
+    if rules is None:
+        return None
+    out = {'n': 0, 'vkl': [], 'vykl': [], 'env': [], 'pod_vykl': [], 'bez_pary': [], 'ne_v_ci': [], 'porog': None}
+    if not isinstance(rules, list):
+        add('правила /try', C_BROKEN, 'try_rules — не список', True)
+        return out
+    ids = {str(r.get('rule_id')) for r in (reg.get('rules') or []) if isinstance(r, dict)}
+    seen = set()
+    for r in rules:
+        rid = str((r or {}).get('rule_id') or '?') if isinstance(r, dict) else '?'
+        miss = [k for k in TRY_REQ if not isinstance(r, dict) or k not in r]
+        if miss:
+            add(rid, C_BROKEN, '/try: нет полей: %s' % ', '.join(miss), True)
+            continue
+        out['n'] += 1
+        if not TRY_ID_RE.match(rid):
+            add(rid, C_BROKEN, '/try: rule_id не по шаблону R-TRY-XXX', True)
+        if rid in seen or rid in ids:
+            add(rid, C_BROKEN, '/try: rule_id повторяется', True)
+        seen.add(rid)
+        rt = r['runtime']
+        if rt not in TRY_RUNTIMES:
+            add(rid, C_BROKEN, '/try: runtime «%s» не из %s' % (rt, TRY_RUNTIMES), True)
+        if not isinstance(r['source'], list) or not r['source']:
+            add(rid, C_BROKEN, '/try: source пуст (откуда правило)', True)
+        cpath, csym = split_ref(r['consumer'])
+        if not cpath or not _read(os.path.join(root, cpath)):
+            add(rid, C_BROKEN, '/try: consumer — файла нет (%s)' % r['consumer'], True)
+        else:
+            info = symbol_status(root, cpath, csym)
+            if not info['defined']:
+                add(rid, C_BROKEN, '/try: consumer «%s» не определён в %s (ast)' % (csym, cpath), True)
+            elif not info['used']:
+                add(rid, C_NOCALL, '/try: «%s» определён в %s, но боевой код его не вызывает' % (csym, cpath), True)
+        # включено ли: главный флаг (или runtime, если флага нет); под-выключатели flags[] — только сверка и список выключенных
+        on = rt != 'off'
+        if r['flag']:
+            val, why = flag_state(root, r['flag'])
+            if why:
+                add(rid, C_BROKEN, '/try: ' + why, True)
+            elif val == '<нет enabled/mode>':
+                add(rid, C_BROKEN, '/try: флаг %s — блок без enabled/mode: укажи сам выключатель (лист)' % r['flag'], True)
+            else:
+                fon = val in ON_VALUES
+                if fon != (rt != 'off'):
+                    add(rid, C_BROKEN, '/try: runtime=%s противоречит флагу %s = %r — поправь runtime (off ↔ включён)' % (rt, r['flag'], val), True)
+                on = fon
+        for fl in r.get('flags') or []:
+            val, why = flag_state(root, fl)
+            if why:
+                add(rid, C_BROKEN, '/try: ' + why, True)
+            elif val == '<нет enabled/mode>':
+                add(rid, C_BROKEN, '/try: под-выключатель %s — блок без enabled/mode: укажи сам выключатель (лист)' % fl, True)
+            elif val not in ON_VALUES:
+                out['pod_vykl'].append('%s %s' % (rid, fl.split('#', 1)[-1]))
+        if r.get('env'):
+            out['env'].append('%s (%s)' % (rid, r['env']))
+        (out['vkl'] if on else out['vykl']).append(rid)
+        for k in ('test', 'test_positive', 'test_negative'):
+            if not r[k]:
+                continue
+            ok, why = test_exists(root, r[k])
+            if not ok:
+                add(rid, C_BROKEN, '/try %s: %s' % (k, why), True)
+            elif not v_ci(r[k], ci):
+                out['ne_v_ci'].append('%s %s' % (rid, split_ref(r[k])[0]))
+        if not (r['test_positive'] and r['test_negative']):
+            out['bez_pary'].append(rid)
+    por = reg.get('try_porog') if isinstance(reg.get('try_porog'), dict) else {}
+    mx, known = por.get('bez_pary_max'), por.get('bez_pary_known')
+    if not isinstance(mx, int) or isinstance(mx, bool) or not isinstance(known, list):
+        add('правила /try', C_NOPAIR, 'нет try_porog.bez_pary_max (число) и bez_pary_known (список) — счётчик «без теста ±» не защищён', True)
+        return out
+    out['porog'] = mx
+    for rid in out['bez_pary']:
+        if rid not in known:
+            add(rid, C_NOPAIR, '/try: новое правило без пары тестов (test_positive — хороший молчит, test_negative — плохой ловится); порог только убывает', True)
+    if len(out['bez_pary']) > mx:
+        add('правила /try', C_NOPAIR, 'без пары тестов %d > порога %d' % (len(out['bez_pary']), mx), True)
+    elif len(out['bez_pary']) < mx:
+        out['opusti'] = 'без пары %d < порога %d — опусти try_porog.bez_pary_max и убери починенные из bez_pary_known' % (len(out['bez_pary']), mx)
+    for p in out['ne_v_ci']:
+        add(p.split(' ', 1)[0], C_NOTEST, '/try: тест %s не прописан в ci.yml' % p.split(' ', 1)[1], False)
+    return out
+
+
+def report_try(t: dict | None) -> list:
+    if t is None:
+        return []
+    lines = ['', 'правила /try: %d · вкл %d · выкл %d · без пары тестов ± %d (порог %s)' % (t['n'], len(t['vkl']), len(t['vykl']), len(t['bez_pary']), t['porog'])]
+    lines.append('  выкл: %s' % (', '.join(t['vykl']) or '—'))
+    if t['env']:
+        lines.append('  включает переменная воркера (проверка — tools/ops/snimok_dogovor.py --systemd): %s' % ', '.join(t['env']))
+    if t['pod_vykl']:
+        lines.append('  выключенные под-выключатели: %s' % ', '.join(t['pod_vykl']))
+    lines.append('  без пары тестов «хороший молчит / плохой ловит»: %s' % (', '.join(t['bez_pary']) or '—'))
+    if t.get('opusti'):
+        lines.append('  ↓ %s' % t['opusti'])
+    return lines
 
 
 def report(res: dict, strict_types: bool = False) -> tuple:
@@ -528,6 +709,7 @@ def report(res: dict, strict_types: bool = False) -> tuple:
         lines.append('■ %s — %d' % (cls, len(by[cls])))
         for p, err in by[cls]:
             lines.append('  %s %s: %s' % ('✗' if err else '·', p['rule_id'], p['why']))
+    lines += report_try(res.get('try'))
     for n in res.get('notes') or []:
         lines.append('')
         lines.append('заметка: %s' % n)
@@ -547,7 +729,7 @@ def to_json(res: dict, strict_types: bool, registry_path: str, root: str) -> dic
         sha = None
     return {'code_sha': sha, 'registry_sha256': hashlib.sha256(_read(registry_path).encode('utf-8')).hexdigest(), 'rules': res['rules'], 'by_state': res['by_state'],
             'errors': sum(1 for p in res['problems'] if p['error'] or (strict_types and p.get('strict'))), 'by_class': {c: by[c] for c in CLASSES if by.get(c)},
-            'run_checked': bool(res.get('run_checked'))}
+            'run_checked': bool(res.get('run_checked')), 'try': res.get('try')}
 
 
 def main(argv=None) -> int:

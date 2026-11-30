@@ -1,0 +1,3 @@
+# Зависимости job `solver` в .github/workflows/ci.yml (бывший planner, T-20261130-r1-ci-bystree).
+# Тесты солвера шли в planner ДО установки numpy/opencv — им хватает базового набора солвера.
+-r services/planner-solver/requirements.txt
