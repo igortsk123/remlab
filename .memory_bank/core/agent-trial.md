@@ -3,7 +3,7 @@ tier: 1
 topic: agent-trial
 scope: Проба агента (UK) — воркер, стадии, тур /try
 tier2: "../plans/MASTER-agent-trial.md"
-updated: 2026-11-29
+updated: 2026-11-30
 importance: high
 source: _intake/session-scratch.md
 status: working
@@ -16,7 +16,7 @@ review_after: 2026-12-10
 
 План → стены → комнаты → мебель → фото; итог — `/demo` под план (ADR-0372).
 
-С 29.11 — план `plans/try-skvoznoy-02.md` (ADR-0503); выкаты ADR-0504; правила владельца вечера — ADR-0507; факты сборок — ADR-0509.
+С 29.11 — план `plans/try-skvoznoy-02.md` (ADR-0503); выкаты ADR-0504; правила владельца вечера — ADR-0507; факты сборок — ADR-0509; 30.11 — ADR-0518. Таблицу комнат жмёт сервер (`lib/trial/komnaty-auto.ts`).
 
 ## По коду
 - **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/022-trial-jobs.sql` … 038); лимиты — ADR-0371
