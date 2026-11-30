@@ -36,7 +36,7 @@ type Model = { st: string; queued?: boolean; done?: number; total?: number; room
 type Room = { id: string; kind?: string; furniture_outcome?: string; furniture_code?: string; furniture_state?: string };
 type FurnOutcome = { state: string; total?: number; ready?: number; pending?: number; refused?: { room: string; kind: string; outcome?: string | null; code?: string | null }[] };
 function world(o: { flags?: string[]; en?: boolean; steps?: boolean; st: "idle" | "run" | "done" | "fail"; m?: Record<string, unknown>; mk?: Record<string, unknown> | null;
-  confirmed?: boolean; rooms?: Room[]; items?: boolean; fo?: FurnOutcome }) {
+  confirmed?: boolean; rooms?: Room[]; items?: boolean; fo?: FurnOutcome; walk?: string }) {
   const store = new Map<string, string>();
   const D = { trial: { flags: o.flags ?? ["neural_plan_v1"], ...(o.fo ? { furniture_outcome: o.fo } : {}) }, variants: [{ id: "v1", room_id: "living", items: o.items ? [{}] : [] }],
     apartment_rooms: o.rooms ?? [{ id: "living", furniture_state: "pending", furniture_outcome: "pending" }] };
@@ -46,7 +46,7 @@ function world(o: { flags?: string[]; en?: boolean; steps?: boolean; st: "idle" 
     sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
     TCF: { st: o.st, m: o.m ?? null, mk: o.mk ?? null, ed: { confirmedAt: o.confirmed ? "2026-11-29T18:00:00Z" : null, drafts: 0 } },
     escHtml: (s: string) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"),
-    trEditable: () => true, tcfCount: () => 0, trWalkHtml: () => "", tcfLeftOf: () => null,
+    trEditable: () => true, tcfCount: () => 0, trWalkHtml: () => o.walk ?? "", tcfLeftOf: () => null,
   };
   const names = Object.keys(stubs);
   const code = `${nofurn}\n${pure}\nconst tcfT=(ru,en)=>TR_EN()?en:ru;\n${stepsSrc}\n${barSrc}\nreturn {tcfBarHtml,trMarks,trStepsOn,trFurnTxt,trPlanFurnNote,trPlanFurnFail,tcfModel};`;
@@ -258,5 +258,26 @@ describe("страница: метки хода (минуты шагов) по �
     const w3 = world({ st: "run" }); w3.store.set("tr-confirm-mk", saved.replace("rb1", "old"));
     poll(w3, { status: "running", elapsedS: 5, rooms: { a: "queued" }, done: 0, total: 1 });
     expect((w3.stubs.TCF.mk as Record<string, unknown>).build).toBeUndefined();
+  });
+});
+
+describe("«Пройтись в 3D» — во всех ветках полосы (T-20261130-tur-mebel, владелец TG 2302)", () => {
+  const WALK = '<a class="btn tr-w3d" href="#walk">Пройтись в 3D</a>';
+  const cases: [string, Parameters<typeof world>[0]][] = [
+    ["до «Подтвердить» (обычная полоса)", { st: "idle", walk: WALK }],
+    ["после «Подтвердить», шаги идут", { st: "run", m: { st: "run", done: 1, total: 2, rooms: {} }, walk: WALK }],
+    ["запасная полоса (нет текстов шагов)", { st: "run", m: { st: "run", done: 1, total: 2, rooms: {} }, steps: false, walk: WALK }],
+    ["«Готово»", { st: "done", m: { st: "done" }, mk: { rid: "r", total: 3, build: 5, furn: 9, fin: 10 }, walk: WALK }],
+    ["«Не получилось»", { st: "fail", m: { st: "fail", err: "edit_failed" }, walk: WALK }],
+  ];
+  for (const [name, o] of cases) {
+    it(`${name}: кнопка есть ровно один раз`, () => {
+      const h = world(o).api.tcfBarHtml("");
+      expect(h.split("Пройтись в 3D").length - 1).toBe(1);
+    });
+  }
+  it("нет плана (trWalkHtml пуст) — строки с кнопкой нет", () => {
+    const h = world({ st: "run", m: { st: "run", done: 1, total: 2, rooms: {} } }).api.tcfBarHtml("");
+    expect(h).not.toContain("tcf-walk-row");
   });
 });

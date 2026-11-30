@@ -116,6 +116,10 @@ release = (opt('--release') or '').split(',')
 cams = '--no-cams' not in a
 if not cams:
     a.remove('--no-cams')
+walls = '--walls-only' in a      # итоговая версия без стадий мебели: комнаты «ждут подтверждения», не «подбираются»
+if walls:
+    a.remove('--walls-only')
+idle = 'awaiting_confirm' if walls else 'pending'
 jid, res = a
 result = json.load(open(res))
 mode = os.environ.get('FAKE_BUNDLE', 'ok')
@@ -138,14 +142,14 @@ for p in result['panels']:
             st, code = 'awaiting_check', 'dims_mismatch'
         elif r['kind'] == 'living':
             if sc is None:
-                st, code = 'pending', None
+                st, code = idle, None
             elif sc['status'] in ('ok', 'partial'):
                 st, code = 'ready', None
             else:
                 st, code = 'refused', (sc.get('refusal') or {}).get('code') or sc['status']
         elif r['kind'] == 'bedroom':
             e = got.get(r['id'])
-            st, code = (e['furniture_state'], e.get('furniture_code')) if e else ('pending', None)
+            st, code = (e['furniture_state'], e.get('furniture_code')) if e else (idle, None)
         else:
             st, code = 'not_furnished', None
         rooms.append({'id': rid, 'kind': r['kind'], 'furniture_state': st, 'furniture_code': code})

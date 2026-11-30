@@ -116,6 +116,7 @@ class Conveyor:
         self.prev_bundle: Path | None = None         # файл последней СОБРАННОЙ версии: следующая сборка берёт из него пары ракурсов (`trial_bundle --old`, R1 tour-speed-01)
         self.cur_bytes: bytes | None = None          # её точные байты (итоговая публикация «только последней» — `final_only`)
         self.final_only = False                      # пересборка: промежуточные версии не публикуются, только итог
+        self.walls = False                           # итоговая версия БЕЗ стадий мебели (путь Этажей): сборщику `--walls-only` — «ждёт подтверждения», не «подбирается»
         self.release: list = []
         self.timings: dict = {}
         self.t_start = time.time()                   # от claim: `publish_s` — сколько прошло до отправки итога (оценка таймера)
@@ -158,6 +159,8 @@ class Conveyor:
             cmd += ['--parts', str(parts)]
         if self.release:
             cmd += ['--release', ','.join(self.release)]
+        if self.walls:
+            cmd += ['--walls-only']
         if not cams:
             cmd += ['--no-cams']
         elif self.prev_bundle is not None:           # v2 берёт пары у v1, v3 — у v2 (гостиная та же): ракурсы 208 с на версию не считаются заново
@@ -372,6 +375,7 @@ class Conveyor:
         Версия нужна странице: тур, вкладка «План квартиры», «лист | ответ». Не собралась (комнат с коробкой нет) — `bundleVersion 0`, страница говорит
         «не получилось собрать 3D», задание закрывается (результат с строкой итога всё равно отдаётся). → 'result' | 'lost' | 'stop'."""
         t0 = time.time()
+        self.walls = True                            # версия 1 здесь и итоговая: мебель — после «Подтвердить планировку» (T-20261130-tur-mebel)
         self.step('v1-walls', None, None, None)
         if self.stopped:
             return self.stopped
