@@ -484,10 +484,78 @@ def test_rotated_room_is_straightened_with_control():
     assert sorted(x['o']['kind'] for x in c['openings']) == ['door', 'window']
 
 
-def test_slanted_wall_refused():
-    """Стена под ~27° к оси: выпрямление меняет площадь на десятки процентов — отказ, а не «лесенка»."""
-    assert refusal(result([room('r1', 'living', [(0, 0), (500, 0), (500, 400), (0, 150)])],
-                          [op('window', (250, 0), 150, True), op('door', (500, 200), 90)])) == 'contour_distorted'
+CUT_CORNER = [(0, 0), (600, 0), (600, 350), (450, 500), (0, 500)]       # гостиная 600×500 со срезанным под 45° углом
+
+
+def _off():
+    return dict(TR.rules(), true_contour={'enabled': False})
+
+
+def test_slanted_wall_refused_when_switch_off():
+    """Выключатель `true_contour.enabled=false` — прежнее поведение: стена под ~27° — отказ `contour_distorted`, а не «лесенка»."""
+    with pytest.raises(TR.Refusal) as e:
+        TR.ortho_frame([(0, 0), (500, 0), (500, 400), (0, 150)], _off())
+    assert e.value.code == 'contour_distorted'
+    with pytest.raises(TR.Refusal):
+        TR.ortho_frame(CUT_CORNER, dict(_off(), ortho_area_change_max=0.001))
+
+
+def test_slanted_wall_builds_core_in_true_contour():
+    """А1 (T-20261130-kosye-steny-3d), «плохой ловит»: бывший отказ `contour_distorted` — комната со стеной под 45° — собирается;
+    ядро — прямоугольник внутри НАСТОЯЩЕГО контура, косая часть не показывается (флаг), IoU — строка `core_share`, не отказ."""
+    strict = dict(TR.rules(), ortho_area_change_max=0.001)           # у этой комнаты «лесенка» укладывалась бы в 6 %: проверяем сам путь
+    fr = TR.ortho_frame(CUT_CORNER, strict)
+    assert fr.get('true') and fr['control']['true_frame'] is True
+    P = fr['poly']
+    x0, y0, x1, y1 = P.bounds
+    assert (x0, y0) == (0, 0) and x1 >= 400 and y1 >= 350
+    src = TR.Polygon([fr['T'](p) for p in CUT_CORNER])
+    assert src.buffer(0.5).contains(P)                                # ядро целиком в настоящем контуре, ни сантиметра наружу
+    assert 0.5 < fr['control']['core_share'] <= 1.0
+
+
+def test_slanted_room_opening_on_skew_wall_is_moved_or_dropped_not_refused():
+    """Проём на косой части: у ядра (≤ opening_shift_max_cm) переносится на его сторону, далеко — не ставится; комната не отказывает."""
+    strict = dict(TR.rules(), ortho_area_change_max=0.001)
+    fr = TR.ortho_frame(CUT_CORNER, strict)
+    near = {'kind': 'door', 'widthCm': 90, 'c': (525, 425), 'exterior': False, '_idx': 7}       # середина косой стены
+    ops = TR.place_openings(fr, [near], strict)
+    assert len(ops) == 1 and ops[0].get('_shifted_cm') and fr['poly'].buffer(0.5).contains(TR.Point(ops[0]['c']))
+    far = dict(near, c=(450, 500), _idx=8, widthCm=90)
+    far['c'] = (5000, 5000)
+    assert TR.place_openings(fr, [far], strict) == [] and fr['dropped'] == [8]
+
+
+def test_true_frame_door_at_core_corner_slides_along_side():
+    """Дверь у самого угла ядра (косая стена срезала угол) сдвигается вдоль стороны и ложится целиком — иначе `opening_cut_by_core`."""
+    strict = dict(TR.rules(), ortho_area_change_max=0.001)
+    fr = TR.ortho_frame(CUT_CORNER, strict)
+    x0, y0, x1, y1 = fr['poly'].bounds
+    o = {'kind': 'door', 'widthCm': 90, 'c': (0, 0), 'exterior': False, '_idx': 1}
+    got = TR.place_openings(fr, [o], strict)[0]
+    pos = got['c'][0] if got['axis'] == 'x' else got['c'][1]
+    lo, hi = (x0, x1) if got['axis'] == 'x' else (y0, y1)
+    assert lo + 45 - 0.5 <= pos <= hi - 45 + 0.5
+
+
+def test_true_frame_angle_ties_go_to_dominant_axis():
+    """Квадратная комната со срезанным углом: при равных вписанных прямоугольниках берётся угол ближе к доминантной оси — не прыгает."""
+    sq = [(0, 0), (500, 0), (500, 500), (0, 500)]
+    cut = [(0, 0), (500, 0), (500, 350), (350, 500), (0, 500)]
+    strict = dict(TR.rules(), ortho_area_change_max=0.001)
+    a = TR.ortho_frame(cut, strict)['control']['angle_deg']
+    b = TR.ortho_frame(list(reversed(cut)), strict)['control']['angle_deg']
+    assert a == b
+    assert abs(a) < 1e-6 or abs(abs(a) - 90) < 1e-6                 # ось комнаты, а не 35°
+    assert sq
+
+
+def test_straight_room_keeps_old_frame_bytes():
+    """−контроль, «хороший молчит»: прямая и слегка повёрнутая комната идут прежним путём — без кадра `true`, контроль прежний."""
+    for pts in (RECT, _rotz(RECT, 10), [(0, 0), (250, 3), (500, 0), (502, 200), (500, 400), (0, 398)]):
+        fr = TR.ortho_frame([(round(x, 1), round(y, 1)) for x, y in pts])
+        assert not fr.get('true') and 'true_frame' not in fr['control']
+        assert fr['control']['iou'] >= 0.9
 
 
 def test_small_noise_is_kept():

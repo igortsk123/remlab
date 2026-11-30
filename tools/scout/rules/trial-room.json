@@ -13,6 +13,8 @@
  "ortho_iou_min": 0.9,
  "ortho_opening_shift_max_cm": 45,
  "_ortho_opening_shift_max_cm": "после выпрямления центр каждого нашего проёма должен остаться у границы нового контура (near + 10) — иначе проём «уехал» с косой стеной",
+ "true_contour": {"enabled": true, "angle_step_deg": 5, "min_side_cm": 100, "opening_shift_max_cm": 120},
+ "_true_contour": "T-20261130-kosye-steny-3d, А1 (план try-kosye-steny-3d-01, ответ советника 128): ВМЕСТО отказа contour_distorted — ядро в НАСТОЯЩЕМ контуре (`trial_room.true_frame`): наибольший вписанный прямоугольник при повороте 0…90° шагом angle_step_deg (при равенстве — угол ближе к dominant_angle); косая часть вне ядра в А1 не показывается (серая стена, флаг skew_part_not_shown), IoU — строка core_share, не отказ. Проём на косой части в пределах opening_shift_max_cm от ядра переносится на ближайшую сторону ядра, дальше — не ставится (opening_on_skew_part). Прежний путь выпрямления стоит первым и не тронут: принятые им комнаты и коробки идут побайтно как были. enabled=false — прежний отказ",
  "window_sill_cm": 85,
  "_window_sill_cm": "подоконник по умолчанию (как flat215.json, RU 85–95; zones.json window_blocking.sill_cm 90 — для штрафа перекрытия). Контракт подоконника не несёт",
  "window_height_cm": 150,

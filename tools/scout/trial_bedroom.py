@@ -206,7 +206,9 @@ def adapt_room(panel: dict, room: dict, cfg: dict) -> dict:
     flags = ([] if TR.light_of(panel, room, ours, cfg)[0] else ['no_window']) + oflags
     try:
         fr = TR.ortho_frame(room['contour'], cfg)
-        ops = [TR._place_opening(fr['poly'], o, fr['T'], cfg) for o in ours]
+        ops = TR.place_openings(fr, ours, cfg)
+        if fr.get('true'):
+            flags = flags + ['skew_part_not_shown']
     except TR.Refusal as e:
         raise BedroomRefusal(e.code, e.detail) from e
     # ядро спальни — не уже самой узкой кровати шаблонов с проходом сбоку (`_clear`: 120 + 50 = 170; общий порог ядра 200 — для гостиной)

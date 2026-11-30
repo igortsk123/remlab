@@ -503,8 +503,85 @@ def ortho_frame(contour: list, cfg: dict | None = None) -> dict:
            'area_change': round(abs(a_ort - a_src) / max(a_src, 1.0), 4), 'iou': round(iou, 3),
            'angle_deg': round(math.degrees(a1 + a2), 2), 'vertices': [len(contour), len(ortho)]}
     if ctl['area_change'] > cfg['ortho_area_change_max'] or iou < cfg['ortho_iou_min']:
+        # T-20261130-kosye-steny-3d, А1: косая комната больше не отказ — ядро в НАСТОЯЩЕМ контуре (`true_frame`). Прежний путь выше
+        # не тронут: принятые им комнаты (и коробки, собранные по ним) идут как были, новый путь — только вместо отказа
+        tf = true_frame(contour, cfg, ctl)
+        if tf is not None:
+            return tf
         raise Refusal('contour_distorted', f"площадь {ctl['area_src_m2']}→{ctl['area_ortho_m2']} м², IoU {ctl['iou']}")
     return {'poly': P, 'contour': [[round(x), round(y)] for x, y in list(P.exterior.coords)[:-1]], 'T': T, 'control': ctl}
+
+
+def true_frame(contour: list, cfg: dict, old_ctl: dict | None = None) -> dict | None:
+    """А1 «косые стены» (план `try-kosye-steny-3d-01`, ответ 128): комната с косыми рёбрами не «выпрямляется» лесенкой, а даёт
+    ядро — наибольший прямоугольник, вписанный в НАСТОЯЩИЙ контур, при повороте 0…90° шагом `angle_step_deg`; при равенстве площадей —
+    угол ближе к `dominant_angle` (иначе на квадратных комнатах угол прыгает). Кадр = это ядро (комната в солвере — прямоугольник
+    w×d от (0,0)); косая часть вне ядра в А1 не показывается (серая стена; А2 — `poly`). Проём на косой части: рядом с ядром
+    (≤ `opening_shift_max_cm`) переносится на ближайшую сторону ядра, дальше — не ставится (`place_openings`).
+    Выключатель `true_contour.enabled`; нет ядра — None (прежний отказ)."""
+    tc = cfg.get('true_contour') or {}
+    if not tc.get('enabled'):
+        return None
+    from planner.geometry import largest_free_rectangles
+    x0, y0 = min(p[0] for p in contour), min(p[1] for p in contour)
+    src = [(x - x0, y - y0) for x, y in contour]
+    dom = _RBR.dominant_angle(src)
+    step = math.radians(float(tc['angle_step_deg']))
+    quarter = math.pi / 2
+    angles = sorted({k * step for k in range(int(round(quarter / step)))} | {dom % quarter})
+    best = None
+    for ang in angles:
+        S = Polygon(_rot(src, ang)).buffer(0)
+        if S.geom_type == 'MultiPolygon':
+            S = max(S.geoms, key=lambda g: g.area)
+        if S.is_empty or S.geom_type != 'Polygon':
+            continue
+        rects = largest_free_rectangles(S, min_side_cm=float(tc['min_side_cm']), limit=1)
+        if not rects:
+            continue
+        b = rects[0].bounds
+        area = (b[2] - b[0]) * (b[3] - b[1])
+        dd = abs((ang - dom + quarter / 2) % quarter - quarter / 2)
+        key = (-round(area), round(dd, 6))
+        if best is None or key < best[0]:
+            best = (key, ang, b)
+    if best is None:
+        return None
+    _, ang, r = best
+    w, d = r[2] - r[0], r[3] - r[1]
+    P = box(0, 0, w, d)
+
+    def T(pt):
+        q = _rot([(pt[0] - x0, pt[1] - y0)], ang)[0]
+        return (q[0] - r[0], q[1] - r[1])
+    T.shift_max_cm = float(tc['opening_shift_max_cm'])
+    S_in = Polygon([T(p) for p in contour]).buffer(0)
+    a_src = S_in.area
+    ctl = {'area_src_m2': round(a_src / 1e4, 2), 'area_ortho_m2': round(P.area / 1e4, 2),
+           'area_change': round(abs(P.area - a_src) / max(a_src, 1.0), 4),
+           'iou': round(P.intersection(S_in).area / max(P.union(S_in).area, 1.0), 3),
+           'angle_deg': round(math.degrees(ang), 2), 'vertices': [len(contour), 4],
+           'true_frame': True, 'core_share': round(P.area / max(a_src, 1.0), 3)}
+    if old_ctl:
+        ctl['ladder_iou'] = old_ctl['iou']
+    return {'poly': P, 'contour': [[0, 0], [round(w), 0], [round(w), round(d)], [0, round(d)]], 'T': T, 'control': ctl,
+            'true': True, 'dropped': []}
+
+
+class SkewOpening(Exception):
+    """Проём лежит на косой части комнаты, вне ядра (кадр `true_frame`): не ставится, комната не отказывает."""
+
+
+def place_openings(fr: dict, ours: list, cfg: dict, legacy: bool = False) -> list:
+    """Проёмы листа → кадр комнаты. У прежнего кадра — как `_place_opening` (отказ при уехавшем проёме); у `true_frame` проёмы на
+    косой части, далеко от ядра, пропускаются (`fr['dropped']` — их номера на листе)."""
+    out = []
+    for o in ours:
+        try:
+            out.append(_place_opening(fr['poly'], o, fr['T'], cfg, legacy))
+        except SkewOpening:
+            fr['dropped'].append(o['_idx'])
+    return out
 
 
 def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> dict:
@@ -513,8 +590,31 @@ def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> 
     c = T(op['c'])
     pt = Point(c)
     d = P.exterior.distance(pt)
-    if d > cfg['opening_near_cm'] + 10:
-        raise Refusal('contour_distorted', f"{op['kind']} {op['widthCm']:.0f} см уехал от стены на {d:.0f} см после выпрямления")
+    shifted = 0.0
+    smax = getattr(T, 'shift_max_cm', None)            # кадр `true_frame` (А1): косая часть вне ядра
+    # в кадре ядра допуск — `opening_near_cm` без запаса +10: проём в 35…45 см от стороны `core_candidate._on_core` не привяжет
+    if d > cfg['opening_near_cm'] + (10 if smax is None else 0):
+        if smax is None:
+            raise Refusal('contour_distorted', f"{op['kind']} {op['widthCm']:.0f} см уехал от стены на {d:.0f} см после выпрямления")
+        if d > smax:
+            raise SkewOpening(f"{op['kind']} {op['widthCm']:.0f} см в {d:.0f} см от ядра")
+        q0 = P.exterior.interpolate(P.exterior.project(pt))
+        c, pt, shifted = (q0.x, q0.y), Point(q0.x, q0.y), d
+    if hasattr(T, 'shift_max_cm'):
+        # кадр `true_frame`: P — прямоугольник ядра; проём у его угла (косая стена срезала угол комнаты) сдвигается вдоль стороны, чтобы
+        # лечь на неё целиком, — иначе угол ядра режет его (`opening_cut_by_core`); сдвиг ≤ половины ширины проёма
+        ex, ey = _edge_dir(P, pt)
+        bx0, by0, bx1, by1 = P.bounds
+        horiz = abs(ex) >= abs(ey)
+        lo, hi = (bx0, bx1) if horiz else (by0, by1)
+        v = c[0] if horiz else c[1]
+        half = float(op['widthCm']) / 2
+        if hi - lo >= 2 * half:
+            v2 = min(max(v, lo + half), hi - half)
+            if abs(v2 - v) > 0.5:
+                c = (v2, c[1]) if horiz else (c[0], v2)
+                pt = Point(c)
+                shifted = max(shifted, abs(v2 - v))
     ux, uy = _edge_dir(P, pt)
     ux, uy = (round(ux), round(uy)) if abs(ux) + abs(uy) > 0 else (1, 0)
     nin = (-uy, ux)                                   # CCW: внутрь — слева от направления ребра
@@ -542,6 +642,8 @@ def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> 
         kind, w = 'opening', float(cfg['wide_inner_gap_cm'])
     o = {'kind': kind, 'c': (round(c[0], 1), round(c[1], 1)), 'w': w, 'axis': 'x' if ux else 'y', 'n_in': nin,
          'exterior': bool(op.get('exterior')), 'src': op['_idx'], 'edge_q': (q.x, q.y), 'between': bool(op.get('_between'))}
+    if shifted:
+        o['_shifted_cm'] = round(shifted)
     if opened:
         o['open'] = True
     if wide:
@@ -1014,7 +1116,9 @@ def adapt(result: dict, need: dict | None = None, cfg: dict | None = None) -> di
         flags.append('entrance_in_living')
     fr = ortho_frame(room['contour'], cfg)
     P = fr['poly']
-    ops = [_place_opening(P, o, fr['T'], cfg) for o in ours]
+    ops = place_openings(fr, ours, cfg)
+    if fr.get('true'):
+        flags = flags + ['skew_part_not_shown'] + (['opening_on_skew_part'] if fr['dropped'] else [])
     need = need or need_group()
     from planner.geometry import largest_free_rectangles
     rects = [g.bounds for g in largest_free_rectangles(P, min_side_cm=cfg['core_min_side_cm'], limit=24)]
