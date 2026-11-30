@@ -14,14 +14,15 @@ import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
 import { floorplanResult, type TrialJobView } from "@/contracts/trial";
 import { textOf, tourHref, type TrialLang } from "@/lib/trial/i18n";
-import { checkHref, okOwnerKey } from "@/lib/trial/owner-check";
+import { checkHref, deviationLine, okOwnerKey } from "@/lib/trial/owner-check";
 import { clock, timer } from "@/lib/trial/steps";
+import { sluzhebnyHref, sluzhebnyVisible } from "@/lib/trial/sluzhebny";
 
 /** Пауза перед переходом: видно, что все шаги готовы, и успеваешь прочесть плашку масштаба. */
 export const OPEN_TOUR_DELAY_MS = 2500;
 
 // scaleOk — масштаб не not_verified; scaleArea — он по общей площади (`area`): комнаты обставлены, размеры примерные — мягкая строка
-type Summary = { rooms: number; scaleOk: boolean; scaleArea: boolean };
+type Summary = { rooms: number; scaleOk: boolean; scaleArea: boolean; dev: string | null };
 
 // `k` — ключ агента: до «Подтвердить планировку» результат отдаётся только с ним (`lib/trial/buyer-gate.ts`, T-20261112-40)
 function useSummary(id: string, version: number, k: string | null): Summary | null {
@@ -35,7 +36,7 @@ function useSummary(id: string, version: number, k: string | null): Summary | nu
         if (!res.ok) return;
         const r = floorplanResult.parse(((await res.json()) as { result?: unknown }).result);
         if (alive) setSum({ rooms: r.panels.reduce((n, p) => n + p.rooms.length, 0), scaleOk: r.scale.status !== "not_verified",
-          scaleArea: r.scale.status === "area" });
+          scaleArea: r.scale.status === "area", dev: deviationLine(r.scale) });
       } catch { /* сводки нет — карточка без неё */ }
     })();
     return () => { alive = false; };
@@ -66,11 +67,13 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
   const plateNow = !!k && /^[A-Za-z0-9_-]{22}$/.test(k) && job.ask !== null && job.ask.answered !== "sent" && !!sum && !sum.scaleOk;
   if (plateNow && !plated) setPlated(true);
   const ask = asked || canAsk || plated;
+  // «Служебный режим» включён и кнопка на экране (директор router 30.11, ответ на ❓ про окно 2,5 с) — сам в тур не уводим: кнопка видна и нажимается, переход руками
+  const hold = sluzhebnyVisible(job.reader, o);
   useEffect(() => {
-    if (ask) return;
+    if (ask || hold) return;
     const go = setTimeout(() => window.location.replace(href), OPEN_TOUR_DELAY_MS);
     return () => clearTimeout(go);
-  }, [href, ask]);
+  }, [href, ask, hold]);
 
   const worked = workSec ?? job.elapsedSec;
   const note = [t.done.readyIn(clock(worked)), sum?.rooms ? t.done.rooms(sum.rooms) : null].filter(Boolean).join(" · ");
@@ -78,9 +81,11 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
     <WaitCard text={t.wait} title={t.done.title} heading testId="trial-done" timer={timer(worked)} progress={1} note={note} steps={steps}>
       {!ask && sum && !sum.scaleOk ? <p className={s.warn}><b>{t.done.scaleTitle}</b> {t.done.scaleText}</p> : null}
       {!ask && sum?.scaleArea ? <p className={s.note} data-testid="trial-scale-area">{t.done.scaleArea}</p> : null}
+      {!ask && sum?.dev ? <p className={s.note} data-testid="trial-deviation">{sum.dev}</p> : null}
       {plated && k ? <AreasPlate id={id} k={k} lang={lang} job={job} onSent={refresh} />
-        : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : <div className={l.ready} role="status"><b>{ownerCheck ? "Открываю страницу проверки…" : t.done.opening}</b></div>}
+        : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : hold ? null : <div className={l.ready} role="status"><b>{ownerCheck ? "Открываю страницу проверки…" : t.done.opening}</b></div>}
       <a className={`${l.btn} ${l.btnPrimary}`} href={href} data-testid="trial-open-tour">{ownerCheck ? "Страница проверки" : t.done.open}</a>
+      {hold ? <a className={s.staffLink} href={sluzhebnyHref(id, k)} data-testid="trial-staff">{t.done.staff}</a> : null}
     </WaitCard>
   );
 }

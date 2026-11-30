@@ -190,6 +190,23 @@
             "both",
             "person"
           ]
+        },
+        "devPct": {
+          "type": "integer",
+          "minimum": -100,
+          "maximum": 10000
+        },
+        "drawnM2": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "confirmed",
+            "approx",
+            "off"
+          ]
         }
       },
       "required": [

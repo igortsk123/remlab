@@ -442,6 +442,11 @@ export const floorplanResult = z.object({
     /** общая площадь, если найдена (у `area` — опора масштаба, иначе сверка): м² и откуда — текст, лист или оба */
     areaM2: num.positive().optional(),
     areaSrc: z.enum(["text", "sheet", "both", "person"]).optional(),   // person — «со слов человека» (try-ploshchadi-01), отдельно от подписей листа
+    /** «погрешность планировки» (T-20261130-nalozhenie-sluzh, путь Этажей): площадь, начерченная ВНУТРИ стен (`drawnM2`, м²), против опоры `areaM2`; `devPct` — доля
+     *  со знаком, целые % (начерчено больше → плюс); `tier` — ступень по `tools/floorplan/try_scale_rules.json` (≤ 5 % confirmed, до 15 % approx, больше off). Нет поля — старое задание. */
+    devPct: z.number().int().min(-100).max(10000).optional(),
+    drawnM2: num.positive().optional(),
+    tier: z.enum(["confirmed", "approx", "off"]).optional(),
   }),
   panels: z.array(panel).min(1).max(6),   // T-27/2: 4 → 6 (Nethercote: дом, постройки, 1-й, 2-й этаж, подвал)
   /** высота потолков из текста объявления, см (T-20261110-38: «Высота потолков 3,1 м»); нет — тур берёт 270 */

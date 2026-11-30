@@ -231,6 +231,63 @@ def test_scale_person_total_and_listing_text():
     assert sc3['status'] == 'not_verified' and 'area_conflict' in sc3['flags']
 
 
+# ── масштаб: «погрешность планировки» по площади ВНУТРИ стен (T-20261130-nalozhenie-sluzh; владелец TG 2505, совет 119 § 0/§ 7) ───────────────────────────────
+
+def plan_walled():
+    """Две комнаты 5×4 и 4×4 по осям (20 + 16 = 36 м²), наружные стены 0,40 и внутренняя 0,15 (storozh_rules.json p4): внутри стен 17,01 + 13,41 = 30,42 м²."""
+    ext = [('w1', [0, 0], [9, 0]), ('w2', [9, 0], [9, 4]), ('w3', [9, 4], [0, 4]), ('w4', [0, 4], [0, 0])]
+    walls = [{'id': i, 'from': a, 'to': b, 'kind': 'exterior'} for i, a, b in ext] + [{'id': 'w5', 'from': [5, 0], 'to': [5, 4], 'kind': 'interior'}]
+    rooms = [{'id': 'a', 'name': 'Гостиная', 'polygon': [[0, 0], [5, 0], [5, 4], [0, 4]]}, {'id': 'b', 'name': 'Спальня', 'polygon': [[5, 0], [9, 0], [9, 4], [5, 4]]}]
+    return {'units': 'm', 'levels': [{'id': 'L1', 'walls': walls, 'openings': [], 'rooms': rooms}]}
+
+
+def res_walled(extra_outdoor=False):
+    rooms = [{'id': 'p0-r0', 'name': 'Гостиная', 'contour': [[0, 0], [500, 0], [500, 400], [0, 400]], 'flags': []},
+             {'id': 'p0-r1', 'name': 'Спальня', 'contour': [[500, 0], [900, 0], [900, 400], [500, 400]], 'flags': []}]
+    if extra_outdoor:
+        rooms.append({'id': 'p0-r2', 'name': 'Лоджия', 'contour': [[900, 0], [1000, 0], [1000, 400], [900, 400]], 'flags': ['outdoor']})
+    return {'panels': [{'rooms': rooms}]}
+
+
+NO_SHEET = {'rooms': [], 'totals': []}
+
+
+def dev_of(total_text):
+    return te.decide_scale(res_walled(), NO_SHEET, listing_text='Общая площадь %s м²' % total_text, plan=plan_walled())
+
+
+def test_scale_inside_walls_not_by_axes():
+    sc = dev_of('30,4')
+    assert sc['drawnM2'] == 30.4 and sc['tier'] == 'confirmed' and sc['status'] == 'area' and abs(sc['dev']) < 0.001 and 'scale_axes_only' not in sc['flags']
+    ax = te.decide_scale(res_walled(), NO_SHEET, listing_text='Общая площадь 30,4 м²')        # без плана — по осям (36 м²): +18 %, и флаг об этом
+    assert ax['dev'] > 0.18 and 'scale_axes_only' in ax['flags'] and ax['tier'] == 'off'
+
+
+def test_scale_tiers_by_area_5_and_15_percent():
+    assert dev_of('29,0')['tier'] == 'confirmed' and dev_of('29,0')['dev'] > 0.04             # +4,9 % → подтверждён
+    assert dev_of('28,9')['tier'] == 'approx' and dev_of('28,9')['status'] == 'area'            # +5,3 % → «погрешность N %», масштаб по площади как раньше
+    assert dev_of('32,4')['tier'] == 'approx' and dev_of('32,4')['dev'] < -0.06                 # −6 % → «погрешность», не подтверждён
+    off_hi, off_lo = dev_of('26,0'), dev_of('36,0')
+    assert off_hi['tier'] == 'off' and off_hi['status'] == 'not_verified' and 'scale_area_conflict' in off_hi['flags'] and off_hi['dev'] > 0.15      # +17 %
+    assert off_lo['tier'] == 'off' and off_lo['dev'] < -0.15                                                                                       # −15,5 %
+    assert te.scale_tier(0.05) == 'confirmed' and te.scale_tier(-0.05) == 'confirmed' and te.scale_tier(0.1501) == 'off'
+
+
+def test_scale_outdoor_and_excluded_not_counted():
+    with_balcony = te.decide_scale(res_walled(extra_outdoor=True), NO_SHEET, listing_text='Общая площадь 30,4 м²', plan=dict(
+        plan_walled(), levels=[dict(plan_walled()['levels'][0], rooms=plan_walled()['levels'][0]['rooms'] + [{'id': 'c', 'name': 'Лоджия', 'polygon': [[9, 0], [10, 0], [10, 4], [9, 4]]}])]))
+    assert with_balcony['drawnM2'] == 30.4                                                      # лоджия (outdoor) в сумму не идёт
+
+
+def test_scale_thickness_single_source():
+    import json
+    sr = json.loads((te.HERE / 'etazhi' / 'storozh_rules.json').read_text(encoding='utf-8'))
+    th = sr['p4']['wall_thickness_m']
+    assert th['exterior'] == 0.4 and th['interior'] == 0.15                                    # 17,01 + 13,41 в плане выше посчитаны по ним
+    rules = json.loads((te.HERE / 'try_scale_rules.json').read_text(encoding='utf-8'))
+    assert sorted(k for k in rules if not k.startswith('_')) == ['approx_max', 'confirmed_max']   # своих толщин в правилах масштаба нет
+
+
 # ── процесс-задание с подменой агента ─────────────────────────────────────────────────────────────────────────
 
 def fake_chain(tmp, verdict='проверено', plan=PLAN, l5=L5, guard=None, fit=True, refuse=None, calls=None):

@@ -55,7 +55,20 @@ export function maybeWrong(e: EtazhiBlock): string | null {
 /** Пометка (только пометка, TG 1987): общая площадь есть, но с начерченным не сошлась. Сошлась или площади нет — null. */
 export function sizeNote(scale: FloorplanResult["scale"]): string | null {
   if (scale.status === "area" || !scale.areaM2) return null;
-  return `Размер не сходится с вашими цифрами: общая площадь ${scale.areaM2.toLocaleString("ru-RU")} м² не сошлась с начерченным.`;
+  const area = scale.areaM2.toLocaleString("ru-RU");
+  if (scale.devPct !== undefined && scale.drawnM2 !== undefined) {         // с числом: на сколько не сошлось (масштаб ошибки), владелец TG 2363 / 2505
+    return `Размер не сходится с вашими цифрами: общая площадь ${area} м², начерчено ${m2Ru(scale.drawnM2)} м² — на ${Math.abs(scale.devPct)} % ${scale.devPct > 0 ? "больше" : "меньше"}.`;
+  }
+  return `Размер не сходится с вашими цифрами: общая площадь ${area} м² не сошлась с начерченным.`;
+}
+
+const SRC_IN: Record<string, string> = { text: "в объявлении", sheet: "на листе", both: "в объявлении и на листе", person: "по вашим цифрам" };
+/** «Погрешность планировки: 10 % больше (начерчено 45,9 м², в объявлении 41,8 м²).» — ВСЕГДА с числом, когда оно есть (владелец TG 2505): площадь внутри стен против опоры,
+ *  знак словами. Нет чисел (старое задание, нет опоры) — null. */
+export function deviationLine(scale: FloorplanResult["scale"]): string | null {
+  if (scale.devPct === undefined || scale.drawnM2 === undefined || !scale.areaM2) return null;
+  const way = scale.devPct > 0 ? " больше" : scale.devPct < 0 ? " меньше" : "";
+  return `Погрешность планировки: ${Math.abs(scale.devPct)} %${way} (начерчено ${m2Ru(scale.drawnM2)} м², ${SRC_IN[scale.areaSrc ?? "text"] ?? "в объявлении"} ${m2Ru(scale.areaM2)} м²).`;
 }
 
 /** Пометка комнаты на Э4 (T-plan-ruki, ответ советника 99 ❓2 и совет 100): серая — цифра человека уложена в план («по вашим цифрам…»),
@@ -154,6 +167,9 @@ const SRC: Record<string, string> = { text: "из текста объявлен�
 export function scaleSentence(scale: FloorplanResult["scale"]): { ok: boolean; text: string } {
   if (scale.status === "area" && scale.areaM2) {
     const src = scale.areaSrc ? ` (${SRC[scale.areaSrc] ?? scale.areaSrc})` : "";
+    if (scale.tier === "approx") {                                           // 5–15 %: не «подтверждён» — только «примерный», с числом погрешности
+      return { ok: true, text: `Масштаб примерный по общей площади ${scale.areaM2.toLocaleString("ru-RU")} м²${src}: погрешность планировки ${Math.abs(scale.devPct ?? 0)} %, 3D строится по ним.` };
+    }
     return { ok: true, text: `Масштаб подтверждён по общей площади ${scale.areaM2.toLocaleString("ru-RU")} м²${src}: размеры комнат примерные, 3D строится по ним.` };
   }
   if (scale.areaM2) {

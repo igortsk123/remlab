@@ -19,10 +19,12 @@ import s from "@/components/trial/trial.module.css";
 import { askOpen } from "@/lib/trial/areas-form";
 import { docOfKvartira, kvartiryOf } from "@/lib/trial/komnaty-kvartiry";
 import { okOwnerKey } from "@/lib/trial/owner-check";
+import { sluzhebnyHref, sluzhebnyVisible } from "@/lib/trial/sluzhebny";
 import { textOf, withLang, type TrialLang, type TrialText } from "@/lib/trial/i18n";
 import { clock, errorText, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote, workSec, type JobLike } from "@/lib/trial/steps";
 
-function Message({ t, lang, title, text, retry }: { t: TrialText["msg"]; lang: TrialLang; title: string; text: string; retry?: () => void }) {
+// `staff` — адрес кнопки «Служебный режим» (TG 2363): у задания Этажей без тура страницы итога нет, а владельцу страница проверки нужна именно тогда
+function Message({ t, lang, title, text, retry, staff }: { t: TrialText["msg"]; lang: TrialLang; title: string; text: string; retry?: () => void; staff?: { href: string; label: string } }) {
   return (
     <div className={`${l.card} ${l.wait} ${s.msgCard}`} role="status">
       <h1 className={s.msgTitle}>{title}</h1>
@@ -31,6 +33,7 @@ function Message({ t, lang, title, text, retry }: { t: TrialText["msg"]; lang: T
         {retry ? <button className={`${l.btn} ${l.btnPrimary}`} type="button" onClick={retry}>{t.tryAgain}</button> : null}
         <Link className={`${l.btn} ${retry ? l.btnSecondary : l.btnPrimary}`} href={withLang("/try", lang)}>{t.upload}</Link>
       </div>
+      {staff ? <a className={s.staffLink} href={staff.href} data-testid="trial-staff">{staff.label}</a> : null}
     </div>
   );
 }
@@ -77,7 +80,9 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   const worked = workSec(job, job.elapsedSec, mark);   // готовое задание: время работы системы, без времени у таблицы
   if (job.reader === "etazhi" && job.status === "done" && okOwnerKey(owner)) return <TrialResult id={id} job={job} lang={lang} steps={steps} workSec={worked} refresh={retry} />;
   if (geometryReady(job)) return <TrialResult id={id} job={job} lang={lang} steps={steps} workSec={worked} refresh={retry} />;
-  if (tourMissing(job)) return <Message {...m} title={t.msg.failedTitle} text={t.msg.noTourText} />;
+  const kk = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("k");
+  const staff = sluzhebnyVisible(job.reader, owner) ? { href: sluzhebnyHref(id, kk), label: t.done.staff } : undefined;
+  if (tourMissing(job)) return <Message {...m} title={t.msg.failedTitle} text={t.msg.noTourText} staff={staff} />;
   if (job.status === "failed" || job.status === "cancelled") {
     return <Message {...m} title={t.msg.failedTitle} text={job.status === "cancelled" ? t.msg.cancelledText : errorText(job.errorCode, lang)} />;
   }

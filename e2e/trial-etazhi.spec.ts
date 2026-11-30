@@ -33,12 +33,12 @@ const ip = () => `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.rand
 type Lease = { id: string; attempt: number; leaseToken: string };
 
 /** Загрузка со ссылки владельца `/try?o=…`: ключ едет на страницу задания (UploadForm). */
-async function upload(page: Page): Promise<{ id: string; k: string }> {
+async function upload(page: Page, withOwner = true): Promise<{ id: string; k: string }> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
-  await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
+  await page.goto(`${BASE}/try?lang=ru${withOwner ? `&o=${OWN}` : ""}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-E.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(SHEET) });
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
-  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru&o=${OWN}$`), { timeout: 15_000 });
+  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru${withOwner ? `&o=${OWN}` : ""}$`), { timeout: 15_000 });
   const u = new URL(page.url());
   return { id: u.pathname.split("/").pop()!, k: u.searchParams.get("k")! };
 }
@@ -145,6 +145,36 @@ test("ход: в очереди → читается → проверяется 
   await expect(page.locator('input[type="file"]')).toHaveCount(1);
   expect(await mark(id)).toMatchObject([{ mark: "learn", comment: "На кухне два окна, а прочитано одно", reader: "etazhi", snapshot: "20261128-0400",
     verdict: "ready", sheet_sha: "0123456789abcdef", synced_at: null }]);
+});
+
+// «Служебный режим» (владелец 30.11, TG 2363, `lib/trial/sluzhebny.ts`): на итоговой странице без ключа владельца — кнопка; нажатие → ручка → страница проверки
+// с серверным ключом (в адресе страницы итога и в её коде ключа нет). Пока кнопка включена, автоперехода в тур через 2,5 с нет (директор router 30.11).
+test("служебный режим: на итоге без ключа — кнопка; нажатие открывает страницу проверки; у владельца со ссылкой кнопки нет", async ({ page, request }) => {
+  const { id, k } = await upload(page, false);
+  expect(page.url()).not.toContain(OWN);
+  const lease = await claim(request, id);
+  await stage(request, lease, "labels");
+  await finish(request, lease, block("ready"), { status: "area", areaM2: 54.3, areaSrc: "both" });
+  const btn = page.getByTestId("trial-staff");
+  await expect(btn).toBeVisible({ timeout: 20_000 });
+  await expect(btn).toHaveText("Служебный режим");
+  expect(await page.content()).not.toContain(OWN);                   // ключа в коде страницы нет
+  await expect(page.getByRole("heading", { name: "Не получилось собрать тур" })).toBeVisible();   // стенд кладёт итог без тура — страница «тура не вышло»: кнопка и тут (страница итога с туром — та же ссылка из `TrialResult`)
+  await page.waitForTimeout(3_500);                                   // дольше 2,5 с: сам в тур не ушёл, кнопка на месте
+  await expect(btn).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/try/${id}`);
+  await snap(page, "b-sluzhebny-knopka");
+  const box = (await btn.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(44);                     // палец
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await btn.click();
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
+  // −контроль: ручка без ключа правки тоже ведёт на проверку; у задания, которого нет, — 404
+  const r = await request.get(`${BASE}/api/trial/${id}/sluzhebny`, { maxRedirects: 0 });
+  expect(r.status()).toBe(302);
+  expect(r.headers()["location"]).toBe(`/try/${id}/check?o=${OWN}`);
+  expect((await request.get(`${BASE}/api/trial/${"B".repeat(22)}/sluzhebny`, { maxRedirects: 0 })).status()).toBe(404);
 });
 
 test("на правку: правила сторожа бытовыми словами, пометка «размер не сходится»; пустой комментарий не уходит", async ({ page, request }) => {
@@ -585,4 +615,57 @@ test("без ключа владельца страницы проверки и 
   const ok = await request.get(`${BASE}/try/${id}/check?o=${OWN}`);
   expect(ok.status()).toBe(200);
   expect(await mark(id)).toHaveLength(0);
+});
+
+// «Наложение» (T-20261130-nalozhenie-sluzh; владелец 30.11): лист и наш план в одном svg, ползунок прозрачности, на весь экран, комментарий → отметка `learn` «Наложение: …»;
+// строка «Погрешность планировки» — с числом (TG 2505). Задание — как в С4 (лист и план одного масштаба).
+test("Наложение: лист и план в одном svg, ползунок, на весь экран, комментарий → отметка «Наложение: …»; строка «Погрешность планировки» с числом", async ({ page, request }) => {
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
+  await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });
+  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=`), { timeout: 15_000 });
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  const lease = await claim(request, id);
+  const res = JSON.parse(await fs.readFile(S4_RESULT, "utf8")) as { panels: S4Panel[] } & Record<string, unknown>;
+  await s4Bundle(request, lease, res.panels);
+  const plan = JSON.parse(await fs.readFile(S4_PLAN, "utf8")) as { levels: { rooms: { area: number }[] }[] };
+  const total = Math.round(plan.levels[0]!.rooms.reduce((a, r) => a + r.area, 0) * 10) / 10;
+  const drawn = Math.round(total * 0.96 * 10) / 10;                                                // начерчено на 4 % меньше опоры
+  const fin = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH,
+    data: { ...lease, result: { ...res, scale: { ...(res.scale as object), status: "area", areaM2: total, areaSrc: "text", devPct: -4, drawnM2: drawn, tier: "confirmed" }, etazhi: block("ready") }, spentUsd: 0.1 } });
+  expect(fin.status(), await fin.text()).toBe(200);
+  expect((await request.post(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH, data: { id, plan } })).status()).toBe(200);
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=`), { timeout: 20_000 });
+
+  await expect(page.getByTestId("check-deviation")).toHaveText(`Погрешность планировки: 4 % меньше (начерчено ${drawn.toLocaleString("ru-RU")} м², в объявлении ${total.toLocaleString("ru-RU")} м²).`);
+  await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён");
+  const svg = page.getByTestId("check-overlay-svg");
+  await expect(svg).toBeVisible();
+  await expect(svg.locator("image")).toHaveCount(1);                                                // лист
+  expect(await svg.locator("line").count()).toBeGreaterThan(0);                                     // стены плана поверх листа
+  expect(await svg.locator("polygon").count()).toBeGreaterThan(0);                                  // контуры комнат
+  const planG = page.getByTestId("check-overlay-plan");
+  await expect(planG).toHaveCSS("opacity", "0.6");
+  await page.getByTestId("check-overlay-alpha").fill("30");
+  await expect(planG).toHaveCSS("opacity", "0.3");
+  await page.getByTestId("check-overlay").scrollIntoViewIfNeeded();
+  await snap(page, "e-nalozhenie");
+  await page.getByTestId("check-overlay-open").click();
+  await expect(page.getByTestId("plan-zoom")).toBeVisible();
+  await page.getByTestId("sheet-zoom-in").click();
+  full = true; await snap(page, "e-nalozhenie-ves-ekran"); full = false;
+  await page.getByTestId("sheet-zoom-close").click();
+  await expect(page.getByTestId("plan-zoom")).toHaveCount(0);
+  // комментарий к наложению: отметка `learn` с началом «Наложение: », страница остаётся на месте (в отличие от «Общего комментария»)
+  await page.getByTestId("overlay-send").click();
+  await expect(page.getByTestId("overlay-msg")).toContainText("Напишите");
+  await page.getByTestId("overlay-comment").fill("стена кухни сдвинута вправо");
+  await page.getByTestId("overlay-send").click();
+  await expect(page.getByTestId("overlay-msg")).toContainText("Сохранено");
+  expect(new URL(page.url()).pathname).toBe(`/try/${id}/check`);
+  const rows = await mark(id);
+  expect(rows.length).toBe(1);
+  expect(rows[0]!.mark).toBe("learn");
+  expect(rows[0]!.comment).toBe("Наложение: стена кухни сдвинута вправо");
 });
