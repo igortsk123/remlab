@@ -203,7 +203,7 @@ def adapt_room(panel: dict, room: dict, cfg: dict) -> dict:
     ours, amb, oflags = TR.openings_of(panel, room, cfg)
     if amb:
         raise BedroomRefusal('opening_ambiguous', '; '.join(f"{o['kind']} {o['widthCm']:.0f} см в {o['_d']:.0f} см от стены" for o in amb))
-    flags = ([] if TR._light(ours, cfg)[0] else ['no_window']) + oflags
+    flags = ([] if TR.light_of(panel, room, ours, cfg)[0] else ['no_window']) + oflags
     try:
         fr = TR.ortho_frame(room['contour'], cfg)
         ops = [TR._place_opening(fr['poly'], o, fr['T'], cfg) for o in ours]
