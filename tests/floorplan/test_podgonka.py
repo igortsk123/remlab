@@ -215,3 +215,59 @@ def test_nomera_vyrozhdena_po_ploshchadyam_svereny_a_net_nichego_net_privyazki_s
     assert r['vid'] == 'net_privyazki' and 'вырождена' in r['tekst'] and sv2['itog']['net_privyazki'] is True
     sv3 = NM.sverit(nom2, t2, plan(), fit=FIT100, sheet_px=(1000, 1000))                                    # −контроль: блока нет — по чернилам, все сверены
     assert sv3['privyazka']['kak'] == 'по чернилам' and sv3['sverennye'] == [0, 1, 2, 3]
+
+
+# ── тёмный край фото и тусклый чертёж (находка шага 3: bWQn3S, lCS4S5) ────────────────────────────────────────
+
+def sheet_dark_png(tmp_path, strip=True, name='dark.png'):
+    """Тёмное малоконтрастное фото: бумага ~165, линии ~125, слева тёмная полоса (как стол/скрепка у края)."""
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    pytest.importorskip('scipy')
+    rng = np.random.default_rng(2)
+    img = np.clip(165 + rng.normal(0, 2, (SHEET_PX[1], SHEET_PX[0], 1)), 0, 255).astype(np.uint8).repeat(3, axis=2)
+    if strip:
+        img[:, :70] = 25
+    for (x0, y0, x1, y1) in GRID:
+        cv2.rectangle(img, (int(round(150 + x0 * 100 * S_TRUE)), int(round(100 + y0 * 100 * S_TRUE))),
+                      (int(round(150 + x1 * 100 * S_TRUE)), int(round(100 + y1 * 100 * S_TRUE))), (125, 125, 125), 3)
+    img = cv2.GaussianBlur(img, (0, 0), 1.0)
+    p = tmp_path / name
+    cv2.imwrite(str(p), img)
+    return p
+
+
+def test_temnyj_kraj_ramka_chernil_eto_chertezh_a_ne_polosa(tmp_path):
+    p = sheet_dark_png(tmp_path)
+    plain = PG.chernila(p, SHEET_PX)                                                                     # обычная маска: чернила — полоса у края (−контроль: дефект виден)
+    akk = PG.chernila(p, SHEET_PX, akkuratno=True)
+    assert plain is not None and plain[0][2] < 100
+    assert akk is not None and akk[0][0] > 100 and abs(akk[0][2] - (150 + 9 * 100 * S_TRUE)) < 20       # рамка — сам чертёж
+
+
+def test_vyrozhdennaya_na_temnom_liste_ispravlyaetsya_po_akkuratnoj_maske(tmp_path):
+    f = fit_of(s=0.03, shift=[10.0, 10.0], inl=1.0)
+    out = PG.proverit(f, plan(), sheet_dark_png(tmp_path), tab())
+    b = out['vyrozhd']
+    assert b['itog'] == 'ispravlena' and abs(out['scale_px_per_unit_cm'] - S_TRUE) / S_TRUE < 0.1
+    ok = PG.proverit(fit_of(), plan(), sheet_dark_png(tmp_path), tab())                                  # −контроль: настоящая подгонка на том же листе — тот же объект
+    assert 'vyrozhd' not in ok
+
+
+def test_pomoshchniki_akkuratnoj_maski(tmp_path):
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    g = np.full((200, 300), 200, np.uint8)
+    g[:, :40] = 20                                                                                       # тёмная полоса у края
+    out = PG._bez_temnogo_kraya(g, V)
+    assert int(out[:, :40].max()) == 200 and int(out[:, 60:].min()) == 200                              # полоса → бумага, остальное то же
+    g2 = np.full((200, 300), 200, np.uint8)
+    cv2.line(g2, (0, 100), (299, 100), 30, 1)                                                          # тонкая линия, касающаяся края, — не «край»
+    assert (PG._bez_temnogo_kraya(g2, V) == g2).all()
+    ink = np.zeros((200, 300), bool)
+    ink[:, :30] = True                                                                                   # сплошное пятно у края — убрать
+    ink[100:102, 100:250] = True                                                                         # тонкая линия — оставить
+    ink[50, 40:300] = True                                                                               # тонкая линия, касающаяся правого края, — оставить
+    r = PG._bez_pyaten_u_kraya(ink, V)
+    assert not r[:, :30].any()
+    assert r[100:102, 100:250].all() and r[50, 40:300].all()

@@ -115,8 +115,63 @@ def summa_komnat_m2(plan) -> float | None:
     return a if a > 0 else None
 
 
-def chernila(sheet, sheet_px):
-    """(рамка чернил px, маска) на размере подгонки (sheet_px); нет листа / не читается / чернил нет — None. Лист другого размера приводится к sheet_px."""
+def _bez_temnogo_kraya(g, V: dict):
+    """Тёмный край фото (полоса вдоль края листа, скрепка, стол) → цвет бумаги, ДО выделения чернил. Иначе порог Оцу берётся по этой полосе, бледный чертёж в маску не попадает,
+    а «рамка чернил» — сама полоса (находка шага 3: bWQn3S, lCS4S5 — рамка 33×999 px вместо чертежа). Край — тёмные пиксели (темнее `temnyj_kraj_dolya_bumagi` × медиана листа),
+    связанные с краем картинки, компонента ≥ `temnyj_kraj_min_dolya_lista` листа; расширяется на `temnyj_kraj_rasshirit_px` (размытая кромка)."""
+    import cv2
+    import numpy as np
+    paper = float(np.median(g))
+    dark = (g < float(V['temnyj_kraj_dolya_bumagi']) * paper).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dark, 8)
+    H, W = g.shape
+    need = float(V['temnyj_kraj_min_dolya_lista']) * H * W
+    kraj = np.zeros(n, bool)
+    for i in range(1, n):
+        x, y, w, h, a = (int(v) for v in st[i, :5])
+        if a >= need and (x == 0 or y == 0 or x + w >= W or y + h >= H):
+            kraj[i] = True
+    if not kraj.any():
+        return g
+    m = kraj[lab].astype(np.uint8)
+    r = int(V['temnyj_kraj_rasshirit_px'])
+    if r > 0:
+        m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    out = g.copy()
+    out[m > 0] = np.uint8(min(255.0, paper))
+    return out
+
+
+def _kontrast(g, V: dict):
+    """Растяжение яркости листа по его же размаху: `temnyj` перцентиль → 0, медиана (бумага) → 255. У тёмного малоконтрастного фото (бумага 165, линии 118–145) линии иначе не проходят
+    абсолютные пороги `vetka_fit.ink_mask` (потолок яркости 150, «темнее 75 % бумаги») — маска пуста, рамка чернил не чертёж. У обычного листа (бумага ~240) преобразование почти тождественно."""
+    import numpy as np
+    paper = float(np.median(g))
+    lo = float(np.percentile(g, float(V['kontrast_pct'])))
+    if paper - lo < 1.0:
+        return g
+    return (np.clip((g.astype(np.float32) - lo) / (paper - lo), 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
+def _bez_pyaten_u_kraya(ink, V: dict):
+    """Из маски чернил убираем сплошные пятна, касающиеся края картинки (остатки тёмной полосы фото: заполнение рамки ≥ `kraj_zapolnenie`); линии чертежа — тонкие, заполнение мало."""
+    import cv2
+    import numpy as np
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), 8)
+    H, W = ink.shape
+    keep = np.ones(n, bool)
+    keep[0] = False
+    for i in range(1, n):
+        x, y, w, h, a = (int(v) for v in st[i, :5])
+        if (x == 0 or y == 0 or x + w >= W or y + h >= H) and min(w, h) >= float(V['kraj_min_storona_dolya']) * max(H, W) and a >= float(V['kraj_zapolnenie']) * w * h:
+            keep[i] = False
+    return keep[lab] & (lab > 0)
+
+
+def chernila(sheet, sheet_px, akkuratno: bool = False):
+    """(рамка чернил px, маска) на размере подгонки (sheet_px); нет листа / не читается / чернил нет — None. Лист другого размера приводится к sheet_px.
+    akkuratno=False — маска `vetka_fit.ink_mask` как есть (как у подгонки); True — «аккуратная» (тёмный край фото, растяжение яркости, пятна у края убраны): только для листов,
+    где признак по обычной маске сработал, — подтверждение и рамка для второй попытки (на здоровых листах обычная маска не трогается)."""
     if sheet is None or not Path(str(sheet)).exists():
         return None
     try:
@@ -128,10 +183,15 @@ def chernila(sheet, sheet_px):
             if abs(g.shape[1] / g.shape[0] - W / H) > 0.03 * (W / H):          # другая пропорция — это не тот же лист: признак не считаем
                 return None
             g = cv2.resize(g, (W, H), interpolation=cv2.INTER_AREA)
-        ink = vf.ink_mask(g)
+        import numpy as np
+        V = rules()
+        if akkuratno:                                                       # маска для листов под подозрением: без тёмного края фото, с растяжением яркости, без пятен у края
+            g = _kontrast(_bez_temnogo_kraya(g, V), V)
+            ink = _bez_pyaten_u_kraya(vf.ink_mask(g), V)
+        else:
+            ink = vf.ink_mask(g)
         if int(ink.sum()) < vf.EMPTY_INK_PX:
             return None
-        import numpy as np
         ys, xs = np.nonzero(ink)
         return (float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())), ink
     except Exception:  # noqa: BLE001 — сбой чтения листа: признак не определён, подгонка как была
@@ -243,6 +303,13 @@ def _proverit(fit, plan, sheet, tablica, R):
     pr = priznaki(fit, segs, ramka, sum_m2, V)
     if not pr['vyrozhdena']:
         return fit
+    if ch:                                                                  # подозрение: перепроверка по аккуратной маске (она же — рамка второй попытки); не подтвердилось — здорова
+        ch2 = chernila(sheet, sp, akkuratno=True)
+        if ch2:
+            pr2c = priznaki(fit, segs, ch2[0], sum_m2, V)
+            if not pr2c['vyrozhdena']:
+                return fit
+            ch, ink, ramka, pr = ch2, ch2[1], ch2[0], pr2c
     s0, sh0 = float(fit['scale_px_per_unit_cm']), [float(v) for v in fit['shift_px']]
     bylo = {'scale': s0, 'shift_px': sh0, 'inliers_share_le_3px': fit.get('inliers_share_le_3px'), 'dolya_ramki': pr['dolya_ramki'],
             'otnoshenie_masshtaba': pr['otnoshenie_masshtaba'], 'p1': pr['p1'], 'p2': pr['p2'], 'ramka': 'чернила листа' if ch else 'точки 8b'}
