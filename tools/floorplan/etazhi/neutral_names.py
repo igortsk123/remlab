@@ -178,6 +178,21 @@ def _ploshchad_m2(plan, r):
         return float('inf')
 
 
+_OKNO = None
+
+
+def _okno():
+    """Модуль «окно через лоджию» — по пути файла (модуль грузится и как скрипт с `-I`, и из `nomera`/`komnaty_tablica` по пути)."""
+    global _OKNO
+    if _OKNO is None:
+        import importlib.util
+        import os
+        sp = importlib.util.spec_from_file_location('okno_lodzhiya', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'okno_lodzhiya.py'))
+        _OKNO = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(_OKNO)
+    return _OKNO
+
+
 def room_facts(plan, lv):
     """Факты помещений уровня из ЕГО стен и проёмов → {'rooms': {индекс: {'window', 'entry', 'narrow', 'doors', 'nbrs'}}, 'geoms': [Polygon, м], 'windows': bool}
     или None (нет комнат / контур не читается). window — окно касается комнаты (≤ TOUCH_M); entry — входная дверь = дверь, касающаяся РОВНО одной комнаты
@@ -230,6 +245,14 @@ def room_facts(plan, lv):
                 out[i]['nbrs'] |= set(touch) - {i}
             if len(touch) == 1:
                 out[touch[0]]['entry'] = True
+    # ОКНО ЧЕРЕЗ ЛОДЖИЮ (T-20261130-okno-cherez-lodzhiyu): окно лоджии/балкона, куда из комнаты ведёт дверь или проём, — окно комнаты (одно правило с мебелью, `okno_lodzhiya.py`)
+    outdoor = [i for i, r in enumerate(rooms) if _outdoor_field(r) or OUTDOOR_RE.search(str(r.get('name') or ''))]
+    if outdoor and pts and _okno().vklyucheno():
+        ok = _okno()
+        doors, wins, ul = [p for t, p in pts if t in ok.DOOR_KINDS], [p for t, p in pts if t == 'window'], [geoms[j] for j in outdoor]
+        for i, g in enumerate(geoms):
+            if i not in outdoor and not out[i]['window'] and ok.okno_cherez_lodzhiyu(g, ul, doors, wins, TOUCH_M, True):
+                out[i]['window'] = True
     return {'rooms': out, 'geoms': geoms, 'windows': any(t == 'window' for t, _p in pts)}
 
 

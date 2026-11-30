@@ -380,6 +380,40 @@ def _light(ours: list, cfg: dict) -> tuple[bool, list]:
     return False, flags
 
 
+_OKNO = None
+
+
+def _okno():
+    """Одно правило «окно через лоджию» с именами комнат: `tools/floorplan/etazhi/okno_lodzhiya.py` (по пути файла)."""
+    global _OKNO
+    if _OKNO is None:
+        import importlib.util
+        sp = importlib.util.spec_from_file_location('okno_lodzhiya', os.path.join(HERE, '..', 'floorplan', 'etazhi', 'okno_lodzhiya.py'))
+        _OKNO = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(_OKNO)
+    return _OKNO
+
+
+def light_of(panel: dict, room: dict, ours: list, cfg: dict) -> tuple[bool, list]:
+    """`_light` + ОКНО ЧЕРЕЗ ЛОДЖИЮ (T-20261130-okno-cherez-lodzhiyu): нет своего света, но из комнаты дверь/проём ведёт в лоджию/балкон (комната с флагом `outdoor`),
+    у которой есть окно, — свет есть (флаг `window_via_outdoor`). Привязка проёмов — как в `openings_of`: у правленых комнат — по исходным контурам. Выкл — только `_light`."""
+    light, flags = _light(ours, cfg)
+    if light:
+        return light, flags
+    ok = _okno()
+    if not ok.vklyucheno():
+        return light, flags
+    rooms = panel.get('rooms') or []
+    edited = any(r.get('plan') for r in rooms)
+    cont = lambda r: Polygon(plan_contour(r) if edited else r['contour']).buffer(0)   # noqa: E731
+    ul = [cont(r) for r in rooms if r is not room and 'outdoor' in (r.get('flags') or [])]
+    ops = panel.get('openings') or []
+    if ul and ok.okno_cherez_lodzhiyu(cont(room), ul, [Point(o['c']) for o in ops if o.get('kind') in ok.DOOR_KINDS],
+                                      [Point(o['c']) for o in ops if o.get('kind') == 'window'], float(cfg['opening_near_cm']), True):
+        return True, ['window_via_outdoor']
+    return light, flags
+
+
 def is_living(room: dict, cfg: dict) -> bool:
     """Гостиная — только по подписи плана: вид `living` (`tools/floorplan/pipeline.py:KIND_RULES` — living, lounge, reception,
     sitting, family, drawing…) или подпись вида `other` под `living_name_re` (русская «Гостиная», «Зал»: стенд знает лишь английские)."""
@@ -972,7 +1006,7 @@ def adapt(result: dict, need: dict | None = None, cfg: dict | None = None) -> di
     if amb:
         raise Refusal('opening_ambiguous', '; '.join(f"{o['kind']} {o['widthCm']:.0f} см в {o['_d']:.0f} см от стены"
                                                      for o in amb))
-    light, lf = _light(ours, cfg)
+    light, lf = light_of(panel, room, ours, cfg)
     if not light:
         raise Refusal('living_no_window')
     flags += lf
