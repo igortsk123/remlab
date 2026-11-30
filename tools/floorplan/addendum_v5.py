@@ -13,7 +13,10 @@ import json
 
 def addendum(plans, sid):
     d = json.load(open('%s/%s/listing.json' % (plans, sid), encoding='utf-8'))
-    kn = (d.get('obyavlenie') or {}).get('kvartira_kn')
+    ob = d.get('obyavlenie') or {}
+    if 'dlya_llm' not in ob:                       # ключ — условие вызова (`opus_agent.has_addendum`: без него лист уходит в «отказ без вызова»); ТЕКСТ объявления и его площадь агенту не отдаём (урок 1103)
+        return ''
+    kn = ob.get('kvartira_kn')
     k = kn.get('K') if isinstance(kn, dict) else None
     n = kn.get('N') if isinstance(kn, dict) else None
     if isinstance(k, int) and isinstance(n, int) and not isinstance(k, bool) and not isinstance(n, bool) and n >= 2 and 1 <= k <= n:
