@@ -2529,10 +2529,18 @@ const TRE_TXT={
 // (страница получает их подстановкой `window.__TOUR_EDITOR`, `lib/trial/tour-page.ts`); запасные значения `TRED_DEF` — те же числа (тест сверяет)
 // TRED PURE START
 const TRED_DEF={door_min_cm:45, door_max_cm:160, door_default_cm:80, window_default_cm:120, opening_default_cm:90,
-  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03};
+  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03, source_min_px:200};
 // пределы: запасные + числа из подстановки сервера (`_why` и прочий текст не берём)
 function tredLim(w){ const o=Object.assign({},TRED_DEF), s=(w&&w.__TOUR_EDITOR)||{};
   Object.keys(TRED_DEF).forEach(k=>{if(typeof s[k]==='number'&&isFinite(s[k])&&s[k]>0)o[k]=s[k];}); return o; }
+// Панель «2D-планировка» (T-20261130-2d-otkat, совет 115 § 2.2): ОДНО решение, что в ней показать. 'crop' — вырезы превью (`source.webp`), если они
+// есть, меньшая сторона картинки ≥ `source_min_px` (plan-editor.json) и она открылась; иначе 'sheet' — лист целиком (`source/file`, не PDF);
+// иначе 'none' (колонки чертежа нет). `fail` — что уже не открылось. Живой случай bWQn3SF1: превью 23×17 → лист вместо тёмного прямоугольника
+function trSrcMode(S,lim,fail){
+  if(!S)return 'none'; fail=fail||{};
+  if((S.crops||[]).length&&Math.min(+S.w||0,+S.h||0)>=lim.source_min_px&&!fail.crop)return 'crop';
+  return !S.pdf&&!fail.sheet?'sheet':'none';
+}
 // Р1. Ответ сервера → ключ текста и (для не известного странице кода) сам текст. Известный код — своя строка страницы; неизвестный с
 // `message {ru,en}` — фраза сервера; иначе — «Не получилось сохранить (код 502)» с кодом (раньше — безликое «Не получилось сохранить»)
 function tredErr(known,status,j){
@@ -4377,12 +4385,18 @@ function flatPlan(){
 // source_preview.py`); вырез этажа кладётся в метры нашей схемы по рамке панели (`panels[].sheet`: лист = x0 + см × pxPerCm) и раскладке
 // этажей (`D.plan.trTf`, `trPlanLayout`) — у обеих схем один viewBox, поэтому масштаб и высота одинаковые и комнаты совпадают.
 // Картинка грузится один раз в blob (перерисовки плана её не перекачивают); не пришла — колонки нет, план как был.
-const TR_SRC={url:null, bad:false, busy:false, view:'3d'};
+const TR_SRC={url:null, mode:null, fail:{}, busy:false, view:'3d'};      // mode — что лежит в url ('crop'|'sheet'); fail — что не открылось
+const trSrcNow=()=>trSrcMode((D.trial||{}).source, tredLim(window), TR_SRC.fail);
 const trSrcUrl=f=>'source'+(f?'/file':'')+'?k='+encodeURIComponent(trKey());
 function trSrcLoad(){
-  if(TR_SRC.url||TR_SRC.bad||TR_SRC.busy)return; TR_SRC.busy=true;
-  fetch(trSrcUrl()).then(r=>r.ok?r.blob():Promise.reject(r.status)).then(b=>{TR_SRC.url=URL.createObjectURL(b);})
-    .catch(()=>{TR_SRC.bad=true;}).finally(()=>{TR_SRC.busy=false; flatPlan();});
+  const m=trSrcNow(), min=tredLim(window).source_min_px;
+  if(m==='none'||TR_SRC.busy||(TR_SRC.url&&TR_SRC.mode===m))return; TR_SRC.busy=true;
+  // «открылась» = картинка декодируется; вырез меньше порога на деле (старые превью, S.w/S.h не совпали) — тоже не открылась
+  const chk=b=>new Promise((ok,no)=>{const u=URL.createObjectURL(b), i=new Image();
+    i.onload=()=>{if(m==='crop'&&Math.min(i.naturalWidth,i.naturalHeight)<min){URL.revokeObjectURL(u); no('small');} else ok(u);};
+    i.onerror=()=>{URL.revokeObjectURL(u); no('img');}; i.src=u;});
+  fetch(trSrcUrl(m==='sheet')).then(r=>r.ok?r.blob():Promise.reject(r.status)).then(chk).then(u=>{TR_SRC.url=u; TR_SRC.mode=m;})
+    .catch(()=>{TR_SRC.fail[m]=true;}).finally(()=>{TR_SRC.busy=false; flatPlan();});
 }
 // ЛИСТ НА ВЕСЬ ЭКРАН (T-try-podbiraem, владелец TG 2369): нажатие на 2D-планировку — картинка листа в окне на весь экран. Закрытие: крестик,
 // фон, Esc. Увеличение: щипок двумя пальцами (телефон; `user-scalable=no` — своё), колесо с Ctrl и двойное нажатие; прокрутка — пальцем/колесом.
@@ -4418,19 +4432,23 @@ function trSrcZoom(){
 }
 function trSrcPlan(box,svg,edit){
   const S=(D.trial||{}).source, TF=(D.plan||{}).trTf||[], EN=TR_EN(), T=(ru,en)=>EN?en:ru;
-  if(!S||!(S.crops||[]).length||TR_SRC.bad||!trEditable())return;
+  const mode=trSrcNow();
+  if(mode==='none'||!trEditable())return;
   trSrcLoad();
   const PN={}; ((D.trial||{}).panels||[]).forEach(p=>{if(p&&p.id)PN[p.id]=p;});
   const ns='http://www.w3.org/2000/svg', mk=(t,a,par)=>{const e=document.createElementNS(ns,t); for(const k in a)e.setAttribute(k,a[k]); if(par)par.appendChild(e); return e;};
   const src=mk('svg',{viewBox:svg.getAttribute('viewBox'),width:'100%',role:'img','aria-label':T('2D-планировка','2D plan'),'data-tr-src':'1'});
   src.style.cssText='display:block;max-height:68vh';
-  let n=0;
-  S.crops.forEach(c=>{const p=PN[c.panel], f=p&&p.sheet, t=TF.find(x=>x.id===c.panel); if(!f||!t||!(f.pxPerCm>0))return;
+  let n=0; const have=TR_SRC.url&&TR_SRC.mode===mode;
+  if(mode==='sheet'){                                  // лист целиком в рамке нашего плана «по размеру» (без совмещения комнат)
+    const vb=(svg.getAttribute('viewBox')||'0 0 1 1').split(/[\s,]+/).map(Number);
+    if(have)mk('image',{href:TR_SRC.url, x:vb[0], y:vb[1], width:vb[2], height:vb[3], preserveAspectRatio:'xMidYMid meet'},src); n=1;
+  } else S.crops.forEach(c=>{const p=PN[c.panel], f=p&&p.sheet, t=TF.find(x=>x.id===c.panel); if(!f||!t||!(f.pxPerCm>0))return;
     const k=f.pxPerCm, v=mk('svg',{x:t.ox+((c.sheet[0]-f.x0)/k-t.x0)/100, y:t.top+((c.sheet[1]-f.y0)/k-t.y0)/100,
       width:c.sheet[2]/k/100, height:c.sheet[3]/k/100, viewBox:c.at.join(' '), preserveAspectRatio:'none'},src);
-    if(TR_SRC.url)mk('image',{href:TR_SRC.url, width:S.w, height:S.h},v); n++;});
+    if(have)mk('image',{href:TR_SRC.url, width:S.w, height:S.h},v); n++;});
   if(!n)return;
-  ((D.plan||{}).labels||[]).forEach(l=>{mk('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'},src).textContent=l.t;});
+  if(mode==='crop')((D.plan||{}).labels||[]).forEach(l=>{mk('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'},src).textContent=l.t;});
   const used=+S.used||0, all=+S.pages||0;
   const note=S.pdf&&all>used&&used>0?`<p class="tr-src-note">${used===1?T('Показана первая страница из '+all,'Showing the first page of '+all)
     :T(`Показаны первые ${used} страницы из ${all}`,`Showing the first ${used} pages of ${all}`)}</p>`:'';
