@@ -387,6 +387,9 @@ def test_komnaty_json_byte_for_byte_as_c47250cfe_except_tochki(tmp_path, sid):
         assert t and set(t) <= {'1', '2', '3'} and all(len(p) == 2 for pts in t.values() for p in pts)
     else:
         assert 'kvartira' not in got
+    for d in (got, gold):                                                       # версия правил и флаг OCR — свойство боевого komnaty_rules.json, не вывода: флаг меняют без падений (урок 1140, TG 2516)
+        d.pop('pravila', None)
+        d.pop('proverka_ocr', None)
     assert json.dumps(got, ensure_ascii=False, sort_keys=True) == json.dumps(gold, ensure_ascii=False, sort_keys=True)
 
 
