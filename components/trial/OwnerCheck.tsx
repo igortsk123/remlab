@@ -2,7 +2,7 @@
 
 // Страница итога владельца `/try/<id>/check?o=…` (T-try-etazhi-1, ADR-0498; Э4 плана try-skvoznoy-02, срез С1, макет E4-A — владелец TG 2032/2034):
 // строка итога бытовыми словами (прочитано / что сказал сторож / номер записи), лист человека крупно (нажать — на весь экран с увеличением и «где я»),
-// справа — как было: тур и, если есть план Этажей, «Посмотреть в 3D» (Planwalk). Пометка «размер не сходится», строка «пока нет».
+// справа — как было: тур и, если есть план Этажей, «Посмотреть в 3D» (Planwalk). Пометка «размер не сходится» (строки «пока нет: правка стен» нет — тяга стены сохраняется, S4, проверено на стенде 30.11).
 // Внизу «Общий комментарий» (раньше «Комментарий для обучения») → отметка `learn` (журнал владельца, `tools/floorplan/owner_marks.py`) → снова загрузка (Э1) с тем же ключом.
 // Ключ владельца `o` — из адреса; сервер сверяет его на каждом запросе (без него — 404).
 // С4 (T-try-S4; макет remlab-logs/try-s4-maket, поправки владельца): слева «Исходная планировка», справа «3D план» — наш план с правкой окон и
@@ -21,7 +21,7 @@ import {
   floorplanResult, trialMarkRow, trialOwnerPlanView, type EtazhiBlock, type FloorplanResult, type TrialMarkRow, type TrialOwnerPanel, type TrialOwnerPlanView,
 } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, maybeWrong, noteText, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
+  MARK_LABEL, maybeWrong, noteText, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
   startHref, tourLink, verdictTone, viewer3dHref, type RoomNote,
 } from "@/lib/trial/owner-check";
 import type { TrialLang } from "@/lib/trial/i18n";
@@ -249,7 +249,6 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
             </ul>
           ) : null}
           {summary ? <p className={c.cap}>Комнат в ответе: {summary.rooms}. Мебели в этой пробе нет — только стены и комнаты.</p> : null}
-          <p className={c.soon} data-testid="check-soon"><b>пока нет</b><span>{PENDING_TEXT}</span></p>
         </div>
       </div>
 

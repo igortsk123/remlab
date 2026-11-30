@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import * as OWNER_CHECK from "@/lib/trial/owner-check";
 import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type TrialMarkRow } from "@/contracts/trial";
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, PENDING_TEXT, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
+  MARK_LABEL, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
   sheetImageHref, sizeNote, startHref, tourLink, uluchshenieLine, uluchshenieTask, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
@@ -140,7 +142,9 @@ describe("страница итога Э4 (С1): строка итога, пом
     expect(sizeNote({ status: "listing", ppm: 50, inliers: 0, n: 0, areaM2: 61 })).toMatch(/^Размер не сходится с вашими цифрами: общая площадь 61 м²/);
     expect(sizeNote({ status: "area", ppm: 50, inliers: 0, n: 0, areaM2: 61 })).toBeNull();
     expect(sizeNote({ status: "not_verified", ppm: 50, inliers: 0, n: 0 })).toBeNull();
-    expect(PENDING_TEXT).toBe("правка стен");   // окна и двери правятся с С4, ссылка Этажей — с С2, улучшение плохих фото — с С3
+    // «пока нет: правка стен» снята (T-20261130-2d-otkat): тяга стены сохраняется на сервере (S4, живая проверка на стенде 30.11)
+    expect(Object.keys(OWNER_CHECK)).not.toContain("PENDING_TEXT");
+    expect(readFileSync("components/trial/OwnerCheck.tsx", "utf8")).not.toContain("check-soon");
   });
   it("адреса листа, плана и просмотрщика — с ключом владельца; просмотрщику — полный адрес плана", () => {
     expect(ownerSheetHref("id1", OWN)).toBe(`/api/trial/id1/sheet?o=${OWN}`);
