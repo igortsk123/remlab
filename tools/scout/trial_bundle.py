@@ -1027,6 +1027,47 @@ def shell_of(panel: dict, room: dict, geo: dict, cfg: dict) -> tuple[list, list]
     return ops, ax
 
 
+POLY_KEYS = ('poly', 'poly_openings')
+
+
+def with_poly(panel: dict, room: dict, geo: dict, cfg: dict, ax: list) -> list:
+    """А2 «косые стены» (`trial_room.poly_ring`, `poly_openings`): комната с кадром `true_frame` получает в коробку `geo` контур `poly`
+    и проёмы на его рёбрах (`poly_openings`); `geo['openings']` (ядро) остаётся для решателя и прежних потребителей страницы.
+    Контур уже включает остаток комнаты, поэтому пристройки-остатки и куски прохода (`ax`) не нужны — остаются балконы, лежащие на
+    границе контура (плита за стеной, не за косой частью). Не косая комната, выключатель, ядро не сошлось — `geo` не тронут,
+    `ax` как был. Одно место для сборки и пересборки (`trial_reissue`). → пристройки."""
+    from shapely.geometry import Point, Polygon
+    for k in POLY_KEYS:
+        geo.pop(k, None)
+    if not (cfg.get('poly') or {}).get('enabled'):
+        return ax
+    try:
+        ours, amb = TR._openings_of(panel, room, cfg)
+        if amb:
+            return ax
+        fr = TR.ortho_frame(room['contour'], cfg)
+    except TR.Refusal:
+        return ax
+    ring = TR.poly_ring(fr, cfg)
+    x0, y0, x1, y1 = fr['poly'].bounds if ring else (0, 0, 0, 0)
+    if not ring or abs(x1 - x0 - float(geo['w'])) > ANNEX_TOL_CM or abs(y1 - y0 - float(geo['d'])) > ANNEX_TOL_CM:
+        return ax
+    ops, _dropped = TR.poly_openings(fr, ring, ours, cfg)
+    geo['poly'] = [list(p) for p in ring]
+    geo['poly_openings'] = ops
+    edge = Polygon(ring).exterior
+    w, d = float(geo['w']), float(geo['d'])
+    mid = {'south': (w / 2, 0), 'north': (w / 2, d), 'west': (0, d / 2), 'east': (w, d / 2)}
+    # проёмы на сторонах ядра, не лежащих на контуре, — не стены: их место заняли `poly_openings`; остаются те, что на контуре
+    # (их читают свет, шторы, ходьба — прежние потребители `openings`)
+    def on_edge(o: dict) -> bool:
+        u = float(o.get('offset_cm') or 0) + float(o.get('width_cm') or 0) / 2
+        pt = {'south': (u, 0), 'north': (u, d), 'west': (0, u), 'east': (w, u)}.get(o.get('wall'))
+        return pt is not None and edge.distance(Point(pt)) < 3.0
+    geo['openings'] = [o for o in geo.get('openings', []) if on_edge(o)]
+    return [a for a in ax if a.get('outdoor') and edge.distance(Point(mid[a['wall']])) < 3.0]
+
+
 # ───────────────────────── очистка ─────────────────────────
 
 def _base_role(role: str) -> str:
@@ -2078,6 +2119,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
         # и балкон за наружной стеной — плитой с ограждением (T-20261111-20/2, `outdoor_of`)
         # и за порталом наружу — кусок прохода, стык с пристройкой — без перемычки (T-20261112-41, `shell_of`)
         full['openings'], ax = shell_of(panel, room, full, cfg)
+        ax = with_poly(panel, room, full, cfg, ax)       # косые стены (А2): контур и проёмы на его рёбрах, пристройки-остатки не нужны
         if ax:
             full['annexes'] = ax
         # ВИД КОМНАТЫ — В КОРОБКУ, КАК У /demo (T-20261110-16/3): правила ракурсов (`index.html:camZ`, ими же `demo-cams.mjs` при

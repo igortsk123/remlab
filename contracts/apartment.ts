@@ -34,6 +34,9 @@ export const opening = z.object({
   // открытый проход между комнатами — на листе нет ни стены, ни дуги/полотна (T-20261112-51/2): рисуется как стык — на всю высоту, без
   // перемычки и наличника; за ним сборщик ставит кусок прохода (`tools/scout/trial_room.py:_place_opening`, `portal_stubs`)
   open: z.boolean().optional(),
+  // номер ребра контура `room.poly` (от `poly[edge]` к `poly[edge+1]`): у проёма комнаты с косыми стенами `offsetCm` — вдоль этого ребра
+  // от его начала, `wall` не используется (А2, `room.polyOpenings`); у прочих проёмов поля нет
+  edge: z.number().int().nonnegative().optional(),
 });
 export type Opening = z.infer<typeof opening>;
 
@@ -80,6 +83,15 @@ export const room = z.object({
   openings: z.array(opening).default([]),
   /** Остаток контура за порталами-стыками (`annex`); нет — комната только прямоугольник. */
   annexes: z.array(annex).optional(),
+  /**
+   * КОМНАТА С КОСЫМИ СТЕНАМИ (А2, план try-kosye-steny-3d-01; считает сборщик `tools/scout/trial_bundle.py:with_poly`): контур пола —
+   * вершины в координатах квартиры, см, против часовой (внутрь комнаты — слева от хода по ребру, как у коробки: юг → восток → север →
+   * запад). `x`, `y`, `w`, `d` остаются прямоугольником-ядром: мебель, решатель, слоты, ракурсы — как у прямой комнаты; ядро лежит внутри
+   * контура. Есть `poly` — `lib/viewer3d/rooms.ts:buildPolyRoom` строит пол, потолок и стены по контуру, проёмы — из `polyOpenings`
+   * (`edge` + `offsetCm`); `openings` (на сторонах ядра) читают прочие потребители (ходьба, свет, шторы). Нет `poly` — прежняя коробка.
+   */
+  poly: z.array(z.tuple([z.number(), z.number()])).min(3).max(60).optional(),
+  polyOpenings: z.array(opening).optional(),
   /** Паспорт отделки (`lib/viewer3d/finish-passport.ts`): стены, пол, потолок, плинтус — id и цвет; нет — набор по умолчанию. */
   finish: z.object({
     wall: z.object({ id: z.string(), colorHex: z.string() }).partial(),
@@ -98,7 +110,10 @@ export const room = z.object({
 }).refine((r) => !r.contour || (
   Math.abs(Math.min(...r.contour.map((p) => p[0])) - r.x) < 1 && Math.abs(Math.min(...r.contour.map((p) => p[1])) - r.y) < 1 &&
   Math.abs(Math.max(...r.contour.map((p) => p[0])) - (r.x + r.w)) < 1 && Math.abs(Math.max(...r.contour.map((p) => p[1])) - (r.y + r.d)) < 1
-), "рамка контура должна совпадать с x, y, w, d комнаты");
+), "рамка контура должна совпадать с x, y, w, d комнаты").refine((r) => !r.poly || (
+  r.poly.reduce((s, p, i) => { const q = r.poly![(i + 1) % r.poly!.length]!; return s + p[0] * q[1] - q[0] * p[1]; }, 0) > 0 &&
+  (r.polyOpenings ?? []).every((o) => o.edge !== undefined && o.edge < r.poly!.length)
+), "poly — против часовой, проёмы polyOpenings — с номером ребра контура");
 export type Room = z.infer<typeof room>;
 
 /** Категории апгрейдов. Порядок = порядок показа в панели комнаты. */

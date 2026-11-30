@@ -4,6 +4,7 @@
 // Без второго условия пройти из комнаты в комнату нельзя — отступ от стены закрывает дверь.
 
 import type { Apartment, Room } from "@/contracts/apartment";
+import { insidePoly } from "@/lib/viewer3d/poly-geometry";
 
 export interface Passage {
   x0: number;
@@ -50,7 +51,20 @@ export function passages(a: Apartment, thicknessCm = 90): Passage[] {
   return out;
 }
 
+/** Расстояние от точки до отрезка, см. */
+function segDist(px: number, py: number, a: [number, number], b: [number, number]): number {
+  const vx = b[0] - a[0], vy = b[1] - a[1];
+  const len2 = vx * vx + vy * vy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - a[0]) * vx + (py - a[1]) * vy) / len2));
+  return Math.hypot(px - (a[0] + vx * t), py - (a[1] + vy * t));
+}
+
 function insideRoom(r: Room, x: number, y: number, marginCm: number): boolean {
+  // КОСЫЕ СТЕНЫ (А2): внутри контура и не ближе `marginCm` к любому его ребру (у прямой комнаты — прежний прямоугольник ниже)
+  if (r.poly && r.poly.length >= 3) {
+    const poly = r.poly as [number, number][];
+    return insidePoly(poly, x, y) && poly.every((p, i) => segDist(x, y, p, poly[(i + 1) % poly.length]!) >= marginCm);
+  }
   return (
     x >= r.x + marginCm && x <= r.x + r.w - marginCm && y >= r.y + marginCm && y <= r.y + r.d - marginCm
   );
@@ -116,7 +130,8 @@ export function walkRooms(a: Apartment): Room[] {
 
 /** Комната квартиры под точкой, пристройка — её комната (`walkRooms`): по ней прогулка сообщает «где я» и догружает обстановку. */
 export function walkRoomAt(a: Apartment, x: number, y: number): string | null {
-  const r = walkRooms(a).find((q) => x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.d);
+  const r = walkRooms(a).find((q) => q.poly && q.poly.length >= 3 ? insidePoly(q.poly as [number, number][], x, y)
+    : x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.d);
   return r ? r.id.split("~")[0]! : null;
 }
 

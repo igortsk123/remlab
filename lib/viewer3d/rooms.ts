@@ -21,6 +21,7 @@ import { ceilingLampIR, wallFixturesIR } from "@/lib/viewer3d/fixtures-ir";
 import { buildOpenings, meshesFromBoxes, viewDepthSpan } from "@/lib/viewer3d/openings";
 import { openingIR, wallRects } from "@/lib/viewer3d/opening-ir";
 import { buildOutdoor, outdoorRects, touchesOutdoor, type Rect } from "@/lib/viewer3d/outdoor";
+import { edgeFrames, polyBounds } from "@/lib/viewer3d/poly-geometry";
 
 const CM = 0.01;
 const INSET_CM = 1;
@@ -190,6 +191,8 @@ export function buildRoom(
     boxes?: Rect[];
   } = {},
 ): RoomVisual {
+  // КОСЫЕ СТЕНЫ (А2): контур по рёбрам, не коробка; прямая комната идёт прежним путём ниже, побайтно
+  if (room.poly && room.poly.length >= 3) return buildPolyRoom(ctx, room, floorMat, wallMat, opts);
   const group = new THREE.Group();
   group.name = `room:${room.id}`;
   const fp = finishPassport(room.finish); // паспорт отделки: потолок и плинтус (стены и пол — материалами каталога)
@@ -288,12 +291,116 @@ export function buildRoom(
     }
     const sub: Room = { ...room, id: `${room.id}~${i}`, x: room.x + a.x, y: room.y + a.y, w: a.w, d: a.d, openings: a.openings };
     delete sub.annexes;
+    delete sub.poly;
+    delete sub.polyOpenings;
     const box = buildRoom(ctx, sub, floorMat, wallMat, { ceiling: opts.ceiling !== false, doorsClosed: true, lamp: false, outdoors: outdoorRects(room), boxes: boxesOf(room) });
     group.add(box.group);
     floors.push(...box.floors);
   });
 
   return { group, floor, floors };
+}
+
+/** Плоская многоугольная плоскость (пол/потолок комнаты с косыми стенами) на высоте `yCm`; `up` — куда смотрит лицо; UV — как у `PlaneGeometry` ядра. */
+function polyPlane(poly: readonly [number, number][], yCm: number, up: boolean): THREE.BufferGeometry {
+  const [x0, y0, x1, y1] = polyBounds(poly);
+  const W = Math.max(1, x1 - x0), D = Math.max(1, y1 - y0);
+  const tris = THREE.ShapeUtils.triangulateShape(poly.map((p) => new THREE.Vector2(p[0], p[1])), []);
+  const pos: number[] = [], uv: number[] = [];
+  for (const t of tris) {
+    const [a, b, c] = t.map((i) => poly[i]!) as [[number, number], [number, number], [number, number]];
+    // лицом вверх — обход против часовой при взгляде сверху (x вправо, z к зрителю: площадь в (x, z) отрицательна)
+    const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    const tri = (area > 0) === up ? [a, c, b] : [a, b, c];
+    for (const p of tri) {
+      pos.push(p[0] * CM, yCm * CM, p[1] * CM);
+      uv.push((p[0] - x0) / W, 1 - (p[1] - y0) / D);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * КОМНАТА С КОСЫМИ СТЕНАМИ (А2, план try-kosye-steny-3d-01): пол и потолок — по контуру `room.poly`, стена на каждое его ребро тем же
+ * способом, что у коробки (куски вокруг проёмов, столярка, плинтус, тень в стыках), но в осях ребра; проёмы — `room.polyOpenings`
+ * (номер ребра + отступ вдоль него). `x, y, w, d` — ядро (мебель, решатель, лампа) — остаётся внутри контура. Шторы и штанги на косых
+ * окнах пока не строятся (их читает `curtains.ts` по `room.openings`) — осознанное ограничение А2.
+ */
+function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat: Material, opts: Parameters<typeof buildRoom>[4] = {}): RoomVisual {
+  const poly = room.poly as [number, number][];
+  const group = new THREE.Group();
+  group.name = `room:${room.id}`;
+  const fp = finishPassport(room.finish);
+  const [bx0, by0, bx1, by1] = polyBounds(poly);
+
+  const floor = new THREE.Mesh(polyPlane(poly, 0, true), tiled(ctx, floorMat, bx1 - bx0, by1 - by0));
+  floor.name = `floor:${room.id}`;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  edgeFrames(poly, INSET_CM).forEach((fr, i) => {
+    if (!fr || fr.lengthCm < 1) return;
+    const side = `edge${i}`;
+    const wallOpenings: Opening[] = (room.polyOpenings ?? []).filter((o) => o.edge === i)
+      .map((o) => ({ ...o, offsetCm: o.offsetCm + fr.shiftCm }));
+    const joinery = wallOpenings.length === 0 ? null : buildOpenings(wallOpenings, side, {
+      heightCm: room.heightCm, entranceWall: opts.entranceWall, doorsClosed: opts.doorsClosed, windowView: room.windowView,
+      lengthCm: fr.lengthCm, noView: false, blocked: [],
+    });
+    if (joinery) {
+      joinery.position.set(fr.ox * CM, 0, fr.oy * CM);
+      joinery.rotation.y = fr.rotY;
+      joinery.name = `joinery:${room.id}:${side}`;
+      group.add(joinery);
+    }
+    const rects = wallRects(fr.lengthCm, room.heightCm, wallOpenings);
+    const joints = jointStrips(fr.lengthCm, room.heightCm, rects);
+    joints.position.set(fr.ox * CM, 0, fr.oy * CM);
+    joints.rotation.y = fr.rotY;
+    joints.name = `joints:${room.id}:${side}`;
+    group.add(joints);
+    const wins = wallOpenings.flatMap((o) => (o.kind === "window" || o.kind === "balcony")
+      ? [{ ...openingIR(o, { wallHeightCm: room.heightCm }).cut, rod: { u0: o.offsetCm, u1: o.offsetCm + o.widthCm } }] : []);
+    const fixtures = meshesFromBoxes(wallFixturesIR(rects, wins, room.heightCm), { skirting: fp.skirting.colorHex });
+    fixtures.position.set(fr.ox * CM, 0, fr.oy * CM);
+    fixtures.rotation.y = fr.rotY;
+    fixtures.name = `fixtures:${room.id}:${side}`;
+    group.add(fixtures);
+    for (const r of rects) {
+      const wCm = r.u1 - r.u0, hCm = r.v1 - r.v0;
+      const mat = tiled(ctx, wallMat, wCm, hCm, 0, [r.u0, r.v0]);
+      mat.side = THREE.FrontSide;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(wCm * CM, hCm * CM), mat);
+      const uMid = r.u0 + wCm / 2;
+      mesh.position.set((fr.ox + fr.dx * uMid) * CM, (r.v0 + hCm / 2) * CM, (fr.oy + fr.dy * uMid) * CM);
+      mesh.rotation.y = fr.rotY;
+      mesh.name = `wall:${room.id}:${side}`;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+  });
+
+  if (opts.ceiling !== false) {
+    const ceil = new THREE.Mesh(
+      polyPlane(poly, room.heightCm, false),
+      new THREE.MeshStandardMaterial({ color: fp.ceiling.colorHex, roughness: 1, emissive: fp.ceiling.colorHex, emissiveIntensity: 0.32 }),
+    );
+    ceil.name = `ceiling:${room.id}`;
+    group.add(ceil);
+    if (opts.lamp !== false) {
+      const lamp = meshesFromBoxes(ceilingLampIR(room.w, room.d, room.heightCm));
+      lamp.position.set(room.x * CM, 0, room.y * CM);
+      lamp.name = `ceiling:${room.id}:lamp`;
+      group.add(lamp);
+    }
+  }
+  // балконы за наружной стеной (на границе контура — их оставляет сборщик `with_poly`); прочих пристроек у такой комнаты нет
+  (room.annexes ?? []).forEach((a, i) => { if (a.outdoor) group.add(buildOutdoor(room, a, i)); });
+  return { group, floor, floors: [floor] };
 }
 
 /**

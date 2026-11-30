@@ -124,13 +124,15 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None) -> tu
         # коробка — прежняя у ЛЮБОЙ перенесённой комнаты (обставленной и пустой «ждёт проверки»/отказ): её считала стадия подбора, текущий
         # сборщик без стадии считает проёмы иначе (прод 10.11: петля двери пустой спальни FYyX… переворачивалась); подписи — текущим кодом
         if og and vs:
-            geo = {**{k: v for k, v in og.items() if k != 'annexes'}, **{k: v for k, v in (ng or {}).items() if k not in GEO_KEEP + ('annexes',)}}
+            geo = {**{k: v for k, v in og.items() if k not in ('annexes',) + TB.POLY_KEYS},
+                   **{k: v for k, v in (ng or {}).items() if k not in GEO_KEEP + ('annexes',) + TB.POLY_KEYS}}
             # пристройки 3D (T-20261111-08) — по ПРЕЖНЕЙ коробке: посчитанные сборщиком для новой коробки к ней не подходят
             key = new_keys.get(rid)
             if key in plan_room:
                 cfg = TB.TR.rules()
                 # и балкон за стеной (T-20261111-20/2), стыки без перемычки и кусок прохода за порталом (T-20261112-41)
                 geo['openings'], ax = TB.shell_of(panel_of[key[0]], plan_room[key], geo, cfg)
+                ax = TB.with_poly(panel_of[key[0]], plan_room[key], geo, cfg, ax)      # косые стены (А2)
                 if ax:
                     geo['annexes'] = ax
             new['rooms_geo'][rid] = geo

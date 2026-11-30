@@ -7,7 +7,12 @@ const num = z.number().finite();
 const wall = z.enum(["north", "south", "east", "west"]);
 // подпись комнаты: `title` — по-русски (как в живом `/demo`), `title_ru`/`title_en` — оба языка, `approx` — ядро заметно меньше контура
 const opening = z.looseObject({ kind: z.enum(["door", "window", "opening"]), wall, offset_cm: num, width_cm: num.positive() });
+// проём на ребре контура косой комнаты (А2): `edge` — номер ребра `poly`, `offset_cm` — вдоль ребра (`trial_room.poly_openings`)
+const polyOpening = z.looseObject({ kind: z.enum(["door", "window", "opening"]), edge: z.number().int().nonnegative(), offset_cm: num,
+  width_cm: num.positive() });
 const geo = z.looseObject({
+  // контур комнаты с косыми стенами — вершины от юго-западного угла ядра, против часовой, и проёмы на его рёбрах (`trial_bundle.with_poly`)
+  poly: z.array(z.tuple([num, num])).min(3).max(60).optional(), poly_openings: z.array(polyOpening).max(200).optional(),
   w: num.positive(), d: num.positive(), title: z.string().max(200),
   title_ru: z.string().max(200).optional(), title_en: z.string().max(200).optional(), approx: z.boolean().optional(),
   openings: z.array(opening).max(200),

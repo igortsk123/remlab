@@ -29,6 +29,10 @@ export type RoomGeo = {
     kind?: string; wall?: string; offset_cm?: number; width_cm?: number; sill_cm?: number; height_cm?: number;
     swing_cm?: number; hinge?: string; into?: boolean; is_entrance?: boolean; junction?: boolean; open?: boolean;
   }[];
+  /** Контур комнаты с косыми стенами (А2): вершины от юго-западного угла ядра, против часовой; проёмы на его рёбрах — `edge` + `offset_cm`
+   *  вдоль ребра (`contracts/apartment.ts:room.poly`). */
+  poly?: [number, number][];
+  poly_openings?: (NonNullable<RoomGeo["openings"]>[number] & { edge?: number })[];
   /** Пристройки тура (`contracts/apartment.ts:annex`, T-20261111-08): остаток контура за порталом, с его проёмами;
    *  `outdoor` — балкон за наружной стеной `wall` комнаты (T-20261111-20/2). */
   annexes?: { x?: number; y?: number; w?: number; d?: number; openings?: RoomGeo["openings"]; outdoor?: boolean; wall?: string }[];
@@ -75,7 +79,7 @@ export function planRooms<V extends Variant>(data: Data<V>, open: V, fits: (v: V
   const ids = [...new Set([roomIdOf(open), ...vs.map(roomIdOf)])].map((id, i) => ({ id, i }))
     .sort((a, b) => order(a.id) - order(b.id) || a.i - b.i).map((x) => x.id);
   const out: RoomAt<V>[] = [];
-  let ox = 0, oy = 0;
+  let nextX = 0, nextY = 0;   // где кончается предыдущая комната (с зазором); у косой комнаты — по охвату контура, не ядра
   for (const id of ids) {
     const mine = vs.filter((v) => roomIdOf(v) === id);
     const variant = id === roomIdOf(open) ? open : mine.find((v) => v.style === open.style && fits(v)) ?? mine.find(fits);
@@ -84,6 +88,8 @@ export function planRooms<V extends Variant>(data: Data<V>, open: V, fits: (v: V
     const geo = own ?? data.room;
     if (!geo?.w || !geo?.d) continue;
     const m = meta.get(id);
+    const ext = geoExtent(geo as RoomGeo & { w: number; d: number });
+    const ox = nextX - ext.x0, oy = nextY - ext.y0;
     out.push({
       id,
       kind: id === LIVING ? "living" : kindOf(m?.kind, variant.room_type, id.replace(/-\d+$/, "")),
@@ -96,8 +102,14 @@ export function planRooms<V extends Variant>(data: Data<V>, open: V, fits: (v: V
       prefix: id === LIVING ? "" : `${id}/`,
       variant,
     });
-    ox += geo.w + ROOM_GAP_CM;
-    oy += geo.d + ROOM_GAP_CM;
+    nextX = ox + ext.x1 + ROOM_GAP_CM;
+    nextY = oy + ext.y1 + ROOM_GAP_CM;
   }
   return out;
+}
+
+/** Охват комнаты от угла ядра, см: ядро `0…w × 0…d`; у косой комнаты (`poly`) — охват контура (он выходит за ядро и в минус). */
+export function geoExtent(geo: { w: number; d: number; poly?: [number, number][] }): { x0: number; x1: number; y0: number; y1: number } {
+  const xs = [0, geo.w, ...(geo.poly ?? []).map((p) => p[0])], ys = [0, geo.d, ...(geo.poly ?? []).map((p) => p[1])];
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
 }

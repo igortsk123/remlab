@@ -565,7 +565,7 @@ def true_frame(contour: list, cfg: dict, old_ctl: dict | None = None) -> dict | 
     if old_ctl:
         ctl['ladder_iou'] = old_ctl['iou']
     return {'poly': P, 'contour': [[0, 0], [round(w), 0], [round(w), round(d)], [0, round(d)]], 'T': T, 'control': ctl,
-            'true': True, 'dropped': []}
+            'true': True, 'dropped': [], 'raw': [T(p) for p in contour]}
 
 
 class SkewOpening(Exception):
@@ -582,6 +582,97 @@ def place_openings(fr: dict, ours: list, cfg: dict, legacy: bool = False) -> lis
         except SkewOpening:
             fr['dropped'].append(o['_idx'])
     return out
+
+
+def poly_ring(fr: dict, cfg: dict) -> list | None:
+    """А2 «косые стены»: контур комнаты в кадре ядра `true_frame` → кольцо вершин `poly` (см, от юго-западного угла ядра), против часовой
+    (внутрь — слева от хода по ребру, как рёбра коробки: юг → восток → север → запад). Мелкие зубцы распознавания (`poly.simplify_cm`)
+    и лишние вершины на одной прямой снимаются; ядро обязано лежать внутри кольца (допуск 2 см) — иначе None (комната как в А1).
+    До А3 это осевой контур, как у коробок прямых комнат (внутренние грани — А3, `inner_floor`). Нет `true`-кадра/выключатель — None."""
+    pc = cfg.get('poly') or {}
+    if not pc.get('enabled') or not fr.get('true') or not fr.get('raw'):
+        return None
+    S = Polygon(fr['raw']).buffer(0)
+    if S.geom_type == 'MultiPolygon':
+        S = max(S.geoms, key=lambda g: g.area)
+    if S.is_empty or S.geom_type != 'Polygon':
+        return None
+    S = S.simplify(float(pc['simplify_cm']), preserve_topology=True)
+    if S.is_empty or S.geom_type != 'Polygon' or not S.buffer(2.0).contains(fr['poly']):
+        return None
+    ring = [(round(x, 1), round(y, 1)) for x, y in list(orient(S, 1.0).exterior.coords)[:-1]]
+    if len(ring) < 3 or len(ring) > int(pc['max_vertices']):
+        return None
+    return ring
+
+
+def _leaf_cm(op: dict, w: float, cfg: dict) -> float:
+    """Полотно двери: две створки — у проёма строго шире `double_door_min_cm` и у двери с парой дуг на листе (`leaves: 2`)."""
+    two = w > cfg['double_door_min_cm'] or op.get('leaves') == 2
+    return min(w / 2 if two else w, cfg['door_leaf_max_cm'])
+
+
+def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, list]:
+    """Проёмы листа → проёмы на РЁБРАХ `poly`: `edge` — номер ребра (от `ring[edge]` к `ring[edge+1]`), `offset_cm` — от начала ребра,
+    `width_cm`; вид — по тем же правилам, что у ядра (`_kind_rules`). Проём — на ближайшее ребро (не дальше `poly.opening_max_dist_cm`);
+    у угла сдвигается вдоль ребра, чтобы лечь на него целиком (≤ половины ширины), шире ребра — не ставится. → (проёмы, номера
+    на листе, которые не встали). Формат — как `room.openings` страницы (`trial_bundle._openings_for_page`) плюс `edge`."""
+    pc = cfg['poly']
+    n = len(ring)
+    segs = [(ring[i], ring[(i + 1) % n]) for i in range(n)]
+    lines = [LineString(s) for s in segs]
+    out, dropped = [], []
+    for op in ours:
+        c = fr['T'](op['c'])
+        pt = Point(c)
+        i = min(range(n), key=lambda k: lines[k].distance(pt))
+        if lines[i].distance(pt) > float(pc['opening_max_dist_cm']):
+            dropped.append(op['_idx'])
+            continue
+        (ax, ay), (bx, by) = segs[i]
+        L = lines[i].length
+        ux, uy = (bx - ax) / L, (by - ay) / L
+        kind, w, opened, _wide = _kind_rules(op, cfg)
+        margin = float(pc['corner_margin_cm'])
+        lo = (c[0] - ax) * ux + (c[1] - ay) * uy - w / 2
+        u0 = min(max(lo, margin), L - w - margin)
+        if L - w < 2 * margin or abs(u0 - lo) > w / 2:
+            dropped.append(op['_idx'])
+            continue
+        o = {'kind': kind, 'edge': i, 'offset_cm': round(u0, 1), 'width_cm': round(w, 1)}
+        if kind == 'window':
+            o.update(sill_cm=cfg['window_sill_cm'], height_cm=cfg['window_height_cm'])
+        elif kind == 'door':
+            o.update(swing_cm=round(_leaf_cm(op, w, cfg)), hinge='left',
+                     is_entrance=bool(op.get('exterior')) and w < cfg['patio_door_min_cm'])
+        # открытый проход (`opened`) на ребре контура — портал с перемычкой, БЕЗ флага `open` (план try-kosye-steny-3d-01 п. 9.11 «в»):
+        # стойки угла и заглушка прохода (`portal_stubs`) у косого ребра не построены, без них вырез до потолка открыл бы небо клином
+        out.append(o)
+    return out, dropped
+
+
+def _kind_rules(op: dict, cfg: dict, legacy: bool = False) -> tuple:
+    """Вид проёма листа → (вид, ширина, открытый проход?, широкий портал?) — одно правило для ядра (`_place_opening`) и ребра `poly`
+    (`poly_openings`).
+    ВНУТРЕННЯЯ ГРАНИЦА — КАК НА ЛИСТЕ (T-20261112-51/2, владелец TG 870, «Этажи»: «всё ровно как у застройщика»). Разбор мерит у
+    каждой внутренней двери дугу/полотно (`arc`, `tools/floorplan/bench.py:INNER_ARC`). Без них и строго шире `inner_open_min_cm` —
+    открытый проход (`open`): ни стены, ни портала, ни перемычки, реальной ширины (`opening-ir.ts:openingIR`, за ним — кусок прохода
+    `portal_stubs`); с ними — дверь с полотном реальной ширины (две створки — шире `double_door_min_cm`, ниже). Узкая без дуги остаётся
+    дверью: на регрессе 12.11 у узких «нет дуги» — чаще промах замера (FYyX en-suite 107 см с дугой у торца, ниша камина 57), чем
+    настоящий проход. Факта нет (результат до T-51/2) — правило ширины T-41: внутренняя «дверь» шире `wide_inner_door_cm` — портал
+    `wide_inner_gap_cm` по центру (`index.html:trOpeningsOf` — те же правила)."""
+    w = float(op['widthCm'])
+    kind = op['kind']
+    inner = kind == 'door' and not op.get('exterior')
+    arc = None if legacy else op.get('arc')
+    opened = (inner and arc is False and w > float(cfg.get('inner_open_min_cm', 110))
+              and bool(cfg.get('inner_open_without_arc', True)))
+    wide = inner and arc is None and w > float(cfg['wide_inner_door_cm'])
+    if opened:
+        kind = 'opening'
+    elif wide:
+        kind, w = 'opening', float(cfg['wide_inner_gap_cm'])
+    return kind, w, opened, wide
 
 
 def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> dict:
@@ -622,24 +713,7 @@ def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> 
     q = P.exterior.interpolate(P.exterior.project(pt))
     if not P.contains(Point(q.x + nin[0] * 5, q.y + nin[1] * 5)):
         nin = (-nin[0], -nin[1])
-    w = float(op['widthCm'])
-    kind = op['kind']
-    inner = kind == 'door' and not op.get('exterior')
-    arc = None if legacy else op.get('arc')
-    # ВНУТРЕННЯЯ ГРАНИЦА — КАК НА ЛИСТЕ (T-20261112-51/2, владелец TG 870, «Этажи»: «всё ровно как у застройщика»). Разбор мерит у
-    # каждой внутренней двери дугу/полотно (`arc`, `tools/floorplan/bench.py:INNER_ARC`). Без них и строго шире `inner_open_min_cm` —
-    # открытый проход (`open`): ни стены, ни портала, ни перемычки, реальной ширины (`opening-ir.ts:openingIR`, за ним — кусок прохода
-    # `portal_stubs`); с ними — дверь с полотном реальной ширины (две створки — шире `double_door_min_cm`, ниже). Узкая без дуги остаётся
-    # дверью: на регрессе 12.11 у узких «нет дуги» — чаще промах замера (FYyX en-suite 107 см с дугой у торца, ниша камина 57), чем
-    # настоящий проход. Факта нет (результат до T-51/2) — правило ширины T-41: внутренняя «дверь» шире `wide_inner_door_cm` — портал
-    # `wide_inner_gap_cm` по центру (`index.html:trOpeningsOf` — те же правила)
-    opened = (inner and arc is False and w > float(cfg.get('inner_open_min_cm', 110))
-              and bool(cfg.get('inner_open_without_arc', True)))
-    wide = inner and arc is None and w > float(cfg['wide_inner_door_cm'])
-    if opened:
-        kind = 'opening'
-    elif wide:
-        kind, w = 'opening', float(cfg['wide_inner_gap_cm'])
+    kind, w, opened, wide = _kind_rules(op, cfg, legacy)
     o = {'kind': kind, 'c': (round(c[0], 1), round(c[1], 1)), 'w': w, 'axis': 'x' if ux else 'y', 'n_in': nin,
          'exterior': bool(op.get('exterior')), 'src': op['_idx'], 'edge_q': (q.x, q.y), 'between': bool(op.get('_between'))}
     if shifted:
@@ -654,8 +728,7 @@ def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> 
         # внутренней — за ней комната вне контура дома (оранжерея iT0X), — створки те же. Внутренняя шире порога здесь — только с дугой на
         # листе (T-51/2): двустворчатая реальной ширины; без дуги или без факта выше уже стала проходом/порталом.
         # 3D узнаёт пару по дуге (`opening-ir.ts:isDoubleDoor`)
-        two = w > cfg['double_door_min_cm'] or op.get('leaves') == 2
-        o['leaf'] = min(w / 2 if two else w, cfg['door_leaf_max_cm'])
+        o['leaf'] = _leaf_cm(op, w, cfg)
     return o
 
 

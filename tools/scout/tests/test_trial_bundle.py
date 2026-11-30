@@ -381,6 +381,49 @@ def test_recess_portal_and_annex_on_page_old_box_stays_valid():
     assert TB.annexes_of(p, r, old, cfg) == []
 
 
+SLANT = [(0, 0), (600, 0), (600, 500), (0, 250)]        # одна косая стена (под ~22°), остальные прямые
+
+
+def slant_flat():
+    return result(panel('p0', [room('r1', 'living', SLANT, name='Lounge', area=22.5)],
+                        [op('window', (300, 0), 120, True), op('door', (300, 375), 90)]))
+
+
+def _geo_with(res, cfg):
+    p, r = res['panels'][0], res['panels'][0]['rooms'][0]
+    geo = dict(TB.core_geometry(p, r, cfg))
+    ax = TB.with_poly(p, r, geo, cfg, [])
+    return geo, ax
+
+
+def test_slanted_room_gets_poly_and_edge_openings_core_keeps_solver_box():
+    """А2: комната с косой стеной — в коробке контур `poly` и проёмы на рёбрах `poly_openings`; ядро `w`×`d` остаётся для решателя;
+    проёмы ядра, не лежащие на контуре, убраны (их место заняли проёмы рёбер), остальные читают прежние потребители."""
+    cfg = TB.TR.rules()
+    geo, ax = _geo_with(slant_flat(), cfg)
+    assert len(geo['poly']) >= 4 and geo['w'] > 0 and geo['d'] > 0
+    kinds = sorted(o['kind'] for o in geo['poly_openings'])
+    assert kinds == ['door', 'window']
+    assert all(0 <= o['edge'] < len(geo['poly']) for o in geo['poly_openings'])
+    assert not any(o['kind'] == 'door' for o in geo['openings'])          # дверь стоит на косом ребре, не на стороне ядра
+    assert ax == []
+
+
+def test_poly_switch_off_and_straight_room_are_byte_identical():
+    """−контроль: выключатель `poly.enabled=false` и прямая комната — коробка без `poly`/`poly_openings`, `openings` и `ax` как были."""
+    cfg = TB.TR.rules()
+    off = dict(cfg, poly=dict(cfg['poly'], enabled=False))
+    geo, ax = _geo_with(slant_flat(), off)
+    assert 'poly' not in geo and 'poly_openings' not in geo
+    res = simple()
+    p, r = res['panels'][0], res['panels'][0]['rooms'][0]
+    plain = dict(TB.core_geometry(p, r, cfg))
+    before = json.dumps(plain, sort_keys=True)
+    ax0 = [{'x': 1}]
+    assert TB.with_poly(p, r, plain, cfg, ax0) is ax0
+    assert json.dumps(plain, sort_keys=True) == before
+
+
 def balcony(y0=-190, y1=-30, x0=100, x1=400):
     b = room('o1', 'other', [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], name='Balcony', area=4.8)
     b['flags'] = ['outdoor', 'outdoor_outline']
