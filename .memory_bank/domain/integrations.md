@@ -3,7 +3,7 @@ tier: 2
 topic: integrations-details
 scope: Детали внешних интеграций — эндпоинты, форматы запросов/ответов, env-переменные, конфиги, цены
 tier1: ../core/access-and-integrations.md
-updated: 2026-11-19
+updated: 2026-11-30
 importance: high
 source: manual
 status: working
@@ -458,3 +458,8 @@ base 2833 против 85 у `gpt-4o`, то есть в долларах как 
 - **Tectly (27.11):** распознавание планов по API (вход Basic → токен 12 ч, проект → документ → план → этаж); ключи — `_secrets/ACCESS.md` § Tectly и `~/.config/remlab/tectly.env`; бесплатные попытки израсходованы (3 листа, 0/3 пригодны) — не покупать; скрипт `~/remlab-logs/tectly/tectly_run3.py`.
 - API: OpenAPI `https://platform.tectly.com/api/v1/api-docs/spec/service`; `POST /issue-authentication-token` (Basic KEY:SECRET) → JWT 12 ч; `POST /projects` → `POST /projects/{id}/documents` (multipart `document`) → `GET /documents/{id}` → `/document-pages/{id}` → `/plans/{id}` → `/floors/{id}/walls|rooms|wall-openings|scale-lines`; координаты — доли внутри `pageSection`. Кадры наложения — `~/remlab-logs/tectly/kadry/`, `overlay.py`.
 - Gemini Flash-Lite в шлюзе Vercel — `google/gemini-3.5-flash-lite` (проба разбора текста Flash vs Flash-Lite, 20 подсказок, $0,059 — 29.11).
+
+## Этажи (etagi.com) — поддомены городов для сбора планов (30.11.2026, менеджер algor)
+- Список поддоменов: `GET https://msk.etagi.com/rest/plugin.etagi?protName=citySelectionData&module=citySelectionData&domainId=155&domainZoneId=1&…`, заголовок `Content-Type: application/json` обязателен (без него 415); ответ — `sitePrefix` + entity + region, 306 поддоменов (271 РФ). Копия — `~/remlab-logs/svezhie2-test/goroda-etagi.txt` (pakardev/algor).
+- Проба по ключу: крупные города дают мало новых (tver 3/6, bryansk 4/6, прочие 0–2), годны малые (salavat, orsk, cheboksary — 68 новых за 25 мин); 11 «крупных» имён без выдачи — неверное имя поддомена (брать из списка). «Новостройки» сбор пропускает при полном пуле.
+- Сторож сбора (`sbor-storozh` на algor) шлёт строки директору remlab (с 30.11 12:17 — router).

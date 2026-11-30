@@ -3,7 +3,7 @@ tier: 1
 topic: access-and-integrations
 scope: Интеграции/доступы — ключи, клиенты
 tier2: "../domain/integrations.md"
-updated: 2026-11-19
+updated: 2026-11-30
 importance: high
 source: manual
 status: working
@@ -36,8 +36,8 @@ review_after: 2026-12-05
 - **SaladCloud + GHCR (31.08):** GPU под меши вместо fal; орг `prodstore`/`dmodel`, ключи в
   `_secrets/`, образ только digest'ом. События машин — `log-entries` (бесплатно, [[mesh-pool]] Tier 2 § 6). Грабли API — ADR-0137.
   GHCR — единственная копия образа (ADR-0232), вход `GHCR_TOKEN` (Tier 2). `HF_TOKEN` (DINOv3, 18.11) — Tier 2 § env_keys.
-- **RunPod (19.11):** карты ≥40 ГБ, ключ в `_secrets/` — Tier 2.
-- **GitHub, логи CI (19.11):** ключ на чтение Actions до ≈17.02.2027 — Tier 2 § GitHub.
+- **RunPod (19.11):** карты ≥40 ГБ — Tier 2.
+- **GitHub CI (19.11):** ключ чтения Actions до ≈17.02.2027 — Tier 2.
 - **Гдеслон (03.09):** фиды первичны, API — комиссия; связь по `article` (id округлён) — ADR-0171.
 - **Telegram `@remlabservice_bot`:** токен в `tools/scout/.env.alert` (+ сторож каталога на сервере); клиентский бот, UptimeRobot — Tier 2.
-- **Tectly (27.11):** 0/3 — не покупать; Tier 2.
+- **Tectly** — не покупать; **etagi.com** — поддомены (citySelectionData); Tier 2.
