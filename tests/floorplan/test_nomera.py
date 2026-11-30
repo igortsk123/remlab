@@ -325,3 +325,164 @@ def test_porog_fona_svetlyj_list_kak_byl():
     g = cv2.imread(str(LIST_FOTO), cv2.IMREAD_GRAYSCALE)
     import numpy as np
     assert KR.porog_fona(g, R) <= float(np.median(g)) - R['fon_kontrast']
+
+
+
+# ── имена комнат итога по номерам (коммит 5; директор router 30.11, совет 113 § 3) ─────────────────────────────────────────────
+
+def _list_nVW():
+    """Панель итога листа без надписей nVWykO (фикстура правила спален): имена kod-d «Комната N», kind other — до спален."""
+    fx = json.loads((ROOT / 'tests' / 'fixtures' / 'etazhi-spalni-list-bez-nadpisej.json').read_text(encoding='utf-8'))
+    return fx, {'panels': [copy.deepcopy(fx['panel'])]}
+
+
+def _kom(imena):
+    """Таблица Э2: строка на подпись (имя листа как прочитано), номер листа — по порядку строк с 1 (как `nomera.sobrat` без цифр на листе)."""
+    st = [{'nomer': i, 'nazvanie': n, 'imya_na_liste': n not in ('', 'Помещение')} for i, n in enumerate(imena)]
+    return {'stroki': st, 'nomera': {'nomera': [{'stroka': i, 'metka': str(i + 1), 'pt': [100.0 * (i + 1), 500.0]} for i in range(len(imena))]}}
+
+
+# строки таблицы nVWykO → комнаты плана (p0-r{j}): 0 Кухня → r2, 1 Комната → r1 (гостиная), 2 Комната → r0 (11,4), 3 Ванная → r3, 4 Туалет → r5,
+# 5 Комната → r6 (13,3), 6 «Помещение» вне квартиры → r8 (балкон); r7 16,75 м² — без точки (свободный номер 8), r4 2,6 м² — малая, без номера
+KOM_NVW = _kom(['Кухня', 'Комната', 'Комната', 'Ванная', 'Туалет', 'Комната', 'Помещение'])
+NSV_NVW = {'komnaty': {'2': {'metka': '1', 'stroka': 0}, '1': {'metka': '2', 'stroka': 1}, '0': {'metka': '3', 'stroka': 2},
+                       '3': {'metka': '4', 'stroka': 3}, '5': {'metka': '5', 'stroka': 4}, '6': {'metka': '6', 'stroka': 5},
+                       '8': {'metka': '7', 'stroka': 6}},
+           'slitye': {}, 'novye': {'7': '8'}}
+
+
+def test_imena_itoga_po_nomeram_i_spalni_ostayutsya():
+    """Имя комнаты итога = имя строки таблицы с номером (как на Э2); нейтральное у таблицы, а у итога имя по правилу (Балкон) — оно с номером
+    листа; комната без точки — нейтральное слово со свободным номером. Спальни после переименования — те же 11,4 и 13,3 (правило спален не
+    по имени), кухня, санузлы, «вне квартиры», 16,75 без окна — нет. −контроль: без сверки номеров имена не меняются."""
+    import etazhi_edit as EE
+    import try_etazhi as TE
+    fx, res = _list_nVW()
+    got = TE.imena_po_nomeram(res, KOM_NVW, NSV_NVW)
+    im = {r['id']: r['name'] for r in res['panels'][0]['rooms']}
+    assert im == {'p0-r0': 'Комната 3', 'p0-r1': 'Комната 2', 'p0-r2': 'Кухня 1', 'p0-r3': 'Ванная 4', 'p0-r4': 'Комната 9',
+                  'p0-r5': 'Туалет 5', 'p0-r6': 'Комната 6', 'p0-r7': 'Комната 8', 'p0-r8': 'Балкон 7'}, im
+    assert ('p0-r6', 'Комната 4', 'Комната 6') in got and all(a != b for _i, a, b in got)
+    assert len(set(im.values())) == len(im)                                      # двух комнат с одним именем нет (малая 2,6 м² — свободный номер 9)
+    EE.spalni(res)
+    beds = sorted(r['areaM2'] for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom')
+    assert beds == fx['spalni_po_tablice_m2'] == [11.4, 13.3]
+    kinds = {r['name']: r['kind'] for r in res['panels'][0]['rooms']}
+    assert kinds['Кухня 1'] == 'kitchen' and kinds['Ванная 4'] == 'bathroom' and kinds['Туалет 5'] == 'bathroom' and kinds['Балкон 7'] == 'other'
+    assert kinds['Комната 8'] == 'other'
+    _fx, res2 = _list_nVW()
+    assert TE.imena_po_nomeram(res2, KOM_NVW, None) == [] and res2['panels'][0]['rooms'] == _fx['panel']['rooms']
+    # −контроль: привязки нет (сверено 0) — номера листа ни с чем не связаны, имена kod-d как были (не «Комната 9» в трёшке); и с novye (lCS4S5, фото-лист:
+    # «Комната 1» → «Комната 8» при живой «Комнате 8»)
+    assert TE.imena_po_nomeram(res2, KOM_NVW, {'komnaty': {}, 'slitye': {}, 'novye': {}}) == [] and res2['panels'][0]['rooms'] == _fx['panel']['rooms']
+    assert TE.imena_po_nomeram(res2, KOM_NVW, {'komnaty': {}, 'slitye': {}, 'novye': {'0': '8', '7': '9'}}) == [] and res2['panels'][0]['rooms'] == _fx['panel']['rooms']
+    # предохранитель: переименование дало два одинаковых имени — откат всех переименований задания
+    res3 = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r0', 'name': 'Кухня'}, {'id': 'p0-r1', 'name': 'Кухня 1'}]}]}
+    got3 = TE.imena_po_nomeram(res3, _kom(['Кухня']), {'komnaty': {'0': {'metka': '1', 'stroka': 0}}, 'slitye': {}, 'novye': {}})
+    assert got3[0][:2] == ('откат', 'одинаковые имена') and [r['name'] for r in res3['panels'][0]['rooms']] == ['Кухня', 'Кухня 1']
+
+
+def test_imya_po_pravilu_vyshe_nejtralnogo_nomer_sohranyaetsya():
+    """Контракт с правилами имён (router-1, neutral_names): «Прихожая/Коридор/Спальня» итога выше нейтрального «Помещение/Комната N» таблицы,
+    номер — листа («Прихожая 5», EN «Hall 5»); имя таблицы с видом («Кухня-ниша») выше нейтрального имени итога; слитые Opus — через « + »."""
+    import try_etazhi as TE
+    sys.path.insert(0, str(ROOT / 'tools' / 'scout'))
+    import trial_bundle as TB
+    kom = _kom(['Кухня-ниша', 'Комната', 'Помещение', 'Помещение', 'Комната'])
+    res = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r0', 'name': 'Комната 1'}, {'id': 'p0-r1', 'name': 'Прихожая'},
+                                             {'id': 'p0-r2', 'name': 'Коридор 2'}, {'id': 'p0-r3', 'name': 'Комната 3'}]}]}
+    nsv = {'komnaty': {'0': {'metka': '1', 'stroka': 0}, '1': {'metka': '3', 'stroka': 2}, '2': {'metka': '4', 'stroka': 3}},
+           'slitye': {'3': {'metki': ['2', '5'], 'stroki': [1, 4]}}, 'novye': {}}
+    TE.imena_po_nomeram(res, kom, nsv)
+    im = [r['name'] for r in res['panels'][0]['rooms']]
+    assert im == ['Кухня-ниша 1', 'Прихожая 3', 'Коридор 4', 'Комната 2 + Комната 5'], im
+    # лист без надписей (строка — только номер или пусто): слово итога с номером листа, не голая цифра; старое имя «Комната 2 2» — нейтральное;
+    # имя таблицы с маленькой буквы — с заглавной
+    kom2 = _kom(['2', '', 'Комната 2', 'кухня'])
+    res2 = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r0', 'name': 'Гостиная'}, {'id': 'p0-r1', 'name': 'Комната 3'},
+                                              {'id': 'p0-r2', 'name': 'Комната 2 2'}, {'id': 'p0-r3', 'name': 'Кухня'}]}]}
+    nsv2 = {'komnaty': {str(i): {'metka': str(i + 1), 'stroka': i} for i in range(4)}, 'slitye': {}, 'novye': {}}
+    TE.imena_po_nomeram(res2, kom2, nsv2)
+    assert [r['name'] for r in res2['panels'][0]['rooms']] == ['Гостиная 1', 'Комната 2', '3 · Комната 2', 'Кухня 4']
+    assert [TB.room_titles(n, k) for n, k in zip(im, ('kitchen', 'hall', 'hall', 'other'))] == [
+        ('Кухня-ниша 1', 'Kitchen 1'), ('Прихожая 3', 'Hall 3'), ('Коридор 4', 'Corridor 4'), ('Комната 2 + Комната 5', 'Room 2 + Room 5')]
+
+
+def test_imena_s_nomerom_ne_lomayut_sopostavlenie_s_tekstom():
+    """`conveyor.carry_over`/`listing.match` (сопоставление имён комнат с текстом объявления): имена итога с номером («Кухня 1», «Санузел 4»,
+    «Комната 2») находят те же строки текста, что имена без номера (по виду комнаты), «Спальня 2» — по имени; повторов и потерь нет."""
+    sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
+    import listing as L
+    rows = L.parse_listing('Кухня - 3,0 x 3,3 м\nСанузел - 1,5 x 2,0 м\nКомната - 3,2 x 4,0 м\nСпальня 2 - 3 x 4 м')
+    bez, rest0 = L.match([{'name': n, 'dims': None} for n in ('Кухня', 'Санузел', 'Комната', 'Спальня 2')], rows)
+    s_nom, rest1 = L.match([{'name': n, 'dims': None} for n in ('Кухня 1', 'Санузел 4', 'Комната 2', 'Спальня 2')], rows)
+    assert rest0 == rest1 == []
+    assert [x['dims'] for x in s_nom] == [x['dims'] for x in bez] == [(3.0, 3.3), (1.5, 2.0), (3.2, 4.0), (3.0, 4.0)]
+    assert all(not x.get('text_flags') for x in s_nom)
+
+
+# ── § 2: перенос точки за краем и зона открытого пространства (совет 113, директор router 30.11) ─────────────────────────────
+
+def _list_steny(stena_x=None):
+    """Лист 1000×1000 (сетка = пиксели, FIT: 100 px на метр): наружный контур; stena_x — внутренняя стена (толщина 12 px) по x от y = 0 до 300."""
+    import numpy as np
+    im = np.full((1000, 1000), 255, np.uint8)
+    im[:12, :] = im[:, :12] = im[:, -12:] = 40
+    im[640:652, :] = 40
+    if stena_x is not None:
+        im[:300, stena_x - 6:stena_x + 6] = 40
+    return im
+
+
+def test_perenos_podpis_za_kraem_svoej_komnaty():
+    """Подпись комнаты 0 легла в 0,3 м за её край — внутрь комнаты 1 (samara-10758858: «Кухня-ниша»); комната 0 без точки, площадь строки
+    с ней сходится → точка переносится, все 4 сверены, строка «перенесена» в журнал. −контроль: за 1,5 м (дальше perenos.do_m) или площадь строки
+    не сходится (30 м² против 12) — «слились» и комната без точки, как было."""
+    t = tab()
+    t['stroki'][0]['pt'] = [430, 150]
+    _nom, sv = run(t, plan(), fit=FIT)
+    assert sv['sverennye'] == [0, 1, 2, 3] and sv['slitye'] == {} and sv['novye'] == {} and sv['itog']['sovpali_vse']
+    assert sv['komnaty']['0'] == {'metka': '1', 'stroka': 0} and sv['itog']['pereneseno'] == 1
+    (r,) = sv['raskhozhdeniya']
+    assert r['vid'] == 'perenos' and r['j'] == 0 and r['iz_j'] == 1 and r['do_m'] == 0.3
+    assert r['tekst'] == 'номер 1: точка легла за край комнаты «Комната» (0,3 м) — перенесена в неё'
+    t2 = tab()
+    t2['stroki'][0]['pt'] = [550, 150]
+    _nom, sv2 = run(t2, plan(), fit=FIT)
+    assert sv2['slitye'] == {'1': {'metki': ['1', '2'], 'stroki': [0, 1]}} and sv2['novye'] == {'0': '5'} and sv2['itog']['pereneseno'] == 0
+    t3 = tab()
+    t3['stroki'][0]['pt'] = [430, 150]
+    t3['stroki'][0]['ploshchad'] = cell(30.0)
+    _nom, sv3 = run(t3, plan(), fit=FIT)
+    assert sv3['slitye'] == {'1': {'metki': ['1', '2'], 'stroki': [0, 1]}} and sv3['itog']['pereneseno'] == 0
+
+
+def test_zona_bez_steny_i_ploshchad_skhoditsya():
+    """Opus слил комнаты 0 и 1 в одну 27 м²: на листе между подписями стены нет, 12 + 15 = 27 → зона, оба номера сверены с комнатой вместе,
+    не расхождение; имя итога — «Помещение 1 + Помещение 2». −контроль: на листе стена между подписями — «слились»; без листа — «слились», как было;
+    площади строк не сходятся (5 + 5 против 27) — «слились»."""
+    import try_etazhi as TE
+    p = plan([(0, 0, 9, 3), (0, 3, 4, 6.5), (4, 3, 9, 6.5)])
+    _nom, sv = run(tab(), p, fit=FIT, sheet=_list_steny())
+    assert sv['zony'] == {'0': {'metki': ['1', '2'], 'stroki': [0, 1]}} and sv['slitye'] == {} and sv['raskhozhdeniya'] == []
+    assert sv['sverennye'] == [0, 1, 2, 3] and sv['itog']['v_zone'] == 2 and sv['itog']['slilis'] == 0 and sv['itog']['sovpali_vse']
+    assert '0' not in sv['komnaty']                                              # правка человека на строку зоны комнату не находит (одна точка — одна комната)
+    res = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r0', 'name': 'Комната'}]}]}
+    TE.imena_po_nomeram(res, {'stroki': tab()['stroki'], 'nomera': _nom}, sv)
+    assert res['panels'][0]['rooms'][0]['name'] == 'Помещение 1 + Помещение 2'
+    for kw, t in (({'sheet': _list_steny(400)}, tab()), ({}, tab())):
+        _n, s2 = run(t, p, fit=FIT, **kw)
+        assert s2['zony'] == {} and s2['slitye'] == {'0': {'metki': ['1', '2'], 'stroki': [0, 1]}} and s2['itog']['slilis'] == 2
+    t = tab()
+    t['stroki'][0]['ploshchad'] = t['stroki'][1]['ploshchad'] = cell(5.0)
+    _n, s3 = run(t, p, fit=FIT, sheet=_list_steny())
+    assert s3['zony'] == {} and s3['itog']['slilis'] == 2
+
+
+def test_stena_mezhdu_po_maske_kruzhkov():
+    """Маска стен одна на кружки и зону (`kruzhki.steny`): стена 12 px — граница, штрих текста 1 px — нет."""
+    import kruzhki as KR
+    w, _s, _p = KR.steny(_list_steny(400))
+    assert KR.stena_mezhdu(w, [200, 150], [650, 150]) and not KR.stena_mezhdu(w, [200, 400], [650, 400])
+    w2, _s, _p = KR.steny(_list_sinteticheskij(0))
+    assert not KR.stena_mezhdu(w2, [100, 300], [100, 360])                       # через «текст подписи» (y 132 на листе 400) — не стена

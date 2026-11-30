@@ -10,7 +10,11 @@
   sverit — фаза build, после Opus и наложения: точки → метры плана ТОЙ ЖЕ привязкой, что сверка С5 (`try_sverka.privyazka`),
            комната плана ↔ номер. Сверена — точка ровно в одной комнате и в этой комнате ровно одна точка. Иначе строка расхождения:
              mimo          — точка не попала ни в одну комнату (`vne_plana` — и вне плана вообще: чужая квартира на листе или потерянная комната);
-             slilis        — две и больше точек в одной комнате (Opus слил);
+             slilis        — две и больше точек в одной комнате (Opus слил), когда не подошли перенос и зона:
+               perenos — лишняя точка у края соседней комнаты Opus без точки (подпись легла за край), площадь строки сходится с той комнатой —
+                         точка переходит туда, пара сверена (samara-10758858: «Кухня-ниша» в 0,3 м от своей комнаты);
+               zona    — открытое пространство: между точками на листе нет стены, сумма площадей строк ≈ площадь комнаты — номера сверены
+                         с комнатой вместе («Кухня 1 + Комната 2»), не расхождение;
              bez_tochki    — комната не меньше порога без точки (Opus разрезал или нашёл новую): получает новый свободный номер;
              net_privyazki — привязки нет (не легло наложение и не набралось пар по площадям): ни один номер не сверен.
            Имя комнаты от Opus — только подсказка. Запрос Opus не меняем: сначала сверка кодом (feedback-etazhi-checks-not-model).
@@ -179,16 +183,22 @@ def _fm(v: float) -> str:
     return ('%.1f' % v).rstrip('0').rstrip('.').replace('.', ',')
 
 
+def _mediana(xs: list):
+    xs = sorted(xs)
+    return xs[len(xs) // 2] if xs else None
+
+
 def sverit(nomera: dict | None, tab: dict | None, plan: dict, *, fit: dict | None = None, sheet_px=None, total: float | None = None,
-           R: dict | None = None) -> dict:
+           R: dict | None = None, sheet=None) -> dict:
     """`nomera.json` + таблица (площади подписей для привязки по площадям) + план Opus (до правок человека) → `nomera-sverka.json`:
     {'v', 'pravila', 'privyazka' {kak, par, prichina}, 'komnaty' {j: {metka, stroka}} — только сверенные, 'slitye' {j: {metki, stroki}},
-     'novye' {j: metka} — комнаты без точки с новым номером, 'sverennye' [stroka], 'raskhozhdeniya' [{vid, metki, stroki, j, tekst, …}], 'itog'}."""
+     'novye' {j: metka} — комнаты без точки с новым номером, 'zony' {j: {metki, stroki}} — открытое пространство (нужен `sheet`: лист или путь;
+     без него зон нет — «слились»), 'sverennye' [stroka], 'raskhozhdeniya' [{vid, metki, stroki, j, tekst, …}], 'itog'}."""
     R = R or rules()
     RT = TS.rules()
     TX = R['teksty']
     spisok = [n for n in ((nomera or {}).get('nomera') or []) if isinstance(n, dict) and _pt(n.get('pt')) is not None]
-    out = {'v': NOMERA_V, 'pravila': rules_ver(), 'privyazka': None, 'komnaty': {}, 'slitye': {}, 'novye': {}, 'sverennye': [],
+    out = {'v': NOMERA_V, 'pravila': rules_ver(), 'privyazka': None, 'komnaty': {}, 'slitye': {}, 'novye': {}, 'zony': {}, 'sverennye': [],
            'raskhozhdeniya': [], 'itog': None}
     po_stroke = {n['stroka']: n for n in spisok}
     pv = TS.privyazka(tab, _ided(plan), sheet_px=sheet_px, fit=fit, total=total, R=RT)
@@ -200,6 +210,7 @@ def sverit(nomera: dict | None, tab: dict | None, plan: dict, *, fit: dict | Non
         rs = out['raskhozhdeniya']
         out['itog'] = {'tochek': len(spisok), 'svereno': len(out['sverennye']), 'mimo': sum(len(r['metki']) for r in rs if r['vid'] == 'mimo'),
                        'slilis': sum(len(r['metki']) for r in rs if r['vid'] == 'slilis'), 'bez_tochki': sum(1 for r in rs if r['vid'] == 'bez_tochki'),
+                       'pereneseno': sum(len(r['metki']) for r in rs if r['vid'] == 'perenos'), 'v_zone': sum(len(z['metki']) for z in out['zony'].values()),
                        'net_privyazki': any(r['vid'] == 'net_privyazki' for r in rs)}
         out['itog']['sovpali_vse'] = bool(spisok) and out['itog']['svereno'] == len(spisok) and not out['itog']['bez_tochki']
         return out
@@ -230,8 +241,49 @@ def sverit(nomera: dict | None, tab: dict | None, plan: dict, *, fit: dict | Non
                                           'tekst': TX['mimo'].format(metka=n['metka'])})
             continue
         v_komnate.setdefault(min(kand)[1], []).append(s)
+    porog = float(R['bez_tochki_min_m2'])
+    po_j = {jj[q]: rm for q, rm in enumerate(rooms)}
+    plosh = {r['nomer']: a for (r, _x, _y, a) in pv['svoi'] if a}
+    k_lista = _mediana([plosh[ss[0]] / po_j[j]['geom'].area for j, ss in v_komnate.items()      # площадь строки / площадь комнаты Opus у одиночных
+                        if len(ss) == 1 and ss[0] in plosh and po_j[j]['geom'].area > 0])
+    PR, ZN = R['perenos'], R['zona']
+    if k_lista is None or sum(1 for ss in v_komnate.values() if len(ss) == 1) < int(PR['mediana_min']):
+        k_lista = 1.0
+
+    def shoditsya(a, rm, dolya):                              # площадь строки ≈ площадь комнаты Opus (с поправкой на масштаб площадей листа)
+        return rm['geom'].area > 0 and abs(a / (k_lista * rm['geom'].area) - 1) <= float(dolya)
+
+    for j in sorted(list(v_komnate)):                         # перенос: лишняя точка — к соседней комнате без точки, ближайшая пара первой
+        while len(v_komnate[j]) > 1:
+            best = None
+            for s in v_komnate[j]:
+                for q, rm in po_j.items():
+                    if q in v_komnate or rm['geom'].area < porog:
+                        continue
+                    d = rm['geom'].distance(pv['pts'][s])
+                    ok = (d <= float(PR['do_m']) and shoditsya(plosh[s], rm, PR['ploshchad_dolya'])) if s in plosh else d <= float(PR['bez_ploshchadi_m'])
+                    if ok and (best is None or d < best[0]):
+                        best = (d, s, q)
+            if best is None:
+                break
+            d, s, q = best
+            v_komnate[j].remove(s)
+            v_komnate[q] = [s]
+            out['raskhozhdeniya'].append({'vid': 'perenos', 'metki': [po_stroke[s]['metka']], 'stroki': [s], 'j': q, 'iz_j': j, 'do_m': round(d, 2),
+                                          'tekst': TX['perenos'].format(metka=po_stroke[s]['metka'], do_m=_fm(d), imya=po_j[q]['name'] or '—')})
+    walls = None
+    if sheet is not None and any(len(ss) > 1 for ss in v_komnate.values()):
+        import kruzhki
+        walls, _s, _p = kruzhki.steny(sheet)
+        if walls is not None and float(walls.mean()) > float(kruzhki.rules()['steny_max_dolya']):   # стены не выделились — зон не ищем
+            walls = None
     for j in sorted(v_komnate):
         ss = v_komnate[j]
+        if len(ss) > 1 and walls is not None and all(s in plosh for s in ss) and shoditsya(sum(plosh[s] for s in ss), po_j[j], ZN['ploshchad_dolya']) \
+                and not any(kruzhki.stena_mezhdu(walls, po_stroke[a]['pt'], po_stroke[b]['pt']) for i, a in enumerate(ss) for b in ss[i + 1:]):
+            out['zony'][str(j)] = {'metki': [po_stroke[s]['metka'] for s in ss], 'stroki': ss}
+            out['sverennye'] += ss
+            continue
         if len(ss) == 1:
             out['komnaty'][str(j)] = {'metka': po_stroke[ss[0]]['metka'], 'stroka': ss[0]}
             out['sverennye'].append(ss[0])
@@ -240,7 +292,6 @@ def sverit(nomera: dict | None, tab: dict | None, plan: dict, *, fit: dict | Non
             out['slitye'][str(j)] = {'metki': mm, 'stroki': ss}
             out['raskhozhdeniya'].append({'vid': 'slilis', 'metki': mm, 'stroki': ss, 'j': j, 'tekst': TX['slilis'].format(metki=' и '.join(mm))})
     svob = _svobodnye(vse_metki)
-    porog = float(R['bez_tochki_min_m2'])
     for q, rm in enumerate(rooms):                            # комнаты без точки — в порядке плана
         j = jj[q]
         if j in v_komnate or rm['geom'].area < porog:

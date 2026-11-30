@@ -201,6 +201,9 @@ ROOM_RU_EN = {
     'холл': 'hall', 'коридор': 'corridor', 'кабинет': 'study', 'детская': 'nursery', 'гардеробная': 'dressing room',
     'гардероб': 'dressing room', 'кладовая': 'storage', 'кладовка': 'storage', 'постирочная': 'utility room', 'балкон': 'balcony',
     'лоджия': 'loggia', 'терраса': 'terrace', 'гараж': 'garage', 'мастерская': 'workshop',
+    # нейтральные имена Этажей и таблицы комнат (директор router 30.11): «Комната 2» / «Помещение 1» → «Room 2» / «Room 1» — то же имя
+    # и тот же номер, что на листе и на Э2; не «Living room 2» / «Bedroom 2» по виду комнаты
+    'комната': 'room', 'помещение': 'room',
 }
 _CYR = re.compile(r'[Ѐ-ԯ]')
 _SEP_MAIN = re.compile(r'(\s*[/&+,]\s*|\s+-\s+|\s+(?:and|и)\s+)', re.I)
@@ -246,6 +249,13 @@ def room_titles(name: str | None, kind: str) -> tuple[str, str]:
         return base_ru, base_en
     if src.isupper():                                       # «BEDROOM 1» с плана — «Bedroom 1»; сокращения («WC») — как есть
         src = ' '.join(w if len(w) <= 3 else w[:1] + w[1:].lower() for w in src.split(' '))
+    if ' + ' in src:                                        # «Кухня 1 + Комната 2» — комнаты, слитые планом (`try_etazhi.imena_po_nomeram`): каждая своим именем
+        parts = [room_titles(x, kind) for x in src.split(' + ')]
+        return ' + '.join(a for a, _b in parts), ' + '.join(b for _a, b in parts)
+    pm = re.match(r'^(\S{1,8}) · (.+)$', src)              # «1 · Спальня 12» (номер листа перед именем с другим числом, `KT.imya_s_nomerom`)
+    if pm:
+        ru, en = room_titles(pm.group(2), kind)
+        return f'{pm.group(1)} · {ru}', f'{pm.group(1)} · {en}'
     m = _ROOM_NUM.match(src)
     num = m.group(2) if m and m.group(1).strip() else None
 

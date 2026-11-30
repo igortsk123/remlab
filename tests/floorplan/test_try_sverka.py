@@ -3,7 +3,8 @@
   • сторона: расхождение ≥ 0,5 м — пометка (ровно 0,5 — пометка, 0,475 — нет); большая со большей, меньшая с меньшей; контур не прямоугольник — стороны не сверяются;
   • площадь — П7 сторожа как есть: полоса и пороги читаются из etazhi/storozh_rules.json (копий нет); цифра человека (src ruki) против вектора — только пометка, таблица и план не меняются;
   • `calc` не сверяется; балкон и малая комната — вне П7; чужая подпись (вне плана) — «не сверено», не пометка;
-  • привязка по площадям, без неё — по чернилам (fit.json), нет обеих — всё «не сверено» (не «пометок нет»); единицы см = м;
+  • привязка: наложение по чернилам (fit.json) ПЕРВЫМ, если точное (доля ≥ 0,8); иначе по площадям (ОДИН масштаб на обе оси); нет — наложение
+    с порогом надёжности; нет ничего — всё «не сверено» (не «пометок нет»); единицы см = м;
   • ВОСПРОИЗВЕДЕНИЕ сторожа: два реальных ответа сотни 2 (tests/floorplan/data/try_sverka/) — q по комнатам совпадает с `guard.json` сторожа до 2e-3, звонки (комнаты вне полосы) те же;
   • −контроли: сторона 0,475 не метит; без вычета толщины (по осям) граница сместилась бы."""
 import copy
@@ -225,16 +226,47 @@ def test_cli_pishet_json(tmp_path):
 
 @pytest.mark.parametrize('sid,total', [('ekb-10420768', 29.5), ('krasnodar-14775373', 38.0)])
 def test_p7_sovpadaet_s_storozhem_na_realnyh_otvetah(sid, total):
-    """q по комнатам = `п7_детали.qmap` из guard.json сторожа (ответы сотни 2, 28.11), звонки — те же комнаты; таблица — настоящий `komnaty_tablica.build` по labels5."""
+    """q по комнатам = `п7_детали.qmap` из guard.json сторожа (ответы сотни 2, 28.11), звонки — те же комнаты; таблица — настоящий `komnaty_tablica.build` по labels5.
+    Сторож привязывал по площадям, сверка — наложением по чернилам (оно точное: доля 0,94 и 0,96 ≥ 0,8 — первым, директор router 30.11): подписи легли
+    в те же комнаты, П7 тот же."""
     l5 = json.loads((DATA / (sid + '.labels5.json')).read_text(encoding='utf-8'))
     pl = json.loads((DATA / (sid + '.plan.json')).read_text(encoding='utf-8'))
     fit = json.loads((DATA / (sid + '.fit.json')).read_text(encoding='utf-8'))
     g = json.loads((DATA / (sid + '.guard.json')).read_text(encoding='utf-8'))
     res = TS.sverit(KT.build(l5, None), pl, sheet_px=tuple(fit['sheet_px']), fit=fit, total=total)
-    assert res['privyazka']['kak'] == g['как']
+    assert g['как'] == 'по площадям' and res['privyazka']['kak'] == 'по чернилам'
     mine = {k: v for k, v in res['p7']['qmap'].items()}
     assert set(mine) == set(g['qmap'])
     for k, v in g['qmap'].items():
         assert abs(mine[k] - v) < 2e-3, (k, mine[k], v)
     assert len([p for p in res['pometki'] if p['vid'] == 'ploshchad']) == len(g['vne'])
     assert sorted(p['tablica'] for p in res['pometki'] if p['vid'] == 'ploshchad') == sorted(x[1] for x in g['vne'])
+
+
+# ── порядок привязки и один масштаб (директор router 30.11, совет 113 § 3) ─────────────────────────────────────
+
+def test_tochnoe_nalozhenie_pervym_netochnoe_posle_ploshchadej():
+    """Наложение по чернилам с долей ≥ fit_pervym_doli_3px — первым, даже когда пары площадей есть; ниже порога — по площадям;
+    пар нет — наложение с порогом надёжности (−контроль: доля ниже fit_min_doli_3px — не привязать)."""
+    PV = TS.rules()['privyazka']
+    assert PV['fit_pervym_doli_3px'] == 0.8 and PV['fit_min_doli_3px'] == 0.5 and len(PV['_why_fit_pervym']) > 80
+    assert run(tab(), fit={**FIT, 'inliers_share_le_3px': 0.8})['privyazka']['kak'] == 'по чернилам'
+    assert run(tab(), fit={**FIT, 'inliers_share_le_3px': 0.79})['privyazka']['kak'] == 'по площадям'
+    assert run(tab(drop=(2, 3)), fit={**FIT, 'inliers_share_le_3px': 0.6})['privyazka']['kak'] == 'по чернилам'
+    assert run(tab(drop=(2, 3)), fit={**FIT, 'inliers_share_le_3px': 0.49})['privyazka']['kak'] == 'не привязать'
+
+
+def test_po_ploshchadyam_odin_masshtab_na_obe_osi():
+    """Пары площадей — один масштаб: на точной сетке (100 px на метр) ax = ay = 0,01, все 4 подписи в своих комнатах. Лист, растянутый по Y
+    на 25 % (как сдвиг nVWykO), лист НЕ «дотягивает»: масштаб общий, и комната внизу не получает чужую подпись. В правилах нет отношения осей."""
+    PV = TS.rules()['privyazka']
+    assert 'otnoshenie_osej' not in PV and len(PV['_why_odin_masshtab']) > 80
+    pv = TS.privyazka(tab(), plan(), sheet_px=(1000, 1000), fit=None)
+    T = pv['T']
+    assert T['how'] == 'по площадям' and T['ax'] == T['ay'] and abs(T['ax'] - 0.01) < 1e-9 and T['n'] == 4
+    t = tab()
+    for r in t['stroki']:
+        r['pt'] = [r['pt'][0], round(r['pt'][1] * 1.25)]
+    T2 = TS.privyazka(t, plan(), sheet_px=(1000, 1000), fit=None)['T']
+    assert T2 is None or T2['ax'] == T2['ay']
+

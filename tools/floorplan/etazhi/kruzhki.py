@@ -52,6 +52,34 @@ def porog_fona(g, R: dict) -> int:
     return int(min(float(otsu), med - float(R['fon_kontrast'])))
 
 
+def steny(img, R: dict | None = None):
+    """Лист (BGR/серый массив или путь) → (маска стен на листе, уменьшенном до `masshtab_px`, масштаб s, порог фона); лист не прочитан —
+    (None, None, None). Стена — темнее порога фона (`porog_fona`) и толще `stena_dolya` (тоньше — текст, дуги дверей, мебель — снято открытием).
+    Одна маска на кружки (`mesta`) и зоны открытого пространства (`nomera.sverit`)."""
+    import cv2
+    import numpy as np
+    R = R or rules()
+    if isinstance(img, (str, Path)):
+        img = cv2.imread(str(img), cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            return None, None, None
+    gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    H0, W0 = gray.shape
+    s = min(1.0, float(R['masshtab_px']) / max(W0, H0))               # считаем на уменьшенном листе: быстро, а точность — доли радиуса
+    g = cv2.resize(gray, (max(1, round(W0 * s)), max(1, round(H0 * s))), interpolation=cv2.INTER_AREA) if s < 1 else gray
+    porog = porog_fona(g, R)
+    temn = (g < porog).astype(np.uint8)
+    k = max(2, round(float(R['stena_dolya']) * min(W0, H0) * s))
+    return cv2.morphologyEx(temn, cv2.MORPH_OPEN, np.ones((k, k), np.uint8)) > 0, s, porog
+
+
+def stena_mezhdu(walls, a, b) -> bool:
+    """Между точками a, b (сетка листа 0–1000) на листе есть стена (маска `steny`)."""
+    H, W = walls.shape
+    return not _vidno(walls, (min(max(a[0] / 1000 * W, 0), W - 1), min(max(a[1] / 1000 * H, 0), H - 1)),
+                      (min(max(b[0] / 1000 * W, 0), W - 1), min(max(b[1] / 1000 * H, 0), H - 1)))
+
+
 def mesta(img, pts: list, R: dict | None = None, log=None) -> list:
     """Лист (BGR/серый массив или путь) + точки подписей [[x, y]] в сетке 0–1000 → места кружков [[x, y]] в той же сетке (точка None → None;
     стены не выделились — все None, строка в `log`)."""
@@ -62,19 +90,13 @@ def mesta(img, pts: list, R: dict | None = None, log=None) -> list:
         img = cv2.imread(str(img), cv2.IMREAD_GRAYSCALE)
         if img is None:
             return [None for _ in pts]
-    gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    H0, W0 = gray.shape
-    s = min(1.0, float(R['masshtab_px']) / max(W0, H0))               # считаем на уменьшенном листе: быстро, а точность — доли радиуса
-    g = cv2.resize(gray, (max(1, round(W0 * s)), max(1, round(H0 * s))), interpolation=cv2.INTER_AREA) if s < 1 else gray
-    H, W = g.shape
-    porog = porog_fona(g, R)
-    temn = (g < porog).astype(np.uint8)
-    k = max(2, round(float(R['stena_dolya']) * min(W0, H0) * s))
-    walls = cv2.morphologyEx(temn, cv2.MORPH_OPEN, np.ones((k, k), np.uint8)) > 0
+    H0, W0 = img.shape[:2]
+    walls, s, porog = steny(img, R)
+    H, W = walls.shape
     dolya = float(walls.mean())
     if dolya > float(R['steny_max_dolya']):                           # стены не выделились (фон не отделить) — кружков нет, не угадываем
         if log:
-            log(f'кружки номеров: стены — {dolya:.0%} листа (порог фона {porog}, медиана {float(np.median(g)):.0f}) — кружки в точках подписей')
+            log(f'кружки номеров: стены — {dolya:.0%} листа (порог фона {porog}) — кружки в точках подписей')
         return [None for _ in pts]
     walls[0, :] = walls[-1, :] = walls[:, 0] = walls[:, -1] = True     # край листа — тоже граница
     dist = cv2.distanceTransform((~walls).astype(np.uint8), cv2.DIST_L2, 5)
