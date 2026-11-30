@@ -77,10 +77,16 @@ def poly_area_cm2(contour: list) -> float:
 
 
 def area_m2(contour: list, w: float, d: float) -> float:
-    """Площадь комнаты для показа, м² до сотых — ОДНА формула (S4): прямоугольник (площадь контура = Ш × Д в пределах `rect_tol`, или
-    контура нет) — Ш × Д, как S3; иначе — по контуру. Та же в `lib/trial/room-contour.ts:contourAreaM2` и на странице (`trContourArea`)."""
-    rect, poly = float(w) * float(d), poly_area_cm2(contour)
-    return round((rect if poly <= 0 or abs(poly - rect) <= RECT_TOL * rect else poly) / 1e4, 2)
+    """Площадь комнаты для показа, м² до сотых — ОДНА формула (S4): прямоугольник (площадь контура = площади ЕГО охвата в пределах `rect_tol`,
+    или контура нет) — Ш × Д, как S3; иначе — по контуру. Форма — свойство самого контура, а не заявленных `w`, `d` (в целых данных охват контура
+    и есть `w` × `d`). Та же в `lib/trial/room-contour.ts:contourAreaM2` и на странице (`trAreaOf`)."""
+    poly = poly_area_cm2(contour)
+    if poly > 0:
+        b = _bbox_of(contour)
+        box = b['w'] * b['d']
+        if abs(poly - box) > RECT_TOL * box:
+            return round(poly / 1e4, 2)
+    return round(float(w) * float(d) / 1e4, 2)
 
 
 def _bbox_of(contour: list) -> dict:

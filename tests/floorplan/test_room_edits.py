@@ -148,3 +148,14 @@ def test_wall_bands_follow_pulled_wall():
 def test_contour_edit_ignored_when_malformed():
     out, done = RE.apply(_res(), [{**_e('a', w=400, d=300), 'contour': [[0, 0], [1, 1]]}])
     assert done and out['panels'][0]['rooms'][0]['bbox']['w'] == 400.0       # контур негоден (< 3 точек) → габариты, как раньше
+
+
+def test_area_shape_is_a_property_of_the_contour_not_of_declared_sides():
+    """Форму (прямоугольник или нет) решает сам контур: прямоугольный контур при заявленных сторонах, что не совпадают с его охватом
+    (расхождение данных), всё равно даёт Ш × Д (S3: 3,58 × 3,64 = 13,03); Г-образный — по контуру при любых заявленных сторонах."""
+    rect = [[600, 0], [1000, 0], [1000, 350], [600, 350]]
+    assert RE.area_m2(rect, 358, 364) == 13.03
+    assert RE.area_m2(rect, 400, 350) == 14.0
+    ell = [[0, 500], [626, 500], [626, 650], [300, 650], [300, 802], [0, 802]]
+    assert RE.area_m2(ell, 626, 302) == 13.95 == RE.area_m2(ell, 700, 400)
+    assert RE.area_m2([], 380, 552) == 20.98

@@ -2570,8 +2570,9 @@ const trPolyArea=P=>tredR2(trPolyAreaCm2(P)/1e4);
 // ПЛОЩАДЬ КОМНАТЫ — ОДНА ФОРМУЛА (S4) с сервером (`tools/floorplan/room_edits.py:area_m2`, `lib/trial/room-contour.ts:contourAreaM2`): прямоугольник
 // (площадь контура = Ш × Д в пределах `rect_tol`, 3 %, или контура нет) — Ш × Д до сотых (S3), любая другая форма — площадь по контуру.
 // `w`, `d` — стороны охвата (см); окно, подпись на плане и тур показывают это одно число
-function trAreaOf(P,w,d,tol){ const rect=w*d, poly=P&&P.length>=3?trPolyAreaCm2(P):0, t=tol>0?tol:TRED_RECT_TOL;
-  return tredR2((poly<=0||Math.abs(poly-rect)<=t*rect?rect:poly)/1e4); }
+function trAreaOf(P,w,d,tol){ const poly=P&&P.length>=3?trPolyAreaCm2(P):0, t=tol>0?tol:TRED_RECT_TOL;
+  if(poly>0){const b=trBoxOf(P), box=b.w*b.d; if(Math.abs(poly-box)>t*box)return tredR2(poly/1e4);}   // форма — свойство самого контура (его охват), не заявленных w, d
+  return tredR2(w*d/1e4); }
 // охват контура, см (до 0,1 см, как у сервера: `boxOf`)
 function trBoxOf(P){ const xs=P.map(p=>p[0]), ys=P.map(p=>p[1]), x=Math.min(...xs), y=Math.min(...ys), r1=v=>Math.round(v*10)/10;
   return {x:r1(x), y:r1(y), w:r1(Math.max(...xs)-x), d:r1(Math.max(...ys)-y)}; }
