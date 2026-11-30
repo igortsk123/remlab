@@ -83,7 +83,7 @@ export function komnatyDbTests(c: () => Ctx): void {
       const t = (await c().pg`select komnaty_shown_at = komnaty_go_at as same, next_run_at <= now() as due from trial_jobs where id = ${f.id}`)[0]!;
       expect(t).toEqual({ same: true, due: true });
       const { jobView } = await import("@/lib/trial/repo-public");
-      expect((await jobView(f.id, KEY)) as unknown).toMatchObject({ komnaty: { state: "go", doc: null } });
+      expect((await jobView(f.id, KEY)) as unknown).toMatchObject({ komnaty: { state: "go", doc: null, auto: true } });
       expect((await workerKomnaty(f)).status).toBe(409);                              // старая аренда — уже не его
       const a = (await c().repo.claim("w-auto"))!;
       expect(a.komnaty).toEqual({ state: "go", pravki: [] });
@@ -109,12 +109,12 @@ export function komnatyDbTests(c: () => Ctx): void {
       const f = await waiting();
       const { jobView } = await import("@/lib/trial/repo-public");
       const own = await jobView(f.id, KEY);
-      expect(own !== "expired" && own?.komnaty).toEqual({ state: "wait", doc: DOC, shownAt: expect.any(String), goAt: null });
+      expect(own !== "expired" && own?.komnaty).toEqual({ state: "wait", doc: DOC, shownAt: expect.any(String), goAt: null, auto: false });
       const other = await jobView(f.id, "Z".repeat(22));
-      expect(other !== "expired" && other?.komnaty).toEqual({ state: "wait", doc: null, shownAt: expect.any(String), goAt: null });
+      expect(other !== "expired" && other?.komnaty).toEqual({ state: "wait", doc: null, shownAt: expect.any(String), goAt: null, auto: false });
       expect((await jobView(f.id)) as unknown).toMatchObject({ komnaty: { state: "wait", doc: null }, traceRunId: null });
       expect((await next(f.id, {})).status).toBe(202);
-      expect((await jobView(f.id, KEY)) as unknown).toMatchObject({ komnaty: { state: "go", doc: null } });
+      expect((await jobView(f.id, KEY)) as unknown).toMatchObject({ komnaty: { state: "go", doc: null, auto: false } });
     });
 
     // T-pravila-98-dobavki (98б § 5 п.2): несколько квартир на листе — человек оставляет комментарий, он дословно доходит до воркера (в приписку Opus)
