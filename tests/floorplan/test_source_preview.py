@@ -117,6 +117,51 @@ def test_bundle_source_meta_pages_and_crops():
     TB.assert_public(TB.source_meta(res), [], goods=True)                 # ни ссылок, ни запрещённых полей
 
 
+def _one_floor(ppm, w=820, d=575):
+    return {'panels': [{'id': 'p0', 'sheet': {'x0': 6.6, 'y0': 492.6, 'pxPerCm': ppm}, 'rooms': [rect('a', 0, 0, w, d)]}]}
+
+
+def test_min_side_is_one_number_from_plan_editor_json():
+    """T-20261130-2d-otkat: порог — `plan-editor.json:source_min_px`, одно число для превью и страницы (index.html:TRED_DEF, тест сверяет)."""
+    import json
+    rules = json.loads((ROOT / 'tools' / 'scout' / 'rules' / 'plan-editor.json').read_text(encoding='utf-8'))
+    assert SP.MIN_SIDE_PX == rules['source_min_px'] == 200 and rules['_source_min_px']
+
+
+def test_make_tiny_crop_not_saved_and_logged(tmp_path, capsys):
+    """Живой случай bWQn3SF1: рамка панели 0,02415 px/см → вырез листа 562×1000 в 23×17 px — «исходником» не сохраняем, строка в журнал."""
+    out = tmp_path / 'source.webp'
+    assert SP.make(sheet(tmp_path, 562, 1000), _one_floor(0.02415), out) is None
+    assert not out.exists() and not list(tmp_path.glob('.*.tmp'))
+    err = capsys.readouterr().err
+    assert 'preview: не сохранено' in err and '23×17' in err and 'source_min_px' in err
+
+
+def test_make_normal_crop_saved(tmp_path):
+    """800×600-ный вырез сохраняется как раньше (контроль «плюс»)."""
+    out = tmp_path / 'source.webp'
+    res = _one_floor(0.5, 1200, 800)
+    res['panels'][0]['sheet'] = {'x0': 100, 'y0': 50, 'pxPerCm': 0.5}
+    meta = SP.make(sheet(tmp_path), res, out)
+    assert meta and min(meta['w'], meta['h']) >= SP.MIN_SIDE_PX and out.exists()
+
+
+def test_add_preview_tiny_leaves_no_preview(tmp_path, capsys):
+    res = _one_floor(0.02415)
+    res['source'] = {'mime': 'image/jpeg', 'pages': 1, 'usedPages': 1, 'imageW': 562, 'imageH': 1000}
+    pl.add_preview(res, sheet(tmp_path, 562, 1000), tmp_path)
+    assert 'preview' not in res['source'] and not (tmp_path / pl.PREVIEW_NAME).exists() and 'не сохранено' in capsys.readouterr().err
+
+
+def test_bundle_source_meta_image_without_preview_gives_sheet():
+    """Превью нет (обрезок не сохранён), а лист — картинка: страница покажет лист целиком (`crops` пусто); PDF — колонки нет, как раньше."""
+    res = {'source': {'mime': 'image/jpeg', 'pages': 1, 'usedPages': 1, 'imageW': 562, 'imageH': 1000}}
+    assert TB.source_meta(res) == {'source': {'w': 562, 'h': 1000, 'crops': [], 'pdf': False, 'pages': 1, 'used': 1}}
+    TB.assert_public(TB.source_meta(res), [], goods=True)
+    assert TB.source_meta({'source': {'mime': 'application/pdf', 'pages': 2, 'usedPages': 1, 'imageW': 5, 'imageH': 5}}) == {}
+    assert TB.source_meta({'source': {'mime': 'image/png'}}) == {}
+
+
 class Api:
     def __init__(self, rows):
         self.rows = rows
