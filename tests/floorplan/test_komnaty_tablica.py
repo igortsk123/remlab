@@ -176,7 +176,7 @@ def test_ocr_povorot_nahodit_bokovuyu_podpis():
 
 def test_nechyotkij_list_flag_vmesto_podsvetki():
     """ДОП 4 (б): OCR нашёл меньше доли nechyotkij_dolya чисел листа — ne_v_ocr не красится, флаг листа и строка над таблицей."""
-    R = KT.rules()
+    R = RO                                                                                    # явные правила с OCR (боевой proverka_ocr выключен 30.11, TG 2516; урок 1140)
     l5 = {'rooms': [room('Кухня', '9,8'), room('Спальня', '12,1'), room('Коридор', '5,3')], 'dims': [], 'totals': [{'label': 'Общая', 'text': '40,2'}]}
     t = KT.build(l5, ocr('Кухня', '9,8'), R=R)                                                # 1 из 4 найдено — нечёткий
     assert t['nechyotkij'] is True and t['nad_tablicey'] == R['nechyotkij_tekst'] == 'План нечёткий — проверьте цифры'
