@@ -1576,6 +1576,19 @@ def okna_balkona_flag(col: dict) -> list:
         return []
 
 
+def ispravleno_kodom(col: dict) -> list:
+    """Что код ИСПРАВИЛ в плане для 3D (T-20261130-dver-balkona; владелец TG 2732 «автоматом исправлять если косяк и на служебной писать») →
+    `etazhi.ispravleno` итога: [{'chto': 'dver_balkona', 'storona': right|left|middle, 'komnata': имя}] по дверям `src: dver_balkona_kodom` (`etazhi/dver_balkona.py`).
+    План не прочитался / правок нет — [] (итог не роняем)."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import dver_balkona as DB
+        return [dict(chto='dver_balkona', **d) for d in DB.dobavlennye(json.loads(Path(col['plan']).read_text(encoding='utf-8')))]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def ulichnye_po_chitatelyu(plan: dict, l5: dict | None) -> set:
     """id комнат плана, которые читатель листа (подписи labels5: тип или имя — балкон/лоджия/терраса, `komnaty_tablica.ulica`) назвал уличными, хотя в плане
     этого нет (Opus дал имя «5.53 м²», без `use` и `ceiling:false`). Связка — по напечатанной площади: площадь подписи = `room.area` ответа (±0,015 м²),
@@ -1600,6 +1613,101 @@ def ulichnye_po_chitatelyu(plan: dict, l5: dict | None) -> set:
     return out
 
 
+KOMNATY_FAJL = 'komnaty.json'
+
+
+def _stroki_tablicy(wd, l5: dict | None) -> list:
+    """Строки таблицы комнат для связи с планом: `<задание>/komnaty.json` (то, что видел человек на Э2) → иначе та же таблица по чтению листа. Каждая —
+    {'nomer', 'a' (площадь строки, м²), 'b' (приведённая или None), 'ulica', 'bez_podpisi', 'tip', 'koef', 'dve'}; пара площадей `dve` всегда по чтению листа (`KT.dve_stroki`)."""
+    import komnaty_tablica as KT
+    rooms = KT._komnaty(l5)
+    ul = _ulica_fn()
+    out = []
+    try:
+        tab = json.loads((Path(wd) / KOMNATY_FAJL).read_text(encoding='utf-8'))
+        rows = tab.get('stroki') if isinstance(tab, dict) else None
+    except (OSError, ValueError):
+        rows = None
+    if rows:
+        for s in rows:
+            if not isinstance(s, dict):
+                continue
+            a = ((s.get('ploshchad') or {}).get('znach')) if isinstance(s.get('ploshchad'), dict) else None
+            out.append({'nomer': s.get('nomer'), 'a': float(a) if isinstance(a, (int, float)) and not isinstance(a, bool) else None, 'ulica': bool(s.get('ulica')),
+                        'bez_podpisi': not s.get('imya_na_liste') and not s.get('imya_iz_slov') and not s.get('iz_teksta'), 'tip': s.get('tip'),
+                        'koef': s.get('koef'), 'b': s.get('privedennaya')})
+    else:
+        for i, r in enumerate(rooms):
+            dv = KT.dve_stroki(r) if not KT._imya(r) else None
+            a = KT.chislo(dv['A_tekst'] if dv else r.get('area_text'))
+            a = a['znach'] if a else (float(r['area_m2']) if isinstance(r.get('area_m2'), (int, float)) else None)
+            out.append({'nomer': i, 'a': a, 'ulica': bool(ul(r)) or dv is not None, 'bez_podpisi': not KT._imya(r), 'tip': r.get('type'),
+                        'koef': dv['koef'] if dv else None, 'b': dv['B'] if dv else None})
+    cand = list(rooms)                                  # читатели таблицы (labels6-try лежит в папке задания) и листа (labels5) порядок комнат держат РАЗНЫЙ — ищем по площади и виду
+    try:
+        l6 = json.loads((Path(wd) / 'labels6-try.json').read_text(encoding='utf-8'))
+        cand += KT._komnaty(l6) if isinstance(l6, dict) else []
+    except (OSError, ValueError):
+        pass
+    pary = [(dv, bool(KT._imya(r))) for r, dv in ((r, KT.dve_stroki(r)) for r in cand) if dv]
+    for s in out:                                       # пара площадей — по чтению листа, когда в таблице её нет (строка таблицы старше правила)
+        if s.get('koef') is None and s['a'] is not None:
+            # строка с именем и так уличная (вид/имя читателя: «Терраса 6.63/22.09» — комната плана 22,09, строка 6,63): пара даёт ВТОРОЕ число для связи; без имени — ещё и признак улицы
+            hit = [(dv, nm) for dv, nm in pary if (abs(dv['A'] - s['a']) <= 0.015 or abs(dv['B'] - s['a']) <= 0.015) and ((not nm and s['bez_podpisi']) or s['ulica'])]
+            if len({(dv['A'], dv['B']) for dv, _ in hit}) == 1:
+                dv = hit[0][0]
+                s.update(koef=dv['koef'], b=(dv['B'] if abs(dv['A'] - s['a']) <= 0.015 else dv['A']), ulica=True)
+        if s.get('koef') is not None:
+            s['dve'] = '%s/%s' % (_m2(float(s['a'])) if s['a'] is not None else '?', _m2(float(s['b'])) if s.get('b') is not None else '?')
+    return out
+
+
+def stroki_po_chitatelyu(plan: dict, l5: dict | None, wd=None) -> dict:
+    """Строки таблицы читателя ↔ комнаты плана (совет 123 § 3 п.2): {id комнаты: {'ulica', 'imya' («Лоджия»/«Балкон» по коэффициенту или виду), 'koef', 'dve', 'bez_podpisi', 'tip'}}.
+    Связка — по напечатанной площади: площадь строки (большее число) или приведённая = `room.area` ответа (±0,015 м²), ровно одна такая комната плана и ни одной ДРУГОЙ строки с той же
+    площадью (неоднозначно — не берём; две строки на одну комнату — обе снимаем). Одно определение уличной строки: `komnaty_tablica.ulica` (вид/имя читателя) ИЛИ две площади в полосе без имени
+    на листе (`ulica_po_privedennoj`). Выключатели `etazhi/rules/imena.json`: `ulica_po_privedennoj` выкл — пометка `use` не ставится (окна — прежним путём `ulichnye_po_chitatelyu`);
+    `bez_podpisi_po_pravilam` выкл — имена без подписи не трогаем. Оба выкл / нет подписей / сбой — {} (план как до правила)."""
+    try:
+        import komnaty_tablica as KT
+        ulpr, bez = bool(KT.ulica_po_privedennoj()), KT.bez_podpisi_po_pravilam()
+        if not (ulpr or bez):
+            return {}
+        rows = [s for s in _stroki_tablicy(wd or '.', l5) if s['a'] is not None]
+        k2 = {'m': 1.0, 'cm': 1e-4, 'mm': 1e-6}.get(plan.get('units') or 'm', 1.0)
+        rooms = [r for lv in plan.get('levels') or [] for r in lv.get('rooms') or [] if isinstance(r.get('area'), (int, float)) and r.get('id')]
+        take: dict = {}
+        for s in rows:
+            if not ((s['ulica'] and ulpr) or (s['bez_podpisi'] and bez)):
+                continue
+            for a in [s['a']] + ([float(s['b'])] if s.get('b') is not None and s['ulica'] else []):
+                if any(o is not s and o['a'] is not None and abs(o['a'] - a) <= 0.015 and o['ulica'] != s['ulica'] for o in rows):
+                    continue                                                       # подпись другого вида с той же площадью — не берём
+                hit = [r for r in rooms if abs(float(r['area']) * k2 - a) <= 0.015]
+                if len(hit) == 1:
+                    take.setdefault(hit[0]['id'], []).append(s)
+                    break
+        out = {}
+        for rid, ss in take.items():
+            if len(ss) != 1:
+                continue                                                           # две строки на одну комнату — неоднозначно
+            s = ss[0]
+            uly = bool(s['ulica'] and ulpr)
+            imya = (KT.imya_ulicy({'koef': float(s['koef'])}) if s.get('koef') is not None
+                    else ((_nn_vid(s.get('tip')) or 'Балкон') if uly else None))
+            out[rid] = {'ulica': uly, 'imya': imya, 'koef': s.get('koef'), 'dve': s.get('dve'), 'bez_podpisi': bool(s['bez_podpisi'] and bez), 'tip': s.get('tip')}
+        return out
+    except Exception:  # noqa: BLE001 — подписи не разобрались: правило работает по плану, как без них
+        return {}
+
+
+def _nn_vid(tip) -> str:
+    """Имя по виду читателя (`neutral_names.imya_po_vidu`) — через загрузчик `komnaty_tablica`; нет shapely — ''."""
+    import komnaty_tablica as KT
+    nn = KT._nn()
+    return nn.imya_po_vidu(tip) if nn else ''
+
+
 def plan_po_pravilam(ctx, col: dict, l5: dict | None = None) -> float | None:
     """Правила владельца к плану агента ДО переходника (T-v98-kod-a, TG 2288/2310; `etazhi/plan_pravila.py`): одноуровневый план без слов
     «двухуровневая» — без лестниц и лишних уровней; высота потолка: слова человека / объявление → `level.height` Opus → Gemini, с листа — в пределах.
@@ -1621,8 +1729,10 @@ def plan_po_pravilam(ctx, col: dict, l5: dict | None = None) -> float | None:
         if src != pc:
             log(f'правила плана: повторный проход — начинаю с {src.name}')
         tekst = '\n'.join(x for x in (slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or '', getattr(ctx, 'obyavlenie', '') or '') if x)
+        stroki = stroki_po_chitatelyu(plan, l5, ctx.wd)         # совет 123: уличная и безымянная комната по таблице читателя (две площади, вид); выкл/нет — {}
         plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx), podpisi=gemini_podpisi(ctx),   # слова о двух уровнях на листе
-                                            ulichnye=ulichnye_po_chitatelyu(plan, l5))     # балкон по подписям листа — окна правила 4
+                                            ulichnye=({k for k, v in stroki.items() if v['ulica']} | ulichnye_po_chitatelyu(plan, l5)) if stroki else ulichnye_po_chitatelyu(plan, l5),
+                                            stroki=stroki or None)     # балкон по подписям листа — окна правила 4; пометка use и имена без подписи — по строкам
         for n in notes:
             log(f'правила плана: {n}')
         if plan2 is not plan:
@@ -1958,7 +2068,8 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         res['scale']['devPct'] = int(round(float(sc['dev']) * 100))
         res['scale']['drawnM2'] = sc['drawnM2']
         res['scale']['tier'] = sc['tier']
-    res['flags'] = list(dict.fromkeys(res.get('flags', []) + sc['flags'] + ['etazhi_reader'] + okna_balkona_flag(col)))
+    isp = ispravleno_kodom(col)                                 # что код исправил в плане (дверь балкона) — флаг и служебная строка «Исправлено кодом»
+    res['flags'] = list(dict.fromkeys(res.get('flags', []) + sc['flags'] + ['etazhi_reader'] + okna_balkona_flag(col) + (['dver_balkona_kodom'] if isp else [])))
     guard = human_guard(col['verdict'], col['guard'])
     if not col['fit']:
         res['flags'].append('etazhi_no_fit')
@@ -1981,6 +2092,8 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     lista = lista_dlya_modeli(ctx)                              # что сделали с картинкой для модели (увеличение/проходы/контраст) — служебная строка Э4; прежний раннер — поля нет
     if lista:
         res['etazhi']['lista'] = lista
+    if isp:                                                     # «Исправлено кодом: дверь на балкон добавлена справа/слева от окна (не было ни одной)» — служебный режим Э4; нет правок — поля нет
+        res['etazhi']['ispravleno'] = isp
     # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult); улучшатель — только если звался (совет 110 § 1)
     zad = [z for z in (zadanie_labels(ctx), zadanie_uluchsh(ctx), zadanie_reader(ctx)) if z]
     if zad:

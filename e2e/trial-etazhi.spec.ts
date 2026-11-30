@@ -121,7 +121,7 @@ test("ход: в очереди → читается → проверяется 
   await snap(page, "hod-proveryaem-plan-en");
   await page.goto(urlRu);
   await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toContainText("Проверяем план…", { timeout: 15_000 });
-  await finish(request, lease, block("ready", { lista: { razmerDo: [1184, 1417], razmerPosle: [2152, 2576], k: 1.818, pochemu: "prokhody", maska: "ok", p10Do: 6, p10Posle: 11, kontrast: true } }), { status: "area", areaM2: 54.3, areaSrc: "both" });
+  await finish(request, lease, block("ready", { lista: { razmerDo: [1184, 1417], razmerPosle: [2152, 2576], k: 1.818, pochemu: "prokhody", maska: "ok", p10Do: 6, p10Posle: 11, kontrast: true }, ispravleno: [{ chto: "dver_balkona", storona: "right", komnata: "Лоджия" }] }), { status: "area", areaM2: 54.3, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
   // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно; плана ещё нет — кнопки 3D нет
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
@@ -133,7 +133,12 @@ test("ход: в очереди → читается → проверяется 
   await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}&lang=en`);
   await expect(page.getByTestId("check-lista")).toHaveText("Sheet for the model: 1184×1417 → 2152×2576, ×1.82 (narrow passages between walls); narrowest passages (p10) 6 → 11 px; contrast raised");
   await snap(page, "lista-dlya-modeli-en");
+  // T-20261130-dver-balkona (TG 2730/2732): служебная строка «Исправлено кодом» — дверь балкона добавлена справа от окна; RU и EN, телефон и ПК — в кадрах
+  await expect(page.getByTestId("check-ispravleno")).toHaveText("Fixed by code: loggia door added to the right of the window (there was none)");
+  await snap(page, "ispravleno-dver-balkona-en");
   await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);
+  await expect(page.getByTestId("check-ispravleno")).toHaveText("Исправлено кодом: дверь на лоджию добавлена справа от окна (не было ни одной)");
+  await snap(page, "ispravleno-dver-balkona-ru");
   await expect(page.getByTestId("check-lista")).toBeVisible();
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
   await expect(page.getByTestId("check-soon")).toHaveCount(0);   // «пока нет: правка стен» снято (T-20261130-2d-otkat): тяга стены сохраняется

@@ -1,0 +1,238 @@
+"""Балкон по двум площадям и имена комнатам без подписи (T-20261130-dver-balkona, ответ советника 123 § 3–4; владелец TG 2730/2732/2744: «если пишут — стоит включить»).
+Без сети, моделей и данных DEV (CI, job planner). Сначала «плохой ловится» (нашли — иначе дыра FgdM8: у дроби «4.1/2.1» `area_m2` пусто и балкон пропадал), потом «хороший молчит».
+  правка 1 `komnaty_tablica.dve_ploshchadi` / `build`: две площади → ploshchad (большая) / privedennaya / koef / ulica, только у строк комнат (итог «31.1 / 61.7 (63.8)» — нет);
+  правка 2 `try_etazhi.stroki_po_chitatelyu` + правка 3 `plan_pravila.pometit_ulicu`: строка ↔ комната плана по большей ИЛИ меньшей площади, одна пометка `use: balcony`;
+  правка 4 `neutral_names.po_pravilam_bez_podpisi` / `imya_po_vidu`: Прихожая/Коридор/сантехника комнатам без подписи при любом флаге слов; подписанное — не трогаем;
+  правка 5 выключатели `etazhi/rules/imena.json` (`ulica_po_privedennoj`, `bez_podpisi_po_pravilam`): выкл — побайтно как до правила."""
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
+import komnaty_tablica as KT  # noqa: E402
+import plan_pravila as PP  # noqa: E402
+import try_etazhi as TE  # noqa: E402
+
+OFF = {'enabled': False}
+
+
+def l5(*rooms):
+    return {'rooms': [dict({'name': None, 'type': 'other', 'area_m2': None, 'area_text': None, 'area_reduced_text': None}, **r) for r in rooms], 'dims': [], 'totals': {}}
+
+
+def tabl(rooms):
+    return KT.build(l5(*rooms), [], R=KT.rules())
+
+
+def vykl(tmp_path, monkeypatch, **kw):
+    """Файл правил имён с выключенными переключателями `kw` (imena.json ключ → False), остальное как в боевом."""
+    d = json.loads(KT.IMENA_PATH.read_text(encoding='utf-8'))
+    for k in kw:
+        d[k] = {'enabled': False}
+    f = tmp_path / 'imena.json'
+    f.write_text(json.dumps(d), encoding='utf-8')
+    monkeypatch.setattr(KT, 'IMENA_PATH', f)
+
+
+def test_pravila_vkl_i_u_kazhdogo_poroga_why():
+    d = json.loads(KT.IMENA_PATH.read_text(encoding='utf-8'))
+    for k in ('ulica_po_privedennoj', 'bez_podpisi_po_pravilam'):
+        assert d[k]['enabled'] is True and d['_why_' + k]
+    u = d['ulica_po_privedennoj']
+    assert u['polosa'] == [0.25, 0.55] and u['_polosa_why'] and u['_lodzhiya_ot_why']
+    assert KT.ulica_po_privedennoj() and KT.bez_podpisi_po_pravilam() is True
+
+
+# ── правка 1: плохой лист ловится ───────────────────────────────────────────
+@pytest.mark.parametrize('text, reduced, big, small, imya', [
+    ('4.1/2.1', None, 4.1, 2.1, 'Лоджия'),                 # FgdM8: area_m2 пусто, дробь в тексте → лоджия (≈ 0,5)
+    ('4.1 / 2.1 м²', None, 4.1, 2.1, 'Лоджия'),
+    ('1,54/0,46', None, 1.54, 0.46, 'Балкон'),             # ≈ 0,3 → балкон
+    ('7,2/2,4', None, 7.2, 2.4, 'Балкон'),
+    ('4,48 (1,34)', None, 4.48, 1.34, 'Балкон'),            # приведённая в скобках
+    ('1.98', '3.95', 3.95, 1.98, 'Лоджия'),                 # «1.98 | red 3.95» — порядок перепутан: большая площадь всё равно 3,95
+    ('4.1/2.1', '2.1', 4.1, 2.1, 'Лоджия'),                 # читатель дал и дробь, и приведённую
+])
+def test_plohoj_lovitsya_dve_ploshchadi(text, reduced, big, small, imya):
+    dv = KT.dve_ploshchadi(text, reduced)
+    assert dv and dv['A'] == big and dv['B'] == small and KT.dve_v_polose(dv) and KT.imya_ulicy(dv) == imya
+
+
+def test_plohoj_lovitsya_v_tablice_komnat_FgdM8():
+    t = tabl([{'name': 'Кухня', 'type': 'kitchen', 'area_m2': 13.4, 'area_text': '13.4'}, {'type': 'balcony', 'area_text': '4.1/2.1'}, {'type': 'wc', 'area_m2': 1.5, 'area_text': '1.5'}])
+    k = t['stroki'][1]
+    assert k['ulica'] is True and k['ploshchad']['znach'] == 4.1 and k['privedennaya'] == 2.1 and k['koef'] == 0.512 and k['nazvanie'] == 'Лоджия'
+    assert 'koef' not in t['stroki'][0] and t['stroki'][0]['ulica'] is False and t['stroki'][2]['ulica'] is False
+
+
+def test_perepytan_poryadok_ploshchad_stroki_bolshaya():
+    k = tabl([{'type': 'balcony', 'area_text': '1.98', 'area_reduced_text': '3.95'}])['stroki'][0]
+    assert k['ulica'] is True and k['ploshchad']['znach'] == 3.95 and k['privedennaya'] == 1.98
+
+
+# ── правка 1: хороший молчит ────────────────────────────────────────────────
+@pytest.mark.parametrize('text, reduced', [
+    ('2 31.1 / 61.7 (63.8)', None),         # строка итогов листа: «жилая / общая (…)» — не комната
+    ('31.1 / 61.7 (63.8)', None),
+    ('4,1×2,1', None),                       # размеры, не пара площадей
+    ('2/9', None),                           # этажность
+    ('13.0', None),                          # одна площадь
+    ('4.1/4.1', None),                       # равные числа
+    ('9/3', None),                           # два целых — этаж/дом, не площади
+    (None, None), ('', '2.1'),
+])
+def test_horoshij_molchit_ne_para(text, reduced):
+    assert KT.dve_ploshchadi(text, reduced) is None
+
+
+def test_horoshij_molchit_vne_polosy_i_s_imenem():
+    assert KT.dve_ploshchadi('13.0/9.0') and KT.dve_v_polose(KT.dve_ploshchadi('13.0/9.0')) is None      # 0,69 — вне полосы 0,25–0,55
+    assert KT.dve_v_polose(KT.dve_ploshchadi('20/3.0')) is None                                          # 0,15
+    t = tabl([{'name': 'Сплит-рум', 'type': 'storage', 'area_m2': 0.77, 'area_text': '0.77', 'area_reduced_text': '0.39'}])
+    k = t['stroki'][0]
+    assert k['ulica'] is False and 'koef' not in k and k['nazvanie'] == 'Сплит-рум'                       # имя на листе — вид и имя как были
+    k = tabl([{'name': 'Спальня', 'type': 'bedroom', 'area_m2': 13.0, 'area_text': '13.0/9.0'}])['stroki'][0]
+    assert k['ulica'] is False and k['nazvanie'] == 'Спальня'
+
+
+def test_vyklyuchatel_ulica_po_privedennoj_pobajtno(tmp_path, monkeypatch):
+    rooms = [{'name': 'Кухня', 'type': 'kitchen', 'area_m2': 13.4, 'area_text': '13.4'}, {'type': 'other', 'area_text': '4.1/2.1'}, {'type': 'wc', 'area_m2': 1.5, 'area_text': '1.5'}]
+    vykl(tmp_path, monkeypatch, ulica_po_privedennoj=1, bez_podpisi_po_pravilam=1)
+    k = tabl(rooms)['stroki'][1]
+    assert k['ulica'] is False and 'koef' not in k and 'privedennaya' not in k and k['nazvanie'] == 'Помещение 2' and KT.ulica_po_privedennoj() == {}
+
+
+# ── правки 2–3: строка ↔ комната плана, одна пометка use ─────────────────────
+def plan_fgdm8(imena=(' 4', ' 3'), ceiling=None):
+    sq = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    return {'version': 'plan.v1', 'units': 'm', 'levels': [{'id': 'L0', 'walls': [], 'openings': [], 'rooms': [
+        {'id': 'r1', 'name': 'Общая комната', 'polygon': sq(0, 1, 4, 7), 'area': 19.4},
+        {'id': 'r7', 'name': imena[0], 'polygon': sq(3, 0, 7, 1), 'area': 4.1, **({'ceiling': ceiling} if ceiling is not None else {})},
+        {'id': 'r6', 'name': imena[1], 'polygon': sq(4, 6, 11, 7), 'area': 13.0}]}]}
+
+
+L5_FGDM8 = l5({'name': 'Общая комната', 'type': 'living', 'area_m2': 19.4, 'area_text': '19.4'}, {'type': 'balcony', 'area_text': '4.1/2.1'},
+              {'type': 'hall', 'area_m2': 13.0, 'area_text': '13.0'})
+
+
+def test_stroki_po_chitatelyu_nahodyat_balkon_po_bolshoj_ploshchadi(tmp_path):
+    st = TE.stroki_po_chitatelyu(plan_fgdm8(), L5_FGDM8, tmp_path)
+    assert st['r7']['ulica'] is True and st['r7']['imya'] == 'Лоджия' and st['r7']['koef'] == 0.512 and st['r7']['dve'] == '4,1/2,1'
+    assert 'r1' not in st and 'r6' not in st or all(not v.get('ulica') for k, v in st.items() if k != 'r7')   # подписанная — не уличная
+
+
+def test_stroki_po_chitatelyu_po_menshej_ploshchadi_terrasa_22_09(tmp_path):
+    """«Терраса 6.63/22.09»: строка 6,63, комната плана 22,09 — связываем по любому из двух чисел."""
+    sq = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    plan = {'units': 'm', 'levels': [{'rooms': [{'id': 'r_t', 'name': ' 9', 'polygon': sq(0, 0, 5, 4), 'area': 22.09}, {'id': 'r_k', 'name': 'Кухня', 'polygon': sq(5, 0, 9, 4), 'area': 7.64}]}]}
+    st = TE.stroki_po_chitatelyu(plan, l5({'name': 'Терраса', 'type': 'balcony', 'area_m2': 6.63, 'area_text': '6.63/22.09'}, {'name': 'Кухня', 'type': 'kitchen', 'area_m2': 7.64, 'area_text': '7.64'}), tmp_path)
+    assert st['r_t']['ulica'] is True and not st.get('r_k', {}).get('ulica')
+
+
+def test_stroki_neodnoznachno_ne_berem(tmp_path):
+    sq = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    plan = {'units': 'm', 'levels': [{'rooms': [{'id': 'a', 'name': ' 1', 'polygon': sq(0, 0, 2, 2), 'area': 4.1}, {'id': 'b', 'name': ' 2', 'polygon': sq(2, 0, 4, 2), 'area': 4.1}]}]}
+    assert TE.stroki_po_chitatelyu(plan, l5({'type': 'balcony', 'area_text': '4.1/2.1'}), tmp_path) == {}      # две комнаты одной площади — не гадаем
+    plan2 = {'units': 'm', 'levels': [{'rooms': [{'id': 'a', 'name': ' 1', 'polygon': sq(0, 0, 2, 2), 'area': 4.1}]}]}
+    assert TE.stroki_po_chitatelyu(plan2, l5({'type': 'balcony', 'area_text': '4.1/2.1'}, {'type': 'living', 'area_m2': 4.1, 'area_text': '4.1'}), tmp_path) == {}   # другая подпись с той же площадью
+
+
+def test_pometka_use_i_imya_odnoj_pravkoj_do_pravil_plana(tmp_path):
+    plan = plan_fgdm8()
+    raw = json.dumps(plan, sort_keys=True)
+    notes = []
+    st = TE.stroki_po_chitatelyu(plan, L5_FGDM8, tmp_path)
+    p = PP.pometit_ulicu(plan, st, notes)
+    assert json.dumps(plan, sort_keys=True) == raw and p is not plan
+    r7 = next(r for r in p['levels'][0]['rooms'] if r['id'] == 'r7')
+    assert r7['use'] == 'balcony' and r7['name'] == 'Лоджия' and len(notes) == 1 and 'use=balcony' in notes[0] and '4,1/2,1' in notes[0]
+    again = PP.pometit_ulicu(p, st, [])
+    assert again is p                                                                                          # повторно — тот же объект (идемпотентно)
+
+
+def test_uzhe_ulichnaya_ne_trogaem_pobajtno(tmp_path):
+    for plan in (plan_fgdm8(imena=('Балкон', ' 3')), plan_fgdm8(imena=('Лоджия', ' 3'))):
+        st = TE.stroki_po_chitatelyu(plan, L5_FGDM8, tmp_path)
+        assert PP.pometit_ulicu(plan, st, []) is plan                                                          # у Opus уже уличная (слово в имени) — как было
+    plan = plan_fgdm8(ceiling=False)                                                                           # ceiling:false — уличная без слова: use не ставим, только имя вместо « 4»
+    p = PP.pometit_ulicu(plan, TE.stroki_po_chitatelyu(plan, L5_FGDM8, tmp_path), [])
+    r7 = next(r for r in p['levels'][0]['rooms'] if r['id'] == 'r7')
+    assert r7['name'] == 'Лоджия' and 'use' not in r7 and r7['ceiling'] is False
+
+
+# ── правки 4: имена безымянным ──────────────────────────────────────────────
+def test_imya_po_vidu_i_stroka_tablicy_bez_podpisi():
+    assert [KT_n for KT_n in map(lambda k: KT._nn().imya_po_vidu(k), ['balcony', 'loggia', 'terrace', 'bathroom', 'wc', 'kitchen', 'hall', 'living', None])] == \
+        ['Балкон', 'Лоджия', 'Лоджия', 'Санузел', 'Туалет', 'Кухня', '', '', '']
+    t = tabl([{'type': 'kitchen', 'area_m2': 9.0, 'area_text': '9.0'}, {'type': 'wc', 'area_m2': 1.5, 'area_text': '1.5'}, {'type': 'bathroom', 'area_m2': 2.7, 'area_text': '2.7'},
+              {'type': 'living', 'area_m2': 18.0, 'area_text': '18.0'}, {'name': 'Спальня', 'type': 'kitchen', 'area_m2': 12.0, 'area_text': '12.0'}])
+    assert [s['nazvanie'] for s in t['stroki']] == ['Кухня', 'Туалет', 'Санузел', 'Помещение 4', 'Спальня']      # подписанное на листе — как было; гостиную без подписи не угадываем
+
+
+def test_vyklyuchatel_bez_podpisi_pobajtno(tmp_path, monkeypatch):
+    vykl(tmp_path, monkeypatch, bez_podpisi_po_pravilam=1)
+    t = tabl([{'type': 'kitchen', 'area_m2': 9.0, 'area_text': '9.0'}, {'type': 'wc', 'area_m2': 1.5, 'area_text': '1.5'}])
+    assert [s['nazvanie'] for s in t['stroki']] == ['Помещение 1', 'Помещение 2'] and KT.bez_podpisi_po_pravilam() is False
+
+
+def plan_proemy(ids_net_okna=True):
+    """Прихожая H (без окна, у входной двери на наружной стене, 2 двери), гостиная L (окно), коридор C (узкий, без окна, 2 двери), подписанная «Спальня» S у входной двери."""
+    sq = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    walls = [{'id': 'w_out', 'from': [0, 0], 'to': [0, 3], 'kind': 'exterior'}, {'id': 'w_out2', 'from': [0, 3], 'to': [0, 6], 'kind': 'exterior'},
+             {'id': 'w_win', 'from': [2, 0], 'to': [8, 0], 'kind': 'exterior'}, {'id': 'w_in', 'from': [2, 0], 'to': [2, 3], 'kind': 'interior'},
+             {'id': 'w_c1', 'from': [2, 3], 'to': [8, 3], 'kind': 'interior'}, {'id': 'w_c2', 'from': [2, 3], 'to': [2, 4], 'kind': 'interior'}]
+    ops = [{'id': 'd_in', 'wall': 'w_out', 'type': 'door', 'offset': 0.5, 'width': 0.9}, {'id': 'd_h', 'wall': 'w_in', 'type': 'door', 'offset': 1.0, 'width': 0.9},
+           {'id': 'win', 'wall': 'w_win', 'type': 'window', 'offset': 1.0, 'width': 1.5},
+           {'id': 'd_c1', 'wall': 'w_c1', 'type': 'door', 'offset': 1.0, 'width': 0.9}, {'id': 'd_c2', 'wall': 'w_c2', 'type': 'door', 'offset': 0.05, 'width': 0.9},
+           {'id': 'd_s', 'wall': 'w_out2', 'type': 'door', 'offset': 0.5, 'width': 0.9}]
+    rooms = [{'id': 'H', 'name': ' 1', 'polygon': sq(0, 0, 2, 3), 'area': 6.0}, {'id': 'L', 'name': 'Гостиная', 'polygon': sq(2, 0, 8, 3), 'area': 18.0},
+             {'id': 'C', 'name': ' 2', 'polygon': sq(2, 3, 8, 4), 'area': 6.0}, {'id': 'S', 'name': 'Спальня', 'polygon': sq(0, 3, 2, 6), 'area': 6.0}]
+    return {'version': 'plan.v1', 'units': 'm', 'levels': [{'id': 'L0', 'walls': walls, 'openings': ops, 'rooms': rooms}]}
+
+
+def test_po_pravilam_bez_podpisi_prihozhaya_i_podpisannaya_ne_trogaetsya():
+    pytest.importorskip('shapely')
+    nn = PP._neutral_names()
+    plan = plan_proemy()
+    p, got = nn.po_pravilam_bez_podpisi(plan, ['H', 'C'])                                                         # «без подписи» — только H и C; гостиная и подписанная «Спальня» в список не входят
+    imena = {r['id']: r['name'] for r in p['levels'][0]['rooms']}
+    assert imena == {'H': 'Прихожая', 'L': 'Гостиная', 'C': 'Коридор', 'S': 'Спальня'}
+    assert sorted(g[2] for g in got) == ['Коридор', 'Прихожая']
+    p2, got2 = nn.po_pravilam_bez_podpisi(plan, ['H'])
+    assert {r['id']: r['name'] for r in p2['levels'][0]['rooms']}['C'] == ' 2' and [g[2] for g in got2] == ['Прихожая']
+    p3, got3 = nn.po_pravilam_bez_podpisi(plan, [])
+    assert p3 is plan and got3 == []                                                                              # никого «без подписи» — тот же объект
+
+
+def test_slovo_vida_u_opus_ne_trogaem_studiya_ne_kuhnya():
+    """Реплей ekz-20261128 (до правки): «Студия»/«Комната-студия» с плитой → «Кухня» ×3 — ложь. Имя со словом вида не трогаем; безымянной «Комнате 4» имя даём."""
+    pytest.importorskip('shapely')
+    sq = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    mk = lambda nm: {'version': 'plan.v1', 'units': 'm', 'levels': [{'id': 'L0', 'walls': [], 'openings': [{'id': 'w', 'wall': 'x', 'type': 'window', 'offset': 0, 'width': 1}],
+                     'rooms': [{'id': 'k', 'name': nm, 'polygon': sq(0, 0, 4, 4), 'area': 16}], 'furniture': [{'type': 'stove', 'center': [1, 1]}]}]}
+    st = {'k': {'ulica': False, 'bez_podpisi': True}}
+    for nm in ('Студия', 'Комната-студия', 'Санузел 1', 'Гостиная'):
+        p, *_ = PP.primenit(mk(nm), '', None, None, podpisi='', ulichnye=None, stroki=st)
+        assert p['levels'][0]['rooms'][0]['name'] == nm
+    for nm in ('Комната 4', ' 4', ''):
+        p, *_, notes = PP.primenit(mk(nm), '', None, None, podpisi='', ulichnye=None, stroki=st)
+        assert p['levels'][0]['rooms'][0]['name'] == 'Кухня' and any('имя без подписи' in n for n in notes)
+
+
+def test_po_pravilam_bez_podpisi_mebel_i_ulichnye():
+    pytest.importorskip('shapely')
+    nn = PP._neutral_names()
+    sq = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    plan = {'units': 'm', 'levels': [{'walls': [], 'openings': [{'id': 'w', 'wall': 'x', 'type': 'window', 'offset': 0, 'width': 1}], 'rooms': [
+        {'id': 'k', 'name': ' 1', 'polygon': sq(0, 0, 3, 3), 'area': 9}, {'id': 's', 'name': ' 2', 'polygon': sq(3, 0, 6, 3), 'area': 9}, {'id': 'b', 'name': ' 3', 'polygon': sq(6, 0, 9, 3), 'area': 9},
+        {'id': 't', 'name': ' 4', 'polygon': sq(9, 0, 12, 3), 'area': 9}, {'id': 'u', 'name': ' 5', 'polygon': sq(12, 0, 15, 3), 'area': 9, 'use': 'balcony'}],
+        'furniture': [{'type': 'stove', 'center': [1, 1]}, {'type': 'toilet', 'center': [4, 1]}, {'type': 'bath', 'center': [4.5, 2]}, {'type': 'bath', 'center': [7, 1]}, {'type': 'toilet', 'center': [10, 1]},
+                      {'type': 'toilet', 'center': [13, 1]}]}]}
+    p, got = nn.po_pravilam_bez_podpisi(plan, ['k', 's', 'b', 't', 'u'])
+    imena = {r['id']: r['name'] for r in p['levels'][0]['rooms']}
+    assert imena == {'k': 'Кухня', 's': 'Санузел', 'b': 'Ванная', 't': 'Туалет', 'u': ' 5'}                       # уличную (use) — не трогаем

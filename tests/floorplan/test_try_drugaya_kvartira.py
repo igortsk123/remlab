@@ -377,9 +377,25 @@ def _komnaty(sid, tmp_path):
     return src, json.loads((wd / 'komnaty.json').read_text(encoding='utf-8'))
 
 
+def test_imena_novye_pravila_na_zolotom_otvete(tmp_path):
+    """Правила имён (совет 123) на настоящем ответе 8b kazan-10643283: две лоджии «A/B» с B≈0,5·A и санузлы без подписи получают имя; остальное — как в золоте."""
+    _src, got = _komnaty('kazan-10643283', tmp_path)
+    gold = json.loads((DATA / 'zoloto-komnaty-kazan-10643283.json').read_text(encoding='utf-8'))
+    ime = {r['nomer']: r['nazvanie'] for r in got['stroki']}
+    gim = {r['nomer']: r['nazvanie'] for r in gold['stroki']}
+    assert [ime[n] for n in (4, 5, 8, 9)] == ['Санузел', 'Туалет', 'Лоджия', 'Лоджия']
+    assert all(ime[n] == gim[n] for n in ime if n not in (4, 5, 8, 9))
+    assert [r['ulica'] for r in got['stroki'] if r['nomer'] in (8, 9)] == [True, True] and all(r['koef'] == 0.5 for r in got['stroki'] if r['nomer'] in (8, 9))
+
+
 @pytest.mark.parametrize('sid', ['spb-10463179', 'kazan-10643283', 'kazan-12618633', 'kazan-14425754'])
-def test_komnaty_json_byte_for_byte_as_c47250cfe_except_tochki(tmp_path, sid):
-    """−контроль: золото — komnaty.json, который кодом `c47250cfe` получился из того же ответа 8b. N ≥ 2: отличается ТОЛЬКО `kvartira.tochki`; N = 1: файл побайтно."""
+def test_komnaty_json_byte_for_byte_as_c47250cfe_except_tochki(tmp_path, sid, monkeypatch):
+    """−контроль: золото — komnaty.json, который кодом `c47250cfe` получился из того же ответа 8b. N ≥ 2: отличается ТОЛЬКО `kvartira.tochki`; N = 1: файл побайтно.
+    Проверяется выбор квартиры, а не имена: правила имён T-20261130-dver-balkona (балкон по двум площадям, имя без подписи) выключены — их итог на этом же ответе смотрит
+    test_imena_novye_pravila_na_zolotom_otvete (выкл = побайтно как до них)."""
+    import komnaty_tablica as kt
+    monkeypatch.setattr(kt, 'ulica_po_privedennoj', lambda R=None: {})
+    monkeypatch.setattr(kt, 'bez_podpisi_po_pravilam', lambda R=None: False)
     src, got = _komnaty(sid, tmp_path)
     gold = json.loads((DATA / f'zoloto-komnaty-{sid}.json').read_text(encoding='utf-8'))
     if src.get('apartments', 1) >= 2:

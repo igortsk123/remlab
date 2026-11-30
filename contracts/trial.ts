@@ -442,6 +442,14 @@ export const etazhiBlock = z.object({
     p10Posle: z.number().nonnegative().nullable(),
     kontrast: z.boolean(),
   }).optional(),
+  /** что код ИСПРАВИЛ в плане для 3D (T-20261130-dver-balkona, владелец TG 2730/2732: «автоматом исправлять если косяк и на служебной писать»); служебная строка «Исправлено кодом».
+   *  `chto`: `dver_balkona` — у балкона/лоджии не было двери, код поставил её (`storona`: справа/слева от окна — взгляд из комнаты на балкон, либо посередине стены, когда окна рядом нет);
+   *  `komnata` — имя балкона/лоджии. Нет поля — код ничего не исправлял (или раннер прежний). */
+  ispravleno: z.array(z.object({
+    chto: z.enum(["dver_balkona"]),
+    storona: z.enum(["right", "left", "middle"]),
+    komnata: z.string().max(80).optional(),
+  })).max(16).optional(),
 });
 
 export type EtazhiBlock = z.infer<typeof etazhiBlock>;
