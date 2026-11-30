@@ -98,6 +98,24 @@ export function insidePoly(poly: readonly Pt[], x: number, y: number): boolean {
   return inside;
 }
 
+/**
+ * Куски стены `[от, до]` (вдоль неё, см от начала рамки), за которыми — на глубине `depths` наружу от линии стены — лежит САМА комната:
+ * плоскость вида за окном и её кайма (тянется на метры вдоль стены) туда не должны заходить. В прямой коробке «за стеной» всегда
+ * улица; у контура с вогнутой вершиной продолжение окна уходит внутрь комнаты и встаёт панорамой посреди неё (живой тур Воронежа
+ * zcxFcAAe, спальня, 30.11). Тот же смысл, что у `rooms.ts:blockedAlong` (отрезки, занятые другой коробкой).
+ */
+export function viewBlockedSpans(poly: readonly Pt[], fr: EdgeFrame, depths: readonly number[], uLo: number, uHi: number, step = 1): [number, number][] {
+  const out: [number, number][] = [];
+  let open: number | null = null;
+  for (let u = uLo; u <= uHi + 1e-9; u += step) {
+    const hit = depths.some((t) => insidePoly(poly, fr.ox + fr.dx * u + fr.dy * t, fr.oy + fr.dy * u - fr.dx * t));
+    if (hit && open === null) open = u;
+    if (!hit && open !== null) { out.push([open, u - step]); open = null; }
+  }
+  if (open !== null) out.push([open, uHi]);
+  return out;
+}
+
 /** Охват контура: [x0, y0, x1, y1]. */
 export const polyBounds = (poly: readonly Pt[]): [number, number, number, number] =>
   [Math.min(...poly.map((p) => p[0])), Math.min(...poly.map((p) => p[1])), Math.max(...poly.map((p) => p[0])), Math.max(...poly.map((p) => p[1]))];

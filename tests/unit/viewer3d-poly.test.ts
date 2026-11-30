@@ -129,6 +129,35 @@ describe("сборка комнаты по контуру", () => {
   });
 });
 
+describe("вид из окна у вогнутой вершины (живой тур Воронежа, спальня 30.11)", () => {
+  // спальня zcxFcAAe: вершина (205,−5) вогнутая — продолжение ребра с окном уходит внутрь комнаты
+  const BED: Pt[] = [[-225, 121], [55, -145], [205, -5], [340, 0], [363, 350], [0, 345]];
+  const bed = roomSchema.parse({ ...base, x: 0, y: 0, w: 340, d: 345, openings: [], poly: BED, polyOpenings: [winOn(1, 45, 130)] });
+  it("плоскость вида и кайма не стоят внутри контура комнаты", () => {
+    const v = build(bed);
+    const views: THREE.Object3D[] = [];
+    v.group.traverse((o) => { if (o.name.startsWith("window-view")) views.push(o); });
+    expect(views.length).toBeGreaterThan(0);
+    for (const m of views) {
+      const b = new THREE.Box3().setFromObject(m);
+      // плоскость стоит вертикально: её след на плане — отрезок между двумя углами охвата по диагонали, проверяем точки вдоль него через 2 см
+      const g = (m as THREE.Mesh).geometry as THREE.PlaneGeometry;
+      const half = (g.parameters.width * 100) / 2;
+      const c = new THREE.Vector3(); b.getCenter(c);
+      const ax = new THREE.Vector3(1, 0, 0).applyQuaternion(m.getWorldQuaternion(new THREE.Quaternion()));
+      for (let t = -half; t <= half; t += 2) {
+        expect(insidePoly(BED, c.x * 100 + ax.x * t, c.z * 100 + ax.z * t)).toBe(false);
+      }
+    }
+  });
+  it("прямая комната: окно как прежде — плоскость вида есть", () => {
+    const v = build(polyRoom([winOn(0, 100, 150)]));
+    let n = 0;
+    v.group.traverse((o) => { if (o.name === "window-view") n += 1; });
+    expect(n).toBe(1);
+  });
+});
+
 describe("ходьба и раскладка комнат с контуром", () => {
   const r = polyRoom();
   it("косая часть — пол прогулки: точка у скоса внутри контура, за скосом — нет", () => {
