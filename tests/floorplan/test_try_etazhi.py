@@ -720,6 +720,35 @@ def test_agent_step_passes_scheme_to_reader_p(tmp_path, sheet, monkeypatch):
     assert 'TRY_ULUCHSH_SHEMA' not in got['env'] or got['env']['TRY_ULUCHSH_SHEMA'] != '/x/shema.png'   # без улучшения схемы агенту не даём
 
 
+def test_agent_env_carries_five_pause_same_as_gate(tmp_path, sheet, monkeypatch):
+    """Порог паузы окна у /try — один источник: ворота (`queue_busy`) и окружение прогона агента (OPUS_AGENT_FIVE_PAUSE); 30.11 ворота 85 %, агент внутри — 70 % → спал до сброса."""
+    got = {}
+
+    class R:
+        returncode = 0
+
+    def fake_run(cmd, **kw):
+        got['env'] = kw['env']
+        return R()
+    monkeypatch.setattr(te.subprocess, 'run', fake_run)
+    monkeypatch.delenv('OPUS_AGENT_FIVE_PAUSE', raising=False)
+    monkeypatch.setenv('TRIAL_ETAZHI_FIVE_PAUSE', '85')
+    te.agent_step(mk_ctx(tmp_path, sheet))
+    assert got['env']['OPUS_AGENT_FIVE_PAUSE'] == '85' and te.five_pause() == 85           # то же число, что на воротах
+    now = 10_000.0
+    nums = lambda: (80, now + 3600, 10, now + 3600)                                         # 80 % — ворота пускают при 85
+    assert te.queue_busy(tmp_path, env={'TRIAL_ETAZHI_FIVE_PAUSE': '85'}, now=now, numbers=nums) is None
+    # без настройки /try — по умолчанию 70, и агенту уходит 70 (не «ничего»: чужое окружение OPUS_AGENT_FIVE_PAUSE не просачивается)
+    monkeypatch.delenv('TRIAL_ETAZHI_FIVE_PAUSE', raising=False)
+    monkeypatch.setenv('OPUS_AGENT_FIVE_PAUSE', '99')
+    te.agent_step(mk_ctx(tmp_path / 'b', sheet))
+    assert got['env']['OPUS_AGENT_FIVE_PAUSE'] == '70' and te.five_pause({}) == 70
+    # мусор в настройке /try — прежние 70 и на воротах, и у агента; вне 1…100 агенту — 70
+    assert te.five_pause({'TRIAL_ETAZHI_FIVE_PAUSE': 'x'}) == 70 and te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': 'x'}) == {'OPUS_AGENT_FIVE_PAUSE': 70}
+    assert te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': '0'}) == {'OPUS_AGENT_FIVE_PAUSE': 70}
+    assert te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': '90'}) == {'OPUS_AGENT_FIVE_PAUSE': 90}
+
+
 def test_job_result_has_uluchshenie_block_only_when_step_ran(tmp_path, sheet, monkeypatch):
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
     a = job_args(tmp_path, sheet)

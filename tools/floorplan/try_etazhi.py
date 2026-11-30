@@ -176,6 +176,21 @@ def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
     return tuple(a)  # type: ignore[return-value]
 
 
+def five_pause(env=os.environ) -> int:
+    """Порог паузы пятичасового окна у /try, %: `TRIAL_ETAZHI_FIVE_PAUSE`, иначе FIVE_PAUSE_DEFAULT. ОДИН источник: им пользуются ворота (`queue_busy`) и прогон агента
+    (в его окружение уходит `OPUS_AGENT_FIVE_PAUSE` = это число) — агент внутри прогона не засыпает раньше, чем закрылись ворота."""
+    try:
+        return int(env.get('TRIAL_ETAZHI_FIVE_PAUSE', FIVE_PAUSE_DEFAULT))
+    except ValueError:
+        return FIVE_PAUSE_DEFAULT
+
+
+def agent_five_env(env=os.environ) -> dict:
+    """Добавка окружения прогона агента: порог паузы окна, как на воротах. Вне 1…100 — прежние 70 (агент такое значение не примет)."""
+    v = five_pause(env)
+    return {'OPUS_AGENT_FIVE_PAUSE': v if 1 <= v <= 100 else FIVE_PAUSE_DEFAULT}
+
+
 def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_numbers) -> str | None:
     """Причина «очередь занята, результат позже» или None (можно брать задание): потолок прогонов за сутки на всю /try и пятичасовое окно
     ≥ FIVE_PAUSE % (как у обёртки экзамена `opus_agent`). Стопа недели у /try нет (С1, TG 1963/1966). Счётчик не читается — занято (без него не гоним)."""
@@ -187,10 +202,7 @@ def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_num
     n = runs_last_day(base, now)
     if n >= cap:
         return f'потолок прогонов за сутки: {n} из {cap}'
-    try:
-        five = int(env.get('TRIAL_ETAZHI_FIVE_PAUSE', FIVE_PAUSE_DEFAULT))
-    except ValueError:
-        five = FIVE_PAUSE_DEFAULT
+    five = five_pause(env)
     try:
         p5, r5, _p7, _r7 = numbers()
     except (ValueError, OSError, subprocess.SubprocessError) as e:
@@ -1308,7 +1320,7 @@ def agent_step(ctx: Ctx) -> int:
             ctx.t['slot_wait'] = round(float((s or {}).get('waited_s') or 0.0), 1) if isinstance(s, dict) else 0.0
             ctx.t['agent_t0'] = time.time()
             with open(ctx.root / 'runner.log', 'ab') as out:
-                rc = subprocess.run(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **ctx.agent_env), stdout=out, stderr=subprocess.STDOUT, timeout=ctx.timeout_s).returncode
+                rc = subprocess.run(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **ctx.agent_env), stdout=out, stderr=subprocess.STDOUT, timeout=ctx.timeout_s).returncode
     finally:
         stop.set()
     ctx.t['agent'] = round(time.time() - t0 - ctx.t.get('slot_wait', 0.0), 1)

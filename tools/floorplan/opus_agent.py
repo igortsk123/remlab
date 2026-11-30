@@ -139,6 +139,22 @@ def limit_numbers():
 ALLOW_RX = re.compile(r'^(\d+):(\d{4}-\d{2}-\d{2})(?:/(\d{4}-\d{2}-\d{2}))?:(\S.*)$')
 
 
+def five_pause():
+    """OPUS_AGENT_FIVE_PAUSE — порог паузы пятичасового окна, %: с него агент ждёт сброса окна. Не задан — FIVE_PAUSE (70: экзамен и мерки не меняются).
+    /try передаёт сюда тот же порог, что применил на своих воротах (`try_etazhi.five_pause`), — иначе ворота пускают до 85 %, а агент внутри прогона спит
+    с 70 % до сброса окна (задание vc3PO6s4, 30.11). Читается при каждой проверке, не при импорте. Битое значение — AgentStop."""
+    s = (os.environ.get('OPUS_AGENT_FIVE_PAUSE') or '').strip()
+    if not s:
+        return FIVE_PAUSE
+    try:
+        v = int(s)
+        if not 1 <= v <= 100:
+            raise ValueError(s)
+    except ValueError:
+        raise AgentStop('битая OPUS_AGENT_FIVE_PAUSE=%r — ждали целое 1…100 (%% пятичасового окна), пачку не гоню' % s)
+    return v
+
+
 def week_hard():
     """OPUS_AGENT_WEEK_HARD — жёсткий потолок недели, %: с него стоп ВСЕГДА, даже с допуском. Не задан — равен WEEK_STOP (допуск ничего не открывает). Битое значение — AgentStop."""
     s = (os.environ.get('OPUS_AGENT_WEEK_HARD') or '').strip()
@@ -194,8 +210,9 @@ def gate(nums, now=None, allow=None, used=0, hard=None):
         if used >= allow['n']:
             return 'stop', base + ' · допуск %s исчерпан: %d из %d листов' % (allow['tg'], used, allow['n']), 0
         over = 'допуск %s: лист %d из %d (осталось %d), неделя %d %% ≥ %d %%, потолок %d %%' % (allow['tg'], used + 1, allow['n'], allow['n'] - used - 1, p7, WEEK_STOP, hard)
-    if p5 >= FIVE_PAUSE and r5 > now:
-        return 'pause', '5 часов %d %% ≥ %d %%: пауза до сброса %s' % (p5, FIVE_PAUSE, time.strftime('%H:%M UTC', time.gmtime(r5))), int(r5 - now) + 30
+    five = five_pause()
+    if p5 >= five and r5 > now:
+        return 'pause', '5 часов %d %% ≥ %d %%: пауза до сброса %s' % (p5, five, time.strftime('%H:%M UTC', time.gmtime(r5))), int(r5 - now) + 30
     return 'ok', over, 0
 
 

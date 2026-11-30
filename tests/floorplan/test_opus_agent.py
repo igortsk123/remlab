@@ -63,7 +63,7 @@ def env(tmp_path, monkeypatch):
     out = tmp_path / 'out'
     (out / 'vetka-a').mkdir(parents=True)
     monkeypatch.setenv('FAKE_DIR', str(fdir))
-    for k in ('FAKE_MODE', 'FAKE_SRC', 'FAKE_OVERHEAD'):
+    for k in ('FAKE_MODE', 'FAKE_SRC', 'FAKE_OVERHEAD', 'OPUS_AGENT_FIVE_PAUSE'):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(AG, 'CLAUDE', str(prog))
     monkeypatch.setattr(AG, 'LIMIT_CMD', str(lim))
@@ -277,6 +277,33 @@ def test_gate_thresholds():
     assert AG.gate((70, 2000, 10, 2000), now)[0] == 'pause'
     assert AG.gate((10, 2000, 60, 2000), now)[0] == 'stop'
     assert AG.gate((90, 900, 10, 900), now)[0] == 'ok'            # окно уже сброшено — старый процент не считаем
+
+
+def test_five_pause_threshold_from_env_default_70(monkeypatch):
+    """Порог паузы пятичасового окна — из окружения (/try передаёт тот же, что на своих воротах, 30.11: ворота пускали до 85 %, агент спал с 70 %); по умолчанию 70."""
+    now = 1000
+    monkeypatch.delenv('OPUS_AGENT_FIVE_PAUSE', raising=False)
+    assert AG.five_pause() == 70 and AG.FIVE_PAUSE == 70
+    assert AG.gate((71, 2000, 10, 2000), now)[0] == 'pause'                  # экзамен и мерки: как было
+    monkeypatch.setenv('OPUS_AGENT_FIVE_PAUSE', '85')
+    assert AG.five_pause() == 85
+    assert AG.gate((71, 2000, 10, 2000), now)[0] == 'ok'                     # 85 → 71 % не пауза (живой дефект vc3PO6s4)
+    assert AG.gate((84, 2000, 10, 2000), now)[0] == 'ok'
+    v, why, secs = AG.gate((85, 2000, 10, 2000), now)
+    assert v == 'pause' and '85 %' in why and secs == 1000 + 30              # с порога — пауза, в причине порог из окружения
+    monkeypatch.setenv('OPUS_AGENT_FIVE_PAUSE', '50')
+    assert AG.gate((60, 2000, 10, 2000), now)[0] == 'pause' and AG.gate((49, 2000, 10, 2000), now)[0] == 'ok'   # порог читается при проверке, не при импорте
+
+
+@pytest.mark.parametrize('bad', ['abc', '0', '101', '-5', '7.5'])
+def test_five_pause_bad_env_stops_not_silent(monkeypatch, bad):
+    monkeypatch.setenv('OPUS_AGENT_FIVE_PAUSE', bad)
+    with pytest.raises(AG.AgentStop):
+        AG.five_pause()
+    with pytest.raises(AG.AgentStop):
+        AG.gate((10, 2000, 10, 2000), 1000)
+    monkeypatch.setenv('OPUS_AGENT_FIVE_PAUSE', '  ')                         # пусто — как не задан
+    assert AG.five_pause() == 70
 
 
 def test_parse_stream_ignores_garbage():
