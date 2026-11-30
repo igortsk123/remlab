@@ -51,7 +51,8 @@ function Whys({ items, span }: { items: [string, Cell][]; span: number }) {
   );
 }
 
-type Props = { id: string; k: string; lang: TrialLang; doc: TrialKomnatyDoc; onDone?: () => void };
+/** `apt` — выбранная квартира (несколько на листе), её хранит страница (`TrialStatus`): тот же выбор у кружков листа (`KomnatyList`); `onApt` — нажата кнопка. */
+type Props = { id: string; k: string; lang: TrialLang; doc: TrialKomnatyDoc; apt: number | null; onApt: (a: number) => void; onDone?: () => void };
 
 /** Пометка «сверяем с листом» не висит вечно: фоновая сверка не ответила за это время — пометку прячем (таблица и так рабочая). */
 const SVERKA_MAX_MS = 180_000;
@@ -69,10 +70,9 @@ function useSverka(text: string | null | undefined): string | null {
 /** Ключ правок квартиры: у каждой квартиры свои строки (`n` — внутри неё), правки руками не переходят между квартирами. */
 const kvKey = (apt: number | null) => String(apt ?? 0);
 
-export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
+export function KomnatyTable({ id, k: key, lang, doc, apt, onApt, onDone }: Props) {
   const t = textOf(lang).komnaty;
   const kv = kvartiryOf(doc);
-  const [apt, setApt] = useState<number | null>(() => kvartiryOf(doc)?.def ?? null);
   const shown = docOfKvartira(doc, apt);                // экран выбранной квартиры (несколько на листе — совет 106 § 3.4), иначе сам документ
   const kk = kvKey(apt);
   const [inits] = useState<Record<string, Values>>(() => {
@@ -97,7 +97,7 @@ export function KomnatyTable({ id, k: key, lang, doc, onDone }: Props) {
     (times.current[kk] ??= {})[c] = new Date().toISOString();
     rid.current = null; setErr(null); setBad(null);
   };
-  const pick = (a: number) => { setApt(a); rid.current = null; setErr(null); setBad(null); };
+  const pick = (a: number) => { onApt(a); rid.current = null; setErr(null); setBad(null); };
   // ни одна квартира не совпала с площадью объявления (директор 29.11): по умолчанию не выбрано — таблицы нет, пока человек не выберет
   const zhdyom = !!kv?.nuzhen && apt === null;
   const input = (c: CellKey, cell: Cell, p: Pole, label: string) =>

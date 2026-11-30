@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { deflateSync } from "node:zlib";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import postgres from "postgres";
 import { textOf } from "../lib/trial/i18n";
@@ -50,10 +51,27 @@ const DOC = {
   asks: ["У «Комнаты 1» нет ширины — впишите, если знаете."],
 };
 
-async function upload(page: Page): Promise<{ id: string; k: string }> {
+/** Настоящий PNG (белый лист w×h, без сжатия-хитростей): нужен, где страница показывает сам лист (кружки KomnatyList рисуются после загрузки картинки). */
+function bel(w: number, h: number): Buffer {
+  const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let i = 0; i < 8; i++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b: Buffer) => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 0xff]! ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => {
+    const td = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const cr = Buffer.alloc(4); cr.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, cr]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;     // 8 бит, RGB
+  const raw = Buffer.alloc((w * 3 + 1) * h, 255);
+  for (let y = 0; y < h; y++) raw[y * (w * 3 + 1)] = 0;                               // фильтр строки — нет
+  return Buffer.concat([PNG.subarray(0, 8), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+async function upload(page: Page, buffer: Buffer = PNG): Promise<{ id: string; k: string }> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru`);
-  await page.locator('input[type="file"]').setInputFiles({ name: "plan-K.png", mimeType: "image/png", buffer: PNG });
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan-K.png", mimeType: "image/png", buffer });
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru`), { timeout: 15_000 });
   const u = new URL(page.url());
@@ -223,6 +241,40 @@ test("несколько квартир: переключатель «Кварт
   const b = (await claim(request))! as Claimed & { komnaty: { kvartira?: number } };
   expect(b.id).toBe(id);
   expect(b.komnaty).toMatchObject({ state: "go", kvartira: 1, pravki: [expect.objectContaining({ stroka: 2, pole: "dlina", bylo: 2.1, stalo: 2.5 })] });
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
+});
+
+// Стык (нашёл router-2, директор router 30.11): кружки листа (KomnatyList) — той же квартиры, что таблица. Выбор квартиры живёт в TrialStatus:
+// по умолчанию — квартира воркера (кружки 7, 8), «Квартира 1» → кружки её строк с точкой (1, 2; «Коридор» без точки — без кружка), «Квартира 2» — назад.
+test("несколько квартир: кружки на листе — выбранной квартиры, переключаются вместе с таблицей", async ({ page, request }) => {
+  const { id } = await upload(page, bel(400, 300));
+  const a = (await claim(request))!;
+  expect(a.id).toBe(id);
+  const K1 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true,
+    rows: [{ ...DOC.rows[0]!, name: "Кухня 1", metka: "1", pt: [200, 300] as [number, number], kr: [210, 310] as [number, number] },
+           { ...DOC.rows[1]!, name: "Комната 2", metka: "2", pt: [600, 300] as [number, number] },
+           { ...DOC.rows[2]!, name: "Коридор" }] };
+  const K2 = { ...DOC, note: null, asks: [], apartments: 2, manyApts: true,
+    rows: [{ ...DOC.rows[0]!, name: "Кухня-гостиная 7", metka: "7", pt: [300, 700] as [number, number] },
+           { ...DOC.rows[3]!, n: 1, name: "Ванная 8", metka: "8", pt: [700, 700] as [number, number] }] };
+  const doc = { ...K2, kvartira: 2, kvartiry: [{ apt: 1, summa: 30.8, doc: K1 }, { apt: 2, summa: 13.6, doc: K2 }] };
+  const sent = await request.post(`${BASE}/api/trial/worker/komnaty`, { headers: AUTH, data: { id, attempt: a.attempt, leaseToken: a.leaseToken, doc } });
+  expect(sent.status(), await sent.text()).toBe(200);
+
+  const form = page.getByTestId("trial-komnaty");
+  const marks = page.getByTestId("komnaty-list").getByTestId("komnaty-list-mark");
+  const metki = async () => (await marks.evaluateAll((els) => els.map((e) => e.getAttribute("data-metka")))).sort();
+  await expect(form).toBeVisible({ timeout: 15_000 });
+  await expect(marks).toHaveCount(2, { timeout: 10_000 });                          // −контроль: по умолчанию — кружки квартиры 2
+  expect(await metki()).toEqual(["7", "8"]);
+  await snap(page, "e2-kruzhki-kvartira-2");
+  await form.getByTestId("komnaty-kvartira-1").click();
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(3);
+  await expect.poll(metki).toEqual(["1", "2"]);                                     // строк с точкой у квартиры 1 — две из трёх, номера её
+  await snap(page, "e2-kruzhki-kvartira-1");
+  await form.getByTestId("komnaty-kvartira-2").click();
+  await expect(form.getByTestId("komnaty-row")).toHaveCount(2);
+  await expect.poll(metki).toEqual(["7", "8"]);
   await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
 });
 
