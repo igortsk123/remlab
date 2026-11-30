@@ -235,12 +235,26 @@ def listing_bytes(ctx):
     return (ctx.plans / ctx.sid / 'listing.json').read_bytes()
 
 
-def opus_text(ctx):
-    """Что раннер снимка вставил бы агенту: независимая копия `addendum` (PROMPT + добавка по listing.json)."""
+def opus_text_stary(ctx):
+    """Что раннер ZHIVOY (до T-20261130-kofn-podacha) вставлял агенту: независимая копия СТАРОЙ `addendum` (PROMPT + добавка по listing.json) — эталон «N = 1 побайтно»."""
     d = json.loads((ctx.plans / ctx.sid / 'listing.json').read_text(encoding='utf-8'))
     t = (d.get('obyavlenie') or {}).get('dlya_llm')
     return PROMPT + ('\n\nFrom the listing of this apartment (in Russian, may be inexact): "%s". The sheet may show several apartments or only a part of a floor; '
                      'trace only the apartment that matches these numbers. If a number is not listed, do not assume it is absent.' % t)
+
+
+def opus_text(ctx):
+    """Что раннер снимка …-kofn-podacha вставит агенту: независимая копия НОВОЙ `addendum` (PROMPT + добавка по listing.json; K/N — ключ `obyavlenie.kvartira_kn`, вне цитаты)."""
+    ob = json.loads((ctx.plans / ctx.sid / 'listing.json').read_text(encoding='utf-8')).get('obyavlenie') or {}
+    t, kn = ob.get('dlya_llm'), ob.get('kvartira_kn')
+    k, n = (kn.get('K'), kn.get('N')) if isinstance(kn, dict) else (None, None)
+    if not (isinstance(k, int) and isinstance(n, int) and not isinstance(k, bool) and not isinstance(n, bool) and n >= 2 and 1 <= k <= n):
+        return opus_text_stary(ctx)
+    pick = 'This sheet shows %d complete apartments. Trace only apartment %d (counting complete apartments left to right, then top to bottom); leave the others out.' % (n, k)
+    if str(t or '').startswith('no listing text was provided'):
+        return PROMPT + '\n\n%s. The sheet may show several apartments or only a part of a floor. %s' % (t, pick)
+    return PROMPT + ('\n\nFrom the listing of this apartment (in Russian, may be inexact): "%s". The sheet may show several apartments or only a part of a floor. '
+                     'If a number is not listed, do not assume it is absent. %s' % (t, pick))
 
 
 def storozh_cheloveka(text, chelovek):
@@ -266,26 +280,66 @@ def test_pripiska_flag_default_in_repo_is_off():
     assert d['enabled'] is False and d['_why']                           # в репозитории выключено и с причиной
 
 
-def test_pripiska_flag_on_two_apartments_adds_one_line_after_the_stub(tmp_path, monkeypatch):
+def test_pripiska_flag_on_two_apartments_puts_kn_key_not_a_line_in_dlya_llm(tmp_path, monkeypatch):
+    """T-20261130-kofn-podacha (совет 118 § 3): N ≥ 2 → в `dlya_llm` строки «Trace apartment» НЕТ (он прежний), K и N лежат рядом ключом `kvartira_kn`;
+    предложение вне цитаты ставит раннер снимка (здесь — независимая копия его `addendum`)."""
     rules(tmp_path, monkeypatch, True)
     ctx = ctx_for(tmp_path)
     kv_v_tablicu(ctx, {'apartments': 2, 'vzyata': 2, 'po_umolchaniyu': 2})
-    was = opus_text(ctx)
+    was, was_text = dlya(ctx), opus_text(ctx)
     d = tpr.pripisat(ctx)
     assert d == {'text': TRACE_2_OF_2, 'K': 2, 'N': 2}
-    assert dlya(ctx)['dlya_llm'] == NO_LISTING + '. ' + TRACE_2_OF_2 and opus_text(ctx) != was                # заглушку не трогаем, строка — после неё
-    assert hashlib.sha256(opus_text(ctx).encode()).hexdigest() != hashlib.sha256(was.encode()).hexdigest()   # отпечаток другой — только у листов с ≥ 2 квартирами
+    ob = dlya(ctx)
+    assert ob['dlya_llm'] == NO_LISTING == was['dlya_llm'] and 'Trace apartment' not in ob['dlya_llm']      # заглушку и текст не трогаем, строки внутри нет
+    assert ob[tpr.KN_KEY] == {'K': 2, 'N': 2} and {k: v for k, v in ob.items() if k != tpr.KN_KEY} == was       # изменился ровно один ключ
+    text = opus_text(ctx)
+    assert text != was_text and 'Trace apartment' not in text and 'matches these numbers' not in text
+    assert text.endswith('This sheet shows 2 complete apartments. Trace only apartment 2 (counting complete apartments left to right, then top to bottom); leave the others out.')
+    assert 'From the listing' not in text and '"' not in text.split('\n\n', 1)[1]                              # заглушка — без кавычек «из объявления»
     after = listing_bytes(ctx)
-    assert tpr.pripisat(ctx) == d and listing_bytes(ctx) == after                                              # повтор — без дубля
-    assert opus_text(ctx).count('Trace apartment') == 1
+    assert tpr.pripisat(ctx) == d and listing_bytes(ctx) == after                                              # повтор — без записи
+    assert text.count('Trace only apartment') == 1
 
 
-def test_pripiska_line_goes_after_listing_text(tmp_path, monkeypatch):
+def test_pripiska_kn_key_with_listing_text_sentence_is_outside_the_quote(tmp_path, monkeypatch):
     rules(tmp_path, monkeypatch, True)
     ctx = ctx_for(tmp_path, obyavlenie='комнат 2; общая 62,6 м²')
     kv_v_tablicu(ctx, {'apartments': 3, 'vzyata': 1})
     tpr.pripisat(ctx)
-    assert dlya(ctx)['dlya_llm'] == 'комнат 2; общая 62,6 м². Trace apartment 1 of 3 (counting complete apartments left to right, then top to bottom).'
+    ob = dlya(ctx)
+    assert ob['dlya_llm'] == 'комнат 2; общая 62,6 м²' and ob[tpr.KN_KEY] == {'K': 1, 'N': 3}                 # объявление нетронуто
+    text = opus_text(ctx)
+    cited = text.split('"')[1]                                                                                 # то, что внутри кавычек объявления
+    assert cited == 'комнат 2; общая 62,6 м²' and 'apartment' not in cited
+    assert 'matches these numbers' not in text and text.endswith('Trace only apartment 1 (counting complete apartments left to right, then top to bottom); leave the others out.')
+    assert 'This sheet shows 3 complete apartments.' in text
+
+
+def test_pripiska_one_apartment_text_is_byte_for_byte_the_old_one(tmp_path, monkeypatch):
+    """−контроль (д): N = 1 / нет данных / мусор — ключа нет, `listing.json` и собранный текст побайтно как раньше (и с заглушкой, и с объявлением)."""
+    rules(tmp_path, monkeypatch, True)
+    for obyav in ('', 'комнат 2; общая 62,6 м²'):
+        for kv in (None, {'apartments': 1, 'vzyata': 1}, {'apartments': 2}, {'apartments': 2, 'vzyata': 3}):
+            sub = tmp_path / ('o' if obyav else 's')
+            sub.mkdir(exist_ok=True)
+            ctx = ctx_for(sub, obyavlenie=obyav)
+            if kv is not None:
+                kv_v_tablicu(ctx, kv)
+            was = listing_bytes(ctx)
+            assert tpr.pripisat(ctx) is None and listing_bytes(ctx) == was and tpr.KN_KEY not in dlya(ctx)
+            assert opus_text(ctx) == opus_text_stary(ctx)
+            assert hashlib.sha256(opus_text(ctx).encode()).hexdigest() == hashlib.sha256(opus_text_stary(ctx).encode()).hexdigest()
+
+
+def test_pripiska_kn_key_survives_p4_rewrite_of_listing(tmp_path, monkeypatch):
+    """П4 (`try_ploshchad.podgotovit`) после агента переписывает `dlya_llm` и пишет весь `obyavlenie` назад — ключ K/N не теряется (его же читает `try_etazhi._dobavki`)."""
+    rules(tmp_path, monkeypatch, True)
+    ctx = ctx_for(tmp_path, listing_text='общая площадь 54,3 м²')
+    kv_v_tablicu(ctx, {'apartments': 2, 'vzyata': 1})
+    tpr.pripisat(ctx)
+    tpl.podgotovit(ctx)
+    ob = dlya(ctx)
+    assert ob['dlya_llm'] == 'общая 54,3 м²' and ob[tpl.AGENT_KEY] == NO_LISTING and ob[tpr.KN_KEY] == {'K': 1, 'N': 2}
 
 
 def test_pripiska_one_apartment_or_no_data_no_line_file_untouched(tmp_path, monkeypatch):
@@ -313,7 +367,7 @@ def test_pripiska_k_is_human_choice_else_default_from_router1_functions(tmp_path
         _, kv = te.odna_kvartira(_dve(), 'Общая площадь 25,4 м²', '', vzyat=te.vybor_cheloveka(ctx.wd))
         kv_v_tablicu(ctx, kv)
         tpr.pripisat(ctx)
-        assert 'Trace apartment %d of 2 (counting' % want in dlya(ctx)['dlya_llm'], fajl
+        assert dlya(ctx)[tpr.KN_KEY] == {'K': want, 'N': 2} and 'Trace apartment' not in dlya(ctx)['dlya_llm'], fajl
 
 
 def test_storozh_opus_gets_nothing_from_the_person(tmp_path, monkeypatch):
@@ -328,7 +382,7 @@ def test_storozh_opus_gets_nothing_from_the_person(tmp_path, monkeypatch):
     (ctx.wd / 'komnaty-kvartira.txt').write_text('2', encoding='utf-8')
     tpr.pripisat(ctx)
     text = opus_text(ctx)
-    assert TRACE_2_OF_2 in text
+    assert 'Trace only apartment 2 (counting' in text
     assert storozh_cheloveka(text, ('99', 'Моя квартира', 'слева')) == []
     assert 'Apartment total area' not in text and 'Comment from the person' not in text
 
