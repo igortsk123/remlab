@@ -4,6 +4,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { trialRoomEditIn } from "@/contracts/trial";
+import { contourOut } from "@/lib/trial/repo-plan-status";
 import { boxOf, checkContour, contourAreaM2, polyAreaCm2, sameContour, scaleContour, type Pt } from "@/lib/trial/room-contour";
 import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 
@@ -70,6 +71,14 @@ describe("ручка room-edit: форма запроса", () => {
     expect(trialRoomEditIn.safeParse({ ...base, contour: [[0, 0], [1, 1]] }).success).toBe(false);
     expect(trialRoomEditIn.safeParse({ ...base, contour: Array.from({ length: PLAN_EDITOR.contour_max_vertices + 1 }, () => [1, 1]) }).success).toBe(false);
     expect(trialRoomEditIn.safeParse({ ...base, contour: [[0, 0], [1, "x"], [2, 2]] }).success).toBe(false);
+  });
+});
+
+describe("GET edits: контур строки правки → страница", () => {
+  it("список пар чисел (в т.ч. строкой jsonb) → контур; нет / не контур → null", () => {
+    expect(contourOut(RECT)).toEqual(RECT);
+    expect(contourOut(JSON.stringify(RECT))).toEqual(RECT);
+    for (const bad of [null, undefined, [], [[0, 0], [1, 1]], [[0, 0], [1, 1], [2, "x"]], "не json", { a: 1 }]) expect(contourOut(bad), String(bad)).toBeNull();
   });
 });
 

@@ -25,9 +25,17 @@ async function jobFor(id: string, k: string): Promise<JobRow | Denied> {
 }
 
 type RoomRow = { room_key: string; panel: string; src_id: string; name: string; kind: string; w_cm: number | null; d_cm: number | null;
-  draft: Record<string, unknown> | null; pending: boolean; dims_ok: boolean };
+  contour: unknown; draft: Record<string, unknown> | null; pending: boolean; dims_ok: boolean };
 type OpRow = { op_key: string; panel: string; kind: TrialOpeningKind; c: unknown; width_cm: number; removed: boolean;
   draft: Record<string, unknown> | null };
+
+/** Контур из строки правки (jsonb) → список точек для страницы или null (нет / не список пар чисел). */
+export function contourOut(v: unknown): [number, number][] | null {
+  let c: unknown = v;
+  if (typeof v === "string") { try { c = JSON.parse(v); } catch { return null; } }
+  return Array.isArray(c) && c.length >= 3 && c.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+    ? c.map((p): [number, number] => [Number(p[0]), Number(p[1])]) : null;
+}
 
 export async function editsView(id: string, k: string, dir = trialDir()): Promise<TrialEditsView | Denied> {
   const job = await jobFor(id, k);
@@ -35,7 +43,7 @@ export async function editsView(id: string, k: string, dir = trialDir()): Promis
   const text = job.bundle_version > 0 ? await readBundle(dir, id, job.bundle_version) : null;
   let rooms: ReturnType<typeof pageRooms> = [];
   try { rooms = text === null ? [] : pageRooms(JSON.parse(text)); } catch { rooms = []; }
-  const rr = await rows<RoomRow>(sql`select room_key, panel, src_id, name, kind, w_cm, d_cm, draft, ${PENDING} as pending, dims_ok
+  const rr = await rows<RoomRow>(sql`select room_key, panel, src_id, name, kind, w_cm, d_cm, contour, draft, ${PENDING} as pending, dims_ok
       from trial_room_edits where job_id = ${id} order by created_at, room_key`);
   const or = await rows<OpRow>(sql`select op_key, panel, kind, c, width_cm, removed, draft from trial_opening_edits
       where job_id = ${id} and ${PENDING} order by created_at, op_key`);
@@ -55,7 +63,9 @@ export async function editsView(id: string, k: string, dir = trialDir()): Promis
     rooms: pend.map((r) => {
       const d = r.draft ? jsonOf<Record<string, unknown>>(r.draft) : null;
       return { room: roomByKey(rooms, r.room_key)?.id ?? null, panel: r.panel, srcId: r.src_id, name: d ? String(d.name) : r.name,
-        kind: d ? String(d.kind) : r.kind, w_cm: d ? (d.w_cm as number | null) : r.w_cm, d_cm: d ? (d.d_cm as number | null) : r.d_cm };
+        kind: d ? String(d.kind) : r.kind, w_cm: d ? (d.w_cm as number | null) : r.w_cm, d_cm: d ? (d.d_cm as number | null) : r.d_cm,
+        // черновик — полное состояние комнаты: ключа контура в нём нет — тяги нет (как `confirmDrafts`: столбец берёт `draft->'contour'`)
+        contour: contourOut(d ? d.contour : r.contour) };
     }),
     openings: or.map((o) => {
       const d = o.draft ? jsonOf<Record<string, unknown>>(o.draft) : null;

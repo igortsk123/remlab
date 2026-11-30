@@ -281,7 +281,10 @@ export type TrialEditsView = {
   ok: true; version: number; drafts: number; confirmedAt: string | null; roomsOk: string[];
   /** Черновики, снятые перечитыванием плана после последнего подтверждения (пусто — ничего не снято). */
   dropped: TrialDroppedDraft[];
-  rooms: { room: string | null; panel: string; srcId: string; name: string; kind: string; w_cm: number | null; d_cm: number | null }[];
+  /** `contour` — контур комнаты после тяги стены (S4; null — комнату тянули только габаритами или не тянули): страница после перезагрузки
+   *  рисует тягу из него, а не масштабирует прежний контур. */
+  rooms: { room: string | null; panel: string; srcId: string; name: string; kind: string; w_cm: number | null; d_cm: number | null;
+    contour?: [number, number][] | null }[];
   openings: { panel: string; key: string; kind: TrialOpeningKind; c: [number, number]; w_cm: number; removed: boolean }[];
 };
 
