@@ -19,7 +19,8 @@
    "spravka": [
     {"fajl": "tools/floorplan/etazhi/storozh.py", "tekst": ["П11т"]}
    ],
-   "fajly_net": ["tools/floorplan/etazhi/tolshchina.py"]
+   "fajly_net": [],
+   "_fajly_net": "30.11 директор router: tools/floorplan/etazhi/tolshchina.py теперь — другой модуль (замер толщины стен по пикселям для 3D, R-TRY-TOLSHCHINA-PIKSELI, ADR-0524, T-20261130-tolshchina-po-pikselyam), не сторож П11т; возврат сторожа по-прежнему ловят ключ p11t, функции и слова в storozh.py (в т.ч. tolshchina)"
   }
  ]
 }
