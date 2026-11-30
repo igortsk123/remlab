@@ -1,0 +1,606 @@
+{
+ "version": 1,
+ "name": "Two-room apartment with kitchen, separate bathroom and WC, four built-in closets",
+ "units": "m",
+ "meta": {
+  "source": "image",
+  "scale_note": "Scale comes from the printed dimensions: room 9 is 3.12 x 4.61, room 10 is 3.15 x 5.67, kitchen 6 is 2.28 x 3.00, the hall is 3.75 long with a 0.90 corridor, the bath is 1.52 and the WC 0.77. The printed areas add up to 50.9 m2, which matches the listing (51 m2 total, kitchen 6.8 m2). The photo is taken at an angle, so I squared the plan up. I assumed wall thicknesses of 0.4 m (exterior) and 0.12 to 0.2 m (interior). Overall confidence is moderate: about 0.1 to 0.2 m.",
+  "notes": "No balcony is drawn on this sheet, although the listing mentions one, so I left it out. The position and width of the entrance door are guessed: it seems to open from the lower part of the hall toward the stairwell on the right. The step or jog near closet 3 was simplified to a straight wall. Door positions come from the short tick lines and are approximate. The widths of closets 2 and 3 are estimated, so their polygons do not match the printed 0.4 and 0.6 m2. The width of closet 8 (1.50 printed) was reduced so it fits next to closet 7 (1.60). The doors of closets 7 and 8 are assumed to open from room 9. The circle symbol in the kitchen (possibly a gas riser or stove) was left out. The window widths were measured from the drawing. The level height of 2.54 is printed on the plan (h=2.54)."
+ },
+ "levels": [
+  {
+   "id": "L0",
+   "height": 2.54,
+   "walls": [
+    {
+     "id": "w1",
+     "from": [
+      0.2,
+      0.2
+     ],
+     "to": [
+      6.2,
+      0.2
+     ],
+     "kind": "exterior",
+     "thickness": 0.4
+    },
+    {
+     "id": "w2",
+     "from": [
+      0.2,
+      0.2
+     ],
+     "to": [
+      0.2,
+      11.75
+     ],
+     "kind": "exterior",
+     "thickness": 0.4
+    },
+    {
+     "id": "w3",
+     "from": [
+      0.2,
+      11.75
+     ],
+     "to": [
+      3.62,
+      11.75
+     ],
+     "kind": "exterior",
+     "thickness": 0.4
+    },
+    {
+     "id": "w4",
+     "from": [
+      3.62,
+      0.2
+     ],
+     "to": [
+      3.62,
+      7.37
+     ],
+     "kind": "interior",
+     "thickness": 0.2
+    },
+    {
+     "id": "w5",
+     "from": [
+      3.62,
+      7.37
+     ],
+     "to": [
+      3.62,
+      11.75
+     ],
+     "kind": "exterior",
+     "thickness": 0.2
+    },
+    {
+     "id": "w6",
+     "from": [
+      3.62,
+      7.37
+     ],
+     "to": [
+      6.2,
+      7.37
+     ],
+     "kind": "exterior",
+     "thickness": 0.2
+    },
+    {
+     "id": "w7",
+     "from": [
+      6.2,
+      0.2
+     ],
+     "to": [
+      6.2,
+      7.37
+     ],
+     "kind": "exterior",
+     "thickness": 0.4
+    },
+    {
+     "id": "w8",
+     "from": [
+      0.2,
+      5.07
+     ],
+     "to": [
+      3.62,
+      5.07
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "w9",
+     "from": [
+      0.2,
+      5.82
+     ],
+     "to": [
+      3.62,
+      5.82
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "w10",
+     "from": [
+      2.06,
+      5.07
+     ],
+     "to": [
+      2.06,
+      5.82
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "w11",
+     "from": [
+      3.62,
+      3.46
+     ],
+     "to": [
+      6.2,
+      3.46
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "w12",
+     "from": [
+      4.68,
+      3.46
+     ],
+     "to": [
+      4.68,
+      6.56
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "w13",
+     "from": [
+      4.68,
+      5.1
+     ],
+     "to": [
+      6.2,
+      5.1
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "w14",
+     "from": [
+      4.68,
+      5.99
+     ],
+     "to": [
+      6.2,
+      5.99
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "w15",
+     "from": [
+      4.68,
+      6.56
+     ],
+     "to": [
+      6.2,
+      6.56
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "w16",
+     "from": [
+      5.37,
+      5.99
+     ],
+     "to": [
+      5.37,
+      6.56
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    }
+   ],
+   "openings": [
+    {
+     "id": "win1",
+     "wall": "w1",
+     "type": "window",
+     "offset": 1.0,
+     "width": 1.47
+    },
+    {
+     "id": "win2",
+     "wall": "w1",
+     "type": "window",
+     "offset": 4.05,
+     "width": 1.35
+    },
+    {
+     "id": "win3",
+     "wall": "w3",
+     "type": "window",
+     "offset": 0.67,
+     "width": 1.28
+    },
+    {
+     "id": "d_entry",
+     "wall": "w7",
+     "type": "door",
+     "offset": 6.42,
+     "width": 0.65
+    },
+    {
+     "id": "d_r9",
+     "wall": "w4",
+     "type": "door",
+     "offset": 3.6,
+     "width": 0.8
+    },
+    {
+     "id": "d_r10",
+     "wall": "w4",
+     "type": "door",
+     "offset": 5.9,
+     "width": 0.8
+    },
+    {
+     "id": "d_kitchen",
+     "wall": "w11",
+     "type": "door",
+     "offset": 0.18,
+     "width": 0.7
+    },
+    {
+     "id": "d_bath",
+     "wall": "w12",
+     "type": "door",
+     "offset": 0.69,
+     "width": 0.6
+    },
+    {
+     "id": "d_wc",
+     "wall": "w12",
+     "type": "door",
+     "offset": 1.79,
+     "width": 0.6
+    },
+    {
+     "id": "d_c7",
+     "wall": "w8",
+     "type": "door",
+     "offset": 0.4,
+     "width": 0.6
+    },
+    {
+     "id": "d_c8",
+     "wall": "w8",
+     "type": "door",
+     "offset": 2.1,
+     "width": 0.6
+    },
+    {
+     "id": "d_c2",
+     "wall": "w15",
+     "type": "door",
+     "offset": 0.1,
+     "width": 0.45
+    },
+    {
+     "id": "d_c3",
+     "wall": "w15",
+     "type": "door",
+     "offset": 0.77,
+     "width": 0.5
+    }
+   ],
+   "rooms": [
+    {
+     "id": "r9",
+     "name": "Комната 9",
+     "polygon": [
+      [
+       0.2,
+       0.2
+      ],
+      [
+       3.62,
+       0.2
+      ],
+      [
+       3.62,
+       5.07
+      ],
+      [
+       0.2,
+       5.07
+      ]
+     ],
+     "area": 14.4,
+     "floor": "wood"
+    },
+    {
+     "id": "r6",
+     "name": "Комната 6",
+     "polygon": [
+      [
+       3.62,
+       0.2
+      ],
+      [
+       6.2,
+       0.2
+      ],
+      [
+       6.2,
+       3.46
+      ],
+      [
+       3.62,
+       3.46
+      ]
+     ],
+     "area": 6.8,
+     "floor": "tile"
+    },
+    {
+     "id": "r7",
+     "name": "Комната 7",
+     "polygon": [
+      [
+       0.2,
+       5.07
+      ],
+      [
+       2.06,
+       5.07
+      ],
+      [
+       2.06,
+       5.82
+      ],
+      [
+       0.2,
+       5.82
+      ]
+     ],
+     "area": 1.0
+    },
+    {
+     "id": "r8",
+     "name": "Комната 8",
+     "polygon": [
+      [
+       2.06,
+       5.07
+      ],
+      [
+       3.62,
+       5.07
+      ],
+      [
+       3.62,
+       5.82
+      ],
+      [
+       2.06,
+       5.82
+      ]
+     ],
+     "area": 0.9
+    },
+    {
+     "id": "r10",
+     "name": "Комната 10",
+     "polygon": [
+      [
+       0.2,
+       5.82
+      ],
+      [
+       3.62,
+       5.82
+      ],
+      [
+       3.62,
+       11.75
+      ],
+      [
+       0.2,
+       11.75
+      ]
+     ],
+     "area": 17.9,
+     "floor": "wood"
+    },
+    {
+     "id": "r1",
+     "name": "Комната 1",
+     "polygon": [
+      [
+       3.62,
+       3.46
+      ],
+      [
+       4.68,
+       3.46
+      ],
+      [
+       4.68,
+       6.56
+      ],
+      [
+       6.2,
+       6.56
+      ],
+      [
+       6.2,
+       7.37
+      ],
+      [
+       3.62,
+       7.37
+      ]
+     ],
+     "area": 5.9
+    },
+    {
+     "id": "r5",
+     "name": "Ванная",
+     "polygon": [
+      [
+       4.68,
+       3.46
+      ],
+      [
+       6.2,
+       3.46
+      ],
+      [
+       6.2,
+       5.1
+      ],
+      [
+       4.68,
+       5.1
+      ]
+     ],
+     "area": 2.0,
+     "floor": "tile"
+    },
+    {
+     "id": "r4",
+     "name": "Туалет",
+     "polygon": [
+      [
+       4.68,
+       5.1
+      ],
+      [
+       6.2,
+       5.1
+      ],
+      [
+       6.2,
+       5.99
+      ],
+      [
+       4.68,
+       5.99
+      ]
+     ],
+     "area": 1.0,
+     "floor": "tile"
+    },
+    {
+     "id": "r2",
+     "name": "Комната 2",
+     "polygon": [
+      [
+       4.68,
+       5.99
+      ],
+      [
+       5.37,
+       5.99
+      ],
+      [
+       5.37,
+       6.56
+      ],
+      [
+       4.68,
+       6.56
+      ]
+     ],
+     "area": 0.4
+    },
+    {
+     "id": "r3",
+     "name": "Комната 3",
+     "polygon": [
+      [
+       5.37,
+       5.99
+      ],
+      [
+       6.2,
+       5.99
+      ],
+      [
+       6.2,
+       6.56
+      ],
+      [
+       5.37,
+       6.56
+      ]
+     ],
+     "area": 0.6
+    }
+   ],
+   "furniture": [
+    {
+     "id": "f_tub",
+     "type": "bathtub",
+     "center": [
+      5.65,
+      4.28
+     ],
+     "size": [
+      1.5,
+      0.7
+     ],
+     "rotation": 0
+    },
+    {
+     "id": "f_basin",
+     "type": "basin",
+     "center": [
+      4.98,
+      3.75
+     ],
+     "size": [
+      0.4,
+      0.35
+     ],
+     "rotation": 0
+    },
+    {
+     "id": "f_wc",
+     "type": "toilet",
+     "center": [
+      5.8,
+      5.55
+     ],
+     "size": [
+      0.4,
+      0.65
+     ],
+     "rotation": 90
+    }
+   ],
+   "stairs": []
+  }
+ ]
+}

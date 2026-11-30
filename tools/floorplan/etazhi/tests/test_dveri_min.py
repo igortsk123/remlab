@@ -83,6 +83,29 @@ check(DM.primenit(src, n, VKL) is src and 'короче' in n[0], 'стена 0,
 p = DM.primenit(plan([op('d1', 'w_out', 1.0, 0.35, s=100)], units='cm', s=100), [], VKL)
 check(abs(get(p, 'd1')['width'] - 80) < 1e-6, 'единицы см: 35 → 80')
 
+# Кадры мерки (ответы Opus как были, фикстуры fixtures/dveri_min/): №09 арка шириной 0 → не дверь; №03 дверь ниши 0,69 м → не шире ниши − 0,1
+FX = Path(__file__).resolve().parent / 'fixtures' / 'dveri_min'
+
+
+def fx(name):
+    return json.loads((FX / name).read_text(encoding='utf-8'))
+
+
+src, n = fx('kazan-14168446.json'), []
+check(DM.primenit(src, n, VKL) is src and any('arch_k' in x and 'не дверь' in x for x in n), '№09 kazan-14168446: arch_k 0,0001 м < 0,2 — не трогаю')
+src = fx('kazan-14168446.json')
+get(src, 'arch_k')['width'] = 0.25                                           # −контроль: та же арка 0,25 м — уже дверь, расширяется
+p = DM.primenit(src, [], VKL)
+check(p is not src and abs(get(p, 'arch_k')['width'] - 0.6) < 1e-9, '№09 −контроль: арка 0,25 м → 0,6 (санузел)')
+src, n = fx('kazan-12601364.json'), []
+check(DM.primenit(src, n, VKL) is src and any('d_c2' in x and 'сторона комнаты' in x for x in n), '№03 kazan-12601364: ниша 0,69 − 0,1 < 0,7 — не трогаю')
+src = fx('kazan-12601364.json')
+for r in src['levels'][0]['rooms']:                                           # −контроль: та же ниша шириной 1,0 м — дверь 0,7 влезает
+    if r['name'] == 'Комната 2':
+        r['polygon'] = [[4.68, 5.99], [5.68, 5.99], [5.68, 6.56], [4.68, 6.56]]
+p = DM.primenit(src, [], VKL)
+check(p is not src and abs(get(p, 'd_c2')['width'] - 0.7) < 1e-9, '№03 −контроль: ниша 1,0 м → дверь 0,7')
+
 # −контроль кода: без правила (порог 0) вкл ничего не меняет
 src = plan([op('d1', 'w_out', 1.0, 0.35)])
 check(DM.primenit(src, [], dict(VKL, uzhe_m=0.0)) is src, 'порог 0 — правило не срабатывает (контроль)')

@@ -5,8 +5,10 @@
 нарисованную дверь, в 3D такой проём — дефект для покупателя. Ширина → минимум по виду: вход 0,8 · санузел 0,6 · межкомнатная 0,7.
 Вид — как `neutral_names.room_facts` и П3 сторожа: центр проёма касается комнаты ≤ `touch_m`; вход = касается ровно одной комнаты;
 санузел = касается комнаты с именем санузла (`sanuzel_re`); иначе межкомнатная.
-Расширение — от центра поровну; не влезает — сдвиг вдоль стены в её пределах. Не трогаем (заметка с причиной): стена короче нового проёма;
-новый проём ближе `zazor_m` к другому проёму той же стены; нет стены / битые поля. Окна не трогаем никогда.
+Расширение — от центра поровну; не влезает — сдвиг вдоль стены в её пределах. Не трогаем (заметка с причиной): ширина < `ne_dver_m`
+(0,2 м — не дверь, а прочтение: арка шириной 0); стена короче нового проёма; сторона комнаты, куда ведёт проём, минус `otstup_m` (0,1 м)
+уже нового проёма (дверь ниши шире самой ниши); новый проём ближе `zazor_m` к другому проёму той же стены; нет стены / битые поля.
+Окна не трогаем никогда.
 Пороги и выключатель — `dveri_min.json` (у каждого `_why`); `enabled: false` → план тот же объект (байт в байт).
 Модуль чистый (без shapely): вход не меняет — копия. Тест — tests/test_dveri_min.py."""
 import copy
@@ -40,8 +42,8 @@ def _dist_poly(px, py, poly):
     return min(_dist_seg(px, py, *poly[i], *poly[(i + 1) % n]) for i in range(n))
 
 
-def vid(lv, pt_m, k, pr=PRAVILA):
-    """Вид проёма по центру (м): 'vhod' | 'sanuzel' | 'mezhkomnatnaya'."""
+def _kasaniya(lv, pt_m, k, pr=PRAVILA):
+    """Комнаты, которых касается центр проёма (м): [(комната, контур в м)]."""
     touch = []
     for r in lv.get('rooms') or []:
         try:
@@ -49,12 +51,33 @@ def vid(lv, pt_m, k, pr=PRAVILA):
         except (KeyError, TypeError, ValueError):
             continue
         if len(poly) >= 3 and _dist_poly(pt_m[0], pt_m[1], poly) <= pr['touch_m']:
-            touch.append(r)
+            touch.append((r, poly))
+    return touch
+
+
+def vid(lv, pt_m, k, pr=PRAVILA):
+    """Вид проёма по центру (м): 'vhod' | 'sanuzel' | 'mezhkomnatnaya'."""
+    touch = [r for r, _p in _kasaniya(lv, pt_m, k, pr)]
     if len(touch) == 1:
         return 'vhod'
     if any(re.search(pr['sanuzel_re'], str(r.get('name') or ''), re.I) for r in touch):
         return 'sanuzel'
     return 'mezhkomnatnaya'
+
+
+def storona(lv, pt_m, ux, uy, k, pr=PRAVILA):
+    """Самая короткая сторона комнат, куда ведёт проём (м): у каждой касаемой комнаты — сторона контура вдоль стены проёма
+    (параллельна, ≤ touch_m от центра). Нет такой стороны ни у одной — None (ограничения нет)."""
+    best = None
+    for r, poly in _kasaniya(lv, pt_m, k, pr):
+        for i in range(len(poly)):
+            (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % len(poly)]
+            L = math.hypot(x2 - x1, y2 - y1)
+            if L == 0 or abs(((x2 - x1) * uy - (y2 - y1) * ux) / L) > 0.1:   # не вдоль стены (> ~6°)
+                continue
+            if _dist_seg(pt_m[0], pt_m[1], x1, y1, x2, y2) <= pr['touch_m']:
+                best = L if best is None else min(best, L)
+    return best
 
 
 def primenit(plan, notes=None, pr=PRAVILA) -> dict:
@@ -78,15 +101,26 @@ def primenit(plan, notes=None, pr=PRAVILA) -> dict:
                 off, wid = float(o['offset']) * k, float(o['width']) * k
             except (KeyError, TypeError, ValueError, IndexError):
                 continue
-            if wid <= 0 or wid >= pr['uzhe_m']:
+            if wid >= pr['uzhe_m']:
+                continue
+            if wid < pr['ne_dver_m']:
+                notes.append(f'узкая дверь ур.{li} {o.get("id")} {wid:.2f} м < {pr["ne_dver_m"]} м: не дверь, а прочтение — не трогаю')
                 continue
             ln = math.hypot(bx - ax, by - ay)
+            if ln <= 0:
+                continue
+            ux, uy = (bx - ax) / ln, (by - ay) / ln
             c = off + wid / 2
-            v = vid(lv, (ax + (bx - ax) / ln * c, ay + (by - ay) / ln * c) if ln > 0 else (ax, ay), k, pr)
+            pt = (ax + ux * c, ay + uy * c)
+            v = vid(lv, pt, k, pr)
             nw = float(pr['min_m'][v])
             tag = f'ур.{li} {o.get("id")} ({VID_RU[v]}) {wid:.2f} м'
             if ln < nw:
                 notes.append(f'узкая дверь {tag}: стена {ln:.2f} м короче {nw} м — не трогаю')
+                continue
+            st = storona(lv, pt, ux, uy, k, pr)
+            if st is not None and st - pr['otstup_m'] < nw:
+                notes.append(f'узкая дверь {tag}: сторона комнаты {st:.2f} м − {pr["otstup_m"]} м уже {nw} м — не трогаю')
                 continue
             no = min(max(c - nw / 2, 0.0), ln - nw)
             sosedi = []
