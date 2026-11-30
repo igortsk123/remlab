@@ -5,7 +5,7 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, checkHref, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
+  MARK_LABEL, checkHref, listaLine, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
   sheetImageHref, sizeNote, startHref, tourLink, uluchshenieLine, uluchshenieTask, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
@@ -24,6 +24,32 @@ const job = (over: Partial<TrialJobView> = {}): TrialJobView => trialJobView.par
   roomEdit: null, roomEditError: null, tourUpdate: null, ask: null, reader: "etazhi", queueBusy: false, ...over,
 });
 const at = (sec: number) => new Date(Date.parse(T0) + sec * 1000).toISOString();
+
+describe("строка «лист для модели» на Э4 (T-20261130-risuyushchij-v5, TG 2671/2680)", () => {
+  const withL = (f: unknown): EtazhiBlock => etazhiBlock.parse({ ...BLOCK, lista: f });
+  const L = { razmerDo: [1184, 1417], razmerPosle: [2152, 2576], k: 1.818, pochemu: "prokhody", maska: "ok", p10Do: 6, p10Posle: 11, kontrast: true };
+  it("поля нет — строки нет (агента не было / прежний раннер)", () => {
+    expect(BLOCK.lista).toBeUndefined();
+    expect(listaLine(BLOCK)).toBeNull();
+  });
+  it("узкие проходы: размер до → после, p10 до → после, во сколько и почему, контраст — по-русски и по-английски", () => {
+    expect(listaLine(withL(L))).toBe("Лист для модели: 1184×1417 → 2152×2576, ×1,82 (узкие проходы между стенами); узкий проход (p10) 6 → 11 т.; контраст поднят");
+    expect(listaLine(withL(L), "en")).toBe("Sheet for the model: 1184×1417 → 2152×2576, ×1.82 (narrow passages between walls); narrowest passages (p10) 6 → 11 px; contrast raised");
+  });
+  it("мелкий лист (правило 800), маска стен пуста, не трогали, контраст не менялся — честно в строке", () => {
+    const small = { razmerDo: [231, 217], razmerPosle: [800, 752], k: 3.463, pochemu: "maloe", maska: "pusta", p10Do: null, p10Posle: null, kontrast: true };
+    expect(listaLine(withL(small))).toBe("Лист для модели: 231×217 → 800×752, ×3,46 (лист меньше 800 точек по длинной стороне); маска стен пуста — проходы не мерили; контраст поднят");
+    expect(listaLine(withL(small), "en")).toBe("Sheet for the model: 231×217 → 800×752, ×3.46 (the sheet is under 800 px on its long side); wall mask is empty — passages not measured; contrast raised");
+    const same = { razmerDo: [832, 879], razmerPosle: [832, 879], k: 1, pochemu: "ne_trogali", maska: "ok", p10Do: 155, p10Posle: 155, kontrast: false };
+    expect(listaLine(withL(same))).toBe("Лист для модели: 832×879 → 832×879 (не увеличивали: лист не мелкий, проходы не узкие); узкий проход (p10) 155 → 155 т.; контраст не менялся");
+    expect(listaLine(withL(same), "en")).toBe("Sheet for the model: 832×879 → 832×879 (left as is: the sheet is not small and the passages are not narrow); narrowest passages (p10) 155 → 155 px; contrast unchanged");
+  });
+  it("схема: причина только из списка, размер — пара чисел, k ≤ 8", () => {
+    expect(etazhiBlock.safeParse({ ...BLOCK, lista: { ...L, pochemu: "ещё" } }).success).toBe(false);
+    expect(etazhiBlock.safeParse({ ...BLOCK, lista: { ...L, razmerDo: [1184] } }).success).toBe(false);
+    expect(etazhiBlock.safeParse({ ...BLOCK, lista: { ...L, k: 9 } }).success).toBe(false);
+  });
+});
 
 describe("строка улучшателя на Э4 (T-try-S3, часть 2)", () => {
   const U = { chitali: "ishodnik+uluchshennoe", versiya: ZADANIE_VERSIYA, md5: "6936f23d", W: 400, H: 300, snapshotP: "20261129-1520-uluchsh-P", stroka: "Строка Б.", ploshchad: "Общая площадь квартиры: 41,5 м²" } as const;

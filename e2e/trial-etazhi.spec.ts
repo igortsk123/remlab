@@ -118,11 +118,19 @@ test("ход: в очереди → читается → проверяется 
   await snap(page, "hod-proveryaem-plan-en");
   await page.goto(urlRu);
   await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toContainText("Проверяем план…", { timeout: 15_000 });
-  await finish(request, lease, block("ready"), { status: "area", areaM2: 54.3, areaSrc: "both" });
+  await finish(request, lease, block("ready", { lista: { razmerDo: [1184, 1417], razmerPosle: [2152, 2576], k: 1.818, pochemu: "prokhody", maska: "ok", p10Do: 6, p10Posle: 11, kontrast: true } }), { status: "area", areaM2: 54.3, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
   // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно; плана ещё нет — кнопки 3D нет
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
+  // T-20261130-risuyushchij-v5 (TG 2680): служебная строка «лист для модели» — размер до → после, узкий проход до → после, во сколько и почему, контраст; RU и EN, телефон и ПК — в кадрах
+  await expect(page.getByTestId("check-lista")).toHaveText("Лист для модели: 1184×1417 → 2152×2576, ×1,82 (узкие проходы между стенами); узкий проход (p10) 6 → 11 т.; контраст поднят");
+  await snap(page, "lista-dlya-modeli-ru");
+  await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}&lang=en`);
+  await expect(page.getByTestId("check-lista")).toHaveText("Sheet for the model: 1184×1417 → 2152×2576, ×1.82 (narrow passages between walls); narrowest passages (p10) 6 → 11 px; contrast raised");
+  await snap(page, "lista-dlya-modeli-en");
+  await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);
+  await expect(page.getByTestId("check-lista")).toBeVisible();
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
   await expect(page.getByTestId("check-soon")).toHaveCount(0);   // «пока нет: правка стен» снято (T-20261130-2d-otkat): тяга стены сохраняется
   await expect(page.getByTestId("check-sheet")).toHaveJSProperty("complete", true);
