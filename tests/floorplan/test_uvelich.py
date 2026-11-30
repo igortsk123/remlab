@@ -18,6 +18,10 @@ import try_etazhi as TE  # noqa: E402
 import uvelich as U  # noqa: E402
 
 R = U.rules()
+assert R['gaps']['on'] is True and R['gaps']['mask_source'] == 'ink_layers'      # боевой файл: шаг по проходам включён, маска — готовый слой стен
+R['gaps']['on'] = False                                           # тесты ниже про правило 800 и контраст — проходы выключены (свои тесты — RG)
+RG = U.rules()
+RG['gaps']['mask_source'] = 'kachestvo'                           # детерминированный источник маски для синтетических листов
 
 
 def sheet(w, h, fill=(255, 255, 255), ink=(0, 0, 0), scale=1.0):
@@ -143,10 +147,91 @@ def test_all_thresholds_in_one_rules_file():
     """Пороги — в `uvelich_rules.json`, а не числами в коде: в модуле нет числовых литералов порогов."""
     src = Path(U.__file__).read_text(encoding='utf-8')
     consts = {n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool)}
-    for number in (800, 170, 50, 2.5, 1.5, 1.2, 4, 4.0, 92, 25, 10):
+    for number in (800, 170, 50, 2.5, 1.5, 1.2, 56, 2576, 4, 4.0, 92, 25, 10):
         assert number not in consts, number
     assert R['uvelich']['min_long_px'] == 800 and R['uvelich']['k_max'] == 4.0
     assert R['kontrast']['range_max'] == 170 and R['kontrast']['std_max'] == 50 and (R['kontrast']['clip'], R['kontrast']['clip_soft']) == (2.5, 1.5)
+
+
+# ---------------------------------------------------------------- шаг по проходам (владелец TG 2671) ----
+
+def walls_sheet(w, h, spacing, stroke=8):
+    """Лист: рамка и вертикальные стены через `spacing` точек (комнаты рядом) — зазор между стенами по строкам = spacing − stroke; бумага чуть шумит."""
+    rng = np.random.default_rng(5)
+    a = np.clip(236 + rng.normal(0, 1.5, (h, w, 1)) + np.zeros((h, w, 3)), 0, 255).astype(np.uint8)
+    cv2.rectangle(a, (20, 20), (w - 20, h - 20), (0, 0, 0), stroke)
+    for x in range(20 + spacing, w - 20, spacing):
+        cv2.line(a, (x, 20), (x, h - 20), (0, 0, 0), stroke)
+    return Image.fromarray(a)
+
+
+def test_gaps_big_sheet_with_narrow_passages_is_enlarged():
+    """Лист ≥ 800 (правило длинной стороны не трогает), проходы узкие: p10 × k1 < 56 → k = min(4, 56/p10) — лист увеличен."""
+    im = walls_sheet(1000, 800, spacing=30)                       # зазор ≈ 22 точки
+    out, m = U.prepare(im, RG)
+    assert U.factor(1000, 800, RG) == 1.0
+    assert m['k_pochemu'] == 'проходы' and 2.0 < m['k'] <= RG['uvelich']['k_max']
+    want = min(RG['uvelich']['k_max'], RG['gaps']['target_px'] / m['p10_do'], RG['gaps']['model_long_max'] / 1000.0)      # k = min(4, 56/p10), но не за предел картинки модели
+    assert m['k'] == pytest.approx(want, abs=1e-3)
+    assert m['p10_do'] is not None and m['p10_posle'] is not None and m['p10_posle'] > m['p10_do']       # после увеличения проходы шире
+    assert out.size[0] > 1000 and max(out.size) <= RG['gaps']['model_long_max']
+
+
+def test_gaps_big_sheet_with_wide_passages_untouched():
+    out, m = U.prepare(walls_sheet(1000, 800, spacing=240), RG)       # комнаты по 232 точки; (последняя полоса не уже остальных)
+    assert m['k'] == 1.0 and m['k_pochemu'] == 'не трогали' and out.size == (1000, 800)
+    assert m['p10_do'] >= RG['gaps']['target_px']
+
+
+def test_gaps_negative_control_switch_off_means_no_step():
+    """−контроль: шаг выключен — тот же узкий лист идёт как есть (≥ 800 не трогаем), в журнале причина."""
+    off = {**RG, 'gaps': {**RG['gaps'], 'on': False}}
+    out, m = U.prepare(walls_sheet(1000, 800, spacing=30), off)
+    assert m['k'] == 1.0 and out.size == (1000, 800) and 'проходы выключены' in m['k_pochemu']
+
+
+def test_gaps_empty_mask_only_800_rule_with_journal_line():
+    blank = Image.fromarray(np.full((217, 231, 3), 255, np.uint8))
+    out, m = U.prepare(blank, RG)
+    assert m['p10_do'] is None and m['k'] == pytest.approx(800 / 231, abs=1e-3) and out.size[0] == 800
+    assert 'маска стен пуста' in m['k_pochemu'] and m['k_pochemu'].startswith('правило 800')
+    big_blank, mb = U.prepare(Image.fromarray(np.full((900, 1200, 3), 255, np.uint8)), RG)
+    assert mb['k'] == 1.0 and 'маска стен пуста' in mb['k_pochemu'] and big_blank.size == (1200, 900)
+
+
+def test_gaps_model_long_limit_and_never_downscale():
+    r = {**RG, 'gaps': {**RG['gaps'], 'model_long_max': 1200}}
+    out, m = U.prepare(walls_sheet(1000, 800, spacing=30), r)
+    assert max(out.size) <= 1200 and m['k'] == pytest.approx(1.2, abs=1e-3) and m['k_pochemu'] == 'проходы'      # потолок картинки модели
+    k, why = U.choose_k(3000, 2000, 10.0, {**RG, 'gaps': {**RG['gaps'], 'model_long_max': 2576}})
+    assert k == 1.0 and why == 'не трогали'                      # лист уже больше предела модели — не уменьшаем
+
+
+def test_gaps_choose_k_cases():
+    assert U.choose_k(231, 217, 8.0, RG)[0] == 4.0 and U.choose_k(231, 217, 8.0, RG)[1] == 'проходы'      # 56/8 = 7 → потолок ×4
+    assert U.choose_k(231, 217, 20.0, RG)[1] == 'правило 800'                                            # 20 × 3,46 = 69 ≥ 56 — правило 800 хватает
+    assert U.choose_k(1000, 800, 40.0, RG)[0] == pytest.approx(1.4)                                       # 56/40
+    assert U.choose_k(1000, 800, 56.0, RG) == (1.0, 'не трогали')                                         # ровно на цели — не трогаем
+    assert U.choose_k(1000, 800, None, RG)[1].endswith('только правило длинной стороны)')
+
+
+def test_gaps_wall_stroke_matches_kachestvo_lista():
+    """Маска стен «kachestvo» считает штрих как `kachestvo_lista.features`: те же числа (способ взят оттуда, не придуман)."""
+    import importlib.util
+    p = Path(__file__).resolve().parents[2] / 'tools' / 'floorplan' / 'etazhi' / 'kachestvo_lista.py'
+    spec = importlib.util.spec_from_file_location('kl_for_uvelich_test', p)
+    kl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kl)
+    im = walls_sheet(1000, 800, spacing=120, stroke=10)
+    f = kl.features(cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR))
+    _mask, stroke = U.wall_mask(np.array(im), RG, 'kachestvo')
+    assert f['stroke'] > 0 and stroke == pytest.approx(f['stroke'], rel=0.05)
+
+
+def test_gaps_meta_fields_for_trace():
+    _out, m = U.prepare(walls_sheet(1000, 800, spacing=30), RG)
+    for key in ('p10_do', 'p10_posle', 'k', 'k_pochemu', 'razmer_do', 'razmer_posle', 'prokhody_n', 'shtrikh_sten', 'prokhody_on'):
+        assert key in m, key
 
 
 # ---------------------------------------------------------------- добавка v5 ----

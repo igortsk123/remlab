@@ -6,6 +6,26 @@
     "k_max": 4.0,
     "_why": "длинная сторона < min_long_px → k = min(k_max, min_long_px / длинная), LANCZOS4; длинная ≥ min_long_px — лист не трогаем (TG 2640/2641)"
   },
+  "gaps": {
+    "on": true,
+    "mask_source": "ink_layers",
+    "target_px": 56,
+    "pct": 10,
+    "model_long_max": 2576,
+    "gap_min_px": 2,
+    "min_runs": 50,
+    "max_side": 2400,
+    "bg_kernel_min": 15,
+    "bg_kernel_frac": 0.03,
+    "ink_min_diff": 40,
+    "ink_bg_frac": 0.25,
+    "big_blob_frac": 0.002,
+    "ridge_min_px": 20,
+    "open_frac_of_stroke": 0.5,
+    "open_min_px": 3,
+    "wall_min_px": 200,
+    "_why": "Шаг по проходам (владелец TG 2668/2671, «на все фотографии /try»): по маске СТЕН меряем зазоры между соседними стенами по строкам и столбцам (пробеги фона между пикселями стен), берём target-процентиль pct (10-й, не минимум). Если p10 × k1 < target_px (56) → k = min(k_max, target_px / p10) — даже у листа ≥ min_long_px; k не больше model_long_max (2576) по длинной стороне картинки модели (предел входа новых Opus по документации Anthropic, vision: длинная сторона до 2576 точек, ≈ 28 точек на клетку; листы не уменьшаем). Маска стен — способ etazhi/kachestvo_lista.features (чернила темнее местной бумаги на ink_min_diff / ink_bg_frac, штрих по гребню крупных пятен big_blob_frac, стены = открытие чернил ядром open_frac_of_stroke штриха, не меньше open_min_px — тот же ink_t, что у признака «обрезано»); листы крупнее max_side считаются уменьшенными. gap_min_px — пробег короче дыра маски, не проход; min_runs — меньше пробегов: маска не годна, остаётся правило длинной стороны (строка в журнал: k_pochemu)."
+  },
   "kontrast": {
     "on": true,
     "range_max": 170,
@@ -16,7 +36,7 @@
     "tile": 8,
     "soft_sat_max": 25,
     "soft_bg_std_min": 10,
-    "_why": "CLAHE по яркости L (LAB) ВСЕМ листам: блёклый (размах p2..p98 < range_max или СКО < std_max) — clip, уже контрастный — мягко clip_ok, серый фото-скан (почти нет цвета, неровный фон) — не сильнее clip_soft; цвет заливки (a/b) не трогаем"
+    "_why": "CLAHE по яркости L (LAB) ВСЕМ листам: блёклый (размах p2..p98 < range_max или СКО < std_max) — clip, уже контрастный — мягко clip_ok, серый фото-скан (почти нет цвета и неровный фон) — не сильнее clip_soft; цвет заливки (a/b) не трогаем"
   },
   "jpeg_quality": 92
 }
