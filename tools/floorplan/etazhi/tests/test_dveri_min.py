@@ -106,6 +106,21 @@ for r in src['levels'][0]['rooms']:                                           # 
 p = DM.primenit(src, [], VKL)
 check(p is not src and abs(get(p, 'd_c2')['width'] - 0.7) < 1e-9, '№03 −контроль: ниша 1,0 м → дверь 0,7')
 
+# −контроль (совет 113): вкл — широкие проёмы и арки не сужаются, двери ≥ 0,5 м и окна не тронуты (синтетика и оба кадра мерки целиком)
+src = plan([op('d1', 'w_out', 1.0, 0.35), op('a1', 'w_ab', 0.5, 1.6, 'passage'), op('d2', 'w_bc', 1.0, 0.9), op('d3', 'w_bc', 2.5, 0.5),
+            op('o1', 'w_out', 2.5, 1.2, 'window')])
+p = DM.primenit(src, [], VKL)
+check(all(get(p, i) == get(src, i) for i in ('a1', 'd2', 'd3', 'o1')) and get(p, 'd1') != get(src, 'd1'),
+      'арка 1,6, двери 0,9 и 0,5, окно — без изменений; рядом узкая 0,35 расширена')
+for name in ('kazan-12601364.json', 'kazan-14168446.json'):
+    src = fx(name)
+    p = DM.primenit(src, [], VKL)
+    k = DM.UNIT_M.get(src.get('units') or 'm', 1.0)
+    ploho = [o['id'] for li, lv in enumerate(src['levels']) for o in lv.get('openings') or []
+             for o2 in [next(x for x in p['levels'][li]['openings'] if x['id'] == o['id'])]
+             if float(o2['width']) < float(o['width']) or ((o['type'] == 'window' or float(o['width']) * k >= 0.5) and o2 != o)]
+    check(not ploho, f'{name}: сужений 0, двери ≥ 0,5 / арки / окна не тронуты {ploho or ""}')
+
 # −контроль кода: без правила (порог 0) вкл ничего не меняет
 src = plan([op('d1', 'w_out', 1.0, 0.35)])
 check(DM.primenit(src, [], dict(VKL, uzhe_m=0.0)) is src, 'порог 0 — правило не срабатывает (контроль)')
