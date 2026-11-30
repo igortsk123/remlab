@@ -558,6 +558,91 @@ def test_straight_room_keeps_old_frame_bytes():
         assert fr['control']['iou'] >= 0.9
 
 
+# ───────────────────────── А2: контур poly и проёмы на его рёбрах ─────────────────────────
+
+SLANT = [(0, 0), (500, 0), (500, 400), (0, 150)]                         # одна косая стена (под ~27°), остальные прямые
+
+
+def _strict_cfg():
+    return dict(TR.rules(), ortho_area_change_max=0.001)
+
+
+def _skew_edges(ring):
+    return [i for i in range(len(ring))
+            if abs(ring[(i + 1) % len(ring)][0] - ring[i][0]) > 1 and abs(ring[(i + 1) % len(ring)][1] - ring[i][1]) > 1]
+
+
+def test_poly_ring_is_true_contour_ccw_with_core_inside():
+    """А2: контур `poly` — настоящий (площадь и вершины листа), против часовой, ядро лежит внутри; косое ребро — ровно одно."""
+    fr = TR.ortho_frame(CUT_CORNER, _strict_cfg())
+    ring = TR.poly_ring(fr, TR.rules())
+    assert ring and len(ring) == 5
+    ar = TR.Polygon(ring)
+    assert ar.exterior.is_ccw
+    assert abs(ar.area - TR.Polygon(CUT_CORNER).area) / TR.Polygon(CUT_CORNER).area < 0.005
+    assert ar.buffer(2.0).contains(fr['poly'])
+    assert len(_skew_edges(ring)) == 1
+
+
+def test_poly_ring_none_when_switch_off_or_room_straight():
+    """Выключатель `poly.enabled=false` и прямая комната (кадр без `true`) — контура нет: страница как до А2, побайтно."""
+    fr = TR.ortho_frame(CUT_CORNER, _strict_cfg())
+    off = dict(TR.rules(), poly=dict(TR.rules()['poly'], enabled=False))
+    assert TR.poly_ring(fr, off) is None
+    assert TR.poly_ring(TR.ortho_frame(RECT), TR.rules()) is None
+
+
+def test_poly_openings_sit_on_their_edges_with_edge_number_and_offset():
+    """Дверь в середине косой стены — на косом ребре, посередине; окно у прямой стены — на её ребре; далёкий проём не ставится."""
+    cfg = TR.rules()
+    fr = TR.ortho_frame(CUT_CORNER, _strict_cfg())
+    ring = TR.poly_ring(fr, cfg)
+    skew = _skew_edges(ring)[0]
+    near = {'kind': 'door', 'widthCm': 90, 'c': (525, 425), 'exterior': False, '_idx': 7}
+    win = {'kind': 'window', 'widthCm': 120, 'c': (300, 0), 'exterior': True, '_idx': 3}
+    far = {'kind': 'door', 'widthCm': 90, 'c': (5000, 5000), 'exterior': False, '_idx': 8}
+    ops, dropped = TR.poly_openings(fr, ring, [near, win, far], cfg)
+    assert dropped == [8]
+    d = next(o for o in ops if o['kind'] == 'door')
+    assert d['edge'] == skew
+    (ax, ay), (bx, by) = ring[skew], ring[(skew + 1) % len(ring)]
+    L = math.hypot(bx - ax, by - ay)
+    assert d['offset_cm'] + d['width_cm'] <= L - 1.0 + 1e-6 and d['offset_cm'] >= 1.0
+    assert abs(d['offset_cm'] + d['width_cm'] / 2 - L / 2) < 3.0
+    w = next(o for o in ops if o['kind'] == 'window')
+    assert w['edge'] not in _skew_edges(ring) and w['sill_cm'] and w['height_cm']
+
+
+def test_poly_open_passage_stays_portal_with_lintel_on_every_edge():
+    """П. 9.11 «в»: широкий внутренний проход без дуги на ребре контура — портал с перемычкой (`kind=opening`, без `open`/`junction`):
+    стоек угла и заглушки у косого ребра нет, вырез до потолка открыл бы небо клином (класс TG 855)."""
+    cfg = TR.rules()
+    fr = TR.ortho_frame(CUT_CORNER, _strict_cfg())
+    ring = TR.poly_ring(fr, cfg)
+    wide = {'kind': 'door', 'widthCm': 130, 'c': (525, 425), 'exterior': False, 'arc': False, '_idx': 4}
+    ops, dropped = TR.poly_openings(fr, ring, [wide], cfg)
+    assert not dropped and len(ops) == 1
+    assert ops[0]['kind'] == 'opening' and 'open' not in ops[0] and 'junction' not in ops[0]
+
+
+def test_poly_opening_at_corner_slides_along_edge_not_dropped():
+    """Проём у самого угла сдвигается вдоль ребра и ложится целиком (≤ половины ширины) — иначе его место осталось бы глухой стеной."""
+    cfg = TR.rules()
+    fr = TR.ortho_frame(CUT_CORNER, _strict_cfg())
+    ring = TR.poly_ring(fr, cfg)
+    skew = _skew_edges(ring)[0]
+    ax, ay = ring[skew]
+    src = fr['T']
+    # точка листа, чей образ лежит у начала косого ребра: обратного преобразования нет — берём вершину контура листа
+    corner = next(p for p in CUT_CORNER if math.hypot(src(p)[0] - ax, src(p)[1] - ay) < 1.0)
+    other = (450, 500) if corner == (600, 350) else (600, 350)
+    k = 15 / math.hypot(other[0] - corner[0], other[1] - corner[1])         # центр окна — в 15 см от угла, края — за угол
+    c = (corner[0] + (other[0] - corner[0]) * k, corner[1] + (other[1] - corner[1]) * k)
+    o = {'kind': 'window', 'widthCm': 80, 'c': c, 'exterior': True, '_idx': 1}
+    ops, dropped = TR.poly_openings(fr, ring, [o], cfg)
+    assert not dropped and len(ops) == 1 and ops[0]['offset_cm'] >= 1.0
+
+
 def test_small_noise_is_kept():
     noisy = [(0, 0), (250, 3), (500, 0), (502, 200), (500, 400), (0, 398)]
     ad = TR.adapt(result([room('r1', 'living', noisy)], [op('window', (250, 0), 150, True), op('door', (100, 400), 90)]))

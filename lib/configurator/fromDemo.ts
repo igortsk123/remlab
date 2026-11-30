@@ -228,6 +228,28 @@ export function openings(room: DemoRoom): Opening[] {
     }));
 }
 
+/** Проёмы на рёбрах контура комнаты с косыми стенами (А2): `edge` + смещение вдоль ребра; прочие поля — как у `openings`. */
+export function polyOpenings(room: DemoRoom): Opening[] {
+  const n = room.poly?.length ?? 0;
+  return (room.poly_openings ?? []).flatMap((o): Opening[] => {
+    const edge = o.edge, width = o.width_cm;
+    if (width === undefined || width <= 0 || edge === undefined || !Number.isInteger(edge) || edge < 0 || edge >= n) return [];
+    return [{
+      kind: o.kind === "window" || o.kind === "opening" ? o.kind : ("door" as const),
+      wall: "north" as const,   // у проёма на ребре сторона не читается — поле обязательно для схемы
+      edge,
+      offsetCm: Math.max(0, o.offset_cm ?? 0),
+      widthCm: width,
+      ...(o.sill_cm !== undefined ? { sillCm: o.sill_cm } : {}),
+      ...(o.height_cm !== undefined ? { heightCm: o.height_cm } : {}),
+      ...(o.hinge === "end" || o.hinge === "right" ? { hinge: "right" as const } : {}),
+      ...(o.swing_cm !== undefined ? { swingCm: o.swing_cm } : {}),
+      ...(o.is_entrance === true ? { isEntrance: true } : {}),
+      ...(o.kind === "opening" && o.open === true ? { open: true } : {}),
+    }];
+  });
+}
+
 /** Пристройки комнаты тура (T-20261111-08): остаток контура за порталом — с размерами, проёмы тем же переводом, что у комнаты. */
 export function annexes(room: DemoRoom): Annex[] {
   return (room.annexes ?? [])
@@ -380,6 +402,13 @@ export function fromDemoVariant(data: DemoData, variantId: string, ctx: DemoCont
       ...(r.geo.finish ? { finish: finishPassport(r.geo.finish) } : {}),
       openings: openings(r.geo),
       ...(annexes(r.geo).length ? { annexes: annexes(r.geo) } : {}),
+      // КОСЫЕ СТЕНЫ (А2): контур комнаты — от угла ядра, в квартиру переносится сдвигом комнаты; проёмы на рёбрах — как есть
+      ...(r.geo.poly && r.geo.poly.length >= 3
+        ? {
+            poly: r.geo.poly.map(([px, py]): [number, number] => [px + r.ox, py + r.oy]),
+            polyOpenings: polyOpenings(r.geo),
+          }
+        : {}),
     })),
     slots: parts.flatMap((x) => x.slots),
     cameras: parts.flatMap((x) => x.cameras),
