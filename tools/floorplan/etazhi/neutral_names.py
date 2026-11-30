@@ -2,7 +2,10 @@
 """T-98/14 п.10 (владелец TG 3449; правило директора 26.11 20:0x: «считать ИМЕНА СЛОВАМИ на листе»):
   words=True  (на листе есть имена словами) → имена с листа не трогаем; английские — перевод по словарю (Room→Комната, Kitchen→Кухня, Hall→Прихожая, Corridor→Коридор, Bathroom→Санузел, WC→Туалет,
                 Balcony→Балкон, Loggia→Лоджия, Storage/Wardrobe/Closet→Кладовая/Гардеробная, Bedroom→Спальня);
-  words=False (слов нет: только номера/площади/размеры или пусто) → «Комната N» (N = номер комнаты с листа, если он есть в имени: «3», «5 (room)», «17 Room»; иначе следующий свободный);
+  words=False (слов нет: только номера/площади/размеры или пусто) → «Комната N» (N — следующий свободный). Номер листа в имени Opus («3», «5 (room)», «17 Room») —
+                номер подписи, не имя: в имя НЕ ставится («Комната», одинаковые — «Комната 1», «Комната 2»); номер вернёт сверка номеров (`try_etazhi.imena_po_nomeram`),
+                только если сверила его с этой комнатой — иначе на чужой квартире листа в итог шли чужие номера (bWQn3SF1, директор router 30.11, T-20261130-golaya-cifra);
+                «Комната» меньше ZHILAYA_MIN_M2 — «Помещение» (жилой не бывает);
                 исключения — только по видимому в ответе: плита/столешница → Кухня; унитаз+ванна → Санузел; ванна → Ванная; унитаз → Туалет; помещение без потолка/балкон (geometry: ceiling:false, use) → Лоджия/Балкон;
   words=None  (неизвестно) → только перевод английских имён, остальное не трогаем.
                 правило по проёмам (T-try-E8, директор router 29.11, владелец TG 2176; на ВСЕ планы): «Комната N» — только помещению с ОКНОМ; без окна и касается входной двери квартиры → «Прихожая»;
@@ -52,6 +55,7 @@ UNIT_M = {'m': 1.0, 'cm': 0.01, 'mm': 0.001, 'ft': 0.3048, 'in': 0.0254}     # �
 TOUCH_M = 0.30          # проём «касается» комнаты: расстояние от центра проёма до комнаты ≤ 0,30 м — как у П3 сторожа (storozh.TOUCH_M)
 NARROW_M = 1.5          # «Коридор»: короткая сторона помещения ≤ 1,5 м — число из брифа директора (T-try-E8, TG 2176), не подбор
 ELONG = 2.5             # «Коридор»: длинная/короткая сторона ≥ 2,5 — оттуда же
+ZHILAYA_MIN_M2 = 4.0    # «Комната» (жилая) — не меньше 4 м², иначе «Помещение»: жилая по СП 54.13330 ≥ 8 м², половина — запас на неточный контур Opus (T-20261130-golaya-cifra)
 CORRIDOR_MIN_DOORS = 2  # «Коридор» — ещё и ПРОХОД: у вытянутого помещения ≥ 2 двери (одна дверь — кладовая/гардероб/туалет, их не называем коридором). Добавка рабочего к брифу по кадрам мерки
 #                         (10 смен глазом 29.11: кладовые, гардеробные и туалеты 1,4–3,8 м² с одной дверью выходили «Коридором»); 1 — буква брифа (только форма); отчёт E8 даёт числа обоих
 OUTDOOR_RE = re.compile(r'балкон|лодж|balcon|loggia|terrace', re.I)
@@ -162,6 +166,16 @@ def table_name(name, kind=None):
             return ru + (f' {num}' if num else '')
         return ru + (f' {num}' if num and ru in ('Комната', 'Спальня') else '')
     return s
+
+
+def _ploshchad_m2(plan, r):
+    """Площадь контура комнаты, м² (единицы плана — UNIT_M); контур не прочитать — бесконечность (правило «малой» не срабатывает)."""
+    try:
+        k = UNIT_M.get(str(plan.get('units') or 'm'), 1.0)
+        pg = Polygon([(x * k, y * k) for x, y in r['polygon']])
+        return float(pg.area if pg.is_valid else pg.buffer(0).area)
+    except Exception:  # noqa: BLE001
+        return float('inf')
 
 
 def room_facts(plan, lv):
@@ -312,12 +326,13 @@ def guess_name(lv, ri, facts, fix, living):
 
 def neutral(plan, words):
     rep = {'слова_на_листе': words, 'переименовано': [], 'оставлено_по_видимому': [], 'по_проёмам': [], 'переведено': 0, 'нейтральных': 0,
-           'догадки': [], 'подписи_рф': []}
+           'догадки': [], 'подписи_рф': [], 'номер_листа_снят': [], 'малые': []}
     new = copy.deepcopy(plan)
     for lv in new['levels']:
         furn = lv.get('furniture', [])
         rooms = lv.get('rooms', [])
-        used = {sheet_number(r.get('name')) for r in rooms if not is_guess(r.get('name'))} - {None}
+        used = {sheet_number(r.get('name')) for r in rooms if not is_guess(r.get('name'))         # номера листа, что останутся в именах (без слов — только «1ж»)
+                and (words is not False or rf_label(r.get('name')))} - {None}
         has_guess = any(is_guess(r.get('name')) for r in rooms)
         facts = room_facts(plan, lv) if (words is False or has_guess) else None
         signs = (facts['rooms'] if facts and facts['windows'] else None) if words is False else None      # = room_signs(plan, lv)
@@ -400,8 +415,15 @@ def neutral(plan, words):
                     rep['по_проёмам'].append((r.get('id'), nm, 'без окна, вытянутое, проход'))
                 else:
                     word = 'Помещение' if (sg and not sg['window']) else 'Комната'     # у каждого слова свой счёт: «Комната 1», «Помещение 1»
-                    nm = take(word, sheet_number(old))      # «Помещение» — без окна, не вход и не вытянутое: жилой не назовём; «Комната» — с окном или данных о проёмах нет
-                    if word == 'Помещение':
+                    if word == 'Комната' and _ploshchad_m2(plan, r) < ZHILAYA_MIN_M2:     # жилой меньше 4 м² не бывает
+                        word = 'Помещение'
+                        rep['малые'].append((r.get('id'), old))
+                    if sheet_number(old):                   # номер листа — не имя: без номера, номер вернёт сверка номеров, если сверит
+                        nm = word
+                        rep['номер_листа_снят'].append((r.get('id'), old))
+                    else:
+                        nm = take(word)                     # «Помещение» — без окна, не вход и не вытянутое: жилой не назовём; «Комната» — с окном или данных о проёмах нет
+                    if word == 'Помещение' and sg and not sg['window']:
                         rep['по_проёмам'].append((r.get('id'), nm, 'без окна'))
                     rep['нейтральных'] += 1
             elif is_english(old):                                   # слова есть или неизвестно: только перевод
@@ -426,6 +448,8 @@ def neutral(plan, words):
             for r in lv['rooms']:
                 if r.get('name') == nm:
                     k += 1
+                    while f'{nm} {k}' in names:                     # «Комната 1» уже есть (следующий свободный) — номер дальше, без двух одинаковых
+                        k += 1
                     r['name'] = f'{nm} {k}'
                     rep['переименовано'].append((r.get('id'), nm, r['name']))
     rep['применено'] = bool(rep['переименовано'])
