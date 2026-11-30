@@ -455,6 +455,31 @@ def test_perenos_podpis_za_kraem_svoej_komnaty():
     t3['stroki'][0]['ploshchad'] = cell(30.0)
     _nom, sv3 = run(t3, plan(), fit=FIT)
     assert sv3['slitye'] == {'1': {'metki': ['1', '2'], 'stroki': [0, 1]}} and sv3['itog']['pereneseno'] == 0
+    # −контроль (совет 114): в комнате-источнике три точки — после переноса осталось бы две; не переносим, все три «слились»
+    t4 = tab()
+    t4['stroki'][0]['pt'] = [430, 150]
+    t4['stroki'][2]['pt'] = [800, 250]
+    _nom, sv4 = run(t4, plan(), fit=FIT)
+    assert sv4['itog']['pereneseno'] == 0 and sv4['slitye']['1']['stroki'] == [0, 1, 2] and set(sv4['novye']) == {'0', '2'}
+
+
+def test_perenos_stroka_v_zhurnal_zadaniya(tmp_path, monkeypatch):
+    """Совет 114: каждый перенос — строка в журнал задания (частота по журналам), имена итога — как при сверке."""
+    import json
+    import try_etazhi as TE
+    t = tab()
+    t['stroki'][0]['pt'] = [430, 150]
+    t['nomera'] = NM.sobrat(t)
+    (tmp_path / 'komnaty.json').write_text(json.dumps(t, ensure_ascii=False), encoding='utf-8')
+    (tmp_path / 'plan.json').write_text(json.dumps(plan()), encoding='utf-8')
+    (tmp_path / 'fit.json').write_text(json.dumps(dict(FIT, sheet_px=list(SHEET))), encoding='utf-8')
+    zh = []
+    monkeypatch.setattr(TE, 'log', zh.append)
+    res = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r%d' % i, 'name': 'Комната'} for i in range(4)]}]}
+    import types
+    TE.nomera_v_result(types.SimpleNamespace(wd=str(tmp_path), sheet=None), res, tmp_path / 'plan.json', tmp_path / 'fit.json')
+    assert 'номера листа: номер 1: точка легла за край комнаты «Комната» (0,3 м) — перенесена в неё' in zh, zh
+    assert [r['name'] for r in res['panels'][0]['rooms']] == ['Помещение 1', 'Помещение 2', 'Помещение 3', 'Помещение 4']
 
 
 def test_zona_bez_steny_i_ploshchad_skhoditsya():
@@ -477,6 +502,28 @@ def test_zona_bez_steny_i_ploshchad_skhoditsya():
     t['stroki'][0]['ploshchad'] = t['stroki'][1]['ploshchad'] = cell(5.0)
     _n, s3 = run(t, p, fit=FIT, sheet=_list_steny())
     assert s3['zony'] == {} and s3['itog']['slilis'] == 2
+
+
+def test_dve_zony_bez_tolstoj_linii_mezhdu_tochkami():
+    """Совет 114: две зоны на одном листе (синтетика). Opus нарисовал два открытых пространства 9×3 и 9×3,5; на листе между ними толстая стена,
+    внутри каждого — только пунктир зоны (2 px, тоньше стены): обе пары номеров — зоны, сверены 4 из 4, «слились» 0, имена через « + ».
+    −контроль: в нижнем пространстве между подписями толстая стена (12 px) — нижнее «слились», верхнее зона, как было."""
+    import try_etazhi as TE
+    p = plan([(0, 0, 9, 3), (0, 3, 9, 6.5)])
+    im = _list_steny()
+    im[294:306, :] = 40                                                           # стена между пространствами
+    for y in range(12, 640, 20):
+        im[y:y + 10, 399:401] = 40                                                # пунктир зоны 2 px по x = 4 м
+    _nom, sv = run(tab(), p, fit=FIT, sheet=im)
+    assert sv['zony'] == {'0': {'metki': ['1', '2'], 'stroki': [0, 1]}, '1': {'metki': ['3', '4'], 'stroki': [2, 3]}}, sv['zony']
+    assert sv['slitye'] == {} and sv['raskhozhdeniya'] == [] and sv['itog']['v_zone'] == 4 and sv['itog']['sovpali_vse']
+    res = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r0', 'name': 'Комната'}, {'id': 'p0-r1', 'name': 'Комната'}]}]}
+    TE.imena_po_nomeram(res, {'stroki': tab()['stroki'], 'nomera': _nom}, sv)
+    assert [r['name'] for r in res['panels'][0]['rooms']] == ['Помещение 1 + Помещение 2', 'Помещение 3 + Помещение 4']
+    im2 = im.copy()
+    im2[306:640, 394:406] = 40
+    _n, s2 = run(tab(), p, fit=FIT, sheet=im2)
+    assert set(s2['zony']) == {'0'} and s2['slitye'] == {'1': {'metki': ['3', '4'], 'stroki': [2, 3]}} and s2['itog']['slilis'] == 2
 
 
 def test_stena_mezhdu_po_maske_kruzhkov():
