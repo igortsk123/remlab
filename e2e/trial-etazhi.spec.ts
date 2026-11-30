@@ -96,14 +96,16 @@ const mark = (id: string) => pg`select mark, comment, reader, snapshot, verdict,
 test("ход: в очереди → читается → проверяется → готово; из ссылки владельца — на страницу проверки; отметка уходит в базу", async ({ page, request }) => {
   const { id, k } = await upload(page);
   const steps = page.locator("ul");
-  await expect(page.getByText("План получен")).toBeVisible();
-  await expect(page.getByText("Лист читается")).toBeVisible();
-  await expect(page.getByText("Ответ проверяется")).toBeVisible();
+  await expect(page.getByText("Фото плана получено")).toBeVisible();
+  await expect(page.getByText("План читается")).toBeVisible();
+  await expect(page.getByText("3D-план строится")).toBeVisible();
+  await expect(page.getByText("3D-план сверяется с фото")).toBeVisible();
+  await expect(page.getByText(/ваша очередь|Таблица размеров/)).toHaveCount(0);
   const lease = await claim(request, id);
   await stage(request, lease, "labels");
-  await expect(steps.locator("li[data-state]", { hasText: "Лист читается" })).toHaveAttribute("data-state", "run", { timeout: 15_000 });
+  await expect(steps.locator("li[data-state]", { hasText: "План читается" })).toHaveAttribute("data-state", "run", { timeout: 15_000 });
   await stage(request, lease, "walls");
-  await expect(steps.locator("li[data-state]", { hasText: "Ответ проверяется" })).toHaveAttribute("data-state", "run", { timeout: 15_000 });
+  await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toHaveAttribute("data-state", "run", { timeout: 15_000 });
   await snap(page, "hod-proveryaetsya");
   await finish(request, lease, block("ready"), { status: "area", areaM2: 54.3, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });

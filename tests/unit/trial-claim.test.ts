@@ -41,7 +41,7 @@ type Lib = {
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
 
-const ENV_KEYS = ["TRIAL_QUEUE_MAX", "TRIAL_DAILY_CAP", "TRIAL_OWN_KEY", "TRIAL_KEEP_SOURCE_FOR_TOUR"] as const;
+const ENV_KEYS = ["TRIAL_QUEUE_MAX", "TRIAL_DAILY_CAP", "TRIAL_OWN_KEY", "TRIAL_KEEP_SOURCE_FOR_TOUR", "TRIAL_KOMNATY_SHOW"] as const;
 const lsDir = async () => (await fs.readdir(DIR).catch(() => [] as string[])).sort();
 const row = async (id: string) => (await pg`select * from trial_jobs where id = ${id}`)[0]!;
 const expire = (id: string, sec = 1) => pg`update trial_jobs set lease_until = now() - make_interval(secs => ${sec}) where id = ${id}`;
@@ -85,6 +85,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
     await fs.rm(DIR, { recursive: true, force: true });
     await fs.mkdir(DIR, { recursive: true });
     for (const k of ENV_KEYS) delete process.env[k];
+    process.env.TRIAL_KOMNATY_SHOW = "1";   // тесты ниже — про ручную таблицу комнат (по умолчанию её нет, система сама жмёт «Далее»: `_trial-komnaty-db.ts`)
   });
 
   afterAll(async () => {

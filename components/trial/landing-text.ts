@@ -47,7 +47,7 @@ const en = {
   waiting: {
     h2: "While we finish the tour", lead: "The 3D opens first, furniture and the image follow.",
     // названия шагов образца — из `lib/trial/steps.ts:ETAZHI_TITLES` (один источник с экраном /try/<id>); здесь только подписи под ними
-    subs: { received: "floorplan-flat-215.pdf", table: "7 rooms · 77.2 m²" },
+    subs: { received: "floorplan-flat-215.pdf" },
     note: "Times vary by floor plan", ready: "Your links are ready", open: "Open your link", buyer: "Buyer link",
     phTitle: "AI image loading…", phText: "it'll appear here",
     mailTitle: "Rather not wait?", mailText: "We'll email you the links.", mailPh: "you@agency.co.uk", mailLabel: "Email", mailBtn: "Email me",
@@ -112,7 +112,7 @@ const ru: LandingText = {
   },
   waiting: {
     h2: "Пока мы доделываем тур", lead: "Сначала откроется 3D, мебель и картинка появятся следом.",
-    subs: { received: "floorplan-flat-215.pdf", table: "7 комнат · 77,2 м²" },
+    subs: { received: "floorplan-flat-215.pdf" },
     note: "Время зависит от плана", ready: "Ваши ссылки готовы", open: "Открыть вашу ссылку", buyer: "Ссылка для покупателя",
     phTitle: "AI-картинка загружается…", phText: "появится здесь",
     mailTitle: "Не хотите ждать?", mailText: "Пришлём ссылки на почту.", mailPh: "you@agency.ru", mailLabel: "Почта", mailBtn: "Прислать",

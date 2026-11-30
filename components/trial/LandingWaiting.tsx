@@ -8,12 +8,12 @@ import l from "@/components/trial/landing.module.css";
 import { textOf, type TrialLang } from "@/lib/trial/i18n";
 import { etazhiTitle, type EtazhiKey } from "@/lib/trial/steps";
 
-// Образец — те же шаги и тексты, что на экране задания (`lib/trial/steps.ts:ETAZHI_TITLES`); время — по часам системы, без времени у таблицы
+// Образец — те же шаги и тексты, что на экране задания (`lib/trial/steps.ts:ETAZHI_TITLES`); время — по часам системы
 const SAMPLE: (Pick<WaitStep, "state" | "at"> & { key: EtazhiKey })[] = [
   { key: "received", state: "done", at: "0:00" },
   { key: "read", state: "done", at: "0:38" },
-  { key: "table", state: "done" },
   { key: "build", state: "run", at: "…" },
+  { key: "check", state: "next" },
   { key: "ready", state: "next" },
 ];
 
