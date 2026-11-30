@@ -150,7 +150,9 @@ def wall_shell(plan: dict, k: float):
 # ── привязка подписи листа к плану ─────────────────────────────────────────────────────────────────────────
 
 def register(rooms: list, labels: list, sheet_px: tuple, PV: dict) -> dict | None:
-    """Копия `storozh.register`: labels — [(x, y, площадь)] в ПИКСЕЛЯХ листа. → {'ax','bx','ay','by','n','how'} или None."""
+    """Пары «подпись ↔ комната той же площади», RANSAC по двум парам (как `storozh.register`), но масштаб ОДИН на обе оси (директор router 30.11:
+    независимые оси растягивали лист — nVWykO по Y на 25 %, внизу ошибка до 2,25 м): s — проекция вектора центров на вектор подписей
+    (наименьшие квадраты без поворота). labels — [(x, y, площадь)] в ПИКСЕЛЯХ листа. → {'ax','bx','ay','by','n','how'} или None."""
     mdx, mdy = PV['min_sep_dolya'] * sheet_px[0], PV['min_sep_dolya'] * sheet_px[1]
     pairs = []
     for i, (_x, _y, a) in enumerate(labels):
@@ -160,7 +162,6 @@ def register(rooms: list, labels: list, sheet_px: tuple, PV: dict) -> dict | Non
     if len(pairs) < PV['min_par']:
         return None
     cen = [r['geom'].centroid for r in rooms]
-    lo, hi = PV['otnoshenie_osej']
     best = None
     for u in range(len(pairs)):
         for v in range(u + 1, len(pairs)):
@@ -170,9 +171,10 @@ def register(rooms: list, labels: list, sheet_px: tuple, PV: dict) -> dict | Non
             dx, dy = labels[i2][0] - labels[i1][0], labels[i2][1] - labels[i1][1]
             if abs(dx) < mdx or abs(dy) < mdy:
                 continue
-            ax, ay = (cen[j2].x - cen[j1].x) / dx, (cen[j2].y - cen[j1].y) / dy
-            if ax <= 0 or ay <= 0 or not lo <= ax / ay <= hi:
+            s = ((cen[j2].x - cen[j1].x) * dx + (cen[j2].y - cen[j1].y) * dy) / (dx * dx + dy * dy)
+            if s <= 0:
                 continue
+            ax = ay = s
             bx, by = cen[j1].x - ax * labels[i1][0], cen[j1].y - ay * labels[i1][1]
             good = sum(1 for (i, j) in pairs if rooms[j]['geom'].buffer(0.15).contains(Point(ax * labels[i][0] + bx, ay * labels[i][1] + by)))
             if best is None or good > best['n']:
@@ -262,11 +264,13 @@ def privyazka(tablica: dict, plan: dict, *, sheet_px=None, fit: dict | None = No
     L = [t for t in L if t[0]['nomer'] not in obsh]
     lab_area = [(x, y, a) for (_r, x, y, a) in L if a is not None]
 
-    T = None
-    if len(lab_area) >= 1:
+    # наложение по чернилам ПЕРВЫМ, если оно точное (доля точек стен в 3 px ≥ fit_pervym_doli_3px); иначе по площадям; нет — наложение с порогом надёжности
+    Tf = fit_T(fit, PV)
+    T = Tf if Tf and (fit.get('inliers_share_le_3px') or 0) >= PV['fit_pervym_doli_3px'] else None
+    if T is None and len(lab_area) >= 1:
         T = register(rooms, lab_area, (sw, sh), PV)
     if T is None:
-        T = fit_T(fit, PV)
+        T = Tf
     o.update(L=L, obsh=obsh, T=T)
     if T is None:
         o['prichina'] = 'нет привязки подписей к плану (по площадям — меньше 3 пар, по чернилам — подгонка ненадёжна или не дана)'
