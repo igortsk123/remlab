@@ -78,7 +78,8 @@ def thresholds(rules: dict, env=None) -> tuple[int, int, int, int]:
     env = os.environ if env is None else env
     p = rules.get('porog') or {}
     out = []
-    for key, name, dflt in (('pyat_chasov', 'UCHETKI_FIVE_MAX', 100), ('nedelya', 'UCHETKI_WEEK_MAX', 100), ('predpochtenie_pyat_chasov', None, 100), ('predpochtenie_nedelya', None, 100)):
+    # предпочтение 5 ч = порог стража, КОТОРЫЙ ДЕЙСТВУЕТ в этом прогоне: `OPUS_AGENT_FIVE_PAUSE` (/try кладёт туда свой порог ворот, opus_agent.five_pause) важнее файла
+    for key, name, dflt in (('pyat_chasov', 'UCHETKI_FIVE_MAX', 100), ('nedelya', 'UCHETKI_WEEK_MAX', 100), ('predpochtenie_pyat_chasov', 'OPUS_AGENT_FIVE_PAUSE', 100), ('predpochtenie_nedelya', None, 100)):
         v = (env.get(name) if name else None) or p.get(key, dflt)
         try:
             v = int(v)
@@ -209,8 +210,10 @@ def claude_cmd(acct: dict, args: list[str], env=None) -> list[str]:
     envs = ['HOME=' + acct['home'], 'USER=' + user, 'LOGNAME=' + user, 'PATH=%s/.local/bin:/usr/local/bin:/usr/bin:/bin' % acct['home'], 'LANG=C.UTF-8']
     if mot:
         envs.append('CLAUDE_CODE_MAX_OUTPUT_TOKENS=' + mot)
+    ob = acct.get('obertka')                              # claude-po-ssh.sh (ответ 125 п.3, как в claude-common.sh с 30.11 20:40): оборвалась ssh — гасит claude на той стороне, сирот нет
+    prog = (shlex.quote(ob) + ' ' if ob else '') + shlex.quote(acct['claude'])
     remote = 'mkdir -p %s && cd %s && exec env -i %s %s %s' % (shlex.quote(acct['cwd']), shlex.quote(acct['cwd']), ' '.join(shlex.quote(e) for e in envs),
-                                                                shlex.quote(acct['claude']), ' '.join(shlex.quote(a) for a in args))
+                                                                prog, ' '.join(shlex.quote(a) for a in args))
     return SSH + [acct['host'], remote]
 
 

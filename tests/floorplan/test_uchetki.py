@@ -224,6 +224,36 @@ def test_remote_command_clean_env_empty_cwd_and_quoting():
     assert U.claude_cmd(loc, ['-p']) == ['/x/claude', '-p'] and U.limit_cmd(loc) == ['/x/limit', '--chisla']
 
 
+def test_remote_command_goes_through_po_ssh_wrapper_when_set():
+    """Ответ 125 п.3: у учёток с `obertka` (common, router) claude идёт через claude-po-ssh.sh (обрыв ssh гасит claude там); у остальных — как было."""
+    a = dict(rules(('a',))['uchetki'][0], obertka='/home/u/.local/bin/claude-po-ssh.sh')
+    s = U.claude_cmd(a, ['-p', 'x y'], {})[-1]
+    assert ' exec env -i HOME=/home/u ' in s and s.endswith(" /home/u/.local/bin/claude-po-ssh.sh /home/u/.local/bin/claude -p 'x y'")
+    plain = U.claude_cmd(rules(('a',))['uchetki'][0], ['-p'], {})[-1]
+    assert 'po-ssh' not in plain and plain.endswith(' /home/u/.local/bin/claude -p')
+
+
+def test_repo_rules_wrapper_on_common_and_router_only():
+    rl = U.load_rules(FP / 'rules' / 'uchetki.json')
+    got = {a['name']: a.get('obertka') for a in rl['uchetki']}
+    assert got['common'] == got['router'] == '/home/common/.local/bin/claude-po-ssh.sh'
+    assert got['pakardev'] is None and got['algor'] is None                                    # локальная и algor — без обёртки (на algor её нет)
+    for n in ('common', 'router'):                                                              # и в итоговой команде она стоит между env -i и claude
+        a = next(x for x in rl['uchetki'] if x['name'] == n)
+        assert U.claude_cmd(a, ['-p'], {})[-1].endswith(' /home/common/.local/bin/claude-po-ssh.sh /home/common/.local/bin/claude -p')
+
+
+def test_soft_preference_follows_guard_threshold_from_env():
+    """Предпочтение 5 ч = порог стража этого прогона (/try кладёт OPUS_AGENT_FIVE_PAUSE = порог ворот): при 100 учётка с 5 ч 93 % идёт первой (проходит оба порога), при 70 из файла — нет."""
+    rl = rules(('a', 'b'), porog={'pyat_chasov': 100, 'nedelya': 100, 'predpochtenie_pyat_chasov': 70, 'predpochtenie_nedelya': 60})
+    nums = {'a': (93, FUT, 10, FUT2), 'b': (50, FUT, 70, FUT2)}       # a: 5 ч высоко, неделя низко; b: 5 ч низко, неделя выше 60
+    assert U.thresholds(rl, {})[2] == 70 and U.thresholds(rl, {'OPUS_AGENT_FIVE_PAUSE': '100'})[2] == 100
+    assert U.pick(rl, env={}, run=Fake(nums), now=NOW)['order'] == ['b', 'a']                        # оба не проходят свои пороги → по 5 ч: b
+    assert U.pick(rl, env={'OPUS_AGENT_FIVE_PAUSE': '100'}, run=Fake(nums), now=NOW)['order'] == ['a', 'b']   # a проходит оба порога → первая
+    with pytest.raises(U.NoAccount, match='OPUS_AGENT_FIVE_PAUSE'):
+        U.thresholds(rl, {'OPUS_AGENT_FIVE_PAUSE': 'x'})
+
+
 def test_journal_has_choice_and_no_request_text_or_keys(jr):
     f = Fake({'a': (1, FUT, 1, FUT2), 'b': (2, FUT, 1, FUT2)}, {'a': limit_event_out, 'b': ok_out})
     U.run_claude(['-p', '--system-prompt', 'СЕКРЕТНАЯ-ФРАЗА'], 'ТЕКСТ-ЗАПРОСА', rules(('a', 'b')), env={'ANTHROPIC_API_KEY': 'К-123'}, run=f, now=NOW)
