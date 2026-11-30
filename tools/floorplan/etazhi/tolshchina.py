@@ -403,6 +403,9 @@ def tolshchina_v_plan(plan, g, fit, rows=None, cfg=None):
             i = ids.get(o.get('wall'))
             if i is not None and o.get('offset') is not None and o.get('width') is not None:
                 opens.setdefault(i, []).append((float(o['offset']) * k, float(o['width']) * k))
+        for w in walls:                                  # повторный проход по плану с прежними полями: устаревшее не оставляем
+            for key in ('thickness_px', 'thickness_px_n', 'thickness_px_ok', 'thickness_px_vid'):
+                w.pop(key, None)
         for i, w in enumerate(walls):
             cls = (rows or {}).get(w.get('id'))
             if rows is not None and cls is not None and cls != 'на линии':
@@ -436,4 +439,26 @@ def tolshchina_v_plan(plan, g, fit, rows=None, cfg=None):
             w['thickness_px_vid'] = r['vid']
             row.update({'thickness_m': med, 'spread_m': spread, 'ok': bool(ok)})
             otchet.append(row)
+    plan2.pop('tolshchina_lista', None)
+    lista = tolshchina_lista(plan2, cfg)
+    if lista:
+        plan2['tolshchina_lista'] = lista
     return plan2, otchet
+
+
+def tolshchina_lista(plan, cfg):
+    """Толщина ЛИСТА по виду стены (ответ советника 133 § 1): медиана `thickness_px` у ok-стен вида — exterior; interior (+ partition), если таких стен ≥ lista_min_walls и
+    их разброс p90−p10 ≤ lista_max_spread_m. Нужна читателю А3 (rab-33), чтобы в одной квартире не было ступенек 0,22 (по пикселям) / 0,40 (типовая): порядок читателя —
+    своя thickness_px → tolshchina_lista своего вида → thickness агента → типовая. → {exterior, n_ext, interior, n_int} (только выполнившие условие) или {}."""
+    groups = {'exterior': [], 'interior': []}
+    for lv in plan.get('levels', []):
+        for w in lv.get('walls') or []:
+            if w.get('thickness_px_ok') is True and w.get('thickness_px') is not None:
+                groups['exterior' if w.get('kind') == 'exterior' else 'interior'].append(float(w['thickness_px']))
+    out = {}
+    for kd, key_n in (('exterior', 'n_ext'), ('interior', 'n_int')):
+        xs = groups[kd]
+        if len(xs) >= cfg['lista_min_walls'] and float(np.percentile(xs, 90) - np.percentile(xs, 10)) <= cfg['lista_max_spread_m']:
+            out[kd] = round(float(np.median(xs)), 2)
+            out[key_n] = len(xs)
+    return out

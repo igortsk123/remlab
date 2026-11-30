@@ -160,6 +160,31 @@ def test_tonkaya_v_pikselyah_ne_ok():
     assert o['p']['ok'] is not True, o['p']
 
 
+def test_tolshchina_lista_naruzhnye():
+    """Хороший: 4 наружные ok-стены с одной толщиной → tolshchina_lista.exterior ≈ 0,30, n_ext 4; перегородка одна (< 3) → interior не пишем."""
+    p2, o = _izmer('zalivka', TRUTH)
+    lst = p2['tolshchina_lista']
+    assert abs(lst['exterior'] - 0.30) <= 0.02 and lst['n_ext'] == 4, lst
+    assert 'interior' not in lst and 'n_int' not in lst
+
+
+def test_tolshchina_lista_razbros_ne_pishem():
+    """Плохой ловится: разброс p90−p10 по виду > 0,06 м (наружные 0,10…0,40) → exterior в листе нет (А3 возьмёт агента, а не «среднюю по больнице»)."""
+    plan, g, fit = _list('zalivka', {'n': 0.10, 'e': 0.20, 's': 0.30, 'w': 0.40, 'p': 0.12})
+    p2, _ = T.tolshchina_v_plan(plan, g, fit)
+    assert 'exterior' not in (p2.get('tolshchina_lista') or {}), p2.get('tolshchina_lista')
+
+
+def test_tolshchina_lista_ustarevshaya_ne_ostayotsya():
+    """Повторный проход по плану со старым tolshchina_lista: на пустом листе её нет."""
+    plan, g, fit = _list('zalivka', TRUTH)
+    p2, _ = T.tolshchina_v_plan(plan, g, fit)
+    assert p2.get('tolshchina_lista')
+    g[:] = 245
+    p3, _ = T.tolshchina_v_plan(p2, g, fit)
+    assert 'tolshchina_lista' not in p3
+
+
 def test_pole_agenta_ne_trogaem():
     """thickness агента остаётся как был (в любых исходах)."""
     plan, g, fit = _list('zalivka', TRUTH)

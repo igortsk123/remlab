@@ -2040,6 +2040,62 @@ def _plan_json(path) -> dict | None:
         return None
 
 
+STENY_RULES = HERE / 'etazhi' / 'rules' / 'steny.json'
+
+
+def tolshchina_po_pikselyam_vkl(path: Path | None = None) -> bool:
+    """Выключатель `etazhi/rules/steny.json → tolshchina_po_pikselyam` (T-20261130-tolshchina-po-pikselyam, ответы советника 126/129/131). Нет файла/ключа — ВЫКЛ."""
+    try:
+        v = json.loads(Path(path or STENY_RULES).read_text(encoding='utf-8')).get('tolshchina_po_pikselyam')
+    except (OSError, ValueError, AttributeError):
+        return False
+    return v is True
+
+
+def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | None = None) -> dict | None:
+    """Толщина каждой стены — по пикселям листа (после привязки): `etazhi/tolshchina.py`. Встаёт сразу после `plan_po_rukam`: план — `opus/plan-clean.json`
+    (с правками человека), привязка — `fit-ruki.json` (если шаг А двигал масштаб), иначе `fit.json`; стены «на линии» — по `overlay/walls.csv` рядом с привязкой.
+    В каждую измеренную стену пишет `thickness_px` (м), `thickness_px_n`, `thickness_px_ok`, `thickness_px_vid`; `thickness` агента не трогает (читатель — А3: пиксели
+    при ok, иначе агент в пределах, иначе 0,40/0,15). Выключатель ВЫКЛ — НИЧЕГО не читает и не пишет, план побайтно как до шага. Сбой — строка в журнал и None (план как есть).
+    → {'sten_v_plane': N, 'izmereno_ok': M, 'privyazka': имя} для журнала или None."""
+    if not tolshchina_po_pikselyam_vkl(switch):
+        return None
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import cv2
+        import tolshchina as TL
+        pc = Path(col['plan'])
+        fp = Path((ruki or {}).get('fit') or col.get('fit') or '')
+        if not fp.is_file() or not pc.is_file():
+            log('толщина по пикселям: нет плана или привязки — пропуск')
+            return None
+        wp = fp.parent / 'walls.csv'
+        if not wp.is_file():
+            log('толщина по пикселям: нет walls.csv рядом с привязкой — пропуск (стены «на линии» неизвестны)')
+            return None
+        plan = json.loads(pc.read_text(encoding='utf-8'))
+        fit = json.loads(fp.read_text(encoding='utf-8'))
+        sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
+        g = cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE)
+        if g is None or 'scale_px_per_unit_cm' not in fit:
+            log('толщина по пикселям: нет листа или масштаба привязки — пропуск')
+            return None
+        if fit.get('sheet_px') and [int(g.shape[1]), int(g.shape[0])] != [int(v) for v in fit['sheet_px']]:
+            log('толщина по пикселям: лист %dx%d не тот, что у привязки %s — пропуск' % (g.shape[1], g.shape[0], fit['sheet_px']))
+            return None
+        rows = {r['стена']: r['класс'] for r in csv.DictReader(wp.open(encoding='utf-8'))}
+        plan2, otchet = TL.tolshchina_v_plan(plan, g, fit, rows=rows)
+        _atomic(pc, json.dumps(plan2, ensure_ascii=False))
+        n_ok = sum(1 for o in otchet if o.get('ok'))
+        zh = {'sten_v_plane': len(otchet), 'izmereno_ok': n_ok, 'privyazka': fp.name}
+        log('толщина по пикселям: стен %d, принято (ok) %d, привязка %s' % (len(otchet), n_ok, fp.name))
+        return zh
+    except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
+        log('толщина по пикселям: сбой %s: %s — план как есть' % (type(e).__name__, e))
+        return None
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
     (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
@@ -2047,6 +2103,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     import pipeline
     potolok = plan_po_pravilam(ctx, col, l5)            # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
     ruki = plan_po_rukam(ctx, col)
+    tolshchina_po_pikselyam(ctx, col, ruki)             # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
     res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
     tekst = ('Общая площадь %s м²' % _m2(kv_obsh)) if kv_obsh else tekst_dlya_chisla(ctx, listing.total_area)

@@ -44,6 +44,7 @@
   "tools/floorplan/uluchsh/rules.json",
   "tools/floorplan/etazhi/dveri_min.json",
   "tools/floorplan/etazhi/okna_balkona.json",
+  "tools/floorplan/etazhi/tolshchina.json",
   "tools/floorplan/etazhi/dver_balkona.json",
   "tools/floorplan/etazhi/storozh_rules.json",
   "tools/floorplan/etazhi/rules/*.json",
