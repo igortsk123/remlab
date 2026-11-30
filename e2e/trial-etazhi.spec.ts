@@ -33,12 +33,12 @@ const ip = () => `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.rand
 type Lease = { id: string; attempt: number; leaseToken: string };
 
 /** Загрузка со ссылки владельца `/try?o=…`: ключ едет на страницу задания (UploadForm). */
-async function upload(page: Page): Promise<{ id: string; k: string }> {
+async function upload(page: Page, withOwner = true): Promise<{ id: string; k: string }> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
-  await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
+  await page.goto(`${BASE}/try?lang=ru${withOwner ? `&o=${OWN}` : ""}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-E.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(SHEET) });
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
-  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru&o=${OWN}$`), { timeout: 15_000 });
+  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru${withOwner ? `&o=${OWN}` : ""}$`), { timeout: 15_000 });
   const u = new URL(page.url());
   return { id: u.pathname.split("/").pop()!, k: u.searchParams.get("k")! };
 }
@@ -145,6 +145,37 @@ test("ход: в очереди → читается → проверяется 
   await expect(page.locator('input[type="file"]')).toHaveCount(1);
   expect(await mark(id)).toMatchObject([{ mark: "learn", comment: "На кухне два окна, а прочитано одно", reader: "etazhi", snapshot: "20261128-0400",
     verdict: "ready", sheet_sha: "0123456789abcdef", synced_at: null }]);
+});
+
+// «Служебный режим» (владелец 30.11, TG 2363, `lib/trial/sluzhebny.ts`): на итоговой странице без ключа владельца — кнопка; нажатие → ручка → страница проверки
+// с серверным ключом (в адресе страницы итога и в её коде ключа нет). Автопереход в тур (2,5 с) в тесте гасим — иначе кнопку не успеть нажать.
+test("служебный режим: на итоге без ключа — кнопка; нажатие открывает страницу проверки; у владельца со ссылкой кнопки нет", async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const st = window.setTimeout.bind(window);
+    (window as unknown as { setTimeout: unknown }).setTimeout = (f: TimerHandler, ms?: number, ...a: unknown[]) => st(f, ms === 2500 ? 3_600_000 : ms, ...a);
+  });
+  const { id, k } = await upload(page, false);
+  expect(page.url()).not.toContain(OWN);
+  const lease = await claim(request, id);
+  await stage(request, lease, "labels");
+  await finish(request, lease, block("ready"), { status: "area", areaM2: 54.3, areaSrc: "both" });
+  const btn = page.getByTestId("trial-staff");
+  await expect(btn).toBeVisible({ timeout: 20_000 });
+  await expect(btn).toHaveText("Служебный режим");
+  expect(await page.content()).not.toContain(OWN);                   // ключа в коде страницы нет
+  await expect(page.getByRole("heading", { name: "Не получилось собрать тур" })).toBeVisible();   // стенд кладёт итог без тура — страница «тура не вышло»: кнопка и тут (страница итога с туром — та же ссылка из `TrialResult`)
+  await snap(page, "b-sluzhebny-knopka");
+  const box = (await btn.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(44);                     // палец
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await btn.click();
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
+  // −контроль: ручка без ключа правки тоже ведёт на проверку; у задания, которого нет, — 404
+  const r = await request.get(`${BASE}/api/trial/${id}/sluzhebny`, { maxRedirects: 0 });
+  expect(r.status()).toBe(302);
+  expect(r.headers()["location"]).toBe(`/try/${id}/check?o=${OWN}`);
+  expect((await request.get(`${BASE}/api/trial/${"B".repeat(22)}/sluzhebny`, { maxRedirects: 0 })).status()).toBe(404);
 });
 
 test("на правку: правила сторожа бытовыми словами, пометка «размер не сходится»; пустой комментарий не уходит", async ({ page, request }) => {

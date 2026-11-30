@@ -16,6 +16,7 @@ import { floorplanResult, type TrialJobView } from "@/contracts/trial";
 import { textOf, tourHref, type TrialLang } from "@/lib/trial/i18n";
 import { checkHref, okOwnerKey } from "@/lib/trial/owner-check";
 import { clock, timer } from "@/lib/trial/steps";
+import { sluzhebnyHref, sluzhebnyVisible } from "@/lib/trial/sluzhebny";
 
 /** Пауза перед переходом: видно, что все шаги готовы, и успеваешь прочесть плашку масштаба. */
 export const OPEN_TOUR_DELAY_MS = 2500;
@@ -81,6 +82,7 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
       {plated && k ? <AreasPlate id={id} k={k} lang={lang} job={job} onSent={refresh} />
         : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : <div className={l.ready} role="status"><b>{ownerCheck ? "Открываю страницу проверки…" : t.done.opening}</b></div>}
       <a className={`${l.btn} ${l.btnPrimary}`} href={href} data-testid="trial-open-tour">{ownerCheck ? "Страница проверки" : t.done.open}</a>
+      {sluzhebnyVisible(job.reader, o) ? <a className={s.staffLink} href={sluzhebnyHref(id, k)} data-testid="trial-staff">{t.done.staff}</a> : null}
     </WaitCard>
   );
 }

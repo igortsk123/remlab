@@ -86,7 +86,7 @@ const en = {
     inactive: "This link isn’t active yet — please contact your agent",
   },
   done: {
-    title: "Your 3D is ready", opening: "Opening the tour…", open: "Open the tour", history: "How it went",
+    title: "Your 3D is ready", opening: "Opening the tour…", open: "Open the tour", history: "How it went", staff: "Staff mode",
     readyIn: (t: string) => `Ready in ${t}`, rooms: (n: number) => `${n} ${n === 1 ? "room" : "rooms"}`,
     scaleTitle: "Scale not verified.", scaleText: "Room sizes may be off.",
     scaleArea: "Sizes are based on the total floor area — approximate.",
@@ -203,7 +203,7 @@ const ru: TrialText = {
     inactive: "Ссылка не активирована, обратитесь к вашему менеджеру",
   },
   done: {
-    title: "3D готово", opening: "Открываем тур…", open: "Открыть тур", history: "Как шла работа",
+    title: "3D готово", opening: "Открываем тур…", open: "Открыть тур", history: "Как шла работа", staff: "Служебный режим",
     readyIn: (t: string) => `Готово за ${t}`, rooms: (n: number) => `${n} ${ruPlural(n, "комната", "комнаты", "комнат")}`,
     scaleTitle: "Масштаб не подтверждён.", scaleText: "Размеры комнат могут быть неточными.",
     scaleArea: "Размеры по общей площади — примерные.",
