@@ -6,6 +6,7 @@
 * контроли: без подтверждения (правка окон/комнат) — без мебели; `TRIAL_ETAZHI_FURNISH=0` — подтверждение как правка, версия та же байт в байт;
   пустое подтверждение при выключенной настройке — `no_match`; первый проход etazhi мебели не строит; фото тура на пути Этажей не греется."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -131,7 +132,7 @@ def _flat(okna=True):
     """Квартира Этажей после kod-d: гостиная — самая большая «Комната 1»; прочие жилые — «Комната N», kind other (совет 104 § 3)."""
     rooms = [_box('p0-r0', 'living', 'Комната 1', 0, 0, 500, 400), _box('p0-r1', 'other', 'Комната 2', 500, 0, 350, 300),
              _box('p0-r2', 'other', 'Комната 3', 850, 0, 260, 260),                   # 6,76 м² < 7 — не спальня
-             _box('p0-r3', 'other', 'Помещение 4', 0, 400, 300, 300),                  # нежилое kod-d
+             _box('p0-r3', 'other', 'Помещение 4', 0, 400, 300, 300),                  # нейтральное имя kod-d, 9 м², окно — спальня (имя не решает)
              _box('p0-r4', 'other', 'Комната 5', 300, 400, 300, 300, ['outdoor']),     # балкон
              _box('p0-r5', 'other', 'Комната 6', 600, 400, 300, 300),                  # без окна
              _box('p0-r6', 'kitchen', 'Кухня', 900, 400, 300, 300), _box('p0-r7', 'other', 'Гардероб', 1200, 0, 300, 300),
@@ -145,20 +146,21 @@ def _flat(okna=True):
 
 
 def test_spalni_rule_living_candidates_with_window_and_7m2():
-    """Совет 104 § 3: спальня для мебели — жилая-кандидат, не «Помещение», не балкон, ≥ 7 м², с окном (окна известны); имя не меняется.
-    −контроль: < 7 м², «Помещение», балкон, без окна, кухня, гардероб — не спальни."""
+    """Совет 104 § 3: спальня для мебели — жилая-кандидат (нейтральное имя: «Комната N», «Помещение N», безымянная), не балкон, ≥ 7 м², с окном
+    (окна известны); имя не меняется. −контроль: < 7 м², балкон, без окна, кухня, гардероб — не спальни."""
     import etazhi_edit as EE
     res = _flat()
     got = EE.spalni(res)
-    assert [g[1] for g in got] == ['p0-r1', 'p0-r8']
+    assert [g[1] for g in got] == ['p0-r1', 'p0-r3', 'p0-r8']
     rooms = {r['id']: r for r in res['panels'][0]['rooms']}
     assert rooms['p0-r1']['kind'] == 'bedroom' and rooms['p0-r1']['name'] == 'Комната 2' and 'bedroom_assigned' in rooms['p0-r1']['flags']
     assert all(rooms[i]['kind'] != 'bedroom' and 'bedroom_assigned' not in rooms[i]['flags']
-               for i in ('p0-r2', 'p0-r3', 'p0-r4', 'p0-r5', 'p0-r6', 'p0-r7'))
+               for i in ('p0-r2', 'p0-r4', 'p0-r5', 'p0-r6', 'p0-r7'))
     assert rooms['p0-r0']['kind'] == 'living'
     # окна не распознаны — условие окна не проверяется (+контроль): «Комната 6» без окна тоже спальня
-    assert [g[1] for g in EE.spalni(_flat(okna=False))] == ['p0-r1', 'p0-r5', 'p0-r8']
-    assert EE.SPALNI['spalnya_min_m2'] == 7.0 and all(len(EE.SPALNI['_' + k]) > 40 for k in ('spalnya_min_m2', 'ne_zhilaya_imya', 'okno_cm'))
+    assert [g[1] for g in EE.spalni(_flat(okna=False))] == ['p0-r1', 'p0-r3', 'p0-r5', 'p0-r8']
+    assert EE.SPALNI['spalnya_min_m2'] == 7.0 and all(len(EE.SPALNI['_' + k]) > 40 for k in ('spalnya_min_m2', 'imya', 'okno_cm'))
+    assert 'ne_zhilaya_imya' not in EE.SPALNI                                       # имя спальню не решает (директор router 30.11)
 
 
 def test_spalni_one_room_flat_and_no_living_zero():
@@ -249,7 +251,16 @@ def test_pervyj_rezultat_etazhej_uzhe_so_spalnyami(tmp_path, monkeypatch):
     import test_try_etazhi as T
     import try_etazhi as te
     from PIL import Image
-    monkeypatch.setenv('TRIAL_ETAZHI_PY', __import__('sys').executable)
+    import importlib
+    import sys
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    # `run_job` делает `import pipeline`: одноимённый модуль есть и в tools/scout (ему нужен sets.json DEV). Соседний test_try_etazhi кладёт
+    # tools/scout в начало пути — без этого тест краснел только в общем прогоне с ним; берём модуль Этажей явно (в CI файлы идут отдельно)
+    fp = str(Path(te.__file__).resolve().parent)
+    monkeypatch.syspath_prepend(fp)
+    if str(Path(getattr(sys.modules.get('pipeline'), '__file__', '') or '').resolve().parent) != fp:
+        monkeypatch.delitem(sys.modules, 'pipeline', raising=False)
+        importlib.import_module('pipeline')
     fx, _ = _list_bez_nadpisej()
     orig = te.to_result
 
@@ -266,3 +277,33 @@ def test_pervyj_rezultat_etazhej_uzhe_so_spalnyami(tmp_path, monkeypatch):
     beds = sorted(r['areaM2'] for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom')
     assert beds == fx['spalni_po_tablice_m2']
     assert all('bedroom_assigned' in r['flags'] for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom')
+
+
+# ── имя спальню не решает (директор router 30.11): правила имён переименуют «Комната N → Помещение N» — спальни должны остаться ──────────────
+
+def _pereim(res, slovo):
+    """нейтральные имена «Комната N» / «Помещение N» → «<slovo> N» (как снимок правил имён router-1); прочие имена не трогаем"""
+    import re
+    for p in res['panels']:
+        for r in p['rooms']:
+            r['name'] = re.sub(r'^(Комната|Помещение)(\s+\d+)?$', lambda m: slovo + (m.group(2) or ''), r['name'])
+    return res
+
+
+@pytest.mark.parametrize('slovo', ['Комната', 'Помещение'])
+def test_spalni_ne_zavisyat_ot_nejtralnogo_imeni(slovo):
+    """«Комната 2» и «Помещение 2» дают спальню одинаково: синтетика (те же id) и лист без надписей — спальни 11,4 и 13,3, а кухня, санузлы,
+    балкон («Помещение 1 вне квартиры» — флаг outdoor), «Комната/Помещение 3» 2,6 м² и 5 (16,75 м² без окна) — нет.
+    −контроль (прошлый код с запретом «помещени»): при slovo = «Помещение» спален 0 — переименование сняло бы их."""
+    import etazhi_edit as EE
+    assert [g[1] for g in EE.spalni(_pereim(_flat(), slovo))] == ['p0-r1', 'p0-r3', 'p0-r8']
+    fx, res = _list_bez_nadpisej()
+    res = _pereim(res, slovo)
+    balk = next(r for r in res['panels'][0]['rooms'] if 'outdoor' in r['flags'])
+    balk['name'] = 'Помещение 1'                                                     # вне квартиры — как строка таблицы «Помещение 1 вне квартиры»
+    got = EE.spalni(res)
+    assert sorted(a for _p, _i, _n, a in got) == fx['spalni_po_tablice_m2'] == [11.4, 13.3]
+    kinds = {r['name']: r['kind'] for r in res['panels'][0]['rooms']}
+    assert kinds['Кухня'] == 'kitchen' and kinds['Ванная'] == 'bathroom' and kinds['Туалет'] == 'bathroom' and kinds['Помещение 1'] == 'other'
+    assert kinds[slovo + ' 3'] == 'other' and kinds[slovo + ' 5'] == 'other'
+    assert all(r['name'].startswith(slovo) for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom')    # имя не меняется
