@@ -518,6 +518,31 @@ def _obshchaya_tekst(text: str) -> tuple | None:
     return (float(t['m2']), polshaga(_dec_iz(t.get('raw'), float(t['m2']))), t.get('raw'))
 
 
+ITOG_NE_ZHILYE = ('kitchen', 'kitchen_living', 'bathroom', 'wc')     # кухни и санузлы — не жилая площадь (БТИ)
+_ITOG_EDINICY = re.compile(r'(?:кв\.?\s*м|[мm]\s*[²2](?!\d))', re.I)
+
+
+def itog(text, summa: float | None, summa_bez_kuhni: float | None, dolya: float) -> dict:
+    """Итог листа из НЕСКОЛЬКИХ чисел («46.62/83.35/87.30» — жилая / общая / с балконами; директор router 30.11) → какое из них
+    общая и какое жилая. Правило общее: «общая» — наименьшее число, не меньше суммы комнат листа (без балконов; допуск чтения `dolya`) и не больше
+    наибольшего; «жилая» — наибольшее из прочих, меньше общей и не больше суммы комнат без кухонь и санузлов (`ITOG_NE_ZHILYE`, тот же допуск).
+    Одно число, суммы нет или ни одно не подходит под общую — как было: первое число строки (`chislo`), жилой нет.
+    → {'obshchaya': chislo|None, 'zhilaya': chislo|None}."""
+    c0 = chislo(text)
+    if c0 is None:
+        return {'obshchaya': None, 'zhilaya': None}
+    vse = [c for m in _NUM_Q.finditer(_ITOG_EDINICY.sub(' ', str(text))) for c in [chislo(m.group(0))] if c and c['znach'] is not None]
+    if len(vse) < 2 or not summa or summa <= 0:
+        return {'obshchaya': c0, 'zhilaya': None}
+    mx = max(c['znach'] for c in vse)
+    ob = [c for c in vse if summa * (1 - dolya) <= c['znach'] <= mx]
+    if not ob:
+        return {'obshchaya': c0, 'zhilaya': None}
+    obsh = min(ob, key=lambda c: c['znach'])
+    zh = [c for c in vse if c['znach'] < obsh['znach'] and summa_bez_kuhni and c['znach'] <= summa_bez_kuhni * (1 + dolya)]
+    return {'obshchaya': obsh, 'zhilaya': max(zh, key=lambda c: c['znach']) if zh else None}
+
+
 def _imya(r: dict) -> str:
     return ' '.join(str(r.get('name') or '').split())
 
@@ -864,7 +889,12 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
     tot = [t for t in (l5.get('totals') or []) if isinstance(t, dict) and chislo(t.get('text'))]
     keyed = [t for t in tot if listing.TOTAL_KEY.search(str(t.get('label') or ''))]
     tpick = keyed[0] if keyed else (tot[0] if len(tot) == 1 else None)
-    tp = plan_vel(chislo(tpick.get('text')), O, R, None, R.get('obshchaya_m2')) if tpick else None
+    s_pl = [(float(ryady[i][0]['znach']), r.get('type')) for i, r in enumerate(rooms)                 # площади комнат листа без балконов — для itog
+            if _est(ryady[i][0]) and isinstance(ryady[i][0].get('znach'), (int, float)) and not ulica(names[i], r.get('type'), R)]
+    it_l = itog(tpick.get('text'), sum(v for v, _ in s_pl) or None, sum(v for v, t in s_pl if t not in ITOG_NE_ZHILYE) or None,
+                float(R['dopusk_dolya'])) if tpick else {'obshchaya': None, 'zhilaya': None}
+    tp = plan_vel(it_l['obshchaya'], O, R, None, R.get('obshchaya_m2')) if tpick else None
+    tz = plan_vel(it_l['zhilaya'], O, R, None, R.get('obshchaya_m2'))       # жилая из итога листа — когда в нём несколько чисел (itog)
 
     # 2) нечёткий лист и свидетели-арифметика (TG 1997б, TG 2000)
     vse_plan = [p for ap, dl, sh, _ in ryady for p in (ap, dl, sh) if _est(p)] + ([tp] if _est(tp) else [])
@@ -934,7 +964,8 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
     ko['zhyoltoe'] = ko['zhyoltoe'] or ZH_OBSH
     zh = pp.get('zhilaya')
     obsh = {'nazvanie': R.get('obshchaya_nazvanie'), 'ploshchad': ko, 'podpis': (tpick or {}).get('label'),
-            'zhilaya': {'znach': (_znach_teksta(zh.get('znach')) or {}).get('znach'), 'citata': zh.get('citata')} if zh else None}
+            'zhilaya': {'znach': (_znach_teksta(zh.get('znach')) or {}).get('znach'), 'citata': zh.get('citata')} if zh
+            else ({'znach': tz['znach'], 'citata': None, 'iz': 'itog_lista'} if tz and tz.get('znach') is not None else None)}
 
     # 5) переспросы строкой под таблицей (без блокировки)
     for r in stroki:

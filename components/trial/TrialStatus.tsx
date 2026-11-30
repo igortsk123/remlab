@@ -6,6 +6,7 @@
 // языке страницы (план agent-trial-08, П).
 
 import Link from "next/link";
+import { useState } from "react";
 import { AreasAsk } from "@/components/trial/AreasAsk";
 import { KomnatyList } from "@/components/trial/KomnatyList";
 import { KomnatyTable } from "@/components/trial/KomnatyTable";
@@ -16,6 +17,7 @@ import { WaitCard, type WaitStep } from "@/components/trial/WaitCard";
 import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
 import { askOpen } from "@/lib/trial/areas-form";
+import { docOfKvartira, kvartiryOf } from "@/lib/trial/komnaty-kvartiry";
 import { okOwnerKey } from "@/lib/trial/owner-check";
 import { textOf, withLang, type TrialLang, type TrialText } from "@/lib/trial/i18n";
 import { clock, errorText, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote, workSec, type JobLike } from "@/lib/trial/steps";
@@ -58,6 +60,8 @@ function KeepLink({ t }: { t: TrialText["wait"] }) {
 function Body({ id, lang }: { id: string; lang: TrialLang }) {
   const t = textOf(lang);
   const { state, offline, retry } = useTrialJob(id);
+  // Э2, несколько квартир на листе: выбор квартиры — здесь, один на лист (кружки) и таблицу; undefined — ещё не нажимали (квартира воркера)
+  const [apt, setApt] = useState<number | null | undefined>(undefined);
   const elapsed = useElapsed(state);
   const fileName = useFileName(id);
   const mark = useTableMark(id, state);
@@ -83,7 +87,9 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   const km = job.komnaty;
   if (km?.state === "wait" && km.doc && k) {
     // T-try-ne-plan: «не план» (код листа И читатель) — вместо таблицы экран отказа с выбором (текст владельца TG 2253)
-    return km.doc.refusal ? <NotPlanCard id={id} k={k} lang={lang} onDone={retry} /> : <><KomnatyList id={id} k={k} lang={lang} doc={km.doc} /><KomnatyTable id={id} k={k} lang={lang} doc={km.doc} onDone={retry} /></>;
+    if (km.doc.refusal) return <NotPlanCard id={id} k={k} lang={lang} onDone={retry} />;
+    const vybrana = apt === undefined ? (kvartiryOf(km.doc)?.def ?? null) : apt;   // стык router-2: кружки листа — той же квартиры, что таблица
+    return <><KomnatyList id={id} k={k} lang={lang} doc={docOfKvartira(km.doc, vybrana)} /><KomnatyTable id={id} k={k} lang={lang} doc={km.doc} apt={vybrana} onApt={setApt} onDone={retry} /></>;
   }
   const question = job.ask && k && askOpen(job, k) ? <AreasAsk id={id} k={k} lang={lang} ask={job.ask} onDone={retry} /> : null;
   const note = km?.state === "wait" ? t.komnaty.waitingNote : km?.state === "go" ? t.komnaty.buildingNote : waitingNote(job, lang);
