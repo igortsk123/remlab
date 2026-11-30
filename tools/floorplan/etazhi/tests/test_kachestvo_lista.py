@@ -479,8 +479,77 @@ check('ред.6: flat_scan — граница строгая «≥» по каж
       [K.flat_scan(dict(f0, flat_share=a, bg_level=b, ink_contrast=c), RULES['flags']) for a, b, c in ((0.97, 222, 170), (0.9699, 222, 170), (0.97, 221.9, 170), (0.97, 222, 169.9), (None, 222, 170), (0.97, 222, None))]
       == [True, False, False, False, False, False])
 
-# md5 правил ред.6 (имя константы прежнее): правка видов/порогов без осознанной смены этой суммы (и без новой страницы глазам владельца) — красный
-RULES_MD5_RED5 = '78350861b32f8569ae72bc7d1db91e5a'
+# ───────── ред.7 (30.11, T-20261130-foto-cvetnoj-plan, слово владельца TG 2742): цветной нарисованный план с градиентной заливкой — не «фото» ─────────
+def gold_plan(angle=0.0, gray=False, seed=5, sigma=0.7):
+    """цветной нарисованный план: тот же чертёж стен, комнаты — золотая заливка с переливом, снаружи — тёмно-зелёный перелив (как лист застройщика FgdM8);
+    angle — повернуть лист (стены уходят с осей); gray — те же переливы без цвета (серая бумага в тенях); sigma — шум JPEG"""
+    s = draw_sheet(1.0, paper=255, noise=0)
+    H, W = s.shape[:2]
+    xx = np.arange(W, dtype=np.float32)[None, :] / W
+    yy = np.arange(H, dtype=np.float32)[:, None] / H
+    t = np.clip(0.55 * xx + 0.45 * yy, 0, 1)[..., None]
+    gold = np.array((55, 150, 205), np.float32) * (1 - t) + np.array((125, 210, 240), np.float32) * t
+    green = np.array((22, 70, 28), np.float32) * (1 - t) + np.array((45, 120, 55), np.float32) * t
+    inside = np.zeros((H, W), bool)
+    inside[110:850, 150:1250] = True
+    img = np.where(inside[..., None], gold, green)
+    if gray:
+        img = np.repeat(img.mean(axis=2, keepdims=True), 3, axis=2)
+    ink = (s.min(axis=2) < 100)
+    img = np.where(ink[..., None], np.array((15, 35, 15), np.float32), img)
+    if angle:
+        m = cv2.getRotationMatrix2D((W / 2.0, H / 2.0), angle, 1.0)
+        img = cv2.warpAffine(img, m, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    rng = np.random.RandomState(seed)
+    return np.clip(img + rng.normal(0, sigma, img.shape), 0, 255).astype(np.uint8)
+
+
+def test_drawn_fill_good_gold_plan_is_silent():
+    """пара R-TRY-KACHESTVO-DRAWN, «хороший молчит»: золотой нарисованный план с переливом — сумма «фото» мала (< 0,30, по ред.6 это «фото»), флага photo нет (насыщенная заливка, осевые стены, без перспективы, резкие края)"""
+    d, k = keys(gold_plan())
+    f = d['features']
+    assert f['photo_score'] is not None and f['photo_score'] < 0.30, f['photo_score']
+    assert 'photo' not in k, sorted(k)
+    assert K.drawn_fill(f, RULES['flags']), (f['sat_share'], f['axis_edge'], f['persp'], f['edge_w'])
+
+
+def test_drawn_fill_bad_rotated_plan_is_caught():
+    """пара R-TRY-KACHESTVO-DRAWN, «плохой ловится»: тот же план, повёрнутый на 22° (стены ушли с осей, доля осевых прямых мала), — «снимок», флаг photo остаётся"""
+    d, k = keys(gold_plan(angle=22.0))
+    f = d['features']
+    assert f['axis_edge'] is not None and f['axis_edge'] < 0.65, f['axis_edge']
+    assert 'photo' in k, sorted(k)
+
+
+for _fn in (test_drawn_fill_good_gold_plan_is_silent, test_drawn_fill_bad_rotated_plan_is_caught):
+    try:
+        _fn()
+        check('ред.7 (пара R-TRY-KACHESTVO-DRAWN): %s' % _fn.__name__, True)
+    except AssertionError as e:
+        check('ред.7 (пара R-TRY-KACHESTVO-DRAWN): %s' % _fn.__name__, False, str(e))
+gp = gold_plan()
+dGp, kGp = keys(gp)
+fGp = dGp['features']
+check('ред.7: золотой план — признаки видны в вердикте (сумма «фото» < 0,30; цвет ≥ 0,5; оси ≥ 0,65; перспектива < 2; переход ≤ 2,4), вердикт «хороший»',
+      fGp['photo_score'] < 0.30 and fGp['sat_share'] >= 0.5 and fGp['axis_edge'] >= 0.65 and fGp['persp'] < 2.0 and fGp['edge_w'] <= 2.4 and dGp['verdict'] == 'хороший',
+      'сумма %s, цвет %s, оси %s, перспектива %s, переход %s; %s %s' % (fGp['photo_score'], fGp['sat_share'], fGp['axis_edge'], fGp['persp'], fGp['edge_w'], sorted(kGp), dGp['verdict']))
+no_drawn = copy.deepcopy(RULES)
+no_drawn['flags']['photo']['drawn_fill']['enabled'] = False
+dGp0, kGp0 = keys(gp, no_drawn)
+check('ред.7 −контроль: тот же золотой план при выключенном исключении (enabled=false, как ред.6) → «фото», «плохой», главная «фото»',
+      'photo' in kGp0 and dGp0['verdict'] == 'плохой' and dGp0['main'] == 'фото', '%s %s %s' % (sorted(kGp0), dGp0['verdict'], dGp0['main']))
+dGy, kGy = keys(gold_plan(gray=True))
+check('ред.7: те же переливы без цвета (серая бумага в тенях, насыщенного цвета нет) → «фото» остаётся (порог цвета)',
+      'photo' in kGy and dGy['features']['sat_share'] < 0.5, 'цвет %s; %s' % (dGy['features']['sat_share'], sorted(kGy)))
+check('ред.7: drawn_fill — граница по каждому порогу («≥» для цвета и осей, «<» для перспективы, «≤» для перехода), не посчитанное число → исключения нет',
+      [K.drawn_fill(dict(fGp, sat_share=a, axis_edge=b, persp=c, edge_w=d), RULES['flags']) for a, b, c, d in
+       ((0.5, 0.65, 1.99, 2.4), (0.4999, 0.65, 0.0, 2.0), (0.9, 0.6499, 0.0, 2.0), (0.9, 0.9, 2.0, 2.0), (0.9, 0.9, 0.0, 2.41), (None, 0.9, 0.0, 2.0), (0.9, None, 0.0, 2.0), (0.9, 0.9, None, 2.0), (0.9, 0.9, 0.0, 0.0))]
+      == [True, False, False, False, False, False, False, False, False])
+check('ред.7: «axis_edge» — в столбцах таблицы; пороги drawn_fill — в правилах (_why есть); чистый чертёж на белом (сумма фото выше 0,30) исключение не трогает',
+      'axis_edge' in K.FEATURE_COLS and '_why' in RULES['flags']['photo']['drawn_fill'] and 'photo' not in k0)
+
+# md5 правил ред.7 (имя константы прежнее; ред.6 была 78350861…): правка видов/порогов без осознанной смены этой суммы (и без новой страницы глазам владельца) — красный
+RULES_MD5_RED5 = '2210c6617042c8a1591f2d97f159ddec'
 _md5 = hashlib.md5(open(K.RULES_PATH, 'rb').read()).hexdigest()
 check('md5 правил ред.5 (rules/kachestvo-lista.json) = %s' % RULES_MD5_RED5, _md5 == RULES_MD5_RED5, _md5)
 
