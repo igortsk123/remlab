@@ -47,6 +47,7 @@ import ext as X  # noqa: E402  (T-171/paket-ext: числа 2б/2в на лис�
 ExtStop = X.ExtStop
 import vetka_a_eval as E  # noqa: E402
 import vetka_a_cmp_bd as CB  # noqa: E402  (EYE_D — мой глаз на d)
+import kruzhki as KR  # noqa: E402  (порог фона от самого листа — одно правило с кружками номеров Э2, af2b71ad3)
 
 RE.SHEET_PATH = lambda sid: '%s/input/%s__d.jpg' % (E.A, sid)        # картинка листа для пересчёта рамки подписей — та же, что читает fit() и по которой строилось наложение
 W = os.path.expanduser('~/remlab-logs/etazhi-walls')
@@ -130,6 +131,26 @@ def opening_points(plan, k):
 
 # ---------- подгонка плана к чернилам листа (с кэшем) ----------
 _FITS = {}
+_INK_WHY = {}        # ключ ответа → почему подгонки нет (предохранитель ink_fon); в guard — поле «чернила_листа»
+
+
+def ink_map(img, cfg=None):
+    """Чернила листа для подгонки → ((ink, dist, рамка) как vetka_a_eval.ink_map, None) или (None, причина) — сработал предохранитель.
+    Порог — storozh_rules.json ink_fon: светлый фон — fon_porog (170, как было, побайтно); фото или серый фон — kruzhki.porog_fona: min(Оцу, медиана − fon_kontrast).
+    Чернил больше max_dolya листа — фон не отделился: подгонки нет. ink_fon выключен или нет — прежнее vetka_a_eval.ink_map."""
+    c = RULES.get('ink_fon') if cfg is None else cfg
+    if not c or not c.get('enabled'):
+        return E.ink_map(img), None
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    porog = KR.porog_fona(g, c)
+    ink = (g < porog).astype(np.uint8)
+    dolya = float(ink.mean())
+    if dolya > float(c['max_dolya']):
+        return None, 'чернила листа не отделились от фона: темнее порога %d — %.0f%% листа (медиана %.0f) — подгонки к чернилам нет' % (porog, 100 * dolya, float(np.median(g)))
+    ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) if dolya < 0.35 else ink
+    dist = cv2.distanceTransform((1 - ink).astype(np.uint8), cv2.DIST_L2, 3)
+    ys, xs = np.nonzero(ink)
+    return (ink, dist, (xs.min(), ys.min(), xs.max(), ys.max()) if len(xs) else (0, 0, img.shape[1], img.shape[0])), None
 
 
 def fit(sid, plan, key):
@@ -141,7 +162,11 @@ def fit(sid, plan, key):
         _FITS[key] = None
         return None
     img = cv2.imread('%s/input/%s__d.jpg' % (E.A, sid), cv2.IMREAD_COLOR)
-    ink, dist, bb = E.ink_map(img)
+    im, why = ink_map(img)
+    if im is None:
+        _FITS[key], _INK_WHY[key] = None, why
+        return None
+    ink, dist, bb = im
     pts, wts = E.wall_samples(walls)
     p, sc = E.fit_plan(pts, dist, bb)
     s = p[0]
@@ -774,6 +799,8 @@ def guard(sid, var, model, plan, key, overlay=None, ov=None):
         tr = register(rooms, labels, sheet)
         if tr is None:
             ft = fit(sid, plan, key)
+            if ft is None and key in _INK_WHY:
+                res['чернила_листа'] = _INK_WHY[key]       # предохранитель ink_fon: почему привязки по чернилам нет (П2 — «не могу проверить»)
         T = to_plan(tr, ft)
         res['привязка_подписей'] = tr['how'] if tr is not None else ('по чернилам' if T is not None else 'не привязать')      # T-ЦП рамка: каким путём подписи листа привязаны к плану (в мерку и таблицы; на звонки не влияет)
         labels_own, n_foreign, n_extra = own_labels(rooms, labels, T, wall_shell(plan, k))      # T-98/13 (а): чужие подписи (соседние квартиры) и «плиту 6,0» не считаем
