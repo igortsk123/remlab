@@ -762,6 +762,14 @@ def test_neskolko_kvartir_porog_v_pravilah_i_pustaya_tablica():
 
 # ── номера комнат одним источником (T-nomera-komnat, совет 96 ❓2): имя строки Э2 и кружок на листе — из `nomera` таблицы ────────
 
+@pytest.fixture
+def imena_staroe(monkeypatch):
+    """Имена по-старому (выключатель `imena_bez_nomera` выкл — слово + номер листа побайтно): эти проверки — контроль «выкл = как раньше»;
+    правило ВКЛ — `test_imena_bez_nomera.py`."""
+    import komnaty_tablica as KT
+    monkeypatch.setattr(KT, 'imena_bez_nomera', lambda R=None: False)
+
+
 @pytest.mark.parametrize('stroka, metka, imya', [
     ({'nazvanie': 'Спальня', 'imya_na_liste': True}, '2', 'Спальня 2'),             # номер после имени (как на листе; тур переводит «Bedroom 2»)
     ({'nazvanie': 'Кухня 1', 'imya_na_liste': True}, '1', 'Кухня 1'),                # номер уже в имени — не дважды
@@ -771,11 +779,11 @@ def test_neskolko_kvartir_porog_v_pravilah_i_pustaya_tablica():
     ({'nazvanie': 'Спальня 12', 'imya_na_liste': True}, '1', '1 · Спальня 12'),       # «1» внутри «12» — не номер
     ({'nazvanie': 'Спальня', 'imya_na_liste': True}, None, 'Спальня'),               # номера нет — как раньше
 ])
-def test_imya_s_nomerom(stroka, metka, imya):
+def test_imya_s_nomerom(stroka, metka, imya, imena_staroe):
     assert KT.imya_s_nomerom(stroka, {'metka': metka} if metka else None) == imya
 
 
-def test_ekran_nomera_v_strokah_i_tochki():
+def test_ekran_nomera_v_strokah_i_tochki(imena_staroe):
     sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
     import nomera as NM
     l5 = {'rooms': [room('1', '9,0', (200, 200), 'kitchen'), room('Спальня', '12', (600, 200), 'bedroom'), room('', '3', (300, 600))],

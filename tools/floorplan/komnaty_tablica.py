@@ -1081,7 +1081,70 @@ def _ekran_kletka(k: dict | None, R: dict) -> dict:
     return {'v': v, 'yellow': bool(zh), 'why': why, 'src': k.get('src')}
 
 
-def imya_s_nomerom(r: dict, n: dict | None) -> str:
+NEJTRALNOE_IMYA = re.compile(r'^(?:комната|помещение|room|space)(?:\s+[\d.,]+[a-zа-я]?)*$', re.I)   # «Комната», «Помещение 3», «Room 2» — слова вида нет
+_HVOST_NOMER = re.compile(r'^(.*?\S)\s+[#№]?\s*\d+[a-zа-я]?$', re.I)                                   # «Спальня 2», «Санузел №4», «Спальня 12» → слово без номера
+_PREFIKS_NOMER = re.compile(r'^\S{1,8} · (.+)$')                                                       # «1 · Спальня 12» (номер листа перед именем с другим числом)
+
+
+IMENA_PATH = HERE / 'etazhi' / 'rules' / 'imena.json'
+
+
+def imena_bez_nomera(R: dict | None = None) -> bool:
+    """Выключатель `etazhi/rules/imena.json → imena_bez_nomera.enabled` (владелец 30.11, TG 2334): ВКЛ — имена со словом вида без номера листа (`bez_nomera`).
+    `R` с ключом `imena_bez_nomera` (проверки) главнее файла. Нет ключа в файле — выкл. false — побайтно прежние имена: слово + номер листа."""
+    if not (isinstance(R, dict) and 'imena_bez_nomera' in R):
+        try:
+            R = json.loads(IMENA_PATH.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return False
+    return bool((R.get('imena_bez_nomera') or {}).get('enabled', False))
+
+
+def bez_nomera(imena: list, R: dict | None = None) -> list:
+    """Имена комнат одной квартиры (таблица Э2 или итог плана), одна и та же правка для всех планов: слово вида — БЕЗ номера листа («Спальня 2» одна
+    в квартире → «Спальня»); когда в квартире две и больше комнат с одним словом — «Спальня 1», «Спальня 2» (порядковый номер по порядку списка, не номер
+    подписи листа — иначе «Спальня 5» при двух спальнях). Нейтральные «Комната N»/«Помещение N» и имена без букв не трогаем (номер — их отличие).
+    Слитые через « + » — то же правило к каждой части. Выключатель выкл — список как есть. Чистая функция: список той же длины, пустые — как были."""
+    if not imena_bez_nomera(R):
+        return list(imena)
+    chasti = []                                                    # на каждое имя — [(слово или None, исходная часть)]
+    for s in imena:
+        out = []
+        for part in str(s or '').split(' + '):
+            t = ' '.join(part.split())
+            pm = _PREFIKS_NOMER.match(t)
+            t = pm.group(1) if pm else t
+            if not t or NEJTRALNOE_IMYA.match(t) or not re.search(r'[A-Za-zА-Яа-яЁё]', t):
+                out.append((None, part))
+                continue
+            hm = _HVOST_NOMER.match(t)
+            out.append(((hm.group(1) if hm else t), part))
+        chasti.append(out)
+    chislo: dict = {}
+    for out in chasti:
+        for slovo, _p in out:
+            if slovo is not None:
+                chislo[slovo.casefold()] = chislo.get(slovo.casefold(), 0) + 1
+    idet: dict = {}
+    itog = []
+    for s, out in zip(imena, chasti):
+        if not str(s or '').strip():
+            itog.append(s)
+            continue
+        bits = []
+        for slovo, part in out:
+            if slovo is None:
+                bits.append(part)
+            elif chislo[slovo.casefold()] >= 2:
+                idet[slovo.casefold()] = idet.get(slovo.casefold(), 0) + 1
+                bits.append(f'{slovo} {idet[slovo.casefold()]}')
+            else:
+                bits.append(slovo)
+        itog.append(' + '.join(bits))
+    return itog
+
+
+def imya_s_nomerom(r: dict, n: dict | None, R: dict | None = None) -> str:
     """Имя строки, как его видит человек (Э2 и комнаты итога — ОДИН источник; номера комнат, совет 96 ❓2): номер из `nomera` таблицы
     (`etazhi/nomera.sobrat`) после имени — «Спальня 2» (так же пишет лист, и тур переводит его с номером: «Bedroom 2», `trial_bundle.room_titles`);
     номер уже в имени («Комната 2», «Санузел 4») — имя как есть; в конце имени другое число («Спальня 12») — «1 · Спальня 12»; без имени на листе
@@ -1090,6 +1153,8 @@ def imya_s_nomerom(r: dict, n: dict | None) -> str:
     m = str((n or {}).get('metka') or '')
     if not m:
         return s
+    if imena_bez_nomera(R) and re.search(r'[A-Za-zА-Яа-яЁё]', s) and not NEJTRALNOE_IMYA.match(s):
+        return s                                                   # слово вида — без номера листа (TG 2334); порядковый номер при одноимённых — `bez_nomera` по всей квартире
     if not r.get('imya_na_liste') and not r.get('imya_iz_slov') and re.fullmatch(r'Помещение \S+', s):
         return 'Помещение ' + m
     if re.search(r'(?:^|\s)' + re.escape(m) + r'(?:$|\s)', s):
@@ -1107,6 +1172,7 @@ def ekran(tab: dict | None, R: dict | None = None) -> dict:
     tab = tab or {}
     stroki = tab.get('stroki') or []
     nom = {n['stroka']: n for n in ((tab.get('nomera') or {}).get('nomera') or []) if isinstance(n, dict) and n.get('metka') and n.get('pt')}
+    imena = bez_nomera([imya_s_nomerom(r, nom.get(r['nomer']), R) for r in stroki], R)         # одноимённые — по порядку; слово вида одно — без номера (TG 2334)
     obsh = tab.get('obshchaya') or {}
     zh = obsh.get('zhilaya') or {}
     total = {'name': str(obsh.get('nazvanie') or R.get('obshchaya_nazvanie') or 'Общая площадь'), 'cell': _ekran_kletka(obsh.get('ploshchad'), R),
@@ -1117,14 +1183,14 @@ def ekran(tab: dict | None, R: dict | None = None) -> dict:
     return {'v': EKRAN_V, 'title': [str(x) for x in (tab.get('zagolovok') or R.get('zagolovok') or [])],
             'cols': [str(x) for x in (tab.get('stolbcy') or R.get('stolbcy') or [])][:4],
             'note': tab.get('nad_tablicey') or None, 'empty': None if stroki else R.get('ekran_pusto'),
-            'rows': [{'n': int(r['nomer']), 'name': imya_s_nomerom(r, nom.get(r['nomer'])), 'outside': bool(r.get('ulica')),
+            'rows': [{'n': int(r['nomer']), 'name': imena[i], 'outside': bool(r.get('ulica')),
                       'cells': {p: _ekran_kletka(r.get(p), R) for p in POLYA},
                       **({'metka': str(nom[r['nomer']]['metka'])[:8],                                   # кружок на листе Э2 (сетка листа 0–1000)
                           'pt': [round(min(max(float(x), 0.0), 1000.0), 1) for x in nom[r['nomer']]['pt']],
                           # место кружка внутри своей комнаты (`etazhi/kruzhki.py`, try_etazhi.nomera_v_tablicu); нет листа — страница ставит в pt
                           **({'kr': [round(min(max(float(x), 0.0), 1000.0), 1) for x in nom[r['nomer']]['kr']]}
                              if nom[r['nomer']].get('kr') else {})} if r['nomer'] in nom else {})}
-                     for r in stroki],
+                     for i, r in enumerate(stroki)],
             'total': total, 'asks': [str(p.get('tekst')) for p in tab.get('pereprosy') or [] if p.get('tekst')],
             **({'manyApts': True} if tab.get('neskolko_kvartir') else {})}
 
