@@ -15,13 +15,18 @@
 """
 from __future__ import annotations
 
+import json
 import math
+import sys
 from pathlib import Path
 
 PAD_CM = 40          # отступ выреза вокруг контуров комнат: наружные стены (10–40 см) видны, соседняя панель — нет
 GAP_PX = 6           # между вырезами в картинке
 MAX_SIDE_PX = 1600   # длинная сторона картинки
 QUALITY = 82
+# меньшая сторона картинки, ниже которой превью не сохраняется (T-20261130-2d-otkat): одно число с страницей — `plan-editor.json:source_min_px`
+MIN_SIDE_PX = int(json.loads((Path(__file__).resolve().parent.parent / 'scout' / 'rules' / 'plan-editor.json')
+                             .read_text(encoding='utf-8'))['source_min_px'])
 
 
 def _crop(panel: dict, W: int, H: int) -> list[int] | None:
@@ -58,7 +63,7 @@ def _layout(sizes: list[tuple[int, int]]) -> tuple[list[tuple[int, int]], int, i
 
 
 def make(sheet: Path, result: dict, out: Path) -> dict | None:
-    """Лист + результат → `out` (WEBP) и meta (см. модуль). Ни у одной панели нет рамки — None, файл не пишется."""
+    """Лист + результат → `out` (WEBP) и meta (см. модуль). Ни у одной панели нет рамки или картинка меньше `MIN_SIDE_PX` — None, файл не пишется."""
     from PIL import Image
     with Image.open(sheet) as im0:
         im = im0.convert('RGB')
@@ -72,6 +77,10 @@ def make(sheet: Path, result: dict, out: Path) -> dict | None:
         s = (MAX_SIDE_PX - GAP_PX * (len(crops) - 1)) / (max(cw, ch) - GAP_PX * (len(crops) - 1))
     sizes = [(max(1, math.floor(c[2] * s)), max(1, math.floor(c[3] * s))) for _, c in crops]
     pos, cw, ch = _layout(sizes)
+    if min(cw, ch) < MIN_SIDE_PX:                        # обрезок вместо чертежа (рамка панели с неверным масштабом): файла нет, страница покажет лист
+        print(f'preview: не сохранено — {cw}×{ch} px, меньшая сторона < {MIN_SIDE_PX} (plan-editor.json:source_min_px); '
+              f'лист {W}×{H}, вырезы {[c for _, c in crops]}', file=sys.stderr, flush=True)
+        return None
     canvas = Image.new('RGB', (cw, ch), (255, 255, 255))
     meta = []
     for (pid, c), (px, py), (w, h) in zip(crops, pos, sizes):

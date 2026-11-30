@@ -2243,6 +2243,11 @@ def source_meta(result: dict) -> dict:
     s = result.get('source') or {}
     pv = s.get('preview')
     if not pv:
+        # превью нет (рамка панели не вышла или вырез меньше порога, `source_preview.MIN_SIDE_PX`): картинка-лист — страница покажет её целиком
+        # (`index.html:trSrcMode`); PDF картинкой не показать — как раньше, колонки чертежа нет
+        if str(s.get('mime') or '').startswith('image/') and s.get('imageW') and s.get('imageH'):
+            return {'source': {'w': s['imageW'], 'h': s['imageH'], 'crops': [], 'pdf': False,
+                               'pages': s.get('pages'), 'used': s.get('usedPages')}}
         return {}
     return {'source': {'w': pv['w'], 'h': pv['h'], 'crops': pv['crops'], 'pdf': s.get('mime') == 'application/pdf',
                        'pages': s.get('pages'), 'used': s.get('usedPages')}}

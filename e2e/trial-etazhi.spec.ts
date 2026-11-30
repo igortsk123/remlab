@@ -107,12 +107,11 @@ test("ход: в очереди → читается → проверяется 
   await snap(page, "hod-proveryaetsya");
   await finish(request, lease, block("ready"), { status: "area", areaM2: 54.3, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
-  // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно, «пока нет»; плана ещё нет — кнопки 3D нет
+  // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно; плана ещё нет — кнопки 3D нет
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
-  await expect(page.getByTestId("check-soon")).toContainText("пока нет" + "правка стен");
-  await expect(page.getByTestId("check-soon")).not.toContainText("ссылка");
+  await expect(page.getByTestId("check-soon")).toHaveCount(0);   // «пока нет: правка стен» снято (T-20261130-2d-otkat): тяга стены сохраняется
   await expect(page.getByTestId("check-sheet")).toHaveJSProperty("complete", true);
   expect(await page.getByTestId("check-sheet").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByTestId("check-3d")).toHaveCount(0);
