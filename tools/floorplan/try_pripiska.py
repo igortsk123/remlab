@@ -18,6 +18,13 @@ vzyat=vybor_cheloveka(wd))` — человек выбрал → его, нет �
 
 ВЫКЛЮЧАТЕЛЬ: `tools/scout/rules/try-pripiska.json#enabled` (умолчание false). Выкл — `pripisat` не открывает файлов на запись: `listing.json` и задание Opus побайтно как
 были. Вызов — из `try_etazhi.run_job` перед агентом. Чистые функции, ничего не бросают, модель не зовут ($0).
+
+ВТОРАЯ ЧАСТЬ — проверка кодом «нарисована другая квартира» (T-20261130-pripiska-chuzhoe, совет 114 § 3, слово директора router 30.11): `drugaya_kvartira` /
+`drugaya_kvartira_v_result`. Лист с N ≥ 2 квартирами, привязка ЛЕГЛА (не `net_privyazki`), а большинство точек номеров ВЗЯТОЙ квартиры сверка номеров (`nomera.sverit`)
+не нашла в плане (`mimo`, в том числе `vne_plana`) — план Opus нарисован про другое: «готово» превращается в «на правку» с кодом `ДК`. Привязка не легла — молчит
+(причину даёт сверка). «Легла» по подгонке к чернилам должна быть ещё и правдоподобной: нарисованный план занимает заметную долю листа (`plan_min_dolya_lista`) — иначе
+это вырожденная подгонка на кусочке (spb-10463179: масштаб 0,03 px/см, «план» 3,5 % листа) — не «другая квартира», а провал привязки; такой лист (д) не трогает.
+Пороги и свой выключатель — `try-pripiska.json → drugaya_kvartira` (числа в коде не живут). Выкл — итог побайтно как был. Объявление агенту здесь не участвует.
 """
 from __future__ import annotations
 
@@ -101,6 +108,83 @@ def pripisat(ctx) -> dict | None:
         os.replace(tmp, p)
         return d
     except Exception:  # noqa: BLE001 — приписка служебная: сбой не роняет задание, агент получит добавку как раньше
+        return None
+
+
+DK_KOD = 'ДК'
+DK_TEKST = 'нарисована другая квартира'
+KAK_CHERNILA = 'по чернилам'           # `privyazka.kak` у `nomera.sverit` / `try_sverka.fit_T` — та же строка (тест сверяет)
+
+
+def _pravila_dk() -> dict:
+    """Блок `drugaya_kvartira` файла правил: {'enabled', 'dolya_mimo', 'plan_min_dolya_lista'}. Нет файла / блока / мусор — {} (выключено)."""
+    d = _load(RULES_PATH)
+    b = d.get('drugaya_kvartira') if isinstance(d, dict) else None
+    return b if isinstance(b, dict) else {}
+
+
+def _dolya(v) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 else None
+
+
+def dolya_plana_na_liste(plan: dict | None, fit: dict | None, sheet_px) -> float | None:
+    """Какую долю листа занимает нарисованный план: рамка всех комнат плана (м) × масштаб подгонки (px на см → ×100 px/м) / размер листа, большая из двух сторон.
+    Нет плана / масштаба / размера листа — None (не проверить)."""
+    try:
+        s = fit.get('scale_px_per_unit_cm')
+        w, h = float(sheet_px[0]), float(sheet_px[1])
+        pts = [p for lv in plan.get('levels') or [] for r in lv.get('rooms') or [] for p in r.get('polygon') or []]
+        if not (isinstance(s, (int, float)) and s > 0 and w > 0 and h > 0 and pts):
+            return None
+        xs, ys = [float(p[0]) for p in pts], [float(p[1]) for p in pts]
+        return max((max(xs) - min(xs)) * s * 100.0 / w, (max(ys) - min(ys)) * s * 100.0 / h)
+    except (AttributeError, TypeError, ValueError, IndexError):
+        return None
+
+
+def drugaya_kvartira(kom: dict | None, nsv: dict | None, plan: dict | None = None, fit: dict | None = None, sheet_px=None, R: dict | None = None) -> dict | None:
+    """Нарисована другая квартира? → {'tochek', 'mimo', 'dolya', 'porog', 'dolya_plana'} | None. Чистая функция (флаг не читает — его читает `..._v_result`).
+    Все условия сразу: на листе ≥ 2 квартир (`komnaty.json → kvartira.apartments`); у сверки номеров есть точки; привязка легла (`itog.net_privyazki` ложь);
+    подгонка по чернилам правдоподобна (нарисованный план ≥ `plan_min_dolya_lista` листа; не удалось посчитать — не проверяем: правдоподобие не доказано,
+    молчим); доля точек `mimo` (в ней и `vne_plana`) от всех точек СТРОГО больше `dolya_mimo`. Порог не задан — молчит."""
+    R = R if R is not None else _pravila_dk()
+    kv = (kom or {}).get('kvartira') if isinstance(kom, dict) else None
+    n = _int(kv.get('apartments')) if isinstance(kv, dict) else None
+    itog = (nsv or {}).get('itog') if isinstance(nsv, dict) else None
+    if n is None or n < 2 or not isinstance(itog, dict) or itog.get('net_privyazki'):
+        return None
+    tochek, mimo = _int(itog.get('tochek')), _int(itog.get('mimo'))
+    porog, plan_min = _dolya(R.get('dolya_mimo')), _dolya(R.get('plan_min_dolya_lista'))
+    if not tochek or mimo is None or porog is None or plan_min is None or mimo / tochek <= porog:
+        return None
+    po_chernilam = ((nsv.get('privyazka') or {}).get('kak') == KAK_CHERNILA)           # привязка из `fit.json`; по площадям — пары подписей и комнат, масштаб не вырожден
+    dp = dolya_plana_na_liste(plan, fit, sheet_px) if po_chernilam else None
+    if po_chernilam and (dp is None or dp < plan_min):
+        return None
+    return {'tochek': tochek, 'mimo': mimo, 'dolya': round(mimo / tochek, 3), 'porog': porog, 'dolya_plana': None if dp is None else round(dp, 3)}
+
+
+def drugaya_kvartira_v_result(res: dict, kom: dict | None, nsv: dict | None, plan: dict | None = None, fit: dict | None = None, sheet_px=None) -> dict | None:
+    """Вызов из `try_etazhi.nomera_v_result` (там уже есть сверка номеров). Выкл (нет блока / `enabled` не true) — `res` не тронут. Сработало и итог листа «готово» /
+    «проверено частично» — становится «на правку: нарисована другая квартира»; уже «на правку» — причина добавляется к прежним; «прочитать не удалось» — не трогаем.
+    Ничего не бросает. → результат `drugaya_kvartira` | None."""
+    try:
+        R = _pravila_dk()
+        if R.get('enabled') is not True:
+            return None
+        d = drugaya_kvartira(kom, nsv, plan, fit, sheet_px, R)
+        e = res.get('etazhi') if isinstance(res, dict) else None
+        if not d or not isinstance(e, dict) or e.get('verdict') not in ('ready', 'partial', 'fix'):
+            return None
+        rules = [r for r in (e.get('rules') or []) if isinstance(r, dict)]
+        if any(r.get('code') == DK_KOD for r in rules):
+            return d
+        rules.append({'code': DK_KOD, 'text': DK_TEKST})
+        e['rules'] = rules
+        e['verdictText'] = (str(e.get('verdictText') or '') + '; ' + DK_TEKST) if e['verdict'] == 'fix' else 'На правку: ' + DK_TEKST
+        e['verdict'] = 'fix'
+        return d
+    except Exception:  # noqa: BLE001 — проверка служебная: сбой не роняет итог, ярлык остаётся как был
         return None
 
 
