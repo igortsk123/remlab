@@ -73,6 +73,10 @@ def sid_of(job_id: str) -> str:
     return 'try-' + re.sub(r'[^A-Za-z0-9_-]', '', job_id)[:16]          # = try_etazhi.Ctx.sid
 
 
+# поля calls.jsonl от `uvelich.for_model` (кандидат v5): размер листа до/после, k и ПОЧЕМУ (правило 800 / проходы / не трогали), p10 зазора между стенами до/после, контраст
+LIST_FOR_MODEL = ('razmer_do', 'razmer_posle', 'k', 'k_pochemu', 'p10_do', 'p10_posle', 'prokhody_n', 'shtrikh_sten', 'kontrast', 'kontrast_clip', 'kontrast_myagko')
+
+
 def _step(name, kind, provider, model, *, pid=None, pver=None, ptext=None, params=None, inp=None, out=None, ok=True, ekind=None, emsg=None,
           ms=None, usd=None, t1=None):
     t1 = t1 or time.time()
@@ -103,9 +107,10 @@ def collect(wd, job_id: str) -> list:
         if r.get('called') is False:
             continue
         info = {k: r.get(k) for k in ('text_sha256', 'img_sha256', 'img_bytes', 'version', 'вход') if r.get(k) is not None}
+        lm = {k: r.get(k) for k in LIST_FOR_MODEL if k in r}              # лист ДЛЯ МОДЕЛИ (v5): размер до/после, p10 зазора до/после, k и почему (TG 2671)
         steps.append(_step('try_agent', 'vision', 'claude-subscription', r.get('model') or AGENT_MODEL, pid='etazhi-agent', pver=str(r.get('version') or ''),
                            params={'effort': r.get('effort'), 'attempts': r.get('attempts'), 'tokensIn': r.get('tokens_in'), 'tokensOut': r.get('tokens_out'),
-                                   'usdList': r.get('usd_list')},
+                                   'usdList': r.get('usd_list'), **({'listForModel': lm} if lm else {})},
                            inp=json.dumps({**info, 'kartinka': str(opus.parent.parent.parent / 'plans' / sid / 'plan.png')}, ensure_ascii=False),
                            out=_read(opus / 'answer.txt') if r.get('ok') else None, ok=bool(r.get('ok')), ekind=None if r.get('ok') else 'agent',
                            emsg=None if r.get('ok') else str(r.get('error') or '')[:500], ms=float(r.get('sec') or 0) * 1000, usd=0.0, t1=ta))

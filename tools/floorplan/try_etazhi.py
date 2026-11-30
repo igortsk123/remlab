@@ -897,6 +897,32 @@ def _dobavki(ctx, addendum) -> list:
     return out
 
 
+def lista_dlya_modeli(ctx) -> dict | None:
+    """Лист ДЛЯ МОДЕЛИ (T-20261130-risuyushchij-v5, TG 2671/2680) → `etazhi.lista` результата: размер до/после, p10 зазора между стенами до/после, k и почему, контраст —
+    из строки вызова агента (`vetka-a/calls.jsonl`, id `<лист>__b`; поля кладёт раннер снимка из `uvelich.for_model`). Раннер прежний (полей нет), вызова не было, строка
+    битая — None: строки на странице нет, чтение не страдает."""
+    try:
+        rows = [json.loads(x) for x in open(ctx.run / 'vetka-a' / 'calls.jsonl', encoding='utf-8') if x.strip()]
+    except (OSError, ValueError):
+        return None
+    rec = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('id') == f'{ctx.sid}__b' and r.get('called') is not False
+                and r.get('razmer_do') and r.get('razmer_posle') and r.get('k')), None)
+    if rec is None:
+        return None
+    try:
+        why = str(rec.get('k_pochemu') or '')
+
+        def p10(x):
+            return round(float(x), 1) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+        return {'razmerDo': [int(v) for v in rec['razmer_do']], 'razmerPosle': [int(v) for v in rec['razmer_posle']], 'k': round(float(rec['k']), 3),
+                'pochemu': 'prokhody' if why.startswith('проходы') else 'maloe' if why.startswith('правило 800') else 'ne_trogali',
+                'maska': 'vyklyuchena' if 'проходы выключены' in why else 'pusta' if 'маска стен пуста' in why else 'ok',
+                'p10Do': p10(rec.get('p10_do')), 'p10Posle': p10(rec.get('p10_posle')), 'kontrast': rec.get('kontrast') == 'да'}
+    except (TypeError, ValueError, KeyError) as e:
+        log(f'лист для модели: строка вызова не разобрана ({type(e).__name__}: {e}) — строки на странице не будет')
+        return None
+
+
 def zadanie_reader(ctx) -> dict | None:
     """Задание Opus (чтение плана), как ушло: текст = задание PROMPT.md + приписка из объявления — тем же кодом раннера снимка (`prompt0 + addendum`).
     Отдаём, ТОЛЬКО если sha256 собранного текста = `text_sha256` вызова агента (`vetka-a/calls.jsonl`, id `<лист>__b`): иначе (другой раннер, читатель П
@@ -1952,6 +1978,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     ef = try_effort.stroka(ctx.effort or try_effort.read(ctx))                        # уровень размышления агента и почему (служебная строка страницы проверки); агента не было — поля нет
     if ef:
         res['etazhi']['effort'] = ef
+    lista = lista_dlya_modeli(ctx)                              # что сделали с картинкой для модели (увеличение/проходы/контраст) — служебная строка Э4; прежний раннер — поля нет
+    if lista:
+        res['etazhi']['lista'] = lista
     # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult); улучшатель — только если звался (совет 110 § 1)
     zad = [z for z in (zadanie_labels(ctx), zadanie_uluchsh(ctx), zadanie_reader(ctx)) if z]
     if zad:

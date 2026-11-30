@@ -888,6 +888,88 @@
             ],
             "additionalProperties": false
           }
+        },
+        "lista": {
+          "type": "object",
+          "properties": {
+            "razmerDo": {
+              "minItems": 2,
+              "maxItems": 2,
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "razmerPosle": {
+              "minItems": 2,
+              "maxItems": 2,
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "k": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 8
+            },
+            "pochemu": {
+              "type": "string",
+              "enum": [
+                "maloe",
+                "prokhody",
+                "ne_trogali"
+              ]
+            },
+            "maska": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "pusta",
+                "vyklyuchena"
+              ]
+            },
+            "p10Do": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "p10Posle": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kontrast": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "razmerDo",
+            "razmerPosle",
+            "k",
+            "pochemu",
+            "maska",
+            "p10Do",
+            "p10Posle",
+            "kontrast"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

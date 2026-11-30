@@ -184,6 +184,31 @@ export function effortLine(e: EtazhiBlock, lang: TrialLang = "ru"): string | nul
     : `Качество листа: ${q}${why ? ` (${why})` : ""} → размышление: ${lvl}${src}${over}`;
 }
 
+const LISTA_WHY: Record<string, { ru: string; en: string }> = {
+  maloe: { ru: "лист меньше 800 точек по длинной стороне", en: "the sheet is under 800 px on its long side" },
+  prokhody: { ru: "узкие проходы между стенами", en: "narrow passages between walls" },
+  ne_trogali: { ru: "не увеличивали: лист не мелкий, проходы не узкие", en: "left as is: the sheet is not small and the passages are not narrow" },
+};
+const numLang = (n: number, L: "ru" | "en", d = 2): string => { const s = String(Math.round(n * 10 ** d) / 10 ** d); return L === "ru" ? s.replace(".", ",") : s; };
+
+/** Служебная строка Э4: «Лист для модели: 1184×1417 → 2152×2576, ×1,82 (узкие проходы между стенами); узкий проход 6 → 11 т.; контраст поднят» / English.
+ *  Размер до → после, узкий проход (p10) до → после, во сколько увеличили и почему, контраст. Поля нет (агента не было / прежний раннер) — null. */
+export function listaLine(e: EtazhiBlock, lang: TrialLang = "ru"): string | null {
+  const f = e.lista;
+  if (!f) return null;
+  const L = lang === "en" ? "en" : "ru";
+  const sz = (a: number[]) => `${a[0]}×${a[1]}`;
+  const why = (LISTA_WHY[f.pochemu] ?? { ru: f.pochemu, en: f.pochemu })[L];
+  const k = f.k > 1 ? `, ×${numLang(f.k, L)}` : "";
+  const after = f.p10Posle != null ? numLang(f.p10Posle, L, 1) : "?";
+  const gap = f.p10Do != null
+    ? (L === "en" ? `; narrowest passages (p10) ${numLang(f.p10Do, L, 1)} → ${after} px` : `; узкий проход (p10) ${numLang(f.p10Do, L, 1)} → ${after} т.`)
+    : f.maska === "pusta" ? (L === "en" ? "; wall mask is empty — passages not measured" : "; маска стен пуста — проходы не мерили") : "";
+  const c = L === "en" ? (f.kontrast ? "; contrast raised" : "; contrast unchanged") : (f.kontrast ? "; контраст поднят" : "; контраст не менялся");
+  const head = L === "en" ? "Sheet for the model" : "Лист для модели";
+  return `${head}: ${sz(f.razmerDo)} → ${sz(f.razmerPosle)}${k} (${why})${gap}${c}`;
+}
+
 /** Текст, который ушёл улучшателю и читателю П: задание версии из записи (нет такой версии в сборке — null), строка площади и строка Б. */
 export function uluchshenieTask(u: Uluchshenie): string | null {
   if (u.versiya !== ZADANIE_VERSIYA) return null;

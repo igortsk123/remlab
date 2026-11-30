@@ -428,6 +428,20 @@ export const etazhiBlock = z.object({
   }).optional(),
   /** задания Gemini/Opus (владельцу): сервер вынимает при приёме результата, в сохранённом результате поля нет */
   zadaniya: trialZadaniya.optional(),
+  /** лист ДЛЯ МОДЕЛИ-рисующего (T-20261130-risuyushchij-v5, TG 2671/2680): что сделали с байтами картинки, уходящей агенту; служебная строка страницы проверки.
+   *  `pochemu`: `maloe` (длинная сторона меньше порога — правило длинной стороны) | `prokhody` (узкие проходы между стенами) | `ne_trogali`; `maska`: `ok` | `pusta`
+   *  (маски стен нет — проходы не мерили) | `vyklyuchena`. `p10*` — 10-й процентиль зазоров между стенами, точки (до/после увеличения); нет — не мерили. Нет поля — агента не было
+   *  или раннер снимка прежний (картинка уходила как есть). */
+  lista: z.object({
+    razmerDo: z.array(z.number().int().positive()).length(2),
+    razmerPosle: z.array(z.number().int().positive()).length(2),
+    k: z.number().positive().max(8),
+    pochemu: z.enum(["maloe", "prokhody", "ne_trogali"]),
+    maska: z.enum(["ok", "pusta", "vyklyuchena"]),
+    p10Do: z.number().nonnegative().nullable(),
+    p10Posle: z.number().nonnegative().nullable(),
+    kontrast: z.boolean(),
+  }).optional(),
 });
 
 export type EtazhiBlock = z.infer<typeof etazhiBlock>;
