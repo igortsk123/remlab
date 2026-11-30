@@ -152,6 +152,38 @@ export function uluchshenieLine(e: EtazhiBlock): string | null {
   return `читали: только исходник${why ? ` — ${why}` : ""}`;
 }
 
+const EFFORT_Q: Record<string, { ru: string; en: string }> = {
+  "плохой": { ru: "плохой", en: "bad" }, "граница": { ru: "пограничный", en: "borderline" }, "хороший": { ru: "хороший", en: "good" }, "нет": { ru: "не оценён", en: "not rated" },
+};
+const EFFORT_LEVEL: Record<string, { ru: string; en: string }> = {
+  low: { ru: "низкое", en: "low" }, medium: { ru: "среднее", en: "medium" }, high: { ru: "высокое", en: "high" }, xhigh: { ru: "максимум", en: "maximum" }, max: { ru: "предельное", en: "absolute max" },
+};
+/** Главная причина вердикта OpenCV (слова `kachestvo-lista.json → groups`) — по-английски; незнакомое слово остаётся как есть. */
+const EFFORT_WHY_EN: Record<string, string> = {
+  "фото": "a photo", "размыто": "blurry", "не чертёж": "not a drawing", "несколько планов": "several plans", "мелко": "too small", "обрезано": "cropped",
+  "нет цифр": "no digits", "фото бумаги": "a photo of paper", "повёрнут": "rotated", "под углом": "at an angle",
+};
+const EFFORT_SRC: Record<string, { ru: string; en: string }> = {
+  net_ocenki: { ru: " (оценка не получилась — взят запас)", en: " (rating failed — safe level used)" },
+  env: { ru: " (задано вручную, правило выключено)", en: " (set by hand, rule off)" },
+  umolchanie: { ru: " (правило выключено, уровень по умолчанию)", en: " (rule off, default level)" },
+};
+
+/** Служебная строка Э4: «Качество листа: плохой (фото) → размышление: максимум» / “Sheet quality: bad (a photo) → reasoning: maximum”. Агента не было (поля нет) — null. */
+export function effortLine(e: EtazhiBlock, lang: TrialLang = "ru"): string | null {
+  const f = e.effort;
+  if (!f) return null;
+  const L = lang === "en" ? "en" : "ru";
+  const q = (EFFORT_Q[f.kachestvo] ?? { ru: f.kachestvo, en: f.kachestvo })[L];
+  const why = f.prichina ? (L === "en" ? (EFFORT_WHY_EN[f.prichina] ?? f.prichina) : f.prichina) : "";
+  const lvl = (EFFORT_LEVEL[f.effort] ?? { ru: f.effort, en: f.effort })[L];
+  const src = EFFORT_SRC[f.istochnik]?.[L] ?? "";
+  const over = f.perekryto ? (L === "en" ? `; manual setting “${f.perekryto}” overridden by the rule` : `; ручное «${f.perekryto}» перекрыто правилом`) : "";
+  return L === "en"
+    ? `Sheet quality: ${q}${why ? ` (${why})` : ""} → reasoning: ${lvl}${src}${over}`
+    : `Качество листа: ${q}${why ? ` (${why})` : ""} → размышление: ${lvl}${src}${over}`;
+}
+
 /** Текст, который ушёл улучшателю и читателю П: задание версии из записи (нет такой версии в сборке — null), строка площади и строка Б. */
 export function uluchshenieTask(u: Uluchshenie): string | null {
   if (u.versiya !== ZADANIE_VERSIYA) return null;

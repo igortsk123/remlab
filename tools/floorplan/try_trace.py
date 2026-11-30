@@ -152,7 +152,9 @@ def faktura(wd, job_id: str, steps: list | None = None, base: str | None = None)
                  'labels5.json': run / 'vlm2' / sid / 'labels5.json', 'labels6-try.json': run / 'vlm6' / sid / 'labels6-try.json',
                  # проверяльщик формы плана GPT (T-20261130-proverka-gpt): план Opus до правок, итог проверки, сырой ответ — только если шаг шёл
                  'plan-clean.opus.json': run / sid / 'opus' / 'plan-clean.opus.json', 'proverka-gpt-itog.json': run / sid / 'opus' / 'proverka-gpt' / 'itog.json',
-                 'proverka-gpt-otvet.txt': run / sid / 'opus' / 'proverka-gpt' / 'otvet.txt'}
+                 'proverka-gpt-otvet.txt': run / sid / 'opus' / 'proverka-gpt' / 'otvet.txt',
+                 # уровень размышления агента по качеству листа (T-20261130-effort-po-kachestvu): вердикт OpenCV, уровень, источник
+                 'effort.json': wd / 'etazhi' / 'effort.json'}
         for p in sorted(wd.glob('komnaty*.json')):
             files[p.name] = p
         got = {}

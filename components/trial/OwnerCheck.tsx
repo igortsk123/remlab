@@ -22,7 +22,7 @@ import {
   floorplanResult, trialMarkRow, trialOwnerPlanView, type EtazhiBlock, type FloorplanResult, type TrialMarkRow, type TrialOwnerPanel, type TrialOwnerPlanView,
 } from "@/contracts/trial";
 import {
-  MARK_LABEL, deviationLine, maybeWrong, noteText, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
+  MARK_LABEL, deviationLine, effortLine, maybeWrong, noteText, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
   startHref, tourLink, verdictTone, viewer3dHref, type RoomNote,
 } from "@/lib/trial/owner-check";
 import type { TrialLang } from "@/lib/trial/i18n";
@@ -197,6 +197,7 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
           {e.verdictText ? <p className={c.verdictText}>{e.verdictText}</p> : null}
           {e.rules.length ? <ul className={c.rules}>{e.rules.map((r: EtazhiBlock["rules"][number]) => <li key={r.code}><b>{r.code}</b> — {r.text}</li>)}</ul> : null}
           <p className={c.meta} data-testid="check-reader">{readerLine(e)}</p>
+          {e.effort ? <p className={c.meta} data-testid="check-effort">{effortLine(e, lang)}</p> : null}
           <UluchshenieNote id={id} o={o} e={e} />
           <OwnerSteps id={id} o={o} only={["labels", "reader"]} />
         </div>

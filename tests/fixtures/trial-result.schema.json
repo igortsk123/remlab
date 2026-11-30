@@ -803,6 +803,46 @@
           ],
           "additionalProperties": false
         },
+        "effort": {
+          "type": "object",
+          "properties": {
+            "kachestvo": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 12
+            },
+            "prichina": {
+              "type": "string",
+              "maxLength": 60
+            },
+            "effort": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "istochnik": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16
+            },
+            "perekryto": {
+              "type": "string",
+              "maxLength": 12
+            }
+          },
+          "required": [
+            "kachestvo",
+            "prichina",
+            "effort",
+            "istochnik"
+          ],
+          "additionalProperties": false
+        },
         "zadaniya": {
           "maxItems": 4,
           "type": "array",

@@ -118,11 +118,19 @@ test("ход: в очереди → читается → проверяется 
   await snap(page, "hod-proveryaem-plan-en");
   await page.goto(urlRu);
   await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toContainText("Проверяем план…", { timeout: 15_000 });
-  await finish(request, lease, block("ready"), { status: "area", areaM2: 54.3, areaSrc: "both" });
+  await finish(request, lease, block("ready", { effort: { kachestvo: "плохой", prichina: "фото", effort: "xhigh", istochnik: "pravilo" } }), { status: "area", areaM2: 54.3, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
   // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно; плана ещё нет — кнопки 3D нет
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
+  // T-20261130-effort-po-kachestvu: служебная строка «качество листа → размышление агента», по-русски и по-английски (телефон и ПК — в кадрах)
+  await expect(page.getByTestId("check-effort")).toHaveText("Качество листа: плохой (фото) → размышление: максимум");
+  await snap(page, "effort-kachestvo-ru");
+  await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}&lang=en`);
+  await expect(page.getByTestId("check-effort")).toHaveText("Sheet quality: bad (a photo) → reasoning: maximum");
+  await snap(page, "effort-kachestvo-en");
+  await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);
+  await expect(page.getByTestId("check-effort")).toBeVisible();
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
   await expect(page.getByTestId("check-soon")).toHaveCount(0);   // «пока нет: правка стен» снято (T-20261130-2d-otkat): тяга стены сохраняется
   await expect(page.getByTestId("check-sheet")).toHaveJSProperty("complete", true);
