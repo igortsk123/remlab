@@ -471,7 +471,7 @@ def test_sovm_ves_u_kak_est_ecc_tolko_dovodit(tmp_path):
 
 def test_po_umolchaniyu_A9d_v_itoge_i_klyuche_kesha_A9c_po_versiya(tmp_path, env):
     """По умолчанию задание A9d (md5 6936f23d) — в итоге, в записи шагов и в ключе кэша; A9c и A8 остаются по `versiya` (для мерок) и получают свой ключ кэша."""
-    assert U.VERSIYA == 'A9d' and U.ZADANIE_MD5 == '6936f23d1a66bac74383020ee86cb8cb' and sorted(U.ZADANIYA) == ['A8', 'A9c', 'A9d']
+    assert U.VERSIYA == 'A9d' and U.ZADANIE_MD5 == '6936f23d1a66bac74383020ee86cb8cb' and sorted(U.ZADANIYA) == ['A8', 'A9c', 'A9d', 'A9e']
     a = Agent()
     rec, wd, _ = go(PLOKHOJ, tmp_path, env, a)
     assert rec['zadanie_versiya'] == 'A9d' and rec['zadanie_md5'] == '6936f23d1a66bac74383020ee86cb8cb'
@@ -607,3 +607,61 @@ def test_zadanie_A9d_dve_vstavki_A9c_ne_tronut():
     assert 'ближе к углу комнаты.' + V1 in d and 'примерно посередине этой стены, шириной' in d
     t = U.zadanie(432, 540, 'A9d')
     assert 'viewBox="0 0 432 540"' in t and '{W}' not in t and U.VERSIYA == 'A9d'                                      # по умолчанию A9d
+
+
+# ── A9e (T-20261130-a9e, совет 118 § 3): A9d без выбора квартиры моделью, без дверей «по правилу», без метров, без «толщин одна-две» ─────────────────
+
+A9E_MD5 = 'a5f6f8c0cf02fddfe2adf7f8083ba58a'
+A9E_UBRANO = (                                                                                       # фразы, которых в A9e быть не должно (и которые в A9d есть)
+    'ближе всего к общей площади квартиры', 'если она дана в конце задания', 'самую крупную целую',
+    'Помещения без входа на схеме быть не должно', 'поставь дверь сам', 'data-znak="net"', 'поставлена по правилу',
+    'межкомнатная 0,8 м', 'в ванную и туалет 0,7 м', 'входная 0,9 м', 'как сказано в «Двери»',
+    'Толщин стен на плане одна, самое большее две',
+)
+A9E_ODNA_KVARTIRA = 'Рисуй квартиру. Если'
+
+
+def _a9(v):
+    return U.ZADANIYA[v][0].read_text(encoding='utf-8')
+
+
+def test_a9e_klyuch_zadaniya_po_umolchaniyu_A9d():
+    """Ключ `zadanie` в rules.json: по умолчанию (файл, нет ключа, чужая версия, сбой) — A9d; `A9e` — A9e. −контроль: A9d побайтно как был."""
+    import json as _j
+    assert _j.loads(U.RULES.read_text(encoding='utf-8'))['zadanie'] == 'A9d' and U.VERSIYA == 'A9d' and U.versiya_zadaniya() == 'A9d'
+    assert U.versiya_zadaniya({'zadanie': 'A9e'}) == 'A9e' and U.versiya_zadaniya({'zadanie': 'A9d'}) == 'A9d'
+    assert U.versiya_zadaniya({}) == 'A9d' and U.versiya_zadaniya({'zadanie': 'A9z'}) == 'A9d' and U.versiya_zadaniya({'zadanie': None}) == 'A9d'
+    assert U.md5(U.ZADANIYA['A9d'][0]) == U.ZADANIYA['A9d'][1] == '6936f23d1a66bac74383020ee86cb8cb'
+    d = U.zadanie(432, 540)                                                                              # по умолчанию — задание A9d и площадь в конце, как раньше
+    assert d == _a9('A9d').replace('{W}', '432').replace('{H}', '540')
+    assert U.zadanie(432, 540, ploshchad=62.6).rstrip('\n').endswith('Общая площадь квартиры: 62,6 м²')
+
+
+def test_a9e_tekst_ubrano_i_d_pobajtno():
+    assert U.md5(U.ZADANIYA['A9e'][0]) == U.ZADANIYA['A9e'][1] == A9E_MD5
+    d, e = _a9('A9d'), _a9('A9e')
+    for f in A9E_UBRANO:
+        assert f in d and f not in e, f
+    assert A9E_ODNA_KVARTIRA in e and 'рисуй все целые квартиры, каждую на своём месте.' in e and 'Нет знака на листе — двери не рисуй.' in e
+    assert 'Ширина двери — ширина разрыва на листе.' in e and '(две тонкие линии примерно в 0,5–0,7 м друг от друга без заливки стены)' in e   # шкаф остаётся
+    assert 'Полоса внутри квартиры другой толщины или нарисованная иначе — не стена, а мебель' in e                                      # слово владельца 29.11 (TG 2312)
+    assert 'data-znak="net"' not in e and '"net" (на листе знака нет' not in e                                                          # data-znak="net" нет нигде (data-ot-ruki="net" — другое, (д))
+    assert e[e.index('ПОДПИСИ ПОМЕЩЕНИЙ.'):e.index('ОКНА.')] == d[d.index('ПОДПИСИ ПОМЕЩЕНИЙ.'):d.index('ОКНА.')]   # (д) подписи и цифры — побайтно
+    import difflib
+    ch = [x for x in difflib.unified_diff(d.splitlines(), e.splitlines(), lineterm='', n=0) if x[:1] in '+-' and x[:3] not in ('---', '+++')]
+    assert len(ch) == 10, len(ch)                                                                         # пять строк A9d → пять строк A9e, больше ничего
+
+
+def test_a9e_bez_ploshchadi_v_zadanii_i_klyuche_kesha(tmp_path, env):
+    a = Agent()
+    t = U.zadanie(432, 540, 'A9e', 62.6)
+    assert t == U.zadanie(432, 540, 'A9e') and 'Общая площадь квартиры:' not in t
+    rec, wd, _ = go(PLOKHOJ, tmp_path, env, a, versiya='A9e', obyavlenie='комнат 2; общая 62,6 м²; жилая 40 м²')
+    assert rec['state'] == 'ok' and rec['zadanie_versiya'] == 'A9e' and rec['zadanie_md5'] == A9E_MD5
+    assert 'Общая площадь квартиры:' not in a.calls[0][0] and (U.papka(wd) / 'zadanie.txt').read_text(encoding='utf-8') == a.calls[0][0]
+    st = [json.loads(x) for x in U.trace_file(wd, 'JOBtest_uluchsh_000001').read_text(encoding='utf-8').splitlines()][1]
+    assert st['promptVersion'] == 'A9e md5 a5f6f8c0' and st['params']['zadanie'] == 'A9e' and st['params']['ploshchad_m2'] is None
+    rec2, _, _ = go(PLOKHOJ, tmp_path / 'b', env, a, versiya='A9e', obyavlenie='комнат 3; общая 80 м²')   # другая площадь — для A9e тот же ключ кэша
+    assert rec2['kesh'] is True and len(a.calls) == 1
+    rec3, _, _ = go(PLOKHOJ, tmp_path / 'c', env, a, obyavlenie='комнат 2; общая 62,6 м²')                # A9d с площадью — свой ключ, площадь в конце, как раньше
+    assert rec3['kesh'] is False and a.calls[1][0].rstrip('\n').endswith('Общая площадь квартиры: 62,6 м²')
