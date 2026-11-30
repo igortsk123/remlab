@@ -533,3 +533,26 @@ def test_stena_mezhdu_po_maske_kruzhkov():
     assert KR.stena_mezhdu(w, [200, 150], [650, 150]) and not KR.stena_mezhdu(w, [200, 400], [650, 400])
     w2, _s, _p = KR.steny(_list_sinteticheskij(0))
     assert not KR.stena_mezhdu(w2, [100, 300], [100, 360])                       # через «текст подписи» (y 132 на листе 400) — не стена
+
+
+def test_golaya_cifra_opus_nomer_v_imya_tolko_so_sverkoj():
+    """T-20261130-golaya-cifra (bWQn3SF1: выбрана кв.1, Opus нарисовал кв.2 и назвал комнаты номерами её листа 1, 5, 7, 8): голая цифра Opus —
+    номер листа, не имя. Сверено 0 — в итоге ни одного номера листа Opus; сверено — номер возвращает сверка номеров (по таблице), не Opus."""
+    import try_etazhi as TE
+    NN = NM._nn()
+    chuzhoj = plan(names={0: '5', 1: '7', 2: '8', 3: '9'})
+    pc, rep = NN.neutral(chuzhoj, False)
+    imena = [r['name'] for r in pc['levels'][0]['rooms']]
+    assert len(rep['номер_листа_снят']) == 4 and not any(n.split()[-1] in ('5', '7', '8', '9') for n in imena), imena
+    res = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r%d' % i, 'name': n} for i, n in enumerate(imena)]}]}
+    assert TE.imena_po_nomeram(res, {'stroki': tab()['stroki']}, {'komnaty': {}, 'slitye': {}, 'novye': {'0': '5'}}) == []
+    assert [r['name'] for r in res['panels'][0]['rooms']] == imena                    # без сверки имена как дал план — без чужих номеров
+    svoj = plan(names={0: '3', 1: '1', 2: '4', 3: '2'})
+    pc2, _r = NN.neutral(svoj, False)
+    assert [r['name'] for r in pc2['levels'][0]['rooms']] == ['Комната 1', 'Комната 2', 'Комната 3', 'Комната 4']   # номер листа Opus — не в имени
+    t2 = tab(names={0: 'Кухня', 1: 'Спальня', 2: 'Санузел', 3: 'Гостиная'})
+    nom, sv = run(t2, pc2)
+    assert sv['sverennye'] == [0, 1, 2, 3]
+    res2 = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r%d' % i, 'name': r['name']} for i, r in enumerate(pc2['levels'][0]['rooms'])]}]}
+    TE.imena_po_nomeram(res2, {'stroki': t2['stroki'], 'nomera': nom}, sv)
+    assert [r['name'] for r in res2['panels'][0]['rooms']] == ['Кухня 1', 'Спальня 2', 'Санузел 3', 'Гостиная 4']   # сверено — номер листа (таблицы), не Opus 3, 1, 4, 2
