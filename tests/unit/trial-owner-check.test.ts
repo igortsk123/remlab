@@ -5,7 +5,7 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, checkHref, effortLine, listaLine, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
+  MARK_LABEL, checkHref, effortLine, ispravlenoLines, listaLine, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
   sheetImageHref, sizeNote, startHref, tourLink, uluchshenieLine, uluchshenieTask, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
@@ -76,6 +76,27 @@ describe("строка «лист для модели» на Э4 (T-20261130-ris
     expect(etazhiBlock.safeParse({ ...BLOCK, lista: { ...L, pochemu: "ещё" } }).success).toBe(false);
     expect(etazhiBlock.safeParse({ ...BLOCK, lista: { ...L, razmerDo: [1184] } }).success).toBe(false);
     expect(etazhiBlock.safeParse({ ...BLOCK, lista: { ...L, k: 9 } }).success).toBe(false);
+  });
+});
+
+describe("строки «Исправлено кодом» на Э4 (T-20261130-dver-balkona, TG 2730/2732)", () => {
+  const withI = (f: unknown): EtazhiBlock => etazhiBlock.parse({ ...BLOCK, ispravleno: f });
+  it("поля нет / пусто — строк нет", () => {
+    expect(BLOCK.ispravleno).toBeUndefined();
+    expect(ispravlenoLines(BLOCK)).toEqual([]);
+    expect(ispravlenoLines(withI([]), "en")).toEqual([]);
+  });
+  it("дверь балкона: справа / слева от окна, посередине; RU и EN; лоджия — своим словом", () => {
+    expect(ispravlenoLines(withI([{ chto: "dver_balkona", storona: "right", komnata: "Балкон" }]))).toEqual(["Исправлено кодом: дверь на балкон добавлена справа от окна (не было ни одной)"]);
+    expect(ispravlenoLines(withI([{ chto: "dver_balkona", storona: "right", komnata: "Балкон" }]), "en")).toEqual(["Fixed by code: balcony door added to the right of the window (there was none)"]);
+    expect(ispravlenoLines(withI([{ chto: "dver_balkona", storona: "left", komnata: "Лоджия" }]))).toEqual(["Исправлено кодом: дверь на лоджию добавлена слева от окна (не было ни одной)"]);
+    expect(ispravlenoLines(withI([{ chto: "dver_balkona", storona: "left", komnata: "Лоджия" }]), "en")).toEqual(["Fixed by code: loggia door added to the left of the window (there was none)"]);
+    expect(ispravlenoLines(withI([{ chto: "dver_balkona", storona: "middle" }]))).toEqual(["Исправлено кодом: дверь на балкон добавлена посередине стены (окна рядом нет) (не было ни одной)"]);
+  });
+  it("два балкона — две строки; схема: только известное исправление и сторона", () => {
+    expect(ispravlenoLines(withI([{ chto: "dver_balkona", storona: "right" }, { chto: "dver_balkona", storona: "left" }]))).toHaveLength(2);
+    expect(etazhiBlock.safeParse({ ...BLOCK, ispravleno: [{ chto: "stena", storona: "right" }] }).success).toBe(false);
+    expect(etazhiBlock.safeParse({ ...BLOCK, ispravleno: [{ chto: "dver_balkona", storona: "up" }] }).success).toBe(false);
   });
 });
 

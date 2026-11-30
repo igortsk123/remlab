@@ -17,6 +17,8 @@
 3. Узкая дверь < 0,5 м → минимум по виду — модуль `dveri_min.py` рядом (пороги и выключатель — `dveri_min.json`, по умолчанию выкл).
 4. Окна балкона/лоджии, которых нет на плане, — код дорисовывает по наружным стенам (владелец 30.11) — модуль `okna_balkona.py` рядом
    (пороги и выключатель — `okna_balkona.json`, по умолчанию ВКЛ; окно помечено `src: okna_balkona_kodom`).
+5. Дверь балкона/лоджии, которой нет на плане, — код ставит на общей стене: справа от окна, нет места — слева (владелец TG 2730/2732, `dver_balkona.py`;
+   пороги и выключатель — `dver_balkona.json`, по умолчанию ВКЛ; дверь помечена `src: dver_balkona_kodom`).
 Модуль чистый: без внешних зависимостей; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
 Тест — tests/floorplan/test_plan_pravila.py (CI, job planner)."""
 import copy
@@ -24,6 +26,7 @@ import re
 
 import dveri_min  # рядом (tools/floorplan/etazhi): правило 3 — узкая дверь < 0,5 м → минимум по виду, за флагом dveri_min.json
 import okna_balkona  # рядом: правило 4 — окна балкона/лоджии без окон на плане дорисованы кодом по наружным стенам, за флагом okna_balkona.json
+import dver_balkona  # рядом: правило 5 — у балкона/лоджии без двери код ставит дверь на общей стене (справа от окна, иначе слева), за флагом dver_balkona.json
 
 # Пределы высоты потолка с ЛИСТА, м (владелец TG 2310, ответ 98б): жилая квартира 2,4–3,5 м. Вне — не высота (опечатка, размер, площадь «2,2»
 # двери, «25,5» без запятой): берём прежнюю. Единственное место порога. У объявления свои пределы — `listing.CEIL_M` (2,2–4,0), их не меняем.
@@ -140,15 +143,76 @@ def s_vysotoj(plan, h_m) -> dict:
     return p2
 
 
-def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=None) -> tuple[dict, float | None, str, list]:
+_NN = None
+
+
+def _neutral_names():
+    """`neutral_names` по пути файла под своим именем — НЕ в `sys.modules['neutral_names']` (как `nomera.py`/`komnaty_tablica.py`: сторож `try_polnyj` проверяет, что этот модуль взят из снимка)."""
+    global _NN
+    if _NN is None:
+        import importlib.util
+        import os
+        sp = importlib.util.spec_from_file_location('plan_pravila_neutral_names', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'neutral_names.py'))
+        _NN = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(_NN)
+    return _NN
+
+
+NEJTR_IMYA = re.compile(r'^\s*(?:(?:комнат\w*|помещени\w*)\s*)?\d*\s*$', re.I)       # имя комнаты плана без слова вида: пусто, «4», «Комната 2», «Помещение»
+
+
+def pometit_ulicu(plan, stroki, notes) -> dict:
+    """ОДНА пометка «уличная» для всех правил (совет 123 § 3; T-20261130-dver-balkona): комнате плана, которую читатель листа назвал балконом/лоджией
+    (`stroki` = {id комнаты: {'ulica': True, 'imya': «Лоджия»|«Балкон», 'koef': 0,51|None, 'dve': «4.1/2.1»|None}}, `try_etazhi.stroki_po_chitatelyu`), ставится `use: balcony`
+    (если ещё нет ни `use` балкона, ни `ceiling:false`) и — когда в плане у неё нет слова вида («4», «Помещение 3») — имя по виду/коэффициенту. Дальше окна балкона, окно через
+    лоджию, дверь балкона, имена (`neutral_names`), отказ от мебели и потолок в 3D читают одно и то же. Нечего ставить — тот же объект плана."""
+    todo = {k: v for k, v in (stroki or {}).items() if isinstance(v, dict) and v.get('ulica')}
+    if not todo:
+        return plan
+    out = copy.deepcopy(plan)
+    changed = False
+    for lv in out.get('levels') or []:
+        for r in lv.get('rooms') or []:
+            v = todo.get(r.get('id'))
+            if not v:
+                continue
+            ready = okna_balkona.ulichnaya(r)                       # уже уличная: use/ceiling:false/слово «балкон|лоджия…» в имени — не трогаем (побайтно как было)
+            was = r.get('name')
+            if not ready:
+                r['use'] = 'balcony'
+            if v.get('imya') and NEJTR_IMYA.match(str(was or '')):
+                r['name'] = v['imya']
+            if not ready or r.get('name') != was:
+                changed = True
+                notes.append(f'улица по листу: комната {r.get("id")} «{was or ""}» → {r.get("name") or was} (use=balcony)'
+                             + (f', две площади {v["dve"]}, коэффициент {v["koef"]}' if v.get('dve') else ', вид читателя'))
+    return out if changed else plan
+
+
+def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=None, stroki=None) -> tuple[dict, float | None, str, list]:
     """Оба правила → (план для 3D, высота м или None, откуда высота, заметки для журнала).
     tekst — слова человека + объявление; h_teksta — `listing.ceiling_height` (прежний путь, м); gemini — «ceiling_height_text» как напечатано;
     podpisi — подписи листа (Gemini: имена помещений и итоги) одной строкой — слова о двух уровнях на листе;
-    ulichnye — id комнат плана, названных читателем листа балконом/лоджией (правило 4, `okna_balkona`)."""
+    ulichnye — id комнат плана, названных читателем листа балконом/лоджией (правило 4, `okna_balkona`);
+    stroki — строки таблицы читателя по комнатам плана (`pometit_ulicu`, `neutral_names.po_pravilam_bez_podpisi`; совет 123): None — как до правила."""
     notes = []
     p, n = bez_lestnic(plan, tekst, podpisi)
     if n:
         notes.append(n)
+    if stroki:
+        p = pometit_ulicu(p, stroki, notes)                                # ДО окон/двери балкона: они читают пометку use
+        bez_nejtr = {r.get('id') for lv in p.get('levels') or [] for r in lv.get('rooms') or [] if NEJTR_IMYA.match(str(r.get('name') or ''))}
+        bez = [k for k, v in stroki.items() if isinstance(v, dict) and v.get('bez_podpisi') and not v.get('ulica') and k in bez_nejtr]   # только имя без слова вида: «Студия», «Санузел 1» у Opus не трогаем (реплей ekz-20261128: «Студия»→«Кухня» ×3 — ложь)
+        if bez:
+            try:
+                NN = _neutral_names()                                       # shapely: нет — без этих имён (строка в журнал), план как был
+                p, got = NN.po_pravilam_bez_podpisi(p, bez)
+                for i, old, nm, why in got:
+                    notes.append(f'имя без подписи на листе: комната {i} «{old or ""}» → «{nm}» ({why})')
+            except (ImportError, OSError) as e:
+                notes.append(f'имена без подписи на листе: не загрузился neutral_names ({e}) — как было')
+        if ulichnye is None:
+            ulichnye = {k for k, v in stroki.items() if isinstance(v, dict) and v.get('ulica')}
     h_op, h_gem = vysota_plana(p), vysota_teksta(gemini)
     if h_teksta:
         h, src = float(h_teksta), 'объявление'
@@ -166,4 +230,5 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
         notes.append(f'высота потолка {h} м — {src}')
     p2 = dveri_min.primenit(s_vysotoj(p, h), notes)   # узкая дверь (директор router 30.11): выкл — тот же объект плана
     p2 = okna_balkona.primenit(p2, notes, ulichnye=ulichnye)             # окна балкона без окон на плане (владелец 30.11): выкл — тот же объект плана
+    p2 = dver_balkona.primenit(p2, notes, ulichnye=ulichnye)             # дверь балкона, если её нет (владелец TG 2730/2732): выкл — тот же объект плана
     return (p2 if p2 != plan else plan), h, src, notes

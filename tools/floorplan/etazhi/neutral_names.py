@@ -168,6 +168,57 @@ def table_name(name, kind=None):
     return s
 
 
+def imya_po_vidu(kind):
+    """Имя комнаты БЕЗ подписи на листе по виду читателя (совет 123 § 2 п.2 и 6; `bez_podpisi_po_pravilam`): те же `TABLE_KINDS`, что у голого номера (`table_name`):
+    balcony → «Балкон», loggia/terrace → «Лоджия», bathroom → «Санузел», wc → «Туалет», kitchen → «Кухня»; прочие виды (гостиная, спальня…) — '' (только догадка, имя не даём)."""
+    k = str(kind or '').lower()
+    if k not in TABLE_KINDS:
+        return ''
+    return 'Лоджия' if k == 'terrace' else translate(k)[0]
+
+
+def po_pravilam_bez_podpisi(plan, ids):
+    """Имена комнатам плана БЕЗ подписи на листе (`ids` — их id; ответ советника 123 § 2 п.3–5, при ЛЮБОМ флаге слов; подписанное на листе не трогаем никогда):
+    в комнате плита/столешница → «Кухня», унитаз и ванна → «Санузел», ванна → «Ванная», унитаз → «Туалет» (мебель плана, как у листа без слов);
+    иначе при известных окнах (в плане есть хоть одно окно): без окна и касается входной двери квартиры → «Прихожая»; без окна, вытянутое, ≥ CORRIDOR_MIN_DOORS дверей → «Коридор».
+    Не угадываем: санузел по размеру, спальню/гостиную без кровати, гардероб/кладовую по форме — имя остаётся как было. Уличные (`ceiling:false`/`use`) пропускаем (их ведёт
+    `use: balcony`); имя, уже занятое другой комнатой уровня, не повторяем. → (копия плана, [(id, было, стало, почему)]); нечего менять — (тот же объект, [])."""
+    ids = set(ids or ())
+    new = copy.deepcopy(plan)
+    got = []
+    for lv in new.get('levels') or []:
+        rooms = lv.get('rooms') or []
+        mine = [ri for ri, r in enumerate(rooms) if r.get('id') in ids and not _outdoor_field(r)]
+        if not mine:
+            continue
+        facts = room_facts(new, lv)
+        signs = facts['rooms'] if facts and facts['windows'] else None
+        fix = _fixtures(lv)
+        for ri in mine:
+            r, ins = rooms[ri], fix.get(ri, set())
+            if ins & KITCHEN:
+                nm, why = 'Кухня', 'видна плита/столешница'
+            elif ins & TOILET and ins & BATH:
+                nm, why = 'Санузел', 'видны унитаз и ванна'
+            elif ins & BATH:
+                nm, why = 'Ванная', 'видна ванна'
+            elif ins & TOILET:
+                nm, why = 'Туалет', 'виден унитаз'
+            else:
+                sg = (signs or {}).get(ri)
+                if sg and not sg['window'] and sg['entry']:
+                    nm, why = 'Прихожая', 'без окна, у входной двери'
+                elif sg and not sg['window'] and sg['narrow'] and sg['doors'] >= CORRIDOR_MIN_DOORS:
+                    nm, why = 'Коридор', 'без окна, вытянутое, проход'
+                else:
+                    continue
+            if nm == r.get('name') or any(x.get('name') == nm for j, x in enumerate(rooms) if j != ri):
+                continue
+            got.append((r.get('id'), r.get('name'), nm, why))
+            r['name'] = nm
+    return (new, got) if got else (plan, [])
+
+
 def _ploshchad_m2(plan, r):
     """Площадь контура комнаты, м² (единицы плана — UNIT_M); контур не прочитать — бесконечность (правило «малой» не срабатывает)."""
     try:

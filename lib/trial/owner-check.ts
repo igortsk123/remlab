@@ -209,6 +209,25 @@ export function listaLine(e: EtazhiBlock, lang: TrialLang = "ru"): string | null
   return `${head}: ${sz(f.razmerDo)} → ${sz(f.razmerPosle)}${k} (${why})${gap}${c}`;
 }
 
+const ISPRAVLENO_SIDE: Record<string, { ru: string; en: string }> = {
+  right: { ru: "справа от окна", en: "to the right of the window" },
+  left: { ru: "слева от окна", en: "to the left of the window" },
+  middle: { ru: "посередине стены (окна рядом нет)", en: "in the middle of the wall (no window next to it)" },
+};
+
+/** Служебные строки Э4 «Исправлено кодом» (T-20261130-dver-balkona, TG 2730/2732): по строке на исправление —
+ *  «Исправлено кодом: дверь на балкон добавлена справа от окна (не было ни одной)» / «Fixed by code: balcony door added to the right of the window (there was none)».
+ *  Взгляд — из комнаты на балкон. Балкон назван («Лоджия») — слово в строке: «дверь на лоджию». Поля нет / пусто — []. */
+export function ispravlenoLines(e: EtazhiBlock, lang: TrialLang = "ru"): string[] {
+  const L = lang === "en" ? "en" : "ru";
+  return (e.ispravleno ?? []).map((f) => {
+    const side = (ISPRAVLENO_SIDE[f.storona] ?? { ru: f.storona, en: f.storona })[L];
+    const loggia = /лодж|loggia/i.test(f.komnata ?? "");
+    if (L === "en") return `Fixed by code: ${loggia ? "loggia" : "balcony"} door added ${side} (there was none)`;
+    return `Исправлено кодом: дверь на ${loggia ? "лоджию" : "балкон"} добавлена ${side} (не было ни одной)`;
+  });
+}
+
 /** Текст, который ушёл улучшателю и читателю П: задание версии из записи (нет такой версии в сборке — null), строка площади и строка Б. */
 export function uluchshenieTask(u: Uluchshenie): string | null {
   if (u.versiya !== ZADANIE_VERSIYA) return null;

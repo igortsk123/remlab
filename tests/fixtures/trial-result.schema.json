@@ -970,6 +970,38 @@
             "kontrast"
           ],
           "additionalProperties": false
+        },
+        "ispravleno": {
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "chto": {
+                "type": "string",
+                "enum": [
+                  "dver_balkona"
+                ]
+              },
+              "storona": {
+                "type": "string",
+                "enum": [
+                  "right",
+                  "left",
+                  "middle"
+                ]
+              },
+              "komnata": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "chto",
+              "storona"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

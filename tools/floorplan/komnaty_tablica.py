@@ -551,10 +551,9 @@ def _komnaty(l5: dict | None) -> list:
     return [r for r in ((l5 or {}).get('rooms') or []) if isinstance(r, dict)]
 
 
-def _imya_plana(name: str, tip=None) -> str:
-    """Имя строки как в плане — ОДИН источник `etazhi/neutral_names.table_name` (голый «2» → «Комната 2», «Hall» → «Прихожая»; T-try-E8 (В)).
-    Грузится по пути файла под своим именем и НЕ попадает в `sys.modules['neutral_names']` — сторож (`try_polnyj`) проверяет, что `neutral_names`
-    взят из снимка кода, и чужой модуль в процессе его бы остановил. Не загрузился (нет shapely) — имя как на листе."""
+def _nn():
+    """`etazhi/neutral_names` по пути файла под своим именем (НЕ в `sys.modules['neutral_names']` — сторож `try_polnyj` проверяет, что `neutral_names`
+    взят из снимка кода, и чужой модуль в процессе его бы остановил). Не загрузился (нет shapely) — False."""
     global _NN
     if _NN is None:
         try:
@@ -564,7 +563,26 @@ def _imya_plana(name: str, tip=None) -> str:
             sp.loader.exec_module(_NN)
         except Exception:  # noqa: BLE001 — нет shapely и т.п.: имена как на листе
             _NN = False
-    return _NN.table_name(name, tip) if _NN else name
+    return _NN
+
+
+def _imya_plana(name: str, tip=None) -> str:
+    """Имя строки как в плане — ОДИН источник `etazhi/neutral_names.table_name` (голый «2» → «Комната 2», «Hall» → «Прихожая»; T-try-E8 (В)).
+    Не загрузился (нет shapely) — имя как на листе."""
+    nn = _nn()
+    return nn.table_name(name, tip) if nn else name
+
+
+def _imya_po_vidu(r: dict, R: dict) -> str:
+    """Имя строки читателя БЕЗ подписи на листе по доказательству листа (совет 123 § 2, п.1–2 и 6; выключатель `bez_podpisi_po_pravilam`): две площади в полосе → «Лоджия»/«Балкон»
+    по коэффициенту; иначе вид читателя из `TABLE_KINDS` (балкон, лоджия, терраса, санузел, туалет, кухня) → имя вида, как у голого номера. Нет доказательства или правило выкл — ''."""
+    if _imya(r) or not bez_podpisi_po_pravilam():
+        return ''
+    dv = dve_stroki(r)
+    if dv:
+        return imya_ulicy(dv)
+    nn = _nn()
+    return nn.imya_po_vidu(r.get('type')) if nn else ''
 
 
 _NN = None
@@ -578,7 +596,7 @@ def _imya_sopost(r: dict) -> str:
 
 
 def _nazvaniya(rooms: list, R: dict) -> list:
-    return [_imya_plana(_imya(r), r.get('type')) or (R.get('bez_nazvaniya') or 'Помещение %d') % (i + 1) for i, r in enumerate(rooms)]
+    return [_imya_plana(_imya(r), r.get('type')) or _imya_po_vidu(r, R) or (R.get('bez_nazvaniya') or 'Помещение %d') % (i + 1) for i, r in enumerate(rooms)]
 
 
 # ── слова человека: модель по тексту (ответ 88 ❓1) ─────────────────────────────────────────────────────────
@@ -862,8 +880,11 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
 
     # 1) числа листа по строкам
     ryady = []
+    dvs = [dve_stroki(r) if not _imya(r) else None for r in rooms]    # две площади без имени на листе (ulica_po_privedennoj): None — правило выкл / пары нет
     for i, r in enumerate(rooms):
         ac = chislo(r.get('area_text'))
+        if dvs[i] and dvs[i]['poryadok_pereputan']:
+            ac = chislo(dvs[i]['A_tekst'])                            # меньшее напечатано первым — площадь строки всё равно большее число
         if ac is None and isinstance(r.get('area_m2'), (int, float)) and not isinstance(r.get('area_m2'), bool):
             ac = chislo(str(r['area_m2']))
         ap = plan_vel(ac, O, R, None, R.get('ploshchad_m2'))
@@ -889,8 +910,9 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
     tot = [t for t in (l5.get('totals') or []) if isinstance(t, dict) and chislo(t.get('text'))]
     keyed = [t for t in tot if listing.TOTAL_KEY.search(str(t.get('label') or ''))]
     tpick = keyed[0] if keyed else (tot[0] if len(tot) == 1 else None)
+    uli = [ulica(names[i], r.get('type'), R) or dvs[i] is not None for i, r in enumerate(rooms)]     # уличная: вид/имя читателя ИЛИ две площади в полосе (без имени на листе)
     s_pl = [(float(ryady[i][0]['znach']), r.get('type')) for i, r in enumerate(rooms)                 # площади комнат листа без балконов — для itog
-            if _est(ryady[i][0]) and isinstance(ryady[i][0].get('znach'), (int, float)) and not ulica(names[i], r.get('type'), R)]
+            if _est(ryady[i][0]) and isinstance(ryady[i][0].get('znach'), (int, float)) and not uli[i]]
     it_l = itog(tpick.get('text'), sum(v for v, _ in s_pl) or None, sum(v for v, t in s_pl if t not in ITOG_NE_ZHILYE) or None,
                 float(R['dopusk_dolya'])) if tpick else {'obshchaya': None, 'zhilaya': None}
     tp = plan_vel(it_l['obshchaya'], O, R, None, R.get('obshchaya_m2')) if tpick else None
@@ -902,7 +924,6 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
     naideno = sum(1 for p in proveryaemo if p['v_ocr'] is True)
     dolya_ocr = (naideno / len(proveryaemo)) if proveryaemo else None
     nechyotkij = bool(proveryaemo) and len(proveryaemo) >= int(R.get('nechyotkij_min_chisel') or 1) and dolya_ocr < float(R.get('nechyotkij_dolya') or 0)
-    uli = [ulica(names[i], r.get('type'), R) for i, r in enumerate(rooms)]
     svid = svideteli([(ap, dl, sh) for ap, dl, sh, _ in ryady], tp, uli, R)
 
     # 3) клетки
@@ -935,7 +956,8 @@ def build(l5: dict | None, lines: list | None, person_text: str = '', listing_te
         name_ocr = all(w in O['tekst'] for w in re.findall(r'[а-яa-z]{3,}', _imya(r).lower().replace('ё', 'е'))) if O['tekst'] else False      # слова С ЛИСТА, не наше «Комната»
         stroki.append({'nomer': i, 'nazvanie': names[i], 'imya_na_liste': bool(_imya(r)), 'imya_iz_slov': i in imya_iz_slov, 'iz_teksta': False,
                        'tip': r.get('type'), 'pt': r.get('pt'),
-                       'ulica': uli[i], 'imya_v_ocr': name_ocr if _imya(r) else None, 'para': para, 'dsh_ne_ploshchad': dsh, **cells})
+                       'ulica': uli[i], 'imya_v_ocr': name_ocr if _imya(r) else None, 'para': para, 'dsh_ne_ploshchad': dsh, **cells,
+                       **({'privedennaya': dvs[i]['B'], 'koef': dvs[i]['koef']} if dvs[i] else {})})   # две площади: приведённая (меньшая) и их отношение — только когда пара есть
     for it in novye:                                 # помещение из текста, которого нет среди строк листа — новой строкой, жёлтой с цитатой
         i = len(stroki)
         pm = _per_model(it)
@@ -1110,6 +1132,95 @@ def skleyka_po_ploshchadi(R: dict | None = None) -> bool:
         except (OSError, ValueError):
             return False
     return bool((R.get('skleyka_po_ploshchadi') or {}).get('enabled', False))
+
+
+def _blok_imen(klyuch: str, R: dict | None = None) -> dict:
+    """Блок `klyuch` файла `imena.json`; `R` с этим ключом (проверки) главнее файла. Нет файла/ключа — пустой блок (выкл)."""
+    if not (isinstance(R, dict) and klyuch in R):
+        try:
+            R = json.loads(IMENA_PATH.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+    b = R.get(klyuch)
+    return b if isinstance(b, dict) else {}
+
+
+def ulica_po_privedennoj(R: dict | None = None) -> dict:
+    """Блок `imena.json → ulica_po_privedennoj` (совет 123, T-20261130-dver-balkona) или {} — правило ВЫКЛ: тогда строка с двумя площадями ничем не отличается от прежней
+    (уличная только по виду/имени читателя), побайтно как до правила."""
+    b = _blok_imen('ulica_po_privedennoj', R)
+    return b if b.get('enabled') else {}
+
+
+def bez_podpisi_po_pravilam(R: dict | None = None) -> bool:
+    """Выключатель `imena.json → bez_podpisi_po_pravilam.enabled` (совет 123 § 2): имена комнатам БЕЗ подписи на листе по виду читателя и по проёмам/мебели плана."""
+    return bool(_blok_imen('bez_podpisi_po_pravilam', R).get('enabled', False))
+
+
+_PL_CH = r'(\d+(?:[.,]\d+)?)'
+_PL_ED = r'(?:\s*(?:м\s*[²2]|кв\.?\s*м\.?))?'
+_DVE_RE = re.compile(r'^\s*' + _PL_CH + _PL_ED + r'\s*(?:/|\(\s*(?:red\.?\s*)?)\s*' + _PL_CH + _PL_ED + r'\s*\)?\s*$', re.I)
+_ODNA_RE = re.compile(r'^\s*' + _PL_CH + _PL_ED + r'\s*$', re.I)
+
+
+def _polshaga_teksta(t: str) -> float:
+    """Полшага последней напечатанной цифры («4,1» → 0,05; «13» → 0,5)."""
+    s = t.replace(',', '.')
+    d = len(s.split('.')[1]) if '.' in s else 0
+    return 0.5 * 10 ** (-d)
+
+
+def dve_ploshchadi(area_text, reduced_text=None) -> dict | None:
+    """Две площади одной комнаты, как напечатал застройщик: «4,1/2,1», «4,48 (1,34)» (в одной строке `area_text`) или `area_text` + отдельное `area_reduced_text`
+    (совет 123 § 1). → {'A' (большее), 'B' (меньшее), 'A_tekst', 'koef' = B/A, 'koef_lo/hi' (с полшагом печатных цифр), 'poryadok_pereputan' (меньшее напечатано первым)}
+    или None: нет второго числа, числа равны, размеры «4,1×2,1» и «2/9» (оба целые — этажность, не площадь). Разбирает ТОЛЬКО то, что дали (строка комнаты);
+    итоги листа сюда не подаются — «31.1 / 61.7» (жилая / общая, 0,504) выглядит как лоджия."""
+    if area_text in (None, ''):
+        return None
+    m = _DVE_RE.match(str(area_text))
+    if m:
+        a_t, b_t = m.group(1), m.group(2)
+    elif reduced_text not in (None, ''):
+        ma, mb = _ODNA_RE.match(str(area_text)), _ODNA_RE.match(str(reduced_text))
+        if not (ma and mb):
+            return None
+        a_t, b_t = ma.group(1), mb.group(1)
+    else:
+        return None
+    if not any(c in a_t + b_t for c in ',.'):
+        return None                                                  # «2/9»: два целых — этажность/дом, не две площади
+    a, b = float(a_t.replace(',', '.')), float(b_t.replace(',', '.'))
+    if not (0 < a < 1000 and 0 < b < 1000) or a == b:
+        return None
+    (big, big_t), (small, small_t) = ((a, a_t), (b, b_t)) if a > b else ((b, b_t), (a, a_t))
+    hb, hs = _polshaga_teksta(big_t), _polshaga_teksta(small_t)
+    return {'A': big, 'B': small, 'A_tekst': big_t, 'koef': round(small / big, 3), 'koef_lo': (small - hs) / (big + hb),
+            'koef_hi': (small + hs) / max(big - hb, 1e-9), 'poryadok_pereputan': a < b}
+
+
+def dve_v_polose(dv: dict | None, R: dict | None = None) -> dict | None:
+    """Пара площадей `dv` лежит в полосе `ulica_po_privedennoj.polosa` (с полшагом печатных цифр) и правило включено → `dv`, иначе None."""
+    b = ulica_po_privedennoj(R)
+    if not dv or not b:
+        return None
+    lo, hi = (b.get('polosa') or [0.25, 0.55])[:2]
+    return dv if dv['koef_hi'] >= lo and dv['koef_lo'] <= hi else None
+
+
+def imya_ulicy(dv: dict | None, R: dict | None = None) -> str:
+    """Имя уличной комнаты по коэффициенту пары площадей: от `lodzhiya_ot` — «Лоджия», ниже — «Балкон»."""
+    ot = float((ulica_po_privedennoj(R) or {}).get('lodzhiya_ot') or 0.40)
+    return 'Лоджия' if dv and dv['koef'] >= ot else 'Балкон'
+
+
+def dve_stroki(r: dict, R: dict | None = None) -> dict | None:
+    """Пара площадей строки читателя (комната `labels5/6`), годная для правила: в полосе, правило включено → dv, иначе None."""
+    return dve_v_polose(dve_ploshchadi(r.get('area_text'), r.get('area_reduced_text')), R)
+
+
+def stroka_ulicy(r: dict, R: dict | None = None) -> bool:
+    """Строка читателя без имени на листе, у которой две площади в полосе, — уличная (балкон/лоджия) по правилу `ulica_po_privedennoj`."""
+    return (not _imya(r)) and dve_stroki(r, R) is not None
 
 
 def bez_nomera(imena: list, R: dict | None = None) -> list:
