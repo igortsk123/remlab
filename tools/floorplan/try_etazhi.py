@@ -1575,6 +1575,11 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
         fit = json.loads(Path(fit_path).read_text(encoding='utf-8')) if fit_path else None
         sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
         nsv = NM.sverit(kom['nomera'], kom, plan, fit=fit, sheet_px=_sheet_px(ctx, fit), sheet=sheet if Path(sheet).exists() else None)
+        for r in nsv.get('raskhozhdeniya') or []:            # совет 114: строка на каждый перенос — видеть частоту по журналам
+            if r.get('vid') == 'perenos':
+                log(f"номера листа: {r['tekst']}")
+        for j, z in sorted((nsv.get('zony') or {}).items()):
+            log(f"номера листа: {' и '.join(z['metki'])} — зона открытого пространства в одной комнате плана (p0-r{j}), сверены вместе")
         got = imena_po_nomeram(res, kom, nsv)
         if got and got[0][0] == 'откат':
             log(f'имена комнат по номерам: одинаковые имена ({got[0][2]}) — имена как были')
