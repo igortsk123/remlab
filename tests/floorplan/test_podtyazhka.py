@@ -1519,3 +1519,61 @@ def test_stupen2_mernaya_dlina():
     g, st = _les_list([(24.0, 40.0, 0, 600)])
     o = PL.stupen2(g, st, [], RL)
     assert not o.get('pochemu_net') and abs(o['d_cm'] - 24.0) <= 2.0 and 36.0 <= o['W_cm'] <= 44.0, o
+
+
+def _ugol_list(polosy, ugol, tk=25.0, L=500.0, S=1.0, pen=2):
+    """лист для (4) «лесенка на угле рисунка»: стена Клода — 0..L см по y = 0 (толщина tk); на листе пары граней `polosy` — (смещение см, ширина см),
+    повёрнутые на `ugol` ° вокруг середины стены (ось Клода повёрнута против рисунка). → (лист, привязка, Stena, A, B)."""
+    ox, oy = 80.0, 320.0
+    g = np.full((int(2 * oy), int(L * S + 2 * ox)), 255, np.uint8)
+    a = math.radians(ugol)
+    c = np.array([L / 2.0, 0.0])
+    rot = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    for d, w in polosy:
+        for y in (d - w / 2.0, d + w / 2.0):
+            p0, p1 = (rot @ (np.array(q) - c) + c for q in ((-20.0, y), (L + 20.0, y)))
+            cv2.line(g, (int(round(ox + p0[0] * S)), int(round(oy + p0[1] * S))), (int(round(ox + p1[0] * S)), int(round(oy + p1[1] * S))), 0, pen)
+    fit = {'scale_px_per_unit_cm': S, 'shift_px': [ox, oy]}
+    topx, s = T.to_px_fn(fit)
+    A, B = np.array([0.0, 0.0]), np.array([L, 0.0])
+
+    def stena(A_, B_):
+        st_ = P.Stena(topx, s, A_, B_)
+        st_.T, st_.opens, st_.konec = tk, [], [(tk / 2.0, False), (tk / 2.0, False)]
+        return st_
+    return g, topx, s, stena, A, B
+
+
+def _ugol(polosy, ugol, R, R_vykl=None):
+    """ступень 1 + поиск угла один раз → лесенка при R (и при R_vykl, если дан — тот же замер). → (замер ступени 1, угол, предложение[, предложение ВЫКЛ])."""
+    g, topx, s, stena, A, B = _ugol_list(polosy, ugol)
+    st = stena(A, B)
+    o = PL.zamer(g, st, [], R)
+    r = PL.poisk_ugla(g, st, A, B, topx, s, [], R, 8.0)                             # предел поиска 8° — синтетике хватает, тест быстрее
+    pr = PL.predlozhenie(o, st, R)
+    u = (r, A, B, lambda A2, B2: (stena(A2, B2), []), True, 8.0)
+    out = (o, r, PL.lesenka(g, st, [], o, pr, R, ugol=u))
+    return out + (PL.lesenka(g, st, [], o, pr, R_vykl, ugol=u),) if R_vykl is not None else out
+
+
+RU = dict(RL, polosa_lesenka_ugol=True)
+
+
+def test_lesenka_na_ugle_risunka():
+    """(4) «лесенка на угле рисунка» (директор router 01.12, Воронеж a1-211010 w26/w27): толстая косая на листе 45 см, у Клода 25 и ось повёрнута на 5°.
+    Ступень 1 на своей оси — нет (рисунок уходит наискось), поиск угла находит ~5°, но на повёрнутой полоске толщина вне ±60 % — нет. Плохой ловит:
+    ступень 2 на повёрнутой полоске — единственная пара граней, опора обеих → поворот на угол рисунка (±1°), середина — на середине полосы, толщина
+    листа ≈ 45. Хороший молчит: ВЫКЛ — отказ, как было (причина ступени 2 — на своей оси)."""
+    o, r, pr, pr_ = _ugol([(0.0, 45.0)], 5.0, RU, dict(RU, polosa_lesenka_ugol=False))
+    assert o['pochemu_net'] and r is not None and abs(r[0] - 5.0) <= 1.0, (o.get('pochemu_net'), r and r[0])
+    assert pr['reshenie'] == 'dvigat' and pr['stupen'] == 2 and pr.get('ugol_risunka_stupen') == 2, pr
+    assert abs(pr['povorot']['ugol_deg'] - 5.0) <= 1.0 and abs(pr['d_cm']) <= 2.0, pr
+    assert 40.0 <= pr['tolshchina_lista_cm'] <= 48.0, pr
+    assert pr_['reshenie'] == 'net' and 'угле рисунка' not in (pr_.get('stupen2_net') or ''), pr_
+
+
+def test_lesenka_na_ugle_minus_kontrol():
+    """(4) минус-контроль: на повёрнутой полоске две пары граней (стена и параллельная ей обвязка/шкаф в окне в 10 см от грани) — неоднозначно,
+    не двигаем (не единственная или опора граней); причина «на угле рисунка …» в журнале."""
+    o, r, pr = _ugol([(0.0, 45.0), (-36.0, 8.0)], 5.0, RU)
+    assert pr['reshenie'] == 'net' and 'на угле рисунка' in pr['stupen2_net'], pr

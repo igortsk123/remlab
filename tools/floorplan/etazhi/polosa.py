@@ -863,16 +863,18 @@ def povorot_po_lin(o, st, A, B):
     return A2, B2, ug, float(((A2 + B2) / 2 - (A + B) / 2) @ n0)
 
 
-def dovorot(g, o, st, A, B, na_osi, R, sg=None, pero=None):
+def dovorot(g, o, st, A, B, na_osi, R, sg=None, pero=None, mer=None):
     """поворот по полосе с доворотом (директор 01.12, 200223 w12 / Воронеж w17: за один замер косая доворачивается не до конца — середины кусков меряются
     в полоске под старым углом): новая ось → замер в полоске по ней → новая линия, до `polosa_povorot_iter` раз, пока угол меняется больше 0,1°;
     замер не прошёл — остаётся прошлый. na_osi(A', B') → (Stena, вырезы) новой оси со стыками и проёмами, пересчитанными по ней. → как `povorot_po_lin`."""
     A2, B2, ug, dmid = povorot_po_lin(o, st, A, B)
     for _ in range(int(R.get('polosa_povorot_iter', 0))):
         st2, bad2 = na_osi(A2, B2)
-        o3 = zamer(g, st2, bad2, R, sg, pero)
+        o3 = (mer or zamer)(g, st2, bad2, R, sg, pero)                 # mer — замер ступени (лесенка на угле рисунка: stupen2)
         if o3.get('pochemu_net') or 'lin' not in o3:
             break
+        if mer is not None and abs(o3['W_cm'] - o['W_cm']) > max(3.0, 0.2 * o['W_cm']):   # толщина свободная — доворот только по той же полосе
+            break                                                       # (Воронеж w27: со стыками новой оси — грань-линия 5 см вместо полосы 48)
         r = povorot_po_lin(o3, st2, A, B)
         sdv = abs(r[2] - ug)
         A2, B2, ug, dmid = r
@@ -983,6 +985,7 @@ def polosa_urovnya(g, walls, wcm, opens, topx, s, k, celi, TC, R, sgp=None):
         kos = otkhod_ot_osej(A, B, th0) > R['polosa_kosaya_deg']
         lim_deg = R['polosa_povorot_kosoj_deg'] if kos else R['polosa_povorot_rovnoj_deg']
         o, pov = rez[i], None
+        ugol_r = None
 
         def na_osi(A2, B2, i=i):                                        # стена на новой оси: стыки и проёмы — по ней (как во 2-м прогоне)
             wc = list(wcm)
@@ -1015,11 +1018,13 @@ def polosa_urovnya(g, walls, wcm, opens, topx, s, k, celi, TC, R, sgp=None):
                     o, pov = dict(o2, ugol_poiska_deg=r[0]), (A2, B2, ug, dmid, kos, lim_deg)
                 else:
                     o = dict(o, povorot_net='угол рисунка %.2f°: %s' % (r[0], o2.get('pochemu_net') or 'нет уклона'))
-        out[i] = lesenka(g, st, bad, o, predlozhenie(o, st, R, pov), R, sg, pero)
+                    ugol_r = r
+        out[i] = lesenka(g, st, bad, o, predlozhenie(o, st, R, pov), R, sg, pero,
+                         ugol=(ugol_r, A, B, na_osi, kos, lim_deg) if ugol_r is not None else None)
     return out
 
 
-def lesenka(g, st, bad, o, pr, R, sg=None, pero=None):
+def lesenka(g, st, bad, o, pr, R, sg=None, pero=None, ugol=None):
     """(3) лесенка порогов (владелец TG 3159): ступень 1 (замер целиком, куски, поиск угла косой) полосы не нашла — ступень 2 (`stupen2`); её
     предложение берётся, только если прошло ВСЁ (предел ступени, сторож) — иначе остаётся отказ ступени 1 с причиной ступени 2 в журнале
     (стена, что ехала цепочкой или концами, не теряет этого из-за чужой полосы ступени 2)."""
@@ -1027,8 +1032,23 @@ def lesenka(g, st, bad, o, pr, R, sg=None, pero=None):
         return pr
     s2 = stupen2(g, st, bad, R, sg, pero)
     if s2.get('pochemu_net'):
-        return dict(pr, stupen=1, stupen2_net=s2['pochemu_net'])
-    p2 = predlozhenie(s2, st, R)
-    if p2.get('reshenie') != 'dvigat':
-        return dict(pr, stupen=1, stupen2_net=p2.get('prichina'))
-    return p2
+        net = s2['pochemu_net']
+    else:
+        p2 = predlozhenie(s2, st, R)
+        if p2.get('reshenie') == 'dvigat':
+            return p2
+        net = p2.get('prichina')
+    if ugol is not None and R.get('polosa_lesenka_ugol') is True:       # (4) ступень 2 и на угле рисунка, найденном поиском косой
+        r, A, B, na_osi, kos, lim_deg = ugol
+        s3 = stupen2(g, r[1], bad, R, sg, pero)
+        if s3.get('pochemu_net') or 'lin' not in s3:
+            net = '%s; на угле рисунка %.2f°: %s' % (net, r[0], s3.get('pochemu_net') or 'нет линии')
+        else:
+            A2, B2, ug, dmid = dovorot(g, s3, r[1], A, B, na_osi, R, sg, pero, mer=stupen2)
+            if abs(ug) > lim_deg:
+                A2, B2, ug, dmid = povorot_po_lin(s3, r[1], A, B)
+            p3 = predlozhenie(dict(s3, ugol_poiska_deg=r[0]), r[1], R, (A2, B2, ug, dmid, kos, lim_deg))
+            if p3.get('reshenie') == 'dvigat':
+                return dict(p3, ugol_risunka_stupen=2)
+            net = '%s; на угле рисунка %.2f°: %s' % (net, r[0], p3.get('prichina'))
+    return dict(pr, stupen=1, stupen2_net=net)
