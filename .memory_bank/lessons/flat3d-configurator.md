@@ -7,7 +7,7 @@ updated: 2026-11-19
 importance: med
 source: manual
 status: stable
-last_verified: 2026-11-19
+last_verified: 2026-12-01
 ---
 
 # Уроки: 3D-конфигуратор квартиры (414–420, 2026-09-28)

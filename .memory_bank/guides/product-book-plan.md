@@ -7,7 +7,7 @@ updated: 2026-11-28
 importance: high
 source: manual
 status: working
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 ---
 
 # Книга о продукте — план и промпт для продолжения

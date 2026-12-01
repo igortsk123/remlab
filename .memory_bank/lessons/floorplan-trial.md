@@ -3,7 +3,7 @@ tier: 2
 topic: lessons-floorplan-trial
 scope: Уроки распознавания плана квартиры и пробы агента (/try) — маски, OpenCV, исходы задания, обход «как агент»
 updated: 2026-11-30
-last_verified: 2026-11-24
+last_verified: 2026-12-01
 importance: med
 source: manual
 status: working

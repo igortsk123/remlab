@@ -4,6 +4,7 @@ topic: lessons-catalog-stock
 scope: Уроки: каталог — фиды, Гдеслон, наличие, размеры, вырезка фона, обогащение, сборка сетов — читать перед планом по этой теме
 tier1: ../core/lessons.md
 updated: 2026-11-19
+last_verified: 2026-12-01
 importance: med
 source: manual
 status: stable

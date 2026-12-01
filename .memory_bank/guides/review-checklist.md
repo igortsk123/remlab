@@ -3,6 +3,7 @@ tier: 2
 topic: review-checklist
 scope: Приёмка работника и кода — подробный порядок по типам результата, шаблон вердикта
 updated: 2026-11-18
+last_verified: 2026-12-01
 importance: high
 source: manual
 ---

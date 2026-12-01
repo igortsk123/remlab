@@ -7,7 +7,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 ---
 
 # Execution Playbook — правила движения по подпланам
