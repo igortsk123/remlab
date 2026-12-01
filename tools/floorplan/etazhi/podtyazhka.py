@@ -1239,9 +1239,175 @@ def konec_za_stykom(plan, cur, prinyaty, geo, pred, k, R, zam=()):
     return cur, gotovo
 
 
-BEZ_POLOSY = {'cep_izlom_grad': 0, 'cep_tolsh_otnosh': 0, 'konec_za_stykom': False, 'izgib_lista': False, 'izgib_soosnye': False}
+BEZ_POLOSY = {'cep_izlom_grad': 0, 'cep_tolsh_otnosh': 0, 'konec_za_stykom': False, 'izgib_lista': False, 'izgib_soosnye': False, 'uzel_po_polosam': False}
 """выключатели правил шага 1 по полосам, которые иначе действовали бы и на Б без полосы (vkl_b ВКЛ на /try с 01.12): при vkl_b_polosa ВЫКЛ — эти значения,
 журнал и план Б — как до ветки (стенд «равенство с main» ekviv.py на 20 копиях /try + ojmq: план и сводка совпали)."""
+
+
+def uzel_tochka(linii, ugol_min):
+    """(5) МНК-пересечение средних линий [(точка, единичное направление)] — точка, ближайшая ко всем прямым; None — у какой-то линии нет другой под углом
+    ≥ ugol_min (почти параллельные дают «улетевший» узел)."""
+    sn = math.sin(math.radians(ugol_min))
+    for x, (_p, u) in enumerate(linii):
+        if not any(abs(float(u[0] * v[1] - u[1] * v[0])) >= sn for y, (_q, v) in enumerate(linii) if y != x):
+            return None
+    M, v = np.zeros((2, 2)), np.zeros(2)
+    for p, u in linii:
+        n = np.array([-u[1], u[0]], float)
+        N = np.outer(n, n)
+        M += N
+        v += N @ np.asarray(p, float)
+    return np.linalg.solve(M, v)
+
+
+def svobodnyj_konec(cur, li, walls, wcm, x, e, dal, U, k, HB):
+    """(5) свободный конец стены узла (у него нет ни концов, ни тела других стен — проход между комнатами; Воронеж w26 между прихожей и кухней): новый конец —
+    пересечение новой линии стены (U → dal) с линией кромки комнаты у старого конца (не параллельной стене), ближайшее к dal; туда же hold_fit ведёт вершину
+    комнаты — кромка вдоль стены остаётся покрытой. Не свободный или кромки нет — dal."""
+    P0 = wcm[x][e]
+    for j in range(len(walls)):
+        if j != x and HB._sd(P0, wcm[j][0], wcm[j][1])[0] <= max(float(walls[j].get('thickness') or 0.0) * k / 2, 5.0) + 2.0:
+            return dal
+    u1 = HB._unit(U, dal)
+    c = []
+    for r in cur['levels'][li].get('rooms') or []:
+        pg = np.array(r['polygon'], float) * k
+        for jv, v in enumerate(pg):
+            if float(np.hypot(*(v - P0))) > 3.0:
+                continue
+            for q in (pg[jv - 1], pg[(jv + 1) % len(pg)]):
+                ue = HB._unit(v, q)
+                if HB._parallel(u1, ue):
+                    continue
+                X = HB._inter(dal, u1, v, ue)
+                if X is not None:
+                    c.append(X)
+    return min(c, key=lambda X: float(np.hypot(*(X - dal)))) if c else dal
+
+
+def uzel_po_polosam(cur, kand, prinyaty, geo, pred, k, R, zam=()):
+    """(5) «узел по полосам» (директор router 01.12, Воронеж a1-211010 w26–w27–w28): одиночные стены с полосой, чей кандидат (сдвиг или поворот на середину
+    полосы) не прошёл «контуры/стыки не сошлись», сходятся концами в узле (концы ближе `uzel_styk_cm`; ≥ 3 стен, из них ≥ 2 с полосой) → узел = МНК-пересечение
+    их новых средних линий; у стен с полосой конец в узле — в него, дальний — по своему кандидату; у стен узла без полосы конец в узле — в него, дальний на месте
+    (как konec_za_stykom). Сторожа (директор router 01.12 — не предел узла, а то, что он дублирует): 1) середина каждой стены с полосой — в своём пределе
+    сдвига (поперёк у узла не мерим: поворот законно добавляет); 2) угол между средними линиями ≥ `uzel_ugol_min_grad`; 3а) ход вдоль стены, объяснённый
+    пересечением линий соседей, законен (TG 3136), необъяснённый — МНК-остаток ≤ `uzel_styk_cm`; 3б) стена не укорачивается больше доли
+    `uzel_ukor_max_dolya` своей длины и не переворачивается; у стены без полосы угол ≤ `uzel_bez_polosy_ugol_grad`; комнаты/стыки
+    (check_all) и площадь. → (план, [кандидаты узлов в формате принятых: 'dAB' от Клода]). Отказ — в журнал стен с полосой: uzel_net."""
+    import hold_b as HB
+    if R.get('uzel_po_polosam') is not True:
+        return cur, []
+    kk = k / 100.0
+    tol = float(R['uzel_styk_cm'])
+    prin = {(c['li'], i) for c in prinyaty for i in c['ch']}
+    out = []
+    for li, (walls, wcm, _o) in geo.items():
+        sv = {}
+        for c in kand:                                          # стены с полосой, отказ только по стыкам
+            if c['li'] != li or len(c['ch']) != 1:
+                continue
+            i = c['ch'][0]
+            p = pred[(li, i)]
+            if (li, i) in prin or not p.get('polosa') or p.get('reshenie') != 'net' or p.get('prichina') != 'контуры/стыки не сошлись':
+                continue
+            if i in c.get('dAB', {}):
+                dA, dB = (np.array(v, float) for v in c['dAB'][i])
+            else:
+                dA = dB = np.array(c['n0'], float) * float(c['d'][i])
+            sv[i] = (c, dA, dB)
+        if len(sv) < 2:
+            continue
+        cw = {v.get('id'): v for v in cur['levels'][li]['walls']}
+        byli = set()
+        for i in sorted(sv):
+            for e in (0, 1):
+                P0 = wcm[i][e]
+                chl = [(x, ex) for x in range(len(walls)) for ex in (0, 1) if float(np.hypot(*(wcm[x][ex] - P0))) <= tol]
+                xs = sorted({x for x, _ex in chl})
+                pol = [x for x in xs if x in sv]
+                if len(xs) < 3 or len(pol) < 2 or frozenset(xs) in byli:
+                    continue
+                byli.add(frozenset(xs))
+                if len(xs) != len(chl) or any(walls[x].get('id') in zam or not walls[x].get('id') for x in xs):
+                    why = 'стена узла двумя концами, без id или её двигал человек'
+                else:
+                    why = None
+                lin = []
+                for x in pol:
+                    c_, dA, dB = sv[x]
+                    if why is None and abs(float(c_['d'][x])) > float(c_['predel'][x]) + 1e-6:     # 1) середина — в своём пределе сдвига ступени
+                        why = 'середина %s сдвигается на %.1f см > своего предела %.0f' % (walls[x]['id'], abs(float(c_['d'][x])), float(c_['predel'][x]))
+                    a1, b1 = wcm[x][0] + dA, wcm[x][1] + dB
+                    lin.append((a1, (b1 - a1) / max(float(np.hypot(*(b1 - a1))), 1e-9)))
+                U = None if why else uzel_tochka(lin, float(R['uzel_ugol_min_grad']))          # 2) угол между средними линиями
+                U0 = np.mean([wcm[x][ex] for x, ex in chl], axis=0)
+                if why is None and U is None:
+                    why = 'средние линии полос узла почти параллельны (< %g°)' % R['uzel_ugol_min_grad']
+                sdv = float(np.hypot(*(U - U0))) if U is not None else None
+                if why is None:
+                    ost = max(abs(float((U - p_) @ np.array([-u_[1], u_[0]]))) for p_, u_ in lin)
+                    if ost > float(R['uzel_styk_cm']):               # 3а) необъяснённая часть хода вдоль = МНК-остаток (при 2 линиях — 0)
+                        why = 'МНК-остаток узла %.1f см > %g' % (ost, R['uzel_styk_cm'])
+                exp, dab = [], {}
+                for x, ex in chl:
+                    if why:
+                        break
+                    if x in sv:
+                        _c, dA, dB = sv[x]
+                        do = wcm[x][ex] + (dA if ex == 0 else dB)       # конец у узла по своему кандидату
+                        dal = wcm[x][1 - ex] + (dB if ex == 0 else dA)
+                        dal = svobodnyj_konec(cur, li, walls, wcm, x, 1 - ex, dal, U, k, HB) if R.get('uzel_svobodnyj_konec') is True else dal
+                    else:
+                        do = wcm[x][ex]
+                        dal = wcm[x][1 - ex]
+                    nA, nB = (U, dal) if ex == 0 else (dal, U)
+                    w = cw[walls[x]['id']]
+                    th = float(w['thickness']) * k if w.get('thickness') else {'exterior': 30.0, 'partition': 8.0}.get(w.get('kind'), 12.0)
+                    L_ref = float(np.hypot(*(do - dal)))               # 3б) ход вдоль от соседей законен (TG 3136), но не укорочение больше доли и не переворот
+                    if float((U - dal) @ (do - dal)) <= 0.0:
+                        why = '%s переворачивается (узел за другим концом)' % walls[x]['id']
+                        break
+                    if L_ref - float(np.hypot(*(U - dal))) > float(R['uzel_ukor_max_dolya']) * L_ref:
+                        why = '%s укорачивается на %.0f из %.0f см > доли %g' % (walls[x]['id'], L_ref - float(np.hypot(*(U - dal))), L_ref, R['uzel_ukor_max_dolya'])
+                        break
+                    if x not in sv:                             # без полосы — концом за узлом: угол почти как у Клода
+                        if _ugol(HB._unit(wcm[x][0], wcm[x][1]), HB._unit(nA, nB)) > R['uzel_bez_polosy_ugol_grad']:
+                            why = 'у %s без полосы угол меняется больше %g°' % (walls[x]['id'], R['uzel_bez_polosy_ugol_grad'])
+                            break
+                    a, b = np.array(w['from'], float) * k, np.array(w['to'], float) * k
+                    exp.append({'id': w['id'], 'a': a, 'b': b, 'd': tuple(float(v) for v in ((nA - a) + (nB - b)) / 2), 'tol': max(th / 2, 5.0) + 2.0,
+                                'dA': tuple(float(v) for v in nA - a), 'dB': tuple(float(v) for v in nB - b)})
+                    dab[x] = (nA - wcm[x][0], nB - wcm[x][1])
+                novyj = None
+                if why is None:
+                    novyj = HB.hold_fit(cur, exp, k, fit=True, nofit=[walls[x]['id'] for x in xs if x not in sv])   # без полосы: дальний конец на месте, соседей к ней не тянем
+                    if not HB.check_all(cur, novyj, k)['зелёная']:
+                        why = 'узел: контуры/стыки не сошлись'
+                    elif sudya_ploshchadej(cur, novyj, kk, R['ploshchad_zapas_m2']):
+                        why = 'узел: площадь ушла от подписи'
+                ids = [walls[x]['id'] for x in xs]
+                if why:
+                    for x in pol:
+                        pred[(li, x)]['uzel_net'] = '%s (%s)' % (why, ', '.join(ids))
+                    continue
+                if R.get('polosa_lesenka') is True:             # толщина с листа (ступень 2) — в план, как у одиночного кандидата
+                    nw = {v.get('id'): v for v in novyj['levels'][li]['walls']}
+                    for x in pol:
+                        tl_ = pred[(li, x)].get('tolshchina_lista_cm')
+                        if tl_:
+                            nw[walls[x]['id']]['thickness'] = round(float(tl_) / k, 4)
+                cur = novyj
+                uz = {'tochka_cm': [round(float(v), 1) for v in U], 'sdvig_cm': round(sdv, 1), 'steny': ids, 's_polosoj': [walls[x]['id'] for x in pol]}
+                for x in xs:
+                    p = pred[(li, x)]
+                    sm = round(max(float(np.hypot(*v)) for v in dab[x]), 1)
+                    if x in sv:
+                        p.update(reshenie='podtyanuta', prichina='Б-полоса: узел по полосам', sdvig_cm=sm, uzel=uz)
+                    else:
+                        p.update(reshenie='podtyanuta', ochered='по соседям', prichina='конец — в узел по полосам', sdvig_cm=sm, uzel=uz)
+                out.append({'li': li, 'ch': xs, 'dv': pol, 'dAB': dab, 'd': {x: 0.0 for x in xs}, 'n0': np.zeros(2), 'uv': 0.0,
+                            'predel': {x: (float(sv[x][0]['predel'][x]) if x in sv else 0.0) for x in xs}, 'prichina': {x: pred[(li, x)]['prichina'] for x in xs}, 'uzel': uz})
+    return cur, out
 
 
 def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=None, ishodnyj=None):
@@ -1340,6 +1506,11 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
                 p.update(reshenie='podtyanuta', sdvig_cm=round(c['d'][i], 1))
             else:
                 p.update(reshenie='podtyanuta', ochered='цепочка', prichina='вместе с соосной', sdvig_cm=round(c['d'][i], 1))
+    if R.get('uzel_po_polosam') is True:                         # (5) узел по полосам: стены с полосой, не сошедшиеся порознь, — узлом (директор router 01.12)
+        cur, uz = uzel_po_polosam(cur, kand, prinyaty, geo, pred, k, R, set(zamorozheny or ()))
+        if uz:
+            prinyaty = prinyaty + uz
+            zh['svodka']['uzly'] = [c['uzel'] for c in uz]
     if R.get('konec_za_stykom') and prinyaty:                    # стены без своей полосы — за сдвинутыми соседями (TG 3136), одна волна
         cur, ps = konec_za_stykom(plan, cur, prinyaty, geo, pred, k, R, set(zamorozheny or ()))
         if ps:

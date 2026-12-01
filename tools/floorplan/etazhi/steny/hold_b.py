@@ -169,13 +169,14 @@ def _vertex_on_edge_line(poly, jv, i, s, a, b, M, W, fit):
     return x
 
 
-def hold_fit(plan0, exp, k, fit=True, brk=''):
+def hold_fit(plan0, exp, k, fit=True, brk='', nofit=()):
     """→ план «после» (копия plan0). exp — переносимые + виртуальные соосные стены; d — вектор сдвига (см). brk — ТОЛЬКО для −контроля: 'cross' — конец скользнувшего соседа ещё и уходит поперёк на 5 см;
     'long' — сосед удлиняется в 2,5 раза больше положенного."""
     plan = copy.deepcopy(plan0)
     mv = {s['id']: s for s in exp}
     flags = set(str(brk).split(','))                                    # ТОЛЬКО для −контролей: cross, long, oldvertex (старая привязка вершины Б-1/Б-2), nofit:<id> (у этой стены стык не подгоняется)
-    nofit = {f[6:] for f in flags if f.startswith('nofit:')}
+    nofit_v = set(nofit)                                                # стены по параметру nofit: вершины комнат — по своему месту вдоль стены
+    nofit = {f[6:] for f in flags if f.startswith('nofit:')} | set(nofit)   # nofit — стены, чей стык не подгоняется и к которым соседи не скользят (узел по полосам: стена без полосы)
     brk = 'long' if 'long' in flags else ('cross' if 'cross' in flags else '')
     for lv0, lv in zip(plan0['levels'], plan['levels']):
         W = _walls(lv0, k)
@@ -268,7 +269,8 @@ def hold_fit(plan0, exp, k, fit=True, brk=''):
                     dist, _t = _sd(v, a, b)
                     if dist > s['tol']:
                         continue
-                    x = None if 'oldvertex' in flags else _vertex_on_edge_line(poly, jv, i, s, a, b, M, W, fit and i not in nofit)    # Б-3: к пересечению НОВОЙ линии стены с линией соседней кромки
+                    x = ((v + np.array(s['dA'], float) + (np.array(s['dB'], float) - np.array(s['dA'], float)) * max(0.0, min(1.0, _t))) if (i in nofit_v and 'dA' in s)
+                         else (None if 'oldvertex' in flags else _vertex_on_edge_line(poly, jv, i, s, a, b, M, W, fit and i not in nofit)))    # Б-3: к пересечению НОВОЙ линии стены с линией соседней кромки
                     if x is not None:
                         pass
                     elif float(np.hypot(*(v - a))) <= s['tol'] and (i, 0) in new:

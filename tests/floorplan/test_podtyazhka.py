@@ -1659,3 +1659,97 @@ def test_bezuprechna_minus_kontroli():
         pr = PL.predlozhenie(_o(**dict(w6, **izm)), st, RBZ)
         assert pr['reshenie'] == 'net' and pr['prichina'] == 'полоса: сдвиг больше предела', (izm, pr)
         assert ('predel_bezuprechnoj' in pr) == ('d_cm' in izm), (izm, pr)                # безупречная дальше 30 — предел 30 в журнале, отказ
+
+
+def _uzel_sintez(da, db, s_b=True, b_to=(300.0, -200.0), a_from=(0.0, 0.0), dc=None, b_dab=None, tk=25):
+    """тройной узел (300, 0): a a_from–(300,0) и b (300,0)–b_to — с полосой (предел сдвига середины 30 см), кандидат каждой (a на da по y, b на db по своей
+    нормали или поворотом b_dab = (сдвиг конца у узла, сдвиг дальнего)) не прошёл «контуры/стыки»; c (300,0)–(450,150) — без полосы (dc — с полосой, сдвиг
+    по своей нормали). s_b=False — у b полосы нет (одна стена с полосой). tk — толщина a и b."""
+    walls = [{"id": "a", "thickness": tk, "kind": "interior"}, {"id": "b", "thickness": tk, "kind": "interior"}, {"id": "c", "thickness": 20, "kind": "interior"}]
+    xs = [(tuple(a_from), (300.0, 0.0)), ((300.0, 0.0), tuple(b_to)), ((300.0, 0.0), (450.0, 150.0))]
+    plan = {"units": "cm", "levels": [{"walls": [dict(w, **{"from": list(a), "to": list(b)}) for w, (a, b) in zip(walls, xs)], "rooms": [], "openings": []}]}
+    wcm = [(np.array(a, float), np.array(b, float)) for a, b in xs]
+    geo = {0: (plan["levels"][0]["walls"], wcm, {})}
+    styk = {"reshenie": "net", "prichina": "контуры/стыки не сошлись", "polosa": True}
+    pred = {(0, 0): dict(styk), (0, 1): dict(styk) if s_b else {"reshenie": "net", "prichina": "полоса: полосы нет"},
+            (0, 2): dict(styk) if dc is not None else {"reshenie": "net", "prichina": "полоса: полосы нет"}}
+    kand = [{"li": 0, "ch": [0], "n0": np.array([0.0, 1.0]), "d": {0: da}, "predel": {0: 30.0}}]
+    if s_b:
+        ub = (wcm[1][1] - wcm[1][0]) / np.hypot(*(wcm[1][1] - wcm[1][0]))
+        kand.append({"li": 0, "ch": [1], "n0": np.array([-ub[1], ub[0]]), "d": {1: db}, "predel": {1: 30.0}})
+        if b_dab is not None:
+            kand[-1]["dAB"] = {1: tuple(np.array(v, float) for v in b_dab)}
+    if dc is not None:
+        kand.append({"li": 0, "ch": [2], "n0": np.array([-0.5 ** 0.5, 0.5 ** 0.5]), "d": {2: dc}, "predel": {2: 30.0}})
+    return plan, kand, geo, pred
+
+
+RUZ = dict(RP, uzel_po_polosam=True)
+
+
+def test_uzel_po_polosam():
+    """(5) узел по полосам (директор router 01.12, Воронеж w26–w27–w28): две стены с полосой, порознь не сошедшиеся по стыкам, — узлом: каждая на середине
+    своей полосы, узел = пересечение средних линий (308, 10), концы всех трёх — в него; c без полосы — концом за узлом, дальний на месте; журнал uzel.
+    ВЫКЛ — ничего."""
+    assert RUZ['uzel_styk_cm'] == 3.0 and RUZ['uzel_ugol_min_grad'] == 25.0 and RUZ['uzel_ukor_max_dolya'] == 0.5
+    assert 'uzel_predel_cm' not in RUZ and 'uzel_vdol_cm' not in RUZ
+    U = P.uzel_tochka([(np.array([0.0, 10.0]), np.array([1.0, 0.0])), (np.array([308.0, 0.0]), np.array([0.0, -1.0]))], 25.0)
+    assert np.allclose(U, [308.0, 10.0]), U
+    plan, kand, geo, pred = _uzel_sintez(10.0, 8.0)
+    out, uz = P.uzel_po_polosam(plan, kand, [], geo, pred, 1.0, RUZ)
+    w = {v["id"]: v for v in out["levels"][0]["walls"]}
+    assert len(uz) == 1 and uz[0]["uzel"]["s_polosoj"] == ["a", "b"] and abs(uz[0]["uzel"]["sdvig_cm"] - 12.8) < 0.1, uz
+    assert np.allclose(w["a"]["from"], [0.0, 10.0], atol=0.01) and np.allclose(w["a"]["to"], [308.0, 10.0], atol=0.01), w["a"]
+    assert np.allclose(w["b"]["from"], [308.0, 10.0], atol=0.01) and np.allclose(w["b"]["to"], [308.0, -200.0], atol=0.01), w["b"]
+    assert np.allclose(w["c"]["from"], [308.0, 10.0], atol=0.01) and np.allclose(w["c"]["to"], [450.0, 150.0], atol=0.01), w["c"]
+    assert pred[(0, 0)]["reshenie"] == "podtyanuta" and "узел" in pred[(0, 0)]["prichina"] and pred[(0, 2)]["ochered"] == "по соседям", pred
+    assert plan["levels"][0]["walls"][0]["to"] == [300.0, 0.0]                          # исходный план не тронут
+    plan, kand, geo, pred = _uzel_sintez(10.0, 8.0)
+    assert P.uzel_po_polosam(plan, kand, [], geo, pred, 1.0, dict(RUZ, uzel_po_polosam=False)) == (plan, [])
+
+
+def test_uzel_dva_tolstyh_90():
+    """(5) Воронеж w26/w27: две честные толстые (40 см) под 90°: a на середине полосы +16,5, b поворотом — середина +20 (в своём пределе 30), у узла уходит
+    поперёк на 34. Узел (336,3; 16,5) удлиняет a на 36 вдоль — это ход от соседа (TG 3136), не дефект: двигаем все три."""
+    plan, kand, geo, pred = _uzel_sintez(16.5, 20.0, b_dab=((34.0, 0.0), (6.0, 0.0)), tk=40)
+    out, uz = P.uzel_po_polosam(plan, kand, [], geo, pred, 1.0, RUZ)
+    w = {v["id"]: v for v in out["levels"][0]["walls"]}
+    assert len(uz) == 1 and np.allclose(uz[0]["uzel"]["tochka_cm"], [336.3, 16.5], atol=0.1), (uz, pred)
+    assert np.allclose(w["a"]["to"], [336.31, 16.5], atol=0.05) and np.allclose(w["b"]["to"], [306.0, -200.0], atol=0.05), w
+    assert np.allclose(w["c"]["from"], [336.31, 16.5], atol=0.05) and np.allclose(w["c"]["to"], [450.0, 150.0], atol=0.01), w["c"]
+
+
+def _uzel_net(da, db, R=RUZ, **kw):
+    plan, kand, geo, pred = _uzel_sintez(da, db, **kw)
+    out, uz = P.uzel_po_polosam(plan, kand, [], geo, pred, 1.0, R)
+    assert out is plan and uz == [] and pred[(0, 0)]["reshenie"] == "net", (uz, pred)
+    return pred[(0, 0)].get("uzel_net") or ""
+
+
+def test_uzel_po_polosam_minus_kontroli():
+    """(5) минус-контроли (директор router 01.12): вместо предела узла — то, что он дублирует. Ложная полоса (b уводит середину на 40 см) — отказ по проверке 1
+    (её середина вне своего предела 30), не по пределу узла; третья ложная линия (c на 20 см мимо) уводит узел вдоль — МНК-остаток (3а); почти параллельные
+    средние линии (11° < 25°) — отказ (2); короткая a (20 см) укорачивается узлом до 5 — отказ (3б), узел за её дальним концом — переворот (3б); у c без
+    полосы угол меняется 7,6° — отказ; полоса только у одной стены узла — не узел."""
+    assert 'своего предела' in _uzel_net(10.0, 40.0)
+    assert 'МНК-остаток' in _uzel_net(10.0, 8.0, dc=20.0)
+    assert 'почти параллельны' in _uzel_net(10.0, 5.0, b_to=(500.0, -40.0))
+    assert 'a укорачивается' in _uzel_net(10.0, -15.0, a_from=(280.0, 0.0))
+    assert 'a переворачивается' in _uzel_net(10.0, -25.0, a_from=(280.0, 0.0))
+    assert 'угол' in _uzel_net(20.0, -20.0)
+    assert _uzel_net(10.0, 8.0, s_b=False) == ''
+
+
+def test_uzel_svobodnyj_konec():
+    """(5) свободный конец стены узла (Воронеж w26 — проход прихожая/кухня): новый конец — на линии кромки комнаты у старого конца (туда же hold_fit ведёт
+    вершину комнаты), а не просто по повороту — иначе кромка вдоль стены покрыта < 100 %. −контроль: у конца тело другой стены — конец не свободный, как был."""
+    import hold_b as HB
+    plan, kand, geo, pred = _uzel_sintez(10.0, 8.0)
+    plan["levels"][0]["rooms"] = [{"id": "r", "polygon": [[0.0, 0.0], [300.0, 0.0], [300.0, -100.0], [0.0, -100.0]]}]
+    walls, wcm, _o = geo[0]
+    X = P.svobodnyj_konec(plan, 0, walls, wcm, 0, 0, np.array([5.0, 12.0]), np.array([308.0, 10.0]), 1.0, HB)
+    assert abs(X[0]) < 0.01 and abs(X[1] - 12.033) < 0.01, X
+    walls2 = walls + [{"id": "t", "thickness": 10}]
+    wcm2 = wcm + [(np.array([0.0, 100.0]), np.array([0.0, -100.0]))]
+    X = P.svobodnyj_konec(plan, 0, walls2, wcm2, 0, 0, np.array([5.0, 12.0]), np.array([308.0, 10.0]), 1.0, HB)
+    assert np.allclose(X, [5.0, 12.0]), X
