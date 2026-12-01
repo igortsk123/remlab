@@ -274,3 +274,119 @@ def test_pomoshchniki_akkuratnoj_maski(tmp_path):
     r = PG._bez_pyaten_u_kraya(ink, V)
     assert not r[:, :30].any()
     assert r[100:102, 100:250].all() and r[50, 40:300].all()
+
+
+# ── признак 3: «мало точек в 3 px» (T-20261201-podgonka-plosh; a1-015850 после ink-kraj) ─────────────────────────────────────────
+
+ROW = [SHIFT[0], SHIFT[1] + 300 * S_TRUE]                # план целиком на ряд комнат ниже: рамка и масштаб в норме (не вырождена), стены мимо чернил
+
+
+def test_malo_tochek_pravila_porog_odin_istochnik():
+    assert 0 < V['malo_tochek_min_prirost'] < 0.5 and len(V['_why_malo_tochek_min_prirost']) > 60
+    assert 'fit_min_doli_3px' not in V                                                                 # порог доли — только privyazka.fit_min_doli_3px, без копии в vyrozhd
+
+
+def test_malo_tochek_legla_ne_tuda_ispravlyaetsya(tmp_path):
+    f = fit_of(shift=ROW, inl=0.35)
+    f0 = copy.deepcopy(f)
+    sh = sheet_png(tmp_path)
+    assert not PG.priznaki(f, PG._vf().segs_of(plan()), PG.chernila(sh, SHEET_PX)[0], 58.5, V)['vyrozhdena']     # признаки 1–2 молчат: ловит только признак 3
+    out = PG.proverit(f, plan(), sh, tab())
+    assert f == f0 and out is not f
+    b = out['vyrozhd']
+    assert b['itog'] == 'ispravlena' and b['popytka'] == 2 and b['bylo']['p3'] and not b['bylo']['p1'] and not b['bylo']['p2'] and 'мало точек' in b['prichina']
+    assert abs(out['scale_px_per_unit_cm'] - S_TRUE) / S_TRUE < 0.05 and out['inliers_share_le_3px'] >= 0.8
+    assert abs(out['shift_px'][0] - SHIFT[0]) < 15 and abs(out['shift_px'][1] - SHIFT[1]) < 15
+    assert out['inliers_share_le_3px'] >= b['bylo']['inliers_ta_zhe_maska'] + V['malo_tochek_min_prirost']
+    assert TS.vyrozhdena(out) is None and TS.fit_T(out, TS.rules()['privyazka']) is not None
+    assert TS.fit_T(f, TS.rules()['privyazka']) is None                                                # было: доля ниже порога — /try привязки не давал
+
+
+def test_malo_tochek_minus_kontrol_bez_priznaka_3(tmp_path, monkeypatch):
+    f = fit_of(shift=ROW, inl=0.35)
+    monkeypatch.setattr(PG, '_malo_tochek', lambda fit, *a, **k: fit)                                  # прежнее поведение: здоровая по рамке — та же, «легла не туда» остаётся
+    assert PG.proverit(f, plan(), sheet_png(tmp_path), tab()) is f
+
+
+def test_malo_tochek_porog_iz_privyazki(tmp_path):
+    p3 = TS.rules()['privyazka']['fit_min_doli_3px']
+    sh = sheet_png(tmp_path)
+    assert PG.proverit(fit_of(shift=ROW, inl=p3), plan(), sh, tab()) == fit_of(shift=ROW, inl=p3)    # ровно на пороге — не «мало» (сравнение «меньше»)
+    assert PG.proverit(fit_of(shift=ROW, inl=p3 - 0.01), plan(), sh, tab())['vyrozhd']['bylo']['p3']
+
+
+@pytest.mark.parametrize('kak', ['chuzhoj-risunok', 'prirost-mal', 'net-doli', 'net-lista'])
+def test_malo_tochek_horoshij_molchit(tmp_path, kak):
+    f = fit_of(shift=ROW, inl=0.35)
+    if kak == 'chuzhoj-risunok':                                                                       # вторая попытка не легла выше порога — подгонка как была, без блока
+        out = PG.proverit(f, plan(), sheet_png(tmp_path, diagonal=True), tab())
+    elif kak == 'prirost-mal':                                                                         # прирост меньше порога из правил — как была
+        out = PG.proverit(f, plan(), sheet_png(tmp_path), tab(), R={**V, 'malo_tochek_min_prirost': 1.0})
+    elif kak == 'net-doli':                                                                            # доли в fit нет — признак не определён
+        f = fit_of(shift=ROW, inl=None)
+        out = PG.proverit(f, plan(), sheet_png(tmp_path), tab())
+    else:                                                                                              # картинки нет — второй попытки нет
+        out = PG.proverit(f, plan(), None, tab())
+    assert out is f and 'vyrozhd' not in out
+
+
+DEV_015850 = Path('/home/pakar/remlab-logs/rab-podtyazhka/b-povtor/jobs/a1-015850')
+
+
+@pytest.mark.skipif(not (DEV_015850 / 'sheet.jpg').exists(), reason='копия листа /try a1-015850 есть только на DEV')
+def test_malo_tochek_015850_posle_ink_kraj():
+    """a1-015850: vetka_fit после ink-kraj кладёт план на ряд комнат ниже (0,345); признак 3 → вторая попытка = сегодняшнее спасение (0,625, масштаб 0,431)."""
+    pytest.importorskip('cv2')
+    pytest.importorskip('scipy')
+    f = {'found': 'fit', 'scale_px_per_unit_cm': 0.44084, 'shift_px': [91.8, 540.9], 'residual_mean_px_capped': 11.34, 'residual_median_px': 16.13,
+         'inliers_share_le_3px': 0.345, 'flipy': False, 'sheet_px': [562, 1000], 'start': {'s0': 0.6141}, 'rot_deg': 0.0, 'rot_center_cm': None}
+    out = PG.proverit(f, json.loads((DEV_015850 / 'opus' / 'plan.json').read_text(encoding='utf-8')), DEV_015850 / 'sheet.jpg')
+    assert out['vyrozhd']['itog'] == 'ispravlena' and out['vyrozhd']['bylo']['p3']
+    assert out['inliers_share_le_3px'] >= 0.6 and abs(out['scale_px_per_unit_cm'] - 0.431) < 0.01
+
+
+def test_malo_tochek_otryv_chertezh_protiv_faktury():
+    """Отрыв (контроль фактуры): на чертеже сдвиг копии роняет долю, на частой сетке (окна дома на фото) — нет."""
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    vf = PG._vf()
+    P, _o = vf.sample(PG._vf().segs_of(plan()), 5.0)
+    v = {'s': S_TRUE, 'tx': SHIFT[0], 'ty': SHIFT[1]}
+
+    def dt_of(img):
+        return cv2.distanceTransform((img != 0).astype(np.uint8), cv2.DIST_L2, 3)      # расстояние до чернил (0 — чернила), как в _vtoraya
+    ch = np.full((SHEET_PX[1], SHEET_PX[0]), 255, np.uint8)                                        # чертёж: только стены плана
+    for (x0, y0, x1, y1) in GRID:
+        cv2.rectangle(ch, (int(round(150 + x0 * 90)), int(round(100 + y0 * 90))), (int(round(150 + x1 * 90)), int(round(100 + y1 * 90))), 0, 3)
+    fk = np.full((SHEET_PX[1], SHEET_PX[0]), 255, np.uint8)                                        # фактура: сетка окон с шагом 6 px
+    fk[:, ::6] = 0
+    fk[::6, :] = 0
+    for img, ok in ((ch, True), (fk, False)):
+        dt = dt_of(img)
+        vv = dict(v, **PG._ocenka(vf, P, dt, S_TRUE, SHIFT[0], SHIFT[1]))
+        assert vv['inliers'] >= 0.9
+        assert (PG._otryv(vf, P, dt, vv, V) >= V['malo_tochek_min_otryv']) is ok
+
+
+def test_malo_tochek_otryv_porog_iz_pravil(tmp_path):
+    f = fit_of(shift=ROW, inl=0.35)
+    assert PG.proverit(f, plan(), sheet_png(tmp_path), tab(), R={**V, 'malo_tochek_min_otryv': 1.0}) is f      # отрыв не набран — как была
+    out = PG.proverit(f, plan(), sheet_png(tmp_path, name='s2.png'), tab())
+    assert out['vyrozhd']['stalo']['otryv'] >= V['malo_tochek_min_otryv'] and len(V['_why_malo_tochek_otryv']) > 60
+
+
+DEV_KAZAN = Path('/home/pakar/remlab-logs/etazhi-walls/sb100/ekz-20261128/kazan-9827157')
+
+
+@pytest.mark.skipif(not (DEV_KAZAN / 'opus' / 'overlay' / 'fit.json').exists(), reason='лист экзамена kazan-9827157 есть только на DEV')
+def test_malo_tochek_kazan_9827157_okna_doma_ne_berem():
+    """Рекламный лист с фото дома: вторая попытка ложится на окна (0,767), отрыв 0,08 — подгонка остаётся как была (честное «не легла» на /try)."""
+    pytest.importorskip('cv2')
+    pytest.importorskip('scipy')
+    H = Path('/home/pakar/remlab-logs/etazhi-walls')
+    sheet = next((H / b / 'kazan-9827157' / n for b in ('ru-plans-svezhie', 'ru-plans', 'sb100/ekz-20261128') for n in ('plan.png', 'plan.jpg', 'plan.jpeg', 'plan.webp')
+                  if (H / b / 'kazan-9827157' / n).exists()), None)
+    if sheet is None:
+        pytest.skip('картинки листа нет')
+    f = json.loads((DEV_KAZAN / 'opus' / 'overlay' / 'fit.json').read_text(encoding='utf-8'))
+    assert PG.proverit(f, json.loads((DEV_KAZAN / 'opus' / 'plan.json').read_text(encoding='utf-8')), sheet) is f

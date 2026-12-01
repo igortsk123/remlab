@@ -13,6 +13,11 @@
     • вырождена → ВТОРАЯ ПОПЫТКА ТОЙ ЖЕ подгонки (`vetka_fit.cost`, Нелдер–Мид, 3 параметра): допустимый масштаб — масштаб по площадям ± `dopusk_masshtaba`, старт — центр рамки чернил;
       вышла невырожденной и доля точек в 3 px ≥ fit_min_doli_3px → `vyrozhd.itog = «ispravlena»`, в копии fit — новые масштаб и сдвиг;
     • вторая тоже вырождена → `vyrozhd.itog = «vyrozhdena»` (масштаб и сдвиг fit не меняются): `fit_T` отдаёт None, `privyazka` — «вырождена» / по площадям только для номеров.
+    • признак 3 (T-20261201-podgonka-plosh, a1-015850): подгонка НЕ вырождена, но доля точек стен в 3 px ниже порога /try `privyazka.fit_min_doli_3px` («легла не туда»,
+      поиск vetka_fit застрял в соседнем минимуме) → та же вторая попытка по аккуратной маске. Берём, только если на ТОЙ ЖЕ маске доля выросла не меньше чем на
+      `malo_tochek_min_prirost`, стала ≥ порога, новая подгонка не вырождена и «оторвалась» от своих копий, сдвинутых на `malo_tochek_sdvig` меньшей стороны плана
+      (доля минус средняя доля сдвинутых ≥ `malo_tochek_min_otryv`: на чертеже сдвиг роняет долю, на фактуре фото — окна дома — нет)
+      (`vyrozhd.itog = «ispravlena»`, `bylo.p3`); иначе fit как был, без блока.
   Память на задание: по `kljuch` (путь fit.json) вторая попытка считается ОДИН раз на все места, где fit читают (`plan_po_rukam`, `nomera_v_result`).
 Чистая: входы не меняет, на диск не пишет. Модуль `vetka_fit` берёт из `etazhi/steny/work/` (копия под SHA256SUMS), не копирует; cv2/scipy — лениво, при первом вызове `proverit`
 (нет их — подгонка остаётся как была, без блока). Чистые части (`porog`, `priznaki`, `ramka_tochek`, `ramka_plana`) cv2 не требуют."""
@@ -253,13 +258,71 @@ def _vtoraya(fit, plan, segs, ink, ramka_ch, sum_m2, V) -> dict | None:
         if best is None or r.fun < best.fun:
             best = r
     s = min(max(float(best.x[0]), lo), hi)
-    tx, ty = float(best.x[1]), float(best.x[2])
+    return _ocenka(vf, P, dt, s, float(best.x[1]), float(best.x[2]))
+
+
+def _ocenka(vf, P, dt, s, tx, ty) -> dict:
+    """Подгонка (s, tx, ty) на поле расстояний dt маски: цена vetka_fit, доля точек стен в 3 px, медиана расстояния."""
+    import numpy as np
     H, W = dt.shape
     xi, yi = np.round(P[:, 0] * s + tx).astype(int), np.round(P[:, 1] * s + ty).astype(int)
     inside = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
     d = np.full(len(xi), vf.CAP)
     d[inside] = dt[yi[inside], xi[inside]]
     return {'s': s, 'tx': tx, 'ty': ty, 'cost': float(vf.cost((s, tx, ty), P, dt, False)), 'inliers': float((d <= 3).mean()), 'median': float(np.median(d))}
+
+
+def _otryv(vf, P, dt, v, V) -> float:
+    """Доля точек в 3 px у подгонки v минус средняя доля у её копий, сдвинутых на ±d по каждой оси (d — `malo_tochek_sdvig` меньшей стороны рамки плана, ≥ 4 px)."""
+    w = float(P[:, 0].max() - P[:, 0].min()) * v['s']
+    h = float(P[:, 1].max() - P[:, 1].min()) * v['s']
+    d = max(4.0, float(V['malo_tochek_sdvig']) * min(w, h))
+    c = [_ocenka(vf, P, dt, v['s'], v['tx'] + dx, v['ty'] + dy)['inliers'] for dx, dy in ((d, 0.0), (-d, 0.0), (0.0, d), (0.0, -d))]
+    return v['inliers'] - sum(c) / len(c)
+
+
+def _novyj_fit(fit, v2) -> dict:
+    return dict(fit, scale_px_per_unit_cm=round(v2['s'], 5), shift_px=[round(v2['tx'], 1), round(v2['ty'], 1)], residual_mean_px_capped=round(v2['cost'], 2),
+                residual_median_px=round(v2['median'], 2), inliers_share_le_3px=round(v2['inliers'], 3))
+
+
+def _malo_tochek(fit, plan, segs, sheet, sp, sum_m2, V):
+    """Признак 3 (см. модуль): здоровая по рамке и масштабу подгонка с долей точек в 3 px ниже порога /try → вторая попытка; лучше — копия с блоком, иначе fit."""
+    porog3 = float(TS.rules()['privyazka']['fit_min_doli_3px'])
+    d0 = _num(fit.get('inliers_share_le_3px'))
+    if d0 is None or d0 >= porog3 or not sum_m2:
+        return fit
+    ch2 = chernila(sheet, sp, akkuratno=True)
+    if not ch2:
+        return fit
+    try:
+        import cv2
+        import numpy as np
+        vf = _vf()
+        v2 = _vtoraya(fit, plan, segs, ch2[1], ch2[0], sum_m2, V)
+        P, _owner = vf.sample(segs, 5.0)
+        dt = cv2.distanceTransform((~ch2[1]).astype(np.uint8), cv2.DIST_L2, 3)
+        v0 = _ocenka(vf, P, dt, float(fit['scale_px_per_unit_cm']), float(fit['shift_px'][0]), float(fit['shift_px'][1]))
+    except Exception:  # noqa: BLE001 — нет cv2/scipy или сбой счёта: подгонка как была
+        return fit
+    if v2 is None or v2['inliers'] < porog3 or v2['inliers'] < v0['inliers'] + float(V['malo_tochek_min_prirost']):
+        return fit
+    otr = _otryv(vf, P, dt, v2, V)
+    if otr < float(V['malo_tochek_min_otryv']):
+        return fit
+    nf = _novyj_fit(fit, v2)
+    pr2 = priznaki(nf, segs, ch2[0], sum_m2, V)
+    if pr2['vyrozhdena']:
+        return fit
+    pr0 = priznaki(fit, segs, ch2[0], sum_m2, V)
+    bylo = {'scale': float(fit['scale_px_per_unit_cm']), 'shift_px': [float(v) for v in fit['shift_px']], 'inliers_share_le_3px': d0,
+            'inliers_ta_zhe_maska': round(v0['inliers'], 3), 'dolya_ramki': pr0['dolya_ramki'], 'otnoshenie_masshtaba': pr0['otnoshenie_masshtaba'],
+            'p1': False, 'p2': False, 'p3': True, 'ramka': 'чернила листа'}
+    stalo = {'scale': nf['scale_px_per_unit_cm'], 'shift_px': nf['shift_px'], 'inliers_share_le_3px': nf['inliers_share_le_3px'], 'dolya_ramki': pr2['dolya_ramki'],
+             'otnoshenie_masshtaba': pr2['otnoshenie_masshtaba'], 'otryv': round(otr, 3)}
+    nf['vyrozhd'] = _blok('ispravlena', 'мало точек стен в 3 px (%s при пороге %s) — исправлена второй попыткой (%s)'
+                          % ('{:.0%}'.format(d0), '{:.0%}'.format(porog3), '{:.0%}'.format(v2['inliers'])), bylo, stalo, 2)
+    return nf
 
 
 def _blok(itog, prichina, bylo, stalo=None, popytka=1):
@@ -302,13 +365,13 @@ def _proverit(fit, plan, sheet, tablica, R):
     sum_m2 = summa_komnat_m2(plan) if ch else None                          # масштаб по площадям — только по рамке чернил (рамка точек — не площадь листа)
     pr = priznaki(fit, segs, ramka, sum_m2, V)
     if not pr['vyrozhdena']:
-        return fit
+        return _malo_tochek(fit, plan, segs, sheet, sp, sum_m2, V) if ch else fit
     if ch:                                                                  # подозрение: перепроверка по аккуратной маске (она же — рамка второй попытки); не подтвердилось — здорова
         ch2 = chernila(sheet, sp, akkuratno=True)
         if ch2:
             pr2c = priznaki(fit, segs, ch2[0], sum_m2, V)
             if not pr2c['vyrozhdena']:
-                return fit
+                return _malo_tochek(fit, plan, segs, sheet, sp, sum_m2, V)
             ch, ink, ramka, pr = ch2, ch2[1], ch2[0], pr2c
     s0, sh0 = float(fit['scale_px_per_unit_cm']), [float(v) for v in fit['shift_px']]
     bylo = {'scale': s0, 'shift_px': sh0, 'inliers_share_le_3px': fit.get('inliers_share_le_3px'), 'dolya_ramki': pr['dolya_ramki'],
@@ -328,8 +391,7 @@ def _proverit(fit, plan, sheet, tablica, R):
     if v2 is None:
         out['vyrozhd'] = _blok('vyrozhdena', 'подгонка плана к листу вырождена (%s); второй попытки нет' % why, bylo)
         return out
-    nf = dict(fit, scale_px_per_unit_cm=round(v2['s'], 5), shift_px=[round(v2['tx'], 1), round(v2['ty'], 1)], residual_mean_px_capped=round(v2['cost'], 2),
-              residual_median_px=round(v2['median'], 2), inliers_share_le_3px=round(v2['inliers'], 3))
+    nf = _novyj_fit(fit, v2)
     pr2 = priznaki(nf, segs, ch[0], sum_m2, V)
     PV = TS.rules()['privyazka']
     stalo = {'scale': nf['scale_px_per_unit_cm'], 'shift_px': nf['shift_px'], 'inliers_share_le_3px': nf['inliers_share_le_3px'], 'dolya_ramki': pr2['dolya_ramki'],
