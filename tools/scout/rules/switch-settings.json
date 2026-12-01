@@ -49,6 +49,7 @@
   "tools/floorplan/etazhi/storozh_rules.json",
   "tools/floorplan/etazhi/rules/*.json",
   "tools/floorplan/etazhi/steny/work/overlay_status_config.json",
+  "tools/floorplan/kuski_rules.json",
   "tools/floorplan/uvelich_rules.json"
  ],
  "skip_files": {

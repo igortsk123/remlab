@@ -54,6 +54,10 @@ OUT = None                                           # <out> — там STOP-ф�
 lock = threading.Lock()
 spent = [0.0]                                        # платных денег нет — всегда 0.0 (совместимость с R.spent_total)
 STATE = {'version': None, 'removed': [], 'preflight': None}
+IMG_META = {}                                        # v5: sha256 байт листа → k, размеры до/после, контраст (кладёт раннер снимка `run_sb100.agent.py`; в calls.jsonl).
+                                                     # В живом снимке v5c было, в репо не дошло: раннер снимка пишет AG.IMG_META — без него снимок из репо падает
+KUSKI = {}                                           # чтение кусками (kuski.py, план try-podtyazhka-sten-01 § 13): sha256 байт листа → {'pripiska', 'kuski'};
+                                                     # кладёт раннер снимка только при kuski_rules.json#on; пусто — сообщение агенту прежнее байт в байт
 sleep = time.sleep                                   # подменяется в тестах
 
 
@@ -87,10 +91,26 @@ def build_cmd(claude, effort=None):
             '--effort', effort or EFFORT, '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', SYSTEM]
 
 
-def build_message(prompt, img):
-    return {'type': 'user', 'message': {'role': 'user', 'content': [
-        {'type': 'text', 'text': prompt},
-        {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': base64.b64encode(img).decode()}}]}}
+def _image(img):
+    return {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': base64.b64encode(img).decode()}}
+
+
+def build_message(prompt, img, kuski=None):
+    """Сообщение агенту. Без кусков — текст и лист (прежнее, байт в байт). С кусками (`kuski.dlya_modeli`, § 13): текст + приписка про куски,
+    лист целиком ПЕРВОЙ картинкой, дальше на каждый кусок строка «Crop i/N: x …, y … of the sheet, zoom ×k» и его картинка."""
+    if not kuski or not kuski.get('kuski'):
+        return {'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': prompt}, _image(img)]}}
+    content = [{'type': 'text', 'text': prompt + kuski['pripiska']}, _image(img)]
+    for k in kuski['kuski']:
+        content += [{'type': 'text', 'text': k['podpis']}, _image(k['data'])]
+    return {'type': 'user', 'message': {'role': 'user', 'content': content}}
+
+
+def kuski_rec(kuski):
+    """Поля журнала вызова о кусках: число и на каждый — где (точки и проценты листа), k, размер, sha256, байт (самих картинок нет). Без кусков — kuski_n 0."""
+    if not kuski or not kuski.get('kuski'):
+        return {'kuski_n': 0}
+    return {'kuski_n': len(kuski['kuski']), 'kuski': [{x: k[x] for x in ('box', 'dolya', 'k', 'razmer', 'sha256', 'bytes')} for k in kuski['kuski']]}
 
 
 def parse_stream(stdout):
@@ -332,6 +352,9 @@ def one(cid, key, prompt, img):
     t0 = time.time()
     rec = {'id': cid, 'model': MODEL, 'at': time.strftime('%H:%M:%S'), 'effort': EFFORT, 'вход': 'подписка', 'called': True, 'addendum': True,
            'text_sha256': sha(prompt), 'img_sha256': sha(img), 'img_bytes': len(img), 'version': STATE['version'], 'usd': 0.0}
+    rec.update(IMG_META.get(rec['img_sha256'], {}))
+    kus = KUSKI.get(rec['img_sha256'])                # чтение кусками: только если раннер положил (kuski_rules.json#on); в журнал — число, где, k, токены и время как у всех
+    rec.update(kuski_rec(kus))
     try:
         claude = find_claude()
         while True:                                   # счётчик лимита перед каждым листом
@@ -356,7 +379,7 @@ def one(cid, key, prompt, img):
                 print(cid, key, why, flush=True)
             break
         env, _ = clean_env()
-        msg = build_message(prompt, img)
+        msg = build_message(prompt, img, kus)
         last = None
         for attempt in (1, 2):
             try:
