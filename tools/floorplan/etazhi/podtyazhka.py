@@ -757,6 +757,7 @@ def cepochki(wcm, R):
             i = par[i]
         return i
     sn = math.sin(math.radians(R['cep_ugol_grad']))
+    sn_iz = math.sin(math.radians(R.get('cep_izlom_grad') or 0.0))
     for i in range(n):
         A, B = wcm[i]
         Li = float(np.hypot(*(B - A)))
@@ -770,13 +771,16 @@ def cepochki(wcm, R):
             if Lj < 1e-6:
                 continue
             uj = (D - C) / Lj
-            if abs(float(ui[0] * uj[1] - ui[1] * uj[0])) > sn:
-                continue
-            if max(abs(float((C - A) @ ni)), abs(float((D - A) @ ni))) > R['cep_zazor_cm']:
-                continue
-            if min(float(np.hypot(*(p - q))) for p in (A, B) for q in (C, D)) > R['cep_zazor_cm']:
-                continue
-            par[f(i)] = f(j)
+            sx = abs(float(ui[0] * uj[1] - ui[1] * uj[0]))
+            if (sx <= sn and max(abs(float((C - A) @ ni)), abs(float((D - A) @ ni))) <= R['cep_zazor_cm']
+                    and min(float(np.hypot(*(p - q))) for p in (A, B) for q in (C, D)) <= R['cep_zazor_cm']):
+                par[f(i)] = f(j)
+            elif R.get('cep_izlom_grad') and sx <= sn_iz:
+                # ломаная (`cep_izlom_grad`, Воронеж: изогнутая наружная стена у Клода — куски w7…w13 с изломом 1–5°, оси расходятся до 7,5 см): конец к концу
+                # и излом мал — одна цепочка; едет одним вектором (`izlom_cepochki`), не сводится на одну прямую
+                pq = min(((p, q, pf, qf) for p, pf in ((A, B), (B, A)) for q, qf in ((C, D), (D, C))), key=lambda z: float(np.hypot(*(z[0] - z[1]))))
+                if float(np.hypot(*(pq[0] - pq[1]))) <= R['cep_zazor_cm'] and float(np.hypot(*(pq[2] - pq[3]))) >= max(Li, Lj):   # не сложены назад
+                    par[f(i)] = f(j)
     groups = {}
     for i in range(n):
         groups.setdefault(f(i), []).append(i)
@@ -966,6 +970,21 @@ def _tolsh_sovmestimy(wa, wb, R):
     return (wa.get('kind') == 'exterior') == (wb.get('kind') == 'exterior')
 
 
+def izlom_cepochki(ch, wcm, R):
+    """цепочка — ломаная (собрана по `cep_izlom_grad`): хоть один кусок отходит от первого больше `cep_ugol_grad` или его конец — дальше `cep_zazor_cm`
+    от прямой первого."""
+    sn = math.sin(math.radians(R['cep_ugol_grad']))
+    A, B = wcm[ch[0]]
+    u0 = (B - A) / max(float(np.hypot(*(B - A))), 1e-9)
+    n0 = np.array([-u0[1], u0[0]])
+    for i in ch[1:]:
+        C, D = wcm[i]
+        u = (D - C) / max(float(np.hypot(*(D - C))), 1e-9)
+        if abs(float(u0[0] * u[1] - u0[1] * u[0])) > sn or max(abs(float((C - A) @ n0)), abs(float((D - A) @ n0))) > R['cep_zazor_cm']:
+            return True
+    return False
+
+
 def _kandidaty(pred, geo, topx, s, zam, R):
     """цепочки → кандидаты {'li','ch','d': {i: сдвиг вдоль n0}, 'n0', 'uv', 'predel': {i: см}}; отказы цепочек — в pred."""
     out = []
@@ -1006,6 +1025,7 @@ def _kandidaty(pred, geo, topx, s, zam, R):
                 continue
             A0 = wcm[ch[0]][0]
             n0 = Stena(topx, s, wcm[ch[0]][0], wcm[ch[0]][1]).nrm
+            izl = izlom_cepochki(ch, wcm, R)                             # ломаная: голосуют сдвигом, едет одним вектором (форма ломаной сохраняется)
             celi = []
             for i in ch:
                 p = pred[(li, i)]
@@ -1013,13 +1033,13 @@ def _kandidaty(pred, geo, topx, s, zam, R):
                     continue
                 d = float(p.get('d_cm') or 0.0) if p['reshenie'] == 'dvigat' else 0.0
                 nrm = Stena(topx, s, wcm[i][0], wcm[i][1]).nrm
-                celi.append(float((wcm[i][0] - A0) @ n0) + d * (1.0 if float(nrm @ n0) >= 0 else -1.0))
+                celi.append((0.0 if izl else float((wcm[i][0] - A0) @ n0)) + d * (1.0 if float(nrm @ n0) >= 0 else -1.0))
             if max(celi) - min(celi) > R['cep_soglasie_cm']:
                 for i in dv:
                     pred[(li, i)].update(reshenie='net', prichina='соосные куски не согласны')
                 continue
             cel = float(np.median(celi))
-            dd = {i: cel - float((wcm[i][0] - A0) @ n0) for i in ch}
+            dd = {i: cel - (0.0 if izl else float((wcm[i][0] - A0) @ n0)) for i in ch}
             lim = min(float(pred[(li, i)].get('predel_cm') or 0.0) for i in dv)
             out.append({'li': li, 'ch': ch, 'd': dd, 'n0': n0, 'uv': max(float(pred[(li, i)].get('uv') or 0.0) for i in dv),
                         'predel': {i: lim for i in ch}, 'dv': dv, 'prichina': {i: pred[(li, i)]['prichina'] for i in dv}})

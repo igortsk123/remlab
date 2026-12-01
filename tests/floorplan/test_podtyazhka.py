@@ -1116,3 +1116,56 @@ def test_polosa_sg_oba_ustojchivost():
     assert "своей σ" in PL._ustojchiva(o, {"prosli": [(12.0, 30.0)]}, R)
     assert "своей σ" in PL._ustojchiva(o, {"prosli": [], "pochemu_net": "полосы нет"}, R)
     assert PL._ustojchiva(o, {"prosli": []}, dict(R, polosa_sg_oba=False)) == ""
+
+
+
+def _izgib_list(xk, sdvig_px, dolya=0.35):
+    """лист: перегородка p нарисована прямо по x = 300; последние `dolya` её длины на картинке уходят дугой вбок до sdvig_px (изгиб страницы у корешка —
+    Воронеж w13); у Клода p — по x = xk."""
+    pk, g, fit = _kosoj_list(300, 300, xk, xk)
+    g = g.copy()
+    ox, oy = fit["shift_px"]
+    x0 = int(round(ox + 300 * TT.S))
+    w = int(round(60 * TT.S))
+    y0, y1 = int(round(oy + (400 * (1 - dolya)) * TT.S)), int(round(oy + 385 * TT.S))
+    for y in range(y0, y1):                                             # дуга: увод растёт от 0 до sdvig_px к концу (квадратично)
+        g[y, x0 - w:x0 + w] = np.roll(g[y, x0 - w:x0 + w].copy(), int(round(sdvig_px * ((y - y0) / max(y1 - y0, 1)) ** 2)))
+    return pk, g, fit
+
+
+def test_polosa_kuski_izgib():
+    """Изгиб страницы (Воронеж w13): прямая полоса на 65 % длины, дальше дугой вбок до 15 см — полоса целиком не проходит (опоры мало), по кускам стена
+    встаёт на прямую большинства (300 ±1,5 см); −контроль: polosa_kuski ВЫКЛ — стена на месте Клода (310); прямая полоса без изгиба — 300 и с кусками."""
+    sh = int(round(15 * TT.S))
+    pk, g, fit = _izgib_list(310, sh)
+    p3, zh = P.podtyanut(pk, g, fit, RP)
+    A, B = _p(p3)
+    assert abs(A[0] - 300) <= 1.5 and abs(B[0] - 300) <= 1.5, ({x["id"]: x["prichina"] for x in zh["steny"]}, A, B)
+    p4, zh4 = P.podtyanut(pk, g, fit, dict(RP, polosa_kuski=False))
+    A4, B4 = _p(p4)
+    assert abs(A4[0] - 310) < 1e-6 and abs(B4[0] - 310) < 1e-6, {x["id"]: x["prichina"] for x in zh4["steny"]}
+    pk, g0, fit = _izgib_list(310, 0)
+    p0, _ = P.podtyanut(pk, g0, fit, RP)
+    A0, B0 = _p(p0)
+    assert abs(A0[0] - 300) <= 1.5 and abs(B0[0] - 300) <= 1.5, (A0, B0)
+    assert RP["polosa_kuski"] is True and RP["polosa_kuski_n"] == 8
+
+
+def test_cep_izlom_odnim_vektorom():
+    """Ломаная Клода: a (0,0)–(300,0) и b (300,0)–(500,14) — излом 4° (больше cep_ugol_grad 3°, меньше cep_izlom_grad 6°), обе своей полосой на 10 см:
+    одна цепочка, едет одним вектором (стык a–b не рвётся); cep_izlom_grad 0 — две отдельные цепочки, как раньше; излом 8° — не цепочка."""
+    walls = [{"id": "a", "thickness": 0.4}, {"id": "b", "thickness": 0.4}]
+
+    def _geo(yb):
+        return {0: (walls, [(np.array([0.0, 0.0]), np.array([300.0, 0.0])), (np.array([300.0, 0.0]), np.array([500.0, yb]))], {})}
+
+    def _pred():
+        return {(0, i): {"reshenie": "dvigat", "d_cm": 10.0, "prichina": "Б-полоса: к середине полосы", "uv": 1.0, "predel_cm": 20.0, "polosa": True} for i in (0, 1)}
+    topx = lambda pts: np.asarray(pts, float)
+    k1 = P._kandidaty(_pred(), _geo(14.0), topx, 1.0, set(), RP)
+    assert len(k1) == 1 and sorted(k1[0]["ch"]) == [0, 1], k1
+    assert P.izlom_cepochki([0, 1], _geo(14.0)[0][1], RP) and abs(k1[0]["d"][0] - k1[0]["d"][1]) < 1e-9, k1
+    k0 = P._kandidaty(_pred(), _geo(14.0), topx, 1.0, set(), dict(RP, cep_izlom_grad=0))
+    assert len(k0) == 2, k0
+    k8 = P._kandidaty(_pred(), _geo(28.0), topx, 1.0, set(), RP)
+    assert len(k8) == 2, k8

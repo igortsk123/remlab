@@ -198,7 +198,14 @@ def zamer(g, st, bad_m, R, sg_list=None, pero=None):
         vse.append(o)
         if not o['pochemu_net']:
             prosli.append(o)
+    ok_ = None
+    if not prosli and R.get('polosa_kuski') and R.get('polosa_opora'):   # целиком не прошла — по кускам (изогнутая/наклонная полоса, окно посередине)
+        ok_ = zamer_kuski(g, st, bad_m, R, sg_list, pero)
+        if not ok_['pochemu_net']:
+            prosli.append(ok_)
     o = dict(min(prosli, key=lambda o: abs(o['d_cm']))) if prosli else max(vse, key=lambda o: o.get('r2', -1.0))
+    if ok_ is not None and ok_['pochemu_net']:
+        o['kuski_net'] = ok_['pochemu_net']
     o['prosli'] = sorted({(x['d_cm'], x['W_cm']) for x in prosli})
     o['kand'] = [(x['d_cm'], x['W_cm']) for x in vse if x.get('r2', 0.0) >= R['polosa_r2_min'] and tolshchina_ok(x, R, pero)]
     return o
@@ -252,6 +259,85 @@ def _zamer_c(g, D, Dm, valid, half, xs, Tpx, st, c0, sg_list, R, paper, dlina=Tr
         if R.get('polosa_opora'):
             kk_, bb_ = o.get('lin') or (0.0, f['c'])
             o['opora'] = dolya_opory(g, st, f, kk_, bb_, paper, R)
+    return o
+
+
+def zamer_kuski(g, st, bad_m, R, sg_list=None, pero=None):
+    """полоса ПО КУСКАМ (`polosa_kuski`, Воронеж a1-211010: у корешка книги полоса стены изогнута и наклонена к оси Клода на 2–4°, средний профиль по всей
+    длине размыт и шире стены — «не по всей длине»; у стены с окном посередине средний профиль — линии окна, «полосы нет»). Стена делится на куски
+    (до `polosa_kuski_n`, не короче толщины); в каждом — своя подгонка формы у каждого пика, годны R² ≥ polosa_r2_min и толщина в допуске. Через середины
+    годных — прямая большинства: перебор пар точек разных кусков, кусок «на прямой», если его точка в `polosa_kuski_dop_dolya`·T; затем МНК по точкам на
+    прямой. Дальше — те же проверки, что у полосы целиком (`povtoryaet`: покрытие = доля кусков на прямой, угол, опора по обеим граням вдоль прямой, излом,
+    удаление от оси). → замер как у `_zamer_c` или {'pochemu_net': …}."""
+    pr = profil(g, st, bad_m, R)
+    if pr is None:
+        return {'pochemu_net': 'мало столбцов'}
+    Dm, valid, half, paper = pr
+    Tpx = st.T * st.s
+    xs = np.arange(Dm.shape[0], dtype=float) - half
+    cols = np.where(valid)[0]
+    nk = int(min(R['polosa_kuski_n'], max(3, len(cols) // max(4, int(round(Tpx))))))
+    okno = 0.8 * Tpx + 3 * (sg_list or 3.0) + 3
+    tochki = []                                                         # (кусок, x, c, W, p, форма, σ, R²)
+    for n, part in enumerate(np.array_split(cols, nk)):
+        if len(part) < 2:
+            continue
+        D = Dm[:, part].mean(1)
+        for c0 in piki(D, xs, Tpx, st, R, vse=True)[:int(R['polosa_kandidatov'])]:
+            for sgx in ((sg_list, None) if sg_list else (None,)):        # σ листа и своя σ куска: у корешка линии размыты сильнее, чем в среднем по листу
+                f = podgon(D, half, Tpx, c0, okno, sgx)
+                if f is None or f['r2'] < R['polosa_r2_min']:
+                    continue
+                if not tolshchina_ok({'r2': f['r2'], 'W_px': f['W'], 'p_px': float(f.get('p') or 0.0), 'forma': f['forma'], 'T_px': Tpx}, R, pero):
+                    continue
+                if any(t[0] == n and abs(t[2] - f['c']) < 1.0 for t in tochki):
+                    continue
+                tochki.append((n, float(part.mean()), float(f['c']), float(f['W']), float(f.get('p') or 0.0), f['forma'], float(f['sg']), float(f['r2'])))
+    if len({t[0] for t in tochki}) < 2:
+        return {'pochemu_net': 'куски: годных мало'}
+    tol = max(R['polosa_kuski_dop_dolya'] * Tpx, 1.0)
+    nuzhno = max(2, int(math.ceil(R['polosa_pokrytie_min'] * nk)))
+
+    def na_pryamoj(kk, bb):                                             # по куску — ближайшая к прямой точка в допуске
+        best = {}
+        for t in tochki:
+            e = abs(t[2] - (kk * t[1] + bb))
+            if e <= tol and (t[0] not in best or e < best[t[0]][0]):
+                best[t[0]] = (e, t)
+        return best
+    pryamye = {}                                                        # прямые большинства (разные наборы точек), с покрытием не меньше нужного
+    for a, b in itertools.combinations(tochki, 2):
+        if a[0] == b[0]:
+            continue
+        kk = (b[2] - a[2]) / (b[1] - a[1])
+        m = na_pryamoj(kk, a[2] - kk * a[1])
+        if len(m) >= nuzhno:
+            klyuch = frozenset((t[0], t[2]) for _e, t in m.values())
+            pryamye[klyuch] = [t for _e, t in m.values()]
+    if not pryamye:
+        return {'pochemu_net': 'куски: на одной прямой меньше %d из %d' % (nuzhno, nk)}
+    zamery = [_kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx) for pts in sorted(pryamye.values(), key=len, reverse=True)[:int(R['polosa_kandidatov'])]]
+    prosli = [o for o in zamery if not o['pochemu_net']]
+    if prosli:                                                          # больше кусков на прямой, при равенстве — ближе к оси Клода (как у полосы целиком)
+        return max(prosli, key=lambda o: (o['pokrytie'], -abs(o['d_cm'])))
+    return zamery[0]
+
+
+def _kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx):
+    """прямая по точкам кусков (МНК) → замер полосы по кускам с причиной отказа `povtoryaet` (пусто — прошла)."""
+    kk, bb = np.polyfit([t[1] for t in pts], [t[2] for t in pts], 1)
+    kk, bb = float(kk), float(bb)
+    forma = max({t[5] for t in pts}, key=lambda fm: sum(t[5] == fm for t in pts))
+    pf = [t for t in pts if t[5] == forma]
+    W, p, sg, r2 = (float(np.median([t[i] for t in pf])) for i in (3, 4, 6, 7))
+    xm = 0.5 * Dm.shape[1]
+    o = {'forma': forma, 'W_px': round(W, 2), 'T_px': round(Tpx, 2), 'sg': round(sg, 2), 'r2': round(r2, 3), 'd_cm': round(st.cm(kk * xm + bb), 1),
+         'W_cm': round(W / st.s, 1), 'p_px': round(p if forma == 'kontur' else 0.0, 2), 'pokrytie': round(len(pts) / nk, 2), 'kuskov': nk,
+         'kuski_c': [round(t[2], 2) for t in pts], 'ugol': round(kk, 4), 'lin': (kk, bb), 'kandidat': 'куски',
+         'izlom_px': round(float(max(abs(t[2] - (kk * t[1] + bb)) for t in pts)), 2)}
+    if R.get('polosa_opora'):
+        o['opora'] = dolya_opory(g, st, {'forma': forma, 'W': W, 'p': p}, kk, bb, paper, R)
+    o['pochemu_net'] = povtoryaet(o, st, R, pero)
     return o
 
 
