@@ -78,6 +78,10 @@ try:
     INK_CFG = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ink_config.json'), encoding='utf-8'))
 except (OSError, ValueError):
     INK_CFG = {}
+try:                                                # тёмное поле скана у края (T-20261201-ink-kraj): числа — ink_kraj.json рядом; нет файла — шаг выключен
+    INK_KRAJ = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ink_kraj.json'), encoding='utf-8'))
+except (OSError, ValueError):
+    INK_KRAJ = {}
 
 
 def ink_gray_cap(g, base=150.0):
@@ -102,11 +106,58 @@ def bg_kernel(g):
     return max(15, int(frac * max(g.shape)) | 1)
 
 
+def temnoe_pole(g, c=None):
+    """Тёмное поле скана/фото у края листа → (лист для маски: поле закрашено бумагой, яркость растянута; {сторона: ширина px}). Поля нет — тот же объект g и {} (маска побайтно прежняя).
+    Растяжение (перцентиль kontrast_pct → 0, медиана-бумага → 255; то же, что podgonka._kontrast) — только при найденном поле: это фото бумаги, линии на нём бледнее потолка 150.
+    Сторона — поле, если (1) у доли > min_pokrytie_storony строк (столбцов) тёмное (< dolya_bumagi × медиана) идёт от края внутрь на min_tolshchina…max_shirina
+    поперечного размера: тонкая линия рамки чертежа короче min_tolshchina, тёмный лист / залитая область шире max_shirina — не поле; и (2) сразу за тёмным —
+    бумага (светлее za_polem_bumaga × медиана) у доли ≥ min_dolya_bumaga_za_polem этих строк: фон фото вокруг плана и рамка картинки — не поле. Числа — ink_kraj.json."""
+    c = INK_KRAJ if c is None else c
+    if not c:
+        return g, {}
+    paper = float(np.median(g))
+    dark = g < float(c['dolya_bumagi']) * paper
+    out, polya = None, {}
+    for side in ('L', 'R', 'T', 'B'):
+        a = {'L': dark, 'R': dark[:, ::-1], 'T': dark.T, 'B': dark[::-1].T}[side]       # строки — вдоль стороны, столбцы — от края внутрь
+        v = {'L': g, 'R': g[:, ::-1], 'T': g.T, 'B': g[::-1].T}[side]
+        across = a.shape[1]
+        lim = int(float(c['max_shirina']) * across)
+        tmin = max(2.0, float(c['min_tolshchina']) * across)
+        sub = a[:, :lim + 1]
+        run = np.where(sub.all(1), lim + 1, np.argmax(~sub, 1))
+        ok = (run >= tmin) & (run <= lim)
+        if ok.mean() <= float(c['min_pokrytie_storony']):
+            continue
+        zap = int(math.ceil(float(c['zapas']) * across))
+        wid = min(lim, int(np.percentile(run[ok], 95)) + zap)
+        rr = np.nonzero(ok)[0]
+        cols = np.minimum(across - 1, run[rr][:, None] + 2 + np.arange(max(3, wid))[None, :])   # полоса шириной в поле сразу за тёмным
+        za = v[rr[:, None], cols].mean(1)
+        if (za >= float(c['za_polem_bumaga']) * paper).mean() < float(c['min_dolya_bumaga_za_polem']):
+            continue
+        rows = run >= tmin
+        if out is None:
+            out = g.copy()
+        vo = {'L': out, 'R': out[:, ::-1], 'T': out.T, 'B': out[::-1].T}[side]          # вид на тот же массив
+        w_row = np.where(rows, np.clip(run + zap, wid, lim + 1), 0)                      # у каждой строки — своё поле + кромка (поле фото сужается/расширяется), не уже p95
+        vo[np.arange(across)[None, :] < w_row[:, None]] = np.uint8(min(255.0, paper))
+        polya[side] = wid
+    if out is None:
+        return g, {}
+    lo = float(np.percentile(out, float(c['kontrast_pct'])))                              # поле есть → лист — фото бумаги: линии бледные (бумага 165–180, линии 140–165)
+    bum = float(np.median(out))                                                          # растяжение яркости, как podgonka._kontrast: перцентиль → 0, бумага → 255
+    if bum - lo >= 1.0:
+        out = (np.clip((out.astype(np.float32) - lo) / (bum - lo), 0.0, 1.0) * 255.0).astype(np.uint8)
+    return out, polya
+
+
 def ink_mask(g):
-    """Чернила линий: тёмное (Оцу), без мелочи-текста (компоненты с большей стороной < 6 % листа отброшены)."""
+    """Чернила линий: тёмное (Оцу), без мелочи-текста (компоненты с большей стороной < 6 % листа отброшены). Тёмное поле скана у края — бумагой ДО Оцу (temnoe_pole)."""
     L = layers_for(g)
     if L is not None:                                   # INK_LAYERS: строгий слой (у «не годен» оба пусты → «чернил не найдено»)
         return L[1] if int(L[1].sum()) >= EMPTY_INK_PX or int(L[0].sum()) < EMPTY_INK_PX else L[0]
+    g, _polya = temnoe_pole(g)                          # иначе порог Оцу — по полю, бледные линии плана не в маске, маска = поле, привязка схлопывается (a1-015850)
     # выравнивание освещения (БТИ 9798362: фото темнеет к краю, клетка тетради): фон = закрытие большим ядром (тонкие линии исчезают), делим
     k = bg_kernel(g)
     bg = cv2.GaussianBlur(cv2.morphologyEx(g, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8)), (0, 0), k)
