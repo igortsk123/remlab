@@ -718,7 +718,7 @@ def test_polosa_pravila_nashej_steny():
     assert PL.povtoryaet(_o(W_px=47.0), st, RP) == ''                                  # толще Клода на 57 % — в допуске (ojmqdaNE)
     assert PL.povtoryaet(_o(L_pol=330.0), st, RP) == ''                                # длина больше не решает (TG 3047)
     plohie = {'полосы нет': _o(r2=0.7), 'толщина не как у Клода': _o(W_px=49.0),
-              'полоса не по всей длине': _o(pokrytie=0.5), 'угол не как у стены Клода': _o(ugol=0.12)}
+              'полоса не по всей длине': _o(pokrytie=0.4), 'угол не как у стены Клода': _o(ugol=0.12)}   # 0,4 — ниже порога и «по частям» (0,5)
     plohie2 = [_o(W_px=11.0), _o(opora=(0.6, 0.45)), _o(opora=(0.3, 0.9)), _o(izlom_px=3.5), _o(d_cm=36.0)]
     for why, o in plohie.items():
         assert PL.povtoryaet(o, st, RP) == why, (why, o)
@@ -1387,3 +1387,43 @@ def test_polosa_okna_na_liste():
     sq = _okna_list(okna, linii=False)[1]
     oq = PL.zamer(gp, sq, [], dict(RP, polosa_okna=False))
     assert not getattr(sp, 'okna_lista', None) and (op['d_cm'], op['W_cm'], op['pochemu_net']) == (oq['d_cm'], oq['W_cm'], oq['pochemu_net']), (op, oq)
+
+
+def _les_list(polosy, tk=14.0, L=600.0, S=2.0, pen=2):
+    """лист для лесенки и «по частям» (директор router 01.12): белый, стена Клода n — горизонтальная 0..L см по y = 0, толщина tk; на листе только
+    `polosy` — (смещение см, ширина см, от см, до см): ширина > 0 — пара граней, 0 — одна линия (размерная, край мебели)."""
+    ox, oy = 60.0, 260.0
+    g = np.full((int(2 * oy), int(L * S + 2 * ox)), 255, np.uint8)
+    for d, w, a, b in polosy:
+        for y in ((d - w / 2.0, d + w / 2.0) if w else (d,)):
+            Y = int(round(oy + y * S))
+            cv2.line(g, (int(round(ox + a * S)), Y), (int(round(ox + b * S)), Y), 0, pen)
+    st = P.Stena(*T.to_px_fn({'scale_px_per_unit_cm': S, 'shift_px': [ox, oy]}), np.array([0.0, 0.0]), np.array([L, 0.0]))
+    st.T, st.opens, st.konec = tk, [], [(tk / 2.0, False), (tk / 2.0, False)]
+    return g, st
+
+
+RCH = dict(RP, polosa_po_chastyam=True)
+
+
+def test_polosa_po_chastyam():
+    """(1) «полоса по частям длины» (владелец TG 3151, Воронеж a1-211010 w28): зоны стыков/концов (вырезы профиля) — вне знаменателя опоры, как проёмы
+    плана; порог покрытия — polosa_chasti_pokrytie_min. Плохой ловит: пропуск посередине без выреза (обе грани прерваны) при покрытии ниже прежнего
+    порога — «разрыв», не берём. Хороший молчит: ВЫКЛ — прежние покрытие и опора; пропуск против выреза — не разрыв."""
+    assert RCH['polosa_chasti_pokrytie_min'] == 0.5 and PL.pokrytie_min(RCH) == 0.5 and PL.pokrytie_min(dict(RP, polosa_po_chastyam=False)) == 0.6
+    cols = np.arange(520)
+    assert PL.razryv(cols, 4, {0, 1, 3})                                                # пропуск посередине, столбцы подряд — разрыв
+    assert not PL.razryv(np.r_[0:300, 380:600], 4, {0, 1, 3})                           # пропущенный кусок на вырезе (стык/проём) — не разрыв
+    assert not PL.razryv(cols, 4, {0, 1}) and not PL.razryv(cols, 4, {2})               # пропуск с края — не «посередине»
+    st = SimpleNamespace(T=30.0)
+    assert PL.povtoryaet(_o(pokrytie=0.5), st, RCH) == ''
+    assert PL.povtoryaet(_o(pokrytie=0.5, razryv=True), st, RCH) == 'разрыв полосы посередине'
+    assert PL.povtoryaet(_o(pokrytie=0.67, razryv=True), st, RCH) == ''                 # по прежнему порогу полоса целая — пропуск прощён, как было
+    assert PL.povtoryaet(_o(pokrytie=0.4), st, RCH) == 'полоса не по всей длине'
+    assert PL.povtoryaet(_o(pokrytie=0.5, razryv=True), st, dict(RP, polosa_po_chastyam=False)) == 'полоса не по всей длине'
+    g, st = _les_list([(0.0, 12.0, 0, 250), (0.0, 12.0, 350, 600)], tk=12.0)            # стык 250–350 см: граней нет
+    o0 = PL.zamer(g, st, [(2.5, 3.5)], dict(RP, polosa_po_chastyam=False))
+    g, st = _les_list([(0.0, 12.0, 0, 250), (0.0, 12.0, 350, 600)], tk=12.0)
+    o1 = PL.zamer(g, st, [(2.5, 3.5)], RCH)
+    assert min(o1['opora']) >= 0.95 > min(o0['opora']), (o0['opora'], o1['opora'])       # ВЫКЛ: стык в знаменателе (≈ 0,83); ВКЛ — вне
+    assert abs(o1['d_cm'] - o0['d_cm']) <= 0.5 and abs(o1['W_cm'] - o0['W_cm']) <= 0.5, (o0, o1)

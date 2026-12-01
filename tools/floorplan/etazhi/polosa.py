@@ -227,6 +227,8 @@ def profil(g, st, bad_m, R):
     valid = P._valid(inside, bad_m, st.s)
     if valid.sum() < 4:
         return None
+    if R.get('polosa_po_chastyam') is True:                            # (1) зоны стыков и концов — вне знаменателя опоры, как проёмы
+        st.vyrezy = [(lo * 100.0, hi * 100.0) for lo, hi in bad_m]
     paper = float(np.percentile(S[:, valid], 90))
     Dm = np.clip(paper - S, 0, None)
     if R.get('polosa_okna') is True:
@@ -303,8 +305,8 @@ def _zamer_c(g, D, Dm, valid, half, xs, Tpx, st, c0, sg_list, R, paper, dlina=Tr
          'd_cm': round(st.cm(f['c']), 1), 'W_cm': round(f['W'] / st.s, 1), 'p_px': round(float(f.get('p') or 0.0), 2)}
     cols = np.where(valid)[0]                                           # куски вдоль стены: середина в каждом (W, σ, форма — как у стены)
     nk = int(min(8, max(3, len(cols) // max(4, int(2 * Tpx)))))
-    cs, xk = [], []
-    for part in np.array_split(cols, nk):
+    cs, xk, ok_k = [], [], []
+    for n_, part in enumerate(np.array_split(cols, nk)):
         if len(part) < 2:
             continue
         fj = podgon(Dm[:, part].mean(1), half, Tpx, f['c'], f['W'] / 2 + 3 * f['sg'] + 2, f['sg'], f['forma'], f['W'], f.get('p'))
@@ -312,7 +314,9 @@ def _zamer_c(g, D, Dm, valid, half, xs, Tpx, st, c0, sg_list, R, paper, dlina=Tr
             continue
         cs.append(fj['c'])
         xk.append(float(part.mean()))
+        ok_k.append(n_)
     o['pokrytie'] = round(len(cs) / nk, 2)
+    o['razryv'] = razryv(cols, nk, ok_k)
     o['kuski_c'], o['kuskov'] = [round(float(v), 2) for v in cs], nk    # середины полосы по кускам (px от оси Клода) — доля длины стены внутри полосы (TG 3020)
     if len(cs) >= 2:
         kk, bb = np.polyfit(xk, cs, 1)
@@ -361,7 +365,7 @@ def zamer_kuski(g, st, bad_m, R, sg_list=None, pero=None):
     if len({t[0] for t in tochki}) < 2:
         return {'pochemu_net': 'куски: годных мало'}
     tol = max(R['polosa_kuski_dop_dolya'] * Tpx, 1.0)
-    nuzhno = max(2, int(math.ceil(R['polosa_pokrytie_min'] * nk)))
+    nuzhno = max(2, int(math.ceil(pokrytie_min(R) * nk)))
 
     def na_pryamoj(kk, bb):                                             # по куску — ближайшая к прямой точка в допуске
         best = {}
@@ -381,7 +385,7 @@ def zamer_kuski(g, st, bad_m, R, sg_list=None, pero=None):
             pryamye[klyuch] = [t for _e, t in m.values()]
     if not pryamye:
         return {'pochemu_net': 'куски: на одной прямой меньше %d из %d' % (nuzhno, nk)}
-    zamery = [_kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx, tochki) for pts in sorted(pryamye.values(), key=len, reverse=True)[:int(R['polosa_kandidatov'])]]
+    zamery = [_kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx, tochki, cols) for pts in sorted(pryamye.values(), key=len, reverse=True)[:int(R['polosa_kandidatov'])]]
     prosli = [o for o in zamery if not o['pochemu_net']]
     if prosli:                                                          # больше кусков на прямой, при равенстве — ближе к оси Клода (как у полосы целиком)
         return max(prosli, key=lambda o: (o['pokrytie'], -abs(o['d_cm'])))
@@ -411,7 +415,7 @@ def progib_cm(lin, pts, tochki, s, nk, tol, shir_dop):
     return round(max(ot) / s, 1) if ot else 0.0
 
 
-def _kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx, tochki=()):
+def _kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx, tochki=(), cols=None):
     """прямая по точкам кусков (МНК) → замер полосы по кускам с причиной отказа `povtoryaet` (пусто — прошла); `progib_cm` — прогиб дуги по годным точкам кусков."""
     kk, bb = np.polyfit([t[1] for t in pts], [t[2] for t in pts], 1)
     kk, bb = float(kk), float(bb)
@@ -425,6 +429,8 @@ def _kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx, tochki=()):
          'izlom_px': round(float(max(abs(t[2] - (kk * t[1] + bb)) for t in pts)), 2), 'progib_cm': progib_cm((kk, bb), pts, tochki or pts, st.s, nk, max(R['polosa_kuski_dop_dolya'] * Tpx, 1.0), R['izgib_shir_dop'])}
     if R.get('polosa_opora'):
         o['opora'] = dolya_opory(g, st, {'forma': forma, 'W': W, 'p': p}, kk, bb, paper, R)
+    if cols is not None:
+        o['razryv'] = razryv(cols, nk, {t[0] for t in pts})
     o['pochemu_net'] = povtoryaet(o, st, R, pero)
     return o
 
@@ -527,6 +533,9 @@ def dolya_opory(g, st, f, kk, bb, paper, R):
     ok = np.ones(n, bool)
     for off, wd in st.opens:
         ok &= ~((t >= off) & (t <= off + wd))
+    if R.get('polosa_po_chastyam') is True:                            # (1) знаменатель опоры — без зон стыков и концов
+        for lo, hi in getattr(st, 'vyrezy', None) or ():
+            ok &= ~((t >= lo) & (t <= hi))
     if not ok.any():
         return 0.0, 0.0
     a = t[ok] / max(st.L, 1e-9) * st.Lpx                                   # px вдоль полоски
@@ -663,6 +672,24 @@ def tolshchina_ok(o, R, pero=None):
     return 'r2' in o and abs(w_eff(o, pero) - o['T_px']) <= R['polosa_tolshchina_dop'] * o['T_px']
 
 
+def pokrytie_min(R):
+    """(1) `polosa_po_chastyam`: порог покрытия — доля годных кусков от длины БЕЗ проёмов плана и зон стыков/концов (их столбцы вне кусков)."""
+    return R['polosa_chasti_pokrytie_min'] if R.get('polosa_po_chastyam') is True else R['polosa_pokrytie_min']
+
+
+def razryv(cols, nk, ok_k):
+    """(1) пропуск посередине полосы прощается только против выреза (проём плана, стык): кусок не на полосе между годными, а столбцы в нём подряд
+    (вырезов внутри нет) — разрыв обеих граней, не проём."""
+    ok_k = set(ok_k)
+    if len(ok_k) < 2:
+        return False
+    lo, hi = min(ok_k), max(ok_k)
+    for n, part in enumerate(np.array_split(cols, nk)):
+        if lo < n < hi and n not in ok_k and len(part) > 1 and bool(np.all(np.diff(part) == 1)):
+            return True
+    return False
+
+
 def povtoryaet(o, st, R, pero=None):
     """'' — полоса повторяет стену Клода; иначе причина (первая по порядку)."""
     if 'r2' not in o:
@@ -671,8 +698,10 @@ def povtoryaet(o, st, R, pero=None):
         return 'полосы нет'
     if not tolshchina_ok(o, R, pero):
         return 'толщина не как у Клода'
-    if o['pokrytie'] < R['polosa_pokrytie_min']:
+    if o['pokrytie'] < pokrytie_min(R):
         return 'полоса не по всей длине'
+    if o['pokrytie'] < R['polosa_pokrytie_min'] and o.get('razryv'):     # (1) взята только частями — пропуск посередине без проёма не прощаем
+        return 'разрыв полосы посередине'
     if 'ugol' not in o:
         return 'угол: кусков мало'
     if abs(o['ugol']) > R['polosa_ugol_dop']:
