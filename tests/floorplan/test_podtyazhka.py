@@ -21,7 +21,7 @@ import polosa as PL  # noqa: E402
 import test_tolshchina as TT  # noqa: E402
 import tolshchina as T  # noqa: E402
 
-RB = dict(P.load_rules(), vkl_a=False, vkl_b=True)
+RB = dict(P.load_rules(), vkl_a=False, vkl_b=True, vkl_b_polosa=False, izgib_lista=True, izgib_soosnye=True)  # основа тестов не зависит от боевых выключателей (с 01.12 полоса ВКЛ, изгиб ВЫКЛ на /try)
 
 
 def _sdvig(plan, wid, dx):
@@ -57,7 +57,7 @@ def test_vyklyuchateli_v_repo_b_vkl_a_vykl():
     """С 01.12 в репозитории Б ВКЛ, А ВЫКЛ (директор по ответу 135, T-20261201-podtyazhka-b-vkl); откат Б — false в podtyazhka.json,
     остальные тесты выключатели подставляют сами."""
     R = P.load_rules()
-    assert R['vkl_a'] is False and R['vkl_b'] is True and R['vkl_b_vida'] is False and R['vida_t_agent'] is False and R['vkl_b_polosa'] is False and R['vkl_shag0'] is False
+    assert R['vkl_a'] is False and R['vkl_b'] is True and R['vkl_b_vida'] is False and R['vida_t_agent'] is False and R["vkl_b_polosa"] is True and R["vkl_shag0"] is False and R["izgib_lista"] is False and R["izgib_soosnye"] is False
     assert R['b_uverennost_min'] == 0.8                                  # порог ответа 135
     assert P.vklyucheno(R) == (False, True)
     R = dict(R, vkl_b=False)
@@ -797,7 +797,7 @@ def _uhod_cm(f1, f0, plan):
 def test_shag0_vykl_v_repo_i_net_v_zhurnale():
     """Выключатель шага 0 в репозитории ВЫКЛ, свой (не vkl_b_polosa); ВЫКЛ — журнала шага 0 нет, привязка шага 1 прежняя."""
     R = P.load_rules()
-    assert R["vkl_shag0"] is False and R["vkl_b_polosa"] is False
+    assert R["vkl_shag0"] is False and R["vkl_b_polosa"] is True
     plan, g, fit = _list()
     _p, zh = P.podtyanut(plan, g, _sbit(fit, 10, -6, 0.8), RB)
     assert "shag0" not in zh and "shag0" not in zh["svodka"] and not P.stroka(zh["svodka"]).startswith("Привязка")
