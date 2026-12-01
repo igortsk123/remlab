@@ -122,7 +122,8 @@ def test_l_room_reflex_corner_is_filled_with_wall():
     """Вогнутая вершина Г-комнаты: стена выступает в комнату углом t/2 × t/2 — внутренний контур её не заливает (вершина на 20 см от оси по обеим осям)."""
     r = TW.inner_contour(axes_of(L_ROOM, t=40), L_ROOM, WC)
     pts = {tuple(p) for p in r['contour']}
-    assert {(230.0, 380.0), (250.0, 380.0), (230.0, 400.0)} <= pts          # угол стены (230, 380) залит: полосы без заливки оставили бы здесь выемку
+    assert (230.0, 380.0) in pts                                            # угол стены (230, 380) залит: полосы без заливки оставили бы здесь выемку
+    assert (250.0, 380.0) not in pts                                        # и нулевого шипа (230,380)–(250,380) вдоль стены в контуре нет (правило пола: обрезок уже 2 см выброшен)
 
 
 def test_loose_ends_fall_back_to_strips_not_refusal():
@@ -237,3 +238,26 @@ def test_plan_to_result_writes_wall_axes():
     ax = p2r.convert_level(lv, 100.0, 0, [])['wallAxes']
     assert ax[0] == {'a': [0.0, 0.0], 'b': [500.0, 0.0], 'ext': True, 't': 40.0, 'tp': 22.0, 'ok': True}
     assert ax[1] == {'a': [0.0, 0.0], 'b': [0.0, 400.0], 'ext': False}
+
+
+# ───────────────────────── пол без клиньев (А3-до-включения а) ─────────────────────────
+
+WEDGE = [(0, 0), (600, 0), (600, 300), (0, 300), (0, 60), (-300, 40), (0, 20)]        # узкий (≈4°) клин-крыло слева от основной комнаты
+
+
+def test_clean_floor_drops_sliver_and_tiny_piece():
+    """«Плохой ловит»: шип шириной 1 см и осколок 5×5 см (25 см²) выбрасываются, основная часть цела; без правила `floor_defects` их находит."""
+    body = Polygon([(0, 0), (400, 0), (400, 300), (0, 300)])
+    spiky = body.union(Polygon([(400, 100), (480, 100), (480, 101), (400, 101)])).union(Polygon([(600, 0), (605, 0), (605, 5), (600, 5)]))
+    assert TW.floor_defects([list(p) for p in spiky.geoms[0].exterior.coords][:-1], [(0, 0), (400, 0), (400, 300), (0, 300)], WC)['thin'] >= 1
+    clean = TW.clean_floor(spiky, WC)
+    assert clean is not None and abs(clean.area - body.area) < 1.0 and clean.bounds == body.bounds
+
+
+def test_floor_defects_zero_on_skew_rooms_with_walls():
+    """Косая и угловая комнаты с телом стен: внутренний пол целиком внутри осевого контура, обрезков уже 2 см и мельче 100 см² нет."""
+    for contour in (CUT_CORNER, L_ROOM, WEDGE):
+        r = TW.inner_contour(axes_of(contour, t=40), contour, WC)
+        if r is None:                                                    # клин съеден стенами — комната остаётся на осях, пола нет → дефектов нет
+            continue
+        assert TW.floor_defects(r['contour'], contour, WC) == {'outside': 0, 'thin': 0, 'small': 0}

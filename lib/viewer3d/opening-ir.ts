@@ -79,10 +79,10 @@ export interface OpeningIrOpts {
 export const REVEAL_TUNNEL_MIN_CM = 4;
 
 /**
- * Откосы проёма глубиной в стену (А3 «толщина стен», план try-kosye-steny-3d-01 § 3.3.5): две боковины, перемычка и (у окна) подоконная часть — тонкие плиты по краю
+ * Откосы проёма глубиной в стену (А3 «толщина стен», план try-kosye-steny-3d-01 § 3.3.5): две боковины, перемычка и низ (подоконная часть окна, порог двери) — тонкие плиты по краю
  * выреза от плоскости стены наружу на `wallCm`. Лицо стены — в плоскости (z = 0), наружу — минус z, как плоскость вида. Нет толщины — пусто.
  */
-export function revealTunnelBoxes(cut: OpeningIR["cut"], kind: Opening["kind"], wallCm: number): IrBox[] {
+export function revealTunnelBoxes(cut: OpeningIR["cut"], wallCm: number): IrBox[] {
   if (!(wallCm >= REVEAL_TUNNEL_MIN_CM)) return [];
   const T = 1;                                   // толщина плиты откоса, см
   const h = cut.top - cut.bottom;
@@ -94,7 +94,8 @@ export function revealTunnelBoxes(cut: OpeningIR["cut"], kind: Opening["kind"], 
     b("reveal", "reveal", T, h, wallCm, cut.u1 - T / 2, cy, z),
     b("reveal", "reveal", cut.u1 - cut.u0, T, wallCm, cx, cut.top - T / 2, z),
   ];
-  if (kind === "window") out.push(b("reveal", "reveal", cut.u1 - cut.u0, T, wallCm, cx, cut.bottom + T / 2, z));
+  // низ — подоконная часть у окна и ПОРОГ у двери и прохода: без него в толщине стены у двери пустота до фона (кадр «сверху», А3-до-включения)
+  out.push(b("reveal", "reveal", cut.u1 - cut.u0, T, wallCm, cx, cut.bottom + T / 2, z));
   return out;
 }
 

@@ -198,6 +198,27 @@ def _largest(g) -> Polygon | None:
     return max(parts, key=lambda x: x.area) if parts else None
 
 
+def clean_floor(inner: Polygon, wcfg: dict) -> Polygon | None:
+    """Пол комнаты = внутренний контур без «клиньев»: части уже `floor_sliver_cm` (открытие плоскими углами — острые вершины не срезаются сверх меры)
+    и куски меньше `floor_piece_min_cm2` выбрасываются; остаётся самый большой кусок. Общее правило для всех комнат с телом стен (не заплатка на один план)."""
+    s = float(wcfg.get('floor_sliver_cm', 2.0)) / 2.0
+    opened = inner.buffer(-s, join_style=BUFFER_QUAD).buffer(s, join_style=BUFFER_QUAD)
+    parts = [p for p in getattr(opened, 'geoms', [opened]) if p.geom_type == 'Polygon' and p.area >= float(wcfg.get('floor_piece_min_cm2', 100.0))]
+    return max(parts, key=lambda p: p.area) if parts else None
+
+
+def floor_defects(inner: list, axis: list, wcfg: dict) -> dict:
+    """Автопроверка пола (мерка и тест): сколько в `inner` (внутренний контур, список вершин) кусков вне осевого контура `axis` и обрезков уже `floor_sliver_cm`
+    / площадью меньше `floor_piece_min_cm2`. Должно быть 0 и 0. Допуск 1 см² — шум округления вершин (контур хранится с 0,1 см)."""
+    poly, ring = Polygon(inner).buffer(0), Polygon(axis).buffer(0)
+    out = poly.difference(ring.buffer(0.1, join_style=BUFFER_QUAD))
+    s = float(wcfg.get('floor_sliver_cm', 2.0)) / 2.0
+    thin = poly.difference(poly.buffer(-s, join_style=BUFFER_QUAD).buffer(s, join_style=BUFFER_QUAD))
+    def n(g, lim):
+        return sum(1 for p in getattr(g, 'geoms', [g]) if p.geom_type == 'Polygon' and p.area >= lim)
+    return {'outside': n(out, 1.0), 'thin': n(thin, 1.0), 'small': sum(1 for p in getattr(poly, 'geoms', [poly]) if p.geom_type == 'Polygon' and p.area < float(wcfg.get('floor_piece_min_cm2', 100.0)))}
+
+
 def inner_contour(axes: list, contour: list, wcfg: dict, cache: dict | None = None) -> dict | None:
     """Внутренний контур комнаты по стенам панели. `cache` — словарь на панель (тело считается один раз). None — стен нет или результат негоден (комната как была).
     → {'contour': [[x, y]…] (см листа, как у осевого), 'mode': 'body'|'strips', 'cond': толщина условная?, 'src': {источник: стен}, 'axes': [(a, b, t_см)] стен комнаты,
@@ -228,6 +249,7 @@ def inner_contour(axes: list, contour: list, wcfg: dict, cache: dict | None = No
     else:
         mode, note = 'body', None
         inner = _largest(ring.difference(wb.body))
+    inner = clean_floor(inner, wcfg) if inner is not None else None
     if inner is None or inner.area < float(wcfg['inner_min_share']) * ring.area:
         return None
     src: dict = {}
