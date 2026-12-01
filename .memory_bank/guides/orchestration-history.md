@@ -6,7 +6,7 @@ updated: 2026-11-24
 source: manual
 importance: low
 status: archived
-last_verified: 2026-11-19
+last_verified: 2026-12-01
 ---
 > **История, не действующее.** Весь текст ниже перенесён ДОСЛОВНО из `guides/orchestration.md` (52,8 КБ) 24.11.2026, T-20261124-60/1
 > (план Fable «до 8», Б6); менялись только эта шапка и пометки «до 24.11» у заголовков разделов. Действующее на 24.11 — `guides/orchestration.md`.
@@ -161,7 +161,7 @@ anti-rediscovery из `memory-discipline.md` относится и к брифа
   (аннотации check-run читаются без токена).
 
 ## Процесс ведущего, токены и цена памяти (05–09.11)
-- **Политика токенов (05.11, ведущий d657):** `.claude/settings.json` — `autoCompactWindow` 400000 (Fable) / 293000 (Opus 5.5 и Sonnet 5.5; `.claude/settings.json:81-91`),
+- **Политика токенов (05.11, ведущий d657):** `.claude/settings.json` — `autoCompactWindow` 400000 (Fable) / 293000 (Opus 5.5 и Sonnet 5.5; `.claude/settings.json:85-95`),
   `idleCompaction: true`, `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` 120000; применено в 3 проектах на 3 машинах (бэкапы
   `~/.claude/settings.json.bak-policy-20261105` на algor/common). Выгода пересчитана: чтение кэша Opus 5.5 ×0,05 → ≈ −8…−11 %, не −17 %.
   Ориентир: 1 % недельного лимита ≈ 5 млн взвешенных токенов (algor 21.10–04.11); неделя 29.10–05.11 remlab ≈ 142,8 млн ≈ $407 по API.

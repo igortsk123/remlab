@@ -7,7 +7,7 @@ updated: 2026-11-18
 importance: med
 source: manual
 status: working
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 ---
 
 # Демо-планировщик — камеры и ракурсы
@@ -38,7 +38,7 @@ last_verified: 2026-11-18
   боковым краем (`camSideCut`). Маска `camMask` — лучи на JS (комната с проёмами, мебель коробками, торшер и ТВ из частей, `camParts`),
   метрики `camStats`: `ceil`, `floor`, `empty` (пустые столбцы), `nearWall`, `fore`, `hog`, видимость `camSeen` (по одиночным лучам).
   Пара — `camPairAll` (`tools/scout/flat215-demo/index.html:camPairAll`): у зон с `intent` (гостиная, спальни, прихожая) — правило v2
-  `camPairV2` (вид 1 от двери, вид 2 по `intent.c2`; см. «Ракурсы: поза v2»); прежний порядок `camPairAll0` — при `opt.v1` и как запасной путь v2 (кухня, санузел и прочие идут через `camPairV2` с профилями `intent`, `CAMS_VER=v15-slots`, `index.html:4528-4537,4802`): главное целиком
+  `camPairV2` (вид 1 от двери, вид 2 по `intent.c2`; см. «Ракурсы: поза v2»); прежний порядок `camPairAll0` — при `opt.v1` и как запасной путь v2 (кухня, санузел и прочие идут через `camPairV2` с профилями `intent`, `CAMS_VER=v15-slots`, `index.html:5173-5182,5447`): главное целиком
   → обязательное покрыто → **есть чистый вид** (с 07.11, T-67) → крупное не срезано → недобор → необязательное (`camPairAll0:pairKey`);
   чистый вид = `camPosterBad` 0: главная вещь целиком и видна ≥ `CAM_MAIN_MIN` 2/3, крупное не срезано краем больше `CAM_PCUT` 0,15
   предмета при куске в кадре от `CAM_PSTRIP` 1 % (`camBigCut`); доворот и доводка точки срез не растят (`camBigCutWorse`); обложка —

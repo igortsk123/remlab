@@ -7,7 +7,7 @@ updated: 2026-11-23
 importance: med
 source: manual
 status: stable
-last_verified: 2026-11-19
+last_verified: 2026-12-01
 ---
 
 # Уроки: Визуализация: depth, fal, панорамы, маски, кадр
