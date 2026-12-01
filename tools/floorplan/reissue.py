@@ -60,14 +60,103 @@ WHY = {'hold': 'в списке «держать» (--hold) — не перев�
        'no_bundle': 'файла версии данных нет на сервере — пересобирать не из чего', 'stale': 'версия сменилась, пока собирали'}
 ROOMS = ('kept_furniture', 'kept_outcome', 'no_source', 'renamed_rooms')
 
+# ── ДОКЛЕЙКА ОСЕЙ СТЕН старым турам читателя Этажей (ответ советника 137, план try-kosye-steny-3d-01 § 10, `R-TRY-DOKLEIT-OSI`) ──
+# Тело стен (А3) строится по `wallAxes` панели результата; у туров, собранных до А3, их нет, а перевыпуск лист не читает — включение до них не доходит.
+# Оси берём из сохранённого `plan-clean` задания (тот же план, что видел владелец; `plan_to_result.convert_level` в памяти) и кладём на СКЛАД:
+# папка задания живёт сутки (`worker.janitor`), без склада следующий автоперевыпуск собрал бы тур снова по осям — откат кадра.
+OSI_DIR = 'wall-axes'                # <TRIAL_WORK_DIR>/wall-axes/<id>.json — уборка воркера берёт только папки заданий и vlm-cache
+OSI_TOL_CM = 1.0                     # контур комнаты результата и плана осей: то же число вершин, каждая ±1 см
+OSI_NO_PLAN = 'нет plan-clean — оси не доклеены'
 
-def build(cfg: wk.Cfg, jid: str, d: Path, result: dict, old: str, cmd: list | None = None) -> tuple[int, dict, Path]:
-    """Сборка «как есть» отдельным процессом. → (код выхода, отчёт/отказ сборщика, путь к новой версии)."""
+
+def _kontur_sovpal(c1: list, c2: list, tol: float = OSI_TOL_CM) -> bool:
+    return len(c1) == len(c2) and all(abs(a[0] - b[0]) <= tol and abs(a[1] - b[1]) <= tol for a, b in zip(c1, c2))
+
+
+def osi_iz_plana(path: Path) -> dict:
+    """`plan-clean.json` задания → {'panels': {id панели: {'wallAxes', 'rooms': {id комнаты: контур}}}} — `plan_to_result.convert_level`, как у задания."""
+    return osi_iz_plana_dict(json.loads(path.read_text(encoding='utf-8')))
+
+
+def osi_iz_plana_dict(plan: dict) -> dict:
+    import importlib.util
+    sp = importlib.util.spec_from_file_location('plan_to_result', HERE / 'etazhi' / 'plan_to_result.py')
+    P2R = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(P2R)
+    k = P2R.UNIT.get(plan.get('units', 'cm'), 1.0)
+    out = {}
+    for i, lv in enumerate((plan.get('levels') or [])[:6]):
+        p = P2R.convert_level(lv, k, i, [])
+        out[p['id']] = {'wallAxes': p['wallAxes'], 'rooms': {r['id']: r['contour'] for r in p['rooms']}}
+    return {'panels': out}
+
+
+def _sverit(src: dict, result: dict) -> tuple[dict, int, int]:
+    """Оси плана + комнаты СОХРАНЁННОГО результата (после правок агента) → (оси для `trial_reissue --osi`, комнат сошлось, без осей). Комната без пары
+    по id и контуру — в `net` с причиной: ей тела стен не будет (`trial_room.OSI_NET`), она остаётся по осям."""
+    panels, ok, net = {}, 0, 0
+    for p in result.get('panels') or []:
+        s = (src.get('panels') or {}).get(p['id'])
+        if not s or not s.get('wallAxes'):
+            net += len(p.get('rooms') or [])
+            continue
+        bad = {}
+        for r in p.get('rooms') or []:
+            c = (s.get('rooms') or {}).get(r['id'])
+            if c is None:
+                bad[r['id']] = 'в плане осей нет комнаты с этим id'
+            elif not _kontur_sovpal(r['contour'], c):
+                bad[r['id']] = f'контур не сошёлся с планом осей (±{OSI_TOL_CM:g} см)'
+            else:
+                ok += 1
+        net += len(bad)
+        panels[p['id']] = {'wallAxes': s['wallAxes'], 'net': bad}
+    return {'panels': panels}, ok, net
+
+
+def osi_dlya_tura(base: Path, jid: str, result: dict, sklad: Path | None = None) -> tuple[dict | None, str | None]:
+    """Оси стен для перевыпуска тура. Только туры читателя Этажей (`result.etazhi.reader`) без `wallAxes` — остальным (VLM, новые после А3) (None, None).
+    Склад (`sklad`, по умолчанию `<base>/wall-axes`) → иначе `plan-clean.do-podtyazhki.json`/`plan-clean.json` в папке задания (Б тогда была выключена:
+    тур строился до подтяжки), из нескольких проходов — тот, у которого комнаты сошлись все (иначе — больше всех); найденное — на склад.
+    → (оси для `trial_reissue --osi` или None, строка журнала: откуда, сколько комнат сошлось / «нет plan-clean — оси не доклеены» — не ошибка)."""
+    if (result.get('etazhi') or {}).get('reader') != 'etazhi' or any(p.get('wallAxes') for p in result.get('panels') or []):
+        return None, None
+    path = (sklad or base / OSI_DIR) / f'{jid}.json'
+    src = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
+    if src is None:
+        best = None
+        for opus in sorted(base.glob(f'{jid}/*/etazhi/run/try-*/opus'), key=lambda x: x.stat().st_mtime, reverse=True):
+            pc = next((opus / n for n in ('plan-clean.do-podtyazhki.json', 'plan-clean.json') if (opus / n).is_file()), None)
+            if pc is None:
+                continue
+            cand = {**osi_iz_plana(pc), 'iz': str(pc.relative_to(base))}
+            _, ok, net = _sverit(cand, result)
+            if best is None or (net, -ok) < best[0]:
+                best = ((net, -ok), cand)
+            if net == 0:
+                break
+        if best is None:
+            return None, OSI_NO_PLAN
+        src = best[1]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(src, ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, path)
+    osi, ok, net = _sverit(src, result)
+    osi['iz'] = src.get('iz')
+    return osi, f"оси стен из {src.get('iz')}: комнат сошлось {ok}, без осей {net}"
+
+
+def build(cfg: wk.Cfg, jid: str, d: Path, result: dict, old: str, cmd: list | None = None, osi: dict | None = None) -> tuple[int, dict, Path]:
+    """Сборка «как есть» отдельным процессом. → (код выхода, отчёт/отказ сборщика, путь к новой версии). `osi` — доклейка осей стен (`osi_dlya_tura`)."""
     d.mkdir(parents=True, exist_ok=True)
     res_p, old_p, new_p, log_p = d / 'result.json', d / 'bundle-old.json', d / 'bundle-new.json', d / 'reissue.log'
     res_p.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
     old_p.write_bytes(old.encode('utf-8'))                         # точные байты прежней версии — для разбора
     cmd = (cmd or [cfg.python, str(HERE.parent / 'scout' / 'trial_reissue.py')]) + [jid, str(res_p), str(old_p), '--out', str(new_p)]
+    if osi:
+        (d / 'osi.json').write_text(json.dumps(osi, ensure_ascii=False), encoding='utf-8')
+        cmd += ['--osi', str(d / 'osi.json')]
     with open(log_p, 'wb') as out:
         try:
             rc = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, cwd=str(HERE.parent.parent), timeout=cfg.bundle_timeout_s,
@@ -100,9 +189,10 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
     if src.get('openingEdits'):              # окна и двери агента — после комнат (`opening_edits.apply`, T-20261110-39)
         import opening_edits
         result = opening_edits.apply(result, src['openingEdits'])[0]
-    rc, rep, new_p = build(cfg, jid, run_dir / jid, result, src['bundle'], cmd)
+    osi, osi_line = osi_dlya_tura(cfg.base, jid, result)
+    rc, rep, new_p = build(cfg, jid, run_dir / jid, result, src['bundle'], cmd, osi)
     if rc == 2:
-        return {'id': jid, 'status': 'refused', 'why': rep.get('refusal'), 'detail': rep.get('detail'), 'from': base}
+        return {'id': jid, 'status': 'refused', 'why': rep.get('refusal'), 'detail': rep.get('detail'), 'from': base, 'osi_line': osi_line}
     if rc != 0 or not new_p.exists():
         return {'id': jid, 'status': 'failed', 'why': rep.get('why') or f'rc={rc}', 'from': base}
     data = new_p.read_bytes()
@@ -123,7 +213,8 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
         return {'id': jid, 'status': 'refused', 'why': 'priced_not_3d', 'from': base,
                 'detail': f"в цене без 3D или без ядра {len(g['block'])}: {priced_vs_3d.brief(g['block'])} — тур на прежней версии"}
     row = {'id': jid, 'from': base, 'same_bytes': data == src['bundle'].encode('utf-8'), **{k: rep.get(k) for k in ROOMS},
-           **({'priced_3d_error': g['error']} if g['error'] else {})}
+           **({'priced_3d_error': g['error']} if g['error'] else {}), **({'osi_line': osi_line} if osi_line else {}),
+           **({'osi': rep['osi']} if rep.get('osi') else {})}
     if dry:
         return {**row, 'status': 'built'}
     st, r = api.call('POST', f'/api/trial/worker/reissue/{jid}',
@@ -151,8 +242,25 @@ def hold_list(path: str | None) -> set[str]:
     return {x.split('#', 1)[0].strip() for x in text.splitlines()} - {''}
 
 
+def _osi_tail(r: dict) -> str:
+    """Хвост строки про доклейку осей стен: откуда, косых с осями, комнаты с новым кадром, отказы комнат."""
+    o = r.get('osi') or {}
+    if not r.get('osi_line') and not o:
+        return ''
+    parts = [r.get('osi_line') or '']
+    if o.get('paneli'):
+        parts.append(f"косых с осями {o.get('kosyh', 0)} (в туре {o.get('kosyh_v_ture', '?')}), новый кадр: {', '.join(o.get('novyj_kadr') or []) or '—'}")
+    if o.get('net'):
+        parts.append('без осей: ' + '; '.join(f'{k} — {v}' for k, v in list(o['net'].items())[:4]))
+    return ' · ' + ' · '.join(x for x in parts if x)
+
+
 def line(r: dict) -> str:
     """Строка оператору по-русски: что вышло и что осталось прежним."""
+    return _line(r) + _osi_tail(r)
+
+
+def _line(r: dict) -> str:
     s = r['status']
     if s == 'published' and r.get('unchanged'):
         return f"{r['id']}: без изменений (v{r['from']}, витрина {str(r.get('release'))[:12]} — те же данные и страница)"
@@ -453,6 +561,8 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
                 break
             print(f'{jid}: версия сменилась, пока собирали — повтор', flush=True)
         r['sec'] = round(time.monotonic() - t0, 1)
+        if r['status'] == 'skipped' and r.get('why') in ('expired', 'not_found'):
+            (cfg.base / OSI_DIR / f'{jid}.json').unlink(missing_ok=True)      # тура больше нет — его оси на складе не держим
         rows.append(r)
         print(line(r), flush=True)
     (run_dir / 'report.json').write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding='utf-8')
@@ -466,7 +576,26 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
         n['published'] -= same
         n['unchanged'] = same
     print(f"итого туров {len(rows)}: " + ', '.join(f'{k} {v}' for k, v in n.items() if v) + f' · отчёт {run_dir / "report.json"}')
-    return 1 if n['refused'] or n['failed'] else 0
+    alarm = izmenilos(rows)
+    return 1 if n['refused'] or n['failed'] or alarm else 0
+
+
+def izmenilos(rows: list) -> bool:
+    """УРОК 01.12 (ответ 137, `lessons/dev-ops.md`): «выключатель включён» ≠ «дошло до тура» — проход печатает, сколько туров ИЗМЕНИЛОСЬ, и сколько получили
+    оси стен; ждали новый кадр (вклеены оси, в турах есть косые комнаты), а он не сменился ни у одного — ТРЕВОГА, не «ok». → тревога?"""
+    built = [r for r in rows if r['status'] in ('built', 'published')]
+    changed = sum(1 for r in built if not r.get('same_bytes') and not r.get('unchanged'))
+    dano = [r for r in rows if (r.get('osi') or {}).get('paneli')]
+    zhdali = sum(1 for r in dano if (r['osi'].get('kosyh_v_ture', r['osi'].get('kosyh')) or 0) > 0)   # косые, которые тур показывает
+    kadr = sum(1 for r in dano if r['osi'].get('novyj_kadr'))
+    bez_plana = sum(1 for r in rows if r.get('osi_line') == OSI_NO_PLAN)
+    print(f'изменилось туров {changed} из {len(built)} собранных; оси стен: доклеены {len(dano)}, с косыми комнатами в туре {zhdali}, кадр сменился {kadr}'
+          + (f', без plan-clean {bez_plana}' if bez_plana else ''), flush=True)
+    if zhdali and not kadr:
+        print(f'ТРЕВОГА: оси стен доклеены {len(dano)} турам, косые комнаты есть у {zhdali}, а кадр не сменился ни у одного — тело стен до туров не дошло',
+              flush=True)
+        return True
+    return False
 
 
 if __name__ == '__main__':

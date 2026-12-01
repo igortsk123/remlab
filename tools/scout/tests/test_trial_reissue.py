@@ -225,3 +225,93 @@ def test_goods_of_old_version_are_carried_and_marked():
     with pytest.raises(TB.BundleRefused) as e:
         RI.reissue(JOB, flat, old, ctx=GCTX)
     assert e.value.code == 'shop_leak'
+
+
+# ───────────────────────── доклейка осей стен старым турам (ответ 137, R-TRY-DOKLEIT-OSI) ─────────────────────────
+
+SKEW_LIVING = [[945, 882], [1195, 882], [1317, 882], [1335, 1095], [1360, 1480], [835, 1490], [660, 1240]]   # гостиная Воронежа (по осям)
+STRAIGHT_BED = [[1400, 882], [1800, 882], [1800, 1250], [1400, 1250]]
+
+
+def _axes(*contours, t=40.0):
+    return [{'a': list(c[i]), 'b': list(c[(i + 1) % len(c)]), 'ext': True, 't': t} for c in contours for i in range(len(c))]
+
+
+def skew_flat():
+    """Старый тур читателя Этажей: косая гостиная и прямая спальня, без `wallAxes` (собран до А3), обе пустые."""
+    from test_trial_bundle import panel, result, room
+    res = result(panel('p0', [room('r1', 'living', SKEW_LIVING, name='Гостиная', area=19), room('b1', 'bedroom', STRAIGHT_BED, name='Спальня', area=14)], []))
+    res['etazhi'] = {'reader': 'etazhi'}
+    return res
+
+
+def test_glued_axes_change_only_skew_room_frame_guard_clean():
+    """Оси вклеены: у пустой косой гостиной — кадр по внутренним граням (коробка новая, размер вариантов — тоже), прямая спальня — побайтно прежняя;
+    сторож чист, в отчёте `osi`. Результат с осями без осей = исходный."""
+    res = skew_flat()
+    old = TB.build(JOB, res, None, ctx=CTX)
+    base, rep0 = RI.reissue(JOB, res, old, ctx=CTX)
+    osi = {'panels': {'p0': {'wallAxes': _axes(SKEW_LIVING, STRAIGHT_BED), 'net': {}}}}
+    new, rep = RI.s_osyami(JOB, res, old, CTX, osi, base, rep0)
+    assert rep['osi']['paneli'] == ['p0'] and rep['osi']['novyj_kadr'] == ['living'] and rep['osi']['net'] == {} and rep['osi']['kosyh'] == 1
+    assert rep['osi']['kosyh_v_ture'] == 1
+    g0, g1 = base['rooms_geo']['living'], new['rooms_geo']['living']
+    assert g1['wall_mode'] == 'body' and g1['w'] < g0['w'] and g1['d'] < g0['d'] and g1['w'] > g1['d']     # меньше на стены, ширина вдоль той же стены
+    assert new['rooms_geo']['bedroom-1'] == base['rooms_geo']['bedroom-1']
+    assert next(v for v in new['variants'] if v['room_id'] == 'living')['room_size'] == {'w': g1['w'], 'd': g1['d']}
+    assert 'wallAxes' not in res['panels'][0]                                                              # исходный результат не тронут
+    ok, bad = RI.osi_storozh(base, new, res, RI.osi_vkleit(res, osi, old)[0])
+    assert ok == ['living'] and bad == []
+
+
+def test_mismatched_room_and_furnished_skew_room_stay_on_axes():
+    """Контур не сошёлся с планом осей (`net`) и косая комната с мебелью — пометка `OSI_NET`, кадр по осям; прямая без мебели — без пометки."""
+    res = skew_flat()
+    old = {'trial': {'panels': [{'id': 'p0', 'rooms': [{'id': 'living', 'src_id': 'r1'}, {'id': 'bedroom-1', 'src_id': 'b1'}]}]},
+           'variants': [{'room_id': 'living', 'items': [{'role': 'диван'}]}, {'room_id': 'bedroom-1', 'items': [{'role': 'кровать'}]}]}
+    osi = {'panels': {'p0': {'wallAxes': _axes(SKEW_LIVING, STRAIGHT_BED), 'net': {}}}}
+    r1, zh = RI.osi_vkleit(res, osi, old)
+    rooms = {r['id']: r for r in r1['panels'][0]['rooms']}
+    assert 'мебель' in rooms['r1'][TB.TR.OSI_NET] and TB.TR.OSI_NET not in rooms['b1'] and zh['kosyh'] == 0
+    assert r1['panels'][0]['wallAxes'] and 'wallAxes' not in res['panels'][0]
+    osi['panels']['p0']['net'] = {'b1': 'контур не сошёлся'}
+    r2, zh2 = RI.osi_vkleit(res, osi, {'variants': []})
+    rooms = {r['id']: r for r in r2['panels'][0]['rooms']}
+    assert rooms['b1'][TB.TR.OSI_NET] == 'контур не сошёлся' and TB.TR.OSI_NET not in rooms['r1'] and zh2['kosyh'] == 1
+    assert RI.osi_vkleit(res, {'panels': {}}, old)[1]['paneli'] == []                                     # осей нет — ничего не вклеено
+
+
+def test_guard_catches_straight_room_frame_and_result_and_other_changes():
+    """Сторож «плохой ловит»: кадр прямой комнаты (без poly) изменился — нарушение (директор 01.12: при ВКЛ inner_floor тоже); результат отличается не только
+    осями — нарушение; другое поле данных страницы — нарушение; кадр косой (poly + wall_mode) — допустим. Нарушение в `s_osyami` — отказ `osi_guard`."""
+    res = skew_flat()
+    old = TB.build(JOB, res, None, ctx=CTX)
+    base, rep0 = RI.reissue(JOB, res, old, ctx=CTX)
+    res1, _ = RI.osi_vkleit(res, {'panels': {'p0': {'wallAxes': _axes(SKEW_LIVING, STRAIGHT_BED), 'net': {}}}}, old)
+    bad_geo = copy.deepcopy(base)
+    bad_geo['rooms_geo']['bedroom-1']['w'] += 10
+    assert any('bedroom-1' in b and 'прямой' in b for b in RI.osi_storozh(base, bad_geo, res, res1)[1])
+    res_bad = copy.deepcopy(res1)
+    res_bad['panels'][0]['rooms'][1]['name'] = 'Другая'
+    assert any('не только осями' in b for b in RI.osi_storozh(base, base, res, res_bad)[1])
+    other = copy.deepcopy(base)
+    other['trial']['furniture'] = 'ready'
+    assert any('вне кадра' in b for b in RI.osi_storozh(base, other, res, res1)[1])
+    assert RI.osi_storozh(base, base, res, res1) == ([], [])
+
+
+def test_glue_with_inner_floor_on_refused_by_guard(monkeypatch):
+    """Директор 01.12 (б): прямая комната при ВКЛ `inner_floor` получила бы кадр по граням — сторож держит, тур не выходит (отказ `osi_guard`)."""
+    res = skew_flat()
+    old = TB.build(JOB, res, None, ctx=CTX)
+    base, rep0 = RI.reissue(JOB, res, old, ctx=CTX)
+    real = TB.TR.rules
+
+    def rules_on():
+        c = dict(real())
+        c['inner_floor'] = {'enabled': True}
+        return c
+    monkeypatch.setattr(TB.TR, 'rules', rules_on)
+    with pytest.raises(TB.BundleRefused) as e:
+        RI.s_osyami(JOB, res, old, CTX, {'panels': {'p0': {'wallAxes': _axes(SKEW_LIVING, STRAIGHT_BED), 'net': {}}}}, base, rep0)
+    assert e.value.code == 'osi_guard' and 'bedroom-1' in str(e.value)
