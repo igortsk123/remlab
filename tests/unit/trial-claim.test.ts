@@ -390,9 +390,10 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
     process.env.TRIAL_QUEUE_MAX = "50";
     const mkDone = async (fileHours: number, gone = false) => {
       const { id } = await seed();
-      await pg`update trial_jobs set status = 'done', finished_at = now() - interval '2 hours',
-        expires_at = now() - interval '2 hours' + make_interval(hours => ${fileHours}::int),
-        result_expires_at = now() - interval '2 hours' + interval '30 days',
+      // финал — до отсечки 027 (finished_at < 01.12.2026): с now() тест ломался с 01.12 (миграция старые строки не находит)
+      await pg`update trial_jobs set status = 'done', finished_at = timestamptz '2026-11-30 22:00:00+00',
+        expires_at = timestamptz '2026-11-30 22:00:00+00' + make_interval(hours => ${fileHours}::int),
+        result_expires_at = timestamptz '2026-11-30 22:00:00+00' + interval '30 days',
         input_path = ${gone ? null : `${id}.png`} where id = ${id}`;
       return id;
     };
