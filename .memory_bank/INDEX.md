@@ -40,6 +40,7 @@ remlab — бесплатная платформа «планировка → 3D
 | Застройщик, ЖК, квартира, цена — данные | `core/partners.md` | `completed_plans/b2b-06-apartment-as-data.md` |
 | Фото по кнопке — рендер, «Улучшить», машина Salad | `core/photo-render.md` | `domain/viz-fidelity-playbook.md` |
 | Порядок конвейера — от фида до расстановки | `core/pipeline-order.md` | `domain/pipeline-order-details.md` |
+| Подтяжка стен /try — шаги 0–1, мерка | `core/podtyazhka-sten.md` | `plans/try-podtyazhka-sten-01.md` |
 | Бизнес-контекст — кто, зачем, как зарабатываем | `product_brief.md` | `domain/brief-details.md` |
 | Регресс-защита — тесты, CI, гардрейлы | `core/regression-net.md` | `../docs/tech-spec-ts-stack.md` |
 | Замер комнаты по фото | `core/room-measurement.md` | `domain/room-measurement.md` |
