@@ -1,5 +1,6 @@
 """T-171/4в · круг Б (rab-10, Сб 28.11): перенос стены БЕЗ увода соседей + проверка замкнутости комнат.
-hold_fit(plan0, exp, k, fit=True) — план «после»: переносимые стены (exp: {'id','a','b','d','tol'} в см) сдвинуты на d; НЕпереносимые соседи ДЕРЖАТСЯ на своей линии
+hold_fit(plan0, exp, k, fit=True) — план «после»: переносимые стены (exp: {'id','a','b','d','tol'} в см) сдвинуты на d (или концы порознь на 'dA'/'dB' —
+поворот стены по полосе, T-20261201-razmytaya-polosa, владелец TG 3020; без них — параллельный перенос); НЕпереносимые соседи ДЕРЖАТСЯ на своей линии
 (их конец может только скользить ВДОЛЬ собственной линии до новой линии переносимой стены — поперёк не уходит ни на сантиметр); стык переносимой стены подгоняется к соседям
 (конец = пересечение новой линии с линией соседа). Соседи, лежащие на одной линии с переносимой (угол < PAR_DEG), не двигаются совсем.
 Комнаты: вершина комнаты, граничащей с переносимой стеной, едет в подогнанный конец; остальные комнаты не меняются. Проёмы остаются на своих местах вдоль стены (offset пересчитан).
@@ -44,6 +45,20 @@ def _inter(p, u, q, v):
         return None
     t = float((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / den
     return p + t * u
+
+
+def _konci(s, a, b, u):
+    """новые концы и направление переносимой стены: параллельный перенос на d или (поворот) концы порознь на dA, dB."""
+    if 'dA' not in s:
+        d = np.array(s['d'], float)
+        return a + d, b + d, u
+    a1, b1 = a + np.array(s['dA'], float), b + np.array(s['dB'], float)
+    return a1, b1, _unit(a1, b1)
+
+
+def _dmax(s):
+    """наибольший перенос конца стены, см."""
+    return max(float(np.hypot(*s[kl])) for kl in ('d', 'dA', 'dB') if kl in s) if 'dA' in s else float(np.hypot(*s['d']))
 
 
 def _walls(lv, k):
@@ -109,7 +124,7 @@ def neighbor_limits(plan0, plan1, exp, k, collapse=None):
                     if dist <= s['tol'] and (best is None or dist < best):
                         owner, best = j, dist
                 if cross > 1e-6 or abs(grow) > 1e-6 or cross > CROSS_TOL_CM:
-                    pm = float(np.hypot(*mv[owner]['d'])) if owner else None
+                    pm = _dmax(mv[owner]) if owner else None
                     rows.append({'стена': i, 'конец': e, 'стык_с': owner, 'скольжение_см': round(grow, 2), 'увод_поперёк_см': round(cross, 3), 'перенос_см': round(pm, 2) if pm is not None else None})
                     if cross > CROSS_TOL_CM:
                         viol.append({'стена': i, 'конец': e, 'вид': 'увод', 'см': round(cross, 2), 'предел_см': 0.0, 'M': owner})
@@ -125,8 +140,8 @@ def _vertex_on_edge_line(poly, jv, i, s, a, b, M, W, fit):
         return None
     n = len(poly)
     v = poly[jv]
+    a1, _b1, u1 = _konci(s, a, b, _unit(a, b))
     u = _unit(a, b)
-    d = np.array(s['d'], float)
     edges = []
     for nb in (poly[(jv - 1) % n], poly[(jv + 1) % n]):
         e = nb - v
@@ -145,10 +160,11 @@ def _vertex_on_edge_line(poly, jv, i, s, a, b, M, W, fit):
         ja, jb, _t = W[j]
         uj = _unit(ja, jb)
         if _parallel(e2, uj, 5.0) and _sd(v, ja, jb)[0] <= sj['tol']:
-            p2, u2 = ja + np.array(sj['d'], float), uj
+            ja1, _jb1, uj1 = _konci(sj, ja, jb, uj)
+            p2, u2 = ja1, uj1
             break
-    x = _inter(a + d, u, p2, u2)
-    if x is None or float(np.hypot(*(x - v))) > SLIDE_CAP * float(np.hypot(*d)) + 5.0:
+    x = _inter(a1, u1, p2, u2)
+    if x is None or float(np.hypot(*(x - v))) > SLIDE_CAP * _dmax(s) + 5.0:
         return None
     return x
 
@@ -170,16 +186,16 @@ def hold_fit(plan0, exp, k, fit=True, brk=''):
         def line_of(i):
             a, b, _th = W[i]
             if i in M:
-                a = a + np.array(M[i]['d'], float)
-                b = b + np.array(M[i]['d'], float)
+                a, b, u = _konci(M[i], a, b, _unit(a, b))
+                return a, u
             return a, _unit(a, b)
         new = {}
         for i, s in M.items():                                           # 1) концы переносимых: сдвиг на d, затем подгонка к соседям (пересечение линий)
             a, b, _th = W[i]
-            d = np.array(s['d'], float)
             u = _unit(a, b)
+            a1, b1, u1 = _konci(s, a, b, u)
             for e, p0 in enumerate((a, b)):
-                dflt = p0 + d
+                dflt = (a1, b1)[e]
                 c = []
                 if fit and i not in nofit:
                     for j, (ja, jb, _jt) in W.items():
@@ -191,7 +207,7 @@ def hold_fit(plan0, exp, k, fit=True, brk=''):
                         if _sd(p0, ja, jb)[0] > s['tol']:
                             continue
                         pj, uj2 = line_of(j)
-                        x = _inter(dflt, u, pj, uj2)
+                        x = _inter(dflt, u1, pj, uj2)
                         if x is not None:
                             c.append(x)
                 new[(i, e)] = min(c, key=lambda x: float(np.hypot(*(x - dflt)))) if c else dflt
@@ -212,8 +228,9 @@ def hold_fit(plan0, exp, k, fit=True, brk=''):
                         dist, _t = _sd(q, a, b)
                         if dist > s['tol']:
                             continue
-                        x = _inter(q, uj, a + np.array(s['d'], float), u)
-                        if x is not None and float(np.hypot(*(x - q))) <= SLIDE_CAP * float(np.hypot(*s['d'])) + 5.0:
+                        a1, _b1, u1 = _konci(s, a, b, u)
+                        x = _inter(q, uj, a1, u1)
+                        if x is not None and float(np.hypot(*(x - q))) <= SLIDE_CAP * _dmax(s) + 5.0:
                             c.append(x)
                     if c:
                         x = min(c, key=lambda x: float(np.hypot(*(x - q))))
@@ -237,8 +254,8 @@ def hold_fit(plan0, exp, k, fit=True, brk=''):
                 continue
             a, b, _th = W[i]
             u = _unit(a, b)
-            shift = np.array(mv[i]['d'], float) if i in mv else np.zeros(2)
-            o['offset'] = round(float(o['offset']) + float((a + shift - new[(i, 0)]) @ u) / k, 4)
+            a1, _b1, u1 = _konci(mv[i], a, b, u) if i in mv else (a, b, u)
+            o['offset'] = round(float(o['offset']) + float((a1 - new[(i, 0)]) @ u1) / k, 4)
         for r in lv.get('rooms', []):                                    # 5) вершины комнат, граничащих с переносимой стеной, едут в подогнанный конец
             poly = np.array(r['polygon'], float) * k
             bm = [i for i, s in M.items() if borders(poly, s)]
@@ -258,8 +275,10 @@ def hold_fit(plan0, exp, k, fit=True, brk=''):
                         x = new[(i, 0)]
                     elif float(np.hypot(*(v - b))) <= s['tol'] and (i, 1) in new:
                         x = new[(i, 1)]
-                    else:
+                    elif 'dA' not in s:
                         x = v + np.array(s['d'], float)
+                    else:                                                # поворот: вершина едет так, как её место вдоль стены
+                        x = v + np.array(s['dA'], float) + (np.array(s['dB'], float) - np.array(s['dA'], float)) * max(0.0, min(1.0, _t))
                     r['polygon'][jv] = [round(float(x[0]) / k, 4), round(float(x[1]) / k, 4)]
                     break
     return plan
@@ -277,7 +296,7 @@ def collapse_check(plan0, exp, k, wid, cls_of, brk=''):
             continue
         a, b, _th = W[wid]
         L = float(np.hypot(*(b - a)))
-        tr = [float(np.hypot(*s['d'])) for s in exp if s['id'] in W and s['id'] != wid and any(_sd(p, W[s['id']][0], W[s['id']][1])[0] <= s['tol'] for p in (a, b))]
+        tr = [_dmax(s) for s in exp if s['id'] in W and s['id'] != wid and any(_sd(p, W[s['id']][0], W[s['id']][1])[0] <= s['tol'] for p in (a, b))]
         if not tr:
             return False, 'не примыкает к переносимой стене', round(L, 1), None
         t = max(tr)

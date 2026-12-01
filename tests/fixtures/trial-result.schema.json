@@ -1099,6 +1099,46 @@
             ],
             "additionalProperties": false
           }
+        },
+        "izgib": {
+          "type": "object",
+          "properties": {
+            "sten": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999
+            },
+            "progibCm": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "est": {
+              "type": "boolean"
+            },
+            "soosnyeCm": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "soosnyePary": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9999
+            },
+            "soosnyeSteny": {
+              "maxItems": 2,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "soosnyeEst": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [

@@ -2142,7 +2142,8 @@ def podtyazhka_vkl(path: Path | None = None) -> tuple:
 
 def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None) -> dict | None:
     """Подтяжка стен плана агента к линиям листа (`etazhi/podtyazhka.py`; владелец TG 2865–2881): после замера толщины, ДО переходника и масштаба по площадям.
-    План — `opus/plan-clean.json` (правила, цифры человека, толщина), привязка — `fit-ruki.json`/`fit.json` (её НЕ меняем — сдвиг только местный, по стене);
+    План — `opus/plan-clean.json` (правила, цифры человека, толщина), привязка — `fit-ruki.json`/`fit.json` (её НЕ меняем; шаг 0 `vkl_shag0` — уточнённая по
+    полосам привязка, тот же формат, своим файлом `fit-polosy.json` рядом, только для подтяжки; не принят — файла нет или found 'ne_prinyat');
     стены, которые двигал человек (шаг Б `plan_ruki`), не трогаем. Подтянуто — план переписан, вход — в `plan-clean.do-podtyazhki.json`; журнал по стенам и
     строка «сколько подтянуто / оставлено и почему» — `opus/podtyazhka.json` (на страницу — отдельным шагом: схема итога `etazhi` закрытая).
     Повторный проход: если `plan-clean.json` — наш же прошлый выход (sha в журнале), берём вход из копии, а не тянем второй раз.
@@ -2185,8 +2186,15 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
                 klassy = {r['стена']: r['класс'] for r in csv.DictReader(wp.open(encoding='utf-8'))}
             except (OSError, ValueError, KeyError):
                 R = dict(R, vkl_b_vida=False)              # классов нет — ветку вида на этом листе не включаем (Б как была)
-        plan2, zh = PT.podtyanut(plan, g, fit, R, zamorozheny=zam, klassy=klassy)
+        plan2, zh = PT.podtyanut(plan, g, fit, R, zamorozheny=zam, klassy=klassy, sheet=sheet)
         stroka = PT.stroka(zh['svodka'])
+        fpp = fp.with_name('fit-polosy.json')
+        z0 = zh.get('shag0')
+        if z0 and z0.get('fit'):                           # шаг 0 принят — уточнённая привязка рядом с fit-ruki, тот же формат
+            _atomic(fpp, json.dumps(dict(z0['fit'], istochnik='shag0-polosy', iz=fp.name, shag0={kl: v for kl, v in z0.items() if kl != 'fit'}),
+                                    ensure_ascii=False, indent=1, default=float) + '\n')
+        elif fpp.is_file():                                 # прошлый принятый, сейчас нет — не оставлять устаревшую привязку
+            _atomic(fpp, json.dumps({'found': 'ne_prinyat', 'shag0': z0}, ensure_ascii=False, indent=1, default=float) + '\n')
         vyhod = raw
         if plan2 is not plan:
             vyhod = json.dumps(plan2, ensure_ascii=False)
@@ -2202,6 +2210,23 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         return None
 
 
+def izgib_lista_pole(pt: dict | None) -> dict | None:
+    """признак листа «изгиб» (владелец TG 3149: изгиб не лечим, нужна детекция; подсказку человеку — после макета) из сводки подтяжки `podtyazhka_sten`
+    → поле итога `etazhi.izgib` {sten — стен легло только по кускам, progibCm — наибольший прогиб дуги, est — изгиб по порогам podtyazhka.json izgib_*;
+    soosnyeCm/soosnyePary/soosnyeSteny/soosnyeEst — «соосные разошлись»}; каждая часть — своим выключателем (izgib_lista, izgib_soosnye);
+    признака нет (подтяжка выкл/сбой, оба выключены) — None, поля нет."""
+    iz = ((pt or {}).get('svodka') or {}).get('izgib')
+    if not iz:
+        return None
+    v = {}
+    if 'sten' in iz:
+        v.update(sten=int(iz['sten']), progibCm=float(iz['progib_cm']), est=bool(iz['est']))
+    if 'soosnye_cm' in iz:
+        v.update(soosnyeCm=float(iz['soosnye_cm']), soosnyePary=int(iz['soosnye_pary']), soosnyeSteny=[str(x) for x in iz['soosnye_steny']][:2],
+                 soosnyeEst=bool(iz['soosnye_est']))
+    return v or None
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
     (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
@@ -2210,7 +2235,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     potolok = plan_po_pravilam(ctx, col, l5)            # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
     ruki = plan_po_rukam(ctx, col)
     tolshchina_po_pikselyam(ctx, col, ruki)             # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
-    podtyazhka_sten(ctx, col, ruki)                     # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям)
+    pt = podtyazhka_sten(ctx, col, ruki)                # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям)
     res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
     tekst = ('Общая площадь %s м²' % _m2(kv_obsh)) if kv_obsh else tekst_dlya_chisla(ctx, listing.total_area)
@@ -2261,6 +2286,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     cel = celostnost_plana(col)                                 # «Целостность плана: …» — служебный режим; не флаг, не сторож, не вердикт; выключатель rules/celostnost.json — поля нет
     if cel:
         res['etazhi']['celostnost'] = cel
+    iz = izgib_lista_pole(pt)                                   # признак листа «изгиб» (TG 3149) — служебное поле, текста человеку нет; подтяжка выкл / izgib_lista false — поля нет
+    if iz:
+        res['etazhi']['izgib'] = iz
     # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult); улучшатель — только если звался (совет 110 § 1)
     zad = [z for z in (zadanie_labels(ctx), zadanie_uluchsh(ctx), zadanie_reader(ctx)) if z]
     if zad:
