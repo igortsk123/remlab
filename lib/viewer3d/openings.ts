@@ -243,7 +243,7 @@ export function buildOpenings(openings: Opening[], side: string, opts: OpeningVi
     const m = meshesFromIR(ir, opts.blocked);
     // откосы глубиной в стену (А3): стык частей одной комнаты — не стена, туннеля нет
     if (!(o.kind === "opening" && o.junction)) {
-      const tunnel = revealTunnelBoxes(ir.cut, o.kind === "balcony" ? "door" : o.kind, opts.wallCm ?? 0);
+      const tunnel = revealTunnelBoxes(ir.cut, opts.wallCm ?? 0);
       if (tunnel.length) m.add(meshesFromBoxes(tunnel));
     }
     if (ir.backdrop) for (const s of freeSpans(ir.backdrop.u0 - SKIRT_U_CM, ir.backdrop.u1 + SKIRT_U_CM, opts.blocked)) m.add(skirtMesh(ir.backdrop, i, s));

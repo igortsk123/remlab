@@ -6,6 +6,7 @@ import type { Material } from "@/contracts/configurator";
 import { createMaterialCtx } from "@/lib/viewer3d/materials";
 import { revealTunnelBoxes, REVEAL_TUNNEL_MIN_CM } from "@/lib/viewer3d/opening-ir";
 import { edgeFrames, insidePoly, signedArea, type Pt } from "@/lib/viewer3d/poly-geometry";
+import { floorShadeMaterial } from "@/lib/viewer3d/joints";
 import { buildRoom } from "@/lib/viewer3d/rooms";
 import { walkRoomAt } from "@/lib/viewer3d/walk";
 import { geoExtent } from "@/lib/configurator/demo-rooms";
@@ -185,18 +186,56 @@ describe("толщина стен (А3): откосы глубиной в сте
     expect(viewZ(plain)).toBeCloseTo(-0.3, 6);
     expect(viewZ(build(polyT([0, 0, 0, 50, 0], [winOn(3, 60, 120)])))).toBeCloseTo(-0.8, 6);       // за стеной 50 см: 30 + 50
   });
-  it("дверь: откосы без подоконной части — боковины и перемычка", () => {
+  it("дверь: откосы — боковины, перемычка и порог у пола (в толщине стены у двери не пусто)", () => {
     const door = { kind: "door", wall: "north", edge: 0, offsetCm: 50, widthCm: 90, heightCm: 205 };
     const n0 = reveals(build(polyT(undefined, [door])).group).length;
-    expect(reveals(build(polyT([30, 30, 30, 30, 30], [door])).group).length).toBe(n0 + 3);
+    const withT = reveals(build(polyT([30, 30, 30, 30, 30], [door])).group);
+    expect(withT.length).toBe(n0 + 4);
+    const sill = withT.filter((m) => { m.geometry.computeBoundingBox(); return m.geometry.boundingBox!.max.y - m.geometry.boundingBox!.min.y < 0.02 && m.position.y < 0.05; });
+    expect(sill).toHaveLength(1);                                         // порог лежит у пола
   });
   it("revealTunnelBoxes: плиты по краю выреза от стены наружу; тоньше порога — пусто", () => {
     const cut = { u0: 50, u1: 170, bottom: 85, top: 235 };
-    const t = revealTunnelBoxes(cut, "window", 40);
+    const t = revealTunnelBoxes(cut, 40);
     expect(t).toHaveLength(4);
     expect(t.every((x) => x.d === 40 && x.z === -20 && x.material === "reveal")).toBe(true);
-    expect(revealTunnelBoxes(cut, "door", 40)).toHaveLength(3);
-    expect(revealTunnelBoxes(cut, "window", REVEAL_TUNNEL_MIN_CM - 1)).toEqual([]);
+    expect(revealTunnelBoxes(cut, REVEAL_TUNNEL_MIN_CM - 1)).toEqual([]);
+  });
+});
+
+describe("тень стыка пола у комнаты с контуром (А3-до-включения, «клинья»)", () => {
+  const room = (ops: unknown[] = []) => roomSchema.parse({ ...base, openings: [], poly: POLY, polyOpenings: ops });
+  const alphaAt = (m: THREE.MeshBasicMaterial, bounds: [number, number, number, number], x: number, y: number): number => {
+    const tex = m.alphaMap as THREE.DataTexture, [x0, y0, x1, y1] = bounds, W = x1 - x0, D = y1 - y0;
+    const i = Math.min(tex.image.width - 1, Math.floor(((x - x0) / W) * tex.image.width));
+    const j = Math.min(tex.image.height - 1, Math.floor((1 - (y - y0) / D) * tex.image.height));
+    return (tex.image.data as Uint8Array)[(j * tex.image.width + i) * 4]!;
+  };
+  it("вместо полос на полу — один меш тени по контуру; у прямой комнаты полосы остаются как были", () => {
+    const names = (g: THREE.Group) => { const out: string[] = []; g.traverse((o) => out.push(o.name)); return out; };
+    const n = names(build(room()).group);
+    expect(n.filter((x) => x === "joint-floor:r")).toHaveLength(1);
+    expect(n.filter((x) => x === "joint-ceiling:r")).toHaveLength(1);
+    const straight = names(buildRoom(createMaterialCtx(1, false), roomSchema.parse({ ...base, openings: [] }), MAT, MAT).group);
+    expect(straight.some((x) => x.startsWith("joint-floor"))).toBe(false);
+  });
+  it("клин: у вершины контура тень не пропадает и не удваивается — на биссектрисе углов столько же, сколько у стены на том же расстоянии", () => {
+    const segs: [number, number, number, number][] = POLY.map((p, i) => [p[0], p[1], POLY[(i + 1) % POLY.length]![0], POLY[(i + 1) % POLY.length]![1]]);
+    const b: [number, number, number, number] = [0, 0, 400, 300];
+    const m = floorShadeMaterial(b, segs)!;
+    const near = alphaAt(m, b, 200, 4);                      // 4 см от южной стены, далеко от углов
+    const corner = alphaAt(m, b, 396, 4);                  // у вершины (400, 0): до обеих стен по 4 см
+    expect(near).toBeGreaterThan(10);
+    expect(Math.abs(corner - near)).toBeLessThanOrEqual(near * 0.45);  // не клин (0) и не двойная тень
+    expect(alphaAt(m, b, 200, 120)).toBe(0);                // посреди комнаты — без затемнения
+  });
+  it("у проёма двери тень по полу прерывается, под окном — идёт (куски стены без проёма)", () => {
+    const door = { kind: "door", wall: "north", edge: 0, offsetCm: 100, widthCm: 90, heightCm: 205 };
+    const win = { kind: "window", wall: "north", edge: 0, offsetCm: 100, widthCm: 90, sillCm: 85, heightCm: 150 };
+    const grab = (ops: unknown[]) => { let mat: THREE.MeshBasicMaterial | null = null; build(room(ops)).group.traverse((o) => { if (o.name === "joint-floor:r") mat = (o as THREE.Mesh).material as THREE.MeshBasicMaterial; }); return mat!; };
+    const b: [number, number, number, number] = [0, 0, 400, 300];
+    expect(alphaAt(grab([door]), b, 145, 3)).toBeLessThan(5);     // середина проёма: до куска стены 45 см — тень почти сошла
+    expect(alphaAt(grab([win]), b, 145, 3)).toBeGreaterThan(10);
   });
 });
 

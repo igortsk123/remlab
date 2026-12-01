@@ -15,7 +15,7 @@ import type { Opening, Room, WallSide } from "@/contracts/apartment";
 import type { Material } from "@/contracts/configurator";
 import { type MaterialCtx, tiled } from "@/lib/viewer3d/materials";
 import { finishPassport } from "@/lib/viewer3d/finish-passport";
-import { jointStrips } from "@/lib/viewer3d/joints";
+import { floorShadeMaterial, jointStrips, SHADE_LIFT_CM } from "@/lib/viewer3d/joints";
 import { roomCurtains } from "@/lib/configurator/curtains";
 import { ceilingLampIR, wallFixturesIR } from "@/lib/viewer3d/fixtures-ir";
 import { buildOpenings, meshesFromBoxes, SKIRT_U_CM, viewDepthSpan } from "@/lib/viewer3d/openings";
@@ -342,6 +342,7 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
   floor.receiveShadow = true;
   group.add(floor);
 
+  const floorSegs: [number, number, number, number][] = [], ceilSegs: [number, number, number, number][] = [];
   edgeFrames(poly, INSET_CM).forEach((fr, i) => {
     if (!fr || fr.lengthCm < 1) return;
     const side = `edge${i}`;
@@ -363,11 +364,17 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
       group.add(joinery);
     }
     const rects = wallRects(fr.lengthCm, room.heightCm, wallOpenings);
-    const joints = jointStrips(fr.lengthCm, room.heightCm, rects);
+    // тень стыка на полу и потолке — одним полем по расстоянию до кусков стены (ниже), не прямоугольными полосами: в вершинах контура они расходились клином
+    const joints = jointStrips(fr.lengthCm, room.heightCm, rects, { horizontal: false });
     joints.position.set(fr.ox * CM, 0, fr.oy * CM);
     joints.rotation.y = fr.rotY;
     joints.name = `joints:${room.id}:${side}`;
     group.add(joints);
+    for (const r of rects) {
+      const seg: [number, number, number, number] = [fr.ox + fr.dx * r.u0, fr.oy + fr.dy * r.u0, fr.ox + fr.dx * r.u1, fr.oy + fr.dy * r.u1];
+      if (r.v0 <= 0) floorSegs.push(seg);
+      if (r.v1 >= room.heightCm) ceilSegs.push(seg);
+    }
     const wins = wallOpenings.flatMap((o) => (o.kind === "window" || o.kind === "balcony")
       ? [{ ...openingIR(o, { wallHeightCm: room.heightCm }).cut, rod: { u0: o.offsetCm, u1: o.offsetCm + o.widthCm } }] : []);
     const fixtures = meshesFromBoxes(wallFixturesIR(rects, wins, room.heightCm), { skirting: fp.skirting.colorHex });
@@ -388,6 +395,17 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
       group.add(mesh);
     }
   });
+
+  const shade = (segs: [number, number, number, number][], yCm: number, up: boolean, name: string) => {
+    const mat = floorShadeMaterial([bx0, by0, bx1, by1], segs);
+    if (!mat) return;
+    const m = new THREE.Mesh(polyPlane(poly, yCm + (up ? SHADE_LIFT_CM : -SHADE_LIFT_CM), up), mat);
+    m.renderOrder = 1;
+    m.name = name;
+    group.add(m);
+  };
+  shade(floorSegs, 0, true, `joint-floor:${room.id}`);
+  if (opts.ceiling !== false) shade(ceilSegs, room.heightCm, false, `joint-ceiling:${room.id}`);
 
   if (opts.ceiling !== false) {
     const ceil = new THREE.Mesh(
