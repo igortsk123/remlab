@@ -22,6 +22,9 @@
         ширина ≈ t ±30 % — выбор по ширине, ответ 134 п. 4); «celikom» — медиана середин; «secheniya» — устойчивая прямая (RANSAC), перенос — её значение в середине стены.
         Разброс середин вокруг прямой — признак выгнутой страницы (`gnutaya`, в журнал; ломаную не строим). Положение берётся по `rezhim_b`.
       • 3 см ≤ |сдвиг| ≤ t/2 + запас. Ворот «на старом месте пусто» у Б нет.
+  Б-вида (`vkl_b_vida`, при `vkl_b`; план § 12, ответ 138) — стены БЕЗ ok: толщина T вида листа (наружные / внутренние) — пик суммы кривых всех стен вида
+      (полоса, накрывающая ось; формы «ящик» и «две грани»), положение — `krivaya` с T на профиле стены, уверенность 1 − второй пик / главный,
+      предел сдвига min(T/2 + запас, 0,75·T); T вне пределов вида или спорит с медианой ok-стен — не применяем; в цепочке с ok-стеной стена вида идёт за ней.
 Оба — только ПАРАЛЛЕЛЬНЫЙ перенос (без доворота). Дальше общее:
   • цепочка соосных стен (концы стык в стык, угол < 3°) — одно целое: цели измеренных кусков (и «на месте») в пределах 3 см → вся цепочка на медиану; иначе не двигаем;
   • ПОРЯДОК (TG 2880/2881): цепочки по убыванию уверенности; принятая закрепляется, следующая переносится уже по плану с закреплёнными соседями —
@@ -50,6 +53,7 @@ for _p in (str(HERE), str(HERE / 'steny')):
     if _p not in sys.path:
         sys.path.append(_p)
 NE_IZMERENA = 'толщина не измерена (ok нет)'
+NE_IZMERENA_VIDA = 'толщина не измерена, толщина вида листа не применена'
 
 
 def load_rules(path=None) -> dict:
@@ -500,6 +504,205 @@ def predlozhenie_b(g, st: Stena, bad_m, w: dict, TC, R, t_vida=None):
     return dict(o, reshenie='dvigat', prichina='Б: к середине полосы', predel_cm=round(t_cm / 2.0 + R['b_zapas_cm'], 1))
 
 
+# ---------- Б-вида: толщина ВИДА листа для стен без ok (план § 12, ответ советника 138, T-20261201-tolshchina-vida) ----------
+# Стена без своего ok (короткая на фото, ось на грани толстой заштрихованной стены — замер видел «вторую линию») получает толщину T своего вида
+# (наружные / внутренние) — сводно по профилям всех стен вида листа, и положение полосы этой ширины, НАКРЫВАЮЩЕЙ ось. Выключатель `vkl_b_vida` (работает при `vkl_b`).
+
+VIDA_KLASS = 'на линии'
+
+
+def profil_steny(g, st: Stena, bad_m, TC, R):
+    """средний тёмный профиль поперёк стены (бумага = 0) по свободным столбцам; → (D, half, столбцов) или None (меньше `vida_min_stolbcov`).
+    Усреднение по столбцам превращает штриховку в ровное серое между гранями — полоса «край + штриховка + край» видна целиком."""
+    TL = _tl()
+    s = st.s
+    half = max(8, int(round(TC['strip_half_m'] * 100 * s)))
+    r = TL.poloska(g, st.pa, st.pb, half)
+    if r is None:
+        return None
+    S, inside = r
+    valid = _valid(inside, bad_m, s)
+    n = int(valid.sum())
+    if n < R['vida_min_stolbcov']:
+        return None
+    Sv = S[:, valid]
+    paper = float(np.percentile(Sv, TC['paper_percentile']))
+    return np.clip(paper - Sv, 0, None).mean(1), half, n
+
+
+def _pik(xs, sc, lim_px):
+    """высота пика кривой в окне ±lim_px — только если это местный максимум ВСЕЙ кривой (кривая на краю окна ещё растёт — полоса, накрывающая ось,
+    не здесь: настоящая середина дальше, а край окна лишь задевает её; синтетика «с грани на грань» T 25 сдвигала на 17,5 к краю окна). Иначе 0."""
+    sel = np.where(np.abs(xs) <= lim_px)[0]
+    if not len(sel):
+        return 0.0
+    i = int(sel[np.argmax(sc[sel])])
+    if (i > 0 and sc[i - 1] > sc[i] + 1e-9) or (i < len(sc) - 1 and sc[i + 1] > sc[i] + 1e-9):
+        return 0.0
+    return float(sc[i])
+
+
+def _plato(ys, i, dolya=0.99):
+    """границы плоской вершины вокруг индекса i (значения ≥ dolya·ys[i], подряд) → (lo, hi). Образец «две грани» берёт пик пера в окне ±10 % толщины:
+    у контура и штриховки вершина по толщине и по сдвигу плоская, первый максимум занижает толщину (синтетика: штриховка 45 → 37, контур 45 → 40)."""
+    lvl = dolya * ys[i]
+    lo, hi = i, i
+    while lo > 0 and ys[lo - 1] >= lvl:
+        lo -= 1
+    while hi < len(ys) - 1 and ys[hi + 1] >= lvl:
+        hi += 1
+    return lo, hi
+
+
+def _t_plato(c):
+    """толщина-пик кривой стены {t: (v, форма)} — середина плоской вершины, снятая на сетку."""
+    ts = sorted(c)
+    ys = [c[t][0] for t in ts]
+    i = int(np.argmax(ys))
+    if ys[i] <= 0:
+        return ts[i]
+    lo, hi = _plato(ys, i)
+    mid = (ts[lo] + ts[hi]) / 2.0
+    return min(ts, key=lambda t: abs(t - mid))
+
+
+def _R_vida(R):
+    """правила для `krivaya` в ветке вида: свои края образца `vida_kraj_dolya` (у Б — `b_kraj_dolya`)."""
+    return dict(R, b_kraj_dolya=R['vida_kraj_dolya'])
+
+
+def krivye_po_t(D, half, s, R):
+    """{t см: (пик / темнота стены, форма)} — лучшая полоса ширины t, накрывающая ось (центр в ±(t/2 + запас)), по сетке t; формы образца — как у `krivaya`:
+    zalivka (ящик: залитая, серая, штриховка) и kontur (две грани: контур, двойная линия, края + штриховка). Пусто — линии нет."""
+    Dk = float(D.max())
+    if Dk < R['vida_min_kontrast']:
+        return {}
+    out = {}
+    t = max(R['vida_t_min_cm'], R['vida_t_min_px'] / s)
+    step = max(1.0, 1.0 / s)
+    zp = R['b_zapas_cm'] * s
+    Rv = _R_vida(R)
+    while t <= R['vida_t_max_cm'] + 1e-6:
+        best = (-1.0, None)
+        for forma in ('zalivka', 'kontur'):
+            xs, sc, _x, _u, _p = krivaya(D, half, t * s, zp, forma, Dk, Rv)
+            v = _pik(xs, sc, t * s / 2 + zp) / Dk
+            if v > best[0]:
+                best = (v, forma)
+        out[round(t, 1)] = best
+        t += step
+    return out
+
+
+def tolshchina_vida_lista(krivye, ok_med, R):
+    """krivye — {вид: [кривые стен]} (вид: 'exterior' | 'interior'); ok_med — {вид: медиана thickness_px ok-стен (м)} (только при ≥ 3 таких, `tolshchina_vida`).
+    → {вид: {'t_cm', 'forma', 'za', 'vsego'} или {'ne_primenena': причина}}. T — пик суммы нормированных кривых стен вида; за — стены, чей свой пик в ±`vida_golos_dolya`·T.
+    Не применяем: стен < `vida_min_sten`; T вне пределов вида или на краю сетки (склейка с тенью / рамкой листа); за < `vida_min_sten`;
+    T спорит с медианой ok-стен вида дальше ±`vida_sverka_ok_dopusk` (ответ 138 п. 1б — тот же источник, что `tolshchina_lista`)."""
+    res = {}
+    for kd, cs in krivye.items():
+        cs = [c for c in cs if c]
+        if len(cs) < R['vida_min_sten']:
+            res[kd] = {'ne_primenena': 'стен вида с линией %d < %d' % (len(cs), R['vida_min_sten'])}
+            continue
+        ts = sorted(set().union(*[c.keys() for c in cs]))
+        tot = {t: (sum(max(c.get(t, (0.0, None))[0], 0.0) for c in cs), None) for t in ts}
+        T = _t_plato(tot)
+        lo, hi = R['vida_t_ext_cm'] if kd == 'exterior' else R['vida_t_int_cm']
+        if not (lo <= T <= hi) or T >= R['vida_t_max_cm'] - R['vida_kraj_setki_cm']:
+            res[kd] = {'ne_primenena': 'толщина вида %.1f см вне %g–%g или на краю сетки' % (T, lo, hi), 't_cm': T}
+            continue
+        za = sum(1 for c in cs if abs(_t_plato(c) - T) <= R['vida_golos_dolya'] * T)
+        if za < R['vida_min_sten']:
+            res[kd] = {'ne_primenena': 'за толщину вида %d из %d стен' % (za, len(cs)), 't_cm': T}
+            continue
+        m = ok_med.get(kd)
+        if m and abs(T / 100.0 - m) > R['vida_sverka_ok_dopusk'] * m:
+            res[kd] = {'ne_primenena': 'толщина вида %.1f см спорит с замеренными стенами %.1f см' % (T, m * 100), 't_cm': T}
+            continue
+        formy = Counter(c[T][1] for c in cs if T in c)
+        res[kd] = {'t_cm': T, 'forma': formy.most_common(1)[0][0], 'za': za, 'vsego': len(cs)}
+    return res
+
+
+def _srednee(D, a, b):
+    a, b = max(0, int(round(a))), min(len(D), int(round(b)))
+    return float(D[a:b].mean()) if b > a else 0.0
+
+
+def predel_vida(t_cm, R):
+    """предел сдвига ветки вида (ответ 138 п. 3, решение директора): min(T/2 + запас, `vida_sdvig_dolya`·T) — с грани к середине (0,5·T) проходит,
+    с грани на грань (≈ T) — нет ни при какой T."""
+    return min(t_cm / 2.0 + R['b_zapas_cm'], R['vida_sdvig_dolya'] * t_cm)
+
+
+def predlozhenie_b_vida(st: Stena, prof, vida: dict, R):
+    """Стена без ok: положение полосы толщины вида T на её профиле. Уверенность = 1 − второй пик / главный (не на темноту грани: у штриховки серое внутри
+    не даёт пику подняться — Воронеж w7–w14 0,15–0,49 при верной полосе). → строка как у `predlozhenie_b` + 'vida': True."""
+    s = st.s
+    if s < R['min_masshtab_px_cm']:
+        return {'reshenie': 'net', 'prichina': 'лист мелкий'}
+    if prof is None:
+        return {'reshenie': 'net', 'prichina': 'вида: мало свободных столбцов'}
+    D, half, n = prof
+    T, forma = vida['t_cm'], vida['forma']
+    Dk = float(D.max())
+    o = {'vida': True, 't_cm': T, 'stolbcov': n}
+    if Dk < R['vida_min_kontrast']:
+        return dict(o, reshenie='net', prichina='вида: линии нет')
+    zp = R['b_zapas_cm'] * s
+    xs, sc, xk, _uv, p2 = krivaya(D, half, T * s, zp, forma, Dk, _R_vida(R))
+    pik = _pik(xs, sc, T * s / 2 + zp) / Dk
+    i1 = int(np.argmin(np.abs(xs - round(xk))))
+    if pik > 0 and sc[i1] > 0:
+        lo, hi = _plato(list(sc), i1)
+        if hi > lo:
+            xk = (xs[lo] + xs[hi]) / 2.0                            # середина плоской вершины (контур: перо шире 1 px)
+    uv = max(0.0, 1.0 - p2) if pik > 0 else 0.0
+    d = round(float(st.cm(xk)), 1)
+    c0, h = half + float(xk), T * s / 2.0                        # перекос полосы (половины разной темноты) — только в журнал, для ночного счёта:
+    a_, b_ = _srednee(D, c0 - h, c0), _srednee(D, c0, c0 + h)    # воротами на стенде режет ~150 верных контурных ради 3 ложных (01.12)
+    asim = abs(a_ - b_) / max(a_, b_, 1e-9)
+    o.update({'uv': round(uv, 3), 'vtoroj_pik': round(p2, 2), 'pik': round(pik, 2), 'asim': round(asim, 2), 'd_cm': d, 'varianty': {'kriv': d}})
+    if pik < R['vida_pik_min']:
+        return dict(o, reshenie='net', prichina='вида: полосы такой толщины нет')
+    if uv < R['vida_uverennost_min']:
+        return dict(o, reshenie='net', prichina='вида: вторая линия рядом' if p2 >= R['b_dva_pika'] else 'вида: уверенность мала')
+    if abs(d) < d_min(R, s):
+        return dict(o, reshenie='na_meste', prichina='на месте')
+    lim = predel_vida(T, R)
+    if abs(d) > lim:
+        return dict(o, reshenie='net', prichina='вида: сдвиг больше предела')
+    return dict(o, reshenie='dvigat', prichina='Б-вида: к середине полосы', predel_cm=round(lim, 1))
+
+
+def tolshchina_agenta(prof, t_agent_cm, kind, ok_med, s, R):
+    """Толщина вида на листе не нашлась (владелец TG 2908 «ближайшая стена аналогичной толщины с погрешностью»; ключ `vida_t_agent`): T — по профилю САМОЙ
+    стены, но только в ±`vida_t_agent_dopusk` от толщины стены у агента. → {'t_cm', 'forma'} или {'ne_primenena': причина}.
+    Не применяем: у агента толщины нет; пик стены на краю окна допуска (полоса листа другой ширины — агент ошибся толщиной); T вне пределов вида;
+    T спорит с медианой ok-стен вида (как правка 138 п. 1б)."""
+    if prof is None:
+        return {'ne_primenena': 'мало свободных столбцов'}
+    if not t_agent_cm or t_agent_cm <= 0:
+        return {'ne_primenena': 'у агента нет толщины'}
+    c = krivye_po_t(prof[0], prof[1], s, R)
+    dp = R['vida_t_agent_dopusk']
+    cc = {t: v for t, v in c.items() if (1 - dp) * t_agent_cm <= t <= (1 + dp) * t_agent_cm}
+    if len(cc) < 3:
+        return {'ne_primenena': 'толщина агента %.0f см вне сетки' % t_agent_cm}
+    T = _t_plato(cc)
+    ts = sorted(cc)
+    if cc[T][0] <= 0 or T in (ts[0], ts[-1]):
+        return {'ne_primenena': 'полоса листа не той толщины, что у агента (%.0f см)' % t_agent_cm, 't_cm': T}
+    lo, hi = R['vida_t_ext_cm'] if kind == 'exterior' else R['vida_t_int_cm']
+    if not (lo <= T <= hi):
+        return {'ne_primenena': 'толщина %.1f см вне %g–%g' % (T, lo, hi), 't_cm': T}
+    m = ok_med.get(kind)
+    if m and abs(T / 100.0 - m) > R['vida_sverka_ok_dopusk'] * m:
+        return {'ne_primenena': 'толщина %.1f см спорит с замеренными стенами %.1f см' % (T, m * 100), 't_cm': T}
+    return {'t_cm': T, 'forma': cc[T][1]}
+
+
 # ---------- цепочки соосных стен ----------
 
 def cepochki(wcm, R):
@@ -623,13 +826,37 @@ def _bad(i, wcm, opens, TC, R):
     return TL._bad_ranges(i, wcm, opens, dict(TC, end_skip_m=R['konec_m'], junction_skip_m=R['styk_m'], junction_near_m=R['styk_ryadom_m']))
 
 
-def _predlozheniya(plan, g, dt, topx, s, miss, on_a, on_b, k, TC, R):
-    """по каждой стене каждого уровня → {(уровень, i): строка журнала}; плюс геометрия уровней."""
+def _vida_urovnya(g, walls, wcm, opens, topx, s, tv, klassy, TC, R):
+    """Б-вида на уровне: профили стен «на линии» (по `klassy`, нет — все), толщина вида листа. → ({i: профиль}, {вид: итог tolshchina_vida_lista})."""
+    prof, krivye = {}, {'exterior': [], 'interior': []}
+    if s < R['min_masshtab_px_cm']:
+        return prof, {}
+    for i, w in enumerate(walls):
+        if klassy is not None and klassy.get(w.get('id'), VIDA_KLASS) != VIDA_KLASS:
+            continue
+        st = Stena(topx, s, wcm[i][0], wcm[i][1])
+        if st.L < R['min_dlina_cm']:
+            continue
+        p = profil_steny(g, st, _bad(i, wcm, opens, TC, R), TC, R)
+        if p is None:
+            continue
+        prof[i] = p
+        krivye['exterior' if w.get('kind') == 'exterior' else 'interior'].append(krivye_po_t(p[0], p[1], s, R))
+    ok_med = {('exterior' if kx else 'interior'): v for kx, v in tv.items()}
+    return prof, tolshchina_vida_lista(krivye, ok_med, R)
+
+
+def _predlozheniya(plan, g, dt, topx, s, miss, on_a, on_b, k, TC, R, klassy=None, vida_zh=None):
+    """по каждой стене каждого уровня → {(уровень, i): строка журнала}; плюс геометрия уровней. vida_zh — {уровень: итог толщины вида} (заполняется при `vkl_b_vida`)."""
     pred, geo = {}, {}
+    on_vida = on_b and R.get('vkl_b_vida') is True and not miss
     for li, lv in enumerate(plan.get('levels') or []):
         walls, wcm, opens = _level_geom(lv, k)
         geo[li] = (walls, wcm, opens)
         tv = tolshchina_vida(walls)
+        prof, vida = _vida_urovnya(g, walls, wcm, opens, topx, s, tv, klassy, TC, R) if on_vida else ({}, {})
+        if on_vida and vida_zh is not None:
+            vida_zh[li] = vida
         for i, w in enumerate(walls):
             row = {'id': w.get('id'), 'kind': w.get('kind'), 'uroven': li}
             if miss:
@@ -641,6 +868,20 @@ def _predlozheniya(plan, g, dt, topx, s, miss, on_a, on_b, k, TC, R):
                 continue
             ra = predlozhenie_a(g, dt, st, _bad(i, wcm, opens, TC, R), w.get('kind', 'interior'), R) if on_a else None
             rb = predlozhenie_b(g, st, _tl()._bad_ranges(i, wcm, opens, TC), w, TC, R, tv.get(w.get('kind') == 'exterior')) if on_b else None
+            if on_vida and rb is not None and rb.get('prichina') == NE_IZMERENA and (klassy is None or klassy.get(w.get('id'), VIDA_KLASS) == VIDA_KLASS):
+                vd = vida.get('exterior' if w.get('kind') == 'exterior' else 'interior') or {}
+                if 'forma' in vd:
+                    rb = predlozhenie_b_vida(st, prof.get(i), vd, R)
+                elif vd.get('ne_primenena'):
+                    rb = dict(rb, prichina=NE_IZMERENA_VIDA, vida_detal=vd['ne_primenena'])
+                    if R.get('vida_t_agent') is True:                  # TG 2908: T — толщина стены у агента ±30 %, подтверждённая её полосой на листе
+                        kd = 'exterior' if w.get('kind') == 'exterior' else 'interior'
+                        ta = tolshchina_agenta(prof.get(i), float(w.get('thickness') or 0.0) * k, kd,
+                                               {('exterior' if kx else 'interior'): v for kx, v in tv.items()}, s, R)
+                        if 'forma' in ta:
+                            rb = dict(predlozhenie_b_vida(st, prof.get(i), ta, R), vida_agent=True)
+                        else:
+                            rb = dict(rb, vida_detal=vd['ne_primenena'] + '; по толщине агента: ' + ta['ne_primenena'])
             if ra and ra['reshenie'] == 'dvigat':
                 x = dict(ra, ochered='А')
             elif rb and rb['reshenie'] == 'dvigat':
@@ -662,6 +903,12 @@ def _kandidaty(pred, geo, topx, s, zam, R):
     out = []
     for li, (walls, wcm, _o) in geo.items():
         for ch in cepochki(wcm, R):
+            # стена со своим ok главнее толщины вида (ответ 138 п. 2): в цепочке есть замеренная стена — стены вида идут за ней и не голосуют
+            # (замеренная не уверена / стоит — цепочку толщина вида не двигает: ложный сдвиг хуже несдвинутого)
+            if any(walls[i].get('thickness_px_ok') is True for i in ch):
+                for i in ch:
+                    if pred[(li, i)].get('vida') and pred[(li, i)]['reshenie'] in ('dvigat', 'na_meste'):
+                        pred[(li, i)].update(reshenie='net', prichina='идёт за замеренной соосной')
             dv = [i for i in ch if pred[(li, i)]['reshenie'] == 'dvigat']
             if not dv:
                 continue
@@ -720,11 +967,14 @@ def _primenit(plan0, kand, geo, topx, s, dt, k, TC, R, pred):
         if not HB.check_all(cur, novyj, k)['зелёная']:
             why = 'контуры/стыки не сошлись'
         if why is None and dt is not None:
-            t_ved = max(float(walls[i].get('thickness_px') or 0.0) for i in c['dv'])
+            def _t(i):                                          # толщина стены: свой замер, у ветки вида — толщина вида листа
+                p = pred[(li, i)]
+                return float(walls[i].get('thickness_px') or 0.0) or (float(p.get('t_cm') or 0.0) / 100.0 if p.get('vida') else 0.0)
+            t_ved = max(_t(i) for i in c['dv'])
             for i in c['ch']:                                   # каждый кусок цепочки, и попутчик без своего замера (линия дверей не едет к чужой полосе)
                 st = Stena(topx, s, wcm[i][0], wcm[i][1])
                 w = walls[i]
-                t_m = float(w.get('thickness_px') or 0.0) or t_ved or (float(w.get('thickness') or 0.0) * k / 100.0) or 0.1
+                t_m = _t(i) or t_ved or (float(w.get('thickness') or 0.0) * k / 100.0) or 0.1
                 tol = t_m * 100.0 * s / 2.0 + _vf().TOL_MIN + 1.0
                 skip_t = [(max(0.0, lo * 100 / st.L), min(1.0, hi * 100 / st.L)) for lo, hi in _bad(i, wcm, opens, TC, R)]
                 sd = c['d'][i] * (1.0 if float(st.nrm @ c['n0']) >= 0 else -1.0)
@@ -758,8 +1008,9 @@ def _primenit(plan0, kand, geo, topx, s, dt, k, TC, R, pred):
     return cur, prinyaty
 
 
-def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None):
-    """См. модуль. → (план — тот же объект, если ничего не подтянуто; журнал {'steny': [...], 'svodka': {...}})."""
+def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None):
+    """См. модуль. → (план — тот же объект, если ничего не подтянуто; журнал {'steny': [...], 'svodka': {...}}).
+    klassy — {id стены: класс overlay/walls.csv}: ветка вида (`vkl_b_vida`) берёт только стены «на линии»; None — все."""
     R = R or load_rules()
     on_a, on_b = vklyucheno(R)
     zh = {'steny': [], 'svodka': {'podtyanuto': 0, 'ostavleno': 0, 'na_meste': 0, 'vsego': 0, 'prichiny': {}, 'gnutye': 0, 'a': 0, 'b': 0, 'otkat_formy': 0}}
@@ -772,7 +1023,10 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None):
     topx, s = TL.to_px_fn(fit)
     miss = ves_mimo(fit, R)
     dt = ink_dt(g) if not miss else None
-    pred, geo = _predlozheniya(plan, g, dt, topx, s, miss, on_a, on_b, k, TC, R)
+    vida_zh = {}
+    pred, geo = _predlozheniya(plan, g, dt, topx, s, miss, on_a, on_b, k, TC, R, klassy=klassy, vida_zh=vida_zh)
+    if vida_zh:
+        zh['svodka']['tolshchina_vida'] = {str(li): v for li, v in vida_zh.items()}
     kand = _kandidaty(pred, geo, topx, s, set(zamorozheny or ()), R)
     cur, prinyaty = plan, []
     for _ in range(len(kand) + 1):                               # сверка формы с исходным планом; не прошла — откат наименее уверенной виновной цепочки, перенос заново
@@ -827,6 +1081,8 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None):
                 sv['a'] += 1
             elif r.get('ochered') == 'Б':
                 sv['b'] += 1
+            if r.get('vida'):
+                sv['vida'] = sv.get('vida', 0) + 1
         elif r['reshenie'] == 'na_meste':
             sv['na_meste'] += 1
         else:

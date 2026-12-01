@@ -2178,7 +2178,14 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
             return None
         zam = {wid for s in (((ruki or {}).get('zh') or {}).get('shag_b') or {}).get('sdvigi') or [] for wid in (s.get('cepochka') or [])}
         R = json.loads(Path(switch or PODTYAZHKA_RULES).read_text(encoding='utf-8'))
-        plan2, zh = PT.podtyanut(plan, g, fit, R, zamorozheny=zam)
+        klassy = None                                      # ветка вида (vkl_b_vida) — только стены «на линии» overlay/walls.csv, как замер толщины
+        wp = fp.parent / 'walls.csv'
+        if R.get('vkl_b_vida') is True:
+            try:
+                klassy = {r['стена']: r['класс'] for r in csv.DictReader(wp.open(encoding='utf-8'))}
+            except (OSError, ValueError, KeyError):
+                R = dict(R, vkl_b_vida=False)              # классов нет — ветку вида на этом листе не включаем (Б как была)
+        plan2, zh = PT.podtyanut(plan, g, fit, R, zamorozheny=zam, klassy=klassy)
         stroka = PT.stroka(zh['svodka'])
         vyhod = raw
         if plan2 is not plan:
