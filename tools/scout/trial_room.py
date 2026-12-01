@@ -629,7 +629,7 @@ def inner_frame(panel: dict, room: dict, fr: dict, cfg: dict) -> dict | None:
     try:
         nf = true_frame(res['contour'], cfg, fr.get('control')) if skew else ortho_frame(res['contour'], cfg)
     except (Refusal, AttributeError):
-        # AttributeError — внутренний контур после ортогонализации рассыпался на части (`MultiPolygon` без `.exterior`; мерка sb100: krasnodar-13355906):
+        # AttributeError — внутренний контур после ортогонализации рассыпался на части (`MultiPolygon` без `.exterior`; мерка sb100, один лист запаса):
         # такая комната остаётся по осям, как до А3 — не падение сборки
         return None
     if nf is None:

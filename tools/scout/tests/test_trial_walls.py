@@ -181,7 +181,7 @@ def test_room_that_loses_its_core_inside_the_walls_stays_on_axes():
 
 
 def test_inner_contour_that_falls_apart_keeps_axis_frame(monkeypatch):
-    """Внутренний контур после ортогонализации рассыпался (`MultiPolygon` без `.exterior`, мерка sb100 krasnodar-13355906) — комната по осям, не падение."""
+    """Внутренний контур после ортогонализации рассыпался (`MultiPolygon` без `.exterior`, мерка sb100, один лист запаса) — комната по осям, не падение."""
     cfg = cfg_on(inner_floor=True)
     pr = panel_of(RECT, axes_of(RECT))
     real = TR.ortho_frame
