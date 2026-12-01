@@ -212,6 +212,53 @@ def test_sverka_formy():
     assert not [w for _l, i, w in P.sverka_formy(plan, p, 1.0, {(0, 'p'): 12.0}, R) if i == 'p']
 
 
+def test_b_soglasie_krivoj_i_sechenij(monkeypatch):
+    """Плохой ловит: пик кривой ушёл от середины сечений на 6 см → «кривая и сечения не согласны», не двигаем; −контроль: b_soglasie_nuzhno false → двигаем."""
+    plan, g, fit = _list()
+    k0 = P.krivaya
+
+    def kriv_mimo(*a, **kw):
+        xs, sc, x1, uv, p2 = k0(*a, **kw)
+        return xs, sc, x1 + 6.0, uv, p2
+    monkeypatch.setattr(P, 'krivaya', kriv_mimo)
+    p2, p3, by, zh = _gon(_sdvig(plan, 'p', 8), g, fit)
+    assert by['p']['reshenie'] == 'net' and by['p']['prichina'] == 'кривая и сечения не согласны', by['p']
+    p2, p3, by, zh = _gon(_sdvig(plan, 'p', 8), g, fit, R=dict(RB, b_soglasie_nuzhno=False))
+    assert by['p']['reshenie'] == 'podtyanuta' and abs(_x(p3, 'p') - 300) <= 2.0, by['p']
+
+
+def _plan_s_dveryu():
+    """Перегородка из двух соосных кусков: p1 — сплошная полоса, p2 — почти вся дверь (проём 120 из 150 см)."""
+    p = TT._plan()
+    ws = [w for w in p['levels'][0]['walls'] if w['id'] != 'p']
+    ws += [{'id': 'p1', 'from': [300, 0], 'to': [300, 250], 'kind': 'interior', 'thickness': 15},
+           {'id': 'p2', 'from': [300, 250], 'to': [300, 400], 'kind': 'interior', 'thickness': 15}]
+    p['levels'][0]['walls'] = ws
+    p['levels'][0]['openings'].append({'id': 'd1', 'wall': 'p2', 'offset': 15, 'width': 120, 'type': 'door'})
+    return p
+
+
+def test_b_soosnaya_s_proemami_ne_edet():
+    """Плохой ловит: соосный кусок без своего замера, почти весь в проёмах (линия двери), за полосой соседа не едет — цепочка стоит;
+    −контроль: cep_proemy_dolya > 1 → цепочка едет (правило и держит)."""
+    import tolshchina_sintez as SZ
+    plan = _plan_s_dveryu()
+    truth = dict(TT.TRUTH, p1=0.12, p2=0.12)
+    img, _, (ox, oy) = SZ.render(plan, 'zalivka', TT.S, truth, 7)
+    g = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    fit = {'scale_px_per_unit_cm': TT.S, 'shift_px': [ox, oy]}
+    p = copy.deepcopy(plan)
+    for w in p['levels'][0]['walls']:
+        if w['id'] in ('p1', 'p2'):
+            w['from'] = [w['from'][0] + 8, w['from'][1]]
+            w['to'] = [w['to'][0] + 8, w['to'][1]]
+    p2, p3, by, zh = _gon(p, g, fit)
+    assert by['p1']['reshenie'] == 'net' and 'проёмы' in by['p1']['prichina'], by['p1']
+    assert p3 is p2
+    p2, p3, by, zh = _gon(p, g, fit, R=dict(RB, cep_proemy_dolya=1.01))
+    assert by['p1']['reshenie'] == 'podtyanuta' and by['p2']['reshenie'] == 'podtyanuta', (by['p1'], by['p2'])
+
+
 def test_ustojchivaya_pryamaya_vybros():
     """Устойчивая прямая сечений: треть выбросов не уводит линию."""
     x = np.arange(30, dtype=float)
