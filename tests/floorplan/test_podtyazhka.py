@@ -1485,3 +1485,177 @@ def test_lesenka_minus_kontroli():
         o, pr = _les(polosy)
         assert pr['reshenie'] == 'net' and pr.get('stupen') == 1 and pr.get('stupen2_net'), (polosy, pr)
         assert any(w_ in pr['stupen2_net'] for w_ in why), (polosy, pr['stupen2_net'])
+
+
+def test_stupen2_gran_ne_polosa(monkeypatch):
+    """(3) правка: ступень 2 (Воронеж w26 на угле рисунка): годны и полоса 44 см, и линия её грани (3,8 см, R² выше). Перекрывающиеся — одна полоса,
+    берётся объемлющая (шире), не грань: ни «не единственная», ни стена толщиной 1,6 см. −контроль: две РАЗНЫЕ полосы в окне — по-прежнему не единственная."""
+    g, st = _les_list([(0.0, 44.0, 0, 600)], tk=25.0)
+
+    def zc(g_, D, Dm, valid, half, xs, wg, st_, c0, *a):
+        if wg > 20 * st_.s:
+            return {'r2': 0.94, 'd_cm': 0.6, 'W_cm': 44.4, 'lin': (0.0, 0.0)}
+        return {'r2': 0.96, 'd_cm': round(st_.cm(c0), 1), 'W_cm': 3.8, 'lin': (0.0, 0.0)}
+    monkeypatch.setattr(PL, '_zamer_c', zc)
+    monkeypatch.setattr(PL, 'povtoryaet', lambda o, *a, **k: '')
+    o = PL.stupen2(g, st, [], RL)
+    assert not o.get('pochemu_net') and o['W_cm'] == 44.4, o
+    g, st = _les_list([(-20.0, 6.0, 0, 600), (20.0, 6.0, 0, 600)], tk=25.0)          # две пары по 6 см в 40 см друг от друга
+    monkeypatch.setattr(PL, '_zamer_c', lambda g_, D, Dm, valid, half, xs, wg, st_, c0, *a: {'r2': 0.95, 'd_cm': round(st_.cm(c0), 1), 'W_cm': 6.0, 'lin': (0.0, 0.0)})
+    o = PL.stupen2(g, st, [], RL)
+    assert 'не единственная' in (o.get('pochemu_net') or ''), o
+
+
+def test_stupen2_mernaya_dlina():
+    """(3) правка: ступень 2 (толщина свободная) — только при мерной длине ≥ max(lesenka_dlina_min_cm, lesenka_dlina_k × ширина). Плохой ловит
+    (Воронеж w8 у двери): короткая стена, полоса 40 см почти своей длины — «мерной длины мало». Хороший молчит: та же полоса на длинной стене берётся;
+    пороги 0 — короткая снова доходит до проверок полосы (смена поведения — по ключам json)."""
+    assert RL['lesenka_dlina_min_cm'] == 60.0 and RL['lesenka_dlina_k'] == 1.5
+    g, st = _les_list([(24.0, 40.0, 0, 50)], L=50.0)
+    o = PL.stupen2(g, st, [], RL)
+    assert 'мерной длины' in (o.get('pochemu_net') or ''), (o.get('mer_cm'), o.get('W_cm'), o.get('pochemu_net'))
+    o = PL.stupen2(g, st, [], dict(RL, lesenka_dlina_min_cm=0.0, lesenka_dlina_k=0.0))
+    assert 'мерной длины' not in (o.get('pochemu_net') or ''), o
+    g, st = _les_list([(24.0, 40.0, 0, 600)])
+    o = PL.stupen2(g, st, [], RL)
+    assert not o.get('pochemu_net') and abs(o['d_cm'] - 24.0) <= 2.0 and 36.0 <= o['W_cm'] <= 44.0, o
+
+
+def _ugol_list(polosy, ugol, tk=25.0, L=500.0, S=1.0, pen=2):
+    """лист для (4) «лесенка на угле рисунка»: стена Клода — 0..L см по y = 0 (толщина tk); на листе пары граней `polosy` — (смещение см, ширина см),
+    повёрнутые на `ugol` ° вокруг середины стены (ось Клода повёрнута против рисунка). → (лист, привязка, Stena, A, B)."""
+    ox, oy = 80.0, 320.0
+    g = np.full((int(2 * oy), int(L * S + 2 * ox)), 255, np.uint8)
+    a = math.radians(ugol)
+    c = np.array([L / 2.0, 0.0])
+    rot = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    for d, w in polosy:
+        for y in (d - w / 2.0, d + w / 2.0):
+            p0, p1 = (rot @ (np.array(q) - c) + c for q in ((-20.0, y), (L + 20.0, y)))
+            cv2.line(g, (int(round(ox + p0[0] * S)), int(round(oy + p0[1] * S))), (int(round(ox + p1[0] * S)), int(round(oy + p1[1] * S))), 0, pen)
+    fit = {'scale_px_per_unit_cm': S, 'shift_px': [ox, oy]}
+    topx, s = T.to_px_fn(fit)
+    A, B = np.array([0.0, 0.0]), np.array([L, 0.0])
+
+    def stena(A_, B_):
+        st_ = P.Stena(topx, s, A_, B_)
+        st_.T, st_.opens, st_.konec = tk, [], [(tk / 2.0, False), (tk / 2.0, False)]
+        return st_
+    return g, topx, s, stena, A, B
+
+
+def _ugol(polosy, ugol, R, R_vykl=None):
+    """ступень 1 + поиск угла один раз → лесенка при R (и при R_vykl, если дан — тот же замер). → (замер ступени 1, угол, предложение[, предложение ВЫКЛ])."""
+    g, topx, s, stena, A, B = _ugol_list(polosy, ugol)
+    st = stena(A, B)
+    o = PL.zamer(g, st, [], R)
+    r = PL.poisk_ugla(g, st, A, B, topx, s, [], R, 8.0)                             # предел поиска 8° — синтетике хватает, тест быстрее
+    pr = PL.predlozhenie(o, st, R)
+    u = (r, A, B, lambda A2, B2: (stena(A2, B2), []), True, 8.0)
+    out = (o, r, PL.lesenka(g, st, [], o, pr, R, ugol=u))
+    return out + (PL.lesenka(g, st, [], o, pr, R_vykl, ugol=u),) if R_vykl is not None else out
+
+
+RU = dict(RL, polosa_lesenka_ugol=True)
+
+
+def test_lesenka_na_ugle_risunka():
+    """(4) «лесенка на угле рисунка» (директор router 01.12, Воронеж a1-211010 w26/w27): толстая косая на листе 45 см, у Клода 25 и ось повёрнута на 5°.
+    Ступень 1 на своей оси — нет (рисунок уходит наискось), поиск угла находит ~5°, но на повёрнутой полоске толщина вне ±60 % — нет. Плохой ловит:
+    ступень 2 на повёрнутой полоске — единственная пара граней, опора обеих → поворот на угол рисунка (±1°), середина — на середине полосы, толщина
+    листа ≈ 45. Хороший молчит: ВЫКЛ — отказ, как было (причина ступени 2 — на своей оси)."""
+    o, r, pr, pr_ = _ugol([(0.0, 45.0)], 5.0, RU, dict(RU, polosa_lesenka_ugol=False))
+    assert o['pochemu_net'] and r is not None and abs(r[0] - 5.0) <= 1.0, (o.get('pochemu_net'), r and r[0])
+    assert pr['reshenie'] == 'dvigat' and pr['stupen'] == 2 and pr.get('ugol_risunka_stupen') == 2, pr
+    assert abs(pr['povorot']['ugol_deg'] - 5.0) <= 1.0 and abs(pr['d_cm']) <= 2.0, pr
+    assert 40.0 <= pr['tolshchina_lista_cm'] <= 48.0, pr
+    assert pr_['reshenie'] == 'net' and 'угле рисунка' not in (pr_.get('stupen2_net') or ''), pr_
+
+
+def test_lesenka_na_ugle_minus_kontrol():
+    """(4) минус-контроль: на повёрнутой полоске две пары граней (стена и параллельная ей обвязка/шкаф в окне в 10 см от грани) — неоднозначно,
+    не двигаем (не единственная или опора граней); причина «на угле рисунка …» в журнале."""
+    o, r, pr = _ugol([(0.0, 45.0), (-36.0, 8.0)], 5.0, RU)
+    assert pr['reshenie'] == 'net' and 'на угле рисунка' in pr['stupen2_net'], pr
+
+
+def _kos_list(d0, d1, w, L=600.0, tk=10.0, S=2.0):
+    """лист для (А): стена Клода 0..L см по y = 0 (толщина tk); на листе пара граней ширины w, середина от d0 (x = 0) до d1 (x = L) — наклонная полоса."""
+    ox, oy = 60.0, 300.0
+    g = np.full((int(2 * oy), int(L * S + 2 * ox)), 255, np.uint8)
+    for e in (-w / 2.0, w / 2.0):
+        cv2.line(g, (int(ox), int(round(oy + (d0 + e) * S))), (int(round(ox + L * S)), int(round(oy + (d1 + e) * S))), 0, 2)
+    st = P.Stena(*T.to_px_fn({'scale_px_per_unit_cm': S, 'shift_px': [ox, oy]}), np.array([0.0, 0.0]), np.array([L, 0.0]))
+    st.T, st.opens, st.konec = tk, [], [(tk / 2.0, False), (tk / 2.0, False)]
+    return g, st
+
+
+RA = dict(RP, polosa_ugol_merno=True)
+
+
+def test_ugol_po_mernoj():
+    """(А) угол полосы — только при мерной длине ≥ polosa_ugol_merno_min_cm (Воронеж a1-211010 w30: 8,9° по 27,6 см из 142 — стыки и дверь съели
+    остальное, а полоса — настоящая перегородка). Плохой ловит: на листе мерно 36 см (вырезы 0–2,64 м и 3–6 м), полоса под 3° → уклон не берём: 0,
+    прямая параллельна оси через середину полосы, поворота по ней нет (povorot_po_lin ≈ 0°), середина та же; полоса под 9° (как w30) с короткой мерной —
+    «угол не как у Клода» не звучит. Хороший молчит: та же полоса на всей длине (мерно 600) — угол и поворот ≈ 3° остаются; ВЫКЛ — как было."""
+    assert RA['polosa_ugol_merno_min_cm'] == 40.0
+    k3 = math.tan(math.radians(3.0))
+    pol = (10.0 - 282.0 * k3, 10.0 + 318.0 * k3)                                      # середина полосы +10 см у x = 282 (середина мерного куска)
+    bad = [(0.0, 2.64), (3.0, 6.0)]
+    g, st = _kos_list(*pol, w=10.0)
+    o = PL.zamer(g, st, bad, RA)
+    assert not o['pochemu_net'] and o.get('ugol_net') and o['ugol'] == 0.0 and o['lin'][0] == 0.0 and abs(o['mer_cm'] - 36.0) <= 3.0, o
+    assert abs(o['ugol_mer'] - k3) <= 0.02 and abs(PL.povorot_po_lin(o, st, st.A, st.B)[2]) < 0.01 and abs(o['d_cm'] - 10.0) <= 1.5, o
+    g, st = _kos_list(*pol, w=10.0)
+    o_ = PL.zamer(g, st, bad, dict(RA, polosa_ugol_merno=False))                      # ВЫКЛ — уклон меряется и на 36 см
+    assert 'ugol_net' not in o_ and abs(o_['ugol'] - k3) <= 0.02 and abs(o_['d_cm'] - o['d_cm']) <= 0.5, o_
+    g, st = _kos_list(*pol, w=10.0)                                                     # мерно вся длина — уклон остаётся
+    o = PL.zamer(g, st, [], RA)
+    assert 'ugol_net' not in o and abs(o['ugol'] - k3) <= 0.01 and o['mer_cm'] >= 500, o
+    assert abs(abs(PL.povorot_po_lin(o, st, st.A, st.B)[2]) - 3.0) <= 0.5
+    k9 = math.tan(math.radians(9.0))                                                   # w30: 9° по 27,6 см — угол не проверяем, остальное — как было
+    o = PL.ugol_po_mernoj(_o(ugol=k9, lin=(k9, 4.0)), 27.6, 4.0, RA)
+    assert PL.povtoryaet(o, SimpleNamespace(T=30.0), RA) == '' and o['ugol_mer'] == k9, o
+    assert PL.povtoryaet(_o(ugol=k9, lin=(k9, 4.0)), SimpleNamespace(T=30.0), RA) == 'угол не как у стены Клода'
+
+
+def test_ugol_po_mernoj_minus_kontroli():
+    """(А) минус-контроли: короткая мерная (13,8 см, Воронеж w5/w24 — стена-окно), мусорный угол 70°, опоры нет → отказ остаётся (по опоре);
+    мерная ≥ 40 см с уклоном 3° — угол и прямая не трогаются; ВЫКЛ — не трогаются и на короткой."""
+    k = math.tan(math.radians(70.0))
+    o = PL.ugol_po_mernoj(_o(ugol=k, lin=(k, 4.0), opora=(0.0, 0.0)), 13.8, 4.0, RA)
+    assert o['ugol'] == 0.0 and o['ugol_net'] and PL.povtoryaet(o, SimpleNamespace(T=30.0), RA).startswith('опоры мало'), o
+    k3 = math.tan(math.radians(3.0))
+    for mer, R_ in ((45.0, RA), (13.8, dict(RA, polosa_ugol_merno=False))):
+        o = PL.ugol_po_mernoj(_o(ugol=k3, lin=(k3, 4.0)), mer, 4.0, R_)
+        assert o['ugol'] == k3 and o['lin'] == (k3, 4.0) and 'ugol_net' not in o and o['mer_cm'] == mer, o
+
+
+RBZ = dict(RP, polosa_bezuprechna=True)
+
+
+def test_bezuprechna_predel_stupeni2():
+    """(Б) безупречной полосе — предел ступени 2 (Воронеж a1-211010 w6: полоса на +27 см при пределе наружной 35 — 22,5; покрытие 1,0, опора 0,78/1,0,
+    ширина 30,6, прошедшая одна — Клод положил ось на внешнюю грань стыка). Плохой ловит: двигаем на +27 с пределом 30, в журнале predel_bezuprechnoj.
+    Хороший молчит: ВЫКЛ — «сдвиг больше предела», как было; в пределе вида — обычный путь, без пометки."""
+    assert (RBZ['bezupr_pokrytie_min'], RBZ['bezupr_opora_min'], RBZ['bezupr_tolsh_dop'], RBZ['lesenka_predel_cm']) == (0.9, 0.75, 0.15, 30.0)
+    st = SimpleNamespace(T=35.0, s=2.0)
+    assert P.predel_vida(35.0, RBZ) == 22.5
+    w6 = dict(d_cm=27.0, W_cm=30.6, pokrytie=1.0, opora=(0.78, 1.0), prosli=[(27.0, 30.6)])
+    pr = PL.predlozhenie(_o(**w6), st, RBZ)
+    assert pr['reshenie'] == 'dvigat' and pr['predel_bezuprechnoj'] == 30.0 and pr['predel_cm'] == 30.0 and pr['d_cm'] == 27.0, pr
+    pr = PL.predlozhenie(_o(**w6), st, dict(RBZ, polosa_bezuprechna=False))
+    assert pr['reshenie'] == 'net' and pr['prichina'] == 'полоса: сдвиг больше предела', pr
+    pr = PL.predlozhenie(_o(**dict(w6, d_cm=12.0)), st, RBZ)
+    assert pr['reshenie'] == 'dvigat' and 'predel_bezuprechnoj' not in pr and pr['predel_cm'] == 22.5, pr
+
+
+def test_bezuprechna_minus_kontroli():
+    """(Б) минус-контроли: та же полоса на +27 см, но опора одной грани 0,5; прошедших полос две; толщина 20 при Клоде 35; покрытие 0,8; сдвиг 35 > 30
+    → во всех отказ «сдвиг больше предела» (предел ступени 1 у небезупречной; у безупречной дальше предела ступени 2 — тоже)."""
+    st = SimpleNamespace(T=35.0, s=2.0)
+    w6 = dict(d_cm=27.0, W_cm=30.6, pokrytie=1.0, opora=(0.78, 1.0), prosli=[(27.0, 30.6)])
+    for izm in (dict(opora=(0.5, 1.0)), dict(prosli=[(27.0, 30.6), (-8.0, 12.0)]), dict(W_cm=20.0), dict(pokrytie=0.8), dict(d_cm=35.0)):
+        pr = PL.predlozhenie(_o(**dict(w6, **izm)), st, RBZ)
+        assert pr['reshenie'] == 'net' and pr['prichina'] == 'полоса: сдвиг больше предела', (izm, pr)
+        assert ('predel_bezuprechnoj' in pr) == ('d_cm' in izm), (izm, pr)                # безупречная дальше 30 — предел 30 в журнале, отказ

@@ -323,11 +323,24 @@ def _zamer_c(g, D, Dm, valid, half, xs, Tpx, st, c0, sg_list, R, paper, dlina=Tr
         o['ugol'] = round(float(kk), 4)                                 # уклон: поперёк на единицу длины
         o['lin'] = (float(kk), float(bb))                               # середина полосы: c(x) = kk·x + bb, px листа (x — столбец вдоль стены от pa)
         o['izlom_px'] = round(float(np.max(np.abs(np.array(cs) - (kk * np.array(xk) + bb)))), 2)
+    ugol_po_mernoj(o, len(cols) / st.s, f['c'], R)
     if dlina:
         o.update(dlina_polosy(g, st, f, paper, R))
         if R.get('polosa_opora'):
             kk_, bb_ = o.get('lin') or (0.0, f['c'])
             o['opora'] = dolya_opory(g, st, f, kk_, bb_, paper, R)
+    return o
+
+
+def ugol_po_mernoj(o, mer_cm, c, R):
+    """(А, `polosa_ugol_merno`) угол полосы — только при мерной длине ≥ `polosa_ugol_merno_min_cm`: короче — угол не берём, только сдвиг. Прямая полосы
+    становится параллельной оси Клода через середину c (px поперёк полоски): угол 0, опора — вдоль неё, поворота нет; исходный угол — 'ugol_mer',
+    причина — 'ugol_net'. Мерная длина — в 'mer_cm' всегда. → o (тот же словарь)."""
+    o['mer_cm'] = round(float(mer_cm), 1)
+    if R.get('polosa_ugol_merno') is True and 'lin' in o and mer_cm < float(R['polosa_ugol_merno_min_cm']):
+        o['ugol_mer'] = o['ugol']
+        o['ugol'], o['lin'] = 0.0, (0.0, float(c))
+        o['ugol_net'] = 'мерной длины %.0f см мало для угла (нужно %g) — только сдвиг' % (mer_cm, R['polosa_ugol_merno_min_cm'])
     return o
 
 
@@ -427,8 +440,10 @@ def _kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx, tochki=(), cols=None):
          'W_cm': round(W / st.s, 1), 'p_px': round(p if forma == 'kontur' else 0.0, 2), 'pokrytie': round(len(pts) / nk, 2), 'kuskov': nk,
          'kuski_c': [round(t[2], 2) for t in pts], 'ugol': round(kk, 4), 'lin': (kk, bb), 'kandidat': 'куски',
          'izlom_px': round(float(max(abs(t[2] - (kk * t[1] + bb)) for t in pts)), 2), 'progib_cm': progib_cm((kk, bb), pts, tochki or pts, st.s, nk, max(R['polosa_kuski_dop_dolya'] * Tpx, 1.0), R['izgib_shir_dop'])}
+    if cols is not None:
+        ugol_po_mernoj(o, len(cols) / st.s, kk * xm + bb, R)
     if R.get('polosa_opora'):
-        o['opora'] = dolya_opory(g, st, {'forma': forma, 'W': W, 'p': p}, kk, bb, paper, R)
+        o['opora'] = dolya_opory(g, st, {'forma': forma, 'W': W, 'p': p}, *o['lin'], paper, R)
     if cols is not None:
         o['razryv'] = razryv(cols, nk, {t[0] for t in pts})
     o['pochemu_net'] = povtoryaet(o, st, R, pero)
@@ -490,6 +505,7 @@ def proval_c(g, D, Dm, valid, half, xs, Tpx, st, c0, R, paper, dlina=True):
         o['ugol'] = round(float(kk), 4)
         o['lin'] = (float(kk), float(bb))
         o['izlom_px'] = round(float(np.max(np.abs(np.array(cs) - (kk * np.array(xk) + bb)))), 2)
+    ugol_po_mernoj(o, len(cols) / st.s, c, R)
     if dlina:                                                          # длина — та же проверка «обе половины», провал как заливка ширины W
         o.update(dlina_polosy(g, st, {'forma': 'zalivka', 'c': c, 'W': W, 'sg': sg, 'b': 0.0, 'A1': gl}, paper, R))
         if R.get('polosa_opora'):
@@ -748,12 +764,19 @@ def stupen2(g, st, bad_m, R, sg_list=None, pero=None):
     kand = [(x, max(3.0, 0.5 * Tpx)) for x in lin if abs(x) <= lim * st.s]
     kand += [((a + b) / 2, b - a) for a, b in itertools.combinations(sorted(lin), 2) if wmin * st.s <= b - a <= wmax * st.s and abs(a + b) / 2 <= lim * st.s]
     zam = []
+    mer_cm = float(valid.sum()) / st.s                                 # мерная длина: столбцы без проёмов, стыков, концов
     for c0, wg in kand:
         o = _zamer_c(g, D, Dm, valid, half, xs, wg, st, c0, sg_list, R, paper)
         if 'r2' not in o:
             continue
-        o.update(T_px=round(Tpx, 2), stupen=2)                         # толщину сравниваем с Клодом: вне допуска — толщина листа
-        o['pochemu_net'] = ('линия тоньше %g см (размерная, край мебели)' % wmin) if o['W_cm'] < wmin else povtoryaet(o, st, R, pero)
+        o.update(T_px=round(Tpx, 2), stupen=2, mer_cm=round(mer_cm, 1))   # толщину сравниваем с Клодом: вне допуска — толщина листа
+        nado = max(float(R['lesenka_dlina_min_cm']), float(R['lesenka_dlina_k']) * o['W_cm'])
+        if o['W_cm'] < wmin:
+            o['pochemu_net'] = 'линия тоньше %g см (размерная, край мебели)' % wmin
+        elif mer_cm < nado:                                            # толщина свободная — улика нужна длиннее: полоса короче своей ширины — не стена
+            o['pochemu_net'] = 'мерной длины %.0f см мало (нужно %.0f при ширине %.0f)' % (mer_cm, nado, o['W_cm'])
+        else:
+            o['pochemu_net'] = povtoryaet(o, st, R, pero)
         if not any(abs(o['d_cm'] - z['d_cm']) <= 1.0 and abs(o['W_cm'] - z['W_cm']) <= 1.0 for z in zam):
             zam.append(o)
     if not zam:
@@ -764,7 +787,7 @@ def stupen2(g, st, bad_m, R, sg_list=None, pero=None):
         o['pochemu_net'] = 'ступень 2: ' + o['pochemu_net']
         return o
     polosy = []
-    for o in sorted(good, key=lambda z: -z['r2']):
+    for o in sorted(good, key=lambda z: (-z['W_cm'], -z['r2'])):       # перекрывающиеся — одна полоса: берём объемлющую (шире), линии на её гранях — грани
         if not any(abs(o['d_cm'] - p['d_cm']) <= max(o['W_cm'], p['W_cm']) / 2 + 2.0 for p in polosy):
             polosy.append(o)
     if len(polosy) > 1:
@@ -856,22 +879,34 @@ def povorot_po_lin(o, st, A, B):
     return A2, B2, ug, float(((A2 + B2) / 2 - (A + B) / 2) @ n0)
 
 
-def dovorot(g, o, st, A, B, na_osi, R, sg=None, pero=None):
+def dovorot(g, o, st, A, B, na_osi, R, sg=None, pero=None, mer=None):
     """поворот по полосе с доворотом (директор 01.12, 200223 w12 / Воронеж w17: за один замер косая доворачивается не до конца — середины кусков меряются
     в полоске под старым углом): новая ось → замер в полоске по ней → новая линия, до `polosa_povorot_iter` раз, пока угол меняется больше 0,1°;
     замер не прошёл — остаётся прошлый. na_osi(A', B') → (Stena, вырезы) новой оси со стыками и проёмами, пересчитанными по ней. → как `povorot_po_lin`."""
     A2, B2, ug, dmid = povorot_po_lin(o, st, A, B)
     for _ in range(int(R.get('polosa_povorot_iter', 0))):
         st2, bad2 = na_osi(A2, B2)
-        o3 = zamer(g, st2, bad2, R, sg, pero)
+        o3 = (mer or zamer)(g, st2, bad2, R, sg, pero)                 # mer — замер ступени (лесенка на угле рисунка: stupen2)
         if o3.get('pochemu_net') or 'lin' not in o3:
             break
+        if mer is not None and abs(o3['W_cm'] - o['W_cm']) > max(3.0, 0.2 * o['W_cm']):   # толщина свободная — доворот только по той же полосе
+            break                                                       # (Воронеж w27: со стыками новой оси — грань-линия 5 см вместо полосы 48)
         r = povorot_po_lin(o3, st2, A, B)
         sdv = abs(r[2] - ug)
         A2, B2, ug, dmid = r
         if sdv <= 0.1:
             break
     return A2, B2, ug, dmid
+
+
+def bezuprechna(o, st, R):
+    """(Б, `polosa_bezuprechna`) полоса безупречна: покрытие ≥ bezupr_pokrytie_min, опора ОБЕИХ граней ≥ bezupr_opora_min, ширина в ±bezupr_tolsh_dop·T
+    Клода, прошедшая полоса единственная. Такой — предел сдвига ступени 2 (Воронеж a1-211010 w6: Клод положил ось на внешнюю грань стыка)."""
+    if R.get('polosa_bezuprechna') is not True:
+        return False
+    op = o.get('opora') or ()
+    return (len(op) == 2 and min(op) >= float(R['bezupr_opora_min']) and o.get('pokrytie', 0.0) >= float(R['bezupr_pokrytie_min'])
+            and abs(o.get('W_cm', 0.0) - st.T) <= float(R['bezupr_tolsh_dop']) * st.T and len(o.get('prosli') or ()) == 1)
 
 
 def predlozhenie(o, st, R, pov=None):
@@ -899,6 +934,9 @@ def predlozhenie(o, st, R, pov=None):
     lim = P.predel_vida(st.T, R)
     if o.get('stupen') == 2:                                           # (3) ступень 2 — свой предел сдвига
         lim = max(lim, float(R['lesenka_predel_cm']))
+    elif abs(d) > lim and bezuprechna(o, st, R):                       # (Б) безупречной полосе ступени 1 — предел ступени 2
+        lim = max(lim, float(R['lesenka_predel_cm']))
+        base['predel_bezuprechnoj'] = round(lim, 1)
     if R.get('polosa_predel_max_cm'):                                  # шаг 0 принят — малый предел шага 1
         lim = min(lim, R['polosa_predel_max_cm'])
     if abs(d) > lim:
@@ -976,6 +1014,7 @@ def polosa_urovnya(g, walls, wcm, opens, topx, s, k, celi, TC, R, sgp=None):
         kos = otkhod_ot_osej(A, B, th0) > R['polosa_kosaya_deg']
         lim_deg = R['polosa_povorot_kosoj_deg'] if kos else R['polosa_povorot_rovnoj_deg']
         o, pov = rez[i], None
+        ugol_r = None
 
         def na_osi(A2, B2, i=i):                                        # стена на новой оси: стыки и проёмы — по ней (как во 2-м прогоне)
             wc = list(wcm)
@@ -1008,11 +1047,13 @@ def polosa_urovnya(g, walls, wcm, opens, topx, s, k, celi, TC, R, sgp=None):
                     o, pov = dict(o2, ugol_poiska_deg=r[0]), (A2, B2, ug, dmid, kos, lim_deg)
                 else:
                     o = dict(o, povorot_net='угол рисунка %.2f°: %s' % (r[0], o2.get('pochemu_net') or 'нет уклона'))
-        out[i] = lesenka(g, st, bad, o, predlozhenie(o, st, R, pov), R, sg, pero)
+                    ugol_r = r
+        out[i] = lesenka(g, st, bad, o, predlozhenie(o, st, R, pov), R, sg, pero,
+                         ugol=(ugol_r, A, B, na_osi, kos, lim_deg) if ugol_r is not None else None)
     return out
 
 
-def lesenka(g, st, bad, o, pr, R, sg=None, pero=None):
+def lesenka(g, st, bad, o, pr, R, sg=None, pero=None, ugol=None):
     """(3) лесенка порогов (владелец TG 3159): ступень 1 (замер целиком, куски, поиск угла косой) полосы не нашла — ступень 2 (`stupen2`); её
     предложение берётся, только если прошло ВСЁ (предел ступени, сторож) — иначе остаётся отказ ступени 1 с причиной ступени 2 в журнале
     (стена, что ехала цепочкой или концами, не теряет этого из-за чужой полосы ступени 2)."""
@@ -1020,8 +1061,23 @@ def lesenka(g, st, bad, o, pr, R, sg=None, pero=None):
         return pr
     s2 = stupen2(g, st, bad, R, sg, pero)
     if s2.get('pochemu_net'):
-        return dict(pr, stupen=1, stupen2_net=s2['pochemu_net'])
-    p2 = predlozhenie(s2, st, R)
-    if p2.get('reshenie') != 'dvigat':
-        return dict(pr, stupen=1, stupen2_net=p2.get('prichina'))
-    return p2
+        net = s2['pochemu_net']
+    else:
+        p2 = predlozhenie(s2, st, R)
+        if p2.get('reshenie') == 'dvigat':
+            return p2
+        net = p2.get('prichina')
+    if ugol is not None and R.get('polosa_lesenka_ugol') is True:       # (4) ступень 2 и на угле рисунка, найденном поиском косой
+        r, A, B, na_osi, kos, lim_deg = ugol
+        s3 = stupen2(g, r[1], bad, R, sg, pero)
+        if s3.get('pochemu_net') or 'lin' not in s3:
+            net = '%s; на угле рисунка %.2f°: %s' % (net, r[0], s3.get('pochemu_net') or 'нет линии')
+        else:
+            A2, B2, ug, dmid = dovorot(g, s3, r[1], A, B, na_osi, R, sg, pero, mer=stupen2)
+            if abs(ug) > lim_deg:
+                A2, B2, ug, dmid = povorot_po_lin(s3, r[1], A, B)
+            p3 = predlozhenie(dict(s3, ugol_poiska_deg=r[0]), r[1], R, (A2, B2, ug, dmid, kos, lim_deg))
+            if p3.get('reshenie') == 'dvigat':
+                return dict(p3, ugol_risunka_stupen=2)
+            net = '%s; на угле рисунка %.2f°: %s' % (net, r[0], p3.get('prichina'))
+    return dict(pr, stupen=1, stupen2_net=net)
