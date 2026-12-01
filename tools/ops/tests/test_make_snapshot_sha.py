@@ -6,7 +6,8 @@
   3. ЯВНЫЙ СПИСОК (условие а): черновики в базовых папках (plan_to_result.rab10.py, y2_b3_stend.py, make_snapshot.sha.py, *.bak-*) в снимок НЕ попадают; файл, убранный из списка, тоже не попадает;
   4. файл списка изменился с момента записи → ОТКАЗ (rc=1) и снимок не создан; нет файла → ОТКАЗ; непустая папка назначения → ОТКАЗ;
   5. MANIFEST (условие б): «из репо по SHA <полный sha>» и по строке на каждый файл не из репо — путь · источник · путь источника · sha256 ИСТОЧНИКА (до правки пути);
-  6. настоящий список tools/ops/make_snapshot_sha_base.tsv: разбирается, у каждой строки 4 поля, sha256 из 64 hex, пути не повторяются, ни одного черновика и ни одного пути из репо (tools/…).
+  6. настоящий список tools/ops/make_snapshot_sha_base.tsv: разбирается, у каждой строки 4 поля, sha256 из 64 hex, пути не повторяются, ни одного черновика и ни одного пути из репо (tools/…);
+  7. корневые vetka_fit.py и ink_kraj.json — из репо побайтно, в списке базы их нет, правка пути vetka_fit меняет одну строку (T-20261201-snimok-vetka).
 Запуск: `python -m pytest tools/ops/tests/test_make_snapshot_sha.py -q -p no:cacheprovider`. Нужны только git и стандартная библиотека (реальные базы 2234/2105 не нужны — в CI их нет)."""
 import hashlib
 import re
@@ -234,3 +235,40 @@ def test_kruzhki_comes_from_repo(two_runs):
     blob = subprocess.run(["git", "-C", str(REPO), "show", "%s:tools/floorplan/etazhi/kruzhki.py" % head_sha()], capture_output=True, check=True, stdin=subprocess.DEVNULL).stdout
     assert (dest / "kruzhki.py").read_bytes() == blob
     assert "%s  kruzhki.py" % sha(blob) in (dest / "SHA256SUMS").read_text(encoding="utf-8")
+
+
+VF_REPO = "tools/floorplan/etazhi/steny/work/"
+
+
+def test_vetka_fit_and_ink_kraj_from_repo(two_runs):
+    """01.12 (T-20261201-snimok-vetka): привязку (overlay_status → корневой vetka_fit.py) снимок берёт из репо на SHA, рядом — её ink_kraj.json
+    (vetka_fit читает его из своей папки); без правок путей — побайтно как в репо. Раньше корневой vetka_fit шёл из 2234 и /try не видел ink-kraj."""
+    dest = two_runs[0]
+    sums = (dest / "SHA256SUMS").read_text(encoding="utf-8")
+    for name in ("vetka_fit.py", "ink_kraj.json"):
+        blob = subprocess.run(["git", "-C", str(REPO), "show", "%s:%s%s" % (head_sha(), VF_REPO, name)], capture_output=True, check=True, stdin=subprocess.DEVNULL).stdout
+        assert (dest / name).read_bytes() == blob, name
+        assert "%s  %s\n" % (sha(blob), name) in sums, name
+    assert "INK_KRAJ" in (dest / "vetka_fit.py").read_text(encoding="utf-8")          # тот, что знает тёмное поле у края (ink-kraj), а не копия 2234
+
+
+def test_vetka_fit_not_in_base_list():
+    """корневой vetka_fit.py больше не из базы 2234 (иначе — ОТКАЗ «файлы списка совпадают с приходящими из репо»); vetka_fit_new.py — другой файл, остаётся"""
+    import make_snapshot_sha as B
+
+    paths = [r[0] for r in B.load_list(str(REAL_LIST))]
+    assert "vetka_fit.py" not in paths and "ink_kraj.json" not in paths
+    assert ("tools/floorplan/etazhi/steny/work/vetka_fit.py", "vetka_fit.py") in B.REPO_MAP
+    assert ("tools/floorplan/etazhi/steny/work/ink_kraj.json", "ink_kraj.json") in B.REPO_MAP
+
+
+def test_vetka_fit_pravka_only_path_line():
+    """правка пути (make_snapshot_sha_pravki, vetka_fit.py) на файле репо срабатывает ровно один раз и меняет одну строку — INK_LAYERS_DIR"""
+    import make_snapshot_sha_pravki as PR
+
+    src = (REPO / VF_REPO / "vetka_fit.py").read_text(encoding="utf-8")
+    out = PR.apply("vetka_fit.py", src, "/snap/X")
+    a, b = src.splitlines(), out.splitlines()
+    assert len(a) == len(b)
+    diff = [(x, y) for x, y in zip(a, b) if x != y]
+    assert len(diff) == 1 and diff[0][1].startswith("INK_LAYERS_DIR =") and "'/snap/X/tools/floorplan'" in diff[0][1], diff
