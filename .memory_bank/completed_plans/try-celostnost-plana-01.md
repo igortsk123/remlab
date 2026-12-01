@@ -4,8 +4,8 @@ topic: try-celostnost-plana
 workstream: try
 slug: try-celostnost-plana-01
 title: "/try: проверка целостности плана перед 3D — строка в служебном режиме (наезд комнат, дверь не на своей стене, концы стен, контур)"
-scope: Фаза 1 — мерка на 189 готовых планах агента (экзамен 100 + запас 68 + 21 готовый /try) и план кода; фаза 2 — код в ветке celostnost-rab32 (celostnost.py, rules/celostnost.json, вставка в build_result, контракт, строка RU/EN, тесты), ждёт вливания директором
-status: in_progress
+scope: Фаза 1 — мерка на 189 готовых планах агента (экзамен 100 + запас 68 + 21 готовый /try) и план кода; фаза 2 — код влит в main 864b846ba (celostnost.py, rules/celostnost.json, вставка в build_result, контракт, строка RU/EN, тесты)
+status: completed
 created: 2026-11-30
 updated: 2026-12-01
 owner_source: TG 2857 (владелец: «берём — проверка целостности плана перед 3D»), отчёт советника по 9 чужим наборам `~/remlab-logs/fable-1126/otchet-vneshnie-nabory-2026-12-01.md` (П1, карточки 1 и 9)
@@ -79,7 +79,7 @@ importance: med
 - **Было:** огрех виден только глазом в 3D; строки нет.
 - **Станет:** на 189 планах строка у **13 планов (6,9 %)**: К3б 8, К3а 1, К5 6 (два плана — в двух проверках); К1/К2/К3в — 0. На экзамене 100 — 5 планов (К3б 3, К3а 1, К5 2; по кадрам реальные 3, один не смотрел, К3а — ложная). После кода сверить: число строк на тех же 189 = числу из мерки (расхождение → разбор), ложных ≤ 1 из 5 кадров.
 
-## Итог фазы 2 (01.12, rab-32; код в ветке celostnost-rab32, не влито)
+## Итог фазы 2 (01.12, rab-32; влито в main 864b846ba директором router)
 - **Было → стало на тех же 189 планах** (`~/remlab-logs/rab32-celostnost/celostnost_proverka189.py`, итог `faza2-189.json`): боевой модуль `etazhi/celostnost.py` даёт строку у **13 планов** (экзамен 5, запас 7, /try 1): `dver_v_pustotu` 8, `kontur_ne_zamknut` 6, `proyom_za_stenoj` 1 (К3а при допуске 5 см всё равно ловит 1 план — krasnodar-14829332, на глаз пустяк); К1/К2/К3в — **0** (повтор К1/К2 после А2: проверка идёт по `plan-clean.json` ДО `plan_to_result`, А2 его не меняет, 0 из 189). Расхождений с меркой фазы 1 по планам — 0.
 - **Куда вставлено:** `try_etazhi.celostnost_plana(col)` → `res['etazhi']['celostnost']` отдельной строкой после `ispravleno`; НЕ в `flags`, НЕ в сторож, НЕ в вердикт. Лист «не легло» (`overlay_status`) — К3б одной строкой без перечня комнат; К5 — со списком `steny` (только поле).
 - **Контракт:** `contracts/trial.ts` (`etazhi.celostnost`), `tests/fixtures/trial-result.schema.json` (UPDATE_TRIAL_SCHEMA=1), `lib/trial/owner-check.ts:celostnostLines` RU/EN, `components/trial/OwnerCheck.tsx` (`data-testid="check-celostnost"`), e2e `trial-etazhi.spec.ts` (RU и EN).
