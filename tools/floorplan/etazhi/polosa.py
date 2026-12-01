@@ -748,12 +748,19 @@ def stupen2(g, st, bad_m, R, sg_list=None, pero=None):
     kand = [(x, max(3.0, 0.5 * Tpx)) for x in lin if abs(x) <= lim * st.s]
     kand += [((a + b) / 2, b - a) for a, b in itertools.combinations(sorted(lin), 2) if wmin * st.s <= b - a <= wmax * st.s and abs(a + b) / 2 <= lim * st.s]
     zam = []
+    mer_cm = float(valid.sum()) / st.s                                 # мерная длина: столбцы без проёмов, стыков, концов
     for c0, wg in kand:
         o = _zamer_c(g, D, Dm, valid, half, xs, wg, st, c0, sg_list, R, paper)
         if 'r2' not in o:
             continue
-        o.update(T_px=round(Tpx, 2), stupen=2)                         # толщину сравниваем с Клодом: вне допуска — толщина листа
-        o['pochemu_net'] = ('линия тоньше %g см (размерная, край мебели)' % wmin) if o['W_cm'] < wmin else povtoryaet(o, st, R, pero)
+        o.update(T_px=round(Tpx, 2), stupen=2, mer_cm=round(mer_cm, 1))   # толщину сравниваем с Клодом: вне допуска — толщина листа
+        nado = max(float(R['lesenka_dlina_min_cm']), float(R['lesenka_dlina_k']) * o['W_cm'])
+        if o['W_cm'] < wmin:
+            o['pochemu_net'] = 'линия тоньше %g см (размерная, край мебели)' % wmin
+        elif mer_cm < nado:                                            # толщина свободная — улика нужна длиннее: полоса короче своей ширины — не стена
+            o['pochemu_net'] = 'мерной длины %.0f см мало (нужно %.0f при ширине %.0f)' % (mer_cm, nado, o['W_cm'])
+        else:
+            o['pochemu_net'] = povtoryaet(o, st, R, pero)
         if not any(abs(o['d_cm'] - z['d_cm']) <= 1.0 and abs(o['W_cm'] - z['W_cm']) <= 1.0 for z in zam):
             zam.append(o)
     if not zam:
@@ -764,7 +771,7 @@ def stupen2(g, st, bad_m, R, sg_list=None, pero=None):
         o['pochemu_net'] = 'ступень 2: ' + o['pochemu_net']
         return o
     polosy = []
-    for o in sorted(good, key=lambda z: -z['r2']):
+    for o in sorted(good, key=lambda z: (-z['W_cm'], -z['r2'])):       # перекрывающиеся — одна полоса: берём объемлющую (шире), линии на её гранях — грани
         if not any(abs(o['d_cm'] - p['d_cm']) <= max(o['W_cm'], p['W_cm']) / 2 + 2.0 for p in polosy):
             polosy.append(o)
     if len(polosy) > 1:

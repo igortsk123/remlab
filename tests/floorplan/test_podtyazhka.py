@@ -1485,3 +1485,37 @@ def test_lesenka_minus_kontroli():
         o, pr = _les(polosy)
         assert pr['reshenie'] == 'net' and pr.get('stupen') == 1 and pr.get('stupen2_net'), (polosy, pr)
         assert any(w_ in pr['stupen2_net'] for w_ in why), (polosy, pr['stupen2_net'])
+
+
+def test_stupen2_gran_ne_polosa(monkeypatch):
+    """(3) правка: ступень 2 (Воронеж w26 на угле рисунка): годны и полоса 44 см, и линия её грани (3,8 см, R² выше). Перекрывающиеся — одна полоса,
+    берётся объемлющая (шире), не грань: ни «не единственная», ни стена толщиной 1,6 см. −контроль: две РАЗНЫЕ полосы в окне — по-прежнему не единственная."""
+    g, st = _les_list([(0.0, 44.0, 0, 600)], tk=25.0)
+
+    def zc(g_, D, Dm, valid, half, xs, wg, st_, c0, *a):
+        if wg > 20 * st_.s:
+            return {'r2': 0.94, 'd_cm': 0.6, 'W_cm': 44.4, 'lin': (0.0, 0.0)}
+        return {'r2': 0.96, 'd_cm': round(st_.cm(c0), 1), 'W_cm': 3.8, 'lin': (0.0, 0.0)}
+    monkeypatch.setattr(PL, '_zamer_c', zc)
+    monkeypatch.setattr(PL, 'povtoryaet', lambda o, *a, **k: '')
+    o = PL.stupen2(g, st, [], RL)
+    assert not o.get('pochemu_net') and o['W_cm'] == 44.4, o
+    g, st = _les_list([(-20.0, 6.0, 0, 600), (20.0, 6.0, 0, 600)], tk=25.0)          # две пары по 6 см в 40 см друг от друга
+    monkeypatch.setattr(PL, '_zamer_c', lambda g_, D, Dm, valid, half, xs, wg, st_, c0, *a: {'r2': 0.95, 'd_cm': round(st_.cm(c0), 1), 'W_cm': 6.0, 'lin': (0.0, 0.0)})
+    o = PL.stupen2(g, st, [], RL)
+    assert 'не единственная' in (o.get('pochemu_net') or ''), o
+
+
+def test_stupen2_mernaya_dlina():
+    """(3) правка: ступень 2 (толщина свободная) — только при мерной длине ≥ max(lesenka_dlina_min_cm, lesenka_dlina_k × ширина). Плохой ловит
+    (Воронеж w8 у двери): короткая стена, полоса 40 см почти своей длины — «мерной длины мало». Хороший молчит: та же полоса на длинной стене берётся;
+    пороги 0 — короткая снова доходит до проверок полосы (смена поведения — по ключам json)."""
+    assert RL['lesenka_dlina_min_cm'] == 60.0 and RL['lesenka_dlina_k'] == 1.5
+    g, st = _les_list([(24.0, 40.0, 0, 50)], L=50.0)
+    o = PL.stupen2(g, st, [], RL)
+    assert 'мерной длины' in (o.get('pochemu_net') or ''), (o.get('mer_cm'), o.get('W_cm'), o.get('pochemu_net'))
+    o = PL.stupen2(g, st, [], dict(RL, lesenka_dlina_min_cm=0.0, lesenka_dlina_k=0.0))
+    assert 'мерной длины' not in (o.get('pochemu_net') or ''), o
+    g, st = _les_list([(24.0, 40.0, 0, 600)])
+    o = PL.stupen2(g, st, [], RL)
+    assert not o.get('pochemu_net') and abs(o['d_cm'] - 24.0) <= 2.0 and 36.0 <= o['W_cm'] <= 44.0, o
