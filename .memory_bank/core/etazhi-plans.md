@@ -15,7 +15,7 @@ review_after: 2026-12-10
 Приоритет владельца 26.11 (TG 2958). План — `plans/etazhi-walls-model-01.md`; решения — ADR-0485…0488 (набор, чтение, проверки), 0492/0493 (экзамен, цикл), 0499–0502.
 
 ## Как устроено (скрипты — `~/remlab-logs/etazhi-walls/voronka/`; подробно — план)
-- Читает агент Opus по подписке (`tools/floorplan/opus_agent.py`, $0; TG 3717) → plan.v1; вход — `tools/floorplan/cleanup.py` (выкл).
+- Читает агент Opus по подписке (`tools/floorplan/opus_agent.py`, $0; TG 3717) → plan.v1; вход — `tools/floorplan/cleanup.py` (выкл); лист перед моделью /try увеличивается `tools/floorplan/uvelich.py` (с 30.11).
 - Привязка `vetka_fit.py`; правка положения (`vetka_correct.py`) — выкл.
 - «Проверено» = А (`a_rooms_v2.py`) + Б (`b_check_v2.py`) + состав; паспорт ≤3 % (`passport_sverka.py`). Имена — по словам листа (`words_on_sheet.py`). Сторож П1–П10 — звонок, не приговор.
 - Сторож (ADR-0493): `tools/floorplan/etazhi/storozh.py` + `storozh_rules.json`; живое — снимок по указателю voronka/ZHIVOY (с 29.11 — bez-podpisej-A, ADR-0502).
