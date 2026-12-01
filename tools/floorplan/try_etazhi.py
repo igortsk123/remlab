@@ -2128,6 +2128,71 @@ def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | No
         return None
 
 
+def proemy_po_listu(ctx, col: dict, ruki: dict | None, l5: dict | None, pr: dict | None = None) -> dict | None:
+    """Проёмы по значкам листа (T-20261202-1, замечания владельца 9000006/9000008; `etazhi/proemy_lista.py`, выключатели и пороги — `etazhi/proemy_lista.json`):
+    арка ≠ дверь (внутренняя дверь без значка, какой у других дверей этого листа, → `passage`), сторона и петля открывания (с листа; нет — входная наружу, внутренние в коридор),
+    сторож «подпись балкона есть, балкона на плане нет». Встаёт после толщины по пикселям и ДО подтяжки стен: план — `opus/plan-clean.json`, привязка — `fit-ruki.json`/`fit.json`.
+    Сторона записана на проёме относительно его стены (подтяжка её не ломает). Журнал — `opus/proemy-lista.json`. Все выключены — НИЧЕГО не читает и не пишет; сбой — строка
+    в журнал и None (план как есть). → отчёт {'arki', 'otkryvanie', 'stil', 'dveri', 'balkon_propal'} или None."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import cv2
+        import proemy_lista as PL
+        import tolshchina as TL
+        pr = PL.PRAVILA if pr is None else pr
+        if not any(pr.get(k) for k in ('arka_ne_dver', 'otkryvanie', 'balkon_propal')):
+            return None
+        pc = Path(col['plan'])
+        fp = Path((ruki or {}).get('fit') or col.get('fit') or '')
+        if not fp.is_file() or not pc.is_file():
+            log('проёмы по листу: нет плана или привязки — пропуск')
+            return None
+        plan = json.loads(pc.read_text(encoding='utf-8'))
+        fit = json.loads(fp.read_text(encoding='utf-8'))
+        sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
+        g = cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE)
+        if g is None or 'scale_px_per_unit_cm' not in fit:
+            log('проёмы по листу: нет листа или масштаба привязки — пропуск')
+            return None
+        if fit.get('sheet_px') and [int(g.shape[1]), int(g.shape[0])] != [int(v) for v in fit['sheet_px']]:
+            log('проёмы по листу: лист %dx%d не тот, что у привязки %s — пропуск' % (g.shape[1], g.shape[0], fit['sheet_px']))
+            return None
+        notes: list = []
+        plan2, rep = PL.primenit(plan, g, fit, notes, pr)
+        rep['balkon_propal'] = PL.balkon_propal(plan2, (l5 or {}).get('rooms'), TL.to_px_fn(fit)[0], (g.shape[1], g.shape[0]), pr)
+        for n in notes:
+            log(f'проёмы по листу: {n}')
+        for b in rep['balkon_propal']:
+            log(f"проёмы по листу: ❗ на листе подпись балкона «{b['name']}» (точка {b['pt']} px), а на плане рядом балкона нет — чтение агентом его потеряло")
+        if plan2 is not plan:
+            _atomic(pc, json.dumps(plan2, ensure_ascii=False))
+        _atomic(pc.with_name('proemy-lista.json'), json.dumps(rep, ensure_ascii=False, indent=1) + '\n')
+        return rep
+    except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
+        log('проёмы по листу: сбой %s: %s — план как есть' % (type(e).__name__, e))
+        return None
+
+
+def proemy_v_result(res: dict, col: dict, rep: dict | None) -> int:
+    """`swing` проёмов плана (`opus/plan-clean.json` после всех шагов) → `openings[].swing` итога (`proemy_lista.v_result`). Шаг не работал (`rep` None) или сторон нет — 0, итог как был."""
+    if not rep or not rep.get('otkryvanie'):
+        return 0
+    try:
+        import proemy_lista as PL
+        return PL.v_result(res, json.loads(Path(col['plan']).read_text(encoding='utf-8')))
+    except Exception as e:  # noqa: BLE001 — итог не роняем
+        log('проёмы по листу: сторона открывания не перенесена в итог (%s: %s)' % (type(e).__name__, e))
+        return 0
+
+
+def proemy_flagi(rep: dict | None) -> list:
+    """Флаги итога по отчёту `proemy_po_listu`: `arka_vmesto_dveri_kodom` — код превратил дверь без значка в проход; `balkon_propal` — подпись балкона есть, балкона на плане нет."""
+    if not rep:
+        return []
+    return (['arka_vmesto_dveri_kodom'] if rep.get('arki') else []) + (['balkon_propal'] if rep.get('balkon_propal') else [])
+
+
 PODTYAZHKA_RULES = HERE / 'etazhi' / 'rules' / 'podtyazhka.json'
 
 
@@ -2235,6 +2300,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     potolok = plan_po_pravilam(ctx, col, l5)            # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
     ruki = plan_po_rukam(ctx, col)
     tolshchina_po_pikselyam(ctx, col, ruki)             # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
+    pl = proemy_po_listu(ctx, col, ruki, l5)            # арка ≠ дверь, сторона открывания, сторож балкона (T-20261202-1; выключатели proemy_lista.json) — после толщины, ДО подтяжки
     pt = podtyazhka_sten(ctx, col, ruki)                # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям)
     res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
@@ -2249,6 +2315,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
             sc = dict(sc, status='area', areaM2=tot or sc.get('areaM2'), areaSrc='person', flags=list(sc['flags']) + ['scale_po_cheloveku'])
         _atomic(Path(ctx.wd) / 'ruki.json', json.dumps(ruki['zh'], ensure_ascii=False, indent=1) + '\n')
         res = ruki_v_result(res, ruki)
+    proemy_v_result(res, col, pl)                               # сторона открывания дверей плана → `openings[].swing` итога (тур ставит створку и петли как на листе / по правилу)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
     if sc.get('areaM2'):
         res['scale']['areaM2'] = round(float(sc['areaM2']), 1)
@@ -2258,7 +2325,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         res['scale']['drawnM2'] = sc['drawnM2']
         res['scale']['tier'] = sc['tier']
     isp = ispravleno_kodom(col)                                 # что код исправил в плане (дверь балкона) — флаг и служебная строка «Исправлено кодом»
-    res['flags'] = list(dict.fromkeys(res.get('flags', []) + sc['flags'] + ['etazhi_reader'] + okna_balkona_flag(col) + (['dver_balkona_kodom'] if isp else [])))
+    res['flags'] = list(dict.fromkeys(res.get('flags', []) + sc['flags'] + ['etazhi_reader'] + okna_balkona_flag(col) + (['dver_balkona_kodom'] if isp else []) + proemy_flagi(pl)))
     guard = human_guard(col['verdict'], col['guard'])
     if not col['fit']:
         res['flags'].append('etazhi_no_fit')

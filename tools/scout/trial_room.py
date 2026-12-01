@@ -756,10 +756,40 @@ def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, li
         elif kind == 'door':
             o.update(swing_cm=round(_leaf_cm(op, w, cfg)), hinge='left',
                      is_entrance=bool(op.get('exterior')) and w < cfg['patio_door_min_cm'])
+            into, hinge = _swing_of(op, fr['T'], (ux, uy), (-uy, ux))      # сторона открывания с плана (T-20261202-1); поля нет — как было
+            if hinge:
+                o['hinge'] = hinge
+            if into is False:
+                o['into'] = False
         # открытый проход (`opened`) на ребре контура — портал с перемычкой, БЕЗ флага `open` (план try-kosye-steny-3d-01 п. 9.11 «в»):
         # стойки угла и заглушка прохода (`portal_stubs`) у косого ребра не построены, без них вырез до потолка открыл бы небо клином
         out.append(o)
     return out, dropped
+
+
+def _swing_of(op: dict, T, u, nin) -> tuple:
+    """Сторона открывания двери с плана (`openings[].swing` результата, T-20261202-1 — `etazhi/proemy_lista.py:v_result`: `n` — единичный вектор в сторону створки,
+    `h` — петля, см листа) → в кадр комнаты: (into, hinge). `into`: True — створка уходит В комнату (n смотрит внутрь, `nin` — внутренняя нормаль ребра), False — наружу из неё,
+    None — не разобрать (поля нет, вектор вдоль стены). `hinge`: 'left' — петля у меньшей координаты вдоль оси проёма `u`, 'right' — у большей; None — петли в данных нет.
+    Нет поля `swing` — (None, None): всё как до правила (створка внутрь, петля — вариант солвера)."""
+    sw = op.get('swing')
+    if not isinstance(sw, dict):
+        return None, None
+    try:
+        c0 = op['c']
+        n = sw['n']
+        a = T(c0)
+        b = T((c0[0] + 10.0 * float(n[0]), c0[1] + 10.0 * float(n[1])))
+        d = (b[0] - a[0]) * nin[0] + (b[1] - a[1]) * nin[1]
+        into = None if abs(d) < 3.0 else d > 0
+        hinge = None
+        if sw.get('h'):
+            h = T(sw['h'])
+            al = (h[0] - a[0]) * u[0] + (h[1] - a[1]) * u[1]
+            hinge = None if abs(al) < 1.0 else ('right' if al > 0 else 'left')
+        return into, hinge
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None, None
 
 
 def _kind_rules(op: dict, cfg: dict, legacy: bool = False) -> tuple:
@@ -840,6 +870,12 @@ def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> 
         # листе (T-51/2): двустворчатая реальной ширины; без дуги или без факта выше уже стала проходом/порталом.
         # 3D узнаёт пару по дуге (`opening-ir.ts:isDoubleDoor`)
         o['leaf'] = _leaf_cm(op, w, cfg)
+        # сторона открывания с плана (T-20261202-1): в кадре ядра смещение растёт вдоль +x / +y стороны; поля `swing` нет — ничего не добавляем (как было)
+        into, hinge = _swing_of(op, T, (1, 0) if o['axis'] == 'x' else (0, 1), nin)
+        if into is False:
+            o['into'] = False
+        if hinge:
+            o['hinge_pin'] = hinge
     return o
 
 
@@ -1106,7 +1142,9 @@ def solver_openings(cand: dict, cfg: dict, hinge: str = 'left') -> list:
             ent = bool(o['exterior']) and o['w'] < cfg['patio_door_min_cm']
             # дверь из ниши обрезана до общей со стороной ядра части — полотно не шире её (полная дуга — в `post_check`)
             leaf = min(o['leaf'], x['width_cm']) if x.get('niche') else o['leaf']
-            out.append(dict(base, kind='door', swing_cm=round(leaf), hinge=hinge, is_entrance=ent))
+            # петля с листа (`hinge_pin`, T-20261202-1) главнее варианта солвера; `into: False` — створка с плана уходит из комнаты (публичный ключ: переживает `TR_strip`, страница читает его
+            # как есть — `lib/configurator/fromDemo.ts`; солвер лишний ключ `Opening` игнорирует)
+            out.append(dict(base, kind='door', swing_cm=round(leaf), hinge=o.get('hinge_pin') or hinge, is_entrance=ent, **({'into': False} if o.get('into') is False else {})))
     for r in cand['residues']:
         for wall, a, b in r['junctions']:
             if b - a < 5:
