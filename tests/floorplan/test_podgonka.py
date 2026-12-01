@@ -237,12 +237,15 @@ def sheet_dark_png(tmp_path, strip=True, name='dark.png'):
     return p
 
 
-def test_temnyj_kraj_ramka_chernil_eto_chertezh_a_ne_polosa(tmp_path):
+def test_temnyj_kraj_ramka_chernil_eto_chertezh_a_ne_polosa(tmp_path, monkeypatch):
     p = sheet_dark_png(tmp_path)
-    plain = PG.chernila(p, SHEET_PX)                                                                     # обычная маска: чернила — полоса у края (−контроль: дефект виден)
+    plain = PG.chernila(p, SHEET_PX)                                                                     # обычная маска: тёмное поле убирает сама vetka_fit.ink_mask (T-20261201-ink-kraj)
     akk = PG.chernila(p, SHEET_PX, akkuratno=True)
-    assert plain is not None and plain[0][2] < 100
+    assert plain is not None and plain[0][0] > 100 and abs(plain[0][2] - (150 + 9 * 100 * S_TRUE)) < 20   # рамка — сам чертёж
     assert akk is not None and akk[0][0] > 100 and abs(akk[0][2] - (150 + 9 * 100 * S_TRUE)) < 20       # рамка — сам чертёж
+    monkeypatch.setattr(PG._vf(), 'INK_KRAJ', {})                                                       # −контроль: шаг поля выключен — чернила = полоса у края (дефект виден)
+    old = PG.chernila(p, SHEET_PX)
+    assert old is not None and old[0][2] < 100
 
 
 def test_vyrozhdennaya_na_temnom_liste_ispravlyaetsya_po_akkuratnoj_maske(tmp_path):

@@ -53,6 +53,7 @@
   "tools/floorplan/uvelich_rules.json"
  ],
  "skip_files": {
+  "tools/floorplan/etazhi/steny/work/ink_kraj.json": "пороги тёмного поля скана у края листа для vetka_fit.ink_mask (T-20261201-ink-kraj): доли бумаги и листа, перцентиль растяжения — числа, выключателей нет; нет файла — шаг выключен",
   "tools/scout/rules/rules-label.json": "состав метки набора правил (T-175/12): список папок, исключений и переменных окружения, выключателей нет",
   "tools/scout/rules/*.schema.json": "схемы файлов, не выключатели",
   "tools/scout/rules/plan-editor.json": "пороги редактора плана /try (план try-redaktor-plana-01, S2): ширины двери/окна/проёма в см — числа, выключателей нет",
