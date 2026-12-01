@@ -453,6 +453,17 @@ export const etazhiBlock = z.object({
     storona: z.enum(["right", "left", "middle"]),
     komnata: z.string().max(80).optional(),
   })).max(16).optional(),
+  /** целостность плана перед 3D (T-20261130-celostnost-plana, владелец TG 2857, совет 132); служебная строка «Целостность плана: …» — НЕ звонок сторожа, НЕ отказ, на вердикт не влияет.
+   *  `kod`: `nalozhenie` (комнаты налезают), `samoperesechenie` (контур комнаты самопересекается), `proyom_za_stenoj` (проём вылез за конец своей стены), `dver_v_pustotu` (дверь не между
+   *  двумя комнатами — комнаты за ней нет в плане), `proyomy_nalezayut` (два проёма одной стены налезают), `kontur_ne_zamknut` (наружные стены не замыкают контур). `n` — сколько случаев;
+   *  `komnaty` — имена (нет поля — перечня нет: лист «не легло» или вид без комнат); `steny` — только у `kontur_ne_zamknut`: id внутренних стен у внешней границы («наружная названа
+   *  внутренней»), только справка. Нет поля — всё в порядке, проверка выключена или раннер прежний. */
+  celostnost: z.array(z.object({
+    kod: z.enum(["nalozhenie", "samoperesechenie", "proyom_za_stenoj", "dver_v_pustotu", "proyomy_nalezayut", "kontur_ne_zamknut"]),
+    n: z.number().int().min(1).max(999),
+    komnaty: z.array(z.string().max(80)).max(8).optional(),
+    steny: z.array(z.string().max(80)).max(16).optional(),
+  })).max(8).optional(),
 });
 
 export type EtazhiBlock = z.infer<typeof etazhiBlock>;

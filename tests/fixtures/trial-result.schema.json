@@ -1053,6 +1053,52 @@
             ],
             "additionalProperties": false
           }
+        },
+        "celostnost": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kod": {
+                "type": "string",
+                "enum": [
+                  "nalozhenie",
+                  "samoperesechenie",
+                  "proyom_za_stenoj",
+                  "dver_v_pustotu",
+                  "proyomy_nalezayut",
+                  "kontur_ne_zamknut"
+                ]
+              },
+              "n": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999
+              },
+              "komnaty": {
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 80
+                }
+              },
+              "steny": {
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 80
+                }
+              }
+            },
+            "required": [
+              "kod",
+              "n"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

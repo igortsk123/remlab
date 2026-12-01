@@ -5,7 +5,7 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, checkHref, effortLine, ispravlenoLines, listaLine, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
+  MARK_LABEL, celostnostLines, checkHref, effortLine, ispravlenoLines, listaLine, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
   sheetImageHref, sizeNote, startHref, tourLink, uluchshenieLine, uluchshenieTask, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
 import { ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
@@ -112,6 +112,42 @@ describe("строки «Исправлено кодом» на Э4 (T-20261130-
     expect(ispravlenoLines(withI([{ chto: "dver_balkona", storona: "right" }, { chto: "dver_balkona", storona: "left" }]))).toHaveLength(2);
     expect(etazhiBlock.safeParse({ ...BLOCK, ispravleno: [{ chto: "stena", storona: "right" }] }).success).toBe(false);
     expect(etazhiBlock.safeParse({ ...BLOCK, ispravleno: [{ chto: "dver_balkona", storona: "up" }] }).success).toBe(false);
+  });
+});
+
+describe("строки «Целостность плана» (T-20261130-celostnost-plana, TG 2857, совет 132)", () => {
+  const withC = (f: unknown): EtazhiBlock => etazhiBlock.parse({ ...BLOCK, celostnost: f });
+  it("поля нет / пусто — строк нет", () => {
+    expect(BLOCK.celostnost).toBeUndefined();
+    expect(celostnostLines(BLOCK)).toEqual([]);
+    expect(celostnostLines(withC([]), "en")).toEqual([]);
+  });
+  it("дверь в пустоту: с комнатами и без (лист «не легло» — только число); RU и EN", () => {
+    expect(celostnostLines(withC([{ kod: "dver_v_pustotu", n: 2, komnaty: ["Коридор", "Кухня"] }]))).toEqual(["Целостность плана: двери в пустоту: 2 (рядом «Коридор», «Кухня»)"]);
+    expect(celostnostLines(withC([{ kod: "dver_v_pustotu", n: 2, komnaty: ["Коридор", "Кухня"] }]), "en")).toEqual(["Plan integrity: doors into nothing: 2 (next to “Коридор”, “Кухня”)"]);
+    expect(celostnostLines(withC([{ kod: "dver_v_pustotu", n: 9 }]))).toEqual(["Целостность плана: двери в пустоту: 9"]);
+    expect(celostnostLines(withC([{ kod: "dver_v_pustotu", n: 9 }]), "en")).toEqual(["Plan integrity: doors into nothing: 9"]);
+  });
+  it("остальные виды: по строке на вид, у контура — стены; все RU и EN", () => {
+    const all = withC([
+      { kod: "nalozhenie", n: 1, komnaty: ["Кухня", "Комната"] }, { kod: "samoperesechenie", n: 1, komnaty: ["Комната"] }, { kod: "proyom_za_stenoj", n: 1 },
+      { kod: "proyomy_nalezayut", n: 2 }, { kod: "kontur_ne_zamknut", n: 1, steny: ["w_top", "w_right"] },
+    ]);
+    expect(celostnostLines(all)).toEqual([
+      "Целостность плана: комнаты налезают друг на друга, пар: 1 («Кухня», «Комната»)",
+      "Целостность плана: контур комнаты пересекает сам себя, комнат: 1 («Комната»)",
+      "Целостность плана: проёмы вылезли за конец своей стены: 1",
+      "Целостность плана: проёмы одной стены налезают друг на друга: 2",
+      "Целостность плана: наружные стены не замыкают контур (внутренние стены на внешнем краю: w_top, w_right)",
+    ]);
+    expect(celostnostLines(all, "en")).toHaveLength(5);
+    expect(celostnostLines(all, "en").every((t) => t.startsWith("Plan integrity: "))).toBe(true);
+    expect(celostnostLines(withC([{ kod: "kontur_ne_zamknut", n: 1 }]))).toEqual(["Целостность плана: наружные стены не замыкают контур"]);
+  });
+  it("схема: только известный вид, n ≥ 1, не больше 8 комнат", () => {
+    expect(etazhiBlock.safeParse({ ...BLOCK, celostnost: [{ kod: "koridor_uzkij", n: 1 }] }).success).toBe(false);
+    expect(etazhiBlock.safeParse({ ...BLOCK, celostnost: [{ kod: "nalozhenie", n: 0 }] }).success).toBe(false);
+    expect(etazhiBlock.safeParse({ ...BLOCK, celostnost: [{ kod: "nalozhenie", n: 1, komnaty: Array.from({ length: 9 }, (_, i) => `К${i}`) }] }).success).toBe(false);
   });
 });
 
