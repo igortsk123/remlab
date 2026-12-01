@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-11-20
+last_verified: 2026-12-01
 review_after: 2026-12-28
 ---
 
@@ -35,8 +35,8 @@ review_after: 2026-12-28
 **С 16.10 (demo-06/07, ADR-0297/0298):** пол и стены витрины — опции места из группы застройщика (`source.floorChoiceOf`,
 `source.finishChoiceOf(hit,"wall")`, `?opt=`), итоги `totals.bySettlement`/`byBudget` (ADR-0308); UK-двойник — курс × маска (ADR-0328, `demo-mask.ts`) — Tier 2.
 **С 11–12.11:** свет F + шторы (ADR-0367), пол CC0 (ADR-0365, `data/flat3d/floor-scans.json`), картины (ADR-0366,
-`lib/configurator/wall-art.ts`); прогулка `lib/viewer3d/walk-motion.ts` (и телефон касанием — `lib/viewer3d/walk-aim.ts`, ADR-0387); «Переместить» как в Sims, поворот 90° (ADR-0378);
+`lib/configurator/wall-art.ts`); прогулка `lib/viewer3d/walk-motion.ts` (телефон — `walk-aim.ts`, ADR-0387); «Переместить» как в Sims, поворот 90° (ADR-0378);
 двери и ковёр — `lib/viewer3d/opening-ir.ts`, `lib/viewer3d/kits/bedroom.ts:buildRug` — Tier 2 § «Движок сцены 3D».
-**Нет:** маски перекраски, лайтмапов, косых комнат. **Открыто:** `furniture.json`; кухня (`lib/viewer3d/kits/kitchen.ts`) на паузе (08.11).
+**Косые комнаты** (30.11) — `lib/viewer3d/rooms.ts:buildPolyRoom`. **Нет:** маски перекраски, лайтмапов. **Открыто:** `furniture.json`; кухня (`lib/viewer3d/kits/kitchen.ts`) на паузе (08.11).
 
-**Уроки:** `lessons/flat3d-configurator.md` · **Tier 2:** `../domain/flat3d-configurator.md` · [[demo-planner]]
+**Уроки:** `lessons/flat3d-configurator.md` · Tier 2 — в шапке · [[demo-planner]]
