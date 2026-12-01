@@ -1118,7 +1118,6 @@ def test_polosa_sg_oba_ustojchivost():
     assert PL._ustojchiva(o, {"prosli": []}, dict(R, polosa_sg_oba=False)) == ""
 
 
-
 def _izgib_list(xk, sdvig_px, dolya=0.35):
     """лист: перегородка p нарисована прямо по x = 300; последние `dolya` её длины на картинке уходят дугой вбок до sdvig_px (изгиб страницы у корешка —
     Воронеж w13); у Клода p — по x = xk."""
@@ -1169,3 +1168,62 @@ def test_cep_izlom_odnim_vektorom():
     assert len(k0) == 2, k0
     k8 = P._kandidaty(_pred(), _geo(28.0), topx, 1.0, set(), RP)
     assert len(k8) == 2, k8
+
+
+def _konec_sintez(dl, dr, xl=200.0, xr=300.0):
+    """три соосные стены по y=0: найденные l (0..xl) и r (xr..500) сдвинуты по y на dl и dr, между ними — m без своей полосы."""
+    walls = [{"id": "l", "thickness": 40, "kind": "exterior"}, {"id": "m", "thickness": 40, "kind": "exterior"}, {"id": "r", "thickness": 40, "kind": "exterior"}]
+    xs = [(0.0, xl), (xl, xr), (xr, 500.0)]
+    plan = {"units": "cm", "levels": [{"walls": [dict(w, **{"from": [a, 0.0], "to": [b, 0.0]}) for w, (a, b) in zip(walls, xs)], "rooms": [], "openings": []}]}
+    cur = copy.deepcopy(plan)
+    for w, d in ((cur["levels"][0]["walls"][0], dl), (cur["levels"][0]["walls"][2], dr)):
+        w["from"][1] += d
+        w["to"][1] += d
+    wcm = [(np.array([a, 0.0]), np.array([b, 0.0])) for a, b in xs]
+    geo = {0: (plan["levels"][0]["walls"], wcm, {})}
+    prinyaty = [{"li": 0, "ch": [0], "n0": np.array([0.0, 1.0]), "d": {0: dl}}, {"li": 0, "ch": [2], "n0": np.array([0.0, 1.0]), "d": {2: dr}}]
+    pred = {(0, 1): {"reshenie": "net", "prichina": "полоса: полосы нет"}}
+    return plan, cur, prinyaty, geo, pred
+
+
+def test_konec_za_stykom_mezhdu_dvumya():
+    """Владелец TG 3136: две найденные соседки сдвинулись на 12 см — стена между ними (своей полосы нет) едет за ними обоими концами, с пометкой
+    «вычислена по соседям»; −контроль: соседки разошлись в разные стороны (поворот 13°) — угол к соседу меняется больше konec_ugol_grad, не трогаем."""
+    plan, cur, prinyaty, geo, pred = _konec_sintez(12.0, 12.0)
+    out, ids = P.konec_za_stykom(plan, cur, prinyaty, geo, pred, 1.0, RP)
+    m = out["levels"][0]["walls"][1]
+    assert ids == ["m"] and abs(m["from"][1] - 12.0) < 0.01 and abs(m["to"][1] - 12.0) < 0.01, (ids, m)
+    assert pred[(0, 1)]["reshenie"] == "podtyanuta" and "по соседям" in pred[(0, 1)]["prichina"]
+    plan, cur, prinyaty, geo, pred = _konec_sintez(12.0, -12.0)
+    out, ids = P.konec_za_stykom(plan, cur, prinyaty, geo, pred, 1.0, RP)
+    assert ids == [] and out is cur and "угол" in pred[(0, 1)]["po_sosedyam_net"], pred
+
+
+def test_konec_za_stykom_odin_sosed():
+    """Один найденный соосный сосед l (+8 см): m едет вдоль своей нормали на его сдвиг, если второй конец — у поперечной r (её конец скользит по своей линии);
+    −контроль: r соосна и не сдвинута — стык m–r рвётся, check_all красный, не трогаем; найденных нет — ничего."""
+    plan, cur, prinyaty, geo, pred = _konec_sintez(8.0, 0.0)
+    for p in (plan, cur):
+        p["levels"][0]["walls"][2].update({"from": [300.0, 0.0], "to": [300.0, -200.0]})
+    geo[0][1][2] = (np.array([300.0, 0.0]), np.array([300.0, -200.0]))
+    out, ids = P.konec_za_stykom(plan, cur, prinyaty[:1], geo, pred, 1.0, RP)
+    m, r = out["levels"][0]["walls"][1], out["levels"][0]["walls"][2]
+    assert ids == ["m"] and abs(m["from"][1] - 8.0) < 0.01 and abs(m["to"][1] - 8.0) < 0.01, m
+    assert abs(r["from"][0] - 300.0) < 0.01 and abs(r["from"][1] - 8.0) < 0.01, r
+    plan, cur, prinyaty, geo, pred = _konec_sintez(8.0, 0.0)
+    out, ids = P.konec_za_stykom(plan, cur, prinyaty[:1], geo, pred, 1.0, RP)
+    assert ids == [] and "стыки" in pred[(0, 1)]["po_sosedyam_net"], pred
+    plan, cur, _pr, geo, pred = _konec_sintez(8.0, 8.0)
+    assert P.konec_za_stykom(plan, cur, [], geo, pred, 1.0, RP) == (cur, [])
+
+
+def test_tenzor_kesh_po_samomu_listu():
+    """Кэш структурного тензора держит сам лист: новый лист того же размера получает свой тензор, не прежний (ключ по id(g) отдавал тензор удалённого листа —
+    test_polosa_krupnyj_tolko_gde_b_molchit падал по порядку тестов, 01.12)."""
+    g1 = np.zeros((40, 40), np.uint8)
+    g1[:, 20:] = 255
+    J1 = PL._tenzor(g1)
+    g2 = np.zeros((40, 40), np.uint8)
+    g2[20:, :] = 255
+    J2 = PL._tenzor(g2)
+    assert PL._TENZ["g"] is g2 and float(J2[2].max()) > 0 and float(J2[0].max()) == 0.0 and float(J1[0].max()) > 0

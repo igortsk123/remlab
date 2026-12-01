@@ -408,15 +408,15 @@ _TENZ = {}
 
 
 def _tenzor(g):
-    """структурный тензор листа (Собель по сглаженному σ 1, окно σ 1,5) → (Jxx, Jxy, Jyy); один на картинку (кэш по id и размеру)."""
-    key = (id(g), g.shape)
-    if key not in _TENZ:
+    """структурный тензор листа (Собель по сглаженному σ 1, окно σ 1,5) → (Jxx, Jxy, Jyy); один на картинку. Кэш держит САМ лист и сверяет `is`:
+    ключ по id(g) отдавал тензор удалённого листа новому того же размера (id переиспользуется после сборки мусора — тест падал по порядку/под нагрузкой)."""
+    if _TENZ.get('g') is not g:
         cv2 = _P()._tl()._cv2()
         gf = cv2.GaussianBlur(g.astype(np.float32), (0, 0), 1.0)
         gx, gy = cv2.Sobel(gf, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(gf, cv2.CV_32F, 0, 1, ksize=3)
         _TENZ.clear()
-        _TENZ[key] = tuple(cv2.GaussianBlur(m, (0, 0), 1.5) for m in (gx * gx, gx * gy, gy * gy))
-    return _TENZ[key]
+        _TENZ.update(g=g, J=tuple(cv2.GaussianBlur(m, (0, 0), 1.5) for m in (gx * gx, gx * gy, gy * gy)))
+    return _TENZ['J']
 
 
 def _bilin(img, x, y):
