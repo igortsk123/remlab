@@ -1047,6 +1047,19 @@ def _kandidaty(pred, geo, topx, s, zam, R):
     return out
 
 
+def vedut_polosy(c, pred, li, R):
+    """дверь едет со своей стеной (владелец TG 3145): все ведущие цепочки c — Б-полоса, прошедшая все проверки (решение «двигать»), с опорой
+    ≥ `polosa_opora_min` на обеих гранях. Тогда попутчик без своей полосы и почти весь в проёмах едет за ними; иначе — сторож `cep_proemy_dolya`."""
+    if R.get('cep_proemy_za_polosoj') is not True or not c['dv']:
+        return False
+    for j in c['dv']:
+        p = pred[(li, j)]
+        op = (p.get('polosa_zamer') or {}).get('opora')
+        if not (p.get('polosa') and p.get('reshenie') == 'dvigat' and op and min(op) >= R['polosa_opora_min']):
+            return False
+    return True
+
+
 def _primenit(plan0, kand, geo, topx, s, dt, k, TC, R, pred):
     """По очереди (уверенные первыми): перенос с закреплёнными соседями, ворота. → (план, [принятые кандидаты])."""
     import hold_b as HB
@@ -1089,7 +1102,10 @@ def _primenit(plan0, kand, geo, topx, s, dt, k, TC, R, pred):
                 b1 = share(dt, p0, p1, tol, skip_t)
                 pred[(li, i)]['chernila'] = [None if b0 is None else round(b0, 2), None if b1 is None else round(b1, 2)]
                 if i not in c['dv'] and b0 is None and sum(wd for _o, wd in opens.get(i, [])) >= R['cep_proemy_dolya'] * st.L:
-                    why = 'у соосной %s проёмы, проверить нечем' % w.get('id')      # линия дверей не едет за чужой полосой (мерка 471: 2 из 2 таких — порча)
+                    if vedut_polosy(c, pred, li, R):                   # дверь едет со своей стеной за ведущими с полосой и опорой (TG 3145)
+                        pred[(li, i)]['za_polosoj'] = True
+                        continue
+                    why = 'у соосной %s проёмы, проверить нечем' % w.get('id')      # ведущий без своей полосы: линия дверей не едет (мерка 471: 2 из 2 — порча)
                     break
                 if b0 is not None and b1 is not None and b1 < b0 - R['chernila_zapas']:
                     why = 'в коридоре стены чернил меньше' + ('' if i in c['dv'] else ' (у соосной %s)' % w.get('id'))

@@ -1248,3 +1248,32 @@ def test_shag0_storozh_soglasie_startov():
     assert f2 is None and z2["prichina"].startswith("сбитые старты не сходятся") and z2["fit_kandidat"] and len(z2["starty"]) == 4, z2
     f3, z3 = SV.sovmestit(plan, g, fb, dict(R0, shag0_starty=0))
     assert f3 is not None and "starty" not in z3 and _uhod_cm(f3, f1, plan) <= 1e-6
+
+
+def test_polosa_dver_edet_so_stenoj(monkeypatch):
+    """Дверь едет со своей стеной (владелец TG 3145, Воронеж a1-211010 w7–w9): перегородка из двух соосных кусков, p2 — почти вся дверь, своей полосы
+    нет; ведущий p1 — Б-полоса с опорой на обеих гранях. Плохой ловит: сторож «у соосной проёмы» держал всю цепочку — теперь оба куска встают на
+    середину полосы, дверь d1 остаётся на p2 с тем же смещением. −контроли: выключатель false — цепочка стоит, как было; ведущий без своей полосы
+    (замер толщины, мерка 471) — `test_b_soosnaya_s_proemami_ne_edet`, сторож держит."""
+    import tolshchina_sintez as SZ
+    plan = _plan_s_dveryu()
+    img, _, (ox, oy) = SZ.render(plan, 'kontur', TT.S, dict(TT.TRUTH, p1=0.15, p2=0.15), 7)
+    g = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    fit = {'scale_px_per_unit_cm': TT.S, 'shift_px': [ox, oy]}
+    p = copy.deepcopy(plan)
+    for w in p['levels'][0]['walls']:
+        if w['id'] in ('p1', 'p2'):
+            w['from'] = [w['from'][0] + 8, w['from'][1]]
+            w['to'] = [w['to'][0] + 8, w['to'][1]]
+    p2, gm, fm = _melkij(p, g, fit, monkeypatch)
+    p3, zh = P.podtyanut(p2, gm, fm, dict(RP, cep_proemy_za_polosoj=False))                       # было: сторож держит цепочку
+    by = {r['id']: r for r in zh['steny']}
+    assert by['p1']['reshenie'] == 'net' and 'проёмы' in by['p1']['prichina'], by['p1']
+    assert abs(_x(p3, 'p1') - 308) < 1e-6 and abs(_x(p3, 'p2') - 308) < 1e-6
+    p3, zh = P.podtyanut(p2, gm, fm, RP)                                                          # стало: дверь едет со стеной
+    by = {r['id']: r for r in zh['steny']}
+    assert by['p1']['reshenie'] == 'podtyanuta' and by['p1'].get('polosa') and min(by['p1']['polosa_zamer']['opora']) >= RP['polosa_opora_min'], by['p1']
+    assert by['p2']['reshenie'] == 'podtyanuta' and by['p2'].get('za_polosoj'), by['p2']
+    assert abs(_x(p3, 'p1') - 300) <= 2.5 and abs(_x(p3, 'p2') - 300) <= 2.5, (_x(p3, 'p1'), _x(p3, 'p2'))
+    d1 = next(o for o in p3['levels'][0]['openings'] if o['id'] == 'd1')
+    assert d1['wall'] == 'p2' and d1['offset'] == 15 and d1['width'] == 120, d1
