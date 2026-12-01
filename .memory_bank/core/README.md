@@ -19,7 +19,7 @@
 | `catalog.md` | catalog | Каталог — загрузка из фидов/API, свежесть, сторожа | `../domain/catalog-enrichment.md` | 2026-11-19 |
 | `data-model.md` | data-model | Схема БД, миграции, pgvector | `../../docs/tech-spec-ts-stack.md` | 2026-11-26 |
 | `demo-planner.md` | demo-planner | Демо-планировщик для партнёра — расстановка и кадр | `../domain/demo-planner-ui.md` | 2026-11-18 |
-| `demo-scenarios.md` | demo-scenarios | Сценарии /demo — кнопки, проверки, дефекты | `../domain/demo-scenario-map.md` | 2026-11-13 |
+| `demo-scenarios.md` | demo-scenarios | Сценарии /demo — кнопки, проверки, дефекты | `../domain/demo-scenario-map.md` | 2026-12-01 |
 | `estimate.md` | estimate | Смета — калькуляторы, /go/ реф | `../domain/pricing-works-ru.md` | 2026-11-18 |
 | `etazhi-plans.md` | etazhi-plans | Этажи — РФ-планы → 3D: чтение нейросетью, проверки, набор | `../domain/etazhi-vneshnee-issledovanie-2026-11-26.md` | 2026-11-30 |
 | `furniture.md` | furniture | Мебель — сеты, визуализация | `../domain/viz-fidelity-playbook.md` | 2026-11-19 |

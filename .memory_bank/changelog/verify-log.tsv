@@ -453,3 +453,6 @@ date	doc	reason	claims	mismatch	fixed	note
 2026-11-27	core/demo-planner.md	rotation	30	0	0	
 2026-11-27	lessons/floorplan-trial.md	code	17	2	2	
 2026-11-27	core/agent-trial.md	code	1	0	0	
+2026-11-30	.memory_bank/core/room-measurement.md	code	1	1	1	
+2026-11-30	.memory_bank/domain/pipeline-order-details.md	code	2	2	2	
+2026-12-01	core/demo-scenarios.md	rotation	37	2	2	
