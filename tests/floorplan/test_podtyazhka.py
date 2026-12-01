@@ -1159,14 +1159,44 @@ def test_izgib_lista_priznak():
     assert iz["sten"] == 1 and iz["progib_cm"] >= RP["izgib_progib_cm_min"] and iz["est"] is True, (iz, [x.get("polosa_zamer") for x in zh["steny"]])
     pk, g0, fit = _izgib_list(310, 0)
     _p0, zh0 = P.podtyanut(pk, g0, fit, RP)
-    assert zh0["svodka"]["izgib"] == {"sten": 0, "progib_cm": 0.0, "est": False}, zh0["svodka"]["izgib"]
+    iz0 = zh0["svodka"]["izgib"]
+    assert {kk: iz0[kk] for kk in ("sten", "progib_cm", "est", "soosnye_cm", "soosnye_est")} == {"sten": 0, "progib_cm": 0.0, "est": False, "soosnye_cm": 0.0,
+                                                                                             "soosnye_est": False}, iz0
     _p4, zh4 = P.podtyanut(pk, g, fit, dict(RP, izgib_lista=False))
-    assert "izgib" not in zh4["svodka"]
+    assert "sten" not in zh4["svodka"].get("izgib", {}) and "izgib" not in P.podtyanut(pk, g, fit, dict(RP, izgib_lista=False, izgib_soosnye=False))[1]["svodka"]
     na = [(0, 0.0, 5.0, 10.0), (1, 1.0, 5.4, 10.0)]                                     # прямая y = 5: куски 0, 1 на ней; хвост 2, 3 уходит дугой к концу
     hv = [(2, 2.0, 9.0, 10.0), (3, 3.0, 11.0, 10.0), (3, 3.0, 25.0, 5.0)]               # (кусок, x, середина, ширина); ширина 5 — чужая линия, не берём
     assert PL.progib_cm((0.0, 5.0), na, na + hv, 1.0, 4, 1.0, 0.15) == 6.0
     sered = [(0, 0.0, 5.0, 10.0), (1, 1.0, 9.0, 10.0), (2, 2.0, 5.2, 10.0), (3, 3.0, 4.9, 10.0)]   # одиночный кусок в середине на 4 — чужая линия, не дуга
     assert PL.progib_cm((0.0, 5.0), [sered[0], sered[2], sered[3]], sered, 1.0, 4, 1.0, 0.15) == 0.2
+
+
+def _soos_plan(ys, xs=(0, 300, 600, 900)):
+    """уровень: стены a, b, c подряд по x, каждая на своей высоте ys (см)."""
+    return {"units": "cm", "levels": [{"walls": [{"id": n, "from": [xs[i], ys[i][0]], "to": [xs[i + 1], ys[i][1]], "thickness": 0.4}
+                                                  for i, n in enumerate("abc")]}]}
+
+
+def test_izgib_soosnye_razoshlis():
+    """Второй признак «изгиб» — соосные разошлись (директор router 01.12): a, b, c — одна прямая Клода (y = 0); a и b найдены на листе и легли на 10 и 4 см —
+    разошлись на 6 см > порога 4, est; c не найдена (net) — не в счёт. −контроли: обе на 10 — 0; b с разворотом до 5,9 см — да; у Клода настоящий уступ
+    12 см (b на y = 12; лист прямой — после подтяжки уступ тот же) — не одна прямая, 0; b «по соседям» — её место не с листа, 0; выключатель — полей нет."""
+    pr = {(0, 0): {"reshenie": "podtyanuta"}, (0, 1): {"reshenie": "podtyanuta", "ochered": "цепочка"}, (0, 2): {"reshenie": "net"}}
+    p0 = _soos_plan([(0, 0), (0, 0), (0, 0)])
+    r = P.soosnye_razoshlis(p0, _soos_plan([(10, 10), (4, 4), (0, 0)]), pr, 1.0, RP)
+    assert r == {"soosnye_cm": 6.0, "soosnye_pary": 1, "soosnye_steny": ["a", "b"], "soosnye_est": True}, r
+    assert P.soosnye_razoshlis(p0, _soos_plan([(10, 10), (10, 10), (0, 0)]), pr, 1.0, RP)["soosnye_est"] is False
+    rv = P.soosnye_razoshlis(p0, _soos_plan([(10, 10), (10, 16), (0, 0)]), pr, 1.0, RP)
+    assert rv["soosnye_est"] is True and 5.5 <= rv["soosnye_cm"] <= 6.0, rv
+    pu = _soos_plan([(0, 0), (12, 12), (12, 12)])                                                      # уступ у Клода — не одна прямая
+    ru = P.soosnye_razoshlis(pu, _soos_plan([(0, 0), (12, 12), (12, 12)]), {**pr, (0, 2): {"reshenie": "na_meste"}}, 1.0, RP)
+    assert ru["soosnye_cm"] == 0.0 and ru["soosnye_est"] is False and P._soosnye_gruppy(P._level_geom(pu["levels"][0], 1.0)[1], RP) == [[1, 2]], ru
+    rs = P.soosnye_razoshlis(p0, _soos_plan([(10, 10), (4, 4), (0, 0)]), {**pr, (0, 1): {"reshenie": "podtyanuta", "ochered": "по соседям"}}, 1.0, RP)
+    assert rs["soosnye_est"] is False and rs["soosnye_cm"] == 0.0, rs
+    pk, g0, fit = _izgib_list(310, 0)
+    _p, zh = P.podtyanut(pk, g0, fit, dict(RP, izgib_soosnye=False))
+    assert "soosnye_cm" not in zh["svodka"]["izgib"]
+    assert RP["izgib_soosnye"] is True and RP["izgib_soosnye_cm"] == 4.0
 
 
 def test_izgib_pole_itoga():
@@ -1175,8 +1205,11 @@ def test_izgib_pole_itoga():
     import try_etazhi as TE
     import test_pipeline as TPL
     assert TE.izgib_lista_pole(None) is None and TE.izgib_lista_pole({'stroka': '', 'svodka': {}}) is None
-    v = TE.izgib_lista_pole({'svodka': {'izgib': {'sten': 5, 'progib_cm': 1.0, 'est': False}}})
-    assert v == {'sten': 5, 'progibCm': 1.0, 'est': False}
+    v = TE.izgib_lista_pole({'svodka': {'izgib': {'sten': 5, 'progib_cm': 1.0, 'est': False, 'soosnye_cm': 6.2, 'soosnye_pary': 2, 'soosnye_steny': ['w7', 'w10'],
+                                                  'soosnye_est': True}}})
+    assert v == {'sten': 5, 'progibCm': 1.0, 'est': False, 'soosnyeCm': 6.2, 'soosnyePary': 2, 'soosnyeSteny': ['w7', 'w10'], 'soosnyeEst': True}, v
+    assert TE.izgib_lista_pole({'svodka': {'izgib': {'soosnye_cm': 0.0, 'soosnye_pary': 0, 'soosnye_steny': [], 'soosnye_est': False}}}) == {
+        'soosnyeCm': 0.0, 'soosnyePary': 0, 'soosnyeSteny': [], 'soosnyeEst': False}
     sch = TPL.SCHEMA['properties']['etazhi']['properties']['izgib']
     assert TPL.check(sch, v) == [] and TPL.check(sch, dict(v, tekst='план нужен ровный')), TPL.check(sch, v)
 

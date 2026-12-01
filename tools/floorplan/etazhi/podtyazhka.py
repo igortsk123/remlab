@@ -1359,7 +1359,76 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
     sv['prichiny'] = dict(pr.most_common())
     if R.get('izgib_lista'):
         sv['izgib'] = izgib_lista(zh['steny'], R)
+    if R.get('izgib_soosnye'):
+        sv.setdefault('izgib', {}).update(soosnye_razoshlis(plan, cur if prinyaty else plan, pred, k, R))
     return (cur if prinyaty else plan), zh
+
+
+def _soosnye_gruppy(wcm, R):
+    """[[индексы]] — стены одной прямой Клода (не обязательно смежные): угол ≤ izgib_soosnye_ugol_grad, оба конца в cep_zazor_cm от прямой другой."""
+    n = len(wcm)
+    sn = math.sin(math.radians(R['izgib_soosnye_ugol_grad']))
+    par = list(range(n))
+
+    def f(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+    for i in range(n):
+        A, B = wcm[i]
+        Li = float(np.hypot(*(B - A)))
+        if Li < 1e-6:
+            continue
+        ui = (B - A) / Li
+        ni = np.array([-ui[1], ui[0]])
+        for j in range(i + 1, n):
+            C, D = wcm[j]
+            Lj = float(np.hypot(*(D - C)))
+            if Lj < 1e-6:
+                continue
+            uj = (D - C) / Lj
+            if abs(float(ui[0] * uj[1] - ui[1] * uj[0])) <= sn and max(abs(float((C - A) @ ni)), abs(float((D - A) @ ni))) <= R['cep_zazor_cm']:
+                par[f(i)] = f(j)
+    gr = {}
+    for i in range(n):
+        gr.setdefault(f(i), []).append(i)
+    return [g for g in gr.values() if len(g) > 1]
+
+
+def _razoshlis_cm(ab, cd):
+    """насколько две стены не на одной прямой, см: наибольшее удаление концов одной от прямой другой (меньшее из двух направлений) — и уступ, и разворот."""
+    def ot(p, q):
+        (A, B), (C, D) = p, q
+        u = (B - A) / max(float(np.hypot(*(B - A))), 1e-9)
+        nn = np.array([-u[1], u[0]])
+        return max(abs(float((C - A) @ nn)), abs(float((D - A) @ nn)))
+    return min(ot(ab, cd), ot(cd, ab))
+
+
+def soosnye_razoshlis(plan0, plan1, pred, k, R):
+    """второй признак листа «изгиб» — «соосные разошлись» (директор router 01.12, TG 3149; Воронеж: правая наружная одной линии Клода легла w7–w8 на 24 см,
+    w10–w11 на 18–19 см — огрех у двери): стены одной прямой Клода, обе найденные на листе (подтянута своей полосой/цепочкой или «на месте»; «по соседям»
+    и оставленные не в счёт — их место не с листа), после подтяжки на разных параллелях или углах больше izgib_soosnye_cm. Уступ, который у Клода есть,
+    — не одна прямая, не в счёт. → {'soosnye_cm' — наибольшее расхождение, 'soosnye_pary' — пар больше порога, 'soosnye_steny' — пара с наибольшим, 'soosnye_est'}."""
+    hud, par, steny = 0.0, 0, []
+    for li, (lv0, lv1) in enumerate(zip(plan0.get('levels') or [], plan1.get('levels') or [])):
+        walls, w0, _o = _level_geom(lv0, k)
+        _w, w1, _o = _level_geom(lv1, k)
+
+        def nashli(i):
+            p = pred.get((li, i)) or {}
+            return p.get('reshenie') == 'na_meste' or (p.get('reshenie') == 'podtyanuta' and p.get('ochered') != 'по соседям')
+        for gr in _soosnye_gruppy(w0, R):
+            ok = [i for i in gr if nashli(i)]
+            for a in range(len(ok)):
+                for b in range(a + 1, len(ok)):
+                    i, j = ok[a], ok[b]
+                    d = _razoshlis_cm(w1[i], w1[j])
+                    par += d > R['izgib_soosnye_cm']
+                    if d > hud:
+                        hud, steny = d, [walls[i].get('id'), walls[j].get('id')]
+    return {'soosnye_cm': round(hud, 1), 'soosnye_pary': int(par), 'soosnye_steny': steny, 'soosnye_est': par > 0}
 
 
 def izgib_lista(steny, R):

@@ -2212,12 +2212,19 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
 
 def izgib_lista_pole(pt: dict | None) -> dict | None:
     """признак листа «изгиб» (владелец TG 3149: изгиб не лечим, нужна детекция; подсказку человеку — после макета) из сводки подтяжки `podtyazhka_sten`
-    → поле итога `etazhi.izgib` {sten — стен легло только по кускам, progibCm — наибольший прогиб дуги, est — изгиб по порогам podtyazhka.json izgib_*};
-    признака нет (подтяжка выкл/сбой, `izgib_lista` false) — None, поля нет."""
+    → поле итога `etazhi.izgib` {sten — стен легло только по кускам, progibCm — наибольший прогиб дуги, est — изгиб по порогам podtyazhka.json izgib_*;
+    soosnyeCm/soosnyePary/soosnyeSteny/soosnyeEst — «соосные разошлись»}; каждая часть — своим выключателем (izgib_lista, izgib_soosnye);
+    признака нет (подтяжка выкл/сбой, оба выключены) — None, поля нет."""
     iz = ((pt or {}).get('svodka') or {}).get('izgib')
     if not iz:
         return None
-    return {'sten': int(iz['sten']), 'progibCm': float(iz['progib_cm']), 'est': bool(iz['est'])}
+    v = {}
+    if 'sten' in iz:
+        v.update(sten=int(iz['sten']), progibCm=float(iz['progib_cm']), est=bool(iz['est']))
+    if 'soosnye_cm' in iz:
+        v.update(soosnyeCm=float(iz['soosnye_cm']), soosnyePary=int(iz['soosnye_pary']), soosnyeSteny=[str(x) for x in iz['soosnye_steny']][:2],
+                 soosnyeEst=bool(iz['soosnye_est']))
+    return v or None
 
 
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:

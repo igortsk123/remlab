@@ -466,11 +466,17 @@ export const etazhiBlock = z.object({
   })).max(8).optional(),
   /** признак листа «изгиб» (владелец TG 3149, T-20261201-razmytaya-polosa: изгиб страницы не лечим, нужна автоматическая детекция): `sten` — стен, легших в подтяжке
    *  только по кускам, `progibCm` — наибольший прогиб дуги у них, см, `est` — изгиб по порогам `etazhi/rules/podtyazhka.json` (izgib_*). Служебное поле, текста
-   *  человеку нет (подсказку «план нужен ровный» — после макета владельцу). Нет поля — подтяжка выключена, признак выключен или раннер прежний. */
+   *  человеку нет (подсказку «план нужен ровный» — после макета владельцу). `soosnye*` — второй признак «соосные разошлись»: стены одной прямой Клода, обе
+   *  найденные на листе, после подтяжки на разных параллелях/углах — наибольшее расхождение, см, пар больше порога, пара стен с наибольшим, итог по порогу.
+   *  Каждая часть — своим выключателем (`izgib_lista`, `izgib_soosnye`): выключенной части полей нет. Нет поля — подтяжка выключена, оба признака выключены или раннер прежний. */
   izgib: z.object({
-    sten: z.number().int().nonnegative().max(999),
-    progibCm: z.number().nonnegative().max(1000),
-    est: z.boolean(),
+    sten: z.number().int().nonnegative().max(999).optional(),
+    progibCm: z.number().nonnegative().max(1000).optional(),
+    est: z.boolean().optional(),
+    soosnyeCm: z.number().nonnegative().max(10000).optional(),
+    soosnyePary: z.number().int().nonnegative().max(9999).optional(),
+    soosnyeSteny: z.array(z.string().max(80)).max(2).optional(),
+    soosnyeEst: z.boolean().optional(),
   }).optional(),
 });
 
