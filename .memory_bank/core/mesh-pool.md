@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 review_after: 2026-12-05
 ---
 
@@ -24,7 +24,7 @@ review_after: 2026-12-05
 
 **Транспорт (ADR-0317):** очередь Salad (Job Queue) — группа с `queue_connection` при создании, посредник `queue_proxy.py` (порт 8001)
 отдаёт машину задания; транспорт `auto` по правилам группы. SSH (молчит на ~половине машин) — запасной.
-Боевая — `mesh-q-low-1`; «живая» = есть машины (`infra/server/salad-deadman.py`, Tier 2 § 7).
+Боевая Hunyuan была `mesh-q-low-1` (снята); «живая» = есть машины (`infra/server/salad-deadman.py`, Tier 2 § 7).
 
 **Деньги.** Платим за `running`, не за работу (ADR-0135). **Потолок 2 ₽/меш (ADR-0313 → 0370, `tools/scout/rules/salad-groups.json:price_ceiling`):**
 сторож цены `tools/scout/salad/mesh_price.py` в цикле `money_guard.py:price_tick` судит по средней за 24 ч, если окно группы ≥ 8 ч

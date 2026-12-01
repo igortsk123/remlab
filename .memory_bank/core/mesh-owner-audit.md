@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 review_after: 2026-12-05
 ---
 
@@ -19,7 +19,7 @@ review_after: 2026-12-05
 Вход — ссылка с ключом (ADR-0197). Переделка — в ОБЩУЮ очередь; **2 ручные переделки на товар**; счётчик
 «просмотрено»; «есть 3D» — по sku партии (урок 421).
 
-**Прод** (`db/schema.ts`: `mesh_audit_items`, `mesh_audit_decisions` — отмена удаляет строку; `mesh_audit_cancellations`, `mesh_audit_batches`): клик = транзакция
+**Прод** (`db/schema.ts`: `mesh_audit_items`, `mesh_audit_decisions` — отмена удаляет строку; `mesh_audit_cancellations`; партии — `db/init/010-…`): клик = транзакция
 (`lib/mesh-audit/repo-decisions.ts:decide`); правила
 `lib/mesh-audit/rules.ts` — 409 устаревшей вкладке, лимит, `(sku, попытка)` уникален.
 Ручки `app/api/lab/mesh-audit/*`, карточка `components/lab/MeshAuditCard.tsx`; тесты `tests/unit/mesh-audit.test.ts`.
@@ -41,6 +41,6 @@ review_after: 2026-12-05
 **Проверка мешей `/lab/mesh-check` (13.11, T-118):** «ок»/«брак» + комментарий к модели; журнал навсегда
 (`db/init/035-mesh-audit-marks.sql`, `lib/mesh-audit/marks.ts`), снимок 1024 — `mesh_audit_posters.py --hd`.
 
-**Вырезка `/lab/cutout-check` (T-104):** `db/init/039-cutout-check.sql`, заливка `tools/scout/cutout_check_sync.py`; проверка — урок 776.
+**Вырезка `/lab/cutout-check` (T-104):** `db/init/039-cutout-check.sql`, заливка `tools/scout/cutout_check_sync.py`; урок 776.
 
 **Tier 2:** `../completed_plans/mesh-owner-audit.md`.
