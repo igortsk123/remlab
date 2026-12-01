@@ -58,6 +58,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import trial_room as TR  # noqa: E402  (кладёт солвер в sys.path)
+import trial_walls as TW  # noqa: E402  (А3: толщина стен у ребра контура)
 import trial_demo as TD  # noqa: E402  (исход гостиной — `outcome_of`: «нет места» / «нет товаров», T-20261110-09)
 import product_names as PN  # noqa: E402  (ЕДИНОЕ правило названия товара: витрина и туры, T-20261119-97)
 
@@ -879,7 +880,7 @@ def core_geometry(panel: dict, room: dict, cfg: dict) -> dict:
     ours, amb = TR._openings_of(panel, room, cfg)
     if amb:
         raise TR.Refusal('opening_ambiguous', '; '.join(f"{o['kind']} {o['widthCm']:.0f} см в {o['_d']:.0f} см от стены" for o in amb))
-    fr = TR.ortho_frame(room['contour'], cfg)
+    fr = TR.room_frame(panel, room, cfg)
     ops = TR.place_openings(fr, ours, cfg)
     rects = [g.bounds for g in largest_free_rectangles(fr['poly'], min_side_cm=cfg['core_min_side_cm'], limit=24)]
     if not rects:
@@ -915,15 +916,34 @@ def annexes_of(panel: dict, room: dict, geo: dict, cfg: dict) -> list:
     return TR.annexes(m[0], m[1], cfg) if m else []
 
 
+def frames_of(panel: dict, room: dict, cfg: dict) -> list:
+    """Кадры комнаты по порядку предпочтения: нынешний (`room_frame`: при А3 — по внутренним граням) и, если он иной, осевой `ortho_frame`: готовая коробка
+    могла быть собрана до А3 (ядро по осям) — ей годится второй. Отказ первого (`Refusal`) — наружу."""
+    fr = TR.room_frame(panel, room, cfg)
+    return [fr] + ([TR.ortho_frame(room['contour'], cfg)] if fr.get('wall') else [])
+
+
 def _core_of(panel: dict, room: dict, geo: dict, cfg: dict):
     """Ядро ГОТОВОЙ коробки `geo` в кадре контура комнаты: прямоугольник тех же размеров с теми же порталами-стыками →
     (кандидат ядра, проёмы в кадре, кадр `ortho_frame`); не нашлось или проёмы неоднозначны — None."""
+    try:
+        frames = frames_of(panel, room, cfg)
+    except TR.Refusal:
+        return None
+    for fr in frames:
+        m = _core_of_in(panel, room, geo, cfg, fr)
+        if m:
+            return m
+    return None
+
+
+def _core_of_in(panel: dict, room: dict, geo: dict, cfg: dict, fr: dict):
+    """`_core_of` в заданном кадре `fr`."""
     want = _portals(geo.get('openings') or [])
     try:
         ours, amb = TR._openings_of(panel, room, cfg)
         if amb:
             return None
-        fr = TR.ortho_frame(room['contour'], cfg)
         # коробка, собранная до T-20261112-51/2, считала проёмы без факта дуги (портал 90 на месте широкой внутренней «двери») — ядро
         # сверяем и по нынешним проёмам, и по прежнему правилу; совпало по прежнему — пристройки строятся по нему (коробка та же)
         ops_now = TR.place_openings(fr, ours, cfg)
@@ -1027,7 +1047,7 @@ def shell_of(panel: dict, room: dict, geo: dict, cfg: dict) -> tuple[list, list]
     return ops, ax
 
 
-POLY_KEYS = ('poly', 'poly_openings')
+POLY_KEYS = ('poly', 'poly_openings', 'poly_wall_cm', 'wall_mode', 'wall_cond', 'wall_note')
 
 
 def with_poly(panel: dict, room: dict, geo: dict, cfg: dict, ax: list) -> list:
@@ -1045,16 +1065,29 @@ def with_poly(panel: dict, room: dict, geo: dict, cfg: dict, ax: list) -> list:
         ours, amb = TR._openings_of(panel, room, cfg)
         if amb:
             return ax
-        fr = TR.ortho_frame(room['contour'], cfg)
+        frames = frames_of(panel, room, cfg)
     except TR.Refusal:
         return ax
-    ring = TR.poly_ring(fr, cfg)
-    x0, y0, x1, y1 = fr['poly'].bounds if ring else (0, 0, 0, 0)
-    if not ring or abs(x1 - x0 - float(geo['w'])) > ANNEX_TOL_CM or abs(y1 - y0 - float(geo['d'])) > ANNEX_TOL_CM:
+    ring = None
+    for fr in frames:            # кадр А3 (внутренние грани) — первым; ядро готовой коробки иное (собрана до А3) — осевой кадр, как в А2
+        cand = TR.poly_ring(fr, cfg)
+        x0, y0, x1, y1 = fr['poly'].bounds if cand else (0, 0, 0, 0)
+        if cand and abs(x1 - x0 - float(geo['w'])) <= ANNEX_TOL_CM and abs(y1 - y0 - float(geo['d'])) <= ANNEX_TOL_CM:
+            ring = cand
+            break
+    if not ring:
         return ax
     ops, _dropped = TR.poly_openings(fr, ring, ours, cfg)
     geo['poly'] = [list(p) for p in ring]
     geo['poly_openings'] = ops
+    if fr.get('wall'):           # А3: толщина стены у каждого ребра `poly` (см; 0 — не нашлась), режим и «условная» — для служебного показа
+        w = fr['wall']
+        axes_f = [(fr['T'](p), fr['T'](q), t) for p, q, t in w['axes']]
+        geo['poly_wall_cm'] = TW.edge_thickness(ring, axes_f)
+        geo['wall_mode'] = w['mode']
+        geo['wall_cond'] = bool(w['cond'])
+        if w['note']:
+            geo['wall_note'] = w['note']
     edge = Polygon(ring).exterior
     w, d = float(geo['w']), float(geo['d'])
     mid = {'south': (w / 2, 0), 'north': (w / 2, d), 'west': (0, d / 2), 'east': (w, d / 2)}

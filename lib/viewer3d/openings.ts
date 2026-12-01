@@ -11,7 +11,7 @@
 import * as THREE from "three";
 
 import type { Opening } from "@/contracts/apartment";
-import { openingIR, viewRooms, VIEW_BACK_CM, type IrBackdrop, type OpeningIR, type OpeningMaterial } from "@/lib/viewer3d/opening-ir";
+import { openingIR, revealTunnelBoxes, viewRooms, VIEW_BACK_CM, type IrBackdrop, type OpeningIR, type OpeningMaterial } from "@/lib/viewer3d/opening-ir";
 import { WINDOW_VIEWS, windowView } from "@/lib/viewer3d/window-views";
 
 const CM = 0.01;
@@ -163,7 +163,8 @@ export const SKIRT_U_CM = 1000;
 const SKIRT_V_CM = 300;
 const SKIRT_GAP_CM = 1;
 /** На какой глубине за стеной (см от линии стены наружу) стоят плоскость вида и кайма `n` проёмов этой стены: от плоскости до самой дальней каймы. */
-export const viewDepthSpan = (n: number): [number, number] => [VIEW_BACK_CM, VIEW_BACK_CM + SKIRT_GAP_CM + 0.5 * Math.max(0, n - 1)];
+export const viewDepthSpan = (n: number, wallCm = 0): [number, number] =>
+  [VIEW_BACK_CM + wallCm, VIEW_BACK_CM + wallCm + SKIRT_GAP_CM + 0.5 * Math.max(0, n - 1)];
 function skirtMesh(bd: IrBackdrop, index: number, [u0, u1]: [number, number]): THREE.Mesh {
   const ku = (bd.uv.u1 - bd.uv.u0) / (bd.u1 - bd.u0), kv = (bd.uv.v1 - bd.uv.v0) / (bd.top - bd.bottom);
   const bottom = bd.bottom - SKIRT_V_CM, top = bd.top + SKIRT_V_CM;
@@ -218,6 +219,8 @@ export interface OpeningVisualOpts {
    *  кайма за окном туда не заходят — иначе «картинка улицы» встаёт внутри соседней коробки и закрывает её (T-try-okno-p1).
    *  Считает `rooms.ts:blockedAlong`; не задано — как раньше. */
   blocked?: [number, number][];
+  /** Толщина этой стены, см (А3, `room.polyWallCm`): откосы проёмов глубиной в стену, плоскость вида — за ней. Нет или < 4 — как раньше. */
+  wallCm?: number;
 }
 
 /** Полотно закрыто: все двери закрыты (комната без соседей), проём — вход по флагу `isEntrance`, или стена входа по прежней
@@ -235,8 +238,14 @@ export function buildOpenings(openings: Opening[], side: string, opts: OpeningVi
     const ir = openingIR(o, {
       wallHeightCm: opts.heightCm, entrance: closedLeaf(o, side, opts),
       view: opts.noView ? undefined : { assetId: id, horizon01: view.horizon01, aspect: view.aspect }, viewRoomLo: rooms[i]!.lo, viewRoomHi: rooms[i]!.hi,
+      wallCm: opts.wallCm,
     });
     const m = meshesFromIR(ir, opts.blocked);
+    // откосы глубиной в стену (А3): стык частей одной комнаты — не стена, туннеля нет
+    if (!(o.kind === "opening" && o.junction)) {
+      const tunnel = revealTunnelBoxes(ir.cut, o.kind === "balcony" ? "door" : o.kind, opts.wallCm ?? 0);
+      if (tunnel.length) m.add(meshesFromBoxes(tunnel));
+    }
     if (ir.backdrop) for (const s of freeSpans(ir.backdrop.u0 - SKIRT_U_CM, ir.backdrop.u1 + SKIRT_U_CM, opts.blocked)) m.add(skirtMesh(ir.backdrop, i, s));
     g.add(m);
   });

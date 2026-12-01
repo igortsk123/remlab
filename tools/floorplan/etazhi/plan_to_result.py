@@ -56,6 +56,18 @@ def thick_cm(w, k):
     return float(w['thickness']) * k if w.get('thickness') else {'exterior': 30.0, 'partition': 8.0}.get(w.get('kind'), 12.0)
 
 
+def wall_axis(w, a, b, k):
+    """Ось стены для 3D (А3 «толщина как у нейросети», `tools/scout/trial_walls.py`): отрезок a→b (см), наружная ли, `t` — толщина агента (см; нет — поля нет),
+    `tp`/`ok` — толщина по пикселям (`tolshchina.py`, метры → см; поля нет, пока та ступень выключена). Выбор источника и пределы — на стороне читателя."""
+    out = {'a': [round(a[0], 1), round(a[1], 1)], 'b': [round(b[0], 1), round(b[1], 1)], 'ext': w.get('kind') == 'exterior'}
+    if w.get('thickness'):
+        out['t'] = round(float(w['thickness']) * k, 1)
+    if w.get('thickness_px') is not None:
+        out['tp'] = round(float(w['thickness_px']) * 100.0, 1)
+        out['ok'] = bool(w.get('thickness_px_ok'))
+    return out
+
+
 # Кухня-гостиная / кухня-столовая / кухня-гостиная-столовая (и en: kitchen-living, kitchen/diner) — это ГОСТИНАЯ с кухонной зоной (её обставляют, как в продукте:
 # pipeline.TYPE_KIND kitchen_living → living, lib/trial/room-kind.ts). Проверяется РАНЬШЕ «кухн» → kitchen (иначе кухня-гостиная — кухня, а гостиной назначается чужая комната).
 # Простое «Кухня»/«Kitchen» остаётся kitchen. Явное use из плана главнее имени (guess_use).
@@ -102,12 +114,13 @@ def guess_use(r):
 
 def convert_level(lv, k, pi, notes):
     walls = {w['id']: w for w in lv.get('walls', [])}
-    wall_geo = []
+    wall_geo, axes = [], []
     for w in walls.values():
         a, b = [c * k for c in w['from']], [c * k for c in w['to']]
         if math.hypot(b[0] - a[0], b[1] - a[1]) < 1.0:
             continue
         wall_geo.append(LineString([a, b]).buffer(thick_cm(w, k) / 2, cap_style=2))
+        axes.append(wall_axis(w, a, b, k))
     full = unary_union(wall_geo) if wall_geo else Polygon()
     ops, op_geo_all, op_geo_win = [], [], []
     for o in lv.get('openings', []):
@@ -182,7 +195,8 @@ def convert_level(lv, k, pi, notes):
             big['kind'] = 'living'
             big['flags'].append('living_assigned_largest')
             notes.append(f'{lv.get("id", pi)}: living назначена самой большой жилой комнатой «{big["name"]}» ({big["areaM2"]} м²)')
-    return {'id': f'p{pi}', 'title': lv.get('name') or lv.get('id') or f'Plan {pi + 1}', 'rooms': rooms, 'walls': bands, 'openings': ops}
+    return {'id': f'p{pi}', 'title': lv.get('name') or lv.get('id') or f'Plan {pi + 1}', 'rooms': rooms, 'walls': bands, 'openings': ops,
+            'wallAxes': axes}
 
 
 def to_model(panel):

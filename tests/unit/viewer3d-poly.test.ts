@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { room as roomSchema } from "@/contracts/apartment";
 import type { Material } from "@/contracts/configurator";
 import { createMaterialCtx } from "@/lib/viewer3d/materials";
+import { revealTunnelBoxes, REVEAL_TUNNEL_MIN_CM } from "@/lib/viewer3d/opening-ir";
 import { edgeFrames, insidePoly, signedArea, type Pt } from "@/lib/viewer3d/poly-geometry";
 import { buildRoom } from "@/lib/viewer3d/rooms";
 import { walkRoomAt } from "@/lib/viewer3d/walk";
@@ -155,6 +156,47 @@ describe("вид из окна у вогнутой вершины (живой т
     let n = 0;
     v.group.traverse((o) => { if (o.name === "window-view") n += 1; });
     expect(n).toBe(1);
+  });
+});
+
+describe("толщина стен (А3): откосы глубиной в стену", () => {
+  const polyT = (t: number[] | undefined, ops: unknown[]) => roomSchema.parse({ ...base, openings: [], poly: POLY, polyOpenings: ops, ...(t ? { polyWallCm: t } : {}) });
+  const reveals = (g: THREE.Group) => { const out: THREE.Mesh[] = []; g.traverse((o) => { if (o.userData.part === "reveal") out.push(o as THREE.Mesh); }); return out; };
+  const depthOf = (m: THREE.Mesh) => { m.geometry.computeBoundingBox(); const b = m.geometry.boundingBox!; return b.max.z - b.min.z; };
+  it("контракт: polyWallCm по числу рёбер принимается; нет поля — комната как в А2", () => {
+    expect(polyT([40, 40, 40, 40, 40], []).polyWallCm).toHaveLength(5);
+    expect(polyT(undefined, []).polyWallCm).toBeUndefined();
+    expect(() => polyT([40, 40, 40, 40, 400], [])).toThrow();
+  });
+  it("«плохой ловит»: у окна на ребре с толщиной 40 откосы глубиной 40 см наружу от плоскости стены", () => {
+    const walls = [30, 30, 30, 40, 30];
+    const base0 = reveals(build(polyT(undefined, [winOn(3, 60, 120)])).group).length;
+    const withT = reveals(build(polyT(walls, [winOn(3, 60, 120)])).group);
+    expect(withT.length).toBe(base0 + 4);                                // боковины, перемычка, подоконная часть
+    const deep = withT.filter((m) => Math.abs(depthOf(m) - 0.4) < 1e-6);
+    expect(deep).toHaveLength(4);
+    deep.forEach((m) => expect(m.position.z).toBeCloseTo(-0.2, 6));      // от z = 0 до z = −40 см (наружу)
+  });
+  it("«хороший молчит»: без polyWallCm или тоньше 4 см откосов нет, плоскость вида стоит на 30 см, как раньше", () => {
+    const viewZ = (v: ReturnType<typeof build>) => { let z = NaN; v.group.traverse((o) => { if (o.name === "window-view") z = o.position.z; }); return z; };
+    const plain = build(polyT(undefined, [winOn(3, 60, 120)]));
+    const thin = build(polyT([2, 2, 2, 2, 2], [winOn(3, 60, 120)]));
+    expect(reveals(thin.group)).toHaveLength(reveals(plain.group).length);
+    expect(viewZ(plain)).toBeCloseTo(-0.3, 6);
+    expect(viewZ(build(polyT([0, 0, 0, 50, 0], [winOn(3, 60, 120)])))).toBeCloseTo(-0.8, 6);       // за стеной 50 см: 30 + 50
+  });
+  it("дверь: откосы без подоконной части — боковины и перемычка", () => {
+    const door = { kind: "door", wall: "north", edge: 0, offsetCm: 50, widthCm: 90, heightCm: 205 };
+    const n0 = reveals(build(polyT(undefined, [door])).group).length;
+    expect(reveals(build(polyT([30, 30, 30, 30, 30], [door])).group).length).toBe(n0 + 3);
+  });
+  it("revealTunnelBoxes: плиты по краю выреза от стены наружу; тоньше порога — пусто", () => {
+    const cut = { u0: 50, u1: 170, bottom: 85, top: 235 };
+    const t = revealTunnelBoxes(cut, "window", 40);
+    expect(t).toHaveLength(4);
+    expect(t.every((x) => x.d === 40 && x.z === -20 && x.material === "reveal")).toBe(true);
+    expect(revealTunnelBoxes(cut, "door", 40)).toHaveLength(3);
+    expect(revealTunnelBoxes(cut, "window", REVEAL_TUNNEL_MIN_CM - 1)).toEqual([]);
   });
 });
 

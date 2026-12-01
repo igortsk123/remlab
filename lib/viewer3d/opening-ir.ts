@@ -71,6 +71,31 @@ export interface OpeningIrOpts {
   /** Сколько плоскости вида можно выпустить за края выреза вдоль стены (до конца стены / середины простенка), см. */
   viewRoomLo?: number;
   viewRoomHi?: number;
+  /** Толщина стены у этого проёма, см (А3 «толщина стен», `room.polyWallCm`): плоскость вида стоит за ней, не внутри. Нет — как раньше. */
+  wallCm?: number;
+}
+
+/** Минимальная толщина, с которой строится «туннель» откосов: тоньше — шум листа, проём остаётся как был. */
+export const REVEAL_TUNNEL_MIN_CM = 4;
+
+/**
+ * Откосы проёма глубиной в стену (А3 «толщина стен», план try-kosye-steny-3d-01 § 3.3.5): две боковины, перемычка и (у окна) подоконная часть — тонкие плиты по краю
+ * выреза от плоскости стены наружу на `wallCm`. Лицо стены — в плоскости (z = 0), наружу — минус z, как плоскость вида. Нет толщины — пусто.
+ */
+export function revealTunnelBoxes(cut: OpeningIR["cut"], kind: Opening["kind"], wallCm: number): IrBox[] {
+  if (!(wallCm >= REVEAL_TUNNEL_MIN_CM)) return [];
+  const T = 1;                                   // толщина плиты откоса, см
+  const h = cut.top - cut.bottom;
+  const cx = (cut.u0 + cut.u1) / 2;
+  const cy = (cut.bottom + cut.top) / 2;
+  const z = -wallCm / 2;
+  const out = [
+    b("reveal", "reveal", T, h, wallCm, cut.u0 + T / 2, cy, z),
+    b("reveal", "reveal", T, h, wallCm, cut.u1 - T / 2, cy, z),
+    b("reveal", "reveal", cut.u1 - cut.u0, T, wallCm, cx, cut.top - T / 2, z),
+  ];
+  if (kind === "window") out.push(b("reveal", "reveal", cut.u1 - cut.u0, T, wallCm, cx, cut.bottom + T / 2, z));
+  return out;
 }
 
 export const VIEW_BACK_CM = 30;
@@ -82,7 +107,7 @@ const VIEW_SPREAD_V = Math.tan((55 * Math.PI) / 180);
 function backdropOf(cut: OpeningIR["cut"], opts: OpeningIrOpts): IrBackdrop | undefined {
   const v = opts.view;
   if (!v) return undefined;
-  const back = VIEW_BACK_CM;
+  const back = VIEW_BACK_CM + (opts.wallCm ?? 0);
   const mU = back * VIEW_SPREAD;
   const mV = back * VIEW_SPREAD_V;
   const u0 = cut.u0 - Math.min(mU, opts.viewRoomLo ?? mU);

@@ -13,6 +13,10 @@ const polyOpening = z.looseObject({ kind: z.enum(["door", "window", "opening"]),
 const geo = z.looseObject({
   // контур комнаты с косыми стенами — вершины от юго-западного угла ядра, против часовой, и проёмы на его рёбрах (`trial_bundle.with_poly`)
   poly: z.array(z.tuple([num, num])).min(3).max(60).optional(), poly_openings: z.array(polyOpening).max(200).optional(),
+  // А3 «толщина стен»: толщина стены у каждого ребра `poly`, см (0 — не нашлась); `wall_mode` — body | strips (запасной способ), `wall_cond` — толщина условная,
+  // `wall_note` — строка для служебного режима (`trial_bundle.with_poly`)
+  poly_wall_cm: z.array(z.number().min(0).max(150)).max(60).optional(), wall_mode: z.enum(["body", "strips"]).optional(), wall_cond: z.boolean().optional(),
+  wall_note: z.string().max(300).optional(),
   w: num.positive(), d: num.positive(), title: z.string().max(200),
   title_ru: z.string().max(200).optional(), title_en: z.string().max(200).optional(), approx: z.boolean().optional(),
   openings: z.array(opening).max(200),

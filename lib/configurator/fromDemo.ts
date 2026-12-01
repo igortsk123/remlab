@@ -407,6 +407,9 @@ export function fromDemoVariant(data: DemoData, variantId: string, ctx: DemoCont
         ? {
             poly: r.geo.poly.map(([px, py]): [number, number] => [px + r.ox, py + r.oy]),
             polyOpenings: polyOpenings(r.geo),
+            // толщина стены у ребра (А3): только если по ребру контура (длина совпала) и числа годны
+            ...(r.geo.poly_wall_cm && r.geo.poly_wall_cm.length === r.geo.poly.length && r.geo.poly_wall_cm.every((t) => Number.isFinite(t) && t >= 0 && t <= 150)
+              ? { polyWallCm: r.geo.poly_wall_cm } : {}),
           }
         : {}),
     })),

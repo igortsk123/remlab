@@ -82,8 +82,15 @@ def test_vkl_ne_menyaet_itog(tmp_path, monkeypatch):
     a, pa = _build(tmp_path / 'vykl', monkeypatch, False)
     b, pb = _build(tmp_path / 'vkl', monkeypatch, True)
     assert not any('thickness_px' in w for w in pa['levels'][0]['walls']) and 'tolshchina_lista' not in pa      # ВЫКЛ — ничего не пишет
-    for k in ('panels', 'scale', 'units', 'version'):
+    no_axes = lambda panels: [{k: v for k, v in p.items() if k != 'wallAxes'} for p in panels]      # noqa: E731 — оси стен для А3 сравниваем отдельно
+    for k in ('scale', 'units', 'version'):
         assert json.dumps(a[k], sort_keys=True) == json.dumps(b[k], sort_keys=True), k
+    assert json.dumps(no_axes(a['panels']), sort_keys=True) == json.dumps(no_axes(b['panels']), sort_keys=True), 'panels'
+    # А3 (T-20261130-kosye-steny-3d): оси стен несут толщину по пикселям (`tp`, `ok`) только при ВКЛ; остальное в осях — то же, `t` — агента
+    strip = lambda axes: [{k: v for k, v in x.items() if k not in ('tp', 'ok')} for x in axes]      # noqa: E731
+    for pa_, pb_ in zip(a['panels'], b['panels']):
+        assert strip(pa_['wallAxes']) == strip(pb_['wallAxes'])
+        assert not any('tp' in x or 'ok' in x for x in pa_['wallAxes']) and any('tp' in x for x in pb_['wallAxes'])
     assert a['flags'] == b['flags']
     assert [w['thickness'] for w in pa['levels'][0]['walls']] == [w['thickness'] for w in pb['levels'][0]['walls']]      # агент цел
 

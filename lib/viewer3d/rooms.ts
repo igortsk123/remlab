@@ -348,11 +348,13 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
     const wallOpenings: Opening[] = (room.polyOpenings ?? []).filter((o) => o.edge === i)
       .map((o) => ({ ...o, offsetCm: o.offsetCm + fr.shiftCm }));
     // плоскость вида и кайма за окном не заходят туда, где «за стеной» — сама комната (вогнутая вершина контура)
-    const [dLo, dHi] = viewDepthSpan(wallOpenings.length);
+    // толщина этой стены (А3, `polyWallCm`): откосы проёмов глубиной в стену, плоскость вида — за ней (ниже и глубина проверки «за стеной — комната»)
+    const wallCm = room.polyWallCm?.[i] ?? 0;
+    const [dLo, dHi] = viewDepthSpan(wallOpenings.length, wallCm);
     const blocked = wallOpenings.length === 0 ? [] : viewBlockedSpans(poly, fr, [dLo, (dLo + dHi) / 2, dHi], -SKIRT_U_CM, fr.lengthCm + SKIRT_U_CM);
     const joinery = wallOpenings.length === 0 ? null : buildOpenings(wallOpenings, side, {
       heightCm: room.heightCm, entranceWall: opts.entranceWall, doorsClosed: opts.doorsClosed, windowView: room.windowView,
-      lengthCm: fr.lengthCm, noView: false, blocked,
+      lengthCm: fr.lengthCm, noView: false, blocked, wallCm,
     });
     if (joinery) {
       joinery.position.set(fr.ox * CM, 0, fr.oy * CM);

@@ -332,6 +332,9 @@ const panel = z.object({
   /** рамка панели в пикселях листа разбора (T-20261112-52, `tools/floorplan/pipeline.py:sheet_frame`): точка листа = (x0, y0) + см × pxPerCm;
    *  по ней страница кладёт вырез чертежа (`source.preview`) в ту же раскладку, что наш план. Старые результаты — без неё */
   sheet: z.object({ x0: num, y0: num, pxPerCm: num.positive() }).optional(),
+  /** оси стен плана для 3D (А3 «толщина как у нейросети», `tools/floorplan/etazhi/plan_to_result.py:wall_axis`, читает `tools/scout/trial_walls.py`): отрезок a→b, см листа;
+   *  `t` — толщина агента, `tp`/`ok` — по пикселям листа (нет поля — не мерили / ступень выключена). Старые результаты — без поля: комната как была */
+  wallAxes: z.array(z.object({ a: pt, b: pt, ext: z.boolean(), t: num.positive().optional(), tp: num.positive().optional(), ok: z.boolean().optional() })).max(1500).optional(),
 });
 const pxRect = z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative(), z.number().int().positive(), z.number().int().positive()]);
 /** Превью чертежа для агента (T-20261112-52, `tools/floorplan/source_preview.py`): картинка `<id>.src.webp` w×h, в ней по вырезу на панель —

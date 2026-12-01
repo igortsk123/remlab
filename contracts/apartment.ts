@@ -92,6 +92,9 @@ export const room = z.object({
    */
   poly: z.array(z.tuple([z.number(), z.number()])).min(3).max(60).optional(),
   polyOpenings: z.array(opening).optional(),
+  /** Толщина стены у каждого ребра `poly`, см (А3 «толщина стен», `trial_bundle.with_poly` ← `trial_walls.edge_thickness`; 0 — не нашлась): `poly` тогда — внутренние
+   *  грани стен, откосы окон и дверей — глубиной в эту толщину (`rooms.ts:buildPolyRoom`). Нет поля — `poly` по осям, как в А2. */
+  polyWallCm: z.array(z.number().min(0).max(150)).max(60).optional(),
   /** Паспорт отделки (`lib/viewer3d/finish-passport.ts`): стены, пол, потолок, плинтус — id и цвет; нет — набор по умолчанию. */
   finish: z.object({
     wall: z.object({ id: z.string(), colorHex: z.string() }).partial(),
