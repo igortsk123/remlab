@@ -145,13 +145,24 @@ def test_no_axes_or_junk_leaves_room_as_it_was():
 # ───────────────────────── кадр комнаты: выключатели ─────────────────────────
 
 def test_switch_off_frame_is_exactly_the_old_one():
-    """−контроль, «хороший молчит»: выключатель ВЫКЛ (так в репо) — `room_frame` = `ortho_frame` без поля `wall`, в том числе у косой комнаты с осями стен."""
+    """−контроль, «хороший молчит»: выключатель ВЫКЛ (ставит сам тест, не читает репо) — `room_frame` = `ortho_frame` без поля `wall`, в том числе у косой комнаты с осями стен."""
     off = dict(TR.rules(), ortho_area_change_max=0.001)
-    assert off['telo_sten']['enabled'] is False and off['inner_floor']['enabled'] is False
+    off['telo_sten'] = dict(off['telo_sten'], enabled=False)
+    off['inner_floor'] = dict(off['inner_floor'], enabled=False)
     for contour in (RECT, CUT_CORNER):
         pn = panel_of(contour, axes_of(contour))
         a, b = TR.room_frame(pn, pn['rooms'][0], off), TR.ortho_frame(contour, off)
         assert 'wall' not in a and a['contour'] == b['contour'] and a['poly'].equals(b['poly']) and a['control'] == b['control']
+
+
+def test_repo_switches_telo_sten_on_inner_floor_off():
+    """Состояние в репо (с 01.12, ответ советника 136): `telo_sten` ВКЛ, `inner_floor` ВЫКЛ — косая комната строится по внутренним граням, прямая остаётся по осям."""
+    r = TR.rules()
+    assert r['telo_sten']['enabled'] is True and r['inner_floor']['enabled'] is False
+    cfg = dict(r, ortho_area_change_max=0.001)
+    skew, straight = panel_of(CUT_CORNER, axes_of(CUT_CORNER)), panel_of(RECT, axes_of(RECT))
+    assert 'wall' in TR.room_frame(skew, skew['rooms'][0], cfg)
+    assert 'wall' not in TR.room_frame(straight, straight['rooms'][0], cfg)
 
 
 def test_skew_room_gets_inner_core_straight_room_does_not_until_inner_floor():
