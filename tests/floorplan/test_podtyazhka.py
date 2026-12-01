@@ -1227,3 +1227,24 @@ def test_tenzor_kesh_po_samomu_listu():
     g2[20:, :] = 255
     J2 = PL._tenzor(g2)
     assert PL._TENZ["g"] is g2 and float(J2[2].max()) > 0 and float(J2[0].max()) == 0.0 and float(J1[0].max()) > 0
+
+
+def test_shag0_storozh_soglasie_startov():
+    """Сторож «согласие стартов» (директор router 01.12; Воронеж a1-211010 — из сбитых стартов шаг 0 принимал другой итог в 11 см от верного):
+    в репо ВКЛ, 4 старта ± 10 см / ± 1°, допуск 2 см. Хороший молчит: сбитая (10, −6) см 0,8° — 4 старта сошлись к тому же итогу (≤ 2 см), принят, итог верен.
+    Плохой ловит: допуск недостижим (0) — не принят, причина со списком расхождений, кандидат в журнале. ВЫКЛ (0 стартов) — стартов в журнале нет, итог тот же."""
+    R = P.load_rules()
+    assert R["shag0_starty"] == 4 and R["shag0_starty_sdvig_cm"] == 10.0 and R["shag0_starty_povorot_deg"] == 1.0 and R["shag0_starty_dopusk_cm"] == 2.0
+    plan, g, fit = _list()
+    fb = _sbit(fit, 10, -6, 0.8)
+    f1, z = SV.sovmestit(plan, g, fb, R0)
+    assert f1 is not None and z["prinyat"] and len(z["starty"]) == 4, z
+    assert all(s["otkhod_cm"] is not None and s["otkhod_cm"] <= 2.0 for s in z["starty"]), z["starty"]
+    assert _uhod_cm(f1, fit, plan) <= 1.5
+    pts = np.array([w[e] for w in plan["levels"][0]["walls"] for e in ("from", "to")], float)
+    st = SV.sbitye_starty(fb, pts, pts.mean(0), R0)
+    assert len(st) == 4 and all(8.0 <= SV.otkhod_cm(fb, x, pts)[0] <= 14.0 for x in st), [SV.otkhod_cm(fb, x, pts) for x in st]
+    f2, z2 = SV.sovmestit(plan, g, fb, dict(R0, shag0_starty_dopusk_cm=0.0))
+    assert f2 is None and z2["prichina"].startswith("сбитые старты не сходятся") and z2["fit_kandidat"] and len(z2["starty"]) == 4, z2
+    f3, z3 = SV.sovmestit(plan, g, fb, dict(R0, shag0_starty=0))
+    assert f3 is not None and "starty" not in z3 and _uhod_cm(f3, f1, plan) <= 1e-6

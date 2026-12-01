@@ -185,6 +185,47 @@ def _ostatok_sovp(K, s, R):
     return (round(float(np.median(res[0][m])) / s, 2) if m.any() else None), int(m.sum())
 
 
+def otkhod_cm(fa, fb, pts):
+    """расхождение двух привязок по точкам плана pts (см): (медиана, максимум), см листа по fa."""
+    TL = _P()._tl()
+    ta, sa = TL.to_px_fn(fa)
+    tb, _sb = TL.to_px_fn(fb)
+    d = np.hypot(*((np.asarray(ta(pts)) - np.asarray(tb(pts))) / sa).T)
+    return round(float(np.median(d)), 2), round(float(d.max()), 2)
+
+
+def sbitye_starty(fit, pts, rc, R):
+    """сбитые старты сторожа: исходная привязка, сдвинутая на shag0_starty_sdvig_cm по диагоналям (45°, 135°, …) с поворотом ± shag0_starty_povorot_deg
+    (знак чередуется) вокруг центра плана; детерминированно, без случайности. → [привязка формата fit-ruki]."""
+    TL = _P()._tl()
+    topx, s = TL.to_px_fn(fit)
+    q = np.asarray(topx(pts), float)
+    C = np.asarray(topx([rc]), float)[0]
+    out = []
+    for j in range(int(R['shag0_starty'])):
+        a = math.radians(45.0 + 360.0 * j / int(R['shag0_starty']))
+        th = math.radians(R['shag0_starty_povorot_deg'] * (1 if j % 2 == 0 else -1))
+        c, si = math.cos(th), math.sin(th)
+        q2 = C + (q - C) @ np.array([[c, si], [-si, c]]) + R['shag0_starty_sdvig_cm'] * s * np.array([math.cos(a), math.sin(a)])
+        f1 = _fit_po_tochkam(dict(fit), pts, q2, rc)
+        if f1 is not None:
+            out.append(f1)
+    return out
+
+
+def sverka_startov(plan, g, fit, itog, pts, rc, R, TC, sheet):
+    """сторож «согласие стартов» (директор router 01.12, Воронеж a1-211010): шаг 0 из сбитых стартов (`sbitye_starty`) должен прийти к тому же итогу —
+    медиана расхождения по концам стен ≤ shag0_starty_dopusk_cm у КАЖДОГО; иначе на листе несколько равноправных совмещений (изгиб страницы, у стен без
+    замера нет голоса) и принятый итог — случайный. Сам итог старта может быть и не принят — важно, куда пришёл. → (сошлись ли, журнал стартов)."""
+    zz = []
+    for f1 in sbitye_starty(fit, pts, rc, R):
+        _o, z1 = sovmestit(plan, g, f1, dict(R, shag0_starty=0), TC, sheet)
+        fk = z1.get('fit_kandidat')
+        med, mx = otkhod_cm(itog, fk, pts) if fk else (None, None)
+        zz.append({'otkhod_cm': med, 'otkhod_max_cm': mx, 'prinyat': bool(z1.get('prinyat'))})
+    return all(z['otkhod_cm'] is not None and z['otkhod_cm'] <= R['shag0_starty_dopusk_cm'] for z in zz), zz
+
+
 def sovmestit(plan, g, fit, R, TC=None, sheet=None):
     """→ (привязка после шага 0 или None — не принята / нечего; журнал {'prinyat', 'prichina', 'dx_cm', 'dy_cm', 'masshtab', 'povorot_deg', 'sten_s_polosoj',
     'v_soglasii', 'ostatok_do_cm', 'ostatok_posle_cm', 'iteracii'})."""
@@ -294,6 +335,11 @@ def sovmestit(plan, g, fit, R, TC=None, sheet=None):
     if fit.get('sheet_px'):
         out['sheet_px'] = list(fit['sheet_px'])
     zh['fit_kandidat'] = out                                             # итог поиска и при отказе — для замеров порогов (сетка TG 3020); в работу не идёт
+    if not prichina and int(R.get('shag0_starty', 0)) > 0:             # сторож «согласие стартов» — только для принятого (директор router 01.12)
+        soshlis, zh['starty'] = sverka_startov(plan, g, fit, out, pts, rc, R, TC, sheet)
+        if not soshlis:
+            prichina = 'сбитые старты не сходятся: расхождение %s см (допуск %.1f)' % (
+                ', '.join('—' if z['otkhod_cm'] is None else '%.1f' % z['otkhod_cm'] for z in zh['starty']), R['shag0_starty_dopusk_cm'])
     if prichina:
         return None, dict(zh, prichina=prichina)
     zh['prinyat'] = True
