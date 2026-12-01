@@ -51,18 +51,21 @@ def _list():
 
 # ---------- выключатель ----------
 
-def test_vyklyuchateli_v_repo_vykl():
-    """Хороший молчит: в репозитории оба выключателя ВЫКЛ (включает директор после приёмки мерки)."""
+def test_vyklyuchateli_v_repo_b_vkl_a_vykl():
+    """С 01.12 в репозитории Б ВКЛ, А ВЫКЛ (директор по ответу 135, T-20261201-podtyazhka-b-vkl); откат Б — false в podtyazhka.json,
+    остальные тесты выключатели подставляют сами."""
     R = P.load_rules()
-    assert R['vkl_a'] is False and R['vkl_b'] is False and R['vkl_b_vida'] is False and R['vida_t_agent'] is False
-    assert P.vklyucheno(R) == (False, False)
+    assert R['vkl_a'] is False and R['vkl_b'] is True and R['vkl_b_vida'] is False and R['vida_t_agent'] is False
+    assert R['b_uverennost_min'] == 0.8                                  # порог ответа 135
+    assert P.vklyucheno(R) == (False, True)
+    R = dict(R, vkl_b=False)
     assert P.vklyucheno(dict(R, vkl_b='true')) == (False, False)       # не булево true — ВЫКЛ
 
 
 def test_vykl_tot_zhe_plan():
     plan, g, fit = _list()
     plan = _sdvig(plan, 'p', 8)
-    p3, zh = P.podtyanut(plan, g, fit, P.load_rules())
+    p3, zh = P.podtyanut(plan, g, fit, dict(P.load_rules(), vkl_a=False, vkl_b=False))
     assert p3 is plan and zh['svodka'].get('vyklyucheno') and P.stroka(zh['svodka']) == 'Подтяжка стен выключена'
 
 
