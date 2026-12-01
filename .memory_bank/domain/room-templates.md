@@ -7,7 +7,7 @@ updated: 2026-11-18
 importance: high
 source: "external:СП 54.13330.2022, Пособие к СНиП 2.08.01-89, Approved Document M, NDSS (раздел «Проходы»); остальное — _intake/session-scratch.md"
 status: working
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 ---
 
 # Шаблоны комнат — правила создания (одни на все комнаты)
@@ -176,7 +176,7 @@ Panero / Time-Saver Standards, числа Нойферта для гостино
   28 из 54 туров были без света — дыра сборки наборов, а не паспорта (лечит T-98: ступень «носитель света» в `zones.py:plan_key`, `light_missing` — влито, `zones.py:1627,1659,1708`).
   Картины — `on_failure: leave_empty` (глухая стена).
 - **Спальня: лестница маленькой спальни пары** (T-20261112-95, влит 2fa11113; владелец TG 910/929, Codex): если обычные тумбы не встали по цели —
-  тот же перебор с допуском `compact` (берётся, только если вернул обе тумбы при уровне не ниже), дальше (сборщик `tools/scout/compose_bedroom.py:365` `nightstand_steps`, правила `tools/scout/rules/bedroom-composition.json:37-43`) узкие 26–36 см → подвесные → прежняя
+  тот же перебор с допуском `compact` (берётся, только если вернул обе тумбы при уровне не ниже), дальше (сборщик `tools/scout/compose_bedroom.py:365` `nightstand_steps`, правила `tools/scout/rules/bedroom-composition.json:34-40`) узкие 26–36 см → подвесные → прежняя
   кровать 140 (`compose_bedroom.py:360` `step140`; в `services/planner-solver/planner/bedroom.py` — только ступень `compact`); полки и бра пропущены — нет в каталоге (полок 0, бра 1). Хранение по ADR-0394 не меняется.
   **Гостевая и одиночная (ADR-0404, владелец TG 1219, T-96/2):** одна тумба у рабочего бока через `compact` лучше уровня без тумбы —
   `bedroom.json` → `sleep_before_mode` (`want`: guest/single/single_narrow → `one_side`), читает `bedroom.py` (исключение из порядка ADR-0394).

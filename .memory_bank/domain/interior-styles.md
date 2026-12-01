@@ -7,7 +7,7 @@ updated: 2026-11-18
 importance: med
 source: external:web (t-j.ru, netology.ru, domovita.by, ivd.ru, vc.ru, vm.ru; гайды для фото 17.10 — см. § «Гайды для фото») + гипотеза владельца
 status: working
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 ---
 
 # Стили интерьера — канон проекта (sets-style-v3)
@@ -115,7 +115,7 @@ v3 (план `style-vote-v3`): прежнее `no` показывается ка
 для лофта/минимализма/неоклассики нужно ещё ~10–15 на стиль.
 **Другие комнаты:** оценки стиля спальни и прихожей — свои файлы `style-scores-bedroom.json` / `style-scores-hall.json`
 (`style_score.py --source room_catalog|hall`); в `product_style_scores` — только с `--db` и без перезаписи чужих строк
-(`style_score.py:398-406`): ночью прихожая идёт с `--db`, спальня — только в файл (`tools/scout/refresh_daily.sh:373-374`). Стили комнат —
+(`style_score.py:398-406`): ночью прихожая идёт с `--db`, спальня — только в файл (`tools/scout/refresh_daily.sh:378-379`). Стили комнат —
 `tools/scout/rules/bedroom-composition.json:styles` (6), `tools/scout/rules/hall-composition.json:styles` (5, без неоклассики).
 
 ## Калибровка балла по разметке (T-20261112-119, 12.11, ADR-0412)
@@ -123,7 +123,7 @@ v3 (план `style-vote-v3`): прежнее `no` показывается ка
   минимализм и лофт ставили втрое чаще человека, неоклассику и сканди недобирали; «универсальный» человек/мы совпал 9 из 24.
 - Слой `tools/scout/style_calib.py` + `tools/scout/rules/style-calibration.json` (`t119-v3`, `enabled: true`): 7 узких правил по признакам
   фида (название + параметры с ключами материал/цвет/обивка/опоры…), только для мебели и света (`not_hard_roles`); сдвигов шкалы нет
-  (`offsets` пуст; лофт −0,5 — отложен). Порог один — 6,6 (`demo-swap.json:in_style_min`). Применяется к гостиной (`product_style_scores`)
+  (`offsets` пуст; лофт −0,5 — отложен). Порог — 6,6 (`demo-swap.json:in_style_min`); для «голодных» пар роль × стиль в пуле замен — 6,0 (`demo-swap.json:hungry_style`, T-115/3, 22.11). Применяется к гостиной (`product_style_scores`)
   при записи балла и разово `style_calib.py --apply` (выполнен 12.11: 18 573 строки с меткой `cal:t119-v3`; откат —
   `~/remlab-logs/t119-1112/pss-before-apply.sql`).
 - Банк гостиной берёт стиль из обогащения (`enrich_bridge`) — калибровка меняет только ленты /demo и `demo_band`; в `style-scores.json`
