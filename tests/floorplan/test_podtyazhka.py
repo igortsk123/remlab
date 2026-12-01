@@ -1277,3 +1277,49 @@ def test_polosa_dver_edet_so_stenoj(monkeypatch):
     assert abs(_x(p3, 'p1') - 300) <= 2.5 and abs(_x(p3, 'p2') - 300) <= 2.5, (_x(p3, 'p1'), _x(p3, 'p2'))
     d1 = next(o for o in p3['levels'][0]['openings'] if o['id'] == 'd1')
     assert d1['wall'] == 'p2' and d1['offset'] == 15 and d1['width'] == 120, d1
+
+
+def _okna_list(okna, linii=True):
+    """лист «два контура» (TT, s 2), у стены n окна (offset, width) см: в плане проёма НЕТ (Клод окно не дал); на листе грани в окне прерваны (белое),
+    внутри — рама: 3 тонкие линии вдоль стены в 16 см при толщине 30 и торцы. linii=False — только белые разрывы граней (−контроль: не окно)."""
+    plan = TT._plan()
+    plan['levels'][0]['openings'] = [{'id': 'o%d' % i, 'wall': 'n', 'offset': a, 'width': b, 'type': 'window'} for i, (a, b) in enumerate(okna)]
+    img, _, (ox, oy) = TT.SZ.render(plan, 'kontur', TT.S, TT.TRUTH, 7)
+    g = (img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)).copy()
+    if linii:
+        for a, b in okna:
+            X0, X1 = int(round(ox + a)), int(round(ox + a + b))
+            for y in (-8, 0, 8):
+                cv2.line(g, (X0, int(round(oy + y))), (X1, int(round(oy + y))), 0, 2)
+            for X in (X0, X1):
+                cv2.line(g, (X, int(round(oy - 8))), (X, int(round(oy + 8))), 0, 2)
+    st = P.Stena(*T.to_px_fn({'scale_px_per_unit_cm': TT.S, 'shift_px': [ox, oy]}), np.array([0.0, 0.0]), np.array([600.0, 0.0]))
+    st.T, st.opens, st.konec = 30.0, [], [(15.0, False), (15.0, False)]                # стена n по плану без проёмов
+    return g, st
+
+
+def test_polosa_okna_na_liste():
+    """Окна на листе (директор router 01.12, Воронеж a1-211010 w14): у толстой стены «двумя линиями» окна — грани прерваны, внутри 3 тонкие линии рамы
+    уже стены; в плане окна нет. Плохой ловит: без правила профиль стены смешан с рамой — полосы нет; с правилом окна найдены по месту и вынуты,
+    полоса — та же ширина и середина, что у стены без окон, пара граней опорна. Хороший молчит: стена без окон и белые разрывы без рамы — как без правила."""
+    RO = dict(RP, polosa_okna=True)
+    g0, st0 = _okna_list([])
+    o0 = PL.zamer(g0, st0, [], RO)
+    assert o0['forma'] == 'kontur' and abs(o0['W_cm'] - 30) <= 2 and abs(o0['d_cm']) <= 1.5 and not getattr(st0, 'okna_lista', None), o0
+    okna = [(60, 190), (330, 210)]
+    g, st = _okna_list(okna)
+    ob = PL.zamer(g, st, [], dict(RP, polosa_okna=False))                              # было: рама в профиле — полосы нет
+    assert ob.get('pochemu_net'), ob
+    st = _okna_list(okna)[1]
+    o = PL.zamer(g, st, [], RO)                                                       # стало
+    assert not o['pochemu_net'] and o['forma'] == 'kontur', o
+    assert abs(o['W_cm'] - o0['W_cm']) <= 1.5 and abs(o['d_cm'] - o0['d_cm']) <= 1.5, (o, o0)
+    assert PL.para_ok(o, RP), o
+    assert len(st.okna_lista) == 2 and all(abs(a - a0) <= 5 and abs(b - b0) <= 8 for (a, b), (a0, b0) in zip(st.okna_lista, okna)), st.okna_lista
+    o1 = PL.zamer(*_okna_list([(100, 90)]), [], RO)                                     # одно окно — та же полоса
+    assert abs(o1['W_cm'] - o0['W_cm']) <= 1.5 and abs(o1['d_cm'] - o0['d_cm']) <= 1.5, o1
+    gp, sp = _okna_list(okna, linii=False)                                              # −контроль: разрывы без рамы — не окна, как без правила
+    op = PL.zamer(gp, sp, [], RO)
+    sq = _okna_list(okna, linii=False)[1]
+    oq = PL.zamer(gp, sq, [], dict(RP, polosa_okna=False))
+    assert not getattr(sp, 'okna_lista', None) and (op['d_cm'], op['W_cm'], op['pochemu_net']) == (oq['d_cm'], oq['W_cm'], oq['pochemu_net']), (op, oq)

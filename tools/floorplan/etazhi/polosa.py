@@ -162,8 +162,62 @@ def _half(st, R):
     return int(max(12, round((st.T + 2 * R['b_zapas_cm']) * st.s + 10)))
 
 
+def grani_i_okna(Dm, half, Tpx, st, R):
+    """грани и «окна на листе» по столбцам вдоль стены (директор router 01.12, Воронеж a1-211010: у окна толстой стены грани прерваны, вместо них
+    3–4 тонкие параллельные линии рамы и стекла уже стены; Клод окно мог не дать — w14: на листе 2, в плане 1 — или сдвинуть).
+    Тонкие линии столбца — пики профиля (сглажен вдоль стены на `polosa_okno_stolbcy`) в полосе ±(T + запас) от оси, ≥ `polosa_okno_dolya_pika` высшего.
+    Грани — ГЛАВНАЯ пара: из пар линий на расстоянии T ± `polosa_okno_dop`·T — та, что видна в наибольшем числе столбцов (обе линии в ±max(2, 0,15·T) px);
+    случайная пара из рамы и соседней линии не главная. Окно — столбец без главной пары, где ≥ `polosa_okno_linij` тонких линий, все между гранями (±допуск),
+    размах уже (1 − `polosa_okno_dop`)·T; пары граней нет вовсе — окно: ≥ `polosa_okno_linij` линий, размах уже, ни одной пары на расстоянии T.
+    Окна смыкаются через разрывы ≤ T/2 и расширяются на 2 столбца (торцы рамы). → (маска столбцов с гранями или None, маска столбцов-окон)."""
+    n, d = Dm.shape[1], R['polosa_okno_dop']
+    k = max(1, int(R['polosa_okno_stolbcy']))
+    Ds = np.apply_along_axis(lambda r: np.convolve(r, np.ones(k) / k, 'same'), 1, Dm) if k > 1 else Dm
+    lim = int(round((st.T + R['b_zapas_cm']) * st.s))
+    lo, hi = max(1, half - lim), min(Dm.shape[0] - 2, half + lim)
+    B = Ds[lo - 1:hi + 2]
+    top = B[1:-1].max(0)
+    pik = (B[1:-1] >= B[:-2]) & (B[1:-1] > B[2:]) & (B[1:-1] >= R['polosa_okno_dolya_pika'] * top[None, :]) & (top[None, :] > 0)
+    lin = [np.nonzero(pik[:, j])[0].astype(float) for j in range(n)]
+    pary = [[(a, b) for ia, a in enumerate(x) for b in x[ia + 1:] if (1 - d) * Tpx <= b - a <= (1 + d) * Tpx] for x in lin]
+    tol = max(2.0, 0.15 * Tpx)
+
+    def est(pp, A, Bb):
+        return any(abs(a - A) <= tol and abs(b - Bb) <= tol for a, b in pp)
+    vse = sorted({pq for pp in pary for pq in pp})
+    grani, AB = None, None
+    if vse:
+        AB = max(vse, key=lambda q: sum(est(pp, *q) for pp in pary))
+        grani = np.array([est(pp, *AB) for pp in pary])
+    okno = np.zeros(n, bool)
+    for j in range(n):
+        x = lin[j]
+        if len(x) < int(R['polosa_okno_linij']) or x[-1] - x[0] >= (1 - d) * Tpx:
+            continue
+        if AB is not None:
+            okno[j] = not grani[j] and x[0] >= AB[0] - tol and x[-1] <= AB[1] + tol
+        else:
+            okno[j] = not pary[j]
+    gap = max(1, int(round(0.5 * Tpx)))
+    j = np.nonzero(okno)[0]
+    for a, b in zip(j[:-1], j[1:]):
+        if 1 < b - a <= gap:
+            okno[a:b] = True
+    if okno.any():
+        okno = np.convolve(okno.astype(float), np.ones(5), 'same') > 0
+    return grani, okno
+
+
+def _otrezki(m, s):
+    """маска столбцов → [(начало, длина)] см вдоль стены (столбец j — j/s см от начала полоски, как проёмы в `_valid`)."""
+    j = np.nonzero(np.diff(np.r_[0, m.astype(int), 0]))[0]
+    return [(float(a) / s, float(b - a) / s) for a, b in zip(j[::2], j[1::2])]
+
+
 def profil(g, st, bad_m, R):
-    """средний тёмный профиль поперёк стены по всей длине (кроме концов, проёмов, стыков) + столбцы + уровень бумаги."""
+    """средний тёмный профиль поперёк стены по всей длине (кроме концов, проёмов, стыков) + столбцы + уровень бумаги.
+    `polosa_okna`: «окна на листе» (`grani_i_okna`, ≥ `polosa_okno_min_stolbcov` столбцов) — как проёмы: из профиля вон, в st.okna_lista и st.opens
+    (опора граней их не считает); профиль стены с окном — по столбцам главной пары граней, если их ≥ `polosa_okno_grani_dolya` оставшихся."""
     P = _P()
     half = _half(st, R)
     r = P._tl().poloska(g, st.pa, st.pb, half)
@@ -174,7 +228,18 @@ def profil(g, st, bad_m, R):
     if valid.sum() < 4:
         return None
     paper = float(np.percentile(S[:, valid], 90))
-    return np.clip(paper - S, 0, None), valid, half, paper
+    Dm = np.clip(paper - S, 0, None)
+    if R.get('polosa_okna') is True:
+        grani, okno = grani_i_okna(Dm, half, st.T * st.s, st, R)
+        if (okno & valid).sum() >= int(R['polosa_okno_min_stolbcov']):
+            v2 = valid & ~okno
+            if grani is not None and (v2 & grani).sum() >= max(4, R['polosa_okno_grani_dolya'] * v2.sum()):
+                v2 = v2 & grani
+            if v2.sum() >= 4:
+                valid = v2
+                st.okna_lista = _otrezki(okno, st.s)
+                st.opens = list(st.opens) + st.okna_lista
+    return Dm, valid, half, paper
 
 
 def zamer(g, st, bad_m, R, sg_list=None, pero=None):
