@@ -1,0 +1,745 @@
+"""Б-полоса — стены МЕЛКОГО листа (масштаб < `min_masshtab_px_cm`) без своего замера толщины: «ближайшая к оси Клода полоса, которая идёт как его стена — наша стена»
+(T-20261201-razmytaya-polosa; владелец TG 2941, 2947, 2952, 2954; директор router 01.12 — сторож 2). Выключатель `vkl_b_polosa` (работает при `vkl_b`), числа — `polosa_*`
+в `rules/podtyazhka.json`. Зовёт `podtyazhka.podtyanut`; чистая функция: входы не меняет, на диск не пишет.
+
+Мелкий лист у модели — увеличенный (`uvelich.for_model`, k = 3–4): подтяжка такого листа идёт по той же картинке, что видел Клод (`uvelichit`), привязка × k.
+Профиль поперёк стены — средний тёмный по всей длине (без концов, проёмов, стыков), модель полосы — размытая гауссом σ: «ящик» (заливка, серая, штриховка) или
+«две грани» (рисунок БТИ: две линии пера со светлой серединой). σ листа — медиана по стенам листа, вторая подгонка — с σ листа; ширина полосы W — с листа, без размытия.
+Кандидаты — пики профиля в ±(T + запас) от оси; «наша стена» — прошедшие все условия, из них — с серединой БЛИЖЕ всего к оси:
+  • подгонка R² ≥ `polosa_r2_min`; толщина (ширина МИНУС перо: у «двух граней» своё, у заливки — перо листа) = T Клода ±`polosa_tolshchina_dop` (на рисунке и тоньше, и толще Клода — TG 2947, директор 01.12);
+  • полоса есть в ≥ `polosa_pokrytie_min` кусков вдоль стены; угол к стене Клода — уклон ≤ `polosa_ugol_dop`; изломы ≤ `polosa_izlom_dolya` ширины (не меньше
+    `polosa_izlom_min_px` — размытие);
+  • ДЛИНА полосы на листе — длина Клода ±`polosa_dlina_dop` (TG 2952; на стыке полоса идёт до ближних граней соседок — контур — или до дальних — заливка;
+    соосная соседка-продолжение — полоса режется по концу);
+  • середина не дальше T + запас от оси.
+Ворота сдвига: |d| ≥ d_min, |d| ≤ min(T/2 + запас, 0,75·T) (как у ветки вида), СТОРОЖ 2 — полоса не пересекает другую найденную полосу (R² ≥ порога, толщина в допуске)
+больше чем на `polosa_peresech_dolya` узкой из двух (балкон за наружной стеной — ojmqdaNE w_bot). Дальше — общее podtyanut: цепочки, чернила, стыки, судья площадей, сверка формы."""
+from __future__ import annotations
+
+import itertools
+import math
+
+import numpy as np
+
+T_UMOLCH = {'exterior': 30.0, 'partition': 8.0}             # толщина, если у Клода её нет (как podtyazhka._primenit)
+
+
+def _P():
+    import podtyazhka
+    return podtyazhka
+
+
+def t_klod(w: dict, k: float) -> float:
+    return float(w.get('thickness') or 0.0) * k or T_UMOLCH.get(w.get('kind'), 12.0)
+
+
+# ---------- увеличенный лист (как у модели) ----------
+
+def fit_k(fit: dict, kk: float) -> dict:
+    """привязка к листу, увеличенному в kk раз: масштаб, сдвиг и размер листа × kk; остальное (поворот вокруг точки в см, доли) — как было."""
+    f = dict(fit, scale_px_per_unit_cm=float(fit['scale_px_per_unit_cm']) * kk, shift_px=[float(v) * kk for v in fit['shift_px']])
+    if fit.get('sheet_px'):
+        f['sheet_px'] = [int(round(v * kk)) for v in fit['sheet_px']]
+    return f
+
+
+def list_rgb(sheet, g):
+    """картинка листа, как её берёт /try перед моделью: файл листа (прозрачное — белое) или, если файла нет, серый лист."""
+    from PIL import Image
+    if sheet:
+        try:
+            im = Image.open(sheet)
+            im.load()
+            if im.mode in ('RGBA', 'LA', 'P'):
+                bg = Image.new('RGB', im.size, (255, 255, 255))
+                bg.paste(im.convert('RGBA'), mask=im.convert('RGBA').split()[-1])
+                im = bg
+            im = im.convert('RGB')
+            if im.size == (g.shape[1], g.shape[0]):
+                return im
+        except (OSError, ValueError):
+            pass
+    return Image.fromarray(g).convert('RGB')
+
+
+def uvelichit(g, fit, sheet=None):
+    """лист как у модели: `uvelich.for_model` (те же байты JPEG, что ушли Клоду) → (серый увеличенный лист, привязка × k, k) или None (не увеличивается —
+    Б-полоса на листе не работает)."""
+    import io
+    import sys
+    from pathlib import Path
+
+    import cv2
+    from PIL import Image
+    up = str(Path(__file__).resolve().parent.parent)
+    if up not in sys.path:
+        sys.path.append(up)
+    import uvelich as U
+    data, meta = U.for_model(list_rgb(sheet, g))
+    if float(meta.get('k') or 1.0) <= 1.0:
+        return None
+    g2 = cv2.cvtColor(np.array(Image.open(io.BytesIO(data)).convert('RGB')), cv2.COLOR_RGB2GRAY)
+    kk = g2.shape[1] / float(g.shape[1])
+    return g2, fit_k(fit, kk), kk
+
+
+# ---------- модель полосы ----------
+
+def _box(x, ctr, w, sg):
+    from scipy.special import erf
+    sg = max(sg, 0.2)
+    return 0.5 * (erf((x - ctr + w / 2) / (sg * math.sqrt(2))) - erf((x - ctr - w / 2) / (sg * math.sqrt(2))))
+
+
+def model(x, forma, c, W, sg, b, A1, A2=None, p=None):
+    """zalivka — ящик ширины W; kontur — две линии пера p по краям полосы W. Обе ⊗ гаусс σ."""
+    if forma == 'zalivka':
+        return b + A1 * _box(x, c, W, sg)
+    p = min(p, W / 2)
+    return b + A1 * _box(x, c - W / 2 + p / 2, p, sg) + A2 * _box(x, c + W / 2 - p / 2, p, sg)
+
+
+def model_d(xs, f):
+    return model(xs, f['forma'], f['c'], f['W'], f['sg'], f['b'], f['A1'], f.get('A2'), f.get('p'))
+
+
+def _podgon1(x, y, forma, c0, okno, Tpx, sg_fix, W_fix=None, p_fix=None):
+    from scipy.optimize import curve_fit
+    A0 = max(float(y.max() - np.percentile(y, 10)), 1.0)
+    b0 = float(np.percentile(y, 10))
+    names, p0, lo, hi = ['c', 'b', 'A1'], [c0, b0, A0], [c0 - okno, -50.0, 0.0], [c0 + okno, 200.0, 400.0]
+    if forma == 'kontur':
+        names, p0, lo, hi = names + ['A2'], p0 + [A0], lo + [0.0], hi + [400.0]
+        if p_fix is None:
+            names, p0, lo, hi = names + ['p'], p0 + [max(1.5, 0.15 * Tpx)], lo + [0.8], hi + [max(2.0, 0.45 * 3 * Tpx)]
+    if W_fix is None:
+        names, p0, lo, hi = names + ['W'], p0 + [Tpx], lo + [0.3 * Tpx], hi + [3.0 * Tpx + 2]
+    if sg_fix is None:
+        names, p0, lo, hi = names + ['sg'], p0 + [1.5], lo + [0.3], hi + [8.0]
+
+    def full(q):
+        d = dict(zip(names, q))
+        d.setdefault('W', W_fix)
+        d.setdefault('sg', sg_fix)
+        if forma == 'kontur':
+            d.setdefault('p', p_fix)
+        return d
+
+    def f(xx, *q):
+        d = full(q)
+        return model(xx, forma, d['c'], d['W'], d['sg'], d['b'], d['A1'], d.get('A2'), d.get('p'))
+    try:
+        q, _ = curve_fit(f, x, y, p0=p0, bounds=(lo, hi), maxfev=6000)
+    except Exception:  # noqa: BLE001 — не сошлась: кандидата нет
+        return None
+    yh = f(x, *q)
+    ss = float(((y - y.mean()) ** 2).sum())
+    r2 = 1 - float(((y - yh) ** 2).sum()) / ss if ss > 1e-9 else 0.0
+    d = full(q)
+    d.update(forma=forma, r2=r2, A=max(d['A1'], d.get('A2') or 0.0) if forma == 'zalivka' else min(d['A1'], d['A2']))
+    return d
+
+
+def podgon(D, half, Tpx, c0, okno, sg_fix=None, forma=None, W_fix=None, p_fix=None):
+    """лучшая из форм на окне |x − c0| ≤ okno (контур — только если R² лучше заливки на 0,02: у него больше свободы)."""
+    xs = np.arange(len(D), dtype=float) - half
+    m = np.abs(xs - c0) <= okno
+    if m.sum() < 6:
+        return None
+    best = None
+    for fm in ([forma] if forma else ['zalivka', 'kontur']):
+        r = _podgon1(xs[m], D[m], fm, c0, okno, Tpx, sg_fix, W_fix, p_fix)
+        if r is None:
+            continue
+        if best is None or r['r2'] > best['r2'] + (0.02 if fm == 'kontur' else 0.0):
+            best = r
+    return best
+
+
+# ---------- замер одной стены ----------
+
+def _half(st, R):
+    return int(max(12, round((st.T + 2 * R['b_zapas_cm']) * st.s + 10)))
+
+
+def profil(g, st, bad_m, R):
+    """средний тёмный профиль поперёк стены по всей длине (кроме концов, проёмов, стыков) + столбцы + уровень бумаги."""
+    P = _P()
+    half = _half(st, R)
+    r = P._tl().poloska(g, st.pa, st.pb, half)
+    if r is None:
+        return None
+    S, inside = r
+    valid = P._valid(inside, bad_m, st.s)
+    if valid.sum() < 4:
+        return None
+    paper = float(np.percentile(S[:, valid], 90))
+    return np.clip(paper - S, 0, None), valid, half, paper
+
+
+def zamer(g, st, bad_m, R, sg_list=None, pero=None):
+    """→ dict замера ближайшей «нашей» полосы (или лучшей по R² с причиной отказа в 'pochemu_net'); 'kand' — найденные полосы для сторожа 2.
+    st — `podtyazhka.Stena` с атрибутами T (см), opens [(offset, width) см], konec ((запас, соосная) для A и B); pero — перо листа, px (для заливки)."""
+    pr = profil(g, st, bad_m, R)
+    if pr is None:
+        return {'pochemu_net': 'мало столбцов'}
+    Dm, valid, half, paper = pr
+    D = Dm[:, valid].mean(1)
+    Tpx = st.T * st.s
+    xs = np.arange(len(D), dtype=float) - half
+    pk = piki(D, xs, Tpx, st, R, vse=True)
+    if not pk:
+        return {'pochemu_net': 'полосы нет'}
+    vse, prosli = [], []
+    for n, c0 in enumerate(pk[:int(R['polosa_kandidatov'])]):
+        o = _zamer_c(g, D, Dm, valid, half, xs, Tpx, st, c0, sg_list, R, paper)
+        o['kandidat'] = '%d/%d' % (n + 1, len(pk))
+        o['pochemu_net'] = povtoryaet(o, st, R, pero)
+        vse.append(o)
+        if not o['pochemu_net']:
+            prosli.append(o)
+    o = dict(min(prosli, key=lambda o: abs(o['d_cm']))) if prosli else max(vse, key=lambda o: o.get('r2', -1.0))
+    o['prosli'] = sorted({(x['d_cm'], x['W_cm']) for x in prosli})
+    o['kand'] = [(x['d_cm'], x['W_cm']) for x in vse if x.get('r2', 0.0) >= R['polosa_r2_min'] and tolshchina_ok(x, R, pero)]
+    return o
+
+
+def piki(D, xs, Tpx, st, R, vse=False):
+    """середины-кандидаты (px поперёк): пики сглаженного профиля в ±(T + запас) от оси, ≥ доли высшего, ближние к оси первыми (без vse — не больше `polosa_kandidatov`)."""
+    lim = (st.T + R['b_zapas_cm']) * st.s
+    kb = max(3, int(round(0.5 * Tpx)))
+    sm = np.convolve(D, np.ones(kb) / kb, 'same')
+    sel = np.where(np.abs(xs) <= lim)[0]
+    top = float(sm[sel].max()) if len(sel) else 0.0
+    out = [i for i in sel if 0 < i < len(sm) - 1 and sm[i] >= sm[i - 1] and sm[i] > sm[i + 1] and sm[i] >= R['polosa_pik_dolya'] * top]
+    out = [float(xs[i]) for i in out]
+    # две тонкие линии (грани стены от руки, TG 2965 п.3): у сглаживания пики на самих линиях — середина пары на расстоянии ≈ T тоже кандидат
+    dop = R['polosa_tolshchina_dop']
+    pary = [(a + b) / 2 for a, b in itertools.combinations(sorted(out), 2) if (1 - dop) * Tpx <= b - a <= (1 + dop) * Tpx]
+    out += [c for c in pary if abs(c) <= lim and all(abs(c - x) > 2.0 for x in out)]
+    out.sort(key=abs)
+    return out if vse else out[:int(R['polosa_kandidatov'])]
+
+
+def _zamer_c(g, D, Dm, valid, half, xs, Tpx, st, c0, sg_list, R, paper, dlina=True):
+    okno = 0.8 * Tpx + 3 * (sg_list or 3.0) + 3
+    f = podgon(D, half, Tpx, c0, okno, sg_list)
+    if f is None:
+        return {'pochemu_net': 'подгонка не сошлась'}
+    f = podgon(D, half, Tpx, f['c'], okno, sg_list) or f
+    o = {'forma': f['forma'], 'W_px': round(f['W'], 2), 'T_px': round(Tpx, 2), 'sg': round(f['sg'], 2), 'r2': round(f['r2'], 3),
+         'd_cm': round(st.cm(f['c']), 1), 'W_cm': round(f['W'] / st.s, 1), 'p_px': round(float(f.get('p') or 0.0), 2)}
+    cols = np.where(valid)[0]                                           # куски вдоль стены: середина в каждом (W, σ, форма — как у стены)
+    nk = int(min(8, max(3, len(cols) // max(4, int(2 * Tpx)))))
+    cs, xk = [], []
+    for part in np.array_split(cols, nk):
+        if len(part) < 2:
+            continue
+        fj = podgon(Dm[:, part].mean(1), half, Tpx, f['c'], f['W'] / 2 + 3 * f['sg'] + 2, f['sg'], f['forma'], f['W'], f.get('p'))
+        if fj is None or fj['A'] < 0.5 * f['A'] or fj['r2'] < 0.6:
+            continue
+        cs.append(fj['c'])
+        xk.append(float(part.mean()))
+    o['pokrytie'] = round(len(cs) / nk, 2)
+    o['kuski_c'], o['kuskov'] = [round(float(v), 2) for v in cs], nk    # середины полосы по кускам (px от оси Клода) — доля длины стены внутри полосы (TG 3020)
+    if len(cs) >= 2:
+        kk, bb = np.polyfit(xk, cs, 1)
+        o['ugol'] = round(float(kk), 4)                                 # уклон: поперёк на единицу длины
+        o['lin'] = (float(kk), float(bb))                               # середина полосы: c(x) = kk·x + bb, px листа (x — столбец вдоль стены от pa)
+        o['izlom_px'] = round(float(np.max(np.abs(np.array(cs) - (kk * np.array(xk) + bb)))), 2)
+    if dlina:
+        o.update(dlina_polosy(g, st, f, paper, R))
+        if R.get('polosa_opora'):
+            kk_, bb_ = o.get('lin') or (0.0, f['c'])
+            o['opora'] = dolya_opory(g, st, f, kk_, bb_, paper, R)
+    return o
+
+
+def _proval1(y, xs, c, okno, kb):
+    """один профиль: самый тёмный сглаженный провал в |x − c| ≤ okno → (середина на половине глубины, ширина там же, глубина, фон, σ краёв) или None."""
+    sm = np.convolve(y, np.ones(kb) / kb, 'same')
+    sel = np.where(np.abs(xs - c) <= okno)[0]
+    if len(sel) < 3:
+        return None
+    base = float(np.percentile(sm, 10))
+    i = int(sel[int(np.argmax(sm[sel]))])
+    glub = float(sm[i] - base)
+    if glub <= 0 or i in (0, len(sm) - 1):
+        return None
+
+    def kraj(lvl, shag):                                                # x, где сглаженный профиль опускается до base + lvl·glub (с долей пикселя)
+        h, j = base + lvl * glub, i
+        while 0 < j < len(sm) - 1 and sm[j] > h:
+            j += shag
+        k_ = j - shag
+        d = sm[k_] - sm[j]
+        return float(xs[j] + (xs[k_] - xs[j]) * ((h - sm[j]) / d if d > 1e-9 else 0.0))
+    a, b = kraj(0.5, -1), kraj(0.5, 1)
+    sg = ((kraj(0.2, -1) - kraj(0.8, -1)) + (kraj(0.8, 1) - kraj(0.2, 1))) / 2 / 1.683   # подъём 20→80 % у гаусса = 1,683σ
+    return (a + b) / 2, b - a, glub, base, max(abs(sg), 0.3)
+
+
+def proval_c(g, D, Dm, valid, half, xs, Tpx, st, c0, R, paper, dlina=True):
+    """середина РАЗМЫТОЙ линии без подгонки формы (владелец TG 2999: «размыто — ну и что, линия видна, середину найти можно»): центр тёмного провала на половине
+    глубины; ширина — на половине глубины минус размытие (в квадратуре, σ — по подъёму краёв 20→80 %); куски вдоль стены — тем же способом (покрытие, уклон,
+    излом). Глубина < `shag0_proval_glub_min` — нет. R² не считается (forma 'proval')."""
+    kb = max(3, int(round(0.3 * Tpx)))
+    lim = (st.T + R['b_zapas_cm']) * st.s
+    r = _proval1(D, xs, c0, min(lim, 0.8 * Tpx + 6), kb)
+    if r is None or r[2] < R['shag0_proval_glub_min']:
+        return {'pochemu_net': 'провала нет'}
+    c, fw, gl, base, sg = r
+    W = float(math.sqrt(max(fw * fw - (2.355 * sg) ** 2, (0.5 * fw) ** 2)))
+    o = {'forma': 'proval', 'W_px': round(W, 2), 'T_px': round(Tpx, 2), 'sg': round(sg, 2), 'r2': None, 'glub': round(gl, 1),
+         'd_cm': round(st.cm(c), 1), 'W_cm': round(W / st.s, 1), 'p_px': 0.0}
+    cols = np.where(valid)[0]
+    nk = int(min(8, max(3, len(cols) // max(4, int(2 * Tpx)))))
+    cs, xk = [], []
+    for part in np.array_split(cols, nk):
+        if len(part) < 2:
+            continue
+        rj = _proval1(Dm[:, part].mean(1), xs, c, W / 2 + 2 * sg + 2, kb)
+        if rj is None or rj[2] < 0.5 * gl or abs(rj[0] - c) > W / 2 + sg:
+            continue
+        cs.append(rj[0])
+        xk.append(float(part.mean()))
+    o['pokrytie'] = round(len(cs) / nk, 2)
+    o['kuski_c'], o['kuskov'] = [round(float(v), 2) for v in cs], nk
+    if len(cs) >= 2:
+        kk, bb = np.polyfit(xk, cs, 1)
+        o['ugol'] = round(float(kk), 4)
+        o['lin'] = (float(kk), float(bb))
+        o['izlom_px'] = round(float(np.max(np.abs(np.array(cs) - (kk * np.array(xk) + bb)))), 2)
+    if dlina:                                                          # длина — та же проверка «обе половины», провал как заливка ширины W
+        o.update(dlina_polosy(g, st, {'forma': 'zalivka', 'c': c, 'W': W, 'sg': sg, 'b': 0.0, 'A1': gl}, paper, R))
+        if R.get('polosa_opora'):
+            kk_, bb_ = o.get('lin') or (0.0, c)
+            o['opora'] = dolya_opory(g, st, {'forma': 'proval', 'W': fw}, kk_, bb_, paper, R)   # край маски размытой линии — на половине глубины
+    return o
+
+
+_TENZ = {}
+
+
+def _tenzor(g):
+    """структурный тензор листа (Собель по сглаженному σ 1, окно σ 1,5) → (Jxx, Jxy, Jyy); один на картинку (кэш по id и размеру)."""
+    key = (id(g), g.shape)
+    if key not in _TENZ:
+        cv2 = _P()._tl()._cv2()
+        gf = cv2.GaussianBlur(g.astype(np.float32), (0, 0), 1.0)
+        gx, gy = cv2.Sobel(gf, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(gf, cv2.CV_32F, 0, 1, ksize=3)
+        _TENZ.clear()
+        _TENZ[key] = tuple(cv2.GaussianBlur(m, (0, 0), 1.5) for m in (gx * gx, gx * gy, gy * gy))
+    return _TENZ[key]
+
+
+def _bilin(img, x, y):
+    h, w = img.shape[:2]
+    x, y = np.clip(x, 0, w - 1.001), np.clip(y, 0, h - 1.001)
+    x0, y0 = np.floor(x).astype(int), np.floor(y).astype(int)
+    fx, fy = x - x0, y - y0
+    a = img[y0, x0] * (1 - fx) + img[y0, x0 + 1] * fx
+    b = img[y0 + 1, x0] * (1 - fx) + img[y0 + 1, x0 + 1] * fx
+    return a * (1 - fy) + b * fy
+
+
+def dolya_opory(g, st, f, kk, bb, paper, R):
+    """доля опоры (владелец TG 3047, вместо длины ±10 %): polosa_opora_tochek точек вдоль оси Клода (кроме проёмов его плана); на КАЖДОЙ грани найденной
+    полосы точка «своя», если в ±polosa_opora_px поперёк есть грань — у «двух граней» тёмная линия, у заливки (и провала) — край тёмной маски — и линия там
+    идёт под углом ≤ polosa_opora_ugol_deg к полосе (структурный тензор листа). → (доля грани «−», доля грани «+»).
+    f — форма (forma, W, p); kk, bb — середина полосы c(j) = kk·j + bb, px поперёк (столбец j — на j + 0,5 от начала полоски)."""
+    n = int(R['polosa_opora_tochek'])
+    t = (np.arange(n) + 0.5) / n * st.L
+    ok = np.ones(n, bool)
+    for off, wd in st.opens:
+        ok &= ~((t >= off) & (t <= off + wd))
+    if not ok.any():
+        return 0.0, 0.0
+    a = t[ok] / max(st.L, 1e-9) * st.Lpx                                   # px вдоль полоски
+    c = kk * (a - 0.5) + bb
+    hw = (f['W'] - (f.get('p') or 0.0)) / 2 if f['forma'] == 'kontur' else f['W'] / 2
+    upx = (st.pb - st.pa) / max(st.Lpx, 1e-9)
+    nb = st.vpx - upx * kk
+    nb = nb / max(float(np.hypot(*nb)), 1e-9)                              # нормаль полосы на листе
+    Jxx, Jxy, Jyy = _tenzor(g)
+    gD = paper - g.astype(np.float32)
+    es = np.arange(-R['polosa_opora_px'], R['polosa_opora_px'] + 1e-9, 0.5)
+    cos_max = math.cos(math.radians(R['polosa_opora_ugol_deg']))
+    # порог тёмного: половина тёмности полосы (90-й процентиль внутри неё, по всем точкам)
+    vin = np.linspace(-hw, hw, 7)
+    pin = st.pa[None, None, :] + upx[None, None, :] * a[:, None, None] + st.vpx[None, None, :] * (c[:, None, None] + vin[None, :, None])
+    thr = max(0.5 * float(np.percentile(_bilin(gD, pin[..., 0], pin[..., 1]), 90)), float(R['polosa_opora_temn_min']))   # белая полоса — бумага не «линия»
+    gmin2 = float(R['polosa_opora_grad_min']) ** 2                        # ровное место: тензор ~0, угол по нулю ложно «вдоль» — не опора
+    out = []
+    for zn in (-1.0, 1.0):
+        v = c[:, None] + zn * hw + es[None, :]                             # [точка, смещение]
+        P_ = st.pa[None, None, :] + upx[None, None, :] * a[:, None, None] + st.vpx[None, None, :] * v[..., None]
+        x, y = P_[..., 0], P_[..., 1]
+        tem = _bilin(gD, x, y) >= thr
+        if f['forma'] == 'kontur':
+            est = tem                                                     # линия грани под точкой
+        else:                                                             # край маски: тёмное ↔ светлое между соседними смещениями
+            est = np.zeros_like(tem)
+            est[:, 1:] |= tem[:, 1:] != tem[:, :-1]
+            est[:, :-1] |= tem[:, 1:] != tem[:, :-1]
+        jxx, jxy, jyy = _bilin(Jxx, x, y), _bilin(Jxy, x, y), _bilin(Jyy, x, y)
+        th = 0.5 * np.arctan2(2 * jxy, jxx - jyy)                          # направление градиента (поперёк линии)
+        ug_ok = (np.abs(np.cos(th) * nb[0] + np.sin(th) * nb[1]) >= cos_max) & (jxx + jyy >= gmin2)
+        out.append(round(float((est & ug_ok).any(axis=1).mean()), 3))
+    return tuple(out)
+
+
+def para_ok(o, R):
+    """правило пары по протяжённости: доля опоры ≥ polosa_opora_min на ОБЕИХ гранях (polosa_opora, TG 3047) или, ВЫКЛ, длина ±polosa_dlina_dop (TG 2952)."""
+    if R.get('polosa_opora'):
+        return 'opora' in o and min(o['opora']) >= R['polosa_opora_min']
+    return dlina_ok(o, R)
+
+
+def r2_ok(o, R):
+    """подгонка формы годна (у провала R² нет — его годность: глубина, толщина, покрытие, уклон)."""
+    return o.get('forma') == 'proval' or (o.get('r2') is not None and o['r2'] >= R['polosa_r2_min'])
+
+
+def dlina_ok(o, R):
+    return 'L_pol' in o and (1 - R['polosa_dlina_dop']) * o['L_min'] <= o['L_pol'] <= (1 + R['polosa_dlina_dop']) * o['L_max']
+
+
+def dlina_polosy(g, st, f, paper, R):
+    """длина САМОЙ найденной полосы на листе (TG 2952, 2960): полоса продлена за концы стены; столбец «полоса есть», если проекция поперечной картины на КАЖДУЮ
+    половину найденной формы (обе грани / обе половины заливки) ≥ порога;
+    проёмы стены и щели ≤ max(`polosa_shchel_cm`, `polosa_shchel_dolya_t`·T) не рвут; берётся кусок, накрывающий стену.
+    Ожидаемая — от L − запасов (контур: полоса до ближних граней соседок) до L + запасов (заливка: до дальних), запас конца — половина толщины соседки поперёк."""
+    P = _P()
+    E = 0.35 * st.L + 40.0
+    upx = (st.pb - st.pa) / max(st.Lpx, 1e-9)
+    half = _half(st, R)
+    r = P._tl().poloska(g, st.pa - upx * E * st.s, st.pb + upx * E * st.s, half)
+    if r is None:
+        return {}
+    S, inside = r
+    Dm = np.clip(paper - S, 0, None)
+    xs = np.arange(Dm.shape[0], dtype=float) - half
+    m = np.abs(xs - f['c']) <= f['W'] / 2 + 3 * f['sg'] + 2
+    t = (model_d(xs, f) - f['b'])[m]
+    sc = None
+    for hm in (xs[m] < f['c'], xs[m] >= f['c']):                        # обе половины полосы порознь (TG 2960): у «двух граней» одна линия — это ещё не полоса
+        th = t * hm                                                     # (ojmqdaNE w_bot: балкон с наружной линией стены «тянулся» на всю её длину)
+        sh = (th @ (Dm[m] - f['b'])) / max(float(th @ th), 1e-9)
+        sc = sh if sc is None else np.minimum(sc, sh)
+    pres = (sc >= R['polosa_proekciya_min']) & inside
+    pos = (np.arange(len(pres)) + 0.5) / st.s - E
+    for off, wd in st.opens:
+        pres[(pos >= off - 5) & (pos <= off + wd + 5)] = True
+    gmax = max(R['polosa_shchel_cm'], R['polosa_shchel_dolya_t'] * st.T)
+    runs, a = [], None
+    for j, v in enumerate(list(pres) + [False]):
+        if v and a is None:
+            a = j
+        elif not v and a is not None:
+            if runs and pos[a] - runs[-1][1] <= gmax:
+                runs[-1][1] = pos[j - 1]
+            else:
+                runs.append([pos[a], pos[j - 1]])
+            a = None
+    best = max(runs, key=lambda q: min(q[1], st.L) - max(q[0], 0.0), default=None)
+    (alA, clA), (alB, clB) = st.konec
+    if best is None or min(best[1], st.L) - max(best[0], 0.0) <= 0:
+        return {'L_pol': 0.0, 'L_min': round(st.L - alA - alB, 1), 'L_max': round(st.L + alA + alB, 1)}
+    a0, b0 = best
+    if clA:
+        a0 = max(a0, -alA)
+    if clB:
+        b0 = min(b0, st.L + alB)
+    return {'L_pol': round(b0 - a0, 1), 'L_min': round(st.L - alA - alB, 1), 'L_max': round(st.L + alA + alB, 1)}
+
+
+def konec_info(i, wcm, tl):
+    """для концов A, B стены i: (запас см — половина толщины соседки поперёк, есть ли соосная соседка-продолжение)."""
+    A, B = wcm[i]
+    L = float(np.hypot(*(B - A)))
+    u = (B - A) / max(L, 1e-9)
+    out = []
+    for Pk, znak in ((A, -1.0), (B, 1.0)):
+        al, cl = 0.0, False
+        for j, (C, D) in enumerate(wcm):
+            Lj = float(np.hypot(*(D - C)))
+            if j == i or Lj < 1e-6:
+                continue
+            uj = (D - C) / Lj
+            tt = float(np.clip((Pk - C) @ uj, 0, Lj))
+            if float(np.hypot(*(C + uj * tt - Pk))) > tl[j] / 2 + max(tl[i] / 2, 5.0) + 5.0:
+                continue
+            if abs(float(u[0] * uj[1] - u[1] * uj[0])) < math.sin(math.radians(10)):
+                if max(float((C - Pk) @ u), float((D - Pk) @ u)) * znak > 5.0:
+                    cl = True
+            else:
+                al = max(al, tl[j] / 2)
+        out.append((al, cl))
+    return out
+
+
+def w_eff(o, pero=None):
+    """толщина полосы для сравнения с T Клода, px: ширина МИНУС перо (директор TG 2965 п.2) — у «двух граней» своё перо, у заливки — перо листа (медиана «двух
+    граней» уровня; нет — 0). Обводка лежит на гранях стены: половина пера снаружи с каждой стороны."""
+    return o['W_px'] - (o.get('p_px') or 0.0 if o.get('forma') == 'kontur' else (pero or 0.0))
+
+
+def tolshchina_ok(o, R, pero=None):
+    return 'r2' in o and abs(w_eff(o, pero) - o['T_px']) <= R['polosa_tolshchina_dop'] * o['T_px']
+
+
+def povtoryaet(o, st, R, pero=None):
+    """'' — полоса повторяет стену Клода; иначе причина (первая по порядку)."""
+    if 'r2' not in o:
+        return o.get('pochemu_net') or 'полосы нет'
+    if o['r2'] < R['polosa_r2_min']:
+        return 'полосы нет'
+    if not tolshchina_ok(o, R, pero):
+        return 'толщина не как у Клода'
+    if o['pokrytie'] < R['polosa_pokrytie_min']:
+        return 'полоса не по всей длине'
+    if 'ugol' not in o:
+        return 'угол: кусков мало'
+    if abs(o['ugol']) > R['polosa_ugol_dop']:
+        return 'угол не как у стены Клода'
+    if R.get('polosa_opora'):
+        if not para_ok(o, R):
+            return 'опоры мало (%s)' % '/'.join('%.2f' % v for v in o.get('opora') or ())
+    elif 'L_pol' not in o or not ((1 - R['polosa_dlina_dop']) * o['L_min'] <= o['L_pol'] <= (1 + R['polosa_dlina_dop']) * o['L_max']):
+        return 'длина не как у Клода'
+    if o['izlom_px'] > max(R['polosa_izlom_dolya'] * o['W_px'], R['polosa_izlom_min_px']):
+        return 'излом'
+    if abs(o['d_cm']) > st.T + R['b_zapas_cm']:
+        return 'полоса далеко от оси'
+    return ''
+
+
+def storozh(o, R):
+    """сторож 2 (директор 01.12): найденная полоса не пересекает другую найденную больше чем на долю узкой из двух (балкон за наружной стеной)."""
+    d, W = o['d_cm'], o['W_cm']
+    for dk, Wk in o.get('kand') or []:
+        if abs(dk - d) < 1.0:
+            continue
+        if min(d + W / 2, dk + Wk / 2) - max(d - W / 2, dk - Wk / 2) > R['polosa_peresech_dolya'] * min(W, Wk):
+            return True
+    return False
+
+
+def glavnaya_os(wcm):
+    """главные направления плана (владелец TG 3033): угол θ0 ∈ [0°, 90°) — максимум гистограммы углов стен по модулю 90°, взвешенной длиной (окно ±5°);
+    оси плана — θ0 и θ0 + 90°."""
+    ug, ves = [], []
+    for A, B in wcm:
+        v = np.asarray(B, float) - np.asarray(A, float)
+        ug.append(math.degrees(math.atan2(v[1], v[0])) % 90.0)
+        ves.append(float(np.hypot(*v)))
+    if not ug:
+        return 0.0
+    ug, ves = np.array(ug), np.array(ves)
+    th = np.arange(0.0, 90.0, 0.25)
+    dd = np.abs(((ug[None, :] - th[:, None]) + 45.0) % 90.0 - 45.0)
+    return float(th[int(np.argmax((np.clip(1 - dd / 5.0, 0, None) * ves[None, :]).sum(1)))])
+
+
+def otkhod_ot_osej(A, B, th0):
+    """на сколько градусов ось стены отходит от ближайшей главной оси плана."""
+    v = np.asarray(B, float) - np.asarray(A, float)
+    return abs(((math.degrees(math.atan2(v[1], v[0])) - th0) + 45.0) % 90.0 - 45.0)
+
+
+def _povernut(A, B, deg):
+    """концы стены, повёрнутой на deg° вокруг её середины (план, см)."""
+    c = (A + B) / 2
+    ca, sa = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    M = np.array([[ca, -sa], [sa, ca]])
+    return c + M @ (A - c), c + M @ (B - c)
+
+
+def poisk_ugla(g, st0, A, B, topx, s, bad_m, R, lim_deg):
+    """угол рисунка у косой стены: поворот полоски вокруг середины стены (план) в ±lim_deg шагом `polosa_povorot_shag_deg`, где средний тёмный профиль поперёк
+    резче всего (линия легла вдоль полоски; у залитой — середина полки ≥ 99 % максимума) → (угол °, Stena повёрнутой оси с T/opens/konec исходной) или None."""
+    P = _P()
+    sc_all = []
+    for a in np.arange(-lim_deg, lim_deg + 1e-9, R['polosa_povorot_shag_deg']):
+        A1, B1 = _povernut(A, B, float(a))
+        st = P.Stena(topx, s, A1, B1)
+        st.T, st.opens, st.konec = st0.T, st0.opens, st0.konec
+        pr = profil(g, st, bad_m, R)
+        if pr is None:
+            continue
+        Dm, valid, _half_, _paper = pr
+        D = Dm[:, valid].mean(1)
+        sm = np.convolve(D, np.ones(3) / 3, 'same')
+        sc_all.append((float(sm.max() - np.median(sm)), float(a), st))
+    if not sc_all:
+        return None
+    m = max(range(len(sc_all)), key=lambda j: sc_all[j][0])          # залитая толстая полоса: резкость выходит на полку (чёрное во всю ширину) —
+    lo = hi = m                                                          # берём середину полки (≥ 99 % максимума) вокруг лучшего угла
+    while lo > 0 and sc_all[lo - 1][0] >= 0.99 * sc_all[m][0]:
+        lo -= 1
+    while hi < len(sc_all) - 1 and sc_all[hi + 1][0] >= 0.99 * sc_all[m][0]:
+        hi += 1
+    a_mid = (sc_all[lo][1] + sc_all[hi][1]) / 2
+    j = min(range(lo, hi + 1), key=lambda q: abs(sc_all[q][1] - a_mid))
+    return sc_all[j][1], sc_all[j][2]
+
+
+def povorot_po_lin(o, st, A, B):
+    """середина полосы по кускам c(x) = kk·x + bb (px поперёк полоски st) → новые концы оси (план, см): (A', B', угол к исходной оси °, сдвиг середины по нормали см).
+    A, B — исходные концы стены (полоска st может быть повёрнута)."""
+    kk, bb = o['lin']
+    nA, nB = st.cm(bb - 0.5 * kk), st.cm(kk * (st.Lpx - 0.5) + bb)     # столбец j полоски — на расстоянии j + 0,5 от начала
+    A2, B2 = st.A + st.nrm * nA, st.B + st.nrm * nB
+    u0, u2 = (B - A) / max(float(np.hypot(*(B - A))), 1e-9), (B2 - A2) / max(float(np.hypot(*(B2 - A2))), 1e-9)
+    ug = math.degrees(math.atan2(u0[0] * u2[1] - u0[1] * u2[0], float(u0 @ u2)))
+    n0 = np.array([-u0[1], u0[0]])
+    return A2, B2, ug, float(((A2 + B2) / 2 - (A + B) / 2) @ n0)
+
+
+def dovorot(g, o, st, A, B, na_osi, R, sg=None, pero=None):
+    """поворот по полосе с доворотом (директор 01.12, 200223 w12 / Воронеж w17: за один замер косая доворачивается не до конца — середины кусков меряются
+    в полоске под старым углом): новая ось → замер в полоске по ней → новая линия, до `polosa_povorot_iter` раз, пока угол меняется больше 0,1°;
+    замер не прошёл — остаётся прошлый. na_osi(A', B') → (Stena, вырезы) новой оси со стыками и проёмами, пересчитанными по ней. → как `povorot_po_lin`."""
+    A2, B2, ug, dmid = povorot_po_lin(o, st, A, B)
+    for _ in range(int(R.get('polosa_povorot_iter', 0))):
+        st2, bad2 = na_osi(A2, B2)
+        o3 = zamer(g, st2, bad2, R, sg, pero)
+        if o3.get('pochemu_net') or 'lin' not in o3:
+            break
+        r = povorot_po_lin(o3, st2, A, B)
+        sdv = abs(r[2] - ug)
+        A2, B2, ug, dmid = r
+        if sdv <= 0.1:
+            break
+    return A2, B2, ug, dmid
+
+
+def predlozhenie(o, st, R, pov=None):
+    """замер → предложение для podtyanut (метка 'polosa': толщина в воротах чернил — T Клода). pov — поворот по полосе (A', B', угол °, сдвиг середины см,
+    косая, предел °): стена встаёт на линию полосы концами порознь (владелец TG 3020/3033)."""
+    P = _P()
+    base = {'polosa': True, 't_cm': round(st.T, 1), 'uv': 1.0, 'd_cm': o.get('d_cm'), 'varianty': {'kriv': o.get('d_cm')},
+            'polosa_zamer': {k: o.get(k) for k in ('forma', 'W_cm', 'r2', 'sg', 'ugol', 'izlom_px', 'pokrytie', 'L_pol', 'L_min', 'L_max', 'kandidat', 'prosli',
+                                                   'ugol_poiska_deg', 'povorot_net', 'opora') if k in o}}
+    if pov is not None:
+        A2, B2, ug, dmid, kos, lim_deg = pov
+        base.update(d_cm=round(dmid, 1), povorot={'A': [round(float(v), 2) for v in A2], 'B': [round(float(v), 2) for v in B2], 'ugol_deg': round(ug, 2),
+                                                  'kosaya': kos, 'predel_deg': lim_deg})
+    if o.get('pochemu_net'):
+        return dict(base, reshenie='net', prichina='полоса: ' + o['pochemu_net'])
+    d = base['d_cm']
+    if pov is None and abs(d) < P.d_min(R, st.s):
+        return dict(base, reshenie='na_meste', prichina='на месте')
+    lim = P.predel_vida(st.T, R)
+    if R.get('polosa_predel_max_cm'):                                  # шаг 0 принят — малый предел шага 1
+        lim = min(lim, R['polosa_predel_max_cm'])
+    if abs(d) > lim:
+        return dict(base, reshenie='net', prichina='полоса: сдвиг больше предела')
+    if pov is not None and abs(pov[2]) > pov[5]:
+        return dict(base, reshenie='net', prichina='полоса: поворот %.1f° больше предела %.0f°' % (pov[2], pov[5]))
+    if storozh(o, R):
+        return dict(base, reshenie='net', prichina='полоса: пересекает другую полосу')
+    if pov is not None:
+        return dict(base, reshenie='dvigat', prichina='Б-полоса: поворот на линию полосы (%s)' % ('косая' if pov[4] else 'ровная'), predel_cm=round(lim, 1))
+    return dict(base, reshenie='dvigat', prichina='Б-полоса: к середине полосы', predel_cm=round(lim, 1))
+
+
+def _steny_celi(walls, wcm, opens, topx, s, k, celi, TC, R):
+    P = _P()
+    tl = [t_klod(w, k) for w in walls]
+    sty = {}
+    for i in celi:
+        st = P.Stena(topx, s, wcm[i][0], wcm[i][1])
+        st.T, st.opens, st.konec = tl[i], opens.get(i, []), konec_info(i, wcm, tl)
+        sty[i] = (st, P._bad(i, wcm, opens, TC, R))
+    return sty
+
+
+def _sg_pero(rez, R):
+    """σ и перо листа по замерам первого прохода (своя σ): перо — медиана «двух граней» в допуске толщины, σ — медиана σ стен с полосой в допуске."""
+    dob = [o for o in rez.values() if o.get('r2', 0.0) >= R['polosa_r2_min']]
+    ps = [o['p_px'] for o in dob if o['forma'] == 'kontur' and tolshchina_ok(o, R)]
+    pero = float(np.median(ps)) if len(ps) >= R['polosa_pero_sten_min'] else None   # перо листа — для заливки (ширина минус перо); одна стена за лист не решает
+    # (стенд v2, spb-14409196: перо 12 px по одной w15 отбросило 13 стен «толщина не как у Клода», на виде 5 с ошибкой w15 те же стены подтянуты)
+    sgs = [o['sg'] for o in dob if tolshchina_ok(o, R, pero)]
+    return (float(np.median(sgs)) if sgs else None), pero
+
+
+def sg_lista(g, walls, wcm, opens, topx, s, k, celi, TC, R):
+    """(σ, перо) листа по стенам celi уровня — для исходного плана Клода (директор 01.12: одно число на лист до шага 1, шаг 1 не меняет свой вход)."""
+    sty = _steny_celi(walls, wcm, opens, topx, s, k, celi, TC, R)
+    return _sg_pero({i: zamer(g, st, bad, R) for i, (st, bad) in sty.items()}, R)
+
+
+def _ustojchiva(o, o_svoj, R):
+    """'' — полоса, принятая при σ листа, есть и при своей σ (середина в `polosa_sg_dop_cm`); иначе причина (директор 01.12, 200223 w19: ниша шкафа проходила
+    только при σ листа, сдвинутой после 1-го прогона)."""
+    if not R.get('polosa_sg_oba') or o.get('pochemu_net') or o_svoj is o:
+        return ''
+    if any(abs(d - o['d_cm']) <= R['polosa_sg_dop_cm'] for d, _w in o_svoj.get('prosli') or []):
+        return ''
+    return 'при своей σ полосы нет (%s)' % (o_svoj.get('pochemu_net') or 'другая середина')
+
+
+def polosa_urovnya(g, walls, wcm, opens, topx, s, k, celi, TC, R, sgp=None):
+    """предложения Б-полосы стенам celi (индексы) уровня → {i: предложение}. Два прохода: σ листа — медиана σ стен с полосой в допуске толщины
+    (sgp — (σ, перо) листа, посчитанные по исходному плану Клода, `sg_lista`; None — по этим стенам). `polosa_sg_oba` — полоса принята, только если
+    проходит и при σ листа, и при своей σ."""
+    sty = _steny_celi(walls, wcm, opens, topx, s, k, celi, TC, R)
+    rez0 = {i: zamer(g, st, bad, R) for i, (st, bad) in sty.items()}
+    sg, pero = _sg_pero(rez0, R) if sgp is None else sgp
+    rez = rez0
+    if sg is not None or pero:
+        rez = {i: zamer(g, st, bad, R, sg, pero) for i, (st, bad) in sty.items()}
+        for i in rez:
+            pn = _ustojchiva(rez[i], rez0[i], R)
+            if pn:
+                rez[i] = dict(rez[i], pochemu_net=pn)
+    if not R.get('polosa_povorot'):
+        return {i: predlozhenie(rez[i], sty[i][0], R) for i in sty}
+    # поворот по полосе (владелец TG 3020/3033): косая — ось Клода отходит больше polosa_kosaya_deg от осей листа (list: горизонталь/вертикаль листа)
+    # или от главных осей плана (plan: гистограмма углов стен) — Воронеж: дом по диагонали, ошибка Клода внутри диагонального семейства → list
+    th0 = glavnaya_os(wcm) if R.get('polosa_kosaya_osi') == 'plan' else 0.0
+    out = {}
+    P = _P()
+    tl = [t_klod(w, k) for w in walls]
+    for i, (st, bad) in sty.items():
+        A, B = np.asarray(wcm[i][0], float), np.asarray(wcm[i][1], float)
+        kos = otkhod_ot_osej(A, B, th0) > R['polosa_kosaya_deg']
+        lim_deg = R['polosa_povorot_kosoj_deg'] if kos else R['polosa_povorot_rovnoj_deg']
+        o, pov = rez[i], None
+
+        def na_osi(A2, B2, i=i):                                        # стена на новой оси: стыки и проёмы — по ней (как во 2-м прогоне)
+            wc = list(wcm)
+            wc[i] = (A2, B2)
+            st2 = P.Stena(topx, s, A2, B2)
+            st2.T, st2.opens, st2.konec = tl[i], opens.get(i, []), konec_info(i, wc, tl)
+            return st2, P._bad(i, wc, opens, TC, R)
+        if not o.get('pochemu_net') and 'lin' in o:
+            A2, B2, ug, dmid = dovorot(g, o, st, A, B, na_osi, R, sg, pero)
+            if abs(ug) > lim_deg:                                       # доворот вывел за предел — первый замер, как без доворота
+                A2, B2, ug, dmid = povorot_po_lin(o, st, A, B)
+            if R['polosa_povorot_min_deg'] < abs(ug) <= lim_deg:          # ровная с углом больше 3° — как раньше, параллельно к середине
+                pov = (A2, B2, ug, dmid, kos, lim_deg)
+        elif kos:                                                       # косая, на своей оси полосы нет — ищем угол рисунка в пределе (угол пары = предел)
+            r = poisk_ugla(g, st, A, B, topx, s, bad, R, lim_deg)
+            if r is not None and abs(r[0]) > R['polosa_povorot_min_deg']:
+                o2 = zamer(g, r[1], bad, R, sg, pero)
+                sgp2 = (sg, pero)
+                if sg is not None or pero is not None:
+                    o2s = zamer(g, r[1], bad, R)                        # своя σ повёрнутой полоски
+                    if R.get('polosa_sg_oba'):                          # нужна и при σ листа, и при своей
+                        pn = _ustojchiva(o2, o2s, R)
+                        o2 = dict(o2, pochemu_net=pn) if pn else o2
+                    elif o2.get('pochemu_net') or 'lin' not in o2:
+                        o2, sgp2 = o2s, (None, None)                    # σ листа не подошла повёрнутой полоске — как в первом проходе (своя σ)
+                if not o2.get('pochemu_net') and 'lin' in o2:
+                    A2, B2, ug, dmid = dovorot(g, o2, r[1], A, B, na_osi, R, *sgp2)
+                    if abs(ug) > lim_deg:                               # доворот вывел за предел — угол поиска и первый замер, как без доворота
+                        A2, B2, ug, dmid = povorot_po_lin(o2, r[1], A, B)
+                    o, pov = dict(o2, ugol_poiska_deg=r[0]), (A2, B2, ug, dmid, kos, lim_deg)
+                else:
+                    o = dict(o, povorot_net='угол рисунка %.2f°: %s' % (r[0], o2.get('pochemu_net') or 'нет уклона'))
+        out[i] = predlozhenie(o, st, R, pov)
+    return out

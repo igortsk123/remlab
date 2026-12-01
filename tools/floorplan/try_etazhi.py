@@ -2142,7 +2142,8 @@ def podtyazhka_vkl(path: Path | None = None) -> tuple:
 
 def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None) -> dict | None:
     """Подтяжка стен плана агента к линиям листа (`etazhi/podtyazhka.py`; владелец TG 2865–2881): после замера толщины, ДО переходника и масштаба по площадям.
-    План — `opus/plan-clean.json` (правила, цифры человека, толщина), привязка — `fit-ruki.json`/`fit.json` (её НЕ меняем — сдвиг только местный, по стене);
+    План — `opus/plan-clean.json` (правила, цифры человека, толщина), привязка — `fit-ruki.json`/`fit.json` (её НЕ меняем; шаг 0 `vkl_shag0` — уточнённая по
+    полосам привязка, тот же формат, своим файлом `fit-polosy.json` рядом, только для подтяжки; не принят — файла нет или found 'ne_prinyat');
     стены, которые двигал человек (шаг Б `plan_ruki`), не трогаем. Подтянуто — план переписан, вход — в `plan-clean.do-podtyazhki.json`; журнал по стенам и
     строка «сколько подтянуто / оставлено и почему» — `opus/podtyazhka.json` (на страницу — отдельным шагом: схема итога `etazhi` закрытая).
     Повторный проход: если `plan-clean.json` — наш же прошлый выход (sha в журнале), берём вход из копии, а не тянем второй раз.
@@ -2185,8 +2186,15 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
                 klassy = {r['стена']: r['класс'] for r in csv.DictReader(wp.open(encoding='utf-8'))}
             except (OSError, ValueError, KeyError):
                 R = dict(R, vkl_b_vida=False)              # классов нет — ветку вида на этом листе не включаем (Б как была)
-        plan2, zh = PT.podtyanut(plan, g, fit, R, zamorozheny=zam, klassy=klassy)
+        plan2, zh = PT.podtyanut(plan, g, fit, R, zamorozheny=zam, klassy=klassy, sheet=sheet)
         stroka = PT.stroka(zh['svodka'])
+        fpp = fp.with_name('fit-polosy.json')
+        z0 = zh.get('shag0')
+        if z0 and z0.get('fit'):                           # шаг 0 принят — уточнённая привязка рядом с fit-ruki, тот же формат
+            _atomic(fpp, json.dumps(dict(z0['fit'], istochnik='shag0-polosy', iz=fp.name, shag0={kl: v for kl, v in z0.items() if kl != 'fit'}),
+                                    ensure_ascii=False, indent=1, default=float) + '\n')
+        elif fpp.is_file():                                 # прошлый принятый, сейчас нет — не оставлять устаревшую привязку
+            _atomic(fpp, json.dumps({'found': 'ne_prinyat', 'shag0': z0}, ensure_ascii=False, indent=1, default=float) + '\n')
         vyhod = raw
         if plan2 is not plan:
             vyhod = json.dumps(plan2, ensure_ascii=False)

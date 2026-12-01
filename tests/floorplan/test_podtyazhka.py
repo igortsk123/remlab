@@ -3,6 +3,7 @@
 агент «ошибся» — стену сдвигаем в плане; Б должна вернуть ось к середине полосы, не тронуть верное и не двигать там, где полосе нельзя верить.
 Плюс вшивка в конвейер /try (try_etazhi.podtyazhka_sten): оба выключателя ВЫКЛ — побайтно, сбой — план как есть."""
 import copy
+import math
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools', 'floorplan', 'etazhi'))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools', 'floorplan'))
 import podtyazhka as P  # noqa: E402
+import polosa as PL  # noqa: E402
 import test_tolshchina as TT  # noqa: E402
 import tolshchina as T  # noqa: E402
 
@@ -55,7 +57,7 @@ def test_vyklyuchateli_v_repo_b_vkl_a_vykl():
     """С 01.12 в репозитории Б ВКЛ, А ВЫКЛ (директор по ответу 135, T-20261201-podtyazhka-b-vkl); откат Б — false в podtyazhka.json,
     остальные тесты выключатели подставляют сами."""
     R = P.load_rules()
-    assert R['vkl_a'] is False and R['vkl_b'] is True and R['vkl_b_vida'] is False and R['vida_t_agent'] is False
+    assert R['vkl_a'] is False and R['vkl_b'] is True and R['vkl_b_vida'] is False and R['vida_t_agent'] is False and R['vkl_b_polosa'] is False and R['vkl_shag0'] is False
     assert R['b_uverennost_min'] == 0.8                                  # порог ответа 135
     assert P.vklyucheno(R) == (False, True)
     R = dict(R, vkl_b=False)
@@ -561,3 +563,556 @@ def test_vyhod_bez_numpy_v_zhurnale(tmp_path):
     TE.podtyazhka_sten(ctx, col, None, switch=sw)
     with open(pc.parent / 'podtyazhka.json', encoding='utf-8') as fh:
         assert isinstance(json.load(fh)['svodka']['podtyanuto'], int)
+
+
+# ---------- Б-полоса: мелкий лист, увеличенный как для модели (T-20261201-razmytaya-polosa; владелец TG 2941–2961, директор 01.12) ----------
+# Лист рисуется крупно (1 px/см — «увеличенная картинка Клода»), в конвейер идёт уменьшенный в 4 раза (0,25 px/см < min_masshtab_px_cm — «лист мелкий»);
+# увеличение (uvelich.for_model) подменено: возвращает крупный лист и привязку × 4 — проверяем ветку, а не выбор k (его — test_polosa_uvelichit_nastoyashchij).
+
+RP = dict(RB, vkl_b_polosa=True)
+MK = 4
+
+
+def _melkij(plan, g, fit, monkeypatch, bez_ok=None):
+    """→ (план с замером толщины; ok снят у стен bez_ok (None — у всех), мелкий лист, его привязка). monkeypatch: увеличение → крупный лист."""
+    p2, _ = T.tolshchina_v_plan(plan, g, fit)
+    for w in p2['levels'][0]['walls']:
+        if bez_ok is None or w['id'] in bez_ok:
+            w['thickness_px_ok'] = False
+    gm = cv2.resize(g, (g.shape[1] // MK, g.shape[0] // MK), interpolation=cv2.INTER_AREA)
+    fm = {'scale_px_per_unit_cm': fit['scale_px_per_unit_cm'] / MK, 'shift_px': [v / MK for v in fit['shift_px']]}
+    monkeypatch.setattr(PL, 'uvelichit', lambda g_, f_, sheet=None: (g, PL.fit_k(f_, float(MK)), float(MK)))
+    return p2, gm, fm
+
+
+def _y(plan, wid):
+    w = next(w for w in plan['levels'][0]['walls'] if w['id'] == wid)
+    return (w['from'][1] + w['to'][1]) / 2.0
+
+
+def test_polosa_vykl_kak_bylo(monkeypatch):
+    """Хороший молчит: vkl_b_polosa ВЫКЛ → мелкий лист как был (никто не двинут, тот же объект, «толщина не измерена»); увеличение не зовётся."""
+    plan, g, fit = _list()
+    p2, gm, fm = _melkij(_sdvig(plan, 'p', 8), g, fit, monkeypatch)
+    monkeypatch.setattr(PL, 'uvelichit', lambda *a, **k: (_ for _ in ()).throw(AssertionError('увеличение при ВЫКЛ')))
+    p3, zh = P.podtyanut(p2, gm, fm, RB)
+    assert p3 is p2 and zh['svodka']['podtyanuto'] == 0 and 'polosa' not in zh['svodka']
+
+
+def test_polosa_peregorodka_k_seredine(monkeypatch):
+    """Плохой ловит: перегородка на 8 см правее полосы, мелкий лист, своего замера нет → ось к середине полосы (±2 см), метка polosa, k в журнале;
+    верные стены на месте."""
+    plan, g, fit = _list()
+    p2, gm, fm = _melkij(_sdvig(plan, 'p', 8), g, fit, monkeypatch)
+    p3, zh = P.podtyanut(p2, gm, fm, RP)
+    by = {r['id']: r for r in zh['steny']}
+    assert by['p']['reshenie'] == 'podtyanuta' and by['p'].get('polosa'), by['p']
+    assert abs(_x(p3, 'p') - 300) <= 2.0, _x(p3, 'p')
+    assert {i for i, r in by.items() if r['reshenie'] == 'podtyanuta'} == {'p'}, {i: r['prichina'] for i, r in by.items()}
+    assert zh['svodka']['polosa'] == {'k': 4.0, 'podtyanuto': 1}
+
+
+def test_polosa_vernyj_plan_ne_trogaem(monkeypatch):
+    """Хороший молчит: план агента совпадает с листом → ни одна стена не двинута, тот же объект."""
+    plan, g, fit = _list()
+    p2, gm, fm = _melkij(plan, g, fit, monkeypatch)
+    p3, zh = P.podtyanut(p2, gm, fm, RP)
+    assert p3 is p2 and zh['svodka']['podtyanuto'] == 0, [(r['id'], r['prichina']) for r in zh['steny']]
+
+
+def test_polosa_sosedi_somknuty(monkeypatch):
+    """Владелец TG 2961 «картинку не рвать»: наружная e сдвинута к середине полосы → концы соседей n и s, упиравшихся в неё, продлены на тот же сдвиг
+    (стена в стену): конец соседа = новая линия e, поперёк сосед не ушёл."""
+    plan, g, fit = _list()
+    p2, gm, fm = _melkij(_sdvig(plan, 'e', -10), g, fit, monkeypatch)
+    p3, zh = P.podtyanut(p2, gm, fm, RP)
+    assert {r['id']: r for r in zh['steny']}['e']['reshenie'] == 'podtyanuta'
+    xe = _x(p3, 'e')
+    assert abs(xe - 600) <= 2.0, xe
+    ws = {w['id']: w for w in p3['levels'][0]['walls']}
+    assert abs(ws['n']['to'][0] - xe) <= 0.5 and abs(ws['s']['from'][0] - xe) <= 0.5, (ws['n'], ws['s'])
+    assert ws['n']['to'][1] == 0 and ws['s']['from'][1] == 400                         # вдоль своей линии, поперёк не ушли
+    assert abs(_y(p3, 'n') - 0) < 1e-9 and abs(_y(p3, 's') - 400) < 1e-9
+
+
+def _balkon(g, fit, x0, x1, y0, y1, pen=2):
+    """балкон снаружи от наружной e: контур x0..x1 × y0..y1 (внутренняя сторона — наружная линия стены, её не рисуем)."""
+    g = g.copy()
+    ox, oy = fit['shift_px']
+    X0, X1, Y0, Y1 = (int(round(ox + x0)), int(round(ox + x1)), int(round(oy + y0)), int(round(oy + y1)))
+    cv2.line(g, (X1, Y0), (X1, Y1), 0, pen)
+    cv2.line(g, (X0, Y0), (X1, Y0), 0, pen)
+    cv2.line(g, (X0, Y1), (X1, Y1), 0, pen)
+    return g
+
+
+def test_polosa_balkon_ne_berem_po_dline(monkeypatch):
+    """Плохой ловит (ojmqdaNE w_bot, TG 2960): у наружной стены «двумя гранями» снаружи балкон той же ширины, ось Клода — у наружной грани, балкон ближе
+    к оси, чем середина стены. Длина балкона (120 из 400) — по САМОЙ полосе (обе грани), не по наружной линии стены → балкон отсечён длиной,
+    стена встаёт на середину своей полосы. −контроль: длина полосы балкона ≈ 120 см, полосы стены ≈ 400."""
+    plan, g, fit = TT._list('kontur', TT.TRUTH)
+    p2, gm, fm = _melkij(_sdvig(plan, 'e', 18), g, fit, monkeypatch)                 # −контроль: без балкона «две грани» → к середине
+    p3, zh = P.podtyanut(p2, gm, fm, RP)
+    assert {r['id']: r for r in zh['steny']}['e']['reshenie'] == 'podtyanuta' and abs(_x(p3, 'e') - 600) <= 2.5, _x(p3, 'e')
+    gb = _balkon(g, fit, 615, 650, 140, 260)
+    p2, gm, fm = _melkij(_sdvig(plan, 'e', 18), gb, fit, monkeypatch)
+    p3, zh = P.podtyanut(p2, gm, fm, RP)
+    e = {r['id']: r for r in zh['steny']}['e']
+    assert abs(_x(p3, 'e') - 632.5) > 10, (e, _x(p3, 'e'))                             # к балкону не уехала
+    assert e['reshenie'] != 'podtyanuta' or abs(_x(p3, 'e') - 600) <= 2.5, (e, _x(p3, 'e'))
+    st = P.Stena(*T.to_px_fn(PL.fit_k(fm, MK)), np.array([618.0, 0.0]), np.array([618.0, 400.0]))
+    st.T, st.opens, st.konec = 40.0, [], [(20.0, False), (20.0, False)]
+    o = PL.zamer(gb, st, [], RP)                                    # ближайшая полоса — балкон: найден, но отсечён длиной; выбрана середина двух граней стены
+    assert any(abs(d + 14.5) <= 2.5 for d, _W in o['kand']) and not any(abs(d + 14.5) <= 2.5 for d, _W in o['prosli']), o
+    assert abs(o['d_cm'] - 18) <= 2.5 and not o['pochemu_net'], o
+    paper = 255.0
+    f_b = {'forma': 'kontur', 'c': -14.5 * st.sign * st.s, 'W': 35 * st.s, 'sg': 0.8, 'b': 0.0, 'A1': 200.0, 'A2': 200.0, 'p': 2.0}
+    f_w = dict(f_b, c=18 * st.sign * st.s, W=30 * st.s)
+    Lb = PL.dlina_polosy(gb, st, f_b, paper, RP)['L_pol']
+    Lw = PL.dlina_polosy(gb, st, f_w, paper, RP)['L_pol']
+    assert 90 <= Lb <= 160 and Lw >= 360, (Lb, Lw)
+    ob = PL.dolya_opory(gb, st, f_b, 0.0, f_b['c'], paper, RP)                     # доля опоры (TG 3047): балкон 120 из 400 — мало, стена — по всей длине
+    ow = PL.dolya_opory(gb, st, f_w, 0.0, f_w['c'], paper, RP)
+    assert min(ob) < RP['polosa_opora_min'] <= min(ow), (ob, ow)                    # общая грань балкона и стены (+3 см) опорна, дальняя — нет
+
+
+def test_polosa_tolshchina_ne_kak_u_kloda(monkeypatch):
+    """Плохой ловит: у Клода перегородка 40 см, полоса на листе 12 (вне ±60 %) → не наша, не двигаем, причина «толщина»."""
+    plan, g, fit = _list()
+    pl = _sdvig(plan, 'p', 8)
+    for w in pl['levels'][0]['walls']:
+        if w['id'] == 'p':
+            w['thickness'] = 40
+    p2, gm, fm = _melkij(pl, g, fit, monkeypatch)
+    p3, zh = P.podtyanut(p2, gm, fm, RP)
+    p = {r['id']: r for r in zh['steny']}['p']
+    assert p['reshenie'] != 'podtyanuta' and abs(_x(p3, 'p') - 308) < 1e-6, p
+
+
+def test_polosa_ok_stena_list_melkij(monkeypatch):
+    """Хороший молчит: стена со своим замером на мелком листе — «лист мелкий», как без ветки (Б-полоса берёт только стены без ok)."""
+    plan, g, fit = _list()
+    p2, gm, fm = _melkij(_sdvig(plan, 'p', 8), g, fit, monkeypatch, bez_ok={'n', 'e', 's', 'w'})
+    for w in p2['levels'][0]['walls']:
+        if w['id'] == 'p':
+            w.update(thickness_px_ok=True, thickness_px=0.12, thickness_px_vid='zalivka')
+    p3, zh = P.podtyanut(p2, gm, fm, RP)
+    p = {r['id']: r for r in zh['steny']}['p']
+    assert p['reshenie'] == 'net' and p['prichina'] == 'лист мелкий' and not p.get('polosa'), p
+
+
+def _o(**kw):
+    o = {'r2': 0.95, 'W_px': 30.0, 'T_px': 30.0, 'pokrytie': 1.0, 'ugol': 0.0, 'izlom_px': 0.5, 'L_pol': 400.0, 'L_min': 380.0, 'L_max': 420.0,
+         'd_cm': 6.0, 'W_cm': 30.0, 'opora': (0.9, 0.8)}
+    o.update(kw)
+    return o
+
+
+def test_polosa_pravila_nashej_steny():
+    """«Наша стена» (TG 2947/2952): хороший — проходит; плохой ловит каждое условие порознь: R², толщина вне ±60 % (обе стороны), покрытие,
+    угол > 10 %, доля опоры < 0,6 хоть на одной грани (TG 3047, порог по стенду обманок 01.12; ВЫКЛ — длина вне ±10 %, короче и длиннее), излом > 10 % ширины,
+    середина дальше T + запас."""
+    st = SimpleNamespace(T=30.0)
+    assert RP["polosa_opora"] is True and RP["polosa_opora_min"] == 0.6
+    assert PL.povtoryaet(_o(), st, RP) == ''
+    assert PL.povtoryaet(_o(W_px=47.0), st, RP) == ''                                  # толще Клода на 57 % — в допуске (ojmqdaNE)
+    assert PL.povtoryaet(_o(L_pol=330.0), st, RP) == ''                                # длина больше не решает (TG 3047)
+    plohie = {'полосы нет': _o(r2=0.7), 'толщина не как у Клода': _o(W_px=49.0),
+              'полоса не по всей длине': _o(pokrytie=0.5), 'угол не как у стены Клода': _o(ugol=0.12)}
+    plohie2 = [_o(W_px=11.0), _o(opora=(0.6, 0.45)), _o(opora=(0.3, 0.9)), _o(izlom_px=3.5), _o(d_cm=36.0)]
+    for why, o in plohie.items():
+        assert PL.povtoryaet(o, st, RP) == why, (why, o)
+    for o in plohie2:
+        assert PL.povtoryaet(o, st, RP) != '', o
+    assert PL.povtoryaet(_o(opora=(0.6, 0.45)), st, RP).startswith('опоры мало')
+    RD = dict(RP, polosa_opora=False)                                                   # ВЫКЛ — прежняя длина ±10 % (TG 2952)
+    assert PL.povtoryaet(_o(opora=(0.1, 0.1)), st, RD) == ''
+    for o in (_o(L_pol=330.0), _o(L_pol=470.0)):
+        assert PL.povtoryaet(o, st, RD) == 'длина не как у Клода', o
+
+
+def test_polosa_storozh_peresechenie():
+    """Сторож 2 (директор 01.12): выбранная полоса накрыта другой найденной (балкон, обвязка) больше 0,3 узкой — не двигаем; рядом без пересечения — двигаем."""
+    o = _o(d_cm=29.2, W_cm=65.1, kand=[(29.2, 65.1), (40.3, 87.6)])
+    assert PL.storozh(o, RP)
+    assert PL.predlozhenie(o, SimpleNamespace(T=70.0, s=1.0), RP)['prichina'] == 'полоса: пересекает другую полосу'
+    o = _o(d_cm=-20.3, W_cm=80.4, kand=[(-20.3, 80.4), (75.0, 40.0)])
+    assert not PL.storozh(o, RP)
+    r = PL.predlozhenie(o, SimpleNamespace(T=60.0, s=1.0), RP)
+    assert r['reshenie'] == 'dvigat' and r['polosa'] and r['d_cm'] == -20.3, r
+
+
+def test_polosa_vorota_kak_u_vida():
+    """Ворота сдвига — как у ветки вида: меньше d_min — «на месте», больше min(T/2 + 5, 0,75·T) — нет (с грани на грань)."""
+    st = SimpleNamespace(T=30.0, s=1.0)
+    assert PL.predlozhenie(_o(d_cm=2.0), st, RP)['reshenie'] == 'na_meste'
+    assert PL.predlozhenie(_o(d_cm=21.0), st, RP)['prichina'] == 'полоса: сдвиг больше предела'
+    assert PL.predlozhenie(_o(d_cm=19.5), st, RP)['reshenie'] == 'dvigat'
+    assert PL.predlozhenie({'pochemu_net': 'полосы нет'}, st, RP)['prichina'] == 'полоса: полосы нет'
+
+
+def test_polosa_uvelichit_nastoyashchij():
+    """Увеличение — то же, что перед моделью (`uvelich.for_model`): мелкий лист увеличен (k > 1), привязка × k — точка плана ложится туда же на картинке."""
+    plan, g, fit = _list()
+    gm = cv2.resize(g, (g.shape[1] // MK, g.shape[0] // MK), interpolation=cv2.INTER_AREA)
+    fm = {'scale_px_per_unit_cm': fit['scale_px_per_unit_cm'] / MK, 'shift_px': [v / MK for v in fit['shift_px']], 'sheet_px': [gm.shape[1], gm.shape[0]]}
+    up = PL.uvelichit(gm, fm)
+    assert up is not None
+    g2, f2, kk = up
+    assert kk > 1.0 and g2.ndim == 2 and g2.dtype == np.uint8, (kk, g2.shape)
+    f0, _ = T.to_px_fn(fm)
+    f1, s1 = T.to_px_fn(f2)
+    assert np.allclose(f1([np.array([300.0, 200.0])])[0], f0([np.array([300.0, 200.0])])[0] * kk, atol=1e-6)
+    assert abs(s1 - fm['scale_px_per_unit_cm'] * kk) < 1e-9 and f2['sheet_px'] == [g2.shape[1], g2.shape[0]]
+
+
+# ---------- шаг 0: весь план — одно совмещение по полосам (vkl_shag0, sovmeshchenie.py; владелец TG 2967/2971/2980) ----------
+
+import sovmeshchenie as SV  # noqa: E402
+
+R0 = dict(RB, vkl_shag0=True)
+
+
+def _sbit(fit, dx_cm, dy_cm, rot):
+    """привязка, сбитая на (dx, dy) см и поворот rot° вокруг центра комнаты (300, 200)."""
+    s = fit["scale_px_per_unit_cm"]
+    return dict(fit, shift_px=[fit["shift_px"][0] + dx_cm * s, fit["shift_px"][1] + dy_cm * s], rot_deg=rot, rot_center_cm=[300.0, 200.0])
+
+
+def _uhod_cm(f1, f0, plan):
+    """наибольшее расхождение двух привязок по концам стен, см."""
+    p = np.array([w[e] for w in plan["levels"][0]["walls"] for e in ("from", "to")], float)
+    a, s = T.to_px_fn(f1)
+    b, _s = T.to_px_fn(f0)
+    return float(np.hypot(*(a(p) - b(p)).T).max()) / s
+
+
+def test_shag0_vykl_v_repo_i_net_v_zhurnale():
+    """Выключатель шага 0 в репозитории ВЫКЛ, свой (не vkl_b_polosa); ВЫКЛ — журнала шага 0 нет, привязка шага 1 прежняя."""
+    R = P.load_rules()
+    assert R["vkl_shag0"] is False and R["vkl_b_polosa"] is False
+    plan, g, fit = _list()
+    _p, zh = P.podtyanut(plan, g, _sbit(fit, 10, -6, 0.8), RB)
+    assert "shag0" not in zh and "shag0" not in zh["svodka"] and not P.stroka(zh["svodka"]).startswith("Привязка")
+
+
+def test_shag0_sbitaya_privyazka_nahoditsya():
+    """Плохой ловит: привязка сбита на (10, −6) см и 0,8° — шаг 0 находит верную (концы стен ≤ 1,5 см от настоящей), принят, все 5 стен совпали."""
+    plan, g, fit = _list()
+    fb = _sbit(fit, 10, -6, 0.8)
+    assert _uhod_cm(fb, fit, plan) > 10
+    f1, z = SV.sovmestit(plan, g, fb, R0)
+    assert f1 is not None and z["prinyat"], z
+    assert _uhod_cm(f1, fit, plan) <= 1.5, (_uhod_cm(f1, fit, plan), z)
+    assert z["sovpalo_posle"] == 5 and z["sovpalo_posle"] > z["sovpalo_do"] and abs(z["povorot_deg"] + 0.8) <= 0.2, z
+    assert set(f1) >= {"scale_px_per_unit_cm", "shift_px", "rot_deg", "rot_center_cm"} and fb == _sbit(fit, 10, -6, 0.8)   # вход не тронут
+
+
+def test_shag0_vernaya_privyazka_ne_menyaetsya():
+    """Хороший молчит: привязка верная — шаг 0 либо не принят («не лучше»), либо сдвигает концы стен ≤ 1 см."""
+    plan, g, fit = _list()
+    f1, z = SV.sovmestit(plan, g, fit, R0)
+    assert f1 is None or _uhod_cm(f1, fit, plan) <= 1.0, z
+
+
+def test_shag0_v_podtyanut_i_stroka():
+    """ВКЛ в podtyanut: шаг 1 идёт по уточнённой привязке — стены верного плана на месте, ни одна не двинута (без шага 0 сбитая привязка тянет их);
+    в журнале shag0 с привязкой, в строке — «Привязка уточнена»."""
+    plan, g, fit = _list()
+    p2, _ = T.tolshchina_v_plan(plan, g, fit)
+    fb = _sbit(fit, 10, -6, 0.8)
+    p3, zh = P.podtyanut(p2, g, fb, R0)
+    assert zh["shag0"]["prinyat"] and zh["shag0"]["fit"] and zh["svodka"]["shag0"]["prinyat"], zh.get("shag0")
+    assert p3 is p2 and zh["svodka"]["podtyanuto"] == 0, zh["svodka"]
+    assert P.stroka(zh["svodka"]).startswith("Привязка уточнена по полосам:"), P.stroka(zh["svodka"])
+
+
+def test_shag0_storozh():
+    """Сторож: стен с полосой меньше shag0_sten_min, поворот больше предела — не принят, причина в журнале."""
+    plan, g, fit = _list()
+    f1, z = SV.sovmestit(plan, g, fit, dict(R0, shag0_sten_min=6))
+    assert f1 is None and z["prichina"].startswith("стен с полосой"), z
+    f1, z = SV.sovmestit(plan, g, _sbit(fit, 0, 0, 0.8), dict(R0, shag0_povorot_max_deg=0.3))
+    assert f1 is None and not z["prinyat"], z
+    f1, z = SV.sovmestit(plan, g, dict(fit, flipy=True), R0)
+    assert f1 is None and z["prichina"] == "зеркальная привязка"
+
+
+def test_shag0_oba_kriteriya_soglasiya():
+    """Согласие (владелец TG 2997/2999): в журнале оба критерия — «4 см» и «ось внутри полосы по правилу пары»; сбитая привязка принята по обоим,
+    в согласии по полосе ≥ 60 % стен с полосой; выбор критерия — shag0_soglasie (в репо oba — приняли оба, директор 01.12 по сетке).
+    Плохой ловит: полоса не согласна (доля стены недостижима), «4 см» согласен → oba отказ с причиной полосы, 4sm принят."""
+    plan, g, fit = _list()
+    assert P.load_rules()["shag0_soglasie"] == "oba" and P.load_rules()["shag0_polosa_dlina"] is True
+    fb = _sbit(fit, 10, -6, 0.8)
+    f1, z = SV.sovmestit(plan, g, fb, R0)
+    assert f1 is not None and z["prinyat_polosa"] and z["prinyat_4sm"], z
+    assert z["v_soglasii"] == z["v_soglasii_polosa"] >= 0.6 * z["sten_s_polosoj"] and z["v_soglasii_polosa"] > z["soglasnyh_polosa_do"], z
+    f2, z2 = SV.sovmestit(plan, g, fb, dict(R0, shag0_soglasie="4sm"))
+    assert f2 is not None and z2["v_soglasii"] == z2["v_soglasii_4sm"], z2
+    assert _uhod_cm(f1, f2, plan) <= 0.5
+    Rn = dict(R0, shag0_soglasie="oba", shag0_dolya_steny=1.01)
+    f3, z3 = SV.sovmestit(plan, g, fb, Rn)
+    assert f3 is None and z3["prinyat_4sm"] and not z3["prinyat_polosa"] and z3["prichina"] == z3["prichina_polosa"], z3
+    assert SV.sovmestit(plan, g, fb, dict(Rn, shag0_soglasie="4sm"))[0] is not None
+
+
+def test_shag0_proval_razmytaya_liniya():
+    """Размытый лист (владелец TG 2999): подгонка формы не годна ни у одной стены (порог R² недостижим) — без провала шагу 0 не на что опереться;
+    с серединой по провалу темноты (центр на половине глубины) сбитая привязка находится (концы ≤ 2 см)."""
+    plan, g, fit = _list()
+    gb = cv2.GaussianBlur(g, (0, 0), 3.0)
+    fb = _sbit(fit, 10, -6, 0.8)
+    R = dict(R0, polosa_r2_min=1.01)
+    f0, z0 = SV.sovmestit(plan, gb, fb, dict(R, shag0_proval=False))
+    assert f0 is None and z0["prichina"].startswith("стен с полосой 0"), z0
+    f1, z = SV.sovmestit(plan, gb, fb, R)
+    assert f1 is not None and z["prinyat"], z
+    assert _uhod_cm(f1, fit, plan) <= 2.0, (_uhod_cm(f1, fit, plan), z)
+
+
+def test_shag0_provodka_pishet_fit_polosy(tmp_path):
+    """try_etazhi: шаг 0 принят — overlay/fit-polosy.json рядом (формат fit-ruki, источник), fit.json не тронут; потом не принят — файл помечен ne_prinyat."""
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True, dx=0)
+    f = json.loads(fp.read_text(encoding="utf-8"))
+    fp.write_text(json.dumps(_sbit(f, 10, -6, 0.8)), encoding="utf-8")
+    fraw = fp.read_bytes()
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_shag0=True)), encoding="utf-8")
+    zh = TE.podtyazhka_sten(ctx, col, None, switch=sw)
+    fpp = fp.with_name("fit-polosy.json")
+    j = json.loads(fpp.read_text(encoding="utf-8"))
+    assert zh and fp.read_bytes() == fraw and j["istochnik"] == "shag0-polosy" and j["iz"] == "fit.json" and "scale_px_per_unit_cm" in j, j
+    assert _uhod_cm(j, f, json.loads(pc.read_text(encoding="utf-8"))) <= 1.5
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_shag0=True, shag0_sten_min=99)), encoding="utf-8")
+    TE.podtyazhka_sten(ctx, col, None, switch=sw)
+    assert json.loads(fpp.read_text(encoding="utf-8"))["found"] == "ne_prinyat"
+
+
+def test_polosa_dve_tonkie_linii_kandidat_poseredine():
+    """п.3 (TG 2965): стена от руки — две тонкие линии на расстоянии ≈ T; пики сглаженного профиля на самих линиях → середина пары тоже кандидат (рядом с 0),
+    пара дальше T ±60 % — нет."""
+    xs = np.arange(-40, 41, dtype=float)
+    D = 100 * (np.exp(-((xs + 9) / 1.2) ** 2) + np.exp(-((xs - 9) / 1.2) ** 2))
+    st = SimpleNamespace(T=18.0, s=1.0)
+    pk = PL.piki(D, xs, 18.0, st, RP, vse=True)
+    assert any(abs(c) <= 1.0 for c in pk) and abs(pk[0]) <= 1.0, pk
+    assert not any(abs(c) <= 1.0 for c in PL.piki(D, xs, 6.0, SimpleNamespace(T=6.0, s=1.0), RP, vse=True))
+
+
+def test_polosa_tolshchina_minus_pero():
+    """п.2 (TG 2965): толщина для сравнения с Клодом — ширина минус перо: у «двух граней» своё перо, у заливки — перо листа."""
+    o = {"forma": "kontur", "W_px": 25.0, "p_px": 8.0, "T_px": 14.0, "r2": 0.97}
+    assert PL.w_eff(o) == 17.0 and PL.tolshchina_ok(o, RP)
+    o = {"forma": "zalivka", "W_px": 25.0, "p_px": 0.0, "T_px": 14.0, "r2": 0.97}
+    assert PL.w_eff(o, 3.0) == 22.0 and PL.w_eff(o) == 25.0
+    assert not PL.tolshchina_ok(dict(o, W_px=40.0), RP, 3.0) and PL.tolshchina_ok(dict(o, W_px=24.0), RP, 3.0)
+
+
+def test_shag1_malyj_predel_posle_shag0():
+    """Малый предел шага 1 (TG 2971): шаг 0 принят → Б-полоса двигает не дальше shag1_predel_cm (здесь T 60 → ворота 35 см, после шага 0 — 10)."""
+    st = SimpleNamespace(T=60.0, s=1.0)
+    assert PL.predlozhenie(_o(d_cm=20.0), st, RP)["reshenie"] == "dvigat"
+    r = PL.predlozhenie(_o(d_cm=20.0), st, dict(RP, polosa_predel_max_cm=P.load_rules()["shag1_predel_cm"]))
+    assert r["prichina"] == "полоса: сдвиг больше предела", r
+    assert PL.predlozhenie(_o(d_cm=8.0), st, dict(RP, polosa_predel_max_cm=10.0))["reshenie"] == "dvigat"
+
+
+# ---------- сторож привязки (директор 01.12: 015850/041610 — тёмный край скана, план сжат в полосу 33 px, 0,023 px/см, остаток 0) ----------
+
+def _fit_list(fit, g, **kw):
+    return dict(fit, sheet_px=[g.shape[1], g.shape[0]], residual_mean_px_capped=0.8, inliers_share_le_3px=0.93, **kw)
+
+
+def test_privyazka_storozh_tri_usloviya():
+    """Хороший молчит: верная привязка синтетики (план ≈ полный лист) — годна. Плохой ловит каждое условие порознь: (а) масштаб в 40 раз меньше — план
+    < 5 % листа; (б) остаток 0 при доле 1,0 — вырожденная подгонка; (в) чернила — узкая полоса у края, план по пропорциям в неё не ложится."""
+    plan, g, fit = _list()
+    ink = P._vf().ink_mask(g)
+    f = _fit_list(fit, g)
+    assert P.privyazka_ne_goditsya(plan, f, ink, R0) is None
+    s = fit["scale_px_per_unit_cm"] / 40
+    a = P.privyazka_ne_goditsya(plan, dict(f, scale_px_per_unit_cm=s), ink, R0)
+    assert a and "листа" in a["prichina"] and a["dolya_lista"] < 0.05, a
+    b = P.privyazka_ne_goditsya(plan, dict(f, residual_mean_px_capped=0.0, inliers_share_le_3px=1.0), ink, R0)
+    assert b and b["prichina"].startswith("вырожденная"), b
+    kraj = np.zeros_like(ink)
+    kraj[:, : max(3, g.shape[1] // 20)] = True
+    c = P.privyazka_ne_goditsya(plan, f, kraj, R0)
+    assert c and "узкая полоса" in c["prichina"], c
+    assert P.privyazka_ne_goditsya(plan, f, None, R0) is None and P.privyazka_ne_goditsya(plan, dict(f, residual_mean_px_capped=0.04, inliers_share_le_3px=0.9), ink, R0) is None
+
+
+def test_privyazka_ne_goditsya_shagi_ne_delaem():
+    """Плохой ловит: сжатая привязка (как 015850) при ВКЛ шага 0 — шаги 0–1 не делаются, план тот же объект, в журнале privyazka_ne_goditsya с числами;
+    при ВЫКЛ новых выключателей — прежнее (флага нет). Хороший молчит: верная привязка с sheet_px — флага нет."""
+    plan, g, fit = _list()
+    fs = _fit_list(fit, g, scale_px_per_unit_cm=fit["scale_px_per_unit_cm"] / 40)
+    p1, zh = P.podtyanut(plan, g, fs, dict(R0, vkl_b_polosa=True))
+    pz = zh["svodka"].get("privyazka_ne_goditsya")
+    assert pz and pz["dolya_lista"] < 0.05 and "plan_px" in pz and "shag0" not in zh and p1 is plan and zh["svodka"]["podtyanuto"] == 0, zh["svodka"]
+    assert all(r["reshenie"] != "podtyanuta" for r in zh["steny"])
+    _p, zh = P.podtyanut(plan, g, fs, RB)
+    assert "privyazka_ne_goditsya" not in zh["svodka"]
+    _p, zh = P.podtyanut(plan, g, _fit_list(fit, g), R0)
+    assert "privyazka_ne_goditsya" not in zh["svodka"] and "shag0" in zh, zh["svodka"]
+
+
+# ---------- поворот по полосе в шаге 1 (владелец TG 3020/3033, директор 01.12): косая — от осей листа > 10°, предел 15°; ровная ≤ 3° ----------
+
+def _kosoj_list(xa, xb, xa_k, xb_k):
+    """лист: перегородка p нарисована косо от (xa, 0) до (xb, 400); у Клода — от (xa_k, 0) до (xb_k, 400) (концы на линиях n и s). Своих замеров нет —
+    крупный лист идёт Б-полосой (polosa_krupnyj)."""
+    plan = TT._plan()
+    for w in plan["levels"][0]["walls"]:
+        if w["id"] == "p":
+            w["from"], w["to"] = [xa, 0], [xb, 400]
+    img, _, (ox, oy) = TT.SZ.render(plan, "zalivka", TT.S, dict(TT.TRUTH, p=0.15), 7)
+    g = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    pk = copy.deepcopy(plan)
+    for w in pk["levels"][0]["walls"]:
+        if w["id"] == "p":
+            w["from"], w["to"] = [xa_k, 0], [xb_k, 400]
+    return pk, g, {"scale_px_per_unit_cm": TT.S, "shift_px": [ox, oy]}
+
+
+def _p(plan):
+    w = next(w for w in plan["levels"][0]["walls"] if w["id"] == "p")
+    return np.array(w["from"], float), np.array(w["to"], float)
+
+
+def test_povorot_kosaya_vstaet_na_risunok():
+    """Плохой ловит: косая перегородка нарисована под 19,3° к вертикали листа, у Клода — под 11,3° (ошибка угла 8°, как Воронеж w15/w16) → стена
+    повёрнута на линию рисунка (концы ≤ 3 см), в журнале поворот ≈ 8°, косая, предел 15°; соседи n и s сомкнуты (контур зелёный).
+    ВЫКЛ (polosa_povorot false) — поворота нет (стена не повёрнута)."""
+    pk, g, fit = _kosoj_list(230, 370, 260.1, 339.9)
+    p3, zh = P.podtyanut(pk, g, fit, RP)
+    r = {x["id"]: x for x in zh["steny"]}["p"]
+    assert r["reshenie"] == "podtyanuta" and r.get("povorot"), r
+    assert r["povorot"]["kosaya"] is True and r["povorot"]["predel_deg"] == 15.0 and 6.5 <= abs(r["povorot"]["ugol_deg"]) <= 9.5, r["povorot"]
+    A, B = _p(p3)
+    assert np.hypot(*(A - [230, 0])) <= 3.0 and np.hypot(*(B - [370, 400])) <= 3.0, (A, B)
+    _p4, zh4 = P.podtyanut(pk, g, fit, dict(RP, polosa_povorot=False))
+    r4 = {x["id"]: x for x in zh4["steny"]}["p"]
+    assert not r4.get("povorot"), r4
+
+
+def test_povorot_rovnaya_ne_privorachivaetsya():
+    """Плохой ловит («чужая не приворачивается», TG 3020): у Клода перегородка ровная (вертикаль листа), рисунок под 19,3° — ровной предел 3°,
+    стена не поворачивается на рисунок; другие стены не повёрнуты."""
+    pk, g, fit = _kosoj_list(230, 370, 300, 300)
+    p3, zh = P.podtyanut(pk, g, fit, RP)
+    A, B = _p(p3)
+    ug = abs(math.degrees(math.atan2(B[0] - A[0], B[1] - A[1])))
+    assert ug <= 3.0 + 1e-6, (ug, {x["id"]: x["prichina"] for x in zh["steny"]})
+    assert not any((x.get("povorot") or {}).get("ugol_deg") and abs(x["povorot"]["ugol_deg"]) > 3.0 and x["reshenie"] == "podtyanuta" for x in zh["steny"])
+
+
+def test_povorot_bolshe_predela_ne_delaem():
+    """Плохой ловит: косая, рисунок отличается от Клода на 18° (больше предела 15°) — стену не поворачиваем (концы Клода на месте ±0,5 см)."""
+    pk, g, fit = _kosoj_list(130, 470, 300 - 200 * math.tan(math.radians(22.4)), 300 + 200 * math.tan(math.radians(22.4)))
+    A0, B0 = _p(pk)
+    p3, zh = P.podtyanut(pk, g, fit, RP)
+    A, B = _p(p3)
+    r = {x["id"]: x for x in zh["steny"]}["p"]
+    assert np.hypot(*(A - A0)) <= 0.5 and np.hypot(*(B - B0)) <= 0.5, (r, A, B)
+
+
+def test_glavnye_osi_i_kosaya():
+    """Оси (TG 3033): гистограмма углов, взвешенная длиной — план под 30° даёт ось 30°; отход стены от осей по модулю 90°."""
+    wcm = [(np.array([0.0, 0.0]), np.array([math.cos(math.radians(30)) * 500, math.sin(math.radians(30)) * 500])),
+           (np.array([0.0, 0.0]), np.array([-math.sin(math.radians(30)) * 300, math.cos(math.radians(30)) * 300])),
+           (np.array([0.0, 0.0]), np.array([100.0, 0.0]))]
+    assert abs(PL.glavnaya_os(wcm) - 30.0) <= 0.5
+    assert abs(PL.otkhod_ot_osej(*wcm[2], 30.0) - 30.0) < 1e-6 and PL.otkhod_ot_osej(*wcm[1], 30.0) < 1e-6
+    assert abs(PL.otkhod_ot_osej(np.array([0.0, 0.0]), np.array([100.0, 100.0]), 0.0) - 45.0) < 1e-6
+
+
+def test_polosa_krupnyj_tolko_gde_b_molchit():
+    """Крупный лист (1 px/см), у перегородки нет своего замера толщины (прежняя Б — «не измерена»): polosa_krupnyj — стена идёт Б-полосой к середине
+    рисунка (310 → 300 ±1,5 см), в сводке polosa.krupnyj; ВЫКЛ (polosa_krupnyj false) — как было, стена на месте; стены со своим замером — прежняя Б."""
+    pk, g, fit = _kosoj_list(300, 300, 310, 310)
+    p3, zh = P.podtyanut(pk, g, fit, RP)
+    A, B = _p(p3)
+    assert abs(A[0] - 300) <= 1.5 and abs(B[0] - 300) <= 1.5, ({x["id"]: x["prichina"] for x in zh["steny"]}, A, B)
+    assert zh["svodka"]["polosa"].get("krupnyj") is True
+    p4, zh4 = P.podtyanut(pk, g, fit, dict(RP, polosa_krupnyj=False))
+    A4, B4 = _p(p4)
+    assert abs(A4[0] - 310) < 1e-6 and abs(B4[0] - 310) < 1e-6, {x["id"]: x["prichina"] for x in zh4["steny"]}
+    p2, _ = T.tolshchina_v_plan(pk, g, fit)
+    _p5, zh5 = P.podtyanut(p2, g, fit, RP)
+    assert not any(x.get("polosa") and x["id"] != "p" and x.get("reshenie") == "podtyanuta" for x in zh5["steny"])
+
+
+def _steny_cm(plan):
+    return {w["id"]: np.array(w["from"] + w["to"], float) for lv in plan["levels"] for w in lv["walls"]}
+
+
+def test_shag1_dvazhdy_kak_odin_raz():
+    """Идемпотентность (директор 01.12, 200223): шаг 1 на своём итоге (σ листа — по исходному плану Клода, ishodnyj=) не двигает ни одной стены больше 0,5 см —
+    и после поворота косой (ошибка угла 8°), и после параллельного сдвига ровной (10 см)."""
+    for xa, xb, xa_k, xb_k in ((230, 370, 260.1, 339.9), (300, 300, 310, 310)):
+        pk, g, fit = _kosoj_list(xa, xb, xa_k, xb_k)
+        p1, z1 = P.podtyanut(pk, g, fit, RP)
+        assert z1["svodka"]["podtyanuto"] >= 1, z1["svodka"]
+        p2, z2 = P.podtyanut(p1, g, fit, RP, ishodnyj=pk)
+        s1, s2 = _steny_cm(p1), _steny_cm(p2)
+        assert all(np.abs(s1[w] - s2[w]).max() <= 0.5 for w in s1), ({w: (s1[w], s2[w]) for w in s1 if np.abs(s1[w] - s2[w]).max() > 0.5}, z2["svodka"])
+
+
+def test_sigma_lista_po_ishodnomu_planu():
+    """σ листа — одно число по исходному плану Клода (директор 01.12): повторный прогон с ishodnyj= меряет полосы при той же σ, что первый;
+    sg_lista = σ первого прохода polosa_urovnya."""
+    pk, g, fit = _kosoj_list(300, 300, 310, 310)
+    _p1, z1 = P.podtyanut(pk, g, fit, RP)
+    _p2, z2 = P.podtyanut(_p1, g, fit, RP, ishodnyj=pk)
+    sg1 = {r["id"]: (r.get("polosa_zamer") or {}).get("sg") for r in z1["steny"]}
+    sg2 = {r["id"]: (r.get("polosa_zamer") or {}).get("sg") for r in z2["steny"]}
+    assert sg1["n"] is not None and sg1["n"] == sg2["n"] == sg1["s"], (sg1, sg2)
+
+
+def test_pero_lista_ne_po_odnoj_stene():
+    """Перо листа — медиана «двух граней» в допуске толщины не меньше чем по polosa_pero_sten_min стенам; меньше — пера нет (стенд v2, spb-14409196:
+    перо по одной стене отбросило 13 залитых стен)."""
+    kon = {"r2": 0.99, "forma": "kontur", "W_px": 20.0, "T_px": 18.0, "p_px": 3.0, "sg": 0.5}
+    zal = {"r2": 0.99, "forma": "zalivka", "W_px": 18.0, "T_px": 18.0, "sg": 0.5}
+    assert RP["polosa_pero_sten_min"] == 3
+    assert PL._sg_pero({1: kon, 2: zal, 3: zal}, RP)[1] is None
+    assert PL._sg_pero({1: kon, 2: dict(kon, p_px=4.0), 3: zal}, RP)[1] is None
+    assert PL._sg_pero({1: kon, 2: dict(kon, p_px=4.0), 3: dict(kon, p_px=5.0), 4: zal}, RP)[1] == 4.0
+
+
+def test_cep_tolsh_sovmestimy():
+    """Соосный попутчик едет за лидером цепочки, только если толщины Клода в пределах cep_tolsh_otnosh (1,5); толщин нет — оба наружные или оба нет
+    (стенд v2 rab-1: samara-10758870 внутренняя w17 за наружной w5 — не едет; Воронеж w1–w4 по 40 см — едут)."""
+    assert RP["cep_tolsh_otnosh"] == 1.5
+    assert P._tolsh_sovmestimy({"thickness": 0.4}, {"thickness": 0.35}, RP)
+    assert not P._tolsh_sovmestimy({"thickness": 0.4}, {"thickness": 0.1}, RP)
+    assert not P._tolsh_sovmestimy({"kind": "exterior"}, {"kind": "interior"}, RP)
+    assert P._tolsh_sovmestimy({"kind": "interior"}, {"kind": "partition"}, RP)
+    assert P._tolsh_sovmestimy({"kind": "exterior"}, {"kind": "exterior"}, RP)
+
+
+def test_cep_tolsh_poputchik_ne_edet():
+    """Цепочка из толстой (лидер, своя полоса) и соосной тонкой: при cep_tolsh_otnosh тонкая за лидером не едет; ключ 0 — едет, как раньше."""
+    walls = [{"id": "a", "thickness": 0.4}, {"id": "b", "thickness": 0.1}]
+    wcm = [(np.array([0.0, 0.0]), np.array([300.0, 0.0])), (np.array([300.0, 0.0]), np.array([500.0, 0.0]))]
+    geo = {0: (walls, wcm, {})}
+    def _pred():
+        return {(0, 0): {"reshenie": "dvigat", "d_cm": 4.0, "prichina": "Б-полоса: к середине полосы", "uv": 1.0, "predel_cm": 10.0, "polosa": True},
+                (0, 1): {"reshenie": "net", "prichina": "полоса: полосы нет"}}
+    topx = lambda pts: np.asarray(pts, float)
+    k1 = P._kandidaty(_pred(), geo, topx, 1.0, set(), RP)
+    assert len(k1) == 1 and k1[0]["ch"] == [0], k1
+    k0 = P._kandidaty(_pred(), geo, topx, 1.0, set(), dict(RP, cep_tolsh_otnosh=0))
+    assert len(k0) == 1 and sorted(k0[0]["ch"]) == [0, 1], k0
+
+
+def test_polosa_sg_oba_ustojchivost():
+    """«Полоса и при своей σ» (polosa_sg_oba): принятая при σ листа середина есть среди прошедших при своей σ (±polosa_sg_dop_cm) — годна; нет — причина;
+    ключ ВЫКЛ — не проверяем."""
+    R = dict(RP, polosa_sg_oba=True, polosa_sg_dop_cm=2.0)
+    o = {"d_cm": 5.0, "prosli": [(5.0, 30.0)]}
+    assert PL._ustojchiva(o, {"prosli": [(6.5, 30.0)]}, R) == ""
+    assert "своей σ" in PL._ustojchiva(o, {"prosli": [(12.0, 30.0)]}, R)
+    assert "своей σ" in PL._ustojchiva(o, {"prosli": [], "pochemu_net": "полосы нет"}, R)
+    assert PL._ustojchiva(o, {"prosli": []}, dict(R, polosa_sg_oba=False)) == ""
