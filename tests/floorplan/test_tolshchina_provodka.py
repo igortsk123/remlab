@@ -36,10 +36,10 @@ def _mk(tmp_path, switch):
     return SimpleNamespace(wd=str(tmp_path), sheet=sh), {'plan': str(pc), 'fit': str(fp)}, pc, fp, wp, sw
 
 
-def test_vyklyuchatel_v_repo_vykl():
-    """Хороший молчит: в репозитории выключатель ВЫКЛ (включает директор по слову советника)."""
-    assert TE.tolshchina_po_pikselyam_vkl() is False
-    assert json.loads(TE.STENY_RULES.read_text(encoding='utf-8'))['tolshchina_po_pikselyam'] is False
+def test_vyklyuchatel_v_repo_vkl():
+    """С 01.12 в репозитории выключатель ВКЛ (директор, T-20261201-tolshchina-vkl); откат — false в steny.json, остальные тесты выключатель подставляют сами."""
+    assert TE.tolshchina_po_pikselyam_vkl() is True
+    assert json.loads(TE.STENY_RULES.read_text(encoding='utf-8'))['tolshchina_po_pikselyam'] is True
 
 
 def test_vykl_pobaitno(tmp_path):

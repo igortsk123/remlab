@@ -1,5 +1,5 @@
 {
   "_why": "Выключатели толщины стен по пикселям листа (T-20261130-tolshchina-po-pikselyam, rab-35; планы try-tolshchina-po-pikselyam-01 и try-kosye-steny-3d-01, ответы советника 126/129/131). Файл rab-35; читатель — А3 (rab-33), он файл только читает. Параметры замера — рядом, tolshchina.json.",
-  "tolshchina_po_pikselyam": false,
-  "_why_tolshchina_po_pikselyam": "ВЫКЛ до слова советника (директор 30.11, вопрос 133): мерка на sb100/ekz-20261128 — ok 46 % стен на линии, готовые /try 22 %, Воронеж 0 из 22. false — шаг замера ничего не читает и не пишет, план побайтно как до шага; true — в стены plan-clean.json пишутся thickness_px (м), thickness_px_n, thickness_px_ok, thickness_px_vid; поле thickness агента не трогается."
+  "tolshchina_po_pikselyam": true,
+  "_why_tolshchina_po_pikselyam": "ВКЛ с 01.12 по слову директора после условий ответа 133 (повтор на 20 готовых /try: схема, 0 лишних ключей, 10 кадров ok-стен без ложных; T-20261201-tolshchina-vkl). Откат — false одной строкой. Было ВЫКЛ до проверки (директор 30.11, вопрос 133): мерка на sb100/ekz-20261128 — ok 46 % стен на линии, готовые /try 22 %, Воронеж 0 из 22. false (откат) — шаг замера ничего не читает и не пишет, план побайтно как до шага; true — в стены plan-clean.json пишутся thickness_px (м), thickness_px_n, thickness_px_ok, thickness_px_vid; поле thickness агента не трогается."
 }
