@@ -12,6 +12,7 @@ import { buildRoom } from "@/lib/viewer3d/rooms";
 
 interface SnapGeo {
   id: string; kind: string; w: number; d: number; openings?: unknown[]; poly?: Pt[]; poly_openings?: unknown[]; annexes?: unknown[];
+  poly_wall_cm?: number[];   // А3: толщина стены у каждого ребра poly, см
 }
 declare global {
   interface Window { polySnap: (g: SnapGeo, view: string) => Promise<void> }
@@ -41,6 +42,7 @@ window.polySnap = async (g: SnapGeo, view: string): Promise<void> => {
     openings: openings(geo),
     ...(annexes(geo).length ? { annexes: annexes(geo) } : {}),
     ...(g.poly ? { poly: g.poly, polyOpenings: polyOpenings(geo) } : {}),
+    ...(g.poly && g.poly_wall_cm?.length === g.poly.length ? { polyWallCm: g.poly_wall_cm } : {}),
   });
   const top = view === "top";
   const { group } = buildRoom(createMaterialCtx(1, false), room, FLOOR, MAT, { ceiling: !top });

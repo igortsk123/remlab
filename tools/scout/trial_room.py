@@ -45,6 +45,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import room_bridge as _RBR  # noqa: E402
+import trial_walls as _TW  # noqa: E402  (А3: толщина стен — внутренний контур комнаты)
 
 RULES_PATH = os.path.join(HERE, 'rules', 'trial-room.json')
 WALLS = ('south', 'north', 'west', 'east')
@@ -604,6 +605,49 @@ def poly_ring(fr: dict, cfg: dict) -> list | None:
     if len(ring) < 3 or len(ring) > int(pc['max_vertices']):
         return None
     return ring
+
+
+_WALLS: dict = {}      # тело стен по панели: id(оси) → (оси, WallBody); оси держим, чтобы id не переиспользовался
+
+
+def inner_frame(panel: dict, room: dict, fr: dict, cfg: dict) -> dict | None:
+    """А3 «толщина стен» (план `try-kosye-steny-3d-01`, `R-TRY-TOLSHCHINA-STEN`): кадр комнаты по ВНУТРЕННИМ граням стен (`trial_walls.inner_contour`) вместо осей.
+    Только для комнат с косыми стенами (кадр `true_frame`: старого пути у них нет) — и для прямых лишь за `inner_floor.enabled` (по умолчанию ВЫКЛ: полы прямых
+    квартир не меняются, побайтно). Оба выключателя (`telo_sten.enabled`, `inner_floor.enabled`) — в `trial-room.json`. Нет осей стен (результат до А3), контур
+    негоден или кадр не собрался — None (комната как была, не отказ). В кадре `fr['wall']` — режим, источники толщины, оси стен комнаты (для толщины у ребра)."""
+    wc = cfg.get('telo_sten') or {}
+    if not wc.get('enabled') or not panel.get('wallAxes'):
+        return None
+    skew = bool(fr.get('true'))
+    if not skew and not (cfg.get('inner_floor') or {}).get('enabled'):
+        return None
+    if len(_WALLS) > 32:
+        _WALLS.clear()
+    res = _TW.inner_contour(panel['wallAxes'], room['contour'], wc, _WALLS)
+    if res is None:
+        return None
+    try:
+        nf = true_frame(res['contour'], cfg, fr.get('control')) if skew else ortho_frame(res['contour'], cfg)
+    except (Refusal, AttributeError):
+        # AttributeError — внутренний контур после ортогонализации рассыпался на части (`MultiPolygon` без `.exterior`; мерка sb100: krasnodar-13355906):
+        # такая комната остаётся по осям, как до А3 — не падение сборки
+        return None
+    if nf is None:
+        return None
+    # внутри внутренних граней должно остаться ядро минимального размера, иначе А3 превратил бы построенную по осям комнату в отказ `no_core`
+    # (живой тур Воронежа, прихожая: по осям 250×355, по граням 160 см в ширину) — такая остаётся по осям, как в А2
+    from planner.geometry import largest_free_rectangles
+    if not largest_free_rectangles(nf['poly'], min_side_cm=cfg['core_min_side_cm'], limit=1):
+        return None
+    nf['wall'] = {k: res[k] for k in ('mode', 'cond', 'src', 'note', 'axes', 'axis_m2', 'inner_m2')}
+    return nf
+
+
+def room_frame(panel: dict, room: dict, cfg: dict) -> dict:
+    """Кадр комнаты для сборки и расстановки: `ortho_frame` по осевому контуру листа, а при А3 (см. `inner_frame`) — по внутренним граням стен. ОДНО место для
+    солвера (`scene`), коробки страницы (`trial_bundle`) и контура `poly`, чтобы ядро везде было одно. Отказы — как у `ortho_frame`."""
+    fr = ortho_frame(room['contour'], cfg)
+    return inner_frame(panel, room, fr, cfg) or fr
 
 
 def _leaf_cm(op: dict, w: float, cfg: dict) -> float:
@@ -1187,7 +1231,7 @@ def adapt(result: dict, need: dict | None = None, cfg: dict | None = None) -> di
     flags += lf
     if any(o['kind'] == 'door' and o.get('exterior') and o['widthCm'] < cfg['patio_door_min_cm'] for o in ours):
         flags.append('entrance_in_living')
-    fr = ortho_frame(room['contour'], cfg)
+    fr = room_frame(panel, room, cfg)
     P = fr['poly']
     ops = place_openings(fr, ours, cfg)
     if fr.get('true'):

@@ -496,6 +496,57 @@
               "pxPerCm"
             ],
             "additionalProperties": false
+          },
+          "wallAxes": {
+            "maxItems": 1500,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "a": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "b": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "ext": {
+                  "type": "boolean"
+                },
+                "t": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "tp": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "ok": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "a",
+                "b",
+                "ext"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
