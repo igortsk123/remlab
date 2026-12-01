@@ -798,6 +798,10 @@ class Worker:
             plan = plan_edits.fill_areas(plan)
         except Exception as e:  # noqa: BLE001 — кривой контур не должен отнять кнопку 3D: план как есть, Planwalk посчитает сам
             log(f'{jid}: площади плана не посчитаны ({type(e).__name__}: {e}) — шлю как есть')
+        try:
+            plan = plan_edits.vpisat_proyomy(plan, log=lambda m: log(f'{jid}: {m}'))   # проём — внутри своей стены (окно без высоты на парапете 1 м → E007 в Planwalk)
+        except Exception as e:  # noqa: BLE001 — не отнимать кнопку 3D: план как есть
+            log(f'{jid}: проёмы плана не приведены к стенам ({type(e).__name__}: {e}) — шлю как есть')
         text = json.dumps(plan, ensure_ascii=False, separators=(',', ':'))
         if len(text) > PLAN_MAX:
             log(f'{jid}: план {len(text)} зн. — не шлю')

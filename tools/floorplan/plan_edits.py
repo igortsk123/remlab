@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import re
 from pathlib import Path
@@ -340,6 +341,93 @@ def ubrat_sluzhebnoe(plan: dict, log=None, path=None) -> dict:
                 if isinstance(x, dict):
                     for k in [k for k in x if k not in ok[kind]]:
                         del x[k]
+    return out
+
+
+PROYOMY_RULES = Path(__file__).resolve().parent / 'etazhi' / 'rules' / 'proyomy-v-stene.json'
+_UMOLCH_CACHE: dict = {}
+
+
+def planwalk_umolchaniya(path=None) -> dict:
+    """Умолчания просмотрщика для проёмов и высоты этажа — разбор `planwalk.html` (не списком руками): {'level': м, 'door'|'window'|'passage': (высота м, подоконник м)}.
+    Не нашли — ValueError (звавший берёт запас из `rules/proyomy-v-stene.json`)."""
+    p = Path(path) if path else PLANWALK_HTML
+    if str(p) in _UMOLCH_CACHE:
+        return _UMOLCH_CACHE[str(p)]
+    t = p.read_text(encoding='utf-8')
+    m = re.search(r'levelHeight:([0-9.]+)', t)
+    if not m:
+        raise ValueError('в planwalk.html нет levelHeight')
+    out = {'level': float(m.group(1))}
+    for kind in ('door', 'window', 'passage'):
+        m = re.search(r'(?<![A-Za-z_$])%s:Object\.freeze\(\{height:([0-9.]+),sill:([0-9.]+)\}\)' % kind, t)
+        if not m:
+            raise ValueError(f'в planwalk.html нет умолчаний проёма «{kind}»')
+        out[kind] = (float(m.group(1)), float(m.group(2)))
+    _UMOLCH_CACHE[str(p)] = out
+    return out
+
+
+def _proyomy_pravila() -> dict:
+    return json.loads(PROYOMY_RULES.read_text(encoding='utf-8'))
+
+
+def v_stene(wh: float, h: float, s: float, min_h: float) -> tuple[float, float]:
+    """(подоконник, высота) м проёма, влезающего в стену высотой `wh`: подоконник остаётся, пока над ним не меньше `min_h`
+    (режем высоту до `wh − s`); иначе подоконник опускаем (не ниже 0), высота = min(высота, стена)."""
+    if wh - s >= min_h - 1e-9:
+        return s, min(h, wh - s)
+    h2 = min(h, wh)
+    return max(0.0, wh - h2), h2
+
+
+def vpisat_proyomy(plan: dict, log=None, path=None) -> dict:
+    """Копия плана для Planwalk: каждый проём ЦЕЛИКОМ внутри своей стены — `sill + height ≤ высота стены` (стена: `height`, иначе `level.height`, иначе
+    умолчание просмотрщика 2,7 м; у проёма без `height`/`sill` — умолчания просмотрщика: окно 1,2/0,9, дверь 2,05/0, проход 2,1/0). Иначе просмотрщик
+    пишет E007 «window is 1.2 m tall but wall is only 1 m high» и красный значок («Посмотреть в 3D»). Живой случай: окно без `height` на стене-парапете
+    `height: 1.0` (балкон/лоджия) — и дорисованное кодом (`okna_balkona.py`), и нарисованное агентом.
+    Трогаем ТОЛЬКО нарушителей и пишем им явные `sill`/`height` (`v_stene`); остальные проёмы не меняются. Парапет 1 м → окно «подоконник 0, высота 1,0».
+    Работает на всех стенах и видах проёма. Плана на диске и 3D-тура (`plan_to_result` высоты проёмов не читает) не касается; идемпотентно.
+    Пороги и выключатель — `etazhi/rules/proyomy-v-stene.json`. T-20261201-okna-balkona-e007 (директор router 01.12). Тест: `tests/floorplan/test_proyomy_v_stene.py`."""
+    out = copy.deepcopy(plan)
+    R = _proyomy_pravila()
+    if not R.get('enabled', True):
+        return out
+    try:
+        um = planwalk_umolchaniya(path)
+    except (OSError, ValueError) as e:
+        if log:
+            log(f'умолчания Planwalk не прочитаны ({type(e).__name__}: {e}) — беру запас из правил')
+        z = R['umolchaniya_zapas']
+        um = {'level': z['level'], **{k: tuple(z[k]) for k in ('door', 'window', 'passage')}}
+    k = unit_k(out) / 100.0                           # м в единице плана
+    tol, min_h, n = float(R['dopusk_m']), float(R['min_proyom_m']), 0
+    for lv in out.get('levels') or []:
+        if not isinstance(lv, dict):
+            continue
+        try:
+            lh = float(lv['height']) * k if lv.get('height') is not None else um['level']
+        except (TypeError, ValueError):
+            continue
+        walls = {w.get('id'): w for w in lv.get('walls') or [] if isinstance(w, dict)}
+        for o in lv.get('openings') or []:
+            w = walls.get(o.get('wall')) if isinstance(o, dict) else None
+            if not w:
+                continue
+            dh, ds = um.get(o.get('type'), um['door'])
+            try:
+                wh = float(w['height']) * k if w.get('height') is not None else lh
+                h = float(o['height']) * k if o.get('height') is not None else dh
+                s = float(o['sill']) * k if o.get('sill') is not None else ds
+            except (TypeError, ValueError):
+                continue
+            if wh <= 0 or h <= 0 or (h <= wh + tol and s + h <= wh + tol):
+                continue
+            s2, h2 = v_stene(wh, h, s, min_h)
+            o['sill'], o['height'] = round(s2 / k, 4), round(h2 / k, 4)
+            n += 1
+    if n and log:
+        log(f'проёмов приведено к высоте своей стены: {n}')
     return out
 
 
