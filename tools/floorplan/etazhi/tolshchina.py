@@ -39,6 +39,23 @@ def _cv2():
     return cv2
 
 
+VIDY_LISTOV = ('foto', 'plohoj', 'skan', 'prochij')     # виды листа для `vidy_listov_vyklyucheny` в tolshchina.json (ответ 133 п.2)
+
+
+def vid_lista(bgr, rules=None):
+    """Вид листа по `kachestvo_lista` (он же работает в /try живьём): foto — флаги photo/photo_bg; plohoj — прочий плохой вердикт; skan — ровный светлый фон
+    (чистый скан ИЛИ цифровой план: различить программа не может); prochij — остальное. Как в мерке 3 (`rab-tolshchina/izmerit.py`). Нужен `etazhi` в sys.path."""
+    import kachestvo_lista as KL
+    R = rules or KL.load_rules()
+    cv = KL.classify_image(bgr, R)
+    keys = {x['key'] for x in cv['flags']}
+    if keys & {'photo', 'photo_bg'}:
+        return 'foto'
+    if cv['verdict'] == 'плохой':
+        return 'plohoj'
+    return 'skan' if KL.flat_scan(cv['features'], R['flags']) else 'prochij'
+
+
 def rot_about(Q, deg, c):
     """Как vetka_fit.rot_about: повернуть точки плана (N×2, см) на deg градусов вокруг c."""
     a = math.radians(deg)

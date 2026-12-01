@@ -2071,7 +2071,7 @@ def tolshchina_po_pikselyam_vkl(path: Path | None = None) -> bool:
     return v is True
 
 
-def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | None = None) -> dict | None:
+def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | None = None, cfg: dict | None = None) -> dict | None:
     """Толщина каждой стены — по пикселям листа (после привязки): `etazhi/tolshchina.py`. Встаёт сразу после `plan_po_rukam`: план — `opus/plan-clean.json`
     (с правками человека), привязка — `fit-ruki.json` (если шаг А двигал масштаб), иначе `fit.json`; стены «на линии» — по `overlay/walls.csv` рядом с привязкой.
     В каждую измеренную стену пишет `thickness_px` (м), `thickness_px_n`, `thickness_px_ok`, `thickness_px_vid`; `thickness` агента не трогает (читатель — А3: пиксели
@@ -2103,12 +2103,25 @@ def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | No
         if fit.get('sheet_px') and [int(g.shape[1]), int(g.shape[0])] != [int(v) for v in fit['sheet_px']]:
             log('толщина по пикселям: лист %dx%d не тот, что у привязки %s — пропуск' % (g.shape[1], g.shape[0], fit['sheet_px']))
             return None
+        cfg = cfg or TL.load_cfg()
+        vid = None                                                           # вид листа — в журнал (доля ok по видам, ответ 135) и для стопа по виду
+        try:
+            vid = TL.vid_lista(cv2.imread(str(sheet)))
+        except Exception as e:  # noqa: BLE001 — вид не определился: замер идёт, если нет выключенных видов
+            log('толщина по пикселям: вид листа не определён (%s: %s)' % (type(e).__name__, e))
+        vyk = [v for v in (cfg.get('vidy_listov_vyklyucheny') or [])]
+        for v in vyk:
+            if v not in TL.VIDY_LISTOV:
+                log('толщина по пикселям: в vidy_listov_vyklyucheny неизвестный вид «%s» (есть: %s)' % (v, ', '.join(TL.VIDY_LISTOV)))
+        if vyk and (vid is None or vid in vyk):                              # стоп по виду листа (ответ 133 п.2): там толщина — агент / типовая, как до шага
+            log('толщина по пикселям: вид листа %s выключен (или не определён при непустом списке) — пропуск, план как есть' % vid)
+            return None
         rows = {r['стена']: r['класс'] for r in csv.DictReader(wp.open(encoding='utf-8'))}
-        plan2, otchet = TL.tolshchina_v_plan(plan, g, fit, rows=rows)
+        plan2, otchet = TL.tolshchina_v_plan(plan, g, fit, rows=rows, cfg=cfg)
         _atomic(pc, json.dumps(plan2, ensure_ascii=False))
         n_ok = sum(1 for o in otchet if o.get('ok'))
-        zh = {'sten_v_plane': len(otchet), 'izmereno_ok': n_ok, 'privyazka': fp.name}
-        log('толщина по пикселям: стен %d, принято (ok) %d, привязка %s' % (len(otchet), n_ok, fp.name))
+        zh = {'sten_v_plane': len(otchet), 'izmereno_ok': n_ok, 'privyazka': fp.name, 'vid_lista': vid}
+        log('толщина по пикселям: стен %d, принято (ok) %d, вид листа %s, привязка %s' % (len(otchet), n_ok, vid, fp.name))
         return zh
     except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
         log('толщина по пикселям: сбой %s: %s — план как есть' % (type(e).__name__, e))
