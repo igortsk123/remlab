@@ -677,16 +677,23 @@ def test_polosa_balkon_ne_berem_po_dline(monkeypatch):
 
 
 def test_polosa_tolshchina_ne_kak_u_kloda(monkeypatch):
-    """Плохой ловит: у Клода перегородка 40 см, полоса на листе 12 (вне ±60 %) → не наша, не двигаем, причина «толщина»."""
+    """У Клода перегородка 40 см, полоса на листе 12 (вне ±60 %). Лесенка ВЫКЛ (только ступень 1) — не наша, не двигаем, причина «толщина».
+    Лесенка ВКЛ (владелец TG 3159): ступень 1 не нашла — ступень 2: полоса в окне единственная, опора обеих граней → двигаем к середине (±2 см),
+    толщина в плане — с листа (≈ 12 см), stupen 2."""
     plan, g, fit = _list()
     pl = _sdvig(plan, 'p', 8)
     for w in pl['levels'][0]['walls']:
         if w['id'] == 'p':
             w['thickness'] = 40
     p2, gm, fm = _melkij(pl, g, fit, monkeypatch)
-    p3, zh = P.podtyanut(p2, gm, fm, RP)
+    p3, zh = P.podtyanut(p2, gm, fm, dict(RP, polosa_lesenka=False))
     p = {r['id']: r for r in zh['steny']}['p']
     assert p['reshenie'] != 'podtyanuta' and abs(_x(p3, 'p') - 308) < 1e-6, p
+    p3, zh = P.podtyanut(p2, gm, fm, dict(RP, polosa_lesenka=True))
+    p = {r['id']: r for r in zh['steny']}['p']
+    assert p['reshenie'] == 'podtyanuta' and p.get('stupen') == 2 and abs(_x(p3, 'p') - 300) <= 2.0, (p, _x(p3, 'p'))
+    t3 = next(w for w in p3['levels'][0]['walls'] if w['id'] == 'p')['thickness']
+    assert 9.0 <= t3 <= 15.0, t3
 
 
 def test_polosa_ok_stena_list_melkij(monkeypatch):
@@ -1427,3 +1434,44 @@ def test_polosa_po_chastyam():
     o1 = PL.zamer(g, st, [(2.5, 3.5)], RCH)
     assert min(o1['opora']) >= 0.95 > min(o0['opora']), (o0['opora'], o1['opora'])       # ВЫКЛ: стык в знаменателе (≈ 0,83); ВКЛ — вне
     assert abs(o1['d_cm'] - o0['d_cm']) <= 0.5 and abs(o1['W_cm'] - o0['W_cm']) <= 0.5, (o0, o1)
+
+
+RL = dict(RCH, polosa_lesenka=True)
+
+
+def _les(polosy, R=RL, **kw):
+    """ступень 1 (zamer + predlozhenie) → лесенка; → (замер ступени 1, предложение лесенки)."""
+    g, st = _les_list(polosy, **kw)
+    o = PL.zamer(g, st, [], R)
+    return o, PL.lesenka(g, st, [], o, PL.predlozhenie(o, st, R), R)
+
+
+def test_lesenka_tonkaya_dalshe_okna():
+    """(3) лесенка порогов (владелец TG 3159; TG 3156 — Воронеж w19/w23/w24 ГКЛ): тонкая перегородка (5 см) на 24 см от оси Клода (14 см) — на ступени 1
+    (окно T + запас = 19 см, толщина ±60 %) полосы нет; ступень 2 (окно 30 см, толщина свободная) — единственная пара граней по всей длине → двигаем
+    на её середину, stupen 2, толщина листа ≈ 5 см в ворота (t_cm). Хороший молчит: ВЫКЛ — как ступень 1; полоса у оси — ступень 1, лесенка не нужна."""
+    for k_ in ('lesenka_okno_cm', 'lesenka_predel_cm', 'lesenka_w_min_cm', 'lesenka_w_max_cm'):
+        assert isinstance(RL[k_], float), k_
+    o, pr = _les([(24.0, 5.0, 0, 600)])
+    assert o['pochemu_net'], o                                                          # ступень 1 — нет
+    assert pr['reshenie'] == 'dvigat' and pr['stupen'] == 2, pr
+    assert abs(abs(pr['d_cm']) - 24.0) <= 1.5, pr
+    assert 3.5 <= pr['tolshchina_lista_cm'] <= 7.0 and pr['t_cm'] == pr['tolshchina_lista_cm'], pr
+    RV1 = dict(RL, polosa_lesenka=False)
+    o_, pr_ = _les([(24.0, 5.0, 0, 600)], R=RV1)
+    assert pr_['reshenie'] == 'net' and 'stupen' not in pr_, pr_                          # ВЫКЛ — только ступень 1
+    o, pr = _les([(3.0, 12.0, 0, 600)])                                                  # у оси, толщина как у Клода — ступень 1
+    assert not o['pochemu_net'] and pr['reshenie'] == 'dvigat' and pr.get('stupen', 1) == 1, pr
+
+
+def test_lesenka_minus_kontroli():
+    """(3) минус-контроли (директор router 01.12): мебель и размерные линии рядом не захватываются. Плохой ловит: вторая пара линий (фасад шкафа)
+    в окне по другую сторону — полоса не единственная; одна линия (размерная, край мебели) — тоньше lesenka_w_min_cm или опора одной грани; пара короче стены (изголовье
+    кровати 150 из 600) — не по всей длине; пара дальше окна ступени (45 см) — нет. Во всех — стена не двигается, причина ступени 2 в журнале."""
+    for polosy, why in (([(24.0, 5.0, 0, 600), (-23.0, 5.0, 0, 600)], ('не единственная',)),
+                        ([(24.0, 0.0, 0, 600)], ('тоньше', 'опоры мало')),
+                        ([(24.0, 5.0, 200, 350)], ('',)),
+                        ([(45.0, 5.0, 0, 600)], ('',))):
+        o, pr = _les(polosy)
+        assert pr['reshenie'] == 'net' and pr.get('stupen') == 1 and pr.get('stupen2_net'), (polosy, pr)
+        assert any(w_ in pr['stupen2_net'] for w_ in why), (polosy, pr['stupen2_net'])

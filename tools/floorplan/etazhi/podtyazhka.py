@@ -1125,6 +1125,12 @@ def _primenit(plan0, kand, geo, topx, s, dt, k, TC, R, pred):
             pred[(li, i)].pop('detal', None)
         c['komnaty'] = {(li, ri) for ri, (r0, r1) in enumerate(zip(cur['levels'][li].get('rooms') or [], novyj['levels'][li].get('rooms') or []))
                         if r0.get('polygon') != r1.get('polygon')}
+        if R.get('polosa_lesenka') is True:                            # (3) толщина с листа (ступень 2) — в план стенам цепочки со своей полосой
+            nw = {v.get('id'): v for v in novyj['levels'][li]['walls']}
+            for i in c['dv']:
+                tl_ = pred[(li, i)].get('tolshchina_lista_cm')
+                if tl_ and walls[i].get('id') in nw:
+                    nw[walls[i]['id']]['thickness'] = round(float(tl_) / k, 4)
         cur = novyj
         prinyaty.append(c)
     return cur, prinyaty
