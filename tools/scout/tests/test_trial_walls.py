@@ -239,6 +239,87 @@ def test_edge_thickness_zero_when_no_wall_near():
     assert TW.edge_thickness(ring, [((0, -20), (500, -20), 40.0)]) == [40.0, 0.0, 0.0, 0.0]
 
 
+# ───────────────────────── ориентация внутреннего кадра (ответ 137 п. 2, R-TRY-TELO-ORIENT) ─────────────────────────
+
+def _rotated(contour, deg, at=(1000.0, 1000.0)):
+    a = math.radians(deg)
+    return [(round(at[0] + x * math.cos(a) - y * math.sin(a), 1), round(at[1] + x * math.sin(a) + y * math.cos(a), 1)) for x, y in contour]
+
+
+def _long_side_dir(fr):
+    """Направление длинной стороны ядра в координатах листа (градусы 0…180): куда «смотрит» ширина комнаты."""
+    x0, y0, x1, y1 = fr['poly'].bounds
+    w = x1 - x0 >= y1 - y0
+    a = math.radians(fr['control']['angle_deg'])
+    v = (math.cos(a), math.sin(a)) if w else (-math.sin(a), math.cos(a))
+    return math.degrees(math.atan2(v[1], v[0])) % 180.0
+
+
+def test_inner_frame_keeps_axis_orientation_square_and_elongated_thick_walls():
+    """Тест ответа 137: вытянутая и почти квадратная косые комнаты (стены 40–50 см, повёрнуты на 86,5° как гостиная Воронежа — сетка углов 5° этот угол
+    пропускает) — длинная сторона ядра по внутренним граням вдоль той же стены, что по осям; размеры меньше на толщину, без поворота на четверть."""
+    for base, t in (([(0, 0), (580, 0), (580, 370), (120, 370), (0, 250)], 50), ([(0, 0), (480, 0), (480, 450), (100, 450), (0, 350)], 40)):
+        contour = _rotated(base, 86.5)
+        pn = panel_of(contour, axes_of(contour, t=t))
+        cfg = cfg_on()
+        ax = TR.ortho_frame(contour, cfg)
+        fr = TR.room_frame(pn, pn['rooms'][0], cfg)
+        assert ax.get('true') and fr.get('true') and fr['wall']['mode'] == 'body'
+        d = abs(_long_side_dir(ax) - _long_side_dir(fr)) % 180.0
+        assert min(d, 180.0 - d) <= TR.ORIENT_TOL_DEG, (base, _long_side_dir(ax), _long_side_dir(fr))
+        ax0, ay0, ax1, ay1 = ax['poly'].bounds
+        x0, y0, x1, y1 = fr['poly'].bounds
+        assert x1 - x0 <= ax1 - ax0 and y1 - y0 <= ay1 - ay0 and fr['poly'].area < ax['poly'].area     # не больше осевого ни по одной стороне
+        assert 'повёрнут' not in (fr['wall']['note'] or '')
+
+
+def test_keep_orientation_turns_quarter_back_and_logs_real_new_angle():
+    """«Хороший молчит / плохой ловит»: ядро найдено на четверть оборота от осевого (угол тот же с точностью до 90°) — разворачивается обратно, точки листа
+    переводятся в тот же прямоугольник (проём остаётся на своей стене); угол действительно другой (9°) — кадр как нашёлся + строка-причина; тот же угол — без изменений."""
+    from shapely.geometry import Polygon as P
+    from shapely.geometry.polygon import orient
+
+    def frame(ang, w, d):
+        a = math.radians(ang)
+
+        def T(pt):
+            x, y = pt
+            return (x * math.cos(-a) - y * math.sin(-a), x * math.sin(-a) + y * math.cos(-a))
+        T.shift_max_cm = 30.0
+        return {'poly': orient(P([(0, 0), (w, 0), (w, d), (0, d)]), 1.0), 'contour': [[0, 0], [w, 0], [w, d], [0, d]], 'T': T,
+                'control': {'angle_deg': ang}, 'true': True, 'raw': [(0, 0), (w, 0), (w, d), (0, d)]}
+    ax = frame(88.0, 580, 370)                                           # углы `true_frame` — 0…90: 88° и 1° — почти та же прямая, но на четверть
+    turned = frame(1.0, 345, 550)
+    out, why = TR.keep_orientation(ax, turned)
+    assert why is None and out['contour'][2] == [550, 345] and out['T'].shift_max_cm == 30.0
+    x0, y0, x1, y1 = out['poly'].bounds
+    assert (round(x1 - x0), round(y1 - y0)) == (550, 345) and out['control']['angle_deg'] == 91.0
+
+    def heading(T, p, q):
+        a, b = T(p), T(q)
+        return math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+    p, q = (1000.0, 300.0), (1000.0, 900.0)                              # отрезок листа: в развёрнутом кадре идёт туда же, что в осевом (±3°)
+    assert abs(heading(out['T'], p, q) - heading(ax['T'], p, q)) < 3.5
+    inside = [(x, y) for x, y in (out['T']((sx, sy)) for sx, sy in [(1000 + 20 * i, 300 + 20 * j) for i in range(30) for j in range(30)])
+              if 0 < x < 550 and 0 < y < 345]
+    old_in = [1 for x, y in (turned['T']((sx, sy)) for sx, sy in [(1000 + 20 * i, 300 + 20 * j) for i in range(30) for j in range(30)])
+              if 0 < x < 345 and 0 < y < 550]
+    assert len(inside) == len(old_in)                                    # те же точки листа внутри ядра — тот же прямоугольник
+    same, why = TR.keep_orientation(ax, frame(88.0, 550, 345))
+    assert why is None and same is not None and same['contour'][2] == [550, 345]
+    other, why = TR.keep_orientation(ax, frame(10.0, 345, 530))           # 88 → 10: на 12° от четверти — угол действительно другой
+    assert other['contour'][2] == [345, 530] and 'угол другой' in why
+
+
+def test_room_marked_osi_net_stays_on_axes():
+    """Перевыпуск с доклеенными осями: комната с пометкой `OSI_NET` (контур не сошёлся / в косой стоит мебель) — кадр по осям, как без осей."""
+    pn = panel_of(CUT_CORNER, axes_of(CUT_CORNER))
+    pn['rooms'][0][TR.OSI_NET] = 'контур не сошёлся'
+    cfg = cfg_on()
+    fr = TR.room_frame(pn, pn['rooms'][0], cfg)
+    assert 'wall' not in fr and fr['contour'] == TR.ortho_frame(CUT_CORNER, cfg)['contour']
+
+
 # ───────────────────────── переходник: оси стен в результате ─────────────────────────
 
 def test_plan_to_result_writes_wall_axes():

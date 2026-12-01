@@ -513,13 +513,16 @@ def ortho_frame(contour: list, cfg: dict | None = None) -> dict:
     return {'poly': P, 'contour': [[round(x), round(y)] for x, y in list(P.exterior.coords)[:-1]], 'T': T, 'control': ctl}
 
 
-def true_frame(contour: list, cfg: dict, old_ctl: dict | None = None) -> dict | None:
+def true_frame(contour: list, cfg: dict, old_ctl: dict | None = None, also_deg: float | None = None) -> dict | None:
     """А1 «косые стены» (план `try-kosye-steny-3d-01`, ответ 128): комната с косыми рёбрами не «выпрямляется» лесенкой, а даёт
     ядро — наибольший прямоугольник, вписанный в НАСТОЯЩИЙ контур, при повороте 0…90° шагом `angle_step_deg`; при равенстве площадей —
     угол ближе к `dominant_angle` (иначе на квадратных комнатах угол прыгает). Кадр = это ядро (комната в солвере — прямоугольник
     w×d от (0,0)); косая часть вне ядра в А1 не показывается (серая стена; А2 — `poly`). Проём на косой части: рядом с ядром
     (≤ `opening_shift_max_cm`) переносится на ближайшую сторону ядра, дальше — не ставится (`place_openings`).
-    Выключатель `true_contour.enabled`; нет ядра — None (прежний отказ)."""
+    Выключатель `true_contour.enabled`; нет ядра — None (прежний отказ).
+    `also_deg` — ещё один пробуемый угол: у кадра по внутренним граням (`inner_frame`) это угол осевого кадра (`R-TRY-TELO-ORIENT`): сетка шагом
+    `angle_step_deg` его пропускает (Воронеж, гостиная: ось 86,5°, ядро там 555×345 = 19,2 м² — а по сетке выигрывал 5°, 345×530 = 18,3 м², кадр
+    поворачивался на четверть). Без него — прежние углы, побайтно."""
     tc = cfg.get('true_contour') or {}
     if not tc.get('enabled'):
         return None
@@ -529,7 +532,8 @@ def true_frame(contour: list, cfg: dict, old_ctl: dict | None = None) -> dict | 
     dom = _RBR.dominant_angle(src)
     step = math.radians(float(tc['angle_step_deg']))
     quarter = math.pi / 2
-    angles = sorted({k * step for k in range(int(round(quarter / step)))} | {dom % quarter})
+    extra = {math.radians(float(also_deg)) % quarter} if also_deg is not None else set()
+    angles = sorted({k * step for k in range(int(round(quarter / step)))} | {dom % quarter} | extra)
     best = None
     for ang in angles:
         S = Polygon(_rot(src, ang)).buffer(0)
@@ -618,6 +622,10 @@ def inner_frame(panel: dict, room: dict, fr: dict, cfg: dict) -> dict | None:
     wc = cfg.get('telo_sten') or {}
     if not wc.get('enabled') or not panel.get('wallAxes'):
         return None
+    if room.get(OSI_NET):
+        # перевыпуск старого тура с доклеенными осями (`floorplan/reissue.py:osi_dlya_tura`): контур этой комнаты не сошёлся с планом,
+        # из которого взяты оси, или в косой комнате уже стоит мебель — комната по осям, как была (пометка только в копии результата)
+        return None
     skew = bool(fr.get('true'))
     if not skew and not (cfg.get('inner_floor') or {}).get('enabled'):
         return None
@@ -627,7 +635,8 @@ def inner_frame(panel: dict, room: dict, fr: dict, cfg: dict) -> dict | None:
     if res is None:
         return None
     try:
-        nf = true_frame(res['contour'], cfg, fr.get('control')) if skew else ortho_frame(res['contour'], cfg)
+        nf = (true_frame(res['contour'], cfg, fr.get('control'), also_deg=(fr.get('control') or {}).get('angle_deg')) if skew
+              else ortho_frame(res['contour'], cfg))
     except (Refusal, AttributeError):
         # AttributeError — внутренний контур после ортогонализации рассыпался на части (`MultiPolygon` без `.exterior`; мерка sb100, один лист запаса):
         # такая комната остаётся по осям, как до А3 — не падение сборки
@@ -639,8 +648,66 @@ def inner_frame(panel: dict, room: dict, fr: dict, cfg: dict) -> dict | None:
     from planner.geometry import largest_free_rectangles
     if not largest_free_rectangles(nf['poly'], min_side_cm=cfg['core_min_side_cm'], limit=1):
         return None
+    nf, povorot = keep_orientation(fr, nf)
     nf['wall'] = {k: res[k] for k in ('mode', 'cond', 'src', 'note', 'axes', 'axis_m2', 'inner_m2')}
+    if povorot:
+        nf['wall']['note'] = '; '.join(x for x in (res['note'], povorot) if x)
     return nf
+
+
+OSI_NET = '_osi_net'        # пометка комнаты в копии результата перевыпуска: оси стен ей не давать (см. `inner_frame`)
+ORIENT_TOL_DEG = 5.0        # «тот же угол с точностью до 90°» — ответ советника 137 п. 2
+
+
+def _quarter_turns(a_old: float, a_new: float) -> tuple[int, float]:
+    """Углы кадров (градусы) → (сколько четвертей оборота между ними, 0…3; остаток −45…45°)."""
+    diff = a_new - a_old
+    rest = (diff + 45.0) % 90.0 - 45.0
+    return int(round((diff - rest) / 90.0)) % 4, rest
+
+
+def keep_orientation(fr: dict, nf: dict) -> tuple[dict, str | None]:
+    """Ориентация внутреннего кадра — как у осевого (ответ 137 п. 2, `R-TRY-TELO-ORIENT`): угол ядра по внутренним граням совпал с углом осевого
+    с точностью до 90° (±`ORIENT_TOL_DEG`), а поиск ядра выбрал его повёрнутым на четверть оборота (ширина ушла на соседнюю стену) — кадр поворачивается
+    обратно: ширина вдоль той же стены, «перёд» комнаты и камера тура прежние. Угол действительно другой (косая стена дала новое направление) — кадр как
+    нашёлся, строка-причина для журнала (`wall_note`). → (кадр, строка или None)."""
+    a_old = (fr.get('control') or {}).get('angle_deg')
+    a_new = (nf.get('control') or {}).get('angle_deg')
+    if a_old is None or a_new is None:
+        return nf, None
+    k, rest = _quarter_turns(float(a_old), float(a_new))
+    if abs(rest) > ORIENT_TOL_DEG:
+        return nf, f'кадр по внутренним граням повёрнут на {float(a_new) - float(a_old):+.0f}° против осевого: угол другой (косая стена)'
+    if k == 0:
+        return nf, None
+
+    def R(q):
+        x, y = q
+        for _ in range(k):
+            x, y = -y, x                                   # +90° против часовой (`_rot` крутит на −угол): обратно к углу осевого кадра
+        return x, y
+    ring = [R(p) for p in list(nf['poly'].exterior.coords)[:-1]]
+    sx, sy = min(p[0] for p in ring), min(p[1] for p in ring)
+    old_T = nf['T']
+
+    def T(pt):
+        x, y = R(old_T(pt))
+        return (x - sx, y - sy)
+    if hasattr(old_T, 'shift_max_cm'):
+        T.shift_max_cm = old_T.shift_max_cm
+    out = dict(nf)
+    out['T'] = T
+    out['poly'] = orient(Polygon([(x - sx, y - sy) for x, y in ring]), 1.0)
+    pts = [(x - sx, y - sy) for x, y in (R(p) for p in nf['contour'])]
+    if nf.get('true'):                                     # ядро `true_frame` — прямоугольник: вершины в прежнем порядке «от (0,0) против часовой»
+        w, d = max(p[0] for p in pts), max(p[1] for p in pts)
+        out['contour'] = [[0, 0], [round(w), 0], [round(w), round(d)], [0, round(d)]]
+    else:
+        out['contour'] = [[round(x), round(y)] for x, y in pts]
+    if nf.get('raw'):
+        out['raw'] = [(x - sx, y - sy) for x, y in (R(p) for p in nf['raw'])]
+    out['control'] = {**nf['control'], 'angle_deg': round(float(a_new) - 90.0 * (k if k < 3 else k - 4), 2)}
+    return out, None
 
 
 def room_frame(panel: dict, room: dict, cfg: dict) -> dict:

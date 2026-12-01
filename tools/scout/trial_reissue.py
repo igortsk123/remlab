@@ -18,6 +18,7 @@
 
   ~/venvs/scout/bin/python trial_reissue.py <job_id> <result.json> <bundle-прежний.json> --out <bundle-новый.json> [--carry-pids-by-img]
   `--carry-pids-by-img`: `sku.pid` у перенесённых предметов по плитке фото (только при одном `sid` на фото; `TB.carried_pids`), без флага — как раньше
+  `--osi <файл>`: доклейка осей стен старому туру (ответ 137; файл пишет `floorplan/reissue.py:osi_dlya_tura`) — сборка с осями под сторожем `osi_storozh`
 Код выхода: 0 — собрано (отчёт JSON-строкой в stdout: что пересобрано, что осталось прежним), 2 — отказ (причина JSON-строкой).
 """
 from __future__ import annotations
@@ -69,8 +70,107 @@ def _carry_variant(v: dict, old_rid: str, rid: str) -> dict:
     return {**v, 'id': vid, 'room_id': rid, 'items': items}
 
 
-def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None) -> tuple[dict, dict]:
-    """→ (новые данные страницы, отчёт). Отказ сборщика (план не собрать текущим кодом) — `BundleRefused` наверх: тур остаётся прежним."""
+def osi_vkleit(result: dict, osi: dict, old: dict, cfg: dict | None = None) -> tuple[dict, dict]:
+    """ДОКЛЕЙКА ОСЕЙ СТЕН (ответ советника 137, `R-TRY-DOKLEIT-OSI`): копия результата + `wallAxes` панелей из `osi` (их считает
+    `floorplan/reissue.py:osi_dlya_tura` по сохранённому `plan-clean` задания). Больше в результате не меняется ничего. Комнате, у которой контур
+    не сошёлся с планом осей (`osi.panels[*].net`), и косой комнате, где уже стоит мебель (предметы — в координатах прежней коробки), — пометка
+    `trial_room.OSI_NET` (только в копии): такая остаётся по осям. → (копия, журнал {'paneli', 'net', 'kosyh'})."""
+    res = json.loads(json.dumps(result))
+    cfg = cfg or TB.TR.rules()
+    old_keys = room_keys(old)
+    furnished = {old_keys[v['room_id']] for v in old.get('variants') or [] if v.get('items') and v.get('room_id') in old_keys}
+    zh: dict = {'paneli': [], 'net': {}, 'kosyh': 0, 'kosye': []}
+    for p in res['panels']:
+        o = (osi.get('panels') or {}).get(p['id'])
+        if not o or not o.get('wallAxes') or p.get('wallAxes'):
+            continue
+        p['wallAxes'] = o['wallAxes']
+        zh['paneli'].append(p['id'])
+        for r in p['rooms']:
+            why = (o.get('net') or {}).get(r['id'])
+            try:
+                skew = bool(TB.TR.ortho_frame(r['contour'], cfg).get('true'))
+            except TB.TR.Refusal:
+                skew = False
+            if why is None and skew and (p['id'], r['id']) in furnished:
+                why = 'в косой комнате стоит мебель — кадр по осям (предметы стоят в прежней коробке)'
+            if why:
+                r[TB.TR.OSI_NET] = why
+                zh['net'][f"{p['id']}/{r['id']}"] = why
+            elif skew:
+                zh['kosyh'] += 1
+                zh['kosye'].append((p['id'], r['id']))
+    return res, zh
+
+
+def _diff(a, b, path: str = '', out: list | None = None, limit: int = 8) -> list:
+    """Пути, где `a` и `b` различаются (до `limit` штук)."""
+    out = [] if out is None else out
+    if len(out) >= limit:
+        return out
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b), key=str):
+            if k not in a or k not in b:
+                out.append(f'{path}.{k}' + (' (новый)' if k not in a else ' (пропал)'))
+            else:
+                _diff(a[k], b[k], f'{path}.{k}', out, limit)
+            if len(out) >= limit:
+                break
+    elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        for i, (x, y) in enumerate(zip(a, b)):
+            _diff(x, y, f'{path}[{i}]', out, limit)
+            if len(out) >= limit:
+                break
+    elif a != b:
+        out.append(path or '.')
+    return out
+
+
+def osi_storozh(base: dict, new: dict, res0: dict, res1: dict) -> tuple[list, list]:
+    """Сторож доклейки (ответ 137 п. 1, директор 01.12): результат после вклейки без `wallAxes` и пометок — тот же, что был; данные страницы «с осями»
+    против «без осей» (тот же код, тот же проход) различаются ТОЛЬКО кадром комнат с `poly` (косых, получивших тело стен: `rooms_geo`, размер у их
+    вариантов, копия гостиной `room` и полоса «по размеру» её мест). Кадр прямой комнаты (без `poly`) — побайтно прежний, при любом `inner_floor`.
+    → (комнаты с новым кадром, нарушения: пусто — можно публиковать)."""
+    bad = []
+    r1 = json.loads(json.dumps(res1))
+    had = {q['id'] for q in res0['panels'] if q.get('wallAxes')}
+    for p in r1['panels']:
+        if p['id'] not in had:
+            p.pop('wallAxes', None)
+        for r in p['rooms']:
+            r.pop(TB.TR.OSI_NET, None)
+    if json.dumps(r1, sort_keys=True) != json.dumps(res0, sort_keys=True):
+        bad.append('результат после вклейки отличается не только осями стен: ' + ', '.join(_diff(res0, r1, limit=3)))
+    ga, gb = base.get('rooms_geo') or {}, new.get('rooms_geo') or {}
+    changed = sorted(rid for rid in set(ga) | set(gb) if ga.get(rid) != gb.get(rid))
+    ok = []
+    for rid in changed:
+        g = gb.get(rid) or {}
+        if rid in ga and g.get('poly') and g.get('wall_mode'):
+            ok.append(rid)
+        else:
+            bad.append(f'{rid}: кадр комнаты без poly (прямой) изменился — ' + ', '.join(_diff(ga.get(rid), gb.get(rid), limit=3)))
+
+    def cut(x: dict) -> dict:
+        y = json.loads(json.dumps(x))
+        y['rooms_geo'] = {k: v for k, v in (y.get('rooms_geo') or {}).items() if k not in ok}
+        for v in y.get('variants') or []:
+            if v.get('room_id') in ok:
+                v.pop('room_size', None)
+        if TB.LIVING in ok:
+            y.pop('room', None)
+            y['rules'] = {k: v for k, v in (y.get('rules') or {}).items() if k != 'slot_band_cm'}
+        return y
+    rest = _diff(cut(base), cut(new))
+    if rest:
+        bad.append('данные страницы отличаются вне кадра косых комнат: ' + ', '.join(rest))
+    return ok, bad
+
+
+def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_keys: set | None = None) -> tuple[dict, dict]:
+    """→ (новые данные страницы, отчёт). Отказ сборщика (план не собрать текущим кодом) — `BundleRefused` наверх: тур остаётся прежним.
+    `osi_keys` — (панель, комната) с доклеенными осями стен (`osi_vkleit`): перенесённая ПУСТАЯ комната, у которой кадр сменился на внутренние грани,
+    берёт коробку нового кадра (прежняя — в осях), размер её вариантов — тоже."""
     if (old.get('trial') or {}).get('job_id') != job_id:
         raise TB.BundleRefused('wrong_job', 'прежняя версия другого задания')
     ctx = ctx or TB.default_ctx()
@@ -121,9 +221,16 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None) -> tu
         carried[rid] = vs
         og, ng = (old.get('rooms_geo') or {}).get(oid), new['rooms_geo'].get(rid)
         furnished = any(v['items'] for v in vs)
+        novyj_kadr = bool(osi_keys) and new_keys.get(rid) in osi_keys and not furnished and bool((ng or {}).get('wall_mode'))
+        if novyj_kadr:
+            # доклейка осей (ответ 137): кадр пустой комнаты — по внутренним граням, прежняя коробка была в осях — берём новую целиком
+            for v in vs:
+                if 'room_size' in v:
+                    v['room_size'] = {'w': ng['w'], 'd': ng['d']}
+            report.setdefault('osi_novyj_kadr', []).append(rid)
         # коробка — прежняя у ЛЮБОЙ перенесённой комнаты (обставленной и пустой «ждёт проверки»/отказ): её считала стадия подбора, текущий
         # сборщик без стадии считает проёмы иначе (прод 10.11: петля двери пустой спальни FYyX… переворачивалась); подписи — текущим кодом
-        if og and vs:
+        if og and vs and not novyj_kadr:
             geo = {**{k: v for k, v in og.items() if k not in ('annexes',) + TB.POLY_KEYS},
                    **{k: v for k, v in (ng or {}).items() if k not in GEO_KEEP + ('annexes',) + TB.POLY_KEYS}}
             # пристройки 3D (T-20261111-08) — по ПРЕЖНЕЙ коробке: посчитанные сборщиком для новой коробки к ней не подходят
@@ -200,9 +307,30 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None) -> tu
     return out, report
 
 
+def s_osyami(job_id: str, result: dict, old: dict, ctx: dict, osi: dict, base: dict, base_rep: dict) -> tuple[dict, dict]:
+    """Перевыпуск с доклеенными осями стен: та же сборка второй раз по копии результата с `wallAxes` (`osi_vkleit`), сторож `osi_storozh` против сборки
+    без осей. Сторож не чист — отказ `osi_guard` (тур на прежней версии, причина в строке). Осей нет / ни одной панели не вклеено — сборка без осей как есть.
+    В отчёт — `osi`: панели, отказы комнат, косых с осями, комнаты с новым кадром."""
+    res1, zh = osi_vkleit(result, osi, old)
+    # косые с осями, которые тур ПОКАЗЫВАЕТ (есть в `rooms_geo`): только от них ждём новый кадр (тревога прохода); служебная «Комната 1» без мебели — нет
+    on_page = {k for rid, k in room_keys(base).items() if rid in (base.get('rooms_geo') or {})}
+    info = {'paneli': zh['paneli'], 'net': zh['net'], 'kosyh': zh['kosyh'], 'kosyh_v_ture': sum(1 for k in zh['kosye'] if k in on_page),
+            'novyj_kadr': [], 'iz': osi.get('iz')}
+    if not zh['paneli']:
+        return base, {**base_rep, 'osi': info}
+    keys = {(p['id'], r['id']) for p in res1['panels'] if p['id'] in zh['paneli'] for r in p['rooms'] if not r.get(TB.TR.OSI_NET)}
+    data, rep = reissue(job_id, res1, json.loads(json.dumps(old)), ctx, osi_keys=keys)
+    ok, bad = osi_storozh(base, data, result, res1)
+    if bad:
+        raise TB.BundleRefused('osi_guard', '; '.join(bad)[:600])
+    info['novyj_kadr'] = ok
+    return data, {**rep, 'osi': info}
+
+
 def main() -> int:
     args = sys.argv[1:]
     out = TB._arg(args, '--out')
+    osi_path = TB._arg(args, '--osi')
     by_img = '--carry-pids-by-img' in args
     if by_img:
         args.remove('--carry-pids-by-img')
@@ -216,6 +344,8 @@ def main() -> int:
         ctx = TB.default_ctx()
         ctx['carry_pids_by_img'] = by_img
         data, report = reissue(job_id, result, old, ctx)
+        if osi_path:
+            data, report = s_osyami(job_id, result, old, ctx, json.load(open(osi_path, encoding='utf-8')), data, report)
     except TB.BundleRefused as e:
         print(json.dumps({'refusal': e.code, 'detail': e.detail}, ensure_ascii=False))
         return 2

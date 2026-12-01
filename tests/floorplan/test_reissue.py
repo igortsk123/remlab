@@ -41,6 +41,7 @@ class Prod:
                       B: {'version': 1, 'bundle': json.dumps({'trial': {'job_id': B}, 'refuse': True})},
                       C: {'version': 2, 'bundle': json.dumps({'trial': {'job_id': C}, 'crash': True})}}
         self.busy, self.posts, self.stale = set(), [], set()
+        self.results = {}                                    # сохранённый результат разбора тура (по умолчанию — пустой {'version': 1})
 
 
 def handler(p: Prod):
@@ -66,7 +67,7 @@ def handler(p: Prod):
             t = p.tours.get(jid)
             if not t:
                 return self.send(404, {'ok': False, 'error': 'not_found'})
-            return self.send(200, {'ok': True, 'jobId': jid, 'version': t['version'], 'result': {'version': 1}, 'bundle': t['bundle']})
+            return self.send(200, {'ok': True, 'jobId': jid, 'version': t['version'], 'result': p.results.get(jid, {'version': 1}), 'bundle': t['bundle']})
 
         def do_POST(self):
             b = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)))
@@ -205,6 +206,98 @@ def test_priced_not_3d_refused_tour_kept(env, capsys, monkeypatch):
     assert f'{A}: отказ сборщика priced_not_3d — тур остался прежним (в цене без 3D или без ядра 1: living-scandi столик' in out
     monkeypatch.setattr(RS.priced_vs_3d, 'guard', lambda new, old: {'ok': True, 'block': [], 'report': [], 'error': 'OSError: нет node'})
     assert RS.main(['--job', A], cfg=cfg, cmd=cmd) == 0 and [j for j, _ in p.posts] == [A] and p.tours[A]['version'] == 4
+
+
+# ───────────────────────── доклейка осей стен старым турам (ответ 137, R-TRY-DOKLEIT-OSI) ─────────────────────────
+
+LIV = [[0, 0], [5, 0], [5, 4], [1, 4], [0, 3]]            # м, косой угол
+BED = [[5, 0], [9, 0], [9, 4], [5, 4]]
+
+
+def plan_clean(shift=0.0):
+    """plan-clean задания (метры): две комнаты, стены по рёбрам; `shift` — сдвиг стены и угла спальни (как после подтяжки Б)."""
+    bed = [[x + (shift if x == 9 else 0), y] for x, y in BED]
+    walls = [{'id': f'w{n}{i}', 'from': c[i], 'to': c[(i + 1) % len(c)], 'kind': 'exterior', 'thickness': 0.3}
+             for n, c in enumerate((LIV, bed)) for i in range(len(c))]
+    return {'units': 'm', 'levels': [{'id': 'L', 'walls': walls, 'openings': [],
+                                      'rooms': [{'id': 'a', 'name': 'Гостиная', 'polygon': LIV}, {'id': 'b', 'name': 'Спальня', 'polygon': bed}]}]}
+
+
+def result_of(plan, reader='etazhi'):
+    """Сохранённый результат тура (как писал `plan_to_result` до А3: без `wallAxes`)."""
+    src = RS.osi_iz_plana_dict(plan)
+    panels = [{'id': pid, 'title': '', 'rooms': [{'id': rid, 'contour': c} for rid, c in s['rooms'].items()], 'walls': [], 'openings': []}
+              for pid, s in src['panels'].items()]
+    return {'version': 1, 'panels': panels, 'etazhi': {'reader': reader}}
+
+
+def job_dir(base, jid, files):
+    opus = base / jid / 'a1-000000' / 'etazhi' / 'run' / f'try-{jid[:16]}' / 'opus'
+    opus.mkdir(parents=True)
+    for name, plan in files.items():
+        (opus / name).write_text(json.dumps(plan))
+    return opus
+
+
+def test_osi_from_plan_clean_before_podtyazhka_saved_and_reused(tmp_path):
+    """Оси — из plan-clean ДО подтяжки (тур строился по нему): с ним комнаты сходятся все; найденное — на склад; папка задания убрана (уборка через сутки) —
+    оси со склада, те же. Сверка ±1 см по id и контуру."""
+    base = tmp_path / 'trial'
+    res = result_of(plan_clean())
+    opus = job_dir(base, A, {'plan-clean.do-podtyazhki.json': plan_clean(), 'plan-clean.json': plan_clean(shift=0.2)})
+    osi, line = RS.osi_dlya_tura(base, A, res)
+    assert osi['panels']['p0']['net'] == {} and len(osi['panels']['p0']['wallAxes']) == 9
+    assert 'plan-clean.do-podtyazhki.json' in line and 'комнат сошлось 2, без осей 0' in line
+    assert (base / RS.OSI_DIR / f'{A}.json').is_file()
+    for f in opus.iterdir():
+        f.unlink()
+    osi2, line2 = RS.osi_dlya_tura(base, A, res)
+    assert osi2 == osi and line2 == line
+
+
+def test_osi_mismatched_room_no_plan_and_not_etazhi(tmp_path):
+    """Контур не сошёлся — комната в `net` с причиной (ей тела стен не будет), прочие с осями; нет plan-clean — строка «нет plan-clean — оси не доклеены»
+    (не ошибка); тур VLM или уже с осями — ничего."""
+    base = tmp_path / 'trial'
+    res = result_of(plan_clean())
+    job_dir(base, A, {'plan-clean.json': plan_clean(shift=0.2)})                # только после подтяжки: спальня на 20 см шире
+    osi, line = RS.osi_dlya_tura(base, A, res)
+    assert list(osi['panels']['p0']['net']) == ['p0-r1'] and 'контур' in osi['panels']['p0']['net']['p0-r1'] and 'сошлось 1, без осей 1' in line
+    assert RS.osi_dlya_tura(base, B, res) == (None, RS.OSI_NO_PLAN)
+    assert RS.osi_dlya_tura(base, A, result_of(plan_clean(), reader='vlm')) == (None, None)
+    res['panels'][0]['wallAxes'] = [{'a': [0, 0], 'b': [1, 0], 'ext': True}]
+    assert RS.osi_dlya_tura(base, A, res) == (None, None)
+
+
+def test_reissue_passes_osi_and_store_dropped_when_tour_gone(env, capsys):
+    """Проход: туру Этажей без осей сборщик получает `--osi <файл>`, строка оператору — откуда оси; тура больше нет на сервере — его оси со склада убираются."""
+    p, cfg, cmd = env
+    del p.tours[B], p.tours[C]
+    p.results[A] = result_of(plan_clean())
+    job_dir(cfg.base, A, {'plan-clean.json': plan_clean()})
+    assert RS.main(['--job', A, '--dry-run'], cfg=cfg, cmd=cmd) == 0
+    out = capsys.readouterr().out
+    runs = sorted((cfg.base / 'reissue').iterdir())
+    assert (runs[-1] / A / 'osi.json').is_file() and 'оси стен из' in out and 'изменилось туров 1 из 1' in out
+    assert (cfg.base / RS.OSI_DIR / f'{A}.json').is_file()
+    del p.tours[A]
+    RS.main(['--job', A, '--dry-run'], cfg=cfg, cmd=cmd)
+    assert not (cfg.base / RS.OSI_DIR / f'{A}.json').exists()
+
+
+def test_alarm_when_axes_glued_but_no_frame_changed(capsys):
+    """УРОК 01.12: оси доклеены, косые комнаты есть, а кадр не сменился ни у одного тура — ТРЕВОГА (rc 1), не «ok»; сменился — строка без тревоги."""
+    rows = [{'id': A, 'status': 'built', 'same_bytes': True, 'osi': {'paneli': ['p0'], 'kosyh': 2, 'novyj_kadr': []}},
+            {'id': B, 'status': 'built', 'same_bytes': True, 'osi_line': RS.OSI_NO_PLAN}]
+    assert RS.izmenilos(rows) is True
+    out = capsys.readouterr().out
+    assert 'изменилось туров 0 из 2' in out and 'без plan-clean 1' in out and 'ТРЕВОГА' in out
+    rows[0].update(same_bytes=False, osi={'paneli': ['p0'], 'kosyh': 2, 'novyj_kadr': ['living']})
+    assert RS.izmenilos(rows) is False
+    assert 'кадр сменился 1' in capsys.readouterr().out
+    assert RS.izmenilos([{'id': A, 'status': 'built', 'same_bytes': False}]) is False                   # осей не клеили — тревоги нет
+    quiet = {'id': A, 'status': 'built', 'same_bytes': False, 'osi': {'paneli': ['p0'], 'kosyh': 1, 'kosyh_v_ture': 0, 'novyj_kadr': []}}
+    assert RS.izmenilos([quiet]) is False                    # косая — служебная комната без показа (тур bWQn: «Комната 1» 140×160) — кадру меняться нечему
 
 
 def test_without_token_or_target(env):
