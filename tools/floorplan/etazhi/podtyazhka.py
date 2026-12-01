@@ -864,6 +864,136 @@ def sverka_formy(plan0, plan1, k, predel, R, predel_ugol=None):
     return bad
 
 
+def _obertka90(a):
+    """угол направления стены (без знака стрелки) → [-90, 90)°."""
+    return (float(a) + 90.0) % 180.0 - 90.0
+
+
+def _obertka45(a):
+    """отклонение от ближайшей кратной 90° → [-45, 45)°."""
+    return (float(a) + 45.0) % 90.0 - 45.0
+
+
+def _podobie(P0, P1):
+    """МНК-подобие (один сдвиг, один поворот, один масштаб) точек P0 → P1 (N×2): (комплексный множитель a = масштаб·e^{iφ}, сдвиг t): z1 ≈ a·z0 + t."""
+    z0, z1 = P0[:, 0] + 1j * P0[:, 1], P1[:, 0] + 1j * P1[:, 1]
+    m0, m1 = z0.mean(), z1.mean()
+    d0, d1 = z0 - m0, z1 - m1
+    den = float((np.abs(d0) ** 2).sum())
+    a = complex((np.conj(d0) * d1).sum() / den) if den > 1e-9 else 1.0 + 0j
+    return a, m1 - a * m0
+
+
+def forma_iskazhenie(plan0, plan1, R, svoi_ugol=()):
+    """Сохранилась ли форма плана (советник 143, владелец TG 3255: «не жёстко держать, но проверять искажения»). Чистая функция, план не меняет.
+    Углы Клода — закон, места — гипотеза: общее подобие S (сдвиг, ОДИН поворот, ОДИН масштаб; МНК по концам всех стен, Клод → итог) — не искажение; искажение —
+    что остаётся после S. 1) поворот каждой «ровной» стены за вычетом поворота S ≤ `forma_iskazh_ugol_grad` (ровная — стена, у которой у Клода есть параллельная
+    или перпендикулярная пара в `forma_para_ishod_grad`; одинокая косая стена Клода — её законный поворот по полосе не мерим); 2) пары ровных стен, у Клода параллельных или
+    перпендикулярных (≤ `forma_para_ishod_grad`), остаются такими с точностью `forma_iskazh_para_grad`; 3) фасад (`forma_fasad`): наружные стены одной линии
+    фасада (соседи по стыку ≤ `forma_fasad_styk_cm`, или через одну стену излома) после S не расходятся поперёк больше `forma_fasad_cm` — стена с дверью и её
+    соседи едут вместе. Остаток — RMS концов после S к диагонали плана — только в журнал.
+    → {'ugly_narusheno': [{'uroven','tip':'stena'|'para','steny':[id…],'grad','vinovnye':[id по убыванию вины]}], 'fasad_narusheno': [{'uroven','steny','cm','vinovnye'}],
+       'ostatok_rms_dolya', 'S': {'dx_cm','dy_cm','povorot_deg','masshtab'}, 'ugol_max_grad', 'para_max_grad', 'fasad_max_cm', 'sten', 'kosyh'}"""
+    k = UNIT.get(plan0.get('units', 'cm'), 1.0)
+    ugly, fasad, Ss = [], [], []
+    ss_ost, n_ost, diag = 0.0, 0, 1.0
+    u_max = p_max = f_max = 0.0
+    n_st = n_kos = 0
+    du, dp = float(R['forma_iskazh_ugol_grad']), float(R['forma_iskazh_para_grad'])
+    for li, (lv0, lv1) in enumerate(zip(plan0.get('levels') or [], plan1.get('levels') or [])):
+        w1 = {w.get('id'): w for w in lv1.get('walls') or []}
+        ids, A0, B0, A1, B1 = [], [], [], [], []
+        for w in lv0.get('walls') or []:
+            v = w1.get(w.get('id'))
+            if v is None or w.get('id') is None:
+                continue
+            ids.append(w['id'])
+            A0.append(np.array(w['from'], float) * k)
+            B0.append(np.array(w['to'], float) * k)
+            A1.append(np.array(v['from'], float) * k)
+            B1.append(np.array(v['to'], float) * k)
+        if len(ids) < 2:
+            continue
+        P0, P1 = np.array(A0 + B0), np.array(A1 + B1)
+        a, t = _podobie(P0, P1)
+        th_s = math.degrees(math.atan2(a.imag, a.real))
+        Ss.append({'dx_cm': round(float((P1 - P0).mean(axis=0)[0]), 2), 'dy_cm': round(float((P1 - P0).mean(axis=0)[1]), 2), 'povorot_deg': round(th_s, 3), 'masshtab': round(abs(a), 4)})
+        Q = a * (P0[:, 0] + 1j * P0[:, 1]) + t
+        r = np.hypot(Q.real - P1[:, 0], Q.imag - P1[:, 1])
+        diag = max(float(np.hypot(*(P0.max(axis=0) - P0.min(axis=0)))), 1.0)
+        ss_ost += float((r ** 2).sum())
+        n_ost += len(r)
+        vek = [b - c for b, c in zip(B0, A0)]
+        ang0 = [math.degrees(math.atan2(d[1], d[0])) for d in vek]
+        ang1 = [math.degrees(math.atan2(b[1] - c[1], b[0] - c[0])) for b, c in zip(B1, A1)]
+        pary_k = {i for i in range(len(ids)) for j in range(len(ids)) if i != j and abs(_obertka45(ang0[i] - ang0[j])) <= float(R['forma_para_ishod_grad'])}   # у Клода есть параллельная/перпендикулярная пара
+        rel, rovn = [], []
+        for i in range(len(ids)):
+            rel.append(_obertka90(_obertka90(ang1[i] - ang0[i]) - th_s))
+            rovn.append(i in pary_k and float(np.hypot(*vek[i])) > 1e-6)
+        n_st += len(ids)
+        n_kos += len(ids) - sum(rovn)
+        svoi = set(svoi_ugol or ())
+        styk_s = float(R['forma_fasad_styk_cm'])
+        for i in range(len(ids)):     # стена у стыка со «своей» косой (лесенка): её конец следует за угловой стеной — тоже не искажение
+            if ids[i] not in svoi and any(ids[j] in svoi and min(float(np.hypot(*(p - q))) for p in (A0[i], B0[i]) for q in (A0[j], B0[j])) <= styk_s for j in range(len(ids)) if j != i):
+                svoi.add(('u', ids[i]))
+        svoi_i = {i for i in range(len(ids)) if ids[i] in svoi or ('u', ids[i]) in svoi}
+        for i in range(len(ids)):
+            if rovn[i]:
+                u_max = max(u_max, abs(rel[i]))
+                if R.get('forma_iskazh_stena') is True and abs(rel[i]) > du:         # по одной стене (директор 02.12: мера — отношения, по умолчанию ВЫКЛ)
+                    ugly.append({'uroven': li, 'tip': 'stena', 'steny': [ids[i]], 'grad': round(rel[i], 2), 'vinovnye': [ids[i]]})
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                if i in svoi_i or j in svoi_i:       # стена повёрнута на угол рисунка своей полосы (косая по полосе, лесенка) или стоит у её стыка — не искажение (директор 02.12)
+                    continue
+                if rovn[i] and rovn[j] and abs(_obertka45(ang0[i] - ang0[j])) <= float(R['forma_para_ishod_grad']):
+                    d = abs(_obertka90(rel[i] - rel[j]))
+                    d1 = abs(_obertka45(ang1[i] - ang1[j]))    # отношение после: пара, которую поворот ДЕЛАЕТ ровнее (после ≤ как у Клода), — не искажение
+                    d0 = abs(_obertka45(ang0[i] - ang0[j]))
+                    p_max = max(p_max, d) if d1 > d0 else p_max
+                    if d1 > dp and d1 > d0:
+                        ugly.append({'uroven': li, 'tip': 'para', 'steny': [ids[i], ids[j]], 'grad': round(d, 2),
+                                     'vinovnye': [ids[x] for x in sorted((i, j), key=lambda x: -abs(rel[x]))]})
+        if R.get('forma_fasad') is True:
+            kind = {w.get('id'): w.get('kind') for w in lv0.get('walls') or []}
+            nar = [i for i in range(len(ids)) if kind.get(ids[i]) == 'exterior' and float(np.hypot(*vek[i])) > 1e-6]
+            styk = float(R['forma_fasad_styk_cm'])
+            par = math.sin(math.radians(float(R['forma_fasad_par_grad'])))
+
+            def sosedi(i, j):
+                return min(float(np.hypot(*(p - q))) for p in (A0[i], B0[i]) for q in (A0[j], B0[j])) <= styk
+            M0 = [(A0[i] + B0[i]) / 2.0 for i in range(len(ids))]
+            M1 = [(A1[i] + B1[i]) / 2.0 for i in range(len(ids))]
+            Dm = []
+            for i in range(len(ids)):
+                z = a * complex(M0[i][0], M0[i][1]) + t
+                Dm.append(np.array([M1[i][0] - z.real, M1[i][1] - z.imag]))
+            ui = [vek[i] / max(float(np.hypot(*vek[i])), 1e-9) for i in range(len(ids))]
+            pary = set()
+            for i in nar:
+                for j in nar:
+                    if j <= i or abs(float(ui[i][0] * ui[j][1] - ui[i][1] * ui[j][0])) > par:
+                        continue
+                    if sosedi(i, j):
+                        pary.add((i, j))
+                        continue
+                    for m in range(len(ids)):                               # через одну наружную стену излома между двумя параллельными кусками фасада
+                        if m not in (i, j) and kind.get(ids[m]) == 'exterior' and float(np.hypot(*vek[m])) <= float(R['forma_fasad_izlom_cm']) and sosedi(i, m) and sosedi(j, m):
+                            pary.add((i, j))
+                            break
+            for i, j in sorted(pary):
+                n = np.array([-ui[i][1], ui[i][0]])
+                di, dj = float(Dm[i] @ n), float(Dm[j] @ n)
+                f_max = max(f_max, abs(di - dj))
+                if abs(di - dj) > float(R['forma_fasad_cm']):
+                    fasad.append({'uroven': li, 'steny': [ids[i], ids[j]], 'cm': round(abs(di - dj), 1), 'vinovnye': [ids[x] for x in sorted((i, j), key=lambda x: -abs(float(Dm[x] @ n)))]})
+    return {'ugly_narusheno': ugly, 'fasad_narusheno': fasad, 'ostatok_rms_dolya': round(math.sqrt(ss_ost / n_ost) / diag, 5) if n_ost else 0.0,
+            'S': Ss[0] if Ss else {'dx_cm': 0.0, 'dy_cm': 0.0, 'povorot_deg': 0.0, 'masshtab': 1.0}, 'ugol_max_grad': round(u_max, 2), 'para_max_grad': round(p_max, 2),
+            'fasad_max_cm': round(f_max, 1), 'sten': n_st, 'kosyh': n_kos, 'svoi_ugol': sorted(str(x) for x in (svoi_ugol or ()))}
+
+
 # ---------- главная ----------
 
 def _bad(i, wcm, opens, TC, R):
@@ -1060,12 +1190,13 @@ def vedut_polosy(c, pred, li, R):
     return True
 
 
-def _primenit(plan0, kand, geo, topx, s, dt, k, TC, R, pred):
-    """По очереди (уверенные первыми): перенос с закреплёнными соседями, ворота. → (план, [принятые кандидаты])."""
+def _primenit(plan0, kand, geo, topx, s, dt, k, TC, R, pred, cur0=None, prinyaty0=None):
+    """По очереди (уверенные первыми): перенос с закреплёнными соседями, ворота. cur0/prinyaty0 — продолжение после прежней очереди (наружные → внутренние).
+    → (план, [принятые кандидаты: прежние + эти])."""
     import hold_b as HB
     kk = k / 100.0
-    cur = plan0
-    prinyaty = []
+    cur = plan0 if cur0 is None else cur0
+    prinyaty = list(prinyaty0 or [])
     for c in kand:
         li = c['li']
         walls, wcm, opens = geo[li]
@@ -1239,7 +1370,8 @@ def konec_za_stykom(plan, cur, prinyaty, geo, pred, k, R, zam=()):
     return cur, gotovo
 
 
-BEZ_POLOSY = {'cep_izlom_grad': 0, 'cep_tolsh_otnosh': 0, 'konec_za_stykom': False, 'izgib_lista': False, 'izgib_soosnye': False, 'uzel_po_polosam': False}
+BEZ_POLOSY = {'cep_izlom_grad': 0, 'cep_tolsh_otnosh': 0, 'konec_za_stykom': False, 'izgib_lista': False, 'izgib_soosnye': False, 'uzel_po_polosam': False,
+              'forma_iskazh': False, 'forma_fasad': False, 'forma_ocheredi': False}
 """выключатели правил шага 1 по полосам, которые иначе действовали бы и на Б без полосы (vkl_b ВКЛ на /try с 01.12): при vkl_b_polosa ВЫКЛ — эти значения,
 журнал и план Б — как до ветки (стенд «равенство с main» ekviv.py на 20 копиях /try + ojmq: план и сводка совпали)."""
 
@@ -1461,60 +1593,172 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
                               ishodnyj=ishodnyj)
     if vida_zh:
         zh['svodka']['tolshchina_vida'] = {str(li): v for li, v in vida_zh.items()}
-    kand = _kandidaty(pred, geo, topx, s, set(zamorozheny or ()), R)
-    cur, prinyaty = plan, []
-    for _ in range(len(kand) + 1):                               # сверка формы с исходным планом; не прошла — откат наименее уверенной виновной цепочки, перенос заново
-        cur, prinyaty = _primenit(plan, kand, geo, topx, s, dt, k, TC, R, pred)
-        if not prinyaty:
-            break
-        predel, predel_ugol = {}, {}
+    pred0 = pred
+    zam0 = set(zamorozheny or ())
+    forma_on = R.get('forma_iskazh') is True
+    ocheredi = R.get('forma_ocheredi') is True
+
+    def _naruzhnaya(c):                                          # цепочка — наружная, если хоть одна её двигающаяся стена наружная (kind == exterior)
+        wl = geo[c['li']][0]
+        return any(wl[i].get('kind') == 'exterior' for i in c['dv'])
+
+    def _ochered(cur, prinyaty, kq, pred, otk):
+        """одна очередь кандидатов: перенос (уверенные первыми) + сверка формы с исходным планом; не прошла — откат наименее уверенной виновной цепочки этой очереди."""
+        kq = list(kq)
+        n_prev = len(prinyaty)
+        cur1, pr1 = cur, prinyaty
+        for _ in range(len(kq) + 1):
+            cur1, pr1 = _primenit(plan, kq, geo, topx, s, dt, k, TC, R, pred, cur0=cur, prinyaty0=prinyaty)
+            novye = pr1[n_prev:]
+            if not novye:
+                break
+            predel, predel_ugol = {}, {}
+            for c in pr1:
+                walls = geo[c['li']][0]
+                for i in c['ch']:
+                    predel[(c['li'], walls[i]['id'])] = c['predel'][i]
+                    if i in c.get('dAB', {}):                       # повёрнутая: концы уходят поперёк дальше середины, направление — на угол поворота
+                        pv = pred[(c['li'], i)]['povorot']
+                        import hold_b as HB
+                        dm = max(float(np.hypot(*v)) for v in c['dAB'][i])   # + конец скользит по новой линии к соседу (≤ SLIDE_CAP·dm + 5 см) — поперёк старой на sin угла
+                        predel[(c['li'], walls[i]['id'])] = max(c['predel'][i], dm + (HB.SLIDE_CAP * dm + 5.0) * math.sin(math.radians(abs(float(pv['ugol_deg'])))))
+                        predel_ugol[(c['li'], walls[i]['id'])] = abs(float(pv['ugol_deg']))
+            bad = sverka_formy(plan, cur1, k, predel, R, predel_ugol)
+            if not bad:
+                break
+            c = None
+            for li, wid, why in bad:
+                if isinstance(wid, tuple):                       # комната: виновна наименее уверенная цепочка, менявшая её контур
+                    cands = [c_ for c_ in novye if (li, wid[1]) in c_.get('komnaty', set())]
+                elif wid is not None:
+                    cands = [c_ for c_ in novye if c_['li'] == li and any(geo[li][0][i]['id'] == wid for i in c_['ch'])]
+                else:
+                    cands = []
+                c = min(cands or novye, key=lambda c_: c_['uv'])
+                break
+            kq = [x for x in kq if x is not c]
+            otk[0] += 1
+            for i in c['dv']:
+                pred[(c['li'], i)].update(reshenie='net', prichina='сверка формы: ' + why.split(':')[0])
+        return cur1, pr1
+
+    def _sbor(zap, tolko_naruzhnye):
+        """весь перенос заново от исходного плана: цепочки (наружные → внутренние, `forma_ocheredi`), узел, «по соседям»; zap — стены, которым форма запретила ехать."""
+        pr = copy.deepcopy(pred0)
+        zm = zam0 | set(zap)
+        kand = _kandidaty(pr, geo, topx, s, zm, R)
+        otk = [0]
+        if ocheredi:
+            kn = [c for c in kand if _naruzhnaya(c)]
+            idn = {id(c) for c in kn}
+            kv = [c for c in kand if id(c) not in idn]
+        else:
+            kn, kv = kand, []
+        cur, prinyaty = _ochered(plan, [], kn, pr, otk)
+        if not tolko_naruzhnye:
+            cur, prinyaty = _ochered(cur, prinyaty, kv, pr, otk)
         for c in prinyaty:
-            walls = geo[c['li']][0]
             for i in c['ch']:
-                predel[(c['li'], walls[i]['id'])] = c['predel'][i]
-                if i in c.get('dAB', {}):                       # повёрнутая: концы уходят поперёк дальше середины, направление — на угол поворота
-                    pv = pred[(c['li'], i)]['povorot']
-                    import hold_b as HB
-                    dm = max(float(np.hypot(*v)) for v in c['dAB'][i])   # + конец скользит по новой линии к соседу (≤ SLIDE_CAP·dm + 5 см) — поперёк старой на sin угла
-                    predel[(c['li'], walls[i]['id'])] = max(c['predel'][i], dm + (HB.SLIDE_CAP * dm + 5.0) * math.sin(math.radians(abs(float(pv['ugol_deg'])))))
-                    predel_ugol[(c['li'], walls[i]['id'])] = abs(float(pv['ugol_deg']))
-        bad = sverka_formy(plan, cur, k, predel, R, predel_ugol)
-        if not bad:
+                p = pr[(c['li'], i)]
+                if i in c['dv']:
+                    p.update(reshenie='podtyanuta', sdvig_cm=round(c['d'][i], 1))
+                else:
+                    p.update(reshenie='podtyanuta', ochered='цепочка', prichina='вместе с соосной', sdvig_cm=round(c['d'][i], 1))
+        uzly, ps = [], []
+        if not tolko_naruzhnye:
+            if R.get('uzel_po_polosam') is True:                 # (5) узел по полосам: стены с полосой, не сошедшиеся порознь, — узлом (директор router 01.12); вторая очередь
+                cur, uzly = uzel_po_polosam(cur, kand, prinyaty, geo, pr, k, R, zm)
+                prinyaty = prinyaty + uzly
+            if R.get('konec_za_stykom') and prinyaty:            # стены без своей полосы — за сдвинутыми соседями (TG 3136), одна волна
+                cur, ps = konec_za_stykom(plan, cur, prinyaty, geo, pr, k, R, zm)
+        return {'cur': cur, 'prinyaty': prinyaty, 'pred': pr, 'uzly': uzly, 'ps': ps, 'otk': otk[0]}
+
+    def _edinicy(st):
+        """что в итоге двигало: цепочки, узлы, «по соседям» → [{'li','ids','ban','uv','ext'}]."""
+        uz = {id(c) for c in st['uzly']}
+        out = []
+        for c in st['prinyaty']:
+            wl = geo[c['li']][0]
+            out.append({'li': c['li'], 'ids': {wl[i]['id'] for i in c['ch']}, 'ban': [wl[i]['id'] for i in (c['dv'] if id(c) in uz else c['ch'])], 'uv': float(c.get('uv') or 0.0),
+                        'ext': any(wl[i].get('kind') == 'exterior' for i in c['dv'])})
+        for wid in st['ps']:
+            for li, (wl, _w, _o) in geo.items():
+                for w in wl:
+                    if w.get('id') == wid:
+                        out.append({'li': li, 'ids': {wid}, 'ban': [wid], 'uv': -1.0, 'ext': w.get('kind') == 'exterior'})
+        return out
+
+    def _vinovnik(nar, st, faza):
+        """виновная единица: у худшего нарушения — единица, двигавшая виновную стену; нет — соседняя по стыку; при равенстве наименее уверенная; во второй фазе
+        сперва внутренние (наружный контур уже прошёл сверку)."""
+        units = _edinicy(st)
+        styk = float(R['forma_fasad_styk_cm'])
+        for v in nar:
+            li = v['uroven']
+            wl, wcm, _o = geo[li]
+            ix = {w.get('id'): j for j, w in enumerate(wl)}
+            for wid in v['vinovnye']:
+                direct = [u for u in units if u['li'] == li and wid in u['ids']]
+                j = ix[wid]
+                sos = {wl[x].get('id') for x in range(len(wl)) if x != j and min(float(np.hypot(*(p - q))) for p in wcm[j] for q in wcm[x]) <= styk}
+                adj = [u for u in units if u['li'] == li and u not in direct and u['ids'] & sos]
+                grp = ([[u for u in direct if not u['ext']], [u for u in adj if not u['ext']], direct, adj] if faza == 'vse' else [direct, adj])
+                for g_ in grp:
+                    if g_:
+                        return min(g_, key=lambda u: u['uv']), v
+        return (min(units, key=lambda u: u['uv']) if units else None), nar[0]
+
+    def _svoi_ugol(st):
+        """стены, повёрнутые на угол рисунка своей полосы (косая по полосе или лесенка на углу) — их поворот пару не ломает (директор router 02.12)."""
+        out = set()
+        for p in st['pred'].values():
+            pv = p.get('povorot')
+            if p.get('reshenie') == 'podtyanuta' and p.get('id') is not None and ((pv and pv.get('kosaya')) or p.get('ugol_risunka_stupen')):
+                out.add(p['id'])
+        return out
+
+    def _pochemu(v):
+        if 'grad' in v:
+            return 'сверка формы: %s %s повернулась на %.1f° сверх общего поворота' % ('стена' if v['tip'] == 'stena' else 'пара стен', '–'.join(v['steny']), abs(v['grad']))
+        return 'сверка формы: фасад %s разъехался на %.0f см' % ('–'.join(v['steny']), v['cm'])
+
+    zap, otkaty, fm = {}, [], None
+    for faza in (('naruzhnye', 'vse') if (forma_on and ocheredi) else ('vse',)):
+        for _it in range(int(R['forma_otkat_max']) + 1):
+            st = _sbor(zap, faza == 'naruzhnye')
+            if not forma_on:
+                break
+            fm = forma_iskazhenie(plan, st['cur'], R, _svoi_ugol(st))
+            nar = sorted(fm['ugly_narusheno'], key=lambda v: -abs(v['grad'])) + sorted(fm['fasad_narusheno'], key=lambda v: -v['cm'])
+            if not nar:
+                break
+            u, v = _vinovnik(nar, st, faza)
+            if u is None or _it >= int(R['forma_otkat_max']):    # откатывать нечего или цикл не сходится — шаг 1 не держит форму, план как у Клода
+                for lv_ in geo.values():
+                    for w in lv_[0]:
+                        if w.get('id') is not None:
+                            zap.setdefault(w['id'], 'сверка формы: форму не удержать — шаг откачен целиком')
+                otkaty.append({'faza': faza, 'steny': 'все', 'prichina': _pochemu(v)})
+                st = _sbor(zap, False)
+                fm = forma_iskazhenie(plan, st['cur'], R, _svoi_ugol(st))
+                break
+            for wid in u['ban']:
+                zap.setdefault(wid, _pochemu(v))
+            otkaty.append({'faza': faza, 'steny': sorted(u['ban']), 'prichina': _pochemu(v)})
+        if otkaty and otkaty[-1]['steny'] == 'все':
             break
-        vin = None
-        for li, wid, why in bad:
-            if isinstance(wid, tuple):                           # комната: виновна наименее уверенная цепочка, менявшая её контур
-                cands = [c for c in prinyaty if (li, wid[1]) in c.get('komnaty', set())]
-            elif wid is not None:
-                cands = [c for c in prinyaty if c['li'] == li and any(geo[li][0][i]['id'] == wid for i in c['ch'])]
-            else:
-                cands = []
-            if not cands:
-                cands = list(prinyaty)
-            c = min(cands, key=lambda c: c['uv'])
-            vin = (c, why)
-            break
-        c, why = vin
-        kand = [x for x in kand if x is not c]
-        zh['svodka']['otkat_formy'] += 1
-        for i in c['dv']:
-            pred[(c['li'], i)].update(reshenie='net', prichina='сверка формы: ' + why.split(':')[0])
-    for c in prinyaty:
-        for i in c['ch']:
-            p = pred[(c['li'], i)]
-            if i in c['dv']:
-                p.update(reshenie='podtyanuta', sdvig_cm=round(c['d'][i], 1))
-            else:
-                p.update(reshenie='podtyanuta', ochered='цепочка', prichina='вместе с соосной', sdvig_cm=round(c['d'][i], 1))
-    if R.get('uzel_po_polosam') is True:                         # (5) узел по полосам: стены с полосой, не сошедшиеся порознь, — узлом (директор router 01.12)
-        cur, uz = uzel_po_polosam(cur, kand, prinyaty, geo, pred, k, R, set(zamorozheny or ()))
-        if uz:
-            prinyaty = prinyaty + uz
-            zh['svodka']['uzly'] = [c['uzel'] for c in uz]
-    if R.get('konec_za_stykom') and prinyaty:                    # стены без своей полосы — за сдвинутыми соседями (TG 3136), одна волна
-        cur, ps = konec_za_stykom(plan, cur, prinyaty, geo, pred, k, R, set(zamorozheny or ()))
-        if ps:
-            zh['svodka']['po_sosedyam'] = len(ps)
+    cur, prinyaty, pred, uz, ps = st['cur'], st['prinyaty'], st['pred'], st['uzly'], st['ps']
+    zh['svodka']['otkat_formy'] += st['otk'] + len(otkaty)
+    if uz:
+        zh['svodka']['uzly'] = [c['uzel'] for c in uz]
+    if ps:
+        zh['svodka']['po_sosedyam'] = len(ps)
+    for (li, i), p in pred.items():
+        wid = geo[li][0][i].get('id')
+        if wid in zap and p['reshenie'] == 'net' and not str(p.get('prichina') or '').startswith('сверка формы'):
+            p['prichina'] = zap[wid]
+    if forma_on and fm is not None:
+        zh['svodka']['forma'] = dict(fm, otkat=otkaty)
     for key in sorted(pred):
         p = pred[key]
         if p['reshenie'] == 'dvigat':                            # предложение, не дошедшее до переноса (на всякий случай)

@@ -1753,3 +1753,94 @@ def test_uzel_svobodnyj_konec():
     wcm2 = wcm + [(np.array([0.0, 100.0]), np.array([0.0, -100.0]))]
     X = P.svobodnyj_konec(plan, 0, walls2, wcm2, 0, 0, np.array([5.0, 12.0]), np.array([308.0, 10.0]), 1.0, HB)
     assert np.allclose(X, [5.0, 12.0]), X
+
+
+# ---------- «форма сохраняется» (T-20261202-2; советник 143, директор router 02.12: мера — ОТНОШЕНИЯ пар, не поворот стены) ----------
+# Дом 600×400: фасад из 3 кусков внизу (f1, f2 — стена с дверью, f3), три наружные e1/e2/e4, внутренняя i1 (↔ e2/e4) и i2; косая k без пары.
+RF = dict(P.load_rules(), vkl_a=False, vkl_b=True, vkl_b_polosa=True)
+
+
+def _dom():
+    W = [('e1', 0, 0, 600, 0), ('e2', 600, 0, 600, 400), ('f3', 600, 400, 300, 400), ('f2', 300, 400, 200, 400), ('f1', 200, 400, 0, 400), ('e4', 0, 400, 0, 0),
+         ('i1', 300, 0, 300, 400), ('i2', 0, 200, 300, 200), ('k', 300, 300, 560, 330)]
+    ws = [{'id': i, 'from': [a, b], 'to': [c, d], 'kind': 'exterior' if i[0] in 'ef' else 'interior'} for i, a, b, c, d in W]
+    return {'version': 1, 'units': 'cm', 'levels': [{'id': 'L1', 'walls': ws}]}
+
+
+def _preobr(plan, fn):
+    """fn(id, (x, y)) → (x, y): преобразовать концы стен."""
+    p = copy.deepcopy(plan)
+    for w in p['levels'][0]['walls']:
+        w['from'], w['to'] = list(fn(w['id'], w['from'])), list(fn(w['id'], w['to']))
+    return p
+
+
+def _vrash(plan, wid, grad, kon='to'):
+    """стена wid повёрнута на grad градусов вокруг своего начала (конец kon едет)."""
+    w = next(w for w in plan['levels'][0]['walls'] if w['id'] == wid)
+    ox, oy = w['from'] if kon == 'to' else w['to']
+
+    def f(i, p):
+        if i != wid or p == [ox, oy]:
+            return p
+        r = math.radians(grad)
+        dx, dy = p[0] - ox, p[1] - oy
+        return (ox + dx * math.cos(r) - dy * math.sin(r), oy + dx * math.sin(r) + dy * math.cos(r))
+    return _preobr(plan, f)
+
+
+def test_forma_molchit_na_obshchem_i_kosoj():
+    """Хороший молчит: сдвиг всего контура на 23 см, масштаб 1,03, общий поворот 1°, косая стена k, повёрнутая на −12,8°, — форма та же (общее подобие S не искажение)."""
+    d = _dom()
+    for p in (_preobr(d, lambda i, q: (q[0] + 23.0, q[1] - 9.0)),
+              _preobr(d, lambda i, q: (q[0] * 1.03, q[1] * 1.03)),
+              _preobr(d, lambda i, q: (q[0] * math.cos(math.radians(1)) - q[1] * math.sin(math.radians(1)), q[0] * math.sin(math.radians(1)) + q[1] * math.cos(math.radians(1)))),
+              _vrash(d, 'k', -12.8)):
+        fm = P.forma_iskazhenie(d, p, RF)
+        assert not fm['ugly_narusheno'] and not fm['fasad_narusheno'], (fm['ugly_narusheno'], fm['fasad_narusheno'])
+
+
+def test_forma_lovit_povorot_odnoj_rovnoj_i_uzla():
+    """Плохой ловит: одна прямая внутренняя i1 (была ‖ e2/e4) повёрнута на 2,6° → пара i1–e2 нарушена, виновна i1; узел, повернувший соседа на 2,7° (i2 ⟂ i1/e4, конец уехал), —
+    пара нарушена. Хороший молчит: та же поворотная стена, повёрнутая на угол рисунка своей полосы (svoi_ugol) — не искажение; и пара, которую поворот ДЕЛАЕТ ровнее."""
+    d = _dom()
+    fm = P.forma_iskazhenie(d, _vrash(d, 'i1', 2.6), RF)
+    assert fm['ugly_narusheno'] and all(v['tip'] == 'para' for v in fm['ugly_narusheno']), fm
+    assert any('i1' in v['steny'] and v['grad'] >= 2.0 and v['vinovnye'][0] == 'i1' for v in fm['ugly_narusheno']), fm['ugly_narusheno']
+    fm = P.forma_iskazhenie(d, _vrash(d, 'i2', 2.7), RF)
+    assert any('i2' in v['steny'] and v['grad'] >= 2.0 for v in fm['ugly_narusheno']), fm['ugly_narusheno']
+    assert not P.forma_iskazhenie(d, _vrash(d, 'i1', 2.6), RF, svoi_ugol={'i1'})['ugly_narusheno']
+    d2 = _vrash(d, 'i1', 0.8)                          # у Клода i1 чуть не ‖ e2 (0,8°); итог — ровно ‖: не хуже, чем было
+    assert not P.forma_iskazhenie(d2, d, RF)['ugly_narusheno']
+
+
+def test_forma_fasad_dver_so_stenoj():
+    """Плохой ловит: фасад с дверью (владелец TG 3145/3258, aTTLy): кусок f3 соседний с f2 (стена двери) уехал на 27 см, f2 осталась — «разъехался», виновен f3.
+    Хороший молчит: весь фасад на 23 см вместе — ничего; ВЫКЛ forma_fasad — тоже."""
+    d = _dom()
+    p = _preobr(d, lambda i, q: (q[0], q[1] + 27.0) if i == 'f3' else q)
+    fm = P.forma_iskazhenie(d, p, RF)
+    assert fm['fasad_narusheno'] and fm['fasad_narusheno'][0]['cm'] > 8.0 and 'f3' in fm['fasad_narusheno'][0]['vinovnye'], fm['fasad_narusheno']
+    assert not P.forma_iskazhenie(d, p, dict(RF, forma_fasad=False))['fasad_narusheno']
+    assert not P.forma_iskazhenie(d, _preobr(d, lambda i, q: (q[0], q[1] + 23.0) if i[0] in 'f' else q), dict(RF, forma_fasad_cm=30.0))['fasad_narusheno']
+
+
+def test_forma_otkat_vinovnoj_cepochki(monkeypatch):
+    """Плохой ловит: при нарушении формы виновная подтянутая стена откатывается (не весь шаг): причина «сверка формы», в журнале svodka.forma.otkat,
+    верные стены остаются. Хороший молчит: без нарушения форма пишется в журнал, откатов нет."""
+    plan, g, fit = _list()
+    p2, gm, fm = _melkij(_sdvig(plan, 'p', 8), g, fit, monkeypatch)
+    p3, zh = P.podtyanut(p2, gm, fm, RP)
+    assert zh['svodka']['forma']['ugly_narusheno'] == [] and not zh['svodka']['forma']['otkat'] and abs(_x(p3, 'p') - 300) <= 2.0
+    real = P.forma_iskazhenie
+
+    def fake(plan0, plan1, R, svoi_ugol=()):
+        f = real(plan0, plan1, R, svoi_ugol)
+        if abs(_x(plan1, 'p') - _x(plan0, 'p')) > 1.0:
+            f['ugly_narusheno'] = [{'uroven': 0, 'tip': 'para', 'steny': ['p', 'n'], 'grad': 2.6, 'vinovnye': ['p']}]
+        return f
+    monkeypatch.setattr(P, 'forma_iskazhenie', fake)
+    p4, zh4 = P.podtyanut(p2, gm, fm, RP)
+    by = {r['id']: r for r in zh4['steny']}
+    assert by['p']['reshenie'] == 'net' and by['p']['prichina'].startswith('сверка формы'), by['p']
+    assert abs(_x(p4, 'p') - 308) <= 0.5 and zh4['svodka']['forma']['otkat'], (_x(p4, 'p'), zh4['svodka']['forma'])
