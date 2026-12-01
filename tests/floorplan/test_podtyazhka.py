@@ -1178,6 +1178,16 @@ def test_izgib_lista_priznak():
     assert PL.progib_cm((0.0, 5.0), [sered[0], sered[2], sered[3]], sered, 1.0, 4, 1.0, 0.15) == 0.2
 
 
+def test_bez_polosy_kak_main():
+    """Правила шага 1 по полосам (конец за стыком, ломаная цепочка, толщины попутчика, оба признака «изгиб») при vkl_b_polosa ВЫКЛ не действуют: Б на
+    боевом /try (vkl_b ВКЛ) — как до ветки (стенд «равенство с main»: без этого на a1-075231 3 стены «по соседям», строка 7 → 10 подтянуто). Плохой ловит:
+    ключ из BEZ_POLOSY есть в json и включён; с полосой — признак «изгиб» в сводке есть, без полосы — нет."""
+    assert set(P.BEZ_POLOSY) <= set(RB) and all(RB[kk] for kk in P.BEZ_POLOSY) and RB["vkl_b_polosa"] is False
+    pk, g0, fit = _izgib_list(310, 0)
+    assert "izgib" in P.podtyanut(pk, g0, fit, RP)[1]["svodka"]
+    assert "izgib" not in P.podtyanut(pk, g0, fit, dict(RP, vkl_b_polosa=False))[1]["svodka"]
+
+
 def _soos_plan(ys, xs=(0, 300, 600, 900)):
     """уровень: стены a, b, c подряд по x, каждая на своей высоте ys (см)."""
     return {"units": "cm", "levels": [{"walls": [{"id": n, "from": [xs[i], ys[i][0]], "to": [xs[i + 1], ys[i][1]], "thickness": 0.4}

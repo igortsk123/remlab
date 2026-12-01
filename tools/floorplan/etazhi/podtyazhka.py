@@ -1239,12 +1239,19 @@ def konec_za_stykom(plan, cur, prinyaty, geo, pred, k, R, zam=()):
     return cur, gotovo
 
 
+BEZ_POLOSY = {'cep_izlom_grad': 0, 'cep_tolsh_otnosh': 0, 'konec_za_stykom': False, 'izgib_lista': False, 'izgib_soosnye': False}
+"""выключатели правил шага 1 по полосам, которые иначе действовали бы и на Б без полосы (vkl_b ВКЛ на /try с 01.12): при vkl_b_polosa ВЫКЛ — эти значения,
+журнал и план Б — как до ветки (стенд «равенство с main» ekviv.py на 20 копиях /try + ojmq: план и сводка совпали)."""
+
+
 def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=None, ishodnyj=None):
     """См. модуль. → (план — тот же объект, если ничего не подтянуто; журнал {'steny': [...], 'svodka': {...}}).
     klassy — {id стены: класс overlay/walls.csv}: ветка вида (`vkl_b_vida`) берёт только стены «на линии»; None — все.
     sheet — путь листа (Б-полоса увеличивает его так же, как перед моделью; нет — серый g).
     ishodnyj — исходный план Клода, если plan — уже подтянутый (повторный прогон): σ и перо листа Б-полосы — по нему (директор 01.12)."""
     R = R or load_rules()
+    if not R.get('vkl_b_polosa'):                                # правила шага 1 по полосам (T-20261201-razmytaya-polosa) — только с полосой: Б без полосы (боевой /try) как в main
+        R = dict(R, **{kl: v for kl, v in BEZ_POLOSY.items() if kl in R})
     on_a, on_b = vklyucheno(R)
     zh = {'steny': [], 'svodka': {'podtyanuto': 0, 'ostavleno': 0, 'na_meste': 0, 'vsego': 0, 'prichiny': {}, 'gnutye': 0, 'a': 0, 'b': 0, 'otkat_formy': 0}}
     if not (on_a or on_b):
