@@ -8,7 +8,7 @@ importance: high
 source: external:ресёрч 2026-08-01 (BFL/Google/OpenAI доки + практика) + собственные A/B на Сете 1
 status: working
 source_of_truth: canonical
-last_verified: 2026-11-19
+last_verified: 2026-12-01
 ---
 
 # Схожесть товаров в генерациях: плейбук (проверено на Сете 1)
@@ -210,7 +210,7 @@ last_verified: 2026-11-19
 отдельным jobs-файлом, БЕЗ вставки в основную очередь → добор пропавших → страница.
 Основная очередь при этом цела: снять паузу и перезапустить `tools/scout/salad/batch_show.py` — он
 продолжит с курсора `<снимок>.progress.json`. Сделанное внутри среза отсекается файлом `<снимок>.done` (`ssh_run.done_keys`),
-а не кэшем приёмника — тот вычищается по таймеру, как `cached` сделанное НЕ возвращается (`tools/scout/salad/batch_show.py:863`).
+а не кэшем приёмника — тот вычищается по таймеру, как `cached` сделанное НЕ возвращается (`tools/scout/salad/batch_show.py:884`).
 
 ### Итог опыта 01.09 (33 товара, сдвиг входа ±0.45 ст.) — отложено владельцем
 
@@ -356,7 +356,7 @@ medium 0.197, high 0.250. При РАВНОМ образе и равном ра�
   варианты семьи на ЧУЖОМ ярком меше, tint (множитель подкраски от модели — до `hi_mesh` 5,0, `tools/scout/rules/mesh-color-guard.json`; 2,5 — только у запасной `mesh_color_check.py:tint_of`) не спасает. Сторож `tools/scout/mesh_color_check.py guard` (порог
   `tools/scout/rules/mesh-color-guard.json`): такой вариант прячется из ленты и не берётся на чужом меше, в спросе — «не готов» (кандидат на свой
   меш); свой меш — только предупреждение; новая семья — основа нейтральная (`mesh_family`). Ночью — шаг `mesh_color_guard` перед
-  `room_bindings --build`, ТОЛЬКО при включённых спальне или прихожей (`rooms_on`, `tools/scout/refresh_daily.sh:578-592`); нет таблицы —
+  `room_bindings --build`, ТОЛЬКО при включённых спальне или прихожей (`rooms_on`, `tools/scout/refresh_daily.sh:588-602`); нет таблицы —
   привязка без отметок (fail-open), КРОМЕ вариантов семьи с `family_colour_mismatch`: без таблицы/замера они блокируются
   `mesh_color_mismatch:unmeasured` (`tools/scout/room_bindings.py:measured_colour`, T-89). «Серый = светлый» в
   `tools/scout/mesh_dark.py:COLOUR_GROUPS` пускает белое на графитовую модель — разделение отложено 06.11 (сняло бы 164 привязки).
@@ -393,7 +393,7 @@ medium 0.197, high 0.250. При РАВНОМ образе и равном ра�
 ## Фото по кнопке — устройство подробно (из `core/photo-render.md`, 18.11)
 
 
-**Поток (ADR-0428, влит `f40fcaaa`, на странице кнопки «Сделать фото» / «Улучшить фото» — `tools/scout/flat215-demo/index.html:6373-6376`, `shImprove` `:8454`):** как прежний GPT-поток. 3D: фото этой расстановки есть — кнопки нет; нет или изменили — «Сделать фото» (кнопка шторки
+**Поток (ADR-0428, влит `f40fcaaa`, на странице кнопки «Сделать фото» / «Улучшить фото» — `tools/scout/flat215-demo/index.html:CTA_REAL`/`CTA_IMPROVE`, `shImprove`):** как прежний GPT-поток. 3D: фото этой расстановки есть — кнопки нет; нет или изменили — «Сделать фото» (кнопка шторки
 / модалка «Вы изменили комнату…») → рендер Cycles 2 ракурсов → % → «Фото» → внизу «Улучшить фото» → нейросеть по кадру рендера →
 улучшенное без кнопок. /demo и туры одинаково. Страница `tools/scout/flat215-demo/index.html`.
 
@@ -437,7 +437,7 @@ medium 0.197, high 0.250. При РАВНОМ образе и равном ра�
 - **Боевая машина** `render-4090m7` (на момент записи; сейчас `render-4090m13`, `-prep4`, `tools/scout/rules/salad-groups.json` → `render_machine`), образ `cycles-5.3.0-worker-thin-jpg2` (JPEG q92 с машины, кадр 175–260 КБ). Маски пола/стен с GPU есть
   (образ -mask2), флаги `RENDER_MASKS`/`IMPROVE_TAME` выкл (+1,5 с на пару). Образ -prep2 (`render_worker.qa_reports`, метки Blender) — группа `render-4090m11`, проба ≤$0,05 перед переводом.
 - **Заготовка** (`tools/scout/render_prewarm.py`, поток в сервисе, сверка раз в 5 мин, пачки по 4, после заказов людей): 16/16 комнат /demo
-  за 420–985 с, ≈$0,05–0,08 за проход; гасит машину через 120 с; туры — отдельным `TourWarmer` (`tools/scout/render_tour.py:203`, подключён `tools/scout/draft_service.py:1199`); запасной путь заготовки по турам выключен (`prewarm.tours_max=0`, 343 варианта ≈$0,65–1,05).
+  за 420–985 с, ≈$0,05–0,08 за проход; гасит машину через 120 с; туры — отдельным `TourWarmer` (`tools/scout/render_tour.py:203`, подключён `tools/scout/draft_service.py:1213`); запасной путь заготовки по турам выключен (`prewarm.tours_max=0`, 343 варианта ≈$0,65–1,05).
 - **Подготовка сцены** (T-09/T-10): `scene_inputs.py` — ключ кадров по содержимому (меш sha/tint/swatch/img/env_sha), пауза 1,5 с → условие
   готовности; постоянные процессы подготовки (потолок Python 1,5 / Node 2,4 ГБ (`render_exec.py:161-162`), таймаут → новый процесс, запасной путь); кэши по объёму
   (`RSS_MAX_MB` 1800 `export_server.py:25`, `MAX_PARTS` 16 — урок 705), кэш закодированных картинок GLB; `RENDER_XIMG` — картинки декора в `img/<sha>.png` (GLB 16 → 2,65 МБ).
@@ -481,7 +481,7 @@ medium 0.197, high 0.250. При РАВНОМ образе и равном ра�
 
 ## Заказ фото из тура: ключ товара `pid` (T-20261118-03/9, 18.11)
 публичный бандл тура `sid` не несёт (`tools/scout/trial_bundle.py` `NEVER_KEYS`), поэтому у товара есть публичный
-ключ `sku.pid` = `p1:` + 24 hex от sid (`trial_bundle.pid_of` (определение — `tools/scout/product_pid.py:9-13`, `trial_bundle.py:244` реэкспортирует); в `sid`/`msid` не попадает). Снимок ищет товар по `sid` ИЛИ `pid` (`render_snapshot.pid_index`;
+ключ `sku.pid` = `p1:` + 24 hex от sid (`trial_bundle.pid_of` (определение — `tools/scout/product_pid.py:9-13`, `trial_bundle.py:309` реэкспортирует); в `sid`/`msid` не попадает). Снимок ищет товар по `sid` ИЛИ `pid` (`render_snapshot.pid_index`;
 неоднозначный pid — `bad_item`; `contracts/trial.ts`, `lib/trial/repo-render.ts:collectPid`), плоский предмет без меша (ковёр, картина, зеркало —
 `procedural_plane`) — по `ref` (номер в варианте, данные предмета из бандла на сервере). Хеши /demo не меняются. Перевыпуск переносит предметы без sid:
 `reissue.py --carry-pids-by-img` берёт sid по плитке фото (только однозначные). 

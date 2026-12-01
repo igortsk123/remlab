@@ -4,7 +4,7 @@ topic: occupancy-rules
 scope: Свод количественных правил гостиной — наполняемость, пропорции, количества, клиренсы, высоты (мульти-джоб ресёрч)
 tier1: ../core/layout.md
 updated: 2026-11-26
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 importance: high
 source: external:web (~35 источников, 4 research-джоба; workflow wf_882a3ed0)
 status: working

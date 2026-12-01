@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-11-19
+last_verified: 2026-12-01
 ---
 
 # Интеграции — детали (Tier 2)
@@ -427,7 +427,7 @@ base 2833 против 85 у `gpt-4o`, то есть в долларах как 
 ## Вырезка фона: BiRefNet local и fal (свод недели 06–12.11 по журналам, T-20261112-85)
 - Веса и код BiRefNet закреплены ревизией (`tools/scout/cutout_sync.py:BIREFNET_REVISION`, T-46/3): модель грузится с
   `trust_remote_code=True`, без ревизии transformers сам скачивал новый `birefnet.py`. На ноде Salad (`tools/scout/salad/preprocess.py`) ревизия НЕ закреплена.
-- `CUTOUT_BACKEND` по умолчанию `fal` (`tools/scout/cutout_sync.py:63`; у fal веса Light, не те, что в образе Salad — `:17`); `local` — CPU
+- `CUTOUT_BACKEND` по умолчанию `fal` (`tools/scout/cutout_sync.py:61`; у fal веса Light, не те, что в образе Salad — `:17`); `local` — CPU
   ≈14 с на фото на 12 ядрах (`:20`), до `DAILY_MAX=400` за ночь (`:65`); вызова `heavy-slot` в коде вырезки нет. fal ≈ $0,0008 за фото, по
   умолчанию 2 потока (`:64`; на 6 потоках — 376 отказов из 508).
 - Цепочка после маски (19.11, T-99/T-107): 8-связность в `components.clean` (`tools/scout/salad/components.py`, тросы люстр целы);

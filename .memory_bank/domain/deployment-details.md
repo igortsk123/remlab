@@ -6,7 +6,7 @@ tier1: "../deployment.md"
 updated: 2026-11-21
 importance: med
 source: manual
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 ---
 
 # Деплой — подробности
@@ -106,7 +106,7 @@ sshd, iptables-туннель DEV-рендера, `remlab-draft` через dock
 
 ## Секреты
 `.env` в `/opt/remlab` (вне git): `POSTGRES_PASSWORD` / `GEMINI_API_KEY` / `TRACE_ADMIN_TOKEN` и др. (полный список —
-`environment:` app в `docker-compose.yml`; без `MESH_SINK_TOKEN` не стартует сервис `mesh-receiver`, `docker-compose.yml:183`). Кадры — `/opt/remlab/draft/.env`.
+`environment:` app в `docker-compose.yml`; без `MESH_SINK_TOKEN` не стартует сервис `mesh-receiver`, `docker-compose.yml:186`). Кадры — `/opt/remlab/draft/.env`.
 Compose передаёт app ЯВНЫЙ `environment:`-список — новый ключ = правка compose.
 
 ## Caddy, статик и контейнеры — детали (вынесено из сводки 2026-09-05, сверено с кодом)
@@ -288,7 +288,7 @@ Claude и тысячи `playwright_*`. При квоте запись падае
   «не успел N» досчитывать до push (п. 8 приёмки).
   pnpm/docker/playwright/pip/pytest локально не гоняет — их ловит только CI (e2e — урок 09.11). Хук — в `.git/hooks`, не в git: на новой
   копии поставить ссылкой.
-- **«Как в CI» руками:** python в CI — 3.12 (`ci.yml`, job planner/scout-orient/scout-selftest), на DEV системный 3.14 (там `file://?v=` и
+- **«Как в CI» руками:** python в CI — 3.12 (`ci.yml`, job solver/floorplan/scout-render/ops — бывший planner, — scout-orient/scout-selftest), на DEV системный 3.14 (там `file://?v=` и
   forkserver ведут себя иначе) → `docker python:3.12-slim` под своим uid; новый питон-тест — в ЧИСТОМ venv 3.12 ровно с пакетами job
   (06.11 красный от opencv/pillow/pydantic/trimesh, которых в job нет; `trimesh.split` тянет scipy); env `CI=true GITHUB_ACTIONS=true
   RUNNER_TEMP=…` (без них `remlab-tmp.sh` ведёт себя иначе). Правка `tools/scout/bank_*` или `tools/scout/rules/bank-*.json` → прогнать

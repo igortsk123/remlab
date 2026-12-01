@@ -6,7 +6,7 @@ tier1: "../core/pipeline-order.md"
 updated: 2026-11-19
 importance: med
 source: manual
-last_verified: 2026-11-19
+last_verified: 2026-12-01
 ---
 
 # Порядок конвейера — детали
@@ -21,14 +21,14 @@ last_verified: 2026-11-19
 линии узора), вазе/кашпо/статуэтке — силуэт вместо оптической прозрачности, коллажи и обрывки
 фона отсеиваются (ADR-0133, уроки 319–322).
 
-Мягкий декор (роли не `hunyuan3d` по `tools/scout/rules/asset-strategies.json`, `tools/scout/mesh_queue.py:_mesh_needed`) режется тоже (`cutout_sync.py:229-267` режет весь пул без фильтра по стратегии) — вырезка нужна витрине и вклейке, — но в очередь
+Мягкий декор (роли не `hunyuan3d` по `tools/scout/rules/asset-strategies.json`, `tools/scout/mesh_queue.py:_mesh_needed`) режется тоже (`cutout_sync.py:200-238` режет весь пул без фильтра по стратегии) — вырезка нужна витрине и вклейке, — но в очередь
 мешей не попадает: плед, штора и ковёр рисуются плоско по фото, меш им ничего не добавит.
 
 ## Вердикт вырезки едет в задании
 `mesh_queue.export()` кладёт в задание `role`, `photo_verdict` и `assessor_version`; забракованное
-на обрезке на карту не отправляется вовсе (`mesh_queue.py:523-524`); вердикт `photo_too_small` по порогу
-`tools/scout/rules/mesh-photo.json` (`min_cut_side_px=512`) — тоже (`photo_fit.py:157`); спрос берёт `image_url_hd`, иначе превью
-(`mesh_photo.pick`, `mesh_queue.py:411-421`, T-96). Нода прогоняет ТУ ЖЕ цепочку `preprocess.prepare`
+на обрезке на карту не отправляется вовсе (`mesh_queue.py:544-545`); вердикт `photo_too_small` по порогу
+`tools/scout/rules/mesh-photo.json` (`min_cut_side_px=512`) — тоже (`photo_fit.py:235`); спрос берёт `image_url_hd`, иначе превью
+(`mesh_photo.pick`, `mesh_queue.py:430-440`, T-96). Нода прогоняет ТУ ЖЕ цепочку `preprocess.prepare`
 с той же ролью, поэтому маска воспроизводима, а расхождение вердиктов видно в манифесте.
 До 29.08 в задании был только `image_url`, и нода резала исходник заново — наша вырезка была
 справкой рядом с конвейером, а не его входом (критика Codex).
@@ -141,7 +141,7 @@ bedroom (сборщик `compose_bedroom`); по вариантам витрин
 - **Сборщики:** `tools/scout/compose_bedroom.py`, `tools/scout/compose_hall.py` (правила `tools/scout/rules/bedroom-composition.json`,
   `tools/scout/rules/hall-composition.json`), общее (цвет, палитра) — `tools/scout/compose_common.py`; порядок кандидатов
   (`compose_bedroom.rank_key`): модели ещё нет в этом стиле → ярус цвета (preferred → allowed → discouraged) → меш (готов → сгенерирован →
-  нет → брак) → декор, подходящий по названию (`preferred is False`, идёт первым; `compose_bedroom.py:98-114`) → другие стили → балл → цена → SKU; на позиции `has_mesh`/`mesh_defect`; `report.json → shortage, mesh_need`. При
+  нет → брак) → декор, подходящий по названию (`preferred is False`, идёт первым; `compose_bedroom.py:rank_key`) → другие стили → балл → цена → SKU; на позиции `has_mesh`/`mesh_defect`; `report.json → shortage, mesh_need`. При
   `bedroom-composition.json:style_requires_core=true` стиль без групп ядра ночью не собирается — WARN и строка сводки
   (`compose_bedroom.py:core_skip`); стиль живого банка так не пропускается — ERROR, код 1, кандидат не пишется. Суд не ослабляется.
 - **Стили комнат:** спальня — 6 (`bedroom-composition.json:styles`, владелец 06.11 «вся квартира во всех стилях», отменяет ADR-0330 п.3),
@@ -245,7 +245,7 @@ bedroom (сборщик `compose_bedroom`); по вариантам витрин
   в запись набора идёт типоразмер товара, суд `check_bank` проверяет по нему же. Квота мешей прихожей от этого 34 → 54.
 - **Прихожая — распашной шкаф** (T-10/2, 07.11): роль «шкаф» в прихожей — габарит `min` w80 d40 h150, `max` w200 d66
   (`hall-roles.json`, проверка `max` — `tools/scout/room_catalog.py:role_guard`); у спальни `max` нет. Квота «купе + распашной» + модуль «прихожая» общая (11 на стиль: 8 + 3, `tools/scout/rules/demo-swap.json` → `rooms.hall.roles`).
-- **«В стиле» — одно правило** (T-90): `tools/scout/room_profile.py:in_style` — балл ≥ `in_style_min` (6,6), `universal` не засчитывается;
+- **«В стиле» — одно правило** (T-90): `tools/scout/room_profile.py:in_style` — балл ≥ `in_style_min` (6,6; «голодным» парам пула замен — 6,0, `demo-swap.json:hungry_style`), `universal` не засчитывается;
   им пользуются `style_score.py` и `compose_bedroom.py` (раньше скорер брал 6,5 или `universal`).
 - **Годность модели спальни** (T-51/T-70/T-93, 06.11): одно правило `tools/scout/room_bindings.py:usable` (режимы `strict` | `orient`; `BEDROOM_MESH_GATE=0` — выключить сторож — обрабатывает только `flat215_demo.py`),
   его зовут сторож витрины и адаптер банка (банк не импортирует тяжёлый `flat215_demo`). Переключатель `BEDROOM_MESH_GATE`
