@@ -1357,7 +1357,18 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
             pr[r.get('prichina') or '—'] += 1
         sv['gnutye'] += bool(r.get('gnutaya') or (r.get('b') or {}).get('gnutaya'))
     sv['prichiny'] = dict(pr.most_common())
+    if R.get('izgib_lista'):
+        sv['izgib'] = izgib_lista(zh['steny'], R)
     return (cur if prinyaty else plan), zh
+
+
+def izgib_lista(steny, R):
+    """признак листа «изгиб» (владелец TG 3149: изгиб не лечим, людям — «план нужен ровный»; сперва детекция): стены, легшие ТОЛЬКО по кускам
+    (полоса целиком не прошла, `polosa_kuski`), и наибольший прогиб дуги у них, см. `est` — стен ≥ izgib_sten_min и прогиб ≥ izgib_progib_cm_min.
+    Служебное поле журнала и итога /try, текста человеку нет. → {'sten', 'progib_cm', 'est'}."""
+    ku = [r for r in steny if r.get('reshenie') == 'podtyanuta' and (r.get('polosa_zamer') or {}).get('kandidat') == 'куски']
+    pg = max((float(r['polosa_zamer'].get('progib_cm') or 0.0) for r in ku), default=0.0)
+    return {'sten': len(ku), 'progib_cm': round(pg, 1), 'est': len(ku) >= int(R['izgib_sten_min']) and pg >= float(R['izgib_progib_cm_min'])}
 
 
 def stroka(svodka: dict) -> str:

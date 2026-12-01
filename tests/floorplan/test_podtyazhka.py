@@ -1150,6 +1150,37 @@ def test_polosa_kuski_izgib():
     assert RP["polosa_kuski"] is True and RP["polosa_kuski_n"] == 8
 
 
+def test_izgib_lista_priznak():
+    """Признак листа «изгиб» (владелец TG 3149): синтетическая дуга 15 см у конца стены — стена легла по кускам, прогиб ≥ порога, est; прямой лист —
+    по кускам 0 стен, прогиб 0, est нет; izgib_lista ВЫКЛ — поля в сводке нет. Прогиб считается по годным кускам вне прямой большинства."""
+    pk, g, fit = _izgib_list(310, int(round(15 * TT.S)))
+    _p3, zh = P.podtyanut(pk, g, fit, RP)
+    iz = zh["svodka"]["izgib"]
+    assert iz["sten"] == 1 and iz["progib_cm"] >= RP["izgib_progib_cm_min"] and iz["est"] is True, (iz, [x.get("polosa_zamer") for x in zh["steny"]])
+    pk, g0, fit = _izgib_list(310, 0)
+    _p0, zh0 = P.podtyanut(pk, g0, fit, RP)
+    assert zh0["svodka"]["izgib"] == {"sten": 0, "progib_cm": 0.0, "est": False}, zh0["svodka"]["izgib"]
+    _p4, zh4 = P.podtyanut(pk, g, fit, dict(RP, izgib_lista=False))
+    assert "izgib" not in zh4["svodka"]
+    na = [(0, 0.0, 5.0, 10.0), (1, 1.0, 5.4, 10.0)]                                     # прямая y = 5: куски 0, 1 на ней; хвост 2, 3 уходит дугой к концу
+    hv = [(2, 2.0, 9.0, 10.0), (3, 3.0, 11.0, 10.0), (3, 3.0, 25.0, 5.0)]               # (кусок, x, середина, ширина); ширина 5 — чужая линия, не берём
+    assert PL.progib_cm((0.0, 5.0), na, na + hv, 1.0, 4, 1.0, 0.15) == 6.0
+    sered = [(0, 0.0, 5.0, 10.0), (1, 1.0, 9.0, 10.0), (2, 2.0, 5.2, 10.0), (3, 3.0, 4.9, 10.0)]   # одиночный кусок в середине на 4 — чужая линия, не дуга
+    assert PL.progib_cm((0.0, 5.0), [sered[0], sered[2], sered[3]], sered, 1.0, 4, 1.0, 0.15) == 0.2
+
+
+def test_izgib_pole_itoga():
+    """Поле итога /try `etazhi.izgib` (TG 3149): из сводки подтяжки — {sten, progibCm, est} по выгрузке контракта (лишнее поле — ошибка схемы);
+    подтяжки не было / признак выключен — поля нет."""
+    import try_etazhi as TE
+    import test_pipeline as TPL
+    assert TE.izgib_lista_pole(None) is None and TE.izgib_lista_pole({'stroka': '', 'svodka': {}}) is None
+    v = TE.izgib_lista_pole({'svodka': {'izgib': {'sten': 5, 'progib_cm': 1.0, 'est': False}}})
+    assert v == {'sten': 5, 'progibCm': 1.0, 'est': False}
+    sch = TPL.SCHEMA['properties']['etazhi']['properties']['izgib']
+    assert TPL.check(sch, v) == [] and TPL.check(sch, dict(v, tekst='план нужен ровный')), TPL.check(sch, v)
+
+
 def test_cep_izlom_odnim_vektorom():
     """Ломаная Клода: a (0,0)–(300,0) и b (300,0)–(500,14) — излом 4° (больше cep_ugol_grad 3°, меньше cep_izlom_grad 6°), обе своей полосой на 10 см:
     одна цепочка, едет одним вектором (стык a–b не рвётся); cep_izlom_grad 0 — две отдельные цепочки, как раньше; излом 8° — не цепочка."""

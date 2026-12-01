@@ -381,15 +381,38 @@ def zamer_kuski(g, st, bad_m, R, sg_list=None, pero=None):
             pryamye[klyuch] = [t for _e, t in m.values()]
     if not pryamye:
         return {'pochemu_net': 'куски: на одной прямой меньше %d из %d' % (nuzhno, nk)}
-    zamery = [_kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx) for pts in sorted(pryamye.values(), key=len, reverse=True)[:int(R['polosa_kandidatov'])]]
+    zamery = [_kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx, tochki) for pts in sorted(pryamye.values(), key=len, reverse=True)[:int(R['polosa_kandidatov'])]]
     prosli = [o for o in zamery if not o['pochemu_net']]
     if prosli:                                                          # больше кусков на прямой, при равенстве — ближе к оси Клода (как у полосы целиком)
         return max(prosli, key=lambda o: (o['pokrytie'], -abs(o['d_cm'])))
     return zamery[0]
 
 
-def _kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx):
-    """прямая по точкам кусков (МНК) → замер полосы по кускам с причиной отказа `povtoryaet` (пусто — прошла)."""
+def progib_cm(lin, pts, tochki, s, nk, tol, shir_dop):
+    """прогиб дуги листа у стены, легшей по кускам (признак «изгиб листа», владелец TG 3149), см: у каждого куска — ближайшая к прямой большинства годная
+    середина той же ширины, что у кусков на прямой (±shir_dop; чужая линия — дверь, штриховка — уже/шире); наибольший отступ. Куски дальше tol от прямой
+    берутся, только если идут сплошь от конца стены (страница загибается к краю), — одиночный кусок в середине — чужая линия (Воронеж w7: 30,8 см, ширина 29
+    против 38–40). Прямая полоса — около 0."""
+    kk, bb = lin
+    wm = float(np.median([t[3] for t in pts]))
+    best = {}
+    for t in tochki:
+        if abs(t[3] - wm) > shir_dop * wm:
+            continue
+        e = abs(t[2] - (kk * t[1] + bb))
+        if t[0] not in best or e < best[t[0]]:
+            best[t[0]] = e
+    ot = [e for e in best.values() if e <= tol]
+    for hvost in (range(nk), range(nk - 1, -1, -1)):
+        for n in hvost:
+            if n not in best or best[n] <= tol:
+                break
+            ot.append(best[n])
+    return round(max(ot) / s, 1) if ot else 0.0
+
+
+def _kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx, tochki=()):
+    """прямая по точкам кусков (МНК) → замер полосы по кускам с причиной отказа `povtoryaet` (пусто — прошла); `progib_cm` — прогиб дуги по годным точкам кусков."""
     kk, bb = np.polyfit([t[1] for t in pts], [t[2] for t in pts], 1)
     kk, bb = float(kk), float(bb)
     forma = max({t[5] for t in pts}, key=lambda fm: sum(t[5] == fm for t in pts))
@@ -399,7 +422,7 @@ def _kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx):
     o = {'forma': forma, 'W_px': round(W, 2), 'T_px': round(Tpx, 2), 'sg': round(sg, 2), 'r2': round(r2, 3), 'd_cm': round(st.cm(kk * xm + bb), 1),
          'W_cm': round(W / st.s, 1), 'p_px': round(p if forma == 'kontur' else 0.0, 2), 'pokrytie': round(len(pts) / nk, 2), 'kuskov': nk,
          'kuski_c': [round(t[2], 2) for t in pts], 'ugol': round(kk, 4), 'lin': (kk, bb), 'kandidat': 'куски',
-         'izlom_px': round(float(max(abs(t[2] - (kk * t[1] + bb)) for t in pts)), 2)}
+         'izlom_px': round(float(max(abs(t[2] - (kk * t[1] + bb)) for t in pts)), 2), 'progib_cm': progib_cm((kk, bb), pts, tochki or pts, st.s, nk, max(R['polosa_kuski_dop_dolya'] * Tpx, 1.0), R['izgib_shir_dop'])}
     if R.get('polosa_opora'):
         o['opora'] = dolya_opory(g, st, {'forma': forma, 'W': W, 'p': p}, kk, bb, paper, R)
     o['pochemu_net'] = povtoryaet(o, st, R, pero)
@@ -772,7 +795,7 @@ def predlozhenie(o, st, R, pov=None):
     P = _P()
     base = {'polosa': True, 't_cm': round(st.T, 1), 'uv': 1.0, 'd_cm': o.get('d_cm'), 'varianty': {'kriv': o.get('d_cm')},
             'polosa_zamer': {k: o.get(k) for k in ('forma', 'W_cm', 'r2', 'sg', 'ugol', 'izlom_px', 'pokrytie', 'L_pol', 'L_min', 'L_max', 'kandidat', 'prosli',
-                                                   'ugol_poiska_deg', 'povorot_net', 'opora') if k in o}}
+                                                   'ugol_poiska_deg', 'povorot_net', 'opora', 'progib_cm') if k in o}}
     if pov is not None:
         A2, B2, ug, dmid, kos, lim_deg = pov
         base.update(d_cm=round(dmid, 1), povorot={'A': [round(float(v), 2) for v in A2], 'B': [round(float(v), 2) for v in B2], 'ugol_deg': round(ug, 2),

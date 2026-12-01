@@ -1099,6 +1099,30 @@
             ],
             "additionalProperties": false
           }
+        },
+        "izgib": {
+          "type": "object",
+          "properties": {
+            "sten": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999
+            },
+            "progibCm": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "est": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sten",
+            "progibCm",
+            "est"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

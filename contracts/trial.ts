@@ -464,6 +464,14 @@ export const etazhiBlock = z.object({
     komnaty: z.array(z.string().max(80)).max(8).optional(),
     steny: z.array(z.string().max(80)).max(16).optional(),
   })).max(8).optional(),
+  /** признак листа «изгиб» (владелец TG 3149, T-20261201-razmytaya-polosa: изгиб страницы не лечим, нужна автоматическая детекция): `sten` — стен, легших в подтяжке
+   *  только по кускам, `progibCm` — наибольший прогиб дуги у них, см, `est` — изгиб по порогам `etazhi/rules/podtyazhka.json` (izgib_*). Служебное поле, текста
+   *  человеку нет (подсказку «план нужен ровный» — после макета владельцу). Нет поля — подтяжка выключена, признак выключен или раннер прежний. */
+  izgib: z.object({
+    sten: z.number().int().nonnegative().max(999),
+    progibCm: z.number().nonnegative().max(1000),
+    est: z.boolean(),
+  }).optional(),
 });
 
 export type EtazhiBlock = z.infer<typeof etazhiBlock>;

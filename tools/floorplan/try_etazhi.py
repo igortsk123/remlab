@@ -2210,6 +2210,16 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         return None
 
 
+def izgib_lista_pole(pt: dict | None) -> dict | None:
+    """признак листа «изгиб» (владелец TG 3149: изгиб не лечим, нужна детекция; подсказку человеку — после макета) из сводки подтяжки `podtyazhka_sten`
+    → поле итога `etazhi.izgib` {sten — стен легло только по кускам, progibCm — наибольший прогиб дуги, est — изгиб по порогам podtyazhka.json izgib_*};
+    признака нет (подтяжка выкл/сбой, `izgib_lista` false) — None, поля нет."""
+    iz = ((pt or {}).get('svodka') or {}).get('izgib')
+    if not iz:
+        return None
+    return {'sten': int(iz['sten']), 'progibCm': float(iz['progib_cm']), 'est': bool(iz['est'])}
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
     (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
@@ -2218,7 +2228,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     potolok = plan_po_pravilam(ctx, col, l5)            # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
     ruki = plan_po_rukam(ctx, col)
     tolshchina_po_pikselyam(ctx, col, ruki)             # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
-    podtyazhka_sten(ctx, col, ruki)                     # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям)
+    pt = podtyazhka_sten(ctx, col, ruki)                # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям)
     res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
     tekst = ('Общая площадь %s м²' % _m2(kv_obsh)) if kv_obsh else tekst_dlya_chisla(ctx, listing.total_area)
@@ -2269,6 +2279,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     cel = celostnost_plana(col)                                 # «Целостность плана: …» — служебный режим; не флаг, не сторож, не вердикт; выключатель rules/celostnost.json — поля нет
     if cel:
         res['etazhi']['celostnost'] = cel
+    iz = izgib_lista_pole(pt)                                   # признак листа «изгиб» (TG 3149) — служебное поле, текста человеку нет; подтяжка выкл / izgib_lista false — поля нет
+    if iz:
+        res['etazhi']['izgib'] = iz
     # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult); улучшатель — только если звался (совет 110 § 1)
     zad = [z for z in (zadanie_labels(ctx), zadanie_uluchsh(ctx), zadanie_reader(ctx)) if z]
     if zad:
