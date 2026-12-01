@@ -5,7 +5,6 @@
 import csv
 import json
 import os
-import re
 import shutil
 import sys
 from pathlib import Path
@@ -24,7 +23,6 @@ import test_tolshchina as TT  # noqa: E402
 import try_etazhi as TE  # noqa: E402
 import worker as wk  # noqa: E402
 
-PLANWALK = ROOT / 'public' / 'vendor' / 'planwalk' / 'planwalk.html'
 JOB = 'JOB'
 
 
@@ -91,49 +89,8 @@ def test_vkl_ne_menyaet_itog(tmp_path, monkeypatch):
 
 
 def _planwalk_keys():
-    """Допустимые ключи plan.v1 из строгой схемы просмотрщика (`additionalProperties:!1`): {корень, этаж, стена, проём, комната: [ключи]}."""
-    t = PLANWALK.read_text(encoding='utf-8')
-
-    def block(i):
-        d = 0
-        for j in range(i, len(t)):
-            d += (t[j] == '{') - (t[j] == '}')
-            if d == 0:
-                return t[i:j + 1]
-        raise ValueError('скобки схемы Planwalk не сошлись')
-
-    def top(obj):
-        keys, d, i = [], 0, 0
-        while i < len(obj):
-            c = obj[i]
-            if c == '"':
-                i = obj.index('"', i + 1) + 1
-                continue
-            if c in '{[':
-                d += 1
-            elif c in '}]':
-                d -= 1
-            elif d == 1 and obj[i - 1] in '{,':
-                m = re.match(r'[A-Za-z_][A-Za-z0-9_]*(?=:)', obj[i:])
-                if m:
-                    keys.append(m.group(0))
-                    i += len(m.group(0))
-                    continue
-            i += 1
-        return keys
-
-    out = {}
-    for name in ('wall', 'opening', 'room', 'level'):
-        m = re.search(r'(?<![A-Za-z_$])%s:\{type:"object"' % name, t)
-        assert m, f'в planwalk.html не нашёл схему «{name}» — формат вендорного файла изменился, поправь разбор'
-        b = block(m.start() + len(name) + 1)
-        k = b.index('properties:{')
-        assert 'additionalProperties:!1' in b[:k], name
-        out[name] = top(block(m.start() + len(name) + 1 + k + len('properties:')))
-    m = re.search(r'additionalProperties:!1,properties:\{version:\{const:1\}', t)
-    assert m, 'в planwalk.html не нашёл схему корня плана'
-    out['root'] = top(block(m.start() + len('additionalProperties:!1,properties:')))
-    return out
+    """Допустимые ключи plan.v1 из строгой схемы просмотрщика — тот же разбор вендорного файла, что у `plan_edits.ubrat_sluzhebnoe`."""
+    return PE.planwalk_klyuchi()
 
 
 def test_razbor_shemy_planwalk_nahodit_klyuchi():
