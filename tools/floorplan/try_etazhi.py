@@ -1594,6 +1594,20 @@ def ispravleno_kodom(col: dict) -> list:
         return []
 
 
+def celostnost_plana(col: dict) -> list:
+    """Целостность плана перед 3D (T-20261130-celostnost-plana, совет 132) → `etazhi.celostnost` итога: [{'kod', 'n', 'komnaty'?, 'steny'?}] — наезд комнат, самопересечение,
+    проём за стеной / дверь в пустоту / налезающие проёмы, наружный контур не замкнут (`etazhi/celostnost.py`, пороги и выключатель — `etazhi/rules/celostnost.json`).
+    Служебная строка страницы проверки: НЕ флаг, НЕ сторож, НЕ вердикт; план не меняет. Лист «не легло» (`overlay_status`) — дверь в пустоту одной строкой без комнат.
+    Выключено / план не прочитался / всё в порядке — [] (итог не роняем)."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import celostnost as CEL
+        return CEL.dlya_itoga(col['plan'], col.get('overlay'))
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def ulichnye_po_chitatelyu(plan: dict, l5: dict | None) -> set:
     """id комнат плана, которые читатель листа (подписи labels5: тип или имя — балкон/лоджия/терраса, `komnaty_tablica.ulica`) назвал уличными, хотя в плане
     этого нет (Opus дал имя «5.53 м²», без `use` и `ceiling:false`). Связка — по напечатанной площади: площадь подписи = `room.area` ответа (±0,015 м²),
@@ -2224,6 +2238,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         res['etazhi']['lista'] = lista
     if isp:                                                     # «Исправлено кодом: дверь на балкон добавлена справа/слева от окна (не было ни одной)» — служебный режим Э4; нет правок — поля нет
         res['etazhi']['ispravleno'] = isp
+    cel = celostnost_plana(col)                                 # «Целостность плана: …» — служебный режим; не флаг, не сторож, не вердикт; выключатель rules/celostnost.json — поля нет
+    if cel:
+        res['etazhi']['celostnost'] = cel
     # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult); улучшатель — только если звался (совет 110 § 1)
     zad = [z for z in (zadanie_labels(ctx), zadanie_uluchsh(ctx), zadanie_reader(ctx)) if z]
     if zad:

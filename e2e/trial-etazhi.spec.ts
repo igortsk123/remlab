@@ -121,7 +121,7 @@ test("ход: в очереди → читается → проверяется 
   await snap(page, "hod-proveryaem-plan-en");
   await page.goto(urlRu);
   await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toContainText("Проверяем план…", { timeout: 15_000 });
-  await finish(request, lease, block("ready", { lista: { razmerDo: [1184, 1417], razmerPosle: [2152, 2576], k: 1.818, pochemu: "prokhody", maska: "ok", p10Do: 6, p10Posle: 11, kontrast: true }, ispravleno: [{ chto: "dver_balkona", storona: "right", komnata: "Лоджия" }] }), { status: "area", areaM2: 54.3, areaSrc: "both" });
+  await finish(request, lease, block("ready", { lista: { razmerDo: [1184, 1417], razmerPosle: [2152, 2576], k: 1.818, pochemu: "prokhody", maska: "ok", p10Do: 6, p10Posle: 11, kontrast: true }, ispravleno: [{ chto: "dver_balkona", storona: "right", komnata: "Лоджия" }], celostnost: [{ kod: "dver_v_pustotu", n: 2, komnaty: ["Коридор", "Кухня"] }, { kod: "kontur_ne_zamknut", n: 1, steny: ["w_top"] }] }), { status: "area", areaM2: 54.3, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
   // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно; плана ещё нет — кнопки 3D нет
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
@@ -139,6 +139,20 @@ test("ход: в очереди → читается → проверяется 
   await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);
   await expect(page.getByTestId("check-ispravleno")).toHaveText("Исправлено кодом: дверь на лоджию добавлена справа от окна (не было ни одной)");
   await snap(page, "ispravleno-dver-balkona-ru");
+  // T-20261130-celostnost-plana (TG 2857, совет 132): служебная строка «Целостность плана» — по строке на вид огреха, RU и EN; не звонок, на вердикт не влияет
+  await expect(page.getByTestId("check-celostnost")).toHaveText([
+    "Целостность плана: двери в пустоту: 2 (рядом «Коридор», «Кухня»)",
+    "Целостность плана: наружные стены не замыкают контур (внутренние стены на внешнем краю: w_top)",
+  ]);
+  await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
+  await snap(page, "celostnost-plana-ru");
+  await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}&lang=en`);
+  await expect(page.getByTestId("check-celostnost")).toHaveText([
+    "Plan integrity: doors into nothing: 2 (next to “Коридор”, “Кухня”)",
+    "Plan integrity: outer walls do not close the outline (interior walls on the outer edge: w_top)",
+  ]);
+  await snap(page, "celostnost-plana-en");
+  await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}`);
   await expect(page.getByTestId("check-lista")).toBeVisible();
   await expect(page.getByTestId("check-scale")).toContainText("Масштаб подтверждён по общей площади 54,3 м²");
   await expect(page.getByTestId("check-soon")).toHaveCount(0);   // «пока нет: правка стен» снято (T-20261130-2d-otkat): тяга стены сохраняется

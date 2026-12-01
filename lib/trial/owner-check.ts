@@ -230,6 +230,37 @@ export function ispravlenoLines(e: EtazhiBlock, lang: TrialLang = "ru"): string[
   });
 }
 
+/** Служебные строки «Целостность плана» (T-20261130-celostnost-plana, TG 2857, совет 132): по строке на вид огреха, из `etazhi.celostnost`; не звонок и не отказ — справка для проверки плана глазом.
+ *  «Целостность плана: двери в пустоту: 2 (рядом «Коридор», «Кухня»)» / «Plan integrity: doors into nothing: 2 (next to “Коридор”, “Кухня”)».
+ *  Нет перечня комнат (лист «не легло» или вид без комнат) — только число. Стены `steny` у `kontur_ne_zamknut` — id внутренних стен у внешней границы. Поля нет / пусто — []. */
+export function celostnostLines(e: EtazhiBlock, lang: TrialLang = "ru"): string[] {
+  const L = lang === "en" ? "en" : "ru";
+  const head = L === "en" ? "Plan integrity" : "Целостность плана";
+  const q = (xs: string[] | undefined) => (xs ?? []).map((x) => (L === "en" ? `“${x}”` : `«${x}»`)).join(", ");
+  return (e.celostnost ?? []).map((f) => {
+    const rooms = q(f.komnaty);
+    const near = rooms ? (L === "en" ? ` (next to ${rooms})` : ` (рядом ${rooms})`) : "";
+    const named = rooms ? ` (${rooms})` : "";
+    switch (f.kod) {
+      case "nalozhenie":
+        return L === "en" ? `${head}: rooms overlap, pairs: ${f.n}${named}` : `${head}: комнаты налезают друг на друга, пар: ${f.n}${named}`;
+      case "samoperesechenie":
+        return L === "en" ? `${head}: room outline crosses itself, rooms: ${f.n}${named}` : `${head}: контур комнаты пересекает сам себя, комнат: ${f.n}${named}`;
+      case "proyom_za_stenoj":
+        return L === "en" ? `${head}: openings sticking out past the end of their wall: ${f.n}` : `${head}: проёмы вылезли за конец своей стены: ${f.n}`;
+      case "dver_v_pustotu":
+        return L === "en" ? `${head}: doors into nothing: ${f.n}${near}` : `${head}: двери в пустоту: ${f.n}${near}`;
+      case "proyomy_nalezayut":
+        return L === "en" ? `${head}: openings on one wall overlap each other: ${f.n}` : `${head}: проёмы одной стены налезают друг на друга: ${f.n}`;
+      case "kontur_ne_zamknut": {
+        const w = (f.steny ?? []).join(", ");
+        if (L === "en") return `${head}: outer walls do not close the outline${w ? ` (interior walls on the outer edge: ${w})` : ""}`;
+        return `${head}: наружные стены не замыкают контур${w ? ` (внутренние стены на внешнем краю: ${w})` : ""}`;
+      }
+    }
+  });
+}
+
 /** Текст, который ушёл улучшателю и читателю П: задание версии из записи (нет такой версии в сборке — null), строка площади и строка Б. */
 export function uluchshenieTask(u: Uluchshenie): string | null {
   if (u.versiya !== ZADANIE_VERSIYA) return null;

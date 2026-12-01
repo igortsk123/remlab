@@ -22,7 +22,7 @@ import {
   floorplanResult, trialMarkRow, trialOwnerPlanView, type EtazhiBlock, type FloorplanResult, type TrialMarkRow, type TrialOwnerPanel, type TrialOwnerPlanView,
 } from "@/contracts/trial";
 import {
-  MARK_LABEL, deviationLine, effortLine, ispravlenoLines, listaLine, maybeWrong, noteText, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
+  MARK_LABEL, celostnostLines, deviationLine, effortLine, ispravlenoLines, listaLine, maybeWrong, noteText, okEditKey, ownerOpeningEditHref, ownerSheetHref, noteList, readerLine, resultLine, savedLine, scaleSentence, sizeNote,
   startHref, tourLink, verdictTone, viewer3dHref, type RoomNote,
 } from "@/lib/trial/owner-check";
 import type { TrialLang } from "@/lib/trial/i18n";
@@ -200,6 +200,7 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
           {e.effort ? <p className={c.meta} data-testid="check-effort">{effortLine(e, lang)}</p> : null}
           {e.lista ? <p className={c.meta} data-testid="check-lista">{listaLine(e, lang)}</p> : null}
           {ispravlenoLines(e, lang).map((t, i) => <p key={i} className={c.meta} data-testid="check-ispravleno">{t}</p>)}
+          {celostnostLines(e, lang).map((t, i) => <p key={i} className={c.meta} data-testid="check-celostnost">{t}</p>)}
           <UluchshenieNote id={id} o={o} e={e} />
           <OwnerSteps id={id} o={o} only={["labels", "reader"]} />
         </div>
