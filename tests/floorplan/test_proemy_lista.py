@@ -37,12 +37,14 @@ def px(x, y):
 DVERI = {'d1': ((3, 0.5), (3, 1.3)), 'd2': ((0.5, 3), (1.3, 3)), 'd3': ((3, 3.5), (3, 4.3)), 'd4': ((4.0, 3), (4.8, 3)), 'd0': ((1.0, 0), (1.9, 0))}   # концы проёмов, м
 
 
-def sheet(dugi=(), steny=True, cherty=()):
+def sheet(dugi=(), steny=True, cherty=(), bez=()):
     """Лист 480×480: стены квартиры 6×6 м (крест из перегородок) + дуги створок `dugi` = (x, y, угол_от, угол_до): центр (м), углы cv2 (по часовой от +x, y вниз), радиус 0,8 м."""
     g = np.full((480, 480), 255, np.uint8)
     if steny:
         for a, b in (((0, 0), (6, 0)), ((0, 6), (6, 6)), ((0, 0), (0, 6)), ((6, 0), (6, 6)), ((3, 0), (3, 6)), ((0, 3), (6, 3))):
             cv2.line(g, px(*a), px(*b), 0, 3)
+    for a, b in bez:                                                     # участок стены, которого на листе нет (план лежит там на пустом месте)
+        cv2.line(g, px(*a), px(*b), 255, 15)
     for a, b in DVERI.values():                                         # проёмы дверей — разрыв стены (чистая щель)
         cv2.line(g, px(*a), px(*b), 255, 9)
     for k in cherty:                                                     # значок «черта в щели»: створка/черта БТИ вдоль проёма, без дуги
@@ -75,10 +77,10 @@ D3 = (3, 4.3, 270, 360)
 D4 = (4.0, 3, 0, 90)
 
 
-def run(g, p=None, pr=VKL):
+def run(g, p=None, pr=VKL, fit=FIT):
     p = plan() if p is None else p
     notes = []
-    p2, rep = PL.primenit(p, g, FIT, notes, pr)
+    p2, rep = PL.primenit(p, g, fit, notes, pr)
     return p, p2, rep, notes
 
 
@@ -119,6 +121,35 @@ def test_arka_dver_s_chertoj_molchit():
 def test_vidy_znachkov_v_otchete():
     _, _, rep, _ = run(sheet([D1, D2, D3], cherty=('d4',)))
     assert rep['vidy'] == {'duga': 3, 'v_shcheli': 1, 'pusto': 1}      # d0 — входная, без значка на листе
+
+
+FIT_MIMO = dict(FIT, shift_px=[40 + 25, 40 + 25])                      # план сдвинут относительно листа на 0,5 м по диагонали: стены плана лежат на пустой бумаге
+
+
+def test_privyazka_list_sdvinut_arok_net_storona_po_pravilu():
+    g = sheet([D1, D2, D3])                                              # без сдвига d4 — арка (см. test_arka_plohoj_lovitsya)
+    p, p2, rep, _ = run(g, fit=FIT_MIMO)
+    assert rep['arki'] == [] and rep['privyazka']['itog'] == 'mimo' and rep['stil'] is None
+    assert all(ops(p2)[k]['type'] == 'door' for k in ('d1', 'd2', 'd3', 'd4'))
+    assert all(o['src'] != 'list' for o in rep['otkryvanie'])           # сторона с листа не берётся, только по правилу коридора / входная наружу
+
+
+def test_privyazka_list_na_meste_molchit():
+    _, _, rep, _ = run(sheet([D1, D2, D3]))
+    assert rep['privyazka']['itog'] == 'na_liste' and rep['privyazka']['mimo'] == [] and [a['id'] for a in rep['arki']] == ['d4']
+
+
+def test_privyazka_odna_dver_mimo_ne_arka():
+    g = sheet([D1, D2, D3], bez=[((3.5, 3), (6, 3))])                    # правой части hmid на листе нет: стена d4 лежит на пустом месте
+    p, p2, rep, _ = run(g)
+    assert 'd4' in rep['privyazka']['mimo'] and rep['privyazka']['itog'] == 'na_liste'
+    assert rep['arki'] == [] and ops(p2)['d4']['type'] == 'door'
+
+
+def test_privyazka_vykl_proverki_net():
+    pr = dict(VKL, privyazka=False)
+    _, _, rep, _ = run(sheet([D1, D2, D3], bez=[((3.5, 3), (6, 3))]), pr=pr)
+    assert rep['privyazka']['mimo'] == [] and rep['privyazka']['itog'] == 'na_liste'     # проверка выключена — все двери «на листе», как в цикле 1
 
 
 def test_arka_stena_plana_neto4na_molchit():
@@ -282,13 +313,13 @@ def test_json_vyklyuchateli_s_opisaniem():
     for k, v in j.items():
         if not k.startswith('_'):
             assert f'_{k}_why' in j, k
-    assert all(isinstance(j[k], bool) for k in ('arka_ne_dver', 'otkryvanie', 'balkon_propal'))
+    assert all(isinstance(j[k], bool) for k in ('arka_ne_dver', 'otkryvanie', 'balkon_propal', 'privyazka'))
 
 
 def test_reestr_stroki_est():
     reg = json.loads((ROOT / 'tools' / 'scout' / 'rules' / 'rule-registry.json').read_text(encoding='utf-8'))['try_rules']
     mine = {r['rule_id']: r for r in reg if r.get('test', '').startswith('tests/floorplan/test_proemy_lista.py')}
-    assert {'R-TRY-PROEMY-ARKA-NE-DVER', 'R-TRY-PROEMY-OTKRYVANIE', 'R-TRY-PROEMY-BALKON-PROPAL'} <= set(mine)
+    assert {'R-TRY-PROEMY-ARKA-NE-DVER', 'R-TRY-PROEMY-OTKRYVANIE', 'R-TRY-PROEMY-BALKON-PROPAL', 'R-TRY-PROEMY-PRIVYAZKA'} <= set(mine)
     for r in mine.values():
         assert r['flag'].startswith('tools/floorplan/etazhi/proemy_lista.json#')
         assert r['test_positive'] and r['test_negative']

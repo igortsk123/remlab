@@ -86,6 +86,36 @@ def dugi(ink, to_px, c, u, w, shifts=(-0.1, 0.0, 0.1), radii=(0.85, 0.95, 1.05),
     return out
 
 
+def stena_na_liste(ink, to_px, g, poperek=(0.0,), dlina=0.35, otstup=0.05, tol=0.04, nuzhno=0.6):
+    """Лежат ли куски стены по обе стороны проёма на чернилах листа (план приложен к листу в этом месте)? → (да/нет/None, доля).
+    Куски — по оси стены, от `otstup` до `dlina` м от края проёма, в пределах стены; поперёк — в полосе ±(толщина/2 + tol) со сдвигом оси из `poperek` (лучший сдвиг):
+    стена — толстая чёрная полоса или контур, чернила есть везде; план «мимо листа» даёт пустое место. Сторона короче 0,12 м (проём у угла) не считается;
+    нет ни одной стороны → None (непроверяемо — не образец и не кандидат)."""
+    u, c, w = g['u'], g['c'], g['w']
+    n = np.array([-u[1], u[0]])
+    L = float(np.hypot(*(g['b'] - g['a'])))
+    off = float(np.dot(c - g['a'], u)) - w / 2                    # расстояние от начала стены до начала проёма
+    storony = []
+    for lo, hi in ((off - dlina, off - otstup), (off + w + otstup, off + w + dlina)):
+        lo, hi = max(lo, 0.0), min(hi, L)
+        if hi - lo >= 0.12:
+            storony.append(np.linspace(lo, hi, 9))
+    if not storony:
+        return None, 0.0
+    cross = np.linspace(-(g['t'] / 2 + tol), g['t'] / 2 + tol, 5)
+    best = 0.0
+    for sp in poperek:
+        mn = 1.0
+        for t in storony:
+            hit = np.zeros(len(t), bool)
+            for q in cross:
+                P = g['a'][None, :] + t[:, None] * u[None, :] + (q + sp) * n[None, :]
+                hit |= _on(ink, to_px(P * 100.0))
+            mn = min(mn, float(hit.mean()))
+        best = max(best, mn)
+    return best >= nuzhno, best
+
+
 def shchel(ink, to_px, c, u, w):
     """Доля точек оси проёма (центральные 70 % ширины, ±0,08 м поперёк), где на листе есть чернила: 0 — чистая щель (арка / проход разрывом стены), больше — в проёме нарисовано
     (створка, черта БТИ, раздвижная, стена проведена насквозь)."""
@@ -193,15 +223,30 @@ def primenit(plan, gray, fit, notes=None, pr=None, tj=None):
         gs = [g for g in _geom(lv, k) if g['o'].get('type') == 'door']
         rep['dveri'] += len(gs)
         for g in gs:
-            ev = dugi(ink, to_px, g['c'], g['u'], g['w'], shifts_perp=tuple(float(v) for v in pr['poperek_m']))
+            pp = tuple(float(v) for v in pr['poperek_m'])
+            g['na'], g['na_f'] = stena_na_liste(ink, to_px, g, pp, nuzhno=float(pr['stena_na_chernilah'])) if pr.get('privyazka') else (True, 1.0)
+            ev = dugi(ink, to_px, g['c'], g['u'], g['w'], shifts_perp=pp)
             g['ev'] = ev
             g['best'], g['sila'], g['vtoraya'] = storona_dugi(ev)
             g['gap'] = shchel(ink, to_px, g['c'], g['u'], g['w'])
             g['v'] = max(g['sila'], g['gap'])                       # рисунок в проёме: дуга или чернила в щели
-            rep['vidy'][vid_znachka(ev, g['gap'], g['w'], pr)] = rep['vidy'].get(vid_znachka(ev, g['gap'], g['w'], pr), 0) + 1
             g['sides'] = _storony(g, rooms, float(pr['zond_m']))
             g['ext'] = g['wall'].get('kind') == 'exterior'
-        inner = [g for g in gs if not g['ext'] and g['w'] >= float(pr['dver_min_m'])]
+        # ПРИВЯЗКА: дверь участвует (образец и кандидат в арку, сторона с листа), только если куски её стены по обе стороны лежат на чернилах листа; план мимо листа
+        # у большинства проверяемых дверей — правило арки и сторона с листа молчат целиком (остаётся сторона по правилу коридора)
+        prov = [g for g in gs if g['na'] is not None]
+        rep['privyazka'] = {'proveryaemyh': len(prov), 'na_liste': sum(1 for g in prov if g['na']), 'mimo': [g['o'].get('id') for g in prov if not g['na']]}
+        if prov and rep['privyazka']['na_liste'] < float(pr['dolya_na_liste']) * len(prov):
+            rep['privyazka']['itog'] = 'mimo'
+            na_gs = []
+        else:
+            rep['privyazka']['itog'] = 'na_liste'
+            na_gs = [g for g in gs if g['na']]
+        for g in gs:
+            g['sheet_ok'] = g in na_gs
+            if g['sheet_ok']:
+                rep['vidy'][vid_znachka(g['ev'], g['gap'], g['w'], pr)] = rep['vidy'].get(vid_znachka(g['ev'], g['gap'], g['w'], pr), 0) + 1
+        inner = [g for g in na_gs if not g['ext'] and g['w'] >= float(pr['dver_min_m'])]
         strong = [g for g in inner if g['sila'] >= float(pr['dugi_sil'])]
         risuet = len(strong) >= int(pr['etalonov_min']) and len(strong) >= float(pr['dolya_etalonov']) * len(inner)
         if risuet:
@@ -258,7 +303,7 @@ def _otkryvanie(lv, gs, rooms, pr, rep):
             continue
         (e, s), sila, vt = g['best'], g['sila'], g['vtoraya']
         sw = None
-        if rep['stil'] == 'dugi' and sila >= float(pr['dugi_min']) and sila - vt >= float(pr['zapas_vtoroj']):
+        if rep['stil'] == 'dugi' and g.get('sheet_ok') and sila >= float(pr['dugi_min']) and sila - vt >= float(pr['zapas_vtoroj']):
             sw = {'side': int(s), 'hinge': 'a' if e == 0 else 'b', 'src': 'list'}
             kuda = None
         elif g is vhodnaya and pr.get('vhodnaya_naruzhu'):
