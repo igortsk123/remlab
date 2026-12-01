@@ -54,7 +54,7 @@ def _list():
 def test_vyklyuchateli_v_repo_vykl():
     """Хороший молчит: в репозитории оба выключателя ВЫКЛ (включает директор после приёмки мерки)."""
     R = P.load_rules()
-    assert R['vkl_a'] is False and R['vkl_b'] is False
+    assert R['vkl_a'] is False and R['vkl_b'] is False and R['vkl_b_vida'] is False and R['vida_t_agent'] is False
     assert P.vklyucheno(R) == (False, False)
     assert P.vklyucheno(dict(R, vkl_b='true')) == (False, False)       # не булево true — ВЫКЛ
 
@@ -268,6 +268,215 @@ def test_ustojchivaya_pryamaya_vybros():
     assert abs(k) < 1e-6 and abs(b - 5.0) < 1e-6 and m.sum() == 20
 
 
+# ---------- Б-вида: толщина вида листа для стен без ok (план § 12, ответ 138, T-20261201-tolshchina-vida) ----------
+
+RV = dict(RB, vkl_b_vida=True)
+
+
+def _bez_ok(plan, g, fit, ids):
+    """замер толщины, затем у стен ids — «не измерена» (как короткая на фото или ось на грани штриховки)."""
+    p2, _ = T.tolshchina_v_plan(plan, g, fit)
+    for w in p2['levels'][0]['walls']:
+        if w['id'] in ids:
+            w['thickness_px_ok'] = False
+    return p2
+
+
+def _vida_list(stil='shtrihovka', ext=0.45):
+    return TT._list(stil, dict(TT.TRUTH, n=ext, e=ext, s=ext, w=ext))
+
+
+def test_vida_shtrihovka_45_os_na_grani_k_seredine():
+    """Плохой ловит: заштрихованная наружная 45 см, ось агента на внутренней грани (−22 см), своего ok нет → ветка вида ставит ось на середину;
+    −контроль: vkl_b_vida ВЫКЛ → стена стоит, «толщина не измерена»."""
+    plan, g, fit = _vida_list()
+    p2 = _bez_ok(_sdvig(plan, 'e', -22), g, fit, {'e'})
+    p3, zh = P.podtyanut(p2, g, fit, RV)
+    by = {r['id']: r for r in zh['steny']}
+    assert by['e']['reshenie'] == 'podtyanuta' and by['e'].get('vida'), by['e']
+    assert abs(_x(p3, 'e') - 600) <= 2.5, _x(p3, 'e')
+    assert abs(by['e']['t_cm'] - 45) <= 4, by['e']
+    assert zh['svodka']['tolshchina_vida']['0']['exterior']['za'] >= 3
+    p3, zh = P.podtyanut(p2, g, fit, RB)
+    assert p3 is p2 and {r['id']: r for r in zh['steny']}['e']['prichina'] == P.NE_IZMERENA
+
+
+def test_vida_ok_stena_idet_staroj_vetkoj():
+    """Хороший молчит: у стены свой ok → ветка вида её не берёт (старая Б, без метки vida); верные стены на месте."""
+    plan, g, fit = _list()
+    p2, p3, by, zh = _gon(_sdvig(plan, 'p', 8), g, fit, R=RV)
+    assert by['p']['reshenie'] == 'podtyanuta' and not by['p'].get('vida'), by['p']
+    assert {i for i, r in by.items() if r['reshenie'] == 'podtyanuta'} == {'p'}
+
+
+def test_vida_vernaya_stena_ne_trogaem():
+    """Хороший молчит: стена без ok стоит на середине → «на месте», план тот же."""
+    plan, g, fit = _vida_list()
+    p2 = _bez_ok(plan, g, fit, {'e'})
+    p3, zh = P.podtyanut(p2, g, fit, RV)
+    assert p3 is p2 and {r['id']: r for r in zh['steny']}['e']['reshenie'] == 'na_meste'
+
+
+def test_vida_malo_sten_vida():
+    """Плохой ловит: внутренняя стена одна на листе (вида < 3 стен) → толщина вида не применена, причина в журнале, стена стоит."""
+    plan, g, fit = _list()
+    p2 = _bez_ok(_sdvig(plan, 'p', 8), g, fit, {'p'})
+    p3, zh = P.podtyanut(p2, g, fit, RV)
+    by = {r['id']: r for r in zh['steny']}
+    assert p3 is p2 and by['p']['prichina'] == P.NE_IZMERENA_VIDA and 'стен вида' in by['p']['vida_detal'], by['p']
+
+
+def test_vida_klass_ne_na_linii_ne_berem():
+    """Плохой ловит: стена по walls.csv не «на линии» (двойная/мимо) → ветка вида её не берёт; −контроль: класс «на линии» → подтянута."""
+    plan, g, fit = _vida_list()
+    p2 = _bez_ok(_sdvig(plan, 'e', -22), g, fit, {'e'})
+    p3, zh = P.podtyanut(p2, g, fit, RV, klassy={'e': 'мимо'})
+    assert p3 is p2 and {r['id']: r for r in zh['steny']}['e']['prichina'] == P.NE_IZMERENA
+    p3, zh = P.podtyanut(p2, g, fit, RV, klassy={'e': P.VIDA_KLASS})
+    assert {r['id']: r for r in zh['steny']}['e']['reshenie'] == 'podtyanuta'
+
+
+def test_vida_sporit_s_ok_ne_primenyaem():
+    """Плохой ловит (ответ 138 п. 1б): ≥ 3 ok-стены вида с медианой 25 см, а толщина вида листа 45 → спорят больше 30 % → не применяем, строка в журнал."""
+    plan, g, fit = _vida_list()
+    p2 = _bez_ok(_sdvig(plan, 'e', -22), g, fit, {'e'})
+    for w in p2['levels'][0]['walls']:
+        if w['id'] in ('n', 's', 'w'):
+            w.update(thickness_px=0.25, thickness_px_ok=True)
+    p3, zh = P.podtyanut(p2, g, fit, RV)
+    e = {r['id']: r for r in zh['steny']}['e']
+    assert e['reshenie'] != 'podtyanuta' and e['prichina'] == P.NE_IZMERENA_VIDA and 'спорит' in e['vida_detal'], e
+
+
+def _kr(pik, forma='zalivka', ts=None):
+    """кривая стены по t: треугольник с пиком в pik."""
+    ts = ts or [float(t) for t in range(6, 71)]
+    return {t: (max(0.0, 1.0 - abs(t - pik) / 10.0), forma) for t in ts}
+
+
+def test_vida_storozh_t():
+    """Сторож толщины вида: хороший — 30 см у наружных применяется; плохой — край сетки (69), вне вида (60 у наружных, 40 у внутренних), стен < 3, «за» < 3."""
+    R = RV
+    ok = P.tolshchina_vida_lista({'exterior': [_kr(30), _kr(31), _kr(29)]}, {}, R)['exterior']
+    assert ok['t_cm'] in (29.0, 30.0, 31.0) and ok['forma'] == 'zalivka' and ok['za'] == 3, ok
+    assert 'ne_primenena' in P.tolshchina_vida_lista({'exterior': [_kr(69)] * 3}, {}, R)['exterior']
+    assert 'ne_primenena' in P.tolshchina_vida_lista({'exterior': [_kr(60)] * 3}, {}, R)['exterior']
+    assert 'ne_primenena' in P.tolshchina_vida_lista({'interior': [_kr(40)] * 3}, {}, R)['interior']
+    assert 'ne_primenena' in P.tolshchina_vida_lista({'exterior': [_kr(30)] * 2}, {}, R)['exterior']
+    raznye = [_kr(30), _kr(30), _kr(50), _kr(12), _kr(12)]                # главный пик суммы есть, но за него < 3 стен
+    r = P.tolshchina_vida_lista({'exterior': raznye}, {}, R)['exterior']
+    assert 'ne_primenena' in r, r
+    assert 'ne_primenena' in P.tolshchina_vida_lista({'exterior': [_kr(30)] * 3}, {'exterior': 0.20}, R)['exterior']
+    assert 'forma' in P.tolshchina_vida_lista({'exterior': [_kr(30)] * 3}, {'exterior': 0.28}, R)['exterior']
+
+
+def _st(s=2.0):
+    topx, s_ = T.to_px_fn({'scale_px_per_unit_cm': s, 'shift_px': [0.0, 0.0]})
+    return P.Stena(topx, s_, np.array([0.0, 0.0]), np.array([0.0, 300.0]))
+
+
+def _prof(st, t_cm, c_cm, D0=100.0):
+    """профиль: полоса толщины t_cm с серединой в c_cm от оси (знак — по нормали стены)."""
+    half = 120
+    D = np.zeros(2 * half + 1)
+    x0 = half + st.sign * c_cm * st.s
+    a, b = int(round(x0 - t_cm * st.s / 2)), int(round(x0 + t_cm * st.s / 2))
+    D[max(0, a):b] = D0
+    return D, half, 20
+
+
+def test_vida_vorota_sdviga():
+    """Ворота ветки вида (решение директора к ответу 138 п. 3): предел min(T/2 + 5, 0,75·T).
+    Хороший молчит: w_bath_r a1-072608 — сдвиг 17,5 при T 25,9 проходит (предел 17,95). Плохой ловит: «с грани на грань» (сдвиг ≈ T) при T 8, 10, 25, 45 — нет."""
+    assert abs(P.predel_vida(25.9, RV) - 17.95) < 1e-6 and P.predel_vida(25.9, RV) >= 17.5
+    for T_ in (8.0, 10.0, 25.0, 45.0):
+        assert P.predel_vida(T_, RV) < T_, T_
+    st = _st()
+    for c in (17.5, -17.5):
+        r = P.predlozhenie_b_vida(st, _prof(st, 25.9, c), {'t_cm': 25.9, 'forma': 'zalivka'}, RV)
+        assert r['reshenie'] == 'dvigat' and abs(abs(r['d_cm']) - 17.5) <= 1.0 and r['vida'], r
+    for T_ in (8.0, 10.0, 25.0, 45.0):
+        r = P.predlozhenie_b_vida(st, _prof(st, T_, T_), {'t_cm': T_, 'forma': 'zalivka'}, RV)
+        assert r['reshenie'] != 'dvigat', (T_, r)
+
+
+def test_vida_dve_polosy_ne_dvigaem():
+    """Плохой ловит: на профиле две полосы толщины T по обе стороны оси (стена и обманка той же ширины) → уверенность мала, не двигаем;
+    −контроль: одна полоса → двигаем."""
+    st = _st()
+    D, half, n = _prof(st, 12.0, 8.0)
+    D2, _h, _n = _prof(st, 12.0, -8.0)
+    r = P.predlozhenie_b_vida(st, (np.maximum(D, D2), half, n), {'t_cm': 12.0, 'forma': 'zalivka'}, RV)
+    assert r['reshenie'] == 'net' and r['uv'] < RV['vida_uverennost_min'], r
+    r = P.predlozhenie_b_vida(st, (D, half, n), {'t_cm': 12.0, 'forma': 'zalivka'}, RV)
+    assert r['reshenie'] == 'dvigat', r
+
+
+def test_vida_t_agenta_odna_peregorodka():
+    """Владелец TG 2908: толщины вида на листе нет (перегородка одна) → T — толщина стены у агента (15 см) ±30 %, подтверждённая полосой листа (12 см),
+    ось к середине. −контроль: `vida_t_agent` ВЫКЛ → стоит («толщина вида не применена»); плохой ловит: у агента 30 см, а полоса 12 — не берём."""
+    plan, g, fit = _list()
+    p2 = _bez_ok(_sdvig(plan, 'p', 8), g, fit, {'p'})
+    p3, zh = P.podtyanut(p2, g, fit, dict(RV, vida_t_agent=True))
+    p_ = {r['id']: r for r in zh['steny']}['p']
+    assert p_['reshenie'] == 'podtyanuta' and p_.get('vida_agent') and abs(p_['t_cm'] - 12) <= 3, p_
+    assert abs(_x(p3, 'p') - 300) <= 2.0, _x(p3, 'p')
+    p3, zh = P.podtyanut(p2, g, fit, RV)
+    assert p3 is p2 and {r['id']: r for r in zh['steny']}['p']['prichina'] == P.NE_IZMERENA_VIDA
+    for w in p2['levels'][0]['walls']:
+        if w['id'] == 'p':
+            w['thickness'] = 30
+    p3, zh = P.podtyanut(p2, g, fit, dict(RV, vida_t_agent=True))
+    p_ = {r['id']: r for r in zh['steny']}['p']
+    assert p3 is p2 and 'по толщине агента' in p_['vida_detal'], p_
+
+
+def test_vida_obmanka_u_seroj_steny():
+    """Плохой ловит (стенд с обманками 01.12): светло-серая стена 25 см стоит верно, в 2 см от её края — тёмная линия-обманка (подоконник, край мебели),
+    лист размыт → стена не уезжает к обманке. −контроль: широкие края образца (0,5 толщины, как у Б) — уезжает на 3+ см (поэтому у вида свои `vida_kraj_dolya`)."""
+    st = _st()
+    D, half, n = _prof(st, 25.0, 0.0, D0=25.0)
+    x = int(round(half + st.sign * (12.5 + 2.0 + 0.5) * st.s))
+    D[x:x + 3] = 100.0
+    k = np.exp(-0.5 * (np.arange(-5, 6) / 1.5) ** 2)
+    D = np.convolve(D, k / k.sum(), mode='same')
+    vd = {'t_cm': 25.0, 'forma': 'zalivka'}
+    r = P.predlozhenie_b_vida(st, (D, half, n), vd, RV)
+    assert r['reshenie'] != 'dvigat' or abs(r['d_cm']) < 2.0, r
+    r0 = P.predlozhenie_b_vida(st, (D, half, n), vd, dict(RV, vida_kraj_dolya=0.5, vida_pik_min=0.0))
+    assert r0['reshenie'] == 'dvigat' and abs(r0['d_cm']) >= 3.0, r0
+
+
+def test_vida_fasad_za_ok_soosnoj(monkeypatch):
+    """Фасад (ответ 138 п. 2, Воронеж w1–w4): наружная из двух соосных кусков, у e1 свой ok, у e2 нет; ветка вида у e2 «врёт» на 6 см.
+    Хороший молчит: e2 не голосует, идёт за e1 — цепочка подтянута вместе к середине. −контроль: без правила кусок вида спорил бы («соосные не согласны»)."""
+    plan, g, fit = _vida_list('zalivka', 0.30)
+    p = copy.deepcopy(plan)
+    ws = [w for w in p['levels'][0]['walls'] if w['id'] != 'e']
+    ws += [{'id': 'e1', 'from': [600, 0], 'to': [600, 200], 'kind': 'exterior', 'thickness': 40},
+           {'id': 'e2', 'from': [600, 200], 'to': [600, 400], 'kind': 'exterior', 'thickness': 40}]
+    p['levels'][0]['walls'] = ws
+    for w in ws:
+        for e in ('from', 'to'):
+            if abs(w[e][0] - 600) < 1e-6:
+                w[e] = [590.0, w[e][1]]
+    p2 = _bez_ok(p, g, fit, {'e2'})
+    assert next(w for w in p2['levels'][0]['walls'] if w['id'] == 'e1').get('thickness_px_ok') is True
+    b0 = P.predlozhenie_b_vida
+
+    def vret(st, prof, vida, R):
+        r = b0(st, prof, vida, R)
+        if r.get('reshenie') == 'dvigat':
+            r = dict(r, d_cm=r['d_cm'] + 6.0)
+        return r
+    monkeypatch.setattr(P, 'predlozhenie_b_vida', vret)
+    p3, zh = P.podtyanut(p2, g, fit, RV)
+    by = {r['id']: r for r in zh['steny']}
+    assert by['e1']['reshenie'] == 'podtyanuta' and by['e2']['reshenie'] == 'podtyanuta', (by['e1'], by['e2'])
+    for wid in ('e1', 'e2'):
+        assert abs(_x(p3, wid) - 600) <= 2.0, (wid, _x(p3, wid))
+
+
 # ---------- вшивка в конвейер /try ----------
 
 def _mk(tmp_path, vkl_b, dx=8):
@@ -316,6 +525,20 @@ def test_provodka_zamorozhennye_iz_ruk(tmp_path):
     ruki = {'fit': str(fp), 'zh': {'shag_b': {'sdvigi': [{'cepochka': ['p']}]}}}
     TE.podtyazhka_sten(ctx, col, ruki, switch=sw)
     assert pc.read_bytes() == raw
+
+
+def test_provodka_vida_klassy_iz_walls_csv(tmp_path):
+    """Шаг /try с vkl_b_vida: нет overlay/walls.csv — ветка вида на листе не включается (Б как была, не падает); есть — классы переданы, толщина вида в журнале."""
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_b_vida=True)), encoding='utf-8')
+    raw = pc.read_bytes()
+    zh = TE.podtyazhka_sten(ctx, col, None, switch=sw)
+    assert zh and zh['svodka']['podtyanuto'] >= 1 and 'tolshchina_vida' not in zh['svodka'], zh['svodka']
+    pc.write_bytes(raw)
+    (pc.parent / 'podtyazhka.json').write_text('{}', encoding='utf-8')
+    (fp.parent / 'walls.csv').write_text('стена,класс\n' + ''.join('%s,на линии\n' % w for w in ('n', 'e', 's', 'w', 'p')), encoding='utf-8')
+    zh = TE.podtyazhka_sten(ctx, col, None, switch=sw)
+    assert zh and 'tolshchina_vida' in zh['svodka'], zh['svodka']
 
 
 def test_provodka_sboj_plan_kak_est(tmp_path):
