@@ -8,7 +8,7 @@ importance: high
 source: _intake/session-scratch.md
 status: working
 source_of_truth: canonical
-last_verified: 2026-11-19
+last_verified: 2026-12-01
 review_after: 2026-12-10
 ---
 
@@ -23,7 +23,8 @@ review_after: 2026-12-10
   (`lib/trial/upload-limits.ts`, `own-key.ts`), хранение 30 дн (`lib/trial/config.ts:trialFileHours`).
 - **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`, аренда `lib/trial/repo-worker.ts`; не берёт при < 3 ГБ,
   ≥ 2 тяжёлых (`worker.py:heavy_waiting`), прод не 200; правка — после перезапуска. Исходник покупателю — нет (0418).
-- **Стены:** `tools/floorplan/pipeline.py`, лист `tools/floorplan/bench.py:dev_sheet` (ADR-0374), балкон `outdoor` (ADR-0375),
+- **Стены:** `TRIAL_READER` (ADR-0498): `legacy` (умолч.) — `tools/floorplan/pipeline.py`, `etazhi` —
+  `tools/floorplan/try_etazhi.py`; лист `tools/floorplan/bench.py:dev_sheet` (ADR-0374), балкон `outdoor` (ADR-0375),
   регресс `tools/floorplan/regress.py`. Площадь ↔ подпись — `tools/floorplan/area_checks.py`.
 - **Стадии:** `tools/floorplan/conveyor.py` → гостиная `tools/scout/trial_demo.py` → спальни `tools/scout/trial_bedroom.py`
   (стиль — ≤ 16 вызовов решателя, `STYLE_SOLVES`, ADR-0414); данные `tools/scout/trial_bundle.py`; нет масштаба — `awaiting_check`

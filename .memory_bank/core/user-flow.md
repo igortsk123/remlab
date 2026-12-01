@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 review_after: 2026-12-05
 ---
 
@@ -30,10 +30,10 @@ review_after: 2026-12-05
 управляет генерацией: `/select` — `runAnalyze` + keep/change/remove (`objectChoices`) + стиль + `wish`;
 «Сгенерировать» → `runGenerate` (restyle+ideas). Превью бесплатно, полный план 490 ₽
 (`app/p/[id]/paywall/page.tsx:PRICE`) — «Открыть полный план» на `/preview` ведёт на `/paywall`. ⚠️ Код-долг: товары seed (`modules/ideas:buildCatalog`),
-«Освежить» и вар.2/3 нет, оплата — заглушка (`unlockPack`; YooKassa — лишь у виз., `app/viz-actions.ts`).
+«Освежить» и вар.2/3 нет, оплата — заглушка (`app/actions.ts:unlockPack`; YooKassa — лишь у виз., `app/viz-actions.ts`).
 
 **Избранное (18.10, ADR-0306/0307):** ♡ → коллекция «<Комната> #N» с секретом (`modules/collections/repository.ts`; v3 `roomId/styleId` — `contracts/collection.ts`);
-корзина сертификата по комнатам (`lib/basket/basket.ts`); главная — стили и назначенные комнаты (home-mix-01, `tools/scout/flat215-demo/index.html:3585`), липкая шапка, «назад» через `history.state`.
+корзина сертификата по комнатам (`lib/basket/basket.ts`); главная — стили и назначенные комнаты (home-mix-01, `tools/scout/flat215-demo/index.html:homeModel`), липкая шапка, «назад» через `history.state`.
 Карта 1.1, 1.5, 2.13–2.15, 2.33–2.36.
 
 ## Аналитика

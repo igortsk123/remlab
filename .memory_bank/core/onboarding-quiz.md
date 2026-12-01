@@ -8,16 +8,16 @@ importance: med
 source: manual
 status: draft
 source_of_truth: canonical
-last_verified: 2026-11-18
+last_verified: 2026-12-01
 review_after: 2026-12-05
 ---
 
 # Опрос-знакомство — Tier 1 (метаплан `onb-00-quiz-master`, ADR-0330)
 
 Первый экран демо: приветствие → до 2 пар гостиной → кто живёт → до 2 пар спальни (`index.html:STEPS`; пары — `quiz.json:style_pairs`,
-`quizPairs`, только с фото нейросети) → «Квартира готова» → главная из ответов (`mixFromPairs`). Вопрос цветов выключен (`quiz.json` `enabled:false`, `colOn`). С 07.11 — [[onboarding-quiz-details]] после главы 5.
+`quizPairs`, только с фото нейросети) → «Квартира готова» → главная из ответов (`mixFromPairs`). Вопрос цветов выключен (`quiz.json:questions` colours `enabled:false`, `colOn`). С 07.11 — [[onboarding-quiz-details]] после главы 5.
 
-**Где показываем.** Имя — `lib/quiz/name.ts` (поле менеджера выкл., `QUIZ_NAME_FIELD`).
+**Где показываем.** Имя — `lib/quiz/name.ts` (поле менеджера выкл., `components/manager/SendRow.tsx:QUIZ_NAME_FIELD`).
 - Флаг `apartments[].quiz.enabled` (`contracts/partner.ts:apartmentQuiz`, умолч. выкл.); вкл. у `flat215` и `demo-uk-215` (`tests/unit/partners.test.ts`).
 - Порядок (`index.html:shouldOpen`): `?quiz=0` (автоматика), `/embed`, `/try` без `?quiz=1` → нет; перезагрузка посреди → с того
   же шага; `#v=/#c=/#fav/#plan`, коллекция, `?style=`/`?mix=`, отозванная `?s=` → нет; `?quiz=1` → да; флаг выкл. или повтор → нет.
@@ -36,5 +36,5 @@ review_after: 2026-12-05
 - Менеджеру по `?s=` — `quiz_done` (повтор ≥30 мин) и `style_change` (в сводку); без имени (`modules/sends/service.ts`).
 - Застройщику (заход без `?s=`, не webdriver) — счётчики `quiz_*` (`contracts/analytics.ts`). Миграции нет.
 
-**Приёмка комнат** — `domain/onboarding-quiz.md` § «Матрица приёмки всех комнат». Готова гостиная; спальни — по `enabled` и `rooms_enabled` (`tools/scout/flat215-demo/index.html:7128`); кухня — опциями застройщика (`demo-uk-1`). Прихожая —
+**Приёмка комнат** — `domain/onboarding-quiz.md` § «Матрица приёмки всех комнат». Готова гостиная; спальни — по `enabled` и `rooms_enabled` (`index.html:roomOn`); кухня — опциями застройщика (`demo-uk-1`). Прихожая —
 `onb-13`; санузлы — «скоро».

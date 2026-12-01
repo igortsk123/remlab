@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-11-19
+last_verified: 2026-12-01
 review_after: 2026-12-05
 ---
 
@@ -35,7 +35,7 @@ review_after: 2026-12-05
 **Подкраска `sku.tint` (mcg-v3):** опорная часть `tools/scout/mesh_color_check.py:anchor_part` (урок 710). Перекраска — ADR-0445; у семейств
 с tint — только через гейт по всем вариантам `tools/scout/salad/recolor_variants_gate.py` (ADR-0446, урок 727), запись на живое —
 `tools/scout/salad/recolor_window.py`, откат `recolor_rollback.sh`.
-**«Серая крышка» (ADR-0436, 0447):** детектор `tools/scout/mesh_grey_top.py` (`gt-v4`, 92/92 известных, 7 ложных из 3013) + мягкий карантин;
+**«Серая крышка» (ADR-0436, 0447):** детектор `tools/scout/mesh_grey_top.py` (`gt-v5` с 20.11 — и серое любой яркости, если на фото серого нет; мерка gt-v4: 92/92, 7 ложных из 3013) + мягкий карантин;
 разметка — `tools/scout/rules/mesh-grey-top-labels.json`; детали — Tier 2 § «серая крышка». Урок 711.
 **Tier 2:** `../domain/viz-fidelity-playbook.md` · [[mesh-pipeline]] · ADR-0145 ·
 разбор Codex — `archive/evidence/codex-color-answer.md`.

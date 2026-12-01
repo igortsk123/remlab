@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-11-21
+last_verified: 2026-12-01
 review_after: 2026-12-05
 ---
 
@@ -27,13 +27,13 @@ Untitled UI React, `components/base|application`; бренд — `styles/brand.c
 - `/app`: хаб. Смета: `/calc`, `/calc/[kind]`, `/calc/remont`, `/e/[id]`, `/estimates`→`/lab`, `/go/[eid]/[iid]`.
   `components/SiteHeader.tsx`; заглушки (`ComingSoon`, если не `NEXT_PUBLIC_SHOW_WIP=1`): `/styles`, `/sovety`, `/calc/remont`, `/start`; `/soon`;
   `/lab` (+ `mesh-review`, `mesh-audit`, `mesh-check`, `cutout-check`); `/flat` — 3D ([[apartment-configurator]]); B2B: `/manager`, `/partner/report`,
-  `/embed/[partner]/[flat]`; проба `/try`, `/try/[id]`; юр.: `/cookies`, `/privacy`, `/terms`; legacy М5: `/rooms`,
+  `/embed/[partner]/[flat]`; проба `/try`, `/try/[id]` (`check`, `tour`); юр.: `/cookies`, `/privacy`, `/terms`; legacy М5: `/rooms`,
   `/p/[id]/*`. `/api` — 17 каталогов.
 - `/modules` — store, estimate (memory/pg), leads, style, collections, sends, share-requests, partner-report,
   owner-reviews, retention; legacy М5 — ideas, room-analysis, visual-generation, generation-job.
 - **Смета (v0.4):** `contracts/estimate.ts`, `lib/estimate/*`, `lib/pricing/works`; наружу только через `/go/`.
   **Калькулятор v2 (ADR-0018):** `contracts/calc.ts` + `lib/calc/*` + `components/calc/*` (localStorage).
-- `/db` (init 001–039), `/contracts`, `/lib` (+ `configurator`, `viewer3d`, `basket`, `collections`, `partners`,
+- `/db` (init 001–055), `/contracts`, `/lib` (+ `configurator`, `viewer3d`, `basket`, `collections`, `partners`,
   `embed`, `legal`, `telegram`, `trial`, `mesh-review`, `mesh-audit`, `cutout-check`), `/e2e`, `/docs`; `/tools` — в git, кроме данных
   scout (ADR-0055); каталог/меши — `tools/scout/` (Python, дев-БД).
 - AI legacy М5: `app/api/p/[id]/generate` → `runGenerate` (синхронно, 60 с).
@@ -46,6 +46,4 @@ traces-init; mesh-receiver; **draft** (`tools/scout/draft_service.py`, обра�
 
 ## Цели (НЕ реализовано)
 Inngest · платежи/export · Vertex · YooKassa (проводка есть — `lib/payments/yookassa.ts`, вебхук; нет ключей) ·
-`/eval` · Cost Engine (вход Б = плейсхолдер `/soon`).
-
-**Tier 2:** `../../docs/tech-spec-ts-stack.md`.
+`/eval` · Cost Engine (вход Б = плейсхолдер `/soon`). Tier 2 — в шапке.

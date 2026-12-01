@@ -8,13 +8,11 @@ importance: high
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-11-19
+last_verified: 2026-12-01
 review_after: 2026-12-05
 ---
 
 # Regression Net — Tier 1
-
-> «Цель» = НЕ реализовано.
 
 ## Есть в коде
 - **Unit (Vitest):** на БД (skipIf без `TEST_DATABASE_URL`) — `pg-repository.test.ts`,
@@ -25,8 +23,8 @@ review_after: 2026-12-05
   правила — `tools/scout/catalog_rules.py`; на одноразовой базе — `pipeline_chain_dbtest.py`.
 - **Стенд паритета комнат:** `tools/scout/parity_living.py --room living|bedroom|hall` — до/после правки общего конвейера
   на замороженных данных (`parity_guard.py`, `tools/scout/rules/parity-living.json`); код 3 — эталон старше данных.
-- **CI (`ci.yml`, 7 job):** gate (postgres; memory-project-audit → селфтесты → typecheck → lint → test → build → e2e), plan-evidence, db-init, planner, draft-image,
-  scout-orient, scout-selftest; `memory-audit.yml`; аудиты — `warn` (`_kit/gate-mode.txt`), `rules-lint` — блок всегда. Статус main —
+- **CI (`ci.yml`, 10 job):** gate (postgres; memory-project-audit → селфтесты → typecheck → lint → test → build → e2e), plan-evidence, db-init,
+  solver/floorplan/scout-render/ops (был planner), draft-image, scout-orient, scout-selftest; `memory-audit.yml`; аудиты — `warn` (`_kit/gate-mode.txt`), `rules-lint` — блок всегда. Статус main —
   `tools/ops/ci-status.sh`; перед пушем — хук `tools/ops/prepush-check.sh`; пачка веток —
   `tools/ops/merge-queue.sh` (ADR-0406); Tier 2 — `domain/deployment-details.md` § CI.
 - **Observability:** трейс LLM (`lib/trace/`); health (`lib/health.ts:dbCheck`) + `health-watch.sh` (ADR-0266).
