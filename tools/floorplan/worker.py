@@ -4,7 +4,7 @@
 Цикл: предохранитель → POST /api/trial/worker/claim → GET …/<id>/input (файл) → `pipeline.py job` отдельным процессом
 (PDF → PNG, VLM, стенд под heavy_slot) → конвейер мебели `conveyor.py` (версии страницы 1 → 2 → 3 на POST …/bundle; выключить —
 TRIAL_FURNISH=0) → POST …/result; heartbeat сразу после claim, сразу при смене шага и не реже
-раза в 10 с (шаг из `<папка>/stage`, деньги из `<папка>/spent`; время шага прод метит только по heartbeat), concurrency 1. Ошибка → POST …/fail {code, retryable}. 409 на любой ручке — аренда потеряна: процесс
+раза в 10 с (шаг из `<папка>/stage`, деньги из `<папка>/spent`; время шага прод метит только по heartbeat). Заданий одновременно — ПУЛ (ниже). Ошибка → POST …/fail {code, retryable}. 409 на любой ручке — аренда потеряна: процесс
 стенда снимается, задание доделает тот, кто его забрал.
 «Обустроить» (Р1): claim с `rebuilds: true` (при TRIAL_FURNISH) может вернуть `rebuild` вместо `job` — пересборка страницы готового
 задания по кнопке агента (`process_rebuild` → `conveyor.Rebuild`: одна итоговая версия на …/rebuild/publish, аренда — …/rebuild/heartbeat,
@@ -13,6 +13,13 @@ TRIAL_FURNISH=0) → POST …/result; heartbeat сразу после claim, с�
 Предохранитель (задание не брать, но отмечаться «жив» — claim с paused:true): MemAvailable < 3 ГБ; в общей очереди
 тяжёлых ждут ≥ 2 класса пробы и выше (`tools/ops/heavy_slot.py:waiting`; наши обычные прогоны не в счёт — T-20261110-29); 3 сбоя подряд по нашей вине → пауза 10 мин; /api/health прода
 не 200. Причина — только в журнал DEV (в базе её нет — поправка Codex 09.11).
+
+Пул (T-20261202-9; владелец TG 3257–3266: «сколько угодно страниц одновременно», «потолок не 10, а по памяти и лимитам»): один процесс ведёт СКОЛЬКО ТЯНЕТ машина —
+каждое взятое задание/пересборка идёт в своём потоке (своя папка, аренда, heartbeat, процесс стенда). Взять ещё одно можно, пока k < N, где N = min(по ОЗУ, по запасу
+учёток, TRIAL_POOL_MAX): по ОЗУ — свободно сверх TRIAL_MEM_MIN_GB хватает на (k+1) листов по TRIAL_POOL_MB_NA_LIST (600 МБ; пик стенда C 0,43 ГБ, RSS 0,48; запас — и на
+уже идущие, они ещё растут); по учёткам (путь Этажей) — сколько чтений ещё выдержат учётки до порога окна (`TRIAL_ETAZHI_FIVE_PAUSE`), по TRIAL_POOL_PCT_NA_CHTENIE (3 %) на чтение.
+Потолка нет по умолчанию; TRIAL_POOL_MAX — аварийный выключатель (1 — как раньше: по одному, прямо в потоке цикла). Не хватает — claim с paused, задание ждёт в очереди сервера.
+Остановка службы — все задания назад в очередь без траты попытки (`why == 'stop'`). Строка журнала на каждое взятие: «пул k/N, ОЗУ свободно X ГБ».
 
 Окружение: TRIAL_WORKER_TOKEN (обязателен; юнит берёт его из ~/.config/remlab/env), TRIAL_API_URL
 (https://remont-lab.online), TRIAL_WORKER_ID (dev-<хост>), TRIAL_WORK_DIR (~/remlab-logs/trial), TRIAL_JOB_TIMEOUT_S (900),
@@ -46,6 +53,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -80,6 +88,9 @@ def log(msg: str) -> None:
     print(time.strftime('%Y-%m-%d %H:%M:%S'), msg, flush=True)
 
 
+_STREAK_LOCK = threading.Lock()
+
+
 class NetError(Exception):
     pass
 
@@ -96,6 +107,11 @@ class Cfg:
     job_timeout_s: float = 900.0
     mem_min_gb: float = 3.0
     heavy_wait_max: int = 2
+    # пул (T-20261202-9): сколько заданий одновременно. None — без потолка (так включает боевой воркер, `from_env`); 1 — по одному прямо в потоке цикла
+    # (прежний порядок: умолчание конструктора и аварийный выключатель TRIAL_POOL_MAX=1). N на каждом взятии — по ОЗУ и запасу учёток (`pool_limit`)
+    pool_max: int | None = 1
+    pool_mb: float = 600.0                          # ОЗУ на один лист, МБ (TRIAL_POOL_MB_NA_LIST)
+    pool_pct: float = 3.0                           # % пятичасового окна учётки на одно чтение агентом (TRIAL_POOL_PCT_NA_CHTENIE)
     fail_streak: int = 3
     fail_pause_s: float = 600.0
     health_every_s: float = 30.0
@@ -136,6 +152,11 @@ class Cfg:
                 return float(env.get(k, d))
             except ValueError:
                 return d
+        pm = (env.get('TRIAL_POOL_MAX') or '').strip()
+        try:
+            pool_max = max(1, int(pm)) if pm else None   # пусто — без потолка; 0 и меньше — 1 (выключатель)
+        except ValueError:
+            pool_max = None
         reader = (env.get('TRIAL_READER') or 'legacy').strip().lower()
         if reader not in ('legacy', 'etazhi'):
             raise ValueError(f'TRIAL_READER={reader!r}: ждали legacy или etazhi')   # опечатка не должна молча дать прежний путь
@@ -144,6 +165,7 @@ class Cfg:
                    worker_id=env.get('TRIAL_WORKER_ID') or f'dev-{socket.gethostname()}'[:64],
                    base=Path(env.get('TRIAL_WORK_DIR') or '~/remlab-logs/trial').expanduser(),
                    job_timeout_s=f('TRIAL_JOB_TIMEOUT_S', 900.0), mem_min_gb=f('TRIAL_MEM_MIN_GB', 3.0),
+                   pool_max=pool_max, pool_mb=max(1.0, f('TRIAL_POOL_MB_NA_LIST', 600.0)), pool_pct=max(0.5, f('TRIAL_POOL_PCT_NA_CHTENIE', 3.0)),
                    keep_hours=f('TRIAL_DEV_KEEP_HOURS', 24.0), an_cache=env.get('TRIAL_FP_CACHE') or None,
                    furnish=env.get('TRIAL_FURNISH', '1') != '0' and reader != 'etazhi',     # etazhi: мебели нет (слово владельца 4214)
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
@@ -355,9 +377,31 @@ class Worker:
         self.etazhi_seen: tuple = (0.0, None)         # (когда считали, причина «очередь занята»)
         self.last_clean = 0.0
         self.stop = threading.Event()
-        self.child: subprocess.Popen | None = None
+        self._tl = threading.local()                  # `child` и `trace_for` — свои у каждого задания пула (свой поток)
+        self.child = None                            # процесс стадии этого задания (`run_child`)
         self.done: list = []                         # (id, итог) — для тестов и журнала
-        self.trace_for: tuple | None = None          # (аренда, папка, фаза) задания Этажей, чьи шаги ещё не записаны (`flush_trace`)
+        self.trace_for = None                        # (аренда, папка, фаза) задания Этажей, чьи шаги ещё не записаны (`flush_trace`)
+        self.lock = threading.Lock()                 # серия сбоев и таблица пула — общие для потоков
+        self.active: dict[str, tuple[threading.Thread, str]] = {}   # единица пула (номер задания/пересборки) → (поток, номер задания)
+        self.pool_hold = False                       # пул сейчас полон или не хватает памяти — для строки журнала по краю
+        self.numbers_seen: tuple = (0.0, None)       # счётчик лимита лучшей учётки: (когда, числа | исключение)
+        self.room_seen: tuple = (0.0, None)          # запас учёток в чтениях: (когда, число)
+
+    @property
+    def child(self) -> 'subprocess.Popen | None':
+        return getattr(self._tl, 'child', None)
+
+    @child.setter
+    def child(self, v) -> None:
+        self._tl.child = v
+
+    @property
+    def trace_for(self) -> 'tuple | None':
+        return getattr(self._tl, 'trace_for', None)
+
+    @trace_for.setter
+    def trace_for(self, v) -> None:
+        self._tl.trace_for = v
 
     # ── предохранитель ──
     def health_ok(self) -> bool:
@@ -432,16 +476,123 @@ class Worker:
     def etazhi_busy(self, now: float | None = None) -> str | None:
         """Потолок прогонов агента за сутки на ВСЮ /try и страж недели (`try_etazhi.queue_busy`). Счётчик лимита — не чаще раза в минуту."""
         now = time.time() if now is None else now
+        with self.lock:
+            flight = sorted(j for u, (_, j) in self.active.items() if u == j)      # только задания (у пересборки единица — её номер, не номер задания)
+        import try_etazhi
+        if flight:
+            # пул: задания уже идут — счёт суток СЧИТАЕМ заново на каждом взятии, вместе с теми из них, что ещё не записали прогон в `etazhi-runs.jsonl`
+            # (иначе k заданий, взятых подряд за минуту, все прошли бы мимо потолка: проверка-потом-запись). Дорогой счётчик лимита учёток — раз в минуту (`pool_numbers`)
+            return try_etazhi.queue_busy(self.cfg.base, now=now, numbers=self.pool_numbers, pending=flight)
         at, why = self.etazhi_seen
         if now - at < 60:
             return why
-        import try_etazhi
         why = try_etazhi.queue_busy(self.cfg.base, now=now)
         self.etazhi_seen = (now, why)
         return why
 
+    # ── пул ──
+    def pool_numbers(self) -> tuple:
+        """Числа лучшей учётки для ворот, не чаще раза в минуту (опрос идёт по ssh ко всем учёткам); сбой счётчика — тот же сбой для всех вызовов минуты."""
+        now = time.time()
+        at, val = self.numbers_seen
+        if val is None or now - at >= 60:
+            import try_etazhi
+            try:
+                val = try_etazhi.limit_numbers()
+            except (ValueError, OSError, subprocess.SubprocessError) as e:
+                val = e
+            self.numbers_seen = (now, val)
+        if isinstance(val, Exception):
+            raise val
+        return val
+
+    def acct_room(self, now: float | None = None) -> int | None:
+        """Сколько чтений агентом ещё выдержат учётки до порога окна: по каждой подходящей учётке (`uchetki.pick`, она же выбирает вызов) — (порог − % окна) / `pool_pct`
+        с округлением вниз. None — не считается (не путь Этажей: агент не зовётся). Не посчитали (учётки не ответили) — 1: по одному, а «пусто» решают ворота `queue_busy`.
+        Опрос — раз в минуту."""
+        if self.cfg.reader != 'etazhi':
+            return None
+        now = time.time() if now is None else now
+        at, val = self.room_seen
+        if val is not None and now - at < 60:
+            return val
+        try:
+            import try_etazhi
+            import uchetki
+            r = uchetki.pick()
+            five = try_etazhi.five_pause()
+            by = {s['name']: s for s in r['states']}
+            val = sum(max(0, int((five - by[n]['p5']) // self.cfg.pool_pct)) for n in r['order'])
+        except Exception as e:  # noqa: BLE001 — нет правил учёток / сбой опроса: не гоним пачкой
+            log(f'пул: запас учёток не посчитан ({type(e).__name__}: {str(e)[:120]}) — по одному')
+            val = 1
+        self.room_seen = (now, val)
+        return val
+
+    def pool_limit(self, now: float | None = None) -> tuple[int, float]:
+        """→ (N, свободно ГБ над порогом памяти): сколько заданий машина тянет одновременно СЕЙЧАС. N считается на каждом взятии. По ОЗУ — (свободно − TRIAL_MEM_MIN_GB) /
+        `pool_mb` на лист, без постоянного потолка; по учёткам — `acct_room`; аварийный потолок `cfg.pool_max` (пусто — нет). Память не читается — 0."""
+        try:
+            free_gb = mem_available_gb(self.cfg.meminfo)
+        except (OSError, RuntimeError, ValueError):
+            return 0, 0.0
+        n = int(max(0.0, free_gb - self.cfg.mem_min_gb) * 1024 // self.cfg.pool_mb)
+        room = self.acct_room(now)
+        if room is not None:
+            n = min(n, room)
+        if self.cfg.pool_max is not None:
+            n = min(n, self.cfg.pool_max)
+        return n, free_gb
+
+    def _spawn(self, unit: str, jid: str, fn, arg) -> None:
+        """Единица пула — в свой поток. Сбой кода внутри — строка в журнал (аренда без heartbeat истечёт, сервер отдаст задание снова), цикл и соседи живут."""
+        def run():
+            try:
+                fn(arg)
+            except BaseException as e:  # noqa: BLE001
+                log(f'{jid}: пул: {type(e).__name__}: {str(e)[:300]}\n{traceback.format_exc()[-1500:]}')
+            finally:
+                with self.lock:
+                    self.active.pop(unit, None)
+        t = threading.Thread(target=run, name=f'pool-{unit[:6]}')
+        with self.lock:
+            self.active[unit] = (t, jid)
+        t.start()
+
+    def take(self, unit: str, jid: str, fn, arg) -> None:
+        """Взять задание/пересборку: строка «пул k/N, ОЗУ свободно X ГБ» и запуск. Пул выключен (`pool_max == 1`) — прямо здесь, как раньше."""
+        if self.cfg.pool_max == 1:                       # выключатель: учётки не опрашиваем, всё как до пула
+            try:
+                free = mem_available_gb(self.cfg.meminfo)
+            except (OSError, RuntimeError, ValueError):
+                free = 0.0
+            log(f'{jid}: пул 1/1, ОЗУ свободно {free:.1f} ГБ')
+            fn(arg)
+            return
+        n, free = self.pool_limit()
+        with self.lock:
+            k = len(self.active) + 1
+        log(f'{jid}: пул {k}/{max(n, k)}, ОЗУ свободно {free:.1f} ГБ')
+        self._spawn(unit, jid, fn, arg)
+
+    def drain(self) -> None:
+        """Ждать все задания пула (выход цикла: остановка службы — они уходят назад в очередь сами; конец проверки)."""
+        while True:
+            with self.lock:
+                ts = [t for t, _ in self.active.values()]
+            if not ts:
+                return
+            for t in ts:
+                t.join()
+
     # ── цикл ──
     def loop(self, max_iter: int | None = None) -> None:
+        try:
+            self._loop(max_iter)
+        finally:
+            self.drain()
+
+    def _loop(self, max_iter: int | None = None) -> None:
         it = 0
         while not self.stop.is_set() and (max_iter is None or it < max_iter):
             it += 1
@@ -451,9 +602,20 @@ class Worker:
             if reason != self.last_reason:
                 log(f'предохранитель: {reason}' if reason else 'предохранитель: снят — беру задания')
                 self.last_reason = reason
+            hold = None                                   # пул: машина занята заданиями на пределе — claim с paused, задание ждёт в очереди сервера
+            if not reason and self.cfg.pool_max != 1:
+                n, free = self.pool_limit()
+                with self.lock:
+                    k = len(self.active)
+                if k >= n:
+                    hold = f'pool {k}/{n}, ОЗУ свободно {free:.1f} ГБ'
+                if bool(hold) != self.pool_hold:
+                    log(f'пул: {hold} — новые не беру' if hold else 'пул: есть место — беру задания')
+                    self.pool_hold = bool(hold)
+            pause = reason or hold
             try:
                 st, body = self.api.call('POST', '/api/trial/worker/claim',
-                                         {'workerId': self.cfg.worker_id, 'version': VERSION, 'paused': bool(reason), **({'pauseReason': str(reason)[:200]} if reason else {}),
+                                         {'workerId': self.cfg.worker_id, 'version': VERSION, 'paused': bool(pause), **({'pauseReason': str(pause)[:200]} if pause else {}),
                                           **self.rebuild_skills()},
                                          read_max=CLAIM_READ_MAX)
             except NetError as e:
@@ -465,11 +627,11 @@ class Worker:
                 self.stop.wait(max(self.cfg.poll_s, 10))
                 continue
             job, rb = (body or {}).get('job'), (body or {}).get('rebuild')
-            if job and not reason:
-                self.process(job)
+            if job and not pause:
+                self.take(str(job.get('id', '')), str(job.get('id', '')), self.process, job)
                 continue
-            if rb and not reason:
-                self.process_rebuild(rb)
+            if rb and not pause:
+                self.take(str(rb.get('id', '')), str(rb.get('jobId', '')), self.process_rebuild, rb)
                 continue
             self.stop.wait(self.cfg.poll_s)
 
@@ -553,11 +715,14 @@ class Worker:
         log(f'{lease["id"]}: fail {code} retryable={retryable} → {st}')
         self.done.append((lease['id'], f'fail:{code}:{st}'))
         if code != 'waiting_capacity' and code not in USER_CODES:
-            self.streak += 1
-            if self.streak >= self.cfg.fail_streak:
-                self.pause_until = time.time() + self.cfg.fail_pause_s
-                log(f'{self.streak} сбоя подряд — пауза {self.cfg.fail_pause_s:g} с')
-                self.streak = 0
+            with _STREAK_LOCK:                           # пул: сбои идут из разных потоков (замок общий на модуль: Worker.fail зовут и на заглушке без полей)
+                self.streak += 1
+                pause = self.streak >= self.cfg.fail_streak
+                if pause:
+                    self.pause_until = time.time() + self.cfg.fail_pause_s
+                    n, self.streak = self.streak, 0
+            if pause:
+                log(f'{n} сбоя подряд — пауза {self.cfg.fail_pause_s:g} с')
 
     def _kill(self) -> None:
         p = self.child
@@ -1075,6 +1240,9 @@ def main(argv=None) -> int:
     if a.check:
         log(f'url={cfg.url} worker={cfg.worker_id} base={cfg.base} token=задан ({len(cfg.token)} симв.)')
         log(f'предохранитель: {w.breaker() or "нет — брал бы задания"}')
+        if cfg.pool_max != 1:
+            n, free = w.pool_limit()
+            log(f'пул: потолок {cfg.pool_max or "нет"}, на {cfg.pool_mb:g} МБ/лист; сейчас потянул бы {n} одновременно (ОЗУ свободно {free:.1f} ГБ, учётки: {w.acct_room() if cfg.reader == "etazhi" else "не считаются"})')
         return 0
 
     def _stop(sig, _frm):
