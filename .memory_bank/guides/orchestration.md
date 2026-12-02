@@ -2,7 +2,7 @@
 tier: 2
 topic: orchestration
 scope: Роли и машины remlab на 24.11 — директор, менеджер, рабочие, как ставить задачу, токены и окна; история и снятое — orchestration-history.md
-updated: 2026-11-27
+updated: 2026-12-02
 source: manual
 importance: med
 status: working
@@ -51,7 +51,7 @@ last_verified: 2026-11-24
 - Цена (перемер 19.11): задача рабочего на Sonnet 5.5 дешевле Opus на 28–36 % ($7,77 против $10,75 в среднем), вызовов больше, правок 2,4 против 1,9 —
   Sonnet у рабочих оставлен.
 - Страж лимита `claude-strazh-limita` (таймер 5 мин; при 90 % 5-часового лимита впечатывает ведущему «новых тяжёлых заданий не давай») и автоподъём
-  ведущих `claude-vedushchie` после перезагрузки — службы машин с ведущим; обход и ночной свод памяти — P-070, P-074; пульс обходов (`tools/ops/obhod_puls.py`) — только на машине из шапки `plan-zadach.md`, на algor выключен 26.11 (владелец TG 3164, копия `claude-strazh-limita.bak-1126-obhod`).
+  ведущих `claude-vedushchie` после перезагрузки — службы машин с ведущим; обход и ночной свод памяти — P-070, P-074; пульс обходов (`tools/ops/obhod_puls.py`) — должен идти на машине из шапки `plan-zadach.md`; на algor выключен 26.11 (владелец TG 3164, копия `claude-strazh-limita.bak-1126-obhod`), а директор с 02.12 — algor: пульс сейчас идёт от router → пересылка. Включить на algor: снять `#` в `claude-strazh-limita:130` (решение директора).
 
 ## История
 Составы до 24.11 (router/common/algor), `fable-lead ↔ opus-worker`, эксперименты, замеры и снятые правила дословно — `guides/orchestration-history.md`

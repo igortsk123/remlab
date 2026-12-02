@@ -3,7 +3,7 @@ tier: 1
 topic: demo-scenarios
 scope: Сценарии /demo — кнопки, проверки, дефекты
 tier2: "../domain/demo-scenario-map.md"
-updated: 2026-12-01
+updated: 2026-12-02
 importance: high
 source: manual
 status: working
@@ -34,4 +34,4 @@ review_after: 2026-12-05
 автофото избранного `autoPhoto` (2.46); «уголок» и обеденный стол — правилами сборки (2.47–2.48).
 
 **Куда идёт:** этап 4+ `plans/MASTER-cost-first.md` — закрыты demo-01, 09–13, 15, 16; demo-02/03/05/08/14 — пауза
-(архив, ADR-0496); активен `b2b-10` (partial). Связано: [[demo-planner]], [[apartment-configurator]].
+(архив 24.11, T-20261124-53); активен `b2b-10` (partial). Связано: [[demo-planner]], [[apartment-configurator]].

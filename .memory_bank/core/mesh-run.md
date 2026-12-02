@@ -3,7 +3,7 @@ tier: 1
 topic: mesh-run
 scope: Прогон мешей — РАБОЧИЙ вариант, старт, остановка
 tier2: "../domain/mesh-run-playbook.md"
-updated: 2026-11-28
+updated: 2026-12-02
 importance: high
 source: manual
 status: working
@@ -17,7 +17,7 @@ review_after: 2026-12-05
 Что НЕ повторять — Tier 2 §5.
 
 > **С 20–22.11 формы делает TRELLIS.2** (ADR-0455/0461, `tools/scout/salad/trellis/trellis_trial.py`, ворота `tools/scout/rules/circle-origin.json`);
-> ниже — ИСТОРИЯ Hunyuan: группа снята 07.11, волн нет с 23.11 (`batch-window.log`; сверка 28.11 `~/remlab-logs/common-manager/report-sverka-generator.md`).
+> ниже — ИСТОРИЯ Hunyuan: группа снята 07.11, волн нет (`wave_guard` — `stopped_by_owner`, `~/scout-scenes/wave-guard.log`, 02.12; сверка 28.11 `~/remlab-logs/common-manager/report-sverka-generator.md`).
 
 ## История: вариант Hunyuan (образ с 23.10)
 - Образ `mesh-hunyuan:memtrim-d8c51952` (`tools/scout/salad/migrate_groups.py:42`); карты ≥16 ГБ кроме 50xx/4090 (ADR-0315/0316);

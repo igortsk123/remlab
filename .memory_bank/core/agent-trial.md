@@ -3,7 +3,7 @@ tier: 1
 topic: agent-trial
 scope: Проба агента (UK) — воркер, стадии, тур /try
 tier2: "../plans/MASTER-agent-trial.md"
-updated: 2026-11-30
+updated: 2026-12-02
 importance: high
 source: _intake/session-scratch.md
 status: working
@@ -14,30 +14,23 @@ review_after: 2026-12-10
 
 # Проба агента — Tier 1
 
-План → стены → комнаты → мебель → фото; итог — `/demo` под план (ADR-0372).
+План → стены → комнаты → мебель → фото; итог — `/demo` под план (ADR-0372). С 29.11 — `plans/try-skvoznoy-02.md`; ADR-0503…0526.
 
-С 29.11 — план `plans/try-skvoznoy-02.md`; решения ADR-0503…0526.
+## По коду (подробно — Tier 2, § «Справка по коду»)
+- **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/022-trial-jobs.sql` … 055); лимиты ADR-0371.
+- **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`; не берёт при < 3 ГБ, ≥ 2 тяжёлых, прод не 200.
+  **Пул** (T-20261202-9, `cbbdaf524`, с 02.12 10:08): N заданий сразу, N = min((своб. ОЗУ − `TRIAL_MEM_MIN_GB`)/`TRIAL_POOL_MB_NA_LIST`,
+  запас учёток по `TRIAL_POOL_PCT_NA_CHTENIE`); `TRIAL_POOL_MAX=1` — аварийно по одному.
+- **Стены:** `TRIAL_READER` (ADR-0498): `legacy` (умолч. в коде) — `pipeline.py`; `etazhi` — `try_etazhi.py`; **живой воркер — `etazhi`**.
+- **Стадии, тур, правка агентом, фото:** `conveyor.py` → `trial_demo.py` → `trial_bedroom.py`; тур `app/try/[id]/tour/`.
 
-## По коду
-- **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/022-trial-jobs.sql` … 038); лимиты — ADR-0371
-  (`lib/trial/upload-limits.ts`, `own-key.ts`), хранение 30 дн (`lib/trial/config.ts:trialFileHours`).
-- **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`, аренда `lib/trial/repo-worker.ts`; не берёт при < 3 ГБ,
-  ≥ 2 тяжёлых (`worker.py:heavy_waiting`), прод не 200; правка — после перезапуска. Исходник покупателю — нет (0418).
-- **Стены:** `TRIAL_READER` (ADR-0498): `legacy` (умолч.) — `tools/floorplan/pipeline.py`, `etazhi` —
-  `tools/floorplan/try_etazhi.py`; лист `tools/floorplan/bench.py:dev_sheet` (ADR-0374), балкон `outdoor` (ADR-0375),
-  регресс `tools/floorplan/regress.py`. Площадь ↔ подпись — `tools/floorplan/area_checks.py`.
-- **Стадии:** `tools/floorplan/conveyor.py` → гостиная `tools/scout/trial_demo.py` → спальни `tools/scout/trial_bedroom.py`
-  (стиль — ≤ 16 вызовов решателя, `STYLE_SOLVES`, ADR-0414); данные `tools/scout/trial_bundle.py`; нет масштаба — `awaiting_check`
-  (`trial_bundle.py:size_check`); «Обустроить» на /try снято (`tools/scout/flat215-demo/index.html:TR_FURNISH_OFF`).
-- **Тур:** `app/try/[id]/tour/[[...path]]/route.ts`; витрина закреплена (`lib/trial/tour-bundle.ts:ensureJobRelease`), обновляют
-  `tools/floorplan/reissue.py` и «Обустроить»/«Перечитать» (`lib/trial/tour-bundle.ts:repinCurrentRelease`). Ссылка покупателя
-  закрыта до «Подтвердить планировку» (`lib/trial/buyer-gate.ts`, ADR-0386); проёмы (ADR-0399); исходник —
-  агенту по `?k=` (`lib/trial/tour-source.ts`).
-- **Товары:** `trial_bundle.py:catalog_goods`, £ — `trial_bundle.py:uk_money`.
-- **Правка агентом (ADR-0373):** `tools/floorplan/room_edits.py`, `tools/floorplan/opening_edits.py`; черновики
-  `lib/trial/repo-draft.ts`, пересчёт `lib/trial/repo-confirm.ts`. **Перечитать (ADR-0377):** `conveyor.py:Reparse`.
-- **Фото:** `trial_bundle.py:photo_ok`; ≤ 10 за 24 ч (`lib/trial/repo-photo.ts`), у тура (034). **Автофото (ADR-0416):**
-  подтверждение → партия ≤ 5 комнат × C1/C2 (`lib/trial/auto-photos-queue.ts`, `tools/scout/rules/tour-auto-photos.json`, 036–037),
-  съёмщик `tools/ops/tour-auto-photos.mjs` (таймер `remlab-tour-photos`).
+## Путь Этажей по шагам (живое, 02.12)
+- Задание = два процесса `try_etazhi.py job` подряд: **komnaty** (до таблицы), затем **build**. Внутри задания всё по очереди;
+  параллельны только читатели подписей `labels5 ‖ labels6` (до таблицы 7–42 с). Разные задания идут вместе — пул.
+- «Далее» жмёт сервер сам (`lib/trial/komnaty-auto.ts`; `TRIAL_KOMNATY_SHOW=1` вернёт таблицу): build берётся через 0–2 с.
+- build: агент Opus (`agent_step`, `heavy_slot`, срок 600 с) → подтяжка, поиск формы → `result.json`; 3D (v1-walls) — только
+  после ответа агента: чтение листа и 3D не параллельны.
+- Агенту подписи для чтения не нужны (только сторожу): запуск агента при загрузке — новая задача (TG 3414/3415).
+- ВЫКЛ на живом: улучшатель, OCR-сверка, агент фоном, приписка, проверка GPT. Таблица выключателей с файл:строка — Tier 2.
 
 Детали — Tier 2; уроки — `lessons/floorplan-trial.md`.

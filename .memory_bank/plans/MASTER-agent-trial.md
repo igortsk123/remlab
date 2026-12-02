@@ -4,7 +4,7 @@ slug: MASTER-agent-trial
 title: МЕТАПЛАН — «Попробовать бесплатно» для агента недвижимости UK: лендинг → план (фото/PDF) → 3D-тур с мебелью и товарами ≤ 3 мин
 status: in_progress
 created: 2026-11-09
-updated: 2026-11-13
+updated: 2026-12-02
 completed:
 plan_kind: track_master
 parent_plan: MASTER-cost-first
@@ -264,9 +264,60 @@ TG 331: ссылка агента — «посмотреть какой-то в�
 ## Живые изменения /try 02.12 (директор algor)
 - **Наложение по найденному положению — PASS 08:50** (T-20261202-6 ч.1, main 4aaeb44fb, снимок `20261202-0805-vetka-ink-nalozh`): у панели `sheet.h` (гомография см → пиксель листа, `lib/trial/overlay.ts:onSheet`); есть, только когда поиск формы (`vkl_poisk_formy` ВКЛ с 02.12) взял положение лучше на `poisk_prirost_ball` (порог; 9taTjy на живом — привязка модели уже хорошая, поиск честно None). Живая проба jOoZApvWoNh6i4wzmES2wA (kR8CNN). Служебный `opus/overlay/overlay.png` и % «не совпадает» пока по старой привязке fit — дефект, rab-algor-1.
 - **Тур не греется на пути Этажей** (ч.0, 2def7752b): `tour_begin` молчит при TRIAL_READER=etazhi — проверочные загрузки не включают машину рендера.
-- **Агент фоном с конца таблицы комнат** (T-20261202-8, 7b87f96c3): `try_etazhi.py agent-fon`, выключатель `TRIAL_AGENT_FON` (ВЫКЛ), ≤2 фоновых; build берёт фон при совпавшем отпечатке, иначе SIGTERM и чтение заново. Включать после замера доли «Далее» (брошенные жгут подписку). Строка `[try_etazhi] время шагов: {...}` в pipeline.log каждого процесса — живой замер kR8CNN: agent 222 с, podtyazhka 257 с (главный тормоз, ускоряет rab-algor-1), poisk_formy 16 с.
-- **Параллельные /try:** копии юнитов `remlab-trial-worker2/3/4` (dev-pakardev-N, лог `~/remlab-logs/trial/workerN.log`) — временно до пула T-20261202-9 (плавающий N = min(своб. ОЗУ/600 МБ, запас учёток), владелец TG 3266–3268). Откат: `systemctl --user disable --now remlab-trial-worker2 remlab-trial-worker3 remlab-trial-worker4`.
-- **Модули имён** (`neutral_names`, `plan_pravila`, `dver_balkona`) грузятся из кода воркера репо (`try_etazhi.py:1747`), не из снимка — после влития нужен перезапуск воркеров.
+- **Агент фоном с конца таблицы комнат** (T-20261202-8, 7b87f96c3): `try_etazhi.py agent-fon`, выключатель `TRIAL_AGENT_FON` (ВЫКЛ), ≤2 фоновых; build берёт фон при совпавшем отпечатке, иначе SIGTERM и чтение заново. При авто-«Далее» (`komnaty-auto.ts`, TG 2333) окно «таблица → build» 0–2 с — включение почти ничего не даёт. Ускорение — запуск агента при загрузке, параллельно подписям (до 7–42 с; задача по TG 3414/3415). Строка `[try_etazhi] время шагов: {...}` в pipeline.log каждого процесса — живой замер kR8CNN: agent 222 с, podtyazhka 257 с (главный тормоз, ускоряет rab-algor-1), poisk_formy 16 с.
+- **Параллельные /try:** копии worker2/3/4 (dev-pakardev-N) сняты 02.12 10:08 (юниты disabled); с 10:08 — пул в одном процессе (`cbbdaf524`, T-20261202-9: N = min(своб. ОЗУ/600 МБ, запас учёток), владелец TG 3266–3268), строка `пул k/N, ОЗУ свободно X ГБ` в `worker.log`.
+- **Модули имён** (`neutral_names`, `plan_pravila`, `dver_balkona`) грузятся из кода воркера репо (`try_etazhi.py`: `import dver_balkona`, `import plan_pravila`, `neutral_names` через `komnaty_tablica`), не из снимка — после влития нужен перезапуск воркеров.
 - **Проверочная загрузка директора:** `~/remlab-logs/algor-director/probe/try-probe.py <лист> <listing.txt>` (POST /api/trial, «Далее» не нужно — фаза komnaty уходит сама); кадр как на сайте — `nalozh-kak-sajt.py <папка a*> <png>` (`~/venvs/scout/bin/python`). Пока владелец тестирует — своих проб не ставить.
 - **Просьбы владельца к модели** (TG 3299/3306): строкой в `PROMPT.md` снимка + проверкой кодом; T-20261202-11 (rab-algor-6) — кандидат-снимок +8 строк (советник `algor-director/otvet-prompt.md` + 9000014: закрытая дверь, недорисованная стена), мерка экзамен 99 + Воронеж + жалобы, по каждой просьбе своя цифра. Код — T-20261202-10 (rab-algor-5): ч.1 «только стены» без мебельных отказов (48/48 фактур), ч.2 «Прихожая» по входной двери, ч.3 балкон только по доказательству (слово / две площади / ограждение ≥80 %), ч.4 два санузла → больший «Ванная».
 - **Подписи векторного плана у мелких комнат** (владелец 9000014, «просил ранее»): где имя/площадь не влезают — выноска или сокращение, красиво; задача в очередь /try после T-20261202-10 (не начата).
+
+## Путь Этажей по шагам (живое, 02.12; аудит памяти 02.12, владелец TG 3418; сводка — `core/agent-trial.md`)
+Задание идёт двумя процессами `try_etazhi.py job` подряд: фаза `komnaty` (до таблицы), затем `build` (после «Далее»). Номера строк — на main `e881f6b31`.
+
+**Фаза komnaty** (`tools/floorplan/try_etazhi.py:2863-2952`):
+1. `prepare_plans` → улучшатель фоном `spawn_uluchsh` (`:2878-2884`) — ВЫКЛ (drop-in `uluchsh.conf` `TRIAL_ULUCHSH=off`; вкл 30.11 13:15, выкл 13:25, TG 2530).
+2. OCR-сверка фоном `spawn_sverka` (`:2887-2892`) — ВЫКЛ: `tools/floorplan/komnaty_rules.json:6` `"proverka_ocr": false` (30.11, TG 2516).
+3. ПАРАЛЛЕЛЬНО: читатель подписей `labels5` (основной поток) ‖ `labels6-try` (поток `threading.Thread`, `:2897-2907`; с 29.11, `8d4e57c7d`). До таблицы ≈ max, не сумма: 6,7–41,6 с (7 заданий).
+4. `komnaty_step` → экран Э2 → `spawn_agent_fon` (`:2943-2950`) — ВЫКЛ → процесс завершается.
+
+«Далее» жмёт сервер сам (`lib/trial/komnaty-auto.ts`; `TRIAL_KOMNATY_SHOW=1`, `lib/trial/config.ts:64`, возвращает таблицу; `c6c8fb10b` / `34dd795dc`, 30.11, TG 2333): build берётся через 0–2 с.
+
+**Фаза build** (`:2953-2998`), всё по очереди: `uluchsh_vybor` (сразу «vyklyuchen») → `try_pripiska.pripisat` (выкл) → `fon_vzyat` (нет `agent-fon/start.json` →
+`net_fona`) → **агент Opus** `agent_step` (`:1467-1509`, `heavy_slot`, срок 600 с) → `try_polnyj` → `try_proverka_gpt` (выкл) → `collect` → `build_result` (толщина, проёмы,
+поиск формы, подтяжка, имена) → `result.json`. Потом воркер (не try_etazhi) собирает версию 3D `v1-walls` — после ответа агента.
+Итог: «чтение листа агентом» и «3D» по одному заданию НЕ параллельны. Агенту подписи для чтения не нужны: `--labels5` в раннере снимка — шаг 1б после шага 1
+(`voronka/versii-kandidat/20261202-1155-prompt-3/run_sb100.agent.py:427` шаг 1, `:533` шаг 1б, `:596` сторож); запуск агента при загрузке (TG 3414/3415) возможен — новая задача.
+Агент фоном (`TRIAL_AGENT_FON`, `try_etazhi.py:1603-1605`; при выкл молчит `:1665-1666`): выкл, в `worker.log` 0 строк «агент фоном»; даже включённый почти ничего не даст (см. выше).
+
+**Что реально параллельно:** разные задания — пул (с 02.12 10:08, `worker.py:17-21, 532-560`; утром 07:19–10:08 — копии worker2/3/4); labels5 ‖ labels6; прогрев машины рендера
+параллельно чтению — был до 02.12 07:15, на Этажах снят (`worker.py:754-763` молчит при `reader == 'etazhi'`).
+
+| Выключатель (02.12) | Состояние | Где задаётся | Файл:строка |
+|---|---|---|---|
+| Улучшатель `TRIAL_ULUCHSH` | off с 30.11 13:25 (TG 2530) | drop-in `uluchsh.conf` юнита | `try_etazhi.py:2878-2884` |
+| OCR-сверка | выкл (TG 2516) | `proverka_ocr: false` | `tools/floorplan/komnaty_rules.json:6`, `try_etazhi.py:2887-2892` |
+| Агент фоном `TRIAL_AGENT_FON` | выкл (юнит и drop-in не задают) | env воркера | `try_etazhi.py:1603-1605, 1665-1666` |
+| Таблица комнат `TRIAL_KOMNATY_SHOW` | не задан = авто-«Далее» | env | `lib/trial/config.ts:64`, `lib/trial/komnaty-auto.ts` |
+| Приписка K из N | выкл | `enabled: false` | `tools/scout/rules/try-pripiska.json:3` |
+| Проверка GPT | выкл | `enabled: false` | `tools/scout/rules/try-proverka-gpt.json:4` |
+| Поиск формы `vkl_poisk_formy` | ВКЛ с 02.12 06:14 (`e9694c42f`) | rules | `tools/floorplan/etazhi/rules/vypryamlenie.json:129` |
+| Подтяжка Б `vkl_b`, Б-полоса `vkl_b_polosa` | вкл; шаг 0 `vkl_shag0` выкл | rules | `tools/floorplan/etazhi/rules/podtyazhka.json` |
+| Пул `TRIAL_POOL_MAX/MB_NA_LIST/PCT_NA_CHTENIE` | живой (`cbbdaf524`) | env | `tools/floorplan/worker.py:17-21, 532-545` |
+| Прогрев тура `TRIAL_TOUR_WARM=1` | на Этажах не используется | env | `worker.py:754-763` |
+| Уборка заданий `TRIAL_DEV_KEEP_HOURS=8760` | вкл | drop-in `keep.conf` | — |
+| Пороги окна 5 ч / недели 100 % | заданы | drop-in `five-pause.conf` | — |
+| Снимок ZHIVOY | `voronka/versii-kandidat/20261202-1155-prompt-3` | `ZHIVOY-ZHURNAL.md` (с 13:01) | — |
+Значения из `~/.config/remlab/env` (TRIAL_READER, TRIAL_AGENT_FON, TRIAL_POOL_*) аудит не читал: вкл/выкл выведены из логов и кода.
+
+Хронология: пул — `7069a98a9`, `a49b18823`, `cbbdaf524`; читатель — одна попытка, срок 600 с, `read_timeout` (`9d8e3ea49`/`9da904046`); строка `[try_etazhi] время шагов` в `pipeline.log`
+(`5c5dc1b51`/`7b87f96c3`); уровень размышления по качеству листа — `try-effort-po-kachestvu.json`, drop-in `effort.conf` (T-20261130-effort-po-kachestvu).
+
+## Справка по коду (перенесено из `core/agent-trial.md`, 02.12)
+- **Задание:** лимиты — ADR-0371 (`lib/trial/upload-limits.ts`, `own-key.ts`), хранение 30 дн (`lib/trial/config.ts:trialFileHours`). Аренда воркера — `lib/trial/repo-worker.ts`; правка воркера — после перезапуска; исходник покупателю — нет (0418). Воркер не берёт при < 3 ГБ, ≥ 2 тяжёлых (`worker.py:heavy_waiting`, `:108-109, 423-430`), прод не 200.
+- **Пул:** N = min((своб. ОЗУ − `TRIAL_MEM_MIN_GB`)/`TRIAL_POOL_MB_NA_LIST`, запас учёток по `TRIAL_POOL_PCT_NA_CHTENIE`); `TRIAL_POOL_MAX=1` — аварийно по одному (`worker.py:17-21, 532-545`).
+- **Стены:** `TRIAL_READER` (ADR-0498): `legacy` (умолч. в коде, `worker.py:160`) — `tools/floorplan/pipeline.py`; `etazhi` — `tools/floorplan/try_etazhi.py` (живой воркер); лист `tools/floorplan/bench.py:dev_sheet` (ADR-0374), балкон `outdoor` (ADR-0375), регресс `tools/floorplan/regress.py`. Площадь ↔ подпись — `tools/floorplan/area_checks.py`.
+- **Стадии:** `tools/floorplan/conveyor.py` → гостиная `tools/scout/trial_demo.py` → спальни `tools/scout/trial_bedroom.py` (стиль — ≤ 16 вызовов решателя, `STYLE_SOLVES`, ADR-0414); данные `tools/scout/trial_bundle.py`; нет масштаба — `awaiting_check` (`trial_bundle.py:size_check`); «Обустроить» на /try снято (`tools/scout/flat215-demo/index.html:TR_FURNISH_OFF`).
+- **Тур:** `app/try/[id]/tour/[[...path]]/route.ts`; витрина закреплена (`lib/trial/tour-bundle.ts:ensureJobRelease`), обновляют `tools/floorplan/reissue.py` и «Обустроить»/«Перечитать» (`lib/trial/tour-bundle.ts:repinCurrentRelease`). Ссылка покупателя закрыта до «Подтвердить планировку» (`lib/trial/buyer-gate.ts`, ADR-0386); проёмы (ADR-0399); исходник — агенту по `?k=` (`lib/trial/tour-source.ts`).
+- **Товары:** `trial_bundle.py:catalog_goods`, £ — `trial_bundle.py:uk_money`.
+- **Правка агентом (ADR-0373):** `tools/floorplan/room_edits.py`, `tools/floorplan/opening_edits.py`; черновики `lib/trial/repo-draft.ts`, пересчёт `lib/trial/repo-confirm.ts`. **Перечитать (ADR-0377):** `conveyor.py:Reparse`.
+- **Фото:** `trial_bundle.py:photo_ok`; ≤ 10 за 24 ч (`lib/trial/repo-photo.ts`), у тура (034). **Автофото (ADR-0416):** подтверждение → партия ≤ 5 комнат × C1/C2 (`lib/trial/auto-photos-queue.ts`, `tools/scout/rules/tour-auto-photos.json`, 036–037), съёмщик `tools/ops/tour-auto-photos.mjs` (таймер `remlab-tour-photos`).

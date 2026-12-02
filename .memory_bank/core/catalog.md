@@ -3,7 +3,7 @@ tier: 1
 topic: catalog
 scope: Каталог — загрузка из фидов/API, свежесть, сторожа
 tier2: "../domain/catalog-enrichment.md"
-updated: 2026-11-19
+updated: 2026-12-02
 importance: high
 source: manual
 status: working
@@ -14,7 +14,7 @@ review_after: 2026-12-05
 
 # Каталог — Tier 1 сводка
 
-**Состав (18.11):** 17 928 в наличии из 23 742, 7 магазинов (ВсеИнструменты НЕ подключён — ADR-0240); БД `remlab-devdb`.
+**Состав (02.12):** 17 153 в наличии из 24 149, 7 магазинов (ВсеИнструменты НЕ подключён — ADR-0240); БД `remlab-devdb`.
 **Цикл:** crontab `40 10 * * *` UTC + `@reboot`; солвер — крон по пн; `refresh_daily.sh` — шаги
 `ok|warn|FAIL|skipped`, статус на прод, дайджест `alert.sh`, прод-сторож (ADR-0172, [[deployment]]).
 
@@ -23,7 +23,7 @@ review_after: 2026-12-05
 API (`catalog_api_sync.py`, ежедневно, ADR-0239) — `charge`, пустые HD и описание; каноном состава НЕ является;
 комиссия — `article` (иначе картинка, API ≤14 дн), HD — картинка → название, описание — картинка. Вычисляем: размеры (`dim_resolver.py`; глубина с чертежа — [[stock-and-dims]]),
 роль (`category_map.py` → `products.cat_role` → витрина `lr_roles`, ADR-0236; детское — `rug_kids.py`, `category_map.py:soft_kids`; свет —
-`category_map.py:light_role`; диван/кресло/пуф — первое слово-тип в названии, `category_map.py:seat_role`; `component` — без роли, `component_guard.py`),
+`category_map.py:light_role`; диван/кресло/пуф — первое слово-тип в названии, `category_map.py:seat_role`; `component` — без роли, `component_guard.py`; защита ВЫКЛ — `tools/scout/rules/component-guard.json`, ждёт миграции 019),
 `in_stock` (`stock_truth.reconcile()`).
 
 **Дельта (`load3.py:HASH_VERSION` = 10; смена правил `dim_resolver` — подъём, сторож `RULES_FINGERPRINT`):** text/geometry/image/attrs → `stale`
@@ -34,6 +34,5 @@ API (`catalog_api_sync.py`, ежедневно, ADR-0239) — `charge`, пуст
 **Наличие и размеры** — [[stock-and-dims]] (без размеров — карантин, ADR-0309, `dimless.py`).
 
 **Стили и готовность к мешам (ADR-0237/0238).** `style_score.py` (правила → CLIP → `gpt-6-luna`) пишет в `product_style_scores`;
-витрина `catalog_ready` (`bootstrap.sql`). **Сторож «слот ↔ роль»** — `bank_invariants.py:slot_catalog_compatible`. **Тесты:** `--selftest` модулей — CI `scout-selftest`.
-
-**Tier 2:** `../domain/catalog-enrichment.md` · `../domain/integrations.md`.
+витрина `catalog_ready` (`bootstrap.sql`). **Сторож «слот ↔ роль»** — `bank_invariants.py:slot_catalog_compatible`.
+**Tier 2:** `../domain/catalog-enrichment.md` · `integrations.md`.
