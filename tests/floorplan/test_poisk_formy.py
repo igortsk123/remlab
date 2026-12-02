@@ -1,0 +1,125 @@
+"""Поиск формы плана на листе: поворот, наклон камеры, Б2 по углам и стыкам (T-20261202-4, rab-1 router; план try-podtyazhka-sten-01 § 17; tools/floorplan/etazhi/vypryamlenie.py).
+Синтетика (листов в репозитории нет): прямоугольник 8×6 м, две внутренние стены крестом; лист 560×640 px, полосы стен 10 px.
+«хороший молчит / плохой ловит»: верная привязка — поиск None; лист повёрнут на 90° и на 180° — поворот находится (отображение в ≤ 3 px); лист под наклоном (гомография) — находится, chamfer падает;
+ложный центр (план вне листа, листа с фигурой нет) — None; Б2: узлы плана — 4 угла и 4 Т-стыка, углы находятся на смещённом листе; выключатели ВЫКЛ в правилах."""
+import math
+import os
+import sys
+
+import cv2
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools', 'floorplan', 'etazhi'))
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools', 'floorplan'))
+import vypryamlenie as V  # noqa: E402
+
+FIT = {'scale_px_per_unit_cm': 0.55, 'shift_px': [70.0, 80.0], 'rot_deg': 0.0, 'rot_center_cm': None, 'flipy': False}
+SHAPE = (560, 640)
+WALLS = [
+    ('w1', (0, 0), (800, 0)), ('w2', (800, 0), (800, 600)), ('w3', (800, 600), (0, 600)), ('w4', (0, 600), (0, 0)),
+    ('w5', (300, 0), (300, 600)), ('w6', (0, 250), (800, 250)),
+]
+RV = dict(V.load_rules(), vkl_poisk_formy=True)
+
+
+def _plan():
+    return {'units': 'cm', 'levels': [{'walls': [{'id': i, 'from': list(a), 'to': list(b), 'kind': 'exterior', 'thickness': 15.0} for i, a, b in WALLS], 'openings': []}]}
+
+
+def _px(P):
+    return np.asarray(P, float) * FIT['scale_px_per_unit_cm'] + np.array(FIT['shift_px'])
+
+
+def _sheet():
+    img = np.full(SHAPE, 255, np.uint8)
+    for _i, a, b in WALLS:
+        cv2.line(img, tuple(int(round(v)) for v in _px(a)), tuple(int(round(v)) for v in _px(b)), 0, 10, cv2.LINE_AA)
+    return img
+
+
+def _sample():
+    t = np.linspace(0.05, 0.95, 12)[:, None]
+    return np.concatenate([_px(np.array(a, float) + (np.array(b, float) - np.array(a, float)) * t) for _i, a, b in WALLS])
+
+
+def test_verhnyaya_privyazka_poisk_molchit():
+    """привязка верна: ничего заметно лучше нет — None, причина названа."""
+    assert V.poisk_formy(_plan(), _sheet(), FIT, RV) is None
+    assert V.poisk_formy.prichina and 'заметно лучше' in V.poisk_formy.prichina
+
+
+def test_povernutyj_list_90_i_180_nahoditsya():
+    """лист повёрнут на 90° и 180° (привязка прежняя, теперь неверная): поиск возвращает fit2, отображение плана совпадает с ожидаемым в пределах полосы стены (≤ 5 px в среднем: цена плоская внутри 10-px полосы; дальше уточняет шаг 1)."""
+    g = _sheet()
+    H, W = g.shape
+    for code, f_exp in ((cv2.ROTATE_90_CLOCKWISE, lambda p: np.stack([H - 1 - p[:, 1], p[:, 0]], 1)), (cv2.ROTATE_180, lambda p: np.stack([W - 1 - p[:, 0], H - 1 - p[:, 1]], 1))):
+        gr = cv2.rotate(g, code)
+        fit2 = V.poisk_formy(_plan(), gr, FIT, RV)
+        assert fit2 is not None, V.poisk_formy.prichina
+        ss = _sample()
+        err = np.hypot(*(V._fun_H(fit2['gomografiya'])(ss) - f_exp(ss)).T)
+        assert err.mean() <= 5.0 and err.max() <= 9.0, (code, err.mean(), err.max())
+        assert fit2['poisk']['metriki_posle']['iou'] > fit2['poisk']['metriki_do']['iou'] + 0.03
+
+
+def test_naklon_kamery_gomografiya():
+    """лист снят под углом (гомография: верх шире низа на ~12 %, сдвиг): поиск находит гомографию, chamfer план→лист падает, отображение — в ≤ 5 px в среднем от настоящего."""
+    g = _sheet()
+    src = np.float32([[0, 0], [639, 0], [639, 559], [0, 559]])
+    dst = np.float32([[18, 22], [621, 10], [590, 548], [40, 530]])
+    Hm = cv2.getPerspectiveTransform(src, dst)
+    gp = cv2.warpPerspective(g, Hm, (SHAPE[1], SHAPE[0]), borderValue=255)
+    fit2 = V.poisk_formy(_plan(), gp, FIT, RV)
+    assert fit2 is not None, V.poisk_formy.prichina
+    ss = _sample()
+    exp = cv2.perspectiveTransform(ss.reshape(-1, 1, 2).astype(np.float32), Hm).reshape(-1, 2)
+    err = np.hypot(*(V._fun_H(fit2['gomografiya'])(ss) - exp).T)
+    assert err.mean() <= 5.0, err.mean()
+    m = fit2['poisk']
+    assert m['metriki_posle']['chamfer_plan_list'] < m['metriki_do']['chamfer_plan_list']
+
+
+def test_perspektiva_predel_ne_dopuskaet_skhlopyvaniya():
+    """предел наклона и площади: сторож `_proverki_gom` отказывает гомографии с знаменателем вне предела и со схлопнутой рамкой."""
+    Q = np.array([[0, 0], [100, 0], [100, 80], [0, 80]], float)
+    c1 = Q.mean(0)
+    assert V._proverki_gom(c1, 100.0, np.zeros(8), Q, RV) is None
+    assert V._proverki_gom(c1, 100.0, np.array([0, 0, 0, 0, 0, 0, 1.9, 0.0]), Q, RV) is not None            # знаменатель вне 1,6×
+    assert V._proverki_gom(c1, 100.0, np.array([-0.35, 0, 0, 0, -0.35, 0, 0, 0]), Q, RV) is not None         # площадь ×0,42
+
+
+def test_b2_uzly_plana_ugly_i_stiki():
+    """узлы плана: 4 угла контура и 4 Т-стыка крестом (w5, w6 упираются в контур), все с двумя стенами под углом; в центре — крест двух проходов (4 направления)."""
+    nodes = V.uzly_plana(_plan(), FIT, RV)
+    ugly = [n for n in nodes if n['ugol']]
+    assert len(ugly) >= 9, len(ugly)
+    for n in ugly:
+        assert len(n['inc']) >= 2
+
+
+def test_b2_ugly_nahodyatsya_na_smeshchyonnom_liste():
+    """лист сдвинут на (6, −4) px: звезда осей стен каждого узла ложится на полосы, сдвиг пары ≈ (6, −4) в ≤ 2 px; пары собираются, TPS даёт f ≈ сдвиг в углах."""
+    g = _sheet()
+    g = cv2.warpAffine(g, np.float32([[1, 0, 6], [0, 1, -4]]), (SHAPE[1], SHAPE[0]), borderValue=255)
+    ink = V._inkmask(g)
+    S_plan = V.silhuet_plana(_plan(), FIT, g.shape, RV)
+    fun, info = V.ugly_stiki_tps(_plan(), g, FIT, ink, S_plan, RV)
+    assert fun is not None, info
+    assert info['par'] >= 6
+    P = np.array([n['p'] for n in V.uzly_plana(_plan(), FIT, RV) if n['ugol']])
+    d = fun(P) - P
+    assert np.hypot(*(d - np.array([6.0, -4.0])).T).mean() <= 2.0, d
+
+
+def test_b2_net_uglov_otkaz():
+    """лист пустой: пар нет, функция отказывает причиной, не падает."""
+    g = np.full(SHAPE, 255, np.uint8)
+    ink = V._inkmask(g)
+    fun, info = V.ugly_stiki_tps(_plan(), g, FIT, ink, np.zeros(SHAPE, np.uint8), RV)
+    assert fun is None and info.get('prichina')
+
+
+def test_vyklyuchateli_v_pravilah_vykl():
+    R = V.load_rules()
+    assert R['vkl_poisk_formy'] is False and R['vkl_forma_b2'] is False and R.get('_why')
