@@ -1,0 +1,443 @@
+"""«Пластилин» по стенам — после подтяжки и поиска формы (T-20261202-plastilin; план try-podtyazhka-sten-01 § 16–17; владелец TG 3398–3403, 02.12).
+
+Слово владельца: красный вектор внизу не на линиях листа, «оно же не просто накладываться должно, а как пластилин двигаться».
+
+  plastilin(plan, g, fit, R=None, Rp=None) → (план после — тот же объект, если ничего не сдвинуто; журнал {'steny': [...], 'svodka': {...}})
+
+Чистая функция: план, лист и привязку не меняет, на диск не пишет. Числа и выключатель — `rules/plastilin.json`.
+1. Для каждой стены вектора ищем СВОЮ линию листа: пара краёв полосы (края толщины стены, проёмы пропускаем) на чернилах; прямая задаётся смещением двух концов
+   поперёк стены в пределах `plast_tol_m` (0,35 м, владелец TG 3428), поворот не больше `pl_ugol_grad`. Вторая такая линия рядом (почти как лучшая) — «неоднозначно», стена пары не даёт.
+2. Стена уже на линии (смещение ≤ `pl_na_linii_px`) — опора, стоит. Остальные тянутся к своей линии; узел, в котором сходятся стены с найденными линиями, — на пересечении
+   этих линий (МНК), с одной линией — вдоль её нормали.
+3. Карта изгиба ПЛАНА — MLS (подобие, локально жёсткая) по парам «точка стены → точка её линии»; гнём весь план (концы стен, комнаты, мебель), не лист. Стена без линии не даёт пары
+   и идёт за соседями по карте.
+4. Сторож «форма сохраняется» (`podtyazhka.forma_iskazhenie`, § 16) против плана ДО шага, проёмы влезают в стену, чернил на стене не меньше, чем было; виновная стена откатывается
+   (её пары снимаются, карта строится заново)."""
+from __future__ import annotations
+
+import copy
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+RULES_PATH = HERE / 'rules' / 'plastilin.json'
+UNIT = {'cm': 1.0, 'm': 100.0, 'mm': 0.1}
+
+
+def load_rules(path=None) -> dict:
+    return json.loads(Path(path or RULES_PATH).read_text(encoding='utf-8'))
+
+
+def vklyucheno(R: dict) -> bool:
+    return R.get('vkl_plastilin') is True
+
+
+def _pt():
+    import podtyazhka
+    return podtyazhka
+
+
+def _bilinear(dt, x, y):
+    """значения dt в дробных точках (x, y); вне листа — большое."""
+    h, w = dt.shape
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    ok = (x >= 0) & (x <= w - 1) & (y >= 0) & (y <= h - 1)
+    xc, yc = np.clip(x, 0, w - 1.001), np.clip(y, 0, h - 1.001)
+    x0, y0 = np.floor(xc).astype(int), np.floor(yc).astype(int)
+    fx, fy = xc - x0, yc - y0
+    v = (dt[y0, x0] * (1 - fx) * (1 - fy) + dt[y0, x0 + 1] * fx * (1 - fy) + dt[y0 + 1, x0] * (1 - fx) * fy + dt[y0 + 1, x0 + 1] * fx * fy)
+    return np.where(ok, v, 1e3)
+
+
+class _Stena:
+    """стена в пикселях листа: концы p0, p1, ось u, нормаль n, толщина t_px, выборки t (доли длины, без проёмов)."""
+
+    def __init__(self, w, wcm, opens, topx, s, k, R):
+        self.id = w.get('id')
+        P = np.asarray(topx([wcm[0], wcm[1]]), float)
+        self.p0, self.p1 = P[0], P[1]
+        self.L = float(np.hypot(*(self.p1 - self.p0)))
+        self.u = (self.p1 - self.p0) / max(self.L, 1e-9)
+        self.n = np.array([-self.u[1], self.u[0]])
+        tu = float(w.get('thickness_px') or 0.0) if w.get('thickness_px_ok') else 0.0
+        tu = tu or float(w.get('thickness') or 0.0)
+        tcm = tu * k if tu else 12.0                                   # толщина в см: измеренная по листу, иначе по плану, иначе 12
+        self.t_px = max(float(R['pl_tolshchina_min_px']), tcm * s)
+        Lcm = float(np.hypot(*(wcm[1] - wcm[0])))
+        n_s = max(8, int(self.L / float(R['pl_shag_px'])))
+        t = np.linspace(float(R['pl_kraj_dolya']), 1.0 - float(R['pl_kraj_dolya']), n_s)
+        keep = np.ones(n_s, bool)
+        for off, wd in opens or []:
+            lo, hi = (off - R['pl_proem_zapas_cm']) / max(Lcm, 1e-9), (off + wd + R['pl_proem_zapas_cm']) / max(Lcm, 1e-9)
+            keep &= ~((t >= lo) & (t <= hi))
+        self.t = t[keep]
+        self.Lcm = Lcm
+
+
+def _cena(dt, st, da, db, tpx, cap):
+    """cena [len(da), len(db)] — среднее по выборкам усечённого расстояния до чернил на обоих краях полосы толщины tpx со смещениями концов da, db (px); + доля выборок с обоими краями на чернилах."""
+    t = st.t[None, None, :]
+    d = da[:, None, None] * (1 - t) + db[None, :, None] * t
+    px = st.p0[0] + st.u[0] * st.L * t + st.n[0] * (d)
+    py = st.p0[1] + st.u[1] * st.L * t + st.n[1] * (d)
+    c = 0.0
+    both = np.ones(px.shape, bool)
+    for e in (-0.5, 0.5):
+        v = _bilinear(dt, px + st.n[0] * tpx * e, py + st.n[1] * tpx * e)
+        c = c + np.minimum(v, cap)
+        both &= v <= 1.8
+    return (c / 2.0).mean(-1), both.mean(-1)
+
+
+def nayti_liniyu(dt, st, s, R):
+    """своя линия стены → {'da','db' (px, вдоль нормали st.n), 'cena','dolya','cena0','dolya0','status'}; status: 'na_linii'|'tyanetsya'|'nejasno'|'net_linii'|'korotkaya'."""
+    if st.L < float(R['pl_dlina_min_m']) * 100.0 * s or len(st.t) < 5:
+        return {'status': 'korotkaya'}
+    tol = float(R['plast_tol_m']) * 100.0 * s
+    sh = float(R['pl_setka_px'])
+    gr = np.arange(-tol, tol + 1e-6, sh)
+    tp = st.t_px
+    best = None
+    c_zapret = None                                           # лучшая цена среди полос с толщиной вне допуска (владелец TG 3432: ±40 %)
+    dop = float(R['plast_tolshchina_dop'])
+    for kt in R['pl_tolshchiny']:
+        cena, dol = _cena(dt, st, gr, gr, tp * float(kt), float(R['pl_cap_px']))
+        cena = cena + float(R['pl_shtraf_smeshcheniya']) * (np.abs(gr)[:, None] + np.abs(gr)[None, :]) / max(tol, 1.0)
+        ia, ib = np.unravel_index(np.argmin(cena), cena.shape)
+        if abs(float(kt) - 1.0) > dop + 1e-9:
+            if c_zapret is None or cena[ia, ib] < c_zapret:
+                c_zapret = float(cena[ia, ib])
+            continue
+        if best is None or cena[ia, ib] < best[0]:
+            best = (float(cena[ia, ib]), float(dol[ia, ib]), gr[ia], gr[ib], cena, dol, float(kt))
+    c, dl, da, db, cena, dol, kt = best
+    otsev = c_zapret is not None and c_zapret < c - float(R['pl_otsev_zapas'])   # полоса не той толщины легла бы лучше — отсеяна по толщине
+    ip = int(np.argmin(np.diag(cena)))                         # параллельный перенос (оба конца одинаково) — если не хуже поворота на запас: направление стены не трогаем без нужды
+    if float(cena[ip, ip]) <= c + float(R['pl_parallel_zapas']):
+        c, dl, da, db = float(cena[ip, ip]), float(dol[ip, ip]), gr[ip], gr[ip]
+    i0 = int(np.argmin(np.abs(gr)))
+    c0, d0 = float(cena[i0, i0]), float(dol[i0, i0])
+    ang = math.degrees(math.atan2(abs(db - da), st.L))
+    out = {'da': float(da), 'db': float(db), 'cena': round(c, 3), 'dolya': round(dl, 3), 'cena0': round(c0, 3), 'dolya0': round(d0, 3), 'ugol_grad': round(ang, 2), 'kt': kt, 'otsev_tolshchina': bool(otsev)}
+    if dl < float(R['pl_dolya_min']) or c > float(R['pl_cena_max_px']):
+        return dict(out, status='net_linii')
+    if ang > float(R['pl_ugol_grad']) and abs(db - da) > float(R['pl_ugol_px']):
+        return dict(out, status='net_linii', prichina='угол линии больше предела')
+    # вторая линия: лучший минимум дальше pl_vtoraya_px от лучшего (по среднему смещению)
+    m = (da + db) / 2.0
+    sred = (gr[:, None] + gr[None, :]) / 2.0
+    far = np.abs(sred - m) > float(R['pl_vtoraya_px'])
+    if far.any():
+        c2 = float(np.min(np.where(far, cena, 1e9)))
+        if c2 <= c + float(R['pl_vtoraya_zapas']) and True:
+            ia2, ib2 = np.unravel_index(np.argmin(np.where(far, cena, 1e9)), cena.shape)
+            if float(dol[ia2, ib2]) >= float(R['pl_dolya_min']):
+                m2 = (gr[ia2] + gr[ib2]) / 2.0
+                if abs(abs(m) - abs(m2)) <= float(R['pl_ravnye_px']):        # две равные кандидатки — стену не двигаем (владелец TG 3428)
+                    return dict(out, status='nejasno', vtoraya=round(c2, 3))
+                if abs(m2) < abs(m):                                         # две кандидатки — берём ближнюю (владелец TG 3428)
+                    da, db, c, dl = float(gr[ia2]), float(gr[ib2]), c2, float(dol[ia2, ib2])
+                    out.update(da=float(da), db=float(db), cena=round(c, 3), dolya=round(dl, 3), vtoraya=round(c2, 3))
+                else:
+                    out.update(vtoraya=round(c2, 3))
+    if abs(da) <= float(R['pl_na_linii_px']) and abs(db) <= float(R['pl_na_linii_px']):
+        return dict(out, status='na_linii', da=0.0, db=0.0)
+    if d0 >= float(R['pl_uzhe_dolya']) and c0 <= c + float(R['pl_uzhe_zapas']):
+        return dict(out, status='na_linii', da=0.0, db=0.0)
+    return dict(out, status='tyanetsya')
+
+
+def _geo(plan, fit, R):
+    PT = _pt()
+    import tolshchina as TL
+    k = UNIT.get(plan.get('units', 'cm'), 1.0)
+    topx, s = TL.to_px_fn(fit)
+    out = []
+    for li, lv in enumerate(plan.get('levels') or []):
+        walls, wcm, opens = PT._level_geom(lv, k)
+        out.append((li, walls, wcm, opens))
+    return k, topx, s, out
+
+
+def _dt(g):
+    PT = _pt()
+    return PT.ink_dt(g)
+
+
+def _uzly(items, cl):
+    """узлы: концы стен ближе cl (см) — один узел. → (список центров [m,2] см, {(i, 0|1): индекс узла})."""
+    cent, idx = [], {}
+    for i, (a, b) in enumerate(items):
+        for e, p in ((0, a), (1, b)):
+            j = next((q for q, c in enumerate(cent) if float(np.hypot(*(c - p))) <= cl), None)
+            if j is None:
+                cent.append(p.copy())
+                j = len(cent) - 1
+            idx[(i, e)] = j
+    return np.array(cent), idx
+
+
+def _tochki(pair, st, wcm_i, topx_inv):
+    pass
+
+
+def _mls(X, a, b, eps, alpha):
+    import vypryamlenie as VYP
+    return VYP._mls(np.asarray(X, float), a, b, eps, alpha, 'podobie', 0.0)
+
+
+def plastilin(plan, g, fit, R=None, Rp=None, bez=()):
+    """См. модуль. bez — id стен, которые не трогаем (двигал человек). → (план, журнал)."""
+    R = R or load_rules()
+    zh = {'steny': [], 'svodka': {'vsego': 0, 'na_linii_do': 0, 'na_linii_posle': 0, 'opory': 0, 'tyanetsya': 0, 'bez_linii': 0, 'nejasno': 0, 'otkat': 0}}
+    if not vklyucheno(R):
+        zh['svodka']['vyklyucheno'] = True
+        return plan, zh
+    import tolshchina as TL
+    PT = _pt()
+    Rp = Rp or PT.load_rules()
+    k, topx, s, geo = _geo(plan, fit, R)
+    dt = _dt(g)
+    cl = float(R['pl_uzel_cm'])
+    zapret = set(bez or ())
+    plan1 = plan
+    for li, walls, wcm, opens in geo:
+        n = len(walls)
+        if n < 3:
+            continue
+        sts = [_Stena(walls[i], wcm[i], opens.get(i), topx, s, k, R) for i in range(n)]
+        nl = [nayti_liniyu(dt, st, s, R) if walls[i].get('id') not in zapret else {'status': 'zamorozhena'} for i, st in enumerate(sts)]
+        if R.get('pl_sled') is True:
+            _sledom(nl, sts, walls, s, R)
+        sv = zh['svodka']
+        sv['vsego'] += n
+        sv['na_linii_do'] += sum(1 for r in nl if r['status'] == 'na_linii')
+        sv['nejasno'] += sum(1 for r in nl if r['status'] == 'nejasno')
+        sv['bez_linii'] += sum(1 for r in nl if r['status'] in ('net_linii', 'korotkaya', 'zamorozhena'))
+        sv['otsev_tolshchina'] = sum(1 for r in nl if r.get('otsev_tolshchina'))     # кандидаток отсеяно по толщине (владелец TG 3432)
+        cent, idx = _uzly([(w[0], w[1]) for w in wcm], cl)
+        otkat = {}
+        topx_f = topx
+        for krug in range(int(R['pl_otkat_max']) + 1):
+            # цели узлов: стены с линией (na_linii — нулевое смещение, опора; tyanetsya — к линии)
+            A = [np.zeros((2, 2)) for _ in cent]
+            bvec = [np.zeros(2) for _ in cent]
+            nw = [0] * len(cent)
+            for i, r in enumerate(nl):
+                if r['status'] not in ('na_linii', 'tyanetsya', 'sledom') or walls[i].get('id') in otkat:
+                    continue
+                st = sts[i]
+                nn, cm_px = _n_cm(st, wcm[i], topx)
+                for e, dpx in ((0, r['da']), (1, r['db'])):
+                    j = idx[(i, e)]
+                    wt = float(R['pl_sled_ves']) if r['status'] == 'sledom' else 1.0
+                    A[j] += wt * np.outer(nn, nn)
+                    bvec[j] += wt * nn * (dpx * cm_px)
+                    nw[j] += 1
+            lam = float(R['pl_lambda_uzla'])
+            smesh = np.zeros_like(cent)
+            imeet = np.zeros(len(cent), bool)
+            for j in range(len(cent)):
+                if nw[j] == 0:
+                    continue
+                M = A[j] + lam * np.eye(2)
+                d = np.linalg.solve(M, bvec[j])
+                lim = float(R['plast_tol_m']) * 100.0 * float(R['pl_uzel_predel'])
+                nd = float(np.hypot(*d))
+                if nd > lim:
+                    d = d * lim / nd
+                smesh[j] = d
+                imeet[j] = True
+            if not imeet.any() or not np.any(np.hypot(*smesh.T) > 0.5):
+                break
+            if R.get('pl_garmonika') is True:                # узлы без своих линий идут за соседями по стенам (среднее по соседям: короткая стена у сдвинутого угла едет, а не поворачивается)
+                smesh = _garmonika(len(cent), idx, n, smesh, imeet)
+                a_src, b_dst = cent, cent + smesh
+            else:
+                a_src = cent[imeet]
+                b_dst = cent[imeet] + smesh[imeet]
+            diag = float(np.hypot(*(np.vstack([w for w in wcm for w in w]).max(0) - np.vstack([w for w in wcm for w in w]).min(0))))
+            eps = max(float(R['pl_mls_eps_cm']), 1e-3)
+            plan2 = _gnut(plan, geo, li, a_src, b_dst, k, eps, float(R['pl_mls_alpha']), R)
+            fm = PT.forma_iskazhenie(plan, plan2, dict(Rp, forma_iskazh_para_grad=float(R["pl_forma_para_grad"]), forma_fasad_cm=float(R["pl_forma_fasad_cm"])))
+            dl_cm = {w_.get('id'): float(np.hypot(*(wcm[q][1] - wcm[q][0]))) for q, w_ in enumerate(walls)}
+            fm['ugly_narusheno'] = [v for v in fm['ugly_narusheno'] if v['tip'] != 'para' or
+                                    math.sin(math.radians(abs(v['grad']))) * min(dl_cm.get(x, 1e9) for x in v['steny']) > float(R['pl_forma_para_cm'])]   # короткая стена: угол мал по смыслу, мерим сдвигом конца в см
+            plohie = _plohie(plan, plan2, geo, li, k, R)
+            vin = []
+            for v in sorted(fm['ugly_narusheno'], key=lambda v: -abs(v['grad'])) + sorted(fm['fasad_narusheno'], key=lambda v: -v['cm']):
+                cand = [x for x in v['steny'] if x not in otkat and any(walls[i].get('id') == x and nl[i]['status'] in ('tyanetsya', 'sledom') for i in range(n))]
+                if not cand:
+                    continue
+                cena_w = {walls[i].get('id'): nl[i].get('cena', 9.0) for i in range(n)}
+                vin.append((max(cand, key=lambda x: cena_w.get(x, 9.0)), 'форма: %s %s' % ('–'.join(v['steny']), ('%.1f°' % abs(v['grad'])) if 'grad' in v else ('фасад %.0f см' % v['cm']))))
+            for wid, why in plohie:
+                if wid not in vin:
+                    vin.append((wid, why))
+            vin = [(x if isinstance(x, tuple) else (x, 'форма')) for x in vin]
+            vin = [x for x in vin if x[0] not in otkat]
+            if not vin:
+                plan1 = plan2
+                zh['forma'] = {kl: fm[kl] for kl in ('ugol_max_grad', 'para_max_grad', 'fasad_max_cm', 'ostatok_rms_dolya')}
+                break
+            if krug >= int(R['pl_otkat_max']):
+                plan1 = plan
+                zh['svodka']['otkat_celikom'] = True
+                for r in nl:
+                    if r['status'] in ('tyanetsya', 'sledom'):
+                        r['status'] = 'otkat'
+                break
+            wid, why = vin[0]
+            otkat[wid] = why
+            for i, r in enumerate(nl):
+                if walls[i].get('id') == wid:
+                    r.update(status_do=r['status'], status='otkat', prichina='откат: ' + why)
+            sv['otkat'] += 1
+        for i, r in enumerate(nl):
+            zh['steny'].append(dict(id=walls[i].get('id'), **{kl: (round(v, 2) if isinstance(v, float) else v) for kl, v in r.items()}))
+    sv = zh['svodka']
+    sv['opory'] = sum(1 for r in zh['steny'] if r['status'] == 'na_linii')
+    t_old = float(R['pl_tol_staryj_m']) * 100.0 * s                   # стены, взятые в полосе дальше прежнего допуска 0,25 м (владелец TG 3428): сколько и куда встали
+    dal = [dict(id=r['id'], status=r['status'], smeshchenie_cm=round(max(abs(r['da']), abs(r['db'])) / s, 1), smeshchenie_cm_koncy=[round(r['da'] / s, 1), round(r['db'] / s, 1)])
+           for r in zh['steny'] if r.get('da') is not None and r.get('status_do', r['status']) == 'tyanetsya' and max(abs(r['da']), abs(r['db'])) > t_old]
+    sl = [dict(id=r['id'], smeshchenie_cm=round((r['da'] + r['db']) / 2.0 / s, 1), ot=r.get('ot'), razryv_cm=r.get('razryv_cm')) for r in zh['steny'] if r['status'] == 'sledom']
+    sv['sledom'] = {'vzyato': len(sl), 'sred_cm': round(float(np.mean([abs(x['smeshchenie_cm']) for x in sl])), 1) if sl else 0.0, 'steny': sl}     # стены, идущие следом за параллельными
+    sv['v_polose_dalshe'] ={'granica_m': float(R['pl_tol_staryj_m']), 'vzyato': len(dal), 'vstali': sum(1 for d in dal if d['status'] == 'tyanetsya'), 'steny': dal}
+    sv['tyanetsya'] = sum(1 for r in zh['steny'] if r['status'] == 'tyanetsya')
+    if plan1 is not plan:
+        _, topx2, s2, geo2 = _geo(plan1, fit, R)
+        for li, walls, wcm, opens in geo2:
+            nl2 = [nayti_liniyu(dt, _Stena(walls[i], wcm[i], opens.get(i), topx2, s2, k, R), s2, R) for i in range(len(walls))]
+            sv['na_linii_posle'] += sum(1 for r in nl2 if r['status'] == 'na_linii')
+    else:
+        sv['na_linii_posle'] = sv['na_linii_do']
+    return plan1, zh
+
+
+def _sledom(nl, sts, walls, s, R):
+    """СООСНОЕ ПРОДОЛЖЕНИЕ сдвинутой стены идёт следом (владелец TG 3429, 3438, 3439): если кусок стены сдвинулся, а дальше та же стена продолжается по той же линии (в т.ч. за проёмом/дверью), продолжение получает
+    тот же сдвиг, даже без своей полосы. Передача — вдоль стены по цепочке кусков: остановка на изломе (другой угол — не соосна) и на уступе (линия смещена вбок больше pl_ustup_cm — не соосна).
+    Параллельные стены других комнат сдвиг сами по себе не получают. Статус 'sledom', да=дб=сдвиг, 'ot' — от какой стены."""
+    n = len(sts)
+    ang = [math.degrees(math.atan2(st.u[1], st.u[0])) % 180.0 for st in sts]
+    ustup = float(R['pl_ustup_cm']) * s
+    razryv = float(R['pl_razryv_cm']) * s
+    src = {j for j in range(n) if nl[j]['status'] == 'tyanetsya' and abs((nl[j]['da'] + nl[j]['db']) / 2.0) >= float(R['pl_sled_min_px'])}
+    for _ in range(n):                                              # цепочка: кусок, получивший сдвиг, передаёт его дальше
+        novye = {}
+        for i in range(n):
+            if nl[i]['status'] not in ('net_linii', 'korotkaya', 'nejasno'):
+                continue
+            best = None
+            for j in src:
+                da_ = abs(ang[i] - ang[j])
+                if min(da_, 180.0 - da_) > float(R['pl_os_grad']):
+                    continue                                        # излом
+                a, b = sts[j], sts[i]
+                perp = [abs(float((p - a.p0) @ a.n)) for p in (b.p0, b.p1)]
+                if max(perp) > ustup:
+                    continue                                        # уступ
+                pr = [float((p - a.p0) @ a.u) for p in (b.p0, b.p1)]
+                gap = max(0.0, min(pr) - a.L, -max(pr))
+                if gap > razryv:
+                    continue                                        # не продолжение: далеко (за проёмом — можно)
+                if best is None or gap < best[0]:
+                    best = (gap, j, (nl[j]['da'] + nl[j]['db']) / 2.0 * float(a.n @ b.n))
+            if best is not None:
+                novye[i] = best
+        if not novye:
+            break
+        for i, (gap, j, d) in novye.items():
+            nl[i] = dict(nl[i], status='sledom', status_do=nl[i]['status'], da=d, db=d, ot=walls[j].get('id'), razryv_cm=round(gap / max(s, 1e-9), 1))
+            src.add(i)
+
+
+def _garmonika(m, idx, n, smesh, imeet):
+    """смещение свободных узлов — гармоническое продолжение по графу стен (каждый свободный узел — среднее своих соседей); закреплённые — как заданы. Компонента без закреплённых — 0."""
+    nb = [set() for _ in range(m)]
+    for i in range(n):
+        a, b = idx[(i, 0)], idx[(i, 1)]
+        if a != b:
+            nb[a].add(b)
+            nb[b].add(a)
+    free = [j for j in range(m) if not imeet[j]]
+    if not free:
+        return smesh
+    pos = {j: q for q, j in enumerate(free)}
+    Lm = np.zeros((len(free), len(free)))
+    rhs = np.zeros((len(free), 2))
+    for j in free:
+        q = pos[j]
+        Lm[q, q] = max(len(nb[j]), 1) + 1e-6
+        for o in nb[j]:
+            if o in pos:
+                Lm[q, pos[o]] -= 1.0
+            else:
+                rhs[q] += smesh[o]
+    out = smesh.copy()
+    out[free] = np.linalg.solve(Lm, rhs)
+    return out
+
+
+def _n_cm(st, wc, topx):
+    """нормаль st.n (px листа) → (единичная нормаль в плане, см на 1 px). Привязка — подобие: сдвиг d px вдоль st.n = d·см_на_px вдоль нормали плана."""
+    q = np.asarray(topx([wc[0], wc[0] + np.array([10.0, 0.0]), wc[0] + np.array([0.0, 10.0])]), float)
+    J = np.stack([(q[1] - q[0]) / 10.0, (q[2] - q[0]) / 10.0], 1)       # px = J @ cm + const
+    v = np.linalg.solve(J, st.n)
+    h = float(np.hypot(*v))
+    return v / max(h, 1e-9), h
+
+
+def _gnut(plan, geo, li, a_src, b_dst, k, eps, alpha, R):
+    """план после карты изгиба: концы стен, комнаты, мебель — через MLS; проёмы остаются на стенах (offset вдоль стены не трогаем)."""
+    out = copy.deepcopy(plan)
+    lv = out['levels'][li]
+
+    def f(P):
+        P = np.asarray(P, float).reshape(-1, 2) * k
+        Q = _mls(P, a_src, b_dst, eps, alpha) if len(a_src) >= 1 else P
+        return Q / k
+    for w in lv.get('walls') or []:
+        P = f([w['from'], w['to']])
+        w['from'], w['to'] = [round(float(v), 4) for v in P[0]], [round(float(v), 4) for v in P[1]]
+    for r in lv.get('rooms') or []:
+        if r.get('polygon'):
+            r['polygon'] = [[round(float(v), 4) for v in p] for p in f(r['polygon'])]
+    wl = {w.get('id'): w for w in lv.get('walls') or []}
+    for o in lv.get('openings') or []:                       # проём не вылезает за стену, укоротившуюся на пару см
+        w = wl.get(o.get('wall'))
+        if w is not None and o.get('offset') is not None and o.get('width') is not None:
+            L = float(np.hypot(*(np.array(w['to'], float) - np.array(w['from'], float))))
+            if float(o['offset']) + float(o['width']) > L:
+                o['offset'] = round(max(0.0, L - float(o['width'])), 4)
+    for fu in lv.get('furniture') or []:
+        if fu.get('center'):
+            fu['center'] = [round(float(v), 4) for v in f([fu['center']])[0]]
+    return out
+
+
+def _plohie(plan0, plan1, geo, li, k, R):
+    """стены, у которых после карты проёмы не влезают или длина изменилась сверх предела."""
+    out = []
+    w1 = {w.get('id'): w for w in plan1['levels'][li].get('walls') or []}
+    lv0 = plan0['levels'][li]
+    ids = {w.get('id'): w for w in lv0.get('walls') or []}
+    pro = {}
+    for o in lv0.get('openings') or []:
+        pro.setdefault(o.get('wall'), []).append(o)
+    for wid, w in ids.items():
+        v = w1[wid]
+        L0 = float(np.hypot(*(np.array(w['to']) - np.array(w['from'])))) * k
+        L1 = float(np.hypot(*(np.array(v['to']) - np.array(v['from'])))) * k
+        if abs(L1 - L0) > float(R['pl_dlina_izm_cm']):
+            out.append((wid, 'длина стены изменилась на %.0f см' % abs(L1 - L0)))
+            continue
+        for o in pro.get(wid, []):
+            if (float(o.get('offset', 0)) + float(o.get('width', 0))) * k > L1 + float(R['pl_proem_dopusk_cm']):
+                out.append((wid, 'проём не влезает'))
+                break
+    return out

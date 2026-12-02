@@ -2569,7 +2569,7 @@ def podtyazhka_vkl(path: Path | None = None) -> tuple:
     return (R.get('vkl_a') is True, R.get('vkl_b') is True) if isinstance(R, dict) else (False, False)
 
 
-def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None) -> dict | None:
+def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None, pl_switch: Path | None = None) -> dict | None:
     """Подтяжка стен плана агента к линиям листа (`etazhi/podtyazhka.py`; владелец TG 2865–2881): после замера толщины, ДО переходника и масштаба по площадям.
     План — `opus/plan-clean.json` (правила, цифры человека, толщина), привязка — `fit-ruki.json`/`fit.json` (её НЕ меняем; шаг 0 `vkl_shag0` — уточнённая по
     полосам привязка, тот же формат, своим файлом `fit-polosy.json` рядом, только для подтяжки; не принят — файла нет или found 'ne_prinyat');
@@ -2634,6 +2634,22 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         t_pt = time.time()
         plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt)
         log('подтяжка стен: замер и подтяжка %.1f с (потоков на полосы: %s)' % (time.time() - t_pt, R.get('polosa_potokov') or 1))
+        plast = None
+        try:                                               # «пластилин» (T-20261202-plastilin, плана § 16–17): после подтяжки и поиска формы стены к своим линиям листа, соседи плавно; ВЫКЛ — ничего не читает и не пишет
+            import plastilin as PL
+            Rpl = PL.load_rules(pl_switch)
+            if PL.vklyucheno(Rpl):
+                t_pl = time.time()
+                plan3, plast = PL.plastilin(plan2, g_pt, fit_pt, Rpl, Rp=R, bez=zam)
+                log('подтяжка стен: пластилин %.1f с — на своей линии %s → %s из %s, тянется %s, откатов %s' % (
+                    time.time() - t_pl, plast['svodka']['na_linii_do'], plast['svodka']['na_linii_posle'], plast['svodka']['vsego'], plast['svodka']['tyanetsya'], plast['svodka']['otkat']))
+                if plan3 is not plan2:
+                    _atomic(pc.with_name('plan-clean.do-plastilina.json'), json.dumps(plan2, ensure_ascii=False))
+                    plan2 = plan3
+                zh['plastilin'] = plast['svodka']
+                _atomic(pc.with_name('plastilin.json'), json.dumps(plast, ensure_ascii=False, indent=1, default=float) + '\n')
+        except Exception as e:  # noqa: BLE001
+            log('подтяжка стен: пластилин сбой %s: %s — план после подтяжки как есть' % (type(e).__name__, e))
         fpf = fp.with_name('fit-poisk.json')
         if poisk:                                          # положение принято — рядом с fit-ruki, тот же формат + гомография; сводка поиска — в журнал
             zh['poisk'] = {kl: poisk['poisk_info'].get(kl) for kl in ('ball_do', 'ball_posle', 'tip', 'metriki_do', 'metriki_posle')}
