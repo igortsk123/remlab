@@ -791,7 +791,7 @@ def forma_i_podtyanut(plan, g, fit, Rv=None, Rp=None, sheet=None, foto=False, ra
         plan1, zh1 = P.podtyanut(plan, g, fit, Rp, zamorozheny=zamorozheny, sheet=sheet)
     res = {'plan': plan1, 'zh': zh1, 'prinyato': False, 'prichina': None, 'plan1': plan1, 'zh1': zh1, 'plan2': None, 'zh2': None, 'g2': None, 'karta': None, 'info': {'metod': metod, 'foto': bool(foto)}}
     info = res['info']
-    kl = 'vkl_forma_b' if metod == 'B' else 'vkl_forma_v'
+    kl = {'B': 'vkl_forma_b', 'B2': 'vkl_forma_b2'}.get(metod, 'vkl_forma_v')
     if not Rv.get(kl):
         res['prichina'] = 'выключено'
         return res
@@ -819,6 +819,12 @@ def forma_i_podtyanut(plan, g, fit, Rv=None, Rp=None, sheet=None, foto=False, ra
             return res
         fun, itinfo = shape_context_tps(Pk, Qk, diag, Rv, Pp[::max(1, len(Pp) // 400)], ink_pts)
         info['it'] = itinfo
+    elif metod == 'B2':
+        fun, itinfo = ugly_stiki_tps(plan, g, fit, ink, S_plan, Rv)
+        info['it'] = itinfo
+        if fun is None:
+            res['prichina'] = 'Б2: ' + str(itinfo.get('prichina'))
+            return res
     else:
         sub = Pp[np.linspace(0, len(Pp) - 1, min(len(Pp), int(Rv['v_tochek_plan']))).astype(int)]
         fun, itinfo = cpd_nezhestkij(sub, ink_pts, diag, Rv)
@@ -862,3 +868,518 @@ def forma_i_podtyanut(plan, g, fit, Rv=None, Rp=None, sheet=None, foto=False, ra
         return res
     res.update(plan=plan2, zh=zh2, prinyato=True)
     return res
+
+
+# ---------- поиск формы плана на листе: повороты, подобие, гомография (T-20261202-4, rab-1 router; план § 17 п. 1) ----------
+
+def _rot(phi):
+    c, s = math.cos(phi), math.sin(phi)
+    return np.array([[c, -s], [s, c]])
+
+
+def _sim(Q, c, p):
+    """подобие поверх привязки: p = (ln κ, φ рад, τx, τy) вокруг центра c."""
+    return math.exp(p[0]) * (np.asarray(Q, float) - c) @ _rot(p[1]).T + c + np.array([p[2], p[3]])
+
+
+def _gom(Q, c1, diag, h):
+    """гомография в долях диагонали вокруг c1: h = (h11−1, h12, h13, h21, h22−1, h23, h31, h32); знаменатель не ниже 0,3 (за краем листа не уходит в ноль)."""
+    u = (np.asarray(Q, float) - c1) / diag
+    w = np.clip(1.0 + h[6] * u[:, 0] + h[7] * u[:, 1], 0.3, None)
+    x = ((1.0 + h[0]) * u[:, 0] + h[1] * u[:, 1] + h[2]) / w
+    y = (h[3] * u[:, 0] + (1.0 + h[4]) * u[:, 1] + h[5]) / w
+    return c1 + diag * np.stack([x, y], 1)
+
+
+def _d_dt(dt, P, cap):
+    """расстояние до чернил в точках P (билинейно); вне листа — cap."""
+    from scipy.ndimage import map_coordinates
+    H, W = dt.shape
+    d = map_coordinates(dt, [P[:, 1], P[:, 0]], order=1, mode='nearest')
+    out = (P[:, 0] < 0) | (P[:, 0] > W - 1) | (P[:, 1] < 0) | (P[:, 1] > H - 1)
+    return np.where(out, cap, d)
+
+
+def _cena(dt, P, cap):
+    return float(np.mean(_d_dt(dt, P, cap)))                    # dt здесь — карта цены, cap — цена вне листа
+
+
+def _kontekst_poiska(plan, g, fit, Rv):
+    """всё, что не зависит от кандидата: точки стен плана (px по привязке), концы стен, чернила, DT, облако чернил."""
+    P = _pod()
+    TL = _tl()
+    topx, s = TL.to_px_fn(fit)
+    Qf, K, bb = tochki_plana(plan, fit, float(Rv['forma_shag_px']))
+    ink = _inkmask(g)
+    dt = P.ink_dt(g)
+    ink_pts = tochki_chernil(ink, bb, float(Rv['forma_okno_dolya']) * 3, maxn=int(Rv['forma_chernil_max']))
+    cap = float(Rv['poisk_cap_px'])
+    hw = float(Rv['poisk_glubina_px'])
+    sd = _cv2().distanceTransform(ink.astype(np.uint8), _cv2().DIST_L2, 3)
+    cm = cap * np.tanh(dt / cap) + float(Rv['poisk_glubina_ves']) * (1.0 - np.minimum(sd, hw) / hw)       # цена поиска: усечённое расстояние до чернил + штраф у края полосы (середина толстой линии — минимум, плоская «долина» не гуляет)
+    return {'Qf': Qf, 'K': K, 'bb': bb, 's': float(s), 'ink': ink, 'dt': dt, 'cm': cm.astype(np.float32), 'ink_pts': ink_pts, 'shape': g.shape,
+            'diag': float(math.hypot(bb[2] - bb[0], bb[3] - bb[1])), 'c': Qf.mean(0)}
+
+
+def metriki_karty(fun, X, Rv):
+    """похожесть формы целиком при отображении fun (система плана по привязке → px исходного листа): доля стен на чернилах ≤ 3 px, chamfer в обе стороны (усечённый), IoU силуэтов.
+    Силуэт плана — стены по отображённым осям и толщине × местный масштаб (закрытие → заливка), силуэт листа — как у Б (`silhuet_lista` вокруг силуэта плана)."""
+    from scipy.spatial import cKDTree
+    cv2 = _cv2()
+    cap, tol = float(Rv['forma_cap_px']), float(Rv['forma_dolya_tol_px'])
+    Pm = fun(X['Qf'])
+    d = _d_dt(X['dt'], Pm, cap)
+    d2 = np.minimum(cKDTree(Pm).query(X['ink_pts'])[0], cap) if len(X['ink_pts']) else np.zeros(1)
+    m = np.zeros(X['shape'][:2], np.uint8)
+    for _k, (A, B, L, t) in X['K'].items():
+        Lpx = float(np.hypot(*(B - A)))
+        n = max(2, int(Lpx / 15.0) + 1)
+        pts = fun(A + (B - A) * np.linspace(0, 1, n)[:, None])
+        sc = float(np.hypot(*np.diff(pts, axis=0).T).sum()) / max(Lpx, 1e-6)
+        cv2.polylines(m, [np.round(pts).astype(np.int32)], False, 1, max(2, int(round((t or 12.0) * X['s'] * sc))))
+    k = max(5, int(Rv['forma_zakrytie_dolya'] * X['diag']) | 1)
+    S_plan = _zalit(m, k)
+    ys, xs = np.nonzero(S_plan)
+    if not len(xs):
+        return {'dolya': 0.0, 'chamfer_plan_list': cap, 'chamfer_list_plan': cap, 'iou': 0.0}
+    bbm = (float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max()))
+    S_list = silhuet_lista(X['ink'], S_plan, bbm, Rv)
+    inter, union = float(((S_list > 0) & (S_plan > 0)).sum()), float(((S_list > 0) | (S_plan > 0)).sum())
+    return {'dolya': round(float((d <= tol).mean()), 4), 'chamfer_plan_list': round(float(d.mean()), 2), 'chamfer_list_plan': round(float(d2.mean()), 2), 'iou': round(inter / max(union, 1.0), 4)}
+
+
+def _ball(m, Rv):
+    """одно число «похожести» для выбора между кандидатами: IoU минус вес × (chamfer в обе стороны)."""
+    return m['iou'] - float(Rv['poisk_ves_chamfer']) * (m['chamfer_plan_list'] + m['chamfer_list_plan'])
+
+
+def _homografiya(fun, bb):
+    """3×3 по отображению fun на сетке 3×3 рамки плана (композиция подобия и гомографии — точная гомография)."""
+    cv2 = _cv2()
+    xs, ys = np.linspace(bb[0], bb[2], 3), np.linspace(bb[1], bb[3], 3)
+    src = np.array([[x, y] for y in ys for x in xs], float)
+    Hm, _ = cv2.findHomography(src, fun(src), 0)
+    return Hm
+
+
+def _fun_H(Hm):
+    Hm = np.asarray(Hm, float)
+
+    def f(Q):
+        Q = np.asarray(Q, float).reshape(-1, 2)
+        w = np.clip(Q[:, 0] * Hm[2, 0] + Q[:, 1] * Hm[2, 1] + Hm[2, 2], 0.3, None)
+        return np.stack([(Q[:, 0] * Hm[0, 0] + Q[:, 1] * Hm[0, 1] + Hm[0, 2]) / w, (Q[:, 0] * Hm[1, 0] + Q[:, 1] * Hm[1, 1] + Hm[1, 2]) / w], 1)
+    return f
+
+
+def _proverki_gom(c1, diag, h, Q1, Rv):
+    """перспектива и площадь: знаменатель по рамке плана не меняется больше чем в poisk_persp_max раз, площадь рамки — в [min, max]."""
+    xs, ys = Q1[:, 0], Q1[:, 1]
+    cor = np.array([[xs.min(), ys.min()], [xs.max(), ys.min()], [xs.max(), ys.max()], [xs.min(), ys.max()]])
+    u = (cor - c1) / diag
+    w = 1.0 + h[6] * u[:, 0] + h[7] * u[:, 1]
+    if w.min() <= 0.3 or w.max() / w.min() > float(Rv['poisk_persp_max']):
+        return 'перспектива: знаменатель %.2f…%.2f' % (w.min(), w.max())
+    q = _gom(cor, c1, diag, h)
+
+    def pl(a):
+        return 0.5 * abs(float(np.dot(a[:, 0], np.roll(a[:, 1], -1)) - np.dot(a[:, 1], np.roll(a[:, 0], -1))))
+    r = pl(q) / max(pl(cor), 1e-9)
+    lo, hi = Rv['poisk_ploshchad']
+    if not (lo <= r <= hi):
+        return 'площадь рамки плана ×%.2f вне [%.2f, %.2f]' % (r, lo, hi)
+    return None
+
+
+def poisk_formy(plan, g, fit, Rv=None, Pn=None):
+    """поиск формы плана на листе (план § 17 п. 1): старты по повороту 0/90/180/270° (зеркало — только как в fit.flipy), масштаб по fit, по площадям комнат и по рамке чернил, центр — fit и рамка чернил;
+    на каждом старте подобие (Нелдер–Мид по chamfer), затем гомография (8 чисел, scipy least_squares, ограничения наклона и площади); выбор — IoU силуэтов и chamfer в обе стороны (`metriki_karty`).
+    → fit2 (dict: fit + 'gomografiya' 3×3 «система плана по привязке → px листа», 'podobie', 'poisk' с числами) или None, если заметно лучше исходного fit не вышло (причина — `poisk_formy.prichina`).
+    Выключатель `vkl_poisk_formy` проверяет вызывающий (функция — мерка, как остальные варианты)."""
+    from scipy.optimize import least_squares, minimize
+    Rv = Rv or load_rules()
+    poisk_formy.prichina = None
+    X = _kontekst_poiska(plan, g, fit, Rv)
+    Qf, dt, diag, c = X['Qf'], X['dt'], X['diag'], X['c']
+    cap = float(Rv["poisk_cap_px"])
+    cm, cout = X["cm"], float(Rv["poisk_cap_px"]) + float(Rv["poisk_glubina_ves"])
+    if len(Qf) < 20 or len(X['ink_pts']) < 50:
+        poisk_formy.prichina = 'мало точек: плана %d, чернил %d' % (len(Qf), len(X['ink_pts']))
+        return None
+    H_, W_ = g.shape[:2]
+    ys, xs = np.nonzero(X['ink'])
+    ib = (np.percentile(xs, 0.5), np.percentile(ys, 0.5), np.percentile(xs, 99.5), np.percentile(ys, 99.5))
+    ci = np.array([(ib[0] + ib[2]) / 2, (ib[1] + ib[3]) / 2])
+    # масштабы-кандидаты
+    s_fit = float(fit['scale_px_per_unit_cm'])
+    kap0 = {1.0}
+    try:
+        import podgonka
+        m2 = podgonka.summa_komnat_m2(plan)
+        cv2 = _cv2()
+        sil = _zalit(X['ink'].astype(np.uint8), max(5, int(0.03 * math.hypot(W_, H_)) | 1))
+        a_px = float(sil.sum())
+        if m2 and 0.02 * H_ * W_ < a_px < 0.9 * H_ * W_:
+            kap0.add(math.sqrt(a_px / (m2 * 1e4)) / s_fit)
+    except Exception:
+        pass
+    m0 = metriki_karty(lambda Q: np.asarray(Q, float), X, Rv)
+    cands = []
+    for phi_g in Rv['poisk_fi_start_grad']:
+        phi = math.radians(phi_g)
+        Qr = (Qf - c) @ _rot(phi).T
+        bw, bh = np.ptp(Qr[:, 0]), np.ptp(Qr[:, 1])
+        kb = min((ib[2] - ib[0]) / max(bw, 1e-6), (ib[3] - ib[1]) / max(bh, 1e-6))
+        kaps = sorted({round(k * f, 4) for k in (kap0 | {kb}) for f in Rv['poisk_masshtab_mnozh']})
+        stp = float(Rv['poisk_setka_dolya']) * diag
+        nn = int(Rv['poisk_setka_n'])
+        grid = []
+        for cen in (c, ci):
+            for k in kaps:
+                for ix in range(-nn, nn + 1):
+                    for iy in range(-nn, nn + 1):
+                        p = np.array([math.log(k), phi, cen[0] - c[0] + ix * stp, cen[1] - c[1] + iy * stp])
+                        grid.append((_cena(cm, _sim(Qf, c, p), cout), p))
+        grid.sort(key=lambda a: a[0])
+        pick = []
+        for cs, p in grid:
+            if all(abs(p[0] - q[0]) > 0.05 or np.hypot(p[2] - q[2], p[3] - q[3]) > 0.05 * diag for q in pick):
+                pick.append(p)
+            if len(pick) >= int(Rv['poisk_starty_na_ugol']):
+                break
+        for p0 in pick:
+            r = minimize(lambda p: _cena(cm, _sim(Qf, c, p), cout), p0, method='Nelder-Mead',
+                         options={'maxiter': int(Rv['poisk_nm_iter']), 'xatol': 1e-3, 'fatol': 1e-3,
+                                  'initial_simplex': np.array([p0, p0 + [0.04, 0, 0, 0], p0 + [0, 0.03, 0, 0], p0 + [0, 0, 0.02 * diag, 0], p0 + [0, 0, 0, 0.02 * diag]])})
+            cands.append((float(r.fun), r.x, phi_g))
+    cands.sort(key=lambda a: a[0])
+    uniq = []                                                       # разные «бассейны», а не десять копий одного: иначе лучший по форме остаётся за бортом (находка: сдвиг листа на 8 px)
+    for cs, p, phi_g in cands:
+        if all(abs(p[0] - q[1][0]) > 0.03 or abs(p[1] - q[1][1]) > math.radians(1.5) or np.hypot(p[2] - q[1][2], p[3] - q[1][3]) > 0.03 * diag for q in uniq):
+            uniq.append((cs, p, phi_g))
+    cands = uniq
+    # гомография и оценка — для лучших по цене подобия (не больше poisk_kandidatov)
+    itog = []
+    N = len(Qf)
+    lam = float(Rv['poisk_lam'])
+    for cs, p, phi_g in cands[:int(Rv['poisk_kandidatov'])]:
+        Q1 = _sim(Qf, c, p)
+        c1 = Q1.mean(0)
+        podobie = {'kappa': round(math.exp(p[0]), 4), 'phi_grad': round(math.degrees(p[1]), 2), 'tau_px': [round(float(p[2]), 1), round(float(p[3]), 1)], 'start_phi': phi_g, 'cena_podobiya': round(cs, 3)}
+        variants = [('podobie', lambda Q, p=p: _sim(Q, c, p), None)]
+
+        def res(h, Q1=Q1, c1=c1):
+            d = _d_dt(cm, _gom(Q1, c1, diag, h), cout)
+            return np.concatenate([d / math.sqrt(N), lam * h])
+        lim = np.array([0.35] * 6 + [float(Rv['poisk_persp_lim'])] * 2)
+        try:
+            sol = least_squares(res, np.zeros(8), bounds=(-lim, lim), loss='soft_l1', f_scale=cap / 3.0 / math.sqrt(N), max_nfev=int(Rv['poisk_lsq_nfev']))
+            h = sol.x
+            bad = _proverki_gom(c1, diag, h, Q1, Rv)
+            if bad is None:
+                variants.append(('gomografiya', lambda Q, p=p, c1=c1, h=h: _gom(_sim(Q, c, p), c1, diag, h), h))
+            else:
+                podobie['gomografiya_otkaz'] = bad
+        except Exception as e:                                       # вырожденный кандидат — только подобие
+            podobie['gomografiya_otkaz'] = 'least_squares: %s' % e
+        for tip, fun, h in variants:
+            m = metriki_karty(fun, X, Rv)
+            itog.append({'tip': tip, 'fun': fun, 'm': m, 'ball': _ball(m, Rv), 'podobie': podobie, 'h': None if h is None else [round(float(v), 4) for v in h]})
+    if not itog:
+        poisk_formy.prichina = 'нет кандидатов'
+        return None
+    b0 = _ball(m0, Rv)
+    itog.sort(key=lambda a: -a['ball'])
+    best = itog[0]
+    for a in itog[1:]:                                              # из почти равных — простейший (подобие)
+        if a['tip'] == 'podobie' and a['ball'] >= best['ball'] - float(Rv['poisk_prosto_dopusk']) and best['tip'] != 'podobie':
+            best = a
+            break
+    m1 = best['m']
+    info = {'metriki_do': m0, 'metriki_posle': m1, 'ball_do': round(b0, 4), 'ball_posle': round(best['ball'], 4), 'tip': best['tip'], 'podobie': best['podobie'], 'h': best['h'],
+            'kandidaty': [{'tip': a['tip'], 'ball': round(a['ball'], 4), 'iou': a['m']['iou'], 'dolya': a['m']['dolya'], 'pl': a['m']['chamfer_plan_list'], 'lp': a['m']['chamfer_list_plan'], 'phi': a['podobie']['start_phi']} for a in itog[:8]]}
+    ok_ball = best['ball'] >= b0 + float(Rv['poisk_prirost_ball'])
+    ok_dolya = m1['dolya'] >= m0['dolya'] - float(Rv['forma_dolya_dopusk'])
+    ok_cham = m1['chamfer_plan_list'] <= m0['chamfer_plan_list'] + float(Rv['poisk_chamfer_dopusk']) and m1['chamfer_list_plan'] <= m0['chamfer_list_plan'] + float(Rv['poisk_chamfer_dopusk'])
+    if not (ok_ball and ok_dolya and ok_cham):
+        poisk_formy.prichina = 'заметно лучше исходного fit не вышло: балл %.3f → %.3f (нужно +%.2f), IoU %.3f → %.3f, доля %.3f → %.3f, chamfer %.2f/%.2f → %.2f/%.2f' % (
+            b0, best['ball'], Rv['poisk_prirost_ball'], m0['iou'], m1['iou'], m0['dolya'], m1['dolya'], m0['chamfer_plan_list'], m0['chamfer_list_plan'], m1['chamfer_plan_list'], m1['chamfer_list_plan'])
+        poisk_formy.info = info
+        return None
+    Hm = _homografiya(best['fun'], X['bb'])
+    poisk_formy.info = info
+    return dict(fit, gomografiya=[[float(v) for v in row] for row in Hm], podobie=best['podobie'], poisk=info)
+
+
+poisk_formy.prichina = None
+poisk_formy.info = None
+
+
+def list_po_fit2(g, fit2, Rv):
+    """лист заново по найденной гомографии: система плана (по привязке) → исходный лист; → (g2, karta, fun). Точки плана по fit2 лежат на чернилах g2."""
+    fun = _fun_H(fit2['gomografiya'])
+    sh = fit2['sheet_px'] if fit2.get('sheet_px') else None
+    bb = (0.0, 0.0, float(g.shape[1]), float(g.shape[0]))
+    kt = karta_polya(fun, g.shape, Rv, bb)
+    return primenit(g, kt, Rv['fon_ostalnoe']), kt, fun
+
+
+# ---------- Б2: пары по углам и стыкам плана (T-20261202-4, дополнение директора; владелец TG 3374 «считать форму на листе верной и гнуть план под неё») ----------
+
+def uzly_plana(plan, fit, Rv):
+    """узлы плана в px по привязке: концы стен, слитые в пределах b2_stik_cm, плюс примыкание конца стены к середине другой (Т-стык).
+    → [{'p': [x,y], 'inc': [(ключ стены, конец 0/1/None, единичный вектор от узла вдоль стены, доступная длина px)], 'ugol': bool (угол: есть две стены под ≥ b2_ugol_min_grad), 't_px': средняя толщина}]."""
+    TL = _tl()
+    topx, s = TL.to_px_fn(fit)
+    K = _koncy(plan, topx)
+    tol = float(Rv['b2_stik_cm']) * s
+    ends = []
+    for k, (A, B, L, t) in K.items():
+        ends.append((A, k, 0))
+        ends.append((B, k, 1))
+    par = list(range(len(ends)))
+
+    def fnd(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+    for i in range(len(ends)):
+        for j in range(i + 1, len(ends)):
+            if float(np.hypot(*(ends[i][0] - ends[j][0]))) <= tol:
+                par[fnd(i)] = fnd(j)
+    gr = {}
+    for i in range(len(ends)):
+        gr.setdefault(fnd(i), []).append(i)
+    nodes = []
+    smin = math.sin(math.radians(float(Rv['b2_ugol_min_grad'])))
+    for mem in gr.values():
+        p = np.mean([ends[i][0] for i in mem], 0)
+        inc, have = [], set()
+        for i in mem:
+            _pt, k, e = ends[i]
+            A, B, L, t = K[k]
+            other = B if e == 0 else A
+            dv = other - p
+            n = float(np.hypot(*dv))
+            if n > 1e-6:
+                inc.append((k, e, dv / n, n))
+                have.add(k)
+        for k, (A, B, L, t) in K.items():
+            if k in have:
+                continue
+            ab = B - A
+            n2 = float(ab @ ab)
+            if n2 < 1e-6:
+                continue
+            tt = float((p - A) @ ab / n2)
+            if 0.02 < tt < 0.98 and float(np.hypot(*(A + ab * tt - p))) <= tol:
+                n = math.sqrt(n2)
+                inc.append((k, None, ab / n, tt * n))
+                inc.append((k, None, -ab / n, (1 - tt) * n))
+        ugol = any(abs(a[2][0] * b[2][1] - a[2][1] * b[2][0]) >= smin for ia, a in enumerate(inc) for b in inc[ia + 1:])
+        tpx = float(np.mean([K[k][3] for k, *_r in inc])) * s if inc else 0.0
+        nodes.append({'p': p, 'inc': inc, 'ugol': bool(ugol), 't_px': tpx})
+    ks = list(K)                                                   # пересечения стен насквозь (крест без общего конца)
+    for ia, ka in enumerate(ks):
+        A1, B1 = K[ka][0], K[ka][1]
+        d1 = B1 - A1
+        for kb in ks[ia + 1:]:
+            A2, B2 = K[kb][0], K[kb][1]
+            d2 = B2 - A2
+            den = d1[0] * d2[1] - d1[1] * d2[0]
+            if abs(den) < 1e-9:
+                continue
+            dA = A2 - A1
+            t1 = (dA[0] * d2[1] - dA[1] * d2[0]) / den
+            t2 = (dA[0] * d1[1] - dA[1] * d1[0]) / den
+            if not (0.02 < t1 < 0.98 and 0.02 < t2 < 0.98):
+                continue
+            p = A1 + d1 * t1
+            if any(float(np.hypot(*(p - nd['p']))) <= tol for nd in nodes):
+                continue
+            n1, n2_ = float(np.hypot(*d1)), float(np.hypot(*d2))
+            inc = [(ka, None, d1 / n1, t1 * n1), (ka, None, -d1 / n1, (1 - t1) * n1), (kb, None, d2 / n2_, t2 * n2_), (kb, None, -d2 / n2_, (1 - t2) * n2_)]
+            nodes.append({'p': p, 'inc': inc, 'ugol': abs(den) / (n1 * n2_) >= smin, 't_px': float(np.mean([K[ka][3], K[kb][3]])) * s})
+    return nodes
+
+
+def _utochnit_uzel(node, blur, r_px, luch_px, lam_pr=0.15):
+    """положение узла на листе: сдвиг, при котором оси стен, сходящихся в узле (звезда), ложатся на середину чернильных полос; → (сдвиг, значение, второй максимум вдали от первого)."""
+    from scipy.ndimage import map_coordinates
+    rel = []
+    for _k, _e, dv, Lpx in node['inc']:
+        ts = np.arange(4.0, min(luch_px, 0.6 * Lpx) + 1e-6, 2.0)
+        if len(ts):
+            rel.append(dv[None, :] * ts[:, None])
+    if not rel:
+        return None
+    rel = np.concatenate(rel)
+    st = 1.5
+    o = np.arange(-r_px, r_px + 1e-6, st)
+    ox, oy = np.meshgrid(o, o)
+    off = np.stack([ox.ravel(), oy.ravel()], 1)
+    pos = node['p'][None, None, :] + off[:, None, :] + rel[None, :, :]
+    v = map_coordinates(blur, [pos[..., 1].ravel(), pos[..., 0].ravel()], order=1, mode='constant', cval=0.0).reshape(len(off), len(rel)).mean(1)
+    v = v - lam_pr * np.hypot(*off.T) / max(r_px, 1e-6)                # слабое предпочтение ближайшего: там, где чернил много везде, узел остаётся у привязки
+    i = int(np.argmax(v))
+    near = np.hypot(*(off - off[i]).T) <= 5.0
+    plato = near & (v >= v[i] - 0.02)                                 # толстая полоса: берём середину площадки, а не случайный край
+    far = ~near
+    v2 = float(v[far].max()) if far.any() else 0.0
+    return off[plato].mean(0), float(v[i]), v2
+
+
+def _poryadok_ok(src, dst, ordr, orient0):
+    """порядок обхода контура: найденные углы в порядке контура плана образуют простой многоугольник того же направления обхода (без перестановок)."""
+    if len(ordr) < 4:
+        return True
+    from shapely.geometry import Polygon
+    pg = Polygon([tuple(dst[i]) for i in ordr])
+    if not pg.is_valid:
+        return False
+    a = 0.5 * float(sum(dst[ordr[i]][0] * dst[ordr[(i + 1) % len(ordr)]][1] - dst[ordr[(i + 1) % len(ordr)]][0] * dst[ordr[i]][1] for i in range(len(ordr))))
+    return a * orient0 > 0
+
+
+def ugly_stiki_tps(plan, g, fit, ink, S_plan, Rv):
+    """Б2: пары «угол/стык плана → найденный угол/стык на листе» вместо равномерных точек силуэта. Узел плана ищется на листе в окне b2_radius_dolya·диагональ вокруг положения по привязке:
+    звезда осей сходящихся стен ложится на середину чернильных полос (размытие под толщину стен), берётся, если плотность ≥ b2_plotnost_min и максимум единственный (второй вдали ≤ первый − b2_unikalnost).
+    Часть силуэта листа, которой нет в плане (балкон, шахта вне комнат плана), пар не даёт — пары исходят из узлов плана. Порядок: углы наружного контура плана (узлы у контура силуэта) в порядке обхода дают
+    простой многоугольник того же направления; нарушившие порядок снимаются по одному (наибольший выброс от медианы соседей). Стены между найденными концами — прямые (промежуточные точки на линейной интерполяции сдвигов концов);
+    TPS (thin plate, сильная гладкость b2_gladkost) — только по этим парам и 4 углам листа с нулевым сдвигом. → (f(Q): система плана → лист | None, info)."""
+    from scipy.interpolate import RBFInterpolator
+    cv2 = _cv2()
+    TL = _tl()
+    topx, s = TL.to_px_fn(fit)
+    Pp, K, bb = tochki_plana(plan, fit, float(Rv['forma_shag_px']))
+    diag = float(math.hypot(bb[2] - bb[0], bb[3] - bb[1]))
+    nodes = [nd for nd in uzly_plana(plan, fit, Rv) if nd['ugol']]
+    info = {'uglov_v_plane': len(nodes)}
+    if len(nodes) < int(Rv['b2_par_min']):
+        info['prichina'] = 'в плане мало углов/стыков: %d' % len(nodes)
+        return None, info
+    dt = _pod().ink_dt(g)
+    hw = float(Rv['b2_glubina_px'])
+    sd = cv2.distanceTransform(ink.astype(np.uint8), cv2.DIST_L2, 3)                 # глубина внутри чернил: середина толстой полосы ценится выше края
+    sc_map = (np.exp(-(np.minimum(dt, 60.0) / float(Rv['b2_sigma_px'])) ** 2) * (1.0 + 0.5 * np.minimum(sd, hw) / hw) / 1.5).astype(np.float32)   # ≤ 1; спад с расстоянием до чернил — не зависит от толщины линии на фото
+    r_px = float(Rv['b2_radius_dolya']) * diag
+    found = {}
+    diag_l = []
+    info['uzly'] = diag_l
+    for i, nd in enumerate(nodes):
+        r = _utochnit_uzel(nd, sc_map, r_px, float(Rv["b2_luch_px"]), float(Rv["b2_prior"]))
+        if r is None:
+            continue
+        off, v1, v2 = r
+        diag_l.append([i, [round(float(nd['p'][0])), round(float(nd['p'][1]))], round(v1, 2), round(v2, 2), [float(off[0]), float(off[1])]])
+        if v1 >= float(Rv['b2_plotnost_min']) and v1 - v2 >= float(Rv['b2_unikalnost']):
+            found[i] = off
+    info['naideno'] = len(found)
+    if len(found) < int(Rv['b2_par_min']) or len(found) < float(Rv['b2_dolya_min']) * len(nodes):
+        info['prichina'] = 'на листе найдено %d из %d углов/стыков' % (len(found), len(nodes))
+        return None, info
+    idx = sorted(found)
+    # выбросы: сдвиг пары сильно отличается от медианы ближайших пар
+    P0 = np.array([nodes[i]['p'] for i in idx])
+    T0 = np.array([found[i] for i in idx])
+    keep = np.ones(len(idx), bool)
+    for _ in range(3):
+        for a in range(len(idx)):
+            if not keep[a]:
+                continue
+            dd = np.hypot(*(P0 - P0[a]).T)
+            nb = [b for b in np.argsort(dd) if b != a and keep[b]][:5]
+            if len(nb) >= 3 and float(np.hypot(*(T0[a] - np.median(T0[nb], 0)))) > float(Rv['b2_vybros_px']):
+                keep[a] = False
+    # порядок обхода контура
+    cont = kontur(S_plan, 400)
+    outer = []
+    if len(cont):
+        for a in range(len(idx)):
+            if keep[a]:
+                dc = np.hypot(*(cont - P0[a]).T)
+                if float(dc.min()) <= float(Rv['b2_kontur_dolya']) * diag:
+                    outer.append((int(np.argmin(dc)), a))
+    outer.sort()
+    ordr = [a for _p, a in outer]
+    dst = P0 + T0
+    orient0 = 0.0
+    if len(ordr) >= 4:
+        orient0 = 0.5 * float(sum(P0[ordr[i]][0] * P0[ordr[(i + 1) % len(ordr)]][1] - P0[ordr[(i + 1) % len(ordr)]][0] * P0[ordr[i]][1] for i in range(len(ordr))))
+        orient0 = 1.0 if orient0 > 0 else -1.0
+    snyato = 0
+    while len(ordr) >= 4 and not _poryadok_ok(P0, dst, ordr, orient0) and snyato < 10:
+        med = np.median(T0[ordr], 0)
+        worst = max(ordr, key=lambda a: float(np.hypot(*(T0[a] - med))))
+        keep[worst] = False
+        ordr.remove(worst)
+        snyato += 1
+    info.update(vybrosy=int((~keep).sum()), kontur_par=len(ordr), poryadok_snyato=snyato)
+    if keep.sum() < int(Rv['b2_par_min']):
+        info['prichina'] = 'после выбросов пар %d' % int(keep.sum())
+        return None, info
+    kept = [idx[a] for a in range(len(idx)) if keep[a]]
+    src = [nodes[i]['p'] for i in kept]
+    dsp = [found[i] for i in kept]
+    # прямые стены между найденными концами: промежуточные точки с линейно интерполированным сдвигом
+    end_of = {}
+    for i in kept:
+        for k, e, _dv, _L in nodes[i]['inc']:
+            if e is not None:
+                end_of.setdefault(k, {})[e] = i
+    npr = 0
+    for k, d in end_of.items():
+        if 0 in d and 1 in d and d[0] != d[1]:
+            A, B = nodes[d[0]]['p'], nodes[d[1]]['p']
+            for t in (0.25, 0.5, 0.75):
+                src.append(A + (B - A) * t)
+                dsp.append(found[d[0]] * (1 - t) + found[d[1]] * t)
+                npr += 1
+    H_, W_ = g.shape[:2]
+    for cx, cy in ((0, 0), (W_ - 1, 0), (W_ - 1, H_ - 1), (0, H_ - 1)):
+        src.append(np.array([cx, cy], float))
+        dsp.append(np.zeros(2))
+    src, dsp = np.array(src, float), np.array(dsp, float)
+    f = RBFInterpolator(src / diag, dsp / diag, kernel='thin_plate_spline', smoothing=float(Rv['b2_gladkost']), degree=1)
+    info.update(par=len(kept), promezhutochnyh=npr, sdvig_cm_max=round(float(np.hypot(*np.array(dsp[:len(kept)]).T).max()) / max(s, 1e-9), 1), sdvig_px_max=round(float(np.hypot(*np.array(dsp[:len(kept)]).T).max()), 1))
+    return (lambda X: np.asarray(X, float) + f(np.asarray(X, float) / diag) * diag), info
+
+
+# ---------- цепочка: поиск формы → лист по гомографии → шаг 1 → Б / Б2 ----------
+
+def poisk_i_forma(plan, g, fit, Rv=None, Rp=None, sheet=None, rabota=None, zamorozheny=(), metod='B'):
+    """цепочка T-20261202-4: `poisk_formy` → лист g2 по найденной гомографии (план остаётся в системе привязки) → шаг 1 на g2 → вариант Б (`'B'`) или Б2 (`'B2'`) от нового положения.
+    Без встройки в /try. → dict: 'fit2' (None — поиск ничего не дал: тогда всё как до поиска), 'g2', 'fun' (система плана → px ИСХОДНОГО листа после поиска и после Б/Б2, если взято),
+    'poisk_info', 'step1' (plan, zh на g2 или на исходном), 'forma' (результат `forma_i_podtyanut` или None)."""
+    Rv = Rv or load_rules()
+    P = _pod()
+    Rp = Rp or P.load_rules()
+    rab = Path(rabota) if rabota else Path(tempfile.mkdtemp(prefix='poisk-'))
+    rab.mkdir(parents=True, exist_ok=True)
+    out = {'fit2': None, 'g2': None, 'fun': None, 'poisk_prichina': None, 'poisk_info': None, 'step1': None, 'forma': None, 'forma_prinyata': False}
+    fit2 = poisk_formy(plan, g, fit, Rv)
+    out['poisk_prichina'], out['poisk_info'] = poisk_formy.prichina, poisk_formy.info
+    cv2 = _cv2()
+    if fit2 is None:
+        out['step1'] = P.podtyanut(plan, g, fit, Rp, zamorozheny=zamorozheny, sheet=sheet)
+        return out
+    g2, kt, funH = list_po_fit2(g, fit2, Rv)
+    sheet2 = str(rab / 'list-poisk.png')
+    cv2.imwrite(sheet2, g2)
+    d2 = dolya_na_chernilah(plan, g2, fit)
+    fit_g2 = dict(fit, inliers_share_le_3px=round(d2, 4)) if d2 is not None else fit
+    fit2['inliers_share_le_3px'] = fit_g2.get('inliers_share_le_3px')
+    out.update(fit2=fit2, g2=g2, fun=funH, fit_g2=fit_g2, sheet2=sheet2, dolya_g2=d2)
+    plan1, zh1 = P.podtyanut(plan, g2, fit_g2, Rp, zamorozheny=zamorozheny, sheet=sheet2)
+    out['step1'] = (plan1, zh1)
+    Rb = dict(Rv, vkl_forma_b=True, vkl_forma_b2=True, tolko_foto_izgib=False)
+    fr = forma_i_podtyanut(plan, g2, fit_g2, Rb, Rp, sheet=sheet2, foto=True, rabota=str(rab / 'forma'), zh1=zh1, plan1=plan1, metod=metod, zamorozheny=zamorozheny)
+    out['forma'] = fr
+    if fr['prinyato'] and fr.get('karta') is not None:
+        ktb = fr['karta']
+        out['fun'] = lambda Q, ktb=ktb, funH=funH: funH(obratno_na_list(ktb, Q))
+        out['forma_prinyata'] = True
+    else:
+        out['fun'] = funH
+    return out
