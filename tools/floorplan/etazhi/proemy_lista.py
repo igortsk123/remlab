@@ -7,7 +7,7 @@
      дают оба кольца, дуга — только своё). Лист считается «рисующим дуги», если у ≥ `etalonov_min` внутренних дверей и у ≥ `dolya_etalonov` их общего числа
      дуга есть. Тогда внутренняя дверь без дуги → `passage` (план для 3D). Хороший молчит: лист без дуг (крестики БТИ, низкое разрешение), мало эталонов,
      наружная дверь, дверь с дугой — план как был. Ничего не удаляется: дверь превращается в проход той же ширины на той же стене.
-  2. `otkryvanie` — сторона открывания (9000008). Дуга на листе ясная (`dugi_min`, отрыв от второй по силе пары `zapas_vtoroj`) — сторона и петля как на листе
+  2. `otkryvanie` — сторона открывания (9000008). Дуга на листе ясная (`dugi_min`, отрыв одной стороны от другой `zapas_storony`; петля — если одна из двух петель стороны сильнее другой на `zapas_petli`, иначе пишется одна сторона) — сторона и петля как на листе
      (`swing.src = list`). Не видно: входная — наружу (`vhod`); внутренняя между коридором/холлом и комнатой — в коридор (`koridor`), в комнату — только если в коридоре
      створке не хватает места: сектор радиуса «ширина + запас» вне пола коридора (`mesto`). Сторона записана на проёме плана ОТНОСИТЕЛЬНО стены
      (`swing = {side: ±1 к нормали (−uy, ux), hinge: a|b — конец стены, у которого петля}`) — подтяжка стен её не ломает; `v_result` переводит в вектор результата.
@@ -135,7 +135,7 @@ def vid_znachka(ev: dict, gap: float, w: float, pr=None) -> str:
     ks = sorted(ev, key=ev.get, reverse=True)
     top = ev[ks[0]]
     if top >= float(pr['dugi_sil']):
-        return 'dvustvorchataya' if w >= 1.0 and ev[ks[1]] >= 0.4 and ks[1][0] != ks[0][0] else 'duga'
+        return 'dvustvorchataya' if w >= float(pr['dvustv_m']) and ev[ks[1]] >= float(pr['dvustv_vtoraya']) and ks[1][0] != ks[0][0] else 'duga'
     if top >= float(pr['risunok_min']):
         return 'neyasno'
     return 'v_shcheli' if gap >= float(pr['risunok_min']) else 'pusto'
@@ -145,6 +145,23 @@ def storona_dugi(ev: dict) -> tuple:
     """(лучшая пара (e, s), сила, сила второй по силе пары)."""
     k = max(ev, key=lambda x: ev[x])
     return k, ev[k], max(v for x, v in ev.items() if x != k)
+
+
+def storona_i_petlya(ev: dict, pr=None) -> dict | None:
+    """Сторона и петля по дуге листа → {'side': ±1[, 'hinge': 'a'|'b']} или None (дуги нет / двусмысленна).
+    Сторона и петля решаются ОТДЕЛЬНО (T-20261202-1, цикл 4; Ran0 санузел 4,5: ясная дуга в санузле, но обе петли той же стороны дали 0,62 и 0,56 — прежнее «лучшая пара
+    сильнее ВСЕХ других на 0,2» отбрасывало и сторону): сторона — лучшая из двух петель каждой стороны (`dugi_min` и отрыв от другой стороны ≥ `zapas_storony`);
+    петля — только если и на этой стороне одна из двух петель сильнее другой на `zapas_petli` (иначе её выберет расстановка: «не выдумывать»)."""
+    pr = PRAVILA if pr is None else pr
+    sila = {s: max(ev[(0, s)], ev[(1, s)]) for s in (1, -1)}
+    s = 1 if sila[1] >= sila[-1] else -1
+    if sila[s] < float(pr['dugi_min']) or sila[s] - sila[-s] < float(pr['zapas_storony']):
+        return None
+    e = 0 if ev[(0, s)] >= ev[(1, s)] else 1
+    out = {'side': s}
+    if sila[s] - ev[(1 - e, s)] >= float(pr['zapas_petli']):
+        out['hinge'] = 'a' if e == 0 else 'b'
+    return out
 
 
 # ───────────────────────── план: геометрия проёмов ─────────────────────────
@@ -301,11 +318,12 @@ def _otkryvanie(lv, gs, rooms, pr, rep):
         o = g['o']
         if o.get('type') != 'door':
             continue
-        (e, s), sila, vt = g['best'], g['sila'], g['vtoraya']
+        sila = g['sila']
         sw = None
-        if rep['stil'] == 'dugi' and g.get('sheet_ok') and sila >= float(pr['dugi_min']) and sila - vt >= float(pr['zapas_vtoroj']):
-            sw = {'side': int(s), 'hinge': 'a' if e == 0 else 'b', 'src': 'list'}
-            kuda = None
+        lst = storona_i_petlya(g['ev'], pr) if rep['stil'] == 'dugi' and g.get('sheet_ok') else None
+        if lst:
+            sw = {**lst, 'src': 'list'}
+            kuda = None if 'hinge' in lst else 'сторона по листу, петлю выберет расстановка'
         elif g is vhodnaya and pr.get('vhodnaya_naruzhu'):
             side = next((i for i, r in zip((1, -1), g['sides']) if r is None), None)
             if side is None:                                    # снаружи комната (подъезд нарисован) — наружу = к ней

@@ -325,3 +325,49 @@ def test_reestr_stroki_est():
         assert r['test_positive'] and r['test_negative']
         for t in (r['test_positive'], r['test_negative']):
             assert t.rsplit('::', 1)[-1] in (ROOT / 'tests' / 'floorplan' / 'test_proemy_lista.py').read_text(encoding='utf-8')
+
+
+# ───────── цикл 4 (T-20261202-1): сторона и петля решаются отдельно; сторона не зависит от направления стены ─────────
+
+D1B = (3, 1.3, 270, 360)       # вторая петля той же стороны (в R1, петля у y = 1,3): вместе с D1 даёт две равные дуги одной стороны — как санузел 4,5 листа Ran0
+
+
+def test_storona_bez_petli_obe_petli_odnoj_storony():
+    # у двери обе петли одной стороны дают близкие дуги: сторона ясна (в R1), петля — нет: пишем только сторону, петлю выберет расстановка
+    p, p2, rep, _ = run(sheet([D1, D1B, D2, D3, D4]))
+    sw = ops(p2)['d1']['swing']
+    assert sw == {'side': -1, 'src': 'list'}
+
+
+def test_storona_bez_petli_staroe_pravilo_teryalo_storonu():
+    # −контроль: с порогом отрыва сторон выше любого возможного (как прежнее «лучшая пара сильнее ВСЕХ других») сторона теряется и работает правило коридора
+    p, p2, rep, _ = run(sheet([D1, D1B, D2, D3, D4]), pr=dict(VKL, zapas_storony=0.99))
+    assert ops(p2)['d1']['swing'] == {'side': 1, 'src': 'koridor'}
+
+
+def test_storona_ne_zavisit_ot_napravleniya_steny():
+    # одна и та же дверь на стене a→b и b→a: в итоге (вектор n и петля h) — одно и то же, как нарисована дуга
+    def itog(p2):
+        res = {'panels': [PTR.convert_level(p2['levels'][0], 100.0, 0, [])]}
+        assert PL.v_result(res, p2) >= 1
+        return next(o['swing'] for o in res['panels'][0]['openings'] if (round(o['c'][0]), round(o['c'][1])) == (300, 90))
+    g = sheet([D1, D2, D3, D4])
+    p, p2, rep, _ = run(g)
+    obratnaya = plan()
+    for w in obratnaya['levels'][0]['walls']:
+        if w['id'] == 'vmid':
+            w['from'], w['to'] = [3, 6], [3, 0]                          # стена идёт снизу вверх: нормаль и концы поменялись местами
+    for o in obratnaya['levels'][0]['openings']:
+        if o['id'] == 'd1':
+            o['offset'] = 6 - 0.5 - 0.8                                  # тот же проём от нового начала стены
+        if o['id'] == 'd3':
+            o['offset'] = 6 - 3.5 - 0.8
+    _, p3, _, _ = run(g, obratnaya)
+    assert ops(p3)['d1']['swing']['side'] == -ops(p2)['d1']['swing']['side']      # относительно стены знак обратный…
+    assert ops(p3)['d1']['swing']['hinge'] != ops(p2)['d1']['swing']['hinge']     # …петля — с другого конца
+    assert itog(p2) == itog(p3)                                                    # …а в итоге — один и тот же вектор и петля
+
+
+def test_storona_zapas_storony_v_json():
+    j = json.loads((ROOT / 'tools' / 'floorplan' / 'etazhi' / 'proemy_lista.json').read_text(encoding='utf-8'))
+    assert j['zapas_storony'] < j['zapas_petli'] and '_zapas_storony_why' in j and '_zapas_petli_why' in j and 'zapas_vtoroj' not in j
