@@ -12,7 +12,7 @@ import s from "@/components/trial/plan-edit.module.css";
 import { SheetZoom } from "@/components/trial/SheetZoom";
 import type { TrialOwnerPanel } from "@/contracts/trial";
 import {
-  NAME, STEP_CM, addAt, areaText, at, centerOf, geo, initOps, isChanged, labelAt, moveBy, newKey, saveChunks, swingN, touched, wallWord, widen,
+  NAME, STEP_CM, addAt, areaText, at, centerOf, doorArc, geo, initOps, isChanged, labelAt, moveBy, newKey, saveChunks, touched, wallWord, widen,
   type Box, type Geo, type Op, type OpOut, type Pt,
 } from "@/lib/trial/plan-edit";
 
@@ -44,7 +44,7 @@ export function PlanSvg({ panel, gs, vb, ops, sel, mode, k, fontPx, size, onOp, 
   const fs = { n: fontPx * k, a: fontPx * 0.82 * k };
   const line = Math.max(3, 1.6 * k), bold = Math.max(5, 2.6 * k);
   const symbol = (o: Op, cls: string, wd: number): ReactNode => {
-    const g = gs[o.wall]!, s0 = o.t - o.w / 2, p0 = at(g, s0), p1 = at(g, s0 + o.w);
+    const g = gs[o.wall]!, s0 = o.t - o.w / 2;
     const gap = <polygon points={band(g, s0, o.w, g.t / 2 + 1.5)} className={s.gap} />;
     if (o.kind === "window") {
       const d = g.t / 3, h = g.t / 2;
@@ -55,10 +55,9 @@ export function PlanSvg({ panel, gs, vb, ops, sel, mode, k, fontPx, size, onOp, 
       const h = g.t / 2 + 4;
       return <>{gap}<path className={cls} strokeWidth={wd} fill="none" d={`M${P(at(g, s0, -h))}L${P(at(g, s0, h))}M${P(at(g, s0 + o.w, -h))}L${P(at(g, s0 + o.w, h))}`} /></>;
     }
-    const nn = swingN(g, o.t, cen);
-    const leaf: Pt = [p0[0] + nn[0] * o.w, p0[1] + nn[1] * o.w];
-    const sweep = nn[0] * g.u[1] - nn[1] * g.u[0] > 0 ? 1 : 0;
-    return <>{gap}<path className={cls} strokeWidth={wd} fill="none" d={`M${P(p0)}L${P(leaf)}A${o.w.toFixed(1)} ${o.w.toFixed(1)} 0 0 ${sweep} ${P(p1)}`} /></>;
+    const da = doorArc(g, o, cen);                       // сторона и петля — из итога (с листа или по правилу), нет поля — запасное правило (старые задания)
+    return <>{gap}<path className={cls} strokeWidth={wd} fill="none" data-swing={o.swing ? `${o.swing.side}${o.swing.hinge ?? ""}` : undefined}
+      d={`M${P(da.hinge)}L${P(da.leaf)}A${o.w.toFixed(1)} ${o.w.toFixed(1)} 0 0 ${da.sweep} ${P(da.close)}`} /></>;
   };
   const so = live.find((o) => o.key === sel) ?? null;
   return (
@@ -102,7 +101,7 @@ export function PlanSvg({ panel, gs, vb, ops, sel, mode, k, fontPx, size, onOp, 
       {so ? (() => {
         const g = gs[so.wall]!, s0 = so.t - so.w / 2, m = at(g, so.t);
         const ang = (Math.atan2(g.u[1], g.u[0]) * 180) / Math.PI, half = Math.max(22, 9 * k), r = Math.max(9, 5 * k);
-        const inw = so.kind === "door" ? swingN(g, so.t, cen)
+        const inw = so.kind === "door" ? doorArc(g, so, cen).nn
           : (cen[0] - m[0]) * g.n[0] + (cen[1] - m[1]) * g.n[1] >= 0 ? g.n : ([-g.n[0], -g.n[1]] as Pt);
         const out: Pt = [-inw[0], -inw[1]], vert = Math.abs(out[0]) > Math.abs(out[1]), fw = fs.n;
         const lab: Pt = [m[0] + out[0] * (half + 12 + (vert ? 0 : fw * 0.4)), m[1] + out[1] * (half + 12 + (vert ? 0 : fw * 0.4))];
