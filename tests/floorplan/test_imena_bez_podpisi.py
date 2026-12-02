@@ -378,6 +378,22 @@ def test_dva_tualeta_bolshee_vannaya_menshee_tualet_podpis_na_liste_glavnee():
     assert _imena(p3)['t0'] == 'Ванная' and _imena(p3)['t1'] == 'Туалет'                                           # уже правильно — без изменений
 
 
+def test_dva_tualeta_podpis_ne_privyazana_kak_bez_slov_privyazana_glavnee():
+    """Ч.5 (job LIUSx2 листа 0tK4D): на листе «Ванна» (pt, type bathroom), комнатам Opus дал «Туалет 1/2» — слово не носит ни одна комната → как без слов."""
+    pytest.importorskip('shapely')
+    plan = plan_dva_tualeta(('Туалет 1', 1.5), ('Туалет 2', 0.9))
+    p, *_, notes = PP.primenit(plan, '', None, None, podpisi='Ванна', ulichnye=None, stroki=None)
+    assert _imena(p) == {'L': 'Комната 1', 't0': 'Ванная', 't1': 'Туалет'} and any('два туалета' in n for n in notes)
+    p1, *_ = PP.primenit(plan, '', None, None, podpisi='Ванна\nТуалет', ulichnye=None, stroki=None)                  # на листе оба слова: «Туалет» носят комнаты, «Ванна» нет → всё равно не привязана
+    assert _imena(p1)['t0'] == 'Ванная' and _imena(p1)['t1'] == 'Туалет'
+    p2, *_ = PP.primenit(plan_dva_tualeta(('Ванная', 1.5), ('Туалет', 0.9)), '', None, None, podpisi='Ванна\nТуалет', ulichnye=None, stroki=None)
+    assert _imena(p2)['t0'] == 'Ванная' and _imena(p2)['t1'] == 'Туалет'                                            # слова носят комнаты — привязаны, без правки
+    p3, *_ = PP.primenit(plan_dva_tualeta(('Туалет 1', 1.5), ('Туалет 2', 0.9)), '', None, None, podpisi='Санузел', ulichnye=None, stroki=None)
+    assert _imena(p3)['t0'] == 'Туалет 1' and _imena(p3)['t1'] == 'Туалет 2'                                        # «Санузел» на листе — подпись главнее, как раньше
+    p4, *_ = PP.primenit(plan_dva_tualeta(('Ванная', 0.9), ('Туалет', 1.5)), '', None, None, podpisi='Ванна', ulichnye=None, stroki=None)
+    assert _imena(p4)['t0'] == 'Ванная' and _imena(p4)['t1'] == 'Туалет'                                            # «Ванна» носит комната пары (даже если не большая) — подпись привязана, не трогаем
+
+
 def test_dva_tualeta_tri_pomeshcheniya_i_ne_trogaem_pri_sanitarii_ili_ravnoj_ploshchadi():
     pytest.importorskip('shapely')
     p, *_ = PP.primenit(plan_dva_tualeta(('Туалет', 0.9), ('Туалет 2', 1.8), ('Туалет 3', 1.2)), '', None, None, podpisi='', ulichnye=None, stroki=None)
