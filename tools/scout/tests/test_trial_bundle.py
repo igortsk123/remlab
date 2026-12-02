@@ -1048,6 +1048,91 @@ def test_approx_room_marked():
     assert build(simple())['rooms_geo']['living']['approx'] is False
 
 
+# ── T-20261202-10: версия «только стены» не падает на отказах, нужных одной мебели ──
+# лист 5c2F44 (/try 02.12): Г-образная гостиная, дверь на балкон в углу — лучшее ядро 375×235 её задевает (`opening_cut_by_core:door@south`)
+def _l_flat():
+    def rm(rid, name, kind, contour, flags):
+        xs, ys = [p[0] for p in contour], [p[1] for p in contour]
+        return {'id': rid, 'name': name, 'kind': kind, 'contour': [list(p) for p in contour],
+                'bbox': {'x': min(xs), 'y': min(ys), 'w': max(xs) - min(xs), 'd': max(ys) - min(ys)},
+                'areaM2': round((max(xs) - min(xs)) * (max(ys) - min(ys)) / 1e4, 1), 'flags': flags}
+    rooms = [rm('p0-r0', 'Балкон', 'other', [(12.5, 22.5), (387.5, 22.5), (387.5, 160), (12.5, 160)], ['outdoor']),
+             rm('p0-r1', 'Помещение 2', 'living', [(12.5, 160), (387.5, 160), (387.5, 396), (196, 396), (196, 578), (12.5, 578)], []),
+             rm('p0-r2', 'Кухня', 'kitchen', [(196, 396), (387.5, 396), (387.5, 542), (196, 542)], []),
+             rm('p0-r3', 'Прихожая', 'hall', [(12.5, 578), (196, 578), (196, 841.5), (12.5, 841.5)], []),
+             rm('p0-r4', 'Санузел', 'bathroom', [(196, 542), (387.5, 542), (387.5, 841.5), (196, 841.5)], [])]
+    ops = [{'kind': 'window', 'c': [217.5, 22.5], 'widthCm': 210.0, 'exterior': True},
+           {'kind': 'door', 'c': [121.0, 841.5], 'widthCm': 95.0, 'exterior': True, 'swing': {'n': [0.0, 1.0]}},
+           {'kind': 'door', 'c': [196.0, 690.0], 'widthCm': 72.0, 'exterior': False, 'swing': {'n': [-1.0, 0.0]}},
+           {'kind': 'door', 'c': [387.5, 155.0], 'widthCm': 67.0, 'exterior': True}]
+    return result(panel('p0', rooms, ops), status='not_verified')
+
+
+def _walls(res):
+    return TB.build(JOB, res, None, ctx=CTX, walls_only=True)
+
+
+def test_walls_only_core_cut_by_door_builds_version_furniture_path_still_refuses():
+    res = _l_flat()
+    with pytest.raises(TB.BundleRefused) as e:                     # мебельный путь — побайтно прежний: отказ
+        build(res)
+    assert e.value.code == 'opening_cut_by_core'
+    d = _walls(res)                                                # только стены — версия есть
+    assert list(d['rooms_geo']) == ['living'] and d['trial']['refused_rooms'] == []
+    g = d['rooms_geo']['living']
+    assert (g['w'], g['d']) == (375, 235) and g['approx'] is True  # ядро меньше контура — страница это знает
+    assert [v['room_id'] for v in d['variants']] == ['living'] and d['variants'][0]['items'] == []
+    assert d['variants'][0]['furniture_state'] in ('awaiting_check', 'awaiting_confirm')   # мебель не подбирается, не «pending»
+    pan = d['trial']['panels'][0]                                  # стены и контуры комнат — на месте: план рядом с листом
+    assert pan['walls'] and len(pan['rooms']) == 5
+
+
+def test_walls_only_no_core_takes_room_outline_box():
+    tiny = [(0, 0), (150, 0), (150, 400), (0, 400)]                # уже `core_min_side_cm` (200): свободного прямоугольника нет
+    res = result(panel('p0', [room('r1', 'living', tiny, area=6)], [op('window', (75, 0), 90), op('door', (150, 200), 80)]))
+    with pytest.raises(TB.BundleRefused) as e:
+        build(res)
+    assert e.value.code == 'no_core'
+    d = _walls(res)
+    g = d['rooms_geo']['living']
+    assert (g['w'], g['d']) == (150, 400) and d['trial']['refused_rooms'] == []
+
+
+def test_walls_only_geometry_refusals_stay_refusals():
+    # неоднозначный проём — это геометрия, а не мебель: версия «только стены» его тоже не угадывает
+    bad = result(panel('p0', [room('r1', 'living')], [WINDOW, DOOR, op('window', (250, -40), 80)]))
+    with pytest.raises(TB.BundleRefused) as e:
+        _walls(bad)
+    assert e.value.code == 'opening_ambiguous'
+
+
+def test_walls_only_unchanged_where_core_was_found(monkeypatch):
+    """Было ядро без мебельных отказов — версия побайтно прежняя (мягкие правила только когда чистого кандидата нет)."""
+    real = TB.core_geometry
+    for res in (simple(), result(panel('p0', [room('r1', 'living', [(0, 0), (600, 0), (600, 300), (300, 300), (300, 500), (0, 500)], area=24)],
+                                       [op('window', (450, 0), 120), op('door', (0, 150), 90)]))):
+        new = json.dumps(_walls(res), sort_keys=True, ensure_ascii=False)
+        monkeypatch.setattr(TB, 'core_geometry', lambda p, r, c, **kw: real(p, r, c))      # прежний вызов: без ключа
+        old = json.dumps(_walls(res), sort_keys=True, ensure_ascii=False)
+        monkeypatch.setattr(TB, 'core_geometry', real)
+        assert new == old
+
+
+def test_walls_only_flag_is_not_passed_on_furniture_path(monkeypatch):
+    seen = []
+    real = TB.core_geometry
+
+    def cg(p, r, cfg, **kw):
+        seen.append(kw)
+        return real(p, r, cfg, **kw)
+    monkeypatch.setattr(TB, 'core_geometry', cg)
+    build(simple())
+    assert seen and all(k == {} for k in seen)
+    seen.clear()
+    _walls(simple())
+    assert seen and all(k == {'walls_only': True} for k in seen)
+
+
 def test_sample_for_ts_contract_is_current():
     """Образец читает `tests/unit/trial-bundle.test.ts` и прогоняет через Zod: форма Python и TS не разъедутся. UPDATE_TRIAL_SCHEMA=1 — перезаписать."""
     path = os.path.join(HERE, '..', '..', '..', 'tests', 'fixtures', 'trial-bundle.sample.json')

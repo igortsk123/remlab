@@ -874,8 +874,17 @@ def _openings_for_page(ops: list) -> list:
     return out
 
 
-def core_geometry(panel: dict, room: dict, cfg: dict) -> dict:
-    """Ядро комнаты и проёмы по её стенам (шаги `trial_room.adapt` без мебельных отказов) → w, d, openings. Отказ — `Refusal`."""
+# отказы подбора ядра, нужные только МЕБЕЛИ: дверь, задетая углом ядра, и проём, которому на ядре не нашлось места. Стены они не касаются
+# (проёмы листа — в `trial_bundle.panels[].openings`, контур — в `poly`), поэтому версия «только стены» (`walls_only`) их не принимает за отказ
+WALLS_ONLY_IGNORED = ('opening_cut_by_core', 'opening_unplaced')
+
+
+def core_geometry(panel: dict, room: dict, cfg: dict, walls_only: bool = False) -> dict:
+    """Ядро комнаты и проёмы по её стенам (шаги `trial_room.adapt` без мебельных отказов) → w, d, openings. Отказ — `Refusal`.
+    `walls_only` — версия «только стены» (путь Этажей, мебели нет — T-20261202-10): ядро нужно лишь как коробка комнаты, поэтому отказы,
+    важные одной мебели (`WALLS_ONLY_IGNORED`), версию не роняют — берётся лучший кандидат без них, а когда свободного прямоугольника нет совсем
+    (`no_core`) — габарит контура комнаты. Геометрические отказы (`opening_ambiguous`, ядро вне контура, `contour_distorted` кадра) — как были.
+    Без флага — побайтно прежнее: мебельный путь отказывает по-прежнему."""
     from planner.geometry import largest_free_rectangles
     ours, amb = TR._openings_of(panel, room, cfg)
     if amb:
@@ -884,10 +893,19 @@ def core_geometry(panel: dict, room: dict, cfg: dict) -> dict:
     ops = TR.place_openings(fr, ours, cfg)
     rects = [g.bounds for g in largest_free_rectangles(fr['poly'], min_side_cm=cfg['core_min_side_cm'], limit=24)]
     if not rects:
-        raise TR.Refusal('no_core')
-    cands = [TR.core_candidate(fr['poly'], r, ops, TR.need_group(), cfg) for r in rects[:int(cfg['core_candidates'])]]
+        if not walls_only:
+            raise TR.Refusal('no_core')
+        # только стены: комнате мельче `core_min_side_cm` ядра не найти — коробка по габариту контура (`approx` покажет, что ядро меньше)
+        rects = [fr['poly'].bounds]
+        cands = [TR.core_candidate(fr['poly'], rects[0], ops, TR.need_group(), cfg)]
+        cands[0]['reasons'] = [r for r in cands[0]['reasons'] if r.split(':')[0] not in ('core_outside',) + WALLS_ONLY_IGNORED]
+    else:
+        cands = [TR.core_candidate(fr['poly'], r, ops, TR.need_group(), cfg) for r in rects[:int(cfg['core_candidates'])]]
     blocking = [[r for r in c['reasons'] if r.split(':')[0] not in FURNITURE_ONLY_REASONS] for c in cands]
     ok = [c for c, b in zip(cands, blocking) if not b]
+    if not ok and walls_only:      # чистого кандидата нет (иначе — побайтно прежний выбор): берём лучшего без мебельных отказов
+        relaxed = [[r for r in b if r.split(':')[0] not in WALLS_ONLY_IGNORED] for b in blocking]
+        ok = [c for c, b in zip(cands, relaxed) if not b]
     ok.sort(key=lambda c: (not c['light_on_core'], -c['area_m2']))
     if not ok:
         why = [r.split(':')[0] for b in blocking for r in b]
@@ -2092,6 +2110,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
         raise BundleRefused('scene_mismatch', f"сцена про комнату {scene['room'].get('id')}, а гостиная плана — {(main or {}).get('id')}")
     furnished = scene is not None and scene['status'] in SCENE_READY
     idle = 'awaiting_confirm' if walls_only else 'pending'   # состояние комнаты, которой подбор ещё не вернул кусок
+    walls_kw = {'walls_only': True} if walls_only else {}   # путь с мебелью зовёт `core_geometry` как раньше (без нового ключа)
     geos, refused = {}, []
     for panel, room in livings:
         try:
@@ -2100,7 +2119,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
                 ops = scene['geometries'][first['geometry']]['openings_core'] or scene['openings_core']
                 geos[id(room)] = {'w': _num(scene['core']['w']), 'd': _num(scene['core']['d']), 'openings': _openings_for_page(ops)}
             else:
-                geos[id(room)] = core_geometry(panel, room, cfg)
+                geos[id(room)] = core_geometry(panel, room, cfg, **walls_kw)
         except TR.Refusal as e:
             refused.append({'room': room, 'code': e.code, 'detail': e.detail})
     # ни одна гостиная не построилась (или её нет) — тур всё равно собирается: стены/план и остальные комнаты с честным исходом
@@ -2210,7 +2229,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
             geo, gcode = (got or {}).get('geo'), None
             if not geo:
                 try:
-                    geo = core_geometry(p, r, cfg)
+                    geo = core_geometry(p, r, cfg, **walls_kw)
                 except TR.Refusal as e:
                     gcode = e.code
             if geo:
