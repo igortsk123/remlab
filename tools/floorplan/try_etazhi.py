@@ -166,6 +166,23 @@ def record_run(base, job_id: str, now: float | None = None) -> None:
         f.write(json.dumps({'t': time.time() if now is None else now, 'job': job_id}) + '\n')
 
 
+def runs_ids_last_day(base, now: float | None = None) -> set:
+    """Номера заданий, чей прогон агента уже записан за 24 ч (`record_run`) — чтобы пул воркера не считал их дважды как «ещё не записанные» (`queue_busy(pending=…)`)."""
+    now = time.time() if now is None else now
+    ids = set()
+    try:
+        for ln in open(runs_file(base), encoding='utf-8'):
+            try:
+                row = json.loads(ln)
+                if now - float(row.get('t', 0)) < 86400 and row.get('job') is not None:
+                    ids.add(str(row['job']))
+            except (ValueError, TypeError, AttributeError):
+                continue
+    except OSError:
+        pass
+    return ids
+
+
 def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
     """`limit-tekst --chisla` → (п5, сброс5, п7, сброс7) — тот же счётчик, что у `opus_agent`. Нет/не разобран — ValueError (без счётчика не гоним).
     По умолчанию — ЛУЧШАЯ из учёток по запасу (`uchetki.best_numbers`, список — rules/uchetki.json): ворота смотрят на ту же учётку, что выберет вызов, а не на отдельную логику
@@ -198,17 +215,24 @@ def agent_five_env(env=os.environ) -> dict:
     return {'OPUS_AGENT_FIVE_PAUSE': v if 1 <= v <= 100 else FIVE_PAUSE_DEFAULT}
 
 
-def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_numbers) -> str | None:
+def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_numbers, pending=()) -> str | None:
     """Причина «очередь занята, результат позже» или None (можно брать задание): потолок прогонов за сутки на всю /try и пятичасовое окно
-    ≥ FIVE_PAUSE % (как у обёртки экзамена `opus_agent`). Стопа недели у /try нет (С1, TG 1963/1966). Счётчик не читается — занято (без него не гоним)."""
+    ≥ FIVE_PAUSE % (как у обёртки экзамена `opus_agent`). Стопа недели у /try нет (С1, TG 1963/1966). Счётчик не читается — занято (без него не гоним).
+    `pending` — номера заданий, которые воркер (пул, T-20261202-9) ведёт СЕЙЧАС: прогон агента пишется в `etazhi-runs.jsonl` уже внутри задания, поэтому k заданий, взятых подряд,
+    при голой проверке «записано < потолка» все прошли бы мимо потолка (проверка-потом-запись). Ещё не записанные из них считаются как уже сделанные. Сама запись — одна строка
+    в режиме добавления (`record_run`): параллельные записи строк не теряют."""
     now = time.time() if now is None else now
     try:
         cap = int(env.get('TRIAL_ETAZHI_DAY_CAP', DAY_CAP_DEFAULT))
     except ValueError:
         cap = DAY_CAP_DEFAULT
     n = runs_last_day(base, now)
+    wait = {str(p) for p in pending}
+    if wait:
+        wait -= runs_ids_last_day(base, now)
+        n += len(wait)
     if n >= cap:
-        return f'потолок прогонов за сутки: {n} из {cap}'
+        return f'потолок прогонов за сутки: {n} из {cap}' + (f' (в пути, ещё не записаны: {len(wait)})' if wait else '')
     five = five_pause(env)
     try:
         p5, r5, _p7, _r7 = numbers()

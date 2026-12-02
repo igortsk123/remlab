@@ -1513,3 +1513,315 @@ def test_furnish_rebuild_keeps_edits(prod, mk, tmp_path):
     assert rooms['b2']['edited'] == {'w': 450, 'd': 300} and 'approx_consent' in rooms['b1']['flags']
     pan = {r['src_id']: r for r in prod.bundles[0]['data']['trial']['panels'][0]['rooms']}
     assert pan['b2']['edited'] == {'w': 450, 'd': 300}
+
+
+# ── пул: сколько угодно листов одновременно (T-20261202-9; владелец TG 3257–3266) ──────────────────────────────────────
+
+POOL_JIDS = [f'PoolJob{i:015d}' for i in range(8)]       # 22 знака — как TOKEN_RE
+
+
+class MultiProd:
+    """Поддельный прод с НЕСКОЛЬКИМИ арендами сразу (у `Prod` одна `lease`): claim отдаёт по заданию, ограждение — по номеру задания."""
+
+    def __init__(self):
+        self.jobs, self.reqs, self.leases = [], [], {}
+        self.lock = threading.Lock()
+        self.input = b'\x89PNG fake'
+
+    def add_job(self, jid):
+        self.jobs.append({'id': jid, 'kind': 'floorplan', 'attempt': 1, 'leaseToken': 'L' * 32, 'leaseUntil': 'x', 'inputMime': 'image/png',
+                          'inputBytes': len(self.input), 'inputHash': None, 'listingText': 'Lounge 3x4', 'budgetUsd': 0.1})
+
+    def by(self, path):
+        with self.lock:
+            return [b for p, b, _ in self.reqs if p == path]
+
+
+@pytest.fixture
+def mprod():
+    p = MultiProd()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def send(self, code, body=None, raw=None):
+            data = raw if raw is not None else json.dumps(body or {}).encode()
+            self.send_response(code)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path == '/api/health':
+                return self.send(200, {'ok': True})
+            if self.path.endswith('/input') and self.path.startswith('/api/trial/worker/'):
+                return self.send(200, raw=p.input)
+            self.send(404, {})
+
+        def do_POST(self):
+            b = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+            with p.lock:
+                p.reqs.append((self.path, b, dict(self.headers)))
+                if self.path == '/api/trial/worker/claim':
+                    if b.get('paused') or not p.jobs:
+                        return self.send(200, {'ok': True, 'job': None})
+                    j = p.jobs.pop(0)
+                    p.leases[j['id']] = j
+                    return self.send(200, {'ok': True, 'job': j})
+            self.send(200, {'ok': True, 'leaseUntil': 'x', 'status': 'queued'})
+    srv = ThreadingHTTPServer(('127.0.0.1', 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    p.url = f'http://127.0.0.1:{srv.server_address[1]}'
+    yield p
+    srv.shutdown()
+
+
+def _mem_for(mk, jobs: float, min_gb: float = 3.0, per_mb: float = 600.0):
+    """MemAvailable в meminfo на `jobs` листов сверх порога (+ запас 50 МБ на округление)."""
+    kb = int((min_gb * 1024 + per_mb * jobs + 50) * 1024)
+    mk.mem.write_text(f'MemTotal:       16000000 kB\nMemAvailable:    {kb} kB\n')
+
+
+def _until(cond, timeout=20.0):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_pool_takes_by_memory_then_waits_then_takes_and_stop_returns_all(mprod, mk, tmp_path):
+    """ОЗУ на 3 листа: берёт 3 и не берёт 4-е (claim paused, задание ждёт в очереди сервера); память освободилась — берёт; стоп — все назад без траты попытки."""
+    for jid in POOL_JIDS[:4]:
+        mprod.add_job(jid)
+    _mem_for(mk, 3)
+    w = mk('slow', url=mprod.url, pool_max=None)             # дети спят 60 с — задания держат места
+    th = threading.Thread(target=w.loop, daemon=True)
+    th.start()
+    assert _until(lambda: len(w.active) == 3)
+    assert _until(lambda: any(c.get('paused') and 'pool 3/3' in c.get('pauseReason', '') for c in mprod.by('/api/trial/worker/claim')))
+    assert len(mprod.jobs) == 1 and len(w.active) == 3                                # 4-е осталось в очереди
+    assert len([c for c in mprod.by('/api/trial/worker/claim') if not c.get('paused')]) == 3          # три взятия без паузы, дальше — paused
+    _mem_for(mk, 4)                                                                   # память освободилась
+    assert _until(lambda: len(w.active) == 4 and not mprod.jobs)
+    # два задания не делят папку: у каждого своя, со своим `--job-id`
+    assert _until(lambda: all(list((w.cfg.base / j).glob('a1-*/argv.json')) for j in POOL_JIDS[:4]))
+    dirs = [next((w.cfg.base / j).glob('a1-*')) for j in POOL_JIDS[:4]]
+    assert len({str(d) for d in dirs}) == 4
+    for j, d in zip(POOL_JIDS[:4], dirs):
+        a = json.loads((d / 'argv.json').read_text())
+        assert f'--job-id={j}' in a and a[a.index('--workdir') + 1] == str(d)
+    assert {h['id'] for h in mprod.by('/api/trial/worker/heartbeat')} >= set(POOL_JIDS[:4])        # у каждого своя аренда и heartbeat
+    w.stop.set()                                                                                    # остановка службы
+    th.join(30)
+    assert not th.is_alive() and not w.active
+    fails = mprod.by('/api/trial/worker/fail')
+    assert sorted(f['id'] for f in fails) == POOL_JIDS[:4]
+    assert all(f['code'] == 'waiting_capacity' and f['retryable'] is True for f in fails)          # назад в очередь, попытка не тратится
+    assert w.streak == 0 and w.pause_until == 0.0 and mprod.by('/api/trial/worker/result') == []
+
+
+def test_pool_runs_jobs_in_parallel_and_logs_each_take(mprod, mk, capsys):
+    """Три быстрых задания идут вместе (все три аренды живы одновременно) и все приняты; в журнале на каждое взятие — «пул k/N, ОЗУ свободно X ГБ»."""
+    for jid in POOL_JIDS[:3]:
+        mprod.add_job(jid)
+    _mem_for(mk, 3)
+    w = mk('ok', url=mprod.url, pool_max=None)
+    peak = []
+    orig = w.process
+
+    def watch(job):
+        peak.append(len(w.active))
+        orig(job)
+    w.process = watch
+    th = threading.Thread(target=w.loop, daemon=True)
+    th.start()
+    assert _until(lambda: len(w.done) == 3)
+    w.stop.set()
+    th.join(30)
+    assert sorted(j for j, r in w.done if r == 'done') == POOL_JIDS[:3] and max(peak) == 3
+    out = capsys.readouterr().out
+    lines = [ln for ln in out.splitlines() if ' пул ' in ln and 'ОЗУ свободно' in ln and ': пул ' in ln]
+    assert len(lines) == 3 and all('ГБ' in ln for ln in lines)
+    assert sorted(ln.split(': пул ')[1].split(',')[0].split('/')[0] for ln in lines) == ['1', '2', '3']
+
+
+def test_pool_max_one_is_the_old_sequential_path(prod, mk):
+    """TRIAL_POOL_MAX=1 (и умолчание конструктора): без потоков и без опроса учёток — как до пула, задание идёт прямо в потоке цикла."""
+    prod.add_job()
+    w = mk()
+    assert w.cfg.pool_max == 1
+    import threading as th_
+    main = th_.current_thread()
+    seen = []
+    orig = w.process
+    w.process = lambda job: (seen.append(th_.current_thread() is main), orig(job))
+    w.acct_room = lambda now=None: (_ for _ in ()).throw(AssertionError('учётки не опрашиваются'))
+    w.loop(max_iter=2)
+    assert w.done == [(JID, 'done')] and seen == [True] and not w.active
+
+
+def test_pool_cfg_from_env():
+    c = wk.Cfg.from_env({'TRIAL_WORKER_TOKEN': TOKEN})
+    assert c.pool_max is None and c.pool_mb == 600.0 and c.pool_pct == 3.0                    # по умолчанию потолка нет
+    assert wk.Cfg.from_env({'TRIAL_POOL_MAX': '1'}).pool_max == 1                               # аварийный выключатель
+    assert wk.Cfg.from_env({'TRIAL_POOL_MAX': '0'}).pool_max == 1 and wk.Cfg.from_env({'TRIAL_POOL_MAX': 'x'}).pool_max is None
+    c = wk.Cfg.from_env({'TRIAL_POOL_MAX': '6', 'TRIAL_POOL_MB_NA_LIST': '800', 'TRIAL_POOL_PCT_NA_CHTENIE': '2'})
+    assert (c.pool_max, c.pool_mb, c.pool_pct) == (6, 800.0, 2.0)
+
+
+def test_pool_limit_by_memory_accounts_and_switch(mk):
+    w = mk(pool_max=None)
+    _mem_for(mk, 3)
+    assert w.pool_limit()[0] == 3                                                               # только по ОЗУ (legacy: учётки не считаются)
+    mk.mem.write_text('MemTotal:       16000000 kB\nMemAvailable:    2000000 kB\n')
+    assert w.pool_limit()[0] == 0                                                               # ниже порога памяти — не берём
+    _mem_for(mk, 10)
+    assert w.pool_limit()[0] == 10                                                              # без постоянного потолка
+    w.cfg.pool_max = 4
+    assert w.pool_limit()[0] == 4                                                               # аварийный потолок
+    w.cfg.pool_max = None
+    w.cfg.reader = 'etazhi'
+    w.room_seen = (time.time(), 2)
+    assert w.pool_limit()[0] == 2                                                               # учётки выдержат 2 чтения — меньше памяти
+    w.room_seen = (time.time(), 0)
+    assert w.pool_limit()[0] == 0
+    mk.mem.write_text('нет такого поля\n')
+    assert w.pool_limit() == (0, 0.0)                                                           # память не прочитана — не берём
+
+
+def test_acct_room_counts_reads_per_account(mk, monkeypatch):
+    import try_etazhi
+    import uchetki
+    w = mk(reader='etazhi', pool_max=None)                                                      # порог окна 70 %, 3 % на чтение
+    st = lambda n, p5: {'name': n, 'ok': True, 'nums': (p5, 0, 0, 0), 'p5': p5, 'p7': 0, 'error': None}   # noqa: E731
+    calls = []
+    states = [st('a', 10), st('b', 40), st('c', 70), st('d', 5)]
+
+    def pick():
+        calls.append(1)
+        return {'order': ['a', 'b', 'c'], 'states': states}                                    # d не в порядке (выключена/не подходит)
+    monkeypatch.setattr(uchetki, 'pick', pick)
+    assert try_etazhi.five_pause({}) == 70
+    now = time.time()
+    assert w.acct_room(now) == (60 // 3) + (30 // 3) + 0                                        # a: 20, b: 10, c: у порога — 0
+    assert w.acct_room(now + 10) == 30 and len(calls) == 1                                      # опрос учёток — раз в минуту
+    w.cfg.pool_pct = 7
+    assert w.acct_room(now + 61) == (60 // 7) + (30 // 7) + 0 and len(calls) == 2
+    monkeypatch.setattr(uchetki, 'pick', lambda: (_ for _ in ()).throw(uchetki.NoAccount('никто не ответил')))
+    assert w.acct_room(now + 130) == 1                                                          # не посчитали — по одному, «пусто» решают ворота
+    leg = mk(pool_max=None)
+    assert leg.acct_room() is None                                                              # legacy: агент не зовётся — учётки не при чём
+
+
+def test_day_counter_pending_blocks_parallel_takes_without_losing_a_run(tmp_path):
+    """Потолок суток при параллели: задания в пути, ещё не записавшие прогон, считаются — иначе k взятых подряд все прошли бы (проверка-потом-запись);
+    параллельные `record_run` строк не теряют."""
+    import try_etazhi as te
+    now = time.time()
+    ok = lambda: (1, int(now) + 100, 1, int(now) + 100)   # noqa: E731
+    te.record_run(tmp_path, 'JOB-A', now=now)
+    env = {'TRIAL_ETAZHI_DAY_CAP': '3'}
+    assert te.queue_busy(tmp_path, env=env, now=now, numbers=ok) is None
+    assert te.queue_busy(tmp_path, env=env, now=now, numbers=ok, pending=['JOB-A', 'JOB-B']) is None          # A уже записан — вдвойне не считается: 1 + B = 2 < 3
+    why = te.queue_busy(tmp_path, env=env, now=now, numbers=ok, pending=['JOB-A', 'JOB-B', 'JOB-C'])           # 1 + B + C = 3
+    assert why and 'потолок прогонов за сутки: 3 из 3' in why and 'ещё не записаны: 2' in why
+    assert te.runs_ids_last_day(tmp_path, now) == {'JOB-A'}
+    ths = [threading.Thread(target=te.record_run, args=(tmp_path, f'P{i}', now)) for i in range(60)]
+    [t.start() for t in ths]
+    [t.join() for t in ths]
+    assert te.runs_last_day(tmp_path, now) == 61 and len(te.runs_ids_last_day(tmp_path, now)) == 61                # ни одна строка не потерялась
+
+
+def test_worker_busy_counts_inflight_jobs_uncached(tmp_path, monkeypatch):
+    """Пока задания идут, ворота суток спрашиваются на КАЖДОМ взятии (не из минутного кэша) и с номерами заданий в пути; пересборки в счёт не идут."""
+    import try_etazhi
+    got = []
+    monkeypatch.setattr(try_etazhi, 'queue_busy', lambda base, now=None, **kw: got.append(kw.get('pending')) or None)
+    w = wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi', furnish=False, pool_max=None), api=object())
+    t = time.time()
+    w.etazhi_busy(now=t)
+    w.etazhi_busy(now=t + 1)
+    assert got == [None]                                                                        # ничего не идёт — как прежде, кэш минуты
+    w.active = {'J1': (None, 'J1'), 'J2': (None, 'J2'), 'R1': (None, 'J1')}                       # R1 — пересборка того же задания J1
+    w.etazhi_busy(now=t + 2)
+    w.etazhi_busy(now=t + 3)
+    assert got[1:] == [['J1', 'J2'], ['J1', 'J2']]
+
+
+def test_pool_numbers_cached_a_minute(tmp_path, monkeypatch):
+    import try_etazhi
+    n = []
+    monkeypatch.setattr(try_etazhi, 'limit_numbers', lambda: n.append(1) or (1, 2, 3, 4))
+    w = wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi', furnish=False), api=object())
+    assert w.pool_numbers() == (1, 2, 3, 4) and w.pool_numbers() == (1, 2, 3, 4) and len(n) == 1
+    w.numbers_seen = (0.0, None)
+    monkeypatch.setattr(try_etazhi, 'limit_numbers', lambda: (_ for _ in ()).throw(ValueError('нет счётчика')))
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            w.pool_numbers()                                                                    # сбой тоже держится минуту — без пачки опросов по ssh
+
+
+def test_pool_unit_crash_is_logged_and_does_not_kill_loop(prod, mk, capsys):
+    prod.add_job()
+    w = mk(pool_max=None)
+    _mem_for(mk, 3)
+    w.process = lambda job: (_ for _ in ()).throw(RuntimeError('сбой кода задания'))
+    w.loop(max_iter=3)
+    assert not w.active and 'сбой кода задания' in capsys.readouterr().out
+
+
+def test_fail_streak_is_thread_safe(tmp_path):
+    """Серия сбоев из потоков пула: 6 сбоев при пороге 3 — ровно две паузы, счётчик в нуле."""
+    class Api:
+        def call(self, *a, **k):
+            return 200, {}
+    w = wk.Worker(wk.Cfg(base=tmp_path, fail_streak=3, retry_s=0.0), api=Api())
+    ths = [threading.Thread(target=w.fail, args=({'id': f'J{i}', 'attempt': 1, 'leaseToken': 'x'}, tmp_path, 'internal', True)) for i in range(6)]
+    [t.start() for t in ths]
+    [t.join() for t in ths]
+    assert w.streak == 0 and w.pause_until > time.time() + 500 and len(w.done) == 6
+
+
+def test_child_and_trace_are_per_thread(tmp_path):
+    """`child` и `trace_for` — свои у каждого потока: процесс одного задания не затирается другим."""
+    w = wk.Worker(wk.Cfg(base=tmp_path), api=object())
+    w.child, w.trace_for = 'main-child', ('main',)
+    seen = {}
+
+    def other():
+        seen['before'] = (w.child, w.trace_for)
+        w.child, w.trace_for = 'other-child', ('other',)
+        seen['after'] = (w.child, w.trace_for)
+    t = threading.Thread(target=other)
+    t.start()
+    t.join()
+    assert seen == {'before': (None, None), 'after': ('other-child', ('other',))} and (w.child, w.trace_for) == ('main-child', ('main',))
+
+
+def test_tour_marks_are_per_job_machine_stays_while_another_waits(tmp_path, monkeypatch):
+    """Legacy-путь, два задания пула: `tour_end` одного снимает ТОЛЬКО его метку — метки идут по номеру задания (набор, а не один флаг), машину рендера поток сервиса кадров
+    выключает, лишь когда живых меток нет (`render_tour`, ③)."""
+    import functools
+    import types
+    sys.path.insert(0, str(ROOT / 'tools' / 'scout'))
+    import render_tour as rt
+    spool = str(tmp_path / 'spool')
+    shim = types.SimpleNamespace(begin=lambda jid, python, log=print: rt._mark(jid, spool, machine='pending'), finish=functools.partial(rt.finish, spool=spool))
+    w = wk.Worker(wk.Cfg(base=tmp_path), api=object())
+    monkeypatch.setattr(w, '_tour_mod', lambda: shim)
+    a, b = POOL_JIDS[:2]
+    ths = [threading.Thread(target=w.tour_begin, args=(j,)) for j in (a, b)]
+    [t.start() for t in ths]
+    [t.join() for t in ths]
+    live = lambda: sorted(p.name for p in Path(spool).glob('*.active'))   # noqa: E731
+    assert live() == [f'{a}.active', f'{b}.active']
+    w.tour_end(a)
+    assert live() == [f'{b}.active']                                                            # b ещё ждёт машину — его метка цела
+    w.tour_end(b)
+    assert live() == []
+    w.cfg.reader = 'etazhi'
+    w.tour_begin(a)
+    assert live() == []                                                                         # путь Этажей: не греем ни на одной фазе (T-20261202-6 ч. 0)
