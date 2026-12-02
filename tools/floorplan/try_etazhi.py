@@ -2618,16 +2618,22 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
             except (OSError, ValueError, KeyError):
                 R = dict(R, vkl_b_vida=False)              # классов нет — ветку вида на этом листе не включаем (Б как была)
         g_pt, fit_pt, sheet_pt, poisk = g, fit, sheet, None
+        t_poisk = time.time()
         try:                                               # поиск формы: сбой — шаг 1 как раньше
             import vypryamlenie as VYP
+            Rv_poisk = VYP.load_rules(vyp_switch)
             with zamer(ctx, 'poisk_formy'):
-                poisk = VYP.poisk_dlya_shaga1(plan, g, fit, VYP.load_rules(vyp_switch), rabota=pc.parent / 'poisk-formy')
+                poisk = VYP.poisk_dlya_shaga1(plan, g, fit, Rv_poisk, rabota=pc.parent / 'poisk-formy')
             if poisk:
                 g_pt, fit_pt, sheet_pt = poisk['g2'], poisk['fit_g2'], poisk['sheet2']
+            if Rv_poisk.get('vkl_poisk_formy'):             # раньше причина отказа нигде не писалась (T-20261202-6 ч. 2: «почему на 9taTjy поиска нет» пришлось восстанавливать по входам)
+                log('подтяжка стен: поиск формы %.1f с — %s' % (time.time() - t_poisk, 'принят' if poisk else 'не принят: %s' % (getattr(VYP.poisk_dlya_shaga1, 'prichina', None) or 'причина не названа')))
         except Exception as e:  # noqa: BLE001
             poisk = None
             log('подтяжка стен: поиск формы сбой %s: %s — шаг 1 как раньше' % (type(e).__name__, e))
+        t_pt = time.time()
         plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt)
+        log('подтяжка стен: замер и подтяжка %.1f с (потоков на полосы: %s)' % (time.time() - t_pt, R.get('polosa_potokov') or 1))
         fpf = fp.with_name('fit-poisk.json')
         if poisk:                                          # положение принято — рядом с fit-ruki, тот же формат + гомография; сводка поиска — в журнал
             zh['poisk'] = {kl: poisk['poisk_info'].get(kl) for kl in ('ball_do', 'ball_posle', 'tip', 'metriki_do', 'metriki_posle')}
@@ -2659,10 +2665,68 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
                 why = kadr_proverki.zapisat(pc.parent, Path(ctx.run), ctx.sid)
                 if why:
                     log('подтяжка стен: %s' % why)
+            why = nalozhenie_poisk(ctx, pc, poisk)          # overlay.png / ink.json / overlay.json — тоже по найденному положению (дефект ч. 1, директор 08:58)
+            log('подтяжка стен: %s' % (why or 'кадр наложения, мерки и статус пересчитаны по найденному положению'))
         return {'stroka': stroka, 'svodka': zh['svodka']}
     except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
         log('подтяжка стен: сбой %s: %s — план как есть' % (type(e).__name__, e))
         return None
+
+
+def nalozhenie_poisk(ctx, pc: Path, poisk: dict) -> str | None:
+    """Кадр наложения `opus/overlay/overlay.png`, мерки `overlay/ink.json` и статус `opus/overlay.json` — по НАЙДЕННОМУ положению (поиск формы принят), а не по `fit.json`
+    (T-20261202-6, дефект ч. 1, директор 08:58: у живого jOoZApvWoNh6i4wzmES2wA шапка «привязка fit», масштаб 1.516, проценты и «покрыто» — по старой привязке, хотя сайт и шаг 1 шли по `fit-poisk.json`).
+    Считает `overlay_po_poisku.py` (`overlay_status`/`vetka_fit` снимка, привязка выправленного листа без подгонки) по плану ПОСЛЕ подтяжки (`pc`) и листу, выправленному найденной
+    гомографией (`poisk['sheet2']`). Прежние файлы — рядом с суффиксом `.do-poiska` (один раз). fit.json/fit-ruki.json/walls.csv не трогаются.
+    → None (обновлено) или строка причины (файлы прежние)."""
+    try:
+        opus = pc.parent
+        ov = opus / 'overlay'
+        sheet2 = Path(str(poisk.get('sheet2') or ''))
+        if not sheet2.is_file() or not poisk.get('fit_g2'):
+            return 'наложение по найденному положению: нет выправленного листа или привязки'
+        rab = opus / 'poisk-formy'
+        rab.mkdir(parents=True, exist_ok=True)
+        fitj = rab / 'fit-g2.json'
+        _atomic(fitj, json.dumps(poisk['fit_g2'], ensure_ascii=False, indent=1, default=float) + '\n')
+        out = rab / 'nalozhenie'
+        r = subprocess.run([ctx.py, '-B', '-I', str(HERE / 'overlay_po_poisku.py'), '--snap', str(ctx.vdir), '--plan', str(pc), '--sheet', str(sheet2), '--out', str(out),
+                            '--fit', str(fitj)], capture_output=True, text=True, timeout=900)
+        if r.returncode != 0:
+            return 'наложение по найденному положению: сбой rc=%d %s' % (r.returncode, (r.stderr or r.stdout)[-200:].replace('\n', ' '))
+        kol = json.loads(r.stdout.strip().splitlines()[-1])
+        if kol.get('overlay_status') == 'не проверено':
+            return 'наложение по найденному положению: не проверено (%s)' % kol.get('причина')
+        for src, dst, old in ((out / 'overlay.png', ov / 'overlay.png', 'overlay.do-poiska.png'), (out / 'ink.json', ov / 'ink.json', 'ink.do-poiska.json')):
+            if not src.is_file():
+                return 'наложение по найденному положению: нет %s' % src.name
+            if dst.is_file() and not (ov / old).is_file():
+                shutil.copy2(dst, ov / old)
+            tmp = dst.with_name('.' + dst.name + '.tmp')
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, dst)
+        with contextlib.suppress(Exception):                # шапка кадра: vetka_fit пишет «привязка frame» — подписать, что это найденное положение
+            from PIL import Image, ImageDraw, ImageFont
+            im = Image.open(ov / 'overlay.png').convert('RGB')
+            d = ImageDraw.Draw(im)
+            d.rectangle((0, 0, im.width, 21), fill=(255, 255, 255))
+            fg = poisk['fit_g2']
+            try:
+                font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 14)
+            except OSError:
+                font = ImageFont.load_default()
+            d.text((6, 4), 'привязка — найденное положение (поиск формы, лист выправлен); масштаб %.3f px/см; доля точек ≤3px %s; статус %s' % (
+                float(fg['scale_px_per_unit_cm']), fg.get('inliers_share_le_3px'), kol.get('overlay_status')), fill=(0, 0, 0), font=font)
+            tmp = ov / '.overlay.tmp.png'
+            im.save(tmp)
+            os.replace(tmp, ov / 'overlay.png')
+        oj = opus / 'overlay.json'
+        if oj.is_file() and not (opus / 'overlay.do-poiska.json').is_file():
+            shutil.copy2(oj, opus / 'overlay.do-poiska.json')
+        _atomic(oj, json.dumps(dict(kol, privyazka='найденное положение (поиск формы)'), ensure_ascii=False, indent=1, default=float) + '\n')
+        return None
+    except Exception as e:  # noqa: BLE001 — кадр и мерка только для глаза: сбой не валит задание
+        return 'наложение по найденному положению: %s: %s' % (type(e).__name__, str(e)[:160])
 
 
 def izgib_lista_pole(pt: dict | None) -> dict | None:

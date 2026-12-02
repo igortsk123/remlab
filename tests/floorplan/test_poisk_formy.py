@@ -80,6 +80,27 @@ def test_naklon_kamery_gomografiya():
     assert m['metriki_posle']['chamfer_plan_list'] < m['metriki_do']['chamfer_plan_list']
 
 
+def test_anizotropiya_podobie_1_rastyazhenie_bolshe():
+    """вытянутость = отношение сингулярных чисел локальной аффинной части: подобие (поворот, масштаб, сдвиг) → 1; растяжение по одной оси ×1,5 → 1,5 (живое 5c2F44: 1,4–1,5)."""
+    bb = (0.0, 0.0, 600.0, 500.0)
+    c, s = np.cos(0.3), np.sin(0.3)
+    assert abs(V.anizotropiya([[2 * c, -2 * s, 40], [2 * s, 2 * c, -9], [0, 0, 1]], bb) - 1.0) < 1e-6
+    assert abs(V.anizotropiya([[0.5, 0, 10], [0, 0.75, 20], [0, 0, 1]], bb) - 1.5) < 1e-6
+    assert abs(V.anizotropiya([[0.75, 0, 10], [0, 0.5, 20], [0, 0, 1]], bb) - 1.5) < 1e-6
+
+
+def test_slaboe_ili_vytyanutoe_polozhenie_ne_beryotsya_hot_i_luchshe_ishodnogo():
+    """лист повёрнут на 180° (поиск находит; ±-контроль — тест выше): абсолютные страховки `poisk_ball_min` / `poisk_anizotropiya_max` — слишком строгие отказывают с причиной «слабое», в правилах по умолчанию — берётся.
+    Живое 5c2F44 (T-20261202-6): исходная привязка вдвое крупнее листа, найденное «лучше» (балл −0,33 → 0,09, вытянутость 1,5) тянуло план за квартиру."""
+    gr = cv2.rotate(_sheet(), cv2.ROTATE_180)
+    ok = V.poisk_formy(_plan(), gr, FIT, RV)
+    assert ok is not None, V.poisk_formy.prichina
+    assert ok['poisk']['anizotropiya'] <= RV['poisk_anizotropiya_max'] and ok['poisk']['ball_posle'] >= RV['poisk_ball_min']
+    for kl, val in (('poisk_ball_min', 1.5), ('poisk_anizotropiya_max', 0.9)):
+        assert V.poisk_formy(_plan(), gr, FIT, dict(RV, **{kl: val})) is None
+        assert V.poisk_formy.prichina and 'слабое' in V.poisk_formy.prichina, V.poisk_formy.prichina
+
+
 def test_perspektiva_predel_ne_dopuskaet_skhlopyvaniya():
     """предел наклона и площади: сторож `_proverki_gom` отказывает гомографии с знаменателем вне предела и со схлопнутой рамкой."""
     Q = np.array([[0, 0], [100, 0], [100, 80], [0, 80]], float)

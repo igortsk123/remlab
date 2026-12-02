@@ -1107,12 +1107,34 @@ def poisk_formy(plan, g, fit, Rv=None, Pn=None):
         poisk_formy.info = info
         return None
     Hm = _homografiya(best['fun'], X['bb'])
+    aniz = anizotropiya(Hm, X['bb'])
+    info['anizotropiya'] = round(aniz, 3)
+    if best['ball'] < float(Rv.get('poisk_ball_min', 0.0)) or aniz > float(Rv.get('poisk_anizotropiya_max', 1e9)):
+        # «лучше исходного» — не значит «хорошо» (T-20261202-6, живое 5c2F44 коллаж с фото дома: исходная привязка вдвое крупнее листа, поиск вытянул план по высоте в 1,5 раза,
+        # балл 0,09, подтяжка «весь план мимо листа»). Нет нормального результата — не брать: всё как до поиска.
+        poisk_formy.prichina = 'найденное положение слабое: балл %.3f (нужно ≥ %.2f), вытянутость %.2f (нужно ≤ %.2f) — не берём' % (
+            best['ball'], float(Rv.get('poisk_ball_min', 0.0)), aniz, float(Rv.get('poisk_anizotropiya_max', 1e9)))
+        poisk_formy.info = info
+        return None
     poisk_formy.info = info
     return dict(fit, gomografiya=[[float(v) for v in row] for row in Hm], podobie=best['podobie'], poisk=info)
 
 
 poisk_formy.prichina = None
 poisk_formy.info = None
+
+
+def anizotropiya(Hm, bb) -> float:
+    """вытянутость гомографии в центре листа: отношение сингулярных чисел её локальной аффинной части (1 — подобие; скан листа ≈ 1,0–1,1; живое 5c2F44 с неверным поиском — 1,4–1,5)."""
+    H = np.asarray(Hm, float)
+    cx, cy = (bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0
+
+    def pr(x, y):
+        v = H @ np.array([x, y, 1.0])
+        return v[:2] / v[2]
+    J = np.stack([(pr(cx + 1.0, cy) - pr(cx - 1.0, cy)) / 2.0, (pr(cx, cy + 1.0) - pr(cx, cy - 1.0)) / 2.0], axis=1)
+    s = np.linalg.svd(J, compute_uv=False)
+    return float(s[0] / max(float(s[1]), 1e-12))
 
 
 def list_po_fit2(g, fit2, Rv):
