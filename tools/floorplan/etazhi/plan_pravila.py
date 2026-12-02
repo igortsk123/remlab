@@ -250,6 +250,13 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
                 notes.append(f'имена без подписи на листе: не загрузился neutral_names ({e}) — как было')
         if ulichnye is None:
             ulichnye = {k for k, v in stroki.items() if isinstance(v, dict) and v.get('ulica')}
+    if podpisi is not None:                                                # два «туалета» без слов на листе: больший — «Ванная», меньший — «Туалет» (ч.4 T-20261202-10)
+        try:
+            p, got = _neutral_names().dva_tualeta(p, podpisi)
+            for i, old, nm, why in got:
+                notes.append(f'два туалета: комната {i} «{old or ""}» → «{nm}» ({why})')
+        except (ImportError, OSError) as e:
+            notes.append(f'два туалета: не загрузился neutral_names ({e}) — как было')
     if ulichnye:                                                           # те же «улицы по виду»: из `ulichnye` (читатель листа) — снять не огороженные стеной (окна и дверь балкона им не нужны)
         keep = set()
         for rid in ulichnye:

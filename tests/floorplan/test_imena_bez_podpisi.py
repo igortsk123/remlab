@@ -357,6 +357,43 @@ def test_tablica_e2_golyj_nomer_i_vid_ulicy_pomeshchenie():
     assert nn.imya_po_vidu('balcony') == '' and nn.imya_po_vidu('terrace') == '' and nn.imya_po_vidu('wc') == 'Туалет'
 
 
+def plan_dva_tualeta(*imena_ploshchadi, mebel=None):
+    """Уровень: гостиная и помещения (имя, ширина × 2 м) в ряд — для правила двух «туалетов» (лист 0tK4D, T-20261202-10 ч.4)."""
+    rooms, x = [{'id': 'L', 'name': 'Комната 1', 'polygon': [[0, 0], [5, 0], [5, 4], [0, 4]], 'area': 20}], 5
+    for i, (nm, w) in enumerate(imena_ploshchadi):
+        rooms.append({'id': f't{i}', 'name': nm, 'polygon': [[x, 0], [x + w, 0], [x + w, 2], [x, 2]], 'area': 2 * w})
+        x += w
+    return {'units': 'm', 'levels': [{'id': 'L0', 'walls': [], 'openings': [], 'rooms': rooms, 'furniture': mebel or []}]}
+
+
+def test_dva_tualeta_bolshee_vannaya_menshee_tualet_podpis_na_liste_glavnee():
+    pytest.importorskip('shapely')
+    plan = plan_dva_tualeta(('Туалет 1', 1.5), ('Туалет 2', 0.9))                                                    # лист владельца: два «туалета», слов сантехники на листе нет
+    p, *_, notes = PP.primenit(plan, '', None, None, podpisi='', ulichnye=None, stroki=None)
+    assert _imena(p) == {'L': 'Комната 1', 't0': 'Ванная', 't1': 'Туалет'} and any('два туалета' in n for n in notes)
+    p1, *_ = PP.primenit(plan, '', None, None, podpisi='Туалет\nСпальня', ulichnye=None, stroki=None)               # слово сантехники напечатано на листе — подпись главнее
+    p2, *_ = PP.primenit(plan, '', None, None, podpisi=None, ulichnye=None, stroki=None)                              # подписи неизвестны — как до правила
+    assert _imena(p1) == _imena(plan) and _imena(p2) == _imena(plan)
+    p3, *_ = PP.primenit(plan_dva_tualeta(('Ванная', 2.0), ('Туалет', 0.9)), '', None, None, podpisi='', ulichnye=None, stroki=None)
+    assert _imena(p3)['t0'] == 'Ванная' and _imena(p3)['t1'] == 'Туалет'                                           # уже правильно — без изменений
+
+
+def test_dva_tualeta_tri_pomeshcheniya_i_ne_trogaem_pri_sanitarii_ili_ravnoj_ploshchadi():
+    pytest.importorskip('shapely')
+    p, *_ = PP.primenit(plan_dva_tualeta(('Туалет', 0.9), ('Туалет 2', 1.8), ('Туалет 3', 1.2)), '', None, None, podpisi='', ulichnye=None, stroki=None)
+    assert _imena(p) == {'L': 'Комната 1', 't0': 'Туалет 2', 't1': 'Ванная', 't2': 'Туалет 1'}                       # самая большая — «Ванная», остальные по убыванию
+    unitazy = [{'type': 'toilet', 'center': [5.5, 1]}, {'type': 'toilet', 'center': [7.0, 1]}]                      # унитаз в обоих — это и есть «2 туалета» владельца (лист 0tK4D): по площади
+    p1, *_ = PP.primenit(plan_dva_tualeta(('Туалет 1', 1.5), ('Туалет 2', 0.9), mebel=unitazy), '', None, None, podpisi='', ulichnye=None, stroki=None)
+    assert _imena(p1)['t0'] == 'Ванная' and _imena(p1)['t1'] == 'Туалет'
+    vanna = [{'type': 'bathtub', 'center': [5.5, 1]}]                                                               # ванна видна — имя по ней (`po_pravilam_bez_podpisi`), не по размеру
+    p2, *_ = PP.primenit(plan_dva_tualeta(('Туалет 1', 1.5), ('Туалет 2', 0.9), mebel=vanna), '', None, None, podpisi='', ulichnye=None, stroki=None)
+    assert _imena(p2)['t0'] == 'Туалет 1' and _imena(p2)['t1'] == 'Туалет 2'
+    p3, *_ = PP.primenit(plan_dva_tualeta(('Туалет 1', 1.2), ('Туалет 2', 1.2)), '', None, None, podpisi='', ulichnye=None, stroki=None)
+    assert _imena(p3)['t0'] == 'Туалет 1' and _imena(p3)['t1'] == 'Туалет 2'                                        # равные — оснований нет
+    p4, *_ = PP.primenit(plan_dva_tualeta(('Туалет', 1.5), ('Спальня', 2.0)), '', None, None, podpisi='', ulichnye=None, stroki=None)
+    assert _imena(p4)['t0'] == 'Туалет'                                                                             # один туалет — не пара
+
+
 def test_po_pravilam_bez_podpisi_mebel_i_ulichnye():
     pytest.importorskip('shapely')
     nn = PP._neutral_names()

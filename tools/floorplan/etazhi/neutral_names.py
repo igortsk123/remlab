@@ -215,6 +215,46 @@ def _dokazano(name, fi, known):
     return False
 
 
+SANTEHNIKA_SLOVO = re.compile(r'туал|ванн|санузел|с\s*/\s*у|\bwc\b|bath|toilet|душ|shower', re.I)    # слово сантехники в подписях листа: есть — имена с листа главнее, правило молчит
+TUALET_VANNAYA = re.compile(r'^\s*(туалет|ванная)(\s+\d+)?\s*$', re.I)                              # имя Opus «Туалет 1», «Туалет 2», «Ванная»: пара без слова на листе — по площади
+
+
+def dva_tualeta(plan, podpisi):
+    """Два помещения вида «туалет/ванная» в квартире без слов на листе → БОЛЬШЕЕ «Ванная», меньшее «Туалет» (T-20261202-10 ч.4; владелец 9000013: «если помещения 2 выглядят как
+    2 туалета, надо то, которое больше, писать ванная, а меньше — туалет»; общее правило имён). Группа — комнаты уровня с именем «Туалет [N]» / «Ванная [N]» (слово дал Opus по виду);
+    ≥ 2 в группе → по площади: самая большая «Ванная», остальные «Туалет» (≥ 2 остальных — «Туалет 1», «Туалет 2»…, по убыванию площади). НЕ трогаем: подписи листа `podpisi` (None — не знаем;
+    есть слово сантехники — «Ванная»/«Туалет»/«Санузел»/«С/У» напечатаны, подпись главнее), группа, где в мебели плана видна ванна/душ (имя по ней — `po_pravilam_bez_podpisi`; унитазы в обоих
+    помещениях — как раз «два туалета»: лист 0tK4D),
+    равные по площади (разница < 5 % — оснований нет). → (копия плана, [(id, было, стало, почему)]); нечего менять — (тот же объект, [])."""
+    if podpisi is None or SANTEHNIKA_SLOVO.search(str(podpisi)):
+        return plan, []
+    new = copy.deepcopy(plan)
+    got = []
+    for lv in new.get('levels') or []:
+        rooms = lv.get('rooms') or []
+        grp = [(ri, r) for ri, r in enumerate(rooms) if TUALET_VANNAYA.match(str(r.get('name') or '')) and not _outdoor_field(r)]
+        if len(grp) < 2:
+            continue
+        fix = _fixtures(lv)
+        if any(fix.get(ri, set()) & BATH for ri, _r in grp):                  # ванна/душ видны — имя по ним (`po_pravilam_bez_podpisi`); унитазы в обеих — как раз «2 туалета» владельца
+            continue
+        try:
+            area = {ri: abs(Polygon(r['polygon']).area) for ri, r in grp}
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        grp.sort(key=lambda t: -area[t[0]])
+        if area[grp[0][0]] <= 0 or (area[grp[0][0]] - area[grp[1][0]]) / area[grp[0][0]] < 0.05:
+            continue
+        rest = grp[1:]
+        for j, (ri, r) in enumerate(grp):
+            nm = 'Ванная' if j == 0 else ('Туалет' if len(rest) == 1 else f'Туалет {j}')
+            if nm == r.get('name'):
+                continue
+            got.append((r.get('id'), r.get('name'), nm, f'{len(grp)} помещения вида «туалет/ванная» без слов на листе: площадь {area[ri]:.2f} — {"самая большая" if j == 0 else "меньше"}'))
+            r['name'] = nm
+    return (new, got) if got else (plan, [])
+
+
 def po_pravilam_bez_podpisi(plan, ids, snyat_dogadku=False):
     """Имена комнатам плана БЕЗ подписи на листе (`ids` — их id; ответ советника 123 § 2 п.3–5, при ЛЮБОМ флаге слов; подписанное на листе не трогаем никогда):
     `snyat_dogadku` (T-20261202-10 ч.2): комната с именем из `HALL_NAMES` (Прихожая/Коридор/Холл — слово дал Opus по виду, на листе подписи нет), которой ни одно правило
