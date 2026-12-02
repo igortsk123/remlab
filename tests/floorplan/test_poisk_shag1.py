@@ -20,6 +20,18 @@ import vypryamlenie as V  # noqa: E402
 from test_poisk_formy import FIT, RV, _plan, _sheet  # noqa: E402
 
 
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _plastilin_vykl(tmp_path, monkeypatch):
+    """Эти тесты проверяют шаг подтяжки/поиска как есть (синтетика, «побайтно»): пластилин (T-20261202-plastilin, в правилах ВКЛ) здесь явно ВЫКЛ — он двигал бы стены, которые тест не ждёт."""
+    import plastilin as _pl
+    f = tmp_path / "_plastilin-off.json"
+    f.write_text(json.dumps(dict(_pl.load_rules(), vkl_plastilin=False)), encoding="utf-8")
+    monkeypatch.setattr(_pl, "RULES_PATH", f)
+
+
 def _mk(tmp_path, g, vyp_on):
     opus = tmp_path / 'opus'
     (opus / 'overlay').mkdir(parents=True)

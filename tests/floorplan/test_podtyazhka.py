@@ -21,6 +21,18 @@ import polosa as PL  # noqa: E402
 import test_tolshchina as TT  # noqa: E402
 import tolshchina as T  # noqa: E402
 
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _plastilin_vykl(tmp_path, monkeypatch):
+    """Эти тесты проверяют шаг подтяжки/поиска как есть (синтетика, «побайтно»): пластилин (T-20261202-plastilin, в правилах ВКЛ) здесь явно ВЫКЛ — он двигал бы стены, которые тест не ждёт."""
+    import plastilin as _pl
+    f = tmp_path / "_plastilin-off.json"
+    f.write_text(json.dumps(dict(_pl.load_rules(), vkl_plastilin=False)), encoding="utf-8")
+    monkeypatch.setattr(_pl, "RULES_PATH", f)
+
 RB = dict(P.load_rules(), vkl_a=False, vkl_b=True, vkl_b_polosa=False, izgib_lista=True, izgib_soosnye=True)  # основа тестов не зависит от боевых выключателей (с 01.12 полоса ВКЛ, изгиб ВЫКЛ на /try)
 
 
