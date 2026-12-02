@@ -186,3 +186,23 @@ def test_figura_zamer_pishet_kadr_i_ne_menyaet_resheniya(tmp_path):
 
 def test_vkl_figura_zamer_v_pravilah():
     assert V.load_rules().get("vkl_figura_zamer") is True
+
+
+def test_figura_lista_serye_steny_zalivkoj():
+    """ч. 3б: стены сплошной серой заливкой (тон 137, чернила их не берут) — фигура находится по пику тона; IoU с планом по верной привязке ≥ 0,8."""
+    img = np.full(SHAPE, 255, np.uint8)
+    for _i, a, b in WALLS:
+        cv2.line(img, tuple(int(round(v)) for v in _px(a)), tuple(int(round(v)) for v in _px(b)), 137, 10)
+    op = V.opisanie_plana(_plan(), FIT, RV)
+    mask, info = V.figura_lista(img, RV, op)
+    assert mask is not None, info
+    S = V.silhuet_plana(_plan(), FIT, img.shape, RV)
+    assert float(((mask > 0) & (S > 0)).sum()) / float(((mask > 0) | (S > 0)).sum()) >= 0.8
+
+
+def test_tona_zalivki_ne_beryot_fon():
+    """ч. 3б: мода листа (фон) пиком заливки не считается: лист целиком серый 192 с редкими тёмными линиями — пик 192 не берётся."""
+    img = np.full(SHAPE, 192, np.uint8)
+    cv2.line(img, (50, 50), (500, 50), 90, 9)
+    masks = V._tona_zalivki(img, SHAPE[0], SHAPE[1], RV)
+    assert all(int((m > 0).mean()) == 0 or abs(int(img[m > 0].mean()) - 192) > 8 for m in masks)

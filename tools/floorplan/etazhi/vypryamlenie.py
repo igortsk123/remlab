@@ -669,6 +669,29 @@ def opisanie_plana(plan, fit, Rv):
     return {'aspect': float(min(w, h) / max(w, h)), 'zapolnenie': float((S > 0).sum() / (w * h))}
 
 
+def _tona_zalivki(g, h, w, Rv):
+    """маски «сплошной заливки одного тона» (ч. 3б, T-20261202-6): на гистограмме листа (копия h×w) пики тона между чернилами и фоном — серая/тёмно-серая заливка стен (плотный узкий пик),
+    а не фото (размазанное). Пик — локальный максимум ±`figura_ton_okno`, доля листа ≥ `figura_ton_dolya_min`, тон в `figura_ton_diapazon`; берутся `figura_ton_chislo` самых больших.
+    Маска пика = |тон − пик| ≤ `figura_ton_dopusk` на слегка сглаженной копии. → список uint8-масок."""
+    cv2 = _cv2()
+    gs = g if g.shape[:2] == (h, w) else cv2.resize(g, (w, h), interpolation=cv2.INTER_AREA)
+    gs = cv2.GaussianBlur(gs, (0, 0), 1.0)
+    hist = np.bincount(gs.ravel(), minlength=256).astype(float) / gs.size
+    okno = int(Rv['figura_ton_okno'])
+    lo_t, hi_t = Rv['figura_ton_diapazon']
+    pk = []
+    fon = int(np.argmax(hist))                         # мода листа — фон (белый, фото, тень): заливка стен — другой пик, не он (фон-мода давала «фигуру» из пятна тени)
+    for t in range(int(lo_t), int(hi_t) + 1):
+        a, b = max(0, t - okno), min(256, t + okno + 1)
+        if abs(t - fon) <= okno:
+            continue
+        if hist[t] >= float(Rv['figura_ton_dolya_min']) and hist[t] >= hist[a:b].max():
+            pk.append((hist[t], t))
+    pk = sorted(pk, reverse=True)[:int(Rv['figura_ton_chislo'])]
+    d = int(Rv['figura_ton_dopusk'])
+    return [(np.abs(gs.astype(np.int16) - t) <= d).astype(np.uint8) for _p, t in pk]
+
+
 def figura_lista(g, Rv, op):
     """«ФИГУРА» квартиры на листе БЕЗ положения плана (T-20261202-6 ч. 3, совет forma: эталон не должен подстраиваться под догадку о положении плана).
     Маска стен — чернила листа, открытые ядром k ≈ толщина стены (тонкие линии, текст и штриховка уходят; ядро перебирается по `figura_yadra_px`), закрытые ядром ~`figura_zakrytie_k`·k (проёмы дверей), залитые.
@@ -687,11 +710,13 @@ def figura_lista(g, Rv, op):
     lo, hi = Rv['figura_ploshchad']
     best = None
     kand = []
-    prohody = [(0, int(kc) | 1) for kc in Rv['figura_zakrytie_syroe_px']] + [(int(k), max(3, int(float(mk) * int(k)) | 1)) for k in Rv['figura_yadra_px'] for mk in Rv['figura_zakrytie_k']]
-    for k, kc in prohody:                                                 # k = 0: стены — полые полосы из двух тонких линий со штриховкой (закрытие склеивает их без открытия)
+    prohody = [(ink_s, 0, int(kc) | 1) for kc in Rv['figura_zakrytie_syroe_px']] + [(ink_s, int(k), max(3, int(float(mk) * int(k)) | 1)) for k in Rv['figura_yadra_px'] for mk in Rv['figura_zakrytie_k']]
+    for ton_m in _tona_zalivki(g, h, w, Rv):                              # ч. 3б: стены — сплошная заливка одного тона (серая/тёмно-серая), а не только тёмные чернила; закрытие крупнее — контур на коллаже может быть не замкнут
+        prohody += [(ton_m, int(k), max(3, int(float(mk) * int(k)) | 1)) for k in Rv['figura_ton_yadra_px'] for mk in Rv['figura_ton_zakrytie_k']]
+    for base, k, kc in prohody:                                           # k = 0: стены — полые полосы из двух тонких линий со штриховкой (закрытие склеивает их без открытия)
         if k * 4 >= min(h, w) or kc * 2 >= min(h, w):
             continue
-        op_k = ink_s if k == 0 else cv2.morphologyEx(ink_s, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        op_k = base if k == 0 else cv2.morphologyEx(base, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
         if int(op_k.sum()) < 0.002 * h * w:
             continue
         m = binary_fill_holes(_zakrytie_dt(op_k, kc // 2) > 0).astype(np.uint8)
@@ -701,6 +726,19 @@ def figura_lista(g, Rv, op):
             if not (lo <= area / (h * w) <= hi):
                 continue
             comp = (lab == j)
+            if base is not ink_s:                              # заливка одного тона + крупное закрытие раздувает область за стены (до края листа): оставляем в выпуклой оболочке самих стен
+                wl = cv2.findNonZero((comp & (op_k > 0)).astype(np.uint8))
+                if wl is None or len(wl) < 50:
+                    continue
+                clip = np.zeros((h, w), np.uint8)
+                cv2.fillConvexPoly(clip, cv2.convexHull(wl).astype(np.int32), 1)
+                comp = comp & (clip > 0)
+                area = int(comp.sum())
+                if not (lo <= area / (h * w) <= hi):
+                    continue
+                bx, by, bw_, bh_ = cv2.boundingRect(comp.astype(np.uint8))
+                st = st.copy()
+                st[j, 0:4] = (bx, by, bw_, bh_)
             stena = float((comp & (op_k > 0)).sum()) / area
             if stena > float(Rv['figura_stena_max']):
                 continue
