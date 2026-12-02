@@ -372,20 +372,21 @@ def test_ne_plan_kod_not_plan_vina_faila_ne_seriya_sboev():
     assert 'not_plan' in wk.USER_CODES and 'no_plan' in wk.USER_CODES
 
 
-def test_tour_begin_posle_pervogo_chteniya_ne_pri_vzyatii(prod, mk, monkeypatch):
-    """Путь Этажей, фаза komnaty, это план: «взял» машину НЕ греет; после чтения листа — один begin (до экрана), в конце finish."""
+def test_tour_begin_ne_zovyotsya_na_puti_etazhi_v_faze_komnaty(prod, mk, monkeypatch):
+    """Путь Этажей, фаза komnaty, это план (T-20261202-6 ч. 0, владелец TG 3209/3212): фото тура на этом пути нет — машину рендера не греем ни при «взял», ни после чтения листа;
+    крючок конца (`finish`) остаётся. −контроль: legacy (тест ниже) — begin есть."""
     spy = _tour_spy(monkeypatch)
     prod.add_job(komnaty={'state': None, 'pravki': []})
     w = mk()
     w.loop(max_iter=2)
     assert w.done == [(JID, 'komnaty')]
-    assert [c[0] for c in spy.calls] == ['begin', 'finish'], spy.calls
+    assert [c[0] for c in spy.calls] == ['finish'], spy.calls
     paths = _paths(prod)
     assert paths.index('/api/trial/worker/komnaty') >= 0 and prod.by('/api/trial/worker/fail') == []
 
 
 def test_tour_begin_ne_pri_otkaze_ne_plan(prod, mk, monkeypatch):
-    """Экран отказа («не план», поле refusal) — машина рендера не включается ни при «взял», ни после (−контроль: тест выше — begin есть)."""
+    """Экран отказа («не план», поле refusal) — машина рендера не включается ни при «взял», ни после (с T-20261202-6 ч. 0 на пути Этажей её не греют и на плане — тест выше)."""
     monkeypatch.setenv('FAKE_EKRAN', json.dumps({**EKRAN, 'refusal': {'put': 'kod+chitatel'}}, ensure_ascii=False))
     spy = _tour_spy(monkeypatch)
     prod.add_job(komnaty={'state': None, 'pravki': []})
@@ -414,8 +415,8 @@ def test_daleye_kladyot_vybor_kvartiry(prod, mk, kvartira, fajl):
     assert try_etazhi.vybor_cheloveka(first) == (2 if fajl else None)
 
 
-def test_tour_begin_v_faze_build_posle_vsyo_ravno_poprobovat(prod, mk, monkeypatch):
-    """«Далее» / «Всё равно попробовать» (фаза build): человек подтвердил — машину греем в начале сборки, один раз."""
+def test_tour_begin_ne_zovyotsya_na_puti_etazhi_v_faze_build(prod, mk, monkeypatch):
+    """«Далее» / «Всё равно попробовать» (фаза build) на пути Этажей: машину рендера не греем (фото тура нет); в конце — только finish."""
     spy = _tour_spy(monkeypatch)
     prod.add_job(komnaty={'state': None, 'pravki': []})
     w = mk()
@@ -424,4 +425,37 @@ def test_tour_begin_v_faze_build_posle_vsyo_ravno_poprobovat(prod, mk, monkeypat
     prod.add_job(attempt=1, leaseToken='M' * 32, komnaty={'state': 'go', 'pravki': []})
     w.loop(max_iter=2)
     assert w.done[-1] == (JID, 'done')
+    kinds = [c[0] for c in spy.calls]
+    assert 'begin' not in kinds and kinds[-1] == 'finish', spy.calls              # версии стен (publish) и конец — как были, машина не включается
+
+
+def test_tour_begin_ne_zovyotsya_na_puti_etazhi_v_faze_all(prod, mk, monkeypatch):
+    """Фаза all (задание без экрана Э2 — `komnaty` нет в claim) на пути Этажей: begin нет."""
+    spy = _tour_spy(monkeypatch)
+    prod.add_job()
+    w = mk()
+    assert w.phase_of({'id': JID})[0] == 'all'
+    w.loop(max_iter=2)
+    assert w.done == [(JID, 'done')]
+    assert 'begin' not in [c[0] for c in spy.calls], spy.calls
+
+
+def test_tour_begin_ne_zovyotsya_na_puti_etazhi_v_pereborke(prod, mk, monkeypatch):
+    """`tour_begin` сам молчит при reader == etazhi — и из любого другого места воркера (правка окон/дверей, «Подтвердить»): `render_tour.begin` не вызван."""
+    spy = _tour_spy(monkeypatch)
+    w = mk()
+    w.tour_begin(JID)
+    assert spy.calls == [], spy.calls
+
+
+def test_tour_begin_na_puti_legacy_zovyotsya_kak_ranshe(prod, mk, monkeypatch):
+    """+контроль: прежний путь (legacy) — «взял» греет машину один раз, как до правки (TRIAL_TOUR_WARM=1)."""
+    spy = _tour_spy(monkeypatch)
+    prod.add_job()
+    w = mk(reader='legacy')
+    w.loop(max_iter=2)
+    assert w.done == [(JID, 'done')]
     assert [c[0] for c in spy.calls].count('begin') == 1 and spy.calls[-1][0] == 'finish', spy.calls
+    spy.calls.clear()
+    w.tour_begin(JID)
+    assert [c[0] for c in spy.calls] == ['begin']
