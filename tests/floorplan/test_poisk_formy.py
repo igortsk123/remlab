@@ -144,3 +144,45 @@ def test_b2_net_uglov_otkaz():
 def test_vyklyuchateli_v_pravilah():
     R = V.load_rules()
     assert R['vkl_poisk_formy'] is True and R['vkl_forma_b2'] is False and R.get('_why')  # поиск ВКЛ с 02.12 (владелец TG 3383/3384), Б2 ВЫКЛ
+
+
+def test_figura_lista_nahodit_kvartiru_bez_polozheniya_plana():
+    """ч. 3: фигура находится по листу и описанию плана БЕЗ положения: IoU с силуэтом плана по верной привязке высокий; лист повёрнут на 90° (привязка стала неверной) — фигура всё равно находится, IoU со старой привязкой низкий."""
+    g = _sheet()
+    op = V.opisanie_plana(_plan(), FIT, RV)
+    mask, info = V.figura_lista(g, RV, op)
+    assert mask is not None, info
+    S = V.silhuet_plana(_plan(), FIT, g.shape, RV)
+    iou = float(((mask > 0) & (S > 0)).sum()) / float(((mask > 0) | (S > 0)).sum())
+    assert iou >= 0.85, iou
+    gr = cv2.rotate(g, cv2.ROTATE_90_CLOCKWISE)
+    mask2, _i2 = V.figura_lista(gr, RV, op)
+    assert mask2 is not None
+    S2 = V.silhuet_plana(_plan(), FIT, gr.shape, RV)
+    iou2 = float(((mask2 > 0) & (S2 > 0)).sum()) / max(float(((mask2 > 0) | (S2 > 0)).sum()), 1.0)
+    assert iou2 < iou - 0.2, (iou, iou2)
+
+
+def test_figura_lista_pustoj_list_ne_najdena():
+    """ч. 3: пустой лист и лист-сплошное-фото — фигуры нет (None с причиной), а не выдуманная."""
+    op = V.opisanie_plana(_plan(), FIT, RV)
+    mask, info = V.figura_lista(np.full(SHAPE, 255, np.uint8), RV, op)
+    assert mask is None and info.get("prichina")
+    mask, info = V.figura_lista(np.zeros(SHAPE, np.uint8), RV, op)
+    assert mask is None
+
+
+def test_figura_zamer_pishet_kadr_i_ne_menyaet_resheniya(tmp_path):
+    """ч. 3: мерка пишет figura.png/figura.json и возвращает IoU; на сбое (плана нет) не бросает; решение поиска от неё не зависит."""
+    g = _sheet()
+    do = V.poisk_formy(_plan(), g, FIT, RV)
+    out = V.figura_zamer(_plan(), g, FIT, RV, rabota=tmp_path)
+    assert out["figura"] and out["iou_staroj"] >= 0.85
+    assert (tmp_path / "figura.png").is_file() and (tmp_path / "figura.json").is_file()
+    assert (V.poisk_formy(_plan(), g, FIT, RV) is None) == (do is None)
+    bad = V.figura_zamer({"units": "cm", "levels": []}, g, FIT, RV)
+    assert bad["figura"] is None
+
+
+def test_vkl_figura_zamer_v_pravilah():
+    assert V.load_rules().get("vkl_figura_zamer") is True

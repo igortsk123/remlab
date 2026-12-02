@@ -642,6 +642,134 @@ def silhuet_lista(ink, S_plan, bb, R):
     return (lab == bj).astype(np.uint8)
 
 
+def _zakrytie_dt(m, r):
+    """закрытие круглым ядром радиуса r через карту расстояний (время не зависит от r): расширение = расстояние до маски ≤ r, сжатие = расстояние внутри расширенной > r."""
+    cv2 = _cv2()
+    m = (np.asarray(m) > 0).astype(np.uint8)
+    dil = (cv2.distanceTransform(1 - m, cv2.DIST_L2, 3) <= r).astype(np.uint8)
+    return (cv2.distanceTransform(dil, cv2.DIST_L2, 3) > r).astype(np.uint8)
+
+
+def opisanie_plana(plan, fit, Rv):
+    """описание плана без масштаба и положения на листе (T-20261202-6 ч. 3): отношение сторон повёрнутого прямоугольника (меньшая/большая) и заполнение (площадь силуэта / площадь прямоугольника).
+    Силуэт — тот же `silhuet_plana`, но в масштабе 1 px = 1 см и без сдвига: привязка fit (в т.ч. вдвое неверная) на описание не влияет. → {'aspect', 'zapolnenie'} или None."""
+    cv2 = _cv2()
+    f1 = dict(fit, scale_px_per_unit_cm=1.0, shift_px=[0.0, 0.0], rot_deg=0.0, rot_center_cm=None)
+    P, _K, bb = tochki_plana(plan, f1)
+    if len(P) < 4 or bb[2] - bb[0] < 30 or bb[3] - bb[1] < 30:
+        return None
+    f1['shift_px'] = [10.0 - bb[0], 10.0 - bb[1]]
+    S = silhuet_plana(plan, f1, (int(bb[3] - bb[1]) + 21, int(bb[2] - bb[0]) + 21), Rv)
+    cs, _h = cv2.findContours(S.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cs:
+        return None
+    (_c, (w, h), _a) = cv2.minAreaRect(max(cs, key=cv2.contourArea))
+    if min(w, h) < 1:
+        return None
+    return {'aspect': float(min(w, h) / max(w, h)), 'zapolnenie': float((S > 0).sum() / (w * h))}
+
+
+def figura_lista(g, Rv, op):
+    """«ФИГУРА» квартиры на листе БЕЗ положения плана (T-20261202-6 ч. 3, совет forma: эталон не должен подстраиваться под догадку о положении плана).
+    Маска стен — чернила листа, открытые ядром k ≈ толщина стены (тонкие линии, текст и штриховка уходят; ядро перебирается по `figura_yadra_px`), закрытые ядром ~`figura_zakrytie_k`·k (проёмы дверей), залитые.
+    Кандидат — связная область: площадь листа в `figura_ploshchad`, стены не более `figura_stena_max` её площади (кольцо стен с пустой серединой; сплошное фото — нет), выпуклость ≥ `figura_vypuklost_min`,
+    отношение сторон и заполнение прямоугольника ближе всего к описанию плана `op` (`opisanie_plana`). Всё считается на копии листа ≤ `figura_storona` px по большей стороне.
+    → (маска uint8 0/1 размером с лист, info) или (None, {'prichina': …})."""
+    cv2 = _cv2()
+    from scipy.ndimage import binary_fill_holes
+    H, W = g.shape[:2]
+    if op is None:
+        return None, {'prichina': 'нет описания плана'}
+    k_sc = min(1.0, float(Rv['figura_storona']) / max(H, W))
+    ink = _inkmask(g).astype(np.uint8)
+    ink_s = ink if k_sc >= 1.0 else (cv2.resize(ink.astype(np.float32), (max(1, int(W * k_sc)), max(1, int(H * k_sc))), interpolation=cv2.INTER_AREA) > 0.35).astype(np.uint8)
+    h, w = ink_s.shape
+    lo, hi = Rv['figura_ploshchad']
+    best = None
+    kand = []
+    prohody = [(0, int(kc) | 1) for kc in Rv['figura_zakrytie_syroe_px']] + [(int(k), max(3, int(float(mk) * int(k)) | 1)) for k in Rv['figura_yadra_px'] for mk in Rv['figura_zakrytie_k']]
+    for k, kc in prohody:                                                 # k = 0: стены — полые полосы из двух тонких линий со штриховкой (закрытие склеивает их без открытия)
+        if k * 4 >= min(h, w) or kc * 2 >= min(h, w):
+            continue
+        op_k = ink_s if k == 0 else cv2.morphologyEx(ink_s, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        if int(op_k.sum()) < 0.002 * h * w:
+            continue
+        m = binary_fill_holes(_zakrytie_dt(op_k, kc // 2) > 0).astype(np.uint8)
+        n, lab, st, _c = cv2.connectedComponentsWithStats(m, 8)
+        for j in range(1, n):
+            area = int(st[j, cv2.CC_STAT_AREA])
+            if not (lo <= area / (h * w) <= hi):
+                continue
+            comp = (lab == j)
+            stena = float((comp & (op_k > 0)).sum()) / area
+            if stena > float(Rv['figura_stena_max']):
+                continue
+            cs, _h = cv2.findContours(comp.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            c = max(cs, key=cv2.contourArea)
+            hull = cv2.contourArea(cv2.convexHull(c))
+            vyp = float(cv2.contourArea(c)) / max(hull, 1.0)
+            if vyp < float(Rv['figura_vypuklost_min']):
+                continue
+            (_cc, (rw, rh), _a) = cv2.minAreaRect(c)
+            if min(rw, rh) < 1:
+                continue
+            asp = min(rw, rh) / max(rw, rh)
+            zap = area / (rw * rh)
+            ocen = 1.0 - float(Rv['figura_ves_aspect']) * abs(math.log(asp / op['aspect'])) - float(Rv['figura_ves_zapoln']) * abs(zap - op['zapolnenie']) + 0.3 * vyp
+            kand.append({'o': round(ocen, 3), 'k': k, 'kc': kc, 'pl': round(area / (h * w), 4), 'st': round(stena, 3), 'asp': round(asp, 3), 'zap': round(zap, 3), 'vyp': round(vyp, 3),
+                         'bbox': [int(st[j, 0] / k_sc), int(st[j, 1] / k_sc), int(st[j, 2] / k_sc), int(st[j, 3] / k_sc)]})
+            if best is None or ocen > best['ocenka']:
+                best = {'ocenka': round(ocen, 3), 'yadro_px': round(k / k_sc, 1), 'zakrytie_px': round(kc / k_sc, 1), 'ploshchad_lista': round(area / (h * w), 4), 'stena_dolya': round(stena, 3), 'vypuklost': round(vyp, 3),
+                        'aspect': round(asp, 3), 'zapolnenie': round(zap, 3), 'bbox': [int(st[j, 0] / k_sc), int(st[j, 1] / k_sc), int(st[j, 2] / k_sc), int(st[j, 3] / k_sc)], '_comp': comp}
+    if best is None:
+        return None, {'prichina': 'фигура квартиры на листе не найдена (нет замкнутой области стен подходящей площади и формы)'}
+    comp = best.pop('_comp').astype(np.uint8)
+    mask = comp if k_sc >= 1.0 else cv2.resize(comp, (W, H), interpolation=cv2.INTER_NEAREST)
+    best.update(op_aspect=round(op['aspect'], 3), op_zapolnenie=round(op['zapolnenie'], 3), kandidaty=sorted(kand, key=lambda a: -a['o'])[:8])
+    if best['ocenka'] < float(Rv['figura_ocenka_min']):
+        return None, dict(best, prichina='фигура неуверенная: оценка %.2f < %.2f' % (best['ocenka'], float(Rv['figura_ocenka_min'])))
+    return mask, best
+
+
+def figura_zamer(plan, g, fit, Rv, poisk=None, rabota=None):
+    """ч. 3 (T-20261202-6): только МЕРКА, решений не меняет. Фигура квартиры на листе без плана (`figura_lista`) и её IoU с силуэтом плана по исходной привязке и (если поиск принят) по найденной.
+    Пишет `rabota/figura.png` (зелёный — фигура, красный — план по исходной привязке, синий — по найденной) и `rabota/figura.json`; возвращает словарь (`figura` = None с причиной, если не найдена). Сбой не бросает."""
+    cv2 = _cv2()
+    out = {'figura': None}
+    try:
+        op = opisanie_plana(plan, fit, Rv)
+        mask, info = figura_lista(g, Rv, op)
+        out['info'] = {k: v for k, v in info.items() if k != 'kandidaty'}
+        S_old = silhuet_plana(plan, fit, g.shape, Rv)
+        masks = [(S_old, (0, 0, 220))]
+        if mask is not None:
+            out['figura'] = True
+            out['iou_staroj'] = round(float(((mask > 0) & (S_old > 0)).sum()) / max(float(((mask > 0) | (S_old > 0)).sum()), 1.0), 4)
+            if poisk:                                       # найденное положение — на выправленном листе: фигуру считаем и там
+                g2 = cv2.imread(str(poisk['sheet2']), cv2.IMREAD_GRAYSCALE) if isinstance(poisk.get('sheet2'), (str, Path)) else poisk.get('g2')
+                if g2 is not None:
+                    m2, i2 = figura_lista(g2, Rv, op)
+                    S_new = silhuet_plana(plan, poisk['fit_g2'], g2.shape, Rv)
+                    out['iou_poisk'] = None if m2 is None else round(float(((m2 > 0) & (S_new > 0)).sum()) / max(float(((m2 > 0) | (S_new > 0)).sum()), 1.0), 4)
+                    out['figura_poisk'] = m2 is not None
+        if rabota is not None:
+            rabota = Path(rabota)
+            rabota.mkdir(parents=True, exist_ok=True)
+            im = (cv2.cvtColor(g, cv2.COLOR_GRAY2BGR) * 0.6 + 255 * 0.4).astype(np.uint8)
+            for m, col in ((S_old, (0, 0, 220)), (mask, (0, 160, 0))):
+                if m is None:
+                    continue
+                cs, _h = cv2.findContours((m > 0).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                cv2.drawContours(im, cs, -1, col, max(2, g.shape[1] // 300))
+            cv2.rectangle(im, (0, 0), (im.shape[1], 22), (255, 255, 255), -1)
+            cv2.putText(im, 'figura (green) vs plan by old fit (red) IoU=%s' % out.get('iou_staroj', 'n/a'), (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
+            cv2.imwrite(str(rabota / 'figura.png'), im)
+            (rabota / 'figura.json').write_text(json.dumps(out, ensure_ascii=False, indent=1, default=float) + '\n', encoding='utf-8')
+    except Exception as e:  # noqa: BLE001
+        out['sboj'] = '%s: %s' % (type(e).__name__, e)
+    return out
+
+
 def kontur(mask, n):
     """внешний контур маски, n точек равномерно по длине: [n,2] (x, y)."""
     cv2 = _cv2()

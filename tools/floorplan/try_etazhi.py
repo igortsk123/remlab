@@ -2631,6 +2631,12 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         except Exception as e:  # noqa: BLE001
             poisk = None
             log('подтяжка стен: поиск формы сбой %s: %s — шаг 1 как раньше' % (type(e).__name__, e))
+        try:                                               # ч. 3: фигура листа без плана — только мерка и кадр `poisk-formy/figura.png`, решения не меняет
+            if Rv_poisk.get('vkl_figura_zamer'):
+                fz = VYP.figura_zamer(plan, g, fit, Rv_poisk, poisk=poisk, rabota=pc.parent / 'poisk-formy')
+                log('подтяжка стен: фигура листа — %s' % ('IoU по исходной привязке %s, по найденной %s' % (fz.get('iou_staroj'), fz.get('iou_poisk')) if fz.get('figura') else 'не найдена (%s)' % (fz.get('sboj') or (fz.get('info') or {}).get('prichina') or '?')))
+        except Exception as e:  # noqa: BLE001
+            log('подтяжка стен: фигура листа сбой %s: %s' % (type(e).__name__, e))
         t_pt = time.time()
         plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt)
         log('подтяжка стен: замер и подтяжка %.1f с (потоков на полосы: %s)' % (time.time() - t_pt, R.get('polosa_potokov') or 1))
