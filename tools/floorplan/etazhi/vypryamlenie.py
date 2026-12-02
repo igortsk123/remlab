@@ -710,6 +710,7 @@ def figura_lista(g, Rv, op):
     lo, hi = Rv['figura_ploshchad']
     best = None
     kand = []
+    pul = []
     prohody = [(ink_s, 0, int(kc) | 1) for kc in Rv['figura_zakrytie_syroe_px']] + [(ink_s, int(k), max(3, int(float(mk) * int(k)) | 1)) for k in Rv['figura_yadra_px'] for mk in Rv['figura_zakrytie_k']]
     for ton_m in _tona_zalivki(g, h, w, Rv):                              # ч. 3б: стены — сплошная заливка одного тона (серая/тёмно-серая), а не только тёмные чернила; закрытие крупнее — контур на коллаже может быть не замкнут
         prohody += [(ton_m, int(k), max(3, int(float(mk) * int(k)) | 1)) for k in Rv['figura_ton_yadra_px'] for mk in Rv['figura_ton_zakrytie_k']]
@@ -727,11 +728,14 @@ def figura_lista(g, Rv, op):
                 continue
             comp = (lab == j)
             if base is not ink_s:                              # заливка одного тона + крупное закрытие раздувает область за стены (до края листа): оставляем в выпуклой оболочке самих стен
-                wl = cv2.findNonZero((comp & (op_k > 0)).astype(np.uint8))
-                if wl is None or len(wl) < 50:
+                wl = (comp & (op_k > 0)).astype(np.uint8)
+                if int(wl.sum()) < 50:
                     continue
-                clip = np.zeros((h, w), np.uint8)
-                cv2.fillConvexPoly(clip, cv2.convexHull(wl).astype(np.int32), 1)
+                if float(Rv['figura_ton_obrezka_k']) > 0:      # ч. 3б: без выпуклой оболочки (она срезала выемки диагональю): остаётся то, что не дальше `figura_ton_obrezka_k`·k от стен (+ замкнутые ими дыры), вогнутости сохраняются
+                    clip = binary_fill_holes(cv2.distanceTransform(1 - wl, cv2.DIST_L2, 3) <= float(Rv['figura_ton_obrezka_k']) * k)
+                else:                                          # прежнее: выпуклая оболочка стен
+                    clip = np.zeros((h, w), np.uint8)
+                    cv2.fillConvexPoly(clip, cv2.convexHull(cv2.findNonZero(wl)).astype(np.int32), 1)
                 comp = comp & (clip > 0)
                 area = int(comp.sum())
                 if not (lo <= area / (h * w) <= hi):
@@ -756,9 +760,12 @@ def figura_lista(g, Rv, op):
             ocen = 1.0 - float(Rv['figura_ves_aspect']) * abs(math.log(asp / op['aspect'])) - float(Rv['figura_ves_zapoln']) * abs(zap - op['zapolnenie']) + 0.3 * vyp
             kand.append({'o': round(ocen, 3), 'k': k, 'kc': kc, 'pl': round(area / (h * w), 4), 'st': round(stena, 3), 'asp': round(asp, 3), 'zap': round(zap, 3), 'vyp': round(vyp, 3),
                          'bbox': [int(st[j, 0] / k_sc), int(st[j, 1] / k_sc), int(st[j, 2] / k_sc), int(st[j, 3] / k_sc)]})
-            if best is None or ocen > best['ocenka']:
-                best = {'ocenka': round(ocen, 3), 'yadro_px': round(k / k_sc, 1), 'zakrytie_px': round(kc / k_sc, 1), 'ploshchad_lista': round(area / (h * w), 4), 'stena_dolya': round(stena, 3), 'vypuklost': round(vyp, 3),
-                        'aspect': round(asp, 3), 'zapolnenie': round(zap, 3), 'bbox': [int(st[j, 0] / k_sc), int(st[j, 1] / k_sc), int(st[j, 2] / k_sc), int(st[j, 3] / k_sc)], '_comp': comp}
+            if ocen >= float(Rv['figura_ocenka_min']) - 0.3:   # в пул — только годные по оценке (память)
+                pul.append({'ocenka': round(ocen, 3), 'yadro_px': round(k / k_sc, 1), 'zakrytie_px': round(kc / k_sc, 1), 'ploshchad_lista': round(area / (h * w), 4), 'stena_dolya': round(stena, 3), 'vypuklost': round(vyp, 3), 'ton': base is not ink_s,
+                            'aspect': round(asp, 3), 'zapolnenie': round(zap, 3), 'bbox': [int(st[j, 0] / k_sc), int(st[j, 1] / k_sc), int(st[j, 2] / k_sc), int(st[j, 3] / k_sc)], '_comp': comp})
+    if pul:                                                # лучшая оценка; среди почти равных по оценке (в пределах `figura_dopusk_zakrytie`) — с НАИМЕНЬШИМ закрытием: крупное закрытие перекидывает мосты через выемки (диагональ вместо выемки)
+        top = max(a['ocenka'] for a in pul)
+        best = min((a for a in pul if a['ocenka'] >= top - float(Rv['figura_dopusk_zakrytie'])), key=lambda a: (a['zakrytie_px'], -a['ocenka']))
     if best is None:
         return None, {'prichina': 'фигура квартиры на листе не найдена (нет замкнутой области стен подходящей площади и формы)'}
     comp = best.pop('_comp').astype(np.uint8)
