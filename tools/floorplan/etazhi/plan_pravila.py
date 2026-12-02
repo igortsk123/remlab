@@ -161,7 +161,27 @@ def _neutral_names():
 NEJTR_IMYA = re.compile(r'^\s*(?:(?:комнат\w*|помещени\w*)\s*)?\d*\s*$', re.I)       # имя комнаты плана без слова вида: пусто, «4», «Комната 2», «Помещение»
 
 
-def pometit_ulicu(plan, stroki, notes) -> dict:
+def _ogr(plan, rid):
+    """`neutral_names.ograzhdena` (T-20261202-10 ч.3) или None — судить нельзя / нет shapely: правило молчит, как было."""
+    try:
+        return _neutral_names().ograzhdena(plan, rid)
+    except (ImportError, OSError):
+        return None
+
+
+def _pomeshchenie_vmesto_ulicy(r, rooms) -> str | None:
+    """Новое имя комнаты, которую читатель назвал балконом ТОЛЬКО по виду и которую стена не огораживает: «Помещение N» с номером листа («2а», «Комната 4» → «Помещение 4»),
+    без номера — первый свободный; имя со словом вида («Кладовая») не трогаем (None)."""
+    was = str(r.get('name') or '')
+    if not NEJTR_IMYA.match(was):
+        return None
+    m = re.search(r'\d+\S*', was)
+    if m:
+        return f'Помещение {m.group(0)}'
+    return _neutral_names()._svobodnoe_pomeshchenie(rooms)
+
+
+def pometit_ulicu(plan, stroki, notes, ne_ulica=None) -> dict:
     """ОДНА пометка «уличная» для всех правил (совет 123 § 3; T-20261130-dver-balkona): комнате плана, которую читатель листа назвал балконом/лоджией
     (`stroki` = {id комнаты: {'ulica': True, 'imya': «Лоджия»|«Балкон», 'koef': 0,51|None, 'dve': «4.1/2.1»|None}}, `try_etazhi.stroki_po_chitatelyu`), ставится `use: balcony`
     (если ещё нет ни `use` балкона, ни `ceiling:false`) и — когда в плане у неё нет слова вида («4», «Помещение 3») — имя по виду/коэффициенту. Дальше окна балкона, окно через
@@ -178,6 +198,17 @@ def pometit_ulicu(plan, stroki, notes) -> dict:
                 continue
             ready = okna_balkona.ulichnaya(r)                       # уже уличная: use/ceiling:false/слово «балкон|лоджия…» в имени — не трогаем (побайтно как было)
             was = r.get('name')
+            if not ready and not v.get('dve') and v.get('koef') is None:      # улица ТОЛЬКО по виду читателя (ни слова в плане, ни двух площадей) — догадка: нужна стена (ч.3)
+                og = _ogr(out, r.get('id'))
+                if og is not None and not og['ok']:
+                    if ne_ulica is not None:
+                        ne_ulica.add(r.get('id'))
+                    nm = _pomeshchenie_vmesto_ulicy(r, lv.get('rooms') or [])
+                    if nm and nm != was:
+                        r['name'] = nm
+                        changed = True
+                    notes.append(f'улица по виду без стены: комната {r.get("id")} «{was or ""}» → {r.get("name") or was or "Помещение"}, не балкон: стена закрывает {og["dolya"]:.0%} общей границы (< 80 %), use не ставлю')
+                    continue
             if not ready:
                 r['use'] = 'balcony'
             if v.get('imya') and NEJTR_IMYA.match(str(was or '')):
@@ -199,20 +230,47 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
     p, n = bez_lestnic(plan, tekst, podpisi)
     if n:
         notes.append(n)
+    ne_ulica = set()                                                      # улица только по виду читателя и без стены (ч.3): не «Балкон», окон и двери балкона не даём
     if stroki:
-        p = pometit_ulicu(p, stroki, notes)                                # ДО окон/двери балкона: они читают пометку use
-        bez_nejtr = {r.get('id') for lv in p.get('levels') or [] for r in lv.get('rooms') or [] if NEJTR_IMYA.match(str(r.get('name') or ''))}
-        bez = [k for k, v in stroki.items() if isinstance(v, dict) and v.get('bez_podpisi') and not v.get('ulica') and k in bez_nejtr]   # только имя без слова вида: «Студия», «Санузел 1» у Opus не трогаем (реплей ekz-20261128: «Студия»→«Кухня» ×3 — ложь)
-        if bez:
+        p = pometit_ulicu(p, stroki, notes, ne_ulica)                      # ДО окон/двери балкона: они читают пометку use
+        cand = [k for k, v in stroki.items() if isinstance(v, dict) and v.get('bez_podpisi') and not v.get('ulica')]
+        if cand:
             try:
                 NN = _neutral_names()                                       # shapely: нет — без этих имён (строка в журнал), план как был
-                p, got = NN.po_pravilam_bez_podpisi(p, bez)
-                for i, old, nm, why in got:
-                    notes.append(f'имя без подписи на листе: комната {i} «{old or ""}» → «{nm}» ({why})')
+                # только имя без слова вида ИЛИ проходное слово Opus по виду (Прихожая/Коридор/Холл без подписи на листе — догадка, T-20261202-10 ч.2):
+                # «Студия», «Санузел 1» у Opus не трогаем (реплей ekz-20261128: «Студия»→«Кухня» ×3 — ложь)
+                zal = {r.get('id') for lv in p.get('levels') or [] for r in lv.get('rooms') or []
+                       if NEJTR_IMYA.match(str(r.get('name') or '')) or r.get('name') in NN.HALL_NAMES}
+                bez = [k for k in cand if k in zal]
+                if bez:
+                    p, got = NN.po_pravilam_bez_podpisi(p, bez, snyat_dogadku=True)
+                    for i, old, nm, why in got:
+                        notes.append(f'имя без подписи на листе: комната {i} «{old or ""}» → «{nm}» ({why})')
             except (ImportError, OSError) as e:
                 notes.append(f'имена без подписи на листе: не загрузился neutral_names ({e}) — как было')
         if ulichnye is None:
             ulichnye = {k for k, v in stroki.items() if isinstance(v, dict) and v.get('ulica')}
+    if podpisi is not None:                                                # два «туалета» без слов на листе: больший — «Ванная», меньший — «Туалет» (ч.4 T-20261202-10)
+        try:
+            p, got = _neutral_names().dva_tualeta(p, podpisi)
+            for i, old, nm, why in got:
+                notes.append(f'два туалета: комната {i} «{old or ""}» → «{nm}» ({why})')
+        except (ImportError, OSError) as e:
+            notes.append(f'два туалета: не загрузился neutral_names ({e}) — как было')
+    if ulichnye:                                                           # те же «улицы по виду»: из `ulichnye` (читатель листа) — снять не огороженные стеной (окна и дверь балкона им не нужны)
+        keep = set()
+        for rid in ulichnye:
+            r = next((x for lv in p.get('levels') or [] for x in lv.get('rooms') or [] if x.get('id') == rid), None)
+            sv = (stroki or {}).get(rid) or {}
+            if rid in ne_ulica:
+                continue
+            if r is not None and not okna_balkona.ulichnaya(r) and not sv.get('dve') and sv.get('koef') is None:
+                og = _ogr(p, rid)
+                if og is not None and not og['ok']:
+                    notes.append(f'улица по виду без стены: комната {rid} — окон и двери балкона не даю (стена закрывает {og["dolya"]:.0%} общей границы)')
+                    continue
+            keep.add(rid)
+        ulichnye = keep
     h_op, h_gem = vysota_plana(p), vysota_teksta(gemini)
     if h_teksta:
         h, src = float(h_teksta), 'объявление'

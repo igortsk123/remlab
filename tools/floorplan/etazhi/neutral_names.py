@@ -31,7 +31,7 @@ import sys
 
 import math
 
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 KITCHEN = {'stove', 'kitchen-counter', 'hob', 'cooker'}
@@ -131,7 +131,13 @@ def translate(name):
     return 'Комната', num
 
 
-TABLE_KINDS = ('balcony', 'loggia', 'terrace', 'bathroom', 'wc', 'kitchen')      # виды читателя, по которым голому номеру даём имя вида (не «Комната»: «Комната» = жилая)
+TABLE_KINDS = ('bathroom', 'wc', 'kitchen')      # виды читателя, по которым голому номеру даём имя вида (не «Комната»: «Комната» = жилая): сантехника и плита видны на листе
+OUTDOOR_KINDS = ('balcony', 'loggia', 'terrace')  # улица по ВИДУ читателя — догадка (T-20261202-10 ч.3, владелец 9000010/9000012: «нельзя называть балконом помещение, если оно не огорожено стеной»):
+#                         имя «Балкон/Лоджия» — только слово на листе, две площади или доказательство в build (`ograzhdena`); без них — «Помещение N» (номер листа сохраняется)
+
+OGR_DOLYA = 0.8         # «огорожена»: доля общей границы с остальными комнатами, закрытая полосой стен (толщина/2 + 5 см), ≥ 80 % (совет 02.12, мерка: 31 из 32 настоящих — 1,0; 5c2F44 — 0,29)
+OGR_BLIZKO_M = 0.15     # общая граница = часть контура комнаты в ≤ 0,15 м от контура другой комнаты
+OGR_MIN_M = 0.05        # общая граница короче — судить не по чему
 
 
 def table_name(name, kind=None):
@@ -149,36 +155,110 @@ def table_name(name, kind=None):
         word, num = rf
         k = str(kind or '').lower()
         if word == 'Помещение' and k in TABLE_KINDS:                   # «III» + вид читателя «санузел» → «Санузел III»
-            word = 'Лоджия' if k == 'terrace' else translate(k)[0]
+            word = translate(k)[0]
         return word + (f' {num}' if num else '')
     if re.fullmatch(r'\d+\s?[A-Za-zА-Яа-яЁё]?', s):
         num = s.replace(' ', '')
         k = str(kind or '').lower()
         if k in TABLE_KINDS:
-            ru = 'Лоджия' if k == 'terrace' else translate(k)[0]          # «терраса» — как у plan (OUTDOOR_RE): Лоджия
-            return f'{ru} {num}'
+            return f'{translate(k)[0]} {num}'
+        if k in OUTDOOR_KINDS:                                         # «2а» + вид «балкон» без слова — догадка: «Помещение 2а», не «Балкон» и не жилая «Комната»
+            return 'Помещение ' + num
         return 'Комната ' + num
     if is_english(s):
         ru, num = translate(s)
         k = str(kind or '').lower()
         if ru == 'Комната' and k in TABLE_KINDS:                       # слова нет в словаре («c/y» — латиницей «с/у»), а вид читателя есть → имя по виду
-            ru = 'Лоджия' if k == 'terrace' else translate(k)[0]
-            return ru + (f' {num}' if num else '')
+            return translate(k)[0] + (f' {num}' if num else '')
+        if ru == 'Комната' and k in OUTDOOR_KINDS:                     # улица по виду без слова — «Помещение» (ч.3)
+            return 'Помещение' + (f' {num}' if num else '')
         return ru + (f' {num}' if num and ru in ('Комната', 'Спальня') else '')
     return s
 
 
 def imya_po_vidu(kind):
     """Имя комнаты БЕЗ подписи на листе по виду читателя (совет 123 § 2 п.2 и 6; `bez_podpisi_po_pravilam`): те же `TABLE_KINDS`, что у голого номера (`table_name`):
-    balcony → «Балкон», loggia/terrace → «Лоджия», bathroom → «Санузел», wc → «Туалет», kitchen → «Кухня»; прочие виды (гостиная, спальня…) — '' (только догадка, имя не даём)."""
+    bathroom → «Санузел», wc → «Туалет», kitchen → «Кухня»; прочие виды (гостиная, спальня, балкон/лоджия/терраса…) — '' (только догадка, имя не даём: балкон — только слово на листе,
+    две площади или доказательство в build — `ograzhdena`, T-20261202-10 ч.3)."""
     k = str(kind or '').lower()
     if k not in TABLE_KINDS:
         return ''
-    return 'Лоджия' if k == 'terrace' else translate(k)[0]
+    return translate(k)[0]
 
 
-def po_pravilam_bez_podpisi(plan, ids):
+HALL_NAMES = ('Прихожая', 'Коридор', 'Холл')     # имена проходных помещений: у комнаты БЕЗ подписи на листе это догадка читателя/Opus по виду, пока план не подтвердил
+
+
+def _svobodnoe_pomeshchenie(rooms):
+    """«Помещение N» с первым свободным N на уровне (номера листа и уже выданные заняты)."""
+    zanyato = set()
+    for x in rooms:
+        m = re.fullmatch(r'Помещение\s+(\d+)', str(x.get('name') or '').strip())
+        if m:
+            zanyato.add(int(m.group(1)))
+    n = 1
+    while n in zanyato:
+        n += 1
+    return f'Помещение {n}'
+
+
+def _dokazano(name, fi, known):
+    """Подтвердил ли план имя проходного помещения без подписи на листе (то же доказательство, что у `guess_name`; ответ советника T-20261202-10 ч.2):
+    «Прихожая» — у входной двери квартиры и без окна (окно не опровергает, если окон в плане не прочитано вовсе — `known` False);
+    «Коридор» — узкое, двери в ≥ CORRIDOR_MIN_ROOMS комнат, без окна. «Холл» ничем не подтверждается (входа нет у холла второго уровня — это не прихожая)."""
+    if not fi:
+        return False
+    if name == 'Прихожая':
+        return bool(fi['entry'] and not (known and fi['window']))
+    if name == 'Коридор':
+        return bool(fi['narrow'] and len(fi['nbrs']) >= CORRIDOR_MIN_ROOMS and not (known and fi['window']))
+    return False
+
+
+SANTEHNIKA_SLOVO = re.compile(r'туал|ванн|санузел|с\s*/\s*у|\bwc\b|bath|toilet|душ|shower', re.I)    # слово сантехники в подписях листа: есть — имена с листа главнее, правило молчит
+TUALET_VANNAYA = re.compile(r'^\s*(туалет|ванная)(\s+\d+)?\s*$', re.I)                              # имя Opus «Туалет 1», «Туалет 2», «Ванная»: пара без слова на листе — по площади
+
+
+def dva_tualeta(plan, podpisi):
+    """Два помещения вида «туалет/ванная» в квартире без слов на листе → БОЛЬШЕЕ «Ванная», меньшее «Туалет» (T-20261202-10 ч.4; владелец 9000013: «если помещения 2 выглядят как
+    2 туалета, надо то, которое больше, писать ванная, а меньше — туалет»; общее правило имён). Группа — комнаты уровня с именем «Туалет [N]» / «Ванная [N]» (слово дал Opus по виду);
+    ≥ 2 в группе → по площади: самая большая «Ванная», остальные «Туалет» (≥ 2 остальных — «Туалет 1», «Туалет 2»…, по убыванию площади). НЕ трогаем: подписи листа `podpisi` (None — не знаем;
+    есть слово сантехники — «Ванная»/«Туалет»/«Санузел»/«С/У» напечатаны, подпись главнее), группа, где в мебели плана видна ванна/душ (имя по ней — `po_pravilam_bez_podpisi`; унитазы в обоих
+    помещениях — как раз «два туалета»: лист 0tK4D),
+    равные по площади (разница < 5 % — оснований нет). → (копия плана, [(id, было, стало, почему)]); нечего менять — (тот же объект, [])."""
+    if podpisi is None or SANTEHNIKA_SLOVO.search(str(podpisi)):
+        return plan, []
+    new = copy.deepcopy(plan)
+    got = []
+    for lv in new.get('levels') or []:
+        rooms = lv.get('rooms') or []
+        grp = [(ri, r) for ri, r in enumerate(rooms) if TUALET_VANNAYA.match(str(r.get('name') or '')) and not _outdoor_field(r)]
+        if len(grp) < 2:
+            continue
+        fix = _fixtures(lv)
+        if any(fix.get(ri, set()) & BATH for ri, _r in grp):                  # ванна/душ видны — имя по ним (`po_pravilam_bez_podpisi`); унитазы в обеих — как раз «2 туалета» владельца
+            continue
+        try:
+            area = {ri: abs(Polygon(r['polygon']).area) for ri, r in grp}
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        grp.sort(key=lambda t: -area[t[0]])
+        if area[grp[0][0]] <= 0 or (area[grp[0][0]] - area[grp[1][0]]) / area[grp[0][0]] < 0.05:
+            continue
+        rest = grp[1:]
+        for j, (ri, r) in enumerate(grp):
+            nm = 'Ванная' if j == 0 else ('Туалет' if len(rest) == 1 else f'Туалет {j}')
+            if nm == r.get('name'):
+                continue
+            got.append((r.get('id'), r.get('name'), nm, f'{len(grp)} помещения вида «туалет/ванная» без слов на листе: площадь {area[ri]:.2f} — {"самая большая" if j == 0 else "меньше"}'))
+            r['name'] = nm
+    return (new, got) if got else (plan, [])
+
+
+def po_pravilam_bez_podpisi(plan, ids, snyat_dogadku=False):
     """Имена комнатам плана БЕЗ подписи на листе (`ids` — их id; ответ советника 123 § 2 п.3–5, при ЛЮБОМ флаге слов; подписанное на листе не трогаем никогда):
+    `snyat_dogadku` (T-20261202-10 ч.2): комната с именем из `HALL_NAMES` (Прихожая/Коридор/Холл — слово дал Opus по виду, на листе подписи нет), которой ни одно правило
+    имени не подтвердило, получает «Помещение N» — нельзя называть прихожей то, чего не доказал план; подтверждённое (`_dokazano`) остаётся как есть.
     в комнате плита/столешница → «Кухня», унитаз и ванна → «Санузел», ванна → «Ванная», унитаз → «Туалет» (мебель плана, как у листа без слов);
     иначе при известных окнах (в плане есть хоть одно окно): без окна и касается входной двери квартиры → «Прихожая»; без окна, вытянутое, ≥ CORRIDOR_MIN_DOORS дверей → «Коридор».
     Не угадываем: санузел по размеру, спальню/гостиную без кровати, гардероб/кладовую по форме — имя остаётся как было. Уличные (`ceiling:false`/`use`) пропускаем (их ведёт
@@ -210,6 +290,8 @@ def po_pravilam_bez_podpisi(plan, ids):
                     nm, why = 'Прихожая', 'без окна, у входной двери'
                 elif sg and not sg['window'] and sg['narrow'] and sg['doors'] >= CORRIDOR_MIN_DOORS:
                     nm, why = 'Коридор', 'без окна, вытянутое, проход'
+                elif snyat_dogadku and r.get('name') in HALL_NAMES and not _dokazano(r.get('name'), (facts or {}).get('rooms', {}).get(ri), bool(facts and facts['windows'])):
+                    nm, why = _svobodnoe_pomeshchenie(rooms), f'имя «{r.get("name")}» без доказательства на плане (нет входа без окна)'
                 else:
                     continue
             if nm == r.get('name') or any(x.get('name') == nm for j, x in enumerate(rooms) if j != ri):
@@ -331,6 +413,42 @@ def _fixtures(lv):
 
 def _outdoor_field(r):
     return r.get('ceiling') is False or r.get('use') in ('balcony', 'outdoor')
+
+
+def ograzhdena(plan, room_id):
+    """Огорожена ли «улица» стеной (T-20261202-10 ч.3; владелец 9000010/9000012: «нельзя называть балконом помещение, если оно не отгорожено стеной», совет 02.12).
+    Комната `room_id` плана → {'ok': bool, 'dolya': доля общей границы с остальными комнатами в полосе стен (толщина/2 + 5 см), 'za_konturom': доля площади вне выпуклой оболочки остальных}
+    или None — судить нельзя (нет комнаты/стен/остальных комнат, общей границы короче OGR_MIN_M, контур не читается): правило молчит, как было.
+    ok = dolya ≥ OGR_DOLYA. «За контуром остальных» (как у `guess_name`) — только справка `za_konturom`, условием не берём: мерка 02.12 на 32 настоящих — вдавленный в корпус балкон
+    XXd6E3 (стена 100 %) даёт 22 % < BALCONY_OUT и терялся бы (цель совета «на 31 — 0 потерь»)."""
+    k = UNIT_M.get(plan.get('units') or 'm', 1.0)
+    for lv in plan.get('levels') or []:
+        rooms = lv.get('rooms') or []
+        if not any(r.get('id') == room_id for r in rooms):
+            continue
+        try:
+            me, oth = None, []
+            for r in rooms:
+                g = Polygon([(float(x) * k, float(y) * k) for x, y in r['polygon']]).buffer(0)
+                if g.is_empty:
+                    continue
+                if r.get('id') == room_id:
+                    me = g
+                else:
+                    oth.append(g)
+            ws = [LineString([(float(w['from'][0]) * k, float(w['from'][1]) * k), (float(w['to'][0]) * k, float(w['to'][1]) * k)])
+                  .buffer(max(float(w.get('thickness') or 0.1) * k / 2, 0.05) + 0.05) for w in lv.get('walls') or []]
+            if me is None or not oth or not ws or me.area <= 0:
+                return None
+            sh = me.boundary.intersection(unary_union(oth).buffer(OGR_BLIZKO_M))
+            if sh.length <= OGR_MIN_M:
+                return None
+            dolya = sh.intersection(unary_union(ws)).length / sh.length
+            za = me.difference(unary_union(oth).convex_hull).area / me.area
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            return None
+        return {'ok': dolya >= OGR_DOLYA, 'dolya': round(dolya, 3), 'za_konturom': round(za, 3)}
+    return None
 
 
 def living_rooms(lv, facts, fix):

@@ -337,9 +337,10 @@ def test_golyj_nomer_i_vid_chitatelya_imya_po_vidu():
     spec = [('2а', 'balcony'), ('3', 'loggia'), ('4', 'terrace'), ('5', 'bathroom'), ('6', 'wc'), ('7', 'kitchen'), ('8', 'bedroom'), ('9', 'living'), ('10', 'other'), ('11', None)]
     l5 = {'rooms': [room(n, '5,0', typ=t) for n, t in spec], 'dims': [], 'totals': []}
     t = KT.build(l5, ocr('5,0'), R=RO)
-    assert [r['nazvanie'] for r in t['stroki']] == ['Балкон 2а', 'Лоджия 3', 'Лоджия 4', 'Санузел 5', 'Туалет 6', 'Кухня 7', 'Комната 8', 'Комната 9', 'Комната 10', 'Комната 11']
-    assert [r['ulica'] for r in t['stroki']][:3] == [True, True, True]                      # «на улице» и раньше шло по типу — не потеряно
-    assert not any(r['nazvanie'].startswith('Комната') for r in t['stroki'][:6])           # у видов балкон…кухня слова «Комната» нет
+    # T-20261202-10 ч.3 (владелец 9000010/9000012: «нельзя называть балконом помещение, если оно не огорожено стеной»): балкон/лоджия/терраса ПО ВИДУ без слова и без двух площадей — «Помещение N»
+    assert [r['nazvanie'] for r in t['stroki']] == ['Помещение 2а', 'Помещение 3', 'Помещение 4', 'Санузел 5', 'Туалет 6', 'Кухня 7', 'Комната 8', 'Комната 9', 'Комната 10', 'Комната 11']
+    assert [r['ulica'] for r in t['stroki']][:3] == [True, True, True]                      # «на улице» (для сумм таблицы) по типу — как было: строка остаётся «уличной»
+    assert not any(r['nazvanie'].startswith('Комната') for r in t['stroki'][:6])           # у видов улица…кухня слова «Комната» нет (жилая)
     l5 = {'rooms': [room('c/y', '3,0', typ='bathroom'), room('c/y', '3,0', typ='other')], 'dims': [], 'totals': []}      # «с/у» латиницей (живые листы krasnodar/omsk)
     assert [r['nazvanie'] for r in KT.build(l5, ocr('3,0'), R=RO)['stroki']] == ['Санузел', 'Санузел']     # T-v98-kod-d (TG 2288): «с/у» = санузел при любом виде читателя
 
