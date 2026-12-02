@@ -34,9 +34,9 @@ def _mk(tmp_path, g, vyp_on):
 
 
 def test_vyklyuchatel_vykl_none():
-    """в правилах репозитория ВЫКЛ → None, причина названа, поиск не запускался (poisk_formy.prichina не меняется)."""
-    R = V.load_rules()
-    assert R['vkl_poisk_formy'] is False
+    """выключатель ВЫКЛ → None, причина названа, поиск не запускался (poisk_formy.prichina не меняется).
+    В правилах репозитория поиск ВКЛ с 02.12 (владелец TG 3383/3384) — ВЫКЛ задаём здесь явно."""
+    R = dict(V.load_rules(), vkl_poisk_formy=False)
     V.poisk_formy.prichina = 'не трогали'
     assert V.poisk_dlya_shaga1(_plan(), _sheet(), FIT, R) is None
     assert 'выключено' in V.poisk_dlya_shaga1.prichina and V.poisk_formy.prichina == 'не трогали'
