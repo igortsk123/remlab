@@ -11,12 +11,14 @@ import c from "@/components/trial/check.module.css";
 import { ExpandIcon } from "@/components/trial/PlanEdit2D";
 import { SheetZoom } from "@/components/trial/SheetZoom";
 import type { TrialOwnerPanel, TrialOwnerPlanView } from "@/contracts/trial";
-import { OVERLAY_NA, OVERLAY_TEXT_MAX, openingSegment, overlayComment, overlayState } from "@/lib/trial/overlay";
+import { OVERLAY_NA, OVERLAY_TEXT_MAX, onSheet, openingSegment, overlayComment, overlayState } from "@/lib/trial/overlay";
 import { sheetRect, type Box } from "@/lib/trial/plan-edit";
 
 type Size = NonNullable<TrialOwnerPlanView["sheetSize"]>;
 
-function OverlaySvg({ src, panel, size, vb, alpha, fixed }: { src: string; panel: TrialOwnerPanel; size: Size; vb: Box; alpha: number; fixed?: boolean }) {
+/** `panel` — как пришла со страницы; план на лист кладёт `onSheet` (найденное положение, T-20261202-6; нет гомографии — панель как есть). */
+export function OverlaySvg({ src, panel: given, size, vb, alpha, fixed }: { src: string; panel: TrialOwnerPanel; size: Size; vb: Box; alpha: number; fixed?: boolean }) {
+  const panel = onSheet(given);
   const r = sheetRect(panel.sheet!, size);
   return (
     <svg viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} width={fixed ? vb.w : undefined} height={fixed ? vb.h : undefined} className={fixed ? undefined : c.ovSvg}
