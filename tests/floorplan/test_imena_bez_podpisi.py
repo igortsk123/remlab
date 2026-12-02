@@ -224,6 +224,77 @@ def test_slovo_vida_u_opus_ne_trogaem_studiya_ne_kuhnya():
         assert p['levels'][0]['rooms'][0]['name'] == 'Кухня' and any('имя без подписи' in n for n in notes)
 
 
+# ── T-20261202-10 ч.2: «Прихожая» без подписи — по доказательству после build, слово Opus без доказательства снимается ──
+def _imena(p):
+    return {r['id']: r['name'] for r in p['levels'][0]['rooms']}
+
+
+def _prihozhaya_opus(plan, nm='Прихожая'):
+    p = copy.deepcopy(plan)
+    next(r for r in p['levels'][0]['rooms'] if r['id'] == 'H')['name'] = nm
+    return p
+
+
+def test_snyat_dogadku_vhod_bez_okna_podtverzhdaet_slovo_opus():
+    pytest.importorskip('shapely')
+    nn = PP._neutral_names()
+    plan = _prihozhaya_opus(plan_proemy())
+    p, got = nn.po_pravilam_bez_podpisi(plan, ['H'], snyat_dogadku=True)
+    assert p is plan and got == [] and _imena(p)['H'] == 'Прихожая'                                              # у входной двери, без окна — слово Opus остаётся
+    p2, got2 = nn.po_pravilam_bez_podpisi(plan_proemy(), ['H'], snyat_dogadku=True)                              # безымянная с тем же доказательством — «Прихожая»
+    assert _imena(p2)['H'] == 'Прихожая' and [g[2] for g in got2] == ['Прихожая']
+
+
+def test_snyat_dogadku_s_oknom_prihozhaya_ne_podtverzhdena():
+    pytest.importorskip('shapely')
+    nn = PP._neutral_names()
+    plan = _prihozhaya_opus(plan_proemy())
+    plan['levels'][0]['openings'].append({'id': 'win_h', 'wall': 'w_out', 'type': 'window', 'offset': 1.8, 'width': 0.8})   # окно в самой прихожей
+    p, got = nn.po_pravilam_bez_podpisi(plan, ['H'], snyat_dogadku=True)
+    assert _imena(p)['H'] == 'Помещение 1' and 'без доказательства' in got[0][3]
+    p0, got0 = nn.po_pravilam_bez_podpisi(plan, ['H'])                                                           # без флага — как было (побайтно)
+    assert p0 is plan and got0 == []
+
+
+def test_snyat_dogadku_v_plane_net_okon_bezymyannuyu_ne_nazyvaem():
+    pytest.importorskip('shapely')
+    nn = PP._neutral_names()
+    plan = plan_proemy()
+    plan['levels'][0]['openings'] = [o for o in plan['levels'][0]['openings'] if o['type'] != 'window']          # окна не прочитаны — «без окна» судить нельзя
+    p, got = nn.po_pravilam_bez_podpisi(plan, ['H', 'C'], snyat_dogadku=True)
+    assert p is plan and got == []                                                                               # безымянные остаются «безымянными»
+    liar = copy.deepcopy(plan)                                                                                   # а слово Opus у комнаты БЕЗ входа (коридор C) — снимается
+    next(r for r in liar['levels'][0]['rooms'] if r['id'] == 'C')['name'] = 'Прихожая'
+    p2, _ = nn.po_pravilam_bez_podpisi(liar, ['C'], snyat_dogadku=True)
+    assert _imena(p2)['C'] == 'Помещение 1'
+
+
+def test_garderob_bez_vhoda_ostayotsya_pomeshcheniem():
+    pytest.importorskip('shapely')
+    nn = PP._neutral_names()
+    plan = plan_proemy()
+    plan['levels'][0]['openings'] = [o for o in plan['levels'][0]['openings'] if o['id'] != 'd_in']              # входной двери у H нет: две соседние комнаты, окна нет — гардероб/кладовая
+    next(r for r in plan['levels'][0]['rooms'] if r['id'] == 'H')['name'] = 'Помещение 1'
+    p, got = nn.po_pravilam_bez_podpisi(plan, ['H'], snyat_dogadku=True)
+    assert p is plan and got == [] and _imena(p)['H'] == 'Помещение 1'
+
+
+def test_tablica_e2_golyj_nomer_s_vidom_hall_ostayotsya_kak_bylo():
+    pytest.importorskip('shapely')                                   # Э2 идёт до плана и не трогается (ТЗ ч.2): побайтно как было, пин test_try_drugaya_kvartira
+    nn = PP._neutral_names()
+    assert [nn.table_name('6', k) for k in ('corridor', 'hall', None)] == ['Комната 6'] * 3 and nn.table_name('6', 'bathroom') == 'Санузел 6'
+
+
+def test_primenit_snimaet_slovo_opus_tolko_u_stroki_bez_podpisi():
+    pytest.importorskip('shapely')
+    plan = _prihozhaya_opus(plan_proemy())
+    plan['levels'][0]['openings'].append({'id': 'win_h', 'wall': 'w_out', 'type': 'window', 'offset': 1.8, 'width': 0.8})
+    p, *_, notes = PP.primenit(plan, '', None, None, podpisi='', ulichnye=None, stroki={'H': {'ulica': False, 'bez_podpisi': True}})
+    assert _imena(p)['H'] == 'Помещение 1' and any('имя без подписи' in n for n in notes)
+    p2, *_ = PP.primenit(plan, '', None, None, podpisi='', ulichnye=None, stroki={'H': {'ulica': False, 'bez_podpisi': False}})
+    assert _imena(p2)['H'] == 'Прихожая'                                                                         # подпись на листе главнее
+
+
 def test_po_pravilam_bez_podpisi_mebel_i_ulichnye():
     pytest.importorskip('shapely')
     nn = PP._neutral_names()

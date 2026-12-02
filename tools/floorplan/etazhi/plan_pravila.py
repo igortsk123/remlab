@@ -201,14 +201,19 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
         notes.append(n)
     if stroki:
         p = pometit_ulicu(p, stroki, notes)                                # ДО окон/двери балкона: они читают пометку use
-        bez_nejtr = {r.get('id') for lv in p.get('levels') or [] for r in lv.get('rooms') or [] if NEJTR_IMYA.match(str(r.get('name') or ''))}
-        bez = [k for k, v in stroki.items() if isinstance(v, dict) and v.get('bez_podpisi') and not v.get('ulica') and k in bez_nejtr]   # только имя без слова вида: «Студия», «Санузел 1» у Opus не трогаем (реплей ekz-20261128: «Студия»→«Кухня» ×3 — ложь)
-        if bez:
+        cand = [k for k, v in stroki.items() if isinstance(v, dict) and v.get('bez_podpisi') and not v.get('ulica')]
+        if cand:
             try:
                 NN = _neutral_names()                                       # shapely: нет — без этих имён (строка в журнал), план как был
-                p, got = NN.po_pravilam_bez_podpisi(p, bez)
-                for i, old, nm, why in got:
-                    notes.append(f'имя без подписи на листе: комната {i} «{old or ""}» → «{nm}» ({why})')
+                # только имя без слова вида ИЛИ проходное слово Opus по виду (Прихожая/Коридор/Холл без подписи на листе — догадка, T-20261202-10 ч.2):
+                # «Студия», «Санузел 1» у Opus не трогаем (реплей ekz-20261128: «Студия»→«Кухня» ×3 — ложь)
+                zal = {r.get('id') for lv in p.get('levels') or [] for r in lv.get('rooms') or []
+                       if NEJTR_IMYA.match(str(r.get('name') or '')) or r.get('name') in NN.HALL_NAMES}
+                bez = [k for k in cand if k in zal]
+                if bez:
+                    p, got = NN.po_pravilam_bez_podpisi(p, bez, snyat_dogadku=True)
+                    for i, old, nm, why in got:
+                        notes.append(f'имя без подписи на листе: комната {i} «{old or ""}» → «{nm}» ({why})')
             except (ImportError, OSError) as e:
                 notes.append(f'имена без подписи на листе: не загрузился neutral_names ({e}) — как было')
         if ulichnye is None:

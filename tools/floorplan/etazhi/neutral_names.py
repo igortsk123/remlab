@@ -177,8 +177,39 @@ def imya_po_vidu(kind):
     return 'Лоджия' if k == 'terrace' else translate(k)[0]
 
 
-def po_pravilam_bez_podpisi(plan, ids):
+HALL_NAMES = ('Прихожая', 'Коридор', 'Холл')     # имена проходных помещений: у комнаты БЕЗ подписи на листе это догадка читателя/Opus по виду, пока план не подтвердил
+
+
+def _svobodnoe_pomeshchenie(rooms):
+    """«Помещение N» с первым свободным N на уровне (номера листа и уже выданные заняты)."""
+    zanyato = set()
+    for x in rooms:
+        m = re.fullmatch(r'Помещение\s+(\d+)', str(x.get('name') or '').strip())
+        if m:
+            zanyato.add(int(m.group(1)))
+    n = 1
+    while n in zanyato:
+        n += 1
+    return f'Помещение {n}'
+
+
+def _dokazano(name, fi, known):
+    """Подтвердил ли план имя проходного помещения без подписи на листе (то же доказательство, что у `guess_name`; ответ советника T-20261202-10 ч.2):
+    «Прихожая» — у входной двери квартиры и без окна (окно не опровергает, если окон в плане не прочитано вовсе — `known` False);
+    «Коридор» — узкое, двери в ≥ CORRIDOR_MIN_ROOMS комнат, без окна. «Холл» ничем не подтверждается (входа нет у холла второго уровня — это не прихожая)."""
+    if not fi:
+        return False
+    if name == 'Прихожая':
+        return bool(fi['entry'] and not (known and fi['window']))
+    if name == 'Коридор':
+        return bool(fi['narrow'] and len(fi['nbrs']) >= CORRIDOR_MIN_ROOMS and not (known and fi['window']))
+    return False
+
+
+def po_pravilam_bez_podpisi(plan, ids, snyat_dogadku=False):
     """Имена комнатам плана БЕЗ подписи на листе (`ids` — их id; ответ советника 123 § 2 п.3–5, при ЛЮБОМ флаге слов; подписанное на листе не трогаем никогда):
+    `snyat_dogadku` (T-20261202-10 ч.2): комната с именем из `HALL_NAMES` (Прихожая/Коридор/Холл — слово дал Opus по виду, на листе подписи нет), которой ни одно правило
+    имени не подтвердило, получает «Помещение N» — нельзя называть прихожей то, чего не доказал план; подтверждённое (`_dokazano`) остаётся как есть.
     в комнате плита/столешница → «Кухня», унитаз и ванна → «Санузел», ванна → «Ванная», унитаз → «Туалет» (мебель плана, как у листа без слов);
     иначе при известных окнах (в плане есть хоть одно окно): без окна и касается входной двери квартиры → «Прихожая»; без окна, вытянутое, ≥ CORRIDOR_MIN_DOORS дверей → «Коридор».
     Не угадываем: санузел по размеру, спальню/гостиную без кровати, гардероб/кладовую по форме — имя остаётся как было. Уличные (`ceiling:false`/`use`) пропускаем (их ведёт
@@ -210,6 +241,8 @@ def po_pravilam_bez_podpisi(plan, ids):
                     nm, why = 'Прихожая', 'без окна, у входной двери'
                 elif sg and not sg['window'] and sg['narrow'] and sg['doors'] >= CORRIDOR_MIN_DOORS:
                     nm, why = 'Коридор', 'без окна, вытянутое, проход'
+                elif snyat_dogadku and r.get('name') in HALL_NAMES and not _dokazano(r.get('name'), (facts or {}).get('rooms', {}).get(ri), bool(facts and facts['windows'])):
+                    nm, why = _svobodnoe_pomeshchenie(rooms), f'имя «{r.get("name")}» без доказательства на плане (нет входа без окна)'
                 else:
                     continue
             if nm == r.get('name') or any(x.get('name') == nm for j, x in enumerate(rooms) if j != ri):
