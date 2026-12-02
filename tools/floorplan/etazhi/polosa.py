@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import os
 
 import numpy as np
 
@@ -85,8 +86,15 @@ def uvelichit(g, fit, sheet=None):
 
 # ---------- модель полосы ----------
 
+_ERF = None
+
+
 def _box(x, ctr, w, sg):
-    from scipy.special import erf
+    global _ERF
+    if _ERF is None:
+        from scipy.special import erf as _e
+        _ERF = _e
+    erf = _ERF
     sg = max(sg, 0.2)
     return 0.5 * (erf((x - ctr + w / 2) / (sg * math.sqrt(2))) - erf((x - ctr - w / 2) / (sg * math.sqrt(2))))
 
@@ -101,6 +109,63 @@ def model(x, forma, c, W, sg, b, A1, A2=None, p=None):
 
 def model_d(xs, f):
     return model(xs, f['forma'], f['c'], f['W'], f['sg'], f['b'], f['A1'], f.get('A2'), f.get('p'))
+
+
+def _box3(x, ctr, w, s):
+    """_box и его производные по (ctr, w, σ): erf((x−ctr±w/2)/(σ√2)); σ уже не меньше 0,2 (как в _box)."""
+    global _ERF
+    if _ERF is None:
+        from scipy.special import erf as _e
+        _ERF = _e
+    k = 1.0 / (s * math.sqrt(2))
+    u1, u2 = (x - ctr + w / 2) * k, (x - ctr - w / 2) * k
+    g1, g2 = 1.1283791670955126 * np.exp(-u1 * u1), 1.1283791670955126 * np.exp(-u2 * u2)   # 2/√π · e^(−u²) — производная erf
+    B = 0.5 * (_ERF(u1) - _ERF(u2))
+    return B, -0.5 * k * (g1 - g2), 0.25 * k * (g1 + g2), -0.5 / s * (g1 * u1 - g2 * u2)
+
+
+def _mj(q, x, forma, iW, isg, iA2, ip, W_fix, sg_fix, p_fix, jac=True):
+    """модель полосы и (если нужно) матрица производных по вектору свободных параметров q — та же арифметика, что `model`."""
+    c, b, A1 = q[0], q[1], q[2]
+    W = q[iW] if iW is not None else W_fix
+    s = max(q[isg] if isg is not None else sg_fix, 0.2)
+    free_sg = isg is not None and q[isg] >= 0.2
+    n, m = len(x), len(q)
+    if forma == 'zalivka':
+        B, Bc, Bw, Bs = _box3(x, c, W, s)
+        y = b + A1 * B
+        if not jac:
+            return y, None
+        J = np.zeros((n, m))
+        J[:, 0], J[:, 1], J[:, 2] = A1 * Bc, 1.0, B
+        if iW is not None:
+            J[:, iW] = A1 * Bw
+        if free_sg:
+            J[:, isg] = A1 * Bs
+        return y, J
+    A2 = q[iA2]
+    p0_ = q[ip] if ip is not None else p_fix
+    clamp = p0_ > W / 2
+    p = W / 2 if clamp else p0_
+    c1, c2 = c - W / 2 + p / 2, c + W / 2 - p / 2
+    B1, B1c, B1w, B1s = _box3(x, c1, p, s)
+    B2, B2c, B2w, B2s = _box3(x, c2, p, s)
+    y = b + A1 * B1 + A2 * B2
+    if not jac:
+        return y, None
+    J = np.zeros((n, m))
+    J[:, 0], J[:, 1], J[:, 2], J[:, iA2] = A1 * B1c + A2 * B2c, 1.0, B1, B2
+    dpe_dp, dpe_dW = (0.0, 0.5) if clamp else (1.0, 0.0)
+    if ip is not None:                                                  # p: меняет и центры, и ширину рёбер
+        J[:, ip] = A1 * (B1c * 0.5 * dpe_dp + B1w * dpe_dp) + A2 * (B2c * -0.5 * dpe_dp + B2w * dpe_dp)
+    if iW is not None:
+        J[:, iW] = A1 * (B1c * (-0.5 + 0.5 * dpe_dW) + B1w * dpe_dW) + A2 * (B2c * (0.5 - 0.5 * dpe_dW) + B2w * dpe_dW)
+    if free_sg:
+        J[:, isg] = A1 * B1s + A2 * B2s
+    return y, J
+
+
+_JAC = False                                                            # ставит `polosa_urovnya` из правила `polosa_jac`; дети fork его наследуют
 
 
 def _podgon1(x, y, forma, c0, okno, Tpx, sg_fix, W_fix=None, p_fix=None):
@@ -125,11 +190,26 @@ def _podgon1(x, y, forma, c0, okno, Tpx, sg_fix, W_fix=None, p_fix=None):
             d.setdefault('p', p_fix)
         return d
 
+    ix = {n: i for i, n in enumerate(names)}
+    iW, isg, iA2, ip = ix.get('W'), ix.get('sg'), ix.get('A2'), ix.get('p')
+
     def f(xx, *q):
-        d = full(q)
-        return model(xx, forma, d['c'], d['W'], d['sg'], d['b'], d['A1'], d.get('A2'), d.get('p'))
+        # то же, что model(...) от full(q), без словаря на каждый вызов: подгонку зовут сотни раз на стену, и словарь с лишним разбором был главным накладным (T-20261202-6 ч. 2); арифметика та же
+        c, b, A1 = q[0], q[1], q[2]
+        W = q[iW] if iW is not None else W_fix
+        sg = q[isg] if isg is not None else sg_fix
+        if forma == 'zalivka':
+            return b + A1 * _box(xx, c, W, sg)
+        p = q[ip] if ip is not None else p_fix
+        p = min(p, W / 2)
+        return b + A1 * _box(xx, c - W / 2 + p / 2, p, sg) + q[iA2] * _box(xx, c + W / 2 - p / 2, p, sg)
+    def jf(xx, *q):                                                     # аналитическая матрица производных вместо численной (n+1 вычислений модели на шаг): тот же trf, ×2,4 по времени подгонки
+        return _mj(np.array(q, float), xx, forma, iW, isg, iA2, ip, W_fix, sg_fix, p_fix)[1]
     try:
-        q, _ = curve_fit(f, x, y, p0=p0, bounds=(lo, hi), maxfev=6000)
+        if _JAC:                                                        # выключено по умолчанию: до минимума доходит чуть иначе (R² отличается > 1e-4 у ~1 % подгонок: 28 хуже, 41 лучше из 6557) → ответ не побитово прежний
+            q, _ = curve_fit(f, x, y, p0=p0, bounds=(lo, hi), maxfev=6000, jac=jf)
+        else:
+            q, _ = curve_fit(f, x, y, p0=p0, bounds=(lo, hi), maxfev=6000)
     except Exception:  # noqa: BLE001 — не сошлась: кандидата нет
         return None
     yh = f(x, *q)
@@ -162,6 +242,25 @@ def _half(st, R):
     return int(max(12, round((st.T + 2 * R['b_zapas_cm']) * st.s + 10)))
 
 
+def _glavnaya_para(vse, pary, tol):
+    """главная пара граней: из `vse` (отсортированные разные пары) та, что видна в наибольшем числе столбцов (в столбце видна, если какая-то его пара — обе линии в ±tol);
+    при равенстве — первая по порядку (как `max` по списку). То же число, что цикл `sum(est(...))`, одним проходом numpy (T-20261202-6 ч. 2: цикл был главным по времени подтяжки на выправленном листе, ~35 %)."""
+    fa = np.array([a for pp in pary for a, _b in pp], float)
+    fb = np.array([b for pp in pary for _a, b in pp], float)
+    if not len(fa):
+        return vse[0]
+    fc = np.repeat(np.arange(len(pary)), [len(pp) for pp in pary])
+    start = np.flatnonzero(np.r_[True, fc[1:] != fc[:-1]])               # столбцы без пар в обход: reduceat по началам непустых столбцов
+    Q = np.array(vse, float)
+    cnt = np.empty(len(Q), int)
+    step = max(1, 4_000_000 // max(1, len(fa)))                          # кусками по строкам: матрица «пара × пара столбцов» не больше ~4 млн
+    for i in range(0, len(Q), step):
+        q = Q[i:i + step]
+        m = (np.abs(fa[None, :] - q[:, :1]) <= tol) & (np.abs(fb[None, :] - q[:, 1:]) <= tol)
+        cnt[i:i + step] = np.logical_or.reduceat(m, start, axis=1).sum(1)
+    return vse[int(np.argmax(cnt))]
+
+
 def grani_i_okna(Dm, half, Tpx, st, R):
     """грани и «окна на листе» по столбцам вдоль стены (директор router 01.12, Воронеж a1-211010: у окна толстой стены грани прерваны, вместо них
     3–4 тонкие параллельные линии рамы и стекла уже стены; Клод окно мог не дать — w14: на листе 2, в плане 1 — или сдвинуть).
@@ -187,7 +286,7 @@ def grani_i_okna(Dm, half, Tpx, st, R):
     vse = sorted({pq for pp in pary for pq in pp})
     grani, AB = None, None
     if vse:
-        AB = max(vse, key=lambda q: sum(est(pp, *q) for pp in pary))
+        AB = _glavnaya_para(vse, pary, tol)
         grani = np.array([est(pp, *AB) for pp in pary])
     okno = np.zeros(n, bool)
     for j in range(n):
@@ -987,29 +1086,82 @@ def _ustojchiva(o, o_svoj, R):
     return 'при своей σ полосы нет (%s)' % (o_svoj.get('pochemu_net') or 'другая середина')
 
 
+_ZADACHA = None                                                         # (функция, ключи) для дочерних процессов: достаются по номеру, большие данные (лист) не пересылаются
+
+
+_STENA_ATTR = ('vyrezy', 'okna_lista', 'opens')                         # что `profil` дописывает в объект стены: следующий проход (σ листа, лесенка) читает это от предыдущего
+
+
+def _zapusk(n):
+    fn, keys, ob = _ZADACHA
+    r = fn(keys[n])
+    if ob is None:
+        return r, None
+    o = ob(keys[n])
+    return r, {a: getattr(o, a) for a in _STENA_ATTR if hasattr(o, a)}
+
+
+def _po_stenam(fn, keys, R, ob=None):
+    """{ключ: fn(ключ)} по порядку ключей — параллельно в `polosa_potokov` процессах (fork), если их > 1 и ключей больше одного. Замеры разных стен независимы (общее — только
+    чтение листа и правил), результат тот же, что по очереди. Любой сбой пула (нет fork, нельзя переслать ответ, дочерний упал) — считаем по очереди, как раньше.
+    ob(ключ) — объект стены, который fn меняет (`profil` дописывает ему вырезы, окна и проёмы): из дочернего процесса эти атрибуты возвращаются и ставятся в родителе, как если бы
+    считали здесь (иначе следующий проход не видит окон от первого: опора граней разошлась на сотых — найдено сверкой с последовательным счётом).
+    Сторож зависания: fork многопоточного процесса (потоки OpenCV/BLAS) может отдать ребёнку занятый замок — тот встаёт навсегда (поймано замером: 4 процесса на futex, 52 мин).
+    Ответа очередной стены нет дольше `polosa_potokov_zhdat_s` (120 с; одна стена — секунды) → пул убиваем (`terminate`), считаем по очереди.
+    T-20261202-6 ч. 2: на хорошо поставленном листе подтяжка шла 3–4 мин (замер всех стен), каждая стена считалась одна за другой."""
+    global _ZADACHA
+    n = min(int(R.get('polosa_potokov') or 1), len(keys), os.cpu_count() or 1)
+    if n > 1 and _ZADACHA is None:
+        res = None
+        try:
+            import multiprocessing as mp
+            _ZADACHA = (fn, keys, ob)
+            pool = mp.get_context('fork').Pool(n)
+            try:
+                it = pool.imap(_zapusk, range(len(keys)), chunksize=1)
+                res = [it.next(timeout=float(R.get('polosa_potokov_zhdat_s') or 120)) for _ in keys]
+                pool.close()
+            finally:
+                pool.terminate()                                        # после close() — просто уборка; при сбое/зависании — убить детей
+                _ZADACHA = None
+        except Exception:  # noqa: BLE001 — пул не сработал (в т.ч. таймаут): по очереди
+            _ZADACHA = None
+            res = None
+        if res is not None:
+            if ob is not None:
+                for kk, (_r, att) in zip(keys, res):
+                    for a, v in (att or {}).items():
+                        setattr(ob(kk), a, v)
+            return {kk: r for kk, (r, _a) in zip(keys, res)}
+    return {i: fn(i) for i in keys}
+
+
 def polosa_urovnya(g, walls, wcm, opens, topx, s, k, celi, TC, R, sgp=None):
     """предложения Б-полосы стенам celi (индексы) уровня → {i: предложение}. Два прохода: σ листа — медиана σ стен с полосой в допуске толщины
     (sgp — (σ, перо) листа, посчитанные по исходному плану Клода, `sg_lista`; None — по этим стенам). `polosa_sg_oba` — полоса принята, только если
     проходит и при σ листа, и при своей σ."""
+    global _JAC
+    _JAC = bool(R.get('polosa_jac'))
     sty = _steny_celi(walls, wcm, opens, topx, s, k, celi, TC, R)
-    rez0 = {i: zamer(g, st, bad, R) for i, (st, bad) in sty.items()}
+    rez0 = _po_stenam(lambda i: zamer(g, sty[i][0], sty[i][1], R), list(sty), R, lambda i: sty[i][0])
     sg, pero = _sg_pero(rez0, R) if sgp is None else sgp
     rez = rez0
     if sg is not None or pero:
-        rez = {i: zamer(g, st, bad, R, sg, pero) for i, (st, bad) in sty.items()}
+        rez = _po_stenam(lambda i: zamer(g, sty[i][0], sty[i][1], R, sg, pero), list(sty), R, lambda i: sty[i][0])
         for i in rez:
             pn = _ustojchiva(rez[i], rez0[i], R)
             if pn:
                 rez[i] = dict(rez[i], pochemu_net=pn)
     if not R.get('polosa_povorot'):
-        return {i: lesenka(g, sty[i][0], sty[i][1], rez[i], predlozhenie(rez[i], sty[i][0], R), R, sg, pero) for i in sty}
+        return _po_stenam(lambda i: lesenka(g, sty[i][0], sty[i][1], rez[i], predlozhenie(rez[i], sty[i][0], R), R, sg, pero), list(sty), R, lambda i: sty[i][0])
     # поворот по полосе (владелец TG 3020/3033): косая — ось Клода отходит больше polosa_kosaya_deg от осей листа (list: горизонталь/вертикаль листа)
     # или от главных осей плана (plan: гистограмма углов стен) — Воронеж: дом по диагонали, ошибка Клода внутри диагонального семейства → list
     th0 = glavnaya_os(wcm) if R.get('polosa_kosaya_osi') == 'plan' else 0.0
-    out = {}
     P = _P()
     tl = [t_klod(w, k) for w in walls]
-    for i, (st, bad) in sty.items():
+
+    def razbor(i):
+        st, bad = sty[i]
         A, B = np.asarray(wcm[i][0], float), np.asarray(wcm[i][1], float)
         kos = otkhod_ot_osej(A, B, th0) > R['polosa_kosaya_deg']
         lim_deg = R['polosa_povorot_kosoj_deg'] if kos else R['polosa_povorot_rovnoj_deg']
@@ -1048,9 +1200,9 @@ def polosa_urovnya(g, walls, wcm, opens, topx, s, k, celi, TC, R, sgp=None):
                 else:
                     o = dict(o, povorot_net='угол рисунка %.2f°: %s' % (r[0], o2.get('pochemu_net') or 'нет уклона'))
                     ugol_r = r
-        out[i] = lesenka(g, st, bad, o, predlozhenie(o, st, R, pov), R, sg, pero,
-                         ugol=(ugol_r, A, B, na_osi, kos, lim_deg) if ugol_r is not None else None)
-    return out
+        return lesenka(g, st, bad, o, predlozhenie(o, st, R, pov), R, sg, pero,
+                       ugol=(ugol_r, A, B, na_osi, kos, lim_deg) if ugol_r is not None else None)
+    return _po_stenam(razbor, list(sty), R)
 
 
 def lesenka(g, st, bad, o, pr, R, sg=None, pero=None, ugol=None):
