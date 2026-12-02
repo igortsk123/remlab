@@ -2205,13 +2205,15 @@ def podtyazhka_vkl(path: Path | None = None) -> tuple:
     return (R.get('vkl_a') is True, R.get('vkl_b') is True) if isinstance(R, dict) else (False, False)
 
 
-def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None) -> dict | None:
+def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None) -> dict | None:
     """Подтяжка стен плана агента к линиям листа (`etazhi/podtyazhka.py`; владелец TG 2865–2881): после замера толщины, ДО переходника и масштаба по площадям.
     План — `opus/plan-clean.json` (правила, цифры человека, толщина), привязка — `fit-ruki.json`/`fit.json` (её НЕ меняем; шаг 0 `vkl_shag0` — уточнённая по
     полосам привязка, тот же формат, своим файлом `fit-polosy.json` рядом, только для подтяжки; не принят — файла нет или found 'ne_prinyat');
     стены, которые двигал человек (шаг Б `plan_ruki`), не трогаем. Подтянуто — план переписан, вход — в `plan-clean.do-podtyazhki.json`; журнал по стенам и
     строка «сколько подтянуто / оставлено и почему» — `opus/podtyazhka.json` (на страницу — отдельным шагом: схема итога `etazhi` закрытая).
     Повторный проход: если `plan-clean.json` — наш же прошлый выход (sha в журнале), берём вход из копии, а не тянем второй раз.
+    Поиск формы (T-20261202-34-vliv, план § 17 п. 1; `rules/vypryamlenie.json#vkl_poisk_formy`, vyp_switch — свой файл правил для теста/мерки): ВКЛ и найденное положение лучше на `poisk_prirost_ball` —
+    шаг 1 идёт на листе, выправленном найденной гомографией (`vypryamlenie.poisk_dlya_shaga1`, одна точка решения), привязка — `fit-poisk.json` рядом; ВЫКЛ/не лучше/сбой — как раньше.
     Оба выключателя ВЫКЛ — НИЧЕГО не читает и не пишет. Сбой — строка в журнал и None (план как есть). → {'stroka', 'svodka'} или None."""
     on_a, on_b = podtyazhka_vkl(switch)
     if not (on_a or on_b):
@@ -2251,7 +2253,22 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
                 klassy = {r['стена']: r['класс'] for r in csv.DictReader(wp.open(encoding='utf-8'))}
             except (OSError, ValueError, KeyError):
                 R = dict(R, vkl_b_vida=False)              # классов нет — ветку вида на этом листе не включаем (Б как была)
-        plan2, zh = PT.podtyanut(plan, g, fit, R, zamorozheny=zam, klassy=klassy, sheet=sheet)
+        g_pt, fit_pt, sheet_pt, poisk = g, fit, sheet, None
+        try:                                               # поиск формы: сбой — шаг 1 как раньше
+            import vypryamlenie as VYP
+            poisk = VYP.poisk_dlya_shaga1(plan, g, fit, VYP.load_rules(vyp_switch), rabota=pc.parent / 'poisk-formy')
+            if poisk:
+                g_pt, fit_pt, sheet_pt = poisk['g2'], poisk['fit_g2'], poisk['sheet2']
+        except Exception as e:  # noqa: BLE001
+            poisk = None
+            log('подтяжка стен: поиск формы сбой %s: %s — шаг 1 как раньше' % (type(e).__name__, e))
+        plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt)
+        fpf = fp.with_name('fit-poisk.json')
+        if poisk:                                          # положение принято — рядом с fit-ruki, тот же формат + гомография; сводка поиска — в журнал
+            zh['poisk'] = {kl: poisk['poisk_info'].get(kl) for kl in ('ball_do', 'ball_posle', 'tip', 'metriki_do', 'metriki_posle')}
+            _atomic(fpf, json.dumps(dict(poisk['fit2'], istochnik='poisk-formy', iz=fp.name), ensure_ascii=False, indent=1, default=float) + '\n')
+        elif fpf.is_file():                                 # прошлое принятое, сейчас нет — не оставлять устаревшую привязку
+            _atomic(fpf, json.dumps({'found': 'ne_prinyat'}, ensure_ascii=False, indent=1) + '\n')
         stroka = PT.stroka(zh['svodka'])
         fpp = fp.with_name('fit-polosy.json')
         z0 = zh.get('shag0')

@@ -1348,6 +1348,39 @@ def ugly_stiki_tps(plan, g, fit, ink, S_plan, Rv):
 
 # ---------- цепочка: поиск формы → лист по гомографии → шаг 1 → Б / Б2 ----------
 
+def _list_po_poisku(plan, g, fit, fit2, Rv, rab):
+    """лист заново по найденной гомографии + привязка для шага 1 на нём (план остаётся в системе привязки fit): общая часть `poisk_i_forma` и `poisk_dlya_shaga1`.
+    → {'g2', 'fun' (система плана → px ИСХОДНОГО листа), 'sheet2' (путь картинки g2 в rab), 'fit_g2' (fit с долей на чернилах g2), 'dolya_g2'}; fit2['inliers_share_le_3px'] дописывается."""
+    g2, kt, funH = list_po_fit2(g, fit2, Rv)
+    sheet2 = str(Path(rab) / 'list-poisk.png')
+    _cv2().imwrite(sheet2, g2)
+    d2 = dolya_na_chernilah(plan, g2, fit)
+    fit_g2 = dict(fit, inliers_share_le_3px=round(d2, 4)) if d2 is not None else fit
+    fit2['inliers_share_le_3px'] = fit_g2.get('inliers_share_le_3px')
+    return {'g2': g2, 'fun': funH, 'sheet2': sheet2, 'fit_g2': fit_g2, 'dolya_g2': d2}
+
+
+def poisk_dlya_shaga1(plan, g, fit, Rv=None, rabota=None):
+    """ЕДИНАЯ точка решения встройки поиска формы в шаг 1 /try (T-20261202-34-vliv): положение, найденное `poisk_formy`, берём вместо жёсткой привязки fit, только если
+    выключатель `vkl_poisk_formy` ВКЛ и найденное лучше на `poisk_prirost_ball` (порог — `rules/vypryamlenie.json`, проверяет сам `poisk_formy`). Иначе — None: шаг 1 как был.
+    Без Б/Б2. → None или {'g2', 'fun', 'sheet2', 'fit_g2', 'fit2', 'poisk_info', 'dolya_g2'} (шаг 1 идёт на g2 с fit_g2, путь листа — sheet2); причина «не взято» — `poisk_dlya_shaga1.prichina`."""
+    Rv = Rv or load_rules()
+    poisk_dlya_shaga1.prichina = None
+    if Rv.get('vkl_poisk_formy') is not True:
+        poisk_dlya_shaga1.prichina = 'выключено (vkl_poisk_formy)'
+        return None
+    fit2 = poisk_formy(plan, g, fit, Rv)
+    poisk_dlya_shaga1.prichina = poisk_formy.prichina
+    if fit2 is None:
+        return None
+    rab = Path(rabota) if rabota else Path(tempfile.mkdtemp(prefix='poisk-'))
+    rab.mkdir(parents=True, exist_ok=True)
+    return dict(_list_po_poisku(plan, g, fit, fit2, Rv, rab), fit2=fit2, poisk_info=poisk_formy.info)
+
+
+poisk_dlya_shaga1.prichina = None
+
+
 def poisk_i_forma(plan, g, fit, Rv=None, Rp=None, sheet=None, rabota=None, zamorozheny=(), metod='B'):
     """цепочка T-20261202-4: `poisk_formy` → лист g2 по найденной гомографии (план остаётся в системе привязки) → шаг 1 на g2 → вариант Б (`'B'`) или Б2 (`'B2'`) от нового положения.
     Без встройки в /try. → dict: 'fit2' (None — поиск ничего не дал: тогда всё как до поиска), 'g2', 'fun' (система плана → px ИСХОДНОГО листа после поиска и после Б/Б2, если взято),
@@ -1364,12 +1397,8 @@ def poisk_i_forma(plan, g, fit, Rv=None, Rp=None, sheet=None, rabota=None, zamor
     if fit2 is None:
         out['step1'] = P.podtyanut(plan, g, fit, Rp, zamorozheny=zamorozheny, sheet=sheet)
         return out
-    g2, kt, funH = list_po_fit2(g, fit2, Rv)
-    sheet2 = str(rab / 'list-poisk.png')
-    cv2.imwrite(sheet2, g2)
-    d2 = dolya_na_chernilah(plan, g2, fit)
-    fit_g2 = dict(fit, inliers_share_le_3px=round(d2, 4)) if d2 is not None else fit
-    fit2['inliers_share_le_3px'] = fit_g2.get('inliers_share_le_3px')
+    gp = _list_po_poisku(plan, g, fit, fit2, Rv, rab)
+    g2, funH, fit_g2, sheet2, d2 = gp['g2'], gp['fun'], gp['fit_g2'], gp['sheet2'], gp['dolya_g2']
     out.update(fit2=fit2, g2=g2, fun=funH, fit_g2=fit_g2, sheet2=sheet2, dolya_g2=d2)
     plan1, zh1 = P.podtyanut(plan, g2, fit_g2, Rp, zamorozheny=zamorozheny, sheet=sheet2)
     out['step1'] = (plan1, zh1)
