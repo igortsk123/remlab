@@ -13,7 +13,9 @@ T-98/5 · ветка А: plan.v1 (Planwalk, читает нейросеть) →
 Стены plan.v1 (осевые отрезки с толщиной) → полосы как у стенда: 0–260 см (с вырезами проёмов), 0–90 (подоконники под окнами), 210–260 (перемычки над проёмами).
 Комнаты — polygon (см); use → kind (balcony → other + флаг outdoor); area (если есть) → areaM2 + флаг area_from_label, контур → areaContourM2.
 Проёмы: wall+offset+width → центр c; door/window/passage → door/window/opening; exterior — по wall.kind == 'exterior'.
-Привязка к листу из fit.json → panel.sheet {x0,y0,pxPerCm}. Ничего не выдумывает: нет данных → пусто/флаг. Проверка контракта — `check_result` (ручная, по contracts/trial.ts)."""
+Привязка к листу из fit.json → panel.sheet {x0,y0,pxPerCm}. Есть `--fit-poisk` (fit-poisk.json шага 1: поиск формы взят, § 19 try-podtyazhka-sten-01, T-20261202-6) — в sheet ещё
+`h`: 9 чисел, гомография 3×3 по строкам «см панели → пиксель ИСХОДНОГО листа» (привязка fit, затем найденная гомография); x0/y0/pxPerCm остаются как были — рамка листа на странице.
+Нет файла / «не принят» / привязка в нём другая (устарел) — `h` нет, всё побайтно как раньше. Ничего не выдумывает: нет данных → пусто/флаг. Проверка контракта — `check_result` (ручная, по contracts/trial.ts)."""
 import argparse
 import json
 import math
@@ -199,6 +201,47 @@ def convert_level(lv, k, pi, notes):
             'wallAxes': axes}
 
 
+def _mul3(A, B):
+    return [[sum(A[i][t] * B[t][j] for t in range(3)) for j in range(3)] for i in range(3)]
+
+
+def sheet_h(fit, poisk):
+    """fit.json + fit-poisk.json → гомография «см панели → пиксель исходного листа» (9 чисел по строкам, h[8] = 1) или None.
+    Привязка fit.json считана в см (как `kadr_proverki.narisovat`: единицы плана × UNIT → см → `to_px`), значит см панели идут в неё как есть, без делителя.
+    Порядок как `tolshchina.to_px_fn`: см панели → поворот вокруг rot_center_cm → отражение по y → × масштаб + сдвиг (аффинная часть M); затем найденная
+    поиском формы гомография Hp (система плана по привязке → пиксель листа, `vypryamlenie.poisk_formy`): h = Hp · M. None: нет fit/poisk, poisk не принят или посчитан на другой
+    привязке (масштаб, сдвиг, поворот, отражение не совпали — файл устарел), гомография не 3×3 из конечных чисел, у нормирующей строки нет знаменателя."""
+    try:
+        if not (isinstance(fit, dict) and isinstance(poisk, dict)) or poisk.get('found') == 'ne_prinyat' or not poisk.get('gomografiya'):
+            return None
+        for key in ('scale_px_per_unit_cm', 'shift_px', 'rot_deg', 'rot_center_cm', 'flipy'):
+            if poisk.get(key) != fit.get(key):
+                return None
+        Hp = [[float(v) for v in row] for row in poisk['gomografiya']]
+        if len(Hp) != 3 or any(len(row) != 3 for row in Hp) or not all(math.isfinite(v) for row in Hp for v in row):
+            return None
+        sc = float(fit['scale_px_per_unit_cm'])
+        tx, ty = (float(v) for v in fit['shift_px'])
+        M = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        rot, rc = fit.get('rot_deg') or 0.0, fit.get('rot_center_cm')
+        if rot and rc:
+            a = math.radians(float(rot))
+            ca, sa = math.cos(a), math.sin(a)
+            cx, cy = float(rc[0]), float(rc[1])
+            M = _mul3([[ca, -sa, cx - ca * cx + sa * cy], [sa, ca, cy - sa * cx - ca * cy], [0.0, 0.0, 1.0]], M)
+        if fit.get('flipy'):
+            M = _mul3([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]], M)
+        M = _mul3([[sc, 0.0, tx], [0.0, sc, ty], [0.0, 0.0, 1.0]], M)
+        Ht = _mul3(Hp, M)
+        d = Ht[2][2]
+        if not math.isfinite(d) or abs(d) < 1e-9:
+            return None
+        out = [Ht[i][j] / d for i in range(3) for j in range(3)]
+        return [float('%.9g' % v) for v in out] if all(math.isfinite(v) for v in out) else None
+    except (KeyError, TypeError, ValueError, IndexError, ZeroDivisionError):
+        return None
+
+
 def to_model(panel):
     """result-панель (см) → model-T-0 (метры): bands, floors, openings, rooms."""
     m = lambda p: [round(p[0] / 100, 4), round(p[1] / 100, 4)]
@@ -243,6 +286,7 @@ def main():
     ap.add_argument('--sheet', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--fit')
+    ap.add_argument('--fit-poisk')
     ap.add_argument('--scale-status', default='not_verified')
     a = ap.parse_args()
     from PIL import Image
@@ -254,8 +298,14 @@ def main():
     panels = [convert_level(lv, k, i, notes) for i, lv in enumerate(plan['levels'][:6])]
     if a.fit:
         f = json.load(open(a.fit))
+        hh = None
+        if a.fit_poisk and os.path.isfile(a.fit_poisk):
+            try:
+                hh = sheet_h(f, json.load(open(a.fit_poisk, encoding='utf-8')))
+            except (OSError, ValueError):
+                hh = None
         for p in panels:
-            p['sheet'] = {'x0': f['shift_px'][0], 'y0': f['shift_px'][1], 'pxPerCm': f['scale_px_per_unit_cm']}
+            p['sheet'] = {'x0': f['shift_px'][0], 'y0': f['shift_px'][1], 'pxPerCm': f['scale_px_per_unit_cm'], **({'h': hh} if hh else {})}
     res = {'version': 1, 'units': 'cm', 'source': {'mime': mime, 'pages': 1, 'usedPages': 1, 'imageW': im.size[0], 'imageH': im.size[1]},
            'scale': {'status': a.scale_status, 'ppm': None, 'inliers': 0, 'n': 0}, 'panels': panels,
            'flags': ['neural_plan_v1'] + (['no_living_found'] if any('гостиной нет' in n for n in notes) else []), 'timings': {}, 'costUsd': 0.0}

@@ -728,3 +728,28 @@ test("Наложение: лист и план в одном svg, ползуно
   expect(rows[0]!.mark).toBe("learn");
   expect(rows[0]!.comment).toBe("Наложение: стена кухни сдвинута вправо");
 });
+
+// «Наложение» по найденному положению (T-20261202-6, ч. 1): в рамке панели лежит гомография `sheet.h` — страница кладёт план на лист по ней.
+// Здесь h — растяжение в 1,5 раза вокруг начала рамки: первая стена плана (0,0 → 9,73 м) кончается в 1,5 × 973 см; без h — в 973 (тест выше).
+test("Наложение: sheet.h в итоге → план на странице лежит по ней", async ({ page, request }) => {
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
+  await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });
+  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
+  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=`), { timeout: 15_000 });
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  const lease = await claim(request, id);
+  const res = JSON.parse(await fs.readFile(S4_RESULT, "utf8")) as { panels: (S4Panel & { sheet: { x0: number; y0: number; pxPerCm: number; h?: number[] } })[] } & Record<string, unknown>;
+  const sh = res.panels[0]!.sheet, g = 1.5;
+  const panels = res.panels.map((p) => ({ ...p, sheet: { ...p.sheet, h: [g * sh.pxPerCm, 0, sh.x0, 0, g * sh.pxPerCm, sh.y0, 0, 0, 1] } }));
+  await s4Bundle(request, lease, panels);
+  const plan = JSON.parse(await fs.readFile(S4_PLAN, "utf8")) as { levels: { rooms: { area: number }[] }[] };
+  const fin = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH, data: { ...lease, result: { ...res, panels, etazhi: block("ready") }, spentUsd: 0.1 } });
+  expect(fin.status(), await fin.text()).toBe(200);
+  expect((await request.post(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH, data: { id, plan } })).status()).toBe(200);
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=`), { timeout: 20_000 });
+  const first = page.getByTestId("check-overlay-svg").locator("line").first();
+  await expect(first).toBeAttached();                                                                // горизонтальная линия svg без высоты — «видимой» для Playwright не считается
+  expect(Number(await first.getAttribute("x2"))).toBeCloseTo(g * 973, 0);
+});

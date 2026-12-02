@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -68,8 +69,23 @@ def to_px(P, pv):
     return Q * s + [tx, ty]
 
 
-def narisovat(sheet, plan: dict, fit: dict, title: str = ''):
-    """Кадр (BGR): слева лист, справа наложение плана по `fit`. `sheet` — BGR-картинка листа. Нет привязки — справа тот же лист с подписью."""
+def gomografiya_poiska(fit: dict, poisk: dict | None) -> np.ndarray | None:
+    """fit-poisk.json (шаг 1 /try, поиск формы взят; T-20261202-6) → гомография 3×3 «пиксель по привязке fit → пиксель ИСХОДНОГО листа» или None: файла нет, «не принят»,
+    привязка в нём другая (масштаб, сдвиг, поворот, отражение не совпали — устарел), не 3×3 из конечных чисел. Тот же отбор, что у `plan_to_result.sheet_h` (страница)."""
+    try:
+        if not isinstance(fit, dict) or not isinstance(poisk, dict) or poisk.get('found') == 'ne_prinyat' or not poisk.get('gomografiya'):
+            return None
+        if any(poisk.get(key) != fit.get(key) for key in ('scale_px_per_unit_cm', 'shift_px', 'rot_deg', 'rot_center_cm', 'flipy')):
+            return None
+        Hm = np.array(poisk['gomografiya'], float)
+        return Hm if Hm.shape == (3, 3) and np.isfinite(Hm).all() else None
+    except (TypeError, ValueError):
+        return None
+
+
+def narisovat(sheet, plan: dict, fit: dict, title: str = '', poisk: dict | None = None):
+    """Кадр (BGR): слева лист, справа наложение плана по `fit`; есть `poisk` (fit-poisk.json, найденное положение) — по нему: точка плана → по привязке fit → найденная гомография.
+    `sheet` — BGR-картинка листа. Нет привязки — справа тот же лист с подписью."""
     import cv2
     H, W = sheet.shape[:2]
     pv = privyazka(fit, (W, H))
@@ -78,9 +94,15 @@ def narisovat(sheet, plan: dict, fit: dict, title: str = ''):
         cv2.putText(out, 'no sheet fit: plan overlay not drawn', (12, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2, cv2.LINE_AA)
     else:
         k = UNIT.get(plan.get('units', 'cm'), 1.0)
+        Hp = gomografiya_poiska(fit, poisk)
+        kl = pv[0] / float(fit['scale_px_per_unit_cm'])         # лист увеличен/уменьшен после привязки: гомография посчитана в пикселях sheet_px привязки
 
         def f(xy):
             q = to_px([[xy[0] * k, xy[1] * k]], pv)[0]
+            if Hp is not None:
+                x, y = q[0] / kl, q[1] / kl
+                w = max(Hp[2, 0] * x + Hp[2, 1] * y + Hp[2, 2], 0.3)       # как `vypryamlenie._fun_H`
+                q = np.array([(Hp[0, 0] * x + Hp[0, 1] * y + Hp[0, 2]) / w, (Hp[1, 0] * x + Hp[1, 1] * y + Hp[1, 2]) / w]) * kl
             return (int(round(q[0])), int(round(q[1])))
         shade = sheet.copy()
         rng = np.random.RandomState(5)
@@ -117,6 +139,8 @@ def narisovat(sheet, plan: dict, fit: dict, title: str = ''):
         return np.vstack([bar, im])
     if pv is not None and not title:
         title = 'fit.json: %.3f px/cm, residual median %s px' % (pv[0], (fit or {}).get('residual_median_px'))
+    if pv is not None and gomografiya_poiska(fit, poisk) is not None:
+        title = title + ' | fit-poisk.json (found position)'
     big = np.hstack([panel(sheet, 'sheet'), panel(out, title[:150])])
     kk = float(MAX_W) / big.shape[1]
     if kk < 1:
@@ -143,8 +167,12 @@ def zapisat(opus, run, sid: str, var: str | None = None) -> str | None:
         if sheet is None:
             return 'кадр проверки: лист не читается'
         fit = _load(fj) if fj.exists() else None
+        fpj = opus / 'overlay' / 'fit-poisk.json'                        # найденное положение (шаг 1, поиск формы взят): рисуем по нему; нет файла — как раньше
+        poisk = None
+        with contextlib.suppress(OSError, ValueError):
+            poisk = _load(fpj) if fpj.exists() else None
         big = narisovat(sheet, _load(pc), fit, ('%s__%s | opus | ' % (sid, var)) + ('fit.json: %.3f px/cm, residual median %s px' % (
-            float(fit['scale_px_per_unit_cm']), fit.get('residual_median_px')) if fit and fit.get('found') == 'fit' else 'no sheet fit'))
+            float(fit['scale_px_per_unit_cm']), fit.get('residual_median_px')) if fit and fit.get('found') == 'fit' else 'no sheet fit'), poisk=poisk)
         kd = run / 'vetka-a' / 'kadry'
         kd.mkdir(parents=True, exist_ok=True)
         target = kd / ('%s__%s-opus.png' % (sid, var))

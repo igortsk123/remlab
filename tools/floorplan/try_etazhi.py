@@ -1550,6 +1550,10 @@ def to_result(ctx: Ctx, col: dict, status: str) -> dict:
     cmd = [sys.executable, '-I', str(ctx.vdir / 'plan_to_result.py'), '--plan', str(col['plan']), '--sheet', str(ctx.sheet), '--out', str(out), '--scale-status', status]
     if col['fit']:
         cmd += ['--fit', str(col['fit'])]
+        fpf = Path(col['fit']).with_name('fit-poisk.json')     # найденное положение (шаг 1, поиск формы взят): страница рисует наложение по нему (T-20261202-6); нет файла — как раньше
+        with contextlib.suppress(OSError):                      # переходник из снимка мог остаться старым (снимок собирают отдельно) — незнакомый ключ задание не роняет
+            if fpf.is_file() and '--fit-poisk' in (ctx.vdir / 'plan_to_result.py').read_text(encoding='utf-8'):
+                cmd += ['--fit-poisk', str(fpf)]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     p = out / 'result.json'
     if r.returncode != 0 or not p.exists():
@@ -2286,6 +2290,14 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         _atomic(zp, json.dumps(dict(zh, stroka=stroka, privyazka=fp.name, vyhod_sha=hashlib.sha256(vyhod.encode('utf-8')).hexdigest()),
                                ensure_ascii=False, indent=1, default=float) + '\n')
         log('подтяжка стен: %s' % stroka)
+        if poisk:                                           # кадр проверки (рисовал `try_polnyj.step` ДО подтяжки, по fit.json) — заново по найденному положению и подтянутому плану (T-20261202-6)
+            with contextlib.suppress(Exception):
+                if str(HERE) not in sys.path:
+                    sys.path.append(str(HERE))
+                import kadr_proverki
+                why = kadr_proverki.zapisat(pc.parent, Path(ctx.run), ctx.sid)
+                if why:
+                    log('подтяжка стен: %s' % why)
         return {'stroka': stroka, 'svodka': zh['svodka']}
     except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
         log('подтяжка стен: сбой %s: %s — план как есть' % (type(e).__name__, e))

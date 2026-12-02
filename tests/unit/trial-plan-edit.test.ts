@@ -209,3 +209,14 @@ describe("ц4: сторона открывания двери на плане в
     expect(isChanged(op(ops, "d1"))).toBe(false);          // сторона — не правка владельца
   });
 });
+
+describe("панели сборки: sheet.h", () => {
+  it("h из 9 конечных чисел переходит в вид; иначе поля нет (рамка как раньше)", () => {
+    const mk = (h: unknown) => ({ trial: { panels: [{ id: "p0", sheet: { x0: 1, y0: 2, pxPerCm: 3, ...(h === undefined ? {} : { h }) }, rooms: [], openings: [] }] } });
+    const ok = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    expect(ownerPanels(mk(ok), planFacts(null))[0]!.sheet).toEqual({ x0: 1, y0: 2, pxPerCm: 3, h: ok });
+    expect(ownerPanels(mk(undefined), planFacts(null))[0]!.sheet).toEqual({ x0: 1, y0: 2, pxPerCm: 3 });
+    expect(ownerPanels(mk([1, 2]), planFacts(null))[0]!.sheet).toEqual({ x0: 1, y0: 2, pxPerCm: 3 });
+    expect(ownerPanels(mk([...ok.slice(0, 8), null]), planFacts(null))[0]!.sheet).toEqual({ x0: 1, y0: 2, pxPerCm: 3 });
+  });
+});

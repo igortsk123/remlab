@@ -52,12 +52,14 @@ export function ownerPanels(bundle: unknown, plan: PlanFacts): TrialOwnerPanel[]
   const ps = (bundle as { trial?: { panels?: unknown[] } })?.trial?.panels;
   if (!Array.isArray(ps)) return [];
   return ps.flatMap((raw): TrialOwnerPanel[] => {
-    const p = raw as { id?: unknown; title?: unknown; sheet?: { x0?: unknown; y0?: unknown; pxPerCm?: unknown }; rooms?: unknown[]; 
+    const p = raw as { id?: unknown; title?: unknown; sheet?: { x0?: unknown; y0?: unknown; pxPerCm?: unknown; h?: unknown }; rooms?: unknown[];
       openings?: unknown[] };
     if (typeof p?.id !== "string") return [];
     const s = p.sheet;
+    // `h` — найденное положение плана на листе (T-20261202-6): 9 конечных чисел или поля нет (кривое — как будто его нет)
+    const h = Array.isArray(s?.h) && s.h.length === 9 && s.h.every((v) => typeof v === "number" && Number.isFinite(v)) ? (s.h as number[]) : null;
     const sheet = s && Number.isFinite(Number(s.x0)) && Number.isFinite(Number(s.y0)) && Number(s.pxPerCm) > 0
-      ? { x0: Number(s.x0), y0: Number(s.y0), pxPerCm: Number(s.pxPerCm) } : null;
+      ? { x0: Number(s.x0), y0: Number(s.y0), pxPerCm: Number(s.pxPerCm), ...(h ? { h } : {}) } : null;
     const rooms = (p.rooms ?? []).flatMap((x) => {
       const r = x as { id?: unknown; src_id?: unknown; name?: unknown; contour?: unknown[] };
       const contour = (Array.isArray(r?.contour) ? r.contour : []).map(pt).filter((q): q is Pt => !!q);

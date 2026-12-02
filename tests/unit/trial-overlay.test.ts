@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { TRIAL_MARK_COMMENT_MAX, trialMarkIn, type TrialOwnerPanel } from "@/contracts/trial";
-import { OVERLAY_NA, OVERLAY_PREFIX, OVERLAY_TEXT_MAX, openingSegment, overlayComment, overlayState } from "@/lib/trial/overlay";
+import { OVERLAY_NA, OVERLAY_PREFIX, OVERLAY_TEXT_MAX, onSheet, openingSegment, overlayComment, overlayState } from "@/lib/trial/overlay";
 import { deviationLine, scaleSentence, sizeNote } from "@/lib/trial/owner-check";
 
 // Вид «Наложение» страницы проверки и строка «погрешность планировки» (T-20261130-nalozhenie-sluzh; владелец TG 2363 и 2505).
@@ -84,5 +84,32 @@ describe("погрешность планировки: строка всегда
     expect(ap.text).toMatch(/^Масштаб примерный по общей площади 55,9 м²/);
     expect(ap.text).toContain("погрешность планировки 8 %");
     expect(ap.text).not.toContain("подтверждён");
+  });
+});
+
+// Наложение по найденному положению листа (T-20261202-6, ч. 1): `sheet.h` — гомография «см панели → px исходного листа»; нет её — картинка прежняя.
+describe("наложение: onSheet по sheet.h", () => {
+  const id = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  it("нет h → та же панель (тот же объект); кривая h → тоже", () => {
+    const p = panel();
+    expect(onSheet(p)).toBe(p);
+    const short = panel({ sheet: { ...SHEET, h: [1, 2, 3] } });
+    expect(onSheet(short)).toBe(short);                                                // не 9 чисел — как нет h
+    const bad = panel({ sheet: { ...SHEET, h: [1, 0, 0, 0, 1, 0, 0, 0, -1] } });
+    expect(onSheet(bad)).toBe(bad);
+  });
+  it("h = сдвиг + масштаб: стены, контуры, проёмы переходят в рамку, толщина и ширина — на масштаб", () => {
+    // px = 2·cm + (100, 50) — то есть ровно рамка SHEET → в рамке то же, что было (масштаб 1)
+    const p = panel({ sheet: { ...SHEET, h: [2, 0, 100, 0, 2, 50, 0, 0, 1] }, openings: [{ key: "s0", kind: "window", c: [200, 0], widthCm: 120, exterior: true }] });
+    const q = onSheet(p);
+    expect(q.walls[0]!.a[0]).toBeCloseTo(0, 6); expect(q.walls[0]!.b[0]).toBeCloseTo(400, 6); expect(q.walls[0]!.t).toBeCloseTo(15, 6);
+    expect(q.openings[0]!.c[0]).toBeCloseTo(200, 6); expect(q.openings[0]!.widthCm).toBeCloseTo(120, 6);
+    // px = 4·cm + (100, 50): образ вдвое крупнее рамки → координаты ×2, толщина ×2
+    const r = onSheet(panel({ sheet: { ...SHEET, h: [4, 0, 100, 0, 4, 50, 0, 0, 1] } }));
+    expect(r.walls[0]!.b).toEqual([800, 0]); expect(r.walls[0]!.t).toBeCloseTo(30, 6); expect(r.rooms[0]!.contour[2]).toEqual([800, 600]);
+  });
+  it("h = тождество: точка плана (x,y) → рамка ((x−x0)/pxPerCm, (y−y0)/pxPerCm)", () => {
+    const r = onSheet(panel({ sheet: { ...SHEET, h: id } }));
+    expect(r.walls[0]!.a).toEqual([-50, -25]); expect(r.walls[0]!.t).toBeCloseTo(7.5, 6);
   });
 });

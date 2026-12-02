@@ -335,7 +335,10 @@ const panel = z.object({
   })).max(400),
   /** рамка панели в пикселях листа разбора (T-20261112-52, `tools/floorplan/pipeline.py:sheet_frame`): точка листа = (x0, y0) + см × pxPerCm;
    *  по ней страница кладёт вырез чертежа (`source.preview`) в ту же раскладку, что наш план. Старые результаты — без неё */
-  sheet: z.object({ x0: num, y0: num, pxPerCm: num.positive() }).optional(),
+  sheet: z.object({ x0: num, y0: num, pxPerCm: num.positive(),
+    /** найденное положение плана на листе (шаг 1 /try, поиск формы взят; T-20261202-6, `plan_to_result.py:sheet_h`): гомография 3×3 по строкам «см панели → пиксель ИСХОДНОГО листа»
+     *  (h[8] = 1); вид «Наложение» рисует план по ней. Нет поля — по рамке x0/y0/pxPerCm, как раньше. */
+    h: z.array(num).length(9).optional() }).optional(),
   /** оси стен плана для 3D (А3 «толщина как у нейросети», `tools/floorplan/etazhi/plan_to_result.py:wall_axis`, читает `tools/scout/trial_walls.py`): отрезок a→b, см листа;
    *  `t` — толщина агента, `tp`/`ok` — по пикселям листа (нет поля — не мерили / ступень выключена). Старые результаты — без поля: комната как была */
   wallAxes: z.array(z.object({ a: pt, b: pt, ext: z.boolean(), t: num.positive().optional(), tp: num.positive().optional(), ok: z.boolean().optional() })).max(1500).optional(),
@@ -771,7 +774,7 @@ const ptCm = z.tuple([z.number().finite(), z.number().finite()]);
 export const trialOwnerPanel = z.object({
   id: z.string(),
   title: z.string().nullable(),
-  sheet: z.object({ x0: z.number(), y0: z.number(), pxPerCm: z.number().positive() }).nullable(),
+  sheet: z.object({ x0: z.number(), y0: z.number(), pxPerCm: z.number().positive(), h: z.array(z.number().finite()).length(9).optional() }).nullable(),
   rooms: z.array(z.object({ id: z.string(), srcId: z.string(), name: z.string(), contour: z.array(ptCm), areaM2: z.number().nullable() })),
   walls: z.array(z.object({ a: ptCm, b: ptCm, t: z.number().positive(), exterior: z.boolean() })),
   /** `swing` — как открывается дверь на листе или по правилу (T-20261202-1, ц4; `openings[].swing` результата, см. `trialResult` выше): `n` — единичный вектор в сторону створки, `h` — петля.

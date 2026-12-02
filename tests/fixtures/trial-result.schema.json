@@ -519,6 +519,14 @@
               "pxPerCm": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "h": {
+                "minItems": 9,
+                "maxItems": 9,
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
               }
             },
             "required": [

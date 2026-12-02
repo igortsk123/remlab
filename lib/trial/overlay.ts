@@ -26,6 +26,34 @@ export function overlayComment(text: string): string | null {
 }
 
 type Pt = readonly [number, number];
+
+/** Наложение по найденному положению (T-20261202-6, план try-podtyazhka-sten-01 § 19): у панели есть гомография `sheet.h` (см панели → пиксель ИСХОДНОГО листа;
+ *  шаг 1 /try взял поиск формы, лист под углом/с наклоном) — план переносится ею в пиксели листа и записывается в см рамки листа `(x0, y0, pxPerCm)`: дальше всё как раньше —
+ *  `sheetRect`, общая рамка `vb`, `openingSegment`. Почему перенос плана, а не выправленный лист: исходный лист остаётся честным и той же картинкой, что слева; новой картинки,
+ *  хранилища и ключа не нужно; прямая стена гомографией остаётся прямой (толщина и ширина проёма — по местному масштабу). Нет `h` или она вырождена (за краем кадра знаменатель
+ *  ≤ 0,05) — панель возвращается как есть (рамка, побайтно как раньше). */
+export function onSheet(panel: TrialOwnerPanel): TrialOwnerPanel {
+  const s = panel.sheet;
+  const h = s?.h;
+  if (!s || !h || h.length !== 9) return panel;
+  let bad = false;
+  const px = (x: number, y: number): [number, number] => {
+    const w = h[6]! * x + h[7]! * y + h[8]!;
+    if (!(w > 0.05)) { bad = true; return [0, 0]; }
+    return [(h[0]! * x + h[1]! * y + h[2]!) / w, (h[3]! * x + h[4]! * y + h[5]!) / w];
+  };
+  const m = (p: Pt): [number, number] => { const [X, Y] = px(p[0], p[1]); return [(X - s.x0) / s.pxPerCm, (Y - s.y0) / s.pxPerCm]; };
+  /** во сколько раз рамка листа растянута в этой точке плана (см рамки на см панели): корень площади образа единичного квадрата. */
+  const scaleAt = (p: Pt): number => {
+    const e = 10, a = m(p), bx = m([p[0] + e, p[1]]), by = m([p[0], p[1] + e]);
+    return Math.sqrt(Math.abs((bx[0] - a[0]) * (by[1] - a[1]) - (bx[1] - a[1]) * (by[0] - a[0]))) / e;
+  };
+  const walls = panel.walls.map((w) => ({ ...w, a: m(w.a), b: m(w.b), t: w.t * scaleAt([(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2]) }));
+  const rooms = panel.rooms.map((r) => ({ ...r, contour: r.contour.map(m) }));
+  const openings = panel.openings.map((o) => ({ ...o, c: m(o.c), widthCm: o.widthCm * scaleAt(o.c) }));
+  return bad || walls.some((w) => !(w.t > 0)) || openings.some((o) => !(o.widthCm > 0)) ? panel : { ...panel, walls, rooms, openings };
+}
+
 /** Отрезок проёма вдоль ближайшей стены: центр проёма, ширина — по направлению стены. Стен нет — null. */
 export function openingSegment(panel: TrialOwnerPanel, o: TrialOwnerPanel["openings"][number]): { a: Pt; b: Pt; t: number } | null {
   let best: { d: number; ux: number; uy: number; t: number } | null = null;
