@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { TrialOwnerPanel } from "@/contracts/trial";
 import { ownerPanels, planFacts } from "@/lib/trial/repo-owner-plan";
 import {
-  addAt, areaText, clampOn, geo, initOps, isChanged, labelAt, moveBy, nearestWall, newKey, saveChunks, sameSheet, sheetRect, swingN, touched,
+  addAt, areaText, clampOn, doorArc, geo, initOps, isChanged, labelAt, moveBy, nearestWall, newKey, saveChunks, sameSheet, sheetRect, swingN, swingOf, touched,
   viewBox, wallWord, widen, type Op,
 } from "@/lib/trial/plan-edit";
 
@@ -153,5 +153,59 @@ describe("С4: вид для страницы из плана для 3D и ве�
     expect(p!.walls).toHaveLength(3);
     expect(p!.openings.map((o) => o.key)).toEqual(["s1", "uMINE0001"]);
     expect(ownerPanels(null, planFacts(PLAN))).toEqual([]);
+  });
+});
+
+// Сторона открывания двери на 2D-плане владельца (T-20261202-1, ц4): дуга по `openings[].swing` итога; нет поля — прежняя картинка (запасное правило).
+describe("ц4: сторона открывания двери на плане владельца", () => {
+  const G = GS[4]!;                                        // перегородка x=300, a→b вниз: u=[0,1], n=[-1,0]
+  const base = { t: 200, w: 80 };
+  const CEN: Pt = [300, 200];
+  type Pt = [number, number];
+
+  it("swing +1 и −1 дают дугу в разные стороны; петля a/b — у разных концов проёма", () => {
+    const plus = doorArc(G, { ...base, swing: { side: 1, hinge: "a" } }, CEN), minus = doorArc(G, { ...base, swing: { side: -1, hinge: "a" } }, CEN);
+    expect(plus.leaf[0]).toBeLessThan(300);                 // +n = влево
+    expect(minus.leaf[0]).toBeGreaterThan(300);             // −n = вправо
+    expect(plus.sweep).not.toBe(minus.sweep);
+    expect(plus.hinge).toEqual([300, 160]);
+    const hb = doorArc(G, { ...base, swing: { side: 1, hinge: "b" } }, CEN);
+    expect(hb.hinge).toEqual([300, 240]);
+    expect(hb.close).toEqual([300, 160]);
+  });
+
+  it("без swing — прежняя картинка: запасное правило swingN, петля у начала стены", () => {
+    const d = doorArc(G, base, CEN), nn = swingN(G, 200, CEN);
+    expect(d.nn).toEqual(nn);
+    expect(d.hinge).toEqual([300, 160]);
+    expect(d.leaf).toEqual([300 + nn[0] * 80, 160 + nn[1] * 80]);
+    expect(d.close).toEqual([300, 240]);
+  });
+
+  it("итог → стена: swingOf переводит вектор и петлю; вдоль стены и кривое — как нет поля", () => {
+    expect(swingOf(G, [300, 200], { n: [-1, 0] })).toEqual({ side: 1 });                               // петли в данных нет
+    expect(swingOf(G, [300, 200], { n: [1, 0], h: [300, 160] })).toEqual({ side: -1, hinge: "a" });
+    expect(swingOf(G, [300, 200], { n: [1, 0], h: [300, 240] })).toEqual({ side: -1, hinge: "b" });
+    expect(swingOf(G, [300, 200], { n: [0, 1] })).toBeUndefined();
+    expect(swingOf(G, [300, 200], undefined)).toBeUndefined();
+    const rev = geo({ a: [300, 400], b: [300, 0], t: 12, exterior: false });                          // стена развёрнута b→a: тот же итог — та же дуга в мире
+    const w1 = doorArc(G, { ...base, swing: swingOf(G, [300, 200], { n: [1, 0], h: [300, 160] }) }, CEN);
+    const w2 = doorArc(rev, { ...base, swing: swingOf(rev, [300, 200], { n: [1, 0], h: [300, 160] }) }, CEN);
+    expect([w2.hinge, w2.leaf]).toEqual([w1.hinge, w1.leaf]);
+  });
+
+  it("панель владельца несёт swing из сборки; кривой — отбрасывается; initOps кладёт его на стену; окну не нужен", () => {
+    const bundle = { trial: { panels: [{ id: "p0", title: "К", rooms: [], openings: [
+      { key: "d1", kind: "door", c: [300, 200], widthCm: 80, swing: { n: [1, 0], h: [300, 160] } },
+      { key: "d2", kind: "door", c: [300, 300], widthCm: 80, swing: { n: "x" } },
+      { key: "w1", kind: "window", c: [460, 0], widthCm: 120, exterior: true, swing: { n: [0, 1] } }] }] } };
+    const [p] = ownerPanels(bundle, planFacts(null));
+    expect(p!.openings[0]!.swing).toEqual({ n: [1, 0], h: [300, 160] });
+    expect(p!.openings[1]!.swing).toBeUndefined();
+    const ops = initOps({ ...PANEL, openings: p!.openings });
+    expect(op(ops, "d1").swing).toEqual({ side: -1, hinge: "a" });
+    expect(op(ops, "d2").swing).toBeUndefined();
+    expect(op(ops, "w1").swing).toBeUndefined();
+    expect(isChanged(op(ops, "d1"))).toBe(false);          // сторона — не правка владельца
   });
 });

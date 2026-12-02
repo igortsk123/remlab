@@ -11,7 +11,10 @@ export type Wall = TrialOwnerPanel["walls"][number];
 export type Kind = "door" | "window" | "opening";
 export type Geo = { a: Pt; b: Pt; u: Pt; n: Pt; L: number; t: number; exterior: boolean };
 /** Проём на странице: `orig` — как в сборке (null — свой новый). */
-export type Op = { key: string; kind: Kind; wall: number; t: number; w: number; orig: { wall: number; t: number; w: number } | null; removed: boolean };
+export type Op = { key: string; kind: Kind; wall: number; t: number; w: number; orig: { wall: number; t: number; w: number } | null; removed: boolean; swing?: DoorSwing };
+/** Как открывается дверь относительно её стены (T-20261202-1, ц4): `side` — знак к нормали стены `n` (куда уходит створка), `hinge` — конец проёма с петлёй
+ *  (`a` — у начала стены a, `b` — у конца); нет `hinge` — петля у начала, как раньше. Нет `swing` у проёма — запасное правило `swingN` (старые задания). */
+export type DoorSwing = { side: 1 | -1; hinge?: "a" | "b" };
 export type OpOut = { key: string; kind: "door" | "window"; c: Pt; w_cm: number; removed: boolean };
 
 /** Шаг кнопок ‹ › − + (см), ширина нового проёма, от угла стены не ближе (см), стена проёма — не дальше (см). */
@@ -60,8 +63,23 @@ export function initOps(panel: TrialOwnerPanel): Op[] {
   return panel.openings.flatMap((o): Op[] => {
     const hit = nearestWall(gs, o.c, Math.min(o.widthCm * 0.5, 60));
     if (!hit) return [];
-    return [{ key: o.key, kind: o.kind, wall: hit.wall, t: hit.s, w: o.widthCm, orig: { wall: hit.wall, t: hit.s, w: o.widthCm }, removed: false }];
+    const swing = o.kind === "door" ? swingOf(gs[hit.wall]!, o.c, o.swing) : undefined;
+    return [{ key: o.key, kind: o.kind, wall: hit.wall, t: hit.s, w: o.widthCm, orig: { wall: hit.wall, t: hit.s, w: o.widthCm }, removed: false, ...(swing ? { swing } : {}) }];
   });
+}
+
+/** Сторона открывания из итога (`openings[].swing`: `n` — единичный вектор створки, `h` — петля, см листа) → относительно стены проёма. Вектор вдоль стены (|n·нормаль| < 0,5)
+ *  или поля нет — undefined (рисуем по запасному правилу); петля дальше 1 см от центра проёма вдоль стены даёт конец `a`/`b`, нет — петли в данных нет. */
+export function swingOf(g: Geo, c: Pt, sw: { n: Pt; h?: Pt } | undefined): DoorSwing | undefined {
+  if (!sw) return undefined;
+  const d = sw.n[0] * g.n[0] + sw.n[1] * g.n[1];
+  if (!(Math.abs(d) >= 0.5)) return undefined;
+  const out: DoorSwing = { side: d > 0 ? 1 : -1 };
+  if (sw.h) {
+    const al = (sw.h[0] - c[0]) * g.u[0] + (sw.h[1] - c[1]) * g.u[1];
+    if (Math.abs(al) >= 1) out.hinge = al < 0 ? "a" : "b";
+  }
+  return out;
 }
 
 export const isChanged = (o: Op): boolean =>
@@ -118,6 +136,18 @@ export function swingN(g: Geo, t: number, cen: Pt): Pt {
   const toC = (cen[0] - m[0]) * g.n[0] + (cen[1] - m[1]) * g.n[1] >= 0 ? 1 : -1;
   const s = g.exterior ? toC : -toC;
   return [g.n[0] * s, g.n[1] * s];
+}
+
+/** Дуга двери на плане — ОДНО правило стороны (T-20261202-1, ц4): с листа или по правилу из итога (`o.swing`: сторона и петля относительно стены), нет поля — запасное
+ *  `swingN` с петлёй у начала. → петля, конец створки в открытом положении, закрытое положение, направление створки `nn`, флаг дуги SVG. */
+export function doorArc(g: Geo, o: { t: number; w: number; swing?: DoorSwing }, cen: Pt): { hinge: Pt; leaf: Pt; close: Pt; nn: Pt; sweep: 0 | 1 } {
+  const s0 = o.t - o.w / 2, p0 = at(g, s0), p1 = at(g, s0 + o.w);
+  const sw = o.swing;
+  const nn: Pt = sw ? [g.n[0] * sw.side, g.n[1] * sw.side] : swingN(g, o.t, cen);
+  const atEnd = sw?.hinge === "b";
+  const hinge = atEnd ? p1 : p0, close = atEnd ? p0 : p1;
+  const d: Pt = atEnd ? [-g.u[0], -g.u[1]] : g.u;
+  return { hinge, leaf: [hinge[0] + nn[0] * o.w, hinge[1] + nn[1] * o.w], close, nn, sweep: nn[0] * d[1] - nn[1] * d[0] > 0 ? 1 : 0 };
 }
 
 /** Где стена — словами, для полосы выбранного проёма. */

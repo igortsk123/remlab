@@ -774,7 +774,10 @@ export const trialOwnerPanel = z.object({
   sheet: z.object({ x0: z.number(), y0: z.number(), pxPerCm: z.number().positive() }).nullable(),
   rooms: z.array(z.object({ id: z.string(), srcId: z.string(), name: z.string(), contour: z.array(ptCm), areaM2: z.number().nullable() })),
   walls: z.array(z.object({ a: ptCm, b: ptCm, t: z.number().positive(), exterior: z.boolean() })),
-  openings: z.array(z.object({ key: z.string(), kind: z.enum(["door", "window", "opening"]), c: ptCm, widthCm: z.number().positive(), exterior: z.boolean() })),
+  /** `swing` — как открывается дверь на листе или по правилу (T-20261202-1, ц4; `openings[].swing` результата, см. `trialResult` выше): `n` — единичный вектор в сторону створки, `h` — петля.
+   *  Необязательно: старые задания без поля — 2D рисует по запасному правилу (`lib/trial/plan-edit.ts:doorArc`). */
+  openings: z.array(z.object({ key: z.string(), kind: z.enum(["door", "window", "opening"]), c: ptCm, widthCm: z.number().positive(), exterior: z.boolean(),
+    swing: z.object({ n: ptCm, h: ptCm.optional() }).optional() })),
 });
 export type TrialOwnerPanel = z.infer<typeof trialOwnerPanel>;
 /** Ход последней правки: в очереди / собирается / готово / не вышло (код). */

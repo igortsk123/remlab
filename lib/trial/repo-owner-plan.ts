@@ -67,11 +67,12 @@ export function ownerPanels(bundle: unknown, plan: PlanFacts): TrialOwnerPanel[]
     });
     const walls = plan.walls.get(p.id) ?? [];
     const openings = (p.openings ?? []).flatMap((x, i) => {
-      const o = x as { key?: unknown; kind?: unknown; c?: unknown; widthCm?: unknown; exterior?: unknown };
+      const o = x as { key?: unknown; kind?: unknown; c?: unknown; widthCm?: unknown; exterior?: unknown; swing?: { n?: unknown; h?: unknown } };
       const c = pt(o?.c);
       if (!c || !(Number(o.widthCm) > 0) || !KINDS.has(String(o.kind))) return [];
+      const sn = pt(o.swing?.n), sh = pt(o.swing?.h);                // сторона открывания двери (T-20261202-1, ц4): кривое поле — как будто его нет
       return [{ key: typeof o.key === "string" ? o.key : `s${i}`, kind: String(o.kind) as "door" | "window" | "opening", c,
-        widthCm: Number(o.widthCm), exterior: o.exterior === true }];
+        widthCm: Number(o.widthCm), exterior: o.exterior === true, ...(sn ? { swing: { n: sn, ...(sh ? { h: sh } : {}) } } : {}) }];
     });
     return [{ id: p.id, title: typeof p.title === "string" ? p.title : null, sheet, rooms, walls, openings }];
   });
