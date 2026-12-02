@@ -588,6 +588,10 @@ class Worker:
             return None
 
     def tour_begin(self, jid: str) -> None:
+        """«Фото получено» → машина рендера на прогрев. Путь Этажей фото тура не строит совсем (первый проход — только стены; после «Подтвердить» — мебель без фото) →
+        машину НЕ греем ни на одной фазе (T-20261202-6 ч. 0; владелец TG 3209/3212: «Машина рендера готова» пришла на этапе планировки). Условие — здесь, один раз; у вызовов его нет."""
+        if self.cfg.reader == 'etazhi':
+            return
         try:
             rt = self._tour_mod()
             if rt is not None:
@@ -631,8 +635,7 @@ class Worker:
         wd = prior or self.cfg.base / jid / f'a{lease["attempt"]}-{time.strftime("%H%M%S")}'
         wd.mkdir(parents=True, exist_ok=True)
         log(f'{jid}: взял (попытка {lease["attempt"]}, {mime}, {job.get("inputBytes")} Б, фаза {phase}{", папка таблицы" if prior else ""})')
-        if self.cfg.reader != 'etazhi':               # ① фото планировки получено: машина фото — на прогрев, пока идут разбор и расстановка
-            self.tour_begin(jid)                      # путь Этажей (T-try-ne-plan): машину греем ПОСЛЕ ступени 0 + первого чтения — «не план» её не включает (`_run_job`)
+        self.tour_begin(jid)                          # ① фото планировки получено: машина фото — на прогрев, пока идут разбор и расстановка (путь Этажей — молчит, `tour_begin`)
         hb = Heartbeat(self, lease, wd)
         hb.start()
         t0 = time.time()
@@ -705,8 +708,6 @@ class Worker:
                 if (wd / 'error.json').exists():     # повтор сборки в той же папке: отказ прошлой попытки — в сторону, не за новый
                     (wd / 'error.json').replace(wd / f'error-a{lease["attempt"]}-{time.strftime("%H%M%S")}.json')
         limit_s = self.cfg.etazhi_timeout_s if etazhi else self.cfg.job_timeout_s
-        if etazhi and phase == 'build':               # проверка «план ли это» и первое чтение — в фазе komnaty, «Далее»/«Всё равно попробовать» человек нажал сам: греем машину
-            self.tour_begin(jid)
         rc, why = self.run_child(cmd, wd / 'pipeline.log', limit_s, hb,   # стены — класс загрузки тура (T-31)
                                  env={**os.environ, 'HEAVY_SLOT_PRIO': str(conveyor.SLOT_PRIO_TRIAL)})
         if why == 'lost':
@@ -717,8 +718,6 @@ class Worker:
         if why == 'stop':                             # воркер останавливают: задание — назад в очередь без траты попытки
             return self.fail(lease, wd, 'waiting_capacity', True, 'worker stopping', 5)
         res_p, err_p = wd / 'result.json', wd / 'error.json'
-        if etazhi and rc == 0 and phase in ('komnaty', 'all') and not self.ekran_otkaz(wd):   # ступень 0 + первое чтение прошли и это план → машина фото на прогрев
-            self.tour_begin(jid)
         if rc == 0 and phase == 'komnaty' and (wd / KOMNATY_EKRAN).exists():
             return self.send_komnaty(lease, wd)
         if rc == 0 and res_p.exists():
@@ -931,8 +930,7 @@ class Worker:
             f'версия страницы {rb.get("baseVersion")})')
         hb = Heartbeat(self, lease, wd, path='/api/trial/worker/rebuild/heartbeat', with_stage=False)
         hb.start()
-        if not etazhi:                                # путь Этажей: фото тура нет (и после «Подтвердить» — только мебель), машину рендера не греем
-            self.tour_begin(jid)                      # ① «Обустроить» / правка / текст агента: те же рендеры по новой версии — машину греем так же
+        self.tour_begin(jid)                          # ① «Обустроить» / правка / текст агента: те же рендеры по новой версии — машину греем так же (путь Этажей: фото тура нет — `tour_begin` молчит)
         t0 = time.time()
         cv = None
         try:
