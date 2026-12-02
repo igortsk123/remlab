@@ -1319,6 +1319,7 @@ class Ctx:
         self.uluchsh = None                                     # итог выбора «что читать» (`uluchsh_vybor`) → `etazhi.uluchshenie` результата
         self.agent_env: dict = {}                               # добавка окружения агента (TRY_ULUCHSH_SHEMA — схема улучшателя для читателя П)
         self.effort = None                                      # решение об уровне размышления агента (`try_effort.resolve`) → `etazhi.effort` результата
+        self.shagi: dict = {}                                   # секунды шагов для строки «время шагов» (T-20261202-8 ч. Б); в результат и на сервер НЕ идут (там `ctx.t` → `timings`, ≤ 30 ключей)
 
     @property
     def vdir(self) -> Path:
@@ -1329,6 +1330,41 @@ class Ctx:
         return self.run / self.sid / 'opus'
 
 
+@contextlib.contextmanager
+def zamer(ctx, key: str):
+    """Секунды шага → `ctx.shagi[key]` (повторы суммируются). У `ctx` без `shagi` (подставной в тестах) — молча без замера."""
+    t0 = time.time()
+    try:
+        yield
+    finally:
+        d = getattr(ctx, 'shagi', None)
+        if isinstance(d, dict):
+            d[key] = round(d.get(key, 0.0) + time.time() - t0, 1)
+
+
+# Ключи строки «время шагов» фазы build/all (T-20261202-8 ч. Б; владелец TG 3229/3231): шаг не выполнялся (выключатель, фон взят) — null, но ключ на месте.
+SHAGI_BUILD = ('ozhidanie_fona', 'agent', 'polnyj', 'tolshchina', 'proemy', 'podtyazhka', 'poisk_formy', 'imena', 'perehodnik')
+
+
+def vremya_shagov(ctx, phase: str) -> dict:
+    """ОДИН словарь секунд по шагам задания: числа `ctx.t` (подписи, таблица, агент, polnyj…) + `ctx.shagi` (шаги «строим», запуск фона); в фазе build/all ключи SHAGI_BUILD
+    всегда есть. `agent_t0` — метка времени, не длительность — не входит."""
+    out = {k: v for k, v in ctx.t.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and k != 'agent_t0'}
+    out.update(ctx.shagi)
+    if phase != 'komnaty':
+        for k in SHAGI_BUILD:
+            out.setdefault(k, None)
+    return out
+
+
+def log_vremya(ctx, phase: str, t_job: float) -> None:
+    """Одна строка в pipeline.log задания в конце процесса: `[try_etazhi] время шагов: {...}` — секунды каждого шага (одной строкой, в любом исходе: готово, отказ, сбой)."""
+    d = vremya_shagov(ctx, phase)
+    d['faza'] = phase
+    d['vsego_processa'] = round(time.time() - t_job, 1)
+    log('время шагов: ' + json.dumps(d, ensure_ascii=False))
+
+
 def dlya_llm(obyavlenie_text: str) -> str:
     """Добавка для агента — ТОЛЬКО текст объявления по ссылке (этап 2 плана; пока не подключён — всегда NO_LISTING). Слова человека из загрузки
     («размеры своими словами») агенту до рисования не идут (урок 1103, план try-skvoznoy-02 С1): они — в таблицу комнат и масштаб после ответа."""
@@ -1336,12 +1372,34 @@ def dlya_llm(obyavlenie_text: str) -> str:
     return t or NO_LISTING
 
 
-def prepare_plans(ctx: Ctx) -> None:
-    """Папка листа для снимка: `plans/<id>/plan.png` (лист задания) и `listing.json` с добавкой для агента (`obyavlenie.dlya_llm` — объявление по ссылке)."""
+def _listing_bez_kn(text: str) -> str | None:
+    """`listing.json` без ключа приписки `obyavlenie.kvartira_kn` (его кладёт `try_pripiska.pripisat`) — для сравнения с базовым видом; не разобрался — None."""
+    try:
+        j = json.loads(text)
+        ob = dict(j['obyavlenie'])
+        ob.pop('kvartira_kn', None)
+        return json.dumps(dict(j, obyavlenie=ob), ensure_ascii=False)
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def prepare_plans(ctx: Ctx, force: bool = False) -> None:
+    """Папка листа для снимка: `plans/<id>/plan.png` (лист задания) и `listing.json` с добавкой для агента (`obyavlenie.dlya_llm` — объявление по ссылке).
+    Равные файлы НЕ переписываются (T-20261202-8: агент фоном может читать их, пока фаза «строим» готовит ту же папку — без гонки); `force` — переписать в любом случае
+    (после сброса фона вход возвращается к базовому виду). Фон ещё жив, а в listing.json лишь ключ приписки `kvartira_kn` — файл тоже не трогаем (сверит отпечаток)."""
     d = ctx.plans / ctx.sid
     d.mkdir(parents=True, exist_ok=True)
-    shutil.copy(ctx.sheet, d / 'plan.png')
-    (d / 'listing.json').write_text(json.dumps({'obyavlenie': {'dlya_llm': dlya_llm(ctx.obyavlenie)}}, ensure_ascii=False), encoding='utf-8')
+    png = d / 'plan.png'
+    if force or not png.exists() or sha_file(png) != sha_file(ctx.sheet):
+        shutil.copy(ctx.sheet, png)
+    new = json.dumps({'obyavlenie': {'dlya_llm': dlya_llm(ctx.obyavlenie)}}, ensure_ascii=False)
+    lf = d / 'listing.json'
+    have = None
+    if not force:
+        with contextlib.suppress(OSError):
+            have = lf.read_text(encoding='utf-8')
+    if have is None or not (have == new or (_listing_bez_kn(have) == new and fon_zhiv(ctx))):
+        lf.write_text(new, encoding='utf-8')
     ctx.run.mkdir(parents=True, exist_ok=True)
 
 
@@ -1379,6 +1437,9 @@ def labels5_usd(ctx: Ctx) -> float:
         return 0.0
 
 
+_AGENTS_LIVE: list = []                                         # запущенные `agent_step` раннеры (Popen) этого процесса — для остановки агента фоном (`_fon_sigterm`)
+
+
 def agent_step(ctx: Ctx) -> int:
     """Агент по подписке → чистка → сверка → наложение → сторож: `run_sb100.agent.py` снимка на одном листе (вход — папка листа, выход — `<run>/<id>/opus/*`).
     Под общей очередью тяжёлых (1 ядро), потоки библиотек = 1. Пока агент читает — стадия «labels» (читается), как только ответ лёг — «walls» (проверяется)."""
@@ -1412,7 +1473,12 @@ def agent_step(ctx: Ctx) -> int:
             with open(ctx.root / 'runner.log', 'ab') as out:     # своя группа процессов: при обрыве останавливаем агента вместе с его `claude`, и только его
                 p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **ctx.agent_env), stdout=out, stderr=subprocess.STDOUT,
                                      start_new_session=True)
-                rc = wait_agent(ctx, p, agent_srok_s(), t_a)
+                _AGENTS_LIVE.append(p)                          # агент фоном: его SIGTERM-обработчик гасит и эту (отдельную) группу — иначе `claude` остался бы
+                try:
+                    rc = wait_agent(ctx, p, agent_srok_s(), t_a)
+                finally:
+                    with contextlib.suppress(ValueError):
+                        _AGENTS_LIVE.remove(p)
     finally:
         stop.set()
     ctx.t['agent'] = round(time.time() - t0 - ctx.t.get('slot_wait', 0.0), 1)
@@ -1483,6 +1549,276 @@ def zapis_sroka(ctx: Ctx, msg: str, sec: float, srok_s: float) -> None:
             f.write(json.dumps(row, ensure_ascii=False) + '\n')
     except OSError as e:
         log(f'агент: строка срока в calls.jsonl — {e}')
+
+
+# ── агент фоном (T-20261202-8; владелец TG 3223/3225 «да», 3229/3231 «ок»; план — ответ советника `otvet-parallel`) ─────────────────────────────────────
+# Во вход агента не входят ни таблица комнат, ни «Далее» (С1, урок 1103: слова и числа человека до рисования агенту не идут), кроме квартиры K из N (ключ `kvartira_kn`
+# приписки — её выключатель сейчас false). Значит, читать лист можно сразу после таблицы, пока человек её смотрит: фаза komnaty запускает процесс `agent-fon`
+# (`spawn_agent_fon`, своя сессия, как сверка и улучшатель) — `uluchsh_vybor` → `pripisat` → `agent_step` в ТОЙ ЖЕ папке `etazhi/run/`, где потом работает «строим».
+# «Строим» (`fon_vzyat`) берёт готовый ответ, только если «отпечаток входа» фона сошёлся с тем, что собрался бы читать агент сейчас (лист, объявление, K из N, уровень
+# размышления, снимок кода, схема улучшателя); не сошёлся / фон упал / ответ не лёг в срок → процесс гасится (`stop_group_pid`), всё, что он написал в `run/`, уходит в
+# `run-fon-otbros/` (кэш читателей подписей `vlm2`/`vlm6` остаётся: платный вызов не повторяем), вход возвращается к базовому виду — и агент идёт как прежде.
+# Кэша между заданиями НЕТ (повторная загрузка = новое чтение, TG 2561). Выключатель `TRIAL_AGENT_FON` (по умолчанию ВЫКЛ; включает директор после приёмки):
+# выкл — `spawn_agent_fon` ничего не запускает и не пишет, `fon_vzyat` без метки `start.json` ничего не трогает: путь побайтно прежний.
+FON_ENV = 'TRIAL_AGENT_FON'
+FON_MAX_ENV = 'TRIAL_AGENT_FON_MAX'
+FON_MAX_DEFAULT = 2                                            # фоновых агентов сразу на всю /try (с проверяющими ≤ 2 активных — правила машины; третьему — без фона)
+FON_DIR = 'agent-fon'                                          # `etazhi/agent-fon/`: start.json (запуск), otpechatok.json (вход фона), itog.json (исход), otbros.json (почему сброшен), job.log
+FON_START, FON_OTPECHATOK, FON_ITOG, FON_OTBROS_REC = 'start.json', 'otpechatok.json', 'itog.json', 'otbros.json'
+FON_OTBROS = 'run-fon-otbros'                                  # куда уходит `run/` сброшенного фона (рядом с `run/`, в `etazhi/`)
+FON_KEEP = ('vlm2', 'vlm6')                                    # кэш читателей подписей в `run/`: платный, к агенту не относится — при сбросе остаётся
+
+
+def _json(p):
+    try:
+        return json.loads(Path(p).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def fon_vklyuchen(env=os.environ) -> bool:
+    """Выключатель агента фоном: `TRIAL_AGENT_FON` = 1/on/true/yes. Пусто и всё прочее — выключено (по умолчанию ВЫКЛ)."""
+    return str(env.get(FON_ENV) or '').strip().lower() in ('1', 'on', 'true', 'yes')
+
+
+def fon_max(env=os.environ) -> int:
+    """Сколько агентов фоном сразу: `TRIAL_AGENT_FON_MAX` (≥ 1), иначе FON_MAX_DEFAULT."""
+    try:
+        v = int(env.get(FON_MAX_ENV) or FON_MAX_DEFAULT)
+    except ValueError:
+        return FON_MAX_DEFAULT
+    return v if v >= 1 else FON_MAX_DEFAULT
+
+
+def fon_papka(ctx) -> Path:
+    return Path(ctx.root) / FON_DIR
+
+
+def fon_reestr(base) -> Path:
+    """Реестр живых фоновых агентов на всю /try: `<runs-dir>/agent-fon/<job>.json` {pid, t0, wd} — по нему считается «≤ 2 сразу»."""
+    return Path(base) / FON_DIR
+
+
+def _fon_zhiv(pid, wd=None) -> bool:
+    """Жив ли процесс `agent-fon` с этим pid (и этого задания, если указано `wd`): kill 0 + cmdline из /proc (повтор pid чужим процессом и зомби — не наш). Нет /proc — по kill 0."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
+        return False
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    try:
+        cmd = Path(f'/proc/{pid}/cmdline').read_bytes()
+    except OSError:
+        return True
+    return b'agent-fon' in cmd and (wd is None or str(wd).encode() in cmd)
+
+
+def fon_zhiv(ctx) -> bool:
+    """Идёт ли у этого задания агент фоном: метка запуска есть, процесс жив."""
+    st = _json(fon_papka(ctx) / FON_START)
+    return isinstance(st, dict) and _fon_zhiv(st.get('pid'), ctx.wd)
+
+
+def fon_zhivye(base, skip_job: str | None = None) -> int:
+    """Сколько агентов фоном идёт сейчас на всю /try (по реестру `fon_reestr`; свой `skip_job` не считаем)."""
+    n = 0
+    try:
+        files = sorted(fon_reestr(base).glob('*.json'))
+    except OSError:
+        return 0
+    for f in files:
+        st = _json(f)
+        if isinstance(st, dict) and st.get('job') != skip_job and _fon_zhiv(st.get('pid'), st.get('wd')):
+            n += 1
+    return n
+
+
+def spawn_agent_fon(ctx, a=None, env=os.environ, busy=None) -> bool:
+    """Агент фоном: процесс `try_etazhi.py agent-fon` в конце фазы komnaty (после экрана Э2), своя сессия — воркер его не ждёт и не гасит вместе с заданием; вывод — `etazhi/agent-fon/job.log`.
+    Запуск только при ВКЛ `TRIAL_AGENT_FON`, свободной очереди (`queue_busy` = None: сутки и пятичасовое окно, как у ворот воркера) и меньше `fon_max()` живых фоновых.
+    Повтор фазы (метка есть) второго процесса не заводит. Нет счёта прогонов (`runs_base`) — не гоним. → запущен ли (или уже идёт)."""
+    if not fon_vklyuchen(env):
+        return False
+    d = fon_papka(ctx)
+    if (d / FON_START).exists():
+        return True
+    if not ctx.runs_base:
+        log('агент фоном: нет папки счёта прогонов — без фона')
+        return False
+    why = (busy or queue_busy)(ctx.runs_base)
+    if why:
+        log(f'агент фоном: очередь занята — {why}; агент пойдёт в «строим»')
+        return False
+    n = fon_zhivye(ctx.runs_base, ctx.job_id)
+    if n >= fon_max(env):
+        log(f'агент фоном: уже идёт {n} из {fon_max(env)} — этому без фона')
+        return False
+    cmd = [sys.executable, str(Path(__file__).resolve()), 'agent-fon', '--workdir', str(ctx.wd), f'--job-id={ctx.job_id}', '--sheet', str(ctx.sheet),
+           '--snap-dir', str(ctx.vdir), '--runs-dir', str(ctx.runs_base)] + ([] if ctx.slot else ['--no-slot'])
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / 'job.log', 'a', encoding='utf-8') as out:
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True, cwd=str(ctx.wd))
+        st = {'t0': time.time(), 'pid': p.pid}
+        _atomic(d / FON_START, json.dumps(st))
+        fon_reestr(ctx.runs_base).mkdir(parents=True, exist_ok=True)
+        _atomic(fon_reestr(ctx.runs_base) / (re.sub(r'[^A-Za-z0-9_-]', '', ctx.job_id)[:40] + '.json'), json.dumps(dict(st, job=ctx.job_id, wd=str(ctx.wd))))
+        log(f'агент фоном: запущен (pid {p.pid}), в «строим» ответ возьмётся, если отпечаток входа сойдётся')
+        return True
+    except OSError as e:
+        log(f'агент фоном: не запустился — {e}')
+        return False
+
+
+def fon_otpechatok(ctx) -> dict:
+    """Отпечаток входа агента — всё, что определяет, что он прочитает: лист (`plans/<id>/plan.png`), объявление (`listing.json` без ключа приписки), квартира K из N (приписка;
+    выкл — None), уровень размышления (`try_effort.resolve` — считается один раз на задание, повтор берёт `effort.json`), снимок кода (SHA256SUMS), схема улучшателя (её sha).
+    Один счёт для фона (перед запуском агента) и для «строим» (перед выбором) — сходятся ровно тогда, когда вход одинаков. Словарь, не хеш: по расхождению видно, что именно."""
+    import try_effort
+    import try_pripiska
+    d = ctx.plans / ctx.sid
+    ctx.effort = try_effort.resolve(ctx)
+    lt = (d / 'listing.json').read_text(encoding='utf-8')
+    kn = try_pripiska.kn_klyuch(try_pripiska.dobavka(ctx.wd)) if try_pripiska.vklyucheno() else None
+    sums = Path(ctx.vdir) / 'SHA256SUMS'
+    shema = (ctx.agent_env or {}).get('TRY_ULUCHSH_SHEMA')
+    return {'plan_png': sha_file(d / 'plan.png'), 'listing': hashlib.sha256((_listing_bez_kn(lt) or lt).encode('utf-8')).hexdigest(), 'kvartira_kn': kn,
+            'effort': ctx.effort['effort'], 'snimok': sha_file(sums) if sums.is_file() else None, 'shema': sha_file(shema) if shema and Path(shema).is_file() else None}
+
+
+def stop_group_pid(pid: int, grace_s: float = 15.0, sleep=time.sleep) -> None:
+    """Остановить процесс фона по номеру группы (`start_new_session=True` → pgid = pid; вызывать только после `_fon_zhiv(pid, wd)`): SIGTERM → ждём ≤ grace_s (обработчик фона гасит
+    и группу агента) → SIGKILL остатку группы. Чужие процессы не задевает (pkill/pgrep -f нельзя)."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+        if sig == signal.SIGTERM:
+            t_end = time.time() + grace_s
+            while time.time() < t_end and _fon_zhiv(pid):
+                sleep(0.2)
+
+
+def fon_otbrosit(ctx, why: str) -> None:
+    """Сброс фона: погасить (если ещё идёт), всё написанное им в `run/` — в `run-fon-otbros/` (рядом, имя с номером, если занято; кэш `FON_KEEP` остаётся), запись причины
+    `agent-fon/otbros.json`, вход возвращается к базовому виду (`prepare_plans(force)` + приписка) — дальше агент идёт как прежде."""
+    d = fon_papka(ctx)
+    st = _json(d / FON_START) or {}
+    if _json(d / FON_ITOG) is None and _fon_zhiv(st.get('pid'), ctx.wd):
+        stop_group_pid(st['pid'])
+    dest, n = Path(ctx.root) / FON_OTBROS, 1
+    while dest.exists():
+        n += 1
+        dest = Path(ctx.root) / f'{FON_OTBROS}-{n}'
+    if ctx.run.is_dir():
+        for e in sorted(ctx.run.iterdir()):
+            if e.name not in FON_KEEP:
+                dest.mkdir(parents=True, exist_ok=True)
+                os.replace(e, dest / e.name)
+    ctx.run.mkdir(parents=True, exist_ok=True)
+    _atomic(d / FON_OTBROS_REC, json.dumps({'why': why, 'at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'kuda': dest.name if dest.exists() else None}, ensure_ascii=False))
+    prepare_plans(ctx, force=True)
+    import try_pripiska
+    try_pripiska.pripisat(ctx)
+    log(f'агент фоном: сброшен ({why}); написанное — в {dest.name if dest.exists() else "(пусто)"}, агент идёт как прежде')
+
+
+def fon_vzyat(ctx, env=os.environ, sleep=time.sleep, now=time.time, tick: float = 1.0) -> dict:
+    """Фаза «строим», перед агентом: взять ответ фона или сбросить его. Метки `start.json` нет (фона не было: выкл, не запустился, «Всё равно попробовать», фаза `all`) — ничего не
+    трогаем. Иначе ждём: отпечаток фона ≠ нынешний → сброс сразу; фон кончил с rc 0, ответ и проверки лежат, СТОП нет → берём; фон упал / rc ≠ 0 → сброс; ответа нет за срок
+    `agent_srok_s()` от запуска фона → сброс (ответ лёг — ждём проверку до общего срока задания, как `wait_agent`). Сбой самого приёма — сброс. → {'vzyat': bool, 'why': str}."""
+    d = fon_papka(ctx)
+    st = _json(d / FON_START)
+    if not isinstance(st, dict):
+        return {'vzyat': False, 'why': 'net_fona'}
+    t0, pid, srok = float(st.get('t0') or 0.0), st.get('pid'), agent_srok_s(env)
+    answer = ctx.opus / 'answer.txt'
+    w0 = now()                                                  # общий срок задания (`ctx.timeout_s`) — от начала ожидания в «строим», как у `wait_agent` от старта агента
+    try:
+        mine = fon_otpechatok(ctx)
+        while True:
+            itog, theirs = _json(d / FON_ITOG), _json(d / FON_OTPECHATOK)
+            if isinstance(theirs, dict) and theirs != mine:
+                why = 'otpechatok: ' + ', '.join(sorted(k for k in set(mine) | set(theirs) if mine.get(k) != theirs.get(k)))
+                break
+            if isinstance(itog, dict):
+                if itog.get('rc') == 0 and isinstance(theirs, dict) and answer.exists() and not (ctx.run / 'STOP').exists():
+                    for k, v in (itog.get('t') or {}).items():
+                        if isinstance(v, (int, float)) and k in ('slot_wait', 'agent'):
+                            ctx.shagi['fon_' + k] = float(v)
+                    log(f'агент фоном: ответ взят (отпечаток сошёлся, фон прочитал за {ctx.shagi.get("fon_agent", "?")} с)')
+                    return {'vzyat': True, 'why': 'otpechatok_soshelsya'}
+                why = f'fon_ne_dal_otveta: rc={itog.get("rc")} {itog.get("kod") or ""}'.strip()
+                break
+            if not _fon_zhiv(pid, ctx.wd):
+                if _json(d / FON_ITOG) is not None:
+                    continue                                    # успел записать исход перед выходом — разберём на следующем круге
+                why = 'fon_upal'
+                break
+            el = now() - t0
+            if el >= srok and not answer.exists():
+                why = f'srok: {srok:g} с от запуска фона, ответа нет'
+                break
+            if now() - w0 >= ctx.timeout_s:
+                why = 'obshchij_srok_zadaniya'
+                break
+            sleep(tick)
+    except Exception as e:  # noqa: BLE001 — приём служебный: любой сбой — фон сбрасываем, агент идёт как прежде
+        why = f'sboj_priyoma: {type(e).__name__}: {e}'[:200]
+    fon_otbrosit(ctx, why)
+    return {'vzyat': False, 'why': why}
+
+
+def _fon_sigterm(signum, frame):
+    """SIGTERM процессу `agent-fon` (сброс из «строим»): гасим группу раннера агента (она отдельная — иначе остался бы `claude` и жёг подписку), выходим; исход запишет `finally`."""
+    for p in list(_AGENTS_LIVE):
+        with contextlib.suppress(Exception):
+            stop_group(p, grace_s=5.0)
+    raise SystemExit(143)
+
+
+def run_agent_fon(a) -> int:
+    """Тело процесса `agent-fon`: то же, что «строим» делает до `try_polnyj` — выбор «что читать» (улучшатель), приписка, агент — на файлах той же папки; метка входа `otpechatok.json` —
+    ПЕРЕД агентом, исход `itog.json` {rc, kod, t} — всегда (в том числе при SIGTERM). polnyj, правки, подтяжка, результат — не здесь, в «строим». Экрана и стадии задания не трогает."""
+    wd = Path(a.workdir)
+    d = wd / 'etazhi' / FON_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    py = os.path.expanduser(os.environ.get('TRIAL_ETAZHI_PY') or READER_PY_DEFAULT)
+    if not os.path.exists(py):
+        py = sys.executable
+    ctx = Ctx(wd, {'dir': a.snap_dir, 'name': Path(a.snap_dir).name}, a.job_id, Path(a.sheet), '', lambda _s: None, float(os.environ.get('TRIAL_ETAZHI_TIMEOUT_S') or 2400), py,
+              slot=not a.no_slot, runs_base=Path(a.runs_dir) if a.runs_dir else None)
+    rec: dict = {'rc': None, 'kod': None}
+    with contextlib.suppress(ValueError):                      # не из главной нити (тест) — обработчик не ставим
+        signal.signal(signal.SIGTERM, _fon_sigterm)
+    try:
+        try:
+            ctx.uluchsh = uluchsh_vybor(ctx)
+        except Exception as e:  # noqa: BLE001 — как в «строим»: сбой выбора — читаем только исходник
+            log(f'улучшатель: выбор — {type(e).__name__}: {e}')
+            ctx.uluchsh = {'chitali': 'ishodnik', 'why': 'oshibka', 'text': f'{type(e).__name__}: {str(e)[:150]}'}
+        import try_pripiska
+        try_pripiska.pripisat(ctx)
+        _atomic(d / FON_OTPECHATOK, json.dumps(fon_otpechatok(ctx), ensure_ascii=False))
+        rec['rc'] = agent_step(ctx)
+        if rec['rc']:
+            rec['kod'] = 'runner_rc'
+    except SystemExit:
+        rec.update(rc=143, kod='sigterm')
+        raise
+    except EtazhiError as e:
+        rec.update(rc=3, kod=e.code, detail=str(e.detail)[:200])
+    except subprocess.TimeoutExpired:
+        rec.update(rc=3, kod='timeout')
+    except Exception as e:  # noqa: BLE001 — исход в файл: «строим» по нему решит, брать ли
+        rec.update(rc=1, kod=type(e).__name__, detail=str(e)[:200])
+    finally:
+        rec['t'] = {k: v for k, v in ctx.t.items() if isinstance(v, (int, float)) and k != 'agent_t0'}
+        _atomic(d / FON_ITOG, json.dumps(rec, ensure_ascii=False))
+        log(f'агент фоном {a.job_id}: rc={rec["rc"]} {rec.get("kod") or ""} {json.dumps(rec["t"], ensure_ascii=False)}')
+    return 0 if rec['rc'] == 0 else 1
 
 
 def _table_verdict(run: Path) -> str | None:
@@ -2260,7 +2596,8 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         g_pt, fit_pt, sheet_pt, poisk = g, fit, sheet, None
         try:                                               # поиск формы: сбой — шаг 1 как раньше
             import vypryamlenie as VYP
-            poisk = VYP.poisk_dlya_shaga1(plan, g, fit, VYP.load_rules(vyp_switch), rabota=pc.parent / 'poisk-formy')
+            with zamer(ctx, 'poisk_formy'):
+                poisk = VYP.poisk_dlya_shaga1(plan, g, fit, VYP.load_rules(vyp_switch), rabota=pc.parent / 'poisk-formy')
             if poisk:
                 g_pt, fit_pt, sheet_pt = poisk['g2'], poisk['fit_g2'], poisk['sheet2']
         except Exception as e:  # noqa: BLE001
@@ -2326,19 +2663,26 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
     import listing
     import pipeline
-    potolok = plan_po_pravilam(ctx, col, l5)            # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
-    ruki = plan_po_rukam(ctx, col)
-    tolshchina_po_pikselyam(ctx, col, ruki)             # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
-    pl = proemy_po_listu(ctx, col, ruki, l5)            # арка ≠ дверь, сторона открывания, сторож балкона (T-20261202-1; выключатели proemy_lista.json) — после толщины, ДО подтяжки
-    pt = podtyazhka_sten(ctx, col, ruki)                # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям)
-    res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
+    with zamer(ctx, 'plan_po_pravilam'):
+        potolok = plan_po_pravilam(ctx, col, l5)        # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
+    with zamer(ctx, 'plan_po_rukam'):
+        ruki = plan_po_rukam(ctx, col)
+    with zamer(ctx, 'tolshchina'):
+        tolshchina_po_pikselyam(ctx, col, ruki)         # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
+    with zamer(ctx, 'proemy'):
+        pl = proemy_po_listu(ctx, col, ruki, l5)        # арка ≠ дверь, сторона открывания, сторож балкона (T-20261202-1; выключатели proemy_lista.json) — после толщины, ДО подтяжки
+    with zamer(ctx, 'podtyazhka'):
+        pt = podtyazhka_sten(ctx, col, ruki)            # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям); поиск формы — свой замер внутри
+    with zamer(ctx, 'perehodnik'):
+        res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
     tekst = ('Общая площадь %s м²' % _m2(kv_obsh)) if kv_obsh else tekst_dlya_chisla(ctx, listing.total_area)
     sc = decide_scale(res, l5, tekst, person, plan=_plan_json(ruki['do'] if ruki and ruki['do'] else col['plan']))
     if ruki:
         ruki['zh']['decide_scale'] = {k: sc.get(k) for k in ('status', 'areaM2', 'areaSrc', 'lin', 'flags', 'dev', 'drawnM2', 'tier')}
         if ruki['do']:                                  # план изменён правками: переходник ещё раз — по нему (и fit после шага А)
-            res = to_result(ctx, dict(col, fit=ruki['fit']), 'not_verified')
+            with zamer(ctx, 'perehodnik'):
+                res = to_result(ctx, dict(col, fit=ruki['fit']), 'not_verified')
         if 'scale_po_cheloveku' in (ruki['zh'].get('flagi') or []):    # шаг А по цифрам человека: план в его масштабе (ответ 99 «что остаётся честным»)
             tot = (ruki['zh'].get('obshchaya') or {}).get('znach')
             sc = dict(sc, status='area', areaM2=tot or sc.get('areaM2'), areaSrc='person', flags=list(sc['flags']) + ['scale_po_cheloveku'])
@@ -2393,8 +2737,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     res = pipeline.apply_ceiling(res, potolok)
     # имена комнат итога — из номеров (одно имя с Э2 и листом с кружками): ДО спален — правило спален смотрит на вид имени, не на номер
     plan_do_pravok = ruki['do'] if ruki and ruki['do'] else col['plan']
-    nomera_v_result(ctx, res, plan_do_pravok, col['fit'])
-    dk_v_result(ctx, res, plan_do_pravok, col['fit'])          # ДК — своим вызовом, не зависит от номеров комнат (совет 115 § ❗)
+    with zamer(ctx, 'imena'):
+        nomera_v_result(ctx, res, plan_do_pravok, col['fit'])
+        dk_v_result(ctx, res, plan_do_pravok, col['fit'])      # ДК — своим вызовом, не зависит от номеров комнат (совет 115 § ❗)
     # спальни для мебели — СРАЗУ в первом результате, тем же правилом, что при «Подтвердить» (`etazhi_edit.spalni`, rules/etazhi-spalni.json):
     # иначе до подтверждения «Комната N» (kind other) в туре — «Эту комнату не обставляем», хотя таблица и правило зовут её спальней
     # (дефект на живом 29.11, лист без надписей: 11,4 и 13,3 м²); теперь спальня до подтверждения — как гостиная: «ждёт проверки размера»
@@ -2421,6 +2766,7 @@ def run_job(a, chain=None) -> int:
         _atomic(W / 'spent', f'{float(usd):.6f}')
     chain = chain or {}
     phase = getattr(a, 'phase', None) or 'all'
+    ctx = None
     try:
         if phase not in PHASES:
             raise EtazhiError('pipeline_error', False, f'etazhi: фаза {phase!r} — ждали {"|".join(PHASES)}')
@@ -2506,12 +2852,21 @@ def run_job(a, chain=None) -> int:
             if ctx.vhod is not None:                        # вход фоновой сверки — ПОСЛЕ экрана: сверка не перезапишет свежую подсветку старым экраном
                 _atomic(W / VHOD_FILE, json.dumps(ctx.vhod, ensure_ascii=False))
             ctx.t['do_tablicy'] = round(time.time() - t_job, 1)
+            if isinstance(tab, dict) and not np_.get('otkaz'):  # T-20261202-8: агент фоном — пока человек смотрит таблицу (за выключателем TRIAL_AGENT_FON, по умолчанию выкл; «не план» — без фона)
+                fon_spawn = chain.get('agent_fon_spawn') or (spawn_agent_fon if 'labels5' not in chain and 'agent' not in chain else None)
+                if fon_spawn:
+                    try:
+                        with zamer(ctx, 'fon_zapusk'):
+                            fon_spawn(ctx, a)
+                    except Exception as e:  # noqa: BLE001 — фон служебный: сбой запуска таблицу и чтение не роняет, агент пойдёт в «строим»
+                        log(f'агент фоном: запуск — {type(e).__name__}: {e}')
             log(f'{"экран отказа готов — ждём человека" if np_.get("otkaz") else "таблица комнат готова — ждём «Далее»"}; ctx.t {json.dumps(ctx.t, ensure_ascii=False)}')
             return 0
         ul_vybor = chain.get('uluchsh_vybor') or (uluchsh_vybor if 'agent' not in chain else None)
         if ul_vybor:                                        # ждём улучшение ≤ 3 мин от запуска и выбираем читателя: П (схема + исходник) или прежний (только исходник)
             try:
-                ctx.uluchsh = ul_vybor(ctx)
+                with zamer(ctx, 'uluchsh_vybor'):
+                    ctx.uluchsh = ul_vybor(ctx)
             except Exception as e:  # noqa: BLE001 — выбор служебный: сбой — читаем только исходник, причина в записи
                 log(f'улучшатель: выбор — {type(e).__name__}: {e}')
                 ctx.uluchsh = {'chitali': 'ishodnik', 'why': 'oshibka', 'text': f'{type(e).__name__}: {str(e)[:150]}'}
@@ -2519,7 +2874,21 @@ def run_job(a, chain=None) -> int:
                 log(f'улучшатель: читаем {ctx.uluchsh.get("chitali")} ({ctx.uluchsh.get("why") or "готово"})')
         import try_pripiska                                 # T-pravila-98-c2: «Trace apartment K of N» к заданию Opus — за выключателем try-pripiska.json (умолчание выкл)
         try_pripiska.pripisat(ctx)
-        rc = chain.get('agent', agent_step)(ctx)
+        fon_take = chain.get('agent_fon_vzyat') or (fon_vzyat if 'agent' not in chain else None)   # T-20261202-8: готовый ответ агента фоном (метка start.json), иначе None — путь прежний
+        fon = None
+        if fon_take:
+            try:
+                with zamer(ctx, 'ozhidanie_fona'):
+                    fon = fon_take(ctx)
+            except Exception as e:  # noqa: BLE001 — приём фона служебный: сбой — агент идёт как прежде
+                log(f'агент фоном: приём — {type(e).__name__}: {e}')
+            if fon and fon.get('why') == 'net_fona':
+                ctx.shagi.pop('ozhidanie_fona', None)       # фона не было — шаг не выполнялся (в строке времени null)
+        if fon and fon.get('vzyat'):
+            rc = 0                                          # агент уже прочитал лист: проверки раннера лежат в opus/, дальше — polnyj, как после агента
+            stage('walls')
+        else:
+            rc = chain.get('agent', agent_step)(ctx)        # секунды агента — `ctx.t['agent']` (с вычетом очереди `slot_wait`)
         import try_polnyj                                  # T-try-steny: сторож — ПОЛНЫМ путём снимка (стены, числа 2б/2в), не коротким guard раннера; при подмене агента (тест) — не зовётся
         err = chain.get('polnyj', try_polnyj.step if 'agent' not in chain else (lambda _c: None))(ctx)
         if err:
@@ -2528,7 +2897,8 @@ def run_job(a, chain=None) -> int:
         chain.get('proverka_gpt', try_proverka_gpt.step if 'agent' not in chain else (lambda _c: None))(ctx)
         log(f'цепочка снимка: rc={rc}, {json.dumps(ctx.t, ensure_ascii=False)}')
         stage('export')
-        col = collect(ctx)
+        with zamer(ctx, 'collect'):
+            col = collect(ctx)
         person = None
         if a.person_file:
             import ask_areas
@@ -2554,6 +2924,12 @@ def run_job(a, chain=None) -> int:
         import traceback
         _atomic(W / 'error.json', json.dumps({'code': 'pipeline_error', 'retryable': False, 'detail': f'{type(e).__name__}: {e}\n{traceback.format_exc()[-1500:]}'}))
         return 1
+    finally:
+        if ctx is not None:                                 # T-20261202-8 ч. Б: секунды каждого шага — одной строкой в pipeline.log, в любом исходе (готово, отказ, сбой)
+            try:
+                log_vremya(ctx, phase, t_job)
+            except Exception as e:  # noqa: BLE001 — замер служебный: сбой строки исход задания не меняет
+                log(f'время шагов: не записалось — {type(e).__name__}: {e}')
 
 
 def main(argv=None) -> int:
@@ -2584,9 +2960,18 @@ def main(argv=None) -> int:
     s.add_argument('--sheet', required=True)
     s.add_argument('--snap-dir', required=True)
     s.add_argument('--runs-dir')
+    f = sp.add_parser('agent-fon')                         # агент фоном фазы komnaty (запускает `spawn_agent_fon`, не человек)
+    f.add_argument('--workdir', required=True)
+    f.add_argument('--job-id', required=True)
+    f.add_argument('--sheet', required=True)
+    f.add_argument('--snap-dir', required=True)
+    f.add_argument('--runs-dir')
+    f.add_argument('--no-slot', action='store_true')
     a = ap.parse_args(argv)
     if a.cmd == 'job':
         return run_job(a)
+    if a.cmd == 'agent-fon':
+        return run_agent_fon(a)
     if a.cmd == 'sverka':
         ctx = Ctx(Path(a.workdir), {'dir': a.snap_dir}, a.job_id, Path(a.sheet), '', lambda _s: None, 0.0, sys.executable, slot=False,
                   runs_base=Path(a.runs_dir) if a.runs_dir else None)
