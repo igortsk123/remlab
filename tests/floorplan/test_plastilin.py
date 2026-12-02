@@ -39,7 +39,7 @@ def _forma_rules():
 def test_vyklyuchatel_vykl_tot_zhe_plan():
     """выключатель false: план — тот же объект, журнал «выключено». В правилах репозитория — ВКЛ (владелец TG 3457), допуск 0,40 м и толщина ±40 % (TG 3461)."""
     r0 = PL.load_rules()
-    assert r0['vkl_plastilin'] is True and r0['plast_tol_m'] == 0.40 and r0['plast_tolshchina_dop'] == 0.40
+    assert r0['vkl_plastilin'] is True and r0['plast_tol_m'] == 0.30 and r0['plast_tolshchina_dop'] == 0.60 and r0['pl_ugol_grad'] == 7.0   # владелец TG 3453
     p = _sdvig(15.0)
     p2, zh = PL.plastilin(p, _sheet(), FIT, dict(r0, vkl_plastilin=False), Rp=_forma_rules())
     assert p2 is p and zh['svodka'].get('vyklyucheno') is True
@@ -50,7 +50,7 @@ def test_sdvinutaya_stena_vstayot_na_liniyu():
     p = _sdvig(15.0)
     p2, zh = PL.plastilin(p, _sheet(), FIT, RP, Rp=_forma_rules())
     assert p2 is not p
-    assert abs(_x(p2, 'w5') - 300.0) <= 5.0, _x(p2, 'w5')
+    assert abs(_x(p2, 'w5') - 300.0) <= 9.0, _x(p2, 'w5')   # ось внутри полосы 18 см (владелец TG 3527); при ±60 % (TG 3453) тонкие множители 0,4–0,5 дают ось 5,2 см от середины (было ≤ 5 при ±40 %)
     for w in p['levels'][0]['walls']:
         if w['id'] != 'w5':
             v = next(q for q in p2['levels'][0]['walls'] if q['id'] == w['id'])
@@ -75,7 +75,7 @@ def test_net_polos_stoit_gde_byla():
 
 
 def test_polosa_ne_toj_tolshchiny_ne_svoya():
-    """владелец TG 3432: линия — полоса толщины стены ±40 %; на месте w5 лист имеет полосу втрое толще (не та стена) — стена не едет на неё, отсев попадает в журнал."""
+    """владелец TG 3432/3453: линия — полоса толщины стены ±60 % (было ±40 %); на месте w5 лист имеет полосу втрое толще (не та стена) — стена не едет на неё, отсев попадает в журнал."""
     import cv2
     from test_poisk_formy import WALLS, SHAPE, _px
     img = np.full(SHAPE, 255, np.uint8)
@@ -85,7 +85,7 @@ def test_polosa_ne_toj_tolshchiny_ne_svoya():
     p = _sdvig(15.0)
     p2, zh = PL.plastilin(p, img, FIT, RP, Rp=_forma_rules())
     assert abs(_x(p2, 'w5') - 315.0) <= 1.0, _x(p2, 'w5')
-    assert RP['plast_tolshchina_dop'] == 0.40 and RP['plast_tol_m'] == 0.40
+    assert RP['plast_tolshchina_dop'] == 0.60 and RP['plast_tol_m'] == 0.30   # владелец TG 3453; полоса w5 втрое толще — вне ±60 % тоже
 
 
 def test_stena_cheloveka_ne_trogaetsya():
