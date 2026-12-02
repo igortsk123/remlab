@@ -13,6 +13,7 @@ SC = os.path.join(HERE, '..')
 sys.path.insert(0, SC)
 sys.path.insert(0, os.path.join(SC, 'stablegen'))
 sys.path.insert(0, os.path.join(SC, 'salad', 'trellis'))
+sys.path.insert(0, os.path.join(SC, 'salad', 'render'))
 sys.path.insert(0, os.path.join(SC, '..', 'assets'))
 import remlab_tmp  # noqa: E402
 remlab_tmp.use('test_rule_examples')
@@ -24,6 +25,7 @@ import paint_surface_checks as PSC  # noqa: E402
 import plan09 as P09  # noqa: E402
 import sg_color_transfer as T  # noqa: E402
 import material_stage as MS  # noqa: E402
+import form_checks as FC  # noqa: E402
 
 # ящик «комод»: 8 вершин, 12 граней, нормали наружу
 BOX_V = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], float)
@@ -147,6 +149,36 @@ def test_gloss_negative():
     assert _gloss('Комод Монблан', **{'Материал фасада': 'МДФ в пленке ПВХ'}) is None
     assert _gloss('Комод Лаконика') is None
     assert _gloss('Комод «Глянец» полуматовая') is None
+
+
+# ── R-FORM-HARD (glb_sane: битый GLB → «жёсткий брак формы») ─────────────────
+def _hard(path):
+    """Проверка glb_sane так, как её зовёт Ш0 (form_checks.run_sku): load_mesh → glb_sane с порогами из rules/form-checks.json."""
+    m, why = FC.load_mesh(path)
+    return FC.glb_sane(m, why, FC.load_rules()['thresholds'])
+
+
+def test_form_hard_positive():
+    """Битый GLB — файл не GLB, и форма нулевой толщины (плоский треугольник): glb_sane даёт флаг с причиной."""
+    d = tempfile.mkdtemp(prefix='hard-pos-')
+    broken = os.path.join(d, 'broken-hd.glb')
+    with open(broken, 'wb') as f:
+        f.write(b'glTF\x02\x00\x00\x00 not a real glb')
+    c = _hard(broken)
+    assert c['name'] == 'glb_sane' and c['flag'] is True and c['note'].startswith('не читается'), c
+    flat = os.path.join(d, 'flat-hd.glb')
+    trimesh.Trimesh(vertices=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces=[[0, 1, 2]], process=False).export(flat, file_type='glb')
+    c2 = _hard(flat)
+    assert c2['flag'] is True and c2['note'].startswith('нулевой размер'), c2
+
+
+def test_form_hard_negative():
+    """Целый GLB (ящик «комод» 1×1×1): glb_sane молчит, габарит и «низ формы» — в отчёт."""
+    d = tempfile.mkdtemp(prefix='hard-neg-')
+    good = os.path.join(d, 'box-hd.glb')
+    trimesh.Trimesh(vertices=BOX_V, faces=BOX_F, process=False).export(good, file_type='glb')
+    c = _hard(good)
+    assert c['name'] == 'glb_sane' and c['flag'] is False and c['note'].startswith('низ формы'), c
 
 
 if __name__ == '__main__':
