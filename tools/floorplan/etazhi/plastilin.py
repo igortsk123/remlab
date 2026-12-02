@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import time
 from pathlib import Path
 
 import numpy as np
@@ -68,7 +69,7 @@ class _Stena:
         tcm = tu * k if tu else 12.0                                   # толщина в см: измеренная по листу, иначе по плану, иначе 12
         self.t_px = max(float(R['pl_tolshchina_min_px']), tcm * s)
         Lcm = float(np.hypot(*(wcm[1] - wcm[0])))
-        n_s = max(8, int(self.L / float(R['pl_shag_px'])))
+        n_s = min(max(8, int(self.L / float(R['pl_shag_px']))), int(R.get('pl_vyborok_max') or 10 ** 9))      # потолок выборок: на большом фото счёт ∝ s³ (ч. 0, 1wRz)
         t = np.linspace(float(R['pl_kraj_dolya']), 1.0 - float(R['pl_kraj_dolya']), n_s)
         keep = np.ones(n_s, bool)
         for off, wd in opens or []:
@@ -93,18 +94,27 @@ def _cena(dt, st, da, db, tpx, cap):
     return (c / 2.0).mean(-1), both.mean(-1)
 
 
-def nayti_liniyu(dt, st, s, R):
+class SrokIstek(Exception):
+    """срок шага `pl_srok_s` вышел (T-20261202-14 ч. 0: проба 1wRz упала по сроку задачи 2401 с — пластилин шёл 27 мин)."""
+
+
+def nayti_liniyu(dt, st, s, R, srok=None):
     """своя линия стены → {'da','db' (px, вдоль нормали st.n), 'cena','dolya','cena0','dolya0','status'}; status: 'na_linii'|'tyanetsya'|'nejasno'|'net_linii'|'korotkaya'."""
     if st.L < float(R['pl_dlina_min_m']) * 100.0 * s or len(st.t) < 5:
         return {'status': 'korotkaya'}
     tol = float(R['plast_tol_m']) * 100.0 * s
     sh = float(R['pl_setka_px'])
     gr = np.arange(-tol, tol + 1e-6, sh)
+    nh = int(R.get('pl_setka_n_max') or 0)
+    if nh and len(gr) > 2 * nh + 1:                               # потолок сетки смещений: большое фото — шаг крупнее 1 px (тот же ~1,4 см, что у листа 1280×960), счёт ∝ G²
+        gr = np.linspace(-tol, tol, 2 * nh + 1)
     tp = st.t_px
     best = None
     c_zapret = None                                           # лучшая цена среди полос с толщиной вне допуска (владелец TG 3432: ±40 %)
     dop = float(R['plast_tolshchina_dop'])
     for kt in R['pl_tolshchiny']:
+        if srok is not None:
+            srok('поиск линии, стена %s' % st.id)
         cena, dol = _cena(dt, st, gr, gr, tp * float(kt), float(R['pl_cap_px']))
         cena = cena + float(R['pl_shtraf_smeshcheniya']) * (np.abs(gr)[:, None] + np.abs(gr)[None, :]) / max(tol, 1.0)
         ia, ib = np.unravel_index(np.argmin(cena), cena.shape)
@@ -190,13 +200,31 @@ def _mls(X, a, b, eps, alpha):
     return VYP._mls(np.asarray(X, float), a, b, eps, alpha, 'podobie', 0.0)
 
 
-def plastilin(plan, g, fit, R=None, Rp=None, bez=()):
-    """См. модуль. bez — id стен, которые не трогаем (двигал человек). → (план, журнал)."""
+def plastilin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic):
+    """См. модуль. bez — id стен, которые не трогаем (двигал человек). → (план, журнал).
+    Срок шага `pl_srok_s` (с, 0 — без срока): вышел — откат, план — ТОТ ЖЕ объект, что вошёл, в журнале svodka.srok_istek (чистая функция: на диск не пишет, запись — у вызывающего)."""
     R = R or load_rules()
     zh = {'steny': [], 'svodka': {'vsego': 0, 'na_linii_do': 0, 'na_linii_posle': 0, 'opory': 0, 'tyanetsya': 0, 'bez_linii': 0, 'nejasno': 0, 'otkat': 0}}
     if not vklyucheno(R):
         zh['svodka']['vyklyucheno'] = True
         return plan, zh
+    srok_s = float(R.get('pl_srok_s') or 0.0)
+    t0 = chasy()
+    etap = ['start']
+
+    def srok(chto):
+        etap[0] = chto
+        if chasy() - t0 > srok_s:
+            raise SrokIstek(chto)
+    try:
+        return _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok if srok_s > 0 else None)
+    except SrokIstek:
+        sv = dict(zh['svodka'])
+        sv.update(srok_istek=True, srok_s=srok_s, proshlo_s=round(chasy() - t0, 1), etap=etap[0], otkat_celikom=True, tyanetsya=0, otkat=0, na_linii_posle=sv.get('na_linii_do', 0))
+        return plan, {'steny': [], 'svodka': sv, 'srok_istek': True}
+
+
+def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok):
     import tolshchina as TL
     PT = _pt()
     Rp = Rp or PT.load_rules()
@@ -210,7 +238,7 @@ def plastilin(plan, g, fit, R=None, Rp=None, bez=()):
         if n < 3:
             continue
         sts = [_Stena(walls[i], wcm[i], opens.get(i), topx, s, k, R) for i in range(n)]
-        nl = [nayti_liniyu(dt, st, s, R) if walls[i].get('id') not in zapret else {'status': 'zamorozhena'} for i, st in enumerate(sts)]
+        nl = [nayti_liniyu(dt, st, s, R, srok) if walls[i].get('id') not in zapret else {'status': 'zamorozhena'} for i, st in enumerate(sts)]
         if R.get('pl_sled') is True:
             _sledom(nl, sts, walls, s, R)
         sv = zh['svodka']
@@ -223,6 +251,8 @@ def plastilin(plan, g, fit, R=None, Rp=None, bez=()):
         otkat = {}
         topx_f = topx
         for krug in range(int(R['pl_otkat_max']) + 1):
+            if srok is not None:
+                srok('карта и сторож формы, круг %d' % krug)
             # цели узлов: стены с линией (na_linii — нулевое смещение, опора; tyanetsya — к линии)
             A = [np.zeros((2, 2)) for _ in cent]
             bvec = [np.zeros(2) for _ in cent]
@@ -311,7 +341,7 @@ def plastilin(plan, g, fit, R=None, Rp=None, bez=()):
     if plan1 is not plan:
         _, topx2, s2, geo2 = _geo(plan1, fit, R)
         for li, walls, wcm, opens in geo2:
-            nl2 = [nayti_liniyu(dt, _Stena(walls[i], wcm[i], opens.get(i), topx2, s2, k, R), s2, R) for i in range(len(walls))]
+            nl2 = [nayti_liniyu(dt, _Stena(walls[i], wcm[i], opens.get(i), topx2, s2, k, R), s2, R, srok) for i in range(len(walls))]
             sv['na_linii_posle'] += sum(1 for r in nl2 if r['status'] == 'na_linii')
     else:
         sv['na_linii_posle'] = sv['na_linii_do']

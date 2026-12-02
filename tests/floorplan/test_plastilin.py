@@ -93,3 +93,28 @@ def test_stena_cheloveka_ne_trogaetsya():
     p = _sdvig(15.0)
     p2, _zh = PL.plastilin(p, _sheet(), FIT, RP, Rp=_forma_rules(), bez=('w5',))
     assert _x(p2, 'w5') == 315.0
+
+
+def test_srok_istek_otkat_tot_zhe_obekt():
+    """срок шага вышел (T-20261202-14 ч. 0, 1wRz упала по сроку 2401 с): откат — тот же объект плана, в журнале srok_istek/etap, стен нет; тот же вход без срока двигает w5."""
+    p = _sdvig(15.0)
+    p0 = copy.deepcopy(p)
+    t = [0.0]
+
+    def chasy():                                      # каждый вызов — +1 с: срок 2 с кончается на 3-м обращении
+        t[0] += 1.0
+        return t[0]
+    p2, zh = PL.plastilin(p, _sheet(), FIT, dict(RP, pl_srok_s=2.0), Rp=_forma_rules(), chasy=chasy)
+    assert p2 is p and p == p0
+    sv = zh["svodka"]
+    assert sv["srok_istek"] is True and sv["srok_s"] == 2.0 and sv["etap"].startswith("поиск линии") and sv["otkat_celikom"] is True and sv["tyanetsya"] == 0
+    assert zh["steny"] == [] and zh["srok_istek"] is True
+    p3, zh3 = PL.plastilin(p, _sheet(), FIT, dict(RP, pl_srok_s=0.0), Rp=_forma_rules())   # 0 — без срока
+    assert p3 is not p and "srok_istek" not in zh3["svodka"]
+    p4, zh4 = PL.plastilin(p, _sheet(), FIT, dict(RP, pl_srok_s=1e6), Rp=_forma_rules())   # срок с запасом — итог тот же, что без срока
+    assert p4 == p3
+
+
+def test_srok_v_pravilah():
+    r0 = PL.load_rules()
+    assert 0 < r0["pl_srok_s"] <= 600 and "_why_pl_srok_s" in r0

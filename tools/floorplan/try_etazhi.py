@@ -2642,7 +2642,8 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
                 t_pl = time.time()
                 plan3, plast = PL.plastilin(plan2, g_pt, fit_pt, Rpl, Rp=R, bez=zam)
                 log('подтяжка стен: пластилин %.1f с — на своей линии %s → %s из %s, тянется %s, откатов %s' % (
-                    time.time() - t_pl, plast['svodka']['na_linii_do'], plast['svodka']['na_linii_posle'], plast['svodka']['vsego'], plast['svodka']['tyanetsya'], plast['svodka']['otkat']))
+                    time.time() - t_pl, plast['svodka']['na_linii_do'], plast['svodka']['na_linii_posle'], plast['svodka']['vsego'], plast['svodka']['tyanetsya'], plast['svodka']['otkat'])
+                    + ((' — СРОК %g с вышел (%s), откат: план как до пластилина' % (plast['svodka']['srok_s'], plast['svodka']['etap'])) if plast['svodka'].get('srok_istek') else ''))
                 if plan3 is not plan2:
                     _atomic(pc.with_name('plan-clean.do-plastilina.json'), json.dumps(plan2, ensure_ascii=False))
                     plan2 = plan3
