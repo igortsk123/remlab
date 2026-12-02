@@ -27,8 +27,18 @@ DVERI = ('door', 'passage', 'opening')
 EPS = 1e-6
 
 
+ZONDY_M = (0.2, 0.5)                          # пробы вбок от оси стены: с какой стороны лежит контур комнаты (контуры по внутренним граням — ось может сидеть на полтолщины снаружи)
+
+
+def _storony(poly_list, qx, qy, nx, ny) -> set:
+    """{+1, −1}: по какую сторону стены (нормаль n) от точки q лежит внутренность любого из контуров."""
+    return {s for s in (1, -1) if any(OB._inside(qx + s * nx * d, qy + s * ny * d, po) for d in ZONDY_M for po in poly_list)}
+
+
 def _obshchie_uchastki(P, others, w, k, g, pr):
-    """Общие с другой комнатой участки стены `w` у контура балкона P (м от `from`): [(s0, s1)] длиной ≥ `obshchij_uchastok_min_m`."""
+    """Общие с другой комнатой участки стены `w` у контура балкона P (м от `from`): [(s0, s1)] длиной ≥ `obshchij_uchastok_min_m`.
+    Общий — только если балкон и другая комната лежат по РАЗНЫЕ стороны стены (T-20261202-10 ч.3, 5c2F44: наружная стена вдоль обеих комнат с одной стороны — не общая, дверь в неё не ставим);
+    сторону балкона определить нельзя (контур далеко от оси) — как раньше."""
     (ax, ay), (bx, by) = [(float(c[0]) * k, float(c[1]) * k) for c in (w['from'], w['to'])]
     L = math.hypot(bx - ax, by - ay)
     if L < pr['obshchij_uchastok_min_m']:
@@ -41,7 +51,12 @@ def _obshchie_uchastki(P, others, w, k, g, pr):
         s = min(i * OB.STEP_M, L)
         qx, qy = ax + ux * s, ay + uy * s
         near = OB._vdol(P, qx, qy, ux, uy, g['blizko_m'], cos_min)
-        ok.append(near and any(OB._inside(qx, qy, o) or OB._kontur(o, qx, qy)[0] <= g['obshchaya_m'] for o in others))
+        okq = near and any(OB._inside(qx, qy, o) or OB._kontur(o, qx, qy)[0] <= g['obshchaya_m'] for o in others)
+        if okq:
+            sp = _storony([P], qx, qy, -uy, ux)
+            so = _storony(others, qx, qy, -uy, ux)
+            okq = not sp or any(-s in so for s in sp)
+        ok.append(okq)
     out, i0 = [], None
     for i, v in enumerate(ok + [False]):
         if v and i0 is None:

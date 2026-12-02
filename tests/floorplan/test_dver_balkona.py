@@ -184,6 +184,24 @@ def test_dver_dohodit_do_plana_dlya_3d_i_kontrakt_chist():
     assert PTR.check_result({'version': 1, 'units': 'cm', 'panels': [pb]}) == []
 
 
+def plan_naruzhnaya_vdol_oboih(stena_do_konca=False):
+    """Лист 5c2F44 (T-20261202-10 ч.3): полоса B 4,4 м² над комнатой A, контуры встык (y = 1,6); наружная стена w_r идёт вдоль ОБЕИХ комнат с одной стороны (x = 3,875);
+    перегородка между ними w_sh — только 15 % ширины (`stena_do_konca` — по всей ширине)."""
+    walls = [{'id': 'w_r', 'from': [3.875, 0.225], 'to': [3.875, 3.96], 'kind': 'exterior'}, {'id': 'w_l', 'from': [0.125, 3.96], 'to': [0.125, 0.225], 'kind': 'exterior'},
+             {'id': 'w_top', 'from': [0.125, 0.225], 'to': [3.875, 0.225], 'kind': 'exterior'},
+             {'id': 'w_sh', 'from': [0.125 if stena_do_konca else 3.3, 1.6], 'to': [3.875, 1.6], 'kind': 'interior'}]
+    rooms = [{'id': 'A', 'name': 'Комната', 'polygon': sq(0.125, 1.6, 3.875, 3.96)}, {'id': 'B', 'name': '', 'polygon': sq(0.125, 0.225, 3.875, 1.6)}]
+    return {'version': 'plan.v1', 'units': 'm', 'levels': [{'id': 'L0', 'walls': walls, 'openings': [], 'rooms': rooms}]}
+
+
+def test_dver_ne_stavitsya_v_naruzhnuyu_stenu_vdol_oboih_komnat():
+    p = DB.primenit(plan_naruzhnaya_vdol_oboih(), [], VKL, ulichnye={'B'})
+    assert all(o['wall'] != 'w_r' for o in postavlennye(p))                       # было: «общая стена w_r» — дверь на offset 0,99 прямо в наружной стене (5c2F44)
+    p2 = DB.primenit(plan_naruzhnaya_vdol_oboih(stena_do_konca=True), [], VKL, ulichnye={'B'})
+    dv = postavlennye(p2)
+    assert len(dv) == 1 and dv[0]['wall'] == 'w_sh'                               # настоящая общая стена — дверь там
+
+
 def test_skvoznoj_plan_pravila_pometka_okna_i_dver_odnim_prohodom():
     """Безымянный Opus-балкон «5.53 м²»: строка читателя «Лоджия» (две площади) → use=balcony → окна по наружным стенам → дверь справа от окна общей стены."""
     src = plan([window(1.5)], name=' 4')

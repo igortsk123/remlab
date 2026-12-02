@@ -31,7 +31,7 @@ import sys
 
 import math
 
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 KITCHEN = {'stove', 'kitchen-counter', 'hob', 'cooker'}
@@ -131,7 +131,13 @@ def translate(name):
     return 'Комната', num
 
 
-TABLE_KINDS = ('balcony', 'loggia', 'terrace', 'bathroom', 'wc', 'kitchen')      # виды читателя, по которым голому номеру даём имя вида (не «Комната»: «Комната» = жилая)
+TABLE_KINDS = ('bathroom', 'wc', 'kitchen')      # виды читателя, по которым голому номеру даём имя вида (не «Комната»: «Комната» = жилая): сантехника и плита видны на листе
+OUTDOOR_KINDS = ('balcony', 'loggia', 'terrace')  # улица по ВИДУ читателя — догадка (T-20261202-10 ч.3, владелец 9000010/9000012: «нельзя называть балконом помещение, если оно не огорожено стеной»):
+#                         имя «Балкон/Лоджия» — только слово на листе, две площади или доказательство в build (`ograzhdena`); без них — «Помещение N» (номер листа сохраняется)
+
+OGR_DOLYA = 0.8         # «огорожена»: доля общей границы с остальными комнатами, закрытая полосой стен (толщина/2 + 5 см), ≥ 80 % (совет 02.12, мерка: 31 из 32 настоящих — 1,0; 5c2F44 — 0,29)
+OGR_BLIZKO_M = 0.15     # общая граница = часть контура комнаты в ≤ 0,15 м от контура другой комнаты
+OGR_MIN_M = 0.05        # общая граница короче — судить не по чему
 
 
 def table_name(name, kind=None):
@@ -149,32 +155,35 @@ def table_name(name, kind=None):
         word, num = rf
         k = str(kind or '').lower()
         if word == 'Помещение' and k in TABLE_KINDS:                   # «III» + вид читателя «санузел» → «Санузел III»
-            word = 'Лоджия' if k == 'terrace' else translate(k)[0]
+            word = translate(k)[0]
         return word + (f' {num}' if num else '')
     if re.fullmatch(r'\d+\s?[A-Za-zА-Яа-яЁё]?', s):
         num = s.replace(' ', '')
         k = str(kind or '').lower()
         if k in TABLE_KINDS:
-            ru = 'Лоджия' if k == 'terrace' else translate(k)[0]          # «терраса» — как у plan (OUTDOOR_RE): Лоджия
-            return f'{ru} {num}'
+            return f'{translate(k)[0]} {num}'
+        if k in OUTDOOR_KINDS:                                         # «2а» + вид «балкон» без слова — догадка: «Помещение 2а», не «Балкон» и не жилая «Комната»
+            return 'Помещение ' + num
         return 'Комната ' + num
     if is_english(s):
         ru, num = translate(s)
         k = str(kind or '').lower()
         if ru == 'Комната' and k in TABLE_KINDS:                       # слова нет в словаре («c/y» — латиницей «с/у»), а вид читателя есть → имя по виду
-            ru = 'Лоджия' if k == 'terrace' else translate(k)[0]
-            return ru + (f' {num}' if num else '')
+            return translate(k)[0] + (f' {num}' if num else '')
+        if ru == 'Комната' and k in OUTDOOR_KINDS:                     # улица по виду без слова — «Помещение» (ч.3)
+            return 'Помещение' + (f' {num}' if num else '')
         return ru + (f' {num}' if num and ru in ('Комната', 'Спальня') else '')
     return s
 
 
 def imya_po_vidu(kind):
     """Имя комнаты БЕЗ подписи на листе по виду читателя (совет 123 § 2 п.2 и 6; `bez_podpisi_po_pravilam`): те же `TABLE_KINDS`, что у голого номера (`table_name`):
-    balcony → «Балкон», loggia/terrace → «Лоджия», bathroom → «Санузел», wc → «Туалет», kitchen → «Кухня»; прочие виды (гостиная, спальня…) — '' (только догадка, имя не даём)."""
+    bathroom → «Санузел», wc → «Туалет», kitchen → «Кухня»; прочие виды (гостиная, спальня, балкон/лоджия/терраса…) — '' (только догадка, имя не даём: балкон — только слово на листе,
+    две площади или доказательство в build — `ograzhdena`, T-20261202-10 ч.3)."""
     k = str(kind or '').lower()
     if k not in TABLE_KINDS:
         return ''
-    return 'Лоджия' if k == 'terrace' else translate(k)[0]
+    return translate(k)[0]
 
 
 HALL_NAMES = ('Прихожая', 'Коридор', 'Холл')     # имена проходных помещений: у комнаты БЕЗ подписи на листе это догадка читателя/Opus по виду, пока план не подтвердил
@@ -364,6 +373,42 @@ def _fixtures(lv):
 
 def _outdoor_field(r):
     return r.get('ceiling') is False or r.get('use') in ('balcony', 'outdoor')
+
+
+def ograzhdena(plan, room_id):
+    """Огорожена ли «улица» стеной (T-20261202-10 ч.3; владелец 9000010/9000012: «нельзя называть балконом помещение, если оно не отгорожено стеной», совет 02.12).
+    Комната `room_id` плана → {'ok': bool, 'dolya': доля общей границы с остальными комнатами в полосе стен (толщина/2 + 5 см), 'za_konturom': доля площади вне выпуклой оболочки остальных}
+    или None — судить нельзя (нет комнаты/стен/остальных комнат, общей границы короче OGR_MIN_M, контур не читается): правило молчит, как было.
+    ok = dolya ≥ OGR_DOLYA. «За контуром остальных» (как у `guess_name`) — только справка `za_konturom`, условием не берём: мерка 02.12 на 32 настоящих — вдавленный в корпус балкон
+    XXd6E3 (стена 100 %) даёт 22 % < BALCONY_OUT и терялся бы (цель совета «на 31 — 0 потерь»)."""
+    k = UNIT_M.get(plan.get('units') or 'm', 1.0)
+    for lv in plan.get('levels') or []:
+        rooms = lv.get('rooms') or []
+        if not any(r.get('id') == room_id for r in rooms):
+            continue
+        try:
+            me, oth = None, []
+            for r in rooms:
+                g = Polygon([(float(x) * k, float(y) * k) for x, y in r['polygon']]).buffer(0)
+                if g.is_empty:
+                    continue
+                if r.get('id') == room_id:
+                    me = g
+                else:
+                    oth.append(g)
+            ws = [LineString([(float(w['from'][0]) * k, float(w['from'][1]) * k), (float(w['to'][0]) * k, float(w['to'][1]) * k)])
+                  .buffer(max(float(w.get('thickness') or 0.1) * k / 2, 0.05) + 0.05) for w in lv.get('walls') or []]
+            if me is None or not oth or not ws or me.area <= 0:
+                return None
+            sh = me.boundary.intersection(unary_union(oth).buffer(OGR_BLIZKO_M))
+            if sh.length <= OGR_MIN_M:
+                return None
+            dolya = sh.intersection(unary_union(ws)).length / sh.length
+            za = me.difference(unary_union(oth).convex_hull).area / me.area
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            return None
+        return {'ok': dolya >= OGR_DOLYA, 'dolya': round(dolya, 3), 'za_konturom': round(za, 3)}
+    return None
 
 
 def living_rooms(lv, facts, fix):
