@@ -2230,7 +2230,11 @@ function trOpeningsOf(panel,rs){
     if(o.kind!=='door'||open||wide||!(side[0]||side[1])){out.push({kind:o.kind==='window'?'window':'gap', pts:[e1,e2], more, main, t, key, ext}); return;}
     const pref=x=>!x?-1:(x.r.kind!=='hall'&&x.a>=1.5?2:1);
     const k=pref(side[0])!==pref(side[1])?(pref(side[0])>pref(side[1])?0:1):((side[0]?side[0].a:0)>=(side[1]?side[1].a:0)?0:1);
-    const sg=k===0?1:-1, sw=side[k];   // в какую сторону открывается
+    // СТОРОНА С ЛИСТА ГЛАВНЕЕ ПРАВИЛА (T-20261202-1, ц5): итог несёт `swing {n, h?}` — единичный вектор створки и петлю (см панели, как у `c`);
+    // сторона — по знаку n относительно нормали ЭТОЙ стены (контур комнаты ведёт её в любую сторону, вектор n — абсолютный), петля — ниже.
+    // Нет `swing` (старые задания, сторону не нашли) или вектор вдоль стены — прежнее правило («в комнату побольше, не в прихожую»)
+    const dsw=o.swing&&Array.isArray(o.swing.n)&&o.swing.n.length>=2?o.swing.n[0]*n[0]+o.swing.n[1]*n[1]:0, byList=Math.abs(dsw)>=0.5;
+    const sg=byList?(dsw>0?1:-1):(k===0?1:-1), sw=byList?side[dsw>0?0:1]:side[k];   // в какую сторону открывается; sw — комната там (наружу — null)
     // ДВУСТВОРЧАТАЯ (T-20261112-48/2, П1.9: «всё ровно как у застройщика»): то же правило, что 3D (`trial_room.py:_place_opening`,
     // `trial-room.json:double_door_min_cm`/`door_leaf_max_cm`) — дверь СТРОГО шире TR_DOOR_MAX или с парой дуг на листе (`leaves: 2`,
     // `bench.py:TWO_ARCS`) — две створки по половине проёма с петлями у обоих концов, открываются в одну сторону; створка не шире
@@ -2240,8 +2244,12 @@ function trOpeningsOf(panel,rs){
     const leaf=(H,E)=>{const L=Math.hypot(E[0]-H[0],E[1]-H[1])||1, d=[(E[0]-H[0])/L,(E[1]-H[1])/L];
       return [H, [H[0]+n[0]*sg*lf, H[1]+n[1]*sg*lf], [H[0]+d[0]*lf, H[1]+d[1]*lf]];};
     if(two){out.push({kind:'door', pts:[e1,e2,...leaf(e1,e2),...leaf(e2,e1)], more, main, t, key, ext, leaves:2}); return;}
-    const near=e=>Math.min(...sw.P.map(p=>Math.hypot(p[0]-e[0],p[1]-e[1])));
-    const [H,F]=near(e2)<near(e1)?[e2,e1]:[e1,e2];
+    // петля: с листа (`swing.h`) — ближний к ней конец проёма (если она не дальше 20 см от конца: проём могли сдвинуть правкой); иначе у ближнего угла комнаты,
+    // куда открывается; открывается наружу (комнаты там нет) и петли нет — у начала проёма, а не по комнате с другой стороны
+    const dst=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]), hp=byList&&o.swing&&Array.isArray(o.swing.h)&&o.swing.h.length>=2?o.swing.h:null;
+    const he=hp&&Math.min(dst(hp,e1),dst(hp,e2))<=20?(dst(hp,e2)<dst(hp,e1)?e2:e1):null;
+    const near=e=>sw?Math.min(...sw.P.map(p=>dst(p,e))):0;
+    const [H,F]=he?(he===e2?[e2,e1]:[e1,e2]):near(e2)<near(e1)?[e2,e1]:[e1,e2];
     out.push({kind:'door', pts:[e1,e2,...leaf(H,F)], more, main, t, key, ext});
   });
   return out;
