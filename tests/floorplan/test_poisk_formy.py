@@ -184,6 +184,52 @@ def test_figura_zamer_pishet_kadr_i_ne_menyaet_resheniya(tmp_path):
     assert bad["figura"] is None
 
 
+FIT_NEVERNYJ = {'scale_px_per_unit_cm': 0.2, 'shift_px': [300.0, 10.0], 'rot_deg': 90.0, 'rot_center_cm': None, 'flipy': False}
+
+
+def test_poisk_po_figure_ne_zavisit_ot_staroj_privyazki():
+    """ч. 3в: положение от фигуры листа — привязка (масштаб/сдвиг/поворот вдвое-втрое неверные) на результат не влияет: IoU силуэта ≥ 0,85 и доля стен в полосе допуска ≥ 0,8, как с верной привязкой."""
+    g = _sheet()
+    r1, i1 = V.poisk_po_figure(_plan(), g, RV, FIT)
+    r2, i2 = V.poisk_po_figure(_plan(), g, RV, FIT_NEVERNYJ)
+    assert r1 is not None and r2 is not None, (i1, i2)
+    for r in (r1, r2):
+        assert r['iou'] >= 0.85 and r['steny'] >= 0.8, (r['iou'], r['steny'])
+    # найденный масштаб близок к истинному 0,55 px/см (а не к исходному неверному 0,2)
+    assert abs(r2['fit_f']['scale_px_per_unit_cm'] * math.exp(r2['p'][0]) - 0.55) < 0.06
+
+
+def test_poisk_po_figure_pustoj_list_none():
+    """ч. 3в, контр-проба: пустой лист — фигуры нет, положение не придумывается."""
+    r, info = V.poisk_po_figure(_plan(), np.full(SHAPE, 255, np.uint8), RV, FIT)
+    assert r is None and info.get('prichina')
+
+
+def test_poisk_po_figure_zakryvaet_proem_v_naruzhnoj_stene():
+    """ч. 3в: окно/дверь в наружной стене (разрыв ≈ 1,6 м) не даёт зубца: фигура — полный прямоугольник квартиры, а пунктиром (ok=False) стали точки стены вектора на разрыве."""
+    g = _sheet()
+    a, b = _px((300, 0)), _px((520, 0))
+    cv2.rectangle(g, (int(a[0]), int(a[1]) - 8), (int(b[0]), int(b[1]) + 8), 255, -1)
+    r, info = V.poisk_po_figure(_plan(), g, RV, FIT)
+    assert r is not None, info
+    S = V.silhuet_plana(_plan(), FIT, g.shape, RV)
+    F = r['F'] > 0
+    assert float((F & (S > 0)).sum()) / float((F | (S > 0)).sum()) >= 0.85
+    assert r['iou'] >= 0.85 and not r['ok'].all()
+
+
+def test_pohozhest_priznaki_verny_vysoki_sdvinut_nizkie():
+    """совет по похожести: три признака (IoU, BF контура, BF внутренних стен) у верно найденного положения ≥ 0,85, у вектора, сдвинутого на пол-квартиры, — заметно ниже; решений не меняет."""
+    g = _sheet()
+    r, info = V.poisk_po_figure(_plan(), g, RV, FIT)
+    assert r is not None, info
+    ok = V.pohozhest_priznaki(r, RV)
+    assert ok['iou'] >= 0.85 and ok['bf_kontur'] >= 0.85 and ok['bf_vnutr'] >= 0.85, ok
+    bad = dict(r, fun=lambda Q, f=r['fun']: np.asarray(f(Q), float) + np.array([150.0, 120.0]))
+    pl = V.pohozhest_priznaki(bad, RV)
+    assert pl['iou'] < ok['iou'] - 0.2 and pl['bf_kontur'] < ok['bf_kontur'] - 0.3 and pl['bf_vnutr'] < ok['bf_vnutr'] - 0.3, (ok, pl)
+
+
 def test_vkl_figura_zamer_v_pravilah():
     assert V.load_rules().get("vkl_figura_zamer") is True
 

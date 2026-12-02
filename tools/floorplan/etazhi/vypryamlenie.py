@@ -815,6 +815,191 @@ def figura_zamer(plan, g, fit, Rv, poisk=None, rabota=None):
     return out
 
 
+def _sil_fun(X, fun, ks, shape_s, Rv):
+    """силуэт плана при отображении fun (система плана по привязке X → px листа) на копии листа в масштабе ks: стены по отображённым концам и толщине × местный масштаб → закрытие → заливка (uint8 0/1)."""
+    cv2 = _cv2()
+    m = np.zeros(shape_s, np.uint8)
+    scs = []
+    for _k, (A, B, _L, t) in X['K'].items():
+        pa, pb = np.asarray(fun(np.array([A, B], float)), float) * ks
+        Lpx = float(np.hypot(*(np.asarray(B, float) - np.asarray(A, float)))) * ks
+        sc = float(np.hypot(*(pb - pa))) / max(Lpx, 1e-6)
+        scs.append(sc)
+        cv2.line(m, (int(round(pa[0])), int(round(pa[1]))), (int(round(pb[0])), int(round(pb[1]))), 1, max(1, int(round((t or 12.0) * X['s'] * sc * ks))))
+    return _zalit(m, max(5, int(float(Rv['forma_zakrytie_dolya']) * X['diag'] * float(np.mean(scs)) * ks) | 1))
+
+
+def _tochki_sten(X, shag):
+    """точки вдоль осей стен вектора (px привязки X), шаг `shag` px: (Q Nx2, номер стены N, допуск px N — доля толщины стены)."""
+    Q, idx, tl = [], [], []
+    for j, (_k, (A, B, _L, t)) in enumerate(X['K'].items()):
+        A, B = np.asarray(A, float), np.asarray(B, float)
+        n = max(2, int(float(np.hypot(*(B - A))) / shag) + 1)
+        Q.append(A + (B - A) * np.linspace(0, 1, n)[:, None])
+        idx += [j] * n
+        tl += [(t or 12.0) * X['s']] * n
+    return np.vstack(Q), np.array(idx), np.array(tl)
+
+
+def steny_sovpadenie(fun, Qs, tols, dtW, ks, Rv, tol_px=None):
+    """доля длины стен вектора (периметр + перегородки), легшая на стены фото (ч. 3в, владелец TG 3400): точка оси стены совпала, если её расстояние до стен фото (чернила и серая заливка) ≤ max(`pf_tol_min_px`, `pf_tol_dolya`·толщина стены).
+    dtW — расстояние до стен фото на копии ks. → (доля, bool N); непрерывный вариант для подбора — `steny_myagko`."""
+    P = np.asarray(fun(Qs), float) * ks
+    ix, iy = np.round(P[:, 0]).astype(int), np.round(P[:, 1]).astype(int)
+    ok = (ix >= 0) & (iy >= 0) & (ix < dtW.shape[1]) & (iy < dtW.shape[0])
+    d = np.full(len(P), 1e6)
+    d[ok] = dtW[iy[ok], ix[ok]]
+    tol = np.maximum(float(Rv['pf_tol_min_px']), float(Rv['pf_tol_dolya']) * tols * ks) if tol_px is None else np.full(len(P), max(float(Rv['pf_tol_min_px']), float(tol_px) * ks))   # tol_px — допуск в px листа (полоса вокруг стен фото)
+    return float((d <= tol).mean()), d <= tol, d, tol
+
+
+def poisk_po_figure(plan, g, Rv, fit_base):
+    """ч. 3в (T-20261202-6): положение плана на листе ОТ ФИГУРЫ ЛИСТА, без исходной привязки (она нужна только как носитель отражения и единиц: масштаб 1, сдвиг 0, поворот 0).
+    Фигура — по стенам: проёмы (окна, двери, балкон в наружной стене) уже `pf_proem_m` закрываются закрытием, контур без зубцов.
+    Старт: масштаб = √(площадь фигуры / площадь силуэта плана), центры совмещены, поворот — перебор с шагом `pf_fi_shag_grad` по IoU силуэтов; лучшие `pf_starty` — Нелдер–Мид по IoU.
+    Подбор по ВСЕМ стенам: из каждого результата — Нелдер–Мид в окрестности (`pf_tonk_*`) по сумме «доля длины стен вектора на стенах фото» + `pf_ves_sil`·IoU силуэтов.
+    Решений /try не меняет. → (dict, {}) | (None, {'prichina'}); dict: fun, X, F (фигура), iou (силуэт), steny (доля длины), ok (bool по точкам), Qs, ks, dtW, p, fit_f, finfo."""
+    from scipy.optimize import minimize
+    cv2 = _cv2()
+    from scipy.ndimage import binary_fill_holes
+    op = opisanie_plana(plan, fit_base, Rv)
+    if op is None:
+        return None, {'prichina': 'описание плана не построено'}
+    F0, finfo = figura_lista(g, Rv, op)
+    if F0 is None:
+        return None, {'prichina': 'фигура листа не найдена: %s' % finfo.get('prichina', '?')}
+    f1 = dict(fit_base, scale_px_per_unit_cm=1.0, shift_px=[0.0, 0.0], rot_deg=0.0, rot_center_cm=None)
+    _P1, _K1, bb = tochki_plana(plan, f1)
+    S1 = silhuet_plana(plan, dict(f1, shift_px=[10.0 - bb[0], 10.0 - bb[1]]), (int(bb[3] - bb[1]) + 21, int(bb[2] - bb[0]) + 21), Rv)
+    if S1.sum() < 1:
+        return None, {'prichina': 'силуэт плана пуст'}
+    # фигура по стенам: закрыть проёмы (ширина pf_proem_m), заполнить, наибольшая компонента
+    s_est = math.sqrt(float((F0 > 0).sum()) / float(S1.sum()))
+    r = max(2, int(round(float(Rv['pf_proem_m']) * 50.0 * s_est)))
+    pad = r + 3
+    Fp = np.pad((F0 > 0).astype(np.uint8), pad)
+    Fp = binary_fill_holes(_zakrytie_dt(Fp, r) > 0).astype(np.uint8)
+    L_osi = max(3, int(round(float(Rv['pf_proem_osi_m']) * 100.0 * s_est)) | 1)       # широкий проём (окна + балконная дверь) в наружной стене: закрытие линией по осям листа — углы не скругляет
+    for kk_ in ((L_osi, 1), (1, L_osi)):
+        Fp = cv2.morphologyEx(Fp, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, kk_))
+    Fp = binary_fill_holes(Fp > 0).astype(np.uint8)
+    n, lab, st, _c = cv2.connectedComponentsWithStats(Fp, 8)
+    if n > 1:
+        Fp = (lab == 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
+    F = Fp[pad:-pad, pad:-pad]
+    H, W = g.shape[:2]
+    ks = min(1.0, float(Rv['pf_storona']) / max(H, W))
+    h, w = max(1, int(H * ks)), max(1, int(W * ks))
+    Fs = cv2.resize(F, (w, h), interpolation=cv2.INTER_NEAREST) > 0
+    yy, xx = np.nonzero(S1)
+    c1 = np.array([xx.mean() + bb[0] - 10.0, yy.mean() + bb[1] - 10.0])
+    ys, xs = np.nonzero(F)
+    cF = np.array([xs.mean(), ys.mean()])
+    s0 = math.sqrt(float(F.sum()) / float(S1.sum()))
+    fit_f = dict(f1, scale_px_per_unit_cm=float(s0), shift_px=[float(cF[0] - s0 * c1[0]), float(cF[1] - s0 * c1[1])])
+    X = _kontekst_poiska(plan, g, fit_f, Rv)
+    # стены фото: чернила + серая заливка, у фигуры (не дальше вылета от неё)
+    ink = (_inkmask(g) > 0).astype(np.uint8)
+    inks = ink if ks >= 1.0 else (cv2.resize(ink.astype(np.float32), (w, h), interpolation=cv2.INTER_AREA) > 0.35).astype(np.uint8)
+    Wm = inks.copy()
+    for tm in _tona_zalivki(g, h, w, Rv):
+        Wm |= tm
+    near = cv2.dilate(Fs.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+    Wm = (Wm & near).astype(np.uint8)
+    dtW = cv2.distanceTransform(1 - Wm, cv2.DIST_L2, 3)
+    Qs, _idx, tols = _tochki_sten(X, max(2.0, 3.0 / ks))
+
+    def fun_p(p):
+        return lambda Q, p=p: _sim(Q, cF, p)
+
+    def iou_p(p):
+        Ssil = _sil_fun(X, fun_p(p), ks, (h, w), Rv) > 0
+        return float((Ssil & Fs).sum()) / max(float((Ssil | Fs).sum()), 1.0)
+
+    tol_px = float(Rv['pf_tol_m']) * 100.0 * s0                       # допуск полосы вокруг стен фото (владелец TG 3402: ~0,2–0,3 м); формулу % и порог не фиксировать до ответа советника
+
+    def steny_p(p):
+        return steny_sovpadenie(fun_p(p), Qs, tols, dtW, ks, Rv, tol_px)[0]
+
+    wsil = float(Rv['pf_ves_sil'])
+
+    def J(p):
+        return steny_p(p) + wsil * iou_p(p)
+    shag = float(Rv['pf_fi_shag_grad'])
+    grube = sorted(((iou_p(np.array([0.0, math.radians(a), 0.0, 0.0])), a) for a in np.arange(0.0, 360.0, shag)), reverse=True)
+    pick = []
+    for _i, a in grube:
+        if all(min(abs(a - b), 360 - abs(a - b)) >= 30 for b in pick):
+            pick.append(a)
+        if len(pick) >= int(Rv['pf_starty']):
+            break
+    diag = X['diag']
+    nm = {'maxiter': int(Rv['pf_nm_iter']), 'xatol': 1e-3, 'fatol': 1e-4}
+
+    def simplex(p0, k):
+        return np.array([p0, p0 + [0.06 * k, 0, 0, 0], p0 + [0, 0.08 * k, 0, 0], p0 + [0, 0, 0.03 * diag * k, 0], p0 + [0, 0, 0, 0.03 * diag * k]])
+    kand = []
+    for a in pick:
+        p0 = np.array([0.0, math.radians(a), 0.0, 0.0])
+        r1 = minimize(lambda p: -iou_p(p), p0, method='Nelder-Mead', options=dict(nm, initial_simplex=simplex(p0, 1.0)))
+        p_g = r1.x
+        lo = p_g - np.array([float(Rv['pf_tonk_kappa']), math.radians(float(Rv['pf_tonk_fi_grad'])), float(Rv['pf_tonk_tau']) * diag, float(Rv['pf_tonk_tau']) * diag])
+        hi = p_g + (p_g - lo)
+
+        def cena_ogr(p, lo=lo, hi=hi):
+            return -J(p) + 1e3 * float(np.sum(np.maximum(lo - p, 0) + np.maximum(p - hi, 0)))
+        r2 = minimize(cena_ogr, p_g, method='Nelder-Mead', options=dict(nm, initial_simplex=simplex(p_g, 0.4)))
+        p_t = np.clip(r2.x, lo, hi)
+        kand.append((J(p_t), p_t, -float(r1.fun), p_g))
+    kand.sort(key=lambda a: -a[0])
+    _j, p, iou_gr, p_gr = kand[0]
+    dol, okf, dd, tol = steny_sovpadenie(fun_p(p), Qs, tols, dtW, ks, Rv, tol_px)
+    return {'fun': fun_p(p), 'X': X, 'F': F, 'F_syroe': F0, 'iou_gr': round(iou_gr, 4), 'iou': round(iou_p(p), 4), 'steny': round(dol, 4), 'ok': okf, 'Qs': Qs, 'idx': _idx, 'ks': ks, 'dtW': dtW,
+            'steny_gr': round(steny_p(p_gr), 4), 'p': [round(float(v), 4) for v in p], 'fit_f': fit_f, 'finfo': finfo, 'reshenie': 'podgonyaem' if dol >= float(Rv['pf_porog']) else 'bez_podgonki'}, {}
+
+
+def pohozhest_priznaki(res, Rv):
+    """три признака похожести ПОСЛЕ совмещения против независимой фигуры листа (совет 02.12, otvet-pohozhest.md; решений не меняет, веса S — по меткам глаза, здесь только признаки):
+    iou — IoU залитых силуэтов (вектор против фигуры листа); bf_kontur — BF-score (F1 точности и полноты точек границы в полосе τ) наружного контура вектора против контура фигуры;
+    bf_vnutr — доля длины ВНУТРЕННИХ стен вектора (дальше полутолщины + τ от наружного контура), лёгшая в полосу τ от стен фото (полноту по фото не берём: внутри листа мебель и размеры).
+    τ = max(½ толщины стены по плану × масштаб, `pf_bf_tau_diag` · диагональ квартиры). → dict (доли 0–1, tau_px — в px листа)."""
+    cv2 = _cv2()
+    X, fun, ks, dtW = res['X'], res['fun'], res['ks'], res['dtW']
+    h, w = dtW.shape
+    s0 = float(res['fit_f']['scale_px_per_unit_cm'])
+    ts = [float(t or 12.0) for (_A, _B, _L, t) in X['K'].values()]
+    tau = max(0.5 * float(np.median(ts)) * X['s'], float(Rv['pf_bf_tau_diag']) * X['diag'])       # px листа
+    tk = tau * ks
+    Fs = cv2.resize((res['F'] > 0).astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+    Sv = (_sil_fun(X, fun, ks, (h, w), Rv) > 0).astype(np.uint8)
+    inter, uni = float((Sv & Fs).sum()), float((Sv | Fs).sum())
+    ker = np.ones((3, 3), np.uint8)
+    Bv, Bf = Sv - cv2.erode(Sv, ker), Fs - cv2.erode(Fs, ker)
+    out = {'iou': inter / max(uni, 1.0), 'tau_px': tau}
+    if Bv.sum() and Bf.sum():
+        dBv = cv2.distanceTransform(1 - Bv, cv2.DIST_L2, 3)
+        dBf = cv2.distanceTransform(1 - Bf, cv2.DIST_L2, 3)
+        P = float((dBf[Bv > 0] <= tk).mean())
+        R = float((dBv[Bf > 0] <= tk).mean())
+        out['bf_kontur'] = 2 * P * R / max(P + R, 1e-9)
+    else:
+        out['bf_kontur'] = 0.0
+        dBv = None
+    Qs, _idx, tols = _tochki_sten(X, max(2.0, 3.0 / ks))
+    dol, okf, _d, _t = steny_sovpadenie(fun, Qs, tols, dtW, ks, Rv, tau)
+    if dBv is not None:
+        Pm = np.asarray(fun(Qs), float) * ks
+        ix, iy = np.clip(np.round(Pm[:, 0]).astype(int), 0, w - 1), np.clip(np.round(Pm[:, 1]).astype(int), 0, h - 1)
+        vnutr = dBv[iy, ix] > (0.5 * tols * ks + tk)
+        out['bf_vnutr'] = float(okf[vnutr].mean()) if vnutr.any() else 1.0
+        out['dolya_vnutr_sten'] = float(vnutr.mean())
+    else:
+        out['bf_vnutr'] = 0.0
+        out['dolya_vnutr_sten'] = 0.0
+    out['steny_tau'] = dol
+    return out
+
+
 def kontur(mask, n):
     """внешний контур маски, n точек равномерно по длине: [n,2] (x, y)."""
     cv2 = _cv2()
