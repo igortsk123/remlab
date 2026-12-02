@@ -37,10 +37,11 @@ def _forma_rules():
 
 
 def test_vyklyuchatel_vykl_tot_zhe_plan():
-    """в правилах репозитория ВЫКЛ: план — тот же объект, журнал «выключено»."""
-    assert PL.load_rules()['vkl_plastilin'] is False
+    """выключатель false: план — тот же объект, журнал «выключено». В правилах репозитория — ВКЛ (владелец TG 3457), допуск 0,40 м и толщина ±40 % (TG 3461)."""
+    r0 = PL.load_rules()
+    assert r0['vkl_plastilin'] is True and r0['plast_tol_m'] == 0.40 and r0['plast_tolshchina_dop'] == 0.40
     p = _sdvig(15.0)
-    p2, zh = PL.plastilin(p, _sheet(), FIT, PL.load_rules(), Rp=_forma_rules())
+    p2, zh = PL.plastilin(p, _sheet(), FIT, dict(r0, vkl_plastilin=False), Rp=_forma_rules())
     assert p2 is p and zh['svodka'].get('vyklyucheno') is True
 
 
@@ -84,7 +85,7 @@ def test_polosa_ne_toj_tolshchiny_ne_svoya():
     p = _sdvig(15.0)
     p2, zh = PL.plastilin(p, img, FIT, RP, Rp=_forma_rules())
     assert abs(_x(p2, 'w5') - 315.0) <= 1.0, _x(p2, 'w5')
-    assert RP['plast_tolshchina_dop'] == 0.40 and RP['plast_tol_m'] == 0.35
+    assert RP['plast_tolshchina_dop'] == 0.40 and RP['plast_tol_m'] == 0.40
 
 
 def test_stena_cheloveka_ne_trogaetsya():
