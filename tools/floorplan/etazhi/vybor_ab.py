@@ -12,7 +12,7 @@
 То же, если подгонка Б стартовала от найденного chamfer'ом положения, а не от сайта (`vg_celikom_starty`): привязка сайта там не принята.
 
 Правка человека главнее обоих вариантов (`bez` — те же id стен, что `zam` пути сайта): эти стены и их общие вершины остаются как у А, судья их не оценивает и в счёт не берёт.
-Подгонку Б вызывать с тем же `bez` — иначе план Б, взятый целиком, правку потеряет.
+Подгонку Б вызывать с тем же `bez` — иначе план Б, взятый целиком, правку потеряет. Тот же `bez` — в `sajt_mimo`: раз человек правил стены на сайте, квартиру сайт нашёл.
 
 Судья — `sudya_nezavisimyj` с тонкой чертой балконов и «окном» (14j), здесь он и выбирает, и меряет: приёмка шага — только глазом по кадрам.
 Числа — `rules/vybor_ab.json`. Выключено → возвращается А/Б как были. В конвейер /try не встроено."""
@@ -25,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
+import list_plana as LP
 import podgonka_vershin as PV
 import sudya_balkony as SB
 import sudya_nezavisimyj as SN
@@ -51,21 +52,23 @@ def dolya_sten(sd: dict) -> float:
     return sd['list']['steny_na_meste'] / n if n else 0.0
 
 
-def sajt_mimo(sd_a: dict, odno_mesto, otryv, R=None, status=None) -> dict:
+def sajt_mimo(sd_a: dict, odno_mesto, otryv, R=None, status=None, bez=()) -> dict:
     """sd_a — суд итога А; odno_mesto — найденное chamfer'ом положение совпадает с привязкой сайта (None — положения нет); otryv — оценка второго кандидата минус лучшего (None — соперника нет);
-    status — итог поиска chamfer.
+    status — итог поиска chamfer; bez — id стен, которые двигал человек: он смотрел план на сайте и принял его положение, поэтому признак молчит.
     → {'srabotal', 'dolya_a', 'odno_mesto', 'otryv', 'vyklyucheno'?}."""
     R = R or load_rules()
     out = {'srabotal': False, 'dolya_a': round(dolya_sten(sd_a), 3), 'odno_mesto': odno_mesto, 'otryv': None if otryv is None else round(float(otryv), 3)}
     if not R.get('vkl_sajt_mimo'):
         return dict(out, vyklyucheno=True)
+    if bez:
+        return dict(out, pravka_cheloveka=sorted(bez))
     out['srabotal'] = bool(out['dolya_a'] < float(R['sm_dolya_max']) and odno_mesto is False and (status in R['sm_statusy_bez_otryva'] or otryv is None or float(otryv) >= float(R['sm_otryv_min'])))
     return out
 
 
 def _affine(fit):
     import tolshchina as TL
-    topx, _s = TL.to_px_fn(fit)
+    topx, _s = TL.to_px_fn(LP.trebovat_prostuyu(fit, 'выбор А/Б'))
     q = topx(np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]))
     return np.column_stack([q[1] - q[0], q[2] - q[0]]), q[0]
 
@@ -190,7 +193,7 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
         return (pb, fb, zh) if b else (pa, fa, zh)
     RP = PV.load_rules()
     cfg = cfg_sudi(R)
-    out, gr_zh, vse = copy.deepcopy(pa), [], []
+    out, gr_zh, vse, sshito = copy.deepcopy(pa), [], [], False
     for li in range(len(pa['levels'])):
         walls, wcm, k = _steny_cm(pa, li)
         n = len(walls)
@@ -239,10 +242,19 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
         tcm = [float(w.get('thickness') or 0.0) * k or 12.0 for w in walls]
         inc = [[i for i in range(n) if q in (idx[(i, 0)], idx[(i, 1)])] for q in range(len(X_a))]
         otkaty = []
+        ids = [w.get('id') for w in walls]
+
+        def narush(Y):
+            return set(PV._proverki(wcm, Y, idx, n, rooms0, rooms_idx, X_a, RP, lambda P: PV._warp(P, X_a, Y), tcm)[0])
+        styki = ([], [])
         for _shag in range(len(G) + 1):
             X = np.array([X_a[q] if q in zhest else _uzel(q, inc[q], istochnik, kontsy, X_a, idx, R) for q in range(len(X_a))])
             if all(s == 'a' for s in istochnik):
+                styki = ([], [])
                 break
+            if RP.get('pv_styk_seredina'):          # стена из одного варианта, хозяйка из другого — стык не рвётся; до проверки геометрии, иначе «прошла насквозь» откатит группу
+                bylo_pl = narush(X)
+                X, *styki = PV.sshit_styki(X_a, X, idx, n, tcm, RP, ids, bez, lambda Y: bool(narush(Y) - bylo_pl))
             cul, why = PV._proverki(wcm, X, idx, n, rooms0, rooms_idx, X_a, RP, lambda P: PV._warp(P, X_a, X), tcm)
             plohie = [z for z, gr in zip(zapisi, G) if z['vzyato'] == 'b' and set(gr) & set(cul)]
             if not why:
@@ -255,6 +267,11 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
                 for i in G[zapisi.index(z)]:
                     istochnik[i] = 'a'
             otkaty.append(why[:120])
+        if styki[0] or styki[1]:
+            st = zh.setdefault('styki', {'sshity': [], 'ne_sshity': []})
+            st['sshity'] += styki[0]
+            st['ne_sshity'] += styki[1]
+            sshito = sshito or bool(styki[0])                      # план уже не дословный А/Б
         gr_zh += zapisi
         vse += istochnik
         if otkaty:
@@ -276,7 +293,7 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
                 o['offset'] = round(max(0.0, min(float(q['offset']) * kb / k, L - sh)), 4)
             out['levels'][li] = lv
     zh.update(rezhim='po_gruppam', grupp=len(gr_zh), iz_b=sum(1 for z in gr_zh if z['vzyato'] == 'b'), gruppy=gr_zh)
-    if vse and all(s == 'b' for s in vse):                         # весь план из Б — отдать Б дословно
+    if vse and all(s == 'b' for s in vse) and not sshito:          # весь план из Б — отдать Б дословно
         return pb, fb, dict(zh, rezhim='vse_iz_b')
     if not vse or all(s == 'a' for s in vse):
         return pa, fa, dict(zh, rezhim='vse_iz_a')
