@@ -6,3 +6,4 @@ pillow
 opencv-python-headless
 trimesh
 scipy
+pygmtools   # figura_graf.py (T-20261202-14b): сопоставление графов; numpy-бэкенд, торча не нужно

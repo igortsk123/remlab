@@ -148,12 +148,12 @@ def nayti_liniyu(dt, st, s, R, srok=None):
             if float(dol[ia2, ib2]) >= float(R['pl_dolya_min']):
                 m2 = (gr[ia2] + gr[ib2]) / 2.0
                 if abs(abs(m) - abs(m2)) <= float(R['pl_ravnye_px']):        # две равные кандидатки — стену не двигаем (владелец TG 3428)
-                    return dict(out, status='nejasno', vtoraya=round(c2, 3))
+                    return dict(out, status='nejasno', vtoraya=round(c2, 3), vtoraya_px=round(abs(m2), 2))
                 if abs(m2) < abs(m):                                         # две кандидатки — берём ближнюю (владелец TG 3428)
                     da, db, c, dl = float(gr[ia2]), float(gr[ib2]), c2, float(dol[ia2, ib2])
-                    out.update(da=float(da), db=float(db), cena=round(c, 3), dolya=round(dl, 3), vtoraya=round(c2, 3))
+                    out.update(da=float(da), db=float(db), cena=round(c, 3), dolya=round(dl, 3), vtoraya=round(c2, 3), vtoraya_px=round(abs(m), 2))     # соперница — прежняя лучшая
                 else:
-                    out.update(vtoraya=round(c2, 3))
+                    out.update(vtoraya=round(c2, 3), vtoraya_px=round(abs(m2), 2))
     if abs(da) <= float(R['pl_na_linii_px']) and abs(db) <= float(R['pl_na_linii_px']):
         return dict(out, status='na_linii', da=0.0, db=0.0)
     if d0 >= float(R['pl_uzhe_dolya']) and c0 <= c + float(R['pl_uzhe_zapas']):
