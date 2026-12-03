@@ -194,16 +194,16 @@ def test_proem_s_polosoj_podtyazhki_ugol_ne_derzhim():
 
 def test_sledom_bez_polosy_ne_povorachivaetsya():
     """b с малым проёмом и без линии идёт «следом» за сдвинутым e, а нижний узел держит стоящая на линии f: без правила b поворачивается, с правилом — только сдвиг;
-    с полосой подтяжки или без проёма — как раньше."""
+    с полосой подтяжки, без проёма или без под-выключателя pl_sledom_proem — как раньше."""
     linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'e')}
     linii['e'] = ((415, 0), (415, 200))
     plan = _proem_plan()
     plan['levels'][0]['openings'] = [{'wall': 'b', 'offset': 90.0, 'width': 60.0, 'type': 'window'}]      # меньше половины стены: первое правило молчит
     g = _proem_sheet(linii)
 
-    def proba(vkl, pokrytie=None):
+    def proba(vkl, pokrytie=None, sledom=True):
         zamer = None if pokrytie is None else [{'id': 'b', 'uroven': 0, 'polosa_zamer': {'pokrytie': pokrytie}}]
-        return PL.plastilin(plan, g, FIT, dict(RP, vkl_pl_proem_bez_povorota=vkl), Rp=_forma_rules(), polosy=zamer)
+        return PL.plastilin(plan, g, FIT, dict(RP, vkl_pl_proem_bez_povorota=vkl, pl_sledom_proem=sledom), Rp=_forma_rules(), polosy=zamer)
     p0, zh0 = proba(False)
     assert next(r for r in zh0['steny'] if r['id'] == 'b')['status'] == 'sledom'
     assert _naklon(p0, 'b') > 1.0, _naklon(p0, 'b')
@@ -211,6 +211,10 @@ def test_sledom_bez_polosy_ne_povorachivaetsya():
     assert zh1['svodka']['bez_povorota'] == 1 and _naklon(p1, 'b') < 0.3, _naklon(p1, 'b')
     p2, zh2 = proba(True, pokrytie=1.0)
     assert zh2['svodka']['bez_povorota'] == 0 and p2 == p0
+    ps, zhs = proba(True, sledom=False)                                             # под-выключатель ВЫКЛ: основное правило расширения не тянет
+    assert zhs['svodka']['bez_povorota'] == 0 and ps == p0
+    pv, zhv = proba(False, sledom=True)                                             # один под-выключатель без основного ничего не делает
+    assert 'bez_povorota' not in zhv['svodka'] and pv == p0
     plan['levels'][0]['openings'] = []
     p3, zh3 = proba(True)
     assert zh3['svodka']['bez_povorota'] == 0 and _naklon(p3, 'b') > 1.0
@@ -218,6 +222,6 @@ def test_sledom_bez_polosy_ne_povorachivaetsya():
 
 def test_proem_dolya_i_vyklyuchatel_v_pravilah():
     r0 = PL.load_rules()
-    assert r0['vkl_pl_proem_bez_povorota'] is False and 0 < r0['pl_proem_bolshe'] < 1 and 0 < r0['pl_proem_pokrytie_polosy'] <= 1 and r0['pl_dolya_min'] <= r0['pl_proem_dolya_linii'] <= 1
+    assert r0['pl_sledom_proem'] is False and r0['vkl_pl_proem_bez_povorota'] is False and 0 < r0['pl_proem_bolshe'] < 1 and 0 < r0['pl_proem_pokrytie_polosy'] <= 1 and r0['pl_dolya_min'] <= r0['pl_proem_dolya_linii'] <= 1
     assert PL._dolya_proema([(10.0, 30.0), (20.0, 40.0)], 100.0) == 0.5            # наложившиеся проёмы не считаются дважды
     assert PL._dolya_proema([(80.0, 50.0)], 100.0) == 0.2                          # за концом стены — не в счёт
