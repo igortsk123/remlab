@@ -2,9 +2,11 @@
 workstream: mesh-pipeline
 slug: mesh-grey-top-01
 title: Серая крышка столов — пустой вид сверху в paint, детектор и лечение
-status: in_progress
+status: partial
+pause_reason: фокус владельца с 02.12 — только подтяжка стен /try (TG 3402/3416 «только пластилин»); покраска мешей v3 (paint-photo-fill-01) сменила путь, серая крышка — по её паспорту
 created: 2026-11-18
-updated: 2026-11-18
+updated: 2026-12-03
+resume_trigger: владелец снимет «только пластилин» и вернёт трек мешей; тогда сверить с plans/paint-photo-fill-01.md, не сделано ли там
 completed:
 ---
 
