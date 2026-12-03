@@ -14,7 +14,8 @@
 4. Сторож «форма сохраняется» (`podtyazhka.forma_iskazhenie`, § 16) против плана ДО шага, проёмы влезают в стену, чернил на стене не меньше, чем было; виновная стена откатывается
    (её пары снимаются, карта строится заново).
 5. `vkl_pl_proem_bez_povorota` (T-20261203-14p, совет 163 п. 1): стена, у которой проём — большая часть длины, а своей полосы (замер подтяжки, `polosy`) и уверенной своей линии нет,
-   не поворачивается: слабую линию она не берёт, её концы получают один и тот же сдвиг поперёк неё (вдоль — свободно), так что она только едет вместе с соседями."""
+   не поворачивается: слабую линию она не берёт, её концы получают один и тот же сдвиг поперёк неё (вдоль — свободно), так что она только едет вместе с соседями.
+   Так же — стена, идущая «следом» без своей полосы, при любой доле проёма (совет 167): иначе общий узел с наклонной соседкой поворачивал её вопреки сдвигу «следом»."""
 from __future__ import annotations
 
 import copy
@@ -300,6 +301,12 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
             zh['svodka']['bez_povorota'] = zh['svodka'].get('bez_povorota', 0) + len(lock)
         if R.get('pl_sled') is True:
             _sledom(nl, sts, walls, s, R)
+        if R.get('vkl_pl_proem_bez_povorota') is True:       # «следом» без своей полосы: сдвиг соседа — без поворота от общего узла
+            for i, r in enumerate(nl):
+                if i not in lock and r['status'] == 'sledom' and float(pokr.get(sts[i].id) or 0.0) < float(R['pl_proem_pokrytie_polosy']):
+                    lock.add(i)
+                    r['bez_povorota'] = True
+                    zh['svodka']['bez_povorota'] += 1
         sv = zh['svodka']
         sv['vsego'] += n
         sv['na_linii_do'] += sum(1 for r in nl if r['status'] == 'na_linii')
