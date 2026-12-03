@@ -300,11 +300,11 @@ def struktura(g: np.ndarray, maski: 'Maski', S_ref: list, s_ref: float, R: dict,
     return dlinnye(sub, s_ref, R) if sub.size else sub
 
 
-def sudya(plan: dict, g: np.ndarray, fit: dict, R: dict | None = None, maski: 'Maski | None' = None, struct: np.ndarray | None = None, ref=None, plan_ref: dict | None = None, balkony: dict | None = None) -> dict:
+def sudya(plan: dict, g: np.ndarray, fit: dict, R: dict | None = None, maski: 'Maski | None' = None, struct: np.ndarray | None = None, ref=None, plan_ref: dict | None = None, balkony: dict | None = None, bez=()) -> dict:
     """→ {'steny': {id: {'dolya','status','L_px'}}, 'list': {'P','R','S','steny_na_meste','steny_vsego'}}.
     maski — кэш масок листа (одна на оба пути); struct, ref — общая «длинная структура» и рама для полноты (общие для А и Б).
     balkony — числа и выключатели `rules/sudya_balkony.json` (по умолчанию из файла; всё выключено — расчёт как без правил): стене добавляются поля `ograzhdenie`, `okno`,
-    статус `okno_poteryano`, в списке — `steny_okno_poteryano`."""
+    статус `okno_poteryano`, в списке — `steny_okno_poteryano`. bez — id стен, которые не оцениваются и в P/S и счётчики не входят (двигал человек); в полноте R они остаются стенами плана."""
     R = R or load_rules()
     sys_path_fix()
     import sudya_balkony as SB
@@ -317,6 +317,8 @@ def sudya(plan: dict, g: np.ndarray, fit: dict, R: dict | None = None, maski: 'M
     fm = forma(plan, plan_ref, R) if plan_ref is not None else None
     steny, sumL, sumLon, sumLink, sumLstrogo = {}, 0.0, 0.0, 0.0, 0.0
     for st in S:
+        if st['id'] in bez:
+            continue
         vid = vidy.get(st['id']) or {}
         kz_ = kz_dlya(st['t_px'], R)
         off, v = _profil(maski.float_(kz_), st, R)

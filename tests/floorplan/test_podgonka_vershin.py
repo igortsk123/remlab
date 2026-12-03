@@ -143,3 +143,19 @@ def test_srok_istek_otkat_tot_zhe_obekt():
     assert sv['srok_istek'] is True and sv['srok_s'] == 2.0 and sv['otkat_celikom'] is True and zh['steny'] == []
     p3, zh3 = PV.podgonka_vershin(p, _sheet(), FIT, dict(RP, pv_srok_s=0.0))
     assert p3 is not p and 'srok_istek' not in zh3['svodka']
+
+
+def test_stena_cheloveka_i_eyo_vershiny_na_meste_do_millimetra():
+    """w5 двигал человек (на 15 см от линии листа), рядом сдвинутая w1/w2: соседи подгоняются, w5 и общие с ней вершины стоят точно."""
+    p = _sdvig(15.0)
+    _w(p, 'w1')['to'] = [815.0, 0.0]
+    _w(p, 'w2')['from'] = [815.0, 0.0]
+    p2, _zh = PV.podgonka_vershin(p, _sheet(), FIT, RP, bez=('w5',))
+    assert p2 is not p
+    for e in ('from', 'to'):
+        assert np.allclose(_w(p2, 'w5')[e], _w(p, 'w5')[e], atol=1e-3), _w(p2, 'w5')
+    konec = [tuple(_w(p, 'w5')[e]) for e in ('from', 'to')]
+    for w in p['levels'][0]['walls']:
+        for e in ('from', 'to'):
+            if tuple(w[e]) in konec:
+                assert np.allclose(_w(p2, w['id'])[e], w[e], atol=1e-3), (w['id'], e)
