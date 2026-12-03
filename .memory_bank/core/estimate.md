@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-11-18
+last_verified: 2026-12-03
 review_after: 2026-12-05
 ---
 
@@ -30,7 +30,7 @@ review_after: 2026-12-05
 - **Реф late-binding** `/go/[eid]/[iid]`: лог `link_clicks` + 302 по `link_routes`
   (пусто → прямая); мультисеть.
 - **Данные:** `contracts/estimate.ts`; `estimates`/`link_clicks`/`link_routes`;
-  `modules/estimate/`. Метрика: цели 10–13. Реклама — [[marketing-acquisition]].
+  `modules/estimate/`. Метрика: `10_calc_started`, `estimate_saved`; 11–13 — только в Метрике. Реклама — [[marketing-acquisition]].
 
 ## Калькулятор v2 (ADR-0018–0028)
 Мультикомната + параметры + формулы (golden) → смета; состояние клиентское (`lib/calc/*`,
@@ -40,7 +40,7 @@ localStorage). UX: в комнате размеры → ссылка → лид 
 
 ## Чтение ссылок (ADR-0031/0032)
 Только сервер: direct → прокси `PARSE_PROXY_URLS`; `parse-product.ts`: regex+OG → JSON-LD →
-ИИ дочитывает; неудача → ручной ввод. ⚠️ Ozon/WB — нужен анблокер; Леруа/Петрович — по свидетельству владельца читаются, в тестах кода не подтверждено.
+ИИ дочитывает; неудача → ручной ввод. ⚠️ Ozon — нужен анблокер; WB — через прокси; Леруа/Петрович — по свидетельству владельца читаются, в тестах кода не подтверждено.
 
 ## Дальше (после М5)
 М4 реклама; pricing Фаза 2 (GeoIP); ИИ-обогащение (М1 v1.1); реф-маршруты (М0).
