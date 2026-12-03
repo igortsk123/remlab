@@ -62,10 +62,10 @@ L5 = {'rooms': [
     'dims': [], 'totals': [{'label': 'Общая площадь квартиры', 'text': '41.0000'}]}
 
 
-def make_snapshot(tmp: Path, stub=STUB_P2R) -> Path:
+def make_snapshot(tmp: Path, stub=STUB_P2R, runner='# runner\n') -> Path:
     d = tmp / 'voronka' / 'versii' / '20261128-0400'
     d.mkdir(parents=True)
-    files = {'run_sb100.agent.py': '# runner\n', 'reader_v2.py': '# reader\n', 'plan_to_result.py': stub}
+    files = {'run_sb100.agent.py': runner, 'reader_v2.py': '# reader\n', 'plan_to_result.py': stub}
     for n, t in files.items():
         (d / n).write_text(t, encoding='utf-8')
     lines = [f'{te.sha_file(d / n)}  {n}' for n in files]
@@ -1067,3 +1067,77 @@ def test_srok_row_and_result_carry_effort_reason(tmp_path, sheet, monkeypatch):
     a2 = job_args(tmp_path / 'k', sheet)
     assert te.run_job(a2, fake_chain(tmp_path / 'k')) == 0                       # агент подменён без решения — поля нет
     assert 'effort' not in json.loads((Path(a2.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']
+
+
+# ── «позже» → повтор в той же папке → готово (T-20261203-15) ────────────────────────────────────────────────────────
+
+RETRY_RUNNER = r'''
+import json, os, sys
+from pathlib import Path
+a = sys.argv
+out, sid = Path(a[a.index('--out') + 1]), a[a.index('--sheets') + 1]
+if (out / 'table.tsv').exists():                                   # как боевой раннер снимка: готовый прогон не перезаписывает
+    print('отказ: в %s уже есть table.tsv — укажите другую --out (старое не перезаписываю)' % out)
+    sys.exit(2)
+mode = os.environ['TEST_RUNNER_MODE']
+d = out / sid / 'opus'
+(out / 'vetka-a').mkdir(parents=True, exist_ok=True)
+d.mkdir(parents=True, exist_ok=True)
+if mode.startswith('later'):
+    why = 'неделя 99 %% ≥ 60 %% (%s)' % mode
+    (out / 'STOP').write_text(why, encoding='utf-8')
+    (out / 'vetka-a' / 'calls.jsonl').write_text(json.dumps({'error': 'стоп пачки: ' + why}) + '\\n', encoding='utf-8')
+else:
+    (d / 'answer.txt').write_text('ответ', encoding='utf-8')
+    (d / 'plan-clean.json').write_text(os.environ['TEST_PLAN'], encoding='utf-8')
+    (d / 'guard.json').write_text(json.dumps({'исход': 'готово'}), encoding='utf-8')
+(out / 'table.tsv').write_text('# шапка\\nлист\\tOpus проверено/звонок\\n%s\\tпроверено\\n' % sid, encoding='utf-8')
+'''
+
+
+def retry_setup(tmp_path, sheet, monkeypatch, calls):
+    """Задание с НАСТОЯЩИМ `agent_step` и подставным раннером в снимке; слот очереди выключен (`no_slot`). → (аргументы, цепочка, папка etazhi, run(режим))."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setenv('TEST_PLAN', json.dumps(PLAN))
+    snap_dir = make_snapshot(tmp_path / 'snap-retry', runner=RETRY_RUNNER)
+    chain = fake_chain(tmp_path / 'chain', calls=calls)
+    chain['snapshot'] = lambda spec: te.resolve_snapshot(str(snap_dir))
+    chain['agent'] = te.agent_step
+    a = job_args(tmp_path, sheet)
+
+    def run(mode):                                              # одна попытка воркера в той же папке; отказ прошлой он убирает сам (`worker._run_job`)
+        monkeypatch.setenv('TEST_RUNNER_MODE', mode)
+        err = Path(a.workdir) / 'error.json'
+        if err.exists():
+            err.replace(err.with_name('error-prezhnij-%d.json' % len(list(err.parent.glob('error-prezhnij-*')))))
+        rc = te.run_job(a, chain)
+        return rc, json.loads(err.read_text(encoding='utf-8')) if err.exists() else None
+    return a, chain, Path(a.workdir) / 'etazhi', run
+
+
+def test_retry_after_later_in_same_folder_reaches_ready(tmp_path, sheet, monkeypatch):
+    calls = []
+    a, _chain, root, run = retry_setup(tmp_path, sheet, monkeypatch, calls)
+    rc, err = run('later-1')
+    assert rc == 3 and err['code'] == 'waiting_capacity' and 'later-1' in err['detail']
+    assert not (root / 'run-brosheno').exists()                   # первая попытка: переносить нечего
+    rc, err = run('later-2')                                      # всё ещё «позже» — причина НЫНЕШНЯЯ, а не прошлой попытки
+    assert rc == 3 and err['code'] == 'waiting_capacity' and 'later-2' in err['detail'] and 'later-1' not in err['detail']
+    rc, err = run('ok')
+    assert rc == 0 and err is None and (Path(a.workdir) / 'result.json').is_file()
+    assert 'later-1' in (root / 'run-brosheno' / 'STOP').read_text(encoding='utf-8')          # прошлые попытки целы, каждая в своей папке
+    assert 'later-2' in (root / 'run-brosheno-2' / 'STOP').read_text(encoding='utf-8')
+    assert (root / 'run-brosheno' / 'table.tsv').is_file() and not (root / 'run' / 'STOP').exists()
+    sid = next(p.name for p in (root / 'run' / 'vlm2').iterdir())
+    assert (root / 'run' / 'vlm2' / sid / 'calls.jsonl').is_file() and not (root / 'run-brosheno' / 'vlm2').exists()   # платный кэш читателей на месте
+
+
+def test_retry_keeps_finished_answer_and_does_not_read_again(tmp_path, sheet, monkeypatch):
+    """Агент ответ дал, сбой был ПОЗЖЕ (воркер остановлен, сеть) — повтор берёт тот же ответ, `run/` не трогает."""
+    a, _chain, root, run = retry_setup(tmp_path, sheet, monkeypatch, [])
+    assert run('ok')[0] == 0
+    plan = next((root / 'run').glob('*/opus/plan-clean.json'))
+    before = plan.stat().st_ino
+    (Path(a.workdir) / 'result.json').rename(Path(a.workdir) / 'result-1.json')
+    rc, err = run('later-9')                                      # позвали бы агента заново — получили бы «позже»
+    assert rc == 0 and err is None and plan.stat().st_ino == before and not (root / 'run-brosheno').exists()
