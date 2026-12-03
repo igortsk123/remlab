@@ -525,3 +525,6 @@ date	doc	reason	claims	mismatch	fixed	note
 2026-12-03	.memory_bank/core/mesh-pool.md	drift	10	2	2	
 2026-12-03	.memory_bank/core/photo-render.md	drift	10	1	1	
 2026-12-03	.memory_bank/core/podtyazhka-sten.md	drift	9	1	1	
+2026-12-03	core/data-model.md	drift	25	1	1	
+2026-12-03	.claude/rules/review-checklist.md	drift	11	1	1	
+2026-12-03	core/design-figma.md	rotation	14	0	0	
