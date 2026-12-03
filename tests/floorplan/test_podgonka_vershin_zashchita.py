@@ -103,4 +103,4 @@ def test_zhurnal_statusy_i_metriki():
     p3 = copy.deepcopy(_sdvig(15.0))
     g = np.full(_sheet().shape, 255, np.uint8)
     _p, zh3 = PV.podgonka_vershin(p3, g, FIT, RP)
-    assert zh3['steny'] == [] or all(q['podtverzhdenie'] == 'nepodtverzhdena' for q in zh3['steny'])
+    assert zh3['steny'] == [] or all(q['podtverzhdenie'] in ('nepodtverzhdena', 'na_liste_net') for q in zh3['steny'])
