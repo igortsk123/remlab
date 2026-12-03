@@ -118,3 +118,82 @@ def test_srok_istek_otkat_tot_zhe_obekt():
 def test_srok_v_pravilah():
     r0 = PL.load_rules()
     assert 0 < r0["pl_srok_s"] <= 600 and "_why_pl_srok_s" in r0
+
+
+# --- стена-проём без своей полосы не поворачивается (T-20261203-14p, совет 163 п. 1) ---
+# Комната 3×2,5 м (a, g, c, b) с дверной стенкой b (проём 70 %) и её продолжениями e (вверх) и f (вниз).
+PROEM_WALLS = {'e': ((400, 0), (400, 200)), 'b': ((400, 200), (400, 450)), 'f': ((400, 450), (400, 650)),
+               'a': ((100, 200), (400, 200)), 'c': ((100, 450), (400, 450)), 'g': ((100, 200), (100, 450))}
+
+
+def _proem_plan():
+    return {'units': 'cm', 'levels': [{'walls': [{'id': i, 'from': list(p), 'to': list(q), 'kind': 'interior', 'thickness': 15.0} for i, (p, q) in PROEM_WALLS.items()],
+                                       'openings': [{'wall': 'b', 'offset': 40.0, 'width': 175.0, 'type': 'door'}]}]}
+
+
+def _proem_sheet(linii):
+    """лист: {id: (начало, конец) линии в см плана}; стены без записи на листе не нарисованы."""
+    import cv2
+    from test_poisk_formy import SHAPE, _px
+    img = np.full(SHAPE, 255, np.uint8)
+    for a, b in linii.values():
+        cv2.line(img, tuple(int(round(v)) for v in _px(a)), tuple(int(round(v)) for v in _px(b)), 0, 10, cv2.LINE_AA)
+    return img
+
+
+def _naklon(plan, wid):
+    """угол стены от вертикали, градусы."""
+    w = next(q for q in plan['levels'][0]['walls'] if q['id'] == wid)
+    return float(np.degrees(np.arctan2(abs(w['to'][0] - w['from'][0]), abs(w['to'][1] - w['from'][1]))))
+
+
+def _dva(linii, polosy=None, **dop):
+    g = _proem_sheet(linii)
+    vykl = PL.plastilin(_proem_plan(), g, FIT, dict(RP, vkl_pl_proem_bez_povorota=False, **dop), Rp=_forma_rules(), polosy=polosy)
+    vkl = PL.plastilin(_proem_plan(), g, FIT, dict(RP, vkl_pl_proem_bez_povorota=True, **dop), Rp=_forma_rules(), polosy=polosy)
+    return vykl, vkl
+
+
+def test_proem_bez_polosy_ne_povorachivaetsya():
+    """b на листе не нарисована, верхнее продолжение e лежит на 15 см правее: без правила узел b–e уезжает один и b поворачивается; с правилом b сдвигается целиком, угол тот же, e встаёт на линию."""
+    linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'f', 'e')}
+    linii['e'] = ((415, 0), (415, 200))
+    (p0, zh0), (p1, zh1) = _dva(linii, pl_sled=False)                   # без «следом»: соосное продолжение иначе само получает сдвиг соседа, а проверяем поворот от узла соседа
+    assert 'bez_povorota' not in zh0['svodka']
+    assert _naklon(p0, 'b') > 2.0, _naklon(p0, 'b')
+    assert _naklon(p1, 'b') < 0.3, _naklon(p1, 'b')
+    assert zh1['svodka']['bez_povorota'] == 1
+    x = next(q for q in p1['levels'][0]['walls'] if q['id'] == 'b')
+    assert x['from'][0] > 405 and x['to'][0] > 405                      # едет вместе с соседом, а не стоит
+    assert _naklon(p1, 'e') < 0.5
+
+
+def test_proem_so_svoej_polosoj_povorachivaetsya_kak_ranshe():
+    """у той же стены-проёма своя полоса есть (сплошная, наклонена на ~5°): правило молчит, стена поворачивается как раньше."""
+    linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'f', 'e')}
+    linii['e'] = ((418, 0), (418, 200))
+    linii['b'] = ((418, 200), (395, 450))
+    (p0, _zh0), (p1, zh1) = _dva(linii)
+    assert _naklon(p0, 'b') > 2.0, _naklon(p0, 'b')
+    assert zh1['svodka']['bez_povorota'] == 0
+    assert p1 == p0
+
+
+def test_proem_s_polosoj_podtyazhki_ugol_ne_derzhim():
+    """подтяжка нашла у стены-проёма полосу (покрытие ≥ порога) — правило молчит, даже если своей линии пластилин не видит; покрытие ниже порога — держит угол."""
+    linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'f', 'e')}
+    linii['e'] = ((415, 0), (415, 200))
+
+    def zamer(p):
+        return [{'id': 'b', 'uroven': 0, 'polosa_zamer': {'pokrytie': p}}]
+    (p0, _z0), (p1, zh1) = _dva(linii, polosy=zamer(1.0), pl_sled=False)
+    assert zh1['svodka']['bez_povorota'] == 0 and p1 == p0 and _naklon(p1, 'b') > 2.0
+    (_p0, _z0), (p2, zh2) = _dva(linii, polosy=zamer(0.33), pl_sled=False)
+    assert zh2['svodka']['bez_povorota'] == 1 and _naklon(p2, 'b') < 0.3
+
+
+def test_proem_dolya_i_vyklyuchatel_v_pravilah():
+    r0 = PL.load_rules()
+    assert r0['vkl_pl_proem_bez_povorota'] is False and 0 < r0['pl_proem_bolshe'] < 1 and 0 < r0['pl_proem_pokrytie_polosy'] <= 1 and r0['pl_dolya_min'] <= r0['pl_proem_dolya_linii'] <= 1
+    assert PL._dolya_proema([(10.0, 30.0), (20.0, 40.0)], 100.0) == 0.5            # наложившиеся проёмы не считаются дважды
+    assert PL._dolya_proema([(80.0, 50.0)], 100.0) == 0.2                          # за концом стены — не в счёт

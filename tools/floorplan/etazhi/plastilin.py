@@ -12,7 +12,9 @@
 3. Карта изгиба ПЛАНА — MLS (подобие, локально жёсткая) по парам «точка стены → точка её линии»; гнём весь план (концы стен, комнаты, мебель), не лист. Стена без линии не даёт пары
    и идёт за соседями по карте.
 4. Сторож «форма сохраняется» (`podtyazhka.forma_iskazhenie`, § 16) против плана ДО шага, проёмы влезают в стену, чернил на стене не меньше, чем было; виновная стена откатывается
-   (её пары снимаются, карта строится заново)."""
+   (её пары снимаются, карта строится заново).
+5. `vkl_pl_proem_bez_povorota` (T-20261203-14p, совет 163 п. 1): стена, у которой проём — большая часть длины, а своей полосы (замер подтяжки, `polosy`) и уверенной своей линии нет,
+   не поворачивается: слабую линию она не берёт, её концы получают один и тот же сдвиг поперёк неё (вдоль — свободно), так что она только едет вместе с соседями."""
 from __future__ import annotations
 
 import copy
@@ -195,13 +197,65 @@ def _tochki(pair, st, wcm_i, topx_inv):
     pass
 
 
+def _dolya_proema(opens_i, Lcm):
+    """доля длины стены (см), занятая проёмами [(offset, width)]; наложившиеся не считаются дважды."""
+    tot = konec = 0.0
+    for a, b in sorted((off, off + wd) for off, wd in opens_i or []):
+        a, b = max(a, konec, 0.0), min(b, Lcm)
+        if b > a:
+            tot += b - a
+            konec = b
+    return tot / max(Lcm, 1e-9)
+
+
+def _bez_povorota(nl, sts, opens, R, pokrytie):
+    """номера стен, которым не меняем угол: проём длиннее pl_proem_bolshe стены И нет полосы подтяжки (pokrytie {id: доля} < pl_proem_pokrytie_polosy или не мерено)
+    И нет уверенной своей линии (нет линии или доля чернил на ней < pl_proem_dolya_linii). Слабую линию, к которой такая стена тянулась бы, снимаем. Стены человека ('zamorozhena') не касаемся."""
+    out = set()
+    for i, r in enumerate(nl):
+        if r['status'] == 'zamorozhena' or _dolya_proema(opens.get(i), sts[i].Lcm) <= float(R['pl_proem_bolshe']):
+            continue
+        if r['status'] != 'net_linii' and float(r.get('dolya') or 0.0) >= float(R['pl_proem_dolya_linii']):
+            continue
+        if float(pokrytie.get(sts[i].id) or 0.0) >= float(R['pl_proem_pokrytie_polosy']):
+            continue
+        out.add(i)
+        r['bez_povorota'] = True
+        if r['status'] == 'tyanetsya':
+            r.update(status='net_linii', status_linii='tyanetsya', prichina='проём без своей полосы: угол не меняем')
+    return out
+
+
+def _derzhat_ugol(smesh, A, lam, idx, wcm, lock):
+    """смещения узлов, при которых стены lock не поворачиваются: (d_b − d_a)·n = 0. Ближайшие к найденным по весу линий узла (A + λ): узел со своей линией поперёк стены стоит на ней, узел без неё едет за ним."""
+    uzly = sorted({idx[(i, e)] for i in lock for e in (0, 1)})
+    poz = {j: q for q, j in enumerate(uzly)}
+    m, c = 2 * len(uzly), len(lock)
+    K = np.zeros((m, m))
+    C = np.zeros((c, m))
+    d0 = np.concatenate([smesh[j] for j in uzly])
+    for j, q in poz.items():
+        K[2 * q:2 * q + 2, 2 * q:2 * q + 2] = A[j] + lam * np.eye(2)
+    for row, i in enumerate(sorted(lock)):
+        u = wcm[i][1] - wcm[i][0]
+        nn = np.array([-u[1], u[0]]) / max(float(np.hypot(*u)), 1e-9)
+        for e, znak in ((0, -1.0), (1, 1.0)):
+            q = poz[idx[(i, e)]]
+            C[row, 2 * q:2 * q + 2] += znak * nn
+    kkt = np.block([[K, C.T], [C, np.zeros((c, c))]])
+    d = np.linalg.lstsq(kkt, np.concatenate([K @ d0, np.zeros(c)]), rcond=None)[0][:m]
+    out = smesh.copy()
+    out[uzly] = d.reshape(-1, 2)
+    return out
+
+
 def _mls(X, a, b, eps, alpha):
     import vypryamlenie as VYP
     return VYP._mls(np.asarray(X, float), a, b, eps, alpha, 'podobie', 0.0)
 
 
-def plastilin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic):
-    """См. модуль. bez — id стен, которые не трогаем (двигал человек). → (план, журнал).
+def plastilin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic, polosy=None):
+    """См. модуль. bez — id стен, которые не трогаем (двигал человек); polosy — записи стен из журнала подтяжки ({'id','uroven','polosa_zamer':{'pokrytie'}}), нужны только правилу стен-проёмов. → (план, журнал).
     Срок шага `pl_srok_s` (с, 0 — без срока): вышел — откат, план — ТОТ ЖЕ объект, что вошёл, в журнале svodka.srok_istek (чистая функция: на диск не пишет, запись — у вызывающего)."""
     R = R or load_rules()
     zh = {'steny': [], 'svodka': {'vsego': 0, 'na_linii_do': 0, 'na_linii_posle': 0, 'opory': 0, 'tyanetsya': 0, 'bez_linii': 0, 'nejasno': 0, 'otkat': 0}}
@@ -217,14 +271,14 @@ def plastilin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic):
         if chasy() - t0 > srok_s:
             raise SrokIstek(chto)
     try:
-        return _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok if srok_s > 0 else None)
+        return _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok if srok_s > 0 else None, polosy)
     except SrokIstek:
         sv = dict(zh['svodka'])
         sv.update(srok_istek=True, srok_s=srok_s, proshlo_s=round(chasy() - t0, 1), etap=etap[0], otkat_celikom=True, tyanetsya=0, otkat=0, na_linii_posle=sv.get('na_linii_do', 0))
         return plan, {'steny': [], 'svodka': sv, 'srok_istek': True}
 
 
-def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok):
+def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
     import tolshchina as TL
     PT = _pt()
     Rp = Rp or PT.load_rules()
@@ -239,6 +293,11 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok):
             continue
         sts = [_Stena(walls[i], wcm[i], opens.get(i), topx, s, k, R) for i in range(n)]
         nl = [nayti_liniyu(dt, st, s, R, srok) if walls[i].get('id') not in zapret else {'status': 'zamorozhena'} for i, st in enumerate(sts)]
+        lock = set()
+        if R.get('vkl_pl_proem_bez_povorota') is True:
+            pokr = {s_.get('id'): (s_.get('polosa_zamer') or {}).get('pokrytie') for s_ in polosy or [] if s_.get('uroven', 0) == li}
+            lock = _bez_povorota(nl, sts, opens, R, pokr)
+            zh['svodka']['bez_povorota'] = zh['svodka'].get('bez_povorota', 0) + len(lock)
         if R.get('pl_sled') is True:
             _sledom(nl, sts, walls, s, R)
         sv = zh['svodka']
@@ -286,6 +345,13 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok):
                 break
             if R.get('pl_garmonika') is True:                # узлы без своих линий идут за соседями по стенам (среднее по соседям: короткая стена у сдвинутого угла едет, а не поворачивается)
                 smesh = _garmonika(len(cent), idx, n, smesh, imeet)
+            if lock:                                         # проём без своей полосы: оба конца — один сдвиг поперёк, остальные свободные узлы заново идут за соседями
+                smesh = _derzhat_ugol(smesh, A, lam, idx, wcm, lock)
+                imeet = imeet.copy()
+                imeet[[idx[(i, e)] for i in lock for e in (0, 1)]] = True
+                if R.get('pl_garmonika') is True:
+                    smesh = _garmonika(len(cent), idx, n, smesh, imeet)
+            if R.get('pl_garmonika') is True:
                 a_src, b_dst = cent, cent + smesh
             else:
                 a_src = cent[imeet]

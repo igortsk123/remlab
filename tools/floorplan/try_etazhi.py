@@ -2765,7 +2765,7 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
             Rpl = PL.load_rules(pl_switch)
             if PL.vklyucheno(Rpl):
                 t_pl = time.time()
-                plan3, plast = PL.plastilin(plan2, g_pt, fit_pt, Rpl, Rp=R, bez=zam)
+                plan3, plast = PL.plastilin(plan2, g_pt, fit_pt, Rpl, Rp=R, bez=zam, polosy=zh.get('steny'))
                 log('подтяжка стен: пластилин %.1f с — на своей линии %s → %s из %s, тянется %s, откатов %s' % (
                     time.time() - t_pl, plast['svodka']['na_linii_do'], plast['svodka']['na_linii_posle'], plast['svodka']['vsego'], plast['svodka']['tyanetsya'], plast['svodka']['otkat'])
                     + ((' — СРОК %g с вышел (%s), откат: план как до пластилина' % (plast['svodka']['srok_s'], plast['svodka']['etap'])) if plast['svodka'].get('srok_istek') else ''))
