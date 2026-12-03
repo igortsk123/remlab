@@ -73,13 +73,14 @@ def test_naklon_bolshe_7_s_podtverzhdeniem_povorachivaetsya():
             a, b = (250, 0), (350, 600)
         cv2.line(img, tuple(int(round(v)) for v in _px(a)), tuple(int(round(v)) for v in _px(b)), 0, 10, cv2.LINE_AA)
     p = _plan()
-    p2, zh = PV.podgonka_vershin(p, img, FIT, RP)
+    RP0 = dict(RP, pv_pryamye_ugly=False)                         # механизм подтверждённого нового направления — при выключенном правиле «прямые углы жёстко» (T-14e: там одна косая стена выпрямляется)
+    p2, zh = PV.podgonka_vershin(p, img, FIT, RP0)
     w = _w(p2, 'w5')
     ang = np.degrees(np.arctan2(abs(w['to'][0] - w['from'][0]), abs(w['to'][1] - w['from'][1])))
     assert ang >= 7.4, (ang, w)                                   # больше предела 7° (точный угол полосы 9,5°: полоса 10 px — цена плоская у края)
     q = next(x for x in zh['steny'] if x['id'] == 'w5')
     assert q['novoe_napravlenie'] is True and abs(q['povorot_grad']) >= 7.4
-    sm = RP.copy()
+    sm = RP0.copy()
     sm['pv_ugol_grad'] = 7.0                                     # лимит 7° — не поворачивается (прежнее поведение)
     p3, _ = PV.podgonka_vershin(p, img, FIT, sm)
     w3 = _w(p3, 'w5')
@@ -142,3 +143,19 @@ def test_srok_istek_otkat_tot_zhe_obekt():
     assert sv['srok_istek'] is True and sv['srok_s'] == 2.0 and sv['otkat_celikom'] is True and zh['steny'] == []
     p3, zh3 = PV.podgonka_vershin(p, _sheet(), FIT, dict(RP, pv_srok_s=0.0))
     assert p3 is not p and 'srok_istek' not in zh3['svodka']
+
+
+def test_stena_cheloveka_i_eyo_vershiny_na_meste_do_millimetra():
+    """w5 двигал человек (на 15 см от линии листа), рядом сдвинутая w1/w2: соседи подгоняются, w5 и общие с ней вершины стоят точно."""
+    p = _sdvig(15.0)
+    _w(p, 'w1')['to'] = [815.0, 0.0]
+    _w(p, 'w2')['from'] = [815.0, 0.0]
+    p2, _zh = PV.podgonka_vershin(p, _sheet(), FIT, RP, bez=('w5',))
+    assert p2 is not p
+    for e in ('from', 'to'):
+        assert np.allclose(_w(p2, 'w5')[e], _w(p, 'w5')[e], atol=1e-3), _w(p2, 'w5')
+    konec = [tuple(_w(p, 'w5')[e]) for e in ('from', 'to')]
+    for w in p['levels'][0]['walls']:
+        for e in ('from', 'to'):
+            if tuple(w[e]) in konec:
+                assert np.allclose(_w(p2, w['id'])[e], w[e], atol=1e-3), (w['id'], e)
