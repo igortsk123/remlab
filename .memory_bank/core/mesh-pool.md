@@ -17,9 +17,9 @@ review_after: 2026-12-05
 **Запуск и остановка прогона — [[mesh-run]].**
 
 **Что это.** Группы Salad (`tools/scout/salad/`): форма — `trial-trellis2-*` (TRELLIS.2), фото — `render-4090m13`; Hunyuan `mesh-q-low-1` снята 07.11.
-Тариф, окно, цена — ТОЛЬКО `tools/scout/rules/salad-groups.json` (ADR-0177). Путь меша — [[mesh-pipeline]].
+Тариф, окно, цена — `tools/scout/rules/salad-groups.json` (ADR-0177), пробные — `trellis_trial.py`. Путь меша — [[mesh-pipeline]].
 
-**Карты (ADR-0315, Hunyuan — история):** ≥16 ГБ, кроме 50xx/4090; тариф только `low` (TG 2626).
+**Карты (ADR-0315, Hunyuan — история):** ≥16 ГБ, не 50xx/4090; меши `low`, фото medium (TG 2626).
 Фильтр ОЗУ выключен (`node_ram.min_gb 0`, ADR-0316): обрывы — вытеснение тарифом, не OOM. Квота 50 реплик; GPU/образ — новой группой (`recreate_group.py`).
 
 **Транспорт (ADR-0317):** очередь Salad (Job Queue) — группа с `queue_connection` при создании, посредник `queue_proxy.py` (порт 8001)

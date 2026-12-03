@@ -27,7 +27,7 @@ review_after: 2026-12-10
 4. «Ок» владельца → код: группы в движке (`services/planner-solver/planner/bedroom.py:_solve_groups`); листы «было | стало».
 
 ## Проходы
-Принято ADR-0394 (TG 790), в коде — `services/planner-solver/rules/occupancy.json` (`clearances.*`, `_profiles`), тест `services/planner-solver/tests/test_passage_norms.py`.
+Принято ADR-0394 (TG 790), в коде — `services/planner-solver/rules/occupancy.json` (`distances_cm.clearances.*`, `_profiles`), тест `services/planner-solver/tests/test_passage_norms.py`.
 Норм «по м²» нет: площадь и ширина выбирают состав, проход — одна норма: цель · допуск `compact` · жёсткий минимум.
 Сперва уходят предметы, потом допуск. RU-обычная: бок кровати и путь к окну 50, распашной шкаф и ящики 70, купе 50 (диван–столик — `distances_cm.coffee_table_reach_abs_min` 30)
 (Пособие к СНиП 2.08.01-89 п. 3.1). M4(2) 75 и M4(3) 100 — только жильё «доступное». Пороги внедрены для спальни и прихожей (ADR-0394).

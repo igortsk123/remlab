@@ -16,7 +16,7 @@ review_after: 2026-12-15
 
 ## Шаги (`tools/floorplan/try_etazhi.py`, числа — `etazhi/rules/*.json`)
 - **Подтяжка** `tools/floorplan/etazhi/podtyazhka.py`: Б + полоса (`polosa.py`) и «форма сохраняется» ВКЛ; шаг 0 ВЫКЛ.
-- **Поиск формы** `vypryamlenie.py:poisk_formy` ВКЛ; допуск 0,20 м (больший теряет опору).
+- **Поиск формы** `vypryamlenie.py:poisk_formy` ВКЛ (пороги — `tools/floorplan/etazhi/rules/vypryamlenie.json`).
 - **Пластилин** `tools/floorplan/etazhi/plastilin.py` ВКЛ (3ce9fb0ab): стена → своя полоса листа, 0,30 м, толщина ±60 %, угол ≤ 7°, соосные — цепочкой; срок 300 с + откат.
 - **Подгонка общих вершин** `tools/floorplan/etazhi/podgonka_vershin.py` (least_squares, защита уверенных стен, статусы) — в main **ВЫКЛ**.
 - Реестр правил: `tools/scout/rules/rule-registry.json` (R-TRY-PODTYAZHKA-*, R-TRY-PLASTILIN, R-TRY-PODGONKA-VERSHIN).

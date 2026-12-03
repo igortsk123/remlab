@@ -27,7 +27,7 @@ API (`catalog_api_sync.py`, ежедневно, ADR-0239) — `charge`, пуст
 `in_stock` (`stock_truth.reconcile()`).
 
 **Дельта (`load3.py:HASH_VERSION` = 10; смена правил `dim_resolver` — подъём, сторож `RULES_FINGERPRINT`):** text/geometry/image/attrs → `stale`
-(commercial и image_hd — счётчики), смена контракта → baseline. Исчез → `missing`, 3 дня → `archived`.
+(commercial и image_hd — счётчики), смена контракта → baseline. Исчез → `missing`; 3 прогона подряд (`missing_runs`) → `archived`.
 Порог «< 70 %» — по магазину против последнего успеха (`catalog_import_runs`).
 Карантин фидов — `feed_guard.py` (30–54 ч `degraded` грузится; `stale/broken/empty` — пропуск). Обогащение `enrich.py --vision` — ежедневно (кроме `openai.off`), ≤200, сперва товары банков (`enrich.py:daily_pick`).
 

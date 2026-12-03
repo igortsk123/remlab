@@ -148,9 +148,9 @@ source: manual
 | `chosen` | `styleId.optional()` | что выбрал в итоге; у `style_change` — новый стиль |
 
 **Что происходит на сервере**
-- **Статус** — `autoStatusFor` (`contracts/send.ts:48`) уже даёт «выбирает» (`engaged`) любому виду, кроме «открыл». Правка не нужна.
+- **Статус** — `autoStatusFor` (`contracts/send.ts`) уже даёт «выбирает» (`engaged`) любому виду, кроме «открыл». Правка не нужна.
 - **Антишум.** Повтор `quiz_done` («Изменить ответы») отсекается за 30 минут ключом `send-quiz:<sendId>:quiz_done` через
-  `store.claimDedup` (`modules/sends/service.ts:97`). Окно — новая константа `QUIZ_DEDUP_MS = 30 * MIN`, у кликов окно 2 минуты
+  `store.claimDedup` (`modules/sends/service.ts`). Окно — новая константа `QUIZ_DEDUP_MS = 30 * MIN`, у кликов окно 2 минуты
   (ADR-0330 п.4). `style_change` идёт в общую 30-минутную сводку, как `variant_view`: ветка `summaryDueAt`, `modules/sends/service.ts:recordBuyerEvent`.
 - **Защита.** `recordBuyerEvent` пропускает новые поля только из словарей. `keepKnown` им не нужен: имён товаров в них нет.
 

@@ -38,6 +38,6 @@ CLIP) не согласны, порог «≥ 6» невалиден — дет�
 **14.10 (ADR-0269):** стенд по осям (`tools/scout/style_axes.py`); главный — нынешний метод.
 
 **29.10:** отметки стиля человеком — Tier 2. **12.11 (ADR-0412):** поверх балла — калибровка по разметке (`tools/scout/style_calib.py`,
-`tools/scout/rules/style-calibration.json`, порог 6,6); меняет ленты /demo, не банк и туры.
+`tools/scout/rules/style-calibration.json`; порог 6,6 — в demo-swap); меняет ленты /demo, не банк и туры.
 
 **Tier 2:** ../domain/interior-styles.md
