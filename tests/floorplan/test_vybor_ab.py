@@ -99,6 +99,14 @@ def test_raznye_mesta_plan_celikom_a_ne_smes():
     assert zh['rezhim'] == 'celikom_a' and fit == fb, zh
 
 
+def test_b_ot_drugogo_polozheniya_beretsya_celikom():
+    a = peregorodka(dom(), 400, 445)
+    b = peregorodka(dom(), 700, 745)                      # без признака это смесь по группам (первый тест)
+    plan, _fit, zh = V.vybor_grupp(sheet(), dom(), a, FIT, b, FIT, R, start_rezhim='ot_chamfer')
+    assert zh['rezhim'].startswith('celikom_') and (plan is a or plan is b), zh
+    assert V.vybor_grupp(sheet(), dom(), a, FIT, b, FIT, R, start_rezhim='obychnyj')[2]['rezhim'] == 'po_gruppam'
+
+
 def test_balkon_pri_ravenstve_kak_u_a():
     rovno = [(300.0, 'na_meste', 1.0, 'na_meste', 1.0)]
     assert V.reshenie_gruppy(rovno, True, 0.1)[0] == 'a'
@@ -118,4 +126,8 @@ def test_sajt_mimo_tri_usloviya():
     assert not V.sajt_mimo(_sud(0, 29), True, 0.2, R)['srabotal']                    # то же место
     assert not V.sajt_mimo(_sud(0, 29), None, 0.2, R)['srabotal']                    # положения нет
     assert not V.sajt_mimo(_sud(0, 29), False, 0.01, R)['srabotal']                  # нет отрыва от второго
+    assert not V.sajt_mimo(_sud(0, 29), False, 0.01, R, status='ne_udalos')['srabotal']
+    assert V.sajt_mimo(_sud(0, 29), False, -0.04, R, status='uverenno')['srabotal']   # подтверждено подписями — отрыв не нужен
+    assert not V.sajt_mimo(_sud(20, 29), False, -0.04, R, status='uverenno')['srabotal']
+    assert not V.sajt_mimo(_sud(0, 29), True, -0.04, R, status='uverenno')['srabotal']
     assert not V.sajt_mimo(_sud(0, 29), False, 0.2, dict(R, vkl_sajt_mimo=False))['srabotal']

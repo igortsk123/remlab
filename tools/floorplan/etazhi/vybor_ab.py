@@ -3,11 +3,13 @@
 ЗАЧЕМ. Новый путь (chamfer + подгонка углов) выигрывает там, где сайт положил план мимо квартиры, но портит часть листов, где сайт был прав: балконную стену тянет на перила или раму,
 идёт полпути, сдвигает стены на несколько точек. Оценка листа целиком этого не видит — решать надо по частям, и по умолчанию не хуже того, что уже есть на сайте.
 
-Правило 1 (`vkl_sajt_mimo`): признак «сайт не нашёл квартиру» = независимый судья принял у А меньше `sm_dolya_max` стен И chamfer нашёл ДРУГОЕ место с отрывом от второго кандидата.
+Правило 1 (`vkl_sajt_mimo`): признак «сайт не нашёл квартиру» = независимый судья принял у А меньше `sm_dolya_max` стен И chamfer нашёл ДРУГОЕ место И это место однозначно: итог поиска из `sm_statusy_bez_otryva` (подписи площадей подтвердили,
+равного соперника нет — тогда числовой отрыв ни о чём не говорит, бывает и отрицательным) или отрыв оценки от второго кандидата не меньше `sm_otryv_min`.
 Правило 2 (`vkl_vybor_grupp`): группа стен — прямая цепочка (общий узел, угол < `vg_ugol_grad`). Группа остаётся как у А, если судья принял у А стену, которую не принял у Б, или доля Б по длине
 хуже на ≥ `vg_porog`; иначе Б. Балконная группа берётся из Б, только если судья принял в новом месте стену, не принятую у А (его тонкая черта ограждения), иначе как у А.
 Узел между группами из разных вариантов — пересечение их прямых. Геометрия сломалась (пересечения, схлопнутая стена, контур комнаты) — виновные группы возвращаются к А.
 А и Б в РАЗНЫХ местах листа (медиана расхождения концов > `vg_odno_mesto_cm`) — стены не смешиваются: берётся один план целиком, Б только при заметно большей принятой доле.
+То же, если подгонка Б стартовала от найденного chamfer'ом положения, а не от сайта (`vg_celikom_starty`): привязка сайта там не принята.
 
 Судья — `sudya_nezavisimyj` с тонкой чертой балконов и «окном» (14j), здесь он и выбирает, и меряет: приёмка шага — только глазом по кадрам.
 Числа — `rules/vybor_ab.json`. Выключено → возвращается А/Б как были. В конвейер /try не встроено."""
@@ -46,14 +48,15 @@ def dolya_sten(sd: dict) -> float:
     return sd['list']['steny_na_meste'] / n if n else 0.0
 
 
-def sajt_mimo(sd_a: dict, odno_mesto, otryv, R=None) -> dict:
-    """sd_a — суд итога А; odno_mesto — найденное chamfer'ом положение совпадает с привязкой сайта (None — положения нет); otryv — оценка второго кандидата минус лучшего (None — соперника нет).
+def sajt_mimo(sd_a: dict, odno_mesto, otryv, R=None, status=None) -> dict:
+    """sd_a — суд итога А; odno_mesto — найденное chamfer'ом положение совпадает с привязкой сайта (None — положения нет); otryv — оценка второго кандидата минус лучшего (None — соперника нет);
+    status — итог поиска chamfer.
     → {'srabotal', 'dolya_a', 'odno_mesto', 'otryv', 'vyklyucheno'?}."""
     R = R or load_rules()
     out = {'srabotal': False, 'dolya_a': round(dolya_sten(sd_a), 3), 'odno_mesto': odno_mesto, 'otryv': None if otryv is None else round(float(otryv), 3)}
     if not R.get('vkl_sajt_mimo'):
         return dict(out, vyklyucheno=True)
-    out['srabotal'] = bool(out['dolya_a'] < float(R['sm_dolya_max']) and odno_mesto is False and (otryv is None or float(otryv) >= float(R['sm_otryv_min'])))
+    out['srabotal'] = bool(out['dolya_a'] < float(R['sm_dolya_max']) and odno_mesto is False and (status in R['sm_statusy_bez_otryva'] or otryv is None or float(otryv) >= float(R['sm_otryv_min'])))
     return out
 
 
@@ -161,8 +164,8 @@ def _uzel(q, inc, istochnik, kontsy, X_a, idx, R):
     return x
 
 
-def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None) -> tuple[dict, dict, dict]:
-    """→ (план, привязка, журнал). do — план агента (эталон формы судьи). Выключено → Б как есть."""
+def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=None) -> tuple[dict, dict, dict]:
+    """→ (план, привязка, журнал). do — план агента (эталон формы судьи). start_rezhim — откуда стартовала подгонка Б (`svodka.start.rezhim`). Выключено → Б как есть."""
     R = R or load_rules()
     if not R.get('vkl_vybor_grupp'):
         return pb, fb, {'vyklyucheno': True}
@@ -175,7 +178,7 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None) -> tuple[dict, 
         return sum(x['L_px'] for x in v if x['status'] == 'na_meste') / L if L > 0 else 0.0
     rash = rashozhdenie_cm(pa, fa, pb, fb)
     zh = {'rashozhdenie_cm': round(rash, 1), 'dolya_a': round(dolya_dliny(sa), 3), 'dolya_b': round(dolya_dliny(sb), 3)}
-    if rash > float(R['vg_odno_mesto_cm']):
+    if rash > float(R['vg_odno_mesto_cm']) or start_rezhim in R['vg_celikom_starty']:     # Б построен от другого положения — стены А ему не соседи
         b = zh['dolya_b'] >= zh['dolya_a'] + float(R['vg_celikom_porog'])
         zh.update(rezhim='celikom_b' if b else 'celikom_a')
         return (pb, fb, zh) if b else (pa, fa, zh)
