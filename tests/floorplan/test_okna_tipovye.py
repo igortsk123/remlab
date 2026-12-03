@@ -80,8 +80,14 @@ def test_privodit_k_tipovoj_centr_na_meste():
 
 
 def test_do_lista_bolshe_15_sm_ne_trogaem():
-    p2, rep = OT.primenit(plan([(2.0, 1.43)]), list_zalivka([(1.5, 2.5)]), FIT)    # на листе 1,0 м: 1,5 — по 25 см за краями
+    p2, rep = OT.primenit(plan([(2.0, 1.43)]), list_zalivka([(1.5, 2.8)]), FIT)    # окно на листе сдвинуто на 15 см: ни одна типовая вокруг того же центра не встаёт
     assert shiriny(p2) == [1.43] and rep['okna'][0]['prichina'] == 'до листа больше 15 см'
+
+
+@pytest.mark.parametrize('prochitano', [1.65, 1.6])                       # 1,6 — ближайшая к прочитанной 1,5, но по листу 1,8
+def test_shirina_po_listu_a_ne_po_prochitannoj(prochitano):
+    p2, rep = OT.primenit(plan([(2.0, prochitano)]), list_zalivka([(1.17, 2.84)]), FIT)          # на листе 1,66 → 1,8 (худший край 7 см), не 1,5 (8 см)
+    assert shiriny(p2) == [1.8] and rep['privedeno'] == 1
 
 
 def test_uzhe_tipovaya():
@@ -91,10 +97,10 @@ def test_uzhe_tipovaya():
 
 
 def test_pochti_ravnye_na_odnoj_stene_odnoj_shiriny():
-    p2, rep = OT.primenit(plan([(1.5, 1.38), (4.0, 1.5)]), list_zalivka([(0.77, 2.23), (3.25, 4.75)]), FIT)
-    assert shiriny(p2) == [1.5, 1.5] and centry(p2) == [1.5, 4.0] and rep['privedeno'] == 1 and rep['uzhe'] == 1
-    odno, _r = OT.primenit(plan([(1.5, 1.38)]), list_zalivka([(0.77, 2.23)]), FIT)
-    assert shiriny(odno) == [1.35]                                                 # одно и то же окно без соседа — своя ближайшая
+    p2, rep = OT.primenit(plan([(1.5, 1.38), (4.0, 1.48)]), list_zalivka([(0.8, 2.2), (3.25, 4.75)]), FIT)          # на листе 1,40 и 1,50: худший край по обоим меньше у 1,5
+    assert shiriny(p2) == [1.5, 1.5] and centry(p2) == [1.5, 4.0] and rep['privedeno'] == 2
+    odno, _r = OT.primenit(plan([(1.5, 1.38)]), list_zalivka([(0.8, 2.2)]), FIT)
+    assert shiriny(odno) == [1.35]                                                 # то же окно без соседа — своя по листу
 
 
 def test_osteklenie_balkona_ne_okno():

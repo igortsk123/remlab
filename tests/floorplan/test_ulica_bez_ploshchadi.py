@@ -52,17 +52,17 @@ def test_plohoj_lovitsya_po_nomeru_s_kirillicej_i_latinicej(po_tochke, kak):
     got = svyazat(po_tochke=po_tochke)
     assert list(got) == ['r2a']
     v = got['r2a']
-    assert v['imya'] == 'Лоджия 2a' and v['ulica'] is True and v['metka'] == '2a' and v['kak'] == kak
+    assert v['imya'] == 'Лоджия' and v['ulica'] is True and v['kak'] == kak                          # одно слово, без номера листа (TG 2334)
 
 
 def test_po_tochke_kogda_nomera_v_otvete_net():
     got = svyazat(otvet=plan(imena=('2', 'Помещение'), notes=''), po_tochke={1: ('r2a', True)})
-    assert got['r2a']['kak'] == 'по точке' and got['r2a']['imya'] == 'Балкон 2a'                      # слова у этого номера в ответе нет → по виду читателя
+    assert got['r2a']['kak'] == 'по точке' and got['r2a']['imya'] == 'Балкон'                         # слова у этого номера в ответе нет → по виду читателя
 
 
-def test_nash_nomer_ne_s_lista_v_imya_ne_idet():
+def test_nash_nomer_ne_s_lista_ne_ishchetsya_v_otvete():
     got = svyazat(otvet=plan(imena=('2', '')), nomera=nom(metka='3', otkuda='nash'), po_tochke={1: ('r2a', True)})
-    assert got['r2a']['imya'] == 'Балкон' and got['r2a']['metka'] is None
+    assert got['r2a']['imya'] == 'Балкон' and got['r2a']['kak'] == 'по точке'
 
 
 @pytest.mark.parametrize('kw', [
@@ -104,20 +104,41 @@ def zadanie(tmp_path, otvet, stroki):
     return clean, {'plan': str(tmp_path / 'plan-clean.json'), 'fit': None}, SimpleNamespace(wd=str(tmp_path), sheet=None)
 
 
-def test_put_celikom_imya_pometka_i_nomer_v_itoge(tmp_path):
+def test_put_celikom_imya_pometka_i_itog(tmp_path):
     kom = [stroka(nomer=0, nazvanie='Комната 2', tip='living', ploshchad=12.0, ulica=False), stroka()]
     clean, col, ctx = zadanie(tmp_path, plan(), kom)
     st = TE.stroki_ulicy_bez_ploshchadi(clean, col, ctx)
     assert list(st) == ['r2a']
     p = PP.pometit_ulicu(clean, st, [])
     r = p['levels'][0]['rooms'][1]
-    assert r['name'] == 'Лоджия 2a' and r['use'] == 'balcony' and r['metka_ulicy'] == '2a'
+    assert r['name'] == 'Лоджия' and r['use'] == 'balcony' and r['imya_ulicy'] == 'Лоджия'
     assert 'use' not in p['levels'][0]['rooms'][0] and clean['levels'][0]['rooms'][1]['name'] == 'Комната 2'          # вход не меняли
 
-    res = {'panels': [{'rooms': [{'id': 'p0-r0', 'name': 'Комната 1'}, {'id': 'p0-r1', 'name': 'Лоджия 2a'}]}]}
+    res = {'panels': [{'rooms': [{'id': 'p0-r0', 'name': 'Комната 1'}, {'id': 'p0-r1', 'name': 'Лоджия'}]}]}
     nsv = {'komnaty': {'0': {'metka': '2', 'stroka': 0}, '1': {'metka': '2a', 'stroka': 1}}}
     TE.imena_po_nomeram(res, {'stroki': kom, 'nomera': {'nomera': nom()}}, nsv, derzhat={'1'})
-    assert res['panels'][0]['rooms'][1]['name'] == 'Лоджия 2a'
+    assert res['panels'][0]['rooms'][1]['name'] == 'Лоджия'                                    # именем строки «Помещение 2a» не переименовываем
+
+
+def test_dve_lodzhii_bez_ploshchadi_nomeruyutsya_po_poryadku(tmp_path, monkeypatch):
+    """Две лоджии без площади в одной квартире → «Лоджия 1», «Лоджия 2» (TG 2334) — через `nomera_v_result`, как в итоге."""
+    import podgonka as PODG
+    otvet = plan(imena=('2', '2а'), notes='Loggia 2а, loggia 1а.')
+    lv = otvet['levels'][0]
+    lv['walls'] += [{'id': 'w%d' % i, 'from': a, 'to': b, 'thickness': 0.12} for i, (a, b) in enumerate((([0, 0], [0, -1.7]), ([0, -1.7], [3, -1.7]), ([3, -1.7], [3, 0])), 7)]
+    lv['rooms'].append({'id': 'r1a', 'name': '1а', 'polygon': sq(0, -1.7, 3, 0)})
+    kom = [stroka(nomer=0, nazvanie='Комната 2', tip='living', ploshchad=12.0, ulica=False), stroka(), stroka(nomer=2, nazvanie='Помещение 1a')]
+    nomera = nom() + [{'stroka': 2, 'metka': '1a', 'otkuda': 'list', 'pt': [500, 100]}]
+    clean, col, ctx = zadanie(tmp_path, otvet, kom)
+    (tmp_path / 'komnaty.json').write_text(json.dumps({'stroki': kom, 'nomera': {'v': 1, 'nomera': nomera}}), encoding='utf-8')
+    p = PP.pometit_ulicu(clean, TE.stroki_ulicy_bez_ploshchadi(clean, col, ctx), [])
+    assert [r['name'] for r in p['levels'][0]['rooms'][1:]] == ['Лоджия', 'Лоджия']
+    (tmp_path / 'plan-clean.json').write_text(json.dumps(p), encoding='utf-8')
+    monkeypatch.setattr(PODG, 'proverit', lambda *a, **k: None)
+    monkeypatch.setattr(NM, 'sverit', lambda *a, **k: {'komnaty': {'0': {'metka': '2', 'stroka': 0}, '1': {'metka': '2a', 'stroka': 1}, '2': {'metka': '1a', 'stroka': 2}}})
+    res = {'panels': [{'rooms': [{'id': 'p0-r%d' % i, 'name': r['name']} for i, r in enumerate(p['levels'][0]['rooms'])]}]}
+    TE.nomera_v_result(ctx, res, tmp_path / 'plan-clean.json', None)
+    assert [r['name'] for r in res['panels'][0]['rooms'][1:]] == ['Лоджия 1', 'Лоджия 2']
 
 
 def test_vyklyucheno_kak_bylo(tmp_path, monkeypatch):

@@ -2330,7 +2330,8 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=()) 
     Комната без точки с нейтральным именем — нейтральное слово со свободным номером сверки (`novye`): номер не совпадёт с чужим номером листа;
     малая (без `novye`) с нейтральным именем, чьё число занято номером листа, — следующий свободный номер (иначе две «Комнаты 3»); только если
     сверена хоть одна комната: без привязки номера листа ни с чем не связаны — имена как были. Меняет `res` на месте (уровень 0, `p0-r{j}`) → [(id, было, стало)].
-    derzhat — индексы j комнат, чьё имя уже с номером листа («Лоджия 2a», `plan_pravila.pometit_ulicu` → `metka_ulicy`): не переименовываем и номер не снимаем."""
+    derzhat — индексы j комнат, названных по уличной строке без площади («Лоджия», `plan_pravila.pometit_ulicu` → `imya_ulicy`): именем строки таблицы не
+    переименовываем; в нумерации одноимённых они участвуют («Лоджия 1», «Лоджия 2»)."""
     import komnaty_tablica as KT
     if not isinstance(nsv, dict) or not isinstance(kom, dict) or not (nsv.get('komnaty') or nsv.get('zony')):
         return []                                            # ни одна комната не сверена — номера листа ни с чем не связаны: имена как были
@@ -2387,9 +2388,7 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=()) 
                 got.append((r.get('id'), bylo, stalo))
         if bez:                                              # одно слово — без номера листа; одноимённые в квартире — «Спальня 1», «Спальня 2» по порядку (TG 2334)
             rooms = p.get('rooms') or []
-            stoyat = {i for i, r in enumerate(rooms) if str(r.get('id') or '').startswith('p0-r') and str(r.get('id'))[4:] in derzhat}
-            novye = KT.bez_nomera(['' if i in stoyat else str(r.get('name') or '') for i, r in enumerate(rooms)])
-            novye = [str(r.get('name') or '') if i in stoyat else nn for i, (r, nn) in enumerate(zip(rooms, novye))]
+            novye = KT.bez_nomera([str(r.get('name') or '') for r in rooms])
             for r, nn in zip(rooms, novye):
                 if nn != str(r.get('name') or ''):
                     zapis = next((i for i, g in enumerate(got) if g[0] == r.get('id')), None)
@@ -2434,7 +2433,7 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
         for j, z in sorted((nsv.get('zony') or {}).items()):
             log(f"номера листа: {' и '.join(z['metki'])} — зона открытого пространства в одной комнате плана (p0-r{j}), сверены вместе")
         derzhat = {str(j) for j, r in enumerate((plan.get('levels') or [{}])[0].get('rooms') or [])
-                   if r.get('metka_ulicy') and str(r.get('name') or '').endswith(' ' + r['metka_ulicy'])}
+                   if r.get('imya_ulicy') and r.get('name') == r['imya_ulicy']}
         got = imena_po_nomeram(res, kom, nsv, derzhat)
         if got and got[0][0] == 'откат':
             log(f'имена комнат по номерам: одинаковые имена ({got[0][2]}) — имена как были')

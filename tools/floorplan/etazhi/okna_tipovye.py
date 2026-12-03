@@ -1,7 +1,7 @@
 """Ширины окон — к типовым, только если новые края не дальше 15 см от краёв окна на листе (T-20261203-14m, владелец TG 4514). Пороги и ряд — rules/okna_tipovye.json.
 Вход: план (после подтяжки стен), серый лист, привязка (`scale_px_per_unit_cm`, `shift_px`). Края окна на листе: вдоль стены плана — полоса листа; полосу самой стены
 берём по участкам слева и справа от окна; косяк — где снова идёт сплошная стена. Стена не залита (контуром), косяк не виден, рядом проём без простенка — окно как прочитано.
-Центр окна не двигаем. Окна одной стены или комнат близкой площади с почти равной шириной — одной шириной, тем же условием."""
+Центр окна не двигаем; из всего ряда пробуем по порядку «худший край ближе к листу». Окна одной стены или комнат близкой площади с почти равной шириной — одной шириной, тем же условием."""
 from __future__ import annotations
 
 import copy
@@ -165,10 +165,17 @@ def _rodnye(a, b, R) -> bool:
     return odna_liniya or bool(pa and pb and abs(pa - pb) <= float(R['komnaty_dolya']) * max(pa, pb))
 
 
-def _kandidaty(w: float, ryad) -> list:
-    """Ближайшая типовая ширина (две — только если до них поровну)."""
-    d = min(abs(x - w) for x in ryad)
-    return [x for x in ryad if abs(x - w) <= d + 0.005]
+def _hudshij_kraj(o, w: float) -> float:
+    """Расстояние до листа у худшего из двух краёв окна `o`, если поставить ширину `w` (центр не двигаем)."""
+    c = o['off'] + o['w'] / 2
+    j0, j1 = o['list']
+    return max(abs(c - w / 2 - j0), abs(c + w / 2 - j1))
+
+
+def _kandidaty(okna, ryad) -> list:
+    """Весь типовой ряд по порядку пробы: сперва ширина, у которой худший край (по всем окнам группы) ближе к листу (совет 159); поровну — ближе к прочитанной."""
+    sred = sum(o['w'] for o in okna) / len(okna)
+    return sorted(ryad, key=lambda w: (round(max(_hudshij_kraj(o, w) for o in okna), 3), abs(w - sred)))
 
 
 def _goditsya(o, w, R, lv, k) -> str | None:
@@ -220,9 +227,7 @@ def primenit(plan: dict, gray, fit: dict, notes: list | None = None, R: dict | N
                 gr.append(o)
         if len(gr) < 2:
             continue
-        sred = sum(o['w'] for o in gr) / len(gr)
-        listovaya = sum(o['list'][1] - o['list'][0] for o in gr) / len(gr)
-        for w in sorted(_kandidaty(sred, ryad), key=lambda x: abs(x - listovaya)):
+        for w in _kandidaty(gr, ryad):
             if all(_goditsya(o, w, R, lv, k) is None for o in gr):
                 for o in gr:
                     novoe[o['i']] = w
@@ -232,7 +237,7 @@ def primenit(plan: dict, gray, fit: dict, notes: list | None = None, R: dict | N
         if o['i'] in novoe:
             continue
         prichiny = []
-        for w in sorted(_kandidaty(o['w'], ryad), key=lambda x: abs(x - (o['list'][1] - o['list'][0]))):
+        for w in _kandidaty([o], ryad):
             pr = _goditsya(o, w, R, lv, k)
             if pr is None:
                 novoe[o['i']] = w
