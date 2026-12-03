@@ -800,6 +800,92 @@ def _tipy_uzlov(m, idx, n, lin_cm, cent0, pinned, RP, dl, tcm, derzhim=(), t_sty
     return typ
 
 
+def _na_stene(p, a, b, tolsh_cm, cl):
+    """точка на теле стены a–b (между концами, не дальше половины толщины + cl от оси) → отклонение поперёк со знаком, см; иначе None."""
+    d = b - a
+    L = float(np.hypot(*d))
+    if L < 1e-6:
+        return None
+    u = d / L
+    rel = p - a
+    vdol, bok = float(rel @ u), float(rel[1] * u[0] - rel[0] * u[1])
+    return bok if 0.0 <= vdol <= L and abs(bok) <= 0.5 * float(tolsh_cm) + float(cl) else None
+
+
+def sshit_styki(X0, X, idx, n, tcm, RP, ids, bez=(), plohaya=None):
+    """«конец стены на середине другой» без общего узла не теряется (T-20261203-14x). X0 — узлы исходного плана, X — новые. Узел, лежавший на теле стены-«хозяйки», после подгонки или смеси вариантов
+    не должен ни отойти от неё, ни пройти насквозь: конец продлевается или подрезается вдоль своей стены (угол из двух стен — по перпендикуляру) до прежнего отклонения от оси хозяйки.
+    Стены правки человека (`bez`) не двигаются. plohaya(Y) → True, если с узлами Y геометрия хуже. → (узлы, сшитые [(стены узла, хозяйка, см)], не сшитые [(стены узла, хозяйка, причина)])."""
+    cl = float(RP['pv_uzel_cm'])
+    steny = [[i for i in range(n) if q in (idx[(i, 0)], idx[(i, 1)])] for q in range(len(X0))]
+    styki = {}
+    for q in range(len(X0)):
+        for h in range(n):
+            a, b = idx[(h, 0)], idx[(h, 1)]
+            if q in (a, b):
+                continue
+            o = _na_stene(X0[q], X0[a], X0[b], tcm[h], cl)
+            if o is not None and (q not in styki or abs(o) < abs(styki[q][1])):
+                styki[q] = (h, o)
+    for q, (h, o) in sorted(styki.items()):          # концы на телах друг друга — угол со смещением, это ОДИН стык: сшиваем тот конец, что был ближе к оси, второй — сам угол
+        for r in (idx[(h, 0)], idx[(h, 1)]):
+            if q in styki and r in styki and styki[r][0] in steny[q]:
+                del styki[q if (abs(o), q) > (abs(styki[r][1]), r) else r]
+    X = X.copy()
+    sshity, ne = {}, {}
+    for _krug in range(3):
+        menyali = False
+        for q, (h, o) in sorted(styki.items()):
+            a, b = idx[(h, 0)], idx[(h, 1)]
+            d = X[b] - X[a]
+            L = float(np.hypot(*d))
+            if L < 1e-6:
+                continue
+            u = d / L
+            nr = np.array([-u[1], u[0]])
+            vdol, bok = float((X[q] - X[a]) @ u), float((X[q] - X[a]) @ nr)
+            if abs(bok - o) <= cl and -cl <= vdol <= L + cl:
+                continue
+            kto = [ids[i] for i in steny[q]]
+            if any(w in bez for w in kto):
+                ne[q] = (kto, ids[h], 'правка человека')
+                continue
+            drugie = [X[idx[(i, 1)] if idx[(i, 0)] == q else idx[(i, 0)]] for i in steny[q]]
+            napr = [(X[q] - p) / max(float(np.hypot(*(X[q] - p))), 1e-9) for p in drugie]
+            glav = int(np.argmax([float(np.hypot(*(X[q] - p))) for p in drugie]))
+            v = napr[glav]
+            kos = float(v[0] * u[1] - v[1] * u[0])
+            odna_pryamaya = all(abs(float(v[0] * w[1] - v[1] * w[0])) <= 0.17 for w in napr)          # ≈ 10°
+            A = X[a] + nr * o
+            if odna_pryamaya and abs(kos) >= float(RP['pv_uv_sin_min']):
+                s = float(((A - drugie[glav])[0] * u[1] - (A - drugie[glav])[1] * u[0]) / kos)
+                P = drugie[glav] + v * s
+            else:
+                P = X[q] - nr * (bok - o)
+            t = float((P - X[a]) @ u)
+            if not -cl <= t <= L + cl:                        # хозяйка короче — примыкаем к её концу
+                P = A + u * min(max(t, 0.0), L)
+            hod = float(np.hypot(*(P - X[q])))
+            if hod > float(RP['pv_uzel_predel_cm']):
+                ne[q] = (kto, ids[h], 'дальше %.0f см' % float(RP['pv_uzel_predel_cm']))
+                continue
+            if any(float((P - p) @ (X[q] - p)) <= 0.0 or float(np.hypot(*(P - p))) < min(10.0, 0.5 * float(np.hypot(*(X[q] - p)))) for p in drugie):
+                ne[q] = (kto, ids[h], 'стена схлопнулась бы')
+                continue
+            Y = X.copy()
+            Y[q] = P
+            if plohaya is not None and plohaya(Y):
+                ne[q] = (kto, ids[h], 'геометрия стала бы хуже')
+                continue
+            X = Y
+            sshity[q] = (kto, ids[h], round(hod, 1))
+            ne.pop(q, None)
+            menyali = True
+        if not menyali:
+            break
+    return X, [sshity[q] for q in sorted(sshity)], [ne[q] for q in sorted(ne)]
+
+
 def _uderzhanie(m, idx, n, uv, lin, Jinv, c, cent0, pinned, dl, tcm, RP, derzhim=()):
     """несущие прямые уверенных стен без противоречий: → (uv_eff, lin_cm, typ). Стена, чьи узлы закреплены (откат) или чья прямая не проходит через узел, заданный другими линиями (линии узла не сходятся
     в точке — допуск pv_uv_nesovp_cm), перестаёт быть несущей и подгоняется мягко."""
@@ -812,13 +898,8 @@ def _uderzhanie(m, idx, n, uv, lin, Jinv, c, cent0, pinned, dl, tcm, RP, derzhim
     t_styk = collections.defaultdict(list)           # Т-стык без общего узла: конец стены на удержанной стене не уезжает с её прямой (иначе проходит сквозь неё)
     for i, (A, u) in prezhnie.items():
         a, b = idx[(i, 0)], idx[(i, 1)]
-        L = float(np.hypot(*(cent0[b] - A)))
         for j in range(m):
-            if j in (a, b):
-                continue
-            rel = cent0[j] - A
-            vdol, bok = float(rel @ u), abs(float(rel[0] * u[1] - rel[1] * u[0]))
-            if 0.0 <= vdol <= L and bok <= 0.5 * float(tcm[i]) + float(RP['pv_uzel_cm']):
+            if j not in (a, b) and _na_stene(cent0[j], A, cent0[b], tcm[i], RP['pv_uzel_cm']) is not None:
                 t_styk[j].append(i)
     tol = float(RP['pv_uv_nesovp_cm'])
     for _ in range(n + 1):
@@ -1736,6 +1817,13 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
         if R.get('pv_bez_perekosa') and not sv.get('otkat_celikom'):          # прямая стена вектора остаётся прямой (T-20261203-14i)
             isklyuch = set(ctx.get('isk', ())) | {i for i in range(n) if ids[i] in novoe_ids or cep.get(i) == 'grebeny' or ids[i] in R['_zapret']}
             X = _bez_perekosa(X, cent, idx, n, m, wcm, lin_last, uv_last, net, pinned, isklyuch, s, ids, rooms0, rooms_idx, tcm, R, sv, Jinv, c)
+        if R.get('pv_styk_seredina') and not sv.get('otkat_celikom'):          # конец стены на середине другой не теряется (T-20261203-14x)
+            def narush(Y):
+                return set(_proverki(wcm, Y, idx, n, rooms0, rooms_idx, cent, R, lambda P: _warp(P, cent, Y), tcm)[0])
+            bylo_pl = narush(X)
+            X, sshity, ne_sshity = sshit_styki(cent, X, idx, n, tcm, R, ids, R['_zapret'], lambda Y: bool(narush(Y) - bylo_pl))
+            sv.setdefault('styki_sshity', []).extend(sshity)
+            sv.setdefault('styki_ne_sshity', []).extend(ne_sshity)
         move = float(np.max(np.hypot(*(X - cent).T))) if len(X) else 0.0
         proemy = []
         if R.get('pv_razryv') and not sv.get('otkat_celikom'):          # правило 3: проёмы вектора — к разрывам листа (подтверждённые стены, итоговое положение)

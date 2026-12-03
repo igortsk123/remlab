@@ -193,7 +193,7 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
         return (pb, fb, zh) if b else (pa, fa, zh)
     RP = PV.load_rules()
     cfg = cfg_sudi(R)
-    out, gr_zh, vse = copy.deepcopy(pa), [], []
+    out, gr_zh, vse, sshito = copy.deepcopy(pa), [], [], False
     for li in range(len(pa['levels'])):
         walls, wcm, k = _steny_cm(pa, li)
         n = len(walls)
@@ -242,10 +242,19 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
         tcm = [float(w.get('thickness') or 0.0) * k or 12.0 for w in walls]
         inc = [[i for i in range(n) if q in (idx[(i, 0)], idx[(i, 1)])] for q in range(len(X_a))]
         otkaty = []
+        ids = [w.get('id') for w in walls]
+
+        def narush(Y):
+            return set(PV._proverki(wcm, Y, idx, n, rooms0, rooms_idx, X_a, RP, lambda P: PV._warp(P, X_a, Y), tcm)[0])
+        styki = ([], [])
         for _shag in range(len(G) + 1):
             X = np.array([X_a[q] if q in zhest else _uzel(q, inc[q], istochnik, kontsy, X_a, idx, R) for q in range(len(X_a))])
             if all(s == 'a' for s in istochnik):
+                styki = ([], [])
                 break
+            if RP.get('pv_styk_seredina'):          # стена из одного варианта, хозяйка из другого — стык не рвётся; до проверки геометрии, иначе «прошла насквозь» откатит группу
+                bylo_pl = narush(X)
+                X, *styki = PV.sshit_styki(X_a, X, idx, n, tcm, RP, ids, bez, lambda Y: bool(narush(Y) - bylo_pl))
             cul, why = PV._proverki(wcm, X, idx, n, rooms0, rooms_idx, X_a, RP, lambda P: PV._warp(P, X_a, X), tcm)
             plohie = [z for z, gr in zip(zapisi, G) if z['vzyato'] == 'b' and set(gr) & set(cul)]
             if not why:
@@ -258,6 +267,11 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
                 for i in G[zapisi.index(z)]:
                     istochnik[i] = 'a'
             otkaty.append(why[:120])
+        if styki[0] or styki[1]:
+            st = zh.setdefault('styki', {'sshity': [], 'ne_sshity': []})
+            st['sshity'] += styki[0]
+            st['ne_sshity'] += styki[1]
+            sshito = sshito or bool(styki[0])                      # план уже не дословный А/Б
         gr_zh += zapisi
         vse += istochnik
         if otkaty:
@@ -279,7 +293,7 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
                 o['offset'] = round(max(0.0, min(float(q['offset']) * kb / k, L - sh)), 4)
             out['levels'][li] = lv
     zh.update(rezhim='po_gruppam', grupp=len(gr_zh), iz_b=sum(1 for z in gr_zh if z['vzyato'] == 'b'), gruppy=gr_zh)
-    if vse and all(s == 'b' for s in vse):                         # весь план из Б — отдать Б дословно
+    if vse and all(s == 'b' for s in vse) and not sshito:          # весь план из Б — отдать Б дословно
         return pb, fb, dict(zh, rezhim='vse_iz_b')
     if not vse or all(s == 'a' for s in vse):
         return pa, fa, dict(zh, rezhim='vse_iz_a')
