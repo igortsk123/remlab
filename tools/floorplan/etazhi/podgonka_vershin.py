@@ -12,6 +12,9 @@
     параллель/перпендикуляр там, где были у вектора (кроме стен с подтверждённым новым направлением), удержание узлов и длин. Якобиан — разреженный (`jac_sparsity`).
  4. После решения — переоценка на растре (§ 3 п. 4): ухудшилась уверенная или уже хорошая стена, новое пересечение, схлопнутая стена, контур комнаты — виновные стены: их ГРУППА общих вершин
     (оба узла каждой) возвращается на прежнее место и решение повторяется; не вышло — откат шага.
+    `pv_otkat_pryamoj` (T-20261203-14i): сперва виновная стена не прибивается узлами, а держит прежнюю ПРЯМУЮ (узлы скользят по ней, Т-стыки тоже) и всё решается заново.
+    `pv_bez_perekosa`: прямая стена вектора, повернувшаяся против общего поворота, выпрямляется — место прямой задают её ровные отрезки с линией листа; остальные узлы идут за соседями.
+    `pv_dver_bez_naklona`: у стены с дверью наклонную линию (полотно, дуга) за стену не берём.
  5. Статусы (§ 4) «подтверждена / восстановлена по связям / неподтверждена» и метрики (§ 5: c_i, медиана и P90 поперечной ошибки в px и долях толщины, покрытие по комнатам, деформация) — в журнале."""
 from __future__ import annotations
 
@@ -351,6 +354,10 @@ def _poisk(sts, dt, s, RS, RP, srok, nuzhnye, uzko=()):
             out.append(e)
             continue
         r = PL.nayti_liniyu(dt, st, s, RS, srok)
+        if i in RP.get('_dveri', ()) and r.get('status') == 'tyanetsya' and float(r.get('ugol_grad') or 0.0) > float(RP['pv_dver_porog_grad']):
+            # стена с дверью не берёт заметно косую линию: это полотно или дуга двери, а не стена (T-20261203-14i, L17) — ищем снова только почти прямо.
+            # Небольшой наклон настоящий (V3: изогнутый снимок, 4–5°) — его не трогаем
+            r = PL.nayti_liniyu(dt, st, s, dict(RS, pl_ugol_grad=min(float(RS['pl_ugol_grad']), float(RP['pv_dver_ugol_grad']))), srok)
         t = _tol_steny_m(r, s, RS, RP)
         if t is not None and r.get('da') is not None and max(abs(float(r['da'])), abs(float(r['db']))) > t * 100.0 * s + 1e-9:
             r = dict(r, status='net_linii', tol_steny_m=round(t, 2), prichina='полоса дальше допуска по стене (соперница в %.2f м)' % (float(r['vtoraya_px']) / max(s, 1e-9) / 100.0))
@@ -745,12 +752,14 @@ def _linii_cm(e, Jinv, c):
     return A, d / max(float(np.hypot(*d)), 1e-9)
 
 
-def _tipy_uzlov(m, idx, n, lin_cm, cent0, pinned, RP, dl, tcm):
+def _tipy_uzlov(m, idx, n, lin_cm, cent0, pinned, RP, dl, tcm, derzhim=(), t_styk=None):
     """тип узла: ('fix', P) — пересечение двух непараллельных уверенных линий или закреплён; ('line', A, u) — скользит вдоль одной линии; иначе свободный (нет записи)."""
     inc = [[] for _ in range(m)]
     for i in lin_cm:
         inc[idx[(i, 0)]].append(i)
         inc[idx[(i, 1)]].append(i)
+    for j, steny in (t_styk or {}).items():
+        inc[j] += [i for i in steny if i not in inc[j]]
     typ = {}
     smin = float(RP['pv_uv_sin_min'])
     predel = float(RP['pv_uzel_predel_cm'])
@@ -766,9 +775,11 @@ def _tipy_uzlov(m, idx, n, lin_cm, cent0, pinned, RP, dl, tcm):
             for b in range(a + 1, len(L)):
                 ua, ub = lin_cm[L[a]][1], lin_cm[L[b]][1]
                 cr = abs(ua[0] * ub[1] - ua[1] * ub[0])
-                if best is None or cr > best[0]:
-                    best = (cr, L[a], L[b])
-        if best is not None and best[0] >= smin:
+                klyuch = (cr >= smin, (L[a] in derzhim) + (L[b] in derzhim), cr)          # удержанные откатом прямые — первыми
+                if best is None or klyuch > best[3]:
+                    best = (cr, L[a], L[b], klyuch)
+        der = [q for q in L if q in derzhim]
+        if best is not None and best[0] >= smin and (not der or best[1] in derzhim or best[2] in derzhim):
             (A1, u1), (A2, u2) = lin_cm[best[1]], lin_cm[best[2]]
             M = np.array([[u1[0], -u2[0]], [u1[1], -u2[1]]])
             ts = np.linalg.solve(M, A2 - A1)
@@ -776,20 +787,37 @@ def _tipy_uzlov(m, idx, n, lin_cm, cent0, pinned, RP, dl, tcm):
             if float(np.hypot(*(P - cent0[j]))) <= predel:
                 typ[j] = ('fix', P)
                 continue
-        i0 = max(L, key=lambda q: dl[q])                 # узел скользит вдоль линии самой длинной из уверенных стен узла
+        i0 = max(der or L, key=lambda q: dl[q])          # узел скользит вдоль линии самой длинной из уверенных стен узла (удержанная откатом — первой)
         A, u = lin_cm[i0]
         typ[j] = ('line', A, u)                          # строго вдоль прямой; поперечный отход — только вариант «спорный узел» (_spornye_uzly)
     return typ
 
 
-def _uderzhanie(m, idx, n, uv, lin, Jinv, c, cent0, pinned, dl, tcm, RP):
+def _uderzhanie(m, idx, n, uv, lin, Jinv, c, cent0, pinned, dl, tcm, RP, derzhim=()):
     """несущие прямые уверенных стен без противоречий: → (uv_eff, lin_cm, typ). Стена, чьи узлы закреплены (откат) или чья прямая не проходит через узел, заданный другими линиями (линии узла не сходятся
     в точке — допуск pv_uv_nesovp_cm), перестаёт быть несущей и подгоняется мягко."""
-    uv_eff = {i for i in uv if lin[i] is not None and lin[i]['ok'] and idx[(i, 0)] not in pinned and idx[(i, 1)] not in pinned}
+    uv_eff = {i for i in uv if i not in derzhim and lin[i] is not None and lin[i]['ok'] and idx[(i, 0)] not in pinned and idx[(i, 1)] not in pinned}
+    prezhnie = {}                                    # откатанная стена: жёстко держит свою ПРЕЖНЮЮ прямую (узлы скользят вдоль неё, соседи находят место заново)
+    for i in derzhim:
+        d = cent0[idx[(i, 1)]] - cent0[idx[(i, 0)]]
+        if float(np.hypot(*d)) > 1e-6:
+            prezhnie[i] = (cent0[idx[(i, 0)]].copy(), d / float(np.hypot(*d)))
+    t_styk = collections.defaultdict(list)           # Т-стык без общего узла: конец стены на удержанной стене не уезжает с её прямой (иначе проходит сквозь неё)
+    for i, (A, u) in prezhnie.items():
+        a, b = idx[(i, 0)], idx[(i, 1)]
+        L = float(np.hypot(*(cent0[b] - A)))
+        for j in range(m):
+            if j in (a, b):
+                continue
+            rel = cent0[j] - A
+            vdol, bok = float(rel @ u), abs(float(rel[0] * u[1] - rel[1] * u[0]))
+            if 0.0 <= vdol <= L and bok <= 0.5 * float(tcm[i]) + float(RP['pv_uzel_cm']):
+                t_styk[j].append(i)
     tol = float(RP['pv_uv_nesovp_cm'])
     for _ in range(n + 1):
         lin_cm = {i: _linii_cm(lin[i], Jinv, c) for i in uv_eff}
-        typ = _tipy_uzlov(m, idx, n, lin_cm, cent0, pinned, RP, dl, tcm)
+        lin_cm.update(prezhnie)
+        typ = _tipy_uzlov(m, idx, n, lin_cm, cent0, pinned, RP, dl, tcm, prezhnie, t_styk)
         bad = set()
         for i in uv_eff:
             A, u = lin_cm[i]
@@ -992,7 +1020,7 @@ def _v_polose(dt, st, s, RS):
     return r.get('status') == 'na_linii' or max(abs(float(r['da'])), abs(float(r['db']))) <= 0.5 * st.t_px * float(r['kt'])
 
 
-def _spornye_uzly(X, cent, idx, n, ids, plan, li, k, fit, dt, RS0, R, posl, uv_k, typ, wcm, J, c, s, net, tcm, kts, ref, rooms0, rooms_idx, lin_last, sv, Jinv):
+def _spornye_uzly(X, cent, idx, n, ids, plan, li, k, fit, dt, RS0, R, posl, uv_k, typ, wcm, J, c, s, net, tcm, kts, ref, rooms0, rooms_idx, lin_last, sv, Jinv, ne_trogat=()):
     """второй проход (совет № 3 § 1 п. 3–4, «спорный узел»): стены с найденной линией, не вставшие в полосу после решения, — их узлы, где линии стыкующихся стен расходятся (ступенька на листе), получают вариант
     «узел посередине между линиями» (закрепляется в среднем проекций начального положения узла на найденные линии стен узла). Вариант принимается, только если число стен в полосе выросло, ни одна не выпала,
     защищённые не ухудшились, проверки чисты; иначе — исходное решение (в журнале — причина). Проверка «в полосе» — фиксированные признаки pv_prov_* (не оптимизатор)."""
@@ -1008,7 +1036,7 @@ def _spornye_uzly(X, cent, idx, n, ids, plan, li, k, fit, dt, RS0, R, posl, uv_k
     for i in bad:
         for e in (0, 1):
             j = idx[(i, e)]
-            if j in uzly or (j in typ2 and typ2[j][0] == 'fix'):
+            if j in uzly or j in ne_trogat or (j in typ2 and typ2[j][0] == 'fix'):
                 continue
             pts = []
             for q in range(n):
@@ -1057,6 +1085,161 @@ def _spornye_uzly(X, cent, idx, n, ids, plan, li, k, fit, dt, RS0, R, posl, uv_k
     sv['spornyh_uzlov_prinyato'] = sv.get('spornyh_uzlov_prinyato', 0) + len(uzly)
     sv['spornye_stat'] = sv.get('spornye_stat', []) + [{'uzly': sorted(int(j) for j in uzly), 'steny': [ids[i] for i in bad], 'v_polose': [sum(v1), sum(v2)]}]
     return X2
+
+
+def _povorot_sten(wcm, X, idx, stena):
+    """поворот стены после подгонки против вектора, рад (−π…π)."""
+    a = wcm[stena][1] - wcm[stena][0]
+    b = X[idx[(stena, 1)]] - X[idx[(stena, 0)]]
+    d = math.atan2(b[1], b[0]) - math.atan2(a[1], a[0])
+    return (d + math.pi) % (2 * math.pi) - math.pi
+
+
+def _bez_perekosa(X, cent, idx, n, m, wcm, lin, uv, net, pinned, isklyuch, s, ids, rooms0, rooms_idx, tcm, RP, sv, Jinv=None, c=None):
+    """прямая стена вектора остаётся прямой (T-20261203-14i; №5, L17, L01 балкон). Прямые (оси семейства 0/90°, ≤ pv_para_ishod_grad) стены, повернувшиеся после подгонки против общего поворота
+    квартиры больше чем на pv_kos_grad (и конец ушёл вбок дальше pv_kos_px), выпрямляются: все узлы одной прямой цепи получают общую поперечную координату. Её дают узлы стен с найденной
+    полосой (уверенные — втрое весомее); узлы, прибитые откатом, и узлы стен без полосы («на листе нет», балкон) почти не голосуют — идут за соседями с прежними длинами.
+    Не трогаем: настоящие косые (не в семействе, исключения, подтверждённое новое направление, цепочки по гребню), и наклон, который есть на самом листе — стена лежит обоими концами на своей
+    найденной линии с долей ≥ pv_kos_svoj_dolya (L10, стена балкона). Новое пересечение / порча комнаты от выпрямления — цепь остаётся как была."""
+    if n < 1:
+        return X
+    L = np.array([float(np.hypot(*(wcm[i][1] - wcm[i][0]))) for i in range(n)])
+    phi = np.array([math.atan2(*(wcm[i][1] - wcm[i][0])[::-1]) for i in range(n)])
+    z = np.sum(L * np.exp(4j * phi))
+    f0 = math.atan2(z.imag, z.real) / 4.0
+    dev = np.abs((np.degrees(phi - f0) + 45.0) % 90.0 - 45.0)
+    fam = [i for i in range(n) if dev[i] <= float(RP['pv_para_ishod_grad']) and L[i] > 1e-6]
+    if not fam:
+        return X
+    rot = np.array([_povorot_sten(wcm, X, idx, i) for i in fam])
+    o = np.argsort(rot)
+    cw = np.cumsum(L[fam][o])
+    theta = float(rot[o][int(np.searchsorted(cw, cw[-1] / 2.0))])
+    lim = math.radians(float(RP['pv_ugol_obshchij_grad']))
+    theta = max(-lim, min(lim, theta))
+    chlen = [i for i in fam if i not in isklyuch]
+    os_ = {i: (1 if abs(math.cos(phi[i] - f0)) > abs(math.sin(phi[i] - f0)) else 0) for i in range(n)}          # какую координату узлов стена держит равной
+    kosye = []
+    for i in chlen:
+        d = _povorot_sten(wcm, X, idx, i) - theta
+        d = (d + math.pi) % (2 * math.pi) - math.pi
+        bok = abs(math.sin(d)) * float(np.hypot(*(X[idx[(i, 1)]] - X[idx[(i, 0)]]))) * s
+        if abs(math.degrees(d)) > float(RP['pv_kos_grad']) and bok > float(RP['pv_kos_px']):
+            kosye.append(i)
+    Ji = np.eye(2) if Jinv is None else Jinv
+    c0 = np.zeros(2) if c is None else c
+
+    def na_svoej_linii(i):                        # наклон есть на листе, а не выдуман подгонкой
+        e = lin[i]
+        if e is None or not e['ok'] or e.get('q1') is None or i in net or float(e['r'].get('dolya') or 0.0) < float(RP['pv_kos_svoj_dolya']):
+            return False
+        A, u = _linii_cm(e, Ji, c0)
+        nl = np.array([-u[1], u[0]])
+        return all(abs(float((X[idx[(i, k)]] - A) @ nl)) * s <= float(RP['pv_kos_px']) for k in (0, 1))
+    svoi = {i for i in kosye if na_svoej_linii(i)}
+    kosye = [i for i in kosye if i not in svoi]
+    chlen = [i for i in chlen if i not in svoi]
+    if not kosye:
+        return X
+
+    def osi(a):
+        return np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
+    A, A0 = osi(f0 + theta), osi(f0)
+    U = X @ A.T
+    D0 = np.array([A0 @ (wcm[i][1] - wcm[i][0]) for i in range(n)])
+    gruppy = []                                    # (k, {узлы}, [стены цепи])
+    for k in (0, 1):
+        otec = list(range(m))
+
+        def koren(j):
+            while otec[j] != j:
+                otec[j] = otec[otec[j]]
+                j = otec[j]
+            return j
+        steny = [i for i in chlen if os_[i] == k]
+        for i in steny:
+            otec[koren(idx[(i, 0)])] = koren(idx[(i, 1)])
+        for r in sorted({koren(idx[(i, 0)]) for i in kosye if os_[i] == k}):
+            gruppy.append((k, {j for j in range(m) if koren(j) == r}, [i for i in steny if koren(idx[(i, 0)]) == r]))
+
+    def reshit(vzyatye):
+        V = U.copy()
+        for k in (0, 1):
+            g_ = [g for g in vzyatye if g[0] == k]
+            if not g_:
+                continue
+            nom = {j: q for q, g in enumerate(g_) for j in g[1]}
+            rows, rhs = [], []
+            s_oporoj = set()                      # цепи, у которых положение задано листом
+            for q, (_k, uzly, steny) in enumerate(g_):
+                # ровные отрезки прямой с найденной линией решают, где она стоит; кривые не голосуют (№5: косой отрезок тянул хорошую стену на грань).
+                # Медиана по длинам, а не среднее: стена встаёт на одну из настоящих линий, не между ними
+                rovnye = sorted((float((U[idx[(i, 0)], k] + U[idx[(i, 1)], k]) / 2.0), float(L[i]) * min(1.0, max(0.3, float(lin[i]['r'].get('dolya') or 0.0))))
+                                for i in steny if i not in kosye and i not in net and lin[i] is not None and lin[i]['ok'])
+                if rovnye:
+                    nakop = np.cumsum([w for _v, w in rovnye])
+                    row = np.zeros(len(g_))
+                    row[q] = 100.0
+                    rows.append(row)
+                    rhs.append(100.0 * rovnye[int(np.searchsorted(nakop, nakop[-1] / 2.0))][0])
+                    s_oporoj.add(q)
+                    continue
+                for j in sorted(uzly):
+                    # узел угла с чужой найденной стеной (угол дома у балкона) надёжнее свободного конца
+                    w = 0.1 if j not in pinned and any(j in (idx[(i, 0)], idx[(i, 1)]) and lin[i] is not None and lin[i]['ok'] and i not in net for i in range(n)) else 0.01
+                    for i in steny:
+                        e = lin[i]
+                        if j in (idx[(i, 0)], idx[(i, 1)]) and e is not None and e['ok'] and i not in net and j not in pinned:
+                            w = max(w, min(1.0, max(0.3, float(e['r'].get('dolya') or 0.0))) * (3.0 if i in uv else 1.0))
+                            s_oporoj.add(q)          # все отрезки кривые, но линия на листе есть
+                    row = np.zeros(len(g_))
+                    row[q] = math.sqrt(w)
+                    rows.append(row)
+                    rhs.append(math.sqrt(w) * U[j, k])
+            wl = math.sqrt(float(RP['pv_kos_ves_dlina']))
+            for i in range(n):                    # длины поперечных стен: узлы без поддержки листа идут за соседями
+                a, b = idx[(i, 0)], idx[(i, 1)]
+                if os_[i] == k or i not in fam or (a not in nom and b not in nom) or (a in nom and b in nom and nom[a] == nom[b]):
+                    continue
+                if all(nom[j] in s_oporoj for j in (a, b) if j in nom):
+                    continue                          # цепь с опорой на листе длиной не тянем
+                row = np.zeros(len(g_))
+                prav = float(D0[i, k])
+                if b in nom:
+                    row[nom[b]] += 1.0
+                else:
+                    prav -= float(U[b, k])
+                if a in nom:
+                    row[nom[a]] -= 1.0
+                else:
+                    prav += float(U[a, k])
+                rows.append(row * wl)
+                rhs.append(prav * wl)
+            val = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)[0]
+            for q, (_k, uzly, _s) in enumerate(g_):
+                for j in uzly:
+                    V[j, k] = val[q]
+        return V @ A
+
+    def vinovnye(Y):
+        return set(_proverki(wcm, Y, idx, n, rooms0, rooms_idx, cent, RP, lambda P: _warp(P, cent, Y), tcm)[0])
+    bylo = vinovnye(X)
+    vzyatye = list(gruppy)
+    otbrosheno = []
+    Y = X
+    while vzyatye:
+        Y = reshit(vzyatye)
+        novye = vinovnye(Y) - bylo
+        if not novye:
+            break
+        uz = {idx[(i, e)] for i in novye for e in (0, 1)}
+        plohie = [g for g in vzyatye if g[1] & uz] or vzyatye
+        otbrosheno += [[ids[i] for i in g[2]] for g in plohie]
+        vzyatye = [g for g in vzyatye if g not in plohie]
+        Y = X
+    sv.setdefault('perekos', []).append({'kosye': [ids[i] for i in kosye], 'vypryamleny': [[ids[i] for i in g[2]] for g in vzyatye], 'otbrosheno': otbrosheno,
+                                         'obshchij_povorot_grad': round(math.degrees(theta), 2)})
+    return Y
 
 
 def _razryvy_stena(dt, st, kt, Lcm, RS, RP):
@@ -1386,6 +1569,8 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
             rooms_idx.append(ids_)
         sv['vsego'] += n
         sv['uzlov'] += m
+        s_dverju = {o.get('wall') for o in lv.get('openings') or [] if o.get('type') == 'door'}
+        R['_dveri'] = {i for i in range(n) if ids[i] in s_dverju} if R.get('pv_dver_bez_naklona') else set()
         # 1. полосы один раз, с начального положения
         tt = chasy()
         srok('полосы, начальное положение')
@@ -1431,6 +1616,8 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
         if R.get('pv_razryv'):                               # правило 3: расхождения проём↔разрыв, бывшие ДО подгонки, откатом группы не лечатся (стена не виновата)
             daleko0 = _razryvy(dt, sts0, kts, ocn0, [i for i in range(n) if lin0[i] is not None and lin0[i]['ok'] and i not in net], opens, RS0, R)[1]
         otkat = {}
+        derzhim = set()                                  # откатанные стены, держащие прежнюю прямую (pv_otkat_pryamoj)
+        krugov = int(R['pv_otkat_max']) * (2 if R.get('pv_otkat_pryamoj') else 1)          # сперва удержание прямой, не помогло — прежняя заморозка узлов
         dlc = [float(st_.Lcm) for st_ in sts0]
         tcm = [float(st_.t_px) * kts[i_] / s for i_, st_ in enumerate(sts0)]               # толщина полосы в см (измерена до подгонки)
         uv_last = set()
@@ -1439,10 +1626,10 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
         X = cent.copy()
         info = {}
         novoe_ids = set()
-        for krug in range(int(R['pv_otkat_max']) + 1):
+        for krug in range(krugov + 1):
             X = cent.copy()
             lin = list(lin0)
-            uv_k, lin_cm, typ = _uderzhanie(m, idx, n, uv, lin0, Jinv, c, cent, pinned, dlc, tcm, R)
+            uv_k, lin_cm, typ = _uderzhanie(m, idx, n, uv, lin0, Jinv, c, cent, pinned, dlc, tcm, R, derzhim)
             for it in range(int(R['pv_iter'])):
                 srok('круг %d, итерация %d' % (krug, it))
                 if it > 0:
@@ -1463,7 +1650,7 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
                 pary = _pary(wcm, idx, n, R, {i for i in range(n) if ids[i] in novoe_ids} | net)
                 tt = chasy()
                 posl = (X.copy(), sts, list(lin), pary)
-                Xn, info = _reshit(X, cent, idx, n, sts, lin, uv_k, typ, wcm, J, c, s, R, pary, net)
+                Xn, info = _reshit(X, cent, idx, n, sts, lin, uv_k | derzhim, typ, wcm, J, c, s, R, pary, net)
                 sv['sek']['reshenie'] += chasy() - tt
                 shift = float(np.max(np.hypot(*(Xn - X).T))) if len(X) else 0.0
                 X = Xn
@@ -1495,7 +1682,7 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
             cul = [i for i in cul if not ({idx[(i, 0)], idx[(i, 1)]} <= pinned)]       # уже закреплённым в начальном положении откатывать нечего
             if not cul:
                 break
-            if krug >= int(R['pv_otkat_max']):
+            if krug >= krugov:
                 sv['otkat_celikom'] = True
                 sv['otkat_prichina'] = why
                 X = cent.copy()
@@ -1509,16 +1696,24 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
                         lin0[i] = en
                         sv['povtor_uzko'] = sv.get('povtor_uzko', 0) + 1
                         continue
+                if R.get('pv_otkat_pryamoj') and i not in derzhim and krug < int(R['pv_otkat_max']):
+                    derzhim.add(i)                                       # совет 152 § 2: держать прежнюю прямую и решить ВСЁ заново, соседей не замораживать
+                    continue
                 pinned.update((idx[(i, 0)], idx[(i, 1)]))                # откат ГРУППЫ общих вершин: оба узла каждой виновной стены возвращаются, решение повторяется
             sv['otkat'] += len(cul)
         sv['reshenie'] = info
         if not sv.get('otkat_celikom') and R.get('pv_spornye_uzly'):
-            X = _spornye_uzly(X, cent, idx, n, ids, plan, li, k, fit, dt, RS0, R, posl, uv_k, typ, wcm, J, c, s, net, tcm, kts, ref, rooms0, rooms_idx, lin_last, sv, Jinv)
+            X = _spornye_uzly(X, cent, idx, n, ids, plan, li, k, fit, dt, RS0, R, posl, uv_k | derzhim, typ, wcm, J, c, s, net, tcm, kts, ref, rooms0, rooms_idx, lin_last, sv, Jinv,
+                              {idx[(i, e)] for i in derzhim for e in (0, 1)})
+        sv['derzhim_pryamuyu'] = sv.get('derzhim_pryamuyu', []) + sorted(str(ids[i]) for i in derzhim)
         cep = {}
         if not sv.get('otkat_celikom'):
             srok('цепочки между якорями')
-            X, cep = _cepochki(X, idx, n, m, ids, uv_k, net, R['_zapret'], wcm, cent, dt, J, c, Jinv, plan, li, k, fit, kts, RS0, R, rooms0, rooms_idx, tcm, sv, lin0)
+            X, cep = _cepochki(X, idx, n, m, ids, uv_k | derzhim, net, R['_zapret'], wcm, cent, dt, J, c, Jinv, plan, li, k, fit, kts, RS0, R, rooms0, rooms_idx, tcm, sv, lin0)
             ctx['cepochka'] = cep
+        if R.get('pv_bez_perekosa') and not sv.get('otkat_celikom'):          # прямая стена вектора остаётся прямой (T-20261203-14i)
+            isklyuch = set(ctx.get('isk', ())) | {i for i in range(n) if ids[i] in novoe_ids or cep.get(i) == 'grebeny' or ids[i] in R['_zapret']}
+            X = _bez_perekosa(X, cent, idx, n, m, wcm, lin_last, uv_last, net, pinned, isklyuch, s, ids, rooms0, rooms_idx, tcm, R, sv, Jinv, c)
         move = float(np.max(np.hypot(*(X - cent).T))) if len(X) else 0.0
         proemy = []
         if R.get('pv_razryv') and not sv.get('otkat_celikom'):          # правило 3: проёмы вектора — к разрывам листа (подтверждённые стены, итоговое положение)
