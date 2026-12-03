@@ -1138,12 +1138,232 @@ def anizotropiya(Hm, bb) -> float:
 
 
 def list_po_fit2(g, fit2, Rv):
-    """лист заново по найденной гомографии: система плана (по привязке) → исходный лист; → (g2, karta, fun). Точки плана по fit2 лежат на чернилах g2."""
-    fun = _fun_H(fit2['gomografiya'])
-    sh = fit2['sheet_px'] if fit2.get('sheet_px') else None
+    """лист заново по найденному положению: система плана (по привязке) → исходный лист; → (g2, karta, fun). Точки плана по fit2 лежат на чернилах g2.
+    Отображение — `fun_fit2` (гомография; с изгибом страницы, если в fit2 есть 'izgib')."""
+    fun = fun_fit2(fit2)
     bb = (0.0, 0.0, float(g.shape[1]), float(g.shape[0]))
     kt = karta_polya(fun, g.shape, Rv, bb)
     return primenit(g, kt, Rv['fon_ostalnoe']), kt, fun
+
+
+def fun_fit2(fit2):
+    """ОДНО место, где из fit-poisk (fit2) строится отображение «система плана по привязке → px исходного листа»: есть 'izgib' (T-20261202-7) — гомография поиска + изгиб страницы,
+    нет — гомография 'gomografiya' (как до изгиба, побайтно). Потребителям наложения: 'gomografiya' при изгибе — ближайшая плоская (МНК по рамке плана), точно — только через эту функцию."""
+    z = fit2.get('izgib') if isinstance(fit2, dict) else None
+    if not z:
+        return _fun_H(fit2['gomografiya'])
+    return _izgib_karta(_fun_H(z['gomografiya_poiska']), np.array(z['c1'], float), float(z['diag']), np.array(z['ci'], float), float(z['f_px']),
+                        float(z['s0']), float(z['Wu']), np.array(z['q'], float), z.get('vid', 'kubika'))
+
+
+# ---------- изгиб страницы поверх поиска (T-20261202-7, рабочий algor-2; план § 19 ч. 2, § 17 п. 2; владелец TG 3199/3206) ----------
+# Страница — поверхность, согнутая по одному направлению (цилиндрическая: Cao 2003, Ulges–Lampert–Breuel ICDAR 2004; «кубический лист» — Zucker, page_dewarp, 2016, MIT).
+# У них «заведомо прямые» — строки текста, у нас — стены плана: цена — тот же chamfer поиска по точкам прямых стен, поэтому прямые стены плана ложатся на полосы листа,
+# а на выправленном листе полосы становятся прямыми. Сечение страницы — одно из двух (выбор — по баллу формы):
+#   'kubika' — плавный изгиб: кубика с нулём на краях рамки плана, наклоны на краях α, β (Zucker);
+#   'sgib'   — сгиб: две плоские половины страницы и между ними цилиндрическая полоса ширины w в месте u0, угол сгиба κ (тангенс; книга/журнал, сложенный лист — 9taTjy2I).
+# Чисел изгиба 3–4 (направление θ + сечение) поверх поправки гомографии поиска (8, как в `poisk_formy`, тот же штраф). Форма плана не меняется по построению (план не гнётся —
+# гнётся отображение листа); сторож — местный якобиан карты относительно гомографии поиска.
+
+def _kubika(u, al, be):
+    """сечение страницы: кубика z(u) с z(0) = z(1) = 0, z'(0) = α, z'(1) = β (Zucker); за [−0,25; 1,25] — продолжение касательной (кубика за рамкой плана не разлетается). → (z, z')."""
+    a, b = al + be, -2.0 * al - be
+    uc = np.clip(u, -0.25, 1.25)
+    z = ((a * uc + b) * uc + al) * uc
+    dz = (3.0 * a * uc + 2.0 * b) * uc + al
+    return z + dz * (u - uc), dz
+
+
+def _sgib(u, u0, ka, w):
+    """сечение «сгиб»: до u0 плоско (z = 0), после — плоскость с наклоном κ, между ними плавный переход ширины w (мягкий максимум; радиус ≈ w/κ). → (z, z')."""
+    w = max(float(w), 1e-3)
+    x = (u - u0) / w
+    return ka * w * np.logaddexp(0.0, x), ka / (1.0 + np.exp(-np.clip(x, -60, 60)))
+
+
+def _profil(vid, u, p):
+    return _sgib(u, p[0], p[1], p[2]) if vid == 'sgib' else _kubika(u, p[0], p[1])
+
+
+def _progib(vid, p):
+    """наибольшее отклонение сечения от прямой (хорды) на рамке плана [0, 1], в долях Wu: плоскость (наклон всей страницы) — не изгиб."""
+    uu = np.linspace(0.0, 1.0, 201)
+    z = _profil(vid, uu, p)[0]
+    return float(np.abs(z - (z[0] + (z[-1] - z[0]) * uu)).max())
+
+
+_IZ_U = np.linspace(-4.0, 5.0, 1801)
+
+
+def _izgib_karta(base, c1, diag, ci, f_px, s0, Wu, q, vid='kubika'):
+    """отображение «система плана → px листа» с изгибом страницы: q = (h — 8 чисел поправки гомографии вокруг c1 (как `_gom`), θ рад, сдвиг центра проекции (2, доли diag от центра листа), сечение: α, β ('kubika') или u0, κ, w ('sgib')).
+    p = _gom(base(Q)) — точка плоской страницы в px листа; s, t — вдоль направления изгиба a(θ) и поперёк, от центра листа ci; u = (s − s0)/Wu (рамка плана — [0, 1]).
+    Длина вдоль страницы сохраняется: проекция сжимает дугу, x'(u) = 1/√(1 + z'²), x(0,5) = 0,5. Высота z·Wu над страницей — центральная проекция из точки C (центр листа + сдвиг; камера под наклоном —
+    нормаль страницы попадает не в центр кадра; для сгиба это ровно перспективная гомология с осью по сгибу): p' = C + (p_дуга − C) / (1 − z·Wu / f) (f — фокус в px, `izgib_fokus_dolya` × диагональ листа; знаменатель не ниже 0,5)."""
+    q = np.asarray(q, float)
+    h, th, cc, pp = q[:8], q[8], ci + diag * q[9:11], q[11:]
+    a = np.array([math.cos(th), math.sin(th)])
+    n = np.array([-a[1], a[0]])
+    _z, dz = _profil(vid, _IZ_U, pp)
+    w = 1.0 / np.sqrt(1.0 + dz * dz)
+    xs = np.concatenate([[0.0], np.cumsum(0.5 * (w[1:] + w[:-1]) * np.diff(_IZ_U))])
+    xs = xs - np.interp(0.5, _IZ_U, xs) + 0.5
+
+    def f(Q):
+        p = _gom(base(np.asarray(Q, float).reshape(-1, 2)), c1, diag, h)
+        r = p - ci
+        s, t = r @ a, r @ n
+        u = (s - s0) / Wu
+        z, _d = _profil(vid, u, pp)
+        x = np.interp(u, _IZ_U, xs)
+        pd = ci + np.outer(s0 + Wu * x, a) + np.outer(t, n) - cc
+        den = np.clip(1.0 - z * Wu / f_px, 0.5, None)
+        return cc + pd / den[:, None]
+    return f
+
+
+def _yakobian_otn(fun, base, bb, n=7, e=1.0):
+    """местные искажения fun относительно base на сетке n×n рамки плана: J_fun · J_base⁻¹ → (масштаб min, max; поворот °; анизотропия) — сторож «форма сохраняется» для карты."""
+    xs, ys = np.linspace(bb[0], bb[2], n), np.linspace(bb[1], bb[3], n)
+    P = np.array([[x, y] for y in ys for x in xs], float)
+    dx, dy = np.array([e, 0.0]), np.array([0.0, e])
+
+    def jac(fn):
+        Jx = (fn(P + dx) - fn(P - dx)) / (2 * e)
+        Jy = (fn(P + dy) - fn(P - dy)) / (2 * e)
+        return np.stack([Jx, Jy], 2)                                    # [N, 2 (x, y листа), 2 (d/dx, d/dy плана)]
+    Jf, Jb = jac(fun), jac(base)
+    sc, ro, an = [], [], []
+    for A, B in zip(Jf, Jb):
+        M = A @ np.linalg.inv(B)
+        sv = np.linalg.svd(M, compute_uv=False)
+        sc.append(math.sqrt(abs(float(np.linalg.det(M)))))
+        ro.append(abs(math.degrees(math.atan2(M[1, 0] - M[0, 1], M[0, 0] + M[1, 1]))))
+        an.append(float(sv[0] / max(sv[1], 1e-9)) - 1.0)
+    return min(sc), max(sc), max(ro), max(an)
+
+
+def _starty_izgiba(Rv):
+    """старты и пределы сечения по видам: → [(vid, p0, lo, hi, idx_shtrafa)] (idx — какие числа сечения тянутся к нулю штрафом izgib_lam)."""
+    nm = float(Rv['izgib_naklon_max'])
+    out = []
+    for vid in Rv['izgib_vidy']:
+        if vid == 'kubika':
+            for ab in Rv['izgib_starty']:
+                out.append((vid, [float(ab[0]), float(ab[1])], [-nm, -nm], [nm, nm], [0, 1]))
+        elif vid == 'sgib':
+            wl = Rv['izgib_sgib_shirina']
+            for u0 in Rv['izgib_sgib_u0']:
+                for ka in Rv['izgib_sgib_kappa']:
+                    out.append((vid, [float(u0), float(ka), float(wl[1])], [0.05, -nm, float(wl[0])], [0.95, nm, float(wl[2])], [1]))
+    return out
+
+
+def izgib_stranicy(plan, g, fit, fit2, Rv=None):
+    """изгиб страницы поверх найденной поиском гомографии (план § 19 ч. 2): least_squares по поправке гомографии (8), направлению θ и сечению ('kubika' — 2 числа, 'sgib' — 3)
+    с нескольких стартов (θ — `izgib_theta_start_grad` ± `izgib_theta_lim_grad`, сечения — `_starty_izgiba`); цена — та же, что у поиска (усечённый chamfer + штраф края полосы)
+    по точкам стен плана. Для честности рядом — та же оптимизация БЕЗ изгиба (плоская поправка): изгиб берём, только если балл (`_ball`) вырос на `izgib_prirost_ball` и против
+    поиска, и против плоской поправки; прогиб ≥ `izgib_min_px`; доля стен на чернилах и chamfer не хуже поиска; местный якобиан карты относительно гомографии поиска в пределах варианта Б (`forma_predel_*` — один источник «карта не ломает форму»).
+    → fit3 = fit2 + 'izgib' (всё для `fun_fit2`), 'gomografiya' — ближайшая плоская к итогу, 'poisk' дополнен 'izgib'; или None (причина — `izgib_stranicy.prichina`, числа — `.info`)."""
+    from scipy.optimize import least_squares
+    Rv = Rv or load_rules()
+    izgib_stranicy.prichina, izgib_stranicy.info = None, None
+    X = _kontekst_poiska(plan, g, fit, Rv)
+    Qf, diag, cm = X['Qf'], X['diag'], X['cm']
+    cap, cout = float(Rv['poisk_cap_px']), float(Rv['poisk_cap_px']) + float(Rv['poisk_glubina_ves'])
+    if len(Qf) < 20 or len(X['ink_pts']) < 50:
+        izgib_stranicy.prichina = 'мало точек: плана %d, чернил %d' % (len(Qf), len(X['ink_pts']))
+        return None
+    base = _fun_H(fit2['gomografiya'])
+    p0 = base(Qf)
+    H_, W_ = g.shape[:2]
+    ci = np.array([(W_ - 1) / 2.0, (H_ - 1) / 2.0])
+    f_px = float(Rv['izgib_fokus_dolya']) * math.hypot(W_, H_)
+    c1 = p0.mean(0)
+    N = len(Qf)
+    lam, lamz = float(Rv['poisk_lam']), float(Rv['izgib_lam'])
+    limh = np.array([0.35] * 6 + [float(Rv['poisk_persp_lim'])] * 2)
+    tl = math.radians(float(Rv['izgib_theta_lim_grad']))
+    cl, lamc = float(Rv['izgib_centr_lim']), float(Rv['izgib_centr_lam'])
+    nfev = int(Rv['izgib_lsq_nfev'])
+    fsc = cap / 3.0 / math.sqrt(N)
+    m_p = metriki_karty(base, X, Rv)
+    b_p = _ball(m_p, Rv)
+    starty = _starty_izgiba(Rv)
+
+    runs, ploskij = [], None
+    for th_g in Rv['izgib_theta_start_grad']:
+        th0 = math.radians(float(th_g))
+        a = np.array([math.cos(th0), math.sin(th0)])
+        s = (p0 - ci) @ a
+        s0, Wu = float(s.min()), float(max(np.ptp(s), 1.0))
+        if ploskij is None:                                          # плоская поправка: то же, что даёт лишняя оптимизация гомографии без изгиба
+            def res0(x, s0=s0, Wu=Wu, th0=th0):
+                return np.concatenate([_d_dt(cm, _izgib_karta(base, c1, diag, ci, f_px, s0, Wu, np.concatenate([x, [th0, 0.0, 0.0, 0.0, 0.0]]))(Qf), cout) / math.sqrt(N), lam * x])
+            sol = least_squares(res0, np.zeros(8), bounds=(-limh, limh), loss='soft_l1', f_scale=fsc, max_nfev=nfev)
+            ploskij = _izgib_karta(base, c1, diag, ci, f_px, s0, Wu, np.concatenate([sol.x, [th0, 0.0, 0.0, 0.0, 0.0]]))
+        for vid, pz, plo, phi, ish in starty:
+            x0 = np.array([0.0] * 8 + [th0, 0.0, 0.0] + pz)
+            lo = np.concatenate([-limh, [th0 - tl, -cl, -cl], plo])
+            hi = np.concatenate([limh, [th0 + tl, cl, cl], phi])
+
+            def res(x, s0=s0, Wu=Wu, vid=vid, ish=ish):
+                return np.concatenate([_d_dt(cm, _izgib_karta(base, c1, diag, ci, f_px, s0, Wu, x, vid)(Qf), cout) / math.sqrt(N), lam * x[:8], lamc * x[9:11], lamz * x[11:][ish]])
+            try:
+                sol = least_squares(res, np.clip(x0, lo + 1e-9, hi - 1e-9), bounds=(lo, hi), loss='soft_l1', f_scale=fsc, max_nfev=nfev)
+            except Exception:                                        # noqa: BLE001 — вырожденный старт пропускаем
+                continue
+            runs.append((float(sol.cost), sol.x, s0, Wu, vid))
+    if not runs:
+        izgib_stranicy.prichina = 'нет решений least_squares'
+        return None
+    m_0 = metriki_karty(ploskij, X, Rv)
+    b_0 = _ball(m_0, Rv)
+    itog = []
+    for vid in Rv['izgib_vidy']:                                     # лучшие по цене старты КАЖДОГО вида — на оценку формы (она дороже цены)
+        rv = sorted([r for r in runs if r[4] == vid], key=lambda r: r[0])
+        for cost, x, s0, Wu, _v in rv[:int(Rv['izgib_kandidatov'])]:
+            fun = _izgib_karta(base, c1, diag, ci, f_px, s0, Wu, x, vid)
+            m = metriki_karty(fun, X, Rv)
+            itog.append({'fun': fun, 'x': x, 's0': s0, 'Wu': Wu, 'vid': vid, 'm': m, 'ball': _ball(m, Rv), 'progib_px': _progib(vid, x[11:]) * Wu, 'cena': cost})
+    itog.sort(key=lambda a: -a['ball'])
+    best = itog[0]
+    m1, x = best['m'], best['x']
+    yk = _yakobian_otn(best['fun'], base, X['bb'])
+    info = {'ball_poisk': round(b_p, 4), 'ball_ploskij': round(b_0, 4), 'ball_izgib': round(best['ball'], 4), 'metriki_poisk': m_p, 'metriki_ploskij': m_0, 'metriki_izgib': m1,
+            'vid': best['vid'], 'theta_grad': round(math.degrees(x[8]), 2), 'sechenie': [round(float(v), 4) for v in x[11:]], 'centr_px': [round(float(v) * diag, 1) for v in x[9:11]], 'progib_px': round(best['progib_px'], 2),
+            'yakobian': {'masshtab': [round(yk[0], 3), round(yk[1], 3)], 'povorot_grad': round(yk[2], 2), 'anizotropiya': round(yk[3], 3)},
+            'kandidaty': [{'vid': a['vid'], 'ball': round(a['ball'], 4), 'iou': a['m']['iou'], 'dolya': a['m']['dolya'], 'theta': round(math.degrees(a['x'][8]), 1),
+                           'sechenie': [round(float(v), 3) for v in a['x'][11:]], 'progib_px': round(a['progib_px'], 1)} for a in itog]}
+    izgib_stranicy.info = info
+    dp, pr = float(Rv['izgib_prirost_ball']), float(Rv['forma_predel_masshtab'])
+    why = None
+    if best['progib_px'] < float(Rv['izgib_min_px']):
+        why = 'изгиб ≈ 0: прогиб %.1f px < %.1f' % (best['progib_px'], Rv['izgib_min_px'])
+    elif best['ball'] < b_p + dp or best['ball'] < b_0 + dp:
+        why = 'балл не вырос: поиск %.3f, плоская поправка %.3f, изгиб %.3f (нужно +%.2f к обоим)' % (b_p, b_0, best['ball'], dp)
+    elif m1['dolya'] < m_p['dolya'] - float(Rv['forma_dolya_dopusk']):
+        why = 'доля стен на чернилах упала: %.3f → %.3f' % (m_p['dolya'], m1['dolya'])
+    elif m1['chamfer_plan_list'] > m_p['chamfer_plan_list'] + float(Rv['poisk_chamfer_dopusk']) or m1['chamfer_list_plan'] > m_p['chamfer_list_plan'] + float(Rv['poisk_chamfer_dopusk']):
+        why = 'chamfer вырос: %.2f/%.2f → %.2f/%.2f' % (m_p['chamfer_plan_list'], m_p['chamfer_list_plan'], m1['chamfer_plan_list'], m1['chamfer_list_plan'])
+    elif yk[0] < 1.0 - pr or yk[1] > 1.0 + pr:
+        why = 'форма: местный масштаб карты %.3f…%.3f вне ±%.2f' % (yk[0], yk[1], pr)
+    elif yk[2] > float(Rv['forma_predel_povorot_grad']):
+        why = 'форма: местный поворот карты %.1f° > %.1f°' % (yk[2], Rv['forma_predel_povorot_grad'])
+    elif yk[3] > float(Rv['forma_predel_anizotropiya']):
+        why = 'форма: карта растягивает в одну сторону %.3f > %.3f' % (yk[3], Rv['forma_predel_anizotropiya'])
+    if why:
+        izgib_stranicy.prichina = why
+        return None
+    z = {'vid': best['vid'], 'gomografiya_poiska': [[float(v) for v in row] for row in np.asarray(fit2['gomografiya'], float)], 'c1': [float(v) for v in c1], 'diag': diag,
+         'ci': [float(v) for v in ci], 'f_px': f_px, 's0': best['s0'], 'Wu': best['Wu'], 'q': [float(v) for v in x],
+         'theta_grad': info['theta_grad'], 'sechenie': info['sechenie'], 'progib_px': info['progib_px']}
+    Hm = _homografiya(best['fun'], X['bb'])
+    return dict(fit2, gomografiya=[[float(v) for v in row] for row in Hm], izgib=z, poisk=dict(fit2.get('poisk') or {}, izgib=info))
+
+
+izgib_stranicy.prichina = None
+izgib_stranicy.info = None
 
 
 # ---------- Б2: пары по углам и стыкам плана (T-20261202-4, дополнение директора; владелец TG 3374 «считать форму на листе верной и гнуть план под неё») ----------
@@ -1385,6 +1605,7 @@ def _list_po_poisku(plan, g, fit, fit2, Rv, rab):
 def poisk_dlya_shaga1(plan, g, fit, Rv=None, rabota=None):
     """ЕДИНАЯ точка решения встройки поиска формы в шаг 1 /try (T-20261202-34-vliv): положение, найденное `poisk_formy`, берём вместо жёсткой привязки fit, только если
     выключатель `vkl_poisk_formy` ВКЛ и найденное лучше на `poisk_prirost_ball` (порог — `rules/vypryamlenie.json`, проверяет сам `poisk_formy`). Иначе — None: шаг 1 как был.
+    `vkl_izgib` ВКЛ — поверх найденной гомографии изгиб страницы (`izgib_stranicy`, T-20261202-7); взят — fit2 с 'izgib', лист g2 по нему; ВЫКЛ — побайтно как без изгиба.
     Без Б/Б2. → None или {'g2', 'fun', 'sheet2', 'fit_g2', 'fit2', 'poisk_info', 'dolya_g2'} (шаг 1 идёт на g2 с fit_g2, путь листа — sheet2); причина «не взято» — `poisk_dlya_shaga1.prichina`."""
     Rv = Rv or load_rules()
     poisk_dlya_shaga1.prichina = None
@@ -1395,9 +1616,15 @@ def poisk_dlya_shaga1(plan, g, fit, Rv=None, rabota=None):
     poisk_dlya_shaga1.prichina = poisk_formy.prichina
     if fit2 is None:
         return None
+    pinfo = poisk_formy.info
+    if Rv.get('vkl_izgib') is True:                                  # изгиб страницы поверх поиска (T-20261202-7): не взят — положение поиска как было
+        fit3 = izgib_stranicy(plan, g, fit, fit2, Rv)
+        pinfo = dict(pinfo or {}, izgib=izgib_stranicy.info, izgib_prichina=izgib_stranicy.prichina)
+        if fit3 is not None:
+            fit2 = fit3
     rab = Path(rabota) if rabota else Path(tempfile.mkdtemp(prefix='poisk-'))
     rab.mkdir(parents=True, exist_ok=True)
-    return dict(_list_po_poisku(plan, g, fit, fit2, Rv, rab), fit2=fit2, poisk_info=poisk_formy.info)
+    return dict(_list_po_poisku(plan, g, fit, fit2, Rv, rab), fit2=fit2, poisk_info=pinfo)
 
 
 poisk_dlya_shaga1.prichina = None
