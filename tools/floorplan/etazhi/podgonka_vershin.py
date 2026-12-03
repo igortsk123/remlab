@@ -120,15 +120,36 @@ def _stena_na(plan_cur, li, fit, RS):
     return [PL._Stena(w, wcm[i], opens.get(i), topx, s, k, RS) for i, w in enumerate(walls)], k, topx, s
 
 
-def _poisk(sts, dt, s, RS, RP, srok, nuzhnye):
-    """полоса каждой нужной стены → запись {'r', 'ok', 'novoe', 'q0', 'nl', 'kt'} (прочие — None). Без перебора параметров: правила поиска — RS."""
+def _tol_steny_m(r, s, RS, RP):
+    """допуск поиска этой стены (ответ 149 § 1): min(общий допуск, pv_tol_sopernica_k × дальность до параллельной полосы-соперницы той же толщины), не меньше pv_tol_min_m; соперницы нет — общий.
+    → None, если сужать нечего."""
+    vp = r.get('vtoraya_px')
+    if vp is None or not float(RP.get('pv_tol_sopernica_k') or 0.0):
+        return None
+    tol0 = float(RS['plast_tol_m'])
+    t = min(tol0, max(float(RP['pv_tol_min_m']), float(RP['pv_tol_sopernica_k']) * float(vp) / max(s, 1e-9) / 100.0))
+    return t if t < tol0 - 1e-9 else None
+
+
+def _poisk(sts, dt, s, RS, RP, srok, nuzhnye, uzko=()):
+    """полоса каждой нужной стены → запись {'r', 'ok', 'novoe', 'q0', 'nl', 'kt'} (прочие — None). Без перебора параметров: правила поиска — RS.
+    Допуск по стене: сперва общий допуск (видны соперницы); найденная полоса дальше допуска стены (`_tol_steny_m`) — не берётся (net_linii); стены из uzko (второй проход откаченных групп) — сразу узко (pv_povtor_tol_m, поворот ≤ pv_povtor_ugol_grad)."""
     PL = _pl()
     out = []
     for i, st in enumerate(sts):
         if i not in nuzhnye:
             out.append(None)
             continue
+        if i in uzko:
+            r = PL.nayti_liniyu(dt, st, s, dict(RS, plast_tol_m=float(RP['pv_povtor_tol_m']), pl_ugol_grad=min(float(RS['pl_ugol_grad']), float(RP['pv_povtor_ugol_grad']))), srok)
+            e = _zapis(st, r, RP)
+            e['uzko'] = True
+            out.append(e)
+            continue
         r = PL.nayti_liniyu(dt, st, s, RS, srok)
+        t = _tol_steny_m(r, s, RS, RP)
+        if t is not None and r.get('da') is not None and max(abs(float(r['da'])), abs(float(r['db']))) > t * 100.0 * s + 1e-9:
+            r = dict(r, status='net_linii', tol_steny_m=round(t, 2), prichina='полоса дальше допуска по стене (соперница в %.2f м)' % (float(r['vtoraya_px']) / max(s, 1e-9) / 100.0))
         out.append(_zapis(st, r, RP))
     return out
 
@@ -954,21 +975,31 @@ def _pary(wcm, idx, n, RP, lin_novoe):
     return out
 
 
-def _sdvig_uglov(P0, P1, dmin=100.0, pr_dop=8.0):
-    """сторож комнаты (совет 148 § 2): наибольшее изменение угла многоугольника в вершине, градусы. Считаются вершины, обе стороны которых до подгонки ≥ dmin см (у коротких — ниши, косяки — угол при малом сдвиге меняется
-    на десятки градусов, это не перекос) и бывшие прямыми (± pr_dop°)."""
+def _storozh_komnaty(P0, P1, t_cm, RP):
+    """сторож комнаты (ответ 149 § 2): → (расхождение противоположных стен, град; остаток аффинной карты, см; допуск остатка, см). Комната плохая, если расхождение > pv_komn_par_grad или остаток > допуска.
+      (1) противоположные стены комнаты, параллельные у вектора (до подгонки ≤ pv_komn_par0_grad, обе длиннее pv_komn_dlina_cm), после подгонки расходятся не больше pv_komn_par_grad;
+      (2) остаток углов комнаты от лучшей аффинной карты вектор→итог (6 чисел, по ВСЕМ углам: Г-образные и треугольные тоже) не больше pv_komn_ost_t × толщина стены."""
     P0, P1 = np.asarray(P0, float), np.asarray(P1, float)
-
-    def ang(P):
-        a, b = np.roll(P, 1, axis=0) - P, np.roll(P, -1, axis=0) - P
-        return np.degrees(np.arctan2(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], np.sum(a * b, axis=1)))
-    la = np.hypot(*(np.roll(P0, 1, axis=0) - P0).T)
-    lb = np.hypot(*(np.roll(P0, -1, axis=0) - P0).T)
-    a0 = ang(P0)
-    d = (ang(P1) - a0 + 180.0) % 360.0 - 180.0
-    pryamoj = np.abs((np.abs(a0) + 45.0) % 90.0 - 45.0) <= pr_dop                 # угол был прямым (90/180°) — «прямые углы держатся»; изначально косой угол плана сторож не проверяет
-    d = d[(la >= dmin) & (lb >= dmin) & pryamoj]
-    return float(np.max(np.abs(d))) if len(d) else 0.0
+    m = len(P0)
+    e0 = np.roll(P0, -1, axis=0) - P0
+    e1 = np.roll(P1, -1, axis=0) - P1
+    L0 = np.hypot(e0[:, 0], e0[:, 1])
+    L1 = np.hypot(e1[:, 0], e1[:, 1])
+    dmin = float(RP['pv_komn_dlina_cm'])
+    razh = 0.0
+    for a in range(m):
+        for b in range(a + 1, m):
+            if L0[a] < dmin or L0[b] < dmin or L1[a] < 1e-6 or L1[b] < 1e-6:
+                continue
+            c0 = float(e0[a] @ -e0[b]) / (L0[a] * L0[b])                              # противоположные: направления против друг друга
+            if math.degrees(math.acos(max(-1.0, min(1.0, c0)))) > float(RP['pv_komn_par0_grad']):
+                continue
+            c1 = float(e1[a] @ -e1[b]) / (L1[a] * L1[b])
+            razh = max(razh, math.degrees(math.acos(max(-1.0, min(1.0, c1)))))
+    A = np.hstack([P0, np.ones((m, 1))])
+    M, *_ = np.linalg.lstsq(A, P1, rcond=None)
+    ost = float(np.max(np.hypot(*(A @ M - P1).T))) if m > 3 else 0.0
+    return razh, ost, float(RP['pv_komn_ost_t']) * float(t_cm)
 
 
 def _proverki(wcm0, X, idx, n, rooms0, rooms_idx, cent0, RP, warp, tcm=None):
@@ -1000,10 +1031,10 @@ def _proverki(wcm0, X, idx, n, rooms0, rooms_idx, cent0, RP, warp, tcm=None):
         a0, a1 = _poly_area(P0), _poly_area(P1)
         per = float(np.sum(np.hypot(*(P0 - np.roll(P0, -1, axis=0)).T)))
         dop_a = float(RP['pv_ploshchad_dop']) * abs(a0) + float(RP['pv_kontur_sdvig_cm']) * per     # допуск площади: доля + полоса вдоль периметра шириной «сдвиг стены»
-        dang = _sdvig_uglov(P0, P1, float(RP['pv_komn_dlina_cm']), float(RP['pv_komn_pryamoj_grad'])) if RP.get('pv_pryamye_ugly') and not (set(q for q in ids_ if q is not None) & RP.get('_isk_uzly', set())) else 0.0     # комната с настоящей косой (исключение) — угол ей не ставим в вину
-        bad = (not _poly_simple(P1)) or (a0 * a1 <= 0) or abs(abs(a1) - abs(a0)) > dop_a or dang > float(RP['pv_komn_ugol_grad'])
+        razh, ost, ost_dop = _storozh_komnaty(P0, P1, float(np.median(tcm)) if tcm else float(RP['pv_komn_t_cm']), RP) if RP.get('pv_pryamye_ugly') and not (set(q for q in ids_ if q is not None) & RP.get('_isk_uzly', set())) else (0.0, 0.0, 1e9)     # комната с настоящей косой (исключение) — угол ей не ставим в вину
+        bad = (not _poly_simple(P1)) or (a0 * a1 <= 0) or abs(abs(a1) - abs(a0)) > dop_a or razh > float(RP['pv_komn_par_grad']) or ost > ost_dop
         if bad:
-            why.append('контур комнаты %d (простой %s, площадь %.2f, угол %.1f°)' % (ri, _poly_simple(P1), a1 / (a0 or 1.0), dang))
+            why.append('контур комнаты %d (простой %s, площадь %.2f, противоположные стены расходятся %.1f°, остаток аффинной карты %.1f см при допуске %.1f)' % (ri, _poly_simple(P1), a1 / (a0 or 1.0), razh, ost, ost_dop))
             mv = [(float(np.hypot(*(X[q] - cent0[q]))), q) for q in ids_ if q is not None]
             for _d, q in sorted(mv, reverse=True)[:2]:
                 for i in range(n):
@@ -1025,22 +1056,68 @@ def _ocenka(dt, sts, kts, RS):
     return out
 
 
-def _start(plan, fit, R, start):
-    """правило 4 (совет 148 § 4): откуда стартует подгонка. start = {'plan_a': план после А | None, 'fit_a': привязка А | None, 'pohozhest_a': 0…100 | None, 'iou_a': 0…1 | None, 'najdena': квартира найдена chamfer'ом}.
-    → (рабочий план, рабочая привязка, правила, запись для журнала). Без start — прежнее поведение (режим 'obychnyj').
-      • А принят (похожесть ≥ pv_a_prinyat или IoU ≥ pv_a_iou) → старт с итога А и его привязки, стены «на линии» у А — уверенные (закреплены своей линией);
-      • А мимо листа или без итога, квартира найдена → от chamfer: план и привязка как переданы (fit — положение chamfer);
-      • иначе — лёгкий режим: поворот ≤ pv_ugol_legkij_grad, допуск pv_legkij_tol_m."""
+def _dolya_dlina_a(pa, fa, g):
+    """«А положил квартиру на её место»: доля ДЛИНЫ стен итога А, стоящих на своей линии листа (судья — `nayti_liniyu` по правилам пластилина, привязка А). Короткие и без линии — в знаменателе, не в числителе."""
+    PL = _pl()
+    RSd = dict(PL.load_rules(), vkl_plastilin=True)
+    dt = PL._dt(g)
+    k, topx, s, geo = PL._geo(pa, fa, RSd)
+    vse = na = 0.0
+    for _li, walls, wcm, opens in geo:
+        for i, w in enumerate(walls):
+            st = PL._Stena(w, wcm[i], opens.get(i), topx, s, k, RSd)
+            vse += float(st.Lcm)
+            if PL.nayti_liniyu(dt, st, s, RSd).get('status') == 'na_linii':
+                na += float(st.Lcm)
+    return na / vse if vse > 0 else 0.0
+
+
+def _polozhenie(plan, fit):
+    """положение плана на листе: (центр стен в px, поворот привязки в градусах, px на см)."""
+    PL = _pl()
+    RSd = PL.load_rules()
+    k, topx, s, geo = PL._geo(plan, fit, RSd)
+    mid = [(np.asarray(wc[0], float) + np.asarray(wc[1], float)) / 2.0 for _li, walls, wcm, _o in geo for wc in wcm]
+    if not mid:
+        return None
+    J, c = _affine(topx)
+    return np.asarray(topx(np.mean(mid, axis=0)[None, :]), float).reshape(-1)[:2], math.degrees(math.atan2(J[1, 0], J[0, 0])), float(s)
+
+
+def _a_protivorechit_chamfer(plan, fit, pa, fa, R):
+    """положение А против уверенного chamfer: → (противоречит?, центры разошлись м, поворот разошёлся град)."""
+    a, c = _polozhenie(pa, fa), _polozhenie(plan, fit)
+    if a is None or c is None:
+        return False, None, None
+    dm = float(np.hypot(*(a[0] - c[0]))) / max(c[2], 1e-9) / 100.0
+    da = abs((a[1] - c[1] + 180.0) % 360.0 - 180.0)
+    return (dm >= float(R['pv_a_centr_m']) or da > float(R['pv_a_ugol_grad'])), round(dm, 2), round(da, 2)
+
+
+def _start(plan, g, fit, R, start):
+    """правило 4 (совет 148 § 4, ответ 149 § 1, 3): откуда стартует подгонка. start = {'plan_a': план после А | None, 'fit_a': привязка А | None, 'najdena': квартира найдена chamfer'ом, 'dolya_dlina_a': необязательно — готовая доля}.
+    → (рабочий план, рабочая привязка, правила, запись для журнала). Без start — режим 'obychnyj'.
+      • А принят (≥ pv_a_dolya_dlina ДЛИНЫ стен А «на линии» И положение А не противоречит уверенному chamfer: центры < pv_a_centr_m, поворот ≤ pv_a_ugol_grad) → старт с итога А и его привязки,
+        стены «на линии» у А — уверенные (закреплены своей линией);
+      • иначе квартира найдена chamfer'ом → от chamfer (план и привязка как переданы);
+      • иначе — как обычно: допуск по стене (pv_tol_sopernica_k), поворот > pv_ugol_podtv_grad — только при подтверждённой полосе. Лёгкого режима по листу нет."""
     if not start:
         return plan, fit, R, {'rezhim': 'obychnyj'}
-    pa, poh, iou = start.get('plan_a'), start.get('pohozhest_a'), start.get('iou_a')
-    prinyat = pa is not None and ((poh is not None and float(poh) >= float(R['pv_a_prinyat'])) or (iou is not None and float(iou) >= float(R['pv_a_iou'])))
-    inf = {'pohozhest_a': poh, 'iou_a': iou, 'plan_a': pa is not None, 'najdena': bool(start.get('najdena'))}
-    if prinyat:
-        return pa, (start.get('fit_a') or fit), dict(R, _ot_a=True), dict(inf, rezhim='ot_a')
+    pa, fa = start.get('plan_a'), start.get('fit_a')
+    inf = {'plan_a': pa is not None, 'najdena': bool(start.get('najdena'))}
+    if pa is not None:
+        dl = start.get('dolya_dlina_a')
+        dl = float(dl) if dl is not None else _dolya_dlina_a(pa, fa or fit, g)
+        inf['dolya_dlina_a'] = round(dl, 3)
+        prot = False
+        if dl >= float(R['pv_a_dolya_dlina']) and start.get('najdena'):
+            prot, dm, dg = _a_protivorechit_chamfer(plan, fit, pa, fa or fit, R)
+            inf['a_vs_chamfer'] = {'centry_m': dm, 'povorot_grad': dg, 'protivorechit': bool(prot)}
+        if dl >= float(R['pv_a_dolya_dlina']) and not prot:
+            return pa, (fa or fit), dict(R, _ot_a=True), dict(inf, rezhim='ot_a')
     if start.get('najdena'):
         return plan, fit, R, dict(inf, rezhim='ot_chamfer')
-    return plan, fit, dict(R, pv_ugol_grad=min(float(R['pv_ugol_grad']), float(R['pv_ugol_legkij_grad'])), pv_tol_m=float(R['pv_legkij_tol_m']), _legkij=True), dict(inf, rezhim='legkij')
+    return plan, fit, R, dict(inf, rezhim='obychnyj')
 
 
 def podgonka_vershin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic, start=None):
@@ -1050,7 +1127,7 @@ def podgonka_vershin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic
     if not vklyucheno(R):
         zh['svodka']['vyklyucheno'] = True
         return plan, zh
-    plan, fit, R, zh['svodka']['start'] = _start(plan, fit, R, start)
+    plan, fit, R, zh['svodka']['start'] = _start(plan, g, fit, R, start)
     t0 = chasy()
     srok_s = float(R.get('pv_srok_s') or 0.0)
 
@@ -1112,7 +1189,7 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
         sv['sek']['poisk0'] += chasy() - tt
         uv = {i for i in range(n) if _uverennaya(dt, sts0[i], lin0[i], RS0, R)}
         ctx = {'R': R, 'dt': dt, 's': s, 'RS': RS0, 'ids': ids, 'wcm': wcm, 'idx': idx, 'sv': sv, 'zanyata': set(), 'vypr': set(), 'polye': set(), 'vidy': {}, 'vid_lista': None,
-               'lim_ugol': float(R['pv_ugol_legkij_grad'] if R.get('_legkij') else R['pv_ugol_obshchij_grad'])}
+               'lim_ugol': float(R['pv_ugol_obshchij_grad'])}
         R['_polye'] = ctx['polye']                         # id стен с полой полосой (толщина вне ±60 %): судья «в полосе» второго прохода их не оценивает
         if R.get('pv_profil') or R.get('pv_isklyuchayushchee') or R.get('pv_pryamye_ugly'):
             srok('правила полос (профиль, исключающее назначение, прямые углы)')
@@ -1148,6 +1225,7 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
         tcm = [float(st_.t_px) * kts[i_] / s for i_, st_ in enumerate(sts0)]               # толщина полосы в см (измерена до подгонки)
         uv_last = set()
         lin_last = lin0
+        uzko = set()                                     # стены, ищущие полосу во второй раз узко (откат группы → второй шанс)
         X = cent.copy()
         info = {}
         novoe_ids = set()
@@ -1162,7 +1240,7 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
                     cur = _plan_s_uzlami(plan, li, idx, X, k)
                     sts_c, _k, _t, _s = _stena_na(cur, li, fit, RS)
                     tt = chasy()
-                    nov = _poisk(sts_c, dt, s, RS, R, srok, {i for i in range(n) if i not in uv_k and ids[i] not in R['_zapret']})
+                    nov = _poisk(sts_c, dt, s, RS, R, srok, {i for i in range(n) if i not in uv_k and ids[i] not in R['_zapret']}, uzko)
                     sv['sek']['poisk0'] += chasy() - tt
                     lin = [lin0[i] if i in uv_k else nov[i] for i in range(n)]
                     if R.get('pv_profil') or R.get('pv_isklyuchayushchee') or R.get('pv_pryamye_ugly'):
@@ -1214,6 +1292,13 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
                 break
             for i in cul:
                 otkat[ids[i]] = why
+                if float(R.get('pv_povtor_tol_m') or 0.0) > 0.0 and i not in uzko and i not in uv_k and lin0[i] is not None and lin0[i]['ok'] and not lin0[i].get('uzko'):
+                    en = _poisk(sts0, dt, s, RS0, R, srok, {i}, {i})[i]       # второй шанс: узкий допуск (0,30 м, ≤ 3°); не нашла — откат группы, как раньше
+                    if en['ok']:
+                        uzko.add(i)
+                        lin0[i] = en
+                        sv['povtor_uzko'] = sv.get('povtor_uzko', 0) + 1
+                        continue
                 pinned.update((idx[(i, 0)], idx[(i, 1)]))                # откат ГРУППЫ общих вершин: оба узла каждой виновной стены возвращаются, решение повторяется
             sv['otkat'] += len(cul)
         sv['reshenie'] = info

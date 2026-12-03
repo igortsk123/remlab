@@ -3,7 +3,8 @@
  1. профиль поперёк стены: полая стена (две линии на расстоянии 22 px — вне ±60 % от вектора) встаёт на середину; соседняя перегородка (на листе её нет) чужую пару не берёт (исключающее назначение);
  2. прямые углы жёстко: одна наклонённая на листе стена выпрямлена (не портим прямой угол); настоящая косая — две соседние уверенные стены с углом ≠ 90° — остаётся; сторож комнаты откатывает ложный перекос;
  3. разрыв листа = проём: проём вектора едет к разрыву (у раздвижной двери дуги нет — всё равно; с дугой — тоже); совпавший проём и проём дальше допуска не трогаются;
- 4. старт: итог А принят — старт с него, стены «на линии» у А стоят; не принят и квартира не найдена — лёгкий режим (поворот ≤ 3°)."""
+ 4. старт: итог А принят (≥ 50 % длины стен «на линии» и не противоречит chamfer) — старт с него, стены «на линии» у А стоят; не принят — от chamfer или обычный путь (лёгкого режима нет);
+ 5. допуск по стене (149 § 1): соперница рядом — допуск уже, стена не прыгает на неоднозначную полосу; узкий второй проход откаченных групп."""
 import copy
 import math
 import os
@@ -126,23 +127,41 @@ def _plan_komnaty():
     return p
 
 
-def test_storozh_komnaty_uglov_pryamoj_ugol_perekos_i_kosoj_ugol_plana():
-    """сторож комнаты (_sdvig_uglov): угол, бывший прямым, ушёл на 9,5° — виден (> 5°); жёсткий поворот комнаты — 0; короткие стороны (< 1 м, ниши) и бывший косой угол плана не считаются;
-    малый сдвиг стены внутри комнаты принимается."""
+def test_storozh_komnaty_parallelnost_i_affinnaya_karta():
+    """сторож комнаты (149 § 2; _storozh_komnaty): перекос одного угла (трапеция; противоположные стены разошлись на 9,5°, остаток аффинной карты ≫ 0,5 толщины) и перекос Г-образной комнаты — ловятся;
+    жёсткий поворот, сдвиг стены параллельно, сдвиг-параллелограмм (перспектива/изгиб почти аффинны) и мелкий сдвиг (4 см) — проходят."""
+    t = 20.0
+    R_ = dict(RP, pv_komn_par_grad=4.0, pv_komn_ost_t=0.5)                              # числа совета 149; штатные (12° и 1,6 t) — по замеру Воронежа, ниже
     P0 = np.array([[0, 0], [800, 0], [800, 600], [0, 600]], float)
     P1 = P0.copy()
     P1[2] = [900, 600]
-    assert 5.0 < PV._sdvig_uglov(P0, P1) < 15.0
+    razh, ost, dop = PV._storozh_komnaty(P0, P1, t, R_)
+    assert razh > R_['pv_komn_par_grad'] and ost > dop, (razh, ost, dop)
     c, s_ = math.cos(math.radians(20)), math.sin(math.radians(20))
-    assert PV._sdvig_uglov(P0, P0 @ np.array([[c, -s_], [s_, c]]).T) < 0.01
-    Pn = np.array([[0, 0], [800, 0], [800, 600], [60, 600], [0, 540]], float)         # скошенный угол-ниша: стороны 60 см
-    Pn1 = Pn.copy()
-    Pn1[4] = [0, 470]
-    assert PV._sdvig_uglov(Pn, Pn1) < 5.0
-    Pk = np.array([[0, 0], [800, 0], [700, 600], [0, 600]], float)                     # правый верхний угол плана косой (≈ 80°) — его изменение не считается
-    Pk1 = Pk.copy()
-    Pk1[1] = [900, 0]
-    assert PV._sdvig_uglov(Pk, Pk1) < 5.0
+    razh, ost, dop = PV._storozh_komnaty(P0, P0 @ np.array([[c, -s_], [s_, c]]).T, t, R_)
+    assert razh < 0.01 and ost < 0.01
+    P2 = P0.copy()
+    P2[1:3, 0] = 815.0                                                                  # правая стена на 15 см вправо, параллельно
+    razh, ost, dop = PV._storozh_komnaty(P0, P2, t, R_)
+    assert razh < 0.01 and ost < 0.01
+    P3 = P0 + np.stack([0.15 * P0[:, 1], np.zeros(4)], 1)                               # сдвиг-параллелограмм: аффинная карта точна
+    razh, ost, dop = PV._storozh_komnaty(P0, P3, t, R_)
+    assert razh < 0.01 and ost < 0.01
+    L0 = np.array([[0, 0], [800, 0], [800, 300], [400, 300], [400, 600], [0, 600]], float)
+    L1 = L0.copy()
+    L1[2] = [900, 300]                                                                  # перекос одного угла Г-образной комнаты
+    razh, ost, dop = PV._storozh_komnaty(L0, L1, t, R_)
+    assert razh > R_['pv_komn_par_grad'] or ost > dop, (razh, ost, dop)
+    L2 = L0.copy()
+    L2[2] = [804, 300]
+    razh, ost, dop = PV._storozh_komnaty(L0, L2, t, R_)
+    assert razh <= R_['pv_komn_par_grad'] and ost <= dop, (razh, ost, dop)              # мелкий сдвиг одного угла — в допуске
+    razh, ost, dop = PV._storozh_komnaty(P0, P1, 40.0, RP)                              # штатные пороги: лист с перспективой (расхождение 9,5°, остаток ≈ 1 t, как 9ta Воронежа) проходит
+    assert razh <= RP['pv_komn_par_grad'] and ost <= dop, (razh, ost, dop)
+    P4 = P0.copy()
+    P4[2] = [1050, 600]                                                                 # правый нижний угол ушёл на 2,5 м: перекос 22° — ловится и штатным
+    razh, ost, dop = PV._storozh_komnaty(P0, P4, 40.0, RP)
+    assert razh > RP['pv_komn_par_grad'], (razh, ost, dop)
     p4 = _sdvig(_plan_komnaty(), 'w5', 15.0)
     p5, _zh = PV.podgonka_vershin(p4, _sheet(), FIT, RP)
     assert abs(_w(p5, 'w5')['from'][0] - 300.0) <= 9.0 and _w(p5, 'w5')['from'][0] != 315.0
@@ -197,29 +216,87 @@ def test_start_ot_a_ne_teryaet_steny_na_linii_a():
     """старт от А: А принят (похожесть 85) — работаем с планом А, а не со входным (вход w5 на 45 см мимо); стены «на линии» у А стоят (≤ 1 см), w5 А (на 15 см) встаёт на линию."""
     plan_a = _sdvig(_plan(), 'w5', 15.0)
     vhod = _sdvig(_plan(), 'w5', 45.0)
-    p2, zh = PV.podgonka_vershin(vhod, _sheet(), FIT, RP, start={'plan_a': plan_a, 'pohozhest_a': 85.0, 'najdena': False})
+    p2, zh = PV.podgonka_vershin(vhod, _sheet(), FIT, RP, start={'plan_a': plan_a, 'najdena': False})
     assert zh['svodka']['start']['rezhim'] == 'ot_a' and zh['svodka'].get('zakrepleno_a', 0) >= 4, zh['svodka']
     for wid in ('w1', 'w2', 'w3', 'w4', 'w6'):
         assert _dx(p2, plan_a, wid) <= 1.0, wid
     assert abs(_w(p2, 'w5')['from'][0] - 300.0) <= 9.0
 
 
-def test_start_a_ne_prinyat_chamfer_ili_legkij_rezhim():
-    """А не принят (похожесть 40): квартира найдена — от chamfer (план и привязка как переданы); не найдена — лёгкий режим: поворот ≤ 3° (наклон листа 9,5° не принимается), допуск 0,30 м."""
+def _sdvig_vse(plan, dx, dy=0.0):
+    p = copy.deepcopy(plan)
+    for w in p['levels'][0]['walls']:
+        for e in ('from', 'to'):
+            w[e][0] += dx
+            w[e][1] += dy
+    return p
+
+
+def test_a_prinyat_po_dline_na_linii_i_protivorechie_chamfer():
+    """«А принят» (149 § 3): ≥ 50 % ДЛИНЫ стен А «на линии» И А не противоречит уверенному chamfer (центры < 0,5 м). Лечит: А почти весь на линии → старт от А. Не портит: А весь сдвинут на 40 см по обеим осям
+    (на линии почти 0 %) → не принят: найдена квартира — от chamfer, не найдена — обычный путь; А на линии, но уехал от chamfer на 60 см → не принят (от chamfer); готовая доля из start уважается."""
     p = _plan()
-    img = _naklon_list('w5', (250, 0), (350, 600))
-    _p2, zh = PV.podgonka_vershin(p, _sheet(), FIT, RP, start={'plan_a': _plan(), 'pohozhest_a': 40.0, 'najdena': True})
-    assert zh['svodka']['start']['rezhim'] == 'ot_chamfer'
-    p3, zh3 = PV.podgonka_vershin(_sdvig(p, 'w5', 25.0), _sheet(), FIT, RP, start={'plan_a': None, 'najdena': False})
-    assert zh3['svodka']['start']['rezhim'] == 'legkij'
-    assert abs(_w(p3, 'w5')['from'][0] - 300.0) <= 9.0, _w(p3, 'w5')                    # 25 см — в допуске 0,30 м: встаёт
-    p5, _zh5 = PV.podgonka_vershin(_sdvig(p, 'w5', 45.0), _sheet(), FIT, RP, start={'plan_a': None, 'najdena': False})
-    assert abs(_w(p5, 'w5')['from'][0] - 345.0) <= 1.0, _w(p5, 'w5')                   # 45 см — за допуском лёгкого режима: стоит
-    p6, _zh6 = PV.podgonka_vershin(_sdvig(p, 'w5', 45.0), _sheet(), FIT, RP, start={'plan_a': None, 'najdena': True})
-    assert abs(_w(p6, 'w5')['from'][0] - 300.0) <= 9.0, _w(p6, 'w5')                   # тот же вход от chamfer (обычный допуск 0,6 м): встаёт
-    p4, zh4 = PV.podgonka_vershin(p, img, FIT, RP, start={'plan_a': None, 'najdena': False})
-    w = _w(p4, 'w5')
-    assert math.degrees(math.atan2(abs(w['to'][0] - w['from'][0]), abs(w['to'][1] - w['from'][1]))) <= 3.0
+    _p2, zh = PV.podgonka_vershin(p, _sheet(), FIT, RP, start={'plan_a': _sdvig(p, 'w5', 15.0), 'najdena': True})
+    st = zh['svodka']['start']
+    assert st['rezhim'] == 'ot_a' and st['dolya_dlina_a'] >= 0.5, st
+    _p3, zh3 = PV.podgonka_vershin(p, _sheet(), FIT, RP, start={'plan_a': _sdvig_vse(p, 40.0, 40.0), 'najdena': True})
+    assert zh3['svodka']['start']['rezhim'] == 'ot_chamfer' and zh3['svodka']['start']['dolya_dlina_a'] < 0.5, zh3['svodka']['start']
+    _p4, zh4 = PV.podgonka_vershin(p, _sheet(), FIT, RP, start={'plan_a': _sdvig_vse(p, 40.0, 40.0), 'najdena': False})
+    assert zh4['svodka']['start']['rezhim'] == 'obychnyj', zh4['svodka']['start']
+    _p5, zh5 = PV.podgonka_vershin(p, _sheet(), FIT, RP, start={'plan_a': _sdvig_vse(p, 60.0), 'najdena': True, 'dolya_dlina_a': 0.9})
+    st5 = zh5['svodka']['start']
+    assert st5['rezhim'] == 'ot_chamfer' and st5['a_vs_chamfer']['protivorechit'] is True, st5
+    _p6, zh6 = PV.podgonka_vershin(p, _sheet(), FIT, RP, start={'plan_a': _sdvig(p, 'w5', 15.0), 'najdena': True, 'dolya_dlina_a': 0.3})
+    assert zh6['svodka']['start']['rezhim'] == 'ot_chamfer', zh6['svodka']['start']          # готовая доля 0,3 < 0,5 — не принят
+
+
+# ---------------------------------------------------------------- правило 1 (149 § 1): допуск по стене, узкий проход
+
+def _list_sopernica(dx):
+    """лист: стены целы, у w5 рядом вторая такая же полоса (dx см правее)."""
+    img = _sheet()
+    for wid, a, b in WALLS:
+        if wid == 'w5':
+            _line(img, (a[0] + dx, a[1]), (b[0] + dx, b[1]))
+    return img
+
+
+def test_dopusk_po_stene_dve_blizkie_polosy_stena_stoit_a_odinochnaya_beryotsya():
+    """лечит: рядом с w5 (x=300) вторая полоса (x=410); вектор на 350: ближняя полоса 25,5 px, соперница 30,75 px (разница больше «равных» 3 px, но 25,5 > 0,8 × 30,75 = 24,6 px допуска по стене) —
+    неоднозначно, стена остаётся; без правила (pv_tol_sopernica_k=0) уезжает к ближней. Не портит: одиночная полоса, вектор в 55 см (< 0,6 м, соперниц нет) — встаёт на линию."""
+    p = _sdvig(_plan(), 'w5', 50.0)
+    img = _list_sopernica(110.0)
+    p2, _zh = PV.podgonka_vershin(p, img, FIT, RP)
+    assert abs(_w(p2, 'w5')['from'][0] - 350.0) <= 1.5, _w(p2, 'w5')
+    p3, _zh3 = PV.podgonka_vershin(p, img, FIT, dict(RP, pv_tol_sopernica_k=0.0))
+    assert abs(_w(p3, 'w5')['from'][0] - 350.0) >= 20.0, _w(p3, 'w5')
+    p4, _zh4 = PV.podgonka_vershin(_sdvig(_plan(), 'w5', 55.0), _sheet(), FIT, RP)
+    assert abs(_w(p4, 'w5')['from'][0] - 300.0) <= 9.0, _w(p4, 'w5')
+
+
+def test_dopusk_po_stene_formula_i_nizhnyaya_granitsa():
+    """не портит: допуск по стене = min(общий 0,6 м; 0,8 × дальность соперницы), не меньше 0,15 м; соперницы нет или она дальше 0,6/0,8 — допуск общий (сужать нечего)."""
+    RS = PV._poisk_pravila(RP)
+    s = 0.55                                                                  # px на см
+    f = lambda vp: PV._tol_steny_m({'vtoraya_px': vp}, s, RS, RP)             # noqa: E731
+    assert abs(f(22.0) - 0.8 * 22.0 / s / 100.0) < 1e-9                       # соперница в 40 см → 0,32 м
+    assert f(8.0) == 0.15                                                     # соперница в 14,5 см → нижняя граница
+    assert f(None) is None and PV._tol_steny_m({}, s, RS, RP) is None
+    assert f(60.0) is None                                                    # 1,09 м: 0,8 × 1,09 > 0,6 — допуск общий
+
+
+def test_uzkij_prohod_poisk_030():
+    """узкий проход (149 § 1): стена из uzko ищет полосу в пределах 0,30 м: вектор в 25 см от полосы — находит, в 45 см — нет; обычный поиск (0,6 м) берёт обоих."""
+    PL = PV._pl()
+    img = _sheet()
+    dt = PL._dt(img)
+    RS0 = PV._poisk_pravila(RP)
+    res = {}
+    for dx in (25.0, 45.0):
+        sts, _k, _t, s = PV._stena_na(_sdvig(_plan(), 'w5', dx), 0, FIT, RS0)
+        i = next(j for j, w in enumerate(_plan()['levels'][0]['walls']) if w['id'] == 'w5')
+        res[dx] = (PV._poisk(sts, dt, s, RS0, RP, None, {i}, {i})[i]['ok'], PV._poisk(sts, dt, s, RS0, RP, None, {i})[i]['ok'])
+    assert res == {25.0: (True, True), 45.0: (False, True)}, res
 
 
 # ---------------------------------------------------------------- допуск пересечения — доля толщины стен
