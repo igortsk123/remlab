@@ -830,7 +830,7 @@ def _spornye_uzly(X, cent, idx, n, ids, plan, li, k, fit, dt, RS0, R, posl, uv_k
     X2, _info = _reshit(X0, cent, idx, n, sts_l, lin_l, uv_k, typ2, wcm, J, c, s, R, pary, net)
     sv['spornyh_uzlov_proba'] = sv.get('spornyh_uzlov_proba', 0) + len(uzly)
     otk = sv.setdefault('spornye_otkaz', [])
-    cul, _why = _proverki(wcm, X2, idx, n, rooms0, rooms_idx, cent, R, lambda P: _warp(P, cent, X2))
+    cul, _why = _proverki(wcm, X2, idx, n, rooms0, rooms_idx, cent, R, lambda P: _warp(P, cent, X2), tcm)
     if cul:
         otk.append('проверки: %s' % [ids[i] for i in cul])
         return X
@@ -992,7 +992,7 @@ def _sdvig_uglov(P0, P1, dmin=100.0, pr_dop=8.0):
     return float(np.max(np.abs(d))) if len(d) else 0.0
 
 
-def _proverki(wcm0, X, idx, n, rooms0, rooms_idx, cent0, RP, warp):
+def _proverki(wcm0, X, idx, n, rooms0, rooms_idx, cent0, RP, warp, tcm=None):
     """геометрия после: → (виновные индексы стен, причина) или ([], None)."""
     cul, why = set(), []
     seg0 = [(wcm0[i][0], wcm0[i][1]) for i in range(n)]
@@ -1007,7 +1007,8 @@ def _proverki(wcm0, X, idx, n, rooms0, rooms_idx, cent0, RP, warp):
         for j in range(i + 1, n):
             if {idx[(i, 0)], idx[(i, 1)]} & {idx[(j, 0)], idx[(j, 1)]}:
                 continue
-            if _seg_cross(seg1[i][0], seg1[i][1], seg1[j][0], seg1[j][1], float(RP['pv_peresech_cm'])) and not _seg_cross(seg0[i][0], seg0[i][1], seg0[j][0], seg0[j][1], float(RP['pv_peresech_cm'])):
+            mg = float(RP['pv_peresech_cm']) + (float(RP.get('pv_peresech_t', 0.0)) * max(tcm[i], tcm[j]) if tcm is not None else 0.0)       # допуск «зашёл за чужую ось» = см + доля толщины
+            if _seg_cross(seg1[i][0], seg1[i][1], seg1[j][0], seg1[j][1], mg) and not _seg_cross(seg0[i][0], seg0[i][1], seg0[j][0], seg0[j][1], mg):
                 cul.update((i, j))
                 why.append('пересекаются %d–%d' % (i, j))
     for ri, (P0, ids_) in enumerate(zip(rooms0, rooms_idx)):
@@ -1204,7 +1205,7 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
                 if shift < float(R['pv_stop_cm']):
                     break
             tt = chasy()
-            cul, why = _proverki(wcm, X, idx, n, rooms0, rooms_idx, cent, R, lambda P: _warp(P, cent, X))
+            cul, why = _proverki(wcm, X, idx, n, rooms0, rooms_idx, cent, R, lambda P: _warp(P, cent, X), tcm)
             # переоценка на растре: ухудшение защищённой стены
             sts1, _k, _t, _s = _stena_na(_plan_s_uzlami(plan, li, idx, X, k), li, fit, RS0)
             ocn1 = _ocenka(dt, sts1, kts, RS0)

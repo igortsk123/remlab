@@ -220,3 +220,21 @@ def test_start_a_ne_prinyat_chamfer_ili_legkij_rezhim():
     p4, zh4 = PV.podgonka_vershin(p, img, FIT, RP, start={'plan_a': None, 'najdena': False})
     w = _w(p4, 'w5')
     assert math.degrees(math.atan2(abs(w['to'][0] - w['from'][0]), abs(w['to'][1] - w['from'][1]))) <= 3.0
+
+
+# ---------------------------------------------------------------- допуск пересечения — доля толщины стен
+
+def test_peresechenie_dopusk_ot_tolshchiny():
+    """T-стык без общего узла: конец стены зашёл за чужую ось на 20 см. Стены 40 см толщиной (допуск 0,5 × 40 = 20 + 3) — касание; стены 10 см (допуск 5 + 3) — пересечение, виновные названы;
+    без толщины (tcm=None) и при pv_peresech_t = 0 — прежний допуск 3 см."""
+    wcm0 = [(np.array([0.0, 0.0]), np.array([0.0, 400.0])), (np.array([-300.0, 200.0]), np.array([-5.0, 200.0]))]       # вторая стена кончается у оси первой
+    n, idx = 2, {(0, 0): 0, (0, 1): 1, (1, 0): 2, (1, 1): 3}
+    X = np.array([[0.0, 0.0], [0.0, 400.0], [-300.0, 200.0], [20.0, 200.0]])                                              # конец второй зашёл за ось первой на 20 см
+    cent0 = np.array([[0.0, 0.0], [0.0, 400.0], [-300.0, 200.0], [-5.0, 200.0]])
+
+    def prov(tcm, **kw):
+        return PV._proverki(wcm0, X, idx, n, [], [], cent0, dict(RP, **kw), lambda P: P, tcm)[0]
+    assert prov([40.0, 40.0]) == []
+    assert prov([10.0, 10.0]) == [0, 1]
+    assert prov(None) == [0, 1]
+    assert prov([40.0, 40.0], pv_peresech_t=0.0) == [0, 1]
