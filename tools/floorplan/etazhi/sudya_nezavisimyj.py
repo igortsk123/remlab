@@ -103,7 +103,9 @@ def dlinnye(mask: np.ndarray, s_px_cm: float, R: dict) -> np.ndarray:
 def steny_px(plan: dict, fit: dict, R: dict) -> tuple[list[dict], float]:
     """стены плана в px листа: [{'id','p0','p1','u','n','L','t_px','t': доли длины выборок без проёмов}], масштаб s (px/см)."""
     sys_path_fix()
+    import list_plana as LP
     import tolshchina as TL
+    LP.trebovat_prostuyu(fit, 'судья')
     k = UNIT.get(plan.get('units', 'cm'), 1.0)
     topx, s = TL.to_px_fn(fit)
     out = []
@@ -133,7 +135,7 @@ def steny_px(plan: dict, fit: dict, R: dict) -> tuple[list[dict], float]:
 
 
 def sys_path_fix():
-    """tolshchina.to_px_fn — единственная чужая функция (геометрия привязки, не подбор): лежит рядом с этим файлом."""
+    """tolshchina.to_px_fn (геометрия привязки, не подбор) и list_plana (проверка, что привязку ею можно читать) — единственные чужие модули: лежат рядом с этим файлом."""
     import sys
     if str(HERE) not in sys.path:
         sys.path.append(str(HERE))

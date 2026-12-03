@@ -874,7 +874,7 @@ def _reshit(X, cent0, idx, n, sts, lin, uv, typ, wcm, J, c, s, RP, pary, net=())
             ub.append(sc + predel)
             cols.append((j, 's', u))
     nth = len(th0)
-    Bm = np.zeros((2 * m, max(nth, 1)))
+    Bm = np.zeros((2 * m, nth))                  # nth = 0 — все узлы закреплены: решать нечего
     q = 0
     for (j, kind, u) in cols:
         if kind == 'xy':
@@ -1531,6 +1531,9 @@ def podgonka_vershin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic
     if not vklyucheno(R):
         zh['svodka']['vyklyucheno'] = True
         return plan, zh
+    import list_plana as LP
+    LP.trebovat_prostuyu(fit, 'подгонка вершин')
+    LP.trebovat_prostuyu((start or {}).get('fit_a'), 'подгонка вершин, привязка сайта')
     plan, fit, R, zh['svodka']['start'] = _start(plan, g, fit, R, start)
     t0 = chasy()
     srok_s = float(R.get('pv_srok_s') or 0.0)

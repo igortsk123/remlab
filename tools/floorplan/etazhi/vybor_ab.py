@@ -12,7 +12,7 @@
 То же, если подгонка Б стартовала от найденного chamfer'ом положения, а не от сайта (`vg_celikom_starty`): привязка сайта там не принята.
 
 Правка человека главнее обоих вариантов (`bez` — те же id стен, что `zam` пути сайта): эти стены и их общие вершины остаются как у А, судья их не оценивает и в счёт не берёт.
-Подгонку Б вызывать с тем же `bez` — иначе план Б, взятый целиком, правку потеряет.
+Подгонку Б вызывать с тем же `bez` — иначе план Б, взятый целиком, правку потеряет. Тот же `bez` — в `sajt_mimo`: раз человек правил стены на сайте, квартиру сайт нашёл.
 
 Судья — `sudya_nezavisimyj` с тонкой чертой балконов и «окном» (14j), здесь он и выбирает, и меряет: приёмка шага — только глазом по кадрам.
 Числа — `rules/vybor_ab.json`. Выключено → возвращается А/Б как были. В конвейер /try не встроено."""
@@ -25,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
+import list_plana as LP
 import podgonka_vershin as PV
 import sudya_balkony as SB
 import sudya_nezavisimyj as SN
@@ -51,21 +52,23 @@ def dolya_sten(sd: dict) -> float:
     return sd['list']['steny_na_meste'] / n if n else 0.0
 
 
-def sajt_mimo(sd_a: dict, odno_mesto, otryv, R=None, status=None) -> dict:
+def sajt_mimo(sd_a: dict, odno_mesto, otryv, R=None, status=None, bez=()) -> dict:
     """sd_a — суд итога А; odno_mesto — найденное chamfer'ом положение совпадает с привязкой сайта (None — положения нет); otryv — оценка второго кандидата минус лучшего (None — соперника нет);
-    status — итог поиска chamfer.
+    status — итог поиска chamfer; bez — id стен, которые двигал человек: он смотрел план на сайте и принял его положение, поэтому признак молчит.
     → {'srabotal', 'dolya_a', 'odno_mesto', 'otryv', 'vyklyucheno'?}."""
     R = R or load_rules()
     out = {'srabotal': False, 'dolya_a': round(dolya_sten(sd_a), 3), 'odno_mesto': odno_mesto, 'otryv': None if otryv is None else round(float(otryv), 3)}
     if not R.get('vkl_sajt_mimo'):
         return dict(out, vyklyucheno=True)
+    if bez:
+        return dict(out, pravka_cheloveka=sorted(bez))
     out['srabotal'] = bool(out['dolya_a'] < float(R['sm_dolya_max']) and odno_mesto is False and (status in R['sm_statusy_bez_otryva'] or otryv is None or float(otryv) >= float(R['sm_otryv_min'])))
     return out
 
 
 def _affine(fit):
     import tolshchina as TL
-    topx, _s = TL.to_px_fn(fit)
+    topx, _s = TL.to_px_fn(LP.trebovat_prostuyu(fit, 'выбор А/Б'))
     q = topx(np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]))
     return np.column_stack([q[1] - q[0], q[2] - q[0]]), q[0]
 
