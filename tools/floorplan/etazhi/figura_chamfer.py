@@ -221,6 +221,33 @@ def vybor_po_ploshchadyam(kand: list, plan: dict, podpisi, R) -> list:
     return sorted(kand, key=lambda c: c['ocenka'])
 
 
+def odno_mesto(a: dict, b: dict, H, R) -> bool:
+    """два положения — одно место на листе: та же зеркальность, поворот в пределах ch_odno_mesto_ugol и перекрытие силуэтов (выпуклая оболочка H плана, м) IoU ≥ ch_odno_mesto_iou.
+    Поворот и зеркальность проверяются отдельно: у прямоугольной квартиры силуэты развёрнутой на 180° совпадают, а это разные положения — их и различают подписи."""
+    cv2 = _cv2()
+    if a['mu'] != b['mu'] or abs((a['theta'] - b['theta'] + 180.0) % 360.0 - 180.0) > float(R['ch_odno_mesto_ugol']):
+        return False
+    pa, pb = [(c['s'] * (H @ np.asarray(c['R'], float).T) + c['t']).astype(np.float32) for c in (a, b)]
+    obshch = float(cv2.intersectConvexConvex(pa, pb)[0])
+    vsego = abs(float(cv2.contourArea(pa))) + abs(float(cv2.contourArea(pb))) - obshch
+    return vsego > 0 and obshch / vsego >= float(R['ch_odno_mesto_iou'])
+
+
+def po_mestam(kand: list, plan: dict, R) -> list:
+    """подписи выбирают только между РАЗНЫМИ положениями (T-20261203-14h; совет 152 «Попутно — L02»): kand уже упорядочены с учётом подписей; почти одинаковые сводятся в одно место,
+    его очередь — по лучшему из них, а КАКОЕ из них взять, решают линии листа (доля точек плана на линиях, затем оценка формы); отклонённое подписями берётся, только если других нет."""
+    cv2 = _cv2()
+    H = cv2.convexHull(shablon(plan)[0].astype(np.float32)).reshape(-1, 2).astype(float)
+    mesta = []
+    for c in kand:
+        m = next((m for m in mesta if odno_mesto(m[0], c, H, R)), None)
+        if m is None:
+            mesta.append([c])
+        else:
+            m.append(c)
+    return [min(m, key=lambda c: (c['podpisi']['status'] == 'otkloneno', -float(c['dolya']), c['ocenka_chamfer'])) for m in mesta]
+
+
 def _poisk(g, plan, R=None, podpisi=None) -> dict:
     """→ {'kand': [{'s','R','t','cost','parts','dolya','chetvertej','ocenka','mu','theta','cen'}…] (разные места, лучшие первыми), 'sek', 'n_gipotez'}; подобие вектор(м) → лист(px исходный): s·R·p + t."""
     R = R or load_rules()
@@ -293,6 +320,8 @@ def _poisk(g, plan, R=None, podpisi=None) -> dict:
         c['ocenka'] = c['cost'] + R['ch_shtraf_podderzhki'] * max(0, 3 - c['chetvertej'])
     out = vybor_po_ploshchadyam(out, plan, podpisi, R)       # подписи площадей листа (OCR /try) — по ВСЕМ уточнённым кандидатам, до отбора разнесённых
     out.sort(key=lambda c: c['ocenka'])
+    if podpisi and R.get('ch_zamena_tolko_luchshe'):                  # условие 1: между почти одинаковыми положениями выбирают линии листа, не подписи
+        out = po_mestam(out, plan, R)
     top = []
     for c in out:                                            # топ-N пространственно разных
         if all(np.hypot(*(c['cen'] - o['cen'])) > R['ch_raznos_dolya'] * c['s'] * ext or abs(math.log(c['s'] / o['s'])) > 0.4 for o in top):
@@ -342,9 +371,50 @@ def itog(top: list, R, ext_m: float, soglasie: bool | None = None, melkij: bool 
     return {'status': 'ne_udalos', 'prichina': 'форма не подтверждена подписями и недостаточно сильна (оценка %.2f, отрыв %.2f, подписи: %s)' % (c['ocenka_chamfer'], gap, st), 'kand': c}
 
 
-def poisk(g, plan, R=None, podpisi=None) -> dict:
+def cena_polozheniya(g, plan, polozheniya, R=None) -> list:
+    """цена каждого положения «лист = M·p + t» (M — px исходного листа на метр, возможно с зеркалом) по краям листа: среднее усечённое расстояние точек обеих границ стен до края СВОЕГО направления,
+    доля усечения 0..1. Карты крупнее и с узким усечением, чем у грубого поиска (ch_zamena_storona, ch_zamena_tau_dolya): здесь сравниваются положения в нескольких px друг от друга."""
+    cv2 = _cv2()
+    R = R or load_rules()
+    K = karty(g, min(int(R['ch_zamena_storona']), max(g.shape[:2])), dict(R, ch_tau_dolya=R['ch_zamena_tau_dolya']))
+    P, F, _ = shablon(plan)
+    nb = len(K['DT'])
+    out = []
+    for M, t in polozheniya:
+        Q = (P @ np.asarray(M, float).T + t) * K['k']
+        D = np.column_stack([np.cos(F), np.sin(F)]) @ np.asarray(M, float).T
+        bins = np.round((np.arctan2(D[:, 1], D[:, 0]) % math.pi) / (math.pi / nb)).astype(int) % nb
+        val = np.full(len(P), K['tau'], np.float32)
+        for b in range(nb):
+            m = bins == b
+            if m.any():
+                mx, my = Q[m, 0].astype(np.float32)[None, :], Q[m, 1].astype(np.float32)[None, :]
+                val[m] = cv2.remap(K['DT'][b], mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=float(K['tau']))[0]
+        out.append(float(val.mean() / K['tau']))
+    return out
+
+
+def sravnit_s_privyazkoj(g, plan, kand, privyazka, R=None) -> dict:
+    """заменять ли уже имеющуюся привязку /try (privyazka — fit-словарь) положением сверки (T-20261203-14h; владелец TG 3729: включённое не должно ухудшать другие листы).
+    Найденное положение грубое (жёсткое: сдвиг, поворот, масштаб всего плана), а привязка сайта уже подтянута по линиям, поэтому заменяет оно привязку при ДВУХ условиях сразу:
+    это ДРУГОЕ место (не odno_mesto — одно место решает привязка по линиям) и по линиям листа оно лучше заметно (цена ≤ ch_zamena_dolya цены привязки).
+    Между кандидатами самого поиска одно место тоже решают линии, а не подписи (po_mestam в _poisk)."""
+    from tolshchina import to_px_fn
+    R = R or load_rules()
+    q = to_px_fn(privyazka)[0](np.array([[0.0, 0.0], [100.0, 0.0], [0.0, 100.0]]))                   # план в см → px; M — px на метр
+    M0 = np.column_stack([q[1] - q[0], q[2] - q[0]])
+    cp, ck = cena_polozheniya(g, plan, [(M0, q[0]), (kand['s'] * np.asarray(kand['R'], float), kand['t'])], R)
+    H = _cv2().convexHull(shablon(plan)[0].astype(np.float32)).reshape(-1, 2).astype(float)
+    s0 = math.sqrt(abs(np.linalg.det(M0)))
+    bylo = {'s': s0, 'R': M0 / s0, 't': q[0], 'mu': -1 if np.linalg.det(M0) < 0 else 1, 'theta': math.degrees(math.atan2(M0[1, 0], M0[0, 0]))}
+    mesto = bool(odno_mesto(bylo, kand, H, R))
+    return {'cena_privyazki': round(cp, 4), 'cena_sverki': round(ck, 4), 'zamenit': bool(not mesto and ck <= float(R['ch_zamena_dolya']) * cp), 'odno_mesto': mesto}
+
+
+def poisk(g, plan, R=None, podpisi=None, privyazka=None) -> dict:
     """поиск положения для /try: обычный лист — один проход; мелкий (большая сторона < ch_melkij_px; совет 2053 § 2) — ветка: одноштриховая стена (ось вместо двух кромок), старт пирамиды выше
     (кубическое увеличение при построении карт), мельче шаги поворота/масштаба, толщина почти без веса, два варианта пирамиды: расхождение их положений — неоднозначность.
+    privyazka — имеющаяся привязка /try (fit): при ch_zamena_tolko_luchshe положение того же места или без заметного выигрыша против неё отдаётся статусом 'ostavit_privyazku'.
     → {'itog': {...}, 'kand', 'sek', 'melkij', …}."""
     R = R or load_rules()
     t00 = time.time()
@@ -362,5 +432,10 @@ def poisk(g, plan, R=None, podpisi=None) -> dict:
             soglasie = False
     r['melkij'] = melkij
     r['itog'] = itog(r['kand'], R, r['ext_m'], soglasie, melkij)
+    if privyazka and R.get('ch_zamena_tolko_luchshe') and r['itog']['status'] != 'ne_udalos' and r['itog']['kand'] is not None:
+        sr = sravnit_s_privyazkoj(g, plan, r['itog']['kand'], privyazka, R)
+        r['zamena'] = sr
+        if not sr['zamenit']:
+            r['itog'] = {'status': 'ostavit_privyazku', 'prichina': 'остаётся имеющаяся привязка: %s (цена по линиям %.3f, найденного %.3f)' % ('то же место' if sr['odno_mesto'] else 'другое место, но не заметно лучше', sr['cena_privyazki'], sr['cena_sverki']), 'kand': r['itog']['kand']}
     r['sek'] = time.time() - t00
     return r
