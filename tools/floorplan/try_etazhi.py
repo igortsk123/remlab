@@ -1467,6 +1467,7 @@ _AGENTS_LIVE: list = []                                         # запущен
 def agent_step(ctx: Ctx) -> int:
     """Агент по подписке → чистка → сверка → наложение → сторож: `run_sb100.agent.py` снимка на одном листе (вход — папка листа, выход — `<run>/<id>/opus/*`).
     Под общей очередью тяжёлых (1 ядро), потоки библиотек = 1. Пока агент читает — стадия «labels» (читается), как только ответ лёг — «walls» (проверяется)."""
+    nezakonchennyj_v_storonu(ctx)                               # повтор в той же папке после «позже»: до слежения за `answer.txt`/`STOP` — старые не должны считаться новыми
     if ctx.runs_base:
         record_run(ctx.runs_base, ctx.job_id)                   # прогон агента пошёл в счёт суточного потолка
     import try_effort                                           # T-20261130-effort-po-kachestvu: уровень размышления — по вердикту OpenCV листа, кодом (правило try-effort-po-kachestvu.json)
@@ -1591,6 +1592,7 @@ FON_DIR = 'agent-fon'                                          # `etazhi/agent-f
 FON_START, FON_OTPECHATOK, FON_ITOG, FON_OTBROS_REC = 'start.json', 'otpechatok.json', 'itog.json', 'otbros.json'
 FON_OTBROS = 'run-fon-otbros'                                  # куда уходит `run/` сброшенного фона (рядом с `run/`, в `etazhi/`)
 FON_KEEP = ('vlm2', 'vlm6')                                    # кэш читателей подписей в `run/`: платный, к агенту не относится — при сбросе остаётся
+RUN_BROSHENO = 'run-brosheno'                                  # куда уходит `run/` незаконченной прошлой попытки (рядом с `run/`, в `etazhi/`; занято — -2, -3…)
 
 
 def _json(p):
@@ -1725,6 +1727,38 @@ def stop_group_pid(pid: int, grace_s: float = 15.0, sleep=time.sleep) -> None:
                 sleep(0.2)
 
 
+def _run_v_storonu(ctx, imya: str) -> Path | None:
+    """Всё, что раннер агента написал в `run/`, — в `etazhi/<imya>` (занято — `<imya>-2`, -3…); кэш `FON_KEEP` остаётся на месте. Ничего не удаляет. → папка или None (переносить нечего)."""
+    dest, n = Path(ctx.root) / imya, 1
+    while dest.exists():
+        n += 1
+        dest = Path(ctx.root) / f'{imya}-{n}'
+    if ctx.run.is_dir():
+        for e in sorted(ctx.run.iterdir()):
+            if e.name not in FON_KEEP:
+                dest.mkdir(parents=True, exist_ok=True)
+                os.replace(e, dest / e.name)
+    ctx.run.mkdir(parents=True, exist_ok=True)
+    return dest if dest.exists() else None
+
+
+def otvet_gotov(opus: Path) -> bool:
+    """Проход агента закончен — есть то, из чего `collect` собирает итог."""
+    return (Path(opus) / 'plan-clean.json').exists() and (Path(opus) / 'guard.json').exists()
+
+
+def nezakonchennyj_v_storonu(ctx) -> Path | None:
+    """Перед агентом. Фаза «строим» повторяется в ТОЙ ЖЕ папке (таблица, правки человека, кэш читателей), а раннер снимка прогон с готовым `table.tsv` не перезаписывает и выходит
+    отказом — тогда `collect` читает СТАРЫЕ `STOP`/`calls.jsonl` и снова отвечает «позже», без конца (T-20261203-15). Прошлый проход ответа не дал → всё его — в сторону, агент идёт
+    с чистой `run/`. Ответ есть (сбой был позже) — не трогаем: второй раз не читаем."""
+    if otvet_gotov(ctx.opus):
+        return None
+    dest = _run_v_storonu(ctx, RUN_BROSHENO)
+    if dest:
+        log(f'повтор: прошлая попытка ответа не дала — написанное в {dest.name}, агент идёт заново')
+    return dest
+
+
 def fon_otbrosit(ctx, why: str) -> None:
     """Сброс фона: погасить (если ещё идёт), всё написанное им в `run/` — в `run-fon-otbros/` (рядом, имя с номером, если занято; кэш `FON_KEEP` остаётся), запись причины
     `agent-fon/otbros.json`, вход возвращается к базовому виду (`prepare_plans(force)` + приписка) — дальше агент идёт как прежде."""
@@ -1732,21 +1766,12 @@ def fon_otbrosit(ctx, why: str) -> None:
     st = _json(d / FON_START) or {}
     if _json(d / FON_ITOG) is None and _fon_zhiv(st.get('pid'), ctx.wd):
         stop_group_pid(st['pid'])
-    dest, n = Path(ctx.root) / FON_OTBROS, 1
-    while dest.exists():
-        n += 1
-        dest = Path(ctx.root) / f'{FON_OTBROS}-{n}'
-    if ctx.run.is_dir():
-        for e in sorted(ctx.run.iterdir()):
-            if e.name not in FON_KEEP:
-                dest.mkdir(parents=True, exist_ok=True)
-                os.replace(e, dest / e.name)
-    ctx.run.mkdir(parents=True, exist_ok=True)
-    _atomic(d / FON_OTBROS_REC, json.dumps({'why': why, 'at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'kuda': dest.name if dest.exists() else None}, ensure_ascii=False))
+    dest = _run_v_storonu(ctx, FON_OTBROS)
+    _atomic(d / FON_OTBROS_REC, json.dumps({'why': why, 'at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'kuda': dest.name if dest else None}, ensure_ascii=False))
     prepare_plans(ctx, force=True)
     import try_pripiska
     try_pripiska.pripisat(ctx)
-    log(f'агент фоном: сброшен ({why}); написанное — в {dest.name if dest.exists() else "(пусто)"}, агент идёт как прежде')
+    log(f'агент фоном: сброшен ({why}); написанное — в {dest.name if dest else "(пусто)"}, агент идёт как прежде')
 
 
 def fon_vzyat(ctx, env=os.environ, sleep=time.sleep, now=time.time, tick: float = 1.0) -> dict:
@@ -1876,7 +1901,7 @@ def collect(ctx: Ctx) -> dict:
     Нет ответа/плана: лимит подписки и неделя → EtazhiError(waiting_capacity, повтор позже); в ответе 0 комнат → no_plan; прочее → pipeline_error."""
     d = ctx.opus
     pc, gj = d / 'plan-clean.json', d / 'guard.json'
-    if not pc.exists() or not gj.exists():
+    if not otvet_gotov(d):
         wait, why = _reason_of_refusal(ctx)
         if wait:
             raise EtazhiError('waiting_capacity', True, f'etazhi: {why}', 1800)
