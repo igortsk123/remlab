@@ -3,7 +3,8 @@
 Зачем: общий счёт S прячет вред — на L17 он вырос (78→81) при явном зигзаге, на №5 (48→49) при перекошенной комнате.
 Перечень стен и участков замораживается ДО сравнения по плану агента `ref`: длины — из него, проёмы (участки, которые не смотрим) — его же, переложенные на А и Б долями длины стены.
 Каждая стена в каждом варианте — один из трёх классов: подтверждена / противоречит / неопределённо (стены нет в плане, мало выборок, тень). Стена из отчёта не пропадает.
-Вред Б относительно А (считается отдельно от S): подтверждённая стена перестала быть подтверждённой (рядом — на сколько см её сдвинули) и НОВАЯ порча формы против `ref`
+Пометка «смотреть глазом» Б против А (`vred`, считается отдельно от S): подтверждённая стена перестала быть подтверждённой (рядом — на сколько см её сдвинули; сдвиг меньше
+porcha_sdvig_min_cm — не вред, а чувствительность порога, список `chuvstvitelnost`) и НОВАЯ порча формы против `ref`
 (перекос стены, ступенька на прямой линии, испорченная или самопересекающаяся комната). Числа — `rules/sudya_balkony.json`, ключи `porcha_*`. Ничего не меняет в планах."""
 from __future__ import annotations
 
@@ -127,7 +128,9 @@ def sravnit(ref: dict, A: dict, fa: dict, B: dict, fb: dict, g: np.ndarray, R: d
     a, b = st
     summa = [{c: round(sum(L for i, L in dliny.items() if s[i] == c)) for c in KLASSY} for s in st]
     poteri = [{'id': i, 'bylo': a[i], 'stalo': b[i], 'sdvig_cm': _sdvig_cm(i, A, fa, B, fb)} for i in dliny if a[i] == 'podtverzhdena' and b[i] != 'podtverzhdena']
+    melkie = [p for p in poteri if p['sdvig_cm'] is not None and p['sdvig_cm'] < cfg['porcha_sdvig_min_cm']]   # стену почти не двигали — это порог судьи, а не вред
+    poteri = [p for p in poteri if p not in melkie]
     pa, pb = porcha_formy(A, ref, cfg, R), porcha_formy(B, ref, cfg, R)
-    return {'znamenatel_cm': round(sum(dliny.values())), 'a': summa[0], 'b': summa[1], 'poteri': poteri,
+    return {'znamenatel_cm': round(sum(dliny.values())), 'a': summa[0], 'b': summa[1], 'poteri': poteri, 'chuvstvitelnost': melkie,
             'priobreteny': [i for i in dliny if a[i] != 'podtverzhdena' and b[i] == 'podtverzhdena'],
             'porcha_novaya': sorted(pb - pa, key=str), 'porcha_ushla': sorted(pa - pb, key=str), 'vred': bool(poteri or pb - pa)}

@@ -228,18 +228,19 @@ def _samyj_dlinnyj_chuzhoj(okno: np.ndarray, v_plane: np.ndarray) -> int:
 
 def po_fonu(st: dict, s: float, maski, cfg: dict, R: dict):
     """не принятая стена при выровненном фоне (лист / фон; фон — морфологическое закрытие + размытие): → ('blednaya', ok) — линия на месте, но бледнее чернил;
-    ('neopredelenno', None) — фон вдоль стены тёмный (тень, засветка снимка), «стены нет» сказать нельзя; None — фон читается, линии нет."""
+    ('neopredelenno', None) — фон вдоль стены заметно темнее основного фона ЭТОГО листа (тень, сгиб), «стены нет» сказать нельзя; None — фон читается, линии нет."""
     if 'fon' not in maski.kesh:
         k = int(max(cfg['fon_okno_cm'] * s, cfg['fon_okno_px'])) | 1
         fon = cv2.morphologyEx(maski.g, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
         fon = cv2.blur(fon, (k, k)).astype(np.float32)
         eq = np.clip(maski.g.astype(np.float32) * 255.0 / np.maximum(fon, 1.0), 0, 255)
-        maski.kesh['fon'] = (fon, (eq < 255.0 - cfg['fon_kontrast']).astype(np.float32))
-    fon, ink = maski.kesh['fon']
+        porog = max(cfg['fon_temnyj_otn'] * float(np.median(fon)), cfg['fon_temnyj_min'])   # серая бумага читается: тень — это темнее СВОЕГО листа
+        maski.kesh['fon'] = (fon, (eq < 255.0 - cfg['fon_kontrast']).astype(np.float32), porog)
+    fon, ink, porog = maski.kesh['fon']
     if not len(st['t']):
         return None
     _off, yarkost = SN._profil(fon, st, R)
-    if float(np.median(yarkost[:, yarkost.shape[1] // 2])) < cfg['fon_temnyj']:
+    if float(np.median(yarkost[:, yarkost.shape[1] // 2])) < porog:
         return 'neopredelenno', None
     off, v = SN._profil(ink, st, R)
     ok = np.array([SN._na_meste(off, row, st['t_px'], R) for row in v], bool)

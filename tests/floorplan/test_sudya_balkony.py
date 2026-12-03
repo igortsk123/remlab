@@ -201,3 +201,8 @@ def test_tyomnyj_fon_neopredelenno():
     g = sheet_blednyj(ton=255)
     g[:200] = (g[:200].astype(np.float32) * 0.4).astype(np.uint8)
     assert status(dom_s_oknom(), g, FON, 'top') == 'neopredelenno'
+
+
+def test_seryj_list_ne_ten():
+    g = (sheet_blednyj(ton=255).astype(np.float32) * 0.5).astype(np.uint8)
+    assert status(dom_s_oknom(), g, FON, 'top') == 'mimo'
