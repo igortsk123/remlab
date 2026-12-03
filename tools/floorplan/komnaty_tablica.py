@@ -1152,6 +1152,11 @@ def ulica_po_privedennoj(R: dict | None = None) -> dict:
     return b if b.get('enabled') else {}
 
 
+def ulica_bez_ploshchadi(R: dict | None = None) -> bool:
+    """Выключатель `imena.json → ulica_bez_ploshchadi.enabled` (T-20261203-14m): уличную строку без площади связывать с комнатой по номеру и/или точке подписи."""
+    return bool(_blok_imen('ulica_bez_ploshchadi', R).get('enabled', False))
+
+
 def bez_podpisi_po_pravilam(R: dict | None = None) -> bool:
     """Выключатель `imena.json → bez_podpisi_po_pravilam.enabled` (совет 123 § 2): имена комнатам БЕЗ подписи на листе по виду читателя и по проёмам/мебели плана."""
     return bool(_blok_imen('bez_podpisi_po_pravilam', R).get('enabled', False))

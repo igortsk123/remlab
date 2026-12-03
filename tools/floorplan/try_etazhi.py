@@ -2109,6 +2109,50 @@ def stroki_po_chitatelyu(plan: dict, l5: dict | None, wd=None) -> dict:
         return {}
 
 
+def stroki_ulicy_bez_ploshchadi(plan: dict, col: dict, ctx, zanyaty=()) -> dict:
+    """Лоджия/балкон/терраса, у строки таблицы которой НЕТ площади (T-20261203-14m, владелец TG 4514): комната по номеру подписи (ответ агента `plan.json`) и/или по
+    точке подписи (`nomera.sverit`, та же привязка, что имена итога) → {id комнаты: строка для `plan_pravila.pometit_ulicu`}. Выключатель
+    `imena.json → ulica_bez_ploshchadi`; нет таблицы, номеров или такой строки, сбой — {} (как было)."""
+    try:
+        import komnaty_tablica as KT
+        if not KT.ulica_bez_ploshchadi():
+            return {}
+        kp = Path(ctx.wd) / KOMNATY_FAJL
+        if not kp.exists():
+            return {}
+        kom = json.loads(kp.read_text(encoding='utf-8'))
+        stroki = [s for s in kom.get('stroki') or [] if isinstance(s, dict) and s.get('ulica') and (s.get('ploshchad') or {}).get('znach') is None]
+        nom = (kom.get('nomera') or {}).get('nomera') or []
+        if not (stroki and nom):
+            return {}
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import nomera as NM
+        import plan_pravila as PP
+        import podgonka as PODG
+        try:
+            otvet = json.loads(Path(col['plan']).with_name('plan.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            otvet = {}
+        po_tochke = {}
+        try:
+            sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
+            fit = json.loads(Path(col['fit']).read_text(encoding='utf-8')) if col.get('fit') else None
+            fit = PODG.proverit(fit, plan, sheet, kom)          # без ключа памяти: прежние читатели fit считают своё, как раньше
+            nsv = NM.sverit(kom['nomera'], kom, plan, fit=fit, sheet_px=_sheet_px(ctx, fit), sheet=sheet if Path(sheet).exists() else None)
+            rooms = (plan.get('levels') or [{}])[0].get('rooms') or []
+            for vid in ('komnaty', 'slitye', 'zony'):
+                for j, v in (nsv.get(vid) or {}).items():
+                    for s in ([v['stroka']] if vid == 'komnaty' else v['stroki']):
+                        po_tochke[s] = (rooms[int(j)].get('id'), vid == 'komnaty')
+        except Exception as e:  # noqa: BLE001 — точки не сверились: остаётся номер
+            log(f'улица без площади: точки подписей не сверены ({type(e).__name__}: {e}) — только по номеру')
+        return PP.svyazat_ulicu_bez_ploshchadi(otvet, stroki, nom, po_tochke, NM.metka_lista, zanyaty)
+    except Exception as e:  # noqa: BLE001 — правило не роняет задание
+        log(f'улица без площади: сбой {type(e).__name__}: {e} — как было')
+        return {}
+
+
 def _nn_vid(tip) -> str:
     """Имя по виду читателя (`neutral_names.imya_po_vidu`) — через загрузчик `komnaty_tablica`; нет shapely — ''."""
     import komnaty_tablica as KT
@@ -2138,6 +2182,8 @@ def plan_po_pravilam(ctx, col: dict, l5: dict | None = None) -> float | None:
             log(f'правила плана: повторный проход — начинаю с {src.name}')
         tekst = '\n'.join(x for x in (slova_cheloveka(ctx), getattr(ctx, 'sajt_text', '') or '', getattr(ctx, 'obyavlenie', '') or '') if x)
         stroki = stroki_po_chitatelyu(plan, l5, ctx.wd)         # совет 123: уличная и безымянная комната по таблице читателя (две площади, вид); выкл/нет — {}
+        for rid, v in stroki_ulicy_bez_ploshchadi(plan, col, ctx, zanyaty={k for k in stroki}).items():   # лоджия без площади — по номеру/точке подписи
+            stroki[rid] = v
         plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx), podpisi=gemini_podpisi(ctx),   # слова о двух уровнях на листе
                                             ulichnye=({k for k, v in stroki.items() if v['ulica']} | ulichnye_po_chitatelyu(plan, l5)) if stroki else ulichnye_po_chitatelyu(plan, l5),
                                             stroki=stroki or None)     # балкон по подписям листа — окна правила 4; пометка use и имена без подписи — по строкам
@@ -2274,7 +2320,7 @@ def _skleyka_vybor(panel: dict, rows: dict, nom: dict, nsv: dict) -> dict:
     return vybor
 
 
-def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
+def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=()) -> list:
     """Имена комнат итога из номеров (совет 96 ❓2; директор router 30.11): комната плана, в которую легла ровно одна точка подписи
     (`nomera.sverit` → `komnaty`), получает имя строки таблицы с её номером — как на Э2 (`KT.imya_s_nomerom`: «Кухня 1», «Комната 2»).
     Имя таблицы нейтральное («Комната/Помещение N»), а у комнаты итога имя по правилу (Прихожая, Коридор, Спальня — `neutral_names`, кровать
@@ -2283,7 +2329,8 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
     площадью; имя итога из голого числа («1.5», «2.7») — не имя: нейтральное «Помещение N». Выключатель `etazhi/rules/imena.json → skleyka_po_ploshchadi` (выкл — как было).
     Комната без точки с нейтральным именем — нейтральное слово со свободным номером сверки (`novye`): номер не совпадёт с чужим номером листа;
     малая (без `novye`) с нейтральным именем, чьё число занято номером листа, — следующий свободный номер (иначе две «Комнаты 3»); только если
-    сверена хоть одна комната: без привязки номера листа ни с чем не связаны — имена как были. Меняет `res` на месте (уровень 0, `p0-r{j}`) → [(id, было, стало)]."""
+    сверена хоть одна комната: без привязки номера листа ни с чем не связаны — имена как были. Меняет `res` на месте (уровень 0, `p0-r{j}`) → [(id, было, стало)].
+    derzhat — индексы j комнат, чьё имя уже с номером листа («Лоджия 2a», `plan_pravila.pometit_ulicu` → `metka_ulicy`): не переименовываем и номер не снимаем."""
     import komnaty_tablica as KT
     if not isinstance(nsv, dict) or not isinstance(kom, dict) or not (nsv.get('komnaty') or nsv.get('zony')):
         return []                                            # ни одна комната не сверена — номера листа ни с чем не связаны: имена как были
@@ -2307,7 +2354,7 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
         vybor = _skleyka_vybor(p, rows, nom, nsv) if skl else {}
         for r in p.get('rooms') or []:
             m = re.fullmatch(r'p0-r(\d+)', str(r.get('id') or ''))
-            if not m:
+            if not m or m.group(1) in derzhat:
                 continue
             j, bylo = m.group(1), str(r.get('name') or '')
             be = 'Помещение' if skl and bylo.strip() and not re.search(r'[A-Za-zА-Яа-яЁё]', bylo) else bylo      # «1.5», «2.7» — Opus переписал площадь: не имя, нейтральное слово
@@ -2340,7 +2387,9 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None) -> list:
                 got.append((r.get('id'), bylo, stalo))
         if bez:                                              # одно слово — без номера листа; одноимённые в квартире — «Спальня 1», «Спальня 2» по порядку (TG 2334)
             rooms = p.get('rooms') or []
-            novye = KT.bez_nomera([str(r.get('name') or '') for r in rooms])
+            stoyat = {i for i, r in enumerate(rooms) if str(r.get('id') or '').startswith('p0-r') and str(r.get('id'))[4:] in derzhat}
+            novye = KT.bez_nomera(['' if i in stoyat else str(r.get('name') or '') for i, r in enumerate(rooms)])
+            novye = [str(r.get('name') or '') if i in stoyat else nn for i, (r, nn) in enumerate(zip(rooms, novye))]
             for r, nn in zip(rooms, novye):
                 if nn != str(r.get('name') or ''):
                     zapis = next((i for i, g in enumerate(got) if g[0] == r.get('id')), None)
@@ -2384,7 +2433,9 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
                 log(f"номера листа: {r['tekst']}")
         for j, z in sorted((nsv.get('zony') or {}).items()):
             log(f"номера листа: {' и '.join(z['metki'])} — зона открытого пространства в одной комнате плана (p0-r{j}), сверены вместе")
-        got = imena_po_nomeram(res, kom, nsv)
+        derzhat = {str(j) for j, r in enumerate((plan.get('levels') or [{}])[0].get('rooms') or [])
+                   if r.get('metka_ulicy') and str(r.get('name') or '').endswith(' ' + r['metka_ulicy'])}
+        got = imena_po_nomeram(res, kom, nsv, derzhat)
         if got and got[0][0] == 'откат':
             log(f'имена комнат по номерам: одинаковые имена ({got[0][2]}) — имена как были')
             return
@@ -2580,6 +2631,56 @@ def proemy_flagi(rep: dict | None) -> list:
     if not rep:
         return []
     return (['arka_vmesto_dveri_kodom'] if rep.get('arki') else []) + (['balkon_propal'] if rep.get('balkon_propal') else [])
+
+
+def okna_po_ryadu(ctx, col: dict, ruki: dict | None, pr: dict | None = None) -> dict | None:
+    """Ширины окон → к типовым, только если новые края не дальше 15 см от краёв окна на листе (T-20261203-14m, владелец TG 4514; `etazhi/okna_tipovye.py`,
+    ряд и пороги — `etazhi/rules/okna_tipovye.json`). После подтяжки стен (стены уже на линиях листа), до переходника: план — `opus/plan-clean.json`, привязка —
+    `fit-ruki.json`/`fit.json`. Центр окна не двигается. Вход — в `plan-clean.do-okon.json`, журнал — `opus/okna-tipovye.json` (повторный проход по своему выходу считает заново от входа); отметку выхода подтяжки
+    (`podtyazhka.json → vyhod_sha`) переносим на новый файл, чтобы повторный проход не тянул стены второй раз. Выкл — ничего не читает и не пишет; сбой — None."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import okna_tipovye as OT
+        pr = OT.pravila() if pr is None else pr
+        if not pr.get('enabled'):
+            return None
+        import cv2
+        pc = Path(col['plan'])
+        fp = Path((ruki or {}).get('fit') or col.get('fit') or '')
+        if not fp.is_file() or not pc.is_file():
+            return None
+        bak, jp = pc.with_name('plan-clean.do-okon.json'), pc.with_name('okna-tipovye.json')
+        est = raw = pc.read_text(encoding='utf-8')
+        with contextlib.suppress(OSError, ValueError, AttributeError):          # повторный проход по своему же выходу — считаем заново от входа
+            if json.loads(jp.read_text(encoding='utf-8')).get('vyhod_sha') == hashlib.sha256(est.encode('utf-8')).hexdigest():
+                raw = bak.read_text(encoding='utf-8')
+        fit = json.loads(fp.read_text(encoding='utf-8'))
+        g = cv2.imread(str(getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'), cv2.IMREAD_GRAYSCALE)
+        if g is None or 'scale_px_per_unit_cm' not in fit or (fit.get('sheet_px') and [int(g.shape[1]), int(g.shape[0])] != [int(v) for v in fit['sheet_px']]):
+            log('окна по ряду: нет листа или масштаба привязки — пропуск')
+            return None
+        notes: list = []
+        plan = json.loads(raw)
+        plan2, rep = OT.primenit(plan, g, fit, notes, pr)
+        if rep['okna']:
+            log('окна по ряду: приведено %d, уже типовые %d, оставлено %d%s' % (rep['privedeno'], rep['uzhe'], rep['ostavleno'], (' — ' + '; '.join(notes)) if notes else ''))
+        txt = raw if plan2 is plan else json.dumps(plan2, ensure_ascii=False)
+        if txt != est:
+            _atomic(bak, raw)
+            _atomic(pc, txt)
+            zp = pc.with_name('podtyazhka.json')
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                zh = json.loads(zp.read_text(encoding='utf-8'))
+                if zh.get('vyhod_sha') == hashlib.sha256(est.encode('utf-8')).hexdigest():
+                    zh['vyhod_sha'] = hashlib.sha256(txt.encode('utf-8')).hexdigest()
+                    _atomic(zp, json.dumps(zh, ensure_ascii=False, indent=1) + '\n')
+        zapis = dict(rep, vyhod_sha=hashlib.sha256(txt.encode('utf-8')).hexdigest()) if plan2 is not plan else rep
+        _atomic(jp, json.dumps(zapis, ensure_ascii=False, indent=1) + '\n')
+        return rep
+    except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
+        log('окна по ряду: сбой %s: %s — план как есть' % (type(e).__name__, e))
+        return None
 
 
 PODTYAZHKA_RULES = HERE / 'etazhi' / 'rules' / 'podtyazhka.json'
@@ -2803,6 +2904,8 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         pl = proemy_po_listu(ctx, col, ruki, l5)        # арка ≠ дверь, сторона открывания, сторож балкона (T-20261202-1; выключатели proemy_lista.json) — после толщины, ДО подтяжки
     with zamer(ctx, 'podtyazhka'):
         pt = podtyazhka_sten(ctx, col, ruki)            # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям); поиск формы — свой замер внутри
+    with zamer(ctx, 'okna_po_ryadu'):
+        okna_po_ryadu(ctx, col, ruki)                   # ширины окон к типовым, края ≤ 15 см от листа (T-20261203-14m; выключатель rules/okna_tipovye.json)
     with zamer(ctx, 'perehodnik'):
         res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)

@@ -181,6 +181,74 @@ def _pomeshchenie_vmesto_ulicy(r, rooms) -> str | None:
     return _neutral_names()._svobodnoe_pomeshchenie(rooms)
 
 
+# Слово уличной комнаты в подписи/ответе агента → имя. Порядок не важен: берём, только если названо ровно одно.
+ULICA_SLOVA = (('Лоджия', r'лодж\w*|loggia'), ('Балкон', r'балкон\w*|balcony'), ('Терраса', r'террас\w*|terrace'))
+_DVOJNIKI = ('аa', 'еe', 'оo', 'сc', 'рp', 'хx')          # буквы-двойники кириллица/латиница в номере: «2а» ответа агента = «2a» читателя
+
+
+def _metka(s) -> str:
+    t = ''.join(str(s or '').split()).lower()
+    for k, lat in _DVOJNIKI:
+        t = t.replace(k, lat)
+    return t
+
+
+def slovo_ulicy(nazvanie, metka, otvet, tip) -> str:
+    """Слово уличной комнаты: из имени строки таблицы → из ответа агента рядом с этим номером («Loggia 2а») → по виду читателя (лоджия/терраса, иначе «Балкон»)."""
+    for slovo, pat in ULICA_SLOVA:
+        if re.search(pat, str(nazvanie or ''), re.I):
+            return slovo
+    if metka:
+        nomer = ''.join(next(('[%s]' % p for p in _DVOJNIKI if c in p), re.escape(c)) for c in _metka(metka))
+        meta = (otvet or {}).get('meta') or {}
+        tekst = ' '.join(str(x) for x in [(otvet or {}).get('name')] + list(meta.values()) if isinstance(x, str))
+        est = [slovo for slovo, pat in ULICA_SLOVA if re.search(r'(?:%s)[\s«"„“(№#:-]*%s(?!\w)' % (pat, nomer), tekst, re.I)]
+        if len(est) == 1:
+            return est[0]
+    return {'loggia': 'Лоджия', 'terrace': 'Терраса'}.get(str(tip or '').lower(), 'Балкон')
+
+
+def svyazat_ulicu_bez_ploshchadi(otvet, stroki, nomera, po_tochke, metka_imeni, zanyaty=()) -> dict:
+    """Уличные строки таблицы БЕЗ площади → комнаты плана (T-20261203-14m, владелец TG 4514) → {id: строка для `pometit_ulicu`}.
+    otvet — ответ агента `plan.json` (имена комнат там — номера листа; в plan-clean они уже перенумерованы); stroki — строки `komnaty.json`; nomera — их номера
+    (`nomera.sobrat`: номер листа только при `otkuda: list`); po_tochke — {строка: (id комнаты, точка в ней одна)} той же привязкой, что сверка номеров;
+    metka_imeni — `nomera.metka_lista`; zanyaty — комнаты, уже связанные по площади. Спорное не связываем: номер и точка показывают разные комнаты; номер у двух
+    комнат или строк; только точка — а у комнаты в ответе свой номер, чужое слово или точка не одна; у комнаты напечатана площадь; две строки на одну комнату."""
+    rooms = {r['id']: r for r in ((otvet or {}).get('levels') or [{}])[0].get('rooms') or [] if r.get('id')}
+    nom = {n.get('stroka'): n for n in nomera or [] if isinstance(n, dict)}
+    list_metki = [_metka(n.get('metka')) for n in nom.values() if n.get('otkuda') == 'list']
+    take: dict = {}
+    for s in stroki or []:
+        if not s.get('ulica') or (s.get('ploshchad') or {}).get('znach') is not None:
+            continue
+        n = nom.get(s.get('nomer')) or {}
+        metka = str(n.get('metka') or '') if n.get('otkuda') == 'list' else ''
+        po_nomeru = []
+        if metka and list_metki.count(_metka(metka)) == 1:
+            po_nomeru = [i for i, r in rooms.items() if _metka(metka_imeni(r.get('name'))) == _metka(metka)]
+        if len(po_nomeru) > 1:
+            continue
+        tochka, odna = (po_tochke or {}).get(s.get('nomer')) or (None, False)
+        if po_nomeru:
+            rid = po_nomeru[0]
+            if tochka and tochka != rid:
+                continue
+            kak = 'по номеру и точке' if tochka else 'по номеру'
+        else:
+            rid, kak = tochka, 'по точке'
+            r = rooms.get(rid) or {}
+            imya = str(r.get('name') or '')
+            if not odna or metka_imeni(imya) or not (NEJTR_IMYA.match(imya) or any(re.search(p, imya, re.I) for _w, p in ULICA_SLOVA)):
+                continue
+        r = rooms.get(rid)
+        if r is None or rid in zanyaty or isinstance(r.get('area'), (int, float)):
+            continue
+        slovo = slovo_ulicy(s.get('nazvanie'), metka, otvet, s.get('tip'))
+        take.setdefault(rid, []).append({'ulica': True, 'imya': f'{slovo} {metka}' if metka else slovo, 'koef': None, 'dve': None, 'bez_podpisi': False,
+                                         'tip': s.get('tip'), 'metka': metka or None, 'kak': kak})
+    return {rid: v[0] for rid, v in take.items() if len(v) == 1}
+
+
 def pometit_ulicu(plan, stroki, notes, ne_ulica=None) -> dict:
     """ОДНА пометка «уличная» для всех правил (совет 123 § 3; T-20261130-dver-balkona): комнате плана, которую читатель листа назвал балконом/лоджией
     (`stroki` = {id комнаты: {'ulica': True, 'imya': «Лоджия»|«Балкон», 'koef': 0,51|None, 'dve': «4.1/2.1»|None}}, `try_etazhi.stroki_po_chitatelyu`), ставится `use: balcony`
@@ -213,10 +281,13 @@ def pometit_ulicu(plan, stroki, notes, ne_ulica=None) -> dict:
                 r['use'] = 'balcony'
             if v.get('imya') and NEJTR_IMYA.match(str(was or '')):
                 r['name'] = v['imya']
+                if v.get('metka'):
+                    r['metka_ulicy'] = v['metka']                       # номер листа в имени держим и в итоге (`imena_po_nomeram`)
             if not ready or r.get('name') != was:
                 changed = True
                 notes.append(f'улица по листу: комната {r.get("id")} «{was or ""}» → {r.get("name") or was} (use=balcony)'
-                             + (f', две площади {v["dve"]}, коэффициент {v["koef"]}' if v.get('dve') else ', вид читателя'))
+                             + (f', две площади {v["dve"]}, коэффициент {v["koef"]}' if v.get('dve') else ', вид читателя')
+                             + (f', подпись без площади — связь {v["kak"]}' if v.get('kak') else ''))
     return out if changed else plan
 
 
