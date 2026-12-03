@@ -19,6 +19,7 @@ from __future__ import annotations
 import itertools
 import math
 import os
+import sys
 
 import numpy as np
 
@@ -531,7 +532,8 @@ def _kuski_zamer(g, st, R, pero, pts, nk, Dm, paper, Tpx, tochki=(), cols=None):
     """прямая по точкам кусков (МНК) → замер полосы по кускам с причиной отказа `povtoryaet` (пусто — прошла); `progib_cm` — прогиб дуги по годным точкам кусков."""
     kk, bb = np.polyfit([t[1] for t in pts], [t[2] for t in pts], 1)
     kk, bb = float(kk), float(bb)
-    forma = max({t[5] for t in pts}, key=lambda fm: sum(t[5] == fm for t in pts))
+    # форма — по правилу, не по порядку множества (он меняется от запуска к запуску): больше точек, при равенстве выше медиана R² своих точек, потом имя (zalivka раньше kontur)
+    forma = max({t[5] for t in pts}, key=lambda fm: (sum(t[5] == fm for t in pts), float(np.median([t[7] for t in pts if t[5] == fm])), fm))
     pf = [t for t in pts if t[5] == forma]
     W, p, sg, r2 = (float(np.median([t[i] for t in pf])) for i in (3, 4, 6, 7))
     xm = 0.5 * Dm.shape[1]
@@ -1124,9 +1126,11 @@ def _po_stenam(fn, keys, R, ob=None):
             finally:
                 pool.terminate()                                        # после close() — просто уборка; при сбое/зависании — убить детей
                 _ZADACHA = None
-        except Exception:  # noqa: BLE001 — пул не сработал (в т.ч. таймаут): по очереди
+        except Exception as e:  # noqa: BLE001 — пул не сработал (в т.ч. таймаут): по очереди
             _ZADACHA = None
             res = None
+            # в журнал задания (stderr туда же): раньше откат был немым, и долгий замер на сайте не отличить от отката (T-20261203-14s)
+            print('[polosa] пул замеров откатился — считаю по очереди (%s: %s; стен %d)' % (type(e).__name__, str(e)[:200], len(keys)), file=sys.stderr, flush=True)
         if res is not None:
             if ob is not None:
                 for kk, (_r, att) in zip(keys, res):

@@ -310,7 +310,8 @@ def predlozhenie_a(g, dt, st: Stena, bad_m, kind, R):
     cA, cB, sp, ang, cmid = _pryamaya([(wl, x, wb['c']) for wl, x, wb in found], st.Lpx)
     ws = np.array([wb['w'] for _, _, wb in found])
     vids = [wb['vid'] for _, _, wb in found]
-    vid = max(set(vids), key=vids.count)
+    # вид — по правилу, не по порядку множества: больше окон, при равенстве больше их суммарная длина, потом имя
+    vid = max(set(vids), key=lambda v: (vids.count(v), sum(wl for wl, _, wb in found if wb['vid'] == v), v))
     d = st.cm(cmid)
     o = {'d_cm': round(d, 1), 'dA_cm': round(st.cm(cA), 1), 'dB_cm': round(st.cm(cB), 1), 'ugol': round(ang, 2), 'ostatok_cm': round(sp / s, 1)}
     if max(abs(st.cm(cA)), abs(st.cm(cB))) < d_min(R, s):
