@@ -220,6 +220,30 @@ def test_sledom_bez_polosy_ne_povorachivaetsya():
     assert zh3['svodka']['bez_povorota'] == 0 and _naklon(p3, 'b') > 1.0
 
 
+def test_storozh_otkatil_zapertuyu_stenu_zapret_snyat():
+    """b — косая стена с дверью без своей полосы, нижняя соседка c лежит на листе на 25 см ниже: при запрете поворота угол b–c уезжает вдоль c и b растягивается
+    на 35 см (предел длины в тесте 25 см). Сторож откатывает b — запрет с неё снимается, план тот же, что без правила."""
+    steny = {'a': ((150, 150), (400, 150)), 'b': ((400, 150), (550, 300)), 'c': ((550, 300), (800, 300)), 'g': ((150, 150), (150, 500))}
+    plan = {'units': 'cm', 'levels': [{'walls': [{'id': i, 'from': list(p), 'to': list(q), 'kind': 'interior', 'thickness': 15.0} for i, (p, q) in steny.items()],
+                                       'openings': [{'wall': 'b', 'offset': 30.0, 'width': 150.0, 'type': 'door'}]}]}
+    g = _proem_sheet({'a': steny['a'], 'g': steny['g'], 'c': ((550, 325), (800, 325))})
+    R = dict(RP, pl_sled=False, pl_dlina_izm_cm=25.0)
+
+    def proba(vkl):
+        return PL.plastilin(plan, g, FIT, dict(R, vkl_pl_proem_bez_povorota=vkl), Rp=_forma_rules())
+
+    def dlina(p):
+        w = next(q for q in p['levels'][0]['walls'] if q['id'] == 'b')
+        return float(np.hypot(w['to'][0] - w['from'][0], w['to'][1] - w['from'][1]))
+    p0, zh0 = proba(False)
+    assert abs(dlina(p0) - dlina(plan)) <= 25.0 and 'bez_povorota_snyat' not in zh0['svodka']
+    p1, zh1 = proba(True)
+    b = next(r for r in zh1['steny'] if r['id'] == 'b')
+    assert abs(dlina(p1) - dlina(plan)) <= 25.0, (dlina(p1), dlina(plan), b)
+    assert zh1['svodka']['bez_povorota_snyat'] == 1 and b['povorot_vozvraschen'] and 'bez_povorota' not in b and b['status'] == 'otkat', b
+    assert p1 == p0
+
+
 def test_proem_dolya_i_vyklyuchatel_v_pravilah():
     r0 = PL.load_rules()
     assert r0['pl_sledom_proem'] is False and r0['vkl_pl_proem_bez_povorota'] is False and 0 < r0['pl_proem_bolshe'] < 1 and 0 < r0['pl_proem_pokrytie_polosy'] <= 1 and r0['pl_dolya_min'] <= r0['pl_proem_dolya_linii'] <= 1

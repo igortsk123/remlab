@@ -14,6 +14,7 @@
 4. Сторож «форма сохраняется» (`podtyazhka.forma_iskazhenie`, § 16) против плана ДО шага, проёмы влезают в стену, чернил на стене не меньше, чем было; виновная стена откатывается
    (её пары снимаются, карта строится заново).
 5. `vkl_pl_proem_bez_povorota` (T-20261203-14p, совет 163 п. 1): стена, у которой проём — большая часть длины, а своей полосы (замер подтяжки, `polosy`) и уверенной своей линии нет,
+   Сторож формы откатил такую стену (длина, проём, форма) — запрет поворота с неё снимается и она считается как без правила.
    не поворачивается: слабую линию она не берёт, её концы получают один и тот же сдвиг поперёк неё (вдоль — свободно), так что она только едет вместе с соседями.
    Под-выключатель `pl_sledom_proem` (действует только вместе с основным): так же — стена с проёмом любой доли, идущая «следом» без своей полосы (совет 167): иначе общий узел с наклонной соседкой поворачивал её вопреки сдвигу «следом».
    Куски без проёма не запираем: запертый обрубок прятал поворот ведущей стены от сторожа формы."""
@@ -306,7 +307,7 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
             for i, r in enumerate(nl):
                 if i not in lock and r['status'] == 'sledom' and _dolya_proema(opens.get(i), sts[i].Lcm) > 0 and float(pokr.get(sts[i].id) or 0.0) < float(R['pl_proem_pokrytie_polosy']):
                     lock.add(i)
-                    r['bez_povorota'] = True
+                    r['bez_povorota'] = r['bez_povorota_sledom'] = True      # sledom — чтобы в журнале было видно, что сделало расширение
                     zh['svodka']['bez_povorota'] += 1
         sv = zh['svodka']
         sv['vsego'] += n
@@ -400,6 +401,11 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
             for i, r in enumerate(nl):
                 if walls[i].get('id') == wid:
                     r.update(status_do=r['status'], status='otkat', prichina='откат: ' + why)
+                    if i in lock:      # сторож откатил запертую стену — запрет поворота снят: иначе угол уезжает вдоль соседки, а жалобу на откаченную стену больше не слушают
+                        lock.discard(i)
+                        r.pop('bez_povorota', None)
+                        r['povorot_vozvraschen'] = True
+                        sv['bez_povorota_snyat'] = sv.get('bez_povorota_snyat', 0) + 1
             sv['otkat'] += 1
         for i, r in enumerate(nl):
             zh['steny'].append(dict(id=walls[i].get('id'), **{kl: (round(v, 2) if isinstance(v, float) else v) for kl, v in r.items()}))
