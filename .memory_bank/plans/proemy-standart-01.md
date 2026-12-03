@@ -2,7 +2,7 @@
 tier: 2
 topic: proemy-standart
 scope: /try — ширина и высота окон и дверей под РФ-ряд кодом после подтяжки
-status: active
+status: in_progress
 updated: 2026-12-02
 importance: high
 source: manual
