@@ -175,8 +175,8 @@ def test_proem_so_svoej_polosoj_povorachivaetsya_kak_ranshe():
     linii['b'] = ((418, 200), (395, 450))
     (p0, _zh0), (p1, zh1) = _dva(linii)
     assert _naklon(p0, 'b') > 2.0, _naklon(p0, 'b')
-    assert [r['id'] for r in zh1['steny'] if r.get('bez_povorota')] == ['f']      # f не нарисована и идёт «следом» за b — угол держим ей, не b
-    assert _naklon(p1, 'b') > 2.0 and _naklon(p1, 'f') < 0.3, (_naklon(p1, 'b'), _naklon(p1, 'f'))
+    assert zh1['svodka']['bez_povorota'] == 0                                       # f идёт «следом», но без проёма — не запираем
+    assert p1 == p0
 
 
 def test_proem_s_polosoj_podtyazhki_ugol_ne_derzhim():
@@ -193,11 +193,12 @@ def test_proem_s_polosoj_podtyazhki_ugol_ne_derzhim():
 
 
 def test_sledom_bez_polosy_ne_povorachivaetsya():
-    """b без проёма и без линии идёт «следом» за сдвинутым e, а нижний узел держит стоящая на линии f: без правила b поворачивается, с правилом — только сдвиг; с полосой подтяжки — как раньше."""
+    """b с малым проёмом и без линии идёт «следом» за сдвинутым e, а нижний узел держит стоящая на линии f: без правила b поворачивается, с правилом — только сдвиг;
+    с полосой подтяжки или без проёма — как раньше."""
     linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'e')}
     linii['e'] = ((415, 0), (415, 200))
     plan = _proem_plan()
-    plan['levels'][0]['openings'] = []
+    plan['levels'][0]['openings'] = [{'wall': 'b', 'offset': 90.0, 'width': 60.0, 'type': 'window'}]      # меньше половины стены: первое правило молчит
     g = _proem_sheet(linii)
 
     def proba(vkl, pokrytie=None):
@@ -210,6 +211,9 @@ def test_sledom_bez_polosy_ne_povorachivaetsya():
     assert zh1['svodka']['bez_povorota'] == 1 and _naklon(p1, 'b') < 0.3, _naklon(p1, 'b')
     p2, zh2 = proba(True, pokrytie=1.0)
     assert zh2['svodka']['bez_povorota'] == 0 and p2 == p0
+    plan['levels'][0]['openings'] = []
+    p3, zh3 = proba(True)
+    assert zh3['svodka']['bez_povorota'] == 0 and _naklon(p3, 'b') > 1.0
 
 
 def test_proem_dolya_i_vyklyuchatel_v_pravilah():
