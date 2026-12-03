@@ -80,6 +80,11 @@ def _poly_simple(P):
     return True
 
 
+def _zhestkie(wcm, idx, ids, zapret):
+    """{узел: положение} концов стен из zapret (двигал человек): эти узлы не двигает ни один шаг, соседи по узлу присоединяются к ним."""
+    return {idx[(i, e)]: np.array(wcm[i][e], float) for i in range(len(ids)) if ids[i] in zapret for e in (0, 1)}
+
+
 def _uzly(wcm, cl):
     """узлы: концы стен ближе cl (см) — один узел. → (центры [m,2], {(i, 0|1): индекс})."""
     cent, idx = [], {}
@@ -291,6 +296,8 @@ def _cepochki(X, idx, n, m, ids, uv, net, zapret, wcm, cent, dt, J, c, Jinv, pla
         acc = 0.0
         for q in range(1, len(nodes) - 1):
             acc += ln[q - 1]
+            if any(ids[w_] in zapret for w_ in nw[nodes[q]]):
+                continue
             t = acc / tot * float(cum[-1])
             px = np.array([np.interp(t, cum, gp[:, 0]), np.interp(t, cum, gp[:, 1])])
             if float(dt[min(max(int(round(px[1])), 0), dt.shape[0] - 1), min(max(int(round(px[0])), 0), dt.shape[1] - 1)]) > 1.5:      # (в) гребня у вершины нет (дверь, засвет): только поперёк, вдоль — как было
@@ -1146,6 +1153,7 @@ def _bez_perekosa(X, cent, idx, n, m, wcm, lin, uv, net, pinned, isklyuch, s, id
         return np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
     A, A0 = osi(f0 + theta), osi(f0)
     U = X @ A.T
+    zhest = sorted(_zhestkie(wcm, idx, ids, RP.get('_zapret') or ()))
     D0 = np.array([A0 @ (wcm[i][1] - wcm[i][0]) for i in range(n)])
     gruppy = []                                    # (k, {узлы}, [стены цепи])
     for k in (0, 1):
@@ -1176,6 +1184,14 @@ def _bez_perekosa(X, cent, idx, n, m, wcm, lin, uv, net, pinned, isklyuch, s, id
                 # Медиана по длинам, а не среднее: стена встаёт на одну из настоящих линий, не между ними
                 rovnye = sorted((float((U[idx[(i, 0)], k] + U[idx[(i, 1)], k]) / 2.0), float(L[i]) * min(1.0, max(0.3, float(lin[i]['r'].get('dolya') or 0.0))))
                                 for i in steny if i not in kosye and i not in net and lin[i] is not None and lin[i]['ok'])
+                tverdye = [float(U[j, k]) for j in sorted(uzly) if j in zhest]
+                if tverdye:                       # в цепи узел стены человека — прямая идёт через него
+                    row = np.zeros(len(g_))
+                    row[q] = 1000.0
+                    rows.append(row)
+                    rhs.append(1000.0 * float(np.median(tverdye)))
+                    s_oporoj.add(q)
+                    continue
                 if rovnye:
                     nakop = np.cumsum([w for _v, w in rovnye])
                     row = np.zeros(len(g_))
@@ -1219,6 +1235,7 @@ def _bez_perekosa(X, cent, idx, n, m, wcm, lin, uv, net, pinned, isklyuch, s, id
             for q, (_k, uzly, _s) in enumerate(g_):
                 for j in uzly:
                     V[j, k] = val[q]
+        V[zhest] = U[zhest]
         return V @ A
 
     def vinovnye(Y):
@@ -1552,6 +1569,8 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
         cent, idx = _uzly(wcm, float(R['pv_uzel_cm']))
         m = len(cent)
         ids = [w.get('id') for w in walls]
+        for j, p_ in _zhestkie(wcm, idx, ids, R['_zapret']).items():          # правка человека: узел — ровно конец его стены, не среднее группы
+            cent[j] = p_
         pinned = {idx[(i, e)] for i in range(n) if ids[i] in R['_zapret'] for e in (0, 1)}
         rooms0, rooms_idx = [], []
         for r in lv.get('rooms') or []:

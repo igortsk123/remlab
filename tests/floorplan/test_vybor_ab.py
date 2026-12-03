@@ -131,3 +131,16 @@ def test_sajt_mimo_tri_usloviya():
     assert not V.sajt_mimo(_sud(20, 29), False, -0.04, R, status='uverenno')['srabotal']
     assert not V.sajt_mimo(_sud(0, 29), True, -0.04, R, status='uverenno')['srabotal']
     assert not V.sajt_mimo(_sud(0, 29), False, 0.2, dict(R, vkl_sajt_mimo=False))['srabotal']
+
+
+def test_stena_cheloveka_ostaetsya_i_ne_schitaetsya():
+    a = peregorodka(dom(), 400, 445)                      # сайт держит m1 там, куда её поставил человек; на листе линия — в 400
+    plan, _fit, zh = V.vybor_grupp(sheet(), a, a, FIT, dom(), FIT, R, bez=('m1',))
+    assert x_steny(plan, 'm1') == (445, 445), zh          # без bez та же пара вернула бы m1 в 400 (test_b_luchshe_vezde…)
+    for wid in ('t1', 'b1'):                              # общие вершины не двигаются
+        assert x_steny(plan, wid)[1] == 445, zh
+    assert zh['pravka_cheloveka'] == ['m1']
+    vse = V.sudit(a, sheet(), FIT, R, ref=a)
+    bez = V.sudit(a, sheet(), FIT, R, ref=a, bez=('m1',))
+    assert 'm1' in vse['steny'] and 'm1' not in bez['steny']
+    assert bez['list']['steny_vsego'] == vse['list']['steny_vsego'] - 1
