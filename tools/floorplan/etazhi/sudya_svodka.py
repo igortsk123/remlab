@@ -101,7 +101,10 @@ def porcha_formy(plan: dict, ref: dict, cfg: dict, R: dict) -> set:
 def _sdvig_cm(i, A: dict, fa: dict, B: dict, fb: dict) -> float | None:
     """на сколько см лист-координаты концов стены в Б отличаются от А."""
     SN.sys_path_fix()
+    import list_plana as LP
     import tolshchina as TL
+    LP.trebovat_prostuyu(fa, 'сводка судьи, А')
+    LP.trebovat_prostuyu(fb, 'сводка судьи, Б')
     pts = []
     for plan, fit in ((A, fa), (B, fb)):
         w = _walls(plan).get(i)

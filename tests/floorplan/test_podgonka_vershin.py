@@ -159,3 +159,12 @@ def test_stena_cheloveka_i_eyo_vershiny_na_meste_do_millimetra():
         for e in ('from', 'to'):
             if tuple(w[e]) in konec:
                 assert np.allclose(_w(p2, w['id'])[e], w[e], atol=1e-3), (w['id'], e)
+
+
+def test_vse_uzly_zakrepleny_reshat_nechego_i_ne_padaet():
+    """T-20261203-14x: на выправленном листе одного объявления все узлы оказались закреплены — решатель падал на произведении матриц; план должен остаться как был."""
+    plan = _plan()
+    R = dict(PV.load_rules(), vkl_podgonka=True)
+    vse = {w['id'] for w in plan['levels'][0]['walls']}
+    p2, _zh = PV.podgonka_vershin(plan, _sheet(), FIT, R, bez=vse)
+    assert [(w['from'], w['to']) for w in p2['levels'][0]['walls']] == [(w['from'], w['to']) for w in plan['levels'][0]['walls']]

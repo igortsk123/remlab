@@ -399,9 +399,10 @@ def sravnit_s_privyazkoj(g, plan, kand, privyazka, R=None) -> dict:
     Найденное положение грубое (жёсткое: сдвиг, поворот, масштаб всего плана), а привязка сайта уже подтянута по линиям, поэтому заменяет оно привязку при ДВУХ условиях сразу:
     это ДРУГОЕ место (не odno_mesto — одно место решает привязка по линиям) и по линиям листа оно лучше заметно (цена ≤ ch_zamena_dolya цены привязки).
     Между кандидатами самого поиска одно место тоже решают линии, а не подписи (po_mestam в _poisk)."""
+    from list_plana import trebovat_prostuyu
     from tolshchina import to_px_fn
     R = R or load_rules()
-    q = to_px_fn(privyazka)[0](np.array([[0.0, 0.0], [100.0, 0.0], [0.0, 100.0]]))                   # план в см → px; M — px на метр
+    q = to_px_fn(trebovat_prostuyu(privyazka, 'сверка положения'))[0](np.array([[0.0, 0.0], [100.0, 0.0], [0.0, 100.0]]))                   # план в см → px; M — px на метр
     M0 = np.column_stack([q[1] - q[0], q[2] - q[0]])
     cp, ck = cena_polozheniya(g, plan, [(M0, q[0]), (kand['s'] * np.asarray(kand['R'], float), kand['t'])], R)
     H = _cv2().convexHull(shablon(plan)[0].astype(np.float32)).reshape(-1, 2).astype(float)
@@ -416,6 +417,8 @@ def poisk(g, plan, R=None, podpisi=None, privyazka=None) -> dict:
     (кубическое увеличение при построении карт), мельче шаги поворота/масштаба, толщина почти без веса, два варианта пирамиды: расхождение их положений — неоднозначность.
     privyazka — имеющаяся привязка /try (fit): при ch_zamena_tolko_luchshe положение того же места или без заметного выигрыша против неё отдаётся статусом 'ostavit_privyazku'.
     → {'itog': {...}, 'kand', 'sek', 'melkij', …}."""
+    from list_plana import trebovat_prostuyu
+    trebovat_prostuyu(privyazka, 'поиск положения')          # до долгого поиска, а не после
     R = R or load_rules()
     t00 = time.time()
     melkij = max(g.shape[:2]) < R['ch_melkij_px']
