@@ -178,3 +178,19 @@ def test_polotno_dveri_ne_stena():
     assert ugol(s_dverju, dict(porog, pv_dver_bez_naklona=False)) >= 7.4
     # V3/V1: с боевым порогом наклон меньше него настоящий (изогнутый снимок) — стена с дверью идёт за линией так же, как без двери
     assert RP['pv_dver_porog_grad'] > 9.5 and abs(ugol(s_dverju, R0) - ugol(_plan(), R0)) < 0.5
+
+
+def test_vypryamlenie_ne_dvigaet_uzel_steny_cheloveka():
+    """прямая a+b перекошена в середине, конец b — общий со стеной человека z: цепь выпрямляется по этому узлу, узел и z не двигаются."""
+    wcm = [(np.array(p, float), np.array(q, float)) for p, q in (((0, 0), (0, 300)), ((0, 300), (0, 600)), ((0, 600), (300, 600)))]
+    cent, idx = PV._uzly(wcm, 5.0)
+    X = cent.copy()
+    X[idx[(0, 1)]] = (40.0, 300.0)                         # середина прямой уехала вбок
+    X[idx[(0, 0)]] = (30.0, 0.0)
+    sv = {}
+    RPz = dict(PV.load_rules(), _zapret={"z"})
+    Y = PV._bez_perekosa(X, cent, idx, 3, len(cent), wcm, [None] * 3, set(), set(), set(), {2}, 1.0, ["a", "b", "z"], [], [], [12.0] * 3, RPz, sv)
+    for e in (0, 1):
+        assert np.allclose(Y[idx[(2, e)]], cent[idx[(2, e)]]), Y
+    assert sv["perekos"][0]["vypryamleny"], sv
+    assert all(abs(float(Y[idx[(i, e)]][0])) < 1.0 for i in (0, 1) for e in (0, 1)), Y   # прямая прошла через узел человека (x = 0)

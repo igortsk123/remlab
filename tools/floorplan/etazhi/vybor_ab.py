@@ -11,6 +11,9 @@
 А и Б в РАЗНЫХ местах листа (медиана расхождения концов > `vg_odno_mesto_cm`) — стены не смешиваются: берётся один план целиком, Б только при заметно большей принятой доле.
 То же, если подгонка Б стартовала от найденного chamfer'ом положения, а не от сайта (`vg_celikom_starty`): привязка сайта там не принята.
 
+Правка человека главнее обоих вариантов (`bez` — те же id стен, что `zam` пути сайта): эти стены и их общие вершины остаются как у А, судья их не оценивает и в счёт не берёт.
+Подгонку Б вызывать с тем же `bez` — иначе план Б, взятый целиком, правку потеряет.
+
 Судья — `sudya_nezavisimyj` с тонкой чертой балконов и «окном» (14j), здесь он и выбирает, и меряет: приёмка шага — только глазом по кадрам.
 Числа — `rules/vybor_ab.json`. Выключено → возвращается А/Б как были. В конвейер /try не встроено."""
 from __future__ import annotations
@@ -38,9 +41,9 @@ def cfg_sudi(R: dict) -> dict:
     return dict(SB.load_rules(), **{k: k.split('_', 1)[1] in R['vg_sudya'] for k in SB.KEYS})
 
 
-def sudit(plan, g, fit, R, ref=None, maski=None) -> dict:
+def sudit(plan, g, fit, R, ref=None, maski=None, bez=()) -> dict:
     RS = SN.load_rules()
-    return SN.sudya(plan, g, fit, RS, maski=maski or SN.Maski(g, RS), plan_ref=ref, balkony=cfg_sudi(R))
+    return SN.sudya(plan, g, fit, RS, maski=maski or SN.Maski(g, RS), plan_ref=ref, balkony=cfg_sudi(R), bez=bez)
 
 
 def dolya_sten(sd: dict) -> float:
@@ -164,20 +167,23 @@ def _uzel(q, inc, istochnik, kontsy, X_a, idx, R):
     return x
 
 
-def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=None) -> tuple[dict, dict, dict]:
-    """→ (план, привязка, журнал). do — план агента (эталон формы судьи). start_rezhim — откуда стартовала подгонка Б (`svodka.start.rezhim`). Выключено → Б как есть."""
+def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=None, bez=()) -> tuple[dict, dict, dict]:
+    """→ (план, привязка, журнал). do — план агента (эталон формы судьи). start_rezhim — откуда стартовала подгонка Б (`svodka.start.rezhim`); bez — id стен, которые двигал человек. Выключено → Б как есть."""
     R = R or load_rules()
     if not R.get('vkl_vybor_grupp'):
         return pb, fb, {'vyklyucheno': True}
-    sa = sa or sudit(pa, g, fa, R, ref=do)
-    sb = sb or sudit(pb, g, fb, R, ref=do)
+    bez = set(bez or ())
+    sa = sa or sudit(pa, g, fa, R, ref=do, bez=bez)
+    sb = sb or sudit(pb, g, fb, R, ref=do, bez=bez)
 
     def dolya_dliny(sd):
-        v = [x for x in sd['steny'].values() if x['dolya'] is not None]
+        v = [x for wid, x in sd['steny'].items() if x['dolya'] is not None and wid not in bez]
         L = sum(x['L_px'] for x in v)
         return sum(x['L_px'] for x in v if x['status'] == 'na_meste') / L if L > 0 else 0.0
     rash = rashozhdenie_cm(pa, fa, pb, fb)
     zh = {'rashozhdenie_cm': round(rash, 1), 'dolya_a': round(dolya_dliny(sa), 3), 'dolya_b': round(dolya_dliny(sb), 3)}
+    if bez:
+        zh['pravka_cheloveka'] = sorted(bez)
     if rash > float(R['vg_odno_mesto_cm']) or start_rezhim in R['vg_celikom_starty']:     # Б построен от другого положения — стены А ему не соседи
         b = zh['dolya_b'] >= zh['dolya_a'] + float(R['vg_celikom_porog'])
         zh.update(rezhim='celikom_b' if b else 'celikom_a')
@@ -191,6 +197,9 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
         if n == 0:
             continue
         X_a, idx = PV._uzly(wcm, float(RP['pv_uzel_cm']))
+        zhest = PV._zhestkie(wcm, idx, [w.get('id') for w in walls], bez)
+        for q, p_ in zhest.items():
+            X_a[q] = p_
         vb = _v_koordinaty_a(pb, fb, fa, li) if li < len(pb['levels']) else {}
         kontsy = {'a': [tuple(X_a[idx[(i, e)]] for e in (0, 1)) for i in range(n)]}
         kontsy['b'] = [vb.get(w.get('id'), kontsy['a'][i]) for i, w in enumerate(walls)]
@@ -200,16 +209,19 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
         zapisi = []
         for gr in G:
             stroki = []
-            for i in gr:
+            svob = [i for i in gr if walls[i].get('id') not in bez]          # стены человека в решении группы не участвуют и остаются как у А
+            for i in svob:
                 wid = walls[i].get('id')
                 x, y = sa['steny'].get(wid) or {}, sb['steny'].get(wid) or {}
                 stroki.append((float(np.hypot(*(wcm[i][1] - wcm[i][0]))), x.get('status'), x.get('dolya'), y.get('status'), y.get('dolya')))
-            balkon = any((vidy.get(walls[i].get('id')) or {}).get('balkon') for i in gr)
-            if any(walls[i].get('id') not in vb for i in gr):
+            balkon = any((vidy.get(walls[i].get('id')) or {}).get('balkon') for i in svob)
+            if not svob:
+                kto, pochemu = 'a', 'правка человека'
+            elif any(walls[i].get('id') not in vb for i in svob):
                 kto, pochemu = 'a', 'в Б такой стены нет'
             else:
                 kto, pochemu = reshenie_gruppy(stroki, balkon, float(R['vg_porog']))
-            for i in gr:
+            for i in svob:
                 istochnik[i] = kto
             zapisi.append({'steny': [walls[i].get('id') for i in gr], 'vzyato': kto, 'pochemu': pochemu, 'balkon': balkon})
         rooms0, rooms_idx = [], []
@@ -228,7 +240,7 @@ def vybor_grupp(g, do, pa, fa, pb, fb, R=None, sa=None, sb=None, start_rezhim=No
         inc = [[i for i in range(n) if q in (idx[(i, 0)], idx[(i, 1)])] for q in range(len(X_a))]
         otkaty = []
         for _shag in range(len(G) + 1):
-            X = np.array([_uzel(q, inc[q], istochnik, kontsy, X_a, idx, R) for q in range(len(X_a))])
+            X = np.array([X_a[q] if q in zhest else _uzel(q, inc[q], istochnik, kontsy, X_a, idx, R) for q in range(len(X_a))])
             if all(s == 'a' for s in istochnik):
                 break
             cul, why = PV._proverki(wcm, X, idx, n, rooms0, rooms_idx, X_a, RP, lambda P: PV._warp(P, X_a, X), tcm)
