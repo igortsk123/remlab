@@ -391,6 +391,19 @@ def test_cepochka_izgib_cherez_pryamuyu_stenu_vypryamlyaetsya_po_listu():
     assert abs(_node(p3, 'v2', 'to')[1]) >= 20.0, _node(p3, 'v2', 'to')
 
 
+def test_cepochka_uzel_steny_cheloveka_v_seredine_ne_dvigaetsya():
+    """узел стены, которую двигал человек (`bez`), посередине цепочки между якорями: в изломе (520,45) примыкает стена h. Без правки цепочка уводит узел на линию листа;
+    с правкой узел и стена h стоят точно там же."""
+    q = _plan_verh([(0, 0), (300, 0), (520, 45), (600, 0), (800, 0)])
+    q['levels'][0]['walls'].append({'id': 'h', 'from': [520.0, 45.0], 'to': [520.0, 200.0], 'kind': 'interior', 'thickness': 15.0})
+    img = _list_verh([((0, 0), (800, 0))], gap=(300, 420))
+    p0, zh0 = PV.podgonka_vershin(q, img, FIT, RP)
+    assert abs(_node(p0, 'v2', 'to')[1]) <= 6.0 and zh0['svodka'].get('cepochki') == 1, (_node(p0, 'v2', 'to'), zh0['svodka'])
+    p2, zh = PV.podgonka_vershin(q, img, FIT, RP, bez=('h',))
+    for wid, e, xy in (('h', 'from', (520, 45)), ('h', 'to', (520, 200)), ('v2', 'to', (520, 45)), ('v3', 'from', (520, 45))):
+        assert float(np.hypot(*(_node(p2, wid, e) - np.array(xy, float)))) <= 0.05, (wid, e, _node(p2, wid, e), zh['svodka'])
+
+
 def test_cepochka_erker_s_polosami_i_stupenka_na_liste_ne_trogayutsya():
     """не портит: (а) эркер, все стены которого с полосами (длинная стенка эркера подтверждена сама — цепочки нет): вершины на месте (≤ 3 см); (б) ступенька на листе (вектор с той же ступенькой, три короткие стены между якорями, прямой
     путь между якорями уходит от чернил ступеньки дальше толщины) — гребня в полосе нет, ступенька сохраняется (≤ 3 см)."""

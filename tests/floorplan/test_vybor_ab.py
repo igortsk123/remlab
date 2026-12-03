@@ -144,3 +144,12 @@ def test_stena_cheloveka_ostaetsya_i_ne_schitaetsya():
     bez = V.sudit(a, sheet(), FIT, R, ref=a, bez=('m1',))
     assert 'm1' in vse['steny'] and 'm1' not in bez['steny']
     assert bez['list']['steny_vsego'] == vse['list']['steny_vsego'] - 1
+
+
+def test_pravka_cheloveka_priznak_sajt_mimo_molchit():
+    """человек двигал стены на сайте — положение квартиры он принял: при тех же трёх условиях признак не срабатывает; без правок — срабатывает."""
+    sa = _sud(0, 29)
+    assert V.sajt_mimo(sa, False, 0.2, R, bez=())['srabotal']
+    out = V.sajt_mimo(sa, False, 0.2, R, bez=('m1',))
+    assert not out['srabotal'] and out['pravka_cheloveka'] == ['m1']
+    assert not V.sajt_mimo(sa, False, -0.04, R, status='uverenno', bez={'m1'})['srabotal']
