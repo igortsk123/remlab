@@ -553,7 +553,7 @@ def _tipy_uzlov(m, idx, n, lin_cm, cent0, pinned, RP, dl, tcm):
                 continue
         i0 = max(L, key=lambda q: dl[q])                 # узел скользит вдоль линии самой длинной из уверенных стен узла
         A, u = lin_cm[i0]
-        typ[j] = ('line', A, u, 0.0)                     # строго вдоль прямой; поперечный отход — только вариант «спорный узел» (_spornye_uzly)
+        typ[j] = ('line', A, u)                          # строго вдоль прямой; поперечный отход — только вариант «спорный узел» (_spornye_uzly)
     return typ
 
 
@@ -593,7 +593,6 @@ def _reshit(X, cent0, idx, n, sts, lin, uv, typ, wcm, J, c, s, RP, pary, net=())
     predel = float(RP['pv_uzel_predel_cm'])
     base = np.zeros(2 * m)
     cols = []            # (узел, 'xy'|'s', u)
-    dcol = []            # (номер параметра, узел): поперечный отход узла от несущей прямой
     th0, lb, ub = [], [], []
     for j in range(m):
         t_ = typ.get(j)
@@ -606,22 +605,14 @@ def _reshit(X, cent0, idx, n, sts, lin, uv, typ, wcm, J, c, s, RP, pary, net=())
         elif t_[0] == 'fix':
             base[2 * j:2 * j + 2] = t_[1]
         else:
-            A, u, dlt = t_[1], t_[2], t_[3]
-            v = np.array([-u[1], u[0]])
+            A, u = t_[1], t_[2]
             base[2 * j:2 * j + 2] = A
             s0 = float((X[j] - A) @ u)
             sc = float((cent0[j] - A) @ u)
             th0.append(min(max(s0, sc - predel), sc + predel))
             lb.append(sc - predel)
             ub.append(sc + predel)
-            if dlt > 1e-9:
-                cols.append((j, 'sd', (u, v)))
-                th0.append(min(max(float((X[j] - A) @ v), -dlt), dlt))
-                dcol.append((len(th0) - 1, j))
-                lb.append(-dlt)
-                ub.append(dlt)
-            else:
-                cols.append((j, 's', u))
+            cols.append((j, 's', u))
     nth = len(th0)
     Bm = np.zeros((2 * m, max(nth, 1)))
     q = 0
@@ -629,12 +620,6 @@ def _reshit(X, cent0, idx, n, sts, lin, uv, typ, wcm, J, c, s, RP, pary, net=())
         if kind == 'xy':
             Bm[2 * j, q] = 1.0
             Bm[2 * j + 1, q + 1] = 1.0
-            q += 2
-        elif kind == 'sd':
-            Bm[2 * j, q] = u[0][0]
-            Bm[2 * j + 1, q] = u[0][1]
-            Bm[2 * j, q + 1] = u[1][0]
-            Bm[2 * j + 1, q + 1] = u[1][1]
             q += 2
         else:
             Bm[2 * j, q] = u[0]
@@ -668,7 +653,6 @@ def _reshit(X, cent0, idx, n, sts, lin, uv, typ, wcm, J, c, s, RP, pary, net=())
     ia = np.array([idx[(i, 0)] for i in range(n)])
     ib = np.array([idx[(i, 1)] for i in range(n)])
     Jt = J.T
-    dci = np.array([q_[0] for q_ in dcol], int)
 
     def uzly(th):
         return (base + Bm @ th).reshape(-1, 2)
@@ -689,8 +673,6 @@ def _reshit(X, cent0, idx, n, sts, lin, uv, typ, wcm, J, c, s, RP, pary, net=())
         res.append(((Xv - cent0) * (jw[:, None] * s)).ravel())
         Ln = np.hypot(*(Xv[ib] - Xv[ia]).T)
         res.append((Ln - L0) * s * wl)
-        if dcol:
-            res.append(th[dci] * (s * float(RP['pv_ves_polosa_uderzh'])))
         return np.concatenate(res)
 
     th0 = np.array(th0, float)
@@ -700,7 +682,7 @@ def _reshit(X, cent0, idx, n, sts, lin, uv, typ, wcm, J, c, s, RP, pary, net=())
     if nth == 0:
         info.update(nfev=0, cost=0.0)
         return uzly(th0), info
-    nrow = sum(len(t) for _i, t, _q, _n, _w in cels) + len(pary) + 2 * m + n + len(dcol)
+    nrow = sum(len(t) for _i, t, _q, _n, _w in cels) + len(pary) + 2 * m + n
     S = lil_matrix((nrow, m), dtype=np.int8)
     r0 = 0
     for i, t, _q, _nl, _w in cels:
@@ -719,9 +701,6 @@ def _reshit(X, cent0, idx, n, sts, lin, uv, typ, wcm, J, c, s, RP, pary, net=())
     for i in range(n):
         S[r0, idx[(i, 0)]] = 1
         S[r0, idx[(i, 1)]] = 1
-        r0 += 1
-    for _q, nd in dcol:
-        S[r0, nd] = 1
         r0 += 1
     S = csr_matrix(S.astype(float))
     from scipy.sparse import kron
