@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import collections
 import copy
+import heapq
 import json
 import math
 import time
@@ -120,11 +121,211 @@ def _stena_na(plan_cur, li, fit, RS):
     return [PL._Stena(w, wcm[i], opens.get(i), topx, s, k, RS) for i, w in enumerate(walls)], k, topx, s
 
 
+def _korotkaya(st, s, RP):
+    """короткая стена (совет 147; п. 5 директора): короче pv_korotkaya_cm или pv_korotkaya_t толщин — своей полосе не верим (мало точек), стена идёт только вместе с соседями по узлу (общий сдвиг группы), без полосы — по связям."""
+    if not float(RP.get('pv_korotkaya_cm') or 0.0):
+        return False
+    tcm = float(st.t_px) / max(float(s), 1e-9)
+    return float(st.Lcm) < max(float(RP['pv_korotkaya_cm']), float(RP['pv_korotkaya_t']) * tcm)
+
+
+def _otrostki(n, idx, wcm, tcm, lin0, uv, ids, zapret, RP):
+    """отросток (п. 6 директора; рабочий 8: из 79 лишних отростков 23 «приняты за стену», ни один не убран): короткая стена со свободным концом (к ней в этом конце не примыкает ни узел другой стены, ни ось другой стены),
+    у которой нет своей полосы, либо полоса нашлась только после сдвига — на её собственном месте чернил мало (доля < pv_otr_dolya0): скорее всего это чужая полоса соседней стены. → множество номеров;
+    они — «на листе нет»: своего требования нет, узлы идут за соседями, стена сама ничего не тянет."""
+    if not RP.get('pv_otrostok'):
+        return set()
+    deg = {}
+    for (i, e), q in idx.items():
+        deg[q] = deg.get(q, 0) + 1
+    seg = [(np.asarray(w[0], float), np.asarray(w[1], float)) for w in wcm]
+
+    def dist_seg(P, a, b):
+        d = b - a
+        L2 = float(d @ d)
+        t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, float((P - a) @ d) / L2))
+        return float(np.hypot(*(P - (a + d * t))))
+    out = set()
+    for i in range(n):
+        if ids[i] in zapret or float(np.hypot(*(seg[i][1] - seg[i][0]))) > float(RP['pv_otr_dlina_cm']):          # уверенной она может быть и от чужой полосы — отросток снимает уверенность
+            continue
+        svobodnyj = False
+        for e in (0, 1):
+            if deg.get(idx[(i, e)], 0) > 1:
+                continue
+            P = seg[i][e]
+            if all(dist_seg(P, seg[j][0], seg[j][1]) > 0.5 * tcm[j] + float(RP['pv_uzel_cm']) for j in range(n) if j != i):
+                svobodnyj = True
+        if not svobodnyj:
+            continue
+        e0 = lin0[i]
+        r = (e0 or {}).get('r') or {}
+        if e0 is None or not e0['ok'] or float(r.get('dolya0') or 0.0) < float(RP['pv_otr_dolya0']):
+            out.add(i)
+    return out
+
+
+def _grebeny_put(dt, pa, pb, tpx, RP):
+    """гребень листа от якоря до якоря (ответ 150 § 1): кратчайший путь по маске чернил (цена шага растёт с расстоянием до чернил) только в полосе ±pv_cep_polosa_t толщин от прямой pa–pb (px).
+    → ломаная [k,2] px или None: чернил на пути меньше pv_cep_dolya (дверь, засвет, сгиб без линии) — гребня нет."""
+    pa, pb = np.asarray(pa, float), np.asarray(pb, float)
+    d = pb - pa
+    L = float(np.hypot(*d))
+    if L < 4.0:
+        return None
+    u = d / L
+    nrm = np.array([-u[1], u[0]])
+    rad = max(2.0, float(RP['pv_cep_polosa_t']) * float(tpx))
+    x0, y0 = int(max(0, math.floor(min(pa[0], pb[0]) - rad - 2))), int(max(0, math.floor(min(pa[1], pb[1]) - rad - 2)))
+    x1, y1 = int(min(dt.shape[1], math.ceil(max(pa[0], pb[0]) + rad + 3))), int(min(dt.shape[0], math.ceil(max(pa[1], pb[1]) + rad + 3)))
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    ys, xs = np.mgrid[y0:y1, x0:x1]
+    rel = np.stack([xs - pa[0], ys - pa[1]], -1).astype(float)
+    along = rel @ u
+    across = rel @ nrm
+    mask = (np.abs(across) <= rad) & (along >= -1.0) & (along <= L + 1.0)
+    cost = 1.0 + float(RP['pv_cep_shtraf']) * np.minimum(dt[y0:y1, x0:x1], 20.0)
+
+    def pix(P):
+        j = int(round(P[0])) - x0
+        i = int(round(P[1])) - y0
+        return (min(max(i, 0), y1 - y0 - 1), min(max(j, 0), x1 - x0 - 1))
+    src, dst = pix(pa), pix(pb)
+    mask[src] = mask[dst] = True
+    H, W = mask.shape
+    dist = np.full((H, W), np.inf)
+    prev = {}
+    dist[src] = 0.0
+    hp = [(0.0, src)]
+    nb = [(-1, -1, 1.414), (-1, 0, 1.0), (-1, 1, 1.414), (0, -1, 1.0), (0, 1, 1.0), (1, -1, 1.414), (1, 0, 1.0), (1, 1, 1.414)]
+    while hp:
+        dd, (i, j) = heapq.heappop(hp)
+        if dd > dist[i, j]:
+            continue
+        if (i, j) == dst:
+            break
+        for di, dj, w in nb:
+            a, b = i + di, j + dj
+            if 0 <= a < H and 0 <= b < W and mask[a, b]:
+                nd = dd + w * cost[a, b]
+                if nd < dist[a, b]:
+                    dist[a, b] = nd
+                    prev[(a, b)] = (i, j)
+                    heapq.heappush(hp, (nd, (a, b)))
+    if not np.isfinite(dist[dst]):
+        return None
+    path = [dst]
+    while path[-1] != src:
+        path.append(prev[path[-1]])
+    path = np.array(path[::-1], float)[:, ::-1] + np.array([x0, y0], float)         # (x, y) px
+    on = np.mean([float(dt[int(q[1]), int(q[0])]) <= 1.5 for q in path])
+    if on < float(RP['pv_cep_dolya']):
+        return None
+    path[0], path[-1] = pa, pb
+    return path
+
+
+def _cepochki(X, idx, n, m, ids, uv, net, zapret, wcm, cent, dt, J, c, Jinv, plan, li, k, fit, kts, RS0, R, rooms0, rooms_idx, tcm, sv, lin0):
+    """цепочка между якорями (ответ 150 § 1): до pv_cep_max стен без своего подтверждения между двумя уверенными стыками (концы уверенных стен); вершины — по гребню листа от якоря до якоря в тех же долях длины.
+    Принимается, только если по судье на растре цепочка не хуже (сумма доли чернил не меньше + pv_cep_vyigr) и проверки геометрии (схлопнутость, пересечения, контур комнаты) чисты. → (X, {номер стены: 'grebeny'})."""
+    if not R.get('pv_cepochka') or not uv:
+        return X, {}
+    nw = collections.defaultdict(list)
+    for (i, e), q in idx.items():
+        nw[q].append(i)
+    anchors = {idx[(i, e)] for i in uv for e in (0, 1)}
+    cand = {i for i in range(n) if i not in uv and ids[i] not in zapret and i not in net}
+    chains, used = [], set()
+    for a in sorted(anchors):
+        for i0 in nw[a]:
+            if i0 not in cand or i0 in used:
+                continue
+            path, nodes, cur, node, end = [i0], [a], i0, a, None
+            while True:
+                o = idx[(cur, 1)] if idx[(cur, 0)] == node else idx[(cur, 0)]
+                nodes.append(o)
+                if o in anchors:
+                    end = o
+                    break
+                if len(path) >= int(R['pv_cep_max']):
+                    break
+                vin = X[o] - X[node]
+                best, bc = None, float(R['pv_cep_cos'])
+                for j in set(nw[o]):
+                    if j == cur or j not in cand or j in path:
+                        continue
+                    far = idx[(j, 1)] if idx[(j, 0)] == o else idx[(j, 0)]
+                    vo = X[far] - X[o]
+                    cs = float(vin @ vo) / max(float(np.hypot(*vin)) * float(np.hypot(*vo)), 1e-9)
+                    if cs >= bc:
+                        best, bc = j, cs
+                if best is None:
+                    break
+                path.append(best)
+                node, cur = o, best
+            if end is not None and end != a and len(path) >= 2:
+                chains.append((nodes, path))
+                used.update(path)
+    out = {}
+    for nodes, path in chains:
+        pa = J @ X[nodes[0]] + c
+        pb = J @ X[nodes[-1]] + c
+        tpx = float(np.median([float(J[0, 0] ** 2 + J[1, 0] ** 2) ** 0.5 * tcm[i] for i in path]))
+        if any(lin0[i] is not None and lin0[i].get('r', {}).get('vtoraya') is not None for i in path):          # (б) две равноправные полосы — узлы как были
+            sv['cepochki_neodnoznachno'] = sv.get('cepochki_neodnoznachno', 0) + 1
+            out.update({i: 'neodnoznachno' for i in path})
+            continue
+        gp = _grebeny_put(dt, pa, pb, tpx, R)
+        if gp is None:
+            sv['cepochki_net_grebnya'] = sv.get('cepochki_net_grebnya', 0) + 1
+            continue
+        seg = np.hypot(*np.diff(gp, axis=0).T)
+        cum = np.concatenate([[0.0], np.cumsum(seg)])
+        ln = [float(np.hypot(*(X[nodes[q + 1]] - X[nodes[q]]))) for q in range(len(nodes) - 1)]
+        tot = max(sum(ln), 1e-9)
+        X2 = X.copy()
+        acc = 0.0
+        for q in range(1, len(nodes) - 1):
+            acc += ln[q - 1]
+            t = acc / tot * float(cum[-1])
+            px = np.array([np.interp(t, cum, gp[:, 0]), np.interp(t, cum, gp[:, 1])])
+            if float(dt[min(max(int(round(px[1])), 0), dt.shape[0] - 1), min(max(int(round(px[0])), 0), dt.shape[1] - 1)]) > 1.5:      # (в) гребня у вершины нет (дверь, засвет): только поперёк, вдоль — как было
+                u = (pb - pa) / max(float(np.hypot(*(pb - pa))), 1e-9)
+                p0 = J @ X[nodes[q]] + c
+                al = float((p0 - pa) @ u)
+                j = int(np.argmin(np.abs((gp - pa) @ u - al)))
+                cr = float((gp[j] - pa) @ np.array([-u[1], u[0]]))
+                px = pa + al * u + cr * np.array([-u[1], u[0]])
+            X2[nodes[q]] = Jinv @ (px - c)
+        cul, _why = _proverki(wcm, X2, idx, n, rooms0, rooms_idx, cent, R, lambda P, X2=X2: _warp(P, cent, X2), tcm)
+        if cul:
+            sv['cepochki_otkaz'] = sv.get('cepochki_otkaz', 0) + 1
+            continue
+        o1 = _ocenka(dt, _stena_na(_plan_s_uzlami(plan, li, idx, X, k), li, fit, RS0)[0], kts, RS0)
+        o2 = _ocenka(dt, _stena_na(_plan_s_uzlami(plan, li, idx, X2, k), li, fit, RS0)[0], kts, RS0)
+        if any(o1[i] is not None and (o2[i] is None or o2[i][1] < o1[i][1] - float(R['pv_cep_zashch_dop'])) for i in uv if i not in path):          # (а) защищённые соседи после правки — откат
+            sv['cepochki_zashchishchennaya_ushla'] = sv.get('cepochki_zashchishchennaya_ushla', 0) + 1
+            out.update({i: 'neodnoznachno' for i in path})
+            continue
+        d1 = sum((o1[i][1] if o1[i] else 0.0) for i in path)
+        d2 = sum((o2[i][1] if o2[i] else 0.0) for i in path)
+        sv.setdefault('cepochki_sudya', []).append([[ids[i] for i in path], round(d1, 3), round(d2, 3), [[round(float(v), 1) for v in (J @ X[q] + c)] for q in nodes], [[round(float(v), 1) for v in (J @ X2[q] + c)] for q in nodes], [(o1[i], o2[i]) for i in path]])
+        if d2 < d1 + float(R['pv_cep_vyigr']):
+            sv['cepochki_ne_luchshe'] = sv.get('cepochki_ne_luchshe', 0) + 1
+            continue
+        X = X2
+        for i in path:
+            out[i] = 'grebeny'
+        sv['cepochki'] = sv.get('cepochki', 0) + 1
+    return X, out
+
+
 def _tol_steny_m(r, s, RS, RP):
     """допуск поиска этой стены (ответ 149 § 1): min(общий допуск, pv_tol_sopernica_k × дальность до параллельной полосы-соперницы той же толщины), не меньше pv_tol_min_m; соперницы нет — общий.
     → None, если сужать нечего."""
     vp = r.get('vtoraya_px')
-    if vp is None or not float(RP.get('pv_tol_sopernica_k') or 0.0):
+    if vp is None or not RP.get('pv_tol_po_stene', True) or not float(RP.get('pv_tol_sopernica_k') or 0.0):
         return None
     tol0 = float(RS['plast_tol_m'])
     t = min(tol0, max(float(RP['pv_tol_min_m']), float(RP['pv_tol_sopernica_k']) * float(vp) / max(s, 1e-9) / 100.0))
@@ -139,6 +340,9 @@ def _poisk(sts, dt, s, RS, RP, srok, nuzhnye, uzko=()):
     for i, st in enumerate(sts):
         if i not in nuzhnye:
             out.append(None)
+            continue
+        if _korotkaya(st, s, RP):
+            out.append(_bez_polosy('короткая стена (< %.0f см и < %.1f толщины) — только группой, своей полосы не ищет' % (float(RP['pv_korotkaya_cm']), float(RP['pv_korotkaya_t'])), 'korotkaya'))
             continue
         if i in uzko:
             r = PL.nayti_liniyu(dt, st, s, dict(RS, plast_tol_m=float(RP['pv_povtor_tol_m']), pl_ugol_grad=min(float(RS['pl_ugol_grad']), float(RP['pv_povtor_ugol_grad']))), srok)
@@ -480,9 +684,9 @@ def _ugly(ctx, sts, lin, uv, nachalo):
         ctx['sv']['vypryamleno'] = ctx['sv'].get('vypryamleno', 0) + 1
         ctx['vypr'].add(ctx['ids'][i])
         if r2['status'] in ('na_linii', 'tyanetsya'):
-            lin[i] = _zapis(st, dict(e['r'], **r2), R)
+            lin[i] = _zapis(st, dict(e['r'], **r2), dict(R, pv_ugol_podtv_grad=1e9))          # поворот сверх порога подтверждения тут задан общим правилом: запись с q0/nl (иначе ok без q0 — падение float − None)
             lin[i]['novoe'] = False
-            lin[i]['ok'] = True
+            lin[i]['ok'] = lin[i].get('q0') is not None
         else:
             lin[i] = _bez_polosy('при общем повороте %.1f° полосы с чернилами нет (прежний наклон %.1f°)' % (th, math.degrees(izm)))
     return lin
@@ -507,7 +711,7 @@ def _pravila_polosy(ctx, sts, lin, uv, RS, nachalo=False):
 def _uverennaya(dt, st, e, RS, RP):
     """§ 3 п. 1: уверенная до подгонки — длинная, поддержка в разнесённых участках (оба крайних и вся стена), нет равной соседней полосы, цена мала."""
     PL = _pl()
-    if e is None or not e['ok'] or e['r'].get('vtoraya') is not None:
+    if e is None or not e['ok'] or e.get('q0') is None or e['r'].get('vtoraya') is not None:
         return False
     r = e['r']
     if (r.get('status') == 'na_linii' and float(r['dolya']) >= float(RP['pv_zasch_dolya']) and float(r['cena']) <= float(RP['pv_zasch_cena_px'])
@@ -650,7 +854,7 @@ def _reshit(X, cent0, idx, n, sts, lin, uv, typ, wcm, J, c, s, RP, pary, net=())
     cels = []
     for i in range(n):
         e = lin[i]
-        if e is None or not e['ok'] or i in uv or sts[i].id in RP['_zapret']:
+        if e is None or not e['ok'] or e.get('q0') is None or e.get('nl') is None or i in uv or sts[i].id in RP['_zapret']:
             continue
         st = sts[i]
         t = np.asarray(st.t, float)
@@ -1031,7 +1235,7 @@ def _proverki(wcm0, X, idx, n, rooms0, rooms_idx, cent0, RP, warp, tcm=None):
         a0, a1 = _poly_area(P0), _poly_area(P1)
         per = float(np.sum(np.hypot(*(P0 - np.roll(P0, -1, axis=0)).T)))
         dop_a = float(RP['pv_ploshchad_dop']) * abs(a0) + float(RP['pv_kontur_sdvig_cm']) * per     # допуск площади: доля + полоса вдоль периметра шириной «сдвиг стены»
-        razh, ost, ost_dop = _storozh_komnaty(P0, P1, float(np.median(tcm)) if tcm else float(RP['pv_komn_t_cm']), RP) if RP.get('pv_pryamye_ugly') and not (set(q for q in ids_ if q is not None) & RP.get('_isk_uzly', set())) else (0.0, 0.0, 1e9)     # комната с настоящей косой (исключение) — угол ей не ставим в вину
+        razh, ost, ost_dop = _storozh_komnaty(P0, P1, float(np.median(tcm)) if tcm else float(RP['pv_komn_t_cm']), RP) if RP.get('pv_pryamye_ugly') and RP.get('pv_storozh_komnaty', True) and not (set(q for q in ids_ if q is not None) & RP.get('_isk_uzly', set())) else (0.0, 0.0, 1e9)     # комната с настоящей косой (исключение) — угол ей не ставим в вину
         bad = (not _poly_simple(P1)) or (a0 * a1 <= 0) or abs(abs(a1) - abs(a0)) > dop_a or razh > float(RP['pv_komn_par_grad']) or ost > ost_dop
         if bad:
             why.append('контур комнаты %d (простой %s, площадь %.2f, противоположные стены расходятся %.1f°, остаток аффинной карты %.1f см при допуске %.1f)' % (ri, _poly_simple(P1), a1 / (a0 or 1.0), razh, ost, ost_dop))
@@ -1105,7 +1309,7 @@ def _start(plan, g, fit, R, start):
         return plan, fit, R, {'rezhim': 'obychnyj'}
     pa, fa = start.get('plan_a'), start.get('fit_a')
     inf = {'plan_a': pa is not None, 'najdena': bool(start.get('najdena'))}
-    if pa is not None:
+    if pa is not None and R.get('pv_a_start', True):
         dl = start.get('dolya_dlina_a')
         dl = float(dl) if dl is not None else _dolya_dlina_a(pa, fa or fit, g)
         inf['dolya_dlina_a'] = round(dl, 3)
@@ -1188,6 +1392,7 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
         lin0 = _poisk(sts0, dt, s, RS0, R, srok, {i for i in range(n) if ids[i] not in R['_zapret']})
         sv['sek']['poisk0'] += chasy() - tt
         uv = {i for i in range(n) if _uverennaya(dt, sts0[i], lin0[i], RS0, R)}
+        tcm0 = [float(st_.t_px) / s for st_ in sts0]
         ctx = {'R': R, 'dt': dt, 's': s, 'RS': RS0, 'ids': ids, 'wcm': wcm, 'idx': idx, 'sv': sv, 'zanyata': set(), 'vypr': set(), 'polye': set(), 'vidy': {}, 'vid_lista': None,
                'lim_ugol': float(R['pv_ugol_obshchij_grad'])}
         R['_polye'] = ctx['polye']                         # id стен с полой полосой (толщина вне ±60 %): судья «в полосе» второго прохода их не оценивает
@@ -1195,6 +1400,11 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
             srok('правила полос (профиль, исключающее назначение, прямые углы)')
             lin0 = _pravila_polosy(ctx, sts0, lin0, uv, RS0, nachalo=True)
             uv = {i for i in range(n) if _uverennaya(dt, sts0[i], lin0[i], RS0, R)}
+        otr = _otrostki(n, idx, wcm, tcm0, lin0, uv, ids, R['_zapret'], R)          # п. 6: отросток без полосы и без поддержки листа — «на листе нет»
+        for i in otr:
+            lin0[i] = _bez_polosy('отросток: свободный конец, нет своей полосы и поддержки листа')
+        uv -= otr
+        sv['otrostki'] = sv.get('otrostki', []) + sorted(str(ids[i]) for i in otr)
         R['_isk_uzly'] = {idx[(i_, e_)] for i_ in ctx.get('isk', ()) for e_ in (0, 1)}      # узлы стен-исключений (настоящая косая): их комнаты сторожем угла не проверяются
         if R.get('_ot_a'):                                  # старт с итога А: стены «на линии» у А — уверенные, закреплены своей линией (совет 148 § 4)
             ota = {i for i in range(n) if lin0[i] is not None and lin0[i]['ok'] and lin0[i]['r'].get('status') == 'na_linii' and ids[i] not in R['_zapret']}
@@ -1215,7 +1425,7 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
         uv |= set(prod)
         sv['prodolzhenie'] = sv.get('prodolzhenie', 0) + len(prod)
         net = {i for i in range(n) if i not in uv and ids[i] not in R['_zapret'] and lin0[i] is not None and not lin0[i]['ok'] and lin0[i]['r'].get('dolya') is not None
-               and float(lin0[i]['r']['dolya']) < float(R['pv_net_dolya']) and float(lin0[i]['r'].get('dolya0') or 0.0) < float(R['pv_net_dolya'])}
+               and float(lin0[i]['r']['dolya']) < float(R['pv_net_dolya']) and float(lin0[i]['r'].get('dolya0') or 0.0) < float(R['pv_net_dolya'])} | otr
         sv['na_liste_net'] = sv.get('na_liste_net', 0) + len(net)
         daleko0 = set()
         if R.get('pv_razryv'):                               # правило 3: расхождения проём↔разрыв, бывшие ДО подгонки, откатом группы не лечатся (стена не виновата)
@@ -1292,7 +1502,7 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
                 break
             for i in cul:
                 otkat[ids[i]] = why
-                if float(R.get('pv_povtor_tol_m') or 0.0) > 0.0 and i not in uzko and i not in uv_k and lin0[i] is not None and lin0[i]['ok'] and not lin0[i].get('uzko'):
+                if R.get('pv_uzkij_prohod', True) and float(R.get('pv_povtor_tol_m') or 0.0) > 0.0 and i not in uzko and i not in uv_k and lin0[i] is not None and lin0[i]['ok'] and not lin0[i].get('uzko'):
                     en = _poisk(sts0, dt, s, RS0, R, srok, {i}, {i})[i]       # второй шанс: узкий допуск (0,30 м, ≤ 3°); не нашла — откат группы, как раньше
                     if en['ok']:
                         uzko.add(i)
@@ -1304,6 +1514,11 @@ def _telo(plan, g, fit, R, bez, zh, srok, chasy):
         sv['reshenie'] = info
         if not sv.get('otkat_celikom') and R.get('pv_spornye_uzly'):
             X = _spornye_uzly(X, cent, idx, n, ids, plan, li, k, fit, dt, RS0, R, posl, uv_k, typ, wcm, J, c, s, net, tcm, kts, ref, rooms0, rooms_idx, lin_last, sv, Jinv)
+        cep = {}
+        if not sv.get('otkat_celikom'):
+            srok('цепочки между якорями')
+            X, cep = _cepochki(X, idx, n, m, ids, uv_k, net, R['_zapret'], wcm, cent, dt, J, c, Jinv, plan, li, k, fit, kts, RS0, R, rooms0, rooms_idx, tcm, sv, lin0)
+            ctx['cepochka'] = cep
         move = float(np.max(np.hypot(*(X - cent).T))) if len(X) else 0.0
         proemy = []
         if R.get('pv_razryv') and not sv.get('otkat_celikom'):          # правило 3: проёмы вектора — к разрывам листа (подтверждённые стены, итоговое положение)
@@ -1381,6 +1596,10 @@ def _zhurnal_steny(zh, plan, li, X, cent, idx, walls, wcm, opens, ids, n, m, k, 
         i = row['i']
         if i in net:
             stat[i] = ('na_liste_net', 'полосы нет ни на одном участке (c_i ≈ 0): стена не двигается, в знаменатель метрик не входит')
+        elif ((ctx or {}).get('cepochka') or {}).get(i) == 'neodnoznachno':
+            stat[i] = ('nepodtverzhdena', 'неоднозначно: две равноправные полосы или конфликт с защищённой стеной — стена как была')
+        elif ((ctx or {}).get('cepochka') or {}).get(i) == 'grebeny':
+            stat[i] = ('vosstanovlena_po_svyazyam', 'цепочка между якорями: вершины по гребню листа (не подтверждена сама)')
         elif i in pod:
             stat[i] = ('podtverzhdena', None)
         elif idx[(i, 0)] in firm and idx[(i, 1)] in firm:
@@ -1411,7 +1630,7 @@ def _zhurnal_steny(zh, plan, li, X, cent, idx, walls, wcm, opens, ids, n, m, k, 
                             'podtverzhdenie': stat[i][0], 'podtverzhdenie_prichina': stat[i][1], 'ci': row['ci'], 'oshibka_med_px': row['med_px'], 'oshibka_p90_px': row['p90_px'],
                             'oshibka_med_t': row['med_t'], 'oshibka_p90_t': row['p90_t'], 'na_liste_net': i in net, 'prodolzhenie_ot': (ids[(prod or {})[i]] if i in (prod or {}) else None),
                             'vid': ((ctx or {}).get('vidy') or {}).get(i), 'polaya_polosa': ids[i] in (ctx or {}).get('polye', ()), 'polosa_zanyata': ids[i] in (ctx or {}).get('zanyata', ()),
-                            'vypryamlena': ids[i] in (ctx or {}).get('vypr', ()), 'isklyuchenie_ugla': i in (ctx or {}).get('isk', ())})
+                            'vypryamlena': ids[i] in (ctx or {}).get('vypr', ()), 'isklyuchenie_ugla': i in (ctx or {}).get('isk', ()), 'cepochka': ((ctx or {}).get('cepochka') or {}).get(i)})
     for st_ in ('stoit', 'stala', 'bez_polosy'):
         sv[st_] += sum(1 for q in zh['steny'][base0:] if q['status'] == st_)
     # метрики квартиры

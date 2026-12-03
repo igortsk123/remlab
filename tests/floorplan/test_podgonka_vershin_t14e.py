@@ -21,6 +21,7 @@ import podgonka_vershin as PV  # noqa: E402
 from test_poisk_formy import FIT, SHAPE, WALLS, _plan, _px, _sheet  # noqa: E402
 
 RP = dict(PV.load_rules(), vkl_podgonka=True)
+RP_T = dict(RP, pv_tol_po_stene=True, pv_storozh_komnaty=True)          # правила 149 № 1 и № 4 выключены по умолчанию (листов хуже > 0) — их тесты включают правило явно
 
 
 def _w(plan, wid):
@@ -131,7 +132,7 @@ def test_storozh_komnaty_parallelnost_i_affinnaya_karta():
     """сторож комнаты (149 § 2; _storozh_komnaty): перекос одного угла (трапеция; противоположные стены разошлись на 9,5°, остаток аффинной карты ≫ 0,5 толщины) и перекос Г-образной комнаты — ловятся;
     жёсткий поворот, сдвиг стены параллельно, сдвиг-параллелограмм (перспектива/изгиб почти аффинны) и мелкий сдвиг (4 см) — проходят."""
     t = 20.0
-    R_ = dict(RP, pv_komn_par_grad=4.0, pv_komn_ost_t=0.5)                              # числа совета 149; штатные (12° и 1,6 t) — по замеру Воронежа, ниже
+    R_ = dict(RP_T, pv_komn_par_grad=4.0, pv_komn_ost_t=0.5)                              # числа совета 149; штатные (12° и 1,6 t) — по замеру Воронежа, ниже
     P0 = np.array([[0, 0], [800, 0], [800, 600], [0, 600]], float)
     P1 = P0.copy()
     P1[2] = [900, 600]
@@ -156,14 +157,14 @@ def test_storozh_komnaty_parallelnost_i_affinnaya_karta():
     L2[2] = [804, 300]
     razh, ost, dop = PV._storozh_komnaty(L0, L2, t, R_)
     assert razh <= R_['pv_komn_par_grad'] and ost <= dop, (razh, ost, dop)              # мелкий сдвиг одного угла — в допуске
-    razh, ost, dop = PV._storozh_komnaty(P0, P1, 40.0, RP)                              # штатные пороги: лист с перспективой (расхождение 9,5°, остаток ≈ 1 t, как 9ta Воронежа) проходит
-    assert razh <= RP['pv_komn_par_grad'] and ost <= dop, (razh, ost, dop)
+    razh, ost, dop = PV._storozh_komnaty(P0, P1, 40.0, RP_T)                              # штатные пороги: лист с перспективой (расхождение 9,5°, остаток ≈ 1 t, как 9ta Воронежа) проходит
+    assert razh <= RP_T['pv_komn_par_grad'] and ost <= dop, (razh, ost, dop)
     P4 = P0.copy()
     P4[2] = [1050, 600]                                                                 # правый нижний угол ушёл на 2,5 м: перекос 22° — ловится и штатным
-    razh, ost, dop = PV._storozh_komnaty(P0, P4, 40.0, RP)
-    assert razh > RP['pv_komn_par_grad'], (razh, ost, dop)
+    razh, ost, dop = PV._storozh_komnaty(P0, P4, 40.0, RP_T)
+    assert razh > RP_T['pv_komn_par_grad'], (razh, ost, dop)
     p4 = _sdvig(_plan_komnaty(), 'w5', 15.0)
-    p5, _zh = PV.podgonka_vershin(p4, _sheet(), FIT, RP)
+    p5, _zh = PV.podgonka_vershin(p4, _sheet(), FIT, RP_T)
     assert abs(_w(p5, 'w5')['from'][0] - 300.0) <= 9.0 and _w(p5, 'w5')['from'][0] != 315.0
 
 
@@ -266,22 +267,22 @@ def test_dopusk_po_stene_dve_blizkie_polosy_stena_stoit_a_odinochnaya_beryotsya(
     неоднозначно, стена остаётся; без правила (pv_tol_sopernica_k=0) уезжает к ближней. Не портит: одиночная полоса, вектор в 55 см (< 0,6 м, соперниц нет) — встаёт на линию."""
     p = _sdvig(_plan(), 'w5', 50.0)
     img = _list_sopernica(110.0)
-    p2, _zh = PV.podgonka_vershin(p, img, FIT, RP)
+    p2, _zh = PV.podgonka_vershin(p, img, FIT, RP_T)
     assert abs(_w(p2, 'w5')['from'][0] - 350.0) <= 1.5, _w(p2, 'w5')
-    p3, _zh3 = PV.podgonka_vershin(p, img, FIT, dict(RP, pv_tol_sopernica_k=0.0))
+    p3, _zh3 = PV.podgonka_vershin(p, img, FIT, dict(RP_T, pv_tol_sopernica_k=0.0))
     assert abs(_w(p3, 'w5')['from'][0] - 350.0) >= 20.0, _w(p3, 'w5')
-    p4, _zh4 = PV.podgonka_vershin(_sdvig(_plan(), 'w5', 55.0), _sheet(), FIT, RP)
+    p4, _zh4 = PV.podgonka_vershin(_sdvig(_plan(), 'w5', 55.0), _sheet(), FIT, RP_T)
     assert abs(_w(p4, 'w5')['from'][0] - 300.0) <= 9.0, _w(p4, 'w5')
 
 
 def test_dopusk_po_stene_formula_i_nizhnyaya_granitsa():
     """не портит: допуск по стене = min(общий 0,6 м; 0,8 × дальность соперницы), не меньше 0,15 м; соперницы нет или она дальше 0,6/0,8 — допуск общий (сужать нечего)."""
-    RS = PV._poisk_pravila(RP)
+    RS = PV._poisk_pravila(RP_T)
     s = 0.55                                                                  # px на см
-    f = lambda vp: PV._tol_steny_m({'vtoraya_px': vp}, s, RS, RP)             # noqa: E731
+    f = lambda vp: PV._tol_steny_m({'vtoraya_px': vp}, s, RS, RP_T)             # noqa: E731
     assert abs(f(22.0) - 0.8 * 22.0 / s / 100.0) < 1e-9                       # соперница в 40 см → 0,32 м
     assert f(8.0) == 0.15                                                     # соперница в 14,5 см → нижняя граница
-    assert f(None) is None and PV._tol_steny_m({}, s, RS, RP) is None
+    assert f(None) is None and PV._tol_steny_m({}, s, RS, RP_T) is None
     assert f(60.0) is None                                                    # 1,09 м: 0,8 × 1,09 > 0,6 — допуск общий
 
 
@@ -297,6 +298,165 @@ def test_uzkij_prohod_poisk_030():
         i = next(j for j, w in enumerate(_plan()['levels'][0]['walls']) if w['id'] == 'w5')
         res[dx] = (PV._poisk(sts, dt, s, RS0, RP, None, {i}, {i})[i]['ok'], PV._poisk(sts, dt, s, RS0, RP, None, {i})[i]['ok'])
     assert res == {25.0: (True, True), 45.0: (False, True)}, res
+
+
+# ---------------------------------------------------------------- п. 5: короткие стены только группой; п. 6: отросток
+
+def _plan_stena(wid, a, b, kind='interior'):
+    p = copy.deepcopy(_plan())
+    p['levels'][0]['walls'].append({'id': wid, 'from': list(a), 'to': list(b), 'kind': kind, 'thickness': 15.0})
+    return p
+
+
+def test_korotkaya_stena_ne_uezzhaet_na_chuzhuyu_liniyu_i_idyot_s_sosedyami():
+    """п. 5 (совет 147): короткая стена (55 см < 60 см) своей полосы не ищет. Лечит: короткий простенок k1 (55 см) в 50 см от w5 не уезжает на её линию (стоит ≤ 1 см); без правил (pv_korotkaya_cm = 0 и pv_otrostok = False; свободный конец — ещё и отросток) прыгает на 300.
+    Не портит: w5 разбита на длинную w5a (сдвинута на 30 см, встаёт на 300) и короткую w5b (50 см) — короткая идёт вместе с соседом по узлу (оба конца ≈ 300)."""
+    p = _plan_stena('k1', (250, 250), (250, 305))
+    p2, zh = PV.podgonka_vershin(p, _sheet(), FIT, RP)
+    assert abs(_w(p2, 'k1')['from'][0] - 250.0) <= 1.0 and abs(_w(p2, 'k1')['to'][0] - 250.0) <= 1.0, _w(p2, 'k1')
+    p3, _zh3 = PV.podgonka_vershin(p, _sheet(), FIT, dict(RP, pv_korotkaya_cm=0.0, pv_otrostok=False))
+    assert abs(_w(p3, 'k1')['from'][0] - 250.0) >= 20.0, _w(p3, 'k1')
+    q = _plan()
+    ws = q['levels'][0]['walls']
+    i5 = next(i for i, w in enumerate(ws) if w['id'] == 'w5')
+    ws[i5] = {'id': 'w5a', 'from': [330.0, 0.0], 'to': [330.0, 550.0], 'kind': 'exterior', 'thickness': 15.0}
+    ws.append({'id': 'w5b', 'from': [330.0, 550.0], 'to': [330.0, 600.0], 'kind': 'exterior', 'thickness': 15.0})
+    p4, _zh4 = PV.podgonka_vershin(q, _sheet(), FIT, RP)
+    for wid in ('w5a', 'w5b'):
+        w = _w(p4, wid)
+        assert abs(w['from'][0] - 300.0) <= 9.0 and abs(w['to'][0] - 300.0) <= 9.0, (wid, w)
+
+
+def test_otrostok_bez_polosy_i_podderzhki_lista_na_liste_net_a_s_podderzhkoj_stena():
+    """п. 6: лишний отросток (70 см, свободный конец, от оси w6) в 50 см от чужой полосы w5: без правила «приняты за стену» и уезжает на полосу w5; с правилом — «на листе нет», стоит (≤ 1 см), w5 не тронута.
+    Не портит: тот же отросток, но на листе есть его собственные чернила (в 2 см от вектора) — остаётся стеной (не «на листе нет»)."""
+    p = _plan_stena('s1', (250, 250), (250, 320))
+    p2, zh = PV.podgonka_vershin(p, _sheet(), FIT, RP)
+    q = next(x for x in zh['steny'] if x['id'] == 's1')
+    assert q['status'] == 'na_liste_net' and 's1' in zh['svodka']['otrostki'], (q['status'], zh['svodka'].get('otrostki'))
+    assert abs(_w(p2, 's1')['from'][0] - 250.0) <= 1.0 and _dx(p2, p, 'w5') <= 1.5, (_w(p2, 's1'), _dx(p2, p, 'w5'))
+    p3, _zh3 = PV.podgonka_vershin(p, _sheet(), FIT, dict(RP, pv_otrostok=False))
+    assert abs(_w(p3, 's1')['from'][0] - 250.0) >= 20.0, _w(p3, 's1')
+    img = _sheet()
+    _line(img, (252, 250), (252, 320))
+    p4, zh4 = PV.podgonka_vershin(p, img, FIT, RP)
+    q4 = next(x for x in zh4['steny'] if x['id'] == 's1')
+    assert q4['status'] != 'na_liste_net' and 's1' not in zh4['svodka']['otrostki'], (q4['status'], zh4['svodka'].get('otrostki'))
+
+
+# ---------------------------------------------------------------- ответ 150 § 1: цепочка между якорями
+
+def _plan_verh(pts):
+    """верхняя стена w1 заменена ломаной по точкам pts (первая — (0,0)): стены v1, v2, …"""
+    q = copy.deepcopy(_plan())
+    ws = [w for w in q['levels'][0]['walls'] if w['id'] != 'w1']
+    for k_, (a, b) in enumerate(zip(pts[:-1], pts[1:]), 1):
+        ws.append({'id': 'v%d' % k_, 'from': list(a), 'to': list(b), 'kind': 'exterior', 'thickness': 15.0})
+    q['levels'][0]['walls'] = ws
+    return q
+
+
+def _list_verh(segs, gap=None):
+    """лист: стены кроме w1 — как в WALLS; верх — отрезки segs; gap = (x0, x1) — разрыв ink на y=0 (дверь)."""
+    img = np.full(SHAPE, 255, np.uint8)
+    for wid, a, b in WALLS:
+        if wid != 'w1':
+            _line(img, a, b)
+    for a, b in segs:
+        if gap and a[1] == 0 and b[1] == 0:
+            for x0, x1 in ((a[0], min(b[0], gap[0])), (max(a[0], gap[1]), b[0])):
+                if x1 > x0:
+                    _line(img, (x0, 0), (x1, 0))
+        else:
+            _line(img, a, b)
+    return img
+
+
+def _node(p2, wid, e='from'):
+    return np.array(_w(p2, wid)[e], float)
+
+
+def test_cepochka_izgib_cherez_pryamuyu_stenu_vypryamlyaetsya_po_listu():
+    """лечит: верх листа — прямая y=0 с проёмом-дверью 300…420 (чернил на 60 % пути); вектор: между якорями (300,0) и (600,0) две неподтверждённые стены (длинная без чернил в проёме и короткая < 1 м) с изломом (520,45).
+    Вершина излома встаёт на лист (|y| ≤ 6 см); без правила (pv_cepochka = False) остаётся на изломе (y ≥ 20)."""
+    pts = [(0, 0), (300, 0), (520, 45), (600, 0), (800, 0)]
+    q = _plan_verh(pts)
+    img = _list_verh([((0, 0), (800, 0))], gap=(300, 420))
+    p2, zh = PV.podgonka_vershin(q, img, FIT, RP)
+    assert abs(_node(p2, 'v2', 'to')[1]) <= 6.0, (_node(p2, 'v2', 'to'), zh['svodka'])
+    assert zh['svodka'].get('cepochki') == 1, zh['svodka']
+    st = {x['id']: x for x in zh['steny']}
+    assert st['v2']['cepochka'] == 'grebeny' and st['v2']['podtverzhdenie'] == 'vosstanovlena_po_svyazyam', st['v2']
+    p3, _zh3 = PV.podgonka_vershin(q, img, FIT, dict(RP, pv_cepochka=False))
+    assert abs(_node(p3, 'v2', 'to')[1]) >= 20.0, _node(p3, 'v2', 'to')
+
+
+def test_cepochka_erker_s_polosami_i_stupenka_na_liste_ne_trogayutsya():
+    """не портит: (а) эркер, все стены которого с полосами (длинная стенка эркера подтверждена сама — цепочки нет): вершины на месте (≤ 3 см); (б) ступенька на листе (вектор с той же ступенькой, три короткие стены между якорями, прямой
+    путь между якорями уходит от чернил ступеньки дальше толщины) — гребня в полосе нет, ступенька сохраняется (≤ 3 см)."""
+    pts = [(0, 0), (300, 0), (340, -50), (560, -50), (600, 0), (800, 0)]
+    q = _plan_verh(pts)
+    img = _list_verh(list(zip(pts[:-1], pts[1:])))
+    p2, zh = PV.podgonka_vershin(q, img, FIT, RP)
+    assert not zh['svodka'].get('cepochki'), zh['svodka']
+    for wid, e, (x, y) in (('v3', 'from', (340, -50)), ('v4', 'to', (600, 0))):
+        assert float(np.hypot(*(_node(p2, wid, e) - np.array([x, y], float)))) <= 3.0, (wid, _node(p2, wid, e))
+    pts2 = [(0, 0), (300, 0), (390, 0), (390, 40), (480, 40), (800, 40)]
+    q2 = _plan_verh(pts2)
+    img2 = _list_verh(list(zip(pts2[:-1], pts2[1:])))
+    p3, zh3 = PV.podgonka_vershin(q2, img2, FIT, RP)
+    assert not zh3['svodka'].get('cepochki'), zh3['svodka']
+    for wid, e, (x, y) in (('v3', 'from', (390, 0)), ('v3', 'to', (390, 40)), ('v4', 'to', (480, 40))):
+        assert float(np.hypot(*(_node(p3, wid, e) - np.array([x, y], float)))) <= 3.0, (wid, e, _node(p3, wid, e))
+
+
+def test_cepochka_erker_plyus_izgib_cherez_dver_ugol_erkera_sohranyaetsya():
+    """критический тест советника владельца (§ 3): слева эркер (ступенька 50 см на листе), правее — прямая с дверью и ложным изломом (520,45). Излом выпрямляется, углы эркера на месте (≤ 3 см)."""
+    pts = [(0, 0), (40, -50), (160, -50), (200, 0), (300, 0), (520, 45), (600, 0), (800, 0)]
+    q = _plan_verh(pts)
+    img = _list_verh([((0, 0), (40, -50)), ((40, -50), (160, -50)), ((160, -50), (200, 0)), ((200, 0), (800, 0))], gap=(300, 420))
+    p2, zh = PV.podgonka_vershin(q, img, FIT, RP)
+    assert abs(_node(p2, 'v5', 'to')[1]) <= 6.0, (_node(p2, 'v5', 'to'), zh['svodka'])
+    for wid, e, (x, y) in (('v2', 'from', (40, -50)), ('v2', 'to', (160, -50)), ('v3', 'to', (200, 0))):
+        assert float(np.hypot(*(_node(p2, wid, e) - np.array([x, y], float)))) <= 3.0, (wid, e, _node(p2, wid, e))
+
+
+def test_cepochka_dve_ravnopravnye_polosy_ili_zashchishchennaya_ushla_uzly_kak_byli():
+    """(б) + (а): лист с двумя равноправными линиями на месте цепочки (дубль верха на 25 см ниже, обе с чернилами; проём 300…420) — цепочка не применяется (статус «неоднозначно» или не лучше), вершина излома (520,45) не уходит на лист:
+    узел как был (≤ 3 см); защищённые соседи (v1: (0,0)–(300,0)) после прогона на месте."""
+    pts = [(0, 0), (300, 0), (520, 45), (600, 0), (800, 0)]
+    q = _plan_verh(pts)
+    img = _list_verh([((0, 0), (800, 0)), ((0, 25), (800, 25))], gap=(300, 420))
+    p2, zh = PV.podgonka_vershin(q, img, FIT, RP)
+    sv = zh['svodka']
+    assert not sv.get('cepochki'), sv
+    assert float(np.hypot(*(_node(p2, 'v1', 'to') - np.array([300.0, 0.0])))) <= 6.0, _node(p2, 'v1', 'to')
+
+
+def _povorot_vse(plan, grad):
+    p = copy.deepcopy(plan)
+    a = math.radians(grad)
+    ca, sa = math.cos(a), math.sin(a)
+    for w in p['levels'][0]['walls']:
+        for e in ('from', 'to'):
+            x, y = w[e]
+            w[e] = [x * ca - y * sa, x * sa + y * ca]
+    return p
+
+
+def test_net_podpisej_i_chamfer_ne_padaet_zapis_polosy_bez_q0():
+    """падение podgonka_vershin.py:665 (float − None, рабочий 8): запись полосы с ok без q0/nl. Лечит: поворот полосы сверх порога подтверждения при общем повороте плана (план повёрнут на 9° относительно листа), старт без подписей и без chamfer
+    ({'plan_a': None, 'najdena': False}) и от chamfer без А — не падает, возвращает план и журнал; запись без q0 не «уверенная»."""
+    p = _povorot_vse(_plan(), 9.0)
+    for st in ({'plan_a': None, 'najdena': False}, {'plan_a': None, 'najdena': True}, None):
+        p2, zh = PV.podgonka_vershin(p, _sheet(), FIT, RP, start=st)
+        assert p2 is not None and 'svodka' in zh and len(zh['steny']) == len(p['levels'][0]['walls']), st
+    RS0 = PV._poisk_pravila(RP)
+    assert PV._uverennaya(None, None, {'ok': True, 'q0': None, 'nl': None, 'r': {'status': 'na_linii'}}, RS0, RP) is False
+    sts, _k, _t, s = PV._stena_na(_plan(), 0, FIT, RS0)
+    r = {'status': 'tyanetsya', 'da': 1.0, 'db': 2.0, 'dolya': 0.9, 'cena': 1.0, 'ugol_grad': 9.0, 'kt': 1.0}
+    e = PV._zapis(sts[0], r, dict(RP, pv_ugol_podtv_grad=1e9))
+    assert e['ok'] and e['q0'] is not None and e['nl'] is not None, e
 
 
 # ---------------------------------------------------------------- допуск пересечения — доля толщины стен
