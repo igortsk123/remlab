@@ -33,7 +33,6 @@ LABELS5_CAP_MAX = 3.0                                # потолок шага �
 LABELS5_WORST = 0.07                                 # худший замеренный вызов labels5 ($0,054) с запасом
 SYSTEM = 'You are a helpful assistant.'              # нейтральный системный запрос (ваш пустой запрос программа не принимает как «нет»)
 TIMEOUT = 600
-MAX_OUT = '32000'                                    # как у платного пути (R.MAX_TOK = 32000 в run_sb100)
 OVERHEAD_MAX = 1000                                  # накладные входные токены контрольного вызова: больше — окружение протекло
 FIVE_PAUSE = 70                                      # % пятичасового окна: с этого — пауза до сброса
 WEEK_STOP = 60                                       # % недели: с этого — стоп пачки
@@ -43,6 +42,7 @@ LIMIT_RX = re.compile(r'(usage limit|rate limit|limit reached|limit will reset|q
 NO_ADDENDUM = 'нет добавки из объявления (dlya_llm)'
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+PRAVILA = os.path.join(_HERE, 'rules', 'opus_agent.json')   # потолок выхода одного захода по усилию: числа и «почему» — там
 if _HERE not in sys.path:                            # модуль грузят и по пути файла (снимок): сосед uchetki.py — оттуда же
     sys.path.append(_HERE)
 import uchetki  # noqa: E402 — длинный текст ошибки (`hvost`: начало и конец); один источник с try_etazhi
@@ -72,12 +72,45 @@ def sha(b):
     return hashlib.sha256(b if isinstance(b, bytes) else str(b).encode('utf-8')).hexdigest()
 
 
-def clean_env(environ=None):
-    """Окружение запуска: без единого имени с ключом/токеном/шлюзом; предел ответа как у платного пути. Возвращает (env, убранные имена)."""
+def potolok(effort=None):
+    """Потолок выхода одного захода (токены, вместе с рассуждениями) для усилия — из rules/opus_agent.json. Нет файла или числа — AgentStop, а не молчаливое значение."""
+    e = effort or EFFORT
+    try:
+        with open(PRAVILA, encoding='utf-8') as f:
+            n = json.load(f)['potolok_vyhoda'][e]
+    except (OSError, ValueError, KeyError, TypeError) as x:
+        raise AgentStop('нет потолка выхода для усилия %r в %s (%s: %s)' % (e, PRAVILA, type(x).__name__, x))
+    if not (type(n) is int and 1000 <= n <= 128000):
+        raise AgentStop('потолок выхода для усилия %r = %r в %s — ждали целое 1000…128000' % (e, n, PRAVILA))
+    return n
+
+
+def neskolko_zahodov(usage, cap):
+    """Ответ пришёл не одним заходом: выход больше потолка, или последний заход (usage.iterations) меньше всего выхода — этот признак не зависит от того, какой потолок программа
+    взяла на самом деле (на настоящих журналах 04.12: все вызовы свыше 32000 — «меньше», все остальные — «равно»)."""
+    vsego = (usage or {}).get('output_tokens') or 0
+    zahody = (usage or {}).get('iterations') or []
+    posledniy = (zahody[-1] or {}).get('output_tokens') if zahody else None
+    return vsego > cap or (posledniy is not None and posledniy < vsego)
+
+
+def save_stream(imya, stdout):
+    """Сырой поток событий программы — рядом с calls.jsonl (<A>/stream/, не в git): без него нечем проверить, как выглядит ответ из нескольких заходов. Не записался — причина строкой."""
+    try:
+        os.makedirs(A + '/stream', exist_ok=True)
+        with open('%s/stream/%s.jsonl' % (A, imya), 'w', encoding='utf-8') as f:
+            f.write(stdout or '')
+    except OSError as e:
+        return '%s: %s' % (type(e).__name__, e)
+    return None
+
+
+def clean_env(environ=None, effort=None):
+    """Окружение запуска: без единого имени с ключом/токеном/шлюзом; потолок выхода — по усилию (`potolok`). Возвращает (env, убранные имена)."""
     src = dict(os.environ if environ is None else environ)
     removed = sorted(k for k in src if KEY_RX.search(k))
     env = {k: v for k, v in src.items() if k not in removed}
-    env['CLAUDE_CODE_MAX_OUTPUT_TOKENS'] = MAX_OUT
+    env['CLAUDE_CODE_MAX_OUTPUT_TOKENS'] = str(potolok(effort))
     return env, removed
 
 
@@ -305,7 +338,7 @@ def preflight(out_dir, effort=None):
     счётчик лимита читается. Итог — <out>/agent-preflight.json; любая беда — AgentStop с причиной."""
     claude = find_claude()
     os.makedirs(CWD, exist_ok=True)
-    env, removed = clean_env()
+    env, removed = clean_env(effort=effort)                 # битый файл потолков — стоп здесь, до первого листа
     try:
         ver = subprocess.run([claude, '--version'], capture_output=True, text=True, timeout=60, env=env).stdout.strip()
     except (OSError, subprocess.SubprocessError) as e:
@@ -382,11 +415,15 @@ def one(cid, key, prompt, img):
                 print(cid, key, why, flush=True)
             break
         env, _ = clean_env()
+        cap = rec['potolok_vyhoda'] = potolok()
         msg = build_message(prompt, img, kus)
         last = None
         for attempt in (1, 2):
             try:
                 p = _run(build_cmd(claude), msg, env)
+                neudacha = save_stream('%s__%s__%d' % (cid, key, attempt), p.stdout)
+                if neudacha:
+                    rec['potok_ne_zapisan'] = neudacha
                 parsed = parse_stream(p.stdout)
                 rec['rc'] = p.returncode
                 rec.update(uchetka_fields(parsed))        # какая учётка взята и запасы всех (перебор учёток)
@@ -410,12 +447,14 @@ def one(cid, key, prompt, img):
                        tokens_out=u.get('output_tokens'), thinking_tokens=(u.get('output_tokens_details') or {}).get('thinking_tokens'), usage=u, attempts=attempt)
             raw = res.get('result') or ''
             rec['chars'] = len(raw)
+            if neskolko_zahodov(u, cap):                     # программа дописывала ответ: в result — только последний заход. Он бывает и целым (потолок кончился на рассуждениях) —
+                rec['dlinnee_potolka'] = True                # судит разбор плана, причину отказа берёт try_etazhi
             if not raw.strip():
                 rec.update(ok=False, error='пустой ответ')
             elif res.get('stop_reason') == 'refusal':
                 rec.update(ok=False, error='модель отказалась отвечать: ' + raw[:200])
             elif res.get('stop_reason') == 'max_tokens':
-                rec.update(ok=False, error='обрыв по длине (max_tokens)')
+                rec.update(ok=False, error='обрыв по длине (max_tokens): ответ длиннее потолка %d токенов' % cap)
             else:
                 os.makedirs('%s/raw/%s' % (A, key), exist_ok=True)
                 with open('%s/raw/%s/%s.txt' % (A, key, cid), 'w', encoding='utf-8') as f:

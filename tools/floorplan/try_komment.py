@@ -450,7 +450,7 @@ def size_of(content: list[dict]) -> dict:
 def call_claude(content: list[dict], effort: str) -> dict:
     """Одна свежая сессия `claude -p` (как opus_agent: без инструментов, пустая папка, без ключей). → {'text','usage','usd_list','api','sec','rate','limit','error'}."""
     claude = oa.find_claude()
-    env, removed = oa.clean_env()
+    env, removed = oa.clean_env(effort=effort)
     cwd = os.path.expanduser(os.environ.get('TRY_KOMMENT_CWD') or str(out_root() / '_cwd-empty'))
     os.makedirs(cwd, exist_ok=True)
     msg = {'type': 'user', 'message': {'role': 'user', 'content': content}}
