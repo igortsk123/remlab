@@ -15,7 +15,10 @@ import json
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RULES_PATH = os.path.join(HERE, '..', '..', 'scout', 'rules', 'okno-lodzhiya.json')
+# Выключатель один (tools/scout/rules/okno-lodzhiya.json), мест у модуля два: в репо (tools/floorplan/etazhi/) и в корне плоского снимка /try, где рядом лежит копия tools/
+# того же SHA (T-20261204-70: путь репо из корня снимка уводил наружу, файла не находил — правило было ВКЛ всегда). Снимок — первым: наружу из него не читать.
+_KANDIDATY = (os.path.join(HERE, 'tools', 'scout', 'rules', 'okno-lodzhiya.json'), os.path.join(HERE, '..', '..', 'scout', 'rules', 'okno-lodzhiya.json'))
+RULES_PATH = next((p for p in _KANDIDATY if os.path.exists(p)), _KANDIDATY[-1])
 DOOR_KINDS = ('door', 'passage', 'opening')
 
 

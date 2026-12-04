@@ -16,6 +16,8 @@
     (из tools/floorplan/; ключ --floorplan 2234 берёт эти три из 2234 — они в репо ушли вперёд: входной шаг 4c отличается от проверенного экзаменом);
   • тоже из репо (T-20261204-53): промпт чтения planwalk-src/repo/docs/PROMPT.md и раннер run_sb100.agent.py (из tools/floorplan/etazhi/);
     сторож привязки privyazka.py (steny/work/) и его пороги podtyazhka.json (etazhi/rules/) — в корне снимка рядом с overlay_status;
+  • тоже из репо (T-20261204-70): okno_lodzhiya.py (грузит neutral_names по пути файла) и rules/nomera.json (kruzhki). Всё, что переехавший в снимке модуль грузит по пути
+    от своего `__file__` и что есть в репо, обязано быть видно из снимка — иначе ОТКАЗ (poteri_po_puti);
   • run_sb100.py — из снимка 20261127-2105 (причина в шапке: verdict из сторожа + overlay в guard — нужен пакету);
   • ВСЁ ОСТАЛЬНОЕ — из снимка 2234 побайтно, кроме замены пути папки снимка в .py/.sh/.mjs (как делал make_snapshot.py: путь старой папки → путь новой);
   • служебные файлы пишутся заново: FLOORPLAN-SHA.txt, KAK-ZAPUSKAT.md, SHA256SUMS (по копиям), SNIMOK.md (шапка: sha256 ВСЕХ файлов и источник каждого по факту:
@@ -50,6 +52,10 @@ REPO_MAP = [                                   # (путь в репо, путь
     ('tools/floorplan/etazhi/plan_to_result.py', 'plan_to_result.py'),      # T-try-etazhi-0 (28.11): переходник Этажей → result.json /try — из репо, не из 2234
     ('tools/floorplan/etazhi/neutral_names.py', 'neutral_names.py'),      # 28.11 (T-171/хвост, чистка балкона): модуль в репо, из базы 2234 больше не берётся
     ('tools/floorplan/etazhi/kruzhki.py', 'kruzhki.py'),      # 30.11 (storozh ink_fon): сторож берёт порог фона листа у кружков (kruzhki.porog_fona) — один источник правила
+    ('tools/floorplan/etazhi/rules/nomera.json', 'rules/nomera.json'),      # T-20261204-70: kruzhki читает свои пороги по пути rules/nomera.json рядом с собой
+    # T-20261204-70: neutral_names (окно через лоджию, b1b773495) грузит соседа по пути файла — без него чистка плана в снимке падала FileNotFoundError; выключатель
+    # правила берётся из копии tools/scout/rules того же SHA (okno_lodzhiya ищет его там)
+    ('tools/floorplan/etazhi/okno_lodzhiya.py', 'okno_lodzhiya.py'),
     ('tools/floorplan/etazhi/steny/work/vetka_fit.py', 'vetka_fit.py'),      # 01.12 (T-20261201-snimok-vetka): привязка из репо — ink-kraj (ed40cc444) и всё дальнейшее; копия 2234 устарела
     ('tools/floorplan/etazhi/steny/work/ink_kraj.json', 'ink_kraj.json'),      # vetka_fit читает его рядом с собой (os.path.dirname(__file__)) — в корне снимка, из того же SHA
     # 04.12 (T-20261204-47, совет 211 § 4 B): статус наложения и его пороги — из репо, один источник; копия 2234 не давала правкам места дойти до /try
@@ -65,7 +71,7 @@ REPO_MAP = [                                   # (путь в репо, путь
     ('tools/floorplan/etazhi/run_sb100.agent.py', 'run_sb100.agent.py'),
 ]
 FLOORPLAN_MAP = [('tools/floorplan/%s' % n, 'floorplan/%s' % n) for n in ('input_step.py', 'cleanup.py', 'apartment_cut.py',
-                                                                          'quarter_turn.py', 'deskew_min.json')]      # резерв 74: cleanup читает deskew_min.json при импорте, input_step импортирует quarter_turn — оба рядом в плоском floorplan/
+                                                                          'quarter_turn.py', 'deskew_min.json', 'apartment_cut_rules.json')]      # резерв 74: cleanup читает deskew_min.json при импорте, input_step импортирует quarter_turn — оба рядом в плоском floorplan/
 REASON_2105 = 'verdict из сторожа + overlay в guard — нужен пакету'
 KLYUCH_NE_VKL = '--ne-dlya-vklyucheniya'   # без него сборки нет: пока часть файлов берётся не из репо, снимок не для включения (совет 192)
 
@@ -152,6 +158,93 @@ def import_closure(plan, roots):
             elif isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
                 q.append(n.module.split('.')[0])
     return {m: p for m, p in seen.items() if p}
+
+
+FAJL_SUF = ('.py', '.json', '.txt', '.md', '.mjs', '.sh', '.tsv', '.csv', '.html', '.yaml', '.yml')
+
+
+def path_refs(text):
+    """пути к файлам, которые модуль строит ОТ СВОЕГО МЕСТА (`__file__`): spec_from_file_location, open, `HERE / 'rules' / 'x.json'`, константы. → {путь относительно
+    папки модуля}. Статически: имена — по присваиваниям в модуле; путь из переменных, значение которых не видно, не находится."""
+    import ast
+    import posixpath
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    FILE, names = ('fajl',), {}
+
+    def up(v, n=1):
+        for _ in range(n):
+            v = '' if v == FILE else posixpath.join(v, '..')
+        return v
+
+    def stroki(args):
+        out = [a.value for a in args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+        return out if len(out) == len(args) else None
+
+    def val(e):
+        """→ FILE (сам модуль) | путь от папки модуля | None (не путь от __file__)"""
+        if isinstance(e, ast.Name):
+            return FILE if e.id == '__file__' else names.get(e.id)
+        if isinstance(e, ast.Attribute) and e.attr == 'parent':
+            v = val(e.value)
+            return None if v is None else up(v)
+        if isinstance(e, ast.Subscript) and isinstance(e.value, ast.Attribute) and e.value.attr == 'parents' and isinstance(e.slice, ast.Constant):
+            v = val(e.value.value)
+            return None if v is None else up(v, e.slice.value + 1)
+        if isinstance(e, ast.BinOp) and isinstance(e.op, (ast.Div, ast.Add)):
+            v, s = val(e.left), stroki([e.right])
+            if v is None or v == FILE or s is None or (isinstance(e.op, ast.Add) and not s[0].startswith('/')):
+                return None
+            return posixpath.join(v, s[0].lstrip('/'))
+        if isinstance(e, ast.Call):
+            f = e.func
+            imya = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ''
+            if imya in ('abspath', 'realpath', 'Path', 'str', 'fspath') and len(e.args) == 1:
+                return val(e.args[0])
+            if imya in ('resolve', 'absolute') and isinstance(f, ast.Attribute):
+                return val(f.value)
+            if imya == 'dirname' and len(e.args) == 1:
+                v = val(e.args[0])
+                return None if v is None else up(v)
+            if imya in ('join', 'joinpath') and e.args:
+                osn, ost = (f.value, e.args) if imya == 'joinpath' else (e.args[0], e.args[1:])
+                v, s = val(osn), stroki(ost)
+                return None if v is None or v == FILE or s is None else posixpath.join(v, *s)
+        return None
+    prisv = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)]
+    for _ in range(3):                                      # имя может ссылаться на имя, объявленное ниже по обходу
+        for n in prisv:
+            v = val(n.value)
+            if v is not None:
+                names[n.targets[0].id] = v
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Call, ast.BinOp)):
+            v = val(n)
+            if isinstance(v, str) and v.lower().endswith(FAJL_SUF):
+                out.add(posixpath.normpath(v))
+    return out
+
+
+def poteri_po_puti(rmap, plan, repo_set):
+    """Файлы, переехавшие в снимке на другое место (REPO_MAP, FLOORPLAN_MAP): что модуль грузит по пути в репо, он должен найти и в снимке. По имени файла: хотя бы один
+    путь с этим именем есть в репо от старого места → хотя бы один путь с этим именем есть в снимке от нового (у модуля бывает два кандидата: репо и снимок).
+    → [строки о потерях]"""
+    import posixpath
+    est = lambda osn, r, gde: posixpath.normpath(posixpath.join(posixpath.dirname(osn), r)) in gde      # noqa: E731
+    out = []
+    for rp, d in rmap:
+        if not d.endswith('.py') or d not in plan:          # нет самого файла в составе — это другой отказ («в репо на SHA нет файлов»)
+            continue
+        po_imeni = {}
+        for r in path_refs(plan[d][0].decode('utf-8', 'replace')):
+            po_imeni.setdefault(posixpath.basename(r), []).append(r)
+        for imya, refs in sorted(po_imeni.items()):
+            if any(est(rp, r, repo_set) for r in refs) and not any(est(d, r, plan) for r in refs):
+                out.append('%s (из %s) грузит по пути %s — в репо файл есть, из снимка не виден' % (d, rp, ', '.join(sorted(refs))))
+    return out
 
 
 def sha_f(p):
@@ -323,6 +416,11 @@ def main():
     except RuntimeError as e:
         print('ОТКАЗ · %s' % e)
         return 1
+    # --- файл переехал в снимке → всё, что он грузит по пути, должно быть видно и с нового места (T-20261204-70: neutral_names → okno_lodzhiya.py)
+    poteri = poteri_po_puti(rmap, plan, set(git(a.repo, '-c', 'core.quotepath=off', 'ls-tree', '-r', '--name-only', full).split('\n')))
+    if poteri:
+        print('ОТКАЗ · загрузка по пути не видна из снимка (добавьте файл в REPO_MAP или второй путь-кандидат в модуль):\n  ' + '\n  '.join(poteri))
+        return 1
     # --- внешние файлы (nc-models, раннер t176, planwalk) — уже взяты по списку (take_base)
     # --- правки путей (всё исполняемое — из снимка); исходный sha запоминаем
     pravki_log = []
@@ -373,13 +471,13 @@ def main():
         elif k not in ('_why',) and isinstance(v, (bool, str)):
             sw.append((k, v))
     mf = ['# MANIFEST снимка %s — что ВКЛЮЧЕНО и на каком коде (резерв 74, итоговая проверка; rab-9, 28.11)' % name,
-          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, planwalk-src/repo/docs/PROMPT.md, run_sb100.agent.py, privyazka.py, podtyazhka.json, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
+          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, okno_lodzhiya.py, planwalk-src/repo/docs/PROMPT.md, run_sb100.agent.py, privyazka.py, podtyazhka.json, rules/nomera.json, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
           '- код: репо %s, SHA **%s** (origin/main на момент сборки; sha256 каждого файла — SNIMOK.md и SHA256SUMS)' % (a.repo, full),
           '- принятый набор сторожа (выключатели `storozh_rules.json` корня снимка; значения — как в репо, кроме строки «правки» ниже):']
     mf += ['  - `%s` = %s' % (k, str(v).lower() if isinstance(v, bool) else v) for k, v in sw]
     mf += ['- правки КОПИИ правил корня снимка (по решению задания; в репо файл прежний): `area_flag.enabled` false → **true**, `area_flag.module_dir` ".." → "tools/floorplan" (модуль внутри снимка). '
            'Флажок площади — отдельная строка справки «Пл» (k6, влит 0f1548d17); на исход листа и на звонки НЕ влияет; граница 0,2216532258064516, числа сверяет сам сторож (json ↔ модуль).',
-           '- вход листа: `floorplan/{input_step,cleanup,apartment_cut,quarter_turn}.py` + `deskew_min.json` (порог доворота 5,0°) — код ЕСТЬ, флаги в самом снимке НЕ заданы (все FP_* по умолчанию выкл). '
+           '- вход листа: `floorplan/{input_step,cleanup,apartment_cut,quarter_turn}.py` + `deskew_min.json` (порог доворота 5,0°), `apartment_cut_rules.json` (действует лишь при FP_CUT_APT=1) — код ЕСТЬ, флаги в самом снимке НЕ заданы (все FP_* по умолчанию выкл). '
            'Доворот ≥ 5° и четверть включает отдельный подготовительный шаг резерва (`~/remlab-logs/t171-rezerv74/dovorot_podgotovka.py`) переменными FP_CLEAN_DESKEW/_GUARD/_MIN5/_K6, FP_CLEAN_QUARTER/_AFTER; раннер экзамена input_step сам не зовёт.',
            '- Б-3: **ждёт оценки** на ~50 стенах — НЕ включён (строй без Б-3; включение — только после решения, отдельным снимком).',
            '- дверь правилом (T-171, ветка feat/t171-dver-pravilo, 91e895783): **не входит** (закрыта директором, в этом коде её нет).',
