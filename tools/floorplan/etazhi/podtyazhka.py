@@ -91,10 +91,16 @@ def _pl():
     return polosa
 
 
+def _sp():
+    import storozh_pachki
+    return storozh_pachki
+
+
 # ---------- общее ----------
 
 def ink_dt(g):
     """расстояние до ближайших чернил (маска `vetka_fit.ink_mask` — та же, что у подгонки fit.json на /try)."""
+    _sp().list_idet(g, sys._getframe(1).f_code.co_name)  # ≥ 50 разных листов в одном запуске — только Salad
     cv2 = _cv2()
     ink = _vf().ink_mask(g)
     return cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 3)

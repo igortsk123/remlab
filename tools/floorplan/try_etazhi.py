@@ -2695,6 +2695,8 @@ def okna_po_ryadu(ctx, col: dict, ruki: dict | None, pr: dict | None = None) -> 
         _atomic(jp, json.dumps(zapis, ensure_ascii=False, indent=1) + '\n')
         return rep
     except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
+        if type(e).__name__ == 'TolkoSalad':           # отказ сторожа пачки в дочернем процессе — не «шаг не вышел»
+            raise
         log('окна по ряду: сбой %s: %s — план как есть' % (type(e).__name__, e))
         return None
 
@@ -2828,6 +2830,8 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
             log('подтяжка стен: %s' % (why or 'кадр наложения, мерки и статус пересчитаны по найденному положению'))
         return {'stroka': stroka, 'svodka': zh['svodka']}
     except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
+        if type(e).__name__ == 'TolkoSalad':           # отказ сторожа пачки в дочернем процессе — не «шаг не вышел»
+            raise
         log('подтяжка стен: сбой %s: %s — план как есть' % (type(e).__name__, e))
         return None
 
