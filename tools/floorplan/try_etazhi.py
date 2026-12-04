@@ -1905,6 +1905,8 @@ def _reason_of_refusal(ctx: Ctx) -> tuple[bool, str]:
     except (OSError, ValueError):
         rows = []
     err = str((rows[-1].get('error') or '') if rows else '')
+    if not err and rows and rows[-1].get('dlinnee_potolka'):   # вызов «удался», а разбирать нечего: выход больше потолка, дошёл последний заход
+        return False, 'ответ длиннее потолка %s токенов (выход %s): программа дописывала его заходами, целиком план не разобрался' % (rows[-1].get('potolok_vyhoda'), rows[-1].get('tokens_out'))
     slova = err.split('Traceback (most recent call last)')[0][:uchetki.GOLOVA_ZNAKOV]   # traceback — падение программы, не лимит (там свои слова: uchetki_limit.py)
     if re.search(r'лимит|неделя|limit|quota|пауза', slova, re.I):
         return True, uchetki.hvost(err)

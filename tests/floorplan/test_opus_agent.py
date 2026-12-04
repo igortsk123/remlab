@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import stat
+import subprocess
 import sys
 import time
 
@@ -24,7 +25,7 @@ msg = json.loads(sys.stdin.readline())
 cont = msg['message']['content']
 img = [c for c in cont if c['type'] == 'image']
 with open(os.environ['FAKE_DIR'] + '/seen.json', 'w') as f:
-    json.dump({'argv': a, 'env': sorted(os.environ), 'cwd': os.getcwd(), 'text_sha': hashlib.sha256(cont[0]['text'].encode()).hexdigest(),
+    json.dump({'argv': a, 'env': sorted(os.environ), 'potolok': os.environ.get('CLAUDE_CODE_MAX_OUTPUT_TOKENS'), 'cwd': os.getcwd(), 'text_sha': hashlib.sha256(cont[0]['text'].encode()).hexdigest(),
                'img_sha': hashlib.sha256(base64.b64decode(img[0]['source']['data'])).hexdigest() if img else None}, f)
 mode = os.environ.get('FAKE_MODE', 'ok')
 if mode == 'stderr-limit':
@@ -45,6 +46,10 @@ if mode == 'refusal':
     res.update(stop_reason='refusal', result='I cannot help with that')
 if mode == 'length':
     res.update(stop_reason='max_tokens')
+if mode in ('dva-zahoda', 'dlinno-celo'):          # как настоящие журналы 04.12: весь выход больше последнего захода
+    res['usage'].update(output_tokens=33620, iterations=[{'type': 'message', 'output_tokens': 1620}])
+    if mode == 'dva-zahoda':
+        res['result'] = '1\\", "wall": "w34"},\\n {"id": "d6"}]}\\n'
 if mode == 'limit-text':
     res.update(is_error=True, result='You have hit your usage limit. It will reset at 5pm')
 print(json.dumps(res))
@@ -141,6 +146,7 @@ def test_model_refusal_and_length_no_retry(env, mode, text):
     env.mp.setenv('FAKE_MODE', mode)
     assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is False
     assert text in env.rows()[0]['error'] and env.count() == 1
+    assert mode != 'length' or 'ответ длиннее потолка 32000 токенов' in env.rows()[0]['error']
 
 
 def test_crash_retried_once_then_refusal(env):
@@ -244,6 +250,90 @@ def test_long_failure_keeps_exception_type_at_the_end(env):
     assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is False
     err = env.rows()[0]['error']
     assert err.startswith('сбой программы rc=1: Traceback') and err.endswith('FileNotFoundError: no such claude') and len(err) < 1900
+
+
+def test_output_cap_comes_from_rules_by_effort(env):
+    """T-20261204-04: потолок захода — из rules/opus_agent.json по усилию; high — предел модели."""
+    assert [AG.potolok(e) for e in AG.EFFORTS] == [32000, 32000, 64000, 64000, 64000]
+    assert AG.clean_env({}, effort='high')[0]['CLAUDE_CODE_MAX_OUTPUT_TOKENS'] == '64000'
+    assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) and env.seen()['potolok'] == '32000' and env.rows()[-1]['potolok_vyhoda'] == 32000
+    env.mp.setattr(AG, 'EFFORT', 'high')                          # как set_effort('high') на пачку
+    assert AG.one('kazan-2__b', 'opus', PROMPT, IMG) and env.seen()['potolok'] == '64000'
+    rp = env.tmp / 'opus_agent.json'
+    env.mp.setattr(AG, 'PRAVILA', str(rp))
+    for bad in ('{}', '{"potolok_vyhoda": {"high": "много"}}', '{"potolok_vyhoda": {"high": 500000}}'):
+        rp.write_text(bad)
+        with pytest.raises(AG.AgentStop, match='потол'):
+            AG.preflight(str(env.out), 'high')
+    n = env.count()
+    assert AG.one('kazan-3__b', 'opus', PROMPT, IMG) is False and 'потол' in env.rows()[-1]['error'] and env.count() == n
+
+
+@pytest.mark.parametrize('mode,effort', [('dva-zahoda', 'medium'), ('dva-zahoda', 'high'), ('dlinno-celo', 'medium')])
+def test_answer_of_several_turns_is_marked_and_stream_saved(env, mode, effort):
+    """high: потолок 64000, а программа могла взять меньший — признак «последний заход меньше всего выхода» от числа не зависит."""
+    from types import SimpleNamespace
+
+    import try_etazhi as te
+    env.mp.setenv('FAKE_MODE', mode)
+    env.mp.setattr(AG, 'EFFORT', effort)
+    assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is True      # судит не эта проверка, а разбор плана
+    r = env.rows()[0]
+    assert r['dlinnee_potolka'] is True and r['tokens_out'] == 33620 and r['potolok_vyhoda'] == AG.potolok(effort)
+    stream = (env.out / 'vetka-a/stream/kazan-1__b__opus__1.jsonl').read_text(encoding='utf-8')
+    assert '"type": "result"' in stream and 'rate_limit_event' in stream
+    wait, why = te._reason_of_refusal(SimpleNamespace(run=env.out, root=env.out))   # плана нет — причина явная, не «агент не дал ответа»
+    assert wait is False and 'ответ длиннее потолка %d токенов (выход 33620)' % AG.potolok(effort) in why
+
+
+def test_ordinary_answer_is_not_marked(env):
+    assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is True and 'dlinnee_potolka' not in env.rows()[0]
+    assert not AG.neskolko_zahodov({'output_tokens': 31000, 'iterations': [{'output_tokens': 31000}]}, 32000)
+    assert AG.neskolko_zahodov({'output_tokens': 33000}, 32000) and not AG.neskolko_zahodov({}, 32000)
+
+
+def razbor_ranera(env, plan):
+    """Разбор ответа раннера (vetka_a_eval.extract_json) — в снимке, не в репозитории: подставной."""
+    from types import SimpleNamespace
+    env.mp.setitem(sys.modules, 'vetka_a_eval', SimpleNamespace(extract_json=lambda raw: plan))
+
+
+def potoki(env):
+    d = env.out / 'vetka-a/stream'
+    return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
+
+
+def test_stream_saved_only_for_troubled_calls(env):
+    """Советник 182: обычный вызов потока не оставляет; нет плана, несколько заходов, ошибка, rc≠0 — оставляют."""
+    razbor_ranera(env, {'levels': []})
+    assert AG.one('ok__b', 'opus', PROMPT, IMG) is True and potoki(env) == []
+    env.mp.setenv('FAKE_MODE', 'dlinno-celo')                 # план цел, но заходов несколько
+    assert AG.one('dlinno__b', 'opus', PROMPT, IMG) is True and potoki(env) == ['dlinno__b__opus__1.jsonl']
+    env.mp.setenv('FAKE_MODE', 'ok')
+    razbor_ranera(env, None)                                  # вызов «удался», плана из ответа не выходит
+    assert AG.one('bez-plana__b', 'opus', PROMPT, IMG) is True and 'bez-plana__b__opus__1.jsonl' in potoki(env)
+    razbor_ranera(env, {'levels': []})
+    env.mp.setenv('FAKE_MODE', 'refusal')
+    assert AG.one('otkaz__b', 'opus', PROMPT, IMG) is False and 'otkaz__b__opus__1.jsonl' in potoki(env)
+    env.mp.setenv('FAKE_MODE', 'crash')                       # rc≠0: что программа успела написать — сохранено у обеих попыток; пусто — файла нет
+    real = AG._run
+    env.mp.setattr(AG, '_run', lambda cmd, msg, e: subprocess.CompletedProcess(cmd, 1, '{"type": "system"}\n', 'boom'))
+    assert AG.one('sboy__b', 'opus', PROMPT, IMG) is False and {'sboy__b__opus__1.jsonl', 'sboy__b__opus__2.jsonl'} <= set(potoki(env))
+    env.mp.setattr(AG, '_run', real)
+    assert env.rows()[0]['ok'] and 'potok_ne_zapisan' not in env.rows()[0]
+
+
+def test_stream_saved_on_timeout(env):
+    def srok(cmd, msg, e):
+        raise subprocess.TimeoutExpired(cmd, 600, output='{"type": "system"}\nчасть'.encode('utf-8'))
+    env.mp.setattr(AG, '_run', srok)
+    assert AG.one('srok__b', 'opus', PROMPT, IMG) is False and 'таймаут' in env.rows()[0]['error']
+    assert 'часть' in (env.out / 'vetka-a/stream/srok__b__opus__2.jsonl').read_text(encoding='utf-8')
+
+
+def test_stream_not_written_is_said_not_fatal(env):
+    (env.out / 'vetka-a' / 'stream').write_text('здесь файл, не папка')
+    assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is True and 'potok_ne_zapisan' in env.rows()[0]
 
 
 def test_no_addendum_refused_without_call(env):

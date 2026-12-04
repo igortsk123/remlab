@@ -427,6 +427,22 @@ def test_job_error_json_keeps_exception_type_from_the_tail(tmp_path, sheet, monk
     assert err['code'] == 'pipeline_error' and 'Traceback' in err['detail'] and 'FileNotFoundError: no such claude' in err['detail'] and len(err['detail']) <= 2000
 
 
+def test_job_answer_longer_than_cap_says_so(tmp_path, sheet, monkeypatch):
+    """T-20261204-04: вызов «удался», в result только хвост, плана нет — в error.json причина про потолок, а не «агент не дал ответа»."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    ch = fake_chain(tmp_path, refuse='nothing')
+
+    def agent(ctx):
+        (ctx.run / 'vetka-a').mkdir(parents=True, exist_ok=True)
+        (ctx.run / 'vetka-a' / 'calls.jsonl').write_text(json.dumps({'ok': True, 'dlinnee_potolka': True, 'potolok_vyhoda': 32000, 'tokens_out': 33620}) + '\n', encoding='utf-8')
+        return 0
+    assert te.run_job(a, dict(ch, agent=agent)) == 3
+    err = oshibka_zadaniya(a)
+    assert err['code'] == 'pipeline_error' and err['retryable'] is False and 'ответ длиннее потолка 32000 токенов (выход 33620)' in err['detail']
+    assert 'агент не дал ответа' not in err['detail']
+
+
 def test_job_old_pass_refusal_in_runner_log_is_not_reused(tmp_path, sheet, monkeypatch):
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
     a = job_args(tmp_path, sheet)
