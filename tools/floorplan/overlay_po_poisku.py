@@ -28,12 +28,18 @@ def frame_args(fit: dict) -> list[str]:
     return out
 
 
-def kolonka(snap: str, plan: str, sheet: str, out: str, fit: dict) -> dict:
-    """колонка наложения (`overlay_status.column`) по заданной привязке; сбой привязки/чернил → 'не проверено' с причиной (как у `measure`)."""
+def kolonka(snap: str, plan: str, sheet: str, out: str, fit: dict, mestnyj: bool = False) -> dict:
+    """колонка наложения (`overlay_status.column`) по заданной привязке; сбой привязки/чернил → 'не проверено' с причиной (как у `measure`).
+    mestnyj — чернила по местному контрасту (`vetka_fit.INK_LOCAL`, бледный лист); снимок без него — СТОП, а не тихий обычный замер."""
     snap = os.path.realpath(snap)
-    for k in ('INK_PALE', 'INK_THICK', 'INK_LAYERS', 'KEEP_FRAME'):
+    for k in ('INK_PALE', 'INK_THICK', 'INK_LAYERS', 'KEEP_FRAME', 'INK_LOCAL'):
         os.environ.pop(k, None)
     sys.path.insert(0, snap)
+    if mestnyj:
+        os.environ['INK_LOCAL'] = '1'
+        import vetka_fit
+        if not hasattr(vetka_fit, 'ink_local'):
+            raise SystemExit('СТОП: снимок не умеет местный контраст: %s' % vetka_fit.__file__)
     import overlay_status as OV
     if os.path.dirname(os.path.realpath(OV.__file__)) != snap:
         raise SystemExit('СТОП: overlay_status взят не из снимка: %s' % OV.__file__)
@@ -61,9 +67,10 @@ def main(argv=None) -> int:
     ap.add_argument('--sheet', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--fit', required=True, help='json привязки выправленного листа (fit_g2)')
+    ap.add_argument('--mestnyj', action='store_true', help='чернила по местному контрасту (бледный лист)')
     a = ap.parse_args(argv)
     fit = json.loads(Path(a.fit).read_text(encoding='utf-8'))
-    print(json.dumps(kolonka(a.snap, a.plan, a.sheet, a.out, fit), ensure_ascii=False, default=float))
+    print(json.dumps(kolonka(a.snap, a.plan, a.sheet, a.out, fit, a.mestnyj), ensure_ascii=False, default=float))
     return 0
 
 

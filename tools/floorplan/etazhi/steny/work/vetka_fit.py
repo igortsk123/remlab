@@ -152,11 +152,36 @@ def temnoe_pole(g, c=None):
     return out, polya
 
 
+INK_LOCAL = os.environ.get('INK_LOCAL') == '1'    # ВЫКЛЮЧАТЕЛЬ T-35: чернила по местному контрасту (бледный лист; решает mesto_plana); по умолчанию ВЫКЛ
+
+
+def ink_local(g):
+    """Чернила по МЕСТНОМУ контрасту: темнее местной бумаги (яркость относительно неё < pale_rel_max из 255), без потолка по абсолютной яркости; мелочь — как в ink_mask."""
+    g, _polya = temnoe_pole(g)
+    k = bg_kernel(g)
+    bg = cv2.GaussianBlur(cv2.morphologyEx(g, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8)), (0, 0), k)
+    rel = g.astype(np.float32) * 255.0 / np.maximum(bg.astype(np.float32), 1)
+    return krupnye((rel < float(INK_CFG.get('pale_rel_max', 225))).astype(np.uint8))
+
+
+def krupnye(m):
+    """связные куски маски с большей стороной ≥ 6 % листа (мелочь-текст отброшена)"""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, 8)
+    keep = np.zeros(n, bool)
+    lim = 0.06 * max(m.shape)
+    for i in range(1, n):
+        if max(st[i, cv2.CC_STAT_WIDTH], st[i, cv2.CC_STAT_HEIGHT]) >= lim:
+            keep[i] = True
+    return keep[lab]
+
+
 def ink_mask(g):
     """Чернила линий: тёмное (Оцу), без мелочи-текста (компоненты с большей стороной < 6 % листа отброшены). Тёмное поле скана у края — бумагой ДО Оцу (temnoe_pole)."""
     L = layers_for(g)
     if L is not None:                                   # INK_LAYERS: строгий слой (у «не годен» оба пусты → «чернил не найдено»)
         return L[1] if int(L[1].sum()) >= EMPTY_INK_PX or int(L[0].sum()) < EMPTY_INK_PX else L[0]
+    if INK_LOCAL:
+        return ink_local(g)
     g, _polya = temnoe_pole(g)                          # иначе порог Оцу — по полю, бледные линии плана не в маске, маска = поле, привязка схлопывается (a1-015850)
     # выравнивание освещения (БТИ 9798362: фото темнеет к краю, клетка тетради): фон = закрытие большим ядром (тонкие линии исчезают), делим
     k = bg_kernel(g)
@@ -165,13 +190,7 @@ def ink_mask(g):
     thr, _ = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     thr = min(thr, ink_gray_cap(g, 150.0))
     m = ((g < thr) & (rel < ink_rel_max(g, REL_MAX))).astype(np.uint8)       # чернила: тёмные И заметно темнее местной бумаги (убирает тёмный край фото)
-    n, lab, st, _ = cv2.connectedComponentsWithStats(m, 8)
-    keep = np.zeros(n, bool)
-    lim = 0.06 * max(g.shape)
-    for i in range(1, n):
-        if max(st[i, cv2.CC_STAT_WIDTH], st[i, cv2.CC_STAT_HEIGHT]) >= lim:
-            keep[i] = True
-    return keep[lab]
+    return krupnye(m)
 
 
 def soft_ink_mask(g):

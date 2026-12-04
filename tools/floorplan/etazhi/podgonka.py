@@ -40,7 +40,7 @@ import try_sverka as TS  # noqa: E402
 VF_PATH = HERE / 'steny' / 'work' / 'vetka_fit.py'
 _VF = None
 _PAMYAT: dict = {}                                       # kljuch → (отпечаток fit, результат)
-ENV_OFF = ('INK_PALE', 'INK_THICK', 'INK_LAYERS', 'CORRECT_V2', 'SOFT_INK', 'FIT_V3')   # как у `try_polnyj`: fit.json на /try считается без этих настроек
+ENV_OFF = ('INK_PALE', 'INK_THICK', 'INK_LAYERS', 'INK_LOCAL', 'CORRECT_V2', 'SOFT_INK', 'FIT_V3')   # как у `try_polnyj`: fit.json на /try считается без этих настроек
 
 
 def _vf():
