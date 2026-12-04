@@ -1418,6 +1418,17 @@ os.environ['RENDER_SLOT'] = '0'
 with exg._slot('t', {'min_gb': 1}) as hs_:
     ok('«мимо очереди» (RENDER_SLOT=0): слот не ждёт и не занимает очередь, пометка no_slot', isinstance(hs_, dict) and hs_.get('no_slot') is True and float(hs_.get('waited_s', 0)) == 0.0)
 os.environ.pop('RENDER_SLOT', None)
+# подогрев в очереди тяжёлых прогонов стоит не дольше своего срока, заказ покупателя — без срока (T-20261204-29)
+sys.path.insert(0, os.path.join(RE.REPO, 'tools', 'ops'))
+import heavy_slot as HS_
+_real_hs, _seen = HS_.heavy_slot, []
+HS_.heavy_slot = lambda label, **kw: _seen.append((label, kw['timeout']))
+try:
+    RE.SaladGpuExecutor._slot(exg, 'warm-prep', {'min_gb': 1}, 0)
+    RE.SaladGpuExecutor._slot(exg, 'photo-render-0a1b2c3d', {'min_gb': 1})
+finally:
+    HS_.heavy_slot = _real_hs
+ok('подогрев (warm-prep) ждёт очередь не дольше 30 мин, «Фото по кнопке» — без срока', _seen == [('warm-prep', 1800.0), ('photo-render-0a1b2c3d', None)])
 
 # ПОСТОЯННОЕ СОЕДИНЕНИЕ КЛИЕНТА ПРИЁМНИКА (T-20261118-09/5 ❸): `jobs_proto.Sink` на локальном HTTP-сервере — одно соединение на серию вызовов, коды ошибок, повтор на оборванном соединении
 import http.server as _hs
