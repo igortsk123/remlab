@@ -153,6 +153,44 @@ def test_pustoj_list_ne_izmerit_a_ne_mimo():
     assert {r['prichina'] for r in res['steny']} == {'на листе нет чернил'}
 
 
+def _pustotelaya(g, y0, y1, x0, x1, pero):
+    """две грани пером `pero` px по наружным краям; координаты — см плана."""
+    cv2.rectangle(g, _px(x0, y0), _px(x1, y0 + pero - 1), 0, -1)
+    cv2.rectangle(g, _px(x0, y1 - pero), _px(x1, y1 - 1), 0, -1)
+
+
+def _odna_stena(thickness, kind):
+    return {'units': 'cm', 'levels': [{'id': 'l1', 'walls': [{'id': 'w', 'from': [0, 150], 'to': [400, 150], 'kind': kind, 'thickness': thickness}], 'openings': [], 'rooms': []}]}
+
+
+def test_tolstye_linii_granej_eto_para_a_ne_propazha():
+    """крупный лист: сама линия грани шире 6 см, но уже половины стены — это грань, а не выброшенный кусок."""
+    g = np.full((500, 600), 255, np.uint8)
+    _pustotelaya(g, 130, 170, 0, 400, 8)
+    r = _po_id(_odna_stena(40, 'exterior'), g)['w']
+    assert r['klass'] == OS.NA_LINII and r['vid'] == 'dve_linii' and abs(r['shirina_cm'] - 40) <= 3, r
+
+
+def test_shirina_steny_ne_obrezana_dalnostyu_poiska():
+    """у внутренней стены поиск ±30 см, а нарисована она шириной 40 см — ширину держит толщина плана, не дальность."""
+    g = np.full((500, 600), 255, np.uint8)
+    _pustotelaya(g, 130, 170, 0, 400, 2)
+    cv2.rectangle(g, _px(0, 0), _px(400, 1), 0, -1)             # две чужие линии, чтобы стена не была крайней
+    cv2.rectangle(g, _px(0, 299), _px(400, 300), 0, -1)
+    p = _odna_stena(40, 'partition')
+    p['levels'][0]['walls'] += [{'id': 'v', 'from': [0, 0], 'to': [400, 0], 'kind': 'exterior', 'thickness': 30},
+                                {'id': 'n', 'from': [0, 300], 'to': [400, 300], 'kind': 'exterior', 'thickness': 30}]
+    r = _po_id(p, g)['w']
+    assert r['naruzhnaya'] is False and r['klass'] == OS.NA_LINII and r['vid'] == 'dve_linii', r
+
+
+def test_uzkij_kusok_na_osi_eto_liniya_a_ne_pusto():
+    g = np.full((500, 600), 255, np.uint8)
+    cv2.rectangle(g, _px(0, 146), _px(400, 153), 0, -1)         # 8 см чернил на оси стены толщиной 30 см
+    r = _po_id(_odna_stena(30, 'exterior'), g)['w']
+    assert r['klass'] == OS.NA_LINII and r['vid'] == 'odna_liniya', r
+
+
 def test_korotkaya_stena_ne_izmerit():
     p = _plan()
     p['levels'][0]['walls'].append({'id': 'melkaya', 'from': [100, 150], 'to': [130, 150], 'kind': 'partition', 'thickness': 10})

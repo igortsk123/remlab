@@ -60,12 +60,13 @@ def _sechenie(P: np.ndarray, half: int, s: float, lim_cm: float, t_cm: float) ->
         return {'polosy': [], 'linii': [], 'pusto': True}
     uroven = max(KONTRAST_MIN, PIK_DOLYA * pik)
     K = [(lo, hi) for lo, hi in _kuski(P, uroven) if hi >= half - lim and lo <= half + lim]
-    zmin = max(ZALIVKA_MIN_PX, ZALIVKA_MIN_CM * s)
-    wmin, wmax = max(ZALIVKA_MIN_PX, SHIRINA_OT_T * t_cm * s), min(lim_cm * s, max(SHIRINA_DO_T * t_cm * s, zmin + 1.0))
+    wmin = max(ZALIVKA_MIN_PX, SHIRINA_OT_T * t_cm * s)
+    zmin = max(ZALIVKA_MIN_CM * s, wmin)                                # уже самой узкой стены кусок — это линия (грань), а не выброшенная «заливка»
+    wmax = max(SHIRINA_DO_T * t_cm * s, zmin + 1.0)                     # ширину держит толщина плана; lim_cm — только как далеко искать от оси
     polosy, linii = [], []
     for i, (lo, hi) in enumerate(K):
         if hi - lo >= zmin:
-            if wmin <= hi - lo <= wmax:
+            if hi - lo <= wmax:
                 polosy.append((lo - half, hi - half, 'zalivka'))
             continue
         linii.append((lo + hi) / 2.0 - half)
