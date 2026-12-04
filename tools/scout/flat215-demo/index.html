@@ -1461,6 +1461,11 @@ button.tr-acc-st{cursor:pointer}
 .tr-acc-more li+li{margin-top:4px}
 .tr-acc .tr-sizes{margin-top:10px}
 .tr-acc .tr-sizes p{margin:0 0 8px}
+/* полоса «загрузите 2D-план» под шапкой тура по 3D-картинке (`tr3dBar`, макет Б T-20261204-23) */
+.tr-plan2d{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:center;padding:10px 16px;background:#fff6e5;border-bottom:1px solid #ecd9b0;font-size:14px;line-height:1.4;color:#2b2b2b}
+.tr-plan2d span{flex:0 1 auto}
+.tr-plan2d .btn{width:auto;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;line-height:normal}
+@media(max-width:560px){.tr-plan2d{text-align:center}.tr-plan2d .btn{width:100%;box-sizing:border-box}}
 /* правка комнаты (T-20261110-36, макет T-31 v2): окошко по центру, на телефоне — шторка снизу */
 .tr-ed-back{position:fixed;inset:0;background:rgba(41,37,36,.38);z-index:9000;display:flex;align-items:center;justify-content:center}
 .tr-ed{background:var(--surface,#fff);border-radius:var(--radius,16px);box-shadow:0 12px 40px rgba(0,0,0,.18);width:min(440px,calc(100vw - 32px));
@@ -2043,7 +2048,22 @@ function trialHead(){
     (note||all?`<div class="tr-scrow">${note}`+
       (all?`<button class="btn tr-fur" type="button" data-tr-furnish="*">${EN?'Furnish all':'Обустроить всё'}</button>`:'')+`</div>`:'');
   box.querySelectorAll('[data-tr-act]').forEach(b=>{b.onclick=()=>b.dataset.trAct==='reload'?location.reload():trFurnish(TRB.want||'*');});
+  tr3dBar();
 }
+// TR 3D START
+// ЛИСТ — 3D-КАРТИНКА, А НЕ ПЛАН (флаг `sheet_3d`, try-mesto-plana-01 Ш0б; владелец TG 4850, 4870/4872 — вариант Б, TG 5163): размеры по такой
+// картинке неточны — полоса под шапкой на всех экранах тура. Только у загрузившего (ключ `k`): в туре покупателя её нет. Повтор с 2D — новая
+// загрузка на `/try` (как «Загрузить другой» на экране «не план»), этот тур остаётся
+function tr3dBar(){
+  const head=document.getElementById('hmHd');
+  if(!head||!trKey()||!((D.trial||{}).flags||[]).includes('sheet_3d')||document.getElementById('trPlan2d'))return;
+  const EN=TR_EN(), box=document.createElement('div');
+  box.id='trPlan2d'; box.className='tr-plan2d';
+  box.innerHTML=`<span>${EN?'To refine the sizes, we recommend uploading a 2D floor plan':'Для уточнения размеров рекомендуем загрузить 2D-план'}</span>`+
+    `<a class="btn" href="/try?lang=${EN?'en':'ru'}">${EN?'Upload a 2D plan':'Загрузить 2D-план'}</a>`;
+  head.parentNode.insertBefore(box,head.nextSibling);
+}
+// TR 3D END
 function trialSetup(){
   document.body.classList.add('trial');
   if(!D.trial.goods)document.body.classList.add('tr-nogoods');   // старая сборка без товаров — прежний вид без цен и фото (T-20261110-25)

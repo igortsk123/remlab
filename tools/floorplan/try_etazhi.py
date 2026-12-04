@@ -2954,6 +2954,18 @@ def izgib_lista_pole(pt: dict | None) -> dict | None:
     return v or None
 
 
+FLAG_LIST_3D = 'sheet_3d'                                     # флаг итога → `D.trial.flags`: тур показывает загрузившему полосу «загрузите 2D-план»
+
+
+def list_3d(wd) -> bool:
+    """Лист — 3D-картинка вместо плана по голосу читателя (`<задание>/komnaty.json → chitatel_plan.kind`; на 94 листах прогона 100 совпал с глазом 14 из 14,
+    ложных 0 из 80 — T-20261204-23). Не прочиталось (нет файла, не JSON, нет поля) — False: всё как без признака. try-mesto-plana-01 Ш0б."""
+    try:
+        return json.loads((Path(wd) / KOMNATY_FAJL).read_text(encoding='utf-8'))['chitatel_plan']['kind'] == 'render_3d'
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
     (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
@@ -3000,6 +3012,8 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     guard = human_guard(col['verdict'], col['guard'])
     if not col['fit']:
         res['flags'].append('etazhi_no_fit')
+    if list_3d(ctx.wd):
+        res['flags'].append(FLAG_LIST_3D)
     res['costUsd'] = round(labels5_usd(ctx) + labels6_usd(ctx), 6)
     res['timings'] = {k: float(v) for k, v in ctx.t.items() if isinstance(v, (int, float)) and k != 'agent_t0'}
     res['etazhi'] = {
