@@ -254,3 +254,41 @@ def test_korotkaya_stena_meritsya_vtoroj_stupenyu():
     p['levels'][0]['walls'][-1]['to'] = [250, 80]
     r = _po_id(p, g)['pereg']
     assert r['klass'] == OS.NA_LINII and r['stupen'] == 2 and r['secheniy'] >= 3, r
+
+
+# ---------- две правки T-20261204-52 (совет 216 § 2) ----------
+
+def _hod(n, naklon=0.0, shirina=12.0):
+    return [[(i * naklon - shirina / 2, i * naklon + shirina / 2)] for i in range(n)]
+
+
+@pytest.mark.parametrize('stolbcy,zhdu', [
+    (_hod(4), True),                                   # ровный кусок вдоль оси
+    (_hod(3), False),                                  # короче четырёх столбцов — поперечная черта
+    (_hod(12, 0.1), True),                             # около 6° — вдоль
+    (_hod(12, 0.35), False),                           # около 19° — наискось
+    (_hod(8, 1.0), False),                             # 45°
+    (_hod(3) + [[]] + _hod(3), False),                 # разрыв: подряд меньше четырёх
+    ([c + [(9.0 + i, 15.0 + i)] for i, c in enumerate(_hod(6))], True),     # рядом косая полоса, но есть и ровная
+], ids=['rovno', 'korotko', 'chut-pod-uglom', 'naiskos', '45', 'razryv', 'dve-polosy'])
+def test_opora_vdol_osi(stolbcy, zhdu):
+    assert OS._vdol_osi(stolbcy, 4) is zhdu
+
+
+def test_kosye_steny_u_koncov_ne_kosyaki():
+    """по оси плана пусто, а у обоих концов её пересекают косые стены: в одном столбце они «полоса на оси», вдоль оси не идут."""
+    g = _list('zalivka', peregorodka=False)
+    for y in (35, 265):
+        cv2.line(g, _px(215, y - 35), _px(285, y + 35), 0, 12)
+    r = _po_id(_plan(), g)['pereg']
+    assert r['klass'] != OS.PROEM and 'нет визуальной поддержки' in r['prichina'], r
+
+
+def test_secheniya_v_odnom_meste_ne_izmerit():
+    """почти вся стена плана — проём, сечения остаются на кусочке у конца: о всей стене по ним не судим."""
+    g = _list('zalivka', peregorodka=False)
+    cv2.rectangle(g, _px(244, 200), _px(255, 300), 0, -1)
+    r = _po_id(_plan(openings=[{'wall': 'pereg', 'type': 'door', 'offset': 0, 'width': 220}]), g)['pereg']
+    assert r['klass'] == OS.NE_IZMERIT and r['prichina'].startswith('сечения покрывают меньше половины'), r
+    r = _po_id(_plan(openings=[{'wall': 'pereg', 'type': 'door', 'offset': 40, 'width': 40}]), _list('zalivka'))['pereg']      # обычный проём правилу не мешает
+    assert r['klass'] == OS.NA_LINII, r

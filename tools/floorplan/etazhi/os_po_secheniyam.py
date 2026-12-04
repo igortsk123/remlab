@@ -8,6 +8,7 @@
 Пороги записаны ДО счёта (T-20261204-42/itog.md); по живым листам не подбирались.
 
 Стена, которую сечениями не измерить (или «мимо»), но у обоих концов стоят косяки на её оси, — «проём с косяками» (считается как «на линии»).
+Косяк — опора, идущая ВДОЛЬ оси; сечения, покрывающие меньше половины стены, — «не измерить» (две правки T-20261204-52, совет 216 § 2; записаны до прогона).
 
     izmerit(plan, g, fit) → {'steny': [{id, naruzhnaya, dlina_cm, vid, klass, t, shirina_cm, smeshchenie_cm, secheniy, stupen, v_schet, prichina}], итоги}
     python os_po_secheniyam.py --plan plan.json --sheet list.png --fit fit.json --out otvet.json"""
@@ -46,7 +47,9 @@ STUPEN2 = {'end_skip_m': 0.08, 'junction_skip_m': 0.08}     # вторая ст�
 OKNO2_CM = 8.0
 PROEM_MAX_CM = 350.0                # правило косяков — только для стен масштаба проёма
 KOSYAK_NARUZHU_CM, KOSYAK_VNUTR_CM = 20.0, 60.0
-KOSYAK_CM, KOSYAK_PX = 3.0, 2
+KOSYAK_CM, KOSYAK_PX = 3.0, 4          # опора вдоль оси: не короче 3 см и 4 столбцов подряд (короче направление не измерить)
+KOSYAK_NAKLON = math.tan(math.radians(10.0))   # середина полосы опоры — не круче 10° к оси
+POKRYTIE_MIN = 0.5                  # от начала первого сечения до конца последнего — не меньше половины длины стены
 
 
 def _kuski(P: np.ndarray, uroven: float) -> list:
@@ -170,17 +173,40 @@ def klass_po_secheniyam(S: list, s: float, t_cm: float, naruzhu_plus: bool, naru
     return dict(net, v_schet=n, prichina='рисунок по сечениям разный')
 
 
-def _opora(P: np.ndarray, half: int, s: float, lim_cm: float, t_cm: float) -> bool:
-    """столбец поперёк — кусок этой стены на оси: полоса с серединой на оси. Поперечная стена упирается в край полоски и полосы не даёт."""
+def _opora(P: np.ndarray, half: int, s: float, lim_cm: float, t_cm: float) -> list:
+    """столбец поперёк → куски этой стены на оси: [(lo, hi)] полос с серединой на оси. Поперечная стена упирается в край полоски и полосы не даёт."""
+    out = []
     for lo, hi, _vid in _sechenie(P, half, s, lim_cm, t_cm)['polosy']:
         t = _t(lo, hi, True)
         if T_KRAJ_DO <= t <= T_SEREDINA_DO or abs(t - 0.5) * (hi - lo) <= SEREDINA_PX:
-            return True
-    return False
+            out.append((float(lo), float(hi)))
+    return out
+
+
+def _vdol_osi(stolbcy: list, nuzhno: int) -> bool:
+    """stolbcy — полосы каждого столбца подряд. Есть ли полоса, прослеживаемая по соседним столбцам (грани не прыгают больше SEREDINA_PX) не меньше nuzhno подряд
+    и идущая вдоль оси: прямая через её середину не круче KOSYAK_NAKLON. Косая и кривая стена, пересекающая ось, середину уводит."""
+    def vdol(c):
+        return len(c) >= nuzhno and abs(float(np.polyfit(np.arange(len(c)), [(lo + hi) / 2.0 for lo, hi in c], 1)[0])) <= KOSYAK_NAKLON
+
+    cepi: list = []
+    for polosy in stolbcy:
+        dalshe, vzyaty = [], set()
+        for c in cepi:
+            ryadom = [(abs(lo - c[-1][0]) + abs(hi - c[-1][1]), i) for i, (lo, hi) in enumerate(polosy)
+                      if i not in vzyaty and abs(lo - c[-1][0]) <= SEREDINA_PX and abs(hi - c[-1][1]) <= SEREDINA_PX]
+            if ryadom:
+                i = min(ryadom)[1]
+                vzyaty.add(i)
+                dalshe.append(c + [polosy[i]])
+            elif vdol(c):
+                return True
+        cepi = dalshe + [[p] for i, p in enumerate(polosy) if i not in vzyaty]
+    return any(vdol(c) for c in cepi)
 
 
 def _kosyaki(g: np.ndarray, topx, A: np.ndarray, B: np.ndarray, s: float, half: int, paper: float, lim_cm: float, t_cm: float) -> list:
-    """[есть ли косяк у конца A, у конца B]: огрызок стены или поперечная черта на оси — от 20 см наружу до 60 см внутрь."""
+    """[есть ли косяк у конца A, у конца B]: кусок стены, идущий вдоль оси, — от 20 см наружу до 60 см внутрь."""
     L = float(np.hypot(*(B - A)))
     u = (B - A) / L
     pa, pb = topx([A - u * KOSYAK_NARUZHU_CM, B + u * KOSYAK_NARUZHU_CM])
@@ -195,8 +221,7 @@ def _kosyaki(g: np.ndarray, topx, A: np.ndarray, B: np.ndarray, s: float, half: 
     for lo_cm, hi_cm in ((-KOSYAK_NARUZHU_CM, glub), (L - glub, L + KOSYAK_NARUZHU_CM)):
         a = max(0, int((lo_cm + KOSYAK_NARUZHU_CM) * s))
         b = min(D.shape[1], int(math.ceil((hi_cm + KOSYAK_NARUZHU_CM) * s)))
-        est = np.array([bool(inside[c]) and _opora(D[:, c], half, s, lim_cm, t_cm) for c in range(a, b)], bool)
-        out.append(any(y - x + 1 >= nuzhno for x, y in TL._runs(est)))
+        out.append(_vdol_osi([_opora(D[:, c], half, s, lim_cm, t_cm) if inside[c] else [] for c in range(a, b)], nuzhno))
     return out
 
 
@@ -282,6 +307,7 @@ def izmerit(plan: dict, g: np.ndarray, fit: dict) -> dict:
                     if len(o2) >= SECHENIJ_MIN:
                         okna, stupen = o2, 2
                 sech = [_sechenie(D[:, a:b].mean(1), half, s, lim_cm, t_cm) for a, b in okna]
+                malo = bool(okna) and okna[-1][1] - okna[0][0] < POKRYTIE_MIN * D.shape[1]
             naruzhu_plus = False                                        # у внутренней стены сторона условна
             if r is None:
                 res = dict(vid=None, klass=NE_IZMERIT, t=None, shirina_cm=None, smeshchenie_cm=None, v_schet=0,
@@ -293,6 +319,9 @@ def izmerit(plan: dict, g: np.ndarray, fit: dict) -> dict:
                     q = topx([(A + B) / 2.0, (A + B) / 2.0 + nar * 10.0])
                     naruzhu_plus = bool((q[1] - q[0]) @ v > 0)
                 res = klass_po_secheniyam(sech, s, t_cm, naruzhu_plus, naruzhnaya)
+                if malo:                                                # сечения сгрудились — по ним о стене не судим
+                    res = dict(vid=None, klass=NE_IZMERIT, t=None, shirina_cm=None, smeshchenie_cm=None, v_schet=res['v_schet'],
+                               prichina='сечения покрывают меньше половины стены')
             if chernila and res['klass'] in (NE_IZMERIT, MIMO) and 0 < L <= PROEM_MAX_CM:
                 if paper is None:                                       # стена короче восьми px — бумага по всему листу
                     paper = float(np.percentile(g, 95))
