@@ -166,8 +166,9 @@
     памяти и ядрам (T-20261204-29: уход держателя освобождает его CPU, чужая нагрузка вне очереди остаётся) в ближайшие eta_max_min (20) мин, когда держатели уйдут в срок: у кого есть замеры типа — медиана держания минус уже держит; без замеров —
     «в окне», пока держит меньше окна, иначе неизвестно. Не пройдёт (все долгие/просрочены) — обгон открыт, мелкие, проходящие по факту, идут (строка
     журнала «обгон открыт …»); голова не голодает — слот, который освободится, и так берёт она первой. HEAVY_SLOT_HEAD_ETA=0 — как до T-74.
-  * ФОНОВАЯ ГОЛОВА (T-20261204-28; `rules/heavy-slot.json` → `background`): тип из списка (подогрев `warm-prep` — результата никто не ждёт) закрывает обгон только пока ждёт меньше
-    close_max_min (30); дальше мелкие идут мимо, как при «не пройдёт в окно». 04.12 такой подогрев (8 ГБ) стоял головой, а старение сделало его «старшим классом».
+  * ФОНОВАЯ ГОЛОВА (T-20261204-28, T-39; `rules/heavy-slot.json` → `background`): тип из списка (подогрев `warm-prep` — результата никто не ждёт) держит других только пока ждёт меньше
+    close_max_min (0 — не держит совсем); дальше (`bg_yields`) обгон открыт, а ждущему память считается не порог, а малый запас `live_share.floor_gb` (`bg_released`): он ничего не занял.
+    Стартует он по-прежнему только при полном своём пороге и перед стартом бронирует его снова. 04.12 такой подогрев (8 ГБ при факте 0,05) стоял головой и держал 10 задач.
     `--status` показывает то же решение, что и обгон (`bypass_state`): раньше строка «закрыт» считалась по одним минутам ожидания и врала при открытом по прогнозу обгоне.
     Такая задача и сама не стоит в очереди дольше timeout_min (30; `background_timeout_s`, T-20261204-29).
 Переменные (для самопроверки и особых случаев): HEAVY_SLOT_DIR (замок и состояние, по умолчанию ~/.cache/remlab-heavy-slot —
@@ -440,12 +441,12 @@ def legacy_top() -> int:
 
 
 def _holders_sig(d: str, n: int) -> tuple:
-    """Снимок записей держателей (слот, pid, стадия, старт) — дёшево: голова сверяет его под `queue.lock` перед записью
+    """Снимок записей держателей (слот, pid, стадия, старт, заявка фона на старт) — дёшево: голова сверяет его под `queue.lock` перед записью
     своей (T-75/2), чтобы не пройти по состоянию, которое сменил одновременный обгон."""
     out = []
     for j in range(1, n + 1):
         h = _read_kv(_holder_file(d, j)) or {}
-        out.append((j, h.get('pid'), h.get('stage'), h.get('run_t') or h.get('since')))
+        out.append((j, h.get('pid'), h.get('stage'), h.get('run_t') or h.get('since'), h.get('claim')))
     return tuple(out)
 
 
@@ -1126,12 +1127,12 @@ def head_cfg() -> dict:
     return cfg
 
 
-BACKGROUND_DEFAULTS = {'close_max_min': 30.0, 'timeout_min': 30.0}
+BACKGROUND_DEFAULTS = {'close_max_min': 0.0, 'timeout_min': 30.0}
 
 
 def background_cfg() -> dict:
     """ФОНОВАЯ ГОЛОВА (T-20261204-28) — `rules/heavy-slot.json` → `background`: types — типы задач, результата которых прямо сейчас никто не ждёт (подогрев `warm-prep`);
-    close_max_min — дольше стольких минут ожидания такая голова обгон не закрывает (0 — не закрывает никогда). HEAVY_SLOT_BG_CLOSE_MAX_MIN перебивает.
+    close_max_min — дольше стольких минут ожидания такая задача никого не держит (`bg_yields`: ни обгоном, ни бронью памяти; 0 — не держит сразу). HEAVY_SLOT_BG_CLOSE_MAX_MIN перебивает.
     timeout_min — дольше стольких минут такая задача в очереди не стоит (`background_timeout_s`; HEAVY_SLOT_BG_TIMEOUT_MIN перебивает)."""
     cfg = _rules_section('background', BACKGROUND_DEFAULTS)
     types = ['warm-prep']
@@ -1152,6 +1153,24 @@ def background_timeout_s(label: str) -> float | None:
     """Сколько фоновой задаче (тип метки из `background.types`) стоять в очереди → секунды; не фоновая или предел ≤ 0 — None (ждать без срока)."""
     cfg = background_cfg()
     return cfg['timeout_min'] * 60 if task_type(label) in cfg['types'] and cfg['timeout_min'] > 0 else None
+
+
+def bg_yields(typ: str, waited: float, bg: dict | None = None) -> bool:
+    """ОДНО правило «фон уступает» — для обгона (`bypass_state`) и брони памяти (`bg_released`): фоновая задача, ждущая дольше close_max_min, никого не держит."""
+    bg = bg or background_cfg()
+    return typ in bg['types'] and waited >= bg['close_max_min'] * 60
+
+
+def bg_released(h: dict, now: float | None = None) -> bool:
+    """БРОНЬ ФОНА (T-20261204-39): держатель, который только ЖДЁТ память (ещё ничего не занял) и по `bg_yields` уступает, не бронирует против других свой порог —
+    лишь малый запас. `claim` — он как раз стартует и бронирует порог снова (см. `heavy_slot`). 04.12 подогрев 8 ГБ при факте 0,05 держал 10 задач."""
+    if h.get('stage') != 'память' or h.get('claim'):
+        return False
+    try:
+        waited = (time.time() if now is None else now) - float(h['since'])
+    except (KeyError, ValueError):
+        return False
+    return bg_yields(h.get('type') or task_type(h.get('label', '')), waited)
 
 
 def prio_cfg() -> dict:
@@ -1182,11 +1201,11 @@ def bypass_state(d: str, n: int, live: list, who: str, waited: float, mcls: int,
     """ОДНО решение обгона — для `backfill()` и для `--status` (T-20261204-28: `--status` писал «обгон закрыт» по одним минутам ожидания, а настоящий обгон по прогнозу был открыт).
     Для ожидающего класса mcls при голове `who`, ждущей `waited` секунд → (код, пояснение):
     senior — закрыт для младших: голова старшего класса копит память; closed — закрыт защитой головы; open — окно HEAVY_SLOT_BACKFILL_MIN не вышло (или свободен только резерв пробы);
-    open_eta — открыт: голова по замерам не пройдёт в окно; open_bg — открыт: фоновая голова ждёт дольше своего предела."""
+    open_eta — открыт: голова по замерам не пройдёт в окно; open_bg — открыт: фоновая голова уступает (`bg_yields`)."""
     hkv = _head_kv(d, live, who)
     bg = background_cfg()
     typ = hkv.get('type') or task_type(who)
-    if typ in bg['types'] and waited >= bg['close_max_min'] * 60:
+    if bg_yields(typ, waited, bg):
         return 'open_bg', f"фоновая задача «{typ}» (результата никто не ждёт) закрывает обгон не дольше {bg['close_max_min']:g} мин"
     lim, pc = backfill_s(), prio_cfg()
     hcls = _cls(hkv, time.time(), prio_age_s())
@@ -1394,6 +1413,8 @@ def _holder_rows(d: str, k: int, n: int, me: int | None = None) -> tuple[list, i
             except ValueError:
                 decl = th
             th, over = max(decl, peak), f'(превысил: пик {peak:.1f})'
+        if bg_released(h, now):                       # T-39: что он уже занимает, вычтено из MemAvailable; считаю только малый запас
+            th, live = min(th, cfg['floor_gb']), f' (фон ждёт память: запас вместо порога {th:g})'
         part = max(th - used, 0.0)
         rows.append({'label': h.get('label', '?'), 'type': h.get('type', ''), 'stage': h.get('stage', ''), 'th': th, 'used': used,
                      'share': part, 'back': used + part, 'held_s': held, 'cores': cores_of(h), 'fcpu': _num_or_0(h.get('fcpu')), 'warm': _warm_part(h, now),
@@ -2028,7 +2049,22 @@ def heavy_slot(label: str, min_gb: float = 6.0, timeout: float | None = None, no
             _unlink(ticket)                           # после записи держателя: следующий первый уже видит мой порог
             ticket = None
             last, yielded, what0 = -1e9, False, ''
-            ok, why, free, what = _need(d, 1, own, n, cores, pr)
+
+            def need1() -> tuple:
+                """Допуск головы. Фон (T-39): пока ждал, другие его порог не считали (`bg_released`) — перед стартом бронирует порог снова (`claim` под
+                queue.lock, под ним решает обгон; снимок `_holders_sig` меняется) и проверяет ещё раз: взявшие память раньше уже видны."""
+                res = _need(d, 1, own, n, cores, pr)
+                if not res[0] or typ not in background_cfg()['types']:
+                    return res
+                rec = dict(me, since=int(t_mem), stage='память', yields=yields)
+                with _qlock(d):
+                    _write_kv(holder_p, dict(rec, claim=1))
+                res = _need(d, 1, own, n, cores, pr)
+                if not res[0]:
+                    with _qlock(d):
+                        _write_kv(holder_p, rec)
+                return res
+            ok, why, free, what = need1()
             while not ok:
                 if _cancelled(d):                     # T-20261125-74: слот возвращает finally (запись и замок), команда не стартовала
                     note('отменён (--cancel) во время ожидания памяти: слот возвращаю, команда не запускалась')
@@ -2082,7 +2118,7 @@ def heavy_slot(label: str, min_gb: float = 6.0, timeout: float | None = None, no
                     fcntl.flock(fd, fcntl.LOCK_UN)
                     got, yielded, keep = False, True, my_n
                     break
-                ok, why, free, what = _need(d, 1, own, n, cores, pr)
+                ok, why, free, what = need1()
             if not yielded:
                 break
         waited = time.time() - t0
@@ -2403,6 +2439,9 @@ def status(out=sys.stdout) -> int:
             a, b = tree_mem(int(h['pid']), h['label'])
             pr(f"  процесс: {_proc(int(h['pid']))}")
             pr(f"  память дерева сейчас: {a:.2f} ГБ (RSS {b:.2f})")
+            if bg_released(h):
+                pr(f"  ФОН ЖДЁТ ПАМЯТЬ: другим считается только запас {live_cfg()['floor_gb']:g} ГБ вместо порога {float(h.get('eff_gb') or h.get('min_gb') or 0):g}; "
+                   "перед стартом порог бронируется снова")
             with contextlib.suppress(ValueError):
                 decl = float(h.get('min_gb') or 0)
                 ov = overrun_of(decl, max(float(h.get('over_peak') or 0), a))

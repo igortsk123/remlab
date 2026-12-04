@@ -716,6 +716,63 @@ ok "заказ покупателя не стал хуже: photo-render кла�
 "$S" bf-solo --min-gb 6 -- true; rc=$?
 ok "одиночный — как раньше: 7 ≥ 6 сразу, без обгона" \
   "$(yes_if '[ $rc = 0 ] && grep -q "bf-solo .*взял: ждал 0" "$HEAVY_SLOT_LOG" && ! grep -q "bf-solo .*обг" "$HEAVY_SLOT_LOG"')"
+
+# T-20261204-39: фон (warm-prep из rules → background), который только ЖДЁТ память, не бронирует против других свой порог (04.12: 8 ГБ при факте 0,05
+# держали 10 задач); стартует он по-прежнему только при полном пороге и, стартовав, считается по полному; не фон и фон в пределах своего срока — как прежде
+mem 5
+bm_wait() {   # <имя> <метка>: ждущий (порог 8, свободно 5) держит слот 1 в ожидании памяти; стартовав, держит до флага <имя>.go-w
+  "$S" "$2" --min-gb 8 --timeout 60 -- sh -c "$(holdp w "$1")" & pw_bm=$!
+  until_f "\"\$S\" --status | grep -q \"^ДЕРЖИТ: $2 · .* · память\""
+}
+bm_wait bm1 warm-prep
+"$S" bm1-small --min-gb 1 --timeout 60 -- sh -c "$(holdp small bm1)" & ps_bm=$!
+until_f "[ -e $T/bm1.up-small ]"; small_up=$?
+"$S" --status > "$T/bm1.st"
+w_early=$([ -e "$T/bm1.up-w" ] && echo 1 || echo 0)
+ok "фон ждёт память: малый идёт рядом (свободно 5, порог фона 8), --status говорит про запас вместо порога" \
+  "$(yes_if '[ $small_up = 0 ] && [ $w_early = 0 ] && grep -q "ФОН ЖДЁТ ПАМЯТЬ: другим считается только запас 0.5 ГБ вместо порога 8" "$T/bm1.st"')"
+mem 9                                          # фону мало: 8 + доля малого + запас > 9 — честный порог на старте
+sleep 1
+w_early=$([ -e "$T/bm1.up-w" ] && echo 1 || echo 0)
+touch "$T/bm1.go-small"
+until_f "[ -e $T/bm1.up-w ]"; w_up=$?
+"$S" bm1-after --min-gb 2 --timeout 1 -- true; rc=$?       # фон уже работает — его порог 8 снова в счёте: 8 + 2 + запас > 9
+ok "фон стартует только при полном пороге, а стартовав — считается по полному (новый на 2 ГБ не идёт, rc=$rc)" \
+  "$(yes_if '[ $w_early = 0 ] && [ $w_up = 0 ] && [ $rc = 124 ]')"
+touch "$T/bm1.go-w"
+wait $pw_bm $ps_bm
+mem 5
+bm_wait bm2 warm-prep
+HEAVY_SLOT_BG_CLOSE_MAX_MIN=600 "$S" bm2-small --min-gb 1 --timeout 1.5 -- true; rc2=$?
+mem 9; touch "$T/bm2.go-w"; wait $pw_bm
+mem 5
+bm_wait bm3 render-x
+"$S" bm3-small --min-gb 1 --timeout 1.5 -- true; rc3=$?
+mem 9; touch "$T/bm3.go-w"; wait $pw_bm
+ok "контроль: фон в пределах своего срока (rc=$rc2) и не фон (rc=$rc3) держат порог как прежде" "$(yes_if '[ $rc2 = 124 ] && [ $rc3 = 124 ]')"
+# перед стартом фон бронирует порог снова (claim) и проверяет ещё раз; не прошёл — снимает заявку и ждёт дальше
+out=$(python3 -c '
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import heavy_slot as HS
+now = time.time()
+h = {"stage": "память", "label": "warm-prep", "since": str(int(now) - 5), "min_gb": "8"}
+r = [HS.bg_released(h, now), HS.bg_released(dict(h, claim="1"), now), HS.bg_released(dict(h, stage="работает"), now), HS.bg_released(dict(h, label="render-x"), now)]
+os.environ["HEAVY_SLOT_BG_CLOSE_MAX_MIN"] = "600"
+r.append(HS.bg_released(h, now))
+del os.environ["HEAVY_SLOT_BG_CLOSE_MAX_MIN"]
+seen, real = [], HS._need
+def need(d, k, own, n, cores=2, prio=0):
+    seen.append(str((HS._read_kv(HS._holder_file(d, 1)) or {}).get("claim") or 0))
+    if len(seen) == 2:
+        return False, "проверка: память забрали", 0.0, "память"
+    return real(d, k, own, n, cores, prio)
+HS._need = need
+with HS.heavy_slot("warm-prep", min_gb=0.1, poll=0.05, timeout=20):
+    pass
+print("".join("1" if x else "0" for x in r), "".join(seen))
+' "$DIR")
+ok "bg_released: только ждущий фон без заявки; на старте — заявка и повторная проверка ($out)" "$(yes_if '[ "$out" = "10000 0101" ]')"
 mem 8
 
 # --- T-20261125-74 (А): доля долгого держателя — по живому пику, а не по заявке (25.11: 4 шарда по 3 ГБ держали 0,3–0,65, «бронь» 10,7 ГБ держала голову 47 мин)
