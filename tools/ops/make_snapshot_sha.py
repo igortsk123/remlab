@@ -6,7 +6,9 @@
 
 Сборка ЖИВОГО СНИМКА кода Этажей, версия 2 (T-171/paket-zhivoe, rab-9, 28.11; решение директора+Fable, zadachi/snimok-paket-v2.md).
 
-  python -I tools/ops/make_snapshot_sha.py <SHA> <новая-папка> [--repo ~/igor/remlab] [--base-2234 <папка>] [--base-2105 <папка>] [--list <tsv>] [--bez-pravok]
+  python -I tools/ops/make_snapshot_sha.py <SHA> <новая-папка> --ne-dlya-vklyucheniya [--repo ~/igor/remlab] [--base-2234 <папка>] [--base-2105 <папка>] [--list <tsv>] [--bez-pravok]
+      без --ne-dlya-vklyucheniya — ОТКАЗ: пока промпт, раннер и часть файлов берутся из базы 2234, а не из репо, снимок для включения не годится (совет 192).
+      Включение — только tools/ops/zhivoy_set.py (договор + сверка всех файлов с живым).
   python -I tools/ops/make_snapshot_sha.py --zapisat-spisok <новый.tsv> [--base-2234 …] [--base-2105 …]      # пересоздать список файлов не из репо
 
 СОСТАВ (раскладка — как у снимка 2234, плоская: раннер берёт `--snap <папка>`, `import storozh` из корня, `floorplan/` рядом с overlay_status):
@@ -14,7 +16,8 @@
     (из tools/floorplan/; ключ --floorplan 2234 берёт эти три из 2234 — они в репо ушли вперёд: входной шаг 4c отличается от проверенного экзаменом);
   • run_sb100.py — из снимка 20261127-2105 (причина в шапке: verdict из сторожа + overlay в guard — нужен пакету);
   • ВСЁ ОСТАЛЬНОЕ — из снимка 2234 побайтно, кроме замены пути папки снимка в .py/.sh/.mjs (как делал make_snapshot.py: путь старой папки → путь новой);
-  • служебные файлы пишутся заново: FLOORPLAN-SHA.txt, KAK-ZAPUSKAT.md, SHA256SUMS (по копиям), SNIMOK.md (шапка: sha256 ВСЕХ файлов и источник каждого);
+  • служебные файлы пишутся заново: FLOORPLAN-SHA.txt, KAK-ZAPUSKAT.md, SHA256SUMS (по копиям), SNIMOK.md (шапка: sha256 ВСЕХ файлов и источник каждого по факту:
+    откуда взят на этой сборке, для файлов не из репо — путь и sha256 источника, замены пути папки и правки);
     не берутся: __pycache__, _selfcheck/, SELFCHECK.txt, SHA256SUMS-ORIGINALY (следы прежних прогонов/сборок).
 Только чтение источников; пишет только в НОВУЮ папку (отказ: уже есть и не пуста; внутри ustroystvo/, внутри любого существующего снимка voronka/versii/). $0.
 Код возврата: 0 собрано · 1 отказ с причиной."""
@@ -51,6 +54,16 @@ REPO_MAP = [                                   # (путь в репо, путь
 FLOORPLAN_MAP = [('tools/floorplan/%s' % n, 'floorplan/%s' % n) for n in ('input_step.py', 'cleanup.py', 'apartment_cut.py',
                                                                           'quarter_turn.py', 'deskew_min.json')]      # резерв 74: cleanup читает deskew_min.json при импорте, input_step импортирует quarter_turn — оба рядом в плоском floorplan/
 REASON_2105 = 'verdict из сторожа + overlay в guard — нужен пакету'
+KLYUCH_NE_VKL = '--ne-dlya-vklyucheniya'   # без него сборки нет: пока промпт и раннер берутся не из репо, снимок не для включения (совет 192)
+
+
+def istochnik_po_faktu(src, fajl, h_do, zamen):
+    """графа «источник» таблицы SNIMOK.md: откуда файл взят НА ЭТОЙ сборке; fajl/h_do — файл не из репо и его sha256 до правок путей, zamen — сколько раз заменён путь папки"""
+    if fajl:
+        src += ' · файл %s · sha256 источника %s' % (fajl, h_do)
+    if zamen:
+        src += ' · путь папки заменён ×%d' % zamen
+    return src
 
 
 def sha_b(b):
@@ -221,11 +234,16 @@ def main():
     ap.add_argument('--base-2234', default=W + '/voronka/versii/20261126-2234')
     ap.add_argument('--base-2105', default=W + '/voronka/versii/20261127-2105')
     ap.add_argument('--floorplan', choices=['repo'], default='repo', help='floorplan/ — из репо (решение директора)')
+    ap.add_argument(KLYUCH_NE_VKL, action='store_true', help='обязателен для сборки: подтверждает, что снимок нужен для пробы/сверки, а не для включения (совет 192)')
     a = ap.parse_args()
     if a.zapisat_spisok:
         return zapisat_spisok(os.path.abspath(os.path.expanduser(a.base_2234)), os.path.abspath(os.path.expanduser(a.base_2105)), os.path.abspath(os.path.expanduser(a.zapisat_spisok)))
     if not a.sha or not a.dest:
         ap.error('нужны <SHA> и <новая-папка> (или --zapisat-spisok)')
+    if not a.ne_dlya_vklyucheniya:
+        print('ОТКАЗ · для включения не годится, см. совет 192: промпт, раннер чтения и другие файлы берутся не из репо, а из базы 2234 — сборка молча вернула бы старые. '
+              'Нужен снимок для пробы или сверки — повторите с ключом %s (включение — только tools/ops/zhivoy_set.py, он сверит кандидата с живым).' % KLYUCH_NE_VKL)
+        return 1
 
     dest = os.path.abspath(os.path.expanduser(a.dest))
     b34, b05 = os.path.abspath(os.path.expanduser(a.base_2234)), os.path.abspath(os.path.expanduser(a.base_2105))
@@ -392,8 +410,9 @@ def main():
         f.write('- не взято: __pycache__, _selfcheck/, SELFCHECK.txt, SHA256SUMS-ORIGINALY (следы прежних сборок); из 2105 — все файлы кроме run_sb100.py\n')
         f.write('- формат строки: sha256  путь  |  источник\n')
         f.write('- ИСПОЛНЯЕМЫЕ файлы снимка — строки ниже (хешируются снимочные копии); читаемое МИМО снимка — отдельный раздел «ВНЕ СНИМКА» в конце\n\n')
+        vzyato = {dst: (p, h0) for dst, _tag, p, h0 in notrepo}
         for h, r in allsums:
-            src = plan[r][2] if r in plan else 'служебный: сгенерирован сборкой'
+            src = istochnik_po_faktu(plan[r][2], *vzyato.get(r, (None, None)), plan[r][3]) if r in plan else 'служебный: сгенерирован сборкой'
             f.write('%s  %s  |  %s\n' % (h, r, src))
         f.write('\n## ПРАВКИ ПУТЕЙ в копиях (всё исполняемое — из снимка, запасного пути наружу нет; только пути, логика не меняется) — таблица в snimok_pravki.py\n')
         f.write('Формат: файл · число правок · sha256 источника ДО правки → sha256 в снимке ПОСЛЕ · откуда\n')

@@ -72,9 +72,9 @@ class World:
                 lines.append("\t".join((dst, tag, src, sha(p.read_bytes()))))
         self.tsv.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    def build(self, dest):
+    def build(self, dest, klyuch=("--ne-dlya-vklyucheniya",)):
         return subprocess.run([sys.executable, "-I", str(BUILDER), head_sha(), str(dest), "--repo", str(REPO), "--base-2234", str(self.b34), "--base-2105", str(self.b05),
-                               "--list", str(self.tsv), "--bez-pravok"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
+                               "--list", str(self.tsv), "--bez-pravok", *klyuch], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
 
 
 @pytest.fixture(scope="module")
@@ -272,3 +272,26 @@ def test_vetka_fit_pravka_only_path_line():
     assert len(a) == len(b)
     diff = [(x, y) for x, y in zip(a, b) if x != y]
     assert len(diff) == 1 and diff[0][1].startswith("INK_LAYERS_DIR =") and "'/snap/X/tools/floorplan'" in diff[0][1], diff
+
+
+def test_bez_yavnogo_klyucha_ne_sobiraet(world):
+    """совет 192: пока часть файлов берётся не из репо, снимок «для включения» не собирается — только с явным ключом"""
+    d = world.root / "out7" / "snap"
+    d.parent.mkdir()
+    r = world.build(d, klyuch=())
+    assert r.returncode == 1 and "для включения не годится, см. совет 192" in r.stdout, r.stdout + r.stderr
+    assert not d.exists()
+
+
+def test_snimok_md_istochnik_po_faktu(world, two_runs):
+    """строка таблицы: sha256 файла в снимке | откуда взят на этой сборке (для файла не из репо — путь и sha256 источника, замены пути)"""
+    dest = two_runs[0]
+    rows = dict(re.findall(r"^[0-9a-f]{64}  (.+?)  \|  (.*)$", (dest / "SNIMOK.md").read_text(encoding="utf-8"), re.M))
+    src = world.b34 / "tool_a.py"
+    assert rows["tool_a.py"] == "2234 · файл %s · sha256 источника %s · путь папки заменён ×1" % (src, sha(src.read_bytes()))
+    ext = world.ext / "nc_ext.py"
+    assert rows["nc-models/nc_ext.py"].startswith("внешний: %s" % ext) and sha(ext.read_bytes()) in rows["nc-models/nc_ext.py"]
+    assert rows["neutral_names.py"] == "репо %s:tools/floorplan/etazhi/neutral_names.py" % head_sha()
+    assert rows["MANIFEST.md"] == "служебный: сгенерирован сборкой"
+    for h, rel in re.findall(r"^([0-9a-f]{64})  (.+?)  \|", (dest / "SNIMOK.md").read_text(encoding="utf-8"), re.M):
+        assert h == sha((dest / rel).read_bytes()), rel
