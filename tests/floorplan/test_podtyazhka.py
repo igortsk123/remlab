@@ -7,6 +7,7 @@ import math
 import json
 import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
@@ -509,7 +510,7 @@ def _mk(tmp_path, vkl_b, dx=8):
     cv2.imwrite(str(sh), g)
     sw = tmp_path / 'podtyazhka.json'
     sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=vkl_b)), encoding='utf-8')
-    return TE, SimpleNamespace(wd=str(tmp_path), sheet=sh), {'plan': str(pc), 'fit': str(fp)}, pc, fp, sw
+    return TE, SimpleNamespace(wd=str(tmp_path), sheet=sh, vdir=Path(TE.__file__).parent / 'etazhi' / 'steny' / 'work'), {'plan': str(pc), 'fit': str(fp)}, pc, fp, sw
 
 
 def test_provodka_vykl_pobaitno(tmp_path):
@@ -605,14 +606,16 @@ def _kak_skan(sheet):
     assert cv2.imwrite(str(sheet), cv2.GaussianBlur(cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE), (3, 3), 0))
 
 
-def _mesto(monkeypatch, est=True, prichina=None):
-    """Мерка по граням подменена (её саму проверяет test_mesto_plana): → список планов, на которых звали."""
+def _mesto(monkeypatch, est=True, prichina=None, **chisla):
+    """Замер места подменён (его самого проверяет test_mesto_plana): → список планов, на которых звали. `est` — ответ мерки по граням, `chisla` — свои доли."""
     import mesto_plana as MP
     zvali = []
 
     def merka(plan, sheet, fit, snap_dir, out_dir, py=None, timeout_s=900):
         zvali.append(plan)
-        return {'est': est, 'prichina': prichina, 'na_linii': None, 'po_granyam': None, 'pokryto': None, 'pokryto_v_zone': None}
+        na = None if est is None else (0.9 if est else 0.1)
+        return dict({'est': est, 'prichina': prichina, 'na_linii': na, 'po_granyam': na, 'pokryto': None if est is None else 0.5,
+                     'pokryto_v_zone': None if est is None else 0.8}, **chisla)
 
     monkeypatch.setattr(MP, 'mesto_po_granyam', merka)
     return zvali
@@ -714,7 +717,7 @@ def test_provodka_dopusk_mesta_3d_i_povorot(tmp_path, monkeypatch, vkl, vid, ugo
 
 
 @pytest.mark.parametrize('vkl,est,prichina,zapret', [
-    (True, False, 'мимо: на линиях 0.10', 'место не подтверждено: мимо: на линиях 0.10'),
+    (True, False, None, 'место не подтверждено: мимо: на линиях 0.10, покрыто 0.50, в зоне квартиры 0.80'),
     (True, None, 'измерить нельзя: сбой замера', 'измерить нечем: измерить нельзя: сбой замера'),
     (True, True, None, None),
     (False, False, 'мимо', None),
@@ -730,6 +733,33 @@ def test_provodka_dopusk_mesta_merka(tmp_path, monkeypatch, vkl, est, prichina, 
     res = TE.podtyazhka_sten(ctx, col, None, switch=sw)
     j = json.loads((pc.parent / 'podtyazhka.json').read_text(encoding='utf-8'))
     assert zvali == ([json.loads(raw)] if vkl else [])
+    if zapret:
+        assert res['svodka']['podtyanuto'] == 0 and pc.read_bytes() == raw and j['svodka']['prichiny'].get(zapret), j['svodka']
+    else:
+        assert res['svodka']['podtyanuto'] >= 1, j['svodka']
+
+
+def test_mesto_po_granyam_vykl_v_pravilah():
+    assert P.load_rules()['vkl_mesto_po_granyam'] is False and P.load_rules()['mesto_pokryto_min'] == 0.005
+
+
+@pytest.mark.parametrize('grani,chisla,zapret', [
+    (False, {'na_linii': 0.2, 'po_granyam': 0.9}, 'место не подтверждено: мимо: на линиях 0.20, покрыто 0.50, в зоне квартиры 0.80'),
+    (True, {'na_linii': 0.2, 'po_granyam': 0.9}, None),                                        # то же, но грани включены — «легло»
+    (False, {'na_linii': 1.0, 'pokryto': 0.003}, 'место не подтверждено: план закрывает почти ничего: покрыто 0.003'),
+    (True, {'na_linii': 1.0, 'pokryto': 0.003}, 'место не подтверждено: план закрывает почти ничего: покрыто 0.003'),
+    (False, {'na_linii': 0.9, 'pokryto': 0.056}, None),
+])
+def test_provodka_grani_otdelno_i_porog_pokrytiya(tmp_path, monkeypatch, grani, chisla, zapret):
+    """Грани — свой выключатель; план, схлопнутый почти в точку (запасной вход «по зоне» говорит «легло»), стены не двигает."""
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    _kak_skan(ctx.sheet)
+    _mesto(monkeypatch, True, **chisla)
+    fp.write_text(json.dumps(dict(json.loads(fp.read_text(encoding='utf-8')), inliers_share_le_3px=1.0)), encoding='utf-8')
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_plastilin_ne_pri_mimo=True, vkl_mesto_po_granyam=grani)), encoding='utf-8')
+    raw = pc.read_bytes()
+    res = TE.podtyazhka_sten(ctx, col, None, switch=sw)
+    j = json.loads((pc.parent / 'podtyazhka.json').read_text(encoding='utf-8'))
     if zapret:
         assert res['svodka']['podtyanuto'] == 0 and pc.read_bytes() == raw and j['svodka']['prichiny'].get(zapret), j['svodka']
     else:

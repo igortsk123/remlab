@@ -2714,7 +2714,9 @@ def podtyazhka_vkl(path: Path | None = None) -> tuple:
 def dopusk_mesta(PT, ctx, plan: dict, g, sheet, fit: dict, poisk: dict | None, R: dict, rabota: Path) -> str | None:
     """Допуск места (план try-mesto-plana-01 Ш0, совет 193; T-20261204-21): одна причина «стены не двигать» ДО любой правки — для шага 1 и пластилина; None — двигать можно.
     «Мимо листа» / измерить нечем (`podtyazhka.nelzya_dvigat`) · лист — 3D-картинка (вид из голоса читателя, `NE_PLAN_ZHURNAL`) · поиск формы положил план с поворотом на 90/180/270° ·
-    мерка по граням на плане ДО правок стен (`etazhi/mesto_plana.mesto_po_granyam`, T-20261204-19; своя папка rabota) сказала «мимо» или «измерить нельзя».
+    замер места на плане ДО правок стен (`etazhi/mesto_plana.mesto_po_granyam`, T-20261204-19; своя папка rabota) сказал «мимо» или «измерить нельзя».
+    Мерка по граням — отдельный выключатель `vkl_mesto_po_granyam` (ВЫКЛ: правило «легло» по доле «на линиях»; грани пропускают больше нарочных ошибок). План, закрывающий
+    меньше `mesto_pokryto_min` линий листа (схлопнут почти в точку), — не «легло».
     Выключатель `vkl_plastilin_ne_pri_mimo` ВЫКЛ — всегда None и ничего не читает."""
     if R.get('vkl_plastilin_ne_pri_mimo') is not True:
         return None
@@ -2734,9 +2736,14 @@ def dopusk_mesta(PT, ctx, plan: dict, g, sheet, fit: dict, poisk: dict | None, R
     m = MP.mesto_po_granyam(plan, sheet, fit, getattr(ctx, 'vdir', None), rabota, py=getattr(ctx, 'py', None))
     if m['est'] is None:
         return 'измерить нечем: %s' % m['prichina']
-    if not m['est']:
-        return 'место не подтверждено: %s' % m['prichina']
-    return None
+    est, prichina = m['est'], m['prichina']
+    if R.get('vkl_mesto_po_granyam') is not True:             # грани ВЫКЛ: то же правило «легло» по нынешней доле «на линиях»
+        cfg = json.loads((Path(ctx.vdir) / 'overlay_status_config.json').read_text(encoding='utf-8'))
+        est = MP.leglo(m['na_linii'], m['pokryto'], m['pokryto_v_zone'], cfg)
+        prichina = 'мимо: на линиях %.2f, покрыто %.2f, в зоне квартиры %.2f' % (m['na_linii'], m['pokryto'], m['pokryto_v_zone'])
+    if est and m['pokryto'] < R['mesto_pokryto_min']:         # запасной вход «покрыто в зоне» принимал план, схлопнутый почти в точку
+        est, prichina = False, 'план закрывает почти ничего: покрыто %.3f' % m['pokryto']
+    return None if est else 'место не подтверждено: %s' % prichina
 
 
 def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None, pl_switch: Path | None = None) -> dict | None:
