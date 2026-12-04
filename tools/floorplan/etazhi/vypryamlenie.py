@@ -904,6 +904,22 @@ def _cena(dt, P, cap):
     return float(np.mean(_d_dt(dt, P, cap)))                    # dt здесь — карта цены, cap — цена вне листа
 
 
+def _ceny_sdvigov(dt, Q0, T, cap, tochek=400000):
+    """`_cena(dt, Q0 + t, cap)` сразу для всех сдвигов t из T [M,2] — те же числа, пачками по памяти."""
+    out = np.empty(len(T))
+    n = max(1, tochek // max(len(Q0), 1))
+    for i in range(0, len(T), n):
+        t = T[i:i + n]
+        out[i:i + n] = _d_dt(dt, (Q0[None] + t[:, None]).reshape(-1, 2), cap).reshape(len(t), -1).mean(1)
+    return out
+
+
+def _centry_okna(ib, ci, stp):
+    """центры решётки по всему окну чернил ib: от центра окна ci целыми шагами stp, пока центр внутри окна → [M,2] px."""
+    xs, ys = (ci[i] + stp * np.arange(-int((ci[i] - ib[i]) // stp), int((ib[i + 2] - ci[i]) // stp) + 1) for i in (0, 1))
+    return np.array([[x, y] for x in xs for y in ys], float)
+
+
 def _kontekst_poiska(plan, g, fit, Rv):
     """всё, что не зависит от кандидата: точки стен плана (px по привязке), концы стен, чернила, DT, облако чернил."""
     P = _pod()
@@ -1023,6 +1039,18 @@ def poisk_formy(plan, g, fit, Rv=None, Pn=None):
             kap0.add(math.sqrt(a_px / (m2 * 1e4)) / s_fit)
     except Exception:
         pass
+    shirokij = Rv.get('vkl_shirokij_start') is True               # T-20261204-55 ч. 2: центры по всему окну чернил + масштаб по площадям; ВЫКЛ — всё как было
+    okno_c, kap_pl = None, None
+    if shirokij:
+        try:
+            import podgonka
+            s_pl = podgonka.masshtab_po_ploshchadyam(ib, podgonka.summa_komnat_m2(plan))
+            if s_pl:
+                kap_pl = s_pl / s_fit
+                kap0.add(kap_pl)
+        except Exception:                                         # нет площадей комнат — набор масштабов как был
+            pass
+        okno_c = _centry_okna(ib, ci, float(Rv['poisk_setka_dolya']) * diag) - c
     m0 = metriki_karty(lambda Q: np.asarray(Q, float), X, Rv)
     cands = []
     for phi_g in Rv['poisk_fi_start_grad']:
@@ -1040,6 +1068,10 @@ def poisk_formy(plan, g, fit, Rv=None, Pn=None):
                     for iy in range(-nn, nn + 1):
                         p = np.array([math.log(k), phi, cen[0] - c[0] + ix * stp, cen[1] - c[1] + iy * stp])
                         grid.append((_cena(cm, _sim(Qf, c, p), cout), p))
+        if shirokij:                                              # один общий список: старые старты + окно; отбор дальше тот же
+            for k in kaps:
+                ceny = _ceny_sdvigov(cm, _sim(Qf, c, [math.log(k), phi, 0.0, 0.0]), okno_c, cout)
+                grid.extend((float(v), np.array([math.log(k), phi, t[0], t[1]])) for v, t in zip(ceny, okno_c))
         grid.sort(key=lambda a: a[0])
         pick = []
         for cs, p in grid:
@@ -1096,8 +1128,10 @@ def poisk_formy(plan, g, fit, Rv=None, Pn=None):
             best = a
             break
     m1 = best['m']
+    shir_info = {'shirokij': {'centrov_okna': int(len(okno_c)), 'kappa_po_ploshchadyam': None if kap_pl is None else round(float(kap_pl), 4)}} if shirokij else {}
     info = {'metriki_do': m0, 'metriki_posle': m1, 'ball_do': round(b0, 4), 'ball_posle': round(best['ball'], 4), 'tip': best['tip'], 'podobie': best['podobie'], 'h': best['h'],
             'kandidaty': [{'tip': a['tip'], 'ball': round(a['ball'], 4), 'iou': a['m']['iou'], 'dolya': a['m']['dolya'], 'pl': a['m']['chamfer_plan_list'], 'lp': a['m']['chamfer_list_plan'], 'phi': a['podobie']['start_phi']} for a in itog[:8]]}
+    info.update(shir_info)
     ok_ball = best['ball'] >= b0 + float(Rv['poisk_prirost_ball'])
     ok_dolya = m1['dolya'] >= m0['dolya'] - float(Rv['forma_dolya_dopusk'])
     ok_cham = m1['chamfer_plan_list'] <= m0['chamfer_plan_list'] + float(Rv['poisk_chamfer_dopusk']) and m1['chamfer_list_plan'] <= m0['chamfer_list_plan'] + float(Rv['poisk_chamfer_dopusk'])

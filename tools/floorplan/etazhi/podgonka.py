@@ -203,6 +203,12 @@ def chernila(sheet, sheet_px, akkuratno: bool = False):
         return None
 
 
+def masshtab_po_ploshchadyam(ramka_ch, sum_m2) -> float | None:
+    """масштаб по площадям, px на см: √(площадь рамки чернил px² / сумма комнат м²) / 100; нечего считать — None. Одна формула для подгонки и поиска формы."""
+    a = _ploshchad(ramka_ch)
+    return math.sqrt(a / sum_m2) / 100.0 if a > 0 and sum_m2 else None
+
+
 def priznaki(fit, segs, ramka_ch, sum_m2, V) -> dict:
     """→ {'dolya_ramki', 'otnoshenie_masshtaba', 'p1', 'p2', 'vyrozhdena'}; ramka_ch — рамка чернил (px) или None (признак не определён → всё None/False)."""
     o = {'dolya_ramki': None, 'otnoshenie_masshtaba': None, 'p1': False, 'p2': False, 'vyrozhdena': False}
@@ -215,7 +221,7 @@ def priznaki(fit, segs, ramka_ch, sum_m2, V) -> dict:
     o['dolya_ramki'] = _ploshchad(ramka_plana(segs, s, sh)) / a_ch
     o['p1'] = o['dolya_ramki'] < porog(V)
     if sum_m2:
-        s_ar = math.sqrt(a_ch / sum_m2) / 100.0                             # px на см
+        s_ar = masshtab_po_ploshchadyam(ramka_ch, sum_m2)                   # px на см
         q = s / s_ar
         o['otnoshenie_masshtaba'] = q
         o['p2'] = max(q, 1.0 / q) > float(V['max_otnoshenie_masshtaba'])
@@ -233,7 +239,7 @@ def _vtoraya(fit, plan, segs, ink, ramka_ch, sum_m2, V) -> dict | None:
     a_ch = _ploshchad(ramka_ch)
     if not (a_ch > 0 and sum_m2):
         return None
-    s_ar = math.sqrt(a_ch / sum_m2) / 100.0
+    s_ar = masshtab_po_ploshchadyam(ramka_ch, sum_m2)
     lo, hi = s_ar * (1.0 - float(V['dopusk_masshtaba'])), s_ar * (1.0 + float(V['dopusk_masshtaba']))
     P, _owner = vf.sample(segs, 5.0)
     dt = cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 3)
