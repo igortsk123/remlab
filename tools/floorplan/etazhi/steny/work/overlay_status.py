@@ -104,7 +104,7 @@ def measure(plan_path, sheet_path, out_dir, cfg=None):
             m['вход_4c_ошибка'] = f'{type(e).__name__}: {e}'[:200]
             m4 = None
         if m4 is not None:
-            key = lambda x: (0, 0) if 'не_проверено' in x else (x['на_линии'], x['покрыто'])   # noqa: E731
+            key = lambda x: (0, 0) if 'не_проверено' in x else (-1, 0) if 'привязка_вырождена' in x else (x['на_линии'], x['покрыто'])   # noqa: E731
             if key(m4) > key(m):
                 m4['вход'] = '4c'
                 m4['sheet_orig'] = sheet_path
@@ -154,6 +154,12 @@ def _measure_once(plan_path, sheet_path, out_dir, cfg):
     m.update(_zone(plan_path, sheet_path, fit, s, cfg))
     if cfg.get('zone_rescue_po_granyam'):                 # ВЫКЛ — поля нет, measure побайтно прежний
         m['на_линии_по_граням'] = po_granyam(rows)
+    if cfg.get('guard_privyazka'):                                      # T-20261204-52: план стянут в точку — сторож тот же, что у подтяжки
+        import privyazka
+        with open(plan_path, encoding='utf-8') as f:
+            chisla, prichina, _ = privyazka.vyrozhdena(json.load(f), fit, privyazka.porogi(), ostatok=False)
+        if prichina:
+            m['привязка_вырождена'] = {'причина': 'план стянут в точку: ' + prichina, 'доля_листа': chisla['dolya_lista']}
     return m
 
 
@@ -234,6 +240,8 @@ def status_of(m, cfg=None, zone=False):
     cfg = cfg or load_cfg()
     if 'не_проверено' in m:
         return 'не проверено'
+    if 'привязка_вырождена' in m:                                       # доли у такого плана ничего не значат; ключ есть только при guard_privyazka
+        return 'не легло'
     a = m['на_линии']
     b = m['покрыто_в_зоне'] if zone else m['покрыто']
     if a >= (cfg['on_line_zone_min'] if zone else cfg['on_line_min']) and b >= (cfg['covered_zone_min'] if zone else cfg['covered_min']):
@@ -259,6 +267,8 @@ def column(m, cfg=None):
             c['вход_4c_ошибка'] = m['вход_4c_ошибка']
         return c
     c.update({'на_линии': m['на_линии'], 'покрыто': m['покрыто'], 'покрыто_в_зоне': m['покрыто_в_зоне'], 'доля_точек_3px': m['доля_точек_3px']})
+    if 'привязка_вырождена' in m:
+        c['привязка_вырождена'] = m['привязка_вырождена']
     if pg is not None:
         c['на_линии_по_граням'] = pg
     if st == 'легло':
