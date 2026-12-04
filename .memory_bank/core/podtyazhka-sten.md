@@ -18,7 +18,7 @@ review_after: 2026-12-15
 ## Шаги (`tools/floorplan/try_etazhi.py`, числа — `etazhi/rules/*.json`)
 - **Подтяжка** `tools/floorplan/etazhi/podtyazhka.py`: Б + полоса (`polosa.py`) и «форма сохраняется» ВКЛ; шаг 0 ВЫКЛ.
 - **Поиск формы** `vypryamlenie.py:poisk_formy` ВКЛ (пороги — `tools/floorplan/etazhi/rules/vypryamlenie.json`).
-- **Пластилин** `tools/floorplan/etazhi/plastilin.py` ВКЛ (3ce9fb0ab): стена → своя полоса листа, 0,30 м, толщина ±60 %, угол ≤ 7°, соосные — цепочкой; срок 300 с + откат.
+- **Пластилин** `tools/floorplan/etazhi/plastilin.py` ВКЛ (3ce9fb0ab): стена → своя полоса листа, 0,30 м, толщина ±60 %, угол ≤ 7°, соосные — цепочкой; срок 300 с + откат. Пропуск пластилина при «весь план мимо листа» — `vkl_plastilin_ne_pri_mimo` в `podtyazhka.json`, **ВЫКЛ** (T-20261204-21).
 - **Подгонка общих вершин** `tools/floorplan/etazhi/podgonka_vershin.py` (least_squares, защита уверенных стен, статусы) — в main **ВЫКЛ**. Стены, которые двигал человек, держит жёстко (`podgonka_vershin.py:_zhestkie`); новый путь 14n (`vybor_ab.py`, `sudya_nezavisimyj.py`) их не двигает и не оценивает — ВЫКЛ (`vybor_ab.json` vkl_vybor_grupp), в /try не встроен.
 - Реестр правил: `tools/scout/rules/rule-registry.json` (R-TRY-PODTYAZHKA-*, R-TRY-PLASTILIN, R-TRY-PODGONKA-VERSHIN).
 

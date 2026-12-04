@@ -558,6 +558,45 @@ def test_provodka_vida_klassy_iz_walls_csv(tmp_path):
     assert zh and 'tolshchina_vida' in zh['svodka'], zh['svodka']
 
 
+@pytest.mark.parametrize('vkl,dolya,zovut', [
+    (True, 0.2, False),        # ВКЛ + привязка «мимо» — пластилин не зовётся
+    (False, 0.2, True),        # ВЫКЛ — как раньше: зовётся и на «мимо»
+    (True, 1.0, True),         # ВКЛ, привязка в порядке — зовётся
+])
+def test_provodka_plastilin_ne_pri_mimo(tmp_path, monkeypatch, vkl, dolya, zovut):
+    """T-20261204-21 (TG 4826): подтяжка сказала «весь план мимо листа» — пластилин стены не двигает (выключатель vkl_plastilin_ne_pri_mimo)."""
+    import plastilin as PLS
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    fp.write_text(json.dumps(dict(json.loads(fp.read_text(encoding='utf-8')), inliers_share_le_3px=dolya)), encoding='utf-8')
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_plastilin_ne_pri_mimo=vkl)), encoding='utf-8')
+    pls = tmp_path / 'plastilin-on.json'
+    pls.write_text(json.dumps(dict(PLS.load_rules(PLS.RULES_PATH), vkl_plastilin=True)), encoding='utf-8')
+    vyzovy = []
+
+    def shpion(plan, g, fit, R=None, Rp=None, bez=(), polosy=None):     # «пластилин», который всегда что-то двигает: видно, звали ли
+        vyzovy.append(plan)
+        p2 = copy.deepcopy(plan)
+        p2['dvigal_plastilin'] = True
+        return p2, {'svodka': {'na_linii_do': 0, 'na_linii_posle': 1, 'vsego': 5, 'tyanetsya': 1, 'otkat': 0}, 'steny': []}
+
+    monkeypatch.setattr(PLS, 'plastilin', shpion)
+    raw = pc.read_bytes()
+    assert TE.podtyazhka_sten(ctx, col, None, switch=sw, pl_switch=pls)
+    plan = json.loads(pc.read_text(encoding='utf-8'))
+    j = json.loads((pc.parent / 'podtyazhka.json').read_text(encoding='utf-8'))
+    assert (len(vyzovy) == 1) is zovut and plan.get('dvigal_plastilin', False) is zovut
+    assert (pc.parent / 'plastilin.json').is_file() is zovut
+    assert ('весь план мимо листа' in j['svodka']['prichiny']) is (dolya < P.load_rules()['ves_mimo_dolya_min'])
+    if zovut:
+        assert 'propusk' not in j['plastilin']
+    else:                                                               # план — ровно после подтяжки (на «мимо» она стен не трогает — вход побайтно)
+        assert j['plastilin'] == {'propusk': 'весь план мимо листа'} and pc.read_bytes() == raw
+
+
+def test_plastilin_ne_pri_mimo_vykl_v_pravilah():
+    assert P.load_rules()['vkl_plastilin_ne_pri_mimo'] is False
+
+
 def test_provodka_sboj_plan_kak_est(tmp_path):
     """Сбой (битый лист / нет привязки) → None, план побайтно."""
     TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
