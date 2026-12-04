@@ -333,3 +333,97 @@ def test_shirina_po_zameru_vse_shiroki_stena_stoit():
 def test_shirina_po_zameru_vyklyuchatel_v_pravilah():
     r0 = PL.load_rules()
     assert r0['pl_shirina_po_zameru'] is False and r0['pl_shirina_ne_bolee'] == 1.2
+
+
+# --- куски одной прямой едут вместе (T-20261203-14z, совет 172) ---
+KUSKI = (('w5a', (300, 0), (300, 200)), ('w5b', (300, 200), (300, 400)), ('w5c', (300, 400), (300, 600)))
+
+
+def _kuski_plan(tolshchiny=(15.0, 15.0, 15.0)):
+    p = _plan()
+    lv = p['levels'][0]
+    lv['walls'] = [w for w in lv['walls'] if w['id'] != 'w5'] + [{'id': i, 'from': list(a), 'to': list(b), 'kind': 'interior', 'thickness': t} for (i, a, b), t in zip(KUSKI, tolshchiny)]
+    return p
+
+
+def _kuski_sheet(linii):
+    """linii {id куска: (x начала, x конца) линии на листе, см}; куска нет в словаре — не нарисован. Остальные стены — как в _sheet."""
+    import cv2
+    from test_poisk_formy import SHAPE, WALLS, _px
+    img = np.full(SHAPE, 255, np.uint8)
+    segs = [(a, b) for wid, a, b in WALLS if wid != 'w5'] + [((linii[i][0], a[1]), (linii[i][1], b[1])) for i, a, b in KUSKI if i in linii]
+    for a, b in segs:
+        cv2.line(img, tuple(int(round(v)) for v in _px(a)), tuple(int(round(v)) for v in _px(b)), 0, 10, cv2.LINE_AA)
+    return img
+
+
+def _kuski(linii, vkl, plan=None, bez=(), **dop):
+    return PL.plastilin(plan or _kuski_plan(), _kuski_sheet(linii), FIT, dict(RP, pl_pryamaya_vmeste=vkl, pl_sled=False, **dop), Rp=_forma_rules(), bez=bez)
+
+
+def _xx(plan):
+    """x обоих концов трёх кусков, см."""
+    w = {q['id']: q for q in plan['levels'][0]['walls']}
+    return [w[i][e][0] for i, _a, _b in KUSKI for e in ('from', 'to')]
+
+
+def _krivizna(plan):
+    """наибольшее отклонение узлов кусков от прямой через крайние, см."""
+    x = _xx(plan)
+    y = [0, 200, 200, 400, 400, 600]
+    return max(abs(xi - (x[0] + (x[-1] - x[0]) * yi / 600.0)) for xi, yi in zip(x, y))
+
+
+def test_pryamaya_gorb_stoit():
+    """средний кусок на листе на 20 см правее, крайние на месте: без правила общий узел садится посередине и крайние куски косые, с правилом все стоят прямо."""
+    linii = {'w5a': (300, 300), 'w5b': (320, 320), 'w5c': (300, 300)}
+    p0, zh0 = _kuski(linii, False)
+    assert _krivizna(p0) > 4.0 and 'pryamye' not in zh0['svodka'], _xx(p0)
+    p1, zh1 = _kuski(linii, True)
+    assert max(abs(x - 300.0) for x in _xx(p1)) <= 1.0, _xx(p1)
+    pr = zh1['svodka']['pryamye']
+    assert pr['stoit'] == 1 and pr['srabotalo'] == 1, pr
+    assert next(r for r in zh1['steny'] if r['id'] == 'w5b')['status'] == 'gruppa_stoit'
+
+
+def test_pryamaya_bez_gorba_ne_trogaem():
+    """наклон лесенкой, уехал крайний, все уехали одинаково, виден только средний — итог тот же, что без правила: общий сдвиг не навязываем, наклон не выпрямляем."""
+    for linii in ({'w5a': (294, 304), 'w5b': (304, 314), 'w5c': (314, 324)}, {'w5a': (300, 300), 'w5b': (300, 300), 'w5c': (320, 320)},
+                  {'w5a': (315, 315), 'w5b': (315, 315), 'w5c': (315, 315)}, {'w5b': (315, 315)}):
+        p0, _ = _kuski(linii, False)
+        p1, zh1 = _kuski(linii, True)
+        assert _xx(p1) == _xx(p0), (linii, _xx(p0), _xx(p1))
+        pr = zh1['svodka']['pryamye']
+        assert pr['srabotalo'] == 0 and pr['grupp'] >= 1, (linii, pr)
+
+
+def test_pryamaya_stena_cheloveka_opora_gorba():
+    """крайние куски двигал человек (стоят), средний тянется на 15 см: прямая не гнётся."""
+    p1, zh1 = _kuski({'w5b': (315, 315)}, True, bez=('w5a', 'w5c'))
+    assert max(abs(x - 300.0) for x in _xx(p1)) <= 1.0, _xx(p1)
+    assert zh1['svodka']['pryamye']['srabotalo'] == 1
+
+
+def test_pryamaya_raznye_tolshchiny_i_ugly_ne_gruppa():
+    """куски разной толщины (разные полосы) и куски под углом больше 1° — не одна прямая; дуга цепочкой не набирается."""
+    def gruppy(segs, tolshchiny):
+        wcm = [np.array(s, float) for s in segs]
+        _c, idx = PL._uzly([(w[0], w[1]) for w in wcm], 4.0)
+        sts = [type('S', (), {'t_px': t})() for t in tolshchiny]
+        walls = [{'id': str(i)} for i in range(len(segs))]
+        return [sorted(m) for m in PL._pryamye(walls, wcm, sts, idx, RP)]
+    pryamo = (((0, 0), (0, 300)), ((0, 300), (0, 500)))
+    assert gruppy(pryamo, (10, 12)) == [[0, 1]]
+    assert gruppy(pryamo, (10, 30)) == []
+    assert gruppy((((0, 0), (0, 300)), ((0, 300), (6, 500))), (10, 10)) == []          # 1,7°
+    assert gruppy((((0, 0), (0, 300)), ((0, 320), (0, 500))), (10, 10)) == []          # нет общего узла
+    duga = (((0, 0), (0, 300)), ((0, 300), (3, 500)), ((3, 500), (9, 690)))             # шаги по ~0,9°, от первой — 1,8°
+    assert gruppy(duga, (10, 10, 10)) == [[0, 1]]
+    p1, zh1 = _kuski({'w5a': (300, 300), 'w5b': (320, 320), 'w5c': (300, 300)}, True, plan=_kuski_plan((15.0, 40.0, 15.0)))
+    assert not any('w5b' in g['steny'] for g in zh1['svodka']['pryamye']['spisok'])
+
+
+def test_pryamaya_vyklyuchateli_v_pravilah():
+    r0 = PL.load_rules()
+    assert r0['pl_pryamaya_vmeste'] is False
+    assert r0['pl_pryamaya_ugol_grad'] == 1.0 and r0['pl_pryamaya_tolshchina'] >= 1.0 and r0['pl_pryamaya_dopusk_cm'] > 0

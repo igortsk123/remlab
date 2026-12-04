@@ -19,7 +19,10 @@
    Под-выключатель `pl_sledom_proem` (действует только вместе с основным): так же — стена с проёмом любой доли, идущая «следом» без своей полосы (совет 167): иначе общий узел с наклонной соседкой поворачивал её вопреки сдвигу «следом».
    Куски без проёма не запираем: запертый обрубок прятал поворот ведущей стены от сторожа формы.
 6. `pl_shirina_po_zameru` (T-20261203-14q, совет 179/180): стене, ширину которой уверенно измерила подтяжка (`polosy`), пластилин не берёт полосу шире `pl_shirina_ne_bolee` × замера:
-   такая полоса выходит за измеренную грань и цепляет чужое (штриховку, соседнюю линию). Уже замера — как раньше. Ни одна ширина не проходит — стена стоит."""
+   такая полоса выходит за измеренную грань и цепляет чужое (штриховку, соседнюю линию). Уже замера — как раньше. Ни одна ширина не проходит — стена стоит.
+7. `pl_pryamaya_vmeste` (T-20261203-14z, совет 172): «горб» на прямой. Куски одной прямой с общим узлом (угол ≤ `pl_pryamaya_ugol_grad`, толщина того же порядка): средний кусок хочет
+   уйти поперёк дальше `pl_pryamaya_dopusk_cm`, а по обе стороны от него куски стоят на своих линиях (или заморожены человеком) — стоит вся группа: общий узел не «садится посередине»,
+   косых кусков нет. Прочее расхождение (крайний кусок, наклон, дуга) не трогаем: лист там и правда под углом. Общий сдвиг на группу не навязываем — с 14p и шириной он давал каскад откатов."""
 from __future__ import annotations
 
 import copy
@@ -261,11 +264,11 @@ def _bez_povorota(nl, sts, opens, R, pokrytie):
     return out
 
 
-def _derzhat_ugol(smesh, A, lam, idx, wcm, lock):
-    """смещения узлов, при которых стены lock не поворачиваются: (d_b − d_a)·n = 0. Ближайшие к найденным по весу линий узла (A + λ): узел со своей линией поперёк стены стоит на ней, узел без неё едет за ним."""
-    uzly = sorted({idx[(i, e)] for i in lock for e in (0, 1)})
+def _derzhat_ugol(smesh, A, lam, idx, wcm, lock, zhestko=()):
+    """смещения узлов, при которых стены lock не поворачиваются: (d_b − d_a)·n = 0, а у узлов zhestko [(узел, нормаль, см)] смещение поперёк — заданное. Ближайшие к найденным по весу линий узла (A + λ): узел со своей линией поперёк стены стоит на ней, узел без неё едет за ним."""
+    uzly = sorted({idx[(i, e)] for i in lock for e in (0, 1)} | {j for j, _nn, _v in zhestko})
     poz = {j: q for q, j in enumerate(uzly)}
-    m, c = 2 * len(uzly), len(lock)
+    m, c = 2 * len(uzly), len(lock) + len(zhestko)
     K = np.zeros((m, m))
     C = np.zeros((c, m))
     d0 = np.concatenate([smesh[j] for j in uzly])
@@ -277,10 +280,93 @@ def _derzhat_ugol(smesh, A, lam, idx, wcm, lock):
         for e, znak in ((0, -1.0), (1, 1.0)):
             q = poz[idx[(i, e)]]
             C[row, 2 * q:2 * q + 2] += znak * nn
+    v = np.zeros(c)
+    for row, (j, nn, znach) in enumerate(zhestko, len(lock)):
+        C[row, 2 * poz[j]:2 * poz[j] + 2] = nn
+        v[row] = znach
     kkt = np.block([[K, C.T], [C, np.zeros((c, c))]])
-    d = np.linalg.lstsq(kkt, np.concatenate([K @ d0, np.zeros(c)]), rcond=None)[0][:m]
+    d = np.linalg.lstsq(kkt, np.concatenate([K @ d0, v]), rcond=None)[0][:m]
     out = smesh.copy()
     out[uzly] = d.reshape(-1, 2)
+    return out
+
+
+def _pryamye(walls, wcm, sts, idx, R):
+    """группы кусков одной прямой [[номер самой длинной, …]]: общий узел (цепочкой), угол к самой длинной ≤ pl_pryamaya_ugol_grad (дуга цепочкой не набирается),
+    толщины отличаются не больше чем в pl_pryamaya_tolshchina раз (иначе это разные полосы листа)."""
+    ang = [math.degrees(math.atan2(*(w[1] - w[0])[::-1])) % 180.0 for w in wcm]
+    po_dline = sorted(range(len(walls)), key=lambda i: -float(np.hypot(*(wcm[i][1] - wcm[i][0]))))
+    vzyaty, out = set(), []
+    for i in po_dline:
+        if i in vzyaty:
+            continue
+        m = [i]
+        vzyaty.add(i)
+        while True:
+            uzly = {idx[(a, e)] for a in m for e in (0, 1)}
+            new = [j for j in po_dline if j not in vzyaty and {idx[(j, 0)], idx[(j, 1)]} & uzly
+                   and abs((ang[i] - ang[j] + 90.0) % 180.0 - 90.0) <= float(R['pl_pryamaya_ugol_grad'])
+                   and max(sts[i].t_px, sts[j].t_px) <= min(sts[i].t_px, sts[j].t_px) * float(R['pl_pryamaya_tolshchina'])]
+            if not new:
+                break
+            m += new
+            vzyaty.update(new)
+        if len(m) > 1:
+            out.append(m)
+    return out
+
+
+def _reshit_pryamuyu(m, nl, sts, walls, wcm, topx, R):
+    """«горб» на прямой из кусков m: кусок обоими концами хочет уйти поперёк дальше pl_pryamaya_dopusk_cm (см плана) в одну сторону, а и до, и после него вдоль прямой есть куски,
+    стоящие на месте (хотения в допуске, или стена человека). → решение 'stoit' для всей группы; горба нет — None (группу не трогаем)."""
+    ref = m[0]
+    u = (wcm[ref][1] - wcm[ref][0]) / max(float(np.hypot(*(wcm[ref][1] - wcm[ref][0]))), 1e-9)
+    nn, _ = _n_cm(sts[ref], wcm[ref], topx)
+    dop = float(R['pl_pryamaya_dopusk_cm'])
+    golosa, na_meste, hotyat, v = [], [], [], []
+    for i in m:
+        r = nl[i]
+        t = float(((wcm[i][0] + wcm[i][1]) / 2.0 - wcm[ref][0]) @ u)
+        if r['status'] == 'zamorozhena':
+            na_meste.append(t)
+        if r['status'] not in ('na_linii', 'tyanetsya'):
+            continue
+        ni, cm_px = _n_cm(sts[i], wcm[i], topx)
+        znak = 1.0 if float(ni @ nn) >= 0 else -1.0
+        golosa.append(i)
+        dv = [znak * r['da'] * cm_px, znak * r['db'] * cm_px]
+        v += dv
+        if max(abs(x) for x in dv) <= dop:
+            na_meste.append(t)
+        elif min(dv) > dop or max(dv) < -dop:
+            hotyat.append(t)
+    if not any(any(q < t for q in na_meste) and any(q > t for q in na_meste) for t in hotyat):
+        return None
+    return {'steny': [walls[i].get('id') for i in m], 'nomera': m, 'golosa': golosa, 'n': nn, 'p0': wcm[ref][0], 'razmah_cm': round(float(max(v) - min(v)), 1), 'resh': 'stoit'}
+
+
+def _po_pryamoj(G, nl):
+    """группа стоит: хотения кусков обнуляются; хотевшие ехать — status 'gruppa_stoit' (нулевая цель узла)."""
+    for i in G['nomera']:
+        nl[i]['pryamaya'] = G['nomer']
+        nl[i]['pryamaya_resh'] = G['resh']
+    for i in G['golosa']:
+        r = nl[i]
+        if not (r['da'] or r['db']):
+            continue
+        r.update(da_svoj=float(r['da']), db_svoj=float(r['db']), status_do_pryamoj=r['status'], da=0.0, db=0.0,
+                 status='na_linii' if r['status'] == 'na_linii' else 'gruppa_stoit')
+
+
+def _uzly_pryamyh(pryamye, cent, idx):
+    """[(узел, нормаль, см)] — каждый узел группы стоит на прямой самой длинной её стены. Общий узел двух соосных групп (разные толщины) держит та, что длиннее (раньше в списке)."""
+    out, est = [], []
+    for G in pryamye:
+        for j in sorted({idx[(i, e)] for i in G['nomera'] for e in (0, 1)}):
+            if any(q == j and abs(float(n_ @ G['n'])) > 0.99 for q, n_ in est):
+                continue
+            est.append((j, G['n']))
+            out.append((j, G['n'], float((G['p0'] - cent[j]) @ G['n'])))
     return out
 
 
@@ -337,6 +423,17 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
             pokr = {s_.get('id'): (s_.get('polosa_zamer') or {}).get('pokrytie') for s_ in polosy or [] if s_.get('uroven', 0) == li}
             lock = _bez_povorota(nl, sts, opens, R, pokr)
             zh['svodka']['bez_povorota'] = zh['svodka'].get('bez_povorota', 0) + len(lock)
+        cent, idx = _uzly([(w[0], w[1]) for w in wcm], cl)
+        pryamye, gruppy = [], []
+        if R.get('pl_pryamaya_vmeste') is True:         # куски одной прямой с общим узлом — одно решение (до «следом»: наружу уходит уже согласованный сдвиг)
+            gruppy = _pryamye(walls, wcm, sts, idx, R)
+            for m in gruppy:
+                G = _reshit_pryamuyu(m, nl, sts, walls, wcm, topx, R)
+                if G is None:
+                    continue
+                G['nomer'] = len(pryamye)
+                _po_pryamoj(G, nl)
+                pryamye.append(G)
         if R.get('pl_sled') is True:
             _sledom(nl, sts, walls, s, R)
         if R.get('vkl_pl_proem_bez_povorota') is True and R.get('pl_sledom_proem') is True:       # «следом» с проёмом без своей полосы: сдвиг соседа — без поворота от общего узла
@@ -351,7 +448,6 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
         sv['nejasno'] += sum(1 for r in nl if r['status'] == 'nejasno')
         sv['bez_linii'] += sum(1 for r in nl if r['status'] in ('net_linii', 'korotkaya', 'zamorozhena'))
         sv['otsev_tolshchina'] = sum(1 for r in nl if r.get('otsev_tolshchina'))     # кандидаток отсеяно по толщине (владелец TG 3432)
-        cent, idx = _uzly([(w[0], w[1]) for w in wcm], cl)
         otkat = {}
         topx_f = topx
         for krug in range(int(R['pl_otkat_max']) + 1):
@@ -362,7 +458,7 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
             bvec = [np.zeros(2) for _ in cent]
             nw = [0] * len(cent)
             for i, r in enumerate(nl):
-                if r['status'] not in ('na_linii', 'tyanetsya', 'sledom') or walls[i].get('id') in otkat:
+                if r['status'] not in ('na_linii', 'tyanetsya', 'sledom', 'gruppa_stoit') or walls[i].get('id') in otkat:
                     continue
                 st = sts[i]
                 nn, cm_px = _n_cm(st, wcm[i], topx)
@@ -390,10 +486,11 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
                 break
             if R.get('pl_garmonika') is True:                # узлы без своих линий идут за соседями по стенам (среднее по соседям: короткая стена у сдвинутого угла едет, а не поворачивается)
                 smesh = _garmonika(len(cent), idx, n, smesh, imeet)
-            if lock:                                         # проём без своей полосы: оба конца — один сдвиг поперёк, остальные свободные узлы заново идут за соседями
-                smesh = _derzhat_ugol(smesh, A, lam, idx, wcm, lock)
+            zhestko = _uzly_pryamyh([G for G in pryamye if G['resh'] != 'otpushchena'], cent, idx)
+            if lock or zhestko:                              # проём без своей полосы: оба конца — один сдвиг поперёк; куски одной прямой: узлы на ней; остальные свободные узлы заново идут за соседями
+                smesh = _derzhat_ugol(smesh, A, lam, idx, wcm, lock, zhestko)
                 imeet = imeet.copy()
-                imeet[[idx[(i, e)] for i in lock for e in (0, 1)]] = True
+                imeet[[idx[(i, e)] for i in lock for e in (0, 1)] + [j for j, _n, _v in zhestko]] = True
                 if R.get('pl_garmonika') is True:
                     smesh = _garmonika(len(cent), idx, n, smesh, imeet)
             if R.get('pl_garmonika') is True:
@@ -443,6 +540,18 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
                         r['povorot_vozvraschen'] = True
                         sv['bez_povorota_snyat'] = sv.get('bez_povorota_snyat', 0) + 1
             sv['otkat'] += 1
+            for G in pryamye:                    # сторож жалуется на кусок стоящей прямой — прямую отпускаем (узлы свободны, хотения остаются нулевыми)
+                if wid in G['steny'] and G['resh'] != 'otpushchena':
+                    G['resh'] = 'otpushchena'
+                    for i in G['nomera']:
+                        nl[i]['pryamaya_resh'] = G['resh']
+        if R.get('pl_pryamaya_vmeste') is True:
+            pr = sv.setdefault('pryamye', {'grupp': 0, 'srabotalo': 0, 'stoit': 0, 'otpushchena': 0, 'spisok': []})
+            pr['grupp'] += len(gruppy)
+            for G in pryamye:
+                pr[G['resh']] += 1
+                pr['srabotalo'] += 1
+                pr['spisok'].append({'steny': G['steny'], 'resh': G['resh'], 'razmah_cm': G['razmah_cm'], 'izmeneny': [walls[i].get('id') for i in G['nomera'] if 'da_svoj' in nl[i]]})
         for i, r in enumerate(nl):
             zh['steny'].append(dict(id=walls[i].get('id'), **{kl: (round(v, 2) if isinstance(v, float) else v) for kl, v in r.items()}))
     sv = zh['svodka']
@@ -478,7 +587,7 @@ def _sledom(nl, sts, walls, s, R):
     for _ in range(n):                                              # цепочка: кусок, получивший сдвиг, передаёт его дальше
         novye = {}
         for i in range(n):
-            if nl[i]['status'] not in ('net_linii', 'korotkaya', 'nejasno'):
+            if nl[i]['status'] not in ('net_linii', 'korotkaya', 'nejasno') or nl[i].get('pryamaya') is not None:      # кусок прямой — по решению группы
                 continue
             best = None
             for j in src:
