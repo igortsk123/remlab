@@ -568,6 +568,7 @@ def test_provodka_plastilin_ne_pri_mimo(tmp_path, monkeypatch, vkl, dolya, zovut
     import plastilin as PLS
     TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
     _kak_skan(ctx.sheet)
+    _mesto(monkeypatch)
     fp.write_text(json.dumps(dict(json.loads(fp.read_text(encoding='utf-8')), inliers_share_le_3px=dolya)), encoding='utf-8')
     sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_plastilin_ne_pri_mimo=vkl)), encoding='utf-8')
     pls = tmp_path / 'plastilin-on.json'
@@ -602,6 +603,19 @@ def _kak_skan(sheet):
     """Края линий мягкие, как на скане: на листе ровно из двух тонов порог Оцу подгонки даёт пустую маску чернил."""
     import cv2
     assert cv2.imwrite(str(sheet), cv2.GaussianBlur(cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE), (3, 3), 0))
+
+
+def _mesto(monkeypatch, est=True, prichina=None):
+    """Мерка по граням подменена (её саму проверяет test_mesto_plana): → список планов, на которых звали."""
+    import mesto_plana as MP
+    zvali = []
+
+    def merka(plan, sheet, fit, snap_dir, out_dir, py=None, timeout_s=900):
+        zvali.append(plan)
+        return {'est': est, 'prichina': prichina, 'na_linii': None, 'po_granyam': None, 'pokryto': None, 'pokryto_v_zone': None}
+
+    monkeypatch.setattr(MP, 'mesto_po_granyam', merka)
+    return zvali
 
 
 # привязка листа с пустой маской, как пишет vetka_fit.not_verified (пример — лист 067): ни масштаба, ни чисел качества
@@ -669,6 +683,7 @@ def test_provodka_dopusk_mesta_3d_i_povorot(tmp_path, monkeypatch, vkl, vid, ugo
     import vypryamlenie as VYP
     TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
     _kak_skan(ctx.sheet)
+    _mesto(monkeypatch)
     fit = dict(json.loads(fp.read_text(encoding='utf-8')), inliers_share_le_3px=1.0)
     fp.write_text(json.dumps(fit), encoding='utf-8')
     if vid:
@@ -696,6 +711,49 @@ def test_provodka_dopusk_mesta_3d_i_povorot(tmp_path, monkeypatch, vkl, vid, ugo
         assert not vyzovy and pc.read_bytes() == raw and j['plastilin'] == {'propusk': prichina} and j['svodka']['prichiny'].get(prichina), j['svodka']
     else:
         assert len(vyzovy) == 1 and 'propusk' not in j['plastilin'] and res['svodka']['podtyanuto'] >= 1, j['svodka']
+
+
+@pytest.mark.parametrize('vkl,est,prichina,zapret', [
+    (True, False, 'мимо: на линиях 0.10', 'место не подтверждено: мимо: на линиях 0.10'),
+    (True, None, 'измерить нельзя: сбой замера', 'измерить нечем: измерить нельзя: сбой замера'),
+    (True, True, None, None),
+    (False, False, 'мимо', None),
+])
+def test_provodka_dopusk_mesta_merka(tmp_path, monkeypatch, vkl, est, prichina, zapret):
+    """Мерка по граням на плане ДО правок: «мимо» и «измерить нельзя» — стены стоят; «легло» — подтяжка как раньше; ВЫКЛ — мерка не зовётся вовсе."""
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    _kak_skan(ctx.sheet)
+    zvali = _mesto(monkeypatch, est, prichina)
+    fp.write_text(json.dumps(dict(json.loads(fp.read_text(encoding='utf-8')), inliers_share_le_3px=1.0)), encoding='utf-8')
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_plastilin_ne_pri_mimo=vkl)), encoding='utf-8')
+    raw = pc.read_bytes()
+    res = TE.podtyazhka_sten(ctx, col, None, switch=sw)
+    j = json.loads((pc.parent / 'podtyazhka.json').read_text(encoding='utf-8'))
+    assert zvali == ([json.loads(raw)] if vkl else [])
+    if zapret:
+        assert res['svodka']['podtyanuto'] == 0 and pc.read_bytes() == raw and j['svodka']['prichiny'].get(zapret), j['svodka']
+    else:
+        assert res['svodka']['podtyanuto'] >= 1, j['svodka']
+
+
+@pytest.mark.parametrize('prinyat_poisk', [True, False])
+def test_provodka_ostatok_pereschitan_posle_poiska(tmp_path, monkeypatch, prinyat_poisk):
+    """Принят поиск — старый остаток прежнего положения не говорит «мимо» (пересчитан по плану на этом листе); без поиска остаток привязки как есть."""
+    import vypryamlenie as VYP
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    _kak_skan(ctx.sheet)
+    _mesto(monkeypatch)
+    fit = dict(json.loads(fp.read_text(encoding='utf-8')), inliers_share_le_3px=1.0, residual_median_px=50.0)
+    fp.write_text(json.dumps(fit), encoding='utf-8')
+    if prinyat_poisk:
+        def prinyat(plan, g, fit_, Rv=None, rabota=None):
+            return {'g2': g, 'fit_g2': dict(fit_), 'sheet2': ctx.sheet, 'fit2': dict(fit_, podobie={'start_phi': 0}), 'poisk_info': {}}
+        prinyat.prichina = None
+        monkeypatch.setattr(VYP, 'poisk_dlya_shaga1', prinyat)
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_plastilin_ne_pri_mimo=True)), encoding='utf-8')
+    res = TE.podtyazhka_sten(ctx, col, None, switch=sw)
+    mimo = res['svodka']['prichiny'].get('весь план мимо листа')
+    assert (not mimo and res['svodka']['podtyanuto'] >= 1) if prinyat_poisk else (mimo and res['svodka']['podtyanuto'] == 0), res['svodka']
 
 
 def test_provodka_privyazka_bez_masshtaba_067(tmp_path):

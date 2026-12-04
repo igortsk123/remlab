@@ -2711,9 +2711,10 @@ def podtyazhka_vkl(path: Path | None = None) -> tuple:
     return (R.get('vkl_a') is True, R.get('vkl_b') is True) if isinstance(R, dict) else (False, False)
 
 
-def dopusk_mesta(PT, wd, g, fit: dict, poisk: dict | None, R: dict) -> str | None:
+def dopusk_mesta(PT, ctx, plan: dict, g, sheet, fit: dict, poisk: dict | None, R: dict, rabota: Path) -> str | None:
     """Допуск места (план try-mesto-plana-01 Ш0, совет 193; T-20261204-21): одна причина «стены не двигать» ДО любой правки — для шага 1 и пластилина; None — двигать можно.
-    «Мимо листа» / измерить нечем (`podtyazhka.nelzya_dvigat`) · лист — 3D-картинка (вид из голоса читателя, `NE_PLAN_ZHURNAL`) · поиск формы положил план с поворотом на 90/180/270°.
+    «Мимо листа» / измерить нечем (`podtyazhka.nelzya_dvigat`) · лист — 3D-картинка (вид из голоса читателя, `NE_PLAN_ZHURNAL`) · поиск формы положил план с поворотом на 90/180/270° ·
+    мерка по граням на плане ДО правок стен (`etazhi/mesto_plana.mesto_po_granyam`, T-20261204-19; своя папка rabota) сказала «мимо» или «измерить нельзя».
     Выключатель `vkl_plastilin_ne_pri_mimo` ВЫКЛ — всегда None и ничего не читает."""
     if R.get('vkl_plastilin_ne_pri_mimo') is not True:
         return None
@@ -2721,7 +2722,7 @@ def dopusk_mesta(PT, wd, g, fit: dict, poisk: dict | None, R: dict) -> str | Non
     if why:
         return why
     try:
-        vid = (json.loads((Path(wd) / NE_PLAN_ZHURNAL).read_text(encoding='utf-8')).get('chitatel_plan') or {}).get('kind')
+        vid = (json.loads((Path(ctx.wd) / NE_PLAN_ZHURNAL).read_text(encoding='utf-8')).get('chitatel_plan') or {}).get('kind')
     except (OSError, ValueError, AttributeError):              # читатель не отвечал — признака 3D нет
         vid = None
     if vid == 'render_3d':
@@ -2729,6 +2730,12 @@ def dopusk_mesta(PT, wd, g, fit: dict, poisk: dict | None, R: dict) -> str | Non
     ugol = ((((poisk or {}).get('fit2') or {}).get('podobie') or {}).get('start_phi') or 0) % 360
     if ugol:
         return 'место не подтверждено: поиск формы повернул план на %d°' % ugol
+    import mesto_plana as MP                                  # самая дорогая проверка (свой процесс замера) — последней
+    m = MP.mesto_po_granyam(plan, sheet, fit, getattr(ctx, 'vdir', None), rabota, py=getattr(ctx, 'py', None))
+    if m['est'] is None:
+        return 'измерить нечем: %s' % m['prichina']
+    if not m['est']:
+        return 'место не подтверждено: %s' % m['prichina']
     return None
 
 
@@ -2794,8 +2801,14 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         except Exception as e:  # noqa: BLE001
             poisk = None
             log('подтяжка стен: поиск формы сбой %s: %s — шаг 1 как раньше' % (type(e).__name__, e))
+        zapret = None
+        if R.get('vkl_plastilin_ne_pri_mimo') is True:        # допуск места (T-20261204-21 / -19): после принятого поиска остаток — по плану на выправленном листе, не старый
+            with zamer(ctx, 'dopusk_mesta'):
+                if poisk:
+                    import mesto_plana as MP
+                    fit_pt = MP.fit_s_ostatkom(plan, g_pt, fit_pt)
+                zapret = dopusk_mesta(PT, ctx, plan, g_pt, sheet_pt, fit_pt, poisk, R, pc.parent / 'dopusk-mesta')
         t_pt = time.time()
-        zapret = dopusk_mesta(PT, ctx.wd, g_pt, fit_pt, poisk, R)
         plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt, zapret=zapret)
         log('подтяжка стен: замер и подтяжка %.1f с (потоков на полосы: %s)' % (time.time() - t_pt, R.get('polosa_potokov') or 1))
         plast = None
