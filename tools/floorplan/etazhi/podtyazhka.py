@@ -127,6 +127,20 @@ def ves_mimo(fit: dict, R: dict) -> str | None:
     return None
 
 
+def nelzya_dvigat(fit: dict, g, R: dict) -> str | None:
+    """Общий запрет шага 1 и пластилина (T-20261204-21, TG 4824/4826, 4846/4847): «мимо листа»; при `vkl_plastilin_ne_pri_mimo` — ещё и когда измерить нечем
+    (у привязки нет чисел качества или маска чернил пуста по порогу самой подгонки, vetka_fit.EMPTY_INK_PX). ВЫКЛ — ровно ves_mimo."""
+    why = ves_mimo(fit, R)
+    if why or R.get('vkl_plastilin_ne_pri_mimo') is not True:
+        return why
+    if fit.get('inliers_share_le_3px') is None and fit.get('residual_median_px') is None:
+        return 'измерить нечем: у привязки нет чисел качества'
+    vf = _vf()
+    if int(vf.ink_mask(g).sum()) < vf.EMPTY_INK_PX:
+        return 'измерить нечем: чернил на листе почти нет'
+    return None
+
+
 def privyazka_ne_goditsya(plan, fit, ink, R) -> dict | None:
     """сторож привязки (директор 01.12, T-20261201-razmytaya-polosa; 015850/041610 — план 20 px в тёмном крае скана): None — годна; иначе {'prichina', числа}.
     (а) рамка плана в px < `privyazka_dolya_lista_min` площади листа; (б) вырожденная подгонка — остаток < `privyazka_ostatok_min_px` при доле на чернилах 1,0;
@@ -1556,8 +1570,9 @@ def menshij_povorot(p, a0, b0, dolya):
                                 ugol_deg=round(float(pv["ugol_deg"]) * dolya, 2), ugol_polnyj_deg=pv["ugol_deg"]), forma_dolya_povorota=dolya)
 
 
-def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=None, ishodnyj=None):
+def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=None, ishodnyj=None, zapret=None):
     """См. модуль. → (план — тот же объект, если ничего не подтянуто; журнал {'steny': [...], 'svodka': {...}}).
+    zapret — причина «стены не двигать» (все стены «оставлены» с ней); None — как обычно.
     klassy — {id стены: класс overlay/walls.csv}: ветка вида (`vkl_b_vida`) берёт только стены «на линии»; None — все.
     sheet — путь листа (Б-полоса увеличивает его так же, как перед моделью; нет — серый g).
     ishodnyj — исходный план Клода, если plan — уже подтянутый (повторный прогон): σ и перо листа Б-полосы — по нему (директор 01.12)."""
@@ -1573,7 +1588,7 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
     TC = TC or TL.load_cfg()
     k = UNIT.get(plan.get('units', 'cm'), 1.0)
     topx, s = TL.to_px_fn(fit)
-    miss = ves_mimo(fit, R)
+    miss = zapret or nelzya_dvigat(fit, g, R)              # zapret — допуск места из места вызова (try_etazhi.dopusk_mesta)
     if not miss and (R.get('vkl_shag0') is True or R.get('vkl_b_polosa') is True):     # сторож привязки — при новых выключателях (ВЫКЛ — прежнее)
         bad = privyazka_ne_goditsya(plan, fit, _vf().ink_mask(g), R)
         if bad:
