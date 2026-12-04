@@ -166,6 +166,9 @@
     памяти в ближайшие eta_max_min (20) мин, когда держатели уйдут в срок: у кого есть замеры типа — медиана держания минус уже держит; без замеров —
     «в окне», пока держит меньше окна, иначе неизвестно. Не пройдёт (все долгие/просрочены) — обгон открыт, мелкие, проходящие по факту, идут (строка
     журнала «обгон открыт …»); голова не голодает — слот, который освободится, и так берёт она первой. HEAVY_SLOT_HEAD_ETA=0 — как до T-74.
+  * ФОНОВАЯ ГОЛОВА (T-20261204-28; `rules/heavy-slot.json` → `background`): тип из списка (подогрев `warm-prep` — результата никто не ждёт) закрывает обгон только пока ждёт меньше
+    close_max_min (30); дальше мелкие идут мимо, как при «не пройдёт в окно». 04.12 такой подогрев (8 ГБ) стоял головой, а старение сделало его «старшим классом».
+    `--status` показывает то же решение, что и обгон (`bypass_state`): раньше строка «закрыт» считалась по одним минутам ожидания и врала при открытом по прогнозу обгоне.
 Переменные (для самопроверки и особых случаев): HEAVY_SLOT_DIR (замок и состояние, по умолчанию ~/.cache/remlab-heavy-slot —
 одинаково в кроне и в сессии, не в репо), HEAVY_SLOT_LOG, HEAVY_SLOT_MEMINFO (подмена /proc/meminfo), HEAVY_SLOT_POLL (с, 30),
 HEAVY_SLOT_REPORT (строка «ждёт» в журнал раз в N с, 300), HEAVY_SLOT_YIELD, HEAVY_SLOT_MAX_YIELDS, HEAVY_SLOT_SLOTS,
@@ -1122,6 +1125,26 @@ def head_cfg() -> dict:
     return cfg
 
 
+BACKGROUND_DEFAULTS = {'close_max_min': 30.0}
+
+
+def background_cfg() -> dict:
+    """ФОНОВАЯ ГОЛОВА (T-20261204-28) — `rules/heavy-slot.json` → `background`: types — типы задач, результата которых прямо сейчас никто не ждёт (подогрев `warm-prep`);
+    close_max_min — дольше стольких минут ожидания такая голова обгон не закрывает (0 — не закрывает никогда). HEAVY_SLOT_BG_CLOSE_MAX_MIN перебивает."""
+    cfg = _rules_section('background', BACKGROUND_DEFAULTS)
+    types = ['warm-prep']
+    try:
+        with open(os.environ.get('HEAVY_SLOT_RULES') or RULES_FILE, encoding='utf-8') as f:
+            t = (json.load(f).get('background') or {}).get('types')
+        if isinstance(t, list):
+            types = [str(x) for x in t]
+    except (OSError, ValueError, AttributeError):
+        pass
+    cfg['types'] = set(types)
+    cfg['close_max_min'] = _env_f('HEAVY_SLOT_BG_CLOSE_MAX_MIN', cfg['close_max_min'])
+    return cfg
+
+
 def prio_cfg() -> dict:
     """ПРИОРИТЕТ ЗАКАЗА И ГОЛОВА СТАРШЕГО КЛАССА (T-20261125-90) — `rules/heavy-slot.json` → `priority`: order_class — класс заказа покупателя («Фото по кнопке»);
     hold_min_prio — голова этого класса и выше не обгоняется младшими (0 — выключено); hold_max_wait_min — сколько держим обгон закрытым; driver_warn_s — с какого держания
@@ -1144,6 +1167,27 @@ def _head_kv(d: str, live: list, who: str) -> dict:
     if h1.get('stage') == 'память' and h1.get('label') == who and is_held(1):
         return h1
     return live[0][2] if live else {}
+
+
+def bypass_state(d: str, n: int, live: list, who: str, waited: float, mcls: int, res_only: bool = False) -> tuple[str, str]:
+    """ОДНО решение обгона — для `backfill()` и для `--status` (T-20261204-28: `--status` писал «обгон закрыт» по одним минутам ожидания, а настоящий обгон по прогнозу был открыт).
+    Для ожидающего класса mcls при голове `who`, ждущей `waited` секунд → (код, пояснение):
+    senior — закрыт для младших: голова старшего класса копит память; closed — закрыт защитой головы; open — окно HEAVY_SLOT_BACKFILL_MIN не вышло (или свободен только резерв пробы);
+    open_eta — открыт: голова по замерам не пройдёт в окно; open_bg — открыт: фоновая голова ждёт дольше своего предела."""
+    hkv = _head_kv(d, live, who)
+    bg = background_cfg()
+    typ = hkv.get('type') or task_type(who)
+    if typ in bg['types'] and waited >= bg['close_max_min'] * 60:
+        return 'open_bg', f"фоновая задача «{typ}» (результата никто не ждёт) закрывает обгон не дольше {bg['close_max_min']:g} мин"
+    lim, pc = backfill_s(), prio_cfg()
+    hcls = _cls(hkv, time.time(), prio_age_s())
+    if (pc['hold_min_prio'] > 0 and hcls >= pc['hold_min_prio'] and mcls < hcls and waited < pc['hold_max_wait_min'] * 60
+            and _head_eta(d, n, live, who)[0] is not None):
+        return 'senior', f"класс {hcls} старше {mcls}, ждёт {waited / 60:.0f} мин из {pc['hold_max_wait_min']:g}"
+    if waited < lim or res_only:
+        return 'open', ''
+    eta, why = _head_eta(d, n, live, who)
+    return ('open_eta', why) if eta is None else ('closed', '')
 
 
 def overrun_cfg() -> dict:
@@ -1814,25 +1858,22 @@ def heavy_slot(label: str, min_gb: float = 6.0, timeout: float | None = None, no
             who, waited = _head_wait(d, live)
             # T-20261125-90 (25.11 заказы «Фото по кнопке» стояли 20+ мин — мелкие обычные их обгоняли, освобождённая память уходила им): голова класса ≥ hold_min_prio
             # не обгоняется младшими, пока по замерам пройдёт в окно (_head_eta не None) и ждёт не дольше hold_max_wait_min; память копится под неё. Тот же класс — как прежде.
-            pc = prio_cfg()
-            hcls, mcls = _cls(_head_kv(d, live, who), time.time(), prio_age_s()), _cls(me, time.time(), prio_age_s())
-            if (pc['hold_min_prio'] > 0 and hcls >= pc['hold_min_prio'] and mcls < hcls and waited < pc['hold_max_wait_min'] * 60
-                    and _head_eta(d, n, live, who)[0] is not None):
+            mcls = _cls(me, time.time(), prio_age_s())
+            state, swhy = bypass_state(d, n, live, who, waited, mcls, res_only)
+            if state == 'senior':
                 if not said_hold:
-                    note(f'не обгоняю голову {who} (класс {hcls} старше моего {mcls}, ждёт {waited / 60:.0f} мин из {pc["hold_max_wait_min"]:g}): память копится под неё')
+                    note(f'не обгоняю голову {who} ({swhy}): память копится под неё')
                     said_hold = True
                 return 0
-            eta = _head_eta(d, n, live, who) if waited >= lim and not res_only else (0.0, '')
-            if waited >= lim and not res_only and eta[0] is None:   # Б (T-20261125-74): голова по замерам не пройдёт в окно — закрывать нечем, мелкие идут
-                if not said_open:
-                    note(f'обгон открыт, хотя голова {who} ждёт {waited / 60:.0f} мин (≥ {lim / 60:g}): {eta[1]}')
-                    said_open = True
-            elif waited >= lim and not res_only:
+            if state == 'closed':
                 if not said_closed:
                     note(f'обгон закрыт: голова {who} ждёт {waited / 60:.0f} мин (≥ {lim / 60:g}) — новые не стартуют, '
                          f'слоты стекают к ней; жду по очереди')
                     said_closed = True
                 return 0
+            if state in ('open_eta', 'open_bg') and waited >= lim and not said_open:   # Б (T-20261125-74): закрывать нечем или незачем — мелкие идут
+                note(f'обгон открыт, хотя голова {who} ждёт {waited / 60:.0f} мин (≥ {lim / 60:g}): {swhy}')
+                said_open = True
             # ядра (T-20261111-17): обгоняет только тот, кто проходит и по ядрам; впереди проходящий — и по памяти, и по
             # ядрам (класс ≥ 1 бюджет ядер не ждёт; шире бюджета при держателях не проходит никогда — ждёт слот 1).
             # Ядра — до памяти (T-75): доля памяти держателей — PSS их деревьев, дорого
@@ -2362,15 +2403,24 @@ def status(out=sys.stdout) -> int:
         lim, (who, w) = backfill_s(), _head_wait(d, live)
         if lim <= 0:
             pr('ОБГОН: выключен (HEAVY_SLOT_BACKFILL_MIN ≤ 0) — строго по порядку прихода')
-        elif who and w >= lim:
-            pr(f'ОБГОН: обгон закрыт: голова {who} ждёт {w / 60:.0f} мин (≥ {lim / 60:g}) — новые не стартуют, слоты стекают к ней')
         elif who:
-            pr(f'ОБГОН: открыт — голова {who} ждёт {w / 60:.0f} мин из {lim / 60:g}; не проходит по памяти или ядрам — свободный '
-               'дополнительный слот берёт следующий, кто проходит')
-        if who:
-            pcs, hcl = prio_cfg(), _cls(_head_kv(d, live, who), time.time(), prio_age_s())
-            if pcs['hold_min_prio'] > 0 and hcl >= pcs['hold_min_prio']:
-                pr(f'ГОЛОВА СТАРШЕГО КЛАССА: {who} (класс {hcl}) — младшие её не обгоняют до {pcs["hold_max_wait_min"]:g} мин ожидания, память копится под неё '
+            hcl = _cls(_head_kv(d, live, who), time.time(), prio_age_s())
+            try:                       # то же решение, что у backfill: для равного по классу (общая строка) и для обычного (класс 0)
+                state, swhy = bypass_state(d, n, live, who, w, hcl)
+                junior = bypass_state(d, n, live, who, w, 0)[0] if hcl > 0 else state
+            except (OSError, RuntimeError) as e:
+                state, swhy, junior = '', f'{e}', ''
+            if state == 'closed':
+                pr(f'ОБГОН: обгон закрыт: голова {who} ждёт {w / 60:.0f} мин (≥ {lim / 60:g}) — новые не стартуют, слоты стекают к ней')
+            elif state in ('open_eta', 'open_bg') and w >= lim:
+                pr(f'ОБГОН: открыт, хотя голова {who} ждёт {w / 60:.0f} мин (≥ {lim / 60:g}): {swhy}')
+            elif state:
+                pr(f'ОБГОН: открыт — голова {who} ждёт {w / 60:.0f} мин из {lim / 60:g}; не проходит по памяти или ядрам — свободный '
+                   'дополнительный слот берёт следующий, кто проходит')
+            else:
+                pr(f'ОБГОН: не посчитать ({swhy})')
+            if junior == 'senior':
+                pr(f'ГОЛОВА СТАРШЕГО КЛАССА: {who} (класс {hcl}) — младшие её не обгоняют до {prio_cfg()["hold_max_wait_min"]:g} мин ожидания, память копится под неё '
                    '(`rules/heavy-slot.json` → priority)')
     try:
         pr(f'ПАМЯТЬ: свободно {mem_available_gb():.1f} ГБ')

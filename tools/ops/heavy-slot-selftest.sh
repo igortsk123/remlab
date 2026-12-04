@@ -652,11 +652,11 @@ mem 8
 mem 7
 echo "bf-h 2" >> "$HEAVY_SLOT_MEM_STUB"          # держатель 4 ГБ уже взял 2: место следующим 7 − (4 − 2) − 1,5 = 3,5
 bf_case() {   # <имя>: bf-h (порог 4) держит до флага go-<имя>; голова <имя>-a (6) встала первой; хвост <имя>-b (2) — за ней
-  local f=$1
+  local f=$1 h=${2:-$1-a}; shift; [ $# -gt 0 ] && shift       # h — метка головы, остальное — её ключи
   "$S" bf-h --min-gb 4 -- sh -c "$(hold3 h "$f")" & eval "pbh_$f=$!"
   until_f "[ -e $T/up-$f-h ]"
-  "$S" "$f-a" --min-gb 6 -- sh -c "echo sa >> $T/$f" & eval "pba_$f=$!"
-  until_f '"$S" --status | grep -q "^  1\. '"$f"'-a "'
+  "$S" "$h" --min-gb 6 "$@" -- sh -c "echo sa >> $T/$f" & eval "pba_$f=$!"
+  until_f '"$S" --status | grep -q "^  1\. '"$h"' "'
   "$S" "$f-b" --min-gb 2 -- sh -c "$(hold3 b "$f")" & eval "pbb_$f=$!"
 }
 bf_case bfo
@@ -681,6 +681,38 @@ unset HEAVY_SLOT_BACKFILL_MIN
 o=$(tr '\n' '|' < "$T/bfc")
 ok "защита головы: голова ждёт дольше HEAVY_SLOT_BACKFILL_MIN — хвост не обгоняет, идёт после неё ($o)" \
   "$(yes_if '[ $closed = 0 ] && [ $b_early = 0 ] && [ "$o" = "sh|eh|sa|sb|eb|" ] && grep -q "^ОБГОН: обгон закрыт: голова bfc-a ждёт 0 мин (≥ 0.0002)" "$T/bfc.st" && ! grep -q "обогнал голову" "$T/bfc.st"')"
+# T-20261204-28: фоновая голова (тип из rules → background, здесь настоящий warm-prep) ждёт дольше предела — обгон открыт, хотя держатель свежий («пройдёт в окно»);
+# предел не вышел — закрыт, как у всех; заказ покупателя (photo-render, класс 3) при тех же настройках по-прежнему не обгоняется
+export HEAVY_SLOT_BACKFILL_MIN=0.0002 HEAVY_SLOT_BG_CLOSE_MAX_MIN=0.0002
+bf_case bgo warm-prep
+until_f "[ -e $T/up-bgo-b ]"; tail_up=$?
+"$S" --status > "$T/bgo.st"
+a_early=$(grep -q '^sa$' "$T/bgo" && echo 1 || echo 0)
+touch "$T/go-bgo"
+wait $pbh_bgo $pba_bgo $pbb_bgo
+o=$(tr '\n' '|' < "$T/bgo")
+ok "фоновая голова (warm-prep) ждёт дольше предела — хвост идёт мимо при держателе, голова после ($o); в журнале и в --status «открыт, хотя»" \
+  "$(yes_if '[ $tail_up = 0 ] && [ $a_early = 0 ] && [[ "$o" =~ ^sh\|sb\|e[hb]\|e[hb]\|sa\|$ ]] && grep -q "bgo-b .*обгон открыт, хотя голова warm-prep ждёт.*фоновая задача" "$HEAVY_SLOT_LOG" && grep -q "^ОБГОН: открыт, хотя голова warm-prep ждёт.*фоновая задача" "$T/bgo.st"')"
+export HEAVY_SLOT_BG_CLOSE_MAX_MIN=600
+bf_case bgc warm-prep
+until_f 'grep -q "bgc-b .*обгон закрыт: голова warm-prep ждёт" "$HEAVY_SLOT_LOG"'; closed=$?
+b_early=$([ -e "$T/up-bgc-b" ] && echo 1 || echo 0)
+touch "$T/go-bgc"
+wait $pbh_bgc $pba_bgc $pbb_bgc
+o=$(tr '\n' '|' < "$T/bgc")
+ok "фоновая голова в пределах своего срока защищена как все: хвост не обгоняет ($o)" \
+  "$(yes_if '[ $closed = 0 ] && [ $b_early = 0 ] && [ "$o" = "sh|eh|sa|sb|eb|" ]')"
+export HEAVY_SLOT_BG_CLOSE_MAX_MIN=0.0002
+bf_case bgp photo-render-0abc1234 --prio 3
+until_f 'grep -q "bgp-b .*не обгоняю голову photo-render-0abc1234" "$HEAVY_SLOT_LOG"'; held=$?
+"$S" --status > "$T/bgp.st"
+b_early=$([ -e "$T/up-bgp-b" ] && echo 1 || echo 0)
+touch "$T/go-bgp"
+wait $pbh_bgp $pba_bgp $pbb_bgp
+unset HEAVY_SLOT_BACKFILL_MIN HEAVY_SLOT_BG_CLOSE_MAX_MIN
+o=$(tr '\n' '|' < "$T/bgp")
+ok "заказ покупателя не стал хуже: photo-render класса 3 не фоновый — младший не обгоняет, заказ идёт первым ($o)" \
+  "$(yes_if '[ $held = 0 ] && [ $b_early = 0 ] && [ "$o" = "sh|eh|sa|sb|eb|" ] && grep -q "^ГОЛОВА СТАРШЕГО КЛАССА: photo-render-0abc1234 (класс 3)" "$T/bgp.st"')"
 "$S" bf-solo --min-gb 6 -- true; rc=$?
 ok "одиночный — как раньше: 7 ≥ 6 сразу, без обгона" \
   "$(yes_if '[ $rc = 0 ] && grep -q "bf-solo .*взял: ждал 0" "$HEAVY_SLOT_LOG" && ! grep -q "bf-solo .*обг" "$HEAVY_SLOT_LOG"')"
@@ -761,6 +793,7 @@ mem 7
 export HEAVY_SLOT_BACKFILL_MIN=0.0002 HEAVY_SLOT_HEAD_ETA_MIN=0.0002     # голова ждёт дольше окна сразу; окно прогноза 12 мс — держатель его уже пережил
 bf_case bfe
 until_f "[ -e $T/up-bfe-b ]"; tail_up=$?
+"$S" --status > "$T/bfe.st"
 a_early=$(grep -q '^sa$' "$T/bfe" && echo 1 || echo 0)
 touch "$T/go-bfe"
 wait $pbh_bfe $pba_bfe $pbb_bfe
@@ -768,6 +801,8 @@ unset HEAVY_SLOT_BACKFILL_MIN HEAVY_SLOT_HEAD_ETA_MIN
 o=$(tr '\n' '|' < "$T/bfe")
 ok "держатель держит дольше окна прогноза, замеров нет — голова «не пройдёт в окно»: обгон ОТКРЫТ, хвост идёт при держателе, голова после ($o)" \
   "$(yes_if '[ $tail_up = 0 ] && [ $a_early = 0 ] && [[ "$o" =~ ^sh\|sb\|e[hb]\|e[hb]\|sa\|$ ]] && grep -q "bfe-b .*обгон открыт, хотя голова bfe-a ждёт" "$HEAVY_SLOT_LOG" && grep -q "bfe-b .*взял: .*обогнал голову bfe-a" "$HEAVY_SLOT_LOG" && ! grep -q "bfe-b .*обгон закрыт" "$HEAVY_SLOT_LOG"')"
+ok "--status говорит то же, что обгон (T-20261204-28): «открыт, хотя голова ждёт» — не «закрыт» по одним минутам" \
+  "$(yes_if 'grep -q "^ОБГОН: открыт, хотя голова bfe-a ждёт" "$T/bfe.st" && ! grep -q "обгон закрыт" "$T/bfe.st"')"
 # по замерам: тип держателя держал по peaks.tsv 5000 с — до его ухода ≫ окна 20 мин, обгон открыт и при обычном окне
 [ -f "$HEAVY_SLOT_DIR/peaks.tsv" ] && cp "$HEAVY_SLOT_DIR/peaks.tsv" "$T/peaks.bak"
 printf '2026-11-25 00:00:00\tbf-h\tbf-h\t2.000\t2.000\t5000.0\t4\t4.000\n' >> "$HEAVY_SLOT_DIR/peaks.tsv"
