@@ -123,6 +123,18 @@ def counters(cols):
     return {'пар': n, 'статусы': dict(st), 'входы': dict(vh), '4c_недоступен': vh.get('4c недоступен', 0), 'доля_не_проверено': round(st.get('не проверено', 0) / max(n, 1), 3)}
 
 
+def po_granyam(rows):
+    """доля длины стен «на линиях» по строкам walls.csv, где стена между двух граней одной полосы (между_гранями) засчитана целиком; тот же счёт, что mesto_plana.dolya_po_granyam. Нет длин — None."""
+    try:
+        rows = [r for r in rows if r.get('длина_px')]
+        total = sum(float(r['длина_px']) for r in rows)
+        if total <= 0:
+            return None
+        return round(sum(float(r['длина_px']) * (1.0 if r.get('между_гранями') else float(r['доля_на_чернилах'])) for r in rows) / total, 3)
+    except (ValueError, KeyError):
+        return None
+
+
 def _measure_once(plan_path, sheet_path, out_dir, cfg):
     rc, err = _run_fit(plan_path, sheet_path, out_dir)
     m = {'plan': plan_path, 'sheet': sheet_path, 'rc': rc}
@@ -140,6 +152,8 @@ def _measure_once(plan_path, sheet_path, out_dir, cfg):
               'доля_точек_3px': fit['inliers_share_le_3px'], 'масштаб': s, 'стен': ik['стен'], 'выдуманных': ik['выдуманных'], 'слабых_линий': ik['слабых_линий'],
               'лишнее_м': round(sum(float(r['длина_px']) for r in rows if r['класс'] == 'выдуманная') / s / 100.0, 2)})
     m.update(_zone(plan_path, sheet_path, fit, s, cfg))
+    if cfg.get('zone_rescue_po_granyam'):                 # ВЫКЛ — поля нет, measure побайтно прежний
+        m['на_линии_по_граням'] = po_granyam(rows)
     return m
 
 
@@ -234,7 +248,9 @@ def column(m, cfg=None):
     cfg = cfg or load_cfg()
     st = status_of(m, cfg, zone=cfg.get('use_zone_for_status', False))
     by_zone = False
-    if st in ('частично', 'не легло') and cfg.get('zone_rescue') and status_of(m, cfg, zone=True) == 'легло':     # соседи на листе занижают «покрыто» (9583744): ложимся по зоне квартиры, на_линии при этом ≥ on_line_zone_min
+    pg = m.get('на_линии_по_граням') if cfg.get('zone_rescue_po_granyam') else None     # T-20261204-52: на толстых стенах число сайта занижено — спасение по зоне берёт «по граням»
+    mz = m if pg is None else dict(m, на_линии=pg)
+    if st in ('частично', 'не легло') and cfg.get('zone_rescue') and status_of(mz, cfg, zone=True) == 'легло':     # соседи на листе занижают «покрыто» (9583744): ложимся по зоне квартиры, на_линии при этом ≥ on_line_zone_min
         st, by_zone = 'легло', True
     c = {'overlay_status': st, 'легло_по_зоне': by_zone, 'пороги': {k: cfg[k] for k in ('on_line_min', 'covered_min', 'on_line_zone_min', 'covered_zone_min')}}
     if st == 'не проверено':
@@ -243,6 +259,8 @@ def column(m, cfg=None):
             c['вход_4c_ошибка'] = m['вход_4c_ошибка']
         return c
     c.update({'на_линии': m['на_линии'], 'покрыто': m['покрыто'], 'покрыто_в_зоне': m['покрыто_в_зоне'], 'доля_точек_3px': m['доля_точек_3px']})
+    if pg is not None:
+        c['на_линии_по_граням'] = pg
     if st == 'легло':
         c.update({'лишнее_м': m['лишнее_м'], 'пропущено_м': m['пропущено_м'], 'стена_без_комнаты': _no_room_hint(m['plan'], cfg)})
     else:
