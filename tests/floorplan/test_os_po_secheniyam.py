@@ -1,0 +1,178 @@
+"""T-20261204-42: где ось стены внутри нарисованной стены — смещение в долях ширины по сечениям (`etazhi/os_po_secheniyam.py`).
+Листы синтетические: квартира 400×300 см, наружные стены 30 см, одна перегородка 12 см, масштаб 1 px/см."""
+import sys
+from pathlib import Path
+
+import pytest
+
+np = pytest.importorskip('numpy')
+cv2 = pytest.importorskip('cv2')
+
+FP = Path(__file__).resolve().parents[2] / 'tools' / 'floorplan'
+for p in (str(FP), str(FP / 'etazhi')):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import os_po_secheniyam as OS  # noqa: E402
+
+FIT = {'scale_px_per_unit_cm': 1.0, 'shift_px': [100.0, 100.0], 'flipy': False}
+NARUZHNYE = {'verh': ((0, 0), (400, 0), (0, -1)), 'niz': ((0, 300), (400, 300), (0, 1)), 'levo': ((0, 0), (0, 300), (-1, 0)), 'pravo': ((400, 0), (400, 300), (1, 0))}
+PEREGORODKA = ((250, 0), (250, 300))
+
+
+def _plan(naruzhu=0.0, peregorodka_x=250, openings=()):
+    """naruzhu — на сколько см сдвинуты наружу оси наружных стен плана (относительно нарисованных)."""
+    walls = []
+    for imya, (a, b, n) in NARUZHNYE.items():
+        d = (n[0] * naruzhu, n[1] * naruzhu)
+        walls.append({'id': imya, 'from': [a[0] + d[0], a[1] + d[1]], 'to': [b[0] + d[0], b[1] + d[1]], 'kind': 'exterior', 'thickness': 30})
+    walls.append({'id': 'pereg', 'from': [peregorodka_x, 0], 'to': [peregorodka_x, 300], 'kind': 'partition', 'thickness': 12})
+    return {'units': 'cm', 'levels': [{'id': 'l1', 'walls': walls, 'openings': list(openings), 'rooms': []}]}
+
+
+def _px(x, y):
+    return int(round(x + 100)), int(round(y + 100))
+
+
+def _stena(g, a, b, tolshchina, vid):
+    """нарисованная стена по оси a→b (вдоль x или y)."""
+    h = tolshchina / 2.0
+    gor = a[1] == b[1]
+
+    def pr(o1, o2, ton=0):
+        if gor:
+            cv2.rectangle(g, _px(a[0] - h, a[1] + o1), _px(b[0] + h, a[1] + o2), ton, -1)
+        else:
+            cv2.rectangle(g, _px(a[0] + o1, a[1] - h), _px(a[0] + o2, b[1] + h), ton, -1)
+    if vid == 'zalivka':
+        pr(-h, h - 1)
+    elif vid == 'odna':
+        pr(-1, 1)
+    else:                                                   # две линии пера 2 px по наружным краям; штриховка — между ними косые штрихи
+        pr(-h, -h + 1)
+        pr(h - 2, h - 1)
+        if vid == 'shtrih':
+            L = (b[0] - a[0]) if gor else (b[1] - a[1])
+            for u in range(0, int(L), 5):
+                p0 = (a[0] + u, a[1] - h + 2) if gor else (a[0] - h + 2, a[1] + u)
+                p1 = (p0[0] + tolshchina - 5, p0[1] + tolshchina - 5)
+                cv2.line(g, _px(*p0), _px(*p1), 0, 1)
+
+
+def _list(vid='zalivka', peregorodka=True):
+    g = np.full((500, 600), 255, np.uint8)
+    for a, b, _n in NARUZHNYE.values():
+        _stena(g, a, b, 30, vid)
+    if peregorodka:
+        _stena(g, *PEREGORODKA, 12, vid)
+    return g
+
+
+def _kak_skan(g):
+    """чуть размыть: на листе из двух яркостей порог Оцу вырождается (чернил «нет»)."""
+    return cv2.GaussianBlur(g, (0, 0), 0.7)
+
+
+def _po_id(plan, g, fit=FIT):
+    return {r['id']: r for r in OS.izmerit(plan, _kak_skan(g), fit)['steny']}
+
+
+@pytest.mark.parametrize('vid,imya', [('zalivka', 'zalivka'), ('dve', 'dve_linii'), ('shtrih', 'shtrihovka')])
+def test_stena_na_meste_na_linii_v_lyubom_risunke(vid, imya):
+    r = _po_id(_plan(), _list(vid))
+    for i in NARUZHNYE:
+        assert r[i]['klass'] == OS.NA_LINII and r[i]['naruzhnaya'] is True, (i, r[i])
+        assert abs(r[i]['t'] - 0.5) < 0.1 and abs(r[i]['shirina_cm'] - 30) <= 3, r[i]
+    assert r['verh']['vid'] == imya, r['verh']
+    assert r['pereg']['naruzhnaya'] is False and r['pereg']['klass'] == OS.NA_LINII, r['pereg']
+
+
+@pytest.mark.parametrize('vid', ['zalivka', 'dve'])
+def test_os_na_naruzhnoj_grani_eto_kraj_a_ne_na_linii(vid):
+    r = _po_id(_plan(naruzhu=14.0), _list(vid))
+    for i in NARUZHNYE:
+        assert r[i]['klass'] == OS.KRAJ_NAR and -0.25 <= r[i]['t'] < 0.25, (i, r[i])
+        assert r[i]['smeshchenie_cm'] < -10, r[i]
+
+
+def test_os_na_vnutrennej_grani():
+    r = _po_id(_plan(naruzhu=-14.0), _list('zalivka'))
+    for i in NARUZHNYE:
+        assert r[i]['klass'] == OS.KRAJ_VNUTR and 0.75 < r[i]['t'] <= 1.25, (i, r[i])
+
+
+def test_storona_ne_zavisit_ot_zerkala_lista():
+    """flipy: ось плана y вверх — наружная грань всё равно наружная."""
+    g = _list('zalivka')[::-1].copy()
+    r = _po_id(_plan(naruzhu=14.0), g, dict(FIT, flipy=True, shift_px=[100.0, 399.0]))
+    assert [r[i]['klass'] for i in NARUZHNYE] == [OS.KRAJ_NAR] * 4, r
+
+
+def test_odna_liniya_na_osi_i_mimo_nee():
+    g = _list('odna')
+    r = _po_id(_plan(), g)
+    assert r['verh']['klass'] == OS.NA_LINII and r['verh']['vid'] == 'odna_liniya' and r['verh']['shirina_cm'] is None, r['verh']
+    r = _po_id(_plan(naruzhu=12.0), g)
+    assert r['verh']['klass'] == OS.MIMO, r['verh']
+
+
+def test_vydumannaya_peregorodka_mimo():
+    r = _po_id(_plan(peregorodka_x=140), _list('zalivka'))
+    assert r['pereg']['klass'] == OS.MIMO and r['pereg']['prichina'] == 'у оси пусто', r['pereg']
+    assert r['verh']['klass'] == OS.NA_LINII
+
+
+def test_plan_sdvinut_celikom_mimo():
+    p = _plan()
+    for w in p['levels'][0]['walls']:
+        w['from'] = [w['from'][0] + 70, w['from'][1] + 60]
+        w['to'] = [w['to'][0] + 70, w['to'][1] + 60]
+    res = OS.izmerit(p, _kak_skan(_list('zalivka')), FIT)
+    assert res['sten_na_linii'] == 0 and res['na_linii'] == 0.0, res
+
+
+def test_okno_bez_proema_v_plane_ne_lomaet_stenu():
+    g = _list('zalivka')
+    cv2.rectangle(g, _px(80, -15), _px(200, 14), 255, -1)
+    for o in (-15, -6, 4, 13):                              # рама и стёкла: четыре тонкие линии
+        cv2.rectangle(g, _px(80, o), _px(200, o + 1), 0, -1)
+    r = _po_id(_plan(), g)
+    assert r['verh']['klass'] == OS.NA_LINII and abs(r['verh']['t'] - 0.5) < 0.1, r['verh']
+
+
+def test_mebel_u_steny_ne_menyaet_klass():
+    g = _list('dve')
+    cv2.rectangle(g, _px(30, 25), _px(150, 90), 0, 2)       # шкаф вдоль верхней стены
+    r = _po_id(_plan(), g)
+    assert r['verh']['klass'] == OS.NA_LINII, r['verh']
+
+
+def test_pustoj_list_ne_izmerit_a_ne_mimo():
+    res = OS.izmerit(_plan(), np.full((500, 600), 255, np.uint8), FIT)
+    assert res['sten_ne_izmerit'] == res['sten'] == 5, res
+    assert {r['prichina'] for r in res['steny']} == {'на листе нет чернил'}
+
+
+def test_korotkaya_stena_ne_izmerit():
+    p = _plan()
+    p['levels'][0]['walls'].append({'id': 'melkaya', 'from': [100, 150], 'to': [130, 150], 'kind': 'partition', 'thickness': 10})
+    r = _po_id(p, _list('zalivka'))
+    assert r['melkaya']['klass'] == OS.NE_IZMERIT, r['melkaya']
+
+
+def test_plan_i_list_ne_menyayutsya():
+    p, g = _plan(), _kak_skan(_list('dve'))
+    import copy
+    p0, g0 = copy.deepcopy(p), g.copy()
+    OS.izmerit(p, g, FIT)
+    assert p == p0 and (g == g0).all()
+
+
+def test_sveden_v_itog_i_komanda(tmp_path):
+    import json
+    cv2.imwrite(str(tmp_path / 'list.png'), _kak_skan(_list('zalivka')))
+    (tmp_path / 'plan.json').write_text(json.dumps(_plan(naruzhu=14.0)), encoding='utf-8')
+    (tmp_path / 'fit.json').write_text(json.dumps(FIT), encoding='utf-8')
+    assert OS.main(['--plan', str(tmp_path / 'plan.json'), '--sheet', str(tmp_path / 'list.png'), '--fit', str(tmp_path / 'fit.json'), '--out', str(tmp_path / 'o.json')]) == 0
+    res = json.loads((tmp_path / 'o.json').read_text(encoding='utf-8'))
+    assert res['sten_na_krayu'] == 4 and res['sten_na_linii'] == 1 and res['na_linii_s_kraem'] == 1.0 and res['na_linii'] < 0.2, res
