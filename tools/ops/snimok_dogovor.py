@@ -14,8 +14,8 @@
 Стандартная библиотека; снимок только читается (разбор ast, ничего не исполняется).
 
   python3 tools/ops/snimok_dogovor.py                       # снимок по ZHIVOY (или TRIAL_ETAZHI_ZHIVOY) + сторона репо
-  python3 tools/ops/snimok_dogovor.py --snap <папка снимка> # другой снимок (кандидат перед переключением ZHIVOY)
-  python3 tools/ops/snimok_dogovor.py --env                 # + TRIAL_* текущего окружения — строка для старта воркера (ExecStartPre)
+  python3 tools/ops/snimok_dogovor.py --snap <папка снимка> # другой снимок (кандидат; при включении это делает tools/ops/zhivoy_set.py vkl)
+  python3 tools/ops/snimok_dogovor.py --env                 # + TRIAL_* текущего окружения
   python3 tools/ops/snimok_dogovor.py --systemd remlab-trial-worker.service   # + TRIAL_* из Environment= юнита и drop-in'ов — строка обхода
   python3 tools/ops/snimok_dogovor.py --repo                # только сторона репо (без снимка)"""
 from __future__ import annotations
