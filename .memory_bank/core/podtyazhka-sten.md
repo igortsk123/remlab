@@ -3,7 +3,8 @@ tier: 1
 topic: podtyazhka-sten
 scope: Подтяжка стен /try — шаги 0–1, мерка
 tier2: ../plans/try-podtyazhka-sten-01.md
-updated: 2026-12-03
+last_verified: 2026-12-04
+updated: 2026-12-04
 importance: high
 source: manual
 status: working

@@ -3,12 +3,12 @@ tier: 1
 topic: agent-trial
 scope: Проба агента (UK) — воркер, стадии, тур /try
 tier2: "../plans/MASTER-agent-trial.md"
-updated: 2026-12-02
+updated: 2026-12-04
 importance: high
 source: _intake/session-scratch.md
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-01
+last_verified: 2026-12-04
 review_after: 2026-12-10
 ---
 
@@ -31,6 +31,7 @@ review_after: 2026-12-10
 - build: агент Opus (`agent_step`, `heavy_slot`, срок 600 с) → подтяжка, поиск формы → `result.json`; 3D (v1-walls) — только
   после ответа агента: чтение листа и 3D не параллельны.
 - Агенту подписи для чтения не нужны (только сторожу): запуск агента при загрузке — новая задача (TG 3414/3415).
+- Вызов агента: повтор запуска при переустановке claude (`tools/floorplan/uchetki.py:zapustit`, `tools/floorplan/rules/uchetki.json` zapusk); потолок выхода в main — один `MAX_OUT` 32 000 (`opus_agent.py`), по усилию — ветка T-20261204-04, не влита (Tier 2 § «Справка по коду»).
 - ВЫКЛ на живом: улучшатель, OCR-сверка, агент фоном, приписка, проверка GPT. Таблица выключателей с файл:строка — Tier 2.
 
 Детали — Tier 2; уроки — `lessons/floorplan-trial.md`.

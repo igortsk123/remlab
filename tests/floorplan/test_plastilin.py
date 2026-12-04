@@ -249,3 +249,87 @@ def test_proem_dolya_i_vyklyuchatel_v_pravilah():
     assert r0['pl_sledom_proem'] is False and r0['vkl_pl_proem_bez_povorota'] is False and 0 < r0['pl_proem_bolshe'] < 1 and 0 < r0['pl_proem_pokrytie_polosy'] <= 1 and r0['pl_dolya_min'] <= r0['pl_proem_dolya_linii'] <= 1
     assert PL._dolya_proema([(10.0, 30.0), (20.0, 40.0)], 100.0) == 0.5            # наложившиеся проёмы не считаются дважды
     assert PL._dolya_proema([(80.0, 50.0)], 100.0) == 0.2                          # за концом стены — не в счёт
+
+
+def _shtrih_plan():
+    p = _plan()
+    next(w for w in p['levels'][0]['walls'] if w['id'] == 'w5')['thickness'] = 45.0
+    return p
+
+
+def _shtrih_sheet(zalivka=False):
+    """w5 на листе — стена 50 см (грани x = 275 и 325 см): контуром, внутренняя грань прерывистая (ниши окон), а в 72 см от наружной грани — сплошная кромка соседней штриховки; `zalivka` —
+    вместо этого та же стена сплошной заливкой 50 см. Остальные стены — как в `_sheet`."""
+    import cv2
+    from test_poisk_formy import SHAPE, WALLS, _px
+    img = np.full(SHAPE, 255, np.uint8)
+
+    def liniya(a, b, th):
+        cv2.line(img, tuple(int(round(v)) for v in _px(a)), tuple(int(round(v)) for v in _px(b)), 0, th, cv2.LINE_AA)
+    for wid, a, b in WALLS:
+        if wid != 'w5':
+            liniya(a, b, 10)
+    if zalivka:
+        liniya((300, 0), (300, 600), 27)
+        return img
+    liniya((275, 0), (275, 600), 1)
+    liniya((347, 0), (347, 600), 1)
+    for y in range(0, 600, 150):                          # куски ≥ 6 % листа, иначе маска чернил выбросит их как текст
+        liniya((325, y), (325, y + 105), 1)
+    return img
+
+
+def _zamer(W, opora=(1.0, 1.0), wid='w5'):
+    return [{'id': wid, 'uroven': 0, 'prichina': None, 'polosa_zamer': {'W_cm': W, 'prosli': ['osnovnoj'], 'opora': list(opora), 'pokrytie': 1.0}}]
+
+
+def _shirina(g, polosy, vkl):
+    p2, zh = PL.plastilin(_shtrih_plan(), g, FIT, dict(RP, pl_shirina_po_zameru=vkl), Rp=_forma_rules(), polosy=polosy)
+    return p2, zh, next(r for r in zh['steny'] if r['id'] == 'w5')
+
+
+def test_shirina_po_zameru_ne_beryot_shtrihovku():
+    """замер 50 см, рядом кромка штриховки: без правила пластилин берёт полосу 72 см и уводит ось стены; с правилом — не шире 1,2 × 50 см и стоит на нарисованной стене."""
+    g = _shtrih_sheet()
+    p0, _zh0, r0 = _shirina(g, _zamer(50.0), False)
+    assert r0['kt'] * 45.0 > 70.0 and abs(_x(p0, 'w5') - 300.0) > 7.0, (r0, _x(p0, 'w5'))
+    assert 't_max_cm' not in r0
+    p1, zh1, r1 = _shirina(g, _zamer(50.0), True)
+    assert r1['kt'] * 45.0 <= 1.2 * 50.0 and r1['status'] == 'na_linii' and r1['otsev_shiriny'] is True, r1
+    assert abs(_x(p1, 'w5') - 300.0) <= 2.0, _x(p1, 'w5')
+    assert zh1['svodka']['otsev_shiriny'] == 1
+
+
+def test_shirina_po_zameru_uzhe_zamera_v_zalivke_beryotsya():
+    """залитая стена 50 см: пластилин берёт самую узкую полосу внутри заливки — с правилом ровно то же (нижней границы нет)."""
+    g = _shtrih_sheet(zalivka=True)
+    p0, _z0, r0 = _shirina(g, _zamer(50.0), False)
+    p1, zh1, r1 = _shirina(g, _zamer(50.0), True)
+    assert r1['kt'] * 45.0 < 50.0 * 0.8, r1
+    assert (r1['kt'], r1['da'], r1['db'], r1['status']) == (r0['kt'], r0['da'], r0['db'], r0['status']) and p1 == p0
+    assert zh1['svodka']['otsev_shiriny'] == 0
+
+
+def test_shirina_po_zameru_tolko_uverennyj_zamer():
+    """замера нет, опора одной грани слабая или причина — отказ полосы: предела нет, итог как без правила."""
+    g = _shtrih_sheet()
+    p0, _z0, _r0 = _shirina(g, _zamer(50.0), False)
+    otkaz = _zamer(50.0)
+    otkaz[0]['prichina'] = 'полоса: нет второй грани'
+    ne_proshel = _zamer(50.0)
+    ne_proshel[0]['polosa_zamer']['prosli'] = []
+    for polosy in (None, [], _zamer(50.0, opora=(1.0, 0.3)), otkaz, ne_proshel, _zamer(50.0, wid='w6')):
+        p1, _zh, r1 = _shirina(g, polosy, True)
+        assert p1 == p0 and 't_max_cm' not in r1, polosy
+
+
+def test_shirina_po_zameru_vse_shiroki_stena_stoit():
+    """замер уже самой узкой полосы поиска: стена не тянется никуда, причина названа."""
+    p1, _zh, r1 = _shirina(_shtrih_sheet(), _zamer(10.0), True)
+    assert r1['status'] == 'net_linii' and r1['prichina'] == 'все ширины полосы шире замера', r1
+    assert abs(_x(p1, 'w5') - 300.0) <= 1.0
+
+
+def test_shirina_po_zameru_vyklyuchatel_v_pravilah():
+    r0 = PL.load_rules()
+    assert r0['pl_shirina_po_zameru'] is False and r0['pl_shirina_ne_bolee'] == 1.2
