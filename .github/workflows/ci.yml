@@ -503,6 +503,7 @@ jobs:
       # forms_accept: кадры приёмки формы: файлов = товары × виды × света, виды из одной таблицы (T-20261122-180/7)
       # paint_funnel: воронка покраски: строгая доля (мягко ≠ прошёл), publishable_yield, выборка и false_accept_rate (T-20261121-180/Ш1)
       # kn_flag_check: сторож «K of N» (T-20261130-kofn-podacha, фаза 2): флаг try-pripiska вкл, а раннер снимка не читает kvartira_kn → тревога; тихо при выкл/читает; «не проверено» (rc 2) — тоже тревога обхода
+      # salad_recount (T-20261204-24): пачка пересчётов на Salad без сети и денег — разбор задания, приём ответа чужой машины, сверка итогов, контрольный лист на каждой машине, гашение групп при любом выходе (сигналы тоже)
       - run: python -m pytest tools/ops/tests -q -p no:cacheprovider
       - run: python tools/ops/plan_lint.py .memory_bank/plan-zadach.md --block PLAN-DIRECTOR,PLAN-DUP,PLAN-CHECK   # план: «Директор:» ровно одна, один T-ID у одного исполнителя, ✅ только у 100 %; остальное — предупреждения (на 23.11: 0 находок этих трёх категорий)
       - run: python tools/ops/brief_lint.py --root . --since 2026-11-25 --block BRIEF-PIPELINE,BRIEF-SALAD,BRIEF-CLEAN   # блок для брифов с 25.11: 4 строки конвейера, Salad/ядра, что чистит шаг (P-071/P-072; ревью Fable 24.11 Б9/Б10); старые брифы (23–24.11) не трогаем
