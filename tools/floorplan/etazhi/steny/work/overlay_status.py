@@ -83,13 +83,19 @@ def _make_4c(sheet_path, out_png):
     return out_png
 
 
+NET_CHERNIL = 'чернил не найдено'    # причина vetka_fit при пустой маске
+
+
 def measure(plan_path, sheet_path, out_dir, cfg=None):
     """бледный лист (0,5 %-перцентиль яркости > pale_p05_min) и как есть не «легло» → повтор с входом 4c; берём лучший по «на_линии»+«покрыто».
-    Поле «вход»: 'как есть' | 'как есть (4c не лучше)' | '4c' | '4c недоступен' (+ вход_4c_ошибка). Каждое значение — в COUNTERS."""
+    Чернил на исходном листе нет (`чернил не найдено`) → копия не судит: статус остаётся «не проверено» (T-35, урок 067).
+    Поле «вход»: 'как есть' | 'как есть (4c не лучше)' | '4c' | '4c недоступен' (+ вход_4c_ошибка) | 'как есть (чернил нет)'. Каждое значение — в COUNTERS."""
     cfg = cfg or load_cfg()
     m = _measure_once(plan_path, sheet_path, out_dir, cfg)
     m['вход'] = 'как есть'
-    if cfg.get('pale_4c', False) and status_of(m, cfg) != 'легло' and _pale(sheet_path, cfg):
+    if m.get('не_проверено') == NET_CHERNIL:
+        m['вход'] = 'как есть (чернил нет)'
+    elif cfg.get('pale_4c', False) and status_of(m, cfg) != 'легло' and _pale(sheet_path, cfg):
         try:
             c4 = _make_4c(sheet_path, os.path.join(out_dir, 'sheet-4c.png'))
             m4 = _measure_once(plan_path, c4, out_dir + '-4c', cfg)
