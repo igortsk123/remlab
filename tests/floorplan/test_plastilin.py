@@ -487,3 +487,37 @@ def test_pryamaya_vyklyuchateli_v_pravilah():
     r0 = PL.load_rules()
     assert r0['pl_pryamaya_vmeste'] is False
     assert r0['pl_pryamaya_ugol_grad'] == 1.0 and r0['pl_pryamaya_tolshchina'] >= 1.0 and r0['pl_pryamaya_dopusk_cm'] > 0
+
+
+# --- предел ширины не гнёт прямую (T-20261204-18 п. 6, N10) ---
+DVA = (('w5a', (300, 0), (300, 250)), ('w5b', (300, 250), (300, 600)))
+
+
+def _dva_kuska(zamery, vkl=True):
+    """стена w5 листа `_shtrih_sheet`, разрезанная в плане на два куска по 45 см; `zamery` — каким кускам дан замер 50 см. → (x концов кусков, план, журнал)."""
+    p = _plan()
+    lv = p['levels'][0]
+    lv['walls'] = [w for w in lv['walls'] if w['id'] != 'w5'] + [{'id': i, 'from': list(a), 'to': list(b), 'kind': 'interior', 'thickness': 45.0} for i, a, b in DVA]
+    polosy = [r for wid in zamery for r in _zamer(50.0, wid=wid)]
+    p2, zh = PL.plastilin(p, _shtrih_sheet(), FIT, dict(RP, pl_shirina_po_zameru=vkl, pl_sled=False), Rp=_forma_rules(), polosy=polosy)
+    w = {q['id']: q for q in p2['levels'][0]['walls']}
+    return [w[i][e][0] for i, _a, _b in DVA for e in ('from', 'to')], p2, zh
+
+
+def test_shirina_po_zameru_ne_gnyot_pryamuyu():
+    """замер есть только у одного куска прямой: с пределом он встал бы на узкую полосу, а сосед ушёл бы на широкую — прямая сломана. Предел на этой прямой не берётся: итог как без правила."""
+    x0, p0, zh0 = _dva_kuska(('w5a', 'w5b'), vkl=False)
+    assert max(x0) - min(x0) <= 3.0 and 'shirina_gnet' not in zh0['svodka'], x0
+    for odin in ('w5a', 'w5b'):
+        x1, p1, zh1 = _dva_kuska((odin,))
+        assert max(x1) - min(x1) <= max(x0) - min(x0) + RP['pl_pryamaya_dopusk_cm'], (odin, x1, x0)
+        assert p1 == p0 and sorted(zh1['svodka']['shirina_gnet'][0]) == ['w5a', 'w5b'], (odin, x1, zh1['svodka']['shirina_gnet'])
+        assert 'shirina_gnet_ves_list' not in zh1['svodka']
+
+
+def test_shirina_po_zameru_na_oboih_kuskah_ostayotsya():
+    """замер у обоих кусков: прямая не гнётся — предел действует, оба стоят на нарисованной стене (а не на кромке штриховки)."""
+    x0, _p0, _zh0 = _dva_kuska(('w5a', 'w5b'), vkl=False)
+    x1, _p1, zh1 = _dva_kuska(('w5a', 'w5b'))
+    assert max(abs(x - 300.0) for x in x1) <= 2.0 and max(abs(x - 300.0) for x in x0) > 7.0, (x1, x0)
+    assert zh1['svodka']['shirina_gnet'] == []
