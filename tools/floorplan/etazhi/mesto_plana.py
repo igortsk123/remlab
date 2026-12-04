@@ -218,6 +218,8 @@ def mesto_po_granyam(plan: dict, sheet, fit: dict, snap_dir, out_dir, py: str | 
         est = leglo(on, res['pokryto'], res['pokryto_v_zone'], cfg)
         return dict(res, est=est, prichina=None if est else 'мимо: на линиях %.2f (по граням), покрыто %.2f, в зоне квартиры %.2f' % (on, res['pokryto'], res['pokryto_v_zone']))
     except Exception as e:  # noqa: BLE001 — замер не должен ронять сборку тура: «измерить нельзя»
+        if type(e).__name__ == 'TolkoSalad':           # отказ сторожа пачки в дочернем процессе — не «шаг не вышел»
+            raise
         return dict(net, prichina='измерить нельзя: %s: %s' % (type(e).__name__, str(e)[:160]))
 
 
