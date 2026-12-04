@@ -151,7 +151,7 @@ def test_none_answered_is_error_not_silence():
 def test_repo_rules_file_is_valid_and_has_four_accounts():
     r = U.load_rules()
     assert [a['name'] for a in r['uchetki']] == ['pakardev', 'algor', 'common', 'router']
-    assert U.thresholds(r, {}) == (100, 100, 70, 60)                                             # предпочтение = пороги стражей opus_agent (FIVE_PAUSE, WEEK_STOP)
+    assert U.thresholds(r, {}) == (100, 97, 70, 60)       # неделя 97 — правило владельца «≥ 97 % — пусто», как в снимке чтения (T-20261204-20); предпочтение = пороги стражей opus_agent (FIVE_PAUSE, WEEK_STOP)
     import importlib.util                                                                       # свежая копия: try_komment.main() в соседнем тесте двигает oa.WEEK_STOP у общего модуля
     sp = importlib.util.spec_from_file_location('opus_agent_fresh_uchetki', FP / 'opus_agent.py')
     fresh = importlib.util.module_from_spec(sp)
