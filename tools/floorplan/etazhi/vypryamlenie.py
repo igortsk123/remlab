@@ -1011,7 +1011,8 @@ def _proverki_gom(c1, diag, h, Q1, Rv):
 def storozh_poiska(plan, fit, X, fun):
     """сторож места, принятого поиском (T-20261204-55 ч. 1; советы 220 § 2, 221): два существующих сторожа, своих порогов нет.
     «Отрыв от сдвинутых копий» (`podgonka._otryv`, порог `malo_tochek_min_otryv`) — на маске самого поиска: план на фасаде дома совпадает и со своими сдвинутыми копиями;
-    «план стянут в точку» (`privyazka.vyrozhdena`, порог `privyazka_dolya_lista_min`). fun — место: система плана по привязке → px листа; X — `_kontekst_poiska`.
+    «план стянут в точку» (`privyazka.vyrozhdena`, порог `privyazka_dolya_lista_min`).
+    Отрыв судит только при доле точек стен в 3 px от чернил ≥ `fit_min_doli_3px` (то же условие, что в `podgonka._malo_tochek`; совет 225, поправка А2): на бледном листе, где маска теряет линии, он не решает. fun — место: система плана по привязке → px листа; X — `_kontekst_poiska`.
     → (причина отказа | None, числа)."""
     import podgonka
     work = str(HERE / 'steny' / 'work')
@@ -1020,15 +1021,17 @@ def storozh_poiska(plan, fit, X, fun):
     import privyazka
     vf, V = podgonka._vf(), podgonka.rules()
     Pm = np.asarray(fun(X['Qf']), float)
-    otr = float(podgonka._otryv(vf, Pm, X['dt'], podgonka._ocenka(vf, Pm, X['dt'], 1.0, 0.0, 0.0), V))
+    v = podgonka._ocenka(vf, Pm, X['dt'], 1.0, 0.0, 0.0)
+    otr = float(podgonka._otryv(vf, Pm, X['dt'], v, V))
+    reshaet = v['inliers'] >= float(podgonka.TS.rules()['privyazka']['fit_min_doli_3px'])
     bb = X['bb']
     cor = np.array([[bb[0], bb[1]], [bb[2], bb[1]], [bb[2], bb[3]], [bb[0], bb[3]]], float)
     k = math.sqrt(_ploshchad_mnogougolnika(np.asarray(fun(cor), float)) / max(_ploshchad_mnogougolnika(cor), 1e-9))          # во сколько раз место крупнее привязки
     H, W = X['shape'][:2]
     n05, prichina_n05, _ = privyazka.vyrozhdena(plan, dict(fit, scale_px_per_unit_cm=float(fit['scale_px_per_unit_cm']) * k, sheet_px=[W, H]), privyazka.porogi(), ostatok=False)
-    chisla = {'otryv': round(otr, 3), 'dolya_lista': None if n05 is None else n05['dolya_lista']}
+    chisla = {'otryv': round(otr, 3), 'dolya_3px': round(float(v['inliers']), 3), 'otryv_reshaet': bool(reshaet), 'dolya_lista': None if n05 is None else n05['dolya_lista']}
     prichiny = []
-    if otr < float(V['malo_tochek_min_otryv']):
+    if reshaet and otr < float(V['malo_tochek_min_otryv']):
         prichiny.append('отрыв от сдвинутых копий %.3f < %.2f' % (otr, float(V['malo_tochek_min_otryv'])))
     if prichina_n05:
         prichiny.append(prichina_n05)

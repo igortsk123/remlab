@@ -20,9 +20,9 @@ RV = TF.RV
 def _fasad():
     img = np.full(TF.SHAPE, 255, np.uint8)
     for x in range(20, 640, 14):
-        cv2.line(img, (x, 20), (x, 540), 0, 4)
+        cv2.line(img, (x, 20), (x, 540), 0, 4, cv2.LINE_AA)           # мягкий край: на чисто чёрно-белой картинке маска чернил пуста
     for y in range(20, 560, 14):
-        cv2.line(img, (20, y), (620, y), 0, 4)
+        cv2.line(img, (20, y), (620, y), 0, 4, cv2.LINE_AA)
     return img
 
 
@@ -65,8 +65,18 @@ def test_vkl_vernoe_mesto_ostayotsya():
 def test_fasad_ne_prokhodit():
     prichina, chisla = V.storozh_poiska(TF._plan(), TF.FIT, _X(_fasad()), _na_meste)
     assert prichina and 'отрыв' in prichina, chisla
+    assert chisla['otryv_reshaet'] is True and chisla['dolya_3px'] > 0.9      # фасад именно «весь в линиях», а не пустая маска
     assert chisla['otryv'] < PG.rules()['malo_tochek_min_otryv']
     prichina, chisla = V.storozh_poiska(TF._plan(), TF.FIT, _X(TF._sheet()), _na_meste)
+    assert prichina is None, (prichina, chisla)
+
+
+def test_malo_linij_otryv_ne_reshaet():
+    """бледный лист: маска видит лишь верхнюю стену — доля точек в 3 px мала, отрыв не судит (совет 225, А2)."""
+    g = np.full(TF.SHAPE, 255, np.uint8)
+    g[:130] = TF._sheet()[:130]
+    prichina, chisla = V.storozh_poiska(TF._plan(), TF.FIT, _X(g), _na_meste)
+    assert chisla['dolya_3px'] < PG.TS.rules()['privyazka']['fit_min_doli_3px'] and chisla['otryv_reshaet'] is False
     assert prichina is None, (prichina, chisla)
 
 
@@ -80,7 +90,7 @@ def test_plan_tochka_ne_prokhodit():
 def test_vkl_otkaz_i_ne_poschitalsya(monkeypatch):
     plan, g = TF._plan(), cv2.rotate(TF._sheet(), cv2.ROTATE_180)
     Rv = dict(RV, vkl_storozh_poiska=True)
-    monkeypatch.setattr(PG, '_otryv', lambda *a: 0.0)
+    monkeypatch.setattr(PG, '_otryv', lambda *a: 0.0)                 # доля в 3 px на этом листе высокая — отрыв судит
     assert V.poisk_formy(plan, g, TF.FIT, Rv) is None
     assert 'сторож поиска: отрыв' in V.poisk_formy.prichina and V.poisk_formy.prichina.endswith('поиск не принят')
 
