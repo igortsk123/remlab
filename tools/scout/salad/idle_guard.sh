@@ -24,12 +24,24 @@ STATE="${MESH_GUARD_STATE:-$HOME/scout-scenes/.mesh-idle-guard}"
 LOG="${MESH_GUARD_LOG:-$HOME/scout-scenes/idle-guard.log}"
 PY="${MESH_PY:-$HOME/venvs/scout/bin/python}"
 ENVFILE="${MESH_ENV:-$HOME/scout-scenes/salad.env}"
+ALERT="${MESH_ALERT:-$HERE/../alert.sh}"
 
 [ -f "$ENVFILE" ] && { set -a; . "$ENVFILE"; set +a; }
+log() { echo "$(date '+%F %H:%M') $*" >> "$LOG"; }
+
+# ПЕРЕСЧЁТЫ /try (trial-recount-*, T-20261204-24, совет 197): драйвер убит (SIGKILL, OOM, перезагрузка) — его гашение не выполнится, держатель мёртв →
+# гасим здесь. К конвейеру мешей отношения не имеет, поэтому стоит ДО проверки SALAD_GROUP. salad_live заодно ставит отметку «сторож на посту».
+if [ -n "${SALAD_API_KEY:-}" ]; then
+  ORPHANS=$("$PY" "$HERE/../../ops/salad_live.py" --stop-orphans 2>&1); ORPHANS_RC=$?
+  [ -n "$ORPHANS" ] && log "$ORPHANS"
+  case $ORPHANS_RC in
+    3) bash "$ALERT" "Пересчёты на Salad: программа умерла, а машины остались — погасил. $ORPHANS" || true ;;
+    1) bash "$ALERT" "🔴 Пересчёты на Salad: брошенная группа не принимает «стоп», идёт оплата — проверьте портал Salad. $ORPHANS" || true ;;
+  esac
+fi
+
 : "${SALAD_GROUP:?нет SALAD_GROUP (положи в $ENVFILE) — умолчаний нет, тихая старая группа хуже отказа}"
 : "${SALAD_API_KEY:?нет SALAD_API_KEY (положи в $ENVFILE)}"
-
-log() { echo "$(date '+%F %H:%M') $*" >> "$LOG"; }
 
 # `mesh_wave_start.sh` — тоже конвейер (05.09): процедура старта волны длится 20+ минут (сироты,
 # drain, реестр, семейства, привязка, приёмник), и без неё в шаблоне сторож гасил бы пул сам себе.

@@ -14,7 +14,9 @@
 КОНТРОЛЬНОЕ ЗАДАНИЕ. Каждая машина (и каждая новая после замены или перезапуска) сперва считает его; выход сверяется с готовым локальным эталоном.
 Не совпало — машина гасится, пачку она не получает (процессоры разные: последние знаки могут расходиться).
 ГАШЕНИЕ. Имя группы записывается ДО создания; любой выход — конец очереди, потолок, ошибка, SIGINT/SIGTERM/SIGHUP — проходит через гашение всех записанных групп
-с проверкой «0 нод» и повторами. Не подтвердилось — ❗ и код выхода 4. SIGKILL перехватить нельзя: тогда — `tools/ops/salad_live.py` (держатель записан).
+с проверкой «0 нод» и повторами. Не подтвердилось — ❗ и код выхода 4. SIGKILL перехватить нельзя: держатель записан ДО создания группы, и cron `idle_guard.sh` (`salad_live.py --stop-orphans`, раз в 10 мин) гасит
+`trial-recount-*` с мёртвым держателем; без свежей отметки этого сторожа `--apply` не стартует.
+ДЕНЬГИ считаются сверху: от `/start` каждой группы до подтверждённого стопа; потолок времени идёт с начала создания групп.
 ЧУЖИЕ МАШИНЫ. Это домашние ПК: из ответа принимаются только файлы внутри объявленных `outputs`, ничего из них не исполняется; `.pkl` не берутся вовсе
 (открытие pickle исполняет код) и в сверке не участвуют.
 
@@ -25,7 +27,7 @@
         --image ghcr.io/…@sha256:… --groups 5 --cap 0.3 --apply                    # платно (без --apply — сухой прогон)
     python3 tools/ops/salad_recount.py compare --spec s.json --out DIR             # весь выход против локальных файлов, где они есть
 Всё про деньги, профиль машины, ворота «≤10», реестр держателей — `tools/scout/salad/kit_driver.py`. Образ — `tools/ops/salad_recount_image/`.
-Коды выхода: 0 всё посчитано · 1 не всё · 2 задание негодно · 3 образ/карта/контроль не прошли · 4 остановка групп не подтверждена."""
+Коды выхода: 0 всё посчитано · 1 не всё · 2 задание негодно · 3 образ/карта/контроль/сторож не прошли · 4 остановка групп не подтверждена."""
 from __future__ import annotations
 
 import argparse
@@ -47,6 +49,8 @@ SALAD = os.path.join(REPO, 'tools', 'scout', 'salad')
 sys.path[:0] = [SALAD, os.path.join(REPO, 'tools', 'scout', 'render_gpu'), os.path.join(REPO, 'tools', 'scout')]
 import kit_driver as KD  # noqa: E402
 import kit_worker as KW  # noqa: E402
+sys.path.insert(0, HERE)
+import salad_live as SL  # noqa: E402
 
 WORKER = os.path.join(HERE, 'salad_recount_worker.py')
 WORK_TYPE, VARIANT, TIER, PORT = 'cpu_stage', 'big', 'low', 8000
@@ -241,7 +245,7 @@ def quiet(fn):
 
 
 class Run:
-    """Цикл пачки. `cloud`: create(name) → (ok, причина); gateway(name) → .call(...); running(name) → True/False/None (не узнали); request_stop(name) → «стоп» послан;
+    """Цикл пачки. `cloud`: create(name) → (ok, причина, время /start или 0.0, если его не посылали); gateway(name) → .call(...); running(name) → True/False/None (не узнали); request_stop(name) → «стоп» послан;
     stop(name) → остановка подтверждена; beat(name)."""
 
     def __init__(self, spec: dict, cloud, out: str, code: dict, *, price: float = 0.0, cap: float = 0.0, max_s: float = 3600, max_fail: int = 3, silent_s: float = 900,
@@ -261,10 +265,24 @@ class Run:
         self.failures = 0
         self.events: list[dict] = []
         self.halt = ''
+        self.billed: dict[str, list] = {}               # группа → [время /start, время подтверждённого стопа или None]
+        self.t0 = 0.0
+
+    def billed_s(self, now: float) -> dict[str, float]:
+        return {name: (t1 if t1 is not None else now) - t0 for name, (t0, t1) in self.billed.items()}
 
     def money(self) -> float:
-        now = self.clock()
-        return sum(KD.cost_usd(n.total_running(now), self.price) for n in self.nodes)
+        """Оценка СВЕРХУ: от `/start` до подтверждённого стопа, а не по замеченному «running» (совет 197, условие 2)."""
+        return sum(KD.cost_usd(s, self.price) for s in self.billed_s(self.clock()).values())
+
+    def limit(self) -> str:
+        if self.cap and self.money() >= self.cap * 0.9:
+            return f'потолок денег: ≈{self.money():.3f} из {self.cap}'
+        if self.clock() - self.t0 > self.max_s:
+            return f'потолок времени {self.max_s / 60:.0f} мин'
+        if self.failures >= self.max_fail:
+            return f'отказов {self.failures} — предел {self.max_fail}'
+        return self.stop_reason()
 
     def event(self, node: Node | None, what: str, extra: str = '') -> None:
         self.events.append({'group': node.name if node else None, 'what': what, 'extra': extra[:300]})
@@ -290,6 +308,8 @@ class Run:
                 self.sleep(self.tick_s)
         if name in self.created:
             self.created.remove(name)
+        if ok and name in self.billed and self.billed[name][1] is None:
+            self.billed[name][1] = self.clock()         # не подтверждён — счёт идёт дальше
         if not ok and name not in self.unverified:
             self.unverified.append(name)
         self.say(f'{name}: ' + ('остановка подтверждена' if ok else '❗ ОСТАНОВКА НЕ ПОДТВЕРЖДЕНА — проверить tools/ops/salad_live.py и погасить руками'))
@@ -318,8 +338,15 @@ class Run:
 
     def start(self, names: list[str]) -> None:
         for name in names:
+            why = self.limit() if self.billed else ''    # пока ждём образ следующей, первые уже платные
+            if why:
+                self.halt = why
+                self.event(None, 'остальные группы не создаю', why)
+                break
             self.created.append(name)
-            ok, why = self.cloud.create(name)
+            ok, why, t_start = self.cloud.create(name)
+            if t_start:
+                self.billed[name] = [t_start, None]
             if not ok:
                 self.event(None, f'{name} не запущена', why)
                 self.stop_group(name)
@@ -460,16 +487,8 @@ class Run:
         return [n for n in self.nodes if not n.dead]
 
     def loop(self) -> None:
-        t0 = self.clock()
         while (self.todo or any(n.inflight for n in self.live())) and self.live():
-            if self.cap and self.money() >= self.cap * 0.9:
-                self.halt = f'потолок денег: ≈{self.money():.3f} из {self.cap}'
-            elif self.clock() - t0 > self.max_s:
-                self.halt = f'потолок времени {self.max_s / 60:.0f} мин'
-            elif self.failures >= self.max_fail:
-                self.halt = f'отказов {self.failures} — предел {self.max_fail}'
-            else:
-                self.halt = self.stop_reason()
+            self.halt = self.limit()
             if self.halt:
                 self.event(None, 'стоп пачки', self.halt)
                 return
@@ -486,6 +505,7 @@ class Run:
     def execute(self, names: list[str]) -> int:
         """Вся пачка; гашение — в `finally`, на любом выходе. Возвращает код выхода."""
         os.makedirs(self.out, exist_ok=True)
+        self.t0 = self.clock()                          # потолок времени — вместе с созданием групп
         try:
             self.start(names)
             self.loop()
@@ -505,6 +525,7 @@ class Run:
         now = self.clock()
         data = {'sha': self.spec['sha'], 'total': self.total, 'done': self.done_count(), 'failures': self.failures, 'halt': self.halt, 'usd': round(self.money(), 4),
                 'price_h': self.price, 'running_s': {n.name: round(n.total_running(now)) for n in self.nodes},
+                'billed_s': {name: round(s) for name, s in self.billed_s(now).items()},
                 'nodes': {n.name: {**n.info, 'done': n.done} for n in self.nodes}, 'unverified_stop': self.unverified, 'events': self.events, 'jobs': self.results}
         Path(self.out, 'summary.json').write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
 
@@ -516,7 +537,7 @@ class LocalCloud:
         self.url = url
 
     def create(self, name):
-        return True, ''
+        return True, '', time.time()
 
     def gateway(self, name):
         return KD.Gateway(self.url, 'local')
@@ -539,8 +560,11 @@ class SaladCloud:
         self.MG, self.BR, self.bodies, self.key, self.say, self.wait_s = MG, BR, bodies, key, say, wait_s
 
     def create(self, name):
-        ok, _t, why = KD.create_and_start(self.MG, self.BR, name, self.bodies[name], say_fn=lambda *a: self.say(' '.join(str(x) for x in a)), wait_s=self.wait_s)
-        return ok, why
+        KD.holder_do('write', name, 'salad_recount')     # ДО создания: убьют драйвер на любом шаге — cron увидит группу с мёртвым держателем
+        if (SL.HR.read(name) or {}).get('pid') != os.getpid():
+            return False, 'держатель не записан в реестр — без него группу не создаю', 0.0
+        ok, t_start, why = KD.create_and_start(self.MG, self.BR, name, self.bodies[name], say_fn=lambda *a: self.say(' '.join(str(x) for x in a)), wait_s=self.wait_s)
+        return ok, why, t_start
 
     def gateway(self, name):
         _code, g = self.MG.api(f'/{name}')
@@ -561,11 +585,22 @@ class SaladCloud:
             time.sleep(10)
             code, _g = self.MG.api(f'/{name}')
             if code == 404:
+                KD.holder_do('clear', name)              # группы нет — запись держателя не нужна
                 return True
         return KD.stop_and_verify(self.BR, name)
 
     def beat(self, name):
         KD.holder_do('beat', name)
+
+
+def guard_problem(registry: str | None = None) -> str:
+    """Почему платно стартовать нельзя из-за сторожа брошенных групп; пусто — сторож на посту (cron `idle_guard.sh` → `salad_live.py --stop-orphans`)."""
+    age = SL.beat_age(registry)
+    if age is None:
+        return 'сторож брошенных групп здесь ни разу не отмечался (cron idle_guard.sh с этим кодом не стоит)'
+    if age > SL.BEAT_MAX_S:
+        return f'сторож брошенных групп молчит {age / 60:.0f} мин'
+    return ''
 
 
 def install_signals() -> None:
@@ -620,13 +655,18 @@ def run_cmd(a, spec: dict) -> int:
     resources = KD.profile_resources(prof, VARIANT)
     command, worker_z = KW.bundle(WORKER)
     stamp = time.strftime('%m%d%H%M%S', time.gmtime())
-    names = [f'trial-recount-{stamp}-{i + 1}' for i in range(a.groups)]
+    names = [f'{SL.ORPHAN_PREFIX}{stamp}-{i + 1}' for i in range(a.groups)]
     env = {'PORT': str(PORT), 'KIT_WORKER_Z': worker_z, 'PROCS': str(resources['cpu']), 'MAX_LIFETIME_S': str(int(a.max_min * 60) + 300), 'IDLE_S': '600'}
     bodies = {n: KD.group_body(n, a.image, TIER, class_id, PORT, env, MG.ghcr_auth(), command, work_type=WORK_TYPE, variant=VARIANT, card=card) for n in names}
     say(f'карта {card}, low {price} долл./ч, {resources["cpu"]} vCPU, групп {a.groups}, потолок {a.cap} долл., потолок времени {a.max_min} мин')
+    no_guard = guard_problem()
+    say(no_guard or 'сторож брошенных групп на посту')
     if not a.apply:
         say('сухой прогон: группы не созданы, 0 долл.')
         return 0
+    if no_guard:
+        say('платный запуск запрещён: убитый драйвер оставил бы машины платиться')
+        return 3
     KD.require_slot()
     KD.series_bind(a.series or f'recount-{stamp}')
     run = Run(spec, SaladCloud(MG, BR, bodies, os.environ['SALAD_API_KEY'], say), a.out, code, price=price, cap=a.cap, max_s=a.max_min * 60, max_fail=a.max_fail,

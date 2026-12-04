@@ -110,14 +110,19 @@ def ceiling(rules: dict | None = None) -> int:
     return int((rules or load_rules()).get('salad_ceiling', 10))
 
 
+def machines_by_group(items) -> dict[str, int]:
+    """{группа: машин по счётчикам Salad} (выделяется, создаётся, работает) — без «поднимающихся с нулём»: есть ли за что платить."""
+    return {str(x.get('name')): sum(int(((x.get('current_state') or {}).get('instance_status_counts') or {}).get(k) or 0) for k in ('allocating_count', 'creating_count', 'running_count'))
+            for x in items or []}
+
+
 def live_by_group(items) -> dict[str, int]:
     """{группа: живых машин} — всё, что не stopped/failed (подъём считается занятым: платная машина уже есть). Как `~/remlab-logs/router-r4/salad_live.sh`."""
     out: dict[str, int] = {}
+    machines = machines_by_group(items)
     for x in items or []:
         cs = x.get('current_state') or {}
-        ic = cs.get('instance_status_counts') or {}
-        run = sum(int(ic.get(k) or 0) for k in ('allocating_count', 'creating_count', 'running_count'))
-        n = max(run, 1 if cs.get('status') in ('running', 'deploying', 'pending') else 0)
+        n = max(machines[str(x.get('name'))], 1 if cs.get('status') in ('running', 'deploying', 'pending') else 0)
         if n:
             out[str(x.get('name'))] = n
     return out

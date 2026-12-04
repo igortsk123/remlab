@@ -94,6 +94,7 @@ class Cloud:
         self.tmp, self.procs, self.env = tmp, procs, env or {}
         self.engines, self.log, self.alive, self.refuse, self.boom, self.unstoppable = {}, [], {}, set(), set(), set()
         self.n = 0
+        self.clock = time.time
 
     def machine(self, name):
         self.n += 1
@@ -112,9 +113,9 @@ class Cloud:
         if name in self.boom:
             raise RuntimeError('сеть упала на создании')
         if name in self.refuse:
-            return False, 'нет мощностей'
+            return False, 'нет мощностей', 0.0
         self.machine(name)
-        return True, ''
+        return True, '', self.clock()
 
     def gateway(self, name):
         cloud = self
@@ -379,6 +380,7 @@ def test_potolok_deneg(tmp_path):
     def clock():
         t[0] += 100
         return t[0]
+    cloud.clock = clock
     run = mk_run(spec, cloud, tmp_path, clock=clock, price=10.0, cap=0.5, max_s=1e9, silent_s=1e9)
     assert run.execute(['g1']) == 1
     assert run.halt.startswith('потолок денег') and cloud.stopped() == {'g1'}
@@ -530,3 +532,138 @@ def test_cherez_http_i_sverka(tmp_path):
     assert SR.main(['run', '--spec', path, '--out', str(tmp_path / 'out'), '--repo', str(repo), '--local', url]) == 2, 'поверх готового прогона не пишем'
     open(SR.under(str(tmp_path / 'out'), spec['jobs'][1]['outputs'][0]) + '/res.txt', 'w').write('другое')
     assert SR.main(['compare', '--spec', path, '--out', str(tmp_path / 'out')]) == 1
+
+
+# ---------------------------------------------------------------- 3 условия до платной пачки (совет 197)
+@pytest.fixture(autouse=True)
+def svoj_reestr(tmp_path_factory, monkeypatch):
+    """Ни один тест не трогает боевой реестр держателей машины."""
+    d = tmp_path_factory.mktemp('reestr')
+    monkeypatch.setenv('SALAD_HOLDERS_DIR', str(d))
+    return d
+
+
+class Chasy:
+    def __init__(self, shag=0.0):
+        self.t, self.shag = 1000.0, shag
+
+    def __call__(self):
+        self.t += self.shag
+        return self.t
+
+
+def medlennoe_sozdanie(cloud, t, sek):
+    """Каждое создание группы длится `sek` по часам прогона (ждём образ); /start — в конце ожидания."""
+    real = cloud.create
+
+    def create(name):
+        t.t += sek
+        return real(name)
+    cloud.create, cloud.clock = create, t
+
+
+def test_dengi_ot_start_a_ne_ot_zamechennogo_running(tmp_path):
+    spec, _ = mk_spec(tmp_path)
+    cloud, t = Cloud(tmp_path), Chasy()
+    medlennoe_sozdanie(cloud, t, 600)
+    run = mk_run(spec, cloud, tmp_path, clock=t, price=1.0, max_s=1e9, silent_s=1e9)
+    assert run.execute(['g1', 'g2']) == 0
+    assert run.billed['g1'][0] == 1600 and run.billed['g2'][0] == 2200
+    assert run.billed_s(t.t)['g1'] >= 600, 'g1 платная, пока ждём g2, хотя «running» ещё никто не спросил'
+    data = json.loads((tmp_path / 'out/summary.json').read_text(encoding='utf-8'))
+    assert data['billed_s']['g1'] >= 600 > data['running_s']['g1'] and data['usd'] >= 600 / 3600
+
+
+def test_potolok_vremeni_idyot_s_sozdaniya(tmp_path):
+    spec, _ = mk_spec(tmp_path)
+    cloud, t = Cloud(tmp_path), Chasy()
+    medlennoe_sozdanie(cloud, t, 600)
+    run = mk_run(spec, cloud, tmp_path, clock=t, max_s=500, silent_s=1e9)
+    assert run.execute(['g1', 'g2', 'g3']) == 1
+    assert run.halt.startswith('потолок времени') and [n for w, n in cloud.log if w == 'create'] == ['g1'] and cloud.stopped() == {'g1'}
+
+
+def test_bez_start_deneg_net_a_s_otkazom_start_est(tmp_path):
+    spec, _ = mk_spec(tmp_path)
+    cloud = Cloud(tmp_path)
+    real = cloud.create
+
+    def create(name):
+        if name == 'g1':
+            return False, 'нет мощностей', 0.0                 # /start не посылали
+        if name == 'g2':
+            return False, 'start_http_500', time.time()        # посылали — считаем до подтверждённого стопа
+        return real(name)
+    cloud.create = create
+    run = mk_run(spec, cloud, tmp_path, price=1.0)
+    assert run.execute(['g1', 'g2', 'g3']) == 0
+    assert sorted(run.billed) == ['g2', 'g3'] and all(t1 is not None for _t0, t1 in run.billed.values())
+
+
+def test_nepodtverzhdyonnyj_stop_schyot_ne_zakryvaet(tmp_path):
+    spec, _ = mk_spec(tmp_path)
+    cloud = Cloud(tmp_path)
+    cloud.unstoppable.add('g1')
+    run = mk_run(spec, cloud, tmp_path, price=1.0)
+    assert run.execute(['g1']) == 4 and run.billed['g1'][1] is None
+
+
+def test_storozh_na_postu(tmp_path):
+    assert 'ни разу' in SR.guard_problem(str(tmp_path))
+    SR.SL.write_beat(str(tmp_path))
+    assert SR.guard_problem(str(tmp_path)) == ''
+    old = time.time() - SR.SL.BEAT_MAX_S - 120
+    os.utime(tmp_path / SR.SL.BEAT_FILE, (old, old))
+    assert 'молчит' in SR.guard_problem(str(tmp_path))
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_bez_storozha_platno_ne_startuet(tmp_path, monkeypatch, apply):
+    """Настоящий `main run` до гашения: без отметки сторожа — сухой прогон идёт, `--apply` отказывает и ничего не создаёт."""
+    import types
+    _spec, path = mk_spec(tmp_path)
+    monkeypatch.setitem(sys.modules, 'bench_run', types.ModuleType('bench_run'))
+    mg = types.ModuleType('migrate_groups')
+    mg.env_from_file, mg.ghcr_auth = lambda: None, lambda: {}
+    monkeypatch.setitem(sys.modules, 'migrate_groups', mg)
+    for name, value in (('check_image', lambda *a: (True, 'ok', 1)), ('resource_profile', lambda w: {'card': 'c', 'card_fallbacks': []}),
+                        ('gpu_class', lambda *a: ('id', 0.017)), ('profile_resources', lambda *a: {'cpu': 8}), ('group_body', lambda n, *a, **kw: {'name': n}),
+                        ('require_slot', lambda: pytest.fail('до платного дошли'))):
+        monkeypatch.setattr(SR.KD, name, value)
+    monkeypatch.setattr(SR.KW, 'bundle', lambda w: (['c'], 'z'))
+    monkeypatch.setattr(SR, 'code_pack', lambda *a: 'eA==')
+    monkeypatch.setattr(SR, 'install_signals', lambda: None)
+    said = []
+    monkeypatch.setattr(SR, 'say', lambda *a: said.append(' '.join(map(str, a))))
+    argv = ['run', '--spec', path, '--out', str(tmp_path / 'out'), '--image', 'i', '--groups', '2', '--cap', '0.3'] + (['--apply'] if apply else [])
+    assert SR.main(argv) == (3 if apply else 0)
+    assert any('ни разу не отмечался' in x for x in said) and not (tmp_path / 'out').exists()
+
+
+def test_derzhatel_zapisan_do_sozdaniya(monkeypatch, svoj_reestr):
+    seen = []
+
+    def create_and_start(MG, BR, name, body, **kw):
+        seen.append((SR.SL.HR.read(name) or {}).get('pid'))
+        return True, 123.0, ''
+    monkeypatch.setattr(SR.KD, 'create_and_start', create_and_start)
+    cloud = SR.SaladCloud(FakeMG([404, 404]), None, {'trial-recount-x-1': {}}, 'k')
+    assert cloud.create('trial-recount-x-1') == (True, '', 123.0) and seen == [os.getpid()]
+    monkeypatch.setattr(SR.time, 'sleep', lambda s: None)
+    assert cloud.stop('trial-recount-x-1') and SR.SL.HR.read('trial-recount-x-1') is None, 'группы нет — запись стёрта'
+    (svoj_reestr / 'blok').write_text('x')
+    monkeypatch.setenv('SALAD_HOLDERS_DIR', str(svoj_reestr / 'blok' / 'dalshe'))
+    ok, why, t_start = cloud.create('trial-recount-x-1')
+    assert not ok and 'не записан' in why and t_start == 0.0 and len(seen) == 1, 'без записи группу не создаём'
+
+
+def test_drajver_umer_storozh_gasit(svoj_reestr):
+    """Держатель записан отдельным процессом, процесса больше нет (как после SIGKILL/OOM) — сторож гасит; живого держателя не трогает."""
+    dead, alive = f'{SR.SL.ORPHAN_PREFIX}1204000000-1', f'{SR.SL.ORPHAN_PREFIX}1204000000-2'
+    code = f'import sys; sys.path.insert(0, {SR.SALAD!r}); import holder_registry as HR; assert HR.write({dead!r}, "salad_recount")'
+    subprocess.run([sys.executable, '-c', code], check=True)
+    assert SR.SL.HR.write(alive, 'salad_recount')
+    listing = {'items': [{'name': n, 'current_state': {'status': 'running', 'instance_status_counts': {'running_count': 1}}} for n in (dead, alive)]}
+    stopped = []
+    lines, rc = SR.SL.stop_orphans(listing, SR.SL.HR.read_all(), time.time(), stopped.append, socket.gethostname())
+    assert stopped == [dead] and rc == 3 and len(lines) == 1 and 'МЁРТВ' in lines[0]
