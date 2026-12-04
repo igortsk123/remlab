@@ -1543,6 +1543,19 @@ def uzel_po_polosam(cur, kand, prinyaty, geo, pred, k, R, zam=()):
     return cur, out
 
 
+def menshij_povorot(p, a0, b0, dolya):
+    """предложение с поворотом (`povorot` A, B — новые концы, см) → то же с долей поворота: общий сдвиг поперёк исходной стены a0–b0 остаётся целиком,
+    всё сверх него (поворот и скольжение концов) берётся долей; 0 — только сдвиг без поворота. Правило `vkl_forma_lestnica`."""
+    a0, b0 = np.array(a0, float), np.array(b0, float)
+    u = (b0 - a0) / max(float(np.hypot(*(b0 - a0))), 1e-9)
+    n = np.array([-u[1], u[0]])
+    pv = p["povorot"]
+    dA, dB = np.array(pv["A"], float) - a0, np.array(pv["B"], float) - b0
+    sd = n * float((dA + dB) / 2.0 @ n)
+    return dict(p, povorot=dict(pv, A=[float(v) for v in a0 + sd + dolya * (dA - sd)], B=[float(v) for v in b0 + sd + dolya * (dB - sd)],
+                                ugol_deg=round(float(pv["ugol_deg"]) * dolya, 2), ugol_polnyj_deg=pv["ugol_deg"]), forma_dolya_povorota=dolya)
+
+
 def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=None, ishodnyj=None):
     """См. модуль. → (план — тот же объект, если ничего не подтянуто; журнал {'steny': [...], 'svodka': {...}}).
     klassy — {id стены: класс overlay/walls.csv}: ветка вида (`vkl_b_vida`) берёт только стены «на линии»; None — все.
@@ -1598,6 +1611,8 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
     zam0 = set(zamorozheny or ())
     forma_on = R.get('forma_iskazh') is True
     ocheredi = R.get('forma_ocheredi') is True
+    lestnica = [float(x) for x in R['forma_lestnica_doli']] if R.get('vkl_forma_lestnica') is True else []
+    stup = {}                                                    # {id стены: номер ступени лестницы поворота} — «полный → половина → только сдвиг»
 
     def _naruzhnaya(c):                                          # цепочка — наружная, если хоть одна её двигающаяся стена наружная (kind == exterior)
         wl = geo[c['li']][0]
@@ -1646,6 +1661,10 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
     def _sbor(zap, tolko_naruzhnye):
         """весь перенос заново от исходного плана: цепочки (наружные → внутренние, `forma_ocheredi`), узел, «по соседям»; zap — стены, которым форма запретила ехать."""
         pr = copy.deepcopy(pred0)
+        for (li_, i_), p_ in list(pr.items()):                   # стены, которым защита формы оставила меньший поворот
+            k_ = stup.get(geo[li_][0][i_].get('id'))
+            if k_ is not None and p_.get('povorot'):
+                pr[(li_, i_)] = menshij_povorot(p_, geo[li_][1][i_][0], geo[li_][1][i_][1], lestnica[k_])
         zm = zam0 | set(zap)
         kand = _kandidaty(pr, geo, topx, s, zm, R)
         otk = [0]
@@ -1718,17 +1737,30 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
                 out.add(p['id'])
         return out
 
+    def _stupen_nizhe(wid, st):
+        """следующая ступень лестницы для стены с поворотом по своей полосе; False — ступеней нет (или стена не поворачивается)."""
+        est = any(p.get('id') == wid and p.get('povorot') for p in st['pred'].values())
+        k_ = stup.get(wid, -1) + 1
+        if not est or k_ >= len(lestnica):
+            return False
+        stup[wid] = k_
+        return True
+
     def _pochemu(v):
         if 'grad' in v:
             return 'сверка формы: %s %s повернулась на %.1f° сверх общего поворота' % ('стена' if v['tip'] == 'stena' else 'пара стен', '–'.join(v['steny']), abs(v['grad']))
         return 'сверка формы: фасад %s разъехался на %.0f см' % ('–'.join(v['steny']), v['cm'])
 
-    zap, otkaty, fm = {}, [], None
+    zap, otkaty, fm, stupeni = {}, [], None, []
     for faza in (('naruzhnye', 'vse') if (forma_on and ocheredi) else ('vse',)):
-        for _it in range(int(R['forma_otkat_max']) + 1):
+        _it = 0
+        while True:                                              # откатов не больше forma_otkat_max; ступени лестницы поворота в этот счёт не идут (их ≤ 2 на стену)
             st = _sbor(zap, faza == 'naruzhnye')
             if not forma_on:
                 break
+            ne_vzyata = [w_ for w_ in sorted(stup) if w_ not in zap and any(p.get('id') == w_ and p['reshenie'] == 'net' for p in st['pred'].values())]
+            if any(_stupen_nizhe(w_, st) for w_ in ne_vzyata):   # эта ступень не прошла ворота — следующая (any берёт первую, у кого ступень есть)
+                continue
             fm = forma_iskazhenie(plan, st['cur'], R, _svoi_ugol(st))
             nar = sorted(fm['ugly_narusheno'], key=lambda v: -abs(v['grad'])) + sorted(fm['fasad_narusheno'], key=lambda v: -v['cm'])
             if not nar:
@@ -1743,6 +1775,10 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
                 st = _sbor(zap, False)
                 fm = forma_iskazhenie(plan, st['cur'], R, _svoi_ugol(st))
                 break
+            if lestnica and 'grad' in v and len(u['ban']) == 1 and _stupen_nizhe(u['ban'][0], st):   # повернулась сверх общего — меньший поворот вместо отказа
+                stupeni.append({'faza': faza, 'stena': u['ban'][0], 'dolya': lestnica[stup[u['ban'][0]]], 'prichina': _pochemu(v)})
+                continue
+            _it += 1
             for wid in u['ban']:
                 zap.setdefault(wid, _pochemu(v))
             otkaty.append({'faza': faza, 'steny': sorted(u['ban']), 'prichina': _pochemu(v)})
@@ -1760,6 +1796,8 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
             p['prichina'] = zap[wid]
     if forma_on and fm is not None:
         zh['svodka']['forma'] = dict(fm, otkat=otkaty)
+        if stupeni:
+            zh['svodka']['forma']['lestnica'] = stupeni
     for key in sorted(pred):
         p = pred[key]
         if p['reshenie'] == 'dvigat':                            # предложение, не дошедшее до переноса (на всякий случай)
