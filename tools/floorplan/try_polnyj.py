@@ -62,10 +62,13 @@ def outside_modules(snap: str) -> list:
     return out
 
 
-def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = None, out: str = 'polnyj') -> dict:
+def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = None, out: str = 'polnyj', mesto: tuple | None = None) -> dict:
     """Полный путь снимка на одном листе по ответу агента `<run>/<sid>/opus/plan.json` → itog (и файлы в `<run>/<sid>/opus/polnyj/`).
     Цепочка и окружение — копия `pereschet_snimkom.py` (путь `polnyj`); отличие одно: вход — рабочая папка /try, а не сохранённый прогон экзамена.
-    `plan_path` / `out` (T-20261130-proverka-gpt): тот же счёт для ДРУГОГО плана (после проверяльщика GPT) в другую папку `<opus>/<out>/`; по умолчанию — как было."""
+    `plan_path` / `out` (T-20261130-proverka-gpt): тот же счёт для ДРУГОГО плана (после проверяльщика GPT) в другую папку `<opus>/<out>/`; по умолчанию — как было.
+    `mesto` = (план поиска, выправленный лист, fit_g2.json) — T-20261204-68 Б2 (совет 230): те же проверки по НАЙДЕННОМУ положению. План проверок — уже чищенный, тот, что они видели в первый
+    раз (`plan_path`, повторно не чистим); меняется один вход — место: замер `overlay_po_poisku.py` вместо своей подгонки. Мерится план, ПОД КОТОРЫЙ искали место (до подтяжки): привязка
+    дана в его координатах, а подтянутые стены встают по оси между двойными линиями и замер по чернилам их штрафует. Числа 2б/2в не считаются — они по исходному листу."""
     sys.dont_write_bytecode = True
     snap = os.path.realpath(snap)
     run = os.path.realpath(run)
@@ -120,13 +123,16 @@ def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = N
     plan = load(plan_path or d + '/plan.json')
     sheet ='%s/%s/%s' % (plans, sid, next(n for n in sorted(os.listdir('%s/%s' % (plans, sid))) if n.startswith('plan.')))
     words = CA.words_from_sheet(sheet)
-    plan2, _rep = CA.clean_all(plan, words)
+    plan2 = plan if mesto else CA.clean_all(plan, words)[0]
     json.dump(plan2, open(wd + '/plan-clean.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     note = ''
-    try:
-        ov = OV.column(OV.measure(wd + '/plan-clean.json', sheet, wd + '/overlay'))
-    except Exception as e:  # noqa: BLE001 — как прогонщик: сбой наложения → «не проверено» с причиной
-        ov = {'overlay_status': 'не проверено', 'причина': 'сбой: %s: %s' % (type(e).__name__, str(e)[:100])}
+    if mesto:                                                 # сбой или «не проверено» по найденному положению — отказ: остаются проверки первого прохода
+        ov = kolonka_po_mestu(snap, wd, *mesto)
+    else:
+        try:
+            ov = OV.column(OV.measure(wd + '/plan-clean.json', sheet, wd + '/overlay'))
+        except Exception as e:  # noqa: BLE001 — как прогонщик: сбой наложения → «не проверено» с причиной
+            ov = {'overlay_status': 'не проверено', 'причина': 'сбой: %s: %s' % (type(e).__name__, str(e)[:100])}
     json.dump(ov, open(wd + '/overlay.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1, default=str)
     st_ov = (ov or {}).get('overlay_status')
     kw = {}
@@ -135,7 +141,7 @@ def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = N
         ov2 = S.with_walls(ov, wd + '/overlay') if os.path.exists(wcsv) else dict(ov or {})
         wrows = list(csv.DictReader(open(wcsv, encoding='utf-8'))) if os.path.exists(wcsv) else []
         fit = load(wd + '/overlay/fit.json') if os.path.exists(wd + '/overlay/fit.json') else None
-        if wrows and fit and ov2:
+        if wrows and fit and ov2 and not mesto:
             imp = {v: '%s/vetka-a/input/%s__%s.jpg' % (run, sid, v) for v in ('d', 'b')}
             try:
                 ov2, _st = S.with_ext_live(ov2, sid, plan2, plan, imp['d'], imp['b'], fit, wrows, VF, rules=S.RULES)
@@ -162,6 +168,18 @@ def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = N
     return itog
 
 
+def kolonka_po_mestu(snap: str, wd: str, plan_mesta: str, sheet2: str, fit_g2: str) -> dict:
+    """Колонка наложения плана `plan_mesta` по найденному положению (`overlay_po_poisku.py`, замер и `vetka_fit` — снимка) → dict; walls.csv, fit.json, overlay.png — в `<wd>/overlay`."""
+    r = subprocess.run([sys.executable, '-B', '-I', str(HERE / 'overlay_po_poisku.py'), '--snap', snap, '--plan', plan_mesta, '--sheet', sheet2, '--out', wd + '/overlay', '--fit', fit_g2],
+                       capture_output=True, text=True, timeout=900)
+    if r.returncode != 0:
+        raise SystemExit('СТОП: наложение по найденному положению: rc=%d %s' % (r.returncode, (r.stderr or r.stdout)[-200:]))
+    kol = json.loads(r.stdout.strip().splitlines()[-1])
+    if kol.get('overlay_status') in (None, 'не проверено'):
+        raise SystemExit('СТОП: наложение по найденному положению не проверено: %s' % kol.get('причина'))
+    return kol
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--snap', required=True)
@@ -170,11 +188,48 @@ def main(argv=None) -> int:
     ap.add_argument('--plans', required=True)
     ap.add_argument('--plan', help='другой план вместо `<opus>/plan.json` (проверяльщик GPT)')
     ap.add_argument('--out', default='polnyj', help='папка результата внутри `<run>/<лист>/opus/`')
+    ap.add_argument('--mesto-list', help='лист, выправленный найденной гомографией: счёт по найденному положению (нужны --mesto-fit, --mesto-plan, --plan, свой --out)')
+    ap.add_argument('--mesto-fit', help='привязка выправленного листа (fit_g2.json)')
+    ap.add_argument('--mesto-plan', help='план, под который искали место (до подтяжки) — его и мерим')
     a = ap.parse_args(argv)
-    itog = compute(a.snap, a.run, a.sid, a.plans, a.plan, a.out)
+    mesto = (a.mesto_plan, a.mesto_list, a.mesto_fit) if a.mesto_list else None
+    if mesto and (not a.mesto_fit or not a.mesto_plan or not a.plan or a.out == 'polnyj'):
+        ap.error('--mesto-list требует --mesto-fit, --mesto-plan, --plan и свой --out: результат первого прохода не перетираем')
+    itog = compute(a.snap, a.run, a.sid, a.plans, a.plan, a.out, mesto)
     print('[try_polnyj] %s · звонки %s · справка %s%s' % (itog['verdict'], ','.join(itog['zvonki']) or '—', ','.join(itog['spravka']) or '—',
                                                       (' · ' + itog['note']) if itog['note'] else ''), flush=True)
     return 0
+
+
+# ── те же проверки по найденному положению (Б2) ──────────────────────────────────────────────────────────────
+
+PO_MESTU = 'po-mestu'
+
+
+def po_mestu(ctx, plan_mesta, sheet2, fit_g2: dict) -> dict | str:
+    """Проверки заново по найденному положению (`plan_mesta` до подтяжки на листе `sheet2` с привязкой `fit_g2`), в `<opus>/po-mestu/`; на место раннера НЕ подкладывается. План — тот, что видели проверки (`polnyj/`, а если принят план
+    проверяльщика GPT — `proverka-gpt/polnyj/`). → {'verdict', 'guard', 'overlay', 'do': прежний itog} или строка причины."""
+    opus = Path(ctx.opus)
+    src = opus / 'polnyj'
+    with contextlib.suppress(OSError, ValueError):
+        if load(opus / 'proverka-gpt' / 'itog.json').get('prinyato') is True:
+            src = opus / 'proverka-gpt' / 'polnyj'
+    if not (src / ITOG).is_file() or not (src / 'plan-clean.json').is_file():
+        return 'нет результата первого прохода (%s)' % src.name
+    if not Path(str(plan_mesta)).is_file() or not Path(str(sheet2)).is_file() or not fit_g2:
+        return 'нет плана поиска, выправленного листа или привязки'
+    wd = opus / PO_MESTU
+    wd.mkdir(exist_ok=True)
+    (wd / ITOG).write_text('{}', encoding='utf-8')                   # прошлый итог не должен сойти за свежий
+    fitj = wd / 'fit-g2.json'
+    fitj.write_text(json.dumps(fit_g2, ensure_ascii=False, default=float), encoding='utf-8')
+    e = schitat(ctx, plan_path=src / 'plan-clean.json', out=PO_MESTU, mesto=(plan_mesta, sheet2, fitj))
+    if e:
+        return e
+    itog = load(wd / ITOG)
+    if not itog.get('verdict'):
+        return 'пустой итог'
+    return {'verdict': itog['verdict'], 'guard': load(wd / 'guard.json'), 'overlay': load(wd / 'overlay.json'), 'do': load(src / ITOG)}
 
 
 # ── подкладка результата туда, откуда читает collect ───────────────────────────────────────────────────────────
@@ -224,13 +279,15 @@ def install(opus: Path, run: Path, src: str = 'polnyj') -> dict:
     return itog
 
 
-def schitat(ctx, plan_path=None, out: str = 'polnyj') -> str | None:
+def schitat(ctx, plan_path=None, out: str = 'polnyj', mesto: tuple | None = None) -> str | None:
     """Запуск счёта полного пути отдельным процессом раннера под общей очередью тяжёлых. → None (посчитано, `<opus>/<out>/itog.json` есть) или строка причины.
     `plan_path`/`out` — другой план в другую папку (проверяльщик GPT, T-20261130-proverka-gpt); по умолчанию — план агента в `polnyj/`. Ничего не бросает."""
     opus = Path(ctx.opus)
     cmd = [ctx.py, '-I', str(HERE / 'try_polnyj.py'), '--snap', str(ctx.vdir), '--run', str(ctx.run), '--sid', ctx.sid, '--plans', str(ctx.plans)]
     if plan_path is not None:
         cmd += ['--plan', str(plan_path), '--out', out]
+    if mesto:
+        cmd += ['--mesto-plan', str(mesto[0]), '--mesto-list', str(mesto[1]), '--mesto-fit', str(mesto[2])]
     env = {**os.environ, 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1', 'VORONKA_DIR': str(ctx.vdir)}
     timeout = min(float(ctx.timeout_s), POLNYJ_TIMEOUT_S)
     slot: contextlib.AbstractContextManager
@@ -248,7 +305,7 @@ def schitat(ctx, plan_path=None, out: str = 'polnyj') -> str | None:
         return f'etazhi: полный путь сторожа дольше {timeout:g} с'
     except Exception as e:  # noqa: BLE001 — очередь/запуск: причина в деталях отказа
         return f'etazhi: полный путь сторожа не запустился: {type(e).__name__}: {e}'
-    ctx.t['polnyj' if plan_path is None else 'polnyj_gpt'] = round(time.time() - t0, 1)
+    ctx.t['polnyj_mestu' if mesto else 'polnyj' if plan_path is None else 'polnyj_gpt'] = round(time.time() - t0, 1)
     if rc != 0 or not (opus / out / ITOG).exists():
         return f'etazhi: полный путь сторожа не посчитан (rc={rc}; см. runner.log)'
     return None
