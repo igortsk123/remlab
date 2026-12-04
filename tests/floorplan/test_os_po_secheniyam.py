@@ -118,7 +118,7 @@ def test_odna_liniya_na_osi_i_mimo_nee():
 
 def test_vydumannaya_peregorodka_mimo():
     r = _po_id(_plan(peregorodka_x=140), _list('zalivka'))
-    assert r['pereg']['klass'] == OS.MIMO and r['pereg']['prichina'] == 'у оси пусто', r['pereg']
+    assert r['pereg']['klass'] == OS.MIMO and r['pereg']['prichina'].startswith('у оси пусто'), r['pereg']
     assert r['verh']['klass'] == OS.NA_LINII
 
 
@@ -214,3 +214,43 @@ def test_sveden_v_itog_i_komanda(tmp_path):
     assert OS.main(['--plan', str(tmp_path / 'plan.json'), '--sheet', str(tmp_path / 'list.png'), '--fit', str(tmp_path / 'fit.json'), '--out', str(tmp_path / 'o.json')]) == 0
     res = json.loads((tmp_path / 'o.json').read_text(encoding='utf-8'))
     assert res['sten_na_krayu'] == 4 and res['sten_na_linii'] == 1 and res['na_linii_s_kraem'] == 1.0 and res['na_linii'] < 0.2, res
+
+
+def _dver(stubs=((15, 45), (255, 285)), x=250):
+    """перегородка по x=250 — не сплошная: огрызки (от, до по y) и дверное полотно наискосок."""
+    g = _list('zalivka', peregorodka=False)
+    for a, b in stubs:
+        cv2.rectangle(g, _px(x - 6, a), _px(x + 5, b), 0, -1)
+    cv2.line(g, _px(x, 100), _px(x + 90, 190), 0, 2)
+    return g
+
+
+def test_proem_s_kosyakami_schitaetsya_na_linii():
+    res = OS.izmerit(_plan(), _kak_skan(_dver()), FIT)
+    r = {x['id']: x for x in res['steny']}['pereg']
+    assert r['klass'] == OS.PROEM and res['sten_proem'] == 1, r
+    assert res['sten_na_linii'] == 5 and res['na_linii'] == 1.0, res
+
+
+def test_kosyaki_chertami_bez_ogryzkov():
+    r = _po_id(_plan(), _dver(stubs=((18, 22), (278, 282))))['pereg']
+    assert r['klass'] == OS.PROEM, r
+
+
+@pytest.mark.parametrize('g,plan', [
+    (_dver(stubs=()), _plan()),                                  # перегородка по пустой комнате: упирается только в поперечные стены
+    (_dver(stubs=((15, 45),)), _plan()),                         # огрызок лишь с одной стороны
+    (_dver(), _plan(peregorodka_x=272)),                         # стена плана рядом с дверью, не на ней
+], ids=['pustaya', 'odin-kosyak', 'ryadom'])
+def test_bez_oboih_kosyakov_net_podderzhki(g, plan):
+    r = _po_id(plan, g)['pereg']
+    assert r['klass'] in (OS.MIMO, OS.NE_IZMERIT) and 'нет визуальной поддержки' in r['prichina'], r
+
+
+def test_korotkaya_stena_meritsya_vtoroj_stupenyu():
+    g = _list('zalivka', peregorodka=False)
+    cv2.rectangle(g, _px(244, 0), _px(255, 80), 0, -1)
+    p = _plan()
+    p['levels'][0]['walls'][-1]['to'] = [250, 80]
+    r = _po_id(p, g)['pereg']
+    assert r['klass'] == OS.NA_LINII and r['stupen'] == 2 and r['secheniy'] >= 3, r

@@ -7,7 +7,9 @@
 Чистая функция: план, лист и привязку не меняет, на диск не пишет (кроме CLI). Никто из сборки тура её не зовёт — включение отдельным шагом.
 Пороги записаны ДО счёта (T-20261204-42/itog.md); по живым листам не подбирались.
 
-    izmerit(plan, g, fit) → {'steny': [{id, naruzhnaya, dlina_cm, vid, klass, t, shirina_cm, smeshchenie_cm, secheniy, v_schet, prichina}], итоги}
+Стена, которую сечениями не измерить (или «мимо»), но у обоих концов стоят косяки на её оси, — «проём с косяками» (считается как «на линии»).
+
+    izmerit(plan, g, fit) → {'steny': [{id, naruzhnaya, dlina_cm, vid, klass, t, shirina_cm, smeshchenie_cm, secheniy, stupen, v_schet, prichina}], итоги}
     python os_po_secheniyam.py --plan plan.json --sheet list.png --fit fit.json --out otvet.json"""
 from __future__ import annotations
 
@@ -39,6 +41,12 @@ SHTRIH_DOLYA = 0.15         # между гранями не бумага
 T_KRAJ_DO, T_SEREDINA_DO, T_VNE = 0.25, 0.75, 1.25      # опорные точки 0 / 0,5 / 1 и середины между ними
 SEREDINA_PX = 1.5           # точность пикселя
 NA_LINII, KRAJ_NAR, KRAJ_VNUTR, KRAJ, MIMO, NE_IZMERIT = 'на линии', 'на наружном краю', 'на внутреннем краю', 'на краю', 'мимо', 'не измерить'
+PROEM = 'проём с косяками'          # сечениями не измерить / мимо, но оба конца стоят на косяках — считается как «на линии»
+STUPEN2 = {'end_skip_m': 0.08, 'junction_skip_m': 0.08}     # вторая ступень сечений, если с обычными вырезами окон меньше трёх
+OKNO2_CM = 8.0
+PROEM_MAX_CM = 350.0                # правило косяков — только для стен масштаба проёма
+KOSYAK_NARUZHU_CM, KOSYAK_VNUTR_CM = 20.0, 60.0
+KOSYAK_CM, KOSYAK_PX = 3.0, 2
 
 
 def _kuski(P: np.ndarray, uroven: float) -> list:
@@ -162,6 +170,36 @@ def klass_po_secheniyam(S: list, s: float, t_cm: float, naruzhu_plus: bool, naru
     return dict(net, v_schet=n, prichina='рисунок по сечениям разный')
 
 
+def _opora(P: np.ndarray, half: int, s: float, lim_cm: float, t_cm: float) -> bool:
+    """столбец поперёк — кусок этой стены на оси: полоса с серединой на оси. Поперечная стена упирается в край полоски и полосы не даёт."""
+    for lo, hi, _vid in _sechenie(P, half, s, lim_cm, t_cm)['polosy']:
+        t = _t(lo, hi, True)
+        if T_KRAJ_DO <= t <= T_SEREDINA_DO or abs(t - 0.5) * (hi - lo) <= SEREDINA_PX:
+            return True
+    return False
+
+
+def _kosyaki(g: np.ndarray, topx, A: np.ndarray, B: np.ndarray, s: float, half: int, paper: float, lim_cm: float, t_cm: float) -> list:
+    """[есть ли косяк у конца A, у конца B]: огрызок стены или поперечная черта на оси — от 20 см наружу до 60 см внутрь."""
+    L = float(np.hypot(*(B - A)))
+    u = (B - A) / L
+    pa, pb = topx([A - u * KOSYAK_NARUZHU_CM, B + u * KOSYAK_NARUZHU_CM])
+    r = TL.poloska(g, pa, pb, half)
+    if r is None:
+        return [False, False]
+    S, inside = r
+    D = np.clip(paper - S, 0, None)
+    nuzhno = max(KOSYAK_PX, int(round(KOSYAK_CM * s)))
+    glub = min(KOSYAK_VNUTR_CM, L / 2.0)
+    out = []
+    for lo_cm, hi_cm in ((-KOSYAK_NARUZHU_CM, glub), (L - glub, L + KOSYAK_NARUZHU_CM)):
+        a = max(0, int((lo_cm + KOSYAK_NARUZHU_CM) * s))
+        b = min(D.shape[1], int(math.ceil((hi_cm + KOSYAK_NARUZHU_CM) * s)))
+        est = np.array([bool(inside[c]) and _opora(D[:, c], half, s, lim_cm, t_cm) for c in range(a, b)], bool)
+        out.append(any(y - x + 1 >= nuzhno for x, y in TL._runs(est)))
+    return out
+
+
 def _okna(svobodno: np.ndarray, dlina_px: int) -> list:
     """до SECHENIJ_MAX непересекающихся окон [a, b) длиной dlina_px по свободным столбцам, равномерно."""
     vse = []
@@ -227,34 +265,51 @@ def izmerit(plan: dict, g: np.ndarray, fit: dict) -> dict:
             pa, pb = topx([A, B])
             half = int(math.ceil(lim_cm * s)) + 3
             r = TL.poloska(g, pa, pb, half) if chernila else None
-            if r is None:
-                steny.append(dict(row, vid=None, klass=NE_IZMERIT, t=None, shirina_cm=None, smeshchenie_cm=None, v_schet=0,
-                                  prichina='стена коротка' if chernila else 'на листе нет чернил'))
-                continue
-            S, inside = r
-            svobodno = inside.copy()
-            for lo, hi in TL._bad_ranges(i, wcm, opens, cfg):
-                svobodno[max(0, int(math.floor(lo * 100 * s))):max(0, int(math.ceil(hi * 100 * s)))] = False
-            paper = float(np.percentile(S, 95))
-            D = np.clip(paper - S, 0, None)
-            okna = _okna(svobodno, max(3, int(round(OKNO_CM * s))))
-            sech = [_sechenie(D[:, a:b].mean(1), half, s, lim_cm, t_cm) for a, b in okna]
+            paper, stupen, sech = None, 1, []
+            if r is not None:
+                S, inside = r
+                paper = float(np.percentile(S, 95))
+                D = np.clip(paper - S, 0, None)
+
+                def okna_po(vyrezy, okno_cm):
+                    svobodno = inside.copy()
+                    for lo, hi in TL._bad_ranges(i, wcm, opens, vyrezy):
+                        svobodno[max(0, int(math.floor(lo * 100 * s))):max(0, int(math.ceil(hi * 100 * s)))] = False
+                    return _okna(svobodno, max(3, int(round(okno_cm * s))))
+                okna = okna_po(cfg, OKNO_CM)
+                if len(okna) < SECHENIJ_MIN:
+                    o2 = okna_po(dict(cfg, **STUPEN2), OKNO2_CM)
+                    if len(o2) >= SECHENIJ_MIN:
+                        okna, stupen = o2, 2
+                sech = [_sechenie(D[:, a:b].mean(1), half, s, lim_cm, t_cm) for a, b in okna]
             naruzhu_plus = False                                        # у внутренней стены сторона условна
-            if naruzhnaya:
-                upx = pb - pa
-                v = np.array([-upx[1], upx[0]])                         # +строка полоски
-                q = topx([(A + B) / 2.0, (A + B) / 2.0 + nar * 10.0])
-                naruzhu_plus = bool((q[1] - q[0]) @ v > 0)
-            res = klass_po_secheniyam(sech, s, t_cm, naruzhu_plus, naruzhnaya)
-            steny.append(dict(row, secheniy=len(sech), **res))
+            if r is None:
+                res = dict(vid=None, klass=NE_IZMERIT, t=None, shirina_cm=None, smeshchenie_cm=None, v_schet=0,
+                           prichina='стена коротка' if chernila else 'на листе нет чернил')
+            else:
+                if naruzhnaya:
+                    upx = pb - pa
+                    v = np.array([-upx[1], upx[0]])                     # +строка полоски
+                    q = topx([(A + B) / 2.0, (A + B) / 2.0 + nar * 10.0])
+                    naruzhu_plus = bool((q[1] - q[0]) @ v > 0)
+                res = klass_po_secheniyam(sech, s, t_cm, naruzhu_plus, naruzhnaya)
+            if chernila and res['klass'] in (NE_IZMERIT, MIMO) and 0 < L <= PROEM_MAX_CM:
+                if paper is None:                                       # стена короче восьми px — бумага по всему листу
+                    paper = float(np.percentile(g, 95))
+                if all(_kosyaki(g, topx, A, B, s, half, paper, lim_cm, t_cm)):
+                    res = dict(res, klass=PROEM, prichina=None)
+                else:
+                    res = dict(res, prichina='%s; нет визуальной поддержки' % res['prichina'])
+            steny.append(dict(row, secheniy=len(sech), stupen=stupen, **res))
     vsego = sum(r['dlina_cm'] for r in steny) or 1.0
     kraevye = (KRAJ, KRAJ_NAR, KRAJ_VNUTR)
     return {'steny': steny, 'sten': len(steny),
-            'sten_na_linii': sum(r['klass'] == NA_LINII for r in steny),
+            'sten_na_linii': sum(r['klass'] in (NA_LINII, PROEM) for r in steny),
+            'sten_proem': sum(r['klass'] == PROEM for r in steny),
             'sten_na_krayu': sum(r['klass'] in kraevye for r in steny),
             'sten_ne_izmerit': sum(r['klass'] == NE_IZMERIT for r in steny),
-            'na_linii': round(sum(r['dlina_cm'] for r in steny if r['klass'] == NA_LINII) / vsego, 3),
-            'na_linii_s_kraem': round(sum(r['dlina_cm'] for r in steny if r['klass'] in (NA_LINII,) + kraevye) / vsego, 3)}
+            'na_linii': round(sum(r['dlina_cm'] for r in steny if r['klass'] in (NA_LINII, PROEM)) / vsego, 3),
+            'na_linii_s_kraem': round(sum(r['dlina_cm'] for r in steny if r['klass'] in (NA_LINII, PROEM) + kraevye) / vsego, 3)}
 
 
 def main(argv=None) -> int:
