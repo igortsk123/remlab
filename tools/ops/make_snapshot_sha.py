@@ -15,6 +15,7 @@
   • из `git archive <SHA>` репо: storozh.py, storozh_rules.json, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, kruzhki.py (из tools/floorplan/etazhi/), vetka_fit.py, ink_kraj.json, overlay_status.py и overlay_status_config.json (из tools/floorplan/etazhi/steny/work/) и floorplan/{input_step,cleanup,apartment_cut}.py
     (из tools/floorplan/; ключ --floorplan 2234 берёт эти три из 2234 — они в репо ушли вперёд: входной шаг 4c отличается от проверенного экзаменом);
   • тоже из репо (T-20261204-53): промпт чтения planwalk-src/repo/docs/PROMPT.md и раннер run_sb100.agent.py (из tools/floorplan/etazhi/);
+    сторож привязки privyazka.py (steny/work/) и его пороги podtyazhka.json (etazhi/rules/) — в корне снимка рядом с overlay_status;
   • run_sb100.py — из снимка 20261127-2105 (причина в шапке: verdict из сторожа + overlay в guard — нужен пакету);
   • ВСЁ ОСТАЛЬНОЕ — из снимка 2234 побайтно, кроме замены пути папки снимка в .py/.sh/.mjs (как делал make_snapshot.py: путь старой папки → путь новой);
   • служебные файлы пишутся заново: FLOORPLAN-SHA.txt, KAK-ZAPUSKAT.md, SHA256SUMS (по копиям), SNIMOK.md (шапка: sha256 ВСЕХ файлов и источник каждого по факту:
@@ -54,6 +55,10 @@ REPO_MAP = [                                   # (путь в репо, путь
     # 04.12 (T-20261204-47, совет 211 § 4 B): статус наложения и его пороги — из репо, один источник; копия 2234 не давала правкам места дойти до /try
     ('tools/floorplan/etazhi/steny/work/overlay_status.py', 'overlay_status.py'),
     ('tools/floorplan/etazhi/steny/work/overlay_status_config.json', 'overlay_status_config.json'),
+    # 04.12 (T-20261204-53 доп., T-52 55729fa18): сторож «план стянут в точку» — overlay_status импортирует privyazka из корня снимка, а та читает пороги рядом с собой
+    # (podtyazhka.json) или по пути репо ../../rules, которого в плоском снимке нет. Обе — из того же SHA.
+    ('tools/floorplan/etazhi/steny/work/privyazka.py', 'privyazka.py'),
+    ('tools/floorplan/etazhi/rules/podtyazhka.json', 'podtyazhka.json'),
     # 04.12 (T-20261204-53, совет 192 шаг Б, совет 217 § 3): промпт и раннер чтения /try — из репо (копия живого снимка побайтно, T-20261204-20); старые внешние копии
     # (planwalk-src, t176/ekz) свежим снимком вернули бы прежнее чтение. В раннере 4 пути папки живого снимка заменяет make_snapshot_sha_pravki.
     ('tools/floorplan/etazhi/PROMPT.md', 'planwalk-src/repo/docs/PROMPT.md'),
@@ -368,7 +373,7 @@ def main():
         elif k not in ('_why',) and isinstance(v, (bool, str)):
             sw.append((k, v))
     mf = ['# MANIFEST снимка %s — что ВКЛЮЧЕНО и на каком коде (резерв 74, итоговая проверка; rab-9, 28.11)' % name,
-          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, planwalk-src/repo/docs/PROMPT.md, run_sb100.agent.py, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
+          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, planwalk-src/repo/docs/PROMPT.md, run_sb100.agent.py, privyazka.py, podtyazhka.json, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
           '- код: репо %s, SHA **%s** (origin/main на момент сборки; sha256 каждого файла — SNIMOK.md и SHA256SUMS)' % (a.repo, full),
           '- принятый набор сторожа (выключатели `storozh_rules.json` корня снимка; значения — как в репо, кроме строки «правки» ниже):']
     mf += ['  - `%s` = %s' % (k, str(v).lower() if isinstance(v, bool) else v) for k, v in sw]

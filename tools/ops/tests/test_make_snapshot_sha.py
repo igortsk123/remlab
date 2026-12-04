@@ -386,6 +386,32 @@ def test_ranner_pravka_only_snapshot_folder():
         PR.apply("run_sb100.agent.py", src.replace(PR.RUNNER_IZ_SNIMKA, "/другое", 1), "/snap/X")
 
 
+# сторож «план стянут в точку»: (путь в репо, путь в снимке)
+PRIVYAZKA = [(VF_REPO + "privyazka.py", "privyazka.py"), ("tools/floorplan/etazhi/rules/podtyazhka.json", "podtyazhka.json")]
+
+
+def test_privyazka_from_repo(two_runs):
+    """04.12 (T-20261204-53 доп., T-52): overlay_status из корня снимка импортирует privyazka, та читает пороги — оба файла из репо на SHA, побайтно; и в собранном
+    снимке (python -I, виден только он) сторож действительно находит свои пороги — без копии рядом он отказал бы FileNotFoundError."""
+    import make_snapshot_sha as B
+
+    dest = two_runs[0]
+    sums = (dest / "SHA256SUMS").read_text(encoding="utf-8")
+    snimok = (dest / "SNIMOK.md").read_text(encoding="utf-8")
+    for rp, d in PRIVYAZKA:
+        assert (rp, d) in B.REPO_MAP, d
+        assert d not in [r[0] for r in B.load_list(str(REAL_LIST))], d
+        blob = subprocess.run(["git", "-C", str(REPO), "show", "%s:%s" % (head_sha(), rp)], capture_output=True, check=True, stdin=subprocess.DEVNULL).stdout
+        assert (dest / d).read_bytes() == blob, d
+        assert "%s  %s\n" % (sha(blob), d) in sums, d
+        assert "%s  %s  |  репо %s:%s\n" % (sha(blob), d, head_sha(), rp) in snimok, d
+    code = ("import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import privyazka as P; R = P.porogi(); "
+            "print(P.__file__); print(R['privyazka_dolya_lista_min'], R['privyazka_ostatok_min_px'])")
+    r = subprocess.run([sys.executable, "-I", "-c", code, str(dest)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[0] == str(dest / "privyazka.py"), r.stdout
+
+
 def test_bez_yavnogo_klyucha_ne_sobiraet(world):
     """совет 192: пока часть файлов берётся не из репо, снимок «для включения» не собирается — только с явным ключом"""
     d = world.root / "out7" / "snap"
