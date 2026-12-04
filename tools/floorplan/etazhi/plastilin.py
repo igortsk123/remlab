@@ -20,7 +20,9 @@
    Куски без проёма не запираем: запертый обрубок прятал поворот ведущей стены от сторожа формы.
    «Нет своей полосы» — замер полосы стену смотрел и покрытие мало или сплошной стены не нашлось (T-20261204-11, советы 184, 188): замер стену не смотрел — не «нет», правило не применяется (в журнале стены `bez_povorota_net`).
 6. `pl_shirina_po_zameru` (T-20261203-14q, совет 179/180): стене, ширину которой уверенно измерила подтяжка (`polosy`), пластилин не берёт полосу шире `pl_shirina_ne_bolee` × замера:
-   такая полоса выходит за измеренную грань и цепляет чужое (штриховку, соседнюю линию). Уже замера — как раньше. Ни одна ширина не проходит — стена стоит.
+   такая полоса выходит за измеренную грань и цепляет чужое (штриховку, соседнюю линию). Уже замера — как раньше. Замер двумя линиями (`kontur`) берётся только с покрытием
+   ≥ `bezupr_pokrytie_min` (с пропусками это часто чужие линии: рамка подписи плюс грань стены). Замер, при котором не проходит ни одна ширина поиска
+   (предел уже самой узкой из `pl_tolshchiny` × толщина стены), неправдоподобен: его не берём, стена считается как без правила (совет 184 п. 4, 189; в записи `shirina_net`).
 7. `pl_pryamaya_vmeste` (T-20261203-14z, совет 172): «горб» на прямой. Куски одной прямой с общим узлом (угол ≤ `pl_pryamaya_ugol_grad`, толщина того же порядка): средний кусок хочет
    уйти поперёк дальше `pl_pryamaya_dopusk_cm`, а по обе стороны от него куски стоят на своих линиях (или заморожены человеком) — стоит вся группа: общий узел не «садится посередине»,
    косых кусков нет. Прочее расхождение (крайний кусок, наклон, дуга) не трогаем: лист там и правда под углом. Общий сдвиг на группу не навязываем — с 14p и шириной он давал каскад откатов."""
@@ -111,12 +113,14 @@ class SrokIstek(Exception):
 
 def _shirina_zamera(row, Rp):
     """ширина стены (см), уверенно измеренная полосой подтяжки, или None. row — запись стены из журнала подтяжки. Уверенно: замер прошёл все проверки (есть `prosli` или взят ступенью 2
-    и причина — не «полоса: …»), опора ОБЕИХ граней и покрытие не ниже порогов самой подтяжки. Что стену потом не двинули (сверка формы, чернила, площадь), замеру не мешает."""
+    и причина — не «полоса: …»), опора ОБЕИХ граней и покрытие не ниже порогов самой подтяжки. Что стену потом не двинули (сверка формы, чернила, площадь), замеру не мешает.
+    Форма `kontur` (две линии пера) собирается и из чужих линий — рамка подписи плюс грань соседней стены (№ 35 w16, T-20261204-16): ей покрытие нужно как у безупречной полосы, `bezupr_pokrytie_min`."""
     z = row.get('polosa_zamer') or {}
     op = z.get('opora') or ()
     if not z.get('W_cm') or not (z.get('prosli') or row.get('stupen') == 2) or str(row.get('prichina') or '').startswith('полоса:'):
         return None
-    if len(op) != 2 or min(op) < float(Rp['polosa_opora_min']) or float(z.get('pokrytie') or 0.0) < float(Rp['polosa_pokrytie_min']):
+    pokrytie_min = float(Rp['bezupr_pokrytie_min' if z.get('forma') == 'kontur' else 'polosa_pokrytie_min'])
+    if len(op) != 2 or min(op) < float(Rp['polosa_opora_min']) or float(z.get('pokrytie') or 0.0) < pokrytie_min:
         return None
     return float(z['W_cm'])
 
@@ -132,7 +136,7 @@ def _predely_shiriny(polosy, li, R, Rp):
 
 def nayti_liniyu(dt, st, s, R, srok=None, t_max=None):
     """своя линия стены → {'da','db' (px, вдоль нормали st.n), 'cena','dolya','cena0','dolya0','status'}; status: 'na_linii'|'tyanetsya'|'nejasno'|'net_linii'|'korotkaya'.
-    t_max — наибольшая ширина полосы, px (замер подтяжки, `_predely_shiriny`); None — без предела."""
+    t_max — наибольшая ширина полосы, px (замер подтяжки, `_predely_shiriny`); None — без предела. Предел уже самой узкой ширины поиска — замер неправдоподобен: не берём (`shirina_net` в записи)."""
     if st.L < float(R['pl_dlina_min_m']) * 100.0 * s or len(st.t) < 5:
         return {'status': 'korotkaya'}
     tol = float(R['plast_tol_m']) * 100.0 * s
@@ -146,6 +150,12 @@ def nayti_liniyu(dt, st, s, R, srok=None, t_max=None):
     c_zapret = None                                           # лучшая цена среди полос с толщиной вне допуска (владелец TG 3432: ±40 %)
     dop = float(R['plast_tolshchina_dop'])
     c_shire = None                                            # лучшая цена среди полос шире замера (pl_shirina_po_zameru)
+    zamer_net = {}
+    if t_max is not None:                                     # замер, запрещающий ВСЕ ширины поиска, — не уверенный (совет 184 п. 4, 189): числа новых нет, самая узкая — из pl_tolshchiny
+        uzhe = tp * min(float(kt) for kt in R['pl_tolshchiny'] if abs(float(kt) - 1.0) <= dop + 1e-9)
+        if uzhe > t_max + 1e-6:
+            zamer_net = {'shirina_net': 'замер неправдоподобен: предел уже самой узкой полосы поиска', 'predel_net_cm': round(t_max / s, 1), 'uzhe_cm': round(uzhe / s, 1)}
+            t_max = None
     for kt in R['pl_tolshchiny']:
         if srok is not None:
             srok('поиск линии, стена %s' % st.id)
@@ -162,11 +172,9 @@ def nayti_liniyu(dt, st, s, R, srok=None, t_max=None):
             continue
         if best is None or cena[ia, ib] < best[0]:
             best = (float(cena[ia, ib]), float(dol[ia, ib]), gr[ia], gr[ib], cena, dol, float(kt))
-    if best is None:                                          # все допустимые по плану ширины шире замера: стена стоит
-        return {'status': 'net_linii', 'da': 0.0, 'db': 0.0, 'prichina': 'все ширины полосы шире замера', 't_max_cm': round(t_max / s, 1), 'otsev_shiriny': True}
     c, dl, da, db, cena, dol, kt = best
     otsev = c_zapret is not None and c_zapret < c - float(R['pl_otsev_zapas'])   # полоса не той толщины легла бы лучше — отсеяна по толщине
-    shirina = {} if t_max is None else {'t_max_cm': round(t_max / s, 1), 'otsev_shiriny': c_shire is not None and c_shire < c}     # otsev_shiriny: без предела выиграла бы полоса шире замера
+    shirina = zamer_net if t_max is None else {'t_max_cm': round(t_max / s, 1), 'otsev_shiriny': c_shire is not None and c_shire < c}     # otsev_shiriny: без предела выиграла бы полоса шире замера
     ip = int(np.argmin(np.diag(cena)))                         # параллельный перенос (оба конца одинаково) — если не хуже поворота на запас: направление стены не трогаем без нужды
     if float(cena[ip, ip]) <= c + float(R['pl_parallel_zapas']):
         c, dl, da, db = float(cena[ip, ip]), float(dol[ip, ip]), gr[ip], gr[ip]
@@ -438,6 +446,7 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
               if walls[i].get('id') not in zapret else {'status': 'zamorozhena'} for i, st in enumerate(sts)]
         if R.get('pl_shirina_po_zameru') is True:
             zh['svodka']['otsev_shiriny'] = zh['svodka'].get('otsev_shiriny', 0) + sum(1 for r in nl if r.get('otsev_shiriny'))
+            zh['svodka']['shirina_net'] = zh['svodka'].get('shirina_net', 0) + sum(1 for r in nl if r.get('shirina_net'))
         lock = set()
         if R.get('vkl_pl_proem_bez_povorota') is True:
             pokr = {s_.get('id'): _pokrytie_polosy(s_) for s_ in polosy or [] if s_.get('uroven', 0) == li}

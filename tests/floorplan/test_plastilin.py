@@ -353,11 +353,41 @@ def test_shirina_po_zameru_tolko_uverennyj_zamer():
         assert p1 == p0 and 't_max_cm' not in r1, polosy
 
 
-def test_shirina_po_zameru_vse_shiroki_stena_stoit():
-    """замер уже самой узкой полосы поиска: стена не тянется никуда, причина названа."""
-    p1, _zh, r1 = _shirina(_shtrih_sheet(), _zamer(10.0), True)
-    assert r1['status'] == 'net_linii' and r1['prichina'] == 'все ширины полосы шире замера', r1
-    assert abs(_x(p1, 'w5') - 300.0) <= 1.0
+def test_shirina_po_zameru_nepravdopodobnyj_zamer_ne_beryotsya():
+    """w5 по плану 45 см, самая узкая полоса поиска 0,4 × 45 = 18 см. Замер 14,9 см (1,2 × = 17,9 см) запретил бы все ширины — его не берём: итог как без правила, причина в записи."""
+    g = _shtrih_sheet()
+    p0, _z0, r0 = _shirina(g, _zamer(14.9), False)
+    p1, zh1, r1 = _shirina(g, _zamer(14.9), True)
+    assert p1 == p0 and (r1['status'], r1.get('kt'), r1.get('da'), r1.get('db')) == (r0['status'], r0.get('kt'), r0.get('da'), r0.get('db')), (r0, r1)
+    assert r1['shirina_net'].startswith('замер неправдоподобен') and r1['uzhe_cm'] == 18.0 and r1['predel_net_cm'] == 17.9 and 't_max_cm' not in r1, r1
+    assert zh1['svodka']['shirina_net'] == 1 and zh1['svodka']['otsev_shiriny'] == 0
+    assert 'shirina_net' not in r0
+
+
+def test_shirina_po_zameru_zamer_u_granicy_beryotsya():
+    """замер 15,1 см (1,2 × = 18,1 см) пропускает самую узкую полосу 18 см: предел действует, шире него пластилин не берёт."""
+    _p1, zh1, r1 = _shirina(_shtrih_sheet(), _zamer(15.1), True)
+    assert r1['t_max_cm'] == 18.1 and 'shirina_net' not in r1 and zh1['svodka']['shirina_net'] == 0, r1
+    assert r1.get('kt', 0.4) * 45.0 <= 18.1, r1
+
+
+def test_shirina_po_zameru_kontur_s_propuskami_ne_beryotsya():
+    """замер двумя линиями (`kontur`) с покрытием ниже bezupr_pokrytie_min (рамка подписи + грань стены, № 35 w16) не берётся: итог как без правила. С покрытием на пороге — берётся;
+    заливка с тем же покрытием 0,67 — тоже берётся."""
+    g = _shtrih_sheet()
+    p0, _z0, _r0 = _shirina(g, _zamer(50.0), False)
+    porog = _forma_rules()['bezupr_pokrytie_min']
+
+    def zamer(forma, pokrytie):
+        z = _zamer(50.0)
+        z[0]['polosa_zamer'].update(forma=forma, pokrytie=pokrytie)
+        return z
+
+    p1, _zh, r1 = _shirina(g, zamer('kontur', 0.67), True)
+    assert p1 == p0 and 't_max_cm' not in r1, r1
+    for forma, pokrytie in (('kontur', porog), ('zalivka', 0.67)):
+        _p, _zh, r = _shirina(g, zamer(forma, pokrytie), True)
+        assert r['t_max_cm'] == 60.0 and r['otsev_shiriny'] is True, (forma, pokrytie, r)
 
 
 def test_shirina_po_zameru_vyklyuchatel_v_pravilah():
