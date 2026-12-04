@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -50,6 +51,7 @@ KOSYAK_NARUZHU_CM, KOSYAK_VNUTR_CM = 20.0, 60.0
 KOSYAK_CM, KOSYAK_PX = 3.0, 4          # опора вдоль оси: не короче 3 см и 4 столбцов подряд (короче направление не измерить)
 KOSYAK_NAKLON = math.tan(math.radians(10.0))   # середина полосы опоры — не круче 10° к оси
 POKRYTIE_MIN = 0.5                  # от начала первого сечения до конца последнего — не меньше половины длины стены
+STENY_D_VKL = os.environ.get('MESTO_STENY_D') == '1'    # ВЫКЛЮЧАТЕЛЬ режима Д (совет 219 § 2: новая мерка только добавляет стены); по умолчанию ВЫКЛ
 
 
 def _kuski(P: np.ndarray, uroven: float) -> list:
@@ -339,6 +341,20 @@ def izmerit(plan: dict, g: np.ndarray, fit: dict) -> dict:
             'sten_ne_izmerit': sum(r['klass'] == NE_IZMERIT for r in steny),
             'na_linii': round(sum(r['dlina_cm'] for r in steny if r['klass'] in (NA_LINII, PROEM)) / vsego, 3),
             'na_linii_s_kraem': round(sum(r['dlina_cm'] for r in steny if r['klass'] in (NA_LINII, PROEM) + kraevye) / vsego, 3)}
+
+
+def steny_na_linii(nyneshnie: dict, novye: list, vkl: bool | None = None) -> dict:
+    """Какие стены засчитать «на линии» в счёте «≥ 80 % стен» (T-20261204-52, режим Д, совет 219 § 2). nyneshnie — {id стены: класс нынешней мерки}, novye — `izmerit(…)['steny']`.
+    ВЫКЛ: только нынешняя «на линии». ВКЛ: ещё и стены, которые новая назвала «на линии» или «проём с косяками». Новая «край», «мимо», «не измерить» стену не снимает и не добавляет;
+    стены, которых нет у нынешней, не считаются (знаменатель — её стены). Статус места («легло») это не трогает.
+    → {'na_linii': [id], 'dobavleny': [id], 'vsego': n}"""
+    vkl = STENY_D_VKL if vkl is None else vkl
+    byli = [i for i, k in nyneshnie.items() if k == NA_LINII]
+    dobavleny = []
+    if vkl:
+        po_novoj = {r['id'] for r in novye if r['klass'] in (NA_LINII, PROEM)}
+        dobavleny = [i for i, k in nyneshnie.items() if k != NA_LINII and i in po_novoj]
+    return {'na_linii': byli + dobavleny, 'dobavleny': dobavleny, 'vsego': len(nyneshnie)}
 
 
 def main(argv=None) -> int:

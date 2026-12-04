@@ -292,3 +292,24 @@ def test_secheniya_v_odnom_meste_ne_izmerit():
     assert r['klass'] == OS.NE_IZMERIT and r['prichina'].startswith('сечения покрывают меньше половины'), r
     r = _po_id(_plan(openings=[{'wall': 'pereg', 'type': 'door', 'offset': 40, 'width': 40}]), _list('zalivka'))['pereg']      # обычный проём правилу не мешает
     assert r['klass'] == OS.NA_LINII, r
+
+
+# T-20261204-52, режим Д (совет 219 § 2): новая мерка только добавляет стены в счёт «на линии»
+NYN = {'a': 'на линии', 'b': 'на линии', 'c': 'на линии', 'd': 'на линии', 'e': 'мимо', 'f': 'мимо', 'g': 'мимо', 'h': 'мимо', 'i': 'мимо'}
+NOV = [{'id': i, 'klass': k} for i, k in (('a', OS.MIMO), ('b', OS.KRAJ), ('c', OS.NE_IZMERIT), ('d', OS.NA_LINII), ('e', OS.NA_LINII), ('f', OS.PROEM),
+                                          ('g', OS.KRAJ_NAR), ('h', OS.NE_IZMERIT), ('i', OS.MIMO), ('chuzhaya', OS.NA_LINII))]
+
+
+def test_d_vyklyuchen_po_umolchaniyu(monkeypatch):
+    assert OS.STENY_D_VKL is False
+    nyn = {'na_linii': ['a', 'b', 'c', 'd'], 'dobavleny': [], 'vsego': 9}
+    assert OS.steny_na_linii(NYN, NOV) == nyn == OS.steny_na_linii(NYN, [])                  # ВЫКЛ — новая мерка не читается вовсе
+    monkeypatch.setattr(OS, 'STENY_D_VKL', True)
+    assert OS.steny_na_linii(NYN, NOV)['dobavleny'] == ['e', 'f']
+
+
+def test_d_novaya_ne_snimaet_i_dobavlyaet_tolko_liniyu_i_proyom():
+    d = OS.steny_na_linii(NYN, NOV, vkl=True)
+    assert d['na_linii'][:4] == ['a', 'b', 'c', 'd']                                          # «мимо», «край», «не измерить» новой не снимают
+    assert d['dobavleny'] == ['e', 'f'] and d['vsego'] == 9                                   # край и «не измерить» не добавляют; чужой стены нет
+    assert OS.steny_na_linii(NYN, [], vkl=True)['na_linii'] == ['a', 'b', 'c', 'd']
