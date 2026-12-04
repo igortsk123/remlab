@@ -1100,6 +1100,52 @@ o=$(tr '\n' '|' < "$T/gh")
 ok "по факту большая голова не голодает: хвост (1) проходит, но обгон закрыт — голова (6) идёт первой, когда стекли держатели ($o)" \
   "$(yes_if '[ $gh_aw = 0 ] && [ $gh_cl = 0 ] && [ $b_early = 0 ] && [ $gh_up = 0 ] && [[ "$o" =~ ^sgh-h\|egh-h\|sgh-a\|.*sgh-b ]]')"
 
+# T-20261204-29: прогноз головы по ядрам. Голова (6) ждёт ядра, держатель долгий (дольше окна прогноза) и сам не уйдёт — обгон открыт:
+# хвост (1) идёт мимо, хотя голова ждёт дольше HEAVY_SLOT_BACKFILL_MIN; держатель ушёл — голова идёт
+cpucfg 8 4
+sleep 0.6
+echo "yd-h 0.1" >> "$HEAVY_SLOT_CPU_STUB"
+export HEAVY_SLOT_BACKFILL_MIN=0.0002 HEAVY_SLOT_HEAD_ETA_MIN=0.0002
+"$S" yd-h --min-gb 1 --cores 1 -- sh -c "$(holdp yd-h yd)" & pyh=$!
+until_f "[ -e $T/yd.up-yd-h ]"
+until_f 'grep -q "^fbusy=4" "$HEAVY_SLOT_DIR/holder"'
+"$S" yd-a --min-gb 1 --cores 6 -- sh -c "$(holdp yd-a yd)" & pya=$!
+until_l 'grep -q "yd-a .*дополнительный слот не даю — жду ядра" "$HEAVY_SLOT_LOG"'; yd_aw=$?
+"$S" yd-b --min-gb 1 --cores 1 -- sh -c "$(holdp yd-b yd)" & pyb=$!
+until_l "[ -e $T/yd.up-yd-b ]"; yd_bf=$?
+"$S" --status > "$T/yd.st"
+a_early=$([ -e "$T/yd.up-yd-a" ] && echo 1 || echo 0)
+touch "$T/yd.go-yd-h" "$T/yd.go-yd-b"
+until_l "[ -e $T/yd.up-yd-a ]"; yd_up=$?
+touch "$T/yd.go-yd-a"
+wait $pyh $pya $pyb
+unset HEAVY_SLOT_BACKFILL_MIN HEAVY_SLOT_HEAD_ETA_MIN
+o=$(tr '\n' '|' < "$T/yd")
+ok "прогноз по ядрам (T-20261204-29): голова ждёт ядра, держатель не уйдёт — обгон открыт, хвост идёт мимо; в --status и журнале «ядра: свои 6» ($o)" \
+  "$(yes_if '[ $yd_aw = 0 ] && [ $yd_bf = 0 ] && [ $a_early = 0 ] && [ $yd_up = 0 ] && grep -q "^ОБГОН: открыт, хотя голова yd-a .*ядра: свои 6" "$T/yd.st" && grep -q "yd-b .*обгон открыт, хотя голова yd-a" "$HEAVY_SLOT_LOG"')"
+
+# те же числа без процессов: уход держателя освобождает его факт CPU (чужая нагрузка остаётся); все ушли — голова одиночная;
+# заказ покупателя (класс ≥ 1) ядра не держат; фоновому подогреву — срок ожидания, заказу — нет
+python3 -B -c "
+import sys; sys.path.insert(0, '$DIR'); import heavy_slot as H
+H._holders_cores = lambda *a, **k: (8.0, True)
+H._warm_reserve = lambda *a, **k: (0.0, [])
+H.cpu_fact = lambda d, n: (13.0, 30.0, 'проба')
+H.fact_on = lambda: True
+H.cores_budget, H.cpu_margin, H.cores_overcommit = (lambda: 15.0), (lambda: 2.0), (lambda: 2.0)
+row = lambda f, rem: dict(cores=4.0, fcpu=f, warm=0.0, back=1.0, rem=rem)
+a, b, c = row(1.0, 60), row(3.0, 120), row(0.5, None)
+fit, note = H._head_cores_fit('d', 0, 3, dict(cores='4'), 1, [a, b, c])
+assert not fit([]) and not fit([a]) and fit([a, b]) and note.startswith('ядра: свои 4, свободно 0.0'), (note,)
+assert H._eta_from([a, b, c], 10, 1, 1200, fit) == 120 and H._eta_from([a, b, c], 10, 1, 90, fit) is None
+assert H._eta_from([a, c], 10, 1, 1200, fit) is None and H._eta_from([a, c], 10, 1, 1200) == 0.0
+solo = H._head_cores_fit('d', 0, 3, dict(cores='14'), 1, [a])[0]
+assert not solo([]) and solo([a])
+assert H._head_cores_fit('d', 0, 3, dict(cores='4', prio='3'), 1, [a]) == (None, '')
+assert H.background_timeout_s('warm-prep') == 1800 and H.background_timeout_s('photo-render-0a1b2c3d') is None
+"; yu=$?
+ok "прогноз по ядрам: уход держателя освобождает его CPU, чужая нагрузка остаётся; класс заказа ядра не держат; срок ожидания — только фоновому" "$yu"
+
 # два почти одновременных допуска (совет Codex): занято 1 из 8, держатель (1); двое по 4 стартуют разом — место 8 − 1 − 1 = 6
 # каждому по отдельности, вдвоём — нет: первый вошёл (в разгоне 4) — второй ждёт ядра; держатель и первый ушли — второй идёт
 cpucfg 8 1

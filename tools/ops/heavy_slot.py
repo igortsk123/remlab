@@ -163,12 +163,13 @@
     max(factor (2) × живой пик, floor_gb (0,5)) − память сейчас, если это ниже его порога. Рост пика — доля растёт сама (пик обновляется);
     перебор (пик выше порога) — как прежде, по факту. HEAVY_SLOT_LIVE_MIN_S перебивает min_s (≤ 0 — выключено).
   * ОБГОН ГОЛОВЫ ПО ПРОГНОЗУ (T-20261125-74, Б; `head_guard`): защита головы (HEAVY_SLOT_BACKFILL_MIN) закрывает обгон, только если голова ПРОЙДЁТ по
-    памяти в ближайшие eta_max_min (20) мин, когда держатели уйдут в срок: у кого есть замеры типа — медиана держания минус уже держит; без замеров —
+    памяти и ядрам (T-20261204-29: уход держателя освобождает его CPU, чужая нагрузка вне очереди остаётся) в ближайшие eta_max_min (20) мин, когда держатели уйдут в срок: у кого есть замеры типа — медиана держания минус уже держит; без замеров —
     «в окне», пока держит меньше окна, иначе неизвестно. Не пройдёт (все долгие/просрочены) — обгон открыт, мелкие, проходящие по факту, идут (строка
     журнала «обгон открыт …»); голова не голодает — слот, который освободится, и так берёт она первой. HEAVY_SLOT_HEAD_ETA=0 — как до T-74.
   * ФОНОВАЯ ГОЛОВА (T-20261204-28; `rules/heavy-slot.json` → `background`): тип из списка (подогрев `warm-prep` — результата никто не ждёт) закрывает обгон только пока ждёт меньше
     close_max_min (30); дальше мелкие идут мимо, как при «не пройдёт в окно». 04.12 такой подогрев (8 ГБ) стоял головой, а старение сделало его «старшим классом».
     `--status` показывает то же решение, что и обгон (`bypass_state`): раньше строка «закрыт» считалась по одним минутам ожидания и врала при открытом по прогнозу обгоне.
+    Такая задача и сама не стоит в очереди дольше timeout_min (30; `background_timeout_s`, T-20261204-29).
 Переменные (для самопроверки и особых случаев): HEAVY_SLOT_DIR (замок и состояние, по умолчанию ~/.cache/remlab-heavy-slot —
 одинаково в кроне и в сессии, не в репо), HEAVY_SLOT_LOG, HEAVY_SLOT_MEMINFO (подмена /proc/meminfo), HEAVY_SLOT_POLL (с, 30),
 HEAVY_SLOT_REPORT (строка «ждёт» в журнал раз в N с, 300), HEAVY_SLOT_YIELD, HEAVY_SLOT_MAX_YIELDS, HEAVY_SLOT_SLOTS,
@@ -1125,12 +1126,13 @@ def head_cfg() -> dict:
     return cfg
 
 
-BACKGROUND_DEFAULTS = {'close_max_min': 30.0}
+BACKGROUND_DEFAULTS = {'close_max_min': 30.0, 'timeout_min': 30.0}
 
 
 def background_cfg() -> dict:
     """ФОНОВАЯ ГОЛОВА (T-20261204-28) — `rules/heavy-slot.json` → `background`: types — типы задач, результата которых прямо сейчас никто не ждёт (подогрев `warm-prep`);
-    close_max_min — дольше стольких минут ожидания такая голова обгон не закрывает (0 — не закрывает никогда). HEAVY_SLOT_BG_CLOSE_MAX_MIN перебивает."""
+    close_max_min — дольше стольких минут ожидания такая голова обгон не закрывает (0 — не закрывает никогда). HEAVY_SLOT_BG_CLOSE_MAX_MIN перебивает.
+    timeout_min — дольше стольких минут такая задача в очереди не стоит (`background_timeout_s`; HEAVY_SLOT_BG_TIMEOUT_MIN перебивает)."""
     cfg = _rules_section('background', BACKGROUND_DEFAULTS)
     types = ['warm-prep']
     try:
@@ -1142,7 +1144,14 @@ def background_cfg() -> dict:
         pass
     cfg['types'] = set(types)
     cfg['close_max_min'] = _env_f('HEAVY_SLOT_BG_CLOSE_MAX_MIN', cfg['close_max_min'])
+    cfg['timeout_min'] = _env_f('HEAVY_SLOT_BG_TIMEOUT_MIN', cfg['timeout_min'])
     return cfg
+
+
+def background_timeout_s(label: str) -> float | None:
+    """Сколько фоновой задаче (тип метки из `background.types`) стоять в очереди → секунды; не фоновая или предел ≤ 0 — None (ждать без срока)."""
+    cfg = background_cfg()
+    return cfg['timeout_min'] * 60 if task_type(label) in cfg['types'] and cfg['timeout_min'] > 0 else None
 
 
 def prio_cfg() -> dict:
@@ -1387,7 +1396,7 @@ def _holder_rows(d: str, k: int, n: int, me: int | None = None) -> tuple[list, i
             th, over = max(decl, peak), f'(превысил: пик {peak:.1f})'
         part = max(th - used, 0.0)
         rows.append({'label': h.get('label', '?'), 'type': h.get('type', ''), 'stage': h.get('stage', ''), 'th': th, 'used': used,
-                     'share': part, 'back': used + part, 'held_s': held,
+                     'share': part, 'back': used + part, 'held_s': held, 'cores': cores_of(h), 'fcpu': _num_or_0(h.get('fcpu')), 'warm': _warm_part(h, now),
                      'text': f"{h.get('label', '?')}{over}{live} {th:g}−{used:.1f}={part:.1f}"})
     return rows, None
 
@@ -1402,23 +1411,54 @@ def _holders_need(d: str, k: int, n: int) -> tuple[float, str, bool]:
     return (sum(r['share'] for r in rows), ('держатели ' + ' + '.join(r['text'] for r in rows)) if rows else '', bool(rows))
 
 
-def _eta_from(rows: list, room: float, th_head: float, win_s: float) -> float | None:
-    """Через сколько секунд голова (порог th_head) пройдёт по памяти, если держатели уйдут в срок: у кого есть замеры типа — по медиане их
+def _eta_from(rows: list, room: float, th_head: float, win_s: float, cores_fit=None) -> float | None:
+    """Через сколько секунд голова (порог th_head) пройдёт, если держатели уйдут в срок: у кого есть замеры типа — по медиане их
     держания минус сколько уже держит; без замеров — «уложится в окно», пока держит меньше окна, иначе неизвестно (долгий — не обещаем).
-    → секунды (0 — уже проходит) или None — не в обозримом окне win_s. room — свободно минус доли держателей минус запас."""
-    if th_head <= room:
+    → секунды (0 — уже проходит) или None — не в обозримом окне win_s. room — свободно минус доли держателей минус запас.
+    cores_fit(ушедшие) → проходит ли голова по ядрам без этих держателей (T-20261204-29; None — ядра голову не держат)."""
+    fits = cores_fit or (lambda gone: True)
+    if th_head <= room and fits([]):
         return 0.0
-    cum = 0.0
-    for rem, back in sorted((r['rem'], r['back']) for r in rows if r.get('rem') is not None):
-        cum += back
-        if room + cum >= th_head:
-            return rem if rem <= win_s else None
+    cum, gone = 0.0, []
+    for r in sorted((r for r in rows if r.get('rem') is not None), key=lambda r: (r['rem'], r['back'])):
+        cum += r['back']
+        gone.append(r)
+        if th_head <= room + cum and fits(gone):
+            return r['rem'] if r['rem'] <= win_s else None
     return None
 
 
+def _head_cores_fit(d: str, k: int, n: int, hd: dict, hpid: int, rows: list) -> tuple:
+    """ЯДРА В ПРОГНОЗЕ ГОЛОВЫ (T-20261204-29, совет 201) → (функция «ушедшие → проходит ли голова по ядрам», пояснение «сейчас не проходит» или '').
+    Те же числа, что в допуске (`_core_room`): по факту уход держателя освобождает его CPU (`fcpu`) и «разгон», чужая нагрузка вне очереди остаётся;
+    по заявкам — его заявку. Ушли все — голова одиночная и ядра не держат (как в допуске). Класс ≥ 1 бюджет ядер не ждёт."""
+    if prio_clamp(hd.get('prio') or 0) >= 1:
+        return None, ''
+    cores, budget = cores_of(hd), cores_budget()
+    used, any_h = _holders_cores(d, k, n, strict=False, me=hpid)
+    if not any_h:
+        return None, ''
+    f = cpu_fact(d, n) if fact_on() else None
+    warm = _warm_reserve(d, k, n, strict=False, me=hpid)[0] if f else 0.0
+    mg, cap = cpu_margin(), cores_overcommit() * budget
+
+    def room(gone: list) -> float:
+        left = used - sum(r['cores'] for r in gone)
+        if f is None:
+            return budget - left
+        busy = max(f[0] - sum(r['fcpu'] for r in gone), 0.0)
+        return min(budget - busy - max(warm - sum(r['warm'] for r in gone), 0.0) - mg, cap - left)
+
+    def fits(gone: list) -> bool:
+        return len(gone) >= len(rows) or (cores <= budget and cores <= room(gone))
+
+    now_note = '' if fits([]) else (f'ядра: свои {cores:g}, свободно {max(room([]), 0):.1f}'
+                                    + (f' (занято {f[0]:.1f} из {budget:g} по факту)' if f else f' (заявки {used:g} из {budget:g})'))
+    return fits, now_note
+
 def _head_eta(d: str, n: int, live: list, who: str) -> tuple[float | None, str]:
     """Защита головы по прогнозу (T-20261125-74, Б): → (секунды до прохода головы или None, пояснение). Выключено (by_eta 0) или голова
-    не читается — 0 (как прежде: закрыт). Считает только память; голова, ждущая ядра, — как прежде."""
+    не читается — 0 (как прежде: закрыт). Считает память и ядра (T-20261204-29)."""
     cfg = head_cfg()
     if cfg['by_eta'] < 1:
         return 0.0, ''
@@ -1449,8 +1489,9 @@ def _head_eta(d: str, n: int, live: list, who: str) -> tuple[float | None, str]:
             r['rem'] = med - r['held_s'] if med > r['held_s'] else None
         elif r['held_s'] < win:
             r['rem'] = win - r['held_s']
-    eta = _eta_from(rows, room, th_head, win)
-    why = (f'голова {who} (порог {th_head:g}) при месте {room:.1f} ГБ по замерам не пройдёт в ближайшие {cfg["eta_max_min"]:g} мин: '
+    cfit, cnote = _head_cores_fit(d, 1 if is_h1 else 0, n, hd, hpid, rows)
+    eta = _eta_from(rows, room, th_head, win, cfit)
+    why = (f'голова {who} (порог {th_head:g}) при месте {room:.1f} ГБ' + (f', {cnote}' if cnote else '') + f' по замерам не пройдёт в ближайшие {cfg["eta_max_min"]:g} мин: '
            + ('держатели ' + ', '.join(f"{r['label']} {_sec(r['held_s'])} с" for r in rows if r['stage'] == 'работает') if rows else 'держателей нет'))
     return eta, why
 
@@ -1498,12 +1539,33 @@ def cpu_fact(d: str, n: int) -> tuple[float, float, str] | None:
     return best[:3] if best else None
 
 
+def _num_or_0(v) -> float:
+    try:
+        return float(v or 0)
+    except ValueError:
+        return 0.0
+
+
+def _warm_part(h: dict, now: float) -> float:
+    """Ядра одного держателя, которых окно занятости ещё не видит (T-75), — для `_warm_reserve` и прогноза головы."""
+    c = cores_of(h)
+    if h.get('stage') != 'работает':
+        return c
+    try:                                          # run_t — точное время старта (since — целые секунды; старая версия — его нет)
+        age = max(now - float(h.get('run_t') or h.get('since') or 0), 0.0)
+    except ValueError:
+        age = 0.0
+    if age >= cpu_warm_s():
+        return 0.0
+    w = cpu_window()
+    return max(c - _num_or_0(h.get('fcpu')) * min(age, w) / w, 0.0)
+
 def _warm_reserve(d: str, k: int, n: int, strict: bool = True, me: int | None = None) -> tuple[float, list]:
     """«В разгоне» (T-75) — ядра держателей (кроме слота k), которых окно ещё не видит, по заявке → (ядер, [пояснения]):
     держатель слота 1, ещё ждущий память/ядра, — заявка целиком (бронь, как в T-17); стартовал меньше HEAVY_SLOT_CPU_WARM с
     назад — заявка минус уже видимое окном (факт дерева × доля окна, которую он работает); замок без записи — CORES_DEFAULT
     (strict; новый держатель до записи или чужая проба — двое подряд иначе прошли бы по одному простою)."""
-    now, w, ws = time.time(), cpu_window(), cpu_warm_s()
+    now = time.time()
     total, parts = 0.0, []
     me = os.getpid() if me is None else me
     for j in range(1, n + 1):
@@ -1517,23 +1579,11 @@ def _warm_reserve(d: str, k: int, n: int, strict: bool = True, me: int | None = 
             continue
         if _related(me, int(h.get('pid') or 0) if str(h.get('pid') or '0').isdigit() else 0):
             continue
-        c = cores_of(h)
+        part = _warm_part(h, now)
         if h.get('stage') != 'работает':
-            total += c
-            parts.append(f"{h.get('label', '?')} {c:g} ждёт в слоте")
-            continue
-        try:                                          # run_t — точное время старта (since — целые секунды; старая версия — его нет)
-            age = max(now - float(h.get('run_t') or h.get('since') or 0), 0.0)
-        except ValueError:
-            age = 0.0
-        if age >= ws:
-            continue
-        try:
-            fc = float(h.get('fcpu') or 0)
-        except ValueError:
-            fc = 0.0
-        part = max(c - fc * min(age, w) / w, 0.0)
-        if part >= 0.05:
+            total += part
+            parts.append(f"{h.get('label', '?')} {part:g} ждёт в слоте")
+        elif part >= 0.05:
             total += part
             parts.append(f"{h.get('label', '?')} {part:.1f}")
     return total, parts

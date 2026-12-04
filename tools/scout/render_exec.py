@@ -1486,7 +1486,8 @@ class SaladGpuExecutor(SceneExecutor):
         фоновые шаги (подогрев витрины, `render_gpu/showcase_assets.py`) берут 0 и уступают заказам."""
         sys.path.insert(0, os.path.join(REPO, 'tools', 'ops'))
         import heavy_slot as HS
-        return HS.heavy_slot(label, min_gb=pr['min_gb'], cores=2, prio=HS.order_class() if prio is None else prio, no_slot=os.environ.get('RENDER_SLOT') == '0')   # `RENDER_SLOT=0` — только платные пробы на машине: очередь чужих прогонов её не держит
+        return HS.heavy_slot(label, min_gb=pr['min_gb'], cores=2, prio=HS.order_class() if prio is None else prio, timeout=HS.background_timeout_s(label),   # фоновый подогрев не стоит в очереди бесконечно (T-20261204-29)
+                             no_slot=os.environ.get('RENDER_SLOT') == '0')   # `RENDER_SLOT=0` — только платные пробы на машине: очередь чужих прогонов её не держит
 
     def _gpu_unavailable(self, code: str) -> ExecutorUnavailable:
         return ExecutorUnavailable(code, *GPU_FAILED)
