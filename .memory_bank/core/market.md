@@ -3,7 +3,7 @@ tier: 1
 topic: market
 scope: Рынок RU/UK — спрос, монетизация
 tier2: "../domain/market-research.md"
-updated: 2026-12-03
+updated: 2026-12-04
 importance: high
 source: manual
 status: working
