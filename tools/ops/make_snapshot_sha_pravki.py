@@ -60,6 +60,7 @@ PRAVKI = {
         ("os.environ.get('VORONKA_DIR') or os.path.expanduser('~/remlab-logs/etazhi-walls/voronka')", "os.environ.get('VORONKA_DIR') or '{S}'", 1),
         ("sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ops'))", "sys.path.append('{S}/tools/ops')      # карточка прогона (П1.161): run_card/run_manifest — из снимка", 1),
     ],
+    # overlay_status.py и vetka_fit.py приходят из репо (steny/work/): правка применяется к файлу репо; изменили эту строку в репо — сборка откажет (PravkaError)
     'overlay_status.py': [("        return '/home/pakar/igor/remlab/tools/floorplan'\n", "        return near      # снимок v2: запасного пути наружу нет — нет floorplan/ рядом → input_step не найден → отказ\n", 1)],
     'vetka_fit.py': [("os.path.expanduser('~/remlab-logs/t98-21-wt/tools/floorplan')", "'{S}/tools/floorplan'", 1)],
 }
