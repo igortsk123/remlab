@@ -328,6 +328,64 @@ def test_overlay_status_pravka_only_path_line():
         assert "versii/20261126-2234" not in (REPO / VF_REPO / name).read_text(encoding="utf-8"), name
 
 
+# (путь в репо, путь в снимке) — промпт и раннер чтения /try
+CHTENIE = [("tools/floorplan/etazhi/PROMPT.md", "planwalk-src/repo/docs/PROMPT.md"), ("tools/floorplan/etazhi/run_sb100.agent.py", "run_sb100.agent.py")]
+
+
+def test_prompt_i_ranner_from_repo(two_runs):
+    """04.12 (T-20261204-53, совет 192 шаг Б): промпт и раннер чтения /try снимок берёт из репо на SHA, побайтно (без правок путей); раньше — из старых внешних копий,
+    и свежий снимок откатил бы живое чтение."""
+    dest = two_runs[0]
+    sums = (dest / "SHA256SUMS").read_text(encoding="utf-8")
+    snimok = (dest / "SNIMOK.md").read_text(encoding="utf-8")
+    for rp, d in CHTENIE:
+        blob = subprocess.run(["git", "-C", str(REPO), "show", "%s:%s" % (head_sha(), rp)], capture_output=True, check=True, stdin=subprocess.DEVNULL).stdout
+        assert (dest / d).read_bytes() == blob, d
+        assert "%s  %s\n" % (sha(blob), d) in sums, d
+        assert "%s  %s  |  репо %s:%s\n" % (sha(blob), d, head_sha(), rp) in snimok, d
+
+
+def test_prompt_i_ranner_one_source(world, tmp_path):
+    """один источник: нет ни в настоящем списке базы, ни среди внешних копий (иначе --zapisat-spisok вернул бы строки); строка в списке — ОТКАЗ"""
+    import make_snapshot_sha as B
+    import make_snapshot_sha_pravki as PR
+
+    paths = [r[0] for r in B.load_list(str(REAL_LIST))]
+    vneshnie = [d for _, d in PR.externals(str(tmp_path))]
+    for rp, d in CHTENIE:
+        assert (rp, d) in B.REPO_MAP, d
+        assert d not in paths and d not in vneshnie, d
+    old = world.ext / "run_sb100.agent.py"
+    old.write_text("# старая внешняя копия раннера\n", encoding="utf-8")
+    world.rows.append(("run_sb100.agent.py", "vneshniy", str(old), old))
+    world.write_list()
+    d = world.root / "out9" / "snap"
+    d.parent.mkdir()
+    r = world.build(d)
+    world.rows.pop()
+    world.write_list()
+    old.unlink()
+    assert r.returncode == 1 and "совпадают с приходящими из репо: run_sb100.agent.py" in r.stdout, r.stdout + r.stderr
+    assert not d.exists()
+
+
+def test_ranner_pravka_only_snapshot_folder():
+    """раннер в репо — копия живого снимка: правка меняет только путь его папки (4 строки) на папку нового снимка; обратная замена даёт файл репо байт в байт —
+    значит свежий снимок против живого по раннеру без отличий (zhivoy_set сравнивает с точностью до своей папки)"""
+    import make_snapshot_sha_pravki as PR
+
+    src = (REPO / CHTENIE[1][0]).read_text(encoding="utf-8")
+    out = PR.apply("run_sb100.agent.py", src, "/snap/X")
+    a, b = src.splitlines(), out.splitlines()
+    assert len(a) == len(b)
+    diff = [(x, y) for x, y in zip(a, b) if x != y]
+    assert len(diff) == 4 and all(PR.RUNNER_IZ_SNIMKA in x and x.replace(PR.RUNNER_IZ_SNIMKA, "/snap/X") == y for x, y in diff), diff
+    assert "versii-kandidat/" not in out and out.replace("/snap/X", PR.RUNNER_IZ_SNIMKA) == src
+    assert "/snap/X/planwalk-src/repo/docs/PROMPT.md" in out                              # промпт раннер читает из своего снимка
+    with pytest.raises(PR.PravkaError):                                                   # раннер поправили так, что путей не 4, — сборка откажет, а не соберёт полуправленый
+        PR.apply("run_sb100.agent.py", src.replace(PR.RUNNER_IZ_SNIMKA, "/другое", 1), "/snap/X")
+
+
 def test_bez_yavnogo_klyucha_ne_sobiraet(world):
     """совет 192: пока часть файлов берётся не из репо, снимок «для включения» не собирается — только с явным ключом"""
     d = world.root / "out7" / "snap"
