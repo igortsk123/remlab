@@ -3,6 +3,7 @@
 все пусты → причина и пауза, ворота /try по лучшей, запись «какая учётка», сквозной путь через opus_agent.one."""
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -401,3 +402,129 @@ def test_e2e_limit_script_prints_best_numbers(e2e):
     p = subprocess.run([str(FP / 'uchetki_limit.py'), '--chisla'], capture_output=True, text=True, env=dict(os.environ))
     assert p.returncode == 0 and p.stdout.split() == ['5', '4102444800', '30', '4102444800']
     assert AG.limit_numbers() == (5, 4102444800, 30, 4102444800)
+
+
+# ── программы claude нет на месте (T-20261204-02: автообновление переустанавливает её на ходу) ──────
+
+OTVET = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'x'}]}}) + '\n'
+
+
+@pytest.fixture
+def pauzy(monkeypatch):
+    """Паузы повтора не ждём, а записываем; на_паузе — что сделать во время паузы (вернуть программу на место)."""
+    p = SimpleNamespace(spali=[], na_pauze=lambda n: None)
+
+    def spat(sec):
+        p.spali.append(sec)
+        p.na_pauze(len(p.spali))
+    monkeypatch.setattr(U, 'sleep', spat)
+    return p
+
+
+def otveta(out):
+    return next((json.loads(x) for x in out.splitlines() if '"result"' in x and '"type": "result"' in x), None)
+
+
+def slomat(prog: Path, kak: str):
+    """Программа «не на месте» тремя способами, как при переустановке: нет файла, нет права, заглушка без интерпретатора. → как вернуть."""
+    zhivaya = prog.read_text()
+    if kak == 'net':
+        prog.rename(prog.with_name('ubrana'))
+        return lambda: prog.with_name('ubrana').rename(prog)
+    if kak == 'prava':
+        prog.chmod(0o644)
+        return lambda: prog.chmod(0o755)
+    prog.write_text('claude native binary not installed\n')
+
+    def vernut():
+        prog.write_text(zhivaya)
+    return vernut
+
+
+def test_repo_rules_say_how_long_to_wait_for_program():
+    r = U.load_rules(str(FP / 'rules' / 'uchetki.json'))
+    assert U.zapusk_porog(r) == (3, 5.0) and r['_zapusk']
+    assert U.zapusk_porog({}) == (3, 5.0)                                                       # поля нет — те же числа
+    with pytest.raises(U.NoAccount, match='zapusk'):
+        U.zapusk_porog({'zapusk': {'povtorov': -1}})
+
+
+@pytest.mark.parametrize('kak,tip', [('net', 'FileNotFoundError'), ('prava', 'PermissionError'), ('zaglushka', 'OSError')])
+def test_program_absent_first_tries_then_same_account_succeeds(e2e, pauzy, jr, kak, tip):
+    (e2e.tmp / 'pak' / 'mode').write_text('ok')
+    vernut = slomat(e2e.tmp / 'pak' / 'claude', kak)
+    pauzy.na_pauze = lambda n: vernut() if n == 2 else None                                     # две попытки программы нет, к третьей встала
+    rc, out, _ = U.run_claude(['-p'], OTVET)
+    assert rc == 0 and otveta(out)['result'] == 'ОТВЕТ-pak' and pauzy.spali == [5.0, 5.0]
+    row = json.loads(jr.read_text(encoding='utf-8').splitlines()[-1])
+    assert row['выбрана'] == 'pak' and row['попытки'][0]['ne_zapuskalas'] == 2 and row['попытки'][0]['oshibka'].startswith(tip)
+    assert not (e2e.tmp / 'alg' / 'count').exists()                                             # дождались — чужой лимит не тратим
+
+
+def test_program_absent_always_goes_to_second_account(e2e, pauzy, jr):
+    (e2e.tmp / 'pak' / 'mode').write_text('ok')
+    slomat(e2e.tmp / 'pak' / 'claude', 'net')
+    rc, out, _ = U.run_claude(['-p'], OTVET)
+    assert rc == 0 and otveta(out)['result'] == 'ОТВЕТ-alg' and pauzy.spali == [5.0] * 3
+    row = json.loads(jr.read_text(encoding='utf-8').splitlines()[-1])
+    assert row['выбрана'] == 'alg' and [t['itog'] for t in row['попытки']] == ['net_programmy', 'ok']
+    assert row['попытки'][0]['zapuskov'] == 4 and 'FileNotFoundError' in row['попытки'][0]['oshibka']
+    assert not (e2e.tmp / 'com' / 'count').exists()
+
+
+def test_program_absent_everywhere_says_so_and_is_not_called_a_limit(e2e, pauzy, jr):
+    for n in ('pak', 'alg', 'com'):
+        slomat(e2e.tmp / n / 'claude', 'net')
+    rc, out, err = U.run_claude(['-p'], OTVET)
+    res = otveta(out)
+    assert rc == 1 and res['is_error'] and res['result'] == err and 'не запустилась' in err and 'FileNotFoundError' in err
+    assert all(n in err for n in ('pak', 'alg', 'com')) and not AG.LIMIT_RX.search(err) and not re.search(r'лимит|неделя|limit|quota|пауза', err, re.I)
+    assert AG.parse_stream(out)['uchetka']['uchetka'] is None
+    row = json.loads(jr.read_text(encoding='utf-8').splitlines()[-1])
+    assert row['выбрана'] is None and row['ошибка'] == err
+
+
+def test_program_own_failure_is_not_repeated(e2e, pauzy):
+    c = e2e.tmp / 'pak' / 'claude'
+    c.write_text('#!/bin/sh\necho x >> %s/count\nexit 127\n' % c.parent)                          # программа ЕСТЬ и сама вышла с ошибкой (локальная учётка)
+    rc, _, _ = U.run_claude(['-p'], OTVET)
+    assert rc == 127 and pauzy.spali == [] and (c.parent / 'count').read_text().split() == ['x'] and not (e2e.tmp / 'alg' / 'count').exists()
+
+
+def test_remote_program_not_found_is_absent_too(pauzy):
+    net = SimpleNamespace(returncode=127, stdout='', stderr='env: claude: No such file or directory')
+    f = Fake({'a': (1, FUT, 1, FUT2), 'b': (2, FUT, 1, FUT2)}, {'a': net, 'b': ok_out})
+    rc, out, _ = U.run_claude(['-p'], 'x', rules(('a', 'b'), zapusk={'povtorov': 1, 'pauza_s': 2}), env={}, run=f, now=NOW)
+    ev = AG.parse_stream(out)['uchetka']
+    assert rc == 0 and ev['uchetka'] == 'b' and [t['itog'] for t in ev['popytki']] == ['net_programmy', 'ok'] and 'rc=127' in ev['popytki'][0]['oshibka']
+    assert pauzy.spali == [2.0] and [c[0] for c in f.calls] == ['a', 'a', 'b']
+
+
+def test_version_call_survives_absent_program(e2e, pauzy, jr):
+    slomat(e2e.tmp / 'pak' / 'claude', 'net')
+    rc, out, _ = U.run_plain(['--version'])
+    assert rc == 0 and out.startswith('2.1.332') and pauzy.spali == [5.0] * 3
+    row = json.loads(jr.read_text(encoding='utf-8').splitlines()[-1])
+    assert row['выбрана'] == 'alg' and row['попытки'][0]['itog'] == 'net_programmy'
+    for n in ('alg', 'com'):
+        slomat(e2e.tmp / n / 'claude', 'net')
+    rc, _, err = U.run_plain(['--version'])
+    assert rc == 1 and 'не запустилась' in err
+
+
+def test_e2e_one_through_wrapper_with_absent_program(e2e):
+    """Весь путь живого /try: opus_agent.one → обёртка отдельным процессом → программы лучшей учётки нет → ответ второй."""
+    rp = Path(os.environ['UCHETKI_RULES'])
+    rp.write_text(json.dumps(dict(json.loads(rp.read_text()), zapusk={'povtorov': 1, 'pauza_s': 0})))
+    slomat(e2e.tmp / 'pak' / 'claude', 'net')
+    assert AG.one('kazan-1__b', 'opus', 'PROMPT', b'\xff\xd8jpeg' * 20) is True
+    r = e2e.rows()[0]
+    assert r['учётка'] == 'alg' and [t['itog'] for t in r['учётки_попытки']] == ['net_programmy', 'ok']
+
+
+def test_hvost_keeps_head_and_end_once():
+    s = 'Traceback (most recent call last):\n' + 'x' * 5000 + '\nFileNotFoundError: нет claude'
+    h = U.hvost(s)
+    assert h.startswith('Traceback') and h.endswith('FileNotFoundError: нет claude') and 'пропущено' in h and len(h) < 1900
+    assert U.hvost('сбой программы rc=1: ' + h) == 'сбой программы rc=1: ' + h                     # потребитель добавил приставку — второй раз не режем
+    assert U.hvost('boom') == 'boom' and U.hvost(None) == ''
