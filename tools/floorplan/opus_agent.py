@@ -43,6 +43,9 @@ LIMIT_RX = re.compile(r'(usage limit|rate limit|limit reached|limit will reset|q
 NO_ADDENDUM = 'нет добавки из объявления (dlya_llm)'
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:                            # модуль грузят и по пути файла (снимок): сосед uchetki.py — оттуда же
+    sys.path.append(_HERE)
+import uchetki  # noqa: E402 — длинный текст ошибки (`hvost`: начало и конец); один источник с try_etazhi
 # по умолчанию — ПЕРЕБОР учёток по запасу лимита (T-20261130-uchetki-perebor, владелец TG 2373/2376/2377): список — rules/uchetki.json, выбор — uchetki.py;
 # OPUS_AGENT_CLAUDE / OPUS_AGENT_LIMIT_CMD задают одну программу и один счётчик, как раньше (например обёртку одной учётки)
 CLAUDE = os.environ.get('OPUS_AGENT_CLAUDE') or os.path.join(_HERE, 'uchetki_claude.py')   # путь к программе; пусто — искать claude в PATH
@@ -314,7 +317,7 @@ def preflight(out_dir, effort=None):
     parsed = parse_stream(p.stdout)
     res, init = parsed['result'], parsed['init']
     if p.returncode != 0 or not res or res.get('is_error'):
-        raise AgentStop('контрольный вызов не удался (rc=%s): %s %s' % (p.returncode, (res or {}).get('result', '')[:200], p.stderr[:200]))
+        raise AgentStop('контрольный вызов не удался (rc=%s): %s' % (p.returncode, uchetki.hvost('%s %s' % ((res or {}).get('result') or '', p.stderr or ''))))
     src = (init or {}).get('apiKeySource')
     if src != 'none':
         raise AgentStop('вход НЕ по подписке: apiKeySource=%r (ждали none) — платный ключ подхвачен, пачку не начинаю' % src)
@@ -399,7 +402,7 @@ def one(cid, key, prompt, img):
                 _stop('stderr про лимит: ' + (p.stderr or '')[:200])
                 raise AgentStop('лимит подписки (stderr): ' + (p.stderr or '')[:200])
             if p.returncode != 0 or not res or res.get('is_error'):
-                last = 'сбой программы rc=%s: %s' % (p.returncode, ((res or {}).get('result') or p.stderr or 'нет result')[:200])
+                last = 'сбой программы rc=%s: %s' % (p.returncode, uchetki.hvost((res or {}).get('result') or p.stderr or 'нет result'))
                 continue
             u = res.get('usage') or {}
             rec.update(sec=round(time.time() - t0, 1), finish=res.get('stop_reason'), usd_list=round(res.get('total_cost_usd') or 0.0, 5),

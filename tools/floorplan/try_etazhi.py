@@ -1881,19 +1881,34 @@ def _table_verdict(run: Path) -> str | None:
     return r[1] if len(r) > 1 else None
 
 
+def _agent_ne_gotov(ctx: Ctx) -> str:
+    """Агент не прошёл проверку перед листом (контрольный вызов, программа): вызова нет, `calls.jsonl` пуст — причина только в выводе раннера последнего прохода
+    (`runner.log`, дописывается; проход начинается строкой «СНИМОК КОДА»). → причина или ''."""
+    try:
+        s = (ctx.root / 'runner.log').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return ''
+    s = s[max(s.rfind('СНИМОК КОДА'), 0):]
+    i = s.find('отказ: агент не готов')
+    return s[i + len('отказ: '):].strip() if i >= 0 else ''
+
+
 def _reason_of_refusal(ctx: Ctx) -> tuple[bool, str]:
-    """Агент отказал / не отработал: (ждать ли — лимит подписки и неделя, причина). Читает STOP-файл и журнал вызовов `opus_agent`."""
+    """Агент отказал / не отработал: (ждать ли — лимит подписки и неделя, причина). Читает STOP-файл и журнал вызовов `opus_agent`, а без вызова — вывод раннера.
+    Длинная причина — началом и концом (`uchetki.hvost`): тип исключения стоит в конце. Ждать ли — по журналу вызовов, по тексту ДО traceback."""
+    import uchetki
     stop = ctx.run / 'STOP'
     if stop.exists():
-        return True, 'стоп агента: ' + stop.read_text(encoding='utf-8', errors='replace').strip()[:200]
+        return True, 'стоп агента: ' + uchetki.hvost(stop.read_text(encoding='utf-8', errors='replace').strip())
     try:
         rows = [json.loads(x) for x in open(ctx.run / 'vetka-a' / 'calls.jsonl', encoding='utf-8') if x.strip()]
     except (OSError, ValueError):
         rows = []
     err = str((rows[-1].get('error') or '') if rows else '')
-    if re.search(r'лимит|неделя|limit|quota|пауза', err, re.I):
-        return True, err[:200]
-    return False, err[:200] or 'агент не дал ответа'
+    slova = err.split('Traceback (most recent call last)')[0][:uchetki.GOLOVA_ZNAKOV]   # traceback — падение программы, не лимит (там свои слова: uchetki_limit.py)
+    if re.search(r'лимит|неделя|limit|quota|пауза', slova, re.I):
+        return True, uchetki.hvost(err)
+    return False, uchetki.hvost(err or _agent_ne_gotov(ctx)) or 'агент не дал ответа'
 
 
 def collect(ctx: Ctx) -> dict:

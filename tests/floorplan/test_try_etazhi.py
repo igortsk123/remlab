@@ -391,6 +391,51 @@ def test_job_agent_without_answer_is_explicit_error(tmp_path, sheet, monkeypatch
     assert err['code'] == 'pipeline_error' and err['retryable'] is False and 'etazhi' in err['detail']
 
 
+def dlinnyj_sboj(konec='FileNotFoundError: no such claude'):
+    return 'Traceback (most recent call last):\n' + '  File "uchetki.py", in uchetki_limit\n' * 200 + konec
+
+
+def agent_failing(tmp_path, calls_error=None, log=None):
+    """Агент без ответа: строка отказа в журнале вызовов и/или вывод раннера (контрольный вызов не прошёл — журнала вызовов нет)."""
+    ch = fake_chain(tmp_path, refuse='nothing')
+
+    def agent(ctx):
+        if calls_error is not None:
+            (ctx.run / 'vetka-a').mkdir(parents=True, exist_ok=True)
+            (ctx.run / 'vetka-a' / 'calls.jsonl').write_text(json.dumps({'ok': False, 'error': calls_error}) + '\n', encoding='utf-8')
+        if log is not None:
+            (ctx.root / 'runner.log').write_text(log, encoding='utf-8')
+        return 2
+    return dict(ch, agent=agent)
+
+
+def oshibka_zadaniya(a):
+    return json.loads((Path(a.workdir) / 'error.json').read_text(encoding='utf-8'))
+
+
+@pytest.mark.parametrize('put', ['calls', 'preflight'])
+def test_job_error_json_keeps_exception_type_from_the_tail(tmp_path, sheet, monkeypatch, put):
+    """T-20261204-02: сервер берёт первые 2000 знаков detail — тип исключения обязан в них поместиться. «limit» в середине traceback — не повод ждать."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    if put == 'calls':
+        ch = agent_failing(tmp_path, calls_error='сбой программы rc=1: ' + dlinnyj_sboj())
+    else:
+        ch = agent_failing(tmp_path, log='СНИМОК КОДА: x\nотказ: агент не готов — контрольный вызов не удался (rc=1): ' + dlinnyj_sboj() + '\n')
+    assert te.run_job(a, ch) == 3
+    err = oshibka_zadaniya(a)
+    assert err['code'] == 'pipeline_error' and 'Traceback' in err['detail'] and 'FileNotFoundError: no such claude' in err['detail'] and len(err['detail']) <= 2000
+
+
+def test_job_old_pass_refusal_in_runner_log_is_not_reused(tmp_path, sheet, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    a = job_args(tmp_path, sheet)
+    ch = agent_failing(tmp_path, log='СНИМОК КОДА: x\nотказ: агент не готов — СТАРАЯ\nСНИМОК КОДА: x\nготово\n')
+    assert te.run_job(a, ch) == 3
+    d = oshibka_zadaniya(a)['detail']
+    assert 'агент не дал ответа' in d and 'СТАРАЯ' not in d
+
+
 def test_job_no_rooms_is_not_plan(tmp_path, sheet, monkeypatch):
     """Пустой итог Opus (0 комнат) — тот же отказ «не план» (T-try-ne-plan, страховка), а не «ошибка сервера»: код из закрытого списка сайта."""
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)

@@ -9,7 +9,8 @@
 КАК ПОДКЛЮЧЕНО (код потребителей не знает про учётки — они зовут «программу claude» и «счётчик лимита»):
   • `uchetki_claude.py` — вместо программы claude (`OPUS_AGENT_CLAUDE`): выбирает учётку, запускает на ней тот же claude с теми же ключами и входом; упал по лимиту (или учётка не
     ответила по ssh) — сразу следующая по порядку, не пауза. К потоку ответа добавляет строку `{"type":"uchetka",…}` (какая учётка и запасы всех; `opus_agent.parse_stream` её
-    кладёт в строку журнала вызова);
+    кладёт в строку журнала вызова). Программы нет на месте (не запустилась — это не ответ агента; автообновление переустанавливает её на ходу) — повтор запуска, потом следующая
+    учётка (`zapustit`, числа — `rules/uchetki.json#zapusk`);
   • `uchetki_limit.py` — вместо `limit-tekst` (`OPUS_AGENT_LIMIT_CMD`): печатает «п5 сброс5 п7 сброс7» ЛУЧШЕЙ учётки — по нему считают и `opus_agent.gate`, и ворота /try (`try_etazhi.queue_busy`), и
     `try_komment`: ворота и вызов смотрят на одну и ту же логику, а не на две.
   • без этих переменных `opus_agent` и `try_etazhi.limit_numbers` берут их же по умолчанию (перебор — поведение по умолчанию).
@@ -41,11 +42,25 @@ RULES_DEFAULT = os.path.join(HERE, 'rules', 'uchetki.json')
 LOG_DEFAULT = '~/remlab-logs/uchetki/zhurnal.jsonl'
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=6']
 TRANSPORT_RC = 255                                   # ssh не дошёл до машины
+NE_NA_MESTE_RC = (126, 127)                          # по ssh: программу на той стороне не запустить / не нашли (так же, как OSError здесь)
+ZAPUSK_DEFAULT = {'povtorov': 3, 'pauza_s': 5}       # повтор запуска пропавшей программы; рабочие числа и «почему» — rules/uchetki.json#zapusk
+# Длинный текст ошибки: начало и КОНЕЦ (тип исключения Python — в последней строке). Всего не длиннее ~1900 знаков: сервер /try берёт первые 2000 знаков `detail` (worker.py)
+GOLOVA_ZNAKOV, KONEC_ZNAKOV = 300, 1500
+ZAPAS_ZNAKOV = 100                                   # не длиннее начала+конца на столько — не резать: уже укороченный текст с приставкой потребителя второй раз не режется
+sleep = time.sleep                                   # подменяется в тестах
 NEED_FLAGS = ('--tools', '--effort', '--setting-sources', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', '--input-format', '--output-format')
 
 
 class NoAccount(Exception):
     """Ни одна учётка не ответила / нет включённых: причина — в тексте."""
+
+
+def hvost(s) -> str:
+    """Текст ошибки без потери конца: слишком длинный — начало, пометка о пропуске, конец; иначе как есть. Один источник для opus_agent и try_etazhi."""
+    s = str(s or '')
+    if len(s) <= GOLOVA_ZNAKOV + KONEC_ZNAKOV + ZAPAS_ZNAKOV:
+        return s
+    return '%s\n…[пропущено %d знаков]…\n%s' % (s[:GOLOVA_ZNAKOV], len(s) - GOLOVA_ZNAKOV - KONEC_ZNAKOV, s[-KONEC_ZNAKOV:])
 
 
 # ── правила ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -66,7 +81,17 @@ def load_rules(path: str | None = None) -> dict:
                 raise NoAccount('учётка %s: нет поля «%s» в %s' % (a['name'], k, path))
         if a.get('host') and not (a.get('home') and a.get('cwd')):
             raise NoAccount('учётка %s по ssh: нужны «home» и «cwd» в %s' % (a['name'], path))
+    zapusk_porog(r)                                  # битые числа повтора — сразу, а не в момент, когда программа пропала
     return r
+
+
+def zapusk_porog(rules: dict) -> tuple[int, float]:
+    """(сколько раз повторить запуск, пауза в секундах) из `zapusk`; поля нет — ZAPUSK_DEFAULT. Битое значение — NoAccount (не молча)."""
+    z = dict(ZAPUSK_DEFAULT, **(rules.get('zapusk') or {}))
+    n, s = z['povtorov'], z['pauza_s']
+    if not (type(n) is int and 0 <= n <= 20 and type(s) in (int, float) and 0 <= s <= 60):
+        raise NoAccount('zapusk = %r — ждали povtorov целое 0…20 и pauza_s 0…60' % (z,))
+    return n, float(s)
 
 
 def enabled(rules: dict) -> list[dict]:
@@ -240,8 +265,34 @@ def attempt_kind(acct: dict, p, oa) -> str:
     return 'ok'
 
 
+def zapustit(acct: dict, args: list[str], rules: dict, env, run, **kw) -> tuple:
+    """Запустить claude учётки; программы нет на месте — ждать и повторить. → (итог или None, сколько запусков не вышло, причина последнего). Любой вышедший запуск
+    (успех, лимит, сбой самого claude) отдаётся сразу: повторяется только «не запустилась»."""
+    povtorov, pauza = zapusk_porog(rules)
+    why = None
+    for i in range(povtorov + 1):
+        if i:
+            sleep(pauza)
+        try:
+            p = run(claude_cmd(acct, args, env), **kw)
+        except OSError as e:                          # FileNotFoundError, PermissionError, ETXTBSY, Exec format error
+            why = '%s: %s' % (type(e).__name__, e)
+            continue
+        if acct.get('host') and p.returncode in NE_NA_MESTE_RC and not (p.stdout or '').strip():
+            why = 'rc=%s: %s' % (p.returncode, (p.stderr or '').strip()[-200:])
+            continue
+        return p, i, why
+    return None, povtorov + 1, why
+
+
+def ne_zapustilas(tries: list[dict]) -> str:
+    """Причина по учёткам, где программа не запустилась ни разу."""
+    return 'программа claude не запустилась: ' + '; '.join('%s — %s (запусков %d)' % (t['uchetka'], t['oshibka'], t['zapuskov']) for t in tries if t['itog'] == 'net_programmy')
+
+
 def run_claude(args: list[str], data: str | None, rules: dict | None = None, env=None, run=subprocess.run, now: float | None = None) -> tuple[int, str, str]:
-    """Один вызов claude с перебором. → (rc, stdout, stderr). Лимит/ssh-обрыв — следующая учётка; прочий сбой и успех — сразу потребителю. Запрос вызова в журнал не пишется."""
+    """Один вызов claude с перебором. → (rc, stdout, stderr). Лимит/ssh-обрыв/нет программы (после повторов) — следующая учётка; прочий сбой и успех — сразу потребителю.
+    Запрос вызова в журнал не пишется."""
     import opus_agent as oa
     rules = rules or load_rules()
     env = os.environ if env is None else env
@@ -261,28 +312,47 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
         journal(rec)
         ev = {'type': 'uchetka', 'uchetka': None, 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': []}
         return 1, json.dumps({'type': 'result', 'is_error': True, 'result': 'usage limit: ни у одной учётки нет запаса (%s)' % why}, ensure_ascii=False) + '\n' + json.dumps(ev, ensure_ascii=False) + '\n', why
-    tries, p = [], None
+    tries, p, vzyata = [], None, None
     for name in order:
         a = by[name]
-        p = run(claude_cmd(a, args, env), input=data, capture_output=True, text=True, timeout=None, preexec_fn=_die_with_parent)
+        q, mimo, why = zapustit(a, args, rules, env, run, input=data, capture_output=True, text=True, timeout=None, preexec_fn=_die_with_parent)
+        if q is None:
+            tries.append({'uchetka': name, 'itog': 'net_programmy', 'rc': None, 'zapuskov': mimo, 'oshibka': why})
+            continue
+        p, vzyata = q, name
         kind = attempt_kind(a, p, oa)
-        tries.append({'uchetka': name, 'itog': kind, 'rc': p.returncode})
+        tries.append(dict({'uchetka': name, 'itog': kind, 'rc': p.returncode}, **({'ne_zapuskalas': mimo, 'oshibka': why} if mimo else {})))
         if kind in ('ok', 'fail'):
             break
-    rec.update(выбрана=tries[-1]['uchetka'], попытки=tries)
+    rec.update(выбрана=vzyata, попытки=tries)
+    ev = {'type': 'uchetka', 'uchetka': vzyata, 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': tries}
+    if p is None:                                      # не запустилась нигде: отказ с причиной (без слов про лимит — это не он)
+        why = ne_zapustilas(tries)
+        rec['ошибка'] = why
+        journal(rec)
+        return 1, json.dumps({'type': 'result', 'is_error': True, 'result': why}, ensure_ascii=False) + '\n' + json.dumps(ev, ensure_ascii=False) + '\n', why
     journal(rec)
-    ev = {'type': 'uchetka', 'uchetka': tries[-1]['uchetka'], 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': tries}
     out = p.stdout or ''
     return p.returncode, out + ('' if out.endswith('\n') or not out else '\n') + json.dumps(ev, ensure_ascii=False) + '\n', p.stderr or ''
 
 
 def run_plain(args: list[str], rules: dict | None = None, env=None, run=subprocess.run) -> tuple[int, str, str]:
-    """Вызов без `-p` (`--version` и т. п.): лучшая учётка, без перебора. Модель не зовётся."""
+    """Вызов без `-p` (`--version` и т. п.): лучшая учётка; перебор — только если у неё нет программы (после повторов). Модель не зовётся."""
     rules = rules or load_rules()
     r = pick(rules, env, run)
-    a = next(x for x in enabled(rules) if x['name'] == r['best']['name'])
-    p = run(claude_cmd(a, args, env), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
-    return p.returncode, p.stdout or '', p.stderr or ''
+    by = {a['name']: a for a in enabled(rules)}
+    tries = []
+    for name in [r['best']['name']] + [n for n in r['order'] if n != r['best']['name']]:
+        p, mimo, why = zapustit(by[name], args, rules, env, run, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        if mimo:
+            tries.append({'uchetka': name, 'itog': 'net_programmy' if p is None else 'ok', 'zapuskov' if p is None else 'ne_zapuskalas': mimo, 'oshibka': why})
+        if p is not None:
+            if tries:
+                journal({'режим': 'запуск', 'выбрана': name, 'попытки': tries})
+            return p.returncode, p.stdout or '', p.stderr or ''
+    why = ne_zapustilas(tries)
+    journal({'режим': 'запуск', 'выбрана': None, 'попытки': tries, 'ошибка': why})
+    return 1, '', why
 
 
 # ── журнал ─────────────────────────────────────────────────────────────────────────────────────────────────

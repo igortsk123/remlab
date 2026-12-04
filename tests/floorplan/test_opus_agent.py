@@ -31,6 +31,8 @@ if mode == 'stderr-limit':
     sys.stderr.write('Claude AI usage limit reached|1796295600'); sys.exit(1)
 if mode == 'crash':
     sys.stderr.write('boom'); sys.exit(7)
+if mode == 'traceback':
+    sys.stderr.write('Traceback (most recent call last):\\n' + '  File "uchetki.py", line 1, in run_claude\\n' * 200 + 'FileNotFoundError: no such claude'); sys.exit(1)
 over = int(os.environ.get('FAKE_OVERHEAD', '574'))
 print(json.dumps({'type': 'system', 'subtype': 'init', 'apiKeySource': os.environ.get('FAKE_SRC', 'none'), 'model': 'claude-opus-5-5', 'tools': []}))
 st = 'allowed' if mode != 'limit-event' else 'rejected'
@@ -231,6 +233,17 @@ def test_preflight_control_call_failure_refuses(env):
     env.mp.setenv('FAKE_MODE', 'crash')
     with pytest.raises(AG.AgentStop, match='контрольный вызов не удался'):
         AG.preflight(str(env.out))
+
+
+def test_long_failure_keeps_exception_type_at_the_end(env):
+    """T-20261204-02: тип исключения — в конце stderr; первые 200 знаков его теряли."""
+    env.mp.setenv('FAKE_MODE', 'traceback')
+    with pytest.raises(AG.AgentStop) as e:
+        AG.preflight(str(env.out))
+    assert 'контрольный вызов не удался' in str(e.value) and 'Traceback' in str(e.value) and str(e.value).endswith('FileNotFoundError: no such claude')
+    assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is False
+    err = env.rows()[0]['error']
+    assert err.startswith('сбой программы rc=1: Traceback') and err.endswith('FileNotFoundError: no such claude') and len(err) < 1900
 
 
 def test_no_addendum_refused_without_call(env):
