@@ -18,6 +18,7 @@
    не поворачивается: слабую линию она не берёт, её концы получают один и тот же сдвиг поперёк неё (вдоль — свободно), так что она только едет вместе с соседями.
    Под-выключатель `pl_sledom_proem` (действует только вместе с основным): так же — стена с проёмом любой доли, идущая «следом» без своей полосы (совет 167): иначе общий узел с наклонной соседкой поворачивал её вопреки сдвигу «следом».
    Куски без проёма не запираем: запертый обрубок прятал поворот ведущей стены от сторожа формы.
+   «Нет своей полосы» — только когда полоса стены ЗАМЕРЕНА и покрытие мало (T-20261204-11, совет 184): не мерено — не «нет», правило не применяется (в журнале стены `bez_povorota_net`).
 6. `pl_shirina_po_zameru` (T-20261203-14q, совет 179/180): стене, ширину которой уверенно измерила подтяжка (`polosy`), пластилин не берёт полосу шире `pl_shirina_ne_bolee` × замера:
    такая полоса выходит за измеренную грань и цепляет чужое (штриховку, соседнюю линию). Уже замера — как раньше. Ни одна ширина не проходит — стена стоит.
 7. `pl_pryamaya_vmeste` (T-20261203-14z, совет 172): «горб» на прямой. Куски одной прямой с общим узлом (угол ≤ `pl_pryamaya_ugol_grad`, толщина того же порядка): средний кусок хочет
@@ -246,8 +247,20 @@ def _dolya_proema(opens_i, Lcm):
     return tot / max(Lcm, 1e-9)
 
 
+NE_MERENO = 'не мерено — правило не применено'
+
+
+def _net_polosy(r, wid, R, pokrytie):
+    """своей полосы у стены нет: полоса ЗАМЕРЕНА и покрытие pokrytie[wid] < pl_proem_pokrytie_polosy. Не мерено — не «нет» (нет данных — статус, а не действие): False и причина в журнале стены."""
+    p = pokrytie.get(wid)
+    if p is None:
+        r['bez_povorota_net'] = NE_MERENO
+        return False
+    return float(p) < float(R['pl_proem_pokrytie_polosy'])
+
+
 def _bez_povorota(nl, sts, opens, R, pokrytie):
-    """номера стен, которым не меняем угол: проём длиннее pl_proem_bolshe стены И нет полосы подтяжки (pokrytie {id: доля} < pl_proem_pokrytie_polosy или не мерено)
+    """номера стен, которым не меняем угол: проём длиннее pl_proem_bolshe стены И полосы подтяжки нет (`_net_polosy`: замерена, pokrytie {id: доля} мало)
     И нет уверенной своей линии (нет линии или доля чернил на ней < pl_proem_dolya_linii). Слабую линию, к которой такая стена тянулась бы, снимаем. Стены человека ('zamorozhena') не касаемся."""
     out = set()
     for i, r in enumerate(nl):
@@ -255,7 +268,7 @@ def _bez_povorota(nl, sts, opens, R, pokrytie):
             continue
         if r['status'] != 'net_linii' and float(r.get('dolya') or 0.0) >= float(R['pl_proem_dolya_linii']):
             continue
-        if float(pokrytie.get(sts[i].id) or 0.0) >= float(R['pl_proem_pokrytie_polosy']):
+        if not _net_polosy(r, sts[i].id, R, pokrytie):
             continue
         out.add(i)
         r['bez_povorota'] = True
@@ -438,10 +451,12 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
             _sledom(nl, sts, walls, s, R)
         if R.get('vkl_pl_proem_bez_povorota') is True and R.get('pl_sledom_proem') is True:       # «следом» с проёмом без своей полосы: сдвиг соседа — без поворота от общего узла
             for i, r in enumerate(nl):
-                if i not in lock and r['status'] == 'sledom' and _dolya_proema(opens.get(i), sts[i].Lcm) > 0 and float(pokr.get(sts[i].id) or 0.0) < float(R['pl_proem_pokrytie_polosy']):
+                if i not in lock and r['status'] == 'sledom' and _dolya_proema(opens.get(i), sts[i].Lcm) > 0 and _net_polosy(r, sts[i].id, R, pokr):
                     lock.add(i)
                     r['bez_povorota'] = r['bez_povorota_sledom'] = True      # sledom — чтобы в журнале было видно, что сделало расширение
                     zh['svodka']['bez_povorota'] += 1
+        if R.get('vkl_pl_proem_bez_povorota') is True:
+            zh['svodka']['bez_povorota_ne_mereno'] = zh['svodka'].get('bez_povorota_ne_mereno', 0) + sum(1 for r in nl if r.get('bez_povorota_net'))
         sv = zh['svodka']
         sv['vsego'] += n
         sv['na_linii_do'] += sum(1 for r in nl if r['status'] == 'na_linii')
