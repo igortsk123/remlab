@@ -147,6 +147,11 @@ def _naklon(plan, wid):
     return float(np.degrees(np.arctan2(abs(w['to'][0] - w['from'][0]), abs(w['to'][1] - w['from'][1]))))
 
 
+def _zamer_b(p):
+    """запись журнала подтяжки: полоса стены b замерена, покрытие p."""
+    return [{'id': 'b', 'uroven': 0, 'polosa_zamer': {'pokrytie': p}}]
+
+
 def _dva(linii, polosy=None, **dop):
     g = _proem_sheet(linii)
     vykl = PL.plastilin(_proem_plan(), g, FIT, dict(RP, vkl_pl_proem_bez_povorota=False, **dop), Rp=_forma_rules(), polosy=polosy)
@@ -158,7 +163,7 @@ def test_proem_bez_polosy_ne_povorachivaetsya():
     """b на листе не нарисована, верхнее продолжение e лежит на 15 см правее: без правила узел b–e уезжает один и b поворачивается; с правилом b сдвигается целиком, угол тот же, e встаёт на линию."""
     linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'f', 'e')}
     linii['e'] = ((415, 0), (415, 200))
-    (p0, zh0), (p1, zh1) = _dva(linii, pl_sled=False)                   # без «следом»: соосное продолжение иначе само получает сдвиг соседа, а проверяем поворот от узла соседа
+    (p0, zh0), (p1, zh1) = _dva(linii, polosy=_zamer_b(0.0), pl_sled=False)   # без «следом»: соосное продолжение иначе само получает сдвиг соседа, а проверяем поворот от узла соседа
     assert 'bez_povorota' not in zh0['svodka']
     assert _naklon(p0, 'b') > 2.0, _naklon(p0, 'b')
     assert _naklon(p1, 'b') < 0.3, _naklon(p1, 'b')
@@ -179,16 +184,39 @@ def test_proem_so_svoej_polosoj_povorachivaetsya_kak_ranshe():
     assert p1 == p0
 
 
+def test_proem_polosa_ne_merena_pravilo_ne_primenyaetsya():
+    """замер полосы стену-проём не смотрел (журнала нет, записи нет, причина «весь план мимо листа», замер другого этажа): не мерено ≠ нет полосы — план тот же, что без правила, в журнале причина."""
+    linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'f', 'e')}
+    linii['e'] = ((415, 0), (415, 200))
+    for polosy in (None, [], [{'id': 'b', 'uroven': 0, 'prichina': 'весь план мимо листа'}], [{'id': 'b', 'uroven': 1, 'polosa_zamer': {'pokrytie': 0.0}}]):
+        (p0, zh0), (p1, zh1) = _dva(linii, polosy=polosy, pl_sled=False)
+        b = next(r for r in zh1['steny'] if r['id'] == 'b')
+        assert p1 == p0 and _naklon(p1, 'b') > 2.0, (polosy, b)
+        assert zh1['svodka']['bez_povorota'] == 0 and zh1['svodka']['bez_povorota_ne_mereno'] == 1, zh1['svodka']
+        assert b['bez_povorota_net'] == PL.NE_MERENO and 'bez_povorota' not in b, b
+        assert 'bez_povorota_ne_mereno' not in zh0['svodka'] and not any('bez_povorota_net' in r for r in zh0['steny'])
+
+
+def test_proem_zamer_smotrel_i_polosy_ne_nashyol_ugol_derzhim():
+    """замер полосы смотрел стену и числа покрытия не дал («мало столбцов», «полосы нет»; причина могла быть переписана соседями) — это «полосы нет»: угол держим."""
+    linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'f', 'e')}
+    linii['e'] = ((415, 0), (415, 200))
+    for prichina in ('полоса: мало столбцов', 'полоса: полосы нет', 'вычислена по соседям, не найдена'):
+        (p0, _z0), (p1, zh1) = _dva(linii, polosy=[{'id': 'b', 'uroven': 0, 'prichina': prichina, 'polosa_zamer': {}}], pl_sled=False)
+        b = next(r for r in zh1['steny'] if r['id'] == 'b')
+        assert p1 != p0 and _naklon(p1, 'b') < 0.5 < _naklon(p0, 'b'), (prichina, b)
+        assert b['bez_povorota'] and 'bez_povorota_net' not in b, b
+        assert zh1['svodka']['bez_povorota'] == 1 and zh1['svodka']['bez_povorota_ne_mereno'] == 0, zh1['svodka']
+
+
 def test_proem_s_polosoj_podtyazhki_ugol_ne_derzhim():
     """подтяжка нашла у стены-проёма полосу (покрытие ≥ порога) — правило молчит, даже если своей линии пластилин не видит; покрытие ниже порога — держит угол."""
     linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'f', 'e')}
     linii['e'] = ((415, 0), (415, 200))
 
-    def zamer(p):
-        return [{'id': 'b', 'uroven': 0, 'polosa_zamer': {'pokrytie': p}}]
-    (p0, _z0), (p1, zh1) = _dva(linii, polosy=zamer(1.0), pl_sled=False)
+    (p0, _z0), (p1, zh1) = _dva(linii, polosy=_zamer_b(1.0), pl_sled=False)
     assert zh1['svodka']['bez_povorota'] == 0 and p1 == p0 and _naklon(p1, 'b') > 2.0
-    (_p0, _z0), (p2, zh2) = _dva(linii, polosy=zamer(0.33), pl_sled=False)
+    (_p0, _z0), (p2, zh2) = _dva(linii, polosy=_zamer_b(0.33), pl_sled=False)
     assert zh2['svodka']['bez_povorota'] == 1 and _naklon(p2, 'b') < 0.3
 
 
@@ -201,8 +229,8 @@ def test_sledom_bez_polosy_ne_povorachivaetsya():
     plan['levels'][0]['openings'] = [{'wall': 'b', 'offset': 90.0, 'width': 60.0, 'type': 'window'}]      # меньше половины стены: первое правило молчит
     g = _proem_sheet(linii)
 
-    def proba(vkl, pokrytie=None, sledom=True):
-        zamer = None if pokrytie is None else [{'id': 'b', 'uroven': 0, 'polosa_zamer': {'pokrytie': pokrytie}}]
+    def proba(vkl, pokrytie=0.0, sledom=True):
+        zamer = None if pokrytie is None else _zamer_b(pokrytie)
         return PL.plastilin(plan, g, FIT, dict(RP, vkl_pl_proem_bez_povorota=vkl, pl_sledom_proem=sledom), Rp=_forma_rules(), polosy=zamer)
     p0, zh0 = proba(False)
     assert next(r for r in zh0['steny'] if r['id'] == 'b')['status'] == 'sledom'
@@ -211,6 +239,8 @@ def test_sledom_bez_polosy_ne_povorachivaetsya():
     assert zh1['svodka']['bez_povorota'] == 1 and _naklon(p1, 'b') < 0.3, _naklon(p1, 'b')
     p2, zh2 = proba(True, pokrytie=1.0)
     assert zh2['svodka']['bez_povorota'] == 0 and p2 == p0
+    pn, zhn = proba(True, pokrytie=None)                                            # не мерено — расширение тоже молчит
+    assert zhn['svodka']['bez_povorota'] == 0 and pn == p0 and zhn['svodka']['bez_povorota_ne_mereno'] == 1
     ps, zhs = proba(True, sledom=False)                                             # под-выключатель ВЫКЛ: основное правило расширения не тянет
     assert zhs['svodka']['bez_povorota'] == 0 and ps == p0
     pv, zhv = proba(False, sledom=True)                                             # один под-выключатель без основного ничего не делает
@@ -230,7 +260,7 @@ def test_storozh_otkatil_zapertuyu_stenu_zapret_snyat():
     R = dict(RP, pl_sled=False, pl_dlina_izm_cm=25.0)
 
     def proba(vkl):
-        return PL.plastilin(plan, g, FIT, dict(R, vkl_pl_proem_bez_povorota=vkl), Rp=_forma_rules())
+        return PL.plastilin(plan, g, FIT, dict(R, vkl_pl_proem_bez_povorota=vkl), Rp=_forma_rules(), polosy=_zamer_b(0.0))
 
     def dlina(p):
         w = next(q for q in p['levels'][0]['walls'] if q['id'] == 'b')
