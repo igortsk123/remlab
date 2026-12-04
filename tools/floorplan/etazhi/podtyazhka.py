@@ -44,6 +44,7 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import math
 import sys
@@ -64,6 +65,18 @@ NE_IZMERENA_VIDA = 'толщина не измерена, толщина вид�
 
 def load_rules(path=None) -> dict:
     return json.loads(Path(path or RULES_PATH).read_text(encoding='utf-8'))
+
+
+def _privyazka():
+    """общий сторож «план стянут в точку» из `steny/work/` (копия статуса наложения) — по пути файла: ту папку в sys.path не добавляем (там своя копия vetka_fit)."""
+    spec = importlib.util.spec_from_file_location('podtyazhka_privyazka', str(HERE / 'steny' / 'work' / 'privyazka.py'))
+    mod = importlib.util.module_from_spec(spec)
+    wb, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = wb
+    return mod
 
 
 def vklyucheno(R: dict) -> tuple:
@@ -149,24 +162,16 @@ def nelzya_dvigat(fit: dict, g, R: dict) -> str | None:
 
 def privyazka_ne_goditsya(plan, fit, ink, R) -> dict | None:
     """сторож привязки (директор 01.12, T-20261201-razmytaya-polosa; 015850/041610 — план 20 px в тёмном крае скана): None — годна; иначе {'prichina', числа}.
-    (а) рамка плана в px < `privyazka_dolya_lista_min` площади листа; (б) вырожденная подгонка — остаток < `privyazka_ostatok_min_px` при доле на чернилах 1,0;
+    (а) и (б) — «план стянут в точку»: общий сторож `steny/work/privyazka.py` (его же зовёт статус наложения, T-20261204-52);
     (в) рамка чернил уже `privyazka_ink_uzko` листа по стороне, а план по пропорциям в неё не ложится (сторона плана к другой больше чем втрое шире, чем у рамки чернил).
     ink — маска чернил листа (bool) или None — (в) не проверяется."""
-    k = UNIT.get(plan.get('units', 'cm'), 1.0)
-    pts = np.array([p for lv in plan.get('levels') or [] for w in lv.get('walls') or [] for p in (w['from'], w['to'])], float) * k
-    if not len(pts) or 'scale_px_per_unit_cm' not in fit or not fit.get('sheet_px'):
+    chisla, prichina, razmer = _privyazka().vyrozhdena(plan, fit, R)
+    if chisla is None:
         return None
+    if prichina:
+        return dict(chisla, prichina=prichina)
     W, H = fit['sheet_px']
-    s = float(fit['scale_px_per_unit_cm'])
-    pw, ph = float(np.ptp(pts[:, 0])), float(np.ptp(pts[:, 1]))
-    dolya = pw * s * ph * s / max(float(W * H), 1.0)
-    chisla = {'plan_px': [round(pw * s, 1), round(ph * s, 1)], 'list_px': [W, H], 'dolya_lista': round(dolya, 4), 'masshtab_px_cm': s,
-              'ostatok_px': fit.get('residual_mean_px_capped'), 'dolya_na_chernilah': fit.get('inliers_share_le_3px')}
-    if dolya < R['privyazka_dolya_lista_min']:
-        return dict(chisla, prichina='план занимает %.2f %% листа — меньше %g %%' % (100 * dolya, 100 * R['privyazka_dolya_lista_min']))
-    res_, inl = fit.get('residual_mean_px_capped'), fit.get('inliers_share_le_3px')
-    if res_ is not None and inl is not None and res_ < R['privyazka_ostatok_min_px'] and inl >= 1.0:
-        return dict(chisla, prichina='вырожденная подгонка: остаток %s px при доле на чернилах 1,0' % res_)
+    pw, ph = razmer
     if ink is not None and ink.any():
         ys, xs = np.nonzero(ink)
         iw, ih = float(xs.max() - xs.min() + 1), float(ys.max() - ys.min() + 1)
