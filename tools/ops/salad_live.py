@@ -4,7 +4,8 @@
 БРОШЕННЫЕ ПЕРЕСЧЁТЫ (`--stop-orphans`, T-20261204-24, совет 197): группа `trial-recount-*` без живого держателя получает `/stop` — драйвер убит (SIGKILL, OOM,
 перезагрузка) и своё гашение не выполнил. Другие группы не трогает. Зовёт cron `tools/scout/salad/idle_guard.sh` раз в 10 мин; каждый заход с полученным списком
 ставит отметку `<реестр>/orphan-guard.beat` — без свежей отметки `salad_recount.py --apply` платно не стартует.
-Коды: 0 нечего гасить · 3 погасил брошенную с машинами · 1 брошенная с машинами не приняла «стоп» · 2 список не получен (отметку не ставит).
+Коды: 0 нечего гасить · 3 погасил брошенную с машинами · 5 брошенная с машинами не приняла «стоп» · 2 не проверил (список не получен или сбой разбора; отметку не
+ставит). 1 этот режим сам не возвращает: так падает python, и тревогу «идёт оплата» по нему не поднимают.
 
 Строка на живую группу: `trial-x · живых 1 · держатель pid 1234 / T-… · жив · молчит 3 мин`; итог `ЖИВО машин всего (оценка): N · из них проба … · ❗ без держателя: K`.
 ❗ — группа с МЁРТВЫМ держателем, без записи в реестре или с истёкшей тёплой меткой. «чужая машина» (запись с другого host) проверить нельзя — не ❗, но видно.
@@ -136,7 +137,7 @@ def stop_orphans(listing: dict, registry: dict[str, dict], now: float, stop_fn, 
             continue
         stopped = stopped or n > 0
         lines.append(f'брошенная группа {name} ({text}), машин {n}: «стоп» послан')
-    return lines, 1 if refused else 3 if stopped else 0
+    return lines, 5 if refused else 3 if stopped else 0
 
 
 def main(argv=None) -> int:
@@ -161,10 +162,17 @@ def main(argv=None) -> int:
         print(f'список групп не получен: {type(e).__name__}', file=sys.stderr)
         return 2
     if a.stop_orphans:
-        lines, rc = stop_orphans(listing, HR.read_all(a.registry or None), time.time(), lambda name: stop_request(key, name), socket.gethostname())
-        write_beat(a.registry or None)
+        try:
+            lines, rc = stop_orphans(listing, HR.read_all(a.registry or None), time.time(), lambda name: stop_request(key, name), socket.gethostname())
+        except Exception as e:  # noqa: BLE001 — битая запись, чужой ответ: «не проверил», а не «идёт оплата»
+            print(f'брошенные пересчёты не проверены: {type(e).__name__}', file=sys.stderr)
+            return 2
         if lines:
             print('\n'.join(lines))
+        try:
+            write_beat(a.registry or None)
+        except OSError as e:                                   # без отметки драйвер платно не стартует; уже сделанное гашение не теряем
+            print(f'отметка сторожа не записана: {type(e).__name__}', file=sys.stderr)
         return rc
     lines, bad = report(live_groups(listing), HR.read_all(a.registry or None), time.time(), socket.gethostname())
     print('\n'.join(lines))

@@ -239,7 +239,7 @@ def refuse(name):
 
 
 lines, rc = SL.stop_orphans({'items': [one(P + 'a', running_count=1)]}, reg, NOW, refuse, HOST, alive_map({}))
-ok(rc == 1 and 'НЕ принят' in lines[0] and FAKE_KEY not in lines[0], '«стоп» не принят у группы с машинами → код 1, текст исключения не печатается')
+ok(rc == 5 and 'НЕ принят' in lines[0] and FAKE_KEY not in lines[0], '«стоп» не принят у группы с машинами → код 5, текст исключения не печатается')
 lines, rc = SL.stop_orphans({'items': [one(P + 'c', 'pending')]}, {}, NOW, refuse, HOST, alive_map({}))
 ok(rc == 0 and len(lines) == 1, 'без машин (денег нет) — только строка, не тревога')
 ok(SL.stop_orphans({'items': []}, reg, NOW, refuse) == ([], 0), 'нечего гасить — ни строк, ни кода')
@@ -261,6 +261,18 @@ with tempfile.TemporaryDirectory() as d:
     with contextlib.redirect_stderr(io.StringIO()):
         rc = SL.main(['--stop-orphans', '--registry', d])
     ok(rc == 2 and SL.beat_age(d) is None, 'список не получен → код 2 и НЕ отмечаемся (иначе драйвер поверил бы слепому сторожу)')
+    SL.fetch_groups = lambda key, timeout=30: {'items': [one(P + 'a', running_count=1)]}
+    real_orphans, real_beat = SL.stop_orphans, SL.write_beat
+    SL.stop_orphans = lambda *a, **kw: (_ for _ in ()).throw(ValueError('битая запись'))
+    with contextlib.redirect_stderr(io.StringIO()):
+        rc = SL.main(['--stop-orphans', '--registry', d])
+    ok(rc == 2 and SL.beat_age(d) is None, 'сбой разбора → код 2 («не проверил»), не тревога об оплате и без отметки')
+    SL.stop_orphans = real_orphans
+    SL.write_beat = lambda registry_dir=None: (_ for _ in ()).throw(OSError('диск'))
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        rc = SL.main(['--stop-orphans', '--registry', d])
+    ok(rc == 3, 'отметка не записалась — код «погасил» не теряется')
+    SL.write_beat = real_beat
     SL.fetch_groups, SL.stop_request = real_fetch, real_stop
     del os.environ['SALAD_API_KEY']
 
@@ -279,14 +291,14 @@ with tempfile.TemporaryDirectory() as d:
     env = {'PATH': os.environ['PATH'], 'HOME': d, 'MESH_PY': py, 'MESH_ALERT': alert, 'MESH_ENV': envfile, 'MESH_GUARD_LOG': os.path.join(d, 'log'),
            'MESH_GUARD_STATE': os.path.join(d, 'state')}
     got = []
-    for code in ('0', '3', '1', '2'):
+    for code in ('0', '3', '5', '1', '2'):
         put('rc', code)
         subprocess.run(['bash', os.path.join(HERE, 'idle_guard.sh')], env=env, capture_output=True, text=True, timeout=60)
         n = len(open(os.path.join(d, 'alerts'), encoding='utf-8').read().split('Пересчёты')) - 1 if os.path.exists(os.path.join(d, 'alerts')) else 0
         got.append(n)
     calls = open(os.path.join(d, 'calls'), encoding='utf-8').read().split('\n')
-    ok(sum('salad_live.py --stop-orphans' in c for c in calls) == 4, 'idle_guard.sh зовёт salad_live --stop-orphans каждый заход, даже без SALAD_GROUP')
-    ok(got == [0, 1, 2, 2], f'тревога владельцу — только «погасил» и «не принимает стоп»: {got}')
+    ok(sum('salad_live.py --stop-orphans' in c for c in calls) == 5, 'idle_guard.sh зовёт salad_live --stop-orphans каждый заход, даже без SALAD_GROUP')
+    ok(got == [0, 1, 2, 2, 2], f'тревога владельцу — только «погасил» (3) и «не принимает стоп» (5); падение python (1) и «не проверил» (2) молчат: {got}')
     ok('брошенная группа X' in open(os.path.join(d, 'log'), encoding='utf-8').read(), 'строки сторожа — в журнале idle-guard')
 
 print()

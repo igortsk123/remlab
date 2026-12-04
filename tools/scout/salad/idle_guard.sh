@@ -36,7 +36,7 @@ if [ -n "${SALAD_API_KEY:-}" ]; then
   [ -n "$ORPHANS" ] && log "$ORPHANS"
   case $ORPHANS_RC in
     3) bash "$ALERT" "Пересчёты на Salad: программа умерла, а машины остались — погасил. $ORPHANS" || true ;;
-    1) bash "$ALERT" "🔴 Пересчёты на Salad: брошенная группа не принимает «стоп», идёт оплата — проверьте портал Salad. $ORPHANS" || true ;;
+    5) bash "$ALERT" "🔴 Пересчёты на Salad: брошенная группа не принимает «стоп», идёт оплата — проверьте портал Salad. $ORPHANS" || true ;;
   esac
 fi
 
