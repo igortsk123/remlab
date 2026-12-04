@@ -185,17 +185,28 @@ def test_proem_so_svoej_polosoj_povorachivaetsya_kak_ranshe():
 
 
 def test_proem_polosa_ne_merena_pravilo_ne_primenyaetsya():
-    """замера полосы у стены-проёма нет (журнала нет, записи нет, замер кончился без покрытия, замер другого этажа): не мерено ≠ нет полосы — план тот же, что без правила, в журнале причина."""
+    """замер полосы стену-проём не смотрел (журнала нет, записи нет, причина «весь план мимо листа», замер другого этажа): не мерено ≠ нет полосы — план тот же, что без правила, в журнале причина."""
     linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'f', 'e')}
     linii['e'] = ((415, 0), (415, 200))
-    for polosy in (None, [], [{'id': 'b', 'uroven': 0, 'prichina': 'весь план мимо листа'}], [{'id': 'b', 'uroven': 0, 'polosa_zamer': {'forma': 'x'}}],
-                   [{'id': 'b', 'uroven': 1, 'polosa_zamer': {'pokrytie': 0.0}}]):
+    for polosy in (None, [], [{'id': 'b', 'uroven': 0, 'prichina': 'весь план мимо листа'}], [{'id': 'b', 'uroven': 1, 'polosa_zamer': {'pokrytie': 0.0}}]):
         (p0, zh0), (p1, zh1) = _dva(linii, polosy=polosy, pl_sled=False)
         b = next(r for r in zh1['steny'] if r['id'] == 'b')
         assert p1 == p0 and _naklon(p1, 'b') > 2.0, (polosy, b)
         assert zh1['svodka']['bez_povorota'] == 0 and zh1['svodka']['bez_povorota_ne_mereno'] == 1, zh1['svodka']
         assert b['bez_povorota_net'] == PL.NE_MERENO and 'bez_povorota' not in b, b
         assert 'bez_povorota_ne_mereno' not in zh0['svodka'] and not any('bez_povorota_net' in r for r in zh0['steny'])
+
+
+def test_proem_zamer_smotrel_i_polosy_ne_nashyol_ugol_derzhim():
+    """замер полосы смотрел стену и числа покрытия не дал («мало столбцов», «полосы нет»; причина могла быть переписана соседями) — это «полосы нет»: угол держим."""
+    linii = {k: v for k, v in PROEM_WALLS.items() if k not in ('b', 'f', 'e')}
+    linii['e'] = ((415, 0), (415, 200))
+    for prichina in ('полоса: мало столбцов', 'полоса: полосы нет', 'вычислена по соседям, не найдена'):
+        (p0, _z0), (p1, zh1) = _dva(linii, polosy=[{'id': 'b', 'uroven': 0, 'prichina': prichina, 'polosa_zamer': {}}], pl_sled=False)
+        b = next(r for r in zh1['steny'] if r['id'] == 'b')
+        assert p1 != p0 and _naklon(p1, 'b') < 0.5 < _naklon(p0, 'b'), (prichina, b)
+        assert b['bez_povorota'] and 'bez_povorota_net' not in b, b
+        assert zh1['svodka']['bez_povorota'] == 1 and zh1['svodka']['bez_povorota_ne_mereno'] == 0, zh1['svodka']
 
 
 def test_proem_s_polosoj_podtyazhki_ugol_ne_derzhim():
