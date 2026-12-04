@@ -567,6 +567,7 @@ def test_provodka_plastilin_ne_pri_mimo(tmp_path, monkeypatch, vkl, dolya, zovut
     """T-20261204-21 (TG 4826): подтяжка сказала «весь план мимо листа» — пластилин стены не двигает (выключатель vkl_plastilin_ne_pri_mimo)."""
     import plastilin as PLS
     TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    _kak_skan(ctx.sheet)
     fp.write_text(json.dumps(dict(json.loads(fp.read_text(encoding='utf-8')), inliers_share_le_3px=dolya)), encoding='utf-8')
     sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_plastilin_ne_pri_mimo=vkl)), encoding='utf-8')
     pls = tmp_path / 'plastilin-on.json'
@@ -595,6 +596,71 @@ def test_provodka_plastilin_ne_pri_mimo(tmp_path, monkeypatch, vkl, dolya, zovut
 
 def test_plastilin_ne_pri_mimo_vykl_v_pravilah():
     assert P.load_rules()['vkl_plastilin_ne_pri_mimo'] is False
+
+
+def _kak_skan(sheet):
+    """Края линий мягкие, как на скане: на листе ровно из двух тонов порог Оцу подгонки даёт пустую маску чернил."""
+    import cv2
+    assert cv2.imwrite(str(sheet), cv2.GaussianBlur(cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE), (3, 3), 0))
+
+
+# привязка листа с пустой маской, как пишет vetka_fit.not_verified (пример — лист 067): ни масштаба, ни чисел качества
+PUSTAYA_PRIVYAZKA = {'found': 'не проверено', 'причина': 'чернил не найдено', 'sheet_px': [219, 396]}
+
+
+def test_nelzya_dvigat_kogda_izmerit_nechem():
+    """T-20261204-21 дополнение 08:10 (TG 4846): ves_mimo на такой привязке и на пустом листе молчит — общий запрет при ВКЛ говорит «нельзя»; ВЫКЛ — ровно ves_mimo."""
+    import numpy as np
+    belyj = np.full((400, 400), 255, np.uint8)
+    horoshaya = {'inliers_share_le_3px': 1.0, 'residual_median_px': 0.5}
+    on, off = (dict(P.load_rules(), vkl_plastilin_ne_pri_mimo=v) for v in (True, False))
+    assert P.ves_mimo(PUSTAYA_PRIVYAZKA, on) is None
+    assert P.nelzya_dvigat(PUSTAYA_PRIVYAZKA, belyj, on) == 'измерить нечем: у привязки нет чисел качества'
+    assert P.nelzya_dvigat(horoshaya, belyj, on) == 'измерить нечем: чернил на листе почти нет'
+    assert P.nelzya_dvigat(PUSTAYA_PRIVYAZKA, belyj, off) is None and P.nelzya_dvigat(horoshaya, belyj, off) is None
+    s_liniej = belyj.copy()
+    s_liniej[197:204, 40:360] = 90                                                    # мягкие края линии, как на скане
+    s_liniej[198:203, 40:360] = 10
+    assert P.nelzya_dvigat(horoshaya, s_liniej, on) is None
+    assert P.nelzya_dvigat({'inliers_share_le_3px': 0.2}, s_liniej, on) == 'весь план мимо листа'
+
+
+@pytest.mark.parametrize('vkl', [True, False])
+def test_provodka_pustoj_list_steny_stoyat(tmp_path, monkeypatch, vkl):
+    """Числа у привязки есть, а чернил на листе нет: при ВКЛ ни шаг 1, ни пластилин стены не двигают; ВЫКЛ — пластилин зовётся, как раньше."""
+    import cv2
+    import numpy as np
+    import plastilin as PLS
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    fp.write_text(json.dumps(dict(json.loads(fp.read_text(encoding='utf-8')), inliers_share_le_3px=1.0)), encoding='utf-8')
+    H, W = cv2.imread(str(ctx.sheet), cv2.IMREAD_GRAYSCALE).shape
+    assert cv2.imwrite(str(ctx.sheet), np.full((H, W), 255, np.uint8))
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_plastilin_ne_pri_mimo=vkl)), encoding='utf-8')
+    pls = tmp_path / 'plastilin-on.json'
+    pls.write_text(json.dumps(dict(PLS.load_rules(PLS.RULES_PATH), vkl_plastilin=True)), encoding='utf-8')
+    vyzovy = []
+
+    def shpion(plan, g, fit, R=None, Rp=None, bez=(), polosy=None):
+        vyzovy.append(1)
+        return plan, {'svodka': {'na_linii_do': 0, 'na_linii_posle': 0, 'vsego': 5, 'tyanetsya': 0, 'otkat': 0}, 'steny': []}
+
+    monkeypatch.setattr(PLS, 'plastilin', shpion)
+    raw = pc.read_bytes()
+    assert TE.podtyazhka_sten(ctx, col, None, switch=sw, pl_switch=pls)
+    j = json.loads((pc.parent / 'podtyazhka.json').read_text(encoding='utf-8'))
+    assert pc.read_bytes() == raw and len(vyzovy) == (0 if vkl else 1)
+    prichina = 'измерить нечем: чернил на листе почти нет'
+    assert (prichina in j['svodka']['prichiny']) is vkl and (j['plastilin'].get('propusk') == prichina) is vkl
+
+
+def test_provodka_privyazka_bez_masshtaba_067(tmp_path):
+    """Привязка пустой маски (067) — шаг выходит до подтяжки и пластилина при любом выключателе: план побайтно, журнала нет."""
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_plastilin_ne_pri_mimo=True)), encoding='utf-8')
+    fp.write_text(json.dumps(PUSTAYA_PRIVYAZKA), encoding='utf-8')
+    raw = pc.read_bytes()
+    assert TE.podtyazhka_sten(ctx, col, None, switch=sw) is None
+    assert pc.read_bytes() == raw and not (pc.parent / 'podtyazhka.json').exists()
 
 
 def test_provodka_sboj_plan_kak_est(tmp_path):

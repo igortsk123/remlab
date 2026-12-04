@@ -2780,8 +2780,8 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         try:                                               # «пластилин» (T-20261202-plastilin, плана § 16–17): после подтяжки и поиска формы стены к своим линиям листа, соседи плавно; ВЫКЛ — ничего не читает и не пишет
             import plastilin as PL
             Rpl = PL.load_rules(pl_switch)
-            mimo = PT.ves_mimo(fit_pt, R) if R.get('vkl_plastilin_ne_pri_mimo') is True and PL.vklyucheno(Rpl) else None
-            if mimo:                                       # T-20261204-21 (TG 4824/4826): шаг 1 стены не тронул («план мимо листа») — и пластилин не тянет их к чужим линиям
+            mimo = PT.nelzya_dvigat(fit_pt, g_pt, R) if R.get('vkl_plastilin_ne_pri_mimo') is True and PL.vklyucheno(Rpl) else None
+            if mimo:                                       # T-20261204-21 (TG 4824/4826, 4846): шаг 1 стены не тронул («мимо листа» / измерить нечем) — и пластилин не тянет их к чужим линиям
                 log('подтяжка стен: пластилин: пропуск — %s' % mimo)
                 zh['plastilin'] = {'propusk': mimo}
             elif PL.vklyucheno(Rpl):
