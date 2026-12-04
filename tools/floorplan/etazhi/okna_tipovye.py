@@ -201,6 +201,8 @@ def _goditsya(o, w, R, lv, k) -> str | None:
 
 def primenit(plan: dict, gray, fit: dict, notes: list | None = None, R: dict | None = None) -> tuple:
     """→ (план: тот же объект, если менять нечего, иначе копия; отчёт {'okna': [{id, bylo, stalo, list, prichina}], 'privedeno', 'ostavleno', 'uzhe'}). Только уровень 0."""
+    import storozh_pachki
+    storozh_pachki.list_idet(gray, 'okna')              # ≥ 50 разных листов в одном запуске — только Salad
     R = pravila() if R is None else R
     rep = {'okna': [], 'privedeno': 0, 'ostavleno': 0, 'uzhe': 0}
     lv = (plan.get('levels') or [{}])[0]

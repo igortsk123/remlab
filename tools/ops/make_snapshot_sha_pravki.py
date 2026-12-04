@@ -9,16 +9,12 @@ class PravkaError(Exception):
     pass
 
 
+# папка живого снимка, из которой побайтно взят в репо раннер чтения (T-20261204-20): её путь стоит в нём 4 раза
+RUNNER_IZ_SNIMKA = '/home/pakar/remlab-logs/etazhi-walls/voronka/versii-kandidat/20261204-0544-t04'
+
 PRAVKI = {
-    # --- раннер экзамена (копия t176/ekz/run_sb100.agent.py): всё из снимка; «вне снимка» в шапке хеширует файлы снимка
-    'run_sb100.agent.py': [
-        ("NC = W + '/nc-models'\n", "NC = '{S}/nc-models'\n", 1),
-        ("UST = W + '/ustroystvo'\n", "UST = '{S}'    # снимок v2: сторож/правила/run_sb100 — из снимка, не из ustroystvo\n", 1),
-        ("PW = os.path.expanduser('~/remlab-logs/planwalk-src/repo')", "PW = '{S}/planwalk-src/repo'", 1),
-        ("open(os.path.expanduser('~/remlab-logs/planwalk-src/repo/docs/PROMPT.md'), encoding='utf-8')", "open('{S}/planwalk-src/repo/docs/PROMPT.md', encoding='utf-8')", 1),
-        ("NC + '/vetka_a_eval.py', NC + '/vetka_a_run.py', NC + '/ru_eval.py'", "UST + '/vetka_a_eval.py', UST + '/vetka_a_run.py', UST + '/ru_eval.py'", 1),
-        ("default=NC + '/vetka-a'", "default=W + '/nc-models/vetka-a'", 1),          # данные сухого прогона — живые, не из снимка
-    ],
+    # --- раннер чтения /try — из репо на SHA (T-20261204-53): всё из снимка. Меняется только путь папки; другое число вхождений (раннер правили) — ОТКАЗ
+    'run_sb100.agent.py': [(RUNNER_IZ_SNIMKA, '{S}', 4)],
     # --- nc-models (4 модуля цепочки + fp_cmp, которого просит nc_eval): sys.path на снимок
     'nc-models/vetka_a_12d.py': [("sys.path.insert(0, N)\n", "sys.path.insert(0, '{S}/nc-models')\n", 1)],
     'nc-models/vetka_a_12.py': [
@@ -43,14 +39,14 @@ PRAVKI = {
         ("sys.path.insert(0, os.path.expanduser('~/igor/remlab/tools/scout'))", "sys.path.insert(0, '{S}/tools/scout')", 1),
         ("PROMPT_P = os.path.expanduser('~/remlab-logs/planwalk-src/repo/docs/PROMPT.md')", "PROMPT_P = '{S}/planwalk-src/repo/docs/PROMPT.md'", 1),
     ],
-    # --- run_sb100.py (из 2105): те же правки, что у копии раннера t176
+    # --- run_sb100.py (из 2105): правки раннера экзамена — всё из снимка; «вне снимка» в шапке хеширует файлы снимка
     'run_sb100.py': [
         ("NC = W + '/nc-models'\n", "NC = '{S}/nc-models'\n", 1),
         ("UST = W + '/ustroystvo'\n", "UST = '{S}'    # снимок v2: сторож/правила/run_sb100 — из снимка, не из ustroystvo\n", 1),
         ("PW = os.path.expanduser('~/remlab-logs/planwalk-src/repo')", "PW = '{S}/planwalk-src/repo'", 1),
         ("open(os.path.expanduser('~/remlab-logs/planwalk-src/repo/docs/PROMPT.md'), encoding='utf-8')", "open('{S}/planwalk-src/repo/docs/PROMPT.md', encoding='utf-8')", 1),
         ("NC + '/vetka_a_eval.py', NC + '/vetka_a_run.py', NC + '/ru_eval.py'", "UST + '/vetka_a_eval.py', UST + '/vetka_a_run.py', UST + '/ru_eval.py'", 1),
-        ("default=NC + '/vetka-a'", "default=W + '/nc-models/vetka-a'", 1),
+        ("default=NC + '/vetka-a'", "default=W + '/nc-models/vetka-a'", 1),          # данные сухого прогона — живые, не из снимка
     ],
     # --- резерв 74 (rab-9, 28.11): флажок площади — справка «Пл» (исход не меняет): включён в копии правил корня снимка; модуль area_flag — tools/floorplan/area_flag.py ВНУТРИ снимка
     #     (в репо module_dir ".." — «рядом с tools/floorplan/etazhi»; в плоском снимке сторож лежит в корне). Числа границ те же (сверяет сам сторож: json ↔ модуль).
@@ -60,6 +56,7 @@ PRAVKI = {
         ("os.environ.get('VORONKA_DIR') or os.path.expanduser('~/remlab-logs/etazhi-walls/voronka')", "os.environ.get('VORONKA_DIR') or '{S}'", 1),
         ("sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ops'))", "sys.path.append('{S}/tools/ops')      # карточка прогона (П1.161): run_card/run_manifest — из снимка", 1),
     ],
+    # overlay_status.py и vetka_fit.py приходят из репо (steny/work/): правка применяется к файлу репо; изменили эту строку в репо — сборка откажет (PravkaError)
     'overlay_status.py': [("        return '/home/pakar/igor/remlab/tools/floorplan'\n", "        return near      # снимок v2: запасного пути наружу нет — нет floorplan/ рядом → input_step не найден → отказ\n", 1)],
     'vetka_fit.py': [("os.path.expanduser('~/remlab-logs/t98-21-wt/tools/floorplan')", "'{S}/tools/floorplan'", 1)],
 }
@@ -80,9 +77,7 @@ def externals(home=None):
     W = home + '/remlab-logs/etazhi-walls'
     out = [(W + '/nc-models/' + n, 'nc-models/' + n) for n in ('vetka_a_12d.py', 'vetka_a_12.py', 'nc_eval.py', 'vetka_a_cmp_bd.py')]
     out.append((W + '/fp_cmp.py', 'nc-models/fp_cmp.py'))
-    out.append((home + '/remlab-logs/t176/ekz/run_sb100.agent.py', 'run_sb100.agent.py'))
-    pw = home + '/remlab-logs/planwalk-src'
-    out.append((pw + '/repo/docs/PROMPT.md', 'planwalk-src/repo/docs/PROMPT.md'))
+    pw = home + '/remlab-logs/planwalk-src'                                        # docs/PROMPT.md и run_sb100.agent.py — не отсюда: из репо (REPO_MAP сборщика)
     out.append((pw + '/repo/package.json', 'planwalk-src/repo/package.json'))      # "type": "module" — нужен для .mjs/.js из src
     for sub in ('tools', 'src'):                                                   # validate.mjs (vetka_a_eval) + src/core/validate.js, который он импортирует
         for dp, dn, fn in os.walk(pw + '/repo/' + sub):

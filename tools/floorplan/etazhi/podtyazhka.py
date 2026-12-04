@@ -91,10 +91,16 @@ def _pl():
     return polosa
 
 
+def _sp():
+    import storozh_pachki
+    return storozh_pachki
+
+
 # ---------- общее ----------
 
 def ink_dt(g):
     """расстояние до ближайших чернил (маска `vetka_fit.ink_mask` — та же, что у подгонки fit.json на /try)."""
+    _sp().list_idet(g, sys._getframe(1).f_code.co_name)  # ≥ 50 разных листов в одном запуске — только Salad
     cv2 = _cv2()
     ink = _vf().ink_mask(g)
     return cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 3)
@@ -124,6 +130,20 @@ def ves_mimo(fit: dict, R: dict) -> str | None:
         return 'весь план мимо листа'
     if res_ is not None and res_ > R['ves_mimo_ostatok_max_px']:
         return 'весь план мимо листа'
+    return None
+
+
+def nelzya_dvigat(fit: dict, g, R: dict) -> str | None:
+    """Общий запрет шага 1 и пластилина (T-20261204-21, TG 4824/4826, 4846/4847): «мимо листа»; при `vkl_plastilin_ne_pri_mimo` — ещё и когда измерить нечем
+    (у привязки нет чисел качества или маска чернил пуста по порогу самой подгонки, vetka_fit.EMPTY_INK_PX). ВЫКЛ — ровно ves_mimo."""
+    why = ves_mimo(fit, R)
+    if why or R.get('vkl_plastilin_ne_pri_mimo') is not True:
+        return why
+    if fit.get('inliers_share_le_3px') is None and fit.get('residual_median_px') is None:
+        return 'измерить нечем: у привязки нет чисел качества'
+    vf = _vf()
+    if int(vf.ink_mask(g).sum()) < vf.EMPTY_INK_PX:
+        return 'измерить нечем: чернил на листе почти нет'
     return None
 
 
@@ -1556,8 +1576,9 @@ def menshij_povorot(p, a0, b0, dolya):
                                 ugol_deg=round(float(pv["ugol_deg"]) * dolya, 2), ugol_polnyj_deg=pv["ugol_deg"]), forma_dolya_povorota=dolya)
 
 
-def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=None, ishodnyj=None):
+def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=None, ishodnyj=None, zapret=None):
     """См. модуль. → (план — тот же объект, если ничего не подтянуто; журнал {'steny': [...], 'svodka': {...}}).
+    zapret — причина «стены не двигать» (все стены «оставлены» с ней); None — как обычно.
     klassy — {id стены: класс overlay/walls.csv}: ветка вида (`vkl_b_vida`) берёт только стены «на линии»; None — все.
     sheet — путь листа (Б-полоса увеличивает его так же, как перед моделью; нет — серый g).
     ishodnyj — исходный план Клода, если plan — уже подтянутый (повторный прогон): σ и перо листа Б-полосы — по нему (директор 01.12)."""
@@ -1573,7 +1594,7 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
     TC = TC or TL.load_cfg()
     k = UNIT.get(plan.get('units', 'cm'), 1.0)
     topx, s = TL.to_px_fn(fit)
-    miss = ves_mimo(fit, R)
+    miss = zapret or nelzya_dvigat(fit, g, R)              # zapret — допуск места из места вызова (try_etazhi.dopusk_mesta)
     if not miss and (R.get('vkl_shag0') is True or R.get('vkl_b_polosa') is True):     # сторож привязки — при новых выключателях (ВЫКЛ — прежнее)
         bad = privyazka_ne_goditsya(plan, fit, _vf().ink_mask(g), R)
         if bad:
