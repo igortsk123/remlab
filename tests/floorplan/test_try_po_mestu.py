@@ -69,7 +69,7 @@ def test_te_zhe_proverki_po_najdennomu_mestu(tmp_path, log):
     r = tp.po_mestu(ctx, plan_mesta, sheet2, FIT)
     assert not isinstance(r, str), r
     s = B.steps(log)
-    assert s == ['words plan.png', 'measure_mestu plan_cleaned=do-podtyazhki sheet=list-poisk.png', 'with_walls', "guard overlay=легло ov=['overlay_status', 'walls', 'вход']"]
+    assert s == ['words plan.png', 'measure_mestu plan_cleaned=do-podtyazhki sheet=list-poisk.png', 'with_walls', "guard overlay=легло ov=['overlay_status', 'walls', 'вход', 'ст_по']"]
     assert r['guard']['plan_cleaned'] == 1                                                  # проверки — по прежнему плану, не по плану поиска; повторной чистки и чисел 2б/2в нет
     assert r['overlay']['overlay_status'] == 'легло' and r['verdict'] == 'проверено'
     assert r['do']['verdict'] == 'звонок Ст'                                                # что было в первый раз — рядом
@@ -84,6 +84,7 @@ def test_prinyatyj_plan_proveryalshchika_gpt(tmp_path, log):
     gpt.mkdir(parents=True)
     (gpt / 'itog.json').write_text(json.dumps({'verdict': 'проверено'}), encoding='utf-8')
     (gpt / 'plan-clean.json').write_text(json.dumps({'cleaned': 'gpt'}), encoding='utf-8')
+    (gpt / 'ov-storozh.json').write_text(json.dumps({'overlay_status': 'легло'}), encoding='utf-8')     # настоящий путь пишет его сам (schitat → compute)
     (opus / 'proverka-gpt' / 'itog.json').write_text(json.dumps({'prinyato': True}), encoding='utf-8')
     r = tp.po_mestu(ctx, plan_mesta, sheet2, FIT)
     assert not isinstance(r, str), r
@@ -112,6 +113,41 @@ def test_klyuch_mesta_trebuet_svoj_vyhod(tmp_path):
     r = subprocess.run([sys.executable, '-I', str(ROOT / 'tools' / 'floorplan' / 'try_polnyj.py'), '--snap', 'x', '--run', 'x', '--sid', 'x', '--plans', 'x',
                         '--mesto-list', 'a.png', '--mesto-fit', 'f.json', '--mesto-plan', 'p.json'], capture_output=True, text=True, timeout=60)
     assert r.returncode == 2 and 'первого прохода не перетираем' in r.stderr
+
+
+def test_st_sudyat_po_zameru_pervogo_prohoda(tmp_path, log):
+    """совет 235 § 2: повтор отдаёт сторожу новый замер места и рядом — замер первого прохода для «Ст»; без него — отказ (прежние проверки)."""
+    ctx, opus, plan_mesta, sheet2 = prohod(tmp_path)
+    pervyj = json.loads((opus / 'polnyj' / 'ov-storozh.json').read_text(encoding='utf-8'))
+    assert pervyj['overlay_status'] and 'ст_по' not in pervyj
+    r = tp.po_mestu(ctx, plan_mesta, sheet2, FIT)
+    assert not isinstance(r, str), r
+    assert "'ст_по'" in B.steps(log)[-1]
+    (opus / 'polnyj' / 'ov-storozh.json').rename(opus / 'polnyj' / 'ov-storozh.net')
+    r = tp.po_mestu(ctx, plan_mesta, sheet2, FIT)
+    assert isinstance(r, str) and 'не посчитан' in r, r
+
+
+def _stena(n, klass):
+    return {'стена': n, 'класс': klass, 'длина_px': 100.0, 'длина_м': 3.0}
+
+
+@pytest.mark.parametrize('bylo,stalo,zvonok', [
+    ('выдуманная', 'на линии', True),        # 027: первый проход звонил «Ст» — звонок остаётся, хотя по найденному месту стены на линиях
+    ('на линии', 'выдуманная', False),       # 065: в первый раз «Ст» не было — по найденному месту новый не ставится
+])
+def test_st_storozha_iz_pervogo_prohoda(bylo, stalo, zvonok):
+    sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
+    import storozh
+    rules = {'walls_fail': {'mode': 'on', 'feature': 'Ст', 'statuses': ['легло'], 'fabricated_share_min': 0.15, 'extra_m_min': 8.0, 'on_line_min': 0.6},
+             'overlay_fail': {'enabled': True, 'feature': 'Нал', 'fail_statuses': ['не легло']}}
+    novyj = {'overlay_status': 'легло', 'на_линии': 0.9, 'стены': [_stena('w1', stalo), _stena('w2', 'на линии')]}
+    pervyj = {'overlay_status': 'легло', 'на_линии': 0.9, 'стены': [_stena('w1', bylo), _stena('w2', 'на линии')]}
+    g = storozh.finish({'класс': 'А'}, [], [], 'легло', rules=rules, ov=dict(novyj, ст_по=pervyj))
+    assert ('Ст' in g['звонки']) is zvonok, g
+    assert ('Ст' in storozh.finish({'класс': 'А'}, [], [], 'легло', rules=rules, ov=novyj)['звонки']) is (stalo == 'выдуманная')    # без ключа — как было
+    g = storozh.finish({'класс': 'А'}, [], [], 'легло', rules=rules, ov=dict(novyj, ст_по=dict(pervyj, overlay_status='не легло')))
+    assert 'Ст' not in g['звонки']                                                           # в первый раз план не лёг — «Ст» тогда не считался
 
 
 # ── выключатель и подстановка в итог ──────────────────────────────────────────────────────────────────────────

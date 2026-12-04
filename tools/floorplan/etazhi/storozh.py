@@ -1040,12 +1040,17 @@ def finish(res, bad, info, overlay, rules=None, ov=None):
     # T-171 задача 2 (Fable otvet-33): при «легло» числа наложения могут врать «всё лежит» — стены ответа не на листе: выдуманных стен ≥ 15 % длины, или «лишнего» ≥ 8 м, или «на линии» < 0,60.
     # mode: off — не считается; shadow («в тени» до субботы) — считается и пишется в guard.json (`тень_стены`), в исход НЕ идёт; on — жёсткий звонок `feature`. Числа — storozh_rules.json (walls_fail).
     wf = (rules or RULES).get('walls_fail') or {}
-    walls = (ov or {}).get('стены')
-    if wf.get('mode') in ('on', 'shadow') and overlay in wf.get('statuses', ['легло']) and walls is not None:
+    # T-20261204-68 Б2 (совет 235 § 2): «Ст» — проверка формы, не места. Повтор по найденному положению кладёт в ov['ст_по'] замер ПЕРВОГО прохода — «Ст» судится только по нему
+    # (статус, стены, числа 2б/2в — все с одного, исходного листа). Ключа нет — как было.
+    st_po = (ov or {}).get('ст_по')
+    st_ov, st_status = (ov, overlay) if st_po is None else (st_po, st_po.get('overlay_status'))
+    walls = (st_ov or {}).get('стены')
+    if wf.get('mode') in ('on', 'shadow') and st_status in wf.get('statuses', ['легло']) and walls is not None:
+        line = (st_ov or {}).get('на_линии')
         tot = sum(w['длина_px'] for w in walls)
         fab = [w for w in walls if w['класс'] == 'выдуманная']
-        extra = (ov or {}).get('лишнее_м')
-        e2 = (ov or {}).get('ext2b')
+        extra = (st_ov or {}).get('лишнее_м')
+        e2 = (st_ov or {}).get('ext2b')
         pl = wf.get('pale_line') or {}
         if pl.get('enabled') and e2 and fab:                      # T-ЦП круг 2б (б): «бледная линия» — выдуманная стена, у которой вдоль оси есть чернила темнее местной бумаги → не выдуманная, не «лишнее»
             ex = {w['стена']: w for w in e2.get('стены', [])}
@@ -1056,7 +1061,7 @@ def finish(res, bad, info, overlay, rules=None, ov=None):
                     extra = max(0.0, extra - sum(ex[w['стена']]['длина_м'] for w in pale))
         wcls = {w['стена']: w['класс'] for w in walls}
         wn = wf.get('windows') or {}
-        e3 = (ov or {}).get('ext2c')
+        e3 = (st_ov or {}).get('ext2c')
         win_on = bool(wn.get('enabled') and e3)
         if win_on:                                                # T-ЦП круг 2в (Fable otvet-37): участки стены, где в САМОМ ОТВЕТЕ стоит окно, — не в «выдуманные», не в долю «на линии» (общее правило, без порога)
             ex3 = {w['стена']: w for w in e3.get('стены', [])}

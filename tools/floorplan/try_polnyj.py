@@ -147,6 +147,14 @@ def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = N
                 ov2, _st = S.with_ext_live(ov2, sid, plan2, plan, imp['d'], imp['b'], fit, wrows, VF, rules=S.RULES)
             except Exception as ex:  # noqa: BLE001 — исход без чисел 2б/2в, причина — примечанием (как стенд y2 и пересчёт)
                 note = 'ext_сбой: %s: %s' % (type(ex).__name__, str(ex)[:160])
+        if mesto:                                             # «Ст» (форма, не место) — по замеру первого прохода (совет 235 § 2)
+            ov2 = dict(ov2 or {}, ст_по=zamer_pervogo(plan_path))
+        else:                                                 # то, что видел сторож, — рядом: повтор по найденному положению судит по нему «Ст»
+            try:                                              # служебная запись не роняет проверки: нет файла — повтор откажется, остаётся первый проход
+                with open(wd + '/' + OV_STOROZHA, 'w', encoding='utf-8') as fh:
+                    json.dump(ov2, fh, ensure_ascii=False, default=str)
+            except (OSError, TypeError, ValueError) as ex:
+                note = (note + '; ' if note else '') + 'замер для повтора не записан: %s' % type(ex).__name__
         kw['ov'] = ov2
     elif takes_ov:
         kw['ov'] = ov
@@ -166,6 +174,17 @@ def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = N
     if ext:
         raise SystemExit('СТОП: модули загружены мимо снимка: %s' % '; '.join('%s %s' % x for x in ext))
     return itog
+
+
+OV_STOROZHA = 'ov-storozh.json'
+
+
+def zamer_pervogo(plan_path: str) -> dict:
+    """Замер, который видел сторож в первый раз (`ov-storozh.json` рядом с планом первого прохода). Нет или битый — отказ: остаются проверки первого прохода."""
+    try:
+        return load(os.path.join(os.path.dirname(os.path.abspath(str(plan_path))), OV_STOROZHA))
+    except (OSError, ValueError) as e:
+        raise SystemExit('СТОП: нет замера первого прохода для «Ст»: %s' % e) from e
 
 
 def kolonka_po_mestu(snap: str, wd: str, plan_mesta: str, sheet2: str, fit_g2: str) -> dict:
