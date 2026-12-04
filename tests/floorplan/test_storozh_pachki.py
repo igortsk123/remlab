@@ -178,3 +178,21 @@ def test_shag_ne_glotaet_otkaz_v_pule(monkeypatch, tmp_path):
     ctx = types.SimpleNamespace(wd=tmp_path, sheet=tmp_path / 'sheet.png')
     with pytest.raises(SP.TolkoSalad):
         TE.okna_po_ryadu(ctx, {'plan': str(tmp_path / 'plan-clean.json'), 'fit': str(tmp_path / 'fit.json')}, None, {'enabled': True})
+
+
+def test_imya_zhivoj_sluzhby_kak_fajl_yunita():
+    yunity = [p.name for p in sorted((FP / 'systemd').glob('*.service')) if 'tools/floorplan/worker.py' in p.read_text(encoding='utf-8')]
+    assert yunity == list(SP.ZHIVYE_SLUZHBY)
+    assert Path(SP.YUNIT_ZHIVOGO_TRY) == FP / 'systemd' / SP.ZHIVYE_SLUZHBY[0]
+
+
+@pytest.mark.parametrize('zhivoj,salad,ozhid', [(True, False, 'живой /try — не считаю'), (False, True, 'Salad — не считаю'), (False, False, 'считаю, запуск ')])
+def test_odna_stroka_zhurnala_na_process(monkeypatch, capsys, zhivoj, salad, ozhid):
+    monkeypatch.setattr(SP, '_skazal_pid', None)
+    monkeypatch.setattr(SP, 'zhivoj_try', lambda: zhivoj)
+    monkeypatch.setattr(SP, 'v_salad', lambda: salad)
+    idut(3)
+    err = capsys.readouterr().err
+    assert err.count('сторож пачки: ') == 1 and f'сторож пачки: {ozhid}' in err
+    if not zhivoj and not salad:
+        assert SP.koren() in err

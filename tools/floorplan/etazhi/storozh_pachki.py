@@ -25,11 +25,14 @@ import sys
 
 PREDEL = 50                                             # слово владельца: с этого числа разных листов — только Salad
 PAPKA = '/tmp/remlab-pachka-%d' % os.getuid()           # намеренно не TMPDIR: переменной окружения счётчик не уводится
-ZHIVYE_SLUZHBY = ('remlab-trial-worker.service',)
+# имя живой службы — имя файла её юнита в репо (один источник; тест сверяет: переименуют юнит — тест красный, а не сайт встаёт на 50-м листе)
+YUNIT_ZHIVOGO_TRY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'systemd', 'remlab-trial-worker.service')
+ZHIVYE_SLUZHBY = (os.path.basename(YUNIT_ZHIVOGO_TRY),)
 GRANICY = ('claude', 'systemd', 'init', 'cron', 'sshd')
 OBOLOCHKI = ('bash', 'zsh', 'sh', 'dash', 'fish')
 
 _koren_zapuska: str | None = None
+_skazal_pid: int | None = None                         # какой процесс уже написал в журнал своё решение
 _svoi: set[str] = set()                                 # листы этого процесса — запас, если файл счётчика не открылся
 
 
@@ -124,10 +127,23 @@ def _otkaz() -> None:
     raise TolkoSaladStop(tekst)
 
 
+def _skazat(reshenie: str) -> None:
+    """Одна строка в журнал на процесс — по ней на живом видно, что решил сторож (журнал задания /try — pipeline.log)."""
+    global _skazal_pid
+    if _skazal_pid != os.getpid():                     # по pid: fork копирует память родителя
+        _skazal_pid = os.getpid()
+        print(f'сторож пачки: {reshenie}', file=sys.stderr, flush=True)
+
+
 def list_idet(g, etap: str) -> None:
     """Звать перед счётом по листу; g — картинка листа (numpy), etap — кто считает. 50-й разный лист этапа в запуске — отказ (и дальше каждый новый)."""
-    if zhivoj_try() or v_salad():
+    if zhivoj_try():
+        _skazat('живой /try — не считаю')
         return
+    if v_salad():
+        _skazat('Salad — не считаю')
+        return
+    _skazat(f'считаю, запуск {_klyuch()}')
     h = hashlib.md5(repr(g.shape).encode())
     h.update(g.tobytes())
     metka = f"{etap}:{h.hexdigest()}"
