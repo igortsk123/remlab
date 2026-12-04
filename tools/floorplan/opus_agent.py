@@ -94,12 +94,26 @@ def neskolko_zahodov(usage, cap):
     return vsego > cap or (posledniy is not None and posledniy < vsego)
 
 
+def net_plana(raw):
+    """Из ответа не выйдет plan.json? Судит разбор самого раннера (vetka_a_eval.extract_json — он и пишет plan.json). Судить нечем (раннер не загружен, разбор упал) — да:
+    это решает только, сохранять ли сырой поток, исход вызова не меняет."""
+    try:
+        return sys.modules['vetka_a_eval'].extract_json(raw) is None
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def save_stream(imya, stdout):
-    """Сырой поток событий программы — рядом с calls.jsonl (<A>/stream/, не в git): без него нечем проверить, как выглядит ответ из нескольких заходов. Не записался — причина строкой."""
+    """Сырой поток событий программы — рядом с calls.jsonl (<A>/stream/, не в git): без него нечем проверить, как выглядит ответ из нескольких заходов. Пишется ТОЛЬКО у вызовов
+    с бедой (несколько заходов, нет плана, ошибка, rc≠0, срок): обычные не копим. Не записался — причина строкой."""
+    if isinstance(stdout, bytes):                      # у обрыва по сроку частичный вывод приходит байтами
+        stdout = stdout.decode('utf-8', 'replace')
+    if not stdout:
+        return None
     try:
         os.makedirs(A + '/stream', exist_ok=True)
         with open('%s/stream/%s.jsonl' % (A, imya), 'w', encoding='utf-8') as f:
-            f.write(stdout or '')
+            f.write(stdout)
     except OSError as e:
         return '%s: %s' % (type(e).__name__, e)
     return None
@@ -419,48 +433,54 @@ def one(cid, key, prompt, img):
         msg = build_message(prompt, img, kus)
         last = None
         for attempt in (1, 2):
+            potok, beda = None, True                      # беда, пока не доказано обратное: поток такой попытки сохраняется (finally ниже)
             try:
-                p = _run(build_cmd(claude), msg, env)
-                neudacha = save_stream('%s__%s__%d' % (cid, key, attempt), p.stdout)
+                try:
+                    p = _run(build_cmd(claude), msg, env)
+                    potok = p.stdout
+                    parsed = parse_stream(p.stdout)
+                    rec['rc'] = p.returncode
+                    rec.update(uchetka_fields(parsed))    # какая учётка взята и запасы всех (перебор учёток)
+                except subprocess.TimeoutExpired as x:
+                    potok = x.stdout
+                    last = 'таймаут %d с' % TIMEOUT
+                    continue
+                hit = limit_hit(parsed)
+                if hit:                                   # лимит подписки: стоп всей пачки, повторов нет
+                    _stop(hit)
+                    raise AgentStop('лимит подписки: ' + hit)
+                res = parsed['result']
+                if not res and LIMIT_RX.search(p.stderr or ''):   # программа оборвалась с текстом про лимит на stderr
+                    _stop('stderr про лимит: ' + (p.stderr or '')[:200])
+                    raise AgentStop('лимит подписки (stderr): ' + (p.stderr or '')[:200])
+                if p.returncode != 0 or not res or res.get('is_error'):
+                    last = 'сбой программы rc=%s: %s' % (p.returncode, uchetki.hvost((res or {}).get('result') or p.stderr or 'нет result'))
+                    continue
+                u = res.get('usage') or {}
+                rec.update(sec=round(time.time() - t0, 1), finish=res.get('stop_reason'), usd_list=round(res.get('total_cost_usd') or 0.0, 5),
+                           tokens_in=(u.get('input_tokens') or 0) + (u.get('cache_creation_input_tokens') or 0) + (u.get('cache_read_input_tokens') or 0),
+                           tokens_out=u.get('output_tokens'), thinking_tokens=(u.get('output_tokens_details') or {}).get('thinking_tokens'), usage=u, attempts=attempt)
+                raw = res.get('result') or ''
+                rec['chars'] = len(raw)
+                if neskolko_zahodov(u, cap):                     # программа дописывала ответ: в result — только последний заход. Он бывает и целым (потолок кончился на рассуждениях) —
+                    rec['dlinnee_potolka'] = True                # судит разбор плана, причину отказа берёт try_etazhi
+                if not raw.strip():
+                    rec.update(ok=False, error='пустой ответ')
+                elif res.get('stop_reason') == 'refusal':
+                    rec.update(ok=False, error='модель отказалась отвечать: ' + raw[:200])
+                elif res.get('stop_reason') == 'max_tokens':
+                    rec.update(ok=False, error='обрыв по длине (max_tokens): ответ длиннее потолка %d токенов' % cap)
+                else:
+                    os.makedirs('%s/raw/%s' % (A, key), exist_ok=True)
+                    with open('%s/raw/%s/%s.txt' % (A, key, cid), 'w', encoding='utf-8') as f:
+                        f.write(raw)
+                    rec['ok'] = True
+                beda = not rec['ok'] or bool(rec.get('dlinnee_potolka')) or net_plana(raw)
+                break
+            finally:
+                neudacha = save_stream('%s__%s__%d' % (cid, key, attempt), potok) if beda else None
                 if neudacha:
                     rec['potok_ne_zapisan'] = neudacha
-                parsed = parse_stream(p.stdout)
-                rec['rc'] = p.returncode
-                rec.update(uchetka_fields(parsed))        # какая учётка взята и запасы всех (перебор учёток)
-            except subprocess.TimeoutExpired:
-                last = 'таймаут %d с' % TIMEOUT
-                continue
-            hit = limit_hit(parsed)
-            if hit:                                   # лимит подписки: стоп всей пачки, повторов нет
-                _stop(hit)
-                raise AgentStop('лимит подписки: ' + hit)
-            res = parsed['result']
-            if not res and LIMIT_RX.search(p.stderr or ''):   # программа оборвалась с текстом про лимит на stderr
-                _stop('stderr про лимит: ' + (p.stderr or '')[:200])
-                raise AgentStop('лимит подписки (stderr): ' + (p.stderr or '')[:200])
-            if p.returncode != 0 or not res or res.get('is_error'):
-                last = 'сбой программы rc=%s: %s' % (p.returncode, uchetki.hvost((res or {}).get('result') or p.stderr or 'нет result'))
-                continue
-            u = res.get('usage') or {}
-            rec.update(sec=round(time.time() - t0, 1), finish=res.get('stop_reason'), usd_list=round(res.get('total_cost_usd') or 0.0, 5),
-                       tokens_in=(u.get('input_tokens') or 0) + (u.get('cache_creation_input_tokens') or 0) + (u.get('cache_read_input_tokens') or 0),
-                       tokens_out=u.get('output_tokens'), thinking_tokens=(u.get('output_tokens_details') or {}).get('thinking_tokens'), usage=u, attempts=attempt)
-            raw = res.get('result') or ''
-            rec['chars'] = len(raw)
-            if neskolko_zahodov(u, cap):                     # программа дописывала ответ: в result — только последний заход. Он бывает и целым (потолок кончился на рассуждениях) —
-                rec['dlinnee_potolka'] = True                # судит разбор плана, причину отказа берёт try_etazhi
-            if not raw.strip():
-                rec.update(ok=False, error='пустой ответ')
-            elif res.get('stop_reason') == 'refusal':
-                rec.update(ok=False, error='модель отказалась отвечать: ' + raw[:200])
-            elif res.get('stop_reason') == 'max_tokens':
-                rec.update(ok=False, error='обрыв по длине (max_tokens): ответ длиннее потолка %d токенов' % cap)
-            else:
-                os.makedirs('%s/raw/%s' % (A, key), exist_ok=True)
-                with open('%s/raw/%s/%s.txt' % (A, key, cid), 'w', encoding='utf-8') as f:
-                    f.write(raw)
-                rec['ok'] = True
-            break
         else:
             rec.update(sec=round(time.time() - t0, 1), ok=False, error=last, attempts=2)
     except AgentStop as e:

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import stat
+import subprocess
 import sys
 import time
 
@@ -253,11 +254,11 @@ def test_long_failure_keeps_exception_type_at_the_end(env):
 
 def test_output_cap_comes_from_rules_by_effort(env):
     """T-20261204-04: потолок захода — из rules/opus_agent.json по усилию; high — предел модели."""
-    assert [AG.potolok(e) for e in AG.EFFORTS] == [32000, 32000, 128000, 128000, 128000]
-    assert AG.clean_env({}, effort='high')[0]['CLAUDE_CODE_MAX_OUTPUT_TOKENS'] == '128000'
+    assert [AG.potolok(e) for e in AG.EFFORTS] == [32000, 32000, 64000, 64000, 64000]
+    assert AG.clean_env({}, effort='high')[0]['CLAUDE_CODE_MAX_OUTPUT_TOKENS'] == '64000'
     assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) and env.seen()['potolok'] == '32000' and env.rows()[-1]['potolok_vyhoda'] == 32000
     env.mp.setattr(AG, 'EFFORT', 'high')                          # как set_effort('high') на пачку
-    assert AG.one('kazan-2__b', 'opus', PROMPT, IMG) and env.seen()['potolok'] == '128000'
+    assert AG.one('kazan-2__b', 'opus', PROMPT, IMG) and env.seen()['potolok'] == '64000'
     rp = env.tmp / 'opus_agent.json'
     env.mp.setattr(AG, 'PRAVILA', str(rp))
     for bad in ('{}', '{"potolok_vyhoda": {"high": "много"}}', '{"potolok_vyhoda": {"high": 500000}}'):
@@ -270,7 +271,7 @@ def test_output_cap_comes_from_rules_by_effort(env):
 
 @pytest.mark.parametrize('mode,effort', [('dva-zahoda', 'medium'), ('dva-zahoda', 'high'), ('dlinno-celo', 'medium')])
 def test_answer_of_several_turns_is_marked_and_stream_saved(env, mode, effort):
-    """high: потолок 128000, а программа могла взять меньший — признак «последний заход меньше всего выхода» от числа не зависит."""
+    """high: потолок 64000, а программа могла взять меньший — признак «последний заход меньше всего выхода» от числа не зависит."""
     from types import SimpleNamespace
 
     import try_etazhi as te
@@ -289,6 +290,45 @@ def test_ordinary_answer_is_not_marked(env):
     assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is True and 'dlinnee_potolka' not in env.rows()[0]
     assert not AG.neskolko_zahodov({'output_tokens': 31000, 'iterations': [{'output_tokens': 31000}]}, 32000)
     assert AG.neskolko_zahodov({'output_tokens': 33000}, 32000) and not AG.neskolko_zahodov({}, 32000)
+
+
+def razbor_ranera(env, plan):
+    """Разбор ответа раннера (vetka_a_eval.extract_json) — в снимке, не в репозитории: подставной."""
+    from types import SimpleNamespace
+    env.mp.setitem(sys.modules, 'vetka_a_eval', SimpleNamespace(extract_json=lambda raw: plan))
+
+
+def potoki(env):
+    d = env.out / 'vetka-a/stream'
+    return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
+
+
+def test_stream_saved_only_for_troubled_calls(env):
+    """Советник 182: обычный вызов потока не оставляет; нет плана, несколько заходов, ошибка, rc≠0 — оставляют."""
+    razbor_ranera(env, {'levels': []})
+    assert AG.one('ok__b', 'opus', PROMPT, IMG) is True and potoki(env) == []
+    env.mp.setenv('FAKE_MODE', 'dlinno-celo')                 # план цел, но заходов несколько
+    assert AG.one('dlinno__b', 'opus', PROMPT, IMG) is True and potoki(env) == ['dlinno__b__opus__1.jsonl']
+    env.mp.setenv('FAKE_MODE', 'ok')
+    razbor_ranera(env, None)                                  # вызов «удался», плана из ответа не выходит
+    assert AG.one('bez-plana__b', 'opus', PROMPT, IMG) is True and 'bez-plana__b__opus__1.jsonl' in potoki(env)
+    razbor_ranera(env, {'levels': []})
+    env.mp.setenv('FAKE_MODE', 'refusal')
+    assert AG.one('otkaz__b', 'opus', PROMPT, IMG) is False and 'otkaz__b__opus__1.jsonl' in potoki(env)
+    env.mp.setenv('FAKE_MODE', 'crash')                       # rc≠0: что программа успела написать — сохранено у обеих попыток; пусто — файла нет
+    real = AG._run
+    env.mp.setattr(AG, '_run', lambda cmd, msg, e: subprocess.CompletedProcess(cmd, 1, '{"type": "system"}\n', 'boom'))
+    assert AG.one('sboy__b', 'opus', PROMPT, IMG) is False and {'sboy__b__opus__1.jsonl', 'sboy__b__opus__2.jsonl'} <= set(potoki(env))
+    env.mp.setattr(AG, '_run', real)
+    assert env.rows()[0]['ok'] and 'potok_ne_zapisan' not in env.rows()[0]
+
+
+def test_stream_saved_on_timeout(env):
+    def srok(cmd, msg, e):
+        raise subprocess.TimeoutExpired(cmd, 600, output='{"type": "system"}\nчасть'.encode('utf-8'))
+    env.mp.setattr(AG, '_run', srok)
+    assert AG.one('srok__b', 'opus', PROMPT, IMG) is False and 'таймаут' in env.rows()[0]['error']
+    assert 'часть' in (env.out / 'vetka-a/stream/srok__b__opus__2.jsonl').read_text(encoding='utf-8')
 
 
 def test_stream_not_written_is_said_not_fatal(env):
