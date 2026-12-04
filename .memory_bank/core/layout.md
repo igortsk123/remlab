@@ -3,8 +3,8 @@ tier: 1
 topic: layout
 scope: Расстановка: правила, зоны, прод-ядро
 tier2: ../domain/occupancy-rules.md
-updated: 2026-11-26
-last_verified: 2026-11-18
+updated: 2026-12-04
+last_verified: 2026-12-04
 importance: high
 source: manual
 status: working
@@ -31,7 +31,7 @@ review_after: 2026-12-05
 **Типы комнат (T-37):** проверки — по `room.room_type` через реестр `services/planner-solver/planner/room_registry.py:PLAGINY`
 (гостиная `validate.py:validate_living`, спальня `bedroom_checks.py:validate_bedroom`, кухня `kitchen_checks.py`, прихожая
 `hall_checks.py:validate_hall`); детская — роли спальни (`purpose == "child"`). Фронт распашного шкафа 90 см
-(`occupancy.json:wardrobe_hinged_front_min`, ADR-0330); гостиная вдвое быстрее (`services/planner-solver/planner/geometry.py`).
+(`occupancy.json:wardrobe_hinged_front_min`, ADR-0330); гостиная быстрее за счёт кэшей (`services/planner-solver/planner/geometry.py`; «вдвое» — не замерено, сверка 04.12).
 
 **Выбор набора — по обязательному ядру (ADR-0411, 13.11):** без награды за число предметов; необязательный атом (комод+лампа) не
 ухудшает ядро; тур при провале ядра пробует следующий набор (`tools/scout/trial_demo.py`, `tools/scout/flat215_demo.py`, тест

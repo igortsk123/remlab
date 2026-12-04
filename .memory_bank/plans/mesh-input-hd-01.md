@@ -2,9 +2,11 @@
 workstream: meshes
 slug: mesh-input-hd-01
 title: Вход мешей — самое крупное фото и сторож размера в конвейере (ADR-0452)
-status: in_progress
+status: partial
+pause_reason: "мебельный трек на паузе: фокус — /try, планировка → 3D (ADR-0496, project-state 28.11); без движения с 19.11 (свод 04.12)"
+resume_trigger: "владелец возобновляет мебельный трек (М5) или покраску мешей"
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-04
 completed:
 parent_plan: mesh-models-trial-01
 plan_kind: sub

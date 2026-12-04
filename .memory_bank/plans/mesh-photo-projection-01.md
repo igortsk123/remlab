@@ -2,9 +2,11 @@
 workstream: mesh-pipeline
 slug: mesh-photo-projection-01
 title: Настоящие пиксели фото на видимой стороне товара поверх краски MV-Adapter (против бледного контраста и размытого узора)
-status: in_progress
+status: partial
+pause_reason: "мебельный трек на паузе: фокус — /try, планировка → 3D (ADR-0496, project-state 28.11); без движения с 19.11 (свод 04.12)"
+resume_trigger: "владелец возобновляет мебельный трек (М5) или покраску мешей"
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-04
 completed:
 source: _intake/codex/2026-11-19-adviser-texture-roadmap.md (external:adviser) + R-4 директора common 19.11 (владелец TG 2226) + Codex _intake/codex/2026-11-19-photo-projection-answer.md
 ---

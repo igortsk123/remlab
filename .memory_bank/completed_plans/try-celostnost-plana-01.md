@@ -8,6 +8,7 @@ scope: Фаза 1 — мерка на 189 готовых планах агент
 status: completed
 created: 2026-11-30
 updated: 2026-12-01
+completed: 2026-12-01
 owner_source: TG 2857 (владелец: «берём — проверка целостности плана перед 3D»), отчёт советника по 9 чужим наборам `~/remlab-logs/fable-1126/otchet-vneshnie-nabory-2026-12-01.md` (П1, карточки 1 и 9)
 importance: med
 ---

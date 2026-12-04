@@ -4,7 +4,7 @@ slug: MASTER-agent-trial
 title: МЕТАПЛАН — «Попробовать бесплатно» для агента недвижимости UK: лендинг → план (фото/PDF) → 3D-тур с мебелью и товарами ≤ 3 мин
 status: in_progress
 created: 2026-11-09
-updated: 2026-12-02
+updated: 2026-12-04
 completed:
 plan_kind: track_master
 parent_plan: MASTER-cost-first
@@ -321,3 +321,4 @@ TG 331: ссылка агента — «посмотреть какой-то в�
 - **Товары:** `trial_bundle.py:catalog_goods`, £ — `trial_bundle.py:uk_money`.
 - **Правка агентом (ADR-0373):** `tools/floorplan/room_edits.py`, `tools/floorplan/opening_edits.py`; черновики `lib/trial/repo-draft.ts`, пересчёт `lib/trial/repo-confirm.ts`. **Перечитать (ADR-0377):** `conveyor.py:Reparse`.
 - **Фото:** `trial_bundle.py:photo_ok`; ≤ 10 за 24 ч (`lib/trial/repo-photo.ts`), у тура (034). **Автофото (ADR-0416):** подтверждение → партия ≤ 5 комнат × C1/C2 (`lib/trial/auto-photos-queue.ts`, `tools/scout/rules/tour-auto-photos.json`, 036–037), съёмщик `tools/ops/tour-auto-photos.mjs` (таймер `remlab-tour-photos`).
+- **Вызов агента чтения листа (04.12):** программа claude — через `tools/floorplan/uchetki_claude.py` (перебор учёток `uchetki.py`, список `rules/uchetki.json`). Программы нет на месте (OSError / по ssh rc 126/127 без вывода — автообновление Claude Code переустанавливает её на ходу) → повтор `zapusk` (3 × 5 с), потом следующая учётка (`uchetki.py:zapustit`, T-20261204-02, ac759fb32). Текст ошибки — `uchetki.hvost` (начало 300 + конец 1500). Потолок выхода по усилию — `rules/opus_agent.json` (`opus_agent.py:potolok`; high 64 000 ≈ срок 600 с × 105 ток/с, совет 182; T-20261204-04, до влития — 32 000 у всех); ответ из нескольких заходов (`usage.iterations`) без плана → причина «ответ длиннее потолка». Живая /try берёт `opus_agent.py` из снимка `voronka/ZHIVOY`: эти правки там — только с новым снимком (включение словом владельца).
