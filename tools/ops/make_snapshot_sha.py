@@ -7,13 +7,14 @@
 Сборка ЖИВОГО СНИМКА кода Этажей, версия 2 (T-171/paket-zhivoe, rab-9, 28.11; решение директора+Fable, zadachi/snimok-paket-v2.md).
 
   python -I tools/ops/make_snapshot_sha.py <SHA> <новая-папка> --ne-dlya-vklyucheniya [--repo ~/igor/remlab] [--base-2234 <папка>] [--base-2105 <папка>] [--list <tsv>] [--bez-pravok]
-      без --ne-dlya-vklyucheniya — ОТКАЗ: пока промпт, раннер и часть файлов берутся из базы 2234, а не из репо, снимок для включения не годится (совет 192).
+      без --ne-dlya-vklyucheniya — ОТКАЗ: пока часть файлов берётся из базы 2234 / 2105 / внешних копий, а не из репо, снимок для включения не годится (совет 192).
       Включение — только tools/ops/zhivoy_set.py (договор + сверка всех файлов с живым).
   python -I tools/ops/make_snapshot_sha.py --zapisat-spisok <новый.tsv> [--base-2234 …] [--base-2105 …]      # пересоздать список файлов не из репо
 
 СОСТАВ (раскладка — как у снимка 2234, плоская: раннер берёт `--snap <папка>`, `import storozh` из корня, `floorplan/` рядом с overlay_status):
   • из `git archive <SHA>` репо: storozh.py, storozh_rules.json, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, kruzhki.py (из tools/floorplan/etazhi/), vetka_fit.py, ink_kraj.json, overlay_status.py и overlay_status_config.json (из tools/floorplan/etazhi/steny/work/) и floorplan/{input_step,cleanup,apartment_cut}.py
     (из tools/floorplan/; ключ --floorplan 2234 берёт эти три из 2234 — они в репо ушли вперёд: входной шаг 4c отличается от проверенного экзаменом);
+  • тоже из репо (T-20261204-53): промпт чтения planwalk-src/repo/docs/PROMPT.md и раннер run_sb100.agent.py (из tools/floorplan/etazhi/);
   • run_sb100.py — из снимка 20261127-2105 (причина в шапке: verdict из сторожа + overlay в guard — нужен пакету);
   • ВСЁ ОСТАЛЬНОЕ — из снимка 2234 побайтно, кроме замены пути папки снимка в .py/.sh/.mjs (как делал make_snapshot.py: путь старой папки → путь новой);
   • служебные файлы пишутся заново: FLOORPLAN-SHA.txt, KAK-ZAPUSKAT.md, SHA256SUMS (по копиям), SNIMOK.md (шапка: sha256 ВСЕХ файлов и источник каждого по факту:
@@ -53,11 +54,15 @@ REPO_MAP = [                                   # (путь в репо, путь
     # 04.12 (T-20261204-47, совет 211 § 4 B): статус наложения и его пороги — из репо, один источник; копия 2234 не давала правкам места дойти до /try
     ('tools/floorplan/etazhi/steny/work/overlay_status.py', 'overlay_status.py'),
     ('tools/floorplan/etazhi/steny/work/overlay_status_config.json', 'overlay_status_config.json'),
+    # 04.12 (T-20261204-53, совет 192 шаг Б, совет 217 § 3): промпт и раннер чтения /try — из репо (копия живого снимка побайтно, T-20261204-20); старые внешние копии
+    # (planwalk-src, t176/ekz) свежим снимком вернули бы прежнее чтение. В раннере 4 пути папки живого снимка заменяет make_snapshot_sha_pravki.
+    ('tools/floorplan/etazhi/PROMPT.md', 'planwalk-src/repo/docs/PROMPT.md'),
+    ('tools/floorplan/etazhi/run_sb100.agent.py', 'run_sb100.agent.py'),
 ]
 FLOORPLAN_MAP = [('tools/floorplan/%s' % n, 'floorplan/%s' % n) for n in ('input_step.py', 'cleanup.py', 'apartment_cut.py',
                                                                           'quarter_turn.py', 'deskew_min.json')]      # резерв 74: cleanup читает deskew_min.json при импорте, input_step импортирует quarter_turn — оба рядом в плоском floorplan/
 REASON_2105 = 'verdict из сторожа + overlay в guard — нужен пакету'
-KLYUCH_NE_VKL = '--ne-dlya-vklyucheniya'   # без него сборки нет: пока промпт и раннер берутся не из репо, снимок не для включения (совет 192)
+KLYUCH_NE_VKL = '--ne-dlya-vklyucheniya'   # без него сборки нет: пока часть файлов берётся не из репо, снимок не для включения (совет 192)
 
 
 def istochnik_po_faktu(src, fajl, h_do, zamen):
@@ -244,7 +249,7 @@ def main():
     if not a.sha or not a.dest:
         ap.error('нужны <SHA> и <новая-папка> (или --zapisat-spisok)')
     if not a.ne_dlya_vklyucheniya:
-        print('ОТКАЗ · для включения не годится, см. совет 192: промпт, раннер чтения и другие файлы берутся не из репо, а из базы 2234 — сборка молча вернула бы старые. '
+        print('ОТКАЗ · для включения не годится, см. совет 192: часть файлов берётся не из репо, а из базы 2234 / 2105 / внешних копий — правки живого снимка в них сборка молча вернула бы назад. '
               'Нужен снимок для пробы или сверки — повторите с ключом %s (включение — только tools/ops/zhivoy_set.py, он сверит кандидата с живым).' % KLYUCH_NE_VKL)
         return 1
 
@@ -363,7 +368,7 @@ def main():
         elif k not in ('_why',) and isinstance(v, (bool, str)):
             sw.append((k, v))
     mf = ['# MANIFEST снимка %s — что ВКЛЮЧЕНО и на каком коде (резерв 74, итоговая проверка; rab-9, 28.11)' % name,
-          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
+          '- из репо по SHA %s (git archive; билдер make_snapshot.sha.py; storozh.py, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, planwalk-src/repo/docs/PROMPT.md, run_sb100.agent.py, floorplan/, tools/floorplan, tools/scout, tools/ops/run_card.py, run_manifest.py — из репо; остальное — база 2234 / 2105 / внешние копии, см. SNIMOK.md)' % full,
           '- код: репо %s, SHA **%s** (origin/main на момент сборки; sha256 каждого файла — SNIMOK.md и SHA256SUMS)' % (a.repo, full),
           '- принятый набор сторожа (выключатели `storozh_rules.json` корня снимка; значения — как в репо, кроме строки «правки» ниже):']
     mf += ['  - `%s` = %s' % (k, str(v).lower() if isinstance(v, bool) else v) for k, v in sw]
