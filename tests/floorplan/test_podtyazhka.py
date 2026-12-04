@@ -653,6 +653,51 @@ def test_provodka_pustoj_list_steny_stoyat(tmp_path, monkeypatch, vkl):
     assert (prichina in j['svodka']['prichiny']) is vkl and (j['plastilin'].get('propusk') == prichina) is vkl
 
 
+@pytest.mark.parametrize('vkl,vid,ugol,prichina', [
+    (True, 'render_3d', None, 'место не подтверждено: 3D-картинка'),
+    (True, 'floor_plan', None, None),
+    (False, 'render_3d', None, None),
+    (True, None, 90, 'место не подтверждено: поиск формы повернул план на 90°'),
+    (True, None, 270, 'место не подтверждено: поиск формы повернул план на 270°'),
+    (True, None, 0, None),
+    (False, None, 90, None),
+])
+def test_provodka_dopusk_mesta_3d_i_povorot(tmp_path, monkeypatch, vkl, vid, ugol, prichina):
+    """Совет 193: 3D-картинка и поворот плана поиском формы — место не подтверждено: ни шаг 1, ни пластилин стены не двигают; ВЫКЛ и обычный лист — как раньше."""
+    import cv2
+    import plastilin as PLS
+    import vypryamlenie as VYP
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    _kak_skan(ctx.sheet)
+    fit = dict(json.loads(fp.read_text(encoding='utf-8')), inliers_share_le_3px=1.0)
+    fp.write_text(json.dumps(fit), encoding='utf-8')
+    if vid:
+        (tmp_path / TE.NE_PLAN_ZHURNAL).write_text(json.dumps({'chitatel_plan': {'kind': vid}}), encoding='utf-8')
+    if ugol is not None:                                               # поиск формы «принят»: тот же лист, у найденного положения — стартовый поворот
+        def prinyat(plan, g, fit_, Rv=None, rabota=None):
+            return {'g2': g, 'fit_g2': dict(fit_), 'sheet2': ctx.sheet, 'fit2': dict(fit_, podobie={'start_phi': ugol}), 'poisk_info': {}}
+        prinyat.prichina = None
+        monkeypatch.setattr(VYP, 'poisk_dlya_shaga1', prinyat)
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_b=True, vkl_plastilin_ne_pri_mimo=vkl)), encoding='utf-8')
+    pls = tmp_path / 'plastilin-on.json'
+    pls.write_text(json.dumps(dict(PLS.load_rules(PLS.RULES_PATH), vkl_plastilin=True)), encoding='utf-8')
+    vyzovy = []
+
+    def shpion(plan, g, fit, R=None, Rp=None, bez=(), polosy=None):
+        vyzovy.append(1)
+        return plan, {'svodka': {'na_linii_do': 0, 'na_linii_posle': 0, 'vsego': 5, 'tyanetsya': 0, 'otkat': 0}, 'steny': []}
+
+    monkeypatch.setattr(PLS, 'plastilin', shpion)
+    raw = pc.read_bytes()
+    res = TE.podtyazhka_sten(ctx, col, None, switch=sw, pl_switch=pls)
+    assert res
+    j = json.loads((pc.parent / 'podtyazhka.json').read_text(encoding='utf-8'))
+    if prichina:
+        assert not vyzovy and pc.read_bytes() == raw and j['plastilin'] == {'propusk': prichina} and j['svodka']['prichiny'].get(prichina), j['svodka']
+    else:
+        assert len(vyzovy) == 1 and 'propusk' not in j['plastilin'] and res['svodka']['podtyanuto'] >= 1, j['svodka']
+
+
 def test_provodka_privyazka_bez_masshtaba_067(tmp_path):
     """Привязка пустой маски (067) — шаг выходит до подтяжки и пластилина при любом выключателе: план побайтно, журнала нет."""
     TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)

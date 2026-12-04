@@ -1570,8 +1570,9 @@ def menshij_povorot(p, a0, b0, dolya):
                                 ugol_deg=round(float(pv["ugol_deg"]) * dolya, 2), ugol_polnyj_deg=pv["ugol_deg"]), forma_dolya_povorota=dolya)
 
 
-def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=None, ishodnyj=None):
+def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=None, ishodnyj=None, zapret=None):
     """См. модуль. → (план — тот же объект, если ничего не подтянуто; журнал {'steny': [...], 'svodka': {...}}).
+    zapret — причина «стены не двигать» (все стены «оставлены» с ней); None — как обычно.
     klassy — {id стены: класс overlay/walls.csv}: ветка вида (`vkl_b_vida`) берёт только стены «на линии»; None — все.
     sheet — путь листа (Б-полоса увеличивает его так же, как перед моделью; нет — серый g).
     ishodnyj — исходный план Клода, если plan — уже подтянутый (повторный прогон): σ и перо листа Б-полосы — по нему (директор 01.12)."""
@@ -1587,7 +1588,7 @@ def podtyanut(plan, g, fit, R=None, zamorozheny=(), TC=None, klassy=None, sheet=
     TC = TC or TL.load_cfg()
     k = UNIT.get(plan.get('units', 'cm'), 1.0)
     topx, s = TL.to_px_fn(fit)
-    miss = nelzya_dvigat(fit, g, R)
+    miss = zapret or nelzya_dvigat(fit, g, R)              # zapret — допуск места из места вызова (try_etazhi.dopusk_mesta)
     if not miss and (R.get('vkl_shag0') is True or R.get('vkl_b_polosa') is True):     # сторож привязки — при новых выключателях (ВЫКЛ — прежнее)
         bad = privyazka_ne_goditsya(plan, fit, _vf().ink_mask(g), R)
         if bad:
