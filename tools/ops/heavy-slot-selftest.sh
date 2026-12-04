@@ -65,6 +65,9 @@ mem() { printf 'MemTotal:       16000000 kB\nMemAvailable:   %d kB\n' "$(( $1 * 
 memt() { awk -v t="$1" -v a="$2" 'BEGIN{printf "MemTotal: %d kB\nMemAvailable: %d kB\n", t*1048576, a*1048576}' > "$HEAVY_SLOT_MEMINFO.tmp" && mv -f "$HEAVY_SLOT_MEMINFO.tmp" "$HEAVY_SLOT_MEMINFO"; }
 until_held() { for _ in $(seq 1 50); do "$S" --status | grep -q '^ДЕРЖИТ' && return 0; sleep 0.1; done; return 1; }
 until_f() { for _ in $(seq 1 200); do eval "$1" && return 0; sleep 0.05; done; return 1; }
+# держатель «до флага» вместо `sleep N` (T-20261204-31): под нагрузкой проверки не укладывались в отведённые держателю секунды; держит, пока проверяющий
+# не положит $T/<имя> (потолок 60 с, чтобы сломанный самотест не висел)
+do_flaga() { echo "i=0; while [ ! -e $T/$1 ] && [ \$i -lt 1200 ]; do sleep 0.05; i=\$((i+1)); done"; }
 holdp() { echo "echo s$1 >> $T/$2; touch $T/$2.up-$1; while [ ! -e $T/$2.go-$1 ]; do sleep 0.05; done; echo e$1 >> $T/$2"; }
 mem 8
 
@@ -82,12 +85,12 @@ o=$(tr '\n' '|' < "$T/order")
 ok "два держателя параллельно — по очереди, без наложения ($o)" \
   "$(yes_if '[ "$o" = "start a|end a|start b|end b|" ] || [ "$o" = "start b|end b|start a|end a|" ]')"
 
-"$S" hold -- sleep 4 &
+"$S" hold -- sh -c "$(do_flaga hold.go)" &
 ph=$!
 until_held
 "$S" waiter -- true &
 pw=$!
-sleep 0.4
+until_f '"$S" --status | grep -q "waiter · pid $pw · очередь"'
 st=$("$S" --status)
 ok "--status: кто держит (метка, pid, с какого времени) и кто ждёт" \
   "$(yes_if 'grep -q "^ДЕРЖИТ: hold · pid $ph · работает с " <<<"$st" && grep -q "^ЖДУТ: 1" <<<"$st" && grep -q "waiter · pid $pw · очередь" <<<"$st"')"
@@ -95,10 +98,11 @@ ok "--status: кто держит (метка, pid, с какого времен
 ok "--timeout: не дождался → 124, команда не запускалась" "$(yes_if '[ $rc = 124 ] && [ ! -e $T/timeout-ran ]')"
 HEAVY_SLOT_HELD=$ph "$S" t-leak --timeout 0.5 -- true; rc=$?
 ok "чужой HEAVY_SLOT_HELD (держатель — не предок) очередь не обходит" "$(yes_if '[ $rc = 124 ]')"
-t0=$(date +%s%N)
 "$S" t-free --no-slot -- true; rc=$?
+still=$("$S" --status | grep -q "^ДЕРЖИТ: hold · " && echo 0 || echo 1)   # прошла, пока держатель ещё держит, — значит не ждала (без секунд)
 ok "--no-slot: сразу, мимо очереди, строка в журнал" \
-  "$(yes_if '[ $rc = 0 ] && [ $(( ($(date +%s%N) - t0) / 1000000 )) -lt 1000 ] && grep -q "t-free .*БЕЗ ОЧЕРЕДИ" "$HEAVY_SLOT_LOG"')"
+  "$(yes_if '[ $rc = 0 ] && [ $still = 0 ] && grep -q "t-free .*БЕЗ ОЧЕРЕДИ" "$HEAVY_SLOT_LOG"')"
+touch "$T/hold.go"
 wait $ph $pw
 
 "$S" outer -- "$S" inner --timeout 2 -- sh -c 'exit 3'; rc=$?
@@ -106,17 +110,18 @@ ok "вложенный вызов под слотом не ждёт сам се�
   "$(yes_if '[ $rc = 3 ] && grep -q "inner .*вложенный вызов" "$HEAVY_SLOT_LOG"')"
 
 # T-97: --no-slot наследуется потомками — шаги команды, пущенной мимо очереди, сами в очередь не встают (очередь при этом занята)
-"$S" ns-hold -- sleep 5 &
+"$S" ns-hold -- sh -c "$(do_flaga ns.go)" &
 pnh=$!
 until_held
-t0=$(date +%s%N)
 "$S" ns-outer --no-slot -- "$S" ns-mid --timeout 2 -- "$S" ns-deep --timeout 2 -- sh -c 'exit 4'; rc=$?
+still=$("$S" --status | grep -q "^ДЕРЖИТ: ns-hold · " && echo 0 || echo 1)
 ok "вложенные под --no-slot (два уровня) не ждут занятую очередь (rc изнутри — 4), строка «без очереди по предку»" \
-  "$(yes_if '[ $rc = 4 ] && [ $(( ($(date +%s%N) - t0) / 1000000 )) -lt 1500 ] && grep -q "ns-mid .*без очереди по предку pid=" "$HEAVY_SLOT_LOG" && grep -q "ns-deep .*без очереди по предку pid=" "$HEAVY_SLOT_LOG"')"
+  "$(yes_if '[ $rc = 4 ] && [ $still = 0 ] && grep -q "ns-mid .*без очереди по предку pid=" "$HEAVY_SLOT_LOG" && grep -q "ns-deep .*без очереди по предку pid=" "$HEAVY_SLOT_LOG"')"
 HEAVY_SLOT_NOSLOT=$pnh "$S" ns-fake --timeout 0.5 -- true; rc=$?
 ok "чужой HEAVY_SLOT_NOSLOT (pid — не предок) очередь не обходит" "$(yes_if '[ $rc = 124 ] && ! grep -q "ns-fake .*без очереди" "$HEAVY_SLOT_LOG"')"
 HEAVY_SLOT_NOSLOT=junk "$S" ns-junk --timeout 0.5 -- true; rc=$?
 ok "мусор в HEAVY_SLOT_NOSLOT — как без признака (ждёт)" "$(yes_if '[ $rc = 124 ]')"
+touch "$T/ns.go"
 wait $pnh
 "$S" ns-outer2 --no-slot -- sh -c 'printf %s "${HEAVY_SLOT_NOSLOT:-}" > '"$T"'/ns-env'; rc=$?
 ok "признак потомкам выставлен на время команды и снят после (в env обёртки снаружи его нет)" \
@@ -165,11 +170,11 @@ ok "одиночный: 2 < 2,5 — ждёт, в журнале «одиночн
   "$(yes_if '[ $rc = 124 ] && grep -q "t-lone2 .*ждёт память: свободно 2.0 ГБ < свой 2.5 (одиночный — без запаса)" "$HEAVY_SLOT_LOG"')"
 mem 8
 
-"$S" sh-holder -- sleep 1 &
+"$S" sh-holder -- sh -c "$(do_flaga py.go)" &
 ps1=$!
 until_held
-out=$(python3 - "$DIR" <<'EOF'
-import sys, time
+out=$(python3 - "$DIR" "$T/py.go" <<'EOF'
+import sys, threading, time
 sys.path.insert(0, sys.argv[1])
 from heavy_slot import heavy_slot, SlotTimeout
 try:
@@ -178,6 +183,7 @@ try:
 except SlotTimeout:
     print('short-timeout')
 t = time.time()
+threading.Timer(0.6, lambda: open(sys.argv[2], 'w').close()).start()   # держателя отпускаем сами, уже после отказа короткому
 with heavy_slot('py-step', min_gb=2, timeout=10) as i:   # 6 + 2 + запас 1,5 > 8 — второй слот не дают, ждёт
     print('step-ran', round(time.time() - t, 1) >= 0.3, i['free_gb'] >= 2)
 EOF
@@ -1076,7 +1082,9 @@ ok "в разгоне — по заявке: стартовавший без CPU
   "$(yes_if '[ $wa_pub = 0 ] && [ $wa_w = 0 ] && [ $b_early = 0 ] && [ $wa_up = 0 ] && [ $h_alive = 1 ]')"
 
 # большая голова не голодает: занято 4 из 8, держатель (1); голова (6) по факту не проходит (место 3), хвост (1) проходит,
-# но голова ждёт дольше HEAVY_SLOT_BACKFILL_MIN — обгон закрыт; держатель ушёл — голова идёт (одиночная), хвост после неё
+# но голова ждёт дольше HEAVY_SLOT_BACKFILL_MIN — обгон закрыт; держатель ушёл — голова идёт (одиночная), хвост после неё.
+# Кто из двух первым написал строку в $T/gh — гонка запуска (после головы хвосту есть место, стартуют почти разом): порядок не сверяем (T-20261204-31),
+# «обгона не было» — по тому, что хвост не стартовал при держателе и в журнале нет «обогнал голову»
 cpucfg 8 4
 sleep 0.6
 echo "gh-h 0.1" >> "$HEAVY_SLOT_CPU_STUB"
@@ -1098,7 +1106,7 @@ wait $pgh $pga $pgb
 unset HEAVY_SLOT_BACKFILL_MIN
 o=$(tr '\n' '|' < "$T/gh")
 ok "по факту большая голова не голодает: хвост (1) проходит, но обгон закрыт — голова (6) идёт первой, когда стекли держатели ($o)" \
-  "$(yes_if '[ $gh_aw = 0 ] && [ $gh_cl = 0 ] && [ $b_early = 0 ] && [ $gh_up = 0 ] && [[ "$o" =~ ^sgh-h\|egh-h\|sgh-a\|.*sgh-b ]]')"
+  "$(yes_if '[ $gh_aw = 0 ] && [ $gh_cl = 0 ] && [ $b_early = 0 ] && [ $gh_up = 0 ] && [[ "$o" =~ ^sgh-h\|egh-h\|.*sgh-a\| ]] && [[ "$o" =~ sgh-b\| ]] && ! grep -q "gh-b .*обогнал голову" "$HEAVY_SLOT_LOG"')"
 
 # T-20261204-29: прогноз головы по ядрам. Голова (6) ждёт ядра, держатель долгий (дольше окна прогноза) и сам не уйдёт — обгон открыт:
 # хвост (1) идёт мимо, хотя голова ждёт дольше HEAVY_SLOT_BACKFILL_MIN; держатель ушёл — голова идёт
