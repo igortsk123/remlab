@@ -988,6 +988,10 @@ def _fun_H(Hm):
     return f
 
 
+def _ploshchad_mnogougolnika(a):
+    return 0.5 * abs(float(np.dot(a[:, 0], np.roll(a[:, 1], -1)) - np.dot(a[:, 1], np.roll(a[:, 0], -1))))
+
+
 def _proverki_gom(c1, diag, h, Q1, Rv):
     """перспектива и площадь: знаменатель по рамке плана не меняется больше чем в poisk_persp_max раз, площадь рамки — в [min, max]."""
     xs, ys = Q1[:, 0], Q1[:, 1]
@@ -997,14 +1001,38 @@ def _proverki_gom(c1, diag, h, Q1, Rv):
     if w.min() <= 0.3 or w.max() / w.min() > float(Rv['poisk_persp_max']):
         return 'перспектива: знаменатель %.2f…%.2f' % (w.min(), w.max())
     q = _gom(cor, c1, diag, h)
-
-    def pl(a):
-        return 0.5 * abs(float(np.dot(a[:, 0], np.roll(a[:, 1], -1)) - np.dot(a[:, 1], np.roll(a[:, 0], -1))))
-    r = pl(q) / max(pl(cor), 1e-9)
+    r = _ploshchad_mnogougolnika(q) / max(_ploshchad_mnogougolnika(cor), 1e-9)
     lo, hi = Rv['poisk_ploshchad']
     if not (lo <= r <= hi):
         return 'площадь рамки плана ×%.2f вне [%.2f, %.2f]' % (r, lo, hi)
     return None
+
+
+def storozh_poiska(plan, fit, X, fun):
+    """сторож места, принятого поиском (T-20261204-55 ч. 1; советы 220 § 2, 221): два существующих сторожа, своих порогов нет.
+    «Отрыв от сдвинутых копий» (`podgonka._otryv`, порог `malo_tochek_min_otryv`) — на маске самого поиска: план на фасаде дома совпадает и со своими сдвинутыми копиями;
+    «план стянут в точку» (`privyazka.vyrozhdena`, порог `privyazka_dolya_lista_min`). fun — место: система плана по привязке → px листа; X — `_kontekst_poiska`.
+    → (причина отказа | None, числа)."""
+    import podgonka
+    work = str(HERE / 'steny' / 'work')
+    if work not in sys.path:
+        sys.path.append(work)
+    import privyazka
+    vf, V = podgonka._vf(), podgonka.rules()
+    Pm = np.asarray(fun(X['Qf']), float)
+    otr = float(podgonka._otryv(vf, Pm, X['dt'], podgonka._ocenka(vf, Pm, X['dt'], 1.0, 0.0, 0.0), V))
+    bb = X['bb']
+    cor = np.array([[bb[0], bb[1]], [bb[2], bb[1]], [bb[2], bb[3]], [bb[0], bb[3]]], float)
+    k = math.sqrt(_ploshchad_mnogougolnika(np.asarray(fun(cor), float)) / max(_ploshchad_mnogougolnika(cor), 1e-9))          # во сколько раз место крупнее привязки
+    H, W = X['shape'][:2]
+    n05, prichina_n05, _ = privyazka.vyrozhdena(plan, dict(fit, scale_px_per_unit_cm=float(fit['scale_px_per_unit_cm']) * k, sheet_px=[W, H]), privyazka.porogi(), ostatok=False)
+    chisla = {'otryv': round(otr, 3), 'dolya_lista': None if n05 is None else n05['dolya_lista']}
+    prichiny = []
+    if otr < float(V['malo_tochek_min_otryv']):
+        prichiny.append('отрыв от сдвинутых копий %.3f < %.2f' % (otr, float(V['malo_tochek_min_otryv'])))
+    if prichina_n05:
+        prichiny.append(prichina_n05)
+    return ('сторож поиска: ' + '; '.join(prichiny)) if prichiny else None, chisla
 
 
 def poisk_formy(plan, g, fit, Rv=None, Pn=None):
@@ -1150,6 +1178,15 @@ def poisk_formy(plan, g, fit, Rv=None, Pn=None):
             best['ball'], float(Rv.get('poisk_ball_min', 0.0)), aniz, float(Rv.get('poisk_anizotropiya_max', 1e9)))
         poisk_formy.info = info
         return None
+    if Rv.get('vkl_storozh_poiska') is True:                       # T-20261204-55 ч. 1; ВЫКЛ — всё как было
+        try:
+            prichina, info['storozh'] = storozh_poiska(plan, fit, X, best['fun'])
+        except Exception as e:                                      # сторож включён, но не посчитался — молча не пропускаем
+            prichina = 'сторож поиска не посчитан: %s: %s' % (type(e).__name__, e)
+        if prichina:
+            poisk_formy.prichina = prichina + ' — поиск не принят'
+            poisk_formy.info = info
+            return None
     poisk_formy.info = info
     return dict(fit, gomografiya=[[float(v) for v in row] for row in Hm], podobie=best['podobie'], poisk=info)
 
