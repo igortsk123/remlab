@@ -403,6 +403,65 @@ def _mls(X, a, b, eps, alpha):
     return VYP._mls(np.asarray(X, float), a, b, eps, alpha, 'podobie', 0.0)
 
 
+def _pryamye_s_predelom(plan, fit, R, Rp, polosy):
+    """прямые из кусков (`_pryamye`), где хотя бы у одного куска есть предел ширины: [(уровень, номера, id, точка и нормаль самой длинной, см)]."""
+    k, topx, s, geo = _geo(plan, fit, R)
+    out = []
+    for li, walls, wcm, opens in geo:
+        if len(walls) < 3:
+            continue
+        shir = _predely_shiriny(polosy, li, R, Rp)
+        if not shir:
+            continue
+        sts = [_Stena(walls[i], wcm[i], opens.get(i), topx, s, k, R) for i in range(len(walls))]
+        _cent, idx = _uzly([(w[0], w[1]) for w in wcm], float(R['pl_uzel_cm']))
+        for m in _pryamye(walls, wcm, sts, idx, R):
+            ids = [walls[i].get('id') for i in m]
+            if not set(ids) & set(shir):
+                continue
+            u = wcm[m[0]][1] - wcm[m[0]][0]
+            u = u / max(float(np.hypot(*u)), 1e-9)
+            out.append((li, m, ids, wcm[m[0]][0], np.array([-u[1], u[0]])))
+    return out
+
+
+def _razmah_pryamoj(plan, fit, R, pr):
+    """на сколько см куски прямой расходятся поперёк неё: разброс концов всех кусков по нормали самой длинной (по входу)."""
+    li, m, _ids, p0, n = pr
+    _k, _topx, _s, geo = _geo(plan, fit, R)
+    wcm = next(g_[2] for g_ in geo if g_[0] == li)
+    v = [float((wcm[i][e] - p0) @ n) for i in m for e in (0, 1)]
+    return max(v) - min(v)
+
+
+def _shirina_ne_gnet(res, plan, g, fit, R, Rp, bez, srok, polosy):
+    """Предел ширины не должен гнуть прямую (T-20261204-18 п. 6, N10: предел был только у одного из двух кусков нижней стены — он уехал вверх, сосед вниз, стена вышла косой).
+    Прямая из кусков, расходящаяся поперёк с пределом больше, чем без него (на pl_pryamaya_dopusk_cm), остаётся без предела."""
+    gruppy = _pryamye_s_predelom(plan, fit, R, Rp, polosy)
+    if not gruppy:
+        return res
+
+    def prohod(R_, polosy_):
+        zh = {'steny': [], 'svodka': {'vsego': 0, 'na_linii_do': 0, 'na_linii_posle': 0, 'opory': 0, 'tyanetsya': 0, 'bez_linii': 0, 'nejasno': 0, 'otkat': 0}}
+        return _plastilin_telo(plan, g, fit, R_, Rp, bez, zh, srok, polosy_)
+
+    bez_predela = prohod(dict(R, pl_shirina_po_zameru=False), polosy)
+    dop = float(R['pl_pryamaya_dopusk_cm'])
+    gnet = lambda r: [pr for pr in gruppy if _razmah_pryamoj(r[0], fit, R, pr) > _razmah_pryamoj(bez_predela[0], fit, R, pr) + dop]  # noqa: E731
+    plohie = gnet(res)
+    if not plohie:
+        res[1]['svodka']['shirina_gnet'] = []
+        return res
+    snyat = {(pr[0], w) for pr in plohie for w in pr[2]}
+    polosy2 = [dict(r, polosa_zamer=dict(r['polosa_zamer'], W_cm=None)) if r.get('polosa_zamer') and (r.get('uroven', 0), r.get('id')) in snyat else r for r in polosy or []]
+    res2 = prohod(R, polosy2)
+    if gnet(res2):                       # всё ещё гнёт (узлы связывают прямые) — весь лист без предела
+        res2 = bez_predela
+        res2[1]['svodka']['shirina_gnet_ves_list'] = True
+    res2[1]['svodka']['shirina_gnet'] = [pr[2] for pr in plohie]
+    return res2
+
+
 def plastilin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic, polosy=None):
     """См. модуль. bez — id стен, которые не трогаем (двигал человек); polosy — записи стен из журнала подтяжки ({'id','uroven','polosa_zamer':{'pokrytie'}}), нужны только правилу стен-проёмов. → (план, журнал).
     Срок шага `pl_srok_s` (с, 0 — без срока): вышел — откат, план — ТОТ ЖЕ объект, что вошёл, в журнале svodka.srok_istek (чистая функция: на диск не пишет, запись — у вызывающего)."""
@@ -420,7 +479,10 @@ def plastilin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic, polos
         if chasy() - t0 > srok_s:
             raise SrokIstek(chto)
     try:
-        return _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok if srok_s > 0 else None, polosy)
+        res = _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok if srok_s > 0 else None, polosy)
+        if R.get('pl_shirina_po_zameru') is True:
+            res = _shirina_ne_gnet(res, plan, g, fit, R, Rp, bez, srok if srok_s > 0 else None, polosy)
+        return res
     except SrokIstek:
         sv = dict(zh['svodka'])
         sv.update(srok_istek=True, srok_s=srok_s, proshlo_s=round(chasy() - t0, 1), etap=etap[0], otkat_celikom=True, tyanetsya=0, otkat=0, na_linii_posle=sv.get('na_linii_do', 0))
