@@ -18,13 +18,13 @@ review_after: 2026-12-15
 ## Шаги (`tools/floorplan/try_etazhi.py`, числа — `etazhi/rules/*.json`)
 - **Подтяжка** `tools/floorplan/etazhi/podtyazhka.py`: Б + полоса (`polosa.py`) и «форма сохраняется» ВКЛ; шаг 0 ВЫКЛ.
 - **Поиск формы** `vypryamlenie.py:poisk_formy` ВКЛ (пороги — `tools/floorplan/etazhi/rules/vypryamlenie.json`).
-- **Пластилин** `tools/floorplan/etazhi/plastilin.py` ВКЛ (3ce9fb0ab): стена → своя полоса листа, 0,30 м, толщина ±60 %, угол ≤ 7°, соосные — цепочкой; срок 300 с + откат. Пропуск пластилина при «весь план мимо листа» — `vkl_plastilin_ne_pri_mimo` в `podtyazhka.json`, **ВЫКЛ** (T-20261204-21); он же — запрет шагу 1 и пластилину, когда измерить нечем (`podtyazhka.nelzya_dvigat`), на 3D-картинке и при повороте плана поиском формы (`try_etazhi.dopusk_mesta`) и по замеру места на плане до правок `etazhi/mesto_plana.py` (мерка по граням — отдельно `vkl_mesto_po_granyam`, **ВЫКЛ**: пропускает больше нарочных ошибок).
-- **Подгонка общих вершин** `tools/floorplan/etazhi/podgonka_vershin.py` (least_squares, защита уверенных стен, статусы) — в main **ВЫКЛ**. Стены, которые двигал человек, держит жёстко (`podgonka_vershin.py:_zhestkie`); новый путь 14n (`vybor_ab.py`, `sudya_nezavisimyj.py`) их не двигает и не оценивает — ВЫКЛ (`vybor_ab.json` vkl_vybor_grupp), в /try не встроен.
-- Реестр правил: `tools/scout/rules/rule-registry.json` (R-TRY-PODTYAZHKA-*, R-TRY-PLASTILIN, R-TRY-PODGONKA-VERSHIN).
+- **Пластилин** `tools/floorplan/etazhi/plastilin.py` ВКЛ (3ce9fb0ab): стена → своя полоса листа, 0,30 м, толщина ±60 %, угол ≤ 7°, соосные — цепочкой; срок 300 с + откат. Пропуск пластилина при «весь план мимо листа» — `vkl_plastilin_ne_pri_mimo` в `podtyazhka.json`, **ВЫКЛ** (T-20261204-21); он же — запрет шагу 1 и пластилину, когда измерить нечем (`podtyazhka.nelzya_dvigat`), на 3D-картинке и при повороте плана поиском формы (`try_etazhi.dopusk_mesta`) и по замеру места на плане до правок `tools/floorplan/etazhi/mesto_plana.py` (по граням — `vkl_mesto_po_granyam` ВЫКЛ).
+- **Подгонка общих вершин** `tools/floorplan/etazhi/podgonka_vershin.py` (least_squares, защита уверенных стен, статусы) — в main **ВЫКЛ**. Новый путь 14n (`vybor_ab.py`) — ВЫКЛ, в /try не встроен (детали — план).
+- Реестр: `tools/scout/rules/rule-registry.json` (R-TRY-*).
 
 ## Как сейчас (03.12, ADR-0534)
-- Финал 33 плохих листов глазом (chamfer + сверка подписей + подгонка против сайта): лучше 13, так же 17, хуже 3 — №5, L17 (подгонка), L02 (сверка). Подгонка и сверка ВЫКЛ до починки.
-- Порядок совета 152: откат = ограничение + решить все узлы → L02 по IoU кандидатов → судья (все стены в S, окно/ограждение/бледная) → подбор чисел с отложенными → расправление «шов». Задачи 14g–14k.
+- Финал 33 плохих листов глазом: лучше 13, так же 17, хуже 3; подгонка и сверка ВЫКЛ до починки (план § 22).
+- Порядок совета 152 (задачи 14g–14k) — план § 22.
 
 ## Правила владельца
 - На листе всегда наша квартира (TG 3507); похожесть — по фигуре в целом (3402/3503).
