@@ -1,4 +1,4 @@
-"""Правки мерки места (T-20261204-35, try-mesto-plana-01, совет 193 § 4): мебель не в знаменателе «покрыто»; бледный лист — чернила по местному контрасту;
+"""Правки мерки места (T-20261204-35, try-mesto-plana-01, совет 193 § 4): мебель не в знаменателе «покрыто»; бледный лист (за выключателем, по умолчанию ВЫКЛ) — чернила по местному контрасту;
 пустой исходный лист — ни одна копия не даёт «легло»; стена в одну линию не «по внешней грани». Всё на синтетике, замер — копиями модулей снимка из etazhi/steny/work."""
 import shutil
 import sys
@@ -19,6 +19,11 @@ FIT = {'found': 'fit', 'scale_px_per_unit_cm': 0.55, 'shift_px': [70.0, 80.0], '
        'sheet_px': [640, 560], 'residual_median_px': 1.0, 'residual_mean_px_capped': 1.0, 'inliers_share_le_3px': 0.9}
 WALLS = [('w1', (0, 0), (800, 0)), ('w2', (800, 0), (800, 600)), ('w3', (800, 600), (0, 600)), ('w4', (0, 600), (0, 0)),
          ('w5', (400, 0), (400, 600)), ('w6', (0, 300), (800, 300))]
+
+
+@pytest.fixture
+def vkl(monkeypatch):
+    monkeypatch.setattr(MP, 'BLEDNYJ_VKL', True)          # правило «бледный лист» по умолчанию ВЫКЛ
 
 
 def _plan(dx=0.0, dy=0.0):
@@ -81,13 +86,25 @@ def _blednyj_list():
     return g
 
 
-def test_blednyj_list_po_mestnomu_kontrastu(tmp_path):
+def test_blednoe_pravilo_po_umolchaniyu_vykl(tmp_path, monkeypatch):
+    assert MP.BLEDNYJ_VKL is False
+    monkeypatch.setattr(MP, 'blednyj', lambda *a: pytest.fail('выключатель ВЫКЛ, а «бледный» считается'))
+    r = _mera(tmp_path, _blednyj_list())
+    assert r['blednyj'] is None and r['est'] is not True, r
+
+
+def test_mestnye_chernila_v_privyazke_ne_vklyucheny_iz_okruzheniya():
+    import podgonka
+    assert 'INK_LOCAL' in podgonka.ENV_OFF
+
+
+def test_blednyj_list_po_mestnomu_kontrastu(tmp_path, vkl):
     g = _blednyj_list()
     r = _mera(tmp_path, g)
     assert r['blednyj'] is True and r['est'] is True and r['po_granyam'] >= 0.9, r
 
 
-def test_obychnyj_list_ne_blednyj(tmp_path):
+def test_obychnyj_list_ne_blednyj(tmp_path, vkl):
     r = _mera(tmp_path, _list())
     assert r['blednyj'] is False and r['est'] is True, r
 
@@ -98,7 +115,7 @@ def test_pustoj_ishodnyj_list_izmerit_nelzya(tmp_path):
     assert r['est'] is None and 'чернил не найдено' in r['prichina'] and r['blednyj'] is None, r
 
 
-def test_snimok_bez_mestnogo_kontrasta_ne_merit_tiho(tmp_path):
+def test_snimok_bez_mestnogo_kontrasta_ne_merit_tiho(tmp_path, vkl):
     snap = tmp_path / 'snap'
     shutil.copytree(SNAP, snap)
     t = (snap / 'vetka_fit.py').read_text(encoding='utf-8')

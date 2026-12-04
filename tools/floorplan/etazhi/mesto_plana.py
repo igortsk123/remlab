@@ -6,13 +6,15 @@
 Второе: после принятого поиска формы у привязки оставался остаток СТАРОГО положения, и «весь план мимо листа» срабатывал по нему — `fit_s_ostatkom` считает его на том листе, где план теперь.
 
 Правки T-20261204-35 (совет 193 § 4): «покрыто» — только по стеноподобным чернилам внутри области чертежа (`stenovye_chernila`; мебель не в знаменателе);
-бледный лист — чернила по местному контрасту (`blednyj`); обычная маска пуста — «измерить нельзя», никакая копия не судит; стена в одну линию не «по внешней грани».
+бледный лист — чернила по местному контрасту (`blednyj`; за выключателем `MESTO_BLEDNYJ=1`, по умолчанию ВЫКЛ — совет 211: берёт шум бумаги и 3D-картинки, на 94 листах сработал на 32);
+обычная маска пуста — «измерить нельзя», никакая копия не судит; стена в одну линию не «по внешней грани».
 Мерить на плане ДО местных правок стен (после общего преобразования) — у всех листов одинаково: иначе правка стен подгоняет статус под себя.
 Модуль ничего не включает и не меняет: решение «стены не двигать» принимает место вызова под своим выключателем."""
 from __future__ import annotations
 
 import csv
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -23,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 KOLONKA = HERE.parent / 'overlay_po_poisku.py'
 SHAG_CM = 5.0                                               # точка каждые 5 см стены — как у подгонки vetka_fit
 RAZRYV_CM = 50.0        # область чертежа: куски стен, между которыми ≤ 2 × это (дверной проём ~1 м), — один ком
+BLEDNYJ_VKL = os.environ.get('MESTO_BLEDNYJ') == '1'   # ВЫКЛЮЧАТЕЛЬ правила «бледный лист»; по умолчанию ВЫКЛ
 BLEDNYJ_DOLYA = 0.5     # лист бледный: обычная маска берёт меньше этой доли стеноподобных чернил местной
 M_NA_CM = {'m': 100.0, 'cm': 1.0, 'mm': 0.1}
 
@@ -174,7 +177,7 @@ def leglo(on: float, pokryto: float, pokryto_v_zone: float, cfg: dict) -> bool:
 def mesto_po_granyam(plan: dict, sheet, fit: dict, snap_dir, out_dir, py: str | None = None, timeout_s: float = 900) -> dict:
     """план `plan` (до правок стен) на листе-картинке `sheet` с привязкой `fit` → {'est': True легло | False мимо | None измерить нельзя, 'prichina', 'na_linii',
     'po_granyam', 'pokryto', 'pokryto_v_zone' (по стеноподобным чернилам — по ним и решение), 'pokryto_vse', 'pokryto_v_zone_vse' (по всем чернилам, как раньше),
-    'blednyj'}. Пишет только в `out_dir` (своя папка, не opus/overlay). Исключений не бросает."""
+    'blednyj' (None — не решалось: выключатель ВЫКЛ или лист не дошёл до этого)}. Пишет только в `out_dir` (своя папка, не opus/overlay). Исключений не бросает."""
     net = {'est': None, 'prichina': None, 'na_linii': None, 'po_granyam': None, 'pokryto': None, 'pokryto_v_zone': None, 'pokryto_vse': None, 'pokryto_v_zone_vse': None, 'blednyj': None}
     try:
         if 'scale_px_per_unit_cm' not in fit:
@@ -185,7 +188,7 @@ def mesto_po_granyam(plan: dict, sheet, fit: dict, snap_dir, out_dir, py: str | 
         ink = vf.ink_mask(g)
         if int(ink.sum()) < vf.EMPTY_INK_PX:                # решает ИСХОДНЫЙ лист: пусто на нём — копия по местному контрасту не судит (урок 067)
             return dict(net, prichina='измерить нельзя: чернил не найдено')
-        pale = blednyj(plan, g, float(fit['scale_px_per_unit_cm']))
+        pale = blednyj(plan, g, float(fit['scale_px_per_unit_cm'])) if BLEDNYJ_VKL else None
         net = dict(net, blednyj=pale)
         if pale:
             ink = vf.ink_local(g)
