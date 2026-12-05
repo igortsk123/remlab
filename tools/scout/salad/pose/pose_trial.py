@@ -278,7 +278,7 @@ def main() -> int:
     ap.add_argument('--job-min', type=int, default=0)
     ap.add_argument('--idle-s', type=int, default=900)
     ap.add_argument('--worker-from-image', action='store_true')
-    ap.add_argument('--suffix', default=time.strftime('%m%d%H%M', time.gmtime()))
+    ap.add_argument('--suffix', default=KD.new_suffix())
     ap.add_argument('--flags', default='', help='флаги подгонки в подпроцесс воркера: POSE_JUNCTION=1,POSE_VERT_AXIS=1 (по умолчанию нет; T-20261124-18)')
     ap.add_argument('--catalog', default='', help='выгрузка каталога [{sid,name,role,params}] (catalog_all.json): роль товара уходит в задание для метки типа 04 (white_plate, только запись)')
     ap.add_argument('--apply', action='store_true')

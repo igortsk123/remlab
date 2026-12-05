@@ -185,7 +185,9 @@ def main():
         code, resp, _n = KD.api_retry(MG, '', 'POST', body, name, say, time.sleep, None, counters)      # общий вход Salad (T-20261123-03/1)
         say('POST создание', code, str(resp)[:200] if code >= 300 else 'ok', counters or '')
         if code >= 300:
-            KD.orphan_check(MG, sys.modules[__name__], name, say, counters)
+            KD.orphan_check(MG, sys.modules[__name__], name, say, counters, create_result=(code, resp, _n))      # свою сироту (после 504/повтора) гасим; name_conflict с первой попытки — чужая, не гасим (T-20261205-26)
+            if KD.foreign_conflict(code, resp, _n):
+                sys.exit(f'имя {name} занято не нами (name_conflict) — чужую группу не гашу; другой --suffix')
             sys.exit(1)
     for _ in range(120):                       # создание группы Salad иногда идёт 2–10 мин (pending)
         c, st, cnt = group_state(name)

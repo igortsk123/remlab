@@ -390,7 +390,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument('--stall-gb', type=float, default=0.05)
     ap.add_argument('--job-min', type=int, default=0)
     ap.add_argument('--idle-s', type=int, default=600)
-    ap.add_argument('--suffix', default=time.strftime('%m%d%H%M', time.gmtime()))
+    ap.add_argument('--suffix', default=KD.new_suffix())
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--stop-only', action='store_true')
     ap.add_argument('--local', action='store_true')

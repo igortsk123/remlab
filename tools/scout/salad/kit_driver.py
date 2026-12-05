@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import time
 import urllib.error
 import urllib.request
@@ -33,7 +34,7 @@ MAX_IMAGE_GIB = 35.0                    # сжатый размер образа
 DIGEST_RE = re.compile(r'^[A-Za-z0-9._\-/:]+@sha256:[0-9a-f]{64}$')
 DEFAULT_API_RULES = {'retries': 1, 'status_codes': [502, 503], 'pauses_s': [20], 'timeout_codes': [504, 599], 'lookup_pauses_s': [5, 15, 30], 'timeout_retries': 1,
                      'conflict_codes': [400, 409], 'conflict_type': 'name_conflict'}     # запасные числа; живые — rules/salad-groups.json → api_retry
-API_COUNTERS = {'retries_create': 0, 'retries_start': 0, 'adopted_after_504': 0, 'adopted_after_503': 0, 'orphans_stopped': 0, 'retries_post': 0}   # счётчики итога прогона: каждый повтор/подхват — не молча
+API_COUNTERS = {'retries_create': 0, 'retries_start': 0, 'adopted_after_504': 0, 'adopted_after_503': 0, 'orphans_stopped': 0, 'retries_post': 0, 'foreign_conflicts': 0}   # счётчики итога прогона: каждый повтор/подхват — не молча
 CEILING_REFUSED = 429                  # псевдокод отказа ворот предела (salad_ceiling.REFUSED): группа не создана/не стартована, платного нет
 NO_ANSWER = 599                        # псевдокод «ответа нет» (обрыв, таймаут сокета): MG.api в этих случаях бросает исключение, а код ≥ 300 нужен всем вызывающим
 SLOT_PRIO = 2                           # платные пробы — heavy-slot --prio 2 (P-038)
@@ -365,6 +366,52 @@ def _is_conflict(r: dict, code: int, resp) -> bool:
     return code in r['conflict_codes'] and r['conflict_type'] in json.dumps(resp, ensure_ascii=False)[:600]
 
 
+NAME_TRIES = 3                          # занятое имя (name_conflict с первой попытки) → другое имя, не больше стольких раз подряд
+_STAMP_TAIL = re.compile(r'^(\d{10}-)[0-9a-f]{4}')
+
+
+def name_tail() -> str:
+    """Случайный хвост имени группы (16 бит) — ЕДИНСТВЕННОЕ место, где он берётся: драйверы и пересчёты не заводят свои."""
+    return secrets.token_hex(2)
+
+
+_ISSUED: set[str] = set()               # выданные этим процессом суффиксы: в одну секунду два вызова не получат один и тот же хвост
+
+
+def new_suffix() -> str:
+    """Суффикс имени группы по умолчанию: секунда + случайный хвост (`ММДДччммсс-xxxx`). Два запуска в одну секунду не сталкиваются (05.12: суффикс был «минута» —
+    опоздавший при name_conflict гасил чужую группу). Заданный руками `--suffix` не трогаем: по нему гасят (`--stop-only`) и подхватывают тёплую ноду."""
+    stamp = time.strftime('%m%d%H%M%S', time.gmtime())
+    while True:
+        s = f'{stamp}-{name_tail()}'
+        if s not in _ISSUED:
+            _ISSUED.add(s)
+            return s
+
+
+def renamed_suffix(suffix: str) -> str:
+    """Тот же суффикс с новым хвостом — «другое имя» после name_conflict. Руками заданный суффикс (без нашей формы) — хвост дописывается."""
+    if _STAMP_TAIL.match(suffix):
+        return _STAMP_TAIL.sub(lambda m: m.group(1) + name_tail(), suffix, count=1)
+    return f'{suffix}-{name_tail()}'
+
+
+def foreign_conflict(code: int, resp, tries: int, rules: dict | None = None) -> bool:
+    """create вернул name_conflict с ПЕРВОЙ попытки (повторов своего POST не было): под этим именем стоит не наша группа — её не гасим, место в пределе и запись держателя не трогаем.
+    После 504/повтора своего же POST тот же ответ значит «группа от первого вызова» — это наша сирота (её подхватывает/гасит api_retry и orphan_check)."""
+    return (not tries) and _is_conflict(api_rules(rules), code, resp)
+
+
+def foreign_holder(name: str) -> bool:
+    """В реестре держателей этой машины под именем записан ДРУГОЙ живой процесс — группа не наша. Реестр недоступен/записи нет — False (решает правило первой попытки)."""
+    try:
+        m = _hr()
+        rec = m.read(name) if m is not None else None
+        return bool(rec) and rec.get('pid') != os.getpid() and m.holder_state(rec) == 'alive'
+    except Exception:  # noqa: BLE001 — реестр не должен ронять платный драйвер
+        return False
+
+
 def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=time.sleep, rules: dict | None = None, counters: dict | None = None):
     """create/start группы Salad с повтором (T-20261123-03/1; правила — `rules/salad-groups.json` → api_retry). Возвращает (код, ответ, число_повторов); обрыв/таймаут → код 599.
       • 504 / нет ответа: Salad мог выполнить действие. НЕ повторяем вслепую: ищем группу по имени (GET, несколько проб — список отстаёт). Создание — группа есть → подхват (`adopted_after_504`), второй create не шлём;
@@ -434,33 +481,46 @@ def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=tim
     return code, resp, n
 
 
-def orphan_check(MG, BR, name: str, say_fn=say, counters: dict | None = None) -> bool | None:
-    """После НЕудачного create: группа могла всё же появиться (504, потерянный ответ). Видна → гасим с проверкой «0 нод» (ничьей машины без присмотра). Возвращает stop_verified или None, если группы нет."""
+def orphan_check(MG, BR, name: str, say_fn=say, counters: dict | None = None, create_result: tuple | None = None) -> bool | None:
+    """После НЕудачного create: группа могла всё же появиться (504, потерянный ответ). Видна → гасим с проверкой «0 нод» (ничьей машины без присмотра). Возвращает stop_verified или None, если группы нет
+    (или её гасить нельзя). `create_result=(код, ответ, число_повторов)` — то, что вернул `api_retry`: name_conflict с первой попытки — группа ЧУЖАЯ, не гасим (`foreign_conflicts`);
+    чужой живой держатель в реестре — тоже. Без `create_result` — прежнее поведение (оставлено для старых вызовов; новые обязаны передавать)."""
+    if create_result is not None and (foreign_conflict(*create_result) or foreign_holder(name)):
+        bump(counters, 'foreign_conflicts')
+        say_fn(f'создание: имя {name} занято не нами (name_conflict с первой попытки / чужой держатель) — чужую группу не гашу, место в пределе не снимаю')
+        return None
     hit, st = _group_state(MG, name)
     if not hit:
         return None
-    say_fn(f'!! создание отказало, но группа {name} видна (состояние {st}) — гашу с проверкой, сирот не оставляю')
+    say_fn(f'!! создание отказало, но группа {name} видна (состояние {st}) — после своего повтора/504 это наша сирота: гашу с проверкой, сирот не оставляю')
     bump(counters, 'orphans_stopped')
     return bool(BR.stop_and_verify(name))
 
 
-def create_and_start(MG, BR, name: str, body: dict, say_fn=say, sleep=time.sleep, clock=time.time, wait_s: float = 2400, rules: dict | None = None, counters: dict | None = None, existing: bool = False, keep_conflict: bool = False) -> tuple[bool, float, str]:
+def create_and_start(MG, BR, name: str, body: dict, say_fn=say, sleep=time.sleep, clock=time.time, wait_s: float = 2400, rules: dict | None = None, counters: dict | None = None, existing: bool = False, keep_conflict: bool = True) -> tuple[bool, float, str]:
     """Создать группу (201 + видна в списке), ЖДАТЬ образ бесплатно (состояние stopped), стартовать. `/start` раньше времени на большой образ — HTTP 400 (р.5 e022e305; образ 22 ГиБ ≈ 25 мин):
     повторяем до `wait_s`, пока не 202. Возвращает (ок, время /start, причина отказа). `counters` — словарь итога: retries_create/retries_start/adopted_after_504/orphans_stopped;
     отказ create с видимой группой → она гасится здесь (`orphans_stopped`, `orphan_stop_verified`).
-    `keep_conflict` — name_conflict с ПЕРВОЙ же попытки значит, что группа с этим именем не наша: не гасим её и не снимаем место в пределе, причина `name_conflict` (вызывающий берёт другое имя)."""
+    `keep_conflict` (по умолчанию ДА, T-20261205-26) — name_conflict с ПЕРВОЙ же попытки значит, что группа с этим именем не наша: не гасим её и не снимаем место в пределе, причина `name_conflict`
+    (вызывающий берёт другое имя: `climb_tiers` / `renamed_suffix`). Имя уже держит другой живой процесс (реестр держателей) — то же, без POST. Своя сирота после 504/повтора — гасится, как раньше."""
     if existing:                                                   # тёплая группа (T-34): она уже создана, образ в кэше — без POST создания
         say_fn('группа уже создана — только старт', name)
     else:
+        if keep_conflict and foreign_holder(name):
+            bump(counters, 'foreign_conflicts')
+            say_fn(f'имя {name} уже держит другой живой процесс (реестр держателей) — группу не создаю, чужую не трогаю')
+            return False, 0.0, 'name_conflict'
         code, resp, tries = api_retry(MG, '', 'POST', body, name, say_fn, sleep, rules, counters)
         say_fn('POST создание', code, str(resp)[:200] if code >= 300 else 'ok')
-        if keep_conflict and not tries and _is_conflict(api_rules(rules), code, resp):
+        if keep_conflict and foreign_conflict(code, resp, tries, rules):
+            bump(counters, 'foreign_conflicts')
+            say_fn(f'name_conflict с первой попытки: группа {name} не наша — не гашу, место в пределе не снимаю')
             return False, 0.0, 'name_conflict'
         if code == CEILING_REFUSED and isinstance(resp, dict) and resp.get('ceiling_refused'):
             return False, 0.0, f'salad_ceiling: {resp.get("detail")}'           # группы нет, машин нет, резерва нет (ворота его не записали)
         if code >= 300:
             ceiling_release(name)
-            v = orphan_check(MG, BR, name, say_fn, counters)
+            v = orphan_check(MG, BR, name, say_fn, counters, create_result=(code, resp, tries) if keep_conflict else None)
             if v is not None and counters is not None:
                 counters['orphan_stop_verified'] = v
             return False, 0.0, f'create_http_{code}'
@@ -1713,9 +1773,17 @@ def climb_tiers(a, once: Callable[[str], tuple]) -> int:
     """Цикл подъёма по тарифной лестнице — ОДИН на все драйверы: `once(base)` делает заход на `a.tier`/`a.suffix` → (код, итог захода). Итог с `tier_up` → тот же замер новой группой ступенью выше
     (`a.tier`/`a.suffix` меняются на месте — замыкания драйверов читают `a`); право на ступени выше снимается по выходу."""
     base = str(getattr(a, 'suffix', ''))
+    tier0, renames = getattr(a, 'tier', None), 0
     try:
         while True:
             rc, s = once(base)
+            if s.get('stopped_by') == 'name_conflict' and renames < NAME_TRIES:       # имя занято чужой группой (её не гасили): то же место под другим именем
+                renames += 1
+                old_name = getattr(a, 'suffix', '')
+                base = renamed_suffix(base)
+                a.suffix = base if getattr(a, 'tier', None) == tier0 else tier_suffix(base, a.tier)
+                say(f'имя занято (суффикс {old_name}) — другое: {a.suffix} (попытка {renames}/{NAME_TRIES}); чужую группу не трогаю')
+                continue
             to = s.get('tier_up')
             if not to:
                 return rc

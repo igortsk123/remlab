@@ -453,8 +453,9 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, head=h
     code, resp, _n = api_retry(MG, '', 'POST', body, name, say, sleep, None, summary)
     say('POST создание', code, str(resp)[:200] if code >= 300 else 'ok')
     if code >= 300:
-        v = KD.orphan_check(MG, BR, name, say, summary)                                  # create отказал, а группа могла появиться (504) — гасим
-        say('ИТОГ', json.dumps({'group': name, 'stopped_by': f'create_http_{code}', 'stop_verified': True if v is None else v, **{k: summary[k] for k in KD.API_COUNTERS}}, ensure_ascii=False))
+        v = KD.orphan_check(MG, BR, name, say, summary, create_result=(code, resp, _n))  # create отказал, а группа могла появиться (504) — свою сироту гасим; name_conflict с первой попытки — чужая, не гасим (T-20261205-26)
+        summary['stopped_by'] = 'name_conflict' if KD.foreign_conflict(code, resp, _n) else f'create_http_{code}'
+        say('ИТОГ', json.dumps({'group': name, 'stopped_by': summary['stopped_by'], 'stop_verified': True if v is None else v, **{k: summary[k] for k in KD.API_COUNTERS}}, ensure_ascii=False))
         return 1
     os.makedirs(a.out, exist_ok=True)
     relay = None
@@ -659,7 +660,7 @@ def main() -> int:
     ap.add_argument('--disk-min-gb', type=float, default=3.0)
     ap.add_argument('--stall-min', type=int, default=10)
     ap.add_argument('--job-timeout', type=int, default=40, help='минут на один прогон Blender (8 видов + запекание + экспорт)')
-    ap.add_argument('--suffix', default=time.strftime('%m%d%H%M', time.gmtime()))
+    ap.add_argument('--suffix', default=KD.new_suffix())
     ap.add_argument('--out', default=os.path.expanduser('~/remlab-logs/t90-1119/sg/salad'))
     ap.add_argument('--relay-python', default='/usr/bin/python3', help='интерпретатор моста (нужен aiohttp)')
     ap.add_argument('--relay-deps', default=os.path.join(SG_HOME, 'fake-deps'), help='папка с aiohttp для моста')

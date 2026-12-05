@@ -261,7 +261,7 @@ def main() -> int:
     ap.add_argument('--fail-streak', type=int, default=2, help='сколько заданий подряд могут не удаться до стопа (по умолчанию 2)')
     ap.add_argument('--gate-first-min', type=int, default=0, help='затвор контроля: после первого задания ждать файл <out>/GO (N минут), только потом остальные; 0 — без затвора. Файл <out>/STOP — плановый стоп между заданиями')
     ap.add_argument('--idle-s', type=int, default=900)
-    ap.add_argument('--suffix', default=time.strftime('%m%d%H%M', time.gmtime()))
+    ap.add_argument('--suffix', default=KD.new_suffix())
     ap.add_argument('--diag', action='store_true', help='диагностика карты БЕЗ весов (ULTRATEX_NO_WEIGHTS=1): слив VRAM в системную память, ядро на реальных длинах, пик DiT на случайных весах')
     ap.add_argument('--diag-first', action='store_true', help='пакет на одной ноде: затвор диагностики (ядро на 71k + DiT на случайных весах, ≈5 мин) → красное: стоп до докачки весов; зелёное: веса, прогрев и задания (ULTRATEX_DIAG_FIRST=1)')
     ap.add_argument('--diag-params', default='', help='JSON к заданию /diag: lengths, chunk, runs, dit_length, vram_frac…')

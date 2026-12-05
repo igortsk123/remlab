@@ -40,7 +40,6 @@ import io
 import json
 import os
 import re
-import secrets
 import signal
 import subprocess
 import sys
@@ -63,6 +62,7 @@ GROUPS_FILE, STOP_FILE, NAME_TRIES = 'groups.json', 'STOP', 3
 NOT_TAKEN = ('.pkl', '.pickle')           # файл с чужой машины, открытие которого исполняет код, не берём и не сверяем
 TIME_RE = re.compile(r'\d+(?:[.,]\d+)?\s*(?:мс|сек|мин|ms|с|s)\b')
 NO_MACHINE_S, NO_MACHINE_WITH_OTHERS_S, NO_HEALTH_S = 900, 600, 600
+API_FAIL_MAX = 3                                  # столько сбоев API подряд на `instances` — и «машины нет» считается по сторожу NO_MACHINE_S (иначе часы стоят)
 JOB_TRIES = 2
 
 
@@ -222,14 +222,14 @@ def compare(spec: dict, outputs: list[str], ref_root: str, got_root: str) -> tup
 # ---------------------------------------------------------------- имена групп
 def group_names(n: int, stamp: str) -> list[str]:
     """Имена групп прогона: секунда + СЛУЧАЙНЫЙ хвост — два запуска в одну секунду не сталкиваются (05.12: пакеты p5-1 и p5-5 получили одни имена, 0 из 145)."""
-    tail = secrets.token_hex(2)
+    tail = KD.name_tail()
     return [f'{SL.ORPHAN_PREFIX}{stamp}-{tail}-{i + 1}' for i in range(n)]
 
 
 def renamed(base: str) -> str:
     """То же место в прогоне под другим именем — после `name_conflict`."""
     head, _tail, i = base.rsplit('-', 2)
-    return f'{head}-{secrets.token_hex(2)}-{i}'
+    return f'{head}-{KD.name_tail()}-{i}'
 
 
 # ---------------------------------------------------------------- машины
@@ -250,6 +250,7 @@ class Node:
         self.last_sign = 0.0
         self.done = 0
         self.info: dict = {}
+        self.api_fail = 0                                # сбоев `instances` подряд
 
     def total_running(self, now: float) -> float:
         return self.running_s + (now - self.run_since if self.run_since is not None else 0.0)
@@ -263,6 +264,10 @@ def quiet(fn):
         except (OSError, ValueError):
             pass
     return wrapped
+
+
+class Halted(Exception):
+    """Пачка остановлена (потолок, --stop, стоп серии), пока ждали образ новой группы: ожидание прерываем ДО `/start` (группа остаётся в stopped — её гасит `launch`)."""
 
 
 class Run:
@@ -382,18 +387,19 @@ class Run:
             self.launch(name, self.tier)
 
     def launch(self, base: str, tier: str) -> None:
-        """Одна группа на тарифе `tier` (выше нижней ступени — имя с суффиксом). Имя занято → другое имя; чужую группу не гасим."""
+        """Одна группа на тарифе `tier` (выше нижней ступени — имя с суффиксом). Имя занято → другое имя; чужую группу не гасим.
+        В `groups.json` (список для `--stop`), `tiers` и `prices` имя попадает только ПОСЛЕ create: занятое чужое имя нигде не остаётся (T-20261205-26, совет 255)."""
         for _try in range(NAME_TRIES):
             name = base if tier == self.tier else KD.tier_suffix(base, tier)
             price = self.prepare(name, tier) if self.prepare else self.price
-            self.prices[name], self.tiers[name] = price, tier
-            self.remember(base)
-            self.created.append(name)
-            ok, why, t_start = self.cloud.create(name)
+            self.created.append(name)                    # в памяти: `stop_all` погасит и недосозданную группу
+            try:
+                ok, why, t_start = self.cloud.create(name)
+            except Halted as exc:                        # --stop/потолок, пока ждали образ: `/start` не слали, группа в stopped
+                ok, why, t_start = False, f'ожидание прервано: {exc}', 0.0
             if why != 'name_conflict':
                 break
             self.created.remove(name)
-            self.remember(base, forget=True)
             self.event(None, f'{name}: имя занято (name_conflict) — чужую группу не трогаю')
             if not self.rename:
                 return
@@ -401,6 +407,8 @@ class Run:
         else:
             self.event(None, f'группу не создал: имя занято {NAME_TRIES} раза подряд')
             return
+        self.remember(base)                              # имя наше (группа могла появиться): теперь его знает `--stop`
+        self.prices[name], self.tiers[name] = price, tier
         if t_start:
             self.billed[name] = [t_start, None]
         if not ok:
@@ -457,8 +465,14 @@ class Run:
         ladder = node.ladder
         if ladder is not None and not ladder.off and node.run_since is None:
             ins = self.cloud.instances(node.name)
-            if ins is None:
+            if ins is None:                              # сбой API: один-два раза ждём; третий подряд — «машины нет» по сторожу NO_MACHINE_S, часы времени идут
+                node.api_fail += 1
+                if node.api_fail >= API_FAIL_MAX:
+                    ladder.holding = False
+                    if now - node.started > NO_MACHINE_S:
+                        self.retire(node, f'API не отвечает ({node.api_fail} сбоев подряд), машины не видно {NO_MACHINE_S / 60:.0f} мин')
                 return
+            node.api_fail = 0
             running = any(i.get('state') == 'running' for i in ins)
             climb = ladder.step(now, ins, None)          # увидела running — выключается до конца группы
             if not running:
@@ -581,12 +595,12 @@ class Run:
             self.step(node)
 
     def serve_while_creating(self) -> None:
-        why = self.limit()
-        if why:                                          # потолок настал, пока ждали образ — работающие гасим сразу
+        why = self.halt or self.limit()
+        if why:                                          # потолок/--stop настал, пока ждали образ — работающие гасим сразу, ожидание прерываем (Halted): `/start` погашенной группе не шлём
             self.halt = why
             for node in self.live():
                 self.retire(node, why)
-            return
+            raise Halted(why)
         self.serve()
 
     def climb(self) -> None:

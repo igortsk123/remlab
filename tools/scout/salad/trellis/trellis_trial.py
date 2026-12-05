@@ -620,9 +620,12 @@ def run_auto(a, MG, BR, **kw) -> int:
 def run_tiers(a, MG, BR, **kw) -> int:
     """`run` по тарифной лестнице (T-20261205-19): цикл общий — `kit_driver.climb_tiers`; итог захода читаем из `summary-*.json`."""
     def once(base: str) -> tuple:
-        rc = run(a, MG, BR, ladder_base=base, **kw)
+        res: dict = {}
+        rc = run(a, MG, BR, ladder_base=base, result=res, **kw)
         if not getattr(a, 'apply', False):
             return rc, {}
+        if (res.get('summary') or {}).get('stopped_by') == 'name_conflict':               # имя занято чужой группой: файла итога нет, `climb_tiers` возьмёт другое имя
+            return rc, res['summary']
         try:
             s = json.load(open(os.path.join(getattr(a, 'out', None) or '', f'summary-trial-{a.model}-{a.suffix}.json'), encoding='utf-8'))
         except (OSError, ValueError):
@@ -667,7 +670,7 @@ class Gateway:
             return -1, {}
 
 
-def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '') -> int:
+def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
     skus = a.skus or [k for k, v in inputs.items() if isinstance(v, dict) and v.get('input_png_sha256')]      # без --skus — весь набор из inputs.json (30 товаров)
@@ -858,11 +861,14 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         return 2
     summary = {'group': name, 'model': a.model, 'image': a.image, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'jobs': [], 'failed': 0,
                'stop_verified': False, 'stopped_by': None, **KD.API_COUNTERS}
+    if result is not None:
+        result['summary'] = summary
     code, resp, _n = KD.api_retry(MG, '', 'POST', body, name, say, sleep, None, summary)       # общий вход: 504 → ищем группу по имени, 503 → повтор; счётчики — в итог (T-20261123-03/1)
     say('POST создание', code, str(resp)[:200] if code >= 300 else 'ok')
     if code >= 300:
-        v = KD.orphan_check(MG, BR, name, say, summary)                                          # create отказал, а группа могла появиться — гасим, сирот не оставляем
-        say('ИТОГ', json.dumps({'group': name, 'stopped_by': f'create_http_{code}', 'stop_verified': True if v is None else v, **{k: summary[k] for k in KD.API_COUNTERS}}, ensure_ascii=False))
+        v = KD.orphan_check(MG, BR, name, say, summary, create_result=(code, resp, _n))          # create отказал, а группа могла появиться — свою сироту гасим; name_conflict с первой попытки — чужая, не гасим (T-20261205-26)
+        summary['stopped_by'] = 'name_conflict' if KD.foreign_conflict(code, resp, _n) else f'create_http_{code}'
+        say('ИТОГ', json.dumps({'group': name, 'stopped_by': summary['stopped_by'], 'stop_verified': True if v is None else v, **{k: summary[k] for k in KD.API_COUNTERS}}, ensure_ascii=False))
         return 1
     ok_stop = False
     os.makedirs(a.out, exist_ok=True)
@@ -1217,7 +1223,7 @@ def main() -> int:
     ap.add_argument('--job-timeout', type=int, default=15)
     ap.add_argument('--post-timeout', type=int, default=0, help='секунд ждать ответ на POST /generate; 0 (по умолчанию) — по размеру тела: base_s + per_mb_s × МБ, не больше max_s '
                     '(`rules/salad-groups.json` → gateway_post). T-178 22.11: шлюз Salad отвечает 76–90+ с на холодной ноде, при зашитых 90 с первое задание сорвалось')
-    ap.add_argument('--suffix', default=time.strftime('%m%d%H%M', time.gmtime()))
+    ap.add_argument('--suffix', default=KD.new_suffix())
     ap.add_argument('--out', default=None, help='папка результатов; по умолчанию — ~/remlab-logs/mesh-models-1118/<модель>/')
     ap.add_argument('--force-out', action='store_true', help='писать, даже если там лежат файлы от другой модели (не нужно)')
     ap.add_argument('--worker-env', action='append', default=[], metavar='ИМЯ=ЗНАЧЕНИЕ', help='pixal3d-tex / mvadapter-i2tex / mvpainter: переменная окружения воркера (повторяемая), только PIXTEX_* (ALLOC_CONF, LOW_VRAM, INFERENCE_MODE, OOM_PROBE512), MVTEX_* (ALLOC_CONF, OFFLOAD), MVP_* (CKPT, LOAD_CPU, STAGE_TIMEOUT, PREFETCH), '
