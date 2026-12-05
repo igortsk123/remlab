@@ -3,10 +3,10 @@
 // TG 1961). «Далее» человека (ключ правки из ссылки) → `go` + журнал правок; задание снова в очереди, воркер строит план с правками.
 
 import { sql } from "drizzle-orm";
-import { KOMNATY_POLYA, type TrialKomnatyDoc, type TrialKomnatyGoIn, type TrialKomnatyPravka } from "@/contracts/trial";
+import { KOMNATY_POLYA, type TrialKomnatyDoc, type TrialKomnatyGoIn, type TrialKomnatyPravka, type TrialOblast } from "@/contracts/trial";
 import { trialKomnatyShow } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
-import { AUTO_GO_REQUEST, chooseByHuman, komnatyAutoGo } from "@/lib/trial/komnaty-auto";
+import { AUTO_GO_REQUEST, chooseByHuman, komnatyAutoGo, ramkaNuzhna } from "@/lib/trial/komnaty-auto";
 import { fence, spentSet } from "@/lib/trial/repo-worker";
 import { saveZadaniya, splitDoc } from "@/lib/trial/repo-zadaniya";
 import { jsonOf, rows } from "@/lib/trial/sql";
@@ -44,7 +44,9 @@ export async function sverkaKomnaty(id: string, whole: TrialKomnatyDoc): Promise
   const prev = jsonOf<TrialKomnatyDoc>(j.komnaty);
   if (prev.rows.map((r) => r.n).join(",") !== doc.rows.map((r) => r.n).join(",")) return { ok: false, status: 422, error: "bad_row" };
   // сверка меняет только подсветку: поля, которые кладёт воркер помимо таблицы («Взято с сайта», T-try-imya-fajla), не теряются
-  const next: TrialKomnatyDoc = doc.sajt == null && prev.sajt != null ? { ...doc, sajt: prev.sajt } : doc;
+  const withSajt: TrialKomnatyDoc = doc.sajt == null && prev.sajt != null ? { ...doc, sajt: prev.sajt } : doc;
+  // и «нужна рамка» (с размером листа) — тоже не теряется: сверка меняет подсветку, не решение «спросить рамку» (`try_etazhi.run_sverka` переносит их сама, здесь — страховка)
+  const next: TrialKomnatyDoc = prev.ramkaNuzhna && !withSajt.ramkaNuzhna ? { ...withSajt, ramkaNuzhna: true, ...(prev.ramkaList ? { ramkaList: prev.ramkaList } : {}) } : withSajt;
   const r = await rows<{ id: string }>(sql`update trial_jobs set komnaty = ${JSON.stringify(next)}::jsonb
       where id = ${id} and komnaty_state = 'wait' and status = 'queued' returning id`);
   if (!r.length) return { ok: false, status: 409, error: "not_waiting" };
@@ -71,10 +73,23 @@ export function needKvartira(doc: TrialKomnatyDoc | null, kvartira: number | und
   return kvartira === undefined && chooseByHuman(doc);
 }
 
+/** Нужна рамка (`doc.ramkaNuzhna`), а «Далее» пришло без неё: сборка вырезала бы чужие квартиры по пустому месту — не принимается (`need_oblast`). */
+export function needOblast(doc: TrialKomnatyDoc | null, oblast: TrialOblast | undefined): boolean {
+  return oblast === undefined && ramkaNuzhna(doc);
+}
+
+/** Рамка принимается, только если её просили (`doc.ramkaNuzhna`) и она целиком в листе (`doc.ramkaList` — размер листа воркера): ни того ни другого сервер
+ *  проверить не может — неизвестный размер не «подходит». Формат (целые ≥ 0, x0<x1, y0<y1) проверил Zod. */
+export function oblastOk(doc: TrialKomnatyDoc | null, oblast: TrialOblast): boolean {
+  const s = doc?.ramkaList;
+  return ramkaNuzhna(doc) && !!s && oblast[2] <= s.w && oblast[3] <= s.h;
+}
+
 export type KomnatyGo ={ ok: true; repeated: boolean } | { ok: false; status: number; error: string };
 
 /** «Далее»: 404 нет · 410 снято · 403 ключ не тот · 409 `not_waiting` (таблицы нет / уже строим с другой отправкой) · 422 правка не к строке
- *  (`bad_row`), квартиры нет на экране (`bad_kvartira`) или квартира не выбрана, а выбрать нужно (`need_kvartira`). */
+ *  (`bad_row`), квартиры нет на экране (`bad_kvartira`), квартира не выбрана, а выбрать нужно (`need_kvartira`), рамка нужна, а её нет (`need_oblast`)
+ *  или рамка вне листа / её не просили (`bad_oblast`). */
 export async function goKomnaty(id: string, inp: TrialKomnatyGoIn): Promise<KomnatyGo> {
   const [j] = await rows<{ edit_key_hash: string | null; status: string; komnaty_state: string | null; komnaty: unknown; komnaty_pravki: unknown }>(
     sql`select edit_key_hash, status, komnaty_state, komnaty, komnaty_pravki from trial_jobs where id = ${id}`);
@@ -89,8 +104,10 @@ export async function goKomnaty(id: string, inp: TrialKomnatyGoIn): Promise<Komn
   const fit = fitDocOf(doc, inp.kvartira);
   if (inp.kvartira !== undefined && !fit) return { ok: false, status: 422, error: "bad_kvartira" };
   if (!pravkiFit(fit, inp.pravki)) return { ok: false, status: 422, error: "bad_row" };
+  if (needOblast(doc, inp.oblast)) return { ok: false, status: 422, error: "need_oblast" };
+  if (inp.oblast !== undefined && !oblastOk(doc, inp.oblast)) return { ok: false, status: 422, error: "bad_oblast" };
   const body = JSON.stringify({ request_id: inp.request_id, pravki: inp.pravki, ...(inp.comment ? { comment: inp.comment } : {}),
-    ...(inp.kvartira !== undefined ? { kvartira: inp.kvartira } : {}) });
+    ...(inp.kvartira !== undefined ? { kvartira: inp.kvartira } : {}), ...(inp.oblast !== undefined ? { oblast: inp.oblast } : {}) });
   const r = await rows<{ id: string }>(sql`update trial_jobs set komnaty_state = 'go', komnaty_pravki = ${body}::jsonb, komnaty_at = now(),
       komnaty_go_at = coalesce(komnaty_go_at, now()), next_run_at = now() where id = ${id} and komnaty_state = 'wait' and status = 'queued' returning id`);
   return r.length ? { ok: true, repeated: false } : { ok: false, status: 409, error: "not_waiting" };

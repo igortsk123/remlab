@@ -669,6 +669,12 @@ const komnatyEkran = z.object({
   /** T-gemini-labels8b (ответ 98б): сколько целых квартир на листе (Gemini labels8b `apartments`; старый ответ — 1). ≥ 2 — страница пишет «несколько квартир». */
   apartments: z.number().int().min(1).max(20).optional(),
 });
+/** Потолок координаты рамки, пикселей листа (лист `pipeline.MAX_SIDE` меньше; запас от мусора). */
+export const KOMNATY_OBLAST_MAX = 100_000;
+const oblastPx = z.number().int().min(0).max(KOMNATY_OBLAST_MAX);
+/** Рамка покупателя `[x0, y0, x1, y1]` в пикселях листа: целые ≥ 0, x0 < x1, y0 < y1 (в пределах листа — проверка `goKomnaty`, `bad_oblast`). */
+export const trialOblast = z.tuple([oblastPx, oblastPx, oblastPx, oblastPx]).refine(([x0, y0, x1, y1]) => x0 < x1 && y0 < y1, { message: "oblast: x0<x1 и y0<y1" });
+export type TrialOblast = z.infer<typeof trialOblast>;
 /** Квартир на листе, между которыми человек выбирает на Э2 (`kvartira-vybor.json: variantov_max`); больше — только строка «несколько квартир». */
 export const KOMNATY_KVARTIR_MAX = 4;
 const kvartiraNomer = z.number().int().min(1).max(20);
@@ -682,6 +688,11 @@ export const trialKomnatyDoc = komnatyEkran.extend({
   /** Ни одна квартира не совпала с общей из объявления (`kvartira-vybor.json: sovpadenie_dolya`, директор 29.11): по умолчанию не выбрано, `kvartira`
    *  нет; страница просит выбрать, «Далее» без `kvartira` — 422 `need_kvartira`. Только вместе с `kvartiry`. */
   vyborNuzhen: z.literal(true).optional(),
+  /** План try-ramka-kvartiry-01 (Ш2): на листе несколько квартир или лишнее — «Далее» без рамки покупателя не принимается (`need_oblast`), таблицу система сама не
+   *  «нажимает» (`komnaty-auto.ts`). Ставит только воркер, и только при включённом `tools/scout/rules/try-ramka.json#enabled` (`try_etazhi.ramka_v_dokument`). */
+  ramkaNuzhna: z.literal(true).optional(),
+  /** Размер листа, в пикселях которого считается рамка (`sheet.png` задания, `source.imageW/H`): по нему «Далее» проверяет, что рамка в пределах листа (`bad_oblast`). */
+  ramkaList: z.object({ w: z.number().int().positive().max(KOMNATY_OBLAST_MAX), h: z.number().int().positive().max(KOMNATY_OBLAST_MAX) }).optional(),
   /** задание Gemini таблицы комнат (владельцу): сервер вынимает при приёме, в сохранённом документе поля нет (`repo-zadaniya.ts`) */
   zadaniya: trialZadaniya.optional(),
 });
@@ -711,6 +722,8 @@ export const trialKomnatyGoIn = z.object({
   comment: z.string().trim().max(KOMNATY_COMMENT_MAX).optional(),
   /** Квартира, выбранная переключателем (есть у документа `kvartiry`): правки — к строкам её экрана, сборка строит её (`worker.py` → `komnaty-kvartira.txt`). */
   kvartira: kvartiraNomer.optional(),
+  /** Рамка покупателя (документ `ramkaNuzhna`): без неё «Далее» — 422 `need_oblast`; за пределами листа — 422 `bad_oblast`. Сохраняется в `komnaty_pravki.oblast`, воркер получает при claim. */
+  oblast: trialOblast.optional(),
 });
 export type TrialKomnatyGoIn = z.infer<typeof trialKomnatyGoIn>;
 /** Шаг вызова модели — поля `generation_steps` (воркер собирает `tools/floorplan/try_trace.py`; ключей и картинок base64 там нет). */
@@ -736,7 +749,7 @@ export const trialWorkerTraceIn = z.object({
 export type TrialWorkerTraceIn = z.infer<typeof trialWorkerTraceIn>;
 /** Что получает воркер при claim (С1): + таблица комнат — `go` с правками после «Далее», иначе null (задание с `wait` не отдаётся). */
 export type TrialClaimedS1 = TrialClaimed & {
-  komnaty: { state: "go" | null; pravki: TrialKomnatyPravka[]; comment?: string; kvartira?: number };
+  komnaty: { state: "go" | null; pravki: TrialKomnatyPravka[]; comment?: string; kvartira?: number; oblast?: TrialOblast };
 };
 /** Вид страницы (С1): + экран Э2 (`wait` — таблица и «Далее», `go` — «Строим план») и номер записи шагов (`/trace N`, Э4). */
 export const trialJobViewS1 = trialJobView.extend({

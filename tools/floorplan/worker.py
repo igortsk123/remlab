@@ -69,6 +69,15 @@ from conveyor import child_failure  # noqa: E402
 VERSION = 'trial-worker/1'
 TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{22}$')       # = lib/token.ts:TOKEN_RE — id задания (и имя папки)
 EXT = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/avif': '.avif', 'application/pdf': '.pdf'}
+OBLAST_FAJL = 'komnaty-oblast.json'      # рамка покупателя `[x0, y0, x1, y1]` в пикселях листа (claim `komnaty.oblast`); нет рамки — файла нет
+
+
+def oblast_iz_claim(km) -> list | None:
+    """`komnaty.oblast` из claim → список из 4 целых (x0<x1, y0<y1, ≥ 0) или None. Не по форме — None (сервер уже проверил; здесь страховка от чужого JSON)."""
+    ob = (km or {}).get('oblast') if isinstance(km, dict) else None
+    if not (isinstance(ob, (list, tuple)) and len(ob) == 4 and all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in ob)):
+        return None
+    return list(ob) if ob[0] < ob[2] and ob[1] < ob[3] else None
 INPUT_MAX = 15 * 1024 * 1024
 STAGES = ('raster', 'labels', 'walls', 'repair', 'export')
 # = contracts/trial.ts:trialRebuildFailCode — коды сбоя пересборки «Обустроить»
@@ -870,6 +879,9 @@ class Worker:
                 (wd / 'komnaty-pravki.json').write_text(json.dumps((job.get('komnaty') or {}).get('pravki') or [], ensure_ascii=False))
                 kvn = (job.get('komnaty') or {}).get('kvartira')   # квартира, выбранная на Э2 (совет 106 § 3.4) → try_etazhi.vybor_cheloveka; пусто — по умолчанию
                 (wd / 'komnaty-kvartira.txt').write_text(str(kvn) if isinstance(kvn, int) and not isinstance(kvn, bool) and kvn >= 1 else '', encoding='utf-8')
+                ob = oblast_iz_claim(job.get('komnaty'))   # рамка покупателя (план try-ramka-kvartiry-01, Ш2): только положить в папку; сборка её пока не читает
+                if ob:
+                    (wd / OBLAST_FAJL).write_text(json.dumps(ob), encoding='utf-8')
                 if (wd / 'error.json').exists():     # повтор сборки в той же папке: отказ прошлой попытки — в сторону, не за новый
                     (wd / 'error.json').replace(wd / f'error-a{lease["attempt"]}-{time.strftime("%H%M%S")}.json')
         limit_s = self.cfg.etazhi_timeout_s if etazhi else self.cfg.job_timeout_s

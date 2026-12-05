@@ -4,7 +4,7 @@
 // attempt < max_attempts, исчерпанные с истёкшей арендой — отдельным UPDATE в failed/lease_lost.
 
 import { sql } from "drizzle-orm";
-import type { TrialClaimedS1, TrialFailIn, TrialHeartbeatIn, TrialKomnatyPravka } from "@/contracts/trial";
+import { trialOblast, type TrialClaimedS1, type TrialFailIn, type TrialHeartbeatIn, type TrialKomnatyPravka } from "@/contracts/trial";
 import { db } from "@/lib/db";
 import { randomToken } from "@/lib/token";
 import { TRIAL_LEASE_SEC } from "@/lib/trial/config";
@@ -39,10 +39,12 @@ type ClaimRow = {
 /** С1 (Э2): после «Далее» — `go` и журнал правок человека; иначе null (задание с `wait` claim не отдаёт — `claimable`). */
 const komnatyOf = (r: ClaimRow): TrialClaimedS1["komnaty"] => {
   const go = r.komnaty_state === "go" && r.komnaty_pravki != null
-    ? jsonOf<{ pravki?: TrialKomnatyPravka[]; comment?: string; kvartira?: unknown }>(r.komnaty_pravki) : null;
+    ? jsonOf<{ pravki?: TrialKomnatyPravka[]; comment?: string; kvartira?: unknown; oblast?: unknown }>(r.komnaty_pravki) : null;
   const comment = go?.comment?.trim();
   const kvartira = Number.isInteger(go?.kvartira) && (go?.kvartira as number) >= 1 ? (go?.kvartira as number) : undefined;   // выбор квартиры на Э2 (§ 3.4)
-  return { state: r.komnaty_state === "go" ? "go" : null, pravki: go?.pravki ?? [], ...(comment ? { comment } : {}), ...(kvartira ? { kvartira } : {}) };
+  const ob = trialOblast.safeParse(go?.oblast);                      // рамка покупателя (план try-ramka-kvartiry-01, Ш2): нет или не по форме — поля в ответе нет
+  return { state: r.komnaty_state === "go" ? "go" : null, pravki: go?.pravki ?? [], ...(comment ? { comment } : {}), ...(kvartira ? { kvartira } : {}),
+    ...(ob.success ? { oblast: ob.data } : {}) };
 };
 
 /** Одно задание под аренду. Выбор — СКАЛЯРНЫМ подзапросом `where id = (select … skip locked limit 1)`: он выполняется один раз
