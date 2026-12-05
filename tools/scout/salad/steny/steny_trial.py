@@ -41,8 +41,14 @@ PORT = 8000
 PREFIX = 'trial-steny'
 WORKER = os.path.join(HERE, 'worker_steny.py')
 SETI = os.path.join(HERE, 'seti.py')
-NAMED_VARIANTS = ('full', 't512', 'g1024')                         # те же имена, что seti.VARIANTS (сторож — tests_steny.py)
-NETS = ('mitunet', 'openbim')
+NAMED_VARIANTS = ('full', 't512', 'g1024', 'L768', 'L1024')        # те же имена, что seti.VARIANTS (сторож — tests_steny.py)
+NETS = ('mitunet', 'openbim', 'cubicasa')
+LONG_VARIANTS = ('L768', 'L1024')                                  # только cubicasa; остальные — только mitunet/openbim
+ARGMAX_NETS = ('openbim', 'cubicasa')
+
+
+def fits(net: str, variant: str) -> bool:
+    return (net == 'cubicasa') == (variant in LONG_VARIANTS)
 
 
 def thr_name(t) -> str:
@@ -80,8 +86,8 @@ class Pool:
             with open(path, 'rb') as f:
                 data = f.read()
             for net in nets:
-                ths = [t for t in thr if t != 'argmax' or net == 'openbim']
-                for v in variants:
+                ths = [t for t in thr if t != 'argmax' or net in ARGMAX_NETS]
+                for v in (x for x in variants if fits(net, x) and ths):
                     h = hashlib.sha256(data + json.dumps([net, v, ths]).encode()).hexdigest()[:10]
                     tid = f'{net}-{v}-{name}-{h}'
                     if tid not in have:
@@ -366,7 +372,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument('--add', default='', help='добавить в пул листы из tsv «имя<TAB>путь»')
     ap.add_argument('--nets', default=','.join(NETS))
     ap.add_argument('--variants', default='full', help=f'из {",".join(NAMED_VARIANTS)}')
-    ap.add_argument('--thr', default='0.5', help='пороги через запятую; argmax — только openbim')
+    ap.add_argument('--thr', default='0.5', help='пороги через запятую; argmax — только openbim и cubicasa (у cubicasa это и есть маска r5)')
     ap.add_argument('--status', action='store_true')
     ap.add_argument('--chunk', type=int, default=12, help='заданий в порции одной машины')
     ap.add_argument('--npz', action='store_true', help='класть ещё и prob.npz (float16)')

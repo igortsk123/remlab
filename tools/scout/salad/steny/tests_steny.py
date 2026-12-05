@@ -55,6 +55,10 @@ pool.add(sheets, ['mitunet'], ['g1024'], [0.5])
 one = pool.claim(2, 3)
 ok(sum(t['net'] == 'mitunet' for t in one) in (1, 2) and any(t['variant'] == 'g1024' for t in one), 'пул: добавленная на ходу гипотеза получает машину сразу; сети — поровну')
 pool.release(pool.tasks())
+cc = ST.Pool(os.path.join(T, 'pool-cc'))
+ok(cc.add(sheets, ['mitunet', 'cubicasa'], ['full', 'L1024'], [0.5, 'argmax']) == 6 and sorted({(t['net'], t['variant']) for t in cc.tasks()}) == [('cubicasa', 'L1024'), ('mitunet', 'full')],
+   'пул: варианты своей сети (cubicasa — L…, остальные — окна), чужие пары не создаются')
+ok(all('argmax' in t['thr'] for t in cc.tasks() if t['net'] == 'cubicasa'), 'пул: argmax у cubicasa')
 t0 = pool.tasks()[0]
 pool.fail(t0, 'x')
 ok(pool.state(t0) == 'pending', 'пул: один отказ — ещё повтор')
@@ -127,7 +131,8 @@ else:
     ok(tuple(seti.VARIANTS) == ST.NAMED_VARIANTS and tuple(seti.WEIGHTS) == ST.NETS, 'имена вариантов и сетей у драйвера и воркера одни')
     rgb = np.random.default_rng(1).integers(0, 255, (700, 1300, 3), np.uint8)
     one_fn = lambda model, net, crop, device: np.full((1, 512, 512), 0.7, np.float32)  # noqa: E731
-    for name, v in seti.VARIANTS.items():
+    ok(all((v['mode'] in seti.MODES[n]) == ST.fits(n, name) for name, v in seti.VARIANTS.items() for n in seti.WEIGHTS), 'какой вариант какой сети — одинаково у драйвера и воркера')
+    for name, v in ((k, x) for k, x in seti.VARIANTS.items() if x['mode'] != 'long'):
         p = seti.predict(None, 'mitunet', rgb, v, 'cpu', fn=one_fn)
         ok(p.shape == (1, 700, 1300) and np.allclose(p, 0.7, atol=1e-4), f'сборка «{name}»: размер листа, постоянная вероятность не меняется на швах')
     probs = np.zeros((4, 2, 2), np.float32)
@@ -151,9 +156,12 @@ else:
         p = os.path.join(T, 'live.png')
         cv2.imwrite(p, rgb)
         live.add([('live', p)], ['mitunet', 'openbim'], ['full', 'g1024'], [0.5])
-        a = ST.parser().parse_args(['--out', live.root, '--local', '--weights', weights, '--max-min', '10'])
+        live.add([('live', p)], ['cubicasa'], ['L768'], [0.5, 'argmax'])
+        a = ST.parser().parse_args(['--out', live.root, '--local', '--weights', weights, '--max-min', '15'])
         rc = ST.run_local(a, live)
-        ok(rc == 0 and all(r['done'] == 1 for r in live.counts().values()), f'воркер по HTTP с настоящими весами (CPU): 4 задания из 4 готовы {live.counts()}')
+        ok(rc == 0 and len(live.counts()) == 5 and all(r['done'] == 1 for r in live.counts().values()), f'воркер по HTTP с настоящими весами (CPU): 5 заданий из 5 готовы {live.counts()}')
+        am = cv2.imread(os.path.join(live.root, 'cubicasa-L768', 'argmax', 'live.png'), cv2.IMREAD_GRAYSCALE)
+        ok(am is not None and am.shape == (700, 1300) and set(np.unique(am)) <= {0, 255}, 'cubicasa: маска argmax 0/255 размером листа')
         mk = cv2.imread(os.path.join(live.root, 'openbim-full', 't050', 'live.png'), cv2.IMREAD_GRAYSCALE)
         ok(mk is not None and mk.shape == (700, 1300) and set(np.unique(mk)) <= {0, 255}, 'маска 0/255 размером листа')
 

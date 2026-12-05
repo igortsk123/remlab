@@ -1,4 +1,4 @@
-# ОБРАЗ SALAD «МАСКА СТЕН» (T-20261205-18): PyTorch+CUDA + smp/timm/opencv + веса MitUNet и OpenBIM M2-DA слоями. Карта — RTX 3090, тариф low.
+# ОБРАЗ SALAD «МАСКА СТЕН» (T-20261205-18): PyTorch+CUDA + smp/timm/opencv + веса MitUNet, OpenBIM M2-DA и CubiCasa5k слоями. Карта — RTX 3090, тариф low.
 # Правила набора (Dockerfile.kit-template): основа — по digest (ADR-0137); веса в образе отдельными слоями; сжатый образ ≪ 35 ГиБ (здесь ≈4–5 ГиБ);
 # воркер и код сетей в образ НЕ запекаем — едут в env группы (kit_worker.bundle): правка варианта образ не пересобирает.
 # Контекст сборки — эта папка (CI: .github/workflows/build-steny-maska.yml).
@@ -15,6 +15,8 @@ COPY prepare_weights.py /opt/prepare_weights.py
 # веса: каждый файл своим слоем, sha256 сверяется при сборке
 RUN python /opt/prepare_weights.py /opt/weights mitunet
 RUN python /opt/prepare_weights.py /opt/weights openbim
+# CubiCasa5k: веса (Google Drive из их README) + код модели на закреплённом коммите → /opt/weights/cubicasa_src
+RUN python /opt/prepare_weights.py /opt/weights cubicasa
 ENV STENY_WEIGHTS=/opt/weights
 ARG GIT_SHA=unknown
 RUN printf 'steny-maska image\ncommit=%s\n' "$GIT_SHA" > /opt/BUILD_INFO_STENY.txt

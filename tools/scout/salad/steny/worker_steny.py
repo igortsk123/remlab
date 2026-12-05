@@ -2,7 +2,7 @@
 """ВОРКЕР SALAD «МАСКА СТЕН» (T-20261205-18). Общий набор — `kit_worker`; сети — модуль `seti` (оба едут в env группы). В образе только библиотеки и веса (`STENY_WEIGHTS`).
 
 Одно задание = один лист × сеть × вариант (очередь на ноде — один поток на видеокарту).
-  POST /jobs  {job_id, img_b64 (PNG/JPEG), net: mitunet|openbim, variant: имя из seti.VARIANTS или словарь, thr: [0.5, …, 'argmax'], npz: bool} → 202
+  POST /jobs  {job_id, img_b64 (PNG/JPEG), net: mitunet|openbim|cubicasa, variant: имя из seti.VARIANTS или словарь, thr: [0.5, …, 'argmax'], npz: bool} → 202
   GET  /jobs  → {jobs: [{job_id, status, error, wall_s, infer_s, peak_vram_mb, size, bytes, sha256}], total, queued, running, done, failed}
   GET  /jobs/<id>/result → zip: mask-<порог>.png (0/255, размер листа), prob.png (вероятность стены ×255), meta.json, [prob.npz]"""
 from __future__ import annotations
@@ -39,13 +39,15 @@ def parse_job(b: dict, seti) -> dict:
         raise ValueError(f'net: один из {sorted(seti.WEIGHTS)}')
     v = b.get('variant')
     v = seti.VARIANTS.get(v) if isinstance(v, str) else v
-    if not isinstance(v, dict) or v.get('mode') not in ('full', 'tile'):
-        raise ValueError(f'variant: имя из {sorted(seti.VARIANTS)} или словарь с mode full|tile')
+    if not isinstance(v, dict) or v.get('mode') not in seti.MODES[net]:
+        raise ValueError(f'variant: имя из {sorted(seti.VARIANTS)} или словарь; для {net} режимы {seti.MODES[net]}')
     if v['mode'] == 'tile' and not (64 <= int(v.get('win', 0)) <= 4096 and 0 <= int(v.get('overlap', -1)) < int(v['win'])):
         raise ValueError('tile: win 64…4096, overlap 0…win-1')
+    if v['mode'] == 'long' and not 256 <= int(v.get('L', 0)) <= 2048:
+        raise ValueError('long: L 256…2048')
     thr = b.get('thr') or [0.5]
-    if not (isinstance(thr, list) and 1 <= len(thr) <= 8 and all((t == 'argmax' and net == 'openbim') or (isinstance(t, (int, float)) and 0 < t < 1) for t in thr)):
-        raise ValueError('thr: список порогов 0…1 (для openbim ещё "argmax")')
+    if not (isinstance(thr, list) and 1 <= len(thr) <= 8 and all((t == 'argmax' and net in seti.ARGMAX_NETS) or (isinstance(t, (int, float)) and 0 < t < 1) for t in thr)):
+        raise ValueError('thr: список порогов 0…1 (для openbim и cubicasa ещё "argmax")')
     img = base64.b64decode(str(b.get('img_b64') or ''), validate=True)
     if not (img[:8] == b'\x89PNG\r\n\x1a\n' or img[:3] == b'\xff\xd8\xff'):
         raise ValueError('img_b64: PNG или JPEG')
@@ -56,10 +58,10 @@ def run_one(job: dict, seti, model, device: str, on_tile=None) -> tuple[bytes, d
     """Лист → zip результата и мета. Чистая работа без HTTP — её же гоняет проверка в образе."""
     import cv2
     import numpy as np
-    im = cv2.imdecode(np.frombuffer(job['img'], np.uint8), cv2.IMREAD_COLOR)
-    if im is None:
+    rgb = seti.decode(job['img'], job['net'])
+    if rgb is None:
         raise ValueError('картинка не читается')
-    h, w = im.shape[:2]
+    h, w = rgb.shape[:2]
     if max(h, w) > MAX_SIDE:
         raise ValueError(f'лист {w}×{h} больше {MAX_SIDE}')
     cuda = device.startswith('cuda')
@@ -67,7 +69,7 @@ def run_one(job: dict, seti, model, device: str, on_tile=None) -> tuple[bytes, d
         import torch
         torch.cuda.reset_peak_memory_stats()
     t0 = time.time()
-    p = seti.predict(model, job['net'], cv2.cvtColor(im, cv2.COLOR_BGR2RGB), job['variant'], device, on_tile=on_tile)
+    p = seti.predict(model, job['net'], rgb, job['variant'], device, on_tile=on_tile)
     infer = time.time() - t0
     meta = {'net': job['net'], 'variant': job['variant'], 'thr': job['thr'], 'size': [w, h], 'infer_s': round(infer, 3), 'device': device, 'share': {}}
     if cuda:
