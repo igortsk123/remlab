@@ -179,8 +179,9 @@ def test_vkl_s_poiskom_zamenyaet_ocenku_mesta(tmp_path, monkeypatch):
     novoe = {'verdict': 'проверено', 'guard': {'исход': 'готово'}, 'overlay': {'overlay_status': 'легло'}, 'do': {}}
     zvali = []
     monkeypatch.setattr(tp, 'po_mestu', lambda ctx, plan, sheet2, fit: (zvali.append((plan, sheet2, fit)), novoe)[1])
+    monkeypatch.setattr(tp, 'snimok_ne_repo', lambda vdir: [])
     col = json.loads(json.dumps(col_do))
-    te.proverki_po_mestu(SimpleNamespace(shagi={}), col, PT, switch=_vkl(tmp_path))
+    te.proverki_po_mestu(SimpleNamespace(shagi={}, vdir=tmp_path), col, PT, switch=_vkl(tmp_path))
     assert zvali == [('/net/plan.json', '/net/list.png', FIT)]
     assert col == dict(col_do, verdict='проверено', guard={'исход': 'готово'}, overlay={'overlay_status': 'легло'})
     assert te.human_guard(col['verdict'], col['guard'])['state'] == 'ready' and te.human_guard(col_do['verdict'], col_do['guard'])['state'] == 'fix'
@@ -193,6 +194,47 @@ def test_sboj_povtora_ostavlyaet_prezhnie_proverki(tmp_path, monkeypatch, sboj):
             raise RuntimeError('нет cv2')
         return 'счёт не вышел'
     monkeypatch.setattr(tp, 'po_mestu', f)
+    monkeypatch.setattr(tp, 'snimok_ne_repo', lambda vdir: [])
     col = json.loads(json.dumps(col_do))
-    te.proverki_po_mestu(SimpleNamespace(shagi={}), col, PT, switch=_vkl(tmp_path))
+    te.proverki_po_mestu(SimpleNamespace(shagi={}, vdir=tmp_path), col, PT, switch=_vkl(tmp_path))
     assert col == col_do
+
+
+# ── снимок = репо (совет 237 § 3) ─────────────────────────────────────────────────────────────────────────────
+
+def _svezhij_snimok(d: Path) -> Path:
+    """снимок так, как его кладёт сборщик: файлы `REPO_MAP` из репо + правки путей."""
+    sys.path.append(str(ROOT / 'tools' / 'ops'))
+    import make_snapshot_sha as sborshchik
+    import make_snapshot_sha_pravki as pravki
+    for src, dst in sborshchik.REPO_MAP:
+        p = d / dst
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(pravki.apply(dst, (ROOT / src).read_text(encoding='utf-8'), str(d.resolve())), encoding='utf-8')
+    return d
+
+
+def test_svezhij_snimok_sovpadaet_chtenie_ne_v_schet(tmp_path):
+    d = _svezhij_snimok(tmp_path / 'snap')
+    assert tp.snimok_ne_repo(d) == []
+    (d / 'plan_to_result.py').write_text('drugoe', encoding='utf-8')            # переходник сайта и чтение — не проверки
+    assert tp.snimok_ne_repo(d) == []
+    (d / 'overlay_status_config.json').write_text('{}', encoding='utf-8')       # выключатель в снимке не тот, что в репо
+    (d / 'privyazka.py').rename(d / 'privyazka.net')
+    assert tp.snimok_ne_repo(d) == ['overlay_status_config.json', 'privyazka.py']
+
+
+def test_staryj_snimok_i_vkl_stop_strokoj(tmp_path, monkeypatch):
+    d = _svezhij_snimok(tmp_path / 'snap')
+    p = d / 'storozh.py'
+    novyj = p.read_text(encoding='utf-8')
+    assert "'ст_по'" in novyj
+    p.write_text(novyj.replace("'ст_по'", "'net_takogo'"), encoding='utf-8')    # сторож без «Ст по первому проходу»
+    zhurnal = []
+    monkeypatch.setattr(te, 'log', zhurnal.append)
+    monkeypatch.setattr(tp, 'po_mestu', _nelzya)
+    col = json.loads(json.dumps(col_do))
+    ctx = SimpleNamespace(shagi={}, vdir=d)
+    te.proverki_po_mestu(ctx, col, PT, switch=_vkl(tmp_path))
+    assert col == col_do and ctx.shagi == {}
+    assert len(zhurnal) == 1 and 'СТОП' in zhurnal[0] and 'storozh.py' in zhurnal[0] and 'сбой' not in zhurnal[0], zhurnal

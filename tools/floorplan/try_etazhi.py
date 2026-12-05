@@ -2948,7 +2948,8 @@ def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = Non
     """T-20261204-68 Б2 (совет 230): все проверки, зависящие от места, читают статус той привязки, по которой показан план. Только при принятом поиске формы
     (`pt['mesto']` из `podtyazhka_sten`): сторож («Нал», ворота П1–П3, «Ст», флажок площади — `try_polnyj.po_mestu`, план тот же, что в первый раз) повторяется по найденному
     положению: мерится план до подтяжки, под который искали место, `col['guard']`, `col['overlay']`, `col['verdict']` заменяются — их берут `human_guard` и `celostnost_plana`. Шаги не переставлены. Выключатель
-    `try-po-mestu.json#po_mestu.enabled` ВЫКЛ или поиска нет — ничего не читает, не пишет и `col` не трогает. Любой сбой — строка в журнал, проверки первого прохода остаются."""
+    `try-po-mestu.json#po_mestu.enabled` ВЫКЛ или поиска нет — ничего не читает, не пишет и `col` не трогает. Любой сбой — строка в журнал, проверки первого прохода остаются.
+    Модули проверок в снимке не те, что в репо (`try_polnyj.snimok_ne_repo`, совет 237 § 3) — СТОП строкой в журнал: повтор не делается, а не считается старым кодом."""
     mesto = (pt or {}).get('mesto')
     if not mesto:
         return
@@ -2956,6 +2957,10 @@ def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = Non
         if json.loads(Path(switch or PO_MESTU_RULES).read_text(encoding='utf-8'))['po_mestu'].get('enabled') is not True:
             return
         import try_polnyj
+        raznye = try_polnyj.snimok_ne_repo(ctx.vdir)
+        if raznye:
+            log('проверки по найденному положению: СТОП — снимок %s ≠ репо (%s): повтор не делается, остаются прежние; нужен свежий снимок' % (Path(ctx.vdir).name, ', '.join(raznye)))
+            return
         with zamer(ctx, 'po_mestu'):
             r = try_polnyj.po_mestu(ctx, mesto['plan'], mesto['sheet2'], mesto['fit'])
         if isinstance(r, str):

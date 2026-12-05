@@ -62,6 +62,32 @@ def outside_modules(snap: str) -> list:
     return out
 
 
+SNIMOK_NE_PROVERKI = ('plan_to_result.py', 'planwalk-src/repo/docs/PROMPT.md', 'run_sb100.agent.py')   # переходник сайта и чтение — проверки их не исполняют
+
+
+def snimok_ne_repo(vdir, repo: Path | None = None) -> list:
+    """T-20261204-68 (совет 237 § 3): модули проверок в снимке `vdir`, не совпадающие с репо (пути внутри снимка); пусто — совпали все. Снимок исполняет СВОИ копии: правка в репо
+    без нового снимка молча не работает (повтор по месту посчитал бы «Ст» по-старому). Состав — `REPO_MAP` сборщика, сравнение — как собирает он: файл репо + правки путей."""
+    repo = Path(repo or HERE.parents[1])
+    ops = str(HERE.parent / 'ops')
+    if ops not in sys.path:
+        sys.path.append(ops)
+    import make_snapshot_sha as sborshchik
+    import make_snapshot_sha_pravki as pravki
+    vdir = os.path.realpath(vdir)
+    raznye = []
+    for src, dst in sborshchik.REPO_MAP:
+        if dst in SNIMOK_NE_PROVERKI:
+            continue
+        try:
+            zhdyom = pravki.apply(dst, (repo / src).read_text(encoding='utf-8'), vdir)
+            if Path(vdir, dst).read_text(encoding='utf-8') != zhdyom:
+                raznye.append(dst)
+        except (OSError, UnicodeError, pravki.PravkaError):
+            raznye.append(dst)
+    return raznye
+
+
 def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = None, out: str = 'polnyj', mesto: tuple | None = None) -> dict:
     """Полный путь снимка на одном листе по ответу агента `<run>/<sid>/opus/plan.json` → itog (и файлы в `<run>/<sid>/opus/polnyj/`).
     Цепочка и окружение — копия `pereschet_snimkom.py` (путь `polnyj`); отличие одно: вход — рабочая папка /try, а не сохранённый прогон экзамена.
