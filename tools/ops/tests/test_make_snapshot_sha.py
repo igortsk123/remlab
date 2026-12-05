@@ -412,6 +412,96 @@ def test_privyazka_from_repo(two_runs):
     assert r.stdout.splitlines()[0] == str(dest / "privyazka.py"), r.stdout
 
 
+# ── T-20261204-70: файл, переехавший в снимке, находит всё, что грузит по пути ──────────────────────────────
+
+def _plan_iz_snimka(dest):
+    return {str(p.relative_to(dest)): (p.read_bytes(),) for p in dest.rglob("*") if p.is_file()}
+
+
+def _repo_set():
+    out = subprocess.run(["git", "-C", str(REPO), "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", head_sha()], capture_output=True, text=True, check=True,
+                         stdin=subprocess.DEVNULL).stdout
+    return set(out.splitlines())
+
+
+def test_path_refs_vidit_vse_formy():
+    """как модули этажей строят путь от своего места; путь не от __file__ и папки — не в счёт"""
+    import make_snapshot_sha as B
+
+    src = (
+        "import os, importlib.util\n"
+        "from pathlib import Path\n"
+        "HERE = os.path.dirname(os.path.abspath(__file__))\n"
+        "P = Path(__file__).resolve().parent\n"
+        "A = os.path.join(HERE, '..', '..', 'scout', 'rules', 'a.json')\n"
+        "B = P / 'rules' / 'b.json'\n"
+        "C = (os.path.join(HERE, 'c.json'), os.path.join(HERE, 'x', 'c.json'))\n"
+        "def f():\n"
+        "    sp = importlib.util.spec_from_file_location('d', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'd.py'))\n"
+        "    sq = importlib.util.spec_from_file_location('e', P.parent / 'e.py')\n"
+        "    open(os.path.dirname(__file__) + '/g.txt')\n"
+        "    q = Path(__file__).parents[1] / 'h.json'\n"
+        "    r = P.joinpath('i.json')\n"
+        "    ne = (os.path.join('/etc', 'z.json'), os.path.join(HERE, 'papka'), Path(f.__file__) / 'y.json', os.path.join(HERE, imya, 'v.json'))\n")
+    assert B.path_refs(src) == {"../../scout/rules/a.json", "rules/b.json", "c.json", "x/c.json", "d.py", "../e.py", "g.txt", "../h.json", "i.json"}
+
+
+def test_zagruzki_po_puti_vidny_v_snimke(two_runs):
+    """всё, что переехавшие модули грузят по пути и что есть в репо, лежит в собранном снимке; −контроль: убрать любой из трёх файлов задачи — потеря названа"""
+    import make_snapshot_sha as B
+
+    plan, repo, rmap = _plan_iz_snimka(two_runs[0]), _repo_set(), B.REPO_MAP + B.FLOORPLAN_MAP
+    assert B.poteri_po_puti(rmap, plan, repo) == []
+    for net, kto in (("okno_lodzhiya.py", "neutral_names.py"), ("rules/nomera.json", "kruzhki.py"), ("floorplan/apartment_cut_rules.json", "floorplan/apartment_cut.py"),
+                     ("tools/scout/rules/okno-lodzhiya.json", "okno_lodzhiya.py")):
+        poteri = B.poteri_po_puti(rmap, {k: v for k, v in plan.items() if k != net}, repo)
+        assert len(poteri) == 1 and poteri[0].startswith(kto + " ") and net.split("/")[-1] in poteri[0], (net, poteri)
+
+
+def test_bez_stroki_okno_sborka_otkazyvaet(world):
+    """−контроль на живом пути: тот же сборщик без строки okno_lodzhiya.py — ОТКАЗ и снимка нет (до T-70 собирал, а задания /try падали FileNotFoundError)"""
+    dest = world.root / "out-okno" / "snap"
+    code = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import make_snapshot_sha as B; "
+            "B.REPO_MAP = [r for r in B.REPO_MAP if r[1] != 'okno_lodzhiya.py']; sys.exit(B.main())")
+    r = subprocess.run([sys.executable, "-I", "-c", code, str(OPS), head_sha(), str(dest), "--repo", str(REPO), "--base-2234", str(world.b34), "--base-2105", str(world.b05),
+                        "--list", str(world.tsv), "--bez-pravok", "--ne-dlya-vklyucheniya"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
+    assert r.returncode == 1 and "ОТКАЗ · загрузка по пути" in r.stdout and "okno_lodzhiya.py" in r.stdout, r.stdout + r.stderr
+    assert not dest.exists()
+
+
+# комната без своего окна, лоджия с окном, дверь из комнаты в лоджию (м)
+_LODZHIYA = ("import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import neutral_names as N; "
+             "w = lambda i, y: {'id': i, 'from': [0, y], 'to': [5, y]}; "
+             "lv = {'rooms': [{'name': 'Комната', 'polygon': [[0, 1.5], [5, 1.5], [5, 5.5], [0, 5.5]]}, {'name': 'Лоджия', 'polygon': [[0, 0], [5, 0], [5, 1.5], [0, 1.5]]}], "
+             "'walls': [w('a', 0), w('b', 1.5)], "
+             "'openings': [{'type': 'window', 'wall': 'a', 'offset': 1.75, 'width': 1.5}, {'type': 'door', 'wall': 'b', 'offset': 0.6, 'width': 0.8}]}; "
+             "f = N.room_facts({'units': 'm'}, lv); print(f['rooms'][0]['window'], N._okno().__file__, N._okno().RULES_PATH, sep='\\n')")
+
+
+def _okno_v_snimke(snap):
+    r = subprocess.run([sys.executable, "-I", "-c", _LODZHIYA, str(snap)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    assert r.returncode == 0, r.stderr
+    window, modul, pravila = r.stdout.splitlines()
+    assert modul == str(snap / "okno_lodzhiya.py") and pravila == str(snap / "tools/scout/rules/okno-lodzhiya.json"), (modul, pravila)
+    return window
+
+
+def test_okno_cherez_lodzhiyu_iz_snimka(two_runs, tmp_path):
+    """neutral_names из КОРНЯ снимка (python -I) грузит правило и его выключатель из снимка; выключатель ВЫКЛ в снимке → правило не работает (до T-70 было ВКЛ всегда)"""
+    dest = two_runs[0]
+    assert _okno_v_snimke(dest) == "True"
+    snap = tmp_path / "snap"
+    for rel in ("neutral_names.py", "okno_lodzhiya.py", "tools/scout/rules/okno-lodzhiya.json"):
+        (snap / rel).parent.mkdir(parents=True, exist_ok=True)
+        (snap / rel).write_bytes((dest / rel).read_bytes())
+    assert _okno_v_snimke(snap) == "True"
+    sw = snap / "tools/scout/rules/okno-lodzhiya.json"
+    text = sw.read_text(encoding="utf-8")
+    assert '"enabled": true' in text
+    sw.write_text(text.replace('"enabled": true', '"enabled": false'), encoding="utf-8")
+    assert _okno_v_snimke(snap) == "False"
+
+
 def test_bez_yavnogo_klyucha_ne_sobiraet(world):
     """совет 192: пока часть файлов берётся не из репо, снимок «для включения» не собирается — только с явным ключом"""
     d = world.root / "out7" / "snap"

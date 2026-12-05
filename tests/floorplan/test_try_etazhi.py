@@ -472,6 +472,29 @@ def refusal_chain(tmp, calls, l6=L6_NO, kod=KOD_NE):
     return ch
 
 
+@pytest.mark.parametrize('kind, est', [('render_3d', True), ('floor_plan', False), ('photo_of_floor_plan', False), (None, False)])
+def test_job_flag_sheet_3d_po_vidu_ot_chitatelya(tmp_path, sheet, monkeypatch, kind, est):
+    """try-mesto-plana-01 Ш0б: читатель сказал «3D-картинка» → флаг итога (тур покажет полосу «загрузите 2D-план»); другой вид или вид не прочитан — как без признака."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    monkeypatch.setattr(te, '_komnaty_ocr', lambda c, run=True: None)
+    l6 = {'plan': 'yes', 'rooms': [], 'dims': [], 'totals': [], **({'kind': kind} if kind else {})}
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, refusal_chain(tmp_path, [], l6=l6, kod={'ne_plan': False, 'photo': False, 'why': ''})) == 0
+    wd = Path(a.workdir)
+    assert json.loads((wd / 'komnaty.json').read_text(encoding='utf-8'))['chitatel_plan']['kind'] == kind     # признак действительно прошёл через чтение
+    flags = json.loads((wd / 'result.json').read_text(encoding='utf-8'))['flags']
+    assert ('sheet_3d' in flags) is est and 'etazhi_reader' in flags
+
+
+@pytest.mark.parametrize('tekst', [None, '{не json', '[]', '{}', '{"chitatel_plan": null}', '{"chitatel_plan": "render_3d"}', '{"chitatel_plan": {"kind": null}}'])
+def test_list_3d_ne_prochitalos_znachit_net(tmp_path, tekst):
+    if tekst is not None:
+        (tmp_path / 'komnaty.json').write_text(tekst, encoding='utf-8')
+    assert te.list_3d(tmp_path) is False
+    (tmp_path / 'komnaty.json').write_text('{"chitatel_plan": {"kind": "render_3d"}}', encoding='utf-8')       # + контроль: тот же читатель на годном файле — да
+    assert te.list_3d(tmp_path) is True
+
+
 def test_job_ne_plan_phase_komnaty_ekran_otkaza_bez_agenta(tmp_path, sheet, monkeypatch):
     """T-try-ne-plan: два голоса «не план» → фаза komnaty отдаёт экран отказа (задание ждёт человека), агент и машина рендера не нужны."""
     monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
