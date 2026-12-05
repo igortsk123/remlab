@@ -2,9 +2,11 @@
 workstream: ops
 slug: conveyor-guards-01
 title: Предохранители конвейера — ручные правки и обходы пресекаются автоматически
-status: in_progress
+status: partial
+pause_reason: без движения с 20.11; фокус владельца — П1 /try (подтяжка стен, TG 3402/3416); предохранители частично живут в prepush/rule_switch_guard/conveyor_check
+resume_trigger: директор вернёт в очередь (свободный рабочий без П1) или владелец попросит; тогда сверить, что уже закрыто prepush и стражем правил
 created: 2026-11-12
-updated: 2026-11-20
+updated: 2026-12-05
 completed:
 ---
 

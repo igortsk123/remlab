@@ -2,9 +2,11 @@
 workstream: mesh
 slug: painted-to-rt-01
 title: Крашеные модели → лёгкая копия для сайта (/rt/), порог ≤5 МБ как правило-данные, автопроверка П-4
-status: in_progress
+status: partial
+pause_reason: без движения с 20.11; фокус владельца — П1 /try (подтяжка стен, TG 3402/3416); покраска v3 (paint-photo-fill-01) сменила путь крашеных моделей
+resume_trigger: владелец вернёт трек мешей; тогда сверить с plans/paint-photo-fill-01.md, не сделано ли там
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-12-05
 completed:
 plan_kind: sub
 parent_plan: mesh-type-rules-01

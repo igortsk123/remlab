@@ -3,12 +3,14 @@ title: Проба открытых генераторов мешей проти�
 tier: 2
 topic: mesh-models-trial
 scope: Проба открытых генераторов мешей против Hunyuan3D 2.1 — 30 одинаковых товаров на каждую модель (TG 2064); по 20 кадров на товар-модель
-updated: 2026-11-20
-status: in_progress
+updated: 2026-12-05
+status: partial
+pause_reason: без движения с 20.11; фокус владельца — П1 /try (подтяжка стен, TG 3402/3416); трек мешей ждёт
+resume_trigger: владелец вернёт трек мешей; тогда сверить с plans/paint-photo-fill-01.md и mesh-type-rules-01, не устарел ли протокол
 plan_kind: subplan
 parent_plan: MASTER-cost-first
 source: manual
-review_after: 2026-11-28
+review_after: 2026-12-19
 ---
 
 # Проба открытых генераторов мешей (П1.91, владелец TG 1983–1987)

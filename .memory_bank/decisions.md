@@ -9,7 +9,7 @@ source: manual
 status: stable
 source_of_truth: canonical
 last_verified: 2026-09-05
-review_after: 2026-12-04
+review_after: 2026-12-19
 ---
 
 # Decisions — индекс ADR

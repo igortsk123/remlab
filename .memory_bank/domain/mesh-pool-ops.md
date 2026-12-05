@@ -3,12 +3,12 @@ tier: 2
 topic: mesh-pool-ops
 scope: Эксплуатация пула Salad — регламент подъёма/остановки, замеры темпа и цены, разбор остановок 04–05.09
 tier1: ../core/mesh-pool.md
-updated: 2026-11-24
+updated: 2026-12-05
 importance: med
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-11-26
+last_verified: 2026-12-05
 ---
 
 # Пул нод Salad — эксплуатация (Tier 2)
@@ -27,7 +27,7 @@ last_verified: 2026-11-26
 8. 12.11: проба 0/3 — открытая автоволна и таймер разбора
 
 ## 1. Регламент
-- **Правила групп** — `tools/scout/rules/salad-groups.json`: тариф (у групп мешей low/batch, у выключенных групп рендера `render-*` — high/medium; по правилу владельца с 24.11 — только `low`, TG 2626; код ещё не приведён), окно, цена;
+- **Правила групп** — `tools/scout/rules/salad-groups.json`: тариф (у групп мешей low/batch, у выключенных групп рендера `render-*` — high/medium; по правилу владельца с 24.11 — только `low`, TG 2626; код приведён: `tools/scout/rules/salad-resources.json` `allowed_tiers: ["low"]`, отказ — `kit_driver.py:tier_refusal`, группы `mesh-batch-6/7` выключены с причиной «тариф batch запрещён»), окно, цена;
   код не хранит копий этих чисел (ADR-0177; исключения — курс `pool_ledger.py:USD_RUB` и тарифы пилотного
   `submit.py:RATE_PER_HOUR`). Группы с окном поднимает `batch_window.sh up` (крон 09:00 UTC) — только без стоп-файла
   и при живом `batch_show.py`, и не группу под запретом цены (`salad_groups.py --can-start`); гасит `down` в 15:00
