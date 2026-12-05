@@ -153,6 +153,48 @@ def fit_s_ostatkom(plan: dict, g: np.ndarray, fit: dict) -> dict:
     return dict(fit, residual_median_px=round(float(np.median(d)), 2), residual_mean_px_capped=round(float(np.minimum(d, vf.CAP).mean()), 2))
 
 
+def na_vypryamlennyj(fun, q, shagov: int = 60, dopusk_px: float = 0.05):
+    """точка px ИСХОДНОГО листа → px выправленного: обратное к `fun` (выправленный → исходный), численно (Ньютон). Не сошлось — None."""
+    q = np.asarray(q, float).reshape(1, 2)
+    p = q.copy()
+    for _ in range(shagov):
+        r = np.asarray(fun(p), float) - q
+        if not np.isfinite(r).all():
+            return None
+        if np.abs(r).max() < dopusk_px:
+            return p[0]
+        J = np.stack([(np.asarray(fun(p + e), float) - np.asarray(fun(p - e), float)) / 2.0 for e in (np.array([1.0, 0.0]), np.array([0.0, 1.0]))], axis=2)
+        try:
+            p = p - np.linalg.solve(J, r[:, :, None])[:, :, 0]
+        except np.linalg.LinAlgError:
+            return None
+    return None
+
+
+def podpisi_na_vypryamlennyj(stroki, fun, wh0, wh2):
+    """копии записей с точкой `pt` в сетке 0–1000 (подписи читателя, строки и номера таблицы): точка исходного листа → та же точка выправленного, в той же сетке.
+    Точка не переносится (обратное не сошлось) — `pt` убирается: «нет точки» лучше точки с чужого места. Записи без точки — как есть; не список — как есть."""
+    if not isinstance(stroki, list):
+        return stroki
+    out = []
+    for s in stroki:
+        pt = s.get('pt') if isinstance(s, dict) else None
+        if not (isinstance(pt, (list, tuple)) and len(pt) == 2):
+            out.append(s)
+            continue
+        q = na_vypryamlennyj(fun, [float(pt[0]) * wh0[0] / 1000.0, float(pt[1]) * wh0[1] / 1000.0])
+        out.append(dict(s, pt=None if q is None else [float(q[0]) * 1000.0 / wh2[0], float(q[1]) * 1000.0 / wh2[1]]))
+    return out
+
+
+def tablica_na_vypryamlennyj(kom: dict, fun, wh0, wh2) -> dict:
+    """копия `komnaty.json` с точками строк и номеров на выправленном листе (для сверки имён по найденному положению); остальное как есть."""
+    out = dict(kom, stroki=podpisi_na_vypryamlennyj(kom.get('stroki'), fun, wh0, wh2))
+    if isinstance(kom.get('nomera'), dict):
+        out['nomera'] = dict(kom['nomera'], nomera=podpisi_na_vypryamlennyj(kom['nomera'].get('nomera'), fun, wh0, wh2))
+    return out
+
+
 def dolya_po_granyam(walls_csv: Path) -> float | None:
     """доля длины стен «на линиях», где стена между двух граней полосы засчитана целиком. Нет файла или длин — None."""
     try:
