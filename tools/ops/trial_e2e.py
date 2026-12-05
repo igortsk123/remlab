@@ -51,11 +51,11 @@ TERMINAL = {"done", "failed", "cancelled", "expired"}
 PHASES = [("queue", "очередь"), ("recognition", "распознавание"), ("3d", "3D"), ("furniture", "мебель"), ("photo", "фото"),
           ("other", "прочее")]
 STAGE_PHASE = {
-    "queued": "queue", "raster": "recognition", "labels": "recognition", "walls": "3d", "repair": "3d", "export": "3d",
+    "queued": "queue", "raster": "recognition", "labels": "recognition", "walls": "3d", "repair": "3d", "verify": "3d", "redraw": "3d", "export": "3d",
     # будущие шаги (T5 расстановка, T7 кадр) — имена-кандидаты; контракт пока их не знает
     "layout": "furniture", "furniture": "furniture", "products": "furniture", "photo": "photo", "hero": "photo",
 }
-STAGE_ORDER = ["queued", "raster", "labels", "walls", "repair", "export", "layout", "furniture", "products", "photo",
+STAGE_ORDER = ["queued", "raster", "labels", "walls", "repair", "verify", "redraw", "export", "layout", "furniture", "products", "photo",
                "hero", "done"]
 GATES = {"warm_p50": 90.0, "warm_max": 150.0, "goal": 180.0}  # agent-trial-01 «Критерии» и цель мастера ≤ 3 мин
 MAX_REFUSALS = 3

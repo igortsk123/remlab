@@ -13,15 +13,18 @@ export type Step = { key: string; title: string; state: StepState; atSec: number
 /** Задание как видит страница: у вида С1 есть таблица комнат (`komnaty`); у вида без неё поле просто нет. */
 export type JobLike = TrialJobView & { komnaty?: { state: "wait" | "go"; shownAt?: string | null; goAt?: string | null } | null };
 
-const ORDER: TrialStage[] = ["queued", "raster", "labels", "walls", "repair", "export", "done"];
+const ORDER: TrialStage[] = ["queued", "raster", "labels", "walls", "repair", "verify", "redraw", "export", "done"];
 const stageIdx = (s: TrialStage) => ORDER.indexOf(s);
+// Полоска считана по прежнему списку стадий (без `verify`/`redraw` второго прохода, T-20261205-27): при выключенном втором проходе доли те же, что были; стадии второго прохода — между repair и export.
+const BAR_ORDER = ORDER.filter((s) => s !== "verify" && s !== "redraw");
+const barIdx = (s: TrialStage) => (s === "verify" ? BAR_ORDER.indexOf("repair") + 0.5 : s === "redraw" ? BAR_ORDER.indexOf("repair") + 0.75 : BAR_ORDER.indexOf(s));
 const secOf = (job: Pick<TrialJobView, "createdAt">, iso: string) => Math.max(0, (Date.parse(iso) - Date.parse(job.createdAt)) / 1000);
 
 // Шаги макета: стадии воркера сведены в три. `last` — индекс последней стадии шага в ORDER.
 const STEPS: { key: string; title: Record<TrialLang, string>; last: number }[] = [
   { key: "received", title: { en: "Plan received", ru: "План получен" }, last: 0 },
   { key: "read", title: { en: "Rooms and sizes read", ru: "Комнаты и размеры прочитаны" }, last: 2 },
-  { key: "build", title: { en: "3D ready", ru: "3D готово" }, last: 5 },
+  { key: "build", title: { en: "3D ready", ru: "3D готово" }, last: stageIdx("export") },
 ];
 
 // ── Путь Этажей (`reader: etazhi`, T-try-etazhi-1; таблица комнат — С1) ──────────────────────────────────────────────────
@@ -31,14 +34,20 @@ const STEPS: { key: string; title: Record<TrialLang, string>; last: number }[] =
 // человек не видит; при `TRIAL_KOMNATY_SHOW=1` таблица возвращается, и в списке на её время ничего не крутится (пункта «таблица» нет).
 // После «Далее»: `labels` — агент строит план, `walls` — 3D-план сверяют с фото (сторож, наложение), `export` — собирается 3D (мебели нет).
 // Пять пунктов — слова владельца (30.11, TG 2331).
-export type EtazhiKey = "received" | "read" | "build" | "check" | "ready";
+// Второй проход «Claude рисует план заново» (T-20261205-27, владелец TG 5492: «Рисую 3D → Проверяю → Не получилось. Рисую 3D повторно»): шаги `verify` и `redraw` — только когда воркер
+// поставил такие стадии (код выключен — не ставит: список как был). `verify` — проверка места и стен готового плана; `redraw` — второй проход, есть только если он запущен.
+export type EtazhiKey = "received" | "read" | "build" | "check" | "verify" | "redraw" | "ready";
 export const ETAZHI_TITLES: Record<EtazhiKey, Record<TrialLang, string>> = {
   received: { en: "Plan photo received", ru: "Фото плана получено" },
   read: { en: "Reading the plan", ru: "План читается" },
   build: { en: "Building the 3D plan", ru: "3D-план строится" },
   check: { en: "Checking the 3D plan against the photo", ru: "3D-план сверяется с фото" },
+  verify: { en: "Checking", ru: "Проверяю" },
+  redraw: { en: "Didn't work out. Redrawing the 3D", ru: "Не получилось. Рисую 3D повторно" },
   ready: { en: "Ready", ru: "Готово" },
 };
+/** Пометка у шага «повторно» у готового задания, когда второй проход новый план не взял (`secondPass: "kept"`). */
+export const SECOND_PASS_KEPT: Record<TrialLang, string> = { en: "kept the first version", ru: "оставили первый вариант" };
 export const etazhiTitle = (key: EtazhiKey, lang: TrialLang): string => ETAZHI_TITLES[key][lang];
 /** Пометка у шага «сверяется» на время проверки формы плана нейросетью (стадия `repair`, воркер ставит её в `try_proverka_gpt.step`). */
 export const CHECKING_PLAN: Record<TrialLang, string> = { en: "Checking the plan…", ru: "Проверяем план…" };
@@ -130,20 +139,26 @@ function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null): St
     return s ? secOf(job, s.at) : null;
   };
   const tWalls = startOf("walls", "repair"), tExport = startOf("export");
+  const tVerify = startOf("verify"), tRedraw = startOf("redraw");
   const tDone = startOf("done") ?? (done && job.finishedAt ? secOf(job, job.finishedAt) : null);
   const first = (...t: (number | null)[]) => t.find((x) => x !== null) ?? null;
   // «только реально бывшие»: у идущего задания будущие шаги показаны серыми, у готового — только те, что были
   const seenCheck = tWalls !== null;
   const si = Math.max(0, stageIdx(job.stage));
-  // пять пунктов; «сверяется» у готового задания — только если проверка была. Пока человек правит таблицу (режим показа), система стоит: чтение готово, строится — впереди
-  const keys: EtazhiKey[] = ["received", "read", "build", ...(seenCheck || !done ? (["check"] as const) : []), "ready"];
-  const now: EtazhiKey = done ? "ready" : km === "wait" ? "build" : si >= 5 ? "ready" : si >= 3 ? "check" : phase2 ? "build" : "read";
+  // пять пунктов (+ «Проверяю» и «повторно» — только когда воркер их поставил, т.е. второй проход включён); «сверяется» у готового задания — только если проверка была.
+  // Пока человек правит таблицу (режим показа), система стоит: чтение готово, строится — впереди
+  const keys: EtazhiKey[] = ["received", "read", "build", ...(seenCheck || !done ? (["check"] as const) : []), ...(tVerify !== null ? (["verify"] as const) : []),
+    ...(tRedraw !== null ? (["redraw"] as const) : []), "ready"];
+  const now: EtazhiKey = done ? "ready" : km === "wait" ? "build" : si >= stageIdx("export") ? "ready" : si >= stageIdx("redraw") ? "redraw" : si >= stageIdx("verify") ? "verify"
+    : si >= stageIdx("walls") ? "check" : phase2 ? "build" : "read";
   const cur = done ? keys.length : keys.indexOf(now);
   const endOf: Record<EtazhiKey, number | null> = {
     received: 0,
     read: tableFlow && pause ? pause.from : first(tWalls, tExport, tDone),
     build: first(tWalls, tExport, tDone),
-    check: first(tExport, tDone),
+    check: first(tVerify, tExport, tDone),
+    verify: first(tRedraw, tExport, tDone),
+    redraw: first(tExport, tDone),
     ready: tDone,
   };
   return keys.map((key, i) => {
@@ -151,7 +166,9 @@ function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null): St
     if (key === "received") return { key, title, state: "done" as const, atSec: 0 };
     if (i < cur) {
       const e = endOf[key];
-      return { key, title, state: "done" as const, atSec: e === null ? null : Math.floor(workAt(pause, e)) };   // вниз, как таймер (`elapsedSec` сервера — тоже вниз): последний шаг = таймер
+      // второй проход новый план не взял — у шага «повторно» пометка «оставили первый вариант» (итог известен у готового задания: `secondPass`)
+      const kept = key === "redraw" && job.secondPass === "kept" ? { sub: SECOND_PASS_KEPT[lang] } : {};
+      return { key, title, state: "done" as const, atSec: e === null ? null : Math.floor(workAt(pause, e)), ...kept };   // вниз, как таймер (`elapsedSec` сервера — тоже вниз): последний шаг = таймер
     }
     // в очереди (первый заход) не крутится; таблица у человека — стоим; «Далее» нажато, воркер ещё не взял — система уже в работе: строит
     const spin = i === cur && !final && km !== "wait" && (job.status !== "queued" || km === "go");
@@ -163,8 +180,8 @@ function stepsEtazhi(job: JobLike, lang: TrialLang, markSec?: number | null): St
 /** Доля готовности для полоски: 0…1. После «Далее» стадии идут заново — полоска не откатывается назад (не ниже того, что было у таблицы). */
 export function progressOf(job: JobLike): number {
   if (job.status === "done") return 1;
-  const i = ORDER.indexOf(job.stage);
-  const base = Math.min(0.95, (Math.max(0, i) + (job.status === "running" ? 0.5 : 0)) / ORDER.length);
+  const i = barIdx(job.stage);
+  const base = Math.min(0.95, (Math.max(0, i) + (job.status === "running" ? 0.5 : 0)) / BAR_ORDER.length);
   return restartOf(job) >= 0 || job.komnaty?.state === "go" ? Math.max(0.3, base) : base;
 }
 

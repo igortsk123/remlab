@@ -1,0 +1,616 @@
+#!/usr/bin/env python3
+"""T-20261205-27 (владелец TG 5491/5492/5495, совет 256 § 3): ВТОРОЙ ПРОХОД на /try — Claude рисует план заново для нехороших, автоматом, без кнопки. Код ВЫКЛЮЧЕН.
+
+Место в цепочке (`try_etazhi.run_job`): агент → полный путь сторожа → … → collect → build_result (проверка места и стен уже сделана) → ЭТОТ ШАГ → результат.
+Что делает `step(ctx, col, res, peresobrat, …)`:
+  1. Выключатель `tools/scout/rules/try-vtoroj-prohod.json#vtoroj_prohod.enabled` (по умолчанию false). Выкл — шаг ничего не открывает на запись, модель не зовёт: задание побайтно как было.
+  2. «Хороший» — одна мерка на старый и новый план: статус наложения «легло» И доля стен на линии (`overlay.json: на_линии`) ≥ `na_linii_min` (0,8). Хороший план и лист-3D не трогаем.
+  3. Нехороший: стадия `redraw` («Не получилось. Рисую 3D повторно»), вход Claude — лист + увеличенная квартира (статус «не легло» — ВЕСЬ лист, иначе рамка нынешнего плана + `pole_dolya`),
+     старый план модель НЕ видит; строка объявления (комнатность + общая площадь, шаблон `obyavlenie`) — в конце приписок, только если известны ОБА числа (нет — строки нет, причина в результате). Задание — боевой PROMPT.md + приписки-файлы из правил (`zadanie`), модель и усилие — из правил (`model`, `effort`):
+     тот же механизм годится для первого прохода. Ответ — пиксели картинки 2 → метры и привязка из преобразования вырезки (`perevesti`), место не ищем.
+  4. Новый план проходит ту же цепочку, что и первый (чистка → наложение по данной привязке → сторож → `collect` + `build_result`), потом `pravilo_zameny`: заменяет ТОЛЬКО если хороший И жилых
+     комнат не меньше И (если комнатность объявления известна) совпадает И площади против подписей не хуже И контур замкнут, вход есть И окна не потеряны. Иначе всё возвращается как было.
+  5. Результат: `res['etazhi']['vtorojProhod']` {byl, itog: zamenen|ostavlen|ne_nuzhen, pochemu, sec, oblast, proverki[]} и `<opus>/vtoroj-prohod/itog.json`; первый вариант — `<opus>.pervyj`.
+Любой сбой = остаётся первый план, задание не падает. Ничего не удаляет (откат — копированием поверх)."""
+from __future__ import annotations
+
+import base64
+import contextlib
+import copy
+import json
+import math
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+RULES_PATH = HERE.parent / 'scout' / 'rules' / 'try-vtoroj-prohod.json'
+KEY = 'vtoroj_prohod'
+DIR = 'vtoroj-prohod'
+ITOG = 'itog.json'
+RUNS_FILE = 'vtoroj-prohod-runs.jsonl'
+ITOGI_FILE = 'vtoroj-prohod-itogi.jsonl'       # счётчик результатов: строка на каждый запуск шага (итог, сбой правила замены) — чтобы «правило упало» было видно, а не тонуло в «не заменён»
+SBOJ_UPALO, SBOJ_NET_MODULYA = 'pravilo_upalo', 'net_modulya'
+RES_KEY = 'vtorojProhod'
+MAX_SIDE, MAX_PIX = 1568, 1_150_000        # больше картинку сервис ужмёт сам, и координаты уедут (как в пилоте)
+DEFAULTS = {
+    'enabled': False, 'osnova': 'tools/floorplan/etazhi/PROMPT.md',
+    'zadanie': ['tools/floorplan/etazhi/vtoroj/dopiska.md', 'tools/floorplan/etazhi/vtoroj/dopiska-okna.md'],
+    'obyavlenie': 'tools/floorplan/etazhi/vtoroj/dopiska-obyavlenie.md',
+    'model': 'claude-opus-5-5', 'effort': 'high', 'timeout_s': 1200, 'max_v_sutki': 30, 'na_linii_min': 0.8, 'ves_list_statusy': ['не легло'], 'pole_dolya': 0.4,
+}
+
+
+def _load(p):
+    try:
+        return json.loads(Path(p).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def _write(p, text: str) -> None:
+    p = Path(p)
+    tmp = p.with_name('.' + p.name + '.tmp')
+    tmp.write_text(text, encoding='utf-8')
+    os.replace(tmp, p)
+
+
+def rules(path=None) -> dict:
+    """Правила с умолчаниями. Нет файла / битый / поле не того типа → умолчание (выключено)."""
+    d = _load(path or RULES_PATH)
+    blk = d.get(KEY) if isinstance(d, dict) and isinstance(d.get(KEY), dict) else {}
+    r = dict(DEFAULTS)
+    for k, v in blk.items():
+        if k not in DEFAULTS:
+            r[k] = v                                            # чужие пороги (правило замены r4, etazhi/zamena.py) — насквозь, как записано
+            continue
+        e = DEFAULTS[k]
+        if isinstance(e, bool):
+            ok = isinstance(v, bool)
+        elif isinstance(e, (int, float)):
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool)
+        elif isinstance(e, list):
+            ok = isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+        else:
+            ok = isinstance(v, str) and v != ''
+        if ok:
+            r[k] = v
+    return r
+
+
+def vklyucheno(r: dict | None = None) -> bool:
+    return (r or rules()).get('enabled') is True
+
+
+# ── мерка «хороший» (одна на старый и новый план) ────────────────────────────────────────────────────────────
+
+def ocenka(ov, r: dict) -> dict:
+    """Наложение (`overlay.json`) → {'horoshij', 'status', 'na_linii'}: «легло» И на_линии ≥ порога. Нет числа / не проверено — не хороший."""
+    ov = ov if isinstance(ov, dict) else {}
+    st, na = ov.get('overlay_status'), ov.get('на_линии')
+    na = float(na) if isinstance(na, (int, float)) and not isinstance(na, bool) else None
+    return {'horoshij': bool(st == 'легло' and na is not None and na >= float(r['na_linii_min'])), 'status': st, 'na_linii': na}
+
+
+
+# ── правило замены — ЧУЖОЙ модуль (r4, T-20261205-28): здесь только вызов через интерфейс ───────────────────────
+
+def _levels(plan) -> list:
+    return [lv for lv in (plan or {}).get('levels') or [] if isinstance(lv, dict)]
+
+
+def pravilo_zameny(old: dict, new: dict, r: dict, listing_text: str = '') -> tuple[bool, str, list]:
+    """Заменять ли старый (нехороший) план новым. Правило и мерка В3 для нового плана — `tools/floorplan/etazhi/zamena.py` (r4, T-20261205-28, ветка trial/v3-dlya-vtorogo); тут не дублируются.
+    Интерфейс модуля: `zamena.reshit(old, new, pravila, listing_text) -> (ok: bool, pochemu: str, proverki: [{'kod', 'ok', 'tekst'}])`, где
+      old/new = {'plan': dict (метры), 'ocenka': {'horoshij', 'status', 'na_linii'}, 'celostnost': [{'kod', …}]}; `pravila` — блок `vtoroj_prohod` из try-vtoroj-prohod.json; `listing_text` — текст объявления ('' если нет).
+    Нет модуля / нет функции / сбой в нём — ЗАГЛУШКА: не заменять, причина строкой (остаётся первый план)."""
+    try:
+        import importlib
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        Z = importlib.import_module('zamena')
+        ok, pochemu, pr = Z.reshit(old, new, r, listing_text)
+        pochemu = str(pochemu)
+        if not ok and not pochemu.startswith('не заменён'):
+            pochemu = 'не заменён: ' + pochemu                  # единый вид строки «почему» для отказа, чьё бы правило ни ответило
+        return bool(ok), pochemu[:300], [{'kod': str(p.get('kod')), 'ok': bool(p.get('ok')), 'tekst': str(p.get('tekst'))[:160]} for p in pr or [] if isinstance(p, dict)]
+    except ModuleNotFoundError as e:
+        if getattr(e, 'name', None) == 'zamena':
+            return False, 'не заменён: модуля правила замены (etazhi/zamena.py, T-28) пока нет', [{'kod': SBOJ_NET_MODULYA, 'ok': False, 'tekst': 'модуля zamena нет'}]
+        return False, f'не заменён: правило замены упало: {type(e).__name__}: {str(e)[:120]}', [{'kod': SBOJ_UPALO, 'ok': False, 'tekst': f'{type(e).__name__}: {str(e)[:120]}'}]
+    except Exception as e:  # noqa: BLE001 — сбой чужого модуля (в т.ч. нет функции reshit: AttributeError) = остаётся первый план, но виден в счётчике и в проверках результата
+        return False, f'не заменён: правило замены упало: {type(e).__name__}: {str(e)[:120]}', [{'kod': SBOJ_UPALO, 'ok': False, 'tekst': f'{type(e).__name__}: {str(e)[:120]}'}]
+
+# ── область, картинки, сообщение ─────────────────────────────────────────────────────────────────────────────
+
+def ramka(plan, fit, sheet_wh, r: dict) -> tuple[tuple | None, str]:
+    """Рамка нынешнего плана на листе + поле `pole_dolya` от большей стороны с каждой стороны → ((x0,y0,x1,y1), '') или (None, причина: берём весь лист)."""
+    try:
+        s, (sx, sy) = float(fit['scale_px_per_unit_cm']), fit['shift_px']
+        if fit.get('flipy') or abs(float(fit.get('rot_deg') or 0.0)) > 1e-6:
+            return None, 'привязка с поворотом/отражением'
+        pts = [(q[0] * 100 * s + sx, q[1] * 100 * s + sy) for lv in _levels(plan) for w in lv.get('walls') or [] for q in (w['from'], w['to'])]
+    except (TypeError, KeyError, ValueError, IndexError):
+        return None, 'нет привязки нынешнего плана'
+    if not pts:
+        return None, 'у нынешнего плана нет стен'
+    W, H = sheet_wh
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    m = float(r['pole_dolya']) * max(max(xs) - min(xs), max(ys) - min(ys))
+    box = (max(0, int(min(xs) - m)), max(0, int(min(ys) - m)), min(W, int(max(xs) + m + 1)), min(H, int(max(ys) + m + 1)))
+    return (box, '') if box[2] - box[0] > 10 and box[3] - box[1] > 10 else (None, 'рамка вырождена')
+
+
+def oblast(plan, fit, sheet_wh, status, r: dict) -> tuple[tuple, str, str]:
+    """→ (рамка px, вид 'ves_list'|'ramka', причина). Статус места из `ves_list_statusy` или рамки нет — весь лист."""
+    W, H = sheet_wh
+    if status in r['ves_list_statusy']:
+        return (0, 0, W, H), 'ves_list', f'статус места {status!r} — весь лист'
+    box, why = ramka(plan, fit, sheet_wh, r)
+    if box is None:
+        return (0, 0, W, H), 'ves_list', why + ' — весь лист'
+    return box, 'ramka', 'рамка нынешнего плана + %g %%' % (100 * float(r['pole_dolya']))
+
+
+def _mashtab(w, h):
+    return min(MAX_SIDE / max(w, h), (MAX_PIX / (w * h)) ** 0.5)
+
+
+def _jpg(img) -> bytes:
+    import cv2
+    ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    if not ok:
+        raise RuntimeError('jpg не закодировался')
+    return buf.tobytes()
+
+
+def _blok(data: bytes) -> dict:
+    return {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': base64.b64encode(data).decode()}}
+
+
+_RE_KOMN = re.compile(r'комнат\w*\s*[:=\-—]?\s*(\d{1,2})(?!\d)|(?<![\d,.])(\d{1,2})\s*[-‑–]?\s*(?:комн\b|комнатн|к\.?\s*кв|к\b)', re.I)
+_RE_PLOSH = re.compile(r'(?:общ\w*(?:\s+площад\w*)?|площад\w*\s+общ\w*|total\s+area)\s*[:=\-—]?\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:м|m|кв)', re.I)
+
+
+def dannye_obyavleniya(*texts) -> dict:
+    """Комнатность и общая площадь из текстов объявления (строка `dlya_llm` «комнат 2; общая 54,3 м²…», текст с сайта, слова человека; по порядку — первый, где нашлось).
+    → {'komnat': int|None, 'ploshchad': float|None, 'pochemu': str}. Студия, «две площади» или не нашли — этого поля нет (строку тогда не добавляем)."""
+    komnat = plosh = None
+    for t in texts:
+        t = t or ''
+        if komnat is None and not re.search(r'студи', t, re.I):
+            m = _RE_KOMN.search(t)
+            if m:
+                komnat = int(m.group(1) or m.group(2))
+                komnat = komnat if 1 <= komnat <= 12 else None
+        if plosh is None:
+            vals = sorted({round(float(m.group(1).replace(',', '.')), 1) for m in _RE_PLOSH.finditer(t)})
+            if len(vals) == 1 and 8 <= vals[0] <= 1000:
+                plosh = vals[0]
+            elif not vals:
+                with contextlib.suppress(Exception):
+                    import listing as LS
+                    ta = LS.total_area(t)
+                    plosh = float(ta['m2']) if ta else None
+    miss = [n for n, v in (('комнатность', komnat), ('общая площадь', plosh)) if v is None]
+    return {'komnat': komnat, 'ploshchad': plosh, 'pochemu': ('в объявлении нет: ' + ', '.join(miss)) if miss else ''}
+
+
+def stroka_obyavleniya(dan: dict | None, r: dict, repo: Path = REPO) -> tuple[str, str]:
+    """→ (строка для задания или '', почему нет). Нужны ОБА числа; шаблон — файл `obyavlenie` из правил."""
+    dan = dan or {}
+    if dan.get('komnat') is None or dan.get('ploshchad') is None:
+        return '', dan.get('pochemu') or 'в объявлении нет комнатности и общей площади'
+    f = r.get('obyavlenie')
+    if not f:
+        return '', 'строка объявления выключена правилом'
+    try:
+        t = (Path(repo) / f).read_text(encoding='utf-8')
+    except OSError:
+        return '', 'файл строки объявления не читается'
+    s = ('%g' % dan['ploshchad'])
+    return t.replace('{N}', str(int(dan['komnat']))).replace('{S}', s), ''
+
+
+def sobrat(papka, sheet, box, r: dict, repo: Path = REPO, obyav: dict | None = None) -> dict:
+    """Входы Claude: 1.jpg (лист целиком), 2.jpg (увеличенная область), msg.json (сообщение `claude -p --input-format stream-json`), perehod.json (преобразование вырезки).
+    Старого плана здесь нет; строка объявления (`obyav` = `dannye_obyavleniya`) — после приписок, только если известны комнатность И общая площадь. → perehod (dict)."""
+    import cv2
+    papka = Path(papka)
+    papka.mkdir(parents=True, exist_ok=True)
+    im = cv2.imread(str(sheet), cv2.IMREAD_COLOR)
+    if im is None:
+        raise RuntimeError(f'лист не открылся: {sheet}')
+    H, W = im.shape[:2]
+    x0, y0, x1, y1 = box
+    k1 = min(1.0, _mashtab(W, H))
+    im1 = cv2.resize(im, (round(W * k1), round(H * k1)), interpolation=cv2.INTER_AREA) if k1 < 1 else im
+    cw, ch = x1 - x0, y1 - y0
+    k = _mashtab(cw, ch)
+    w2, h2 = max(1, int(cw * k)), max(1, int(ch * k))
+    kx, ky = w2 / cw, h2 / ch
+    im2 = cv2.resize(im[y0:y1, x0:x1], (w2, h2), interpolation=cv2.INTER_CUBIC if k > 1 else cv2.INTER_AREA)
+    data = [_jpg(im1), _jpg(im2)]
+    for i, d in enumerate(data, 1):
+        (papka / f'{i}.jpg').write_bytes(d)
+    tekst = (Path(repo) / r['osnova']).read_text(encoding='utf-8')
+    for f in r['zadanie']:
+        tekst += (Path(repo) / f).read_text(encoding='utf-8').replace('{W}', str(w2)).replace('{H}', str(h2))
+    stroka, net = stroka_obyavleniya(obyav, r, Path(repo))
+    if stroka:
+        tekst += ('' if tekst.endswith('\n') else '\n') + stroka.lstrip('\n')
+    content = [{'type': 'text', 'text': tekst}]
+    for i, d in enumerate(data, 1):
+        content += [{'type': 'text', 'text': f'Picture {i}'}, _blok(d)]
+    msg = {'type': 'user', 'message': {'role': 'user', 'content': content}}
+    _write(papka / 'msg.json', json.dumps(msg, ensure_ascii=False) + '\n')
+    per = {'sheet_px': [W, H], 'oblast': [x0, y0, x1, y1], 'k': [kx, ky], 'kartinka2_px': [w2, h2],
+           'formula': 'лист_x = x0 + u / kx; лист_y = y0 + v / ky (u, v — пиксели картинки 2)', 'model': r['model'], 'effort': r['effort'], 'zadanie': [r['osnova']] + list(r['zadanie']),
+           'obyavlenie': {'stroka': bool(stroka), 'pochemu': net, 'komnat': (obyav or {}).get('komnat'), 'ploshchad': (obyav or {}).get('ploshchad')}}
+    _write(papka / 'perehod.json', json.dumps(per, ensure_ascii=False, indent=1))
+    return per
+
+
+# ── ответ Claude → план в метрах + привязка ──────────────────────────────────────────────────────────────────
+
+def json_iz(text: str) -> dict:
+    m = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', text or '', re.S)
+    s = m.group(1) if m else (text or '')[(text or '').index('{'):(text or '').rindex('}') + 1]
+    d = json.loads(s)
+    if not isinstance(d, dict):
+        raise ValueError('ответ не объект')
+    return d
+
+
+def perevesti(raw: dict, per: dict) -> tuple[dict, dict, float]:
+    """Ответ (пиксели картинки 2, `units: px`) → (план в метрах, привязка на лист БЕЗ поиска места, расхождение масштаба осей). Как `perevod.py` пилота."""
+    if raw.get('units') != 'px':
+        raise ValueError(f'единицы не px: {raw.get("units")!r}')
+    ppm = float(raw['px_per_m'])
+    if not ppm > 1:
+        raise ValueError(f'px_per_m {ppm!r}')
+    (kx, ky), (x0, y0) = per['k'], per['oblast'][:2]
+    pts = [w[e] for lv in raw['levels'] for w in lv['walls'] for e in ('from', 'to')]
+    if not pts:
+        raise ValueError('нет стен')
+    u0, v0 = min(p[0] for p in pts), min(p[1] for p in pts)
+    kk = (kx + ky) / 2
+
+    def P(q):
+        return [round((q[0] - u0) / ppm, 4), round((q[1] - v0) / ppm, 4)]
+
+    def L(a):
+        return round(a / ppm, 4)
+    plan = copy.deepcopy(raw)
+    plan['units'] = 'm'
+    plan.pop('px_per_m')
+    for lv in plan['levels']:
+        for w in lv['walls']:
+            w['from'], w['to'] = P(w['from']), P(w['to'])
+            if 'thickness' in w:
+                w['thickness'] = L(w['thickness'])
+        for o in lv.get('openings') or []:
+            o['offset'], o['width'] = L(o['offset']), L(o['width'])
+        for rm in lv.get('rooms') or []:
+            rm['polygon'] = [P(q) for q in rm['polygon']]
+        for f in lv.get('furniture') or []:
+            if 'center' in f:
+                f['center'] = P(f['center'])
+            if 'size' in f:
+                f['size'] = [L(a) for a in f['size']]
+        for s in lv.get('stairs') or []:
+            s['from'], s['to'], s['width'] = P(s['from']), P(s['to']), L(s['width'])
+    fit = dict(found='fit', scale_px_per_unit_cm=ppm / (100 * kk), shift_px=[x0 + u0 / kx, y0 + v0 / ky], flipy=False, rot_deg=0.0, rot_center_cm=None,
+               sheet_px=per['sheet_px'], istochnik='преобразование вырезки, место не искали')
+    return plan, fit, abs(kx - ky) / kk
+
+
+def proverki_grafa(plan: dict) -> dict:
+    """Числа графа стен (справка в itog): висячие узлы, вершины комнат вне узлов, вход."""
+    lv = plan['levels'][0]
+    uzly: dict = {}
+    for w in lv['walls']:
+        for e in ('from', 'to'):
+            uzly[tuple(w[e])] = uzly.get(tuple(w[e]), 0) + 1
+    return {'sten': len(lv['walls']), 'komnat': len(lv.get('rooms') or []), 'proemov': len(lv.get('openings') or []), 'visyachih': sum(1 for n in uzly.values() if n == 1),
+            'vershin_vne_uzlov': sum(1 for rm in lv.get('rooms') or [] for q in rm['polygon'] if tuple(q) not in uzly)}
+
+
+def skhema(plan: dict) -> list:
+    """Схема в объёме, нужном дальше (стены, проёмы на существующих стенах, комнаты ≥ 3 точек) — проверка из проверяльщика GPT, но на самом плане."""
+    import try_proverka_gpt as TG
+    return TG.proverit(plan, {'units': plan.get('units'), 'levels': [{'id': lv.get('id')} for lv in _levels(plan)]})
+
+
+# ── вызов Claude ─────────────────────────────────────────────────────────────────────────────────────────────
+
+def zapusk(msg: dict, r: dict, run=subprocess.run) -> dict:
+    """Один вызов `claude -p` по подписке (учётка службы /try, перебор — `opus_agent.CLAUDE`; ворота лимита — `opus_agent.gate`). Ничего не бросает.
+    → {'rc', 'sec', 'tekst', 'oshibka', 'tokeny'}: пустой tekst + oshibka — не вызывали / не ответил."""
+    out = {'rc': None, 'sec': 0.0, 'tekst': '', 'oshibka': '', 'tokeny': None}
+    t0 = time.time()
+    try:
+        import opus_agent as OA
+        st, why, _sec = OA.gate(OA.limit_numbers())
+        if st != 'ok':
+            out['oshibka'] = f'ворота лимита: {st} — {why}'[:200]
+            return out
+        claude = OA.find_claude()
+        cmd = OA.build_cmd(claude, r['effort'])
+        cmd[cmd.index('--model') + 1] = r['model']
+        env, _removed = OA.clean_env(effort=r['effort'])
+        os.makedirs(OA.CWD, exist_ok=True)
+        p = run(cmd, input=json.dumps(msg, ensure_ascii=False) + '\n', capture_output=True, text=True, cwd=OA.CWD, env=env, timeout=float(r['timeout_s']))
+        out['rc'] = p.returncode
+        parsed = OA.parse_stream(p.stdout)
+        res = parsed.get('result') or {}
+        out['tekst'] = str(res.get('result') or '')
+        u = res.get('usage') or {}
+        out['tokeny'] = u.get('output_tokens')
+        hit = OA.limit_hit(parsed)
+        if hit:
+            out['oshibka'] = hit[:200]
+            out['tekst'] = ''
+        elif p.returncode != 0 or not res or res.get('is_error'):
+            out['oshibka'] = f'вызов не удался rc={p.returncode}: {str(res.get("result") or p.stderr or "")[:150]}'
+            out['tekst'] = ''
+    except subprocess.TimeoutExpired:
+        out['oshibka'] = f'не ответил за {int(r["timeout_s"])} с'
+    except Exception as e:  # noqa: BLE001 — любой сбой вызова = остаётся первый план
+        out['oshibka'] = f'{type(e).__name__}: {str(e)[:150]}'
+    out['sec'] = round(time.time() - t0, 1)
+    return out
+
+
+def sutki(base, now: float | None = None) -> int:
+    now = time.time() if now is None else now
+    n = 0
+    try:
+        for ln in open(Path(base) / RUNS_FILE, encoding='utf-8'):
+            try:
+                if now - float(json.loads(ln).get('t', 0)) < 86400:
+                    n += 1
+            except (ValueError, TypeError, AttributeError):
+                continue
+    except OSError:
+        pass
+    return n
+
+
+def zapisat_vyzov(base, job_id: str) -> None:
+    try:
+        Path(base).mkdir(parents=True, exist_ok=True)
+        with open(Path(base) / RUNS_FILE, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'t': time.time(), 'job': job_id}) + '\n')
+    except OSError:
+        pass
+
+
+def zapisat_itog(base, job_id: str, itog: dict) -> None:
+    """Строка в счётчик результатов: итог, был ли сбой правила замены (`pravilo_upalo` | `net_modulya` | null), статусы первого/нового плана."""
+    sboj = next((p.get('kod') for p in itog.get('proverki') or [] if p.get('kod') in (SBOJ_UPALO, SBOJ_NET_MODULYA)), None)
+    try:
+        Path(base).mkdir(parents=True, exist_ok=True)
+        with open(Path(base) / ITOGI_FILE, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'t': time.time(), 'job': job_id, 'itog': itog.get('itog'), 'sboj': sboj, 'pochemu': str(itog.get('pochemu') or '')[:200]}, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+
+
+def schetchik(base) -> dict:
+    """Счётчик результатов: {'zamenen': n, 'ostavlen': n, 'ne_nuzhen': n, 'pravilo_upalo': n, 'net_modulya': n}. Нет файла — нули."""
+    c = {'zamenen': 0, 'ostavlen': 0, 'ne_nuzhen': 0, SBOJ_UPALO: 0, SBOJ_NET_MODULYA: 0}
+    try:
+        for ln in open(Path(base) / ITOGI_FILE, encoding='utf-8'):
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            if d.get('itog') in c:
+                c[d['itog']] += 1
+            if d.get('sboj') in c:
+                c[d['sboj']] += 1
+    except OSError:
+        pass
+    return c
+
+
+# ── шаг цепочки ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def _kopiya(src: Path, dst: Path) -> None:
+    """Папку src — поверх dst (ничего не удаляет). Нет src — молча."""
+    if Path(src).is_dir():
+        shutil.copytree(src, dst, dirs_exist_ok=True)
+
+
+def _otchet(res: dict, itog: dict) -> dict:
+    blk = {k: itog.get(k) for k in ('byl', 'itog', 'pochemu', 'sec', 'oblast') if itog.get(k) is not None}
+    blk['pochemu'] = str(blk.get('pochemu') or '')[:300]
+    if isinstance(itog.get('obyavlenie'), dict):
+        blk['obyavlenie'] = itog['obyavlenie']
+    if itog.get('proverki'):
+        blk['proverki'] = [{'kod': p['kod'], 'ok': p['ok'], 'tekst': p['tekst']} for p in itog['proverki']][:12]
+    res.setdefault('etazhi', {})[RES_KEY] = blk
+    return res
+
+
+def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, install_fn=None, sobrat_fn=None, r: dict | None = None, listing_text: str = '',
+         list_3d: bool = False, pre=None) -> dict:
+    """→ итоговый `res` (первый или с новым планом). `peresobrat()` → (col2, res2): `collect` + `build_result` по файлам `<opus>` (вызывающий). Ничего не бросает; выкл — `res` как пришёл.
+    `pre` — имена в `<opus>` ДО первой сборки результата: всё, что сборка добавила (резервные `plan-clean.do-*.json` и др.), перед повторной сборкой убирается в сторону переименованием
+    (иначе `plan_po_pravilam` возьмёт резерв СТАРОГО плана вместо нового); нет `pre` — повторная сборка не запускается (остаётся первый план)."""
+    r = r or rules()
+    if not vklyucheno(r):
+        return res
+    t0 = time.time()
+    itog: dict = {'byl': False, 'itog': 'ne_nuzhen', 'pochemu': '', 'sec': 0.0}
+    opus = Path(ctx.opus)
+    snap_opus = opus.with_name('opus.pervyj')
+    tronuli = False
+    try:
+        a = ocenka(col.get('overlay'), r)
+        itog['pervyj'] = a
+        if list_3d:
+            itog['pochemu'] = 'лист — 3D-картинка, не трогаем'
+        elif a['horoshij']:
+            itog['pochemu'] = f'план хороший («легло», на линии {a["na_linii"]}) — не трогаем'
+        else:
+            base = getattr(ctx, 'runs_base', None)
+            if base and sutki(base) >= int(r['max_v_sutki']):
+                itog.update(itog='ostavlen', pochemu=f'потолок {int(r["max_v_sutki"])} вызовов в сутки')
+            else:
+                tronuli = True
+                _vtoroj(ctx, col, res, a, r, itog, opus, snap_opus, peresobrat, zapusk_fn or zapusk, polnyj_fn, install_fn, sobrat_fn or sobrat, listing_text, pre)
+                if itog.get('res') is not None:
+                    res = itog.pop('res')
+    except Exception as e:  # noqa: BLE001 — любой сбой шага = остаётся первый план, причина в справке
+        itog.update(itog='ostavlen', pochemu=f'сбой шага: {type(e).__name__}: {str(e)[:150]}')
+        if tronuli:
+            _otkat(ctx, opus, snap_opus)
+    itog['sec'] = round(time.time() - t0, 1)
+    itog.pop('res', None)
+    if itog['byl'] or itog['itog'] != 'ne_nuzhen':
+        try:
+            (opus / DIR).mkdir(parents=True, exist_ok=True)
+            _write(opus / DIR / ITOG, json.dumps(itog, ensure_ascii=False, indent=1, default=str))
+        except OSError:
+            pass
+    if getattr(ctx, 'runs_base', None):
+        zapisat_itog(ctx.runs_base, getattr(ctx, 'job_id', ''), itog)
+    if isinstance(getattr(ctx, 't', None), dict):
+        ctx.t[KEY] = itog['sec']
+    print(f'[try_etazhi] второй проход: {itog["itog"]} ({itog["pochemu"]}), {itog["sec"]:g} с', flush=True)
+    return _otchet(res, itog)
+
+
+def _snimki(ctx) -> dict:
+    """Что, кроме `<opus>`, меняют `install` и повторная сборка: `<root>/out` (результат переходника), `<run>/table.tsv` (ярлык листа), `<wd>/ruki.json` — копии «первого варианта»."""
+    root, run, wd = Path(ctx.root), Path(ctx.run), Path(ctx.wd)
+    kop = {'out': (root / 'out', root / 'out.pervyj'), 'table': (run / 'table.tsv', run / 'table.pervyj.tsv'), 'ruki': (wd / 'ruki.json', wd / 'ruki.pervyj.json')}
+    for src, dst in kop.values():
+        with contextlib.suppress(OSError):
+            _kopiya(src, dst) if src.is_dir() else (src.is_file() and shutil.copyfile(src, dst))
+    return kop
+
+
+def _otkat(ctx, opus: Path, snap_opus: Path) -> None:
+    """Вернуть первый вариант: копии поверх (ничего не удаляем — файлы второго прохода остаются для разбора): `opus.pervyj` → `<opus>`, `out.pervyj` → `<root>/out`, ярлык листа, `ruki.json`."""
+    with contextlib.suppress(OSError):
+        _kopiya(snap_opus, opus)
+    root, run, wd = Path(ctx.root), Path(ctx.run), Path(ctx.wd)
+    with contextlib.suppress(OSError):
+        _kopiya(root / 'out.pervyj', root / 'out')
+    for src, dst in ((run / 'table.pervyj.tsv', run / 'table.tsv'), (wd / 'ruki.pervyj.json', wd / 'ruki.json')):
+        with contextlib.suppress(OSError):
+            if src.is_file():
+                shutil.copyfile(src, dst)
+
+
+def _v_storonu(opus: Path, pre, kuda: Path) -> list:
+    """Всё, что первая сборка результата добавила в `<opus>` (нет в `pre`), — в `kuda` переименованием; сам `vtoroj-prohod` и `.pervyj` не трогаем. → имена."""
+    kuda.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for p in sorted(Path(opus).iterdir()):
+        if p.name in pre or p.name == DIR:
+            continue
+        os.replace(p, kuda / p.name)
+        moved.append(p.name)
+    return moved
+
+
+def _vtoroj(ctx, col, res, a, r, itog, opus, snap_opus, peresobrat, zapusk_fn, polnyj_fn, install_fn, sobrat_fn, listing_text, pre) -> None:
+    st = getattr(ctx, 'stage', None)
+    if callable(st):
+        st('redraw')                                           # экран «Не получилось. Рисую 3D повторно»
+    itog['byl'] = True
+    itog['itog'] = 'ostavlen'
+    base = getattr(ctx, 'runs_base', None)
+    sheet = next((p for p in sorted((Path(ctx.plans) / ctx.sid).glob('plan.*'))), None) or Path(ctx.sheet)
+    plan_old = _load(col['plan'])
+    if not isinstance(plan_old, dict):
+        itog['pochemu'] = 'нынешний план не читается'
+        return
+    fit_old = _load(col['fit']) if col.get('fit') else None
+    wh = _razmer(sheet)
+    box, vid, why = oblast(plan_old, fit_old, wh, a['status'], r)
+    itog['oblast'] = vid
+    wd = opus / DIR
+    wd.mkdir(parents=True, exist_ok=True)
+    dan = dannye_obyavleniya(getattr(ctx, 'obyavlenie', ''), getattr(ctx, 'sajt_text', ''), listing_text)
+    per = sobrat_fn(wd, sheet, box, r, obyav=dan)
+    ob = (per or {}).get('obyavlenie') or {}
+    itog['obyavlenie'] = {'stroka': bool(ob.get('stroka')), 'pochemu': str(ob.get('pochemu') or '')[:200]}
+    msg = _load_msg(wd / 'msg.json')
+    if base:
+        zapisat_vyzov(base, ctx.job_id)
+    z = zapusk_fn(msg, r)
+    itog['tokeny'] = z.get('tokeny')
+    if not z.get('tekst'):
+        itog['pochemu'] = 'Claude не ответил: ' + str(z.get('oshibka') or f'rc={z.get("rc")}')
+        return
+    _write(wd / 'otvet.txt', z['tekst'])
+    try:
+        raw = json_iz(z['tekst'])
+        plan_new, fit_new, razn = perevesti(raw, per)
+        err = skhema(plan_new)
+        itog['graf'] = proverki_grafa(plan_new)
+    except Exception as e:  # noqa: BLE001 — ответ не разобрался = остаётся первый план
+        itog['pochemu'] = f'ответ не разобран: {type(e).__name__}: {str(e)[:120]}'
+        return
+    if err:
+        itog['pochemu'] = 'новый план не по схеме: ' + '; '.join(err[:3])
+        return
+    _write(wd / 'plan.json', json.dumps(plan_new, ensure_ascii=False, indent=1))
+    _write(wd / 'fit.json', json.dumps(fit_new, ensure_ascii=False, indent=1))
+    if polnyj_fn is None:
+        import try_polnyj as TP
+        polnyj_fn, install_fn = TP.schitat, install_fn or TP.install
+    elif install_fn is None:
+        import try_polnyj as TP
+        install_fn = TP.install
+    if pre is None:
+        itog['pochemu'] = 'нет списка файлов до первой сборки — повторную сборку не запускаем'
+        return
+    _kopiya(opus, snap_opus)                                   # первый вариант целиком — до любых правок opus/
+    _snimki(ctx)                                               # и то, что лежит вне opus: out/, ярлык листа, ruki.json
+    e = polnyj_fn(ctx, plan_path=wd / 'plan.json', out=DIR + '/polnyj')                         # чистка, наложение, сторож — как у первого
+    if e:
+        itog['pochemu'] = 'счёт нового плана: ' + str(e)[:150]
+        return
+    pc = wd / 'polnyj' / 'plan-clean.json'
+    e = polnyj_fn(ctx, plan_path=pc, out=DIR + '/po-mestu', mesto=(pc, sheet, wd / 'fit.json'))  # те же проверки по ДАННОЙ привязке, место не ищем
+    if e:
+        itog['pochemu'] = 'проверка нового плана по привязке вырезки: ' + str(e)[:150]
+        return
+    install_fn(opus, Path(ctx.run), src=DIR + '/po-mestu')
+    _kopiya(wd / 'polnyj', opus / 'polnyj')                    # шаги build_result, читающие `<opus>/polnyj`, видят новый план
+    itog['v_storonu'] = _v_storonu(opus, set(pre) - {'proverka-gpt'}, wd / 'pervyj-sled')   # резервы и следы первой сборки (и принятый проверяльщик GPT) — в сторону: повторная сборка начинает с чистого
+    col2, res2 = peresobrat()
+    new = {'plan': _load(col2['plan']) or {}, 'ocenka': ocenka(col2.get('overlay'), r), 'celostnost': (res2.get('etazhi') or {}).get('celostnost') or []}
+    old = {'plan': plan_old, 'ocenka': a, 'celostnost': (res.get('etazhi') or {}).get('celostnost') or []}
+    itog['novyj'] = new['ocenka']
+    ok, pochemu, pr = pravilo_zameny(old, new, r, listing_text)
+    itog['proverki'], itog['pochemu'] = pr, pochemu
+    if ok:
+        itog['itog'] = 'zamenen'
+        itog['res'] = res2
+    else:
+        _otkat(ctx, opus, snap_opus)
+
+
+def _razmer(sheet) -> tuple[int, int]:
+    import cv2
+    im = cv2.imread(str(sheet), cv2.IMREAD_COLOR)
+    if im is None:
+        raise RuntimeError(f'лист не открылся: {sheet}')
+    return im.shape[1], im.shape[0]
+
+
+def _load_msg(p: Path) -> dict:
+    return json.loads(Path(p).read_text(encoding='utf-8'))

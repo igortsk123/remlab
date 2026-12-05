@@ -7,7 +7,8 @@ import { z } from "zod";
 import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 
 export const trialStatus = z.enum(["queued", "running", "done", "failed", "cancelled", "expired"]);
-export const trialStage = z.enum(["queued", "raster", "labels", "walls", "repair", "export", "done"]);
+/** `verify` / `redraw` — второй проход «Claude рисует план заново» (T-20261205-27, владелец TG 5492): «Проверяю» (место и стены) и «Не получилось. Рисую 3D повторно»; пока код выключен, воркер их не ставит. */
+export const trialStage = z.enum(["queued", "raster", "labels", "walls", "repair", "verify", "redraw", "export", "done"]);
 /** Коды ошибок, которые видит страница (закрытый список; подробности — только в `error_detail` базы). */
 export const trialErrorCode = z.enum([
   "pdf_unreadable", "unsupported", "too_large", "no_plan", "not_plan", "budget", "vlm_error", "pipeline_error", "timeout",
@@ -56,6 +57,9 @@ export const trialJobView = z.object({
   roomEditError: z.enum(["stale", "lease_lost", "timeout", "pipeline_error", "internal"]).nullable().default(null),
   /** «Перечитать планировку» оператором (T-20261111-02): тур обновляется — нейтрально, без кода ошибки (не удалась — тур прежний). */
   tourUpdate: z.enum(["applying"]).nullable().default(null),
+  /** Второй проход «Claude рисует план заново» (T-20261205-27, TG 5492): итог у готового задания — `replaced` (новый план лучше, взят) / `kept` («оставили первый вариант»);
+   *  null — второго прохода не было (выкл, план хороший) или задание ещё идёт. Берётся из `result.etazhi.vtorojProhod.itog`. */
+  secondPass: z.enum(["replaced", "kept"]).nullable().default(null),
   /** «Спросить площади» (план try-ploshchadi-01): вопрос читателя подписей человеку, пока план читается. null — спрашивать нечего (на листе ≥ 3
    *  цифр) или читатель ещё не ответил. `answered`: человек прислал числа (`sent`) или пропустил (`skipped`). Лист — `/api/trial/<id>/ask-sheet`. */
   ask: z.object({
@@ -484,6 +488,19 @@ export const etazhiBlock = z.object({
     soosnyePary: z.number().int().nonnegative().max(9999).optional(),
     soosnyeSteny: z.array(z.string().max(80)).max(2).optional(),
     soosnyeEst: z.boolean().optional(),
+  }).optional(),
+  /** второй проход «Claude рисует план заново» (T-20261205-27, владелец TG 5491/5492; `tools/floorplan/try_vtoroj_prohod.py`, выключатель `tools/scout/rules/try-vtoroj-prohod.json`):
+   *  служебная строка «был ли второй проход, почему заменён/не заменён». `byl` — Claude звали; `itog`: `zamenen` (новый план взят) | `ostavlen` (остался первый) | `ne_nuzhen` (план хороший / лист 3D);
+   *  `oblast`: `ves_list` | `ramka`; `proverki` — правило замены по пунктам. Нет поля — выкл или раннер прежний. */
+  vtorojProhod: z.object({
+    byl: z.boolean().optional(),
+    itog: z.enum(["zamenen", "ostavlen", "ne_nuzhen"]),
+    pochemu: z.string().max(300),
+    sec: z.number().nonnegative().max(100000).optional(),
+    oblast: z.enum(["ves_list", "ramka"]).optional(),
+    /** строка объявления в задании Claude: stroka — добавлена ли (нужны комнатность И общая площадь), pochemu — почему нет */
+    obyavlenie: z.object({ stroka: z.boolean(), pochemu: z.string().max(200) }).optional(),
+    proverki: z.array(z.object({ kod: z.string().max(40), ok: z.boolean(), tekst: z.string().max(200) })).max(12).optional(),
   }).optional(),
 });
 

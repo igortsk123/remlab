@@ -21,7 +21,7 @@ const T0 = "2026-11-28T21:00:00.000Z";
 const job = (over: Partial<TrialJobView> = {}): TrialJobView => trialJobView.parse({
   id: "x".repeat(22), status: "queued", stage: "queued", stages: [], createdAt: T0, finishedAt: null, elapsedSec: 0, queueAhead: 0, workerAlive: true,
   errorCode: null, resultVersion: 0, bundleVersion: 0, rebuild: null, rebuildError: null, askSizes: false, listing: null, listingError: null,
-  roomEdit: null, roomEditError: null, tourUpdate: null, ask: null, reader: "etazhi", queueBusy: false, ...over,
+  roomEdit: null, roomEditError: null, tourUpdate: null, secondPass: null, ask: null, reader: "etazhi", queueBusy: false, ...over,
 });
 const at = (sec: number) => new Date(Date.parse(T0) + sec * 1000).toISOString();
 

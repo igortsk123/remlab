@@ -1,0 +1,523 @@
+"""T-20261205-27: второй проход на /try «Claude рисует план заново» для нехороших (владелец TG 5491/5492/5495, совет 256 § 3) — без сети и без вызовов Claude: агент, счёт сторожа и правило замены подменены.
+
+Что проверяется: выкл (умолчание, файл правил в репо) — шаг ничего не делает и не пишет, задание как было; хороший план и лист-3D не трогаются; нехороший — Claude получает лист и увеличение, СТАРОГО плана
+в сообщении нет; область: «не легло» — весь лист, иначе рамка плана +40 %; привязка из преобразования вырезки (туда-обратно сходится); новый план лучше (правило r4 говорит «да») — замена, следы
+первой сборки убраны в сторону (иначе резерв старого плана сломал бы повторную сборку); хуже / нет модуля правила / правило упало / Claude молчит / ответ не разобрался / схема не та / счёт упал /
+повторная сборка упала — остаётся первый план, ВСЁ вернулось (opus, out/, ярлык листа, ruki.json), задание не падает; потолок вызовов в сутки; стадии verify/redraw согласованы в воркере, контракте и миграции.
+Правило замены и мерка В3 — чужой модуль (`etazhi/zamena.py`, r4, T-20261205-28): здесь подставлен через `sys.modules['zamena']`."""
+import json
+import re
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
+sys.path.insert(1, str(ROOT / 'tools' / 'ops'))
+sys.path.insert(2, str(Path(__file__).resolve().parent))
+import try_vtoroj_prohod as V  # noqa: E402
+
+ON = dict(V.DEFAULTS, enabled=True)
+OV_BAD = {'overlay_status': 'не легло', 'на_линии': 0.30}
+OV_PART = {'overlay_status': 'частично', 'на_линии': 0.60}
+OV_GOOD = {'overlay_status': 'легло', 'на_линии': 0.90}
+OLD_NAME, NEW_NAME = 'СТАРЫЙ-ПЛАН-МАРКЕР', 'НОВЫЙ'
+FIT = {'found': 'fit', 'scale_px_per_unit_cm': 0.5, 'shift_px': [30, 20], 'flipy': False, 'rot_deg': 0.0}
+
+
+def mkplan(name=OLD_NAME, rooms=2):
+    w = [{'id': 'w1', 'from': [0, 0], 'to': [4, 0], 'kind': 'exterior'}, {'id': 'w2', 'from': [4, 0], 'to': [4, 3], 'kind': 'exterior'},
+         {'id': 'w3', 'from': [4, 3], 'to': [0, 3], 'kind': 'exterior'}, {'id': 'w4', 'from': [0, 3], 'to': [0, 0], 'kind': 'exterior'},
+         {'id': 'w5', 'from': [2, 0], 'to': [2, 3], 'kind': 'interior'}]
+    rm = [{'id': 'r1', 'name': 'Гостиная', 'polygon': [[0, 0], [2, 0], [2, 3], [0, 3]], 'area': 6.0},
+          {'id': 'r2', 'name': 'Спальня', 'polygon': [[2, 0], [4, 0], [4, 3], [2, 3]], 'area': 6.0}]
+    if rooms == 3:
+        w.append({'id': 'w6', 'from': [2, 1.5], 'to': [4, 1.5], 'kind': 'interior'})
+        rm = [rm[0], {'id': 'r2', 'name': 'Спальня', 'polygon': [[2, 0], [4, 0], [4, 1.5], [2, 1.5]], 'area': 3.0},
+              {'id': 'r3', 'name': 'Детская', 'polygon': [[2, 1.5], [4, 1.5], [4, 3], [2, 3]], 'area': 3.0}]
+    return {'version': 1, 'name': name, 'units': 'm', 'levels': [{
+        'id': 'L0', 'walls': w, 'rooms': rm,
+        'openings': [{'id': 'd_entrance1', 'wall': 'w1', 'type': 'door', 'offset': 0.5, 'width': 0.9}, {'id': 'd1', 'wall': 'w5', 'type': 'door', 'offset': 1.0, 'width': 0.9},
+                     {'id': 'win1', 'wall': 'w3', 'type': 'window', 'offset': 1.0, 'width': 1.2}, {'id': 'win2', 'wall': 'w2', 'type': 'window', 'offset': 1.0, 'width': 1.2}]}]}
+
+
+def raw_otvet(plan, per, fit=FIT):
+    """Ответ Claude: тот же план в пикселях картинки 2 (лист → картинка 2 по `perehod.json`): так, как его возвращает модель по приписке."""
+    s, (sx, sy), (kx, ky), (x0, y0) = fit['scale_px_per_unit_cm'], fit['shift_px'], per['k'], per['oblast'][:2]
+    kk = (kx + ky) / 2
+
+    def P(q):
+        return [round((q[0] * 100 * s + sx - x0) * kx, 3), round((q[1] * 100 * s + sy - y0) * ky, 3)]
+
+    def L(a):
+        return round(a * 100 * s * kk, 3)
+    raw = json.loads(json.dumps(plan))
+    raw['units'], raw['px_per_m'] = 'px', round(100 * s * kk, 6)
+    for lv in raw['levels']:
+        for w in lv['walls']:
+            w['from'], w['to'] = P(w['from']), P(w['to'])
+        for o in lv['openings']:
+            o['offset'], o['width'] = L(o['offset']), L(o['width'])
+        for r in lv['rooms']:
+            r['polygon'] = [P(q) for q in r['polygon']]
+    return raw
+
+
+class Fx:
+    """Папка задания как у /try: <wd>/etazhi/{plans/<sid>/plan.png, run/<sid>/opus/…}, out/, run/table.tsv, wd/ruki.json — состояние ПОСЛЕ первой сборки результата."""
+
+    def __init__(self, tmp: Path, ov_old=OV_BAD, ov_new=OV_GOOD, runs: bool = False):
+        from PIL import Image
+        self.wd = tmp / 'wd'
+        self.root = self.wd / 'etazhi'
+        self.plans, self.run, self.sid = self.root / 'plans', self.root / 'run', 'try-AAAA'
+        self.opus = self.run / self.sid / 'opus'
+        (self.opus / 'overlay').mkdir(parents=True)
+        (self.plans / self.sid).mkdir(parents=True)
+        Image.new('RGB', (400, 300), 'white').save(self.plans / self.sid / 'plan.png')
+        self.sheet = self.plans / self.sid / 'plan.png'
+        self.old = mkplan()
+        self.ov_old, self.ov_new = ov_old, ov_new
+        for n, d in (('plan.json', self.old), ('plan-clean.json', self.old), ('guard.json', {'исход': 'готово'}), ('overlay.json', ov_old)):
+            (self.opus / n).write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+        (self.opus / 'overlay' / 'fit.json').write_text(json.dumps(FIT), encoding='utf-8')
+        (self.opus / 'polnyj').mkdir()
+        (self.opus / 'polnyj' / 'itog.json').write_text('{"verdict": "проверено"}', encoding='utf-8')
+        self.pre = sorted(p.name for p in self.opus.iterdir())                           # что лежало ДО первой сборки результата
+        (self.opus / 'plan-clean.do-pravil.json').write_text(json.dumps(self.old), encoding='utf-8')   # следы первой сборки (резерв старого плана и др.)
+        (self.opus / 'podtyazhka.json').write_text('{"old": true}', encoding='utf-8')
+        (self.run / 'table.tsv').write_text('# шапка\nлист\tвердикт\n%s\tстарый\n' % self.sid, encoding='utf-8')
+        (self.root / 'out').mkdir()
+        (self.root / 'out' / 'result.json').write_text('{"v": "old"}', encoding='utf-8')
+        (self.wd / 'ruki.json').write_text('{"ok": 1}', encoding='utf-8')
+        self.stages, self.runs_base = [], (tmp / 'runs') if runs else None
+        self.ctx = SimpleNamespace(wd=self.wd, root=self.root, plans=self.plans, run=self.run, sid=self.sid, opus=self.opus, sheet=self.sheet, job_id='JOB1',
+                                   runs_base=self.runs_base, t={}, stage=self.stages.append)
+        self.col = {'plan': self.opus / 'plan-clean.json', 'overlay': ov_old, 'fit': self.opus / 'overlay' / 'fit.json', 'guard': {}, 'verdict': 'проверено'}
+        self.res = {'marker': 'old', 'etazhi': {'celostnost': []}}
+        self.claude_calls, self.stale_seen, self.zamena_args, self.cel_new = [], [], [], []
+        self.new_plan = mkplan(NEW_NAME, rooms=3)
+
+    # ── подмены ──
+    def zapusk(self, mode='ok'):
+        def fn(msg, r):
+            self.claude_calls.append(msg)
+            per = json.loads((self.opus / 'vtoroj-prohod' / 'perehod.json').read_text(encoding='utf-8'))
+            if mode == 'silent':
+                return {'rc': 1, 'sec': 1.0, 'tekst': '', 'oshibka': 'ворота лимита: stop', 'tokeny': None}
+            txt = {'ok': '```json\n' + json.dumps(raw_otvet(self.new_plan, per), ensure_ascii=False) + '\n```',
+                   'junk': 'Извините, не смог нарисовать.',
+                   'noscheme': '```json\n' + json.dumps(self._bez_steny(raw_otvet(self.new_plan, per)), ensure_ascii=False) + '\n```'}[mode]
+            return {'rc': 0, 'sec': 2.0, 'tekst': txt, 'oshibka': '', 'tokeny': 1234}
+        return fn
+
+    @staticmethod
+    def _bez_steny(raw):
+        raw['levels'][0]['openings'][0]['wall'] = 'w99'                                    # проём на несуществующей стене — схема не сходится
+        return raw
+
+    def polnyj(self, fail_on=None):
+        def fn(ctx, plan_path=None, out='polnyj', mesto=None):
+            if fail_on == ('mesto' if mesto else 'obychnyj'):
+                return 'счёт упал'
+            wd = Path(ctx.opus) / out
+            (wd / 'overlay').mkdir(parents=True, exist_ok=True)
+            plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+            (wd / 'plan-clean.json').write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
+            (wd / 'overlay.json').write_text(json.dumps(self.ov_new if mesto else OV_BAD), encoding='utf-8')
+            (wd / 'guard.json').write_text('{"исход": "готово"}', encoding='utf-8')
+            (wd / 'ov-storozh.json').write_text('{}', encoding='utf-8')
+            (wd / 'itog.json').write_text(json.dumps({'verdict': 'проверено-новый'}, ensure_ascii=False), encoding='utf-8')
+            (wd / 'overlay' / 'fit.json').write_text(json.dumps({'shift_px': [3, 4], 'scale_px_per_unit_cm': 0.6}), encoding='utf-8')
+            return None
+        return fn
+
+    def peresobrat(self, boom=False):
+        def fn():
+            self.stale_seen.append((self.opus / 'plan-clean.do-pravil.json').exists())          # резерв старого плана на дороге повторной сборки — дефект
+            if boom:
+                raise RuntimeError('сборка упала')
+            (self.opus / 'plan-clean.do-pravil.json').write_text('{"new": true}', encoding='utf-8')
+            (self.root / 'out' / 'result.json').write_text('{"v": "new"}', encoding='utf-8')
+            (self.wd / 'ruki.json').write_text('{"ok": 2}', encoding='utf-8')
+            col2 = {'plan': self.opus / 'plan-clean.json', 'overlay': json.loads((self.opus / 'overlay.json').read_text(encoding='utf-8')), 'fit': self.opus / 'overlay' / 'fit.json',
+                    'guard': {}, 'verdict': 'проверено'}
+            return col2, {'marker': 'new', 'etazhi': {'celostnost': self.cel_new}}
+        return fn
+
+    def go(self, r=ON, zapusk=None, polnyj=None, peresobrat=None, **kw):
+        kw.setdefault('listing_text', '')
+        return V.step(self.ctx, self.col, self.res, peresobrat or self.peresobrat(), zapusk_fn=zapusk or self.zapusk(), polnyj_fn=polnyj or self.polnyj(), r=r, pre=self.pre, **kw)
+
+    def itog(self):
+        return json.loads((self.opus / 'vtoroj-prohod' / 'itog.json').read_text(encoding='utf-8'))
+
+    def opus_plan_name(self):
+        return json.loads((self.opus / 'plan-clean.json').read_text(encoding='utf-8'))['name']
+
+    def state(self):
+        """Всё, что задание берёт у первого варианта: файлы opus (кроме папки второго прохода), out, ярлык листа, ruki.json."""
+        d = {p.name: p.read_text(encoding='utf-8') for p in sorted(self.opus.iterdir()) if p.is_file()}
+        d['overlay/fit.json'] = (self.opus / 'overlay' / 'fit.json').read_text(encoding='utf-8')
+        d['out'] = (self.root / 'out' / 'result.json').read_text(encoding='utf-8')
+        d['table'] = (self.run / 'table.tsv').read_text(encoding='utf-8')
+        d['ruki'] = (self.wd / 'ruki.json').read_text(encoding='utf-8')
+        return d
+
+
+def zamena(monkeypatch, ok=True, why='правило r4: да', boom=False, seen=None):
+    def reshit(old, new, pravila, listing_text):
+        if seen is not None:
+            seen.append((old, new, pravila, listing_text))
+        if boom:
+            raise ValueError('правило упало')
+        return ok, why, [{'kod': 'v3', 'ok': ok, 'tekst': why}]
+    monkeypatch.setitem(sys.modules, 'zamena', SimpleNamespace(reshit=reshit))
+
+
+@pytest.fixture
+def fx(tmp_path):
+    return Fx(tmp_path)
+
+
+# ── правила и выключатель ─────────────────────────────────────────────────────────────────────────────────────────
+
+def test_repo_rules_file_is_off_and_has_files():
+    r = V.rules()
+    assert r['enabled'] is False and V.vklyucheno(r) is False
+    for f in [r['osnova']] + r['zadanie']:
+        assert (ROOT / f).is_file(), f
+    assert r['model'] and r['effort'] and r['na_linii_min'] == 0.8 and r['pole_dolya'] == 0.4 and r['ves_list_statusy'] == ['не легло']
+
+
+def test_rules_coerce_bad_types_and_pass_foreign_keys(tmp_path):
+    p = tmp_path / 'r.json'
+    p.write_text(json.dumps({'vtoroj_prohod': {'enabled': 'yes', 'pole_dolya': 'много', 'zadanie': [1], 'effort': 'max', 'poroh_r4': 0.7}}), encoding='utf-8')
+    r = V.rules(p)
+    assert r['enabled'] is False and r['pole_dolya'] == 0.4 and r['zadanie'] == V.DEFAULTS['zadanie'] and r['effort'] == 'max'
+    assert r['poroh_r4'] == 0.7                                       # пороги правила замены (r4) идут насквозь
+    assert V.rules(tmp_path / 'net.json')['enabled'] is False
+    p.write_text('{не json', encoding='utf-8')
+    assert V.rules(p)['enabled'] is False
+
+
+def test_off_does_nothing_not_even_a_file(fx):
+    before = fx.state()
+    ls = sorted(p.name for p in fx.opus.iterdir())
+    res = fx.go(r=dict(V.DEFAULTS))
+    assert res is fx.res and 'vtorojProhod' not in res['etazhi'] and fx.claude_calls == [] and fx.stages == []
+    assert fx.state() == before and sorted(p.name for p in fx.opus.iterdir()) == ls and fx.ctx.t == {}
+
+
+def test_ocenka_same_measure_for_old_and_new():
+    o = lambda ov: V.ocenka(ov, ON)['horoshij']                          # noqa: E731
+    assert o(OV_GOOD) is True and o({'overlay_status': 'легло', 'на_линии': 0.8}) is True
+    assert o({'overlay_status': 'легло', 'на_линии': 0.79}) is False
+    assert o({'overlay_status': 'не легло', 'на_линии': 0.99}) is False and o(OV_PART) is False
+    assert o({'overlay_status': 'легло'}) is False and o({'overlay_status': 'легло', 'на_линии': True}) is False and o(None) is False
+
+
+# ── когда НЕ трогаем ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_good_plan_is_not_touched(tmp_path):
+    fx = Fx(tmp_path, ov_old=OV_GOOD)
+    before = fx.state()
+    res = fx.go()
+    assert res is fx.res and fx.claude_calls == [] and fx.stages == [] and fx.state() == before
+    assert res['etazhi']['vtorojProhod']['itog'] == 'ne_nuzhen' and res['etazhi']['vtorojProhod']['byl'] is False
+
+
+def test_list_3d_is_not_touched(fx):
+    before = fx.state()
+    res = fx.go(list_3d=True)
+    assert res is fx.res and fx.claude_calls == [] and fx.stages == [] and fx.state() == before
+    assert 'лист — 3D' in res['etazhi']['vtorojProhod']['pochemu']
+
+
+def test_daily_ceiling_stops_before_any_call(tmp_path):
+    fx = Fx(tmp_path, runs=True)
+    for _ in range(30):
+        V.zapisat_vyzov(fx.runs_base, 'J')
+    assert V.sutki(fx.runs_base) == 30 and V.sutki(fx.runs_base, now=1e12) == 0       # старше суток не считаются
+    res = fx.go(r=dict(ON, max_v_sutki=30))
+    assert res is fx.res and fx.claude_calls == [] and res['etazhi']['vtorojProhod']['itog'] == 'ostavlen' and 'потолок' in res['etazhi']['vtorojProhod']['pochemu']
+    assert fx.stages == []
+
+
+# ── второй проход: вход Claude ────────────────────────────────────────────────────────────────────────────────────
+
+def test_claude_gets_sheet_and_zoom_never_the_old_plan(fx, monkeypatch):
+    zamena(monkeypatch)
+    fx.go()
+    assert len(fx.claude_calls) == 1
+    content = fx.claude_calls[0]['message']['content']
+    assert [c['type'] for c in content] == ['text', 'text', 'image', 'text', 'image']
+    text = content[1]['text'] + content[3]['text']
+    assert OLD_NAME not in json.dumps(fx.claude_calls, ensure_ascii=False)                  # старого плана в сообщении нет
+    assert text == 'Picture 1Picture 2'
+    base = (ROOT / ON['osnova']).read_text(encoding='utf-8')
+    assert content[0]['text'].startswith(base) and 'px' in content[0]['text']
+    per = json.loads((fx.opus / 'vtoroj-prohod' / 'perehod.json').read_text(encoding='utf-8'))
+    assert per['model'] == ON['model'] and per['effort'] == ON['effort'] and per['zadanie'] == [ON['osnova']] + ON['zadanie']
+    assert (fx.opus / 'vtoroj-prohod' / '1.jpg').is_file() and (fx.opus / 'vtoroj-prohod' / '2.jpg').is_file()
+    assert 'Listing of our apartment' not in content[0]['text']                              # данных объявления нет — строки нет
+
+
+LINE = 'Listing of our apartment (Russian listing): number of living rooms (комнатность) — 2; total area — 54.3 m² (balconies and loggias usually not counted).'
+
+
+@pytest.mark.parametrize('src', ['ctx', 'sajt', 'slova'])
+def test_listing_line_added_when_rooms_and_area_known(fx, monkeypatch, src):
+    zamena(monkeypatch)
+    if src == 'ctx':
+        fx.ctx.obyavlenie = 'комнат 2; общая 54,3 м²; жилая 30 м²; кухня 9 м²'                # строка `dlya_llm` объявления по ссылке
+        res = fx.go()
+    elif src == 'sajt':
+        fx.ctx.sajt_text = '2-комн. квартира\nОбщая площадь 54.3 м²'
+        res = fx.go()
+    else:
+        res = fx.go(listing_text='2-комнатная, общая площадь: 54,3 кв.м')
+    text = fx.claude_calls[0]['message']['content'][0]['text']
+    assert LINE in text and text.index(LINE) > text.index('Give the entrance door')           # после приписок, одна строка
+    assert 'never add, drop or move walls just to match these numbers' in text
+    assert text.count('Listing of our apartment') == 1
+    blk = res['etazhi']['vtorojProhod']
+    assert blk['obyavlenie'] == {'stroka': True, 'pochemu': ''}
+
+
+@pytest.mark.parametrize('lt,miss', [('', 'комнатность'), ('Общая площадь 54 м²', 'комнатность'), ('3-комн. квартира', 'общая площадь'), ('Студия, общая площадь 25 м²', 'комнатность')])
+def test_listing_line_absent_without_data_reason_in_result(fx, monkeypatch, lt, miss):
+    zamena(monkeypatch)
+    res = fx.go(listing_text=lt)
+    text = fx.claude_calls[0]['message']['content'][0]['text']
+    assert 'Listing of our apartment' not in text
+    blk = res['etazhi']['vtorojProhod']
+    assert blk['obyavlenie']['stroka'] is False and miss in blk['obyavlenie']['pochemu']
+
+
+def test_dannye_obyavleniya_parsing():
+    d = V.dannye_obyavleniya('комнат 3; общая 78,5 м²; жилая 45 м²')
+    assert (d['komnat'], d['ploshchad'], d['pochemu']) == (3, 78.5, '')
+    assert V.dannye_obyavleniya('1-комн. кв., общая площадь 38.2 кв.м')['komnat'] == 1
+    assert V.dannye_obyavleniya('Общая площадь 40 м², жилая 20 м²', '2к квартира')['ploshchad'] == 40.0
+    assert V.dannye_obyavleniya('общая площадь 50 м² / общая площадь 80 м²')['ploshchad'] is None        # две разные — неясно, какая
+    assert V.dannye_obyavleniya('комнат студия; общая 25 м²')['komnat'] is None
+
+
+def test_sheet_is_buyers_original(fx, monkeypatch):
+    zamena(monkeypatch)
+    fx.go()
+    per = json.loads((fx.opus / 'vtoroj-prohod' / 'perehod.json').read_text(encoding='utf-8'))
+    assert per['sheet_px'] == [400, 300]                                                       # лист покупателя plans/<sid>/plan.png, рамка — в его пикселях
+    x0, y0, x1, y1 = per['oblast']
+    assert 0 <= x0 < x1 <= 400 and 0 <= y0 < y1 <= 300
+
+
+def test_oblast_whole_sheet_for_not_laid_else_frame_plus_40(fx):
+    W_H = (400, 300)
+    box, vid, why = V.oblast(fx.old, FIT, W_H, 'не легло', ON)
+    assert box == (0, 0, 400, 300) and vid == 'ves_list' and 'не легло' in why
+    box, vid, _ = V.oblast(fx.old, FIT, W_H, 'частично', ON)            # стены на листе x 30…230, y 20…170; поле 0,4 × 200 = 80
+    assert vid == 'ramka' and box == (0, 0, 311, 251)
+    box, vid, _ = V.oblast(fx.old, FIT, W_H, 'частично', dict(ON, pole_dolya=0.1))
+    assert box == (10, 0, 251, 191)                                     # порог 40 % — в json, не в коде
+    assert V.oblast(fx.old, dict(FIT, rot_deg=3.0), W_H, 'частично', ON)[1] == 'ves_list'     # привязка с поворотом — безопаснее весь лист
+    assert V.oblast(fx.old, None, W_H, 'частично', ON)[1] == 'ves_list'
+    assert V.oblast(fx.old, FIT, W_H, 'частично', dict(ON, ves_list_statusy=['частично']))[1] == 'ves_list'
+
+
+def test_partial_status_sends_frame_not_whole_sheet(tmp_path, monkeypatch):
+    zamena(monkeypatch)
+    fx = Fx(tmp_path, ov_old=OV_PART)
+    fx.go()
+    assert fx.itog()['oblast'] == 'ramka'
+    per = json.loads((fx.opus / 'vtoroj-prohod' / 'perehod.json').read_text(encoding='utf-8'))
+    assert per['oblast'] == [0, 0, 311, 251]
+
+
+def test_perevesti_round_trip_keeps_the_fit():
+    per = {'sheet_px': [400, 300], 'oblast': [20, 10, 320, 260], 'k': [3.1, 3.1]}
+    plan = mkplan()
+    raw = raw_otvet(plan, per)
+    new, fit, razn = V.perevesti(raw, per)
+    assert new['units'] == 'm' and 'px_per_m' not in new and razn == 0
+    for a, b in zip(new['levels'][0]['walls'], plan['levels'][0]['walls']):
+        assert a['from'] == pytest.approx(b['from'], abs=2e-3) and a['to'] == pytest.approx(b['to'], abs=2e-3)
+    assert new['levels'][0]['openings'][0]['width'] == pytest.approx(0.9, abs=2e-3)
+    assert fit['scale_px_per_unit_cm'] == pytest.approx(FIT['scale_px_per_unit_cm'], rel=1e-5)
+    assert fit['shift_px'] == pytest.approx(FIT['shift_px'], abs=0.01) and fit['flipy'] is False and fit['rot_deg'] == 0.0
+    for bad in (dict(raw, units='m'), dict(raw, px_per_m=0), {k: v for k, v in raw.items() if k != 'px_per_m'}):
+        with pytest.raises((ValueError, KeyError)):
+            V.perevesti(bad, per)
+
+
+# ── второй проход: замена и откат ─────────────────────────────────────────────────────────────────────────────────
+
+def test_better_new_plan_replaces_and_old_traces_are_moved_aside(fx, monkeypatch):
+    seen = []
+    zamena(monkeypatch, ok=True, seen=seen)
+    res = fx.go(listing_text='2-комн. квартира')
+    assert res['marker'] == 'new' and fx.opus_plan_name() == NEW_NAME
+    assert fx.stages == ['redraw'] and fx.stale_seen == [False]                         # резерва старого плана на дороге повторной сборки не было
+    assert (fx.opus / 'vtoroj-prohod' / 'pervyj-sled' / 'plan-clean.do-pravil.json').is_file()       # он убран переименованием, не удалён
+    assert json.loads((fx.opus.with_name('opus.pervyj') / 'plan-clean.json').read_text(encoding='utf-8'))['name'] == OLD_NAME        # первый вариант цел
+    blk = res['etazhi']['vtorojProhod']
+    assert blk['byl'] is True and blk['itog'] == 'zamenen' and blk['pochemu'] == 'правило r4: да' and blk['oblast'] == 'ves_list' and blk['sec'] >= 0
+    assert blk['proverki'] == [{'kod': 'v3', 'ok': True, 'tekst': 'правило r4: да'}] and fx.itog()['itog'] == 'zamenen'
+    old, new, pravila, listing = seen[0]
+    assert old['plan']['name'] == OLD_NAME and new['plan']['name'] == NEW_NAME and old['ocenka']['horoshij'] is False and new['ocenka']['horoshij'] is True
+    assert pravila['enabled'] is True and listing == '2-комн. квартира'
+    assert fx.ctx.t.get('vtoroj_prohod') is not None
+
+
+@pytest.mark.parametrize('mode', ['no_module', 'says_no', 'boom'])
+def test_not_better_keeps_first_everything_comes_back(fx, monkeypatch, mode):
+    before = fx.state()
+    if mode == 'no_module':
+        monkeypatch.setitem(sys.modules, 'zamena', None)                                 # модуля правила (r4) нет — заглушка: не заменять
+    else:
+        zamena(monkeypatch, ok=False, why='новый хуже по площадям', boom=(mode == 'boom'))
+    res = fx.go()
+    assert res is fx.res and res['marker'] == 'old'
+    blk = res['etazhi']['vtorojProhod']
+    assert blk['byl'] is True and blk['itog'] == 'ostavlen' and blk['pochemu'].startswith('не заменён')
+    assert {'no_module': 'zamena.py', 'says_no': 'площадям', 'boom': 'упало'}[mode] in blk['pochemu']
+    after = fx.state()
+    assert after == before                                                              # opus, out/, ярлык листа, ruki.json — как до второго прохода
+    assert fx.opus_plan_name() == OLD_NAME and fx.stages == ['redraw'] and len(fx.claude_calls) == 1
+
+
+def _modul_bez_reshit(monkeypatch):
+    import types
+    monkeypatch.setitem(sys.modules, 'zamena', types.ModuleType('zamena'))             # модуль есть, функции reshit нет (стык с T-28: proverki/reshenie)
+
+
+@pytest.mark.parametrize('mode', ['no_attr', 'boom', 'no_module'])
+def test_rule_failure_is_visible_in_checks_and_counter(tmp_path, monkeypatch, mode):
+    fx = Fx(tmp_path, runs=True)
+    if mode == 'no_attr':
+        _modul_bez_reshit(monkeypatch)
+    elif mode == 'boom':
+        zamena(monkeypatch, ok=False, boom=True)
+    else:
+        monkeypatch.setitem(sys.modules, 'zamena', None)
+    res = fx.go()
+    blk = res['etazhi']['vtorojProhod']
+    kod = {'no_attr': V.SBOJ_UPALO, 'boom': V.SBOJ_UPALO, 'no_module': V.SBOJ_NET_MODULYA}[mode]
+    assert res['marker'] == 'old' and blk['itog'] == 'ostavlen' and blk['pochemu'].startswith('не заменён')
+    assert [p['kod'] for p in blk['proverki']] == [kod] and blk['proverki'][0]['ok'] is False
+    if mode == 'no_attr':
+        assert 'правило замены упало: AttributeError' in blk['pochemu']
+    c = V.schetchik(fx.runs_base)
+    assert c[kod] == 1 and c['ostavlen'] == 1 and c['zamenen'] == 0 and sum(c.values()) == 2
+
+
+def test_counter_counts_every_outcome_and_sums(tmp_path, monkeypatch):
+    fx = Fx(tmp_path, runs=True)
+    zamena(monkeypatch, ok=True)
+    fx.go()
+    c = V.schetchik(fx.runs_base)
+    assert c == {'zamenen': 1, 'ostavlen': 0, 'ne_nuzhen': 0, V.SBOJ_UPALO: 0, V.SBOJ_NET_MODULYA: 0}
+    fx2 = Fx(tmp_path / 'g', runs=True, ov_old=OV_GOOD)                                  # хороший план — «не нужен», тоже в счётчике
+    fx2.go()
+    assert V.schetchik(fx2.runs_base)['ne_nuzhen'] == 1
+    assert V.schetchik(tmp_path / 'net-takoj-papki') == {'zamenen': 0, 'ostavlen': 0, 'ne_nuzhen': 0, V.SBOJ_UPALO: 0, V.SBOJ_NET_MODULYA: 0}
+
+
+@pytest.mark.parametrize('how,part', [('silent', 'не ответил'), ('junk', 'не разобран'), ('noscheme', 'не по схеме'), ('mesto', 'по привязке вырезки'), ('obychnyj', 'счёт нового плана'),
+                                      ('sborka', 'сбой шага')])
+def test_any_failure_keeps_first_and_job_does_not_fail(fx, monkeypatch, how, part):
+    zamena(monkeypatch, ok=True)                                                         # даже если правило сказало бы «да» — до него не доходит или сборка падает
+    before = fx.state()
+    kw = {}
+    if how in ('silent', 'junk', 'noscheme'):
+        kw['zapusk'] = fx.zapusk(how)
+    elif how in ('mesto', 'obychnyj'):
+        kw['polnyj'] = fx.polnyj(fail_on=how)
+    else:
+        kw['peresobrat'] = fx.peresobrat(boom=True)
+    res = fx.go(**kw)
+    assert res is fx.res and res['marker'] == 'old' and part in res['etazhi']['vtorojProhod']['pochemu'] and res['etazhi']['vtorojProhod']['itog'] == 'ostavlen'
+    assert fx.state() == before and fx.opus_plan_name() == OLD_NAME
+
+
+def test_each_call_is_counted(tmp_path, monkeypatch):
+    zamena(monkeypatch)
+    fx = Fx(tmp_path, runs=True)
+    fx.go()
+    assert V.sutki(fx.runs_base) == 1
+
+
+def test_zapusk_never_raises_without_claude(monkeypatch):
+    def boom(*a, **k):
+        raise FileNotFoundError('claude')
+    out = V.zapusk({'type': 'user'}, ON, run=boom)
+    assert out['tekst'] == '' and out['oshibka']                                          # нет программы / ворота лимита — причина строкой, не исключение
+
+
+# ── подключение к цепочке задания ─────────────────────────────────────────────────────────────────────────────────
+
+def test_stage_lists_agree_worker_contract_migration():
+    wsrc = (ROOT / 'tools' / 'floorplan' / 'worker.py').read_text(encoding='utf-8')
+    wstages = re.findall(r"'([a-z]+)'", re.search(r'^STAGES = \(([^)]*)\)', wsrc, re.M).group(1))
+    contract = (ROOT / 'contracts' / 'trial.ts').read_text(encoding='utf-8')
+    enum = re.search(r'export const trialStage = z\.enum\(\[([^\]]*)\]\)', contract).group(1)
+    ts_stages = re.findall(r'"([a-z]+)"', enum)
+    assert wstages == ['raster', 'labels', 'walls', 'repair', 'verify', 'redraw', 'export'] and ts_stages == ['queued'] + wstages + ['done']
+    sql = (ROOT / 'db' / 'init' / '056-trial-stage-vtoroj.sql').read_text(encoding='utf-8')
+    live = '\n'.join(ln for ln in sql.splitlines() if not ln.lstrip().startswith('--'))
+    assert re.findall(r"'([a-z]+)'", live) == ts_stages
+    assert 'drop table' not in live.lower() and 'delete' not in live.lower() and 'truncate' not in live.lower()      # только расширение списка стадий
+
+
+def test_chain_wiring_after_build_result_off_by_default():
+    src = (ROOT / 'tools' / 'floorplan' / 'try_etazhi.py').read_text(encoding='utf-8')
+    c = src.index("stage('verify' if vt_on else 'export')")
+    a, b = src.index('res = build_result(ctx, col, l5, person)', c), src.index("chain.get('vtoroj_prohod', VT.step)")
+    assert c < a < b and "'agent' not in chain" in src[src.index('vt_r = '):src.index('vt_r = ') + 200]
+    assert 'pre=pre_opus' in src[b:b + 400]
+
+
+def _chain_run(tmp_path, monkeypatch, extra):
+    import test_try_etazhi as T
+    from PIL import Image
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    sheet = tmp_path / 'in.png'
+    Image.new('RGB', (400, 300), 'white').save(sheet)
+    a = T.job_args(tmp_path, sheet)
+    chain = dict(T.fake_chain(tmp_path), **extra)
+    return a, chain, Path(a.workdir)
+
+
+def test_run_job_off_by_default_hook_not_called_no_new_stages(tmp_path, monkeypatch):
+    import try_etazhi as te
+    called = []
+    a, chain, wd = _chain_run(tmp_path, monkeypatch, {'vtoroj_prohod': lambda *x, **k: called.append(1)})        # подмена агента → правила файла не читаются: выкл
+    assert te.run_job(a, chain) == 0 and called == []
+    res = json.loads((wd / 'result.json').read_text(encoding='utf-8'))
+    assert 'vtorojProhod' not in res['etazhi'] and 'vtoroj_prohod' not in res['timings'] and (wd / 'stage').read_text() == 'export'
+    called2 = []
+    (tmp_path / 'b').mkdir()
+    a2, chain2, wd2 = _chain_run(tmp_path / 'b', monkeypatch, {'vtoroj_rules': dict(V.DEFAULTS), 'vtoroj_prohod': lambda *x, **k: called2.append(1)})   # правила есть, но выкл
+    assert te.run_job(a2, chain2) == 0 and called2 == [] and (wd2 / 'stage').read_text() == 'export'
+
+
+def test_run_job_on_calls_hook_with_verify_stage_and_working_rebuild(tmp_path, monkeypatch):
+    import try_etazhi as te
+    seen = {}
+
+    def hook(ctx, col, res, peresobrat, **kw):
+        seen['stage'] = (Path(ctx.wd) / 'stage').read_text()
+        seen['pre'] = kw['pre']
+        seen['kw'] = sorted(kw)
+        col2, res2 = peresobrat()                                                         # повторная сборка работает на тех же файлах, не падает
+        seen['same_marker'] = res2['etazhi']['reader'] == res['etazhi']['reader']
+        return dict(res, marker='from-hook')
+    a, chain, wd = _chain_run(tmp_path, monkeypatch, {'vtoroj_rules': dict(ON), 'vtoroj_prohod': hook})
+    assert te.run_job(a, chain) == 0
+    assert seen['stage'] == 'verify' and seen['same_marker'] is True and 'plan-clean.json' in seen['pre'] and 'podtyazhka.json' not in seen['pre']
+    assert seen['kw'] == ['list_3d', 'listing_text', 'pre', 'r']
+    res = json.loads((wd / 'result.json').read_text(encoding='utf-8'))
+    assert res['marker'] == 'from-hook' and (wd / 'stage').read_text() == 'export' and not (wd / 'error.json').exists()

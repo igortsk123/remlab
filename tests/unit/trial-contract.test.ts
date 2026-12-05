@@ -3,7 +3,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { floorplanResult, trialJobView, trialRebuildIn } from "@/contracts/trial";
+import { etazhiBlock, floorplanResult, trialJobView, trialRebuildIn } from "@/contracts/trial";
+import { secondPassOf } from "@/lib/trial/repo-public";
 import { POST as claimPost } from "@/app/api/trial/worker/claim/route";
 import { GET as inputGet } from "@/app/api/trial/worker/[id]/input/route";
 import { workerAuth } from "@/lib/trial/auth";
@@ -49,7 +50,7 @@ describe("floorplanResult (Zod)", () => {
     });
     expect(Object.keys(v).sort()).toEqual(
       ["ask", "askSizes", "bundleVersion", "createdAt", "elapsedSec", "errorCode", "finishedAt", "id", "listing", "listingError", "queueAhead", "queueBusy", "reader", "rebuild",
-        "rebuildError", "resultVersion", "roomEdit", "roomEditError", "stage", "stages", "status", "tourUpdate", "workerAlive"]);
+        "rebuildError", "resultVersion", "roomEdit", "roomEditError", "secondPass", "stage", "stages", "status", "tourUpdate", "workerAlive"]);
     expect(v).toMatchObject({ rebuild: null, rebuildError: null, roomEdit: null, roomEditError: null, tourUpdate: null });
   });
 
@@ -138,5 +139,40 @@ describe("ключ /try/<id> и Метрика", () => {
     expect(metrikaSafeUrl("https://remont-lab.online/try/AbCdEfGhIjKlMnOpQrStUv")).toBe("https://remont-lab.online/try/*");
     expect(metrikaSafeUrl("/try/AbCdEfGhIjKlMnOpQrStUv?x=1")).toBe("/try/*?x=1");
     expect(metrikaSafeUrl("/try")).toBe("/try");
+  });
+});
+
+// Второй проход «Claude рисует план заново» (T-20261205-27): стадии verify/redraw в контракте, итог в виде задания (`secondPass`), служебная строка в итоге Этажей (`etazhi.vtorojProhod`).
+describe("второй проход: контракт", () => {
+  const view = { id: "x", status: "done", stage: "done", stages: [], createdAt: "t", finishedAt: null, elapsedSec: 0, queueAhead: 0, workerAlive: false, errorCode: null, resultVersion: 1, bundleVersion: 0 };
+  const blk = { itog: "ostavlen", pochemu: "не заменён: новый хуже по площадям", byl: true, sec: 41.2, oblast: "ramka", proverki: [{ kod: "v3", ok: false, tekst: "площади хуже" }] };
+
+  it("стадии verify и redraw разрешены, прочих новых нет", () => {
+    for (const s of ["verify", "redraw"]) expect(trialJobView.parse({ ...view, stage: s }).stage).toBe(s);
+    expect(trialJobView.safeParse({ ...view, stage: "redraw2" }).success).toBe(false);
+  });
+
+  it("secondPass: по умолчанию null; replaced / kept принимаются, прочее — отказ", () => {
+    expect(trialJobView.parse(view).secondPass).toBeNull();
+    for (const v of ["replaced", "kept"]) expect(trialJobView.parse({ ...view, secondPass: v }).secondPass).toBe(v);
+    expect(trialJobView.safeParse({ ...view, secondPass: "zamenen" }).success).toBe(false);
+  });
+
+  it("secondPassOf: zamenen → replaced, ostavlen → kept, не нужен / нет строки → null", () => {
+    expect(secondPassOf("zamenen")).toBe("replaced");
+    expect(secondPassOf("ostavlen")).toBe("kept");
+    for (const v of ["ne_nuzhen", "", null, undefined, "drugoe"]) expect(secondPassOf(v)).toBeNull();
+  });
+
+  it("строка etazhi.vtorojProhod: итог проходит со всеми полями и без необязательных; поля нет — тоже; чужой итог и слишком длинная причина — отказ", () => {
+    const base = { reader: "etazhi", snapshot: { name: "20261128-0400", sha256: "a".repeat(64), date: "28.11" }, verdict: "ready", verdictText: "Готово", rules: [], scale: { status: "not_verified", lin: null }, sheetSha: "b".repeat(16), readAt: "2026-12-05T00:00:00Z" };
+    const withBlk = (b: unknown) => etazhiBlock.safeParse({ ...base, vtorojProhod: b });
+    expect(withBlk(blk).success).toBe(true);
+    expect(withBlk({ itog: "ne_nuzhen", pochemu: "план хороший" }).success).toBe(true);
+    expect(etazhiBlock.safeParse(base).success).toBe(true);
+    expect(withBlk({ ...blk, obyavlenie: { stroka: false, pochemu: "в объявлении нет: комнатность" } }).success).toBe(true);
+    expect(withBlk({ ...blk, obyavlenie: { stroka: "да" } }).success).toBe(false);
+    expect(withBlk({ ...blk, itog: "replaced" }).success).toBe(false);
+    expect(withBlk({ ...blk, pochemu: "я".repeat(301) }).success).toBe(false);
   });
 });

@@ -79,7 +79,7 @@ def oblast_iz_claim(km) -> list | None:
         return None
     return list(ob) if ob[0] < ob[2] and ob[1] < ob[3] else None
 INPUT_MAX = 15 * 1024 * 1024
-STAGES = ('raster', 'labels', 'walls', 'repair', 'export')
+STAGES = ('raster', 'labels', 'walls', 'repair', 'verify', 'redraw', 'export')   # verify/redraw — второй проход (T-20261205-27; = contracts/trial.ts:trialStage)
 # = contracts/trial.ts:trialRebuildFailCode — коды сбоя пересборки «Обустроить»
 REBUILD_CODES = ('stale', 'timeout', 'pipeline_error', 'internal', 'waiting_capacity', 'nothing_to_furnish', 'source_gone', 'no_match',
                  'cache_miss', 'edits_conflict', 'regress')   # последние три — «перечитать планировку» (T-20261111-02)

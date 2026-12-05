@@ -12,7 +12,7 @@ const at = (sec: number) => new Date(Date.parse(T0) + sec * 1000).toISOString();
 const base = (over: Partial<JobLike> = {}): JobLike => ({
   id: "x".repeat(22), status: "running", stage: "raster", stages: [], createdAt: T0, finishedAt: null, elapsedSec: 0,
   queueAhead: null, workerAlive: true, errorCode: null, resultVersion: 0, bundleVersion: 0, rebuild: null, rebuildError: null,
-  reader: "etazhi", queueBusy: false, askSizes: false, listing: null, listingError: null, roomEdit: null, roomEditError: null, tourUpdate: null,
+  reader: "etazhi", queueBusy: false, askSizes: false, listing: null, listingError: null, roomEdit: null, roomEditError: null, tourUpdate: null, secondPass: null,
   ask: null, ...over,
 }) as JobLike;
 type St = TrialJobView["stages"];
@@ -251,5 +251,78 @@ describe("один источник текстов шагов и подписи"
 
   it("тексты шагов короткие: в две строки на телефоне (≤ 40 знаков)", () => {
     for (const k of Object.keys(ETAZHI_TITLES) as (keyof typeof ETAZHI_TITLES)[]) for (const lang of ["ru", "en"] as const) expect(ETAZHI_TITLES[k][lang].length).toBeLessThanOrEqual(40);
+  });
+});
+
+// Второй проход «Claude рисует план заново» (T-20261205-27, владелец TG 5492): после шага постройки — «Проверяю»; если второй проход запущен — «Не получилось. Рисую 3D повторно» с временем;
+// итог: заменён — зелёный шаг, не заменён — пометка «оставили первый вариант». Пока воркер этих стадий не ставит (код выкл) — список шагов прежний.
+describe("второй проход: шаги «Проверяю» и «Не получилось. Рисую 3D повторно»", () => {
+  const go = { state: "go" as const };
+  const head: St = [...PHASE1, ...PHASE2, WALLS[0]!, { stage: "repair", at: at(300) }];
+  const verifyOnly: St = [...head, { stage: "verify", at: at(303) }];
+  const redrawn: St = [...verifyOnly, { stage: "redraw", at: at(310) }];
+  const finish = (st: St, second: JobLike["secondPass"] = null): JobLike =>
+    base({ status: "done", stage: "done", finishedAt: at(345), elapsedSec: 345, komnaty: go, secondPass: second, stages: [...st, { stage: "export", at: at(340) }, { stage: "done", at: at(345) }] });
+  const st = (j: JobLike) => stepsOf(j, "en").map((s) => `${s.key}:${s.state}`);
+  const step = (j: JobLike, key: string, lang: "ru" | "en" = "ru") => stepsOf(j, lang).find((s) => s.key === key);
+
+  it("выкл (воркер стадий второго прохода не ставил): список как был — без «Проверяю» и «повторно», на каждом этапе", () => {
+    const exportOnly = base({ stage: "export", komnaty: go, stages: [...head, { stage: "export", at: at(307.9) }] });
+    for (const j of [done(), exportOnly, base({ stage: "repair", komnaty: go, stages: head })]) {
+      const keys = stepsOf(j, "en").map((s) => s.key);
+      expect(keys).not.toContain("verify");
+      expect(keys).not.toContain("redraw");
+    }
+    expect(stepsOf(done(), "ru").map((s) => s.title)).toEqual(["Фото плана получено", "План читается", "3D-план строится", "3D-план сверяется с фото", "Готово"]);
+  });
+
+  it("идёт «Проверяю»: шаг крутится, «сверяется» готов, «повторно» ещё нет", () => {
+    const j = base({ stage: "verify", komnaty: go, stages: verifyOnly });
+    expect(st(j)).toEqual(["received:done", "read:done", "build:done", "check:done", "verify:run", "ready:next"]);
+    expect(step(j, "verify", "ru")?.title).toBe("Проверяю");
+    expect(step(j, "verify", "en")?.title).toBe("Checking");
+  });
+
+  it("второй проход запущен: «Не получилось. Рисую 3D повторно» крутится, «Проверяю» готово; RU и EN", () => {
+    const j = base({ stage: "redraw", komnaty: go, stages: redrawn });
+    expect(st(j)).toEqual(["received:done", "read:done", "build:done", "check:done", "verify:done", "redraw:run", "ready:next"]);
+    expect(step(j, "redraw", "ru")?.title).toBe("Не получилось. Рисую 3D повторно");
+    expect(step(j, "redraw", "en")?.title).toBe("Didn't work out. Redrawing the 3D");
+    expect(typeof step(j, "verify")?.atSec).toBe("number");        // «Проверяю» — со временем
+  });
+
+  it("план хороший: «Проверяю» было, «повторно» нет; всё зелёное", () => {
+    const j = finish(verifyOnly);
+    expect(st(j)).toEqual(["received:done", "read:done", "build:done", "check:done", "verify:done", "ready:done"]);
+  });
+
+  it("второй проход заменил план: «повторно» зелёное, пометки нет, время есть", () => {
+    const j = finish(redrawn, "replaced");
+    expect(st(j)).toEqual(["received:done", "read:done", "build:done", "check:done", "verify:done", "redraw:done", "ready:done"]);
+    expect(step(j, "redraw")?.sub).toBeUndefined();
+    expect(typeof step(j, "redraw")?.atSec).toBe("number");
+    expect(stepsOf(j, "ru").every((s) => s.state === "done" && s.sub === undefined)).toBe(true);
+  });
+
+  it("второй проход план не взял: у «повторно» пометка «оставили первый вариант» / «kept the first version»; ни у кого больше", () => {
+    const j = finish(redrawn, "kept");
+    expect(step(j, "redraw", "ru")?.sub).toBe("оставили первый вариант");
+    expect(step(j, "redraw", "en")?.sub).toBe("kept the first version");
+    expect(stepsOf(j, "ru").filter((s) => s.sub).length).toBe(1);
+    expect(step(j, "redraw")?.state).toBe("done");
+  });
+
+  it("−контроль: итог «kept» без стадии redraw (второго прохода не было) пометку не рисует", () => {
+    expect(stepsOf(finish(verifyOnly, "kept"), "ru").some((s) => s.sub)).toBe(false);
+  });
+
+  it("полоска: без второго прохода доли прежние (export = 5,5/7), со вторым — растёт repair < verify < redraw < export и не выше 0,95", () => {
+    const p = (stage: JobLike["stage"], stages: St) => progressOf(base({ stage, komnaty: go, stages }));
+    expect(p("export", [...head, { stage: "export", at: at(307.9) }])).toBeCloseTo(5.5 / 7, 6);
+    const a = p("repair", head), b = p("verify", verifyOnly), c = p("redraw", redrawn), d = p("export", [...redrawn, { stage: "export", at: at(340) }]);
+    expect(a).toBeLessThan(b);
+    expect(b).toBeLessThan(c);
+    expect(c).toBeLessThan(d);
+    expect(d).toBeLessThanOrEqual(0.95);
   });
 });

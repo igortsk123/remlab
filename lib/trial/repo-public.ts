@@ -15,7 +15,7 @@ type ViewRow = {
   elapsed_sec: number; error_code: string | null; result_version: number; bundle_version: number; queue_ahead: number | null;
   worker_alive: boolean; queue_busy: boolean; rebuild: Last | string | null; scale_status: string | null;
   edit_key_hash: string | null; komnaty_state: string | null; komnaty: unknown; trace_seq: number | null;
-  komnaty_shown_at: string | null; komnaty_go_at: string | null; komnaty_auto: boolean | null;
+  komnaty_shown_at: string | null; komnaty_go_at: string | null; komnaty_auto: boolean | null; vtoroj_itog: string | null;
 };
 
 /** Экран Э2 (С1): состояние видно всем (страница покупателя покажет «Строим план»), сама таблица (цитаты слов человека) — только с ключом правки. */
@@ -24,6 +24,10 @@ function komnatyView(r: ViewRow, k: string | null | undefined): TrialJobViewS1["
   const own = !!k && editKeyMatches(k, r.edit_key_hash);
   const doc = own && r.komnaty_state === "wait" && r.komnaty != null ? trialKomnatyDoc.safeParse(jsonOf(r.komnaty)) : null;
   return { state: r.komnaty_state, doc: doc?.success ? doc.data : null, shownAt: r.komnaty_shown_at, goAt: r.komnaty_go_at, auto: r.komnaty_state === "go" && r.komnaty_auto === true };
+}
+/** Итог второго прохода (T-20261205-27): `zamenen` → replaced, `ostavlen` → kept; прочее («не нужен», нет строки) — null. */
+export function secondPassOf(itog: string | null | undefined): TrialJobView["secondPass"] {
+  return itog === "zamenen" ? "replaced" : itog === "ostavlen" ? "kept" : null;
 }
 type Last = { status?: string; code?: string | null; kind?: string };
 type RebuildPart = Pick<TrialJobView, "rebuild" | "rebuildError" | "listing" | "listingError" | "roomEdit" | "roomEditError" | "tourUpdate">;
@@ -68,7 +72,8 @@ export async function jobView(id: string, k?: string | null): Promise<TrialJobVi
         order by r.created_at desc, r.id desc limit 1) as rebuild,
       j.edit_key_hash, j.komnaty_state, case when j.komnaty_state = 'wait' then j.komnaty end as komnaty, j.trace_seq,
       ${iso(sql`j.komnaty_shown_at`)} as komnaty_shown_at, ${iso(sql`j.komnaty_go_at`)} as komnaty_go_at,
-      (j.komnaty_pravki->>'request_id' = ${AUTO_GO_REQUEST}) as komnaty_auto
+      (j.komnaty_pravki->>'request_id' = ${AUTO_GO_REQUEST}) as komnaty_auto,
+      j.result->'etazhi'->'vtorojProhod'->>'itog' as vtoroj_itog
     from trial_jobs j where j.id = ${id}`);
   if (!r) return undefined;
   if (r.status === "expired") return "expired";
@@ -79,7 +84,7 @@ export async function jobView(id: string, k?: string | null): Promise<TrialJobVi
     elapsedSec: r.elapsed_sec, queueAhead: r.queue_ahead, workerAlive: r.worker_alive,
     reader: etazhi ? "etazhi" : "legacy", queueBusy: etazhi && r.status === "queued" && r.queue_busy,
     errorCode: r.status === "failed" ? (code.success ? code.data : "internal") : null, resultVersion: r.result_version,
-    bundleVersion: r.bundle_version, ...rebuildOf(r.rebuild, r.status),
+    bundleVersion: r.bundle_version, ...rebuildOf(r.rebuild, r.status), secondPass: secondPassOf(r.vtoroj_itog),
     // результат готов — его масштаб (данных страницы может и не быть); иначе — последняя опубликованная версия данных
     askSizes: etazhi ? false : scaleAsks(r.scale_status) || await sizeAsk(r.id, r.bundle_version),
     ask: etazhi ? null : await askView(r.id),

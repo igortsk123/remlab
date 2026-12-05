@@ -3406,14 +3406,26 @@ def run_job(a, chain=None) -> int:
         import try_proverka_gpt                            # T-20261130-proverka-gpt: проверяльщик формы плана (GPT-6 через Codex) — за выключателем try-proverka-gpt.json (умолчание выкл); при подмене агента (тест) — не зовётся
         chain.get('proverka_gpt', try_proverka_gpt.step if 'agent' not in chain else (lambda _c: None))(ctx)
         log(f'цепочка снимка: rc={rc}, {json.dumps(ctx.t, ensure_ascii=False)}')
-        stage('export')
+        import try_vtoroj_prohod as VT                     # T-20261205-27: второй проход «Claude рисует план заново» для нехороших — за выключателем try-vtoroj-prohod.json (умолчание выкл); при подмене агента (тест) — только по `chain['vtoroj_rules']`
+        vt_r = chain.get('vtoroj_rules') or (VT.rules() if 'agent' not in chain else None)
+        vt_on = bool(vt_r) and VT.vklyucheno(vt_r)
+        stage('verify' if vt_on else 'export')              # выкл — стадия `export`, как было; вкл — «Проверяю» (место и стены), при втором проходе `redraw`, потом `export`
         with zamer(ctx, 'collect'):
             col = collect(ctx)
         person = None
         if a.person_file:
             import ask_areas
             person = ask_areas.load_person(a.person_file)
+        pre_opus = sorted(p.name for p in Path(ctx.opus).iterdir()) if vt_on else None      # что лежало в opus ДО сборки результата: всё добавленное ею второй проход уберёт в сторону перед повторной сборкой
         res = build_result(ctx, col, l5, person)
+        if vt_on:
+            def peresobrat():                               # новый план проходит ту же сборку, что и первый (collect + build_result по файлам `<opus>`)
+                col2 = collect(ctx)
+                return col2, build_result(ctx, col2, l5, person)
+            with zamer(ctx, 'vtoroj_prohod'):
+                res = chain.get('vtoroj_prohod', VT.step)(ctx, col, res, peresobrat, r=vt_r, listing_text=ctx.listing_text, list_3d=list_3d(ctx.wd),
+                                                          pre=pre_opus, **(chain.get('vtoroj_kw') or {}))
+            stage('export')
         res['source'] = {**source, **{k: v for k, v in res['source'].items() if k == 'preview'}}
         res['timings']['raster'] = round(float(res['timings'].get('raster', 0.0)), 2)
         res['flags'] = list(dict.fromkeys(list(flags) + res['flags']))

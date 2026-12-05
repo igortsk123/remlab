@@ -1178,6 +1178,86 @@
             }
           },
           "additionalProperties": false
+        },
+        "vtorojProhod": {
+          "type": "object",
+          "properties": {
+            "byl": {
+              "type": "boolean"
+            },
+            "itog": {
+              "type": "string",
+              "enum": [
+                "zamenen",
+                "ostavlen",
+                "ne_nuzhen"
+              ]
+            },
+            "pochemu": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "sec": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "oblast": {
+              "type": "string",
+              "enum": [
+                "ves_list",
+                "ramka"
+              ]
+            },
+            "obyavlenie": {
+              "type": "object",
+              "properties": {
+                "stroka": {
+                  "type": "boolean"
+                },
+                "pochemu": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "stroka",
+                "pochemu"
+              ],
+              "additionalProperties": false
+            },
+            "proverki": {
+              "maxItems": 12,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kod": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "ok": {
+                    "type": "boolean"
+                  },
+                  "tekst": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "kod",
+                  "ok",
+                  "tekst"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "itog",
+            "pochemu"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
