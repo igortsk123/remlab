@@ -162,8 +162,12 @@ def _nelzya(*a, **k):
     raise AssertionError('повтор проверок не должен зваться')
 
 
-def test_vyklyuchatel_v_repozitorii_vykl():
-    assert json.loads(te.PO_MESTU_RULES.read_text(encoding='utf-8'))['po_mestu']['enabled'] is False
+def test_vyklyuchatel_v_repozitorii_vkl_vmeste_so_storozhem_poiska():
+    """С 05.12 в репозитории ВКЛ (пачка «место», T-20261204-68; откат — false). Б2 снимает звонок везде, где поиск принят, поэтому ВКЛ только вместе со сторожем поиска (А2)."""
+    doc = json.loads(te.PO_MESTU_RULES.read_text(encoding='utf-8'))
+    a2 = json.loads((Path(te.__file__).parent / 'etazhi' / 'rules' / 'vypryamlenie.json').read_text(encoding='utf-8'))
+    assert doc['po_mestu']['enabled'] is True and 'ВКЛ с 05.12' in doc['_why']
+    assert a2['vkl_storozh_poiska'] is True
 
 
 @pytest.mark.parametrize('pt,on', [(PT, False), (None, True), ({'stroka': '', 'svodka': {}}, True)])
