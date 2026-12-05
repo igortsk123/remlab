@@ -76,9 +76,18 @@ def fresh():
     return d
 
 
-# ---- единое правило
+# ---- единое правило: настоящее число — из rules/loop5.json (меняет владелец: 10 → 20, TG 5361); случаи ниже считают от предела 10 на копии правил
+real = SC.load_rules()
+ok(isinstance(real.get('salad_ceiling'), int) and real['salad_ceiling'] >= 1 and SC.ceiling(real) == real['salad_ceiling'], f"предел — salad_ceiling из rules/loop5.json ({real.get('salad_ceiling')}), не число в коде")
+_rules10 = os.path.join(tmp, 'loop5-ceiling10.json')
+with open(_rules10, 'w', encoding='utf-8') as _f:
+    json.dump({**real, 'salad_ceiling': 10}, _f, ensure_ascii=False)
+SC.RULES = _rules10
+_kd_sc = KD._sc()                       # kit_driver грузит свою копию модуля ворот (один раз на процесс) — ей та же копия правил
+if _kd_sc is not None:
+    _kd_sc.RULES = _rules10
 rules = SC.load_rules()
-ok(SC.ceiling(rules) == 10 and rules['salad_ceiling'] == 10, 'предел — salad_ceiling из rules/loop5.json (10), не число в коде')
+ok(SC.ceiling() == 10 and rules['salad_ceiling'] == 10, 'копия правил с пределом 10 подставлена — ворота читают предел из файла правил')
 
 # ---- (а) 9 живых + 1 → можно
 d = fresh()
