@@ -105,6 +105,111 @@ export function komnatyDbTests(c: () => Ctx): void {
       expect(await c().repo.claim("w-wait")).toBeNull();
     });
 
+    // план try-ramka-kvartiry-01, Ш2 (T-20261205-23): `ramkaNuzhna` — пауза `wait` как при vyborNuzhen; «Далее» без рамки — need_oblast, вне листа — bad_oblast; рамка — в БД и в claim
+    describe("рамка покупателя (ramkaNuzhna)", () => {
+      const LIST = { w: 400, h: 300 };
+      const ramka = async (extra: Record<string, unknown> = { ramkaNuzhna: true, ramkaList: LIST }) => {
+        const f = await taken();
+        delete process.env.TRIAL_KOMNATY_SHOW;
+        expect((await post(import("@/app/api/trial/worker/komnaty/route"), { ...f, doc: { ...DOC, ...extra } })).status).toBe(200);
+        return f;
+      };
+      const detail = async (r: { body: Record<string, unknown> }) => r.body.error;
+
+      it("нужна рамка, показ выключен: система «Далее» не жмёт — задание ждёт, воркеру не отдаётся; документ несёт ramkaNuzhna и размер листа", async () => {
+        const f = await ramka();
+        expect(await job(f.id)).toMatchObject({ status: "queued", komnaty_state: "wait", komnaty_pravki: null });
+        expect(await c().repo.claim("w-ramka")).toBeNull();
+        const { jobView } = await import("@/lib/trial/repo-public");
+        const own = await jobView(f.id, KEY);
+        expect(own !== "expired" && own?.komnaty).toMatchObject({ state: "wait", auto: false, doc: { ramkaNuzhna: true, ramkaList: LIST } });
+      });
+
+      it("−контроль: рамка не нужна (правило выкл — ключей нет) — прежнее авто «Далее», claim как раньше (без oblast)", async () => {
+        const f = await ramka({});
+        expect(await job(f.id)).toMatchObject({ komnaty_state: "go", komnaty_pravki: { request_id: "auto-komnaty-go", pravki: [] } });
+        expect((await c().repo.claim("w-auto-ramka"))!.komnaty).toEqual({ state: "go", pravki: [] });
+      });
+
+      it("«Далее» без oblast — 422 need_oblast, задание ждёт дальше", async () => {
+        const f = await ramka();
+        const r = await next(f.id, {});
+        expect({ s: r.status, e: await detail(r) }).toEqual({ s: 422, e: "need_oblast" });
+        expect(await job(f.id)).toMatchObject({ komnaty_state: "wait", komnaty_pravki: null });
+      });
+
+      it("рамка вне листа — 422 bad_oblast (x1 > ширины, y1 > высоты); на самой границе листа — принимается", async () => {
+        const f = await ramka();
+        for (const oblast of [[10, 10, 401, 100], [10, 10, 100, 301], [0, 0, 4000, 3000]]) {
+          const r = await next(f.id, { oblast });
+          expect({ o: oblast, s: r.status, e: await detail(r) }).toEqual({ o: oblast, s: 422, e: "bad_oblast" });
+        }
+        expect(await job(f.id)).toMatchObject({ komnaty_state: "wait" });
+        expect((await next(f.id, { oblast: [0, 0, 400, 300] })).status).toBe(202);
+      });
+
+      it("рамка не по форме — 400 (Zod): x0 ≥ x1, y0 ≥ y1, отрицательные, дробные, не четыре числа", async () => {
+        const f = await ramka();
+        for (const oblast of [[5, 5, 5, 10], [10, 5, 5, 10], [5, 10, 20, 10], [5, 10, 20, 5], [-1, 0, 5, 5], [0.5, 0, 5, 5], [0, 0, 5], [0, 0, 5, 5, 5], "0,0,5,5", null, 100001]) {
+          const r = await next(f.id, { oblast });
+          expect({ o: oblast, s: r.status }).toEqual({ o: oblast, s: 400 });
+        }
+        expect(await job(f.id)).toMatchObject({ komnaty_state: "wait" });
+      });
+
+      it("верная рамка: 202, `komnaty_pravki.oblast` в БД, claim отдаёт oblast; повтор того же запроса — repeated; другой запрос — 409", async () => {
+        const f = await ramka();
+        const oblast = [20, 30, 380, 290];
+        expect(await next(f.id, { oblast })).toEqual({ status: 202, body: { ok: true, repeated: false } });
+        expect(await job(f.id)).toMatchObject({ komnaty_state: "go", komnaty_pravki: { request_id: "go-00000001", pravki: [], oblast } });
+        expect(await next(f.id, { oblast })).toEqual({ status: 202, body: { ok: true, repeated: true } });
+        expect((await next(f.id, { request_id: "go-00000002", oblast })).status).toBe(409);
+        expect((await c().repo.claim("w-oblast"))!.komnaty).toEqual({ state: "go", pravki: [], oblast });
+      });
+
+      it("рамка + комментарий + правки: всё доходит до claim вместе", async () => {
+        const f = await ramka();
+        const pravki = [{ stroka: 0, pole: "shirina", bylo: null, stalo: 3.1, vremya: "2026-11-29T10:00:00.000Z" }];
+        expect((await next(f.id, { oblast: [1, 2, 399, 299], comment: "слева", pravki })).status).toBe(202);
+        expect((await c().repo.claim("w-all"))!.komnaty).toEqual({ state: "go", pravki, comment: "слева", oblast: [1, 2, 399, 299] });
+      });
+
+      it("рамку не просили (документ без ramkaNuzhna) — oblast не принимается: 422 bad_oblast, правки как раньше", async () => {
+        const f = await waiting();
+        const r = await next(f.id, { oblast: [0, 0, 10, 10] });
+        expect({ s: r.status, e: await detail(r) }).toEqual({ s: 422, e: "bad_oblast" });
+        expect((await next(f.id, {})).status).toBe(202);
+        expect((await c().repo.claim("w-no-ramka"))!.komnaty).toEqual({ state: "go", pravki: [] });
+      });
+
+      it("ramkaNuzhna без размера листа — рамку проверить нечем: 422 bad_oblast (а не принять вслепую)", async () => {
+        const f = await ramka({ ramkaNuzhna: true });
+        const r = await next(f.id, { oblast: [0, 0, 10, 10] });
+        expect({ s: r.status, e: await detail(r) }).toEqual({ s: 422, e: "bad_oblast" });
+      });
+
+      it("нужна рамка и квартира: need_kvartira идёт первым, потом need_oblast", async () => {
+        const f = await taken();
+        delete process.env.TRIAL_KOMNATY_SHOW;
+        const cl = cell(3.2);
+        const ekran = (apt: number) => ({ ...DOC, rows: [{ n: 0, name: "Кухня", outside: false, cells: { dlina: cl, shirina: cl, ploshchad: cl }, apt }] });
+        const doc = { ...ekran(2), vyborNuzhen: true, ramkaNuzhna: true, ramkaList: LIST, kvartiry: [{ apt: 1, summa: 29.9, doc: ekran(1) }, { apt: 2, summa: 25.5, doc: ekran(2) }] };
+        expect((await post(import("@/app/api/trial/worker/komnaty/route"), { ...f, doc })).status).toBe(200);
+        expect(await detail(await next(f.id, {}))).toBe("need_kvartira");
+        expect(await detail(await next(f.id, { kvartira: 1 }))).toBe("need_oblast");
+        expect((await next(f.id, { kvartira: 1, oblast: [0, 0, 400, 300] })).status).toBe(202);
+        expect((await c().repo.claim("w-kv"))!.komnaty).toEqual({ state: "go", pravki: [], kvartira: 1, oblast: [0, 0, 400, 300] });
+      });
+
+      it("сверка OCR пришла без ramkaNuzhna — документ ждущего задания её не теряет", async () => {
+        const f = await ramka();
+        expect((await post(import("@/app/api/trial/worker/komnaty/sverka/route"), { id: f.id, doc: DOC })).status).toBe(200);
+        const { jobView } = await import("@/lib/trial/repo-public");
+        const own = await jobView(f.id, KEY);
+        expect(own !== "expired" && own?.komnaty).toMatchObject({ state: "wait", doc: { ramkaNuzhna: true, ramkaList: LIST } });
+      });
+    });
+
     it("документ таблицы — только с ключом и только пока ждёт", async () => {
       const f = await waiting();
       const { jobView } = await import("@/lib/trial/repo-public");

@@ -524,6 +524,8 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
         s_variantami(doc, var)
     elif was is not None and was.get('kvartiry'):              # переключатель квартир не пропадает со страницы
         doc.update({k: was[k] for k in ('kvartiry', 'kvartira', 'vyborNuzhen') if was.get(k) is not None})
+    if was is not None:                                         # «нужна рамка» решена при первой выдаче экрана (`ramka_v_dokument`) — сверка подсветки её не меняет
+        doc.update({k: was[k] for k in RAMKA_KLYUCHI if was.get(k) is not None})
     _atomic(wd / 'komnaty.json', json.dumps(tab, ensure_ascii=False))
     _atomic(wd / EKRAN_FILE, json.dumps(doc, ensure_ascii=False))
     if var:
@@ -808,6 +810,42 @@ def s_variantami(doc: dict, var: dict | None) -> dict:
     else:
         doc['kvartira'] = var['po_umolchaniyu']
         doc.pop('vyborNuzhen', None)
+    return doc
+
+
+RAMKA_RULES = HERE.parent / 'scout' / 'rules' / 'try-ramka.json'
+RAMKA_KLYUCHI = ('ramkaNuzhna', 'ramkaList')                       # поля документа Э2, которые ставит `ramka_v_dokument` (сверка OCR переносит их со старого экрана)
+
+
+def ramka_nuzhna(tab: dict | None, mime: str | None = None, path: Path | None = None) -> bool:
+    """Просить ли покупателя обвести свою квартиру (план try-ramka-kvartiry-01, Ш2). ОДНО место решения: выключатель и условия — `tools/scout/rules/try-ramka.json`
+    (`enabled` — только `true` включает; `usloviya`: `apartments_min` — читатель нашёл квартир не меньше, ИЛИ `kind` — вид листа читателя из списка).
+    Нет файла/ключа/не по форме — НЕТ (поведение как до плана). PDF — нет: экрана листа у PDF нет (`/api/trial/<id>/sheet`), рамку не спросить."""
+    try:
+        R = json.loads(Path(path or RAMKA_RULES).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(R, dict) or R.get('enabled') is not True or not isinstance(tab, dict) or mime == 'application/pdf':
+        return False
+    u = R.get('usloviya') if isinstance(R.get('usloviya'), dict) else {}
+    apts, kind = tab.get('apartments'), (tab.get('chitatel_plan') or {}).get('kind')
+    mn = u.get('apartments_min')
+    if isinstance(mn, int) and not isinstance(mn, bool) and mn >= 1 and isinstance(apts, int) and not isinstance(apts, bool) and apts >= mn:
+        return True
+    kinds = u.get('kind')
+    return isinstance(kinds, list) and isinstance(kind, str) and kind in kinds
+
+
+def ramka_v_dokument(doc: dict, tab: dict | None, source: dict | None, mime: str | None = None, path: Path | None = None) -> dict:
+    """Документ Э2 + `ramkaNuzhna: true` и `ramkaList` (w, h листа в пикселях `sheet.png` — по нему сервер проверяет рамку, `bad_oblast`), если `ramka_nuzhna` да.
+    Размера листа нет или «не план» (экран отказа) — рамку не просим. Выключено — документ как есть, без новых ключей (байт в байт)."""
+    s = source or {}
+    w, h = s.get('imageW'), s.get('imageH')
+    if (doc.get('refusal') or not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in (w, h))
+            or not ramka_nuzhna(tab, mime, path)):
+        return doc
+    doc['ramkaNuzhna'] = True
+    doc['ramkaList'] = {'w': w, 'h': h}
     return doc
 
 
@@ -3316,6 +3354,7 @@ def run_job(a, chain=None) -> int:
         if phase == 'komnaty':                              # С1: экран Э2 и ЖДЁМ «Далее» человека — агент не зовётся (TG 1961)
             doc = sverka_doc(tab if isinstance(tab, dict) else None)    # при отказе в документе поле refusal (sverka_doc)
             doc = s_variantami(doc, getattr(ctx, 'varianty', None))     # несколько квартир — экран каждой для переключателя (§ 3.4)
+            doc = ramka_v_dokument(doc, tab if isinstance(tab, dict) else None, source, a.mime)   # рамка покупателя (try-ramka-kvartiry-01, Ш2; выключатель rules/try-ramka.json — выкл: ключей нет)
             zl = zadanie_labels(ctx)
             if zl:                                          # кнопка «Задание» у Gemini на Э2: сервер вынимает при приёме (repo-zadaniya.splitDoc)
                 doc['zadaniya'] = [zl]

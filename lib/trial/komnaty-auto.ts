@@ -9,8 +9,13 @@ import type { TrialKomnatyDoc } from "@/contracts/trial";
 export const chooseByHuman = (doc: Pick<TrialKomnatyDoc, "vyborNuzhen" | "kvartiry"> | null): boolean =>
   !!doc?.vyborNuzhen && (doc.kvartiry?.length ?? 0) >= 2;
 
-/** Нажать «Далее» за человека? Да — когда таблицу не показываем (`show` ложь) и выбирать квартиру не нужно; иначе таблица ждёт человека, как раньше. */
-export const komnatyAutoGo = (doc: Pick<TrialKomnatyDoc, "vyborNuzhen" | "kvartiry"> | null, show: boolean): boolean => !show && !chooseByHuman(doc);
+/** Нужна рамка покупателя (`doc.ramkaNuzhna`, план try-ramka-kvartiry-01): на листе несколько квартир или лишнее; выставляет воркер при включённом `try-ramka.json`. */
+export const ramkaNuzhna = (doc: Pick<TrialKomnatyDoc, "ramkaNuzhna"> | null): boolean => !!doc?.ramkaNuzhna;
+
+/** Нажать «Далее» за человека? Да — когда таблицу не показываем (`show` ложь), выбирать квартиру не нужно и рамку просить не нужно; иначе задание ждёт человека
+ *  (`wait`), как раньше. */
+export const komnatyAutoGo = (doc: Pick<TrialKomnatyDoc, "vyborNuzhen" | "kvartiry" | "ramkaNuzhna"> | null, show: boolean): boolean =>
+  !show && !chooseByHuman(doc) && !ramkaNuzhna(doc);
 
 /** Журнал «Далее» от системы: без правок; `request_id` — метка, по которой повторное «Далее» человека не примется за своё (`goKomnaty`: not_waiting). */
 export const AUTO_GO_REQUEST = "auto-komnaty-go";
