@@ -251,6 +251,12 @@ def main(argv=None) -> int:
 PO_MESTU = 'po-mestu'
 
 
+def mesto_podtverzhdeno(overlay: dict | None) -> bool:
+    """ЕДИНСТВЕННЫЕ ворота «найденному поиском положению можно верить» (T-20261205-01): замер плана до подтяжки по нему — «легло». Всё прочее («частично», «не легло»,
+    «не проверено», замера нет) — нет. Кому нужно то же условие, зовут эту функцию, а не пишут своё."""
+    return (overlay or {}).get('overlay_status') == 'легло'
+
+
 def po_mestu(ctx, plan_mesta, sheet2, fit_g2: dict) -> dict | str:
     """Проверки заново по найденному положению (`plan_mesta` до подтяжки на листе `sheet2` с привязкой `fit_g2`), в `<opus>/po-mestu/`; на место раннера НЕ подкладывается. План — тот, что видели проверки (`polnyj/`, а если принят план
     проверяльщика GPT — `proverka-gpt/polnyj/`). → {'verdict', 'guard', 'overlay', 'do': прежний itog} или строка причины."""

@@ -240,14 +240,20 @@ def test_staryj_snimok_i_vkl_stop_strokoj(tmp_path, monkeypatch):
     assert len(zhurnal) == 1 and 'СТОП' in zhurnal[0] and 'storozh.py' in zhurnal[0] and 'сбой' not in zhurnal[0], zhurnal
 
 
-@pytest.mark.parametrize('status,strok', [('частично', 1), ('не легло', 1), ('легло', 0)])
-def test_prinyatyj_poisk_bez_legla_strokoj_v_zhurnal(tmp_path, monkeypatch, status, strok):
-    """паспорт поиска (009): принятый поиск со статусом по месту хуже «легло» виден в журнале; проверки всё равно по найденному положению."""
-    novoe = {'verdict': 'звонок П7', 'guard': {}, 'overlay': {'overlay_status': status}, 'do': {}}
+@pytest.mark.parametrize('status,verim', [('легло', True), ('частично', False), ('не легло', False), ('не проверено', False)])
+def test_ne_leglo_po_mestu_verdikt_pervogo_prohoda(tmp_path, monkeypatch, status, verim):
+    """ворота (паспорт поиска, 009): принятый поиск, а по найденному положению не «легло» — вердикт, сторож и замер первого прохода остаются, в журнале строка."""
+    novoe = {'verdict': 'проверено', 'guard': {'исход': 'готово'}, 'overlay': {'overlay_status': status}, 'do': {}}
     zhurnal = []
     monkeypatch.setattr(te, 'log', zhurnal.append)
     monkeypatch.setattr(tp, 'po_mestu', lambda *a: novoe)
     monkeypatch.setattr(tp, 'snimok_ne_repo', lambda vdir: [])
     col = json.loads(json.dumps(col_do))
     te.proverki_po_mestu(SimpleNamespace(shagi={}, vdir=tmp_path), col, PT, switch=_vkl(tmp_path))
-    assert len([s for s in zhurnal if 'приёмка поиска формы' in s]) == strok and col['overlay'] == {'overlay_status': status}, zhurnal
+    assert tp.mesto_podtverzhdeno(novoe['overlay']) is verim
+    assert col == (dict(col_do, verdict='проверено', guard={'исход': 'готово'}, overlay={'overlay_status': status}) if verim else col_do), zhurnal
+    assert len([s for s in zhurnal if 'приёмка поиска формы' in s]) == (0 if verim else 1), zhurnal
+
+
+def test_vorota_bez_zamera():
+    assert not tp.mesto_podtverzhdeno(None) and not tp.mesto_podtverzhdeno({})

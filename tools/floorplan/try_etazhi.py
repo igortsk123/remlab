@@ -2947,7 +2947,8 @@ PO_MESTU_RULES = HERE.parent / 'scout' / 'rules' / 'try-po-mestu.json'
 def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = None) -> None:
     """T-20261204-68 Б2 (совет 230): все проверки, зависящие от места, читают статус той привязки, по которой показан план. Только при принятом поиске формы
     (`pt['mesto']` из `podtyazhka_sten`): сторож («Нал», ворота П1–П3, «Ст», флажок площади — `try_polnyj.po_mestu`, план тот же, что в первый раз) повторяется по найденному
-    положению: мерится план до подтяжки, под который искали место, `col['guard']`, `col['overlay']`, `col['verdict']` заменяются — их берут `human_guard` и `celostnost_plana`. Шаги не переставлены. Выключатель
+    положению: мерится план до подтяжки, под который искали место, и **только если по нему «легло»** (`try_polnyj.mesto_podtverzhdeno`, T-20261205-01; иначе остаётся вердикт первого прохода)
+    `col['guard']`, `col['overlay']`, `col['verdict']` заменяются — их берут `human_guard` и `celostnost_plana`. Шаги не переставлены. Выключатель
     `try-po-mestu.json#po_mestu.enabled` ВЫКЛ или поиска нет — ничего не читает, не пишет и `col` не трогает. Любой сбой — строка в журнал, проверки первого прохода остаются.
     Модули проверок в снимке не те, что в репо (`try_polnyj.snimok_ne_repo`, совет 237 § 3) — СТОП строкой в журнал: повтор не делается, а не считается старым кодом."""
     mesto = (pt or {}).get('mesto')
@@ -2966,10 +2967,12 @@ def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = Non
         if isinstance(r, str):
             log('проверки по найденному положению: %s — остаются прежние' % r)
             return
+        if not try_polnyj.mesto_podtverzhdeno(r['overlay']):               # ворота (паспорт поиска, лист 009): место не подтверждено — вердикт первого прохода
+            log('приёмка поиска формы: принят, но по найденному положению место «%s», не «легло» — остаётся вердикт первого прохода «%s» (по месту было бы «%s»), проверить глазом' % (
+                r['overlay'].get('overlay_status'), col.get('verdict'), r['verdict']))
+            return
         log('проверки по найденному положению: место «%s» → «%s», ярлык «%s» → «%s»' % (
             (col.get('overlay') or {}).get('overlay_status'), r['overlay'].get('overlay_status'), col.get('verdict'), r['verdict']))
-        if r['overlay'].get('overlay_status') != 'легло':                  # паспорт поиска (лист 009): принят, а место не подтверждено
-            log('приёмка поиска формы: принят, но по найденному положению место «%s», не «легло» — проверить глазом' % r['overlay'].get('overlay_status'))
         col.update(guard=r['guard'], overlay=r['overlay'], verdict=r['verdict'])
     except Exception as e:  # noqa: BLE001 — повтор проверок не роняет задание
         log('проверки по найденному положению: сбой %s: %s — остаются прежние' % (type(e).__name__, str(e)[:160]))
