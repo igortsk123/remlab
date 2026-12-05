@@ -1,0 +1,78 @@
+# СБОРКА ОБРАЗА SALAD «МАСКА СТЕН» НА GITHUB ACTIONS (T-20261205-18) — не на pakardev (диск общий с базой). Тот же путь, что у build-pose-trial.yml.
+# Запускается пушем в ветки `trial/steny-maska*` при правке файлов образа или этого файла, либо вручную из такой ветки. Пуш делает директор.
+# Что делает: собирает Dockerfile.steny (PyTorch+CUDA по digest + smp/timm/opencv + веса двух сетей с проверкой sha256) → проверки внутри образа БЕЗ видеокарты
+# (настоящий воркер по HTTP, обе сети настоящими весами на CPU) → печатает размер и digest → пушит в GHCR: ghcr.io/<владелец>/mesh-steny-trial:steny-maska. Деплоя нет, боевое не трогает.
+name: build-steny-maska
+
+on:
+  push:
+    branches: ['trial/steny-maska*']
+    paths:
+      - 'tools/scout/salad/steny/**'
+      - '.github/workflows/build-steny-maska.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-steny-maska
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mesh-steny-trial:steny-maska
+  CTX: tools/scout/salad/steny
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/heads/trial/steny-maska')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Место на диске раннера (распакованный образ ≈10 ГБ)
+        run: df -h / | tail -1
+
+      - name: Вход в GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Сборка
+        run: |
+          set +e
+          docker build --progress=plain --build-arg GIT_SHA="${GITHUB_SHA}" -f "$CTX/Dockerfile.steny" -t "$IMAGE" "$CTX" > build.log 2>&1
+          rc=$?
+          tail -40 build.log
+          if [ "$rc" -ne 0 ]; then
+            python3 tools/scout/salad/trellis/ci_annotate.py build.log 96 12
+            exit "$rc"
+          fi
+          SIZE=$(docker image inspect "$IMAGE" --format '{{.Size}}')
+          echo "размер образа (распакованный): $(python3 -c "print(round($SIZE/2**30,2))") ГБ"
+
+      - name: Проверки без видеокарты (воркер по HTTP, обе сети настоящими весами на CPU)
+        run: |
+          set +e
+          docker run --rm -v "$PWD:/repo:ro" -w /tmp --entrypoint python "$IMAGE" /repo/tools/scout/salad/steny/tests_steny.py > check.log 2>&1
+          rc=$?
+          tail -50 check.log
+          if grep -q "ПРОПУСК" check.log; then echo "в образе проверка пропущена — это отказ"; rc=1; fi
+          if [ "$rc" -ne 0 ]; then python3 tools/scout/salad/trellis/ci_annotate.py check.log 96 12; exit 1; fi
+
+      - name: Публикация в GHCR
+        id: push
+        run: |
+          docker push "$IMAGE"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          COMPRESSED=$(docker manifest inspect "$DIGEST" 2>/dev/null | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))' || echo 0)
+          GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
+          {
+            echo "### Образ «маска стен»"
+            echo "- адрес: \`$IMAGE\`"
+            echo "- digest: \`$DIGEST\`"
+            echo "- сжатый размер в реестре: **${GB} ГБ**"
+            echo "- коммит: \`${GITHUB_SHA}\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "::notice title=digest steny-maska::$DIGEST (${GB} ГБ)"

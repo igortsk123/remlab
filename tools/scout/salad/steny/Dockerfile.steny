@@ -1,0 +1,20 @@
+# ОБРАЗ SALAD «МАСКА СТЕН» (T-20261205-18): PyTorch+CUDA + smp/timm/opencv + веса MitUNet и OpenBIM M2-DA слоями. Карта — RTX 3090, тариф low.
+# Правила набора (Dockerfile.kit-template): основа — по digest (ADR-0137); веса в образе отдельными слоями; сжатый образ ≪ 35 ГиБ (здесь ≈4–5 ГиБ);
+# воркер и код сетей в образ НЕ запекаем — едут в env группы (kit_worker.bundle): правка варианта образ не пересобирает.
+# Контекст сборки — эта папка (CI: .github/workflows/build-steny-maska.yml).
+ARG BASE=pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime@sha256:1262abc856a428933c0477b4be87079173a0b087b7691c47fcb396b7b5775c56
+FROM ${BASE}
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1
+# torch основы не трогаем (ограничение -c): иначе pip молча поставит другую сборку под другую CUDA. Версии библиотек — те же, что в venv опыта T-20261205-17
+RUN python -c "import torch; print('torch==' + torch.__version__.split('+')[0])" > /tmp/torch.txt \
+    && python -m pip install -c /tmp/torch.txt segmentation-models-pytorch==0.5.0 timm==1.0.31 opencv-python-headless==5.1.0.95 numpy==2.5.4 pillow==13.0.0
+RUN python -c "import torch, torchvision, timm, cv2, numpy, segmentation_models_pytorch as s; \
+assert torch.__version__.startswith('2.14.1') and torch.version.cuda, (torch.__version__, torch.version.cuda); \
+print('torch', torch.__version__, 'cuda', torch.version.cuda, 'torchvision', torchvision.__version__, 'smp', s.__version__, 'timm', timm.__version__, 'cv2', cv2.__version__, 'numpy', numpy.__version__)"
+COPY prepare_weights.py /opt/prepare_weights.py
+# веса: каждый файл своим слоем, sha256 сверяется при сборке
+RUN python /opt/prepare_weights.py /opt/weights mitunet
+RUN python /opt/prepare_weights.py /opt/weights openbim
+ENV STENY_WEIGHTS=/opt/weights
+ARG GIT_SHA=unknown
+RUN printf 'steny-maska image\ncommit=%s\n' "$GIT_SHA" > /opt/BUILD_INFO_STENY.txt

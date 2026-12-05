@@ -233,6 +233,19 @@
    },
    "basis": "estimate",
    "basis_note": "этап 04 на torch (T-185/1): время — оценка из профиля (CPU 696 с → ≈25–60 с), ещё не мерили; vCPU 4 = 4 процесса на ноду (Нелдер–Мид на CPU, одно ядро на процесс); RAM/диск/shm — по аналогии с pose_camera, пики мерить первой пробой; VRAM малая (силуэт+кадр 768 px). Строка — по просьбе рабочего router-7 (T-185/1)."
+  },
+  "steny_maska": {
+   "card": "RTX 3090 (24 GB)",
+   "card_fallbacks": [],
+   "cpu": 8,
+   "memory_mb": 16384,
+   "storage_gb": 30,
+   "shm_mb": 1024,
+   "tier": "low",
+   "tier_fallback": "low",
+   "expect": {},
+   "basis": "estimate",
+   "basis_note": "образ «маска стен» (T-20261205-18): на Salad ещё не мерили — ни время листа, ни пик видеопамяти, ни RAM; карта RTX 3090 low — по брифу; сети малые (MitUNet 257 МБ, OpenBIM 98 МБ), вход 512×512 по одному окну. Мерить первой пробой (infer_s и peak_vram_mb в meta листа, peak_rss_gb в /health)."
   }
  }
 }
