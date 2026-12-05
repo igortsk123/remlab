@@ -12,8 +12,11 @@
   4. вход есть (проём `d_entrance`);
   5. окна не потеряны: каждое окно нынешнего плана (центр на листе, px) имеет окно нового в пределах max(`OKNO_ROVNO_PX_MIN`, `OKNO_ROVNO_DOLYA` × ширины окна);
      доля покрытой ширины ≥ `OKNA_DOLYA_MIN`; без привязок — по суммарной ширине. Остекление лоджии/балкона — те же `window`.
-Комнатность из строки объявления (совет 256 § 3, п. 1) — НЕ здесь: комнатность из объявления в данные чернил-независимой проверки не входит (нужна строка и разбор «спальня/гостиная»);
-параметр `komnat_obyavl` принимается, но проверяется только как «комнат не меньше, чем жилых по объявлению» и лишь если передан.
+  6. комнатность из объявления (`komnatnost_proverka`): жилых комнат нового плана = числу в объявлении; числа нет (нет текста, студия, не нашли, имена комнат не читаются) —
+     «нет данных», НЕ провал.
+Вход для второго прохода — `reshit(old, new, pravila, listing_text)` (интерфейс T-27, `try_vtoroj_prohod.pravilo_zameny`): {'plan', 'ocenka': {'horoshij', 'status', 'na_linii'}, 'celostnost'}
+на каждый план; хороший/нехороший берётся из `ocenka` (в интерфейсе нет листа и привязки, пересчитать В3 тут нечем; полный В3 по листу — `izmerit`/`ocenit`, их зовёт `tablica.py`).
+Необязательно в `old`/`new`: 'fit' — тогда окна сверяются по положению на листе (px), иначе по суммарной ширине.
 
 Чистые функции (план, привязка, оценки → решение), на диск не пишут; `izmerit` запускает боевой путь замера (overlay_po_poisku снимка + мерка сечений) как сборка тура."""
 from __future__ import annotations
@@ -163,19 +166,22 @@ def _p(imya: str, proshla: bool, podrobno: str) -> dict:
     return {'imya': imya, 'proshla': bool(proshla), 'podrobno': podrobno}
 
 
-def proverki(star: dict, nov: dict, fit_star: dict | None = None, fit_nov: dict | None = None, komnat_obyavl: int | None = None) -> list:
-    """независимые от чернил проверки нового плана против нынешнего → [{'imya', 'proshla', 'podrobno'}] (пять проверок, порядок фиксирован)."""
+def proverki(star: dict, nov: dict, fit_star: dict | None = None, fit_nov: dict | None = None, por: dict | None = None) -> list:
+    """независимые от чернил проверки нового плана против нынешнего → [{'imya', 'proshla', 'podrobno'}] (пять проверок, порядок фиксирован).
+    `por` — необязательные пороги из правил (`ploshchad_dopusk`, `okna_dolya_min`); нет — константы модуля."""
+    por = por or {}
+    dopusk = float(por.get('ploshchad_dopusk', PLOSHCHAD_DOPUSK))
+    okna_min = float(por.get('okna_dolya_min', OKNA_DOLYA_MIN))
     res = []
     ks, kn = komnat(star), komnat(nov)
-    ok = kn >= ks and (komnat_obyavl is None or kn >= komnat_obyavl)
-    res.append(_p('комнат', ok, 'новый %d, нынешний %d%s' % (kn, ks, '' if komnat_obyavl is None else ', объявление %d' % komnat_obyavl)))
+    res.append(_p('комнат', kn >= ks, 'новый %d, нынешний %d' % (kn, ks)))
     es, en = oshibka_ploshchadej(star), oshibka_ploshchadej(nov)
     if es['srednyaya'] is None:
         res.append(_p('площади', True, 'неприменимо: у нынешнего нет подписей площади'))
     elif en['srednyaya'] is None:
         res.append(_p('площади', False, 'у нового нет подписей площади (у нынешнего %d)' % es['n']))
     else:
-        res.append(_p('площади', en['srednyaya'] <= es['srednyaya'] + PLOSHCHAD_DOPUSK,
+        res.append(_p('площади', en['srednyaya'] <= es['srednyaya'] + dopusk,
                       'ошибка новый %.0f %% (комнат с подписью %d), нынешний %.0f %% (%d)' % (100 * en['srednyaya'], en['n'], 100 * es['srednyaya'], es['n'])))
     kn_ = kontur(nov)
     res.append(_p('контур', kn_['zamknut'], 'стен %d, висячих концов %d, крупнейшая петля %.0f %%' % (kn_['sten'], kn_['vislyachih'], 100 * kn_['dolya_krupnoj'])))
@@ -183,10 +189,10 @@ def proverki(star: dict, nov: dict, fit_star: dict | None = None, fit_nov: dict 
     if fit_star and fit_nov:
         sw = okna_px(star, fit_star)
         dolya = okna_pokryto(sw, okna_px(nov, fit_nov))
-        res.append(_p('окна', dolya >= OKNA_DOLYA_MIN, 'окон у нынешнего %d; покрыто новым %.0f %% ширины' % (len(sw), 100 * dolya)))
+        res.append(_p('окна', dolya >= okna_min, 'окон у нынешнего %d; покрыто новым %.0f %% ширины' % (len(sw), 100 * dolya)))
     else:
         ws, wn = shirina_okon_m(star), shirina_okon_m(nov)
-        res.append(_p('окна', ws <= 0 or wn >= OKNA_DOLYA_MIN * ws, 'суммарная ширина новый %.1f м, нынешний %.1f м (без привязок)' % (wn, ws)))
+        res.append(_p('окна', ws <= 0 or wn >= okna_min * ws, 'суммарная ширина новый %.1f м, нынешний %.1f м (без привязок)' % (wn, ws)))
     return res
 
 
@@ -203,6 +209,81 @@ def reshenie(star_ocenka: dict, nov_ocenka: dict, prov: list, vid: str = VID_PLA
     if bad:
         return {'zamenit': False, 'prichina': 'нет: не прошла проверка: ' + ', '.join(bad)}
     return {'zamenit': True, 'prichina': 'да: нынешний нехороший, новый хороший и все 5 проверок прошли'}
+
+
+# --- интерфейс второго прохода (T-27, r3): reshit ---------------------------------------------------------------------
+NEZHILYE = ('кухн', 'ванн', 'санузел', 'сан.', 'с/у', 'туалет', 'wc', 'коридор', 'прихож', 'холл', 'тамбур', 'лоджи', 'балкон', 'гардероб', 'кладов', 'постиров', 'котел', 'терраc', 'террас', 'вестибюл', 'лестниц')
+ZHILYE = ('гостин', 'спальн', 'детск', 'кабинет', 'комнат', 'жил', 'студи', 'зал', 'bedroom', 'living')
+_RE_KOMNATNOST = None
+
+
+def komnatnost_obyavleniya(listing_text: str = '', pravila: dict | None = None) -> int | None:
+    """число комнат из правил (`komnat_obyavl`) или текста объявления («2-комнатная», «комнат: 2», «3к»); студия, нет числа или не 1–12 — None («нет данных»)."""
+    import re
+    global _RE_KOMNATNOST
+    v = (pravila or {}).get('komnat_obyavl')
+    if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 12:
+        return v
+    t = listing_text or ''
+    if not t.strip() or re.search(r'студи', t, re.I):
+        return None
+    if _RE_KOMNATNOST is None:
+        _RE_KOMNATNOST = re.compile(r'комнат\w*\s*[:=\-—]?\s*(\d{1,2})(?!\d)|(?<![\d,.])(\d{1,2})\s*[-‑–]?\s*(?:комн\b|комнатн|к\.?\s*кв|к\b)', re.I)
+    m = _RE_KOMNATNOST.search(t)
+    n = int(m.group(1) or m.group(2)) if m else 0
+    return n if 1 <= n <= 12 else None
+
+
+def zhilyh_komnat(plan: dict) -> int | None:
+    """жилых комнат по именам (кухня, санузел, коридор, лоджия… — не жилые); имена не читаются (меньше половины комнат с опознанным именем, например «1», «2») — None."""
+    imena = [str(r.get('name') or '').strip().lower() for lv in _urovni(plan) for r in lv.get('rooms') or []]
+    zh = sum(1 for n in imena if any(k in n for k in ZHILYE))
+    nezh = sum(1 for n in imena if n and not any(k in n for k in ZHILYE) and any(k in n for k in NEZHILYE))
+    if not imena or (zh + nezh) * 2 < len(imena):
+        return None
+    return zh
+
+
+def komnatnost_proverka(star: dict, nov: dict, n_obyavl: int | None) -> dict:
+    """жилых комнат нового = числу в объявлении. Нет числа или имена не читаются — ok=True, текст «нет данных» (не провал)."""
+    if n_obyavl is None:
+        return _p('komnatnost', True, 'нет данных: в объявлении нет комнатности')
+    zn = zhilyh_komnat(nov)
+    if zn is None:
+        return _p('komnatnost', True, 'нет данных: имена комнат нового плана не читаются (объявление: %d)' % n_obyavl)
+    zs = zhilyh_komnat(star)
+    return _p('komnatnost', zn == n_obyavl, 'жилых комнат: объявление %d, новый %d, нынешний %s' % (n_obyavl, zn, 'н/д' if zs is None else zs))
+
+
+def _kod(imya: str) -> str:
+    return {'комнат': 'komnat', 'площади': 'ploshchadi', 'контур': 'kontur', 'вход': 'vhod', 'окна': 'okna', 'komnatnost': 'komnatnost'}.get(imya, imya)
+
+
+def reshit(old: dict, new: dict, pravila: dict | None = None, listing_text: str = '') -> tuple:
+    """Заменять ли нынешний план новым → (ok, pochemu, proverki=[{'kod', 'ok', 'tekst'}]). Интерфейс T-27 (`try_vtoroj_prohod.pravilo_zameny`).
+    old/new = {'plan': dict, 'ocenka': {'horoshij', 'status', 'na_linii'}, 'celostnost': [{'kod', …}], 'fit': dict (необязательно)}; `pravila` — блок правил второго прохода (пороги `ploshchad_dopusk`,
+    `okna_dolya_min`, `komnat_obyavl` — необязательно); `listing_text` — текст объявления ('' — нет).
+    Заменить, только если нынешний НЕ хороший И новый хороший (по `ocenka`) И все проверки прошли; строка «почему» — по-русски, для отказа начинается с «не заменён: »."""
+    pravila = pravila or {}
+    po, pn = (old.get('ocenka') or {}), (new.get('ocenka') or {})
+    plan_o, plan_n = old.get('plan') or {}, new.get('plan') or {}
+    prov = [{'kod': 'staryj_nehoroshij', 'ok': not po.get('horoshij'), 'tekst': 'нынешний %s (место %s, на линии %s)' % ('хороший' if po.get('horoshij') else 'нехороший', po.get('status'), po.get('na_linii'))},
+            {'kod': 'novyj_horoshij', 'ok': bool(pn.get('horoshij')), 'tekst': 'новый %s (место %s, на линии %s)' % ('хороший' if pn.get('horoshij') else 'не хороший', pn.get('status'), pn.get('na_linii'))}]
+    for p in proverki(plan_o, plan_n, old.get('fit'), new.get('fit'), pravila):
+        prov.append({'kod': _kod(p['imya']), 'ok': p['proshla'], 'tekst': p['podrobno']})
+    k = komnatnost_proverka(plan_o, plan_n, komnatnost_obyavleniya(listing_text, pravila))
+    prov.append({'kod': 'komnatnost', 'ok': k['proshla'], 'tekst': k['podrobno']})
+    kz = [c for c in (new.get('celostnost') or []) if isinstance(c, dict) and c.get('kod') == 'kontur_ne_zamknut']
+    if kz:                                                      # строгая проверка целостности (shapely) ловит то, что прошло мою — контур не замкнут
+        for p in prov:
+            if p['kod'] == 'kontur' and p['ok']:
+                p['ok'], p['tekst'] = False, p['tekst'] + '; целостность плана: контур не замкнут вокруг жилых комнат'
+    bad = [p['kod'] for p in prov if not p['ok']]
+    if po.get('horoshij'):
+        return False, 'не заменён: нынешний план уже хороший, хорошие не трогаем', prov
+    if bad:
+        return False, 'не заменён: не прошло — ' + ', '.join(bad), prov
+    return True, 'заменён: нынешний нехороший, новый хороший, все проверки прошли', prov
 
 
 # --- замер боевым путём ---------------------------------------------------------------------------------------------

@@ -102,10 +102,118 @@ def test_okna_bez_privyazok_po_shirine():
     assert imena(Z.proverki(kvartira(okna=2), kvartira(okna=1)))['окна'] is False
 
 
-def test_komnatnost_obyavleniya():
+def test_komnatnost_obyavleniya_razbor():
+    assert Z.komnatnost_obyavleniya('Продаётся 2-комнатная квартира, общая 54 м²') == 2
+    assert Z.komnatnost_obyavleniya('комнат: 3; общая 70') == 3
+    assert Z.komnatnost_obyavleniya('Студия 25 м²') is None
+    assert Z.komnatnost_obyavleniya('') is None and Z.komnatnost_obyavleniya('квартира у метро') is None
+    assert Z.komnatnost_obyavleniya('квартира', {'komnat_obyavl': 4}) == 4          # из правил
+    assert Z.komnatnost_obyavleniya('2-комнатная', {'komnat_obyavl': 4}) == 4       # правила первее текста
+
+
+def _s_imenami(imena_):
     p = kvartira()
-    assert imena(Z.proverki(p, p, FIT, FIT, komnat_obyavl=2))['комнат'] is True
-    assert imena(Z.proverki(p, p, FIT, FIT, komnat_obyavl=3))['комнат'] is False
+    p['levels'][0]['rooms'] = [{'id': 'r%d' % i, 'name': n, 'polygon': [[0, 0], [1, 0], [1, 1]]} for i, n in enumerate(imena_)]
+    return p
+
+
+def test_komnatnost_proverka():
+    nov = _s_imenami(['Спальня', 'Гостиная', 'Кухня', 'Санузел', 'Коридор'])
+    star = _s_imenami(['Спальня', 'Кухня'])
+    assert Z.zhilyh_komnat(nov) == 2
+    assert Z.komnatnost_proverka(star, nov, 2)['proshla'] is True
+    assert Z.komnatnost_proverka(star, nov, 3)['proshla'] is False
+    d = Z.komnatnost_proverka(star, nov, None)
+    assert d['proshla'] is True and 'нет данных' in d['podrobno']                         # нет числа — не провал
+    d = Z.komnatnost_proverka(star, _s_imenami(['1', '2', '3']), 3)
+    assert d['proshla'] is True and 'нет данных' in d['podrobno']                         # имена «1, 2, 3» не читаются — не провал
+    assert Z.zhilyh_komnat(_s_imenami(['Гостиная-кухня', 'Спальня', 'С/у'])) == 2
+
+
+def vhod_r3(plan, horoshij, status='легло', na_linii=0.9, **kw):
+    return dict({'plan': plan, 'ocenka': {'horoshij': horoshij, 'status': status, 'na_linii': na_linii}, 'celostnost': []}, **kw)
+
+
+def test_reshit_forma_r3_na_podstavnyh_planah():
+    star, nov = kvartira(), kvartira(area=(12.0, 8.0))
+    ok, pochemu, prov = Z.reshit(vhod_r3(star, False, 'не легло', 0.3), vhod_r3(nov, True), {}, '')
+    assert ok is True and isinstance(pochemu, str) and pochemu.startswith('заменён')
+    assert all(set(p) == {'kod', 'ok', 'tekst'} and isinstance(p['kod'], str) and isinstance(p['ok'], bool) and isinstance(p['tekst'], str) for p in prov)
+    assert [p['kod'] for p in prov] == ['staryj_nehoroshij', 'novyj_horoshij', 'komnat', 'ploshchadi', 'kontur', 'vhod', 'okna', 'komnatnost']
+    ok, pochemu, prov = Z.reshit(vhod_r3(star, True), vhod_r3(nov, True), {}, '')
+    assert ok is False and pochemu.startswith('не заменён') and 'хорош' in pochemu             # хорошие не трогаем
+    ok, pochemu, prov = Z.reshit(vhod_r3(star, False), vhod_r3(nov, False), None, '')
+    assert ok is False and 'novyj_horoshij' in pochemu
+    ok, pochemu, _ = Z.reshit(vhod_r3(star, False), vhod_r3(kvartira(vhod=False), True), {}, '')
+    assert ok is False and 'vhod' in pochemu
+    kz = vhod_r3(nov, True, celostnost=[{'kod': 'kontur_ne_zamknut', 'n': 1}])
+    ok, pochemu, _ = Z.reshit(vhod_r3(star, False), kz, {}, '')
+    assert ok is False and 'kontur' in pochemu                                                    # строгая целостность r3 тоже учитывается
+    ok, pochemu, prov = Z.reshit(vhod_r3(star, False), vhod_r3(nov, True), {'ploshchad_dopusk': 0.0}, '')
+    assert ok is True                                                                             # пороги из правил принимаются
+
+
+def test_reshit_komnatnost_iz_obyavleniya():
+    star, nov = _s_imenami(['Спальня', 'Кухня']), _s_imenami(['Спальня', 'Гостиная', 'Кухня'])
+    for p in (star, nov):
+        p['levels'][0]['walls'] = kvartira()['levels'][0]['walls']
+        p['levels'][0]['openings'] = kvartira()['levels'][0]['openings']
+    ok, pochemu, prov = Z.reshit(vhod_r3(star, False), vhod_r3(nov, True), {}, '3-комнатная квартира')
+    k = [p for p in prov if p['kod'] == 'komnatnost'][0]
+    assert k['ok'] is False and ok is False and 'komnatnost' in pochemu                           # объявление: 3, жилых 2
+    ok, pochemu, prov = Z.reshit(vhod_r3(star, False), vhod_r3(nov, True), {}, 'квартира у метро')
+    assert [p for p in prov if p['kod'] == 'komnatnost'][0]['ok'] is True
+
+
+T17 = Path('/home/pakar/remlab-logs/T-20261205-17/perestroenie')
+T25 = Path('/home/pakar/remlab-logs/T-20261205-28')
+
+
+def _nastoyashchie(name):
+    import json
+    sl = T17 / 'chestnyj/sluchai.json'
+    a = T17 / 'pachki/pilot' / name / 'A.plan.json'
+    if not (sl.is_file() and a.is_file()):
+        pytest.skip('нет данных пилота p3 на этой машине')
+    c = next(c for c in json.loads(sl.read_text(encoding='utf-8')) if c['vid'] == 'list' and c['name'] == name)
+    rd = lambda p: json.loads(Path(p).read_text(encoding='utf-8'))  # noqa: E731
+    return rd(c['planI']), rd(c['fit']), rd(a), rd(a.with_name('A.fit.json'))
+
+
+def test_reshit_na_nastoyashchih_planah_pilota():
+    """вызов в форме r3 на НАСТОЯЩИХ планах (нынешний planI и план А пилота p3), оценки — как в таблице пилота: E-L04 заменить, 004 — нет (площади), 047 — хороший."""
+    old, fo, new, fn = _nastoyashchie('E-L04-kazan-11850656')
+    ok, pochemu, prov = Z.reshit(vhod_r3(old, False, fit=fo), vhod_r3(new, True, fit=fn), {}, '')
+    assert ok is True, (pochemu, prov)
+    assert {p['kod'] for p in prov} >= {'komnat', 'ploshchadi', 'kontur', 'vhod', 'okna', 'komnatnost'}
+    old, fo, new, fn = _nastoyashchie('004-spb-13979517')
+    ok, pochemu, prov = Z.reshit(vhod_r3(old, False, fit=fo), vhod_r3(new, True, fit=fn), {}, '')
+    assert ok is False and 'ploshchadi' in pochemu
+    assert [p for p in prov if p['kod'] == 'ploshchadi'][0]['ok'] is False
+    old, fo, new, fn = _nastoyashchie('047-msk-14289476')
+    ok, pochemu, _ = Z.reshit(vhod_r3(old, True, fit=fo), vhod_r3(new, True, fit=fn), {}, '')
+    assert ok is False and pochemu.startswith('не заменён')
+    old, fo, new, fn = _nastoyashchie('E-L04-kazan-11850656')
+    ok2, _, prov2 = Z.reshit(vhod_r3(old, False), vhod_r3(new, True), {}, '')                    # без привязок — окна по ширине, тот же исход
+    assert ok2 is True
+
+
+def test_reshit_sovpadaet_s_tablicej_pilota():
+    """таблица пилота (`tablica-pilot.tsv`, T-28) считана `reshenie`; `reshit` на тех же планах и оценках даёт те же «заменить» на всех 12 нехороших листах."""
+    import csv
+    import json
+    tab = T25 / 'tablica-pilot.tsv'
+    if not tab.is_file():
+        pytest.skip('нет tablica-pilot.tsv')
+    n = 0
+    for r in csv.DictReader(tab.open(encoding='utf-8'), delimiter='\t'):
+        if r['нынешний_В3'] != '0' or r['заменить'] == 'сбой' or r['причина'].endswith('3D-картинка'):
+            continue
+        old, fo, new, fn = _nastoyashchie(r['лист'])
+        ok, pochemu, _ = Z.reshit(vhod_r3(old, False, fit=fo), vhod_r3(new, r['А_В3'] == '1', fit=fn), {}, '')
+        assert ok == (r['заменить'] == 'да'), (r['лист'], pochemu, r['причина'])
+        n += 1
+    assert n >= 8
 
 
 def test_reshenie_tablica():
