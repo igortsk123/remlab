@@ -96,13 +96,22 @@ class EtazhiEdit(conveyor.EditRebuild):
         """Фото тура (Salad) на пути Этажей не ставим — ни после правки, ни после мебели (бриф T-try-mebel-etazhi)."""
         return None
 
+    def _progress_write(self) -> None:
+        if getattr(self, '_progress_tikho', False):  # промежуточная запись внутри _progress_init — не на диск (CI 05.12, гонка с пульсом)
+            return
+        super()._progress_write()
+
     def _progress_init(self) -> None:
         """Ход «Расставляем мебель · N из M»: кроме правленых комнат (как в туре) — гостиная и спальни версии, что ждут мебели."""
         if not self.mebel:
             return super()._progress_init()
         if self.prog is not None or self.cur is None:
             return None
-        super()._progress_init()
+        self._progress_tikho = True                  # базовый класс пишет ход до мебельных комнат — пульс успевал унести «0 из 0»
+        try:
+            super()._progress_init()
+        finally:
+            self._progress_tikho = False
         for a in self.cur.get('apartment_rooms') or []:
             rid, st = a.get('id'), a.get('furniture_state')
             kind = 'living' if rid == 'living' else 'bedroom' if a.get('kind') == conveyor.BEDROOM else None
