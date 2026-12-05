@@ -9,7 +9,7 @@
               steny_trial.py --out D --status
               steny_trial.py --out D --local --weights DIR --python /venv/bin/python [--limit N]     (тот же воркер на этой машине, на CPU)
   платно:     heavy-slot.sh t18-steny --prio 2 -- python steny_trial.py --out D --image ghcr.io/…@sha256:… --machines 3 --cap 3 --apply
-  стоп:       steny_trial.py --stop-only --suffix X
+  стоп:       steny_trial.py --stop-only --suffix X      (гасит группу X и её ступени тарифа выше; при --machines N группы X-1 … X-N — звать по КАЖДОЙ: --suffix X-1 …)
 Без --apply — только разбор: тело группы без секретов и проверка образа (группа НЕ создаётся)."""
 from __future__ import annotations
 
@@ -407,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         import bench_run as BR
         import migrate_groups as MG
         MG.env_from_file()
-        return 0 if KD.stop_and_verify(BR, f'{PREFIX}-{a.suffix}') else 1
+        return 0 if KD.stop_ladder(BR, f'{PREFIX}-{a.suffix}') else 1          # и ступени выше (…m, …h): убитый после подъёма тарифа драйвер сам их не погасит
     if not a.out:
         sys.exit('нужен --out')
     os.makedirs(a.out, exist_ok=True)

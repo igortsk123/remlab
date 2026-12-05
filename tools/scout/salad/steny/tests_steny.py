@@ -118,6 +118,43 @@ except KeyError:
     ok(pool2.state(bad) != 'done', 'результат без маски — отказ, задание не считается готовым')
 ok(ST.machine_argv(['--cap', '3'], 2, 'S', 1.0, 0.3)[-8:] == ['--machines', '1', '--suffix', 'S-2', '--cap', '1.000', '--probe-cap', '0.300'], 'несколько машин: своя метка и доля потолка')
 
+# ---------------- --stop-only гасит и ступени тарифа выше (совет 252): драйвер, убитый после подъёма на medium/high, оставил бы дорогую группу живой
+import contextlib  # noqa: E402
+import types  # noqa: E402
+
+
+class StopBR(types.ModuleType):
+    def __init__(self, alive):
+        super().__init__('bench_run')
+        self.alive, self.stops = set(alive), []
+
+    def group_state(self, name):
+        return (200, 'stopped', {}) if name in self.alive else (404, None, None)
+
+    def stop_and_verify(self, name):
+        self.stops.append(name)
+        return True
+
+
+br = StopBR({f'{ST.PREFIX}-s', f'{ST.PREFIX}-sm', f'{ST.PREFIX}-sh'})
+mg = types.ModuleType('migrate_groups')
+mg.env_from_file = lambda: None
+was_mod = {n: sys.modules.get(n) for n in ('bench_run', 'migrate_groups')}
+was_fn = ST.KD.holder_do, ST.KD.ceiling_release
+sys.modules.update(bench_run=br, migrate_groups=mg)
+ST.KD.holder_do = ST.KD.ceiling_release = lambda *a, **k: None                     # настоящие реестры держателей и предела тест не трогает
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = ST.main(['--stop-only', '--suffix', 's'])
+finally:
+    ST.KD.holder_do, ST.KD.ceiling_release = was_fn
+    for n, m in was_mod.items():
+        if m is None:
+            sys.modules.pop(n, None)
+        else:
+            sys.modules[n] = m
+ok(rc == 0 and sorted(br.stops) == sorted(br.alive), f'--stop-only гасит группу и обе ступени выше ({br.stops})')
+
 # ---------------- сети и воркер
 try:
     import cv2
