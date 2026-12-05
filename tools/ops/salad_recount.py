@@ -16,7 +16,10 @@
 ГАШЕНИЕ. Имя группы записывается ДО создания; любой выход — конец очереди, потолок, ошибка, SIGINT/SIGTERM/SIGHUP — проходит через гашение всех записанных групп
 с проверкой «0 нод» и повторами. Не подтвердилось — ❗ и код выхода 4. SIGKILL перехватить нельзя: держатель записан ДО создания группы, и cron `idle_guard.sh` (`salad_live.py --stop-orphans`, раз в 10 мин) гасит
 `trial-recount-*` с мёртвым держателем; без свежей отметки этого сторожа `--apply` не стартует.
-ДЕНЬГИ считаются сверху: от `/start` каждой группы до подтверждённого стопа; потолок времени идёт с начала создания групп.
+ДЕНЬГИ считаются сверху: от `/start` каждой группы до подтверждённого стопа, по цене ЕЁ тарифа; потолок времени идёт с начала создания групп.
+ТАРИФ — общая лестница `kit_driver.TierLadder` (`rules/salad-resources.json` → `tier_ladder`, владелец TG 5372): старт с нижней ступени; у группы нет машины `tier_wait_min` мин → она гасится
+с проверкой и создаётся новая ступенью выше (имя `…m`, `…h`). Пока машины нет ни у одной группы, часы потолка времени стоят (пределы ожидания — у лестницы). Имена групп уникальны
+(секунда + случайный хвост); занятое имя (`name_conflict`) → другое имя, чужую группу не трогаем.
 ЧУЖИЕ МАШИНЫ. Это домашние ПК: из ответа принимаются только файлы внутри объявленных `outputs`, ничего из них не исполняется; `.pkl` не берутся вовсе
 (открытие pickle исполняет код) и в сверке не участвуют.
 
@@ -26,6 +29,7 @@
     tools/ops/heavy-slot.sh recount --prio 2 --cores 1 --min-gb 0.5 -- python3 tools/ops/salad_recount.py run --spec s.json --out DIR \\
         --image ghcr.io/…@sha256:… --groups 5 --cap 0.3 --apply                    # платно (без --apply — сухой прогон)
     python3 tools/ops/salad_recount.py compare --spec s.json --out DIR             # весь выход против локальных файлов, где они есть
+    python3 tools/ops/salad_recount.py run --spec s.json --out DIR --stop          # погасить группы этого прогона на всех ступенях (и остановить живой драйвер)
 Всё про деньги, профиль машины, ворота «≤10», реестр держателей — `tools/scout/salad/kit_driver.py`. Образ — `tools/ops/salad_recount_image/`.
 Коды выхода: 0 всё посчитано · 1 не всё · 2 задание негодно · 3 образ/карта/контроль/сторож не прошли · 4 остановка групп не подтверждена."""
 from __future__ import annotations
@@ -36,6 +40,7 @@ import io
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -53,7 +58,8 @@ sys.path.insert(0, HERE)
 import salad_live as SL  # noqa: E402
 
 WORKER = os.path.join(HERE, 'salad_recount_worker.py')
-WORK_TYPE, VARIANT, TIER, PORT = 'cpu_stage', 'big', 'low', 8000
+WORK_TYPE, VARIANT, PORT = 'cpu_stage', 'big', 8000          # тариф — не здесь: лестница `tier_ladder` в rules/salad-resources.json
+GROUPS_FILE, STOP_FILE, NAME_TRIES = 'groups.json', 'STOP', 3
 NOT_TAKEN = ('.pkl', '.pickle')           # файл с чужой машины, открытие которого исполняет код, не берём и не сверяем
 TIME_RE = re.compile(r'\d+(?:[.,]\d+)?\s*(?:мс|сек|мин|ms|с|s)\b')
 NO_MACHINE_S, NO_MACHINE_WITH_OTHERS_S, NO_HEALTH_S = 900, 600, 600
@@ -213,10 +219,25 @@ def compare(spec: dict, outputs: list[str], ref_root: str, got_root: str) -> tup
     return bad, n
 
 
+# ---------------------------------------------------------------- имена групп
+def group_names(n: int, stamp: str) -> list[str]:
+    """Имена групп прогона: секунда + СЛУЧАЙНЫЙ хвост — два запуска в одну секунду не сталкиваются (05.12: пакеты p5-1 и p5-5 получили одни имена, 0 из 145)."""
+    tail = secrets.token_hex(2)
+    return [f'{SL.ORPHAN_PREFIX}{stamp}-{tail}-{i + 1}' for i in range(n)]
+
+
+def renamed(base: str) -> str:
+    """То же место в прогоне под другим именем — после `name_conflict`."""
+    head, _tail, i = base.rsplit('-', 2)
+    return f'{head}-{secrets.token_hex(2)}-{i}'
+
+
 # ---------------------------------------------------------------- машины
 class Node:
-    def __init__(self, name: str):
+    def __init__(self, name: str, base: str = '', tier: str = ''):
         self.name = name
+        self.base, self.tier = base or name, tier        # base — имя на нижней ступени: от него имена ступеней выше
+        self.ladder = None
         self.gw = None
         self.dead = False
         self.verified = False
@@ -246,10 +267,11 @@ def quiet(fn):
 
 class Run:
     """Цикл пачки. `cloud`: create(name) → (ok, причина, время /start или 0.0, если его не посылали); gateway(name) → .call(...); running(name) → True/False/None (не узнали); request_stop(name) → «стоп» послан;
-    stop(name) → остановка подтверждена; beat(name)."""
+    stop(name) → остановка подтверждена; beat(name). С лестницей (`make_ladder(name, base, tier, price, t0)` → `KD.TierLadder`) ещё instances(name) → экземпляры или None;
+    `prepare(name, tier)` готовит группу этого тарифа и возвращает его цену; `rename(base)` — другое имя после name_conflict."""
 
     def __init__(self, spec: dict, cloud, out: str, code: dict, *, price: float = 0.0, cap: float = 0.0, max_s: float = 3600, max_fail: int = 3, silent_s: float = 900,
-                 clock=time.time, sleep=time.sleep, say=print, tick_s: float = 10, stop_reason=lambda: ''):
+                 clock=time.time, sleep=time.sleep, say=print, tick_s: float = 10, stop_reason=lambda: '', tier: str = '', make_ladder=None, prepare=None, rename=None):
         self.spec, self.cloud, self.out, self.code = spec, cloud, out, code
         self.price, self.cap, self.max_s, self.max_fail, self.silent_s = price, cap, max_s, max_fail, silent_s
         self.clock, self.sleep, self.say, self.tick_s, self.stop_reason = clock, sleep, quiet(say), tick_s, stop_reason
@@ -267,18 +289,24 @@ class Run:
         self.halt = ''
         self.billed: dict[str, list] = {}               # группа → [время /start, время подтверждённого стопа или None]
         self.t0 = 0.0
+        self.tier, self.make_ladder, self.prepare, self.rename = tier, make_ladder, prepare, rename
+        self.prices: dict[str, float] = {}              # группа → цена её тарифа, долл./ч
+        self.tiers: dict[str, str] = {}
+        self.bases: list[str] = []                      # имена на нижней ступени — для `--stop` (файл groups.json)
+        self.climbs: list[tuple[str, str]] = []         # (base, тариф): прежняя группа погашена, новую ещё не создавали
+        self.free_s = 0.0                               # сколько ждали, не имея НИ ОДНОЙ машины: в потолок времени не идёт
 
     def billed_s(self, now: float) -> dict[str, float]:
         return {name: (t1 if t1 is not None else now) - t0 for name, (t0, t1) in self.billed.items()}
 
     def money(self) -> float:
         """Оценка СВЕРХУ: от `/start` до подтверждённого стопа, а не по замеченному «running» (совет 197, условие 2)."""
-        return sum(KD.cost_usd(s, self.price) for s in self.billed_s(self.clock()).values())
+        return sum(KD.cost_usd(s, self.prices.get(name, self.price)) for name, s in self.billed_s(self.clock()).items())
 
     def limit(self) -> str:
         if self.cap and self.money() >= self.cap * 0.9:
             return f'потолок денег: ≈{self.money():.3f} из {self.cap}'
-        if self.clock() - self.t0 > self.max_s:
+        if self.clock() - self.t0 - self.free_s > self.max_s:
             return f'потолок времени {self.max_s / 60:.0f} мин'
         if self.failures >= self.max_fail:
             return f'отказов {self.failures} — предел {self.max_fail}'
@@ -336,6 +364,14 @@ class Run:
         for name in list(self.created):                 # создана (или создавалась), но узла не получила
             self.stop_group(name)
 
+    def remember(self, base: str, forget: bool = False) -> None:
+        """Список имён прогона на диске — ДО создания: `--stop` гасит их и ступени выше, даже если драйвер уже мёртв."""
+        if forget:
+            self.bases.remove(base)
+        elif base not in self.bases:
+            self.bases.append(base)
+        Path(self.out, GROUPS_FILE).write_text(json.dumps(self.bases), encoding='utf-8')
+
     def start(self, names: list[str]) -> None:
         for name in names:
             why = self.limit() if self.billed else ''    # пока ждём образ следующей, первые уже платные
@@ -343,18 +379,40 @@ class Run:
                 self.halt = why
                 self.event(None, 'остальные группы не создаю', why)
                 break
+            self.launch(name, self.tier)
+
+    def launch(self, base: str, tier: str) -> None:
+        """Одна группа на тарифе `tier` (выше нижней ступени — имя с суффиксом). Имя занято → другое имя; чужую группу не гасим."""
+        for _try in range(NAME_TRIES):
+            name = base if tier == self.tier else KD.tier_suffix(base, tier)
+            price = self.prepare(name, tier) if self.prepare else self.price
+            self.prices[name], self.tiers[name] = price, tier
+            self.remember(base)
             self.created.append(name)
             ok, why, t_start = self.cloud.create(name)
-            if t_start:
-                self.billed[name] = [t_start, None]
-            if not ok:
-                self.event(None, f'{name} не запущена', why)
-                self.stop_group(name)
-                continue
-            node = Node(name)
-            node.gw = self.cloud.gateway(name)
-            node.started = node.last_sign = self.clock()
-            self.nodes.append(node)
+            if why != 'name_conflict':
+                break
+            self.created.remove(name)
+            self.remember(base, forget=True)
+            self.event(None, f'{name}: имя занято (name_conflict) — чужую группу не трогаю')
+            if not self.rename:
+                return
+            base = self.rename(base)
+        else:
+            self.event(None, f'группу не создал: имя занято {NAME_TRIES} раза подряд')
+            return
+        if t_start:
+            self.billed[name] = [t_start, None]
+        if not ok:
+            self.event(None, f'{name} не запущена', why)
+            self.stop_group(name)
+            return
+        node = Node(name, base, tier)
+        node.gw = self.cloud.gateway(name)
+        node.started = node.last_sign = self.clock()
+        if self.make_ladder:
+            node.ladder = self.make_ladder(name, base, tier, price, node.started)
+        self.nodes.append(node)
 
     def _send(self, node: Node, job: dict, jid: str) -> bool:
         code, resp = node.gw.call('POST', '/job', job_body(job, jid), timeout=180)
@@ -375,9 +433,39 @@ class Run:
             return f'негоден: {exc}'
         return ''
 
+    def wait_machine(self, node: Node, climb: bool) -> None:
+        """Машины ещё не было ни разу и лестница включена: ждать, подняться или сдаться."""
+        now, ladder = self.clock(), node.ladder
+        if climb:
+            if not self.todo:
+                self.retire(node, 'машины не дали, а очередь пуста')
+                return
+            self.retire(node, f'на {node.tier} нет машин — ступенью выше ({ladder.to})')
+            if node.name in self.unverified:             # две группы на одно место не держим
+                self.event(None, f'на {ladder.to} не поднимаюсь', f'остановка {node.name} не подтверждена')
+                return
+            self.climbs.append((node.base, ladder.to))
+        elif ladder.give_up:
+            self.retire(node, 'машины не дали: лестница тарифов кончилась')
+        elif ladder.holding:
+            node.started = now                           # ждёт лестница; прежний сторож «машины не дали» считает от конца её ожидания
+        elif now - node.started > NO_MACHINE_S:          # экземпляр есть, но до running не дошёл
+            self.retire(node, 'машины не дали')
+
     def step(self, node: Node) -> None:
         now = self.clock()
-        running = self.cloud.running(node.name)
+        ladder = node.ladder
+        if ladder is not None and not ladder.off and node.run_since is None:
+            ins = self.cloud.instances(node.name)
+            if ins is None:
+                return
+            running = any(i.get('state') == 'running' for i in ins)
+            climb = ladder.step(now, ins, None)          # увидела running — выключается до конца группы
+            if not running:
+                self.wait_machine(node, climb)
+                return
+        else:
+            running = self.cloud.running(node.name)
         if running is None:
             return
         if not running:
@@ -486,15 +574,51 @@ class Run:
     def live(self) -> list[Node]:
         return [n for n in self.nodes if not n.dead]
 
+    def serve(self) -> None:
+        """Один обход живых машин (раздать, забрать). Зовётся и пока ждём образ группы ступенью выше: иначе остальные машины стояли бы платно и без заданий."""
+        for node in self.live():
+            self.cloud.beat(node.name)
+            self.step(node)
+
+    def serve_while_creating(self) -> None:
+        why = self.limit()
+        if why:                                          # потолок настал, пока ждали образ — работающие гасим сразу
+            self.halt = why
+            for node in self.live():
+                self.retire(node, why)
+            return
+        self.serve()
+
+    def climb(self) -> None:
+        while self.climbs and not self.halt and (self.todo or any(n.inflight for n in self.live())):
+            base, tier = self.climbs.pop(0)
+            why = self.limit()                           # потолок денег/времени, стоп серии или --stop — новую группу не создаём
+            if why:
+                self.climbs.insert(0, (base, tier))
+                return
+            self.cloud.on_wait = self.serve_while_creating
+            try:
+                self.launch(base, tier)
+            finally:
+                self.cloud.on_wait = None
+
+    def no_machine_anywhere(self) -> bool:
+        return bool(self.make_ladder) and all(n.ladder is not None and n.ladder.holding for n in self.live())
+
     def loop(self) -> None:
-        while (self.todo or any(n.inflight for n in self.live())) and self.live():
-            self.halt = self.limit()
+        last, waiting = self.clock(), False
+        while (self.todo or any(n.inflight for n in self.live())) and (self.live() or self.climbs):
+            now = self.clock()
+            if waiting:
+                self.free_s += now - last
+            last = now
+            self.halt = self.halt or self.limit()
             if self.halt:
                 self.event(None, 'стоп пачки', self.halt)
                 return
-            for node in self.live():
-                self.cloud.beat(node.name)
-                self.step(node)
+            self.serve()
+            waiting = self.no_machine_anywhere()
+            self.climb()
             self.say(f'ход: готово {self.done_count()}/{self.total}, в очереди {len(self.todo)}, на машинах {[len(n.inflight) for n in self.live()]}, '
                      f'отказов {self.failures}, ≈{self.money():.3f} долл.')
             self.sleep(self.tick_s)
@@ -525,7 +649,7 @@ class Run:
         now = self.clock()
         data = {'sha': self.spec['sha'], 'total': self.total, 'done': self.done_count(), 'failures': self.failures, 'halt': self.halt, 'usd': round(self.money(), 4),
                 'price_h': self.price, 'running_s': {n.name: round(n.total_running(now)) for n in self.nodes},
-                'billed_s': {name: round(s) for name, s in self.billed_s(now).items()},
+                'billed_s': {name: round(s) for name, s in self.billed_s(now).items()}, 'tiers': self.tiers, 'prices_h': self.prices, 'waited_no_machine_s': round(self.free_s),
                 'nodes': {n.name: {**n.info, 'done': n.done} for n in self.nodes}, 'unverified_stop': self.unverified, 'events': self.events, 'jobs': self.results}
         Path(self.out, 'summary.json').write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
 
@@ -558,23 +682,38 @@ class LocalCloud:
 class SaladCloud:
     def __init__(self, MG, BR, bodies: dict, key: str, say=print, wait_s: float = 1500):
         self.MG, self.BR, self.bodies, self.key, self.say, self.wait_s = MG, BR, bodies, key, say, wait_s
+        self.on_wait = None                              # что делать, пока ждём образ новой группы (ставит Run на время подъёма тарифа)
 
     def create(self, name):
+        rec = SL.HR.read(name)
+        if rec and rec.get('pid') != os.getpid():       # имя уже держит другой прогон — его запись не переписываем (иначе сторож погасил бы чужую живую группу)
+            return False, 'name_conflict', 0.0
         KD.holder_do('write', name, 'salad_recount')     # ДО создания: убьют драйвер на любом шаге — cron увидит группу с мёртвым держателем
         if (SL.HR.read(name) or {}).get('pid') != os.getpid():
             return False, 'держатель не записан в реестр — без него группу не создаю', 0.0
-        ok, t_start, why = KD.create_and_start(self.MG, self.BR, name, self.bodies[name], say_fn=lambda *a: self.say(' '.join(str(x) for x in a)), wait_s=self.wait_s)
+        def nap(s):
+            time.sleep(s)
+            if self.on_wait:
+                self.on_wait()
+        ok, t_start, why = KD.create_and_start(self.MG, self.BR, name, self.bodies[name], say_fn=lambda *a: self.say(' '.join(str(x) for x in a)), wait_s=self.wait_s, sleep=nap,
+                                               keep_conflict=True)
+        if why == 'name_conflict':
+            KD.holder_do('clear', name)                  # записали только что сами, а группа не наша
         return ok, why, t_start
 
     def gateway(self, name):
         _code, g = self.MG.api(f'/{name}')
         return KD.Gateway('https://' + ((g or {}).get('networking') or {}).get('dns', ''), self.key)
 
-    def running(self, name):
+    def instances(self, name):
         code, g = self.MG.api(f'/{name}/instances')
         if code != 200:
             return None
-        return any(i.get('state') == 'running' for i in (g or {}).get('instances') or (g or {}).get('items') or [])
+        return (g or {}).get('instances') or (g or {}).get('items') or []
+
+    def running(self, name):
+        ins = self.instances(name)
+        return None if ins is None else any(i.get('state') == 'running' for i in ins)
 
     def request_stop(self, name):
         self.MG.api(f'/{name}/stop', 'POST')
@@ -622,7 +761,7 @@ def say(*a) -> None:
 
 
 def run_cmd(a, spec: dict) -> int:
-    if os.path.exists(os.path.join(a.out, 'summary.json')):
+    if os.path.exists(os.path.join(a.out, 'summary.json')) or os.path.exists(os.path.join(a.out, STOP_FILE)):
         say(f'в {a.out} уже есть прогон — задайте новую папку --out')
         return 2
     code = code_body(spec, code_pack(spec['sha'], spec['code_paths'], a.repo))
@@ -643,9 +782,10 @@ def run_cmd(a, spec: dict) -> int:
     if not ok_img:
         return 3
     prof = KD.resource_profile(WORK_TYPE)
+    tier = (KD.allowed_tiers() or ['low'])[0]           # старт — нижняя ступень лестницы; пустую лестницу отвергнет group_body
     card, class_id, price = None, None, None
     for c in ([a.card] if a.card else [prof['card'], *prof['card_fallbacks']]):
-        class_id, price = KD.gpu_class(MG, c, TIER)
+        class_id, price = KD.gpu_class(MG, c, tier)
         if class_id and price:
             card = c
             break
@@ -655,10 +795,14 @@ def run_cmd(a, spec: dict) -> int:
     resources = KD.profile_resources(prof, VARIANT)
     command, worker_z = KW.bundle(WORKER)
     stamp = time.strftime('%m%d%H%M%S', time.gmtime())
-    names = [f'{SL.ORPHAN_PREFIX}{stamp}-{i + 1}' for i in range(a.groups)]
+    names = group_names(a.groups, stamp)
     env = {'PORT': str(PORT), 'KIT_WORKER_Z': worker_z, 'PROCS': str(resources['cpu']), 'MAX_LIFETIME_S': str(int(a.max_min * 60) + 300), 'IDLE_S': '600'}
-    bodies = {n: KD.group_body(n, a.image, TIER, class_id, PORT, env, MG.ghcr_auth(), command, work_type=WORK_TYPE, variant=VARIANT, card=card) for n in names}
-    say(f'карта {card}, low {price} долл./ч, {resources["cpu"]} vCPU, групп {a.groups}, потолок {a.cap} долл., потолок времени {a.max_min} мин')
+
+    def body(name, t, cid):
+        return KD.group_body(name, a.image, t, cid, PORT, env, MG.ghcr_auth(), command, work_type=WORK_TYPE, variant=VARIANT, card=card)
+    bodies = {n: body(n, tier, class_id) for n in names}
+    say(f'карта {card}, {tier} {price} долл./ч (нет машин — выше по лестнице {" → ".join(KD.allowed_tiers())}), {resources["cpu"]} vCPU, групп {a.groups}, потолок {a.cap} долл., '
+        f'потолок времени {a.max_min} мин')
     no_guard = guard_problem()
     say(no_guard or 'сторож брошенных групп на посту')
     if not a.apply:
@@ -669,15 +813,66 @@ def run_cmd(a, spec: dict) -> int:
         return 3
     KD.require_slot()
     KD.series_bind(a.series or f'recount-{stamp}')
-    run = Run(spec, SaladCloud(MG, BR, bodies, os.environ['SALAD_API_KEY'], say), a.out, code, price=price, cap=a.cap, max_s=a.max_min * 60, max_fail=a.max_fail,
-              silent_s=silent_s, say=say, stop_reason=KD.series_stop_reason)
+    cloud = SaladCloud(MG, BR, bodies, os.environ['SALAD_API_KEY'], say)
+    prices = {tier: (class_id, price)}
+
+    def prepare(name, t):
+        if t not in prices:
+            prices[t] = KD.gpu_class(MG, card, t)       # цену и наличие уже проверила лестница (tier_climb_check)
+        if name not in cloud.bodies:
+            if t != tier:
+                KD.grant_tier(t)                        # выше нижней ступени тело собирается только по праву лестницы
+            try:
+                cloud.bodies[name] = body(name, t, prices[t][0])
+            finally:
+                KD.revoke_tiers()
+        return prices[t][1]
+
+    def make_ladder(name, base, t, price_h, t0):
+        check = KD.tier_climb_check(MG, card, {'expect': {'job_s': heaviest}}, name, lambda up: KD.tier_suffix(base, up), [a.cap])
+        return KD.TierLadder(t, price_h, t0, check, say, name=name)
+
+    def stop_reason():
+        return KD.series_stop_reason() or ('стоп по команде --stop' if os.path.exists(os.path.join(a.out, STOP_FILE)) else '')
+
+    run = Run(spec, cloud, a.out, code, price=price, cap=a.cap, max_s=a.max_min * 60, max_fail=a.max_fail, silent_s=silent_s, say=say, stop_reason=stop_reason,
+              tier=tier, make_ladder=make_ladder, prepare=prepare, rename=renamed)
     try:
         return run.execute(names)
     finally:
-        err = KD.ledger_append({'task': a.series or 'recount', 'what': 'salad_recount', 'groups': names, 'card': card, 'price_h': price, 'usd': round(run.money(), 4),
+        KD.revoke_tiers()
+        err = KD.ledger_append({'task': a.series or 'recount', 'what': 'salad_recount', 'groups': list(run.tiers) or names, 'card': card, 'price_h': price, 'usd': round(run.money(), 4),
                                 'done': run.done_count(), 'total': run.total, 'unverified_stop': run.unverified})
         if err:
             say(err)
+
+
+def stop_cmd(a) -> int:
+    """`--stop`: погасить группы прогона `--out` на всех ступенях лестницы (`KD.stop_ladder`). Живой драйвер видит метку STOP, новых групп не создаёт и гасит свои."""
+    try:
+        bases = json.loads(Path(a.out, GROUPS_FILE).read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        say(f'нет списка групп в {a.out} ({type(exc).__name__}) — гасить нечего; проверить: tools/ops/salad_live.py')
+        return 2
+    Path(a.out, STOP_FILE).write_text(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), encoding='utf-8')
+    import bench_run as BR
+    import migrate_groups as MG
+    MG.env_from_file()
+    ok = True
+    for base in bases:
+        try:
+            if BR.group_state(base)[0] == 404:           # нижней нет (не создалась) — всё равно смотрим ступени выше
+                found, unknown = KD.ladder_variants(BR, base)
+                for name in found:
+                    ok = KD.stop_and_verify(BR, name) and ok
+                ok = ok and not unknown
+            else:
+                ok = KD.stop_ladder(BR, base) and ok
+        except Exception as exc:                         # noqa: BLE001 — сбой на одной группе не оставляет остальные
+            say(f'{base}: стоп не удался ({type(exc).__name__}: {str(exc)[:120]})')
+            ok = False
+    say(f'групп в списке {len(bases)}: ' + ('все погашены' if ok else '❗ не все остановки подтверждены — проверить tools/ops/salad_live.py'))
+    return 0 if ok else 4
 
 
 def compare_cmd(a, spec: dict) -> int:
@@ -712,7 +907,12 @@ def main(argv=None) -> int:
     ap.add_argument('--max-fail', type=int, default=3)
     ap.add_argument('--silent-min', type=float, default=15)
     ap.add_argument('--apply', action='store_true')
+    ap.add_argument('--stop', '--stop-only', dest='stop', action='store_true', help='погасить группы прогона --out на всех ступенях тарифа')
     a = ap.parse_args(argv)
+    if a.stop:                                           # гашение не зависит от того, годно ли ещё задание
+        if not a.out:
+            ap.error('нужен --out')
+        return stop_cmd(a)
     spec = load_spec(a.spec)
     if a.what == 'compare':
         if not a.out:

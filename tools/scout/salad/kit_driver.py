@@ -444,15 +444,18 @@ def orphan_check(MG, BR, name: str, say_fn=say, counters: dict | None = None) ->
     return bool(BR.stop_and_verify(name))
 
 
-def create_and_start(MG, BR, name: str, body: dict, say_fn=say, sleep=time.sleep, clock=time.time, wait_s: float = 2400, rules: dict | None = None, counters: dict | None = None, existing: bool = False) -> tuple[bool, float, str]:
+def create_and_start(MG, BR, name: str, body: dict, say_fn=say, sleep=time.sleep, clock=time.time, wait_s: float = 2400, rules: dict | None = None, counters: dict | None = None, existing: bool = False, keep_conflict: bool = False) -> tuple[bool, float, str]:
     """Создать группу (201 + видна в списке), ЖДАТЬ образ бесплатно (состояние stopped), стартовать. `/start` раньше времени на большой образ — HTTP 400 (р.5 e022e305; образ 22 ГиБ ≈ 25 мин):
     повторяем до `wait_s`, пока не 202. Возвращает (ок, время /start, причина отказа). `counters` — словарь итога: retries_create/retries_start/adopted_after_504/orphans_stopped;
-    отказ create с видимой группой → она гасится здесь (`orphans_stopped`, `orphan_stop_verified`)."""
+    отказ create с видимой группой → она гасится здесь (`orphans_stopped`, `orphan_stop_verified`).
+    `keep_conflict` — name_conflict с ПЕРВОЙ же попытки значит, что группа с этим именем не наша: не гасим её и не снимаем место в пределе, причина `name_conflict` (вызывающий берёт другое имя)."""
     if existing:                                                   # тёплая группа (T-34): она уже создана, образ в кэше — без POST создания
         say_fn('группа уже создана — только старт', name)
     else:
-        code, resp, _ = api_retry(MG, '', 'POST', body, name, say_fn, sleep, rules, counters)
+        code, resp, tries = api_retry(MG, '', 'POST', body, name, say_fn, sleep, rules, counters)
         say_fn('POST создание', code, str(resp)[:200] if code >= 300 else 'ok')
+        if keep_conflict and not tries and _is_conflict(api_rules(rules), code, resp):
+            return False, 0.0, 'name_conflict'
         if code == CEILING_REFUSED and isinstance(resp, dict) and resp.get('ceiling_refused'):
             return False, 0.0, f'salad_ceiling: {resp.get("detail")}'           # группы нет, машин нет, резерва нет (ворота его не записали)
         if code >= 300:
