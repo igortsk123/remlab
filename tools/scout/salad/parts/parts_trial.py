@@ -205,7 +205,7 @@ def main() -> int:
     name = f'trial-parts-{a.model}-{a.suffix}'
     if a.stop_only:
         MG.env_from_file()
-        return 0 if BR.stop_and_verify(name) else 1
+        return 0 if KD.stop_ladder(BR, name) else 1
     items = json.load(open(a.items))
     variants = json.load(open(a.variants)) if a.variants else []
     plan = make_plan(items, variants)

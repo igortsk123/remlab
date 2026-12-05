@@ -603,6 +603,7 @@ def run_auto(a, MG, BR, **kw) -> int:
     a2 = copy.copy(a)
     a2.skus = list(dict.fromkeys(j['sku'] for j in bad))
     a2.card, a2.suffix, a2.oom_retry = big, f'{a.suffix}r', False
+    a2.tier = prof['tier']                                  # после подъёма тарифа `a.tier` выше нижней ступени, а повтор — новая группа: снова с low, дальше лестница
     a2.cap = max(0.05, float(a.cap) - float(summ.get('cost_usd_est') or 0))
     say(f'ПОВТОР по памяти: {len(bad)} задан. упали на «{summ.get("tier")}»-карте профиля (нехватка памяти) → одна повторная группа на {big}, потолок ${a2.cap:.2f}')
     rc2 = run_tiers(a2, MG, BR, **kw)
@@ -1239,7 +1240,7 @@ def main() -> int:
     import migrate_groups as MG
     if a.stop_only:
         MG.env_from_file()
-        return 0 if BR.stop_and_verify(f'trial-{a.model}-{a.suffix}') else 1
+        return 0 if KD.stop_ladder(BR, f'trial-{a.model}-{a.suffix}') else 1
     if not a.image and a.model != 'hunyuan21':            # контролю образ берётся у боевой группы-образца
         sys.exit('нужен --image')
     if a.image and '@' not in a.image and ':' not in a.image:

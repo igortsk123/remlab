@@ -567,12 +567,18 @@ def make_spec(a, inputs: dict) -> KD.Spec:
                    worker_file=WORKER, work_type=WORK_TYPE, variant=getattr(a, 'variant', '') or '', ordered=ordered)             # этапы идут по порядку: повтор после сбоя шлюза — в начало очереди (T-220/1)
 
 
-def stop_only(a, stop) -> int:
+def stop_only(a, stop, BR=None) -> int:
     """`--stop-only`: 0 — погашено (или тёплая нода погашена с проверкой «0 нод»), 1 — остановка не подтверждена, 3 — отказ: нода занята прогоном или у неё чужая метка владельца."""
     name = f'{PREFIX}-{a.suffix}'
-    status, msg = KD.warm_stop(getattr(a, 'warm_dir', '') or KD.WARM_DIR, name, stop, getattr(a, 'warm_owner', '') or '')
-    say(f'{name}: {msg}')
-    return {'stopped': 0, 'failed': 1, 'refused': 3}[status]
+    found, unknown = KD.ladder_variants(BR, name) if BR is not None else ([], [])      # ступени выше: loop5 знает только исходный суффикс
+    rc = 0
+    for g in [name, *found]:
+        status, msg = KD.warm_stop(getattr(a, 'warm_dir', '') or KD.WARM_DIR, g, stop, getattr(a, 'warm_owner', '') or '')
+        say(f'{g}: {msg}')
+        rc = max(rc, {'stopped': 0, 'failed': 1, 'refused': 3}[status])
+    for g in unknown:
+        say(f'!! группа {g}: состояние не прочитано — проверь вручную')
+    return max(rc, 1 if unknown else 0)
 
 
 def warm_release_cmd(a, stop) -> int:
@@ -656,7 +662,7 @@ def main() -> int:
     import migrate_groups as MG
     if a.stop_only:
         MG.env_from_file()
-        return stop_only(a, lambda n: KD.stop_and_verify(BR, n))
+        return stop_only(a, lambda n: KD.stop_and_verify(BR, n), BR)
     if a.warm_release:
         MG.env_from_file()
         return warm_release_cmd(a, lambda n: KD.stop_and_verify(BR, n))

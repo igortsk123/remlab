@@ -510,6 +510,37 @@ def stop_and_verify(BR, name: str) -> bool:
     return ok
 
 
+def ladder_variants(BR, name: str) -> tuple[list, list]:
+    """Группы той же пробы на ступенях выше (`<имя>m`, `<имя>h`, их создаёт лестница): → (есть в Salad, не прочитаны). 404 — такой группы нет."""
+    found, unknown = [], []
+    gs = getattr(BR, 'group_state', None)
+    if gs is None:
+        return found, unknown
+    for suf in TIER_SUFFIX.values():
+        try:
+            code = gs(name + suf)[0]
+        except Exception:  # noqa: BLE001 — не прочитали: не «нет группы», а «не знаю»
+            code = None
+        if code == 200:
+            found.append(name + suf)
+        elif code != 404:
+            unknown.append(name + suf)
+    return found, unknown
+
+
+def stop_ladder(BR, name: str) -> bool:
+    """`--stop-only` драйвера: гасим группу И её ступени выше. Драйвер, убитый внешним таймаутом после подъёма тарифа, сам их не погасит, а вызывающий знает только исходное имя (T-20261205-19).
+    True — все существующие погашены с проверкой «0 нод»; непрочитанная ступень — False (гасить вручную)."""
+    ok = stop_and_verify(BR, name)
+    found, unknown = ladder_variants(BR, name)
+    for v in found:
+        say(f'группа ступени выше {v}: гашу вместе с {name}')
+        ok = stop_and_verify(BR, v) and ok
+    for v in unknown:
+        say(f'!! группа {v}: состояние не прочитано — проверь вручную')
+    return ok and not unknown
+
+
 class Gateway:
     """HTTP к ноде через шлюз группы (`https://<dns>`) с ключом Salad; без падения на сетевых сбоях (код -1)."""
 

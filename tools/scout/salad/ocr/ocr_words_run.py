@@ -282,7 +282,7 @@ def main() -> int:
     import migrate_groups as MG
     if a.stop_only:
         MG.env_from_file()
-        return 0 if KD.stop_and_verify(BR, f'{PREFIX}-{a.suffix}') else 1
+        return 0 if KD.stop_ladder(BR, f'{PREFIX}-{a.suffix}') else 1
     if not a.ids or not a.sheets_dirs:
         sys.exit('нужны --ids и --sheets-dirs')
     rules = rules_ver()

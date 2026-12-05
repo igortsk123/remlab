@@ -200,7 +200,7 @@ def main() -> int:
     import migrate_groups as MG
     if a.stop_only:
         MG.env_from_file()
-        return 0 if KD.stop_and_verify(BR, f'{PREFIX}-{a.suffix}') else 1
+        return 0 if KD.stop_ladder(BR, f'{PREFIX}-{a.suffix}') else 1
     if not a.skus or not a.image:
         sys.exit('нужны --image и --skus')
     return run(a, MG, BR)

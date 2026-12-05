@@ -268,5 +268,65 @@ with tempfile.TemporaryDirectory() as tmp:
         T.run = real_run
     check(seen == [('low', 's', 's'), ('medium', 'sm', 's')] and bool(KD.tier_refusal(TEST_PROF, 'medium')), f'trellis_trial.run_tiers: low → medium новой группой, право потом снято ({seen})')
 
+
+with tempfile.TemporaryDirectory() as tmp:
+    seen, real_run = [], T.run
+
+    def fake_oom(a, MG_, BR_, ladder_base='', **kw):
+        seen.append((a.tier, a.suffix))
+        if a.tier == 'low' and a.suffix == 's':
+            summ = {'stopped_by': 'tier_wait', 'tier_up': 'medium', 'stop_verified': True}
+        elif a.suffix == 'sm':
+            summ = {'stopped_by': 'done', 'stop_verified': True, 'jobs': [{'sku': 'a:1', 'job_id': 'j', 'status': 'failed', 'error': 'CUDA out of memory'}]}
+        else:
+            summ = {'stopped_by': 'done', 'stop_verified': True, 'jobs': []}
+        os.makedirs(a.out, exist_ok=True)
+        with open(os.path.join(a.out, f'summary-trial-{a.model}-{a.suffix}.json'), 'w') as f:
+            json.dump(summ, f)
+        return 0
+    T.run = fake_oom
+    try:
+        a = argparse.Namespace(model='trellis2', tier='low', suffix='s', out=tmp, apply=True, cap=2.0, card=None, oom_retry=True, skus=['a:1'])
+        with contextlib.redirect_stdout(io.StringIO()):
+            T.run_auto(a, None, None)
+    finally:
+        T.run = real_run
+    check(seen == [('low', 's'), ('medium', 'sm'), ('low', 'smr')], f'повтор по памяти после подъёма — снова с low, а не с отказом «medium руками» ({seen})')
+
+
+# ---------------------------------------------------------------- 5. --stop-only гасит и ступени выше (драйвер убит внешним таймаутом после подъёма)
+class StopBR:
+    def __init__(self, codes):
+        self.codes, self.stops = codes, []
+
+    def group_state(self, name):
+        code = self.codes.get(name, 404)
+        return code, ('stopped' if code == 200 else None), ({} if code == 200 else None)
+
+    def stop_and_verify(self, name):
+        self.stops.append(name)
+        return True
+
+
+with contextlib.redirect_stdout(io.StringIO()):
+    br = StopBR({'g-x': 200, 'g-xm': 200})
+    ok_all = KD.stop_ladder(br, 'g-x')
+    br2 = StopBR({'g-x': 200})
+    ok_base = KD.stop_ladder(br2, 'g-x')
+    br3 = StopBR({'g-x': 200, 'g-xh': 503})
+    ok_unknown = KD.stop_ladder(br3, 'g-x')
+check(ok_all and br.stops == ['g-x', 'g-xm'], f'--stop-only: гасим и группу ступени выше ({br.stops})')
+check(ok_base and br2.stops == ['g-x'], f'ступеней нет (404) → только сама группа ({br2.stops})')
+check(not ok_unknown and br3.stops == ['g-x'], 'состояние ступени не прочитано → остановка НЕ подтверждена')
+
+sys.path.insert(0, os.path.join(HERE, 'stage'))
+import stage_trial as ST  # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    br = StopBR({f'{ST.PREFIX}-w0': 200, f'{ST.PREFIX}-w0m': 200})
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = ST.stop_only(argparse.Namespace(suffix='w0', warm_dir=tmp, warm_owner=''), br.stop_and_verify, br)
+    check(rc == 0 and br.stops == [f'{ST.PREFIX}-w0', f'{ST.PREFIX}-w0m'], f'stage_trial --stop-only (его зовёт loop5) гасит и ступень выше ({br.stops})')
+
 print('\nFAILS:', FAILS or 'нет')
 sys.exit(1 if FAILS else 0)
