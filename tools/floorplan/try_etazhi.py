@@ -2968,6 +2968,8 @@ def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = Non
             return
         log('проверки по найденному положению: место «%s» → «%s», ярлык «%s» → «%s»' % (
             (col.get('overlay') or {}).get('overlay_status'), r['overlay'].get('overlay_status'), col.get('verdict'), r['verdict']))
+        if r['overlay'].get('overlay_status') != 'легло':                  # паспорт поиска (лист 009): принят, а место не подтверждено
+            log('приёмка поиска формы: принят, но по найденному положению место «%s», не «легло» — проверить глазом' % r['overlay'].get('overlay_status'))
         col.update(guard=r['guard'], overlay=r['overlay'], verdict=r['verdict'])
     except Exception as e:  # noqa: BLE001 — повтор проверок не роняет задание
         log('проверки по найденному положению: сбой %s: %s — остаются прежние' % (type(e).__name__, str(e)[:160]))
