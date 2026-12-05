@@ -365,16 +365,21 @@ def tag_of(idx: int, rnd: int = 0) -> str:
     return f'sh{idx}' if rnd == 0 else f'sh{idx}r{rnd}'
 
 
+def _kit():
+    """Общий набор Salad (`kit_driver`) — пределы лестницы и метка строки директору берутся из него."""
+    salad = os.path.join(ROOT, 'tools', 'scout', 'salad')
+    if salad not in sys.path:
+        sys.path.insert(0, salad)
+    import kit_driver
+    return kit_driver
+
+
 def node_limits(rules: dict) -> tuple[int, int]:
     """Пределы часов ноды, с: (жизнь С ВЫДАЧИ МАШИНЫ, всего ждать машину). Жизнь — `caps.job_wait_min` + `caps.node_grace_min`; ждать — столько, сколько может тарифная лестница
     (`kit_driver.ladder_wait_max_min`, одно место — salad-resources.json), плюс та же жизнь на образ и пересоздание групп; лестница без предела — 0."""
     c = rules['caps']
     life = (int(c['job_wait_min']) + int(c['node_grace_min'])) * 60
-    salad = os.path.join(ROOT, 'tools', 'scout', 'salad')
-    if salad not in sys.path:
-        sys.path.insert(0, salad)
-    import kit_driver as KD
-    ladder_s = int(KD.ladder_wait_max_min() * 60)
+    ladder_s = int(_kit().ladder_wait_max_min() * 60)
     return life, (ladder_s + life if ladder_s else 0)
 
 
@@ -750,6 +755,38 @@ def collect(run_dir: str, skus: list[str]) -> tuple[dict[str, str], dict]:
     return res, money
 
 
+def wait_nodes(procs: list, poll_s: float = 10.0) -> list[int]:
+    """Дождаться драйверов нод → коды выхода (журналы закрываются). Пока ждём, строки «директору» из журналов нод повторяем в СВОЙ вывод: за ним следит запустивший, а в журнал ноды при
+    часовом ожидании машины никто не смотрит (T-20261205-20). Каждая строка — один раз; незаконченную (без перевода строки) дочитываем на следующем круге."""
+    mark = _kit().DIRECTOR_MARK.encode()
+    seen = {lf.name: 0 for _p, lf in procs}
+
+    def relay() -> None:
+        for _p, lf in procs:
+            try:
+                with open(lf.name, 'rb') as f:
+                    f.seek(seen[lf.name])
+                    chunk = f.read()
+            except OSError:
+                continue
+            end = chunk.rfind(b'\n') + 1
+            seen[lf.name] += end
+            tag = os.path.splitext(os.path.basename(lf.name))[0]
+            for line in chunk[:end].split(b'\n'):
+                if mark in line:
+                    say(f'{tag}: {line[line.index(mark):].decode("utf-8", "replace")}')
+
+    while any(p.poll() is None for p, _lf in procs):
+        relay()
+        time.sleep(poll_s)
+    codes = []
+    for p, lf in procs:
+        codes.append(p.wait())
+        lf.close()
+    relay()                                                        # то, что нода дописала перед выходом
+    return codes
+
+
 def run_round(rules: dict, sha: str, start: str, skus: list[str], run_dir: str, run_id: str, base: dict[str, str], base_tree: str | None, apply: bool, rnd: int) -> tuple[list[int], list[list[str]]]:
     """Один заход: товары → ≤machines нод параллельно; после — страховочная остановка групп. → (коды драйверов, группы)."""
     cmds, procs = [], []
@@ -889,10 +926,7 @@ def main(argv=None) -> int:
             rc_b = run_sheets(rules, jobs, os.path.join(run_dir, 'sheets-before.log'))
             sheets_s[0] = round(time.time() - t_sb, 1)
             say(f'листы «до»: rc={rc_b}, готово {sum(os.path.isfile(p) and os.path.getsize(p) > 0 for p in sheets_before.values())} из {len(skus)}')
-        codes = []
-        for p, lf in procs:
-            codes.append(p.wait())
-            lf.close()
+        codes = wait_nodes(procs)
         rcs += codes
         if not a.dry:
             for i, c in enumerate(codes):

@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -140,6 +141,43 @@ lad.step(1800.0, [], None)
 lad.step(3600.0, [], None)
 d = to_director(log)
 check(len(d) == 1 and 'выше low не поднимаюсь — потолок: тест' in d[0], f'выше не пускают (ждать так же долго) → тоже одна строка, не повторяется ({d})')
+
+
+# loop5 повторяет строку директору из журнала ноды в свой вывод, ПОКА нода ещё идёт (настоящие процессы и журналы)
+NODE = ('import sys, time, os\n'
+        'print("10:00:00 мин: группа running", flush=True)\n'
+        'sys.stdout.write("10:00:01 !! ДИРЕКТОРУ: Salad kit-x-th — нет машин: тест"); sys.stdout.flush()\n'      # строка без конца — ещё не повторять
+        'time.sleep(0.6); sys.stdout.write("; жду\\n"); sys.stdout.flush()\n'
+        'for _ in range(100):\n'
+        '    if os.path.exists(sys.argv[1]): break\n'          # живём, пока вызывающий не увидел строку
+        '    time.sleep(0.1)\n'
+        'else: sys.exit(9)\n'
+        'print("10:00:02 !! ДИРЕКТОРУ: перед выходом", flush=True)\n'
+        'sys.exit(int(sys.argv[2]))')
+with tempfile.TemporaryDirectory() as tmp:
+    said, real_say = [], L.say
+    seen_flag = os.path.join(tmp, 'seen')
+
+    def fake_say(msg):
+        said.append(msg)
+        if 'тест' in msg:
+            open(seen_flag, 'w').close()
+    L.say = fake_say
+    try:
+        procs = []
+        for tag, args in (('log-sh0', [seen_flag, '0']), ('log-sh1', [seen_flag, '3'])):
+            lf = open(os.path.join(tmp, f'{tag}.log'), 'w', encoding='utf-8')
+            code = NODE if tag == 'log-sh0' else 'import sys; print("тихая нода", flush=True); sys.exit(int(sys.argv[2]))'
+            procs.append((subprocess.Popen([sys.executable, '-X', 'utf8', '-c', code, *args], stdout=lf, stderr=subprocess.STDOUT), lf))
+        codes = L.wait_nodes(procs, poll_s=0.05)
+    finally:
+        L.say = real_say
+    check(codes == [0, 3] and all(lf.closed for _p, lf in procs), f'wait_nodes: коды всех нод по порядку, журналы закрыты ({codes}); код 9 значил бы, что строку увидели только после выхода')
+    check(said == ['log-sh0: !! ДИРЕКТОРУ: Salad kit-x-th — нет машин: тест; жду', 'log-sh0: !! ДИРЕКТОРУ: перед выходом'],
+          f'строки директору из журнала ноды — в выводе loop5, целиком и по одному разу, прочие строки не тянем ({said})')
+lad, log = ladder('medium', (0.45, ''))
+lad.step(1800.0, [], None)
+check(KD.DIRECTOR_MARK == '!! ДИРЕКТОРУ:' and any(s.startswith(KD.DIRECTOR_MARK) for s in log), 'метка строки директору — одна на драйвер и loop5')
 
 
 # ---------------------------------------------------------------- 4. покраска sg_salad: старт low, ворота предела, общая лестница

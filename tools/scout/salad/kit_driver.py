@@ -703,6 +703,7 @@ def tier_refusal(prof: dict, tier: str) -> str | None:
 
 # ---------------------------------------------------------------- тарифная лестница: нет машин → ступень выше (T-20261205-19, владелец 05.12 TG 5372)
 _GRANTED: set = set()                     # ступени выше стартовой, открытые лестницей этому процессу; прямым выбором тарифа выше старта не пройти
+DIRECTOR_MARK = '!! ДИРЕКТОРУ:'            # строка журнала пробы, которую вызывающий (loop5) повторяет в свой вывод
 TIER_SUFFIX = {'medium': 'm', 'high': 'h'}          # группа на другой ступени — другая группа (тариф у созданной не меняется): суффикс имени
 
 
@@ -777,7 +778,7 @@ class TierLadder:
             return
         self.told = True
         limit = f'жду там до {self.top_wait_min:.0f} мин, потом гашу' if self.top_wait_min else 'жду без предела'
-        self.say(f'!! ДИРЕКТОРУ: Salad{" " + self.name if self.name else ""} — нет машин: {what}; {limit}. Задания стоят — решить, ждать или снять')
+        self.say(f'{DIRECTOR_MARK} Salad{" " + self.name if self.name else ""} — нет машин: {what}; {limit}. Задания стоят — решить, ждать или снять')
 
 
 def tier_climb_check(MG, card: str, prof: dict, old_name: str, new_name: Callable[[str], str], caps: list) -> Callable[[str], tuple]:
