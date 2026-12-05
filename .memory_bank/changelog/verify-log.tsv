@@ -546,3 +546,5 @@ date	doc	reason	claims	mismatch	fixed	note
 2026-12-05	rules/history/P-072.md	drift	12	0	0	
 2026-12-05	rules/P-038.md	drift	5	0	0	
 2026-12-05	core/lr-checklist.md	rotation	16	0	0	
+2026-12-05	.memory_bank/core/demo-planner.md	drift	30	1	1	
+2026-12-05	.memory_bank/core/lr-composition.md	rotation	15	0	0	

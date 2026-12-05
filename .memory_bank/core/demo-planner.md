@@ -8,7 +8,7 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-11-27
+last_verified: 2026-12-05
 review_after: 2026-12-05
 ---
 
@@ -33,7 +33,7 @@ review_after: 2026-12-05
 **Вариант = стиль (ADR-0244):** `choose_banks`/`fill_banks` (ADR-0259) — по набору на стиль (самый собираемый);
 встраивание — `/embed/<партнёр>/<квартира>` (ADR-0283).
 - **Кадры (ADR-0280/0291/0304/0320/0329/0332):** прогрев `tools/ops/demo-warm.mjs`; одна расстановка и пара точек — `index.html:camPairAll`.
-  Обложка `camPosterBad`; пара на все стили, `cams_own` — на стиль (`tools/flat3d/demo-cams.mjs`); `camPairV2` — [[demo-planner-camera]].
-- **22–24.10 (ADR-0319…0326) и 12.11:** мягкое — без 3D; цвета образцами; карточка выбранного (12.11 — вариант Б,
+  Обложка `camPosterBad`; `cams_own` — на стиль (`tools/flat3d/demo-cams.mjs`); `camPairV2` — [[demo-planner-camera]].
+- **22–24.10 (ADR-0319…0326) и 12.11:** без формы только плед (index.html:6596); цвета образцами; карточка выбранного (12.11 — вариант Б,
   `index.html:vwCardInfo`); свайп у края фото = ракурс — [[demo-planner-window]].
 - **Сценарии, дефекты, живые проверки** — [[demo-scenarios]].
