@@ -35,12 +35,16 @@ if str(HERE) not in sys.path:
 import horoshij as HOR  # noqa: E402
 import os_po_secheniyam as OS  # noqa: E402
 
-PLOSHCHAD_DOPUSK = 0.02          # новая средняя ошибка площади ≤ нынешней + 2 п. п.
-SNAP_M = 0.15                    # концы наружных стен ближе — один узел
-KONTUR_ODNA_DOLYA = 0.9
-OKNA_DOLYA_MIN = 0.8
-OKNO_ROVNO_DOLYA = 0.75
-OKNO_ROVNO_PX_MIN = 40.0
+POROGI_PATH = HERE / 'zamena.json'
+POROGI = json.loads(POROGI_PATH.read_text(encoding='utf-8'))          # пороги — в json, не в коде (записаны до счёта; `_why` там же)
+PLOSHCHAD_DOPUSK = float(POROGI['ploshchad_dopusk'])    # разброс формы нового ≤ нынешнего + 2 п. п.
+MASSHTAB_MIN, MASSHTAB_MAX = float(POROGI['masshtab_min']), float(POROGI['masshtab_max'])    # медиана отношений площадь/подпись нового плана
+OKNA_KLASSY = tuple(POROGI['okna_klassy'])              # окна нынешнего считаются только на стенах этих классов (нынешней мерки)
+SNAP_M = float(POROGI['snap_m'])                        # концы наружных стен ближе — один узел
+KONTUR_ODNA_DOLYA = float(POROGI['kontur_odna_dolya'])
+OKNA_DOLYA_MIN = float(POROGI['okna_dolya_min'])
+OKNO_ROVNO_DOLYA = float(POROGI['okno_rovno_dolya'])
+OKNO_ROVNO_PX_MIN = float(POROGI['okno_rovno_px_min'])
 VID_3D = HOR.VID_3D
 VID_PLAN = 'floor_plan'
 
@@ -76,6 +80,28 @@ def oshibka_ploshchadej(plan: dict) -> dict:
             if a and float(a) > 0 and len(poly) >= 3:
                 err.append(abs(ploshchad_m2(poly) * k2 - float(a)) / float(a))
     return {'n': len(err), 'srednyaya': (sum(err) / len(err)) if err else None}
+
+
+def forma_ploshchadej(plan: dict) -> dict:
+    """площади по ФОРМЕ: отношения площадь_полигона/подпись по комнатам с подписью → {'n', 'mediana', 'razbros', 'otnosheniya'}; разброс — средняя |r/медиана − 1|.
+    Ровный сдвиг всех площадей (контур по внешней кромке стены вместо внутренней) разброса не даёт; сдвиг масштаба виден по медиане. Нет подписей — mediana/razbros None."""
+    k2 = (_k_cm(plan) / 100.0) ** 2
+    r = []
+    for lv in _urovni(plan):
+        for room in lv.get('rooms') or []:
+            a, poly = room.get('area'), room.get('polygon') or []
+            if a and float(a) > 0 and len(poly) >= 3:
+                r.append(ploshchad_m2(poly) * k2 / float(a))
+    if not r:
+        return {'n': 0, 'mediana': None, 'razbros': None, 'otnosheniya': []}
+    s = sorted(r)
+    med = s[len(s) // 2] if len(s) % 2 else (s[len(s) // 2 - 1] + s[len(s) // 2]) / 2.0
+    return {'n': len(r), 'mediana': med, 'razbros': sum(abs(v / med - 1.0) for v in r) / len(r), 'otnosheniya': [round(v, 3) for v in r]}
+
+
+def porogi_sha() -> str:
+    import hashlib
+    return hashlib.sha256(POROGI_PATH.read_bytes()).hexdigest()[:12]
 
 
 def kontur(plan: dict, tol_m: float = SNAP_M) -> dict:
@@ -123,8 +149,9 @@ def vhod_est(plan: dict) -> bool:
     return any(o.get('id') == 'd_entrance' for lv in _urovni(plan) for o in lv.get('openings') or [])
 
 
-def okna_px(plan: dict, fit: dict) -> list:
-    """окна плана на листе: [(x, y, ширина_px)] — центр проёма вдоль стены от её начала (offset) через привязку."""
+def okna_px(plan: dict, fit: dict, klassy: dict | None = None, razresheno: tuple = OKNA_KLASSY) -> list:
+    """окна плана на листе: [(x, y, ширина_px)] — центр проёма вдоль стены от её начала (offset) через привязку.
+    klassy — {id стены: класс нынешней мерки}: берутся только окна на стенах классов `razresheno` (окна на «выдуманных» и непроверенных стенах не идут); None — все окна."""
     topx, s = OS.TL.to_px_fn(fit)
     k = _k_cm(plan)
     out = []
@@ -133,6 +160,8 @@ def okna_px(plan: dict, fit: dict) -> list:
         for o in lv.get('openings') or []:
             w = po_id.get(o.get('wall'))
             if o.get('type') != 'window' or w is None:
+                continue
+            if klassy is not None and klassy.get(str(w['id'])) not in razresheno:
                 continue
             A, B = [float(v) * k for v in w['from']], [float(v) * k for v in w['to']]
             L = math.hypot(B[0] - A[0], B[1] - A[1])
@@ -166,30 +195,43 @@ def _p(imya: str, proshla: bool, podrobno: str) -> dict:
     return {'imya': imya, 'proshla': bool(proshla), 'podrobno': podrobno}
 
 
-def proverki(star: dict, nov: dict, fit_star: dict | None = None, fit_nov: dict | None = None, por: dict | None = None) -> list:
-    """независимые от чернил проверки нового плана против нынешнего → [{'imya', 'proshla', 'podrobno'}] (пять проверок, порядок фиксирован).
-    `por` — необязательные пороги из правил (`ploshchad_dopusk`, `okna_dolya_min`); нет — константы модуля."""
+def proverki(star: dict, nov: dict, fit_star: dict | None = None, fit_nov: dict | None = None, por: dict | None = None, klassy_star: dict | None = None) -> list:
+    """независимые от чернил проверки нового плана против нынешнего → [{'imya', 'proshla', 'podrobno'}] (шесть проверок, порядок фиксирован:
+    комнат · площади · масштаб · контур · вход · окна).
+    площади — по ФОРМЕ: разброс отношений площадь/подпись после деления на медиану (ровный сдвиг от толщины стены не штрафуется); масштаб — медиана этих отношений у нового в [MASSHTAB_MIN, MASSHTAB_MAX];
+    окна — окна нынешнего только на стенах классов OKNA_KLASSY (`klassy_star` = {id стены: класс нынешней мерки}); без `klassy_star` — все окна нынешнего.
+    `por` — необязательные пороги из правил (`ploshchad_dopusk`, `masshtab_min`, `masshtab_max`, `okna_dolya_min`); нет — из zamena.json."""
     por = por or {}
     dopusk = float(por.get('ploshchad_dopusk', PLOSHCHAD_DOPUSK))
+    m_min, m_max = float(por.get('masshtab_min', MASSHTAB_MIN)), float(por.get('masshtab_max', MASSHTAB_MAX))
     okna_min = float(por.get('okna_dolya_min', OKNA_DOLYA_MIN))
     res = []
     ks, kn = komnat(star), komnat(nov)
     res.append(_p('комнат', kn >= ks, 'новый %d, нынешний %d' % (kn, ks)))
-    es, en = oshibka_ploshchadej(star), oshibka_ploshchadej(nov)
-    if es['srednyaya'] is None:
+    fs, fn = forma_ploshchadej(star), forma_ploshchadej(nov)
+    if fs['n'] == 0:
         res.append(_p('площади', True, 'неприменимо: у нынешнего нет подписей площади'))
-    elif en['srednyaya'] is None:
-        res.append(_p('площади', False, 'у нового нет подписей площади (у нынешнего %d)' % es['n']))
+    elif fn['n'] == 0:
+        res.append(_p('площади', False, 'у нового нет подписей площади (у нынешнего %d)' % fs['n']))
     else:
-        res.append(_p('площади', en['srednyaya'] <= es['srednyaya'] + dopusk,
-                      'ошибка новый %.0f %% (комнат с подписью %d), нынешний %.0f %% (%d)' % (100 * en['srednyaya'], en['n'], 100 * es['srednyaya'], es['n'])))
+        res.append(_p('площади', fn['razbros'] <= fs['razbros'] + dopusk,
+                      'разброс формы новый %.0f %% (комнат с подписью %d), нынешний %.0f %% (%d)' % (100 * fn['razbros'], fn['n'], 100 * fs['razbros'], fs['n'])))
+    if fn['n'] == 0:
+        res.append(_p('масштаб', True, 'нет данных: у нового нет подписей площади'))
+    else:
+        res.append(_p('масштаб', m_min <= fn['mediana'] <= m_max,
+                      'медиана площадь/подпись у нового %.2f (допустимо %.1f–%.1f), у нынешнего %s' % (fn['mediana'], m_min, m_max, 'н/д' if fs['mediana'] is None else '%.2f' % fs['mediana'])))
     kn_ = kontur(nov)
     res.append(_p('контур', kn_['zamknut'], 'стен %d, висячих концов %d, крупнейшая петля %.0f %%' % (kn_['sten'], kn_['vislyachih'], 100 * kn_['dolya_krupnoj'])))
     res.append(_p('вход', vhod_est(nov), 'есть' if vhod_est(nov) else 'нет d_entrance'))
     if fit_star and fit_nov:
-        sw = okna_px(star, fit_star)
-        dolya = okna_pokryto(sw, okna_px(nov, fit_nov))
-        res.append(_p('окна', dolya >= okna_min, 'окон у нынешнего %d; покрыто новым %.0f %% ширины' % (len(sw), 100 * dolya)))
+        sw = okna_px(star, fit_star, klassy_star)
+        if klassy_star is not None and not sw:
+            res.append(_p('окна', True, 'неприменимо: у нынешнего нет окон на стенах «%s»' % '/'.join(OKNA_KLASSY)))
+        else:
+            dolya = okna_pokryto(sw, okna_px(nov, fit_nov))
+            res.append(_p('окна', dolya >= okna_min, 'окон у нынешнего %d%s; покрыто новым %.0f %% ширины' % (
+                len(sw), '' if klassy_star is None else ' (на стенах «%s»)' % '/'.join(OKNA_KLASSY), 100 * dolya)))
     else:
         ws, wn = shirina_okon_m(star), shirina_okon_m(nov)
         res.append(_p('окна', ws <= 0 or wn >= okna_min * ws, 'суммарная ширина новый %.1f м, нынешний %.1f м (без привязок)' % (wn, ws)))
@@ -208,7 +250,7 @@ def reshenie(star_ocenka: dict, nov_ocenka: dict, prov: list, vid: str = VID_PLA
     bad = [p['imya'] for p in prov if not p['proshla']]
     if bad:
         return {'zamenit': False, 'prichina': 'нет: не прошла проверка: ' + ', '.join(bad)}
-    return {'zamenit': True, 'prichina': 'да: нынешний нехороший, новый хороший и все 5 проверок прошли'}
+    return {'zamenit': True, 'prichina': 'да: нынешний нехороший, новый хороший и все проверки прошли'}
 
 
 # --- интерфейс второго прохода (T-27, r3): reshit ---------------------------------------------------------------------
@@ -256,7 +298,7 @@ def komnatnost_proverka(star: dict, nov: dict, n_obyavl: int | None) -> dict:
 
 
 def _kod(imya: str) -> str:
-    return {'комнат': 'komnat', 'площади': 'ploshchadi', 'контур': 'kontur', 'вход': 'vhod', 'окна': 'okna', 'komnatnost': 'komnatnost'}.get(imya, imya)
+    return {'комнат': 'komnat', 'площади': 'ploshchadi', 'масштаб': 'masshtab', 'контур': 'kontur', 'вход': 'vhod', 'окна': 'okna', 'komnatnost': 'komnatnost'}.get(imya, imya)
 
 
 def reshit(old: dict, new: dict, pravila: dict | None = None, listing_text: str = '') -> tuple:
@@ -269,7 +311,7 @@ def reshit(old: dict, new: dict, pravila: dict | None = None, listing_text: str 
     plan_o, plan_n = old.get('plan') or {}, new.get('plan') or {}
     prov = [{'kod': 'staryj_nehoroshij', 'ok': not po.get('horoshij'), 'tekst': 'нынешний %s (место %s, на линии %s)' % ('хороший' if po.get('horoshij') else 'нехороший', po.get('status'), po.get('na_linii'))},
             {'kod': 'novyj_horoshij', 'ok': bool(pn.get('horoshij')), 'tekst': 'новый %s (место %s, на линии %s)' % ('хороший' if pn.get('horoshij') else 'не хороший', pn.get('status'), pn.get('na_linii'))}]
-    for p in proverki(plan_o, plan_n, old.get('fit'), new.get('fit'), pravila):
+    for p in proverki(plan_o, plan_n, old.get('fit'), new.get('fit'), pravila, old.get('klassy')):
         prov.append({'kod': _kod(p['imya']), 'ok': p['proshla'], 'tekst': p['podrobno']})
     k = komnatnost_proverka(plan_o, plan_n, komnatnost_obyavleniya(listing_text, pravila))
     prov.append({'kod': 'komnatnost', 'ok': k['proshla'], 'tekst': k['podrobno']})

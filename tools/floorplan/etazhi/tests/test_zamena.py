@@ -76,7 +76,42 @@ def test_okna_px_i_pokrytie():
 def test_proverki_vse_prohodyat():
     star, nov = kvartira(area=(12.0, 9.0)), kvartira(area=(12.0, 8.0))
     assert all(imena(Z.proverki(star, nov, FIT, FIT)).values())
-    assert len(Z.proverki(star, nov, FIT, FIT)) == 5
+    assert [p['imya'] for p in Z.proverki(star, nov, FIT, FIT)] == ['комнат', 'площади', 'масштаб', 'контур', 'вход', 'окна']
+
+
+def test_forma_ploshchadej():
+    f = Z.forma_ploshchadej(kvartira(area=(12.0, 8.0)))
+    assert f['n'] == 2 and f['mediana'] == pytest.approx(1.0) and f['razbros'] == pytest.approx(0.0)
+    f = Z.forma_ploshchadej(kvartira(area=(10.5, 7.0)))                                  # ровный сдвиг +14 %: форма та же
+    assert f['mediana'] == pytest.approx(12 / 10.5) and f['razbros'] == pytest.approx(0.0)
+    assert Z.forma_ploshchadej(kvartira(area=(12.0, 9.0)))['razbros'] == pytest.approx(0.0588, abs=1e-3)
+    p = kvartira()
+    for r in p['levels'][0]['rooms']:
+        r.pop('area')
+    assert Z.forma_ploshchadej(p) == {'n': 0, 'mediana': None, 'razbros': None, 'otnosheniya': []}
+
+
+def test_ploshchadi_po_forme_a_ne_po_srednemu():
+    star = kvartira(area=(12.0, 9.0))
+    sdvig = Z.proverki(star, kvartira(area=(10.5, 7.0)), FIT, FIT)                       # ровный сдвиг толщиной стены не штрафуется
+    assert imena(sdvig)['площади'] is True and imena(sdvig)['масштаб'] is True
+    shir = Z.proverki(star, kvartira(area=(12.0, 4.0)), FIT, FIT)                        # одна комната вдвое не то — форма сломана
+    assert imena(shir)['площади'] is False
+    mash = Z.proverki(star, kvartira(area=(24.0, 16.0)), FIT, FIT)                       # форма ровная, но масштаб ×2
+    assert imena(mash)['площади'] is True and imena(mash)['масштаб'] is False
+    assert Z.proverki(star, kvartira(area=(12.0, 8.0)), FIT, FIT, por={'masshtab_min': 1.2, 'masshtab_max': 1.5})[2]['proshla'] is False   # пороги из правил
+
+
+def test_okna_tolko_na_stenah_na_linii():
+    star = kvartira(okna=2)
+    nov = kvartira(okna=0)
+    assert imena(Z.proverki(star, nov, FIT, FIT))['окна'] is False                       # без классов — все окна нынешнего в эталоне
+    assert imena(Z.proverki(star, nov, FIT, FIT, klassy_star={'a': 'на линии'}))['окна'] is False
+    assert imena(Z.proverki(star, nov, FIT, FIT, klassy_star={'a': 'неполная'}))['окна'] is False
+    assert imena(Z.proverki(star, nov, FIT, FIT, klassy_star={'a': 'выдуманная'}))['окна'] is True      # окна на «выдуманной» стене в эталон не идут
+    assert imena(Z.proverki(star, nov, FIT, FIT, klassy_star={}))['окна'] is True                       # класса нет — стена не проверена
+    p = Z.proverki(star, nov, FIT, FIT, klassy_star={'a': 'сдвинута'})
+    assert imena(p)['окна'] is True
 
 
 def test_proverki_kazhdaya_lovit():
@@ -139,7 +174,7 @@ def test_reshit_forma_r3_na_podstavnyh_planah():
     ok, pochemu, prov = Z.reshit(vhod_r3(star, False, 'не легло', 0.3), vhod_r3(nov, True), {}, '')
     assert ok is True and isinstance(pochemu, str) and pochemu.startswith('заменён')
     assert all(set(p) == {'kod', 'ok', 'tekst'} and isinstance(p['kod'], str) and isinstance(p['ok'], bool) and isinstance(p['tekst'], str) for p in prov)
-    assert [p['kod'] for p in prov] == ['staryj_nehoroshij', 'novyj_horoshij', 'komnat', 'ploshchadi', 'kontur', 'vhod', 'okna', 'komnatnost']
+    assert [p['kod'] for p in prov] == ['staryj_nehoroshij', 'novyj_horoshij', 'komnat', 'ploshchadi', 'masshtab', 'kontur', 'vhod', 'okna', 'komnatnost']
     ok, pochemu, prov = Z.reshit(vhod_r3(star, True), vhod_r3(nov, True), {}, '')
     assert ok is False and pochemu.startswith('не заменён') and 'хорош' in pochemu             # хорошие не трогаем
     ok, pochemu, prov = Z.reshit(vhod_r3(star, False), vhod_r3(nov, False), None, '')
@@ -180,6 +215,20 @@ def _nastoyashchie(name):
     return rd(c['planI']), rd(c['fit']), rd(a), rd(a.with_name('A.fit.json'))
 
 
+def _klassy_nyneshnego(name):
+    """классы стен нынешнего плана листа — из мерки T-63 (`res.json`, план И), как в tablica.py."""
+    import glob
+    import json
+    sl = T17 / 'chestnyj/sluchai.json'
+    c = next(c for c in json.loads(sl.read_text(encoding='utf-8')) if c['vid'] == 'list' and c['name'] == name)
+    for f in glob.glob('/home/pakar/remlab-logs/T-20261204-63/out-full/**/res.json', recursive=True):
+        R = json.loads(Path(f).read_text(encoding='utf-8'))
+        for k in (c['id'], c['id'] + '-I', c['id'] + '-i'):
+            if k in R:
+                return R[k]['I']['steny']
+    pytest.skip('нет мерки T-63 для %s' % name)
+
+
 def test_reshit_na_nastoyashchih_planah_pilota():
     """вызов в форме r3 на НАСТОЯЩИХ планах (нынешний planI и план А пилота p3), оценки — как в таблице пилота: E-L04 заменить, 004 — нет (площади), 047 — хороший."""
     old, fo, new, fn = _nastoyashchie('E-L04-kazan-11850656')
@@ -210,7 +259,7 @@ def test_reshit_sovpadaet_s_tablicej_pilota():
         if r['нынешний_В3'] != '0' or r['заменить'] == 'сбой' or r['причина'].endswith('3D-картинка'):
             continue
         old, fo, new, fn = _nastoyashchie(r['лист'])
-        ok, pochemu, _ = Z.reshit(vhod_r3(old, False, fit=fo), vhod_r3(new, r['А_В3'] == '1', fit=fn), {}, '')
+        ok, pochemu, _ = Z.reshit(vhod_r3(old, False, fit=fo, klassy=_klassy_nyneshnego(r['лист'])), vhod_r3(new, r['А_В3'] == '1', fit=fn), {}, '')
         assert ok == (r['заменить'] == 'да'), (r['лист'], pochemu, r['причина'])
         n += 1
     assert n >= 8
