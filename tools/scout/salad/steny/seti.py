@@ -56,7 +56,14 @@ def build(net: str, src: str = ''):
     raise ValueError(f'нет сети «{net}»')
 
 
+def exact_math() -> None:
+    """Полная точность fp32 на видеокарте: по умолчанию свёртки на RTX считают в TF32, и маска CubiCasa расходилась с эталоном CPU до 0,93 % пикселей листа (05.12, T-20261205-18)."""
+    torch.backends.cudnn.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_tf32 = False
+
+
 def load(net: str, path: str, device: str):
+    exact_math()
     m = build(net, os.path.join(os.path.dirname(os.path.abspath(path)), 'cubicasa_src'))
     m.load_state_dict(torch.load(path, map_location='cpu', weights_only=True))
     return m.eval().to(device)

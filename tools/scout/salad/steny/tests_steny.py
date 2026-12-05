@@ -128,6 +128,10 @@ try:
 except ImportError as exc:
     print(f'ПРОПУСК части «сети и воркер»: нет библиотеки ({exc.name})')
 else:
+    import torch
+    torch.backends.cudnn.allow_tf32 = torch.backends.cuda.matmul.allow_tf32 = True
+    seti.exact_math()
+    ok(not torch.backends.cudnn.allow_tf32 and not torch.backends.cuda.matmul.allow_tf32, 'на видеокарте полная точность: TF32 выключен (иначе маска CubiCasa расходится с CPU)')
     ok(tuple(seti.VARIANTS) == ST.NAMED_VARIANTS and tuple(seti.WEIGHTS) == ST.NETS, 'имена вариантов и сетей у драйвера и воркера одни')
     rgb = np.random.default_rng(1).integers(0, 255, (700, 1300, 3), np.uint8)
     one_fn = lambda model, net, crop, device: np.full((1, 512, 512), 0.7, np.float32)  # noqa: E731
