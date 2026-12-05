@@ -55,9 +55,10 @@
   "probe_usd": 0.3,
   "cap_usd": 0.3,
   "max_min": 45,
-  "job_wait_min": 40
+  "job_wait_min": 40,
+  "node_grace_min": 10
  },
- "_caps_about": "потолок денег на одну группу (по замеру T-20 вся цепочка на 5 товаров ≈ $0,01), общий лимит минут группы; прогон не дольше job_wait_min + запас.",
+ "_caps_about": "потолок денег на одну группу (по замеру T-20 вся цепочка на 5 товаров ≈ $0,01), max_min — лимит минут ноды с running; нода живёт не дольше job_wait_min + node_grace_min С ВЫДАЧИ МАШИНЫ (часы tools/scout/salad/node_clock.py, T-20261205-20); пока машины нет — ждём, сколько может тарифная лестница (salad-resources.json).",
  "out_root": "~/remlab-logs/t229-1123",
  "heavy_slot": {
   "cores_salad": 1,

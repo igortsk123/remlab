@@ -618,27 +618,18 @@ def run_auto(a, MG, BR, **kw) -> int:
 
 
 def run_tiers(a, MG, BR, **kw) -> int:
-    """`run` по тарифной лестнице (T-20261205-19): нет машин — группа погашена с `stopped_by=tier_wait` → тот же замер новой группой ступенью выше (`a.tier`/`a.suffix` меняются на месте, как в kit_driver.run_probe)."""
-    base = str(getattr(a, 'suffix', ''))
-    try:
-        while True:
-            rc = run(a, MG, BR, ladder_base=base, **kw)
-            sp = os.path.join(getattr(a, 'out', None) or '', f'summary-trial-{a.model}-{a.suffix}.json')
-            try:
-                s = json.load(open(sp, encoding='utf-8'))
-            except (OSError, ValueError):
-                return rc
-            to = s.get('tier_up')
-            if not to or not getattr(a, 'apply', False):
-                return rc
-            why_stop = KD.series_stop_reason()
-            if why_stop or not s.get('stop_verified'):
-                say(f'на {to} не поднимаюсь: {why_stop or "остановка прежней группы не подтверждена"}')
-                return rc
-            KD.grant_tier(to)
-            a.tier, a.suffix = to, KD.tier_suffix(base, to)
-    finally:
-        KD.revoke_tiers()
+    """`run` по тарифной лестнице (T-20261205-19): цикл общий — `kit_driver.climb_tiers`; итог захода читаем из `summary-*.json`."""
+    def once(base: str) -> tuple:
+        rc = run(a, MG, BR, ladder_base=base, **kw)
+        if not getattr(a, 'apply', False):
+            return rc, {}
+        try:
+            s = json.load(open(os.path.join(getattr(a, 'out', None) or '', f'summary-trial-{a.model}-{a.suffix}.json'), encoding='utf-8'))
+        except (OSError, ValueError):
+            return rc, {}
+        return rc, s
+
+    return KD.climb_tiers(a, once)
 
 
 def safe_print(body: dict) -> None:
@@ -917,7 +908,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         ladder = None                                     # тарифная лестница (общая, kit_driver.TierLadder): только по профилю типа работы
         if prof_name and getattr(a, 'tier_fallback', True):
             base = ladder_base or a.suffix
-            ladder = KD.TierLadder(a.tier, price, t_start, KD.tier_climb_check(MG, card, prof, name, lambda tier: f'trial-{a.model}-{KD.tier_suffix(base, tier)}', [a.cap]), say)
+            ladder = KD.TierLadder(a.tier, price, t_start, KD.tier_climb_check(MG, card, prof, name, lambda tier: f'trial-{a.model}-{KD.tier_suffix(base, tier)}', [a.cap]), say, name=name)
         held_t = t_start                                  # пока машины нет и ждёт лестница, «за час не вышла в running» не считаем
         ready_at, fail_streak = None, 0
         ever_ok, last_gb, last_gb_t, last_say = False, None, None, 0.0           # видимость воркера: был ли хоть один ответ /health, рост докачки весов

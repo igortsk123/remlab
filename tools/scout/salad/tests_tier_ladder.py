@@ -245,6 +245,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check(rc == 3 and not mg.log and 'только лестницей' in out, f'тариф medium руками → отказ до группы ({rc})')
 
 
+# пульс драйвера для внешних часов ноды (node_clock, T-20261205-20): без машины — waiting, с выдачи — running
+for have, expect in (({'medium'}, 'running'), (set(), 'waiting')):
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ['NODE_CLOCK_MARK'] = os.path.join(tmp, 'mark')
+        try:
+            drive(tmp, have)
+            got = open(os.environ['NODE_CLOCK_MARK']).read()
+        finally:
+            os.environ.pop('NODE_CLOCK_MARK', None)
+        check(got.startswith(expect), f'run_probe пишет пульс часов ноды: машины {"выданы" if have else "нет"} → {expect} ({got[:30]})')
+
+
 # ---------------------------------------------------------------- 4. свой цикл trellis_trial ходит по той же лестнице
 sys.path.insert(0, os.path.join(HERE, 'trellis'))
 import trellis_trial as T  # noqa: E402

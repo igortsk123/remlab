@@ -68,6 +68,19 @@ def holder_do(fn: str, *args, **kw) -> None:
         say(f'!! реестр держателей: {fn} не удалось ({type(e).__name__}: {str(e)[:80]})')
 
 
+def node_beat() -> Callable[[bool], None]:
+    """Пульс для внешних «часов ноды» (`node_clock.py`: срок жизни — от выдачи машины). Не загрузились — без пульса: часы срежут по молчанию (ошибка в сторону денег)."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('node_clock', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'node_clock.py'))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m.Beat()
+    except Exception as e:  # noqa: BLE001
+        say(f'!! часы ноды недоступны ({type(e).__name__}) — без пульса')
+        return lambda running: None
+
+
 _SC_MOD = None
 
 
@@ -618,6 +631,12 @@ def tier_forbidden(tier, path: str | None = None) -> str | None:
     return f'тариф «{tier}» запрещён (владелец TG 2626), только {", ".join(ok) or "— лестница tier_ladder в rules/salad-resources.json пуста"}'
 
 
+def ladder_wait_max_min(path: str | None = None) -> float:
+    """Сколько всего минут лестница может ждать машину: по `tier_wait_min` на каждой ступени и ещё `tier_top_wait_min` там, откуда выше не подняться; 0 — без предела."""
+    ladder, wait_min, top_min = ladder_rules(path)
+    return len(ladder) * wait_min + top_min if ladder and top_min > 0 else 0.0
+
+
 def next_tier(tier: str, path: str | None = None) -> str | None:
     """Ступень выше `tier`; верх лестницы или тариф не из неё — None."""
     ladder = allowed_tiers(path)
@@ -706,9 +725,11 @@ class TierLadder:
     `check(тариф)` → (цена, причина отказа или ''): потолок денег пробы по фактической цене новой ступени и ворота предела. Отказ или верх лестницы — строка в журнал, ждём ещё столько же.
     Не вечно: подняться некуда/нельзя и машин нет уже `tier_wait_min` + `tier_top_wait_min` → `give_up` (драйвер гасит группу, stopped_by no_machine) — иначе драйвер срежет внешний таймаут, а группа останется без присмотра."""
 
-    def __init__(self, tier: str, price: float, t0: float, check: Callable[[str], tuple], say_fn=say, path: str | None = None):
+    def __init__(self, tier: str, price: float, t0: float, check: Callable[[str], tuple], say_fn=say, path: str | None = None, name: str = ''):
         ladder, wait_min, top_min = ladder_rules(path)
         self.tier, self.price, self.check, self.say = tier, price, check, say_fn
+        self.name, self.top, self.told = name, (ladder[-1] if ladder else None), False
+        self.top_wait_min = wait_min + top_min if top_min > 0 else 0.0
         self.to, self.to_price = next_tier(tier, path), None
         self.wait_s = wait_min * 60.0
         self.off = tier not in ladder or len(ladder) < 2 or self.wait_s <= 0
@@ -738,14 +759,25 @@ class TierLadder:
             if not refusal:
                 self.to_price = price
                 self.say(f'{head_} → {self.to}, цена {self.price} → {price} долл./ч')
+                if self.to == self.top:
+                    self._tell_director(f'вышли на верхнюю ступень {self.to} ({price} долл./ч)')
                 return True
             why = f'на {self.to} не поднимаюсь — {refusal}'
+            self._tell_director(f'выше {self.tier} не поднимаюсь — {refusal}')
         if self.limit_min and self.waited_min >= self.limit_min:
             self.give_up, self.holding = True, False
             self.say(f'{head_}, {why} — ждать дальше незачем (предел {self.limit_min:.0f} мин, tier_top_wait_min), гашу')
             return False
         self.say(f'{head_}, {why} — жду дальше на {self.tier}')
         return False
+
+    def _tell_director(self, what: str) -> None:
+        """Одна строка директору за пробу (советник 249): дальше ждать можно часами, и это не должно пройти молча. Канал — тот же, что у прочих бед драйвера: строка «!!» в журнале."""
+        if self.told:
+            return
+        self.told = True
+        limit = f'жду там до {self.top_wait_min:.0f} мин, потом гашу' if self.top_wait_min else 'жду без предела'
+        self.say(f'!! ДИРЕКТОРУ: Salad{" " + self.name if self.name else ""} — нет машин: {what}; {limit}. Задания стоят — решить, ждать или снять')
 
 
 def tier_climb_check(MG, card: str, prof: dict, old_name: str, new_name: Callable[[str], str], caps: list) -> Callable[[str], tuple]:
@@ -1673,16 +1705,13 @@ def warm_decide(status: str | None, state: dict, image: str, now: float, min_lef
     return 'adopt', f'нода жива, до предела жизни {left / 60:.0f} мин'
 
 
-def run_probe(a, MG, BR, spec: Spec, **kw) -> int:
-    """Платная проба по профилю типа работы. Старт — на тарифе профиля (низ лестницы). Нет машин `tier_wait_min` минут → группа гасится и создаётся новая ступенью выше (`TierLadder`, `rules/salad-resources.json`
-    → `tier_ladder`; тоже через ворота предела); на верху ждём. `a.tier_fallback=False` — без лестницы (прежний стоп `no_machine`).
-    ВАЖНО: `a.tier`/`a.suffix` меняются на месте (замыкания `build_body` драйверов читают `a`)."""
+def climb_tiers(a, once: Callable[[str], tuple]) -> int:
+    """Цикл подъёма по тарифной лестнице — ОДИН на все драйверы: `once(base)` делает заход на `a.tier`/`a.suffix` → (код, итог захода). Итог с `tier_up` → тот же замер новой группой ступенью выше
+    (`a.tier`/`a.suffix` меняются на месте — замыкания драйверов читают `a`); право на ступени выше снимается по выходу."""
     base = str(getattr(a, 'suffix', ''))
     try:
         while True:
-            res: dict = {}
-            rc = _run_probe_once(a, MG, BR, spec, result=res, ladder_base=base, **kw)
-            s = res.get('summary') or {}
+            rc, s = once(base)
             to = s.get('tier_up')
             if not to:
                 return rc
@@ -1697,6 +1726,18 @@ def run_probe(a, MG, BR, spec: Spec, **kw) -> int:
             a.tier, a.suffix = to, tier_suffix(base, to)
     finally:
         revoke_tiers()
+
+
+def run_probe(a, MG, BR, spec: Spec, **kw) -> int:
+    """Платная проба по профилю типа работы. Старт — на тарифе профиля (низ лестницы). Нет машин `tier_wait_min` минут → группа гасится и создаётся новая ступенью выше (`TierLadder`, `rules/salad-resources.json`
+    → `tier_ladder`; тоже через ворота предела); на верху ждём. `a.tier_fallback=False` — без лестницы (прежний стоп `no_machine`).
+    ВАЖНО: `a.tier`/`a.suffix` меняются на месте (замыкания `build_body` драйверов читают `a`)."""
+    def once(base: str) -> tuple:
+        res: dict = {}
+        rc = _run_probe_once(a, MG, BR, spec, result=res, ladder_base=base, **kw)
+        return rc, res.get('summary') or {}
+
+    return climb_tiers(a, once)
 
 
 def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep, clock=time.time, slot_check=require_slot,
@@ -1853,7 +1894,7 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
     ladder = None                                                      # тарифная лестница: нет машин → ступень выше (подхваченной тёплой ноде не нужна — она уже running)
     if getattr(a, 'tier_fallback', True) and not adopt:
         base = ladder_base or a.suffix
-        ladder = TierLadder(a.tier, price, t_start, tier_climb_check(MG, spec.card, prof, name, lambda tier: f'{spec.prefix}-{tier_suffix(base, tier)}', [a.probe_cap, a.cap]), say)
+        ladder = TierLadder(a.tier, price, t_start, tier_climb_check(MG, spec.card, prof, name, lambda tier: f'{spec.prefix}-{tier_suffix(base, tier)}', [a.probe_cap, a.cap]), say, name=name)
     guard = (pull_guard or PullGuard)(name) if getattr(a, 'pull_guard', True) else None      # --no-pull-guard выключает (a.pull_guard=False)
     dguard = (disk_guard or (lambda n: DiskGuard(n, min_gb_min=float((prof.get('expect') or {}).get('weights_gb_min_min') or DISK_MIN_GB_MIN))))(name) if disk_guard_wanted(a) else None
     if guard is not None:
@@ -1876,6 +1917,7 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
     last_h: tuple = (None, {})
     seen_ev = 0
     finished_ok = False                                                # тёплую ноду оставляем ТОЛЬКО при чистом конце цикла заданий (любой иной выход — гасим с проверкой)
+    beat = node_beat()                                                 # внешние часы ноды (node_clock): срок жизни — от выдачи машины
     try:
         while True:
             t = clock()
@@ -1951,6 +1993,7 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
                 if ladder.holding:
                     w.last_cull = t                                    # машины нет — ждёт лестница, а не сторож «нода не выдана» (на верху ждём дальше)
             why, detail = w.money_time(t, ins)
+            beat(w.run_since is not None)
             summary['cost_usd_est'] = round(w.cost(t), 3)
             if why:
                 say(f'!! стоп по причине «{why}» ({detail}) — гашу')

@@ -33,6 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 RULES = os.path.join(ROOT, 'tools', 'scout', 'rules', 'loop5.json')
 STAGE_TRIAL = os.path.join(ROOT, 'tools', 'scout', 'salad', 'stage', 'stage_trial.py')
+NODE_CLOCK = os.path.join(ROOT, 'tools', 'scout', 'salad', 'node_clock.py')   # срок жизни ноды — от выдачи машины (T-20261205-20)
 HEAVY = os.path.join(ROOT, 'tools', 'ops', 'heavy-slot.sh')
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'scout'))
 import circle_origin as CO  # noqa: E402  (ворота входа круга, T-175/10: зовутся до первого платного шага)
@@ -364,17 +365,31 @@ def tag_of(idx: int, rnd: int = 0) -> str:
     return f'sh{idx}' if rnd == 0 else f'sh{idx}r{rnd}'
 
 
+def node_limits(rules: dict) -> tuple[int, int]:
+    """Пределы часов ноды, с: (жизнь С ВЫДАЧИ МАШИНЫ, всего ждать машину). Жизнь — `caps.job_wait_min` + `caps.node_grace_min`; ждать — столько, сколько может тарифная лестница
+    (`kit_driver.ladder_wait_max_min`, одно место — salad-resources.json), плюс та же жизнь на образ и пересоздание групп; лестница без предела — 0."""
+    c = rules['caps']
+    life = (int(c['job_wait_min']) + int(c['node_grace_min'])) * 60
+    salad = os.path.join(ROOT, 'tools', 'scout', 'salad')
+    if salad not in sys.path:
+        sys.path.insert(0, salad)
+    import kit_driver as KD
+    ladder_s = int(KD.ladder_wait_max_min() * 60)
+    return life, (ladder_s + life if ladder_s else 0)
+
+
 def stage_cmd(rules: dict, sha: str, start: str, idx: int, skus: list[str], run_dir: str, run_id: str, base_tree: str | None, inputs_file: str | None, apply: bool, rnd: int = 0,
               queue: str | None = None) -> list[str]:
-    """Команда одной ноды: heavy-slot → timeout → stage_trial. Всё, кроме пути, — из rules. rnd>0 — повтор упавших (свои папка и группа).
+    """Команда одной ноды: heavy-slot → часы ноды (node_clock) → stage_trial. Всё, кроме пути, — из rules. rnd>0 — повтор упавших (свои папка и группа).
     queue — папка общей очереди: все ноды пишут в один `out/q`, а не каждая в свой `out/sh<N>`."""
     c, hs = rules['caps'], rules['heavy_slot']
     tag = tag_of(idx, rnd)
     out = os.path.join(run_dir, 'out', 'q' if queue else tag)
-    t = int(c['job_wait_min']) * 60 + 600
+    life, wait = node_limits(rules)
     py = ex(rules['python'])
-    cmd = [HEAVY, f'paid-loop5-{run_id}-{tag}', '--min-gb', str(hs['min_gb_salad']), '--cores', str(hs['cores_salad']), '--prio', str(hs['prio']), '--timeout', str(t + 300), '--',
-           'timeout', '-k', '20', str(t), py, '-I', STAGE_TRIAL, '--image', rules['image'], '--stages', rules['stages'][start], '--out', out, '--suffix', suffix_of(rules, run_id, idx, rnd),
+    cmd = [HEAVY, f'paid-loop5-{run_id}-{tag}', '--min-gb', str(hs['min_gb_salad']), '--cores', str(hs['cores_salad']), '--prio', str(hs['prio']), '--timeout', str(life + 300), '--',
+           py, '-I', NODE_CLOCK, '--mark', os.path.join(run_dir, f'node-clock-{tag}'), '--wait-s', str(wait), '--life-s', str(life), '--',
+           py, '-I', STAGE_TRIAL, '--image', rules['image'], '--stages', rules['stages'][start], '--out', out, '--suffix', suffix_of(rules, run_id, idx, rnd),
            '--code-ref', sha, '--repo', ROOT, '--catalog', ex(rules['catalog']), '--probe-cap', str(c['probe_usd']), '--cap', str(c['cap_usd']), '--max-min', str(c['max_min'])]
     if rules.get('parts_root'):
         cmd += ['--parts-root', ex(rules['parts_root'])]

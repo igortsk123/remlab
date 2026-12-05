@@ -10,7 +10,8 @@
 ПРЕДОХРАНИТЕЛИ (в этом файле, а не «по памяти»; образец — `trellis_trial.py` р.4):
   • деньги: потолок `--cap` $ (по умолчанию 4,0 на ВЕСЬ замер, холодный старт и докачка весов включены); цена — ЖИВАЯ из Salad, запасная — снимок `rules/salad-groups.json`; начисления считаем по времени
     `running` + запас; при потолке — стоп и убить Blender;
-  • время: `--max-min` на жизнь ноды; за час без `running` — стоп; без «готов» за `--ready-min` — стоп; `/health` молчит `--health-min` — стоп; кэш весов не растёт `--stall-min` — стоп; диск < `--disk-min-gb` — стоп;
+  • тариф: старт на нижней ступени (`rules/salad-resources.json` `tier_ladder`), нет машин — выше только лестницей (`kit_driver.TierLadder`/`climb_tiers`, TG 5372); выше low руками и `batch` — отказ;
+  • время: `--max-min` на жизнь ноды; за час без `running` (пока ждёт лестница — не считается) — стоп; без «готов» за `--ready-min` — стоп; `/health` молчит `--health-min` — стоп; кэш весов не растёт `--stall-min` — стоп; диск < `--disk-min-gb` — стоп;
   • отказы: 2 прогона подряд упали — стоп (чинить в коде); ИТОГ — всегда, СТОП С ПРОВЕРКОЙ `stopped` — всегда (finally);
   • бесплатная проверка весов ПЕРЕД созданием группы: HEAD по всем адресам Hugging Face (публичные, без токена) — не 200 → группу не создаю;
   • ключ Salad — из `~/scout-scenes/salad.env` через `migrate_groups.env_from_file`; в печать и журнал не попадает (`safe_print`); боевые `mesh-`/`render-` группы не трогаю, чужая живая — отказ;
@@ -376,8 +377,29 @@ def api_retry(MG, path: str, method: str, body, name: str, say, sleep=time.sleep
     return KD.api_retry(MG, path, method, body, name, say, sleep, rules, counters)
 
 
-def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, head=hf_head, popen=subprocess.Popen, ledger=None, image_check=None, slot_check=None) -> int:
-    """`ledger`/`image_check`/`slot_check` — из общего набора (kit_driver); `main()` подставляет боевые, тесты — без них (не пишут в общий счёт, без сети)."""
+def start_tier() -> str:
+    """Нижняя ступень тарифной лестницы (`rules/salad-resources.json` → `tier_ladder`); пустая лестница — '' (отказ в `run`)."""
+    return (KD.allowed_tiers() or [''])[0]
+
+
+def run_tiers(a, MG, BR, **kw) -> int:
+    """`run` по тарифной лестнице (T-20261205-20): нет машин — выше ступенью; цикл общий — `kit_driver.climb_tiers`."""
+    def once(base: str) -> tuple:
+        res: dict = {}
+        rc = run(a, MG, BR, ladder_base=base, result=res, **kw)
+        return rc, res.get('summary') or {}
+
+    return KD.climb_tiers(a, once)
+
+
+def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, head=hf_head, popen=subprocess.Popen, ledger=None, image_check=None, slot_check=None, ladder_base: str = '',
+        result: dict | None = None) -> int:
+    """`ledger`/`image_check`/`slot_check` — из общего набора (kit_driver); `main()` подставляет боевые, тесты — без них (не пишут в общий счёт, без сети).
+    Один заход на одной ступени; по лестнице — `run_tiers` (`ladder_base` — суффикс до подъёмов, `result['summary']` — итог захода)."""
+    refused = KD.tier_refusal({'tier': start_tier()}, a.tier)      # старт только с нижней ступени; выше — только лестницей при «нет машин»
+    if refused:
+        say('ОТКАЗ:', refused, '— группу не создаю')
+        return 4
     runs = parse_runs(a.runs)
     spec = weights_for(runs)
     urls = weight_urls(spec, load_weights_catalog())
@@ -426,6 +448,8 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, head=h
         say(f'группа {name} уже есть — не пересоздаю молча (другая --suffix)')
         return 2
     summary = {'group': name, 'image': a.image, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'weights': spec, 'runs': [], 'failed': 0, 'stop_verified': False, 'stopped_by': None, **KD.API_COUNTERS}
+    if result is not None:
+        result['summary'] = summary
     code, resp, _n = api_retry(MG, '', 'POST', body, name, say, sleep, None, summary)
     say('POST создание', code, str(resp)[:200] if code >= 300 else 'ok')
     if code >= 300:
@@ -446,6 +470,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, head=h
         t_start = clock()
         code, _, _n = api_retry(MG, f'/{name}/start', 'POST', None, name, say, sleep, None, summary)
         say('start HTTP', code)
+        base = ladder_base or a.suffix
+        ladder = KD.TierLadder(a.tier, price, t_start, KD.tier_climb_check(MG, CARD['class_name'], {'expect': {'job_s': a.job_timeout * 60}}, name,      # потолок денег: хотя бы один прогон на новой ступени
+                                                                           lambda tier: f'trial-sg-{KD.tier_suffix(base, tier)}', [a.cap]), say, name=name)
+        held_t = t_start                                  # пока машины нет и ждёт лестница, сторож «нода не выдана» не считает
         gw, ready_at, ever_ok, last_gb, last_gb_t, last_say, minute_say = None, None, False, None, None, 0.0, 0.0
         pending = list(runs)
         gb_hist = []                                              # (время, ГБ весов) — для сторожа скорости докачки
@@ -480,7 +508,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, head=h
                 return 'money'
             if run_since is not None and running_s > a.max_min * 60:
                 return 'time'
-            if run_since is None and (t - t_start) > getattr(a, 'running_min', 60) * 60:
+            if run_since is None and (t - held_t) > getattr(a, 'running_min', 60) * 60:
                 return 'no_machine'
             return None
 
@@ -492,6 +520,14 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, head=h
                 run_since = t
                 summary['to_first_running_s'] = round(t - t_start, 1)
                 say(f'первый running: t+{t - t_start:.0f} с от /start')
+            if ladder.step(t, ins, run_since):
+                summary['stopped_by'], summary['tier_up'] = 'tier_wait', ladder.to
+                break
+            if ladder.give_up:
+                summary['stopped_by'] = 'no_machine'
+                break
+            if ladder.holding:
+                held_t = t
             why = over_limits(t)
             if t - minute_say >= 60:                  # строка раз в минуту (просьба директора 19.11): состояние группы и экземпляра, пока воркер ещё не отвечает
                 minute_say = t
@@ -610,7 +646,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--image', help='образ группы: тег или digest, ghcr.io/igortsk123/mesh-comfy-trial:stablegen-0460')
     ap.add_argument('--runs', default=None, help='<товар>[@форма][+cut-метка]:<вариант>[,…]')   # без значения по умолчанию: ID товара в коде запрещён (T-20261120-147)
-    ap.add_argument('--tier', default='high', choices=['batch', 'low', 'medium', 'high'])
+    ap.add_argument('--tier', default=start_tier(), choices=[start_tier()], help='старт на нижней ступени; нет машин — выше по tier_ladder (rules/salad-resources.json)')
     ap.add_argument('--cpu', type=int, default=8)
     ap.add_argument('--mem-mb', type=int, default=32768)
     ap.add_argument('--cameras', type=int, default=8, help='камер вокруг предмета (владелец TG 2005: 8–10)')
@@ -640,7 +676,7 @@ def main() -> int:
     import migrate_groups as MG
     if a.stop_only:
         MG.env_from_file()
-        return 0 if BR.stop_and_verify(f'trial-sg-{a.suffix}') else 1
+        return 0 if KD.stop_ladder(BR, f'trial-sg-{a.suffix}') else 1
     if not a.runs:
         sys.exit('нужен --runs <товар>[@форма][+cut-метка]:<вариант>[,…] (товар по умолчанию в коде запрещён, T-20261120-147)')
     if not a.image or ('@' not in a.image and ':' not in a.image):
@@ -650,7 +686,7 @@ def main() -> int:
         say('перезапуск под heavy-slot --prio 2:', os.path.basename(wrapped[0]), wrapped[1])
         sys.stdout.flush()
         os.execv(wrapped[0], wrapped)
-    return run(a, MG, BR, ledger=KD.ledger_append, image_check=KD.check_image, slot_check=KD.require_slot)
+    return run_tiers(a, MG, BR, ledger=KD.ledger_append, image_check=KD.check_image, slot_check=KD.require_slot)
 
 
 if __name__ == '__main__':
