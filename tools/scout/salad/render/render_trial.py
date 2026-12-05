@@ -192,7 +192,7 @@ def main() -> int:
     ap.add_argument('--job-min', type=int, default=0)
     ap.add_argument('--idle-s', type=int, default=900)
     ap.add_argument('--worker-from-image', action='store_true')
-    ap.add_argument('--suffix', default=time.strftime('%m%d%H%M', time.gmtime()))
+    ap.add_argument('--suffix', default=KD.new_suffix())
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--stop-only', action='store_true')
     a = ap.parse_args()

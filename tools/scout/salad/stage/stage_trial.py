@@ -657,7 +657,7 @@ def main() -> int:
         say(f'стоп серии {a.stop_series}: метка {mod.series_stop(a.stop_series, reason=a.stop_reason)}; драйверы серии погасят свои группы и выйдут сами')
         return 0
     a.series = a.series or a.warm_owner or (os.path.basename(os.path.normpath(os.path.expanduser(a.queue))) if a.queue else '')
-    a.suffix = a.suffix or (time.strftime('%m%d%H%M', time.gmtime()) + (f'-v{KD.worker_version(a.image, WORKER)}' if a.image else ''))
+    a.suffix = a.suffix or (KD.new_suffix() + (f'-v{KD.worker_version(a.image, WORKER)}' if a.image else ''))
     import bench_run as BR
     import migrate_groups as MG
     if a.stop_only:
