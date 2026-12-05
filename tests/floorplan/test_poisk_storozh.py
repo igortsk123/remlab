@@ -34,8 +34,10 @@ def _na_meste(Q):
     return np.asarray(Q, float)
 
 
-def test_po_umolchaniyu_vyklyucheno():
-    assert V.load_rules()['vkl_storozh_poiska'] is False
+def test_v_repozitorii_vklyucheno():
+    """С 05.12 в репозитории ВКЛ (пачка «место», T-20261204-68; откат — false); «ВЫКЛ — как раньше» проверяет следующий тест на копии правил без ключа."""
+    d = V.load_rules()
+    assert d['vkl_storozh_poiska'] is True and d['_vkl_storozh_poiska'].startswith('ВКЛ с 05.12')
 
 
 def test_vykl_ne_zovyotsya_i_rezultat_tot_zhe(monkeypatch):

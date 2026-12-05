@@ -1,5 +1,5 @@
 """Статус наложения зовёт тот же сторож «план стянут в точку», что и подтяжка (T-20261204-52, совет 218 § 2; урок N05: масштаб 0,0026 px/см, остаток 0, доля 1,0 — «легло» 43 из 43).
-Под выключателем `guard_privyazka`, по умолчанию ВЫКЛ. Синтетика; подгонка подменена записью готовых файлов, копии модулей снимка."""
+Под выключателем `guard_privyazka`, в репозитории ВКЛ с 05.12 (пачка «место», T-20261204-68; откат — false). Синтетика; подгонка подменена записью готовых файлов, копии модулей снимка."""
 import csv
 import json
 import sys
@@ -21,6 +21,7 @@ import privyazka as PV  # noqa: E402
 
 CFG = json.loads((SNAP / 'overlay_status_config.json').read_text(encoding='utf-8'))
 VKL = dict(CFG, guard_privyazka=True)
+VYKL = dict(CFG, guard_privyazka=False)
 PLAN = {'units': 'cm', 'levels': [{'id': 'l1', 'walls': [{'id': 'a', 'from': [0, 0], 'to': [900, 0]}, {'id': 'b', 'from': [900, 0], 'to': [900, 800]}], 'rooms': [], 'openings': []}]}
 TOCHKA = {'found': 'frame', 'scale_px_per_unit_cm': 0.00261, 'shift_px': [67.3, 751.2], 'residual_mean_px_capped': 0.0, 'residual_median_px': 0.0, 'inliers_share_le_3px': 1.0,
           'flipy': False, 'sheet_px': [552, 760], 'rot_deg': 0.0, 'rot_center_cm': None}                                  # числа N05
@@ -47,15 +48,15 @@ def _zamer(tmp_path, monkeypatch, fit, cfg):
     return OV._measure_once(str(tmp_path / 'plan.json'), str(tmp_path / 'list.png'), str(tmp_path / 'out'), cfg)
 
 
-def test_vyklyuchatel_po_umolchaniyu_vykl():
-    assert CFG['guard_privyazka'] is False
+def test_vyklyuchatel_v_repozitorii_vkl():
+    assert CFG['guard_privyazka'] is True and CFG['_why_guard']
 
 
 def test_vykl_tochka_kak_ranshe(tmp_path, monkeypatch):
-    m = _zamer(tmp_path, monkeypatch, TOCHKA, CFG)
+    m = _zamer(tmp_path, monkeypatch, TOCHKA, VYKL)
     bez_klyucha = {k: v for k, v in CFG.items() if k not in ('guard_privyazka', '_why_guard')}                              # настройки до правки
-    assert 'привязка_вырождена' not in m and OV.column(m, CFG)['overlay_status'] == 'легло'
-    assert json.dumps(OV.column(m, CFG), ensure_ascii=False) == json.dumps(OV.column(_zamer(tmp_path, monkeypatch, TOCHKA, bez_klyucha), bez_klyucha), ensure_ascii=False)
+    assert 'привязка_вырождена' not in m and OV.column(m, VYKL)['overlay_status'] == 'легло'
+    assert json.dumps(OV.column(m, VYKL), ensure_ascii=False) == json.dumps(OV.column(_zamer(tmp_path, monkeypatch, TOCHKA, bez_klyucha), bez_klyucha), ensure_ascii=False)
 
 
 def test_vkl_tochka_ne_leglo(tmp_path, monkeypatch):
