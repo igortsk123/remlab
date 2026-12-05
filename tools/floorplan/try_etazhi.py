@@ -2532,7 +2532,7 @@ def tolshchina_po_pikselyam_vkl(path: Path | None = None) -> bool:
     return v is True
 
 
-def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | None = None, cfg: dict | None = None, om: dict | None = None) -> dict | None:
+def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | None = None, cfg: dict | None = None) -> dict | None:
     """Толщина каждой стены — по пикселям листа (после привязки): `etazhi/tolshchina.py`. Встаёт сразу после `plan_po_rukam`: план — `opus/plan-clean.json`
     (с правками человека), привязка — `fit-ruki.json` (если шаг А двигал масштаб), иначе `fit.json`; стены «на линии» — по `overlay/walls.csv` рядом с привязкой.
     В каждую измеренную стену пишет `thickness_px` (м), `thickness_px_n`, `thickness_px_ok`, `thickness_px_vid`; `thickness` агента не трогает (читатель — А3: пиксели
@@ -2577,15 +2577,12 @@ def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | No
         if vyk and (vid is None or vid in vyk):                              # стоп по виду листа (ответ 133 п.2): там толщина — агент / типовая, как до шага
             log('толщина по пикселям: вид листа %s выключен (или не определён при непустом списке) — пропуск, план как есть' % vid)
             return None
-        imya = fp.name
-        if om and om['prinyato']:                                            # «одно место»: лист, привязка и классы стен — найденного положения (вид листа — по исходному)
-            g, fit, wp, imya = om['g'], om['fit'], om['walls'], OM_PRIVYAZKA
         rows = {r['стена']: r['класс'] for r in csv.DictReader(wp.open(encoding='utf-8'))}
         plan2, otchet = TL.tolshchina_v_plan(plan, g, fit, rows=rows, cfg=cfg)
         _atomic(pc, json.dumps(plan2, ensure_ascii=False))
         n_ok = sum(1 for o in otchet if o.get('ok'))
-        zh = {'sten_v_plane': len(otchet), 'izmereno_ok': n_ok, 'privyazka': imya, 'vid_lista': vid}
-        log('толщина по пикселям: стен %d, принято (ok) %d, вид листа %s, привязка %s' % (len(otchet), n_ok, vid, imya))
+        zh = {'sten_v_plane': len(otchet), 'izmereno_ok': n_ok, 'privyazka': fp.name, 'vid_lista': vid}
+        log('толщина по пикселям: стен %d, принято (ok) %d, вид листа %s, привязка %s' % (len(otchet), n_ok, vid, fp.name))
         return zh
     except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
         log('толщина по пикселям: сбой %s: %s — план как есть' % (type(e).__name__, e))
@@ -2766,12 +2763,9 @@ def dopusk_mesta(PT, ctx, plan: dict, g, sheet, fit: dict, poisk: dict | None, R
     return None if est else 'место не подтверждено: %s' % prichina
 
 
-OM_PRIVYAZKA = 'fit-poisk (найденное положение)'
-
-
 def po_mestu_vkl(path: Path | None = None) -> dict:
-    """Выключатели `rules/try-po-mestu.json` (план try-odno-mesto-01) → {'ostatok': остаток привязки после принятого поиска пересчитывается, 'odno': толщина, проёмы, окна, имена
-    и проверки — по одному найденному положению}. `odno_mesto` действует только вместе с `po_mestu`. Нет файла/ключа — ВЫКЛ."""
+    """Выключатели `rules/try-po-mestu.json` (план try-odno-mesto-01) → {'ostatok': остаток привязки после принятого поиска пересчитывается, 'odno': проёмы, окна, имена
+    и проверки — по одному найденному положению; толщина в «одно место» не входит — снята навсегда, T-20261205-16, совет 246}. `odno_mesto` действует только вместе с `po_mestu`. Нет файла/ключа — ВЫКЛ."""
     try:
         R = json.loads(Path(path or PO_MESTU_RULES).read_text(encoding='utf-8'))
     except (OSError, ValueError):
@@ -2839,10 +2833,11 @@ def _poisk_formy(ctx, plan: dict, g, fit: dict, rabota: Path, vyp_switch: Path |
 
 
 def odno_mesto(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None, po_switch: Path | None = None) -> dict | None:
-    """«Одно текущее место» (план try-odno-mesto-01; выключатель `try-po-mestu.json#odno_mesto`): поиск формы и проверка найденного положения — ДО толщины, проёмов, окон и имён, чтобы
-    они читали тот же лист и ту же привязку, что стены сайта. Зовётся из `build_result` после `plan_po_rukam`. ВЫКЛ (или выключена подтяжка) — None, ничего не читает и не пишет.
+    """«Одно текущее место» (план try-odno-mesto-01; выключатель `try-po-mestu.json#odno_mesto`): поиск формы и проверка найденного положения — до проёмов, окон и имён, чтобы
+    они читали тот же лист и ту же привязку, что стены сайта. Толщина в «одно место» НЕ входит (снята навсегда, T-20261205-16, совет 246: перенос толщины на найденное место
+    не прошёл — лучше 9 / хуже 13). Зовётся из `build_result` после `plan_po_rukam`. ВЫКЛ (или выключена подтяжка) — None, ничего не читает и не пишет.
     → {'poisk': результат поиска | None, 'r': повтор проверок по месту | None, 'prinyato': ворота «легло» (`try_polnyj.mesto_podtverzhdeno`)}; при пройденных воротах ещё
-    'g' (выправленный лист), 'sheet2' (его файл), 'fit' (привязка на нём), 'walls' (классы стен по найденному положению), 'fun' (px выправленного → px исходного), 'wh0', 'wh2'.
+    'g' (выправленный лист), 'sheet2' (его файл), 'fit' (привязка на нём), 'fun' (px выправленного → px исходного), 'wh0', 'wh2'.
     Ворота не пройдены — остальные шаги идут как раньше (по старому месту); подтяжка в обоих случаях берёт этот же поиск и второй раз не ищет."""
     if not po_mestu_vkl(po_switch)['odno']:
         return None
@@ -2861,17 +2856,13 @@ def odno_mesto(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vy
         r = om['r'] = _povtor_po_mestu(ctx, str(v['put']), str(poisk.get('sheet2') or ''), poisk.get('fit_g2'))
         import try_polnyj
         if r is None or not try_polnyj.mesto_podtverzhdeno(r['overlay']):
-            log('одно место: найденное положение не подтверждено — толщина, проёмы, окна и имена по старому')
-            return om
-        walls = Path(ctx.opus) / try_polnyj.PO_MESTU / 'overlay' / 'walls.csv'
-        if not walls.is_file():
-            log('одно место: нет таблицы стен найденного положения — шаги по старому')
+            log('одно место: найденное положение не подтверждено — проёмы, окна и имена по старому')
             return om
         g2 = poisk['g2']
         wh2 = (int(g2.shape[1]), int(g2.shape[0]))
-        om.update(prinyato=True, g=g2, sheet2=str(poisk['sheet2']), walls=walls, fun=poisk['fun'], wh0=(int(v['g'].shape[1]), int(v['g'].shape[0])), wh2=wh2,
+        om.update(prinyato=True, g=g2, sheet2=str(poisk['sheet2']), fun=poisk['fun'], wh0=(int(v['g'].shape[1]), int(v['g'].shape[0])), wh2=wh2,
                   fit=dict({k: x for k, x in poisk['fit_g2'].items() if k != 'vyrozhd'}, sheet_px=list(wh2)))
-        log('одно место: толщина, проёмы, окна и имена — по найденному положению')
+        log('одно место: проёмы, окна и имена — по найденному положению')
         return om
     except Exception as e:  # noqa: BLE001 — шаг необязательный: всё как без него
         if type(e).__name__ == 'TolkoSalad':
@@ -3143,7 +3134,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     om = odno_mesto(ctx, col, ruki)                     # поиск и проверка найденного положения — до шагов, которые меряют по листу (try-odno-mesto-01; ВЫКЛ — None, порядок прежний)
     kw = {} if om is None else {'om': om}
     with zamer(ctx, 'tolshchina'):
-        tolshchina_po_pikselyam(ctx, col, ruki, **kw)   # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
+        tolshchina_po_pikselyam(ctx, col, ruki)         # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
     with zamer(ctx, 'proemy'):
         pl = proemy_po_listu(ctx, col, ruki, l5, **kw)  # арка ≠ дверь, сторона открывания, сторож балкона (T-20261202-1; выключатели proemy_lista.json) — после толщины, ДО подтяжки
     with zamer(ctx, 'podtyazhka'):

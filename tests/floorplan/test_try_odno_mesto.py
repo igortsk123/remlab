@@ -1,7 +1,8 @@
 """T-20261205-01 (план try-odno-mesto-01): «одно текущее место» и остаток привязки после поиска формы.
 
 Проверяется стык в `try_etazhi.py`: выключатели (в репо ВЫКЛ; `odno_mesto` без `po_mestu` не действует), ворота «легло», один поиск и один повтор проверок на задание,
-какой лист и какую привязку получают толщина, проёмы, окна и имена, перенос точек подписей на выправленный лист. Сами замеры и поиск — свои тесты."""
+какой лист и какую привязку получают проёмы, окна и имена, перенос точек подписей на выправленный лист. Толщина в «одно место» не входит (снята, T-20261205-16: `tolshchina_po_pikselyam`
+не принимает `om`). Сами замеры и поиск — свои тесты."""
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -96,17 +97,14 @@ def test_vorota_i_odin_poisk(tmp_path, monkeypatch, status, prinyato):
     assert om['poisk']['fit_g2']['residual_median_px'] == 1.5                       # остаток при «одном месте» пересчитан всегда
     assert ('fit' in om) is prinyato
     if prinyato:
-        assert om['fit']['sheet_px'] == [W, H] and 'vyrozhd' not in om['fit'] and om['walls'].parent.parent.name == 'po-mestu'
+        assert om['fit']['sheet_px'] == [W, H] and 'vyrozhd' not in om['fit'] and 'walls' not in om
     te.proverki_po_mestu(ctx, col, None, om=om)                                     # повтор тот же, второй раз не считается
     assert schet['po_mestu'] == 1
     assert col['verdict'] == ('проверено' if prinyato else 'звонок Нал')
 
 
-def test_bez_poiska_ili_bez_tablicy_sten_shagi_po_staromu(tmp_path, monkeypatch):
+def test_bez_poiska_shagi_po_staromu(tmp_path, monkeypatch):
     ctx, col, om, schet = vorota(tmp_path, monkeypatch)
-    (ctx.opus / 'po-mestu' / 'overlay' / 'walls.csv').unlink()
-    om2 = te.odno_mesto(ctx, col, None, po_switch=pravila(tmp_path, po_mestu=True, odno_mesto=True))
-    assert om2['prinyato'] is False and om2['poisk']
     import vypryamlenie as VYP
     monkeypatch.setattr(VYP, 'poisk_dlya_shaga1', lambda *a, **k: None)
     om3 = te.odno_mesto(ctx, col, None, po_switch=pravila(tmp_path, po_mestu=True, odno_mesto=True))
@@ -141,16 +139,11 @@ def test_ostatok_schitaetsya_po_vypryamlennomu_listu():
 
 
 @pytest.mark.parametrize('status', ['легло', 'частично'])
-def test_tolshchina_proemy_okna_berut_najdennoe_mesto_tolko_za_vorotami(tmp_path, monkeypatch, status):
+def test_proemy_okna_berut_najdennoe_mesto_tolko_za_vorotami(tmp_path, monkeypatch, status):
     ctx, col, om, schet = vorota(tmp_path, monkeypatch, status)
     import okna_tipovye as OT
     import proemy_lista as PL
-    import tolshchina as TL
     videli = {}
-
-    def tolshchina(plan, g, fit, rows=None, cfg=None):
-        videli['tolshchina'] = (g.shape, rows)
-        return plan, []
 
     def primenit(plan, g, fit, notes, pr):
         videli['proemy'] = g.shape
@@ -163,20 +156,15 @@ def test_tolshchina_proemy_okna_berut_najdennoe_mesto_tolko_za_vorotami(tmp_path
     def okna(plan, g, fit, notes, pr):
         videli['okna'] = g.shape
         return plan, {'okna': []}
-    monkeypatch.setattr(TL, 'tolshchina_v_plan', tolshchina)
-    monkeypatch.setattr(TL, 'load_cfg', lambda: {})
-    monkeypatch.setattr(TL, 'vid_lista', lambda g: 'скан')
     monkeypatch.setattr(PL, 'primenit', primenit)
     monkeypatch.setattr(PL, 'balkon_propal', balkon)
     monkeypatch.setattr(OT, 'primenit', okna)
-    monkeypatch.setattr(te, 'tolshchina_po_pikselyam_vkl', lambda p=None: True)
     l5 = {'rooms': [{'name': 'Балкон', 'type': 'balcony', 'pt': [500, 500]}]}
-    te.tolshchina_po_pikselyam(ctx, col, None, om=om)
+    assert 'om' not in te.tolshchina_po_pikselyam.__code__.co_varnames[:te.tolshchina_po_pikselyam.__code__.co_argcount]       # толщина «одно место» не читает
     rep = te.proemy_po_listu(ctx, col, None, l5, pr={'arka_ne_dver': True}, om=om)
     te.okna_po_ryadu(ctx, col, None, pr={'enabled': True}, om=om)
     legla = status == 'легло'
     razmer = (H, W) if legla else (300, 300)
-    assert videli['tolshchina'] == (razmer, {'w1': 'на линии' if legla else 'старое'})
     assert videli['proemy'] == razmer and videli['okna'] == razmer
     podpisi, wh = videli['balkon']
     assert wh == (razmer[1], razmer[0])
