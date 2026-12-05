@@ -5,6 +5,7 @@
 import json
 import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
@@ -119,3 +120,17 @@ def test_provodka_sboj_poiska_shag1_kak_ranshe(tmp_path, monkeypatch):
     zh = TE.podtyazhka_sten(ctx, col, None, switch=sw, vyp_switch=vs)
     assert zh is not None and not (fp.parent / 'fit-poisk.json').exists()
     assert np.array_equal(cv2.imread(str(ctx.sheet), cv2.IMREAD_GRAYSCALE), gr)
+
+
+def test_provodka_otdayot_mesto_tolko_pri_prinyatom_poiske(tmp_path):
+    """T-20261204-68 Б2: `podtyazhka_sten` отдаёт план ДО подтяжки, выправленный лист и привязку — только когда положение принято."""
+    gr = cv2.rotate(_sheet(), cv2.ROTATE_90_CLOCKWISE)
+    ctx, col, pc, fp, sw, vs = _mk(tmp_path, gr, True)
+    do = json.loads(pc.read_text(encoding='utf-8'))
+    m = TE.podtyazhka_sten(ctx, col, None, switch=sw, vyp_switch=vs)['mesto']
+    assert json.loads(Path(m['plan']).read_text(encoding='utf-8')) == do
+    assert Path(m['sheet2']).is_file() and 'shift_px' in m['fit']
+    t2 = tmp_path / 'b'
+    t2.mkdir()
+    ctx2, col2, _, _, sw2, vs2 = _mk(t2, gr, False)
+    assert 'mesto' not in TE.podtyazhka_sten(ctx2, col2, None, switch=sw2, vyp_switch=vs2)

@@ -113,3 +113,33 @@ def test_povtor_blednogo_lista_ne_predpochitaet_tochku(monkeypatch):
     monkeypatch.setattr(OV, '_make_4c', lambda sheet, out: out)
     m = OV.measure('plan.json', 'sheet.png', 'out', VKL)
     assert m['вход'] == 'как есть (4c не лучше)' and 'привязка_вырождена' not in m
+
+
+def _blednyj(monkeypatch, kak_est, kopiya, cfg):
+    """`measure` на бледном листе: замеры «как есть» и копии 4c подменены; → (итог, число замеров)."""
+    otvety, schet = [dict(kak_est), dict(kopiya)], []
+    monkeypatch.setattr(OV, '_measure_once', lambda *a, **k: (schet.append(a[2]), otvety.pop(0))[1])
+    monkeypatch.setattr(OV, '_pale', lambda *a, **k: True)
+    monkeypatch.setattr(OV, '_make_4c', lambda sheet, out: out)
+    monkeypatch.setattr(OV, '_no_room_hint', lambda *a, **k: [])
+    return OV.measure('plan.json', 'sheet.png', 'out', cfg), len(schet)
+
+
+_OBSHCHEE = {'plan': 'plan.json', 'покрыто_в_зоне': 0.9, 'доля_точек_3px': 1.0, 'лишнее_м': 0.0, 'пропущено_м': 0.0}
+_V_TOCHKE = dict(_OBSHCHEE, на_линии=1.0, покрыто=0.19, привязка_вырождена={'причина': 'план стянут в точку: x', 'доля_листа': 0.0})
+_HOROSHAYA_KOPIYA = dict(_OBSHCHEE, на_линии=0.85, покрыто=0.61)
+
+
+def test_vkl_tochka_kak_est_status_kopii_ne_berem(monkeypatch):
+    """урок N05 (T-20261204-63): сторож снял привязку «как есть», копия 4c «легло» — но дальше путь идёт по привязке «как есть», значит «легло» писать нельзя."""
+    m, zamerov = _blednyj(monkeypatch, _V_TOCHKE, _HOROSHAYA_KOPIYA, VKL)
+    c = OV.column(m, VKL)
+    assert c['overlay_status'] == 'не легло' and c['легло_по_зоне'] is False, c
+    assert c['вход'] == 'как есть (привязка негодна, повтор 4c не принят)' and 'привязка_вырождена' in c and zamerov == 1
+
+
+def test_vykl_blednyj_list_beret_kopiyu_kak_ranshe(monkeypatch):
+    """без сторожа ключа `привязка_вырождена` нет: обычное «не легло» + лучшая копия → берётся копия, как было."""
+    kak_est = dict(_OBSHCHEE, на_линии=0.3, покрыто=0.1, покрыто_в_зоне=0.1)
+    m, zamerov = _blednyj(monkeypatch, kak_est, _HOROSHAYA_KOPIYA, CFG)
+    assert m['вход'] == '4c' and OV.column(m, CFG)['overlay_status'] == 'легло' and zamerov == 2
