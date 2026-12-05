@@ -307,6 +307,7 @@ OUTLINE_PAD = 0.5                            # T-98/13: подпись даль�
 AREA_TOL = 0.15                              # T-98/13: площадь ответа против цифры листа
 EXTRA_MIN, EXTRA_INSIDE, EXTRA_PAD = 0.8, 0.7, 0.25   # T-98/13: лишняя стена — отрезок ≥ 0,8 м, ≥ 70 % длины внутри одной комнаты глубже 0,25 м
 ROOM_N = re.compile(r'^\s*(комната|помещение)(\s+\d+)?\s*$', re.I)       # T-try-E8: «Помещение N» (без окна, правило по проёмам neutral_names) — тоже нейтральное имя, не догадка
+POMESHCHENIE_N = re.compile(r'^\s*помещение(\s+\d+)?\s*$', re.I)
 
 
 def open_pairs(plan, rooms, k):
@@ -553,7 +554,8 @@ def room_ratios(plan, rooms, k, labels_own, T):
         ref = rooms[j]['area'] if rooms[j]['area'] is not None else ia[j]
         lb = min(vs, key=lambda t: abs(t[2] - ref))
         if lb[2] > 0:
-            out.append({'j': j, 'имя': rooms[j]['name'], 'цифра': lb[2], 'а': ia[j] / lb[2], 'тип': getattr(lb, 'typ', None)})      # тип — от читателя подписей (ru_eval.Lab), шаг Б
+            vnutri = rooms[j]['geom'].contains(Point(T['ax'] * lb[0] + T['bx'], T['ay'] * lb[1] + T['by']))      # строго внутри, без допуска привязки (П10, «Помещение N»)
+            out.append({'j': j, 'имя': rooms[j]['name'], 'цифра': lb[2], 'а': ia[j] / lb[2], 'тип': getattr(lb, 'typ', None), 'внутри': vnutri})      # тип — от читателя подписей (ru_eval.Lab), шаг Б
     return out
 
 
@@ -704,8 +706,11 @@ def f10(det):
 
 
 def _p10_cand(det, c):
-    """П10: малые безымянные комнаты с цифрой листа (имя без букв или «Комната N», не балкон по имени, цифра ≤ p10.max_label_m2)."""
-    return [r for r in det['rr'] if (not any(ch.isalpha() for ch in r['имя']) or ROOM_N.match(r['имя'])) and not is_balcony(r['имя']) and r['цифра'] <= c['max_label_m2']]
+    """П10: малые безымянные комнаты с цифрой листа (имя без букв или «Комната N», не балкон по имени, цифра ≤ p10.max_label_m2).
+    «Помещение N» — безымянная лишняя, только если её подпись листа НЕ лежит внутри контура (отнесена по допуску — чужая). Своя подпись внутри — это кладовая, шкаф или лоджия
+    с листа, не выдуманная комната (T-20261204-68, 05.12: из семи таких звонков шесть были на настоящих помещениях)."""
+    return [r for r in det['rr'] if (not any(ch.isalpha() for ch in r['имя']) or ROOM_N.match(r['имя'])) and not (POMESHCHENIE_N.match(r['имя']) and r.get('внутри'))
+            and not is_balcony(r['имя']) and r['цифра'] <= c['max_label_m2']]
 
 
 def _p10_typ(r):
