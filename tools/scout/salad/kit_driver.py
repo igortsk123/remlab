@@ -367,7 +367,7 @@ def _is_conflict(r: dict, code: int, resp) -> bool:
 
 
 NAME_TRIES = 3                          # занятое имя (name_conflict с первой попытки) → другое имя, не больше стольких раз подряд
-_STAMP_TAIL = re.compile(r'^(\d{10}-)[0-9a-f]{4}')
+_STAMP_TAIL = re.compile(r'^(\d{10}-)[0-9a-f]{4}(?=$|-)')        # форма суффикса, выданного `new_suffix` (можно с «-v<версия>» после): только такой меняем при name_conflict
 
 
 def name_tail() -> str:
@@ -389,11 +389,12 @@ def new_suffix() -> str:
             return s
 
 
-def renamed_suffix(suffix: str) -> str:
-    """Тот же суффикс с новым хвостом — «другое имя» после name_conflict. Руками заданный суффикс (без нашей формы) — хвост дописывается."""
+def renamed_suffix(suffix: str) -> str | None:
+    """Тот же суффикс с новым хвостом — «другое имя» после name_conflict. Меняем ТОЛЬКО суффикс, выданный `new_suffix` (форма `_STAMP_TAIL`). Заданный руками / детерминированный (`loop5`: `l5<прогон>s<нода>`,
+    тёплая `w<нода>-…`, `--keep-warm`, `--suffix X`) → None: имя — ключ, по которому группу гасят снаружи (`stage_trial --stop-only --suffix …`) и подхватывают; переименованную никто не найдёт, она осталась бы платной сиротой."""
     if _STAMP_TAIL.match(suffix):
         return _STAMP_TAIL.sub(lambda m: m.group(1) + name_tail(), suffix, count=1)
-    return f'{suffix}-{name_tail()}'
+    return None
 
 
 def foreign_conflict(code: int, resp, tries: int, rules: dict | None = None) -> bool:
@@ -410,6 +411,32 @@ def foreign_holder(name: str) -> bool:
         return bool(rec) and rec.get('pid') != os.getpid() and m.holder_state(rec) == 'alive'
     except Exception:  # noqa: BLE001 — реестр не должен ронять платный драйвер
         return False
+
+
+def abandoned_holder(name: str) -> bool:
+    """Группа `name` — НАША брошенная: в реестре держателей ЭТОЙ машины под этим именем есть запись, процесс-держатель мёртв (`holder_state` = dead: нет процесса или pid занят другим). Запись другой машины (`foreign`),
+    живой держатель, записи нет — не наша / не знаем → False. Тёплая нода, оставленная намеренно (`warm_until` в будущем), — не брошенная. Держатель пишется после `/start`, поэтому у каждой платной своей группы запись есть."""
+    try:
+        m = _hr()
+        rec = m.read(name) if m is not None else None
+        if not rec or m.holder_state(rec) != 'dead':
+            return False
+        return not (rec.get('warm_until') and float(rec['warm_until']) > time.time())
+    except Exception:  # noqa: BLE001 — реестр не должен ронять платный драйвер
+        return False
+
+
+def stop_abandoned(BR, name: str, say_fn=say, counters: dict | None = None) -> bool | None:
+    """Имя занято группой, чей держатель по реестру мёртв (`abandoned_holder`) → это наша брошенная, платная: гасим с проверкой «0 нод» (`stop_and_verify`: стирает запись держателя и снимает место в пределе),
+    счётчики `orphans_stopped` и `orphan_stop_verified`. Возвращает результат остановки; None — группа не наша брошенная (чужая / записи нет), ничего не делали."""
+    if not abandoned_holder(name):
+        return None
+    say_fn(f'имя {name} занято, а держатель по реестру мёртв — это наша брошенная группа: гашу с проверкой (платная сирота), потом другое имя')
+    bump(counters, 'orphans_stopped')
+    v = stop_and_verify(BR, name)
+    if counters is not None:
+        counters['orphan_stop_verified'] = v
+    return v
 
 
 def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=time.sleep, rules: dict | None = None, counters: dict | None = None):
@@ -486,6 +513,10 @@ def orphan_check(MG, BR, name: str, say_fn=say, counters: dict | None = None, cr
     (или её гасить нельзя). `create_result=(код, ответ, число_повторов)` — то, что вернул `api_retry`: name_conflict с первой попытки — группа ЧУЖАЯ, не гасим (`foreign_conflicts`);
     чужой живой держатель в реестре — тоже. Без `create_result` — прежнее поведение (оставлено для старых вызовов; новые обязаны передавать)."""
     if create_result is not None and (foreign_conflict(*create_result) or foreign_holder(name)):
+        if foreign_conflict(*create_result) and not foreign_holder(name):
+            v = stop_abandoned(BR, name, say_fn, counters)           # занято НАШЕЙ брошенной группой (держатель мёртв по реестру) — гасим; чужую / без записи — нет
+            if v is not None:
+                return v
         bump(counters, 'foreign_conflicts')
         say_fn(f'создание: имя {name} занято не нами (name_conflict с первой попытки / чужой держатель) — чужую группу не гашу, место в пределе не снимаю')
         return None
@@ -513,8 +544,9 @@ def create_and_start(MG, BR, name: str, body: dict, say_fn=say, sleep=time.sleep
         code, resp, tries = api_retry(MG, '', 'POST', body, name, say_fn, sleep, rules, counters)
         say_fn('POST создание', code, str(resp)[:200] if code >= 300 else 'ok')
         if keep_conflict and foreign_conflict(code, resp, tries, rules):
-            bump(counters, 'foreign_conflicts')
-            say_fn(f'name_conflict с первой попытки: группа {name} не наша — не гашу, место в пределе не снимаю')
+            if stop_abandoned(BR, name, say_fn, counters) is None:       # наша брошенная (держатель мёртв по реестру) погашена; иначе — чужая, не трогаем
+                bump(counters, 'foreign_conflicts')
+                say_fn(f'name_conflict с первой попытки: группа {name} не наша — не гашу, место в пределе не снимаю')
             return False, 0.0, 'name_conflict'
         if code == CEILING_REFUSED and isinstance(resp, dict) and resp.get('ceiling_refused'):
             return False, 0.0, f'salad_ceiling: {resp.get("detail")}'           # группы нет, машин нет, резерва нет (ворота его не записали)
@@ -1778,9 +1810,13 @@ def climb_tiers(a, once: Callable[[str], tuple]) -> int:
         while True:
             rc, s = once(base)
             if s.get('stopped_by') == 'name_conflict' and renames < NAME_TRIES:       # имя занято чужой группой (её не гасили): то же место под другим именем
+                new_base = renamed_suffix(base)
+                if new_base is None:                                                  # суффикс задан руками / детерминированный (loop5, --keep-warm): имя не меняем — отказ без гашения
+                    say(f'имя занято (суффикс {getattr(a, "suffix", "")} задан, не выдан new_suffix) — другое не беру: по этому имени группу гасят снаружи; отказ name_conflict, чужую не трогаю')
+                    return rc
                 renames += 1
                 old_name = getattr(a, 'suffix', '')
-                base = renamed_suffix(base)
+                base = new_base
                 a.suffix = base if getattr(a, 'tier', None) == tier0 else tier_suffix(base, a.tier)
                 say(f'имя занято (суффикс {old_name}) — другое: {a.suffix} (попытка {renames}/{NAME_TRIES}); чужую группу не трогаю')
                 continue

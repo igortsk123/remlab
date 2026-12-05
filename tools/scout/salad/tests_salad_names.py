@@ -8,7 +8,10 @@ Salad, шлюз и часы — подставные. Запуск: python3 tool
      504 + своя сирота (повтор вернул name_conflict, группа видна) → гасится с проверкой «0 нод»;
   3. `run_probe` (общий драйвер всех проб): гонка двух запусков — чужая группа появилась между проверкой и POST → другое имя, чужую не трогаем, 2 группы; занято 4 раза подряд → отказ без гашения;
   4. `sg_salad` (покраска) — то же через общий цикл; `trellis_trial`/`bench_run` — сторож репозитория: каждый `orphan_check(` получает результат create;
-  5. сторож имён: ни один драйвер Salad не берёт суффикс по умолчанию «минута»."""
+  5. сторож имён: ни один драйвер Salad не берёт суффикс по умолчанию «минута»;
+  6. (совет 258) переименовываем ТОЛЬКО суффикс, выданный `new_suffix`; заданный руками / детерминированный (loop5, --keep-warm) → отказ `name_conflict` без гашения и без смены имени;
+  7. (совет 258) имя занято НАШЕЙ брошенной группой (в реестре держателей этой машины запись, процесс мёртв) → гасится с проверкой (`orphans_stopped`), потом другое имя; живой чужой / запись другой машины /
+     тёплая метка в будущем / записи нет — не трогаем."""
 import argparse
 import contextlib
 import io
@@ -17,6 +20,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
@@ -67,7 +71,9 @@ check(all(re.fullmatch(r'\d{10}-[0-9a-f]{4}', s) for s in many), 'new_suffix: ф
 s0 = KD.new_suffix()
 s1 = KD.renamed_suffix(s0 + '-v1a2b3c4d')
 check(s1.split('-')[0] == s0.split('-')[0] and s1.endswith('-v1a2b3c4d') and s1 != s0 + '-v1a2b3c4d', f'renamed_suffix: время и «-v<версия>» те же, хвост новый ({s0} → {s1})')
-check(re.fullmatch(r't-[0-9a-f]{4}', KD.renamed_suffix('t')) is not None, 'renamed_suffix: руками заданный суффикс — хвост дописан')
+check(all(KD.renamed_suffix(x) is None for x in ('t', 'l5r1s0', 'w0-1a2b3c-run1', '1205190000', '1205190000-abcdef', 'x1205190000-abcd')),
+      'renamed_suffix: заданный руками / детерминированный (loop5, тёплая) суффикс — None, имя не меняем')
+check(KD.renamed_suffix(s0) not in (None, s0), 'renamed_suffix: выданный new_suffix — меняется')
 check(KD.tier_suffix(s0, 'medium') == s0 + 'm', 'имя ступени выше — суффикс от нового базового имени')
 check(KD.foreign_conflict(*CONFLICT, 0) and not KD.foreign_conflict(*CONFLICT, 1) and not KD.foreign_conflict(500, {}, 0), 'foreign_conflict: name_conflict с первой попытки — чужая; после повтора — своя; прочие коды — нет')
 
@@ -169,6 +175,46 @@ check(KD.orphan_check(mg, br, 'g', lambda *a: None, {}, create_result=(*CONFLICT
 check(KD.orphan_check(mg, br, 'g', lambda *a: None, {}, create_result=(*CONFLICT, 1)) is True and br.stops == ['g'], 'orphan_check: тот же ответ после повтора своего POST → сирота гасится')
 check(KD.orphan_check(SaladMG(), br, 'zz', lambda *a: None, {}, create_result=(500, {}, 0)) is None, 'orphan_check: группы нет — None')
 
+# ---- 7. своя брошенная группа (совет 258, правка 2): запись в реестре этой машины, держатель мёртв → гасим с проверкой; иначе — не трогаем
+def put(name, pid, host=None, warm_until=None):
+    HR.write(name, 'проба', pid=pid, warm_until=warm_until)
+    if host:
+        rec = HR.read(name)
+        rec['host'] = host
+        HR._atomic_write(HR._path(name), rec)
+
+
+RELEASED.clear()
+put('ab', 4000001)                                                 # держатель умер (pid такого процесса нет)
+mg, br = SaladMG(groups=['ab']), FakeBR()
+good, why, cnt = create(mg, br, name='ab')
+check(not good and why == 'name_conflict' and br.stops == ['ab'] and cnt.get('orphans_stopped') == 1 and cnt.get('orphan_stop_verified') is True and not cnt.get('foreign_conflicts')
+      and HR.read('ab') is None and 'ab' in RELEASED,
+      f'конфликт + мёртвый свой держатель: гасится один раз с проверкой, запись стёрта, место в пределе снято, причина name_conflict ({why}, stops={br.stops}, {cnt}, released={RELEASED})')
+put('av', os.getppid())                                            # держатель жив (чужой процесс)
+mg, br = SaladMG(groups=['av']), FakeBR()
+good, why, cnt = create(mg, br, name='av')
+check(not good and br.stops == [] and mg.posts == [] and HR.read('av') is not None, 'конфликт + живой чужой держатель: ни POST, ни гашения, запись цела')
+mg, br = SaladMG(groups=['an']), FakeBR()
+good, why, cnt = create(mg, br, name='an')
+check(not good and br.stops == [] and cnt.get('foreign_conflicts') == 1 and not cnt.get('orphans_stopped'), 'конфликт + записи в реестре нет: чужая, не гасим')
+put('af', 4000001, host='другая-машина')                           # запись другой машины: проверить процесс нельзя
+mg, br = SaladMG(groups=['af']), FakeBR()
+good, why, cnt = create(mg, br, name='af')
+check(not good and br.stops == [] and cnt.get('foreign_conflicts') == 1 and HR.read('af') is not None, 'конфликт + запись другой машины: чужая, не гасим, запись цела')
+put('aw', 4000001, warm_until=time.time() + 3600)                  # тёплая нода оставлена намеренно
+mg, br = SaladMG(groups=['aw']), FakeBR()
+good, why, cnt = create(mg, br, name='aw')
+check(not good and br.stops == [] and cnt.get('foreign_conflicts') == 1, 'конфликт + тёплая метка в будущем: оставлена намеренно, не гасим')
+put('ax', 4000001, warm_until=time.time() - 60)                    # тёплая метка истекла — брошенная
+mg, br = SaladMG(groups=['ax']), FakeBR()
+good, why, cnt = create(mg, br, name='ax')
+check(not good and br.stops == ['ax'] and cnt.get('orphans_stopped') == 1, 'конфликт + тёплая метка истекла, держателя нет: брошенная, гасится')
+put('ao', 4000001)
+mg, br = SaladMG(groups=['ao']), FakeBR()
+check(KD.orphan_check(mg, br, 'ao', lambda *a: None, {}, create_result=(*CONFLICT, 0)) is True and br.stops == ['ao'] and HR.read('ao') is None, 'orphan_check (trellis / sg_salad / bench_run): мёртвый свой держатель → гасится, запись стёрта')
+check(KD.abandoned_holder('ao') is False and KD.abandoned_holder('av') is False and KD.abandoned_holder('af') is False and KD.abandoned_holder('нет-такой') is False, 'abandoned_holder: нет записи / живой / другая машина — не брошенная')
+
 
 # ================================================================ 3. run_probe: гонка двух запусков
 class RaceMG:
@@ -240,8 +286,8 @@ def make_spec(a):
                    submit=submit, poll=lambda gw, cur, t: ('done', {}), allow_no_worker_check=True, work_type='kit-test')
 
 
-def drive(tmp, mg, suffix='t'):
-    a = argparse.Namespace(image='x@sha256:1', suffix=suffix, tier='low', apply=True, cap=4.0, probe_cap=1.0, max_min=600, running_min=30, start_min=20, health_min=8, ready_min=30,
+def drive(tmp, mg, suffix=None):
+    a = argparse.Namespace(image='x@sha256:1', suffix=suffix or SFX, tier='low', apply=True, cap=4.0, probe_cap=1.0, max_min=600, running_min=30, start_min=20, health_min=8, ready_min=30,
                            stall_min=5, stall_gb=0.05, job_min=0, out=os.path.join(tmp, 'out'), pull_guard=False)
     br, clock, out = RaceBR(mg), Clock(), io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -250,12 +296,14 @@ def drive(tmp, mg, suffix='t'):
     return rc, a, br, out.getvalue()
 
 
+SFX = KD.new_suffix()                                              # суффикс, как его выдаёт драйвер по умолчанию
+FNAME = f'kit-names-{SFX}'
 with tempfile.TemporaryDirectory() as tmp:
-    mg = RaceMG(foreign=['kit-names-t'])
+    mg = RaceMG(foreign=[FNAME])
     rc, a, br, out = drive(tmp, mg)
-    check(rc == 0 and mg.posts[0] == 'kit-names-t' and len(mg.posts) == 2 and mg.posts[1].startswith('kit-names-t-') and list(mg.groups) == [mg.posts[1]],
+    check(rc == 0 and mg.posts[0] == FNAME and len(mg.posts) == 2 and mg.posts[1] != FNAME and mg.posts[1].startswith(f'kit-names-{SFX.split("-")[0]}-') and list(mg.groups) == [mg.posts[1]],
           f'run_probe: имя занято чужим запуском → другое имя, группы 2 (чужая и наша), проба дошла до конца ({rc}, {mg.posts})')
-    check('kit-names-t' not in br.stops and 'kit-names-t' not in mg.started and br.stops == [mg.posts[1]], f'чужую группу никто не гасил и не стартовал; погашена только своя ({br.stops})')
+    check(FNAME not in br.stops and FNAME not in mg.started and br.stops == [mg.posts[1]], f'чужую группу никто не гасил и не стартовал; погашена только своя ({br.stops})')
     check(a.suffix == mg.posts[1].replace('kit-names-', '') and 'чужую группу не трогаю' in out, 'a.suffix сменён на месте, причина в журнале')
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -268,6 +316,30 @@ with tempfile.TemporaryDirectory() as tmp:
     mg = RaceMG()                                                  # контроль: обычный запуск ничего не переименовывает
     rc, a, br, out = drive(tmp, mg, suffix='ab')
     check(rc == 0 and mg.posts == ['kit-names-ab'] and a.suffix == 'ab', 'контроль: имя свободно — суффикс не меняется')
+
+# ---- 7. run_probe: имя занято нашей брошенной группой → гасится один раз, дальше другое имя (выданный суффикс) или отказ (заданный)
+SFX2 = KD.new_suffix()
+with tempfile.TemporaryDirectory() as tmp:
+    ab = f'kit-names-{SFX2}'
+    put(ab, 4000001)
+    mg = RaceMG(foreign=[ab])
+    rc, a, br, out = drive(tmp, mg, suffix=SFX2)
+    check(rc == 0 and mg.posts[0] == ab and len(mg.posts) == 2 and br.stops[0] == ab and br.stops.count(ab) == 1 and mg.posts[1] in br.stops and ab not in mg.started and HR.read(ab) is None,
+          f'run_probe: имя занято своей брошенной (держатель мёртв) → погашена один раз, потом другое имя, проба дошла до конца ({rc}, posts={mg.posts}, stops={br.stops})')
+with tempfile.TemporaryDirectory() as tmp:
+    put('kit-names-hand', 4000001)
+    mg = RaceMG(foreign=['kit-names-hand'])
+    rc, a, br, out = drive(tmp, mg, suffix='hand')
+    check(rc != 0 and mg.posts == ['kit-names-hand'] and br.stops == ['kit-names-hand'] and a.suffix == 'hand' and not mg.started,
+          f'run_probe: заданный суффикс + своя брошенная: погашена один раз, имя не менялось, отказ без второго POST ({rc}, posts={mg.posts}, stops={br.stops})')
+
+# ---- 6. заданный руками / детерминированный суффикс (loop5, --keep-warm, руками): конфликт → отказ, имя не меняем, ничего не гасим (совет 258, правка 1)
+for given in ('t', 'l5r1s0', 'w0-1a2b3c-run1'):
+    with tempfile.TemporaryDirectory() as tmp:
+        mg = RaceMG(foreign=[f'kit-names-{given}'])
+        rc, a, br, out = drive(tmp, mg, suffix=given)
+        check(rc != 0 and mg.posts == [f'kit-names-{given}'] and br.stops == [] and not mg.started and a.suffix == given and 'задан' in out,
+              f'заданный суффикс «{given}» + name_conflict: отказ (rc={rc}), ровно один POST, 0 гашений, суффикс на месте — `--stop-only --suffix` найдёт группу ({mg.posts}, {br.stops})')
 
 # ================================================================ 4. sg_salad (покраска): тот же цикл
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'scout', 'stablegen'))
@@ -305,16 +377,24 @@ class SgBR:
         return True
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    a = argparse.Namespace(runs='1_2:q2509q5', image='r/i@sha256:x', suffix='s', tier='low', apply=True, cap=4.0, cpu=8, mem_mb=32768, cameras=8, texture=2048, seed=42, max_min=150, ready_min=60,
+SG_SFX = KD.new_suffix()
+SG_NAME = f'trial-sg-{SG_SFX}'
+for given in (SG_SFX, 's'):
+  with tempfile.TemporaryDirectory() as tmp:
+    a = argparse.Namespace(runs='1_2:q2509q5', image='r/i@sha256:x', suffix=given, tier='low', apply=True, cap=4.0, cpu=8, mem_mb=32768, cameras=8, texture=2048, seed=42, max_min=150, ready_min=60,
                            health_min=8, disk_min_gb=3.0, stall_min=10, job_timeout=40, out=os.path.join(tmp, 'out'), relay_python='python3', relay_deps='', card=None, relay_port=None,
                            min_gb_min=0.5, slow_window_s=180, running_min=60, v2_inputs=None)
-    mg, br, clk = SgMG(foreign=['trial-sg-s']), SgBR(), Clock()
+    fname = f'trial-sg-{given}'
+    mg, br, clk = SgMG(foreign=[fname]), SgBR(), Clock()
     with contextlib.redirect_stdout(io.StringIO()) as out:
         rc = S.run_tiers(a, mg, br, sleep=clk.sleep, clock=clk, head=lambda url: 200)
-    check(mg.posts[0] == 'trial-sg-s' and mg.posts[1].startswith('trial-sg-s-') and 'trial-sg-s' not in br.stops and 'trial-sg-s' not in mg.groups,
-          f'sg_salad: имя занято чужим запуском → другое имя, чужую группу не гасим ({mg.posts[:2]}, stops={br.stops[:2]})')
-    check(all(n.startswith('trial-sg-s-') for n in br.stops) and br.stops, f'sg_salad: гасятся только свои группы ({br.stops})')
+    if given == SG_SFX:
+        check(mg.posts[0] == fname and mg.posts[1] != fname and mg.posts[1].startswith(f'trial-sg-{given.split("-")[0]}-') and fname not in br.stops and fname not in mg.groups,
+              f'sg_salad: имя занято чужим запуском → другое имя, чужую группу не гасим ({mg.posts[:2]}, stops={br.stops[:2]})')
+        check(all(n.startswith(f'trial-sg-{given.split("-")[0]}-') and n != fname for n in br.stops) and br.stops, f'sg_salad: гасятся только свои группы ({br.stops})')
+    else:
+        check(rc != 0 and mg.posts == [fname] and br.stops == [] and a.suffix == given,
+              f'sg_salad: заданный суффикс «{given}» + name_conflict → отказ, один POST, 0 гашений, имя не менялось (rc={rc}, {mg.posts}, {br.stops})')
 
 
 # ================================================================ 5. сторож репозитория

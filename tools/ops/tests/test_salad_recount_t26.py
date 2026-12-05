@@ -1,4 +1,5 @@
-"""Пересчёты Salad, четыре мелочи совета 255 (T-20261205-26). Без сети, денег и Salad: облако и часы подставные.
+"""Пересчёты Salad, четыре мелочи совета 255 (T-20261205-26). Без сети, денег и Salad: облако и часы подставные. Потолок времени у этих проверок снят (`max_s=10 ** 7`): сами они идут по 53–62 «минуты» подставных часов
+рядом с обычным потолком 60 — на нагруженной машине (параллельные pytest в prepush) их упирало в потолок и прогон кончался кодом 1 вместо 0.
   python -m pytest tools/ops/tests/test_salad_recount_t26.py -q
 1. имя в `groups.json`, `tiers`, `prices` попадает только ПОСЛЕ create (чужое занятое имя нигде не остаётся);
 2. `instances` = None три раза подряд → «машины нет» по сторожу 15 мин (часы не стоят);
@@ -44,7 +45,7 @@ def test_imya_v_groups_json_tolko_posle_create(tmp_path):
     spec, _ = T.mk_spec(tmp_path)
     busy = 'trial-recount-1-aa-1'
     cloud = Zanyato(tmp_path, [busy], pusto=())
-    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60), rename=SR.renamed)
+    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60), rename=SR.renamed, max_s=10 ** 7)
     assert run.execute([busy]) == 0
     first = cloud.seen[0]
     assert first[0] == busy and not (first[1] or []), 'в момент create занятого имени его в groups.json ещё нет (убитый здесь драйвер чужого имени не оставит)'
@@ -68,7 +69,7 @@ def test_imya_zanyato_trizhdy_nichego_ne_ostayotsya(tmp_path):
             self.log.append(('conflict', name))
             return False, 'name_conflict', 0.0
     cloud = Vsyo(tmp_path, [])
-    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60), rename=SR.renamed)
+    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60), rename=SR.renamed, max_s=10 ** 7)
     run.execute(names)
     assert len(cloud.seen) == SR.NAME_TRIES and cloud.stopped() == set()
     assert not groups_file(tmp_path) and not run.tiers and not run.prices, 'занято 3 раза: ни списка, ни учёта, ни гашения'
@@ -79,7 +80,7 @@ def test_sozdana_no_ne_zapushchena_imya_v_spiske(tmp_path):
     spec, _ = T.mk_spec(tmp_path)
     cloud = L.Lestnica(tmp_path, pusto=())
     cloud.refuse.add('g')
-    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60))
+    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60), max_s=10 ** 7)
     run.execute(['g'])
     assert groups_file(tmp_path) == ['g'] and ('stop', 'g') in cloud.log
 
@@ -113,7 +114,7 @@ def test_instances_none_tri_raza_podryad_mashiny_net_po_storozhu_15_min(tmp_path
 def test_instances_none_dva_raza_ne_povod(tmp_path):
     spec, _ = T.mk_spec(tmp_path)
     cloud = Molchit(tmp_path, SR.API_FAIL_MAX - 1, pusto=())
-    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60))
+    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60), max_s=10 ** 7)
     assert run.execute(['g']) == 0
     assert not any('API не отвечает' in (e['extra'] or '') for e in run.events), 'два сбоя подряд — только ждём'
 
@@ -124,7 +125,7 @@ def test_instances_none_schyotchik_sbrasyvaetsya(tmp_path):
     seq = [None, None, [{'state': 'allocating'}], None, None, [{'state': 'allocating'}], None, None]
     real = cloud.instances
     cloud.instances = lambda name: seq.pop(0) if seq else real(name)
-    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60))
+    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(60), max_s=10 ** 7)
     assert run.execute(['g']) == 0
     assert not any('API не отвечает' in (e['extra'] or '') for e in run.events), 'сбои не подряд — счётчик сбрасывается'
 
@@ -146,7 +147,7 @@ def test_stop_poka_zhdyom_obraz_start_pogashennoy_gruppe_ne_shlyom(tmp_path):
             return True, '', self.clock()
 
     cloud = Zhdyom(tmp_path)
-    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(300), stop_reason=lambda: 'стоп по команде --stop' if flag['stop'] else '')
+    run = L.lestnica_run(spec, cloud, tmp_path, L.Vremya(300), stop_reason=lambda: 'стоп по команде --stop' if flag['stop'] else '', max_s=10 ** 7)
     rc = run.execute(['g'])
     assert ('start', 'gm') not in cloud.log, '/start погашенной группе не послан'
     assert cloud.created() == ['g', 'gm'] and cloud.stopped() == {'g', 'gm'}, 'недосозданная группа погашена с проверкой'
