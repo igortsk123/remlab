@@ -445,30 +445,13 @@ class SubmitPostTests(unittest.TestCase):
 
 
 class TierRuleTests(unittest.TestCase):
-    """Правило владельца 22.11 (TG 1456/1457): low; нет машин → medium; batch и high — никогда."""
+    """Владелец 05.12 TG 5372: старт на low, нет машин — ступень выше решает общее ядро (kit_driver.TierLadder, tests_tier_ladder.py); руками выше low и batch не выбрать."""
 
-    def test_low_no_machine_goes_medium_only(self):
-        self.assertEqual(PT.fallback_tier('low', 'no_machine'), 'medium')
-        for tier, why in (('low', 'done'), ('low', 'money'), ('low', ''), ('medium', 'no_machine'), ('medium', 'done')):
-            self.assertIsNone(PT.fallback_tier(tier, why), (tier, why))
-
-    def test_default_is_low_and_batch_high_refused(self):
+    def test_default_is_low_and_other_tiers_refused(self):
         import subprocess
-        src = open(PT.__file__, encoding='utf-8').read()
-        self.assertIn("default='low', choices=['low', 'medium']", src)
-        r = subprocess.run([sys.executable, '-I', PT.__file__, '--tier', 'batch', '--skus', 'x', '--image', 'y'], capture_output=True, text=True)
-        self.assertNotEqual(r.returncode, 0)
-        r = subprocess.run([sys.executable, '-I', PT.__file__, '--tier', 'high', '--skus', 'x', '--image', 'y'], capture_output=True, text=True)
-        self.assertNotEqual(r.returncode, 0)
-
-    def test_stopped_by_reads_summary(self):
-        import types
-        d = tempfile.mkdtemp(prefix='tests_pose_sum_')
-        a = types.SimpleNamespace(out=d, suffix='z1')
-        self.assertEqual(PT.stopped_by(a), '')
-        with open(os.path.join(d, 'summary-trial-pose-z1.json'), 'w') as f:
-            json.dump({'stopped_by': 'no_machine'}, f)
-        self.assertEqual(PT.stopped_by(a), 'no_machine')
+        for tier in ('batch', 'medium', 'high'):
+            r = subprocess.run([sys.executable, '-I', PT.__file__, '--tier', tier, '--skus', 'x', '--image', 'y'], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, tier)
 
 
 if __name__ == '__main__':

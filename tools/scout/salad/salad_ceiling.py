@@ -172,9 +172,11 @@ class _Lock:
             os.close(self.fd)
 
 
-def admit(MG, name: str, need: int | None = None, d: str | None = None, rules: dict | None = None, clock=time.time, series: str | None = None) -> tuple[bool, str]:
+def admit(MG, name: str, need: int | None = None, d: str | None = None, rules: dict | None = None, clock=time.time, series: str | None = None,
+          replacing: str = '', dry: bool = False) -> tuple[bool, str]:
     """Можно ли создать/стартовать группу `name` с `need` машинами (None — взять из резерва или из GET группы). → (да/нет, строка для журнала).
-    Да — резерв записан (до погашения/срока). Нет — группа не создаётся; строка: «Salad: живо N, предел P — жди или останови свои»."""
+    Да — резерв записан (до погашения/срока). Нет — группа не создаётся; строка: «Salad: живо N, предел P — жди или останови свои».
+    `replacing` — группа, которую вызывающий погасит ДО создания этой (подъём тарифа, T-20261205-19): её в счёт не берём. `dry` — только проверка, резерв не пишется."""
     if _test_process(d):
         return True, 'ворота выключены в тестовом процессе'
     why_stop = series_stopped(series, None, d)                                 # T-58/3: серия остановлена — ни создание, ни пересоздание `…m`, ни старт
@@ -213,13 +215,15 @@ def admit(MG, name: str, need: int | None = None, d: str | None = None, rules: d
                 if need is None:
                     return False, f'Salad: число машин группы {name} не прочитано — старт не даю (предел {limit})'
         need = max(1, int(need))
-        eff = {n: max(live.get(n, 0), int(reserved.get(n, {}).get('need', 0))) for n in set(live) | set(reserved)}
+        eff = {n: max(live.get(n, 0), int(reserved.get(n, {}).get('need', 0))) for n in set(live) | set(reserved) if n != replacing}
         others = sum(v for n, v in eff.items() if n != name)
         mine = max(eff.get(name, 0), need)
         total_now = others + eff.get(name, 0)
         if others + mine > limit:
             return False, (f'Salad: живо {total_now}, предел {limit} — жди или останови свои (группа {name} добавит {mine - eff.get(name, 0)}; '
                            f'резерв других процессов {sum(int(v.get("need", 0)) for n, v in reserved.items() if n != name and n not in live)})')
+        if dry:
+            return True, f'Salad: живо {total_now}, после {name} будет {others + mine} из {limit} (проверка)'
         reserved[name] = {'need': mine, 'ts': now, **({'started': now} if is_start else {})}
         try:
             _write_reserved(rpath, reserved)

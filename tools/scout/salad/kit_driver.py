@@ -89,13 +89,13 @@ def _sc():
         return None
 
 
-def ceiling_admit(MG, name: str, need: int | None) -> tuple[bool, str]:
+def ceiling_admit(MG, name: str, need: int | None, **kw) -> tuple[bool, str]:
     """Перед КАЖДЫМ create/start группы: можно ли поднять ещё `need` машин под общим пределом (`salad_ceiling` в rules/loop5.json). Нет → (False, причина), группа не создаётся."""
     m = _sc()
     if m is None:
         return False, 'Salad: ворота предела недоступны — группу не создаю'
     try:
-        return m.admit(MG, name, need)
+        return m.admit(MG, name, need, **kw)
     except Exception as e:  # noqa: BLE001 — сбой ворот = отказ, не «свободно»
         return False, f'Salad: ворота предела упали ({type(e).__name__}: {str(e)[:100]}) — группу не создаю'
 
@@ -553,28 +553,45 @@ class ProfileRefused(RuntimeError):
     """Группу Salad создаём ТОЛЬКО по профилю типа работы (`rules/salad-resources.json`). Нет профиля, свои числа мимо него, запрещённый тариф, карта вне профиля → отказ ДО создания группы (код 3)."""
 
 
-PROFILE_REQUIRED = ('card', 'cpu', 'memory_mb', 'storage_gb', 'shm_mb', 'tier', 'tier_fallback', 'expect', 'basis')
+PROFILE_REQUIRED = ('card', 'cpu', 'memory_mb', 'storage_gb', 'shm_mb', 'tier', 'expect', 'basis')
 
 
 def resources_path() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'salad-resources.json')
 
 
-def allowed_tiers(path: str | None = None) -> list:
-    """Разрешённые тарифы Salad — `allowed_tiers` в `rules/salad-resources.json` (владелец TG 2626: только low). Нет файла/списка — пусто = отказ всем (в коде тарифов нет)."""
+def ladder_rules(path: str | None = None) -> tuple[list, float, float]:
+    """Тарифная лестница — ОДНО место: `tier_ladder`, `tier_wait_min`, `tier_top_wait_min` в `rules/salad-resources.json` (T-20261205-19, владелец 05.12 TG 5372).
+    → (ступени снизу вверх, минут ждать машину на ступени, минут ждать ещё, когда подняться уже некуда/нельзя; 0 — без предела).
+    `batch` ступенью не бывает. Нет файла/списка — пустая лестница = отказ всем тарифам (в коде тарифов нет)."""
     try:
-        v = json.load(open(path or resources_path(), encoding='utf-8')).get('allowed_tiers')
-    except (OSError, ValueError):
-        return []
-    return [str(x) for x in v] if isinstance(v, list) else []
+        d = json.load(open(path or resources_path(), encoding='utf-8'))
+        v = d.get('tier_ladder')
+        wait = float(d.get('tier_wait_min', 30) or 0)
+        top = float(d.get('tier_top_wait_min', 240) or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return [], 0.0, 0.0
+    return ([str(x) for x in v if str(x) != 'batch'] if isinstance(v, list) else []), wait, top
+
+
+def allowed_tiers(path: str | None = None) -> list:
+    """Разрешённые тарифы Salad = ступени лестницы (`ladder_rules`)."""
+    return ladder_rules(path)[0]
 
 
 def tier_forbidden(tier, path: str | None = None) -> str | None:
-    """Единственная проверка тарифа перед созданием/стартом группы Salad: тариф вне `allowed_tiers` → строка отказа, иначе None."""
+    """Единственная проверка «такой тариф вообще можно» перед созданием/стартом группы Salad: тариф вне лестницы → строка отказа, иначе None."""
     ok = allowed_tiers(path)
     if tier in ok:
         return None
-    return f'тариф «{tier}» запрещён (владелец TG 2626), только {" и ".join(ok) or "— список allowed_tiers в rules/salad-resources.json пуст"}'
+    return f'тариф «{tier}» запрещён (владелец TG 2626), только {", ".join(ok) or "— лестница tier_ladder в rules/salad-resources.json пуста"}'
+
+
+def next_tier(tier: str, path: str | None = None) -> str | None:
+    """Ступень выше `tier`; верх лестницы или тариф не из неё — None."""
+    ladder = allowed_tiers(path)
+    i = ladder.index(tier) if tier in ladder else len(ladder)
+    return ladder[i + 1] if i + 1 < len(ladder) else None
 
 
 def load_profiles(path: str | None = None) -> dict:
@@ -585,11 +602,11 @@ def load_profiles(path: str | None = None) -> dict:
 
 
 def profile_problems(prof: dict) -> list[str]:
-    """Чем строка профиля негодна (пусто — годна): все поля на месте, тарифы только из `allowed_tiers`, `basis` честный (measured — дата и лог)."""
+    """Чем строка профиля негодна (пусто — годна): все поля на месте, `tier` — нижняя ступень лестницы (выше поднимает только сама лестница), `basis` честный (measured — дата и лог)."""
     out = [f'нет поля «{k}»' for k in PROFILE_REQUIRED if k not in prof]
-    for k in ('tier', 'tier_fallback'):
-        if k in prof and tier_forbidden(prof[k]):
-            out.append(f'{k}={prof.get(k)!r}: {tier_forbidden(prof[k])}')
+    start = allowed_tiers()[:1]
+    if 'tier' in prof and [prof['tier']] != start:
+        out.append(f'tier={prof["tier"]!r}: старт только с нижней ступени лестницы ({"".join(start) or "лестница пуста"}); выше поднимает только tier_ladder при «нет машин»')
     if prof.get('basis') not in ('measured', 'estimate'):
         out.append('basis: measured или estimate')
     elif prof['basis'] == 'measured':
@@ -629,9 +646,93 @@ def tier_refusal(prof: dict, tier: str) -> str | None:
     bad = tier_forbidden(tier)
     if bad:
         return bad
-    if tier not in (prof['tier'], prof['tier_fallback']):
-        return f'тариф «{tier}» вне профиля: разрешены {prof["tier"]} и (нет машин) {prof["tier_fallback"]}'
+    if tier != prof['tier'] and tier not in _GRANTED:
+        return f'тариф «{tier}» вне профиля: старт только на {prof["tier"]}; выше — только лестницей tier_ladder при «нет машин»'
     return None
+
+
+# ---------------------------------------------------------------- тарифная лестница: нет машин → ступень выше (T-20261205-19, владелец 05.12 TG 5372)
+_GRANTED: set = set()                     # ступени выше стартовой, открытые лестницей этому процессу; прямым выбором тарифа выше старта не пройти
+TIER_SUFFIX = {'medium': 'm', 'high': 'h'}          # группа на другой ступени — другая группа (тариф у созданной не меняется): суффикс имени
+
+
+def tier_suffix(base: str, tier: str) -> str:
+    return f'{base}{TIER_SUFFIX.get(tier, "-" + tier)}'
+
+
+def grant_tier(tier: str) -> None:
+    _GRANTED.add(tier)
+
+
+def revoke_tiers() -> None:
+    _GRANTED.clear()
+
+
+class TierLadder:
+    """Ожидание машины на ОДНОЙ ступени (одна группа). Само ничего не гасит и не создаёт: `step(t, ins, run_since)` → True, когда пора погасить группу и поднять тариф на `self.to`.
+    «Нет машин» — у группы нет ни одного экземпляра (или только `allocating`); экземпляр качает образ/создаётся — машина есть, тариф ни при чём (докачку судят PullGuard и сторож running_min).
+    Машина хоть раз вышла в running — лестница выключается до конца группы (задания уже идут, пересоздавать нечего). `holding` — машины нет и сторож «нода не выдана» гасить не должен: ждём мы.
+    `check(тариф)` → (цена, причина отказа или ''): потолок денег пробы по фактической цене новой ступени и ворота предела. Отказ или верх лестницы — строка в журнал, ждём ещё столько же.
+    Не вечно: подняться некуда/нельзя и машин нет уже `tier_wait_min` + `tier_top_wait_min` → `give_up` (драйвер гасит группу, stopped_by no_machine) — иначе драйвер срежет внешний таймаут, а группа останется без присмотра."""
+
+    def __init__(self, tier: str, price: float, t0: float, check: Callable[[str], tuple], say_fn=say, path: str | None = None):
+        ladder, wait_min, top_min = ladder_rules(path)
+        self.tier, self.price, self.check, self.say = tier, price, check, say_fn
+        self.to, self.to_price = next_tier(tier, path), None
+        self.wait_s = wait_min * 60.0
+        self.off = tier not in ladder or len(ladder) < 2 or self.wait_s <= 0
+        self.since: float | None = t0
+        self.holding, self.give_up = False, False
+        self.waited_min = 0.0
+        self.limit_min = wait_min + top_min if top_min > 0 else 0.0
+
+    def step(self, t: float, ins: list, run_since: float | None) -> bool:
+        if self.off or run_since is not None or any(i.get('state') == 'running' for i in ins or []):
+            self.off, self.holding = True, False
+            return False
+        if any(i.get('state') != 'allocating' for i in ins or []):
+            self.since, self.holding = None, False
+            return False
+        if self.since is None:
+            self.since = t
+        self.holding = True
+        if t - self.since < self.wait_s:
+            return False
+        self.waited_min += (t - self.since) / 60.0
+        self.since = t
+        head_ = f'Salad: на {self.tier} нет машин {self.waited_min:.0f} мин'
+        why = 'выше ступени нет'
+        if self.to is not None:
+            price, refusal = self.check(self.to)
+            if not refusal:
+                self.to_price = price
+                self.say(f'{head_} → {self.to}, цена {self.price} → {price} долл./ч')
+                return True
+            why = f'на {self.to} не поднимаюсь — {refusal}'
+        if self.limit_min and self.waited_min >= self.limit_min:
+            self.give_up, self.holding = True, False
+            self.say(f'{head_}, {why} — ждать дальше незачем (предел {self.limit_min:.0f} мин, tier_top_wait_min), гашу')
+            return False
+        self.say(f'{head_}, {why} — жду дальше на {self.tier}')
+        return False
+
+
+def tier_climb_check(MG, card: str, prof: dict, old_name: str, new_name: Callable[[str], str], caps: list) -> Callable[[str], tuple]:
+    """Можно ли подняться: тариф разрешён, у карты есть живая цена, одно задание по этой цене укладывается в потолок (меньший из `caps`), ворота предела пускают новую группу ВМЕСТО старой (без записи резерва)."""
+    def check(tier: str) -> tuple:
+        bad = tier_forbidden(tier)
+        if bad:
+            return None, bad
+        _cls, price = gpu_class(MG, card, tier)
+        if price is None:
+            return None, f'цены карты «{card}» на {tier} нет'
+        limits = [float(c) for c in caps if c]
+        need = cost_usd(float((prof.get('expect') or {}).get('job_s') or 0), price)
+        if limits and need >= min(limits):
+            return price, f'потолок: одно задание на {tier} ≈{need:.3f} долл. ≥ потолка {min(limits)} долл.'
+        ok, why = ceiling_admit(MG, new_name(tier), 1, replacing=old_name, dry=True)
+        return price, '' if ok else f'ворота предела: {why}'
+    return check
 
 
 def card_refusal(prof: dict, card: str) -> str | None:
@@ -773,7 +874,7 @@ def probes(port: int, path: str = '/health') -> tuple[dict, dict]:
 def group_body(name: str, image: str, tier: str, class_id: str, port: int, env: dict, auth: dict, command: list | None = None, *, work_type: str = '', variant: str = '',
                card: str | None = None, resources: dict | None = None) -> dict:
     """Тело временной группы пробы: 1 нода, без автостарта и перезапуска, шлюз с ключом, пробы на /health. Ресурсы — ТОЛЬКО из профиля типа работы (`work_type`,
-    `rules/salad-resources.json`): свои `resources` → `ProfileRefused`, как и нет профиля, тариф вне `allowed_tiers` (только low, TG 2626), карта вне профиля."""
+    `rules/salad-resources.json`): свои `resources` → `ProfileRefused`, как и нет профиля, тариф не из `tier_ladder` или выше нижней ступени без лестницы, карта вне профиля."""
     if resources is not None:
         raise ProfileRefused('ресурсы группы нельзя передавать мимо профиля: правь строку типа работы в rules/salad-resources.json')
     prof = resource_profile(work_type)
@@ -1542,28 +1643,34 @@ def warm_decide(status: str | None, state: dict, image: str, now: float, min_lef
 
 
 def run_probe(a, MG, BR, spec: Spec, **kw) -> int:
-    """Платная проба по профилю типа работы. Тариф `low` (владелец TG 2626: только low). Нет машин (`no_machine`, $0) → повтор на `tier_fallback` ТОЛЬКО если он ≠ текущему и разрешён (`tier_refusal`); в правилах он = low, повтора нет.
+    """Платная проба по профилю типа работы. Старт — на тарифе профиля (низ лестницы). Нет машин `tier_wait_min` минут → группа гасится и создаётся новая ступенью выше (`TierLadder`, `rules/salad-resources.json`
+    → `tier_ladder`; тоже через ворота предела); на верху ждём. `a.tier_fallback=False` — без лестницы (прежний стоп `no_machine`).
     ВАЖНО: `a.tier`/`a.suffix` меняются на месте (замыкания `build_body` драйверов читают `a`)."""
-    res: dict = {}
-    rc = _run_probe_once(a, MG, BR, spec, result=res, **kw)
+    base = str(getattr(a, 'suffix', ''))
     try:
-        prof = resource_profile(spec.work_type)
-    except ProfileRefused:
-        return rc
-    if (res.get('summary') or {}).get('stopped_by') == 'no_machine' and a.apply and a.tier == prof['tier'] and prof['tier_fallback'] != a.tier and not tier_refusal(prof, prof['tier_fallback']) and getattr(a, 'tier_fallback', True):
-        why_stop = series_stop_reason()
-        if why_stop:                                                                  # T-58/3: серия остановлена — «…m» не создаём (ночь 24.11: драйверы остановленной серии пересоздали группы сами)
-            say(f'повтор «{prof["tier_fallback"]}» не делаю: {why_stop}')
-            return rc
-        say(f'нет машин на «{a.tier}» — один раз пробую «{prof["tier_fallback"]}» (профиль {spec.work_type}; выше нельзя) — группа снова через ворота предела')
-        a.tier, a.suffix = prof['tier_fallback'], f'{a.suffix}m'
-        return _run_probe_once(a, MG, BR, spec, result={}, **kw)
-    return rc
+        while True:
+            res: dict = {}
+            rc = _run_probe_once(a, MG, BR, spec, result=res, ladder_base=base, **kw)
+            s = res.get('summary') or {}
+            to = s.get('tier_up')
+            if not to:
+                return rc
+            why_stop = series_stop_reason()
+            if why_stop:                                                              # T-58/3: серия остановлена — новую группу не создаём (ночь 24.11: драйверы остановленной серии пересоздали группы сами)
+                say(f'на {to} не поднимаюсь: {why_stop}')
+                return rc
+            if not s.get('stop_verified'):
+                say(f'на {to} не поднимаюсь: остановка прежней группы не подтверждена')
+                return rc
+            grant_tier(to)
+            a.tier, a.suffix = to, tier_suffix(base, to)
+    finally:
+        revoke_tiers()
 
 
 def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep, clock=time.time, slot_check=require_slot,
                     image_check=check_image, ledger=ledger_append, wait_s: float = 2400, pull_guard: Callable[[str], PullGuard] | None = None,
-                    disk_guard: Callable[[str], DiskGuard] | None = None, result: dict | None = None,
+                    disk_guard: Callable[[str], DiskGuard] | None = None, result: dict | None = None, ladder_base: str = '',
                     gw_swap: Callable[[str, str, str], bool] | None = None, gw_take_slot: Callable[[], int] | None = None) -> int:
     """Платная проба на Salad по общему образцу. `a`: image, suffix, tier, apply, cap, probe_cap, max_min, running_min, start_min, health_min, ready_min, stall_min, stall_gb,
     job_min, out. Без `--apply` — только разбор (тело без секретов, группа НЕ создаётся)."""
@@ -1712,6 +1819,10 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
     w = Watch(t_start, price, a.probe_cap, a.cap, a.max_min, a.running_min, a.start_min, a.health_min, a.ready_min, a.stall_min, a.stall_gb)
     w.slow_window_s = float(getattr(a, 'slow_window_s', 0) or 0)
     w.slow_gb_min = float(getattr(a, 'slow_gb_min', 2.0) or 2.0)
+    ladder = None                                                      # тарифная лестница: нет машин → ступень выше (подхваченной тёплой ноде не нужна — она уже running)
+    if getattr(a, 'tier_fallback', True) and not adopt:
+        base = ladder_base or a.suffix
+        ladder = TierLadder(a.tier, price, t_start, tier_climb_check(MG, spec.card, prof, name, lambda tier: f'{spec.prefix}-{tier_suffix(base, tier)}', [a.probe_cap, a.cap]), say)
     guard = (pull_guard or PullGuard)(name) if getattr(a, 'pull_guard', True) else None      # --no-pull-guard выключает (a.pull_guard=False)
     dguard = (disk_guard or (lambda n: DiskGuard(n, min_gb_min=float((prof.get('expect') or {}).get('weights_gb_min_min') or DISK_MIN_GB_MIN))))(name) if disk_guard_wanted(a) else None
     if guard is not None:
@@ -1799,6 +1910,15 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
                 say(f'!! ТИШИНА {q_min:.0f} мин: готовых заданий нет · группа {st} · экземпляр {i0.get("state")}{pull_txt(i0)} started={i0.get("started")} ready={i0.get("ready")} '
                     f'· в очереди {len(pending)} · ≈${w.cost(t):.2f} — разбор (P-039): лог ноды, причина, решение')
                 summary['silence_alerts'] = summary.get('silence_alerts', 0) + 1
+            if ladder is not None:
+                if ladder.step(t, ins, w.run_since):
+                    summary['stopped_by'], summary['tier_up'] = 'tier_wait', ladder.to
+                    break
+                if ladder.give_up:
+                    summary['stopped_by'] = 'no_machine'
+                    break
+                if ladder.holding:
+                    w.last_cull = t                                    # машины нет — ждёт лестница, а не сторож «нода не выдана» (на верху ждём дальше)
             why, detail = w.money_time(t, ins)
             summary['cost_usd_est'] = round(w.cost(t), 3)
             if why:

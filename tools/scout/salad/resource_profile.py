@@ -69,7 +69,7 @@ def suggest(summary: dict, prof: dict | None = None) -> list[str]:
 def main(argv: list[str]) -> int:
     if argv[:1] == ['--list']:
         for wt, p in KD.load_profiles().items():
-            print(f'{wt:15} {p["card"]:24} {p["cpu"]} vCPU / {p["memory_mb"] // 1024} ГБ / {p["storage_gb"]} ГБ диск · {p["tier"]}→{p["tier_fallback"]} · {KD.basis_text(p)}')
+            print(f'{wt:15} {p["card"]:24} {p["cpu"]} vCPU / {p["memory_mb"] // 1024} ГБ / {p["storage_gb"]} ГБ диск · {"→".join(KD.allowed_tiers())} · {KD.basis_text(p)}')
         return 0
     if len(argv) == 2 and argv[0] == '--show':
         try:

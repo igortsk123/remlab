@@ -581,7 +581,7 @@ def run_auto(a, MG, BR, **kw) -> int:
     аллокатора CUDA (`KD.is_oom_error`), после остановки группы идёт ТЕМ ЖЕ образом отдельной следующей группой на первой большой карте `card_rule.large` (5090). Повтор не цепляется
     (у повторной группы `oom_retry=False`) — потолок 1 повтор на задание; счётчик `retries_oom` отдельно от `failed` (отказы), деньги повтора — из остатка потолка `--cap`.
     Повторяются ВСЕ ступени лесенки товара (`--ladder`) — в боевом наборе у товара одна ступень hd 1024. Ничего не падало по памяти / карта уже большая / нет `card_rule` — просто `run`."""
-    rc = run(a, MG, BR, **kw)
+    rc = run_tiers(a, MG, BR, **kw)
     prof_name = WORK_TYPES.get(a.model)
     if not prof_name or not getattr(a, 'oom_retry', True) or not getattr(a, 'apply', False):
         return rc
@@ -605,7 +605,7 @@ def run_auto(a, MG, BR, **kw) -> int:
     a2.card, a2.suffix, a2.oom_retry = big, f'{a.suffix}r', False
     a2.cap = max(0.05, float(a.cap) - float(summ.get('cost_usd_est') or 0))
     say(f'ПОВТОР по памяти: {len(bad)} задан. упали на «{summ.get("tier")}»-карте профиля (нехватка памяти) → одна повторная группа на {big}, потолок ${a2.cap:.2f}')
-    rc2 = run(a2, MG, BR, **kw)
+    rc2 = run_tiers(a2, MG, BR, **kw)
     sp2 = os.path.join(a2.out, f'summary-trial-{a2.model}-{a2.suffix}.json')
     s2 = json.load(open(sp2, encoding='utf-8')) if os.path.exists(sp2) else {}
     summ['retries_oom'] = {'limit': 1, 'jobs': [j.get('job_id') for j in bad], 'card': big, 'group': s2.get('group'), 'rc': rc2,
@@ -614,6 +614,30 @@ def run_auto(a, MG, BR, **kw) -> int:
     json.dump(summ, open(sp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     say('ПОВТОР по памяти: итог', json.dumps(summ['retries_oom'], ensure_ascii=False))
     return rc or rc2
+
+
+def run_tiers(a, MG, BR, **kw) -> int:
+    """`run` по тарифной лестнице (T-20261205-19): нет машин — группа погашена с `stopped_by=tier_wait` → тот же замер новой группой ступенью выше (`a.tier`/`a.suffix` меняются на месте, как в kit_driver.run_probe)."""
+    base = str(getattr(a, 'suffix', ''))
+    try:
+        while True:
+            rc = run(a, MG, BR, ladder_base=base, **kw)
+            sp = os.path.join(getattr(a, 'out', None) or '', f'summary-trial-{a.model}-{a.suffix}.json')
+            try:
+                s = json.load(open(sp, encoding='utf-8'))
+            except (OSError, ValueError):
+                return rc
+            to = s.get('tier_up')
+            if not to or not getattr(a, 'apply', False):
+                return rc
+            why_stop = KD.series_stop_reason()
+            if why_stop or not s.get('stop_verified'):
+                say(f'на {to} не поднимаюсь: {why_stop or "остановка прежней группы не подтверждена"}')
+                return rc
+            KD.grant_tier(to)
+            a.tier, a.suffix = to, KD.tier_suffix(base, to)
+    finally:
+        KD.revoke_tiers()
 
 
 def safe_print(body: dict) -> None:
@@ -651,7 +675,7 @@ class Gateway:
             return -1, {}
 
 
-def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None) -> int:
+def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '') -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
     skus = a.skus or [k for k, v in inputs.items() if isinstance(v, dict) and v.get('input_png_sha256')]      # без --skus — весь набор из inputs.json (30 товаров)
@@ -889,6 +913,11 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             say(f'!! группа не стартовала за {1 + START_RETRIES} попыток /start — гашу с проверкой')
             summary['stopped_by'] = 'start_failed'
             return 1
+        ladder = None                                     # тарифная лестница (общая, kit_driver.TierLadder): только по профилю типа работы
+        if prof_name and getattr(a, 'tier_fallback', True):
+            base = ladder_base or a.suffix
+            ladder = KD.TierLadder(a.tier, price, t_start, KD.tier_climb_check(MG, card, prof, name, lambda tier: f'trial-{a.model}-{KD.tier_suffix(base, tier)}', [a.cap]), say)
+        held_t = t_start                                  # пока машины нет и ждёт лестница, «за час не вышла в running» не считаем
         ready_at, fail_streak = None, 0
         ever_ok, last_gb, last_gb_t, last_say = False, None, None, 0.0           # видимость воркера: был ли хоть один ответ /health, рост докачки весов
         last_hc = 0.0                                                             # последний опрос /health во время задания (воркер «сломан» после фатальной ошибки CUDA)
@@ -926,7 +955,16 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                 say(f'!! предел времени {a.max_min} мин — гашу')
                 summary['stopped_by'] = 'time'
                 break
-            if run_since is None and (t - t_start) > 3600:
+            if ladder is not None:
+                if ladder.step(t, ins, run_since):
+                    summary['stopped_by'], summary['tier_up'] = 'tier_wait', ladder.to
+                    break
+                if ladder.give_up:
+                    summary['stopped_by'] = 'no_machine'
+                    break
+                if ladder.holding:
+                    held_t = t
+            if run_since is None and (t - held_t) > 3600:
                 say('!! за час нода не вышла в running — гашу (платили 0)')
                 summary['stopped_by'] = 'no_machine'
                 break
@@ -1175,7 +1213,7 @@ def main() -> int:
     ap.add_argument('--hold-after', type=int, default=0, help='пауза на тёплой ноде: после N готовых заданий (проба) не слать следующие, пока не появится файл --hold-file (разрешение партии); 0 — без паузы')
     ap.add_argument('--hold-file', default=None, help='файл-разрешение (создаёт ведущий/рабочий после «ок» по пробе); нужен вместе с --hold-after')
     ap.add_argument('--hold-max-min', type=int, default=30, help='сколько минут ждать файл-разрешение, иначе группа гасится (потолок денег --cap действует и в паузе)')
-    ap.add_argument('--tier', default='low', choices=['low', 'medium'], help='low; нет машин — повторить с medium вручную (платить не за что); batch/high запрещены (владелец TG 1456/1457)')
+    ap.add_argument('--tier', default='low', choices=['low'], help='старт на low; нет машин — выше по tier_ladder (rules/salad-resources.json); batch запрещён')
     ap.add_argument('--cap', type=float, default=2.0, help='потолок денег на ОДИН запуск (одну модель), $ — владелец TG 2064: $2 на модель, $10 на всю пробу')
     ap.add_argument('--max-min', type=int, default=180)
     ap.add_argument('--create-wait-min', type=float, default=CREATE_WAIT_MIN, help='сколько минут ждать, пока созданная группа станет stopped, прежде чем слать /start (деньги до running не идут)')

@@ -174,7 +174,7 @@ def main() -> int:
     ap.add_argument('--items', required=True, help='JSON [{"sid","path"}] — меши по порядку (первый проверяется сразу)')
     ap.add_argument('--out', required=True)
     ap.add_argument('--suffix', default=time.strftime('%m%d%H%M', time.gmtime()))
-    ap.add_argument('--tier', default='low', choices=['low', 'medium'], help='low; нет машин — ядро само пробует medium один раз; batch/high запрещены (владелец TG 1456/1457)')
+    ap.add_argument('--tier', default='low', choices=['low'], help='старт на low; нет машин — выше по tier_ladder (rules/salad-resources.json); batch запрещён')
     ap.add_argument('--cap', type=float, default=0.5, help='общий потолок денег на группу, $')
     ap.add_argument('--probe-cap', type=float, default=None, help='потолок до первого готового задания, $ (по умолчанию = --cap)')
     ap.add_argument('--max-min', type=int, default=45, help='предел минут после running')
@@ -214,6 +214,12 @@ def main() -> int:
     MG.env_from_file()
     _cid, price = KD.gpu_class(MG, CARD, a.tier)
     price_ref[0] = price
+    plain_body = spec.build_body
+
+    def body_with_price(n, c, auth):                                    # новая группа ступенью выше (tier_ladder) — оценка «уложится ли» по её цене
+        price_ref[0] = KD.gpu_class(MG, CARD, a.tier)[1] or price_ref[0]
+        return plain_body(n, c, auth)
+    spec.build_body = body_with_price
 
     def pg(group):
         return KD.PullGuard(group, max_culls=a.max_realloc)               # общий бюджет пересадок node_health подключает сам PullGuard

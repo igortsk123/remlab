@@ -237,7 +237,7 @@ def main() -> int:
     ap.add_argument('--shape-name', default='{key}.prep.glb')
     ap.add_argument('--inputs', default='')
     ap.add_argument('--out', default=os.path.expanduser('~/remlab-logs/t178-1121/salad-out'))
-    ap.add_argument('--tier', default='low', choices=['low', 'medium'], help='low; нет машин — ядро само пробует medium один раз; batch/high запрещены (владелец TG 1456/1457)')
+    ap.add_argument('--tier', default='low', choices=['low'], help='старт на low; нет машин — выше по tier_ladder (rules/salad-resources.json); batch запрещён')
     ap.add_argument('--resolution', type=int, default=DEF_RESOLUTION)
     ap.add_argument('--steps', type=int, default=DEF_STEPS)
     ap.add_argument('--seed', type=int, default=42)

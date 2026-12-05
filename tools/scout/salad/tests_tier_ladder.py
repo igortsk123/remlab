@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Тесты тарифной лестницы «нет машин → ступень выше» (T-20261205-19, владелец 05.12 TG 5372) без сети и денег: подставные Salad, шлюз и часы.
+Запуск: python3 tools/scout/salad/tests_tier_ladder.py. Ступени и ожидания — из боевого rules/salad-resources.json (low → medium → high, 30 мин, на верху ещё 240)."""
+import argparse
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.append(os.path.abspath(os.path.join(HERE, '..')))  # tools/scout — помощник временного
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('tests_tier_ladder')
+os.environ.pop('SALAD_CEILING_DIR', None)                      # ворота включает только раздел про них — на своей временной папке
+import kit_driver as KD  # noqa: E402
+
+FAILS = []
+
+
+def check(cond, msg):
+    print(('ok   ' if cond else 'FAIL ') + msg)
+    if not cond:
+        FAILS.append(msg)
+
+
+PRICES = {'low': 0.2, 'medium': 0.3, 'high': 0.45}
+TEST_PROF = {'card': 'RTX X', 'card_fallbacks': [], 'cpu': 4, 'memory_mb': 8192, 'storage_gb': 10, 'shm_mb': 1024, 'tier': 'low', 'expect': {'job_s': 600}, 'basis': 'estimate', 'basis_note': 'тест'}
+_real_profile = KD.resource_profile
+KD.resource_profile = lambda wt, path=None: TEST_PROF if wt == 'kit-test' else _real_profile(wt, path)
+KD.gpu_class = lambda MG_, name, tier, fetch=None: ('cls', PRICES.get(tier))
+
+check(KD.ladder_rules() == (['low', 'medium', 'high'], 30.0, 240.0), f'правило в одном месте: rules/salad-resources.json ({KD.ladder_rules()})')
+
+
+# ---------------------------------------------------------------- 1. одна ступень: часы подставные
+def ladder(tier, verdict=(0.3, '')):
+    log, asked = [], []
+
+    def climb(to):
+        asked.append(to)
+        return verdict
+    return KD.TierLadder(tier, PRICES[tier], 0.0, climb, log.append), log, asked
+
+
+lad, log, asked = ladder('low')
+check(not lad.step(29 * 60, [], None) and lad.holding and not asked and not log, 'low без машин 29 мин → ещё low')
+check(lad.step(30 * 60, [], None) and lad.to == 'medium', 'low без машин 30 мин → medium')
+check(log == ['Salad: на low нет машин 30 мин → medium, цена 0.2 → 0.3 долл./ч'], f'строка журнала с ценой ({log})')
+lad, log, asked = ladder('medium', (0.45, ''))
+check(lad.step(30 * 60, [{'state': 'allocating'}], None) and lad.to == 'high', 'medium без машин 30 мин (только allocating — машины ещё нет) → high')
+lad, log, asked = ladder('high')
+check(not lad.step(30 * 60, [], None) and lad.to is None and lad.holding and not lad.give_up and not asked, 'high без машин 30 мин → ждём (выше нет)')
+check('выше ступени нет — жду дальше на high' in log[-1], f'верх лестницы — строка в журнал ({log[-1]})')
+check(not lad.step(269 * 60, [], None) and not lad.give_up and lad.holding, 'high без машин 269 мин → всё ещё ждём')
+check(not lad.step(300 * 60, [], None) and lad.give_up and not lad.holding and 'гашу' in log[-1], f'не вечно: после tier_wait_min + tier_top_wait_min → гасим ({log[-1]})')
+
+lad, log, asked = ladder('low')
+check(not lad.step(20 * 60, [{'state': 'creating'}], None) and not lad.holding, 'машина на low появилась (creating) → лестница не ждёт')
+check(not lad.step(60 * 60, [{'state': 'downloading'}], None) and not asked, 'образ качается дольше 30 мин → остаёмся на low')
+check(not lad.step(61 * 60, [], None) and not lad.step(90 * 60, [], None) and asked == [], 'машину отобрали → ожидание считается заново, а не от старта')
+check(lad.step(91 * 60, [], None), '…и через 30 мин без машин — подъём')
+lad, log, asked = ladder('low')
+check(not lad.step(10 * 60, [{'state': 'running'}], None) and not lad.step(200 * 60, [], 600.0) and not asked and not lad.holding, 'машина была в running на low → остаёмся на low до конца группы')
+
+lad, log, asked = ladder('low', (0.3, 'потолок: тест'))
+check(not lad.step(30 * 60, [], None) and lad.holding and 'на medium не поднимаюсь — потолок: тест — жду дальше на low' in log[-1], f'отказ проверки → не поднимаемся, строка с причиной ({log[-1]})')
+check(not lad.step(59 * 60, [], None) and len(asked) == 1 and not lad.step(60 * 60, [], None) and len(asked) == 2, 'после отказа спрашиваем снова через те же 30 мин')
+
+
+# ---------------------------------------------------------------- 2. проверка подъёма: потолок денег по цене новой ступени и ворота предела
+class ListMG:
+    def __init__(self, groups):
+        self.groups = groups
+
+    def api(self, path, method='GET', body=None):
+        return (200, {'items': self.groups}) if path == '' else (404, {})
+
+
+def grp(name, n):
+    return {'name': name, 'current_state': {'status': 'running', 'instance_status_counts': {'running_count': n}}}
+
+
+def climb_check(caps, mg=None):
+    return KD.tier_climb_check(mg or ListMG([]), 'RTX X', TEST_PROF, 'p-t', lambda tier: KD.tier_suffix('p-t', tier), caps)
+
+
+price, why = climb_check([4.0, 1.0])('medium')
+check(price == 0.3 and not why, f'потолок позволяет: цена новой ступени {price}, отказа нет ({why!r})')
+price, why = climb_check([4.0, 0.049])('medium')                    # 600 с × 0,3 долл./ч = 0,05 долл.
+check(price == 0.3 and why.startswith('потолок:'), f'потолок денег по фактической цене medium → отказ ({why})')
+check(not climb_check([0.049])('low')[1], 'тот же потолок на цене low проходит (считаем по фактическому тарифу)')
+check('запрещён' in climb_check([4.0])('batch')[1], 'batch проверка не пропускает')
+KD.gpu_class = lambda MG_, name, tier, fetch=None: ('cls', None)
+check('цены карты' in climb_check([4.0])('medium')[1], 'нет цены на ступени → не поднимаемся')
+KD.gpu_class = lambda MG_, name, tier, fetch=None: ('cls', PRICES.get(tier))
+
+lim = KD._sc().ceiling(KD._sc().load_rules())
+with tempfile.TemporaryDirectory() as folder:
+    os.environ['SALAD_CEILING_DIR'] = folder
+    try:
+        price, why = climb_check([4.0], ListMG([grp('other', lim), grp('p-t', 1)]))('medium')
+        check(why.startswith('ворота предела:') and f'предел {lim}' in why, f'ворота предела отказали → не поднимаемся ({why})')
+        price, why = climb_check([4.0], ListMG([grp('other', lim - 1), grp('p-t', 1)]))('medium')
+        check(not why, f'старая группа гасится до создания новой — в счёт не идёт ({why!r})')
+        check(not os.path.exists(os.path.join(folder, 'salad-ceiling-reserved.json')), 'проверка перед подъёмом резерв не пишет')
+        lad = KD.TierLadder('low', 0.2, 0.0, climb_check([4.0], ListMG([grp('other', lim)])), lambda s: None)
+        check(not lad.step(30 * 60, [], None) and lad.holding, 'лестница с отказавшими воротами остаётся на low')
+    finally:
+        os.environ.pop('SALAD_CEILING_DIR', None)
+
+
+# ---------------------------------------------------------------- 3. весь драйвер run_probe: группы, тарифы, остановки
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+class MG:
+    def __init__(self):
+        self.groups, self.log, self.started = {}, [], set()   # имя → тариф; log — создания по порядку
+
+    def env_from_file(self):
+        os.environ['SALAD_API_KEY'] = 'k'
+
+    def ghcr_auth(self):
+        return {'basic': {'username': 'u', 'password': 'p'}}
+
+    def api(self, path, method='GET', body=None):
+        if path == '' and method == 'GET':
+            return 200, {'items': []}
+        if path == '' and method == 'POST':
+            self.groups[body['name']] = body['priority']
+            self.log.append((body['name'], body['priority']))
+            return 201, {}
+        if method == 'GET':
+            return (200, {'networking': {'dns': 'g.example'}}) if path[1:] in self.groups else (404, {})
+        if path.endswith("/start"):
+            self.started.add(path.split("/")[1])
+        return 202, {}
+
+
+class BR:
+    """Машину дают только на тарифе из `have`."""
+    def __init__(self, mg, have):
+        self.mg, self.have, self.stops = mg, have, []
+
+    def group_state(self, name):
+        return 200, ('running' if name in self.mg.started and name not in self.stops else 'stopped'), 1
+
+    def instances(self, name):
+        if name in self.stops or self.mg.groups.get(name) not in self.have:
+            return 200, []
+        return 200, [{'id': 'inst-0123456789', 'state': 'running', 'started': True}]
+
+    def stop_and_verify(self, name):
+        self.stops.append(name)
+        return True
+
+
+class GW:
+    def call(self, method, path, body=None, timeout=60, raw=False):
+        if path == '/health':
+            return 200, {'phase': 'ready', 'version': 'v', 'error': '', 'root_gb': 1.0}
+        if path == '/generate':
+            return 202, {}
+        return 200, {'status': 'done'}
+
+
+def make_spec():
+    def submit(gw, k, t):
+        gw.call('POST', '/generate', {})
+        return {'key': k, 'id': k, 't0': t}, {}
+    return KD.Spec(prefix='kit-ladder', card='RTX X', model='m', jobs=['a'], build_body=lambda n, c, a: KD.group_body(n, 'img@sha256:1', 'low', c, 8000, {}, a, work_type='kit-test'),
+                   submit=submit, poll=lambda gw, cur, t: ('done', {}), allow_no_worker_check=True, work_type='kit-test')
+
+
+def spec_with_tier():
+    """Боевые драйверы собирают тело с тарифом запуска (`a.tier`) — тут так же."""
+    a = argparse.Namespace(image='x@sha256:1', suffix='t', tier='low', apply=True, cap=4.0, probe_cap=1.0, max_min=600, running_min=30, start_min=20, health_min=8, ready_min=30,
+                           stall_min=5, stall_gb=0.05, job_min=0, out='', pull_guard=False)
+    sp = make_spec()
+    sp.build_body = lambda n, c, auth: KD.group_body(n, 'img@sha256:1', a.tier, c, 8000, {}, auth, work_type='kit-test')
+    return a, sp
+
+
+def drive(tmp, have, **kw):
+    a, sp = spec_with_tier()
+    a.out = os.path.join(tmp, 'out')
+    for k, v in kw.items():
+        setattr(a, k, v)
+    clock, mg = Clock(), MG()
+    br = BR(mg, have)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = KD.run_probe(a, mg, br, sp, gw_factory=lambda base, key: GW(), sleep=clock.sleep, clock=clock, slot_check=lambda: None,
+                          image_check=lambda *x, **k: (True, 'ok', 1.0), ledger=lambda rec: None)
+    summ = {}
+    for name, _ in mg.log:
+        p = os.path.join(a.out, f'summary-{name}.json')
+        if os.path.exists(p):
+            summ[name] = json.load(open(p))
+    return rc, a, mg, br, summ, out.getvalue(), (clock.t - 1000.0) / 60.0
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    rc, a, mg, br, summ, out, mins = drive(tmp, {'low'})
+    check(rc == 0 and mg.log == [('kit-ladder-t', 'low')] and a.tier == 'low', f'машины на low есть → остаёмся на low ({rc}, {mg.log})')
+
+with tempfile.TemporaryDirectory() as tmp:
+    rc, a, mg, br, summ, out, mins = drive(tmp, {'medium'})
+    check(rc == 0 and mg.log == [('kit-ladder-t', 'low'), ('kit-ladder-tm', 'medium')] and (a.tier, a.suffix) == ('medium', 'tm'), f'на low пусто → новая группа на medium, задание сделано ({rc}, {mg.log})')
+    s0 = summ.get('kit-ladder-t', {})
+    check(s0.get('stopped_by') == 'tier_wait' and s0.get('tier_up') == 'medium' and s0.get('stop_verified') and br.stops[0] == 'kit-ladder-t', f'прежняя группа погашена ДО новой ({s0.get("stopped_by")}, {br.stops})')
+    check('Salad: на low нет машин 30 мин → medium, цена 0.2 → 0.3 долл./ч' in out, 'строка подъёма в журнале драйвера')
+    check(summ.get('kit-ladder-tm', {}).get('price_usd_h') == 0.3 and 30 <= mins < 35, f'деньги считаются по цене medium; подъём через 30 мин ({mins:.1f} мин)')
+    check(bool(KD.tier_refusal(TEST_PROF, 'medium')), 'после прогона право на medium снято: руками выше low нельзя')
+
+with tempfile.TemporaryDirectory() as tmp:
+    rc, a, mg, br, summ, out, mins = drive(tmp, {'high'})
+    check(rc == 0 and [t for _, t in mg.log] == ['low', 'medium', 'high'] and mg.log[-1][0] == 'kit-ladder-th' and 60 <= mins < 70, f'low и medium пусты → high ({mg.log}, {mins:.1f} мин)')
+
+with tempfile.TemporaryDirectory() as tmp:
+    rc, a, mg, br, summ, out, mins = drive(tmp, set())
+    s2 = summ.get('kit-ladder-th', {})
+    check([t for _, t in mg.log] == ['low', 'medium', 'high'] and s2.get('stopped_by') == 'no_machine' and s2.get('stop_verified') and 'выше ступени нет — жду дальше на high' in out,
+          f'нигде нет машин → на high ждём, не по «30 мин нода не выдана» ({s2.get("stopped_by")})')
+    check(330 <= mins < 340 and len(br.stops) == 3, f'предел ожидания на верху: 30 + 30 + 270 мин, все группы погашены ({mins:.1f} мин, {br.stops})')
+
+with tempfile.TemporaryDirectory() as tmp:
+    rc, a, mg, br, summ, out, mins = drive(tmp, {'medium'}, probe_cap=0.049)
+    check(mg.log == [('kit-ladder-t', 'low')] and a.tier == 'low' and 'на medium не поднимаюсь — потолок:' in out and summ.get('kit-ladder-t', {}).get('stopped_by') == 'no_machine',
+          f'потолок денег пробы → не поднимаемся ({mg.log}, {summ.get("kit-ladder-t", {}).get("stopped_by")})')
+
+with tempfile.TemporaryDirectory() as tmp:
+    rc, a, mg, br, summ, out, mins = drive(tmp, {'medium'}, tier='medium')
+    check(rc == 3 and not mg.log and 'только лестницей' in out, f'тариф medium руками → отказ до группы ({rc})')
+
+
+# ---------------------------------------------------------------- 4. свой цикл trellis_trial ходит по той же лестнице
+sys.path.insert(0, os.path.join(HERE, 'trellis'))
+import trellis_trial as T  # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    seen, real_run = [], T.run
+
+    def fake_run(a, MG_, BR_, ladder_base='', **kw):
+        seen.append((a.tier, a.suffix, ladder_base))
+        summ = {'stopped_by': 'tier_wait', 'tier_up': 'medium', 'stop_verified': True} if a.tier == 'low' else {'stopped_by': 'done', 'stop_verified': True}
+        os.makedirs(a.out, exist_ok=True)
+        with open(os.path.join(a.out, f'summary-trial-{a.model}-{a.suffix}.json'), 'w') as f:
+            json.dump(summ, f)
+        return 0
+    T.run = fake_run
+    try:
+        a = argparse.Namespace(model='trellis2', tier='low', suffix='s', out=tmp, apply=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            T.run_tiers(a, None, None)
+    finally:
+        T.run = real_run
+    check(seen == [('low', 's', 's'), ('medium', 'sm', 's')] and bool(KD.tier_refusal(TEST_PROF, 'medium')), f'trellis_trial.run_tiers: low → medium новой группой, право потом снято ({seen})')
+
+print('\nFAILS:', FAILS or 'нет')
+sys.exit(1 if FAILS else 0)

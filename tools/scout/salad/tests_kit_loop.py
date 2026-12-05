@@ -483,7 +483,8 @@ def run_raw(tmp, spec, mg=None, br=None, gw_cls=None, tier='low', suffix='t', cl
 with tempfile.TemporaryDirectory() as tmp:                        # а) тариф batch/high — отказ ДО группы
     for bad in ('batch', 'high'):
         rc, a, out, mg, br = run_raw(tmp, make_spec('a'), tier=bad)
-        check(rc == 3 and not mg.created and 'ОТКАЗ по профилю' in out and 'запрещён' in out, f'тариф {bad}: отказ до создания группы, код 3 ({rc})')
+        why = 'запрещён' if bad == 'batch' else 'только лестницей'
+        check(rc == 3 and not mg.created and 'ОТКАЗ по профилю' in out and why in out, f'тариф {bad} руками: отказ до создания группы, код 3 ({rc})')
 with tempfile.TemporaryDirectory() as tmp:                        # б) нет типа работы / нет профиля / карта вне профиля
     sp = make_spec('a')
     sp.work_type = ''
@@ -539,7 +540,7 @@ with tempfile.TemporaryDirectory() as tmp:                        # д) в жу�
     check(rec.get('work_type') == 'kit-test' and rec.get('profile_basis') == 'по оценке' and (rec.get('profile') or {}).get('cpu') == 4 and summ.get('profile_basis') == 'по оценке',
           f'журнал и сводка: тип работы, профиль целиком, «по оценке» ({rec.get("work_type")}, {rec.get("profile_basis")})')
 
-# е) нет машин на low → medium НЕ пробуем (владелец TG 2626: только low; в TEST_PROF fallback=medium нарочно — ловит гейт allowed_tiers)
+# е) экземпляр на low ЕСТЬ (creating), но не running → тариф не поднимаем: машина выдана, ступень выше не поможет (лестница — tests_tier_ladder.py)
 class BRNoNode(BR):
     def instances(self, name):
         if self.t0 is None:
@@ -566,8 +567,8 @@ class MGNames(MG):
 with tempfile.TemporaryDirectory() as tmp:
     clock0 = Clock()
     rc, a, out, mg, br = run_raw(tmp, make_spec('a'), mg=MGNames(), br=BRNoNode(clock0), clock=clock0)
-    check(a.tier == 'low' and a.suffix == 't' and 'один раз пробую' not in out, f'нет машин на low → medium НЕ пробуем, тариф вне allowed_tiers (владелец TG 2626) ({a.tier}, {a.suffix})')
-    check(len(mg.names) == 1, f'создана одна группа: low, без повтора на medium ({sorted(mg.names)})')
+    check(a.tier == 'low' and a.suffix == 't' and '→ medium' not in out, f'машина на low выдана (creating) → тариф не поднимаем ({a.tier}, {a.suffix})')
+    check(len(mg.names) == 1, f'создана одна группа: low ({sorted(mg.names)})')
 
 class DiskSlowGW(GW):
     """Фаза weights: папка растёт 0,5 ГБ/мин — ниже нормы 2,0 (DiskGuard), но выше «стоит» (Watch.stall)."""
@@ -785,7 +786,7 @@ class DeployBR(BR):
         return True
 
 
-def drive_deploy(tmp, delays, rules, running_min=30, refuse_second=None, stop_ok=True):
+def drive_deploy(tmp, delays, rules, running_min=30, refuse_second=None, stop_ok=True, ladder=True):
     clock = Clock()
     mg, br = MG(), DeployBR(clock, delays)
     KD.gpu_class = lambda MG_, name, tier, fetch=None: ('cls', 0.6)
@@ -803,7 +804,7 @@ def drive_deploy(tmp, delays, rules, running_min=30, refuse_second=None, stop_ok
     real_rules = KD.salad_rules
     KD.salad_rules = lambda key: rules if key == 'deploy_guard' else real_rules(key)
     a = argparse.Namespace(image='x@sha256:1', suffix='t', tier='low', apply=True, cap=4.0, probe_cap=1.0, max_min=600, running_min=running_min, start_min=20, health_min=8, ready_min=30,
-                           stall_min=5, stall_gb=0.05, job_min=0, out=os.path.join(tmp, 'out'), pull_guard=False)
+                           stall_min=5, stall_gb=0.05, job_min=0, out=os.path.join(tmp, 'out'), pull_guard=False, tier_fallback=ladder)
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
@@ -824,12 +825,12 @@ with tempfile.TemporaryDirectory() as tmp:
     check(sm.get('deploy_waits_min') == [15.0] and 'deploying, Salad не выдал машину' in out, f'в итоге и журнале видно, сколько ждали ({sm.get("deploy_waits_min")})')
 
 with tempfile.TemporaryDirectory() as tmp:
-    rc, sm, out, br = drive_deploy(tmp, [40 * 60, 40 * 60, 40 * 60], {'after_min': 15, 'max_restarts': 1})
+    rc, sm, out, br = drive_deploy(tmp, [40 * 60, 40 * 60, 40 * 60], {'after_min': 15, 'max_restarts': 1}, ladder=False)      # лестница выключена: проверяем только deploy_guard
     check(sm.get('deploy_restarts') == 1 and sm.get('stopped_by') == 'no_machine' and br.starts == 2 and sm.get('stop_verified'),
           f'цикл: max_restarts 1 — одно пересоздание, дальше обычный no_machine от второго старта, группа погашена ({sm.get("stopped_by")}, стартов {br.starts})')
 
 with tempfile.TemporaryDirectory() as tmp:
-    rc, sm, out, br = drive_deploy(tmp, [40 * 60], {'after_min': 0, 'max_restarts': 2})
+    rc, sm, out, br = drive_deploy(tmp, [40 * 60], {'after_min': 0, 'max_restarts': 2}, ladder=False)
     check('deploy_restarts' not in sm and sm.get('stopped_by') == 'no_machine' and br.starts == 1, 'цикл: сторож выключен (after_min 0) — как раньше, no_machine без пересозданий')
 
 with tempfile.TemporaryDirectory() as tmp:

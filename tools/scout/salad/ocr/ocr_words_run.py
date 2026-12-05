@@ -27,7 +27,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..', '..', 'render_gpu'))
 sys.path.insert(0, os.path.join(SALAD, 'pose'))
 import kit_driver as KD  # noqa: E402
 import kit_worker as KW  # noqa: E402
-import pose_trial as PT  # noqa: E402
 from kit_driver import say  # noqa: E402
 
 WORK_TYPE = 'cpu_stage'                       # профиль ресурсов rules/salad-resources.json: 4 vCPU / 8 ГБ, тариф low (замер T-189/1). Драйвер Salad создаёт группы только с картой — берём самую дешёвую из профиля (GTX 1650), её CUDA образ не использует
@@ -261,7 +260,7 @@ def main() -> int:
     ap.add_argument('--probe-from', default='', help='проба: взять --probe-n УЖЕ посчитанных листов из этого words_flags.json и сверить результат ноды (words/found/n_lines точно, conf ±0,01)')
     ap.add_argument('--probe-n', type=int, default=10)
     ap.add_argument('--out', default=os.path.expanduser('~/remlab-logs/t176/ocr-salad/out'))
-    ap.add_argument('--tier', default='low', choices=['low'], help='ТОЛЬКО low (владелец TG 2626)')
+    ap.add_argument('--tier', default='low', choices=['low'], help='старт на low; нет машин — выше по tier_ladder (rules/salad-resources.json)')
     ap.add_argument('--probe-cap', type=float, default=0.3, help='потолок денег, пока не готово первое задание, $')
     ap.add_argument('--cap', type=float, default=0.5, help='потолок на ЭТУ ноду, $ (на весь пакет ≤$5: cap × число нод)')
     ap.add_argument('--max-min', type=int, default=100, help='жизнь группы, мин (пакет ≤2 ч)')
@@ -306,15 +305,7 @@ def main() -> int:
 
 
 def PT_run(a, MG, BR, todo, expect, rules) -> int:                    # noqa: N802
-    rc = KD.run_probe(a, MG, BR, make_spec(a, todo, expect, rules))
-    try:
-        stopped = json.load(open(os.path.join(a.out, f'summary-{PREFIX}-{a.suffix}.json'), encoding='utf-8')).get('stopped_by') or ''
-    except (OSError, ValueError):
-        stopped = ''
-    nxt = PT.fallback_tier(a.tier, stopped)
-    if nxt:
-        say(f'нет машин на тарифе {a.tier}; выше low не поднимаем (правило владельца 24.11, TG 2626) — стоп, строкой ведущему')
-    return rc
+    return KD.run_probe(a, MG, BR, make_spec(a, todo, expect, rules))   # нет машин → ступень выше решает общее ядро (tier_ladder)
 
 
 if __name__ == '__main__':

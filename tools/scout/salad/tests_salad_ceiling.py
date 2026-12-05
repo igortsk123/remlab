@@ -415,25 +415,31 @@ mg_s2 = ListMG([stopped('w2b-0b7c85')])
 code, resp, n = KD.api_retry(mg_s2, '/w2b-0b7c85/start', 'POST', None, 'w2b-0b7c85', say, lambda x: None)
 ok(code == KD.CEILING_REFUSED and ('POST', '/w2b-0b7c85/start') not in mg_s2.calls, 'api_retry: /start при метке серии → отказ')
 
-# 5. повтор на запасной тариф (run_probe) — при метке серии не делается; без метки — идёт и снова через ворота
+# 5. подъём тарифа (run_probe, лестница) — при метке серии новая группа не создаётся; без метки — идёт
 calls_once = []
-real_once, real_prof, real_tr = KD._run_probe_once, KD.resource_profile, KD.tier_refusal
-KD._run_probe_once = lambda a_, MG_, BR_, spec_, result=None, **kw: (calls_once.append(a_.suffix), result.update({'summary': {'stopped_by': 'no_machine'}}), 1)[2]
-KD.resource_profile = lambda wt, path=None: {'tier': 'low', 'tier_fallback': 'medium'}
-KD.tier_refusal = lambda prof_, tier_: None
+real_once = KD._run_probe_once
+
+
+def fake_once(a_, MG_, BR_, spec_, result=None, **kw):
+    calls_once.append(a_.suffix)
+    result['summary'] = {'stopped_by': 'tier_wait', 'stop_verified': True, **({'tier_up': 'medium'} if a_.tier == 'low' else {})}
+    return 1
+
+
+KD._run_probe_once = fake_once
 try:
     a_ = argparse.Namespace(apply=True, tier='low', suffix='s1')
     with contextlib.redirect_stdout(io.StringIO()) as out_m:
         rc_m = KD.run_probe(a_, None, None, argparse.Namespace(work_type='x'))
-    ok(rc_m == 1 and calls_once == ['s1'] and a_.suffix == 's1' and 'повтор' in out_m.getvalue(), f'run_probe: серия остановлена → повтор «…m» не создаётся (вызовы {calls_once})')
+    ok(rc_m == 1 and calls_once == ['s1'] and a_.suffix == 's1' and 'не поднимаюсь' in out_m.getvalue(), f'run_probe: серия остановлена → группа «…m» не создаётся (вызовы {calls_once})')
     mod.bind_series('')
     calls_once.clear()
     a_ = argparse.Namespace(apply=True, tier='low', suffix='s1')
     with contextlib.redirect_stdout(io.StringIO()) as out_m:
         KD.run_probe(a_, None, None, argparse.Namespace(work_type='x'))
-    ok(calls_once == ['s1', 's1m'], f'run_probe: серии нет — повтор идёт (проверка, что стоп-тест не пустой): {calls_once}')
+    ok(calls_once == ['s1', 's1m'] and a_.tier == 'medium', f'run_probe: серии нет — подъём идёт (проверка, что стоп-тест не пустой): {calls_once}')
 finally:
-    KD._run_probe_once, KD.resource_profile, KD.tier_refusal = real_once, real_prof, real_tr
+    KD._run_probe_once = real_once
     mod.bind_series('')
 
 # 6. пересоздание «…m» при 10 живых → отказ (предел — те же ворота), при 9 — можно

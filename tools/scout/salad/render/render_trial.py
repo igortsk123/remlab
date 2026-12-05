@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..', '..', 'render_gpu'))
 sys.path.insert(0, os.path.join(SALAD, 'pose'))
 import kit_driver as KD  # noqa: E402
 import kit_worker as KW  # noqa: E402
-import pose_trial as PT  # noqa: E402  — общие куски пакетной пробы: безопасная распаковка, правило тарифа
+import pose_trial as PT  # noqa: E402  — общие куски пакетной пробы: безопасная распаковка
 import worker_render as WR  # noqa: E402
 from kit_driver import Gateway, say  # noqa: E402
 
@@ -161,21 +161,8 @@ def make_spec(a) -> KD.Spec:
                    worker_file=WORKER)
 
 
-def stopped_by(a) -> str:
-    try:
-        return json.load(open(os.path.join(a.out, f'summary-{PREFIX}-{a.suffix}.json'), encoding='utf-8')).get('stopped_by') or ''
-    except (OSError, ValueError):
-        return ''
-
-
 def run(a, MG, BR, **kw) -> int:
-    rc = KD.run_probe(a, MG, BR, make_spec(a), **kw)
-    nxt = PT.fallback_tier(a.tier, stopped_by(a))                # правило владельца: low → medium только при no_machine; выше не поднимаем
-    if nxt:
-        say(f'нет машин на тарифе {a.tier} — переход на {nxt} (выше не поднимаем, правило владельца)')
-        a.tier, a.suffix = nxt, a.suffix + 'm'
-        rc = KD.run_probe(a, MG, BR, make_spec(a), **kw)
-    return rc
+    return KD.run_probe(a, MG, BR, make_spec(a), **kw)          # нет машин → ступень выше решает общее ядро (tier_ladder в rules/salad-resources.json)
 
 
 def main() -> int:
@@ -187,7 +174,7 @@ def main() -> int:
     ap.add_argument('--glb-dir', default=os.path.expanduser('~/remlab-logs/t178-forms-1122/forms-out'))
     ap.add_argument('--glb-name', default='{sku}-hd.glb')
     ap.add_argument('--out', default=os.path.expanduser('~/remlab-logs/t184-1122/render-out'))
-    ap.add_argument('--tier', default='low', choices=['low', 'medium'], help='low; нет машин → medium (автоматически); batch и high запрещены правилом владельца 22.11')
+    ap.add_argument('--tier', default='low', choices=['low'], help='старт на low; нет машин — выше по tier_ladder (rules/salad-resources.json); batch запрещён')
     ap.add_argument('--procs', type=int, default=r['procs'], help='форм одновременно на ноде')
     ap.add_argument('--threads', type=int, default=r['threads'], help='потоков процессора на одну форму (разбор сцены)')
     ap.add_argument('--samples', type=int, default=r['samples'], help='как у нашего локального счёта (forms_render --samples по умолчанию)')
