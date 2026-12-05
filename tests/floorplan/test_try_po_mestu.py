@@ -3,6 +3,7 @@
 Снимок — заглушка из `test_try_polnyj` плюс замер по заданной привязке; `overlay_po_poisku.py` настоящий. Проверяется стык: план проверок тот же, что в первый раз (повторно не
 чистится), мерится план поиска (до подтяжки), меняется только замер; числа 2б/2в не зовутся; результат первого прохода не перетирается; выключатель ВЫКЛ или поиска нет — `col` не тронут; любой сбой — прежние проверки."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -132,22 +133,40 @@ def _stena(n, klass):
     return {'стена': n, 'класс': klass, 'длина_px': 100.0, 'длина_м': 3.0}
 
 
+# Настоящий storozh — своим процессом, как прочие его тесты в CI: модули чужих папок, которых в репо нет, — пустые (их `finish` не зовёт), words_on_sheet — замороженная копия репо.
+_ZVONKI = """import json, sys, types
+for name in ('nc_eval', 'vetka_a_eval', 'vetka_a_cmp_bd'):
+    sys.modules[name] = types.ModuleType(name)
+sys.path.insert(0, sys.argv[1])
+import storozh
+assert storozh.__file__.startswith(sys.argv[1]), storozh.__file__
+d = json.load(sys.stdin)
+print(json.dumps([storozh.finish({'класс': 'А'}, [], [], 'легло', rules=d['rules'], ov=ov)['звонки'] for ov in d['ov']]))
+"""
+
+
+def _storozh_finish(rules, ovs) -> list:
+    """→ списки звонков `storozh.finish` по каждому замеру наложения."""
+    env = dict(os.environ, VORONKA_DIR=str(ROOT / 'tools' / 'scout' / 'salad' / 'ocr' / 'frozen'), PYTHONDONTWRITEBYTECODE='1')
+    env.pop('SB_RULES', None)
+    r = subprocess.run([sys.executable, '-c', _ZVONKI, str(ROOT / 'tools' / 'floorplan' / 'etazhi')], input=json.dumps({'rules': rules, 'ov': ovs}), env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-2000:]
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
 @pytest.mark.parametrize('bylo,stalo,zvonok', [
     ('выдуманная', 'на линии', True),        # 027: первый проход звонил «Ст» — звонок остаётся, хотя по найденному месту стены на линиях
     ('на линии', 'выдуманная', False),       # 065: в первый раз «Ст» не было — по найденному месту новый не ставится
 ])
 def test_st_storozha_iz_pervogo_prohoda(bylo, stalo, zvonok):
-    sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
-    import storozh
     rules = {'walls_fail': {'mode': 'on', 'feature': 'Ст', 'statuses': ['легло'], 'fabricated_share_min': 0.15, 'extra_m_min': 8.0, 'on_line_min': 0.6},
              'overlay_fail': {'enabled': True, 'feature': 'Нал', 'fail_statuses': ['не легло']}}
     novyj = {'overlay_status': 'легло', 'на_линии': 0.9, 'стены': [_stena('w1', stalo), _stena('w2', 'на линии')]}
     pervyj = {'overlay_status': 'легло', 'на_линии': 0.9, 'стены': [_stena('w1', bylo), _stena('w2', 'на линии')]}
-    g = storozh.finish({'класс': 'А'}, [], [], 'легло', rules=rules, ov=dict(novyj, ст_по=pervyj))
-    assert ('Ст' in g['звонки']) is zvonok, g
-    assert ('Ст' in storozh.finish({'класс': 'А'}, [], [], 'легло', rules=rules, ov=novyj)['звонки']) is (stalo == 'выдуманная')    # без ключа — как было
-    g = storozh.finish({'класс': 'А'}, [], [], 'легло', rules=rules, ov=dict(novyj, ст_по=dict(pervyj, overlay_status='не легло')))
-    assert 'Ст' not in g['звонки']                                                           # в первый раз план не лёг — «Ст» тогда не считался
+    s_pervym, bez_klyucha, ne_leglo = _storozh_finish(rules, [dict(novyj, ст_по=pervyj), novyj, dict(novyj, ст_по=dict(pervyj, overlay_status='не легло'))])
+    assert ('Ст' in s_pervym) is zvonok, s_pervym
+    assert ('Ст' in bez_klyucha) is (stalo == 'выдуманная')    # без ключа — как было
+    assert 'Ст' not in ne_leglo                               # в первый раз план не лёг — «Ст» тогда не считался
 
 
 # ── выключатель и подстановка в итог ──────────────────────────────────────────────────────────────────────────
