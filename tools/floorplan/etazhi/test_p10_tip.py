@@ -155,6 +155,26 @@ a, ta, b, tb_, q = p10((5, 3, 7, 4), 2.0, 'balcony', OFF)
 check('K3 −КОНТРОЛЬ: без ключа в полосе — «нет малых безымянных комнат вне нормы»', a is True and ta == 'нет малых безымянных комнат вне нормы', ta)
 check('K4 −КОНТРОЛЬ: f10 без деталей → None, как раньше', S.f10({}) == (None, 'нет комнат с цифрой листа') and S.f10s({})[0] is None)
 
+# --- «Помещение N»: безымянная лишняя только без своей подписи внутри контура (T-20261204-68) ---
+def p10_tochka(name, tochka):
+    """малая комната 5..9 × 3..4 (4 м²), её цифра 2,0 стоит в точке tochka → (П10, текст, подпись внутри)"""
+    pl = flat((5, 3, 9, 4), name)
+    rooms = S.get_rooms(pl, 1.0)
+    _p7, _r7, det = S.f7g(pl, rooms, 1.0, BASE + [Lab(tochka[0], tochka[1], 2.0, None)], T)
+    a, ta = S.f10(det)
+    return a, ta, [r['внутри'] for r in det['rr'] if r['j'] == 3]
+
+
+VNUTRI, SNARUZHI = (7.0, 3.5), (7.0, 4.1)                  # вторая — в 0,1 м за краем: в допуске привязки 0,15, но не внутри
+for nm in ('Помещение 4', 'Помещение', 'помещение 12'):
+    a, ta, v = p10_tochka(nm, VNUTRI)
+    check('P1 «%s» со своей подписью внутри контура → П10 не звонит' % nm, v == [True] and a is True, ta)
+    a, ta, v = p10_tochka(nm, SNARUZHI)
+    check('P2 −КОНТРОЛЬ: «%s», подпись отнесена по допуску (снаружи контура) → П10 звонит' % nm, v == [False] and a is False and nm in ta, '%s %s' % (v, ta))
+for nm in ('Комната 4', '4'):
+    a, ta, v = p10_tochka(nm, VNUTRI)
+    check('P3 −КОНТРОЛЬ: «%s» с подписью внутри → П10 звонит, как был' % nm, v == [True] and a is False, ta)
+
 print('ИТОГ: %d проверок, красных %d' % (n, len(fails)))
 
 

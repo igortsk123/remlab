@@ -307,6 +307,7 @@ OUTLINE_PAD = 0.5                            # T-98/13: подпись даль�
 AREA_TOL = 0.15                              # T-98/13: площадь ответа против цифры листа
 EXTRA_MIN, EXTRA_INSIDE, EXTRA_PAD = 0.8, 0.7, 0.25   # T-98/13: лишняя стена — отрезок ≥ 0,8 м, ≥ 70 % длины внутри одной комнаты глубже 0,25 м
 ROOM_N = re.compile(r'^\s*(комната|помещение)(\s+\d+)?\s*$', re.I)       # T-try-E8: «Помещение N» (без окна, правило по проёмам neutral_names) — тоже нейтральное имя, не догадка
+POMESHCHENIE_N = re.compile(r'^\s*помещение(\s+\d+)?\s*$', re.I)
 
 
 def open_pairs(plan, rooms, k):
@@ -553,7 +554,8 @@ def room_ratios(plan, rooms, k, labels_own, T):
         ref = rooms[j]['area'] if rooms[j]['area'] is not None else ia[j]
         lb = min(vs, key=lambda t: abs(t[2] - ref))
         if lb[2] > 0:
-            out.append({'j': j, 'имя': rooms[j]['name'], 'цифра': lb[2], 'а': ia[j] / lb[2], 'тип': getattr(lb, 'typ', None)})      # тип — от читателя подписей (ru_eval.Lab), шаг Б
+            vnutri = rooms[j]['geom'].contains(Point(T['ax'] * lb[0] + T['bx'], T['ay'] * lb[1] + T['by']))      # строго внутри, без допуска привязки (П10, «Помещение N»)
+            out.append({'j': j, 'имя': rooms[j]['name'], 'цифра': lb[2], 'а': ia[j] / lb[2], 'тип': getattr(lb, 'typ', None), 'внутри': vnutri})      # тип — от читателя подписей (ru_eval.Lab), шаг Б
     return out
 
 
@@ -704,8 +706,11 @@ def f10(det):
 
 
 def _p10_cand(det, c):
-    """П10: малые безымянные комнаты с цифрой листа (имя без букв или «Комната N», не балкон по имени, цифра ≤ p10.max_label_m2)."""
-    return [r for r in det['rr'] if (not any(ch.isalpha() for ch in r['имя']) or ROOM_N.match(r['имя'])) and not is_balcony(r['имя']) and r['цифра'] <= c['max_label_m2']]
+    """П10: малые безымянные комнаты с цифрой листа (имя без букв или «Комната N», не балкон по имени, цифра ≤ p10.max_label_m2).
+    «Помещение N» — безымянная лишняя, только если её подпись листа НЕ лежит внутри контура (отнесена по допуску — чужая). Своя подпись внутри — это кладовая, шкаф или лоджия
+    с листа, не выдуманная комната (T-20261204-68, 05.12: из семи таких звонков шесть были на настоящих помещениях)."""
+    return [r for r in det['rr'] if (not any(ch.isalpha() for ch in r['имя']) or ROOM_N.match(r['имя'])) and not (POMESHCHENIE_N.match(r['имя']) and r.get('внутри'))
+            and not is_balcony(r['имя']) and r['цифра'] <= c['max_label_m2']]
 
 
 def _p10_typ(r):
@@ -1040,12 +1045,17 @@ def finish(res, bad, info, overlay, rules=None, ov=None):
     # T-171 задача 2 (Fable otvet-33): при «легло» числа наложения могут врать «всё лежит» — стены ответа не на листе: выдуманных стен ≥ 15 % длины, или «лишнего» ≥ 8 м, или «на линии» < 0,60.
     # mode: off — не считается; shadow («в тени» до субботы) — считается и пишется в guard.json (`тень_стены`), в исход НЕ идёт; on — жёсткий звонок `feature`. Числа — storozh_rules.json (walls_fail).
     wf = (rules or RULES).get('walls_fail') or {}
-    walls = (ov or {}).get('стены')
-    if wf.get('mode') in ('on', 'shadow') and overlay in wf.get('statuses', ['легло']) and walls is not None:
+    # T-20261204-68 Б2 (совет 235 § 2): «Ст» — проверка формы, не места. Повтор по найденному положению кладёт в ov['ст_по'] замер ПЕРВОГО прохода — «Ст» судится только по нему
+    # (статус, стены, числа 2б/2в — все с одного, исходного листа). Ключа нет — как было.
+    st_po = (ov or {}).get('ст_по')
+    st_ov, st_status = (ov, overlay) if st_po is None else (st_po, st_po.get('overlay_status'))
+    walls = (st_ov or {}).get('стены')
+    if wf.get('mode') in ('on', 'shadow') and st_status in wf.get('statuses', ['легло']) and walls is not None:
+        line = (st_ov or {}).get('на_линии')
         tot = sum(w['длина_px'] for w in walls)
         fab = [w for w in walls if w['класс'] == 'выдуманная']
-        extra = (ov or {}).get('лишнее_м')
-        e2 = (ov or {}).get('ext2b')
+        extra = (st_ov or {}).get('лишнее_м')
+        e2 = (st_ov or {}).get('ext2b')
         pl = wf.get('pale_line') or {}
         if pl.get('enabled') and e2 and fab:                      # T-ЦП круг 2б (б): «бледная линия» — выдуманная стена, у которой вдоль оси есть чернила темнее местной бумаги → не выдуманная, не «лишнее»
             ex = {w['стена']: w for w in e2.get('стены', [])}
@@ -1056,7 +1066,7 @@ def finish(res, bad, info, overlay, rules=None, ov=None):
                     extra = max(0.0, extra - sum(ex[w['стена']]['длина_м'] for w in pale))
         wcls = {w['стена']: w['класс'] for w in walls}
         wn = wf.get('windows') or {}
-        e3 = (ov or {}).get('ext2c')
+        e3 = (st_ov or {}).get('ext2c')
         win_on = bool(wn.get('enabled') and e3)
         if win_on:                                                # T-ЦП круг 2в (Fable otvet-37): участки стены, где в САМОМ ОТВЕТЕ стоит окно, — не в «выдуманные», не в долю «на линии» (общее правило, без порога)
             ex3 = {w['стена']: w for w in e3.get('стены', [])}

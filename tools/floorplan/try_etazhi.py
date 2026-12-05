@@ -2757,7 +2757,8 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
     Повторный проход: если `plan-clean.json` — наш же прошлый выход (sha в журнале), берём вход из копии, а не тянем второй раз.
     Поиск формы (T-20261202-34-vliv, план § 17 п. 1; `rules/vypryamlenie.json#vkl_poisk_formy`, vyp_switch — свой файл правил для теста/мерки): ВКЛ и найденное положение лучше на `poisk_prirost_ball` —
     шаг 1 идёт на листе, выправленном найденной гомографией (`vypryamlenie.poisk_dlya_shaga1`, одна точка решения), привязка — `fit-poisk.json` рядом; ВЫКЛ/не лучше/сбой — как раньше.
-    Оба выключателя ВЫКЛ — НИЧЕГО не читает и не пишет. Сбой — строка в журнал и None (план как есть). → {'stroka', 'svodka'} или None."""
+    Оба выключателя ВЫКЛ — НИЧЕГО не читает и не пишет. Сбой — строка в журнал и None (план как есть). → {'stroka', 'svodka'} (положение поиска принято — ещё
+    'mesto': {'plan' до подтяжки, 'sheet2', 'fit'}, для `proverki_po_mestu`) или None."""
     on_a, on_b = podtyazhka_vkl(switch)
     if not (on_a or on_b):
         return None
@@ -2873,7 +2874,10 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
                     log('подтяжка стен: %s' % why)
             why = nalozhenie_poisk(ctx, pc, poisk)          # overlay.png / ink.json / overlay.json — тоже по найденному положению (дефект ч. 1, директор 08:58)
             log('подтяжка стен: %s' % (why or 'кадр наложения, мерки и статус пересчитаны по найденному положению'))
-        return {'stroka': stroka, 'svodka': zh['svodka']}
+        mesto = {}
+        if poisk:                                           # для `proverki_po_mestu`: план ДО подтяжки (под него искали место), выправленный лист и привязка
+            mesto = {'mesto': {'plan': str(bak if plan2 is not plan else pc), 'sheet2': str(poisk.get('sheet2') or ''), 'fit': poisk.get('fit_g2')}}
+        return {'stroka': stroka, 'svodka': zh['svodka'], **mesto}
     except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
         if type(e).__name__ == 'TolkoSalad':           # отказ сторожа пачки в дочернем процессе — не «шаг не вышел»
             raise
@@ -2937,6 +2941,43 @@ def nalozhenie_poisk(ctx, pc: Path, poisk: dict) -> str | None:
         return 'наложение по найденному положению: %s: %s' % (type(e).__name__, str(e)[:160])
 
 
+PO_MESTU_RULES = HERE.parent / 'scout' / 'rules' / 'try-po-mestu.json'
+
+
+def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = None) -> None:
+    """T-20261204-68 Б2 (совет 230): все проверки, зависящие от места, читают статус той привязки, по которой показан план. Только при принятом поиске формы
+    (`pt['mesto']` из `podtyazhka_sten`): сторож («Нал», ворота П1–П3, «Ст», флажок площади — `try_polnyj.po_mestu`, план тот же, что в первый раз) повторяется по найденному
+    положению: мерится план до подтяжки, под который искали место, и **только если по нему «легло»** (`try_polnyj.mesto_podtverzhdeno`, T-20261205-01; иначе остаётся вердикт первого прохода)
+    `col['guard']`, `col['overlay']`, `col['verdict']` заменяются — их берут `human_guard` и `celostnost_plana`. Шаги не переставлены. Выключатель
+    `try-po-mestu.json#po_mestu.enabled` ВЫКЛ или поиска нет — ничего не читает, не пишет и `col` не трогает. Любой сбой — строка в журнал, проверки первого прохода остаются.
+    Модули проверок в снимке не те, что в репо (`try_polnyj.snimok_ne_repo`, совет 237 § 3) — СТОП строкой в журнал: повтор не делается, а не считается старым кодом."""
+    mesto = (pt or {}).get('mesto')
+    if not mesto:
+        return
+    try:
+        if json.loads(Path(switch or PO_MESTU_RULES).read_text(encoding='utf-8'))['po_mestu'].get('enabled') is not True:
+            return
+        import try_polnyj
+        raznye = try_polnyj.snimok_ne_repo(ctx.vdir)
+        if raznye:
+            log('проверки по найденному положению: СТОП — снимок %s ≠ репо (%s): повтор не делается, остаются прежние; нужен свежий снимок' % (Path(ctx.vdir).name, ', '.join(raznye)))
+            return
+        with zamer(ctx, 'po_mestu'):
+            r = try_polnyj.po_mestu(ctx, mesto['plan'], mesto['sheet2'], mesto['fit'])
+        if isinstance(r, str):
+            log('проверки по найденному положению: %s — остаются прежние' % r)
+            return
+        if not try_polnyj.mesto_podtverzhdeno(r['overlay']):               # ворота (паспорт поиска, лист 009): место не подтверждено — вердикт первого прохода
+            log('приёмка поиска формы: принят, но по найденному положению место «%s», не «легло» — остаётся вердикт первого прохода «%s» (по месту было бы «%s»), проверить глазом' % (
+                r['overlay'].get('overlay_status'), col.get('verdict'), r['verdict']))
+            return
+        log('проверки по найденному положению: место «%s» → «%s», ярлык «%s» → «%s»' % (
+            (col.get('overlay') or {}).get('overlay_status'), r['overlay'].get('overlay_status'), col.get('verdict'), r['verdict']))
+        col.update(guard=r['guard'], overlay=r['overlay'], verdict=r['verdict'])
+    except Exception as e:  # noqa: BLE001 — повтор проверок не роняет задание
+        log('проверки по найденному положению: сбой %s: %s — остаются прежние' % (type(e).__name__, str(e)[:160]))
+
+
 def izgib_lista_pole(pt: dict | None) -> dict | None:
     """признак листа «изгиб» (владелец TG 3149: изгиб не лечим, нужна детекция; подсказку человеку — после макета) из сводки подтяжки `podtyazhka_sten`
     → поле итога `etazhi.izgib` {sten — стен легло только по кускам, progibCm — наибольший прогиб дуги, est — изгиб по порогам podtyazhka.json izgib_*;
@@ -2981,6 +3022,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         pl = proemy_po_listu(ctx, col, ruki, l5)        # арка ≠ дверь, сторона открывания, сторож балкона (T-20261202-1; выключатели proemy_lista.json) — после толщины, ДО подтяжки
     with zamer(ctx, 'podtyazhka'):
         pt = podtyazhka_sten(ctx, col, ruki)            # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям); поиск формы — свой замер внутри
+    proverki_po_mestu(ctx, col, pt)                     # поиск принят — проверки, зависящие от места, заново по найденному положению (Б2; выключатель try-po-mestu.json ВЫКЛ)
     with zamer(ctx, 'okna_po_ryadu'):
         okna_po_ryadu(ctx, col, ruki)                   # ширины окон к типовым, края ≤ 15 см от листа (T-20261203-14m; выключатель rules/okna_tipovye.json)
     with zamer(ctx, 'perehodnik'):

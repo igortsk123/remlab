@@ -1,5 +1,5 @@
 """Статус наложения зовёт тот же сторож «план стянут в точку», что и подтяжка (T-20261204-52, совет 218 § 2; урок N05: масштаб 0,0026 px/см, остаток 0, доля 1,0 — «легло» 43 из 43).
-Под выключателем `guard_privyazka`, по умолчанию ВЫКЛ. Синтетика; подгонка подменена записью готовых файлов, копии модулей снимка."""
+Под выключателем `guard_privyazka`, в репозитории ВКЛ с 05.12 (пачка «место», T-20261204-68; откат — false). Синтетика; подгонка подменена записью готовых файлов, копии модулей снимка."""
 import csv
 import json
 import sys
@@ -21,6 +21,7 @@ import privyazka as PV  # noqa: E402
 
 CFG = json.loads((SNAP / 'overlay_status_config.json').read_text(encoding='utf-8'))
 VKL = dict(CFG, guard_privyazka=True)
+VYKL = dict(CFG, guard_privyazka=False)
 PLAN = {'units': 'cm', 'levels': [{'id': 'l1', 'walls': [{'id': 'a', 'from': [0, 0], 'to': [900, 0]}, {'id': 'b', 'from': [900, 0], 'to': [900, 800]}], 'rooms': [], 'openings': []}]}
 TOCHKA = {'found': 'frame', 'scale_px_per_unit_cm': 0.00261, 'shift_px': [67.3, 751.2], 'residual_mean_px_capped': 0.0, 'residual_median_px': 0.0, 'inliers_share_le_3px': 1.0,
           'flipy': False, 'sheet_px': [552, 760], 'rot_deg': 0.0, 'rot_center_cm': None}                                  # числа N05
@@ -47,15 +48,15 @@ def _zamer(tmp_path, monkeypatch, fit, cfg):
     return OV._measure_once(str(tmp_path / 'plan.json'), str(tmp_path / 'list.png'), str(tmp_path / 'out'), cfg)
 
 
-def test_vyklyuchatel_po_umolchaniyu_vykl():
-    assert CFG['guard_privyazka'] is False
+def test_vyklyuchatel_v_repozitorii_vkl():
+    assert CFG['guard_privyazka'] is True and CFG['_why_guard']
 
 
 def test_vykl_tochka_kak_ranshe(tmp_path, monkeypatch):
-    m = _zamer(tmp_path, monkeypatch, TOCHKA, CFG)
+    m = _zamer(tmp_path, monkeypatch, TOCHKA, VYKL)
     bez_klyucha = {k: v for k, v in CFG.items() if k not in ('guard_privyazka', '_why_guard')}                              # настройки до правки
-    assert 'привязка_вырождена' not in m and OV.column(m, CFG)['overlay_status'] == 'легло'
-    assert json.dumps(OV.column(m, CFG), ensure_ascii=False) == json.dumps(OV.column(_zamer(tmp_path, monkeypatch, TOCHKA, bez_klyucha), bez_klyucha), ensure_ascii=False)
+    assert 'привязка_вырождена' not in m and OV.column(m, VYKL)['overlay_status'] == 'легло'
+    assert json.dumps(OV.column(m, VYKL), ensure_ascii=False) == json.dumps(OV.column(_zamer(tmp_path, monkeypatch, TOCHKA, bez_klyucha), bez_klyucha), ensure_ascii=False)
 
 
 def test_vkl_tochka_ne_leglo(tmp_path, monkeypatch):
@@ -113,3 +114,33 @@ def test_povtor_blednogo_lista_ne_predpochitaet_tochku(monkeypatch):
     monkeypatch.setattr(OV, '_make_4c', lambda sheet, out: out)
     m = OV.measure('plan.json', 'sheet.png', 'out', VKL)
     assert m['вход'] == 'как есть (4c не лучше)' and 'привязка_вырождена' not in m
+
+
+def _blednyj(monkeypatch, kak_est, kopiya, cfg):
+    """`measure` на бледном листе: замеры «как есть» и копии 4c подменены; → (итог, число замеров)."""
+    otvety, schet = [dict(kak_est), dict(kopiya)], []
+    monkeypatch.setattr(OV, '_measure_once', lambda *a, **k: (schet.append(a[2]), otvety.pop(0))[1])
+    monkeypatch.setattr(OV, '_pale', lambda *a, **k: True)
+    monkeypatch.setattr(OV, '_make_4c', lambda sheet, out: out)
+    monkeypatch.setattr(OV, '_no_room_hint', lambda *a, **k: [])
+    return OV.measure('plan.json', 'sheet.png', 'out', cfg), len(schet)
+
+
+_OBSHCHEE = {'plan': 'plan.json', 'покрыто_в_зоне': 0.9, 'доля_точек_3px': 1.0, 'лишнее_м': 0.0, 'пропущено_м': 0.0}
+_V_TOCHKE = dict(_OBSHCHEE, на_линии=1.0, покрыто=0.19, привязка_вырождена={'причина': 'план стянут в точку: x', 'доля_листа': 0.0})
+_HOROSHAYA_KOPIYA = dict(_OBSHCHEE, на_линии=0.85, покрыто=0.61)
+
+
+def test_vkl_tochka_kak_est_status_kopii_ne_berem(monkeypatch):
+    """урок N05 (T-20261204-63): сторож снял привязку «как есть», копия 4c «легло» — но дальше путь идёт по привязке «как есть», значит «легло» писать нельзя."""
+    m, zamerov = _blednyj(monkeypatch, _V_TOCHKE, _HOROSHAYA_KOPIYA, VKL)
+    c = OV.column(m, VKL)
+    assert c['overlay_status'] == 'не легло' and c['легло_по_зоне'] is False, c
+    assert c['вход'] == 'как есть (привязка негодна, повтор 4c не принят)' and 'привязка_вырождена' in c and zamerov == 1
+
+
+def test_vykl_blednyj_list_beret_kopiyu_kak_ranshe(monkeypatch):
+    """без сторожа ключа `привязка_вырождена` нет: обычное «не легло» + лучшая копия → берётся копия, как было."""
+    kak_est = dict(_OBSHCHEE, на_линии=0.3, покрыто=0.1, покрыто_в_зоне=0.1)
+    m, zamerov = _blednyj(monkeypatch, kak_est, _HOROSHAYA_KOPIYA, CFG)
+    assert m['вход'] == '4c' and OV.column(m, CFG)['overlay_status'] == 'легло' and zamerov == 2

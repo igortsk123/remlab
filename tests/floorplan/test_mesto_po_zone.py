@@ -1,4 +1,4 @@
-"""Спасение по зоне «по граням» (T-20261204-52, try-mesto-plana-01 Ш0, совет 216): под выключателем `zone_rescue_po_granyam`, по умолчанию ВЫКЛ. ВЫКЛ — статус и замер
+"""Спасение по зоне «по граням» (T-20261204-52, try-mesto-plana-01 Ш0, совет 216): под выключателем `zone_rescue_po_granyam`, в репозитории ВКЛ с 05.12 (пачка «место», T-20261204-68; откат — false). ВЫКЛ — статус и замер
 побайтно прежние; ВКЛ — в спасении по зоне доля «на линии» берётся по граням (тот же счёт, что mesto_plana.dolya_po_granyam), пороги не меняются. Синтетика, копии модулей снимка."""
 import csv
 import json
@@ -20,6 +20,7 @@ import tolshchina as TL  # noqa: E402
 
 CFG = json.loads((SNAP / 'overlay_status_config.json').read_text(encoding='utf-8'))
 VKL = dict(CFG, zone_rescue_po_granyam=True)
+VYKL = dict(CFG, zone_rescue_po_granyam=False)
 
 
 def _m(on, pg, pok=0.30, zona=0.50):
@@ -31,14 +32,14 @@ def _bajty(c):
     return json.dumps(c, ensure_ascii=False, sort_keys=False, default=str).encode()
 
 
-def test_vyklyuchatel_po_umolchaniyu_vykl():
-    assert CFG['zone_rescue_po_granyam'] is False and CFG['zone_rescue'] is True
+def test_vyklyuchatel_v_repozitorii_vkl():
+    assert CFG['zone_rescue_po_granyam'] is True and CFG['zone_rescue'] is True and 'ВКЛ с 05.12' in CFG['_why_po_granyam']
 
 
 @pytest.mark.parametrize('on,pok,zona', [(0.55, 0.30, 0.50), (0.72, 0.30, 0.50), (0.55, 0.40, 0.50), (0.30, 0.10, 0.20)])
 def test_vykl_pobajtno(on, pok, zona):
     bylo = {k: v for k, v in CFG.items() if k not in ('zone_rescue_po_granyam', '_why_po_granyam')}      # настройки до правки
-    assert _bajty(OV.column(_m(on, 0.95, pok, zona), CFG)) == _bajty(OV.column(_m(on, None, pok, zona), bylo))
+    assert _bajty(OV.column(_m(on, 0.95, pok, zona), VYKL)) == _bajty(OV.column(_m(on, None, pok, zona), bylo))
 
 
 @pytest.mark.parametrize('on,pg,pok,zona,zhdu', [
@@ -114,7 +115,7 @@ def _privyazka(plan_path, sheet_path, out_dir, fit):
 
 def test_zamer_vkl_i_vykl_na_polyh_stenah(tmp_path):
     _plan, fit = _polye_steny(tmp_path)
-    vykl, _o = _zamer(tmp_path, fit, CFG, 'vykl')
+    vykl, _o = _zamer(tmp_path, fit, VYKL, 'vykl')
     vkl, out = _zamer(tmp_path, fit, VKL, 'vkl')
     assert 'не_проверено' not in vkl, vkl
     assert 'на_линии_по_граням' not in vykl
@@ -122,6 +123,6 @@ def test_zamer_vkl_i_vykl_na_polyh_stenah(tmp_path):
     assert vkl['на_линии_по_граням'] == pytest.approx(MP.dolya_po_granyam(out / 'walls.csv'), abs=5e-4)
     rows = list(csv.DictReader((out / 'walls.csv').open(encoding='utf-8')))
     assert any(r['между_гранями'] for r in rows) and vkl['на_линии'] < 0.4 < 0.9 < vkl['на_линии_по_граням'], (vkl, rows)
-    assert OV.column(vykl, CFG)['overlay_status'] != 'легло'
+    assert OV.column(vykl, VYKL)['overlay_status'] != 'легло'
     c = OV.column(vkl, dict(VKL, covered_min=0.99))                                                  # покрыто «без зоны» недостаточно (мебель) — решает спасение
     assert vkl['покрыто_в_зоне'] >= CFG['covered_zone_min'] and c['overlay_status'] == 'легло' and c['легло_по_зоне'] is True, c
