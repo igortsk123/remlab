@@ -11,14 +11,20 @@
   4. Итог целиком проверяют ОБЩИМИ проверками `zamena.proverki(было=ДО, стало=ПОСЛЕ)` (не копия правил: функция приходит извне или из `zamena`), целостностью (`celostnost.proverit`:
      число находок каждого вида не больше, чем у ДО — в первую очередь `kontur_ne_zamknut`), долей на линии по плану (не меньше, чем у ДО) и, если дана, мерой В3 (`v3`: не меньше). Хоть что-то
      не прошло — весь план как ДО. Проверка, не прошедшая уже у ДО, нового отказа не даёт (не хуже, чем было).
+  5. (T-20261206-07, совет 265; ключ `zashchita_po_stenam`, ВЫКЛ) Мера САЙТА по каждой стене: стена, сдвинутая подтяжкой (> dvig_min_cm), которая в `walls.csv` замера сайта (тот же полный путь,
+     та же данная привязка, k0 = план ДО, k1 = итог правил 1–3) стала хуже — класс «на линии» → иной, ранг класса ниже или доля на чернилах упала больше ne_huzhe, — возвращается в ДО со
+     стыками (правило 3), мера считается заново; до `zamery_max` замеров (ограничение по времени, не по качеству), не сошлось — весь лист ДО. Мера листа целиком (ниже) остаётся последним рубежом.
+     Журнал по стене: класс и доля k0/k1/итог, откатана ли и почему; число замеров и секунды — `zamery`. Сторож `soshli_posle` (итог сайта против k1 по стенам) только пишет, ничего не откатывает.
   Асимметрии «хорошие не трогаем» нет: подтяжка лечит именно хорошие-с-огрехами.
 Любой сбой проверки (нет `zamena`, исключение) — план как ДО (отказ при сомнении). Включает ключ `podtyazhka_novogo` в try-vtoroj-prohod.json (умолчание false), подключение — `try_podtyazhka_novogo.py`.
 Код чистый (без сети и записи на диск); тяжёлое — только `ink_dt` листа, его можно передать готовым (`dt`)."""
 from __future__ import annotations
 
 import copy
+import csv
 import json
 import math
+import time
 from pathlib import Path
 
 import numpy as np
@@ -212,6 +218,61 @@ def _mera_sajta_huzhe(plan_do: dict, itog: dict, mera_sajta, mera_sajta_do, rule
     return None
 
 
+# --- мера сайта по стенам (T-20261206-07) --------------------------------------------------------------------------------
+def steny_sajta(walls_csv) -> dict:
+    """`walls.csv` замера сайта → {id стены: [класс, доля на чернилах | None]} (строки без длины — не стены, как у сборки и `zamena.steny_csv`). Нет файла — {}."""
+    p = Path(walls_csv)
+    if not p.is_file():
+        return {}
+    out: dict = {}
+    with p.open(encoding='utf-8') as f:
+        for r in csv.DictReader(f):
+            if not r.get('длина_px'):
+                continue
+            try:
+                d = float(r['доля_на_чернилах']) if r.get('доля_на_чернилах') not in (None, '') else None
+            except ValueError:
+                d = None
+            out[str(r['стена'])] = [r.get('класс') or '', d]
+    return out
+
+
+def stena_huzhe(a, b, rules: dict) -> str | None:
+    """Стена `a` = [класс, доля] в k0, `b` — в k1 → текст «хуже в мере сайта» или None. (а) «на линии» → иной класс; ранг класса ниже; (б) доля упала больше ne_huzhe — если включена `stena_dolya_po_sajtu`."""
+    na, rang = rules['klass_na_linii'], rules['klass_rang']
+    c0, d0, c1, d1 = a[0], a[1], b[0], b[1]
+    if c0 == na and c1 != na:
+        return 'класс «%s» → «%s»' % (c0, c1)
+    if rang.get(c1, 0) < rang.get(c0, 0):
+        return 'класс «%s» → «%s» (ранг ниже)' % (c0, c1)
+    if rules.get('stena_dolya_po_sajtu') is True and d0 is not None and d1 is not None and d1 < d0 - float(rules['ne_huzhe']) - 1e-9:
+        return 'доля на чернилах %.2f → %.2f' % (d0, d1)
+    return None
+
+
+def _steny_huzhe(w_do: dict, itog: dict, otkat, k: float, s0: dict, s1: dict, rules: dict) -> dict:
+    """Сдвинутые подтяжкой (не возвращённые) стены итога, ставшие хуже в мере сайта k0 → k1: {id: причина}. Стена без замера в k0 или k1 — не сравнивается (её id идёт в журнал отдельно)."""
+    dmin = float(rules['dvig_min_cm'])
+    out: dict = {}
+    for i, w in _po_id(itog).items():
+        if i in otkat or dvig_cm(w_do[i], w, k) < dmin:
+            continue
+        a, b = s0.get(i), s1.get(i)
+        if a is None or b is None:
+            continue
+        why = stena_huzhe(a, b, rules)
+        if why:
+            out[i] = 'мера сайта: ' + why
+    return out
+
+
+def soshli_posle(steny_k1: dict, steny_itog: dict, rules: dict) -> list:
+    """Сторож (T-20261206-07 п. 4; БЕЗ отката): стена «на линии» в замере сразу после подтяжки (k1) и не «на линии» в итоге сайта — её увёл поздний шаг (поиск формы, правки, окна, сборка).
+    → [{'id', 'k1': [класс, доля], 'itog': [класс, доля]}] по общим id; строка в журнал — материал для следующей задачи, подтяжку за это не откатывать."""
+    na = rules['klass_na_linii']
+    return [{'id': i, 'k1': list(a), 'itog': list(steny_itog[i])} for i, a in steny_k1.items() if a[0] == na and i in steny_itog and steny_itog[i][0] != na]
+
+
 def mera_sajta_iz_komandy(komanda: list, list_png: str, rabota: str):
     """готовая `mera_sajta` для вызова во втором проходе: план пишется в `rabota`, запускается `komanda + [план.json, лист.png, папка]`; последняя строка stdout — JSON {'status', 'na_linii', …}
     (пример команды — T-20261205-30/mera_one.py: overlay_status.measure + status_of, как cep29.mera_lista). Код возврата ≠ 0 — исключение (→ откат «сбой»)."""
@@ -255,37 +316,87 @@ def podtyanut_posle(plan_do: dict, plan_posle: dict, g, fit: dict, rules: dict |
         dmin, ugol_max, ne_huzhe, snap = float(rules['dvig_min_cm']), float(rules['ugol_max_grad']), float(rules['ne_huzhe']), float(rules['snap_cm'])
         sb = {i: dolya_steny(dt, w, pr.get(i), k, topx, s, rules) for i, w in w_do.items()}
         otkat: dict = {}
-        itog = copy.deepcopy(plan_posle)
-        for krug in range(1, len(w_do) + 2):
-            itog = _sobrat(plan_do, plan_posle, set(otkat), k, snap, float(rules['tstyk_proekciya_cm']))
-            novye = {}
-            for i, w in _po_id(itog).items():
-                if i in otkat or dvig_cm(w_do[i], w, k) < dmin:
-                    continue
-                ug, pri = ugol_grad(w_do[i], w), []
-                if ug > ugol_max:
-                    pri.append('угол %.1f° > %.1f°' % (ug, ugol_max))
-                sa = dolya_steny(dt, w, pr.get(i), k, topx, s, rules)
-                if sa is not None and sb[i] is not None and sa < sb[i] - ne_huzhe:
-                    pri.append('доля на линии хуже: %.0f → %.0f %%' % (100 * sb[i], 100 * sa))
-                if pri:
-                    novye[i] = ('; '.join(pri) + ('' if krug == 1 else ' (после отката соседа, круг %d)' % krug))
-            if not novye:
-                zh['krugov'] = krug
-                break
-            otkat.update(novye)
-        else:
+
+        def ustoyat():
+            """правила 1–3 до устойчивого состояния от текущего набора `otkat` (дополняется на месте) → (итог без комнат, число кругов) | (None, кругов): не устоялось."""
+            for krug in range(1, len(w_do) + 2):
+                it = _sobrat(plan_do, plan_posle, set(otkat), k, snap, float(rules['tstyk_proekciya_cm']))
+                novye = {}
+                for i, w in _po_id(it).items():
+                    if i in otkat or dvig_cm(w_do[i], w, k) < dmin:
+                        continue
+                    ug, pri = ugol_grad(w_do[i], w), []
+                    if ug > ugol_max:
+                        pri.append('угол %.1f° > %.1f°' % (ug, ugol_max))
+                    sa = dolya_steny(dt, w, pr.get(i), k, topx, s, rules)
+                    if sa is not None and sb[i] is not None and sa < sb[i] - ne_huzhe:
+                        pri.append('доля на линии хуже: %.0f → %.0f %%' % (100 * sb[i], 100 * sa))
+                    if pri:
+                        novye[i] = ('; '.join(pri) + ('' if krug == 1 else ' (после отката соседа, круг %d)' % krug))
+                if not novye:
+                    return it, krug
+                otkat.update(novye)
+            return None, krug
+
+        def s_komnatami(it: dict) -> dict:
+            """итог с комнатами за стенами (если что-то возвращено) — ровно тот план, который мерит сайт и который уйдёт в выход."""
+            c = copy.deepcopy(it)
+            if otkat:
+                _komnaty_za_stenami(c, plan_posle, k, float(rules['komnaty_radius_cm']))
+            return c
+        itog, krug = ustoyat()
+        if itog is None:
             return _otkaz(plan_do, 'откаты не устоялись', zh)
-        if otkat:
-            _komnaty_za_stenami(itog, plan_posle, k, float(rules['komnaty_radius_cm']))
-        # журнал по стенам: что двигалось, что принято и что оставлено
+        zh['krugov'] = krug
+        itog = s_komnatami(itog)
+        sajt: list = []                                    # замеры сайта по стенам: [k0, k1, …] — {id: [класс, доля]}
+        m0_sajta = mera_sajta_do
+        po_sajtu: set = set()                              # стены, возвращённые правилом 5
+        if rules.get('zashchita_po_stenam') is True and mera_sajta is not None and any(dvig_cm(w_do[i], w, k) >= 1e-6 for i, w in _po_id(itog).items()):
+            zamery_max = int(rules['zamery_max'])
+            t_z = time.perf_counter()
+            if m0_sajta is None:
+                m0_sajta = mera_sajta(plan_do)
+            if not isinstance(m0_sajta, dict) or not m0_sajta.get('steny'):
+                raise RuntimeError('мера сайта не дала стены (walls.csv) — защита по стенам не посчиталась')
+            sajt.append(m0_sajta['steny'])
+            n_zamerov = 0
+            while True:
+                m1 = mera_sajta(itog)
+                n_zamerov += 1
+                if not isinstance(m1, dict) or not m1.get('steny'):
+                    raise RuntimeError('мера сайта не дала стены (walls.csv) — защита по стенам не посчиталась')
+                sajt.append(m1['steny'])
+                huzhe = _steny_huzhe(w_do, itog, set(otkat), k, sajt[0], sajt[-1], rules)
+                if not huzhe:
+                    break
+                if n_zamerov >= zamery_max:
+                    zh['zamery'] = {'n': n_zamerov, 'sek': round(time.perf_counter() - t_z, 1), 'max': zamery_max}
+                    return _otkaz(plan_do, 'правило 5 (мера сайта по стенам): не сошлось за %d замеров, хуже: %s' % (n_zamerov, ', '.join(sorted(huzhe))), zh)
+                otkat.update(huzhe)
+                po_sajtu.update(huzhe)
+                itog, krug = ustoyat()
+                if itog is None:
+                    return _otkaz(plan_do, 'откаты не устоялись (правило 5)', zh)
+                zh['krugov'] = krug
+                itog = s_komnatami(itog)
+                if all(dvig_cm(w_do[i], w, k) < 1e-6 for i, w in _po_id(itog).items()):
+                    sajt.append(sajt[0])                   # всё возвращено — нечего мерить: итог = ДО, его мера = k0
+                    break
+            zh['zamery'] = {'n': n_zamerov, 'sek': round(time.perf_counter() - t_z, 1), 'max': zamery_max}
+        # журнал по стенам: что двигалось, что принято и что оставлено (+ мера сайта по стене: k0 / k1 — первый замер итога правил 1–3 / итог — последний замер)
         for i, w in _po_id(itog).items():
             d = dvig_cm(w_do[i], w_po[i], k)
             if d < dmin and i not in otkat:
                 continue
-            zh['steny'].append({'id': i, 'dvig_cm': round(d, 1), 'ugol': round(ugol_grad(w_do[i], w_po[i]), 2), 'dolya_do': None if sb[i] is None else round(sb[i], 3),
-                                'itog': 'vernuta' if i in otkat else 'prinyata', 'prichina': otkat.get(i, '')})
+            e = {'id': i, 'dvig_cm': round(d, 1), 'ugol': round(ugol_grad(w_do[i], w_po[i]), 2), 'dolya_do': None if sb[i] is None else round(sb[i], 3),
+                 'itog': 'vernuta' if i in otkat else 'prinyata', 'prichina': otkat.get(i, '')}
+            if sajt:
+                e['sajt'] = {nm: sajt[j].get(i) for nm, j in (('k0', 0), ('k1', 1), ('itog', len(sajt) - 1))}
+                e['pravilo5'] = i in po_sajtu
+            zh['steny'].append(e)
         zh['vernuto'] = len(otkat)
+        zh['vernuto_po_sajtu'] = len(po_sajtu)
         if all(dvig_cm(w_do[i], w, k) < 1e-6 for i, w in _po_id(itog).items()):
             m0 = mera_plana(plan_do, dt, fit, rules, pr)
             zh.update({'reshenie': 'bez_izmenenij', 'prichina': 'подтяжка ничего не сдвинула или всё возвращено', 'mera': {'do': m0, 'posle': m0}})
@@ -320,11 +431,13 @@ def podtyanut_posle(plan_do: dict, plan_posle: dict, g, fit: dict, rules: dict |
             if v1 < v0:
                 return _otkaz(plan_do, 'мера В3 упала: %s → %s' % (v0, v1), zh)
         if mera_sajta is not None:                 # ФИНАЛЬНАЯ защита мерой сайта (та же мера, что видит /try): статус хуже или «на линии» ниже, чем ДО, — весь план как ДО, без частичного
-            otkaz = _mera_sajta_huzhe(plan_do, itog, mera_sajta, mera_sajta_do, rules, zh)
+            otkaz = _mera_sajta_huzhe(plan_do, itog, mera_sajta, m0_sajta, rules, zh)
             if otkaz:
                 return _otkaz(plan_do, otkaz, zh)
         zh['reshenie'] = 'chastichno' if otkat else 'prinyato'
         zh['prichina'] = ('принято, %d стен оставлено как нарисовано' % len(otkat)) if otkat else 'принято целиком'
+        if po_sajtu:
+            zh['prichina'] += ' (из них %d — правило 5, мера сайта по стене)' % len(po_sajtu)
         return itog, zh
     except Exception as e:  # noqa: BLE001  — любой сбой проверки: план как ДО, причина в журнале
         return _otkaz(plan_do, 'сбой %s: %s' % (type(e).__name__, e), zh)
