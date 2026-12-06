@@ -6,6 +6,7 @@
 повторная сборка упала — остаётся первый план, ВСЁ вернулось (opus, out/, ярлык листа, ruki.json), задание не падает; потолок вызовов в сутки; стадии verify/redraw согласованы в воркере, контракте и миграции.
 Правило замены и мерка В3 — чужой модуль (`etazhi/zamena.py`, r4, T-20261205-28): здесь подставлен через `sys.modules['zamena']`."""
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -83,6 +84,8 @@ class Fx:
         for n, d in (('plan.json', self.old), ('plan-clean.json', self.old), ('guard.json', {'исход': 'готово'}), ('overlay.json', ov_old)):
             (self.opus / n).write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
         (self.opus / 'overlay' / 'fit.json').write_text(json.dumps(FIT), encoding='utf-8')
+        (self.opus / 'overlay' / 'walls.csv').write_text('стена,длина_px,доля_на_чернилах,класс\nw1,100,0.9,на линии\n', encoding='utf-8')
+        self.zamer_svoj()
         (self.opus / 'polnyj').mkdir()
         (self.opus / 'polnyj' / 'itog.json').write_text('{"verdict": "проверено"}', encoding='utf-8')
         self.pre = sorted(p.name for p in self.opus.iterdir())                           # что лежало ДО первой сборки результата
@@ -100,6 +103,14 @@ class Fx:
         self.claude_calls, self.stale_seen, self.zamena_args, self.cel_new, self.mera_calls = [], [], [], [], []
         self.new_plan = mkplan(NEW_NAME, rooms=3)
         self.fit_iz_mesta = False                                                         # True: у нового плана в opus/overlay/fit.json — привязка вырезки (как в бою), а не условная
+
+    def zamer_svoj(self):
+        """Замер первого плана свой для состояния (T-20261206-18: `sostoyanie.zagruzit` без печати судит по времени изменения): входы (план, привязка, лист) старше `overlay.json` и `walls.csv`."""
+        t0 = 1_780_000_000 * 10**9
+        for p in (self.opus / 'plan.json', self.opus / 'plan-clean.json', self.opus / 'overlay' / 'fit.json', self.sheet):
+            os.utime(p, ns=(t0,) * 2)
+        for p in (self.opus / 'overlay.json', self.opus / 'overlay' / 'walls.csv'):
+            os.utime(p, ns=(t0 + 60 * 10**9,) * 2)
 
     def mera(self, horoshij=None, boom=None):
         """Подставная мерка В3 (`zamena.ocenit` r4 в бою): «хороший» по умолчанию — место «легло»; `horoshij={'old': …, 'new': …}` — задать самому (В3 ≠ доля на линии);
@@ -166,6 +177,7 @@ class Fx:
     def go(self, r=ON, zapusk=None, polnyj=None, peresobrat=None, **kw):
         kw.setdefault('listing_text', '')
         kw.setdefault('mera_fn', self.mera())
+        self.zamer_svoj()                                                                  # тесты переписывают файлы между сборкой стенда и шагом — замер первого плана снова «свой»
         return V.step(self.ctx, self.col, self.res, peresobrat or self.peresobrat(), zapusk_fn=zapusk or self.zapusk(), polnyj_fn=polnyj or self.polnyj(), r=r, pre=self.pre, **kw)
 
     def itog(self):
@@ -229,15 +241,41 @@ def test_repo_rules_file_is_on_and_has_files():
     assert r['podtyazhka_novogo'] is True and 'podtyazhka_posle' not in r       # точка подтяжки НОВОГО плана (T-30, до мерки и решения) ВКЛ с 06.12 (ADR-0536)
 
 
-def test_rules_coerce_bad_types_and_pass_foreign_keys(tmp_path):
+def test_rules_bad_type_and_unknown_key_are_errors_with_key_name(tmp_path):
+    """T-20261206-18: неверный тип и неизвестный ключ — НЕ молчаливое умолчание, а ошибка с именем ключа и причиной; задание при ошибке — «второй проход не применён» (см. тест шага)."""
     p = tmp_path / 'r.json'
-    p.write_text(json.dumps({'vtoroj_prohod': {'enabled': 'yes', 'pole_dolya': 'много', 'zadanie': [1], 'effort': 'max', 'poroh_r4': 0.7}}), encoding='utf-8')
+    p.write_text(json.dumps({'vtoroj_prohod': {'enabled': 'yes', 'pole_dolya': 'много', 'zadanie': [1], 'effort': 'max', 'poroh_r4': 0.7, '_why': 'пояснение', 'komnat_obyavl': 3}}), encoding='utf-8')
     r = V.rules(p)
-    assert r['enabled'] is False and r['pole_dolya'] == 0.4 and r['zadanie'] == V.DEFAULTS['zadanie'] and r['effort'] == 'max'
-    assert r['poroh_r4'] == 0.7                                       # пороги правила замены (r4) идут насквозь
-    assert V.rules(tmp_path / 'net.json')['enabled'] is False
+    o = ' | '.join(r[V.OSHIBKI])
+    assert 'ключ «enabled»' in o and 'ключ «pole_dolya»' in o and 'ключ «zadanie»' in o and 'ключ «poroh_r4»: неизвестный ключ' in o
+    assert '«effort»' not in o and '«_why»' not in o and '«komnat_obyavl»' not in o and r['komnat_obyavl'] == 3 and r['effort'] == 'max'
+    assert r['enabled'] is False and r['pole_dolya'] == 0.4 and not V.vklyucheno(r)                        # значение при ошибке — умолчание, но шаг не включается
+    with pytest.raises(V.NastroikiError) as e:
+        V.rules(p, strogo=True)
+    assert 'enabled' in str(e.value) and 'poroh_r4' in str(e.value)
+    p.write_text(json.dumps({'vtoroj_prohod': {'enabled': True, 'komnat_obyavl': 'три', 'model': ''}}), encoding='utf-8')
+    assert [x.split(':')[0] for x in V.rules(p)[V.OSHIBKI]] == ['ключ «model»', 'ключ «komnat_obyavl»'] or len(V.rules(p)[V.OSHIBKI]) == 2
+    assert 'ключ «(файл)»' in V.rules(tmp_path / 'net.json')[V.OSHIBKI][0]
     p.write_text('{не json', encoding='utf-8')
-    assert V.rules(p)['enabled'] is False
+    assert 'ключ «(файл)»' in V.rules(p)[V.OSHIBKI][0] and not V.vklyucheno(V.rules(p))
+    p.write_text(json.dumps({'vtoroj_prohod': dict(V.DEFAULTS, enabled=True)}), encoding='utf-8')
+    assert V.OSHIBKI not in V.rules(p) and V.vklyucheno(V.rules(p))
+    assert V.OSHIBKI not in V.rules() and V.vklyucheno(V.rules())                                          # настоящий файл настроек в репо — без ошибок
+
+
+def test_step_with_bad_settings_is_not_applied_and_says_so(fx, tmp_path):
+    """Ошибка настроек → второй проход не применён, и это ЯВНАЯ строка в отчёте и счётчике, а не тихое умолчание; Claude не зовётся, файлы не тронуты."""
+    p = tmp_path / 'r.json'
+    p.write_text(json.dumps({'vtoroj_prohod': dict(V.DEFAULTS, enabled=True, pole_dolya='много', opechatka=1)}), encoding='utf-8')
+    fx2 = fx
+    fx2.ctx.runs_base = tmp_path / 'runs'
+    before = fx2.state()
+    res = fx2.go(r=V.rules(p))
+    blk = res['etazhi']['vtorojProhod']
+    assert blk['byl'] is False and blk['itog'] == 'nastroiki_oshibka' and blk['pochemu'].startswith('второй проход не применён: ошибка настроек')
+    assert 'pole_dolya' in blk['pochemu'] and 'opechatka' in blk['pochemu'] and fx2.claude_calls == [] and fx2.state() == before
+    strok = [json.loads(x) for x in (tmp_path / 'runs' / V.ITOGI_FILE).read_text(encoding='utf-8').splitlines()]
+    assert strok[-1]['itog'] == 'nastroiki_oshibka' and 'pole_dolya' in strok[-1]['pochemu']
 
 
 def test_off_does_nothing_not_even_a_file(fx):
@@ -392,7 +430,7 @@ def test_mera_v3_output_is_accepted_by_the_real_reshit_gate(fx, monkeypatch):
     pp.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
     fp = fx.opus / 'fit-kv.json'
     fp.write_text(json.dumps({'scale_px_per_unit_cm': 1.0, 'shift_px': [10.0, 10.0], 'rot_deg': 0.0, 'rot_center_cm': None, 'flipy': False}), encoding='utf-8')
-    m = V.mera_v3(pp, fx.sheet, fp, OV_PART, fx.opus / 'overlay' / 'walls.csv', 'floor_plan')
+    m = V.mera_v3(pp, fx.sheet, fp, OV_PART, fx.opus / 'overlay' / 'net-walls.csv', 'floor_plan')       # замера стен нет — классов нет (в стенде walls.csv теперь есть, T-18)
     assert Z.ocenka_v3_ok(m['ocenka']) is True and m['ocenka']['status'] == 'частично' and m['klassy'] == {}
 
 
@@ -836,3 +874,47 @@ def test_run_job_on_calls_hook_with_verify_stage_and_working_rebuild(tmp_path, m
     assert seen['kw'] == ['list_3d', 'listing_text', 'pre', 'r']
     res = json.loads((wd / 'result.json').read_text(encoding='utf-8'))
     assert res['marker'] == 'from-hook' and (wd / 'stage').read_text() == 'export' and not (wd / 'error.json').exists()
+
+
+# ── В3 первого плана — по состоянию итога (T-20261206-18, Д2; загрузчик r1 `etazhi/sostoyanie.py`) ───────────────────────────
+
+KAZAN_FIX = Path(__file__).resolve().parent / 'fixtures' / 'sostoyanie_kazan14137580' / 'opus'
+
+
+def _kazan_papka(tmp_path, zamer_svoj: bool):
+    """настоящий итог kazan-14137580 (T-20261206-12): план после пластилина, привязка `fit-ruki.json`, принятый поиск формы (`poisk-formy/{fit-g2.json,list-poisk.png}`); в настоящей папке замер СТАРШЕ плана
+    (walls.csv не пересчитали после поиска формы, Д1) — `zamer_svoj=True` ставит времена так, как будто замер посчитан после входов."""
+    import shutil
+    from PIL import Image
+    opus = tmp_path / 'run' / 'try-K' / 'opus'
+    shutil.copytree(KAZAN_FIX, opus)
+    t0 = 1_780_000_000 * 10**9
+    for p in opus.rglob('*'):
+        if p.is_file():
+            os.utime(p, ns=(t0,) * 2)
+    for p in (opus / 'overlay.json', opus / 'overlay' / 'walls.csv'):
+        os.utime(p, ns=((t0 + 60 * 10**9) if zamer_svoj else (t0 - 600 * 10**9),) * 2)
+    sheet = tmp_path / 'plans' / 'try-K' / 'plan.png'
+    sheet.parent.mkdir(parents=True)
+    Image.new('RGB', (300, 200), 'white').save(sheet)
+    os.utime(sheet, ns=(t0,) * 2)
+    ctx = SimpleNamespace(wd=tmp_path / 'wd', root=tmp_path, plans=tmp_path / 'plans', run=tmp_path / 'run', sid='try-K', opus=opus, sheet=sheet)
+    return ctx, opus
+
+
+def test_v3_pervogo_plana_merit_po_fit_ruki_i_vypryamlennomu_listu_kazan_14137580(tmp_path):
+    """Входы мерки В3 первого плана — привязка на листе плана (`poisk-formy/fit-g2.json`, а не `overlay/fit.json`, которую брал `col['fit']`) и ВЫПРЯМЛЕННЫЙ лист (`list-poisk.png`, а не исходный);
+    замер — тот, что посчитан для этого состояния. −контроль: до T-18 шаг брал `overlay/fit.json` и исходный лист."""
+    ctx, opus = _kazan_papka(tmp_path, zamer_svoj=True)
+    plan_p, sheet, fit, ov, walls = V.vhod_pervogo(ctx, {'plan': opus / 'plan-clean.json', 'fit': opus / 'overlay' / 'fit.json'}, opus)
+    assert Path(plan_p) == opus / 'plan-clean.json' and Path(sheet) == opus / 'poisk-formy' / 'list-poisk.png' and Path(walls) == opus / 'overlay' / 'walls.csv'
+    g2 = json.loads((opus / 'poisk-formy' / 'fit-g2.json').read_text(encoding='utf-8'))
+    star = json.loads((opus / 'overlay' / 'fit.json').read_text(encoding='utf-8'))
+    assert fit == g2 and fit != star and isinstance(ov, dict) and ov.get('overlay_status') == json.loads((opus / 'overlay.json').read_text(encoding='utf-8')).get('overlay_status')
+
+
+def test_v3_pervogo_plana_chuzhoj_zamer_ne_prinimaetsya_kazan_14137580(tmp_path):
+    """В настоящей папке `walls.csv` старше плана — это замер ДРУГОГО плана: В3 не считается по его стенам (ValueError с причиной), шаг «не трогает» и пишет причину; это не ноль и не «плохо»."""
+    ctx, opus = _kazan_papka(tmp_path, zamer_svoj=False)
+    with pytest.raises(ValueError, match='замер не посчитан для этого состояния'):
+        V.vhod_pervogo(ctx, {'plan': opus / 'plan-clean.json'}, opus)
