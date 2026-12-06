@@ -12,7 +12,9 @@ overlay.json. `overlay_po_poisku`, `vetka_fit`, `overlay_status` — насто�
 import csv
 import hashlib
 import json
+import os
 import shutil
+import time
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -86,7 +88,9 @@ def test_d1_pechat_sostoyanie_i_zagruzchik_t15(tmp_path, name):
     assert TE.nalozhenie_poisk(Ctx, pc, poisk) is None
     ov = json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))
     fit, _imya = SO.fit_itoga(opus)
-    assert ov[SO.PECHAT] == SO.pechat(json.loads(pc.read_text(encoding='utf-8')), opus / 'poisk-formy' / 'list-poisk.png', fit)
+    pe = dict(ov[SO.PECHAT])
+    assert pe.pop('fit_zamera') == SO.hesh_privyazki(json.loads((opus / 'poisk-formy' / 'fit-g2.json').read_text(encoding='utf-8'))), 'в печати — хеш привязки, по которой мерили'
+    assert pe == SO.pechat(json.loads(pc.read_text(encoding='utf-8')), opus / 'poisk-formy' / 'list-poisk.png', fit)
     S = SO.zagruzit(opus)
     assert S.zamer.izmereno and S.zamer.osnovanie == 'hesh', S.zamer.prichina
     assert len(S.zamer.steny) == len(ids_plana(pc)), 'walls.csv — стены плана после подтяжки'
@@ -205,3 +209,188 @@ def test_d3_net_poiska_col_ne_tronut(tmp_path, pt):
     TE.zamer_posle_podtyazhki(SimpleNamespace(opus=opus), col, pt)
     assert {'overlay': col['overlay']} == antes and set(col) == {'plan', 'overlay'}
     assert (opus / 'overlay' / 'walls.csv').read_bytes() == walls_do and not (opus / 'overlay' / 'zamer.json').exists()
+
+
+class CtxItog(Ctx):
+    """Контекст шага без принятого поиска: исходный лист покупателя — `plans/<sid>/plan.png` (его берёт печать `sostoyanie`, как `try_vtoroj_prohod._list_pokupatelya`)."""
+    sid = "s1"
+    plans = None
+    sheet = None
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_itog_bez_poiska_zamer_perezapisan_po_plane_posle_podtyazhki_i_zagruzchik_priznaet(tmp_path, name):
+    """T-18-fix п. 2: поиск формы НЕ принят (нет poisk-formy/, fit-poisk.json), подтяжка переписала plan-clean.json → `nalozhenie_itoga` перемеряет итог: walls.csv, overlay.json, печать sostoyanie, хеши;
+    загрузчик (T-15) признаёт замер по хешу, а не «старше входа»; `poisk-formy/` не создаётся (иначе поиск считался бы принятым). До правки: замер старше плана — «замер старше входа»."""
+    import sostoyanie as SO
+    opus, poisk, walls_do, _ = papka(tmp_path, name)
+    fit = poisk["fit_g2"]
+    pl = tmp_path / "plans" / "s1"
+    pl.mkdir(parents=True)
+    list_ = pl / "plan.png"
+    shutil.copyfile(poisk["sheet2"], list_)
+    shutil.rmtree(opus / "poisk-formy")
+    (opus / "overlay" / "fit-poisk.json").unlink()
+    pc = opus / "plan-clean.json"
+    sleduyushchij = pc.stat().st_mtime + 5
+
+    os.utime(pc, (sleduyushchij, sleduyushchij))                   # подтяжка переписала план ПОСЛЕ замера — как в боевой сборке
+    do = SO.zagruzit(opus, list_ishodnyj=list_)
+    assert not do.zamer.izmereno and "старше входа" in (do.zamer.prichina or ""), do.zamer.prichina
+    ctx = CtxItog()
+    ctx.plans = tmp_path / "plans"
+    ctx.sheet = list_
+    assert TE.nalozhenie_itoga(ctx, pc, list_, fit) is None
+    assert not (opus / "poisk-formy").exists(), "без поиска папка поиска не создаётся"
+    ov = json.loads((opus / "overlay.json").read_text(encoding="utf-8"))
+    wcsv = opus / "overlay" / "walls.csv"
+    assert wcsv.read_bytes() != walls_do and ids_csv(wcsv) == ids_plana(pc), "walls.csv — стены плана после подтяжки"
+    z = ov["zamer"]
+    assert z["ustarel"] is False and z["plan_sha256"] == sha(pc) and z["walls_csv_sha256"] == sha(wcsv)
+    assert json.loads((opus / "overlay" / "zamer.json").read_text(encoding="utf-8")) == z
+    S = SO.zagruzit(opus, list_ishodnyj=list_)
+    assert S.zamer.izmereno and S.zamer.osnovanie == "hesh" and not S.poisk_prinyat, S.zamer.prichina
+    assert len(S.zamer.steny) == len(ids_plana(pc))
+    # −контроль: замер не вышел (нет листа) — файлы прежние, замер помечен устаревшим с причиной, загрузчик не измерено
+    opus2, poisk2, walls_do2, _ = papka(tmp_path / "k", name)
+    why = TE.nalozhenie_itoga(ctx, opus2 / "plan-clean.json", tmp_path / "net-lista.png", poisk2["fit_g2"])
+    assert why and (opus2 / "overlay" / "walls.csv").read_bytes() == walls_do2
+    assert json.loads((opus2 / "overlay" / "zamer.json").read_text(encoding="utf-8"))["ustarel"] is True
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_itog_okna_pereopisali_plan_posle_zamera_zamer_perezapisan_po_itogovomu_planu(tmp_path, name):
+    """T-18-fix п. 2: `okna_po_ryadu` переписывает plan-clean.json ПОСЛЕ замера итога — `zamer_posle_okon` меряет заново тем же листом и привязкой (на переигровке orenburg/krasnodar: «замер от другого плана»);
+    план окнами не менялся — замер не трогается (байт в байт)."""
+    import sostoyanie as SO
+    opus, poisk, _, _ = papka(tmp_path, name)
+    pl = tmp_path / "plans" / "s1"
+    pl.mkdir(parents=True)
+    list_ = pl / "plan.png"
+    shutil.copyfile(poisk["sheet2"], list_)
+    shutil.rmtree(opus / "poisk-formy")
+    (opus / "overlay" / "fit-poisk.json").unlink()
+    ctx = CtxItog()
+    ctx.plans = tmp_path / "plans"
+    ctx.sheet = list_
+    pc = opus / "plan-clean.json"
+    assert TE.nalozhenie_itoga(ctx, pc, list_, poisk["fit_g2"]) is None
+    pt = {"zamer": {"ok": True, "prichina": None, "list": str(list_), "fit": poisk["fit_g2"], "bez_poiska": True}}
+    col = {"plan": str(pc), "overlay": {}}
+    do = {f: (opus / f).read_bytes() for f in ("overlay.json", "overlay/walls.csv")}
+    TE.zamer_posle_okon(ctx, col, pt, None)                                  # окна план не меняли
+    assert {f: (opus / f).read_bytes() for f in do} == do and "ustarel" not in col["overlay"]
+    plan = json.loads(pc.read_text(encoding="utf-8"))
+    plan["okna_po_ryadu_proba"] = 1
+    pc.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")                         # окна переписали план
+    assert not SO.zagruzit(opus, list_ishodnyj=list_).zamer.izmereno
+    TE.zamer_posle_okon(ctx, col, pt, None)
+    S = SO.zagruzit(opus, list_ishodnyj=list_)
+    assert S.zamer.izmereno and S.zamer.osnovanie == "hesh", S.zamer.prichina
+    assert col["overlay"]["zamer"]["plan_sha256"] == TE._sha_plana(pc) and not col["overlay"].get("ustarel")
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_itog_plan_pereopisan_do_zamera_collect_bez_heshej_perezamer_po_privyazke_itoga(tmp_path, name):
+    """T-18-fix п. 2 (sterlitamak/salavat на переигровке): подтяжка ничего не изменила, но правила/правки человека переписали plan-clean.json ПОСЛЕ замера `collect` (в нём хешей нет) — замер старше плана;
+    `zamer_posle_okon` перемеряет по привязке итога (`col[fit]`) и листу сборки; загрузчик признаёт замер по хешу."""
+    import sostoyanie as SO
+    opus, poisk, _, _ = papka(tmp_path, name)
+    pl = tmp_path / "plans" / "s1"
+    pl.mkdir(parents=True)
+    list_ = pl / "plan.png"
+    shutil.copyfile(poisk["sheet2"], list_)
+    shutil.rmtree(opus / "poisk-formy")
+    (opus / "overlay" / "fit-poisk.json").unlink()
+    (opus / "overlay" / "fit.json").write_text(json.dumps(poisk["fit_g2"]), encoding="utf-8")
+    pc = opus / "plan-clean.json"
+    t = time.time() - 50
+    os.utime(opus / "overlay.json", (t - 50, t - 50))
+    os.utime(pc, (t, t))                                          # план переписан после замера collect
+    assert not SO.zagruzit(opus, list_ishodnyj=list_).zamer.izmereno
+    ctx = CtxItog()
+    ctx.plans = tmp_path / "plans"
+    ctx.sheet = list_
+    col = {"plan": str(pc), "fit": str(opus / "overlay" / "fit.json"), "overlay": {}}
+    TE.zamer_posle_okon(ctx, col, None, None)
+    S = SO.zagruzit(opus, list_ishodnyj=list_)
+    assert S.zamer.izmereno and S.zamer.osnovanie == "hesh" and not S.poisk_prinyat, S.zamer.prichina
+    assert col["overlay"]["zamer"]["plan_sha256"] == TE._sha_plana(pc)
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_pechat_po_fakticheskim_vhodam_podmena_fit_ruki_posle_peremera_ne_izmereno_i_raznye_vhody_ustarel(tmp_path, monkeypatch, name):
+    """Совет 269 условие Б: печать — хеши листа и привязки, по которым МЕРИЛИ; расходятся со входами загрузчика (привязка итога `SO.fit_itoga`, лист покупателя) — замер не пишется, `zamer.json` = «устарел» с причиной.
+    −контроль: подменить fit-ruki ПОСЛЕ перемера — загрузчик «не измерено» (печать не сходится). Таймаут перемера (подставной subprocess.run) — «устарел», файлы прежние."""
+    import subprocess
+    import sostoyanie as SO
+    def sobrat(k):
+        opus, poisk, walls_do, _ = papka(tmp_path / k, name)
+        pl = tmp_path / k / "plans" / "s1"
+        pl.mkdir(parents=True)
+        list_ = pl / "plan.png"
+        shutil.copyfile(poisk["sheet2"], list_)
+        shutil.rmtree(opus / "poisk-formy")
+        (opus / "overlay" / "fit-poisk.json").unlink()
+        ctx = CtxItog()
+        ctx.plans = tmp_path / k / "plans"
+        ctx.sheet = list_
+        return opus, poisk, walls_do, list_, ctx
+    # 1. привязка перемера ≠ привязке итога у загрузчика (fit-ruki.json другой масштаб)
+    opus, poisk, walls_do, list_, ctx = sobrat("a")
+    fr = json.loads((opus / "overlay" / "fit-ruki.json").read_text(encoding="utf-8"))
+    fit_chuzhoj = dict(poisk["fit_g2"], scale_px_per_unit_cm=poisk["fit_g2"]["scale_px_per_unit_cm"] * 1.07)
+    why = TE.nalozhenie_itoga(ctx, opus / "plan-clean.json", list_, fit_chuzhoj)
+    assert why and "привязка замера" in why and (opus / "overlay" / "walls.csv").read_bytes() == walls_do
+    assert json.loads((opus / "overlay" / "zamer.json").read_text(encoding="utf-8"))["ustarel"] is True
+    # 2. лист перемера ≠ листу покупателя у загрузчика
+    opus, poisk, walls_do, list_, ctx = sobrat("b")
+    drugoj = tmp_path / "b" / "drugoj.png"
+    drugoj.write_bytes(list_.read_bytes() + b"x")
+    why = TE.nalozhenie_itoga(ctx, opus / "plan-clean.json", drugoj, poisk["fit_g2"])
+    assert why and "лист замера" in why and (opus / "overlay" / "walls.csv").read_bytes() == walls_do
+    # 3. подмена fit-ruki после перемера — загрузчик не признаёт замер
+    opus, poisk, walls_do, list_, ctx = sobrat("c")
+    assert TE.nalozhenie_itoga(ctx, opus / "plan-clean.json", list_, poisk["fit_g2"]) is None
+    assert SO.zagruzit(opus, list_ishodnyj=list_).zamer.izmereno
+    fr = json.loads((opus / "overlay" / "fit-ruki.json").read_text(encoding="utf-8"))
+    fr["scale_px_per_unit_cm"] = fr["scale_px_per_unit_cm"] * 1.05
+    (opus / "overlay" / "fit-ruki.json").write_text(json.dumps(fr), encoding="utf-8")
+    Z = SO.zagruzit(opus, list_ishodnyj=list_).zamer
+    assert not Z.izmereno and "другого входа" in (Z.prichina or ""), Z.prichina
+    # 4. таймаут перемера — «устарел», файлы прежние, секунды в ctx.shagi
+    opus, poisk, walls_do, list_, ctx = sobrat("d")
+    ctx.shagi = {}
+    def vis(*a, **k):
+        assert k["timeout"] == 120.0
+        raise subprocess.TimeoutExpired(a[0], k["timeout"])
+    monkeypatch.setattr(TE.subprocess, "run", vis)
+    why = TE.nalozhenie_itoga(ctx, opus / "plan-clean.json", list_, poisk["fit_g2"])
+    assert why and "TimeoutExpired" in why and (opus / "overlay" / "walls.csv").read_bytes() == walls_do
+    assert json.loads((opus / "overlay" / "zamer.json").read_text(encoding="utf-8"))["ustarel"] is True and "perezamer_itoga" in ctx.shagi
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_pechat_pri_poiske_fit_g2_podmena_posle_zamera_i_chuzhaya_privyazka_pri_zapisi_ne_izmereno(tmp_path, name):
+    """Astra 10 (блок Б при ПРИНЯТОМ поиске): замер шёл по `poisk-formy/fit-g2.json`; печать `fit_zamera` обязана совпасть с привязкой листа, которую отдаёт загрузчик (`S.fit_lista`).
+    ЗАПИСЬ: привязка замера с другими affine-полями, чем у итога, — загрузчик отдал бы привязку итога, замер «другой привязки» не пишется (файлы прежние, `zamer.json` = устарел).
+    ЧТЕНИЕ: подмена fit-g2.json ПОСЛЕ замера (и с теми же affine, и с другими) — «не измерено», не «свежий» замер."""
+    import sostoyanie as SO
+    opus, poisk, walls_do, _ = papka(tmp_path / 'a', name)                                   # запись: чужая привязка
+    chuzhaya = dict(poisk['fit_g2'], scale_px_per_unit_cm=poisk['fit_g2']['scale_px_per_unit_cm'] * 1.07)
+    why = TE.nalozhenie_poisk(Ctx, opus / 'plan-clean.json', dict(poisk, fit_g2=chuzhaya))
+    assert why and 'привязк' in why and (opus / 'overlay' / 'walls.csv').read_bytes() == walls_do, why
+    assert json.loads((opus / 'overlay' / 'zamer.json').read_text(encoding='utf-8'))['ustarel'] is True
+    for k, izmenit in (('b', lambda g: dict(g, sheet_px=[g['sheet_px'][0] + 1, g['sheet_px'][1]])),               # чтение: те же affine-поля, другая привязка листа — загрузчик берёт её, не та, по которой мерили
+                       ('c', lambda g: dict(g, shift_px=[g['shift_px'][0] + 3, g['shift_px'][1]]))):           # сдвиг на 3 px; affine-поля другие → загрузчик откатывается к привязке итога (= той, по которой мерили в фикстурах) — замер остаётся признанным
+        opus, poisk, _, _ = papka(tmp_path / k, name)
+        assert TE.nalozhenie_poisk(Ctx, opus / 'plan-clean.json', poisk) is None
+        S = SO.zagruzit(opus)
+        assert S.zamer.izmereno and S.zamer.osnovanie == 'hesh' and S.poisk_prinyat, S.zamer.prichina
+        g2p = opus / 'poisk-formy' / 'fit-g2.json'
+        g2p.write_text(json.dumps(izmenit(json.loads(g2p.read_text(encoding='utf-8')))), encoding='utf-8')
+        Z = SO.zagruzit(opus).zamer
+        if k == 'b':
+            assert not Z.izmereno and 'другого входа' in (Z.prichina or '') and 'привязка листа поиска' in (Z.prichina or ''), (k, Z.prichina)
+        else:                                                                                                  # fit_lista = fit итога; замер шёл по привязке с тем же хешем (проверено выше при записи) — не ложная тревога
+            assert Z.izmereno == (SO.hesh_privyazki(SO.zagruzit(opus).fit_lista) == json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))[SO.PECHAT]['fit_zamera']), (k, Z.prichina)
