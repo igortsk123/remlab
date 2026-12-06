@@ -234,8 +234,9 @@ def perenesti(p: dict, prezhnij) -> None:
     """Astra 12: повторная установка (второй проход, подтяжка) собирает паспорт заново, но ТО ЖЕ задание не должно «очиститься» — в `p` переносится из прежнего паспорта `prezhnij` то, что портит зачёт:
     история `ustanovki` (строки идут в начало), `ustanovki_sboj` и `sdvig` (раз сдвинули — остаётся). Прежний паспорт ТОГО ЖЕ задания = тот же `start.kogda`; другое задание (другой старт) — паспорт новый, чистый.
     Прежний паспорт есть, но не читается (`{'nechitaem': причина}`) — чей он, неизвестно: `ustanovki_sboj` ставится всегда (не годно, а не «чисто»). Нет прежнего (None) — ничего.
-    ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ: если прежний паспорт был УБРАН (не вышла и пометка сбоя — `_ustanovki_sboj`), следующая установка того же задания начинает чистый паспорт; задание, чьи две записи подряд сломались
-    на диске, в зачёт не идёт только до этой установки. Два сбоя диска подряд — не штатный случай, в код не вынесено (правило владельца TG 3802)."""
+    ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ: один сбой записи паспорта (`zapisat`) закрыт — на его месте сбойный паспорт (`zapisat_sboj`), история переходит дальше. Но если прежний паспорт всё же был УБРАН — не вышла и запись
+    сбойного (второй сбой диска подряд), либо не вышла пометка сбоя строки `ustanovki` (`_ustanovki_sboj`) — следующая установка того же задания начинает чистый паспорт. Два сбоя диска подряд — не штатный
+    случай, в код не вынесено (правило владельца TG 3802)."""
     if not isinstance(prezhnij, dict):
         return
     if prezhnij.get('nechitaem'):
@@ -350,6 +351,24 @@ def prochitat_prezhnij(papka):
 def zapisat(opus, snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None, ustanovka_put: str | None = None, prezhnij=None) -> dict:
     """Собрать паспорт и положить `<opus>/pasport.json` (временный файл рядом + `os.replace`). → паспорт. Ничего решать по нему нельзя. `prezhnij` — см. `perenesti`."""
     p = sobrat(snap, sheet, repo, start, ustanovka_put, prezhnij)
+    _zapisat_json(Path(opus) / PASPORT, p)
+    return p
+
+
+def zapisat_sboj(opus, start: dict, ustanovka_put: str | None, prichina: str, prezhnij=None) -> dict:
+    """Astra 13: паспорт собрать/записать не удалось — на его месте кладётся СБОЙНЫЙ (минимум, без git/снимков): `start` этого задания, `ustanovki_sboj`, `sdvig` = None, история и сбои прежнего паспорта
+    того же задания (`perenesti`). `zachet` — не годно. Повторная установка того же задания видит его как прежний и не начинает с чистого. Не вышла и эта запись — исключение (зовущий уберёт прежний паспорт)."""
+    p = {
+        'versiya': VERSIYA,
+        'kogda': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'start': {'kogda': start.get('kogda'), 'gde': start.get('gde'), 'sek': start.get('sek')},
+        'sdvig': None,
+        'ustanovka_put': ustanovka_put,
+        'oshibki': [],
+        'ustanovki_sboj': f'паспорт не записан: {prichina}',
+    }
+    perenesti(p, prezhnij)
+    p['zachet'] = zachet(p)
     _zapisat_json(Path(opus) / PASPORT, p)
     return p
 

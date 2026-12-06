@@ -462,20 +462,27 @@ def _obmen_umeet(opus: Path) -> bool:
 
 def _pasport_v_kopiyu(stage: Path, put: str, start, snap, sheet, repo) -> None:
     """Паспорт — в КОПИЮ до обмена (прежний из неё уходит всегда, но ТОГО ЖЕ задания его история и сбои переходят в новый — Astra 12: второй проход/подтяжка не «очищают» зачёт).
-    Сбой сборки паспорта задание не ломает: паспорта нет, строка в журнал."""
+    Прежний паспорт НЕ удаляется до записи нового (запись — временный файл + `os.replace`, атомарно). Сбой сборки паспорта задание не ломает, но и «паспорта нет» не оставляет (Astra 13: следующая
+    установка того же задания начала бы чистый паспорт и дала «годно»): на месте паспорта — СБОЙНЫЙ (`zapisat_sboj`: старт этого задания, перенесённая история, `ustanovki_sboj`, не годно); следующие
+    установки его переносят. Не вышло и это (второй сбой записи) — прежний паспорт убирается: чужой/устаревший не остаётся (известное ограничение: см. `pasport_zadaniya.perenesti`). Старт не снят — паспорта нет."""
     prezhnij = None
     try:
         prezhnij = _pasport().prochitat_prezhnij(stage)
     except Exception as e:  # noqa: BLE001
         prezhnij = {'nechitaem': f'{type(e).__name__}: {e}'}
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(stage / 'pasport.json')
     if start is None:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(stage / 'pasport.json')
         return
     try:
         _pasport().zapisat(stage, snap=snap, sheet=sheet, repo=repo, start=start, ustanovka_put=put, prezhnij=prezhnij)
     except Exception as e:  # noqa: BLE001
         print(f'[try_polnyj] паспорт задания не записан: {type(e).__name__}: {e}', flush=True)
+        try:
+            _pasport().zapisat_sboj(stage, start, put, f'{type(e).__name__}: {e}', prezhnij)
+        except Exception:  # noqa: BLE001
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(stage / 'pasport.json')
 RENAME_EXCHANGE = 2
 _kontrol_hook = None                                           # только тесты: вызывается с именем шага — там можно оборвать установку (исключением или os._exit)
 

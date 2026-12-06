@@ -493,7 +493,9 @@ def test_pasport_failure_does_not_break_install_and_leaves_no_stale_pasport(tmp_
     opus, run = make_opus_with_old_pasport(tmp_path)
     monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
     tp.install(opus, run, start=pasport_start(repo), repo=repo)
-    assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'} and not (opus / pz.PASPORT).exists()
+    assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'}
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))                                                     # Astra 13: на месте — сбойный паспорт этого задания, не прежний и не «пусто»
+    assert 'prezhnee_zadanie' not in d and 'паспорт не записан' in d['ustanovki_sboj'] and d['zachet']['godno'] is False
     assert 'паспорт задания не записан: RuntimeError: диск' in capsys.readouterr().out
 
 
@@ -1179,3 +1181,72 @@ def test_perenesti_unit():
     s = {'start': {'kogda': None}, 'sdvig': False}
     pz.perenesti(s, {'start': {'kogda': None}, 'ustanovki_sboj': 'x'})                                                  # старт без времени — не опознать: с нуля
     assert 'ustanovki_sboj' not in s
+
+
+# ── T-20261206-19 часть 7 (Astra 13): сбой записи паспорта не теряет историю — повторная установка не даёт «годно» ───────────────────────
+
+def test_pasport_write_failure_then_second_install_is_not_godno(tmp_path, repo, monkeypatch):
+    """Astra 13 (блокер): один сбой `zapisat()` удалял прежний паспорт, и следующая установка того же задания собирала чистый → `godno=true`. Теперь на месте паспорта — сбойный, второй install его переносит."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)                                                                       # первая установка — всё хорошо, история есть
+    assert _passport(opus)['zachet']['godno'] is True
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
+        tp.install(opus, run, start=start, repo=repo)                                                                   # сбой записи паспорта (установка идёт)
+    d1 = _passport(opus)
+    assert d1['zachet']['godno'] is False and 'паспорт не записан: RuntimeError: диск' in d1['ustanovki_sboj'] and len(d1['ustanovki']) == 2
+    tp.install(opus, run, start=start, repo=repo)                                                                       # третья, без сбоев
+    d2 = _passport(opus)
+    assert d2['zachet']['godno'] is False and 'паспорт не записан' in d2['ustanovki_sboj'] and len(d2['ustanovki']) == 3
+
+
+def test_first_pasport_write_failure_then_second_install_is_not_godno(tmp_path, repo, monkeypatch):
+    """То же, когда сбой — при САМОЙ первой установке задания (прежнего паспорта нет): сбойный паспорт со стартом задания, следующая установка не начинает «чисто»."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
+        tp.install(opus, run, start=start, repo=repo)
+    assert _passport(opus)['zachet']['godno'] is False
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert d['zachet']['godno'] is False and 'паспорт не записан' in d['ustanovki_sboj']
+
+
+def test_pasport_write_failure_keeps_old_pasport_until_new_is_written(tmp_path, repo, monkeypatch):
+    """Прежний паспорт не удаляется до записи нового: пока `zapisat` не прошёл, файл на месте (проверка из самого `zapisat`)."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    seen = {}
+    orig = pz.zapisat
+
+    def spy(papka, *a, **k):
+        seen['byl'] = (Path(papka) / pz.PASPORT).exists()
+        return orig(papka, *a, **k)
+    monkeypatch.setattr(pz, 'zapisat', spy)
+    tp.install(opus, run, start=start, repo=repo)
+    assert seen['byl'] is True
+
+
+def test_sboj_pasport_of_another_job_after_write_failure_carries_nothing_of_the_old(tmp_path, repo, monkeypatch):
+    """Прежний паспорт ДРУГОГО задания, сбой записи нового: сбойный паспорт — со стартом нового задания, без следов прежнего (не чужая история), не годно."""
+    opus, run = make_opus(tmp_path)
+    jdump(opus / pz.PASPORT, {'prezhnee_zadanie': True, 'start': {'kogda': '2000-01-01T00:00:00+00:00', 'gde': 'staroe'}, 'ustanovki': [{'kto': 'x', 'put': 'obmen'}]})
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert 'prezhnee_zadanie' not in d and d['start']['kogda'] == start['kogda'] and d['zachet']['godno'] is False and len(d['ustanovki']) == 1
+
+
+def test_double_write_failure_removes_the_old_pasport_not_leaves_it(tmp_path, repo, monkeypatch):
+    """Не вышла и запись сбойного (второй сбой): прежний паспорт убирается — чужой/устаревший не остаётся «годным». Известное ограничение (docstring `perenesti`)."""
+    opus, run = make_opus(tmp_path)
+    jdump(opus / pz.PASPORT, {'prezhnee_zadanie': True, 'start': {'kogda': '2000-01-01T00:00:00+00:00', 'gde': 'staroe'}})
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
+    monkeypatch.setattr(pz, 'zapisat_sboj', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('и это тоже')))
+    tp.install(opus, run, start=start, repo=repo)
+    assert not (opus / pz.PASPORT).exists() and (opus / 'put-agent').exists()
