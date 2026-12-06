@@ -3569,6 +3569,9 @@ def run_job(a, chain=None) -> int:
                 res = chain.get('vtoroj_prohod', VT.step)(ctx, col, res, peresobrat, r=vt_r, listing_text=ctx.listing_text, list_3d=list_3d(ctx.wd),
                                                           pre=pre_opus, **{**PN.vtoroj_kw(vt_r, peresobrat), **(chain.get('vtoroj_kw') or {})})
             stage('export')
+        elif vt_r and vt_r.get(VT.OSHIBKI):                 # T-20261206-18-fix (Astra): ошибка настроек второго прохода — не молчание: причина в результате (`etazhi.vtorojProhod`), счётчике и журнале; модель не зовётся, стадии и сборка как при выкл
+            res = chain.get('vtoroj_prohod', VT.step)(ctx, col, res, None, r=vt_r, listing_text=ctx.listing_text)
+            log('второй проход не применён — ошибка настроек try-vtoroj-prohod.json: ' + '; '.join(str(x) for x in vt_r[VT.OSHIBKI])[:300])
         res['source'] = {**source, **{k: v for k, v in res['source'].items() if k == 'preview'}}
         res['timings']['raster'] = round(float(res['timings'].get('raster', 0.0)), 2)
         res['flags'] = list(dict.fromkeys(list(flags) + res['flags']))

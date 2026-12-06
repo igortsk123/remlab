@@ -52,6 +52,20 @@ def _vt():
     return VT
 
 
+def _dobavit_steny(m: dict, rules, walls_csv) -> dict:
+    """Стены замера сайта (`m['steny']`) — вход ТОЛЬКО правила 5 (`zashchita_po_stenam`). T-20261206-18-fix (Astra п. 7): при выключенном ключе `walls.csv` не читаем вовсе (до T-07 его здесь не читали:
+    ошибка файла не должна срывать защиту), при включённом — читаем, а сбой чтения не срывает замер: стен нет, причина — `m['steny_oshibka']` (в журнал `mera_sajta_zamery`); правило 5 без стен «не доказано» = план как ДО.
+    `rules=None` — вызывающий заведомо при включённой защите (первое чтение). → тот же `m`."""
+    if rules is not None and rules.get('zashchita_po_stenam') is not True:
+        return m
+    try:
+        m['steny'] = _pp().steny_sajta(walls_csv)
+    except Exception as e:  # noqa: BLE001 — битый CSV (кодировка, csv.Error и др.): не срывать меру
+        m['steny'] = {}
+        m['steny_oshibka'] = 'walls.csv не прочитан: %s: %s' % (type(e).__name__, str(e)[:120])
+    return m
+
+
 def _sha(plan) -> str:
     return hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False, default=float).encode('utf-8')).hexdigest()
 
@@ -125,7 +139,7 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
                 if e:
                     raise RuntimeError('мера сайта не посчиталась: %s' % str(e)[:150])
                 m = VT.mesto(_load(rab / k / 'overlay.json'), rab / k / 'overlay' / 'walls.csv', strogo=True)       # T-14: ключ mera_po_granyam ВКЛ — число по граням (нет — из walls.csv этого же замера; нет обоих — отказ)
-                m['steny'] = PP.steny_sajta(rab / k / 'overlay' / 'walls.csv')       # T-07: класс и доля каждой стены из walls.csv ЭТОГО же замера (без нового замера) — для правила 5 по стенам
+                _dobavit_steny(m, rules or PP.load_rules(), rab / k / 'overlay' / 'walls.csv')       # T-07: класс и доля каждой стены из walls.csv ЭТОГО же замера (без нового замера) — для правила 5 по стенам; ключ ВЫКЛ — файл не читается (T-18-fix)
                 zamer[h] = {'out': '%s/%s' % (OUT, k), 'mera': m}
             return zamer[h]['mera']
 
@@ -179,10 +193,12 @@ def _po_poisku(opus: Path, g, fp: Path):
 def _storozh_soshli(opus: Path, col3: dict, steny_k1, zh: dict, rules) -> None:
     """Сторож «сошла после подтяжки» (T-20261206-07 п. 4): итог сайта против замера выбранного плана (k1) по стенам — строка в журнал `soshla_posle`, БЕЗ отката. Служебная запись: любой сбой молча
     пропускается (шаг и итог листа не меняет)."""
+    if not steny_k1:                                      # стен замера k1 нет (правило 5 ВЫКЛ — их не читали): итоговый walls.csv тоже не трогаем, журнал как до T-07 (T-18-fix)
+        return
     with contextlib.suppress(Exception):
         PP = _pp()
         itog_steny = PP.steny_sajta(Path(col3['plan']).parent / 'overlay' / 'walls.csv')
-        if not steny_k1 or not itog_steny:
+        if not itog_steny:
             return
         zh['soshla_posle'] = PP.soshli_posle(steny_k1, itog_steny, rules or PP.load_rules())
         _zhurnal(opus, zh)
@@ -212,7 +228,7 @@ def mera_legkaya(snap, rab, sheet, fit_path):
             except SystemExit as e:
                 raise RuntimeError('мера сайта не посчиталась: %s' % str(e)[:150]) from e
             m = VT.mesto(kol, wd / 'overlay' / 'walls.csv', strogo=True)
-            m['steny'] = PP.steny_sajta(wd / 'overlay' / 'walls.csv')
+            _dobavit_steny(m, None, wd / 'overlay' / 'walls.csv')
             zamer[h] = {'out': k, 'mera': m, 'kol': kol, 'plan_path': p}
         return zamer[h]['mera']
     return mera, zamer
