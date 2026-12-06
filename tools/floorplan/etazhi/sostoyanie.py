@@ -283,7 +283,8 @@ def _zamer(S: Sostoyanie, list_ishodnyj) -> Zamer:
     pe = ov.get(PECHAT)
     if isinstance(pe, dict) and pe:
         Z.osnovanie = 'hesh'
-        sravn = (('план', 'plan', S.plan_hesh), ('привязка', 'fit', S.fit_hesh), ('лист', 'list', S.list_hesh))      # сперва то, что точно определено; лист — последним (при другой привязке поиск мог не приняться)
+        h_lista_fit = hesh_privyazki(S.fit_lista) if (S.poisk_prinyat and S.fit_lista) else None     # T-18-fix3 (Astra 10): при поиске замер шёл по fit-g2.json — печать `fit_zamera` обязана быть хешем привязки листа, которую отдаёт загрузчик
+        sravn = (('план', 'plan', S.plan_hesh), ('привязка', 'fit', S.fit_hesh), ('привязка листа поиска', 'fit_zamera', h_lista_fit), ('лист', 'list', S.list_hesh))      # сперва то, что точно определено; лист — последним (при другой привязке поиск мог не приняться)
         for imya, k, tek in sravn:
             if pe.get(k) is None:
                 continue

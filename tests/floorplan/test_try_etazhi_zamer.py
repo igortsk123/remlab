@@ -368,3 +368,29 @@ def test_pechat_po_fakticheskim_vhodam_podmena_fit_ruki_posle_peremera_ne_izmere
     why = TE.nalozhenie_itoga(ctx, opus / "plan-clean.json", list_, poisk["fit_g2"])
     assert why and "TimeoutExpired" in why and (opus / "overlay" / "walls.csv").read_bytes() == walls_do
     assert json.loads((opus / "overlay" / "zamer.json").read_text(encoding="utf-8"))["ustarel"] is True and "perezamer_itoga" in ctx.shagi
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_pechat_pri_poiske_fit_g2_podmena_posle_zamera_i_chuzhaya_privyazka_pri_zapisi_ne_izmereno(tmp_path, name):
+    """Astra 10 (блок Б при ПРИНЯТОМ поиске): замер шёл по `poisk-formy/fit-g2.json`; печать `fit_zamera` обязана совпасть с привязкой листа, которую отдаёт загрузчик (`S.fit_lista`).
+    ЗАПИСЬ: привязка замера с другими affine-полями, чем у итога, — загрузчик отдал бы привязку итога, замер «другой привязки» не пишется (файлы прежние, `zamer.json` = устарел).
+    ЧТЕНИЕ: подмена fit-g2.json ПОСЛЕ замера (и с теми же affine, и с другими) — «не измерено», не «свежий» замер."""
+    import sostoyanie as SO
+    opus, poisk, walls_do, _ = papka(tmp_path / 'a', name)                                   # запись: чужая привязка
+    chuzhaya = dict(poisk['fit_g2'], scale_px_per_unit_cm=poisk['fit_g2']['scale_px_per_unit_cm'] * 1.07)
+    why = TE.nalozhenie_poisk(Ctx, opus / 'plan-clean.json', dict(poisk, fit_g2=chuzhaya))
+    assert why and 'привязк' in why and (opus / 'overlay' / 'walls.csv').read_bytes() == walls_do, why
+    assert json.loads((opus / 'overlay' / 'zamer.json').read_text(encoding='utf-8'))['ustarel'] is True
+    for k, izmenit in (('b', lambda g: dict(g, sheet_px=[g['sheet_px'][0] + 1, g['sheet_px'][1]])),               # чтение: те же affine-поля, другая привязка листа — загрузчик берёт её, не та, по которой мерили
+                       ('c', lambda g: dict(g, shift_px=[g['shift_px'][0] + 3, g['shift_px'][1]]))):           # сдвиг на 3 px; affine-поля другие → загрузчик откатывается к привязке итога (= той, по которой мерили в фикстурах) — замер остаётся признанным
+        opus, poisk, _, _ = papka(tmp_path / k, name)
+        assert TE.nalozhenie_poisk(Ctx, opus / 'plan-clean.json', poisk) is None
+        S = SO.zagruzit(opus)
+        assert S.zamer.izmereno and S.zamer.osnovanie == 'hesh' and S.poisk_prinyat, S.zamer.prichina
+        g2p = opus / 'poisk-formy' / 'fit-g2.json'
+        g2p.write_text(json.dumps(izmenit(json.loads(g2p.read_text(encoding='utf-8')))), encoding='utf-8')
+        Z = SO.zagruzit(opus).zamer
+        if k == 'b':
+            assert not Z.izmereno and 'другого входа' in (Z.prichina or '') and 'привязка листа поиска' in (Z.prichina or ''), (k, Z.prichina)
+        else:                                                                                                  # fit_lista = fit итога; замер шёл по привязке с тем же хешем (проверено выше при записи) — не ложная тревога
+            assert Z.izmereno == (SO.hesh_privyazki(SO.zagruzit(opus).fit_lista) == json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))[SO.PECHAT]['fit_zamera']), (k, Z.prichina)

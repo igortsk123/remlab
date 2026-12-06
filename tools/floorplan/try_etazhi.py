@@ -3199,6 +3199,10 @@ def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict, bez_poiska: bool = False)
             h_fit = SO.hesh_privyazki(poisk['fit_g2'])
             if bez_poiska and h_fit != Sz.fit_hesh:
                 return '%s: привязка замера (%s…) ≠ привязке итога у загрузчика (%s: %s…)' % (gde, h_fit[:10], Sz.fit_imya, str(Sz.fit_hesh)[:10])
+            if not bez_poiska:                                # T-18-fix3 (Astra 10): при поиске замер шёл по fit-g2.json — это ровно та привязка листа, что отдаст загрузчик (`S.fit_lista`), иначе «свежий» замер другой привязки
+                h_lista = SO.hesh_privyazki(Sz.fit_lista) if Sz.fit_lista else None
+                if h_lista != h_fit:
+                    return '%s: привязка замера (fit-g2, %s…) ≠ привязке листа поиска у загрузчика (%s…): affine-поля fit-g2.json не те, что у привязки итога' % (gde, h_fit[:10], str(h_lista)[:10])
             pechat = {'plan': SO.hesh_plana(json.loads(pc.read_text(encoding='utf-8'))), 'list': h_list, 'fit': Sz.fit_hesh}      # fit — привязка итога, как её сверяет загрузчик
             if not bez_poiska:
                 pechat['fit_zamera'] = h_fit                  # замер шёл по привязке выправленного листа (fit-g2.json) — рядом с привязкой итога
