@@ -257,6 +257,8 @@ def test_strahovka_otkat_s_nastoyashchim_pasportom_pokazyvaet_syroj(tmp_path, mo
     import try_polnyj as TP
     f = Fx(tmp_path, runs=True)
     pz, bylo = TP._pasport(), {}
+    if not hasattr(pz, 'dopisat_ustanovku'):
+        pytest.skip('нужен T-19 ч.4 (pasport_zadaniya.dopisat_ustanovku, origin/T-20261206-19-4): тест считается в сборке с ней — до неё установщик в паспорт ничего не дописывает')
     peresobrat_f = f.peresobrat()
 
     def peresobrat():                                                                   # паспорт кладём туда же, где он будет лежать к снимку сырого комплекта (второй install без `start` паспорт убирает — отдельная находка в отчёте)
