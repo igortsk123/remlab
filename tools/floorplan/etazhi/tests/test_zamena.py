@@ -249,12 +249,21 @@ T17 = Path('/home/pakar/remlab-logs/T-20261205-17/perestroenie')
 T25 = Path('/home/pakar/remlab-logs/T-20261205-28')
 
 
+def _net_dannyh(prichina):
+    """нет настоящих данных: на рабочих машинах и в prepush это ОШИБКА (T-20261206-17, Astra § 2: тихий skip скрывал зелёное при сломанной связке);
+    пропуск — только в GitHub CI, где папок remlab-logs нет физически (громкая строка в выводе); TRY_DANNYE_OBYAZATELNY=1 — ошибка и там."""
+    import os
+    if os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('TRY_DANNYE_OBYAZATELNY') != '1':
+        pytest.skip('ПРОПУЩЕНО (нет данных в GitHub CI; на рабочей машине — ошибка): ' + prichina)
+    pytest.fail('нет настоящих данных набора: ' + prichina, pytrace=False)
+
+
 def _nastoyashchie(name):
     import json
     sl = T17 / 'chestnyj/sluchai.json'
     a = T17 / 'pachki/pilot' / name / 'A.plan.json'
     if not (sl.is_file() and a.is_file()):
-        pytest.skip('нет данных пилота p3 на этой машине')
+        _net_dannyh("нет данных пилота p3 на этой машине")
     c = next(c for c in json.loads(sl.read_text(encoding='utf-8')) if c['vid'] == 'list' and c['name'] == name)
     rd = lambda p: json.loads(Path(p).read_text(encoding='utf-8'))  # noqa: E731
     return rd(c['planI']), rd(c['fit']), rd(a), rd(a.with_name('A.fit.json'))
@@ -271,7 +280,7 @@ def _klassy_nyneshnego(name):
         for k in (c['id'], c['id'] + '-I', c['id'] + '-i'):
             if k in R:
                 return R[k]['I']['steny']
-    pytest.skip('нет мерки T-63 для %s' % name)
+    _net_dannyh("нет мерки T-63 для %s" % name)
 
 
 def test_reshit_na_nastoyashchih_planah_pilota():
@@ -298,7 +307,7 @@ def test_reshit_sovpadaet_s_tablicej_pilota():
     import json
     tab = T25 / 'tablica-pilot.tsv'
     if not tab.is_file():
-        pytest.skip('нет tablica-pilot.tsv')
+        _net_dannyh("нет tablica-pilot.tsv")
     n = 0
     for r in csv.DictReader(tab.open(encoding='utf-8'), delimiter='\t'):
         if r['нынешний_В3'] != '0' or r['заменить'] == 'сбой' or r['причина'].endswith('3D-картинка'):
