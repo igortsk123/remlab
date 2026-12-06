@@ -40,7 +40,7 @@ def _mera_po_stenam(do, posle, s0, s1, schetchik=None):
         st = {}
         for i, w in PP._po_id(plan).items():
             st[i] = list(s1[i] if PP.dvig_cm(w, wp[i], k) < PP.dvig_cm(w, wd[i], k) else s0[i])
-        n = sum(1 for c, _ in st.values() if c == 'на линии')
+        n = sum(1 for c, *_ in st.values() if c == 'на линии')
         return {'status': 'легло', 'na_linii': round(n / len(st), 3), 'steny': st}
     return mera
 
@@ -181,7 +181,7 @@ def test_stena_huzhe_klass_rang_dolya_i_shum():
 def test_steny_sajta_iz_walls_csv(tmp_path):
     p = tmp_path / 'walls.csv'
     p.write_text('стена,класс,длина_px,доля_на_чернилах\nw1,на линии,100,0.93\nw2,сдвинута,50,\nitogo,,,0.5\n', encoding='utf-8')
-    assert PP.steny_sajta(p) == {'w1': ['на линии', 0.93], 'w2': ['сдвинута', None]}
+    assert PP.steny_sajta(p) == {'w1': ['на линии', 0.93, None], 'w2': ['сдвинута', None, None]}          # третье — между_гранями (T-14)
     assert PP.steny_sajta(tmp_path / 'net.csv') == {}
 
 
@@ -243,7 +243,7 @@ def test_storozh_soshli_pishet_v_zhurnal_ne_otkatyvaya(tmp_path):
     zh = {"reshenie": "prinyato"}
     PN._storozh_soshli(opus, {"plan": str(opus / "plan-clean.json")}, {"w1": ["на линии", 0.9], "w2": ["на линии", 0.9]}, zh, PP.load_rules())
     assert [s["id"] for s in zh["soshla_posle"]] == ["w1"] and zh["reshenie"] == "prinyato"
-    assert json.loads((opus / PN.DIR / PN.ZHURNAL).read_text(encoding="utf-8"))["soshla_posle"][0]["itog"] == ["сдвинута", 0.2]
+    assert json.loads((opus / PN.DIR / PN.ZHURNAL).read_text(encoding="utf-8"))["soshla_posle"][0]["itog"] == ["сдвинута", 0.2, None]
     zh2 = {}
     PN._storozh_soshli(tmp_path / "net", {"plan": str(tmp_path / "net" / "plan-clean.json")}, {"w1": ["на линии", 0.9]}, zh2, PP.load_rules())
     assert zh2 == {}
