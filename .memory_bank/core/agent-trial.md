@@ -30,6 +30,7 @@ review_after: 2026-12-10
 - «Далее» жмёт сервер сам (`lib/trial/komnaty-auto.ts`; `TRIAL_KOMNATY_SHOW=1` вернёт таблицу): build берётся через 0–2 с.
 - build: агент Opus (`agent_step`, `heavy_slot`, срок 600 с) → подтяжка, поиск формы, пластилин → второй проход для плохих по В3 (Opus high, 1200 с, ≤ 30 в сутки; подтяжка нового с защитой → `zamena.reshit`; `core/podtyazhka-sten.md`) → `result.json`; 3D (v1-walls) — только
   после ответа агента: чтение листа и 3D не параллельны.
+- Честное число «хороших» — по В3, не по сырому «на линии» (ADR-0539).
 - Вызов агента: повтор запуска при переустановке claude (`tools/floorplan/uchetki.py:zapustit`, `tools/floorplan/rules/uchetki.json` zapusk); потолок выхода — по усилию `opus_agent.py:potolok` из `tools/floorplan/rules/opus_agent.json` (low/medium 32 000, high+ 64 000; T-20261204-04 влита).
 - ВЫКЛ на живом: улучшатель, OCR-сверка, агент фоном, приписка, проверка GPT. Таблица выключателей с файл:строка — Tier 2.
 
