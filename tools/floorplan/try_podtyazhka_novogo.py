@@ -99,9 +99,9 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
             raise RuntimeError('привязка нового плана после правок человека не сверилась: %s' % e) from e
         if not fp.is_file():
             raise RuntimeError('нет привязки нового плана')
-        fpoisk = pc.with_name('fit-poisk.json')                         # как было (T-30): рядом с планом. NB: podtyazhka_sten пишет его рядом с привязкой (overlay/) — см. отчёт T-30 fix 2, отдельная находка
+        fpoisk = PRK.fit_poisk(fp)                                      # там же, где его пишет `podtyazhka_sten` — рядом с привязкой (overlay/), не рядом с планом (T-30 fix 3)
         if fpoisk.is_file() and _load(fpoisk).get('found') != 'ne_prinyat':
-            raise RuntimeError('подтяжка шла по положению поиска формы — защита мерой по данной привязке тут не считается (отказ при сомнении)')
+            raise RuntimeError('подтяжка шла по положению поиска формы — мера защиты идёт по исходному листу и простой привязке, по найденному положению честно мерить нечем (отказ при сомнении; %s)' % fpoisk)
         sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
         g = cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE)
         if g is None:

@@ -258,6 +258,13 @@ def _sc_pt(p, k):
 
 FIT_RUKI = 'fit-ruki.json'
 RUKI_ZHURNAL = 'ruki.json'                                 # <wd>/ruki.json — журнал правок человека (его пишет `try_etazhi.build_result`)
+FIT_POISK = 'fit-poisk.json'
+
+
+def fit_poisk(fit) -> Path:
+    """ЕДИНСТВЕННОЕ место, где решается, ГДЕ лежит `fit-poisk.json` (найденное положение шага 1, поиск формы взят): рядом с привязкой плана (`overlay/`), как пишет его `try_etazhi.podtyazhka_sten`
+    (T-30 fix 3: защита подтяжки нового плана искала его рядом с планом, `opus/`, — отказ «подтяжка шла по положению поиска» не срабатывал никогда). `fit` — любая привязка из `overlay/` (fit.json / fit-ruki.json)."""
+    return Path(fit).with_name(FIT_POISK)
 
 
 def fit_posle_pravok(fit, ruki: dict | None = None, zhurnal=None) -> Path:

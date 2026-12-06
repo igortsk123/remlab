@@ -2581,6 +2581,14 @@ def _fit_posle_pravok(col: dict, ruki: dict | None = None) -> Path:
     return PRK.fit_posle_pravok(col.get('fit'), ruki)
 
 
+def _fit_poisk(fit) -> Path:
+    """Где лежит `fit-poisk.json` (найденное положение шага 1) — рядом с привязкой; одно место — `plan_ruki.fit_poisk` (T-30 fix 3)."""
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    import plan_ruki as PRK
+    return PRK.fit_poisk(fit)
+
+
 def tolshchina_po_pikselyam_vkl(path: Path | None = None) -> bool:
     """Выключатель `etazhi/rules/steny.json → tolshchina_po_pikselyam` (T-20261130-tolshchina-po-pikselyam, ответы советника 126/129/131). Нет файла/ключа — ВЫКЛ."""
     try:
@@ -3003,7 +3011,7 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
                 _atomic(pc.with_name('plastilin.json'), json.dumps(plast, ensure_ascii=False, indent=1, default=float) + '\n')
         except Exception as e:  # noqa: BLE001
             log('подтяжка стен: пластилин сбой %s: %s — план после подтяжки как есть' % (type(e).__name__, e))
-        fpf = fp.with_name('fit-poisk.json')
+        fpf = _fit_poisk(fp)                               # одно место пути — `plan_ruki.fit_poisk` (его же читает защита подтяжки нового плана)
         if poisk:                                          # положение принято — рядом с fit-ruki, тот же формат + гомография; сводка поиска — в журнал
             zh['poisk'] = {kl: poisk['poisk_info'].get(kl) for kl in ('ball_do', 'ball_posle', 'tip', 'metriki_do', 'metriki_posle')}
             _atomic(fpf, json.dumps(dict(poisk['fit2'], istochnik='poisk-formy', iz=fp.name), ensure_ascii=False, indent=1, default=float) + '\n')

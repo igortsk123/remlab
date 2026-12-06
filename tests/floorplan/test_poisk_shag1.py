@@ -134,3 +134,58 @@ def test_provodka_otdayot_mesto_tolko_pri_prinyatom_poiske(tmp_path):
     t2.mkdir()
     ctx2, col2, _, _, sw2, vs2 = _mk(t2, gr, False)
     assert 'mesto' not in TE.podtyazhka_sten(ctx2, col2, None, switch=sw2, vyp_switch=vs2)
+
+
+def _zashchita(ctx, col):
+    """Защита подтяжки нового плана (`try_podtyazhka_novogo`) на готовой папке; полный путь и сборка — ловушки: до них дело не должно дойти при отказе."""
+    import try_podtyazhka_novogo as PN
+
+    def ne_zvat(*a, **k):
+        raise AssertionError('полный путь не должен звониться')
+
+    def peresobrat():
+        raise AssertionError('сборка не должна звониться')
+    return PN.sdelat(peresobrat, polnyj_fn=ne_zvat, install_fn=ne_zvat)(ctx, col, {}, {})
+
+
+def test_zashchita_chitaet_fit_poisk_tam_gde_pishet_podtyazhka_sten(tmp_path):
+    """T-30 fix 3 (находка при пробе №4): шаг 1 пишет `fit-poisk.json` рядом с привязкой (`opus/overlay/`), а защита искала рядом с планом (`opus/`) — отказ не срабатывал никогда.
+    Здесь файл пишет НАСТОЯЩИЙ `podtyazhka_sten` (поиск принят на повёрнутом листе), защиту зовём на его же выходе: принят — отказ «подтяжка шла по положению поиска формы»,
+    до полного пути и сборки не доходит; −контроль: поиск не принят (файла нет) — защита идёт дальше (другая причина, не поиск)."""
+    import plan_ruki as PRK
+    gr = cv2.rotate(_sheet(), cv2.ROTATE_90_CLOCKWISE)
+    ctx, col, pc, fp, sw, vs = _mk(tmp_path, gr, True)
+    ctx.opus, ctx.run = pc.parent, tmp_path / 'run'
+    raw = pc.read_text(encoding='utf-8')
+    pc.with_name('plan-clean.do-podtyazhki.json').write_text(raw, encoding='utf-8')        # вход подтяжки (ДО): без него защита скажет «нечего защищать»
+    TE.podtyazhka_sten(ctx, col, None, switch=sw, vyp_switch=vs)
+    fpf = fp.parent / 'fit-poisk.json'
+    assert fpf.is_file() and json.loads(fpf.read_text(encoding='utf-8'))['istochnik'] == 'poisk-formy'
+    assert not (pc.parent / 'fit-poisk.json').exists() and PRK.fit_poisk(fp) == fpf          # настоящий писатель и путь защиты — один и тот же файл
+    with pytest.raises(RuntimeError, match='положению поиска формы'):
+        _zashchita(ctx, col)
+    t2 = tmp_path / 'b'
+    t2.mkdir()
+    ctx2, col2, pc2, fp2, sw2, vs2 = _mk(t2, gr, False)
+    ctx2.opus, ctx2.run = pc2.parent, t2 / 'run'
+    pc2.with_name('plan-clean.do-podtyazhki.json').write_text(pc2.read_text(encoding='utf-8'), encoding='utf-8')
+    TE.podtyazhka_sten(ctx2, col2, None, switch=sw2, vyp_switch=vs2)
+    assert not (fp2.parent / 'fit-poisk.json').exists()
+    with pytest.raises(RuntimeError) as e:
+        _zashchita(ctx2, col2)
+    assert 'поиска формы' not in str(e.value)                                                 # без поиска отказ другой (здесь — нет замера первого прохода), не по поиску
+
+
+def test_zashchita_poisk_ne_prinyat_ne_meshaet(tmp_path):
+    """Поиск на прошлом проходе принят, на новом плане — нет: `podtyazhka_sten` переписывает файл как `{'found': 'ne_prinyat'}` — защита не отказывает по поиску (как у sochi, проба №4)."""
+    gr = cv2.rotate(_sheet(), cv2.ROTATE_90_CLOCKWISE)
+    ctx, col, pc, fp, sw, vs = _mk(tmp_path, gr, True)
+    ctx.opus, ctx.run = pc.parent, tmp_path / 'run'
+    pc.with_name('plan-clean.do-podtyazhki.json').write_text(pc.read_text(encoding='utf-8'), encoding='utf-8')
+    TE.podtyazhka_sten(ctx, col, None, switch=sw, vyp_switch=vs)                                # ВКЛ: файл принят
+    vs.write_text(json.dumps(dict(V.load_rules(), vkl_poisk_formy=False)), encoding='utf-8')
+    TE.podtyazhka_sten(ctx, col, None, switch=sw, vyp_switch=vs)                                # ВЫКЛ: файл помечен «не принят»
+    assert json.loads((fp.parent / 'fit-poisk.json').read_text(encoding='utf-8')) == {'found': 'ne_prinyat'}
+    with pytest.raises(RuntimeError) as e:
+        _zashchita(ctx, col)
+    assert 'поиска формы' not in str(e.value)
