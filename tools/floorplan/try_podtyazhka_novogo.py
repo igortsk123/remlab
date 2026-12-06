@@ -100,13 +100,13 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
         if not fp.is_file():
             raise RuntimeError('нет привязки нового плана')
         fpoisk = PRK.fit_poisk(fp)                                      # там же, где его пишет `podtyazhka_sten` — рядом с привязкой (overlay/), не рядом с планом (T-30 fix 3)
-        if fpoisk.is_file() and _load(fpoisk).get('found') != 'ne_prinyat':
-            raise RuntimeError('подтяжка шла по положению поиска формы — мера защиты идёт по исходному листу и простой привязке, по найденному положению честно мерить нечем (отказ при сомнении; %s)' % fpoisk)
         sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
         g = cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE)
         if g is None:
             raise RuntimeError('лист не открылся: %s' % sheet)
-        fit = _load(fp)
+        fit, fit_mera = _load(fp), fp
+        if fpoisk.is_file() and _load(fpoisk).get('found') != 'ne_prinyat':
+            g, fit, sheet, fit_mera = _po_poisku(opus, g, fp)           # подтяжка шла по найденному положению — и мерим по нему (T-30 fix 3+Б); нет файла или привязка не та — исключение = отказ
         plan_do, plan_posle = _load(bak), json.loads(raw)
         rab = opus / OUT
         rab.mkdir(parents=True, exist_ok=True)
@@ -120,7 +120,7 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
                 (rab / k).mkdir(exist_ok=True)
                 p = rab / ('%s-plan.json' % k)
                 _atomic(p, json.dumps(plan, ensure_ascii=False))
-                e = pf(ctx, plan_path=p, out='%s/%s' % (OUT, k), mesto=(p, sheet, fp))
+                e = pf(ctx, plan_path=p, out='%s/%s' % (OUT, k), mesto=(p, sheet, fit_mera))
                 if e:
                     raise RuntimeError('мера сайта не посчиталась: %s' % str(e)[:150])
                 m = VT.mesto(_load(rab / k / 'overlay.json'))
@@ -151,6 +151,26 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
             raise RuntimeError('сборка не взяла план, выбранный защитой (podtyazhka.json → zashchita.sha) — отказ при сомнении')
         return col3, res3
     return fn
+
+
+def _po_poisku(opus: Path, g, fp: Path):
+    """Подтяжка шага 1 шла по найденному положению (`fit-poisk.json` принят): защита меряет и тянет на ТОМ ЖЕ выправленном листе, что и шаг 1, а не на исходном с простой привязкой
+    (T-30 fix 3+Б: s_FO31vwbW — простая мерка 0.60, по выправленному листу 0.99). Берём `list_plana.list_po_progonu` (лист `poisk-formy/list-poisk.png`, привязка `fit-g2.json`);
+    нет выправленного листа / `fit-g2.json` / привязка выправленного листа не от этой привязки — RuntimeError (отказ при сомнении).
+    → (лист, привязка выправленного листа dict, путь листа, путь fit-g2.json)."""
+    _prk()                                                  # путь к etazhi/ в sys.path
+    import list_plana as LP
+    fitg2 = opus / 'poisk-formy' / 'fit-g2.json'
+    try:
+        r = LP.list_po_progonu(opus, g)
+        fj, osn = _load(fitg2), _load(fp)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError('подтяжка шла по положению поиска формы, а выправленный лист для мерки не собрался (%s: %s) — отказ при сомнении' % (type(e).__name__, e)) from e
+    if not r.get('vypryamlen') or not r.get('put') or not Path(r['put']).is_file():
+        raise RuntimeError('подтяжка шла по положению поиска формы, но выправленного листа poisk-formy/list-poisk.png нет или положение не от этой привязки — отказ при сомнении')
+    if any(fj.get(k) != osn.get(k) or r['fit'].get(k) != osn.get(k) for k in LP.AFFINNYE):
+        raise RuntimeError('привязка выправленного листа (poisk-formy/fit-g2.json) не от привязки нового плана — отказ при сомнении')
+    return r['g'], r['fit'], Path(r['put']), fitg2
 
 
 def _polozhit_zamer_pervogo(opus: Path, rab: Path) -> None:
