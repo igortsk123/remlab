@@ -1,0 +1,132 @@
+"""Подтяжка НОВОГО плана второго прохода с защитой «хуже не станет» — точка `podtyazhka_fn` из `try_vtoroj_prohod` (T-20261205-30; решение директора 06.12: «новый план → подтяжка
+с защитой → мерка В3 → reshit(нынешний готовый, новый после подтяжки)»). Включает ключ `podtyazhka_novogo` в `try-vtoroj-prohod.json` (умолчание false: ключ выкл — `vtoroj_kw` пуст,
+шаг второго прохода идёт ровно как до этой задачи).
+
+Что делает `fn(ctx, col2, res2, itog) -> (col2, res2)`; вызывается ПОСЛЕ повторной сборки (`peresobrat`: в ней `build_result` уже подтянул новый план своим шагом `podtyazhka_sten`
+— вход шага лежит в `plan-clean.do-podtyazhki.json`, выход — `plan-clean.json`, журнал — `podtyazhka.json`) и ДО мерки В3 и решения:
+  1. ДО = вход подтяжки, ПОСЛЕ = её выход. Нет входа / журнал не от этого выхода — подтяжка ничего не сделала, защищать нечего: `col2`, `res2` как пришли.
+  2. `podtyazhka_posle.podtyanut_posle` (стены порознь, весь лист, финальная мера сайта): итог — ПОСЛЕ целиком, частичный или ДО целиком.
+  3. Мера сайта = `overlay.json` того же полного пути, что даёт /try (`try_polnyj.schitat(mesto=(план, лист, привязка))`: привязку не ищем, берём данную) — `try_vtoroj_prohod.mesto`.
+  4. Выбранный план ставится на место раннера (`install`: `plan-clean.json`, `overlay.json`, `overlay/`, в т.ч. `walls.csv`) — мерка В3 нового берёт свежее наложение, не старое (до подтяжки).
+  5. Повторная сборка с `ctx.bez_podtyazhki = True` (`podtyazhka_sten` тогда молчит — иначе подтянула бы наш защищённый план заново и защита пропала бы). Журнал — `<opus>/vtoroj-prohod/podtyazhka-posle.json`.
+Любой сбой (мера не посчиталась, привязка по поиску формы вместо данной, файлы не читаются) — исключение: шаг второго прохода НЕ заменяет (остаётся первый план) — отказ при сомнении."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DIR = 'vtoroj-prohod'
+OUT = 'podtyazhka-posle'                    # <opus>/podtyazhka-posle/k<N>/ — полный путь по каждому замеренному плану
+ZHURNAL = 'podtyazhka-posle.json'
+BAK = 'plan-clean.do-podtyazhki.json'
+
+
+def _pp():
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    import podtyazhka_posle as PP
+    return PP
+
+
+def _vt():
+    import try_vtoroj_prohod as VT
+    return VT
+
+
+def _sha(plan) -> str:
+    return hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False, default=float).encode('utf-8')).hexdigest()
+
+
+def _load(p):
+    return json.loads(Path(p).read_text(encoding='utf-8'))
+
+
+def _atomic(p: Path, text: str) -> None:
+    tmp = p.with_name('.' + p.name + '.tmp')
+    tmp.write_text(text, encoding='utf-8')
+    os.replace(tmp, p)
+
+
+def vtoroj_kw(r: dict | None, peresobrat, **kw) -> dict:
+    """Что добавить к вызову `try_vtoroj_prohod.step`: ключ `podtyazhka_novogo` выкл (или нет) — пусто, вызов как был; вкл — `{'podtyazhka_fn': fn}`."""
+    if not isinstance(r, dict) or r.get('podtyazhka_novogo') is not True:
+        return {}
+    return {'podtyazhka_fn': sdelat(peresobrat, **kw)}
+
+
+def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
+    """Фабрика `podtyazhka_fn`. `polnyj_fn(ctx, plan_path=, out=, mesto=)` и `install_fn(opus, run, src=)` — по умолчанию `try_polnyj.schitat/install` (в тестах подменяются)."""
+    def fn(ctx, col2, res2, itog):
+        import cv2
+        PP, VT = _pp(), _vt()
+        pf, inf = polnyj_fn, install_fn
+        if pf is None or inf is None:
+            import try_polnyj as TP
+            pf, inf = pf or TP.schitat, inf or TP.install
+        opus = Path(ctx.opus)
+        pc = Path(col2['plan'])
+        bak, zp = pc.with_name(BAK), pc.with_name('podtyazhka.json')
+        raw = pc.read_text(encoding='utf-8')
+        try:
+            tyanuli = bak.is_file() and _load(zp).get('vyhod_sha') == hashlib.sha256(raw.encode('utf-8')).hexdigest()
+        except (OSError, ValueError, AttributeError):
+            tyanuli = False
+        if not tyanuli:
+            _zhurnal(opus, {'reshenie': 'net_podtyazhki', 'prichina': 'вход подтяжки не найден или журнал не от этого плана — защищать нечего'})
+            return col2, res2
+        fp = Path(col2['fit']) if col2.get('fit') else None
+        fpoisk = pc.with_name('fit-poisk.json')
+        if fpoisk.is_file() and _load(fpoisk).get('found') != 'ne_prinyat':
+            raise RuntimeError('подтяжка шла по положению поиска формы — защита мерой по данной привязке тут не считается (отказ при сомнении)')
+        if fp is None or not fp.is_file():
+            raise RuntimeError('нет привязки нового плана')
+        sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
+        g = cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE)
+        if g is None:
+            raise RuntimeError('лист не открылся: %s' % sheet)
+        fit = _load(fp)
+        plan_do, plan_posle = _load(bak), json.loads(raw)
+        rab = opus / OUT
+        rab.mkdir(parents=True, exist_ok=True)
+        zamer: dict = {}                                  # sha плана → {'out': папка полного пути, 'mera': {...}}
+
+        def mera(plan):
+            h = _sha(plan)
+            if h not in zamer:
+                k = 'k%d' % len(zamer)
+                (rab / k).mkdir(exist_ok=True)
+                p = rab / ('%s-plan.json' % k)
+                _atomic(p, json.dumps(plan, ensure_ascii=False))
+                e = pf(ctx, plan_path=p, out='%s/%s' % (OUT, k), mesto=(p, sheet, fp))
+                if e:
+                    raise RuntimeError('мера сайта не посчиталась: %s' % str(e)[:150])
+                m = VT.mesto(_load(rab / k / 'overlay.json'))
+                zamer[h] = {'out': '%s/%s' % (OUT, k), 'mera': m}
+            return zamer[h]['mera']
+
+        itog_plan, zh = PP.podtyanut_posle(plan_do, plan_posle, g, fit, rules, mera_sajta=mera)
+        zh['mera_sajta_zamery'] = {h[:12]: z['mera'] for h, z in zamer.items()}
+        vybran = _sha(itog_plan)
+        if vybran not in zamer:
+            mera(itog_plan)                               # выбранный план ещё не мерили (например, итог совпал по значению, но не по объекту) — мерим: исключение = отказ
+        src = zamer[vybran]['out']
+        _zhurnal(opus, zh)
+        inf(opus, Path(ctx.run), src=src)                 # выбранный план и ЕГО наложение — на место раннера
+        setattr(ctx, 'bez_podtyazhki', True)
+        try:
+            return peresobrat()                           # build_result по файлам <opus>; подтяжка молчит — защищённый план не тянем заново
+        finally:
+            with contextlib.suppress(AttributeError):
+                delattr(ctx, 'bez_podtyazhki')
+    return fn
+
+
+def _zhurnal(opus: Path, zh: dict) -> None:
+    with contextlib.suppress(OSError):
+        (opus / DIR).mkdir(parents=True, exist_ok=True)
+        _atomic(opus / DIR / ZHURNAL, json.dumps(zh, ensure_ascii=False, indent=1, default=float))

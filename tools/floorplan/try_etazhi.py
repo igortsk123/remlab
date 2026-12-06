@@ -2932,6 +2932,8 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
     шаг 1 идёт на листе, выправленном найденной гомографией (`vypryamlenie.poisk_dlya_shaga1`, одна точка решения), привязка — `fit-poisk.json` рядом; ВЫКЛ/не лучше/сбой — как раньше.
     Оба выключателя ВЫКЛ — НИЧЕГО не читает и не пишет. Сбой — строка в журнал и None (план как есть). → {'stroka', 'svodka'} (положение поиска принято — ещё
     'mesto': {'plan' до подтяжки, 'sheet2', 'fit'}, для `proverki_po_mestu`) или None."""
+    if getattr(ctx, 'bez_podtyazhki', False):             # T-30: защищённый план нового прохода (`try_podtyazhka_novogo`) — не тянуть заново
+        return None
     on_a, on_b = podtyazhka_vkl(switch)
     if not (on_a or on_b):
         return None
@@ -3433,9 +3435,10 @@ def run_job(a, chain=None) -> int:
             def peresobrat():                               # новый план проходит ту же сборку, что и первый (collect + build_result по файлам `<opus>`)
                 col2 = collect(ctx)
                 return col2, build_result(ctx, col2, l5, person)
+            import try_podtyazhka_novogo as PN              # T-20261205-30: подтяжка нового плана с защитой — только при ключе `podtyazhka_novogo` (выкл — пусто, вызов как был)
             with zamer(ctx, 'vtoroj_prohod'):
                 res = chain.get('vtoroj_prohod', VT.step)(ctx, col, res, peresobrat, r=vt_r, listing_text=ctx.listing_text, list_3d=list_3d(ctx.wd),
-                                                          pre=pre_opus, **(chain.get('vtoroj_kw') or {}))
+                                                          pre=pre_opus, **{**PN.vtoroj_kw(vt_r, peresobrat), **(chain.get('vtoroj_kw') or {})})
             stage('export')
         res['source'] = {**source, **{k: v for k, v in res['source'].items() if k == 'preview'}}
         res['timings']['raster'] = round(float(res['timings'].get('raster', 0.0)), 2)

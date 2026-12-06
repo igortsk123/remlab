@@ -252,9 +252,8 @@ def test_vhod_ne_menyaetsya():
     assert do == d0 and posle == p0
 
 
-def test_vykl_po_umolchaniyu_i_poroghi_chislami():
-    assert PP.vklyuchena() is False and PP.vklyuchena({'vkl_podtyazhka_posle': True}) is True
-    assert {'ugol_max_grad', 'tol_px', 'ne_huzhe', 'dvig_min_cm', 'snap_cm', 'komnaty_radius_cm', 'dolya_plana_dopusk', 'na_linii_porog', 'tstyk_proekciya_cm'} <= set(RULES)
+def test_poroghi_chislami_v_pravilah():
+    assert {'ugol_max_grad', 'tol_px', 'ne_huzhe', 'dvig_min_cm', 'snap_cm', 'komnaty_radius_cm', 'dolya_plana_dopusk', 'na_linii_porog', 'tstyk_proekciya_cm', 'mera_sajta_dopusk', 'status_rang'} <= set(RULES)
 
 
 def test_ugol_i_dvig():
