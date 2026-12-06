@@ -3188,18 +3188,20 @@ def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict, bez_poiska: bool = False)
             import try_vtoroj_prohod as _VT
             list_zagr = _VT._list_pokupatelya(ctx)
         Sz = SO.zagruzit(opus, list_ishodnyj=list_zagr)
-        if Sz.fit is None:
+        pechat = None                                         # нет привязки итога у загрузчика при принятом поиске — печати нет, как раньше (загрузчик сам скажет «не к чему отнести»)
+        if Sz.fit is None and bez_poiska:
             return '%s: у загрузчика нет привязки итога (overlay/fit-ruki.json, fit.json) — замер не к чему отнести' % gde
-        h_list = SO.hesh_lista(sheet2)
-        if Sz.list_hesh is None or h_list != Sz.list_hesh:
-            return '%s: лист замера (%s…) ≠ листу, который спросит загрузчик (%s…): %s' % (gde, h_list[:10], str(Sz.list_hesh)[:10],
-                                                                                    'исходный лист покупателя' if bez_poiska else 'выправленный лист поиска формы (поиск у загрузчика не принят?)')
-        h_fit = SO.hesh_privyazki(poisk['fit_g2'])
-        if bez_poiska and h_fit != Sz.fit_hesh:
-            return '%s: привязка замера (%s…) ≠ привязке итога у загрузчика (%s: %s…)' % (gde, h_fit[:10], Sz.fit_imya, str(Sz.fit_hesh)[:10])
-        pechat = {'plan': SO.hesh_plana(json.loads(pc.read_text(encoding='utf-8'))), 'list': h_list, 'fit': Sz.fit_hesh}      # fit — привязка итога, как её сверяет загрузчик
-        if not bez_poiska:
-            pechat['fit_zamera'] = h_fit                      # замер шёл по привязке выправленного листа (fit-g2.json) — рядом с привязкой итога
+        if Sz.fit is not None:
+            h_list = SO.hesh_lista(sheet2)
+            if Sz.list_hesh is None or h_list != Sz.list_hesh:
+                return '%s: лист замера (%s…) ≠ листу, который спросит загрузчик (%s…): %s' % (gde, h_list[:10], str(Sz.list_hesh)[:10],
+                                                                                        'исходный лист покупателя' if bez_poiska else 'выправленный лист поиска формы (поиск у загрузчика не принят?)')
+            h_fit = SO.hesh_privyazki(poisk['fit_g2'])
+            if bez_poiska and h_fit != Sz.fit_hesh:
+                return '%s: привязка замера (%s…) ≠ привязке итога у загрузчика (%s: %s…)' % (gde, h_fit[:10], Sz.fit_imya, str(Sz.fit_hesh)[:10])
+            pechat = {'plan': SO.hesh_plana(json.loads(pc.read_text(encoding='utf-8'))), 'list': h_list, 'fit': Sz.fit_hesh}      # fit — привязка итога, как её сверяет загрузчик
+            if not bez_poiska:
+                pechat['fit_zamera'] = h_fit                  # замер шёл по привязке выправленного листа (fit-g2.json) — рядом с привязкой итога
         perenos = ((out / 'overlay.png', ov / 'overlay.png', 'overlay.do-poiska.png'), (out / 'ink.json', ov / 'ink.json', 'ink.do-poiska.json'),
                    (out / 'walls.csv', ov / 'walls.csv', 'walls.do-poiska.csv'))
         for src, _dst, _old in perenos:                     # все или ни один: нет любого файла замера — прежние остаются целиком (не новый кадр при старом walls.csv)
@@ -3235,7 +3237,7 @@ def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict, bez_poiska: bool = False)
                  'fit_sha256': hashlib.sha256(fitj.read_bytes()).hexdigest(), 'walls_csv_sha256': hashlib.sha256((ov / 'walls.csv').read_bytes()).hexdigest(),
                  'ustarel': False, 'ot': ('привязка итога (fit-ruki/fit), поиск формы не принят, план после подтяжки' if bez_poiska else 'найденное положение (поиск формы), план после подтяжки')}
         _atomic(ov / 'zamer.json', json.dumps(zamer, ensure_ascii=False, indent=1) + '\n')
-        _atomic(oj, json.dumps(dict(kol, privyazka=('привязка итога (поиск формы не принят)' if bez_poiska else 'найденное положение (поиск формы)'), zamer=zamer, **{SO.PECHAT: pechat}),
+        _atomic(oj, json.dumps(dict(kol, privyazka=('привязка итога (поиск формы не принят)' if bez_poiska else 'найденное положение (поиск формы)'), zamer=zamer, **({SO.PECHAT: pechat} if pechat else {})),
                                ensure_ascii=False, indent=1, default=float) + '\n')   # последним: он — признак, что замер целиком обновлён
         return None
     except Exception as e:  # noqa: BLE001 — кадр и мерка только для глаза: сбой не валит задание
