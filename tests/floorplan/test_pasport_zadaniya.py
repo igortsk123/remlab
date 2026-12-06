@@ -73,7 +73,7 @@ def musor(opus: Path) -> list:
 
 # Все шаги установки, на каждом из которых проверяется обрыв (после КАЖДОГО промежуточного действия). Новый шаг в коде без строки здесь — падает test_steps_are_all_covered.
 TOCHKI = ['nachalo', 'kopiya', 'rezerv-plan-clean.json', 'fajl-plan-clean.json', 'rezerv-overlay.json', 'fajl-overlay.json', 'rezerv-guard.json', 'fajl-guard.json',
-          'rezerv-overlay', 'overlay', 'privyazka', 'ustanovleno-v-kopii', 'posle-obmena']
+          'rezerv-overlay', 'overlay', 'privyazka', 'ustanovleno-v-kopii', 'pasport-v-kopii', 'posle-obmena']
 
 
 @pytest.fixture
@@ -179,12 +179,14 @@ def test_fallback_without_exchange_cut_after_every_step(staryj_i_novyj, monkeypa
             raise OSError(5, f'обрыв после {shag}')
     monkeypatch.setattr(tp, '_kontrol_hook', hook)
     if tochka == 'mezhdu-pereimenovaniyami':
-        # исключение в finally-ветке не отменит окна: прежний итог уже отодвинут в `.prezhnij`, а новый ещё не встал
+        # обрыв в окне: прежний итог уже отодвинут в `.prezhnij`, а новый ещё не встал — комплекта на месте НЕТ (честно, запасной путь)
         with pytest.raises(OSError, match='обрыв'):
             tp.install(opus, run)
         assert not opus.exists() and (opus.parent / (opus.name + tp.PREZHNYJ)).exists()
-        tp._podobrat_ostatki(opus)                                                                                     # восстановление после остановки: прежний вернулся целиком
-        assert vse(opus) == OLD and musor(opus) == []
+        # Astra otvet-9: восстановление — ТОЛЬКО повторным публичным install() (раньше он падал: itog читался до восстановления); ручных вызовов `_podobrat_ostatki` нет
+        monkeypatch.setattr(tp, '_kontrol_hook', None)
+        itog = tp.install(opus, run)
+        assert itog['verdict'] == 'звонок Ст' and vse(opus) == NEW and musor(opus) == []
     else:
         with pytest.raises(OSError, match='обрыв'):
             tp.install(opus, run)
@@ -192,6 +194,24 @@ def test_fallback_without_exchange_cut_after_every_step(staryj_i_novyj, monkeypa
     monkeypatch.setattr(tp, '_kontrol_hook', None)
     tp.install(opus, run)
     assert vse(opus) == NEW and metka(run) == 'звонок Ст' and musor(opus) == []
+
+
+@pytest.mark.parametrize('tochka', TOCHKI + ['mezhdu-pereimenovaniyami'])
+def test_killed_process_on_fallback_path_public_install_recovers(staryj_i_novyj, tochka):
+    """Запасной путь (нет обмена), процесс убит `os._exit` на каждом шаге, включая окно между переименованиями (opus нет на месте): СЛЕДУЮЩИЙ публичный install() проходит сам
+    и даёт целый новый комплект; сразу после убийства итог — целый прежний (или целый новый после переименований), кроме самого окна."""
+    opus, run, OLD, NEW = staryj_i_novyj
+    kod = ('import os, sys\nsys.path.insert(0, sys.argv[1])\nimport try_polnyj as tp\n'
+           'def net(a, b):\n    raise OSError(38, "нет обмена")\ntp._obmen = net\n'
+           'tp._kontrol_hook = lambda s: os._exit(9) if s == sys.argv[4] else None\ntp.install(sys.argv[2], sys.argv[3])\n')
+    r = subprocess.run([sys.executable, '-c', kod, str(ROOT / 'tools' / 'floorplan'), str(opus), str(run), tochka], capture_output=True, text=True)
+    assert r.returncode == 9, r.stderr
+    if tochka == 'mezhdu-pereimenovaniyami':
+        assert not opus.exists()                                                                                       # окно: комплекта на месте нет (честно)
+    elif tochka != 'posle-obmena':
+        assert vse(opus) == OLD
+    itog = tp.install(opus, run)                                                                                       # ничего вручную: install() сам подбирает остатки и ставит
+    assert itog['verdict'] == 'звонок Ст' and vse(opus) == NEW and metka(run) == 'звонок Ст' and musor(opus) == []
 
 
 def test_install_picks_up_leftovers_of_a_killed_install(staryj_i_novyj):
@@ -221,6 +241,8 @@ def repo(tmp_path):
     (r / 'tools' / 'floorplan' / 'etazhi' / 'rules' / 'a.json').write_text('{"a": 1}', encoding='utf-8')
     (r / 'tools' / 'floorplan' / 'etazhi' / 'rules' / 'b.json').write_text('{"b": 2}', encoding='utf-8')
     (r / 'tools' / 'scout' / 'rules' / 'try-vtoroj-prohod.json').write_text('{"enabled": false}', encoding='utf-8')
+    (r / 'tools' / 'floorplan' / 'etazhi' / 'zamena.json').write_text('{"gates": 1}', encoding='utf-8')                   # настройки рядом с кодом (ворота замены) — Astra otvet-9: входят в хеш
+    (r / 'tools' / 'floorplan' / 'try_scale_rules.json').write_text('{"s": 1}', encoding='utf-8')
     (r / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{}', encoding='utf-8')                                  # не правила /try — в хеш не входит
     (r / 'tools' / 'x.py').write_text('x = 1\n', encoding='utf-8')
     (r / 'docs' / 'a.md').write_text('a\n', encoding='utf-8')
@@ -253,7 +275,8 @@ def test_pasport_code_sha_and_dirty_flag(tmp_path, repo):
 
 def test_pasport_rules_hash_changes_with_any_rules_file(tmp_path, repo):
     h0 = pz.sobrat(repo=repo)['pravila']
-    assert h0['chislo'] == 3 and set(h0['fajly']) == {'tools/floorplan/etazhi/rules/a.json', 'tools/floorplan/etazhi/rules/b.json', 'tools/scout/rules/try-vtoroj-prohod.json'}
+    assert h0['chislo'] == 5 and set(h0['fajly']) == {'tools/floorplan/etazhi/rules/a.json', 'tools/floorplan/etazhi/rules/b.json', 'tools/scout/rules/try-vtoroj-prohod.json',
+                                                      'tools/floorplan/etazhi/zamena.json', 'tools/floorplan/try_scale_rules.json'}
     assert h0['hesh'] == pz.sobrat(repo=repo)['pravila']['hesh']                                                         # стабилен
     (repo / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{"z": 1}', encoding='utf-8')
     assert pz.sobrat(repo=repo)['pravila']['hesh'] == h0['hesh']                                                         # чужие правила не входят
@@ -261,7 +284,37 @@ def test_pasport_rules_hash_changes_with_any_rules_file(tmp_path, repo):
     h1 = pz.sobrat(repo=repo)['pravila']
     assert h1['hesh'] != h0['hesh'] and h1['fajly']['tools/floorplan/etazhi/rules/b.json'] != h0['fajly']['tools/floorplan/etazhi/rules/b.json']
     (repo / 'tools' / 'scout' / 'rules' / 'try-vtoroj-prohod.json').write_text('{"enabled": true}', encoding='utf-8')
-    assert pz.sobrat(repo=repo)['pravila']['hesh'] != h1['hesh']
+    h2 = pz.sobrat(repo=repo)['pravila']['hesh']
+    assert h2 != h1['hesh']
+    (repo / 'tools' / 'floorplan' / 'etazhi' / 'zamena.json').write_text('{"gates": 2}', encoding='utf-8')               # правка ворот замены меняет хеш
+    h3 = pz.sobrat(repo=repo)['pravila']['hesh']
+    assert h3 != h2
+    (repo / 'tools' / 'floorplan' / 'try_scale_rules.json').write_text('{"s": 2}', encoding='utf-8')
+    assert pz.sobrat(repo=repo)['pravila']['hesh'] != h3
+
+
+def test_pasport_rules_hash_of_this_repo_includes_zamena_and_try_rules():
+    f = pz.pravila(ROOT, [])['fajly']
+    assert 'tools/floorplan/etazhi/zamena.json' in f and 'tools/scout/rules/try-vtoroj-prohod.json' in f and 'tools/floorplan/etazhi/storozh_rules.json' in f
+    assert 'tools/floorplan/try_sverka_rules.json' in f and 'tools/scout/rules/okno-lodzhiya.json' in f and all(v for v in f.values())
+
+
+def test_pasport_takes_code_and_rules_at_start_not_at_write(tmp_path, repo):
+    """Astra otvet-9: SHA/грязная/хеш правил — со СТАРТА; сдвиг рабочей копии за время задания виден в `sdvig`, но в `kod`/`pravila` остаётся старт."""
+    start = pz.snyat_start(repo=repo, gde='тест')
+    sha0, h0 = git(repo, 'rev-parse', 'HEAD'), start['pravila']['hesh']
+    p = pz.sobrat(repo=repo, start=start)
+    assert p['kod']['sha'] == sha0 and p['sdvig'] is False and p['start'] == {'kogda': start['kogda'], 'gde': 'тест', 'sek': start['sek']}
+    (repo / 'tools' / 'floorplan' / 'etazhi' / 'zamena.json').write_text('{"gates": 9}', encoding='utf-8')              # во время задания правку внесли и закоммитили → HEAD сдвинулся
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'c2')
+    p = pz.sobrat(repo=repo, start=start)
+    assert p['kod']['sha'] == sha0 and p['pravila']['hesh'] == h0                                                        # паспорт — про старт
+    assert p['kod_pri_zapisi']['sha'] == git(repo, 'rev-parse', 'HEAD') != sha0 and p['sdvig'] is True
+    q = pz.sobrat(repo=repo)                                                                                             # без старта — снимает при записи и честно пишет, где
+    assert q['start']['gde'] == 'pri-zapisi' and q['kod']['sha'] == git(repo, 'rev-parse', 'HEAD') and q['sdvig'] is False
+    pz.zapisat(tmp_path, repo=repo, start=start)
+    assert json.loads((tmp_path / pz.PASPORT).read_text(encoding='utf-8'))['sdvig'] is True
 
 
 def test_pasport_prompt_and_input_hashes(tmp_path, repo):
@@ -300,12 +353,493 @@ def test_step_writes_pasport_and_survives_its_failure(tmp_path, monkeypatch, cap
     monkeypatch.setattr(try_ploshchad, 'podgotovit', lambda c: {'m2': None, 'istochnik': '', 'pochemu': 'тест'})
     monkeypatch.setattr(try_ploshchad, 'zapisat', lambda *a, **k: None)
     monkeypatch.setattr(kadr_proverki, 'zapisat', lambda *a, **k: '')
-    monkeypatch.setattr(tp, 'schitat', lambda c: None)
+    poryadok = []
+    nastoyashchij = pz.snyat_start
+    monkeypatch.setattr(pz, 'snyat_start', lambda *a, **k: (poryadok.append('start'), nastoyashchij(*a, **k))[1])
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)                                                                    # хук run_job в другом тесте того же процесса мог оставить снимок
+    monkeypatch.setattr(tp, 'schitat', lambda c: poryadok.append('schitat'))
     assert tp.step(ctx) is None
+    assert poryadok == ['start', 'schitat']                                                                              # код и правила сняты ДО счёта, не при записи
     d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
-    assert d['vhod']['sha256'] == hashlib.sha256(b'png').hexdigest() and d['kod']['repo'] == str(ROOT)
+    assert d['vhod']['sha256'] == hashlib.sha256(b'png').hexdigest() and d['kod']['repo'] == str(ROOT) and d['start']['gde'] == 'try_polnyj.step'
     assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'}                      # установка прошла
     (opus / pz.PASPORT).unlink()
     monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
     assert tp.step(ctx) is None                                                                                         # сбой паспорта задание не роняет
     assert 'паспорт задания не записан: RuntimeError: диск' in capsys.readouterr().out
+
+
+# ── T-20261206-19 часть 2: замок, паспорт в копии до обмена, снимок со старта процесса, полный хеш правил ─────────────────────────────────────────────
+
+KOD_A = ('import os, sys, time\nsys.path.insert(0, sys.argv[1])\nimport try_polnyj as tp\nfl = sys.argv[4]\n'
+         'def hook(s):\n    if s == "kopiya":\n        open(fl + "/a-v-kopii", "w").close()\n'
+         '        t = time.time()\n        while not os.path.exists(fl + "/go") and time.time() - t < 60:\n            time.sleep(0.05)\n'
+         'tp._kontrol_hook = hook\ntp.install(sys.argv[2], sys.argv[3])\n')
+KOD_B = 'import sys\nsys.path.insert(0, sys.argv[1])\nimport try_polnyj as tp\ntp.install(sys.argv[2], sys.argv[3])\n'
+
+
+def test_two_installs_of_one_opus_go_in_turn_and_do_not_tear_each_other(staryj_i_novyj, tmp_path):
+    """А: два процесса `install()` на один opus. Первый — посреди сборки копии (держит замок); второй должен ЖДАТЬ, а не сносить его недособранную папку `.ustanovka-*`.
+    Итог целый, оба вышли с кодом 0, мусора нет. (Без замка второй процесс сносил копию первого → первый падал или ставил обломок.)"""
+    import time
+    opus, run, OLD, NEW = staryj_i_novyj
+    fl = tmp_path / 'flagi'
+    fl.mkdir()
+    tools = str(ROOT / 'tools' / 'floorplan')
+    a = subprocess.Popen([sys.executable, '-c', KOD_A, tools, str(opus), str(run), str(fl)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    b = None
+    try:
+        t0 = time.time()
+        while not (fl / 'a-v-kopii').exists():
+            assert a.poll() is None, a.communicate()
+            assert time.time() - t0 < 60, 'первый установщик не дошёл до копирования'
+            time.sleep(0.05)
+        b = subprocess.Popen([sys.executable, '-c', KOD_B, tools, str(opus), str(run)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(1.5)
+        assert b.poll() is None, 'второй установщик не ждёт замок: он ушёл, пока первый собирает копию'
+        assert vse(opus) == OLD                                                                                        # пока первый не закончил, на месте целый прежний
+        (fl / 'go').write_text('', encoding='utf-8')
+        out_a, err_a = a.communicate(timeout=60)
+        out_b, err_b = b.communicate(timeout=60)
+    finally:
+        for pr in (a, b):
+            if pr is not None and pr.poll() is None:
+                pr.terminate()                                                                                         # только свои процессы теста
+    assert a.returncode == 0, err_a
+    assert b.returncode == 0, err_b
+    assert vse(opus) == NEW and metka(run) == 'звонок Ст' and musor(opus) == []
+
+
+def test_lock_is_released_after_install_and_after_failure(staryj_i_novyj, monkeypatch):
+    """Замок снимается и при успехе, и при исключении внутри: следующая установка не ждёт и не падает по таймауту."""
+    opus, run, OLD, NEW = staryj_i_novyj
+    monkeypatch.setattr(tp, 'ZAMOK_ZHDAT_S', 0.3)
+
+    def hook(shag):
+        if shag == 'kopiya':
+            raise OSError(5, 'обрыв')
+    monkeypatch.setattr(tp, '_kontrol_hook', hook)
+    with pytest.raises(OSError, match='обрыв'):
+        tp.install(opus, run)
+    monkeypatch.setattr(tp, '_kontrol_hook', None)
+    tp.install(opus, run)
+    tp.install(opus, run)
+    assert vse(opus) == NEW
+
+
+def test_install_waits_for_a_held_lock_then_times_out_with_clear_message(staryj_i_novyj, monkeypatch):
+    import fcntl
+    opus, run, OLD, NEW = staryj_i_novyj
+    monkeypatch.setattr(tp, 'ZAMOK_ZHDAT_S', 0.3)
+    with open(opus.with_name(opus.name + '.lock'), 'a+') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        with pytest.raises(TimeoutError, match='замок'):
+            tp.install(opus, run)
+    assert vse(opus) == OLD                                                                                            # чужой установщик жив: ничего не тронуто
+    tp.install(opus, run)                                                                                              # замок отпущен — установка идёт
+    assert vse(opus) == NEW
+
+
+def pasport_start(repo):
+    return pz.snyat_start(repo=repo, gde='тест-старт')
+
+
+def make_opus_with_old_pasport(tmp_path):
+    opus, run = make_opus(tmp_path)
+    jdump(opus / pz.PASPORT, {'prezhnee_zadanie': True, 'start': {'kogda': '2000-01-01T00:00:00+00:00', 'gde': 'staroe'}})
+    return opus, run
+
+
+def test_pasport_is_in_the_copy_before_exchange_cut_right_after_exchange_keeps_own_pasport(tmp_path, repo, monkeypatch):
+    """Б: паспорт кладётся в копию ДО обмена. Обрыв сразу после обмена (и до всего, что идёт дальше) — у нового итога паспорт СВОЙ, не прежнего задания."""
+    opus, run = make_opus_with_old_pasport(tmp_path)
+    start = pasport_start(repo)
+
+    def hook(shag):
+        if shag == 'posle-obmena':
+            raise OSError(5, 'обрыв после обмена')
+    monkeypatch.setattr(tp, '_kontrol_hook', hook)
+    with pytest.raises(OSError, match='обрыв'):
+        tp.install(opus, run, start=start, repo=repo)
+    assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'}                      # итог новый
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert 'prezhnee_zadanie' not in d and d['start'] == {'kogda': start['kogda'], 'gde': 'тест-старт', 'sek': start['sek']}                # паспорт этого задания
+    assert d['kod']['sha'] == git(repo, 'rev-parse', 'HEAD') and d['ustanovka_put'] == 'obmen'
+
+
+def test_pasport_cut_before_exchange_old_result_keeps_its_old_pasport(tmp_path, repo, monkeypatch):
+    """Обрыв до обмена: на месте прежний итог ВМЕСТЕ со своим паспортом (набор согласован); следующая установка ставит новый с новым паспортом."""
+    opus, run = make_opus_with_old_pasport(tmp_path)
+    start = pasport_start(repo)
+    monkeypatch.setattr(tp, '_kontrol_hook', lambda s: (_ for _ in ()).throw(OSError(5, 'обрыв')) if s == 'pasport-v-kopii' else None)
+    with pytest.raises(OSError, match='обрыв'):
+        tp.install(opus, run, start=start, repo=repo)
+    assert json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))['prezhnee_zadanie'] is True
+    assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'old': 'guard.json'}
+    monkeypatch.setattr(tp, '_kontrol_hook', None)
+    tp.install(opus, run, start=start, repo=repo)
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert 'prezhnee_zadanie' not in d and d['start']['gde'] == 'тест-старт'
+
+
+def test_install_without_start_never_leaves_a_foreign_pasport(tmp_path):
+    opus, run = make_opus_with_old_pasport(tmp_path)
+    tp.install(opus, run)
+    assert not (opus / pz.PASPORT).exists()                                                                            # прежнего паспорта у нового итога нет
+    assert musor(opus) == []
+
+
+def test_pasport_failure_does_not_break_install_and_leaves_no_stale_pasport(tmp_path, repo, monkeypatch, capsys):
+    opus, run = make_opus_with_old_pasport(tmp_path)
+    monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
+    tp.install(opus, run, start=pasport_start(repo), repo=repo)
+    assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'} and not (opus / pz.PASPORT).exists()
+    assert 'паспорт задания не записан: RuntimeError: диск' in capsys.readouterr().out
+
+
+def test_ustanovka_put_is_in_pasport_obmen_or_zapasnoj(tmp_path, repo, monkeypatch):
+    (tmp_path / 'a').mkdir()
+    opus, run = make_opus(tmp_path / 'a')
+    start = pasport_start(repo)
+    tp.install(opus, run, start=start, repo=repo)
+    assert json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))['ustanovka_put'] == 'obmen'
+    (tmp_path / 'b').mkdir()
+    opus2, run2 = make_opus(tmp_path / 'b')
+
+    def net_obmena(a, b):
+        raise OSError(38, 'нет обмена')
+    monkeypatch.setattr(tp, '_obmen', net_obmena)                                                                       # файловая система без обмена
+    tp.install(opus2, run2, start=start, repo=repo)
+    assert json.loads((opus2 / pz.PASPORT).read_text(encoding='utf-8'))['ustanovka_put'] == 'zapasnoj'
+    assert musor(opus2) == []
+
+
+def test_ustanovka_put_is_corrected_when_probe_and_fact_differ(tmp_path, repo, monkeypatch):
+    """Проба обмена сказала «умеет», а настоящий обмен не вышел (редкость) — паспорт нового итога поправлен на факт."""
+    opus, run = make_opus(tmp_path)
+    probe = {'n': 0}
+    nastoyashchij = tp._obmen
+
+    def obmen(a, b):
+        probe['n'] += 1
+        if probe['n'] == 1:
+            return nastoyashchij(a, b)                                                                                 # проба на пустых папках — проходит
+        raise OSError(38, 'нет обмена')                                                                                # настоящий обмен — нет
+    monkeypatch.setattr(tp, '_obmen', obmen)
+    tp.install(opus, run, start=pasport_start(repo), repo=repo)
+    assert json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))['ustanovka_put'] == 'zapasnoj'
+
+
+def test_docstring_warns_about_readers_inside_old_opus():
+    assert 'ЧИТАТЕЛЬ, ДЕРЖАЩИЙ ПУТЬ ВНУТРИ СТАРОГО' in tp.install.__doc__ and 'теряет файлы' in tp.install.__doc__
+
+
+# ── В: снимок со старта процесса и хеш незакоммиченного ──────────────────────────────────────────────────────────
+
+def test_diff_hash_clean_tree_is_stable_and_ignores_files_outside_tools(tmp_path, repo):
+    h = pz.diff_hesh(repo)
+    assert h == pz.diff_hesh(repo)
+    (repo / 'docs' / 'a.md').write_text('другое\n', encoding='utf-8')
+    assert pz.diff_hesh(repo) == h
+
+
+def test_start_zadaniya_snapshot_is_used_by_step_and_not_retaken(tmp_path, monkeypatch):
+    opus, run = make_opus(tmp_path)
+    jdump(opus / 'plan.json', {})
+    ctx = SimpleNamespace(opus=opus, run=run, sid='try-AbCd', snap=make_snap(tmp_path), sheet=None)
+    monkeypatch.setattr(try_ploshchad, 'podgotovit', lambda c: {'m2': None, 'istochnik': '', 'pochemu': 'тест'})
+    monkeypatch.setattr(try_ploshchad, 'zapisat', lambda *a, **k: None)
+    monkeypatch.setattr(kadr_proverki, 'zapisat', lambda *a, **k: '')
+    monkeypatch.setattr(tp, 'schitat', lambda c: None)
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    tp.start_zadaniya('try_etazhi.run_job')                                                                            # то, что делает хук в начале run_job
+    snyato = tp._START_ZADANIYA
+    assert snyato is not None and snyato['gde'] == 'try_etazhi.run_job:all'
+    monkeypatch.setattr(pz, 'snyat_start', lambda *a, **k: (_ for _ in ()).throw(AssertionError('step не должен снимать старт заново')))
+    assert tp.step(ctx) is None
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert d['start'] == {'kogda': snyato['kogda'], 'gde': 'try_etazhi.run_job:all', 'sek': snyato['sek']} and d['ustanovka_put'] == 'obmen'
+
+
+# ── Г: хеш правил — все json, которые открывает код /try ─────────────────────────────────────────────────────────
+
+def test_rules_hash_has_every_json_the_try_code_reads():
+    f = pz.pravila(ROOT, [])['fajly']
+    for rel in ('tools/floorplan/etazhi/steny/work/overlay_status_config.json', 'tools/floorplan/etazhi/steny/work/ink_kraj.json', 'tools/floorplan/etazhi/steny/steny_ten_config.json',
+                'tools/floorplan/rules/opus_agent.json', 'tools/floorplan/uluchsh/rules.json', 'tools/floorplan/etazhi/zamena.json', 'tools/floorplan/etazhi/storozh_rules.json'):
+        assert rel in f and f[rel], rel
+
+
+def test_rules_hash_includes_sb_rules_value_and_file(tmp_path, repo, monkeypatch):
+    monkeypatch.delenv('SB_RULES', raising=False)
+    p0 = pz.pravila(repo, [])
+    assert p0['okruzhenie'] == {}
+    svoi = tmp_path / 'svoi.json'
+    svoi.write_text('{"a": 1}', encoding='utf-8')
+    monkeypatch.setenv('SB_RULES', str(svoi))
+    p1 = pz.pravila(repo, [])
+    assert p1['okruzhenie']['SB_RULES'] == {'znachenie': str(svoi), 'sha256': hashlib.sha256(b'{"a": 1}').hexdigest()} and p1['hesh'] != p0['hesh']
+    svoi.write_text('{"a": 2}', encoding='utf-8')
+    assert pz.pravila(repo, [])['hesh'] != p1['hesh']                                                                  # правка файла из SB_RULES меняет хеш
+    monkeypatch.setenv('SB_RULES', str(tmp_path / 'net-takogo.json'))
+    oshibki: list = []
+    assert pz.pravila(repo, oshibki)['hesh'] is None and any('SB_RULES' in s for s in oshibki)                         # переменная указывает в никуда — честно «хеша нет»
+    monkeypatch.delenv('SB_RULES')
+    d = pz.sobrat(repo=repo)
+    assert 'okruzhenie' in d['pravila']
+
+
+def test_guard_every_json_opened_by_try_code_is_hashed_or_explicitly_excluded():
+    """СТОРОЖ: новый json в коде /try без строки в `PRAVILA_MASKI` или `ISKLYUCHENIYA` (с причиной) — красный тест."""
+    assert pz.ne_pokryto(ROOT) == []
+
+
+def test_guard_goes_red_for_a_new_json_without_a_line(tmp_path, repo, monkeypatch):
+    monkeypatch.setattr(pz, 'ISKLYUCHENIYA', {})
+    assert pz.ne_pokryto(repo) == []
+    (repo / 'tools' / 'floorplan' / 'podpapka').mkdir()
+    (repo / 'tools' / 'floorplan' / 'podpapka' / 'novyj_config.json').write_text('{}', encoding='utf-8')
+    (repo / 'tools' / 'floorplan' / 'modul.py').write_text("import json\nX = json.load(open('podpapka/novyj_config.json'))\n", encoding='utf-8')
+    git(repo, 'add', '-A')
+    assert pz.ne_pokryto(repo) == ['tools/floorplan/podpapka/novyj_config.json']                                       # красный: файл читается кодом, в хеше его нет
+    monkeypatch.setattr(pz, 'ISKLYUCHENIYA', {'tools/floorplan/podpapka/novyj_config.json': 'не влияет на результат (проба)'})
+    assert pz.ne_pokryto(repo) == []                                                                                   # строка с причиной — зелёный
+    monkeypatch.setattr(pz, 'ISKLYUCHENIYA', {'tools/floorplan/podpapka/novyj_config.json': ''})
+    assert pz.ne_pokryto(repo) == ['tools/floorplan/podpapka/novyj_config.json', 'исключение: tools/floorplan/podpapka/novyj_config.json']   # исключение без причины не считается
+
+
+def test_guard_ignores_a_json_the_code_never_mentions_and_flags_a_stale_exclusion(tmp_path, repo, monkeypatch):
+    monkeypatch.setattr(pz, 'ISKLYUCHENIYA', {})
+    (repo / 'tools' / 'floorplan' / 'podpapka').mkdir()
+    (repo / 'tools' / 'floorplan' / 'podpapka' / 'nikto-ne-chitaet.json').write_text('{}', encoding='utf-8')
+    git(repo, 'add', '-A')
+    assert pz.ne_pokryto(repo) == []
+    monkeypatch.setattr(pz, 'ISKLYUCHENIYA', {'tools/net/takogo.json': 'причина'})
+    assert pz.ne_pokryto(repo) == ['исключение: tools/net/takogo.json']                                                # исключение на несуществующий файл — мусор в списке
+
+
+# ── T-20261206-19 часть 3: ОБЩИЙ установщик `ustanovit_v_kopii` ─────────────────────────────────────────────────────────────
+
+KOD_B_POMOSHCHNIK = ('import sys\nsys.path.insert(0, sys.argv[1])\nimport try_polnyj as tp\nfrom pathlib import Path\n'
+                     'def napolnit(stage, put):\n    (Path(stage) / "b.txt").write_text("b", encoding="utf-8")\n'
+                     'tp.ustanovit_v_kopii(sys.argv[2], napolnit)\n')
+
+
+def test_install_and_helper_writer_in_two_processes_go_in_turn(staryj_i_novyj, tmp_path):
+    """Два процесса на один opus: `install()` стоит посреди копии, второй зовёт ОБЩИЙ помощник напрямую (так будет писать замер места). Второй ждёт замок, не сносит копию первого;
+    итог — новый комплект ПЛЮС запись второго (она встала на копию уже ПОСЛЕ первого), оба rc 0, мусора нет."""
+    import time
+    opus, run, OLD, NEW = staryj_i_novyj
+    fl = tmp_path / 'flagi'
+    fl.mkdir()
+    tools = str(ROOT / 'tools' / 'floorplan')
+    a = subprocess.Popen([sys.executable, '-c', KOD_A, tools, str(opus), str(run), str(fl)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    b = None
+    try:
+        t0 = time.time()
+        while not (fl / 'a-v-kopii').exists():
+            assert a.poll() is None, a.communicate()
+            assert time.time() - t0 < 60
+            time.sleep(0.05)
+        b = subprocess.Popen([sys.executable, '-c', KOD_B_POMOSHCHNIK, tools, str(opus)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(1.5)
+        assert b.poll() is None, 'писатель через помощник не ждёт замок'
+        assert vse(opus) == OLD
+        (fl / 'go').write_text('', encoding='utf-8')
+        _, err_a = a.communicate(timeout=60)
+        _, err_b = b.communicate(timeout=60)
+    finally:
+        for pr in (a, b):
+            if pr is not None and pr.poll() is None:
+                pr.terminate()
+    assert a.returncode == 0, err_a
+    assert b.returncode == 0, err_b
+    assert vse(opus) == {**NEW, 'b.txt': b'b'} and musor(opus) == []
+
+
+def test_helper_fills_only_the_copy_and_returns_how_it_was_installed(tmp_path):
+    opus, run = make_opus(tmp_path)
+    seen = {}
+
+    def napolnit(stage, put):
+        seen['put'] = put
+        assert stage != opus and (stage / 'guard.json').exists()                                                       # копия целого прежнего итога
+        assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'old': 'guard.json'}                  # `opus` в это время не тронут
+        (stage / 'novyj.txt').write_text('n', encoding='utf-8')
+    fakt = tp.ustanovit_v_kopii(opus, napolnit, lambda f, p: seen.update(posle=(f, p)))
+    assert fakt == 'obmen' and seen['put'] == 'obmen' and seen['posle'] == ('obmen', 'obmen')
+    assert (opus / 'novyj.txt').read_text(encoding='utf-8') == 'n' and musor(opus) == []
+    with pytest.raises(RuntimeError, match='сбой'):
+        tp.ustanovit_v_kopii(opus, lambda s, p: (_ for _ in ()).throw(RuntimeError('сбой наполнения')))
+    assert (opus / 'novyj.txt').exists() and musor(opus) == []                                                          # сбой в копии: opus цел, копия убрана
+
+
+def narusheniya_pryamyh_ustanovshchikov(repo: Path) -> list:
+    """Строки кода (не тесты) ВНЕ `tools/floorplan/try_polnyj.py`, где зовутся внутренности установки напрямую."""
+    r = subprocess.run(['git', '-C', str(repo), 'grep', '-nE', r'_zamenit_papku|_podobrat_ostatki|\b_zamok\b|\b_obmen\(|_ustanovit_v_papke|_obmen_umeet', '--', '*.py'],
+                       capture_output=True, text=True)
+    out = []
+    for ln in r.stdout.splitlines():
+        path = ln.split(':', 1)[0]
+        if path == 'tools/floorplan/try_polnyj.py' or path.startswith('tests/') or '/tests/' in path or Path(path).name.startswith('test_'):
+            continue
+        out.append(ln)
+    return out
+
+
+def test_no_direct_installers_outside_try_polnyj(tmp_path):
+    """СТОРОЖ: подбор остатков / замена папки / замок зовутся ТОЛЬКО из `try_polnyj` (через `ustanovit_v_kopii`). Замер места и любая новая запись итога обязаны идти через помощник."""
+    assert narusheniya_pryamyh_ustanovshchikov(ROOT) == []
+    r = tmp_path / 'r'
+    (r / 'tools').mkdir(parents=True)
+    (r / 'tools' / 'zamer.py').write_text('import try_polnyj as TP\nTP._podobrat_ostatki(opus)\nTP._zamenit_papku(opus, stage)\n', encoding='utf-8')
+    git(r, 'init', '-q')
+    git(r, 'add', '-A')
+    assert len(narusheniya_pryamyh_ustanovshchikov(r)) == 2                                                             # красный: прямые вызовы вне try_polnyj
+
+
+# ── T-20261206-19 часть 3: снимок своего задания, sdvig без ложных срабатываний, цена снимка, хук не роняет run_job ─────────────────────────────
+
+def kod_faj(repo: Path):
+    """Файл «кода /try» в tmp-репо (внутри tools/floorplan), закоммиченный."""
+    f = repo / 'tools' / 'floorplan' / 'modul.py'
+    f.write_text('x = 1\n', encoding='utf-8')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'modul')
+    return f
+
+
+def test_sdvig_sees_edit_of_uncommitted_file_during_the_job(tmp_path, repo):
+    """Копия была «грязной» уже на старте; во время задания код /try правят ЕЩЁ раз — `sdvig` обязан быть True (хеш `git diff HEAD -- tools/floorplan`)."""
+    f = kod_faj(repo)
+    f.write_text('x = 2\n', encoding='utf-8')
+    start = pz.snyat_start(repo=repo, gde='тест')
+    assert start['kod']['gryaznaya'] is True and start['kod']['diff_hesh']
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False                                                         # ничего не менялось
+    f.write_text('x = 3\n', encoding='utf-8')
+    p = pz.sobrat(repo=repo, start=start)
+    assert p['kod']['diff_hesh'] != p['kod_pri_zapisi']['diff_hesh'] and p['sdvig'] is True
+    f.write_text('x = 2\n', encoding='utf-8')                                                                          # вернули как было — сдвига нет
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
+
+
+def test_sdvig_sees_edit_of_untracked_file_in_floorplan(tmp_path, repo):
+    (repo / 'tools' / 'floorplan' / 'novyj.py').write_text('y = 1\n', encoding='utf-8')
+    start = pz.snyat_start(repo=repo)
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
+    (repo / 'tools' / 'floorplan' / 'novyj.py').write_text('y = 22222\n', encoding='utf-8')
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is True
+
+
+def test_sdvig_ignores_foreign_changes_outside_the_code_try_runs(tmp_path, repo):
+    """Дыра 2 (советник 270 п.5): чужая правка/новый файл в остальном `tools/` (службы, диск, дизайн) и сдвиг HEAD без правок кода /try — НЕ сдвиг."""
+    kod_faj(repo)
+    (repo / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{"a": 0}', encoding='utf-8')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'drugoe')
+    start = pz.snyat_start(repo=repo)
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
+    (repo / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{"a": 1}', encoding='utf-8')                      # служба тронула свой файл
+    (repo / 'tools' / 'x.py').write_text('x = 99\n', encoding='utf-8')
+    (repo / 'tools' / 'novyj-chuzhoj.py').write_text('z\n', encoding='utf-8')
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'chuzhoe')                                                                         # HEAD ушёл вперёд (ff чужого), код /try тот же
+    p = pz.sobrat(repo=repo, start=start)
+    assert p['kod_pri_zapisi']['sha'] != p['kod']['sha'] and p['kod_pri_zapisi']['derevo'] == p['kod']['derevo'] and p['sdvig'] is False
+
+
+def test_sdvig_sees_head_move_that_changes_floorplan_tree(tmp_path, repo):
+    f = kod_faj(repo)
+    start = pz.snyat_start(repo=repo)
+    f.write_text('x = 5\n', encoding='utf-8')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'kod')
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is True
+
+
+def test_diff_hash_is_limited_to_the_code_try_runs(tmp_path, repo):
+    kod_faj(repo)
+    h = pz.diff_hesh(repo)
+    (repo / 'tools' / 'x.py').write_text('x = 2\n', encoding='utf-8')
+    (repo / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{"z": 1}', encoding='utf-8')
+    (repo / 'tools' / 'prochee.py').write_text('p\n', encoding='utf-8')
+    assert pz.diff_hesh(repo) == h
+    (repo / 'tools' / 'floorplan' / 'modul.py').write_text('x = 7\n', encoding='utf-8')
+    assert pz.diff_hesh(repo) != h
+
+
+def test_snapshot_cost_in_seconds_is_in_pasport(tmp_path, repo):
+    start = pz.snyat_start(repo=repo, gde='тест')
+    assert isinstance(start['sek'], float) and 0 <= start['sek'] < 30
+    assert pz.sobrat(repo=repo, start=start)['start']['sek'] == start['sek']
+
+
+def test_start_zadaniya_hook_is_the_first_statement_of_run_job_and_cannot_break_it():
+    """Хук — ПЕРВОЕ действие `run_job` (после строки описания) и в `contextlib.suppress(Exception)`: сбой импорта/снимка задание не роняет."""
+    import ast
+    tree = ast.parse((ROOT / 'tools' / 'floorplan' / 'try_etazhi.py').read_text(encoding='utf-8'))
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'run_job')
+    first = fn.body[1]                                                                                                 # [0] — docstring
+    assert isinstance(first, ast.With) and 'suppress' in ast.unparse(first.items[0].context_expr) and 'Exception' in ast.unparse(first.items[0].context_expr)
+    assert 'start_zadaniya' in ast.unparse(first) and 'try_polnyj' in ast.unparse(first) and 'job_id' in ast.unparse(first)
+
+
+def test_start_zadaniya_never_raises(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(tp, '_START_ZADANIYA', 'старое')
+    monkeypatch.setattr(tp, '_snyat_start', lambda gde: (_ for _ in ()).throw(RuntimeError('сломалось')))
+    tp.start_zadaniya('try_etazhi.run_job', tmp_path / 'wd', 'komnaty', 'job-1')
+    assert tp._START_ZADANIYA is None and 'хук старта не отработал: RuntimeError: сломалось' in capsys.readouterr().out
+
+
+def fake_snyat(monkeypatch, chet):
+    def snyat(repo=None, gde='start'):
+        chet['n'] += 1
+        return {'kogda': f'T{chet["n"]}', 'gde': gde, 'kod': {'sha': f'sha{chet["n"]}'}, 'pravila': {'hesh': 'h'}, 'oshibki': [], 'sek': 0.1}
+    monkeypatch.setattr(pz, 'snyat_start', snyat)
+
+
+def test_start_is_one_per_job_build_takes_only_own_job_snapshot(tmp_path, monkeypatch):
+    """Задание идёт несколькими процессами (komnaty → агент → build). Файл снимка хранит job_id: build берёт снимок ТОЛЬКО своего задания; чужой (прошлое задание в той же папке) — нет."""
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    wd = tmp_path / 'wd'
+    chet = {'n': 0}
+    fake_snyat(monkeypatch, chet)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-A')
+    pervyj = tp._START_ZADANIYA
+    d = json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))
+    assert pervyj['kogda'] == 'T1' and d['job_id'] == 'job-A' and d['zapisano'] and d['start'] == pervyj and d['net_snimka'] is False
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)                                                                    # новый процесс (build): память пуста
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-A')
+    assert tp._START_ZADANIYA == pervyj and chet['n'] == 1                                                              # снимок первой фазы своего задания, новый не снимался
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-B')                                                       # в папке снимок ДРУГОГО задания — не берём, снимаем сами
+    assert tp._START_ZADANIYA['kogda'] == 'T2' and tp._START_ZADANIYA['gde'].endswith(':build:svoj')
+    assert json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))['job_id'] == 'job-B'
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', None)                                                          # job_id неизвестен — ничей снимок не берём
+    assert tp._START_ZADANIYA['kogda'] == 'T3'
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-C')                                                     # новое задание в той же папке — снимок заново
+    assert tp._START_ZADANIYA['kogda'] == 'T4' and json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))['job_id'] == 'job-C'
+    (wd / tp.START_FAJL).write_text('не json', encoding='utf-8')                                                        # файл испорчен — снимаем заново, не падаем
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-C')
+    assert tp._START_ZADANIYA['kogda'] == 'T5'
+    (wd / tp.START_FAJL).write_text(json.dumps({'kod': {'sha': 'staryj'}, 'pravila': {'hesh': 'x'}}), encoding='utf-8')   # снимок старого формата (без job_id) — не берём
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-C')
+    assert tp._START_ZADANIYA['kogda'] == 'T6'
+
+
+def test_first_phase_failure_writes_no_snapshot_not_the_old_one(tmp_path, monkeypatch):
+    """Дыра 1 (советник 270 п.4): первая фаза не смогла снять — в файле «нет снимка» своего job_id, а не снимок прошлого задания; build его не подхватывает и снимает сам."""
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    wd = tmp_path / 'wd'
+    chet = {'n': 0}
+    fake_snyat(monkeypatch, chet)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-A')                                                     # прошлое задание: снимок есть
+    monkeypatch.setattr(tp, '_snyat_start', lambda gde: None)                                                           # новое задание: снять не вышло
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-B')
+    d = json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))
+    assert tp._START_ZADANIYA is None and d['job_id'] == 'job-B' and d['start'] is None and d['net_snimka'] is True and d['prichina']
+    monkeypatch.undo()
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    fake_snyat(monkeypatch, chet)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-B')
+    assert tp._START_ZADANIYA['kogda'] == 'T2' and tp._START_ZADANIYA['gde'].endswith(':build:svoj')                   # не снимок job-A (T1)
