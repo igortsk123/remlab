@@ -179,12 +179,14 @@ def test_fallback_without_exchange_cut_after_every_step(staryj_i_novyj, monkeypa
             raise OSError(5, f'обрыв после {shag}')
     monkeypatch.setattr(tp, '_kontrol_hook', hook)
     if tochka == 'mezhdu-pereimenovaniyami':
-        # исключение в finally-ветке не отменит окна: прежний итог уже отодвинут в `.prezhnij`, а новый ещё не встал
+        # обрыв в окне: прежний итог уже отодвинут в `.prezhnij`, а новый ещё не встал — комплекта на месте НЕТ (честно, запасной путь)
         with pytest.raises(OSError, match='обрыв'):
             tp.install(opus, run)
         assert not opus.exists() and (opus.parent / (opus.name + tp.PREZHNYJ)).exists()
-        tp._podobrat_ostatki(opus)                                                                                     # восстановление после остановки: прежний вернулся целиком
-        assert vse(opus) == OLD and musor(opus) == []
+        # Astra otvet-9: восстановление — ТОЛЬКО повторным публичным install() (раньше он падал: itog читался до восстановления); ручных вызовов `_podobrat_ostatki` нет
+        monkeypatch.setattr(tp, '_kontrol_hook', None)
+        itog = tp.install(opus, run)
+        assert itog['verdict'] == 'звонок Ст' and vse(opus) == NEW and musor(opus) == []
     else:
         with pytest.raises(OSError, match='обрыв'):
             tp.install(opus, run)
@@ -192,6 +194,24 @@ def test_fallback_without_exchange_cut_after_every_step(staryj_i_novyj, monkeypa
     monkeypatch.setattr(tp, '_kontrol_hook', None)
     tp.install(opus, run)
     assert vse(opus) == NEW and metka(run) == 'звонок Ст' and musor(opus) == []
+
+
+@pytest.mark.parametrize('tochka', TOCHKI + ['mezhdu-pereimenovaniyami'])
+def test_killed_process_on_fallback_path_public_install_recovers(staryj_i_novyj, tochka):
+    """Запасной путь (нет обмена), процесс убит `os._exit` на каждом шаге, включая окно между переименованиями (opus нет на месте): СЛЕДУЮЩИЙ публичный install() проходит сам
+    и даёт целый новый комплект; сразу после убийства итог — целый прежний (или целый новый после переименований), кроме самого окна."""
+    opus, run, OLD, NEW = staryj_i_novyj
+    kod = ('import os, sys\nsys.path.insert(0, sys.argv[1])\nimport try_polnyj as tp\n'
+           'def net(a, b):\n    raise OSError(38, "нет обмена")\ntp._obmen = net\n'
+           'tp._kontrol_hook = lambda s: os._exit(9) if s == sys.argv[4] else None\ntp.install(sys.argv[2], sys.argv[3])\n')
+    r = subprocess.run([sys.executable, '-c', kod, str(ROOT / 'tools' / 'floorplan'), str(opus), str(run), tochka], capture_output=True, text=True)
+    assert r.returncode == 9, r.stderr
+    if tochka == 'mezhdu-pereimenovaniyami':
+        assert not opus.exists()                                                                                       # окно: комплекта на месте нет (честно)
+    elif tochka != 'posle-obmena':
+        assert vse(opus) == OLD
+    itog = tp.install(opus, run)                                                                                       # ничего вручную: install() сам подбирает остатки и ставит
+    assert itog['verdict'] == 'звонок Ст' and vse(opus) == NEW and metka(run) == 'звонок Ст' and musor(opus) == []
 
 
 def test_install_picks_up_leftovers_of_a_killed_install(staryj_i_novyj):
@@ -221,6 +241,8 @@ def repo(tmp_path):
     (r / 'tools' / 'floorplan' / 'etazhi' / 'rules' / 'a.json').write_text('{"a": 1}', encoding='utf-8')
     (r / 'tools' / 'floorplan' / 'etazhi' / 'rules' / 'b.json').write_text('{"b": 2}', encoding='utf-8')
     (r / 'tools' / 'scout' / 'rules' / 'try-vtoroj-prohod.json').write_text('{"enabled": false}', encoding='utf-8')
+    (r / 'tools' / 'floorplan' / 'etazhi' / 'zamena.json').write_text('{"gates": 1}', encoding='utf-8')                   # настройки рядом с кодом (ворота замены) — Astra otvet-9: входят в хеш
+    (r / 'tools' / 'floorplan' / 'try_scale_rules.json').write_text('{"s": 1}', encoding='utf-8')
     (r / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{}', encoding='utf-8')                                  # не правила /try — в хеш не входит
     (r / 'tools' / 'x.py').write_text('x = 1\n', encoding='utf-8')
     (r / 'docs' / 'a.md').write_text('a\n', encoding='utf-8')
@@ -253,7 +275,8 @@ def test_pasport_code_sha_and_dirty_flag(tmp_path, repo):
 
 def test_pasport_rules_hash_changes_with_any_rules_file(tmp_path, repo):
     h0 = pz.sobrat(repo=repo)['pravila']
-    assert h0['chislo'] == 3 and set(h0['fajly']) == {'tools/floorplan/etazhi/rules/a.json', 'tools/floorplan/etazhi/rules/b.json', 'tools/scout/rules/try-vtoroj-prohod.json'}
+    assert h0['chislo'] == 5 and set(h0['fajly']) == {'tools/floorplan/etazhi/rules/a.json', 'tools/floorplan/etazhi/rules/b.json', 'tools/scout/rules/try-vtoroj-prohod.json',
+                                                      'tools/floorplan/etazhi/zamena.json', 'tools/floorplan/try_scale_rules.json'}
     assert h0['hesh'] == pz.sobrat(repo=repo)['pravila']['hesh']                                                         # стабилен
     (repo / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{"z": 1}', encoding='utf-8')
     assert pz.sobrat(repo=repo)['pravila']['hesh'] == h0['hesh']                                                         # чужие правила не входят
@@ -261,7 +284,37 @@ def test_pasport_rules_hash_changes_with_any_rules_file(tmp_path, repo):
     h1 = pz.sobrat(repo=repo)['pravila']
     assert h1['hesh'] != h0['hesh'] and h1['fajly']['tools/floorplan/etazhi/rules/b.json'] != h0['fajly']['tools/floorplan/etazhi/rules/b.json']
     (repo / 'tools' / 'scout' / 'rules' / 'try-vtoroj-prohod.json').write_text('{"enabled": true}', encoding='utf-8')
-    assert pz.sobrat(repo=repo)['pravila']['hesh'] != h1['hesh']
+    h2 = pz.sobrat(repo=repo)['pravila']['hesh']
+    assert h2 != h1['hesh']
+    (repo / 'tools' / 'floorplan' / 'etazhi' / 'zamena.json').write_text('{"gates": 2}', encoding='utf-8')               # правка ворот замены меняет хеш
+    h3 = pz.sobrat(repo=repo)['pravila']['hesh']
+    assert h3 != h2
+    (repo / 'tools' / 'floorplan' / 'try_scale_rules.json').write_text('{"s": 2}', encoding='utf-8')
+    assert pz.sobrat(repo=repo)['pravila']['hesh'] != h3
+
+
+def test_pasport_rules_hash_of_this_repo_includes_zamena_and_try_rules():
+    f = pz.pravila(ROOT, [])['fajly']
+    assert 'tools/floorplan/etazhi/zamena.json' in f and 'tools/scout/rules/try-vtoroj-prohod.json' in f and 'tools/floorplan/etazhi/storozh_rules.json' in f
+    assert 'tools/floorplan/try_sverka_rules.json' in f and 'tools/scout/rules/okno-lodzhiya.json' in f and all(v for v in f.values())
+
+
+def test_pasport_takes_code_and_rules_at_start_not_at_write(tmp_path, repo):
+    """Astra otvet-9: SHA/грязная/хеш правил — со СТАРТА; сдвиг рабочей копии за время задания виден в `sdvig`, но в `kod`/`pravila` остаётся старт."""
+    start = pz.snyat_start(repo=repo, gde='тест')
+    sha0, h0 = git(repo, 'rev-parse', 'HEAD'), start['pravila']['hesh']
+    p = pz.sobrat(repo=repo, start=start)
+    assert p['kod']['sha'] == sha0 and p['sdvig'] is False and p['start'] == {'kogda': start['kogda'], 'gde': 'тест'}
+    (repo / 'tools' / 'floorplan' / 'etazhi' / 'zamena.json').write_text('{"gates": 9}', encoding='utf-8')              # во время задания правку внесли и закоммитили → HEAD сдвинулся
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'c2')
+    p = pz.sobrat(repo=repo, start=start)
+    assert p['kod']['sha'] == sha0 and p['pravila']['hesh'] == h0                                                        # паспорт — про старт
+    assert p['kod_pri_zapisi']['sha'] == git(repo, 'rev-parse', 'HEAD') != sha0 and p['sdvig'] is True
+    q = pz.sobrat(repo=repo)                                                                                             # без старта — снимает при записи и честно пишет, где
+    assert q['start']['gde'] == 'pri-zapisi' and q['kod']['sha'] == git(repo, 'rev-parse', 'HEAD') and q['sdvig'] is False
+    pz.zapisat(tmp_path, repo=repo, start=start)
+    assert json.loads((tmp_path / pz.PASPORT).read_text(encoding='utf-8'))['sdvig'] is True
 
 
 def test_pasport_prompt_and_input_hashes(tmp_path, repo):
@@ -300,10 +353,14 @@ def test_step_writes_pasport_and_survives_its_failure(tmp_path, monkeypatch, cap
     monkeypatch.setattr(try_ploshchad, 'podgotovit', lambda c: {'m2': None, 'istochnik': '', 'pochemu': 'тест'})
     monkeypatch.setattr(try_ploshchad, 'zapisat', lambda *a, **k: None)
     monkeypatch.setattr(kadr_proverki, 'zapisat', lambda *a, **k: '')
-    monkeypatch.setattr(tp, 'schitat', lambda c: None)
+    poryadok = []
+    nastoyashchij = pz.snyat_start
+    monkeypatch.setattr(pz, 'snyat_start', lambda *a, **k: (poryadok.append('start'), nastoyashchij(*a, **k))[1])
+    monkeypatch.setattr(tp, 'schitat', lambda c: poryadok.append('schitat'))
     assert tp.step(ctx) is None
+    assert poryadok == ['start', 'schitat']                                                                              # код и правила сняты ДО счёта, не при записи
     d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
-    assert d['vhod']['sha256'] == hashlib.sha256(b'png').hexdigest() and d['kod']['repo'] == str(ROOT)
+    assert d['vhod']['sha256'] == hashlib.sha256(b'png').hexdigest() and d['kod']['repo'] == str(ROOT) and d['start']['gde'] == 'try_polnyj.step'
     assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'}                      # установка прошла
     (opus / pz.PASPORT).unlink()
     monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))

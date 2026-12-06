@@ -3,10 +3,11 @@
 
 `<opus>/pasport.json` пишется рядом с итогом после установки результата полного пути (`try_polnyj.step`). ТОЛЬКО ЗАПИСЬ: ни один шаг по паспорту ничего не решает.
 Что в нём:
-  • `kod`    — SHA HEAD рабочей копии, из которой запущен этот код (`git rev-parse HEAD` в корне репо файла), ветка, «грязная ли» (`git status --porcelain -- tools/`:
+  • `start`  — когда и где снят код/правила (`snyat_start`: в начале полного пути задания, не при записи); `kod_pri_zapisi` и `sdvig` — сверка при записи: сдвинули ли рабочую копию за время задания;
+  • `kod`    — (на старте) SHA HEAD рабочей копии, из которой запущен этот код (`git rev-parse HEAD` в корне репо файла), ветка, «грязная ли» (`git status --porcelain -- tools/`:
                есть незакоммиченные или новые файлы в `tools/`) и первые имена таких файлов; нет git/репо — поля `None` и причина в `oshibka`;
   • `prompt` — снимок чтения (ZHIVOY): папка, имя, `sums_sha` (хеш SHA256SUMS снимка) и sha256 самого текста промпта `docs/PROMPT.md` снимка (его нет — `None`);
-  • `pravila` — хеш эффективных правил: `tools/floorplan/etazhi/rules/*.json` + `tools/scout/rules/try-vtoroj-prohod.json` (хеш по именам и содержимому, и по файлу);
+  • `pravila` — (на старте) хеш эффективных правил — маски `PRAVILA_MASKI` (rules/*.json, etazhi/*.json вкл. zamena.json, floorplan/*.json, scout/rules/try-*.json и ещё три); что не входит — там же в комментарии;
   • `vhod`   — sha256 и размер входной картинки (листа задания).
 Сбор паспорта ничего не бросает: что не удалось прочитать — `None` + строка в `oshibki`; сама запись — временный файл рядом и один `os.replace`."""
 from __future__ import annotations
@@ -21,8 +22,18 @@ from pathlib import Path
 PASPORT = 'pasport.json'
 VERSIYA = 1
 REPO = Path(__file__).resolve().parents[3]                      # <репо>/tools/floorplan/etazhi/<этот файл>
-PRAVILA_DIR = ('tools', 'floorplan', 'etazhi', 'rules')
-PRAVILA_EXTRA = (('tools', 'scout', 'rules', 'try-vtoroj-prohod.json'),)
+# Какие файлы настроек входят в хеш (Astra otvet-9: раньше не было etazhi/zamena.json и ещё десятка). Маски — от корня репо; файла нет — просто не входит (в `fajly` его не будет).
+PRAVILA_MASKI = (
+    'tools/floorplan/etazhi/rules/*.json',          # пороги и выключатели шагов (podtyazhka, steny, nomera, …)
+    'tools/floorplan/etazhi/*.json',                # настройки модулей рядом с кодом: zamena.json (ворота замены), storozh_rules.json, proemy_lista.json, dveri_min.json, okna_balkona.json, …
+    'tools/floorplan/*.json',                       # правила уровнем выше: try_scale_rules, try_sverka_rules, uvelich_rules, komnaty_rules, …
+    'tools/scout/rules/try-*.json',                 # try-vtoroj-prohod, try-effort-…, try-pripiska, try-po-mestu, try-proverka-gpt, try-ramka
+    'tools/scout/rules/okno-lodzhiya.json',
+    'tools/scout/rules/rule-registry.json',
+    'tools/scout/rules/etazhi-spalni.json',
+)
+# НЕ входит в хеш (честно): остальные tools/scout/rules/*.json (их /try не читает, кроме перечисленных), переменные окружения (`SB_RULES` подменяет storozh_rules.json),
+# числа, зашитые в код (их держит SHA кода), `ZHIVOY` и сам снимок чтения (они в `prompt`).
 PROMPT_V_SNIMKE = ('planwalk-src', 'repo', 'docs', 'PROMPT.md')
 GIT_TIMEOUT_S = 15
 IZMENENO_MAX = 20                                               # сколько имён изменённых файлов класть в паспорт
@@ -68,8 +79,7 @@ def kod(repo: Path, oshibki: list) -> dict:
 
 def pravila(repo: Path, oshibki: list) -> dict:
     """Хеш правил: sha256 от строк «относительный путь + sha256 файла» в порядке путей; по файлам — словарь."""
-    paths = sorted((repo.joinpath(*PRAVILA_DIR)).glob('*.json')) if repo.joinpath(*PRAVILA_DIR).is_dir() else []
-    paths += [repo.joinpath(*p) for p in PRAVILA_EXTRA]
+    paths = sorted({p for maska in PRAVILA_MASKI for p in repo.glob(maska) if p.is_file()})
     fajly, bad = {}, False
     for p in paths:
         rel = p.relative_to(repo).as_posix()
@@ -115,23 +125,40 @@ def vhod(sheet, oshibki: list) -> dict:
     return out
 
 
-def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None) -> dict:
+def snyat_start(repo: Path | None = None, gde: str = 'start') -> dict:
+    """Снимок «на старте задания»: SHA HEAD, грязная ли, хеш правил и время — ДО долгой работы (агент и сторож идут десятки минут, за это время рабочую копию могут сдвинуть).
+    Звать как можно раньше (`try_polnyj.step` — в самом начале; хук в начале процесса задания — дело try_etazhi, не этого модуля). Ничего не бросает. `gde` — где снято (в паспорт)."""
     repo = Path(repo or REPO)
     oshibki: list = []
+    return {'kogda': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'gde': gde, 'kod': kod(repo, oshibki), 'pravila': pravila(repo, oshibki), 'oshibki': oshibki}
+
+
+def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None) -> dict:
+    """`start` — снимок со старта (`snyat_start`): код и правила берутся из него, а при записи только сверяются (`kod_pri_zapisi`, `sdvig`). Не передан — снимаем сейчас и пишем `start.gde='pri-zapisi'`."""
+    repo = Path(repo or REPO)
+    oshibki: list = []
+    if start is None:
+        start = snyat_start(repo, gde='pri-zapisi')
+    oshibki += start.get('oshibki', [])
+    sejchas = kod(repo, oshibki)
+    pr_sejchas = pravila(repo, oshibki)
     return {
         'versiya': VERSIYA,
         'kogda': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'kod': kod(repo, oshibki),
+        'start': {'kogda': start.get('kogda'), 'gde': start.get('gde')},
+        'kod': start['kod'],
         'prompt': prompt(snap, oshibki),
-        'pravila': pravila(repo, oshibki),
+        'pravila': start['pravila'],
+        'kod_pri_zapisi': {'sha': sejchas.get('sha'), 'gryaznaya': sejchas.get('gryaznaya')},
+        'sdvig': (sejchas.get('sha') != start['kod'].get('sha') or sejchas.get('gryaznaya') != start['kod'].get('gryaznaya') or pr_sejchas.get('hesh') != start['pravila'].get('hesh')),
         'vhod': vhod(sheet, oshibki),
         'oshibki': oshibki,
     }
 
 
-def zapisat(opus, snap: dict | None = None, sheet=None, repo: Path | None = None) -> dict:
+def zapisat(opus, snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None) -> dict:
     """Собрать паспорт и положить `<opus>/pasport.json` (временный файл рядом + `os.replace`). → паспорт. Ничего решать по нему нельзя."""
-    p = sobrat(snap, sheet, repo)
+    p = sobrat(snap, sheet, repo, start)
     dst = Path(opus) / PASPORT
     tmp = dst.with_name(f'.{PASPORT}.{os.getpid()}.tmp')
     tmp.write_text(json.dumps(p, ensure_ascii=False, indent=2, sort_keys=True) + '\n', encoding='utf-8')

@@ -316,10 +316,12 @@ def install(opus: Path, run: Path, src: str = 'polnyj') -> dict:
     новые файлы, слияние overlay, снятие чужой привязки) выполняется ТОЛЬКО там, потом `opus` и временная папка меняются местами одним системным вызовом `renameat2(RENAME_EXCHANGE)` —
     читатель видит либо прежний итог целиком, либо новый целиком, смеси нет ни в какой момент. Обрыв до обмена оставляет `opus` нетронутым (временная папка — мусор), после обмена —
     уже новым (временная папка с прежним — мусор); мусор убирает следующая установка. Файловая система без обмена — запасной путь из двух переименований с возвратом прежнего (`_zamenit_papku`).
+    ЗАПАСНОЙ ПУТЬ (честно): если файловая система не умеет обмен, `opus` на миг отсутствует — между двумя переименованиями (прежний → `<opus>.prezhnij`, новый → `opus`) комплекта НА МЕСТЕ НЕТ;
+    читатель в это окно не найдёт папку. Восстановление — при СЛЕДУЮЩЕМ `install()` (он первым делом возвращает прежний итог, потом ставит новый). Обмен есть на ext4 pakardev (проверено ядром 7.0, ctypes `renameat2`).
     Ярлык листа в `<run>/table.tsv` — отдельный файл вне opus, меняется после обмена одним `os.replace` и повторяется при следующей установке (повтор безвреден)."""
     opus, run = Path(opus), Path(run)
+    _podobrat_ostatki(opus)                                    # СНАЧАЛА восстановление: после обрыва запасного пути `opus` может отсутствовать, а читать `itog` из него (Astra otvet-9)
     itog = load(opus / src / ITOG)
-    _podobrat_ostatki(opus)
     stage = opus.with_name(f'{opus.name}{USTANOVKA}{os.getpid()}')
     try:
         _kontrol('nachalo')
@@ -447,6 +449,14 @@ def step(ctx) -> str | None:
     opus = Path(ctx.opus)
     if not (opus / 'plan.json').exists():
         return None
+    start = None
+    try:                                                       # T-20261206-19-fix: код и правила снимаем СЕЙЧАС, до долгого счёта (за него рабочую копию могут сдвинуть), а не при записи паспорта
+        if str(HERE / 'etazhi') not in sys.path:               # etazhi/ — не пакет (нет __init__), модули зовутся по имени, как `zamena` во втором проходе
+            sys.path.append(str(HERE / 'etazhi'))
+        import pasport_zadaniya
+        start = pasport_zadaniya.snyat_start(gde='try_polnyj.step')
+    except Exception as e:  # noqa: BLE001
+        print(f'[try_polnyj] паспорт задания: старт не снят: {type(e).__name__}: {e}', flush=True)
     import try_ploshchad                                       # T-try-P4-ploshchad: площадь от человека → строка «общая N м²» для П4 (ПОСЛЕ агента — вход агента не меняется)
     pl = try_ploshchad.podgotovit(ctx)
     err = schitat(ctx)
@@ -454,10 +464,8 @@ def step(ctx) -> str | None:
         return err
     itog = install(opus, Path(ctx.run))
     try:                                                       # T-20261206-19: паспорт задания (какой код/промпт/правила/вход) — только запись, сбой не ломает задание
-        if str(HERE / 'etazhi') not in sys.path:               # etazhi/ — не пакет (нет __init__), модули зовутся по имени, как `zamena` во втором проходе
-            sys.path.append(str(HERE / 'etazhi'))
         import pasport_zadaniya
-        pasport_zadaniya.zapisat(opus, snap=getattr(ctx, 'snap', None), sheet=getattr(ctx, 'sheet', None))
+        pasport_zadaniya.zapisat(opus, snap=getattr(ctx, 'snap', None), sheet=getattr(ctx, 'sheet', None), start=start)
     except Exception as e:  # noqa: BLE001
         print(f'[try_polnyj] паспорт задания не записан: {type(e).__name__}: {e}', flush=True)
     import kadr_proverki                                      # T-20261130-kadr-masshtab: кадр проверки для глаза — по той же привязке `overlay/fit.json`, что и верное наложение
