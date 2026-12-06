@@ -13,7 +13,10 @@
 ЧТО НЕ УХОДИТ НИКОГДА:
   * `keep` и `never` корня; ссылки (symlink) и чужие файлы; сам корень и контейнер;
   * папка, которую называет код (tools, infra, lib, app, scripts, .github): `<корень>/<имя>` в тексте, а для ~/scout-scenes ещё
-    и имя в кавычках в файле, где упомянут корень (`os.path.join(OUT, 'frames')`) — она чей-то вход или источник правила.
+    и имя в кавычках в файле, где упомянут корень (`os.path.join(OUT, 'frames')`) — она чей-то вход или источник правила;
+  * папка (или файл), на которую указывает живая ссылка: symlink из `link_roots.symlinks` (по всей цепочке, до конечного файла),
+    `home =`/`executable =` из pyvenv.cfg окружений, пути в ExecStart*/WorkingDirectory служб systemd (T-20261206-26: 06.12 21:46
+    удалённая t95 держала Python 3.12 — `~/.local/bin/python3.12` → t95/py/…, на него вели 7 окружений, все сломались).
 Удаление — shutil.rmtree внутри Python; перед удалением возраст проверяется заново (свежий файл появился — папка остаётся).
 
 ВЫВОД. Сухой режим по умолчанию: «удалю X» по каждой папке и итог. `--apply` удаляет. `--digest` — строка
@@ -23,6 +26,7 @@
   python3 tools/ops/disk-keeper.py --selftest
 Переопределения для проверки: DISK_KEEPER_HOME (вместо ~), DISK_KEEPER_RULES (файл правил), DISK_KEEPER_REPO (где искать код)."""
 import fnmatch
+import glob
 import json
 import os
 import re
@@ -130,9 +134,81 @@ def code_mentions(roots):
     return names
 
 
-def plan(rules, mentions, now=None):
+def _hops(link):
+    """Цепочка symlink: каждая промежуточная цель (абсолютный путь) и конечная realpath. ≤40 шагов (петля — обрыв)."""
+    out, cur = [], link
+    for _ in range(40):
+        try:
+            t = os.readlink(cur)
+        except OSError:
+            break
+        cur = os.path.normpath(t if os.path.isabs(t) else os.path.join(os.path.dirname(cur), t))
+        out.append(cur)
+    out.append(os.path.realpath(link))
+    return out
+
+
+def _unit_paths(text):
+    """Абсолютные пути из ExecStart*/ExecStop*/WorkingDirectory/EnvironmentFile службы (%h — домашняя папка)."""
+    out = []
+    for line in text.splitlines():
+        k, _, v = line.strip().partition('=')
+        if k.startswith(('ExecStart', 'ExecStop', 'ExecReload')) or k in ('WorkingDirectory', 'EnvironmentFile'):
+            for m in re.findall(r"""(?:%h|/)[^\s"';]+""", v.replace('%h', home())):
+                out.append(m)
+    return out
+
+
+def live_refs(rules):
+    """Что на диске ссылается на пути: [(кто ссылается, [куда])]. Места — rules['link_roots'] (не в коде):
+      symlinks — маски ссылок (~/.local/bin/*, ~/venvs/*/bin/*): берутся ссылки, цель — вся цепочка до конечного файла;
+      pyvenv   — маски pyvenv.cfg: значения home/executable/base-executable;
+      units    — маски служб systemd: пути в ExecStart*/WorkingDirectory."""
+    lr = rules.get('link_roots') or {}
+    refs = []
+    for pat in lr.get('symlinks') or []:
+        for f in sorted(glob.glob(expand(pat))):
+            if os.path.islink(f):
+                refs.append((f, _hops(f)))
+    for pat in lr.get('pyvenv') or []:
+        for f in sorted(glob.glob(expand(pat))):
+            try:
+                lines = open(f, encoding='utf-8', errors='ignore').read().splitlines()
+            except OSError:
+                continue
+            ts = []
+            for ln in lines:
+                k, _, v = ln.partition('=')
+                if k.strip() in ('home', 'executable', 'base-executable') and v.strip():
+                    ts += [os.path.normpath(v.strip()), os.path.realpath(v.strip())]
+            if ts:
+                refs.append((f, ts))
+    for pat in lr.get('units') or []:
+        for f in sorted(glob.glob(expand(pat))):
+            try:
+                ts = _unit_paths(open(f, encoding='utf-8', errors='ignore').read())
+            except OSError:
+                continue
+            ts += [os.path.realpath(t) for t in ts]
+            if ts:
+                refs.append((f, ts))
+    return refs
+
+
+def referrer(path, refs):
+    """Первая ссылка, что указывает на `path` или внутрь него (или None)."""
+    for q in {path, os.path.realpath(path)}:
+        for src, targets in refs:
+            for t in targets:
+                if t == q or t.startswith(q.rstrip(os.sep) + os.sep):
+                    return src
+    return None
+
+
+def plan(rules, mentions, now=None, refs=None):
     """Список к удалению [(путь, байт, вид, причина)] и оставленных с причиной [(путь, причина)]."""
     now = now or time.time()
+    refs = live_refs(rules) if refs is None else refs
     d_cut = now - float(rules.get('dir_days', 7)) * 86400
     l_cut = now - float(rules.get('log_days', 14)) * 86400
     uid = os.getuid()
@@ -174,8 +250,16 @@ def plan(rules, mentions, now=None):
                         continue
                     if newest_after(p, d_cut):
                         continue
+                    who = referrer(p, refs)
+                    if who:
+                        kept.append((p, f'на неё ссылается {who}'))
+                        continue
                     out.append((p, du(p), 'папка', f'свежий файл {newest_days(p):.0f} сут'))
                 elif R.get('logs') and fnmatch.fnmatch(name, '*.log') and name not in keep_files and st.st_mtime < l_cut:
+                    who = referrer(p, refs)
+                    if who:
+                        kept.append((p, f'на него ссылается {who}'))
+                        continue
                     out.append((p, st.st_blocks * 512, 'журнал', f'{(now - st.st_mtime) / 86400:.0f} сут'))
     return out, kept
 
@@ -200,9 +284,14 @@ def remove(items, rules, now=None):
     now = now or time.time()
     d_cut = now - float(rules.get('dir_days', 7)) * 86400
     freed, fails = 0, []
+    refs = live_refs(rules)   # свежие: между расчётом и удалением могли поставить ссылку
     for p, size, kind, _ in items:
         if not inside(p, rules) or os.path.islink(p):
             fails.append(f'{p}: вне корней правил')
+            continue
+        who = referrer(p, refs)
+        if who:
+            fails.append(f'{p}: на неё ссылается {who}, оставлена')
             continue
         try:
             if kind == 'папка':
@@ -238,6 +327,8 @@ def main(argv):
         by_root[r] = by_root.get(r, 0) + s
     for p, why in kept:
         print(f'оставлено: {p} — {why}')
+    if not rules.get('link_roots'):
+        print('WARN:disk_keeper: в правилах нет link_roots — живые ссылки на папки не проверены')
     if mentions is None:
         print('WARN:disk_keeper: список папок, которые называет код, не прочитан (git) — проверенные кодом папки не тронуты')
     freed, fails = (remove(items, rules) if apply else (0, []))
