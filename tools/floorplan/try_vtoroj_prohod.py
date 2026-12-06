@@ -4,12 +4,16 @@
 Место в цепочке (`try_etazhi.run_job`): агент → полный путь сторожа → … → collect → build_result (проверка места и стен уже сделана) → ЭТОТ ШАГ → результат.
 Что делает `step(ctx, col, res, peresobrat, …)`:
   1. Выключатель `tools/scout/rules/try-vtoroj-prohod.json#vtoroj_prohod.enabled` (по умолчанию false). Выкл — шаг ничего не открывает на запись, модель не зовёт: задание побайтно как было.
-  2. «Хороший» — одна мерка на старый и новый план: статус наложения «легло» И доля стен на линии (`overlay.json: на_линии`) ≥ `na_linii_min` (0,8). Хороший план и лист-3D не трогаем.
+  2. «Хороший» — ОДНА мерка В3 на старый и новый план (совет 260 § 1): `zamena.ocenit` (r4, T-28) — статус места из `overlay.json`, классы стен из `overlay/walls.csv`, сверху мерка сечений.
+     Своего порога «на линии ≥ 0,8» больше нет: он называл «нехорошим» лист 035-kazan, хороший по В3. Нет модуля / мерка упала — план не трогаем (причина в проверках и счётчике), Claude не зовём.
+     Хороший план и лист-3D не трогаем.
   3. Нехороший: стадия `redraw` («Не получилось. Рисую 3D повторно»), вход Claude — лист + увеличенная квартира (статус «не легло» — ВЕСЬ лист, иначе рамка нынешнего плана + `pole_dolya`),
      старый план модель НЕ видит; строка объявления (комнатность + общая площадь, шаблон `obyavlenie`) — в конце приписок, только если известны ОБА числа (нет — строки нет, причина в результате). Задание — боевой PROMPT.md + приписки-файлы из правил (`zadanie`), модель и усилие — из правил (`model`, `effort`):
      тот же механизм годится для первого прохода. Ответ — пиксели картинки 2 → метры и привязка из преобразования вырезки (`perevesti`), место не ищем.
-  4. Новый план проходит ту же цепочку, что и первый (чистка → наложение по данной привязке → сторож → `collect` + `build_result`), потом `pravilo_zameny`: заменяет ТОЛЬКО если хороший И жилых
-     комнат не меньше И (если комнатность объявления известна) совпадает И площади против подписей не хуже И контур замкнут, вход есть И окна не потеряны. Иначе всё возвращается как было.
+  4. Новый план проходит ту же цепочку, что и первый (чистка → наложение по данной привязке → сторож → `collect` + `build_result`), мерится В3 (`zamena.ocenit`), потом `pravilo_zameny` (`zamena.reshit`):
+     заменяет ТОЛЬКО если нынешний нехороший И новый хороший по В3 И проверки без чернил прошли (комнаты, площади, масштаб, контур, вход, окна, комнатность объявления). В `reshit` идут `plan`, `ocenka`, `celostnost`,
+     `fit` (оба), `klassy` (классы стен нынешнего и нового из их walls.csv), `kind` (вид листа). Иначе всё возвращается как было.
+  4б. ТОЧКА для подтяжки после решения о замене (T-30): `posle_fn(ctx, res, itog)` под своим выключателем `podtyazhka_posle` (умолчание false; шага пока нет) — зовётся ПОСЛЕ решения, на итоговом плане.
   5. Результат: `res['etazhi']['vtorojProhod']` {byl, itog: zamenen|ostavlen|ne_nuzhen, pochemu, sec, oblast, proverki[]} и `<opus>/vtoroj-prohod/itog.json`; первый вариант — `<opus>.pervyj`.
 Любой сбой = остаётся первый план, задание не падает. Ничего не удаляет (откат — копированием поверх)."""
 from __future__ import annotations
@@ -43,7 +47,8 @@ DEFAULTS = {
     'enabled': False, 'osnova': 'tools/floorplan/etazhi/PROMPT.md',
     'zadanie': ['tools/floorplan/etazhi/vtoroj/dopiska.md', 'tools/floorplan/etazhi/vtoroj/dopiska-okna.md'],
     'obyavlenie': 'tools/floorplan/etazhi/vtoroj/dopiska-obyavlenie.md',
-    'model': 'claude-opus-5-5', 'effort': 'high', 'timeout_s': 1200, 'max_v_sutki': 30, 'na_linii_min': 0.8, 'ves_list_statusy': ['не легло'], 'pole_dolya': 0.4,
+    'model': 'claude-opus-5-5', 'effort': 'high', 'timeout_s': 1200, 'max_v_sutki': 30, 'ves_list_statusy': ['не легло'], 'pole_dolya': 0.4,
+    'podtyazhka_posle': False,
 }
 
 
@@ -90,12 +95,45 @@ def vklyucheno(r: dict | None = None) -> bool:
 
 # ── мерка «хороший» (одна на старый и новый план) ────────────────────────────────────────────────────────────
 
-def ocenka(ov, r: dict) -> dict:
-    """Наложение (`overlay.json`) → {'horoshij', 'status', 'na_linii'}: «легло» И на_линии ≥ порога. Нет числа / не проверено — не хороший."""
+def mesto(ov) -> dict:
+    """Наложение (`overlay.json`) → {'status', 'na_linii'}: для записи и области (не мерка: «хороший» решает В3 — `mera_v3`)."""
     ov = ov if isinstance(ov, dict) else {}
-    st, na = ov.get('overlay_status'), ov.get('на_линии')
-    na = float(na) if isinstance(na, (int, float)) and not isinstance(na, bool) else None
-    return {'horoshij': bool(st == 'легло' and na is not None and na >= float(r['na_linii_min'])), 'status': st, 'na_linii': na}
+    na = ov.get('на_линии')
+    return {'status': ov.get('overlay_status'), 'na_linii': float(na) if isinstance(na, (int, float)) and not isinstance(na, bool) else None}
+
+
+def _zamena():
+    """Модуль правила замены и мерки В3 (r4, T-28): `etazhi/zamena.py`; нет — ModuleNotFoundError(name='zamena')."""
+    import importlib
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    return importlib.import_module('zamena')
+
+
+def sboj(e: BaseException) -> tuple[str, str]:
+    """Сбой чужого модуля → (код счётчика, текст): нет самого модуля — `net_modulya`, прочее (в т.ч. нет функции) — `pravilo_upalo`."""
+    if isinstance(e, ModuleNotFoundError) and getattr(e, 'name', None) == 'zamena':
+        return SBOJ_NET_MODULYA, 'модуля zamena (etazhi/zamena.py, T-28) нет'
+    return SBOJ_UPALO, f'{type(e).__name__}: {str(e)[:120]}'
+
+
+def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_plan') -> dict:
+    """ОДНА мерка «хороший» (В3) для плана на листе: статус места — из `ov` (`overlay.json`), классы стен — из `walls_csv` (замер наложения), сверху — сечения (`zamena.ocenit`, r4).
+    → {'ocenka': {…ответ `zamena.ocenit` + 'status', 'na_linii'}, 'klassy': {id стены: класс}}. Нет модуля / нет привязки / лист не открылся / нет булева `horoshij` — исключение (вызывающий: «не трогаем»)."""
+    import cv2
+    Z = _zamena()
+    plan, fit = _load(plan_path), _load(fit_path) if fit_path else None
+    if not isinstance(plan, dict) or not isinstance(fit, dict):
+        raise ValueError('нет плана или привязки для мерки В3')
+    g = cv2.imread(str(sheet_path), cv2.IMREAD_GRAYSCALE)
+    if g is None:
+        raise ValueError(f'лист не открылся: {sheet_path}')
+    m = mesto(ov)
+    klassy = Z.steny_csv(Path(walls_csv))
+    oc = dict(Z.ocenit(plan, g, fit, m['status'], klassy, kind))
+    if not isinstance(oc.get('horoshij'), bool):
+        raise ValueError('мерка В3: нет булева horoshij в ответе')
+    return {'ocenka': {**oc, **m}, 'klassy': klassy}
 
 
 
@@ -108,24 +146,22 @@ def _levels(plan) -> list:
 def pravilo_zameny(old: dict, new: dict, r: dict, listing_text: str = '') -> tuple[bool, str, list]:
     """Заменять ли старый (нехороший) план новым. Правило и мерка В3 для нового плана — `tools/floorplan/etazhi/zamena.py` (r4, T-20261205-28, ветка trial/v3-dlya-vtorogo); тут не дублируются.
     Интерфейс модуля: `zamena.reshit(old, new, pravila, listing_text) -> (ok: bool, pochemu: str, proverki: [{'kod', 'ok', 'tekst'}])`, где
-      old/new = {'plan': dict (метры), 'ocenka': {'horoshij', 'status', 'na_linii'}, 'celostnost': [{'kod', …}]}; `pravila` — блок `vtoroj_prohod` из try-vtoroj-prohod.json; `listing_text` — текст объявления ('' если нет).
+      old/new = {'plan': dict (метры), 'ocenka': ответ мерки В3 (`mera_v3`: 'horoshij' (bool), 'mera', 'status', 'na_linii', …), 'celostnost': [{'kod', …}],
+                 'fit': dict (привязка плана на листе), 'klassy': {id стены: класс} (его walls.csv), 'kind': вид листа ('floor_plan')}; `pravila` — блок `vtoroj_prohod` из try-vtoroj-prohod.json
+      (пороги правила замены — НЕ тут, а в `etazhi/zamena.json`); `listing_text` — текст объявления ('' если нет).
     Нет модуля / нет функции / сбой в нём — ЗАГЛУШКА: не заменять, причина строкой (остаётся первый план)."""
     try:
-        import importlib
-        if str(HERE / 'etazhi') not in sys.path:
-            sys.path.append(str(HERE / 'etazhi'))
-        Z = importlib.import_module('zamena')
+        Z = _zamena()
         ok, pochemu, pr = Z.reshit(old, new, r, listing_text)
         pochemu = str(pochemu)
         if not ok and not pochemu.startswith('не заменён'):
             pochemu = 'не заменён: ' + pochemu                  # единый вид строки «почему» для отказа, чьё бы правило ни ответило
         return bool(ok), pochemu[:300], [{'kod': str(p.get('kod')), 'ok': bool(p.get('ok')), 'tekst': str(p.get('tekst'))[:160]} for p in pr or [] if isinstance(p, dict)]
-    except ModuleNotFoundError as e:
-        if getattr(e, 'name', None) == 'zamena':
-            return False, 'не заменён: модуля правила замены (etazhi/zamena.py, T-28) пока нет', [{'kod': SBOJ_NET_MODULYA, 'ok': False, 'tekst': 'модуля zamena нет'}]
-        return False, f'не заменён: правило замены упало: {type(e).__name__}: {str(e)[:120]}', [{'kod': SBOJ_UPALO, 'ok': False, 'tekst': f'{type(e).__name__}: {str(e)[:120]}'}]
-    except Exception as e:  # noqa: BLE001 — сбой чужого модуля (в т.ч. нет функции reshit: AttributeError) = остаётся первый план, но виден в счётчике и в проверках результата
-        return False, f'не заменён: правило замены упало: {type(e).__name__}: {str(e)[:120]}', [{'kod': SBOJ_UPALO, 'ok': False, 'tekst': f'{type(e).__name__}: {str(e)[:120]}'}]
+    except Exception as e:  # noqa: BLE001 — сбой чужого модуля (в т.ч. нет самого модуля и нет функции reshit: AttributeError) = остаётся первый план, но виден в счётчике и в проверках результата
+        kod, tekst = sboj(e)
+        if kod == SBOJ_NET_MODULYA:
+            return False, 'не заменён: модуля правила замены (etazhi/zamena.py, T-28) пока нет', [{'kod': kod, 'ok': False, 'tekst': tekst}]
+        return False, f'не заменён: правило замены упало: {tekst}', [{'kod': kod, 'ok': False, 'tekst': tekst}]
 
 # ── область, картинки, сообщение ─────────────────────────────────────────────────────────────────────────────
 
@@ -441,10 +477,11 @@ def _otchet(res: dict, itog: dict) -> dict:
 
 
 def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, install_fn=None, sobrat_fn=None, r: dict | None = None, listing_text: str = '',
-         list_3d: bool = False, pre=None) -> dict:
+         list_3d: bool = False, pre=None, mera_fn=None, posle_fn=None) -> dict:
     """→ итоговый `res` (первый или с новым планом). `peresobrat()` → (col2, res2): `collect` + `build_result` по файлам `<opus>` (вызывающий). Ничего не бросает; выкл — `res` как пришёл.
     `pre` — имена в `<opus>` ДО первой сборки результата: всё, что сборка добавила (резервные `plan-clean.do-*.json` и др.), перед повторной сборкой убирается в сторону переименованием
-    (иначе `plan_po_pravilam` возьмёт резерв СТАРОГО плана вместо нового); нет `pre` — повторная сборка не запускается (остаётся первый план)."""
+    (иначе `plan_po_pravilam` возьмёт резерв СТАРОГО плана вместо нового); нет `pre` — повторная сборка не запускается (остаётся первый план).
+    `mera_fn(plan_path, sheet, fit_path, ov, walls_csv, kind) -> {'ocenka', 'klassy'}` — мерка В3 (по умолчанию `mera_v3`, подменяется в тестах); `posle_fn(ctx, res, itog) -> res` — точка для подтяжки (T-30) после решения."""
     r = r or rules()
     if not vklyucheno(r):
         return res
@@ -453,22 +490,40 @@ def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, 
     opus = Path(ctx.opus)
     snap_opus = opus.with_name('opus.pervyj')
     tronuli = False
+    mera = mera_fn or mera_v3
     try:
-        a = ocenka(col.get('overlay'), r)
+        a, klassy = mesto(col.get('overlay')), {}
         itog['pervyj'] = a
         if list_3d:
             itog['pochemu'] = 'лист — 3D-картинка, не трогаем'
-        elif a['horoshij']:
-            itog['pochemu'] = f'план хороший («легло», на линии {a["na_linii"]}) — не трогаем'
         else:
-            base = getattr(ctx, 'runs_base', None)
-            if base and sutki(base) >= int(r['max_v_sutki']):
-                itog.update(itog='ostavlen', pochemu=f'потолок {int(r["max_v_sutki"])} вызовов в сутки')
+            try:                                                # нынешний план — той же мерой В3, что и новый; нет мерки — не трогаем (Claude не зовём)
+                m = mera(col['plan'], _list_pokupatelya(ctx), col.get('fit'), col.get('overlay'), opus / 'overlay' / 'walls.csv', KIND)
+                a, klassy = m['ocenka'], m['klassy']
+                itog['pervyj'] = a
+            except Exception as e:  # noqa: BLE001 — мерку не посчитали: план не трогаем, причина видна в проверках и счётчике
+                kod, tekst = sboj(e)
+                itog.update(itog='ostavlen', pochemu=f'не заменён: мерка В3 нынешнего плана не посчиталась — {tekst}', proverki=[{'kod': kod, 'ok': False, 'tekst': tekst}])
+                a = None
+            if a is None:
+                pass
+            elif a['horoshij']:
+                itog['pochemu'] = f'план хороший по В3 (место {a.get("status")!r}, на линии {a.get("na_linii")}) — не трогаем'
             else:
-                tronuli = True
-                _vtoroj(ctx, col, res, a, r, itog, opus, snap_opus, peresobrat, zapusk_fn or zapusk, polnyj_fn, install_fn, sobrat_fn or sobrat, listing_text, pre)
-                if itog.get('res') is not None:
-                    res = itog.pop('res')
+                base = getattr(ctx, 'runs_base', None)
+                if base and sutki(base) >= int(r['max_v_sutki']):
+                    itog.update(itog='ostavlen', pochemu=f'потолок {int(r["max_v_sutki"])} вызовов в сутки')
+                else:
+                    tronuli = True
+                    _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapusk_fn or zapusk, polnyj_fn, install_fn, sobrat_fn or sobrat, listing_text, pre, mera)
+                    if itog.get('res') is not None:
+                        res = itog.pop('res')
+        if r.get('podtyazhka_posle') is True and posle_fn is not None and not list_3d:      # точка T-30: подтяжка ПОСЛЕ решения о замене, под своим выключателем (шага пока нет)
+            try:
+                res = posle_fn(ctx, res, itog) or res
+                itog['podtyazhka'] = 'вызвана'
+            except Exception as e:  # noqa: BLE001 — сбой подтяжки не трогает решение о замене
+                itog['podtyazhka'] = f'сбой: {type(e).__name__}: {str(e)[:120]}'
     except Exception as e:  # noqa: BLE001 — любой сбой шага = остаётся первый план, причина в справке
         itog.update(itog='ostavlen', pochemu=f'сбой шага: {type(e).__name__}: {str(e)[:150]}')
         if tronuli:
@@ -524,14 +579,22 @@ def _v_storonu(opus: Path, pre, kuda: Path) -> list:
     return moved
 
 
-def _vtoroj(ctx, col, res, a, r, itog, opus, snap_opus, peresobrat, zapusk_fn, polnyj_fn, install_fn, sobrat_fn, listing_text, pre) -> None:
+KIND = 'floor_plan'                                              # вид листа для мерки В3 (3D-листы сюда не доходят)
+
+
+def _list_pokupatelya(ctx) -> Path:
+    """Лист покупателя — исходный `plans/<sid>/plan.*` (не выправленный поиском): привязки и рамки — в его пикселях."""
+    return next((p for p in sorted((Path(ctx.plans) / ctx.sid).glob('plan.*'))), None) or Path(ctx.sheet)
+
+
+def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapusk_fn, polnyj_fn, install_fn, sobrat_fn, listing_text, pre, mera) -> None:
     st = getattr(ctx, 'stage', None)
     if callable(st):
         st('redraw')                                           # экран «Не получилось. Рисую 3D повторно»
     itog['byl'] = True
     itog['itog'] = 'ostavlen'
     base = getattr(ctx, 'runs_base', None)
-    sheet = next((p for p in sorted((Path(ctx.plans) / ctx.sid).glob('plan.*'))), None) or Path(ctx.sheet)
+    sheet = _list_pokupatelya(ctx)
     plan_old = _load(col['plan'])
     if not isinstance(plan_old, dict):
         itog['pochemu'] = 'нынешний план не читается'
@@ -592,10 +655,17 @@ def _vtoroj(ctx, col, res, a, r, itog, opus, snap_opus, peresobrat, zapusk_fn, p
     _kopiya(wd / 'polnyj', opus / 'polnyj')                    # шаги build_result, читающие `<opus>/polnyj`, видят новый план
     itog['v_storonu'] = _v_storonu(opus, set(pre) - {'proverka-gpt'}, wd / 'pervyj-sled')   # резервы и следы первой сборки (и принятый проверяльщик GPT) — в сторону: повторная сборка начинает с чистого
     col2, res2 = peresobrat()
-    new = {'plan': _load(col2['plan']) or {}, 'ocenka': ocenka(col2.get('overlay'), r), 'celostnost': (res2.get('etazhi') or {}).get('celostnost') or []}
-    old = {'plan': plan_old, 'ocenka': a, 'celostnost': (res.get('etazhi') or {}).get('celostnost') or []}
-    itog['novyj'] = new['ocenka']
-    ok, pochemu, pr = pravilo_zameny(old, new, r, listing_text)
+    old = {'plan': plan_old, 'ocenka': a, 'celostnost': (res.get('etazhi') or {}).get('celostnost') or [], 'fit': fit_old, 'klassy': klassy, 'kind': KIND}
+    try:                                                       # новый план — той же мерой В3 (его наложение и walls.csv уже в <opus> после install)
+        m2 = mera(col2['plan'], sheet, col2.get('fit'), col2.get('overlay'), opus / 'overlay' / 'walls.csv', KIND)
+    except Exception as e:  # noqa: BLE001 — мерки нового нет: не заменять, сбой виден
+        kod, tekst = sboj(e)
+        ok, pochemu, pr = False, f'не заменён: мерка В3 нового плана не посчиталась — {tekst}', [{'kod': kod, 'ok': False, 'tekst': tekst}]
+    else:
+        new = {'plan': _load(col2['plan']) or {}, 'ocenka': m2['ocenka'], 'celostnost': (res2.get('etazhi') or {}).get('celostnost') or [],
+               'fit': _load(col2['fit']) if col2.get('fit') else None, 'klassy': m2['klassy'], 'kind': KIND}
+        itog['novyj'] = new['ocenka']
+        ok, pochemu, pr = pravilo_zameny(old, new, r, listing_text)
     itog['proverki'], itog['pochemu'] = pr, pochemu
     if ok:
         itog['itog'] = 'zamenen'

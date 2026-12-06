@@ -97,8 +97,22 @@ class Fx:
                                    runs_base=self.runs_base, t={}, stage=self.stages.append)
         self.col = {'plan': self.opus / 'plan-clean.json', 'overlay': ov_old, 'fit': self.opus / 'overlay' / 'fit.json', 'guard': {}, 'verdict': 'проверено'}
         self.res = {'marker': 'old', 'etazhi': {'celostnost': []}}
-        self.claude_calls, self.stale_seen, self.zamena_args, self.cel_new = [], [], [], []
+        self.claude_calls, self.stale_seen, self.zamena_args, self.cel_new, self.mera_calls = [], [], [], [], []
         self.new_plan = mkplan(NEW_NAME, rooms=3)
+
+    def mera(self, horoshij=None, boom=None):
+        """Подставная мерка В3 (`zamena.ocenit` r4 в бою): «хороший» по умолчанию — место «легло»; `horoshij={'old': …, 'new': …}` — задать самому (В3 ≠ доля на линии);
+        `boom={'old'|'new': исключение}` — мерка упала на нынешнем / новом плане."""
+        def fn(plan_path, sheet, fit_path, ov, walls_csv, kind):
+            nm = json.loads(Path(plan_path).read_text(encoding='utf-8'))['name']
+            who = 'old' if nm == OLD_NAME else 'new'
+            self.mera_calls.append({'who': who, 'sheet': Path(sheet), 'fit': fit_path, 'ov': ov, 'walls': Path(walls_csv), 'kind': kind})
+            if boom and who in boom:
+                raise boom[who]
+            good = (horoshij or {}).get(who, (ov or {}).get('overlay_status') == 'легло')
+            return {'ocenka': {'horoshij': good, 'mera': 'В3', 'mesto_verno': good, 'status': (ov or {}).get('overlay_status'), 'na_linii': (ov or {}).get('на_линии')},
+                    'klassy': {'w1': 'на линии', 'marker': who}}
+        return fn
 
     # ── подмены ──
     def zapusk(self, mode='ok'):
@@ -149,6 +163,7 @@ class Fx:
 
     def go(self, r=ON, zapusk=None, polnyj=None, peresobrat=None, **kw):
         kw.setdefault('listing_text', '')
+        kw.setdefault('mera_fn', self.mera())
         return V.step(self.ctx, self.col, self.res, peresobrat or self.peresobrat(), zapusk_fn=zapusk or self.zapusk(), polnyj_fn=polnyj or self.polnyj(), r=r, pre=self.pre, **kw)
 
     def itog(self):
@@ -167,12 +182,29 @@ class Fx:
         return d
 
 
+def forma_old_new(side, d):
+    """Что `zamena.reshit` r4 требует на входе (совет 260 § 1, 3): оценка В3 с меткой и булевым horoshij, привязка и классы стен, вид листа. → причина отказа или ''."""
+    if not isinstance(d, dict) or not isinstance(d.get('plan'), dict):
+        return f'{side}: нет плана'
+    o = d.get('ocenka')
+    if not isinstance(o, dict) or o.get('mera') != 'В3' or not isinstance(o.get('horoshij'), bool):
+        return f'{side}: нет оценки В3'
+    if not isinstance(d.get('fit'), dict) or not d['fit'].get('scale_px_per_unit_cm'):
+        return f'{side}: нет привязки'
+    if not isinstance(d.get('klassy'), dict) or d.get('kind') != 'floor_plan' or not isinstance(d.get('celostnost'), list):
+        return f'{side}: нет классов стен / вида листа / целостности'
+    return ''
+
+
 def zamena(monkeypatch, ok=True, why='правило r4: да', boom=False, seen=None):
     def reshit(old, new, pravila, listing_text):
         if seen is not None:
             seen.append((old, new, pravila, listing_text))
         if boom:
             raise ValueError('правило упало')
+        bad = forma_old_new('old', old) or forma_old_new('new', new)           # как настоящее правило: чужая форма оценки — отказ, не «пустой нехороший»
+        if bad:
+            return False, 'не заменён: ' + bad, [{'kod': 'forma', 'ok': False, 'tekst': bad}]
         return ok, why, [{'kod': 'v3', 'ok': ok, 'tekst': why}]
     monkeypatch.setitem(sys.modules, 'zamena', SimpleNamespace(reshit=reshit))
 
@@ -189,7 +221,9 @@ def test_repo_rules_file_is_off_and_has_files():
     assert r['enabled'] is False and V.vklyucheno(r) is False
     for f in [r['osnova']] + r['zadanie']:
         assert (ROOT / f).is_file(), f
-    assert r['model'] and r['effort'] and r['na_linii_min'] == 0.8 and r['pole_dolya'] == 0.4 and r['ves_list_statusy'] == ['не легло']
+    assert r['model'] and r['effort'] and r['pole_dolya'] == 0.4 and r['ves_list_statusy'] == ['не легло']
+    assert 'na_linii_min' not in r and 'na_linii_min' not in V.DEFAULTS            # своей мерки «на линии ≥ 0,8» нет: хороший — по В3 (zamena.ocenit); порогов правила замены тут нет — они в etazhi/zamena.json
+    assert r['podtyazhka_posle'] is False                                          # точка подтяжки T-30 выключена
 
 
 def test_rules_coerce_bad_types_and_pass_foreign_keys(tmp_path):
@@ -211,12 +245,47 @@ def test_off_does_nothing_not_even_a_file(fx):
     assert fx.state() == before and sorted(p.name for p in fx.opus.iterdir()) == ls and fx.ctx.t == {}
 
 
-def test_ocenka_same_measure_for_old_and_new():
-    o = lambda ov: V.ocenka(ov, ON)['horoshij']                          # noqa: E731
-    assert o(OV_GOOD) is True and o({'overlay_status': 'легло', 'на_линии': 0.8}) is True
-    assert o({'overlay_status': 'легло', 'на_линии': 0.79}) is False
-    assert o({'overlay_status': 'не легло', 'на_линии': 0.99}) is False and o(OV_PART) is False
-    assert o({'overlay_status': 'легло'}) is False and o({'overlay_status': 'легло', 'на_линии': True}) is False and o(None) is False
+def test_mesto_reads_status_and_share_only_for_the_record():
+    assert V.mesto(OV_GOOD) == {'status': 'легло', 'na_linii': 0.9} and V.mesto(None) == {'status': None, 'na_linii': None}
+    assert V.mesto({'overlay_status': 'легло', 'на_линии': True})['na_linii'] is None            # bool — не число
+    assert not hasattr(V, 'ocenka')                                                                # второй мерки «хороший» в модуле нет
+
+
+def fake_zamena(monkeypatch, horoshij=True, seen=None, no_steny=False):
+    """Подставной `zamena` для `mera_v3`: `steny_csv` и `ocenit` как у r4 (T-28); что получил `ocenit` — в `seen`."""
+    def ocenit(plan, g, fit, status, nyneshnie, kind='floor_plan'):
+        if seen is not None:
+            seen.append({'plan': plan, 'shape': tuple(g.shape), 'fit': fit, 'status': status, 'klassy': nyneshnie, 'kind': kind})
+        return {'mesto_verno': status == 'легло', 'sten_na_linii': 3, 'sten': 4, 'horoshij': horoshij, 'mera': 'В3'}
+    monkeypatch.setitem(sys.modules, 'zamena', SimpleNamespace(steny_csv=lambda p: {} if no_steny else {'w1': 'на линии'}, ocenit=ocenit))
+
+
+def test_mera_v3_passes_status_klassy_fit_and_kind_to_zamena_ocenit(fx, monkeypatch):
+    seen = []
+    fake_zamena(monkeypatch, horoshij=True, seen=seen)
+    m = V.mera_v3(fx.opus / 'plan-clean.json', fx.sheet, fx.opus / 'overlay' / 'fit.json', OV_PART, fx.opus / 'overlay' / 'walls.csv', 'floor_plan')
+    assert m['ocenka']['horoshij'] is True and m['ocenka']['mera'] == 'В3' and m['ocenka']['status'] == 'частично' and m['ocenka']['na_linii'] == 0.6
+    assert m['klassy'] == {'w1': 'на линии'}
+    s = seen[0]
+    assert s['plan']['name'] == OLD_NAME and s['fit'] == FIT and s['status'] == 'частично' and s['klassy'] == {'w1': 'на линии'} and s['kind'] == 'floor_plan' and s['shape'] == (300, 400)
+
+
+@pytest.mark.parametrize('what', ['no_module', 'no_fit', 'bad_horoshij', 'no_sheet'])
+def test_mera_v3_refuses_when_in_doubt(fx, monkeypatch, what):
+    seen = []
+    fake_zamena(monkeypatch, horoshij='да' if what == 'bad_horoshij' else True, seen=seen)
+    fit = None if what == 'no_fit' else fx.opus / 'overlay' / 'fit.json'
+    sheet = fx.root / 'net-lista.png' if what == 'no_sheet' else fx.sheet
+    if what == 'no_module':
+        monkeypatch.setitem(sys.modules, 'zamena', None)
+    with pytest.raises((ValueError, ImportError)):
+        V.mera_v3(fx.opus / 'plan-clean.json', sheet, fit, OV_BAD, fx.opus / 'overlay' / 'walls.csv')
+
+
+def test_sboj_codes_split_missing_module_from_a_broken_one():
+    assert V.sboj(ModuleNotFoundError("No module named 'zamena'", name='zamena'))[0] == V.SBOJ_NET_MODULYA
+    assert V.sboj(ModuleNotFoundError("No module named 'cv2'", name='cv2'))[0] == V.SBOJ_UPALO       # нет чужой зависимости — это сбой, не «модуля нет»
+    assert V.sboj(AttributeError('reshit'))[0] == V.SBOJ_UPALO and V.sboj(ValueError('x'))[0] == V.SBOJ_UPALO
 
 
 # ── когда НЕ трогаем ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -351,6 +420,105 @@ def test_perevesti_round_trip_keeps_the_fit():
     for bad in (dict(raw, units='m'), dict(raw, px_per_m=0), {k: v for k, v in raw.items() if k != 'px_per_m'}):
         with pytest.raises((ValueError, KeyError)):
             V.perevesti(bad, per)
+
+
+# ── отбор нехороших мерой В3 (совет 260 § 1) ──────────────────────────────────────────────────────────────────────
+
+def test_selection_is_by_b3_not_by_share_on_line(tmp_path, monkeypatch):
+    zamena(monkeypatch)
+    kazan = Fx(tmp_path / 'k', ov_old={'overlay_status': 'легло', 'на_линии': 0.727})              # как 035-kazan: на линии 0,727, но по В3 хороший
+    before = kazan.state()
+    res = kazan.go(mera_fn=kazan.mera(horoshij={'old': True}))
+    blk = res['etazhi']['vtorojProhod']
+    assert kazan.claude_calls == [] and kazan.stages == [] and kazan.state() == before and blk['itog'] == 'ne_nuzhen' and blk['byl'] is False and 'по В3' in blk['pochemu']
+    bad = Fx(tmp_path / 'b', ov_old=OV_GOOD)                                                          # «легло» и на линии 0,9, но по В3 нехороший → второй проход
+    res = bad.go(mera_fn=bad.mera(horoshij={'old': False, 'new': True}))
+    assert len(bad.claude_calls) == 1 and res['etazhi']['vtorojProhod']['byl'] is True
+
+
+def test_old_and_new_are_measured_by_the_same_function_on_buyers_sheet(fx, monkeypatch):
+    zamena(monkeypatch)
+    fx.go()
+    old, new = fx.mera_calls
+    assert (old['who'], new['who']) == ('old', 'new') and old['sheet'] == new['sheet'] == fx.sheet and old['kind'] == new['kind'] == 'floor_plan'
+    assert old['ov'] == OV_BAD and new['ov'] == OV_GOOD                                               # статус места — у каждого плана свой, из его overlay.json
+    assert old['walls'] == new['walls'] == fx.opus / 'overlay' / 'walls.csv'                          # у нового — после install, у нынешнего — до
+
+
+def test_reshit_gets_b3_form_fit_klassy_kind(fx, monkeypatch):
+    seen = []
+    zamena(monkeypatch, ok=True, seen=seen)
+    res = fx.go()
+    assert res['etazhi']['vtorojProhod']['itog'] == 'zamenen'                                         # строгая подделка r4 приняла форму: метка В3, булев horoshij, fit, klassy, kind
+    old, new, _p, _t = seen[0]
+    assert old['ocenka']['mera'] == new['ocenka']['mera'] == 'В3' and old['kind'] == new['kind'] == 'floor_plan'
+    assert old['fit'] == FIT and new['fit'] == {'shift_px': [3, 4], 'scale_px_per_unit_cm': 0.6}      # привязка каждого плана — своя
+    assert old['klassy']['marker'] == 'old' and new['klassy']['marker'] == 'new'
+    assert old['ocenka']['status'] == 'не легло' and new['ocenka']['status'] == 'легло'
+
+
+def test_stub_rule_refuses_a_foreign_measure_format(fx, monkeypatch):
+    """Оценка не в форме В3 (как у прежней мерки: horoshij/status/na_linii без метки) → правило отказывает, а не считает старый «пустым нехорошим»."""
+    zamena(monkeypatch, ok=True)
+    def mera(plan_path, sheet, fit_path, ov, walls_csv, kind):
+        return {'ocenka': {'horoshij': (ov or {}).get('overlay_status') == 'легло', 'status': (ov or {}).get('overlay_status'), 'na_linii': 0.9}, 'klassy': {}}      # формат T-27 до совета 260
+    res = fx.go(mera_fn=mera)
+    blk = res['etazhi']['vtorojProhod']
+    assert res['marker'] == 'old' and blk['itog'] == 'ostavlen' and 'нет оценки В3' in blk['pochemu']
+
+
+@pytest.mark.parametrize('exc,kod', [(ModuleNotFoundError("No module named 'zamena'", name='zamena'), V.SBOJ_NET_MODULYA), (ValueError('нет привязки'), V.SBOJ_UPALO)])
+def test_old_measure_failure_leaves_plan_alone_no_claude_call_and_is_counted(tmp_path, monkeypatch, exc, kod):
+    zamena(monkeypatch)
+    fx = Fx(tmp_path, runs=True)
+    before = fx.state()
+    res = fx.go(mera_fn=fx.mera(boom={'old': exc}))
+    blk = res['etazhi']['vtorojProhod']
+    assert res is fx.res and fx.claude_calls == [] and fx.stages == [] and fx.state() == before and V.sutki(fx.runs_base) == 0      # Claude не звали, потолок не тронут
+    assert blk['itog'] == 'ostavlen' and blk['byl'] is False and 'мерка В3 нынешнего плана' in blk['pochemu'] and [p['kod'] for p in blk['proverki']] == [kod]
+    assert V.schetchik(fx.runs_base)[kod] == 1
+
+
+def test_new_measure_failure_rolls_back_and_is_counted(tmp_path, monkeypatch):
+    zamena(monkeypatch, ok=True)
+    fx = Fx(tmp_path, runs=True)
+    before = fx.state()
+    res = fx.go(mera_fn=fx.mera(boom={'new': ValueError('нет привязки')}))
+    blk = res['etazhi']['vtorojProhod']
+    assert res['marker'] == 'old' and fx.state() == before and blk['itog'] == 'ostavlen' and 'мерка В3 нового плана' in blk['pochemu']
+    assert [p['kod'] for p in blk['proverki']] == [V.SBOJ_UPALO] and V.schetchik(fx.runs_base)[V.SBOJ_UPALO] == 1
+
+
+# ── точка для подтяжки после решения о замене (T-30), под своим выключателем ──────────────────────────────────────
+
+def _posle(calls, boom=False):
+    def fn(ctx, res, itog):
+        calls.append((res['marker'], itog['itog']))
+        if boom:
+            raise RuntimeError('подтяжка упала')
+        return dict(res, tyanuli=True)
+    return fn
+
+
+@pytest.mark.parametrize('ok,marker,itog', [(True, 'new', 'zamenen'), (False, 'old', 'ostavlen')])
+def test_posle_point_runs_after_the_decision_on_the_final_plan(fx, monkeypatch, ok, marker, itog):
+    zamena(monkeypatch, ok=ok)
+    calls = []
+    res = fx.go(r=dict(ON, podtyazhka_posle=True), posle_fn=_posle(calls))
+    assert calls == [(marker, itog)] and res['tyanuli'] is True and fx.itog()['podtyazhka'] == 'вызвана'        # видит УЖЕ решённый план, не «до»
+
+
+def test_posle_point_is_off_by_default_and_skips_3d_and_survives_a_crash(fx, monkeypatch):
+    zamena(monkeypatch, ok=True)
+    calls = []
+    fx.go(posle_fn=_posle(calls))                                                                     # выключатель podtyazhka_posle не включён
+    assert calls == []
+    fx3 = Fx(fx.root.parent / 'x3')
+    fx3.go(r=dict(ON, podtyazhka_posle=True), posle_fn=_posle(calls), list_3d=True)
+    assert calls == []
+    fx4 = Fx(fx.root.parent / 'x4')
+    res = fx4.go(r=dict(ON, podtyazhka_posle=True), posle_fn=_posle(calls, boom=True))
+    assert res['etazhi']['vtorojProhod']['itog'] == 'zamenen' and fx4.itog()['podtyazhka'].startswith('сбой: RuntimeError')      # решение о замене не пропало
 
 
 # ── второй проход: замена и откат ─────────────────────────────────────────────────────────────────────────────────
