@@ -82,7 +82,7 @@ class Mir:
         self.zv.append(('polnyj', out, mesto[1:] == (self.ctx.sheet, Path(self.col2['fit'])) if mesto else None))
         return None
 
-    def install(self, opus, run, src='polnyj'):
+    def install(self, opus, run, src='polnyj', **kw):                 # kw — start/snap/sheet из `pasport_kw` (в сборке снимок старта задания есть — T-18-pasport)
         self.zv.append(('install', src))
         for n in ('plan-clean.json', 'overlay.json'):
             (Path(opus) / n).write_bytes((Path(opus) / src / n).read_bytes())
