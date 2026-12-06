@@ -3011,6 +3011,9 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
                 _atomic(pc.with_name('plastilin.json'), json.dumps(plast, ensure_ascii=False, indent=1, default=float) + '\n')
         except Exception as e:  # noqa: BLE001
             log('подтяжка стен: пластилин сбой %s: %s — план после подтяжки как есть' % (type(e).__name__, e))
+        zash = None
+        if R.get('podtyazhka_zashchita_pervogo') is True and plan2 is not plan:     # T-20261206-07: защита подтяжки первого чтения по стенам мерой сайта (ВЫКЛ — ничего не читает и не пишет)
+            plan2, zash = _zashchita_pervogo(ctx, pc, fp, plan, plan2, g_pt, fit_pt, sheet_pt, poisk)
         fpf = _fit_poisk(fp)                               # одно место пути — `plan_ruki.fit_poisk` (его же читает защита подтяжки нового плана)
         if poisk:                                          # положение принято — рядом с fit-ruki, тот же формат + гомография; сводка поиска — в журнал
             zh['poisk'] = {kl: poisk['poisk_info'].get(kl) for kl in ('ball_do', 'ball_posle', 'tip', 'metriki_do', 'metriki_posle')}
@@ -3018,6 +3021,9 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         elif fpf.is_file():                                 # прошлое принятое, сейчас нет — не оставлять устаревшую привязку
             _atomic(fpf, json.dumps({'found': 'ne_prinyat'}, ensure_ascii=False, indent=1) + '\n')
         stroka = PT.stroka(zh['svodka'])
+        if zash:
+            zh['zashchita_pervogo'] = {kl: zash.get(kl) for kl in ('reshenie', 'prichina', 'vernuto', 'vernuto_po_sajtu', 'zamery', 'sek') if kl in zash}
+            stroka += ' · защита по стенам (мера сайта): %s' % (zash.get('prichina') or zash.get('reshenie'))
         fpp = fp.with_name('fit-polosy.json')
         z0 = zh.get('shag0')
         if z0 and z0.get('fit'):                           # шаг 0 принят — уточнённая привязка рядом с fit-ruki, тот же формат
@@ -3054,6 +3060,30 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
             raise
         log('подтяжка стен: сбой %s: %s — план как есть' % (type(e).__name__, e))
         return None
+
+
+def _zashchita_pervogo(ctx, pc: Path, fp: Path, plan: dict, plan2: dict, g, fit: dict, sheet, poisk: dict | None) -> tuple:
+    """Защита подтяжки ПЕРВОГО чтения мерой сайта по стенам (T-20261206-07 п. 5; `rules/podtyazhka.json#podtyazhka_zashchita_pervogo`, ВЫКЛ): ДО = `plan` (вход шага), ПОСЛЕ = `plan2`
+    (подтяжка + пластилин). Та же `podtyazhka_posle.podtyanut_posle` с правилом 5, что у нового плана второго прохода; мера — лёгкий замер `try_podtyazhka_novogo.mera_legkaya` (тот же
+    `kolonka_po_mestu`, что даёт сайту walls.csv) по ДАННОЙ привязке: `fit-ruki.json`/`fit.json`, а при принятом поиске формы — по его уже найденным листу и привязке (сам поиск не зовём).
+    Любой сбой (замер, файлы) — план как ДО (не как ПОСЛЕ: «подтяжка никогда не делает стену хуже»). Полный журнал — `opus/podtyazhka-zashchita.json`. → (план, журнал | None)."""
+    try:
+        import try_podtyazhka_novogo as PN
+        rab = pc.parent / 'podtyazhka-pervogo'
+        rab.mkdir(parents=True, exist_ok=True)
+        fit_path = fp
+        if poisk:                                          # мера сайта при принятом поиске — по выправленному листу и привязке на нём (как `nalozhenie_poisk`)
+            fit_path = rab / 'fit-g2.json'
+            _atomic(fit_path, json.dumps(fit, ensure_ascii=False, indent=1, default=float) + '\n')
+        itog, zh, _z = PN.zashchitit_pervoe(plan, plan2, g, fit, fit_path, sheet, ctx.vdir, rab)
+        _atomic(pc.with_name('podtyazhka-zashchita.json'), json.dumps(zh, ensure_ascii=False, indent=1, default=float) + '\n')
+        log('подтяжка стен: защита по стенам — %s, %s с, замеров %s' % (zh.get('reshenie'), zh.get('sek'), (zh.get('zamery') or {}).get('n', 0)))
+        return (plan if itog == plan else itog), zh
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ == 'TolkoSalad':
+            raise
+        log('подтяжка стен: защита по стенам сбой %s: %s — план как до подтяжки' % (type(e).__name__, e))
+        return plan, {'reshenie': 'otkat', 'prichina': 'сбой защиты %s: %s — план как ДО' % (type(e).__name__, e)}
 
 
 def _podtyazhka_gotovaya(v: dict, gotov: dict) -> dict:
