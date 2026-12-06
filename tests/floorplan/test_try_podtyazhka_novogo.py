@@ -268,6 +268,26 @@ def test_nastoyashchij_polnyj_put_mera_sajta_nizhe_stavitsya_do(tmp_path, monkey
     assert "'ст_по'" in B.steps(tmp_path / 'steps.log')[-1]                                              # сторож получил замер первого прохода («Ст» — по форме первого прохода)
 
 
+def test_klyuchi_vykl_walls_csv_ne_chitaetsya_povedenie_kak_do_T07_dazhe_pri_bitom_csv(tmp_path, monkeypatch):
+    """Astra п. 7 (T-18-fix): правило 5 (`zashchita_po_stenam`) ВЫКЛ — `walls.csv` для стен не читается вовсе: ошибка чтения не срывает защиту, решение и журнал — как до T-07 (то же, что в тесте выше,
+    где чтение исправно). −контроль: чтение, брошенное при включённом ключе, не срывает замер, а пишет причину в `steny_oshibka` журнала."""
+    PP = PN._pp()
+    zov = []
+
+    def boom(p):
+        zov.append(str(p))
+        raise UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'битый walls.csv')
+    monkeypatch.setattr(PP, 'steny_sajta', boom)
+    ctx, opus, col2, fn, zv = _nastoyashchij_put(tmp_path, monkeypatch)
+    fn(ctx, col2, {'res': 1}, {})
+    zh = json.loads((opus / 'vtoroj-prohod' / 'podtyazhka-posle.json').read_text(encoding='utf-8'))
+    assert zov == [] and zh['reshenie'] == 'otkat' and 'мера сайта' in zh['prichina']                    # ровно как при исправном CSV
+    assert all('steny' not in z and 'steny_oshibka' not in z for z in zh['mera_sajta_zamery'].values())    # журнал меры — без новых ключей, как до T-07
+    m = {'status': 'легло'}
+    PN._dobavit_steny(m, dict(PP.load_rules(), zashchita_po_stenam=True), tmp_path / 'walls.csv')          # ВКЛ: чтение зовётся, сбой — в журнал, не исключение
+    assert zov and m['steny'] == {} and 'walls.csv не прочитан' in m['steny_oshibka']
+
+
 def test_nastoyashchij_polnyj_put_bez_zamera_pervogo_otkaz(tmp_path, monkeypatch):
     ctx, opus, col2, fn, zv = _nastoyashchij_put(tmp_path, monkeypatch, pervyj=False)
     with pytest.raises(RuntimeError, match='замера первого прохода'):
