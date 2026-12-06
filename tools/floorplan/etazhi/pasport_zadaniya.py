@@ -230,9 +230,33 @@ def snyat_start(repo: Path | None = None, gde: str = 'start') -> dict:
     return out
 
 
-def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None, ustanovka_put: str | None = None) -> dict:
+def perenesti(p: dict, prezhnij) -> None:
+    """Astra 12: повторная установка (второй проход, подтяжка) собирает паспорт заново, но ТО ЖЕ задание не должно «очиститься» — в `p` переносится из прежнего паспорта `prezhnij` то, что портит зачёт:
+    история `ustanovki` (строки идут в начало), `ustanovki_sboj` и `sdvig` (раз сдвинули — остаётся). Прежний паспорт ТОГО ЖЕ задания = тот же `start.kogda`; другое задание (другой старт) — паспорт новый, чистый.
+    Прежний паспорт есть, но не читается (`{'nechitaem': причина}`) — чей он, неизвестно: `ustanovki_sboj` ставится всегда (не годно, а не «чисто»). Нет прежнего (None) — ничего.
+    ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ: если прежний паспорт был УБРАН (не вышла и пометка сбоя — `_ustanovki_sboj`), следующая установка того же задания начинает чистый паспорт; задание, чьи две записи подряд сломались
+    на диске, в зачёт не идёт только до этой установки. Два сбоя диска подряд — не штатный случай, в код не вынесено (правило владельца TG 3802)."""
+    if not isinstance(prezhnij, dict):
+        return
+    if prezhnij.get('nechitaem'):
+        p['ustanovki_sboj'] = f'прежний паспорт не прочитан: {prezhnij["nechitaem"]}'
+        return
+    if (prezhnij.get('start') or {}).get('kogda') != (p.get('start') or {}).get('kogda') or not (p.get('start') or {}).get('kogda'):
+        return                                                  # другое задание (или старт без времени — не опознать): паспорт собирается с нуля
+    ust = prezhnij.get('ustanovki')
+    if isinstance(ust, list) and ust:
+        p['ustanovki'] = list(ust) + list(p.get('ustanovki') or [])
+    elif 'ustanovki' in prezhnij and not isinstance(ust, list):
+        p['ustanovki_sboj'] = 'ustanovki прежнего паспорта не список'
+    if prezhnij.get('ustanovki_sboj'):
+        p['ustanovki_sboj'] = prezhnij['ustanovki_sboj']
+    if prezhnij.get('sdvig') is not False:                      # True / None / нет ключа — сомнение остаётся сомнением
+        p['sdvig'] = prezhnij.get('sdvig') if prezhnij.get('sdvig') is not None else True
+
+
+def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None, ustanovka_put: str | None = None, prezhnij=None) -> dict:
     """`start` — снимок со старта (`snyat_start`): код и правила берутся из него, а при записи только сверяются (`kod_pri_zapisi`, `sdvig`). Не передан — снимаем сейчас и пишем `start.gde='pri-zapisi'`.
-    `ustanovka_put` — `obmen` | `zapasnoj` | None (установку не делали: паспорт записан отдельно)."""
+    `ustanovka_put` — `obmen` | `zapasnoj` | None (установку не делали: паспорт записан отдельно). `prezhnij` — паспорт, что лежал в папке до этой установки (см. `perenesti`)."""
     repo = Path(repo or REPO)
     oshibki: list = []
     if start is None:
@@ -253,6 +277,7 @@ def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start
         'vhod': vhod(sheet, oshibki),
         'oshibki': oshibki,
     }
+    perenesti(p, prezhnij)
     p['zachet'] = zachet(p)
     return p
 
@@ -311,9 +336,20 @@ def _zapisat_json(dst: Path, p: dict) -> None:
     os.replace(tmp, dst)
 
 
-def zapisat(opus, snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None, ustanovka_put: str | None = None) -> dict:
-    """Собрать паспорт и положить `<opus>/pasport.json` (временный файл рядом + `os.replace`). → паспорт. Ничего решать по нему нельзя."""
-    p = sobrat(snap, sheet, repo, start, ustanovka_put)
+def prochitat_prezhnij(papka):
+    """Паспорт, что лежит в `papka` до новой записи: dict | None (файла нет) | `{'nechitaem': причина}` (есть, но не читается или не словарь) — для `sobrat(prezhnij=…)`."""
+    try:
+        d = json.loads((Path(papka) / PASPORT).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        return {'nechitaem': f'{type(e).__name__}: {e}'}
+    return d if isinstance(d, dict) else {'nechitaem': 'не словарь'}
+
+
+def zapisat(opus, snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None, ustanovka_put: str | None = None, prezhnij=None) -> dict:
+    """Собрать паспорт и положить `<opus>/pasport.json` (временный файл рядом + `os.replace`). → паспорт. Ничего решать по нему нельзя. `prezhnij` — см. `perenesti`."""
+    p = sobrat(snap, sheet, repo, start, ustanovka_put, prezhnij)
     _zapisat_json(Path(opus) / PASPORT, p)
     return p
 
