@@ -1241,12 +1241,35 @@ def test_sboj_pasport_of_another_job_after_write_failure_carries_nothing_of_the_
     assert 'prezhnee_zadanie' not in d and d['start']['kogda'] == start['kogda'] and d['zachet']['godno'] is False and len(d['ustanovki']) == 1
 
 
-def test_double_write_failure_removes_the_old_pasport_not_leaves_it(tmp_path, repo, monkeypatch):
-    """Не вышла и запись сбойного (второй сбой): прежний паспорт убирается — чужой/устаревший не остаётся «годным». Известное ограничение (docstring `perenesti`)."""
+def test_double_write_failure_aborts_install_old_set_and_pasport_intact(tmp_path, repo, monkeypatch):
+    """Astra 14: не вышла и запись сбойного паспорта (один отказ диска рвёт обе) — установка ПРЕРЫВАЕТСЯ до обмена: прежний комплект и прежний паспорт на месте, копии нет; повторная установка
+    того же задания не начинает чистый паспорт — запрет зачёта сохранён."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:                                                                                    # прежнее состояние: установка этого же задания, но со сбоем записи строки ustanovki → не годно
+        m.setattr(pz, 'dopisat_ustanovku', _boom)
+        tp.install(opus, run, start=start, repo=repo)
+    do = vse(opus)
+    assert _passport(opus)['zachet']['godno'] is False
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+        m.setattr(pz, 'zapisat_sboj', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+        with pytest.raises(RuntimeError, match='установка прервана до обмена'):
+            tp.install(opus, run, start=start, repo=repo)
+    assert vse(opus) == do and musor(opus) == []                                                                        # итог байт-в-байт прежний, копия убрана
+    tp.install(opus, run, start=start, repo=repo)                                                                       # повторный публичный install() без сбоев
+    d = _passport(opus)
+    assert d['zachet']['godno'] is False and 'сбой записи' in d['ustanovki_sboj']                                       # прежний запрет зачёта не потерян
+
+
+def test_double_write_failure_of_another_job_keeps_old_pasport_and_set(tmp_path, repo, monkeypatch):
+    """Обе записи не вышли, а в папке паспорт ДРУГОГО задания: установка прервана, прежний итог не тронут (в том числе его паспорт — он описывает прежний итог)."""
     opus, run = make_opus(tmp_path)
     jdump(opus / pz.PASPORT, {'prezhnee_zadanie': True, 'start': {'kogda': '2000-01-01T00:00:00+00:00', 'gde': 'staroe'}})
+    do = vse(opus)
     start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
-    monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
-    monkeypatch.setattr(pz, 'zapisat_sboj', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('и это тоже')))
-    tp.install(opus, run, start=start, repo=repo)
-    assert not (opus / pz.PASPORT).exists() and (opus / 'put-agent').exists()
+    monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+    monkeypatch.setattr(pz, 'zapisat_sboj', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+    with pytest.raises(RuntimeError, match='установка прервана до обмена'):
+        tp.install(opus, run, start=start, repo=repo)
+    assert vse(opus) == do and musor(opus) == []
