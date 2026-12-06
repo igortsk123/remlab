@@ -673,3 +673,83 @@ def test_start_is_one_per_job_build_phase_reuses_the_snapshot_of_the_first_phase
     (wd / tp.START_FAJL).write_text('не json', encoding='utf-8')                                                        # файл испорчен — снимаем заново, не падаем
     tp.start_zadaniya('try_etazhi.run_job', wd, 'build')
     assert tp._START_ZADANIYA['kogda'] == 'T4'
+
+
+# ── T-20261206-19 часть 3: ОБЩИЙ установщик `ustanovit_v_kopii` ─────────────────────────────────────────────────────────────
+
+KOD_B_POMOSHCHNIK = ('import sys\nsys.path.insert(0, sys.argv[1])\nimport try_polnyj as tp\nfrom pathlib import Path\n'
+                     'def napolnit(stage, put):\n    (Path(stage) / "b.txt").write_text("b", encoding="utf-8")\n'
+                     'tp.ustanovit_v_kopii(sys.argv[2], napolnit)\n')
+
+
+def test_install_and_helper_writer_in_two_processes_go_in_turn(staryj_i_novyj, tmp_path):
+    """Два процесса на один opus: `install()` стоит посреди копии, второй зовёт ОБЩИЙ помощник напрямую (так будет писать замер места). Второй ждёт замок, не сносит копию первого;
+    итог — новый комплект ПЛЮС запись второго (она встала на копию уже ПОСЛЕ первого), оба rc 0, мусора нет."""
+    import time
+    opus, run, OLD, NEW = staryj_i_novyj
+    fl = tmp_path / 'flagi'
+    fl.mkdir()
+    tools = str(ROOT / 'tools' / 'floorplan')
+    a = subprocess.Popen([sys.executable, '-c', KOD_A, tools, str(opus), str(run), str(fl)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    b = None
+    try:
+        t0 = time.time()
+        while not (fl / 'a-v-kopii').exists():
+            assert a.poll() is None, a.communicate()
+            assert time.time() - t0 < 60
+            time.sleep(0.05)
+        b = subprocess.Popen([sys.executable, '-c', KOD_B_POMOSHCHNIK, tools, str(opus)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(1.5)
+        assert b.poll() is None, 'писатель через помощник не ждёт замок'
+        assert vse(opus) == OLD
+        (fl / 'go').write_text('', encoding='utf-8')
+        _, err_a = a.communicate(timeout=60)
+        _, err_b = b.communicate(timeout=60)
+    finally:
+        for pr in (a, b):
+            if pr is not None and pr.poll() is None:
+                pr.terminate()
+    assert a.returncode == 0, err_a
+    assert b.returncode == 0, err_b
+    assert vse(opus) == {**NEW, 'b.txt': b'b'} and musor(opus) == []
+
+
+def test_helper_fills_only_the_copy_and_returns_how_it_was_installed(tmp_path):
+    opus, run = make_opus(tmp_path)
+    seen = {}
+
+    def napolnit(stage, put):
+        seen['put'] = put
+        assert stage != opus and (stage / 'guard.json').exists()                                                       # копия целого прежнего итога
+        assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'old': 'guard.json'}                  # `opus` в это время не тронут
+        (stage / 'novyj.txt').write_text('n', encoding='utf-8')
+    fakt = tp.ustanovit_v_kopii(opus, napolnit, lambda f, p: seen.update(posle=(f, p)))
+    assert fakt == 'obmen' and seen['put'] == 'obmen' and seen['posle'] == ('obmen', 'obmen')
+    assert (opus / 'novyj.txt').read_text(encoding='utf-8') == 'n' and musor(opus) == []
+    with pytest.raises(RuntimeError, match='сбой'):
+        tp.ustanovit_v_kopii(opus, lambda s, p: (_ for _ in ()).throw(RuntimeError('сбой наполнения')))
+    assert (opus / 'novyj.txt').exists() and musor(opus) == []                                                          # сбой в копии: opus цел, копия убрана
+
+
+def narusheniya_pryamyh_ustanovshchikov(repo: Path) -> list:
+    """Строки кода (не тесты) ВНЕ `tools/floorplan/try_polnyj.py`, где зовутся внутренности установки напрямую."""
+    r = subprocess.run(['git', '-C', str(repo), 'grep', '-nE', r'_zamenit_papku|_podobrat_ostatki|\b_zamok\b|\b_obmen\(|_ustanovit_v_papke|_obmen_umeet', '--', '*.py'],
+                       capture_output=True, text=True)
+    out = []
+    for ln in r.stdout.splitlines():
+        path = ln.split(':', 1)[0]
+        if path == 'tools/floorplan/try_polnyj.py' or path.startswith('tests/') or '/tests/' in path or Path(path).name.startswith('test_'):
+            continue
+        out.append(ln)
+    return out
+
+
+def test_no_direct_installers_outside_try_polnyj(tmp_path):
+    """СТОРОЖ: подбор остатков / замена папки / замок зовутся ТОЛЬКО из `try_polnyj` (через `ustanovit_v_kopii`). Замер места и любая новая запись итога обязаны идти через помощник."""
+    assert narusheniya_pryamyh_ustanovshchikov(ROOT) == []
+    r = tmp_path / 'r'
+    (r / 'tools').mkdir(parents=True)
+    (r / 'tools' / 'zamer.py').write_text('import try_polnyj as TP\nTP._podobrat_ostatki(opus)\nTP._zamenit_papku(opus, stage)\n', encoding='utf-8')
+    git(r, 'init', '-q')
+    git(r, 'add', '-A')
+    assert len(narusheniya_pryamyh_ustanovshchikov(r)) == 2                                                             # красный: прямые вызовы вне try_polnyj
