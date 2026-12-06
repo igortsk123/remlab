@@ -123,7 +123,8 @@ def test_proverki_kazhdaya_lovit():
     odna['levels'][0]['rooms'] = odna['levels'][0]['rooms'][:1]
     assert imena(Z.proverki(star, odna, FIT, FIT))['комнат'] is False
     assert imena(Z.proverki(odna, star, FIT, FIT))['комнат'] is True                 # комнат больше — можно
-    assert imena(Z.proverki(star, kvartira(area=(20.0, 20.0)), FIT, FIT))['площади'] is False
+    assert imena(Z.proverki(star, kvartira(area=(20.0, 20.0)), FIT, FIT, vkl=VYKL))['площади'] is False
+    assert imena(Z.proverki(star, kvartira(area=(12.0, 40.0)), FIT, FIT))['площади'] is False             # сильный выброс — отказ и с ключами из репо (допуск 0,02 + 0,25/2)
     bez = kvartira()
     for r in bez['levels'][0]['rooms']:
         r.pop('area')
@@ -331,16 +332,34 @@ def test_opredelenie_to_zhe_chto_na_sajte():
     assert H.ocenka('floor_plan', 'не легло', steny, novye, plan=plan, vkl_d=True, opredelenie='В3')['horoshij'] is False
 
 
-# --- совет 264 § 1 (T-20261206-05): три выключателя, умолчание ВЫКЛ ---------------------------------------------------------
+# --- совет 264 § 1 (T-20261206-05): три выключателя; умолчание в КОДЕ выкл, в РЕПО (zamena.json) вкл — решение директора 06.12 (урок 1224) ----
+# Все тесты СРАВНЕНИЯ «с ключом / без» задают ключи явно (`vkl=`) и от значений в файле не зависят.
 VSE = {'kontur_vetki': True, 'ploshchad_odna_komnata': True, 'bez_balkonov': True}
+VYKL = {k: False for k in VSE}
 
 
-def test_vyklyuchateli_soveta_264_po_umolchaniyu_vykl():
-    """все три ключа в zamena.json = false: включает директор; опечатка в имени ключа — ошибка, а не молчаливое «выкл»."""
-    assert Z.vkl_klyuchi() == {k: False for k in VSE}
+def test_vyklyuchateli_soveta_264_v_repo_vkl():
+    """в zamena.json все три ключа true (включил директор router 06.12 после переигровки 169 пар и глаза на 7 листах — T-20261206-05, itog.md); без `vkl` правило идёт с ними."""
+    assert {k: Z.POROGI[k] for k in VSE} == VSE
+    assert Z.vkl_klyuchi() == VSE
+    assert Z.vkl_klyuchi({'bez_balkonov': False}) == {**VSE, 'bez_balkonov': False}
+
+
+def test_vyklyuchateli_soveta_264_umolchanie_v_kode_vykl(monkeypatch):
+    """ключа нет в файле порогов — в коде он ВЫКЛ (старый файл правил не включает проверку молча); опечатка в имени ключа — ошибка, а не молчаливое «выкл»."""
+    monkeypatch.setattr(Z, 'POROGI', {k: v for k, v in Z.POROGI.items() if k not in VSE})
+    assert Z.vkl_klyuchi() == VYKL
     assert Z.vkl_klyuchi({'bez_balkonov': True})['bez_balkonov'] is True
     with pytest.raises(KeyError):
         Z.vkl_klyuchi({'kontur_vetka': True})
+
+
+def test_reshit_bez_vkl_idet_s_klyuchami_iz_repo():
+    """боевой вызов `reshit(old, new, …)` без `vkl` читает zamena.json: E-L14 (отросток 0,22 м) и kazan-7723203 (ветки + одна комната) заменяются, с явным ВЫКЛ — отказ."""
+    for imya in ('E-L14-kazan-13623941', 'kazan-7723203'):
+        c = REAL[imya]
+        assert Z.reshit(c['old'], c['new'], {}, '')[0] is True
+        assert Z.reshit(c['old'], c['new'], {}, '', vkl=VYKL)[0] is False
 
 
 def s_otrostkom(dlina=1.0, zven=1):
@@ -385,7 +404,7 @@ def kvartira_n(otnosheniya, imena=None):
 
 
 def ploshchadi(star, nov, **vkl):
-    return next(p for p in Z.proverki(star, nov, vkl=vkl) if p['imya'] == 'площади')
+    return next(p for p in Z.proverki(star, nov, vkl={**VYKL, **vkl}) if p['imya'] == 'площади')
 
 
 def test_ploshchad_odna_komnata_dopusk_0_02_plus_0_25_na_n():
@@ -405,7 +424,7 @@ def test_bez_balkonov_simmetrichno_po_podpisi():
     assert ploshchadi(star, nov)['proshla'] is False                       # с лоджией разброс у нового 20 %, у нынешнего 0
     p = ploshchadi(star, nov, bez_balkonov=True)
     assert p['proshla'] is True and 'без лоджий/балконов/террас' in p['podrobno'] and 'комнат с подписью 4' in p['podrobno']
-    assert next(x for x in Z.proverki(star, nov, vkl={'bez_balkonov': True}) if x['imya'] == 'комнат')['proshla'] is True
+    assert next(x for x in Z.proverki(star, nov, vkl={**VYKL, 'bez_balkonov': True}) if x['imya'] == 'комнат')['proshla'] is True
 
 
 # --- настоящие планы (T-01 прогон 100, T-28): пары old/new записаны в fixtures/zamena_realnye_plany.json ----------------------
@@ -416,7 +435,7 @@ REAL = json.loads((Path(__file__).resolve().parent / 'fixtures' / 'zamena_realny
 
 def real(imya, **vkl):
     c = REAL[imya]
-    ok, pochemu, prov = Z.reshit(c['old'], c['new'], {}, '', vkl=vkl or None)
+    ok, pochemu, prov = Z.reshit(c['old'], c['new'], {}, '', vkl={**VYKL, **vkl})      # ключи — явно, значения в zamena.json не влияют
     return ok, pochemu, {p['kod']: p for p in prov}
 
 
