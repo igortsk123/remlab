@@ -53,7 +53,8 @@
   "tools/floorplan/etazhi/rules/*.json",
   "tools/floorplan/etazhi/steny/work/overlay_status_config.json",
   "tools/floorplan/kuski_rules.json",
-  "tools/floorplan/uvelich_rules.json"
+  "tools/floorplan/uvelich_rules.json",
+  "tools/scout/rules/try-vtoroj-prohod.json"
  ],
  "skip_files": {
   "tools/floorplan/etazhi/sudya_nezavisimyj.json": "числа независимого судьи наложения (T-20261203-14f): пороги и допуски, выключателей нет; судья вне конвейера /try",
@@ -68,7 +69,7 @@
   "tools/scout/rules/rules-guard.json": "настройки стража правил (T-20261127-175/3): числа, сроки, пути — не выключатели покраски/конвейера",
   "tools/scout/rules/heavy-slot-guard.json": "сторож очереди тяжёлых прогонов (T-20261127-175/demo-live-slot): шаблоны запуска браузера/очереди и список исключений «вход → причина»; булевых выключателей нет, не про покраску/конвейер меша",
   "tools/scout/rules/paid-switches.json": "список платных включателей машины рендера (T-20261128 prewarm): имена переменных окружения и пути, не выключатели покраски/конвейера; сторож — tools/scout/tests/test_paid_switches.py",
- "tools/scout/rules/bank-*.json": "банк товаров и цены — каталог, не покраска и не конвейер меша",
+  "tools/scout/rules/bank-*.json": "банк товаров и цены — каталог, не покраска и не конвейер меша",
   "tools/scout/rules/price-*.json": "цены и сегменты — каталог, не покраска и не конвейер меша",
   "tools/scout/rules/openai_prices.json": "прайс модели — данные",
   "tools/scout/rules/catalog-*.json": "каталог товаров — не покраска и не конвейер меша",
@@ -115,7 +116,8 @@
   "tools/floorplan/etazhi/test_plan_to_result_fixtures/*": "фикстуры тестов plan_to_result — данные",
   "tools/floorplan/etazhi/tests/fixtures/*": "фикстуры тестов Этажей — данные",
   "tools/floorplan/etazhi/fixtures/*": "фикстуры Этажей — данные",
-  "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга"
+  "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга",
+  "tools/floorplan/etazhi/zamena.json": "пороги правила замены плана второго прохода /try (T-20261205-28, zamena.py reshit/ocenit): допуски площадей, масштаба, окон, контура — числа, выключателей нет; включение замены — выключатель try-vtoroj-prohod.json (директор router 06.12)"
  },
  "settings": {
   "tools/floorplan/etazhi/rules/sudya_balkony.json#vkl_privyazka": "параллельная привязка ограждения балкона к тонкой черте листа (T-20261203-14j): функция sudya_balkony.privyazat есть и проверена тестами и меркой на 33 листах, но в конвейер /try НЕ подключена — пока не шаг; выкл по умолчанию; подключать отдельной задачей после слова владельца и тогда вписать правилом в реестр",
@@ -124,7 +126,7 @@
   "tools/scout/rules/okno-lodzhiya.json#enabled": "окно лоджии/балкона через дверь или проём считается окном комнаты — и для имени (E8), и для мебели гостиной/спальни (T-20261130-okno-cherez-lodzhiyu, директор common 30.11): включено по умолчанию, это уточнение правила владельца «Комната N — помещению с окном», не покраска и не конвейер; выкл — как было побайтно",
   "tools/scout/rules/try-proverka-gpt.json#proverka_gpt.enabled": "проверяльщик формы плана на /try: GPT-6 через Codex правит вектор по фото, сторож — наложение до/после (T-20261130-proverka-gpt, владелец TG 2530–2543); платно по токенам, потолок в сутки; выкл по умолчанию — включает директор после живой пробы; не покраска и не конвейер меша",
   "tools/scout/rules/try-effort-po-kachestvu.json#enabled": "уровень размышления агента-чертёжника /try по качеству листа OpenCV: плохой — xhigh, граница — high, хороший — medium, оценка упала — xhigh (T-20261130-effort-po-kachestvu, слово владельца TG 2647/2648); включено по слову владельца; выключено — как раньше, TRIAL_AGENT_EFFORT или medium; не покраска и не конвейер меша",
-  "tools/scout/rules/try-pripiska.json#enabled":"приписка «Trace apartment K of N» к заданию Opus на /try (T-pravila-98-c2, совет 112): ждёт мерки и слова директора; не покраска и не конвейер меша (выкл по умолчанию)",
+  "tools/scout/rules/try-pripiska.json#enabled": "приписка «Trace apartment K of N» к заданию Opus на /try (T-pravila-98-c2, совет 112): ждёт мерки и слова директора; не покраска и не конвейер меша (выкл по умолчанию)",
   "tools/scout/rules/try-pripiska.json#drugaya_kvartira.enabled": "проверка кодом «нарисована другая квартира» на /try (T-20261130-pripiska-chuzhoe, совет 114 § 3): лист с ≥ 2 квартирами, у другой квартиры листа точки (8b) легли в комнаты плана после подгонки к чернилам, у взятой — нет (совет 116) → «на правку»; ждёт мерки и слова директора; не покраска и не конвейер меша (выкл по умолчанию)",
   "tools/scout/rules/try-pripiska.json#drugaya_kvartira.ten": "тень проверки «нарисована другая квартира» (T-20261130-dk-kontrol, совет 116): ДК считается и пишет ОДНУ строку в журнал задания, итог листа не трогает; ВКЛ по умолчанию с цикла 3 (совет 117 § 3): только журнал, итог не трогает; включение enabled — после тени на боевых с одной настоящей чужой и 0 ложных (enabled выкл; не покраска и не конвейер меша)",
   "data/flat3d/material-recipes.json#frame_render.keep_work": "отладка съёмки кадров 08-frames: не удалять рабочую папку work/ после шага (разбор человеком); false — штатное значение, не правило товара (T-226/1, П1.154)",
@@ -134,6 +136,8 @@
   "tools/scout/rules/mesh-queue-demo.json#set_items.enabled": "очередь мешей для /demo (добавлять товары наборов комнаты) — не конвейер покраски и не правило типа (T-175/В-реестр)",
   "tools/scout/rules/mesh-ready.json#photo_current.others": "готовность мешей по актуальному фото (учитывать не только банк) — учёт каталога/очереди, не конвейер покраски (T-175/В-реестр)",
   "tools/floorplan/etazhi/rules/s-sajta.json#ssylka_https": "защита ввода ссылки на объявление (только https) на /try — проверка входа, не правило чтения плана",
-  "tools/scout/rules/upholstery.json#enabled": "признак ткани обивки в каталоге/онбординге (ADR-0330): пишет в свою таблицу, ждёт приёмки выборки 50 ведущим; не конвейер покраски (T-175/В-реестр)"
+  "tools/scout/rules/upholstery.json#enabled": "признак ткани обивки в каталоге/онбординге (ADR-0330): пишет в свою таблицу, ждёт приёмки выборки 50 ведущим; не конвейер покраски (T-175/В-реестр)",
+  "tools/scout/rules/try-vtoroj-prohod.json#vtoroj_prohod.enabled": "главный выключатель второго прохода /try (T-20261205-27, владелец TG 5491/5492/5495, TG 3596): выкл — /try побайтно как был; не правило товара/покраски, а шаг конвейера сайта; включает директор после живой проверки (директор router 06.12)",
+  "tools/scout/rules/try-vtoroj-prohod.json#vtoroj_prohod.podtyazhka_novogo": "точка подтяжки НОВОГО плана до мерки В3 и reshit во втором проходе (T-20261205-27/T-30, решение директора 06.12): без шага T-30 — пометка в проверках; включает директор вместе со шагом T-30"
  }
 }
