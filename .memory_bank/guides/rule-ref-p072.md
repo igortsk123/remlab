@@ -2,8 +2,8 @@
 tier: 2
 topic: rule-ref-p072
 scope: Справочник к правилу P-072 — перечни, форматы, примеры и процедуры, вынесенные из правила дословно (T-20261125-59/3)
-updated: 2026-11-25
-last_verified: 2026-11-25
+updated: 2026-12-06
+last_verified: 2026-12-06
 importance: med
 source: manual
 provenance: вынос строк из `rules/P-072.md` без правки текста (правило ужато до ≤6 КБ, T-20261125-59/3); смысл правила — там, здесь детали
@@ -48,4 +48,4 @@ provenance: вынос строк из `rules/P-072.md` без правки те
 
 ## Автоочистка (P-041)
 
-- **Диск pakardev** (TG 2227/2230; T-20261124-20): свободно < 15 ГБ → новые прогоны не стартуют, владельцу ❗; `~/remlab-logs/*` ночью и почасово (`remlab-logs-archive-hourly.timer`) переносить на `/mnt/hdd/remlab-logs-arhiv` со ссылкой, без удаления, порог возраста: <20 ГБ — 1 сут, <25 — 2, иначе 5 (`dev-disk.json` → `archive.adaptive`); остаются папки со ссылкой из репо, рабочие git-копии и занятые процессом; место по hardlink — `find -links 1` (TG 2228).
+- **Диск pakardev** (TG 2227/2230; T-20261124-20): свободно < 15 ГБ → новые прогоны не стартуют, владельцу ❗; `~/remlab-logs/*` ночью и почасово (`remlab-logs-archive-hourly.timer`; почасовой с `--if-low` — только когда свободно < 25 ГБ, `tools/ops/logs_archive.py`) переносить на `/mnt/hdd/remlab-logs-arhiv` со ссылкой, порог возраста: <20 ГБ — 1 сут, <25 — 2, иначе 5 (`dev-disk.json` → `archive.adaptive`); на HDD ночной `--prune-hdd --apply` удаляет папки старше 14 сут (`dev-disk.json` → `hdd_prune`); остаются папки со ссылкой из репо и занятые процессом; рабочие git-копии тоже переносятся со ссылкой (`worktrees_block: false`); место по hardlink — `find -links 1` (TG 2228).
