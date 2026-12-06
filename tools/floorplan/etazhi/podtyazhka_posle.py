@@ -206,6 +206,12 @@ def _mera_sajta_huzhe(plan_do: dict, itog: dict, mera_sajta, mera_sajta_do, rule
     m0 = mera_sajta_do if mera_sajta_do is not None else mera_sajta(plan_do)
     m1 = mera_sajta(itog)
     zh['mera_sajta'] = {'do': m0, 'posle': m1}
+    if all(isinstance(m, dict) and 'na_linii_syroe' in m for m in (m0, m1)):      # T-14: рядом со числом решения — сырое, по граням и «покрыто» до/после (тень: решает сырое, пока ключ mera_po_granyam ВЫКЛ)
+        ch = {nm: [m0.get(kl), m1.get(kl)] for nm, kl in (('syroe', 'na_linii_syroe'), ('po_granyam', 'na_linii_po_granyam'), ('pokryto', 'pokryto'))}
+        p0, p1 = ch['po_granyam']
+        ch['reshaet'] = 'по граням' if rules.get('mera_po_granyam') is True else 'сырое'
+        ch['ten_po_granyam_huzhe'] = None if p0 is None or p1 is None else bool(rang.get(m1.get('status'), 0) < rang.get(m0.get('status'), 0) or p1 < p0 - float(rules['mera_sajta_dopusk']) - 1e-9)
+        zh['mera_sajta_chisla'] = ch
     for m in (m0, m1):
         if not isinstance(m, dict) or m.get('status') not in rang or m.get('na_linii') is None:
             return 'мера сайта непонятна (%s) — отказ при сомнении' % (m,)
@@ -220,33 +226,46 @@ def _mera_sajta_huzhe(plan_do: dict, itog: dict, mera_sajta, mera_sajta_do, rule
 
 # --- мера сайта по стенам (T-20261206-07) --------------------------------------------------------------------------------
 def steny_sajta(walls_csv) -> dict:
-    """`walls.csv` замера сайта → {id стены: [класс, доля на чернилах | None]} (строки без длины — не стены, как у сборки и `zamena.steny_csv`). Нет файла — {}."""
+    """`walls.csv` замера сайта → {id стены: [класс, доля на чернилах | None, между_гранями | None]} (строки без длины — не стены, как у сборки и `zamena.steny_csv`). Нет файла — {}.
+    Третье — доля `между_гранями` (стена между двух граней одной полосы: чернила с обеих сторон оси; T-20261206-14, совет 266), пусто — стена мерилась по чернилам под осью."""
     p = Path(walls_csv)
     if not p.is_file():
         return {}
     out: dict = {}
+
+    def chislo(x):
+        try:
+            return float(x) if x not in (None, '') else None
+        except ValueError:
+            return None
     with p.open(encoding='utf-8') as f:
         for r in csv.DictReader(f):
             if not r.get('длина_px'):
                 continue
-            try:
-                d = float(r['доля_на_чернилах']) if r.get('доля_на_чернилах') not in (None, '') else None
-            except ValueError:
-                d = None
-            out[str(r['стена'])] = [r.get('класс') or '', d]
+            out[str(r['стена'])] = [r.get('класс') or '', chislo(r.get('доля_на_чернилах')), chislo(r.get('между_гранями'))]
     return out
 
 
 def stena_huzhe(a, b, rules: dict) -> str | None:
-    """Стена `a` = [класс, доля] в k0, `b` — в k1 → текст «хуже в мере сайта» или None. (а) «на линии» → иной класс; ранг класса ниже; (б) доля упала больше ne_huzhe — если включена `stena_dolya_po_sajtu`."""
+    """Стена `a` = [класс, доля, между_гранями] в k0, `b` — в k1 (третьего может не быть) → текст «хуже в мере сайта» или None. (а) «на линии» → иной класс; ранг класса ниже — главный признак;
+    (б) доля упала больше ne_huzhe — если включена `stena_dolya_po_sajtu` И стена мерилась ОДНИМ способом в обоих замерах (T-20261206-14, совет 266): `между_гранями` пусто в обоих — доли под осью,
+    заполнено в обоих — сравниваются доли «между гранями». Перешла «с грани на середину» или обратно (пусто в одном, заполнено в другом) — только класс: иначе переход 1,0 → 0,92 даёт ложное «хуже»."""
     na, rang = rules['klass_na_linii'], rules['klass_rang']
     c0, d0, c1, d1 = a[0], a[1], b[0], b[1]
     if c0 == na and c1 != na:
         return 'класс «%s» → «%s»' % (c0, c1)
     if rang.get(c1, 0) < rang.get(c0, 0):
         return 'класс «%s» → «%s» (ранг ниже)' % (c0, c1)
-    if rules.get('stena_dolya_po_sajtu') is True and d0 is not None and d1 is not None and d1 < d0 - float(rules['ne_huzhe']) - 1e-9:
-        return 'доля на чернилах %.2f → %.2f' % (d0, d1)
+    g0, g1 = (a[2] if len(a) > 2 else None), (b[2] if len(b) > 2 else None)
+    if rules.get('stena_dolya_po_sajtu') is True:
+        if rules.get('mera_po_granyam') is True:                 # по граням (решает ТОЛЬКО при включённом ключе, тень до глаза директора): способ замера должен быть одним
+            if (g0 is None) != (g1 is None):
+                return None
+            nm, x0, x1 = ('доля между гранями', g0, g1) if g0 is not None else ('доля на чернилах', d0, d1)
+        else:
+            nm, x0, x1 = 'доля на чернилах', d0, d1                # как до T-14
+        if x0 is not None and x1 is not None and x1 < x0 - float(rules['ne_huzhe']) - 1e-9:
+            return '%s %.2f → %.2f' % (nm, x0, x1)
     return None
 
 
@@ -394,6 +413,9 @@ def podtyanut_posle(plan_do: dict, plan_posle: dict, g, fit: dict, rules: dict |
             if sajt:
                 e['sajt'] = {nm: sajt[j].get(i) for nm, j in (('k0', 0), ('k1', 1), ('itog', len(sajt) - 1))}
                 e['pravilo5'] = i in po_sajtu
+                s0_, si_ = sajt[0].get(i), sajt[-1].get(i)
+                if s0_ is not None and si_ is not None:        # тень T-14: что сказало бы правило 5 «по граням» (решает то, что в `pravilo5`/`prichina`)
+                    e['ten_po_granyam'] = stena_huzhe(s0_, si_, dict(rules, mera_po_granyam=True))
             zh['steny'].append(e)
         zh['vernuto'] = len(otkat)
         zh['vernuto_po_sajtu'] = len(po_sajtu)

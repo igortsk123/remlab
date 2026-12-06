@@ -97,11 +97,52 @@ def vklyucheno(r: dict | None = None) -> bool:
 
 # ── мерка «хороший» (одна на старый и новый план) ────────────────────────────────────────────────────────────
 
-def mesto(ov) -> dict:
-    """Наложение (`overlay.json`) → {'status', 'na_linii'}: для записи и области (не мерка: «хороший» решает В3 — `mera_v3`)."""
+def _chislo(x):
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def mera_po_granyam_vkl() -> bool:
+    """Ключ `mera_po_granyam` (`etazhi/rules/podtyazhka_posle.json`, T-20261206-14, совет 266): ВЫКЛ (умолчание) — `mesto()` отдаёт сырое число сайта, как до T-14."""
+    try:
+        import importlib
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        return importlib.import_module('podtyazhka_posle').load_rules().get('mera_po_granyam') is True
+    except Exception:  # noqa: BLE001 — нет файла правил: считаем ВЫКЛ, как до T-14
+        return False
+
+
+def mesto(ov, walls_csv=None, strogo: bool = False, po_granyam=None) -> dict:
+    """Наложение (`overlay.json`) → {'status', 'na_linii'}: для записи и области (не мерка: «хороший» решает В3 — `mera_v3`).
+    «ТЕНЬ» (директор 06.12 по Astra uborka-astra/otvet-1 § 3: «по граням» засчитывает и стену между своей и ЧУЖОЙ линией): по умолчанию (ключ `mera_po_granyam` ВЫКЛ; `po_granyam=None` читает его
+    из правил) решает по-прежнему сырое число — `na_linii` = `на_линии` (чернила ПОД осью); по граням — только СВИДЕТЕЛЕМ рядом: `na_linii_po_granyam` (`на_линии_по_граням` из `overlay.json`; нет поля —
+    счёт `mesto_plana.dolya_po_granyam(walls_csv)` ТОГО ЖЕ замера, округление до 3 знаков, как у сайта), `na_linii_syroe`, `pokryto`, `na_linii_istochnik`. Нечего посчитать — полей-свидетелей нет (ответ как до T-14).
+    ВКЛ (T-20261206-14, совет 266: ось в середине двойной/толстой линии сырое число штрафует до 0) — `na_linii` = по граням; нет ни поля, ни `walls_csv`: `strogo` — ValueError (защита: отказ при сомнении),
+    иначе число сырое с пометкой источника."""
     ov = ov if isinstance(ov, dict) else {}
-    na = ov.get('на_линии')
-    return {'status': ov.get('overlay_status'), 'na_linii': float(na) if isinstance(na, (int, float)) and not isinstance(na, bool) else None}
+    syroe = _chislo(ov.get('на_линии'))
+    m = {'status': ov.get('overlay_status'), 'na_linii': syroe}
+    vkl = mera_po_granyam_vkl() if po_granyam is None else po_granyam
+    pg, ist = _chislo(ov.get('на_линии_по_граням')), 'overlay.json'
+    if pg is None and walls_csv is not None:
+        try:
+            import importlib
+            if str(HERE / 'etazhi') not in sys.path:
+                sys.path.append(str(HERE / 'etazhi'))
+            d = importlib.import_module('mesto_plana').dolya_po_granyam(Path(walls_csv))
+        except Exception:  # noqa: BLE001 — свидетель не должен ронять мерку
+            d = None
+        pg, ist = (round(d, 3) if d is not None else None), 'walls.csv'
+    if pg is None:
+        if vkl and strogo:
+            raise ValueError('мера по граням: в overlay.json нет на_линии_по_граням и по walls.csv посчитать нельзя — отказ при сомнении')
+        if vkl:
+            m.update({'na_linii_syroe': syroe, 'na_linii_po_granyam': None, 'pokryto': _chislo(ov.get('покрыто')), 'na_linii_istochnik': 'сырое (по граням нет)'})
+        return m
+    m.update({'na_linii_syroe': syroe, 'na_linii_po_granyam': pg, 'pokryto': _chislo(ov.get('покрыто')), 'na_linii_istochnik': ist})
+    if vkl:
+        m['na_linii'] = pg
+    return m
 
 
 def _zamena():
@@ -130,7 +171,7 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
     g = cv2.imread(str(sheet_path), cv2.IMREAD_GRAYSCALE)
     if g is None:
         raise ValueError(f'лист не открылся: {sheet_path}')
-    m = mesto(ov)
+    m = mesto(ov, walls_csv)
     klassy = Z.steny_csv(Path(walls_csv))
     oc = dict(Z.ocenit(plan, g, fit, m['status'], klassy, kind))
     if not isinstance(oc.get('horoshij'), bool):
