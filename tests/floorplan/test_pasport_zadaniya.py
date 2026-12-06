@@ -843,3 +843,157 @@ def test_first_phase_failure_writes_no_snapshot_not_the_old_one(tmp_path, monkey
     fake_snyat(monkeypatch, chet)
     tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-B')
     assert tp._START_ZADANIYA['kogda'] == 'T2' and tp._START_ZADANIYA['gde'].endswith(':build:svoj')                   # не снимок job-A (T1)
+
+
+# ── T-20261206-19 часть 4: честный итог обмена (PosleObmena), ustanovki в паспорте, вложенный замок, job_id «-», условия зачёта ───────────────────
+
+def test_helper_failure_after_exchange_is_posleobmena_with_fakt_before_exchange_is_original(tmp_path):
+    """Советник 272 п.1а: сбой в `posle_fn` — ПОСЛЕ обмена, итог уже новый → `PosleObmena(fakt)`; сбой до обмена — исходное исключение, opus цел."""
+    opus, run = make_opus(tmp_path)
+
+    def napolnit(stage, put):
+        (stage / 'novyj.txt').write_text('n', encoding='utf-8')
+
+    def posle(fakt, put):
+        raise ValueError('сломался ярлык')
+    with pytest.raises(tp.PosleObmena) as ei:
+        tp.ustanovit_v_kopii(opus, napolnit, posle)
+    assert ei.value.fakt == 'obmen' and isinstance(ei.value.__cause__, ValueError) and 'сломался ярлык' in str(ei.value)
+    assert (opus / 'novyj.txt').read_text(encoding='utf-8') == 'n' and musor(opus) == []                                 # итог новый — как и сказано в исключении
+    with pytest.raises(RuntimeError, match='до обмена'):                                                                # до обмена — не PosleObmena
+        tp.ustanovit_v_kopii(opus, lambda s, p: (_ for _ in ()).throw(RuntimeError('до обмена')))
+    assert tp.ustanovit_v_kopii(opus, lambda s, p: None) == 'obmen'                                                     # замок снят и после PosleObmena
+
+
+def test_install_failure_after_exchange_is_posleobmena_and_keeps_new_result_with_pasport(tmp_path, repo, monkeypatch):
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    monkeypatch.setattr(tp, '_put_table_verdict', lambda r, v: (_ for _ in ()).throw(OSError('диск')))
+    with pytest.raises(tp.PosleObmena) as ei:
+        tp.install(opus, run, start=start, repo=repo)
+    assert ei.value.fakt == 'obmen'
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert d['ustanovka_put'] == 'obmen' and (opus / 'put-agent').exists()                                              # итог новый, паспорт на месте
+
+
+def test_every_install_writes_a_row_to_ustanovki_in_pasport_and_zachet_follows_it(tmp_path, repo, monkeypatch):
+    """Советник 272 п.1б: каждый вызов — строка `ustanovki: [{kto, put}]`; замер/откат тоже; запасной путь делает задание негодным к зачёту."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+
+    def zamer(o):                                                                                                       # потребитель вроде c2/c3: свой вызов помощника
+        return tp.ustanovit_v_kopii(o, lambda s, p: (s / 'zamer.json').write_text('{}', encoding='utf-8'))
+    zamer(opus)
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert d['ustanovki'] == [{'kto': 'try_polnyj.install', 'put': 'obmen'}, {'kto': 'test_pasport_zadaniya.zamer', 'put': 'obmen'}]
+    assert d['zachet'] == {'godno': True, 'prichiny': []} and (opus / 'zamer.json').exists()
+    orig = tp._zamenit_papku                                                                                            # проба сказала «обмен», а встало запасным путём — строка по факту
+    monkeypatch.setattr(tp, '_zamenit_papku', lambda o, s: (orig(o, s), 'zapasnoj')[1])
+    zamer(opus)
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert d['ustanovki'][-1] == {'kto': 'test_pasport_zadaniya.zamer', 'put': 'zapasnoj'} and d['ustanovki'][0]['put'] == 'obmen'
+    assert d['zachet']['godno'] is False and any('zapasnoj' in x for x in d['zachet']['prichiny'])
+
+
+def test_ustanovki_without_pasport_is_not_written_and_does_not_break(tmp_path):
+    opus, run = make_opus(tmp_path)
+    tp.install(opus, run)                                                                                               # без start — паспорта нет
+    assert not (opus / pz.PASPORT).exists()
+    tp.ustanovit_v_kopii(opus, lambda s, p: None)
+    assert not (opus / pz.PASPORT).exists()
+
+
+def test_nested_call_under_same_lock_fails_at_once_not_after_900_s(tmp_path, monkeypatch):
+    """Советник 272 п.1в: install/помощник внутри napolnit_fn/posle_fn — тот же поток уже держит замок; раньше — молчаливое ожидание `ZAMOK_ZHDAT_S`."""
+    import shutil
+    import time as _t
+    opus, run = make_opus(tmp_path)
+    monkeypatch.setattr(tp, 'ZAMOK_ZHDAT_S', 60.0)
+    t0 = _t.time()
+    with pytest.raises(RuntimeError, match='вложенная установка'):
+        tp.ustanovit_v_kopii(opus, lambda s, p: tp.ustanovit_v_kopii(opus, lambda s2, p2: None))
+    assert _t.time() - t0 < 10 and musor(opus) == []
+    with pytest.raises(tp.PosleObmena) as ei:                                                                           # из posle_fn — итог уже новый
+        tp.ustanovit_v_kopii(opus, lambda s, p: None, lambda f, p: tp.ustanovit_v_kopii(opus, lambda s2, p2: None))
+    assert isinstance(ei.value.__cause__, RuntimeError) and _t.time() - t0 < 10
+    other = tmp_path / 'opus2'
+    shutil.copytree(opus, other, symlinks=True)
+    assert tp.ustanovit_v_kopii(opus, lambda s, p: tp.ustanovit_v_kopii(other, lambda s2, p2: None)) == 'obmen'         # ДРУГОЙ opus — другой замок, можно
+    assert tp.ustanovit_v_kopii(opus, lambda s, p: None) == 'obmen'                                                     # флаг снят
+
+
+def test_other_thread_waits_for_the_lock_and_is_not_refused(tmp_path):
+    import threading as th
+    opus, run = make_opus(tmp_path)
+    vnutri, otpustit, itog = th.Event(), th.Event(), {}
+
+    def pervyj(stage, put):
+        vnutri.set()
+        otpustit.wait(10)
+
+    def vtoroj():
+        itog['fakt'] = tp.ustanovit_v_kopii(opus, lambda s, p: None)
+    a = th.Thread(target=lambda: tp.ustanovit_v_kopii(opus, pervyj))
+    a.start()
+    assert vnutri.wait(10)
+    b = th.Thread(target=vtoroj)
+    b.start()
+    b.join(0.5)
+    assert b.is_alive() and 'fakt' not in itog                                                                          # другой поток ЖДЁТ, а не получает отказ
+    otpustit.set()
+    a.join(10)
+    b.join(10)
+    assert itog == {'fakt': 'obmen'}
+
+
+def test_unknown_job_id_dash_is_not_a_match(tmp_path, monkeypatch):
+    """Советник 272 п.2: `--job-id` по умолчанию `-`: два ручных запуска в одной папке не «совпадают»."""
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    wd = tmp_path / 'wd'
+    chet = {'n': 0}
+    fake_snyat(monkeypatch, chet)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', '-')
+    assert json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))['job_id'] is None and tp._START_ZADANIYA['kogda'] == 'T1'
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', '-')                                                           # «-» == «-» раньше считалось совпадением
+    assert tp._START_ZADANIYA['kogda'] == 'T2' and tp._START_ZADANIYA['gde'].endswith(':build')
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-7')
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', '')                                                            # пустой — тоже неизвестный
+    assert tp._START_ZADANIYA['kogda'] == 'T4'
+
+
+def test_worker_gives_every_phase_the_same_job_id():
+    """Одной проверкой: воркер строит команду `try_etazhi.py job` ОДИН раз с `--job-id={jid}` и только потом добавляет `--phase` — все фазы (all/komnaty/build) получают тот же id."""
+    src = (ROOT / 'tools' / 'floorplan' / 'worker.py').read_text(encoding='utf-8')
+    assert src.count("f'--job-id={jid}'") == 1 and src.index("f'--job-id={jid}'") < src.index("cmd += ['--phase', phase]")
+
+
+def zachet_p(**kw):
+    p = {'start': {'gde': 'try_etazhi.run_job:all'}, 'sdvig': False, 'ustanovka_put': 'obmen', 'ustanovki': [{'kto': 'x', 'put': 'obmen'}]}
+    p.update(kw)
+    return p
+
+
+def test_zachet_conditions():
+    """Советник 272 п.4: к зачёту — `run_job:all|komnaty` (или снимок из файла), sdvig=False, везде обмен; `:svoj`, `try_polnyj.step`, `pri-zapisi` — нет."""
+    assert pz.zachet(zachet_p()) == {'godno': True, 'prichiny': []}
+    assert pz.zachet(zachet_p(start={'gde': 'try_etazhi.run_job:komnaty'}))['godno'] is True                           # build взял снимок из файла: в нём gde первой фазы
+    for gde in ('try_etazhi.run_job:build:svoj', 'try_polnyj.step', 'pri-zapisi', 'try_etazhi.run_job:build', None):
+        z = pz.zachet(zachet_p(start={'gde': gde}))
+        assert z['godno'] is False and z['prichiny'][0].startswith('start.gde='), gde
+    assert pz.zachet(zachet_p(sdvig=True))['godno'] is False and pz.zachet(zachet_p(sdvig=None))['godno'] is False
+    assert pz.zachet(zachet_p(ustanovka_put='zapasnoj'))['godno'] is False
+    assert pz.zachet(zachet_p(ustanovki=[{'kto': 'a', 'put': 'obmen'}, {'kto': 'b', 'put': 'zapasnoj'}]))['godno'] is False
+
+
+def test_sobrat_puts_zachet_in_pasport(repo):
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    assert pz.sobrat(repo=repo, start=start, ustanovka_put='obmen')['zachet'] == {'godno': True, 'prichiny': []}
+    assert pz.sobrat(repo=repo, ustanovka_put='obmen')['zachet']['godno'] is False                                      # старт снят при записи (`pri-zapisi`) — не в зачёт
+
+
+def test_try_code_pipeline_is_inside_kod_puti_and_known_limit_is_written():
+    """Советник 272 п.3: `import pipeline` в run_job/воркере — `tools/floorplan/pipeline.py`, он под `KOD_PUTI`; остальное (tools/scout, tools/ops) — известное ограничение в доке паспорта."""
+    assert (ROOT / 'tools' / 'floorplan' / 'pipeline.py').exists() and any('tools/floorplan/pipeline.py'.startswith(k.rstrip('/') + '/') for k in pz.KOD_PUTI)
+    assert 'ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ' in pz.__doc__ and 'tools/scout' in pz.__doc__ and 'tools/ops' in pz.__doc__

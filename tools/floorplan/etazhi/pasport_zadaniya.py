@@ -13,7 +13,12 @@
   • `pravila` — (на старте) хеш эффективных правил — маски `PRAVILA_MASKI`, плюс файл из `SB_RULES` (если задан) и его значение; что не входит — `ISKLYUCHENIYA` с причиной у каждого;
                сторож `ne_pokryto` (тест) краснеет, если код /try открывает json, которого нет ни в масках, ни в исключениях;
   • `ustanovka_put` — `obmen` (атомарный обмен папок) или `zapasnoj` (две переименования, окно без комплекта; задание не в зачёт);
+  • `ustanovki` — `[{kto, put}]`: КАЖДАЯ запись в папку итога через общий установщик (install, замер, откат); `kto` — кто вызвал (`файл.функция`), `put` — `obmen`|`zapasnoj`;
+  • `zachet` — `{godno, prichiny}`, УСЛОВИЯ ЗАЧЁТА (`zachet()`): `start.gde` = `try_etazhi.run_job:all|komnaty` (снимок первой фазы, в т.ч. взятый из файла); `…:svoj`, `try_polnyj.step`, `pri-zapisi` —
+               не в зачёт; `sdvig` = False; `ustanovka_put` и все `ustanovki` = `obmen`. Пересобирается при каждой записи в паспорт;
   • `vhod`   — sha256 и размер входной картинки (листа задания).
+ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ СНИМКА КОДА (`KOD_PUTI` = `tools/floorplan`; хеш правил — отдельно): `import pipeline` в `run_job` и воркере — это `tools/floorplan/pipeline.py` (покрыт), но модули, что /try подгружает
+из `tools/scout` (`vlm`, `redraw`, `render_tour` и пр. — через `sys.path` внутри функций) и `tools/ops` (`heavy_slot`), в снимок НЕ входят: их правка во время задания `sdvig` не поднимет.
 Сбор паспорта ничего не бросает: что не удалось прочитать — `None` + строка в `oshibki`; сама запись — временный файл рядом и один `os.replace`."""
 from __future__ import annotations
 
@@ -235,7 +240,7 @@ def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start
     oshibki += start.get('oshibki', [])
     sejchas = kod(repo, oshibki)
     pr_sejchas = pravila(repo, oshibki)
-    return {
+    p = {
         'versiya': VERSIYA,
         'kogda': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'start': {'kogda': start.get('kogda'), 'gde': start.get('gde'), 'sek': start.get('sek')},
@@ -248,6 +253,30 @@ def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start
         'vhod': vhod(sheet, oshibki),
         'oshibki': oshibki,
     }
+    p['zachet'] = zachet(p)
+    return p
+
+
+ZACHET_GDE = ('try_etazhi.run_job:all', 'try_etazhi.run_job:komnaty')   # старт снят хуком первой фазы задания (или взят из его файла: в нём прежнее `gde`)
+
+
+def zachet(p: dict) -> dict:
+    """УСЛОВИЯ ЗАЧЁТА задания (T-20261206-19 ч.4, советник 272 п.4, Astra 10): `{'godno': bool, 'prichiny': [...]}` — ТОЛЬКО запись, решает человек/зачётный счёт. Задание годно, если
+    (1) `start.gde` ∈ `ZACHET_GDE` — снимок снят в начале первой фазы (`run_job:all|komnaty`), либо взят build-ом из файла своего задания (там прежнее `gde`); `…:svoj` (build снял сам — «нет снимка»
+    первой фазы), `try_polnyj.step` (хук не отработал, снято поздно) и `pri-zapisi` — НЕ в зачёт; (2) `sdvig` = False; (3) `ustanovka_put` = `obmen` и КАЖДАЯ строка `ustanovki` = `obmen`
+    (запись итога без обмена — окно без комплекта). Пересобирается при каждой записи в паспорт (`ustanovki` дописывают замер и откат)."""
+    prichiny = []
+    gde = (p.get('start') or {}).get('gde')
+    if gde not in ZACHET_GDE:
+        prichiny.append(f'start.gde={gde}: не {"|".join(ZACHET_GDE)}')
+    if p.get('sdvig') is not False:
+        prichiny.append(f'sdvig={p.get("sdvig")}')
+    if p.get('ustanovka_put') != 'obmen':
+        prichiny.append(f'ustanovka_put={p.get("ustanovka_put")}')
+    for u in p.get('ustanovki') or []:
+        if not isinstance(u, dict) or u.get('put') != 'obmen':
+            prichiny.append(f'ustanovki: {u}')
+    return {'godno': not prichiny, 'prichiny': prichiny}
 
 
 def sdvig(start: dict, sejchas: dict, pr_sejchas: dict) -> bool:
@@ -280,4 +309,33 @@ def ispravit_put(opus, ustanovka_put: str) -> None:
     except (OSError, ValueError):
         return
     p['ustanovka_put'] = ustanovka_put
+    p['zachet'] = zachet(p)
+    _zapisat_json(dst, p)
+
+
+def dopisat_ustanovku(papka, kto: str, put: str) -> bool:
+    """Каждая запись в папку итога через общий установщик (`try_polnyj.ustanovit_v_kopii`: install, замер, откат) — строка `ustanovki: [{kto, put}]` в паспорт, что лежит в `papka` (копия до обмена).
+    Паспорта в `papka` нет (итог без паспорта) — ничего, False. Условия зачёта пересобираются."""
+    dst = Path(papka) / PASPORT
+    try:
+        p = json.loads(dst.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    p.setdefault('ustanovki', []).append({'kto': kto, 'put': put})
+    p['zachet'] = zachet(p)
+    _zapisat_json(dst, p)
+    return True
+
+
+def ispravit_ustanovku(opus, fakt: str) -> None:
+    """Последняя строка `ustanovki` в паспорте `opus` — по факту (проба обмена сказала одно, вышло другое). Нет паспорта/строк — ничего."""
+    dst = Path(opus) / PASPORT
+    try:
+        p = json.loads(dst.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return
+    if not p.get('ustanovki'):
+        return
+    p['ustanovki'][-1]['put'] = fakt
+    p['zachet'] = zachet(p)
     _zapisat_json(dst, p)
