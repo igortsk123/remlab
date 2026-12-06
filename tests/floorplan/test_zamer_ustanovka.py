@@ -235,6 +235,7 @@ def test_posle_obmena_u_chitatelya_ne_bylo_smesi_v_okne(rabota, monkeypatch):
         seen.append((shag, K == STARYJ, SO.zagruzit(opus).zamer.prichina))
     monkeypatch.setattr(TP, '_kontrol_hook', hook)
     assert TE.nalozhenie_poisk(Ctx, pc, poisk) is None
+    assert [s for s, _, _ in seen] == TOCHKI                                                         # без этого проверка пуста (код без точек её «проходил»)
     for shag, staryj, prichina in seen:
         if shag != PO_OBMENA:
             assert staryj, shag
