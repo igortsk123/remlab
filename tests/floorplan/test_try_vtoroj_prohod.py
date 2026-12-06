@@ -392,6 +392,32 @@ def test_real_zamena_refuses_a_bad_new_plan_and_everything_comes_back(tmp_path, 
     assert V.schetchik(fx.runs_base)['ostavlen'] == 1 and V.schetchik(fx.runs_base)[V.SBOJ_UPALO] == 0      # решение правила, не сбой
 
 
+def test_pasport_est_posle_vtorogo_prohoda_pri_zamene(tmp_path, monkeypatch):
+    """T-18-pasport: установка БЕЗ `start` убирает pasport.json у нового итога — план со вторым проходом выпадал из зачёта. Второй проход передаёт `start/snap/sheet` (`try_polnyj.pasport_kw`):
+    после «заменён» паспорт у итога есть."""
+    import try_polnyj as TP
+    real_zamena(monkeypatch)
+    start = TP._snyat_start('test_pasport_vtoroj')
+    assert start is not None
+    monkeypatch.setattr(TP, '_START_ZADANIYA', start)
+    fx = real_fx(tmp_path)
+    TP._pasport().zapisat(fx.opus, snap=None, sheet=None, repo=None, start=start, ustanovka_put='obmen')      # паспорт первого прохода уже лежит в итоге
+    fx.pre = sorted(fx.pre + ['pasport.json'])                                                     # как в бою: первая установка (с паспортом) была ДО снимка pre
+    res = fx.go(mera_fn=mera_b3(fx))
+    assert res['etazhi']['vtorojProhod']['itog'] == 'zamenen', res['etazhi']['vtorojProhod'].get('pochemu')
+    assert (fx.opus / 'pasport.json').is_file(), 'паспорта нет — план выпал бы из зачёта'
+
+
+def test_pasport_kw_pustoj_bez_starta_i_polnyj_so_startom(monkeypatch):
+    import try_polnyj as TP
+    ctx = type('C', (), {'snap': {'a': 1}, 'sheet': 'лист.png'})()
+    monkeypatch.setattr(TP, '_START_ZADANIYA', None)
+    assert TP.pasport_kw(ctx) == {}                                                                  # снимка нет — паспорта и так нет, подставные install без лишних аргументов
+    monkeypatch.setattr(TP, '_START_ZADANIYA', {'k': 1})
+    assert TP.pasport_kw(ctx) == {'start': {'k': 1}, 'snap': {'a': 1}, 'sheet': 'лист.png'}
+    assert TP.pasport_kw(object()) == {'start': {'k': 1}, 'snap': None, 'sheet': None}
+
+
 def test_real_zamena_refuses_the_foreign_measure_format_and_a_good_old_plan(monkeypatch):
     real_zamena(monkeypatch)
     star, nov = kvartira_r4(OLD_NAME), kvartira_r4(NEW_NAME)

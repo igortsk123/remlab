@@ -762,7 +762,8 @@ def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapu
     if e:
         itog['pochemu'] = 'проверка нового плана по привязке вырезки: ' + str(e)[:150]
         return
-    install_fn(opus, Path(ctx.run), src=DIR + '/po-mestu')
+    import try_polnyj as TP
+    install_fn(opus, Path(ctx.run), src=DIR + '/po-mestu', **TP.pasport_kw(ctx))      # T-18-pasport: без start установка убирает паспорт у нового итога — план выпал бы из зачёта
     _kopiya(wd / 'polnyj', opus / 'polnyj')                    # шаги build_result, читающие `<opus>/polnyj`, видят новый план
     itog['v_storonu'] = _v_storonu(opus, set(pre) - {'proverka-gpt'}, wd / 'pervyj-sled')   # резервы и следы первой сборки (и принятый проверяльщик GPT) — в сторону: повторная сборка начинает с чистого
     col2, res2 = peresobrat()
