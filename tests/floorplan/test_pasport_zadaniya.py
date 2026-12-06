@@ -1075,3 +1075,107 @@ def test_zachet_without_history_is_not_godno():
     assert pz.zachet(p)['godno'] is False
     assert pz.zachet(zachet_p(ustanovki_sboj='OSError: x'))['godno'] is False
     assert pz.zachet(zachet_p())['godno'] is True                                                                       # контроль: с историей и без сбоя — годно
+
+
+# ── T-20261206-19 часть 6 (Astra 12): повторная установка того же задания не «очищает» зачёт ───────────────────────
+
+def _passport(opus):
+    return json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+
+
+def _boom(*a, **k):
+    raise OSError(5, 'сбой записи')
+
+
+def test_second_install_keeps_history_and_gives_godno_with_both_rows(tmp_path, repo):
+    """Контроль: два публичных `install()` одного задания (тот же старт) — в паспорте обе строки, годно (история не теряется и не мешает)."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert [u['put'] for u in d['ustanovki']] == ['obmen', 'obmen'] and d['zachet']['godno'] is True
+
+
+def test_second_install_does_not_wipe_ustanovki_sboj_of_the_first(tmp_path, repo, monkeypatch):
+    """Astra 12 (блокер): первая установка не записала строку (`ustanovki_sboj`, не годно); вторая, без сбоя, собирала паспорт заново и давала «годно». Теперь сбой и запрет зачёта этого задания остаются."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'dopisat_ustanovku', _boom)
+        tp.install(opus, run, start=start, repo=repo)
+    d1 = _passport(opus)
+    assert d1['zachet']['godno'] is False and 'сбой записи' in d1['ustanovki_sboj']
+    tp.install(opus, run, start=start, repo=repo)                                                                       # сбоя нет, но задание то же
+    d2 = _passport(opus)
+    assert 'сбой записи' in d2['ustanovki_sboj'] and d2['zachet']['godno'] is False
+    assert len(d2['ustanovki']) == 1                                                                                    # вторая строка записана, прежний сбой — не стёрт
+
+
+def test_second_install_keeps_earlier_non_obmen_row(tmp_path, repo, monkeypatch):
+    """Первая установка вышла запасным путём (строка `zapasnoj`); вторая обменом — паспорт всё равно не годен: история обеих строк."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    orig = tp._zamenit_papku
+    with monkeypatch.context() as m:
+        m.setattr(tp, '_zamenit_papku', lambda o, s: (orig(o, s), 'zapasnoj')[1])
+        tp.install(opus, run, start=start, repo=repo)
+    assert _passport(opus)['zachet']['godno'] is False
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert [u['put'] for u in d['ustanovki']] == ['zapasnoj', 'obmen'] and d['zachet']['godno'] is False
+
+
+def test_second_install_keeps_sdvig_of_the_first(tmp_path, repo, monkeypatch):
+    """Код сдвинули между стартом и первой записью, потом он «вернулся» — `sdvig` одного прохода остаётся True и в паспорте второго."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'sdvig', lambda *a, **k: True)
+        tp.install(opus, run, start=start, repo=repo)
+    assert _passport(opus)['sdvig'] is True
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert d['sdvig'] is True and d['zachet']['godno'] is False
+
+
+def test_second_install_with_unreadable_old_pasport_is_not_godno(tmp_path, repo):
+    """Прежний паспорт в папке есть, но не читается: чей он и что в нём было — неизвестно; новый помечается сбойным, а не «чистым»."""
+    opus, run = make_opus(tmp_path)
+    (opus / pz.PASPORT).write_text('{не json', encoding='utf-8')
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert 'не прочитан' in d['ustanovki_sboj'] and d['zachet']['godno'] is False
+
+
+def test_install_of_another_job_starts_a_clean_pasport(tmp_path, repo, monkeypatch):
+    """Другое задание (другой старт) в той же папке — паспорт собирается с нуля: сбои прежнего не переходят."""
+    opus, run = make_opus(tmp_path)
+    start1 = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'dopisat_ustanovku', _boom)
+        tp.install(opus, run, start=start1, repo=repo)
+    assert _passport(opus)['zachet']['godno'] is False
+    start2 = dict(pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all'), kogda='2099-01-01T00:00:00+00:00')
+    tp.install(opus, run, start=start2, repo=repo)
+    d = _passport(opus)
+    assert 'ustanovki_sboj' not in d and len(d['ustanovki']) == 1 and d['zachet']['godno'] is True
+
+
+def test_perenesti_unit():
+    """Правила переноса отдельно: тот же старт — история/сбой/сдвиг переходят; другой старт и нет прежнего — нет."""
+    k = '2026-12-06T10:00:00+00:00'
+    prezh = {'start': {'kogda': k}, 'ustanovki': [{'kto': 'a', 'put': 'zapasnoj'}], 'ustanovki_sboj': 'x', 'sdvig': True}
+    p = {'start': {'kogda': k}, 'ustanovki': [{'kto': 'b', 'put': 'obmen'}], 'sdvig': False}
+    pz.perenesti(p, prezh)
+    assert [u['kto'] for u in p['ustanovki']] == ['a', 'b'] and p['ustanovki_sboj'] == 'x' and p['sdvig'] is True
+    q = {'start': {'kogda': 'другой'}, 'sdvig': False}
+    pz.perenesti(q, prezh)
+    assert q == {'start': {'kogda': 'другой'}, 'sdvig': False}
+    r_ = {'start': {'kogda': k}, 'sdvig': False}
+    pz.perenesti(r_, None)
+    assert r_ == {'start': {'kogda': k}, 'sdvig': False}
+    s = {'start': {'kogda': None}, 'sdvig': False}
+    pz.perenesti(s, {'start': {'kogda': None}, 'ustanovki_sboj': 'x'})                                                  # старт без времени — не опознать: с нуля
+    assert 'ustanovki_sboj' not in s
