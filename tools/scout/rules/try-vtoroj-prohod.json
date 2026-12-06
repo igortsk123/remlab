@@ -8,7 +8,7 @@
   "model": "claude-opus-5-5",
   "effort": "high",
   "timeout_s": 1200,
-  "max_v_sutki": 30,
+  "max_v_sutki": 1000000,
   "ves_list_statusy": ["не легло"],
   "pole_dolya": 0.4,
   "podtyazhka_novogo": true
