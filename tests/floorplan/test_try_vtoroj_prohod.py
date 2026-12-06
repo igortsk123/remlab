@@ -105,7 +105,8 @@ class Fx:
         self.fit_iz_mesta = False                                                         # True: у нового плана в opus/overlay/fit.json — привязка вырезки (как в бою), а не условная
 
     def zamer_svoj(self):
-        """Замер первого плана свой для состояния (T-20261206-18: `sostoyanie.zagruzit` без печати судит по времени изменения): входы (план, привязка, лист) старше `overlay.json` и `walls.csv`."""
+        """Замер первого плана свой для состояния (T-20261206-18: `sostoyanie.zagruzit` без печати судит по времени изменения): входы (план, привязка, лист) старше `overlay.json` и `walls.csv`.
+        Печать `sostoyanie` (как пишет сборка после T-16) в стенд не кладём: многие тесты сверяют `overlay.json` побайтно с прежним замером; путь с печатью — отдельный тест на kazan-14137580."""
         t0 = 1_780_000_000 * 10**9
         for p in (self.opus / 'plan.json', self.opus / 'plan-clean.json', self.opus / 'overlay' / 'fit.json', self.sheet):
             os.utime(p, ns=(t0,) * 2)
@@ -917,4 +918,38 @@ def test_v3_pervogo_plana_chuzhoj_zamer_ne_prinimaetsya_kazan_14137580(tmp_path)
     """В настоящей папке `walls.csv` старше плана — это замер ДРУГОГО плана: В3 не считается по его стенам (ValueError с причиной), шаг «не трогает» и пишет причину; это не ноль и не «плохо»."""
     ctx, opus = _kazan_papka(tmp_path, zamer_svoj=False)
     with pytest.raises(ValueError, match='замер не посчитан для этого состояния'):
+        V.vhod_pervogo(ctx, {'plan': opus / 'plan-clean.json'}, opus)
+
+
+def test_ustarel_zamer_eto_ne_izmereno_a_ne_ploho_v3_ne_schitaetsya(tmp_path, fx, monkeypatch):
+    """Отчёт r4 T-16: сборка пометила замер `ustarel` (перемер после поиска формы не вышел) — В3 не читает прежние числа как итоговые: ValueError «замер устарел: причина» → шаг «не трогаем» / «не заменён», это не ноль.
+    −контроль: тот же замер без флага считается."""
+    fake_zamena(monkeypatch, horoshij=True, seen=[])
+    walls = fx.opus / 'overlay' / 'walls.csv'
+    ok = V.mera_v3(fx.opus / 'plan-clean.json', fx.sheet, fx.opus / 'overlay' / 'fit.json', OV_PART, walls)
+    assert ok['ocenka']['horoshij'] is True
+    with pytest.raises(ValueError, match='замер устарел: перемер не вышел'):
+        V.mera_v3(fx.opus / 'plan-clean.json', fx.sheet, fx.opus / 'overlay' / 'fit.json', dict(OV_PART, ustarel=True, ustarel_prichina='перемер не вышел'), walls)
+    ctx, opus = _kazan_papka(tmp_path / 'k', zamer_svoj=True)
+    col = {'plan': opus / 'plan-clean.json', 'overlay': {'ustarel': True, 'ustarel_prichina': 'перемер не вышел'}}
+    with pytest.raises(ValueError, match='замер устарел: перемер не вышел'):
+        V.vhod_pervogo(ctx, col, opus)
+    V.vhod_pervogo(ctx, {'plan': opus / 'plan-clean.json', 'overlay': {}}, opus)                 # без флага — входы собираются
+
+
+def test_v3_pervogo_plana_s_pechatyu_sostoyaniya_sudit_po_heshu_a_ne_po_vremeni_kazan_14137580(tmp_path):
+    """Как пишет сборка после T-16: в `overlay.json` печать `sostoyanie` (хеши плана, листа, привязки). Замер с верной печатью принимается (основание — хеш), с печатью другого входа — нет, даже если по времени «свежий»."""
+    ctx, opus = _kazan_papka(tmp_path, zamer_svoj=True)
+    SO = V._sostoyanie()
+    S = SO.zagruzit(opus, list_ishodnyj=V._list_pokupatelya(ctx))
+    ov_p = opus / 'overlay.json'
+    ov = json.loads(ov_p.read_text(encoding='utf-8'))
+    pe = SO.pechat(S.plan, S.list_put or V._list_pokupatelya(ctx), S.fit_lista if S.fit_lista is not None else S.fit)
+    ov_p.write_text(json.dumps(dict(ov, **{SO.PECHAT: pe}), ensure_ascii=False), encoding='utf-8')
+    os.utime(ov_p, ns=((1_780_000_000 + 60) * 10**9,) * 2)
+    V.vhod_pervogo(ctx, {'plan': opus / 'plan-clean.json'}, opus)
+    assert SO.zagruzit(opus, list_ishodnyj=V._list_pokupatelya(ctx)).zamer.osnovanie == 'hesh'
+    ov_p.write_text(json.dumps(dict(ov, **{SO.PECHAT: dict(pe, plan='0' * 64)}), ensure_ascii=False), encoding='utf-8')
+    os.utime(ov_p, ns=((1_780_000_000 + 60) * 10**9,) * 2)
+    with pytest.raises(ValueError, match='замер от другого входа'):
         V.vhod_pervogo(ctx, {'plan': opus / 'plan-clean.json'}, opus)
