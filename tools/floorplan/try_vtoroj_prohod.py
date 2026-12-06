@@ -821,14 +821,21 @@ def _pechat_komplekta(ctx, opus) -> dict:
     for imya, p, papka in _komplekt_puti(ctx, opus):
         d: dict = {}
         if papka and p.is_dir():
-            for f in sorted(p.rglob('*')):
-                rel = f.relative_to(p)
-                if f.is_file() and not (imya == 'opus' and rel.parts[0] == DIR):
-                    d[rel.as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+            d = _pechat_papki(p, imya == 'opus')
         elif not papka and p.is_file():
             d[''] = hashlib.sha256(p.read_bytes()).hexdigest()
         out[imya] = d
     return out
+
+
+def _pechat_papki(p: Path, bez_vtorogo_prohoda: bool) -> dict:
+    """{относительный путь: sha256} по файлам папки `p` (для `<opus>` — без папки второго прохода)."""
+    d: dict = {}
+    for f in sorted(p.rglob('*')):
+        rel = f.relative_to(p)
+        if f.is_file() and not (bez_vtorogo_prohoda and rel.parts[0] == DIR):
+            d[rel.as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+    return d
 
 
 def _komplekt_snyat(ctx, opus, kuda: Path) -> dict:
@@ -844,27 +851,74 @@ def _komplekt_snyat(ctx, opus, kuda: Path) -> dict:
     return pech
 
 
-def _komplekt_vernut(ctx, opus, kuda: Path, pech: dict, sled: Path) -> list:
-    """Комплект — ровно как в снимке: изменённые и пропавшие файлы — копией из `kuda`; лишние (их добавила подтяжка) — переименованием в `sled`, ничего не удаляем. → пути ушедших в сторону."""
+VERNUT_TMP = '.vernut'                                          # <sled>/.vernut/<out|table.tsv|ruki.json>: заготовка из снимка, лежит ВНУТРИ копии `<opus>` до обмена (оборванное до обмена уходит вместе с копией)
+OTKAT_IDET, OTKAT_GOTOV = 'otkat-idet.json', 'otkat-gotov.json'   # метка в `<opus>/vtoroj-prohod`: идёт откат внешних частей комплекта (после обмена `<opus>`); откат закончен — метка переименована
+
+
+def _papka_vernut(p: Path, snap: Path, bylo: dict, sled: Path, imya: str) -> list:
+    """Папка комплекта `p` — ровно как в снимке `snap` (печать `bylo`): лишнее (добавила подтяжка) — переименованием в `sled` (файл — сам, целиком новая папка — одним переносом), изменённое и пропавшее — копией из снимка.
+    → пути ушедших в сторону. Для `<opus>` `p` — КОПИЯ, которую держит общий установщик (до обмена её никто не читает)."""
     ushli = []
+    est = _pechat_papki(p, imya == 'opus')
+    for rel in sorted(set(est) - set(bylo)):
+        parts = Path(rel).parts
+        top = next(Path(*parts[:i]) for i in range(1, len(parts) + 1) if i == len(parts) or not (snap / Path(*parts[:i])).exists())
+        src = p / top
+        if not src.exists():                                      # папку уже унесли вместе с первым файлом
+            continue
+        dst = sled / top
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(src, dst)
+        ushli.append(f'{imya}/{top.as_posix()}')
+    for rel, h in bylo.items():
+        if est.get(rel) != h:
+            (p / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(snap / rel, p / rel)
+    return ushli
+
+
+def _komplekt_vernut(ctx, opus, kuda: Path, pech: dict, sled: Path) -> list:
+    """Комплект — ровно как в снимке `kuda`, ничего не удаляем (лишнее уходит в `sled`). Совет 271 п.7: откат — НЕ файл за файлом по живому `<opus>`.
+    `<opus>`: через общий установщик (`try_polnyj.ustanovit_v_kopii`: замок, подбор остатков, копия, правка копии, один обмен) — оборвали до обмена: `<opus>` как был (подтянутый), после — целиком сырой.
+    `out/`, `table.tsv`, `ruki.json` (вне `<opus>`): заготовка из снимка кладётся в копию `<opus>` и ПОСЛЕ обмена встаёт на место отдельным `os.replace` (папку `out/` подтянутый уходит в `sled` целиком); пока это идёт,
+    в `<opus>/vtoroj-prohod` лежит `otkat-idet.json` (закончили — `otkat-gotov.json`): между обменом и последней подстановкой комплект из частей двух вариантов, и по метке это видно. → пути ушедших в сторону."""
+    import try_polnyj as TP
+    opus, kuda = Path(opus), Path(kuda)
+    rel_sled = Path(sled).relative_to(opus)
     teper = _pechat_komplekta(ctx, opus)
-    for imya, p, _papka in _komplekt_puti(ctx, opus):
-        bylo, est = pech.get(imya, {}), teper.get(imya, {})
-        for rel in sorted(set(est) - set(bylo)):                 # лишнее: файл — сам, целиком новая папка — вся одним переносом (пустых папок подтяжки в комплекте не остаётся)
-            parts = Path(rel).parts if rel else ()
-            top = next((Path(*parts[:i]) for i in range(1, len(parts) + 1) if i == len(parts) or not (kuda / imya / Path(*parts[:i])).exists()), Path(''))
-            src = p / top if rel else p
-            if not src.exists():                                  # папку уже унесли вместе с первым файлом
-                continue
-            dst = sled / imya / (top if rel else Path(p.name))
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(src, dst)
-            ushli.append(f'{imya}/{top.as_posix()}' if rel else imya)
-        for rel, h in bylo.items():
-            if est.get(rel) != h:
-                dst = p / rel if rel else p
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(kuda / imya / rel if rel else kuda / imya, dst)
+    vne = [(imya, p, papka) for imya, p, papka in _komplekt_puti(ctx, opus) if imya != 'opus' and teper.get(imya, {}) != pech.get(imya, {})]
+    ushli: list = []
+
+    def napolnit(stage, put):
+        stage = Path(stage)
+        ushli.extend(_papka_vernut(stage, kuda / 'opus', pech.get('opus', {}), stage / rel_sled / 'opus', 'opus'))
+        for imya, p, papka in vne:
+            if (kuda / imya).exists():
+                tmp = stage / rel_sled / VERNUT_TMP / imya
+                tmp.parent.mkdir(parents=True, exist_ok=True)
+                if papka:
+                    shutil.copytree(kuda / imya, tmp, symlinks=True)
+                else:
+                    shutil.copy2(kuda / imya, tmp)
+        if vne:
+            _write(stage / DIR / OTKAT_IDET, json.dumps({'chasti': [imya for imya, _p, _k in vne]}, ensure_ascii=False))
+
+    def posle(fakt, put):
+        for imya, p, papka in vne:
+            tmp, aside = opus / rel_sled / VERNUT_TMP / imya, opus / rel_sled / imya
+            if p.exists():
+                aside.parent.mkdir(parents=True, exist_ok=True)
+                if papka or not tmp.exists():                      # папка подтянутого уходит целиком; файла нет в снимке — тоже уходит в сторону
+                    os.replace(p, aside)
+                    ushli.append(imya)
+                else:                                              # файл есть в снимке: подтянутый сохраняем копией, на месте — атомарная замена
+                    shutil.copy2(p, aside)
+            if tmp.exists():
+                p.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(tmp, p)
+        if vne:
+            os.replace(opus / DIR / OTKAT_IDET, opus / DIR / OTKAT_GOTOV)
+    TP.ustanovit_v_kopii(opus, napolnit, posle)
     return ushli
 
 
