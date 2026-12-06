@@ -315,19 +315,62 @@ def install(opus: Path, run: Path, src: str = 'polnyj') -> dict:
     wd = opus / src
     itog = load(wd / ITOG)
     keep = opus / PUT_AGENT
+    _podobrat_ostatki(opus)
     keep.mkdir(exist_ok=True)
-    for n in ('plan-clean.json', 'overlay.json', 'guard.json'):
+    nabor = ('plan-clean.json', 'overlay.json', 'guard.json')
+    for n in nabor:                                             # прежнее — в put-agent (только если там ещё нет): основной комплект пока НЕ тронут
         if (opus / n).exists() and not (keep / n).exists():
             shutil.copy(opus / n, keep / n)
-        shutil.copy(wd / n, opus / n)
     if (opus / 'overlay').exists() and not (keep / 'overlay').exists():
         shutil.copytree(opus / 'overlay', keep / 'overlay')
-    if (wd / 'overlay').exists():
-        shutil.copytree(wd / 'overlay', opus / 'overlay', dirs_exist_ok=True)
-        if not (wd / 'overlay' / 'fit.json').exists() and (opus / 'overlay' / 'fit.json').exists():   # привязки у полного пути нет — старой не оставляем
-            os.replace(opus / 'overlay' / 'fit.json', keep / 'fit.json.agent')
+    stale_fit = bool((wd / 'overlay').exists() and not (wd / 'overlay' / 'fit.json').exists() and (opus / 'overlay' / 'fit.json').exists())   # привязки у полного пути нет — старой не оставляем
+    if stale_fit:
+        shutil.copy(opus / 'overlay' / 'fit.json', keep / 'fit.json.agent')
+    stage = opus / f'{USTANOVKA}{os.getpid()}'                  # новый комплект целиком — во временной папке рядом (та же файловая система); обрыв здесь оставляет прежний комплект нетронутым
+    try:
+        stage.mkdir()
+        for n in nabor:
+            shutil.copy(wd / n, stage / n)
+        if (wd / 'overlay').exists():
+            if (opus / 'overlay').exists():
+                shutil.copytree(opus / 'overlay', stage / 'overlay')
+            shutil.copytree(wd / 'overlay', stage / 'overlay', dirs_exist_ok=True)
+            if stale_fit:
+                os.unlink(stage / 'overlay' / 'fit.json')
+        _vklyuchit(opus, stage, nabor)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
     _put_table_verdict(run, itog['verdict'])
     return itog
+
+
+USTANOVKA = '.ustanovka-'                                      # временная папка нового комплекта: `<opus>/.ustanovka-<pid>`
+PREZHNYJ = 'overlay.prezhnij'                                  # прежняя папка overlay на время переключения
+
+
+def _vklyuchit(opus: Path, stage: Path, nabor) -> None:
+    """Переключение готового комплекта: только переименования (никакого копирования). Три файла — по одному `os.replace` каждый (атомарны), папка overlay —
+    прежняя уходит в `overlay.prezhnij`, новая встаёт одним `os.replace`, прежняя убирается. Единственное окно — между двумя переименованиями overlay (микросекунды):
+    оборванное там поднимает `_podobrat_ostatki` при следующей установке (прежняя папка возвращается)."""
+    for n in nabor:
+        os.replace(stage / n, opus / n)
+    if (stage / 'overlay').exists():
+        old = opus / PREZHNYJ
+        if (opus / 'overlay').exists():
+            os.replace(opus / 'overlay', old)
+        os.replace(stage / 'overlay', opus / 'overlay')
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _podobrat_ostatki(opus: Path) -> None:
+    """Следы оборванной установки: пустое место папки overlay при живой `overlay.prezhnij` — вернуть прежнюю; недособранные `.ustanovka-*` — убрать."""
+    old = opus / PREZHNYJ
+    if old.exists() and not (opus / 'overlay').exists():
+        os.replace(old, opus / 'overlay')
+    elif old.exists():
+        shutil.rmtree(old, ignore_errors=True)
+    for d in opus.glob(f'{USTANOVKA}*'):
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def schitat(ctx, plan_path=None, out: str = 'polnyj', mesto: tuple | None = None) -> str | None:
@@ -374,7 +417,14 @@ def step(ctx) -> str | None:
     if err:
         return err
     itog = install(opus, Path(ctx.run))
-    import kadr_proverki                                       # T-20261130-kadr-masshtab: кадр проверки для глаза — по той же привязке `overlay/fit.json`, что и верное наложение
+    try:                                                       # T-20261206-19: паспорт задания (какой код/промпт/правила/вход) — только запись, сбой не ломает задание
+        if str(HERE / 'etazhi') not in sys.path:               # etazhi/ — не пакет (нет __init__), модули зовутся по имени, как `zamena` во втором проходе
+            sys.path.append(str(HERE / 'etazhi'))
+        import pasport_zadaniya
+        pasport_zadaniya.zapisat(opus, snap=getattr(ctx, 'snap', None), sheet=getattr(ctx, 'sheet', None))
+    except Exception as e:  # noqa: BLE001
+        print(f'[try_polnyj] паспорт задания не записан: {type(e).__name__}: {e}', flush=True)
+    import kadr_proverki                                      # T-20261130-kadr-masshtab: кадр проверки для глаза — по той же привязке `overlay/fit.json`, что и верное наложение
     why = kadr_proverki.zapisat(opus, Path(ctx.run), ctx.sid)
     if why:
         print(f'[try_etazhi] {why}', flush=True)
