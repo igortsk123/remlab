@@ -310,66 +310,102 @@ def _put_table_verdict(run: Path, verdict: str) -> bool:
 
 def install(opus: Path, run: Path, src: str = 'polnyj') -> dict:
     """Результат полного пути (`<opus>/polnyj/*`) — на места раннера, откуда читает `collect`; то, что было, — в `<opus>/put-agent/`. → itog.
-    `src` — другая папка результата (проверяльщик GPT: `proverka-gpt/polnyj`); `put-agent/` при этом не перетирается (там уже то, что было до полного пути)."""
+    `src` — другая папка результата (проверяльщик GPT: `proverka-gpt/polnyj`); `put-agent/` при этом не перетирается (там уже то, что было до полного пути).
+
+    АТОМАРНО (T-20261206-19, Astra otvet-2): весь прежний итог копируется в соседнюю папку `<opus>.ustanovka-<pid>`, установка (прежняя логика: копия прежнего в put-agent,
+    новые файлы, слияние overlay, снятие чужой привязки) выполняется ТОЛЬКО там, потом `opus` и временная папка меняются местами одним системным вызовом `renameat2(RENAME_EXCHANGE)` —
+    читатель видит либо прежний итог целиком, либо новый целиком, смеси нет ни в какой момент. Обрыв до обмена оставляет `opus` нетронутым (временная папка — мусор), после обмена —
+    уже новым (временная папка с прежним — мусор); мусор убирает следующая установка. Файловая система без обмена — запасной путь из двух переименований с возвратом прежнего (`_zamenit_papku`).
+    Ярлык листа в `<run>/table.tsv` — отдельный файл вне opus, меняется после обмена одним `os.replace` и повторяется при следующей установке (повтор безвреден)."""
     opus, run = Path(opus), Path(run)
-    wd = opus / src
-    itog = load(wd / ITOG)
-    keep = opus / PUT_AGENT
+    itog = load(opus / src / ITOG)
     _podobrat_ostatki(opus)
-    keep.mkdir(exist_ok=True)
-    nabor = ('plan-clean.json', 'overlay.json', 'guard.json')
-    for n in nabor:                                             # прежнее — в put-agent (только если там ещё нет): основной комплект пока НЕ тронут
-        if (opus / n).exists() and not (keep / n).exists():
-            shutil.copy(opus / n, keep / n)
-    if (opus / 'overlay').exists() and not (keep / 'overlay').exists():
-        shutil.copytree(opus / 'overlay', keep / 'overlay')
-    stale_fit = bool((wd / 'overlay').exists() and not (wd / 'overlay' / 'fit.json').exists() and (opus / 'overlay' / 'fit.json').exists())   # привязки у полного пути нет — старой не оставляем
-    if stale_fit:
-        shutil.copy(opus / 'overlay' / 'fit.json', keep / 'fit.json.agent')
-    stage = opus / f'{USTANOVKA}{os.getpid()}'                  # новый комплект целиком — во временной папке рядом (та же файловая система); обрыв здесь оставляет прежний комплект нетронутым
+    stage = opus.with_name(f'{opus.name}{USTANOVKA}{os.getpid()}')
     try:
-        stage.mkdir()
-        for n in nabor:
-            shutil.copy(wd / n, stage / n)
-        if (wd / 'overlay').exists():
-            if (opus / 'overlay').exists():
-                shutil.copytree(opus / 'overlay', stage / 'overlay')
-            shutil.copytree(wd / 'overlay', stage / 'overlay', dirs_exist_ok=True)
-            if stale_fit:
-                os.unlink(stage / 'overlay' / 'fit.json')
-        _vklyuchit(opus, stage, nabor)
+        _kontrol('nachalo')
+        shutil.copytree(opus, stage, symlinks=True)
+        _kontrol('kopiya')
+        _ustanovit_v_papke(stage, src)
+        _kontrol('ustanovleno-v-kopii')
+        _zamenit_papku(opus, stage)
+        _kontrol('posle-obmena')
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        shutil.rmtree(stage, ignore_errors=True)                # до обмена — недособранная новая, после — прежняя
     _put_table_verdict(run, itog['verdict'])
     return itog
 
 
-USTANOVKA = '.ustanovka-'                                      # временная папка нового комплекта: `<opus>/.ustanovka-<pid>`
-PREZHNYJ = 'overlay.prezhnij'                                  # прежняя папка overlay на время переключения
+USTANOVKA = '.ustanovka-'                                      # `<opus>.ustanovka-<pid>` — временная папка рядом с opus (та же файловая система)
+PREZHNYJ = '.prezhnij'                                         # `<opus>.prezhnij` — запасной путь без обмена: прежний итог на время двух переименований
+RENAME_EXCHANGE = 2
+_kontrol_hook = None                                           # только тесты: вызывается с именем шага — там можно оборвать установку (исключением или os._exit)
 
 
-def _vklyuchit(opus: Path, stage: Path, nabor) -> None:
-    """Переключение готового комплекта: только переименования (никакого копирования). Три файла — по одному `os.replace` каждый (атомарны), папка overlay —
-    прежняя уходит в `overlay.prezhnij`, новая встаёт одним `os.replace`, прежняя убирается. Единственное окно — между двумя переименованиями overlay (микросекунды):
-    оборванное там поднимает `_podobrat_ostatki` при следующей установке (прежняя папка возвращается)."""
-    for n in nabor:
-        os.replace(stage / n, opus / n)
-    if (stage / 'overlay').exists():
-        old = opus / PREZHNYJ
-        if (opus / 'overlay').exists():
-            os.replace(opus / 'overlay', old)
-        os.replace(stage / 'overlay', opus / 'overlay')
-        shutil.rmtree(old, ignore_errors=True)
+def _kontrol(shag: str) -> None:
+    if _kontrol_hook is not None:
+        _kontrol_hook(shag)
+
+
+def _obmen(a: Path, b: Path) -> None:
+    """Атомарно поменять местами два пути (папки) — `renameat2(…, RENAME_EXCHANGE)`; OSError — файловая система/libc не умеет."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    f = getattr(libc, 'renameat2', None)
+    if f is None:
+        raise OSError(38, 'renameat2 нет в libc')
+    if f(-100, os.fsencode(a), -100, os.fsencode(b), RENAME_EXCHANGE) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e))
+
+
+def _zamenit_papku(opus: Path, stage: Path) -> None:
+    """`stage` (готовый новый итог) становится `opus`. Обмен — одним вызовом; нет обмена — прежний уходит в `<opus>.prezhnij`, новый встаёт на место, прежний убирается
+    (единственное окно — между двумя переименованиями; оборванное поднимает `_podobrat_ostatki`: прежний возвращается)."""
+    try:
+        _obmen(opus, stage)
+        return
+    except OSError as e:
+        if e.errno not in (22, 38, 95):                         # EINVAL, ENOSYS, EOPNOTSUPP — не умеет; всё прочее (права, нет папки) — настоящая ошибка
+            raise
+    old = opus.with_name(f'{opus.name}{PREZHNYJ}')
+    os.replace(opus, old)
+    _kontrol('mezhdu-pereimenovaniyami')
+    os.replace(stage, opus)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def _ustanovit_v_papke(opus: Path, src: str) -> None:
+    """Установка результата `<opus>/<src>` в `opus` — прежняя логика, но `opus` здесь — личная копия, до обмена её никто не читает. `_kontrol` — точки обрыва для испытаний."""
+    wd = opus / src
+    keep = opus / PUT_AGENT
+    keep.mkdir(exist_ok=True)
+    for n in ('plan-clean.json', 'overlay.json', 'guard.json'):
+        if (opus / n).exists() and not (keep / n).exists():
+            shutil.copy(opus / n, keep / n)
+        _kontrol('rezerv-' + n)
+        shutil.copy(wd / n, opus / n)
+        _kontrol('fajl-' + n)
+    if (opus / 'overlay').exists() and not (keep / 'overlay').exists():
+        shutil.copytree(opus / 'overlay', keep / 'overlay')
+    _kontrol('rezerv-overlay')
+    if (wd / 'overlay').exists():
+        shutil.copytree(wd / 'overlay', opus / 'overlay', dirs_exist_ok=True)
+        _kontrol('overlay')
+        if not (wd / 'overlay' / 'fit.json').exists() and (opus / 'overlay' / 'fit.json').exists():   # привязки у полного пути нет — старой не оставляем
+            os.replace(opus / 'overlay' / 'fit.json', keep / 'fit.json.agent')
+    _kontrol('privyazka')
 
 
 def _podobrat_ostatki(opus: Path) -> None:
-    """Следы оборванной установки: пустое место папки overlay при живой `overlay.prezhnij` — вернуть прежнюю; недособранные `.ustanovka-*` — убрать."""
-    old = opus / PREZHNYJ
-    if old.exists() and not (opus / 'overlay').exists():
-        os.replace(old, opus / 'overlay')
-    elif old.exists():
-        shutil.rmtree(old, ignore_errors=True)
-    for d in opus.glob(f'{USTANOVKA}*'):
+    """Следы оборванной установки. Запасной путь: нет `opus`, а `<opus>.prezhnij` есть — вернуть прежний; есть оба — установка дошла, прежний убрать.
+    Временные `<opus>.ustanovka-*` (недособранная новая или прежняя после обмена) — убрать: `opus` всегда целый."""
+    old = opus.with_name(f'{opus.name}{PREZHNYJ}')
+    if old.exists():
+        if opus.exists():
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            os.replace(old, opus)
+    for d in opus.parent.glob(f'{opus.name}{USTANOVKA}*'):
         shutil.rmtree(d, ignore_errors=True)
 
 

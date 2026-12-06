@@ -51,10 +51,40 @@ def make_opus(tmp_path):
     return opus, run
 
 
-def snimok(opus: Path) -> dict:
-    """Всё в итоге, кроме результата полного пути и копий раннера: путь → байты."""
-    return {str(p.relative_to(opus)): p.read_bytes() for p in sorted(opus.rglob('*'))
-            if p.is_file() and p.relative_to(opus).parts[0] not in ('polnyj', tp.PUT_AGENT)}
+
+def vse(opus: Path) -> dict:
+    """ВЕСЬ итог: путь → байты (ссылки — как цель)."""
+    out = {}
+    for p in sorted(Path(opus).rglob('*')):
+        if p.is_symlink():
+            out[str(p.relative_to(opus))] = ('->', str(p.readlink()))
+        elif p.is_file():
+            out[str(p.relative_to(opus))] = p.read_bytes()
+    return out
+
+
+def metka(run: Path) -> str:
+    return (run / 'table.tsv').read_text(encoding='utf-8').splitlines()[2].split('\t')[1]
+
+
+def musor(opus: Path) -> list:
+    return sorted(p.name for p in opus.parent.iterdir() if p.name.startswith(opus.name + tp.USTANOVKA) or p.name == opus.name + tp.PREZHNYJ)
+
+
+# Все шаги установки, на каждом из которых проверяется обрыв (после КАЖДОГО промежуточного действия). Новый шаг в коде без строки здесь — падает test_steps_are_all_covered.
+TOCHKI = ['nachalo', 'kopiya', 'rezerv-plan-clean.json', 'fajl-plan-clean.json', 'rezerv-overlay.json', 'fajl-overlay.json', 'rezerv-guard.json', 'fajl-guard.json',
+          'rezerv-overlay', 'overlay', 'privyazka', 'ustanovleno-v-kopii', 'posle-obmena']
+
+
+@pytest.fixture
+def staryj_i_novyj(tmp_path):
+    """(opus, run, OLD, NEW): итог до установки, ярлык до, снимок до и снимок того, что даёт обычная установка (на отдельной копии)."""
+    (tmp_path / 'ref').mkdir()
+    ref_opus, ref_run = make_opus(tmp_path / 'ref')
+    tp.install(ref_opus, ref_run)
+    (tmp_path / 'rab').mkdir()
+    opus, run = make_opus(tmp_path / 'rab')
+    return opus, run, vse(opus), vse(ref_opus)
 
 
 def test_install_switches_whole_set_and_keeps_old_copy(tmp_path):
@@ -68,8 +98,8 @@ def test_install_switches_whole_set_and_keeps_old_copy(tmp_path):
     assert (opus / 'overlay' / 'walls.csv').read_text(encoding='utf-8') == 'new\n'
     assert (opus / 'overlay' / 'tolko-v-starom.txt').exists()                                                           # как прежде: слияние папок, чужие файлы не пропадают
     assert json.loads((opus / tp.PUT_AGENT / 'overlay' / 'fit.json').read_text(encoding='utf-8'))['scale_px_per_unit_cm'] == 9.0
-    assert (run / 'table.tsv').read_text(encoding='utf-8').splitlines()[2].split('\t') == ['try-AbCd', 'звонок Ст', '—']
-    assert [p.name for p in opus.iterdir() if p.name.startswith(tp.USTANOVKA) or p.name == tp.PREZHNYJ] == []           # временных папок не осталось
+    assert metka(run) == 'звонок Ст'                                    # ярлык листа заменён
+    assert musor(opus) == []                                                                                            # временных папок рядом не осталось
     tp.install(opus, run)                                                                                              # повтор не затирает копию раннера
     assert json.loads((opus / tp.PUT_AGENT / 'guard.json').read_text(encoding='utf-8')) == {'old': 'guard.json'}
 
@@ -83,58 +113,97 @@ def test_install_drops_stale_fit_when_full_path_has_none(tmp_path):
     assert (opus / 'overlay' / 'walls.csv').read_text(encoding='utf-8') == 'new\n'
 
 
-@pytest.mark.parametrize('chto', ['plan-clean.json', 'overlay.json', 'guard.json'])
-def test_install_cut_in_the_middle_of_file_copy_keeps_old_set_whole(tmp_path, monkeypatch, chto):
-    """Обрыв на копировании i-го файла комплекта (первый, средний, последний): ни один основной файл и папка overlay не тронуты."""
+def test_steps_are_all_covered(tmp_path, monkeypatch):
     opus, run = make_opus(tmp_path)
-    before = snimok(opus)
-    real = tp.shutil.copy
-
-    def boom(src, dst, *a, **k):
-        if Path(src).name == chto and Path(src).parent.name == 'polnyj':
-            raise OSError('обрыв посреди копирования')
-        return real(src, dst, *a, **k)
-    monkeypatch.setattr(tp.shutil, 'copy', boom)
-    with pytest.raises(OSError, match='обрыв'):
-        tp.install(opus, run)
-    assert snimok(opus) == before                                                                                      # прежний комплект целиком, байт в байт
-    assert [p.name for p in opus.iterdir() if p.name.startswith(tp.USTANOVKA)] == []                                    # недособранное убрано
-    assert (run / 'table.tsv').read_text(encoding='utf-8').splitlines()[2].split('\t')[1] == 'проверено'                # ярлык листа тоже прежний
-    monkeypatch.undo()
-    tp.install(opus, run)                                                                                              # повтор после обрыва — новый комплект целиком
-    for n in NABOR:
-        assert json.loads((opus / n).read_text(encoding='utf-8')) == {'new': n}
-    assert (opus / 'overlay' / 'walls.csv').read_text(encoding='utf-8') == 'new\n'
-
-
-def test_install_cut_in_the_middle_of_overlay_copy_keeps_old_set_whole(tmp_path, monkeypatch):
-    opus, run = make_opus(tmp_path)
-    before = snimok(opus)
-    real = tp.shutil.copytree
-
-    def boom(src, dst, *a, **k):
-        if Path(src).parent.name == 'polnyj':                                                                          # новая overlay → во временную папку: рвём
-            real(src, dst, *a, **k)
-            raise OSError('обрыв посреди overlay')
-        return real(src, dst, *a, **k)
-    monkeypatch.setattr(tp.shutil, 'copytree', boom)
-    with pytest.raises(OSError, match='обрыв'):
-        tp.install(opus, run)
-    assert snimok(opus) == before
-    assert [p.name for p in opus.iterdir() if p.name.startswith(tp.USTANOVKA)] == []
-
-
-def test_install_picks_up_leftovers_of_a_killed_install(tmp_path):
-    """Процесс убит: брошена `.ustanovka-*`, а прежняя overlay отодвинута (между двумя переименованиями) — следующая установка возвращает прежнюю и ставит новое."""
-    opus, run = make_opus(tmp_path)
-    (opus / f'{tp.USTANOVKA}4242').mkdir()
-    (opus / f'{tp.USTANOVKA}4242' / 'guard.json').write_text('{"полу": 1}', encoding='utf-8')
-    (opus / 'overlay').rename(opus / tp.PREZHNYJ)
-    assert not (opus / 'overlay').exists()
+    seen = []
+    monkeypatch.setattr(tp, '_kontrol_hook', seen.append)
     tp.install(opus, run)
-    assert json.loads((opus / 'overlay' / 'fit.json').read_text(encoding='utf-8'))['scale_px_per_unit_cm'] == 0.5
-    assert (opus / 'overlay' / 'tolko-v-starom.txt').exists()                                                           # прежняя вернулась, потом слилась с новой
-    assert sorted(p.name for p in opus.iterdir() if p.name.startswith(tp.USTANOVKA) or p.name == tp.PREZHNYJ) == []
+    assert seen == TOCHKI
+
+
+def test_exchange_swaps_two_folders_in_one_call(tmp_path):
+    a, b = tmp_path / 'a', tmp_path / 'b'
+    for d, v in ((a, 'A'), (b, 'B')):
+        d.mkdir()
+        (d / 'f.txt').write_text(v, encoding='utf-8')
+    tp._obmen(a, b)                                                                                                    # на этой файловой системе обмен должен работать: иначе установка уходит на запасной путь
+    assert (a / 'f.txt').read_text(encoding='utf-8') == 'B' and (b / 'f.txt').read_text(encoding='utf-8') == 'A'
+
+
+@pytest.mark.parametrize('tochka', TOCHKI)
+def test_cut_after_every_step_leaves_whole_old_or_whole_new(staryj_i_novyj, monkeypatch, tochka):
+    """Исключение на каждом шаге: итог — целиком прежний (шаги до обмена) или целиком новый (после обмена), ничего «наполовину»; повторная установка доводит до нового."""
+    opus, run, OLD, NEW = staryj_i_novyj
+
+    def hook(shag):
+        if shag == tochka:
+            raise OSError(5, f'обрыв после {shag}')
+    monkeypatch.setattr(tp, '_kontrol_hook', hook)
+    with pytest.raises(OSError, match='обрыв'):
+        tp.install(opus, run)
+    assert vse(opus) == (NEW if tochka == 'posle-obmena' else OLD)
+    assert metka(run) == 'проверено'                                                                                   # ярлык листа — отдельный файл, меняется последним
+    assert musor(opus) == []
+    monkeypatch.setattr(tp, '_kontrol_hook', None)
+    tp.install(opus, run)
+    assert vse(opus) == NEW and metka(run) == 'звонок Ст'                                                              # повтор: целиком новый и ярлык доведён
+
+
+@pytest.mark.parametrize('tochka', TOCHKI)
+def test_killed_process_after_every_step_then_recovers(staryj_i_novyj, tochka):
+    """Процесс убит (os._exit) на каждом шаге — без finally и без исключений: итог целый, брошенное убирает следующая установка."""
+    opus, run, OLD, NEW = staryj_i_novyj
+    kod = ('import os, sys\nsys.path.insert(0, sys.argv[1])\nimport try_polnyj as tp\n'
+           'tp._kontrol_hook = lambda s: os._exit(9) if s == sys.argv[4] else None\ntp.install(sys.argv[2], sys.argv[3])\n')
+    r = subprocess.run([sys.executable, '-c', kod, str(ROOT / 'tools' / 'floorplan'), str(opus), str(run), tochka], capture_output=True, text=True)
+    assert r.returncode == 9, r.stderr
+    assert vse(opus) == (NEW if tochka == 'posle-obmena' else OLD)
+    assert metka(run) == 'проверено'
+    tp.install(opus, run)
+    assert vse(opus) == NEW and metka(run) == 'звонок Ст' and musor(opus) == []
+
+
+@pytest.mark.parametrize('tochka', TOCHKI + ['mezhdu-pereimenovaniyami'])
+def test_fallback_without_exchange_cut_after_every_step(staryj_i_novyj, monkeypatch, tochka):
+    """Файловая система без обмена: запасной путь из двух переименований. Обрыв между ними — единственное окно (итога нет на месте), его закрывает следующая установка."""
+    opus, run, OLD, NEW = staryj_i_novyj
+
+    def net_obmena(a, b):
+        raise OSError(38, 'нет обмена')
+    monkeypatch.setattr(tp, '_obmen', net_obmena)
+    seen = []
+
+    def hook(shag):
+        seen.append(shag)
+        if shag == tochka:
+            raise OSError(5, f'обрыв после {shag}')
+    monkeypatch.setattr(tp, '_kontrol_hook', hook)
+    if tochka == 'mezhdu-pereimenovaniyami':
+        # исключение в finally-ветке не отменит окна: прежний итог уже отодвинут в `.prezhnij`, а новый ещё не встал
+        with pytest.raises(OSError, match='обрыв'):
+            tp.install(opus, run)
+        assert not opus.exists() and (opus.parent / (opus.name + tp.PREZHNYJ)).exists()
+        tp._podobrat_ostatki(opus)                                                                                     # восстановление после остановки: прежний вернулся целиком
+        assert vse(opus) == OLD and musor(opus) == []
+    else:
+        with pytest.raises(OSError, match='обрыв'):
+            tp.install(opus, run)
+        assert vse(opus) == (NEW if tochka == 'posle-obmena' else OLD)
+    monkeypatch.setattr(tp, '_kontrol_hook', None)
+    tp.install(opus, run)
+    assert vse(opus) == NEW and metka(run) == 'звонок Ст' and musor(opus) == []
+
+
+def test_install_picks_up_leftovers_of_a_killed_install(staryj_i_novyj):
+    """Брошенные временные папки (старые pid) и `.prezhnij` при целом opus — убираются, итог не меняется до новой установки."""
+    opus, run, OLD, NEW = staryj_i_novyj
+    junk = opus.parent / f'{opus.name}{tp.USTANOVKA}4242'
+    junk.mkdir()
+    (junk / 'guard.json').write_text('{"полу": 1}', encoding='utf-8')
+    (opus.parent / (opus.name + tp.PREZHNYJ)).mkdir()
+    assert vse(opus) == OLD
+    tp.install(opus, run)
+    assert vse(opus) == NEW and musor(opus) == []
 
 
 # ── паспорт ───────────────────────────────────────────────────────────────────
