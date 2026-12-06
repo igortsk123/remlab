@@ -3106,6 +3106,15 @@ def _podtyazhka_gotovaya(v: dict, gotov: dict) -> dict:
     return {'stroka': zh.get('stroka') or '', 'svodka': zh.get('svodka') or {}}
 
 
+def _zamer_timeout() -> float:
+    """Потолок одного перемера итога, секунд: `etazhi/rules/podtyazhka.json → zamer_perezamer_s` (нет ключа или не число > 0 — 120). Не уложился — `subprocess.TimeoutExpired` → замер «устарел» с причиной."""
+    with contextlib.suppress(Exception):
+        v = float(json.loads(PODTYAZHKA_RULES.read_text(encoding='utf-8')).get('zamer_perezamer_s'))
+        if v > 0:
+            return v
+    return 120.0
+
+
 def _zamer_ustarel(pc: Path, prichina: str) -> None:
     """Замер наложения НЕ обновлён (поиск формы принят, а перемер по найденному положению не вышел): `overlay/zamer.json` = {'ustarel': True, 'prichina', 'plan_sha256' плана, как он сейчас}.
     Файлы наложения (`overlay.json`, `walls.csv`, кадр) остаются прежними — они от плана ДО подтяжки и положения; этот файл и `col['overlay']['ustarel']` говорят об этом всем, кто их читает
@@ -3120,10 +3129,7 @@ def nalozhenie_poisk(ctx, pc: Path, poisk: dict) -> str | None:
     """T-20261206-16 Д1: один замер — все его файлы. `overlay.png`, `ink.json`, `walls.csv` (классы стен, их читает В3) и `opus/overlay.json` приходят из ОДНОГО вызова `overlay_po_poisku.py`
     (один план — `plan-clean.json` после подтяжки, один выправленный лист, одна привязка `fit-g2.json`), переносятся все или ни один; в `overlay/zamer.json` и в `overlay.json['zamer']` — хеши плана,
     листа, привязки и `walls.csv` этого замера. Не вышло — `overlay/zamer.json` = «устарел» с причиной (файлы прежние).  → None (обновлено) или строка причины."""
-    why = _nalozhenie_poisk_telo(ctx, pc, poisk)
-    if why:
-        _zamer_ustarel(pc, why)
-    return why
+    return _perezamer(ctx, pc, poisk, False, 'после подтяжки, найденное положение')
 
 
 def nalozhenie_itoga(ctx, pc: Path, sheet, fit: dict) -> str | None:
@@ -3131,9 +3137,18 @@ def nalozhenie_itoga(ctx, pc: Path, sheet, fit: dict) -> str | None:
     состояния справедливо говорит «замер старше входа» (на переигровке 10 листов — у каждого такого листа; второй проход не мог судить первый план). Источник чиним тут: тот же один замер (`overlay_po_poisku.py`:
     план после подтяжки, лист, привязка итога `fit-ruki.json`/`fit.json`, без подгонки), та же перезапись всего комплекта целиком с хешами и печатью `sostoyanie`, что у принятого поиска формы.
     Файлы поиска (`poisk-formy/`) не создаются — загрузчик иначе счёл бы поиск принятым. Не вышло — `overlay/zamer.json` = «устарел» с причиной, файлы прежние. → None (обновлено) или строка причины."""
-    why = _nalozhenie_poisk_telo(ctx, pc, {'sheet2': str(sheet), 'fit_g2': fit}, bez_poiska=True)
+    return _perezamer(ctx, pc, {'sheet2': str(sheet), 'fit_g2': fit}, True, 'после подтяжки, привязка итога')
+
+
+def _perezamer(ctx, pc: Path, poisk: dict, bez_poiska: bool, kogda: str) -> str | None:
+    """Один перемер итога с ценой во времени (совет 269, условие В): секунды — в `ctx.shagi['perezamer_itoga']` (повторы суммируются, строка «время шагов») и в журнал; потолок — `_zamer_timeout()`;
+    не вышел или не уложился — `overlay/zamer.json` = «устарел» с причиной. → None (обновлено) или причина."""
+    t0 = time.time()
+    with zamer(ctx, 'perezamer_itoga'):
+        why = _nalozhenie_poisk_telo(ctx, pc, poisk, bez_poiska=bez_poiska)
     if why:
         _zamer_ustarel(pc, why)
+    log('перемер замера итога (%s): %.1f с, %s' % (kogda, time.time() - t0, 'не вышел: ' + why[:160] if why else 'обновлён'))
     return why
 
 
@@ -3156,12 +3171,35 @@ def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict, bez_poiska: bool = False)
         _atomic(fitj, json.dumps(poisk['fit_g2'], ensure_ascii=False, indent=1, default=float) + '\n')
         out = rab / 'nalozhenie'
         r = subprocess.run([ctx.py, '-B', '-I', str(HERE / 'overlay_po_poisku.py'), '--snap', str(ctx.vdir), '--plan', str(pc), '--sheet', str(sheet2), '--out', str(out),
-                            '--fit', str(fitj)], capture_output=True, text=True, timeout=900)
+                            '--fit', str(fitj)], capture_output=True, text=True, timeout=_zamer_timeout())
         if r.returncode != 0:
             return '%s: сбой rc=%d %s' % (gde, r.returncode, (r.stderr or r.stdout)[-200:].replace('\n', ' '))
         kol = json.loads(r.stdout.strip().splitlines()[-1])
         if kol.get('overlay_status') == 'не проверено':
             return '%s: не проверено (%s)' % (gde, kol.get('причина'))
+        # T-20261206-18-fix2 (совет 269, условие Б): печать — хеши ФАКТИЧЕСКИ использованных листа и привязки; они обязаны совпасть со входами, которые спросит загрузчик состояния
+        # (`SO.fit_itoga` — привязка итога; исходный лист покупателя `try_vtoroj_prohod._list_pokupatelya` либо выправленный `poisk-formy/list-poisk.png`). Не равны — замер НЕ пишется (файлы прежние,
+        # `overlay/zamer.json` = «устарел» с причиной): иначе загрузчик признал бы «по хешу» замер другой привязки или листа.
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import sostoyanie as SO  # noqa: E402  (T-20261206-15: единый загрузчик; печать — по ней он сверяет замер по хешу, не по времени)
+        list_zagr = None
+        if bez_poiska:
+            import try_vtoroj_prohod as _VT
+            list_zagr = _VT._list_pokupatelya(ctx)
+        Sz = SO.zagruzit(opus, list_ishodnyj=list_zagr)
+        if Sz.fit is None:
+            return '%s: у загрузчика нет привязки итога (overlay/fit-ruki.json, fit.json) — замер не к чему отнести' % gde
+        h_list = SO.hesh_lista(sheet2)
+        if Sz.list_hesh is None or h_list != Sz.list_hesh:
+            return '%s: лист замера (%s…) ≠ листу, который спросит загрузчик (%s…): %s' % (gde, h_list[:10], str(Sz.list_hesh)[:10],
+                                                                                    'исходный лист покупателя' if bez_poiska else 'выправленный лист поиска формы (поиск у загрузчика не принят?)')
+        h_fit = SO.hesh_privyazki(poisk['fit_g2'])
+        if bez_poiska and h_fit != Sz.fit_hesh:
+            return '%s: привязка замера (%s…) ≠ привязке итога у загрузчика (%s: %s…)' % (gde, h_fit[:10], Sz.fit_imya, str(Sz.fit_hesh)[:10])
+        pechat = {'plan': SO.hesh_plana(json.loads(pc.read_text(encoding='utf-8'))), 'list': h_list, 'fit': Sz.fit_hesh}      # fit — привязка итога, как её сверяет загрузчик
+        if not bez_poiska:
+            pechat['fit_zamera'] = h_fit                      # замер шёл по привязке выправленного листа (fit-g2.json) — рядом с привязкой итога
         perenos = ((out / 'overlay.png', ov / 'overlay.png', 'overlay.do-poiska.png'), (out / 'ink.json', ov / 'ink.json', 'ink.do-poiska.json'),
                    (out / 'walls.csv', ov / 'walls.csv', 'walls.do-poiska.csv'))
         for src, _dst, _old in perenos:                     # все или ни один: нет любого файла замера — прежние остаются целиком (не новый кадр при старом walls.csv)
@@ -3197,16 +3235,7 @@ def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict, bez_poiska: bool = False)
                  'fit_sha256': hashlib.sha256(fitj.read_bytes()).hexdigest(), 'walls_csv_sha256': hashlib.sha256((ov / 'walls.csv').read_bytes()).hexdigest(),
                  'ustarel': False, 'ot': ('привязка итога (fit-ruki/fit), поиск формы не принят, план после подтяжки' if bez_poiska else 'найденное положение (поиск формы), план после подтяжки')}
         _atomic(ov / 'zamer.json', json.dumps(zamer, ensure_ascii=False, indent=1) + '\n')
-        if str(HERE / 'etazhi') not in sys.path:
-            sys.path.append(str(HERE / 'etazhi'))
-        import sostoyanie as SO  # noqa: E402  (T-20261206-15: единый загрузчик; печать — по ней он сверяет замер по хешу, не по времени)
-        fit_itoga, _imya = SO.fit_itoga(opus)
-        list_pechati = sheet2
-        if bez_poiska:                                      # лист в печати — тот же файл, что даёт загрузчику вызывающий (`try_vtoroj_prohod._list_pokupatelya`): исходный лист покупателя
-            import try_vtoroj_prohod as _VT
-            list_pechati = _VT._list_pokupatelya(ctx)
-        pechat = SO.pechat(json.loads(pc.read_text(encoding='utf-8')), list_pechati, fit_itoga) if fit_itoga is not None else None      # нет привязки итога — печати нет (загрузчик решит по времени)
-        _atomic(oj, json.dumps(dict(kol, privyazka=('привязка итога (поиск формы не принят)' if bez_poiska else 'найденное положение (поиск формы)'), zamer=zamer, **({SO.PECHAT: pechat} if pechat else {})),
+        _atomic(oj, json.dumps(dict(kol, privyazka=('привязка итога (поиск формы не принят)' if bez_poiska else 'найденное положение (поиск формы)'), zamer=zamer, **{SO.PECHAT: pechat}),
                                ensure_ascii=False, indent=1, default=float) + '\n')   # последним: он — признак, что замер целиком обновлён
         return None
     except Exception as e:  # noqa: BLE001 — кадр и мерка только для глаза: сбой не валит задание
@@ -3311,7 +3340,10 @@ def _zamer_ot_plana(pc: Path, sha_now: str) -> bool:
         zm = (json.loads(oj.read_text(encoding='utf-8')) or {}).get('zamer') or {}
         if zm.get('plan_sha256'):
             return zm['plan_sha256'] == sha_now and zm.get('ustarel') is not True
-        return pc.stat().st_mtime <= oj.stat().st_mtime
+        if pc.stat().st_mtime <= oj.stat().st_mtime:
+            return True
+        do_pravil = pc.with_name('plan-clean.do-pravil.json')      # замер `collect` мерил план ДО правил: план теми же байтами (перезапись без изменений) — замер его, перемер не нужен (совет 269 п. 6)
+        return do_pravil.is_file() and do_pravil.read_bytes() == pc.read_bytes()
     except (OSError, ValueError, AttributeError):
         return True
 
@@ -3334,12 +3366,10 @@ def zamer_posle_okon(ctx, col: dict, pt: dict | None, ruki: dict | None) -> None
         else:
             fp = _fit_posle_pravok(col, ruki)
             sheet, fit, bez = Path(getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'), json.loads(fp.read_text(encoding='utf-8')), True
-        why = _nalozhenie_poisk_telo(ctx, pc, {'sheet2': str(sheet), 'fit_g2': fit}, bez_poiska=bez)
+        why = _perezamer(ctx, pc, {'sheet2': str(sheet), 'fit_g2': fit}, bez, 'после окон по ряду')
     except Exception as e:  # noqa: BLE001 — перемер только для проверок: сбой = «устарел»
         why = 'замер после окон не вышел: %s: %s' % (type(e).__name__, str(e)[:120])
-    if why:
         _zamer_ustarel(pc, why)
-    log('замер наложения после окон по ряду: %s' % (why or 'пересчитан по итоговому плану'))
     zamer_posle_podtyazhki(ctx, col, {'zamer': {'ok': why is None, 'prichina': why}, 'mesto': (pt or {}).get('mesto')})
 
 
