@@ -327,27 +327,47 @@ def install(opus: Path, run: Path, src: str = 'polnyj', *, start: dict | None = 
     читатель в это окно не найдёт папку. Восстановление — при СЛЕДУЮЩЕМ `install()` (он первым делом возвращает прежний итог, потом ставит новый). Обмен есть на ext4 pakardev (проверено ядром 7.0, ctypes `renameat2`).
     Ярлык листа в `<run>/table.tsv` — отдельный файл вне opus, меняется после обмена одним `os.replace` и повторяется при следующей установке (повтор безвреден)."""
     opus, run = Path(opus), Path(run)
+    itog: dict = {}
+
+    def napolnit(stage: Path, put: str) -> None:
+        itog.update(load(stage / src / ITOG))                  # читаем итог из копии — она снята ПОД замком и после подбора остатков (после обрыва запасного пути `opus` мог отсутствовать — Astra otvet-9)
+        _ustanovit_v_papke(stage, src)
+        _kontrol('ustanovleno-v-kopii')
+        _pasport_v_kopiyu(stage, put, start, snap, sheet, repo)
+        _kontrol('pasport-v-kopii')
+
+    def posle(fakt: str, put: str) -> None:
+        if start is not None and fakt != put:                   # проба обмена сказала одно, а вышло другое — паспорт нового итога поправить на факт
+            _pasport().ispravit_put(opus, fakt)
+        _put_table_verdict(run, itog['verdict'])
+
+    ustanovit_v_kopii(opus, napolnit, posle)
+    return itog
+
+
+def ustanovit_v_kopii(opus: Path, napolnit_fn, posle_fn=None) -> str:
+    """ОБЩИЙ УСТАНОВЩИК (T-20261206-19 ч.3, советник 271 п.2): ЛЮБАЯ запись в папку итога `opus` идёт через него — `install()` и замер места (T-21). Под `_zamok` (flock на `<opus>.lock`):
+    подбор остатков → копия `opus` рядом (`<opus>.ustanovka-<pid>`) → `napolnit_fn(stage, put)` (пишет ТОЛЬКО в копию; `put` — `obmen`|`zapasnoj`, каким путём встанет, по пробе) → обмен
+    (`renameat2` / запасной путь) → `posle_fn(fakt, put)` (по желанию; всё ещё под замком: файлы вне `opus`, поправка паспорта). → `fakt` (`obmen`|`zapasnoj`). Исключение в `napolnit_fn` — `opus` не тронут,
+    копия убирается. Прямых вызовов `_zamok`/`_podobrat_ostatki`/`_zamenit_papku`/`_obmen` снаружи этого модуля быть не должно (сторож-тест `test_no_direct_installers_outside_try_polnyj`):
+    без замка подбор остатков сносит копию ЖИВОГО другого установщика. Точки обрыва для испытаний — `_kontrol`: nachalo, kopiya, (то, что зовёт napolnit_fn), posle-obmena."""
+    opus = Path(opus)
     with _zamok(opus):
-        _podobrat_ostatki(opus)                                # СНАЧАЛА восстановление: после обрыва запасного пути `opus` может отсутствовать, а читать `itog` из него (Astra otvet-9)
-        itog = load(opus / src / ITOG)
+        _podobrat_ostatki(opus)                                # СНАЧАЛА восстановление: после обрыва запасного пути `opus` может отсутствовать
         stage = opus.with_name(f'{opus.name}{USTANOVKA}{os.getpid()}')
         try:
             _kontrol('nachalo')
             shutil.copytree(opus, stage, symlinks=True)
             _kontrol('kopiya')
-            _ustanovit_v_papke(stage, src)
-            _kontrol('ustanovleno-v-kopii')
             put = 'obmen' if _obmen_umeet(opus) else 'zapasnoj'
-            _pasport_v_kopiyu(stage, put, start, snap, sheet, repo)
-            _kontrol('pasport-v-kopii')
+            napolnit_fn(stage, put)
             fakt = _zamenit_papku(opus, stage)
             _kontrol('posle-obmena')
         finally:
             shutil.rmtree(stage, ignore_errors=True)            # до обмена — недособранная новая, после — прежняя
-        if start is not None and fakt != put:                   # проба обмена сказала одно, а вышло другое — паспорт нового итога поправить на факт
-            _pasport().ispravit_put(opus, fakt)
-        _put_table_verdict(run, itog['verdict'])
-    return itog
+        if posle_fn is not None:
+            posle_fn(fakt, put)
+    return fakt
 
 
 USTANOVKA = '.ustanovka-'                                      # `<opus>.ustanovka-<pid>` — временная папка рядом с opus (та же файловая система)
