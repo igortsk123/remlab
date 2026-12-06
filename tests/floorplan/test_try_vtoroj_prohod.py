@@ -3,7 +3,8 @@
 Что проверяется: выкл (умолчание, файл правил в репо) — шаг ничего не делает и не пишет, задание как было; хороший план и лист-3D не трогаются; нехороший — Claude получает лист и увеличение, СТАРОГО плана
 в сообщении нет; область: «не легло» — весь лист, иначе рамка плана +40 %; привязка из преобразования вырезки (туда-обратно сходится); новый план лучше (правило r4 говорит «да») — замена, следы
 первой сборки убраны в сторону (иначе резерв старого плана сломал бы повторную сборку); хуже / нет модуля правила / правило упало / Claude молчит / ответ не разобрался / схема не та / счёт упал /
-повторная сборка упала — остаётся первый план, ВСЁ вернулось (opus, out/, ярлык листа, ruki.json), задание не падает; потолок вызовов в сутки; стадии verify/redraw согласованы в воркере, контракте и миграции.
+повторная сборка упала — остаётся первый план, ВСЁ вернулось (opus, out/, ярлык листа, ruki.json), задание не падает; потолка вызовов в сутки нет (TG 3713), счёт — статистика по источнику;
+страховка подтяжки (T-20261206-22 Б): четыре сочетания «сырой / подтянутый» + подтяжка упала — показан тот комплект, по которому решили; стадии verify/redraw согласованы в воркере, контракте и миграции.
 Правило замены и мерка В3 — чужой модуль (`etazhi/zamena.py`, r4, T-20261205-28): здесь подставлен через `sys.modules['zamena']`."""
 import json
 import os
@@ -239,6 +240,7 @@ def test_repo_rules_file_is_on_and_has_files():
         assert (ROOT / f).is_file(), f
     assert r['model'] and r['effort'] and r['pole_dolya'] == 0.4 and r['ves_list_statusy'] == ['не легло']
     assert 'na_linii_min' not in r and 'na_linii_min' not in V.DEFAULTS            # своей мерки «на линии ≥ 0,8» нет: хороший — по В3 (zamena.ocenit); порогов правила замены тут нет — они в etazhi/zamena.json
+    assert r['podtyazhka_strahovka'] is False and V.DEFAULTS['podtyazhka_strahovka'] is False       # страховка подтяжки — выкл, включает директор (T-20261206-22 Б)
     assert r['podtyazhka_novogo'] is True and 'podtyazhka_posle' not in r       # точка подтяжки НОВОГО плана (T-30, до мерки и решения) ВКЛ с 06.12 (ADR-0536)
 
 
@@ -478,14 +480,41 @@ def test_list_3d_is_not_touched(fx):
     assert 'лист — 3D' in res['etazhi']['vtorojProhod']['pochemu']
 
 
-def test_daily_ceiling_stops_before_any_call(tmp_path):
+def test_no_daily_ceiling_31st_call_goes_through(tmp_path, monkeypatch):
+    """Решение владельца TG 3713 (06.12 12:44): потолка вызовов в сутки НЕТ. 30 вызовов за сутки уже записано — 31-й идёт; ключа в умолчаниях и в файле настроек нет; счёт остаётся (статистика)."""
+    zamena(monkeypatch, ok=True)
     fx = Fx(tmp_path, runs=True)
     for _ in range(30):
         V.zapisat_vyzov(fx.runs_base, 'J')
     assert V.sutki(fx.runs_base) == 30 and V.sutki(fx.runs_base, now=1e12) == 0       # старше суток не считаются
-    res = fx.go(r=dict(ON, max_v_sutki=30))
-    assert res is fx.res and fx.claude_calls == [] and res['etazhi']['vtorojProhod']['itog'] == 'ostavlen' and 'потолок' in res['etazhi']['vtorojProhod']['pochemu']
-    assert fx.stages == []
+    assert 'max_v_sutki' not in V.DEFAULTS and 'max_v_sutki' not in V.rules() and 'max_v_sutki' not in json.loads(V.RULES_PATH.read_text(encoding='utf-8'))[V.KEY]
+    res = fx.go()
+    assert len(fx.claude_calls) == 1 and res['etazhi']['vtorojProhod']['itog'] == 'zamenen' and 'потолок' not in res['etazhi']['vtorojProhod']['pochemu']
+    assert V.sutki(fx.runs_base) == 31                                                # 31-й вызов записан в статистику
+    for _ in range(100):
+        V.zapisat_vyzov(fx.runs_base, 'K')
+    fx2 = Fx(tmp_path / 'ещё', runs=True)
+    fx2.runs_base = fx.runs_base
+    fx2.ctx.runs_base = fx.runs_base
+    fx2.go()
+    assert len(fx2.claude_calls) == 1 and V.sutki(fx.runs_base) == 132                # и 132-й тоже
+
+
+def test_old_max_v_sutki_key_is_a_clear_error_with_reason_not_silent(tmp_path):
+    """Старый файл настроек с `max_v_sutki` — понятная ошибка «ключ снят решением владельца TG 3713», а не молчаливый пропуск; шаг при этом не применяется и Claude не зовётся."""
+    p = tmp_path / 'r.json'
+    p.write_text(json.dumps({'vtoroj_prohod': dict(V.DEFAULTS, enabled=True, max_v_sutki=30)}), encoding='utf-8')
+    r = V.rules(p)
+    assert len(r[V.OSHIBKI]) == 1 and r[V.OSHIBKI][0].startswith('ключ «max_v_sutki»: ключ снят решением владельца TG 3713') and 'удалите ключ' in r[V.OSHIBKI][0]
+    assert not V.vklyucheno(r) and 'max_v_sutki' not in {k for k in r if k != V.OSHIBKI}
+    with pytest.raises(V.NastroikiError) as e:
+        V.rules(p, strogo=True)
+    assert 'max_v_sutki' in str(e.value) and 'TG 3713' in str(e.value)
+    fx = Fx(tmp_path / 'z', runs=True)
+    before = fx.state()
+    res = fx.go(r=r)
+    blk = res['etazhi']['vtorojProhod']
+    assert blk['itog'] == 'nastroiki_oshibka' and 'max_v_sutki' in blk['pochemu'] and 'TG 3713' in blk['pochemu'] and fx.claude_calls == [] and fx.state() == before
 
 
 # ── второй проход: вход Claude ────────────────────────────────────────────────────────────────────────────────────
