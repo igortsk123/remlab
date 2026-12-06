@@ -150,7 +150,8 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
             mera(itog_plan)                               # выбранный план ещё не мерили (например, итог совпал по значению, но не по объекту) — мерим: исключение = отказ
         src = zamer[vybran]['out']
         _zhurnal(opus, zh)
-        inf(opus, Path(ctx.run), src=src)                 # выбранный план и ЕГО наложение — на место раннера
+        import try_polnyj as TP
+        inf(opus, Path(ctx.run), src=src, **TP.pasport_kw(ctx))      # выбранный план и ЕГО наложение — на место раннера; паспорт нового итога (T-18-pasport) — иначе установка его убирает
         vyhod_sha = hashlib.sha256(json.dumps(itog_plan, ensure_ascii=False).encode('utf-8')).hexdigest()
         # Явная передача: сборка идёт от копий do-pravil/do-ruki и перепишет plan-clean.json, поэтому `podtyazhka_sten` получает выбранный план как СВОЙ выход (а не молчит)
         setattr(ctx, 'podtyazhka_gotovaya', {'plan': itog_plan, 'zh': _load(zp), 'zashchita': {k: zh.get(k) for k in ('reshenie', 'prichina', 'vernuto') if k in zh}})

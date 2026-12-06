@@ -548,7 +548,16 @@ def _snyat_start(gde: str) -> dict | None:
         return None
 
 
-START_FAJL = 'pasport-start.json'                              # `<workdir>/pasport-start.json` — снимок старта задания, общий для его фаз (процессов): {job_id, zapisano, start | None, net_snimka, prichina}
+def pasport_kw(ctx) -> dict:
+    """Что передать в `install(...)`, чтобы у нового итога БЫЛ паспорт (T-18-pasport): `start/snap/sheet` — как в `step`. Снимка старта нет (хука не было, тест) — `{}`: паспорта и так нет, как раньше.
+    Без `start` установка УБИРАЕТ паспорт итога — поэтому каждая установка после первой (второй проход, подтяжка нового плана) обязана передавать это."""
+    start = _START_ZADANIYA
+    if start is None:
+        return {}
+    return {'start': start, 'snap': getattr(ctx, 'snap', None), 'sheet': getattr(ctx, 'sheet', None)}
+
+
+START_FAJL = 'pasport-start.json'                             # `<workdir>/pasport-start.json` — снимок старта задания, общий для его фаз (процессов): {job_id, zapisano, start | None, net_snimka, prichina}
 
 
 def start_zadaniya(gde: str = 'try_etazhi.run_job', workdir=None, phase: str | None = None, job_id: str | None = None) -> None:
