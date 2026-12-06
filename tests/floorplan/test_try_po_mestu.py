@@ -32,6 +32,7 @@ def _measure_once(plan_path, sheet, out, cfg):
 '''
 FIT = {'shift_px': [1, 2], 'scale_px_per_unit_cm': 0.5}
 col_do = {'verdict': 'звонок Нал', 'guard': {'исход': 'на правку'}, 'overlay': {'overlay_status': 'не легло'}, 'plan': 'p.json', 'fit': None}
+ZAMER_OT = 'план ДО подтяжки (под него искали место); не замер итоговых стен'                  # пометка замера «до подтяжки» (T-20261206-16 Д3)
 PT = {'stroka': '', 'svodka': {}, 'mesto': {'plan': '/net/plan.json', 'sheet2': '/net/list.png', 'fit': FIT}}
 
 
@@ -206,7 +207,8 @@ def test_vkl_s_poiskom_zamenyaet_ocenku_mesta(tmp_path, monkeypatch):
     col = json.loads(json.dumps(col_do))
     te.proverki_po_mestu(SimpleNamespace(shagi={}, vdir=tmp_path), col, PT, switch=_vkl(tmp_path))
     assert zvali == [('/net/plan.json', '/net/list.png', FIT)]
-    assert col == dict(col_do, verdict='проверено', guard={'исход': 'готово'}, overlay={'overlay_status': 'легло'})
+    assert col == dict(col_do, verdict='проверено', guard={'исход': 'готово'}, overlay_do_podtyazhki=dict(novoe['overlay'], zamer_ot=ZAMER_OT))      # Д3: `overlay` — как был
+    assert col['overlay'] == col_do['overlay']
     assert te.human_guard(col['verdict'], col['guard'])['state'] == 'ready' and te.human_guard(col_do['verdict'], col_do['guard'])['state'] == 'fix'
 
 
@@ -274,7 +276,7 @@ def test_ne_leglo_po_mestu_verdikt_pervogo_prohoda(tmp_path, monkeypatch, status
     col = json.loads(json.dumps(col_do))
     te.proverki_po_mestu(SimpleNamespace(shagi={}, vdir=tmp_path), col, PT, switch=_vkl(tmp_path))
     assert tp.mesto_podtverzhdeno(novoe['overlay']) is verim
-    assert col == (dict(col_do, verdict='проверено', guard={'исход': 'готово'}, overlay={'overlay_status': status}) if verim else col_do), zhurnal
+    assert col == (dict(col_do, verdict='проверено', guard={'исход': 'готово'}, overlay_do_podtyazhki=dict(novoe['overlay'], zamer_ot=ZAMER_OT)) if verim else col_do), zhurnal
     assert len([s for s in zhurnal if 'приёмка поиска формы' in s]) == (0 if verim else 1), zhurnal
 
 

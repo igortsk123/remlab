@@ -3046,7 +3046,8 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
             log('подтяжка стен: %s' % (why or 'кадр наложения, мерки и статус пересчитаны по найденному положению'))
         mesto = {}
         if poisk:                                           # для `proverki_po_mestu`: план ДО подтяжки (под него искали место), выправленный лист и привязка
-            mesto = {'mesto': {'plan': str(bak if plan2 is not plan else pc), 'sheet2': str(poisk.get('sheet2') or ''), 'fit': poisk.get('fit_g2')}}
+            mesto = {'mesto': {'plan': str(bak if plan2 is not plan else pc), 'sheet2': str(poisk.get('sheet2') or ''), 'fit': poisk.get('fit_g2')},
+                     'zamer': {'ok': why is None, 'prichina': why}}         # перемер итоговых стен по найденному положению: вышел или нет (T-20261206-16, `zamer_posle_podtyazhki`)
         return {'stroka': stroka, 'svodka': zh['svodka'], **mesto}
     except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
         if type(e).__name__ == 'TolkoSalad':           # отказ сторожа пачки в дочернем процессе — не «шаг не вышел»
@@ -3071,11 +3072,31 @@ def _podtyazhka_gotovaya(v: dict, gotov: dict) -> dict:
     return {'stroka': zh.get('stroka') or '', 'svodka': zh.get('svodka') or {}}
 
 
+def _zamer_ustarel(pc: Path, prichina: str) -> None:
+    """Замер наложения НЕ обновлён (поиск формы принят, а перемер по найденному положению не вышел): `overlay/zamer.json` = {'ustarel': True, 'prichina', 'plan_sha256' плана, как он сейчас}.
+    Файлы наложения (`overlay.json`, `walls.csv`, кадр) остаются прежними — они от плана ДО подтяжки и положения; этот файл и `col['overlay']['ustarel']` говорят об этом всем, кто их читает
+    (В3, кадр, загрузчик состояния). Свой сбой записи — молча (замер и так не обновлён)."""
+    with contextlib.suppress(Exception):
+        ov = pc.parent / 'overlay'
+        if ov.is_dir():
+            _atomic(ov / 'zamer.json', json.dumps({'ustarel': True, 'prichina': prichina, 'plan_sha256': hashlib.sha256(pc.read_bytes()).hexdigest()}, ensure_ascii=False, indent=1) + '\n')
+
+
 def nalozhenie_poisk(ctx, pc: Path, poisk: dict) -> str | None:
+    """T-20261206-16 Д1: один замер — все его файлы. `overlay.png`, `ink.json`, `walls.csv` (классы стен, их читает В3) и `opus/overlay.json` приходят из ОДНОГО вызова `overlay_po_poisku.py`
+    (один план — `plan-clean.json` после подтяжки, один выправленный лист, одна привязка `fit-g2.json`), переносятся все или ни один; в `overlay/zamer.json` и в `overlay.json['zamer']` — хеши плана,
+    листа, привязки и `walls.csv` этого замера. Не вышло — `overlay/zamer.json` = «устарел» с причиной (файлы прежние).  → None (обновлено) или строка причины."""
+    why = _nalozhenie_poisk_telo(ctx, pc, poisk)
+    if why:
+        _zamer_ustarel(pc, why)
+    return why
+
+
+def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict) -> str | None:
     """Кадр наложения `opus/overlay/overlay.png`, мерки `overlay/ink.json` и статус `opus/overlay.json` — по НАЙДЕННОМУ положению (поиск формы принят), а не по `fit.json`
     (T-20261202-6, дефект ч. 1, директор 08:58: у живого jOoZApvWoNh6i4wzmES2wA шапка «привязка fit», масштаб 1.516, проценты и «покрыто» — по старой привязке, хотя сайт и шаг 1 шли по `fit-poisk.json`).
     Считает `overlay_po_poisku.py` (`overlay_status`/`vetka_fit` снимка, привязка выправленного листа без подгонки) по плану ПОСЛЕ подтяжки (`pc`) и листу, выправленному найденной
-    гомографией (`poisk['sheet2']`). Прежние файлы — рядом с суффиксом `.do-poiska` (один раз). fit.json/fit-ruki.json/walls.csv не трогаются.
+    гомографией (`poisk['sheet2']`). Прежние файлы — рядом с суффиксом `.do-poiska` (один раз). fit.json/fit-ruki.json не трогаются; `walls.csv` — переписывается тем же замером (T-20261206-16 Д1, прежний — `walls.do-poiska.csv`).
     → None (обновлено) или строка причины (файлы прежние)."""
     try:
         opus = pc.parent
@@ -3095,9 +3116,12 @@ def nalozhenie_poisk(ctx, pc: Path, poisk: dict) -> str | None:
         kol = json.loads(r.stdout.strip().splitlines()[-1])
         if kol.get('overlay_status') == 'не проверено':
             return 'наложение по найденному положению: не проверено (%s)' % kol.get('причина')
-        for src, dst, old in ((out / 'overlay.png', ov / 'overlay.png', 'overlay.do-poiska.png'), (out / 'ink.json', ov / 'ink.json', 'ink.do-poiska.json')):
-            if not src.is_file():
+        perenos = ((out / 'overlay.png', ov / 'overlay.png', 'overlay.do-poiska.png'), (out / 'ink.json', ov / 'ink.json', 'ink.do-poiska.json'),
+                   (out / 'walls.csv', ov / 'walls.csv', 'walls.do-poiska.csv'))
+        for src, _dst, _old in perenos:                     # все или ни один: нет любого файла замера — прежние остаются целиком (не новый кадр при старом walls.csv)
+            if not src.is_file() or not src.stat().st_size:
                 return 'наложение по найденному положению: нет %s' % src.name
+        for src, dst, old in perenos:
             if dst.is_file() and not (ov / old).is_file():
                 shutil.copy2(dst, ov / old)
             tmp = dst.with_name('.' + dst.name + '.tmp')
@@ -3121,7 +3145,16 @@ def nalozhenie_poisk(ctx, pc: Path, poisk: dict) -> str | None:
         oj = opus / 'overlay.json'
         if oj.is_file() and not (opus / 'overlay.do-poiska.json').is_file():
             shutil.copy2(oj, opus / 'overlay.do-poiska.json')
-        _atomic(oj, json.dumps(dict(kol, privyazka='найденное положение (поиск формы)'), ensure_ascii=False, indent=1, default=float) + '\n')
+        zamer = {'plan': pc.name, 'plan_sha256': hashlib.sha256(pc.read_bytes()).hexdigest(), 'sheet': sheet2.name, 'sheet_sha256': hashlib.sha256(sheet2.read_bytes()).hexdigest(),
+                 'fit_sha256': hashlib.sha256(fitj.read_bytes()).hexdigest(), 'walls_csv_sha256': hashlib.sha256((ov / 'walls.csv').read_bytes()).hexdigest(),
+                 'ustarel': False, 'ot': 'найденное положение (поиск формы), план после подтяжки'}
+        _atomic(ov / 'zamer.json', json.dumps(zamer, ensure_ascii=False, indent=1) + '\n')
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import sostoyanie as SO  # noqa: E402  (T-20261206-15: единый загрузчик; печать — по ней он сверяет замер по хешу, не по времени)
+        fit_itoga, _imya = SO.fit_itoga(opus)
+        pechat = SO.pechat(json.loads(pc.read_text(encoding='utf-8')), sheet2, fit_itoga) if fit_itoga is not None else None      # нет привязки итога — печати нет (загрузчик решит по времени)
+        _atomic(oj, json.dumps(dict(kol, privyazka='найденное положение (поиск формы)', zamer=zamer, **({SO.PECHAT: pechat} if pechat else {})), ensure_ascii=False, indent=1, default=float) + '\n')   # последним: он — признак, что замер целиком обновлён
         return None
     except Exception as e:  # noqa: BLE001 — кадр и мерка только для глаза: сбой не валит задание
         return 'наложение по найденному положению: %s: %s' % (type(e).__name__, str(e)[:160])
@@ -3153,7 +3186,8 @@ def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = Non
     """T-20261204-68 Б2 (совет 230): все проверки, зависящие от места, читают статус той привязки, по которой показан план. Только при принятом поиске формы
     (`pt['mesto']` из `podtyazhka_sten`): сторож («Нал», ворота П1–П3, «Ст», флажок площади — `try_polnyj.po_mestu`, план тот же, что в первый раз) повторяется по найденному
     положению: мерится план до подтяжки, под который искали место, и **только если по нему «легло»** (`try_polnyj.mesto_podtverzhdeno`, T-20261205-01; иначе остаётся вердикт первого прохода)
-    `col['guard']`, `col['overlay']`, `col['verdict']` заменяются — их берут `human_guard` и `celostnost_plana`. Шаги не переставлены. Выключатель
+    `col['guard']`, `col['verdict']` заменяются — их берёт `human_guard`; замер места ДО подтяжки кладётся отдельно в `col['overlay_do_podtyazhki']` (с пометкой), а `col['overlay']` — замер
+    ИТОГОВЫХ стен — ставит `zamer_posle_podtyazhki` (T-20261206-16 Д3: раньше этот замер подменял `col['overlay']`, и В3/целостность судили итог по плану до подтяжки). Шаги не переставлены. Выключатель
     `try-po-mestu.json#po_mestu.enabled` ВЫКЛ или поиска нет — ничего не читает, не пишет и `col` не трогает. Любой сбой — строка в журнал, проверки первого прохода остаются.
     Модули проверок в снимке не те, что в репо (`try_polnyj.snimok_ne_repo`, совет 237 § 3) — СТОП строкой в журнал: повтор не делается, а не считается старым кодом."""
     mesto = (pt or {}).get('mesto')
@@ -3175,9 +3209,37 @@ def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = Non
             return
         log('проверки по найденному положению: место «%s» → «%s», ярлык «%s» → «%s»' % (
             (col.get('overlay') or {}).get('overlay_status'), r['overlay'].get('overlay_status'), col.get('verdict'), r['verdict']))
-        col.update(guard=r['guard'], overlay=r['overlay'], verdict=r['verdict'])
+        col.update(guard=r['guard'], verdict=r['verdict'],
+                   overlay_do_podtyazhki=dict(r['overlay'], zamer_ot='план ДО подтяжки (под него искали место); не замер итоговых стен'))   # `col['overlay']` не трогаем (T-20261206-16 Д3)
     except Exception as e:  # noqa: BLE001 — повтор проверок не роняет задание
         log('проверки по найденному положению: сбой %s: %s — остаются прежние' % (type(e).__name__, str(e)[:160]))
+
+
+def zamer_posle_podtyazhki(ctx, col: dict, pt: dict | None) -> None:
+    """T-20261206-16 Д3: `col['overlay']` — только замер ИТОГОВЫХ стен (план после подтяжки). Поиск формы принят и `nalozhenie_poisk` перемерил (план после подтяжки, выправленный лист, привязка найденного
+    положения; `opus/overlay.json` и `overlay/walls.csv` — из одного вызова, с хешами в `overlay.json['zamer']`) → `col['overlay']` = этот замер, если хеш плана и `walls.csv` в нём совпадают с тем,
+    что на диске. Не вышло или хеши разошлись → `col['overlay']` остаётся прежним, но с `ustarel: True` и `ustarel_prichina` (не «не проверено»: решение В3/замены за него не меняется молча);
+    замер места ДО подтяжки — в `col['overlay_do_podtyazhki']` (`proverki_po_mestu`). Поиска нет — ничего не трогает (замер, как раньше, от `collect`)."""
+    z = (pt or {}).get('zamer')
+    if not z:
+        return
+    prichina = z.get('prichina') or 'перемер не вышел'
+    try:
+        if z.get('ok'):
+            opus = Path(col['plan']).parent
+            ov = json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))
+            zm = ov.get('zamer') or {}
+            sha_plana = hashlib.sha256(Path(col['plan']).read_bytes()).hexdigest()
+            sha_sten = hashlib.sha256((opus / 'overlay' / 'walls.csv').read_bytes()).hexdigest()
+            if zm.get('plan_sha256') == sha_plana and zm.get('walls_csv_sha256') == sha_sten:
+                col['overlay'] = ov
+                log('замер наложения: итоговые стены (план после подтяжки, найденное положение) — статус «%s», walls.csv и overlay.json от одного замера' % ov.get('overlay_status'))
+                return
+            prichina = 'замер от другого плана или walls.csv изменён после замера (хеш плана %s…, в замере %s…)' % (sha_plana[:8], str(zm.get('plan_sha256'))[:8])
+    except Exception as e:  # noqa: BLE001 — замер для проверок: сбой = «устарел», задание не роняем
+        prichina = 'замер не прочитан: %s: %s' % (type(e).__name__, str(e)[:120])
+    col['overlay'] = dict(col.get('overlay') or {}, ustarel=True, ustarel_prichina=prichina)
+    log('замер наложения УСТАРЕЛ (%s): overlay.json и walls.csv — от плана до подтяжки; в проверках помечено' % prichina)
 
 
 def izgib_lista_pole(pt: dict | None) -> dict | None:
@@ -3227,6 +3289,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     with zamer(ctx, 'podtyazhka'):
         pt = podtyazhka_sten(ctx, col, ruki, **kw)      # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям); поиск формы — свой замер внутри
     proverki_po_mestu(ctx, col, pt, **kw)               # поиск принят — проверки, зависящие от места, заново по найденному положению (Б2; выключатель try-po-mestu.json ВЫКЛ)
+    zamer_posle_podtyazhki(ctx, col, pt)                # col['overlay'] — замер итоговых стен после подтяжки (или помечен устаревшим); до подтяжки — col['overlay_do_podtyazhki'] (Д3)
     with zamer(ctx, 'okna_po_ryadu'):
         okna_po_ryadu(ctx, col, ruki, **kw)             # ширины окон к типовым, края ≤ 15 см от листа (T-20261203-14m; выключатель rules/okna_tipovye.json)
     with zamer(ctx, 'perehodnik'):

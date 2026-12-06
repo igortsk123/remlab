@@ -1,0 +1,207 @@
+"""T-20261206-16 (дыры Д1 и Д3 в сборке /try, уборка; разрешение владельца TG 3663 ❓2).
+
+Д1 — после принятого поиска формы `nalozhenie_poisk` обновлял `overlay.png`, `ink.json`, `overlay.json`, а `overlay/walls.csv` (его читает В3: классы стен) оставался от замера ДО поиска и подтяжки
+(живой kazan-14137580: walls.csv 06:49, overlay.json 09:36; w3 «доля на чернилах» 0.078 против нынешних ~1.0). Теперь все четыре файла — из одного вызова `overlay_po_poisku` (один план, один лист,
+одна привязка), с хешами в `overlay.json['zamer']` и `overlay/zamer.json`; не вышло — замер помечен устаревшим, файлы прежние.
+Д3 — `proverki_po_mestu` меряет план ДО подтяжки и подменяла им `col['overlay']`, по которому В3 и целостность судили итоговые стены. Теперь замер до подтяжки — `col['overlay_do_podtyazhki']`
+(с пометкой), а `col['overlay']` ставит `zamer_posle_podtyazhki`: замер итоговых стен после подтяжки (или помеченный `ustarel`).
+
+Папки — настоящие итоги T-20261206-12 (`fixtures/zamer_poisk/<лист>`: kazan-14137580, ramenskoe-14604549): план после и до подтяжки, выправленный лист, привязка найденного положения, прежний walls.csv и
+overlay.json. `overlay_po_poisku`, `vetka_fit`, `overlay_status` — настоящие (из репо, как в снимке); подменён только стык со снимком воронки в `try_polnyj.po_mestu` (в нём тот же `overlay_po_poisku.kolonka`,
+здесь он зовётся напрямую по плану до подтяжки). Каждый тест красный до правки: прежний walls.csv не равен замеру итога; col['overlay'] = замеру до подтяжки."""
+import csv
+import hashlib
+import json
+import shutil
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
+sys.path.append(str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import overlay_po_poisku as OP  # noqa: E402
+import try_etazhi as TE  # noqa: E402
+import try_polnyj as TP  # noqa: E402
+
+SNAP = ROOT / 'tools' / 'floorplan' / 'etazhi' / 'steny' / 'work'          # в репо overlay_status.py и vetka_fit.py лежат рядом — как в снимке
+FIX = Path(__file__).resolve().parent / 'fixtures' / 'zamer_poisk'
+LISTY = ['kazan-14137580', 'ramenskoe-14604549']
+OT = 'план ДО подтяжки (под него искали место); не замер итоговых стен'
+
+
+class Ctx:
+    py = sys.executable
+    vdir = SNAP
+
+
+def sha(p) -> str:
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def papka(tmp_path: Path, name: str):
+    """`opus` как после шага подтяжки, ДО `nalozhenie_poisk`: прежние overlay.json (замер до поиска) и overlay/walls.csv. → (opus, poisk, старый walls.csv байтами, старый overlay.json текстом)."""
+    opus = tmp_path / 'opus'
+    shutil.copytree(FIX / name, opus, ignore=shutil.ignore_patterns('overlay.do-poiska.json'))
+    staryj = (FIX / name / 'overlay.do-poiska.json').read_text(encoding='utf-8')
+    (opus / 'overlay.json').write_text(staryj, encoding='utf-8')
+    poisk = {'sheet2': str(opus / 'poisk-formy' / 'list-poisk.png'), 'fit_g2': json.loads((opus / 'poisk-formy' / 'fit-g2.json').read_text(encoding='utf-8'))}
+    return opus, poisk, (opus / 'overlay' / 'walls.csv').read_bytes(), staryj
+
+
+def ids_csv(p: Path) -> set:
+    return {r['стена'] for r in csv.DictReader(p.open(encoding='utf-8')) if r.get('длина_px')}
+
+
+def ids_plana(p: Path) -> set:
+    return {w['id'] for lv in json.loads(p.read_text(encoding='utf-8'))['levels'] for w in lv['walls']}
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_d1_walls_csv_i_overlay_json_ot_odnogo_zamera(tmp_path, name):
+    opus, poisk, walls_do, _ = papka(tmp_path, name)
+    pc = opus / 'plan-clean.json'
+    assert TE.nalozhenie_poisk(Ctx, pc, poisk) is None
+    ov = json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))
+    wcsv = opus / 'overlay' / 'walls.csv'
+    nezav = OP.kolonka(str(SNAP), str(pc), poisk['sheet2'], str(tmp_path / 'nezavisimo'), poisk['fit_g2'])          # тот же план, лист и привязка — отдельный вызов
+    assert wcsv.read_bytes() == (tmp_path / 'nezavisimo' / 'walls.csv').read_bytes() != walls_do, 'walls.csv — от замера итога, не прежний'
+    assert {k: v for k, v in ov.items() if k not in ('privyazka', 'zamer', 'sostoyanie')} == nezav, 'overlay.json — тот же замер'
+    assert ids_csv(wcsv) == ids_plana(pc), 'стены walls.csv — стены плана после подтяжки'
+    z = ov['zamer']
+    assert z['ustarel'] is False and z['plan_sha256'] == sha(pc) and z['walls_csv_sha256'] == sha(wcsv) and z['fit_sha256'] == sha(opus / 'poisk-formy' / 'fit-g2.json')
+    assert z['sheet_sha256'] == sha(poisk['sheet2']) and json.loads((opus / 'overlay' / 'zamer.json').read_text(encoding='utf-8')) == z, 'хеши — и в overlay.json, и в zamer.json'
+    assert (opus / 'overlay' / 'walls.do-poiska.csv').read_bytes() == walls_do, 'прежний walls.csv — рядом с суффиксом .do-poiska'
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_d1_pechat_sostoyanie_i_zagruzchik_t15(tmp_path, name):
+    """Писатель замера кладёт в overlay.json печать `sostoyanie` (T-15): загрузчик признаёт замер по хешу; план изменился — «не измерено» с причиной, не ноль."""
+    import sostoyanie as SO
+    opus, poisk, _, _ = papka(tmp_path, name)
+    pc = opus / 'plan-clean.json'
+    assert TE.nalozhenie_poisk(Ctx, pc, poisk) is None
+    ov = json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))
+    fit, _imya = SO.fit_itoga(opus)
+    assert ov[SO.PECHAT] == SO.pechat(json.loads(pc.read_text(encoding='utf-8')), opus / 'poisk-formy' / 'list-poisk.png', fit)
+    S = SO.zagruzit(opus)
+    assert S.zamer.izmereno and S.zamer.osnovanie == 'hesh', S.zamer.prichina
+    assert len(S.zamer.steny) == len(ids_plana(pc)), 'walls.csv — стены плана после подтяжки'
+    pc.write_text(pc.read_text(encoding='utf-8').replace('"walls"', '"walls" ', 1), encoding='utf-8')     # план «другой» по хешу (канон JSON тот же — меняем содержимое)
+    plan = json.loads(pc.read_text(encoding='utf-8'))
+    plan['levels'][0]['walls'][0]['id'] = 'чужая'
+    pc.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and Z.prichina and Z.overlay is None
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_d1_prezhnij_walls_csv_ne_ot_plana_posle_podtyazhki(tmp_path, name):
+    """Дефект до правки, на настоящей папке: walls.csv от замера до поиска не совпадает с замером итога — классы стен (вход В3) врали."""
+    opus, poisk, walls_do, _ = papka(tmp_path, name)
+    nezav = OP.kolonka(str(SNAP), str(opus / 'plan-clean.json'), poisk['sheet2'], str(tmp_path / 'nezavisimo'), poisk['fit_g2'])
+    assert nezav['overlay_status']
+    assert walls_do != (tmp_path / 'nezavisimo' / 'walls.csv').read_bytes()
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_d1_povtor_sborki_prezhnie_ostayutsya_pervymi(tmp_path, name):
+    opus, poisk, walls_do, _ = papka(tmp_path, name)
+    pc = opus / 'plan-clean.json'
+    assert TE.nalozhenie_poisk(Ctx, pc, poisk) is None and TE.nalozhenie_poisk(Ctx, pc, poisk) is None
+    assert (opus / 'overlay' / 'walls.do-poiska.csv').read_bytes() == walls_do, 'второй проход не затирает самый первый walls.csv'
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_d1_poisk_bez_privyazki_ili_zamer_ne_vyshel_nichego_ne_trogaem(tmp_path, name):
+    """−контроль: перемер невозможен (нет привязки найденного положения) — walls.csv, overlay.json, ink.json побайтно прежние, нет walls.do-poiska.csv; zamer.json = «устарел» с хешем плана."""
+    opus, poisk, walls_do, staryj = papka(tmp_path, name)
+    pc = opus / 'plan-clean.json'
+    (opus / 'overlay' / 'ink.json').write_text('{"staroe": 1}', encoding='utf-8')
+    why = TE.nalozhenie_poisk(Ctx, pc, {'sheet2': poisk['sheet2'], 'fit_g2': None})
+    assert why and 'нет выправленного листа или привязки' in why
+    assert (opus / 'overlay' / 'walls.csv').read_bytes() == walls_do and (opus / 'overlay.json').read_text(encoding='utf-8') == staryj
+    assert (opus / 'overlay' / 'ink.json').read_text(encoding='utf-8') == '{"staroe": 1}' and not (opus / 'overlay' / 'walls.do-poiska.csv').exists()
+    z = json.loads((opus / 'overlay' / 'zamer.json').read_text(encoding='utf-8'))
+    assert z == {'ustarel': True, 'prichina': why, 'plan_sha256': sha(pc)}
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_d1_zamer_ne_proveren_vse_ili_nichego(tmp_path, name):
+    """−контроль: лист без чернил → замер «не проверено»: ничего из файлов наложения не заменено (ни кадр, ни walls.csv, ни overlay.json), замер помечен устаревшим."""
+    import cv2
+    import numpy as np
+    opus, poisk, walls_do, staryj = papka(tmp_path, name)
+    pc = opus / 'plan-clean.json'
+    pust = tmp_path / 'pusto.png'
+    cv2.imwrite(str(pust), np.full((600, 800, 3), 255, np.uint8))
+    why = TE.nalozhenie_poisk(Ctx, pc, dict(poisk, sheet2=str(pust)))
+    assert why and 'не проверено' in why, why
+    assert (opus / 'overlay' / 'walls.csv').read_bytes() == walls_do and (opus / 'overlay.json').read_text(encoding='utf-8') == staryj
+    assert json.loads((opus / 'overlay' / 'zamer.json').read_text(encoding='utf-8'))['ustarel'] is True
+
+
+def _po_mestu_do_podtyazhki(tmp_path, monkeypatch, opus, poisk, name):
+    """`proverki_po_mestu` с настоящим замером плана ДО подтяжки (тот же `overlay_po_poisku.kolonka`, что внутри `try_polnyj.po_mestu`) → (col после, замер до подтяжки)."""
+    plan_do = opus / 'plan-clean.do-podtyazhki.json'
+    kol_do = OP.kolonka(str(SNAP), str(plan_do), poisk['sheet2'], str(tmp_path / 'do'), poisk['fit_g2'])
+    monkeypatch.setattr(TP, 'po_mestu', lambda ctx, plan, sheet2, fit: {'verdict': 'проверено', 'guard': {'исход': 'готово'}, 'overlay': kol_do, 'do': {}})
+    monkeypatch.setattr(TP, 'snimok_ne_repo', lambda vdir: [])
+    sw = tmp_path / 'try-po-mestu.json'
+    sw.write_text(json.dumps({'po_mestu': {'enabled': True}}), encoding='utf-8')
+    col = {'plan': opus / 'plan-clean.json', 'guard': {'исход': 'на правку'}, 'verdict': 'звонок Нал', 'fit': None,
+           'overlay': json.loads((FIX / name / 'overlay.do-poiska.json').read_text(encoding='utf-8'))}
+    pt = {'stroka': '', 'svodka': {}, 'mesto': {'plan': str(plan_do), 'sheet2': poisk['sheet2'], 'fit': poisk['fit_g2']}}
+    return col, pt, kol_do, sw
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_d3_col_overlay_tolko_zamer_itogovyh_sten_do_podtyazhki_otdelno(tmp_path, monkeypatch, name):
+    opus, poisk, _, _ = papka(tmp_path, name)
+    pc = opus / 'plan-clean.json'
+    col, pt, kol_do, sw = _po_mestu_do_podtyazhki(tmp_path, monkeypatch, opus, poisk, name)
+    pt['zamer'] = {'ok': TE.nalozhenie_poisk(Ctx, pc, poisk) is None, 'prichina': None}
+    assert pt['zamer']['ok']
+    TE.proverki_po_mestu(SimpleNamespace(shagi={}, vdir=tmp_path), col, pt, switch=sw)
+    assert col['overlay_do_podtyazhki'] == dict(kol_do, zamer_ot=OT)                         # место ДО подтяжки — отдельно и с пометкой
+    assert col['overlay'] != dict(kol_do, zamer_ot=OT) and 'zamer_ot' not in col['overlay']                  # `overlay` проверками до подтяжки не подменён
+    TE.zamer_posle_podtyazhki(SimpleNamespace(opus=opus), col, pt)
+    post = json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))
+    assert col['overlay'] == post and col['overlay']['zamer']['plan_sha256'] == sha(pc) and 'ustarel' not in col['overlay']       # В3-вход = замер после подтяжки
+    assert {k: v for k, v in post.items() if k not in ('privyazka', 'zamer', 'sostoyanie')} != kol_do, 'замер итога и замер до подтяжки — разные числа'
+    assert col['overlay_do_podtyazhki']['overlay_status'] == kol_do['overlay_status']
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_d3_hesh_plana_razoshelsya_zamer_pomechen_ustarevshim(tmp_path, monkeypatch, name):
+    """−контроль: план изменился после замера (хеш не тот) — `col['overlay']` не выдаётся за замер итога: прежний с `ustarel` и причиной."""
+    opus, poisk, _, staryj = papka(tmp_path, name)
+    pc = opus / 'plan-clean.json'
+    assert TE.nalozhenie_poisk(Ctx, pc, poisk) is None
+    pc.write_text(pc.read_text(encoding='utf-8') + '\n', encoding='utf-8')
+    col = {'plan': pc, 'overlay': json.loads(staryj)}
+    TE.zamer_posle_podtyazhki(SimpleNamespace(opus=opus), col, {'mesto': {}, 'zamer': {'ok': True, 'prichina': None}})
+    assert col['overlay']['ustarel'] is True and 'другого плана' in col['overlay']['ustarel_prichina']
+    assert {k: v for k, v in col['overlay'].items() if not k.startswith('ustarel')} == json.loads(staryj)
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_d3_zamer_ne_vyshel_col_pomechen_ustarevshim(tmp_path, name):
+    opus, _, _, staryj = papka(tmp_path, name)
+    col = {'plan': opus / 'plan-clean.json', 'overlay': json.loads(staryj)}
+    TE.zamer_posle_podtyazhki(SimpleNamespace(opus=opus), col, {'mesto': {}, 'zamer': {'ok': False, 'prichina': 'наложение по найденному положению: сбой'}})
+    assert col['overlay'] == dict(json.loads(staryj), ustarel=True, ustarel_prichina='наложение по найденному положению: сбой')
+
+
+@pytest.mark.parametrize('pt', [None, {'stroka': '', 'svodka': {}}])
+def test_d3_net_poiska_col_ne_tronut(tmp_path, pt):
+    """−контроль: поиск формы не принят (нет `pt['zamer']`) — `col` побайтно прежний, walls.csv не тронут (шаг его не зовёт)."""
+    opus, _, walls_do, staryj = papka(tmp_path, 'kazan-14137580')
+    col = {'plan': opus / 'plan-clean.json', 'overlay': json.loads(staryj)}
+    antes = json.loads(json.dumps({'overlay': col['overlay']}))
+    TE.zamer_posle_podtyazhki(SimpleNamespace(opus=opus), col, pt)
+    assert {'overlay': col['overlay']} == antes and set(col) == {'plan', 'overlay'}
+    assert (opus / 'overlay' / 'walls.csv').read_bytes() == walls_do and not (opus / 'overlay' / 'zamer.json').exists()
