@@ -11,12 +11,13 @@
   3. наружный контур замкнут: стены `kind=exterior` без висячих концов, ≥ 3 стен, одна связная петля (≥ `KONTUR_ODNA_DOLYA` длины в крупнейшей компоненте);
   4. вход есть (проём `d_entrance`);
   5. окна не потеряны: каждое окно нынешнего плана (центр на листе, px) имеет окно нового в пределах max(`OKNO_ROVNO_PX_MIN`, `OKNO_ROVNO_DOLYA` × ширины окна);
-     доля покрытой ширины ≥ `OKNA_DOLYA_MIN`; без привязок — по суммарной ширине. Остекление лоджии/балкона — те же `window`.
+     доля покрытой ширины ≥ `OKNA_DOLYA_MIN`; нет привязки у нынешнего или нового — проверка не прошла (отказ при сомнении). Остекление лоджии/балкона — те же `window`.
   6. комнатность из объявления (`komnatnost_proverka`): жилых комнат нового плана = числу в объявлении; числа нет (нет текста, студия, не нашли, имена комнат не читаются) —
      «нет данных», НЕ провал.
-Вход для второго прохода — `reshit(old, new, pravila, listing_text)` (интерфейс T-27, `try_vtoroj_prohod.pravilo_zameny`): {'plan', 'ocenka': {'horoshij', 'status', 'na_linii'}, 'celostnost'}
-на каждый план; хороший/нехороший берётся из `ocenka` (в интерфейсе нет листа и привязки, пересчитать В3 тут нечем; полный В3 по листу — `izmerit`/`ocenit`, их зовёт `tablica.py`).
-Необязательно в `old`/`new`: 'fit' — тогда окна сверяются по положению на листе (px), иначе по суммарной ширине.
+Вход для второго прохода — `reshit(old, new, pravila, listing_text)` (интерфейс T-27, `try_vtoroj_prohod.pravilo_zameny`). Мерка ОДНА: В3 из `ocenit` (метка `mera: 'В3'`);
+оценка без метки, не булево `horoshij` или без вида листа — «не заменён: нет оценки В3» (отказ при сомнении, совет 260 п. 1). Лист 3D и отсутствие привязки (`fit`) у нынешнего
+или нового — отказ (п. 3). old/new = {'plan', 'ocenka': результат `ocenit`, 'fit', 'celostnost': [{'kod', …}]}, у old ещё 'klassy' ({id стены: класс нынешней мерки}) и необязательно 'kind'.
+Пороги — только `zamena.json`; из `pravila` читается лишь `komnat_obyavl` (п. 4). Таблица (`tablica.py`) и бой зовут одну функцию — `reshit` (п. 2).
 
 Чистые функции (план, привязка, оценки → решение), на диск не пишут; `izmerit` запускает боевой путь замера (overlay_po_poisku снимка + мерка сечений) как сборка тура."""
 from __future__ import annotations
@@ -45,6 +46,7 @@ KONTUR_ODNA_DOLYA = float(POROGI['kontur_odna_dolya'])
 OKNA_DOLYA_MIN = float(POROGI['okna_dolya_min'])
 OKNO_ROVNO_DOLYA = float(POROGI['okno_rovno_dolya'])
 OKNO_ROVNO_PX_MIN = float(POROGI['okno_rovno_px_min'])
+MERA = 'В3'                                             # метка единственной мерки «хороший» (horoshij.ocenka, opredelenie='В3', режим Д)
 VID_3D = HOR.VID_3D
 VID_PLAN = 'floor_plan'
 
@@ -173,10 +175,6 @@ def okna_px(plan: dict, fit: dict, klassy: dict | None = None, razresheno: tuple
     return out
 
 
-def shirina_okon_m(plan: dict) -> float:
-    return sum(float(o['width']) for lv in _urovni(plan) for o in lv.get('openings') or [] if o.get('type') == 'window') * _k_cm(plan) / 100.0
-
-
 def okna_pokryto(starye: list, novye: list) -> float:
     """доля ширины окон нынешнего (px листа), у которых есть окно нового рядом."""
     vsego = sum(w for _, _, w in starye)
@@ -195,16 +193,13 @@ def _p(imya: str, proshla: bool, podrobno: str) -> dict:
     return {'imya': imya, 'proshla': bool(proshla), 'podrobno': podrobno}
 
 
-def proverki(star: dict, nov: dict, fit_star: dict | None = None, fit_nov: dict | None = None, por: dict | None = None, klassy_star: dict | None = None) -> list:
+def proverki(star: dict, nov: dict, fit_star: dict | None = None, fit_nov: dict | None = None, klassy_star: dict | None = None) -> list:
     """независимые от чернил проверки нового плана против нынешнего → [{'imya', 'proshla', 'podrobno'}] (шесть проверок, порядок фиксирован:
     комнат · площади · масштаб · контур · вход · окна).
     площади — по ФОРМЕ: разброс отношений площадь/подпись после деления на медиану (ровный сдвиг от толщины стены не штрафуется); масштаб — медиана этих отношений у нового в [MASSHTAB_MIN, MASSHTAB_MAX];
-    окна — окна нынешнего только на стенах классов OKNA_KLASSY (`klassy_star` = {id стены: класс нынешней мерки}); без `klassy_star` — все окна нынешнего.
-    `por` — необязательные пороги из правил (`ploshchad_dopusk`, `masshtab_min`, `masshtab_max`, `okna_dolya_min`); нет — из zamena.json."""
-    por = por or {}
-    dopusk = float(por.get('ploshchad_dopusk', PLOSHCHAD_DOPUSK))
-    m_min, m_max = float(por.get('masshtab_min', MASSHTAB_MIN)), float(por.get('masshtab_max', MASSHTAB_MAX))
-    okna_min = float(por.get('okna_dolya_min', OKNA_DOLYA_MIN))
+    окна — окна нынешнего только на стенах классов OKNA_KLASSY (`klassy_star` = {id стены: класс нынешней мерки}); без `klassy_star` — все окна нынешнего (строже, не мягче);
+    нет привязки у нынешнего или нового — проверка окон НЕ прошла (отказ при сомнении). Пороги — только zamena.json."""
+    dopusk, m_min, m_max, okna_min = PLOSHCHAD_DOPUSK, MASSHTAB_MIN, MASSHTAB_MAX, OKNA_DOLYA_MIN
     res = []
     ks, kn = komnat(star), komnat(nov)
     res.append(_p('комнат', kn >= ks, 'новый %d, нынешний %d' % (kn, ks)))
@@ -233,24 +228,8 @@ def proverki(star: dict, nov: dict, fit_star: dict | None = None, fit_nov: dict 
             res.append(_p('окна', dolya >= okna_min, 'окон у нынешнего %d%s; покрыто новым %.0f %% ширины' % (
                 len(sw), '' if klassy_star is None else ' (на стенах «%s»)' % '/'.join(OKNA_KLASSY), 100 * dolya)))
     else:
-        ws, wn = shirina_okon_m(star), shirina_okon_m(nov)
-        res.append(_p('окна', ws <= 0 or wn >= okna_min * ws, 'суммарная ширина новый %.1f м, нынешний %.1f м (без привязок)' % (wn, ws)))
+        res.append(_p('окна', False, 'нет привязки к листу у %s — окна не сверены (отказ при сомнении)' % ('нынешнего' if not fit_star else 'нового')))
     return res
-
-
-def reshenie(star_ocenka: dict, nov_ocenka: dict, prov: list, vid: str = VID_PLAN) -> dict:
-    """замена только при: нынешний «нехороший» И новый «хороший» (оба — `horoshij.ocenka`) И все проверки прошли. → {'zamenit': bool, 'prichina': строка для таблицы}."""
-    if vid == VID_3D:
-        return {'zamenit': False, 'prichina': 'нет: 3D-картинка'}
-    if star_ocenka['horoshij']:
-        return {'zamenit': False, 'prichina': 'нет: нынешний уже хороший (хорошие не трогаем)'}
-    if not nov_ocenka['horoshij']:
-        return {'zamenit': False, 'prichina': 'нет: новый не хороший по В3 (место %s, стен на линии %d из %d)' % (
-            'верно' if nov_ocenka['mesto_verno'] else 'неверно', nov_ocenka['sten_na_linii'], nov_ocenka['sten'])}
-    bad = [p['imya'] for p in prov if not p['proshla']]
-    if bad:
-        return {'zamenit': False, 'prichina': 'нет: не прошла проверка: ' + ', '.join(bad)}
-    return {'zamenit': True, 'prichina': 'да: нынешний нехороший, новый хороший и все проверки прошли'}
 
 
 # --- интерфейс второго прохода (T-27, r3): reshit ---------------------------------------------------------------------
@@ -303,15 +282,24 @@ def _kod(imya: str) -> str:
 
 def reshit(old: dict, new: dict, pravila: dict | None = None, listing_text: str = '') -> tuple:
     """Заменять ли нынешний план новым → (ok, pochemu, proverki=[{'kod', 'ok', 'tekst'}]). Интерфейс T-27 (`try_vtoroj_prohod.pravilo_zameny`).
-    old/new = {'plan': dict, 'ocenka': {'horoshij', 'status', 'na_linii'}, 'celostnost': [{'kod', …}], 'fit': dict (необязательно)}; `pravila` — блок правил второго прохода (пороги `ploshchad_dopusk`,
-    `okna_dolya_min`, `komnat_obyavl` — необязательно); `listing_text` — текст объявления ('' — нет).
-    Заменить, только если нынешний НЕ хороший И новый хороший (по `ocenka`) И все проверки прошли; строка «почему» — по-русски, для отказа начинается с «не заменён: »."""
+    old/new = {'plan': dict, 'ocenka': результат `ocenit` (мерка В3, метка `mera`), 'fit': dict, 'celostnost': [{'kod', …}]}; у old ещё 'klassy' и необязательно 'kind'; `pravila` — блок правил
+    второго прохода, из него читается только `komnat_obyavl` (пороги — zamena.json); `listing_text` — текст объявления ('' — нет).
+    Заменить, только если мерка В3 у обоих, лист не 3D, нынешний НЕ хороший И новый хороший И все проверки прошли (включая привязки для окон); при любом сомнении — отказ.
+    Строка «почему» — по-русски, для отказа начинается с «не заменён: »."""
     pravila = pravila or {}
-    po, pn = (old.get('ocenka') or {}), (new.get('ocenka') or {})
+    po, pn = old.get('ocenka'), new.get('ocenka')
     plan_o, plan_n = old.get('plan') or {}, new.get('plan') or {}
-    prov = [{'kod': 'staryj_nehoroshij', 'ok': not po.get('horoshij'), 'tekst': 'нынешний %s (место %s, на линии %s)' % ('хороший' if po.get('horoshij') else 'нехороший', po.get('status'), po.get('na_linii'))},
-            {'kod': 'novyj_horoshij', 'ok': bool(pn.get('horoshij')), 'tekst': 'новый %s (место %s, на линии %s)' % ('хороший' if pn.get('horoshij') else 'не хороший', pn.get('status'), pn.get('na_linii'))}]
-    for p in proverki(plan_o, plan_n, old.get('fit'), new.get('fit'), pravila, old.get('klassy')):
+    ploho = [kto for kto, o in (('нынешнего', po), ('нового', pn)) if not ocenka_v3_ok(o)]
+    if ploho:
+        t = 'нет оценки В3 у %s (нужна `zamena.ocenit` с меткой mera=%s и булевым horoshij)' % (' и '.join(ploho), MERA)
+        return False, 'не заменён: нет оценки В3', [{'kod': 'mera', 'ok': False, 'tekst': t}]
+    kind_o, kind_n = old.get('kind') or po['kind'], new.get('kind') or pn['kind']
+    prov = [{'kod': 'ne_3d', 'ok': VID_3D not in (kind_o, kind_n), 'tekst': 'вид листа: нынешний %s, новый %s (3D хорошим не бывает)' % (kind_o, kind_n)},
+            {'kod': 'staryj_nehoroshij', 'ok': not po['horoshij'], 'tekst': 'нынешний %s (место %s, стен на линии %d из %d)' % (
+                'хороший' if po['horoshij'] else 'нехороший', 'верно' if po['mesto_verno'] else 'неверно', po['sten_na_linii'], po['sten'])},
+            {'kod': 'novyj_horoshij', 'ok': pn['horoshij'], 'tekst': 'новый %s (место %s, стен на линии %d из %d)' % (
+                'хороший' if pn['horoshij'] else 'не хороший', 'верно' if pn['mesto_verno'] else 'неверно', pn['sten_na_linii'], pn['sten'])}]
+    for p in proverki(plan_o, plan_n, old.get('fit'), new.get('fit'), old.get('klassy')):
         prov.append({'kod': _kod(p['imya']), 'ok': p['proshla'], 'tekst': p['podrobno']})
     k = komnatnost_proverka(plan_o, plan_n, komnatnost_obyavleniya(listing_text, pravila))
     prov.append({'kod': 'komnatnost', 'ok': k['proshla'], 'tekst': k['podrobno']})
@@ -321,7 +309,9 @@ def reshit(old: dict, new: dict, pravila: dict | None = None, listing_text: str 
             if p['kod'] == 'kontur' and p['ok']:
                 p['ok'], p['tekst'] = False, p['tekst'] + '; целостность плана: контур не замкнут вокруг жилых комнат'
     bad = [p['kod'] for p in prov if not p['ok']]
-    if po.get('horoshij'):
+    if not prov[0]['ok']:
+        return False, 'не заменён: 3D-картинка', prov
+    if po['horoshij']:
         return False, 'не заменён: нынешний план уже хороший, хорошие не трогаем', prov
     if bad:
         return False, 'не заменён: не прошло — ' + ', '.join(bad), prov
@@ -349,6 +339,14 @@ def izmerit(plan_path: str, sheet_path: str, fit_path: str, out_dir: str, snap: 
 
 
 def ocenit(plan: dict, sheet_gray, fit: dict, status: str, nyneshnie: dict, kind: str = VID_PLAN) -> dict:
-    """В3 по режиму Д одного плана: статус места (`status`) и классы нынешней мерки (`nyneshnie`) приходят из `izmerit`; здесь — мерка сечений (`os_po_secheniyam.izmerit`) и `horoshij.ocenka`."""
+    """В3 по режиму Д одного плана: статус места (`status`) и классы нынешней мерки (`nyneshnie`) приходят из `izmerit`; здесь — мерка сечений (`os_po_secheniyam.izmerit`) и `horoshij.ocenka`.
+    Единственный источник оценки для `reshit`: к результату `horoshij.ocenka` добавлены метка `mera` (= В3), вид листа, статус места и доля стен на линии."""
     novye = OS.izmerit(plan, sheet_gray, fit)['steny']
-    return HOR.ocenka(kind, status, nyneshnie, novye, plan=plan, vkl_d=True, opredelenie='В3')
+    o = HOR.ocenka(kind, status, nyneshnie, novye, plan=plan, vkl_d=True, opredelenie=MERA)
+    return dict(o, mera=MERA, kind=kind, status=status, na_linii=round(o['sten_na_linii'] / o['sten'], 3) if o['sten'] else 0.0)
+
+
+def ocenka_v3_ok(o) -> bool:
+    """оценка пригодна для `reshit`: словарь с меткой мерки В3, булевым `horoshij`, видом листа и числами стен (иначе — отказ, не «нехороший»)."""
+    return (isinstance(o, dict) and o.get('mera') == MERA and isinstance(o.get('horoshij'), bool) and isinstance(o.get('mesto_verno'), bool)
+            and isinstance(o.get('kind'), str) and isinstance(o.get('sten_na_linii'), int) and isinstance(o.get('sten'), int))

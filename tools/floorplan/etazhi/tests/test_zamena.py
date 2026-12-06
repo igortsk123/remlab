@@ -30,8 +30,10 @@ def kvartira(area=(12.0, 9.0), okna=2, vhod=True, zamknut=True):
 
 
 FIT = {'scale_px_per_unit_cm': 1.0, 'shift_px': [10.0, 10.0], 'rot_deg': 0.0, 'rot_center_cm': None, 'flipy': False}
-NEHOR = {'horoshij': False, 'mesto_verno': True, 'sten_na_linii': 3, 'sten': 10}
-HOR = {'horoshij': True, 'mesto_verno': True, 'sten_na_linii': 9, 'sten': 10}
+def ocenka_v3(horoshij, kind='floor_plan', status='легло'):
+    """оценка в формате `zamena.ocenit` (мерка В3 с меткой)."""
+    n = 9 if horoshij else 3
+    return {'mera': 'В3', 'kind': kind, 'status': status, 'horoshij': horoshij, 'mesto_verno': status == 'легло', 'sten_na_linii': n, 'sten': 10, 'na_linii': n / 10}
 
 
 def imena(prov):
@@ -99,7 +101,8 @@ def test_ploshchadi_po_forme_a_ne_po_srednemu():
     assert imena(shir)['площади'] is False
     mash = Z.proverki(star, kvartira(area=(24.0, 16.0)), FIT, FIT)                       # форма ровная, но масштаб ×2
     assert imena(mash)['площади'] is True and imena(mash)['масштаб'] is False
-    assert Z.proverki(star, kvartira(area=(12.0, 8.0)), FIT, FIT, por={'masshtab_min': 1.2, 'masshtab_max': 1.5})[2]['proshla'] is False   # пороги из правил
+    with pytest.raises(TypeError):                                                        # порогов из правил нет: источник один — zamena.json
+        Z.proverki(star, kvartira(area=(12.0, 8.0)), FIT, FIT, por={'masshtab_min': 1.2})
 
 
 def test_okna_tolko_na_stenah_na_linii():
@@ -132,9 +135,12 @@ def test_proverki_kazhdaya_lovit():
     assert imena(Z.proverki(kvartira(okna=0), star, FIT, FIT))['окна'] is True      # окон не было — терять нечего
 
 
-def test_okna_bez_privyazok_po_shirine():
-    assert imena(Z.proverki(kvartira(okna=2), kvartira(okna=2)))['окна'] is True
-    assert imena(Z.proverki(kvartira(okna=2), kvartira(okna=1)))['окна'] is False
+def test_okna_bez_privyazki_otkaz():
+    """нет привязки у нынешнего или нового — окна не сверены → проверка не прошла (отказ при сомнении, совет 260 п. 3), даже если окна те же."""
+    for fs, fn in ((None, None), (FIT, None), (None, FIT)):
+        p = Z.proverki(kvartira(okna=2), kvartira(okna=2), fs, fn)
+        assert imena(p)['окна'] is False and 'нет привязки' in [x for x in p if x['imya'] == 'окна'][0]['podrobno']
+    assert imena(Z.proverki(kvartira(okna=2), kvartira(okna=2), FIT, FIT))['окна'] is True
 
 
 def test_komnatnost_obyavleniya_razbor():
@@ -165,16 +171,19 @@ def test_komnatnost_proverka():
     assert Z.zhilyh_komnat(_s_imenami(['Гостиная-кухня', 'Спальня', 'С/у'])) == 2
 
 
-def vhod_r3(plan, horoshij, status='легло', na_linii=0.9, **kw):
-    return dict({'plan': plan, 'ocenka': {'horoshij': horoshij, 'status': status, 'na_linii': na_linii}, 'celostnost': []}, **kw)
+def vhod_r3(plan, horoshij, status='легло', kind='floor_plan', **kw):
+    """вход `reshit` в боевой форме: оценка В3 (`zamena.ocenit`), привязка; по умолчанию — подставная FIT (ключ fit=None убирает привязку)."""
+    d = {'plan': plan, 'ocenka': ocenka_v3(horoshij, kind, status), 'fit': FIT, 'celostnost': []}
+    d.update(kw)
+    return d
 
 
 def test_reshit_forma_r3_na_podstavnyh_planah():
     star, nov = kvartira(), kvartira(area=(12.0, 8.0))
-    ok, pochemu, prov = Z.reshit(vhod_r3(star, False, 'не легло', 0.3), vhod_r3(nov, True), {}, '')
+    ok, pochemu, prov = Z.reshit(vhod_r3(star, False, 'не легло'), vhod_r3(nov, True), {}, '')
     assert ok is True and isinstance(pochemu, str) and pochemu.startswith('заменён')
     assert all(set(p) == {'kod', 'ok', 'tekst'} and isinstance(p['kod'], str) and isinstance(p['ok'], bool) and isinstance(p['tekst'], str) for p in prov)
-    assert [p['kod'] for p in prov] == ['staryj_nehoroshij', 'novyj_horoshij', 'komnat', 'ploshchadi', 'masshtab', 'kontur', 'vhod', 'okna', 'komnatnost']
+    assert [p['kod'] for p in prov] == ['ne_3d', 'staryj_nehoroshij', 'novyj_horoshij', 'komnat', 'ploshchadi', 'masshtab', 'kontur', 'vhod', 'okna', 'komnatnost']
     ok, pochemu, prov = Z.reshit(vhod_r3(star, True), vhod_r3(nov, True), {}, '')
     assert ok is False and pochemu.startswith('не заменён') and 'хорош' in pochemu             # хорошие не трогаем
     ok, pochemu, prov = Z.reshit(vhod_r3(star, False), vhod_r3(nov, False), None, '')
@@ -184,8 +193,43 @@ def test_reshit_forma_r3_na_podstavnyh_planah():
     kz = vhod_r3(nov, True, celostnost=[{'kod': 'kontur_ne_zamknut', 'n': 1}])
     ok, pochemu, _ = Z.reshit(vhod_r3(star, False), kz, {}, '')
     assert ok is False and 'kontur' in pochemu                                                    # строгая целостность r3 тоже учитывается
-    ok, pochemu, prov = Z.reshit(vhod_r3(star, False), vhod_r3(nov, True), {'ploshchad_dopusk': 0.0}, '')
-    assert ok is True                                                                             # пороги из правил принимаются
+    ok, pochemu, prov = Z.reshit(vhod_r3(star, False), vhod_r3(kvartira(area=(12.0, 4.0)), True), {'ploshchad_dopusk': 5.0, 'masshtab_min': 0.0, 'okna_dolya_min': 0.0}, '')
+    assert ok is False and 'ploshchadi' in pochemu                                                # пороги из правил не читаются: источник один — zamena.json (совет 260 п. 4)
+
+
+def test_reshit_net_otsenki_v3_otkaz():
+    """правка 1 (совет 260): оценка не в мерке В3 — отказ, а не «нехороший»; пустая оценка нынешнего — не открытая дверь."""
+    star, nov = kvartira(), kvartira(area=(12.0, 8.0))
+    t27 = {'horoshij': True, 'status': 'легло', 'na_linii': 0.9}                                 # формат старой оценки T-27 (доля стен overlay.json)
+    for o_star, o_nov in ((ocenka_v3(False), t27), (t27, ocenka_v3(True)), ({}, ocenka_v3(True)), (None, ocenka_v3(True)),
+                          (ocenka_v3(False), {}), (ocenka_v3(False), dict(ocenka_v3(True), mera='на_линии')),
+                          (dict(ocenka_v3(False), horoshij='нет'), ocenka_v3(True)), (ocenka_v3(False), dict(ocenka_v3(True), horoshij=1)),
+                          (ocenka_v3(False), {k: v for k, v in ocenka_v3(True).items() if k != 'kind'})):
+        ok, pochemu, prov = Z.reshit(vhod_r3(star, False, ocenka=o_star), vhod_r3(nov, True, ocenka=o_nov), {}, '')
+        assert ok is False and pochemu == 'не заменён: нет оценки В3' and prov[0]['kod'] == 'mera' and prov[0]['ok'] is False, (o_star, o_nov)
+    old_bez = vhod_r3(star, False)
+    del old_bez['ocenka']
+    assert Z.reshit(old_bez, vhod_r3(nov, True), {}, '')[0] is False                              # ключа нет совсем
+    o = ocenka_v3(True)
+    assert Z.ocenka_v3_ok(o) and not Z.ocenka_v3_ok(dict(o, mera='В2'))
+
+
+def test_reshit_3d_i_bez_privyazki_otkaz():
+    """правка 3 (совет 260): 3D — не заменён (как в таблице); нет привязки у нынешнего или нового — окна не сверены, не заменён."""
+    star, nov = kvartira(), kvartira(area=(12.0, 8.0))
+    ok, pochemu, _ = Z.reshit(vhod_r3(star, False, kind='render_3d'), vhod_r3(nov, True), {}, '')
+    assert ok is False and pochemu == 'не заменён: 3D-картинка'                                   # вид нынешнего — из его оценки
+    ok, pochemu, _ = Z.reshit(vhod_r3(star, False), vhod_r3(nov, True, kind='render_3d'), {}, '')
+    assert ok is False and pochemu == 'не заменён: 3D-картинка'
+    ok, pochemu, _ = Z.reshit(vhod_r3(star, False, kind='floor_plan'), vhod_r3(nov, True), {}, '')
+    assert ok is True                                                                            # контроль: тот же вход с планом проходит
+    ok, pochemu, _ = Z.reshit(dict(vhod_r3(star, False), kind='render_3d'), vhod_r3(nov, True), {}, '')
+    assert ok is False and '3D' in pochemu                                                        # old.kind явный
+    for fo, fn in ((None, FIT), (FIT, None), (None, None)):
+        ok, pochemu, prov = Z.reshit(vhod_r3(star, False, fit=fo), vhod_r3(nov, True, fit=fn), {}, '')
+        assert ok is False and 'okna' in pochemu and 'нет привязки' in [p for p in prov if p['kod'] == 'okna'][0]['tekst']
+    ok, pochemu, _ = Z.reshit(vhod_r3(star, False, klassy={'a': 'выдуманная'}), vhod_r3(nov, True), {}, '')
+    assert ok is True                                                                             # klassy нынешнего принимаются (окна на «выдуманных» стенах не идут)
 
 
 def test_reshit_komnatnost_iz_obyavleniya():
@@ -243,12 +287,12 @@ def test_reshit_na_nastoyashchih_planah_pilota():
     ok, pochemu, _ = Z.reshit(vhod_r3(old, True, fit=fo), vhod_r3(new, True, fit=fn), {}, '')
     assert ok is False and pochemu.startswith('не заменён')
     old, fo, new, fn = _nastoyashchie('E-L04-kazan-11850656')
-    ok2, _, prov2 = Z.reshit(vhod_r3(old, False), vhod_r3(new, True), {}, '')                    # без привязок — окна по ширине, тот же исход
-    assert ok2 is True
+    ok2, pochemu2, _ = Z.reshit(vhod_r3(old, False, fit=None), vhod_r3(new, True, fit=None), {}, '')   # без привязок — окна не сверены, отказ
+    assert ok2 is False and 'okna' in pochemu2
 
 
 def test_reshit_sovpadaet_s_tablicej_pilota():
-    """таблица пилота (`tablica-pilot.tsv`, T-28) считана `reshenie`; `reshit` на тех же планах и оценках даёт те же «заменить» на всех 12 нехороших листах."""
+    """таблица пилота (`tablica-pilot.tsv`, T-28) считана через `reshit`; `reshit` на тех же планах и оценках даёт те же «заменить» на всех нехороших листах."""
     import csv
     import json
     tab = T25 / 'tablica-pilot.tsv'
@@ -265,17 +309,15 @@ def test_reshit_sovpadaet_s_tablicej_pilota():
     assert n >= 8
 
 
-def test_reshenie_tablica():
-    star, nov = kvartira(), kvartira()
-    prov = Z.proverki(star, nov, FIT, FIT)
-    assert Z.reshenie(NEHOR, HOR, prov)['zamenit'] is True
-    r = Z.reshenie(HOR, HOR, prov)
-    assert r['zamenit'] is False and 'хорош' in r['prichina']                      # хорошие не трогаем
-    assert Z.reshenie(NEHOR, NEHOR, prov)['zamenit'] is False
-    bad = Z.proverki(star, kvartira(vhod=False), FIT, FIT)
-    r = Z.reshenie(NEHOR, HOR, bad)
-    assert r['zamenit'] is False and 'вход' in r['prichina']
-    assert Z.reshenie(NEHOR, HOR, prov, vid='render_3d')['zamenit'] is False
+def test_reshit_edinstvennaya_funkciya_resheniya():
+    """таблица и бой — одна функция (совет 260 п. 2): `reshenie` из модуля убрана; хорошие не трогаем, оба нехорошие — нет, плохая проверка — нет."""
+    assert not hasattr(Z, 'reshenie')
+    star = kvartira()
+    assert Z.reshit(vhod_r3(star, True), vhod_r3(star, True), {}, '')[0] is False
+    assert Z.reshit(vhod_r3(star, False), vhod_r3(star, False), {}, '')[0] is False
+    ok, pochemu, _ = Z.reshit(vhod_r3(star, False), vhod_r3(kvartira(vhod=False), True), {}, '')
+    assert ok is False and 'vhod' in pochemu
+    assert Z.reshit(vhod_r3(star, False), vhod_r3(star, True), {}, '')[0] is True
 
 
 def test_opredelenie_to_zhe_chto_na_sajte():
