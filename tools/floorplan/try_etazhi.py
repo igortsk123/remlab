@@ -3303,14 +3303,27 @@ def _sha_plana(plan) -> str | None:
         return None
 
 
-def zamer_posle_okon(ctx, col: dict, pt: dict | None, ruki: dict | None, sha_do_okon: str | None) -> None:
+def _zamer_ot_plana(pc: Path, sha_now: str) -> bool:
+    """Замер итога (`opus/overlay.json`) посчитан по ЭТОМУ плану? Есть хеш плана в замере (`overlay.json['zamer']`, пишет `_nalozhenie_poisk_telo`) — сверка по нему; нет (замер `collect`, до всех правок
+    плана) — по времени: план не новее замера. Нет самого замера — считаем, что от плана (нечего перемерять: проверки скажут «не проверено» сами)."""
+    oj = pc.parent / 'overlay.json'
+    try:
+        zm = (json.loads(oj.read_text(encoding='utf-8')) or {}).get('zamer') or {}
+        if zm.get('plan_sha256'):
+            return zm['plan_sha256'] == sha_now and zm.get('ustarel') is not True
+        return pc.stat().st_mtime <= oj.stat().st_mtime
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def zamer_posle_okon(ctx, col: dict, pt: dict | None, ruki: dict | None) -> None:
     """T-20261206-18-fix п. 2: `okna_po_ryadu` приводит ширины окон к типовым и переписывает `plan-clean.json` ПОСЛЕ замера итога — на переигровке замер оказывался «от другого плана» (хеш плана ≠ записанный)
     даже при исправном перемере после подтяжки. Окна изменили план (хеш до ≠ после) — замер итога делается заново по итоговому плану ТЕМ ЖЕ листом и привязкой, что и после подтяжки (`pt['zamer']`: найденное
     положение или привязка итога); нет такого замера (подтяжка выкл или план не менялся) — по привязке итога `_fit_posle_pravok` и листу сборки. Не вышло — замер помечен устаревшим с причиной
     (не годный замер не подсовывается). Окна план не изменили — ничего не делает."""
     pc = Path(col['plan'])
     sha_now = _sha_plana(pc)
-    if sha_now is None or sha_now == sha_do_okon:
+    if sha_now is None or _zamer_ot_plana(pc, sha_now):
         return
     z = (pt or {}).get('zamer')
     try:
@@ -3378,10 +3391,9 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         pt = podtyazhka_sten(ctx, col, ruki, **kw)      # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям); поиск формы — свой замер внутри
     proverki_po_mestu(ctx, col, pt, **kw)               # поиск принят — проверки, зависящие от места, заново по найденному положению (Б2; выключатель try-po-mestu.json ВЫКЛ)
     zamer_posle_podtyazhki(ctx, col, pt)                # col['overlay'] — замер итоговых стен после подтяжки (или помечен устаревшим); до подтяжки — col['overlay_do_podtyazhki'] (Д3)
-    sha_do_okon = _sha_plana(col['plan'])
     with zamer(ctx, 'okna_po_ryadu'):
         okna_po_ryadu(ctx, col, ruki, **kw)             # ширины окон к типовым, края ≤ 15 см от листа (T-20261203-14m; выключатель rules/okna_tipovye.json)
-    zamer_posle_okon(ctx, col, pt, ruki, sha_do_okon)   # окна переписали план ПОСЛЕ замера — замер итога заново по итоговому плану (T-20261206-18-fix п. 2)
+    zamer_posle_okon(ctx, col, pt, ruki)                # план после замера переписан (окна, правила, правки человека) — замер итога заново по итоговому плану (T-20261206-18-fix п. 2)
     with zamer(ctx, 'perehodnik'):
         res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
