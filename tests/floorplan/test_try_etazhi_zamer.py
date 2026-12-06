@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import shutil
+import time
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -275,14 +276,41 @@ def test_itog_okna_pereopisali_plan_posle_zamera_zamer_perezapisan_po_itogovomu_
     pt = {"zamer": {"ok": True, "prichina": None, "list": str(list_), "fit": poisk["fit_g2"], "bez_poiska": True}}
     col = {"plan": str(pc), "overlay": {}}
     do = {f: (opus / f).read_bytes() for f in ("overlay.json", "overlay/walls.csv")}
-    TE.zamer_posle_okon(ctx, col, pt, None, TE._sha_plana(pc))                                    # окна план не меняли
+    TE.zamer_posle_okon(ctx, col, pt, None)                                  # окна план не меняли
     assert {f: (opus / f).read_bytes() for f in do} == do and "ustarel" not in col["overlay"]
     plan = json.loads(pc.read_text(encoding="utf-8"))
     plan["okna_po_ryadu_proba"] = 1
-    sha_do = TE._sha_plana(pc)
     pc.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")                         # окна переписали план
     assert not SO.zagruzit(opus, list_ishodnyj=list_).zamer.izmereno
-    TE.zamer_posle_okon(ctx, col, pt, None, sha_do)
+    TE.zamer_posle_okon(ctx, col, pt, None)
     S = SO.zagruzit(opus, list_ishodnyj=list_)
     assert S.zamer.izmereno and S.zamer.osnovanie == "hesh", S.zamer.prichina
     assert col["overlay"]["zamer"]["plan_sha256"] == TE._sha_plana(pc) and not col["overlay"].get("ustarel")
+
+
+@pytest.mark.parametrize('name', LISTY)
+def test_itog_plan_pereopisan_do_zamera_collect_bez_heshej_perezamer_po_privyazke_itoga(tmp_path, name):
+    """T-18-fix п. 2 (sterlitamak/salavat на переигровке): подтяжка ничего не изменила, но правила/правки человека переписали plan-clean.json ПОСЛЕ замера `collect` (в нём хешей нет) — замер старше плана;
+    `zamer_posle_okon` перемеряет по привязке итога (`col[fit]`) и листу сборки; загрузчик признаёт замер по хешу."""
+    import sostoyanie as SO
+    opus, poisk, _, _ = papka(tmp_path, name)
+    pl = tmp_path / "plans" / "s1"
+    pl.mkdir(parents=True)
+    list_ = pl / "plan.png"
+    shutil.copyfile(poisk["sheet2"], list_)
+    shutil.rmtree(opus / "poisk-formy")
+    (opus / "overlay" / "fit-poisk.json").unlink()
+    (opus / "overlay" / "fit.json").write_text(json.dumps(poisk["fit_g2"]), encoding="utf-8")
+    pc = opus / "plan-clean.json"
+    t = time.time() - 50
+    os.utime(opus / "overlay.json", (t - 50, t - 50))
+    os.utime(pc, (t, t))                                          # план переписан после замера collect
+    assert not SO.zagruzit(opus, list_ishodnyj=list_).zamer.izmereno
+    ctx = CtxItog()
+    ctx.plans = tmp_path / "plans"
+    ctx.sheet = list_
+    col = {"plan": str(pc), "fit": str(opus / "overlay" / "fit.json"), "overlay": {}}
+    TE.zamer_posle_okon(ctx, col, None, None)
+    S = SO.zagruzit(opus, list_ishodnyj=list_)
+    assert S.zamer.izmereno and S.zamer.osnovanie == "hesh" and not S.poisk_prinyat, S.zamer.prichina
+    assert col["overlay"]["zamer"]["plan_sha256"] == TE._sha_plana(pc)
