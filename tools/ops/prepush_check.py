@@ -74,6 +74,9 @@ ALWAYS = ('python tools/ops/conveyor_check.py', 'python tools/ops/conveyor_ids.p
 # окружение отдельных команд только в prepush (в ci.yml его нет): страж заморозки — списки обязательны; без них на рабочей машине пропуск = КРАСНЫЙ
 # (Fable 28.11: сдвинули папку или другая машина — иначе prepush зелёный без проверки)
 STEP_ENV = {'python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py': {'FROZEN_LISTS_REQUIRED': '1'}}
+# набор воспроизведения сбоев /try (T-20261206-17): гоняется при правке любого файла под SBOI_TRIGGER, даже если ни один тест его не упоминает
+SBOI_TEST = 'tests/floorplan/test_sboi_try.py'
+SBOI_TRIGGER = 'tools/floorplan/'
 
 
 def _strip_installs(cmd: str) -> str:
@@ -279,6 +282,14 @@ def select(units: list, changed: list, root: str) -> list:
         if why:
             indirect.append(dict(u, why=sorted(set(why))))
     always.sort(key=lambda u: ALWAYS.index(u['cmd']))     # порядок ALWAYS, не ci.yml (страж заморозки в ci.yml выше реестра конвейера)
+    # T-20261206-17 (Astra otvet-1 § 2, владелец TG 3663): набор воспроизведения сбоев /try — БЕЗУСЛОВНО при правке любого файла tools/floorplan/** (косвенную связку «писатель → читатель»
+    # выбор по упоминаниям не видит); берётся из pytest-шага CI, который запускает tests/floorplan, с его опциями
+    if SBOI_TEST not in taken and any(f.startswith(SBOI_TRIGGER) for f in changed):
+        bu = next((u for u in units if not u['slow'] and u.get('pytest') and SBOI_TEST in u['pytest']['tests'] and not u['pytest'].get('nodeid')), None)
+        if bu:
+            pt = bu['pytest']
+            cmd = 'python -m pytest ' + SBOI_TEST + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
+            direct.append(dict(bu, cmd=cmd, paths=[SBOI_TEST], tests=[SBOI_TEST], pytest=dict(pt, tests=[SBOI_TEST]), why=['всегда при правке %s** (набор сбоев /try, T-20261206-17)' % SBOI_TRIGGER]))
     return always + direct + indirect
 
 
@@ -835,6 +846,11 @@ jobs:
     check('python tools/scout/bank_run.py --selftest' in s, 'настоящий ci.yml: модуль из цикла scout-selftest — свой селфтест', s[:5])
     s = [u['cmd'] for u in select(real, ['tools/scout/flat215-demo/index.html'], ROOT_DEFAULT)]
     check('python tools/scout/tests/test_img_fallback.py' in s, 'настоящий ci.yml: правка страницы демо запускает test_img_fallback (07.11, 6f2395bc)', s)
+    s = [u['cmd'] for u in select(real, ['tools/floorplan/etazhi/steny_core.py'], ROOT_DEFAULT)]
+    check(any(x.startswith('python -m pytest tests/floorplan/test_sboi_try.py') for x in s),
+          'настоящий ci.yml: правка любого файла tools/floorplan/** запускает набор сбоев /try test_sboi_try (T-20261206-17)', s[:8])
+    s = [u['cmd'] for u in select(real, ['README.md'], ROOT_DEFAULT)]
+    check(not any('test_sboi_try' in x for x in s), '(−) правка вне tools/floorplan набор сбоев не тянет', s[:8])
     s = [u['cmd'] for u in select(real, ['README.md'], ROOT_DEFAULT)]
     check(s[:len(ALWAYS)] == list(ALWAYS), 'настоящий ci.yml: реестр конвейера и линт особых случаев — при любой правке и первыми (T-20261112-121)', s[:3])
     check('python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py' in s[:len(ALWAYS)],
