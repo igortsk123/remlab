@@ -5,7 +5,8 @@
 паспорта рядом с новым итогом не бывает ни в какой момент (T-20261206-19 ч.2, Б). ТОЛЬКО ЗАПИСЬ: ни один шаг по паспорту ничего не решает.
 Что в нём:
   • `start`  — когда и где снят код/правила (`snyat_start`: хук в начале `try_etazhi.run_job` = старт процесса задания, `try_polnyj.start_zadaniya`; не при записи); `kod_pri_zapisi` и `sdvig` — сверка
-               при записи: сдвинули ли рабочую копию за время задания (SHA HEAD, «грязная ли», ХЕШ `git diff HEAD -- tools/` и неотслеживаемых файлов — правка незакоммиченного видна, хеш правил);
+               при записи: сдвинули ли рабочую копию за время задания (дерево `tools/floorplan` в HEAD, ХЕШ `git diff HEAD -- tools/floorplan` и неотслеживаемых там же — правка незакоммиченного
+               видна, чужие правки вне кода /try нет; хеш правил); `start.sek` — сколько секунд занял снимок (>2 с — сужать пути);
   • `kod`    — (на старте) SHA HEAD рабочей копии, из которой запущен этот код (`git rev-parse HEAD` в корне репо файла), ветка, «грязная ли» (`git status --porcelain -- tools/`:
                есть незакоммиченные или новые файлы в `tools/`), первые имена таких файлов и `diff_hesh`; нет git/репо — поля `None` и причина в `oshibki`;
   • `prompt` — снимок чтения (ZHIVOY): папка, имя, `sums_sha` (хеш SHA256SUMS снимка) и sha256 самого текста промпта `docs/PROMPT.md` снимка (его нет — `None`);
@@ -21,6 +22,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -57,6 +59,7 @@ OKRUZHENIE = ('SB_RULES',)
 # Что сторож `ne_pokryto` не смотрит: фикстуры, эталоны, стенд и тесты — их задание не открывает.
 SKAN_ISKLYUCHAET = ('/fixtures/', '/gold/', '/tests/', 'stend_v2', 'test_plan_to_result', 'tools/design/')
 PROMPT_V_SNIMKE = ('planwalk-src', 'repo', 'docs', 'PROMPT.md')
+KOD_PUTI = ('tools/floorplan',)                                 # что исполняет /try: по нему — `derevo` и `diff_hesh` (правила вне него — `PRAVILA_MASKI`, в хеше правил)
 GIT_TIMEOUT_S = 15
 IZMENENO_MAX = 20                                               # сколько имён изменённых файлов класть в паспорт
 
@@ -97,6 +100,11 @@ def kod(repo: Path, oshibki: list) -> dict:
     except Exception as e:  # noqa: BLE001
         oshibki.append(f'kod.gryaznaya: {type(e).__name__}: {e}')
     try:
+        out['derevo'] = _git(repo, 'rev-parse', 'HEAD:' + KOD_PUTI[0])          # хеш дерева кода /try: сдвиг HEAD (ff-слияние чужого) без правок tools/floorplan его не меняет
+    except Exception as e:  # noqa: BLE001
+        out['derevo'] = None
+        oshibki.append(f'kod.derevo: {type(e).__name__}: {e}')
+    try:
         out['diff_hesh'] = diff_hesh(repo)
     except Exception as e:  # noqa: BLE001
         oshibki.append(f'kod.diff_hesh: {type(e).__name__}: {e}')
@@ -104,12 +112,13 @@ def kod(repo: Path, oshibki: list) -> dict:
 
 
 def diff_hesh(repo: Path) -> str:
-    """Хеш НЕЗАКОММИЧЕННОГО в `tools/`: sha256 от вывода `git diff HEAD -- tools/` (правка отслеживаемых файлов, в т.ч. уже поправленных ещё раз) и от неотслеживаемых файлов
-    (имя, размер, время изменения в наносекундах): правку, внесённую во время задания, видно, даже если «грязная» была грязной и до того. Чистая рабочая копия — хеш пустого."""
+    """Хеш НЕЗАКОММИЧЕННОГО в том, что ИСПОЛНЯЕТ /try — `KOD_PUTI` (`tools/floorplan`; правила вне него — в хеше правил, `SB_RULES` — там же): sha256 от вывода `git diff HEAD -- <путь>`
+    (правка отслеживаемых файлов, в т.ч. поправленных ещё раз) и от неотслеживаемых файлов (имя, размер, время изменения в наносекундах): правку, внесённую во время задания, видно, даже если
+    «грязная» была грязной и до того. Чужие правки в остальном `tools/` (службы, диск, дизайн) хеш НЕ трогают — иначе задание выпадало бы из зачёта ложно (советник 270 п.5). Чистая копия — хеш пустого."""
     h = hashlib.sha256()
-    h.update(_git(repo, 'diff', 'HEAD', '--', 'tools/').encode('utf-8', 'surrogateescape'))
+    h.update(_git(repo, 'diff', 'HEAD', '--', *KOD_PUTI).encode('utf-8', 'surrogateescape'))
     h.update(b'\0untracked\0')
-    for rel in sorted(x for x in _git(repo, 'ls-files', '--others', '--exclude-standard', '--', 'tools/').split('\n') if x):
+    for rel in sorted(x for x in _git(repo, 'ls-files', '--others', '--exclude-standard', '--', *KOD_PUTI).split('\n') if x):
         try:
             st = (Path(repo) / rel).stat()
             h.update(f'{rel}\t{st.st_size}\t{st.st_mtime_ns}\n'.encode('utf-8', 'surrogateescape'))
@@ -152,7 +161,9 @@ def pravila(repo: Path, oshibki: list) -> dict:
 def ne_pokryto(repo: Path | None = None) -> list:
     """СТОРОЖ хеша правил: json-файлы репо (`tools/`, кроме фикстур/эталонов/стенда/тестов), чьё имя упоминает код /try (`tools/floorplan/**/*.py`, кроме тестов), но которых нет ни в `PRAVILA_MASKI`
     (фактически вошли в хеш), ни в `ISKLYUCHENIYA` с причиной. → список относительных путей (пусто — всё учтено). Имя в комментарии тоже считается: лишнее лечится строкой в `ISKLYUCHENIYA` — молчаливо
-    потерянный файл правил хуже лишней строки. Исключение без причины или с файлом, которого нет в репо, — тоже в списке (метка `исключение: …`)."""
+    потерянный файл правил хуже лишней строки. Исключение без причины или с файлом, которого нет в репо, — тоже в списке (метка `исключение: …`).
+    ОГРАНИЧЕНИЕ (советник 270 п.6): сканируется ТОЛЬКО код `tools/floorplan/**/*.py`. Код /try в `tools/scout` (раннер, воркер) и снимок planwalk сторож не смотрит — json, который читает
+    ТОЛЬКО он, надо заносить в `PRAVILA_MASKI` вручную; сторож этого не поймает."""
     repo = Path(repo or REPO)
     ls = _git(repo, 'ls-files', '-z', '--', 'tools').split('\0')
     tracked = [t for t in ls if t]
@@ -208,7 +219,10 @@ def snyat_start(repo: Path | None = None, gde: str = 'start') -> dict:
     Звать как можно раньше (`try_polnyj.step` — в самом начале; хук в начале процесса задания — дело try_etazhi, не этого модуля). Ничего не бросает. `gde` — где снято (в паспорт)."""
     repo = Path(repo or REPO)
     oshibki: list = []
-    return {'kogda': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'gde': gde, 'kod': kod(repo, oshibki), 'pravila': pravila(repo, oshibki), 'oshibki': oshibki}
+    t0 = time.monotonic()
+    out = {'kogda': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'gde': gde, 'kod': kod(repo, oshibki), 'pravila': pravila(repo, oshibki), 'oshibki': oshibki}
+    out['sek'] = round(time.monotonic() - t0, 2)                # цена снимка (git status/diff/ls-files + хеши): больше 2 с — сужать пути (советник 270 п.7)
+    return out
 
 
 def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None, ustanovka_put: str | None = None) -> dict:
@@ -224,11 +238,11 @@ def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start
     return {
         'versiya': VERSIYA,
         'kogda': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'start': {'kogda': start.get('kogda'), 'gde': start.get('gde')},
+        'start': {'kogda': start.get('kogda'), 'gde': start.get('gde'), 'sek': start.get('sek')},
         'kod': start['kod'],
         'prompt': prompt(snap, oshibki),
         'pravila': start['pravila'],
-        'kod_pri_zapisi': {'sha': sejchas.get('sha'), 'gryaznaya': sejchas.get('gryaznaya'), 'diff_hesh': sejchas.get('diff_hesh')},
+        'kod_pri_zapisi': {'sha': sejchas.get('sha'), 'gryaznaya': sejchas.get('gryaznaya'), 'derevo': sejchas.get('derevo'), 'diff_hesh': sejchas.get('diff_hesh')},
         'sdvig': sdvig(start, sejchas, pr_sejchas),
         'ustanovka_put': ustanovka_put,
         'vhod': vhod(sheet, oshibki),
@@ -237,11 +251,12 @@ def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start
 
 
 def sdvig(start: dict, sejchas: dict, pr_sejchas: dict) -> bool:
-    """Рабочую копию сдвинули за время задания: другой SHA, другая «грязная», ДРУГОЙ хеш незакоммиченного (`diff_hesh`: правка при уже грязной копии) или другой хеш правил.
+    """Рабочую копию сдвинули за время задания: другое дерево кода /try (`derevo` = tree `tools/floorplan` в HEAD; без него — SHA), ДРУГОЙ хеш незакоммиченного там же (`diff_hesh`: правка при
+    уже грязной копии; «грязная» отдельно не сравнивается — её смена видна в нём) или другой хеш правил. Чужие правки вне `KOD_PUTI` и сдвиг HEAD без правок кода /try — не сдвиг.
     Не удалось снять (None) — сравнение «None ≠ значение» даёт True: сомнение — тоже сдвиг, а не «всё в порядке»."""
     k = start['kod']
-    return (sejchas.get('sha') != k.get('sha') or sejchas.get('gryaznaya') != k.get('gryaznaya') or sejchas.get('diff_hesh') != k.get('diff_hesh')
-            or pr_sejchas.get('hesh') != start['pravila'].get('hesh'))
+    kod_inoj = (sejchas.get('derevo') != k.get('derevo')) if (k.get('derevo') and sejchas.get('derevo')) else (sejchas.get('sha') != k.get('sha'))   # дерево tools/floorplan; нет дерева — SHA
+    return (kod_inoj or sejchas.get('diff_hesh') != k.get('diff_hesh') or pr_sejchas.get('hesh') != start['pravila'].get('hesh'))
 
 
 def _zapisat_json(dst: Path, p: dict) -> None:

@@ -304,7 +304,7 @@ def test_pasport_takes_code_and_rules_at_start_not_at_write(tmp_path, repo):
     start = pz.snyat_start(repo=repo, gde='тест')
     sha0, h0 = git(repo, 'rev-parse', 'HEAD'), start['pravila']['hesh']
     p = pz.sobrat(repo=repo, start=start)
-    assert p['kod']['sha'] == sha0 and p['sdvig'] is False and p['start'] == {'kogda': start['kogda'], 'gde': 'тест'}
+    assert p['kod']['sha'] == sha0 and p['sdvig'] is False and p['start'] == {'kogda': start['kogda'], 'gde': 'тест', 'sek': start['sek']}
     (repo / 'tools' / 'floorplan' / 'etazhi' / 'zamena.json').write_text('{"gates": 9}', encoding='utf-8')              # во время задания правку внесли и закоммитили → HEAD сдвинулся
     git(repo, 'add', '-A')
     git(repo, 'commit', '-q', '-m', 'c2')
@@ -463,7 +463,7 @@ def test_pasport_is_in_the_copy_before_exchange_cut_right_after_exchange_keeps_o
         tp.install(opus, run, start=start, repo=repo)
     assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'}                      # итог новый
     d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
-    assert 'prezhnee_zadanie' not in d and d['start'] == {'kogda': start['kogda'], 'gde': 'тест-старт'}                # паспорт этого задания
+    assert 'prezhnee_zadanie' not in d and d['start'] == {'kogda': start['kogda'], 'gde': 'тест-старт', 'sek': start['sek']}                # паспорт этого задания
     assert d['kod']['sha'] == git(repo, 'rev-parse', 'HEAD') and d['ustanovka_put'] == 'obmen'
 
 
@@ -536,42 +536,11 @@ def test_docstring_warns_about_readers_inside_old_opus():
 
 # ── В: снимок со старта процесса и хеш незакоммиченного ──────────────────────────────────────────────────────────
 
-def test_sdvig_sees_edit_of_uncommitted_file_during_the_job(tmp_path, repo):
-    """Копия была «грязной» уже на старте; во время задания файл правят ЕЩЁ раз — признак «грязная» тот же, SHA тот же, а `sdvig` обязан быть True (хеш `git diff HEAD -- tools/`)."""
-    (repo / 'tools' / 'x.py').write_text('x = 2\n', encoding='utf-8')
-    start = pz.snyat_start(repo=repo, gde='тест')
-    assert start['kod']['gryaznaya'] is True and start['kod']['diff_hesh']
-    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False                                                         # ничего не менялось
-    (repo / 'tools' / 'x.py').write_text('x = 3\n', encoding='utf-8')
-    p = pz.sobrat(repo=repo, start=start)
-    assert p['kod']['gryaznaya'] is True and p['kod_pri_zapisi']['gryaznaya'] is True and p['kod']['sha'] == p['kod_pri_zapisi']['sha']
-    assert p['kod']['diff_hesh'] != p['kod_pri_zapisi']['diff_hesh'] and p['sdvig'] is True
-    (repo / 'tools' / 'x.py').write_text('x = 2\n', encoding='utf-8')                                                  # вернули как было — сдвига нет
-    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
-
-
-def test_sdvig_sees_edit_of_untracked_file(tmp_path, repo):
-    (repo / 'tools' / 'novyj.py').write_text('y = 1\n', encoding='utf-8')
-    start = pz.snyat_start(repo=repo)
-    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
-    (repo / 'tools' / 'novyj.py').write_text('y = 22222\n', encoding='utf-8')
-    assert pz.sobrat(repo=repo, start=start)['sdvig'] is True
-
-
 def test_diff_hash_clean_tree_is_stable_and_ignores_files_outside_tools(tmp_path, repo):
     h = pz.diff_hesh(repo)
     assert h == pz.diff_hesh(repo)
     (repo / 'docs' / 'a.md').write_text('другое\n', encoding='utf-8')
     assert pz.diff_hesh(repo) == h
-
-
-def test_start_zadaniya_hook_is_the_first_statement_of_run_job():
-    """Хук стоит в `try_etazhi.run_job` ПЕРВЫМ действием (после строки описания), до `import pipeline` и до любого шага задания."""
-    import ast
-    tree = ast.parse((ROOT / 'tools' / 'floorplan' / 'try_etazhi.py').read_text(encoding='utf-8'))
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'run_job')
-    first = fn.body[1]                                                                                                 # [0] — docstring
-    assert isinstance(first, ast.Expr) and 'start_zadaniya' in ast.unparse(first) and 'try_polnyj' in ast.unparse(first)
 
 
 def test_start_zadaniya_snapshot_is_used_by_step_and_not_retaken(tmp_path, monkeypatch):
@@ -589,7 +558,7 @@ def test_start_zadaniya_snapshot_is_used_by_step_and_not_retaken(tmp_path, monke
     monkeypatch.setattr(pz, 'snyat_start', lambda *a, **k: (_ for _ in ()).throw(AssertionError('step не должен снимать старт заново')))
     assert tp.step(ctx) is None
     d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
-    assert d['start'] == {'kogda': snyato['kogda'], 'gde': 'try_etazhi.run_job:all'} and d['ustanovka_put'] == 'obmen'
+    assert d['start'] == {'kogda': snyato['kogda'], 'gde': 'try_etazhi.run_job:all', 'sek': snyato['sek']} and d['ustanovka_put'] == 'obmen'
 
 
 # ── Г: хеш правил — все json, которые открывает код /try ─────────────────────────────────────────────────────────
@@ -649,27 +618,228 @@ def test_guard_ignores_a_json_the_code_never_mentions_and_flags_a_stale_exclusio
     assert pz.ne_pokryto(repo) == ['исключение: tools/net/takogo.json']                                                # исключение на несуществующий файл — мусор в списке
 
 
-def test_start_is_one_per_job_build_phase_reuses_the_snapshot_of_the_first_phase(tmp_path, monkeypatch):
-    """Задание идёт несколькими процессами (komnaty → агент → build): старт — стартом ЗАДАНИЯ. Фаза build берёт снимок первой фазы из `<workdir>/pasport-start.json`, а не снимает заново;
-    фаза all/komnaty (новое задание в той же папке) — снимок заново."""
+# ── T-20261206-19 часть 3: ОБЩИЙ установщик `ustanovit_v_kopii` ─────────────────────────────────────────────────────────────
+
+KOD_B_POMOSHCHNIK = ('import sys\nsys.path.insert(0, sys.argv[1])\nimport try_polnyj as tp\nfrom pathlib import Path\n'
+                     'def napolnit(stage, put):\n    (Path(stage) / "b.txt").write_text("b", encoding="utf-8")\n'
+                     'tp.ustanovit_v_kopii(sys.argv[2], napolnit)\n')
+
+
+def test_install_and_helper_writer_in_two_processes_go_in_turn(staryj_i_novyj, tmp_path):
+    """Два процесса на один opus: `install()` стоит посреди копии, второй зовёт ОБЩИЙ помощник напрямую (так будет писать замер места). Второй ждёт замок, не сносит копию первого;
+    итог — новый комплект ПЛЮС запись второго (она встала на копию уже ПОСЛЕ первого), оба rc 0, мусора нет."""
+    import time
+    opus, run, OLD, NEW = staryj_i_novyj
+    fl = tmp_path / 'flagi'
+    fl.mkdir()
+    tools = str(ROOT / 'tools' / 'floorplan')
+    a = subprocess.Popen([sys.executable, '-c', KOD_A, tools, str(opus), str(run), str(fl)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    b = None
+    try:
+        t0 = time.time()
+        while not (fl / 'a-v-kopii').exists():
+            assert a.poll() is None, a.communicate()
+            assert time.time() - t0 < 60
+            time.sleep(0.05)
+        b = subprocess.Popen([sys.executable, '-c', KOD_B_POMOSHCHNIK, tools, str(opus)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(1.5)
+        assert b.poll() is None, 'писатель через помощник не ждёт замок'
+        assert vse(opus) == OLD
+        (fl / 'go').write_text('', encoding='utf-8')
+        _, err_a = a.communicate(timeout=60)
+        _, err_b = b.communicate(timeout=60)
+    finally:
+        for pr in (a, b):
+            if pr is not None and pr.poll() is None:
+                pr.terminate()
+    assert a.returncode == 0, err_a
+    assert b.returncode == 0, err_b
+    assert vse(opus) == {**NEW, 'b.txt': b'b'} and musor(opus) == []
+
+
+def test_helper_fills_only_the_copy_and_returns_how_it_was_installed(tmp_path):
+    opus, run = make_opus(tmp_path)
+    seen = {}
+
+    def napolnit(stage, put):
+        seen['put'] = put
+        assert stage != opus and (stage / 'guard.json').exists()                                                       # копия целого прежнего итога
+        assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'old': 'guard.json'}                  # `opus` в это время не тронут
+        (stage / 'novyj.txt').write_text('n', encoding='utf-8')
+    fakt = tp.ustanovit_v_kopii(opus, napolnit, lambda f, p: seen.update(posle=(f, p)))
+    assert fakt == 'obmen' and seen['put'] == 'obmen' and seen['posle'] == ('obmen', 'obmen')
+    assert (opus / 'novyj.txt').read_text(encoding='utf-8') == 'n' and musor(opus) == []
+    with pytest.raises(RuntimeError, match='сбой'):
+        tp.ustanovit_v_kopii(opus, lambda s, p: (_ for _ in ()).throw(RuntimeError('сбой наполнения')))
+    assert (opus / 'novyj.txt').exists() and musor(opus) == []                                                          # сбой в копии: opus цел, копия убрана
+
+
+def narusheniya_pryamyh_ustanovshchikov(repo: Path) -> list:
+    """Строки кода (не тесты) ВНЕ `tools/floorplan/try_polnyj.py`, где зовутся внутренности установки напрямую."""
+    r = subprocess.run(['git', '-C', str(repo), 'grep', '-nE', r'_zamenit_papku|_podobrat_ostatki|\b_zamok\b|\b_obmen\(|_ustanovit_v_papke|_obmen_umeet', '--', '*.py'],
+                       capture_output=True, text=True)
+    out = []
+    for ln in r.stdout.splitlines():
+        path = ln.split(':', 1)[0]
+        if path == 'tools/floorplan/try_polnyj.py' or path.startswith('tests/') or '/tests/' in path or Path(path).name.startswith('test_'):
+            continue
+        out.append(ln)
+    return out
+
+
+def test_no_direct_installers_outside_try_polnyj(tmp_path):
+    """СТОРОЖ: подбор остатков / замена папки / замок зовутся ТОЛЬКО из `try_polnyj` (через `ustanovit_v_kopii`). Замер места и любая новая запись итога обязаны идти через помощник."""
+    assert narusheniya_pryamyh_ustanovshchikov(ROOT) == []
+    r = tmp_path / 'r'
+    (r / 'tools').mkdir(parents=True)
+    (r / 'tools' / 'zamer.py').write_text('import try_polnyj as TP\nTP._podobrat_ostatki(opus)\nTP._zamenit_papku(opus, stage)\n', encoding='utf-8')
+    git(r, 'init', '-q')
+    git(r, 'add', '-A')
+    assert len(narusheniya_pryamyh_ustanovshchikov(r)) == 2                                                             # красный: прямые вызовы вне try_polnyj
+
+
+# ── T-20261206-19 часть 3: снимок своего задания, sdvig без ложных срабатываний, цена снимка, хук не роняет run_job ─────────────────────────────
+
+def kod_faj(repo: Path):
+    """Файл «кода /try» в tmp-репо (внутри tools/floorplan), закоммиченный."""
+    f = repo / 'tools' / 'floorplan' / 'modul.py'
+    f.write_text('x = 1\n', encoding='utf-8')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'modul')
+    return f
+
+
+def test_sdvig_sees_edit_of_uncommitted_file_during_the_job(tmp_path, repo):
+    """Копия была «грязной» уже на старте; во время задания код /try правят ЕЩЁ раз — `sdvig` обязан быть True (хеш `git diff HEAD -- tools/floorplan`)."""
+    f = kod_faj(repo)
+    f.write_text('x = 2\n', encoding='utf-8')
+    start = pz.snyat_start(repo=repo, gde='тест')
+    assert start['kod']['gryaznaya'] is True and start['kod']['diff_hesh']
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False                                                         # ничего не менялось
+    f.write_text('x = 3\n', encoding='utf-8')
+    p = pz.sobrat(repo=repo, start=start)
+    assert p['kod']['diff_hesh'] != p['kod_pri_zapisi']['diff_hesh'] and p['sdvig'] is True
+    f.write_text('x = 2\n', encoding='utf-8')                                                                          # вернули как было — сдвига нет
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
+
+
+def test_sdvig_sees_edit_of_untracked_file_in_floorplan(tmp_path, repo):
+    (repo / 'tools' / 'floorplan' / 'novyj.py').write_text('y = 1\n', encoding='utf-8')
+    start = pz.snyat_start(repo=repo)
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
+    (repo / 'tools' / 'floorplan' / 'novyj.py').write_text('y = 22222\n', encoding='utf-8')
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is True
+
+
+def test_sdvig_ignores_foreign_changes_outside_the_code_try_runs(tmp_path, repo):
+    """Дыра 2 (советник 270 п.5): чужая правка/новый файл в остальном `tools/` (службы, диск, дизайн) и сдвиг HEAD без правок кода /try — НЕ сдвиг."""
+    kod_faj(repo)
+    (repo / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{"a": 0}', encoding='utf-8')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'drugoe')
+    start = pz.snyat_start(repo=repo)
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
+    (repo / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{"a": 1}', encoding='utf-8')                      # служба тронула свой файл
+    (repo / 'tools' / 'x.py').write_text('x = 99\n', encoding='utf-8')
+    (repo / 'tools' / 'novyj-chuzhoj.py').write_text('z\n', encoding='utf-8')
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is False
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'chuzhoe')                                                                         # HEAD ушёл вперёд (ff чужого), код /try тот же
+    p = pz.sobrat(repo=repo, start=start)
+    assert p['kod_pri_zapisi']['sha'] != p['kod']['sha'] and p['kod_pri_zapisi']['derevo'] == p['kod']['derevo'] and p['sdvig'] is False
+
+
+def test_sdvig_sees_head_move_that_changes_floorplan_tree(tmp_path, repo):
+    f = kod_faj(repo)
+    start = pz.snyat_start(repo=repo)
+    f.write_text('x = 5\n', encoding='utf-8')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'kod')
+    assert pz.sobrat(repo=repo, start=start)['sdvig'] is True
+
+
+def test_diff_hash_is_limited_to_the_code_try_runs(tmp_path, repo):
+    kod_faj(repo)
+    h = pz.diff_hesh(repo)
+    (repo / 'tools' / 'x.py').write_text('x = 2\n', encoding='utf-8')
+    (repo / 'tools' / 'scout' / 'rules' / 'drugoe.json').write_text('{"z": 1}', encoding='utf-8')
+    (repo / 'tools' / 'prochee.py').write_text('p\n', encoding='utf-8')
+    assert pz.diff_hesh(repo) == h
+    (repo / 'tools' / 'floorplan' / 'modul.py').write_text('x = 7\n', encoding='utf-8')
+    assert pz.diff_hesh(repo) != h
+
+
+def test_snapshot_cost_in_seconds_is_in_pasport(tmp_path, repo):
+    start = pz.snyat_start(repo=repo, gde='тест')
+    assert isinstance(start['sek'], float) and 0 <= start['sek'] < 30
+    assert pz.sobrat(repo=repo, start=start)['start']['sek'] == start['sek']
+
+
+def test_start_zadaniya_hook_is_the_first_statement_of_run_job_and_cannot_break_it():
+    """Хук — ПЕРВОЕ действие `run_job` (после строки описания) и в `contextlib.suppress(Exception)`: сбой импорта/снимка задание не роняет."""
+    import ast
+    tree = ast.parse((ROOT / 'tools' / 'floorplan' / 'try_etazhi.py').read_text(encoding='utf-8'))
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'run_job')
+    first = fn.body[1]                                                                                                 # [0] — docstring
+    assert isinstance(first, ast.With) and 'suppress' in ast.unparse(first.items[0].context_expr) and 'Exception' in ast.unparse(first.items[0].context_expr)
+    assert 'start_zadaniya' in ast.unparse(first) and 'try_polnyj' in ast.unparse(first) and 'job_id' in ast.unparse(first)
+
+
+def test_start_zadaniya_never_raises(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(tp, '_START_ZADANIYA', 'старое')
+    monkeypatch.setattr(tp, '_snyat_start', lambda gde: (_ for _ in ()).throw(RuntimeError('сломалось')))
+    tp.start_zadaniya('try_etazhi.run_job', tmp_path / 'wd', 'komnaty', 'job-1')
+    assert tp._START_ZADANIYA is None and 'хук старта не отработал: RuntimeError: сломалось' in capsys.readouterr().out
+
+
+def fake_snyat(monkeypatch, chet):
+    def snyat(repo=None, gde='start'):
+        chet['n'] += 1
+        return {'kogda': f'T{chet["n"]}', 'gde': gde, 'kod': {'sha': f'sha{chet["n"]}'}, 'pravila': {'hesh': 'h'}, 'oshibki': [], 'sek': 0.1}
+    monkeypatch.setattr(pz, 'snyat_start', snyat)
+
+
+def test_start_is_one_per_job_build_takes_only_own_job_snapshot(tmp_path, monkeypatch):
+    """Задание идёт несколькими процессами (komnaty → агент → build). Файл снимка хранит job_id: build берёт снимок ТОЛЬКО своего задания; чужой (прошлое задание в той же папке) — нет."""
     monkeypatch.setattr(tp, '_START_ZADANIYA', None)
     wd = tmp_path / 'wd'
     chet = {'n': 0}
-
-    def snyat(repo=None, gde='start'):
-        chet['n'] += 1
-        return {'kogda': f'T{chet["n"]}', 'gde': gde, 'kod': {'sha': f'sha{chet["n"]}'}, 'pravila': {'hesh': 'h'}, 'oshibki': []}
-    monkeypatch.setattr(pz, 'snyat_start', snyat)
-    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty')
+    fake_snyat(monkeypatch, chet)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-A')
     pervyj = tp._START_ZADANIYA
-    assert pervyj['kogda'] == 'T1' and pervyj['gde'] == 'try_etazhi.run_job:komnaty' and (wd / tp.START_FAJL).is_file()
+    d = json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))
+    assert pervyj['kogda'] == 'T1' and d['job_id'] == 'job-A' and d['zapisano'] and d['start'] == pervyj and d['net_snimka'] is False
     monkeypatch.setattr(tp, '_START_ZADANIYA', None)                                                                    # новый процесс (build): память пуста
-    tp.start_zadaniya('try_etazhi.run_job', wd, 'build')
-    assert tp._START_ZADANIYA == pervyj and chet['n'] == 1                                                              # взят снимок первой фазы, новый не снимался
-    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty')                                                              # новое задание в той же папке — снимок заново
-    assert tp._START_ZADANIYA['kogda'] == 'T2'
-    tp.start_zadaniya('try_etazhi.run_job', tmp_path / 'drugaya', 'build')                                              # build без файла первой фазы — снимает сам (не падает)
-    assert tp._START_ZADANIYA['kogda'] == 'T3' and tp._START_ZADANIYA['gde'] == 'try_etazhi.run_job:build'
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-A')
+    assert tp._START_ZADANIYA == pervyj and chet['n'] == 1                                                              # снимок первой фазы своего задания, новый не снимался
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-B')                                                       # в папке снимок ДРУГОГО задания — не берём, снимаем сами
+    assert tp._START_ZADANIYA['kogda'] == 'T2' and tp._START_ZADANIYA['gde'].endswith(':build:svoj')
+    assert json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))['job_id'] == 'job-B'
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', None)                                                          # job_id неизвестен — ничей снимок не берём
+    assert tp._START_ZADANIYA['kogda'] == 'T3'
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-C')                                                     # новое задание в той же папке — снимок заново
+    assert tp._START_ZADANIYA['kogda'] == 'T4' and json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))['job_id'] == 'job-C'
     (wd / tp.START_FAJL).write_text('не json', encoding='utf-8')                                                        # файл испорчен — снимаем заново, не падаем
-    tp.start_zadaniya('try_etazhi.run_job', wd, 'build')
-    assert tp._START_ZADANIYA['kogda'] == 'T4'
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-C')
+    assert tp._START_ZADANIYA['kogda'] == 'T5'
+    (wd / tp.START_FAJL).write_text(json.dumps({'kod': {'sha': 'staryj'}, 'pravila': {'hesh': 'x'}}), encoding='utf-8')   # снимок старого формата (без job_id) — не берём
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-C')
+    assert tp._START_ZADANIYA['kogda'] == 'T6'
+
+
+def test_first_phase_failure_writes_no_snapshot_not_the_old_one(tmp_path, monkeypatch):
+    """Дыра 1 (советник 270 п.4): первая фаза не смогла снять — в файле «нет снимка» своего job_id, а не снимок прошлого задания; build его не подхватывает и снимает сам."""
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    wd = tmp_path / 'wd'
+    chet = {'n': 0}
+    fake_snyat(monkeypatch, chet)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-A')                                                     # прошлое задание: снимок есть
+    monkeypatch.setattr(tp, '_snyat_start', lambda gde: None)                                                           # новое задание: снять не вышло
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-B')
+    d = json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))
+    assert tp._START_ZADANIYA is None and d['job_id'] == 'job-B' and d['start'] is None and d['net_snimka'] is True and d['prichina']
+    monkeypatch.undo()
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    fake_snyat(monkeypatch, chet)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-B')
+    assert tp._START_ZADANIYA['kogda'] == 'T2' and tp._START_ZADANIYA['gde'].endswith(':build:svoj')                   # не снимок job-A (T1)
