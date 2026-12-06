@@ -13,7 +13,8 @@
   • `pravila` — (на старте) хеш эффективных правил — маски `PRAVILA_MASKI`, плюс файл из `SB_RULES` (если задан) и его значение; что не входит — `ISKLYUCHENIYA` с причиной у каждого;
                сторож `ne_pokryto` (тест) краснеет, если код /try открывает json, которого нет ни в масках, ни в исключениях;
   • `ustanovka_put` — `obmen` (атомарный обмен папок) или `zapasnoj` (две переименования, окно без комплекта; задание не в зачёт);
-  • `ustanovki` — `[{kto, put}]`: КАЖДАЯ запись в папку итога через общий установщик (install, замер, откат); `kto` — кто вызвал (`файл.функция`), `put` — `obmen`|`zapasnoj`;
+  • `ustanovki` — `[{kto, put, podtverzhdeno}]`: КАЖДАЯ запись в папку итога через общий установщик (install, замер, откат); `kto` — кто вызвал (`файл.функция`), `put` — `obmen`|`zapasnoj`
+               (до обмена — проба, после — факт); `podtverzhdeno` False — факт после обмена ещё не записан (строка не в зачёте);
   • `zachet` — `{godno, prichiny}`, УСЛОВИЯ ЗАЧЁТА (`zachet()`): `start.gde` = `try_etazhi.run_job:all|komnaty` (снимок первой фазы, в т.ч. взятый из файла); `…:svoj`, `try_polnyj.step`, `pri-zapisi` —
                не в зачёт; `sdvig` = False; `ustanovka_put` и все `ustanovki` = `obmen`. Пересобирается при каждой записи в паспорт;
   • `vhod`   — sha256 и размер входной картинки (листа задания).
@@ -22,6 +23,7 @@
 Сбор паспорта ничего не бросает: что не удалось прочитать — `None` + строка в `oshibki`; сама запись — временный файл рядом и один `os.replace`."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -235,7 +237,8 @@ def perenesti(p: dict, prezhnij) -> None:
     история `ustanovki` (строки идут в начало), `ustanovki_sboj` и `sdvig` (раз сдвинули — остаётся). Прежний паспорт ТОГО ЖЕ задания = тот же `start.kogda`; другое задание (другой старт) — паспорт новый, чистый.
     Прежний паспорт есть, но не читается (`{'nechitaem': причина}`) — чей он, неизвестно: `ustanovki_sboj` ставится всегда (не годно, а не «чисто»). Нет прежнего (None) — ничего.
     Сбой записи паспорта (`zapisat`) закрыт — на его месте сбойный паспорт (`zapisat_sboj`), история переходит дальше; не вышла и запись сбойного — установка прерывается до обмена, прежний итог и паспорт целы
-    (Astra 14). ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ: не вышла пометка сбоя строки `ustanovki` (`_ustanovki_sboj`) — паспорт убирается, следующая установка того же задания начинает чистый паспорт."""
+    (Astra 14). Не записалась история (`dopisat_ustanovku`) — тоже прерывание до обмена (Astra 15). Паспорт нигде не удаляется, кроме установки без старта (там — пометка сбоя): единое правило «история не
+    записалась → установка прервана ДО обмена»; после обмена — строка неподтверждена, пока не подтверждена фактом (`ispravit_ustanovku`)."""
     if not isinstance(prezhnij, dict):
         return
     if prezhnij.get('nechitaem'):
@@ -302,19 +305,30 @@ def zachet(p: dict) -> dict:
     if not isinstance(ust, list) or not ust:                    # истории нет (строку не дописали / паспорт ещё не прошёл установщик) — «везде обмен» доказать нечем: НЕ годно (Astra 11)
         prichiny.append('ustanovki: истории установок нет')
     for u in ust if isinstance(ust, list) else []:
-        if not isinstance(u, dict) or u.get('put') != 'obmen':
+        if not isinstance(u, dict) or u.get('put') != 'obmen' or u.get('podtverzhdeno') is False:   # False — строка не подтверждена фактом после обмена (нет ключа — строка без этого поля, считается по `put`)
             prichiny.append(f'ustanovki: {u}')
     if p.get('ustanovki_sboj'):
         prichiny.append(f'ustanovki_sboj: {p["ustanovki_sboj"]}')
     return {'godno': not prichiny, 'prichiny': prichiny}
 
 
-def pometit_sboj(papka, prichina: str) -> None:
-    """Запись в `ustanovki` не удалась: в паспорт `papka` — `ustanovki_sboj` (причина), `zachet` пересобран (не годно). Нет паспорта — ничего. Не вышла запись — исключение (зовущий уберёт паспорт)."""
-    dst = Path(papka) / PASPORT
+def _prochitat(dst: Path):
+    """Паспорт для правки: dict | None. Нет файла — None (паспорта нет, считать нечего). Файл есть, но это не JSON-словарь — тоже None: нечитаемый паспорт в зачёт не идёт, и правка поверх него не нужна
+    (иначе замер/откат вставал бы из-за одного битого файла). Любой другой сбой чтения (`OSError`: диск, права) — НАРУЖУ: история не записана — зовущий прерывает установку до обмена (Astra 15)."""
     try:
         p = json.loads(dst.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return None
+    except ValueError:                                          # UnicodeDecodeError и JSONDecodeError — подклассы
+        return None
+    return p if isinstance(p, dict) else None
+
+
+def pometit_sboj(papka, prichina: str) -> None:
+    """В паспорт `papka` — `ustanovki_sboj` (причина), `zachet` пересобран (не годно). Нет паспорта — ничего. Не вышла запись или чтение — исключение (до обмена — установку прерывают, после — пометка «по возможности»)."""
+    dst = Path(papka) / PASPORT
+    p = _prochitat(dst)
+    if p is None:
         return
     p['ustanovki_sboj'] = prichina
     p['zachet'] = zachet(p)
@@ -332,8 +346,13 @@ def sdvig(start: dict, sejchas: dict, pr_sejchas: dict) -> bool:
 
 def _zapisat_json(dst: Path, p: dict) -> None:
     tmp = dst.with_name(f'.{dst.name}.{os.getpid()}.tmp')
-    tmp.write_text(json.dumps(p, ensure_ascii=False, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-    os.replace(tmp, dst)
+    try:
+        tmp.write_text(json.dumps(p, ensure_ascii=False, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        os.replace(tmp, dst)
+    except BaseException:
+        with contextlib.suppress(OSError):                      # недописанный временный файл не оставляем (в итоге после обмена он лежал бы рядом с паспортом)
+            tmp.unlink()
+        raise
 
 
 def prochitat_prezhnij(papka):
@@ -375,9 +394,8 @@ def zapisat_sboj(opus, start: dict, ustanovka_put: str | None, prichina: str, pr
 def ispravit_put(opus, ustanovka_put: str) -> None:
     """Паспорт в `opus` уже лежит; поправить в нём `ustanovka_put` (предсказанный путь не совпал с фактом). Нет паспорта — ничего."""
     dst = Path(opus) / PASPORT
-    try:
-        p = json.loads(dst.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    p = _prochitat(dst)
+    if p is None:
         return
     p['ustanovka_put'] = ustanovka_put
     p['zachet'] = zachet(p)
@@ -386,27 +404,26 @@ def ispravit_put(opus, ustanovka_put: str) -> None:
 
 def dopisat_ustanovku(papka, kto: str, put: str) -> bool:
     """Каждая запись в папку итога через общий установщик (`try_polnyj.ustanovit_v_kopii`: install, замер, откат) — строка `ustanovki: [{kto, put}]` в паспорт, что лежит в `papka` (копия до обмена).
-    Паспорта в `papka` нет (итог без паспорта) — ничего, False. Условия зачёта пересобираются."""
+    Паспорта в `papka` нет (итог без паспорта) — ничего, False. Условия зачёта пересобираются. Строка пишется НЕПОДТВЕРЖДЁННОЙ (`podtverzhdeno` False): `put` — проба до обмена, факт известен только после него; пока
+    `ispravit_ustanovku` не подтвердила, строка в зачёт не идёт. Не вышла запись/чтение — исключение: зовущий прерывает установку ДО обмена (Astra 15)."""
     dst = Path(papka) / PASPORT
-    try:
-        p = json.loads(dst.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    p = _prochitat(dst)
+    if p is None:
         return False
-    p.setdefault('ustanovki', []).append({'kto': kto, 'put': put})
+    p.setdefault('ustanovki', []).append({'kto': kto, 'put': put, 'podtverzhdeno': False})
     p['zachet'] = zachet(p)
     _zapisat_json(dst, p)
     return True
 
 
 def ispravit_ustanovku(opus, fakt: str) -> None:
-    """Последняя строка `ustanovki` в паспорте `opus` — по факту (проба обмена сказала одно, вышло другое). Нет паспорта/строк — ничего."""
+    """ПОСЛЕ обмена, каждый раз: последняя строка `ustanovki` в паспорте `opus` — по факту (`put` = факт, проба могла не совпасть) и ПОДТВЕРЖДЕНА. Нет паспорта/строк — ничего. Не вышла — исключение, строка
+    остаётся неподтверждённой, а значит НЕ в зачёте (безопасная сторона: после обмена прервать установку уже нельзя, поэтому «не записалось» должно означать «не годно» само по себе)."""
     dst = Path(opus) / PASPORT
-    try:
-        p = json.loads(dst.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return
-    if not p.get('ustanovki'):
+    p = _prochitat(dst)
+    if p is None or not isinstance(p.get('ustanovki'), list) or not p['ustanovki'] or not isinstance(p['ustanovki'][-1], dict):
         return
     p['ustanovki'][-1]['put'] = fakt
+    p['ustanovki'][-1]['podtverzhdeno'] = True
     p['zachet'] = zachet(p)
     _zapisat_json(dst, p)

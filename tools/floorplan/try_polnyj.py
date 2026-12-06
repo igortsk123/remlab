@@ -314,7 +314,7 @@ def install(opus: Path, run: Path, src: str = 'polnyj', *, start: dict | None = 
     ЗАМОК (T-20261206-19 ч.2, А): на ВЕСЬ `install()` — `fcntl.flock` на `<opus>.lock`. Два установщика на один `opus` (повтор задания, пока жив старый процесс) идут по очереди: второй ждёт первого,
     поэтому `_podobrat_ostatki` (он убирает ВСЕ `<opus>.ustanovka-*`) никогда не трогает папку живого установщика — под замком других живых нет. Замок снимает ядро при смерти процесса.
     ПАСПОРТ (Б): `start` (снимок со старта задания) — паспорт `pasport.json` собирается и кладётся в КОПИЮ до обмена; прежний паспорт из копии уходит всегда. Новый итог и его паспорт встают на место одним
-    обменом: чужого паспорта у нового итога не бывает ни в какой момент (в т.ч. при обрыве сразу после обмена). `start` не передан — паспорта в итоге НЕТ (прежний не оставляется). В паспорте
+    обменом: чужого паспорта у нового итога не бывает ни в какой момент (в т.ч. при обрыве сразу после обмена). `start` не передан — паспорта в итоге НЕТ новой записи (прежний паспорт не удаляется, а помечается `ustanovki_sboj`: установка без старта в зачёт не идёт). В паспорте
     `ustanovka_put`: `obmen` — обмен папок, `zapasnoj` — две переименования (см. ниже; такое задание в зачёт не идёт).
     ЧИТАТЕЛЬ, ДЕРЖАЩИЙ ПУТЬ ВНУТРИ СТАРОГО `opus` (открытый файл — не страшно, а вот `os.chdir`/долгий обход каталога/относительные пути из старой папки), ПОСЛЕ ОБМЕНА теряет файлы: старая папка уходит в
     `<opus>.ustanovka-<pid>` и удаляется (`rmtree`). Для коротких чтений (открыл и прочитал файл) приемлемо; долго живущим читателям путь надо собирать заново от `opus` на каждое чтение.
@@ -346,14 +346,20 @@ def install(opus: Path, run: Path, src: str = 'polnyj', *, start: dict | None = 
     return itog
 
 
-def _ustanovki_sboj(papka: Path, e: BaseException) -> None:
-    """Строку `ustanovki` записать не удалось: паспорт в `papka` помечается `ustanovki_sboj` (`zachet` → не годно). Не вышло и это — паспорт УБИРАЕТСЯ: нет паспорта — задание в зачёт не идёт, а паспорт с неполной
-    историей «годно» показать мог бы. Не вышло и убрать (OSError) — исключение наружу (до обмена — установка не состоялась, `opus` цел; после — `PosleObmena`)."""
-    try:
-        _pasport().pometit_sboj(papka, f'{type(e).__name__}: {e}')
-    except Exception:  # noqa: BLE001
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(Path(papka) / 'pasport.json')
+class IstoriyaNeZapisana(RuntimeError):
+    """ЕДИНОЕ ПРАВИЛО (Astra 15): история установок/паспорт не записались — установка копии прервана ДО обмена, прежний комплект и прежний паспорт в `opus` целы. Паспорт нигде не удаляется."""
+
+
+def _istoriya_ne_zapisana(chto: str, e: BaseException) -> IstoriyaNeZapisana:
+    return IstoriyaNeZapisana(f'{chto}: {type(e).__name__}: {e}: установка прервана до обмена, итог не тронут')
+
+
+def _pometit_posle_obmena(opus: Path, e: BaseException) -> None:
+    """ПОСЛЕ обмена прервать установку нельзя; подтверждение факта в паспорт не легло — строка `ustanovki` и так осталась НЕПОДТВЕРЖДЁННОЙ (не в зачёте). Сверх того — пометка `ustanovki_sboj`, если выйдет;
+    не вышла — молча (паспорт не удаляется: безопасная сторона уже держит `podtverzhdeno` False)."""
+    print(f'[try_polnyj] паспорт задания: факт установки не записан: {type(e).__name__}: {e}', flush=True)
+    with contextlib.suppress(Exception):
+        _pasport().pometit_sboj(opus, f'{type(e).__name__}: {e}')
 
 
 def ustanovit_v_kopii(opus: Path, napolnit_fn, posle_fn=None) -> str:
@@ -361,7 +367,8 @@ def ustanovit_v_kopii(opus: Path, napolnit_fn, posle_fn=None) -> str:
     подбор остатков → копия `opus` рядом (`<opus>.ustanovka-<pid>`) → `napolnit_fn(stage, put)` (пишет ТОЛЬКО в копию; `put` — `obmen`|`zapasnoj`, каким путём встанет, по пробе) → обмен
     (`renameat2` / запасной путь) → `posle_fn(fakt, put)` (по желанию; всё ещё под замком: файлы вне `opus`, поправка паспорта). → `fakt` (`obmen`|`zapasnoj`). Исключение в `napolnit_fn` (или любое до обмена) — `opus` не тронут,
     копия убирается, исключение исходное. Любое исключение ПОСЛЕ обмена — в `posle_fn`, в точке `_kontrol('posle-obmena')`, при поправке `ustanovki` (итог УЖЕ новый) — `PosleObmena(fakt)` (причина — `__cause__`): потребитель знает, что `opus` новый и откатывать/сверять байты не надо.
-    `ustanovki` (ч.4): каждый вызов дописывает в паспорт копии строку `{kto, put}` (`kto` — `файл.функция` вызвавшего; паспорта нет — не пишется). ВЛОЖЕННЫЙ вызов из `napolnit_fn`/`posle_fn` под тем же замком
+    `ustanovki` (ч.4): каждый вызов дописывает в паспорт копии строку `{kto, put, podtverzhdeno: False}` (`kto` — `файл.функция` вызвавшего; паспорта нет — не пишется); после обмена строка подтверждается фактом.
+    ЕДИНОЕ ПРАВИЛО (Astra 15): история не записалась (строка, паспорт, сбойный паспорт) — `IstoriyaNeZapisana` ДО обмена, `opus` и его паспорт целы; паспорт нигде не удаляется. ВЛОЖЕННЫЙ вызов из `napolnit_fn`/`posle_fn` под тем же замком
     в том же потоке — сразу `RuntimeError` (иначе молчаливое ожидание самого себя `ZAMOK_ZHDAT_S`). Прямых вызовов `_zamok`/`_podobrat_ostatki`/`_zamenit_papku`/`_obmen` снаружи этого модуля быть не должно (сторож-тест `test_no_direct_installers_outside_try_polnyj`):
     без замка подбор остатков сносит копию ЖИВОГО другого установщика. Точки обрыва для испытаний — `_kontrol`: nachalo, kopiya, (то, что зовёт napolnit_fn), posle-obmena."""
     opus = Path(opus)
@@ -377,10 +384,9 @@ def ustanovit_v_kopii(opus: Path, napolnit_fn, posle_fn=None) -> str:
             put = 'obmen' if _obmen_umeet(opus) else 'zapasnoj'
             napolnit_fn(stage, put)
             try:
-                _pasport().dopisat_ustanovku(stage, kto, put)   # строка `ustanovki` — в паспорт КОПИИ (его кладёт install или он остался от прежней установки)
-            except Exception as e:  # noqa: BLE001 — установку не ломаем, но паспорт с неполной историей в зачёт идти не должен (Astra 11)
-                print(f'[try_polnyj] паспорт задания: строка ustanovki не дописана: {type(e).__name__}: {e}', flush=True)
-                _ustanovki_sboj(stage, e)
+                _pasport().dopisat_ustanovku(stage, kto, put)   # строка `ustanovki` (неподтверждённая) — в паспорт КОПИИ (его кладёт install или он остался от прежней установки)
+            except Exception as e:  # noqa: BLE001 — история не записалась: установка прерывается ДО обмена, прежний итог цел (Astra 15; раньше — пометка/удаление паспорта и обмен)
+                raise _istoriya_ne_zapisana('строка ustanovki не дописана', e) from e
             fakt = _zamenit_papku(opus, stage)
             try:
                 _kontrol('posle-obmena')                        # точка ПОСЛЕ обмена — внутри того же правила: любой сбой здесь — `PosleObmena` (Astra 11)
@@ -389,11 +395,10 @@ def ustanovit_v_kopii(opus: Path, napolnit_fn, posle_fn=None) -> str:
         finally:
             shutil.rmtree(stage, ignore_errors=True)            # до обмена — недособранная новая, после — прежняя
         try:
-            if fakt != put:                                     # проба обмена сказала одно, а вышло другое — строка `ustanovki` по факту
-                try:
-                    _pasport().ispravit_ustanovku(opus, fakt)
-                except Exception as e:  # noqa: BLE001 — строка осталась бы «obmen» при фактическом запасном пути: помечаем паспорт сбойным (не удалось — PosleObmena)
-                    _ustanovki_sboj(opus, e)
+            try:                                                # КАЖДЫЙ раз: строка `ustanovki` — по факту и подтверждена (до обмена она — проба и неподтверждена)
+                _pasport().ispravit_ustanovku(opus, fakt)
+            except Exception as e:  # noqa: BLE001 — не записалось: строка осталась неподтверждённой (не в зачёте); паспорт не удаляется
+                _pometit_posle_obmena(opus, e)
             if posle_fn is not None:
                 posle_fn(fakt, put)
         except Exception as e:  # noqa: BLE001 — обмен уже был: потребителю нужно знать, что итог НОВЫЙ (c2 не сверяет байты, c3 не откатывает)
@@ -465,15 +470,19 @@ def _pasport_v_kopiyu(stage: Path, put: str, start, snap, sheet, repo) -> None:
     Прежний паспорт НЕ удаляется до записи нового (запись — временный файл + `os.replace`, атомарно). Сбой сборки паспорта задание не ломает, но и «паспорта нет» не оставляет (Astra 13: следующая
     установка того же задания начала бы чистый паспорт и дала «годно»): на месте паспорта — СБОЙНЫЙ (`zapisat_sboj`: старт этого задания, перенесённая история, `ustanovki_sboj`, не годно); следующие
     установки его переносят. Не вышло и это (один отказ диска рвёт обе записи) — установка ПРЕРЫВАЕТСЯ исключением до обмена (Astra 14): прежний комплект и прежний паспорт в `opus` целы, копия убирается, повторная
-    установка того же задания начнёт с прежнего паспорта, а не с чистого. Старт не снят — паспорта нет."""
+    установка того же задания начнёт с прежнего паспорта, а не с чистого. Старт не снят — новой записи нет, прежний паспорт помечается сбойным (не удалось — установка прервана)."""
     prezhnij = None
     try:
         prezhnij = _pasport().prochitat_prezhnij(stage)
     except Exception as e:  # noqa: BLE001
         prezhnij = {'nechitaem': f'{type(e).__name__}: {e}'}
-    if start is None:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(stage / 'pasport.json')
+    if start is None:                                           # установка без старта: прежний паспорт НЕ удаляется (следующая установка того же задания начала бы чистую историю) и чужое содержимое
+        if prezhnij is not None:                                # у нового итога не оставляет: на его месте СБОЙНЫЙ — только старт и история прежнего (для переноса), без кода/промпта/входа
+            ps = prezhnij.get('start') if isinstance(prezhnij.get('start'), dict) else {}
+            try:
+                _pasport().zapisat_sboj(stage, ps, None, 'установка без снимка старта задания', prezhnij)
+            except Exception as e:  # noqa: BLE001
+                raise _istoriya_ne_zapisana('паспорт не помечен (установка без старта)', e) from e
         return
     try:
         _pasport().zapisat(stage, snap=snap, sheet=sheet, repo=repo, start=start, ustanovka_put=put, prezhnij=prezhnij)
@@ -482,7 +491,7 @@ def _pasport_v_kopiyu(stage: Path, put: str, start, snap, sheet, repo) -> None:
         try:
             _pasport().zapisat_sboj(stage, start, put, f'{type(e).__name__}: {e}', prezhnij)
         except Exception as e2:  # noqa: BLE001
-            raise RuntimeError(f'паспорт задания не записан и сбойный тоже ({type(e2).__name__}: {e2}): установка прервана до обмена, итог не тронут') from e2
+            raise _istoriya_ne_zapisana('паспорт задания не записан и сбойный тоже', e2) from e2
 RENAME_EXCHANGE = 2
 _kontrol_hook = None                                           # только тесты: вызывается с именем шага — там можно оборвать установку (исключением или os._exit)
 
