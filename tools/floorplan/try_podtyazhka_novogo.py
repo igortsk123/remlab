@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -124,6 +125,7 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
                 if e:
                     raise RuntimeError('мера сайта не посчиталась: %s' % str(e)[:150])
                 m = VT.mesto(_load(rab / k / 'overlay.json'))
+                m['steny'] = PP.steny_sajta(rab / k / 'overlay' / 'walls.csv')       # T-07: класс и доля каждой стены из walls.csv ЭТОГО же замера (без нового замера) — для правила 5 по стенам
                 zamer[h] = {'out': '%s/%s' % (OUT, k), 'mera': m}
             return zamer[h]['mera']
 
@@ -149,6 +151,7 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
             vzyat = None
         if vzyat != vyhod_sha:
             raise RuntimeError('сборка не взяла план, выбранный защитой (podtyazhka.json → zashchita.sha) — отказ при сомнении')
+        _storozh_soshli(opus, col3, zamer[vybran]['mera'].get('steny'), zh, rules)
         return col3, res3
     return fn
 
@@ -171,6 +174,65 @@ def _po_poisku(opus: Path, g, fp: Path):
     if any(fj.get(k) != osn.get(k) or r['fit'].get(k) != osn.get(k) for k in LP.AFFINNYE):
         raise RuntimeError('привязка выправленного листа (poisk-formy/fit-g2.json) не от привязки нового плана — отказ при сомнении')
     return r['g'], r['fit'], Path(r['put']), fitg2
+
+
+def _storozh_soshli(opus: Path, col3: dict, steny_k1, zh: dict, rules) -> None:
+    """Сторож «сошла после подтяжки» (T-20261206-07 п. 4): итог сайта против замера выбранного плана (k1) по стенам — строка в журнал `soshla_posle`, БЕЗ отката. Служебная запись: любой сбой молча
+    пропускается (шаг и итог листа не меняет)."""
+    with contextlib.suppress(Exception):
+        PP = _pp()
+        itog_steny = PP.steny_sajta(Path(col3['plan']).parent / 'overlay' / 'walls.csv')
+        if not steny_k1 or not itog_steny:
+            return
+        zh['soshla_posle'] = PP.soshli_posle(steny_k1, itog_steny, rules or PP.load_rules())
+        _zhurnal(opus, zh)
+
+
+def mera_legkaya(snap, rab, sheet, fit_path):
+    """Мера сайта по плану БЕЗ раннера (`ctx`) — для первого чтения и переигровки: тот же `try_polnyj.kolonka_po_mestu` (`overlay_po_poisku.py` снимка), что внутри полного пути с `mesto`
+    (`overlay.json` полного пути = его ответ, проверено на hmao-3786559: 29 стен из 29 и числа листа совпали), но без сторожа/В3 — секунды, не минуты. Привязка данная, поиска формы нет.
+    → (mera(plan) → {'status', 'na_linii', 'steny'}, zamer) где zamer — sha плана → {'out' (папка k<N> в `rab`), 'mera', 'kol', 'plan_path'}; замер кэшируется по плану.
+    Сбой замера (в т.ч. `SystemExit` из `kolonka_po_mestu`: «не проверено», код возврата ≠ 0) — исключение: защита отвечает «план как ДО»."""
+    import try_polnyj as TP
+    VT = _vt()
+    PP = _pp()
+    rab = Path(rab)
+    zamer: dict = {}
+
+    def mera(plan):
+        h = _sha(plan)
+        if h not in zamer:
+            k = 'k%d' % len(zamer)
+            wd = rab / k
+            wd.mkdir(parents=True, exist_ok=True)
+            p = rab / ('%s-plan.json' % k)
+            _atomic(p, json.dumps(plan, ensure_ascii=False))
+            try:
+                kol = TP.kolonka_po_mestu(str(snap), str(wd), str(p), str(sheet), str(fit_path))
+            except SystemExit as e:
+                raise RuntimeError('мера сайта не посчиталась: %s' % str(e)[:150]) from e
+            m = VT.mesto(kol)
+            m['steny'] = PP.steny_sajta(wd / 'overlay' / 'walls.csv')
+            zamer[h] = {'out': k, 'mera': m, 'kol': kol, 'plan_path': p}
+        return zamer[h]['mera']
+    return mera, zamer
+
+
+def zashchitit_pervoe(plan_do: dict, plan_posle: dict, g, fit: dict, fit_path, sheet, snap, rab, rules=None, mera=None) -> tuple:
+    """Защита подтяжки ПЕРВОГО чтения (T-20261206-07 п. 5; ключ `podtyazhka_zashchita_pervogo` в `rules/podtyazhka.json`, ВЫКЛ): та же `podtyanut_posle`, что у нового плана, правило 5 (по стенам)
+    включено самим ключом; мера — `mera_legkaya` по ДАННОЙ привязке `fit_path` (без поиска формы). → (итоговый план, журнал `zh` с `sek` и `mera_sajta_zamery`, zamer).
+    Любой сбой (замер, привязка) — план как ДО, причина в журнале (`podtyanut_posle` сам не бросает; сбой самого замера — тоже внутри него)."""
+    PP = _pp()
+    rules = dict(rules or PP.load_rules(), zashchita_po_stenam=True)
+    if mera is None:
+        mera, zamer = mera_legkaya(snap, rab, sheet, fit_path)
+    else:
+        zamer = {}
+    t0 = time.perf_counter()
+    itog, zh = PP.podtyanut_posle(plan_do, plan_posle, g, fit, rules, mera_sajta=mera)
+    zh['sek'] = round(time.perf_counter() - t0, 1)
+    zh['mera_sajta_zamery'] = {h[:12]: z['mera'] for h, z in zamer.items()}
+    return itog, zh, zamer
 
 
 def _polozhit_zamer_pervogo(opus: Path, rab: Path) -> None:

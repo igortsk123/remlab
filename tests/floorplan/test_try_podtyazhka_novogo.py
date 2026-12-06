@@ -414,7 +414,7 @@ def test_mera_nastoyashchego_plana_posle_pravok_po_fit_ruki_legla(tmp_path, monk
     fn(ctx, col2, {'res': 1}, {})
     zh = json.loads((opus / 'vtoroj-prohod' / 'podtyazhka-posle.json').read_text(encoding='utf-8'))
     mery = list(zh['mera_sajta_zamery'].values())
-    assert len(mery) == 2 and all(m == {'status': 'легло', 'na_linii': 0.97} for m in mery), mery                  # до и после — на линиях листа, как у сырого
+    assert len(mery) == 2 and all({k: m[k] for k in ('status', 'na_linii')} == {'status': 'легло', 'na_linii': 0.97} for m in mery), mery                 # до и после — на линиях листа, как у сырого
     fr = json.loads((opus / 'overlay' / 'fit-ruki.json').read_text(encoding='utf-8'))
     assert fr['scale_px_per_unit_cm'] == pytest.approx(TR.FIT['scale_px_per_unit_cm'] / math.sqrt(1.08), abs=1e-5)  # привязка с поправкой, не голая fit.json
     assert "s=%r" % fr['scale_px_per_unit_cm'] in (tmp_path / 'steps.log').read_text(encoding='utf-8')            # и замер шёл именно по ней
