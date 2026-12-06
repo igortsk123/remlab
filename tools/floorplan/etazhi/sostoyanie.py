@@ -23,7 +23,8 @@
 2) Печати нет (так пишут все писатели до T-16; на диске их тысячи) — ТОЛЬКО порядок времени изменения (mtime, нс): `overlay.json` и `walls.csv` не старше самого нового из входов (план, привязка итога, при принятом поиске — fit-poisk/fit-g2/list-poisk,
 исходный лист). Порядок времени — единственное, что есть у старых папок, но он ломается копированием без `-p` (тогда причина «замер старше входа» — осторожная ложная тревога, а не молча чужие числа), поэтому хеш — основной путь, время — запасной,
 и `osnovanie` в ответе говорит, каким из них решено. Каждый случай «не измерено» — с причиной: это НЕ ноль и НЕ «плохо», потребитель обязан отличать его от числа.
-`walls.csv` проверяется по времени и при печати (своей печати у csv пока нет — её добавит писатель, T-16)."""
+`walls.csv` проверяется по времени и при печати; кроме того (T-20261206-21, приёмка Astra 8 § 2) загрузчик читает то, что записал писатель замера (T-16): `overlay/zamer.json` с `ustarel: true` —
+«не измерено», причина из файла; записанный хеш `walls.csv` (`walls_csv_sha256`) сверяется с файлом — другие байты или файла нет = «не измерено» (`_zamer_pisatelya`)."""
 from __future__ import annotations
 
 import csv
@@ -216,6 +217,38 @@ def pechat(plan: dict, list_, fit: dict) -> dict:
     return {'plan': hesh_plana(plan), 'list': hesh_lista(list_), 'fit': hesh_privyazki(fit)}
 
 
+def _zamer_pisatelya(opus: Path, ov: dict, w_p: Path) -> str | None:
+    """Что про замер говорит его писатель (`try_etazhi.nalozhenie_poisk`, T-20261206-16): `overlay/zamer.json` и `overlay.json['zamer']`. → причина «не измерено» или None.
+    1) `ustarel: true` (в `zamer.json` или в `overlay.json['zamer']`) — писатель сам пометил, что перемер не вышел и файлы замера прежние (от плана ДО подтяжки): причина — из файла.
+    2) записан хеш `walls.csv` (`walls_csv_sha256`) — файл на диске обязан быть и совпасть: нет файла или другие байты = его подменили/дописали после замера (классы стен — вход В3).
+       `zamer.json` и `overlay.json['zamer']` назвали разные хеши — комплект смешан (обрыв установки). Хеш не записан (старые папки) — этой проверки нет, остаётся порядок времени.
+    Файл `zamer.json` есть, но не читается — не измерено (доказать, что замер свой и свежий, нечем)."""
+    zp = opus / 'overlay' / 'zamer.json'
+    zj = None
+    if zp.is_file():
+        zj = _json(zp)
+        if zj is None:
+            return 'overlay/zamer.json не читается — не доказано, что замер свой и свежий'
+    zo = ov.get('zamer') if isinstance(ov.get('zamer'), dict) else None
+    for istochnik, z in (('overlay/zamer.json', zj), ('overlay.json[zamer]', zo)):
+        if z and z.get('ustarel') is True:
+            return 'замер помечен устаревшим (%s): %s' % (istochnik, z.get('prichina') or z.get('ustarel_prichina') or 'причина не записана')
+    zapisano = {k: z['walls_csv_sha256'] for k, z in (('zamer.json', zj), ('overlay.json', zo)) if z and z.get('walls_csv_sha256')}
+    if len(set(zapisano.values())) > 1:
+        return 'комплект замера смешан: хеш walls.csv в overlay/zamer.json и в overlay.json[zamer] разный'
+    if zapisano:
+        ozhid = next(iter(zapisano.values()))
+        if not w_p.is_file():
+            return 'overlay/walls.csv нет, а хеш записан писателем замера (%s…) — стены замера потеряны' % str(ozhid)[:10]
+        try:
+            fakt = _sha(w_p.read_bytes())
+        except OSError:
+            return 'overlay/walls.csv не читается'
+        if fakt != ozhid:
+            return 'overlay/walls.csv не тот, что писал замер: хеш на диске %s… ≠ записанный %s… (подменён или изменён после замера)' % (fakt[:10], str(ozhid)[:10])
+    return None
+
+
 def _zamer(S: Sostoyanie, list_ishodnyj) -> Zamer:
     opus = S.opus
     ov_p, w_p = opus / 'overlay.json', opus / 'overlay' / 'walls.csv'
@@ -234,6 +267,9 @@ def _zamer(S: Sostoyanie, list_ishodnyj) -> Zamer:
             steny = list(csv.DictReader(w_p.open(encoding='utf-8')))
         except (OSError, ValueError, csv.Error):
             return Zamer(prichina='overlay/walls.csv не читается')
+    why = _zamer_pisatelya(opus, ov, w_p)
+    if why:
+        return Zamer(prichina=why)
     Z = Zamer(overlay=ov, steny=steny, put_overlay=ov_p, put_walls=w_p if w_p.is_file() else None)
     pe = ov.get(PECHAT)
     if isinstance(pe, dict) and pe:

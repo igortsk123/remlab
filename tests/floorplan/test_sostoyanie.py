@@ -189,3 +189,116 @@ def test_tri_potrebitelya_odno_reshenie_na_nastoyashchej_papke(tmp_path):
         PRK.fit_posle_pravok(opus / 'overlay' / 'fit.json', None, opus / 'net-zhurnala.json')                          # fit-ruki есть, журнала нет — отказ при сомнении
     assert PRK.fit_poisk(opus / 'overlay' / 'fit.json') == SO.fit_poisk(opus / 'overlay' / 'fit.json') == opus / 'overlay' / 'fit-poisk.json'
     assert cv2 is not None
+
+
+# --- T-20261206-21: загрузчик читает то, что пишет писатель замера (T-16): zamer.json (ustarel) и хеш walls.csv ----------------------------------------
+# Настоящая связка: писатель `try_etazhi.nalozhenie_poisk` (настоящий `overlay_po_poisku`, как в test_try_etazhi_zamer.py) на настоящей папке итога kazan-14137580 → `sostoyanie.zagruzit`.
+# Подмена walls.csv ставит ему НОВОЕ время: «старше входа» её не ловит — ловит только хеш.
+FIX_ZAMER = ROOT / 'tests' / 'floorplan' / 'fixtures' / 'zamer_poisk'
+SNAP = ROOT / 'tools' / 'floorplan' / 'etazhi' / 'steny' / 'work'
+
+
+class _Ctx:
+    py = sys.executable
+    vdir = SNAP
+
+
+def _zapis(tmp_path, name='kazan-14137580'):
+    """папка как после шага подтяжки (прежний замер до поиска) → писатель замера → (opus, poisk, plan-clean.json). Замер записан писателем: overlay.json (печать, `zamer`), overlay/zamer.json, walls.csv."""
+    import try_etazhi as TE
+    opus = tmp_path / 'opus'
+    shutil.copytree(FIX_ZAMER / name, opus, ignore=shutil.ignore_patterns('overlay.do-poiska.json'))
+    (opus / 'overlay.json').write_text((FIX_ZAMER / name / 'overlay.do-poiska.json').read_text(encoding='utf-8'), encoding='utf-8')
+    poisk = {'sheet2': str(opus / 'poisk-formy' / 'list-poisk.png'), 'fit_g2': json.loads((opus / 'poisk-formy' / 'fit-g2.json').read_text(encoding='utf-8'))}
+    pc = opus / 'plan-clean.json'
+    assert TE.nalozhenie_poisk(_Ctx, pc, poisk) is None
+    return opus, poisk, pc
+
+
+def _zj(opus: Path) -> dict:
+    return json.loads((opus / 'overlay' / 'zamer.json').read_text(encoding='utf-8'))
+
+
+def test_zapis_pisatelya_zagruzchik_priznayot_svoj_zamer_po_heshu(tmp_path):
+    """+контроль всех −контролей ниже: что записал писатель, то загрузчик признаёт (хеш walls.csv в обоих файлах совпал с диском)."""
+    opus, _, _ = _zapis(tmp_path)
+    ov = json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))
+    assert _zj(opus)['ustarel'] is False and _zj(opus)['walls_csv_sha256'] == ov['zamer']['walls_csv_sha256'] == SO._sha((opus / 'overlay' / 'walls.csv').read_bytes())
+    Z = SO.zagruzit(opus).zamer
+    assert Z.izmereno and Z.osnovanie == 'hesh' and Z.prichina is None and Z.steny
+
+
+def test_minus_podmenyonnyj_walls_csv_ne_izmereno_s_prichinoj(tmp_path):
+    """walls.csv заменён после замера (другие байты, новое время, печать плана/листа/привязки цела): «не измерено» с причиной, числа не отдаются."""
+    opus, _, _ = _zapis(tmp_path)
+    w = opus / 'overlay' / 'walls.csv'
+    w.write_bytes(w.read_bytes() + b'w9,99,99,99\n')
+    S = SO.zagruzit(opus)
+    Z = S.zamer
+    assert not Z.izmereno and Z.status == 'ne_izmereno' and 'walls.csv' in Z.prichina and 'хеш' in Z.prichina
+    assert Z.overlay is None and Z.steny is None                                  # не ноль и не «плохо»
+    assert S.plan and S.fit and S.list_put                                         # остальное состояние читается как раньше
+
+
+def test_minus_walls_csv_podmenyon_bez_pechati_tozhe(tmp_path):
+    """печати `sostoyanie` нет (запасной путь по времени), но хеш walls.csv записан — подмена всё равно видна."""
+    opus, _, _ = _zapis(tmp_path)
+    ov = json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))
+    ov.pop(SO.PECHAT)
+    (opus / 'overlay.json').write_text(json.dumps(ov, ensure_ascii=False), encoding='utf-8')
+    assert SO.zagruzit(opus).zamer.izmereno                                         # без подмены — замер свой (по времени)
+    (opus / 'overlay' / 'walls.csv').write_text('стена\nw1\n', encoding='utf-8')
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'walls.csv' in Z.prichina and 'хеш' in Z.prichina
+
+
+def test_minus_udalyonnyj_walls_csv_ne_izmereno(tmp_path):
+    """хеш записан, а файла нет (потерян после замера): раньше `izmereno` с steny=None, теперь «не измерено» с причиной."""
+    opus, _, _ = _zapis(tmp_path)
+    (opus / 'overlay' / 'walls.csv').unlink()
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'walls.csv нет' in Z.prichina and 'хеш записан' in Z.prichina and Z.overlay is None and Z.steny is None
+
+
+def test_minus_ustarel_posle_neudachnogo_peremera_ne_izmereno_prichina_iz_fajla(tmp_path):
+    """второй перемер не вышел (нет привязки найденного положения): писатель пометил `zamer.json` = ustarel, файлы замера прежние (и сами по себе «свежие»). Загрузчик: не измерено, причина — из файла писателя."""
+    import try_etazhi as TE
+    opus, poisk, pc = _zapis(tmp_path)
+    assert SO.zagruzit(opus).zamer.izmereno
+    why = TE.nalozhenie_poisk(_Ctx, pc, {'sheet2': poisk['sheet2'], 'fit_g2': None})
+    assert why and _zj(opus)['ustarel'] is True
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'устаревш' in Z.prichina and why in Z.prichina and Z.overlay is None and Z.steny is None
+
+
+def test_minus_ustarel_na_prezhnej_papke_bez_pechati(tmp_path):
+    """папка со старым замером (без печати и хешей, как до T-16) + `zamer.json` = ustarel: раньше загрузчик решал по времени и признавал замер; теперь — не измерено с причиной файла."""
+    opus = papka(tmp_path)
+    assert SO.zagruzit(opus).zamer.izmereno
+    (opus / 'overlay' / 'zamer.json').write_text(json.dumps({'ustarel': True, 'prichina': 'перемер не вышел: нет листа', 'plan_sha256': 'x'}, ensure_ascii=False), encoding='utf-8')
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'перемер не вышел: нет листа' in Z.prichina and Z.overlay is None
+
+
+def test_minus_komplekt_smeshan_hesh_v_zamer_json_i_overlay_json_raznye(tmp_path):
+    """обрыв установки: `zamer.json` от одного замера, `overlay.json[zamer]` от другого — комплект смешан, «не измерено»."""
+    opus, _, _ = _zapis(tmp_path)
+    z = _zj(opus)
+    z['walls_csv_sha256'] = '0' * 64
+    (opus / 'overlay' / 'zamer.json').write_text(json.dumps(z, ensure_ascii=False), encoding='utf-8')
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'смешан' in Z.prichina
+
+
+def test_minus_zamer_json_ne_chitaetsya(tmp_path):
+    opus, _, _ = _zapis(tmp_path)
+    (opus / 'overlay' / 'zamer.json').write_text('{oborvano', encoding='utf-8')
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'zamer.json не читается' in Z.prichina
+
+
+def test_staraya_papka_bez_zamer_json_i_hesha_kak_prezhde(tmp_path):
+    """старые папки (нет `zamer.json`, нет хеша) — прежнее поведение: решает порядок времени; новые проверки им не мешают."""
+    opus = papka(tmp_path)
+    assert not (opus / 'overlay' / 'zamer.json').exists()
+    assert SO.zagruzit(opus).zamer.izmereno
