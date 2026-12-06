@@ -9,7 +9,8 @@
   3. Мера сайта = `overlay.json` того же полного пути, что даёт /try (`try_polnyj.schitat(mesto=(план, лист, привязка))`: привязку не ищем, берём данную) — `try_vtoroj_prohod.mesto`.
   4. Выбранный план ставится на место раннера (`install`: `plan-clean.json`, `overlay.json`, `overlay/`, в т.ч. `walls.csv`) — мерка В3 нового берёт свежее наложение, не старое (до подтяжки).
   5. Повторная сборка с `ctx.bez_podtyazhki = True` (`podtyazhka_sten` тогда молчит — иначе подтянула бы наш защищённый план заново и защита пропала бы). Журнал — `<opus>/vtoroj-prohod/podtyazhka-posle.json`.
-Любой сбой (мера не посчиталась, привязка по поиску формы вместо данной, файлы не читаются) — исключение: шаг второго прохода НЕ заменяет (остаётся первый план) — отказ при сомнении."""
+Рядом с планами замера кладётся замер первого прохода нового плана (`vtoroj-prohod/polnyj/ov-storozh.json`) — без него полный путь по данной привязке не считается (T-30 fix, живая проба sochi 06.12).
+Любой сбой (мера не посчиталась, привязка по поиску формы вместо данной, нет замера первого прохода, файлы не читаются) — исключение: шаг второго прохода НЕ заменяет (остаётся первый план) — отказ при сомнении."""
 from __future__ import annotations
 
 import contextlib
@@ -93,7 +94,8 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
         plan_do, plan_posle = _load(bak), json.loads(raw)
         rab = opus / OUT
         rab.mkdir(parents=True, exist_ok=True)
-        zamer: dict = {}                                  # sha плана → {'out': папка полного пути, 'mera': {...}}
+        _polozhit_zamer_pervogo(opus, rab)                # «Ст» судит по замеру первого прохода ЭТОГО плана: полный путь по данной привязке ищет его рядом с планом, который мерим
+        zamer: dict = {}                                # sha плана → {'out': папка полного пути, 'mera': {...}}
 
         def mera(plan):
             h = _sha(plan)
@@ -124,6 +126,21 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
             with contextlib.suppress(AttributeError):
                 delattr(ctx, 'bez_podtyazhki')
     return fn
+
+
+def _polozhit_zamer_pervogo(opus: Path, rab: Path) -> None:
+    """Полный путь по данной привязке (`try_polnyj.schitat(mesto=…)`) берёт замер первого прохода («Ст» — форма, совет 235 § 2) из `ov-storozh.json` РЯДОМ с мерным планом
+    (`try_polnyj.zamer_pervogo`). Наши планы замера лежат в `rab` — кладём туда замер первого прохода НОВОГО плана: `<opus>/vtoroj-prohod/polnyj/ov-storozh.json`
+    (его пишет полный путь второго прохода). Нет файла или он не читается — исключение: отказ при сомнении (до дорогого счёта; старый план остаётся)."""
+    import try_polnyj as TP
+    src = opus / DIR / 'polnyj' / TP.OV_STOROZHA
+    try:
+        txt = src.read_text(encoding='utf-8')
+        if not isinstance(json.loads(txt), dict):
+            raise ValueError('не словарь')
+    except (OSError, ValueError) as e:
+        raise RuntimeError('нет замера первого прохода нового плана (%s/polnyj/%s): %s' % (DIR, TP.OV_STOROZHA, e)) from e
+    _atomic(rab / TP.OV_STOROZHA, txt)
 
 
 def _zhurnal(opus: Path, zh: dict) -> None:

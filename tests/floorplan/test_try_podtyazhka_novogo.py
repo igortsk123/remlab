@@ -1,7 +1,9 @@
 """Подключение защиты подтяжки к второму проходу /try (T-20261205-30): `try_podtyazhka_novogo` — точка `podtyazhka_fn` из `try_vtoroj_prohod` под ключом `podtyazhka_novogo`.
 $0, без сети: полный путь (`schitat`/`install`) и сборка (`peresobrat`) — заглушки на папках во `tmp_path`; сама защита — настоящий `podtyazhka_posle` на синтетике.
 Проверяется: ключ выкл — вызов шага ровно как был (побайтно), ключ вкл — подтяжка зовётся до мерки и решения; мера сайта хуже → ставится план ДО (и его наложение), лучше → ПОСЛЕ (−контроль);
-нет входа подтяжки — ничего не зовём; сбой меры или положение по поиску формы — исключение (шаг не заменяет); повторная сборка идёт с `ctx.bez_podtyazhki` и флаг снимается."""
+нет входа подтяжки — ничего не зовём; сбой меры или положение по поиску формы — исключение (шаг не заменяет); повторная сборка идёт с `ctx.bez_podtyazhki` и флаг снимается.
+T-30 fix (живая проба sochi 06.12): полный путь по данной привязке ищет замер первого прохода (`ov-storozh.json`) РЯДОМ с мерным планом — заглушка полного пути проверяет это настоящей `try_polnyj.zamer_pervogo`,
+а отдельный тест гонит НАСТОЯЩИЙ `try_polnyj.schitat/install` на снимке-заглушке (без подмены `polnyj_fn`); нет замера первого прохода — исключение до счёта."""
 import hashlib
 import json
 import sys
@@ -16,6 +18,9 @@ import test_podtyazhka_posle as TPP  # noqa: E402  (синтетика защи�
 import test_try_vtoroj_prohod as TV  # noqa: E402  (Fx и заглушки второго прохода)
 from test_try_vtoroj_prohod import fx  # noqa: E402,F401  (фикстура)
 import try_podtyazhka_novogo as PN  # noqa: E402
+import test_try_polnyj as B  # noqa: E402  (снимок-заглушка и папка прогона настоящего полного пути)
+import test_try_po_mestu as TPM  # noqa: E402
+import try_polnyj as TP  # noqa: E402
 
 PP = TPP.PP
 MERA = {2.06: ('легло', 0.80), 2.0: ('легло', 0.70)}          # мера сайта по положению внутренней стены: ПОСЛЕ (2,0) на линии ниже, чем ДО (2,06)
@@ -28,7 +33,7 @@ def _j(p, obj):
 class Mir:
     """Папка одного задания: opus/ с планом ПОСЛЕ, входом подтяжки (ДО), журналом, привязкой; заглушки полного пути и сборки; всё, что зовут, — в `zv`."""
 
-    def __init__(self, tmp, mera=None, tyanuli=True, chuzhoj_zhurnal=False):
+    def __init__(self, tmp, mera=None, tyanuli=True, chuzhoj_zhurnal=False, pervyj=True):
         import cv2
         import numpy as np
         self.wd, self.opus, self.run = tmp / 'wd', tmp / 'wd' / 'opus', tmp / 'run'
@@ -46,9 +51,14 @@ class Mir:
             _j(self.opus / 'plan-clean.do-podtyazhki.json', self.do)
             _j(self.opus / 'podtyazhka.json', {'vyhod_sha': hashlib.sha256((raw + ('x' if chuzhoj_zhurnal else '')).encode('utf-8')).hexdigest()})
         self.col2 = {'plan': str(self.opus / 'plan-clean.json'), 'fit': str(self.opus / 'fit.json'), 'overlay': {}}
+        if pervyj:                                                    # полный путь второго прохода по новому плану оставил замер, который видел сторож (`vtoroj-prohod/polnyj/`)
+            (self.opus / 'vtoroj-prohod' / 'polnyj').mkdir(parents=True)
+            _j(self.opus / 'vtoroj-prohod' / 'polnyj' / 'ov-storozh.json', {'overlay_status': 'легло', 'pervyj': 1})
 
     def polnyj(self, ctx, plan_path=None, out='polnyj', mesto=None):
-        plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+        if mesto:
+            assert TP.zamer_pervogo(plan_path)['pervyj'] == 1         # как настоящий путь по данной привязке: замер первого прохода — рядом с мерным планом (нет — SystemExit → «не посчитан»)
+        plan =json.loads(Path(plan_path).read_text(encoding='utf-8'))
         st, nl = self.mera[round(TPP._w(plan, 'w5')['from'][0], 2)]
         d = self.opus / out
         (d / 'overlay').mkdir(parents=True, exist_ok=True)
@@ -147,6 +157,85 @@ def test_flag_snimaetsya_dazhe_pri_sboe_sborki(tmp_path):
     assert not hasattr(m.ctx, 'bez_podtyazhki')
 
 
+def test_net_zamera_pervogo_prohoda_isklyuchenie_do_scheta(tmp_path):
+    m = Mir(tmp_path, pervyj=False)
+    with pytest.raises(RuntimeError, match='замера первого прохода'):
+        m.vyzvat()
+    assert m.zv == [] and not (m.opus / 'podtyazhka-posle' / 'k0').exists() and not hasattr(m.ctx, 'bez_podtyazhki')   # счёт не начат, план на место раннера не ставили
+    (m.opus / 'vtoroj-prohod' / 'polnyj').mkdir(parents=True)
+    (m.opus / 'vtoroj-prohod' / 'polnyj' / 'ov-storozh.json').write_text('[1]', encoding='utf-8')                   # не словарь — отказ
+    with pytest.raises(RuntimeError, match='замера первого прохода'):
+        m.vyzvat()
+
+
+def test_zamer_pervogo_lezhit_ryadom_s_merenymi_planami(tmp_path):
+    m = Mir(tmp_path)
+    m.vyzvat()
+    rab = m.opus / 'podtyazhka-posle'
+    assert json.loads((rab / 'ov-storozh.json').read_text(encoding='utf-8')) == {'overlay_status': 'легло', 'pervyj': 1}
+    assert {p.parent for p in rab.glob('k*-plan.json')} == {rab}                                                    # те самые планы, рядом с которыми его ищет полный путь
+
+
+# настоящий полный путь (try_polnyj.schitat/install → процесс try_polnyj.py → overlay_po_poisku) на снимке-заглушке; «на линии» заглушка берёт из положения стены w5
+STUB_OV_NA_LINII = TPM.STUB_OV_MESTO.replace(
+    "return {'overlay_status': os.environ.get('STUB_MESTO', 'легло')}",
+    "w5 = [w for w in json.load(open(plan_path))['levels'][0]['walls'] if w['id'] == 'w5'][0]\n"
+    "    return {'overlay_status': 'легло', 'на_линии': 0.8 if abs(w5['from'][0] - 2.06) < 1e-6 else 0.7}")
+
+
+def _nastoyashchij_put(tmp_path, monkeypatch, pervyj=True):
+    import cv2
+    import numpy as np
+    assert STUB_OV_NA_LINII != TPM.STUB_OV_MESTO
+    monkeypatch.setenv('STUB_LOG', str(tmp_path / 'steps.log'))
+    monkeypatch.delenv('STUB_EXT_FAIL', raising=False)
+    snap = B.make_snap(tmp_path)
+    (snap / 'overlay_status.py').write_text(STUB_OV_NA_LINII, encoding='utf-8')
+    plans, run, opus = B.make_run(tmp_path)
+    wd = tmp_path / 'wd'
+    wd.mkdir()
+    cv2.imwrite(str(wd / 'sheet.png'), np.full((400, 500), 255, np.uint8))
+    ctx = SimpleNamespace(opus=opus, run=run, plans=plans, sid='try-AbCd', vdir=snap, py=sys.executable, slot=False, timeout_s=120, t={}, root=tmp_path, job_id='j', shagi={},
+                          wd=wd, sheet=wd / 'sheet.png')
+    do, posle = TPP._plan(w5x=2.06), TPP._plan(w5x=2.0)
+    if pervyj:                                                    # первый проход нового плана — настоящий (до подтяжки), как делает второй проход: <opus>/vtoroj-prohod/polnyj
+        (opus / 'vtoroj-prohod').mkdir()
+        _j(opus / 'vtoroj-prohod' / 'plan.json', do)
+        assert TP.schitat(ctx, plan_path=opus / 'vtoroj-prohod' / 'plan.json', out='vtoroj-prohod/polnyj') is None
+        assert (opus / 'vtoroj-prohod' / 'polnyj' / 'ov-storozh.json').is_file()
+    raw = json.dumps(posle, ensure_ascii=False)
+    (opus / 'plan-clean.json').write_text(raw, encoding='utf-8')
+    _j(opus / 'plan-clean.do-podtyazhki.json', do)
+    _j(opus / 'podtyazhka.json', {'vyhod_sha': hashlib.sha256(raw.encode('utf-8')).hexdigest()})
+    _j(opus / 'fit.json', TPP.FIT)
+    col2 = {'plan': str(opus / 'plan-clean.json'), 'fit': str(opus / 'fit.json'), 'overlay': {}}
+    zv = []
+
+    def peresobrat():
+        zv.append(getattr(ctx, 'bez_podtyazhki', None))
+        return col2, {'sobrano': True}
+    return ctx, opus, col2, PN.sdelat(peresobrat), zv   # polnyj_fn / install_fn НЕ подменены: настоящие try_polnyj.schitat и try_polnyj.install
+
+
+def test_nastoyashchij_polnyj_put_mera_sajta_nizhe_stavitsya_do(tmp_path, monkeypatch):
+    """Падал на коде до фикса: настоящий `schitat(mesto=…)` без `ov-storozh.json` рядом с планом → SystemExit → «не посчитан» → исключение, подтяжка нового не работала (sochi, 06.12)."""
+    ctx, opus, col2, fn, zv = _nastoyashchij_put(tmp_path, monkeypatch)
+    fn(ctx, col2, {'res': 1}, {})
+    zh = json.loads((opus / 'vtoroj-prohod' / 'podtyazhka-posle.json').read_text(encoding='utf-8'))
+    assert zh['reshenie'] == 'otkat' and 'мера сайта' in zh['prichina']                                  # на линии ПОСЛЕ 0,70 < ДО 0,80 → весь лист как ДО
+    assert json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))['на_линии'] == 0.8           # на место раннера поставлен план ДО и его наложение (настоящий install)
+    assert TPP._w(json.loads((opus / 'plan-clean.json').read_text(encoding='utf-8')), 'w5')['from'][0] == 2.06
+    assert zv == [True] and not hasattr(ctx, 'bez_podtyazhki')
+    assert "'ст_по'" in B.steps(tmp_path / 'steps.log')[-1]                                              # сторож получил замер первого прохода («Ст» — по форме первого прохода)
+
+
+def test_nastoyashchij_polnyj_put_bez_zamera_pervogo_otkaz(tmp_path, monkeypatch):
+    ctx, opus, col2, fn, zv = _nastoyashchij_put(tmp_path, monkeypatch, pervyj=False)
+    with pytest.raises(RuntimeError, match='замера первого прохода'):
+        fn(ctx, col2, {'res': 1}, {})
+    assert zv == [] and json.loads((opus / 'overlay.json').read_text(encoding='utf-8')) == {'agent': 'overlay'}     # ничего не ставили
+
+
 # ── ключ podtyazhka_novogo ───────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize('r', [None, {}, {'podtyazhka_novogo': False}, {'podtyazhka_novogo': 'true'}, dict(TV.ON)])
@@ -169,7 +258,9 @@ def test_klyuch_vykl_shag_vtorogo_prohoda_pobajtno_kak_bylo(tmp_path, monkeypatc
     a, b = TV.Fx(tmp_path / 'a', runs=True), TV.Fx(tmp_path / 'b', runs=True)
     ra = a.go(r=TV.ON)                                                                                 # как до задачи: ничего про подтяжку не передаём
     rb = b.go(r=TV.ON, **PN.vtoroj_kw(TV.ON, lambda: None))                                           # как теперь в try_etazhi при выкл ключе
-    assert json.dumps(ra, sort_keys=True, default=str) == json.dumps(rb, sort_keys=True, default=str)
+    def bez_vremeni(o):                                                                                # время шага (`sec`) — часы, не результат: на нагруженной машине 0,0 против 0,1
+        return {k: bez_vremeni(v) for k, v in o.items() if k != 'sec'} if isinstance(o, dict) else [bez_vremeni(v) for v in o] if isinstance(o, list) else o
+    assert json.dumps(bez_vremeni(ra), sort_keys=True, default=str) == json.dumps(bez_vremeni(rb), sort_keys=True, default=str)
     assert a.state() == b.state() and a.itog()['podtyazhka'] == b.itog()['podtyazhka'] == 'нет подтяжки нового плана'
 
 
