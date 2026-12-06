@@ -329,3 +329,153 @@ def test_opredelenie_to_zhe_chto_na_sajte():
     plan['levels'][0]['walls'] = [{'id': str(i), 'from': [0, i], 'to': [1, i], 'kind': 'interior'} for i in range(10)]
     assert H.ocenka('floor_plan', 'легло', steny, novye, plan=plan, vkl_d=True, opredelenie='В3')['horoshij'] is True
     assert H.ocenka('floor_plan', 'не легло', steny, novye, plan=plan, vkl_d=True, opredelenie='В3')['horoshij'] is False
+
+
+# --- совет 264 § 1 (T-20261206-05): три выключателя, умолчание ВЫКЛ ---------------------------------------------------------
+VSE = {'kontur_vetki': True, 'ploshchad_odna_komnata': True, 'bez_balkonov': True}
+
+
+def test_vyklyuchateli_soveta_264_po_umolchaniyu_vykl():
+    """все три ключа в zamena.json = false: включает директор; опечатка в имени ключа — ошибка, а не молчаливое «выкл»."""
+    assert Z.vkl_klyuchi() == {k: False for k in VSE}
+    assert Z.vkl_klyuchi({'bez_balkonov': True})['bez_balkonov'] is True
+    with pytest.raises(KeyError):
+        Z.vkl_klyuchi({'kontur_vetka': True})
+
+
+def s_otrostkom(dlina=1.0, zven=1):
+    """квартира + цепочка из `zven` наружных стен-отростков от угла (0,0) влево: id s1…sN."""
+    p = kvartira()
+    for i in range(zven):
+        p['levels'][0]['walls'].append({'id': 's%d' % (i + 1), 'from': [-dlina * i, 0], 'to': [-dlina * (i + 1), 0], 'kind': 'exterior', 'thickness': 0.3})
+    return p
+
+
+def test_kontur_vetki_proshchaet_tolko_otrostok_na_linii():
+    p = s_otrostkom(1.0, zven=2)
+    assert Z.kontur(p)['zamknut'] is False and Z.kontur(p)['vislyachih'] == 1               # без ключа — как было
+    na_linii = {'s1': 'на линии', 's2': 'на линии'}
+    k = Z.kontur(p, klassy=na_linii, vetki=True)
+    assert k['zamknut'] is True and k['vetok'] == 1 and k['dlina_vetok_m'] == 2.0 and k['sten'] == 4 and k['vislyachih'] == 0
+    assert Z.kontur(p, klassy={'s1': 'на линии', 's2': 'сдвинута'}, vetki=True)['zamknut'] is False       # одна стена ветки вне линии — отказ как сейчас
+    assert Z.kontur(p, klassy={'s1': 'на линии'}, vetki=True)['zamknut'] is False                         # у стены нет класса — не «на линии»
+    assert Z.kontur(p, klassy=None, vetki=True)['zamknut'] is False                                       # нет замера нового — отказ при сомнении
+    assert Z.kontur(p, klassy=na_linii, vetki=False)['zamknut'] is False                                  # ключ выкл — классы ничего не меняют
+
+
+def test_kontur_vetki_dve_vetki_i_net_cikla():
+    p = s_otrostkom(1.0, zven=1)
+    p['levels'][0]['walls'].append({'id': 't1', 'from': [4, 5], 'to': [4, 6], 'kind': 'exterior', 'thickness': 0.3})
+    k = Z.kontur(p, klassy={'s1': 'на линии', 't1': 'на линии'}, vetki=True)
+    assert k['zamknut'] is True and k['vetok'] == 2 and k['dlina_vetok_m'] == 2.0
+    q = kvartira()                                                          # цикла нет вовсе (две наружные стены подряд) — прощать нечего
+    q['levels'][0]['walls'] = [w for w in q['levels'][0]['walls'] if w['id'] in ('a', 'b', 'p')]
+    assert Z.kontur(q, klassy={'a': 'на линии', 'b': 'на линии'}, vetki=True)['zamknut'] is False
+
+
+def kvartira_n(otnosheniya, imena=None):
+    """n комнат-квадратов; подпись i-й комнаты 10 + i м², площадь полигона = подпись × отношение (план в метрах); imena — {номер: имя}."""
+    rooms = []
+    for i, r in enumerate(otnosheniya):
+        s = ((10.0 + i) * r) ** 0.5
+        rooms.append({'id': 'r%d' % i, 'name': (imena or {}).get(i, str(i + 1)), 'area': 10.0 + i, 'polygon': [[0, 0], [s, 0], [s, s], [0, s]]})
+    p = kvartira()
+    p['levels'][0]['rooms'] = rooms
+    return p
+
+
+def ploshchadi(star, nov, **vkl):
+    return next(p for p in Z.proverki(star, nov, vkl=vkl) if p['imya'] == 'площади')
+
+
+def test_ploshchad_odna_komnata_dopusk_0_02_plus_0_25_na_n():
+    star = kvartira_n([1, 1, 1, 1])
+    nov = kvartira_n([1, 1, 1, 1.25])              # одна комната из 4 на 25 % выше остальных: разброс 6,25 %; допуск 2 п. п. → отказ, 2 + 25/4 = 8,25 п. п. → да
+    assert ploshchadi(star, nov)['proshla'] is False
+    p = ploshchadi(star, nov, ploshchad_odna_komnata=True)
+    assert p['proshla'] is True and 'допуск 8.2 п. п.' in p['podrobno'] and 'одна комната' in p['podrobno']
+    assert ploshchadi(star, kvartira_n([1, 1, 1, 1.8]), ploshchad_odna_komnata=True)['proshla'] is False   # выброс сильнее 25 % — отказ и с ключом
+
+
+def test_bez_balkonov_simmetrichno_po_podpisi():
+    """лоджия (по имени в любом из планов) выпадает из ОБОИХ разбросов; у нового она может зваться «5» — узнаём по подписи с листа; в `комнат` остаётся."""
+    star = kvartira_n([1, 1, 1, 1, 1.0])
+    nov = kvartira_n([1, 1, 1, 1, 2.0], imena={4: 'Лоджия'})              # у нового лоджия вышла вдвое больше подписи
+    assert Z.balkonnye_podpisi(star, nov) == [14.0] == Z.balkonnye_podpisi(nov, star)
+    assert ploshchadi(star, nov)['proshla'] is False                       # с лоджией разброс у нового 20 %, у нынешнего 0
+    p = ploshchadi(star, nov, bez_balkonov=True)
+    assert p['proshla'] is True and 'без лоджий/балконов/террас' in p['podrobno'] and 'комнат с подписью 4' in p['podrobno']
+    assert next(x for x in Z.proverki(star, nov, vkl={'bez_balkonov': True}) if x['imya'] == 'комнат')['proshla'] is True
+
+
+# --- настоящие планы (T-01 прогон 100, T-28): пары old/new записаны в fixtures/zamena_realnye_plany.json ----------------------
+import json  # noqa: E402
+
+REAL = json.loads((Path(__file__).resolve().parent / 'fixtures' / 'zamena_realnye_plany.json').read_text(encoding='utf-8'))
+
+
+def real(imya, **vkl):
+    c = REAL[imya]
+    ok, pochemu, prov = Z.reshit(c['old'], c['new'], {}, '', vkl=vkl or None)
+    return ok, pochemu, {p['kod']: p for p in prov}
+
+
+@pytest.mark.parametrize('imya', ['kazan-7723203', 'E-L14-kazan-13623941', 'hmao-3786559-do-podtyazhki'])
+def test_real_kontur_vetki_proshchaet(imya):
+    """kazan-7723203 (два отростка ≈0,6 м), E-L14 (один 0,2 м), hmao до подтяжки (отростки на линии): без ключа контур — отказ, с ключом — прошёл, в tekst число и длина веток."""
+    assert real(imya)[2]['kontur']['ok'] is False
+    prov = real(imya, kontur_vetki=True)[2]['kontur']
+    assert prov['ok'] is True and 'отброшено веток' in prov['tekst']
+
+
+def test_real_hmao_posle_podtyazhki_stena_vne_linii_otkaz():
+    """hmao-3786559 после подтяжки: стена w_b1 «остаток подгонки» — не на линии → контур остаётся отказом и со всеми ключами."""
+    ok, pochemu, prov = real('hmao-3786559-posle-podtyazhki', **VSE)
+    assert prov['kontur']['ok'] is False and ok is False and 'kontur' in pochemu
+
+
+def test_real_027_cikla_net_otkaz():
+    ok, pochemu, prov = real('027-kazan-13295372', **VSE)
+    assert prov['kontur']['ok'] is False and ok is False
+
+
+def test_real_kazan_7723203_zamena_tolko_vmeste():
+    """контур (ветки) и площади (одна комната 3,7→4,7 м²) — две причины отказа: по отдельности отказ, оба ключа вместе — замена."""
+    assert real('kazan-7723203')[0] is False
+    assert real('kazan-7723203', kontur_vetki=True)[0] is False
+    assert real('kazan-7723203', ploshchad_odna_komnata=True)[0] is False
+    assert real('kazan-7723203', kontur_vetki=True, ploshchad_odna_komnata=True)[0] is True
+
+
+def test_real_neftekamsk_ploshchadi_prohodyat_balkon():
+    """neftekamsk-14828782: площади 13 % против 8 % из-за балкона (подпись 3,5; у нового он «Комната 3»); без него 3 % против 4 %. Итог замены всё равно отказ — по окнам (покрыто 0 %)."""
+    assert real('neftekamsk-14828782')[2]['ploshchadi']['ok'] is False
+    assert real('neftekamsk-14828782', bez_balkonov=True)[2]['ploshchadi']['ok'] is True
+    assert real('neftekamsk-14828782', ploshchad_odna_komnata=True)[2]['ploshchadi']['ok'] is True
+    ok, _, prov = real('neftekamsk-14828782', **VSE)
+    assert prov['ploshchadi']['ok'] is True and prov['okna']['ok'] is False and ok is False
+
+
+def test_real_035_vybros_otkaz():
+    """035-kazan-14366271: новый 53 % против 10 % — выброс, не «одна комната»: отказ и со всеми ключами."""
+    ok, _, prov = real('035-kazan-14366271', **VSE)
+    assert prov['ploshchadi']['ok'] is False and ok is False
+
+
+def test_real_sterlitamak_ostaetsya_otkazom():
+    """sterlitamak-13840752: лист нарисован не в масштабе, окна покрыты на 79 % — отказ остаётся и со всеми ключами."""
+    ok, _, prov = real('sterlitamak-13840752', **VSE)
+    assert ok is False and prov['okna']['ok'] is False
+
+
+def test_real_E_04_odna_komnata():
+    assert real('E-04')[0] is False and real('E-04')[2]['ploshchadi']['ok'] is False
+    assert real('E-04', ploshchad_odna_komnata=True)[0] is True
+
+
+def test_real_bez_balkonov_odin_zhestche_vmeste_s_dopuskom_net():
+    """kazan-11840138: заменён и без ключей (лоджия-выброс 1,4 м² есть в обоих планах и маскирует разницу: 38 % против 39 %). Один bez_balkonov даёт отказ (6 % против 4 % при допуске 2 п. п.),
+    вместе с ploshchad_odna_komnata — снова замена: включать эти два ключа вместе."""
+    assert real('kazan-11840138')[0] is True
+    assert real('kazan-11840138', bez_balkonov=True)[0] is False
+    assert real('kazan-11840138', bez_balkonov=True, ploshchad_odna_komnata=True)[0] is True

@@ -54,7 +54,8 @@
   "tools/floorplan/etazhi/steny/work/overlay_status_config.json",
   "tools/floorplan/kuski_rules.json",
   "tools/floorplan/uvelich_rules.json",
-  "tools/scout/rules/try-vtoroj-prohod.json"
+  "tools/scout/rules/try-vtoroj-prohod.json",
+  "tools/floorplan/etazhi/zamena.json"
  ],
  "skip_files": {
   "tools/floorplan/etazhi/sudya_nezavisimyj.json": "числа независимого судьи наложения (T-20261203-14f): пороги и допуски, выключателей нет; судья вне конвейера /try",
@@ -116,8 +117,7 @@
   "tools/floorplan/etazhi/test_plan_to_result_fixtures/*": "фикстуры тестов plan_to_result — данные",
   "tools/floorplan/etazhi/tests/fixtures/*": "фикстуры тестов Этажей — данные",
   "tools/floorplan/etazhi/fixtures/*": "фикстуры Этажей — данные",
-  "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга",
-  "tools/floorplan/etazhi/zamena.json": "пороги правила замены плана второго прохода /try (T-20261205-28, zamena.py reshit/ocenit): допуски площадей, масштаба, окон, контура — числа, выключателей нет; включение замены — выключатель try-vtoroj-prohod.json (директор router 06.12)"
+  "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга"
  },
  "settings": {
   "tools/floorplan/etazhi/rules/sudya_balkony.json#vkl_privyazka": "параллельная привязка ограждения балкона к тонкой черте листа (T-20261203-14j): функция sudya_balkony.privyazat есть и проверена тестами и меркой на 33 листах, но в конвейер /try НЕ подключена — пока не шаг; выкл по умолчанию; подключать отдельной задачей после слова владельца и тогда вписать правилом в реестр",
@@ -138,6 +138,9 @@
   "tools/floorplan/etazhi/rules/s-sajta.json#ssylka_https": "защита ввода ссылки на объявление (только https) на /try — проверка входа, не правило чтения плана",
   "tools/scout/rules/upholstery.json#enabled": "признак ткани обивки в каталоге/онбординге (ADR-0330): пишет в свою таблицу, ждёт приёмки выборки 50 ведущим; не конвейер покраски (T-175/В-реестр)",
   "tools/scout/rules/try-vtoroj-prohod.json#vtoroj_prohod.enabled": "главный выключатель второго прохода /try (T-20261205-27, владелец TG 5491/5492/5495, TG 3596): выкл — /try побайтно как был; не правило товара/покраски, а шаг конвейера сайта; включает директор после живой проверки (директор router 06.12)",
-  "tools/scout/rules/try-vtoroj-prohod.json#vtoroj_prohod.podtyazhka_novogo": "точка подтяжки НОВОГО плана до мерки В3 и reshit во втором проходе (T-20261205-27/T-30, решение директора 06.12): без шага T-30 — пометка в проверках; включает директор вместе со шагом T-30"
+  "tools/scout/rules/try-vtoroj-prohod.json#vtoroj_prohod.podtyazhka_novogo": "точка подтяжки НОВОГО плана до мерки В3 и reshit во втором проходе (T-20261205-27/T-30, решение директора 06.12): без шага T-30 — пометка в проверках; включает директор вместе со шагом T-30",
+  "tools/floorplan/etazhi/zamena.json#kontur_vetki": "проверка замены второго прохода /try (совет 264 § 1, T-20261206-05): торчащие концы наружных стен нового плана, чьи стены легли на линию листа, не размыкают контур; не правило товара — допуск проверки сайта; выкл — проверка как была; включает директор после переигровки записанных решений и глаза на каждом сменившемся листе (директор router 06.12)",
+  "tools/floorplan/etazhi/zamena.json#ploshchad_odna_komnata": "проверка замены второго прохода /try (совет 264 § 1, T-20261206-05): допуск разброса площадей 0,02 + 0,25/n — одна комната может уйти на 25 % сверх общего сдвига; допуск проверки сайта, не правило товара; выкл — допуск 0,02 как был; включает директор после переигровки (директор router 06.12)",
+  "tools/floorplan/etazhi/zamena.json#bez_balkonov": "проверка замены второго прохода /try (совет 264 § 1, T-20261206-05): лоджии, балконы, террасы исключаются из обоих разбросов площадей симметрично; допуск проверки сайта, не правило товара; один без ploshchad_odna_komnata ужесточает отдельные листы — включать вместе; выкл — как было (директор router 06.12)"
  }
 }
