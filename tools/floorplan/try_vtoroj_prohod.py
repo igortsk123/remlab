@@ -68,31 +68,64 @@ def _write(p, text: str) -> None:
     os.replace(tmp, p)
 
 
-def rules(path=None) -> dict:
-    """Правила с умолчаниями. Нет файла / битый / поле не того типа → умолчание (выключено)."""
-    d = _load(path or RULES_PATH)
-    blk = d.get(KEY) if isinstance(d, dict) and isinstance(d.get(KEY), dict) else {}
+CHUZHIE_KLYUCHI = {'komnat_obyavl': int}                       # единственное, что из блока читает правило замены r4 (`etazhi/zamena.py`, `komnatnost_obyavleniya`); прочих «чужих порогов» нет (T-20261206-18)
+OSHIBKI = '_oshibki'                                            # ключ ответа `rules()`: список строк «ключ «имя»: причина»; пусто/нет ключа — настройки в порядке
+
+
+class NastroikiError(ValueError):
+    """Ошибка настроек второго прохода: в тексте имя ключа и причина (T-20261206-18; раньше неверный тип молча заменялся умолчанием, неизвестный ключ — пропускался)."""
+
+
+def _tip_ok(e, v) -> bool:
+    if isinstance(e, bool):
+        return isinstance(v, bool)
+    if isinstance(e, (int, float)):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    if isinstance(e, list):
+        return isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+    return isinstance(v, str) and v != ''
+
+
+def _tip_imya(e) -> str:
+    return 'true/false' if isinstance(e, bool) else 'число' if isinstance(e, (int, float)) else 'список непустых строк' if isinstance(e, list) else 'непустая строка'
+
+
+def rules(path=None, strogo: bool = False) -> dict:
+    """Настройки `try-vtoroj-prohod.json` → блок `vtoroj_prohod` с умолчаниями. НЕ молчит об ошибках (T-20261206-18): неверный тип значения, неизвестный ключ (кроме `_…` — пояснений и `komnat_obyavl`),
+    нет файла / файл не читается / нет блока — каждая ошибка строкой «ключ «имя»: причина» в `r['_oshibki']`; значение при ошибке — умолчание, но `vklyucheno` тогда ЛОЖЬ, а `step` пишет явную строку
+    «второй проход не применён». `strogo=True` — вместо списка NastroikiError со всеми ошибками (для тестов и проверок). Без ошибок `_oshibki` в ответе нет."""
+    p = path or RULES_PATH
+    d = _load(p)
+    oshibki: list[str] = []
     r = dict(DEFAULTS)
-    for k, v in blk.items():
-        if k not in DEFAULTS:
-            r[k] = v                                            # чужие пороги (правило замены r4, etazhi/zamena.py) — насквозь, как записано
-            continue
-        e = DEFAULTS[k]
-        if isinstance(e, bool):
-            ok = isinstance(v, bool)
-        elif isinstance(e, (int, float)):
-            ok = isinstance(v, (int, float)) and not isinstance(v, bool)
-        elif isinstance(e, list):
-            ok = isinstance(v, list) and all(isinstance(x, str) and x for x in v)
-        else:
-            ok = isinstance(v, str) and v != ''
-        if ok:
-            r[k] = v
+    if not isinstance(d, dict):
+        oshibki.append(f'ключ «(файл)»: {Path(p).name} не читается или не словарь')
+    elif not isinstance(d.get(KEY), dict):
+        oshibki.append(f'ключ «{KEY}»: блока нет или он не словарь')
+    else:
+        for k, v in d[KEY].items():
+            if k in DEFAULTS:
+                if _tip_ok(DEFAULTS[k], v):
+                    r[k] = v
+                else:
+                    oshibki.append(f'ключ «{k}»: ждём {_tip_imya(DEFAULTS[k])}, а там {type(v).__name__} {json.dumps(v, ensure_ascii=False)[:40]}')
+            elif k in CHUZHIE_KLYUCHI:
+                if isinstance(v, CHUZHIE_KLYUCHI[k]) and not isinstance(v, bool):
+                    r[k] = v
+                else:
+                    oshibki.append(f'ключ «{k}»: ждём {CHUZHIE_KLYUCHI[k].__name__}, а там {type(v).__name__}')
+            elif not str(k).startswith('_'):
+                oshibki.append(f'ключ «{k}»: неизвестный ключ (опечатка? его никто не читает)')
+    if oshibki:
+        if strogo:
+            raise NastroikiError('; '.join(oshibki))
+        r[OSHIBKI] = oshibki
     return r
 
 
 def vklyucheno(r: dict | None = None) -> bool:
-    return (r or rules()).get('enabled') is True
+    r = r or rules()
+    return r.get('enabled') is True and not r.get(OSHIBKI)
 
 
 # ── мерка «хороший» (одна на старый и новый план) ────────────────────────────────────────────────────────────
@@ -165,7 +198,7 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
     → {'ocenka': {…ответ `zamena.ocenit` + 'status', 'na_linii'}, 'klassy': {id стены: класс}}. Нет модуля / нет привязки / лист не открылся / нет булева `horoshij` — исключение (вызывающий: «не трогаем»)."""
     import cv2
     Z = _zamena()
-    plan, fit = _load(plan_path), _load(fit_path) if fit_path else None
+    plan, fit = _load(plan_path), (fit_path if isinstance(fit_path, dict) else _load(fit_path) if fit_path else None)       # привязка — путь или уже прочитанный словарь (`Sostoyanie.fit_lista`)
     if not isinstance(plan, dict) or not isinstance(fit, dict):
         raise ValueError('нет плана или привязки для мерки В3')
     g = cv2.imread(str(sheet_path), cv2.IMREAD_GRAYSCALE)
@@ -181,6 +214,33 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
 
 
 # ── правило замены — ЧУЖОЙ модуль (r4, T-20261205-28): здесь только вызов через интерфейс ───────────────────────
+
+def _sostoyanie():
+    """Единый загрузчик состояния задания (r1, T-20261206-15): `etazhi/sostoyanie.py`."""
+    import importlib
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    return importlib.import_module('sostoyanie')
+
+
+def vhod_pervogo(ctx, col: dict, opus) -> tuple:
+    """Входы мерки В3 ПЕРВОГО плана → (plan_path, sheet, fit, overlay, walls_csv) — все из одного состояния итога (`sostoyanie.zagruzit`, T-20261206-18, Д2).
+    Раньше: привязка — `col['fit']` (только `overlay/fit.json`), лист — исходный, замер — `col['overlay']` и `walls.csv` «какие есть»: после правок человека и принятого поиска формы это чужие входы
+    (kazan-14137580: мера по `fit.json` и исходному листу, а план стоит по `fit-ruki.json`/выправленному листу). Теперь: привязка — `fit_lista` (`poisk-formy/fit-g2.json` при принятом поиске, иначе `fit-ruki`/`fit`),
+    лист — выправленный `list-poisk.png` при принятом поиске, иначе исходный; замер — только если он посчитан для ЭТОГО плана, листа и привязки (хеш печати, иначе время).
+    Замера нет или он чужой — ValueError с причиной (вызывающий: «не трогаем», причина в проверках; это не ноль и не «плохо»)."""
+    wd = Path(getattr(ctx, 'wd', '') or '.')
+    zh = wd / 'ruki.json'
+    S = _sostoyanie().zagruzit(opus, list_ishodnyj=_list_pokupatelya(ctx), zhurnal=zh if zh.is_file() else None)
+    if S.plan_put is None:
+        raise ValueError('нет плана итога')
+    fit = S.fit_lista if S.fit_lista is not None else S.fit
+    if fit is None:
+        raise ValueError('нет привязки итога')
+    if not S.zamer.izmereno:
+        raise ValueError(f'замер не посчитан для этого состояния: {S.zamer.prichina}')
+    return S.plan_put, S.list_put or _list_pokupatelya(ctx), fit, S.zamer.overlay, S.zamer.put_walls
+
 
 def _levels(plan) -> list:
     return [lv for lv in (plan or {}).get('levels') or [] if isinstance(lv, dict)]
@@ -527,6 +587,13 @@ def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, 
     `mera_fn(plan_path, sheet, fit_path, ov, walls_csv, kind) -> {'ocenka', 'klassy'}` — мерка В3 (по умолчанию `mera_v3`, подменяется в тестах); `podtyazhka_fn(ctx, col2, res2, itog) -> (col2, res2)` — подтяжка нового плана (T-30) ДО мерки и решения: возвращает `col2` с итоговым планом, привязкой и ЗАНОВО замеренным местом
     (`col2['overlay']`, `<opus>/overlay/walls.csv`) — мерка В3 нового берёт их."""
     r = r or rules()
+    if r.get(OSHIBKI):                                          # настройки с ошибкой (T-20261206-18): безопасный путь — второй проход НЕ применён, но не молча: строка в отчёте, счётчике и консоли
+        itog = {'byl': False, 'itog': 'nastroiki_oshibka', 'sec': 0.0,
+                'pochemu': 'второй проход не применён: ошибка настроек try-vtoroj-prohod.json — ' + '; '.join(str(x) for x in r[OSHIBKI])[:240]}
+        if getattr(ctx, 'runs_base', None):
+            zapisat_itog(ctx.runs_base, getattr(ctx, 'job_id', ''), itog)
+        print(f'[try_etazhi] второй проход: не применён, {itog["pochemu"]}', flush=True)
+        return _otchet(res, itog)
     if not vklyucheno(r):
         return res
     t0 = time.time()
@@ -542,7 +609,7 @@ def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, 
             itog['pochemu'] = 'лист — 3D-картинка, не трогаем'
         else:
             try:                                                # нынешний план — той же мерой В3, что и новый; нет мерки — не трогаем (Claude не зовём)
-                m = mera(col['plan'], _list_pokupatelya(ctx), col.get('fit'), col.get('overlay'), opus / 'overlay' / 'walls.csv', KIND)
+                m = mera(*vhod_pervogo(ctx, col, opus), KIND)       # T-20261206-18 (Д2): план, привязка, лист и замер первого плана — из одного состояния итога (`sostoyanie.zagruzit`), не из разных файлов
                 a, klassy = m['ocenka'], m['klassy']
                 itog['pervyj'] = a
             except Exception as e:  # noqa: BLE001 — мерку не посчитали: план не трогаем, причина видна в проверках и счётчике
