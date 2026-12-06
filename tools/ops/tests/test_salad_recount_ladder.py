@@ -74,8 +74,8 @@ def summary(tmp):
 def test_net_mashin_podyom_stupenyu(tmp_path):
     spec, _ = T.mk_spec(tmp_path)
     cloud, said = Lestnica(tmp_path), []
-    run = lestnica_run(spec, cloud, tmp_path, Vremya(60), said)
-    assert run.execute(['trial-recount-1-aa-1']) == 0
+    run = lestnica_run(spec, cloud, tmp_path, Vremya(60), said, max_s=1e9)   # потолок времени тут не проверяем: часы подставные (60 тиков×60 с), а расчёт идёт в настоящем подпроцессе — на занятой машине он не успевал за 60 тиков и пачку срезало «потолком времени 60 мин»
+    assert run.execute(['trial-recount-1-aa-1']) == 0, run.halt
     assert cloud.created() == ['trial-recount-1-aa-1', 'trial-recount-1-aa-1m']
     assert cloud.log.index(('stop', 'trial-recount-1-aa-1')) < cloud.log.index(('create', 'trial-recount-1-aa-1m')), 'прежняя погашена ДО новой'
     assert cloud.stopped() == set(cloud.created())
