@@ -176,7 +176,7 @@ def test_step_redraws_frame_after_install(tmp_path, monkeypatch):
     monkeypatch.setattr(try_ploshchad, 'podgotovit', lambda c: {'m2': None, 'istochnik': None, 'pochemu': 'x'})
     monkeypatch.setattr(try_ploshchad, 'zapisat', lambda *a, **k: None)
     monkeypatch.setattr(tp, 'schitat', lambda c: None)
-    monkeypatch.setattr(tp, 'install', lambda o, r: {})
+    monkeypatch.setattr(tp, 'install', lambda o, r, **k: {})
     (opus / 'plan.json').write_text('{}', encoding='utf-8')
     assert tp.step(ctx) is None
     assert cv2.imread(str(run / 'vetka-a' / 'kadry' / 'try-X__b-opus.png')) is not None

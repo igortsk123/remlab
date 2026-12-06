@@ -356,6 +356,7 @@ def test_step_writes_pasport_and_survives_its_failure(tmp_path, monkeypatch, cap
     poryadok = []
     nastoyashchij = pz.snyat_start
     monkeypatch.setattr(pz, 'snyat_start', lambda *a, **k: (poryadok.append('start'), nastoyashchij(*a, **k))[1])
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)                                                                    # хук run_job в другом тесте того же процесса мог оставить снимок
     monkeypatch.setattr(tp, 'schitat', lambda c: poryadok.append('schitat'))
     assert tp.step(ctx) is None
     assert poryadok == ['start', 'schitat']                                                                              # код и правила сняты ДО счёта, не при записи
