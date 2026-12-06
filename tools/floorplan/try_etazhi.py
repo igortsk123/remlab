@@ -111,9 +111,13 @@ def snapshot_date(name: str) -> str:
     return f'{m.group(3)}.{m.group(2)}.{m.group(1)} {m.group(4)}:{m.group(5)} (Лондон)' if m else name
 
 
-def resolve_snapshot(spec: str | None = None, zhivoy: str | None = None) -> dict:
-    """Снимок кода для чтения: `spec` (TRIAL_ETAZHI_SNAP) — папка снимка или файл-указатель; пусто — ZHIVOY. Сверяет SHA256SUMS всех файлов и (у указателя)
-    хеш самого списка. → {'dir', 'name', 'sums_sha', 'files', 'date'}; не сошлось — EtazhiError(pipeline_error, без повтора) с причиной."""
+SNAP_NUZHNYE = (RUNNER, 'reader_v2.py', 'plan_to_result.py')   # без этих файлов снимок читать нечем (проверяет и resolve_snapshot, и сторож snimok_sverka)
+
+
+def snapshot_dir(spec: str | None = None, zhivoy: str | None = None) -> tuple:
+    """ГДЕ лежит снимок: `spec` (TRIAL_ETAZHI_SNAP) — папка снимка или файл-указатель; пусто — ZHIVOY (`zhivoy` / TRIAL_ETAZHI_ZHIVOY / ZHIVOY_DEFAULT).
+    → (папка снимка, sha256 его SHA256SUMS из указателя | None); снимка нет / указатель пуст — EtazhiError. Единственное место, где решается «какой снимок живой»:
+    им пользуются `resolve_snapshot` (каждое задание сайта) и сторож `tools/ops/snimok_sverka.py` (T-20261206-02)."""
     zp = Path(os.path.expanduser(zhivoy or os.environ.get('TRIAL_ETAZHI_ZHIVOY') or ZHIVOY_DEFAULT))
     src = Path(os.path.expanduser(spec)) if spec else zp
     ptr_sha = None
@@ -127,13 +131,20 @@ def resolve_snapshot(spec: str | None = None, zhivoy: str | None = None) -> dict
         d = src.resolve()
     else:
         raise EtazhiError('pipeline_error', False, f'etazhi: снимок {src} не найден')
+    return d, ptr_sha
+
+
+def resolve_snapshot(spec: str | None = None, zhivoy: str | None = None) -> dict:
+    """Снимок кода для чтения: `spec` (TRIAL_ETAZHI_SNAP) — папка снимка или файл-указатель; пусто — ZHIVOY. Сверяет SHA256SUMS всех файлов и (у указателя)
+    хеш самого списка. → {'dir', 'name', 'sums_sha', 'files', 'date'}; не сошлось — EtazhiError(pipeline_error, без повтора) с причиной."""
+    d, ptr_sha = snapshot_dir(spec, zhivoy)
     n, bad = verify_snapshot(d)
     if n is None or bad:
         raise EtazhiError('pipeline_error', False, f'etazhi: снимок {d.name} не сошёлся с SHA256SUMS: {", ".join(bad[:8])}{" …" if len(bad) > 8 else ""}')
     sums = sha_file(d / 'SHA256SUMS')
     if ptr_sha and sums != ptr_sha:
         raise EtazhiError('pipeline_error', False, f'etazhi: SHA256SUMS снимка {d.name} ({sums[:12]}…) ≠ указатель ({ptr_sha[:12]}…)')
-    for need in (RUNNER, 'reader_v2.py', 'plan_to_result.py'):
+    for need in SNAP_NUZHNYE:
         if not (d / need).exists():
             raise EtazhiError('pipeline_error', False, f'etazhi: в снимке {d.name} нет {need}')
     return {'dir': str(d), 'name': d.name, 'sums_sha': sums, 'files': n, 'date': snapshot_date(d.name)}

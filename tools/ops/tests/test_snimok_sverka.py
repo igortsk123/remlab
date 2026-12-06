@@ -1,0 +1,114 @@
+"""Тест сторожа живого снимка tools/ops/snimok_sverka.py (T-20261206-02): временная папка-«снимок», живой снимок и деньги не трогаются.
+Сошлось · испорчен файл · лишний файл не мешает · нет SHA256SUMS = отказ · указатель (хеш списка) · нет нужного файла · путь как у боевого /try (env ZHIVOY) · код выхода и --json."""
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+OPS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(OPS))
+sys.path.insert(0, str(OPS.parent / 'floorplan'))
+import snimok_sverka as SS  # noqa: E402
+import try_etazhi as TE  # noqa: E402
+
+FILES = {TE.RUNNER: 'print(1)\n', 'reader_v2.py': 'x = 2\n', 'plan_to_result.py': 'y = 3\n', 'docs/PROMPT.md': 'prompt\n', 'words_flags.json': '{}'}
+
+
+def sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def snimok(root: Path, name: str = '20260101-0000-test', files: dict | None = None, sums: bool = True) -> Path:
+    d = root / name
+    for f, t in (files or FILES).items():
+        (d / f).parent.mkdir(parents=True, exist_ok=True)
+        (d / f).write_text(t, encoding='utf-8')
+    if sums:
+        (d / 'SHA256SUMS').write_text(''.join('%s  %s\n' % (sha((d / f).read_bytes()), f) for f in sorted((files or FILES))), encoding='utf-8')
+    return d
+
+
+def test_soshlos(tmp_path):
+    d = snimok(tmp_path)
+    r = SS.proverit(str(d))
+    assert r['ok'] and r['files'] == len(FILES) and r['bad'] == [] and r['prichiny'] == [] and r['name'] == d.name
+
+
+def test_isporchen_fajl(tmp_path):
+    d = snimok(tmp_path)
+    (d / 'words_flags.json').write_text('{"a": 1}', encoding='utf-8')   # ровно то, что было 06.12: кэш дописали в папку снимка
+    r = SS.proverit(str(d))
+    assert not r['ok'] and r['bad'] == ['words_flags.json'] and 'не сошлось' in r['prichiny'][0]
+
+
+def test_propal_fajl(tmp_path):
+    d = snimok(tmp_path)
+    (d / 'reader_v2.py').unlink()
+    r = SS.proverit(str(d))
+    assert not r['ok'] and 'reader_v2.py' in r['bad']
+
+
+def test_lishnij_fajl_ne_meshaet(tmp_path):
+    d = snimok(tmp_path)
+    (d / 'novyj-lishnij.txt').write_text('чужой', encoding='utf-8')
+    (d / '__pycache__').mkdir()
+    (d / '__pycache__' / 'x.pyc').write_bytes(b'\0')
+    r = SS.proverit(str(d))
+    assert r['ok'] and r['bad'] == []
+
+
+def test_net_sha256sums_otkaz(tmp_path):
+    d = snimok(tmp_path, sums=False)
+    r = SS.proverit(str(d))
+    assert not r['ok'] and r['bad'] == ['нет SHA256SUMS'] and 'нет SHA256SUMS' in r['prichiny'][0]
+
+
+def test_net_snimka(tmp_path):
+    r = SS.proverit(str(tmp_path / 'net-takogo'))
+    assert not r['ok'] and r['dir'] is None and 'не найден' in r['prichiny'][0]
+
+
+def test_net_nuzhnogo_fajla(tmp_path):
+    files = {k: v for k, v in FILES.items() if k != 'plan_to_result.py'}
+    d = snimok(tmp_path, files=files)                          # список сходится, но читать нечем
+    r = SS.proverit(str(d))
+    assert not r['ok'] and r['bad'] == [] and any('plan_to_result.py' in p for p in r['prichiny'])
+
+
+def test_ukazatel_zhivoj(tmp_path):
+    d = snimok(tmp_path)
+    ptr = tmp_path / 'ZHIVOY'
+    ptr.write_text('%s\n%s\n' % (d.name, sha((d / 'SHA256SUMS').read_bytes())), encoding='utf-8')
+    assert SS.proverit(None, str(ptr))['ok']                   # путь — через указатель ZHIVOY, как боевой /try
+    ptr.write_text('%s\n%s\n' % (d.name, '0' * 64), encoding='utf-8')
+    r = SS.proverit(None, str(ptr))
+    assert not r['ok'] and r['bad'] == [] and '≠ указатель' in r['prichiny'][0]   # список подменили целиком — файлы сходятся, хеш списка — нет
+
+
+def test_tot_zhe_istochnik_chto_u_boevogo(tmp_path, monkeypatch):
+    d = snimok(tmp_path)
+    ptr = tmp_path / 'ZHIVOY'
+    ptr.write_text(d.name + '\n', encoding='utf-8')
+    monkeypatch.setenv('TRIAL_ETAZHI_ZHIVOY', str(ptr))
+    monkeypatch.delenv('TRIAL_ETAZHI_SNAP', raising=False)
+    assert SS.proverit(None)['dir'] == TE.resolve_snapshot()['dir'] == str(d.resolve())
+    (d / 'words_flags.json').write_text('испорчен', encoding='utf-8')
+    assert not SS.proverit(None)['ok']
+    try:
+        TE.resolve_snapshot()
+        raise AssertionError('боевой resolve_snapshot должен был отказать')
+    except TE.EtazhiError as e:
+        assert 'words_flags.json' in e.detail                  # сторож и бой видят одно и то же
+
+
+def test_cli_kod_vyhoda_i_json(tmp_path):
+    d = snimok(tmp_path)
+    sc = str(OPS / 'snimok_sverka.py')
+    ok = subprocess.run([sys.executable, sc, '--snap', str(d), '--json'], capture_output=True, text=True)
+    assert ok.returncode == 0 and json.loads(ok.stdout)['ok'] is True
+    (d / 'reader_v2.py').write_text('испорчен', encoding='utf-8')
+    bad = subprocess.run([sys.executable, sc, '--snap', str(d)], capture_output=True, text=True)
+    assert bad.returncode == 1 and 'НЕ сходится' in bad.stdout and '- reader_v2.py' in bad.stdout
+    badj = subprocess.run([sys.executable, sc, '--snap', str(d), '--json'], capture_output=True, text=True)
+    assert badj.returncode == 1 and json.loads(badj.stdout)['bad'] == ['reader_v2.py']
