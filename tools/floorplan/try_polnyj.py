@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -313,7 +314,7 @@ def install(opus: Path, run: Path, src: str = 'polnyj', *, start: dict | None = 
     ЗАМОК (T-20261206-19 ч.2, А): на ВЕСЬ `install()` — `fcntl.flock` на `<opus>.lock`. Два установщика на один `opus` (повтор задания, пока жив старый процесс) идут по очереди: второй ждёт первого,
     поэтому `_podobrat_ostatki` (он убирает ВСЕ `<opus>.ustanovka-*`) никогда не трогает папку живого установщика — под замком других живых нет. Замок снимает ядро при смерти процесса.
     ПАСПОРТ (Б): `start` (снимок со старта задания) — паспорт `pasport.json` собирается и кладётся в КОПИЮ до обмена; прежний паспорт из копии уходит всегда. Новый итог и его паспорт встают на место одним
-    обменом: чужого паспорта у нового итога не бывает ни в какой момент (в т.ч. при обрыве сразу после обмена). `start` не передан — паспорта в итоге НЕТ (прежний не оставляется). В паспорте
+    обменом: чужого паспорта у нового итога не бывает ни в какой момент (в т.ч. при обрыве сразу после обмена). `start` не передан — паспорта в итоге НЕТ новой записи (прежний паспорт не удаляется, а помечается `ustanovki_sboj`: установка без старта в зачёт не идёт). В паспорте
     `ustanovka_put`: `obmen` — обмен папок, `zapasnoj` — две переименования (см. ниже; такое задание в зачёт не идёт).
     ЧИТАТЕЛЬ, ДЕРЖАЩИЙ ПУТЬ ВНУТРИ СТАРОГО `opus` (открытый файл — не страшно, а вот `os.chdir`/долгий обход каталога/относительные пути из старой папки), ПОСЛЕ ОБМЕНА теряет файлы: старая папка уходит в
     `<opus>.ustanovka-<pid>` и удаляется (`rmtree`). Для коротких чтений (открыл и прочитал файл) приемлемо; долго живущим читателям путь надо собирать заново от `opus` на каждое чтение.
@@ -345,13 +346,34 @@ def install(opus: Path, run: Path, src: str = 'polnyj', *, start: dict | None = 
     return itog
 
 
+class IstoriyaNeZapisana(RuntimeError):
+    """ЕДИНОЕ ПРАВИЛО (Astra 15): история установок/паспорт не записались — установка копии прервана ДО обмена, прежний комплект и прежний паспорт в `opus` целы. Паспорт нигде не удаляется."""
+
+
+def _istoriya_ne_zapisana(chto: str, e: BaseException) -> IstoriyaNeZapisana:
+    return IstoriyaNeZapisana(f'{chto}: {type(e).__name__}: {e}: установка прервана до обмена, итог не тронут')
+
+
+def _pometit_posle_obmena(opus: Path, e: BaseException) -> None:
+    """ПОСЛЕ обмена прервать установку нельзя; подтверждение факта в паспорт не легло — строка `ustanovki` и так осталась НЕПОДТВЕРЖДЁННОЙ (не в зачёте). Сверх того — пометка `ustanovki_sboj`, если выйдет;
+    не вышла — молча (паспорт не удаляется: безопасная сторона уже держит `podtverzhdeno` False)."""
+    print(f'[try_polnyj] паспорт задания: факт установки не записан: {type(e).__name__}: {e}', flush=True)
+    with contextlib.suppress(Exception):
+        _pasport().pometit_sboj(opus, f'{type(e).__name__}: {e}')
+
+
 def ustanovit_v_kopii(opus: Path, napolnit_fn, posle_fn=None) -> str:
     """ОБЩИЙ УСТАНОВЩИК (T-20261206-19 ч.3, советник 271 п.2): ЛЮБАЯ запись в папку итога `opus` идёт через него — `install()` и замер места (T-21). Под `_zamok` (flock на `<opus>.lock`):
     подбор остатков → копия `opus` рядом (`<opus>.ustanovka-<pid>`) → `napolnit_fn(stage, put)` (пишет ТОЛЬКО в копию; `put` — `obmen`|`zapasnoj`, каким путём встанет, по пробе) → обмен
-    (`renameat2` / запасной путь) → `posle_fn(fakt, put)` (по желанию; всё ещё под замком: файлы вне `opus`, поправка паспорта). → `fakt` (`obmen`|`zapasnoj`). Исключение в `napolnit_fn` — `opus` не тронут,
-    копия убирается. Прямых вызовов `_zamok`/`_podobrat_ostatki`/`_zamenit_papku`/`_obmen` снаружи этого модуля быть не должно (сторож-тест `test_no_direct_installers_outside_try_polnyj`):
+    (`renameat2` / запасной путь) → `posle_fn(fakt, put)` (по желанию; всё ещё под замком: файлы вне `opus`, поправка паспорта). → `fakt` (`obmen`|`zapasnoj`). Исключение в `napolnit_fn` (или любое до обмена) — `opus` не тронут,
+    копия убирается, исключение исходное. Любое исключение ПОСЛЕ обмена — в `posle_fn`, в точке `_kontrol('posle-obmena')`, при поправке `ustanovki` (итог УЖЕ новый) — `PosleObmena(fakt)` (причина — `__cause__`): потребитель знает, что `opus` новый и откатывать/сверять байты не надо.
+    `ustanovki` (ч.4): каждый вызов дописывает в паспорт копии строку `{kto, put, podtverzhdeno: False}` (`kto` — `файл.функция` вызвавшего; паспорта нет — не пишется); после обмена строка подтверждается фактом.
+    ЕДИНОЕ ПРАВИЛО (Astra 15): история не записалась (строка, паспорт, сбойный паспорт) — `IstoriyaNeZapisana` ДО обмена, `opus` и его паспорт целы; паспорт нигде не удаляется. ВЛОЖЕННЫЙ вызов из `napolnit_fn`/`posle_fn` под тем же замком
+    в том же потоке — сразу `RuntimeError` (иначе молчаливое ожидание самого себя `ZAMOK_ZHDAT_S`). Прямых вызовов `_zamok`/`_podobrat_ostatki`/`_zamenit_papku`/`_obmen` снаружи этого модуля быть не должно (сторож-тест `test_no_direct_installers_outside_try_polnyj`):
     без замка подбор остатков сносит копию ЖИВОГО другого установщика. Точки обрыва для испытаний — `_kontrol`: nachalo, kopiya, (то, что зовёт napolnit_fn), posle-obmena."""
     opus = Path(opus)
+    fr = sys._getframe(1)
+    kto = f'{Path(fr.f_code.co_filename).stem}.{fr.f_code.co_name}'   # кто вызвал — для строки `ustanovki` паспорта (подпись не менять: c2 замер и c3 откат уже зовут)
     with _zamok(opus):
         _podobrat_ostatki(opus)                                # СНАЧАЛА восстановление: после обрыва запасного пути `opus` может отсутствовать
         stage = opus.with_name(f'{opus.name}{USTANOVKA}{os.getpid()}')
@@ -361,12 +383,26 @@ def ustanovit_v_kopii(opus: Path, napolnit_fn, posle_fn=None) -> str:
             _kontrol('kopiya')
             put = 'obmen' if _obmen_umeet(opus) else 'zapasnoj'
             napolnit_fn(stage, put)
+            try:
+                _pasport().dopisat_ustanovku(stage, kto, put)   # строка `ustanovki` (неподтверждённая) — в паспорт КОПИИ (его кладёт install или он остался от прежней установки)
+            except Exception as e:  # noqa: BLE001 — история не записалась: установка прерывается ДО обмена, прежний итог цел (Astra 15; раньше — пометка/удаление паспорта и обмен)
+                raise _istoriya_ne_zapisana('строка ustanovki не дописана', e) from e
             fakt = _zamenit_papku(opus, stage)
-            _kontrol('posle-obmena')
+            try:
+                _kontrol('posle-obmena')                        # точка ПОСЛЕ обмена — внутри того же правила: любой сбой здесь — `PosleObmena` (Astra 11)
+            except Exception as e:  # noqa: BLE001
+                raise PosleObmena(fakt, e) from e
         finally:
             shutil.rmtree(stage, ignore_errors=True)            # до обмена — недособранная новая, после — прежняя
-        if posle_fn is not None:
-            posle_fn(fakt, put)
+        try:
+            try:                                                # КАЖДЫЙ раз: строка `ustanovki` — по факту и подтверждена (до обмена она — проба и неподтверждена)
+                _pasport().ispravit_ustanovku(opus, fakt)
+            except Exception as e:  # noqa: BLE001 — не записалось: строка осталась неподтверждённой (не в зачёте); паспорт не удаляется
+                _pometit_posle_obmena(opus, e)
+            if posle_fn is not None:
+                posle_fn(fakt, put)
+        except Exception as e:  # noqa: BLE001 — обмен уже был: потребителю нужно знать, что итог НОВЫЙ (c2 не сверяет байты, c3 не откатывает)
+            raise PosleObmena(fakt, e) from e
     return fakt
 
 
@@ -376,11 +412,26 @@ PROBA = '.proba-'                                              # `<opus>.proba-<
 ZAMOK_ZHDAT_S = 900.0                                          # сколько ждать чужую установку; дольше — TimeoutError (установка идёт секунды, зависший процесс — аварийный случай)
 
 
+_ZAMOK_TL = threading.local()                                  # `derzhu` — какие замки держит ЭТОТ поток (flock на новом fd в том же процессе чужим не считается — сам себя не отпустит)
+
+
+class PosleObmena(Exception):
+    """Сбой ПОСЛЕ обмена папок (в `posle_fn`): итог УЖЕ новый, `opus` не тронуть/не откатывать. `.fakt` — каким путём встало (`obmen`|`zapasnoj`); причина — `__cause__`. Сбой ДО обмена — исходное исключение, `opus` цел."""
+
+    def __init__(self, fakt: str, prichina: BaseException | None = None):
+        super().__init__(f'после обмена ({fakt}): {type(prichina).__name__}: {prichina}' if prichina is not None else f'после обмена ({fakt})')
+        self.fakt = fakt
+
+
 @contextlib.contextmanager
 def _zamok(opus: Path):
     """Исключающий `fcntl.flock` на `<opus>.lock` (файл-замок лежит рядом с `opus`, не внутри — обмен папок его не трогает). Ждёт чужого установщика опросом (LOCK_NB), не вечно."""
     import fcntl
     path = opus.with_name(f'{opus.name}.lock')
+    klyuch = os.path.abspath(path)
+    derzhu = _ZAMOK_TL.__dict__.setdefault('derzhu', set())
+    if klyuch in derzhu:                                        # тот же поток уже под этим замком (install внутри замера и т.п.): ждать самого себя 900 с бессмысленно — сразу ошибка
+        raise RuntimeError(f'install: вложенная установка под замком {path.name} в том же потоке (из napolnit_fn/posle_fn вызван ещё один install/ustanovit_v_kopii) — взаимная блокировка')
     with open(path, 'a+') as f:
         t0 = time.time()
         while True:
@@ -391,9 +442,11 @@ def _zamok(opus: Path):
                 if time.time() - t0 > ZAMOK_ZHDAT_S:
                     raise TimeoutError(f'install: замок {path.name} занят чужой установкой дольше {ZAMOK_ZHDAT_S:g} с') from None
                 time.sleep(0.05)
+        derzhu.add(klyuch)
         try:
             yield
         finally:
+            derzhu.discard(klyuch)
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
@@ -413,15 +466,32 @@ def _obmen_umeet(opus: Path) -> bool:
 
 
 def _pasport_v_kopiyu(stage: Path, put: str, start, snap, sheet, repo) -> None:
-    """Паспорт — в КОПИЮ до обмена (прежний уходит из неё всегда). Сбой сборки паспорта задание не ломает: паспорта нет, строка в журнал."""
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(stage / 'pasport.json')
-    if start is None:
+    """Паспорт — в КОПИЮ до обмена (прежний из неё уходит всегда, но ТОГО ЖЕ задания его история и сбои переходят в новый — Astra 12: второй проход/подтяжка не «очищают» зачёт).
+    Прежний паспорт НЕ удаляется до записи нового (запись — временный файл + `os.replace`, атомарно). Сбой сборки паспорта задание не ломает, но и «паспорта нет» не оставляет (Astra 13: следующая
+    установка того же задания начала бы чистый паспорт и дала «годно»): на месте паспорта — СБОЙНЫЙ (`zapisat_sboj`: старт этого задания, перенесённая история, `ustanovki_sboj`, не годно); следующие
+    установки его переносят. Не вышло и это (один отказ диска рвёт обе записи) — установка ПРЕРЫВАЕТСЯ исключением до обмена (Astra 14): прежний комплект и прежний паспорт в `opus` целы, копия убирается, повторная
+    установка того же задания начнёт с прежнего паспорта, а не с чистого. Старт не снят — новой записи нет, прежний паспорт помечается сбойным (не удалось — установка прервана)."""
+    prezhnij = None
+    try:
+        prezhnij = _pasport().prochitat_prezhnij(stage)
+    except Exception as e:  # noqa: BLE001
+        prezhnij = {'nechitaem': f'{type(e).__name__}: {e}'}
+    if start is None:                                           # установка без старта: прежний паспорт НЕ удаляется (следующая установка того же задания начала бы чистую историю) и чужое содержимое
+        if prezhnij is not None:                                # у нового итога не оставляет: на его месте СБОЙНЫЙ — только старт и история прежнего (для переноса), без кода/промпта/входа
+            ps = prezhnij.get('start') if isinstance(prezhnij.get('start'), dict) else {}
+            try:
+                _pasport().zapisat_sboj(stage, ps, None, 'установка без снимка старта задания', prezhnij)
+            except Exception as e:  # noqa: BLE001
+                raise _istoriya_ne_zapisana('паспорт не помечен (установка без старта)', e) from e
         return
     try:
-        _pasport().zapisat(stage, snap=snap, sheet=sheet, repo=repo, start=start, ustanovka_put=put)
+        _pasport().zapisat(stage, snap=snap, sheet=sheet, repo=repo, start=start, ustanovka_put=put, prezhnij=prezhnij)
     except Exception as e:  # noqa: BLE001
         print(f'[try_polnyj] паспорт задания не записан: {type(e).__name__}: {e}', flush=True)
+        try:
+            _pasport().zapisat_sboj(stage, start, put, f'{type(e).__name__}: {e}', prezhnij)
+        except Exception as e2:  # noqa: BLE001
+            raise _istoriya_ne_zapisana('паспорт задания не записан и сбойный тоже', e2) from e2
 RENAME_EXCHANGE = 2
 _kontrol_hook = None                                           # только тесты: вызывается с именем шага — там можно оборвать установку (исключением или os._exit)
 
@@ -548,7 +618,19 @@ def _snyat_start(gde: str) -> dict | None:
         return None
 
 
-START_FAJL = 'pasport-start.json'                              # `<workdir>/pasport-start.json` — снимок старта задания, общий для его фаз (процессов): {job_id, zapisano, start | None, net_snimka, prichina}
+def pasport_kw(ctx) -> dict:
+    """Что передать в `install(...)`, чтобы у нового итога БЫЛ паспорт (T-18-pasport): `start/snap/sheet` — как в `step`. Снимка старта нет (хука не было, тест) — `{}`: паспорта и так нет, как раньше.
+    Без `start` установка УБИРАЕТ паспорт итога — поэтому каждая установка после первой (второй проход, подтяжка нового плана) обязана передавать это."""
+    start = _START_ZADANIYA
+    if start is None:
+        return {}
+    return {'start': start, 'snap': getattr(ctx, 'snap', None), 'sheet': getattr(ctx, 'sheet', None)}
+
+
+START_FAJL = 'pasport-start.json'                             # `<workdir>/pasport-start.json` — снимок старта задания, общий для его фаз (процессов): {job_id, zapisano, start | None, net_snimka, prichina}
+
+
+JOB_ID_NEIZVESTEN = '-'                                        # умолчание `--job-id` в `try_etazhi.py job`; воркер всегда даёт настоящий (`--job-id={jid}` на все фазы — тест)
 
 
 def start_zadaniya(gde: str = 'try_etazhi.run_job', workdir=None, phase: str | None = None, job_id: str | None = None) -> None:
@@ -559,6 +641,8 @@ def start_zadaniya(gde: str = 'try_etazhi.run_job', workdir=None, phase: str | N
     Любая другая фаза — новое задание, снимок свой. Повтор в том же процессе перекрывает прежний. НЕ БРОСАЕТ (сбой — `_START_ZADANIYA = None`, строка в журнал)."""
     global _START_ZADANIYA
     try:
+        if job_id in ('', JOB_ID_NEIZVESTEN):                 # `--job-id` по умолчанию `-` («не задан»): два ручных запуска в одной папке не «совпадают» — это неизвестный id
+            job_id = None
         gde = f'{gde}:{phase or "all"}'
         fajl = Path(workdir) / START_FAJL if workdir else None
         if fajl is not None and phase == 'build' and job_id:

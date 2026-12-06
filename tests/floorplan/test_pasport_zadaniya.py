@@ -139,7 +139,7 @@ def test_cut_after_every_step_leaves_whole_old_or_whole_new(staryj_i_novyj, monk
         if shag == tochka:
             raise OSError(5, f'обрыв после {shag}')
     monkeypatch.setattr(tp, '_kontrol_hook', hook)
-    with pytest.raises(OSError, match='обрыв'):
+    with pytest.raises(tp.PosleObmena if tochka == 'posle-obmena' else OSError, match='обрыв'):
         tp.install(opus, run)
     assert vse(opus) == (NEW if tochka == 'posle-obmena' else OLD)
     assert metka(run) == 'проверено'                                                                                   # ярлык листа — отдельный файл, меняется последним
@@ -188,7 +188,7 @@ def test_fallback_without_exchange_cut_after_every_step(staryj_i_novyj, monkeypa
         itog = tp.install(opus, run)
         assert itog['verdict'] == 'звонок Ст' and vse(opus) == NEW and musor(opus) == []
     else:
-        with pytest.raises(OSError, match='обрыв'):
+        with pytest.raises(tp.PosleObmena if tochka == 'posle-obmena' else OSError, match='обрыв'):
             tp.install(opus, run)
         assert vse(opus) == (NEW if tochka == 'posle-obmena' else OLD)
     monkeypatch.setattr(tp, '_kontrol_hook', None)
@@ -459,7 +459,7 @@ def test_pasport_is_in_the_copy_before_exchange_cut_right_after_exchange_keeps_o
         if shag == 'posle-obmena':
             raise OSError(5, 'обрыв после обмена')
     monkeypatch.setattr(tp, '_kontrol_hook', hook)
-    with pytest.raises(OSError, match='обрыв'):
+    with pytest.raises(tp.PosleObmena, match='обрыв'):
         tp.install(opus, run, start=start, repo=repo)
     assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'}                      # итог новый
     d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
@@ -485,7 +485,8 @@ def test_pasport_cut_before_exchange_old_result_keeps_its_old_pasport(tmp_path, 
 def test_install_without_start_never_leaves_a_foreign_pasport(tmp_path):
     opus, run = make_opus_with_old_pasport(tmp_path)
     tp.install(opus, run)
-    assert not (opus / pz.PASPORT).exists()                                                                            # прежнего паспорта у нового итога нет
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))                                                    # Astra 15: паспорт не удаляется, но чужого содержимого у нового итога нет — только сбойный со стартом прежнего
+    assert 'prezhnee_zadanie' not in d and 'без снимка старта' in d['ustanovki_sboj'] and d['zachet']['godno'] is False
     assert musor(opus) == []
 
 
@@ -493,7 +494,9 @@ def test_pasport_failure_does_not_break_install_and_leaves_no_stale_pasport(tmp_
     opus, run = make_opus_with_old_pasport(tmp_path)
     monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
     tp.install(opus, run, start=pasport_start(repo), repo=repo)
-    assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'} and not (opus / pz.PASPORT).exists()
+    assert json.loads((opus / 'guard.json').read_text(encoding='utf-8')) == {'new': 'guard.json'}
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))                                                     # Astra 13: на месте — сбойный паспорт этого задания, не прежний и не «пусто»
+    assert 'prezhnee_zadanie' not in d and 'паспорт не записан' in d['ustanovki_sboj'] and d['zachet']['godno'] is False
     assert 'паспорт задания не записан: RuntimeError: диск' in capsys.readouterr().out
 
 
@@ -843,3 +846,558 @@ def test_first_phase_failure_writes_no_snapshot_not_the_old_one(tmp_path, monkey
     fake_snyat(monkeypatch, chet)
     tp.start_zadaniya('try_etazhi.run_job', wd, 'build', 'job-B')
     assert tp._START_ZADANIYA['kogda'] == 'T2' and tp._START_ZADANIYA['gde'].endswith(':build:svoj')                   # не снимок job-A (T1)
+
+
+# ── T-20261206-19 часть 4: честный итог обмена (PosleObmena), ustanovki в паспорте, вложенный замок, job_id «-», условия зачёта ───────────────────
+
+def test_helper_failure_after_exchange_is_posleobmena_with_fakt_before_exchange_is_original(tmp_path):
+    """Советник 272 п.1а: сбой в `posle_fn` — ПОСЛЕ обмена, итог уже новый → `PosleObmena(fakt)`; сбой до обмена — исходное исключение, opus цел."""
+    opus, run = make_opus(tmp_path)
+
+    def napolnit(stage, put):
+        (stage / 'novyj.txt').write_text('n', encoding='utf-8')
+
+    def posle(fakt, put):
+        raise ValueError('сломался ярлык')
+    with pytest.raises(tp.PosleObmena) as ei:
+        tp.ustanovit_v_kopii(opus, napolnit, posle)
+    assert ei.value.fakt == 'obmen' and isinstance(ei.value.__cause__, ValueError) and 'сломался ярлык' in str(ei.value)
+    assert (opus / 'novyj.txt').read_text(encoding='utf-8') == 'n' and musor(opus) == []                                 # итог новый — как и сказано в исключении
+    with pytest.raises(RuntimeError, match='до обмена'):                                                                # до обмена — не PosleObmena
+        tp.ustanovit_v_kopii(opus, lambda s, p: (_ for _ in ()).throw(RuntimeError('до обмена')))
+    assert tp.ustanovit_v_kopii(opus, lambda s, p: None) == 'obmen'                                                     # замок снят и после PosleObmena
+
+
+def test_install_failure_after_exchange_is_posleobmena_and_keeps_new_result_with_pasport(tmp_path, repo, monkeypatch):
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    monkeypatch.setattr(tp, '_put_table_verdict', lambda r, v: (_ for _ in ()).throw(OSError('диск')))
+    with pytest.raises(tp.PosleObmena) as ei:
+        tp.install(opus, run, start=start, repo=repo)
+    assert ei.value.fakt == 'obmen'
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert d['ustanovka_put'] == 'obmen' and (opus / 'put-agent').exists()                                              # итог новый, паспорт на месте
+
+
+def test_every_install_writes_a_row_to_ustanovki_in_pasport_and_zachet_follows_it(tmp_path, repo, monkeypatch):
+    """Советник 272 п.1б: каждый вызов — строка `ustanovki: [{kto, put}]`; замер/откат тоже; запасной путь делает задание негодным к зачёту."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+
+    def zamer(o):                                                                                                       # потребитель вроде c2/c3: свой вызов помощника
+        return tp.ustanovit_v_kopii(o, lambda s, p: (s / 'zamer.json').write_text('{}', encoding='utf-8'))
+    zamer(opus)
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert d['ustanovki'] == [{'kto': 'try_polnyj.install', 'put': 'obmen', 'podtverzhdeno': True}, {'kto': 'test_pasport_zadaniya.zamer', 'put': 'obmen', 'podtverzhdeno': True}]
+    assert d['zachet'] == {'godno': True, 'prichiny': []} and (opus / 'zamer.json').exists()
+    orig = tp._zamenit_papku                                                                                            # проба сказала «обмен», а встало запасным путём — строка по факту
+    monkeypatch.setattr(tp, '_zamenit_papku', lambda o, s: (orig(o, s), 'zapasnoj')[1])
+    zamer(opus)
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert d['ustanovki'][-1] == {'kto': 'test_pasport_zadaniya.zamer', 'put': 'zapasnoj', 'podtverzhdeno': True} and d['ustanovki'][0]['put'] == 'obmen'
+    assert d['zachet']['godno'] is False and any('zapasnoj' in x for x in d['zachet']['prichiny'])
+
+
+def test_ustanovki_without_pasport_is_not_written_and_does_not_break(tmp_path):
+    opus, run = make_opus(tmp_path)
+    tp.install(opus, run)                                                                                               # без start — паспорта нет
+    assert not (opus / pz.PASPORT).exists()
+    tp.ustanovit_v_kopii(opus, lambda s, p: None)
+    assert not (opus / pz.PASPORT).exists()
+
+
+def test_nested_call_under_same_lock_fails_at_once_not_after_900_s(tmp_path, monkeypatch):
+    """Советник 272 п.1в: install/помощник внутри napolnit_fn/posle_fn — тот же поток уже держит замок; раньше — молчаливое ожидание `ZAMOK_ZHDAT_S`."""
+    import shutil
+    import time as _t
+    opus, run = make_opus(tmp_path)
+    monkeypatch.setattr(tp, 'ZAMOK_ZHDAT_S', 60.0)
+    t0 = _t.time()
+    with pytest.raises(RuntimeError, match='вложенная установка'):
+        tp.ustanovit_v_kopii(opus, lambda s, p: tp.ustanovit_v_kopii(opus, lambda s2, p2: None))
+    assert _t.time() - t0 < 10 and musor(opus) == []
+    with pytest.raises(tp.PosleObmena) as ei:                                                                           # из posle_fn — итог уже новый
+        tp.ustanovit_v_kopii(opus, lambda s, p: None, lambda f, p: tp.ustanovit_v_kopii(opus, lambda s2, p2: None))
+    assert isinstance(ei.value.__cause__, RuntimeError) and _t.time() - t0 < 10
+    other = tmp_path / 'opus2'
+    shutil.copytree(opus, other, symlinks=True)
+    assert tp.ustanovit_v_kopii(opus, lambda s, p: tp.ustanovit_v_kopii(other, lambda s2, p2: None)) == 'obmen'         # ДРУГОЙ opus — другой замок, можно
+    assert tp.ustanovit_v_kopii(opus, lambda s, p: None) == 'obmen'                                                     # флаг снят
+
+
+def test_other_thread_waits_for_the_lock_and_is_not_refused(tmp_path):
+    import threading as th
+    opus, run = make_opus(tmp_path)
+    vnutri, otpustit, itog = th.Event(), th.Event(), {}
+
+    def pervyj(stage, put):
+        vnutri.set()
+        otpustit.wait(10)
+
+    def vtoroj():
+        itog['fakt'] = tp.ustanovit_v_kopii(opus, lambda s, p: None)
+    a = th.Thread(target=lambda: tp.ustanovit_v_kopii(opus, pervyj))
+    a.start()
+    assert vnutri.wait(10)
+    b = th.Thread(target=vtoroj)
+    b.start()
+    b.join(0.5)
+    assert b.is_alive() and 'fakt' not in itog                                                                          # другой поток ЖДЁТ, а не получает отказ
+    otpustit.set()
+    a.join(10)
+    b.join(10)
+    assert itog == {'fakt': 'obmen'}
+
+
+def test_unknown_job_id_dash_is_not_a_match(tmp_path, monkeypatch):
+    """Советник 272 п.2: `--job-id` по умолчанию `-`: два ручных запуска в одной папке не «совпадают»."""
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    wd = tmp_path / 'wd'
+    chet = {'n': 0}
+    fake_snyat(monkeypatch, chet)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', '-')
+    assert json.loads((wd / tp.START_FAJL).read_text(encoding='utf-8'))['job_id'] is None and tp._START_ZADANIYA['kogda'] == 'T1'
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', '-')                                                           # «-» == «-» раньше считалось совпадением
+    assert tp._START_ZADANIYA['kogda'] == 'T2' and tp._START_ZADANIYA['gde'].endswith(':build')
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty', 'job-7')
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build', '')                                                            # пустой — тоже неизвестный
+    assert tp._START_ZADANIYA['kogda'] == 'T4'
+
+
+def test_worker_gives_every_phase_the_same_job_id():
+    """Одной проверкой: воркер строит команду `try_etazhi.py job` ОДИН раз с `--job-id={jid}` и только потом добавляет `--phase` — все фазы (all/komnaty/build) получают тот же id."""
+    src = (ROOT / 'tools' / 'floorplan' / 'worker.py').read_text(encoding='utf-8')
+    assert src.count("f'--job-id={jid}'") == 1 and src.index("f'--job-id={jid}'") < src.index("cmd += ['--phase', phase]")
+
+
+def zachet_p(**kw):
+    p = {'start': {'gde': 'try_etazhi.run_job:all'}, 'sdvig': False, 'ustanovka_put': 'obmen', 'ustanovki': [{'kto': 'x', 'put': 'obmen'}]}
+    p.update(kw)
+    return p
+
+
+def test_zachet_conditions():
+    """Советник 272 п.4: к зачёту — `run_job:all|komnaty` (или снимок из файла), sdvig=False, везде обмен; `:svoj`, `try_polnyj.step`, `pri-zapisi` — нет."""
+    assert pz.zachet(zachet_p()) == {'godno': True, 'prichiny': []}
+    assert pz.zachet(zachet_p(start={'gde': 'try_etazhi.run_job:komnaty'}))['godno'] is True                           # build взял снимок из файла: в нём gde первой фазы
+    for gde in ('try_etazhi.run_job:build:svoj', 'try_polnyj.step', 'pri-zapisi', 'try_etazhi.run_job:build', None):
+        z = pz.zachet(zachet_p(start={'gde': gde}))
+        assert z['godno'] is False and z['prichiny'][0].startswith('start.gde='), gde
+    assert pz.zachet(zachet_p(sdvig=True))['godno'] is False and pz.zachet(zachet_p(sdvig=None))['godno'] is False
+    assert pz.zachet(zachet_p(ustanovka_put='zapasnoj'))['godno'] is False
+    assert pz.zachet(zachet_p(ustanovki=[{'kto': 'a', 'put': 'obmen'}, {'kto': 'b', 'put': 'zapasnoj'}]))['godno'] is False
+
+
+def test_sobrat_puts_zachet_in_pasport(repo):
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    z = pz.sobrat(repo=repo, start=start, ustanovka_put='obmen')['zachet']
+    assert z['godno'] is False and z['prichiny'] == ['ustanovki: истории установок нет']                                # до установщика истории ещё нет — не годно (Astra 11); годным делает ТОЛЬКО установщик
+    assert pz.sobrat(repo=repo, ustanovka_put='obmen')['zachet']['godno'] is False                                      # старт снят при записи (`pri-zapisi`) — не в зачёт
+
+
+def test_try_code_pipeline_is_inside_kod_puti_and_known_limit_is_written():
+    """Советник 272 п.3: `import pipeline` в run_job/воркере — `tools/floorplan/pipeline.py`, он под `KOD_PUTI`; остальное (tools/scout, tools/ops) — известное ограничение в доке паспорта."""
+    assert (ROOT / 'tools' / 'floorplan' / 'pipeline.py').exists() and any('tools/floorplan/pipeline.py'.startswith(k.rstrip('/') + '/') for k in pz.KOD_PUTI)
+    assert 'ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ' in pz.__doc__ and 'tools/scout' in pz.__doc__ and 'tools/ops' in pz.__doc__
+
+
+# ── T-20261206-19 часть 5 (Astra 11): любой сбой после обмена — PosleObmena; сбой записи ustanovki не даёт ложного «годно» ───────────────────────
+
+def test_any_exception_at_posle_obmena_point_is_posleobmena_not_a_plain_error(tmp_path, monkeypatch):
+    """Astra 11 п.1: обычное `ValueError` из точки `posle-obmena` (после обмена) — тоже `PosleObmena(fakt)`, а не сырое исключение: потребитель знает, что итог уже новый."""
+    opus, run = make_opus(tmp_path)
+    seen = []
+
+    def hook(shag):
+        if shag == 'posle-obmena':
+            raise ValueError('не OSError')
+    monkeypatch.setattr(tp, '_kontrol_hook', hook)
+
+    def napolnit(stage, put):
+        (stage / 'novyj.txt').write_text('n', encoding='utf-8')
+    with pytest.raises(tp.PosleObmena) as ei:
+        tp.ustanovit_v_kopii(opus, napolnit, lambda f, p: seen.append(f))
+    assert ei.value.fakt == 'obmen' and isinstance(ei.value.__cause__, ValueError)
+    assert (opus / 'novyj.txt').exists() and musor(opus) == [] and seen == []                                           # итог новый, копия убрана, posle_fn после сбоя точки не зовётся
+    monkeypatch.setattr(tp, '_kontrol_hook', None)
+    assert tp.ustanovit_v_kopii(opus, lambda s, p: None) == 'obmen'                                                     # замок снят
+
+
+def test_failed_ustanovki_write_never_gives_godno(tmp_path, repo, monkeypatch):
+    """Astra 11 п.2: строку `ustanovki` дописать не удалось — установка идёт, но паспорт помечен `ustanovki_sboj`, `zachet.godno` = False (раньше подавлялось, а `zachet` без истории молчал «годно»)."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    do = vse(opus)
+    monkeypatch.setattr(pz, 'dopisat_ustanovku', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+    with pytest.raises(tp.IstoriyaNeZapisana, match='нет места'):                                                       # Astra 15: история не записалась → установка прервана ДО обмена
+        tp.install(opus, run, start=start, repo=repo)
+    assert vse(opus) == do and musor(opus) == [] and not (opus / 'put-agent').exists()                                  # итог не тронут: ни результата, ни паспорта — «годно» взяться не из чего
+
+
+def test_failed_ustanovki_write_after_good_history_still_not_godno(tmp_path, repo, monkeypatch):
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    assert json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))['zachet']['godno'] is True                       # история есть, всё обменом
+    monkeypatch.setattr(pz, 'dopisat_ustanovku', lambda *a, **k: (_ for _ in ()).throw(OSError(5, 'сбой записи')))
+    do = vse(opus)
+    with pytest.raises(tp.IstoriyaNeZapisana, match='сбой записи'):                                                     # замер без записи в историю не проходит вовсе: «одна строка из двух» не появляется
+        tp.ustanovit_v_kopii(opus, lambda s, p: (s / 'zamer.json').write_text('{}', encoding='utf-8'))
+    assert vse(opus) == do and not (opus / 'zamer.json').exists() and musor(opus) == []
+
+
+def test_when_even_the_sboj_mark_fails_the_install_is_aborted_and_a_repeat_install_is_not_clean(tmp_path, repo, monkeypatch):
+    """Astra 15: запись строки истории и пометка сбоя упали одним отказом диска — паспорт НЕ удаляется, установка прерывается ДО обмена; повторный публичный install() — паспорт и история на месте."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    do = vse(opus)
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'dopisat_ustanovku', lambda *a, **k: (_ for _ in ()).throw(OSError(5, 'сбой записи')))
+        m.setattr(pz, 'pometit_sboj', lambda *a, **k: (_ for _ in ()).throw(OSError(5, 'и пометка тоже')))
+        with pytest.raises(tp.IstoriyaNeZapisana, match='прервана до обмена'):
+            tp.install(opus, run, start=start, repo=repo)
+    assert vse(opus) == do and musor(opus) == []                                                                        # прежний комплект и паспорт байт-в-байт, копии нет
+    tp.install(opus, run, start=start, repo=repo)                                                                       # повторный публичный install()
+    d = _passport(opus)
+    assert [u['put'] for u in d['ustanovki']] == ['obmen', 'obmen'] and all(u['podtverzhdeno'] for u in d['ustanovki']) and d['zachet']['godno'] is True   # попытка, что прервалась, истории не добавила и ничего не стёрла
+
+
+def test_failed_correction_of_ustanovki_row_after_exchange_marks_sboj(tmp_path, repo, monkeypatch):
+    """Проба сказала «обмен», вышло «запасной», а строку поправить не удалось: в паспорте осталось бы `obmen` — паспорт помечается сбойным, `godno` False."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    orig = tp._zamenit_papku
+    monkeypatch.setattr(tp, '_zamenit_papku', lambda o, s: (orig(o, s), 'zapasnoj')[1])
+    monkeypatch.setattr(pz, 'ispravit_ustanovku', lambda *a, **k: (_ for _ in ()).throw(OSError(5, 'поправка не вышла')))
+    tp.install(opus, run, start=start, repo=repo)
+    d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+    assert 'поправка не вышла' in d['ustanovki_sboj'] and d['zachet']['godno'] is False and d['ustanovki'][-1]['podtverzhdeno'] is False
+
+
+def test_zachet_without_history_is_not_godno():
+    """Astra 11 п.2: `zachet()` без истории установок (нет ключа, пусто, не список) и с `ustanovki_sboj` — не годно."""
+    for ust in (None, [], 'obmen'):
+        z = pz.zachet(zachet_p(ustanovki=ust))
+        assert z['godno'] is False and any('истории установок нет' in x for x in z['prichiny']), ust
+    p = zachet_p()
+    del p['ustanovki']
+    assert pz.zachet(p)['godno'] is False
+    assert pz.zachet(zachet_p(ustanovki_sboj='OSError: x'))['godno'] is False
+    assert pz.zachet(zachet_p())['godno'] is True                                                                       # контроль: с историей и без сбоя — годно
+
+
+# ── T-20261206-19 часть 6 (Astra 12): повторная установка того же задания не «очищает» зачёт ───────────────────────
+
+def _passport(opus):
+    return json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
+
+
+def _boom(*a, **k):
+    raise OSError(5, 'сбой записи')
+
+
+def test_second_install_keeps_history_and_gives_godno_with_both_rows(tmp_path, repo):
+    """Контроль: два публичных `install()` одного задания (тот же старт) — в паспорте обе строки, годно (история не теряется и не мешает)."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert [u['put'] for u in d['ustanovki']] == ['obmen', 'obmen'] and d['zachet']['godno'] is True
+
+
+def test_second_install_does_not_wipe_ustanovki_sboj_of_the_first(tmp_path, repo, monkeypatch):
+    """Astra 12 (блокер): первая установка не подтвердила факт после обмена (`ustanovki_sboj`, строка неподтверждена, не годно); вторая, без сбоя, собирала паспорт заново и давала «годно». Теперь сбой и запрет зачёта остаются."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'ispravit_ustanovku', _boom)                                                                      # после обмена: прервать нельзя — строка остаётся неподтверждённой
+        tp.install(opus, run, start=start, repo=repo)
+    d1 = _passport(opus)
+    assert d1['zachet']['godno'] is False and 'сбой записи' in d1['ustanovki_sboj'] and d1['ustanovki'][0]['podtverzhdeno'] is False
+    tp.install(opus, run, start=start, repo=repo)                                                                       # сбоя нет, но задание то же
+    d2 = _passport(opus)
+    assert 'сбой записи' in d2['ustanovki_sboj'] and d2['zachet']['godno'] is False
+    assert len(d2['ustanovki']) == 2 and d2['ustanovki'][0]['podtverzhdeno'] is False                                   # вторая строка записана, прежняя неподтверждённая и сбой — не стёрты
+
+
+def test_second_install_keeps_earlier_non_obmen_row(tmp_path, repo, monkeypatch):
+    """Первая установка вышла запасным путём (строка `zapasnoj`); вторая обменом — паспорт всё равно не годен: история обеих строк."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    orig = tp._zamenit_papku
+    with monkeypatch.context() as m:
+        m.setattr(tp, '_zamenit_papku', lambda o, s: (orig(o, s), 'zapasnoj')[1])
+        tp.install(opus, run, start=start, repo=repo)
+    assert _passport(opus)['zachet']['godno'] is False
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert [u['put'] for u in d['ustanovki']] == ['zapasnoj', 'obmen'] and d['zachet']['godno'] is False
+
+
+def test_second_install_keeps_sdvig_of_the_first(tmp_path, repo, monkeypatch):
+    """Код сдвинули между стартом и первой записью, потом он «вернулся» — `sdvig` одного прохода остаётся True и в паспорте второго."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'sdvig', lambda *a, **k: True)
+        tp.install(opus, run, start=start, repo=repo)
+    assert _passport(opus)['sdvig'] is True
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert d['sdvig'] is True and d['zachet']['godno'] is False
+
+
+def test_second_install_with_unreadable_old_pasport_is_not_godno(tmp_path, repo):
+    """Прежний паспорт в папке есть, но не читается: чей он и что в нём было — неизвестно; новый помечается сбойным, а не «чистым»."""
+    opus, run = make_opus(tmp_path)
+    (opus / pz.PASPORT).write_text('{не json', encoding='utf-8')
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert 'не прочитан' in d['ustanovki_sboj'] and d['zachet']['godno'] is False
+
+
+def test_install_of_another_job_starts_a_clean_pasport(tmp_path, repo, monkeypatch):
+    """Другое задание (другой старт) в той же папке — паспорт собирается с нуля: сбои прежнего не переходят."""
+    opus, run = make_opus(tmp_path)
+    start1 = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'ispravit_ustanovku', _boom)
+        tp.install(opus, run, start=start1, repo=repo)
+    assert _passport(opus)['zachet']['godno'] is False
+    start2 = dict(pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all'), kogda='2099-01-01T00:00:00+00:00')
+    tp.install(opus, run, start=start2, repo=repo)
+    d = _passport(opus)
+    assert 'ustanovki_sboj' not in d and len(d['ustanovki']) == 1 and d['zachet']['godno'] is True
+
+
+def test_perenesti_unit():
+    """Правила переноса отдельно: тот же старт — история/сбой/сдвиг переходят; другой старт и нет прежнего — нет."""
+    k = '2026-12-06T10:00:00+00:00'
+    prezh = {'start': {'kogda': k}, 'ustanovki': [{'kto': 'a', 'put': 'zapasnoj'}], 'ustanovki_sboj': 'x', 'sdvig': True}
+    p = {'start': {'kogda': k}, 'ustanovki': [{'kto': 'b', 'put': 'obmen'}], 'sdvig': False}
+    pz.perenesti(p, prezh)
+    assert [u['kto'] for u in p['ustanovki']] == ['a', 'b'] and p['ustanovki_sboj'] == 'x' and p['sdvig'] is True
+    q = {'start': {'kogda': 'другой'}, 'sdvig': False}
+    pz.perenesti(q, prezh)
+    assert q == {'start': {'kogda': 'другой'}, 'sdvig': False}
+    r_ = {'start': {'kogda': k}, 'sdvig': False}
+    pz.perenesti(r_, None)
+    assert r_ == {'start': {'kogda': k}, 'sdvig': False}
+    s = {'start': {'kogda': None}, 'sdvig': False}
+    pz.perenesti(s, {'start': {'kogda': None}, 'ustanovki_sboj': 'x'})                                                  # старт без времени — не опознать: с нуля
+    assert 'ustanovki_sboj' not in s
+
+
+# ── T-20261206-19 часть 7 (Astra 13): сбой записи паспорта не теряет историю — повторная установка не даёт «годно» ───────────────────────
+
+def test_pasport_write_failure_then_second_install_is_not_godno(tmp_path, repo, monkeypatch):
+    """Astra 13 (блокер): один сбой `zapisat()` удалял прежний паспорт, и следующая установка того же задания собирала чистый → `godno=true`. Теперь на месте паспорта — сбойный, второй install его переносит."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)                                                                       # первая установка — всё хорошо, история есть
+    assert _passport(opus)['zachet']['godno'] is True
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
+        tp.install(opus, run, start=start, repo=repo)                                                                   # сбой записи паспорта (установка идёт)
+    d1 = _passport(opus)
+    assert d1['zachet']['godno'] is False and 'паспорт не записан: RuntimeError: диск' in d1['ustanovki_sboj'] and len(d1['ustanovki']) == 2
+    tp.install(opus, run, start=start, repo=repo)                                                                       # третья, без сбоев
+    d2 = _passport(opus)
+    assert d2['zachet']['godno'] is False and 'паспорт не записан' in d2['ustanovki_sboj'] and len(d2['ustanovki']) == 3
+
+
+def test_first_pasport_write_failure_then_second_install_is_not_godno(tmp_path, repo, monkeypatch):
+    """То же, когда сбой — при САМОЙ первой установке задания (прежнего паспорта нет): сбойный паспорт со стартом задания, следующая установка не начинает «чисто»."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
+        tp.install(opus, run, start=start, repo=repo)
+    assert _passport(opus)['zachet']['godno'] is False
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert d['zachet']['godno'] is False and 'паспорт не записан' in d['ustanovki_sboj']
+
+
+def test_pasport_write_failure_keeps_old_pasport_until_new_is_written(tmp_path, repo, monkeypatch):
+    """Прежний паспорт не удаляется до записи нового: пока `zapisat` не прошёл, файл на месте (проверка из самого `zapisat`)."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    seen = {}
+    orig = pz.zapisat
+
+    def spy(papka, *a, **k):
+        seen['byl'] = (Path(papka) / pz.PASPORT).exists()
+        return orig(papka, *a, **k)
+    monkeypatch.setattr(pz, 'zapisat', spy)
+    tp.install(opus, run, start=start, repo=repo)
+    assert seen['byl'] is True
+
+
+def test_sboj_pasport_of_another_job_after_write_failure_carries_nothing_of_the_old(tmp_path, repo, monkeypatch):
+    """Прежний паспорт ДРУГОГО задания, сбой записи нового: сбойный паспорт — со стартом нового задания, без следов прежнего (не чужая история), не годно."""
+    opus, run = make_opus(tmp_path)
+    jdump(opus / pz.PASPORT, {'prezhnee_zadanie': True, 'start': {'kogda': '2000-01-01T00:00:00+00:00', 'gde': 'staroe'}, 'ustanovki': [{'kto': 'x', 'put': 'obmen'}]})
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('диск')))
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert 'prezhnee_zadanie' not in d and d['start']['kogda'] == start['kogda'] and d['zachet']['godno'] is False and len(d['ustanovki']) == 1
+
+
+def test_double_write_failure_aborts_install_old_set_and_pasport_intact(tmp_path, repo, monkeypatch):
+    """Astra 14: не вышла и запись сбойного паспорта (один отказ диска рвёт обе) — установка ПРЕРЫВАЕТСЯ до обмена: прежний комплект и прежний паспорт на месте, копии нет; повторная установка
+    того же задания не начинает чистый паспорт — запрет зачёта сохранён."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:                                                                                    # прежнее состояние: установка этого же задания, но факт после обмена не подтверждён → не годно
+        m.setattr(pz, 'ispravit_ustanovku', _boom)
+        tp.install(opus, run, start=start, repo=repo)
+    do = vse(opus)
+    assert _passport(opus)['zachet']['godno'] is False
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+        m.setattr(pz, 'zapisat_sboj', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+        with pytest.raises(RuntimeError, match='установка прервана до обмена'):
+            tp.install(opus, run, start=start, repo=repo)
+    assert vse(opus) == do and musor(opus) == []                                                                        # итог байт-в-байт прежний, копия убрана
+    tp.install(opus, run, start=start, repo=repo)                                                                       # повторный публичный install() без сбоев
+    d = _passport(opus)
+    assert d['zachet']['godno'] is False and 'сбой записи' in d['ustanovki_sboj']                                       # прежний запрет зачёта не потерян
+
+
+def test_double_write_failure_of_another_job_keeps_old_pasport_and_set(tmp_path, repo, monkeypatch):
+    """Обе записи не вышли, а в папке паспорт ДРУГОГО задания: установка прервана, прежний итог не тронут (в том числе его паспорт — он описывает прежний итог)."""
+    opus, run = make_opus(tmp_path)
+    jdump(opus / pz.PASPORT, {'prezhnee_zadanie': True, 'start': {'kogda': '2000-01-01T00:00:00+00:00', 'gde': 'staroe'}})
+    do = vse(opus)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    monkeypatch.setattr(pz, 'zapisat', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+    monkeypatch.setattr(pz, 'zapisat_sboj', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+    with pytest.raises(RuntimeError, match='установка прервана до обмена'):
+        tp.install(opus, run, start=start, repo=repo)
+    assert vse(opus) == do and musor(opus) == []
+
+
+# ── T-20261206-19 часть 9 (Astra 15): одно правило — история не записалась → установка прервана ДО обмена; паспорт нигде не удаляется ───────────────────────
+
+def test_site_dopisat_fails_install_aborted_then_repeat_install_has_full_history(tmp_path, repo, monkeypatch):
+    """Место 1 (`ustanovit_v_kopii`, запись строки): сбой записи строки — прерывание до обмена; повторный install() — история полная, без дыр."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    do = vse(opus)
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'dopisat_ustanovku', _boom)
+        with pytest.raises(tp.IstoriyaNeZapisana):
+            tp.install(opus, run, start=start, repo=repo)
+    assert vse(opus) == do and musor(opus) == []
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert len(d['ustanovki']) == 2 and d['zachet']['godno'] is True
+
+
+def test_site_dopisat_read_error_aborts_but_corrupt_pasport_does_not_block_zamer(tmp_path, repo, monkeypatch):
+    """Место 1б (`dopisat_ustanovku`, чтение): сбой ЧТЕНИЯ диска (не «нет файла», не «битый JSON») — тоже прерывание; битый паспорт сам в зачёт не идёт и замер/откат не блокирует."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    do = vse(opus)
+    real = Path.read_text
+
+    def read_text(self, *a, **k):
+        if self.name == pz.PASPORT:
+            raise OSError(5, 'чтение не вышло')
+        return real(self, *a, **k)
+    with monkeypatch.context() as m:
+        m.setattr(Path, 'read_text', read_text)
+        with pytest.raises(tp.IstoriyaNeZapisana, match='чтение не вышло'):
+            tp.ustanovit_v_kopii(opus, lambda s, p: None)
+    assert vse(opus) == do and musor(opus) == []
+    (opus / pz.PASPORT).write_text('{битый', encoding='utf-8')
+    assert tp.ustanovit_v_kopii(opus, lambda s, p: None) == 'obmen'                                                     # битый паспорт замер не блокирует
+    assert (opus / pz.PASPORT).read_text(encoding='utf-8') == '{битый'                                                  # и не «чинится» молча в чистый
+
+
+def test_site_no_start_install_marks_old_pasport_instead_of_deleting_it(tmp_path, repo, monkeypatch):
+    """Место 2 (`_pasport_v_kopiyu`, старта нет): раньше прежний паспорт удалялся → следующая установка со стартом начинала чистую историю. Теперь — сбойный паспорт со стартом и историей прежнего."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    tp.install(opus, run)                                                                                               # без старта
+    d = _passport(opus)
+    assert 'без снимка старта' in d['ustanovki_sboj'] and d['zachet']['godno'] is False and d['start']['kogda'] == start['kogda'] and len(d['ustanovki']) == 2
+    assert 'kod' not in d and 'prompt' not in d                                                                         # чужого содержимого у нового итога нет
+    tp.install(opus, run, start=start, repo=repo)                                                                       # следующая установка того же задания со стартом
+    d = _passport(opus)
+    assert 'без снимка старта' in d['ustanovki_sboj'] and d['zachet']['godno'] is False and len(d['ustanovki']) == 3
+
+
+def test_site_no_start_install_aborts_if_the_mark_cannot_be_written(tmp_path, repo, monkeypatch):
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    tp.install(opus, run, start=start, repo=repo)
+    do = vse(opus)
+    monkeypatch.setattr(pz, 'zapisat_sboj', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+    with pytest.raises(tp.IstoriyaNeZapisana, match='нет места'):
+        tp.install(opus, run)
+    assert vse(opus) == do and musor(opus) == []
+
+
+def test_site_post_exchange_confirmation_fails_even_the_mark_fails_pasport_stays_not_godno(tmp_path, repo, monkeypatch):
+    """Место 3 (после обмена, `ispravit_ustanovku` + пометка): прервать уже нельзя; паспорт НЕ удаляется, а строка остаётся неподтверждённой — не годно само по себе; следующая установка это переносит."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+    with monkeypatch.context() as m:
+        m.setattr(pz, 'ispravit_ustanovku', _boom)
+        m.setattr(pz, 'pometit_sboj', lambda *a, **k: (_ for _ in ()).throw(OSError(5, 'и пометка тоже')))
+        tp.install(opus, run, start=start, repo=repo)                                                                   # итог встал, паспорт на месте
+    d = _passport(opus)
+    assert d['zachet']['godno'] is False and d['ustanovki'][0]['podtverzhdeno'] is False and 'ustanovki_sboj' not in d
+    tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert d['zachet']['godno'] is False and [u['podtverzhdeno'] for u in d['ustanovki']] == [False, True]
+
+
+def test_site_cut_at_posle_obmena_leaves_row_unconfirmed(tmp_path, repo, monkeypatch):
+    """Обрыв в точке `posle-obmena` (до подтверждения факта): итог новый, строка неподтверждена → не годно; честнее, чем «годно» по пробе."""
+    opus, run = make_opus(tmp_path)
+    start = pz.snyat_start(repo=repo, gde='try_etazhi.run_job:all')
+
+    def hook(shag):
+        if shag == 'posle-obmena':
+            raise OSError(5, 'обрыв')
+    monkeypatch.setattr(tp, '_kontrol_hook', hook)
+    with pytest.raises(tp.PosleObmena):
+        tp.install(opus, run, start=start, repo=repo)
+    d = _passport(opus)
+    assert d['zachet']['godno'] is False and d['ustanovki'][0]['podtverzhdeno'] is False
+
+
+def test_site_confirmed_row_by_fact_is_godno_and_unconfirmed_row_is_not_in_zachet():
+    """`zachet`: строка `podtverzhdeno` False — не годно; True или без поля — по `put`."""
+    assert pz.zachet(zachet_p(ustanovki=[{'kto': 'x', 'put': 'obmen', 'podtverzhdeno': False}]))['godno'] is False
+    assert pz.zachet(zachet_p(ustanovki=[{'kto': 'x', 'put': 'obmen', 'podtverzhdeno': True}]))['godno'] is True
+    assert pz.zachet(zachet_p(ustanovki=[{'kto': 'x', 'put': 'obmen'}]))['godno'] is True
+
+
+def test_site_zapisat_json_leaves_no_tmp_file_when_replace_fails(tmp_path, monkeypatch):
+    """`_zapisat_json`: запись не вышла — недописанного временного файла рядом нет (после обмена он лежал бы в итоге)."""
+    dst = tmp_path / pz.PASPORT
+    monkeypatch.setattr(pz.os, 'replace', lambda *a, **k: (_ for _ in ()).throw(OSError(28, 'нет места')))
+    with pytest.raises(OSError):
+        pz._zapisat_json(dst, {'a': 1})
+    assert sorted(p.name for p in tmp_path.iterdir()) == []
+
+
+def test_pasport_is_deleted_nowhere_in_the_installer_code():
+    """Сторож единого правила: в `try_polnyj.py` нет удаления `pasport.json` (`unlink` по паспорту) — новое место удаления краснит тест, а не молча открывает путь к «чистой» истории."""
+    import re
+    src = (ROOT / 'tools' / 'floorplan' / 'try_polnyj.py').read_text(encoding='utf-8')
+    assert not re.search(r"unlink\([^)]*pasport", src) and not re.search(r"remove\([^)]*pasport", src)

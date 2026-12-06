@@ -16,6 +16,11 @@
   4б. ТОЧКА для подтяжки НОВОГО плана ДО мерки и решения (решение директора 06.12 по находке p3: «место» сайт считает по плану ДО подтяжки, сравнивать надо одинаковое с одинаковым — нынешний ГОТОВЫЙ против нового ПОСЛЕ подтяжки):
      новый план → `podtyazhka_fn(ctx, col2, res2, itog) -> (col2, res2)` (T-30: подтяжка с защитой «хуже не станет», свой выключатель `podtyazhka_novogo`, умолчание false; шага пока нет) → мерка В3 → `reshit`.
      Подтяжки нет (выкл / нет функции) — пометка «нет подтяжки» в проверках результата и `itog.podtyazhka`; подтяжка упала — не заменять, откат.
+  4в. СТРАХОВКА ПОДТЯЖКИ (T-20261206-22 Б, совет 267 § 3; ключ `podtyazhka_strahovka`, умолчание ВЫКЛ — тогда 4б как было): весь сырой комплект нового (`<opus>`, `out/`, ярлык листа, `ruki.json`) снимается до подтяжки,
+     `reshit` считается по сырому и по подтянутому; прошёл подтянутый — показан он; сырой прошёл, подтянутый нет (или подтяжка упала) — комплект ВОССТАНОВЛЕН из снимка и показан сырой (`itog.podtyazhka` «сорвала замену — откат»),
+     печать комплекта и sha плана после восстановления сверяются со снимком (решение = показанное); не прошёл ни тот ни тот — первый план. Журнал — `itog['strahovka']`.
+  4г. ПОТОЛКА вызовов в сутки НЕТ (решение владельца TG 3713, 06.12): ключ `max_v_sutki` снят (старый файл с ним — ошибка настроек с причиной); счёт вызовов (`sutki`, `zapisat_vyzov`: источник pokupatel/zachet/proba, progon_id)
+     и остановки воротами лимита ПОДПИСКИ (`opus_agent.gate`, защита учётки) — только статистика: `python3 tools/floorplan/try_vtoroj_prohod.py statistika [--sutki 1]`.
   5. Результат: `res['etazhi']['vtorojProhod']` {byl, itog: zamenen|ostavlen|ne_nuzhen, pochemu, sec, oblast, proverki[]} и `<opus>/vtoroj-prohod/itog.json`; первый вариант — `<opus>.pervyj`.
 Любой сбой = остаётся первый план, задание не падает. Ничего не удаляет (откат — копированием поверх)."""
 from __future__ import annotations
@@ -23,6 +28,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import copy
+import hashlib
 import json
 import math
 import os
@@ -41,6 +47,9 @@ KEY = 'vtoroj_prohod'
 DIR = 'vtoroj-prohod'
 ITOG = 'itog.json'
 RUNS_FILE = 'vtoroj-prohod-runs.jsonl'
+VOROTA_FILE = 'vtoroj-prohod-vorota.jsonl'     # ворота лимита подписки остановили вызов (отдельно от счёта вызовов)
+ISTOCHNIKI = ('pokupatel', 'zachet', 'proba')
+NEIZVESTNO, BEZ_METKI = 'neizvestno', 'bez_metki'
 ITOGI_FILE = 'vtoroj-prohod-itogi.jsonl'       # счётчик результатов: строка на каждый запуск шага (итог, сбой правила замены) — чтобы «правило упало» было видно, а не тонуло в «не заменён»
 SBOJ_UPALO, SBOJ_NET_MODULYA = 'pravilo_upalo', 'net_modulya'
 RES_KEY = 'vtorojProhod'
@@ -49,8 +58,12 @@ DEFAULTS = {
     'enabled': False, 'osnova': 'tools/floorplan/etazhi/PROMPT.md',
     'zadanie': ['tools/floorplan/etazhi/vtoroj/dopiska.md', 'tools/floorplan/etazhi/vtoroj/dopiska-okna.md'],
     'obyavlenie': 'tools/floorplan/etazhi/vtoroj/dopiska-obyavlenie.md',
-    'model': 'claude-opus-5-5', 'effort': 'high', 'timeout_s': 1200, 'max_v_sutki': 30, 'ves_list_statusy': ['не легло'], 'pole_dolya': 0.4,
+    'model': 'claude-opus-5-5', 'effort': 'high', 'timeout_s': 1200, 'ves_list_statusy': ['не легло'], 'pole_dolya': 0.4,
     'podtyazhka_novogo': False,
+    'podtyazhka_strahovka': False,                              # T-20261206-22 Б (совет 267 § 3): сырой новый прошёл `reshit`, а подтянутый нет (или подтяжка упала) — вернуть и показать СЫРОЙ комплект целиком; выкл — как было
+}
+SNYATYE_KLYUCHI = {                                             # ключи, которых больше нет: старый файл настроек с ними — ошибка с причиной, не тихое умолчание (T-18 r3)
+    'max_v_sutki': 'ключ снят решением владельца TG 3713 (06.12 12:44): потолка второго прохода в сутки нет, счёт — только статистика (команда `try_vtoroj_prohod.py statistika`); удалите ключ из файла',
 }
 
 
@@ -68,40 +81,116 @@ def _write(p, text: str) -> None:
     os.replace(tmp, p)
 
 
-def rules(path=None) -> dict:
-    """Правила с умолчаниями. Нет файла / битый / поле не того типа → умолчание (выключено)."""
-    d = _load(path or RULES_PATH)
-    blk = d.get(KEY) if isinstance(d, dict) and isinstance(d.get(KEY), dict) else {}
+CHUZHIE_KLYUCHI = {'komnat_obyavl': int}                       # единственное, что из блока читает правило замены r4 (`etazhi/zamena.py`, `komnatnost_obyavleniya`); прочих «чужих порогов» нет (T-20261206-18)
+OSHIBKI = '_oshibki'                                            # ключ ответа `rules()`: список строк «ключ «имя»: причина»; пусто/нет ключа — настройки в порядке
+
+
+class NastroikiError(ValueError):
+    """Ошибка настроек второго прохода: в тексте имя ключа и причина (T-20261206-18; раньше неверный тип молча заменялся умолчанием, неизвестный ключ — пропускался)."""
+
+
+def _tip_ok(e, v) -> bool:
+    if isinstance(e, bool):
+        return isinstance(v, bool)
+    if isinstance(e, (int, float)):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    if isinstance(e, list):
+        return isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+    return isinstance(v, str) and v != ''
+
+
+def _tip_imya(e) -> str:
+    return 'true/false' if isinstance(e, bool) else 'число' if isinstance(e, (int, float)) else 'список непустых строк' if isinstance(e, list) else 'непустая строка'
+
+
+def rules(path=None, strogo: bool = False) -> dict:
+    """Настройки `try-vtoroj-prohod.json` → блок `vtoroj_prohod` с умолчаниями. НЕ молчит об ошибках (T-20261206-18): неверный тип значения, неизвестный ключ (кроме `_…` — пояснений и `komnat_obyavl`),
+    нет файла / файл не читается / нет блока — каждая ошибка строкой «ключ «имя»: причина» в `r['_oshibki']`; значение при ошибке — умолчание, но `vklyucheno` тогда ЛОЖЬ, а `step` пишет явную строку
+    «второй проход не применён». `strogo=True` — вместо списка NastroikiError со всеми ошибками (для тестов и проверок). Без ошибок `_oshibki` в ответе нет."""
+    p = path or RULES_PATH
+    d = _load(p)
+    oshibki: list[str] = []
     r = dict(DEFAULTS)
-    for k, v in blk.items():
-        if k not in DEFAULTS:
-            r[k] = v                                            # чужие пороги (правило замены r4, etazhi/zamena.py) — насквозь, как записано
-            continue
-        e = DEFAULTS[k]
-        if isinstance(e, bool):
-            ok = isinstance(v, bool)
-        elif isinstance(e, (int, float)):
-            ok = isinstance(v, (int, float)) and not isinstance(v, bool)
-        elif isinstance(e, list):
-            ok = isinstance(v, list) and all(isinstance(x, str) and x for x in v)
-        else:
-            ok = isinstance(v, str) and v != ''
-        if ok:
-            r[k] = v
+    if not isinstance(d, dict):
+        oshibki.append(f'ключ «(файл)»: {Path(p).name} не читается или не словарь')
+    elif not isinstance(d.get(KEY), dict):
+        oshibki.append(f'ключ «{KEY}»: блока нет или он не словарь')
+    else:
+        for k, v in d[KEY].items():
+            if k in SNYATYE_KLYUCHI:
+                oshibki.append(f'ключ «{k}»: {SNYATYE_KLYUCHI[k]}')
+            elif k in DEFAULTS:
+                if _tip_ok(DEFAULTS[k], v):
+                    r[k] = v
+                else:
+                    oshibki.append(f'ключ «{k}»: ждём {_tip_imya(DEFAULTS[k])}, а там {type(v).__name__} {json.dumps(v, ensure_ascii=False)[:40]}')
+            elif k in CHUZHIE_KLYUCHI:
+                if isinstance(v, CHUZHIE_KLYUCHI[k]) and not isinstance(v, bool):
+                    r[k] = v
+                else:
+                    oshibki.append(f'ключ «{k}»: ждём {CHUZHIE_KLYUCHI[k].__name__}, а там {type(v).__name__}')
+            elif not str(k).startswith('_'):
+                oshibki.append(f'ключ «{k}»: неизвестный ключ (опечатка? его никто не читает)')
+    if oshibki:
+        if strogo:
+            raise NastroikiError('; '.join(oshibki))
+        r[OSHIBKI] = oshibki
     return r
 
 
 def vklyucheno(r: dict | None = None) -> bool:
-    return (r or rules()).get('enabled') is True
+    r = r or rules()
+    return r.get('enabled') is True and not r.get(OSHIBKI)
 
 
 # ── мерка «хороший» (одна на старый и новый план) ────────────────────────────────────────────────────────────
 
-def mesto(ov) -> dict:
-    """Наложение (`overlay.json`) → {'status', 'na_linii'}: для записи и области (не мерка: «хороший» решает В3 — `mera_v3`)."""
+def _chislo(x):
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def mera_po_granyam_vkl() -> bool:
+    """Ключ `mera_po_granyam` (`etazhi/rules/podtyazhka_posle.json`, T-20261206-14, совет 266): ВЫКЛ (умолчание) — `mesto()` отдаёт сырое число сайта, как до T-14."""
+    try:
+        import importlib
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        return importlib.import_module('podtyazhka_posle').load_rules().get('mera_po_granyam') is True
+    except Exception:  # noqa: BLE001 — нет файла правил: считаем ВЫКЛ, как до T-14
+        return False
+
+
+def mesto(ov, walls_csv=None, strogo: bool = False, po_granyam=None) -> dict:
+    """Наложение (`overlay.json`) → {'status', 'na_linii'}: для записи и области (не мерка: «хороший» решает В3 — `mera_v3`).
+    «ТЕНЬ» (директор 06.12 по Astra uborka-astra/otvet-1 § 3: «по граням» засчитывает и стену между своей и ЧУЖОЙ линией): по умолчанию (ключ `mera_po_granyam` ВЫКЛ; `po_granyam=None` читает его
+    из правил) решает по-прежнему сырое число — `na_linii` = `на_линии` (чернила ПОД осью); по граням — только СВИДЕТЕЛЕМ рядом: `na_linii_po_granyam` (`на_линии_по_граням` из `overlay.json`; нет поля —
+    счёт `mesto_plana.dolya_po_granyam(walls_csv)` ТОГО ЖЕ замера, округление до 3 знаков, как у сайта), `na_linii_syroe`, `pokryto`, `na_linii_istochnik`. Нечего посчитать — полей-свидетелей нет (ответ как до T-14).
+    ВКЛ (T-20261206-14, совет 266: ось в середине двойной/толстой линии сырое число штрафует до 0) — `na_linii` = по граням; нет ни поля, ни `walls_csv`: `strogo` — ValueError (защита: отказ при сомнении),
+    иначе число сырое с пометкой источника."""
     ov = ov if isinstance(ov, dict) else {}
-    na = ov.get('на_линии')
-    return {'status': ov.get('overlay_status'), 'na_linii': float(na) if isinstance(na, (int, float)) and not isinstance(na, bool) else None}
+    syroe = _chislo(ov.get('на_линии'))
+    m = {'status': ov.get('overlay_status'), 'na_linii': syroe}
+    vkl = mera_po_granyam_vkl() if po_granyam is None else po_granyam
+    pg, ist = _chislo(ov.get('на_линии_по_граням')), 'overlay.json'
+    if pg is None and walls_csv is not None:
+        try:
+            import importlib
+            if str(HERE / 'etazhi') not in sys.path:
+                sys.path.append(str(HERE / 'etazhi'))
+            d = importlib.import_module('mesto_plana').dolya_po_granyam(Path(walls_csv))
+        except Exception:  # noqa: BLE001 — свидетель не должен ронять мерку
+            d = None
+        pg, ist = (round(d, 3) if d is not None else None), 'walls.csv'
+    if pg is None:
+        if vkl and strogo:
+            raise ValueError('мера по граням: в overlay.json нет на_линии_по_граням и по walls.csv посчитать нельзя — отказ при сомнении')
+        if vkl:
+            m.update({'na_linii_syroe': syroe, 'na_linii_po_granyam': None, 'pokryto': _chislo(ov.get('покрыто')), 'na_linii_istochnik': 'сырое (по граням нет)'})
+        return m
+    m.update({'na_linii_syroe': syroe, 'na_linii_po_granyam': pg, 'pokryto': _chislo(ov.get('покрыто')), 'na_linii_istochnik': ist})
+    if vkl:
+        m['na_linii'] = pg
+    return m
 
 
 def _zamena():
@@ -124,13 +213,15 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
     → {'ocenka': {…ответ `zamena.ocenit` + 'status', 'na_linii'}, 'klassy': {id стены: класс}}. Нет модуля / нет привязки / лист не открылся / нет булева `horoshij` — исключение (вызывающий: «не трогаем»)."""
     import cv2
     Z = _zamena()
-    plan, fit = _load(plan_path), _load(fit_path) if fit_path else None
+    plan, fit = _load(plan_path), (fit_path if isinstance(fit_path, dict) else _load(fit_path) if fit_path else None)       # привязка — путь или уже прочитанный словарь (`Sostoyanie.fit_lista`)
     if not isinstance(plan, dict) or not isinstance(fit, dict):
         raise ValueError('нет плана или привязки для мерки В3')
     g = cv2.imread(str(sheet_path), cv2.IMREAD_GRAYSCALE)
     if g is None:
         raise ValueError(f'лист не открылся: {sheet_path}')
-    m = mesto(ov)
+    if isinstance(ov, dict) and ov.get('ustarel'):                      # T-16: замер не обновился после подтяжки/поиска — это «не измерено», не «плохо» (отчёт r4 T-16): мерку не считаем, вызывающий не трогает
+        raise ValueError('замер устарел: %s' % (ov.get('ustarel_prichina') or 'не обновился после подтяжки'))
+    m = mesto(ov, walls_csv)
     klassy = Z.steny_csv(Path(walls_csv))
     oc = dict(Z.ocenit(plan, g, fit, m['status'], klassy, kind))
     if not isinstance(oc.get('horoshij'), bool):
@@ -140,6 +231,36 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
 
 
 # ── правило замены — ЧУЖОЙ модуль (r4, T-20261205-28): здесь только вызов через интерфейс ───────────────────────
+
+def _sostoyanie():
+    """Единый загрузчик состояния задания (r1, T-20261206-15): `etazhi/sostoyanie.py`."""
+    import importlib
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    return importlib.import_module('sostoyanie')
+
+
+def vhod_pervogo(ctx, col: dict, opus) -> tuple:
+    """Входы мерки В3 ПЕРВОГО плана → (plan_path, sheet, fit, overlay, walls_csv) — все из одного состояния итога (`sostoyanie.zagruzit`, T-20261206-18, Д2).
+    Раньше: привязка — `col['fit']` (только `overlay/fit.json`), лист — исходный, замер — `col['overlay']` и `walls.csv` «какие есть»: после правок человека и принятого поиска формы это чужие входы
+    (kazan-14137580: мера по `fit.json` и исходному листу, а план стоит по `fit-ruki.json`/выправленному листу). Теперь: привязка — `fit_lista` (`poisk-formy/fit-g2.json` при принятом поиске, иначе `fit-ruki`/`fit`),
+    лист — выправленный `list-poisk.png` при принятом поиске, иначе исходный; замер — только если он посчитан для ЭТОГО плана, листа и привязки (хеш печати, иначе время).
+    Замера нет или он чужой — ValueError с причиной (вызывающий: «не трогаем», причина в проверках; это не ноль и не «плохо»)."""
+    wd = Path(getattr(ctx, 'wd', '') or '.')
+    zh = wd / 'ruki.json'
+    S = _sostoyanie().zagruzit(opus, list_ishodnyj=_list_pokupatelya(ctx), zhurnal=zh if zh.is_file() else None)
+    if S.plan_put is None:
+        raise ValueError('нет плана итога')
+    fit = S.fit_lista if S.fit_lista is not None else S.fit
+    if fit is None:
+        raise ValueError('нет привязки итога')
+    if not S.zamer.izmereno:
+        raise ValueError(f'замер не посчитан для этого состояния: {S.zamer.prichina}')
+    ov_col = col.get('overlay') if isinstance(col, dict) else None
+    if isinstance(ov_col, dict) and ov_col.get('ustarel'):              # T-16: сборка пометила замер устаревшим (перемер после поиска формы не вышел) — «не измерено», не «плохо»
+        raise ValueError('замер устарел: %s' % (ov_col.get('ustarel_prichina') or 'не обновился после подтяжки'))
+    return S.plan_put, S.list_put or _list_pokupatelya(ctx), fit, S.zamer.overlay, S.zamer.put_walls
+
 
 def _levels(plan) -> list:
     return [lv for lv in (plan or {}).get('levels') or [] if isinstance(lv, dict)]
@@ -406,28 +527,102 @@ def zapusk(msg: dict, r: dict, run=subprocess.run) -> dict:
     return out
 
 
-def sutki(base, now: float | None = None) -> int:
-    now = time.time() if now is None else now
-    n = 0
+def _stroki(base, imya: str, now: float, dney: float):
+    """Строки журнала `base/imya` (jsonl) за последние `dney` суток → словари. Нет файла / битая строка — пропуск."""
     try:
-        for ln in open(Path(base) / RUNS_FILE, encoding='utf-8'):
-            try:
-                if now - float(json.loads(ln).get('t', 0)) < 86400:
-                    n += 1
-            except (ValueError, TypeError, AttributeError):
-                continue
+        with open(Path(base) / imya, encoding='utf-8') as f:
+            for ln in f:
+                try:
+                    d = json.loads(ln)
+                    if isinstance(d, dict) and now - float(d.get('t', 0)) < 86400 * dney:
+                        yield d
+                except (ValueError, TypeError, AttributeError):
+                    continue
     except OSError:
-        pass
-    return n
+        return
 
 
-def zapisat_vyzov(base, job_id: str) -> None:
+def sutki(base, now: float | None = None, dney: float = 1) -> int:
+    """Сколько раз за последние `dney` суток шаг дошёл до вызова модели (запись — перед вызовом, в том числе остановленным воротами лимита подписки). ТОЛЬКО статистика: потолка в сутки нет (владелец TG 3713, 06.12)."""
+    return sum(1 for _ in _stroki(base, RUNS_FILE, time.time() if now is None else now, dney))
+
+
+def istochnik(ctx=None) -> str:
+    """Откуда запуск /try: `pokupatel` (по умолчанию — боевой путь), `zachet` (зачётный прогон по листам), `proba` (проба/отладка). Источник — `ctx.istochnik`, иначе переменная окружения `TRY_ISTOCHNIK`
+    (её ставит запускающий зачёт/пробу: наследуется процессом задания). Чужое значение — `neizvestno` (в статистике отдельной строкой, не «покупатель»)."""
+    v = str(getattr(ctx, 'istochnik', None) or os.environ.get('TRY_ISTOCHNIK') or 'pokupatel').strip()
+    return v if v in ISTOCHNIKI else NEIZVESTNO
+
+
+def progon_id(ctx=None) -> str | None:
+    """Номер зачётного прогона (чтобы считать вызовы по прогону): `ctx.progon_id`, иначе `TRY_PROGON_ID`; нет — None."""
+    v = str(getattr(ctx, 'progon_id', None) or os.environ.get('TRY_PROGON_ID') or '').strip()
+    return v or None
+
+
+def zapisat_vyzov(base, job_id: str, istochnik: str | None = None, progon_id: str | None = None) -> None:
+    """Строка в счёт вызовов: время, задание, источник, номер прогона. Без `istochnik` (старый вызов / старые записи) — метки нет, статистика считает такие отдельно (`bez_metki`)."""
+    zap = {'t': time.time(), 'job': job_id}
+    if istochnik:
+        zap['istochnik'] = istochnik
+    if progon_id:
+        zap['progon_id'] = progon_id
     try:
         Path(base).mkdir(parents=True, exist_ok=True)
         with open(Path(base) / RUNS_FILE, 'a', encoding='utf-8') as f:
-            f.write(json.dumps({'t': time.time(), 'job': job_id}) + '\n')
+            f.write(json.dumps(zap, ensure_ascii=False) + '\n')
     except OSError:
         pass
+
+
+def zapisat_vorota(base, job_id: str, prichina: str, istochnik: str | None = None, progon_id: str | None = None) -> None:
+    """Ворота лимита ПОДПИСКИ (`opus_agent.gate`, защита учётки от выхода за недельный лимит — не наш потолок) остановили вызов: отдельная строка, в статистике — отдельной строкой."""
+    zap = {'t': time.time(), 'job': job_id, 'prichina': str(prichina)[:200]}
+    if istochnik:
+        zap['istochnik'] = istochnik
+    if progon_id:
+        zap['progon_id'] = progon_id
+    try:
+        Path(base).mkdir(parents=True, exist_ok=True)
+        with open(Path(base) / VOROTA_FILE, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(zap, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+
+
+def _po_istochniku(zapisi) -> dict:
+    c = {k: 0 for k in ISTOCHNIKI}
+    c.update({NEIZVESTNO: 0, BEZ_METKI: 0})
+    for d in zapisi:
+        i = d.get('istochnik')
+        c[i if i in ISTOCHNIKI else BEZ_METKI if i is None else NEIZVESTNO] += 1
+    return c
+
+
+def statistika(base, now: float | None = None, dney: float = 1) -> dict:
+    """Статистика вторых проходов за последние `dney` суток — только счёт, без потолка: {'dney', 'vsego', 'po_istochniku': {pokupatel, zachet, proba, neizvestno, bez_metki},
+    'progony': {progon_id: n}, 'vorota': {'vsego', 'po_istochniku'}}. `vsego` — запись «дошли до вызова», включая остановленные воротами лимита подписки (они — в `vorota`)."""
+    now = time.time() if now is None else now
+    vyz = list(_stroki(base, RUNS_FILE, now, dney))
+    vor = list(_stroki(base, VOROTA_FILE, now, dney))
+    prog: dict = {}
+    for d in vyz:
+        if d.get('progon_id'):
+            prog[str(d['progon_id'])] = prog.get(str(d['progon_id']), 0) + 1
+    return {'dney': dney, 'vsego': len(vyz), 'po_istochniku': _po_istochniku(vyz), 'progony': prog, 'vorota': {'vsego': len(vor), 'po_istochniku': _po_istochniku(vor)}}
+
+
+def stroki_statistiki(st: dict) -> list:
+    """Печать: «вторых проходов за сутки: N (покупатели k, зачёт m, пробы p)» + (если есть) прочие метки, зачёт по прогонам и ворота лимита подписки."""
+    p = st['po_istochniku']
+    kogda = 'сутки' if st['dney'] == 1 else '%g сут.' % st['dney']
+    extra = ''.join(f', {nm} {p[k]}' for k, nm in ((BEZ_METKI, 'без метки источника (старые записи)'), (NEIZVESTNO, 'неизвестный источник')) if p[k])
+    out = [f'вторых проходов за {kogda}: {st["vsego"]} (покупатели {p["pokupatel"]}, зачёт {p["zachet"]}, пробы {p["proba"]}{extra})']
+    if st['progony']:
+        out.append('по прогонам (progon_id): ' + ', '.join(f'{k} — {v}' for k, v in sorted(st['progony'].items())))
+    v = st['vorota']
+    out.append(f'ворота лимита подписки (защита учётки, не наш потолок) остановили вызов: {v["vsego"]}' + (' (покупатели %d, зачёт %d, пробы %d)' % (v['po_istochniku']['pokupatel'], v['po_istochniku']['zachet'], v['po_istochniku']['proba']) if v['vsego'] else ''))
+    return out
 
 
 def zapisat_itog(base, job_id: str, itog: dict) -> None:
@@ -486,6 +681,13 @@ def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, 
     `mera_fn(plan_path, sheet, fit_path, ov, walls_csv, kind) -> {'ocenka', 'klassy'}` — мерка В3 (по умолчанию `mera_v3`, подменяется в тестах); `podtyazhka_fn(ctx, col2, res2, itog) -> (col2, res2)` — подтяжка нового плана (T-30) ДО мерки и решения: возвращает `col2` с итоговым планом, привязкой и ЗАНОВО замеренным местом
     (`col2['overlay']`, `<opus>/overlay/walls.csv`) — мерка В3 нового берёт их."""
     r = r or rules()
+    if r.get(OSHIBKI):                                          # настройки с ошибкой (T-20261206-18): безопасный путь — второй проход НЕ применён, но не молча: строка в отчёте, счётчике и консоли
+        itog = {'byl': False, 'itog': 'nastroiki_oshibka', 'sec': 0.0,
+                'pochemu': 'второй проход не применён: ошибка настроек try-vtoroj-prohod.json — ' + '; '.join(str(x) for x in r[OSHIBKI])[:240]}
+        if getattr(ctx, 'runs_base', None):
+            zapisat_itog(ctx.runs_base, getattr(ctx, 'job_id', ''), itog)
+        print(f'[try_etazhi] второй проход: не применён, {itog["pochemu"]}', flush=True)
+        return _otchet(res, itog)
     if not vklyucheno(r):
         return res
     t0 = time.time()
@@ -501,7 +703,7 @@ def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, 
             itog['pochemu'] = 'лист — 3D-картинка, не трогаем'
         else:
             try:                                                # нынешний план — той же мерой В3, что и новый; нет мерки — не трогаем (Claude не зовём)
-                m = mera(col['plan'], _list_pokupatelya(ctx), col.get('fit'), col.get('overlay'), opus / 'overlay' / 'walls.csv', KIND)
+                m = mera(*vhod_pervogo(ctx, col, opus), KIND)       # T-20261206-18 (Д2): план, привязка, лист и замер первого плана — из одного состояния итога (`sostoyanie.zagruzit`), не из разных файлов
                 a, klassy = m['ocenka'], m['klassy']
                 itog['pervyj'] = a
             except Exception as e:  # noqa: BLE001 — мерку не посчитали: план не трогаем, причина видна в проверках и счётчике
@@ -512,15 +714,11 @@ def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, 
                 pass
             elif a['horoshij']:
                 itog['pochemu'] = f'план хороший по В3 (место {a.get("status")!r}, на линии {a.get("na_linii")}) — не трогаем'
-            else:
-                base = getattr(ctx, 'runs_base', None)
-                if base and sutki(base) >= int(r['max_v_sutki']):
-                    itog.update(itog='ostavlen', pochemu=f'потолок {int(r["max_v_sutki"])} вызовов в сутки')
-                else:
-                    tronuli = True
-                    _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapusk_fn or zapusk, polnyj_fn, install_fn, sobrat_fn or sobrat, listing_text, pre, mera, podtyazhka_fn)
-                    if itog.get('res') is not None:
-                        res = itog.pop('res')
+            else:                                               # потолка вызовов в сутки нет (владелец TG 3713, 06.12): счёт — только статистика; защита учётки — ворота лимита подписки в `zapusk`
+                tronuli = True
+                _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapusk_fn or zapusk, polnyj_fn, install_fn, sobrat_fn or sobrat, listing_text, pre, mera, podtyazhka_fn)
+                if itog.get('res') is not None:
+                    res = itog.pop('res')
     except Exception as e:  # noqa: BLE001 — любой сбой шага = остаётся первый план, причина в справке
         itog.update(itog='ostavlen', pochemu=f'сбой шага: {type(e).__name__}: {str(e)[:150]}')
         if tronuli:
@@ -585,6 +783,207 @@ def _list_pokupatelya(ctx) -> Path:
     return next((p for p in sorted((Path(ctx.plans) / ctx.sid).glob('plan.*'))), None) or Path(ctx.sheet)
 
 
+# ── страховка подтяжки нового плана (T-20261206-22 Б, совет 267 § 3, Astra: «весь сырой кандидат, решение = показанный комплект») ───────────────────
+
+STRAH_KOD = 'podtyazhka_strahovka'
+SYROJ_DIR = 'syroj-komplekt'                                    # <opus>/vtoroj-prohod/syroj-komplekt/<opus|out|table.tsv|ruki.json> + pechat.json: копия сырого комплекта ДО подтяжки
+POD_SLED = 'podtyazhka-sled'                                    # <opus>/vtoroj-prohod/podtyazhka-sled/…: то, что подтяжка добавила и откат убрал в сторону (не удаляем)
+
+
+def _sha_plana(plan) -> str:
+    return hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False, default=float).encode('utf-8')).hexdigest()
+
+
+def _reshit_komplekta(mera, col2, res2, sheet, opus: Path, old: dict, r: dict, listing_text: str) -> tuple:
+    """Решение замены по комплекту нового плана, КАК ОН ЛЕЖИТ В `<opus>` СЕЙЧАС: мерка В3 нового (его наложение и walls.csv) + `pravilo_zameny`.
+    → (ok, почему, проверки, оценка нового | None, sha плана, по которому решили | None). Мерка не посчиталась — не заменять, сбой виден."""
+    try:
+        m2 = mera(col2['plan'], sheet, col2.get('fit'), col2.get('overlay'), opus / 'overlay' / 'walls.csv', KIND)
+    except Exception as e:  # noqa: BLE001 — мерки нового нет: не заменять, сбой виден
+        kod, tekst = sboj(e)
+        return False, f'не заменён: мерка В3 нового плана не посчиталась — {tekst}', [{'kod': kod, 'ok': False, 'tekst': tekst}], None, None
+    plan = _load(col2['plan']) or {}
+    new = {'plan': plan, 'ocenka': m2['ocenka'], 'celostnost': (res2.get('etazhi') or {}).get('celostnost') or [],
+           'fit': _load(col2['fit']) if col2.get('fit') else None, 'klassy': m2['klassy'], 'kind': KIND}
+    ok, pochemu, pr = pravilo_zameny(old, new, r, listing_text)
+    return ok, pochemu, pr, new['ocenka'], _sha_plana(plan)
+
+
+def _komplekt_puti(ctx, opus) -> list:
+    """Из чего состоит показываемый комплект задания: (имя, путь, папка?) — `<opus>` (план, привязка, замеры, наложения, результат сборки), `<root>/out`, ярлык листа, `ruki.json`."""
+    root, run, wd = Path(ctx.root), Path(ctx.run), Path(ctx.wd)
+    return [('opus', Path(opus), True), ('out', root / 'out', True), ('table.tsv', run / 'table.tsv', False), ('ruki.json', wd / 'ruki.json', False)]
+
+
+def _pechat_komplekta(ctx, opus) -> dict:
+    """{имя: {относительный путь: sha256}} по всем файлам комплекта (в `<opus>` — без папки второго прохода)."""
+    out: dict = {}
+    for imya, p, papka in _komplekt_puti(ctx, opus):
+        d: dict = {}
+        if papka and p.is_dir():
+            d = _pechat_papki(p, imya == 'opus')
+        elif not papka and p.is_file():
+            d[''] = hashlib.sha256(p.read_bytes()).hexdigest()
+        out[imya] = d
+    return out
+
+
+PASPORT_FAJL = 'pasport.json'                                    # паспорт задания (T-19): в печать комплекта НЕ входит — общий установщик дописывает в него `ustanovki` при каждой записи (и при самом откате), это не порча результата
+
+
+def _pechat_papki(p: Path, bez_vtorogo_prohoda: bool) -> dict:
+    """{относительный путь: sha256} по файлам папки `p` (для `<opus>` — без папки второго прохода и без паспорта). Известное ограничение: паспорт откатом не возвращается и не сверяется — историю `ustanovki` ведёт установщик (T-19)."""
+    d: dict = {}
+    for f in sorted(p.rglob('*')):
+        rel = f.relative_to(p)
+        if f.is_file() and not (bez_vtorogo_prohoda and (rel.parts[0] == DIR or rel.as_posix() == PASPORT_FAJL)):
+            d[rel.as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+    return d
+
+
+def _komplekt_snyat(ctx, opus, kuda: Path) -> dict:
+    """Копия ВСЕГО сырого комплекта в `kuda` (с сохранением времени изменения) + `pechat.json`. → печать."""
+    for imya, p, papka in _komplekt_puti(ctx, opus):
+        if papka and p.is_dir():
+            shutil.copytree(p, kuda / imya, ignore=lambda d, names, p=p, imya=imya: [DIR] if imya == 'opus' and Path(d) == p else [], dirs_exist_ok=True)
+        elif not papka and p.is_file():
+            (kuda / imya).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, kuda / imya)
+    pech = _pechat_komplekta(ctx, opus)
+    _write(kuda / 'pechat.json', json.dumps(pech, ensure_ascii=False, indent=1))
+    return pech
+
+
+VERNUT_TMP = '.vernut'                                          # <sled>/.vernut/<out|table.tsv|ruki.json>: заготовка из снимка, лежит ВНУТРИ копии `<opus>` до обмена (оборванное до обмена уходит вместе с копией)
+OTKAT_IDET, OTKAT_GOTOV = 'otkat-idet.json', 'otkat-gotov.json'   # метка в `<opus>/vtoroj-prohod`: идёт откат внешних частей комплекта (после обмена `<opus>`); откат закончен — метка переименована
+
+
+def _papka_vernut(p: Path, snap: Path, bylo: dict, sled: Path, imya: str) -> list:
+    """Папка комплекта `p` — ровно как в снимке `snap` (печать `bylo`): лишнее (добавила подтяжка) — переименованием в `sled` (файл — сам, целиком новая папка — одним переносом), изменённое и пропавшее — копией из снимка.
+    → пути ушедших в сторону. Для `<opus>` `p` — КОПИЯ, которую держит общий установщик (до обмена её никто не читает)."""
+    ushli = []
+    est = _pechat_papki(p, imya == 'opus')
+    for rel in sorted(set(est) - set(bylo)):
+        parts = Path(rel).parts
+        top = next(Path(*parts[:i]) for i in range(1, len(parts) + 1) if i == len(parts) or not (snap / Path(*parts[:i])).exists())
+        src = p / top
+        if not src.exists():                                      # папку уже унесли вместе с первым файлом
+            continue
+        dst = sled / top
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(src, dst)
+        ushli.append(f'{imya}/{top.as_posix()}')
+    for rel, h in bylo.items():
+        if est.get(rel) != h:
+            (p / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(snap / rel, p / rel)
+    return ushli
+
+
+def _komplekt_vernut(ctx, opus, kuda: Path, pech: dict, sled: Path) -> list:
+    """Комплект — ровно как в снимке `kuda`, ничего не удаляем (лишнее уходит в `sled`). Совет 271 п.7: откат — НЕ файл за файлом по живому `<opus>`.
+    `<opus>`: через общий установщик (`try_polnyj.ustanovit_v_kopii`: замок, подбор остатков, копия, правка копии, один обмен) — оборвали до обмена: `<opus>` как был (подтянутый), после — целиком сырой.
+    `out/`, `table.tsv`, `ruki.json` (вне `<opus>`): заготовка из снимка кладётся в копию `<opus>` и ПОСЛЕ обмена встаёт на место отдельным `os.replace` (папку `out/` подтянутый уходит в `sled` целиком); пока это идёт,
+    в `<opus>/vtoroj-prohod` лежит `otkat-idet.json` (закончили — `otkat-gotov.json`): между обменом и последней подстановкой комплект из частей двух вариантов, и по метке это видно. → пути ушедших в сторону."""
+    import try_polnyj as TP
+    opus, kuda = Path(opus), Path(kuda)
+    rel_sled = Path(sled).relative_to(opus)
+    teper = _pechat_komplekta(ctx, opus)
+    vne = [(imya, p, papka) for imya, p, papka in _komplekt_puti(ctx, opus) if imya != 'opus' and teper.get(imya, {}) != pech.get(imya, {})]
+    ushli: list = []
+
+    def napolnit(stage, put):
+        stage = Path(stage)
+        ushli.extend(_papka_vernut(stage, kuda / 'opus', pech.get('opus', {}), stage / rel_sled / 'opus', 'opus'))
+        for imya, p, papka in vne:
+            if (kuda / imya).exists():
+                tmp = stage / rel_sled / VERNUT_TMP / imya
+                tmp.parent.mkdir(parents=True, exist_ok=True)
+                if papka:
+                    shutil.copytree(kuda / imya, tmp, symlinks=True)
+                else:
+                    shutil.copy2(kuda / imya, tmp)
+        if vne:
+            _write(stage / DIR / OTKAT_IDET, json.dumps({'chasti': [imya for imya, _p, _k in vne]}, ensure_ascii=False))
+
+    def posle(fakt, put):
+        for imya, p, papka in vne:
+            tmp, aside = opus / rel_sled / VERNUT_TMP / imya, opus / rel_sled / imya
+            if p.exists():
+                aside.parent.mkdir(parents=True, exist_ok=True)
+                if papka or not tmp.exists():                      # папка подтянутого уходит целиком; файла нет в снимке — тоже уходит в сторону
+                    os.replace(p, aside)
+                    ushli.append(imya)
+                else:                                              # файл есть в снимке: подтянутый сохраняем копией, на месте — атомарная замена
+                    shutil.copy2(p, aside)
+            if tmp.exists():
+                p.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(tmp, p)
+        if vne:
+            os.replace(opus / DIR / OTKAT_IDET, opus / DIR / OTKAT_GOTOV)
+    TP.ustanovit_v_kopii(opus, napolnit, posle)
+    return ushli
+
+
+def _so_strahovkoj(ctx, col2, res2, mera, podtyazhka_fn, r: dict, itog: dict, opus: Path, snap_opus: Path, wd: Path, sheet, old: dict, listing_text: str) -> None:
+    """Подтяжка нового плана со страховкой (ключ `podtyazhka_strahovka`). Порядок «подтяжка → решение» прежний (директор 06.12: судим то, что отдаём покупателю); страховка — когда подтяжка срывает замену.
+    1. Весь сырой комплект (`_komplekt_snyat`) + решение по СЫРОМУ (`reshit`, мерка В3 нового) — пока файлы сырые.
+    2. Подтяжка → мерка и решение по подтянутому. Четыре сочетания «сырой / подтянутый»:
+       прошёл подтянутый (сырой — как угодно) → показываем подтянутый, `res` подтяжки; сырой прошёл, подтянутый нет или подтяжка упала → комплект ВОССТАНОВЛЕН из снимка и показан СЫРОЙ (`itog.podtyazhka` «сорвала замену — откат»);
+       не прошёл ни тот, ни тот → отказ, первый план (`_otkat`, как до страховки).
+    3. Решение = показанный комплект: после восстановления печать комплекта и sha плана должны совпасть со снимком, иначе — отказ и первый план (в `itog['strahovka']` — что и почему)."""
+    kom, sled = wd / SYROJ_DIR, wd / POD_SLED
+    pech = _komplekt_snyat(ctx, opus, kom)
+    col_s, res_s = copy.deepcopy(col2), copy.deepcopy(res2)
+    ok_s, poch_s, pr_s, oc_s, sha_s = _reshit_komplekta(mera, col_s, res_s, sheet, opus, old, r, listing_text)
+    sv: dict = {'syroj': {'ok': ok_s, 'pochemu': poch_s}}
+    itog['strahovka'] = sv
+    sboj_pod = col3 = res3 = None
+    try:
+        col3, res3 = podtyazhka_fn(ctx, col2, res2, itog)
+    except Exception as e:  # noqa: BLE001 — файлы нового плана могли измениться наполовину: решает сырой (восстановим) или отказ
+        sboj_pod = sboj(e)
+    ok_p = False
+    if sboj_pod is None:
+        ok_p, poch_p, pr_p, oc_p, sha_p = _reshit_komplekta(mera, col3, res3, sheet, opus, old, r, listing_text)
+        sv['podtyanutyj'] = {'ok': ok_p, 'pochemu': poch_p}
+    else:
+        sv['podtyanutyj'] = {'ok': None, 'pochemu': f'подтяжка упала — {sboj_pod[1]}'}
+    pod_ok = {'kod': POD_KOD, 'ok': True, 'tekst': 'новый план — после подтяжки с защитой'}
+    if ok_p:                                                    # подтянутый прошёл — показываем его (сырой — как угодно: «T-30 уже сказал не хуже»)
+        if _sha_plana(_load(col3['plan']) or {}) != sha_p:
+            ok_p = False                                        # план на диске не тот, по которому решили — не показываем (отказ при сомнении)
+            sv['podtyanutyj']['pochemu'] = 'план в комплекте не совпал с тем, по которому решили'
+        else:
+            sv['pokazano'] = 'podtyanutyj'
+            itog.update(podtyazhka=pod_ok['tekst'], novyj=oc_p, proverki=[pod_ok] + list(pr_p), pochemu=poch_p, itog='zamenen', res=res3)
+            return
+    if ok_s:                                                    # сырой прошёл, подтянутый нет — подтяжка сорвала замену: вернуть сырой комплект целиком и решить по нему
+        tekst = 'сорвала замену — откат' if sboj_pod is None else 'упала — откат к сырому'
+        ushli = _komplekt_vernut(ctx, opus, kom, pech, sled)
+        sovpalo = _pechat_komplekta(ctx, opus) == pech and _sha_plana(_load(col_s['plan']) or {}) == sha_s
+        sv['v_storonu'] = ushli
+        if sovpalo:
+            sv['pokazano'] = 'syroj'
+            sv['plan_sha'] = sha_s
+            itog.update(podtyazhka=tekst, novyj=oc_s, itog='zamenen', res=res_s,
+                        proverki=[{'kod': POD_KOD, 'ok': False, 'tekst': f'подтяжка нового плана {tekst}'}] + list(pr_s),
+                        pochemu=f'{poch_s} (подтяжка нового плана {tekst}; показан сырой новый)')
+            return
+        sv['pokazano'] = 'pervyj'
+        sv['pochemu'] = 'после отката комплект не совпал со снимком сырого'
+        itog.update(podtyazhka='откат к сырому не вышел', proverki=[{'kod': STRAH_KOD, 'ok': False, 'tekst': sv['pochemu']}],
+                    pochemu='не заменён: восстановление сырого нового плана не совпало со снимком — откат к первому')
+        _otkat(ctx, opus, snap_opus)
+        return
+    sv['pokazano'] = 'pervyj'                                   # не прошёл ни сырой, ни подтянутый — как без страховки: первый план
+    if sboj_pod is not None:
+        itog.update(podtyazhka='подтяжка упала', proverki=[{'kod': sboj_pod[0], 'ok': False, 'tekst': sboj_pod[1]}], pochemu=f'не заменён: подтяжка нового плана упала — {sboj_pod[1]}')
+    else:
+        itog.update(podtyazhka=pod_ok['tekst'], novyj=oc_p, proverki=[pod_ok] + list(pr_p), pochemu=poch_p)
+    _otkat(ctx, opus, snap_opus)
+
+
 def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapusk_fn, polnyj_fn, install_fn, sobrat_fn, listing_text, pre, mera, podtyazhka_fn=None) -> None:
     st = getattr(ctx, 'stage', None)
     if callable(st):
@@ -608,9 +1007,12 @@ def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapu
     ob = (per or {}).get('obyavlenie') or {}
     itog['obyavlenie'] = {'stroka': bool(ob.get('stroka')), 'pochemu': str(ob.get('pochemu') or '')[:200]}
     msg = _load_msg(wd / 'msg.json')
+    ist, prog = istochnik(ctx), progon_id(ctx)
     if base:
-        zapisat_vyzov(base, ctx.job_id)
+        zapisat_vyzov(base, ctx.job_id, ist, prog)
     z = zapusk_fn(msg, r)
+    if base and str(z.get('oshibka') or '').startswith('ворота лимита'):
+        zapisat_vorota(base, ctx.job_id, z['oshibka'], ist, prog)
     itog['tokeny'] = z.get('tokeny')
     if not z.get('tekst'):
         itog['pochemu'] = 'Claude не ответил: ' + str(z.get('oshibka') or f'rc={z.get("rc")}')
@@ -649,11 +1051,15 @@ def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapu
     if e:
         itog['pochemu'] = 'проверка нового плана по привязке вырезки: ' + str(e)[:150]
         return
-    install_fn(opus, Path(ctx.run), src=DIR + '/po-mestu')
+    import try_polnyj as TP
+    install_fn(opus, Path(ctx.run), src=DIR + '/po-mestu', **TP.pasport_kw(ctx))      # T-18-pasport: без start установка убирает паспорт у нового итога — план выпал бы из зачёта
     _kopiya(wd / 'polnyj', opus / 'polnyj')                    # шаги build_result, читающие `<opus>/polnyj`, видят новый план
     itog['v_storonu'] = _v_storonu(opus, set(pre) - {'proverka-gpt'}, wd / 'pervyj-sled')   # резервы и следы первой сборки (и принятый проверяльщик GPT) — в сторону: повторная сборка начинает с чистого
     col2, res2 = peresobrat()
     old = {'plan': plan_old, 'ocenka': a, 'celostnost': (res.get('etazhi') or {}).get('celostnost') or [], 'fit': fit_old, 'klassy': klassy, 'kind': KIND}   # нынешний — ГОТОВЫЙ (то, что видит покупатель)
+    if r.get('podtyazhka_strahovka') is True and r.get('podtyazhka_novogo') is True and podtyazhka_fn is not None:
+        _so_strahovkoj(ctx, col2, res2, mera, podtyazhka_fn, r, itog, opus, snap_opus, wd, sheet, old, listing_text)   # T-20261206-22 Б: решаем по сырому и по подтянутому, показываем то, по чему решили
+        return
     pod = {'kod': POD_KOD, 'ok': False, 'tekst': 'нет подтяжки нового плана'}
     stop = None
     if r.get('podtyazhka_novogo') is True and podtyazhka_fn is not None:
@@ -667,16 +1073,9 @@ def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapu
     if stop is not None:
         ok, (pochemu, pr) = False, stop
     else:
-        try:                                                   # новый план — той же мерой В3 (его наложение и walls.csv уже в <opus> после install / подтяжки)
-            m2 = mera(col2['plan'], sheet, col2.get('fit'), col2.get('overlay'), opus / 'overlay' / 'walls.csv', KIND)
-        except Exception as e:  # noqa: BLE001 — мерки нового нет: не заменять, сбой виден
-            kod, tekst = sboj(e)
-            ok, pochemu, pr = False, f'не заменён: мерка В3 нового плана не посчиталась — {tekst}', [{'kod': kod, 'ok': False, 'tekst': tekst}]
-        else:
-            new = {'plan': _load(col2['plan']) or {}, 'ocenka': m2['ocenka'], 'celostnost': (res2.get('etazhi') or {}).get('celostnost') or [],
-                   'fit': _load(col2['fit']) if col2.get('fit') else None, 'klassy': m2['klassy'], 'kind': KIND}
-            itog['novyj'] = new['ocenka']
-            ok, pochemu, pr = pravilo_zameny(old, new, r, listing_text)
+        ok, pochemu, pr, oc, _sha = _reshit_komplekta(mera, col2, res2, sheet, opus, old, r, listing_text)     # новый план — той же мерой В3 (его наложение и walls.csv уже в <opus> после install / подтяжки)
+        if oc is not None:
+            itog['novyj'] = oc
     pr = pr if stop is not None else [pod] + list(pr)          # пометка про подтяжку — первой строкой проверок (нет подтяжки — видно в результате)
     itog['proverki'], itog['pochemu'] = pr, pochemu
     if ok:
@@ -696,3 +1095,22 @@ def _razmer(sheet) -> tuple[int, int]:
 
 def _load_msg(p: Path) -> dict:
     return json.loads(Path(p).read_text(encoding='utf-8'))
+
+
+# ── команда статистики ───────────────────────────────────────────────────────────────────────────────────────
+
+def main(argv=None) -> int:
+    """`python3 tools/floorplan/try_vtoroj_prohod.py statistika [--sutki 1] [--base ~/remlab-logs/trial]` — сколько вторых проходов ушло за N суток, по источникам; ворота лимита подписки — отдельной строкой."""
+    import argparse
+    ap = argparse.ArgumentParser(description=main.__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("statistika", help="вторых проходов за сутки (покупатели, зачёт, пробы) и остановки воротами лимита подписки")
+    s.add_argument("--sutki", type=float, default=1.0, help="окно в сутках (по умолчанию 1)")
+    s.add_argument("--base", default="~/remlab-logs/trial", help="папка счётчиков (runs-dir воркера)")
+    a = ap.parse_args(argv)
+    print("\n".join(stroki_statistiki(statistika(Path(os.path.expanduser(a.base)), dney=a.sutki))))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

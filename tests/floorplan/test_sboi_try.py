@@ -98,8 +98,6 @@ def test_s1_chislo_sajta_ne_zanizheno_na_dvojnoj_linii(tmp_path):
     assert chislo >= po_granyam - 0.05, (chislo, po_granyam)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='проверка ключа (советник 272 п.6): в main у читателя нет ветки «по граням» (`try_vtoroj_prohod.mesto` без walls_csv/ключа — стопка T-18, ветка '
-                   'origin/T-20261206-18-fix2); на ветке стопки при ВКЛ в tmp-правилах тест ПРОХОДИТ. Влили стопку — XPASS(strict), снять xfail.')
 def test_s1_klyuch_vkl_chislo_sajta_po_granyam(tmp_path, monkeypatch):
     chislo, po_granyam = _chislo_sajta(tmp_path, dict(PP.load_rules(), mera_po_granyam=True), monkeypatch)
     assert chislo >= po_granyam - 0.05, (chislo, po_granyam)
