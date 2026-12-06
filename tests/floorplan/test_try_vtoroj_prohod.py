@@ -223,7 +223,7 @@ def test_repo_rules_file_is_off_and_has_files():
         assert (ROOT / f).is_file(), f
     assert r['model'] and r['effort'] and r['pole_dolya'] == 0.4 and r['ves_list_statusy'] == ['не легло']
     assert 'na_linii_min' not in r and 'na_linii_min' not in V.DEFAULTS            # своей мерки «на линии ≥ 0,8» нет: хороший — по В3 (zamena.ocenit); порогов правила замены тут нет — они в etazhi/zamena.json
-    assert r['podtyazhka_posle'] is False                                          # точка подтяжки T-30 выключена
+    assert r['podtyazhka_novogo'] is False and 'podtyazhka_posle' not in r      # точка подтяжки НОВОГО плана (T-30, до мерки и решения) выключена
 
 
 def test_rules_coerce_bad_types_and_pass_foreign_keys(tmp_path):
@@ -486,39 +486,78 @@ def test_new_measure_failure_rolls_back_and_is_counted(tmp_path, monkeypatch):
     res = fx.go(mera_fn=fx.mera(boom={'new': ValueError('нет привязки')}))
     blk = res['etazhi']['vtorojProhod']
     assert res['marker'] == 'old' and fx.state() == before and blk['itog'] == 'ostavlen' and 'мерка В3 нового плана' in blk['pochemu']
-    assert [p['kod'] for p in blk['proverki']] == [V.SBOJ_UPALO] and V.schetchik(fx.runs_base)[V.SBOJ_UPALO] == 1
+    assert kody(blk) == [V.SBOJ_UPALO] and V.schetchik(fx.runs_base)[V.SBOJ_UPALO] == 1
 
 
-# ── точка для подтяжки после решения о замене (T-30), под своим выключателем ──────────────────────────────────────
+# ── подтяжка НОВОГО плана — ДО мерки и решения (T-30; решение директора 06.12), под своим выключателем ─────────────
 
-def _posle(calls, boom=False):
-    def fn(ctx, res, itog):
-        calls.append((res['marker'], itog['itog']))
+POD = 'ПОСЛЕ-ПОДТЯЖКИ'
+ON_POD = dict(ON, podtyazhka_novogo=True)
+
+
+def kody(blk):
+    """Коды проверок результата без справки про подтяжку."""
+    return [p['kod'] for p in blk['proverki'] if p['kod'] != V.POD_KOD]
+
+
+def _podtyazhka(fx, calls, boom=False):
+    def fn(ctx, col2, res2, itog):
+        calls.append({'izmereno_do': len(fx.mera_calls), 'plan': json.loads(Path(col2['plan']).read_text(encoding='utf-8'))['name']})
         if boom:
             raise RuntimeError('подтяжка упала')
-        return dict(res, tyanuli=True)
+        (fx.opus / 'plan-clean.json').write_text(json.dumps(mkplan(POD, rooms=3), ensure_ascii=False), encoding='utf-8')     # новый план после подтяжки (и замер места заново — у r5)
+        return col2, dict(res2, tyanuli=True)
     return fn
 
 
 @pytest.mark.parametrize('ok,marker,itog', [(True, 'new', 'zamenen'), (False, 'old', 'ostavlen')])
-def test_posle_point_runs_after_the_decision_on_the_final_plan(fx, monkeypatch, ok, marker, itog):
-    zamena(monkeypatch, ok=ok)
-    calls = []
-    res = fx.go(r=dict(ON, podtyazhka_posle=True), posle_fn=_posle(calls))
-    assert calls == [(marker, itog)] and res['tyanuli'] is True and fx.itog()['podtyazhka'] == 'вызвана'        # видит УЖЕ решённый план, не «до»
+def test_podtyazhka_runs_on_the_new_plan_before_measure_and_decision(fx, monkeypatch, ok, marker, itog):
+    seen, calls = [], []
+    zamena(monkeypatch, ok=ok, seen=seen)
+    res = fx.go(r=ON_POD, podtyazhka_fn=_podtyazhka(fx, calls))
+    assert calls == [{'izmereno_do': 1, 'plan': NEW_NAME}]                                            # к подтяжке измерен только нынешний; ей отдан НОВЫЙ план (после повторной сборки)
+    assert [m['who'] for m in fx.mera_calls] == ['old', 'new']
+    old, new, _p, _t = seen[0]
+    assert old['plan']['name'] == OLD_NAME and new['plan']['name'] == POD                              # нынешний — готовый, как был; reshit видит новый ПОСЛЕ подтяжки
+    assert res['marker'] == marker and res['etazhi']['vtorojProhod']['itog'] == itog
+    assert res['etazhi']['vtorojProhod']['proverki'][0] == {'kod': 'podtyazhka_novogo', 'ok': True, 'tekst': 'новый план — после подтяжки с защитой'}
+    assert fx.itog()['podtyazhka'] == 'новый план — после подтяжки с защитой'
+    assert (res.get('tyanuli') is True) == (itog == 'zamenen')                                         # заменили — взят результат подтяжки; нет — первый вариант целиком
 
 
-def test_posle_point_is_off_by_default_and_skips_3d_and_survives_a_crash(fx, monkeypatch):
+@pytest.mark.parametrize('how', ['off', 'no_fn'])
+def test_no_podtyazhka_is_marked_in_checks_and_itog(fx, monkeypatch, how):
     zamena(monkeypatch, ok=True)
     calls = []
-    fx.go(posle_fn=_posle(calls))                                                                     # выключатель podtyazhka_posle не включён
+    if how == 'off':
+        res = fx.go(r=ON, podtyazhka_fn=_podtyazhka(fx, calls))                                       # выключатель не включён — функцию не зовём
+    else:
+        res = fx.go(r=ON_POD)                                                                         # включён, а шага ещё нет
+    assert calls == [] and res['etazhi']['vtorojProhod']['itog'] == 'zamenen'
+    assert res['etazhi']['vtorojProhod']['proverki'][0] == {'kod': 'podtyazhka_novogo', 'ok': False, 'tekst': 'нет подтяжки нового плана'}
+    assert fx.itog()['podtyazhka'] == 'нет подтяжки нового плана'
+
+
+def test_podtyazhka_not_called_for_3d_or_good_plan(tmp_path, monkeypatch):
+    zamena(monkeypatch)
+    calls = []
+    fx3 = Fx(tmp_path / 'x3')
+    fx3.go(r=ON_POD, podtyazhka_fn=_podtyazhka(fx3, calls), list_3d=True)
+    fg = Fx(tmp_path / 'xg', ov_old=OV_GOOD)
+    fg.go(r=ON_POD, podtyazhka_fn=_podtyazhka(fg, calls))
     assert calls == []
-    fx3 = Fx(fx.root.parent / 'x3')
-    fx3.go(r=dict(ON, podtyazhka_posle=True), posle_fn=_posle(calls), list_3d=True)
-    assert calls == []
-    fx4 = Fx(fx.root.parent / 'x4')
-    res = fx4.go(r=dict(ON, podtyazhka_posle=True), posle_fn=_posle(calls, boom=True))
-    assert res['etazhi']['vtorojProhod']['itog'] == 'zamenen' and fx4.itog()['podtyazhka'].startswith('сбой: RuntimeError')      # решение о замене не пропало
+
+
+def test_podtyazhka_crash_keeps_first_plan_no_decision_counted(tmp_path, monkeypatch):
+    seen, calls = [], []
+    zamena(monkeypatch, ok=True, seen=seen)
+    fx = Fx(tmp_path, runs=True)
+    before = fx.state()
+    res = fx.go(r=ON_POD, podtyazhka_fn=_podtyazhka(fx, calls, boom=True))
+    blk = res['etazhi']['vtorojProhod']
+    assert res['marker'] == 'old' and fx.state() == before and blk['itog'] == 'ostavlen' and 'подтяжка нового плана упала' in blk['pochemu']
+    assert seen == [] and [m['who'] for m in fx.mera_calls] == ['old']                                # ни мерки нового, ни решения: подтяжка упала на полпути
+    assert [p['kod'] for p in blk['proverki']] == [V.SBOJ_UPALO] and V.schetchik(fx.runs_base)[V.SBOJ_UPALO] == 1 and fx.itog()['podtyazhka'] == 'подтяжка упала'
 
 
 # ── второй проход: замена и откат ─────────────────────────────────────────────────────────────────────────────────
@@ -533,7 +572,7 @@ def test_better_new_plan_replaces_and_old_traces_are_moved_aside(fx, monkeypatch
     assert json.loads((fx.opus.with_name('opus.pervyj') / 'plan-clean.json').read_text(encoding='utf-8'))['name'] == OLD_NAME        # первый вариант цел
     blk = res['etazhi']['vtorojProhod']
     assert blk['byl'] is True and blk['itog'] == 'zamenen' and blk['pochemu'] == 'правило r4: да' and blk['oblast'] == 'ves_list' and blk['sec'] >= 0
-    assert blk['proverki'] == [{'kod': 'v3', 'ok': True, 'tekst': 'правило r4: да'}] and fx.itog()['itog'] == 'zamenen'
+    assert blk['proverki'][1:] == [{'kod': 'v3', 'ok': True, 'tekst': 'правило r4: да'}] and fx.itog()['itog'] == 'zamenen'
     old, new, pravila, listing = seen[0]
     assert old['plan']['name'] == OLD_NAME and new['plan']['name'] == NEW_NAME and old['ocenka']['horoshij'] is False and new['ocenka']['horoshij'] is True
     assert pravila['enabled'] is True and listing == '2-комн. квартира'
@@ -575,7 +614,7 @@ def test_rule_failure_is_visible_in_checks_and_counter(tmp_path, monkeypatch, mo
     blk = res['etazhi']['vtorojProhod']
     kod = {'no_attr': V.SBOJ_UPALO, 'boom': V.SBOJ_UPALO, 'no_module': V.SBOJ_NET_MODULYA}[mode]
     assert res['marker'] == 'old' and blk['itog'] == 'ostavlen' and blk['pochemu'].startswith('не заменён')
-    assert [p['kod'] for p in blk['proverki']] == [kod] and blk['proverki'][0]['ok'] is False
+    assert kody(blk) == [kod] and blk['proverki'][-1]['ok'] is False
     if mode == 'no_attr':
         assert 'правило замены упало: AttributeError' in blk['pochemu']
     c = V.schetchik(fx.runs_base)

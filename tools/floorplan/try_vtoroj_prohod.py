@@ -13,7 +13,9 @@
   4. Новый план проходит ту же цепочку, что и первый (чистка → наложение по данной привязке → сторож → `collect` + `build_result`), мерится В3 (`zamena.ocenit`), потом `pravilo_zameny` (`zamena.reshit`):
      заменяет ТОЛЬКО если нынешний нехороший И новый хороший по В3 И проверки без чернил прошли (комнаты, площади, масштаб, контур, вход, окна, комнатность объявления). В `reshit` идут `plan`, `ocenka`, `celostnost`,
      `fit` (оба), `klassy` (классы стен нынешнего и нового из их walls.csv), `kind` (вид листа). Иначе всё возвращается как было.
-  4б. ТОЧКА для подтяжки после решения о замене (T-30): `posle_fn(ctx, res, itog)` под своим выключателем `podtyazhka_posle` (умолчание false; шага пока нет) — зовётся ПОСЛЕ решения, на итоговом плане.
+  4б. ТОЧКА для подтяжки НОВОГО плана ДО мерки и решения (решение директора 06.12 по находке p3: «место» сайт считает по плану ДО подтяжки, сравнивать надо одинаковое с одинаковым — нынешний ГОТОВЫЙ против нового ПОСЛЕ подтяжки):
+     новый план → `podtyazhka_fn(ctx, col2, res2, itog) -> (col2, res2)` (T-30: подтяжка с защитой «хуже не станет», свой выключатель `podtyazhka_novogo`, умолчание false; шага пока нет) → мерка В3 → `reshit`.
+     Подтяжки нет (выкл / нет функции) — пометка «нет подтяжки» в проверках результата и `itog.podtyazhka`; подтяжка упала — не заменять, откат.
   5. Результат: `res['etazhi']['vtorojProhod']` {byl, itog: zamenen|ostavlen|ne_nuzhen, pochemu, sec, oblast, proverki[]} и `<opus>/vtoroj-prohod/itog.json`; первый вариант — `<opus>.pervyj`.
 Любой сбой = остаётся первый план, задание не падает. Ничего не удаляет (откат — копированием поверх)."""
 from __future__ import annotations
@@ -48,7 +50,7 @@ DEFAULTS = {
     'zadanie': ['tools/floorplan/etazhi/vtoroj/dopiska.md', 'tools/floorplan/etazhi/vtoroj/dopiska-okna.md'],
     'obyavlenie': 'tools/floorplan/etazhi/vtoroj/dopiska-obyavlenie.md',
     'model': 'claude-opus-5-5', 'effort': 'high', 'timeout_s': 1200, 'max_v_sutki': 30, 'ves_list_statusy': ['не легло'], 'pole_dolya': 0.4,
-    'podtyazhka_posle': False,
+    'podtyazhka_novogo': False,
 }
 
 
@@ -477,11 +479,12 @@ def _otchet(res: dict, itog: dict) -> dict:
 
 
 def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, install_fn=None, sobrat_fn=None, r: dict | None = None, listing_text: str = '',
-         list_3d: bool = False, pre=None, mera_fn=None, posle_fn=None) -> dict:
+         list_3d: bool = False, pre=None, mera_fn=None, podtyazhka_fn=None) -> dict:
     """→ итоговый `res` (первый или с новым планом). `peresobrat()` → (col2, res2): `collect` + `build_result` по файлам `<opus>` (вызывающий). Ничего не бросает; выкл — `res` как пришёл.
     `pre` — имена в `<opus>` ДО первой сборки результата: всё, что сборка добавила (резервные `plan-clean.do-*.json` и др.), перед повторной сборкой убирается в сторону переименованием
     (иначе `plan_po_pravilam` возьмёт резерв СТАРОГО плана вместо нового); нет `pre` — повторная сборка не запускается (остаётся первый план).
-    `mera_fn(plan_path, sheet, fit_path, ov, walls_csv, kind) -> {'ocenka', 'klassy'}` — мерка В3 (по умолчанию `mera_v3`, подменяется в тестах); `posle_fn(ctx, res, itog) -> res` — точка для подтяжки (T-30) после решения."""
+    `mera_fn(plan_path, sheet, fit_path, ov, walls_csv, kind) -> {'ocenka', 'klassy'}` — мерка В3 (по умолчанию `mera_v3`, подменяется в тестах); `podtyazhka_fn(ctx, col2, res2, itog) -> (col2, res2)` — подтяжка нового плана (T-30) ДО мерки и решения: возвращает `col2` с итоговым планом, привязкой и ЗАНОВО замеренным местом
+    (`col2['overlay']`, `<opus>/overlay/walls.csv`) — мерка В3 нового берёт их."""
     r = r or rules()
     if not vklyucheno(r):
         return res
@@ -515,15 +518,9 @@ def step(ctx, col: dict, res: dict, peresobrat, zapusk_fn=None, polnyj_fn=None, 
                     itog.update(itog='ostavlen', pochemu=f'потолок {int(r["max_v_sutki"])} вызовов в сутки')
                 else:
                     tronuli = True
-                    _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapusk_fn or zapusk, polnyj_fn, install_fn, sobrat_fn or sobrat, listing_text, pre, mera)
+                    _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapusk_fn or zapusk, polnyj_fn, install_fn, sobrat_fn or sobrat, listing_text, pre, mera, podtyazhka_fn)
                     if itog.get('res') is not None:
                         res = itog.pop('res')
-        if r.get('podtyazhka_posle') is True and posle_fn is not None and not list_3d:      # точка T-30: подтяжка ПОСЛЕ решения о замене, под своим выключателем (шага пока нет)
-            try:
-                res = posle_fn(ctx, res, itog) or res
-                itog['podtyazhka'] = 'вызвана'
-            except Exception as e:  # noqa: BLE001 — сбой подтяжки не трогает решение о замене
-                itog['podtyazhka'] = f'сбой: {type(e).__name__}: {str(e)[:120]}'
     except Exception as e:  # noqa: BLE001 — любой сбой шага = остаётся первый план, причина в справке
         itog.update(itog='ostavlen', pochemu=f'сбой шага: {type(e).__name__}: {str(e)[:150]}')
         if tronuli:
@@ -579,7 +576,8 @@ def _v_storonu(opus: Path, pre, kuda: Path) -> list:
     return moved
 
 
-KIND = 'floor_plan'                                              # вид листа для мерки В3 (3D-листы сюда не доходят)
+POD_KOD = 'podtyazhka_novogo'                                # строка проверок: подтяжка нового плана до решения (ok=False — «нет подтяжки», справка, не отказ)
+KIND = 'floor_plan'                                             # вид листа для мерки В3 (3D-листы сюда не доходят)
 
 
 def _list_pokupatelya(ctx) -> Path:
@@ -587,7 +585,7 @@ def _list_pokupatelya(ctx) -> Path:
     return next((p for p in sorted((Path(ctx.plans) / ctx.sid).glob('plan.*'))), None) or Path(ctx.sheet)
 
 
-def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapusk_fn, polnyj_fn, install_fn, sobrat_fn, listing_text, pre, mera) -> None:
+def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapusk_fn, polnyj_fn, install_fn, sobrat_fn, listing_text, pre, mera, podtyazhka_fn=None) -> None:
     st = getattr(ctx, 'stage', None)
     if callable(st):
         st('redraw')                                           # экран «Не получилось. Рисую 3D повторно»
@@ -655,17 +653,31 @@ def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapu
     _kopiya(wd / 'polnyj', opus / 'polnyj')                    # шаги build_result, читающие `<opus>/polnyj`, видят новый план
     itog['v_storonu'] = _v_storonu(opus, set(pre) - {'proverka-gpt'}, wd / 'pervyj-sled')   # резервы и следы первой сборки (и принятый проверяльщик GPT) — в сторону: повторная сборка начинает с чистого
     col2, res2 = peresobrat()
-    old = {'plan': plan_old, 'ocenka': a, 'celostnost': (res.get('etazhi') or {}).get('celostnost') or [], 'fit': fit_old, 'klassy': klassy, 'kind': KIND}
-    try:                                                       # новый план — той же мерой В3 (его наложение и walls.csv уже в <opus> после install)
-        m2 = mera(col2['plan'], sheet, col2.get('fit'), col2.get('overlay'), opus / 'overlay' / 'walls.csv', KIND)
-    except Exception as e:  # noqa: BLE001 — мерки нового нет: не заменять, сбой виден
-        kod, tekst = sboj(e)
-        ok, pochemu, pr = False, f'не заменён: мерка В3 нового плана не посчиталась — {tekst}', [{'kod': kod, 'ok': False, 'tekst': tekst}]
+    old = {'plan': plan_old, 'ocenka': a, 'celostnost': (res.get('etazhi') or {}).get('celostnost') or [], 'fit': fit_old, 'klassy': klassy, 'kind': KIND}   # нынешний — ГОТОВЫЙ (то, что видит покупатель)
+    pod = {'kod': POD_KOD, 'ok': False, 'tekst': 'нет подтяжки нового плана'}
+    stop = None
+    if r.get('podtyazhka_novogo') is True and podtyazhka_fn is not None:
+        try:                                                   # подтяжка нового ДО мерки и решения: сравниваем одинаковое с одинаковым (нынешний готовый ↔ новый после подтяжки)
+            col2, res2 = podtyazhka_fn(ctx, col2, res2, itog)
+            pod = {'kod': POD_KOD, 'ok': True, 'tekst': 'новый план — после подтяжки с защитой'}
+        except Exception as e:  # noqa: BLE001 — файлы нового плана могли измениться наполовину: не заменять, откат
+            kod, tekst = sboj(e)
+            stop = (f'не заменён: подтяжка нового плана упала — {tekst}', [{'kod': kod, 'ok': False, 'tekst': tekst}])
+    itog['podtyazhka'] = pod['tekst'] if stop is None else 'подтяжка упала'
+    if stop is not None:
+        ok, (pochemu, pr) = False, stop
     else:
-        new = {'plan': _load(col2['plan']) or {}, 'ocenka': m2['ocenka'], 'celostnost': (res2.get('etazhi') or {}).get('celostnost') or [],
-               'fit': _load(col2['fit']) if col2.get('fit') else None, 'klassy': m2['klassy'], 'kind': KIND}
-        itog['novyj'] = new['ocenka']
-        ok, pochemu, pr = pravilo_zameny(old, new, r, listing_text)
+        try:                                                   # новый план — той же мерой В3 (его наложение и walls.csv уже в <opus> после install / подтяжки)
+            m2 = mera(col2['plan'], sheet, col2.get('fit'), col2.get('overlay'), opus / 'overlay' / 'walls.csv', KIND)
+        except Exception as e:  # noqa: BLE001 — мерки нового нет: не заменять, сбой виден
+            kod, tekst = sboj(e)
+            ok, pochemu, pr = False, f'не заменён: мерка В3 нового плана не посчиталась — {tekst}', [{'kod': kod, 'ok': False, 'tekst': tekst}]
+        else:
+            new = {'plan': _load(col2['plan']) or {}, 'ocenka': m2['ocenka'], 'celostnost': (res2.get('etazhi') or {}).get('celostnost') or [],
+                   'fit': _load(col2['fit']) if col2.get('fit') else None, 'klassy': m2['klassy'], 'kind': KIND}
+            itog['novyj'] = new['ocenka']
+            ok, pochemu, pr = pravilo_zameny(old, new, r, listing_text)
+    pr = pr if stop is not None else [pod] + list(pr)          # пометка про подтяжку — первой строкой проверок (нет подтяжки — видно в результате)
     itog['proverki'], itog['pochemu'] = pr, pochemu
     if ok:
         itog['itog'] = 'zamenen'
