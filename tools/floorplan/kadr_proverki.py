@@ -24,6 +24,11 @@ from pathlib import Path
 
 import numpy as np
 
+_ET = str(Path(__file__).resolve().parent / 'etazhi')
+if _ET not in sys.path:
+    sys.path.append(_ET)
+import sostoyanie as SO  # noqa: E402  (T-20261206-15: привязка итога и отбор fit-poisk — из одного места)
+
 UNIT = {'cm': 1.0, 'm': 100.0, 'mm': 0.1}            # единицы плана → см (как overlay_status.UNIT; тест сверяет)
 MAX_W = 2400                                          # ширина готового кадра, как у рисовалки снимка
 WALL_EXT = (200, 90, 0)                               # BGR: наружная стена
@@ -51,14 +56,7 @@ FOUND_OK = ('fit', 'frame')                           # 'frame' — привяз
 def itog_fit(opus):
     """Привязка итога так же, как у сайта (`try_etazhi.to_result` кладёт в result.json `overlay/fit-ruki.json` — привязку после правок человека): → (fit, имя файла) или (None, None).
     `fit-ruki.json` есть и читается — он; иначе `fit.json`; нет обоих (или не читаются) — (None, None)."""
-    for name in ('fit-ruki.json', 'fit.json'):
-        p = Path(opus) / 'overlay' / name
-        if p.is_file():
-            with contextlib.suppress(OSError, ValueError):
-                d = _load(p)
-                if isinstance(d, dict):
-                    return d, name
-    return None, None
+    return SO.fit_itoga(opus)
 
 
 def privyazka(fit: dict, img_wh: tuple) -> tuple | None:
@@ -93,7 +91,7 @@ def gomografiya_poiska(fit: dict, poisk: dict | None) -> np.ndarray | None:
     try:
         if not isinstance(fit, dict) or not isinstance(poisk, dict) or poisk.get('found') == 'ne_prinyat' or not poisk.get('gomografiya'):
             return None
-        if any(poisk.get(key) != fit.get(key) for key in ('scale_px_per_unit_cm', 'shift_px', 'rot_deg', 'rot_center_cm', 'flipy')):
+        if not SO.poisk_ot_privyazki(fit, poisk):
             return None
         Hm = np.array(poisk['gomografiya'], float)
         return Hm if Hm.shape == (3, 3) and np.isfinite(Hm).all() else None

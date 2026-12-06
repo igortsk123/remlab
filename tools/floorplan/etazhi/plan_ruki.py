@@ -55,6 +55,9 @@ except ImportError as _rc_err:  # файл скопирован плоско, б
         return lambda fn: fn
 import area_flag as AF  # noqa: E402
 import try_sverka as TS  # noqa: E402
+if str(HERE) not in sys.path:
+    sys.path.append(str(HERE))                             # sostoyanie.py рядом (в конец: модули вызывающего не заслоняем)
+import sostoyanie as SO  # noqa: E402  (T-20261206-15: один загрузчик состояния; правила выбора привязки живут там)
 
 RULES_PATH = HERE / 'rules' / 'plan-ruki.json'
 UNIT = {'m': 1.0, 'cm': 0.01, 'mm': 0.001}
@@ -256,43 +259,20 @@ def _sc_pt(p, k):
     return [p[0] * k, p[1] * k] + list(p[2:]) if isinstance(p, (list, tuple)) and len(p) >= 2 and all(_num(x) is not None for x in p[:2]) else p
 
 
-FIT_RUKI = 'fit-ruki.json'
-RUKI_ZHURNAL = 'ruki.json'                                 # <wd>/ruki.json — журнал правок человека (его пишет `try_etazhi.build_result`)
-FIT_POISK = 'fit-poisk.json'
+FIT_RUKI = SO.FIT_RUKI
+RUKI_ZHURNAL = SO.RUKI_ZHURNAL                             # <wd>/ruki.json — журнал правок человека (его пишет `try_etazhi.build_result`)
+FIT_POISK = SO.FIT_POISK
 
 
 def fit_poisk(fit) -> Path:
-    """ЕДИНСТВЕННОЕ место, где решается, ГДЕ лежит `fit-poisk.json` (найденное положение шага 1, поиск формы взят): рядом с привязкой плана (`overlay/`), как пишет его `try_etazhi.podtyazhka_sten`
-    (T-30 fix 3: защита подтяжки нового плана искала его рядом с планом, `opus/`, — отказ «подтяжка шла по положению поиска» не срабатывал никогда). `fit` — любая привязка из `overlay/` (fit.json / fit-ruki.json)."""
-    return Path(fit).with_name(FIT_POISK)
+    """Где лежит `fit-poisk.json` — рядом с привязкой плана (`overlay/`). Правило живёт в `sostoyanie.fit_poisk` (T-20261206-15; до этого — T-30 fix 3), тут — прежнее имя для вызывающих."""
+    return SO.fit_poisk(fit)
 
 
 def fit_posle_pravok(fit, ruki: dict | None = None, zhurnal=None) -> Path:
-    """ЕДИНСТВЕННОЕ место, где решается, по какой привязке мерить и тянуть план ПОСЛЕ правок человека (T-30, проба №4 sochi 06.12). Шаг А (`primenit`) умножает план на k и делит
-    масштаб привязки на k — получается `overlay/fit-ruki.json`; голый `overlay/fit.json` подходит только плану ДО шага А. Все, кто меряет или тянет план по листу
-    (толщина, проёмы, окна, подтяжка стен, защита подтяжки нового плана второго прохода), берут привязку отсюда.
-    fit — `col['fit']` (привязка до правок, может не быть → `Path('')`); ruki — результат `try_etazhi.plan_po_rukam` этой же сборки: есть — его `fit` (как в сборке);
-    нет (зовут уже после сборки) и дан zhurnal (`<wd>/ruki.json`) — `fit-ruki.json` рядом с fit, но только если он СОГЛАСОВАН с журналом: масштаб = масштаб fit / k журнала
-    (иначе чужой или остаток прежнего прохода → ValueError, отказ при сомнении). Нет ни `fit-ruki.json`, ни журнала — сама fit."""
-    if ruki and ruki.get('fit'):
-        return Path(ruki['fit'])
-    if not fit:
-        return Path('')
-    fp = Path(fit)
-    if ruki is not None or zhurnal is None:
-        return fp
-    fr = fp.with_name(FIT_RUKI)
-    if not fr.is_file():
-        return fp
-    try:
-        k = float(json.loads(Path(zhurnal).read_text(encoding='utf-8')).get('k') or 1.0)
-        s0 = float(json.loads(fp.read_text(encoding='utf-8'))['scale_px_per_unit_cm'])
-        s1 = float(json.loads(fr.read_text(encoding='utf-8'))['scale_px_per_unit_cm'])
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        raise ValueError('fit-ruki.json не сверить с журналом правок человека (%s: %s)' % (type(e).__name__, e)) from e
-    if not (k > 0 and abs(s1 - s0 / k) <= 2e-6 + 1e-4 * abs(s1)):
-        raise ValueError('fit-ruki.json не от этих правок человека: масштаб %g, ожидался %g (k = %g)' % (s1, s0 / k if k > 0 else float('nan'), k))
-    return fr
+    """По какой привязке мерить и тянуть план ПОСЛЕ правок человека (T-30, проба №4 sochi 06.12). Правило и его описание — `sostoyanie.fit_posle_pravok` (перенесено без изменений поведения, T-20261206-15);
+    тут — прежнее имя для вызывающих (`try_etazhi._fit_posle_pravok`, `try_podtyazhka_novogo`)."""
+    return SO.fit_posle_pravok(fit, ruki, zhurnal)
 
 
 def masshtab(plan: dict, k: float) -> dict:

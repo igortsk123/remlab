@@ -20,7 +20,11 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-AFFINNYE = ('scale_px_per_unit_cm', 'shift_px', 'rot_deg', 'rot_center_cm', 'flipy')
+if str(HERE) not in sys.path:
+    sys.path.append(str(HERE))
+import sostoyanie as SO  # noqa: E402  (T-20261206-15: привязка итога и привязка выправленного листа — из одного места)
+
+AFFINNYE = SO.AFFINNYE
 
 
 class ListPlanaOshibka(ValueError):
@@ -51,7 +55,7 @@ def list_po_progonu(opus, g: np.ndarray, Rv: dict | None = None) -> dict:
     """opus — папка прогона (`overlay/fit-ruki.json` или `fit.json`, при поиске формы ещё `overlay/fit-poisk.json`, `poisk-formy/`); g — ИСХОДНЫЙ лист."""
     KP, TL = _moduli()
     opus = Path(opus)
-    osnova = _json(opus / 'overlay' / 'fit-ruki.json') or _json(opus / 'overlay' / 'fit.json')
+    osnova, _imya = SO.fit_itoga(opus)
     if osnova is None:
         raise ListPlanaOshibka('нет привязки прогона: %s' % (opus / 'overlay'))
     trebovat_prostuyu(osnova, 'привязка прогона')
@@ -71,9 +75,7 @@ def list_po_progonu(opus, g: np.ndarray, Rv: dict | None = None) -> dict:
     if g2 is None:
         put = None
         g2 = VYP.list_po_fit2(g, poisk, Rv or VYP.load_rules())[0]
-    fit = _json(opus / 'poisk-formy' / 'fit-g2.json')
-    if fit is None or any(fit.get(k) != osnova.get(k) for k in AFFINNYE):
-        fit = dict(osnova)
+    fit = SO.fit_lista_poiska(opus, osnova)
     trebovat_prostuyu(fit, 'привязка выправленного листа')
     topx, _s = TL.to_px_fn(fit)
     return {'g': g2, 'fit': fit, 'put': None if put is None else str(put), 'vypryamlen': True, 'v_px': topx,

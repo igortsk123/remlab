@@ -1,0 +1,19 @@
+{
+ "found": "frame",
+ "scale_px_per_unit_cm": 0.961813,
+ "shift_px": [
+  534.7,
+  354.6
+ ],
+ "residual_mean_px_capped": 5.86,
+ "residual_median_px": 3.82,
+ "inliers_share_le_3px": 0.324,
+ "flipy": false,
+ "sheet_px": [
+  1254,
+  1083
+ ],
+ "start": null,
+ "rot_deg": 0.0,
+ "rot_center_cm": null
+}
