@@ -302,3 +302,94 @@ def test_staraya_papka_bez_zamer_json_i_hesha_kak_prezhde(tmp_path):
     opus = papka(tmp_path)
     assert not (opus / 'overlay' / 'zamer.json').exists()
     assert SO.zagruzit(opus).zamer.izmereno
+
+
+# --- поправки Astra 06.12 (otvet-2 § 1): нет walls.csv — не измерено и без хеша; противоречивые метаданные; восстановленное целиком прежнее состояние — не отказ ----------------
+def _komplekt(opus: Path) -> dict:
+    """замер как набор файлов писателя: overlay.json, overlay/zamer.json, overlay/walls.csv (байты)."""
+    return {p: (opus / p).read_bytes() for p in ('overlay.json', 'overlay/zamer.json', 'overlay/walls.csv')}
+
+
+def _vernut(opus: Path, komplekt: dict) -> None:
+    for p, b in komplekt.items():
+        (opus / p).write_bytes(b)
+
+
+def test_minus_net_walls_csv_bez_zapisannogo_hesha_ne_izmereno(tmp_path):
+    """старая папка (ни печати, ни хеша), walls.csv нет: раньше `izmereno` со steny=None, теперь «не измерено» с причиной (стен замера нет)."""
+    opus = papka(tmp_path)
+    assert SO.zagruzit(opus).zamer.izmereno
+    (opus / 'overlay' / 'walls.csv').unlink()
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'walls.csv нет' in Z.prichina and 'хеш записан' not in Z.prichina and Z.overlay is None and Z.steny is None
+
+
+def test_minus_metadannye_protivorechat_plan_v_dvuh_failah(tmp_path):
+    opus, _, _ = _zapis(tmp_path)
+    z = _zj(opus)
+    z['plan_sha256'] = '1' * 64
+    (opus / 'overlay' / 'zamer.json').write_text(json.dumps(z, ensure_ascii=False), encoding='utf-8')
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'смешан' in Z.prichina and 'plan_sha256' in Z.prichina
+
+
+def test_minus_zamer_json_est_a_v_overlay_json_net_zamer(tmp_path):
+    """обрыв установки: `zamer.json` новый, `overlay.json` прежний (без `zamer`) — смесь."""
+    opus, _, _ = _zapis(tmp_path)
+    ov = json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))
+    ov.pop('zamer')
+    (opus / 'overlay.json').write_text(json.dumps(ov, ensure_ascii=False), encoding='utf-8')
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'смешан' in Z.prichina and 'overlay/zamer.json есть' in Z.prichina
+
+
+def test_minus_v_overlay_json_zamer_est_a_zamer_json_net(tmp_path):
+    opus, _, _ = _zapis(tmp_path)
+    (opus / 'overlay' / 'zamer.json').unlink()
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'смешан' in Z.prichina and 'overlay.json[zamer] есть' in Z.prichina
+
+
+def test_minus_zamer_json_plan_ne_tot_chto_seichas(tmp_path):
+    """хеш плана записан писателем, а план на диске уже другой (печати `sostoyanie` нет — запасной путь): не измерено, причина называет план."""
+    opus, _, pc = _zapis(tmp_path)
+    ov = json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))
+    ov.pop(SO.PECHAT)
+    (opus / 'overlay.json').write_text(json.dumps(ov, ensure_ascii=False), encoding='utf-8')
+    assert SO.zagruzit(opus).zamer.izmereno
+    plan = json.loads(pc.read_text(encoding='utf-8'))
+    plan['levels'][0]['walls'][0]['id'] = 'чужая'
+    pc.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and 'другого плана' in Z.prichina
+
+
+def test_vosstanovlennoe_celikom_prezhnee_sostoyanie_ne_otkaz(tmp_path):
+    """после сбоя установки откатили ВЕСЬ прежний согласованный комплект (те же байты трёх файлов, тот же план, лист, привязка) — это свой замер, не «не измерено»."""
+    opus, _, _ = _zapis(tmp_path)
+    staryj = _komplekt(opus)
+    (opus / 'overlay' / 'walls.csv').write_text('стена\nw1\n', encoding='utf-8')                  # установка дошла до walls.csv…
+    z = _zj(opus)
+    z['walls_csv_sha256'] = SO._sha(b'novyj')
+    (opus / 'overlay' / 'zamer.json').write_text(json.dumps(z, ensure_ascii=False), encoding='utf-8')     # …и до zamer.json
+    assert not SO.zagruzit(opus).zamer.izmereno                                                   # промежуточное состояние — не измерено
+    _vernut(opus, staryj)                                                                         # восстановили целиком
+    Z = SO.zagruzit(opus).zamer
+    assert Z.izmereno and Z.osnovanie == 'hesh' and Z.steny and Z.prichina is None
+
+
+def test_minus_vosstanovlen_ne_ves_komplekt_ili_vhody_uzhe_drugie(tmp_path):
+    """восстановлено не всё (нет walls.csv) — отказ; восстановлено всё, но план уже другой — отказ: отказ только по несовпадению с тем, что есть сейчас."""
+    opus, _, pc = _zapis(tmp_path)
+    staryj = _komplekt(opus)
+    chast = {k: v for k, v in staryj.items() if k != 'overlay/walls.csv'}
+    (opus / 'overlay' / 'walls.csv').write_text('стена\nw1\n', encoding='utf-8')
+    _vernut(opus, chast)
+    assert not SO.zagruzit(opus).zamer.izmereno                                                   # walls.csv — чужой
+    _vernut(opus, staryj)
+    assert SO.zagruzit(opus).zamer.izmereno
+    plan = json.loads(pc.read_text(encoding='utf-8'))
+    plan['levels'][0]['walls'][0]['id'] = 'чужая'
+    pc.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')                         # план после подтяжки уже другой
+    Z = SO.zagruzit(opus).zamer
+    assert not Z.izmereno and Z.prichina and Z.overlay is None
