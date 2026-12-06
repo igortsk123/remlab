@@ -3053,11 +3053,11 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         mesto = {}
         if poisk:                                           # для `proverki_po_mestu`: план ДО подтяжки (под него искали место), выправленный лист и привязка
             mesto = {'mesto': {'plan': str(bak if plan2 is not plan else pc), 'sheet2': str(poisk.get('sheet2') or ''), 'fit': poisk.get('fit_g2')},
-                     'zamer': {'ok': why is None, 'prichina': why}}         # перемер итоговых стен по найденному положению: вышел или нет (T-20261206-16, `zamer_posle_podtyazhki`)
+                     'zamer': {'ok': why is None, 'prichina': why, 'list': str(poisk.get('sheet2') or ''), 'fit': poisk.get('fit_g2'), 'bez_poiska': False}}   # перемер итоговых стен по найденному положению: вышел или нет (T-20261206-16, `zamer_posle_podtyazhki`); лист и привязка — для перемера после окон
         elif plan2 is not plan:                             # T-20261206-18-fix: поиска нет, но подтяжка/пластилин переписали план — замер итога обновляем по привязке итога (иначе «замер старше входа» у всех таких листов)
             why = nalozhenie_itoga(ctx, pc, sheet_pt, fit_pt)
             log('подтяжка стен: %s' % (why or 'кадр наложения, мерки и статус пересчитаны по плану после подтяжки (поиск формы не принят, привязка итога)'))
-            mesto = {'zamer': {'ok': why is None, 'prichina': why}}
+            mesto = {'zamer': {'ok': why is None, 'prichina': why, 'list': str(sheet_pt), 'fit': fit_pt, 'bez_poiska': True}}
         return {'stroka': stroka, 'svodka': zh['svodka'], **mesto}
     except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
         if type(e).__name__ == 'TolkoSalad':           # отказ сторожа пачки в дочернем процессе — не «шаг не вышел»
@@ -3296,6 +3296,40 @@ def zamer_posle_podtyazhki(ctx, col: dict, pt: dict | None) -> None:
     log('замер наложения УСТАРЕЛ (%s): overlay.json и walls.csv — от плана до подтяжки; в проверках помечено' % prichina)
 
 
+def _sha_plana(plan) -> str | None:
+    try:
+        return hashlib.sha256(Path(plan).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def zamer_posle_okon(ctx, col: dict, pt: dict | None, ruki: dict | None, sha_do_okon: str | None) -> None:
+    """T-20261206-18-fix п. 2: `okna_po_ryadu` приводит ширины окон к типовым и переписывает `plan-clean.json` ПОСЛЕ замера итога — на переигровке замер оказывался «от другого плана» (хеш плана ≠ записанный)
+    даже при исправном перемере после подтяжки. Окна изменили план (хеш до ≠ после) — замер итога делается заново по итоговому плану ТЕМ ЖЕ листом и привязкой, что и после подтяжки (`pt['zamer']`: найденное
+    положение или привязка итога); нет такого замера (подтяжка выкл или план не менялся) — по привязке итога `_fit_posle_pravok` и листу сборки. Не вышло — замер помечен устаревшим с причиной
+    (не годный замер не подсовывается). Окна план не изменили — ничего не делает."""
+    pc = Path(col['plan'])
+    sha_now = _sha_plana(pc)
+    if sha_now is None or sha_now == sha_do_okon:
+        return
+    z = (pt or {}).get('zamer')
+    try:
+        if z and z.get('list') and z.get('fit'):
+            sheet, fit, bez = Path(z['list']), z['fit'], bool(z.get('bez_poiska'))
+        elif z:                                              # перемер после подтяжки не вышел — окна его не чинят: остаётся «устарел» с прежней причиной
+            return
+        else:
+            fp = _fit_posle_pravok(col, ruki)
+            sheet, fit, bez = Path(getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'), json.loads(fp.read_text(encoding='utf-8')), True
+        why = _nalozhenie_poisk_telo(ctx, pc, {'sheet2': str(sheet), 'fit_g2': fit}, bez_poiska=bez)
+    except Exception as e:  # noqa: BLE001 — перемер только для проверок: сбой = «устарел»
+        why = 'замер после окон не вышел: %s: %s' % (type(e).__name__, str(e)[:120])
+    if why:
+        _zamer_ustarel(pc, why)
+    log('замер наложения после окон по ряду: %s' % (why or 'пересчитан по итоговому плану'))
+    zamer_posle_podtyazhki(ctx, col, {'zamer': {'ok': why is None, 'prichina': why}, 'mesto': (pt or {}).get('mesto')})
+
+
 def izgib_lista_pole(pt: dict | None) -> dict | None:
     """признак листа «изгиб» (владелец TG 3149: изгиб не лечим, нужна детекция; подсказку человеку — после макета) из сводки подтяжки `podtyazhka_sten`
     → поле итога `etazhi.izgib` {sten — стен легло только по кускам, progibCm — наибольший прогиб дуги, est — изгиб по порогам podtyazhka.json izgib_*;
@@ -3344,8 +3378,10 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         pt = podtyazhka_sten(ctx, col, ruki, **kw)      # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям); поиск формы — свой замер внутри
     proverki_po_mestu(ctx, col, pt, **kw)               # поиск принят — проверки, зависящие от места, заново по найденному положению (Б2; выключатель try-po-mestu.json ВЫКЛ)
     zamer_posle_podtyazhki(ctx, col, pt)                # col['overlay'] — замер итоговых стен после подтяжки (или помечен устаревшим); до подтяжки — col['overlay_do_podtyazhki'] (Д3)
+    sha_do_okon = _sha_plana(col['plan'])
     with zamer(ctx, 'okna_po_ryadu'):
         okna_po_ryadu(ctx, col, ruki, **kw)             # ширины окон к типовым, края ≤ 15 см от листа (T-20261203-14m; выключатель rules/okna_tipovye.json)
+    zamer_posle_okon(ctx, col, pt, ruki, sha_do_okon)   # окна переписали план ПОСЛЕ замера — замер итога заново по итоговому плану (T-20261206-18-fix п. 2)
     with zamer(ctx, 'perehodnik'):
         res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)
