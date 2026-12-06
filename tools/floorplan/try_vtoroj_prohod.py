@@ -204,6 +204,8 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
     g = cv2.imread(str(sheet_path), cv2.IMREAD_GRAYSCALE)
     if g is None:
         raise ValueError(f'лист не открылся: {sheet_path}')
+    if isinstance(ov, dict) and ov.get('ustarel'):                      # T-16: замер не обновился после подтяжки/поиска — это «не измерено», не «плохо» (отчёт r4 T-16): мерку не считаем, вызывающий не трогает
+        raise ValueError('замер устарел: %s' % (ov.get('ustarel_prichina') or 'не обновился после подтяжки'))
     m = mesto(ov, walls_csv)
     klassy = Z.steny_csv(Path(walls_csv))
     oc = dict(Z.ocenit(plan, g, fit, m['status'], klassy, kind))
@@ -239,6 +241,9 @@ def vhod_pervogo(ctx, col: dict, opus) -> tuple:
         raise ValueError('нет привязки итога')
     if not S.zamer.izmereno:
         raise ValueError(f'замер не посчитан для этого состояния: {S.zamer.prichina}')
+    ov_col = col.get('overlay') if isinstance(col, dict) else None
+    if isinstance(ov_col, dict) and ov_col.get('ustarel'):              # T-16: сборка пометила замер устаревшим (перемер после поиска формы не вышел) — «не измерено», не «плохо»
+        raise ValueError('замер устарел: %s' % (ov_col.get('ustarel_prichina') or 'не обновился после подтяжки'))
     return S.plan_put, S.list_put or _list_pokupatelya(ctx), fit, S.zamer.overlay, S.zamer.put_walls
 
 
