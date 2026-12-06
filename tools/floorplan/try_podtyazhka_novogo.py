@@ -7,10 +7,15 @@
   1. ДО = вход подтяжки, ПОСЛЕ = её выход. Нет входа / журнал не от этого выхода — подтяжка ничего не сделала, защищать нечего: `col2`, `res2` как пришли.
   2. `podtyazhka_posle.podtyanut_posle` (стены порознь, весь лист, финальная мера сайта): итог — ПОСЛЕ целиком, частичный или ДО целиком.
   3. Мера сайта = `overlay.json` того же полного пути, что даёт /try (`try_polnyj.schitat(mesto=(план, лист, привязка))`: привязку не ищем, берём данную) — `try_vtoroj_prohod.mesto`.
+     Привязка — ТА ЖЕ, что у шагов сборки: после правок человека (шаг А: план × k) это `overlay/fit-ruki.json` с масштабом / k, не голый `fit.json` (`plan_ruki.fit_posle_pravok`;
+     T-30 fix 2, проба №4 sochi: k = 0,956 — мерка шла по `fit.json`, стены «не на линии» 13 из 30 вместо 29 из 30).
   4. Выбранный план ставится на место раннера (`install`: `plan-clean.json`, `overlay.json`, `overlay/`, в т.ч. `walls.csv`) — мерка В3 нового берёт свежее наложение, не старое (до подтяжки).
-  5. Повторная сборка с `ctx.bez_podtyazhki = True` (`podtyazhka_sten` тогда молчит — иначе подтянула бы наш защищённый план заново и защита пропала бы). Журнал — `<opus>/vtoroj-prohod/podtyazhka-posle.json`.
+  5. Повторная сборка с `ctx.podtyazhka_gotovaya = {'plan', 'zh', 'zashchita'}`: шаг `podtyazhka_sten` ничего не считает, а записывает выбранный план КАК СВОЙ ВЫХОД (иначе сборка идёт от копий
+     `do-pravil`/`do-ruki` и затирает его). После сборки проверяем по журналу (`podtyazhka.json → zashchita.sha`), что шаг взял именно этот план, — нет: исключение. Журнал защиты —
+     `<opus>/vtoroj-prohod/podtyazhka-posle.json`.
 Рядом с планами замера кладётся замер первого прохода нового плана (`vtoroj-prohod/polnyj/ov-storozh.json`) — без него полный путь по данной привязке не считается (T-30 fix, живая проба sochi 06.12).
-Любой сбой (мера не посчиталась, привязка по поиску формы вместо данной, нет замера первого прохода, файлы не читаются) — исключение: шаг второго прохода НЕ заменяет (остаётся первый план) — отказ при сомнении."""
+Любой сбой (мера не посчиталась, привязка по поиску формы вместо данной, нет замера первого прохода, привязка правок не сверяется с журналом, сборка не взяла выбранный план, файлы не читаются) —
+исключение: шаг второго прохода НЕ заменяет (остаётся первый план) — отказ при сомнении."""
 from __future__ import annotations
 
 import contextlib
@@ -32,6 +37,13 @@ def _pp():
         sys.path.append(str(HERE / 'etazhi'))
     import podtyazhka_posle as PP
     return PP
+
+
+def _prk():
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    import plan_ruki as PRK
+    return PRK
 
 
 def _vt():
@@ -80,12 +92,16 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
         if not tyanuli:
             _zhurnal(opus, {'reshenie': 'net_podtyazhki', 'prichina': 'вход подтяжки не найден или журнал не от этого плана — защищать нечего'})
             return col2, res2
-        fp = Path(col2['fit']) if col2.get('fit') else None
-        fpoisk = pc.with_name('fit-poisk.json')
+        PRK = _prk()
+        try:
+            fp = PRK.fit_posle_pravok(col2.get('fit'), None, Path(ctx.wd) / PRK.RUKI_ZHURNAL)   # та же привязка, что у шагов сборки: после правок человека — fit-ruki.json (масштаб / k)
+        except ValueError as e:
+            raise RuntimeError('привязка нового плана после правок человека не сверилась: %s' % e) from e
+        if not fp.is_file():
+            raise RuntimeError('нет привязки нового плана')
+        fpoisk = pc.with_name('fit-poisk.json')                         # как было (T-30): рядом с планом. NB: podtyazhka_sten пишет его рядом с привязкой (overlay/) — см. отчёт T-30 fix 2, отдельная находка
         if fpoisk.is_file() and _load(fpoisk).get('found') != 'ne_prinyat':
             raise RuntimeError('подтяжка шла по положению поиска формы — защита мерой по данной привязке тут не считается (отказ при сомнении)')
-        if fp is None or not fp.is_file():
-            raise RuntimeError('нет привязки нового плана')
         sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
         g = cv2.imread(str(sheet), cv2.IMREAD_GRAYSCALE)
         if g is None:
@@ -119,12 +135,21 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
         src = zamer[vybran]['out']
         _zhurnal(opus, zh)
         inf(opus, Path(ctx.run), src=src)                 # выбранный план и ЕГО наложение — на место раннера
-        setattr(ctx, 'bez_podtyazhki', True)
+        vyhod_sha = hashlib.sha256(json.dumps(itog_plan, ensure_ascii=False).encode('utf-8')).hexdigest()
+        # Явная передача: сборка идёт от копий do-pravil/do-ruki и перепишет plan-clean.json, поэтому `podtyazhka_sten` получает выбранный план как СВОЙ выход (а не молчит)
+        setattr(ctx, 'podtyazhka_gotovaya', {'plan': itog_plan, 'zh': _load(zp), 'zashchita': {k: zh.get(k) for k in ('reshenie', 'prichina', 'vernuto') if k in zh}})
         try:
-            return peresobrat()                           # build_result по файлам <opus>; подтяжка молчит — защищённый план не тянем заново
+            col3, res3 = peresobrat()
         finally:
             with contextlib.suppress(AttributeError):
-                delattr(ctx, 'bez_podtyazhki')
+                delattr(ctx, 'podtyazhka_gotovaya')
+        try:
+            vzyat = _load(Path(col3['plan']).with_name('podtyazhka.json')).get('zashchita', {}).get('sha')
+        except (OSError, ValueError, AttributeError, TypeError, KeyError):
+            vzyat = None
+        if vzyat != vyhod_sha:
+            raise RuntimeError('сборка не взяла план, выбранный защитой (podtyazhka.json → zashchita.sha) — отказ при сомнении')
+        return col3, res3
     return fn
 
 

@@ -2572,6 +2572,15 @@ def _plan_json(path) -> dict | None:
 STENY_RULES = HERE / 'etazhi' / 'rules' / 'steny.json'
 
 
+def _fit_posle_pravok(col: dict, ruki: dict | None = None) -> Path:
+    """Привязка плана ПОСЛЕ правок человека для шагов сборки (толщина, проёмы, окна, подтяжка стен): `ruki['fit']` (fit-ruki.json — шаг А делит масштаб на k), иначе `col['fit']`.
+    Одно правило на всех — `plan_ruki.fit_posle_pravok` (его же берёт защита подтяжки нового плана второго прохода, `try_podtyazhka_novogo`; T-30, проба №4 sochi)."""
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    import plan_ruki as PRK
+    return PRK.fit_posle_pravok(col.get('fit'), ruki)
+
+
 def tolshchina_po_pikselyam_vkl(path: Path | None = None) -> bool:
     """Выключатель `etazhi/rules/steny.json → tolshchina_po_pikselyam` (T-20261130-tolshchina-po-pikselyam, ответы советника 126/129/131). Нет файла/ключа — ВЫКЛ."""
     try:
@@ -2595,7 +2604,7 @@ def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | No
         import cv2
         import tolshchina as TL
         pc = Path(col['plan'])
-        fp = Path((ruki or {}).get('fit') or col.get('fit') or '')
+        fp = _fit_posle_pravok(col, ruki)
         if not fp.is_file() or not pc.is_file():
             log('толщина по пикселям: нет плана или привязки — пропуск')
             return None
@@ -2654,7 +2663,7 @@ def proemy_po_listu(ctx, col: dict, ruki: dict | None, l5: dict | None, pr: dict
         if not any(pr.get(k) for k in ('arka_ne_dver', 'otkryvanie', 'balkon_propal')):
             return None
         pc = Path(col['plan'])
-        fp = Path((ruki or {}).get('fit') or col.get('fit') or '')
+        fp = _fit_posle_pravok(col, ruki)
         if not fp.is_file() or not pc.is_file():
             log('проёмы по листу: нет плана или привязки — пропуск')
             return None
@@ -2725,7 +2734,7 @@ def okna_po_ryadu(ctx, col: dict, ruki: dict | None, pr: dict | None = None, om:
             return None
         import cv2
         pc = Path(col['plan'])
-        fp = Path((ruki or {}).get('fit') or col.get('fit') or '')
+        fp = _fit_posle_pravok(col, ruki)
         if not fp.is_file() or not pc.is_file():
             return None
         bak, jp = pc.with_name('plan-clean.do-okon.json'), pc.with_name('okna-tipovye.json')
@@ -2830,7 +2839,7 @@ def _vhod_podtyazhki(ctx, col: dict, ruki: dict | None) -> dict | None:
     """Вход шага 1 и поиска формы: план (при повторном проходе по своему выходу — из копии), привязка, лист. Чего-то нет или лист не тот — строка в журнал и None."""
     import cv2
     pc = Path(col['plan'])
-    fp = Path((ruki or {}).get('fit') or col.get('fit') or '')
+    fp = _fit_posle_pravok(col, ruki)
     if not fp.is_file() or not pc.is_file():
         log('подтяжка стен: нет плана или привязки — пропуск')
         return None
@@ -2931,9 +2940,9 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
     Поиск формы (T-20261202-34-vliv, план § 17 п. 1; `rules/vypryamlenie.json#vkl_poisk_formy`, vyp_switch — свой файл правил для теста/мерки): ВКЛ и найденное положение лучше на `poisk_prirost_ball` —
     шаг 1 идёт на листе, выправленном найденной гомографией (`vypryamlenie.poisk_dlya_shaga1`, одна точка решения), привязка — `fit-poisk.json` рядом; ВЫКЛ/не лучше/сбой — как раньше.
     Оба выключателя ВЫКЛ — НИЧЕГО не читает и не пишет. Сбой — строка в журнал и None (план как есть). → {'stroka', 'svodka'} (положение поиска принято — ещё
-    'mesto': {'plan' до подтяжки, 'sheet2', 'fit'}, для `proverki_po_mestu`) или None."""
-    if getattr(ctx, 'bez_podtyazhki', False):             # T-30: защищённый план нового прохода (`try_podtyazhka_novogo`) — не тянуть заново
-        return None
+    'mesto': {'plan' до подтяжки, 'sheet2', 'fit'}, для `proverki_po_mestu`) или None.
+    `ctx.podtyazhka_gotovaya` = {'plan', 'zh', 'zashchita'} (T-30, `try_podtyazhka_novogo`): план уже выбран защитой подтяжки нового плана второго прохода — шаг ничего не считает,
+    а записывает ЭТОТ план как свой выход (вход — в `plan-clean.do-podtyazhki.json`, журнал с `zashchita.sha`): повторная сборка идёт от копий `do-pravil`/`do-ruki` и без этого затёрла бы выбранный план."""
     on_a, on_b = podtyazhka_vkl(switch)
     if not (on_a or on_b):
         return None
@@ -2944,6 +2953,9 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         v = _vhod_podtyazhki(ctx, col, ruki)
         if v is None:
             return None
+        gotov = getattr(ctx, 'podtyazhka_gotovaya', None)
+        if gotov is not None:
+            return _podtyazhka_gotovaya(v, gotov)
         pc, fp, bak, zp, raw, plan, fit, sheet, g = (v[k] for k in ('pc', 'fp', 'bak', 'zp', 'raw', 'plan', 'fit', 'sheet', 'g'))
         zam = {wid for s in (((ruki or {}).get('zh') or {}).get('shag_b') or {}).get('sdvigi') or [] for wid in (s.get('cepochka') or [])}
         R = json.loads(Path(switch or PODTYAZHKA_RULES).read_text(encoding='utf-8'))
@@ -3033,6 +3045,22 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
             raise
         log('подтяжка стен: сбой %s: %s — план как есть' % (type(e).__name__, e))
         return None
+
+
+def _podtyazhka_gotovaya(v: dict, gotov: dict) -> dict:
+    """План, выбранный защитой подтяжки нового плана (`ctx.podtyazhka_gotovaya`: {'plan', 'zh' — журнал подтяжки этой сборки, 'zashchita' — итог защиты}), — выход шага вместо счёта:
+    вход шага (план после правил, правок человека и толщины, как его только что собрала сборка) — в `plan-clean.do-podtyazhki.json`, выход — в `plan-clean.json`, в журнале
+    `podtyazhka.json` — sha выхода и `zashchita.sha` (по нему защита проверяет, что сборка взяла именно её план: `okna_po_ryadu` потом может перенести `vyhod_sha`)."""
+    pc, fp, bak, zp, raw = (v[k] for k in ('pc', 'fp', 'bak', 'zp', 'raw'))
+    vyhod = json.dumps(gotov['plan'], ensure_ascii=False)
+    sha = hashlib.sha256(vyhod.encode('utf-8')).hexdigest()
+    zh = dict(gotov.get('zh') or {})
+    _atomic(bak, raw)
+    if pc.read_text(encoding='utf-8') != vyhod:
+        _atomic(pc, vyhod)                                  # кнопка 3D и переходник берут plan-clean.json
+    _atomic(zp, json.dumps(dict(zh, privyazka=fp.name, vyhod_sha=sha, zashchita=dict(gotov.get('zashchita') or {}, sha=sha)), ensure_ascii=False, indent=1, default=float) + '\n')
+    log('подтяжка стен: план после защиты (%s) взят как выход шага — пересчёта нет' % ((gotov.get('zashchita') or {}).get('reshenie') or '—'))
+    return {'stroka': zh.get('stroka') or '', 'svodka': zh.get('svodka') or {}}
 
 
 def nalozhenie_poisk(ctx, pc: Path, poisk: dict) -> str | None:

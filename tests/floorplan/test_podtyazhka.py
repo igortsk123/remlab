@@ -2094,3 +2094,32 @@ def test_forma_otkat_vinovnoj_cepochki(monkeypatch):
     by = {r['id']: r for r in zh4['steny']}
     assert by['p']['reshenie'] == 'net' and by['p']['prichina'].startswith('сверка формы'), by['p']
     assert abs(_x(p4, 'p') - 308) <= 0.5 and zh4['svodka']['forma']['otkat'], (_x(p4, 'p'), zh4['svodka']['forma'])
+
+
+def test_provodka_gotovaya_stanovitsya_vyhodom_shaga(tmp_path):
+    """T-30 fix 2: `ctx.podtyazhka_gotovaya` — план, выбранный защитой подтяжки нового плана, — выход шага: ничего не считается, план пишется как выход (вход — в do-podtyazhki, журнал с sha)."""
+    import hashlib
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, True)
+    raw, fraw = pc.read_text(encoding='utf-8'), fp.read_bytes()
+    vybran = json.loads(raw)
+    vybran['levels'][0]['walls'][0]['thickness'] = 0.123                                  # «выбранный защитой» — любой план, отличный от входа
+    ctx.podtyazhka_gotovaya = {'plan': vybran, 'zh': {'stroka': 'защита', 'svodka': {'podtyanuto': 3}}, 'zashchita': {'reshenie': 'chastichno'}}
+    r = TE.podtyazhka_sten(ctx, col, None, switch=sw)
+    sha = hashlib.sha256(json.dumps(vybran, ensure_ascii=False).encode('utf-8')).hexdigest()
+    assert r == {'stroka': 'защита', 'svodka': {'podtyanuto': 3}}
+    assert hashlib.sha256(pc.read_bytes()).hexdigest() == sha and (pc.parent / 'plan-clean.do-podtyazhki.json').read_text(encoding='utf-8') == raw
+    j = json.loads((pc.parent / 'podtyazhka.json').read_text(encoding='utf-8'))
+    assert j['vyhod_sha'] == sha and j['zashchita'] == {'reshenie': 'chastichno', 'sha': sha} and fp.read_bytes() == fraw
+    ctx.podtyazhka_gotovaya = {'plan': vybran, 'zh': {}, 'zashchita': {}}                  # повторная сборка: вход — снова чужой «до» (как её пишет build_result), выход тот же
+    pc.write_text(raw, encoding='utf-8')
+    TE.podtyazhka_sten(ctx, col, None, switch=sw)
+    assert hashlib.sha256(pc.read_bytes()).hexdigest() == sha
+
+
+def test_provodka_gotovaya_pri_vyklyuchennoj_podtyazhke_nichego_ne_pishet(tmp_path):
+    TE, ctx, col, pc, fp, sw = _mk(tmp_path, False)
+    sw.write_text(json.dumps(dict(P.load_rules(), vkl_a=False, vkl_b=False)), encoding='utf-8')
+    before = [x.read_bytes() for x in (pc, fp)]
+    ctx.podtyazhka_gotovaya = {'plan': json.loads(pc.read_text(encoding='utf-8')), 'zh': {}, 'zashchita': {}}
+    assert TE.podtyazhka_sten(ctx, col, None, switch=sw) is None
+    assert [x.read_bytes() for x in (pc, fp)] == before and sorted(x.name for x in pc.parent.iterdir()) == ['overlay', 'plan-clean.json']

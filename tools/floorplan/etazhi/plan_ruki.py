@@ -256,6 +256,38 @@ def _sc_pt(p, k):
     return [p[0] * k, p[1] * k] + list(p[2:]) if isinstance(p, (list, tuple)) and len(p) >= 2 and all(_num(x) is not None for x in p[:2]) else p
 
 
+FIT_RUKI = 'fit-ruki.json'
+RUKI_ZHURNAL = 'ruki.json'                                 # <wd>/ruki.json — журнал правок человека (его пишет `try_etazhi.build_result`)
+
+
+def fit_posle_pravok(fit, ruki: dict | None = None, zhurnal=None) -> Path:
+    """ЕДИНСТВЕННОЕ место, где решается, по какой привязке мерить и тянуть план ПОСЛЕ правок человека (T-30, проба №4 sochi 06.12). Шаг А (`primenit`) умножает план на k и делит
+    масштаб привязки на k — получается `overlay/fit-ruki.json`; голый `overlay/fit.json` подходит только плану ДО шага А. Все, кто меряет или тянет план по листу
+    (толщина, проёмы, окна, подтяжка стен, защита подтяжки нового плана второго прохода), берут привязку отсюда.
+    fit — `col['fit']` (привязка до правок, может не быть → `Path('')`); ruki — результат `try_etazhi.plan_po_rukam` этой же сборки: есть — его `fit` (как в сборке);
+    нет (зовут уже после сборки) и дан zhurnal (`<wd>/ruki.json`) — `fit-ruki.json` рядом с fit, но только если он СОГЛАСОВАН с журналом: масштаб = масштаб fit / k журнала
+    (иначе чужой или остаток прежнего прохода → ValueError, отказ при сомнении). Нет ни `fit-ruki.json`, ни журнала — сама fit."""
+    if ruki and ruki.get('fit'):
+        return Path(ruki['fit'])
+    if not fit:
+        return Path('')
+    fp = Path(fit)
+    if ruki is not None or zhurnal is None:
+        return fp
+    fr = fp.with_name(FIT_RUKI)
+    if not fr.is_file():
+        return fp
+    try:
+        k = float(json.loads(Path(zhurnal).read_text(encoding='utf-8')).get('k') or 1.0)
+        s0 = float(json.loads(fp.read_text(encoding='utf-8'))['scale_px_per_unit_cm'])
+        s1 = float(json.loads(fr.read_text(encoding='utf-8'))['scale_px_per_unit_cm'])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ValueError('fit-ruki.json не сверить с журналом правок человека (%s: %s)' % (type(e).__name__, e)) from e
+    if not (k > 0 and abs(s1 - s0 / k) <= 2e-6 + 1e-4 * abs(s1)):
+        raise ValueError('fit-ruki.json не от этих правок человека: масштаб %g, ожидался %g (k = %g)' % (s1, s0 / k if k > 0 else float('nan'), k))
+    return fr
+
+
 def masshtab(plan: dict, k: float) -> dict:
     """Копия плана × k: стены, контуры, мебель, лестницы; проёмы — центр × k, ширина прежняя; толщины, высоты и заявленные площади — прежние."""
     p = copy.deepcopy(plan)
