@@ -3112,10 +3112,83 @@ def _zamer_ustarel(pc: Path, prichina: str) -> None:
             _atomic(ov / 'zamer.json', json.dumps({'ustarel': True, 'prichina': prichina, 'plan_sha256': hashlib.sha256(pc.read_bytes()).hexdigest()}, ensure_ascii=False, indent=1) + '\n')
 
 
+def _zamer_v_kopii(st: Path, pc: Path, sheet2: Path, fitj: Path, out: Path, kol: dict, poisk: dict) -> None:
+    """Файлы замера (T-20261206-16) в ЛИЧНОЙ копии папки итога `st`, которую до обмена никто не читает: перенос `overlay.png`/`ink.json`/`walls.csv` (прежние — с суффиксом `.do-poiska`), шапка кадра,
+    `overlay.json.do-poiska`, `overlay/zamer.json` и `overlay.json` (последним). Тело — прежнее, только пути `opus` заменены на `st`; плана, листа и привязки это не касается — они читаются с места."""
+    import try_polnyj as TP                                     # `_kontrol` — точки обрыва для испытаний (после КАЖДОГО действия в копии)
+    opus, ov, oj = st, st / 'overlay', st / 'overlay.json'
+    perenos = ((out / 'overlay.png', ov / 'overlay.png', 'overlay.do-poiska.png'), (out / 'ink.json', ov / 'ink.json', 'ink.do-poiska.json'),
+               (out / 'walls.csv', ov / 'walls.csv', 'walls.do-poiska.csv'))
+    for src, dst, old in perenos:
+        if dst.is_file() and not (ov / old).is_file():
+            shutil.copy2(dst, ov / old)
+        TP._kontrol('zamer-rezerv-' + dst.name)
+        tmp = dst.with_name('.' + dst.name + '.tmp')
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dst)
+        TP._kontrol('zamer-fajl-' + dst.name)
+    with contextlib.suppress(Exception):                # шапка кадра: vetka_fit пишет «привязка frame» — подписать, что это найденное положение
+        from PIL import Image, ImageDraw, ImageFont
+        im = Image.open(ov / 'overlay.png').convert('RGB')
+        d = ImageDraw.Draw(im)
+        d.rectangle((0, 0, im.width, 21), fill=(255, 255, 255))
+        fg = poisk['fit_g2']
+        try:
+            font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 14)
+        except OSError:
+            font = ImageFont.load_default()
+        d.text((6, 4), 'привязка — найденное положение (поиск формы, лист выправлен); масштаб %.3f px/см; доля точек ≤3px %s; статус %s' % (
+            float(fg['scale_px_per_unit_cm']), fg.get('inliers_share_le_3px'), kol.get('overlay_status')), fill=(0, 0, 0), font=font)
+        tmp = ov / '.overlay.tmp.png'
+        im.save(tmp)
+        os.replace(tmp, ov / 'overlay.png')
+    TP._kontrol('zamer-shapka')
+    oj = opus / 'overlay.json'
+    if oj.is_file() and not (opus / 'overlay.do-poiska.json').is_file():
+        shutil.copy2(oj, opus / 'overlay.do-poiska.json')
+    TP._kontrol('zamer-rezerv-overlay.json')
+    zamer = {'plan': pc.name, 'plan_sha256': hashlib.sha256(pc.read_bytes()).hexdigest(), 'sheet': sheet2.name, 'sheet_sha256': hashlib.sha256(sheet2.read_bytes()).hexdigest(),
+             'fit_sha256': hashlib.sha256(fitj.read_bytes()).hexdigest(), 'walls_csv_sha256': hashlib.sha256((ov / 'walls.csv').read_bytes()).hexdigest(),
+             'ustarel': False, 'ot': 'найденное положение (поиск формы), план после подтяжки'}
+    _atomic(ov / 'zamer.json', json.dumps(zamer, ensure_ascii=False, indent=1) + '\n')
+    TP._kontrol('zamer-fajl-zamer.json')
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    import sostoyanie as SO  # noqa: E402  (T-20261206-15: единый загрузчик; печать — по ней он сверяет замер по хешу, не по времени)
+    fit_itoga, _imya = SO.fit_itoga(opus)
+    pechat = SO.pechat(json.loads(pc.read_text(encoding='utf-8')), sheet2, fit_itoga) if fit_itoga is not None else None      # нет привязки итога — печати нет (загрузчик решит по времени)
+    _atomic(oj, json.dumps(dict(kol, privyazka='найденное положение (поиск формы)', zamer=zamer, **({SO.PECHAT: pechat} if pechat else {})), ensure_ascii=False, indent=1, default=float) + '\n')   # последним: он — признак, что замер целиком обновлён
+    TP._kontrol('zamer-fajl-overlay.json')
+
+
+def _ustanovit_zamer(opus: Path, pc: Path, sheet2: Path, fitj: Path, out: Path, kol: dict, poisk: dict, sost: dict) -> None:
+    """T-20261206-21 Б: установка файлов замера — всё или ничего, НАСТОЯЩИМ переходом, а не серией `os.replace`. Папка итога `opus` целиком копируется рядом (`<opus>.ustanovka-<pid>`), замер ставится
+    только в копию (`_zamer_v_kopii`), потом `opus` и копия меняются местами одним `renameat2(RENAME_EXCHANGE)` — тем же помощником, что у полного пути (`try_polnyj._zamenit_papku`, T-20261206-19).
+    Читатель видит прежний комплект целиком (обрыв до обмена: временная папка — мусор) или новый целиком (после обмена: мусор — прежний); смеси `overlay.png`/`walls.csv`/`zamer.json`/`overlay.json` нет.
+    Файловая система без обмена — запасной путь T-19 с честным окном (между двумя переименованиями `opus` нет; прежний возвращает `try_polnyj._podobrat_ostatki` — её зовёт `nalozhenie_poisk` первой).
+    `sost['obmen']` — обмен состоялся (вызывающий не помечает уже установленный замер устаревшим). Точки обрыва для испытаний — `try_polnyj._kontrol` с именами `zamer-*`."""
+    import try_polnyj as TP
+    stage = opus.with_name(f'{opus.name}{TP.USTANOVKA}{os.getpid()}')
+    try:
+        TP._kontrol('zamer-nachalo')
+        shutil.copytree(opus, stage, symlinks=True)
+        TP._kontrol('zamer-kopiya')
+        _zamer_v_kopii(stage, pc, sheet2, fitj, out, kol, poisk)
+        TP._kontrol('zamer-v-kopii')
+        TP._zamenit_papku(opus, stage)
+        sost['obmen'] = True
+        TP._kontrol('zamer-posle-obmena')
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)                # до обмена — недособранная копия, после — прежняя папка
+
+
 def nalozhenie_poisk(ctx, pc: Path, poisk: dict) -> str | None:
     """T-20261206-16 Д1: один замер — все его файлы. `overlay.png`, `ink.json`, `walls.csv` (классы стен, их читает В3) и `opus/overlay.json` приходят из ОДНОГО вызова `overlay_po_poisku.py`
     (один план — `plan-clean.json` после подтяжки, один выправленный лист, одна привязка `fit-g2.json`), переносятся все или ни один; в `overlay/zamer.json` и в `overlay.json['zamer']` — хеши плана,
     листа, привязки и `walls.csv` этого замера. Не вышло — `overlay/zamer.json` = «устарел» с причиной (файлы прежние).  → None (обновлено) или строка причины."""
+    with contextlib.suppress(Exception):                    # СНАЧАЛА восстановление: после обрыва запасного пути (нет обмена) `opus` мог остаться без места — прежний возвращается, брошенные копии убираются
+        import try_polnyj as TP
+        TP._podobrat_ostatki(pc.parent)
     why = _nalozhenie_poisk_telo(ctx, pc, poisk)
     if why:
         _zamer_ustarel(pc, why)
@@ -3151,41 +3224,13 @@ def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict) -> str | None:
         for src, _dst, _old in perenos:                     # все или ни один: нет любого файла замера — прежние остаются целиком (не новый кадр при старом walls.csv)
             if not src.is_file() or not src.stat().st_size:
                 return 'наложение по найденному положению: нет %s' % src.name
-        for src, dst, old in perenos:
-            if dst.is_file() and not (ov / old).is_file():
-                shutil.copy2(dst, ov / old)
-            tmp = dst.with_name('.' + dst.name + '.tmp')
-            shutil.copyfile(src, tmp)
-            os.replace(tmp, dst)
-        with contextlib.suppress(Exception):                # шапка кадра: vetka_fit пишет «привязка frame» — подписать, что это найденное положение
-            from PIL import Image, ImageDraw, ImageFont
-            im = Image.open(ov / 'overlay.png').convert('RGB')
-            d = ImageDraw.Draw(im)
-            d.rectangle((0, 0, im.width, 21), fill=(255, 255, 255))
-            fg = poisk['fit_g2']
-            try:
-                font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 14)
-            except OSError:
-                font = ImageFont.load_default()
-            d.text((6, 4), 'привязка — найденное положение (поиск формы, лист выправлен); масштаб %.3f px/см; доля точек ≤3px %s; статус %s' % (
-                float(fg['scale_px_per_unit_cm']), fg.get('inliers_share_le_3px'), kol.get('overlay_status')), fill=(0, 0, 0), font=font)
-            tmp = ov / '.overlay.tmp.png'
-            im.save(tmp)
-            os.replace(tmp, ov / 'overlay.png')
-        oj = opus / 'overlay.json'
-        if oj.is_file() and not (opus / 'overlay.do-poiska.json').is_file():
-            shutil.copy2(oj, opus / 'overlay.do-poiska.json')
-        zamer = {'plan': pc.name, 'plan_sha256': hashlib.sha256(pc.read_bytes()).hexdigest(), 'sheet': sheet2.name, 'sheet_sha256': hashlib.sha256(sheet2.read_bytes()).hexdigest(),
-                 'fit_sha256': hashlib.sha256(fitj.read_bytes()).hexdigest(), 'walls_csv_sha256': hashlib.sha256((ov / 'walls.csv').read_bytes()).hexdigest(),
-                 'ustarel': False, 'ot': 'найденное положение (поиск формы), план после подтяжки'}
-        _atomic(ov / 'zamer.json', json.dumps(zamer, ensure_ascii=False, indent=1) + '\n')
-        if str(HERE / 'etazhi') not in sys.path:
-            sys.path.append(str(HERE / 'etazhi'))
-        import sostoyanie as SO  # noqa: E402  (T-20261206-15: единый загрузчик; печать — по ней он сверяет замер по хешу, не по времени)
-        fit_itoga, _imya = SO.fit_itoga(opus)
-        pechat = SO.pechat(json.loads(pc.read_text(encoding='utf-8')), sheet2, fit_itoga) if fit_itoga is not None else None      # нет привязки итога — печати нет (загрузчик решит по времени)
-        _atomic(oj, json.dumps(dict(kol, privyazka='найденное положение (поиск формы)', zamer=zamer, **({SO.PECHAT: pechat} if pechat else {})), ensure_ascii=False, indent=1, default=float) + '\n')   # последним: он — признак, что замер целиком обновлён
-        return None
+        sost = {'obmen': False}
+        try:
+            _ustanovit_zamer(opus, pc, sheet2, fitj, out, kol, poisk, sost)       # ВСЕ файлы замера — в копии папки, потом один обмен: смеси на диске нет ни в какой момент
+        except Exception:
+            if not sost['obmen']:
+                raise                                       # до обмена: opus нетронут, замер — «не обновлён»
+        return None                                         # после обмена: новый комплект уже стоит целиком, поздний сбой (мусор, журнал) его не отменяет
     except Exception as e:  # noqa: BLE001 — кадр и мерка только для глаза: сбой не валит задание
         return 'наложение по найденному положению: %s: %s' % (type(e).__name__, str(e)[:160])
 
