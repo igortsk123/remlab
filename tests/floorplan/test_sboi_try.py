@@ -10,6 +10,7 @@
   7 старый остаток после выправления . test_s7_*   8 шум модели (протокол: код не шумит) .. test_s8_*
   + замена принята/отклонена ......... test_z_*    правки человека ....................... test_r_*   выправление / нет / чужой артефакт ... test_s2_*, test_s4_*, test_r_*"""
 import importlib.util
+import inspect
 import json
 import os
 import sys
@@ -27,7 +28,9 @@ sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
 import list_plana as LP  # noqa: E402
 import mesto_plana as MP  # noqa: E402
 import plan_ruki as PRK  # noqa: E402
+import podtyazhka_posle as PP  # noqa: E402
 import try_etazhi as TE  # noqa: E402
+import try_vtoroj_prohod as VT  # noqa: E402
 import vypryamlenie as V  # noqa: E402
 import zamena as Z  # noqa: E402
 from test_poisk_formy import FIT, RV, _plan, _sheet  # noqa: E402,F401  (синтетика поиска формы)
@@ -74,13 +77,32 @@ def test_s1_ploskost_mezhdu_granyami_zaschitana_v_dopuske_mesta(tmp_path):
     assert r['est'] is True and r['po_granyam'] > 0.9, r
 
 
-@pytest.mark.xfail(strict=True, reason='Д-сырое число (совет 266, Astra § 3): число сайта `на_линии` (то, что читает try_vtoroj_prohod.mesto и сравнивает защита) — осевое и на двойной линии занижено, '
-                   'мерка по граням живёт только в допуске места; единое число — T-14 (r3, ключ ВЫКЛ). Починят — снять xfail.')
-def test_s1_chislo_sajta_ne_zanizheno_na_dvojnoj_linii(tmp_path):
+def _chislo_sajta(tmp_path, pravila=None, monkeypatch=None):
+    """настоящая цепочка числа сайта: замер колонки (`mesto_po_granyam` пишет walls.csv, отдаёт `на_линии` — то, что кладёт в overlay.json) → настоящий читатель `try_vtoroj_prohod.mesto`
+    (его число сравнивает защита подтяжки) с правилами РЕПО или подменёнными в tmp. → (число читателя, мерка по граням того же замера)."""
     list_png = tmp_path / 'list.png'
     cv2.imwrite(str(list_png), _dvojnoj_list())
     r = MP.mesto_po_granyam(_plan_m(), list_png, FIT_M, SNAP, tmp_path / 'out')
-    assert r['na_linii'] >= r['po_granyam'] - 0.05, (r['na_linii'], r['po_granyam'])
+    assert r['est'] is True and r['po_granyam'] > 0.9, r
+    ov = {'overlay_status': 'легло', 'на_линии': r['na_linii']}
+    kw = {'walls_csv': tmp_path / 'out' / 'walls.csv'} if 'walls_csv' in inspect.signature(VT.mesto).parameters else {}      # в main читатель принимает только overlay (стопка T-18 добавляет walls_csv)
+    if pravila is not None:
+        monkeypatch.setattr(PP, 'load_rules', lambda *a, **k: pravila)
+    return VT.mesto(ov, **kw)['na_linii'], r['po_granyam']
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='Д-сырое число (совет 266, Astra § 3; советник 272 п.6): число сайта у настоящего читателя `try_vtoroj_prohod.mesto` при правилах репо (ключ `mera_po_granyam` '
+                   'ВЫКЛ) — осевое, на двойной линии занижено (0.297 против 0.996). Включат ключ в репо (стопка T-18, T-14) — XPASS(strict), снять xfail.')
+def test_s1_chislo_sajta_ne_zanizheno_na_dvojnoj_linii(tmp_path):
+    chislo, po_granyam = _chislo_sajta(tmp_path)
+    assert chislo >= po_granyam - 0.05, (chislo, po_granyam)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='проверка ключа (советник 272 п.6): в main у читателя нет ветки «по граням» (`try_vtoroj_prohod.mesto` без walls_csv/ключа — стопка T-18, ветка '
+                   'origin/T-20261206-18-fix2); на ветке стопки при ВКЛ в tmp-правилах тест ПРОХОДИТ. Влили стопку — XPASS(strict), снять xfail.')
+def test_s1_klyuch_vkl_chislo_sajta_po_granyam(tmp_path, monkeypatch):
+    chislo, po_granyam = _chislo_sajta(tmp_path, dict(PP.load_rules(), mera_po_granyam=True), monkeypatch)
+    assert chislo >= po_granyam - 0.05, (chislo, po_granyam)
 
 
 # --- 2. путь fit-poisk: писатель и читатель — один файл; выправление; нет/чужой артефакт ------------------------------------------------------------
@@ -129,7 +151,7 @@ def test_s2_net_ili_chuzhoj_artefakt_otkaz(tmp_path, chto):
 
 # --- 3. код задания ≠ назначенный ------------------------------------------------------------------------------------------------------------------
 def test_s3_pasport_zadaniya_nesyot_kod_relizu():
-    """T-19 влит (c52a25e0c): модуль паспорта задания есть; полная проверка SHA родителя/ребёнка/результата — в tests T-19."""
+    """дыра Д3 закрыта T-19 (влита в main): содержательные проверки паспорта (SHA кода родителя/ребёнка/результата, «грязная» копия) — tests/floorplan/test_pasport_zadaniya.py; здесь только якорь набора: модуль на месте."""
     assert importlib.util.find_spec('pasport_zadaniya') is not None
 
 
@@ -178,12 +200,13 @@ def test_s6_umolchanie_koda_vykl_a_repo_zadano_yavno(tmp_path):
 
 
 # --- 7. старый остаток после выправления ------------------------------------------------------------------------------------------------------------
-@pytest.mark.xfail(strict=True, reason='остаток привязки после поиска формы (T-20261206-10/12): `ostatok_posle_poiska` ВЫКЛ → шаг 1 читает остаток НЕ с выправленного листа; контракт «остаток связан с листом и привязкой» — '
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='остаток привязки после поиска формы (T-20261206-10/12): `ostatok_posle_poiska` ВЫКЛ → шаг 1 читает остаток НЕ с выправленного листа; контракт «остаток связан с листом и привязкой» — '
                    'T-15 (загрузчик состояния). Починят — снять xfail.')
 def test_s7_ostatok_fit_g2_soglasovan_s_vypryamlennym_listom(tmp_path):
     gr = cv2.rotate(_sheet(), cv2.ROTATE_90_CLOCKWISE)
     ctx, col, pc, fp, sw, vs = _mk(tmp_path, gr, True)
     ctx.opus, ctx.run = pc.parent, tmp_path / 'run'
+    ctx.py, ctx.vdir = sys.executable, SNAP                      # шаг «наложение по найденному положению» (T-16) берёт интерпретатор и снимок из ctx
     pc.with_name('plan-clean.do-podtyazhki.json').write_text(pc.read_text(encoding='utf-8'), encoding='utf-8')
     fit0 = json.loads(fp.read_text(encoding='utf-8'))
     fp.write_text(json.dumps(dict(fit0, residual_median_px=60.0, residual_mean_px_capped=40.0, inliers_share_le_3px=0.05)), encoding='utf-8')     # остаток ДО выправления: лист повёрнут, стены мимо
