@@ -124,7 +124,7 @@ def sdelat(peresobrat, *, polnyj_fn=None, install_fn=None, rules=None):
                 e = pf(ctx, plan_path=p, out='%s/%s' % (OUT, k), mesto=(p, sheet, fit_mera))
                 if e:
                     raise RuntimeError('мера сайта не посчиталась: %s' % str(e)[:150])
-                m = VT.mesto(_load(rab / k / 'overlay.json'))
+                m = VT.mesto(_load(rab / k / 'overlay.json'), rab / k / 'overlay' / 'walls.csv', strogo=True)       # T-14: ключ mera_po_granyam ВКЛ — число по граням (нет — из walls.csv этого же замера; нет обоих — отказ)
                 m['steny'] = PP.steny_sajta(rab / k / 'overlay' / 'walls.csv')       # T-07: класс и доля каждой стены из walls.csv ЭТОГО же замера (без нового замера) — для правила 5 по стенам
                 zamer[h] = {'out': '%s/%s' % (OUT, k), 'mera': m}
             return zamer[h]['mera']
@@ -211,7 +211,7 @@ def mera_legkaya(snap, rab, sheet, fit_path):
                 kol = TP.kolonka_po_mestu(str(snap), str(wd), str(p), str(sheet), str(fit_path))
             except SystemExit as e:
                 raise RuntimeError('мера сайта не посчиталась: %s' % str(e)[:150]) from e
-            m = VT.mesto(kol)
+            m = VT.mesto(kol, wd / 'overlay' / 'walls.csv', strogo=True)
             m['steny'] = PP.steny_sajta(wd / 'overlay' / 'walls.csv')
             zamer[h] = {'out': k, 'mera': m, 'kol': kol, 'plan_path': p}
         return zamer[h]['mera']
