@@ -182,3 +182,72 @@ def test_step_redraws_frame_after_install(tmp_path, monkeypatch):
     assert cv2.imread(str(run / 'vetka-a' / 'kadry' / 'try-X__b-opus.png')) is not None
     monkeypatch.setattr(K, 'zapisat', lambda *a, **k: 'кадр проверки: сбой')
     assert tp.step(ctx) is None
+
+
+# --- T-20261206-09: итог после замены — привязка `frame` и `fit-ruki.json`, как у сайта ---------------------------------------------------------
+# Папка — настоящий итог kazan-14137580 (прогон 100, замена): `plan-clean.json`, `overlay/fit.json` (frame, 0,93164 — до правок человека), `fit-ruki.json`
+# (frame, 0,96181 — по нему сайт кладёт рамку в result.json), `fit-poisk.json`; лист уменьшен вдвое (поправка по `sheet_px`).
+ITOG = ROOT / 'tests' / 'floorplan' / 'fixtures' / 'kadr_itog_zamena'
+
+
+def itog_run(tmp_path, bez=()):
+    """копия итога: <run>/try-X/opus (+overlay, без файлов из `bez`) и лист <run>/vetka-a/input/try-X__b.jpg."""
+    run = tmp_path / 'run'
+    opus = run / 'try-X' / 'opus'
+    (opus / 'overlay').mkdir(parents=True)
+    (opus / 'plan-clean.json').write_bytes((ITOG / 'plan-clean.json').read_bytes())
+    for f in (ITOG / 'overlay').iterdir():
+        if f.name not in bez:
+            (opus / 'overlay' / f.name).write_bytes(f.read_bytes())
+    (run / 'vetka-a' / 'input').mkdir(parents=True)
+    (run / 'vetka-a' / 'input' / 'try-X__b.jpg').write_bytes((ITOG / 'list.jpg').read_bytes())
+    return run, opus
+
+
+def texts(monkeypatch):
+    """подписи, которые рисует кадр (cv2.putText)."""
+    got = []
+    real = cv2.putText
+    monkeypatch.setattr(cv2, 'putText', lambda img, t, *a, **k: (got.append(t), real(img, t, *a, **k))[1])
+    return got
+
+
+def test_privyazka_prinimaet_frame():
+    assert K.privyazka(dict(FIT, found='frame'), (600, 500)) is not None
+    assert K.privyazka(dict(FIT, found='ne_prinyat'), (600, 500)) is None
+
+
+def test_itog_fit_ruki_pered_fit(tmp_path):
+    _, opus = itog_run(tmp_path)
+    fit, name = K.itog_fit(opus)
+    assert name == 'fit-ruki.json' and fit['scale_px_per_unit_cm'] == 0.961813 and fit['found'] == 'frame'
+    _, opus = itog_run(tmp_path / 'b', bez=('fit-ruki.json',))
+    fit, name = K.itog_fit(opus)
+    assert name == 'fit.json' and fit['scale_px_per_unit_cm'] == 0.93164
+
+
+def test_real_itog_posle_zameny_risuet_po_fit_ruki(tmp_path, monkeypatch):
+    run, opus = itog_run(tmp_path)
+    got = texts(monkeypatch)
+    assert K.zapisat(opus, run, 'try-X') is None
+    big = cv2.imread(str(run / 'vetka-a' / 'kadry' / 'try-X__b-opus.png'))
+    assert big is not None and not any('no sheet fit' in t for t in got)
+    assert any('fit-ruki.json: 0.962 px/cm' in t for t in got)          # 0,96181 — масштаб из fit-ruki (не fit.json 0,93164)
+    right = big[:, big.shape[1] // 2:]
+    assert np.any(np.all(right == K.WALL_EXT, axis=2)) or np.any(np.all(right == K.WALL_INT, axis=2))      # план на листе нарисован
+    assert any('fit-poisk' in t for t in got)                           # найденное положение (гомография) тоже применилось
+
+
+def test_real_itog_bez_ruki_beret_fit_json(tmp_path, monkeypatch):
+    run, opus = itog_run(tmp_path, bez=('fit-ruki.json',))
+    got = texts(monkeypatch)
+    assert K.zapisat(opus, run, 'try-X') is None
+    assert any('fit.json: 0.932 px/cm' in t for t in got) and not any('no sheet fit' in t for t in got)      # fit.json 0,93164
+
+
+def test_control_real_itog_net_ni_ruki_ni_fit(tmp_path, monkeypatch):
+    run, opus = itog_run(tmp_path, bez=('fit-ruki.json', 'fit.json'))
+    got = texts(monkeypatch)
+    assert K.zapisat(opus, run, 'try-X') is None                       # кадр пишется, но подпись честная
+    assert any('no sheet fit' in t for t in got)
+    assert not any('px/cm' in t for t in got)

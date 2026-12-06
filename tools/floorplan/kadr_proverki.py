@@ -7,7 +7,8 @@
 
 Что делает модуль. Рисует тот же кадр (лист | наложение), но линии плана кладёт по `fit.json` — одному источнику: масштаб px/см, сдвиг, поворот и отражение (как
 `steny_core._px`). Своей подгонки и своей шкалы нет. Если размер листа не равен `fit.sheet_px` (кому-то отдали увеличенный лист агента `__m.jpg`, а привязка посчитана на
-`__b.jpg`) — масштаб и сдвиг домножаются на отношение размеров, чтобы линии всё равно легли на лист. Нет привязки (`found` ≠ 'fit') — кадр ложной картинкой не остаётся:
+`__b.jpg`) — масштаб и сдвиг домножаются на отношение размеров, чтобы линии всё равно легли на лист. Привязка итога — как у сайта: `overlay/fit-ruki.json` (после правок человека), иначе `fit.json`;
+`found` 'fit' и 'frame' (T-20261206-09: после замены/поиска формы привязка заморожена `vetka_fit --no-fit` = 'frame'; раньше такой кадр писал ложное «no sheet fit»). Нет привязки — кадр ложной картинкой не остаётся:
 лист и подпись «привязки нет». Только кадр для глаза: ни на 3D, ни на решения, ни на ярлык не влияет.
 
   python3 -I kadr_proverki.py --opus <run>/<лист>/opus --run <run> --sid <лист> [--var b]"""
@@ -44,10 +45,27 @@ def rot_about(Q, deg, c):
     return np.stack([c[0] + d[:, 0] * ca - d[:, 1] * sa, c[1] + d[:, 0] * sa + d[:, 1] * ca], 1)
 
 
+FOUND_OK = ('fit', 'frame')                           # 'frame' — привязка заморожена (`vetka_fit --no-fit --frame`: после поиска формы / замены), она такая же верная
+
+
+def itog_fit(opus):
+    """Привязка итога так же, как у сайта (`try_etazhi.to_result` кладёт в result.json `overlay/fit-ruki.json` — привязку после правок человека): → (fit, имя файла) или (None, None).
+    `fit-ruki.json` есть и читается — он; иначе `fit.json`; нет обоих (или не читаются) — (None, None)."""
+    for name in ('fit-ruki.json', 'fit.json'):
+        p = Path(opus) / 'overlay' / name
+        if p.is_file():
+            with contextlib.suppress(OSError, ValueError):
+                d = _load(p)
+                if isinstance(d, dict):
+                    return d, name
+    return None, None
+
+
 def privyazka(fit: dict, img_wh: tuple) -> tuple | None:
-    """fit.json → (масштаб px/см на ЭТОМ листе, tx, ty, rot_deg, центр поворота, flipy) или None, если привязки нет.
+    """fit.json / fit-ruki.json → (масштаб px/см на ЭТОМ листе, tx, ty, rot_deg, центр поворота, flipy) или None, если привязки нет.
+    Годятся `found` 'fit' и 'frame' (замороженная привязка итога после замены/поиска формы); остальное — нет привязки.
     Размер листа ≠ fit.sheet_px — поправка k = ширина / sheet_px[0] (лист увеличен или уменьшен после привязки)."""
-    if not isinstance(fit, dict) or fit.get('found') != 'fit' or 'scale_px_per_unit_cm' not in fit or 'shift_px' not in fit:
+    if not isinstance(fit, dict) or fit.get('found') not in FOUND_OK or 'scale_px_per_unit_cm' not in fit or 'shift_px' not in fit:
         return None
     s = float(fit['scale_px_per_unit_cm'])
     tx, ty = (float(v) for v in fit['shift_px'])
@@ -83,7 +101,7 @@ def gomografiya_poiska(fit: dict, poisk: dict | None) -> np.ndarray | None:
         return None
 
 
-def narisovat(sheet, plan: dict, fit: dict, title: str = '', poisk: dict | None = None):
+def narisovat(sheet, plan: dict, fit: dict, title: str = '', poisk: dict | None = None, fit_name: str = 'fit.json'):
     """Кадр (BGR): слева лист, справа наложение плана по `fit`; есть `poisk` (fit-poisk.json, найденное положение) — по нему: точка плана → по привязке fit → найденная гомография.
     `sheet` — BGR-картинка листа. Нет привязки — справа тот же лист с подписью."""
     import cv2
@@ -138,7 +156,7 @@ def narisovat(sheet, plan: dict, fit: dict, title: str = '', poisk: dict | None 
         cv2.putText(bar, text, (6, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1, cv2.LINE_AA)
         return np.vstack([bar, im])
     if pv is not None and not title:
-        title = 'fit.json: %.3f px/cm, residual median %s px' % (pv[0], (fit or {}).get('residual_median_px'))
+        title = '%s: %.3f px/cm, residual median %s px' % (fit_name, pv[0], (fit or {}).get('residual_median_px'))
     if pv is not None and gomografiya_poiska(fit, poisk) is not None:
         title = title + ' | fit-poisk.json (found position)'
     big = np.hstack([panel(sheet, 'sheet'), panel(out, title[:150])])
@@ -149,7 +167,7 @@ def narisovat(sheet, plan: dict, fit: dict, title: str = '', poisk: dict | None 
 
 
 def zapisat(opus, run, sid: str, var: str | None = None) -> str | None:
-    """Перерисовать кадр `<run>/vetka-a/kadry/<sid>__<var>-opus.png` по `<opus>/plan-clean.json` и `<opus>/overlay/fit.json`. Прежний кадр раннера — в `<opus>/put-agent/kadr-agent.png`
+    """Перерисовать кадр `<run>/vetka-a/kadry/<sid>__<var>-opus.png` по `<opus>/plan-clean.json` и привязке итога (`itog_fit`: `overlay/fit-ruki.json`, иначе `overlay/fit.json`; в шапке — какой файл). Прежний кадр раннера — в `<opus>/put-agent/kadr-agent.png`
     (один раз). Ничего не бросает: → None (нарисовано) или строка причины (кадр остался прежним)."""
     try:
         import cv2
@@ -157,7 +175,7 @@ def zapisat(opus, run, sid: str, var: str | None = None) -> str | None:
         if var is None:
             gj = opus / 'guard.json'
             var = (_load(gj).get('вар') if gj.exists() else None) or 'b'
-        pc, fj = opus / 'plan-clean.json', opus / 'overlay' / 'fit.json'
+        pc = opus / 'plan-clean.json'
         sheet_p = run / 'vetka-a' / 'input' / ('%s__%s.jpg' % (sid, var))
         if not pc.exists():
             return 'кадр проверки: нет plan-clean.json'
@@ -166,13 +184,13 @@ def zapisat(opus, run, sid: str, var: str | None = None) -> str | None:
         sheet = cv2.imread(str(sheet_p), cv2.IMREAD_COLOR)
         if sheet is None:
             return 'кадр проверки: лист не читается'
-        fit = _load(fj) if fj.exists() else None
+        fit, fit_name = itog_fit(opus)                                   # как сайт: fit-ruki.json, иначе fit.json
         fpj = opus / 'overlay' / 'fit-poisk.json'                        # найденное положение (шаг 1, поиск формы взят): рисуем по нему; нет файла — как раньше
         poisk = None
         with contextlib.suppress(OSError, ValueError):
             poisk = _load(fpj) if fpj.exists() else None
-        big = narisovat(sheet, _load(pc), fit, ('%s__%s | opus | ' % (sid, var)) + ('fit.json: %.3f px/cm, residual median %s px' % (
-            float(fit['scale_px_per_unit_cm']), fit.get('residual_median_px')) if fit and fit.get('found') == 'fit' else 'no sheet fit'), poisk=poisk)
+        big = narisovat(sheet, _load(pc), fit, ('%s__%s | opus | ' % (sid, var)) + ('%s: %.3f px/cm, residual median %s px' % (
+            fit_name, float(fit['scale_px_per_unit_cm']), fit.get('residual_median_px')) if privyazka(fit, (1, 1)) else 'no sheet fit'), poisk=poisk, fit_name=fit_name or 'fit.json')
         kd = run / 'vetka-a' / 'kadry'
         kd.mkdir(parents=True, exist_ok=True)
         target = kd / ('%s__%s-opus.png' % (sid, var))

@@ -1,0 +1,157 @@
+{
+ "found": "frame",
+ "scale_px_per_unit_cm": 0.961813,
+ "shift_px": [
+  534.7,
+  354.6
+ ],
+ "residual_mean_px_capped": 4.12,
+ "residual_median_px": 1.91,
+ "inliers_share_le_3px": 0.9865,
+ "flipy": false,
+ "sheet_px": [
+  1254,
+  1083
+ ],
+ "start": null,
+ "rot_deg": 0.0,
+ "rot_center_cm": null,
+ "gomografiya": [
+  [
+   -1.0684898085856152,
+   0.00826949028666051,
+   1451.6863792006122
+  ],
+  [
+   -0.008269185308665526,
+   -1.0684895311893174,
+   1173.1971540644345
+  ],
+  [
+   1.831979479621466e-11,
+   4.5870527803480795e-10,
+   1.0
+  ]
+ ],
+ "podobie": {
+  "kappa": 1.0685,
+  "phi_grad": 180.44,
+  "tau_px": [
+   -4.5,
+   20.0
+  ],
+  "start_phi": 180,
+  "cena_podobiya": 0.483
+ },
+ "poisk": {
+  "metriki_do": {
+   "dolya": 0.6833,
+   "chamfer_plan_list": 4.3,
+   "chamfer_list_plan": 12.02,
+   "iou": 0.9046
+  },
+  "metriki_posle": {
+   "dolya": 0.9867,
+   "chamfer_plan_list": 0.15,
+   "chamfer_list_plan": 10.78,
+   "iou": 0.8914
+  },
+  "ball_do": 0.7414,
+  "ball_posle": 0.7821,
+  "tip": "podobie",
+  "podobie": {
+   "kappa": 1.0685,
+   "phi_grad": 180.44,
+   "tau_px": [
+    -4.5,
+    20.0
+   ],
+   "start_phi": 180,
+   "cena_podobiya": 0.483
+  },
+  "h": null,
+  "kandidaty": [
+   {
+    "tip": "gomografiya",
+    "ball": 0.7842,
+    "iou": 0.8926,
+    "dolya": 0.9867,
+    "pl": 0.1,
+    "lp": 10.74,
+    "phi": 180
+   },
+   {
+    "tip": "podobie",
+    "ball": 0.7821,
+    "iou": 0.8914,
+    "dolya": 0.9867,
+    "pl": 0.15,
+    "lp": 10.78,
+    "phi": 180
+   },
+   {
+    "tip": "podobie",
+    "ball": 0.7766,
+    "iou": 0.9064,
+    "dolya": 0.8767,
+    "pl": 1.76,
+    "lp": 11.22,
+    "phi": 0
+   },
+   {
+    "tip": "gomografiya",
+    "ball": 0.7764,
+    "iou": 0.9019,
+    "dolya": 0.8733,
+    "pl": 1.51,
+    "lp": 11.04,
+    "phi": 0
+   },
+   {
+    "tip": "podobie",
+    "ball": 0.7414,
+    "iou": 0.8507,
+    "dolya": 0.9867,
+    "pl": 0.15,
+    "lp": 10.78,
+    "phi": 0
+   },
+   {
+    "tip": "gomografiya",
+    "ball": 0.7412,
+    "iou": 0.8496,
+    "dolya": 0.9867,
+    "pl": 0.1,
+    "lp": 10.74,
+    "phi": 0
+   },
+   {
+    "tip": "gomografiya",
+    "ball": 0.7174,
+    "iou": 0.8343,
+    "dolya": 1.0,
+    "pl": 0.0,
+    "lp": 11.69,
+    "phi": 0
+   },
+   {
+    "tip": "podobie",
+    "ball": 0.7145,
+    "iou": 0.8354,
+    "dolya": 0.9733,
+    "pl": 0.34,
+    "lp": 11.75,
+    "phi": 0
+   }
+  ],
+  "anizotropiya": 1.0,
+  "storozh": {
+   "otryv": 0.377,
+   "dolya_3px": 0.987,
+   "otryv_reshaet": true,
+   "dolya_lista": 0.1154
+  }
+ },
+ "istochnik": "poisk-formy",
+ "iz": "fit-ruki.json"
+}
