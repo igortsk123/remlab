@@ -99,6 +99,7 @@ class Fx:
         self.res = {'marker': 'old', 'etazhi': {'celostnost': []}}
         self.claude_calls, self.stale_seen, self.zamena_args, self.cel_new, self.mera_calls = [], [], [], [], []
         self.new_plan = mkplan(NEW_NAME, rooms=3)
+        self.fit_iz_mesta = False                                                         # True: у нового плана в opus/overlay/fit.json — привязка вырезки (как в бою), а не условная
 
     def mera(self, horoshij=None, boom=None):
         """Подставная мерка В3 (`zamena.ocenit` r4 в бою): «хороший» по умолчанию — место «легло»; `horoshij={'old': …, 'new': …}` — задать самому (В3 ≠ доля на линии);
@@ -144,7 +145,8 @@ class Fx:
             (wd / 'guard.json').write_text('{"исход": "готово"}', encoding='utf-8')
             (wd / 'ov-storozh.json').write_text('{}', encoding='utf-8')
             (wd / 'itog.json').write_text(json.dumps({'verdict': 'проверено-новый'}, ensure_ascii=False), encoding='utf-8')
-            (wd / 'overlay' / 'fit.json').write_text(json.dumps({'shift_px': [3, 4], 'scale_px_per_unit_cm': 0.6}), encoding='utf-8')
+            fit = json.loads(Path(mesto[2]).read_text(encoding='utf-8')) if (mesto and self.fit_iz_mesta) else {'shift_px': [3, 4], 'scale_px_per_unit_cm': 0.6}      # настоящая сборка кладёт данную привязку
+            (wd / 'overlay' / 'fit.json').write_text(json.dumps(fit), encoding='utf-8')
             return None
         return fn
 
@@ -286,6 +288,111 @@ def test_sboj_codes_split_missing_module_from_a_broken_one():
     assert V.sboj(ModuleNotFoundError("No module named 'zamena'", name='zamena'))[0] == V.SBOJ_NET_MODULYA
     assert V.sboj(ModuleNotFoundError("No module named 'cv2'", name='cv2'))[0] == V.SBOJ_UPALO       # нет чужой зависимости — это сбой, не «модуля нет»
     assert V.sboj(AttributeError('reshit'))[0] == V.SBOJ_UPALO and V.sboj(ValueError('x'))[0] == V.SBOJ_UPALO
+
+
+# ── НАСТОЯЩИЙ etazhi/zamena.py (T-28, влит в main f8dce3200): правило замены без подделки ─────────────────────────
+
+def real_zamena(monkeypatch):
+    monkeypatch.delitem(sys.modules, 'zamena', raising=False)                         # убрать подмены других тестов: берём модуль из etazhi/
+    Z = V._zamena()
+    assert Z.__file__.endswith('etazhi/zamena.py') and callable(Z.reshit) and callable(Z.ocenit)
+    return Z
+
+
+def kvartira_r4(name):
+    """Планы — из тестов r4 (`kvartira`: 4×5 м, 2 комнаты, окна на стене a, дверь d_entrance), только с именем."""
+    sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi' / 'tests'))
+    import test_zamena as TZ
+    return dict(TZ.kvartira(), name=name)
+
+
+def ocenka_b3(horoshij, status):
+    """Оценка в форме настоящего `zamena.ocenit` (метка В3, целые числа стен, вид листа)."""
+    n = 9 if horoshij else 3
+    return {'mera': 'В3', 'kind': 'floor_plan', 'status': status, 'horoshij': horoshij, 'mesto_verno': status == 'легло', 'sten_na_linii': n, 'sten': 10, 'na_linii': n / 10}
+
+
+def mera_b3(fx):
+    """Мерка в форме настоящей: нынешний — нехороший («не легло»), новый — хороший («легло»); классы стен — как у walls.csv."""
+    def fn(plan_path, sheet, fit_path, ov, walls_csv, kind):
+        new = json.loads(Path(plan_path).read_text(encoding='utf-8'))['name'] != OLD_NAME
+        return {'ocenka': ocenka_b3(new, (ov or {}).get('overlay_status')), 'klassy': {w: 'на линии' for w in 'abcdp'}}
+    return fn
+
+
+def real_fx(tmp_path, new_area=(12.0, 8.0), vhod=True):
+    fx = Fx(tmp_path, runs=True)
+    fx.old, fx.new_plan, fx.fit_iz_mesta = kvartira_r4(OLD_NAME), kvartira_r4(NEW_NAME), True
+    if new_area != (12.0, 8.0) or not vhod:
+        import test_zamena as TZ
+        fx.new_plan = dict(TZ.kvartira(area=new_area, vhod=vhod), name=NEW_NAME)
+    (fx.opus / 'plan-clean.json').write_text(json.dumps(fx.old, ensure_ascii=False), encoding='utf-8')
+    return fx
+
+
+def test_real_zamena_bad_old_plus_good_new_is_replaced(tmp_path, monkeypatch):
+    real_zamena(monkeypatch)
+    fx = real_fx(tmp_path)
+    res = fx.go(mera_fn=mera_b3(fx))
+    blk = res['etazhi']['vtorojProhod']
+    assert blk['itog'] == 'zamenen' and blk['pochemu'].startswith('заменён') and res['marker'] == 'new' and fx.opus_plan_name() == NEW_NAME
+    kody_ = [p['kod'] for p in blk['proverki']]
+    assert kody_[0] == V.POD_KOD and kody_[1:] == ['ne_3d', 'staryj_nehoroshij', 'novyj_horoshij', 'komnat', 'ploshchadi', 'masshtab', 'kontur', 'vhod', 'okna', 'komnatnost']      # проверки настоящего правила
+    assert all(p['ok'] for p in blk['proverki'][1:]) and V.schetchik(fx.runs_base)['zamenen'] == 1
+
+
+@pytest.mark.parametrize('what,part', [('no_entrance', 'vhod'), ('area', 'ploshchadi')])
+def test_real_zamena_refuses_a_bad_new_plan_and_everything_comes_back(tmp_path, monkeypatch, what, part):
+    real_zamena(monkeypatch)
+    fx = real_fx(tmp_path, new_area=(12.0, 4.0) if what == 'area' else (12.0, 8.0), vhod=what != 'no_entrance')
+    before = fx.state()
+    res = fx.go(mera_fn=mera_b3(fx))
+    blk = res['etazhi']['vtorojProhod']
+    assert blk['itog'] == 'ostavlen' and blk['pochemu'].startswith('не заменён') and part in blk['pochemu'] and res['marker'] == 'old' and fx.state() == before
+    assert V.schetchik(fx.runs_base)['ostavlen'] == 1 and V.schetchik(fx.runs_base)[V.SBOJ_UPALO] == 0      # решение правила, не сбой
+
+
+def test_real_zamena_refuses_the_foreign_measure_format_and_a_good_old_plan(monkeypatch):
+    real_zamena(monkeypatch)
+    star, nov = kvartira_r4(OLD_NAME), kvartira_r4(NEW_NAME)
+    fit = {'scale_px_per_unit_cm': 1.0, 'shift_px': [10.0, 10.0], 'rot_deg': 0.0, 'rot_center_cm': None, 'flipy': False}
+    mk = lambda plan, oc, **k: dict({'plan': plan, 'ocenka': oc, 'fit': fit, 'celostnost': [], 'klassy': {w: 'на линии' for w in 'abcdp'}, 'kind': 'floor_plan'}, **k)   # noqa: E731
+    ok, pochemu, pr = V.pravilo_zameny(mk(star, ocenka_b3(False, 'не легло')), mk(nov, ocenka_b3(True, 'легло')), ON, '')
+    assert ok is True and pochemu.startswith('заменён')
+    ok, pochemu, pr = V.pravilo_zameny(mk(star, {'horoshij': False, 'status': 'не легло', 'na_linii': 0.3}), mk(nov, ocenka_b3(True, 'легло')), ON, '')       # оценка T-27 до совета 260
+    assert ok is False and pochemu == 'не заменён: нет оценки В3' and pr[0]['kod'] == 'mera'
+    ok, pochemu, pr = V.pravilo_zameny(mk(star, ocenka_b3(True, 'легло')), mk(nov, ocenka_b3(True, 'легло')), ON, '')
+    assert ok is False and 'уже хороший' in pochemu
+    ok, pochemu, pr = V.pravilo_zameny(mk(star, ocenka_b3(False, 'не легло'), kind='render_3d'), mk(nov, ocenka_b3(True, 'легло')), ON, '')
+    assert ok is False and '3D' in pochemu
+
+
+def test_real_zamena_listing_rooms_come_from_the_text(monkeypatch):
+    real_zamena(monkeypatch)
+    star, nov = kvartira_r4(OLD_NAME), kvartira_r4(NEW_NAME)
+    mk = lambda plan, oc: {'plan': plan, 'ocenka': oc, 'fit': {'scale_px_per_unit_cm': 1.0, 'shift_px': [10.0, 10.0], 'rot_deg': 0.0, 'rot_center_cm': None, 'flipy': False}, 'celostnost': [], 'klassy': {w: 'на линии' for w in 'abcdp'}, 'kind': 'floor_plan'}   # noqa: E731
+    ok, pochemu, pr = V.pravilo_zameny(mk(star, ocenka_b3(False, 'не легло')), mk(nov, ocenka_b3(True, 'легло')), ON, '5-комн. квартира')
+    assert pr[-1]['kod'] == 'komnatnost' and isinstance(ok, bool)                       # текст объявления доходит до правила (имена комнат «1», «2» не читаются — «нет данных», не провал)
+
+
+def test_real_module_missing_means_not_replaced(tmp_path, monkeypatch):
+    fx = real_fx(tmp_path)
+    monkeypatch.setitem(sys.modules, 'zamena', None)                                    # модуля нет
+    res = fx.go(mera_fn=mera_b3(fx))
+    blk = res['etazhi']['vtorojProhod']
+    assert blk['itog'] == 'ostavlen' and blk['pochemu'].startswith('не заменён') and V.SBOJ_NET_MODULYA in [p['kod'] for p in blk['proverki']] and res['marker'] == 'old'
+
+
+def test_mera_v3_output_is_accepted_by_the_real_reshit_gate(fx, monkeypatch):
+    """`mera_v3` поверх НАСТОЯЩЕГО `zamena.ocenit` на пустом листе: оценка проходит `zamena.ocenka_v3_ok` (метка В3, булев horoshij, целые числа стен, вид листа) — иначе reshit отказал бы всегда."""
+    Z = real_zamena(monkeypatch)
+    plan = kvartira_r4(OLD_NAME)
+    pp = fx.opus / 'plan-kv.json'
+    pp.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
+    fp = fx.opus / 'fit-kv.json'
+    fp.write_text(json.dumps({'scale_px_per_unit_cm': 1.0, 'shift_px': [10.0, 10.0], 'rot_deg': 0.0, 'rot_center_cm': None, 'flipy': False}), encoding='utf-8')
+    m = V.mera_v3(pp, fx.sheet, fp, OV_PART, fx.opus / 'overlay' / 'walls.csv', 'floor_plan')
+    assert Z.ocenka_v3_ok(m['ocenka']) is True and m['ocenka']['status'] == 'частично' and m['klassy'] == {}
 
 
 # ── когда НЕ трогаем ──────────────────────────────────────────────────────────────────────────────────────────────

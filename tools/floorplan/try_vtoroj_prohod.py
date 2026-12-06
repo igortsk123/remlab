@@ -135,7 +135,7 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
     oc = dict(Z.ocenit(plan, g, fit, m['status'], klassy, kind))
     if not isinstance(oc.get('horoshij'), bool):
         raise ValueError('мерка В3: нет булева horoshij в ответе')
-    return {'ocenka': {**oc, **m}, 'klassy': klassy}
+    return {'ocenka': {**m, **oc}, 'klassy': klassy}                    # ответ `zamena.ocenit` главнее: свои status/na_linii он уже посчитал (m — запасные, для записи)
 
 
 
