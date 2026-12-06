@@ -218,14 +218,15 @@ def fx(tmp_path):
 
 # ── правила и выключатель ─────────────────────────────────────────────────────────────────────────────────────────
 
-def test_repo_rules_file_is_off_and_has_files():
+def test_repo_rules_file_is_on_and_has_files():
     r = V.rules()
-    assert r['enabled'] is False and V.vklyucheno(r) is False
+    assert V.DEFAULTS['enabled'] is False                                          # в коде умолчание ВЫКЛ: нет файла правил — шаг молчит
+    assert r['enabled'] is True and V.vklyucheno(r) is True                         # в репо ВКЛ: директор router 06.12, владелец TG 3596 (ADR-0536); откат — false
     for f in [r['osnova']] + r['zadanie']:
         assert (ROOT / f).is_file(), f
     assert r['model'] and r['effort'] and r['pole_dolya'] == 0.4 and r['ves_list_statusy'] == ['не легло']
     assert 'na_linii_min' not in r and 'na_linii_min' not in V.DEFAULTS            # своей мерки «на линии ≥ 0,8» нет: хороший — по В3 (zamena.ocenit); порогов правила замены тут нет — они в etazhi/zamena.json
-    assert r['podtyazhka_novogo'] is False and 'podtyazhka_posle' not in r      # точка подтяжки НОВОГО плана (T-30, до мерки и решения) выключена
+    assert r['podtyazhka_novogo'] is True and 'podtyazhka_posle' not in r       # точка подтяжки НОВОГО плана (T-30, до мерки и решения) ВКЛ с 06.12 (ADR-0536)
 
 
 def test_rules_coerce_bad_types_and_pass_foreign_keys(tmp_path):

@@ -159,9 +159,9 @@ def test_klyuch_vkl_daet_funkciyu():
     assert list(kw) == ['podtyazhka_fn'] and callable(kw['podtyazhka_fn'])
 
 
-def test_umolchanie_klyucha_vykl_v_pravilah_repo():
-    assert TV.V.DEFAULTS['podtyazhka_novogo'] is False
-    assert json.loads((HERE / '..' / '..' / 'tools' / 'scout' / 'rules' / 'try-vtoroj-prohod.json').read_text(encoding='utf-8'))['vtoroj_prohod']['podtyazhka_novogo'] is False
+def test_umolchanie_klyucha_vykl_v_kode_vkl_v_pravilah_repo():
+    assert TV.V.DEFAULTS['podtyazhka_novogo'] is False                                     # в коде умолчание ВЫКЛ
+    assert json.loads((HERE / '..' / '..' / 'tools' / 'scout' / 'rules' / 'try-vtoroj-prohod.json').read_text(encoding='utf-8'))['vtoroj_prohod']['podtyazhka_novogo'] is True  # в репо ВКЛ с 06.12 (ADR-0536)
 
 
 def test_klyuch_vykl_shag_vtorogo_prohoda_pobajtno_kak_bylo(tmp_path, monkeypatch):
