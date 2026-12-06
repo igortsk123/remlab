@@ -528,11 +528,30 @@ def _snyat_start(gde: str) -> dict | None:
         return None
 
 
-def start_zadaniya(gde: str = 'try_etazhi.run_job') -> None:
-    """ХУК СТАРТА ЗАДАНИЯ (T-20261206-19 ч.2, В): `try_etazhi.run_job` зовёт первой строкой — SHA кода, «грязная», хеш незакоммиченного и хеш правил снимаются при СТАРТЕ процесса задания, до чтения агентом
-    и ранних шагов (раньше — в начале `step`, уже после них). Каждое задание — свой снимок (повторный вызов в том же процессе перекрывает прежний). Не бросает."""
+START_FAJL = 'pasport-start.json'                              # `<workdir>/pasport-start.json` — снимок старта задания, общий для его фаз (процессов)
+
+
+def start_zadaniya(gde: str = 'try_etazhi.run_job', workdir=None, phase: str | None = None) -> None:
+    """ХУК СТАРТА ЗАДАНИЯ (T-20261206-19 ч.2, В): `try_etazhi.run_job` зовёт первой строкой — SHA кода, «грязная», хеш незакоммиченного и хеш правил снимаются при СТАРТЕ задания, до чтения агентом
+    и ранних шагов (раньше — в начале `step`, уже после них). Задание идёт несколькими процессами (фазы `all`/`komnaty` → `build`, между ними — агент): снимок первой фазы кладётся в
+    `<workdir>/pasport-start.json`, фаза `build` берёт ЕГО, а не снимает заново — «старт» остаётся стартом задания, а не стартом последнего процесса. Любая другая фаза — новое задание, снимок свой.
+    Повтор в том же процессе перекрывает прежний. Не бросает."""
     global _START_ZADANIYA
+    gde = f'{gde}:{phase or "all"}'
+    fajl = Path(workdir) / START_FAJL if workdir else None
+    if fajl is not None and phase == 'build':
+        with contextlib.suppress(OSError, ValueError):
+            s = load(fajl)
+            if isinstance(s, dict) and s.get('kod') and s.get('pravila'):
+                _START_ZADANIYA = s
+                return
     _START_ZADANIYA = _snyat_start(gde)
+    if fajl is not None and _START_ZADANIYA is not None:
+        with contextlib.suppress(OSError, TypeError, ValueError):
+            fajl.parent.mkdir(parents=True, exist_ok=True)
+            tmp = fajl.with_name(f'.{START_FAJL}.{os.getpid()}.tmp')
+            tmp.write_text(json.dumps(_START_ZADANIYA, ensure_ascii=False, indent=2, sort_keys=True), encoding='utf-8')
+            os.replace(tmp, fajl)
 
 
 def step(ctx) -> str | None:

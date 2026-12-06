@@ -584,11 +584,11 @@ def test_start_zadaniya_snapshot_is_used_by_step_and_not_retaken(tmp_path, monke
     monkeypatch.setattr(tp, '_START_ZADANIYA', None)
     tp.start_zadaniya('try_etazhi.run_job')                                                                            # то, что делает хук в начале run_job
     snyato = tp._START_ZADANIYA
-    assert snyato is not None and snyato['gde'] == 'try_etazhi.run_job'
+    assert snyato is not None and snyato['gde'] == 'try_etazhi.run_job:all'
     monkeypatch.setattr(pz, 'snyat_start', lambda *a, **k: (_ for _ in ()).throw(AssertionError('step не должен снимать старт заново')))
     assert tp.step(ctx) is None
     d = json.loads((opus / pz.PASPORT).read_text(encoding='utf-8'))
-    assert d['start'] == {'kogda': snyato['kogda'], 'gde': 'try_etazhi.run_job'} and d['ustanovka_put'] == 'obmen'
+    assert d['start'] == {'kogda': snyato['kogda'], 'gde': 'try_etazhi.run_job:all'} and d['ustanovka_put'] == 'obmen'
 
 
 # ── Г: хеш правил — все json, которые открывает код /try ─────────────────────────────────────────────────────────
@@ -646,3 +646,29 @@ def test_guard_ignores_a_json_the_code_never_mentions_and_flags_a_stale_exclusio
     assert pz.ne_pokryto(repo) == []
     monkeypatch.setattr(pz, 'ISKLYUCHENIYA', {'tools/net/takogo.json': 'причина'})
     assert pz.ne_pokryto(repo) == ['исключение: tools/net/takogo.json']                                                # исключение на несуществующий файл — мусор в списке
+
+
+def test_start_is_one_per_job_build_phase_reuses_the_snapshot_of_the_first_phase(tmp_path, monkeypatch):
+    """Задание идёт несколькими процессами (komnaty → агент → build): старт — стартом ЗАДАНИЯ. Фаза build берёт снимок первой фазы из `<workdir>/pasport-start.json`, а не снимает заново;
+    фаза all/komnaty (новое задание в той же папке) — снимок заново."""
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)
+    wd = tmp_path / 'wd'
+    chet = {'n': 0}
+
+    def snyat(repo=None, gde='start'):
+        chet['n'] += 1
+        return {'kogda': f'T{chet["n"]}', 'gde': gde, 'kod': {'sha': f'sha{chet["n"]}'}, 'pravila': {'hesh': 'h'}, 'oshibki': []}
+    monkeypatch.setattr(pz, 'snyat_start', snyat)
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty')
+    pervyj = tp._START_ZADANIYA
+    assert pervyj['kogda'] == 'T1' and pervyj['gde'] == 'try_etazhi.run_job:komnaty' and (wd / tp.START_FAJL).is_file()
+    monkeypatch.setattr(tp, '_START_ZADANIYA', None)                                                                    # новый процесс (build): память пуста
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build')
+    assert tp._START_ZADANIYA == pervyj and chet['n'] == 1                                                              # взят снимок первой фазы, новый не снимался
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'komnaty')                                                              # новое задание в той же папке — снимок заново
+    assert tp._START_ZADANIYA['kogda'] == 'T2'
+    tp.start_zadaniya('try_etazhi.run_job', tmp_path / 'drugaya', 'build')                                              # build без файла первой фазы — снимает сам (не падает)
+    assert tp._START_ZADANIYA['kogda'] == 'T3' and tp._START_ZADANIYA['gde'] == 'try_etazhi.run_job:build'
+    (wd / tp.START_FAJL).write_text('не json', encoding='utf-8')                                                        # файл испорчен — снимаем заново, не падаем
+    tp.start_zadaniya('try_etazhi.run_job', wd, 'build')
+    assert tp._START_ZADANIYA['kogda'] == 'T4'
