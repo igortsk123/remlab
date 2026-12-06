@@ -828,12 +828,15 @@ def _pechat_komplekta(ctx, opus) -> dict:
     return out
 
 
+PASPORT_FAJL = 'pasport.json'                                    # паспорт задания (T-19): в печать комплекта НЕ входит — общий установщик дописывает в него `ustanovki` при каждой записи (и при самом откате), это не порча результата
+
+
 def _pechat_papki(p: Path, bez_vtorogo_prohoda: bool) -> dict:
-    """{относительный путь: sha256} по файлам папки `p` (для `<opus>` — без папки второго прохода)."""
+    """{относительный путь: sha256} по файлам папки `p` (для `<opus>` — без папки второго прохода и без паспорта). Известное ограничение: паспорт откатом не возвращается и не сверяется — историю `ustanovki` ведёт установщик (T-19)."""
     d: dict = {}
     for f in sorted(p.rglob('*')):
         rel = f.relative_to(p)
-        if f.is_file() and not (bez_vtorogo_prohoda and rel.parts[0] == DIR):
+        if f.is_file() and not (bez_vtorogo_prohoda and (rel.parts[0] == DIR or rel.as_posix() == PASPORT_FAJL)):
             d[rel.as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
     return d
 

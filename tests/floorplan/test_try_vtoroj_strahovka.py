@@ -33,7 +33,7 @@ def derevo(fx):
         if papka and p.is_dir():
             for f in sorted(p.rglob('*')):
                 rel = f.relative_to(p)
-                if f.is_file() and not (imya == 'opus' and rel.parts[0] == V.DIR):
+                if f.is_file() and not (imya == 'opus' and (rel.parts[0] == V.DIR or rel.as_posix() == V.PASPORT_FAJL)):
                     d[f'{imya}/{rel.as_posix()}'] = f.read_bytes()
         elif not papka and p.is_file():
             d[imya] = p.read_bytes()
@@ -248,6 +248,32 @@ def test_strahovka_obryv_posredine_otkata_ne_ostavlyaet_smes(tmp_path):
             smesi.append(k)
     assert not smesi, f'обрыв на действиях {smesi} из {n} оставляет смесь сырого и подтянутого комплекта без метки'
     assert 0 < okno < n                                                                    # окно с меткой есть, но оно не весь откат: до обмена и после конца комплект целый
+
+
+def test_strahovka_otkat_s_nastoyashchim_pasportom_pokazyvaet_syroj(tmp_path, monkeypatch):
+    """Стык с паспортом T-19 ч.4 (Astra otvet-11): общий установщик ДОПИСЫВАЕТ в `pasport.json` строку `ustanovki` (откат — тоже установка). Печать комплекта по паспорту раньше давала ложное несовпадение:
+    правильный откат считался порчей и покупатель получал первый план вместо хорошего сырого нового. С настоящим паспортом (`etazhi/pasport_zadaniya.py`): показан СЫРОЙ, файлы комплекта — как были,
+    история `ustanovki` не потеряна (прежние строки на месте, добавлена строка самого отката)."""
+    import try_polnyj as TP
+    f = Fx(tmp_path, runs=True)
+    pz, bylo = TP._pasport(), {}
+    peresobrat_f = f.peresobrat()
+
+    def peresobrat():                                                                   # паспорт кладём туда же, где он будет лежать к снимку сырого комплекта (второй install без `start` паспорт убирает — отдельная находка в отчёте)
+        out = peresobrat_f()
+        pz.zapisat(f.opus, repo=ROOT, start=pz.snyat_start(ROOT), ustanovka_put='obmen')
+        assert pz.dopisat_ustanovku(f.opus, 'install.install', 'obmen') and pz.dopisat_ustanovku(f.opus, 'try_etazhi._ustanovit_zamer', 'obmen')
+        bylo.update(json.loads((f.opus / V.PASPORT_FAJL).read_text(encoding='utf-8')))
+        return out
+    reshit_po_imeni(monkeypatch, True, False)
+    moment = {}
+    res = f.go(r=ON_STRAH, podtyazhka_fn=podtyazhka(f, moment), peresobrat=peresobrat)
+    sv = f.itog()['strahovka']
+    assert sv['pokazano'] == 'syroj' and 'plan_sha' in sv, sv                         # не «после отката комплект не совпал со снимком»
+    assert res['marker'] == 'new' and derevo(f) == moment['do']
+    teper = json.loads((f.opus / V.PASPORT_FAJL).read_text(encoding='utf-8'))
+    assert teper['ustanovki'][:len(bylo['ustanovki'])] == bylo['ustanovki'] and len(teper['ustanovki']) == len(bylo['ustanovki']) + 1     # история цела + строка самого отката
+    assert teper['ustanovki'][-1]['kto'] == 'try_vtoroj_prohod._komplekt_vernut' and teper['zachet'] == pz.zachet(teper)
 
 
 KAZAN = ROOT / 'tests' / 'floorplan' / 'fixtures' / 'strahovka_kazan_7723203.json'
