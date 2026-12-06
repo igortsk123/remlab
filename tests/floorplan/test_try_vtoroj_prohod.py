@@ -877,6 +877,38 @@ def test_run_job_on_calls_hook_with_verify_stage_and_working_rebuild(tmp_path, m
     assert res['marker'] == 'from-hook' and (wd / 'stage').read_text() == 'export' and not (wd / 'error.json').exists()
 
 
+@pytest.mark.parametrize('beda', ['neverniy_tip', 'neizvestnyj_klyuch', 'bityj_json'])
+def test_run_job_s_bitymi_nastrojkami_ne_molchit_prichina_v_rezultate_i_zhurnale_model_ne_zvana(tmp_path, monkeypatch, capsys, beda):
+    """Astra (блокер): ошибка в НАСТОЯЩЕМ try-vtoroj-prohod.json, цепочка — `run_job()` целиком (не `step()` напрямую): второй проход не применён, но причина с именем ключа — в result.json (`etazhi.vtorojProhod`),
+    в счётчике результатов и в журнале задания; модель (агент второго прохода) не зовётся; стадии и сборка как при выкл."""
+    import try_etazhi as te
+    real = json.loads(V.RULES_PATH.read_text(encoding='utf-8'))
+    bad = tmp_path / 'try-vtoroj-prohod.json'
+    if beda == 'bityj_json':
+        bad.write_text('{"vtoroj_prohod": {"enabled": true,', encoding='utf-8')
+    else:
+        blk = dict(real['vtoroj_prohod'], enabled=True)
+        if beda == 'neverniy_tip':
+            blk['max_v_sutki'] = 'много'
+        else:
+            blk['kakoj_to_novyj_klyuch'] = 1
+        bad.write_text(json.dumps(dict(real, vtoroj_prohod=blk), ensure_ascii=False), encoding='utf-8')
+    rules = V.rules(bad)
+    assert V.OSHIBKI in rules and not V.vklyucheno(rules)                                  # настоящий загрузчик: ошибка, второй проход «выключен» — ровно то, что раньше глушило шаг
+    called = []
+    a, chain, wd = _chain_run(tmp_path, monkeypatch, {'vtoroj_rules': rules, 'vtoroj_zapusk': lambda *x, **k: called.append(1)})
+    assert te.run_job(a, chain) == 0 and called == []
+    res = json.loads((wd / 'result.json').read_text(encoding='utf-8'))
+    blk = res['etazhi'][V.RES_KEY]
+    assert blk['byl'] is False and blk['itog'] == 'nastroiki_oshibka' and 'ошибка настроек' in blk['pochemu'] and (wd / 'stage').read_text() == 'export'
+    if beda == 'neverniy_tip':
+        assert 'max_v_sutki' in blk['pochemu']
+    elif beda == 'neizvestnyj_klyuch':
+        assert 'kakoj_to_novyj_klyuch' in blk['pochemu']
+    zhurnal = capsys.readouterr().out
+    assert 'второй проход не применён' in zhurnal and 'ошибка настроек' in zhurnal
+
+
 # ── В3 первого плана — по состоянию итога (T-20261206-18, Д2; загрузчик r1 `etazhi/sostoyanie.py`) ───────────────────────────
 
 KAZAN_FIX = Path(__file__).resolve().parent / 'fixtures' / 'sostoyanie_kazan14137580' / 'opus'
