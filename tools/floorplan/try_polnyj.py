@@ -308,8 +308,15 @@ def _put_table_verdict(run: Path, verdict: str) -> bool:
     return True
 
 
-def install(opus: Path, run: Path, src: str = 'polnyj') -> dict:
+def install(opus: Path, run: Path, src: str = 'polnyj', *, start: dict | None = None, snap: dict | None = None, sheet=None, repo: Path | None = None) -> dict:
     """Результат полного пути (`<opus>/polnyj/*`) — на места раннера, откуда читает `collect`; то, что было, — в `<opus>/put-agent/`. → itog.
+    ЗАМОК (T-20261206-19 ч.2, А): на ВЕСЬ `install()` — `fcntl.flock` на `<opus>.lock`. Два установщика на один `opus` (повтор задания, пока жив старый процесс) идут по очереди: второй ждёт первого,
+    поэтому `_podobrat_ostatki` (он убирает ВСЕ `<opus>.ustanovka-*`) никогда не трогает папку живого установщика — под замком других живых нет. Замок снимает ядро при смерти процесса.
+    ПАСПОРТ (Б): `start` (снимок со старта задания) — паспорт `pasport.json` собирается и кладётся в КОПИЮ до обмена; прежний паспорт из копии уходит всегда. Новый итог и его паспорт встают на место одним
+    обменом: чужого паспорта у нового итога не бывает ни в какой момент (в т.ч. при обрыве сразу после обмена). `start` не передан — паспорта в итоге НЕТ (прежний не оставляется). В паспорте
+    `ustanovka_put`: `obmen` — обмен папок, `zapasnoj` — две переименования (см. ниже; такое задание в зачёт не идёт).
+    ЧИТАТЕЛЬ, ДЕРЖАЩИЙ ПУТЬ ВНУТРИ СТАРОГО `opus` (открытый файл — не страшно, а вот `os.chdir`/долгий обход каталога/относительные пути из старой папки), ПОСЛЕ ОБМЕНА теряет файлы: старая папка уходит в
+    `<opus>.ustanovka-<pid>` и удаляется (`rmtree`). Для коротких чтений (открыл и прочитал файл) приемлемо; долго живущим читателям путь надо собирать заново от `opus` на каждое чтение.
     `src` — другая папка результата (проверяльщик GPT: `proverka-gpt/polnyj`); `put-agent/` при этом не перетирается (там уже то, что было до полного пути).
 
     АТОМАРНО (T-20261206-19, Astra otvet-2): весь прежний итог копируется в соседнюю папку `<opus>.ustanovka-<pid>`, установка (прежняя логика: копия прежнего в put-agent,
@@ -320,25 +327,81 @@ def install(opus: Path, run: Path, src: str = 'polnyj') -> dict:
     читатель в это окно не найдёт папку. Восстановление — при СЛЕДУЮЩЕМ `install()` (он первым делом возвращает прежний итог, потом ставит новый). Обмен есть на ext4 pakardev (проверено ядром 7.0, ctypes `renameat2`).
     Ярлык листа в `<run>/table.tsv` — отдельный файл вне opus, меняется после обмена одним `os.replace` и повторяется при следующей установке (повтор безвреден)."""
     opus, run = Path(opus), Path(run)
-    _podobrat_ostatki(opus)                                    # СНАЧАЛА восстановление: после обрыва запасного пути `opus` может отсутствовать, а читать `itog` из него (Astra otvet-9)
-    itog = load(opus / src / ITOG)
-    stage = opus.with_name(f'{opus.name}{USTANOVKA}{os.getpid()}')
-    try:
-        _kontrol('nachalo')
-        shutil.copytree(opus, stage, symlinks=True)
-        _kontrol('kopiya')
-        _ustanovit_v_papke(stage, src)
-        _kontrol('ustanovleno-v-kopii')
-        _zamenit_papku(opus, stage)
-        _kontrol('posle-obmena')
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)                # до обмена — недособранная новая, после — прежняя
-    _put_table_verdict(run, itog['verdict'])
+    with _zamok(opus):
+        _podobrat_ostatki(opus)                                # СНАЧАЛА восстановление: после обрыва запасного пути `opus` может отсутствовать, а читать `itog` из него (Astra otvet-9)
+        itog = load(opus / src / ITOG)
+        stage = opus.with_name(f'{opus.name}{USTANOVKA}{os.getpid()}')
+        try:
+            _kontrol('nachalo')
+            shutil.copytree(opus, stage, symlinks=True)
+            _kontrol('kopiya')
+            _ustanovit_v_papke(stage, src)
+            _kontrol('ustanovleno-v-kopii')
+            put = 'obmen' if _obmen_umeet(opus) else 'zapasnoj'
+            _pasport_v_kopiyu(stage, put, start, snap, sheet, repo)
+            _kontrol('pasport-v-kopii')
+            fakt = _zamenit_papku(opus, stage)
+            _kontrol('posle-obmena')
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)            # до обмена — недособранная новая, после — прежняя
+        if start is not None and fakt != put:                   # проба обмена сказала одно, а вышло другое — паспорт нового итога поправить на факт
+            _pasport().ispravit_put(opus, fakt)
+        _put_table_verdict(run, itog['verdict'])
     return itog
 
 
 USTANOVKA = '.ustanovka-'                                      # `<opus>.ustanovka-<pid>` — временная папка рядом с opus (та же файловая система)
 PREZHNYJ = '.prezhnij'                                         # `<opus>.prezhnij` — запасной путь без обмена: прежний итог на время двух переименований
+PROBA = '.proba-'                                              # `<opus>.proba-<pid>-a|b` — две пустые папки для пробы обмена
+ZAMOK_ZHDAT_S = 900.0                                          # сколько ждать чужую установку; дольше — TimeoutError (установка идёт секунды, зависший процесс — аварийный случай)
+
+
+@contextlib.contextmanager
+def _zamok(opus: Path):
+    """Исключающий `fcntl.flock` на `<opus>.lock` (файл-замок лежит рядом с `opus`, не внутри — обмен папок его не трогает). Ждёт чужого установщика опросом (LOCK_NB), не вечно."""
+    import fcntl
+    path = opus.with_name(f'{opus.name}.lock')
+    with open(path, 'a+') as f:
+        t0 = time.time()
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() - t0 > ZAMOK_ZHDAT_S:
+                    raise TimeoutError(f'install: замок {path.name} занят чужой установкой дольше {ZAMOK_ZHDAT_S:g} с') from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def _obmen_umeet(opus: Path) -> bool:
+    """Умеет ли файловая система `opus` обмен (проба на двух пустых папках рядом) — чтобы записать в паспорт копии верный `ustanovka_put` ДО обмена."""
+    a, b = (opus.with_name(f'{opus.name}{PROBA}{os.getpid()}-{k}') for k in 'ab')
+    try:
+        a.mkdir()
+        b.mkdir()
+        _obmen(a, b)
+        return True
+    except OSError:
+        return False
+    finally:
+        for d in (a, b):
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def _pasport_v_kopiyu(stage: Path, put: str, start, snap, sheet, repo) -> None:
+    """Паспорт — в КОПИЮ до обмена (прежний уходит из неё всегда). Сбой сборки паспорта задание не ломает: паспорта нет, строка в журнал."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(stage / 'pasport.json')
+    if start is None:
+        return
+    try:
+        _pasport().zapisat(stage, snap=snap, sheet=sheet, repo=repo, start=start, ustanovka_put=put)
+    except Exception as e:  # noqa: BLE001
+        print(f'[try_polnyj] паспорт задания не записан: {type(e).__name__}: {e}', flush=True)
 RENAME_EXCHANGE = 2
 _kontrol_hook = None                                           # только тесты: вызывается с именем шага — там можно оборвать установку (исключением или os._exit)
 
@@ -360,12 +423,12 @@ def _obmen(a: Path, b: Path) -> None:
         raise OSError(e, os.strerror(e))
 
 
-def _zamenit_papku(opus: Path, stage: Path) -> None:
+def _zamenit_papku(opus: Path, stage: Path) -> str:
     """`stage` (готовый новый итог) становится `opus`. Обмен — одним вызовом; нет обмена — прежний уходит в `<opus>.prezhnij`, новый встаёт на место, прежний убирается
-    (единственное окно — между двумя переименованиями; оборванное поднимает `_podobrat_ostatki`: прежний возвращается)."""
+    (единственное окно — между двумя переименованиями; оборванное поднимает `_podobrat_ostatki`: прежний возвращается). → `obmen` | `zapasnoj` (каким путём встало)."""
     try:
         _obmen(opus, stage)
-        return
+        return 'obmen'
     except OSError as e:
         if e.errno not in (22, 38, 95):                         # EINVAL, ENOSYS, EOPNOTSUPP — не умеет; всё прочее (права, нет папки) — настоящая ошибка
             raise
@@ -374,6 +437,7 @@ def _zamenit_papku(opus: Path, stage: Path) -> None:
     _kontrol('mezhdu-pereimenovaniyami')
     os.replace(stage, opus)
     shutil.rmtree(old, ignore_errors=True)
+    return 'zapasnoj'
 
 
 def _ustanovit_v_papke(opus: Path, src: str) -> None:
@@ -400,14 +464,15 @@ def _ustanovit_v_papke(opus: Path, src: str) -> None:
 
 def _podobrat_ostatki(opus: Path) -> None:
     """Следы оборванной установки. Запасной путь: нет `opus`, а `<opus>.prezhnij` есть — вернуть прежний; есть оба — установка дошла, прежний убрать.
-    Временные `<opus>.ustanovka-*` (недособранная новая или прежняя после обмена) — убрать: `opus` всегда целый."""
+    Временные `<opus>.ustanovka-*` (недособранная новая или прежняя после обмена) и `<opus>.proba-*` — убрать: `opus` всегда целый. ТОЛЬКО под замком `install()` (`_zamok`): живого другого
+    установщика, чью папку это снесло бы, под замком нет (тест двух процессов)."""
     old = opus.with_name(f'{opus.name}{PREZHNYJ}')
     if old.exists():
         if opus.exists():
             shutil.rmtree(old, ignore_errors=True)
         else:
             os.replace(old, opus)
-    for d in opus.parent.glob(f'{opus.name}{USTANOVKA}*'):
+    for d in (*opus.parent.glob(f'{opus.name}{USTANOVKA}*'), *opus.parent.glob(f'{opus.name}{PROBA}*')):
         shutil.rmtree(d, ignore_errors=True)
 
 
@@ -443,31 +508,48 @@ def schitat(ctx, plan_path=None, out: str = 'polnyj', mesto: tuple | None = None
     return None
 
 
+_START_ZADANIYA: dict | None = None                            # снимок кода и правил со старта процесса задания (`start_zadaniya`); None — хука не было
+
+
+def _pasport():
+    """Модуль `pasport_zadaniya` (лежит в etazhi/, не пакет — путь добавляется в КОНЕЦ sys.path, одноимённые чужим модули не затеняются)."""
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    import pasport_zadaniya
+    return pasport_zadaniya
+
+
+def _snyat_start(gde: str) -> dict | None:
+    """Снимок «код/правила сейчас» для паспорта (`pasport_zadaniya.snyat_start`). etazhi/ — не пакет (нет __init__), модули зовутся по имени, как `zamena` во втором проходе. Не бросает: None + строка в журнал."""
+    try:
+        return _pasport().snyat_start(gde=gde)
+    except Exception as e:  # noqa: BLE001
+        print(f'[try_polnyj] паспорт задания: старт не снят: {type(e).__name__}: {e}', flush=True)
+        return None
+
+
+def start_zadaniya(gde: str = 'try_etazhi.run_job') -> None:
+    """ХУК СТАРТА ЗАДАНИЯ (T-20261206-19 ч.2, В): `try_etazhi.run_job` зовёт первой строкой — SHA кода, «грязная», хеш незакоммиченного и хеш правил снимаются при СТАРТЕ процесса задания, до чтения агентом
+    и ранних шагов (раньше — в начале `step`, уже после них). Каждое задание — свой снимок (повторный вызов в том же процессе перекрывает прежний). Не бросает."""
+    global _START_ZADANIYA
+    _START_ZADANIYA = _snyat_start(gde)
+
+
 def step(ctx) -> str | None:
     """Полный путь сторожа после агента (см. шапку). `ctx` — `try_etazhi.Ctx` (wd, run, plans, sid, vdir, py, slot, timeout_s, opus). Ничего не бросает:
     → None (посчитано; или ответа агента нет — считать нечего, дальше `collect` скажет причину) или строка причины отказа задания."""
     opus = Path(ctx.opus)
     if not (opus / 'plan.json').exists():
         return None
-    start = None
-    try:                                                       # T-20261206-19-fix: код и правила снимаем СЕЙЧАС, до долгого счёта (за него рабочую копию могут сдвинуть), а не при записи паспорта
-        if str(HERE / 'etazhi') not in sys.path:               # etazhi/ — не пакет (нет __init__), модули зовутся по имени, как `zamena` во втором проходе
-            sys.path.append(str(HERE / 'etazhi'))
-        import pasport_zadaniya
-        start = pasport_zadaniya.snyat_start(gde='try_polnyj.step')
-    except Exception as e:  # noqa: BLE001
-        print(f'[try_polnyj] паспорт задания: старт не снят: {type(e).__name__}: {e}', flush=True)
+    start = _START_ZADANIYA                                    # снят хуком в начале run_job (старт процесса задания); хука не было (тест, ручной запуск) — снимаем здесь и пишем `gde`
+    if start is None:
+        start = _snyat_start('try_polnyj.step')
     import try_ploshchad                                       # T-try-P4-ploshchad: площадь от человека → строка «общая N м²» для П4 (ПОСЛЕ агента — вход агента не меняется)
     pl = try_ploshchad.podgotovit(ctx)
     err = schitat(ctx)
     if err:
         return err
-    itog = install(opus, Path(ctx.run))
-    try:                                                       # T-20261206-19: паспорт задания (какой код/промпт/правила/вход) — только запись, сбой не ломает задание
-        import pasport_zadaniya
-        pasport_zadaniya.zapisat(opus, snap=getattr(ctx, 'snap', None), sheet=getattr(ctx, 'sheet', None), start=start)
-    except Exception as e:  # noqa: BLE001
-        print(f'[try_polnyj] паспорт задания не записан: {type(e).__name__}: {e}', flush=True)
+    itog = install(opus, Path(ctx.run), start=start, snap=getattr(ctx, 'snap', None), sheet=getattr(ctx, 'sheet', None))   # паспорт — внутри установки, в копию ДО обмена (T-20261206-19 ч.2, Б)
     import kadr_proverki                                      # T-20261130-kadr-masshtab: кадр проверки для глаза — по той же привязке `overlay/fit.json`, что и верное наложение
     why = kadr_proverki.zapisat(opus, Path(ctx.run), ctx.sid)
     if why:

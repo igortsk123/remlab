@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """T-20261206-19 (уборка /try, Astra otvet-1 § 1 Г): паспорт задания — «на каком коде и на каких правилах прошло это задание».
 
-`<opus>/pasport.json` пишется рядом с итогом после установки результата полного пути (`try_polnyj.step`). ТОЛЬКО ЗАПИСЬ: ни один шаг по паспорту ничего не решает.
+`<opus>/pasport.json` кладётся в КОПИЮ итога ДО обмена папок (`try_polnyj.install(..., start=…)`): новый итог и его паспорт появляются на месте одним обменом, чужого (прежнего задания)
+паспорта рядом с новым итогом не бывает ни в какой момент (T-20261206-19 ч.2, Б). ТОЛЬКО ЗАПИСЬ: ни один шаг по паспорту ничего не решает.
 Что в нём:
-  • `start`  — когда и где снят код/правила (`snyat_start`: в начале полного пути задания, не при записи); `kod_pri_zapisi` и `sdvig` — сверка при записи: сдвинули ли рабочую копию за время задания;
+  • `start`  — когда и где снят код/правила (`snyat_start`: хук в начале `try_etazhi.run_job` = старт процесса задания, `try_polnyj.start_zadaniya`; не при записи); `kod_pri_zapisi` и `sdvig` — сверка
+               при записи: сдвинули ли рабочую копию за время задания (SHA HEAD, «грязная ли», ХЕШ `git diff HEAD -- tools/` и неотслеживаемых файлов — правка незакоммиченного видна, хеш правил);
   • `kod`    — (на старте) SHA HEAD рабочей копии, из которой запущен этот код (`git rev-parse HEAD` в корне репо файла), ветка, «грязная ли» (`git status --porcelain -- tools/`:
-               есть незакоммиченные или новые файлы в `tools/`) и первые имена таких файлов; нет git/репо — поля `None` и причина в `oshibka`;
+               есть незакоммиченные или новые файлы в `tools/`), первые имена таких файлов и `diff_hesh`; нет git/репо — поля `None` и причина в `oshibki`;
   • `prompt` — снимок чтения (ZHIVOY): папка, имя, `sums_sha` (хеш SHA256SUMS снимка) и sha256 самого текста промпта `docs/PROMPT.md` снимка (его нет — `None`);
-  • `pravila` — (на старте) хеш эффективных правил — маски `PRAVILA_MASKI` (rules/*.json, etazhi/*.json вкл. zamena.json, floorplan/*.json, scout/rules/try-*.json и ещё три); что не входит — там же в комментарии;
+  • `pravila` — (на старте) хеш эффективных правил — маски `PRAVILA_MASKI`, плюс файл из `SB_RULES` (если задан) и его значение; что не входит — `ISKLYUCHENIYA` с причиной у каждого;
+               сторож `ne_pokryto` (тест) краснеет, если код /try открывает json, которого нет ни в масках, ни в исключениях;
+  • `ustanovka_put` — `obmen` (атомарный обмен папок) или `zapasnoj` (две переименования, окно без комплекта; задание не в зачёт);
   • `vhod`   — sha256 и размер входной картинки (листа задания).
 Сбор паспорта ничего не бросает: что не удалось прочитать — `None` + строка в `oshibki`; сама запись — временный файл рядом и один `os.replace`."""
 from __future__ import annotations
@@ -15,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,9 +36,26 @@ PRAVILA_MASKI = (
     'tools/scout/rules/okno-lodzhiya.json',
     'tools/scout/rules/rule-registry.json',
     'tools/scout/rules/etazhi-spalni.json',
+    'tools/floorplan/etazhi/steny/steny_ten_config.json',        # меры теней стен (steny_core)
+    'tools/floorplan/etazhi/steny/work/overlay_status_config.json',   # пороги статуса «легло/частично» — мера сайта
+    'tools/floorplan/etazhi/steny/work/ink_kraj.json',           # край чернил — мера сайта
+    'tools/floorplan/rules/opus_agent.json',                     # потолок выхода агента по усилию
+    'tools/floorplan/uluchsh/rules.json',                        # улучшатель плохого листа
+    'tools/floorplan/labels_try/kvartira-vybor.json',            # выбор квартиры листа для таблицы комнат
+    'tools/scout/salad/ocr/frozen/words_rules.json',             # правила слов OCR (ocr_stroki — читает try_etazhi)
 )
-# НЕ входит в хеш (честно): остальные tools/scout/rules/*.json (их /try не читает, кроме перечисленных), переменные окружения (`SB_RULES` подменяет storozh_rules.json),
-# числа, зашитые в код (их держит SHA кода), `ZHIVOY` и сам снимок чтения (они в `prompt`).
+# Файлы, которые код /try упоминает по имени, но в хеш правил НЕ входят — и почему (каждый — строка с причиной; сторож `ne_pokryto` берёт отсюда). Остальное — `PRAVILA_MASKI`.
+ISKLYUCHENIYA = {
+    'tools/floorplan/rules/uchetki.json': 'список учёток подписки Claude и порядок перебора — решает, КАКАЯ учётка зовёт модель, а не что она ответит; результат задания не определяет',
+    'tools/scout/rules/plan-editor.json': 'правила редактора плана на сайте (room_edits, source_preview) — это правка плана человеком, не задание /try',
+    'tools/scout/rules/salad-groups.json': 'группы нод Salad для воркера (worker.py) — где считать, а не что считать; /try считает на наших ядрах',
+    'tools/scout/rules/trial-room.json': 'пороги проёмов/комнат бенча и редактора проёмов (bench, opening_edits упоминают в комментариях) — не читаются заданием /try',
+}
+# Что в хеш НЕ входит ВООБЩЕ (честно): остальные tools/scout/rules/*.json (их /try не читает), числа, зашитые в код (их держит SHA кода и `diff_hesh`), `ZHIVOY` и сам снимок чтения
+# (они в `prompt`). Переменная `SB_RULES` (другой файл правил сторожа вместо storozh_rules.json) — В хеше: путь и sha256 файла (`pravila.okruzhenie`).
+OKRUZHENIE = ('SB_RULES',)
+# Что сторож `ne_pokryto` не смотрит: фикстуры, эталоны, стенд и тесты — их задание не открывает.
+SKAN_ISKLYUCHAET = ('/fixtures/', '/gold/', '/tests/', 'stend_v2', 'test_plan_to_result', 'tools/design/')
 PROMPT_V_SNIMKE = ('planwalk-src', 'repo', 'docs', 'PROMPT.md')
 GIT_TIMEOUT_S = 15
 IZMENENO_MAX = 20                                               # сколько имён изменённых файлов класть в паспорт
@@ -74,7 +96,26 @@ def kod(repo: Path, oshibki: list) -> dict:
         out['izmeneno'] = [ln[3:] for ln in st[:IZMENENO_MAX]]
     except Exception as e:  # noqa: BLE001
         oshibki.append(f'kod.gryaznaya: {type(e).__name__}: {e}')
+    try:
+        out['diff_hesh'] = diff_hesh(repo)
+    except Exception as e:  # noqa: BLE001
+        oshibki.append(f'kod.diff_hesh: {type(e).__name__}: {e}')
     return out
+
+
+def diff_hesh(repo: Path) -> str:
+    """Хеш НЕЗАКОММИЧЕННОГО в `tools/`: sha256 от вывода `git diff HEAD -- tools/` (правка отслеживаемых файлов, в т.ч. уже поправленных ещё раз) и от неотслеживаемых файлов
+    (имя, размер, время изменения в наносекундах): правку, внесённую во время задания, видно, даже если «грязная» была грязной и до того. Чистая рабочая копия — хеш пустого."""
+    h = hashlib.sha256()
+    h.update(_git(repo, 'diff', 'HEAD', '--', 'tools/').encode('utf-8', 'surrogateescape'))
+    h.update(b'\0untracked\0')
+    for rel in sorted(x for x in _git(repo, 'ls-files', '--others', '--exclude-standard', '--', 'tools/').split('\n') if x):
+        try:
+            st = (Path(repo) / rel).stat()
+            h.update(f'{rel}\t{st.st_size}\t{st.st_mtime_ns}\n'.encode('utf-8', 'surrogateescape'))
+        except OSError:
+            h.update(f'{rel}\t?\n'.encode('utf-8', 'surrogateescape'))
+    return h.hexdigest()
 
 
 def pravila(repo: Path, oshibki: list) -> dict:
@@ -89,10 +130,47 @@ def pravila(repo: Path, oshibki: list) -> dict:
             fajly[rel] = None
             bad = True
             oshibki.append(f'pravila.{rel}: {type(e).__name__}: {e}')
+    env = {}                                                    # переменные, подменяющие файл правил: значение и sha256 файла — в хеш (`SB_RULES` вместо storozh_rules.json)
+    for nm in OKRUZHENIE:
+        v = os.environ.get(nm)
+        if not v:
+            continue
+        try:
+            env[nm] = {'znachenie': v, 'sha256': sha_faila(v)}
+        except OSError as e:
+            env[nm] = {'znachenie': v, 'sha256': None}
+            bad = True
+            oshibki.append(f'pravila.{nm}: {type(e).__name__}: {e}')
     h = hashlib.sha256()
     for rel in sorted(fajly):
         h.update(f'{rel}\t{fajly[rel]}\n'.encode('utf-8'))
-    return {'hesh': None if bad or not fajly else h.hexdigest(), 'chislo': len(fajly), 'fajly': fajly}
+    for nm in sorted(env):
+        h.update(f'env:{nm}\t{env[nm]["znachenie"]}\t{env[nm]["sha256"]}\n'.encode('utf-8'))
+    return {'hesh': None if bad or not fajly else h.hexdigest(), 'chislo': len(fajly), 'fajly': fajly, 'okruzhenie': env}
+
+
+def ne_pokryto(repo: Path | None = None) -> list:
+    """СТОРОЖ хеша правил: json-файлы репо (`tools/`, кроме фикстур/эталонов/стенда/тестов), чьё имя упоминает код /try (`tools/floorplan/**/*.py`, кроме тестов), но которых нет ни в `PRAVILA_MASKI`
+    (фактически вошли в хеш), ни в `ISKLYUCHENIYA` с причиной. → список относительных путей (пусто — всё учтено). Имя в комментарии тоже считается: лишнее лечится строкой в `ISKLYUCHENIYA` — молчаливо
+    потерянный файл правил хуже лишней строки. Исключение без причины или с файлом, которого нет в репо, — тоже в списке (метка `исключение: …`)."""
+    repo = Path(repo or REPO)
+    ls = _git(repo, 'ls-files', '-z', '--', 'tools').split('\0')
+    tracked = [t for t in ls if t]
+    jsons = [t for t in tracked if t.endswith('.json') and not any(x in t for x in SKAN_ISKLYUCHAET)]
+    kod = [c for c in tracked if c.startswith('tools/floorplan/') and c.endswith('.py') and not any(x in c for x in SKAN_ISKLYUCHAET) and not Path(c).name.startswith('test_')]
+    tekst = {c: (repo / c).read_text(encoding='utf-8', errors='replace') for c in kod}
+    v_hesh = {p.relative_to(repo).as_posix() for maska in PRAVILA_MASKI for p in repo.glob(maska) if p.is_file()}
+    out = []
+    for rel in jsons:
+        if rel in v_hesh:
+            continue
+        pat = re.compile(r'(?<![\w-])' + re.escape(Path(rel).name) + r'(?![\w])')
+        if any(pat.search(t) for t in tekst.values()) and not ISKLYUCHENIYA.get(rel):
+            out.append(rel)
+    for rel, prichina in ISKLYUCHENIYA.items():
+        if rel not in tracked or not str(prichina).strip():
+            out.append(f'исключение: {rel}')
+    return sorted(out)
 
 
 def prompt(snap: dict | None, oshibki: list) -> dict:
@@ -133,8 +211,9 @@ def snyat_start(repo: Path | None = None, gde: str = 'start') -> dict:
     return {'kogda': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'gde': gde, 'kod': kod(repo, oshibki), 'pravila': pravila(repo, oshibki), 'oshibki': oshibki}
 
 
-def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None) -> dict:
-    """`start` — снимок со старта (`snyat_start`): код и правила берутся из него, а при записи только сверяются (`kod_pri_zapisi`, `sdvig`). Не передан — снимаем сейчас и пишем `start.gde='pri-zapisi'`."""
+def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None, ustanovka_put: str | None = None) -> dict:
+    """`start` — снимок со старта (`snyat_start`): код и правила берутся из него, а при записи только сверяются (`kod_pri_zapisi`, `sdvig`). Не передан — снимаем сейчас и пишем `start.gde='pri-zapisi'`.
+    `ustanovka_put` — `obmen` | `zapasnoj` | None (установку не делали: паспорт записан отдельно)."""
     repo = Path(repo or REPO)
     oshibki: list = []
     if start is None:
@@ -149,18 +228,41 @@ def sobrat(snap: dict | None = None, sheet=None, repo: Path | None = None, start
         'kod': start['kod'],
         'prompt': prompt(snap, oshibki),
         'pravila': start['pravila'],
-        'kod_pri_zapisi': {'sha': sejchas.get('sha'), 'gryaznaya': sejchas.get('gryaznaya')},
-        'sdvig': (sejchas.get('sha') != start['kod'].get('sha') or sejchas.get('gryaznaya') != start['kod'].get('gryaznaya') or pr_sejchas.get('hesh') != start['pravila'].get('hesh')),
+        'kod_pri_zapisi': {'sha': sejchas.get('sha'), 'gryaznaya': sejchas.get('gryaznaya'), 'diff_hesh': sejchas.get('diff_hesh')},
+        'sdvig': sdvig(start, sejchas, pr_sejchas),
+        'ustanovka_put': ustanovka_put,
         'vhod': vhod(sheet, oshibki),
         'oshibki': oshibki,
     }
 
 
-def zapisat(opus, snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None) -> dict:
-    """Собрать паспорт и положить `<opus>/pasport.json` (временный файл рядом + `os.replace`). → паспорт. Ничего решать по нему нельзя."""
-    p = sobrat(snap, sheet, repo, start)
-    dst = Path(opus) / PASPORT
-    tmp = dst.with_name(f'.{PASPORT}.{os.getpid()}.tmp')
+def sdvig(start: dict, sejchas: dict, pr_sejchas: dict) -> bool:
+    """Рабочую копию сдвинули за время задания: другой SHA, другая «грязная», ДРУГОЙ хеш незакоммиченного (`diff_hesh`: правка при уже грязной копии) или другой хеш правил.
+    Не удалось снять (None) — сравнение «None ≠ значение» даёт True: сомнение — тоже сдвиг, а не «всё в порядке»."""
+    k = start['kod']
+    return (sejchas.get('sha') != k.get('sha') or sejchas.get('gryaznaya') != k.get('gryaznaya') or sejchas.get('diff_hesh') != k.get('diff_hesh')
+            or pr_sejchas.get('hesh') != start['pravila'].get('hesh'))
+
+
+def _zapisat_json(dst: Path, p: dict) -> None:
+    tmp = dst.with_name(f'.{dst.name}.{os.getpid()}.tmp')
     tmp.write_text(json.dumps(p, ensure_ascii=False, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     os.replace(tmp, dst)
+
+
+def zapisat(opus, snap: dict | None = None, sheet=None, repo: Path | None = None, start: dict | None = None, ustanovka_put: str | None = None) -> dict:
+    """Собрать паспорт и положить `<opus>/pasport.json` (временный файл рядом + `os.replace`). → паспорт. Ничего решать по нему нельзя."""
+    p = sobrat(snap, sheet, repo, start, ustanovka_put)
+    _zapisat_json(Path(opus) / PASPORT, p)
     return p
+
+
+def ispravit_put(opus, ustanovka_put: str) -> None:
+    """Паспорт в `opus` уже лежит; поправить в нём `ustanovka_put` (предсказанный путь не совпал с фактом). Нет паспорта — ничего."""
+    dst = Path(opus) / PASPORT
+    try:
+        p = json.loads(dst.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return
+    p['ustanovka_put'] = ustanovka_put
+    _zapisat_json(dst, p)

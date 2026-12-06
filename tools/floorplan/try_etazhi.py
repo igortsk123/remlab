@@ -3375,6 +3375,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
 
 def run_job(a, chain=None) -> int:
     """То же, что `pipeline.job_main`: файлы выхода те же. `chain` — подмена шагов (тесты: агент по подписке в тестах и CI не зовётся)."""
+    __import__('try_polnyj').start_zadaniya('try_etazhi.run_job')   # T-20261206-19 ч.2: снимок кода/правил для паспорта — при СТАРТЕ задания (не позже)
     import pipeline
     t_job = time.time()
     W = Path(a.workdir)
