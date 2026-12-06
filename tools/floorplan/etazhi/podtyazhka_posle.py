@@ -195,9 +195,50 @@ def _celostnost_chisla(plan: dict, celostnost) -> dict:
     return res
 
 
-def podtyanut_posle(plan_do: dict, plan_posle: dict, g, fit: dict, rules: dict | None = None, *, dt=None, proverki=None, celostnost=None, v3=None) -> tuple:
+def _mera_sajta_huzhe(plan_do: dict, itog: dict, mera_sajta, mera_sajta_do, rules: dict, zh: dict):
+    """финальная защита мерой сайта: → текст причины отката или None. `mera_sajta(plan)` → {'status', 'na_linii'} (мера /try: overlay_status.measure + status_of); ДО берётся из `mera_sajta_do`
+    (если замер уже есть) или считается той же функцией. Хуже = статус ниже по `status_rang` ИЛИ «на линии» ниже, чем ДО, больше чем на `mera_sajta_dopusk` (по умолчанию 0 — любое падение). Непонятный статус / нет числа — отказ при сомнении."""
+    rang = rules['status_rang']
+    m0 = mera_sajta_do if mera_sajta_do is not None else mera_sajta(plan_do)
+    m1 = mera_sajta(itog)
+    zh['mera_sajta'] = {'do': m0, 'posle': m1}
+    for m in (m0, m1):
+        if not isinstance(m, dict) or m.get('status') not in rang or m.get('na_linii') is None:
+            return 'мера сайта непонятна (%s) — отказ при сомнении' % (m,)
+    r0, r1 = rang[m0['status']], rang[m1['status']]
+    if r1 < r0:
+        return 'мера сайта: статус хуже — «%s» → «%s»' % (m0['status'], m1['status'])
+    n0, n1 = float(m0['na_linii']), float(m1['na_linii'])
+    if n1 < n0 - float(rules['mera_sajta_dopusk']) - 1e-9:                          # допуск 0: любое падение «на линии» против ДО — откат (1e-9 — только от шума float)
+        return 'мера сайта: на линии ниже, чем до: %.3f → %.3f' % (n0, n1)
+    return None
+
+
+def mera_sajta_iz_komandy(komanda: list, list_png: str, rabota: str):
+    """готовая `mera_sajta` для вызова во втором проходе: план пишется в `rabota`, запускается `komanda + [план.json, лист.png, папка]`; последняя строка stdout — JSON {'status', 'na_linii', …}
+    (пример команды — T-20261205-30/mera_one.py: overlay_status.measure + status_of, как cep29.mera_lista). Код возврата ≠ 0 — исключение (→ откат «сбой»)."""
+    import itertools  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+    schet = itertools.count(1)
+    rab = Path(rabota)
+
+    def mera(plan: dict) -> dict:
+        n = next(schet)
+        rab.mkdir(parents=True, exist_ok=True)
+        pj = rab / ('plan-%d.json' % n)
+        pj.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
+        r = subprocess.run(list(komanda) + [str(pj), str(list_png), str(rab / ('m-%d' % n))], capture_output=True, text=True, timeout=1500)
+        if r.returncode:
+            raise RuntimeError('мера сайта упала: ' + (r.stderr or r.stdout)[-300:])
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    return mera
+
+
+def podtyanut_posle(plan_do: dict, plan_posle: dict, g, fit: dict, rules: dict | None = None, *, dt=None, proverki=None, celostnost=None, v3=None, mera_sajta=None, mera_sajta_do=None) -> tuple:
     """→ (итоговый план, журнал). `proverki(star, nov, fit_star, fit_nov)` → [{'imya', 'proshla', 'podrobno'}] — по умолчанию `zamena.proverki`; `celostnost(plan)` → [{'kod', 'n'}] — по умолчанию
-    `celostnost.proverit`; `dt` — готовое расстояние до чернил листа (иначе `podtyazhka.ink_dt(g)`); `v3(plan)` → число (больше — лучше), необязательно."""
+    `celostnost.proverit`; `dt` — готовое расстояние до чернил листа (иначе `podtyazhka.ink_dt(g)`); `v3(plan)` → число (больше — лучше), необязательно;
+    `mera_sajta(plan)` → {'status', 'na_linii'} — финальная защита мерой сайта (см. `_mera_sajta_huzhe`), `mera_sajta_do` — готовый замер ДО (экономит один запуск)."""
     rules = rules or load_rules()
     zh: dict = {'reshenie': 'prinyato', 'prichina': '', 'steny': [], 'vernuto': 0, 'krugov': 0, 'vernuto_vse': False}
     try:
@@ -280,6 +321,10 @@ def podtyanut_posle(plan_do: dict, plan_posle: dict, g, fit: dict, rules: dict |
             zh['v3'] = {'do': v0, 'posle': v1}
             if v1 < v0:
                 return _otkaz(plan_do, 'мера В3 упала: %s → %s' % (v0, v1), zh)
+        if mera_sajta is not None:                 # ФИНАЛЬНАЯ защита мерой сайта (та же мера, что видит /try): статус хуже или «на линии» ниже, чем ДО, — весь план как ДО, без частичного
+            otkaz = _mera_sajta_huzhe(plan_do, itog, mera_sajta, mera_sajta_do, rules, zh)
+            if otkaz:
+                return _otkaz(plan_do, otkaz, zh)
         zh['reshenie'] = 'chastichno' if otkat else 'prinyato'
         zh['prichina'] = ('принято, %d стен оставлено как нарисовано' % len(otkat)) if otkat else 'принято целиком'
         return itog, zh

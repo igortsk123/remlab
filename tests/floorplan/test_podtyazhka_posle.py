@@ -160,6 +160,91 @@ def test_svoya_merka_do_posle_dlya_resheniya_o_zamene():
     assert zh['mera']['posle'] == zh['mera']['do'] and zh['mera']['kandidat']['sten_na_linii'] > zh['mera']['do']['sten_na_linii']
 
 
+def _mera(tablica):
+    """мера сайта-заглушка: по плану → {'status','na_linii'}; ключ — положение внутренней стены w5 (в метрах)."""
+    def f(plan):
+        return tablica[round(_w(plan, 'w5')['from'][0], 2)]
+    return f
+
+
+def test_mera_sajta_nizhe_do_ves_plan_kak_do():
+    do = _plan(w5x=2.06)
+    mera = _mera({2.06: {'status': 'легло', 'na_linii': 0.80}, 2.0: {'status': 'легло', 'na_linii': 0.70}})     # на линии упало 0,80 → 0,70
+    itog, zh = _idi(do, _plan(w5x=2.0), mera_sajta=mera)
+    assert zh['reshenie'] == 'otkat' and itog == do and 'мера сайта: на линии ниже' in zh['prichina'] and zh['vernuto_vse']
+    assert zh['mera_sajta']['do']['na_linii'] == 0.80 and zh['mera_sajta']['posle']['na_linii'] == 0.70
+
+
+def test_mera_sajta_status_huzhe_ves_plan_kak_do():
+    do = _plan(w5x=2.06)
+    mera = _mera({2.06: {'status': 'легло', 'na_linii': 0.80}, 2.0: {'status': 'не легло', 'na_linii': 0.95}})    # на линии выше, но статус хуже — откат
+    itog, zh = _idi(do, _plan(w5x=2.0), mera_sajta=mera)
+    assert zh['reshenie'] == 'otkat' and itog == do and 'статус хуже' in zh['prichina']
+
+
+def test_mera_sajta_uluchshenie_ne_otkatyvaetsya():
+    do = _plan(w5x=2.06)
+    mera = _mera({2.06: {'status': 'частично', 'na_linii': 0.70}, 2.0: {'status': 'легло', 'na_linii': 0.80}})    # −контроль: лучше и по статусу, и по линии
+    itog, zh = _idi(do, _plan(w5x=2.0), mera_sajta=mera)
+    assert zh['reshenie'] == 'prinyato' and itog != do and abs(_w(itog, 'w5')['from'][0] - 2.0) < 1e-9
+
+
+def test_mera_sajta_dopusk_nol_lyuboe_padenie_otkat_a_ravno_net():
+    do = _plan(w5x=2.06)
+    mera = _mera({2.06: {'status': 'легло', 'na_linii': 0.800}, 2.0: {'status': 'легло', 'na_linii': 0.797}})     # −0,003: допуск 0 — откат
+    itog, zh = _idi(do, _plan(w5x=2.0), mera_sajta=mera)
+    assert zh['reshenie'] == 'otkat' and itog == do
+    ravno = _mera({2.06: {'status': 'легло', 'na_linii': 0.800}, 2.0: {'status': 'легло', 'na_linii': 0.800}})      # −контроль: не ниже — не откатывается
+    itog, zh = _idi(do, _plan(w5x=2.0), mera_sajta=ravno)
+    assert zh['reshenie'] == 'prinyato'
+    assert RULES['mera_sajta_dopusk'] == 0.0
+    dop = dict(RULES, mera_sajta_dopusk=0.005)                                                                      # допуск — только правилом, не в коде
+    itog, zh = PP.podtyanut_posle(do, _plan(w5x=2.0), None, FIT, dop, dt=_dt(), proverki=_vse_horosho, celostnost=_celostnost_net, mera_sajta=mera)
+    assert zh['reshenie'] == 'prinyato'
+
+
+def test_mera_sajta_nepontyatnaya_ili_sboj_otkat():
+    do = _plan(w5x=2.06)
+    itog, zh = _idi(do, _plan(w5x=2.0), mera_sajta=lambda p: {'status': '???', 'na_linii': 0.9})
+    assert zh['reshenie'] == 'otkat' and 'непонятна' in zh['prichina'] and itog == do
+
+    def boom(p):
+        raise RuntimeError('замер упал')
+    itog, zh = _idi(do, _plan(w5x=2.0), mera_sajta=boom)
+    assert zh['reshenie'] == 'otkat' and 'сбой RuntimeError' in zh['prichina'] and itog == do
+
+
+def test_mera_sajta_do_gotovyj_zamer_ne_schitaetsya_zanovo():
+    chisla = []
+
+    def mera(plan):
+        chisla.append(1)
+        return {'status': 'легло', 'na_linii': 0.9}
+    itog, zh = _idi(_plan(w5x=2.06), _plan(w5x=2.0), mera_sajta=mera, mera_sajta_do={'status': 'легло', 'na_linii': 0.9})
+    assert zh['reshenie'] == 'prinyato' and len(chisla) == 1                        # только итог: ДО передан готовым
+
+
+def test_mera_sajta_ne_zvana_esli_nichego_ne_menyalos():
+    vyzovy = []
+    itog, zh = _idi(_plan(w5x=2.06), _plan(w5x=2.06), mera_sajta=lambda p: vyzovy.append(1) or {'status': 'легло', 'na_linii': 1.0})
+    assert zh['reshenie'] == 'bez_izmenenij' and vyzovy == []                        # ничего не менялось — лишний замер не нужен
+
+
+def test_mera_sajta_iz_komandy(tmp_path):
+    import sys
+    kom = [sys.executable, '-c', 'import json,sys;print("шум");print(json.dumps({"status":"легло","na_linii":0.5,"arg":len(sys.argv)}))']
+    f = PP.mera_sajta_iz_komandy(kom, 'sheet.png', str(tmp_path))
+    r = f(_plan())
+    assert r['status'] == 'легло' and r['na_linii'] == 0.5 and r['arg'] == 4
+    plohaya = PP.mera_sajta_iz_komandy([sys.executable, '-c', 'import sys;sys.exit(3)'], 'sheet.png', str(tmp_path))
+    try:
+        plohaya(_plan())
+    except RuntimeError as e:
+        assert 'мера сайта упала' in str(e)
+    else:
+        raise AssertionError('ждали RuntimeError')
+
+
 def test_vhod_ne_menyaetsya():
     do, posle = _plan(), _kosaya_verhnyaya()
     d0, p0 = copy.deepcopy(do), copy.deepcopy(posle)

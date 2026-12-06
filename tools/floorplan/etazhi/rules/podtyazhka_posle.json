@@ -9,5 +9,7 @@
  "komnaty_radius_cm": 60.0,
  "dolya_plana_dopusk": 0.003,
  "na_linii_porog": 0.8,
- "tstyk_proekciya_cm": 20.0
+ "tstyk_proekciya_cm": 20.0,
+ "mera_sajta_dopusk": 0.0,
+ "status_rang": {"легло": 3, "частично": 2, "не легло": 1, "не проверено": 1}
 }
