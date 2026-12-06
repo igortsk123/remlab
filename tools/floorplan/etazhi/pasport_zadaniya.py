@@ -263,8 +263,8 @@ ZACHET_GDE = ('try_etazhi.run_job:all', 'try_etazhi.run_job:komnaty')   # ста
 def zachet(p: dict) -> dict:
     """УСЛОВИЯ ЗАЧЁТА задания (T-20261206-19 ч.4, советник 272 п.4, Astra 10): `{'godno': bool, 'prichiny': [...]}` — ТОЛЬКО запись, решает человек/зачётный счёт. Задание годно, если
     (1) `start.gde` ∈ `ZACHET_GDE` — снимок снят в начале первой фазы (`run_job:all|komnaty`), либо взят build-ом из файла своего задания (там прежнее `gde`); `…:svoj` (build снял сам — «нет снимка»
-    первой фазы), `try_polnyj.step` (хук не отработал, снято поздно) и `pri-zapisi` — НЕ в зачёт; (2) `sdvig` = False; (3) `ustanovka_put` = `obmen` и КАЖДАЯ строка `ustanovki` = `obmen`
-    (запись итога без обмена — окно без комплекта). Пересобирается при каждой записи в паспорт (`ustanovki` дописывают замер и откат)."""
+    первой фазы), `try_polnyj.step` (хук не отработал, снято поздно) и `pri-zapisi` — НЕ в зачёт; (2) `sdvig` = False; (3) `ustanovka_put` = `obmen`, история `ustanovki` ЕСТЬ (не пуста) и КАЖДАЯ её строка = `obmen`
+    (запись итога без обмена — окно без комплекта); сбой записи строки (`ustanovki_sboj`) — не годно. Сразу после `sobrat` (до установщика) истории ещё нет — `godno` False; после установки — по истории. Пересобирается при каждой записи в паспорт (`ustanovki` дописывают замер и откат)."""
     prichiny = []
     gde = (p.get('start') or {}).get('gde')
     if gde not in ZACHET_GDE:
@@ -273,10 +273,27 @@ def zachet(p: dict) -> dict:
         prichiny.append(f'sdvig={p.get("sdvig")}')
     if p.get('ustanovka_put') != 'obmen':
         prichiny.append(f'ustanovka_put={p.get("ustanovka_put")}')
-    for u in p.get('ustanovki') or []:
+    ust = p.get('ustanovki')
+    if not isinstance(ust, list) or not ust:                    # истории нет (строку не дописали / паспорт ещё не прошёл установщик) — «везде обмен» доказать нечем: НЕ годно (Astra 11)
+        prichiny.append('ustanovki: истории установок нет')
+    for u in ust if isinstance(ust, list) else []:
         if not isinstance(u, dict) or u.get('put') != 'obmen':
             prichiny.append(f'ustanovki: {u}')
+    if p.get('ustanovki_sboj'):
+        prichiny.append(f'ustanovki_sboj: {p["ustanovki_sboj"]}')
     return {'godno': not prichiny, 'prichiny': prichiny}
+
+
+def pometit_sboj(papka, prichina: str) -> None:
+    """Запись в `ustanovki` не удалась: в паспорт `papka` — `ustanovki_sboj` (причина), `zachet` пересобран (не годно). Нет паспорта — ничего. Не вышла запись — исключение (зовущий уберёт паспорт)."""
+    dst = Path(papka) / PASPORT
+    try:
+        p = json.loads(dst.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return
+    p['ustanovki_sboj'] = prichina
+    p['zachet'] = zachet(p)
+    _zapisat_json(dst, p)
 
 
 def sdvig(start: dict, sejchas: dict, pr_sejchas: dict) -> bool:

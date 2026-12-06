@@ -346,11 +346,21 @@ def install(opus: Path, run: Path, src: str = 'polnyj', *, start: dict | None = 
     return itog
 
 
+def _ustanovki_sboj(papka: Path, e: BaseException) -> None:
+    """Строку `ustanovki` записать не удалось: паспорт в `papka` помечается `ustanovki_sboj` (`zachet` → не годно). Не вышло и это — паспорт УБИРАЕТСЯ: нет паспорта — задание в зачёт не идёт, а паспорт с неполной
+    историей «годно» показать мог бы. Не вышло и убрать (OSError) — исключение наружу (до обмена — установка не состоялась, `opus` цел; после — `PosleObmena`)."""
+    try:
+        _pasport().pometit_sboj(papka, f'{type(e).__name__}: {e}')
+    except Exception:  # noqa: BLE001
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(Path(papka) / 'pasport.json')
+
+
 def ustanovit_v_kopii(opus: Path, napolnit_fn, posle_fn=None) -> str:
     """ОБЩИЙ УСТАНОВЩИК (T-20261206-19 ч.3, советник 271 п.2): ЛЮБАЯ запись в папку итога `opus` идёт через него — `install()` и замер места (T-21). Под `_zamok` (flock на `<opus>.lock`):
     подбор остатков → копия `opus` рядом (`<opus>.ustanovka-<pid>`) → `napolnit_fn(stage, put)` (пишет ТОЛЬКО в копию; `put` — `obmen`|`zapasnoj`, каким путём встанет, по пробе) → обмен
     (`renameat2` / запасной путь) → `posle_fn(fakt, put)` (по желанию; всё ещё под замком: файлы вне `opus`, поправка паспорта). → `fakt` (`obmen`|`zapasnoj`). Исключение в `napolnit_fn` (или любое до обмена) — `opus` не тронут,
-    копия убирается, исключение исходное. Исключение в `posle_fn` (после обмена итог УЖЕ новый) — `PosleObmena(fakt)` (причина — `__cause__`): потребитель знает, что `opus` новый и откатывать/сверять байты не надо.
+    копия убирается, исключение исходное. Любое исключение ПОСЛЕ обмена — в `posle_fn`, в точке `_kontrol('posle-obmena')`, при поправке `ustanovki` (итог УЖЕ новый) — `PosleObmena(fakt)` (причина — `__cause__`): потребитель знает, что `opus` новый и откатывать/сверять байты не надо.
     `ustanovki` (ч.4): каждый вызов дописывает в паспорт копии строку `{kto, put}` (`kto` — `файл.функция` вызвавшего; паспорта нет — не пишется). ВЛОЖЕННЫЙ вызов из `napolnit_fn`/`posle_fn` под тем же замком
     в том же потоке — сразу `RuntimeError` (иначе молчаливое ожидание самого себя `ZAMOK_ZHDAT_S`). Прямых вызовов `_zamok`/`_podobrat_ostatki`/`_zamenit_papku`/`_obmen` снаружи этого модуля быть не должно (сторож-тест `test_no_direct_installers_outside_try_polnyj`):
     без замка подбор остатков сносит копию ЖИВОГО другого установщика. Точки обрыва для испытаний — `_kontrol`: nachalo, kopiya, (то, что зовёт napolnit_fn), posle-obmena."""
@@ -367,17 +377,23 @@ def ustanovit_v_kopii(opus: Path, napolnit_fn, posle_fn=None) -> str:
             put = 'obmen' if _obmen_umeet(opus) else 'zapasnoj'
             napolnit_fn(stage, put)
             try:
-                _pasport().dopisat_ustanovku(stage, kto, put)   # строка `ustanovki` — в паспорт КОПИИ (его кладёт install или он остался от прежней установки); сбой записи установку не ломает
-            except Exception as e:  # noqa: BLE001
+                _pasport().dopisat_ustanovku(stage, kto, put)   # строка `ustanovki` — в паспорт КОПИИ (его кладёт install или он остался от прежней установки)
+            except Exception as e:  # noqa: BLE001 — установку не ломаем, но паспорт с неполной историей в зачёт идти не должен (Astra 11)
                 print(f'[try_polnyj] паспорт задания: строка ustanovki не дописана: {type(e).__name__}: {e}', flush=True)
+                _ustanovki_sboj(stage, e)
             fakt = _zamenit_papku(opus, stage)
-            _kontrol('posle-obmena')
+            try:
+                _kontrol('posle-obmena')                        # точка ПОСЛЕ обмена — внутри того же правила: любой сбой здесь — `PosleObmena` (Astra 11)
+            except Exception as e:  # noqa: BLE001
+                raise PosleObmena(fakt, e) from e
         finally:
             shutil.rmtree(stage, ignore_errors=True)            # до обмена — недособранная новая, после — прежняя
         try:
             if fakt != put:                                     # проба обмена сказала одно, а вышло другое — строка `ustanovki` по факту
-                with contextlib.suppress(Exception):
+                try:
                     _pasport().ispravit_ustanovku(opus, fakt)
+                except Exception as e:  # noqa: BLE001 — строка осталась бы «obmen» при фактическом запасном пути: помечаем паспорт сбойным (не удалось — PosleObmena)
+                    _ustanovki_sboj(opus, e)
             if posle_fn is not None:
                 posle_fn(fakt, put)
         except Exception as e:  # noqa: BLE001 — обмен уже был: потребителю нужно знать, что итог НОВЫЙ (c2 не сверяет байты, c3 не откатывает)
