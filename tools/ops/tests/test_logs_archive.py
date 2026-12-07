@@ -634,10 +634,12 @@ def test_hdd_prune_never_removes_etalons_markup_and_raw_sheets(world):
     src, dst, repo, r = _hdd_world(world)                              # директор 07.12: хранить всегда, даже без ссылок из кода
     cases = {'old-etalon-dir': 'x/posle-etalon/a.json', 'old-etalon-file': 'x/os-etalona.tsv', 'vrn-etalony': 'a/plan.json',
              'old-frozen': 'zamorozheno-spiski/a.txt', 'old-markup': 'y/razmetka-direktor.tsv',
-             'etazhi-walls-ru-plans-svezhie2-_raw': 'kirov-1.html', 'old-with-raw': 'ru-plans-svezhie2/_raw/a.html'}
+             'etazhi-walls-ru-plans-svezhie2-_raw': 'kirov-1.html', 'old-with-raw': 'ru-plans-svezhie2/_raw/a.html',
+             'ru-brauzer-sbor': 'zhk/a.html', 'old-with-brauzer': 'x/ru-brauzer-sbor2/a.html', 'old-sbor-raw': 'zhk-sbor/y/feed_raw/a.json',
+             'ru-sbor-zhk': '_raw/a.html', 'old-feed': 'gdeslon_raw/a.xml', 'zhk-sbor-_raw': 'a.html'}
     for n, f in cases.items():
         mk(dst / n, {f: 10}, 20)
-    mk(dst / 'old-plain', {'t/_raw/a.html': 10}, 20)                    # _raw не у наборов листов — обычная старая папка
+    mk(dst / 'old-plain', {'t/_raw/a.html': 10, 'pokaz-etapy/_raw/k.png': 10, 'sbor/a.txt': 10}, 20)   # промежуточные кадры и сбор без сырья — обычная папка
     later = NOW + 15 * DAY                                             # ctime только что созданных папок без ссылки — «сегодня»
     todo, skipped = la.hdd_candidates(r, str(repo), now=later, live=lambda: {})
     sk = dict(skipped)
