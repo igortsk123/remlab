@@ -1,0 +1,27 @@
+{
+  "_why": "T-20261207-32 (владелец TG 4404/4438–4443; совет 283 § 1): 22 типа промптов v3 — тот же список в Opus и Gemini. tip — как пишет модель и как показываем; vid — вид для 3D и мебели; chitatel — код вида читателя подписей (перечень labels5), которым пользуются потребители ответа Gemini. «Помещение N» — N любое число.",
+  "tipy": [
+    {"tip": "Гостиная", "vid": "living", "chitatel": "living"},
+    {"tip": "Кухня-гостиная", "vid": "living", "chitatel": "kitchen_living"},
+    {"tip": "Спальня", "vid": "bedroom", "chitatel": "bedroom"},
+    {"tip": "Детская", "vid": "bedroom", "chitatel": "bedroom"},
+    {"tip": "Кабинет", "vid": "other", "chitatel": "study"},
+    {"tip": "Комната", "vid": "living", "chitatel": "living"},
+    {"tip": "Кухня", "vid": "kitchen", "chitatel": "kitchen"},
+    {"tip": "Прихожая", "vid": "hall", "chitatel": "hall"},
+    {"tip": "Коридор", "vid": "hall", "chitatel": "corridor"},
+    {"tip": "Ванная", "vid": "bathroom", "chitatel": "bathroom"},
+    {"tip": "Туалет", "vid": "bathroom", "chitatel": "wc"},
+    {"tip": "Санузел", "vid": "bathroom", "chitatel": "bathroom"},
+    {"tip": "Постирочная", "vid": "bathroom", "chitatel": "bathroom"},
+    {"tip": "Гардеробная", "vid": "other", "chitatel": "wardrobe"},
+    {"tip": "Кладовая", "vid": "other", "chitatel": "storage"},
+    {"tip": "Балкон", "vid": "outdoor", "chitatel": "balcony"},
+    {"tip": "Лоджия", "vid": "outdoor", "chitatel": "balcony"},
+    {"tip": "Терраса", "vid": "outdoor", "chitatel": "balcony"},
+    {"tip": "Лестница", "vid": "hall", "chitatel": "hall"},
+    {"tip": "Котельная", "vid": "other", "chitatel": "other"},
+    {"tip": "Гараж", "vid": "other", "chitatel": "other"},
+    {"tip": "Помещение N", "vid": "other", "chitatel": "other"}
+  ]
+}

@@ -134,6 +134,32 @@ def pravila_rf(kod: str) -> str:
     return ' ' + b.decode('utf-8').strip()
 
 
+ZADANIE_V3 = ('ZADANIE-gemini-v3.md', '8ed6b2a52e5d75e39bcae8729fcc4b3f7619855cf9522cddd75f7d428efd51e5')
+
+
+def zadanie_vladelca_v3() -> str:
+    """Текст владельца как есть; sha256 сверяется: файл поправили — задание не собирается."""
+    f, want = ZADANIE_V3
+    b = open(os.path.join(PRAVILA_DIR, f), 'rb').read()
+    if hashlib.sha256(b).hexdigest() != want:
+        raise ValueError('задание labels9-v3: sha256 файла %s не %s — текст владельца изменён' % (f, want[:8]))
+    return b.decode('utf-8')
+
+
+TIPY_FILE = os.path.join(HERE, 'rules', 'tipy_pomeshchenij.json')
+
+
+def tip_chitatelya(t):
+    """Тип задания v3 (по-русски) → код вида читателя, которым пользуются потребители (`rules/tipy_pomeshchenij.json`). «Помещение 3» → other;
+    не из списка (в том числе прежние английские коды) — None: значение не меняется."""
+    s = re.sub(r'\s+', ' ', str(t or '')).strip()
+    if re.fullmatch(r'помещение( (\d+|n))?', s, re.I):
+        s = 'Помещение N'
+    with open(TIPY_FILE, encoding='utf-8') as fh:
+        tipy = {x['tip'].lower(): x['chitatel'] for x in json.load(fh)['tipy']}
+    return tipy.get(s.lower())
+
+
 ZADANIYA = {                                                         # версия → сборка задания (файлы правил читаются только у выбранной)
     'labels7-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + FORMAT_PLANA,
     'labels8-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + pravila_rf('labels7') + FORMAT_PLANA2,
@@ -141,10 +167,12 @@ ZADANIYA = {                                                         # верс�
     'labels8b-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + pravila_rf('labels8b').strip() + ' ' + PROMPT_LABELS5 + FORMAT_PLANA3,
     # labels8c = labels8b слово в слово + концы p1/p2 каждого размера (точки для подтяжки стен, T-20261207-17)
     'labels8c-try': lambda: ZADANIYA['labels8b-try']() + KONCY_RAZMEROV,
+    # T-20261207-32: задание владельца v3 целиком из файла, слово в слово (TG 4438–4443; править только с его согласия, TG 4408)
+    'labels9-v3-try': lambda: zadanie_vladelca_v3(),
 }
 # версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). Включено labels8c (= 8b + концы размеров; владелец TG 4079, без пробы — сразу прогон 100);
-# ОТКАТ — эта строка 'labels8b-try'
-VERSIYA = 'labels8c-try'
+# С 07.12 — labels9-v3-try (задание владельца v3, TG 4443). ОТКАТ — эта строка 'labels8c-try'
+VERSIYA = 'labels9-v3-try'
 
 
 def zadanie(versiya: str | None = None) -> str:
@@ -173,6 +201,9 @@ def kvartiry(d):
     for r in d.get('rooms') if isinstance(d.get('rooms'), list) else []:
         if isinstance(r, dict):
             r = dict(r, apt=_cel(r.get('apt')) or 1)
+            kod = tip_chitatelya(r.get('type'))          # T-20261207-32: русский тип задания v3 → код; слова модели — в type_ru
+            if kod:
+                r.update(type=kod, type_ru=r.get('type'))
         rooms.append(r)
     if 'rooms' in d:
         d['rooms'] = rooms

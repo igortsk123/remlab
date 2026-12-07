@@ -89,6 +89,16 @@ def addendum(plans, sid):
     return ''
 
 
+def pripiska_gemini(plans, sid):
+    """T-20261207-32 (владелец TG 4440): Opus получает изображение И ответ Gemini как ориентиры. Готовый текст приписки кладёт try_etazhi в папку листа
+    (`gemini-pripiska.txt`: etazhi/PRIPISKA-gemini.md + JSON ответа); нет файла — пусто, задание как без приписки."""
+    try:
+        with open('%s/%s/gemini-pripiska.txt' % (plans, sid), encoding='utf-8') as f:
+            return f.read()
+    except OSError:
+        return ''
+
+
 def verdict(g):
     """T-171/nalozhenie: ярлык исхода — в стороже (storozh.verdict), прогонщик только печатает; сторож берётся из снимка (vdir в sys.path[0], как в main)"""
     import storozh as S  # noqa: E402
@@ -431,7 +441,7 @@ def main():
                                          'kontrast_clip': _m['clip'], 'kontrast_myagko': _m['myagko'], 'razmah': _m['razmah'], 'rms': _m['rms'],
                                          'uvelich_on': _m['uvelich_on'], 'kontrast_on': _m['kontrast_on'], 'prokhody_on': _m['prokhody_on'],
                                          'p10_do': _m['p10_do'], 'p10_posle': _m['p10_posle'], 'k_pochemu': _m['k_pochemu'], 'prokhody_n': _m.get('prokhody_n'), 'shtrikh_sten': _m.get('shtrikh_sten')}
-        texts[sid] = s_razmerom(prompt0, imgs[sid]) + addendum(plans, sid)
+        texts[sid] = s_razmerom(prompt0, imgs[sid]) + addendum(plans, sid) + pripiska_gemini(plans, sid)
 
     # ---- шаг 1: чтение двумя моделями (или подстановка сохранённых ответов) ----
     lk = threading.Lock()
