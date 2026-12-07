@@ -143,4 +143,4 @@ def test_b2_net_uglov_otkaz():
 
 def test_vyklyuchateli_v_pravilah():
     R = V.load_rules()
-    assert R['vkl_poisk_formy'] is True and R['vkl_forma_b2'] is False and R.get('_why')  # поиск ВКЛ с 02.12 (владелец TG 3383/3384), Б2 ВЫКЛ
+    assert R['vkl_poisk_formy'] is False and R['vkl_forma_b2'] is False and R.get('_why')  # с 07.12 поиск ВЫКЛ (T-20261207-28, владелец TG 4404);  # поиск ВКЛ с 02.12 (владелец TG 3383/3384), Б2 ВЫКЛ
