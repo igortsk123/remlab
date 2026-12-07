@@ -1526,7 +1526,13 @@ GEMINI_PRIPISKA_FILE = 'gemini-pripiska.txt'                    # в папке 
 def gemini_dlya_opus(ctx: Ctx, chitat=None) -> str | None:
     """T-20261207-32 (владелец TG 4440): до агента — ответ Gemini (тот же вызов, что таблица комнат: лежит — второго нет) → `<plans>/<id>/gemini-pripiska.txt`:
     текст `etazhi/PRIPISKA-gemini.md` + JSON ответа СЛОВАМИ модели (из сырого ответа: типы по-русски). → md5 приписки без JSON или None (Gemini не ответил —
-    Opus читает один только лист, строка в журнал, чтение не падает)."""
+    Opus читает один только лист, строка в журнал, чтение не падает). Раннер снимка приписку не читает (снимок до T-20261207-32) — Gemini здесь не зовётся."""
+    try:
+        umeet = 'def pripiska_gemini(' in (Path(ctx.vdir) / RUNNER).read_text(encoding='utf-8')
+    except (OSError, AttributeError, TypeError):
+        umeet = False
+    if not umeet:
+        return None
     f = Path(ctx.plans) / ctx.sid / GEMINI_PRIPISKA_FILE
     with contextlib.suppress(OSError):
         f.unlink()                                              # прошлый ответ не должен уйти, если нынешний не получен
