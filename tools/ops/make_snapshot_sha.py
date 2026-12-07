@@ -65,6 +65,9 @@ REPO_MAP = [                                   # (путь в репо, путь
     # (podtyazhka.json) или по пути репо ../../rules, которого в плоском снимке нет. Обе — из того же SHA.
     ('tools/floorplan/etazhi/steny/work/privyazka.py', 'privyazka.py'),
     ('tools/floorplan/etazhi/rules/podtyazhka.json', 'podtyazhka.json'),
+    # T-20261207-17: точки читателя — vetka_fit (Ш3, tochka_tau) и раннер берут модуль из корня снимка, модуль читает числа по пути rules/tochki.json; выключатель — podtyazhka.json выше
+    ('tools/floorplan/etazhi/tochki.py', 'tochki.py'),
+    ('tools/floorplan/etazhi/rules/tochki.json', 'rules/tochki.json'),
     # 04.12 (T-20261204-53, совет 192 шаг Б, совет 217 § 3): промпт и раннер чтения /try — из репо (копия живого снимка побайтно, T-20261204-20); старые внешние копии
     # (planwalk-src, t176/ekz) свежим снимком вернули бы прежнее чтение. В раннере 4 пути папки живого снимка заменяет make_snapshot_sha_pravki.
     ('tools/floorplan/etazhi/PROMPT.md', 'planwalk-src/repo/docs/PROMPT.md'),
