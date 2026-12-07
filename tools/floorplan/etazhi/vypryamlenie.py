@@ -1151,6 +1151,19 @@ def poisk_formy(plan, g, fit, Rv=None, Pn=None):
     if not itog:
         poisk_formy.prichina = 'нет кандидатов'
         return None
+    naklon_info = None
+    if Rv.get('vkl_storozh_naklona') is True:                       # T-20261207-04: лист не должен стать кривее; ВЫКЛ — всё как было
+        try:
+            import storozh_naklona as SNK
+            itog, otkloneno = SNK.otsev(g, itog, X['bb'], Rv, lambda fun: _homografiya(fun, X['bb']))
+        except Exception as e:                                      # сторож включён, но не посчитался — молча не пропускаем
+            poisk_formy.prichina = 'сторож наклона листа не посчитан: %s: %s — поиск не принят' % (type(e).__name__, e)
+            return None
+        naklon_info = {'otkloneno': len(otkloneno), 'ostalos': len(itog), 'prichiny': sorted({a['naklon_prichina'] for a in otkloneno})[:5]}
+        if not itog:
+            poisk_formy.prichina = 'наклон листа не принят ни у одного кандидата: %s' % naklon_info['prichiny'][0]
+            poisk_formy.info = {'naklon': naklon_info}
+            return None
     b0 = _ball(m0, Rv)
     itog.sort(key=lambda a: -a['ball'])
     best = itog[0]
@@ -1163,6 +1176,8 @@ def poisk_formy(plan, g, fit, Rv=None, Pn=None):
     info = {'metriki_do': m0, 'metriki_posle': m1, 'ball_do': round(b0, 4), 'ball_posle': round(best['ball'], 4), 'tip': best['tip'], 'podobie': best['podobie'], 'h': best['h'],
             'kandidaty': [{'tip': a['tip'], 'ball': round(a['ball'], 4), 'iou': a['m']['iou'], 'dolya': a['m']['dolya'], 'pl': a['m']['chamfer_plan_list'], 'lp': a['m']['chamfer_list_plan'], 'phi': a['podobie']['start_phi']} for a in itog[:8]]}
     info.update(shir_info)
+    if naklon_info is not None:
+        info['naklon'] = dict(naklon_info, vybran=best.get('naklon'))
     ok_ball = best['ball'] >= b0 + float(Rv['poisk_prirost_ball'])
     ok_dolya = m1['dolya'] >= m0['dolya'] - float(Rv['forma_dolya_dopusk'])
     ok_cham = m1['chamfer_plan_list'] <= m0['chamfer_plan_list'] + float(Rv['poisk_chamfer_dopusk']) and m1['chamfer_list_plan'] <= m0['chamfer_list_plan'] + float(Rv['poisk_chamfer_dopusk'])
