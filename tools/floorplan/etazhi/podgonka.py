@@ -408,3 +408,130 @@ def _proverit(fit, plan, sheet, tablica, R):
         return out
     nf['vyrozhd'] = _blok('ispravlena', 'вырождена (%s) — исправлена второй попыткой' % why, bylo, stalo, 2)
     return nf
+
+
+# ── план-точка в КОНЕЧНОМ ответе (T-20261207-02): `proverit` помечает вырожденную подгонку для своих потребителей, а рамку листа в result.json не отвергал никто ──
+
+TOCHKA_PATH = HERE / 'rules' / 'privyazka_tochka.json'
+
+
+def tochka_rules() -> dict:
+    return json.loads(TOCHKA_PATH.read_text(encoding='utf-8'))
+
+
+def tochki_paneli(p: dict) -> list:
+    """точки панели result.json (см): контуры комнат и внешние контуры стен."""
+    pts = [q for r in p.get('rooms') or [] for q in r.get('contour') or []]
+    return pts + [q for w in p.get('walls') or [] for poly in w.get('polys') or [] for q in poly.get('outer') or []]
+
+
+def _na_liste(sh: dict, q, po_h: bool) -> tuple:
+    """точка панели (см) → пиксель листа, как рисует страница: по гомографии `h`, нет её — по x0/y0/pxPerCm."""
+    x, y = float(q[0]), float(q[1])
+    h = sh.get('h') if po_h else None
+    if h:
+        d = h[6] * x + h[7] * y + h[8]
+        return ((h[0] * x + h[1] * y + h[2]) / d, (h[3] * x + h[4] * y + h[5]) / d)
+    k = float(sh['pxPerCm'])
+    return (float(sh['x0']) + x * k, float(sh['y0']) + y * k)
+
+
+def _ramka(pts) -> tuple:
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def ramka_rezultata(res: dict, po_h: bool = True) -> tuple | None:
+    """общая рамка на листе (px) всех панелей с рамкой листа; таких нет — None."""
+    pts = [_na_liste(p['sheet'], q, po_h) for p in res.get('panels') or [] if p.get('sheet') for q in tochki_paneli(p)]
+    return _ramka(pts) if pts else None
+
+
+def oblast_lista(sheet, wh, R: dict) -> tuple:
+    """область чертежа на листе → (рамка px, имя): рамка чернил (аккуратная маска, нет — обычная); чернил нет или их рамка сама меньше читаемого плана — весь лист."""
+    for akkuratno in (True, False):
+        ch = chernila(sheet, wh, akkuratno=akkuratno)
+        if ch and max(ch[0][2] - ch[0][0], ch[0][3] - ch[0][1]) >= float(R['min_dlinnaya_storona_px']):
+            return ch[0], 'рамки чернил листа'
+    return (0.0, 0.0, float(wh[0]), float(wh[1])), 'листа'
+
+
+def tochka(ramka, oblast, R: dict, imya: str = 'области чертежа') -> dict | None:
+    """план-точка: и длинная сторона рамки меньше порога, и площадь — меньшая доля области чертежа. → числа с причиной; нет — None."""
+    w, h = ramka[2] - ramka[0], ramka[3] - ramka[1]
+    a = _ploshchad(oblast)
+    dolya = _ploshchad(ramka) / a if a > 0 else 0.0
+    if not (max(w, h) < float(R['min_dlinnaya_storona_px']) and dolya < float(R['min_dolya_oblasti'])):
+        return None
+    return {'plan_px': [round(w, 1), round(h, 1)], 'dolya_oblasti': round(dolya, 5),
+            'prichina': 'план на листе — %.0f×%.0f px, %s %% %s' % (w, h, ('%.2f' % (100 * dolya)).replace('.', ','), imya)}
+
+
+def tochka_v_rezultate(res: dict, sheet, po_h: bool = True, R: dict | None = None) -> dict | None:
+    """result.json ставит план точкой на лист? → числа `tochka` или None (выключено, рамки листа нет, план нормальный)."""
+    R = R or tochka_rules()
+    if R.get('vkl') is not True:
+        return None
+    r = ramka_rezultata(res, po_h)
+    if r is None or max(r[2] - r[0], r[3] - r[1]) >= float(R['min_dlinnaya_storona_px']):   # читаемый размер — не точка: маску чернил не считаем
+        return None
+    src = res.get('source') or {}
+    wh = (src.get('imageW'), src.get('imageH'))
+    try:
+        from PIL import Image
+        with Image.open(sheet) as im:
+            wh = im.size
+    except Exception:  # noqa: BLE001 — листа нет: размер из ответа
+        pass
+    if not (wh[0] and wh[1]):
+        return None
+    obl, imya = oblast_lista(sheet, wh, R)
+    return tochka(r, obl, R, imya)
+
+
+def tochka_po_fit(res: dict, fit, sheet) -> bool:
+    """та же панель ответа, поставленная по привязке `fit` (масштаб, сдвиг), была бы точкой? Так видно, что замер `collect` (он по `overlay/fit.json`) мерил точку,
+    хотя в ответе план уже нормальный: привязку починили раньше (`plan_po_rukam` → `proverit`)."""
+    if not (isinstance(fit, dict) and fit.get('shift_px') and fit.get('scale_px_per_unit_cm')):
+        return False
+    sh = {'x0': fit['shift_px'][0], 'y0': fit['shift_px'][1], 'pxPerCm': fit['scale_px_per_unit_cm']}
+    probe = dict(res, panels=[dict(p, sheet=sh) for p in res.get('panels') or [] if p.get('sheet')])
+    return tochka_v_rezultate(probe, sheet, po_h=False) is not None
+
+
+def _ramka_po_h(res: dict) -> None:
+    """поиск формы дал годную гомографию, а x0/y0/pxPerCm остались от точки: рамка листа (по ней режут превью) — по той же гомографии."""
+    for p in res.get('panels') or []:
+        sh = p.get('sheet')
+        pts = tochki_paneli(p)
+        if not (sh and sh.get('h') and pts):
+            continue
+        cm, px = _ramka(pts), _ramka([_na_liste(sh, q, True) for q in pts])
+        if _ploshchad(cm) > 0 and _ploshchad(px) > 0:
+            k = math.sqrt(_ploshchad(px) / _ploshchad(cm))
+            p['sheet'] = dict(sh, x0=round(px[0] - cm[0] * k, 1), y0=round(px[1] - cm[1] * k, 1), pxPerCm=round(k, 6))
+
+
+def perepriviazat(res: dict, plan, fit, sheet, vyshlo: dict | None = None) -> str | None:
+    """план-точка → другая привязка тем, что уже есть: поиск формы (`h`), иначе вторая подгонка (`proverit`, только «исправлена»). Меняет `res['panels'][].sheet`;
+    → чем перепривязали; нечем — None, панели как были. `vyshlo['fit']` — принятая вторая подгонка: по ней вызывающий ставит комплект замера (панели = её сдвиг и масштаб)."""
+    if tochka_v_rezultate(res, sheet) is None:
+        if tochka_v_rezultate(res, sheet, po_h=False) is None:
+            return None
+        _ramka_po_h(res)
+        return 'поиск формы'
+    nf = proverit(fit, plan, sheet)
+    if not (isinstance(nf, dict) and (nf.get('vyrozhd') or {}).get('itog') == 'ispravlena'):
+        return None
+    bylo = [p.get('sheet') for p in res.get('panels') or []]
+    for p in res.get('panels') or []:
+        if p.get('sheet'):
+            p['sheet'] = {'x0': nf['shift_px'][0], 'y0': nf['shift_px'][1], 'pxPerCm': nf['scale_px_per_unit_cm']}
+    if tochka_v_rezultate(res, sheet) is None:
+        if vyshlo is not None:
+            vyshlo['fit'] = nf
+        return 'вторая подгонка'
+    for p, sh in zip(res.get('panels') or [], bylo):
+        if sh:
+            p['sheet'] = sh
+    return None
