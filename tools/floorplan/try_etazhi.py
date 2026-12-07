@@ -3362,7 +3362,8 @@ def _perezamer(ctx, pc: Path, poisk: dict, bez_poiska: bool, kogda: str) -> str 
 
 def _schet_krivyh(pc: Path, fit: dict) -> int | None:
     """T-20261207-04 (владелец TG 3877: «если клод нарисовал прямую линию, она такой должна остаться»): сколько стен измеряемого плана `pc` стали кривыми против плана ДО подтяжки
-    (соседний `plan-clean.do-podtyazhki.json`, `etazhi/pryamye_linii.schet`). None — выключено (`rules/plastilin.json` → `vkl_krivye_v_merke`), не с чем сравнить или счёт не вышел: это «не измерено», не ноль."""
+    (соседний `plan-clean.do-podtyazhki.json`, `etazhi/pryamye_linii.schet`). Поворот, оставленный шагом 1 потому, что посадил стену на линию листа
+    (`podtyazhka.json → pryamo_shag1.povorot_na_chernila`), кривой не считается; излом и разрыв стыка той же стены — считаются. None — выключено (`rules/plastilin.json` → `vkl_krivye_v_merke`), не с чем сравнить или счёт не вышел: это «не измерено», не ноль."""
     try:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))
@@ -3372,7 +3373,11 @@ def _schet_krivyh(pc: Path, fit: dict) -> int | None:
         ref = pc.with_name('plan-clean.do-podtyazhki.json')
         if R.get('vkl_krivye_v_merke') is not True or not ref.is_file():
             return None
-        return int(PR.schet(json.loads(ref.read_text(encoding='utf-8')), json.loads(pc.read_text(encoding='utf-8')), float(fit['scale_px_per_unit_cm']), R)['krivyh'])
+        sch = PR.schet(json.loads(ref.read_text(encoding='utf-8')), json.loads(pc.read_text(encoding='utf-8')), float(fit['scale_px_per_unit_cm']), R)
+        zp = pc.with_name('podtyazhka.json')
+        zh = json.loads(zp.read_text(encoding='utf-8')) if zp.is_file() else {}
+        mozhno = {(x['uroven'], x['stena']) for x in (zh.get('pryamo_shag1') or {}).get('povorot_na_chernila') or []}
+        return len({(v['uroven'], i) for v in sch['narusheniya'] for i in v['steny'] if not (v['tip'] == 'povorot' and (v['uroven'], i) in mozhno)})
     except Exception as e:  # noqa: BLE001 — счётчик не роняет замер
         log('счётчик кривых стен не посчитан: %s: %s' % (type(e).__name__, str(e)[:120]))
         return None

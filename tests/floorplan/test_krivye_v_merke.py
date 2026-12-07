@@ -75,3 +75,14 @@ def test_merka_s_krivymi_ne_horoshij(tmp_path, monkeypatch, prezhnij):
     assert o['horoshij'] is prezhnij and o['horoshij_bez_scheta'] is prezhnij
     o = mera({})                                                                    # счётчика в замере нет — как раньше
     assert o['horoshij'] is prezhnij and 'horoshij_bez_scheta' not in o and 'krivyh_sten' not in o
+
+
+def test_povorot_na_liniyu_ne_krivaya(tmp_path, monkeypatch):
+    _vkl(monkeypatch)
+    pc = _para(tmp_path, _plan(0.25))
+    vsego = TE._schet_krivyh(pc, FIT)
+    zp = tmp_path / 'podtyazhka.json'
+    zp.write_text(json.dumps({'pryamo_shag1': {'povorot_na_chernila': [{'uroven': 0, 'stena': 'w0'}]}}), encoding='utf-8')
+    assert TE._schet_krivyh(pc, FIT) == vsego - 1                                   # повёрнутая на линию w0 — не кривая
+    zp.write_text(json.dumps({'pryamo_shag1': {'povorot_na_chernila': [{'uroven': 0, 'stena': 'w2'}]}}), encoding='utf-8')
+    assert TE._schet_krivyh(pc, FIT) == vsego                                       # разрешён поворот другой стены — эта считается
