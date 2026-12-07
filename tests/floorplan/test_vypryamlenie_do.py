@@ -234,3 +234,20 @@ def test_shag_zadaniya_menyaet_list_i_source(tmp_path, monkeypatch):
     monkeypatch.setenv(VD.ENV, '1')
     p = TE.vypryamit_do_chteniya(tmp_path, source)
     assert p['primeneno'] and [source['imageW'], source['imageH']] == p['vyhod'] and source['inputTransform'][0]['by'] == 'vypryamlenie_do'
+
+
+def test_kruzhki_ekrana_vozvrashchayutsya_na_ishodnyj_list(tmp_path, monkeypatch):
+    zapisat(tmp_path, povernut(plan_list(), 3.0))
+    stroka = {'n': 0, 'pt': [250.0, 300.0], 'kr': [600.0, 700.0]}
+    doc = {'rows': [stroka, {'n': 1}], 'kvartiry': [{'apt': 1, 'doc': {'rows': [stroka]}}]}   # строка — общий объект: двойного перевода быть не должно
+    assert VD.na_ishodnyj(tmp_path, doc) is doc                          # лист не выпрямляли — ничего не меняется
+    monkeypatch.setenv(VD.ENV, '1')
+    p = VD.shag(tmp_path)
+    out = VD.na_ishodnyj(tmp_path, doc)
+    (wi, hi), (wo, ho), Hm = p['vhod'], p['vyhod'], np.array(p['H'])
+    for k in ('pt', 'kr'):
+        x, y = out['rows'][0][k]
+        v = Hm @ np.array([x / 1000 * wi, y / 1000 * hi, 1.0])           # с исходного обратно на выпрямленный — туда же, где было
+        assert [v[0] / v[2] / wo * 1000, v[1] / v[2] / ho * 1000] == pytest.approx(stroka[k], abs=0.3)
+        assert out['kvartiry'][0]['doc']['rows'][0][k] == out['rows'][0][k]
+    assert out['rows'][0]['pt'] != stroka['pt'] and out['rows'][1] == {'n': 1} and stroka['pt'] == [250.0, 300.0]

@@ -257,3 +257,29 @@ def vypryamlen(workdir) -> bool:
         return json.loads((Path(workdir) / PASPORT).read_text(encoding='utf-8')).get('primeneno') is True
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def na_ishodnyj(workdir, doc):
+    """экран комнат (Э2): сайт рисует кружки поверх ИСХОДНОГО файла человека (`tour-source.inputSheetResponse`), а `pt`/`kr` строк — в сетке 0–1000
+    выпрямленного листа. Возвращает КОПИЮ документа (и экранов квартир) с точками на исходном листе; лист не выпрямлялся — тот же документ."""
+    try:
+        p = json.loads((Path(workdir) / PASPORT).read_text(encoding='utf-8'))
+        if p.get('primeneno') is not True or not isinstance(doc, dict):
+            return doc
+    except (OSError, ValueError, AttributeError):
+        return doc
+    Hi = np.linalg.inv(np.array(p['H'], dtype=float))
+    (wi, hi), (wo, ho) = p['vhod'], p['vyhod']
+
+    def nazad(q):
+        x, y, z = Hi @ np.array([q[0] / 1000.0 * wo, q[1] / 1000.0 * ho, 1.0])
+        return [round(float(min(1000.0, max(0.0, v))), 1) for v in (x / z / wi * 1000.0, y / z / hi * 1000.0)]
+
+    def ekran(d):
+        if not d.get('rows'):
+            return dict(d)
+        return dict(d, rows=[dict(r, **{k: nazad(r[k]) for k in ('pt', 'kr') if r.get(k)}) for r in d['rows']])
+    out = ekran(doc)
+    if out.get('kvartiry'):
+        out['kvartiry'] = [dict(k, doc=ekran(k['doc'])) for k in out['kvartiry']]
+    return out

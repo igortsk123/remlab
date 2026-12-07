@@ -533,7 +533,8 @@ def run_sverka(wd: Path, ocr, post=None, wait_s: float = SVERKA_WAIT_S, poll_s: 
             var = None
     if var:
         s_variantami(doc, var)
-    elif was is not None and was.get('kvartiry'):              # переключатель квартир не пропадает со страницы
+    doc = ekran_na_ishodnyj(wd, doc)                            # выпрямленный лист: кружки — на исходный файл (его показывает сайт)
+    if not var and was is not None and was.get('kvartiry'):     # переключатель квартир не пропадает со страницы
         doc.update({k: was[k] for k in ('kvartiry', 'kvartira', 'vyborNuzhen') if was.get(k) is not None})
     if was is not None:                                         # «нужна рамка» решена при первой выдаче экрана (`ramka_v_dokument`) — сверка подсветки её не меняет
         doc.update({k: was[k] for k in RAMKA_KLYUCHI if was.get(k) is not None})
@@ -3589,6 +3590,18 @@ def vypryamit_do_chteniya(wd: Path, source: dict) -> dict | None:
         return None
 
 
+def ekran_na_ishodnyj(wd, doc):
+    """`vypryamlenie_do.na_ishodnyj`; сбой — документ как есть (кружки чуть сдвинуты — лучше, чем задание без таблицы)."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import vypryamlenie_do as VD
+        return VD.na_ishodnyj(wd, doc)
+    except Exception as e:  # noqa: BLE001 — выпрямление не роняет таблицу
+        log(f'выпрямление до чтения: кружки не переведены ({type(e).__name__}: {e})')
+        return doc
+
+
 # ── процесс-задание ────────────────────────────────────────────────────────────────────────────────────────────
 
 def run_job(a, chain=None) -> int:
@@ -3686,6 +3699,7 @@ def run_job(a, chain=None) -> int:
         if phase == 'komnaty':                              # С1: экран Э2 и ЖДЁМ «Далее» человека — агент не зовётся (TG 1961)
             doc = sverka_doc(tab if isinstance(tab, dict) else None)    # при отказе в документе поле refusal (sverka_doc)
             doc = s_variantami(doc, getattr(ctx, 'varianty', None))     # несколько квартир — экран каждой для переключателя (§ 3.4)
+            doc = ekran_na_ishodnyj(W, doc)                     # выпрямленный лист: кружки — на исходный файл (его показывает сайт)
             doc = ramka_v_dokument(doc, tab if isinstance(tab, dict) else None, source, a.mime)   # рамка покупателя (try-ramka-kvartiry-01, Ш2; выключатель rules/try-ramka.json — выкл: ключей нет)
             zl = zadanie_labels(ctx)
             if zl:                                          # кнопка «Задание» у Gemini на Э2: сервер вынимает при приёме (repo-zadaniya.splitDoc)
