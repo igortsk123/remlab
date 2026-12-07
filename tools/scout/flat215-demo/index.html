@@ -2118,6 +2118,41 @@ function trPlanLayout(PN,BASE){
   });
   return {rooms, labels, ops, tf};
 }
+// TRWALL START
+// СТЕНЫ КАК В ВЕКТОРЕ (T-20261207-10; владелец 07.12, TG 3960: «только вектор со всеми толщинами, как он есть; если стены прямые — показывать прямые»):
+// `trial.panels[].walls` — сечения по высоте в см листа. Полная высота — стены (двери и окна в них — разрывы), низ — подоконная часть. Возвращает
+// пути в метрах схемы (`TF`, `trPlanLayout`) или null — тогда прежняя схема вокруг контуров комнат: контуров стен нет, окна и двери уже правили
+// (`key`: стены при такой правке не пересчитываются) или проём не сходится со стенами.
+function trInRing(c,P){ let s=false; for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i], b=P[j];
+  if((a[1]>c[1])!==(b[1]>c[1])&&c[0]<(b[0]-a[0])*(c[1]-a[1])/(b[1]-a[1])+a[0])s=!s;} return s; }
+function trWallPlan(PN,TF){
+  const full=[], low=[];
+  const inPoly=(c,q)=>trInRing(c,q.outer)&&!(q.holes||[]).some(h=>trInRing(c,h));
+  for(const t of TF||[]){
+    const p=(PN||[]).find(x=>x&&x.id===t.id), W=(p&&p.walls)||[], top=Math.max(...W.map(w=>w.z1)), ops=(p&&p.openings)||[];
+    const F=W.filter(w=>w.z0<=0&&w.z1>=top).flatMap(w=>w.polys||[]), L=W.filter(w=>w.z0<=0&&w.z1<top).flatMap(w=>w.polys||[]);
+    if(!F.length||ops.some(o=>!o||!Array.isArray(o.c)||o.key!=null))return null;
+    if(ops.some(o=>F.some(q=>inPoly(o.c,q))||(o.kind==='window'&&!L.some(q=>inPoly(o.c,q)))))return null;
+    const cv=q=>[+(t.ox+(q[0]-t.x0)/100).toFixed(3), +(t.top+(q[1]-t.y0)/100).toFixed(3)];
+    F.forEach(q=>full.push([q.outer,...(q.holes||[])].map(r=>'M'+r.map(v=>cv(v).join(' ')).join('L')+'Z').join('')));
+    L.forEach(q=>low.push({pts:q.outer.map(cv), window:ops.some(o=>o.kind==='window'&&inPoly(o.c,q))}));
+  }
+  return full.length?{full,low}:null;
+}
+// TRWALL END
+// несохранённые черновики агента (окна и двери, размеры, стены): стены данных их не знают — на это время прежняя схема
+const trDrafted=()=>!!(((TCF.ed&&TCF.ed.openings)||[]).length||Object.keys(tcfSizes()).length||Object.keys(tcfContours()).length||TRG.ov);
+// слой стен вектора поверх заливок комнат: стены, затем низ под окнами (знак окна: рама по контуру и стекло посередине); низ без окна — ограждение.
+// Подоконная часть сложной формы (не 4 точки: окна слились, эркер) — без линии стекла, рама синяя
+function trWallDraw(el,W){
+  W.full.forEach(d=>el('path',{d,fill:'#585E58','fill-rule':'evenodd','pointer-events':'none','data-tr-wallv':'1'}));
+  W.low.forEach(w=>{const pts=q=>q.map(p=>p.join(',')).join(' ');
+    el('polygon',{points:pts(w.pts),fill:w.window?'#DCEAF6':'#C9CCC6',stroke:w.window&&w.pts.length!==4?'#2F7FC1':'#3A3F3B','stroke-width':0.025,'pointer-events':'none',[w.window?'data-win':'data-tr-low']:'1'});
+    if(!w.window||w.pts.length!==4)return;
+    const E=w.pts.map((a,i)=>{const b=w.pts[(i+1)%4]; return {m:[(a[0]+b[0])/2,(a[1]+b[1])/2], L:Math.hypot(b[0]-a[0],b[1]-a[1])};});
+    const i=E[0].L+E[2].L<E[1].L+E[3].L?0:1, a=E[i].m, b=E[i+2].m;   // стекло — между серединами коротких сторон
+    el('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#2F7FC1','stroke-width':0.035,'pointer-events':'none','data-win':'1'});});
+}
 // ДВЕРИ И ОКНА ПЛАНА ПРОБЫ (T-20261110-04): у распознавания проём — центр в стене и ширина (`panels[].openings`: kind, c, widthCm), без
 // направления. Направление стены — ближайшее ребро контура комнаты (стена может быть и косой); по разные стороны — какие комнаты.
 // Дверь (до 1,2 м) — проём + полотно + дуга: открывается в комнату, а не в коридор/прихожую (кроме кладовок < 1,5 м² — в коридор),
@@ -4303,6 +4338,8 @@ function flatPlan(){
   const el=(t,a,parent)=>{const e=document.createElementNS(ns,t);
     for(const k in a)e.setAttribute(k,a[k]);(parent||svg).appendChild(e);return e;};
   const WALL=0.17, PART=0.09;                       // несущая стена и перегородка, метры
+  const RW=TRIAL()&&!TRO_ON&&!trDrafted()?trWallPlan((D.trial||{}).panels,P.trTf):null;   // проба: стены как в векторе (T-20261207-10)
+  const RWS=RW?'none':'#585E58';                    // обводка комнаты стеной — только у схемы
   if(P.contour&&P.contour.length){                   // наружная стена — толстым контуром
     el('polygon',{points:P.contour.map(p=>p.join(',')).join(' '),fill:'#fff',
       stroke:'#585E58','stroke-width':WALL,'stroke-linejoin':'miter'});
@@ -4311,7 +4348,7 @@ function flatPlan(){
   // комнат с обводкой TR_EXT наружу; изнутри её закрывают заливки комнат, видна только толстая кромка снаружи (как контур /demo
   // толщиной WALL), щели между контурами уже ~25 см закрашиваются стеной
   const TR_EXT=WALL-PART/2;
-  if(TRIAL()&&!(P.contour&&P.contour.length))R.forEach(r=>{if(r.outdoor)return;   // балкон — за стеной дома, своей стены у него нет
+  if(TRIAL()&&!RW&&!(P.contour&&P.contour.length))R.forEach(r=>{if(r.outdoor)return;   // балкон — за стеной дома, своей стены у него нет
     const q=r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
     el('polygon',{points:q.map(p=>p.join(',')).join(' '),fill:'#585E58',stroke:'#585E58','stroke-width':TR_EXT*2,'stroke-linejoin':'miter','data-tr-wall':'1'});});
   // КОМНАТА = КНОПКА, «ЧТО Я ОБУСТРОИЛ» С ПЛАНА (владелец 22.10, demo-20 А8): в сертификате есть вариант комнаты — вместо площади его
@@ -4321,6 +4358,11 @@ function flatPlan(){
   const map=planRoomMap(), m=homeModel(), LAY=homeLayout(m), inc=window.__basket&&window.__basket.included;
   const OPS=TRO_ON?troLayoutOps():(P.trOpenings||[]);
   const TRLB=TRIAL()?trLabelBoxes(R,OPS):null;           // проба: где в комнате свободно под подпись (контуры распознавания наезжают)
+  // стены вектора — между заливками и комнатами: подписи комнат остаются поверх стен (узкая комната у толстой стены)
+  if(RW){R.forEach(r=>{const q=r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
+      el('polygon',Object.assign({points:q.map(p=>p.join(',')).join(' '),fill:r.outdoor?'#F1EFE9':'#FBFAF7','data-tr-fill':'1'},
+        r.outdoor?{stroke:'#6E756F','stroke-width':PART*0.45}:{}));});
+    trWallDraw(el,RW);}
   R.forEach(r=>{                                     // комнаты: заливка + перегородки
     const br=map[r.id], room=br||{}, f=br&&inc?inc(br.id):null, ready=room.contentState==='ready';
     const rv=br&&ready?((LAY.find(x=>x.r.id===br.id)||{}).rv||m.roomVariants.find(x=>x.roomId===br.id)):null;
@@ -4329,15 +4371,15 @@ function flatPlan(){
     // контур комнаты (план пробы, `poly`) — многоугольником; схема демо — прямоугольниками, как было
     const pts=r.poly&&r.poly.length>=3?r.poly.map(p=>p.join(',')).join(' '):'';
     if(r.outdoor){const q=pts||[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]].map(p=>p.join(',')).join(' ');   // балкон: плита
-      el('polygon',{points:q,fill:'#F1EFE9',stroke:'#6E756F','stroke-width':PART*0.45,'stroke-linejoin':'miter','data-outdoor':'1'},g);}  // и ограждение тонкой линией
-    else if(pts){el('polygon',{points:pts,fill:go&&!TRIAL()?'#E7F0F7':'#FBFAF7',stroke:'#585E58','stroke-width':PART,'stroke-linejoin':'miter'},g);   // тур пробы: без синей заливки и кромки (владелец TG 2308)
+      el('polygon',{points:q,fill:RW?'transparent':'#F1EFE9',stroke:RW?'none':'#6E756F','stroke-width':PART*0.45,'stroke-linejoin':'miter','data-outdoor':'1'},g);}  // и ограждение тонкой линией
+    else if(pts){el('polygon',{points:pts,fill:RW?'transparent':go&&!TRIAL()?'#E7F0F7':'#FBFAF7',stroke:RWS,'stroke-width':PART,'stroke-linejoin':'miter'},g);   // тур пробы: без синей заливки и кромки (владелец TG 2308)
       // кликабельная комната — как /demo: стены серые, внутри тонкая синяя кромка (у /demo — рамка со сдвигом PART/2); у контура —
       // синяя обводка, обрезанная по комнате, поверх неё снова серая стена (прежде вся стена комнаты была синей, T-20261110-41)
       if(go&&!TRIAL()){const cid='trgo'+(++TR_CLIP); el('polygon',{points:pts},el('clipPath',{id:cid},g));
         el('polygon',{points:pts,fill:'none',stroke:'#3B76A2','stroke-width':PART+0.05,'clip-path':`url(#${cid})`},g);
         el('polygon',{points:pts,fill:'none',stroke:'#585E58','stroke-width':PART,'stroke-linejoin':'miter'},g);}}
-    else el('rect',{x:r.x,y:r.y,width:r.w,height:r.d,fill:go&&!TRIAL()?'#E7F0F7':'#FBFAF7',
-      stroke:'#585E58','stroke-width':PART},g);
+    else el('rect',{x:r.x,y:r.y,width:r.w,height:r.d,fill:RW?'transparent':go&&!TRIAL()?'#E7F0F7':'#FBFAF7',
+      stroke:RWS,'stroke-width':PART},g);
     if(go&&!pts&&!TRIAL())el('rect',{x:r.x+PART/2,y:r.y+PART/2,width:r.w-PART,height:r.d-PART,fill:'none',
       stroke:'#3B76A2','stroke-width':0.05},g);
     if(pts&&roomApprox(r.id))el('polygon',{points:pts,fill:'none',stroke:'#C7652B','stroke-width':0.04,'stroke-dasharray':'0.18 0.12','data-approx':'1'},g);
@@ -4408,16 +4450,16 @@ function flatPlan(){
   OPS.forEach(o=>{                                   // проба: проёмы распознавания по направлению стены (`trOpeningsOf`)
     if(TRO_ON&&o.panel+'|'+o.key===TRO.sel)return;   // выбранный агентом — поверх плана (`troOverlay`)
     const [a,b]=o.pts;
-    el('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':o.main===false?0:o.t,'data-door':o.kind});   // своя обводка закрыта соседом — не стираем
-    (o.more||[]).forEach(([c,d])=>el('line',{x1:c[0],y1:c[1],x2:d[0],y2:d[1],stroke:'#fff','stroke-width':o.t}));   // обводка соседа, наехавшего контуром
+    el('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':RW||o.main===false?0:o.t,'data-door':o.kind});   // своя обводка закрыта соседом — не стираем
+    (RW?[]:o.more||[]).forEach(([c,d])=>el('line',{x1:c[0],y1:c[1],x2:d[0],y2:d[1],stroke:'#fff','stroke-width':o.t}));   // обводка соседа, наехавшего контуром
     // проём в наружной стене (`ext`, T-20261110-41): разрыв — на всю её толщину, голубая линия окна — по середине стены, как в /demo
-    const E=o.ext&&o.main!==false&&TRIAL()&&!(P.contour&&P.contour.length)?o.ext:null, sh=(p,s)=>E?[p[0]+E[0]*s, p[1]+E[1]*s]:p;
+    const E=o.ext&&o.main!==false&&TRIAL()&&!RW&&!(P.contour&&P.contour.length)?o.ext:null, sh=(p,s)=>E?[p[0]+E[0]*s, p[1]+E[1]*s]:p;
     if(E){const s=(TR_EXT+0.01)/2, p=sh(a,s), q=sh(b,s); el('line',{x1:p[0],y1:p[1],x2:q[0],y2:q[1],stroke:'#fff','stroke-width':TR_EXT+0.01,'data-ext':'1'});}
     const wa=sh(a,(TR_EXT-PART/2)/2), wb=sh(b,(TR_EXT-PART/2)/2);
     // окно — как на архитектурном плане (T-20261110-33/2, владелец: «не вижу, где окна»; была черта 6 см — на телефоне ~1 px): разрыв стены
     // с рамой — две тонкие линии по граням стены, торцы (откосы) и стекло посередине на голубой подложке; толщина знака 20 см — больше
     // обводки комнаты (9 см), чтобы читался на 375 и на 1280. Ось знака — середина стены (`wa`–`wb`, T-41: у наружной — её середина)
-    if(o.kind==='window'){const L=Math.hypot(wb[0]-wa[0],wb[1]-wa[1]); if(L>0){const h=0.1, nx=-(wb[1]-wa[1])/L*h, ny=(wb[0]-wa[0])/L*h,
+    if(o.kind==='window'&&!RW){const L=Math.hypot(wb[0]-wa[0],wb[1]-wa[1]); if(L>0){const h=0.1, nx=-(wb[1]-wa[1])/L*h, ny=(wb[0]-wa[0])/L*h,
       sd=s=>[[wa[0]+nx*s,wa[1]+ny*s],[wb[0]+nx*s,wb[1]+ny*s]], ln=(p,q,c,w)=>el('line',{x1:p[0],y1:p[1],x2:q[0],y2:q[1],stroke:c,'stroke-width':w,'data-win':'1'});
       el('polygon',{points:[...sd(1),...sd(-1).reverse()].map(p=>p.map(v=>+v.toFixed(3)).join(',')).join(' '),fill:'#DCEAF6',stroke:'none','data-win':'1'});
       [1,-1].forEach(s=>{const [p,q]=sd(s); ln(p,q,'#3A3F3B',0.03);});
