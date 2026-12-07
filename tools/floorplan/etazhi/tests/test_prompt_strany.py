@@ -13,7 +13,7 @@ sp.loader.exec_module(S)
 PROMPT = (FP / 'etazhi' / 'PROMPT.md').read_text(encoding='utf-8')
 RU = (FP / 'strany' / 'ru.md').read_text(encoding='utf-8')
 ZAMENENNYE = json.loads((HERE / 'prompt_zamenennye.json').read_text(encoding='utf-8'))
-ZAGOLOVOK = 'Russian floor plan conventions (mandatory)'
+ZAGOLOVOK = 'Правила российских планов (обязательно)'   # задание по-русски (T-20261207-26, TG 4408)
 
 
 def test_razdel_odin_i_v_konce():
@@ -31,8 +31,10 @@ def test_starye_stroki_zameneny():
 
 
 def test_pravila_vladelca_na_meste():
-    for s in ('0.8 m for interior doors', 'name the smallest apartment room "Санузел"', 'along an oblique (non-90°) or curved exterior wall section',
-              'identify the space between them as "Балкон"', 'give it id "d_entrance"', '(3) Build ONE wall graph'):
+    for s in ('межкомнатная — 0,8 м', 'самое маленькое помещение квартиры — «Санузел»', 'вдоль косого (не 90°) или кривого участка наружной стены',
+              'пространство между ними — «Балкон»', 'дай ему id "d_entrance"', '(3) Построй ОДИН граф стен',
+              '{СПИСОК_ТИПОВ}', '«Помещение 1», «Помещение 2»', 'без округления и без пересчёта', 'Входная дверь квартиры открывается наружу',
+              'Окна — только те, что нарисованы на листе', 'застекли по наружному краю'):
         assert s in PROMPT, s
 
 

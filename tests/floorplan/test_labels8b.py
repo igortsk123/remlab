@@ -34,7 +34,7 @@ def test_vklyucheno_labels8b_otkat_odnoj_strokoj():
     for s in ('"p1": [x, y]|null', '"p2": [x, y]|null', 'never use the value of the number', 'give null for p1 and p2'):
         assert s in L6.KONCY_RAZMEROV and s not in L6.zadanie('labels8b-try'), s
     assert 'do not straighten the segment' in L6.KONCY_RAZMEROV                          # совет 276 П6: косой лист — концы как видны
-    assert L6.zadanie('labels7-try') == L7 and sorted(L6.ZADANIYA) == ['labels7-try', 'labels8-try', 'labels8b-try', 'labels8c-try']
+    assert L6.zadanie('labels7-try') == L7 and sorted(L6.ZADANIYA) == ['labels7-try', 'labels8-try', 'labels8b-try', 'labels8c-try', 'labels8d-try']   # 8d — русская, не включена (T-20261207-26)
     src = (Path(L6.__file__)).read_text(encoding='utf-8')
     assert src.count("\nVERSIYA = '") == 1                                                    # откат — одна строка
 
@@ -43,6 +43,9 @@ def test_fajly_pravil_kak_u_sovetnika():
     for kod, (f, md5) in L6.PRAVILA_FAJLY.items():
         b = (Path(L6.PRAVILA_DIR) / f).read_bytes()
         assert hashlib.md5(b).hexdigest() == md5, kod
+        if f.startswith('ZADANIE-'):                                                       # задание целиком по-русски (8d, T-20261207-26, TG 4408)
+            assert b.decode('utf-8').startswith('## ШАГ 0. План ли это?') and '{СПИСОК_ТИПОВ}' in b.decode('utf-8'), kod
+            continue
         assert b.decode('utf-8').startswith('HOW RUSSIAN PLANS ARE LABELLED') and b.count(b'\n') <= 1, kod     # одна строка
 
 

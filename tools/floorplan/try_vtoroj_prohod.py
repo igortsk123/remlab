@@ -323,17 +323,17 @@ def oblast(plan, fit, sheet_wh, status, r: dict) -> tuple[tuple, str, str]:
     return box, 'ramka', 'рамка нынешнего плана + %g %%' % (100 * float(r['pole_dolya']))
 
 
-METKI_TOCHEK = ('"px_from"', '"image_px"', 'and the pixels from the lines you see', '"sheet_view"', 'On any sheet that is not "flat"')
+METKI_TOCHEK = ('"px_from"', '"image_px"', 'а пиксели — из линий, которые видишь', '"sheet_view"', 'На любом листе, кроме "flat"')   # задание по-русски (T-20261207-26, TG 4408)
 
 
 # совет 276: слова только для первого прохода (П1 3D-вид против фото под углом, П2 размер между гранями, П4 повёрнутый лист) — второму проходу прежние
 SLOVA_PERVOGO = (
-    ('- Treat a staircase as communal unless the apartment is duplex. In a 3D view where walls are drawn with height, trace walls (and their pixel points) where they meet the floor; this is not the same as a photo taken at an angle ("sheet_view").',
-     '- Treat a staircase as communal unless the apartment is duplex. In perspective views, trace walls at their contact with the floor.'),
-    ('- Apply a dimension alongside a wall to that wall; stop at the bend when the dimension covers only the segment before it. A printed room dimension is usually the clear length between wall faces (on construction drawings with grid axes it may run between axes): your centreline coordinates are longer than a clear dimension by half a wall thickness at each end.',
-     '- Apply a dimension alongside a wall to that wall; stop at the bend when the dimension covers only the segment before it.'),
-    ('to distinguish camera distortion from actual diagonals. Preserve the orientation of the drawing (no mirroring, no quarter turns) and its evidenced angles; on a sheet turned by a few degrees, run the main walls along x and y in metres.',
-     'to distinguish camera distortion from actual diagonals. Preserve the orientation of the drawing and its evidenced angles.'),
+    ('- Лестница — общая, если квартира не двухуровневая. На объёмном виде, где стены нарисованы с высотой, веди стены (и их пиксельные точки) там, где они встречаются с полом; это не то же самое, что фото под углом ("sheet_view").',
+     '- Лестница — общая, если квартира не двухуровневая. На перспективных видах веди стены там, где они встречаются с полом.'),
+    ('- Размер вдоль стены относи к этой стене; на изломе останавливайся, если размер покрывает только участок до него. Напечатанный размер помещения обычно — чистая длина между гранями стен (на рабочих чертежах с осями может быть между осями): твои координаты по осям стен длиннее чистого размера на полтолщины стены с каждого конца.',
+     '- Размер вдоль стены относи к этой стене; на изломе останавливайся, если размер покрывает только участок до него.'),
+    ('отличай искажение камеры от настоящих косых стен. Сохраняй ориентацию чертежа (без зеркала и без поворота на четверть) и его доказанные углы; на листе, повёрнутом на несколько градусов, веди главные стены вдоль x и y в метрах.',
+     'отличай искажение камеры от настоящих косых стен. Сохраняй ориентацию чертежа и его доказанные углы.'),
 )
 
 

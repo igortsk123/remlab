@@ -122,6 +122,8 @@ PRAVILA_DIR = os.path.join(HERE, 'labels_try')
 PRAVILA_FAJLY = {
     'labels7': ('PRAVILA-labels7.txt', 'e61ceea196761225fa12ccb8f32cdc5d'),     # ответ 98 § 3.2 (`common-sovetnik/v98/PRAVILA-labels7.txt`)
     'labels8b': ('PRAVILA-labels8b.txt', 'd1850e4669fd51b42e270c31845543bb'),   # ответ 98б: несколько целых квартир — все, "apt"/"apartments"
+    # T-20261207-26 (владелец TG 4404–4409): ВСЁ задание по-русски одним файлом, тип — из {СПИСОК_ТИПОВ} (подставят после утверждения списка)
+    'labels8d': ('ZADANIE-labels8d.md', '03b213a091e9c627c8b7e5ebd3a61e96'),
 }
 
 
@@ -134,6 +136,15 @@ def pravila_rf(kod: str) -> str:
     return ' ' + b.decode('utf-8').strip()
 
 
+def zadanie_fajl(kod: str) -> str:
+    """Задание целиком из файла (md5 сверяется, как у правил): русские версии с labels8d (T-20261207-26, TG 4408)."""
+    f, md5 = PRAVILA_FAJLY[kod]
+    b = open(os.path.join(PRAVILA_DIR, f), 'rb').read()
+    if hashlib.md5(b).hexdigest() != md5:
+        raise ValueError('задание %s: md5 файла %s не %s — текст изменён' % (kod, f, md5[:8]))
+    return b.decode('utf-8')
+
+
 ZADANIYA = {                                                         # версия → сборка задания (файлы правил читаются только у выбранной)
     'labels7-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + FORMAT_PLANA,
     'labels8-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + pravila_rf('labels7') + FORMAT_PLANA2,
@@ -141,6 +152,8 @@ ZADANIYA = {                                                         # верс�
     'labels8b-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + pravila_rf('labels8b').strip() + ' ' + PROMPT_LABELS5 + FORMAT_PLANA3,
     # labels8c = labels8b слово в слово + концы p1/p2 каждого размера (точки для подтяжки стен, T-20261207-17)
     'labels8c-try': lambda: ZADANIYA['labels8b-try']() + KONCY_RAZMEROV,
+    # labels8d = labels8c по-русски, разделы целиком без дублей (TG 4362, 4408); тип — {СПИСОК_ТИПОВ}, НЕ включать до утверждения списка владельцем
+    'labels8d-try': lambda: zadanie_fajl('labels8d'),
 }
 # версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). Включено labels8c (= 8b + концы размеров; владелец TG 4079, без пробы — сразу прогон 100);
 # ОТКАТ — эта строка 'labels8b-try'

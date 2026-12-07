@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Промпт чтения листа = общая часть + разделы стран. Один файл-источник раздела на страну (`strany/<код>.md`); PROMPT.md хранится уже собранным
-(его берут как есть снимок, второй проход и раннеры). Раздел начинается строкой «<Страна> floor plan conventions (mandatory)» и идёт в конце файла.
+(его берут как есть снимок, второй проход и раннеры). Раздел начинается строкой «<Страна> floor plan conventions (mandatory)» или «Правила <чьих> планов (обязательно)» и идёт в конце файла.
   python3 sobrat.py [ru uk …]      — пересобрать PROMPT.md (по умолчанию ru)
   python3 sobrat.py --check [ru …] — ничего не писать; rc=1, если PROMPT.md разошёлся с файлами стран"""
 import re
@@ -9,7 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROMPT = HERE.parent / 'etazhi' / 'PROMPT.md'
-ZAGOLOVOK = re.compile(r'^[^\n]+ floor plan conventions \(mandatory\)$', re.M)
+ZAGOLOVOK = re.compile(r'^(?:[^\n]+ floor plan conventions \(mandatory\)|Правила [^\n]+ планов \(обязательно\))$', re.M)
 PO_UMOLCHANIYU = ('ru',)
 
 

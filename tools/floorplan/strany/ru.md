@@ -1,57 +1,60 @@
-Russian floor plan conventions (mandatory)
+Правила российских планов (обязательно)
 
-Which apartment
-- If no apartment is explicitly requested, select the one outlined in colour (often red), colour-filled or drawn bolder. If none is highlighted, select the closest match to the supplied apartment total area; record unresolved selection in meta.notes.
-- Use the large apartment plan when a small floor overview accompanies it.
+Какая квартира
+- Если квартира явно не названа, бери обведённую цветом (часто красным), залитую цветом или нарисованную жирнее. Если ни одна не выделена — ту, что ближе всего к указанной общей площади квартиры; нерешённый выбор — в meta.notes.
+- Если рядом с большим планом квартиры есть маленькая схема этажа — бери большой план.
 
-Doors and openings
-- Establish this sheet's door symbols first; interpret other openings by analogy.
-- Recognise doors without arcs: short cross-wall marks at the jambs, a perpendicular stroke through the opening, a frame within the wall thickness, a cross at a balcony opening, or a leaf line extending from a jamb. Treat a perpendicular stroke through a window band as a possible balcony door beside the window.
-- On sheets using door arcs, classify an opening without any door sign as a passage. On sheets without arcs, classify an empty door-width gap as a door. Without door signs, classify an opening about 1.5 door widths or wider, an arch or an open niche as a passage.
-- Treat two leaves, even unequal, in one opening as one wide door. Recognise sliding and folding leaves drawn along the wall as doors. Treat two successive doors in the same entrance opening as one entrance.
-- Use printed door widths when available. Otherwise use 0.8 m for interior doors, 0.7 m for bathroom/WC doors, 0.9 m for the entrance and 0.7 m for balcony doors. Preserve drawn widths for double doors, doors clearly wider than 1.2 m and passages.
-- Identify one apartment entrance, excluding balcony doors, and give it id "d_entrance". Expect its wall usually to have no windows.
-- Check that every room has an entrance. Reinspect missing entrances for the symbols above; report unresolved rooms in meta.notes without inventing doors. Exclude dimension lines, extension lines, leaders and ticks from door symbols.
+Двери и проёмы
+- Сначала пойми, как на этом листе нарисованы двери; остальные проёмы читай по аналогии.
+- Двери бывают без дуг: короткие поперечные штрихи у косяков, поперечная черта через проём, рама в толщине стены, крест в проёме балкона или линия створки от косяка. Поперечная черта через полосу окна — возможно, балконная дверь рядом с окном.
+- На листах с дугами дверей проём без всякого знака двери — проход (passage). На листах без дуг пустой проём шириной с дверь — дверь. Без знаков дверей проём шириной примерно от 1,5 двери, арка или открытая ниша — проход.
+- Две створки в одном проёме, даже неравные, — одна широкая дверь. Раздвижные и складные створки, нарисованные вдоль стены, — двери. Две двери подряд в одном входном проёме — один вход.
+- Ширину двери бери напечатанную. Иначе: межкомнатная — 0,8 м, в санузел/туалет — 0,7 м, входная — 0,9 м, балконная — 0,7 м. Двустворчатые, двери явно шире 1,2 м и проходы — по нарисованной ширине.
+- Найди один вход в квартиру (не балконную дверь) и дай ему id "d_entrance". На его стене обычно нет окон.
+- Проверь, что в каждое помещение есть вход. Где не нашёл — поищи ещё раз знаки выше; нерешённое — в meta.notes, двери не выдумывай. Размерные и выносные линии, указатели и засечки — не знаки дверей.
 
-Windows
-- Recognise three thin parallel lines, two lines inside a narrow rectangle, white or blue strips in dark walls, frames matching the wall colour, and dark gaps on inverted sheets as window symbols.
-- Interpret a broad light band containing only frames or cross-strokes as a thick exterior wall with openings, not floor.
-- Use equal widths for visually matching windows serving the same room category: living rooms/bedrooms, kitchens, or bathrooms/utility rooms. Exempt floor-length, panoramic and corner windows and balcony glazing; do not infer additional windows.
-- Treat two or more adjacent windows along an oblique (non-90°) or curved exterior wall section as continuous glazing across that entire section. Represent it with adjoining window openings on the respective host wall segments.
-- Treat stepped jambs or rebates as parts of one window.
+Окна
+- Окна — только те, что нарисованы на листе; не добавляй окон, которых на листе нет.
+- Окно — только там, где контур стены прерван: короткий пролёт между двумя косяками (поперечными штрихами через толщину стены) с остеклением внутри — три тонкие параллельные линии, одна или две тонкие линии в пролёте в раме, белая или синяя полоса в тёмной стене или тёмный разрыв на инвертированном листе. Стена, нарисованная двумя тонкими линиями по всей длине (обведённая, незалитая), — это стена, а не окно, какой бы длинной она ни была.
+- На стенах к лестнице, лифту, общему коридору, галерее или соседней квартире окон нет; стена с входной дверью — одна из них. Окно бывает только на стене на улицу или на балкон/лоджию.
+- Широкая светлая полоса, в которой только рамы или поперечные штрихи, — толстая наружная стена, а не пол; проёмы в ней — только пролёты в раме, как выше.
+- Похожие на вид окна помещений одного назначения — одной ширины: жилые комнаты/спальни, кухни, санузлы/подсобные. Кроме окон в пол, панорамных, угловых и остекления балкона; дополнительных окон не выводи.
+- Два и больше соседних окна вдоль косого (не 90°) или кривого участка наружной стены — сплошное остекление всего этого участка: соседние оконные проёмы на соответствующих участках стены, у каждого — свой пролёт в раме.
+- Ступенчатые косяки и четверти — части одного окна.
 
-Balcony and loggia
-- Identify a small, usually narrow exterior space beyond the apartment's windows, connected through a wall containing a window and often a door, as a balcony or loggia even without a label. Make it a separate room only when a wall separates it from the interior.
-- If a thinner wall lies outside the wall containing the windows, identify the space between them as "Балкон"; retain "Лоджия" when printed.
-- Distinguish a recessed loggia from a projecting balcony using the drawing and building form; expect their outer walls often to be thinner than the building walls.
-- Glaze the outer side unless an open railing is clearly drawn. For an open railing, use wall.height of 1.0.
-- Read balcony/loggia pairs such as "4,1/1,2" as actual/reduced area; use the first number as room.area. Recognise reduction factors of 0.3 for balconies and 0.5 for loggias.
+Балкон и лоджия
+- Небольшое, обычно узкое пространство за окнами квартиры, соединённое через стену с окном и часто с дверью, — балкон или лоджия, даже без подписи: оно лежит вне наружной стены дома — выступает за контур здания или это лоджия, утопленная в дом и открытая на улицу. Закрытая кладовка или шкаф внутри квартиры — никогда не балкон, даже с окном. Отдельным помещением делай его, только если стена отделяет его от квартиры.
+- Если снаружи от стены с окнами есть более тонкая стена, пространство между ними — «Балкон»; напечатанное «Лоджия» оставь.
+- Утопленную лоджию от выступающего балкона отличай по чертежу и форме здания; их наружные стены часто тоньше стен дома.
+- Если на листе нет ни остекления, ни открытого ограждения — застекли по наружному краю: у выступающего балкона — фронт и оба торца (каждая его стена на улицу), у утопленной лоджии — только наружную сторону; торцы лоджии — стены дома, глухие. Выступающий или утопленный — решай по чертежу и форме здания (как выше), не по названию. Ясно нарисованное открытое ограждение — wall.height 1.0 и без окон.
+- Пары у балкона/лоджии вроде «4,1/1,2» — настоящая/приведённая площадь; в room.area — первое число. Понижающие коэффициенты: 0,3 у балкона, 0,5 у лоджии.
 
-Walls
-- Interpret thick lines or dark bands as load-bearing walls and thin double lines as partitions. Expect usually one or two main wall thicknesses, with thinner balcony walls; retain measured differences.
-- Interpret two unfilled thin lines 0.5–0.7 m from a wall as a built-in wardrobe, not another wall.
-- Use approximately 0.40 m exterior and 0.15 m interior thickness only as measurement checks.
+Стены
+- Толстые линии или тёмные полосы — несущие стены, тонкие двойные линии — перегородки. Обычно одна-две основные толщины, стены балкона тоньше; измеренные различия сохраняй. На листах, где все стены обведены контуром, контур — это стена, какая бы она ни была; стена на контуре квартиры — "exterior".
+- Две незалитые тонкие линии в 0,5–0,7 м от стены, без двери в эту полосу, — встроенный шкаф, а не ещё одна стена.
+- Примерно 0,40 м у наружных и 0,15 м у внутренних — только для проверки измерений.
 
-Labels
-- Read "1/5,5" as room number/area in m2. Match an external "8/0,9" to room "8" when the annotation would not fit inside. Expect these fractions to be larger than wall dimensions on hand-drawn plans.
-- Interpret "1ж" and "2ж" as living rooms, Roman numerals I–XI as auxiliary rooms, and "С/У" or "S/U" as a bathroom/WC.
-- If no bathroom/WC is identified by a label or fixture symbol, name the smallest apartment room "Санузел". Exclude balconies, loggias, cupboards and shafts from this selection.
-- Treat large or bold "2/54,5" or "2 35,3/65,3 (66,5)" as apartment summaries, and "№309" or "№310" as apartment numbers.
-- Read an underlined number inside a room as its area even without "м²". Read "H=2,55" as ceiling height and store it in level.height.
+Подписи
+- «1/5,5» — номер помещения/площадь в м²: целое до черты — номер помещения; если оба числа — площади, второе примерно 0,3 или 0,5 первого (приведённая площадь балкона/лоджии, см. выше). Внешнюю «8/0,9» относи к помещению «8», если подпись не влезла внутрь. На рукописных планах такие дроби крупнее размеров стен.
+- «1ж», «2ж» — жилые комнаты, римские цифры I–XI — подсобные помещения; «С/У», «S/U» — совмещённый санузел. Название выбирай из списка по смыслу надписи (правило «Название» выше).
+- Названия санузлов, когда надписи нет. Мокрые помещения — с нарисованным унитазом, ванной, душем или раковиной. Два маленьких мокрых помещения рядом с общей перегородкой: по приборам, если они разные (ванна или душ в одном, только унитаз в другом — «Ванная» и «Туалет»); иначе меньшее — «Туалет», большее — «Ванная». Одно маленькое мокрое помещение — «Санузел». Если санузел не найден ни по надписи, ни по значку, самое маленькое помещение квартиры — «Санузел» (не меньше примерно 0,9 м² и 0,7 м в ширину); балконы, лоджии, шкафы и шахты в этот выбор не входят.
+- Крупные или жирные «2/54,5» или «2 35,3/65,3 (66,5)» — итоги квартиры, «№309» или «№310» — номера квартир.
+- Подчёркнутое число внутри помещения — его площадь, даже без «м²». «H=2,55» — высота потолка, пиши её в level.height.
 
-Scale
-- Establish scale from printed dimensions, then printed room areas, then the apartment total area; use an interior door of 0.8 m only as the last resort.
-- Apply a dimension alongside a wall to that wall; stop at the bend when the dimension covers only the segment before it. A printed room dimension is usually the clear length between wall faces (on construction drawings with grid axes it may run between axes): your centreline coordinates are longer than a clear dimension by half a wall thickness at each end.
-- Check the scope of an apartment total: modern statutory totals exclude balconies and loggias, while older BTI totals may include their reduced areas.
+Масштаб
+- Масштаб — по напечатанным размерам, затем по напечатанным площадям помещений, затем по общей площади квартиры; межкомнатная дверь 0,8 м — только в крайнем случае.
+- Размер вдоль стены относи к этой стене; на изломе останавливайся, если размер покрывает только участок до него. Напечатанный размер помещения обычно — чистая длина между гранями стен (на рабочих чертежах с осями может быть между осями): твои координаты по осям стен длиннее чистого размера на полтолщины стены с каждого конца.
+- Проверь, что входит в общую площадь квартиры: в современных итогах балконов и лоджий нет, в старых итогах БТИ может быть их приведённая площадь.
 
-Typical layout
-- Expect the largest room usually to be the living room, often combined with the kitchen. Keep them as one room when no wall separates them, even if their functions have separate labels.
-- Identify the entrance hall as a separate room when a partial partition sets it off; extend its boundary to the partition tip. Look for an inner corridor in apartments with three or more rooms.
-- Accept an apartment consisting of one room and a bathroom/WC.
-- Treat a staircase as communal unless the apartment is duplex. In a 3D view where walls are drawn with height, trace walls (and their pixel points) where they meet the floor; this is not the same as a photo taken at an angle ("sheet_view").
+Типовая планировка
+- Самая большая комната обычно гостиная, часто вместе с кухней. Если их не разделяет стена, это одно помещение, даже если подписи у функций разные; если у этого помещения две напечатанные площади — "area" не пиши, обе — в meta.notes.
+- Если в самой большой комнате квартиры или в открытой к ней кухонной зоне без стены и двери нарисовано кухонное оборудование (плита, варочная панель, кухонная столешница или кухонная мойка) — это «Кухня-гостиная», если для неё не напечатано другое название.
+- Прихожая — отдельное помещение, если её отделяет частичная перегородка; её граница — до конца перегородки. В квартирах из трёх и более комнат ищи внутренний коридор.
+- Квартира из одной комнаты и санузла — нормальна.
+- Лестница — общая, если квартира не двухуровневая. На объёмном виде, где стены нарисованы с высотой, веди стены (и их пиксельные точки) там, где они встречаются с полом; это не то же самое, что фото под углом ("sheet_view").
 
-Drafting conventions
-- Exclude columns, shafts and ventilation ducts from rooms. Treat a small closed service contour without a door as a shaft; do not require an entrance.
-- Recognise circled letters or numbers at dash-dot line ends as building grid axes, and "Д1" or "ОК1" as door/window marks.
-- Infer dimension units from the sheet: construction drawings commonly use millimetres ("3600"), BTI plans metres. Distinguish grid-axis spacing from clear room dimensions, and level marks such as "+2,800" or "±0,000" from ceiling heights.
-- Consult BTI stamps when interpreting red alteration marks; do not override the apartment-selection rule above.
+Условные обозначения чертежа
+- Колонны, шахты и вентканалы в помещения не входят. Маленький закрытый служебный контур без двери — шахта; вход ему не нужен.
+- Буквы или цифры в кружках на концах штрихпунктирных линий — оси здания; «Д1», «ОК1» — марки дверей/окон.
+- Единицы размеров — по листу: на рабочих чертежах обычно миллиметры («3600»), на планах БТИ — метры. Шаг осей отличай от чистых размеров помещений, отметки уровня вроде «+2,800» или «±0,000» — от высоты потолка.
+- Красные пометки перепланировки читай по штампам БТИ; правило выбора квартиры выше они не отменяют.
