@@ -187,7 +187,8 @@ def pasport(a, rows: list[dict], sha: str) -> dict:
     return {'nabor': {r['name']: [sha_f(r['file']), sha_f(r['listing_file']) if r.get('listing_file') else ''] for r in rows},
             'sha': sha, 'nakladka': {k: sha_f(v) for k, v in sorted(nakladki(a).items())},
             'snimok': {'put': str(snap) if snap else '', 'sha256sums': sha_f(sums) if sums and sums.is_file() else ''},
-            'chitalka': sha_f(a.chitalka) if a.chitalka else '', 'salad_podmena': sha_f(shlex.split(a.salad)[-1]) if a.salad else '',
+            'chitalka': sha_f(a.chitalka) if a.chitalka else '',
+            'salad_podmena': [sha_f(x) if os.path.isfile(x) else x for x in shlex.split(a.salad)] if a.salad else '',
             'vtoroj_prohod': 'выключен: модель — только в шаге чтения'}
 
 

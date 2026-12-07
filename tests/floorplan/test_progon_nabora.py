@@ -210,6 +210,14 @@ def test_vtoroj_takoj_zhe_shag_otkazyvaet(stend):
     assert not stend.zhurnal('chtenie')
 
 
+def test_komanda_pachki_s_klyuchom_posle_fajla(stend):
+    """паспорт не принимает любое слово команды за файл (нашла проба на 5 листах)."""
+    nab = stend.nabor(1)
+    argv = stend.argv(nab)
+    argv[argv.index('--salad') + 1] += ' klyuch'
+    assert PN.main(argv) == 0
+
+
 def test_drugoj_nabor_v_toj_zhe_papke_otkaz(stend):
     nab = stend.nabor(3)
     assert PN.main(stend.argv(nab, '--shagi', 'chtenie')) == 0
