@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import type { TrialOwnerPanel } from "@/contracts/trial";
@@ -81,8 +83,17 @@ describe("С4: правка окон и дверей — логика стран
     expect(wallWord(GS[0]!, [300, 200])).toBe("на стене сверху");
     expect(wallWord(GS[1]!, [300, 200])).toBe("на стене справа");
     expect(wallWord(GS[4]!, [300, 200])).toBe("на перегородке");
-    expect(areaText(10.46)).toBe("10,5 м²");
-    expect(areaText(14.95)).toBe("15 м²");                                            // как в 3D (кадр С4: было «14,9» против «15 m²»)
+    expect(areaText(5.93)).toBe("5,93 м²");                                           // не округляем (TG 4196)
+    expect(areaText(14.95)).toBe("14,95 м²");
+    expect(areaText(6)).toBe("6 м²");
+  });
+
+  it("площадь: 3D (Planwalk) пишет то же число, что 2D, — без округления (наша правка vendor-файла)", () => {
+    const pw = readFileSync("public/vendor/planwalk/planwalk.html", "utf8");
+    const fn = pw.match(/function Zo\(n,e=!1,t=vt\(\)\)\{return`[^`]*`\}/);          // обновили сборку и имена другие — перенести правку (README рядом)
+    expect(fn).not.toBeNull();
+    const m2 = new Function(`${fn![0]};return Zo`)() as (n: number, est: boolean, lang: string) => string;
+    for (const v of [5.93, 14.95, 13.27, 6, 8.2, 0.3, 112.05]) expect(m2(v, false, "ru").replace(/\s*m²$/, " м²")).toBe(areaText(v));
   });
 
   const box4 = (x0: number, y0: number, x1: number, y1: number): [number, number][] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];

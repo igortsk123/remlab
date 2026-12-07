@@ -158,9 +158,9 @@ export function wallWord(g: Geo, cen: Pt): string {
   return m[0] < cen[0] ? "на стене слева" : "на стене справа";
 }
 
-/** Площадь как в 3D (Planwalk: Intl, не больше одной цифры после запятой — 14,95 → «15», не «14,9» от toFixed), «м²». Число — с листа (или слова человека);
- *  одно в 2D и 3D, два знака в обоих — отдельной задачей (T-20261207-14). */
-const AREA_FMT = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+/** Площадь не округляем (владелец TG 4196): как на листе — до сотых (5,93 → «5,93 м²»), без лишних нулей. Одно число в 2D и 3D: тот же формат в
+ *  `public/vendor/planwalk/planwalk.html` (функция площади), сверяет `tests/unit/trial-plan-edit.test.ts`. Число — с листа (или слова человека). */
+const AREA_FMT = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 export const areaText = (m2: number): string => `${AREA_FMT.format(m2)} м²`;
 
 function inside(p: Pt, poly: Pt[]): boolean {
