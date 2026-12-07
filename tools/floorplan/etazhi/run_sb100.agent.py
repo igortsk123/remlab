@@ -402,7 +402,7 @@ def main():
     print('\n'.join(head), flush=True)
 
     # ---- вход: картинки листов (прозрачный → белый, JPEG q92, как у воронки) ----
-    imgs, texts = {}, {}
+    imgs, texts, pasporta = {}, {}, {}
     for sid in sids:
         im = Image.open(sheet_file(plans, sid))
         if im.mode in ('RGBA', 'LA', 'P'):
@@ -416,6 +416,7 @@ def main():
         imgs[sid] = open('%s/input/%s__b.jpg' % (A, sid), 'rb').read()
         if UV is not None:                           # v5: байты, уходящие МОДЕЛИ; __b/__d.jpg (сторож, наложение, привязка) НЕ трогаем
             imgs[sid], _m = UV.for_model(im)
+            pasporta[sid] = {'razmer_do': _m['razmer_do'], 'razmer_posle': _m['razmer_posle']}
             if _m['razmer_posle'] != _m['razmer_do'] or _m['kontrast']:
                 open('%s/input/%s__m.jpg' % (A, sid), 'wb').write(imgs[sid])
             AG.IMG_META[_m['sha256']] = {'k': _m['k'], 'razmer_do': _m['razmer_do'], 'razmer_posle': _m['razmer_posle'], 'kontrast': 'да' if _m['kontrast'] else 'нет',
@@ -617,6 +618,12 @@ def main():
                     row[key] = 'отказ: ответ не разобрался (нет plan.json)'
                     continue
                 shutil.copy(pj, d + '/plan.json')
+                if key == 'opus':                                   # точки читателя (T-20261207-17): tochki.json рядом с планом ДО замера; в ответе их нет — ничего не пишется
+                    try:
+                        import tochki as TCH
+                        TCH.zapisat(d, plan, pasporta.get(sid), sheet_file(plans, sid))
+                    except Exception as e:  # noqa: BLE001 — старый снимок без модуля или сбой: замер как раньше
+                        print('точки %s: %s: %s' % (sid, type(e).__name__, str(e)[:100]))
                 words = CA.words_from_sheet(sheet_file(plans, sid))
                 plan2, rep = CA.clean_all(plan, words)              # e004/names — из окружения (оба =1)
                 json.dump(plan2, open(d + '/plan-clean.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
