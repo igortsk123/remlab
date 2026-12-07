@@ -25,7 +25,10 @@
    (предел уже самой узкой из `pl_tolshchiny` × толщина стены), неправдоподобен: его не берём, стена считается как без правила (совет 184 п. 4, 189; в записи `shirina_net`).
 7. `pl_pryamaya_vmeste` (T-20261203-14z, совет 172): «горб» на прямой. Куски одной прямой с общим узлом (угол ≤ `pl_pryamaya_ugol_grad`, толщина того же порядка): средний кусок хочет
    уйти поперёк дальше `pl_pryamaya_dopusk_cm`, а по обе стороны от него куски стоят на своих линиях (или заморожены человеком) — стоит вся группа: общий узел не «садится посередине»,
-   косых кусков нет. Прочее расхождение (крайний кусок, наклон, дуга) не трогаем: лист там и правда под углом. Общий сдвиг на группу не навязываем — с 14p и шириной он давал каскад откатов."""
+   косых кусков нет. Прочее расхождение (крайний кусок, наклон, дуга) не трогаем: лист там и правда под углом. Общий сдвиг на группу не навязываем — с 14p и шириной он давал каскад откатов.
+8. `vkl_pl_pryamoe_ostaetsya` (T-20261207-04, владелец TG 3875/3877): прямая остаётся прямой. Сначала шаг считается как обычно; порчи прямых нет — итог он же. Есть — шаг считается заново: стена только переезжает поперёк себя (угол прежний, косая остаётся косой), куски одной прямой
+   едут вместе, примыкания держатся. Стена, чья линия листа требует поворота, и цепочка, куски которой хотят в разные стороны, возвращаются на свою линию «до пластилина» (вдоль себя могут удлиниться
+   за соседом). Узлы решаются с этими условиями как жёсткими (`_reshit_pryamo`); затем сторож `pryamye_linii.narusheniya` против входа шага: порча всё же есть — узлы виновных стен не двигаются вовсе."""
 from __future__ import annotations
 
 import copy
@@ -52,6 +55,11 @@ def vklyucheno(R: dict) -> bool:
 def _pt():
     import podtyazhka
     return podtyazhka
+
+
+def _pryamo():
+    import pryamye_linii
+    return pryamye_linii
 
 
 def _bilinear(dt, x, y):
@@ -478,10 +486,19 @@ def plastilin(plan, g, fit, R=None, Rp=None, bez=(), chasy=time.monotonic, polos
         etap[0] = chto
         if chasy() - t0 > srok_s:
             raise SrokIstek(chto)
+    def prohod(R_, zh_):
+        res = _plastilin_telo(plan, g, fit, R_, Rp, bez, zh_, srok if srok_s > 0 else None, polosy)
+        if R_.get('pl_shirina_po_zameru') is True:
+            res = _shirina_ne_gnet(res, plan, g, fit, R_, Rp, bez, srok if srok_s > 0 else None, polosy)
+        return res
     try:
-        res = _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok if srok_s > 0 else None, polosy)
-        if R.get('pl_shirina_po_zameru') is True:
-            res = _shirina_ne_gnet(res, plan, g, fit, R, Rp, bez, srok if srok_s > 0 else None, polosy)
+        res = prohod(dict(R, vkl_pl_pryamoe_ostaetsya=False), zh)
+        if R.get('vkl_pl_pryamoe_ostaetsya') is True and res[0] is not plan:
+            porcha = _pryamo().schet(plan, res[0], _geo(plan, fit, R)[2], R)
+            if porcha['krivyh']:                          # обычный проход гнёт прямые — считаем заново с прямизной как условием
+                zh = {'steny': [], 'svodka': dict.fromkeys(('vsego', 'na_linii_do', 'na_linii_posle', 'opory', 'tyanetsya', 'bez_linii', 'nejasno', 'otkat'), 0)}
+                res = prohod(R, zh)
+                res[1]['svodka']['pryamoe_bez_pravila_krivyh'] = porcha['krivyh']
         return res
     except SrokIstek:
         sv = dict(zh['svodka'])
@@ -542,6 +559,10 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
         sv['bez_linii'] += sum(1 for r in nl if r['status'] in ('net_linii', 'korotkaya', 'zamorozhena'))
         sv['otsev_tolshchina'] = sum(1 for r in nl if r.get('otsev_tolshchina'))     # кандидаток отсеяно по толщине (владелец TG 3432)
         otkat = {}
+        derzhim, porcha = set(), []                      # vkl_pl_pryamoe_ostaetsya: узлы, возвращённые на место, и найденная порча прямых (последнего круга)
+        pryam = None
+        if R.get('vkl_pl_pryamoe_ostaetsya') is True:    # желания стен приводятся к тем, что не гнут прямых (один раз: от круга сторожа формы они не меняются)
+            pryam = _zhelaniya_pryamyh(nl, sts, walls, wcm, topx, R)
         topx_f = topx
         for krug in range(int(R['pl_otkat_max']) + 1):
             if srok is not None:
@@ -586,14 +607,12 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
                 imeet[[idx[(i, e)] for i in lock for e in (0, 1)] + [j for j, _n, _v in zhestko]] = True
                 if R.get('pl_garmonika') is True:
                     smesh = _garmonika(len(cent), idx, n, smesh, imeet)
-            if R.get('pl_garmonika') is True:
-                a_src, b_dst = cent, cent + smesh
+            if pryam is None:
+                plan2 = _karta(plan, geo, li, cent, smesh, imeet, k, R)
             else:
-                a_src = cent[imeet]
-                b_dst = cent[imeet] + smesh[imeet]
-            diag = float(np.hypot(*(np.vstack([w for w in wcm for w in w]).max(0) - np.vstack([w for w in wcm for w in w]).min(0))))
-            eps = max(float(R['pl_mls_eps_cm']), 1e-3)
-            plan2 = _gnut(plan, geo, li, a_src, b_dst, k, eps, float(R['pl_mls_alpha']), R)
+                smesh = _reshit_pryamo(smesh, A, lam, idx, wcm, topx, sts, pryam, R)
+                plan2 = _postavit(plan, geo, li, cent, idx, smesh, np.ones(len(cent), bool), k, R)
+                plan2, derzhim, porcha = _derzhat_pryamye(plan, plan2, geo, li, cent, idx, smesh, k, s, R)
             fm = PT.forma_iskazhenie(plan, plan2, dict(Rp, forma_iskazh_para_grad=float(R["pl_forma_para_grad"]), forma_fasad_cm=float(R["pl_forma_fasad_cm"])))
             dl_cm = {w_.get('id'): float(np.hypot(*(wcm[q][1] - wcm[q][0]))) for q, w_ in enumerate(walls)}
             fm['ugly_narusheno'] = [v for v in fm['ugly_narusheno'] if v['tip'] != 'para' or
@@ -638,6 +657,15 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
                     G['resh'] = 'otpushchena'
                     for i in G['nomera']:
                         nl[i]['pryamaya_resh'] = G['resh']
+        if R.get('vkl_pl_pryamoe_ostaetsya') is True:
+            vozvrat = {i: why for i, why in pryam['stoyat'].items()}
+            vozvrat.update({i: 'прямая: сторож (поворот, излом или примыкание)' for i in range(n) if idx[(i, 0)] in derzhim and idx[(i, 1)] in derzhim})
+            for i, why in vozvrat.items():
+                if nl[i].get('status_do_pryamogo') in ('tyanetsya', 'sledom') or nl[i]['status'] in ('tyanetsya', 'sledom'):
+                    nl[i].update(status_do=nl[i].get('status_do_pryamogo') or nl[i]['status'], status='otkat', prichina='откат: ' + why)
+            sv['pryamoe_uzlov'] = sv.get('pryamoe_uzlov', 0) + len(derzhim)
+            sv['pryamoe_sten'] = sv.get('pryamoe_sten', 0) + sum(1 for i in vozvrat if nl[i]['status'] == 'otkat')
+            zh.setdefault('pryamoe', []).extend({'tip': v['tip'], 'uroven': li, 'steny': [walls[i].get('id') for i in v['nomera']], 'px': v['px']} for v in porcha)
         if R.get('pl_pryamaya_vmeste') is True:
             pr = sv.setdefault('pryamye', {'grupp': 0, 'srabotalo': 0, 'stoit': 0, 'otpushchena': 0, 'spisok': []})
             pr['grupp'] += len(gruppy)
@@ -731,6 +759,157 @@ def _garmonika(m, idx, n, smesh, imeet):
     out = smesh.copy()
     out[free] = np.linalg.solve(Lm, rhs)
     return out
+
+
+def _karta(plan, geo, li, cent, smesh, imeet, k, R):
+    """план после карты по смещениям узлов: с гармоникой пары — все узлы, без неё — только узлы с целью."""
+    if R.get('pl_garmonika') is True:
+        a_src, b_dst = cent, cent + smesh
+    else:
+        a_src = cent[imeet]
+        b_dst = cent[imeet] + smesh[imeet]
+    return _gnut(plan, geo, li, a_src, b_dst, k, max(float(R['pl_mls_eps_cm']), 1e-3), float(R['pl_mls_alpha']), R)
+
+
+def _postavit(plan, geo, li, cent, idx, smesh, imeet, k, R):
+    """план по смещениям узлов: комнаты и мебель — картой, концы стен — РОВНО на смещение своего узла (карта у опорной точки точна лишь приближённо, а прямая требует точности)."""
+    out = _karta(plan, geo, li, cent, smesh, imeet, k, R)
+    w0, w1 = plan['levels'][li].get('walls') or [], out['levels'][li].get('walls') or []
+    for i, (a, b) in enumerate(zip(w0, w1)):
+        for e, kl in ((0, 'from'), (1, 'to')):
+            d = smesh[idx[(i, e)]] / k
+            b[kl] = list(a[kl]) if not np.any(np.abs(d) > 1e-9) else [round(float(a[kl][q] + d[q]), 4) for q in (0, 1)]
+    wl = {w.get('id'): w for w in w1}
+    for o0, o1 in zip(plan['levels'][li].get('openings') or [], out['levels'][li].get('openings') or []):
+        w = wl.get(o0.get('wall'))
+        if w is None or o0.get('offset') is None or o0.get('width') is None:
+            continue
+        L = float(np.hypot(*(np.array(w['to'], float) - np.array(w['from'], float))))
+        o1['offset'] = o0['offset'] if float(o0['offset']) + float(o0['width']) <= L else round(max(0.0, L - float(o0['width'])), 4)
+    return out
+
+
+def _zhelaniya_pryamyh(nl, sts, walls, wcm, topx, R):
+    """желания стен (da, db — px поперёк) приводятся к тем, что не гнут прямых; меняет nl на месте.
+    Стена: концы хотят уехать по-разному больше pl_pryamo_px — поворот, стена стоит (кроме выравнивания почти ровной в ось плана); меньше — чистый переезд на среднее.
+    Цепочка соосных кусков: хотения всех кусков на общей нормали расходятся больше порога — стоит вся цепочка; иначе один общий переезд.
+    → {'stoyat': {номер: причина}, 'povorot': {номер: разность смещений концов, см вдоль нормали стены}, 'cepi': [номера], 'cepi_stoyat': set(номер цепи)}"""
+    PR = _pryamo()
+    N = float(R['pl_pryamo_px'])
+    W = [(w[0], w[1]) for w in wcm]
+    cepi = PR.cepochki(W, R)
+    os0 = PR.os_plana(W)
+    est = ('na_linii', 'tyanetsya', 'sledom', 'gruppa_stoit')
+    stoyat, povorot, cepi_stoyat = {}, {}, set()
+    v_cepi = {i for m in cepi for i in m}
+    for q, m in enumerate(cepi):
+        ref = max(m, key=lambda i: float(np.hypot(*(W[i][1] - W[i][0]))))
+        nn, cm_ref = _n_cm(sts[ref], wcm[ref], topx)
+        golosa, ves = [], []
+        for i in m:
+            if nl[i]['status'] not in est:
+                continue
+            ni, cm_px = _n_cm(sts[i], wcm[i], topx)
+            znak = 1.0 if float(ni @ nn) >= 0 else -1.0
+            golosa.append((i, znak, cm_px, [znak * nl[i]['da'] * cm_px, znak * nl[i]['db'] * cm_px]))
+            ves.append(float(np.hypot(*(W[i][1] - W[i][0]))))
+        if not golosa:
+            continue
+        vse = [x for g_ in golosa for x in g_[3]]
+        stoit = (max(vse) - min(vse)) / cm_ref > N
+        obshch = 0.0 if stoit else float(np.average([np.mean(g_[3]) for g_ in golosa], weights=ves))
+        if stoit:
+            cepi_stoyat.add(q)
+        for i, znak, cm_px, _v in golosa:
+            nl[i]['status_do_pryamogo'] = nl[i]['status']
+            if stoit:
+                stoyat[i] = 'прямая: куски одной прямой хотят в разные стороны'
+            nl[i]['da'] = nl[i]['db'] = znak * obshch / cm_px
+    for i, r in enumerate(nl):
+        if i in v_cepi or r['status'] not in est:
+            continue
+        r['status_do_pryamogo'] = r['status']
+        if abs(r['da'] - r['db']) <= N:
+            r['da'] = r['db'] = (r['da'] + r['db']) / 2.0
+            continue
+        nn, cm_px = _n_cm(sts[i], wcm[i], topx)
+        a, b = wcm[i][0] + nn * r['da'] * cm_px, wcm[i][1] + nn * r['db'] * cm_px
+        bylo, stalo = abs(PR._raznost(PR._ugol(*W[i]), os0, 90.0)), abs(PR._raznost(PR._ugol(a, b), os0, 90.0))
+        if stalo <= float(R['pl_pryamo_os_grad']) and stalo < bylo <= float(R['pl_pryamo_vyravnivanie_grad']):
+            povorot[i] = float((r['db'] - r['da']) * cm_px)
+            continue
+        stoyat[i] = 'прямая: своя линия требует поворота стены'
+        r['da'] = r['db'] = 0.0
+    return {'stoyat': stoyat, 'povorot': povorot, 'cepi': cepi, 'cepi_stoyat': cepi_stoyat}
+
+
+def _reshit_pryamo(smesh, A, lam, idx, wcm, topx, sts, pryam, R):
+    """смещения узлов (см), ближайшие к желаемым по весу линий узла (A + λ), при жёстких условиях прямизны:
+    стена не поворачивается (кроме выравнивания в ось), стоящая — не уходит поперёк себя, узлы цепочки смещаются поперёк неё одинаково, примыкающий конец идёт за стеной, к которой примыкает."""
+    m, n = len(smesh), len(wcm)
+    nn = [_n_cm(sts[i], wcm[i], topx)[0] for i in range(n)]
+    rows, vals = [], []
+
+    def uslovie(pary, val=0.0):
+        c = np.zeros(2 * m)
+        for j, vec in pary:
+            c[2 * j:2 * j + 2] += vec
+        rows.append(c)
+        vals.append(val)
+    for i in range(n):
+        a, b = idx[(i, 0)], idx[(i, 1)]
+        if a != b:
+            uslovie([(b, nn[i]), (a, -nn[i])], pryam['povorot'].get(i, 0.0))
+        if i in pryam['stoyat']:
+            uslovie([(a, nn[i])])
+    for q, chain in enumerate(pryam['cepi']):
+        ref = max(chain, key=lambda i: float(np.hypot(*(wcm[i][1] - wcm[i][0]))))
+        j0 = idx[(ref, 0)]
+        for j in sorted({idx[(i, e)] for i in chain for e in (0, 1)} - {j0}):
+            uslovie([(j, nn[ref]), (j0, -nn[ref])])
+        if q in pryam['cepi_stoyat']:
+            uslovie([(j0, nn[ref])])
+    styk = float(R['pl_pryamo_styk_cm'])
+    for i in range(n):
+        for e in (0, 1):
+            for q in range(n):
+                u = wcm[q][1] - wcm[q][0]
+                L = float(np.hypot(*u))
+                j = idx[(i, e)]
+                if q == i or L < 1e-6 or j in (idx[(q, 0)], idx[(q, 1)]):
+                    continue
+                tt = float((wcm[i][e] - wcm[q][0]) @ u) / L ** 2
+                if styk / L < tt < 1.0 - styk / L and float(np.hypot(*(wcm[i][e] - wcm[q][0] - u * tt))) <= styk:
+                    uslovie([(j, nn[q]), (idx[(q, 0)], -nn[q])])
+    K = np.zeros((2 * m, 2 * m))
+    for j in range(m):
+        K[2 * j:2 * j + 2, 2 * j:2 * j + 2] = A[j] + lam * np.eye(2)
+    C, v = np.array(rows), np.array(vals)
+    kkt = np.block([[K, C.T], [C, np.zeros((len(v), len(v)))]])
+    d = np.linalg.lstsq(kkt, np.concatenate([K @ smesh.reshape(-1), v]), rcond=None)[0][:2 * m]
+    d[np.abs(d) < 1e-6] = 0.0
+    return d.reshape(-1, 2)
+
+
+def _derzhat_pryamye(plan, plan2, geo, li, cent, idx, smesh, k, s, R):
+    """сторож: пока после шага есть порча (`pryamye_linii.narusheniya` против входа шага), узлы виновных стен не двигаются вовсе.
+    → (план, удержанные узлы, найденная порча). Удержание только растёт; держать больше нечего — уровень не трогаем весь."""
+    PT = _pt()
+    wcm = next(g_[2] for g_ in geo if g_[0] == li)
+    derzhim, porcha = set(), []
+    while True:
+        wcm2 = PT._level_geom(plan2['levels'][li], k)[1]
+        bad = _pryamo().narusheniya([(w[0], w[1]) for w in wcm], [(w[0], w[1]) for w in wcm2], s, R)
+        if not bad:
+            return plan2, derzhim, porcha
+        porcha += [v for v in bad if v not in porcha]
+        novye = {idx[(i, e)] for v in bad for i in v['nomera'] for e in (0, 1)} - derzhim
+        derzhim |= novye if novye else set(range(len(cent)))
+        if len(derzhim) == len(cent):
+            return copy.deepcopy(plan), derzhim, porcha
+        sm = smesh.copy()
+        sm[sorted(derzhim)] = 0.0
+        plan2 = _postavit(plan, geo, li, cent, idx, sm, np.ones(len(cent), bool), k, R)
 
 
 def _n_cm(st, wc, topx):

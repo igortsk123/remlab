@@ -521,3 +521,87 @@ def test_shirina_po_zameru_na_oboih_kuskah_ostayotsya():
     x1, _p1, zh1 = _dva_kuska(('w5a', 'w5b'))
     assert max(abs(x - 300.0) for x in x1) <= 2.0 and max(abs(x - 300.0) for x in x0) > 7.0, (x1, x0)
     assert zh1['svodka']['shirina_gnet'] == []
+
+
+# --- прямая остаётся прямой (T-20261207-04; владелец TG 3875/3877) ---
+import pryamye_linii as PR  # noqa: E402
+
+PRYAMO = dict(pl_pryamaya_vmeste=False, pl_sled=False, vkl_pl_pryamoe_ostaetsya=True)
+
+
+def _porcha(do, posle, s=1.0):
+    return sorted((v['tip'], tuple(v['nomera'])) for v in PR.narusheniya(do, posle, s, RP))
+
+
+def test_pryamye_linii_horoshee_molchit():
+    """стена переехала поперёк, удлинилась, весь план повернулся целиком, почти ровная стена выровнялась по оси, косая переехала под тем же углом — порчи нет."""
+    do = [((0, 0), (400, 0)), ((400, 0), (400, 300)), ((400, 300), (0, 300)), ((0, 300), (0, 0)), ((100, 100), (200, 200))]
+    pereezd = [((0, -9), (420, -9)), ((420, -9), (420, 300)), ((420, 300), (0, 300)), ((0, 300), (0, -9)), ((110, 100), (210, 200))]
+    assert _porcha(do, pereezd) == []
+    c, s_ = np.cos(np.radians(1.5)), np.sin(np.radians(1.5))
+    assert _porcha(do, [tuple((c * x - s_ * y, s_ * x + c * y) for x, y in w) for w in do]) == []
+    krivovata = do[:4] + [((0, 150), (400, 160))]                                      # 1,4° к оси плана
+    assert _porcha(krivovata, do[:4] + [((0, 155), (400, 155))]) == []
+
+
+def test_pryamye_linii_plohoe_lovit():
+    """поворот стены, излом и ступенька цепочки соосных кусков, косая со сменой угла, отошедшее примыкание; порог — в точках листа."""
+    do = [((0, 0), (400, 0)), ((400, 0), (400, 300)), ((400, 300), (0, 300)), ((0, 300), (0, 0))]
+    assert _porcha(do, [((0, 0), (400, 12))] + do[1:]) == [('povorot', (0,))]
+    assert _porcha(do, [((0, 0), (400, 2))] + do[1:]) == []                            # 2 точки — меньше порога 3
+    assert _porcha(do, [((0, 0), (400, 2))] + do[1:], s=2.0) == [('povorot', (0,))]
+    kuski = do + [((0, 100), (200, 100)), ((200, 100), (400, 100))]
+    assert ('izlom', (4, 5)) in _porcha(kuski, do + [((0, 100), (200, 110)), ((200, 110), (400, 100))])      # каждый кусок почти ровный, вместе — ломаная
+    assert _porcha(kuski, do + [((0, 100), (200, 100)), ((200, 112), (400, 112))]) == [('izlom', (4, 5))]    # ступенька: оба куска ровные
+    assert _porcha(do + [((100, 50), (180, 130))], do + [((100, 50), (180, 150))]) == [('povorot', (4,))]    # косая обязана остаться под своим углом
+    tavr = do + [((200, 0), (200, 300))]
+    assert ('styk', (4, 2)) in _porcha(tavr, do + [((200, 0), (200, 280))])
+
+
+def test_pryamye_linii_schet_po_id():
+    """счётчик «стен, ставших кривыми»: стены по id, без пары — отдельно."""
+    a, b = _plan(), _plan()
+    b['levels'][0]['walls'][0]['to'][1] = 40.0
+    c = PR.schet(a, b, FIT['scale_px_per_unit_cm'], RP)
+    assert c['steny'] == [[0, 'w1'], [0, 'w5']] and c['bez_pary'] == 0, c                # w1 повернулась и от неё отошёл примыкающий конец w5
+    assert sorted(v['tip'] for v in c['narusheniya']) == ['povorot', 'styk'] and c['krivyh'] == 2, c
+    b['levels'][0]['walls'].append({'id': 'novaya', 'from': [0, 0], 'to': [1, 0]})
+    assert PR.schet(a, b, 0.55, RP)['bez_pary'] == 1
+
+
+def test_pryamoe_ostaetsya_gorb():
+    """средний кусок на листе на 20 см правее крайних: обычный пластилин ломает прямую, с правилом цепочка стоит прямой."""
+    linii = {'w5a': (300, 300), 'w5b': (320, 320), 'w5c': (300, 300)}
+    plan = _kuski_plan()
+    p0, _ = _kuski(linii, False, plan=plan)
+    assert PR.schet(plan, p0, FIT['scale_px_per_unit_cm'], RP)['krivyh'] > 0, _xx(p0)
+    p1, zh1 = PL.plastilin(plan, _kuski_sheet(linii), FIT, dict(RP, **PRYAMO), Rp=_forma_rules())
+    assert PR.schet(plan, p1, FIT['scale_px_per_unit_cm'], RP)['krivyh'] == 0, _xx(p1)
+    assert max(_xx(p1)) - min(_xx(p1)) <= 1.0, _xx(p1)
+    assert zh1['svodka']['pryamoe_bez_pravila_krivyh'] > 0
+    assert _xx(plan) == [300.0] * 6                                                    # вход не изменён
+
+
+def test_pryamoe_ostaetsya_cepochka_edet_vmeste():
+    """все куски на листе смещены одинаково (15 см): порчи нет — итог тот же, что без правила, прямая переезжает целиком."""
+    linii = {i: (315, 315) for i in ('w5a', 'w5b', 'w5c')}
+    p0, _ = PL.plastilin(_kuski_plan(), _kuski_sheet(linii), FIT, dict(RP, **dict(PRYAMO, vkl_pl_pryamoe_ostaetsya=False)), Rp=_forma_rules())
+    p1, zh1 = PL.plastilin(_kuski_plan(), _kuski_sheet(linii), FIT, dict(RP, **PRYAMO), Rp=_forma_rules())
+    assert p1 == p0 and 'pryamoe_bez_pravila_krivyh' not in zh1['svodka']
+    assert min(_xx(p1)) > 306.0, _xx(p1)
+
+
+def test_pryamoe_ostaetsya_naklonnaya_liniya_ne_povorachivaet():
+    """на листе под местом w5 — наклонная линия: обычный пластилин поворачивает стену, с правилом угол прежний, остальные стены целы."""
+    linii = {'w5a': (282, 294), 'w5b': (294, 306), 'w5c': (306, 318)}
+    plan = _kuski_plan()
+    p0, _ = PL.plastilin(plan, _kuski_sheet(linii), FIT, dict(RP, **dict(PRYAMO, vkl_pl_pryamoe_ostaetsya=False)), Rp=_forma_rules())
+    assert PR.schet(plan, p0, FIT['scale_px_per_unit_cm'], RP)['krivyh'] > 0, _xx(p0)
+    p1, _zh = PL.plastilin(plan, _kuski_sheet(linii), FIT, dict(RP, **PRYAMO), Rp=_forma_rules())
+    assert PR.schet(plan, p1, FIT['scale_px_per_unit_cm'], RP)['krivyh'] == 0
+    assert max(_xx(p1)) - min(_xx(p1)) <= 1.0, _xx(p1)
+
+
+def test_pryamoe_ostaetsya_vyklyuchatel_v_pravilah():
+    r0 = PL.load_rules()
+    assert r0['vkl_pl_pryamoe_ostaetsya'] is False and r0['pl_pryamo_px'] == 3.0
