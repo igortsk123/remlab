@@ -168,6 +168,10 @@ def mesto(ov, walls_csv=None, strogo: bool = False, po_granyam=None) -> dict:
     ВКЛ (T-20261206-14, совет 266: ось в середине двойной/толстой линии сырое число штрафует до 0) — `na_linii` = по граням; нет ни поля, ни `walls_csv`: `strogo` — ValueError (защита: отказ при сомнении),
     иначе число сырое с пометкой источника."""
     ov = ov if isinstance(ov, dict) else {}
+    if ov.get('ne_izmereno'):                           # привязка вырождена (T-20261207-02): числа по walls.csv того же замера не воскрешаем
+        if strogo:
+            raise ValueError('замер не измерен: %s' % ov['ne_izmereno'])
+        return {'status': ov.get('overlay_status'), 'na_linii': None, 'ne_izmereno': ov['ne_izmereno']}
     syroe = _chislo(ov.get('на_линии'))
     m = {'status': ov.get('overlay_status'), 'na_linii': syroe}
     vkl = mera_po_granyam_vkl() if po_granyam is None else po_granyam
@@ -226,6 +230,8 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
     oc = dict(Z.ocenit(plan, g, fit, m['status'], klassy, kind))
     if not isinstance(oc.get('horoshij'), bool):
         raise ValueError('мерка В3: нет булева horoshij в ответе')
+    if m.get('ne_izmereno'):                                            # привязка вырождена (T-20261207-02): доля по стенам того же замера — не число
+        oc['na_linii'] = None
     return {'ocenka': {**m, **oc}, 'klassy': klassy}                    # ответ `zamena.ocenit` главнее: свои status/na_linii он уже посчитал (m — запасные, для записи)
 
 
