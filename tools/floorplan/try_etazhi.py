@@ -3523,6 +3523,152 @@ def list_3d(wd) -> bool:
         return False
 
 
+def _podgonka_mod():
+    if str(HERE / 'etazhi') not in sys.path:
+        sys.path.append(str(HERE / 'etazhi'))
+    import podgonka
+    return podgonka
+
+
+ZAMER_CHISLA = ('на_линии', 'на_линии_по_граням', 'покрыто', 'покрыто_в_зоне', 'доля_точек_3px')
+
+
+def zamer_ne_izmeren(col: dict, prichina: str, status: str = 'не легло') -> None:
+    """Привязка вырождена — сырые доли замера («на линии» 1,0 у точки) не числа: в `opus/overlay.json` и `col['overlay']` они None с пометкой `ne_izmereno`,
+    шапка кадра `overlay/overlay.png` переписана (T-20261207-02, п. 3). Весь комплект замера — «не измерено»: `overlay/zamer.json` = устарел, а стены и мерки прежнего
+    положения (`walls.csv`, `ink.json`) переименованы в `*.do-tochki.*` — под своими именами их никто не прочтёт. status: 'не легло' — другой привязки нет,
+    'не проверено' — привязка заменена, а замера по ней нет. Свой сбой — строка в журнал."""
+    tekst = 'привязка вырождена (%s) — «на линии» не измерено' % prichina
+    metka = dict({k: None for k in ZAMER_CHISLA}, overlay_status=status, ne_izmereno=tekst)
+    try:
+        opus = Path(col['plan']).parent
+        _zamer_ustarel(Path(col['plan']), tekst)
+        for imya in ('walls.csv', 'ink.json'):
+            p = opus / 'overlay' / imya
+            if p.is_file():
+                os.replace(p, p.with_name('%s.do-tochki%s' % (p.stem, p.suffix)))
+        oj = opus / 'overlay.json'
+        if oj.is_file():
+            col['overlay'] = dict(json.loads(oj.read_text(encoding='utf-8')), **metka)
+            _atomic(oj, json.dumps(col['overlay'], ensure_ascii=False, indent=1) + '\n')
+        else:
+            col['overlay'] = dict(col.get('overlay') or {}, **metka)
+        png = opus / 'overlay' / 'overlay.png'
+        if png.is_file():
+            from PIL import Image, ImageDraw, ImageFont
+            with Image.open(png) as src:
+                im = src.convert('RGB')
+            d = ImageDraw.Draw(im)
+            d.rectangle((0, 0, im.width, 73), fill=(255, 255, 255))           # три строки шапки vetka_fit: 22 × 3 + 8
+            try:
+                font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 14)
+            except OSError:
+                font = ImageFont.load_default()
+            d.text((6, 4), 'привязка вырождена', fill=(200, 0, 0), font=font)
+            d.text((6, 26), '«на линии» не измерено', fill=(200, 0, 0), font=font)
+            tmp = png.with_name('.overlay.tmp.png')
+            im.save(tmp)
+            os.replace(tmp, png)
+    except Exception as e:  # noqa: BLE001 — пометка замера не роняет задание
+        log(f'замер при вырожденной привязке не помечен — {type(e).__name__}: {e}')
+
+
+def kadr_bez_zamera(ctx, col: dict) -> None:
+    """Привязка заменена, а замера по ней нет: `overlay/overlay.png` — лист и план по ПОКАЗАННОМУ положению (рисовалка кадра проверки), без чисел. Сбой — строка в журнал."""
+    try:
+        import cv2
+        import kadr_proverki as KP
+        pc = Path(col['plan'])
+        opus = pc.parent
+        fit, imya = KP.itog_fit(opus)
+        poisk = None
+        with contextlib.suppress(OSError, ValueError):
+            poisk = json.loads((opus / 'overlay' / 'fit-poisk.json').read_text(encoding='utf-8'))
+        sheet = cv2.imread(str(ctx.sheet), cv2.IMREAD_COLOR)
+        big = KP.narisovat(sheet, json.loads(pc.read_text(encoding='utf-8')), fit, 'sheet frame replaced | on-line share: not measured', poisk=poisk, fit_name=imya or 'fit.json')
+        tmp = opus / 'overlay' / '.overlay.tmp.png'
+        if cv2.imwrite(str(tmp), big):
+            os.replace(tmp, opus / 'overlay' / 'overlay.png')
+    except Exception as e:  # noqa: BLE001 — кадр только для глаза
+        log(f'кадр наложения после замены привязки: {type(e).__name__}: {e}')
+
+
+def privyazka_v_komplekt(ctx, col: dict, ruki: dict | None, nf: dict) -> None:
+    """`overlay/fit.json` ставил план точкой, а показан он по другой привязке `nf` (вторая подгонка — здесь или раньше, в `plan_po_rukam`): привязка ИТОГА теперь `nf`
+    (T-20261207-02 ц. 2, приёмка Astra 28: панели меняли, а загрузчик, В3 и второй проход читали прежние файлы). `overlay/fit-ruki.json` = она; `overlay/fit.json` = она же
+    для плана ДО шага А (масштаб × k журнала) — обычная связь «fit-ruki = fit / k», поэтому все читатели `col['fit']` и журнала правок видят показанное положение. Прежние —
+    `*.do-tochki.json`. Замера по `nf` (хеш в печати) ещё нет — весь комплект заново тем же замерщиком, что после подтяжки (`nalozhenie_itoga`); не вышел — «не измерено»."""
+    ovd = Path(col['fit']).parent
+    zh = (ruki or {}).get('zh')
+    k = float((zh or {}).get('k') or 1.0)
+    for imya, fit in (('fit.json', dict(nf, scale_px_per_unit_cm=nf['scale_px_per_unit_cm'] * k)), ('fit-ruki.json', nf)):
+        p = ovd / imya
+        bak = p.with_name(p.stem + '.do-tochki.json')
+        if p.is_file() and not bak.exists():
+            shutil.copyfile(p, bak)
+        _atomic(p, json.dumps(fit, ensure_ascii=False, indent=1) + '\n')
+    if zh is not None:
+        ruki['fit'] = ovd / 'fit-ruki.json'
+        zh.pop('fit_baza', None)                            # в fit.json уже она — починки «в памяти» в журнале не остаётся
+        _atomic(Path(ctx.wd) / 'ruki.json', json.dumps(zh, ensure_ascii=False, indent=1) + '\n')
+    import try_vtoroj_prohod as VT
+    zhurnal = Path(ctx.wd) / 'ruki.json'
+    S = VT._sostoyanie().zagruzit(Path(col['plan']).parent, list_ishodnyj=VT._list_pokupatelya(ctx), zhurnal=zhurnal if zhurnal.is_file() else None)
+    if S.zamer.izmereno and S.zamer.osnovanie == 'hesh' and not (col.get('overlay') or {}).get('ustarel'):
+        col['overlay'] = S.zamer.overlay                    # подтяжка уже перемерила по этой привязке (в том числе по найденному положению) — его и берём
+    else:
+        zamer_ne_izmeren(col, 'заменена, замера по новой ещё нет', 'не проверено')    # сначала метка: любой обрыв дальше оставляет «не измерено», а не числа точки
+        why = 'принят поиск формы, а замера по его положению нет' if S.poisk_prinyat else nalozhenie_itoga(ctx, Path(col['plan']), ctx.sheet, nf)
+        zamer_posle_podtyazhki(ctx, col, {'zamer': {'ok': why is None, 'prichina': why}})
+        if why or (col.get('overlay') or {}).get('ustarel'):
+            zamer_ne_izmeren(col, 'заменена, а замер по новой не вышел: %s' % (why or col['overlay'].get('ustarel_prichina')), 'не проверено')
+            kadr_bez_zamera(ctx, col)
+    with contextlib.suppress(Exception):                    # кадр проверки рисовали по прежней привязке — заново по той же, что показана
+        import kadr_proverki
+        pochemu = kadr_proverki.zapisat(Path(col['plan']).parent, Path(ctx.run), ctx.sid)
+        if pochemu:
+            log(pochemu)
+
+
+def privyazka_ne_tochka(ctx, col: dict, res: dict, fit_path, ruki: dict | None = None) -> None:
+    """Рамка листа в ответе ставит план точкой (`etazhi/podgonka.py`, пороги `rules/privyazka_tochka.json`): замер — «не измерено», привязка — другая, если есть
+    (поиск формы / вторая подгонка). Вторая подгонка — здесь или уже в `plan_po_rukam` — комплект привязки и замера по ней (`privyazka_v_komplekt`); рамка по поиску формы —
+    замер прежней привязки не годится, «не измерено». Не вышло — панели как есть, а `run_job` такой ответ не отдаст (`otkaz_pri_tochke`)."""
+    menyaem = False                                         # привязку начали менять: сбой дальше обязан оставить «не измерено», а не числа прежней
+    try:
+        PG = _podgonka_mod()
+        bylo = PG.tochka_v_rezultate(res, ctx.sheet)
+        if bylo:
+            log('привязка не принята: ' + bylo['prichina'])
+            zamer_ne_izmeren(col, bylo['prichina'])
+        fit = json.loads(Path(fit_path).read_text(encoding='utf-8')) if fit_path else None
+        vyshlo: dict = {}
+        kak = PG.perepriviazat(res, _plan_json(col['plan']), fit, ctx.sheet, vyshlo)
+        if kak:
+            log('привязка заменена: ' + kak)
+        if vyshlo.get('fit'):
+            menyaem = True
+            privyazka_v_komplekt(ctx, col, ruki, vyshlo['fit'])
+        elif kak:                                           # поиск формы: панели показаны по `h`, а x0/y0/pxPerCm и замер — от точки
+            zamer_ne_izmeren(col, 'рамка листа взята по поиску формы, замера по этому положению нет', 'не проверено')
+            kadr_bez_zamera(ctx, col)
+        elif not bylo and col.get('fit') and PG.tochka_po_fit(res, json.loads(Path(col['fit']).read_text(encoding='utf-8')), ctx.sheet):
+            log('привязка overlay/fit.json ставила план точкой, показан по починенной — комплект замера по ней')
+            menyaem = True
+            privyazka_v_komplekt(ctx, col, ruki, fit)
+    except Exception as e:  # noqa: BLE001 — сбой самой проверки задание не роняет: итог судит `otkaz_pri_tochke`
+        log(f'проверка «план-точка»: {type(e).__name__}: {e}')
+        if menyaem:
+            zamer_ne_izmeren(col, 'замена привязки оборвалась: %s' % type(e).__name__, 'не проверено')
+
+
+def otkaz_pri_tochke(ctx, res: dict) -> None:
+    """Последняя проверка конечного ответа (после второго прохода): план точкой на листе готовым не отдаётся — отказ `no_plan` («план не распознан»)."""
+    v = _podgonka_mod().tochka_v_rezultate(res, ctx.sheet)
+    if v:
+        raise EtazhiError('no_plan', False, 'etazhi: план не распознан — привязка к листу вырождена (%s), другой привязки нет' % v['prichina'])
+
+
 def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = None, now: float | None = None) -> dict:
     """Ответ Этажей → `floorplanResult` для сайта: переходник снимка + масштаб по площадям + строка итога (`etazhi`) + превью листа и рамка панели
     (вкладка «План квартиры»). Размеры ответа не пересчитываются — кроме цифр человека из таблицы (`plan_po_rukam`): масштаб и сторож — по плану ДО них."""
@@ -3560,6 +3706,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
             sc = dict(sc, status='area', areaM2=tot or sc.get('areaM2'), areaSrc='person', flags=list(sc['flags']) + ['scale_po_cheloveku'])
         _atomic(Path(ctx.wd) / 'ruki.json', json.dumps(ruki['zh'], ensure_ascii=False, indent=1) + '\n')
         res = ruki_v_result(res, ruki)
+    privyazka_ne_tochka(ctx, col, res, ruki['fit'] if ruki and (ruki['do'] or ruki['zh'].get('fit_baza')) else col['fit'], ruki)   # тот же fit, что у переходника; план-точка на листе (T-20261207-02): другая привязка с замером по ней — до превью листа, имён комнат и второго прохода
     proemy_v_result(res, col, pl)                               # сторона открывания дверей плана → `openings[].swing` итога (тур ставит створку и петли как на листе / по правилу)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
     if sc.get('areaM2'):
@@ -3799,6 +3946,7 @@ def run_job(a, chain=None) -> int:
         res['source'] = {**source, **{k: v for k, v in res['source'].items() if k == 'preview'}}
         res['timings']['raster'] = round(float(res['timings'].get('raster', 0.0)), 2)
         res['flags'] = list(dict.fromkeys(list(flags) + res['flags']))
+        otkaz_pri_tochke(ctx, res)                          # T-20261207-02: «готового» плана-точки быть не может
         _atomic(W / 'result.json', json.dumps(res, separators=(',', ':'), ensure_ascii=False))
         return 0
     except EtazhiError as e:

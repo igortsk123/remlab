@@ -290,6 +290,8 @@ def _zamer(S: Sostoyanie, list_ishodnyj) -> Zamer:
     ov = _json(ov_p)
     if ov is None:
         return Zamer(prichina='overlay.json не читается')
+    if ov.get('ne_izmereno'):                    # писатель пометил: привязка вырождена или заменена без замера (T-20261207-02) — числа и стены не берутся
+        return Zamer(prichina=str(ov['ne_izmereno']))
     if S.plan is None:
         return Zamer(prichina='нет плана (%s) — замер не к чему отнести' % ' / '.join(PLAN_IMENA))
     if S.fit is None:
