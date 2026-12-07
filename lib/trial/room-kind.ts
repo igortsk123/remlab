@@ -4,11 +4,11 @@
 export type RoomKind = "living" | "bedroom" | "kitchen" | "bathroom" | "hall" | "other";
 
 const RULES: [RoomKind, RegExp][] = [
-  ["bathroom", /ванн|туалет|санузел|с\/у|уборн|душев|bath|toilet|\bwc\b|shower|cloakroom/i],
+  ["bathroom", /ванн|туалет|санузел|с\/у|уборн|душев|постирочн|bath|toilet|\bwc\b|shower|cloakroom/i],
   ["living", /гостин|^зал\b|living|lounge|reception|sitting/i],   // «Кухня-гостиная» — гостиная: её обставляют
   ["kitchen", /кухн|kitchen/i],
   ["bedroom", /спальн|детск|bedroom/i],
-  ["hall", /коридор|прихож|холл|\bhall|corridor|landing|entrance/i],
+  ["hall", /коридор|прихож|холл|^лестница|\bhall|corridor|landing|entrance/i],
 ];
 
 export function roomKindOf(name: string): RoomKind {

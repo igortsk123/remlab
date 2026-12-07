@@ -101,3 +101,14 @@ def test_minus_gemini_ne_otvetil_pripiski_net_i_staraya_ne_uhodit(tmp_path):
 def test_minus_runner_snimka_ne_chitaet_pripisku_gemini_ne_zovetsya(tmp_path):
     zvali = []
     assert te.gemini_dlya_opus(_ctx(tmp_path, umeet=False), zvali.append) is None and zvali == []
+
+
+def test_vid_po_imeni_perehodnika_soglasen_s_tablicej():
+    """Имя из списка без `use` в плане → тот же вид, что в таблице типов. «Комната» — не здесь: гостиную среди таких комнат выбирает запасное правило переходника."""
+    sys.path.insert(0, str(FP / 'etazhi'))
+    import plan_to_result as PR
+    for t in TIPY:
+        if t['tip'] == 'Комната':
+            assert PR.living_candidate(t['tip'])
+            continue
+        assert PR.guess_use({'name': t['tip']}) == t['vid'], t

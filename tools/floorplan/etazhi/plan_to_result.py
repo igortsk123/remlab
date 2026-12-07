@@ -94,8 +94,8 @@ def living_candidate(name):
 
 
 NAME_USE = [('outdoor', r'balcon|балкон|лодж|loggia|terrace|террас'), ('living', KITCHEN_LIVING), ('kitchen', r'kitchen|кухн'),
-            ('bathroom', r'bath|ванн|санузел|туалет|wc|toilet|shower|душ|с/у|с\.у'),
-            ('hall', r'corridor|hall|прихож|коридор|entry|передн'), ('living', r'living|гостин|зал'), ('bedroom', r'bedroom|спальн|детск')]
+            ('bathroom', r'bath|ванн|санузел|туалет|wc|toilet|shower|душ|с/у|с\.у|постирочн'),
+            ('hall', r'corridor|hall|прихож|коридор|entry|передн|^\s*лестница'), ('living', r'living|гостин|зал'), ('bedroom', r'bedroom|спальн|детск')]
 
 
 def is_diner_combo(name):
