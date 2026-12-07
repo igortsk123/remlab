@@ -328,8 +328,8 @@ def listed_tree(home, extra=()):
     return root, src, R
 
 
-def listed_plan(R, refs=NOREFS, db=lambda s: [], held=frozenset()):
-    return dc.rule_spisok(R, refs, time.time(), db=db, held=held)
+def listed_plan(R, refs=NOREFS, db=lambda s: [], held=frozenset(), sink=lambda: set()):
+    return dc.rule_spisok(R, refs, time.time(), db=db, held=held, sink=sink)
 
 
 def test_spisok_removes_only_listed_and_writes_journal(home):
@@ -360,9 +360,15 @@ def test_spisok_keeps_links_outside_roots_and_forbidden(home):
     src[4].parent.rename(moved)
     src[4].parent.symlink_to(moved)                             # ссылка выше по пути
     os.link(src[5], home / 'second-name.jpg')                   # жёсткая ссылка
+    src[2].unlink()
+    mk(src[2] / 'inside.txt')                                   # на месте файла — каталог
     items, kept = listed_plan(R)
     assert [i['target'] for i in items] == [str(src[1])]
     why = dict(kept)
+    assert why[str(src[2])] == 'не обычный файл' and (src[2] / 'inside.txt').exists()
+    freed, err = dc.remove({'rule': 'x', 'target': str(src[2]), 'bytes': 1,
+                            'act': ['rmlisted', str(src[2]), 1, 1, [str(root)], 0]}, {'log_dir': '~/log'})
+    assert freed == 0 and err and src[2].is_dir(), 'каталог не удаляется, даже если подсунуть действие'
     assert why[str(outside)] == 'вне корней правила' and why[str(secret)] == 'запретный путь'
     assert why[sneaky] == 'путь не в нормальном виде'
     assert why[str(src[3])] == 'это ссылка' and why[str(src[4])] == 'в пути есть ссылка на другое место'
@@ -378,6 +384,32 @@ def test_spisok_keeps_db_named_open_and_busy(home):
     why = dict(kept)
     assert why[str(src[1])] == 'на него есть ссылка: база' and why[str(src[3])] == 'открыт процессом'
     assert 'работает процесс' in why[str(src[4])] and 'работает процесс' in why[str(src[5])]
+
+
+def test_spisok_keeps_kit_on_receiver_and_recently_read(home):
+    root, src, R = listed_tree(home)
+    for p in src.values():
+        os.utime(p, (OLD, os.stat(p).st_mtime))                 # давно не читали, запись не менялась
+    os.utime(src[4], (time.time(), os.stat(src[4]).st_mtime))   # этот читали только что
+    rule = dict(R, receiver_kits=True, idle_days=7)
+    items, kept = listed_plan(rule, sink=lambda: {f'112923_3/{JOB(3)}'})
+    assert sorted(i['target'] for i in items) == sorted(str(src[n]) for n in (1, 5))
+    why = dict(kept)
+    assert why[str(src[3])] == 'комплект ещё на приёмнике' and why[str(src[4])] == 'его недавно читали'
+    os.utime(src[1], (time.time(), os.stat(src[1]).st_mtime))   # прочитали между планом и удалением
+    it = next(i for i in items if i['target'] == str(src[1]))
+    freed, err = dc.remove(it, {'log_dir': '~/log'})
+    assert freed == 0 and 'недавно читали' in err and src[1].exists()
+    items, kept = listed_plan(rule, sink=lambda: None)          # приёмник молчит
+    assert not items and '(WARN)' in kept[0][1]
+
+
+def test_spisok_no_journal_no_removal(home):
+    root, src, R = listed_tree(home)
+    items, _ = listed_plan(R)
+    mk(home / 'not-a-dir')                                      # на месте папки журнала — файл
+    freed, err = dc.remove(items[0], {'log_dir': '~/not-a-dir'})
+    assert freed == 0 and err and os.path.exists(items[0]['target']), 'без записи в журнал не удаляем'
 
 
 def test_spisok_recheck_right_before_removal(home):
@@ -404,6 +436,8 @@ def test_spisok_gives_nothing_without_sources(home):
                      (dict(R, list='~/нет.tsv'), lambda s: []),
                      (dict(R, refs_files=['~/нет.json']), lambda s: []),
                      (dict(R, refs_newest=['~/bindings-*.json']), lambda s: []),
+                     (dict(R, refs_files=[]), lambda s: []),                        # источники ссылок не заданы
+                     (dict(R, refs_sql=['q']), lambda s: []),                       # база вернула пусто
                      (R, lambda s: None)):                                          # база молчит
         items, kept = listed_plan(rule, db=db)
         assert not items and '(WARN)' in kept[0][1], kept

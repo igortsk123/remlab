@@ -36,6 +36,7 @@
    "list": "~/remlab-logs/T-20261207-03/ubrat-fayly.tsv",
    "sha256": "f80b9582235a44c6d8d4cd7a56424ad477152d25efcadde339516b8d4f97910c",
    "roots": ["~/scout-scenes/meshes-hunyuan/meshes/hunyuan21/v2"],
+   "receiver_kits": true, "idle_days": 7,
    "refs_sql": ["select mesh_uri from products where mesh_uri is not null",
                 "select mesh_uri from product_mesh_state where mesh_uri is not null",
                 "select local_path from offer_asset_binding where local_path is not null",
@@ -49,7 +50,7 @@
                   "~/igor/remlab/tools/scout/sets3.json", "~/igor/remlab/tools/scout/mesh-pilot-results.json",
                   "~/igor/remlab/tools/scout/salad/exposure_plan.json"],
    "refs_newest": ["~/scout-scenes/catalog-assets/v1/bindings-*.json"],
-   "_why": "разовая чистка по согласованному списку (владелец 07.12 TG 3967 «Да»): 3884 source.jpg — скачанные оригиналы фото товаров — и 1 обрывок записи model.recolor.glb.new, 0,67 ГБ. Удаляются ТОЛЬКО файлы списка с этим sha256 (другой список — новое согласование и новый sha256). Без резервной копии необратимо: фото можно скачать заново по image_url из manifest.json, пока магазин его отдаёт. После чистки правило можно выключить (approved=false) или убрать"}
+   "_why": "разовая чистка по согласованному списку (владелец 07.12 TG 3967 «Да»): 3885 ФАЙЛОВ (не папок) — 3884 source.jpg, скачанные оригиналы фото товаров, и 1 обрывок записи model.recolor.glb.new, 0,67 ГБ; ни одна папка не удаляется. complete.json комплекта продолжает перечислять source.jpg: местные читатели этот перечень не разбирают; drain.sh и receiver_purge.py сравнивают объёмы папок только для комплектов на приёмнике — поэтому receiver_kits. idle_days — файл, прочитанный за этот срок, пропускается (копия файлов перед чисткой тоже чтение). Удаляются ТОЛЬКО файлы списка с этим sha256 (другой список — новое согласование и новый sha256). Без резервной копии необратимо: фото можно скачать заново по image_url из manifest.json, пока магазин его отдаёт. После чистки правило можно выключить (approved=false) или убрать"}
  ],
  "report_areas": [
   {"path": "~/scout-scenes", "owner": "remlab"}, {"path": "~/remlab-logs", "owner": "remlab"},

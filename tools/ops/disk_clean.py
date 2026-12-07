@@ -13,7 +13,8 @@
   docker_volumes    — висячий том docker, в котором найдены наши таблицы (проба только на чтение), старше min_age_days;
   docker_containers — остановленный контейнер стенда БД (по имени), кроме never;
   spisok            — только файлы из согласованного tsv (sha256 в правиле), каждый проверяется заново: есть, не ссылка,
-                      не изменился, не открыт, внутри roots, «<папка>/<имя>» не названо в базе и реестрах; удалённое —
+                      не изменился, не открыт, не читали idle_days, внутри roots, «<папка>/<имя>» не названо в базе и
+                      реестрах, комплекта нет на приёмнике (receiver_kits); при сомнении — пропуск; удалённое —
                       в log_dir/spisok-udaleno.tsv (T-20261207-03).
 НЕ ТРОГАЕТ НИКОГДА: путь с `.memory_bank`, `_secrets`, `.env*` в любом звене; ссылки; всё вне корней правила; чужие тома.
 
@@ -481,8 +482,17 @@ def open_files():
     return held
 
 
-def listed_problem(path, length, mtime, roots):
-    """Почему файл списка нельзя удалить, глядя на сам файл; None — можно."""
+def receiver_kits():
+    """Комплекты, лежащие на приёмнике мешей («<товар>/<поколение>»): тот же опрос, что у прополки болванок. None — не ответил.
+    Пока комплект там, убирать из местной копии нельзя ничего: drain.sh и receiver_purge.py сравнивают объёмы папок."""
+    spec = importlib.util.spec_from_file_location('prune_shapes', os.path.join(REPO, 'tools', 'scout', 'salad', 'prune_shapes.py'))
+    PS = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(PS)
+    return PS.parse_sink(PS.sink_probe())
+
+
+def listed_problem(path, length, mtime, roots, idle=0):
+    """Почему файл списка нельзя удалить, глядя на сам файл; None — можно. idle — сколько секунд его не должны были читать."""
     if not os.path.isabs(path) or os.path.normpath(path) != path:
         return 'путь не в нормальном виде'
     root = next((r for r in roots if path.startswith(r.rstrip(os.sep) + os.sep)), None)
@@ -506,12 +516,15 @@ def listed_problem(path, length, mtime, roots):
         return 'есть жёсткая ссылка (второй путь к тому же файлу)'
     if st.st_size != length or int(st.st_mtime) != mtime:
         return 'изменился после составления списка'
+    if idle and time.time() - st.st_atime < idle:
+        return 'его недавно читали'
     return None
 
 
-def rule_spisok(R, refs, now, db=db_values, held=None):
+def rule_spisok(R, refs, now, db=db_values, held=None, sink=receiver_kits):
     """Только файлы из согласованного tsv (путь · байт на диске · длина · mtime · почему), каждый проверяется заново.
-    Список с другим sha256, нечитаемый список, молчащая база или реестр — правило не даёт НИЧЕГО."""
+    Любое сомнение в источниках (список с другим sha256 или не прочитан, база молчит или пуста, реестр не прочитан,
+    приёмник не ответил, источники ссылок не заданы) — правило не даёт НИЧЕГО."""
     lp = expand(R['list'])
     try:
         raw = open(lp, 'rb').read()
@@ -520,9 +533,15 @@ def rule_spisok(R, refs, now, db=db_values, held=None):
         rows = [(c[0], int(c[2]), int(c[3])) for c in (x.split('\t') for x in raw.decode('utf-8').split('\n')[1:] if x)]
     except (OSError, ValueError, IndexError):
         return [], [(lp, 'список не прочитан — ничего не удаляю (WARN)')]
+    if not (R.get('refs_sql') or R.get('refs_files')):
+        return [], [(lp, 'в правиле не заданы источники ссылок — ничего не удаляю (WARN)')]
     vals = db(R.get('refs_sql') or [])
-    if vals is None:
-        return [], [(lp, 'база DEV не ответила — ничего не удаляю (WARN)')]
+    if vals is None or (R.get('refs_sql') and not vals):
+        return [], [(lp, 'база DEV не ответила или вернула пусто — ничего не удаляю (WARN)')]
+    kits = sink() if R.get('receiver_kits') else set()
+    if kits is None:
+        return [], [(lp, 'приёмник мешей не опрошен — ничего не удаляю (WARN)')]
+    idle = float(R.get('idle_days') or 0) * 86400
     files = [expand(f) for f in R.get('refs_files') or []]
     for g in R.get('refs_newest') or []:
         c = sorted(glob.glob(expand(g)), key=os.path.getmtime)
@@ -546,14 +565,16 @@ def rule_spisok(R, refs, now, db=db_values, held=None):
     texts = [t for t in texts if any(r in t for r in roots)]
     out, kept, gone = [], [], 0
     for path, length, mtime in rows:
-        why = listed_problem(path, length, mtime, roots)
+        why = listed_problem(path, length, mtime, roots, idle)
         if why == GONE:
             gone += 1
             continue
         if why is None:
             real = os.path.realpath(path)
             key = '/'.join(path.split(os.sep)[-2:])
-            if key in named:
+            if '/'.join(path.split(os.sep)[-3:-1]) in kits:
+                why = 'комплект ещё на приёмнике'
+            elif key in named:
                 why = f'на него есть ссылка: {named[key]}'
             elif real in held:
                 why = 'открыт процессом'
@@ -562,7 +583,7 @@ def rule_spisok(R, refs, now, db=db_values, held=None):
         if why:
             kept.append((path, why))
             continue
-        out.append({'rule': R['id'], 'target': path, 'bytes': du(path), 'act': ['rmlisted', path, length, mtime, roots],
+        out.append({'rule': R['id'], 'target': path, 'bytes': du(path), 'act': ['rmlisted', path, length, mtime, roots, idle],
                     'why': 'в согласованном списке, перепроверен', 'quiet': True})
     if gone:
         kept.append((lp, f'{GONE}: {gone} из списка'))
@@ -571,8 +592,8 @@ def rule_spisok(R, refs, now, db=db_values, held=None):
 
 def remove_listed(act, rules, rule_id):
     """Один файл списка: проверка перед самым удалением и строка в журнал удалённого (сперва запись, потом удаление)."""
-    path, length, mtime, roots = act[1:]
-    why = listed_problem(path, length, mtime, roots)
+    path, length, mtime, roots, idle = act[1:]
+    why = listed_problem(path, length, mtime, roots, idle)
     if why is None and os.path.realpath(path) in open_files():
         why = 'открыт процессом'
     if why:
