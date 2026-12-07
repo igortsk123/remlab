@@ -55,7 +55,7 @@ SBOJ_UPALO, SBOJ_NET_MODULYA = 'pravilo_upalo', 'net_modulya'
 RES_KEY = 'vtorojProhod'
 MAX_SIDE, MAX_PIX = 1568, 1_150_000        # больше картинку сервис ужмёт сам, и координаты уедут (как в пилоте)
 DEFAULTS = {
-    'enabled': False, 'osnova': 'tools/floorplan/etazhi/PROMPT.md',
+    'enabled': False, 'osnova': 'tools/floorplan/etazhi/PROMPT-do-v3.md',
     'zadanie': ['tools/floorplan/etazhi/vtoroj/dopiska.md', 'tools/floorplan/etazhi/vtoroj/dopiska-okna.md'],
     'obyavlenie': 'tools/floorplan/etazhi/vtoroj/dopiska-obyavlenie.md',
     'model': 'claude-opus-5-5', 'effort': 'high', 'timeout_s': 1200, 'ves_list_statusy': ['не легло'], 'pole_dolya': 0.4,
@@ -339,7 +339,8 @@ SLOVA_PERVOGO = (
 
 def bez_tochek(tekst: str) -> str:
     """Задание чтения без строк «точек стен» и «вид листа» (T-20261207-16, советы 274/275b): второй проход и так весь в пикселях СВОЕЙ картинки (`dopiska.md`), а {W} x {H} первого прохода —
-    про другую картинку."""
+    про другую картинку.
+    Основа второго прохода — прежнее английское задание `PROMPT-do-v3.md` (T-20261207-32): метки ниже английские, на русском v3 они ничего не вырежут."""
     for novoe, prezhnee in SLOVA_PERVOGO:
         tekst = tekst.replace(novoe, prezhnee)
     tekst = re.sub(r', "px_from": \[[^\]]*\], "px_to": \[[^\]]*\]', '', tekst)
