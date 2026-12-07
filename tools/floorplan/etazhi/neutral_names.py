@@ -215,7 +215,8 @@ def _dokazano(name, fi, known):
     return False
 
 
-SANTEHNIKA_SLOVO = re.compile(r'туал|ванн|санузел|с\s*/\s*у|\bwc\b|bath|toilet|душ|shower', re.I)    # слово сантехники в подписях листа: есть — имена с листа главнее, правило молчит
+# слово сантехники в именах комнат и подписях листа («Санузел», «Сан. узел», «С/У», «С.у.», «СУ», «Уборная», «Ванная», «WC»…): есть — санузел назван, `sanuzel_malenkoe` молчит
+SANTEHNIKA_SLOVO = re.compile(r'туал|ванн|сан\.?\s*уз|(?<![а-яёa-z])[сcs]\s*[/.]\s*[уyu](?![а-яёa-z])|^\s*су\s*$|уборн|\bwc\b|bath|toilet|душ|shower', re.I)
 SLOVO_VANNA = re.compile(r'ванн|bath', re.I)                                                          # виды слов на листе: «Ванна»/«Ванная» — к имени «Ванная»
 SLOVO_TUALET = re.compile(r'туал|\bwc\b|toilet', re.I)                                                  # «Туалет» — к имени «Туалет»
 SLOVO_INOE = re.compile(r'санузел|с\s*/\s*у|душ|shower', re.I)                                           # «Санузел»/«С/У»/«Душ» — ни к одному имени пары не относятся: правило молчит
@@ -308,6 +309,67 @@ def po_pravilam_bez_podpisi(plan, ids, snyat_dogadku=False):
             got.append((r.get('id'), r.get('name'), nm, why))
             r['name'] = nm
     return (new, got) if got else (plan, [])
+
+
+SANTEHNIKA_ZNACHKI = TOILET | BATH | {'basin'}       # значки сантехники в мебели плана; 'sink' не берём — мойка кухни
+BEZ_PODPISI_RE = re.compile(r'^\s*(?:(?:комната|помещение)(?:\s+\d+)?|\d+\s?[A-Za-zА-Яа-яЁё]?)?\s*$', re.I)   # без слова вида: пусто, «2», «2а», «Комната 1», «Помещение»
+SU_MIN_M2 = 0.9          # меньше — шахта, вентканал, ниша (мерка 07.12 на 200 планах: такие 0,3–0,8 м²); туалет 0,8 × 1,2 м ≈ 1 м²
+SU_MIN_STORONA_M = 0.7   # уже — шахта или встроенный шкаф
+SU_MAX_M2 = 8.0          # больше — это уже не санузел (жилая комната по СП 54.13330 — от 8 м²)
+
+
+def sanuzel_malenkoe(plan, podpisi=None, krome=()):
+    """Санузел не подписан и не нарисован → самое маленькое помещение квартиры «Санузел», не «Туалет» (T-20261207-16; владелец 07.12 TG 4025/4030:
+    «если на плане не обозначен никак туалет то самое маленькое помещение на плане - туалет» · «пиши санузел»).
+    Молчит: слово сантехники есть у любой комнаты или в подписях листа `podpisi`; значок сантехники есть в мебели любого уровня.
+    Выбор — самое маленькое среди помещений без слова вида (`BEZ_PODPISI_RE`), кроме: улицы (`ceiling:false`/`use`, id из `krome`), с мебелью внутри
+    (шкаф, плита, кровать — другое назначение), с окном, меньше SU_MIN_M2 или уже SU_MIN_STORONA_M (шахта, шкаф), больше SU_MAX_M2.
+    Сперва — помещения, куда входят не только из комнат с окном (иначе это гардероб при спальне: вход в туалет из жилой комнаты и кухни не делают —
+    СП 54.13330); других нет — берём и такое. «Маленькое» — по площади с листа (`room.area`), когда она есть у всех кандидатов очереди, иначе по контуру
+    (контур идёт по осям стен: у spb-13668459 помещения 1,9 и 2,5 м² по контуру равны).
+    → (копия плана, [(id, было, стало, почему)]); нечего менять — (тот же объект, [])."""
+    levels = plan.get('levels') or []
+    if podpisi and SANTEHNIKA_SLOVO.search(str(podpisi)):
+        return plan, []
+    for lv in levels:
+        if any(SANTEHNIKA_SLOVO.search(str(r.get('name') or '')) for r in lv.get('rooms') or []):
+            return plan, []
+        if any(f.get('type') in SANTEHNIKA_ZNACHKI for f in lv.get('furniture') or []):
+            return plan, []
+    kand = []
+    for li, lv in enumerate(levels):
+        facts = room_facts(plan, lv)
+        if not facts:
+            continue
+        fix = _fixtures(lv)
+        for ri, r in enumerate(lv.get('rooms') or []):
+            if not BEZ_PODPISI_RE.match(str(r.get('name') or '')) or _outdoor_field(r) or r.get('id') in krome or fix.get(ri):
+                continue
+            fi = facts['rooms'][ri]
+            if fi['window']:
+                continue
+            g = facts['geoms'][ri]
+            if not SU_MIN_M2 <= g.area <= SU_MAX_M2:
+                continue
+            xs, ys = g.minimum_rotated_rectangle.exterior.coords.xy
+            if min(math.hypot(xs[j + 1] - xs[j], ys[j + 1] - ys[j]) for j in range(2)) < SU_MIN_STORONA_M:
+                continue
+            iz_zhiloj = bool(fi['nbrs']) and not fi['entry'] and all(facts['rooms'][j]['window'] for j in fi['nbrs'])
+            s_lista = r.get('area')
+            s_lista = float(s_lista) if isinstance(s_lista, (int, float)) and s_lista > 0 else None
+            kand.append((iz_zhiloj, g.area, li, ri, s_lista))
+    if not kand:
+        return plan, []
+    ochered = min(k[0] for k in kand)
+    kand = [k for k in kand if k[0] == ochered]
+    po_listu = all(k[4] is not None for k in kand)
+    _iz_zhiloj, area, li, ri, s_lista = min(kand, key=lambda k: (k[4] if po_listu else k[1], k[1], k[2], k[3]))
+    new = copy.deepcopy(plan)
+    r = new['levels'][li]['rooms'][ri]
+    got = [(r.get('id'), r.get('name'), 'Санузел', f'санузел не подписан и не нарисован: самое маленькое помещение, '
+            + (f'{s_lista:.2f} м² по листу' if po_listu else f'{area:.2f} м² по контуру'))]
+    r['name'] = 'Санузел'
+    return new, got
 
 
 def _ploshchad_m2(plan, r):
