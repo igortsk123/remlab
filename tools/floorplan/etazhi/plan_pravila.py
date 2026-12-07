@@ -22,6 +22,8 @@
 Модуль чистый: без внешних зависимостей; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
 Тест — tests/floorplan/test_plan_pravila.py (CI, job planner)."""
 import copy
+import json
+import os
 import re
 
 import dveri_min  # рядом (tools/floorplan/etazhi): правило 3 — узкая дверь < 0,5 м → минимум по виду, за флагом dveri_min.json
@@ -156,6 +158,15 @@ def _neutral_names():
         _NN = importlib.util.module_from_spec(sp)
         sp.loader.exec_module(_NN)
     return _NN
+
+
+def sanuzel_vklyucheno() -> bool:
+    """Выключатель `rules/imena.json → sanuzel_malenkoe.enabled`; нет файла или ключа — выкл."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'imena.json'), encoding='utf-8') as f:
+            return bool((json.load(f).get('sanuzel_malenkoe') or {}).get('enabled', False))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 NEJTR_IMYA = re.compile(r'^\s*(?:(?:комнат\w*|помещени\w*)\s*)?\d*\s*$', re.I)       # имя комнаты плана без слова вида: пусто, «4», «Комната 2», «Помещение»
@@ -335,6 +346,13 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
                 notes.append(f'два туалета: комната {i} «{old or ""}» → «{nm}» ({why})')
         except (ImportError, OSError) as e:
             notes.append(f'два туалета: не загрузился neutral_names ({e}) — как было')
+    if sanuzel_vklyucheno():                                               # санузел не подписан и не нарисован → самое маленькое помещение «Санузел» (T-20261207-16, TG 4025/4030)
+        try:
+            p, got = _neutral_names().sanuzel_malenkoe(p, podpisi, krome=set(ulichnye or ()))
+            for i, old, nm, why in got:
+                notes.append(f'санузел: комната {i} «{old or ""}» → «{nm}» ({why})')
+        except (ImportError, OSError) as e:
+            notes.append(f'санузел: не загрузился neutral_names ({e}) — как было')
     if ulichnye:                                                           # те же «улицы по виду»: из `ulichnye` (читатель листа) — снять не огороженные стеной (окна и дверь балкона им не нужны)
         keep = set()
         for rid in ulichnye:

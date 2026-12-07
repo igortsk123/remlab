@@ -1021,9 +1021,12 @@ def zadanie_reader(ctx) -> dict | None:
                 prompt = Path(p).read_text(encoding='utf-8')
             except OSError:
                 continue
+            ushlo = prompt                                  # T-20261207-16: раннер подставил {W} x {H} = размер присланной картинки (razmer_posle вызова)
+            if rec.get('razmer_posle'):
+                ushlo = prompt.replace('{W}', str(rec['razmer_posle'][0])).replace('{H}', str(rec['razmer_posle'][1]))
             for dop in dict.fromkeys(dops or ['']):
-                if hashlib.sha256((prompt + dop).encode('utf-8')).hexdigest() == rec['text_sha256']:
-                    return _zadanie('reader', 'Чтение плана (Opus)', rec.get('model'), 'P-' + hashlib.md5(prompt.encode('utf-8')).hexdigest()[:8], prompt + dop)
+                if hashlib.sha256((ushlo + dop).encode('utf-8')).hexdigest() == rec['text_sha256']:
+                    return _zadanie('reader', 'Чтение плана (Opus)', rec.get('model'), 'P-' + hashlib.md5(prompt.encode('utf-8')).hexdigest()[:8], ushlo + dop)
         log(f'задание Opus: собранный текст не сошёлся с text_sha256 вызова ({rec["text_sha256"][:12]}…) — кнопке не отдаю')
     except Exception as e:  # noqa: BLE001 — задание владельцу не роняет чтение
         log(f'задание Opus: сбой {type(e).__name__}: {e} — кнопке не отдаю')

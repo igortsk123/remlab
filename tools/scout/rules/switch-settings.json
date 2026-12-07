@@ -58,6 +58,7 @@
   "tools/floorplan/etazhi/zamena.json"
  ],
  "skip_files": {
+  "tools/floorplan/etazhi/tests/prompt_zamenennye.json": "данные теста сборки промпта чтения листа (T-20261207-16): прежние строки, которых в PROMPT.md быть не должно; выключателей нет",
   "tools/floorplan/etazhi/sudya_nezavisimyj.json": "числа независимого судьи наложения (T-20261203-14f): пороги и допуски, выключателей нет; судья вне конвейера /try",
   "tools/floorplan/etazhi/steny/work/ink_kraj.json": "пороги тёмного поля скана у края листа для vetka_fit.ink_mask (T-20261201-ink-kraj): доли бумаги и листа, перцентиль растяжения — числа, выключателей нет; нет файла — шаг выключен",
   "tools/floorplan/etazhi/stend_v2/*.json": "стенд v2 подтяжки стен (T-20261201-stend-v2): stend_v2.json — сид, источники, критерий основ, диапазоны порчи по видам и пороги мерки; rezultaty/*.json — числа прогонов; инструмент вне /try, выключателей нет",
