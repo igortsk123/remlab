@@ -3011,9 +3011,10 @@ def _pravila_otkata(vyp_switch: Path | None, pl_switch: Path | None) -> tuple | 
     return rpl, rv
 
 
-def _vybrat_po_linii(shag, sten, poterya: int) -> tuple:
-    """shag(prezhnij: bool) → ответ шага (пишет план на диск); sten(ответ) → стен «на линии» у того, что на диске. Прежний вариант, потом новый; новый теряет `poterya` стен
-    и больше — прежний заново (шаг повторяем: вход берётся из копии). Замер не вышел — остаётся новый: откатывать не на чем. → (ответ, запись для журнала)."""
+def _vybrat_po_linii(shag, sten, poterya: int, pokrytie: float) -> tuple:
+    """shag(prezhnij: bool) → ответ шага (пишет план на диск); sten(ответ) → (стен «на линии», доля чернил под стенами или None) у того, что на диске. Прежний вариант, потом новый;
+    новый теряет `poterya` стен и больше ИЛИ покрытие чернил упало больше чем на `pokrytie` — прежний заново (шаг повторяем: вход берётся из копии).
+    Замер не вышел — признак молчит: откатывать не на чем. → (ответ, запись для журнала)."""
     def mera(pt):
         try:
             return sten(pt)
@@ -3021,12 +3022,15 @@ def _vybrat_po_linii(shag, sten, poterya: int) -> tuple:
             if type(e).__name__ == 'TolkoSalad':
                 raise
             log('откат по стенам на линии: замер не вышел (%s: %s)' % (type(e).__name__, str(e)[:120]))
-            return None
-    bylo = mera(shag(True))
+            return None, None
+    bylo, pok_bylo = mera(shag(True))
     pt = shag(False)
-    stalo = mera(pt)
-    otkat = bylo is not None and stalo is not None and bylo - stalo >= poterya
-    zapis = {'na_linii_prezhnij': bylo, 'na_linii_novyj': stalo, 'poterya_porog': poterya, 'otkat': otkat}
+    stalo, pok_stalo = mera(pt)
+    po_linii = bylo is not None and stalo is not None and bylo - stalo >= poterya
+    po_pokrytiyu = pok_bylo is not None and pok_stalo is not None and pok_bylo - pok_stalo > pokrytie + 1e-9
+    otkat = po_linii or po_pokrytiyu
+    zapis = {'na_linii_prezhnij': bylo, 'na_linii_novyj': stalo, 'poterya_porog': poterya, 'pokrytie_prezhnij': pok_bylo, 'pokrytie_novyj': pok_stalo,
+             'pokrytie_porog': pokrytie, 'otkat': otkat}
     return (shag(True) if otkat else pt), zapis
 
 
@@ -3057,11 +3061,15 @@ def _podtyazhka_s_otkatom(ctx, col: dict, ruki: dict | None, switch, vyp_switch,
             if why:
                 log('откат по стенам на линии: %s' % why)
         sheet, fit = (z['list'], z['fit']) if z else (v['sheet'], v['fit'])
-        return _sten_na_linii(ctx, json.loads(v['pc'].read_text(encoding='utf-8')), sheet, fit, papka / 'mera')
+        pok = None                                          # покрытие — из наложения этого варианта; замер не вышел — на диске чужое, не берём
+        if not z or z.get('ok'):
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                pok = float(json.loads((v['pc'].parent / 'overlay' / 'ink.json').read_text(encoding='utf-8'))['покрыто_стенами_доля'])
+        return _sten_na_linii(ctx, json.loads(v['pc'].read_text(encoding='utf-8')), sheet, fit, papka / 'mera'), pok
 
-    pt, zapis = _vybrat_po_linii(shag, sten, int(rpl['otkat_po_linii_poterya']))
-    log('откат по стенам на линии: прежний вариант %s, новый %s — %s' % (
-        zapis['na_linii_prezhnij'], zapis['na_linii_novyj'], 'оставлен ПРЕЖНИЙ' if zapis['otkat'] else 'оставлен новый'))
+    pt, zapis = _vybrat_po_linii(shag, sten, int(rpl['otkat_po_linii_poterya']), float(rpl['otkat_po_linii_pokrytie']))
+    log('откат по стенам на линии: прежний вариант %s, новый %s; покрытие чернил %s и %s — %s' % (
+        zapis['na_linii_prezhnij'], zapis['na_linii_novyj'], zapis['pokrytie_prezhnij'], zapis['pokrytie_novyj'], 'оставлен ПРЕЖНИЙ' if zapis['otkat'] else 'оставлен новый'))
     zp = v['zp']
     with contextlib.suppress(OSError, ValueError):
         _atomic(zp, json.dumps(dict(json.loads(zp.read_text(encoding='utf-8')), otkat_po_linii=zapis), ensure_ascii=False, indent=1) + '\n')

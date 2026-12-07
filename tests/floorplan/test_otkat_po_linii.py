@@ -13,7 +13,7 @@ import plastilin as PL  # noqa: E402
 import try_etazhi as TE  # noqa: E402
 
 
-def _prognat(prezhnij, novyj, poterya=4):
+def _prognat(prezhnij, novyj, pokr=(0.8, 0.8)):
     zvali = []
 
     def shag(p):
@@ -21,11 +21,12 @@ def _prognat(prezhnij, novyj, poterya=4):
         return {'kto': 'prezhnij' if p else 'novyj'}
 
     def sten(pt):
-        n = prezhnij if pt['kto'] == 'prezhnij' else novyj
+        i = 0 if pt['kto'] == 'prezhnij' else 1
+        n = (prezhnij, novyj)[i]
         if isinstance(n, Exception):
             raise n
-        return n
-    pt, zapis = TE._vybrat_po_linii(shag, sten, poterya)
+        return n, pokr[i]
+    pt, zapis = TE._vybrat_po_linii(shag, sten, 4, 0.03)
     return pt['kto'], zapis['otkat'], zvali
 
 
@@ -37,6 +38,13 @@ def test_poterya_s_porogom_ostavlyaet_prezhnij():
 @pytest.mark.parametrize('prezhnij, novyj', [(35, 32), (20, 20), (10, 14)])
 def test_malaya_poterya_i_vyigrysh_ostayutsya_novymi(prezhnij, novyj):
     assert _prognat(prezhnij, novyj) == ('novyj', False, [True, False])
+
+
+def test_padenie_pokrytiya_bolshe_poroga():
+    assert _prognat(20, 20, (0.84, 0.76))[:2] == ('prezhnij', True)
+    assert _prognat(20, 20, (0.74, 0.71))[:2] == ('novyj', False)          # ровно порог — не «больше»
+    assert _prognat(20, 20, (0.54, 0.61))[:2] == ('novyj', False)
+    assert _prognat(20, 20, (0.84, None))[:2] == ('novyj', False)          # покрытие не измерено — признак молчит
 
 
 def test_zamer_ne_vyshel_ostaetsya_novyj():
