@@ -2991,6 +2991,83 @@ def odno_mesto(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vy
         return None
 
 
+# правила T-20261207-04, меняющие геометрию или лист шага: «прежний вариант» отката по стенам «на линии» — все они ВЫКЛ
+OTKAT_PRAVILA = {'pl': ('vkl_pl_pryamoe_ostaetsya', 'vkl_styki_ne_rvem'), 'vyp': ('vkl_holst_celikom', 'vkl_storozh_naklona', 'vkl_storozh_naklona_po_stenam')}
+
+
+def _pravila_otkata(vyp_switch: Path | None, pl_switch: Path | None) -> tuple | None:
+    """→ (правила plastilin, правила vypryamlenie), когда откат по стенам «на линии» нужен: он включён и включено хоть одно правило, которое есть с чем сравнить. Иначе None."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import plastilin as PL
+        import vypryamlenie as VYP
+        rpl, rv = PL.load_rules(pl_switch), VYP.load_rules(vyp_switch)
+    except Exception as e:  # noqa: BLE001
+        log('откат по стенам на линии: правила не прочитаны (%s) — без него' % type(e).__name__)
+        return None
+    if rpl.get('vkl_otkat_po_linii') is not True or not (any(rpl.get(k) is True for k in OTKAT_PRAVILA['pl']) or any(rv.get(k) is True for k in OTKAT_PRAVILA['vyp'])):
+        return None
+    return rpl, rv
+
+
+def _vybrat_po_linii(shag, sten, poterya: int) -> tuple:
+    """shag(prezhnij: bool) → ответ шага (пишет план на диск); sten(ответ) → стен «на линии» у того, что на диске. Прежний вариант, потом новый; новый теряет `poterya` стен
+    и больше — прежний заново (шаг повторяем: вход берётся из копии). Замер не вышел — остаётся новый: откатывать не на чем. → (ответ, запись для журнала)."""
+    def mera(pt):
+        try:
+            return sten(pt)
+        except Exception as e:  # noqa: BLE001
+            if type(e).__name__ == 'TolkoSalad':
+                raise
+            log('откат по стенам на линии: замер не вышел (%s: %s)' % (type(e).__name__, str(e)[:120]))
+            return None
+    bylo = mera(shag(True))
+    pt = shag(False)
+    stalo = mera(pt)
+    otkat = bylo is not None and stalo is not None and bylo - stalo >= poterya
+    zapis = {'na_linii_prezhnij': bylo, 'na_linii_novyj': stalo, 'poterya_porog': poterya, 'otkat': otkat}
+    return (shag(True) if otkat else pt), zapis
+
+
+def _podtyazhka_s_otkatom(ctx, col: dict, ruki: dict | None, switch, vyp_switch, pl_switch, om, po_switch, rpl: dict, rv: dict) -> dict | None:
+    """T-20261207-04 (глаз директора 07.12 по 198 листам; владелец TG 3934: «если не на линиях листа — откатываем»): шаг с новыми правилами не должен ставить на линии листа
+    заметно меньше стен, чем шаг без них (холст отказал в выпрямлении листа; прямизна отменила все сдвиги пластилина)."""
+    v = _vhod_podtyazhki(ctx, col, ruki)
+    if v is None:
+        return None
+    papka = v['pc'].parent / 'otkat-po-linii'
+    papka.mkdir(parents=True, exist_ok=True)
+    puti = {}
+    for kto, prezhnij in (('prezhnij', True), ('novyj', False)):
+        a = dict(rpl, vkl_otkat_po_linii=False, **({k: False for k in OTKAT_PRAVILA['pl']} if prezhnij else {}))
+        b = dict(rv, **({k: False for k in OTKAT_PRAVILA['vyp']} if prezhnij else {}))
+        puti[prezhnij] = (papka / (kto + '-plastilin.json'), papka / (kto + '-vypryamlenie.json'))
+        for put, R in zip(puti[prezhnij], (a, b)):
+            _atomic(put, json.dumps(R, ensure_ascii=False, indent=1) + '\n')
+
+    def shag(prezhnij):
+        pl, vyp = puti[prezhnij]
+        return podtyazhka_sten(ctx, col, ruki, switch, vyp, pl, None if prezhnij else om, po_switch)       # прежнему варианту поиск «одного места» не годится: он найден по новым правилам
+
+    def sten(pt):
+        z = (pt or {}).get('zamer')
+        if not z:                                           # шаг ничего не переписал — наложение на диске могло остаться от другого варианта
+            why = nalozhenie_itoga(ctx, v['pc'], v['sheet'], v['fit'])
+            if why:
+                log('откат по стенам на линии: %s' % why)
+        sheet, fit = (z['list'], z['fit']) if z else (v['sheet'], v['fit'])
+        return _sten_na_linii(ctx, json.loads(v['pc'].read_text(encoding='utf-8')), sheet, fit, papka / 'mera')
+
+    pt, zapis = _vybrat_po_linii(shag, sten, int(rpl['otkat_po_linii_poterya']))
+    log('откат по стенам на линии: прежний вариант %s, новый %s — %s' % (
+        zapis['na_linii_prezhnij'], zapis['na_linii_novyj'], 'оставлен ПРЕЖНИЙ' if zapis['otkat'] else 'оставлен новый'))
+    zp = v['zp']
+    with contextlib.suppress(OSError, ValueError):
+        _atomic(zp, json.dumps(dict(json.loads(zp.read_text(encoding='utf-8')), otkat_po_linii=zapis), ensure_ascii=False, indent=1) + '\n')
+    return pt
+
+
 def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None, pl_switch: Path | None = None,
                    om: dict | None = None, po_switch: Path | None = None) -> dict | None:
     """Подтяжка стен плана агента к линиям листа (`etazhi/podtyazhka.py`; владелец TG 2865–2881): после замера толщины, ДО переходника и масштаба по площадям.
@@ -3008,6 +3085,10 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
     on_a, on_b = podtyazhka_vkl(switch)
     if not (on_a or on_b):
         return None
+    if getattr(ctx, 'podtyazhka_gotovaya', None) is None:
+        otk = _pravila_otkata(vyp_switch, pl_switch)
+        if otk is not None:                                 # ВЫКЛ (`plastilin.json#vkl_otkat_po_linii`) — дальше всё как было
+            return _podtyazhka_s_otkatom(ctx, col, ruki, switch, vyp_switch, pl_switch, om, po_switch, *otk)
     try:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))
