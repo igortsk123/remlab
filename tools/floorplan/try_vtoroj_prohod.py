@@ -226,6 +226,10 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
     oc = dict(Z.ocenit(plan, g, fit, m['status'], klassy, kind))
     if not isinstance(oc.get('horoshij'), bool):
         raise ValueError('мерка В3: нет булева horoshij в ответе')
+    krivyh = ov.get('krivyh_sten') if isinstance(ov, dict) else None    # T-20261207-04: пишет замер при `vkl_krivye_v_merke`; ключа нет — мерка как раньше
+    if isinstance(krivyh, int):
+        oc.update(krivyh_sten=krivyh, horoshij_bez_scheta=oc['horoshij'])      # прежний ответ — отдельно: смена мерки не выдаётся за смену геометрии
+        oc['horoshij'] = oc['horoshij'] and krivyh == 0
     return {'ocenka': {**m, **oc}, 'klassy': klassy}                    # ответ `zamena.ocenit` главнее: свои status/na_linii он уже посчитал (m — запасные, для записи)
 
 

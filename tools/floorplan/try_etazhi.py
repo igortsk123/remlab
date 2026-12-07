@@ -3231,8 +3231,9 @@ def _zamer_v_kopii(st: Path, pc: Path, sheet2: Path, fitj: Path, out: Path, kol:
         shutil.copyfile(src, tmp)
         os.replace(tmp, dst)
         TP._kontrol('zamer-fajl-' + dst.name)
-    with contextlib.suppress(Exception):                # шапка кадра: vetka_fit пишет «привязка frame» — подписать, что это найденное положение (без поиска шапка vetka_fit остаётся как есть)
-        if bez_poiska:
+    with contextlib.suppress(Exception):                # шапка кадра: vetka_fit пишет «привязка frame» — подписать, что это найденное положение (без поиска и без счётчика кривых шапка vetka_fit остаётся как есть)
+        krivyh = kol.get('krivyh_sten')
+        if bez_poiska and krivyh is None:
             raise LookupError('шапка без поиска не меняется')
         from PIL import Image, ImageDraw, ImageFont
         im = Image.open(ov / 'overlay.png').convert('RGB')
@@ -3243,7 +3244,9 @@ def _zamer_v_kopii(st: Path, pc: Path, sheet2: Path, fitj: Path, out: Path, kol:
             font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 14)
         except OSError:
             font = ImageFont.load_default()
-        d.text((6, 4), 'привязка — найденное положение (поиск формы, лист выправлен); масштаб %.3f px/см; доля точек ≤3px %s; статус %s' % (
+        d.text((6, 4), '%sпривязка — %s; масштаб %.3f px/см; доля точек ≤3px %s; статус %s' % (
+            '' if krivyh is None else 'стен, ставших кривыми: %d; ' % krivyh,                  # в начале строки: на узком листе хвост шапки обрезается
+            'итога (поиск формы не принят)' if bez_poiska else 'найденное положение (поиск формы, лист выправлен)',
             float(fg['scale_px_per_unit_cm']), fg.get('inliers_share_le_3px'), kol.get('overlay_status')), fill=(0, 0, 0), font=font)
         tmp = ov / '.overlay.tmp.png'
         im.save(tmp)
@@ -3325,6 +3328,24 @@ def _perezamer(ctx, pc: Path, poisk: dict, bez_poiska: bool, kogda: str) -> str 
     return why
 
 
+def _schet_krivyh(pc: Path, fit: dict) -> int | None:
+    """T-20261207-04 (владелец TG 3877: «если клод нарисовал прямую линию, она такой должна остаться»): сколько стен измеряемого плана `pc` стали кривыми против плана ДО подтяжки
+    (соседний `plan-clean.do-podtyazhki.json`, `etazhi/pryamye_linii.schet`). None — выключено (`rules/plastilin.json` → `vkl_krivye_v_merke`), не с чем сравнить или счёт не вышел: это «не измерено», не ноль."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import plastilin as PL
+        import pryamye_linii as PR
+        R = PL.load_rules()
+        ref = pc.with_name('plan-clean.do-podtyazhki.json')
+        if R.get('vkl_krivye_v_merke') is not True or not ref.is_file():
+            return None
+        return int(PR.schet(json.loads(ref.read_text(encoding='utf-8')), json.loads(pc.read_text(encoding='utf-8')), float(fit['scale_px_per_unit_cm']), R)['krivyh'])
+    except Exception as e:  # noqa: BLE001 — счётчик не роняет замер
+        log('счётчик кривых стен не посчитан: %s: %s' % (type(e).__name__, str(e)[:120]))
+        return None
+
+
 def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict, bez_poiska: bool = False) -> str | None:
     """Кадр наложения `opus/overlay/overlay.png`, мерки `overlay/ink.json` и статус `opus/overlay.json` — по НАЙДЕННОМУ положению (поиск формы принят), а не по `fit.json`
     (T-20261202-6, дефект ч. 1, директор 08:58: у живого jOoZApvWoNh6i4wzmES2wA шапка «привязка fit», масштаб 1.516, проценты и «покрыто» — по старой привязке, хотя сайт и шаг 1 шли по `fit-poisk.json`).
@@ -3350,6 +3371,9 @@ def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict, bez_poiska: bool = False)
         kol = json.loads(r.stdout.strip().splitlines()[-1])
         if kol.get('overlay_status') == 'не проверено':
             return '%s: не проверено (%s)' % (gde, kol.get('причина'))
+        krivyh = _schet_krivyh(pc, poisk['fit_g2'])
+        if krivyh is not None:
+            kol['krivyh_sten'] = krivyh                     # уходит в overlay.json: оттуда его берёт мерка В3 и шапка кадра
         perenos = ((out / 'overlay.png', ov / 'overlay.png', 'overlay.do-poiska.png'), (out / 'ink.json', ov / 'ink.json', 'ink.do-poiska.json'),
                    (out / 'walls.csv', ov / 'walls.csv', 'walls.do-poiska.csv'))
         for src, _dst, _old in perenos:                     # все или ни один: нет любого файла замера — прежние остаются целиком (не новый кадр при старом walls.csv)
