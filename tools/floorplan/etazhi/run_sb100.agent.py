@@ -67,6 +67,14 @@ def sheet_file(plans, sid):
     return '%s/%s' % (d, next(n for n in sorted(os.listdir(d)) if n.startswith('plan.')))
 
 
+def s_razmerom(prompt, img):
+    """T-20261207-16: {W} x {H} задания = размер картинки, КОТОРАЯ уходит модели (байты img): точки стен px_from/px_to — в пикселях этой картинки."""
+    import io
+    from PIL import Image
+    w, h = Image.open(io.BytesIO(img)).size
+    return prompt.replace('{W}', str(w)).replace('{H}', str(h))
+
+
 def addendum(plans, sid):
     d = json.load(open('%s/%s/listing.json' % (plans, sid), encoding='utf-8'))
     ob = d.get('obyavlenie') or {}
@@ -422,7 +430,7 @@ def main():
                                          'kontrast_clip': _m['clip'], 'kontrast_myagko': _m['myagko'], 'razmah': _m['razmah'], 'rms': _m['rms'],
                                          'uvelich_on': _m['uvelich_on'], 'kontrast_on': _m['kontrast_on'], 'prokhody_on': _m['prokhody_on'],
                                          'p10_do': _m['p10_do'], 'p10_posle': _m['p10_posle'], 'k_pochemu': _m['k_pochemu'], 'prokhody_n': _m.get('prokhody_n'), 'shtrikh_sten': _m.get('shtrikh_sten')}
-        texts[sid] = prompt0 + addendum(plans, sid)
+        texts[sid] = s_razmerom(prompt0, imgs[sid]) + addendum(plans, sid)
 
     # ---- шаг 1: чтение двумя моделями (или подстановка сохранённых ответов) ----
     lk = threading.Lock()

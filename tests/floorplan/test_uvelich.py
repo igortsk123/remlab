@@ -168,13 +168,17 @@ def walls_sheet(w, h, spacing, stroke=8):
 def test_gaps_big_sheet_with_narrow_passages_is_enlarged():
     """Лист ≥ 800 (правило длинной стороны не трогает), проходы узкие: p10 × k1 < 56 → k = min(4, 56/p10) — лист увеличен."""
     im = walls_sheet(1000, 800, spacing=30)                       # зазор ≈ 22 точки
-    out, m = U.prepare(im, RG)
+    out, m = U.prepare(im, {**RG, 'predel_modeli': {'on': False}})      # сам шаг по проходам; предел модели — ниже
     assert U.factor(1000, 800, RG) == 1.0
     assert m['k_pochemu'] == 'проходы' and 2.0 < m['k'] <= RG['uvelich']['k_max']
     want = min(RG['uvelich']['k_max'], RG['gaps']['target_px'] / m['p10_do'], RG['gaps']['model_long_max'] / 1000.0)      # k = min(4, 56/p10), но не за предел картинки модели
     assert m['k'] == pytest.approx(want, abs=1e-3)
     assert m['p10_do'] is not None and m['p10_posle'] is not None and m['p10_posle'] > m['p10_do']       # после увеличения проходы шире
     assert out.size[0] > 1000 and max(out.size) <= RG['gaps']['model_long_max']
+    o2, m2 = U.prepare(im, RG)                                    # T-20261207-16: не крупнее того, что модель принимает без своего ужатия
+    pm = RG['predel_modeli']
+    assert m2['k_pochemu'].startswith('проходы · ужато') and 1.0 < m2['k'] < m['k']
+    assert o2.size == U.resized_size(*out.size, pm['max_edge'], pm['max_tokens'])
 
 
 def test_gaps_big_sheet_with_wide_passages_untouched():

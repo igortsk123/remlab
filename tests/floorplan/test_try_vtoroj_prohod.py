@@ -528,7 +528,7 @@ def test_claude_gets_sheet_and_zoom_never_the_old_plan(fx, monkeypatch):
     text = content[1]['text'] + content[3]['text']
     assert OLD_NAME not in json.dumps(fx.claude_calls, ensure_ascii=False)                  # старого плана в сообщении нет
     assert text == 'Picture 1Picture 2'
-    base = (ROOT / ON['osnova']).read_text(encoding='utf-8')
+    base = V.bez_tochek((ROOT / ON['osnova']).read_text(encoding='utf-8'))                  # без строк «точек стен» первого прохода (T-20261207-16)
     assert content[0]['text'].startswith(base) and 'px' in content[0]['text']
     per = json.loads((fx.opus / 'vtoroj-prohod' / 'perehod.json').read_text(encoding='utf-8'))
     assert per['model'] == ON['model'] and per['effort'] == ON['effort'] and per['zadanie'] == [ON['osnova']] + ON['zadanie']
