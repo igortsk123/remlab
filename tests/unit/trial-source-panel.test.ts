@@ -48,3 +48,25 @@ describe("панель «2D-планировка»: что показывать"
     expect(plan).not.toContain("S.w<");
   });
 });
+
+// T-20261207-10 (владелец 07.12, TG 3960): обычный вид — только вектор. Исполняем настоящие `TR_SRC_SHOW` и `trSrcPlan` из страницы.
+describe("тур: лист загрузившего рядом с планом выключен", () => {
+  const decl = /const TR_SRC_SHOW=(true|false);/.exec(html)?.[0] ?? "";
+  const plan = `${cut("function trSrcPlan(box,svg,edit){", "\n}\n")}\n}`;
+  // агент с листом (`mode` = crop): всё, что `trSrcPlan` делает после выключателя, начинается с загрузки листа
+  const loads = (show: string): number => {
+    let n = 0;
+    const stop = new Error("stop");
+    const run = new Function("D", "TR_EN", "trSrcNow", "trEditable", "trSrcLoad", `${show}\n${plan}\nreturn trSrcPlan;`)(
+      { trial: { source: {} }, plan: {} }, () => false, () => "crop", () => true, () => { n += 1; throw stop; }) as (b: unknown, s: unknown, e: boolean) => void;
+    try { run({}, {}, false); } catch (e) { if (e !== stop) throw e; }
+    return n;
+  };
+  it("выключатель в странице стоит и выключен", () => {
+    expect(decl).toBe("const TR_SRC_SHOW=false;");
+  });
+  it("выключен — лист не качается и колонка не строится; контроль: включён — код колонки идёт", () => {
+    expect(loads(decl)).toBe(0);
+    expect(loads("const TR_SRC_SHOW=true;")).toBe(1);
+  });
+});

@@ -4435,7 +4435,7 @@ function flatPlan(){
     svg.addEventListener('pointermove',e=>{if(TRO.add&&e.pointerType!=='touch')troHover(svg,e);}); troPaint(svg);}
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());   // Р6: «Добавить окно / дверь / проём» — под планом
-  if(TRIAL())trSrcPlan(box,svg,TRO_ON);               // агент: его чертёж рядом (T-20261112-52)
+  if(TRIAL())trSrcPlan(box,svg,TRO_ON);               // агент: его чертёж рядом (T-20261112-52); сейчас выключено — `TR_SRC_SHOW`
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
   if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}
@@ -4447,6 +4447,10 @@ function flatPlan(){
 // source_preview.py`); вырез этажа кладётся в метры нашей схемы по рамке панели (`panels[].sheet`: лист = x0 + см × pxPerCm) и раскладке
 // этажей (`D.plan.trTf`, `trPlanLayout`) — у обеих схем один viewBox, поэтому масштаб и высота одинаковые и комнаты совпадают.
 // Картинка грузится один раз в blob (перерисовки плана её не перекачивают); не пришла — колонки нет, план как был.
+// ОБЫЧНЫЙ ВИД — ТОЛЬКО ВЕКТОР (T-20261207-10; владелец 07.12, TG 3960: «демонстрируем только вектор со всеми толщинами… наложение — в техническом
+// варианте»): колонку «2D-планировка» тур не показывает и лист не качает. Лист и наложение — в «Служебном режиме» (`/try/<id>/check`).
+// Вернуть колонку = `true` здесь.
+const TR_SRC_SHOW=false;
 const TR_SRC={url:null, mode:null, fail:{}, busy:false, view:'3d'};      // mode — что лежит в url ('crop'|'sheet'); fail — что не открылось
 const trSrcNow=()=>trSrcMode((D.trial||{}).source, tredLim(window), TR_SRC.fail);
 const trSrcUrl=f=>'source'+(f?'/file':'')+'?k='+encodeURIComponent(trKey());
@@ -4495,7 +4499,7 @@ function trSrcZoom(){
 function trSrcPlan(box,svg,edit){
   const S=(D.trial||{}).source, TF=(D.plan||{}).trTf||[], EN=TR_EN(), T=(ru,en)=>EN?en:ru;
   const mode=trSrcNow();
-  if(mode==='none'||!trEditable())return;
+  if(!TR_SRC_SHOW||mode==='none'||!trEditable())return;
   trSrcLoad();
   const PN={}; ((D.trial||{}).panels||[]).forEach(p=>{if(p&&p.id)PN[p.id]=p;});
   const ns='http://www.w3.org/2000/svg', mk=(t,a,par)=>{const e=document.createElementNS(ns,t); for(const k in a)e.setAttribute(k,a[k]); if(par)par.appendChild(e); return e;};

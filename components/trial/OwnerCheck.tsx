@@ -238,7 +238,7 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
                 {e && maybeWrong(e) ? <p className={c.maybe} data-testid="check-3d-maybe">{maybeWrong(e)}</p> : null}
               </>
             ) : null}
-            {editable ? null : <p>Тур и вкладка «План квартиры» — лист рядом с построенным: сверьте комнаты и двери.</p>}
+            {editable ? null : <p>Тур и вкладка «План квартиры» — построенный план: сверьте комнаты и двери с листом.</p>}
             {okEditKey(k) ? <a className={`${l.btn} ${summary?.hasPlan ? l.btnSecondary : l.btnPrimary}`} href={tourLink(id, k)} data-testid="check-tour">Открыть тур</a>
               : editable ? null : <p className={c.cap}>Ссылка в тур — по ключу правки.</p>}
           </div>
