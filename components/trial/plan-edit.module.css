@@ -23,7 +23,7 @@ button.pic:focus-visible, .expand:focus-visible { outline: 2px solid var(--color
 
 /* рисунок плана */
 .room { fill: var(--color-bg-secondary_alt); }
-.wall { stroke: var(--color-fg-primary); }
+.wall { fill: var(--color-fg-primary); }
 .hintWall { stroke: var(--color-brand-500); stroke-opacity: .28; }
 .gap { fill: var(--color-bg-secondary_alt); }
 .win { stroke: var(--color-utility-blue-500); }
