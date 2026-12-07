@@ -2,9 +2,11 @@
 workstream: mesh
 slug: partllm-zones-07-01
 title: PartLLM (этап 03) → границы материальных зон в 07, флаг zones_from
-status: in_progress
+status: partial
 created: 2026-11-22
-updated: 2026-11-22
+updated: 2026-12-07
+pause_reason: без движения с 22.11; фокус владельца — П1 /try, хорошие планы (TG 5337)
+resume_trigger: слово владельца вернуться к покраске мешей v3 (этап 07)
 completed:
 ---
 
