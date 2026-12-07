@@ -12,7 +12,7 @@ import s from "@/components/trial/plan-edit.module.css";
 import { SheetZoom } from "@/components/trial/SheetZoom";
 import type { TrialOwnerPanel } from "@/contracts/trial";
 import {
-  NAME, STEP_CM, addAt, areaText, at, centerOf, doorArc, geo, initOps, isChanged, labelAt, moveBy, newKey, saveChunks, touched, wallWord, widen,
+  NAME, STEP_CM, addAt, areaText, at, centerOf, doorArc, geo, initOps, isChanged, moveBy, newKey, placeLabels, saveChunks, touched, wallWord, widen,
   type Box, type Geo, type Op, type OpOut, type Pt,
 } from "@/lib/trial/plan-edit";
 
@@ -60,6 +60,7 @@ export function PlanSvg({ panel, gs, vb, ops, sel, mode, k, fontPx, size, onOp, 
       d={`M${P(da.hinge)}L${P(da.leaf)}A${o.w.toFixed(1)} ${o.w.toFixed(1)} 0 0 ${da.sweep} ${P(da.close)}`} /></>;
   };
   const so = live.find((o) => o.key === sel) ?? null;
+  const labels = placeLabels(panel.rooms.map((r) => ({ contour: r.contour, name: r.name, area: r.areaM2 ? areaText(r.areaM2) : null })), arcs, fs, gs);
   return (
     <svg ref={svgRef} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="План квартиры"
       {...(size ? { width: size.w, height: size.h } : {})}>
@@ -87,14 +88,15 @@ export function PlanSvg({ panel, gs, vb, ops, sel, mode, k, fontPx, size, onOp, 
           </g>
         );
       })}
-      {panel.rooms.map((r) => {
-        const area = r.areaM2 ? areaText(r.areaM2) : null;
-        const L = labelAt(r.contour, r.name, area, arcs, fs, gs);
+      {panel.rooms.map((r, i) => {
+        const L = labels[i];
         return (
           <g key={`l${r.id}`} data-room={r.srcId}>
-            {r.name ? <text className={s.rn} x={L.p[0]} y={L.p[1]} textAnchor="middle" fontSize={L.fn.toFixed(1)}>{r.name}</text> : null}
-            {L.two && area ? <text className={s.ra} x={L.p[0]} y={L.p[1] + (r.name ? L.fa * 1.05 : 0)} textAnchor="middle" fontSize={L.fa.toFixed(1)}
-              data-area={r.areaM2}>{area}</text> : null}
+            {L?.lines.map((ln, n) => (
+              <text key={n} className={`${ln.area ? s.ra : s.rn}${L.halo ? ` ${s.halo}` : ""}`} x={L.p[0]} y={L.p[1] + ln.dy} textAnchor="middle"
+                fontSize={ln.size.toFixed(1)} strokeWidth={L.halo ? (ln.size * 0.28).toFixed(1) : undefined}
+                transform={L.rot ? `rotate(-90 ${L.p[0]} ${L.p[1]})` : undefined} data-area={ln.area ? r.areaM2 : undefined}>{ln.s}</text>
+            ))}
           </g>
         );
       })}

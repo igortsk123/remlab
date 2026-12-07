@@ -158,7 +158,8 @@ export function wallWord(g: Geo, cen: Pt): string {
   return m[0] < cen[0] ? "на стене слева" : "на стене справа";
 }
 
-/** Площадь как в 3D (Planwalk: Intl, не больше одной цифры после запятой — 14,95 → «15», не «14,9» от toFixed), «м²». */
+/** Площадь как в 3D (Planwalk: Intl, не больше одной цифры после запятой — 14,95 → «15», не «14,9» от toFixed), «м²». Число — с листа (или слова человека);
+ *  одно в 2D и 3D, два знака в обоих — отдельной задачей (T-20261207-14). */
 const AREA_FMT = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
 export const areaText = (m2: number): string => `${AREA_FMT.format(m2)} м²`;
 
@@ -188,39 +189,146 @@ function wallDist(g: Geo, bx: [number, number, number, number]): number {
   return Math.min(rectDist(g.a, bx), rectDist(g.b, bx), ...corners.map((c) => near(c, g).d));
 }
 
-export type Label = { p: Pt; fn: number; fa: number; two: boolean };
-/** Подпись комнаты (имя + площадь) — общее правило, не под лист: рамка текста целиком внутри комнаты с зазором от стен и не на дуге двери
- *  (круг у петли радиусом в ширину двери); не влезает — шрифт меньше (до 0,6), потом только имя. Перебор сетки точек комнаты. */
-export function labelAt(poly: Pt[], name: string, area: string | null, arcs: { c: Pt; r: number }[], fs: { n: number; a: number }, walls: Geo[] = []): Label {
+export type Rect = [number, number, number, number];
+export type LabelLine = { s: string; area: boolean; size: number; dy: number };
+/** Подпись комнаты: `p` — середина блока, строки — со смещением базовой линии `dy` от неё; `rot` — блок повёрнут на −90° (узкое помещение); `halo` — чисто не
+ *  влезло, текст с обводкой цветом фона (читается и на стене); `box` — занятое место, чтобы соседние подписи на него не наезжали. */
+export type Label = { p: Pt; lines: LabelLine[]; rot: boolean; halo: boolean; box: Rect };
+
+/** Ширина знака в кеглях — замер в браузере на странице (жирное имя 0,55–0,62; площадь 0,45–0,51), строка и запас от стен/соседа (см). */
+const CHAR = { name: 0.62, area: 0.52 };
+const LEAD = 1.08, ASC = 0.76, GAP = 6;
+const GRID = 32;
+
+type Block = { lines: LabelLine[]; w: number; h: number };
+/** Строки подписи: имя (при `wrap` — по словам и после дефиса), ниже площадь одной строкой. */
+function block(name: string, area: string | null, fn: number, fa: number, wrap: boolean): Block {
+  const parts = !name ? [] : wrap ? name.split(/(?<=-)|\s+/).filter(Boolean) : [name];
+  const raw = [...parts.map((s) => ({ s, area: false, size: fn })), ...(area ? [{ s: area, area: true, size: fa }] : [])];
+  const h = raw.reduce((sum, l) => sum + l.size * LEAD, 0);
+  let y = -h / 2;
+  const lines = raw.map((l) => {
+    const dy = y + l.size * ((LEAD - 1) / 2 + ASC);
+    y += l.size * LEAD;
+    return { ...l, dy };
+  });
+  return { lines, h, w: Math.max(0, ...raw.map((l) => l.s.length * l.size * (l.area ? CHAR.area : CHAR.name))) };
+}
+
+const rectAt = (p: Pt, w: number, h: number): Rect => [p[0] - w / 2, p[1] - h / 2, p[0] + w / 2, p[1] + h / 2];
+/** Зазор между рамками (отрицательный — налезают). */
+export const rectGap = (a: Rect, b: Rect): number => Math.max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]);
+
+/** Центр масс многоугольника (по площади). */
+function centroid(poly: Pt[]): Pt {
+  let a = 0, x = 0, y = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i]!, [xj, yj] = poly[j]!, c = xj * yi - xi * yj;
+    a += c; x += (xi + xj) * c; y += (yi + yj) * c;
+  }
+  return a ? [x / (3 * a), y / (3 * a)] : poly[0]!;
+}
+const polyArea = (poly: Pt[]): number =>
+  Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]!; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+
+type Cand = { p: Pt; clear: number; off: number };
+/** Препятствия комнаты (грани контура и тела стен рядом) и точки-кандидаты внутри неё: `clear` — запас точки до препятствий, `off` — до центра масс. */
+function roomField(poly: Pt[], walls: Geo[]): { obst: Geo[]; pts: Cand[] } {
   const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const GAP = 10;
-  // не влезло нигде (крошечная комната) — только имя мельче всего: точка не на теле стены, а среди таких — дальше от дуги двери (не в центр на дугу)
-  let loose: { p: Pt; sc: number } | null = null;
-  for (const [k, withArea] of [[1, true], [0.85, true], [0.72, true], [0.6, true], [0.6, false]] as const) {
-    const two = withArea && !!area;
-    const fn = fs.n * k, fa = fs.a * k;
-    const hw = Math.max(name.length * fn * 0.35, two ? area!.length * fa * 0.31 : 0);
-    const top = fn * 0.95, bot = two ? fa * 1.25 : fn * 0.3;
-    let best: { p: Pt; sc: number } | null = null;
-    for (let i = 1; i < 16; i++) for (let j = 1; j < 16; j++) {
-      const p: Pt = [x0 + ((x1 - x0) * i) / 16, y0 + ((y1 - y0) * j) / 16];
-      if (!inside(p, poly)) continue;
-      const bx: [number, number, number, number] = [p[0] - hw - GAP, p[1] - top - GAP, p[0] + hw + GAP, p[1] + bot + GAP];
-      const door = arcs.length ? Math.min(...arcs.map((d) => rectDist(d.c, bx) - d.r)) : 999;
-      const wall = walls.length ? Math.min(...walls.map((g) => wallDist(g, bx) - g.t / 2)) : 999;   // контур — по осям: текст не на теле стены
-      if (!two && k === 0.6) {
-        const sc = wall >= 0 ? 1000 + Math.min(door, 80) : wall;            // сперва не на теле стены (толстая), потом дальше от дуги (тонкая)
-        if (!loose || sc > loose.sc) loose = { p, sc };
-      }
-      if (![[bx[0], bx[1]], [bx[2], bx[1]], [bx[0], bx[3]], [bx[2], bx[3]]].every((c) => inside(c as Pt, poly))) continue;
-      if (door < 0 || wall < 0) continue;
-      const sc = Math.min(door, 80) - Math.hypot(p[0] - (x0 + x1) / 2, p[1] - (y0 + y1) / 2) * 0.05;
-      if (!best || sc > best.sc) best = { p, sc };
+  const edges = poly.map((a, i) => geo({ a, b: poly[(i + 1) % poly.length]!, t: 0, exterior: false }));
+  const around = walls.filter((g) => Math.min(g.a[0], g.b[0]) - g.t <= x1 && Math.max(g.a[0], g.b[0]) + g.t >= x0
+    && Math.min(g.a[1], g.b[1]) - g.t <= y1 && Math.max(g.a[1], g.b[1]) + g.t >= y0);
+  const obst = [...edges, ...around];
+  const mid = centroid(poly);
+  const raw: Pt[] = [mid, [(x0 + x1) / 2, (y0 + y1) / 2]];
+  for (let i = 1; i < GRID; i++) for (let j = 1; j < GRID; j++) raw.push([x0 + ((x1 - x0) * i) / GRID, y0 + ((y1 - y0) * j) / GRID]);
+  const pts = raw.filter((p) => inside(p, poly)).map((p) => ({
+    p, clear: Math.min(...obst.map((g) => near(p, g).d - g.t / 2)), off: Math.hypot(p[0] - mid[0], p[1] - mid[1]),
+  }));
+  return { obst, pts };
+}
+
+type Arc = { c: Pt; r: number };
+/** Лучшее место блока: рамка целиком внутри комнаты с зазором от стен, не на соседних подписях (и не на дуге двери при `arcs`). Лучшее — с наибольшим
+ *  запасом от стен для САМОЙ рамки (полюс недоступности для надписи: у Г-образной комнаты — в широкой части, а не в центре масс снаружи), при равном — ближе к середине. */
+function fit(f: { obst: Geo[]; pts: Cand[] }, w: number, h: number, arcs: Arc[], taken: Rect[]): Pt | null {
+  const need = Math.min(w, h) / 2 + GAP;
+  let best: { p: Pt; sc: number } | null = null;
+  for (const c of f.pts) {
+    if (c.clear < need) continue;
+    const bx = rectAt(c.p, w, h);
+    if (taken.some((t) => rectGap(bx, t) < GAP) || arcs.some((d) => rectDist(d.c, bx) < d.r)) continue;
+    let m = Infinity;
+    for (const g of f.obst) {
+      m = Math.min(m, wallDist(g, bx) - g.t / 2);
+      if (m < GAP) break;
     }
-    if (best) return { p: best.p, fn, fa, two };
+    if (m < GAP) continue;
+    const sc = m - c.off * 0.1;
+    if (!best || sc > best.sc) best = { p: c.p, sc };
   }
-  return { p: loose?.p ?? [(x0 + x1) / 2, (y0 + y1) / 2], fn: fs.n * 0.6, fa: fs.a * 0.6, two: false };
+  return best?.p ?? null;
+}
+
+/** Чисто не влезло: точка, где рамка задевает меньше всего стен (потом — дальше от них), но на чужие подписи не заходит. */
+function squeeze(f: { obst: Geo[]; pts: Cand[] }, w: number, h: number, taken: Rect[]): { p: Pt; sc: number } | null {
+  let best: { p: Pt; sc: number } | null = null;
+  for (const c of f.pts) {
+    const bx = rectAt(c.p, w, h);
+    if (taken.some((t) => rectGap(bx, t) < 0)) continue;
+    const hits = f.obst.filter((g) => wallDist(g, bx) - g.t / 2 < 0).length;
+    const sc = c.clear - hits * 1000 - c.off * 0.05;
+    if (!best || sc > best.sc) best = { p: c.p, sc };
+  }
+  return best;
+}
+
+/** Подпись комнаты (имя + площадь) — общее правило, не под лист (владелец TG 4025, 4036): по центру помещения, не на стенах, дуге двери и соседних подписях;
+ *  узкое — шрифт меньше (до 0,6), потом имя по словам, потом боком; площадь с листа не выбрасывается никогда — не влезло чисто, ставим с обводкой,
+ *  а имя уступаем, только если иначе подписи налезли бы друг на друга. Нечего писать — null. */
+export function labelAt(poly: Pt[], name: string, area: string | null, arcs: Arc[], fs: { n: number; a: number }, walls: Geo[] = [], taken: Rect[] = []): Label | null {
+  if (!name && !area) return null;
+  const f = roomField(poly, walls);
+  const done = (p: Pt, b: Block, rot: boolean, halo: boolean): Label => ({ p, lines: b.lines, rot, halo, box: rectAt(p, rot ? b.h : b.w, rot ? b.w : b.h) });
+  const words = name.split(/(?<=-)|\s+/).filter(Boolean).length;
+  const ladder: [number, boolean, boolean][] = [[1, false, false], [0.85, false, false], [0.72, false, false], [0.6, false, false],
+    [0.85, true, false], [0.72, true, false], [0.6, true, false], [0.85, false, true], [0.72, false, true], [0.6, false, true], [0.72, true, true], [0.6, true, true]];
+  for (const avoid of arcs.length ? [arcs, []] : [arcs]) {
+    for (const [k, wrap, rot] of ladder) {
+      if (wrap && words < 2) continue;
+      const b = block(name, area, fs.n * k, fs.a * k, wrap);
+      const p = fit(f, rot ? b.h : b.w, rot ? b.w : b.h, avoid, taken);
+      if (p) return done(p, b, rot, false);
+    }
+  }
+  const small = (n: string, wrap: boolean) => block(n, area, fs.n * 0.6, fs.a * 0.6, wrap);
+  // сначала обе строки (имя и площадь), потом только площадь (или только имя, если площади нет) — но без нахлёста на соседей
+  const sets: Block[][] = [[small(name, false), ...(words > 1 ? [small(name, true)] : [])], [area ? small("", false) : small(name, false)]];
+  for (const set of sets) {
+    let best: { p: Pt; b: Block; rot: boolean; sc: number } | null = null;
+    for (const b of set) for (const rot of [false, true]) {
+      const hit = squeeze(f, rot ? b.h : b.w, rot ? b.w : b.h, taken);
+      if (hit && (!best || hit.sc > best.sc)) best = { p: hit.p, b, rot, sc: hit.sc };
+    }
+    if (best) return done(best.p, best.b, best.rot, true);
+  }
+  const last = sets[1]![0]!;
+  const pole = f.pts.reduce<Cand | null>((a, c) => (!a || c.clear > a.clear ? c : a), null);
+  return done(pole?.p ?? centroid(poly), last, false, true);
+}
+
+/** Подписи всех комнат плана разом: от меньшей к большей (у маленькой меньше выбора), каждая следующая обходит уже занятое место. */
+export function placeLabels(rooms: { contour: Pt[]; name: string; area: string | null }[], arcs: Arc[], fs: { n: number; a: number }, walls: Geo[]): (Label | null)[] {
+  const out: (Label | null)[] = rooms.map(() => null);
+  const taken: Rect[] = [];
+  for (const i of rooms.map((_, i) => i).sort((a, b) => polyArea(rooms[a]!.contour) - polyArea(rooms[b]!.contour))) {
+    const r = rooms[i]!;
+    const L = labelAt(r.contour, r.name, r.area, arcs, fs, walls, taken);
+    out[i] = L;
+    if (L) taken.push(L.box);
+  }
+  return out;
 }
 
 // ── лист рядом в том же масштабе ──

@@ -38,6 +38,7 @@ button.pic:focus-visible, .expand:focus-visible { outline: 2px solid var(--color
 .gripArrow { fill: var(--color-bg-primary); }
 .rn { font-weight: 700; fill: var(--color-text-primary); }
 .ra { fill: var(--color-text-tertiary); }
+.halo { paint-order: stroke; stroke: var(--color-bg-primary); stroke-linejoin: round; }
 .rw { font-weight: 700; fill: var(--color-brand-600); }
 .hit { fill: transparent; cursor: pointer; }
 .hitWall { stroke: transparent; cursor: copy; }

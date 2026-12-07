@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { TrialOwnerPanel } from "@/contracts/trial";
 import { ownerPanels, planFacts } from "@/lib/trial/repo-owner-plan";
 import {
-  addAt, areaText, clampOn, doorArc, geo, initOps, isChanged, labelAt, moveBy, nearestWall, newKey, saveChunks, sameSheet, sheetRect, swingN, swingOf, touched,
+  addAt, areaText, clampOn, doorArc, geo, initOps, isChanged, labelAt, moveBy, nearestWall, newKey, placeLabels, rectGap, saveChunks, sameSheet, sheetRect, swingN, swingOf, touched,
   viewBox, wallWord, widen, type Op,
 } from "@/lib/trial/plan-edit";
 
@@ -85,40 +85,60 @@ describe("С4: правка окон и дверей — логика стран
     expect(areaText(14.95)).toBe("15 м²");                                            // как в 3D (кадр С4: было «14,9» против «15 m²»)
   });
 
-  it("подпись комнаты — внутри комнаты и не на дуге двери; не влезает — шрифт меньше, потом только имя", () => {
-    const room = PANEL.rooms[0]!.contour;
-    const L = labelAt(room, "Кухня", "10,5 м²", [{ c: [300, 160], r: 80 }], { n: 26, a: 21 });
-    expect(L.two).toBe(true);
-    expect(L.p[0]).toBeGreaterThan(20);
-    expect(L.p[0]).toBeLessThan(280);
-    expect(Math.hypot(L.p[0] - 300, L.p[1] - 160)).toBeGreaterThan(80);
-    const tiny = labelAt([[0, 0], [60, 0], [60, 60], [0, 60]], "Гардеробная", "2,1 м²", [], { n: 26, a: 21 });
-    expect(tiny.two).toBe(false);
+  const box4 = (x0: number, y0: number, x1: number, y1: number): [number, number][] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const FS = { n: 26, a: 21 };
+  const text = (L: ReturnType<typeof labelAt>) => L!.lines.map((l) => l.s);
+
+  it("подпись — по центру комнаты; на дуге двери не стоит", () => {
+    const L = labelAt(box4(0, 0, 400, 300), "Кухня", "10,5 м²", [], FS)!;
+    expect(L.p[0]).toBeCloseTo(200, -1);
+    expect(L.p[1]).toBeCloseTo(150, -1);
+    expect([text(L), L.rot, L.halo]).toEqual([["Кухня", "10,5 м²"], false, false]);
+    const arc = { c: [200, 150] as [number, number], r: 80 };                          // дуга ровно в середине — подпись уходит с неё
+    const D = labelAt(box4(0, 0, 400, 300), "Кухня", "10,5 м²", [arc], FS)!;
+    const nx = Math.max(D.box[0] - arc.c[0], 0, arc.c[0] - D.box[2]), ny = Math.max(D.box[1] - arc.c[1], 0, arc.c[1] - D.box[3]);
+    expect(Math.hypot(nx, ny)).toBeGreaterThanOrEqual(80);
   });
 
-  it("подпись — не на теле стены: контур по осям, стена 30 см съедает по 15 см с краёв (кадр С4: «2,2 м²» лежало на нижней стене)", () => {
-    const room: [number, number][] = [[0, 0], [300, 0], [300, 100], [0, 100]];
-    const fs = { n: 26, a: 21 };
-    expect(labelAt(room, "Комната 3", "2,2 м²", [], fs).fn).toBe(26);                  // без стен влезает крупно
-    const walls = [geo({ a: [0, 0], b: [300, 0], t: 30, exterior: true }), geo({ a: [0, 100], b: [300, 100], t: 30, exterior: true })];
-    const L = labelAt(room, "Комната 3", "2,2 м²", [], fs, walls);
-    expect(L.fn).toBeLessThan(26);                                                     // со стенами — мельче, но внутри
-    expect(L.p[1] - L.fn * 0.95).toBeGreaterThanOrEqual(15);
-    expect(L.p[1] + (L.two ? L.fa * 1.25 : L.fn * 0.3)).toBeLessThanOrEqual(85);
+  it("Г-образная комната: подпись внутри, в широкой части, а не в центре масс снаружи", () => {
+    const L = labelAt([[0, 0], [600, 0], [600, 120], [200, 120], [200, 600], [0, 600]], "Прихожая", "9,9 м²", [], FS)!;
+    const [x, y] = L.p;
+    expect(x < 200 || y < 120).toBe(true);
+    expect([L.halo, L.box[0] >= 0 && L.box[1] >= 0]).toEqual([false, true]);
   });
 
-  it("не влезло нигде — имя мельче всего там, где дальше от дуги двери, а не в центре на дуге (кадр С4: «Комната 3» на двери)", () => {
-    const room: [number, number][] = [[0, 0], [100, 0], [100, 60], [0, 60]];
-    const arc = { c: [50, 0] as [number, number], r: 30 };                            // дверь в середине верхней стены
-    const L = labelAt(room, "Гардеробная комната", "2,1 м²", [arc], { n: 26, a: 21 });
-    expect(L.two).toBe(false);
-    expect(Math.hypot(L.p[0] - 50, L.p[1] - 0)).toBeGreaterThan(30 + 10);              // центр (50, 30) лежал бы у дуги
-    // со стенами по краю (перегородка слева, как у санузла на телефоне): имя не на теле стены, даже если ближе к дуге
-    const walls = [geo({ a: [0, 0], b: [0, 60], t: 12, exterior: false }), geo({ a: [0, 60], b: [100, 60], t: 30, exterior: true })];
-    const W = labelAt(room, "Комната 3", null, [arc], { n: 14, a: 11 }, walls);
-    const hw = "Комната 3".length * W.fn * 0.35;
-    expect(W.p[0] - hw).toBeGreaterThanOrEqual(6);
-    expect(W.p[1] + W.fn * 0.3).toBeLessThanOrEqual(45);
+  it("подпись — не на теле стены: контур по осям, стена 30 см съедает по 15 см с краёв", () => {
+    const walls = [geo({ a: [0, 0], b: [600, 0], t: 30, exterior: true }), geo({ a: [0, 100], b: [600, 100], t: 30, exterior: true })];
+    const L = labelAt(box4(0, 0, 600, 100), "Комната 3", "2,2 м²", [], FS, walls)!;
+    expect(L.halo).toBe(false);
+    expect(L.box[1]).toBeGreaterThanOrEqual(15);
+    expect(L.box[3]).toBeLessThanOrEqual(85);
+  });
+
+  it("узкое помещение: шрифт меньше, потом имя по словам, потом боком — площадь остаётся", () => {
+    const small = labelAt(box4(0, 0, 150, 300), "Гардеробная", "2,1 м²", [], FS)!;
+    expect(small.lines[0]!.size).toBeLessThan(FS.n);
+    const wrapped = labelAt(box4(0, 0, 110, 300), "Помещение 12", "2,9 м²", [], FS)!;
+    expect(text(wrapped)).toEqual(["Помещение", "12", "2,9 м²"]);
+    const side = labelAt(box4(0, 0, 60, 400), "Балкон", "2 м²", [], FS)!;
+    expect([side.rot, side.halo, text(side)]).toEqual([true, false, ["Балкон", "2 м²"]]);
+  });
+
+  it("крошечная комната: имя и площадь всё равно на плане — с обводкой", () => {
+    const L = labelAt(box4(0, 0, 60, 60), "Гардеробная", "2,1 м²", [], FS)!;
+    expect(L.halo).toBe(true);
+    expect(text(L)).toEqual(["Гардеробная", "2,1 м²"]);
+    expect(labelAt(box4(0, 0, 60, 60), "", null, [], FS)).toBeNull();
+  });
+
+  it("соседние тесные комнаты: подписи не налезают друг на друга, площадь есть у каждой (кадр kazan-14704918: «Помещение … Помещение» в одну строку)", () => {
+    const rooms = [{ contour: box4(0, 0, 110, 160), name: "Помещение 1", area: "2,9 м²" }, { contour: box4(110, 0, 200, 160), name: "Помещение 2", area: "1,9 м²" },
+      { contour: box4(0, 160, 600, 600), name: "Комната 1", area: "14 м²" }];
+    const walls = [geo({ a: [110, 0], b: [110, 160], t: 12, exterior: false }), geo({ a: [0, 160], b: [600, 160], t: 12, exterior: false })];
+    const Ls = placeLabels(rooms, [], FS, walls);
+    for (let i = 0; i < Ls.length; i++) for (let j = i + 1; j < Ls.length; j++) expect(rectGap(Ls[i]!.box, Ls[j]!.box)).toBeGreaterThanOrEqual(0);
+    expect(Ls.map((L) => L!.lines.filter((l) => l.area).map((l) => l.s))).toEqual([["2,9 м²"], ["1,9 м²"], ["14 м²"]]);
+    expect(Ls[2]!.lines[0]!.size).toBe(FS.n);                                          // просторная — крупно
   });
 
   it("лист в том же масштабе: рамка листа в см панели; другой формы (превью PDF, повёрнут) — не тот же лист", () => {
