@@ -15,7 +15,8 @@
         .zamer                                Zamer: .status 'izmereno'|'ne_izmereno', .prichina (строкой, если не измерено), .osnovanie 'hesh'|'vremya', .overlay (dict), .steny (список строк walls.csv)
     pechat(plan, list_, fit) → {'plan': sha, 'list': sha, 'fit': sha}   — что писатель замера кладёт в `overlay.json` под ключ `sostoyanie` (PECHAT); тогда принадлежность проверяется по ХЕШУ.
     hesh_plana(plan) / hesh_lista(put_ili_massiv) / hesh_privyazki(fit)    — хеши содержимого (план и привязка — по канону JSON, лист — по байтам файла/массива).
-    fit_posle_pravok(fit, ruki, zhurnal) → Path    — привязка плана ПОСЛЕ правок человека (перенесено из plan_ruki без изменений поведения).
+    fit_posle_pravok(fit, ruki, zhurnal) → Path    — привязка плана ПОСЛЕ правок человека (перенесено из plan_ruki; база починенной подгонки — из журнала, T-20261207-01).
+    baza_pravok(fit_json, baza) → dict | None      — что писатель кладёт в журнал, когда правки считались от починенной привязки.
     fit_itoga(opus, zhurnal=None) → (fit, имя файла) | (None, None)    — привязка итога (перенесено из kadr_proverki.itog_fit).
     fit_poisk(fit) → Path;  poisk_ot_privyazki(fit, poisk) → bool    — где лежит fit-poisk.json и «он от этой привязки».
 
@@ -37,6 +38,7 @@ from pathlib import Path
 FIT_RUKI = 'fit-ruki.json'
 FIT = 'fit.json'
 RUKI_ZHURNAL = 'ruki.json'                                 # <wd>/ruki.json — журнал правок человека (его пишет `try_etazhi.build_result`)
+FIT_BAZA = 'fit_baza'                                      # ключ журнала правок: от какой привязки считали, если не от fit.json как есть (`baza_pravok`)
 FIT_POISK = 'fit-poisk.json'
 FIT_G2 = 'fit-g2.json'
 LIST_POISK = 'list-poisk.png'
@@ -130,13 +132,25 @@ def poisk_ot_privyazki(fit, poisk) -> bool:
     return isinstance(fit, dict) and isinstance(poisk, dict) and all(poisk.get(k) == fit.get(k) for k in AFFINNYE)
 
 
+def baza_pravok(fit_json, baza) -> dict | None:
+    """Запись писателя в журнал правок (ключ `FIT_BAZA`): правки приложены НЕ к тому, что лежит в `overlay/fit.json`, — вырожденную подгонку починил `podgonka.proverit` в памяти
+    (T-20261207-01, sterlitamak-12949932: fit.json 0,00083 px/см, починенная 0,27877). → {'iz': положение из fit.json, 'baza': положение, от которого считали} или None (то же самое положение —
+    журнал без этого ключа, сверка прежняя: масштаб fit.json / k)."""
+    if not isinstance(fit_json, dict) or not isinstance(baza, dict):
+        return None
+    iz, b = ({k: f.get(k) for k in AFFINNYE} for f in (fit_json, baza))
+    return None if iz == b else {'iz': iz, 'baza': b}
+
+
 def fit_posle_pravok(fit, ruki: dict | None = None, zhurnal=None) -> Path:
     """ЕДИНСТВЕННОЕ место, где решается, по какой привязке мерить и тянуть план ПОСЛЕ правок человека (T-30, проба №4 sochi 06.12). Шаг А (`primenit`) умножает план на k и делит
     масштаб привязки на k — получается `overlay/fit-ruki.json`; голый `overlay/fit.json` подходит только плану ДО шага А. Все, кто меряет или тянет план по листу
     (толщина, проёмы, окна, подтяжка стен, защита подтяжки нового плана второго прохода), берут привязку отсюда (через `plan_ruki.fit_posle_pravok`).
     fit — `col['fit']` (привязка до правок, может не быть → `Path('')`); ruki — результат `try_etazhi.plan_po_rukam` этой же сборки: есть — его `fit` (как в сборке);
     нет (зовут уже после сборки) и дан zhurnal (`<wd>/ruki.json`) — `fit-ruki.json` рядом с fit, но только если он СОГЛАСОВАН с журналом: масштаб = масштаб fit / k журнала
-    (иначе чужой или остаток прежнего прохода → ValueError, отказ при сомнении). Нет ни `fit-ruki.json`, ни журнала — сама fit."""
+    (иначе чужой или остаток прежнего прохода → ValueError, отказ при сомнении). Нет ни `fit-ruki.json`, ни журнала — сама fit.
+    В журнале есть `fit_baza` (`baza_pravok`: правки считались от ПОЧИНЕННОЙ привязки, T-20261207-01) — ожидаемое берётся от неё: fit.json обязан быть тем самым, от которого чинили (`iz`);
+    `fit-ruki.json` обязан быть, с масштабом базы / k и её же сдвигом, поворотом, центром и отражением. Что-то не так — тоже ValueError."""
     if ruki and ruki.get('fit'):
         return Path(ruki['fit'])
     if not fit:
@@ -146,13 +160,23 @@ def fit_posle_pravok(fit, ruki: dict | None = None, zhurnal=None) -> Path:
         return fp
     fr = fp.with_name(FIT_RUKI)
     if not fr.is_file():
+        if (_json(zhurnal) or {}).get(FIT_BAZA) is not None:      # журнал говорит о починенной привязке, а файла с ней нет — голый fit.json тут заведомо не тот
+            raise ValueError('fit-ruki.json не сверить с журналом правок человека: файла нет, а правки считались от починенной привязки')
         return fp
     try:
-        k = float(json.loads(Path(zhurnal).read_text(encoding='utf-8')).get('k') or 1.0)
-        s0 = float(json.loads(fp.read_text(encoding='utf-8'))['scale_px_per_unit_cm'])
-        s1 = float(json.loads(fr.read_text(encoding='utf-8'))['scale_px_per_unit_cm'])
-    except (OSError, ValueError, KeyError, TypeError) as e:
+        zh = json.loads(Path(zhurnal).read_text(encoding='utf-8'))
+        k = float(zh.get('k') or 1.0)
+        ishodnaya = json.loads(fp.read_text(encoding='utf-8'))
+        posle = json.loads(fr.read_text(encoding='utf-8'))
+        zb = zh.get(FIT_BAZA)
+        s0 = float((ishodnaya if zb is None else zb['baza'])['scale_px_per_unit_cm'])
+        s1 = float(posle['scale_px_per_unit_cm'])
+        chuzhie = [] if zb is None else (['fit.json: %s' % n for n in AFFINNYE if ishodnaya.get(n) != zb['iz'].get(n)]
+                                         + [n for n in AFFINNYE if n != 'scale_px_per_unit_cm' and posle.get(n) != zb['baza'].get(n)])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise ValueError('fit-ruki.json не сверить с журналом правок человека (%s: %s)' % (type(e).__name__, e)) from e
+    if chuzhie:
+        raise ValueError('fit-ruki.json не от этих правок человека: с починенной привязкой из журнала расходятся %s' % ', '.join(chuzhie))
     if not (k > 0 and abs(s1 - s0 / k) <= 2e-6 + 1e-4 * abs(s1)):
         raise ValueError('fit-ruki.json не от этих правок человека: масштаб %g, ожидался %g (k = %g)' % (s1, s0 / k if k > 0 else float('nan'), k))
     return fr

@@ -18,8 +18,8 @@ review_after: 2026-12-15
 ## Шаги (`tools/floorplan/try_etazhi.py`, числа — `etazhi/rules/*.json`)
 - **Подтяжка** `tools/floorplan/etazhi/podtyazhka.py`: Б + полоса (`polosa.py`) и «форма сохраняется» ВКЛ; шаг 0 ВЫКЛ.
 - **Поиск формы** `vypryamlenie.py:poisk_formy` ВКЛ (пороги — `tools/floorplan/etazhi/rules/vypryamlenie.json`).
-- **Пластилин** `tools/floorplan/etazhi/plastilin.py` ВКЛ (3ce9fb0ab): стена → своя полоса листа, 0,30 м, толщина ±60 %, угол ≤ 7°, соосные — цепочкой; срок 300 с + откат. Пропуск пластилина при «весь план мимо листа» — `vkl_plastilin_ne_pri_mimo` в `podtyazhka.json`, **ВЫКЛ** (T-20261204-21); он же запрещает шаг 1 и пластилин, когда измерить нечем (`podtyazhka.nelzya_dvigat`, `try_etazhi.dopusk_mesta`, `tools/floorplan/etazhi/mesto_plana.py`).
-- **Подгонка общих вершин** `tools/floorplan/etazhi/podgonka_vershin.py` (least_squares, защита уверенных стен, статусы) — в main **ВЫКЛ**. Новый путь 14n (`vybor_ab.py`) — ВЫКЛ, в /try не встроен (детали — план).
+- **Пластилин** `tools/floorplan/etazhi/plastilin.py` ВКЛ (3ce9fb0ab): стена → своя полоса листа, 0,30 м, толщина ±60 %, угол ≤ 7°, соосные — цепочкой; срок 300 с + откат. «План мимо листа» — `vkl_plastilin_ne_pri_mimo` (`podtyazhka.json`) **ВЫКЛ**; нечем измерить — без шага 1 и пластилина (`podtyazhka.nelzya_dvigat`, `tools/floorplan/etazhi/mesto_plana.py`).
+- **Подгонка общих вершин** `tools/floorplan/etazhi/podgonka_vershin.py` — **ВЫКЛ**; путь 14n (`vybor_ab.py`) — ВЫКЛ (план).
 - Реестр: `tools/scout/rules/rule-registry.json` (R-TRY-*).
 
 ## Второй проход и подтяжка нового плана (ВКЛ с 06.12, ADR-0536)
@@ -29,4 +29,5 @@ review_after: 2026-12-15
 - На листе всегда наша квартира (TG 3507); похожесть — по фигуре в целом (3402/3503).
 - Вывод по листу — только глазом по кадру «лист | сайт | новый»; шаг — если глазом не хуже ни на одном (3730, 3769–3774; урок 1204).
 - Только общие правила, мерка на 4 прочтениях + чужих листах (3629/3631); через проём — одна прямая (3647); без полосы — статус, не удаление (3644).
+- **Прямая Claude остаётся прямой, стыки не рвём** (TG 3877/3910, совет 273): угол разошёлся → пересечение прямых, не «по чернилам»; лист под план не крутить. T-20261207-04.
 - Новое правило — выключатель + синтетика + «отпало 0»; тесты `tests/floorplan/test_podtyazhka.py`, `test_plastilin.py`, `test_podgonka_vershin*.py`.
