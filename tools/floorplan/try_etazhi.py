@@ -2789,6 +2789,59 @@ def okna_po_ryadu(ctx, col: dict, ruki: dict | None, pr: dict | None = None, om:
         return None
 
 
+def ostekleni_i_balkony(ctx, col: dict, ruki: dict | None, pr: dict | None = None) -> list | None:
+    """Страховка кодом после нейросети (T-20261207-15, замечания владельца 07.12 TG 4024/4034/4037; `etazhi/ostekleni_balkony.py`, пороги и выключатели —
+    `etazhi/rules/ostekleni_balkony.json`): за стеной с окнами тонкая параллельная стена → «Балкон»; два и более окна вместе на скосе или дуге → сплошное
+    остекление. После окон по ряду (стены и окна уже на местах), до переходника: правятся `plan-clean.json` (вход — `plan-clean.do-ostekleniya.json`) и план
+    до правок человека. «Лоджию», названную агентом или напечатанную на листе, не переименовываем. Отметки выхода подтяжки и окон по ряду переносятся.
+    → заметки; выключено или сбой — None."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import ostekleni_balkony as OB
+        pr = OB.pravila() if pr is None else pr
+        if not any((pr.get(k) or {}).get('enabled') is True for k in ('balkon', 'osteklenie')):
+            return None
+        pc = Path(col['plan'])
+        agent, slova = set(), [gemini_podpisi(ctx) if getattr(ctx, 'sid', None) else '']
+        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+            raw = json.loads(pc.with_name('plan.json').read_text(encoding='utf-8'))
+            agent = {r.get('id') for lv in raw.get('levels') or [] for r in lv.get('rooms') or [] if OB.LODZHIYA.search(str(r.get('name') or ''))}
+        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+            kom = json.loads((Path(ctx.wd) / KOMNATY_FAJL).read_text(encoding='utf-8'))
+            slova += [str(s.get('nazvanie') or '') for s in kom.get('stroki') or [] if s.get('imya_na_liste')]
+        na_liste = any(OB.LODZHIYA.search(s) for s in slova)
+        vse: list = []
+        for path in [pc] + ([Path(ruki['do'])] if ruki and ruki.get('do') else []):
+            est = path.read_text(encoding='utf-8')
+            plan, notes = json.loads(est), []
+            plan2 = OB.primenit(plan, notes, pr, lodzhii=agent, lodzhiya_na_liste=na_liste)
+            if plan2 is plan:
+                continue
+            txt = json.dumps(plan2, ensure_ascii=False)
+            if path == pc:
+                vse = notes
+                _atomic(pc.with_name('plan-clean.do-ostekleniya.json'), est)
+            _atomic(path, txt)
+            if path != pc:
+                continue
+            for imya in ('podtyazhka.json', 'okna-tipovye.json'):
+                zp = pc.with_name(imya)
+                with contextlib.suppress(OSError, ValueError, AttributeError):
+                    zh = json.loads(zp.read_text(encoding='utf-8'))
+                    if zh.get('vyhod_sha') == hashlib.sha256(est.encode('utf-8')).hexdigest():
+                        zh['vyhod_sha'] = hashlib.sha256(txt.encode('utf-8')).hexdigest()
+                        _atomic(zp, json.dumps(zh, ensure_ascii=False, indent=1) + '\n')
+        if vse:
+            log('остекление и балконы: ' + '; '.join(vse))
+        return vse
+    except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
+        if type(e).__name__ == 'TolkoSalad':
+            raise
+        log('остекление и балконы: сбой %s: %s — план как есть' % (type(e).__name__, e))
+        return None
+
+
 PODTYAZHKA_RULES = HERE / 'etazhi' / 'rules' / 'podtyazhka.json'
 
 
@@ -3544,6 +3597,8 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     zamer_posle_podtyazhki(ctx, col, pt)                # col['overlay'] — замер итоговых стен после подтяжки (или помечен устаревшим); до подтяжки — col['overlay_do_podtyazhki'] (Д3)
     with zamer(ctx, 'okna_po_ryadu'):
         okna_po_ryadu(ctx, col, ruki, **kw)             # ширины окон к типовым, края ≤ 15 см от листа (T-20261203-14m; выключатель rules/okna_tipovye.json)
+    with zamer(ctx, 'osteklenie_balkony'):
+        ostekleni_i_balkony(ctx, col, ruki)             # балкон за тонкой стеной и сплошное остекление на скосе/дуге (T-20261207-15; выключатели rules/ostekleni_balkony.json)
     zamer_posle_okon(ctx, col, pt, ruki)                # план после замера переписан (окна, правила, правки человека) — замер итога заново по итоговому плану (T-20261206-18-fix п. 2)
     with zamer(ctx, 'perehodnik'):
         res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
