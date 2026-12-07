@@ -9,6 +9,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
@@ -46,10 +48,27 @@ def drawn(p):
     return [o for o in p['levels'][0]['openings'] if o.get('src') == OB.SRC]
 
 
-def test_vyklyuchatel_vkl_po_slovu_vladelca():
+def test_vyklyuchatel_vykl_po_slovu_vladelca():
+    # T-20261207-26, владелец TG 4396/4397 «Не надо ничего остеклять нашим кодом»: окна — только из ответа нейросети
     d = json.loads((Path(OB.__file__).resolve().parent / 'okna_balkona.json').read_text(encoding='utf-8'))
-    assert d['enabled'] is True and d['_why'] and d['_enabled_why']
+    assert d['enabled'] is False and d['_why'] and '4397' in d['_enabled_why'] and OB.PRAVILA['enabled'] is False
     assert all(('_' + k + '_why') in d for k in d if not k.startswith('_') and k != 'enabled')      # у каждого порога есть _why
+
+
+@pytest.mark.parametrize('list_, ulichnye, okon_opus, vkl_dorisovalo', [
+    ('salavat-14712544', {'r6'}, 3, 2),      # кладовку r6 «Помещение 2» читатель листа назвал уличной → при ВКЛ стёкла на w3/w4 (TG 4329)
+    ('kazan-14512429', None, 5, 11),         # дуговые балконы: у Opus 5 окон, при ВКЛ было 16 (TG 4396)
+])
+def test_okon_stolko_zhe_kak_u_nejroseti(list_, ulichnye, okon_opus, vkl_dorisovalo):
+    """Фикстура — итог листа сотни (T-20261207-08) без окон, дорисованных этим правилом. По json репо — тот же объект, окон столько же, сколько в
+    opus/plan.json; контроль «минус»: при enabled=True правило дорисовало бы окна (тест способен упасть)."""
+    p = json.loads((ROOT / 'tests/floorplan/fixtures/okna_balkona_vykl' / (list_ + '.json')).read_text(encoding='utf-8'))
+
+    def okna(q, src=None):
+        return sum(o.get('type') == 'window' and (src is None or o.get('src') == src) for lv in q['levels'] for o in lv['openings'])
+    po = OB.primenit(p, [], ulichnye=ulichnye)
+    assert po is p and okna(po) == okon_opus
+    assert okna(OB.primenit(p, [], VKL, ulichnye=ulichnye), OB.SRC) == vkl_dorisovalo
 
 
 def test_plyus_balkon_bez_okon_okna_po_naruzhnym_stenam():
@@ -143,8 +162,11 @@ def test_ulichnye_po_chitatelyu_po_ploshchadi():
     assert TE.ulichnye_po_chitatelyu(cm, l5) == {'B'}
 
 
-def test_plan_pravila_zovyot_pravilo_i_flag_itoga(tmp_path):
+def test_plan_pravila_zovyot_pravilo_i_flag_itoga(tmp_path, monkeypatch):
     src = plan()
+    pv, *_ = PP.primenit(src)
+    assert drawn(pv) == []                                                               # по json репо ВЫКЛ (TG 4397) — окон кодом нет
+    monkeypatch.setitem(OB.PRAVILA, 'enabled', True)                                     # дальше — путь включённого правила (выключатель жив)
     p, h, _s, notes = PP.primenit(src)
     assert len(drawn(p)) == 3 and any('дорисованы' in n for n in notes)
     ne = plan(name='Кладовая')

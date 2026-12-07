@@ -202,10 +202,15 @@ def test_dver_ne_stavitsya_v_naruzhnuyu_stenu_vdol_oboih_komnat():
     assert len(dv) == 1 and dv[0]['wall'] == 'w_sh'                               # настоящая общая стена — дверь там
 
 
-def test_skvoznoj_plan_pravila_pometka_okna_i_dver_odnim_prohodom():
-    """Безымянный Opus-балкон «5.53 м²»: строка читателя «Лоджия» (две площади) → use=balcony → окна по наружным стенам → дверь справа от окна общей стены."""
+def test_skvoznoj_plan_pravila_pometka_okna_i_dver_odnim_prohodom(monkeypatch):
+    """Безымянный Opus-балкон «5.53 м²»: строка читателя «Лоджия» (две площади) → use=balcony → окна по наружным стенам → дверь справа от окна общей стены.
+    Окна балкона кодом ВЫКЛ (T-20261207-26, TG 4397): по json репо окон кода нет, дверь ставится как была; ниже — тот же путь с включённым правилом окон."""
     src = plan([window(1.5)], name=' 4')
     stroki = {'B': {'ulica': True, 'imya': 'Лоджия', 'koef': 0.512, 'dve': '4,1/2,1', 'bez_podpisi': True}}
+    pv, *_ = PP.primenit(src, '', None, None, podpisi='', ulichnye=None, stroki=stroki)
+    assert not any(o.get('src') == OB.SRC for o in pv['levels'][0]['openings'])          # выкл — окон кодом нет
+    assert len(postavlennye(pv)) == 1 and postavlennye(pv)[0]['storona'] == 'right'
+    monkeypatch.setitem(OB.PRAVILA, 'enabled', True)
     p, _h, _s, notes = PP.primenit(src, '', None, None, podpisi='', ulichnye=None, stroki=stroki)
     b = next(r for r in p['levels'][0]['rooms'] if r['id'] == 'B')
     assert b['use'] == 'balcony' and b['name'] == 'Лоджия'

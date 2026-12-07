@@ -1,0 +1,786 @@
+{
+ "version": 1,
+ "name": "2-комнатная квартира, проходная гостиная, кладовая из комнаты 4",
+ "units": "m",
+ "sheet_view": "perspective",
+ "image_px": [
+  2099,
+  1764
+ ],
+ "meta": {
+  "source": "image",
+  "scale_note": "Metres come from the printed clear dimensions: 4,0 (hall length), 2,50 / 2,90 / 2,30 (widths of rooms 3, 4 and 5 along the bottom wall), 5,60 (depth of room 4) and 4,40 (depth of room 5). Room depths not printed come from the printed areas: hall 4,8/4,0 = 1.2; kitchen 5,8/2,50 = 2.32; room 6 2,4/2,30 = 1.05. Room 2 (2,8 m2) is split about 1.53 x 1.86 using the drawn proportions. The depths add up consistently (about 6.0-6.05 m). The sheet is a BTI sketch that is not to scale: pixel scales range from about 142 to 180 px/m across rooms. Wall thicknesses (0.45 top wall, 0.35 bottom/left, 0.15 right, 0.10-0.12 partitions) were estimated from the drawn strips. Confidence: good for room sizes, moderate for wall thicknesses and the position of room 2.",
+  "notes": "Photo of a BTI sheet taken at an angle: the bottom wall slopes about 5 deg and the left wall leans, while the top and right walls are almost straight. Rectified to a rectangular block, since the printed dimensions agree with that. No room names are printed, only number/area. Room 2 (2,8, door from the hall) is named Санузел by convention. Room 6 (2,4, entered from room 4) is read as a closet and left unnamed. i3 (hall/room 4 wall, about 0.9 m from the top): a cross stroke is read as a door, but the gap is not clearly visible; this would give the hall a second door to room 4 besides d3 into the open lobby in front of the kitchen. The lobby between room 2 and the hall's right wall has no wall towards room 4, so it is included in room 4 (area 18,1 includes it). Door widths are conventional (0.9 entrance, 0.7 WC, 0.8 others). Window widths are measured between the drawn jambs; the windows of rooms 4 and 5 are set equal at 1.25. A faint pencil rectangle below the bottom wall (x 880-1440 px) is a hand-drawn addition and is excluded. Break lines at the left and right show the building continuing beyond the flat."
+ },
+ "levels": [
+  {
+   "id": "L0",
+   "walls": [
+    {
+     "id": "w1",
+     "from": [
+      0.2642,
+      0.4249
+     ],
+     "to": [
+      4.1152,
+      0.4169
+     ],
+     "px_from": [
+      380,
+      292
+     ],
+     "px_to": [
+      960,
+      296
+     ],
+     "kind": "exterior",
+     "thickness": 0.45,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w2",
+     "from": [
+      4.1152,
+      0.4169
+     ],
+     "to": [
+      6.818,
+      0.405
+     ],
+     "px_from": [
+      960,
+      296
+     ],
+     "px_to": [
+      1445,
+      300
+     ],
+     "kind": "exterior",
+     "thickness": 0.45,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w3",
+     "from": [
+      6.818,
+      0.405
+     ],
+     "to": [
+      9.3419,
+      0.2226
+     ],
+     "px_from": [
+      1445,
+      300
+     ],
+     "px_to": [
+      1865,
+      305
+     ],
+     "kind": "exterior",
+     "thickness": 0.45,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w4",
+     "from": [
+      9.3419,
+      0.2226
+     ],
+     "to": [
+      9.34,
+      1.6562
+     ],
+     "px_from": [
+      1865,
+      305
+     ],
+     "px_to": [
+      1865,
+      515
+     ],
+     "kind": "exterior",
+     "thickness": 0.15
+    },
+    {
+     "id": "w5",
+     "from": [
+      9.34,
+      1.6562
+     ],
+     "to": [
+      9.2389,
+      6.0029
+     ],
+     "px_from": [
+      1865,
+      515
+     ],
+     "px_to": [
+      1860,
+      1272
+     ],
+     "kind": "exterior",
+     "thickness": 0.15
+    },
+    {
+     "id": "w6a",
+     "from": [
+      1.3621,
+      6.0227
+     ],
+     "to": [
+      3.9336,
+      6.0114
+     ],
+     "px_from": [
+      500,
+      1185
+     ],
+     "px_to": [
+      925,
+      1210
+     ],
+     "kind": "exterior",
+     "thickness": 0.35,
+     "thickness_px": 0.38,
+     "thickness_px_n": 8,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "kontur"
+    },
+    {
+     "id": "w6b",
+     "from": [
+      3.9336,
+      6.0114
+     ],
+     "to": [
+      6.8168,
+      6.0013
+     ],
+     "px_from": [
+      925,
+      1210
+     ],
+     "px_to": [
+      1428,
+      1242
+     ],
+     "kind": "exterior",
+     "thickness": 0.35,
+     "thickness_px": 0.39,
+     "thickness_px_n": 11,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "kontur"
+    },
+    {
+     "id": "w6c",
+     "from": [
+      6.8168,
+      6.0013
+     ],
+     "to": [
+      9.2389,
+      6.0029
+     ],
+     "px_from": [
+      1428,
+      1242
+     ],
+     "px_to": [
+      1860,
+      1272
+     ],
+     "kind": "exterior",
+     "thickness": 0.35,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w7a",
+     "from": [
+      1.3422,
+      1.6535
+     ],
+     "to": [
+      1.3538,
+      3.5349
+     ],
+     "px_from": [
+      528,
+      476
+     ],
+     "px_to": [
+      518,
+      780
+     ],
+     "kind": "exterior",
+     "thickness": 0.35,
+     "thickness_px": 0.43,
+     "thickness_px_n": 24,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "kontur"
+    },
+    {
+     "id": "w7b",
+     "from": [
+      1.3538,
+      3.5349
+     ],
+     "to": [
+      1.3621,
+      6.0227
+     ],
+     "px_from": [
+      518,
+      780
+     ],
+     "px_to": [
+      500,
+      1185
+     ],
+     "kind": "exterior",
+     "thickness": 0.35,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w8",
+     "from": [
+      0.2642,
+      0.4249
+     ],
+     "to": [
+      0.2642,
+      1.6817
+     ],
+     "px_from": [
+      380,
+      292
+     ],
+     "px_to": [
+      380,
+      467
+     ],
+     "kind": "exterior",
+     "thickness": 0.1,
+     "thickness_px": 0.15,
+     "thickness_px_n": 11,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "zalivka"
+    },
+    {
+     "id": "w9",
+     "from": [
+      0.2642,
+      1.6817
+     ],
+     "to": [
+      1.3422,
+      1.6535
+     ],
+     "px_from": [
+      380,
+      467
+     ],
+     "px_to": [
+      528,
+      476
+     ],
+     "kind": "exterior",
+     "thickness": 0.1
+    },
+    {
+     "id": "i1",
+     "from": [
+      1.3422,
+      1.6535
+     ],
+     "to": [
+      3.0585,
+      1.6255
+     ],
+     "px_from": [
+      528,
+      476
+     ],
+     "px_to": [
+      805,
+      482
+     ],
+     "kind": "interior",
+     "thickness": 0.1,
+     "thickness_px": 0.17,
+     "thickness_px_n": 9,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "kontur"
+    },
+    {
+     "id": "i2",
+     "from": [
+      3.0585,
+      1.6255
+     ],
+     "to": [
+      4.1152,
+      1.6269
+     ],
+     "px_from": [
+      805,
+      482
+     ],
+     "px_to": [
+      960,
+      485
+     ],
+     "kind": "interior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i3",
+     "from": [
+      4.1152,
+      0.4169
+     ],
+     "to": [
+      4.1152,
+      1.6269
+     ],
+     "px_from": [
+      960,
+      296
+     ],
+     "px_to": [
+      960,
+      485
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "i4",
+     "from": [
+      3.0585,
+      1.6255
+     ],
+     "to": [
+      3.0585,
+      3.5343
+     ],
+     "px_from": [
+      805,
+      482
+     ],
+     "px_to": [
+      805,
+      780
+     ],
+     "kind": "interior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i5",
+     "from": [
+      1.3538,
+      3.5349
+     ],
+     "to": [
+      3.0585,
+      3.5343
+     ],
+     "px_from": [
+      518,
+      780
+     ],
+     "px_to": [
+      805,
+      780
+     ],
+     "kind": "interior",
+     "thickness": 0.1
+    },
+    {
+     "id": "i6",
+     "from": [
+      3.0585,
+      3.5343
+     ],
+     "to": [
+      3.9336,
+      3.5368
+     ],
+     "px_from": [
+      805,
+      780
+     ],
+     "px_to": [
+      928,
+      785
+     ],
+     "kind": "interior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i7",
+     "from": [
+      3.9336,
+      3.5368
+     ],
+     "to": [
+      3.9336,
+      6.0114
+     ],
+     "px_from": [
+      928,
+      785
+     ],
+     "px_to": [
+      925,
+      1210
+     ],
+     "kind": "interior",
+     "thickness": 0.12
+    },
+    {
+     "id": "i8",
+     "from": [
+      6.818,
+      0.405
+     ],
+     "to": [
+      6.8164,
+      1.6562
+     ],
+     "px_from": [
+      1445,
+      300
+     ],
+     "px_to": [
+      1445,
+      510
+     ],
+     "kind": "interior",
+     "thickness": 0.12,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i9",
+     "from": [
+      6.8164,
+      1.6562
+     ],
+     "to": [
+      6.8168,
+      6.0013
+     ],
+     "px_from": [
+      1445,
+      510
+     ],
+     "px_to": [
+      1428,
+      1242
+     ],
+     "kind": "interior",
+     "thickness": 0.12,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i10",
+     "from": [
+      6.8164,
+      1.6562
+     ],
+     "to": [
+      9.34,
+      1.6562
+     ],
+     "px_from": [
+      1445,
+      510
+     ],
+     "px_to": [
+      1865,
+      515
+     ],
+     "kind": "interior",
+     "thickness": 0.1
+    }
+   ],
+   "openings": [
+    {
+     "id": "d_entrance",
+     "wall": "w1",
+     "type": "door",
+     "offset": 0.3364,
+     "width": 0.9,
+     "swing": {
+      "side": -1,
+      "src": "vhod"
+     }
+    },
+    {
+     "id": "d2",
+     "wall": "i1",
+     "type": "door",
+     "offset": 0.936,
+     "width": 0.7,
+     "swing": {
+      "side": -1,
+      "src": "koridor"
+     }
+    },
+    {
+     "id": "d3",
+     "wall": "i2",
+     "type": "door",
+     "offset": 0.0946,
+     "width": 0.8,
+     "swing": {
+      "side": -1,
+      "src": "koridor"
+     }
+    },
+    {
+     "id": "d4",
+     "wall": "i3",
+     "type": "door",
+     "offset": 0.3716,
+     "width": 0.8,
+     "swing": {
+      "side": 1,
+      "src": "koridor"
+     }
+    },
+    {
+     "id": "d5",
+     "wall": "i6",
+     "type": "door",
+     "offset": 0.0751,
+     "width": 0.8
+    },
+    {
+     "id": "d6",
+     "wall": "i8",
+     "type": "door",
+     "offset": 0.2677,
+     "width": 0.8
+    },
+    {
+     "id": "d7",
+     "wall": "i9",
+     "type": "door",
+     "offset": 2.1621,
+     "width": 0.8
+    },
+    {
+     "id": "win1",
+     "wall": "w6a",
+     "type": "window",
+     "offset": 0.6467,
+     "width": 1.15
+    },
+    {
+     "id": "win2",
+     "wall": "w6b",
+     "type": "window",
+     "offset": 0.6645,
+     "width": 1.25
+    },
+    {
+     "id": "win3",
+     "wall": "w6c",
+     "type": "window",
+     "offset": 0.4928,
+     "width": 1.25
+    }
+   ],
+   "rooms": [
+    {
+     "id": "r1",
+     "name": "Прихожая",
+     "polygon": [
+      [
+       0.2642,
+       0.4249
+      ],
+      [
+       4.1152,
+       0.4169
+      ],
+      [
+       4.1152,
+       1.6269
+      ],
+      [
+       3.0585,
+       1.6255
+      ],
+      [
+       1.3422,
+       1.6535
+      ],
+      [
+       0.2642,
+       1.6817
+      ]
+     ],
+     "area": 4.8
+    },
+    {
+     "id": "r2",
+     "name": "Санузел",
+     "polygon": [
+      [
+       1.3422,
+       1.6535
+      ],
+      [
+       3.0585,
+       1.6255
+      ],
+      [
+       3.0585,
+       3.5343
+      ],
+      [
+       1.3538,
+       3.5349
+      ]
+     ],
+     "area": 2.8
+    },
+    {
+     "id": "r3",
+     "name": "Комната 1",
+     "polygon": [
+      [
+       1.3538,
+       3.5349
+      ],
+      [
+       3.0585,
+       3.5343
+      ],
+      [
+       3.9336,
+       3.5368
+      ],
+      [
+       3.9336,
+       6.0114
+      ],
+      [
+       1.3621,
+       6.0227
+      ]
+     ],
+     "area": 5.8
+    },
+    {
+     "id": "r4",
+     "name": "Комната 2",
+     "polygon": [
+      [
+       4.1152,
+       0.4169
+      ],
+      [
+       6.818,
+       0.405
+      ],
+      [
+       6.8164,
+       1.6562
+      ],
+      [
+       6.8168,
+       6.0013
+      ],
+      [
+       3.9336,
+       6.0114
+      ],
+      [
+       3.9336,
+       3.5368
+      ],
+      [
+       3.0585,
+       3.5343
+      ],
+      [
+       3.0585,
+       1.6255
+      ],
+      [
+       4.1152,
+       1.6269
+      ]
+     ],
+     "area": 18.1
+    },
+    {
+     "id": "r5",
+     "name": "Комната 3",
+     "polygon": [
+      [
+       6.8164,
+       1.6562
+      ],
+      [
+       9.34,
+       1.6562
+      ],
+      [
+       9.2389,
+       6.0029
+      ],
+      [
+       6.8168,
+       6.0013
+      ]
+     ],
+     "area": 10.1
+    },
+    {
+     "id": "r6",
+     "name": "Помещение 2",
+     "polygon": [
+      [
+       6.818,
+       0.405
+      ],
+      [
+       9.3419,
+       0.2226
+      ],
+      [
+       9.34,
+       1.6562
+      ],
+      [
+       6.8164,
+       1.6562
+      ]
+     ],
+     "area": 2.4
+    }
+   ],
+   "furniture": [],
+   "stairs": []
+  }
+ ]
+}

@@ -1,0 +1,1510 @@
+{
+ "version": 1,
+ "name": "3-комнатная квартира с двумя балконами со скруглённым ограждением",
+ "units": "m",
+ "sheet_view": "perspective",
+ "image_px": [
+  1680,
+  2191
+ ],
+ "meta": {
+  "source": "image",
+  "scale_note": "Scale from printed clear dimensions in metres: centre room 3.17 x 4.85, kitchen 3.99 x 4.06, bedrooms 3.41 x 2.80 and 3.41 x 3.12, small room 1.52 x 2.40, corridor 6.49 and 2.35+0.10+1.97, left balcony bottom 2.10, top balcony depth 2.05. These match about 88 px/m on the image. Wall thicknesses were measured from the drawn strips (about 0.6-0.66 m brick, 0.42-0.45 m on the right and bottom, 0.14-0.15 m partitions). The x-chain of room widths gives about 0.2 m more than the corridor's 6.49; I kept 6.49, so the bathroom comes out about 2.3 m wide against the printed 2.22. Fairly confident, ±0.1-0.2 m.",
+  "notes": "Photo of a sheet: the left and right outer walls converge slightly downward, so it is mildly perspective; the sheet is shown upside down (text inverted) and the orientation is kept as in the image. Room labels (number/area fractions) are unreadable, so areas are omitted. The names Кухня (stove symbol) and Санузел (WC and bath) are inferred; other rooms are unnamed. Left balcony: the printed 3.05 does not match the drawn arc height (about 4.3 m); the arc-to-wall junction (2.4, 5.40) was taken from the pixels. The meaning of 0.51 is unclear. Top balcony: 6.91 does not match the drawn length of about 8.6 m from the arc tip, and 2.67 at its left end is unclear; the arc tip was taken from the pixels. The arc is approximated by 5 segments, and both arcs are treated as glazed. w2: a narrow element (about 0.34 m) above the small room was read as a window and might be a vent or other item. w4: the balcony door is placed at the perpendicular stroke at its default 0.7 m width, next to the window. w15: the window plus balcony door were read from the band and the cross stroke. A small column of 0.33 x 0.10 on the corridor's left wall is ignored. Small service symbols in the kitchen and bathroom corners are left out. Interior door widths use the defaults."
+ },
+ "levels": [
+  {
+   "id": "L0",
+   "height": 2.63,
+   "walls": [
+    {
+     "id": "w1",
+     "from": [
+      5.9934,
+      2.42
+     ],
+     "to": [
+      6.0317,
+      2.4151
+     ],
+     "px_from": [
+      568,
+      652
+     ],
+     "px_to": [
+      595,
+      652
+     ],
+     "kind": "exterior",
+     "thickness": 0.64
+    },
+    {
+     "id": "w2",
+     "from": [
+      6.0317,
+      2.4151
+     ],
+     "to": [
+      7.845,
+      2.4848
+     ],
+     "px_from": [
+      595,
+      652
+     ],
+     "px_to": [
+      742,
+      652
+     ],
+     "kind": "exterior",
+     "thickness": 0.64,
+     "thickness_px": 0.71,
+     "thickness_px_n": 8,
+     "thickness_px_ok": false,
+     "thickness_px_vid": "kontur"
+    },
+    {
+     "id": "w3",
+     "from": [
+      7.845,
+      2.4848
+     ],
+     "to": [
+      11.1016,
+      2.5484
+     ],
+     "px_from": [
+      742,
+      652
+     ],
+     "px_to": [
+      1038,
+      654
+     ],
+     "kind": "exterior",
+     "thickness": 0.64,
+     "thickness_px": 0.71,
+     "thickness_px_n": 13,
+     "thickness_px_ok": false,
+     "thickness_px_vid": "kontur"
+    },
+    {
+     "id": "w4",
+     "from": [
+      11.1016,
+      2.5484
+     ],
+     "to": [
+      14.7541,
+      2.42
+     ],
+     "px_from": [
+      1038,
+      654
+     ],
+     "px_to": [
+      1375,
+      660
+     ],
+     "kind": "exterior",
+     "thickness": 0.64,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w5",
+     "from": [
+      14.7541,
+      2.42
+     ],
+     "to": [
+      15.44,
+      2.6459
+     ],
+     "px_from": [
+      1375,
+      660
+     ],
+     "px_to": [
+      1427,
+      662
+     ],
+     "kind": "exterior",
+     "thickness": 0.64
+    },
+    {
+     "id": "w6",
+     "from": [
+      15.44,
+      2.6459
+     ],
+     "to": [
+      16.22,
+      2.6459
+     ],
+     "px_from": [
+      1427,
+      662
+     ],
+     "px_to": [
+      1495,
+      662
+     ],
+     "kind": "exterior",
+     "thickness": 0.58,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w7",
+     "from": [
+      15.44,
+      2.6459
+     ],
+     "to": [
+      15.1491,
+      6.9984
+     ],
+     "px_from": [
+      1427,
+      662
+     ],
+     "px_to": [
+      1425,
+      1062
+     ],
+     "kind": "exterior",
+     "thickness": 0.42,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w8",
+     "from": [
+      15.1491,
+      6.9984
+     ],
+     "to": [
+      15.1462,
+      9.8616
+     ],
+     "px_from": [
+      1425,
+      1062
+     ],
+     "px_to": [
+      1418,
+      1316
+     ],
+     "kind": "exterior",
+     "thickness": 0.42,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w9",
+     "from": [
+      15.1462,
+      9.8616
+     ],
+     "to": [
+      15.1491,
+      10.86
+     ],
+     "px_from": [
+      1418,
+      1316
+     ],
+     "px_to": [
+      1418,
+      1395
+     ],
+     "kind": "exterior",
+     "thickness": 0.42,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w10",
+     "from": [
+      15.1462,
+      9.8616
+     ],
+     "to": [
+      12.606,
+      9.8117
+     ],
+     "px_from": [
+      1418,
+      1316
+     ],
+     "px_to": [
+      1170,
+      1316
+     ],
+     "kind": "exterior",
+     "thickness": 0.45,
+     "thickness_px": 0.47,
+     "thickness_px_n": 23,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "kontur"
+    },
+    {
+     "id": "w11",
+     "from": [
+      12.606,
+      9.8117
+     ],
+     "to": [
+      6.2791,
+      9.7461
+     ],
+     "px_from": [
+      1170,
+      1316
+     ],
+     "px_to": [
+      593,
+      1314
+     ],
+     "kind": "exterior",
+     "thickness": 0.45,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w12",
+     "from": [
+      6.2791,
+      9.7461
+     ],
+     "to": [
+      2.7366,
+      9.7316
+     ],
+     "px_from": [
+      593,
+      1314
+     ],
+     "px_to": [
+      262,
+      1314
+     ],
+     "kind": "exterior",
+     "thickness": 0.45,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w13",
+     "from": [
+      2.7366,
+      9.7316
+     ],
+     "to": [
+      0.1638,
+      9.7638
+     ],
+     "px_from": [
+      262,
+      1314
+     ],
+     "px_to": [
+      75,
+      1314
+     ],
+     "kind": "exterior",
+     "thickness": 0.45,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w14",
+     "from": [
+      2.7366,
+      9.7316
+     ],
+     "to": [
+      2.7366,
+      10.75
+     ],
+     "px_from": [
+      262,
+      1314
+     ],
+     "px_to": [
+      267,
+      1385
+     ],
+     "kind": "exterior",
+     "thickness": 0.6,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w15",
+     "from": [
+      2.54,
+      6.51
+     ],
+     "to": [
+      2.7366,
+      9.7316
+     ],
+     "px_from": [
+      255,
+      1017
+     ],
+     "px_to": [
+      262,
+      1314
+     ],
+     "kind": "exterior",
+     "thickness": 0.6,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w16",
+     "from": [
+      2.54,
+      5.2465
+     ],
+     "to": [
+      2.54,
+      6.51
+     ],
+     "px_from": [
+      252,
+      915
+     ],
+     "px_to": [
+      255,
+      1017
+     ],
+     "kind": "exterior",
+     "thickness": 0.6,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w17",
+     "from": [
+      2.54,
+      3.3734
+     ],
+     "to": [
+      2.54,
+      5.2465
+     ],
+     "px_from": [
+      247,
+      730
+     ],
+     "px_to": [
+      252,
+      915
+     ],
+     "kind": "exterior",
+     "thickness": 0.6,
+     "thickness_px": 0.69,
+     "thickness_px_n": 16,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "kontur"
+    },
+    {
+     "id": "w18",
+     "from": [
+      2.54,
+      3.3734
+     ],
+     "to": [
+      5.9934,
+      3.3738
+     ],
+     "px_from": [
+      247,
+      730
+     ],
+     "px_to": [
+      568,
+      730
+     ],
+     "kind": "exterior",
+     "thickness": 0.66,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w19",
+     "from": [
+      5.9934,
+      3.3738
+     ],
+     "to": [
+      6.3116,
+      3.3722
+     ],
+     "px_from": [
+      568,
+      730
+     ],
+     "px_to": [
+      591,
+      730
+     ],
+     "kind": "exterior",
+     "thickness": 0.66
+    },
+    {
+     "id": "w20",
+     "from": [
+      5.9934,
+      3.3738
+     ],
+     "to": [
+      5.9934,
+      2.42
+     ],
+     "px_from": [
+      568,
+      730
+     ],
+     "px_to": [
+      568,
+      652
+     ],
+     "kind": "exterior",
+     "thickness": 0.65
+    },
+    {
+     "id": "a1",
+     "from": [
+      6.0317,
+      2.4151
+     ],
+     "to": [
+      7.3077,
+      1.3873
+     ],
+     "px_from": [
+      595,
+      652
+     ],
+     "px_to": [
+      700,
+      562
+     ],
+     "kind": "exterior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "a2",
+     "from": [
+      7.3077,
+      1.3873
+     ],
+     "to": [
+      8.9643,
+      0.803
+     ],
+     "px_from": [
+      700,
+      562
+     ],
+     "px_to": [
+      850,
+      512
+     ],
+     "kind": "exterior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "a3",
+     "from": [
+      8.9643,
+      0.803
+     ],
+     "to": [
+      10.6209,
+      0.4087
+     ],
+     "px_from": [
+      850,
+      512
+     ],
+     "px_to": [
+      1000,
+      478
+     ],
+     "kind": "exterior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "a4",
+     "from": [
+      10.6209,
+      0.4087
+     ],
+     "to": [
+      12.8275,
+      0.1243
+     ],
+     "px_from": [
+      1000,
+      478
+     ],
+     "px_to": [
+      1200,
+      452
+     ],
+     "kind": "exterior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "a5",
+     "from": [
+      12.8275,
+      0.1243
+     ],
+     "to": [
+      14.7541,
+      0.0
+     ],
+     "px_from": [
+      1200,
+      452
+     ],
+     "px_to": [
+      1375,
+      440
+     ],
+     "kind": "exterior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "w21",
+     "from": [
+      14.7541,
+      0.0
+     ],
+     "to": [
+      14.7541,
+      2.42
+     ],
+     "px_from": [
+      1375,
+      440
+     ],
+     "px_to": [
+      1375,
+      660
+     ],
+     "kind": "exterior",
+     "thickness": 0.45,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "b1",
+     "from": [
+      2.54,
+      5.2465
+     ],
+     "to": [
+      1.8128,
+      6.0478
+     ],
+     "px_from": [
+      252,
+      915
+     ],
+     "px_to": [
+      190,
+      975
+     ],
+     "kind": "exterior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "b2",
+     "from": [
+      1.8128,
+      6.0478
+     ],
+     "to": [
+      1.2255,
+      6.9755
+     ],
+     "px_from": [
+      190,
+      975
+     ],
+     "px_to": [
+      150,
+      1060
+     ],
+     "kind": "exterior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "b3",
+     "from": [
+      1.2255,
+      6.9755
+     ],
+     "to": [
+      0.6383,
+      8.0833
+     ],
+     "px_from": [
+      150,
+      1060
+     ],
+     "px_to": [
+      110,
+      1160
+     ],
+     "kind": "exterior",
+     "thickness": 0.1,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "b4",
+     "from": [
+      0.6383,
+      8.0833
+     ],
+     "to": [
+      0.2811,
+      8.9611
+     ],
+     "px_from": [
+      110,
+      1160
+     ],
+     "px_to": [
+      85,
+      1240
+     ],
+     "kind": "exterior",
+     "thickness": 0.1
+    },
+    {
+     "id": "b5",
+     "from": [
+      0.2811,
+      8.9611
+     ],
+     "to": [
+      0.1638,
+      9.7638
+     ],
+     "px_from": [
+      85,
+      1240
+     ],
+     "px_to": [
+      75,
+      1314
+     ],
+     "kind": "exterior",
+     "thickness": 0.1
+    },
+    {
+     "id": "i1",
+     "from": [
+      6.3116,
+      3.3722
+     ],
+     "to": [
+      6.3125,
+      5.21
+     ],
+     "px_from": [
+      591,
+      730
+     ],
+     "px_to": [
+      591,
+      901
+     ],
+     "kind": "interior",
+     "thickness": 0.14,
+     "thickness_px": 0.16,
+     "thickness_px_n": 13,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "zalivka"
+    },
+    {
+     "id": "i2",
+     "from": [
+      6.3125,
+      5.21
+     ],
+     "to": [
+      6.2907,
+      6.51
+     ],
+     "px_from": [
+      591,
+      901
+     ],
+     "px_to": [
+      591,
+      1017
+     ],
+     "kind": "interior",
+     "thickness": 0.14,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i3",
+     "from": [
+      6.2907,
+      6.51
+     ],
+     "to": [
+      6.2791,
+      9.7461
+     ],
+     "px_from": [
+      591,
+      1017
+     ],
+     "px_to": [
+      593,
+      1314
+     ],
+     "kind": "interior",
+     "thickness": 0.14,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i4",
+     "from": [
+      6.3125,
+      5.21
+     ],
+     "to": [
+      7.845,
+      5.21
+     ],
+     "px_from": [
+      591,
+      901
+     ],
+     "px_to": [
+      742,
+      901
+     ],
+     "kind": "interior",
+     "thickness": 0.14,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i5",
+     "from": [
+      7.845,
+      2.4848
+     ],
+     "to": [
+      7.845,
+      5.21
+     ],
+     "px_from": [
+      742,
+      652
+     ],
+     "px_to": [
+      742,
+      901
+     ],
+     "kind": "interior",
+     "thickness": 0.15,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i6",
+     "from": [
+      7.845,
+      5.21
+     ],
+     "to": [
+      7.845,
+      7.665
+     ],
+     "px_from": [
+      742,
+      901
+     ],
+     "px_to": [
+      742,
+      1120
+     ],
+     "kind": "interior",
+     "thickness": 0.15,
+     "thickness_px": 0.17,
+     "thickness_px_n": 21,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "zalivka"
+    },
+    {
+     "id": "i7",
+     "from": [
+      7.845,
+      7.665
+     ],
+     "to": [
+      11.0041,
+      7.665
+     ],
+     "px_from": [
+      742,
+      1120
+     ],
+     "px_to": [
+      1037,
+      1120
+     ],
+     "kind": "interior",
+     "thickness": 0.15,
+     "thickness_px": 0.16,
+     "thickness_px_n": 21,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "zalivka"
+    },
+    {
+     "id": "i8",
+     "from": [
+      11.1016,
+      2.5484
+     ],
+     "to": [
+      11.0517,
+      6.9959
+     ],
+     "px_from": [
+      1038,
+      654
+     ],
+     "px_to": [
+      1037,
+      1062
+     ],
+     "kind": "interior",
+     "thickness": 0.15,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i9",
+     "from": [
+      11.0517,
+      6.9959
+     ],
+     "to": [
+      11.0041,
+      7.665
+     ],
+     "px_from": [
+      1037,
+      1062
+     ],
+     "px_to": [
+      1037,
+      1120
+     ],
+     "kind": "interior",
+     "thickness": 0.15,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i10",
+     "from": [
+      11.0517,
+      6.9959
+     ],
+     "to": [
+      12.606,
+      6.9993
+     ],
+     "px_from": [
+      1037,
+      1062
+     ],
+     "px_to": [
+      1170,
+      1062
+     ],
+     "kind": "interior",
+     "thickness": 0.14,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i11",
+     "from": [
+      12.606,
+      6.9993
+     ],
+     "to": [
+      15.1491,
+      6.9984
+     ],
+     "px_from": [
+      1170,
+      1062
+     ],
+     "px_to": [
+      1425,
+      1062
+     ],
+     "kind": "interior",
+     "thickness": 0.14,
+     "thickness_px": 0.16,
+     "thickness_px_n": 24,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "zalivka"
+    },
+    {
+     "id": "i12",
+     "from": [
+      12.606,
+      6.9993
+     ],
+     "to": [
+      12.606,
+      9.8117
+     ],
+     "px_from": [
+      1170,
+      1062
+     ],
+     "px_to": [
+      1170,
+      1316
+     ],
+     "kind": "interior",
+     "thickness": 0.14,
+     "thickness_px_n": 0,
+     "thickness_px_ok": false
+    },
+    {
+     "id": "i13",
+     "from": [
+      2.54,
+      6.51
+     ],
+     "to": [
+      6.2907,
+      6.51
+     ],
+     "px_from": [
+      255,
+      1017
+     ],
+     "px_to": [
+      591,
+      1017
+     ],
+     "kind": "interior",
+     "thickness": 0.14,
+     "thickness_px": 0.17,
+     "thickness_px_n": 40,
+     "thickness_px_ok": true,
+     "thickness_px_vid": "zalivka"
+    }
+   ],
+   "openings": [
+    {
+     "id": "d_entrance",
+     "wall": "w11",
+     "type": "door",
+     "offset": 0.186,
+     "width": 0.9,
+     "swing": {
+      "side": -1,
+      "src": "vhod"
+     }
+    },
+    {
+     "id": "win_r5",
+     "wall": "w18",
+     "type": "window",
+     "offset": 0.855,
+     "width": 1.5
+    },
+    {
+     "id": "win_r4",
+     "wall": "w2",
+     "type": "window",
+     "offset": 1.25,
+     "width": 0.34
+    },
+    {
+     "id": "win_r2",
+     "wall": "w3",
+     "type": "window",
+     "offset": 0.035,
+     "width": 1.86
+    },
+    {
+     "id": "d_balc_top",
+     "wall": "w4",
+     "type": "door",
+     "offset": 1.035,
+     "width": 0.7
+    },
+    {
+     "id": "win_kit",
+     "wall": "w4",
+     "type": "window",
+     "offset": 1.815,
+     "width": 1.2
+    },
+    {
+     "id": "win_r3",
+     "wall": "w15",
+     "type": "window",
+     "offset": 0.435,
+     "width": 1.35
+    },
+    {
+     "id": "d_balc_left",
+     "wall": "w15",
+     "type": "door",
+     "offset": 1.79,
+     "width": 0.7
+    },
+    {
+     "id": "d_r5",
+     "wall": "i2",
+     "type": "door",
+     "offset": 0.19,
+     "width": 0.8,
+     "swing": {
+      "side": -1,
+      "src": "koridor"
+     }
+    },
+    {
+     "id": "d_r3",
+     "wall": "i3",
+     "type": "door",
+     "offset": 1.85,
+     "width": 0.8,
+     "swing": {
+      "side": -1,
+      "src": "koridor"
+     }
+    },
+    {
+     "id": "d_r4",
+     "wall": "i4",
+     "type": "door",
+     "offset": 0.44,
+     "width": 0.8,
+     "swing": {
+      "side": 1,
+      "src": "koridor"
+     }
+    },
+    {
+     "id": "d_r2",
+     "wall": "i7",
+     "type": "door",
+     "offset": 1.125,
+     "width": 0.8,
+     "swing": {
+      "side": 1,
+      "src": "koridor"
+     }
+    },
+    {
+     "id": "d_kit",
+     "wall": "i10",
+     "type": "door",
+     "offset": 0.495,
+     "width": 0.8,
+     "swing": {
+      "side": 1,
+      "src": "koridor"
+     }
+    },
+    {
+     "id": "d_bath",
+     "wall": "i12",
+     "type": "door",
+     "offset": 1.23,
+     "width": 0.7,
+     "swing": {
+      "side": 1,
+      "src": "koridor"
+     }
+    }
+   ],
+   "rooms": [
+    {
+     "id": "r5",
+     "name": "Комната 1",
+     "polygon": [
+      [
+       2.54,
+       3.3734
+      ],
+      [
+       5.9934,
+       3.3738
+      ],
+      [
+       6.3116,
+       3.3722
+      ],
+      [
+       6.3125,
+       5.21
+      ],
+      [
+       6.2907,
+       6.51
+      ],
+      [
+       2.54,
+       6.51
+      ],
+      [
+       2.54,
+       5.2465
+      ]
+     ]
+    },
+    {
+     "id": "r3",
+     "name": "Комната 2",
+     "polygon": [
+      [
+       2.54,
+       6.51
+      ],
+      [
+       6.2907,
+       6.51
+      ],
+      [
+       6.2791,
+       9.7461
+      ],
+      [
+       2.7366,
+       9.7316
+      ]
+     ]
+    },
+    {
+     "id": "r4",
+     "name": "Комната 3",
+     "polygon": [
+      [
+       5.9934,
+       2.42
+      ],
+      [
+       6.0317,
+       2.4151
+      ],
+      [
+       7.845,
+       2.4848
+      ],
+      [
+       7.845,
+       5.21
+      ],
+      [
+       6.3125,
+       5.21
+      ],
+      [
+       6.3116,
+       3.3722
+      ],
+      [
+       5.9934,
+       3.3738
+      ]
+     ]
+    },
+    {
+     "id": "r2",
+     "name": "Комната 4",
+     "polygon": [
+      [
+       7.845,
+       2.4848
+      ],
+      [
+       11.1016,
+       2.5484
+      ],
+      [
+       11.0517,
+       6.9959
+      ],
+      [
+       11.0041,
+       7.665
+      ],
+      [
+       7.845,
+       7.665
+      ],
+      [
+       7.845,
+       5.21
+      ]
+     ]
+    },
+    {
+     "id": "r_kit",
+     "name": "Кухня",
+     "polygon": [
+      [
+       11.1016,
+       2.5484
+      ],
+      [
+       14.7541,
+       2.42
+      ],
+      [
+       15.44,
+       2.6459
+      ],
+      [
+       15.1491,
+       6.9984
+      ],
+      [
+       12.8078,
+       7.0023
+      ],
+      [
+       11.0517,
+       6.9959
+      ]
+     ],
+     "floor": "tile"
+    },
+    {
+     "id": "r_bath",
+     "name": "Санузел",
+     "polygon": [
+      [
+       12.606,
+       6.9993
+      ],
+      [
+       15.1491,
+       6.9984
+      ],
+      [
+       15.1462,
+       9.8616
+      ],
+      [
+       12.606,
+       9.8117
+      ]
+     ],
+     "floor": "tile"
+    },
+    {
+     "id": "r_hall",
+     "name": "Прихожая",
+     "polygon": [
+      [
+       6.3125,
+       5.21
+      ],
+      [
+       7.845,
+       5.21
+      ],
+      [
+       7.845,
+       7.665
+      ],
+      [
+       11.0041,
+       7.665
+      ],
+      [
+       11.0517,
+       6.9959
+      ],
+      [
+       12.606,
+       6.9993
+      ],
+      [
+       12.606,
+       9.8117
+      ],
+      [
+       6.2791,
+       9.7461
+      ],
+      [
+       6.2907,
+       6.51
+      ]
+     ]
+    },
+    {
+     "id": "r_balc_top",
+     "name": "Балкон 1",
+     "polygon": [
+      [
+       6.0317,
+       2.4151
+      ],
+      [
+       7.3077,
+       1.3873
+      ],
+      [
+       8.9643,
+       0.803
+      ],
+      [
+       10.6209,
+       0.4087
+      ],
+      [
+       12.8275,
+       0.1243
+      ],
+      [
+       14.7541,
+       0.0
+      ],
+      [
+       14.7541,
+       2.42
+      ],
+      [
+       11.1016,
+       2.5484
+      ],
+      [
+       7.845,
+       2.4848
+      ]
+     ]
+    },
+    {
+     "id": "r_balc_left",
+     "name": "Балкон 2",
+     "polygon": [
+      [
+       2.54,
+       5.2465
+      ],
+      [
+       2.54,
+       6.51
+      ],
+      [
+       2.7366,
+       9.7316
+      ],
+      [
+       0.1638,
+       9.7638
+      ],
+      [
+       0.2811,
+       8.9611
+      ],
+      [
+       0.6383,
+       8.0833
+      ],
+      [
+       1.2255,
+       6.9755
+      ],
+      [
+       1.8128,
+       6.0478
+      ]
+     ]
+    }
+   ],
+   "furniture": [
+    {
+     "id": "f_stove",
+     "type": "stove",
+     "center": [
+      14.702,
+      3.7204
+     ],
+     "size": [
+      0.6,
+      0.6
+     ]
+    },
+    {
+     "id": "f_toilet",
+     "type": "toilet",
+     "center": [
+      14.5139,
+      7.5399
+     ],
+     "size": [
+      0.4,
+      0.6
+     ],
+     "rotation": 90
+    },
+    {
+     "id": "f_bath",
+     "type": "bathtub",
+     "center": [
+      14.4291,
+      8.8914
+     ],
+     "size": [
+      0.75,
+      1.6
+     ]
+    }
+   ]
+  }
+ ],
+ "tolshchina_lista": {
+  "interior": 0.16,
+  "n_int": 5
+ }
+}
