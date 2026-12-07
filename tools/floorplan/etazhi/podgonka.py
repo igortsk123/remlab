@@ -63,6 +63,14 @@ def _vf():
     return _VF
 
 
+def _blednyj():
+    """`etazhi/blednyj_list.py` (T-20261207-06) — лениво."""
+    if str(HERE) not in sys.path:
+        sys.path.append(str(HERE))
+    import blednyj_list
+    return blednyj_list
+
+
 def rules() -> dict:
     return TS.rules()['privyazka']['vyrozhd']
 
@@ -183,6 +191,8 @@ def chernila(sheet, sheet_px, akkuratno: bool = False):
         import cv2
         vf = _vf()
         g = vf.load_gray(str(sheet))
+        BL = _blednyj()                                                     # бледный лист — те же чернила, что у подгонки и наложения (T-20261207-06); иначе тот же g
+        g = BL.iz_serogo(g, sila=BL.sila_istochnika(sheet))[0]
         W, H = int(round(sheet_px[0])), int(round(sheet_px[1]))
         if g.shape != (H, W):
             if abs(g.shape[1] / g.shape[0] - W / H) > 0.03 * (W / H):          # другая пропорция — это не тот же лист: признак не считаем
@@ -190,7 +200,7 @@ def chernila(sheet, sheet_px, akkuratno: bool = False):
             g = cv2.resize(g, (W, H), interpolation=cv2.INTER_AREA)
         import numpy as np
         V = rules()
-        if akkuratno:                                                       # маска для листов под подозрением: без тёмного края фото, с растяжением яркости, без пятен у края
+        if akkuratno:                                                      # маска для листов под подозрением: без тёмного края фото, с растяжением яркости, без пятен у края
             g = _kontrast(_bez_temnogo_kraya(g, V), V)
             ink = _bez_pyaten_u_kraya(vf.ink_mask(g), V)
         else:

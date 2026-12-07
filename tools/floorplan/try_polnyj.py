@@ -156,8 +156,14 @@ def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = N
     if mesto:                                                 # сбой или «не проверено» по найденному положению — отказ: остаются проверки первого прохода
         ov = kolonka_po_mestu(snap, wd, *mesto)
     else:
+        sheet_n, bled = list_dlya_privyazki(sheet, wd)        # бледный лист — подгонка и наложение по копии с контрастом (T-20261207-06); слова на листе и сторож — по исходному
         try:
-            ov = OV.column(OV.measure(wd + '/plan-clean.json', sheet, wd + '/overlay'))
+            if sheet_n != sheet:
+                ov = nalozhenie_blednogo(OV, snap, wd, sheet, sheet_n, bled)
+            else:
+                ov = OV.column(OV.measure(wd + '/plan-clean.json', sheet, wd + '/overlay'))
+                if bled is not None:                           # правило сбойнуло — лист шёл как был, причина видна
+                    ov = dict(ov, blednyj_list=bled)
         except Exception as e:  # noqa: BLE001 — как прогонщик: сбой наложения → «не проверено» с причиной
             ov = {'overlay_status': 'не проверено', 'причина': 'сбой: %s: %s' % (type(e).__name__, str(e)[:100])}
     json.dump(ov, open(wd + '/overlay.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1, default=str)
@@ -204,6 +210,70 @@ def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = N
 
 
 OV_STOROZHA = 'ov-storozh.json'
+BLEDNYJ_RULES = HERE / 'etazhi' / 'rules' / 'blednyj_list.json'
+
+
+def list_dlya_privyazki(sheet: str, wd: str) -> tuple:
+    """→ (лист для подгонки, мета | None). Выключатель `etazhi/rules/blednyj_list.json#vkl` ВЫКЛ (или файла нет) — тот же путь, ничего не запускается.
+    ВКЛ — `etazhi/blednyj_list.py` ОТДЕЛЬНЫМ процессом (в этом процессе модули репозитория грузить нельзя — `outside_modules`): у бледного листа копия `<wd>/list-kontrast.png`.
+    Сбой запуска — лист как был, причина в мете."""
+    try:
+        if load(str(BLEDNYJ_RULES)).get('vkl') is not True:
+            return sheet, None
+    except (OSError, ValueError, AttributeError):
+        return sheet, None
+    try:
+        r = subprocess.run([sys.executable, '-B', '-I', str(HERE / 'etazhi' / 'blednyj_list.py'), sheet, wd + '/list-kontrast.png'], capture_output=True, text=True, timeout=300)
+        o = json.loads(r.stdout.strip().splitlines()[-1])
+        return o['put'], o['meta']
+    except (OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as e:
+        return sheet, {'sboj': '%s: %s' % (type(e).__name__, str(e)[:120])}
+
+
+RANG_STATUSA = {'легло': 2, 'частично': 1, 'не легло': 0}
+
+
+def klyuch_nalozheniya(kol: dict) -> tuple:
+    """Чем лучше колонка наложения: статус (план, стянутый в точку, — ниже «не легло»; «не проверено» — ниже всех), затем «на линии» + «покрыто».
+    Сравнивать только колонки, мерянные ПО ОДНОМУ листу."""
+    rang = -1 if kol.get('привязка_вырождена') else RANG_STATUSA.get(kol.get('overlay_status'), -2)
+    return rang, float(kol.get('на_линии') or 0.0) + float(kol.get('покрыто') or 0.0)
+
+
+def mera_po_privyazke(snap: str, plan: str, sheet: str, out: str, fit: str) -> dict | None:
+    """`overlay_po_poisku.py` без подгонки: замер привязки `fit` (у бледного листа — по копии с контрастом, он делает её сам). Не посчиталось — None."""
+    try:
+        r = subprocess.run([sys.executable, '-B', '-I', str(HERE / 'overlay_po_poisku.py'), '--snap', snap, '--plan', plan, '--sheet', sheet, '--out', out, '--fit', fit],
+                           capture_output=True, text=True, timeout=900)
+        return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else None
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+
+
+def nalozhenie_blednogo(OV, snap: str, wd: str, sheet: str, kopiya: str, meta: dict) -> dict:
+    """Бледный лист (T-20261207-06): две привязки — по копии с контрастом и по исходному листу — меряются ОДНОЙ меркой (по копии); берётся лучшая (`klyuch_nalozheniya`).
+    Зачем две: по копии подгонка видит бледные линии, но может видеть и лишнее (штамп внизу листа) и встать не туда там, где по исходному вставала верно.
+    Итог — в `<wd>/overlay` (fit.json — всегда от настоящей подгонки, `found: fit`), колонка с `blednyj_list`."""
+    plan = wd + '/plan-clean.json'
+    po_kopii = OV.column(OV.measure(plan, kopiya, wd + '/overlay'))
+    ish = wd + '/overlay-ishodnyj'
+    vybor, kol = 'по копии', po_kopii
+    try:
+        OV.measure(plan, sheet, ish)
+        fit_ish = load(ish + '/fit.json')
+    except Exception:  # noqa: BLE001 — по исходному подгонка не вышла: остаётся копия
+        fit_ish = {}
+    if fit_ish.get('shift_px') and fit_ish.get('scale_px_per_unit_cm'):
+        mera = wd + '/overlay-ishodnyj-mera'
+        po_ish = mera_po_privyazke(snap, plan, sheet, mera, ish + '/fit.json')
+        if po_ish is not None and klyuch_nalozheniya(po_ish) > klyuch_nalozheniya(po_kopii):
+            vybor, kol = 'по исходному листу', po_ish
+            os.makedirs(wd + '/overlay', exist_ok=True)
+            for n in ('walls.csv', 'ink.json', 'overlay.png'):
+                if os.path.exists(mera + '/' + n):
+                    shutil.copyfile(mera + '/' + n, wd + '/overlay/' + n)
+            shutil.copyfile(ish + '/fit.json', wd + '/overlay/fit.json')
+    return dict(kol, blednyj_list=dict(meta or {}, privyazka=vybor))
 
 
 def zamer_pervogo(plan_path: str) -> dict:

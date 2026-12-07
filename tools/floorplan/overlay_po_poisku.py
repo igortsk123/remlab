@@ -55,9 +55,20 @@ def kolonka(snap: str, plan: str, sheet: str, out: str, fit: dict, mestnyj: bool
         return r.returncode, r.stderr[-300:]
     OV._run_fit = run_fit                                              # измерение то же (`_measure_once` + `_zone`), подгонку заменяет заданная привязка
     cfg = OV.load_cfg()
-    m = OV._measure_once(plan, sheet, out, cfg)
+    sheet_n, bled = (sheet, None) if mestnyj else _list_dlya_privyazki(sheet, out)
+    m = OV._measure_once(plan, sheet_n, out, cfg)
     m['вход'] = 'как есть'
-    return OV.column(m, cfg)
+    kol = OV.column(m, cfg)
+    return kol if bled is None else dict(kol, blednyj_list=bled)
+
+
+def _list_dlya_privyazki(sheet: str, out: str) -> tuple:
+    """Бледный лист → замер по копии с поднятым контрастом в `<out>` (`etazhi/blednyj_list.py`, T-20261207-06); выключатель ВЫКЛ или лист не бледный → (тот же путь, None)."""
+    d = str(Path(__file__).resolve().parent / 'etazhi')
+    if d not in sys.path:
+        sys.path.append(d)                                              # в КОНЕЦ: модули снимка не затеняются
+    import blednyj_list
+    return blednyj_list.podgotovit(sheet, os.path.join(out, 'list-kontrast.png'))
 
 
 def main(argv=None) -> int:

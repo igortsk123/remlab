@@ -1670,6 +1670,8 @@ def _list_po_poisku(plan, g, fit, fit2, Rv, rab):
     g2, kt, funH = list_po_fit2(g, fit2, Rv)
     sheet2 = str(Path(rab) / 'list-poisk.png')
     _cv2().imwrite(sheet2, g2)
+    import blednyj_list                                             # бледный или нет — решает исходный лист, не перерисованный (T-20261207-06); выключено — ничего не пишет
+    blednyj_list.otmetit_proizvodnyj(sheet2, g)
     d2 = dolya_na_chernilah(plan, g2, fit)
     fit_g2 = dict(fit, inliers_share_le_3px=round(d2, 4)) if d2 is not None else fit
     fit2['inliers_share_le_3px'] = fit_g2.get('inliers_share_le_3px')
