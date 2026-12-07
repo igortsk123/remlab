@@ -2991,7 +2991,7 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         t_pt = time.time()
         plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt, zapret=zapret)
         log('подтяжка стен: замер и подтяжка %.1f с (потоков на полосы: %s)' % (time.time() - t_pt, R.get('polosa_potokov') or 1))
-        plan2, pryamo1 = _pryamo_posle_shaga(plan, plan2, fit_pt, zam)          # прямая Claude остаётся прямой и после шага 1 (ВЫКЛ — тот же план)
+        plan2, pryamo1 = _pryamo_posle_shaga(plan, plan2, fit_pt, zam, pl_switch)          # прямая Claude остаётся прямой и после шага 1 (ВЫКЛ — тот же план)
         if pryamo1 is not None:
             zh['pryamo_shag1'] = pryamo1
         plan_shag1 = plan2                                  # после шага 1, до пластилина — первая цель отката починки стыков
@@ -3018,7 +3018,7 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         zash = None
         if R.get('podtyazhka_zashchita_pervogo') is True and plan2 is not plan:     # T-20261206-07: защита подтяжки первого чтения по стенам мерой сайта (ВЫКЛ — ничего не читает и не пишет)
             plan2, zash = _zashchita_pervogo(ctx, pc, fp, plan, plan2, g_pt, fit_pt, sheet_pt, poisk)
-        plan2, styki = _styki_ne_rvem(plan, plan2, fit_pt, zam, plan_shag1)        # последний шаг геометрии: после пластилина и защиты, до замера (ВЫКЛ — тот же план)
+        plan2, styki = _styki_ne_rvem(plan, plan2, fit_pt, zam, plan_shag1, pl_switch)        # последний шаг геометрии: после пластилина и защиты, до замера (ВЫКЛ — тот же план)
         if styki:
             zh['styki'] = styki
         fpf = _fit_poisk(fp)                               # одно место пути — `plan_ruki.fit_poisk` (его же читает защита подтяжки нового плана)
@@ -3155,14 +3155,14 @@ def _kraj_balkona(out: Path, pc: Path, sheet2: Path, fit: dict) -> list | None:
         return None
 
 
-def _pryamo_posle_shaga(plan_claude: dict, plan2: dict, fit: dict, bez) -> tuple:
+def _pryamo_posle_shaga(plan_claude: dict, plan2: dict, fit: dict, bez, pl_switch: Path | None = None) -> tuple:
     """T-20261207-04 (а): после шага 1 стены с поворотом/изломом против Claude — назад, стыки восстановить (`etazhi/styki.py:derzhat`); выключатель тот же, что у
     пластилина — `vkl_pl_pryamoe_ostaetsya`. → (план, журнал или None — выключено/нечего/не вышло)."""
     try:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))
         import plastilin as PL
-        R = PL.load_rules()
+        R = PL.load_rules(pl_switch)
         if R.get('vkl_pl_pryamoe_ostaetsya') is not True or plan2 is plan_claude:
             return plan2, None
         import styki as ST
@@ -3174,13 +3174,13 @@ def _pryamo_posle_shaga(plan_claude: dict, plan2: dict, fit: dict, bez) -> tuple
         return plan2, None
 
 
-def _styki_ne_rvem(plan_claude: dict, plan2: dict, fit: dict, bez, plan_shag1: dict | None = None) -> tuple:
+def _styki_ne_rvem(plan_claude: dict, plan2: dict, fit: dict, bez, plan_shag1: dict | None = None, pl_switch: Path | None = None) -> tuple:
     """T-20261207-04 (г): стыки Claude, разошедшиеся после подгонки, восстановить пересечением прямых (`etazhi/styki.py`). → (план, журнал или None — выключено/не вышло)."""
     try:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))
         import plastilin as PL
-        R = PL.load_rules()
+        R = PL.load_rules(pl_switch)
         if R.get('vkl_styki_ne_rvem') is not True or plan2 is plan_claude:
             return plan2, None
         import styki as ST
