@@ -320,9 +320,22 @@ def oblast(plan, fit, sheet_wh, status, r: dict) -> tuple[tuple, str, str]:
 METKI_TOCHEK = ('"px_from"', '"image_px"', 'and the pixels from the lines you see', '"sheet_view"', 'On any sheet that is not "flat"')
 
 
+# совет 276: слова только для первого прохода (П1 3D-вид против фото под углом, П2 размер между гранями, П4 повёрнутый лист) — второму проходу прежние
+SLOVA_PERVOGO = (
+    ('- Treat a staircase as communal unless the apartment is duplex. In a 3D view where walls are drawn with height, trace walls (and their pixel points) where they meet the floor; this is not the same as a photo taken at an angle ("sheet_view").',
+     '- Treat a staircase as communal unless the apartment is duplex. In perspective views, trace walls at their contact with the floor.'),
+    ('- Apply a dimension alongside a wall to that wall; stop at the bend when the dimension covers only the segment before it. A printed room dimension is usually the clear length between wall faces (on construction drawings with grid axes it may run between axes): your centreline coordinates are longer than a clear dimension by half a wall thickness at each end.',
+     '- Apply a dimension alongside a wall to that wall; stop at the bend when the dimension covers only the segment before it.'),
+    ('to distinguish camera distortion from actual diagonals. Preserve the orientation of the drawing (no mirroring, no quarter turns) and its evidenced angles; on a sheet turned by a few degrees, run the main walls along x and y in metres.',
+     'to distinguish camera distortion from actual diagonals. Preserve the orientation of the drawing and its evidenced angles.'),
+)
+
+
 def bez_tochek(tekst: str) -> str:
     """Задание чтения без строк «точек стен» и «вид листа» (T-20261207-16, советы 274/275b): второй проход и так весь в пикселях СВОЕЙ картинки (`dopiska.md`), а {W} x {H} первого прохода —
     про другую картинку."""
+    for novoe, prezhnee in SLOVA_PERVOGO:
+        tekst = tekst.replace(novoe, prezhnee)
     tekst = re.sub(r', "px_from": \[[^\]]*\], "px_to": \[[^\]]*\]', '', tekst)
     tekst = tekst.replace(' "sheet_view": "flat",', '')
     return ''.join(s for s in tekst.splitlines(keepends=True) if not any(m in s for m in METKI_TOCHEK))

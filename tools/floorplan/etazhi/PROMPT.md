@@ -6,7 +6,7 @@ What the apartment is
 - The image may be small, or enlarged from a small original: soft edges and blur are expected and are not extra lines.
 
 On poor photographs
-- First establish what connects to what: trace the boundary, wall junctions, occupied floor regions and openings before measuring details. On an oblique photo, use legible dimensions and consistent wall directions to distinguish camera distortion from actual diagonals. Preserve the orientation of the drawing and its evidenced angles.
+- First establish what connects to what: trace the boundary, wall junctions, occupied floor regions and openings before measuring details. On an oblique photo, use legible dimensions and consistent wall directions to distinguish camera distortion from actual diagonals. Preserve the orientation of the drawing (no mirroring, no quarter turns) and its evidenced angles; on a sheet turned by a few degrees, run the main walls along x and y in metres.
 - Separate presence from measurement. If the feature is visible but an edge is blurred, keep the feature and estimate the edge from the nearest legible frame, jamb or wall face. If even its presence is ambiguous, record its location and the competing readings in meta.notes. Do not infer openings from symmetry alone.
 
 Scale and frame
@@ -52,6 +52,7 @@ Format
   "version": 1,
   "name": "<short name of the layout>",
   "units": "m", "sheet_view": "flat",
+  "image_px": [{W}, {H}],
   "meta": {"source": "image", "scale_note": "<how you got the scale, how sure you are>", "notes": "<what you could not read, left out or guessed>"},
   "levels": [ {
     "id": "L0",
@@ -85,7 +86,7 @@ Additional rules
 - Take the metres from the printed dimensions and areas, and the pixels from the lines you see. Do not compute one from the other and do not adjust either to make them agree; if they disagree, keep both and say so in meta.notes.
 - Add a top-level "image_px": [{W}, {H}] (the size you were given).
 - First judge how this picture shows the sheet and set a top-level "sheet_view": "flat" (a scan or a straight-on picture: drawn walls run straight, the main wall directions are horizontal and vertical in the picture), "rotated" (the whole drawing is turned by a few degrees), "perspective" (a photo taken at an angle: parallel walls converge, right angles look skewed), or "bent" (a curved page: long straight walls look curved). If unsure, do not say "flat".
-- On any sheet that is not "flat", trace the apartment as the architect drew it, not as the camera shows it: walls that are parallel on the drawing stay parallel, right angles stay right angles, a straight wall stays straight, and every length in metres comes from the printed dimensions and areas. Never shorten, lengthen, bend or turn a wall in metres to fit the distortion of the picture.
+- On any sheet that is not "flat", trace the apartment as the architect drew it, not as the camera shows it: walls that are parallel on the drawing stay parallel, right angles stay right angles, a straight wall stays straight, and every length in metres comes from the printed dimensions and areas. Never shorten, lengthen, bend or turn a wall in metres to fit the distortion of the picture. A wall that is really slanted on the drawing stays slanted; only the camera's distortion is removed.
 - The pixel points "px_from" and "px_to" always show where the wall's ends are drawn on THIS picture, distortion included. Do not correct them for the angle, the rotation or the bend, and do not make them agree with the metres.
 - If you set "sheet_view" to anything but "flat", say in meta.notes in a few words what you saw (for example: "photo from below, top wall shorter", "page bent near the left edge").
 
@@ -132,14 +133,14 @@ Labels
 
 Scale
 - Establish scale from printed dimensions, then printed room areas, then the apartment total area; use an interior door of 0.8 m only as the last resort.
-- Apply a dimension alongside a wall to that wall; stop at the bend when the dimension covers only the segment before it.
+- Apply a dimension alongside a wall to that wall; stop at the bend when the dimension covers only the segment before it. A printed room dimension is usually the clear length between wall faces (on construction drawings with grid axes it may run between axes): your centreline coordinates are longer than a clear dimension by half a wall thickness at each end.
 - Check the scope of an apartment total: modern statutory totals exclude balconies and loggias, while older BTI totals may include their reduced areas.
 
 Typical layout
 - Expect the largest room usually to be the living room, often combined with the kitchen. Keep them as one room when no wall separates them, even if their functions have separate labels.
 - Identify the entrance hall as a separate room when a partial partition sets it off; extend its boundary to the partition tip. Look for an inner corridor in apartments with three or more rooms.
 - Accept an apartment consisting of one room and a bathroom/WC.
-- Treat a staircase as communal unless the apartment is duplex. In perspective views, trace walls at their contact with the floor.
+- Treat a staircase as communal unless the apartment is duplex. In a 3D view where walls are drawn with height, trace walls (and their pixel points) where they meet the floor; this is not the same as a photo taken at an angle ("sheet_view").
 
 Drafting conventions
 - Exclude columns, shafts and ventilation ducts from rooms. Treat a small closed service contour without a door as a shaft; do not require an entrance.

@@ -79,6 +79,9 @@ def test_v_zadanii_stroki_tochek_i_obrazec():
 
 
 def test_vid_lista_v_zadanii_i_obrazce():
+    # строки 275b п.4 дословно, кроме конца второй: дописана фраза про настоящую косую стену (совет 276 П3)
+    assert "%s A wall that is really slanted on the drawing stays slanted" % 'distortion of the picture.' in PROMPT
+    assert '\n  "image_px": [{W}, {H}],\n' in PROMPT                                     # образец ответа (совет 276 П5)
     obshchie = PROMPT.split('\nAdditional rules\n')[1].split('\nRussian floor plan conventions (mandatory)\n')[0]
     for nachalo in ('- First judge how this picture shows the sheet and set a top-level "sheet_view": "flat"', '- On any sheet that is not "flat", trace',
                     '- The pixel points "px_from" and "px_to" always show', '- If you set "sheet_view" to anything but "flat"'):
@@ -111,7 +114,9 @@ def test_vtoroj_prohod_bez_strok_tochek(tmp_path):
     import try_vtoroj_prohod as V
     bez = V.bez_tochek(PROMPT)
     assert 'px_from' not in bez and 'image_px' not in bez and '{W}' not in bez and 'pixels from the lines you see' not in bez
-    assert len(PROMPT.split('\n')) - len(bez.split('\n')) == 7 and 'sheet_view' not in bez        # 3 строки точек + 4 строки вида листа
+    assert len(PROMPT.split('\n')) - len(bez.split('\n')) == 8 and 'sheet_view' not in bez        # 3 строки точек + 4 строки вида листа + строка image_px образца
+    for novoe, prezhnee in V.SLOVA_PERVOGO:                                           # совет 276: в задании первого прохода — новые слова, второму — прежние
+        assert PROMPT.count(novoe) == 1 and novoe not in bez and bez.count(prezhnee) == 1, novoe[:60]
     assert '{"id": "w1", "from": [0, 0], "to": [4, 0], "kind": "exterior", "thickness": 0.3},' in bez
     rules = json.loads((REPO / 'tools' / 'scout' / 'rules' / 'try-vtoroj-prohod.json').read_text(encoding='utf-8'))['vtoroj_prohod']
     sheet = tmp_path / 'sheet.png'

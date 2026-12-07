@@ -41,14 +41,14 @@ Labels
 
 Scale
 - Establish scale from printed dimensions, then printed room areas, then the apartment total area; use an interior door of 0.8 m only as the last resort.
-- Apply a dimension alongside a wall to that wall; stop at the bend when the dimension covers only the segment before it.
+- Apply a dimension alongside a wall to that wall; stop at the bend when the dimension covers only the segment before it. A printed room dimension is usually the clear length between wall faces (on construction drawings with grid axes it may run between axes): your centreline coordinates are longer than a clear dimension by half a wall thickness at each end.
 - Check the scope of an apartment total: modern statutory totals exclude balconies and loggias, while older BTI totals may include their reduced areas.
 
 Typical layout
 - Expect the largest room usually to be the living room, often combined with the kitchen. Keep them as one room when no wall separates them, even if their functions have separate labels.
 - Identify the entrance hall as a separate room when a partial partition sets it off; extend its boundary to the partition tip. Look for an inner corridor in apartments with three or more rooms.
 - Accept an apartment consisting of one room and a bathroom/WC.
-- Treat a staircase as communal unless the apartment is duplex. In perspective views, trace walls at their contact with the floor.
+- Treat a staircase as communal unless the apartment is duplex. In a 3D view where walls are drawn with height, trace walls (and their pixel points) where they meet the floor; this is not the same as a photo taken at an angle ("sheet_view").
 
 Drafting conventions
 - Exclude columns, shafts and ventilation ducts from rooms. Treat a small closed service contour without a door as a shaft; do not require an entrance.

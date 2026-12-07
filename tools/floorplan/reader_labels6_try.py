@@ -113,7 +113,7 @@ KONCY_RAZMEROV = (
     " ANSWER FORMAT ADDITION, ENDS OF EVERY DIMENSION: every entry of \"dims\" also has \"p1\": [x, y]|null and \"p2\": [x, y]|null, on the same "
     "0-1000 grid. For each number find the straight segment on the drawing that this number measures and give its two end points p1 and p2. The ends "
     "are where the measured length starts and stops on the drawing: normally the inner faces of the two walls on both sides of the number, or the "
-    "ticks / arrows of a dimension line if there is one. A horizontal segment has the same y at both ends, a vertical one the same x. Walk over door "
+    "ticks / arrows of a dimension line if there is one. On a straight sheet a horizontal segment has the same y at both ends and a vertical one the same x; on a rotated sheet or a photo taken at an angle, give each end exactly where you see it and do not straighten the segment. An \"a x b\" pair gives two entries, each with its own segment. Walk over door "
     "openings and thin partitions only if the measured length really continues past them. Take the end points ONLY from the lines you see; never use "
     "the value of the number to decide how long the segment is. If you cannot see both ends, give null for p1 and p2.")
 
