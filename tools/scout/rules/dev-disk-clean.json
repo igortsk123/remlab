@@ -32,7 +32,7 @@
   {"id": "pg_stands", "kind": "docker_containers", "approved": true,
    "name_re": "^(t\\d+[a-z]?-pg|remlab-[\\w-]+-pg)$", "never": ["remlab-devdb"], "exited_days": 7,
    "_why": "остановленные контейнеры стендов БД задач (t31-pg, t37-pg, remlab-trial-pages-pg); база DEV remlab-devdb — никогда. Кандидат — остановлен exited_days суток. Удаление — docker rm без -v: том остаётся висячим и через min_age_days попадает в pg_volumes (два шага — есть время передумать)"},
-  {"id": "agreed_list", "kind": "spisok", "approved": false,
+  {"id": "agreed_list", "kind": "spisok", "approved": true, "_approved_by": "владелец TG 3967 (список) и TG 4047 (без ожидания Astra), 07.12",
    "list": "~/remlab-logs/T-20261207-03/ubrat-fayly.tsv",
    "sha256": "f80b9582235a44c6d8d4cd7a56424ad477152d25efcadde339516b8d4f97910c",
    "roots": ["~/scout-scenes/meshes-hunyuan/meshes/hunyuan21/v2"],
