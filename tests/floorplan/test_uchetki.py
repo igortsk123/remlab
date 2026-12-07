@@ -158,7 +158,7 @@ def test_repo_rules_file_is_valid_and_has_four_accounts():
     sp.loader.exec_module(fresh)
     assert (U.thresholds(r, {})[2], U.thresholds(r, {})[3]) == (fresh.FIVE_PAUSE, fresh.WEEK_STOP)
     assert all(a['limit'].endswith('limit-tekst') and a['claude'].endswith('/claude') for a in r['uchetki'])
-    assert [a['name'] for a in U.enabled(r)] == ['pakardev', 'algor', 'common', 'router']
+    assert [a['name'] for a in U.enabled(r)] == ['pakardev', 'common', 'router']               # algor не трогаем — слово владельца (T-20261207-21)
 
 
 def test_bad_rules_file_says_so(tmp_path):
