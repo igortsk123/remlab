@@ -4,7 +4,8 @@
 
 ПРАВИЛО БАЛКОНА (№6, TG 4037 «если за окнами есть тонкая стена тоньше стены с окнами это балкон»). От середины окна жилой комнаты наружу
 первая стена — тоньше стены с окном, стоит в 0,4–2,9 м, не под прямым углом, за ней комнат нет → пространство между ними — балкон: комната
-получает имя «Балкон» и `use: balcony`. Не трогаем: подписанную на листе «Лоджию», комнату с именем вида («Кухня», «Кладовая»), крупную или
+получает имя «Балкон» и `use: balcony`. Лоджия утоплена в дом, балкон выступает (TG 3962): есть толстая боковая стена →
+прежнюю «Лоджию» не переименовываем, а безымянное пространство называем «Лоджия». Не трогаем: подписанную на листе «Лоджию», комнату с именем вида («Кухня», «Кладовая»), крупную или
 широкую. Комнаты в этом месте нет — берём замкнутый стенами контур (если он есть). Новому балкону окна и дверь дают те же правила, что всегда
 (`okna_balkona`, `dver_balkona`).
 
@@ -99,6 +100,28 @@ def _glubina(poly, u) -> float:
     return max(vals) - min(vals)
 
 
+def _utoplen(lv, k, poly, u, R) -> bool:
+    """Вдоль боковой стороны контура (поперёк стены с окном, направление u) идёт толстая стена — пространство утоплено в дом."""
+    steny = [s for s in _steny(lv, k) if (s['t'] or 0) > R['tonkaya_max_m']]
+    for i, a in enumerate(poly):
+        b = poly[(i + 1) % len(poly)]
+        L = math.dist(a, b)
+        if L < R['bok_dlina_min_m']:
+            continue
+        e = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+        if _ugol_mezhdu(e, u) <= R['bok_ugol_min_deg']:
+            continue
+        for s in steny:
+            if _ugol_mezhdu(e, s['u']) > R['bok_perekos_max_deg']:
+                continue
+            if abs((s['a'][1] - a[1]) * e[0] - (s['a'][0] - a[0]) * e[1]) > s['t'] / 2 + R['bok_dopusk_m']:
+                continue
+            p, q = sorted((x[0] - a[0]) * e[0] + (x[1] - a[1]) * e[1] for x in (s['a'], s['b']))
+            if min(q, L) - max(p, 0.0) >= R['bok_dlina_min_m']:
+                return True
+    return False
+
+
 # ── балкон за тонкой стеной ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def mesta_za_oknami(lv, k, R) -> list:
@@ -160,7 +183,10 @@ def balkony(plan, notes, R, lodzhii=(), lodzhiya_na_liste=False) -> tuple:
     out = copy.deepcopy(plan)
     changed, novye = False, set()
     for li, lv in enumerate(out.get('levels') or []):
-        for m in mesta_za_oknami(lv, k, R):
+        mesta = mesta_za_oknami(lv, k, R)
+        utopleny = {m['komnata'].get('id') for m in mesta
+                    if m['komnata'] is not None and _utoplen(lv, k, okna_balkona._poly(m['komnata'], k), m['stena']['u'], R)}
+        for m in mesta:
             r = m['komnata']
             if r is None:
                 if _v_komnate(_komnaty(lv, k), m['tochka']) is not None:
@@ -173,12 +199,13 @@ def balkony(plan, notes, R, lodzhii=(), lodzhiya_na_liste=False) -> tuple:
                 n = 1
                 while f'r_balkon_kodom_{n}' in ids:
                     n += 1
-                r = {'id': f'r_balkon_kodom_{n}', 'name': 'Балкон', 'use': 'balcony', 'imya_ulicy': 'Балкон',
+                vid = 'Лоджия' if _utoplen(lv, k, poly, m['stena']['u'], R) else 'Балкон'
+                r = {'id': f'r_balkon_kodom_{n}', 'name': vid, 'use': 'balcony', 'imya_ulicy': vid,
                      'polygon': [[round(x / k, 4), round(y / k, 4)] for x, y in poly]}
                 lv.setdefault('rooms', []).append(r)
                 novye.add(r['id'])
                 changed = True
-                notes.append(f'балкон за тонкой стеной ур.{li}: у окна {m["okno"]} добавлена комната «Балкон»')
+                notes.append(f'балкон за тонкой стеной ур.{li}: у окна {m["okno"]} добавлена комната «{vid}»')
                 continue
             imya = str(r.get('name') or '')
             ul = ULICHNOE_IMYA.match(imya)
@@ -191,7 +218,11 @@ def balkony(plan, notes, R, lodzhii=(), lodzhiya_na_liste=False) -> tuple:
                 continue                                    # подписано «Лоджия» — так и оставить
             if r.get('id') in lodzhii:
                 continue
-            novoe = imya if BALKON.search(imya) else ('Балкон %s' % ul.group(1) if ul and ul.group(1) else 'Балкон')
+            utoplen = r.get('id') in utopleny
+            if utoplen and ul:
+                continue                                    # утоплена в дом — имя «Лоджия»/«Балкон» оставляем какое было
+            vid = 'Лоджия' if utoplen else 'Балкон'
+            novoe = imya if BALKON.search(imya) else ('%s %s' % (vid, ul.group(1)) if ul and ul.group(1) else vid)
             ulica = okna_balkona.ulichnaya(r)
             if ulica and novoe == imya:
                 continue

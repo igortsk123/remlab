@@ -98,10 +98,11 @@ def test_pryamaya_stena_ne_uchastok():
     assert OB.primenit(vhod, [], TOLKO_OSTEKLENIE) is vhod
 
 
-def za_oknom(imya='Комната 2', tonkaya=0.1, glubina=1.2, komnata_est=True):
-    """Комната 4×4, за стеной с окном (0,4 м) — пространство глубиной `glubina` и наружная стена толщиной `tonkaya`."""
+def za_oknom(imya='Комната 2', tonkaya=0.1, glubina=1.2, komnata_est=True, bok=0.1):
+    """Комната 4×4, за стеной с окном (0,4 м) — пространство глубиной `glubina` и наружная стена толщиной `tonkaya`; боковые стены пространства — `bok`."""
     y = 4 + glubina
-    walls = [stena('niz', (0, 0), (4, 0), 0.4), stena('levo', (0, 0), (0, y), 0.4), stena('pravo', (4, 0), (4, y), 0.4),
+    walls = [stena('niz', (0, 0), (4, 0), 0.4), stena('levo', (0, 0), (0, 4), 0.4), stena('pravo', (4, 0), (4, 4), 0.4),
+             stena('bok_l', (0, 4), (0, y), bok), stena('bok_p', (4, 4), (4, y), bok),
              stena('s_oknom', (0, 4), (4, 4), 0.4), stena('naruzhnaya', (0, y), (4, y), tonkaya)]
     rooms = [komnata('r1', 'Спальня', [(0, 0), (4, 0), (4, 4), (0, 4)])]
     if komnata_est:
@@ -119,8 +120,20 @@ def test_balkon_za_tonkoj():
     r = ulica(p)
     assert r['name'] == r['imya_ulicy'] == 'Балкон' and r['use'] == 'balcony'
     novye = [o for o in p['levels'][0]['openings'] if o['type'] == 'window' and o['id'] != 'o1']
-    assert novye and {o['wall'] for o in novye} == {'naruzhnaya'}          # толстые боковые стены дома не стеклим
+    assert novye and 'naruzhnaya' in {o['wall'] for o in novye}
     assert any('балкон за тонкой стеной' in n for n in notes)
+
+
+def test_utoplennaya_lodzhiya_a_ne_balkon():
+    """TG 3962: толстые боковые стены — утоплена в дом: «Лоджию» не переименовываем, безымянную зовём «Лоджия», боковые стены дома не стеклим."""
+    vhod = za_oknom(imya='Лоджия', bok=0.4)
+    assert OB.primenit(vhod, [], PR) is vhod
+    p = OB.primenit(za_oknom(bok=0.4), [], PR)
+    assert (ulica(p)['name'], ulica(p)['use']) == ('Лоджия', 'balcony')
+    assert {o['wall'] for o in p['levels'][0]['openings'] if o['id'] != 'o1' and o['type'] == 'window'} == {'naruzhnaya'}
+    odna = za_oknom(imya='Лоджия')
+    next(w for w in odna['levels'][0]['walls'] if w['id'] == 'bok_p')['thickness'] = 0.4            # толстая стена только с одной стороны — тоже не переименовываем
+    assert OB.primenit(odna, [], PR) is odna
 
 
 def test_komnaty_net_dobavlyaem():
