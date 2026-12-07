@@ -39,9 +39,9 @@ def _forma_rules():
 def test_vyklyuchatel_vykl_tot_zhe_plan():
     """выключатель false: план — тот же объект, журнал «выключено». В правилах репозитория — ВКЛ (владелец TG 3457), допуск 0,40 м и толщина ±40 % (TG 3461)."""
     r0 = PL.load_rules()
-    assert r0['vkl_plastilin'] is True and r0['plast_tol_m'] == 0.30 and r0['plast_tolshchina_dop'] == 0.60 and r0['pl_ugol_grad'] == 7.0   # владелец TG 3453
+    assert r0['vkl_plastilin'] is False and r0['plast_tol_m'] == 0.30 and r0['plast_tolshchina_dop'] == 0.60 and r0['pl_ugol_grad'] == 7.0   # владелец TG 3453
     p = _sdvig(15.0)
-    p2, zh = PL.plastilin(p, _sheet(), FIT, dict(r0, vkl_plastilin=False), Rp=_forma_rules())
+    p2, zh = PL.plastilin(p, _sheet(), FIT, dict(r0, vkl_plastilin=False), Rp=_forma_rules())   # с 07.12 в репозитории ВЫКЛ (T-20261207-28, владелец TG 4404)
     assert p2 is p and zh['svodka'].get('vyklyucheno') is True
 
 

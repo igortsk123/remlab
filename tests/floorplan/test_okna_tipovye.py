@@ -143,14 +143,14 @@ def zadanie(tmp_path):
 
 def test_shag_kopiya_zhurnal_otmetka_povtor(tmp_path):
     ctx, col, op, vhod = zadanie(tmp_path)
-    rep = TE.okna_po_ryadu(ctx, col, None)
+    rep = TE.okna_po_ryadu(ctx, col, None, pr=dict(OT.pravila(), enabled=True))      # T-20261207-28 Ф1: в репозитории ВЫКЛ (владелец TG 4404) — тест включает сам
     vyhod = (op / 'plan-clean.json').read_text(encoding='utf-8')
     assert rep['privedeno'] == 1 and shiriny(json.loads(vyhod)) == [1.5]
     assert (op / 'plan-clean.do-okon.json').read_text(encoding='utf-8') == vhod
     sha = hashlib.sha256(vyhod.encode('utf-8')).hexdigest()
     assert json.loads((op / 'okna-tipovye.json').read_text(encoding='utf-8'))['vyhod_sha'] == sha
     assert json.loads((op / 'podtyazhka.json').read_text(encoding='utf-8'))['vyhod_sha'] == sha          # подтяжка не потянет стены второй раз
-    TE.okna_po_ryadu(ctx, col, None)
+    TE.okna_po_ryadu(ctx, col, None, pr=dict(OT.pravila(), enabled=True))
     assert (op / 'plan-clean.json').read_text(encoding='utf-8') == vyhod
     assert (op / 'plan-clean.do-okon.json').read_text(encoding='utf-8') == vhod
 
