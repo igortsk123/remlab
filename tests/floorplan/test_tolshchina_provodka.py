@@ -38,8 +38,8 @@ def _mk(tmp_path, switch):
 
 def test_vyklyuchatel_v_repo_vkl():
     """С 01.12 в репозитории выключатель ВКЛ (директор, T-20261201-tolshchina-vkl); откат — false в steny.json, остальные тесты выключатель подставляют сами."""
-    assert TE.tolshchina_po_pikselyam_vkl() is True
-    assert json.loads(TE.STENY_RULES.read_text(encoding='utf-8'))['tolshchina_po_pikselyam'] is True
+    assert TE.tolshchina_po_pikselyam_vkl() is False  # T-20261207-28 Ф1: в репозитории ВЫКЛ (владелец TG 4404, совет 283 §3)
+    assert json.loads(TE.STENY_RULES.read_text(encoding='utf-8'))['tolshchina_po_pikselyam'] is False  # с 07.12 ВЫКЛ (T-20261207-28, TG 4404)
 
 
 def test_vykl_pobaitno(tmp_path):

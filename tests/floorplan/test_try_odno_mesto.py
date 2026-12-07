@@ -12,6 +12,22 @@ import pytest
 
 import test_try_polnyj as B
 
+
+def _vyp_vkl(tmp_path):
+    """T-20261207-28 Ф1: поиск формы в репозитории ВЫКЛ (владелец TG 4404) — тест включает его своим файлом правил."""
+    R = json.loads((te.HERE / 'etazhi' / 'rules' / 'vypryamlenie.json').read_text(encoding='utf-8'))
+    p = tmp_path / 'vypryamlenie-vkl.json'
+    p.write_text(json.dumps(dict(R, vkl_poisk_formy=True), ensure_ascii=False), encoding='utf-8')
+    return p
+
+
+def _podt_vkl(tmp_path):
+    """T-20261207-28 Ф1: подтяжка Б в репозитории ВЫКЛ (владелец TG 4404), одно место живёт за её выключателем — тест включает Б своим файлом."""
+    R = json.loads((te.HERE / 'etazhi' / 'rules' / 'podtyazhka.json').read_text(encoding='utf-8'))
+    p = tmp_path / 'podtyazhka-vkl.json'
+    p.write_text(json.dumps(dict(R, vkl_b=True, vkl_b_polosa=True), ensure_ascii=False), encoding='utf-8')
+    return p
+
 te, tp = B.te, B.tp
 PLAN = {'units': 'cm', 'levels': [{'walls': [{'id': 'w1', 'from': [0, 0], 'to': [200, 0]}, {'id': 'w2', 'from': [0, 0], 'to': [0, 200]}],
                                    'rooms': [{'id': 'r0', 'polygon': [[0, 0], [200, 0], [200, 200], [0, 200]]}], 'openings': []}]}
@@ -73,7 +89,7 @@ def vorota(tmp_path, monkeypatch, status='легло'):
     monkeypatch.setattr(MP, 'fit_s_ostatkom', lambda plan, g, fit: dict(fit, residual_median_px=1.5))
     monkeypatch.setattr(tp, 'po_mestu', po_mestu)
     monkeypatch.setattr(tp, 'snimok_ne_repo', lambda vdir: [])
-    om = te.odno_mesto(ctx, col, None, po_switch=pravila(tmp_path, po_mestu=True, odno_mesto=True))
+    om = te.odno_mesto(ctx, col, None, switch=_podt_vkl(tmp_path), vyp_switch=_vyp_vkl(tmp_path), po_switch=pravila(tmp_path, po_mestu=True, odno_mesto=True))
     return ctx, col, om, schet
 
 
@@ -107,7 +123,7 @@ def test_bez_poiska_shagi_po_staromu(tmp_path, monkeypatch):
     ctx, col, om, schet = vorota(tmp_path, monkeypatch)
     import vypryamlenie as VYP
     monkeypatch.setattr(VYP, 'poisk_dlya_shaga1', lambda *a, **k: None)
-    om3 = te.odno_mesto(ctx, col, None, po_switch=pravila(tmp_path, po_mestu=True, odno_mesto=True))
+    om3 = te.odno_mesto(ctx, col, None, switch=_podt_vkl(tmp_path), vyp_switch=_vyp_vkl(tmp_path), po_switch=pravila(tmp_path, po_mestu=True, odno_mesto=True))
     assert om3 == {'poisk': None, 'r': None, 'prinyato': False}
 
 
