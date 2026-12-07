@@ -135,11 +135,12 @@ def pravila_rf(kod: str) -> str:
 
 
 ZADANIE_V3 = ('ZADANIE-gemini-v3.md', '8ed6b2a52e5d75e39bcae8729fcc4b3f7619855cf9522cddd75f7d428efd51e5')
+ZADANIE_V31 = ('ZADANIE-gemini-v3-1.md', '20604ac1135e6ac1143e59959dd2602c2db8b7b6b7e375f86ccaf7d4693eda33')      # три правки словом владельца (TG 4454): § 2 номер/площадь, § 3 прихожая, § 4 внутренние грани
 
 
-def zadanie_vladelca_v3() -> str:
+def zadanie_vladelca_v3(para=ZADANIE_V3) -> str:
     """Текст владельца как есть; sha256 сверяется: файл поправили — задание не собирается."""
-    f, want = ZADANIE_V3
+    f, want = para
     b = open(os.path.join(PRAVILA_DIR, f), 'rb').read()
     if hashlib.sha256(b).hexdigest() != want:
         raise ValueError('задание labels9-v3: sha256 файла %s не %s — текст владельца изменён' % (f, want[:8]))
@@ -169,10 +170,11 @@ ZADANIYA = {                                                         # верс�
     'labels8c-try': lambda: ZADANIYA['labels8b-try']() + KONCY_RAZMEROV,
     # T-20261207-32: задание владельца v3 целиком из файла, слово в слово (TG 4438–4443; править только с его согласия, TG 4408)
     'labels9-v3-try': lambda: zadanie_vladelca_v3(),
+    'labels9-v3-1-try': lambda: zadanie_vladelca_v3(ZADANIE_V31),
 }
 # версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). Включено labels8c (= 8b + концы размеров; владелец TG 4079, без пробы — сразу прогон 100);
-# С 07.12 — labels9-v3-try (задание владельца v3, TG 4443). ОТКАТ — эта строка 'labels8c-try'
-VERSIYA = 'labels9-v3-try'
+# С 07.12 — labels9-v3-1-try (задание владельца v3 + три правки, TG 4443/4454). ОТКАТ — эта строка 'labels8c-try'
+VERSIYA = 'labels9-v3-1-try'
 
 
 def zadanie(versiya: str | None = None) -> str:
