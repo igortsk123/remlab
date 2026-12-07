@@ -1,0 +1,19 @@
+{
+ "_why": "Прогон набора очередями (T-20261207-22, владелец TG 4150/4152/4153): чтение копит прочитанные листы, полный путь разгребает их пачками на Salad (low, ≤ 10 машин, потолок на пачку и на прогон). image — образ пересчётчика salad_recount по digest (тот же, что в T-20261207-05). Числа можно менять ключами запуска.",
+ "py": "~/venvs/scout/bin/python",
+ "image": "ghcr.io/igortsk123/mesh-try-recount@sha256:54515998b3758d42539662de384c8ace3a5ea09d35736eb75401569105b57d31",
+ "pachka_n": 10,
+ "pachka_min": 15,
+ "pachka_max": 45,
+ "groups": 5,
+ "groups_max": 10,
+ "max_min": 45,
+ "cap_pachka": 0.2,
+ "cap_vsego": 1.0,
+ "popytok": 2,
+ "sboev_podryad": 4,
+ "potokov_zapas": 4,
+ "srok_chteniya_s": 3600,
+ "pauza_max_s": 600,
+ "opros_s": 15
+}
