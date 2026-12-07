@@ -148,3 +148,16 @@ def test_tochka_podpisi_na_holste(tmp_path):
     nazad = gp['fun']([[s[0] * W2 / 1000.0, s[1] * H2 / 1000.0]])[0]
     assert np.allclose(nazad, [W / 2.0, H / 2.0], atol=0.2)
     assert TL.to_px_fn(gp['fit_g2'])[1] == FIT['scale_px_per_unit_cm']                  # масштаб холстом не меняется
+
+
+def test_list_celikom_ne_pomeshchaetsya_preobrazovanie_ne_beretsya():
+    """Astra 27: вылет за предел холста или непереносимые края — отказ, а не обрезка; выключено — молчит; помещается — молчит."""
+    g = np.zeros((600, 800), np.uint8)
+    assert V.holst_otkaz(V._fun_H(_povorot(g, 7.0)), g.shape, RV_VKL) is None
+    assert 'не помещается' in V.holst_otkaz(V._fun_H(_povorot(g, 0.0, 0.2)), g.shape, RV_VKL)
+    assert V.holst_otkaz(V._fun_H(_povorot(g, 0.0, 0.2)), g.shape, RV_VYKL) is None
+
+    def rvanyj(P):
+        P = np.asarray(P, float)
+        return np.where(P[:, :1] > 400, np.nan, P)
+    assert 'не переносится' in V.holst_otkaz(rvanyj, g.shape, RV_VKL)

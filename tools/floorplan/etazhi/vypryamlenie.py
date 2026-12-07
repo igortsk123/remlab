@@ -1205,6 +1205,11 @@ def poisk_formy(plan, g, fit, Rv=None, Pn=None):
             poisk_formy.prichina = prichina + ' — поиск не принят'
             poisk_formy.info = info
             return None
+    prichina = holst_otkaz(best['fun'], g.shape, Rv)               # ВЫКЛ (`vkl_holst_celikom`) — None
+    if prichina:
+        poisk_formy.prichina = prichina + ' — поиск не принят'
+        poisk_formy.info = info
+        return None
     poisk_formy.info = info
     return dict(fit, gomografiya=[[float(v) for v in row] for row in Hm], podobie=best['podobie'], poisk=info)
 
@@ -1248,21 +1253,42 @@ def fun_holsta(fit2):
     return lambda X: fun(np.asarray(X, float) - d)
 
 
-def holst_dlya(fun, shape, Rv):
-    """холст выправленного листа, на который помещается ВЕСЬ исходный лист (T-20261207-04, владелец TG 3874: лист не обрезать): `fun` — «система плана → px исходного».
-    Края исходного листа переносятся обратно; холст — прежний кадр плюс вылет в каждую сторону (не больше `holst_predel_dolya` стороны). → {'sdvig': [dx, dy], 'px': [W2, H2]};
-    None — выключено (`vkl_holst_celikom`), края не перенеслись или вылет не больше `holst_porog_px` (тогда лист как раньше, побайтно)."""
-    if Rv.get('vkl_holst_celikom') is not True:
-        return None
+def _kraya_na_vypryamlennom(fun, shape) -> tuple:
+    """36 точек краёв исходного листа → (перенесённые на выправленный (n, 2), сколько не перенеслось)."""
     import mesto_plana as MP
     H, W = shape[:2]
     kraj = []
     for t in np.linspace(0.0, 1.0, 9):
         kraj += [(t * (W - 1), 0.0), (t * (W - 1), H - 1.0), (0.0, t * (H - 1)), (W - 1.0, t * (H - 1))]
     Q = [p for p in (MP.na_vypryamlennyj(fun, q) for q in kraj) if p is not None]
-    if not Q:
+    return np.array(Q, float).reshape(-1, 2), len(kraj) - len(Q)
+
+
+def holst_otkaz(fun, shape, Rv) -> str | None:
+    """T-20261207-04 (б), Astra 27: «лист целиком» выполним? Не все точки краёв перенеслись или вылет больше `holst_predel_dolya` (холст обрезал бы лист) → причина:
+    такое преобразование не берём вовсе. None — помещается или правило выключено (`vkl_holst_celikom`)."""
+    if Rv.get('vkl_holst_celikom') is not True:
         return None
-    Q = np.array(Q, float)
+    Q, net = _kraya_na_vypryamlennom(fun, shape)
+    if net:
+        return 'лист целиком не переносится: %d точек края без пары' % net
+    H, W = shape[:2]
+    vylet = np.maximum(-Q.min(0), Q.max(0) - [W - 1, H - 1]) / [W, H]
+    if float(vylet.max()) > float(Rv['holst_predel_dolya']):
+        return 'лист целиком не помещается на холст: вылет %d %% стороны (предел %d %%)' % (round(100 * float(vylet.max())), round(100 * float(Rv['holst_predel_dolya'])))
+    return None
+
+
+def holst_dlya(fun, shape, Rv):
+    """холст выправленного листа, на который помещается ВЕСЬ исходный лист (T-20261207-04, владелец TG 3874: лист не обрезать): `fun` — «система плана → px исходного».
+    Края исходного листа переносятся обратно; холст — прежний кадр плюс вылет в каждую сторону (не больше `holst_predel_dolya` стороны). → {'sdvig': [dx, dy], 'px': [W2, H2]};
+    None — выключено (`vkl_holst_celikom`), края не перенеслись или вылет не больше `holst_porog_px` (тогда лист как раньше, побайтно)."""
+    if Rv.get('vkl_holst_celikom') is not True:
+        return None
+    H, W = shape[:2]
+    Q, _net = _kraya_na_vypryamlennom(fun, shape)                   # неполный перенос и вылет за предел поиск не пропускает (`holst_otkaz`)
+    if not len(Q):
+        return None
     predel = np.array([W, H], float) * float(Rv['holst_predel_dolya'])
     do = np.ceil(np.clip(-Q.min(0), 0.0, predel) - 1e-6).astype(int)                       # вылет влево и вверх
     za = np.ceil(np.clip(Q.max(0) - [W - 1, H - 1], 0.0, predel) - 1e-6).astype(int)       # вправо и вниз

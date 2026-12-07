@@ -3,7 +3,7 @@
 ЗАЧЕМ. `vypryamlenie.poisk_formy` подбирает наклон так, чтобы ПЛАН лёг на чернила; если в плане ошибки, он компенсирует их перекосом всего листа
 (B3 kazan-14704918: грань стены на исходном −0,3°, на «выправленном» −3,5°). Здесь наклон проверяется по самому листу, без плана.
 
-Мерка: длинные отрезки исходного листа, близкие к осям (± `storozh_naklona_osi_grad`), в пределах рамки плана; для каждого — отклонение от ближайшей оси
+Мерка: длинные отрезки исходного листа в рамке плана, идущие по ОСНОВНОМУ направлению стен этого листа или поперёк него (± `storozh_naklona_osi_grad`; настоящие косые стены не в счёт); для каждого — отклонение от ближайшей оси
 ДО и ПОСЛЕ переноса на выправленный лист (обратная гомография), веса — длины. Не принимаем, если среднее отклонение выросло больше чем на
 `storozh_naklona_sred_grad` ИЛИ доля длины, ставшей кривее на `storozh_naklona_huzhe_grad` и более, выше `storozh_naklona_dolya`."""
 from __future__ import annotations
@@ -31,6 +31,12 @@ def _naklon(p0: np.ndarray, p1: np.ndarray) -> np.ndarray:
     return np.abs((a + 45.0) % 90.0 - 45.0)
 
 
+def osnovnoe_napravlenie(ugly: np.ndarray, dliny: np.ndarray) -> float:
+    """основное направление стен листа, градусы (по модулю 90): угол отрезка, вокруг которого (± 2°) собрано больше всего длины."""
+    raznost = np.abs((ugly[:, None] - ugly[None, :] + 45.0) % 90.0 - 45.0)
+    return float(ugly[int(np.argmax((raznost <= 2.0) @ dliny))])
+
+
 def schet(S: np.ndarray, Hm, bb, Rv: dict) -> dict:
     """S — `otrezki(лист)`; Hm — гомография «выправленный лист → исходный»; bb = (x0, y0, x1, y1) рамка плана на выправленном листе. → числа мерки (отрезков 0 — мерить нечего)."""
     Hi = np.linalg.inv(np.asarray(Hm, float))
@@ -38,7 +44,7 @@ def schet(S: np.ndarray, Hm, bb, Rv: dict) -> dict:
     def perenos(P):
         v = np.c_[P, np.ones(len(P))] @ Hi.T
         return v[:, :2] / v[:, 2:3]
-    pusto = {'otrezkov': 0, 'sred_do': None, 'sred_posle': None, 'dolya_huzhe': None}
+    pusto = {'otrezkov': 0, 'sred_do': None, 'sred_posle': None, 'dolya_huzhe': None, 'napravlenie': None}
     if not len(S):
         return pusto
     a, b = S[:, :2], S[:, 2:]
@@ -46,7 +52,14 @@ def schet(S: np.ndarray, Hm, bb, Rv: dict) -> dict:
     pole = float(Rv['storozh_naklona_pole_dolya']) * max(x1 - x0, y1 - y0)
     m = perenos((a + b) / 2.0)
     d0 = _naklon(a, b)
-    berem = (d0 <= float(Rv['storozh_naklona_osi_grad'])) & (m[:, 0] >= x0 - pole) & (m[:, 0] <= x1 + pole) & (m[:, 1] >= y0 - pole) & (m[:, 1] <= y1 + pole)
+    v_ramke = (m[:, 0] >= x0 - pole) & (m[:, 0] <= x1 + pole) & (m[:, 1] >= y0 - pole) & (m[:, 1] <= y1 + pole)
+    if not v_ramke.any():
+        return pusto
+    d = b - a
+    ugly = (np.degrees(np.arctan2(d[:, 1], d[:, 0])) + 45.0) % 90.0 - 45.0
+    osn = osnovnoe_napravlenie(ugly[v_ramke], np.hypot(*d[v_ramke].T))
+    svoi = np.abs((ugly - osn + 45.0) % 90.0 - 45.0) <= float(Rv['storozh_naklona_osi_grad'])      # косые стены в счёт не идут
+    berem = v_ramke & svoi
     if not berem.any():
         return pusto
     a, b, d0 = a[berem], b[berem], d0[berem]
@@ -54,7 +67,7 @@ def schet(S: np.ndarray, Hm, bb, Rv: dict) -> dict:
     L = np.hypot(*(b - a).T)
     huzhe = d1 - d0 >= float(Rv['storozh_naklona_huzhe_grad'])
     return {'otrezkov': int(len(L)), 'sred_do': round(float((d0 * L).sum() / L.sum()), 3), 'sred_posle': round(float((d1 * L).sum() / L.sum()), 3),
-            'dolya_huzhe': round(float(L[huzhe].sum() / L.sum()), 3)}
+            'dolya_huzhe': round(float(L[huzhe].sum() / L.sum()), 3), 'napravlenie': round(osn, 2)}
 
 
 def prichina(s: dict, Rv: dict) -> str | None:

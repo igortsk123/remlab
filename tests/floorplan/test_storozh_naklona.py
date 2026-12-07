@@ -86,3 +86,13 @@ def test_otsev_ostavlyaet_podobie_i_ubiraet_perekos():
     proshli, net = SNK.otsev(list_rovnyj(), kand, BB, RV, homografiya)
     assert [a['tip'] for a in proshli] == ['podobie']
     assert [a['tip'] for a in net] == ['gomografiya'] and net[0]['naklon_prichina']
+
+
+def test_nastoyashchie_kosye_steny_ne_v_schet():
+    """эркер под 20° к стенам: в счёт идут только основные направления, преобразование «выровнять косые» не засчитывается как улучшение."""
+    g = list_rovnyj()
+    for x0, y0 in ((170, 200), (170, 420), (430, 360)):
+        cv2.line(g, (x0, y0), (x0 + 188, y0 + 68), 0, 9)                      # ≈ 20°
+    s = schet(g, I)
+    assert abs(s['napravlenie']) < 0.5 and s['sred_do'] < 0.2 and SNK.prichina(s, RV) is None
+    assert SNK.prichina(schet(g, povorot(20.0)), RV) is not None              # повернуть лист «по косым» — основные стены станут кривыми
