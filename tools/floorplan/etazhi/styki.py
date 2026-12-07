@@ -200,11 +200,18 @@ def pochinit(plan_ref: dict, plan: dict, s: float, R: dict, bez=(), plan_prezh: 
     return (out if zh['pochineny'] or zh['otkaty'] else plan), zh
 
 
-def derzhat(plan_ref: dict, plan: dict, s: float, R: dict, bez=()) -> tuple[dict, dict]:
-    """после ОДНОГО шага геометрии: прямая Claude остаётся прямой (T-20261207-04 (а), после шага 1; TG 3877). Стены с поворотом или изломом цепочки против Claude
-    возвращаются на положение Claude (пока такие есть), затем стыки, разошедшиеся от шага или отката, — `pochinit`. Стены человека не трогаются (журнал `ostalis`).
-    → (план — тот же объект, если не меняли; журнал `pochinit` + `pryamye_otkaty`)."""
-    bez = set(bez)
+def _porcha(plan_ref, plan, s, R):
+    """порча прямых и стыков против Claude: [(уровень, вид, (id стен…))]."""
+    k0, k = UNIT.get(plan_ref.get('units', 'cm'), 1.0), UNIT.get(plan.get('units', 'cm'), 1.0)
+    out = []
+    for li, (lv_ref, lv) in enumerate(zip(plan_ref.get('levels') or [], plan.get('levels') or [])):
+        _steny, ids, do, cur, _nachalo = _vhod(lv_ref, lv, k0, k)
+        out += [(li, v['tip'], tuple(ids[n] for n in v['nomera'])) for v in PR.narusheniya(do, cur, s, R)]
+    return out
+
+
+def _otkatit(plan_ref, plan, s, R, bez, ostavit):
+    """откат поворотов и изломов (кроме стен человека `bez` и разрешённых поворотов `ostavit` — {(уровень, id)}), затем стыки `pochinit`."""
     otkaty = []
     out = copy.deepcopy(plan)
     k0, k = UNIT.get(plan_ref.get('units', 'cm'), 1.0), UNIT.get(plan.get('units', 'cm'), 1.0)
@@ -214,7 +221,7 @@ def derzhat(plan_ref: dict, plan: dict, s: float, R: dict, bez=()) -> tuple[dict
         ishodnye = [[p.copy() for p in w] for w in cur]
         vzyaty = set()
         while True:
-            vinovnye = {n for v in PR.narusheniya(do, cur, s, R) if v['tip'] not in STYKI for n in v['nomera'] if ids[n] not in bez} - vzyaty
+            vinovnye = {n for v in PR.narusheniya(do, cur, s, R) if v['tip'] not in STYKI for n in v['nomera'] if ids[n] not in bez and (li, ids[n]) not in ostavit} - vzyaty
             if not vinovnye:
                 break
             for n in vinovnye:
@@ -224,3 +231,38 @@ def derzhat(plan_ref: dict, plan: dict, s: float, R: dict, bez=()) -> tuple[dict
         otkaty += [{'uroven': li, 'stena': ids[n]} for n in sorted(vzyaty)]
     itog, zh = pochinit(plan_ref, out if menyali else plan, s, R, bez=bez)
     return itog, dict(zh, pryamye_otkaty=otkaty)
+
+
+def derzhat(plan_ref: dict, plan: dict, s: float, R: dict, bez=(), na_linii=None) -> tuple[dict, dict]:
+    """после ОДНОГО шага геометрии: прямая Claude остаётся прямой (T-20261207-04 (а), после шага 1; TG 3877). Стены с поворотом или изломом цепочки против Claude
+    возвращаются на положение Claude (пока такие есть), затем стыки, разошедшиеся от шага или отката, — `pochinit`. Стены человека не трогаются (журнал `ostalis`).
+    `na_linii(план) → {id стен «на линии» листа}` (поправка директора 07.12): поворот прямой стены (не излом) НЕ откатывается, если после шага она на линии, а с углом
+    Claude — нет, порванных стыков не прибавилось и стен на линии не стало меньше. Угол Claude бывает неточен — прямая на чернилах остаётся прямой.
+    → (план — тот же объект, если не меняли; журнал `pochinit` + `pryamye_otkaty`, `povorot_na_chernila`)."""
+    bez = set(bez)
+    itog, zh = _otkatit(plan_ref, plan, s, R, bez, set())
+    if na_linii is None or not zh['pryamye_otkaty']:
+        return itog, zh
+    porcha = _porcha(plan_ref, plan, s, R)
+    gnutye = {(li, i) for li, tip, ids in porcha if tip == 'izlom' for i in ids}
+    povernuty = {(li, ids[0]) for li, tip, ids in porcha if tip == 'povorot'} - gnutye
+    otkacheny = {(x['uroven'], x['stena']) for x in zh['pryamye_otkaty']}
+    posle_shaga, s_uglom_claude = na_linii(plan), na_linii(itog)
+    kand = sorted(k for k in povernuty & otkacheny if k[1] in posle_shaga and k[1] not in s_uglom_claude)
+    ostavleny, luchshij = set(), (itog, zh, s_uglom_claude)
+    for gruppa in ([set(kand)] if len(kand) > 1 else []) + [{k} for k in kand]:      # сперва все разом (соосные куски), потом по одной
+        if gruppa <= ostavleny:
+            continue
+        proba = ostavleny | gruppa
+        p, z = _otkatit(plan_ref, plan, s, R, bez, proba)
+        novaya = _porcha(plan_ref, p, s, R)
+        if sum(tip in STYKI for _l, tip, _i in novaya) > sum(tip in STYKI for _l, tip, _i in _porcha(plan_ref, luchshij[0], s, R)):
+            continue
+        if any(tip not in STYKI and any(i not in bez and not (tip == 'povorot' and (li, i) in proba) for i in ids) for li, tip, ids in novaya):
+            continue
+        m = na_linii(p)
+        if any(i not in m for _l, i in proba) or len(m) < len(luchshij[2]):
+            continue
+        ostavleny, luchshij = proba, (p, z, m)
+    itog, zh, _m = luchshij
+    return itog, dict(zh, povorot_na_chernila=[{'uroven': li, 'stena': i} for li, i in sorted(ostavleny)])

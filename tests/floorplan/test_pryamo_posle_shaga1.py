@@ -60,3 +60,39 @@ def test_vyklyuchatel(monkeypatch):
     monkeypatch.setattr(PL, 'load_rules', lambda *a, **kw: dict(R, vkl_pl_pryamoe_ostaetsya=True))
     out, zh = TE._pryamo_posle_shaga(CLAUDE, posle, fit, ())
     assert out is not posle and porcha(CLAUDE, out) == [] and zh['pryamye_otkaty']
+
+
+def _ploho(*ids_na_linii_pri_povorote):
+    """поддельный замер: названная стена на линии, только пока она повёрнута (x конца 9), прочие — на линии всегда."""
+    def na_linii(p):
+        vse = {w['id'] for w in p['levels'][0]['walls']}
+        povernuta = stena(p, 'v')[1][0] == 9.0
+        return vse - (set() if povernuta else set(ids_na_linii_pri_povorote))
+    return na_linii
+
+
+POVOROT = plan(('v', (0, 0), (9, 600)), ('h', (9, 600), (500, 600)), ('p', (500, 600), (500, 0)), ('t', (0, 0), (500, 0)))
+
+
+def test_povorot_na_liniyu_ostaetsya():
+    out, zh = ST.derzhat(CLAUDE, POVOROT, 1.0, R, na_linii=_ploho('v'))
+    assert stena(out, 'v') == ([0.0, 0.0], [9.0, 600.0])
+    assert zh['povorot_na_chernila'] == [{'uroven': 0, 'stena': 'v'}] and not zh['pryamye_otkaty'] and not zh['ostalis']
+    assert [x for x in porcha(CLAUDE, out) if x['tip'] in ST.STYKI] == []
+
+
+def test_povorot_mimo_linii_otkatyvaetsya():
+    out, zh = ST.derzhat(CLAUDE, POVOROT, 1.0, R, na_linii=lambda p: {'h', 'p', 't'})           # повёрнутая стена не на линии ни так, ни так
+    assert stena(out, 'v') == ([0.0, 0.0], [0.0, 600.0]) and zh['povorot_na_chernila'] == []
+
+
+def test_na_linii_i_s_uglom_claude_otkatyvaetsya():
+    out, zh = ST.derzhat(CLAUDE, POVOROT, 1.0, R, na_linii=lambda p: {'v', 'h', 'p', 't'})
+    assert stena(out, 'v') == ([0.0, 0.0], [0.0, 600.0]) and zh['povorot_na_chernila'] == []
+
+
+def test_povorot_cenoj_drugih_sten_otkatyvaetsya():
+    def na_linii(p):
+        return {'v'} if stena(p, 'v')[1][0] == 9.0 else {'h', 'p', 't'}                          # повернув, теряем три соседние
+    out, zh = ST.derzhat(CLAUDE, POVOROT, 1.0, R, na_linii=na_linii)
+    assert stena(out, 'v') == ([0.0, 0.0], [0.0, 600.0]) and zh['povorot_na_chernila'] == []

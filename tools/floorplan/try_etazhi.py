@@ -2991,7 +2991,7 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         t_pt = time.time()
         plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt, zapret=zapret)
         log('подтяжка стен: замер и подтяжка %.1f с (потоков на полосы: %s)' % (time.time() - t_pt, R.get('polosa_potokov') or 1))
-        plan2, pryamo1 = _pryamo_posle_shaga(plan, plan2, fit_pt, zam, pl_switch)          # прямая Claude остаётся прямой и после шага 1 (ВЫКЛ — тот же план)
+        plan2, pryamo1 = _pryamo_posle_shaga(plan, plan2, fit_pt, zam, pl_switch, (ctx, pc, fp, sheet_pt, poisk))          # прямая Claude остаётся прямой и после шага 1 (ВЫКЛ — тот же план)
         if pryamo1 is not None:
             zh['pryamo_shag1'] = pryamo1
         plan_shag1 = plan2                                  # после шага 1, до пластилина — первая цель отката починки стыков
@@ -3155,9 +3155,29 @@ def _kraj_balkona(out: Path, pc: Path, sheet2: Path, fit: dict) -> list | None:
         return None
 
 
-def _pryamo_posle_shaga(plan_claude: dict, plan2: dict, fit: dict, bez, pl_switch: Path | None = None) -> tuple:
+def _na_linii_sajta(fit: dict, ctx, pc: Path, fp: Path, sheet, poisk: dict | None):
+    """→ na_linii(план) → {id стен класса «на линии»}: тот же лёгкий замер сайта по стенам, что у `_zashchita_pervogo` (`walls.csv`); считается только когда есть что откатывать."""
+    gotovo: list = []
+
+    def na_linii(plan: dict) -> set:
+        if not gotovo:
+            import try_podtyazhka_novogo as PN
+            rab = pc.parent / 'pryamo-shag1'
+            rab.mkdir(parents=True, exist_ok=True)
+            fit_path = fp
+            if poisk:                                          # при принятом поиске — выправленный лист и привязка на нём
+                fit_path = rab / 'fit-g2.json'
+                _atomic(fit_path, json.dumps(fit, ensure_ascii=False, indent=1, default=float) + '\n')
+            gotovo.append(PN.mera_legkaya(ctx.vdir, rab, sheet, fit_path)[0])
+        return {i for i, v in gotovo[0](plan)['steny'].items() if v[0] == 'на линии'}
+    return na_linii
+
+
+def _pryamo_posle_shaga(plan_claude: dict, plan2: dict, fit: dict, bez, pl_switch: Path | None = None, zamer_sten: tuple | None = None) -> tuple:
     """T-20261207-04 (а): после шага 1 стены с поворотом/изломом против Claude — назад, стыки восстановить (`etazhi/styki.py:derzhat`); выключатель тот же, что у
-    пластилина — `vkl_pl_pryamoe_ostaetsya`. → (план, журнал или None — выключено/нечего/не вышло)."""
+    пластилина — `vkl_pl_pryamoe_ostaetsya`.
+    `zamer_sten` = (ctx, plan-clean.json, привязка, лист шага, поиск формы) — замер сайта по стенам: поворот, посадивший прямую стену на линию листа, не откатывается
+    (поправка директора 07.12); замер не вышел — откат как без него. → (план, журнал или None — выключено/нечего/не вышло)."""
     try:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))
@@ -3166,10 +3186,22 @@ def _pryamo_posle_shaga(plan_claude: dict, plan2: dict, fit: dict, bez, pl_switc
         if R.get('vkl_pl_pryamoe_ostaetsya') is not True or plan2 is plan_claude:
             return plan2, None
         import styki as ST
-        out, zh = ST.derzhat(plan_claude, plan2, float(fit['scale_px_per_unit_cm']), R, bez=bez or ())
+        s = float(fit['scale_px_per_unit_cm'])
+        na_linii = _na_linii_sajta(fit, *zamer_sten) if zamer_sten else None
+        try:
+            out, zh = ST.derzhat(plan_claude, plan2, s, R, bez=bez or (), na_linii=na_linii)
+        except Exception as e:  # noqa: BLE001
+            if na_linii is None or type(e).__name__ == 'TolkoSalad':
+                raise
+            log('подтяжка стен: замер стен для поворота на линию не вышел (%s: %s) — откат без него' % (type(e).__name__, str(e)[:120]))
+            out, zh = ST.derzhat(plan_claude, plan2, s, R, bez=bez or ())
+        if zh.get('povorot_na_chernila'):
+            log('подтяжка стен: поворот прямой на линию листа оставлен: %s' % ', '.join(x['stena'] for x in zh['povorot_na_chernila']))
         log('подтяжка стен: прямые Claude после шага 1: стен назад %d, стыков восстановлено %d, откатов по стыкам %d' % (len(zh['pryamye_otkaty']), len(zh['pochineny']), len(zh['otkaty'])))
         return out, zh
     except Exception as e:  # noqa: BLE001 — сторож прямизны не роняет задание
+        if type(e).__name__ == 'TolkoSalad':
+            raise
         log('подтяжка стен: прямые после шага 1: сбой %s: %s — план как есть' % (type(e).__name__, str(e)[:120]))
         return plan2, None
 
