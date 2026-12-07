@@ -15,7 +15,9 @@
   spisok            — только файлы из согласованного tsv (sha256 в правиле), каждый проверяется заново: есть, не ссылка,
                       не изменился, не открыт, не читали idle_days, внутри roots, «<папка>/<имя>» не названо в базе и
                       реестрах, комплекта нет на приёмнике (receiver_kits); при сомнении — пропуск; удалённое —
-                      в log_dir/spisok-udaleno.tsv (T-20261207-03).
+                      в log_dir/spisok-udaleno.tsv (T-20261207-03). Список может быть сжат (.gz, sha256 — от файла);
+                      never_re — путь, который не удаляется, даже если попал в список (T-20261207-19: Hunyuan, модели);
+                      open_every_s — для больших списков: снимок открытых файлов перед удалением не чаще раза в N с.
 НЕ ТРОГАЕТ НИКОГДА: путь с `.memory_bank`, `_secrets`, `.env*` в любом звене; ссылки; всё вне корней правила; чужие тома.
 
 РЕЖИМЫ. По умолчанию — сухой: список «уберу» с причинами и сумма по правилам. `--apply` удаляет ТОЛЬКО по правилам с
@@ -33,6 +35,7 @@ import collections
 import datetime
 import fnmatch
 import glob
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -43,6 +46,7 @@ import stat
 import subprocess
 import sys
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -491,6 +495,29 @@ def receiver_kits():
     return PS.parse_sink(PS.sink_probe())
 
 
+PAIR = re.compile(r'(?<![\w.-])(?=([\w.-]+)/([\w.-]+))')      # каждая соседняя пара «папка/имя» в тексте
+SIMPLE_KEY = re.compile(r'[\w.-]+/[\w.-]+')
+_OPEN = [0.0, frozenset()]                                    # (когда снят, что открыто) — для open_every_s
+
+
+def open_files_recent(every):
+    """Открытые файлы со снимком не старше `every` секунд; 0 — снимок заново на каждый вызов."""
+    if not every or time.monotonic() - _OPEN[0] >= every:
+        _OPEN[0], _OPEN[1] = time.monotonic(), open_files()
+    return _OPEN[1]
+
+
+def named_keys(keys, text):
+    """Какие из ключей «папка/имя» названы в тексте. Один проход по тексту при любом числе файлов списка (T-20261207-19:
+    общее выражение из всех имён на сотнях тысяч файлов не кончалось); имена с прочими знаками ищутся подстрокой."""
+    simple = {k for k in keys if SIMPLE_KEY.fullmatch(k)}
+    found = set()
+    for a, b in PAIR.findall(text):
+        found.update(k for k in (f'{a}/{b}', f'{a}/{b.rstrip(".")}') if k in simple)
+    found.update(k for k in keys - simple if k in text)
+    return found
+
+
 def listed_problem(path, length, mtime, roots, idle=0):
     """Почему файл списка нельзя удалить, глядя на сам файл; None — можно. idle — сколько секунд его не должны были читать."""
     if not os.path.isabs(path) or os.path.normpath(path) != path:
@@ -530,8 +557,11 @@ def rule_spisok(R, refs, now, db=db_values, held=None, sink=receiver_kits):
         raw = open(lp, 'rb').read()
         if hashlib.sha256(raw).hexdigest() != R.get('sha256'):
             return [], [(lp, 'список не тот, что согласован (sha256 не совпал) — ничего не удаляю (WARN)')]
+        if lp.endswith('.gz'):                                 # большой список лежит в репозитории сжатым
+            raw = gzip.decompress(raw)
         rows = [(c[0], int(c[2]), int(c[3])) for c in (x.split('\t') for x in raw.decode('utf-8').split('\n')[1:] if x)]
-    except (OSError, ValueError, IndexError):
+        deny = re.compile(R['never_re']) if R.get('never_re') else None
+    except (OSError, EOFError, ValueError, IndexError, zlib.error, re.error):
         return [], [(lp, 'список не прочитан — ничего не удаляю (WARN)')]
     if not (R.get('refs_sql') or R.get('refs_files')):
         return [], [(lp, 'в правиле не заданы источники ссылок — ничего не удаляю (WARN)')]
@@ -549,15 +579,14 @@ def rule_spisok(R, refs, now, db=db_values, held=None, sink=receiver_kits):
             return [], [(expand(g), 'файл ссылок не найден — ничего не удаляю (WARN)')]
         files.append(c[-1])
     # ссылка на файл — «<его папка>/<имя>» в значении базы или в реестре
-    names = sorted({os.path.basename(p) for p, _, _ in rows})
-    rx = re.compile(r'[\w.-]+/(?:' + '|'.join(map(re.escape, names)) + ')') if names else None
+    keys = {'/'.join(p.split(os.sep)[-2:]) for p, _, _ in rows}
     named = {}
     for src, f in [('база', None)] + [(os.path.basename(f), f) for f in files]:
         try:
             text = '\n'.join(vals) if f is None else open(f, encoding='utf-8', errors='ignore').read()
         except OSError:
             return [], [(f, 'файл ссылок не прочитан — ничего не удаляю (WARN)')]
-        for key in rx.findall(text) if rx else []:
+        for key in named_keys(keys, text):
             named.setdefault(key, src)
     roots = [expand(r) for r in R['roots']]
     held = open_files() if held is None else held
@@ -572,7 +601,9 @@ def rule_spisok(R, refs, now, db=db_values, held=None, sink=receiver_kits):
         if why is None:
             real = os.path.realpath(path)
             key = '/'.join(path.split(os.sep)[-2:])
-            if '/'.join(path.split(os.sep)[-3:-1]) in kits:
+            if deny and deny.search(path):
+                why = 'запрещён правилом (never_re)'
+            elif '/'.join(path.split(os.sep)[-3:-1]) in kits:
                 why = 'комплект ещё на приёмнике'
             elif key in named:
                 why = f'на него есть ссылка: {named[key]}'
@@ -583,7 +614,8 @@ def rule_spisok(R, refs, now, db=db_values, held=None, sink=receiver_kits):
         if why:
             kept.append((path, why))
             continue
-        out.append({'rule': R['id'], 'target': path, 'bytes': du(path), 'act': ['rmlisted', path, length, mtime, roots, idle],
+        out.append({'rule': R['id'], 'target': path, 'bytes': du(path),
+                    'act': ['rmlisted', path, length, mtime, roots, idle, float(R.get('open_every_s') or 0)],
                     'why': 'в согласованном списке, перепроверен', 'quiet': True})
     if gone:
         kept.append((lp, f'{GONE}: {gone} из списка'))
@@ -592,9 +624,10 @@ def rule_spisok(R, refs, now, db=db_values, held=None, sink=receiver_kits):
 
 def remove_listed(act, rules, rule_id):
     """Один файл списка: проверка перед самым удалением и строка в журнал удалённого (сперва запись, потом удаление)."""
-    path, length, mtime, roots, idle = act[1:]
+    path, length, mtime, roots, idle = act[1:6]
+    every = act[6] if len(act) > 6 else 0
     why = listed_problem(path, length, mtime, roots, idle)
-    if why is None and os.path.realpath(path) in open_files():
+    if why is None and os.path.realpath(path) in open_files_recent(every):
         why = 'открыт процессом'
     if why:
         return 0, f'{path}: {why}'
@@ -834,7 +867,10 @@ def main(argv):
     if fails:
         warns.append(f'WARN:disk_clean: не удалено {len(fails)} (первое: {fails[0][:150]})')
     lines += warns + [line]
-    write_log(log_dir, int(rules.get('log_keep', 30)), lines, now)
+    logged, cap = lines, int(rules.get('log_quiet_max', 20000))
+    if len(quiet) > cap:      # сотни тысяч строк списка в каждый журнал не пишем: удаляемое — в spisok-udaleno.tsv, кандидаты — сам список
+        logged = [x for x in lines if x not in quiet] + [f'построчно не пишу: {len(quiet)} файлов согласованных списков (больше {cap})']
+    write_log(log_dir, int(rules.get('log_keep', 30)), logged, now)
     for x in lines:
         if (x.startswith('оставлено') or x in quiet) and '--verbose' not in argv and '(WARN)' not in x:
             continue
