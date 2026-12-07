@@ -1,9 +1,9 @@
 diff --git a/tests/viewer/joints.test.mjs b/tests/viewer/joints.test.mjs
 new file mode 100644
-index 0000000..2a00151
+index 0000000..8b5df46
 --- /dev/null
 +++ b/tests/viewer/joints.test.mjs
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,98 @@
 +// Mitred wall joints (remlab patch): a 135 degree corner has no teeth and no notch, a right angle stays square, a thin wall butting into
 +// a thicker one stops inside it, a lone end is not changed, and the drawn prisms follow the cutaway.
 +import test from 'node:test';
@@ -58,12 +58,23 @@ index 0000000..2a00151
 +  assert.equal(thick.levels[0].walls[1].pieces[0].u0, 0, 'no stub past the thin wall');
 +});
 +
-+test('a door close to a corner does not turn the footprint inside out', () => {
-+  const m = buildModel(validatePlan({ version: 'plan.v1', units: 'm', levels: [{ id: 'l', rooms: [],
++test('a door nearer to the corner than the cut leaves boxes; further away the corner is mitred and the piece stays simple', () => {
++  const withDoor = (width) => buildModel(validatePlan({ version: 'plan.v1', units: 'm', levels: [{ id: 'l', rooms: [],
 +    walls: [wall('a', [0, 0], [3, 0]), wall('b', [3, 0], [3 + 3 * R, 3 * R])],
-+    openings: [{ id: 'd', type: 'door', wall: 'a', offset: 2.0, width: 0.95 }] }] }).normalized);
-+  const last = m.levels[0].walls[0].pieces.find((p) => p.part === 'solid' && p.u0 > 2);
++    openings: [{ id: 'd', type: 'door', wall: 'a', offset: 2.0, width }] }] }).normalized);
++  assert.equal(feet(withDoor(0.95)).length, 0); // 5 cm of wall left, the cut goes 8 cm in
++  const last = withDoor(0.8).levels[0].walls[0].pieces.find((p) => p.part === 'solid' && p.u0 > 2);
 +  assert.ok(last.foot.every((p) => p[0] >= last.u0 - 1e-9), JSON.stringify(last.foot));
++});
++
++test('a window up to the corner leaves the joint as boxes, a pier wider than the cut keeps the mitre', () => {
++  const glazed = (offset) => buildModel(validatePlan({ version: 'plan.v1', units: 'm', levels: [{ id: 'l', rooms: [],
++    walls: [wall('side', [0, 2], [0, 0], 0.1), wall('front', [0, 0], [3, 0], 0.1)],
++    openings: [{ id: 'n', type: 'window', wall: 'front', offset, width: 2.5 }] }] }).normalized);
++  assert.equal(feet(glazed(0)).length, 0);
++  const side = glazed(0).levels[0].walls[0].pieces[0];
++  assert.ok(Math.abs(side.u1 - 2.05) < 1e-9, `the side wall still takes the corner: ${side.u1}`);
++  assert.ok(feet(glazed(0.3)).length >= 2);
 +});
 +
 +test('prisms are closed solids with outward faces, follow the cutaway and carry a cap and metric uv', () => {
@@ -108,7 +119,7 @@ index 55fd19e..3b315ff 100644
    scene.setCut(1.2);
    for (const m of tall) {
 diff --git a/viewer/src/geometry.js b/viewer/src/geometry.js
-index 79e09b8..e41b6fe 100644
+index 79e09b8..3ac2bb7 100644
 --- a/viewer/src/geometry.js
 +++ b/viewer/src/geometry.js
 @@ -4,6 +4,7 @@
@@ -140,20 +151,21 @@ index 79e09b8..e41b6fe 100644
    const levelIndex = new Map(plan.levels.map((l, i) => [l.id, i]));
    const levels = plan.levels.map((lv, index) => {
      const walls = lv.walls.map((w) => prepareWall(w, lv.walls));
-+    joinWalls(walls); // the drawing only: colliders keep wall.ext
++    joinWalls(walls, lv.openings); // the drawing only: colliders keep wall.ext
      const wallById = new Map(walls.map((w) => [w.id, w]));
      const byWall = new Map();
      const openings = [];
 diff --git a/viewer/src/joints.js b/viewer/src/joints.js
 new file mode 100644
-index 0000000..b3e733a
+index 0000000..726528b
 --- /dev/null
 +++ b/viewer/src/joints.js
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,99 @@
 +// Mitred wall joints (remlab patch). Every wall used to be a box that reached half its thickness past a joint, so at an angled corner the
 +// square ends stuck out as teeth. Now the walls whose ends meet in one point are cut along the common point of their faces, outside and
 +// inside the corner; a joint too sharp (or too flat between two thicknesses) for that gets a straight bevel instead. An end that meets no
 +// other end stays as it was, except that one butting into the middle of a wall now stops at that wall's axis. Same rule as the 2D plan.
++// A joint where an opening reaches into the cut part is left as boxes: there is no solid wall there to take the other half of the mitre.
 +// Pure plan geometry: no DOM, no three.js. Colliders do not use it.
 +import { distancePointToSegment } from '../../src/core/geom2d.js';
 +
@@ -196,6 +208,7 @@ index 0000000..b3e733a
 +  const n = node[0].p;
 +  const angle = (e) => Math.atan2(e.d[1], e.d[0]);
 +  const round = [...node].sort((a, b) => angle(a) - angle(b));
++  const cuts = [];
 +  for (const e of round) {
 +    const group = round.filter((o) => o.w.height >= e.w.height - 0.01);
 +    if (group.length < 2) continue;
@@ -206,20 +219,26 @@ index 0000000..b3e733a
 +    const reflex = (angle(next) - angle(e) + 4 * Math.PI) % (2 * Math.PI) > Math.PI + 1e-6;
 +    if (!l && reflex) ring.push(plus(n, left(next.d), -next.h)); // bevel on the outside of the corner
 +    ring.push(l ?? plus(e.p, left(e.d), e.h));
-+    e.w.joint[e.side] = ring;
++    // an opening nearer to the end than the cut goes into the wall: a window up to the corner of a glazed balcony
++    if (ring.some((q) => (q[0] - n[0]) * e.d[0] + (q[1] - n[1]) * e.d[1] > e.clear + 1e-6)) return;
++    cuts.push([e, ring]);
 +  }
++  for (const [e, ring] of cuts) e.w.joint[e.side] = ring;
 +}
 +
 +// Sets on every wall: joint = [ring at from, ring at to], a ring being the plan points that close a joined end (null: not joined), and
-+// cut = how far each not joined end is drawn past its point (starts as wall.ext).
-+export function joinWalls(walls) {
++// cut = how far each not joined end is drawn past its point (starts as wall.ext). openings: the plan openings of these walls.
++export function joinWalls(walls, openings = []) {
 +  const nodes = [];
 +  for (const w of walls) {
 +    w.joint = [null, null];
 +    w.cut = [...w.ext];
 +    if (!(w.length > 1e-6)) continue;
++    const own = openings.filter((o) => o.wall === w.id && o.width > 0);
 +    for (const side of [0, 1]) {
-+      const e = { w, side, p: side ? w.to : w.from, d: side ? [-w.dir[0], -w.dir[1]] : w.dir, h: w.thickness / 2, L: w.length };
++      // clear: solid wall between this end and the nearest opening
++      const clear = Math.max(0, Math.min(w.length, ...own.map((o) => (side ? w.length - o.offset - o.width : o.offset))));
++      const e = { w, side, p: side ? w.to : w.from, d: side ? [-w.dir[0], -w.dir[1]] : w.dir, h: w.thickness / 2, L: w.length, clear };
 +      const node = nodes.find((m) => Math.hypot(m[0].p[0] - e.p[0], m[0].p[1] - e.p[1]) <= JOIN);
 +      if (node) node.push(e); else nodes.push([e]);
 +    }
@@ -231,20 +250,13 @@ index 0000000..b3e733a
 +}
 +
 +// Plan footprint of a wall piece that reaches a joined end (atFrom / atTo), or null for a plain box. u0 and u1 bound the piece along
-+// the wall; a joint never reaches past the other end of a short piece.
++// the wall. Openings never come into a joined end (see joinNode), so a piece is always longer than the cut.
 +export function pieceFoot(w, u0, u1, atFrom, atTo) {
 +  const a = atFrom ? w.joint[0] : null, b = atTo ? w.joint[1] : null;
 +  if (!a && !b) return null;
 +  const h = w.thickness / 2;
 +  const at = (u, v) => plus(plus(w.from, w.dir, u), left(w.dir), v);
-+  const clip = (q, lim, pick) => {
-+    const u = (q[0] - w.from[0]) * w.dir[0] + (q[1] - w.from[1]) * w.dir[1];
-+    return plus(q, w.dir, pick(u, lim) - u);
-+  };
-+  const ring = [
-+    ...(a ? a.map((q) => clip(q, u1, Math.min)) : [at(u0, -h), at(u0, h)]),
-+    ...(b ? b.map((q) => clip(q, u0, Math.max)) : [at(u1, h), at(u1, -h)]),
-+  ];
++  const ring = [...(a ?? [at(u0, -h), at(u0, h)]), ...(b ?? [at(u1, h), at(u1, -h)])];
 +  const same = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6;
 +  return ring.filter((p, i) => !same(p, ring[(i + 1) % ring.length]));
 +}
