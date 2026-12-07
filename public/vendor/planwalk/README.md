@@ -11,32 +11,44 @@ sha256 исходной сборки (до правки) — `955ebb3dc66da7cfd0
 
 | Файл | sha256 |
 | --- | --- |
-| `planwalk.html` (наш, с правками; = `dist/planwalk.html` + правки 1–4, «чистый вид» А1–А9 и «площадь без округления» ниже) | `dd5c81b8fe56289978025a0a12dc5098c4b2d39a39b63da113ff902913802d08` |
+| `planwalk.html` (наш, с правками; = сборка с патчем стыков + правки 1–4, «чистый вид» А1–А9 и «площадь без округления» ниже) | `a48b1939ab212ea4b200c2ef489715b8111a2a39a05a4661dfd6c480ab2a5395` |
 | `LICENSE` | `47bcf4133e8dbf73b780c8477d60522b557623f6962f3e05d10e38bbde62e566` |
 | `THIRD_PARTY_LICENSES.md` | `1edd9be3ba3762e7885e306774b40236d092c0ba5f053a084c35cf82d9b99b6f` |
+
+## Наш патч исходников: стыки стен без «звёздочек» (T-20261207-30б, 07.12; владелец TG 4405)
+Сборка строила каждую стену коробкой и удлиняла касающиеся концы на половину толщины — на косых изломах (эркер) углы торчали зубцами.
+Теперь в узле соседние грани режутся по общей точке (скос), как в 2D (`lib/trial/wall-shapes.ts`): куски стены у узла — призмы, прочие — коробки.
+Столкновения при прогулке не менялись (`wall.ext`), меняется только рисунок.
+
+Патч — `tools/floorplan/planwalk/styki.patch` (`viewer/src/joints.js` новый, `geometry.js`, `scene.js`; тесты `tests/viewer/joints.test.mjs`
+новый и `scene.test.mjs`: в проверке разреза стен призмы считаются вместе с коробками).
+Пересборка: чистые исходники planwalk на коммите `fa1a280` → `npm ci` → `npm run build` (без патча sha256 = исходной сборки выше) →
+`git apply <repo>/tools/floorplan/planwalk/styki.patch` → `npm run build` → `dist/planwalk.html`, sha256 `7a2305c5d4d8de98cb06b78c3eb83bcc22ac91715ad36203a90a0f7220eadc1a` →
+перенести правки из раздела ниже. Пересборка переименовывает короткие имена: тесты репозитория, которые вырезают куски по именам
+(`trial-brodilka-bez-paneli`, `trial-plan-edit`, `test_proyomy_v_stene`), обновить вместе с ней, проверки не ослаблять.
 
 ## Наши правки в `planwalk.html` (переносить при обновлении сборки)
 Параметр адреса `?issues=0` — просмотрщик не показывает панель проверок «Issues: …» и значок «⚠ N» (ADR-0299: служебное не для покупателя).
 Без параметра — всё как в сборке. Замечания просмотрщик считает как раньше, прячется только показ. 4 места (минифицированный файл, строки 4551 и 4594):
-1. 4551, сигнатура верхней полосы `$g({…,onLayout:u})` → `$g({…,onLayout:u,hideIssues=!1})`;
+1. 4551, сигнатура верхней полосы `Kg({…,onLayout:u})` → `Kg({…,onLayout:u,hideIssues=!1})`;
 2. 4551, `let ue=()=>E>0&&S&&T!=="walk";` → `let ue=()=>E>0&&S&&T!=="walk"&&!hideIssues;`;
-3. 4551, `o.hidden=!ue(),C.hidden=E===0,` → `o.hidden=!ue(),C.hidden=E===0||hideIssues,`;
-4. 4594, вызов `$g({…,onLayout:()=>{Xe(),Oe(),Dt()}})` → `$g({…,onLayout:()=>{Xe(),Oe(),Dt()},hideIssues:new URLSearchParams(location.search).get("issues")==="0"})`.
+3. 4551, `o.hidden=!ue(),R.hidden=E===0,` → `o.hidden=!ue(),R.hidden=E===0||hideIssues,`;
+4. 4594, вызов `Kg({…,onLayout:()=>{Xe(),Oe(),Ut()}})` → `Kg({…,onLayout:()=>{Xe(),Oe(),Ut()},hideIssues:new URLSearchParams(location.search).get("issues")==="0"})`.
 
 ### «Чистый вид» для покупателя (T-try-brodilka-chistyj-vid, 29.11) — тот же `?issues=0`, второго параметра нет
 При `issues=0` служебные кнопки просто НЕ создаются в верхней полосе (значит их нет и в «Menu» на телефоне — меню собирается из детей полосы). Остаётся управление видом.
-А1. 4594, начало создания окна `B1`: `let r=Object.fromEntries(qc.map(…` → `let hideTools=new URLSearchParams(location.search).get("issues")==="0",r=Object.fromEntries(qc.map(…`.
+А1. 4594, начало создания окна `B1`: `let r=Object.fromEntries(Jc.map(…` → `let hideTools=new URLSearchParams(location.search).get("issues")==="0",r=Object.fromEntries(Jc.map(…`.
 А2–А3. 4594, полоса `b=Ge("div",{class:"pw-bar"},…)`: элементы от списка примеров до кнопки Help обёрнуты `...(hideTools?[]:[ d, Paste JSON, Export GLB, Export PNG, Standalone HTML, p.controls (Copy link / Copy long link / Share image), v.toolbarButton (Report a bad reading), f.button (About), Help ])`.
-А4. «Scale estimated»: `Ag(n,e)` → `Ag(n,e,clean)` (4421); вызов `f=Ag(Ge,…,hideTools?{ru:<lang=ru?"Масштаб приблизительный":"">,ruTip:<lang=ru?"В заметке к плану масштаб указан приблизительно.":"">}:null)` (4594); текст значка `clean&&clean.ru||Bt("scaleBadge")`, подсказка `clean&&clean.ruTip||Bt("scaleBadgeTip")`; нажатие значка `{clean||u()}` — About покупателю не открывается. Язык значка — из `?lang=` адреса (`ru` — русский; просмотрщик сам знает только en/pl); `lang=ru|en` кнопка тура передаёт (`trWalkHref`).
-А5. 4594, вызов `$g({…,openFile:()=>N.click(),…})` → `openFile:hideTools?void 0:()=>N.click()` («Open file» в меню телефона).
-А6. 4594, `k.registerMenuHead(Wc({…}).el)` → `hideTools||k.registerMenuHead(…)` (переключатель PL/EN в шапке меню).
+А4. «Scale estimated»: `Dg(n,e)` → `Dg(n,e,clean)` (4421); вызов `f=Dg(Ge,…,hideTools?{ru:<lang=ru?"Масштаб приблизительный":"">,ruTip:<lang=ru?"В заметке к плану масштаб указан приблизительно.":"">}:null)` (4594); текст значка `clean&&clean.ru||Bt("scaleBadge")`, подсказка `clean&&clean.ruTip||Bt("scaleBadgeTip")`; нажатие значка `{clean||u()}` — About покупателю не открывается. Язык значка — из `?lang=` адреса (`ru` — русский; просмотрщик сам знает только en/pl); `lang=ru|en` кнопка тура передаёт (`trWalkHref`).
+А5. 4594, вызов `Kg({…,openFile:()=>N.click(),…})` → `openFile:hideTools?void 0:()=>N.click()` («Open file» в меню телефона).
+А6. 4594, `k.registerMenuHead(Yc({…}).el)` → `hideTools||k.registerMenuHead(…)` (переключатель PL/EN в шапке меню).
 Проверка — тот же тест `tests/unit/trial-brodilka-bez-paneli.test.ts` (блок «чистый вид»). Не переведено (отдельная задача): Dollhouse/Orbit/Top/Walk, Explode, Cutaway, Labels, Textures, слово «Menu».
 
 ### Площадь без округления (T-20261207-14, 07.12; владелец TG 4196)
-П1. 4409, функция площади `Zo`: `new Intl.NumberFormat(t,{maximumFractionDigits:1})` → `maximumFractionDigits:2` — площадь как на листе (5,93 = 5,93), действует на всех, без параметра адреса. То же число пишет 2D (`areaText`, `lib/trial/plan-edit.ts`).
-Проверка — `tests/unit/trial-plan-edit.test.ts` («площадь: 3D (Planwalk) пишет то же число»): вырезает `Zo` из файла; при переименовании упадёт.
+П1. 4409, функция площади `Ko`: `new Intl.NumberFormat(t,{maximumFractionDigits:1})` → `maximumFractionDigits:2` — площадь как на листе (5,93 = 5,93), действует на всех, без параметра адреса. То же число пишет 2D (`areaText`, `lib/trial/plan-edit.ts`).
+Проверка — `tests/unit/trial-plan-edit.test.ts` («площадь: 3D (Planwalk) пишет то же число»): вырезает `Ko` из файла; при переименовании упадёт.
 
-Имена `ue`/`C`/`o`/`S`/`E` в новой сборке будут другими — искать по смыслу (показ панели, значок «⚠», число замечаний). Проверка — `tests/unit/trial-brodilka-bez-paneli.test.ts`
+Имена `ue`/`R`/`o`/`S`/`E` в новой сборке будут другими — искать по смыслу (показ панели, значок «⚠», число замечаний). Проверка — `tests/unit/trial-brodilka-bez-paneli.test.ts`
 (вырезает эти правила из файла и считает их; при переименовании упадёт — тогда перенести правки заново, а не ослаблять тест).
 
 Как подключён: страница сама по себе (одним файлом, внешних загрузок нет). План — plan.v1 задания — берёт по адресу
