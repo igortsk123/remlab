@@ -8,8 +8,8 @@ importance: high
 source: manual
 status: stable
 source_of_truth: canonical
-last_verified: 2026-09-05
-review_after: 2026-12-05
+last_verified: 2026-12-07
+review_after: 2027-01-07
 ---
 
 # Source of Truth — доктрина истины
