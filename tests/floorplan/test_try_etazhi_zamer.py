@@ -394,3 +394,32 @@ def test_pechat_pri_poiske_fit_g2_podmena_posle_zamera_i_chuzhaya_privyazka_pri_
             assert not Z.izmereno and 'другого входа' in (Z.prichina or '') and 'привязка листа поиска' in (Z.prichina or ''), (k, Z.prichina)
         else:                                                                                                  # fit_lista = fit итога; замер шёл по привязке с тем же хешем (проверено выше при записи) — не ложная тревога
             assert Z.izmereno == (SO.hesh_privyazki(SO.zagruzit(opus).fit_lista) == json.loads((opus / 'overlay.json').read_text(encoding='utf-8'))[SO.PECHAT]['fit_zamera']), (k, Z.prichina)
+
+
+@pytest.mark.parametrize('ruki', [None, {'fit': None}])
+def test_list_bez_privyazki_zamer_ne_izmeren_s_prichinoj_bez_isklyucheniya(tmp_path, monkeypatch, ruki):
+    """T-20261207-12 (perm-10586785, «чернил не найдено»): привязки нет, окна переписали план — было «замер после окон не вышел: IsADirectoryError: '.'» и «устарел».
+    Стало: «не измерен» с причиной, перемер не запускается, файлы наложения не тронуты, загрузчик отдаёт ту же причину. −контроль перемера при живой привязке — тесты выше."""
+    import sostoyanie as SO
+    opus, _, _, _ = papka(tmp_path, LISTY[0])
+    shutil.rmtree(opus / "poisk-formy")
+    (opus / "overlay" / "fit-poisk.json").unlink(missing_ok=True)
+    for f in ("fit-ruki.json", "zamer.json"):
+        (opus / "overlay" / f).unlink(missing_ok=True)
+    (opus / "overlay" / "fit.json").write_text(json.dumps({"found": "не проверено", "причина": "чернил не найдено"}, ensure_ascii=False), encoding="utf-8")
+    ov = {"overlay_status": "не проверено", "причина": "чернил не найдено"}
+    (opus / "overlay.json").write_text(json.dumps(ov, ensure_ascii=False), encoding="utf-8")
+    pc = opus / "plan-clean.json"
+    t = time.time() - 50
+    os.utime(opus / "overlay.json", (t - 50, t - 50))
+    os.utime(pc, (t, t))                                          # план переписан после замера (окна)
+    do = {f: (opus / f).read_bytes() for f in ("overlay.json", "overlay/walls.csv")}
+    monkeypatch.setattr(TE, "_perezamer", lambda *a, **k: pytest.fail("без привязки перемер не запускается"))
+    col = {"plan": str(pc), "fit": None, "overlay": dict(ov)}
+    TE.zamer_posle_okon(CtxItog(), col, None, ruki)
+    why = col["overlay"]["ne_izmeren"]
+    assert why == "не измерен: нет привязки плана к листу (чернил не найдено)"
+    assert "ustarel" not in col["overlay"] and col["overlay"]["overlay_status"] == "не проверено"
+    assert {f: (opus / f).read_bytes() for f in do} == do
+    S = SO.zagruzit(opus)
+    assert not S.zamer.izmereno and S.zamer.prichina == why, S.zamer.prichina

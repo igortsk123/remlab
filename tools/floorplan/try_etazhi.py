@@ -3414,11 +3414,24 @@ def _zamer_ot_plana(pc: Path, sha_now: str) -> bool:
         return True
 
 
+def _zamer_ne_izmeren(col: dict, pc: Path) -> None:
+    """Лист без привязки плана (T-20261207-12, perm-10586785: «чернил не найдено»): мерить не к чему. Это не «устарел» (прежнего замера по месту не было), а «не измерен» с причиной:
+    `col['overlay']['ne_izmeren']` и `overlay/zamer.json` {'ne_izmeren', 'plan_sha256'} — причину читает загрузчик состояния (`sostoyanie`, мерка В3). Файлы наложения не трогаются."""
+    ov = col.get('overlay') or {}
+    prichina = 'не измерен: нет привязки плана к листу (%s)' % (ov.get('причина') or 'причина не записана')
+    col['overlay'] = dict(ov, ne_izmeren=prichina)
+    with contextlib.suppress(Exception):
+        d = pc.parent / 'overlay'
+        if d.is_dir():
+            _atomic(d / 'zamer.json', json.dumps({'ne_izmeren': prichina, 'plan_sha256': hashlib.sha256(pc.read_bytes()).hexdigest()}, ensure_ascii=False, indent=1) + '\n')
+    log('замер наложения: %s' % prichina)
+
+
 def zamer_posle_okon(ctx, col: dict, pt: dict | None, ruki: dict | None) -> None:
     """T-20261206-18-fix п. 2: `okna_po_ryadu` приводит ширины окон к типовым и переписывает `plan-clean.json` ПОСЛЕ замера итога — на переигровке замер оказывался «от другого плана» (хеш плана ≠ записанный)
     даже при исправном перемере после подтяжки. Окна изменили план (хеш до ≠ после) — замер итога делается заново по итоговому плану ТЕМ ЖЕ листом и привязкой, что и после подтяжки (`pt['zamer']`: найденное
     положение или привязка итога); нет такого замера (подтяжка выкл или план не менялся) — по привязке итога `_fit_posle_pravok` и листу сборки. Не вышло — замер помечен устаревшим с причиной
-    (не годный замер не подсовывается). Окна план не изменили — ничего не делает."""
+    (не годный замер не подсовывается). Окна план не изменили — ничего не делает. Привязки нет вовсе (лист не наложился) — «не измерен» (`_zamer_ne_izmeren`)."""
     pc = Path(col['plan'])
     sha_now = _sha_plana(pc)
     if sha_now is None or _zamer_ot_plana(pc, sha_now):
@@ -3431,6 +3444,9 @@ def zamer_posle_okon(ctx, col: dict, pt: dict | None, ruki: dict | None) -> None
             return
         else:
             fp = _fit_posle_pravok(col, ruki)
+            if not fp.is_file():                              # нет привязки: правило отдаёт `Path('')`, чтение его — IsADirectoryError на '.'
+                _zamer_ne_izmeren(col, pc)
+                return
             sheet, fit, bez = Path(getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'), json.loads(fp.read_text(encoding='utf-8')), True
         why = _perezamer(ctx, pc, {'sheet2': str(sheet), 'fit_g2': fit}, bez, 'после окон по ряду')
     except Exception as e:  # noqa: BLE001 — перемер только для проверок: сбой = «устарел»

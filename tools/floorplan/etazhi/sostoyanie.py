@@ -243,7 +243,7 @@ def pechat(plan: dict, list_, fit: dict) -> dict:
 
 def _zamer_pisatelya(opus: Path, ov: dict, w_p: Path, plan_put: Path | None = None) -> str | None:
     """Что про замер говорит его писатель (`try_etazhi.nalozhenie_poisk`, T-20261206-16): `overlay/zamer.json` и `overlay.json['zamer']`. → причина «не измерено» или None.
-    1) `overlay/zamer.json` есть, но не читается — не измерено (доказать, что замер свой и свежий, нечем).
+    1) `overlay/zamer.json` есть, но не читается — не измерено (доказать, что замер свой и свежий, нечем); с полем `ne_izmeren` — не измерено по записанной там причине.
     2) `ustarel: true` (в `zamer.json` или в `overlay.json['zamer']`) — писатель сам пометил, что перемер не вышел и файлы замера прежние (от плана ДО подтяжки): причина — из файла.
     3) метаданные противоречат: один из двух файлов есть, другого нет, или общие поля (хеши плана, листа, привязки, walls.csv) расходятся — комплект смешан (обрыв установки, потеря файла).
     4) `walls.csv` нет — не измерено ВСЕГДА (и без записанного хеша: стен замера нет). Записан хеш (`walls_csv_sha256`) — файл обязан совпасть (подменили/дописали после замера; классы стен — вход В3).
@@ -257,6 +257,8 @@ def _zamer_pisatelya(opus: Path, ov: dict, w_p: Path, plan_put: Path | None = No
         if zj is None:
             return 'overlay/zamer.json не читается — не доказано, что замер свой и свежий'
     zo = ov.get('zamer') if isinstance(ov.get('zamer'), dict) else None
+    if zj and zj.get('ne_izmeren'):              # писатель: мерить было не к чему (лист без привязки, T-20261207-12) — это причина, а не «замер старше входа»
+        return str(zj['ne_izmeren'])
     for istochnik, z in (('overlay/zamer.json', zj), ('overlay.json[zamer]', zo)):
         if z and z.get('ustarel') is True:
             return 'замер помечен устаревшим (%s): %s' % (istochnik, z.get('prichina') or z.get('ustarel_prichina') or 'причина не записана')
