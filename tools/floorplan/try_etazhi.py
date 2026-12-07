@@ -2884,6 +2884,9 @@ def _poisk_formy(ctx, plan: dict, g, fit: dict, rabota: Path, vyp_switch: Path |
     try:                                               # поиск формы: сбой — шаг 1 как раньше
         import vypryamlenie as VYP
         Rv_poisk = VYP.load_rules(vyp_switch)
+        import vypryamlenie_do as VD
+        if getattr(ctx, 'wd', None) and VD.vypryamlen(ctx.wd):          # лист уже выпрямлен до чтения (T-20261207-18): второй наклон по плану не подбираем
+            Rv_poisk = dict(Rv_poisk, poisk_gomografiya=False)
         with zamer(ctx, 'poisk_formy'):
             poisk = VYP.poisk_dlya_shaga1(plan, g, fit, Rv_poisk, rabota=rabota)
         if Rv_poisk.get('vkl_poisk_formy'):             # раньше причина отказа нигде не писалась (T-20261202-6 ч. 2: «почему на 9taTjy поиска нет» пришлось восстанавливать по входам)
@@ -3569,6 +3572,23 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     return res
 
 
+def vypryamit_do_chteniya(wd: Path, source: dict) -> dict | None:
+    """`etazhi/vypryamlenie_do.py`: `sheet.png` → выпрямленный по линиям самого листа (исходный и матрица — рядом и в `source`). Выключено, ровный лист, отказ сторожа
+    или сбой — лист побайтно прежний. Модели, привязка, подтяжка и страница дальше работают с тем, что лежит в `sheet.png`."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import vypryamlenie_do as VD
+        p = VD.shag(wd)
+        if p is not None:
+            VD.v_source(source, p)
+            log('выпрямление до чтения: ' + ('лист выпрямлен, поворот %.1f°' % p['povorot_grad'] if p['primeneno'] else 'лист не тронут — %s' % p['prichina']))
+        return p
+    except Exception as e:  # noqa: BLE001 — шаг необязательный: лист как был
+        log('выпрямление до чтения: сбой %s: %s — лист как был' % (type(e).__name__, e))
+        return None
+
+
 # ── процесс-задание ────────────────────────────────────────────────────────────────────────────────────────────
 
 def run_job(a, chain=None) -> int:
@@ -3596,6 +3616,7 @@ def run_job(a, chain=None) -> int:
         snap = chain.get('snapshot', resolve_snapshot)(a.snap or os.environ.get('TRIAL_ETAZHI_SNAP') or None)
         log(f'снимок {snap["name"]} · {snap["files"]} файлов сошлись · SHA256SUMS {snap["sums_sha"][:12]}…')
         sheet, source, flags = pipeline.prepare(Path(a.input), a.mime, W)
+        vypryamit_do_chteniya(W, source)                    # косой лист — выпрямить ДО первого чтения (T-20261207-18; выключатель ВЫКЛ)
         listing_text = Path(a.listing_file).read_text(errors='replace') if a.listing_file else ''
         py = os.path.expanduser(os.environ.get('TRIAL_ETAZHI_PY') or READER_PY_DEFAULT)
         if not os.path.exists(py):

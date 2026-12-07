@@ -1139,7 +1139,9 @@ def poisk_formy(plan, g, fit, Rv=None, Pn=None):
             sol = least_squares(res, np.zeros(8), bounds=(-lim, lim), loss='soft_l1', f_scale=cap / 3.0 / math.sqrt(N), max_nfev=int(Rv['poisk_lsq_nfev']))
             h = sol.x
             bad = _proverki_gom(c1, diag, h, Q1, Rv)
-            if bad is None:
+            if Rv.get('poisk_gomografiya') is False:             # лист выпрямлен ДО чтения (vypryamlenie_do) — только подобие
+                podobie['gomografiya_otkaz'] = 'лист выпрямлен до чтения'
+            elif bad is None:
                 variants.append(('gomografiya', lambda Q, p=p, c1=c1, h=h: _gom(_sim(Q, c, p), c1, diag, h), h))
             else:
                 podobie['gomografiya_otkaz'] = bad
