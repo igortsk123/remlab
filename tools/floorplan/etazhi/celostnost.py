@@ -23,6 +23,7 @@ from shapely.ops import unary_union
 
 import area_flag as AF
 import plan_ruki as PR
+from slipshiesya_dveri import perekrytie
 
 PRAVILA_PATH = Path(__file__).resolve().parent / 'rules' / 'celostnost.json'
 PRAVILA = json.loads(PRAVILA_PATH.read_text(encoding='utf-8'))
@@ -119,9 +120,7 @@ def _k3v(plan: dict, pr: dict, ku: float) -> int:
         for a in range(len(lst)):
             for b in range(a + 1, len(lst)):
                 x, y = lst[a], lst[b]
-                lo = max(x['offset'], y['offset'])
-                hi = min(x['offset'] + x['width'], y['offset'] + y['width'])
-                if hi - lo > pr['nalez_proyomov_m'] / ku:
+                if perekrytie(x['offset'], x['offset'] + x['width'], y['offset'], y['offset'] + y['width']) > pr['nalez_proyomov_m'] / ku:
                     n += 1
     return n
 
