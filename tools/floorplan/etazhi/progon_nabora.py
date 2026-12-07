@@ -361,6 +361,8 @@ def shag_chtenie(P: Progon, a, wt: Path, rows: list[dict]) -> int:
                 continue
             try:
                 odin(name)
+            except Exception as e:  # noqa: BLE001 — сбой одного листа не роняет поток: попытка листа, дальше по очереди
+                P.upal('chtenie', name, '%s: %s' % (type(e).__name__, e))
             finally:
                 with lock:
                     v_rabote.discard(name)
@@ -370,7 +372,7 @@ def shag_chtenie(P: Progon, a, wt: Path, rows: list[dict]) -> int:
     [t.start() for t in th]
     [t.join() for t in th]
     P.hod('чтение: закончено, прочитано %d, не прошли %d, ждут %d' % (len(list(P.q('chtenie', 'vyhod').glob('*.json'))), len(list(P.q('chtenie', 'sboj').glob('*.json'))), len(P.zhdut('chtenie'))))
-    return 0 if not (st['stop'] or list(P.q('chtenie', 'sboj').glob('*.json'))) else 1
+    return 0 if not (st['stop'] or P.zhdut('chtenie') or list(P.q('chtenie', 'sboj').glob('*.json'))) else 1
 
 
 # ---------------------------------------------------------------- шаг 2: полный путь пачкой
@@ -419,9 +421,14 @@ def shag_polnyj(P: Progon, a, wt: Path, sha: str, rows: list[dict]) -> int:
         with (d / 'salad.log').open('ab') as lg:
             rc = subprocess.run(cmd + [str(d / 'pachka.json')], stdout=lg, stderr=subprocess.STDOUT).returncode
         it = chitat(d / 'itog.json')
+        ne_pogasheno = (it or {}).get('ne_pogasheno') or ('rc=4' if rc == 4 else '')
+        if ne_pogasheno:                             # прежде всего прочего: пока стоп машин не подтверждён, новых пачек нет
+            P.hod('❗❗ Salad: остановка машин не подтверждена (%s) — проверить tools/ops/salad_live.py; новых пачек не даю' % ne_pogasheno)
         if it is None or it.get('ne_zapustilas'):    # пачка не считалась вовсе — листы не виноваты, попытка не тратится
             pustyh += 1
             P.hod('❗ полный путь: пачка %03d не посчиталась (rc=%d): %s — см. %s' % (k, rc, (it or {}).get('ne_zapustilas') or 'нет itog.json', d / 'salad.log'))
+            if ne_pogasheno:
+                return 4
             if pustyh >= 2:
                 P.hod('❗ полный путь остановлен: две пачки подряд не запустились')
                 return 1
@@ -439,8 +446,7 @@ def shag_polnyj(P: Progon, a, wt: Path, sha: str, rows: list[dict]) -> int:
             elif not r.get('ne_schitalsya'):                 # не дошла очередь внутри пачки — лист ждёт следующей, попытка не тратится
                 P.upal('polnyj', x, r.get('prichina') or 'пачка не вернула result.json')
         P.hod('полный путь: пачка %03d — готово %d из %d, расход %.4f долл. (всего %.4f из %.2f)' % (k, ok, len(imena), float(it.get('usd', 0)), potracheno(P), a.cap_vsego))
-        if it.get('ne_pogasheno'):
-            P.hod('❗❗ Salad: остановка машин не подтверждена (%s) — проверить tools/ops/salad_live.py; новых пачек не даю' % it['ne_pogasheno'])
+        if ne_pogasheno:
             return 4
     P.hod('полный путь: закончено, готово %d, не прошли %d, ждут %d' % (len(list(P.q('polnyj', 'vyhod').glob('*.json'))), len(list(P.q('polnyj', 'sboj').glob('*.json'))), len(P.zhdut('polnyj'))))
     return 0 if not (P.zhdut('polnyj') or list(P.q('polnyj', 'sboj').glob('*.json'))) else 1

@@ -7,7 +7,7 @@
 КОНТРОЛЬНЫЙ ЛИСТ. Инструмент требует эталон, посчитанный здесь: машины сверяются с ним. Эталон — ОДИН на весь прогон (первый лист первой пачки), один раз,
 под heavy-slot; это единственный счёт полного пути на наших ядрах.
 
-itog.json: {"usd", "listy": {имя: {"ok", "papka" | "prichina"}}} · пачка не считалась вовсе — {"usd": 0, "ne_zapustilas": причина} · стоп не подтверждён — "ne_pogasheno"."""
+itog.json: {"usd", "listy": {имя: {"ok", "papka" | "prichina"}}} · пачка не считалась — "ne_zapustilas": причина (без "usd" = расход неизвестен) · стоп не подтверждён — "ne_pogasheno"."""
 from __future__ import annotations
 
 import fcntl
@@ -205,7 +205,8 @@ def main(argv=None, run=subprocess.run) -> int:
         except Exception as e:  # noqa: BLE001 — причина уходит в итог пачки, а не теряется
             return konec({'usd': 0.0, 'ne_zapustilas': '%s: %s' % (type(e).__name__, str(e)[:500])})
         if not (out / 'summary.json').is_file():
-            return konec({'usd': 0.0, 'ne_zapustilas': 'salad_recount rc=%d без summary.json' % rc, **({'ne_pogasheno': 'rc=4'} if rc == 4 else {})})
+            # платная команда шла, а отчёта нет: расход неизвестен — без 'usd' прогон считает пачку по её потолку
+            return konec({'ne_zapustilas': 'salad_recount rc=%d без summary.json' % rc, **({'ne_pogasheno': 'rc=4'} if rc == 4 else {})})
         return konec(sobrat(p, spec, out))
 
 

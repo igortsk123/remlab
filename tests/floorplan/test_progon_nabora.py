@@ -49,7 +49,7 @@ sys.exit(3)
 SALAD = '''
 import json, os, sys, time
 from pathlib import Path
-p = json.loads(Path(sys.argv[1]).read_text())
+p = json.loads(Path(sys.argv[-1]).read_text())           # путь пачки — последним, как у настоящей команды
 d, progon = Path(p['papka']), Path(p['progon'])
 names = [x['name'] for x in p['listy']]
 with open(os.environ['ZHURNAL'], 'a') as f:
@@ -60,6 +60,9 @@ while need and len(list((progon / 'ocheredi/1-chtenie/vyhod').glob('*.json'))) <
     if time.time() - t0 > 30:
         sys.exit(9)
     time.sleep(0.05)
+if os.environ.get('NE_POGASHENO'):
+    (d / 'itog.json').write_text(json.dumps({'ne_zapustilas': 'отчёта нет', 'ne_pogasheno': 'rc=4'}))
+    sys.exit(1)
 itog = {'usd': float(os.environ.get('USD', '0.01')), 'listy': {}}
 for n in names:
     m = progon / ('byl-pachka-' + n)
@@ -198,6 +201,24 @@ def test_potolok_progona_ostanavlivaet_pachki(stend, monkeypatch):
     assert 'выше потолка прогона' in (stend.progon / 'hod.txt').read_text()
 
 
+def test_stop_mashin_ne_podtverzhdyon_novyh_pachek_net(stend, monkeypatch):
+    nab = stend.nabor()
+    assert PN.main(stend.argv(nab, '--shagi', 'chtenie')) == 0
+    monkeypatch.setenv('NE_POGASHENO', '1')
+    assert PN.main(stend.argv(nab, '--shagi', 'polnyj', '--cap-pachka', '0.2')) == 4
+    assert len(stend.zhurnal('pachka')) == 1
+    assert stend.marki('2-polnyj', 'vhod') == VSE                                       # листы не виноваты — ждут
+    assert PN.potracheno(PN.Progon(stend.progon, {})) == 0.2                                  # расход неизвестен — считаем по потолку пачки
+
+
+def test_sboj_v_potoke_chteniya_ne_tihij(stend, monkeypatch):
+    def slomano(*a):
+        raise OSError('диск')
+    monkeypatch.setattr(PN, 'komanda_chteniya', slomano)
+    assert PN.main(stend.argv(stend.nabor(2), '--shagi', 'chtenie')) == 1
+    assert stend.marki('1-chtenie', 'sboj') == ['l0', 'l1']
+
+
 def test_vtoroj_takoj_zhe_shag_otkazyvaet(stend):
     nab = stend.nabor()
     P = PN.Progon(stend.progon, {})
@@ -281,6 +302,10 @@ def test_zadanie_salad_i_sbor_itoga(stend):
         vt = [f for f in spec['common_files'] if f.endswith('nakladka/' + str(PN.VTOROJ))]
         assert vt and json.loads(Path(vt[0]).read_text())['vtoroj_prohod'] == {'enabled': False, 'x': 1}   # на машину едет выключенный второй проход
         assert all(os.path.isfile(f) for f in spec['common_files']) and all(os.path.isfile(f) for j in spec['jobs'] for f in j['files'])
+    (d / 'salad-out' / 'summary.json').rename(d / 'salad-out' / 'summary.prezhnij')
+    (d / 'itog.json').rename(d / 'itog.prezhnij')
+    assert PS.main([str(pj)], run=lambda cmd, **kw: type('R', (), {'returncode': 0, 'stdout': '', 'stderr': ''})()) == 1
+    assert 'usd' not in json.loads((d / 'itog.json').read_text())                           # платная команда без отчёта — не «0 долл.»
     assert sum('progon-etalon' in c for c in komandy) == 1
     platnye = [c for c in komandy if '--apply' in c]
     assert len(platnye) == 2 and all(c[c.index('--cap') + 1] == '0.2' and c[c.index('--groups') + 1] == '2' for c in platnye)
