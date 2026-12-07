@@ -324,10 +324,11 @@ def _otkryvanie(lv, gs, rooms, pr, rep):
         if lst:
             sw = {**lst, 'src': 'list'}
             kuda = None if 'hinge' in lst else 'сторона по листу, петлю выберет расстановка'
-        elif pr.get('opens_to_plana') and o.get('opens_to') in ('left', 'right'):
+        elif pr.get('opens_to_plana') and o.get('opens_to') in ('left', 'right') and (pr.get('opens_to_vnutrennie') or _vhod_plana(g, vhodnaya)):
             # Ч6 (владелец TG 4404, директор 07.12): ясной дуги нет — сторона из ответа нейросети (Opus видел дугу или черту створки) или чистки Ч6
             # (вход без поля — наружу), раньше правил vhod/koridor. opens_to — сторона, если смотреть from→to стены (y вниз): left = (u_y, −u_x) = −нормаль → −1.
-            # Петлю не берём (сверена только сторона) — её выберет расстановка.
+            # Петлю не берём (сверена только сторона) — её выберет расстановка. Внутренние двери — только при opens_to_vnutrennie (ждёт слова владельца:
+            # отход от его правила «в коридор», 9000008).
             sw = {'side': -1 if o['opens_to'] == 'left' else 1, 'src': 'chistka_Ch6' if o.get('src') == 'chistka_Ch6' else 'opus'}
             kuda = 'сторона из плана (%s), петлю выберет расстановка' % sw['src']
         elif g is vhodnaya and pr.get('vhodnaya_naruzhu'):
@@ -354,6 +355,11 @@ def _otkryvanie(lv, gs, rooms, pr, rep):
             o['swing'] = sw
             rep['otkryvanie'].append({'id': o.get('id'), 'wall': g['wall'].get('id'), 'src': sw['src'], 'kuda': kuda,
                                       'dugi': round(sila, 2)})
+
+
+def _vhod_plana(g, vhodnaya) -> bool:
+    """Входная дверь для стороны из плана: найдена здесь (`_vhodnaya`), или Opus назвал её d_entrance, или её нашла чистка Ч6 (`src: chistka_Ch6`)."""
+    return g is vhodnaya or g['o'].get('id') == 'd_entrance' or g['o'].get('src') == 'chistka_Ch6'
 
 
 def _vhodnaya(gs, rooms):

@@ -221,14 +221,28 @@ def _s_opens_to(**pole):
 
 
 def test_otkryvanie_opens_to_plana_ranshe_pravila():
-    # дуг нет; wt (0,0)→(6,0): right = (0, 1) — внутрь, в прихожую (+1), правило vhod дало бы −1; vmid (3,0)→(3,6): left = (1, 0) — в R1 (−1), правило «в коридор» дало бы +1;
-    # d3 между двумя комнатами (правила нет) — тоже по полю; d2 без поля — правило «в коридор» как раньше
-    p = _s_opens_to(d0={'opens_to': 'right'}, d1={'opens_to': 'left', 'src': 'chistka_Ch6'}, d3={'opens_to': 'right', 'hinge': 'start'})
+    # дуг нет; вход d0 на wt (0,0)→(6,0): right = (0, 1) — внутрь, в прихожую (+1), правило vhod дало бы −1 → по полю
+    p = _s_opens_to(d0={'opens_to': 'right'}, d1={'opens_to': 'left'}, d3={'opens_to': 'right', 'hinge': 'start'})
     _p, p2, rep, notes = run(sheet(), p)
     sw = {k: o.get('swing') for k, o in ops(p2).items()}
-    assert sw['d0'] == {'side': 1, 'src': 'opus'} and sw['d1'] == {'side': -1, 'src': 'chistka_Ch6'} and sw['d3'] == {'side': 1, 'src': 'opus'}   # петля Opus не берётся
-    assert sw['d2'] == {'side': -1, 'src': 'koridor'}
+    assert sw['d0'] == {'side': 1, 'src': 'opus'}
     assert any('d0' in n and 'из плана' in n for n in notes)
+    # внутренние (opens_to_vnutrennie выкл, ждёт слова владельца) — как было: d1 в коридор (+1), хотя поле left; d3 между комнатами — стороны нет
+    assert sw['d1'] == {'side': 1, 'src': 'koridor'} and sw['d3'] is None
+    # под-выключатель вкл — внутренние тоже по полю (vmid (3,0)→(3,6): left = (1, 0) — в R1, −1); петля Opus не берётся
+    _p, p2, _r, _n = run(sheet(), p, pr=dict(VKL, opens_to_vnutrennie=True))
+    assert ops(p2)['d1']['swing'] == {'side': -1, 'src': 'opus'} and ops(p2)['d3']['swing'] == {'side': 1, 'src': 'opus'}
+
+
+def test_otkryvanie_opens_to_vnutrennie_vykl_po_umolchaniyu():
+    assert PL.PRAVILA['opens_to_plana'] is True and PL.PRAVILA['opens_to_vnutrennie'] is False
+    assert 'слова владельца' in PL.PRAVILA['_opens_to_vnutrennie_why']
+    p = plan()
+    for o in p['levels'][0]['openings']:
+        if o['id'] == 'd0':
+            o.update(id='vx', src='chistka_Ch6', opens_to='right')     # вход, найденный чисткой Ч6, — тоже по полю
+    _p, p2, _r, _n = run(sheet(), p)
+    assert ops(p2)['vx']['swing'] == {'side': 1, 'src': 'chistka_Ch6'}
 
 
 def test_otkryvanie_opens_to_vykl_i_duga_silnee():
