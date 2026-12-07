@@ -225,13 +225,13 @@ def mera_v3(plan_path, sheet_path, fit_path, ov, walls_csv, kind: str = 'floor_p
         raise ValueError(f'лист не открылся: {sheet_path}')
     if isinstance(ov, dict) and ov.get('ustarel'):                      # T-16: замер не обновился после подтяжки/поиска — это «не измерено», не «плохо» (отчёт r4 T-16): мерку не считаем, вызывающий не трогает
         raise ValueError('замер устарел: %s' % (ov.get('ustarel_prichina') or 'не обновился после подтяжки'))
+    if isinstance(ov, dict) and ov.get('ne_izmereno'):                  # то же для вырожденной / заменённой без замера привязки (T-20261207-02): ни места, ни стен — оценки нет
+        raise ValueError('замер не измерен: %s' % ov['ne_izmereno'])
     m = mesto(ov, walls_csv)
     klassy = Z.steny_csv(Path(walls_csv))
     oc = dict(Z.ocenit(plan, g, fit, m['status'], klassy, kind))
     if not isinstance(oc.get('horoshij'), bool):
         raise ValueError('мерка В3: нет булева horoshij в ответе')
-    if m.get('ne_izmereno'):                                            # привязка вырождена (T-20261207-02): доля по стенам того же замера — не число
-        oc['na_linii'] = None
     return {'ocenka': {**m, **oc}, 'klassy': klassy}                    # ответ `zamena.ocenit` главнее: свои status/na_linii он уже посчитал (m — запасные, для записи)
 
 

@@ -489,6 +489,16 @@ def tochka_v_rezultate(res: dict, sheet, po_h: bool = True, R: dict | None = Non
     return tochka(r, obl, R, imya)
 
 
+def tochka_po_fit(res: dict, fit, sheet) -> bool:
+    """та же панель ответа, поставленная по привязке `fit` (масштаб, сдвиг), была бы точкой? Так видно, что замер `collect` (он по `overlay/fit.json`) мерил точку,
+    хотя в ответе план уже нормальный: привязку починили раньше (`plan_po_rukam` → `proverit`)."""
+    if not (isinstance(fit, dict) and fit.get('shift_px') and fit.get('scale_px_per_unit_cm')):
+        return False
+    sh = {'x0': fit['shift_px'][0], 'y0': fit['shift_px'][1], 'pxPerCm': fit['scale_px_per_unit_cm']}
+    probe = dict(res, panels=[dict(p, sheet=sh) for p in res.get('panels') or [] if p.get('sheet')])
+    return tochka_v_rezultate(probe, sheet, po_h=False) is not None
+
+
 def _ramka_po_h(res: dict) -> None:
     """поиск формы дал годную гомографию, а x0/y0/pxPerCm остались от точки: рамка листа (по ней режут превью) — по той же гомографии."""
     for p in res.get('panels') or []:
@@ -502,9 +512,9 @@ def _ramka_po_h(res: dict) -> None:
             p['sheet'] = dict(sh, x0=round(px[0] - cm[0] * k, 1), y0=round(px[1] - cm[1] * k, 1), pxPerCm=round(k, 6))
 
 
-def perepriviazat(res: dict, plan, fit, sheet) -> str | None:
+def perepriviazat(res: dict, plan, fit, sheet, vyshlo: dict | None = None) -> str | None:
     """план-точка → другая привязка тем, что уже есть: поиск формы (`h`), иначе вторая подгонка (`proverit`, только «исправлена»). Меняет `res['panels'][].sheet`;
-    → чем перепривязали; нечем — None, панели как были."""
+    → чем перепривязали; нечем — None, панели как были. `vyshlo['fit']` — принятая вторая подгонка: по ней вызывающий ставит комплект замера (панели = её сдвиг и масштаб)."""
     if tochka_v_rezultate(res, sheet) is None:
         if tochka_v_rezultate(res, sheet, po_h=False) is None:
             return None
@@ -518,6 +528,8 @@ def perepriviazat(res: dict, plan, fit, sheet) -> str | None:
         if p.get('sheet'):
             p['sheet'] = {'x0': nf['shift_px'][0], 'y0': nf['shift_px'][1], 'pxPerCm': nf['scale_px_per_unit_cm']}
     if tochka_v_rezultate(res, sheet) is None:
+        if vyshlo is not None:
+            vyshlo['fit'] = nf
         return 'вторая подгонка'
     for p, sh in zip(res.get('panels') or [], bylo):
         if sh:
