@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dveri_min as DM  # noqa: E402
 import plan_pravila as PP  # noqa: E402
+import vhod_naruzhu as VN  # noqa: E402
 
 VKL = dict(DM.PRAVILA, enabled=True)
 bad = []
@@ -44,6 +45,7 @@ src = plan([op('d1', 'w_out', 1.0, 0.35), op('d2', 'w_ab', 1.0, 0.4)])
 raw = json.dumps(src, ensure_ascii=False, sort_keys=True)
 check(DM.PRAVILA['enabled'] is False, 'в репо правило выключено (dveri_min.json enabled: false)')
 check(DM.primenit(src) is src and json.dumps(src, ensure_ascii=False, sort_keys=True) == raw, 'выкл: тот же объект, план не изменён')
+VN.PRAVILA['enabled'] = False                                               # Ч6 (вход наружу) пишет opens_to — здесь проверяем только dveri_min
 p, h, _s, _n = PP.primenit(src)
 check(p is src, 'выкл: plan_pravila.primenit возвращает тот же план')
 
