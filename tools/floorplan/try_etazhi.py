@@ -3554,7 +3554,7 @@ def privyazka_v_komplekt(ctx, col: dict, ruki: dict | None, nf: dict) -> None:
         _atomic(p, json.dumps(fit, ensure_ascii=False, indent=1) + '\n')
     if zh is not None:
         ruki['fit'] = ovd / 'fit-ruki.json'
-        zh.pop('fit_baza', None)                            # fit.json уже та самая привязка: починки «в памяти» в журнале не остаётся
+        zh.pop('fit_baza', None)                            # в fit.json уже она — починки «в памяти» в журнале не остаётся
         _atomic(Path(ctx.wd) / 'ruki.json', json.dumps(zh, ensure_ascii=False, indent=1) + '\n')
     import try_vtoroj_prohod as VT
     zhurnal = Path(ctx.wd) / 'ruki.json'
