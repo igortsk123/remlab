@@ -262,6 +262,8 @@ def _sc_pt(p, k):
 FIT_RUKI = SO.FIT_RUKI
 RUKI_ZHURNAL = SO.RUKI_ZHURNAL                             # <wd>/ruki.json — журнал правок человека (его пишет `try_etazhi.build_result`)
 FIT_POISK = SO.FIT_POISK
+FIT_BAZA = SO.FIT_BAZA
+baza_pravok = SO.baza_pravok                               # запись в журнал: правки от починенной привязки (T-20261207-01)
 
 
 def fit_poisk(fit) -> Path:
@@ -270,7 +272,7 @@ def fit_poisk(fit) -> Path:
 
 
 def fit_posle_pravok(fit, ruki: dict | None = None, zhurnal=None) -> Path:
-    """По какой привязке мерить и тянуть план ПОСЛЕ правок человека (T-30, проба №4 sochi 06.12). Правило и его описание — `sostoyanie.fit_posle_pravok` (перенесено без изменений поведения, T-20261206-15);
+    """По какой привязке мерить и тянуть план ПОСЛЕ правок человека (T-30, проба №4 sochi 06.12). Правило и его описание — `sostoyanie.fit_posle_pravok` (перенесено сюда T-20261206-15);
     тут — прежнее имя для вызывающих (`try_etazhi._fit_posle_pravok`, `try_podtyazhka_novogo`)."""
     return SO.fit_posle_pravok(fit, ruki, zhurnal)
 

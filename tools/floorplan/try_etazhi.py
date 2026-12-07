@@ -2302,8 +2302,9 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
         # копию не перезаписываем. Шаг А берёт исходный fit.json к плану до правок — как в первый раз.
         raw = (bak if bak.exists() else pc).read_text(encoding='utf-8')
         plan = json.loads(raw)
-        fit = json.loads(Path(col['fit']).read_text(encoding='utf-8')) if col.get('fit') else None
-        fit = PODG.proverit(fit, plan, getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png', kom, kljuch=str(col['fit']) if col.get('fit') else None)   # вырожденная подгонка (совет 117 § 1)
+        fit_json = json.loads(Path(col['fit']).read_text(encoding='utf-8')) if col.get('fit') else None
+        fit = PODG.proverit(fit_json, plan, getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png', kom, kljuch=str(col['fit']) if col.get('fit') else None)   # вырожденная подгонка (совет 117 § 1)
+        pochinena = PRK.baza_pravok(fit_json, fit)          # починена в памяти (не то положение, что в fit.json) — в журнал, иначе сверка fit-ruki ждёт fit.json / k (T-20261207-01)
         l6 = None
         with contextlib.suppress(OSError, ValueError):
             l6 = json.loads((labels6_dir(ctx) / ctx.sid / 'labels6-try.json').read_text(encoding='utf-8'))
@@ -2323,8 +2324,11 @@ def plan_po_rukam(ctx, col: dict) -> dict | None:
             out['do'] = bak
         if col.get('fit'):
             fr = Path(col['fit']).with_name('fit-ruki.json')
-            _atomic(fr, Path(col['fit']).read_text(encoding='utf-8') if fit2 is fit else json.dumps(fit2, ensure_ascii=False, indent=1) + '\n')
+            kak_est = fit2 is fit and not pochinena         # починенную привязку пишем и без шага А: копия fit.json вернула бы вырожденную
+            _atomic(fr, Path(col['fit']).read_text(encoding='utf-8') if kak_est else json.dumps(fit2, ensure_ascii=False, indent=1) + '\n')
             out['fit'] = fr
+            if pochinena:
+                zh[PRK.FIT_BAZA] = pochinena
         out['ruki'] = {int(j): v for j, v in (zh.get('komnaty') or {}).items()}
         import komnaty_tablica as KT                        # правка без комнаты плана — строкой с именем, как на Э2 (номер рядом, T-nomera-komnat)
         nom = {n.get('stroka'): n for n in ((kom.get('nomera') or {}).get('nomera') or []) if isinstance(n, dict)}
@@ -3493,7 +3497,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     sc = decide_scale(res, l5, tekst, person, plan=_plan_json(ruki['do'] if ruki and ruki['do'] else col['plan']))
     if ruki:
         ruki['zh']['decide_scale'] = {k: sc.get(k) for k in ('status', 'areaM2', 'areaSrc', 'lin', 'flags', 'dev', 'drawnM2', 'tier')}
-        if ruki['do']:                                  # план изменён правками: переходник ещё раз — по нему (и fit после шага А)
+        if ruki['do'] or ruki['zh'].get('fit_baza'):    # план изменён правками (и fit после шага А) или привязка починена: переходник ещё раз — по ним (страница = тот же fit, что у замера)
             with zamer(ctx, 'perehodnik'):
                 res = to_result(ctx, dict(col, fit=ruki['fit']), 'not_verified')
         if 'scale_po_cheloveku' in (ruki['zh'].get('flagi') or []):    # шаг А по цифрам человека: план в его масштабе (ответ 99 «что остаётся честным»)
