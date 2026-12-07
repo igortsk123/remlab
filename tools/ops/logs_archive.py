@@ -44,6 +44,8 @@ X ГБ» (и в обычном сухом прогоне строка итога
 проверяется у src/dst (отказ, код 2), у каждого кандидата, в move_one и prune_one; правило `archive.protected` только добавляет папки. 25.11 вход комода уехал вместе с папкой логов — входам набора там не место.
 HUNYUAN — С HDD НЕ УДАЛЯЕТСЯ НИКОГДА (T-20261207-19, владелец TG 4086): папка `mesh-models*` / `meshes-hunyuan*` или их архив — сама или где угодно внутри кандидата `--prune-hdd` — держит
 всю папку-кандидата (`hunyuan_in`, в hdd_candidates и prune_one). Имена заданы в коде: правилом rules и ссылками из кода это не выключается.
+ХРАНИТЬ ВСЕГДА (T-20261207-19, директор 07.12): эталоны (`*etalon*`, `*эталон*`, в т.ч. vrn-etalony), замороженное (`*zamoroz*`), ручная разметка (`*razmetk*`) и сырьё листов
+(`*ru-plans*_raw`, `ru-plans*/_raw`), сырой сбор (`*brauzer-sbor*`, `*_raw` внутри `*sbor*`), снимок фида `gdeslon_raw` — папка или файл с таким именем где угодно внутри кандидата `--prune-hdd` держит всю папку (`keep_in`, там же). Имена тоже в коде.
 Переопределения для проверки: LOGS_ARCHIVE_RULES (файл правил), LOGS_ARCHIVE_REPO (репозиторий для поиска ссылок)."""
 from __future__ import annotations
 
@@ -69,6 +71,8 @@ DEFAULTS = {'src': '~/remlab-logs', 'dst': '/mnt/hdd/remlab-logs-arhiv', 'days':
 PROTECTED_DEFAULT = ['~/remlab-inputs']   # входы наборов (T-20261125-75/2): не переносить, не удалять; правило `archive.protected` только ДОБАВЛЯЕТ папки
 HUNYUAN_NAMES = ('mesh-models*', 'meshes-hunyuan*')   # владелец TG 4086: модели Hunyuan и их архивы с HDD не удаляются никогда
 ARCHIVE_ENDS = ('.tar', '.tgz', '.zip', '.zst', '.gz', '.xz', '.7z')   # файл с таким именем — архив моделей; план mesh-models-*.md в копии репозитория не держит
+KEEP_FOREVER = ('*etalon*', '*эталон*', '*zamoroz*', '*razmetk*', '*ru-plans*_raw',   # эталоны, замороженное, ручная разметка, сырьё листов —
+                '*brauzer-sbor*', 'gdeslon_raw')                                        # сырой сбор ЖК и снимок фида партнёра (урок 1192): с HDD не удаляются никогда
 
 
 WT_DEFAULTS = {'idle_h': 12, 'big_mb': 200, 'base': 'origin/main', 'jobs': 4}
@@ -151,6 +155,27 @@ def hunyuan_in(path: str) -> str:
     for dp, dn, fn in os.walk(path):
         for n in dn + [f for f in fn if f.lower().endswith(ARCHIVE_ENDS)]:
             if hunyuan_name(n):
+                return os.path.join(dp, n)
+    return ''
+
+
+def keep_in(path: str) -> str:
+    """Что в path (она сама или любая глубина, папка или файл) надо хранить всегда: KEEP_FOREVER, `ru-plans*/_raw`, `*_raw` где-то внутри `*sbor*`; нет — ''.
+    По ссылкам не ходим. «Внутри» считается от самой path: имена папок выше неё не учитываются (кроме её родителя для `ru-plans*/_raw`)."""
+    def kept(name: str, above: list) -> bool:
+        low = name.lower()
+        if any(fnmatch.fnmatchcase(low, g) for g in KEEP_FOREVER) or (low == '_raw' and above and 'ru-plans' in above[-1]):
+            return True
+        return low.endswith('_raw') and any('sbor' in a for a in [*above, low])     # low — склеенное имя на HDD: `zhk-sbor-_raw`
+
+    real = os.path.realpath(path)
+    if kept(os.path.basename(real), [os.path.basename(os.path.dirname(real)).lower()] if os.path.basename(real).lower() == '_raw' else []):
+        return path
+    base = os.path.dirname(os.path.normpath(path))
+    for dp, dn, fn in os.walk(path):
+        above = os.path.relpath(dp, base).lower().split(os.sep)
+        for n in dn + fn:
+            if kept(n, above):
                 return os.path.join(dp, n)
     return ''
 
@@ -748,6 +773,10 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
         if hy:
             skipped.append((n, f'модели Hunyuan — не удаляются никогда ({os.path.relpath(hy, dst)})'))
             continue
+        kp = keep_in(p)
+        if kp:
+            skipped.append((n, f'хранить всегда: эталоны, замороженное, разметка, сырьё листов ({os.path.relpath(kp, dst)})'))
+            continue
         dirs.append(n)
     scope = r.get('refs_scope')
     code = refs(dirs, repo) if refs else repo_refs(dirs, repo, r.get('refs_exclude') or [], scope)
@@ -792,6 +821,9 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None) -> tuple[bo
     hy = hunyuan_in(p)
     if hy:
         return False, f'❗ {n}: внутри модели Hunyuan ({hy}) — отказ удалять'
+    kp = keep_in(p)
+    if kp:
+        return False, f'❗ {n}: хранить всегда ({kp}) — отказ удалять'
     shutil.rmtree(p)
     link = os.path.join(os.path.expanduser(r['src']), n)
     note = ''

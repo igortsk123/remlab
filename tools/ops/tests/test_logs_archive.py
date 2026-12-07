@@ -630,6 +630,26 @@ def test_hdd_prune_never_removes_hunyuan_models(world):
         assert not ok and 'Hunyuan' in line and (dst / n).is_dir() and os.path.islink(src / n)
 
 
+def test_hdd_prune_never_removes_etalons_markup_and_raw_sheets(world):
+    src, dst, repo, r = _hdd_world(world)                              # директор 07.12: хранить всегда, даже без ссылок из кода
+    cases = {'old-etalon-dir': 'x/posle-etalon/a.json', 'old-etalon-file': 'x/os-etalona.tsv', 'vrn-etalony': 'a/plan.json',
+             'old-frozen': 'zamorozheno-spiski/a.txt', 'old-markup': 'y/razmetka-direktor.tsv',
+             'etazhi-walls-ru-plans-svezhie2-_raw': 'kirov-1.html', 'old-with-raw': 'ru-plans-svezhie2/_raw/a.html',
+             'ru-brauzer-sbor': 'zhk/a.html', 'old-with-brauzer': 'x/ru-brauzer-sbor2/a.html', 'old-sbor-raw': 'zhk-sbor/y/feed_raw/a.json',
+             'ru-sbor-zhk': '_raw/a.html', 'old-feed': 'gdeslon_raw/a.xml', 'zhk-sbor-_raw': 'a.html'}
+    for n, f in cases.items():
+        mk(dst / n, {f: 10}, 20)
+    mk(dst / 'old-plain', {'t/_raw/a.html': 10, 'pokaz-etapy/_raw/k.png': 10, 'sbor/a.txt': 10}, 20)   # промежуточные кадры и сбор без сырья — обычная папка
+    later = NOW + 15 * DAY                                             # ctime только что созданных папок без ссылки — «сегодня»
+    todo, skipped = la.hdd_candidates(r, str(repo), now=later, live=lambda: {})
+    sk = dict(skipped)
+    assert all('хранить всегда' in sk[n] for n in cases), {n: sk.get(n) for n in cases}
+    assert not set(cases) & set(names(todo)) and 'old-plain' in names(todo)
+    for n in cases:                                                    # и при прямой подаче на удаление
+        ok, line = la.prune_one({'name': n, 'path': str(dst / n), 'total': 1}, r, now=later, live=lambda: {})
+        assert not ok and 'хранить всегда' in line and (dst / n / cases[n]).is_file()
+
+
 def test_main_prune_hdd_dry_by_default_and_apply_needs_flag(world, monkeypatch, capsys, tmp_path):
     src, dst, repo, r = _hdd_world(world)
     rules = tmp_path / 'rules2.json'
