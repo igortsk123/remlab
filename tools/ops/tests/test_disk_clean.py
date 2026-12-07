@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -303,6 +304,135 @@ def test_main_apply_needs_approval(home):
     rules, old = write_rules(home, approved=True)
     r = run(home, rules, '--apply', '--digest')
     assert r.returncode == 0 and not old.exists() and 'удаляю [bench_cache]' in r.stdout and 'убрано' in r.stdout
+
+
+# ── согласованный список (kind spisok) ────────────────────────────────────────────────────────────────────────────
+
+JOB = '{:016x}'.format
+
+
+def listed_tree(home, extra=()):
+    """Склад из пяти поколений с source.jpg + список на них (и на `extra`); реестр называет файл поколения 2."""
+    root = home / 'store' / 'v2'
+    src = {n: mk(root / f'112923_{n}' / JOB(n) / 'source.jpg') for n in range(1, 6)}
+    for n in range(1, 6):
+        mk(root / f'112923_{n}' / JOB(n) / 'model.glb')
+    reg = mk(home / 'reg.json', json.dumps({'a': f'{src[2]}', 'b': f'{root}/112923_1/{JOB(1)}/model.glb'}).encode())
+    rows = ['файл\tбайт_на_диске\tдлина\tmtime\tпочему']
+    for p in [*src.values(), *extra]:
+        st = os.stat(p)
+        rows.append(f'{p}\t{st.st_blocks * 512}\t{st.st_size}\t{int(st.st_mtime)}\tтест')
+    lst = mk(home / 'ubrat.tsv', ('\n'.join(rows) + '\n').encode())
+    R = {'id': 'agreed_list', 'kind': 'spisok', 'list': str(lst), 'sha256': hashlib.sha256(lst.read_bytes()).hexdigest(),
+         'roots': ['~/store/v2'], 'refs_files': [str(reg)]}
+    return root, src, R
+
+
+def listed_plan(R, refs=NOREFS, db=lambda s: [], held=frozenset()):
+    return dc.rule_spisok(R, refs, time.time(), db=db, held=held)
+
+
+def test_spisok_removes_only_listed_and_writes_journal(home):
+    root, src, R = listed_tree(home)
+    items, kept = listed_plan(R)
+    assert sorted(i['target'] for i in items) == sorted(str(src[n]) for n in (1, 3, 4, 5))
+    assert kept == [(str(src[2]), 'на него есть ссылка: reg.json')]
+    for it in items:
+        freed, err = dc.remove(it, {'log_dir': '~/log'})
+        assert err is None and freed > 0
+    assert [n for n in src if src[n].exists()] == [2], 'названный в реестре остался'
+    assert len(list(root.glob('*/*/model.glb'))) == 5, 'не из списка — не трогаем'
+    journal = (home / 'log' / 'spisok-udaleno.tsv').read_text().splitlines()
+    assert len(journal) == 4 and all('\tудаляю\tagreed_list\t' in x for x in journal)
+    items2, kept2 = listed_plan(R)
+    assert not items2 and (R['list'], 'файла уже нет: 4 из списка') in kept2
+
+
+def test_spisok_keeps_links_outside_roots_and_forbidden(home):
+    outside = mk(home / 'other' / JOB(9) / 'source.jpg')
+    secret = mk(home / 'store' / 'v2' / '_secrets' / JOB(8) / 'source.jpg')
+    sneaky = f"{home}/store/v2/../../other/{JOB(9)}/source.jpg"
+    root, src, R = listed_tree(home, extra=[outside, secret, sneaky])
+    target = mk(home / 'elsewhere' / 'photo.jpg', src[3].read_bytes())
+    src[3].unlink()
+    src[3].symlink_to(target)                                   # сам файл стал ссылкой
+    moved = home / 'moved'
+    src[4].parent.rename(moved)
+    src[4].parent.symlink_to(moved)                             # ссылка выше по пути
+    os.link(src[5], home / 'second-name.jpg')                   # жёсткая ссылка
+    items, kept = listed_plan(R)
+    assert [i['target'] for i in items] == [str(src[1])]
+    why = dict(kept)
+    assert why[str(outside)] == 'вне корней правила' and why[str(secret)] == 'запретный путь'
+    assert why[sneaky] == 'путь не в нормальном виде'
+    assert why[str(src[3])] == 'это ссылка' and why[str(src[4])] == 'в пути есть ссылка на другое место'
+    assert 'жёсткая' in why[str(src[5])]
+    assert outside.exists() and target.exists() and (moved / 'source.jpg').exists()
+
+
+def test_spisok_keeps_db_named_open_and_busy(home):
+    root, src, R = listed_tree(home)
+    items, kept = listed_plan(R, refs=([str(src[4].parent)], [f'convert {src[5]} out.png']),
+                              db=lambda s: [f'file://{src[1]}'], held={str(src[3])})
+    assert not items
+    why = dict(kept)
+    assert why[str(src[1])] == 'на него есть ссылка: база' and why[str(src[3])] == 'открыт процессом'
+    assert 'работает процесс' in why[str(src[4])] and 'работает процесс' in why[str(src[5])]
+
+
+def test_spisok_recheck_right_before_removal(home):
+    root, src, R = listed_tree(home)
+    items, _ = listed_plan(R)
+    it = {i['target']: i for i in items}
+    src[1].write_bytes(b'new photo')                            # переписан после плана
+    holder = subprocess.Popen([sys.executable, '-c', 'import sys,time; f=open(sys.argv[1],"rb"); print(1,flush=True); time.sleep(60)',
+                               str(src[3])], stdout=subprocess.PIPE)           # другой процесс открыл файл после плана
+    try:
+        holder.stdout.readline()
+        for n, word in ((1, 'изменился'), (3, 'открыт процессом')):
+            freed, err = dc.remove(it[str(src[n])], {'log_dir': '~/log'})
+            assert freed == 0 and word in err and src[n].exists()
+    finally:
+        holder.terminate()
+        holder.wait()
+    assert not (home / 'log' / 'spisok-udaleno.tsv').exists()
+
+
+def test_spisok_gives_nothing_without_sources(home):
+    root, src, R = listed_tree(home)
+    for rule, db in ((dict(R, sha256='0' * 64), lambda s: []),                      # список подменён
+                     (dict(R, list='~/нет.tsv'), lambda s: []),
+                     (dict(R, refs_files=['~/нет.json']), lambda s: []),
+                     (dict(R, refs_newest=['~/bindings-*.json']), lambda s: []),
+                     (R, lambda s: None)):                                          # база молчит
+        items, kept = listed_plan(rule, db=db)
+        assert not items and '(WARN)' in kept[0][1], kept
+    assert all(p.exists() for p in src.values())
+
+
+def test_spisok_main_dry_then_approved_apply(home):
+    root, src, R = listed_tree(home)
+    rules = home / 'rules.json'
+
+    def write(approved):
+        rules.write_text(json.dumps({'log_dir': '~/log', 'rules': [dict(R, approved=approved)]}))
+
+    write(False)
+    for args in ((), ('--apply',)):
+        r = run(home, rules, *args)
+        assert r.returncode == 0, r.stderr
+        assert 'после перепроверки к удалению 4 файлов' in r.stdout and 'отказов 1; на него есть ссылка: reg.json ×1' in r.stdout
+        assert 'уберу [agreed_list' not in r.stdout, 'построчный список — в журнале, не на экране'
+        assert all(p.exists() for p in src.values()) and not (home / 'log' / 'spisok-udaleno.tsv').exists()
+    logs = ''.join(p.read_text() for p in (home / 'log').glob('*.log'))
+    assert f'уберу [agreed_list, ждёт одобрения]: {src[1]}' in logs
+    write(True)
+    r = run(home, rules)
+    assert all(p.exists() for p in src.values()), 'без --apply одобренное тоже не удаляется'
+    r = run(home, rules, '--apply')
+    assert r.returncode == 0, r.stderr
+    assert 'список [agreed_list]: удалено 4 файлов' in r.stdout
+    assert [n for n in src if src[n].exists()] == [2]
 
 
 def test_log_rotation(home):

@@ -11,7 +11,10 @@
   mesh_generations  — поколение меша, на которое не указывает НИЧТО (база, реестр ассетов, галерея, самое свежее у товара);
                       уходят только тяжёлые файлы, json-записи остаются; база не ответила — правило пусто;
   docker_volumes    — висячий том docker, в котором найдены наши таблицы (проба только на чтение), старше min_age_days;
-  docker_containers — остановленный контейнер стенда БД (по имени), кроме never.
+  docker_containers — остановленный контейнер стенда БД (по имени), кроме never;
+  spisok            — только файлы из согласованного tsv (sha256 в правиле), каждый проверяется заново: есть, не ссылка,
+                      не изменился, не открыт, внутри roots, «<папка>/<имя>» не названо в базе и реестрах; удалённое —
+                      в log_dir/spisok-udaleno.tsv (T-20261207-03).
 НЕ ТРОГАЕТ НИКОГДА: путь с `.memory_bank`, `_secrets`, `.env*` в любом звене; ссылки; всё вне корней правила; чужие тома.
 
 РЕЖИМЫ. По умолчанию — сухой: список «уберу» с причинами и сумма по правилам. `--apply` удаляет ТОЛЬКО по правилам с
@@ -25,14 +28,17 @@
   ~/venvs/scout/bin/python tools/ops/disk_clean.py --report
   python -m pytest tools/ops/tests/test_disk_clean.py -q            # тесты на временной папке
 Переопределения: DISK_CLEAN_HOME (вместо ~), DISK_CLEAN_RULES (файл правил)."""
+import collections
 import datetime
 import fnmatch
 import glob
+import hashlib
 import importlib.util
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -452,8 +458,146 @@ def rule_docker_containers(R, refs, now, docker=None):
     return out_, kept
 
 
+# ── согласованный список файлов (kind spisok) ────────────────────────────────────────────────────────────────────
+
+GONE = 'файла уже нет'
+
+
+def open_files():
+    """Файлы, открытые СВОИМИ процессами (/proc/*/fd; чужие не читаются)."""
+    held = set()
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            fds = os.listdir(f'/proc/{pid}/fd')
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                held.add(os.readlink(f'/proc/{pid}/fd/{fd}'))
+            except OSError:
+                pass
+    return held
+
+
+def listed_problem(path, length, mtime, roots):
+    """Почему файл списка нельзя удалить, глядя на сам файл; None — можно."""
+    if not os.path.isabs(path) or os.path.normpath(path) != path:
+        return 'путь не в нормальном виде'
+    root = next((r for r in roots if path.startswith(r.rstrip(os.sep) + os.sep)), None)
+    if root is None:
+        return 'вне корней правила'
+    if forbidden(path):
+        return 'запретный путь'
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return GONE
+    except OSError:
+        return 'файл не читается'
+    if stat.S_ISLNK(st.st_mode):
+        return 'это ссылка'
+    if not stat.S_ISREG(st.st_mode):
+        return 'не обычный файл'
+    if os.path.realpath(path) != os.path.join(os.path.realpath(root), os.path.relpath(path, root)):
+        return 'в пути есть ссылка на другое место'
+    if st.st_nlink > 1:
+        return 'есть жёсткая ссылка (второй путь к тому же файлу)'
+    if st.st_size != length or int(st.st_mtime) != mtime:
+        return 'изменился после составления списка'
+    return None
+
+
+def rule_spisok(R, refs, now, db=db_values, held=None):
+    """Только файлы из согласованного tsv (путь · байт на диске · длина · mtime · почему), каждый проверяется заново.
+    Список с другим sha256, нечитаемый список, молчащая база или реестр — правило не даёт НИЧЕГО."""
+    lp = expand(R['list'])
+    try:
+        raw = open(lp, 'rb').read()
+        if hashlib.sha256(raw).hexdigest() != R.get('sha256'):
+            return [], [(lp, 'список не тот, что согласован (sha256 не совпал) — ничего не удаляю (WARN)')]
+        rows = [(c[0], int(c[2]), int(c[3])) for c in (x.split('\t') for x in raw.decode('utf-8').split('\n')[1:] if x)]
+    except (OSError, ValueError, IndexError):
+        return [], [(lp, 'список не прочитан — ничего не удаляю (WARN)')]
+    vals = db(R.get('refs_sql') or [])
+    if vals is None:
+        return [], [(lp, 'база DEV не ответила — ничего не удаляю (WARN)')]
+    files = [expand(f) for f in R.get('refs_files') or []]
+    for g in R.get('refs_newest') or []:
+        c = sorted(glob.glob(expand(g)), key=os.path.getmtime)
+        if not c:
+            return [], [(expand(g), 'файл ссылок не найден — ничего не удаляю (WARN)')]
+        files.append(c[-1])
+    # ссылка на файл — «<его папка>/<имя>» в значении базы или в реестре
+    names = sorted({os.path.basename(p) for p, _, _ in rows})
+    rx = re.compile(r'[\w.-]+/(?:' + '|'.join(map(re.escape, names)) + ')') if names else None
+    named = {}
+    for src, f in [('база', None)] + [(os.path.basename(f), f) for f in files]:
+        try:
+            text = '\n'.join(vals) if f is None else open(f, encoding='utf-8', errors='ignore').read()
+        except OSError:
+            return [], [(f, 'файл ссылок не прочитан — ничего не удаляю (WARN)')]
+        for key in rx.findall(text) if rx else []:
+            named.setdefault(key, src)
+    roots = [expand(r) for r in R['roots']]
+    held = open_files() if held is None else held
+    cwds, texts = refs
+    texts = [t for t in texts if any(r in t for r in roots)]
+    out, kept, gone = [], [], 0
+    for path, length, mtime in rows:
+        why = listed_problem(path, length, mtime, roots)
+        if why == GONE:
+            gone += 1
+            continue
+        if why is None:
+            real = os.path.realpath(path)
+            key = '/'.join(path.split(os.sep)[-2:])
+            if key in named:
+                why = f'на него есть ссылка: {named[key]}'
+            elif real in held:
+                why = 'открыт процессом'
+            elif os.path.dirname(real) in cwds or any(path in t for t in texts):
+                why = 'с ним или в его папке работает процесс'
+        if why:
+            kept.append((path, why))
+            continue
+        out.append({'rule': R['id'], 'target': path, 'bytes': du(path), 'act': ['rmlisted', path, length, mtime, roots],
+                    'why': 'в согласованном списке, перепроверен', 'quiet': True})
+    if gone:
+        kept.append((lp, f'{GONE}: {gone} из списка'))
+    return out, kept
+
+
+def remove_listed(act, rules, rule_id):
+    """Один файл списка: проверка перед самым удалением и строка в журнал удалённого (сперва запись, потом удаление)."""
+    path, length, mtime, roots = act[1:]
+    why = listed_problem(path, length, mtime, roots)
+    if why is None and os.path.realpath(path) in open_files():
+        why = 'открыт процессом'
+    if why:
+        return 0, f'{path}: {why}'
+    log_dir = expand(rules.get('log_dir', '~/remlab-logs/disk-clean'))
+    size = du(path)
+    try:
+        os.makedirs(log_dir, exist_ok=True)
+        with open(os.path.join(log_dir, 'spisok-udaleno.tsv'), 'a', encoding='utf-8') as j:
+            stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+            tail = '\t'.join((rule_id, path, str(size), str(length))) + '\n'
+            j.write(f'{stamp}\tудаляю\t{tail}')
+            j.flush()
+            try:
+                os.remove(path)
+            except OSError:
+                j.write(f'{stamp}\tНЕ УДАЛЁН\t{tail}')
+                raise
+    except OSError as e:
+        return 0, f'{path}: {e}'
+    return size, None
+
+
 KINDS = {'worktree': rule_worktree, 'cache_dirs': rule_cache_dirs, 'mesh_generations': rule_mesh_generations,
-         'docker_volumes': rule_docker_volumes, 'docker_containers': rule_docker_containers}
+         'docker_volumes': rule_docker_volumes, 'docker_containers': rule_docker_containers, 'spisok': rule_spisok}
 
 
 def plan(rules, only=None, now=None, refs=None):
@@ -473,6 +617,8 @@ def remove(item, rules):
     """Удалить одного кандидата. → (байт, ошибка|None). Ничего вне правил: запретный путь, ссылка — отказ."""
     act = item['act']
     kind = act[0]
+    if kind == 'rmlisted':
+        return remove_listed(act, rules, item['rule'])
     if kind in ('rmtree', 'rmfiles', 'git-wt'):
         target = act[1] if kind != 'git-wt' else act[2]
         if forbidden(target) or os.path.islink(target):
@@ -603,16 +749,27 @@ def main(argv):
         only = set(argv[argv.index('--only') + 1].split(','))
     items, kept = plan(rules, only, now)
     approved = {R['id'] for R in rules['rules'] if R.get('approved')}
-    lines, by = [], {}
+    lines, by, quiet = [], {}, set()          # quiet — тысячи строк по файлам списка: в журнал, на экран только с --verbose
     for it in sorted(items, key=lambda x: (x['rule'], -x['bytes'])):
         ok = it['rule'] in approved
         lines.append(f"{'удаляю' if apply and ok else 'уберу'} [{it['rule']}{'' if ok else ', ждёт одобрения'}]: {it['target']} — "
                      f"{it['bytes'] / 2 ** 20:.0f} МБ ({it['why']})")
+        if it.get('quiet'):
+            quiet.add(lines[-1])
         by[it['rule']] = by.get(it['rule'], 0) + it['bytes']
     for rid, t, w in kept:
         lines.append(f'оставлено [{rid}]: {t} — {w}')
+    listed = [R['id'] for R in rules['rules'] if R['kind'] == 'spisok' and (not only or R['id'] in only)]
+    for rid in listed:
+        mine = [it for it in items if it['rule'] == rid]
+        refused = collections.Counter(w for r, t, w in kept if r == rid and not w.startswith(GONE))
+        gone = ''.join(f'; {w}' for r, t, w in kept if r == rid and w.startswith(GONE))
+        lines.append(f"список [{rid}]: после перепроверки к удалению {len(mine)} файлов, {by.get(rid, 0) / GB:.2f} ГБ; "
+                     f"отказов {sum(refused.values())}" + ''.join(f'; {w} ×{n}' for w, n in refused.most_common()) + gone)
     warns = [f'WARN:disk_clean: {rid}: {w}' for rid, t, w in kept if '(WARN)' in w]
     freed, fails = 0, []
+    done = collections.Counter()
+    done_bytes = collections.Counter()
     if apply:
         again, _ = plan(rules, approved & (only or approved), time.time())   # заново: что изменилось, пока считали, — остаётся
         live = {(x['rule'], x['target']) for x in again}
@@ -626,6 +783,13 @@ def main(argv):
             freed += b
             if err:
                 fails.append(err)
+            else:
+                done[it['rule']] += 1
+                done_bytes[it['rule']] += b
+        for rid in listed:
+            if rid in approved:
+                lines.append(f'список [{rid}]: удалено {done[rid]} файлов, {done_bytes[rid] / GB:.2f} ГБ; журнал удалённого — '
+                             f"{os.path.join(expand(rules.get('log_dir', '~/remlab-logs/disk-clean')), 'spisok-udaleno.tsv')}")
     for f in fails:
         lines.append(f'не удалено: {f}')
     total = sum(by.values())
@@ -651,7 +815,7 @@ def main(argv):
     lines += warns + [line]
     write_log(log_dir, int(rules.get('log_keep', 30)), lines, now)
     for x in lines:
-        if x.startswith('оставлено') and '--verbose' not in argv and '(WARN)' not in x:
+        if (x.startswith('оставлено') or x in quiet) and '--verbose' not in argv and '(WARN)' not in x:
             continue
         print(x)
     print(f'журнал: {log_dir} (оставленное с причинами — там же; на экран: --verbose)')
