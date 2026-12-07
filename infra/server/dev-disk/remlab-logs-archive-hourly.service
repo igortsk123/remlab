@@ -10,6 +10,8 @@ WorkingDirectory=%h/igor/remlab
 # T-89: сперва worktree_prune --apply (снимает чистые копии кода; `-` — сбой не отменяет перенос), потом перенос; --growth — часовой снимок размеров и сторож роста/прогноз «часов до стопа» (WARN:disk_grow / WARN:disk_stop)
 # --if-low: свободно ≥ верхней адаптивной ступени (rules dev-disk.json archive.adaptive) — выходит сразу, ничего не сканирует
 ExecStart=-/usr/bin/python3 %h/igor/remlab/tools/ops/worktree_prune.py --apply
+# T-20261207-20 (владелец TG 4121): старые папки прогонов — по правилу auto_progony (dev-disk-clean.json), каждый час, ДО переноса; сбой перенос не отменяет
+ExecStart=-/usr/bin/python3 %h/igor/remlab/tools/ops/disk_clean.py --apply --only auto_progony --digest
 ExecStart=/usr/bin/python3 %h/igor/remlab/tools/ops/logs_archive.py --apply --digest --if-low --growth
 Nice=15
 IOSchedulingClass=idle

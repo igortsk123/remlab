@@ -519,3 +519,167 @@ def test_log_rotation(home):
     run(home, rules)
     left = sorted(os.listdir(d))
     assert '2026-01-01_000000.log' not in left and 'чужой.log' in left and len([x for x in left if x.startswith('2026-')]) == 2
+
+
+# ── старые папки прогонов без ручных списков (kind run_dirs, T-20261207-20) ─────────────────────────────────────
+
+RUN_GLOBS = ['T-*', 't[0-9]*', 'wt-*', 'mw-*', 'router-wt/*', '*-manager/*', 'mesh-models-*']
+
+
+@pytest.fixture()
+def runs(home):
+    """Подставные ~/remlab-logs и репозиторий: старый прогон без ссылок и по «плохому» на каждое условие."""
+    repo = home / 'igor' / 'remlab'
+    repo.mkdir(parents=True)
+    git('init', '-q', '-b', 'main', cwd=repo)
+    mk(repo / 'tools' / 'a.py', b"P = '~/remlab-logs/T-ref/out'\nQ = os.path.join(LOGS, 'T-quoted')\n# T-comment: see the passport\nR = 'x/T-sub-no.txt'\n")
+    mk(repo / 'docs.md', b'~/remlab-logs/T-doc')
+    mk(repo / '.memory_bank' / 'n.json', b'"remlab-logs/T-bank"')
+    git('add', '.', cwd=repo)
+    git('commit', '-qm', 'init', cwd=repo)
+    logs = home / 'remlab-logs'
+    for name in ('T-old', 'T-comment', 'T-doc', 'T-bank', 'T-ref', 'T-quoted', 'T-keep', 'T-fresh', 'T-hy', 'T-env', 'T-busy', 'T-open', 'T-cron',
+                 'router-manager/old', 'router-manager/keepme', 'common-manager/holds', 'mesh-models-1', 'trial', 'T-dirty', 'T-wt', 'T-clone'):
+        mk(logs / name / 'res.bin')
+    mk(logs / 'T-old' / 'brief.txt', b'brief text')
+    mk(logs / 'T-old' / 'prompts' / 'p1.json', b'{"p": 1}')
+    mk(logs / 'common-manager' / 'holds' / 'bedno.sh')
+    mk(logs / 'T-hy' / 'meshes-hunyuan' / 'm.json')
+    mk(logs / 'T-env' / '.env.local', b'KEY=1')
+    git('worktree', 'add', '-q', '-b', 'b-dirty', str(logs / 'T-dirty' / 'wt'), cwd=repo)
+    mk(logs / 'T-dirty' / 'wt' / 'new.py')
+    git('worktree', 'add', '-q', '-b', 'b-clean', str(logs / 'T-wt' / 'wt'), cwd=repo)
+    git('commit', '-q', '--allow-empty', '-m', 'не влито', cwd=logs / 'T-wt' / 'wt')
+    git('init', '-q', '-b', 'main', cwd=logs / 'T-clone')
+    git('add', '.', cwd=logs / 'T-clone')
+    git('commit', '-qm', 'только здесь', cwd=logs / 'T-clone')
+    age(logs)
+    mk(logs / 'T-fresh' / 'now.txt')
+    os.symlink(logs / 'T-keep', logs / 'T-link')
+    keep = mk(home / 'keep.json', json.dumps({'keep': [{'path': p} for p in ('T-keep', 'router-manager/keepme', 'common-manager/holds/bedno.sh', 'trial')]}).encode())
+    rule = {'id': 'auto_progony', 'kind': 'run_dirs', 'approved': True, 'repo': '~/igor/remlab', 'keep_file': str(keep),
+            'ref_skip_re': r'(^\.memory_bank/|\.md$)', 'never_re': '(?i)hunyuan|hy3d|mesh-models', 'prompts_dir': '~/remlab-logs/prompty-arhiv',
+            'roots': [{'path': '~/remlab-logs', 'idle_days': 5, 'globs': RUN_GLOBS}]}
+    return logs, repo, rule
+
+
+def run_plan(runs, **kw):
+    logs, repo, rule = runs
+    kw.setdefault('held', {str(logs / 'T-open' / 'res.bin')})
+    kw.setdefault('cron', f'0 * * * * {logs}/T-cron/run.sh')
+    items, kept = dc.rule_run_dirs(dict(rule), ([str(logs / 'T-busy')], []), time.time(), **kw)
+    rel = lambda p: os.path.relpath(p, logs)
+    return {rel(i['target']): i for i in items}, {rel(t): w for t, w in kept}
+
+
+def test_runs_good_old_unreferenced_is_removed(runs):
+    items, kept = run_plan(runs)
+    assert sorted(items) == ['T-bank', 'T-comment', 'T-doc', 'T-old', 'T-wt', 'router-manager/old'], (sorted(items), kept)
+
+
+def test_runs_bad_each_condition_keeps(runs):
+    items, why = run_plan(runs)
+    assert why['T-keep'].startswith('в списке «оставить»')
+    assert why['router-manager/keepme'].startswith('в списке «оставить»')
+    assert why['common-manager/holds'].startswith('в списке «оставить»'), 'внутри лежит названное в списке'
+    assert why['T-ref'].startswith('ссылка из кода: tools/a.py') and why['T-quoted'].startswith('ссылка из кода')
+    assert why['T-cron'].startswith('ссылка из кода: расписание')
+    assert why['T-fresh'] == 'свежая'
+    assert why['T-hy'].startswith('внутри Hunyuan') and why['mesh-models-1'].startswith('Hunyuan')
+    assert why['T-env'].startswith('внутри секреты')
+    assert why['T-busy'] == why['T-open'] == 'с ней работает процесс'
+    assert 'незакоммиченное' in why['T-dirty']
+    assert 'невыложенными' in why['T-clone']
+    assert 'T-link' not in items and 'T-link' not in why, 'ссылки не трогаются'
+
+
+def test_runs_prompts_copied_then_removed_and_journal(runs, home):
+    logs, repo, rule = runs
+    items, _ = run_plan(runs)
+    freed, err = dc.remove(items['T-old'], {'log_dir': str(home / 'log')})
+    assert err is None and freed > 0 and not (logs / 'T-old').exists()
+    arh = logs / 'prompty-arhiv' / 'T-old'
+    assert (arh / 'brief.txt').read_bytes() == b'brief text' and (arh / 'prompts' / 'p1.json').read_bytes() == b'{"p": 1}'
+    assert not (arh / 'res.bin').exists(), 'копируются только промпты'
+    line = (home / 'log' / 'progony-udaleno.tsv').read_text(encoding='utf-8')
+    assert str(logs / 'T-old') in line and 'промптов в архиве 2' in line
+
+
+def test_runs_other_prompt_in_archive_is_not_overwritten(runs, home):
+    logs, repo, rule = runs
+    mk(logs / 'prompty-arhiv' / 'T-old' / 'brief.txt', b'earlier brief')
+    items, _ = run_plan(runs)
+    assert dc.remove(items['T-old'], {'log_dir': str(home / 'log')})[1] is None
+    copies = sorted(p.read_bytes() for p in (logs / 'prompty-arhiv' / 'T-old').glob('brief.txt*'))
+    assert copies == [b'brief text', b'earlier brief']
+
+
+def test_runs_no_prompt_copy_no_removal(runs, home):
+    logs, repo, rule = runs
+    items, _ = run_plan(runs)
+    mk(logs / 'prompty-arhiv', b'not a folder')                  # архив не создать
+    freed, err = dc.remove(items['T-old'], {'log_dir': str(home / 'log')})
+    assert freed == 0 and 'не удаляю' in err and (logs / 'T-old' / 'brief.txt').exists()
+
+
+def test_runs_clean_worktree_removed_by_git_branch_stays(runs, home):
+    logs, repo, rule = runs
+    items, _ = run_plan(runs)
+    assert dc.remove(items['T-wt'], {'log_dir': str(home / 'log')})[1] is None
+    assert not (logs / 'T-wt').exists()
+    out = subprocess.run(['git', '-C', str(repo), 'worktree', 'list'], capture_output=True, text=True, check=True).stdout
+    assert 'T-wt' not in out and 'T-dirty' in out
+    subprocess.run(['git', '-C', str(repo), 'rev-parse', '--verify', 'b-clean'], check=True, capture_output=True)
+
+
+def test_runs_recheck_right_before_removal(runs, home):
+    logs, repo, rule = runs
+    items, _ = run_plan(runs)
+    mk(logs / 'T-old' / 'new.txt')
+    assert 'изменилась' in dc.remove(items['T-old'], {'log_dir': str(home / 'log')})[1] and (logs / 'T-old').exists()
+    mk(logs / 'T-wt' / 'wt' / 'late.py')
+    age(logs / 'T-wt')
+    freed, err = dc.remove(items['T-wt'], {'log_dir': str(home / 'log')})
+    assert freed == 0 and 'незакоммиченное' in err and (logs / 'T-wt' / 'wt' / 'late.py').exists()
+
+
+@pytest.mark.parametrize('lomka', ['keep_missing', 'keep_empty', 'no_cron', 'no_repo'])
+def test_runs_gives_nothing_when_a_source_is_missing(runs, home, lomka):
+    logs, repo, rule = runs
+    kw = {'held': set(), 'cron': ''}
+    if lomka == 'keep_missing':
+        rule['keep_file'] = str(home / 'nope.json')
+    elif lomka == 'keep_empty':
+        mk(Path(rule['keep_file']), b'{"keep": []}')
+    elif lomka == 'no_cron':
+        kw['cron'] = lambda: None
+    else:
+        rule['repo'] = str(home / 'nope')
+    items, kept = dc.rule_run_dirs(rule, NOREFS, time.time(), **kw)
+    assert items == [] and len(kept) == 1 and '(WARN)' in kept[0][1]
+
+
+def test_runs_main_dry_then_apply(runs, home, monkeypatch, capsys):
+    logs, repo, rule = runs
+    rules = mk(home / 'r.json', json.dumps({'log_dir': str(home / 'log'), 'rules': [rule]}).encode())
+    monkeypatch.setenv('DISK_CLEAN_RULES', str(rules))
+    monkeypatch.setattr(dc.rule_run_dirs, '__defaults__', (None, lambda: ''))
+    assert dc.main(['--only', 'auto_progony']) == 0
+    out = capsys.readouterr().out
+    assert 'прогоны [auto_progony]: к удалению' in out and 'git-копия: незакоммиченное ×1' in out and (logs / 'T-old').exists()
+    assert dc.main(['--apply', '--only', 'auto_progony']) == 0
+    assert not (logs / 'T-old').exists() and (logs / 'T-dirty' / 'wt' / 'new.py').exists() and (logs / 'T-ref').exists()
+
+
+def test_runs_real_rule_and_keep_list():
+    root = Path(__file__).resolve().parents[3]
+    rules = json.loads((root / 'tools' / 'scout' / 'rules' / 'dev-disk-clean.json').read_text(encoding='utf-8'))
+    R = next(r for r in rules['rules'] if r['id'] == 'auto_progony')
+    assert R['kind'] in dc.KINDS and R['approved'] is True and 'TG 4097/4121' in R['_approved_by']
+    assert [d['idle_days'] for d in R['roots']] == [5, 10, 10]
+    keep = [k['path'] for k in json.loads((root / R['keep_file']).read_text(encoding='utf-8'))['keep']]
+    for name in ('T-20261206-23', 'T-20261206-20', 'sovet-router', 'etazhi-walls', 'trial', 'prompty-arhiv', 'mesh-models-*'):
+        assert name in keep, name
+    for rel in ('T-20261206-23', 'etazhi-walls/otladka', 'mesh-models-1126', 'trial', 'router-transkripty-arhiv-20261207', 'etazhi-walls-ru-plans-svezhie2-_raw'):
+        assert dc.kept_by_list('/nonexistent', rel, keep), rel
+    assert not dc.kept_by_list('/nonexistent', 'T-20261201-05', keep)

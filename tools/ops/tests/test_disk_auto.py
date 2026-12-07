@@ -230,7 +230,8 @@ def test_rules_file_has_t89_keys_with_why():
 def test_hourly_unit_runs_prune_then_archive_with_growth():
     svc = (OPS.parent.parent / 'infra' / 'server' / 'dev-disk' / 'remlab-logs-archive-hourly.service').read_text(encoding='utf-8')
     lines = [ln for ln in svc.splitlines() if ln.startswith('ExecStart')]
-    assert len(lines) == 2
+    assert len(lines) == 3
     assert 'worktree_prune.py --apply' in lines[0] and lines[0].startswith('ExecStart=-')       # сперва снятие копий; его сбой перенос не отменяет
-    assert 'logs_archive.py --apply --digest --if-low --growth' in lines[1]
-    assert svc.index(lines[0]) < svc.index(lines[1])
+    assert 'disk_clean.py --apply --only auto_progony' in lines[1] and lines[1].startswith('ExecStart=-')      # T-20261207-20: старые прогоны — каждый час
+    assert 'logs_archive.py --apply --digest --if-low --growth' in lines[2]
+    assert svc.index(lines[0]) < svc.index(lines[1]) < svc.index(lines[2])

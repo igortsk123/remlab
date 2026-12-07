@@ -58,6 +58,7 @@
   "tools/floorplan/etazhi/zamena.json"
  ],
  "skip_files": {
+  "tools/scout/rules/disk-keep.json": "список папок, которые автоуборка не удаляет (T-20261207-20): пути и «почему», выключателей нет",
   "tools/floorplan/etazhi/tests/prompt_zamenennye.json": "данные теста сборки промпта чтения листа (T-20261207-16): прежние строки, которых в PROMPT.md быть не должно; выключателей нет",
   "tools/floorplan/etazhi/sudya_nezavisimyj.json": "числа независимого судьи наложения (T-20261203-14f): пороги и допуски, выключателей нет; судья вне конвейера /try",
   "tools/floorplan/etazhi/steny/work/ink_kraj.json": "пороги тёмного поля скана у края листа для vetka_fit.ink_mask (T-20261201-ink-kraj): доли бумаги и листа, перцентиль растяжения — числа, выключателей нет; нет файла — шаг выключен",

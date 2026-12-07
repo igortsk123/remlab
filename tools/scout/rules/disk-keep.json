@@ -1,0 +1,32 @@
+{
+ "_about": "Что автоуборка папок прогонов (dev-disk-clean.json, kind run_dirs; tools/ops/disk_clean.py) НЕ удаляет никогда, на любом из трёх корней (~/remlab-logs, /mnt/hdd/remlab-logs, /mnt/hdd/remlab-logs-arhiv). path — маска пути от корня; названа папка — не трогается она и всё внутри; названо внутреннее — не трогается папка, в которой оно лежит. Начальное содержимое — совет 277 § 1 (07.12, T-20261207-20). Файл не прочитан или пуст — правило не удаляет ничего. Закончилась нужда в наборе — строку убирают отдельным коммитом.",
+ "keep": [
+  {"path": "T-20261206-23", "why": "набор 100: nabor-100.tsv, ответы модели polnyj/rab — «до» для пересчётов без новых вызовов; arhivy-100"},
+  {"path": "T-20261206-20", "why": "эталон B3, глаз директора вслепую"},
+  {"path": "T-20261205-29", "why": "вход подготовки T-20261206-23"},
+  {"path": "T-20261206-04", "why": "вход подготовки T-20261206-23 (words_flags.json, b2)"},
+  {"path": "T-20261204-19", "why": "скрипты и итоги проб концов размеров (proba_koncov.py, sverka55.py)"},
+  {"path": "sovet-router", "why": "советы и решения"},
+  {"path": "fable-1126", "why": "советы и решения"},
+  {"path": "uchetki", "why": "учётки"},
+  {"path": "disk-clean", "why": "журналы самой уборки"},
+  {"path": "prompty-arhiv", "why": "архив промптов (владелец TG 4104)"},
+  {"path": "router-transkripty-arhiv*", "why": "слова владельца для свода памяти — до решения директора"},
+  {"path": "etazhi-walls", "why": "читают код и кроны (voronka, nc-models, zamorozheno-spiski, vhod, *.py) и наборы листов"},
+  {"path": "*ru-plans*", "why": "наборы листов — источник, а не прогоны"},
+  {"path": "trial", "why": "живой /try: vlm-cache, redraw-cache"},
+  {"path": "planwalk-src", "why": "читает код"},
+  {"path": "floorplan-bench", "why": "эталоны стенда разбора планов (inputs) читают код и тесты; кэши чистит правило bench_cache"},
+  {"path": "try-faktura", "why": "читает код"},
+  {"path": "regress-cache", "why": "читает код"},
+  {"path": "qa-night", "why": "ночные проверки"},
+  {"path": "tour-photos", "why": "фото тура, свой таймер"},
+  {"path": "render-machine", "why": "контроллер машины рендера, крон раз в минуту"},
+  {"path": "venv-graf", "why": "на него ссылается код"},
+  {"path": "router-manager/disk-razbor-1210", "why": "обвязка чтений агентом router"},
+  {"path": "common-manager/bedno.sh", "why": "на него ссылается код"},
+  {"path": "algor-manager/izgib", "why": "на него ссылается код"},
+  {"path": "mesh-models-*", "why": "Hunyuan — НИКОГДА (слово владельца)"},
+  {"path": "*hunyuan*", "why": "Hunyuan — НИКОГДА (слово владельца)"}
+ ]
+}

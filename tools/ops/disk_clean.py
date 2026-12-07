@@ -17,7 +17,12 @@
                       реестрах, комплекта нет на приёмнике (receiver_kits); при сомнении — пропуск; удалённое —
                       в log_dir/spisok-udaleno.tsv (T-20261207-03). Список может быть сжат (.gz, sha256 — от файла);
                       never_re — путь, который не удаляется, даже если попал в список (T-20261207-19: Hunyuan, модели);
-                      open_every_s — для больших списков: снимок открытых файлов перед удалением не чаще раза в N с.
+                      open_every_s — для больших списков: снимок открытых файлов перед удалением не чаще раза в N с;
+  run_dirs          — старые папки задач и прогонов БЕЗ ручных списков (T-20261207-20): старше idle_days своего диска, не в
+                      disk-keep.json, на них нет ссылки-пути из кода/тестов/расписаний, никто в них не работает, внутри нет
+                      git-копии с несохранённым, секретов и Hunyuan; перед удалением все промпты — копией в prompts_dir; копии
+                      снимаются `git worktree remove`; удалённое — в log_dir/progony-udaleno.tsv. Часто — раз в час (служба
+                      remlab-logs-archive-hourly) и ночью вместе со всеми правилами.
 НЕ ТРОГАЕТ НИКОГДА: путь с `.memory_bank`, `_secrets`, `.env*` в любом звене; ссылки; всё вне корней правила; чужие тома.
 
 РЕЖИМЫ. По умолчанию — сухой: список «уберу» с причинами и сумма по правилам. `--apply` удаляет ТОЛЬКО по правилам с
@@ -650,8 +655,281 @@ def remove_listed(act, rules, rule_id):
     return size, None
 
 
-KINDS = {'worktree': rule_worktree, 'cache_dirs': rule_cache_dirs, 'mesh_generations': rule_mesh_generations,
+# ── старые папки прогонов — без ручных списков (kind run_dirs, T-20261207-20; владелец TG 4097/4121) ─────────────
+
+PROMPT_NAME = re.compile(r'(?i)(prompt|promt|zadanie|zadaniya|dopiska|^vopros|^otvet|^brief|astra)')    # что считать промптом — как у разовой копии T-20261207-19
+PROMPT_DIR = re.compile(r'(?i)^(prompts?|prompty|promty)$')
+PROMPT_SKIP_DIR = {'node_modules', 'site-packages', '.git', '__pycache__', 'venv', '.venv', 'dist-packages', 'prompty-arhiv', '.next'}
+NOT_TEXT = ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.so', '.pyc', '.glb', '.obj', '.pth', '.pt', '.onnx', '.bin', '.safetensors',
+            '.zip', '.gz', '.tar', '.zst', '.mp4', '.npy', '.npz')
+
+
+def cron_text():
+    """Расписания этой машины (crontab и свои службы systemd) — тоже ссылки на папки. None — не прочитаны."""
+    c, out = sh(['crontab', '-l'], timeout=60)
+    if c not in (0, 1):                                       # 1 — «нет crontab», это ответ
+        return None
+    parts = [out if c == 0 else '']
+    for f in glob.glob(os.path.join(os.path.expanduser('~'), '.config', 'systemd', 'user', '*')):
+        if f.endswith(('.service', '.timer')):
+            try:
+                parts.append(open(f, encoding='utf-8', errors='ignore').read())
+            except OSError:
+                return None
+    return '\n'.join(parts)
+
+
+def ref_sources(R, cron):
+    """Тексты, ссылка из которых держит папку: отслеживаемые файлы репозитория (кроме ref_skip_re — доки и списки самой уборки) и расписания.
+    → [(откуда, текст)] или None (репозиторий или расписания не прочитаны — тогда правило не даёт ничего)."""
+    repo = expand(R['repo'])
+    c, out = sh(['git', '-C', repo, 'ls-files', '-z'], timeout=300)
+    if c != 0 or not out or cron is None:
+        return None
+    skip = re.compile(R['ref_skip_re'])
+    texts = [('расписание (crontab / systemd)', cron)]
+    for f in out.split('\0'):
+        if not f or skip.search(f):
+            continue
+        p = os.path.join(repo, f)
+        try:
+            if os.path.islink(p) or os.path.getsize(p) > float(R.get('ref_file_max_mb', 3)) * 1e6:
+                continue
+            texts.append((f, open(p, 'rb').read().decode('utf-8')))
+        except (OSError, UnicodeDecodeError):
+            continue                                          # удалён в рабочей копии или не текст
+    return texts
+
+
+def referenced(rel, sources):
+    """Кто ссылается на папку `rel` как на ПУТЬ: «remlab-logs/<rel>», «…/<rel>», «'<rel>'». Номер задачи в тексте комментария
+    без пути ссылкой не считается (иначе номера в пояснениях держали бы почти все папки). → имя источника или None."""
+    rx = re.compile(r'''(?:remlab-logs(?:-arhiv)?/|['"/])''' + re.escape(rel) + r'(?![\w+-]|\.\w)')
+    return next((name for name, text in sources if rel in text and rx.search(text)), None)
+
+
+def kept_by_list(root, rel, keep):
+    """Папка в списке «оставить»: она сама или её родитель названы (маска), либо внутри неё лежит названное."""
+    parts = rel.split('/')
+    for k in keep:
+        n = k.count('/') + 1
+        if n <= len(parts) and fnmatch.fnmatchcase('/'.join(parts[:n]), k):
+            return k
+        if n > len(parts) and fnmatch.fnmatchcase(rel, '/'.join(k.split('/')[:len(parts)])) \
+                and glob.glob(os.path.join(glob.escape(root), k)):
+            return k
+    return None
+
+
+def git_copy_problem(d):
+    """Почему git-копию в `d` убирать нельзя; None — чистая и ничего не потеряется. Ничего не пишет (--no-optional-locks)."""
+    git = ['git', '--no-optional-locks', '-C', d]
+    c, st = sh(git + ['status', '--porcelain', '--untracked-files=normal'], timeout=300)
+    if c != 0:
+        return 'git-копия: git status не прочитан'
+    rest = [x for x in st.splitlines() if x.strip() and not (x.startswith('?? ') and os.path.islink(os.path.join(d, x[3:].rstrip('/'))))]
+    if rest:
+        return f'git-копия: незакоммиченное ({len(rest)} строк git status)'
+    if os.path.isdir(os.path.join(d, '.git')):                # своё хранилище: вместе с папкой пропадут и невыложенные коммиты, и stash
+        c, a = sh(git + ['log', '--branches', '--not', '--remotes', '-1', '--format=%h'], timeout=300)
+        c2, b = sh(git + ['stash', 'list'], timeout=60)
+        if c != 0 or c2 != 0 or a.strip() or b.strip():
+            return 'git-копия: свой репозиторий с невыложенными коммитами или stash'
+        return None
+    c, gd = sh(git + ['rev-parse', '--absolute-git-dir'], timeout=60)
+    if c != 0:
+        return 'git-копия: хранилище не найдено'
+    if os.path.exists(os.path.join(gd.strip(), 'locked')):
+        return 'git-копия: locked'
+    c, refs_ = sh(git + ['for-each-ref', '--contains', 'HEAD', '--count=1', 'refs/heads', 'refs/remotes'], timeout=120)
+    if c != 0 or not refs_.strip():
+        return 'git-копия: коммиты не лежат ни в одной ветке'
+    return None
+
+
+def scan_run_dir(path, cutoff, deny):
+    """Один обход папки-кандидата. → (почему оставить | None, git-копии внутри)."""
+    try:
+        top = os.lstat(path)
+    except OSError:
+        return 'не читается', []
+    if top.st_mtime > cutoff:
+        return 'свежая', []
+    copies, errors = [], []
+    for dp, dn, fn in os.walk(path, followlinks=False, onerror=errors.append):
+        if '.git' in dn or '.git' in fn:
+            copies.append(dp)
+        for n in dn + fn:
+            p = os.path.join(dp, n)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                return 'не читается', []
+            if st.st_mtime > cutoff:
+                return 'свежая', []
+            link = stat.S_ISLNK(st.st_mode)
+            if not link and st.st_dev != top.st_dev:
+                return 'внутри точка монтирования', []
+            if deny.search(n) and (stat.S_ISDIR(st.st_mode) or n.lower().endswith(('.glb', '.gltf', '.obj', '.ply', '.fbx', '.stl'))):
+                return 'внутри Hunyuan или модели (never_re)', []
+            if not link and (n == '_secrets' or (n.startswith('.env') and not n.endswith(('.example', '.sample')))):
+                return 'внутри секреты (.env / _secrets)', []
+    if errors:
+        return 'не читается', []
+    return None, copies
+
+
+def prompt_files(path):
+    for dp, dn, fn in os.walk(path, followlinks=False):
+        dn[:] = [d for d in dn if d not in PROMPT_SKIP_DIR]
+        in_prompts = any(PROMPT_DIR.match(x) for x in os.path.relpath(dp, path).split(os.sep))
+        for f in fn:
+            if (in_prompts or PROMPT_NAME.search(f) or f.endswith('.prompt')) and not f.lower().endswith(NOT_TEXT):
+                p = os.path.join(dp, f)
+                if os.path.isfile(p) and not os.path.islink(p):
+                    yield p
+
+
+def sha256_file(p):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            h.update(b)
+    return h.hexdigest()
+
+
+def save_prompts(path, dest):
+    """Все промпты папки — копией в `dest` с тем же путём; каждая копия сверяется по sha256. Любой сбой — исключение (тогда не удаляем).
+    Уже лежит другой файл под тем же именем — новая копия получает хвост из sha256, прежняя не затирается."""
+    n = 0
+    for src in prompt_files(path):
+        h = sha256_file(src)
+        dst = os.path.join(dest, os.path.relpath(src, path))
+        if os.path.exists(dst) and sha256_file(dst) != h:
+            dst += '.' + h[:8]
+        if not os.path.exists(dst):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+        if sha256_file(dst) != h:
+            raise OSError(f'копия промпта не сошлась: {src}')
+        n += 1
+    return n
+
+
+def rule_run_dirs(R, refs, now, held=None, cron=cron_text):
+    """Старые папки задач и прогонов: удаляются, если не в списке «оставить», на них нет ссылки-пути из кода и расписаний, в них не работает
+    процесс, они старше срока своего диска и внутри нет git-копии с несохранённым, секретов и Hunyuan. Список «оставить», репозиторий или
+    расписания не прочитаны — правило не даёт НИЧЕГО."""
+    kp = R['keep_file']
+    kp = expand(kp) if kp.startswith(('~/', '/')) else os.path.join(REPO, kp)
+    try:
+        keep = [k['path'].strip('/') for k in json.load(open(kp, encoding='utf-8'))['keep']]
+        deny = re.compile(R['never_re'])
+    except (OSError, ValueError, KeyError, TypeError, re.error):
+        return [], [(kp, 'список «оставить» не прочитан — ничего не удаляю (WARN)')]
+    if not keep:
+        return [], [(kp, 'список «оставить» пуст — ничего не удаляю (WARN)')]
+    sources = ref_sources(R, cron() if callable(cron) else cron)
+    if sources is None:
+        return [], [(expand(R['repo']), 'репозиторий или расписания не прочитаны — ничего не удаляю (WARN)')]
+    held = open_files() if held is None else held
+    out, kept = [], []
+    for D in R['roots']:
+        root = expand(D['path'])
+        if not os.path.isdir(root):
+            kept.append((root, 'нет папки'))
+            continue
+        cutoff = now - float(D['idle_days']) * 86400
+        found = {p for g in D['globs'] for p in glob.glob(os.path.join(glob.escape(root), g))}
+        for p in sorted(found):
+            if os.path.islink(p) or not os.path.isdir(p):
+                continue
+            rel = os.path.relpath(p, root).replace(os.sep, '/')
+            why = None
+            if forbidden(p):
+                why = 'запретный путь'
+            elif os.path.realpath(p) != os.path.join(os.path.realpath(root), rel):
+                why = 'в пути есть ссылка на другое место'
+            elif deny.search(p):
+                why = 'Hunyuan или модели (never_re)'
+            elif kept_by_list(root, rel, keep):
+                why = f'в списке «оставить»: {kept_by_list(root, rel, keep)}'
+            elif busy(p, refs) or any(h.startswith(os.path.realpath(p) + os.sep) for h in held):
+                why = 'с ней работает процесс'
+            copies = []
+            if why is None:
+                why, copies = scan_run_dir(p, cutoff, deny)
+            if why is None:
+                src = referenced(rel, sources)
+                why = f'ссылка из кода: {src}' if src else None
+            if why is None:
+                why = next((f'{w}: {os.path.relpath(d, p)}' for d in copies for w in [git_copy_problem(d)] if w), None)
+            big = None
+            if why is None:
+                big = next((f for f in prompt_files(p) if os.path.getsize(f) > float(R.get('prompt_max_mb', 5)) * 1e6), None)
+                why = f'крупный файл с именем промпта: {os.path.relpath(big, p)}' if big else None
+            if why:
+                kept.append((p, why))
+                continue
+            label = (D.get('label') or '') + rel
+            out.append({'rule': R['id'], 'target': p, 'bytes': du(p), 'quiet': False,
+                        'act': ['rmrun', p, os.path.join(expand(R['prompts_dir']), label), copies, cutoff],
+                        'why': f"старше {float(D['idle_days']):.0f} сут, без ссылок из кода" + (f', git-копий {len(copies)} чистых' if copies else '')})
+    return out, kept
+
+
+def remove_run_dir(act, rules, rule_id, refs=None):
+    """Одна папка прогона: проверка перед самым удалением → промпты в архив → git-копии штатно (`git worktree remove` без --force) → остальное."""
+    path, dest, copies, cutoff = act[1:5]
+    if forbidden(path) or os.path.islink(path) or not os.path.isdir(path):
+        return 0, f'{path}: запретный путь, ссылка или папки уже нет'
+    if DK.newest_after(path, cutoff):
+        return 0, f'{path}: изменилась после проверки'
+    if busy(path, proc_refs() if refs is None else refs):
+        return 0, f'{path}: с ней работает процесс'
+    for d in copies:
+        why = git_copy_problem(d)
+        if why:
+            return 0, f'{d}: {why}'
+    size = du(path)
+    try:
+        n = save_prompts(path, dest)
+        log_dir = expand(rules.get('log_dir', '~/remlab-logs/disk-clean'))
+        os.makedirs(log_dir, exist_ok=True)
+        with open(os.path.join(log_dir, 'progony-udaleno.tsv'), 'a', encoding='utf-8') as j:       # сперва запись, потом удаление
+            j.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\t{rule_id}\t{path}\t{size}\tпромптов в архиве {n}\n")
+    except OSError as e:
+        return 0, f'{path}: промпты или журнал не записаны, не удаляю: {e}'
+    for d in sorted(copies, key=len, reverse=True):          # вложенные раньше внешних
+        if not os.path.isfile(os.path.join(d, '.git')):
+            continue
+        c, common = sh(['git', '-C', d, 'rev-parse', '--path-format=absolute', '--git-common-dir'], timeout=60)
+        if c != 0:
+            return 0, f'{d}: хранилище копии не найдено'
+        c, st = sh(['git', '--no-optional-locks', '-C', d, 'status', '--porcelain'], timeout=300)
+        for x in st.splitlines():                            # неотслеживаемые ссылки (node_modules → основная копия): снимается ссылка, не цель
+            ln = os.path.join(d, x[3:].rstrip('/'))
+            if x.startswith('?? ') and os.path.islink(ln):
+                os.unlink(ln)
+        c, out = sh(['git', '--git-dir', common.strip(), 'worktree', 'remove', d], timeout=600)
+        if c != 0:
+            return 0, f'{d}: git worktree remove не прошёл — оставлено'
+    if os.path.isdir(path):
+        errs = []
+        shutil.rmtree(path, onerror=lambda f, x, e: errs.append(f'{x}: {e[1]}'))
+        if errs:
+            return size, f'{path}: {len(errs)} ошибок, первая {errs[0]}'
+    return size, None
+
+
+KINDS = {'run_dirs': rule_run_dirs, 'worktree': rule_worktree, 'cache_dirs': rule_cache_dirs, 'mesh_generations': rule_mesh_generations,
          'docker_volumes': rule_docker_volumes, 'docker_containers': rule_docker_containers, 'spisok': rule_spisok}
+
+
+def reason_kind(why):
+    """Причина отказа без подробностей — для счёта в итоговой строке."""
+    head = why.split(': ')
+    return (': '.join(head[:2]) if head[0] == 'git-копия' else head[0]).split(' (')[0]
 
 
 def plan(rules, only=None, now=None, refs=None):
@@ -673,6 +951,8 @@ def remove(item, rules):
     kind = act[0]
     if kind == 'rmlisted':
         return remove_listed(act, rules, item['rule'])
+    if kind == 'rmrun':
+        return remove_run_dir(act, rules, item['rule'])
     if kind in ('rmtree', 'rmfiles', 'git-wt'):
         target = act[1] if kind != 'git-wt' else act[2]
         if forbidden(target) or os.path.islink(target):
@@ -820,6 +1100,11 @@ def main(argv):
         gone = ''.join(f'; {w}' for r, t, w in kept if r == rid and w.startswith(GONE))
         lines.append(f"список [{rid}]: после перепроверки к удалению {len(mine)} файлов, {by.get(rid, 0) / GB:.2f} ГБ; "
                      f"отказов {sum(refused.values())}" + ''.join(f'; {w} ×{n}' for w, n in refused.most_common()) + gone)
+    for rid in [R['id'] for R in rules['rules'] if R['kind'] == 'run_dirs' and (not only or R['id'] in only)]:
+        mine = [it for it in items if it['rule'] == rid]
+        why = collections.Counter(reason_kind(w) for r, t, w in kept if r == rid)
+        lines.append(f"прогоны [{rid}]: к удалению {len(mine)} папок, {by.get(rid, 0) / GB:.2f} ГБ; оставлено {sum(why.values())}"
+                     + ''.join(f'; {w} ×{n}' for w, n in why.most_common()))
     warns = [f'WARN:disk_clean: {rid}: {w}' for rid, t, w in kept if '(WARN)' in w]
     freed, fails = 0, []
     done = collections.Counter()
