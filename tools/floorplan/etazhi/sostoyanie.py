@@ -174,11 +174,44 @@ def fit_itoga(opus, zhurnal=None):
     return None, None
 
 
+def fit_na_holste(fit: dict, holst: dict | None) -> dict:
+    """привязка на выправленном листе с расширенным холстом (T-20261207-04): сдвиг и `sheet_px` — холста, прежние — в `fit['holst']`; холста нет — `fit` как есть."""
+    if not holst:
+        return fit
+    dx, dy = holst['sdvig']
+    tx, ty = fit['shift_px']
+    return dict(fit, shift_px=[tx + dx, ty + dy], sheet_px=list(holst['px']), holst={'sdvig': [dx, dy], 'shift_px': [tx, ty], 'sheet_px': fit.get('sheet_px')})
+
+
+def bez_holsta(fit):
+    """обратное к `fit_na_holste`: поля, по которым привязку выправленного листа сверяют с привязкой итога. Сдвиг не сходится с записанным холстом — `fit` как есть (сверка откажет)."""
+    h = fit.get('holst') if isinstance(fit, dict) else None
+    if not isinstance(h, dict):
+        return fit
+    try:
+        if any(abs(float(fit['shift_px'][i]) - float(h['shift_px'][i]) - float(h['sdvig'][i])) > 1e-6 for i in (0, 1)):
+            return fit
+    except (KeyError, IndexError, TypeError, ValueError):
+        return fit
+    out = {k: v for k, v in fit.items() if k != 'holst'}
+    out['shift_px'] = list(h['shift_px'])
+    if h.get('sheet_px') is None:
+        out.pop('sheet_px', None)
+    else:
+        out['sheet_px'] = list(h['sheet_px'])
+    return out
+
+
 def fit_lista_poiska(opus, fit: dict) -> dict:
-    """привязка на ВЫПРАВЛЕННОМ листе: `poisk-formy/fit-g2.json`, если её affine-поля те же, что у привязки итога; иначе сама привязка (как раньше в `list_plana`)."""
+    """привязка на ВЫПРАВЛЕННОМ листе: `poisk-formy/fit-g2.json`, если её affine-поля (без сдвига холста) те же, что у привязки итога, и холст тот же, что в `overlay/fit-poisk.json`;
+    иначе сама привязка — со сдвигом холста из fit-poisk, если он там есть."""
     g2 = _json(Path(opus) / 'poisk-formy' / FIT_G2)
-    if g2 is None or any(g2.get(k) != fit.get(k) for k in AFFINNYE):
-        return dict(fit)
+    poisk = _json(Path(opus) / 'overlay' / FIT_POISK)
+    est = poisk is not None and poisk_ot_privyazki(fit, poisk)
+    holst = poisk.get('holst') if est else None
+    if (g2 is None or any(bez_holsta(g2).get(k) != fit.get(k) for k in AFFINNYE)
+            or (est and (g2.get('holst') or {}).get('sdvig') != (holst or {}).get('sdvig'))):
+        return fit_na_holste(dict(fit), holst)
     return g2
 
 

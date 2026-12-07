@@ -69,7 +69,7 @@ def list_po_progonu(opus, g: np.ndarray, Rv: dict | None = None) -> dict:
         raise ListPlanaOshibka('лист %dx%d не тот, на котором считалась привязка %s' % (g.shape[1], g.shape[0], wh))
     import cv2
     import vypryamlenie as VYP
-    fun = VYP.fun_fit2(poisk)
+    fun = VYP.fun_holsta(poisk)                                   # пиксель выправленного листа → исходного (холст мог быть расширен)
     put = opus / 'poisk-formy' / 'list-poisk.png'
     g2 = cv2.imread(str(put), cv2.IMREAD_GRAYSCALE) if put.is_file() else None          # лист, который видел сам сайт
     if g2 is None:

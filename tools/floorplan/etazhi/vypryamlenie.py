@@ -1213,11 +1213,47 @@ def anizotropiya(Hm, bb) -> float:
 
 def list_po_fit2(g, fit2, Rv):
     """лист заново по найденному положению: система плана (по привязке) → исходный лист; → (g2, karta, fun). Точки плана по fit2 лежат на чернилах g2.
-    Отображение — `fun_fit2` (гомография; с изгибом страницы, если в fit2 есть 'izgib')."""
-    fun = fun_fit2(fit2)
-    bb = (0.0, 0.0, float(g.shape[1]), float(g.shape[0]))
-    kt = karta_polya(fun, g.shape, Rv, bb)
+    Отображение — `fun_fit2` (гомография; с изгибом страницы, если в fit2 есть 'izgib'). `fit2['holst']` (T-20261207-04) — холст g2 больше исходного листа:
+    `fun` — всегда «пиксель g2 → пиксель исходного» (`fun_holsta`), привязка на таком листе — со сдвигом (`sostoyanie.fit_na_holste`)."""
+    fun = fun_holsta(fit2)
+    holst = fit2.get('holst') if isinstance(fit2, dict) else None
+    shape = (int(holst['px'][1]), int(holst['px'][0])) if holst else g.shape[:2]
+    bb = (0.0, 0.0, float(shape[1]), float(shape[0]))
+    kt = karta_polya(fun, shape, Rv, bb)
     return primenit(g, kt, Rv['fon_ostalnoe']), kt, fun
+
+
+def fun_holsta(fit2):
+    """«пиксель выправленного листа → пиксель исходного»: `fun_fit2` с учётом сдвига холста `fit2['holst']['sdvig']`; холста нет — сама `fun_fit2`."""
+    fun = fun_fit2(fit2)
+    holst = fit2.get('holst') if isinstance(fit2, dict) else None
+    if not holst:
+        return fun
+    d = np.array(holst['sdvig'], float)
+    return lambda X: fun(np.asarray(X, float) - d)
+
+
+def holst_dlya(fun, shape, Rv):
+    """холст выправленного листа, на который помещается ВЕСЬ исходный лист (T-20261207-04, владелец TG 3874: лист не обрезать): `fun` — «система плана → px исходного».
+    Края исходного листа переносятся обратно; холст — прежний кадр плюс вылет в каждую сторону (не больше `holst_predel_dolya` стороны). → {'sdvig': [dx, dy], 'px': [W2, H2]};
+    None — выключено (`vkl_holst_celikom`), края не перенеслись или вылет не больше `holst_porog_px` (тогда лист как раньше, побайтно)."""
+    if Rv.get('vkl_holst_celikom') is not True:
+        return None
+    import mesto_plana as MP
+    H, W = shape[:2]
+    kraj = []
+    for t in np.linspace(0.0, 1.0, 9):
+        kraj += [(t * (W - 1), 0.0), (t * (W - 1), H - 1.0), (0.0, t * (H - 1)), (W - 1.0, t * (H - 1))]
+    Q = [p for p in (MP.na_vypryamlennyj(fun, q) for q in kraj) if p is not None]
+    if not Q:
+        return None
+    Q = np.array(Q, float)
+    predel = np.array([W, H], float) * float(Rv['holst_predel_dolya'])
+    do = np.ceil(np.clip(-Q.min(0), 0.0, predel) - 1e-6).astype(int)                       # вылет влево и вверх
+    za = np.ceil(np.clip(Q.max(0) - [W - 1, H - 1], 0.0, predel) - 1e-6).astype(int)       # вправо и вниз
+    if max(do.max(), za.max()) <= float(Rv['holst_porog_px']):
+        return None
+    return {'sdvig': [int(do[0]), int(do[1])], 'px': [int(W + do[0] + za[0]), int(H + do[1] + za[1])]}
 
 
 def fun_fit2(fit2):
@@ -1667,11 +1703,16 @@ def ugly_stiki_tps(plan, g, fit, ink, S_plan, Rv):
 def _list_po_poisku(plan, g, fit, fit2, Rv, rab):
     """лист заново по найденной гомографии + привязка для шага 1 на нём (план остаётся в системе привязки fit): общая часть `poisk_i_forma` и `poisk_dlya_shaga1`.
     → {'g2', 'fun' (система плана → px ИСХОДНОГО листа), 'sheet2' (путь картинки g2 в rab), 'fit_g2' (fit с долей на чернилах g2), 'dolya_g2'}; fit2['inliers_share_le_3px'] дописывается."""
+    import sostoyanie as SO
+    holst = holst_dlya(fun_fit2(fit2), g.shape, Rv)
+    if holst:
+        fit2['holst'] = holst                                  # уходит в fit-poisk.json: все, кто пересобирает лист или читает привязку на нём, берут сдвиг отсюда
     g2, kt, funH = list_po_fit2(g, fit2, Rv)
     sheet2 = str(Path(rab) / 'list-poisk.png')
     _cv2().imwrite(sheet2, g2)
-    d2 = dolya_na_chernilah(plan, g2, fit)
-    fit_g2 = dict(fit, inliers_share_le_3px=round(d2, 4)) if d2 is not None else fit
+    fit_h = SO.fit_na_holste(fit, holst)
+    d2 = dolya_na_chernilah(plan, g2, fit_h)
+    fit_g2 = dict(fit_h, inliers_share_le_3px=round(d2, 4)) if d2 is not None else fit_h
     fit2['inliers_share_le_3px'] = fit_g2.get('inliers_share_le_3px')
     return {'g2': g2, 'fun': funH, 'sheet2': sheet2, 'fit_g2': fit_g2, 'dolya_g2': d2}
 

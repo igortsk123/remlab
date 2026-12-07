@@ -186,7 +186,7 @@ def _po_poisku(opus: Path, g, fp: Path):
         raise RuntimeError('подтяжка шла по положению поиска формы, а выправленный лист для мерки не собрался (%s: %s) — отказ при сомнении' % (type(e).__name__, e)) from e
     if not r.get('vypryamlen') or not r.get('put') or not Path(r['put']).is_file():
         raise RuntimeError('подтяжка шла по положению поиска формы, но выправленного листа poisk-formy/list-poisk.png нет или положение не от этой привязки — отказ при сомнении')
-    if any(fj.get(k) != osn.get(k) or r['fit'].get(k) != osn.get(k) for k in LP.AFFINNYE):
+    if any(LP.SO.bez_holsta(fj).get(k) != osn.get(k) or LP.SO.bez_holsta(r['fit']).get(k) != osn.get(k) for k in LP.AFFINNYE):
         raise RuntimeError('привязка выправленного листа (poisk-formy/fit-g2.json) не от привязки нового плана — отказ при сомнении')
     return r['g'], r['fit'], Path(r['put']), fitg2
 
