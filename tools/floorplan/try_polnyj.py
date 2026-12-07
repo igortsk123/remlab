@@ -152,6 +152,8 @@ def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = N
     words = CA.words_from_sheet(sheet)
     plan2 = plan if mesto else CA.clean_all(plan, words)[0]
     json.dump(plan2, open(wd + '/plan-clean.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    if os.path.exists(d + '/tochki.json'):                     # точки читателя (T-20261207-17) — рядом с планом замера, как у раннера
+        shutil.copy(d + '/tochki.json', wd + '/tochki.json')
     note = ''
     if mesto:                                                 # сбой или «не проверено» по найденному положению — отказ: остаются проверки первого прохода
         ov = kolonka_po_mestu(snap, wd, *mesto)

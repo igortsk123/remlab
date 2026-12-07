@@ -67,6 +67,14 @@ def sheet_file(plans, sid):
     return '%s/%s' % (d, next(n for n in sorted(os.listdir(d)) if n.startswith('plan.')))
 
 
+def s_razmerom(prompt, img):
+    """T-20261207-16: {W} x {H} задания = размер картинки, КОТОРАЯ уходит модели (байты img): точки стен px_from/px_to — в пикселях этой картинки."""
+    import io
+    from PIL import Image
+    w, h = Image.open(io.BytesIO(img)).size
+    return prompt.replace('{W}', str(w)).replace('{H}', str(h))
+
+
 def addendum(plans, sid):
     d = json.load(open('%s/%s/listing.json' % (plans, sid), encoding='utf-8'))
     ob = d.get('obyavlenie') or {}
@@ -402,7 +410,7 @@ def main():
     print('\n'.join(head), flush=True)
 
     # ---- вход: картинки листов (прозрачный → белый, JPEG q92, как у воронки) ----
-    imgs, texts = {}, {}
+    imgs, texts, pasporta = {}, {}, {}
     for sid in sids:
         im = Image.open(sheet_file(plans, sid))
         if im.mode in ('RGBA', 'LA', 'P'):
@@ -416,13 +424,14 @@ def main():
         imgs[sid] = open('%s/input/%s__b.jpg' % (A, sid), 'rb').read()
         if UV is not None:                           # v5: байты, уходящие МОДЕЛИ; __b/__d.jpg (сторож, наложение, привязка) НЕ трогаем
             imgs[sid], _m = UV.for_model(im)
+            pasporta[sid] = {'razmer_do': _m['razmer_do'], 'razmer_posle': _m['razmer_posle']}
             if _m['razmer_posle'] != _m['razmer_do'] or _m['kontrast']:
                 open('%s/input/%s__m.jpg' % (A, sid), 'wb').write(imgs[sid])
             AG.IMG_META[_m['sha256']] = {'k': _m['k'], 'razmer_do': _m['razmer_do'], 'razmer_posle': _m['razmer_posle'], 'kontrast': 'да' if _m['kontrast'] else 'нет',
                                          'kontrast_clip': _m['clip'], 'kontrast_myagko': _m['myagko'], 'razmah': _m['razmah'], 'rms': _m['rms'],
                                          'uvelich_on': _m['uvelich_on'], 'kontrast_on': _m['kontrast_on'], 'prokhody_on': _m['prokhody_on'],
                                          'p10_do': _m['p10_do'], 'p10_posle': _m['p10_posle'], 'k_pochemu': _m['k_pochemu'], 'prokhody_n': _m.get('prokhody_n'), 'shtrikh_sten': _m.get('shtrikh_sten')}
-        texts[sid] = prompt0 + addendum(plans, sid)
+        texts[sid] = s_razmerom(prompt0, imgs[sid]) + addendum(plans, sid)
 
     # ---- шаг 1: чтение двумя моделями (или подстановка сохранённых ответов) ----
     lk = threading.Lock()
@@ -617,6 +626,12 @@ def main():
                     row[key] = 'отказ: ответ не разобрался (нет plan.json)'
                     continue
                 shutil.copy(pj, d + '/plan.json')
+                if key == 'opus':                                   # точки читателя (T-20261207-17): tochki.json рядом с планом ДО замера; в ответе их нет — ничего не пишется
+                    try:
+                        import tochki as TCH
+                        TCH.zapisat(d, plan, pasporta.get(sid), sheet_file(plans, sid))
+                    except Exception as e:  # noqa: BLE001 — старый снимок без модуля или сбой: замер как раньше
+                        print('точки %s: %s: %s' % (sid, type(e).__name__, str(e)[:100]))
                 words = CA.words_from_sheet(sheet_file(plans, sid))
                 plan2, rep = CA.clean_all(plan, words)              # e004/names — из окружения (оба =1)
                 json.dump(plan2, open(d + '/plan-clean.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

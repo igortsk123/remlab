@@ -594,10 +594,11 @@ def _plastilin_telo(plan, g, fit, R, Rp, bez, zh, srok, polosy=None):
             diag = float(np.hypot(*(np.vstack([w for w in wcm for w in w]).max(0) - np.vstack([w for w in wcm for w in w]).min(0))))
             eps = max(float(R['pl_mls_eps_cm']), 1e-3)
             plan2 = _gnut(plan, geo, li, a_src, b_dst, k, eps, float(R['pl_mls_alpha']), R)
-            fm = PT.forma_iskazhenie(plan, plan2, dict(Rp, forma_iskazh_para_grad=float(R["pl_forma_para_grad"]), forma_fasad_cm=float(R["pl_forma_fasad_cm"])))
+            strogaya = {"forma_strogo": True, "forma_strogo_s": float(s)} if PT.strogo(Rp) else {}
+            fm = PT.forma_iskazhenie(plan, plan2, dict(Rp, forma_iskazh_para_grad=float(R["pl_forma_para_grad"]), forma_fasad_cm=float(R["pl_forma_fasad_cm"]), **strogaya))
             dl_cm = {w_.get('id'): float(np.hypot(*(wcm[q][1] - wcm[q][0]))) for q, w_ in enumerate(walls)}
             fm['ugly_narusheno'] = [v for v in fm['ugly_narusheno'] if v['tip'] != 'para' or
-                                    math.sin(math.radians(abs(v['grad']))) * min(dl_cm.get(x, 1e9) for x in v['steny']) > float(R['pl_forma_para_cm'])]   # короткая стена: угол мал по смыслу, мерим сдвигом конца в см
+                                    v.get('strogo') or math.sin(math.radians(abs(v['grad']))) * min(dl_cm.get(x, 1e9) for x in v['steny']) > float(R['pl_forma_para_cm'])]   # короткая стена: угол мал по смыслу, мерим сдвигом конца в см
             plohie = _plohie(plan, plan2, geo, li, k, R)
             vin = []
             for v in sorted(fm['ugly_narusheno'], key=lambda v: -abs(v['grad'])) + sorted(fm['fasad_narusheno'], key=lambda v: -v['cm']):

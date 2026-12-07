@@ -1022,9 +1022,12 @@ def zadanie_reader(ctx) -> dict | None:
                 prompt = Path(p).read_text(encoding='utf-8')
             except OSError:
                 continue
+            ushlo = prompt                                  # T-20261207-16: раннер подставил {W} x {H} = размер присланной картинки (razmer_posle вызова)
+            if rec.get('razmer_posle'):
+                ushlo = prompt.replace('{W}', str(rec['razmer_posle'][0])).replace('{H}', str(rec['razmer_posle'][1]))
             for dop in dict.fromkeys(dops or ['']):
-                if hashlib.sha256((prompt + dop).encode('utf-8')).hexdigest() == rec['text_sha256']:
-                    return _zadanie('reader', 'Чтение плана (Opus)', rec.get('model'), 'P-' + hashlib.md5(prompt.encode('utf-8')).hexdigest()[:8], prompt + dop)
+                if hashlib.sha256((ushlo + dop).encode('utf-8')).hexdigest() == rec['text_sha256']:
+                    return _zadanie('reader', 'Чтение плана (Opus)', rec.get('model'), 'P-' + hashlib.md5(prompt.encode('utf-8')).hexdigest()[:8], ushlo + dop)
         log(f'задание Opus: собранный текст не сошёлся с text_sha256 вызова ({rec["text_sha256"][:12]}…) — кнопке не отдаю')
     except Exception as e:  # noqa: BLE001 — задание владельцу не роняет чтение
         log(f'задание Opus: сбой {type(e).__name__}: {e} — кнопке не отдаю')
@@ -2906,6 +2909,39 @@ def _poisk_formy(ctx, plan: dict, g, fit: dict, rabota: Path, vyp_switch: Path |
     return poisk
 
 
+def tochki_zadaniya(ctx, pc: Path, sheet, sheet_pt, poisk: dict | None) -> dict | None:
+    """Точки читателя этого задания в пикселях листа подтяжки (T-20261207-17, `etazhi/tochki.py`): `tochki.json` рядом с планом; нет — собирается из сырого ответа `opus/plan.json`
+    и паспорта вызова (`vetka-a/calls.jsonl`). Ответ без полей точек — None, ничего не пишется (всё как раньше). Выправленный поиском лист добавляется своей записью. Сбой — None."""
+    try:
+        import tochki as TCH
+        papka = pc.parent
+        if TCH.prochitat(papka) is None:
+            otvet = papka / 'plan.json'
+            if not otvet.is_file():
+                return None
+            plan_o = json.loads(otvet.read_text(encoding='utf-8'))
+            if not TCH.est_polya(plan_o):
+                return None
+            TCH.zapisat(papka, plan_o, TCH.pasport_iz_calls(Path(ctx.run) / 'vetka-a' / 'calls.jsonl', ctx.sid), sheet)
+        D = TCH.prochitat(papka)
+        labels = labels6_dir(ctx) / ctx.sid / 'labels6-try.json'      # концы размеров — из того же вызова читателя подписей (владелец TG 4077)
+        if D and D.get('ok') and 'koncy' not in D and labels.is_file():
+            TCH.dobavit_koncy(papka, labels, sheet)
+            D = TCH.prochitat(papka)
+        if not D or not D.get('ok'):
+            log('подтяжка стен: %s' % ((D or {}).get('prichina') or 'точки не прочитаны'))
+            return None
+        if poisk:
+            TCH.dobavit_list(papka, sheet_pt, poisk['fun'])
+        D = TCH.dlya_lista(papka, sheet_pt)
+        if D and TCH.vypryamlen_do(getattr(ctx, 'wd', None)):     # выпрямлен до чтения — лист не косой, что бы ни сказали замер и модель (совет 275b п. 3)
+            D = dict(D, vypryamlen=True)
+        return D
+    except Exception as e:  # noqa: BLE001 — подсказка необязательна
+        log('подтяжка стен: точки: сбой %s: %s — без них' % (type(e).__name__, e))
+        return None
+
+
 def odno_mesto(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None, po_switch: Path | None = None) -> dict | None:
     """«Одно текущее место» (план try-odno-mesto-01; выключатель `try-po-mestu.json#odno_mesto`): поиск формы и проверка найденного положения — до проёмов, окон и имён, чтобы
     они читали тот же лист и ту же привязку, что стены сайта. Толщина в «одно место» НЕ входит (снята навсегда, T-20261205-16, совет 246: перенос толщины на найденное место
@@ -2997,7 +3033,18 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
                     fit_pt = MP.fit_s_ostatkom(plan, g_pt, fit_pt)
                 zapret = dopusk_mesta(PT, ctx, plan, g_pt, sheet_pt, fit_pt, poisk, R, pc.parent / 'dopusk-mesta')
         t_pt = time.time()
-        plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt, zapret=zapret)
+        D_t = tochki_zadaniya(ctx, pc, sheet, sheet_pt, poisk)
+        plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt, zapret=zapret, **({'tochki': D_t} if D_t else {}))
+        tz = zh['svodka'].get('tochki')
+        if tz:
+            if tz['vkl']:
+                k_ = tz.get('koncy') or {}
+                log('подтяжка стен: подсказки: лист %s; концы Gemini: годных %s из %s%s, стен с концом %s; запретов: точка %s, концы %s, размер %s' % (
+                    'косой (%s)' % tz['kosoj'] if tz.get('kosoj') else 'ровный', k_.get('godnyh'), k_.get('dano'), '' if k_.get('goden') else ' (%s)' % k_.get('prichina'),
+                    tz.get('sten_s_koncom'), tz.get('zapreshcheno_b'), tz.get('zapret_gemini'), tz.get('zapret_razmera')))
+            log('подтяжка стен: точки (%s): %s, согласны %s из %s узлов, остаток %s τ, D %s τ%s, сдвинуто Ш4б %s / Ш4в %s, запрещено %s' % (
+                'ВКЛ' if tz['vkl'] else 'ВЫКЛ', 'годны' if tz.get('goden') else 'не годны: %s' % tz.get('prichina'), tz.get('soglasnyh'), tz.get('uzlov'), tz.get('med_ost_tau'),
+                tz.get('D_tau', '—'), ' (место спорит с точками)' if tz.get('mesto_sporit') else '', tz['sdvinuto_b'], tz['sdvinuto_v'], tz.get('zapreshcheno_b', 0)))
         log('подтяжка стен: замер и подтяжка %.1f с (потоков на полосы: %s)' % (time.time() - t_pt, R.get('polosa_potokov') or 1))
         plast = None
         try:                                               # «пластилин» (T-20261202-plastilin, плана § 16–17): после подтяжки и поиска формы стены к своим линиям листа, соседи плавно; ВЫКЛ — ничего не читает и не пишет
@@ -3009,6 +3056,14 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
             elif PL.vklyucheno(Rpl):
                 t_pl = time.time()
                 plan3, plast = PL.plastilin(plan2, g_pt, fit_pt, Rpl, Rp=R, bez=zam, polosy=zh.get('steny'))
+                if tz and tz.get('derzhat') and plan3 is not plan2:      # пластилин не уводит дальше τ стену, притянутую по точке
+                    import tochki as TCH
+                    ushli = TCH.ushli_ot_tochki(plan2, plan3, tz['derzhat'])
+                    if ushli:
+                        plan3, plast = PL.plastilin(plan2, g_pt, fit_pt, Rpl, Rp=R, bez=set(zam) | set(ushli), polosy=zh.get('steny'))
+                        if TCH.ushli_ot_tochki(plan2, plan3, tz['derzhat']):
+                            plan3 = plan2
+                        tz['plastilin_uderzhal'] = ushli
                 log('подтяжка стен: пластилин %.1f с — на своей линии %s → %s из %s, тянется %s, откатов %s' % (
                     time.time() - t_pl, plast['svodka']['na_linii_do'], plast['svodka']['na_linii_posle'], plast['svodka']['vsego'], plast['svodka']['tyanetsya'], plast['svodka']['otkat'])
                     + ((' — СРОК %g с вышел (%s), откат: план как до пластилина' % (plast['svodka']['srok_s'], plast['svodka']['etap'])) if plast['svodka'].get('srok_istek') else ''))

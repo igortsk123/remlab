@@ -336,6 +336,48 @@ def fit3(P, dt, ink):
     return best[1], best[0], (s0, c_i, c_p), {'отрыв_первого_от_второго_px': gap, 'второй_найден': second is not None, 'стартов': len(runs)}
 
 
+def tochki_ryadom(plan_path, sheet_path):
+    """Точки читателя рядом с планом (T-20261207-17, `etazhi/tochki.py`) → (модуль, данные для ЭТОЙ картинки) | None. Нет `tochki.json` — ничего не импортируем (всё как раньше)."""
+    papka = os.path.dirname(os.path.abspath(plan_path))
+    if not os.path.exists(os.path.join(papka, 'tochki.json')):
+        return None
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        import importlib.util
+        import sys
+        put = next(q for q in (os.path.join(here, 'tochki.py'), os.path.join(here, '..', '..', 'tochki.py')) if os.path.exists(q))
+        sys.dont_write_bytecode = True                  # снимок не пишется
+        sp = importlib.util.spec_from_file_location('vetka_fit_tochki', put)
+        M = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(M)
+        D = M.dlya_lista(papka, sheet_path)
+        return (M, D) if D else None
+    except Exception as e:  # noqa: BLE001 — подсказка не должна ронять замер
+        print(f'точки: не прочитаны ({type(e).__name__}: {str(e)[:100]})', file=__import__('sys').stderr)
+        return None
+
+
+def fit_ot_tochek(M, D, P, dt, x_staroe, cena_staraya):
+    """Ш3: ещё один старт подгонки — подобие по точкам; выбирает ПРЕЖНЯЯ цена. Берём, только если это другое место (дальше τ) и цена лучше на `fit_vyigrysh_px`:
+    тот же бассейн с дрожанием в долях пикселя оставляем прежним (ВКЛ = побайтно ВЫКЛ). → ((s, tx, ty), цена, журнал)."""
+    C = M.chisla()
+    zh = {'vkl': M.vklyucheno(), 'start_vzyat': False}
+    x0 = M.start_fit(D, C)
+    if x0 is None:
+        return x_staroe, cena_staraya, zh
+    sg, tx, ty = x0
+    r = minimize(cost, [sg, tx, ty], args=(P, dt, False), method='Nelder-Mead',
+                 options={'xatol': 0.01, 'fatol': 1e-4, 'maxiter': 600, 'initial_simplex': np.array([[sg, tx, ty], [sg * 1.01, tx, ty], [sg, tx + 6, ty], [sg, tx, ty + 6]])})
+    v = M.sverit(D['steny'], C)
+    a, b = (v['M'] * x[0] + [x[1], x[2]] for x in (x_staroe, r.x))
+    daleko = float(np.median(np.hypot(*(a - b).T))) > float(np.median(v['tau']))
+    zh.update(cena_staraya=round(cena_staraya, 3), cena_ot_tochek=round(float(r.fun), 3), drugoe_mesto=daleko)
+    if zh['vkl'] and daleko and float(r.fun) < cena_staraya - C['fit_vyigrysh_px']:
+        zh['start_vzyat'] = True
+        return tuple(r.x), float(r.fun), zh
+    return x_staroe, cena_staraya, zh
+
+
 EMPTY_INK_PX = 200                                       # меньше стольких «чернильных» пикселей — маска пуста
 
 
@@ -377,6 +419,8 @@ def main():
     kinds = [w.get('kind', 'interior') for lv in plan['levels'] for w in lv.get('walls', [])]
     P, owner = sample(segs, 5.0)                        # точка каждые 5 см плана — только для подгонки
     rot_info = None
+    T = None if a.flipy else tochki_ryadom(a.plan, a.sheet)
+    t_zh = {}
     if a.no_fit:
         x0, y0, ppc = (float(v) for v in a.frame.split(','))
         s, tx, ty = ppc, -x0 * ppc, -y0 * ppc
@@ -393,9 +437,12 @@ def main():
             (s, tx, ty), res_cost, (s0, c_i, c_p) = fit(P, dt, ink, a.flipy)
             found = 'fit'
             start = {'s0': round(s0, 4)}
+            if T:
+                (s, tx, ty), res_cost, t_zh = fit_ot_tochek(T[0], T[1], P, dt, (s, tx, ty), res_cost)
     if a.no_fit and a.rot:
         _d, _cx, _cy = (float(v) for v in a.rot.split(','))
         rot_info = (_d, (_cx, _cy))
+    segs0 = segs
     if rot_info is not None and abs(rot_info[0]) > 1e-9:    # дальше всё считается по повёрнутому плану (стены и точки), fit.json хранит угол и центр
         th_r, c_r = rot_info
         P = rot_about(P, th_r, c_r)
@@ -519,6 +566,20 @@ def main():
         rows.append({'стена': wid or f'#{i}', 'длина_px': round(L, 1), 'доля_на_чернилах': round(share, 3), 'класс': cls, 'допуск_px': round(tol, 1), 'доля_на_слабых_чернилах': soft_share, 'между_гранями': between,
                      'сдвиг_см': shift_cm, 'доля_на_чернилах_после_сдвига': shift_share, 'сдвиг_dx_см': shift_dxy[0], 'сдвиг_dy_см': shift_dxy[1]})
         cv2.line(covered_mask, tuple(np.round(pa).astype(int)), tuple(np.round(pb).astype(int)), 1, int(2 * band + 1))
+    if T:                                               # Ш5: |h| / τ по точке читателя — столбец только когда точки есть; в «хороший» не входит
+        def topx(Q):
+            Q = np.asarray(Q, float).reshape(-1, 2)
+            if rot_info is not None and abs(rot_info[0]) > 1e-9:
+                Q = rot_about(Q, rot_info[0], rot_info[1])
+            return Q * s + [tx, ty]
+        sv, po_stene = T[0].stolbec(T[1], segs0, topx, s)
+        po_koncam = T[0].stolbec_koncov(T[1], segs0, topx, s, dt) if T[1].get('koncy') else None
+        for (x0, y0, x1, y1, th, wid), r in zip(segs0, rows):
+            r['tochka_tau'] = po_stene.get(wid, '')
+            if po_koncam is not None:
+                r['konec_gemini_tau'] = po_koncam.get(wid, '')
+        t_zh = dict(sv, **t_zh)
+        json.dump(t_zh, open(f'{a.out}/tochki-diag.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     with open(f'{a.out}/walls.csv', 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, list(rows[0].keys()) if rows else ['стена'])
         w.writeheader()
@@ -577,7 +638,7 @@ def main():
         d.text((6, 4 + 22 * i), t_, fill=(0, 0, 0), font=font)
         band = np.array(pil)
     cv2.imwrite(f'{a.out}/overlay.png', np.vstack([band, over]))
-    print(json.dumps({'fit': fit_info, 'ink': {k: v for k, v in ink_info.items() if k != 'куски'}}, ensure_ascii=False))
+    print(json.dumps(dict({'fit': fit_info, 'ink': {k: v for k, v in ink_info.items() if k != 'куски'}}, **({'tochki': t_zh} if T else {})), ensure_ascii=False))
 
 
 if __name__ == '__main__':
