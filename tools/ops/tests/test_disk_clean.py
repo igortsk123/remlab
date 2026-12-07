@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -467,6 +468,46 @@ def test_spisok_main_dry_then_approved_apply(home):
     assert r.returncode == 0, r.stderr
     assert 'список [agreed_list]: удалено 4 файлов' in r.stdout
     assert [n for n in src if src[n].exists()] == [2]
+
+
+def test_spisok_gz_list_and_never_re(home):
+    kit = mk(home / 'store' / 'v2' / 'mesh-models-1118' / 'a.png')
+    glb = mk(home / 'store' / 'v2' / 'run' / 'sofa.glb')
+    root, src, R = listed_tree(home, extra=[kit, glb])
+    packed = home / 'ubrat.tsv.gz'
+    packed.write_bytes(gzip.compress(open(R['list'], 'rb').read(), mtime=0))
+    rule = dict(R, list=str(packed), sha256=hashlib.sha256(packed.read_bytes()).hexdigest(),
+                never_re=r'(?i)hunyuan|mesh-models|\.glb$')
+    items, kept = listed_plan(rule)
+    assert sorted(i['target'] for i in items) == sorted(str(src[n]) for n in (1, 3, 4, 5))
+    why = dict(kept)
+    assert why[str(kit)] == why[str(glb)] == 'запрещён правилом (never_re)'
+    items, kept = listed_plan(dict(rule, never_re='('))           # битый запрет — не удаляется ничего
+    assert not items and '(WARN)' in kept[0][1]
+    packed.write_bytes(b'not gzip')
+    items, kept = listed_plan(dict(rule, sha256=hashlib.sha256(b'not gzip').hexdigest()))
+    assert not items and '(WARN)' in kept[0][1]
+
+
+def test_spisok_named_keys_one_pass(home):
+    keys = {'a/plan.png', 'b/c.json', 'dir x/фото 1.png', 'k/lost.txt'}
+    text = 'см. /root/a/plan.png. и ["x/b/c.json"]; /tmp/dir x/фото 1.png; k/lost.txt.bak'
+    assert dc.named_keys(keys, text) == {'a/plan.png', 'b/c.json', 'dir x/фото 1.png'}
+    many = {f'd{n}/f{n}.png' for n in range(300000)}
+    t0 = time.time()
+    assert dc.named_keys(many, 'x d7/f7.png y ' * 2000) == {'d7/f7.png'} and time.time() - t0 < 5
+
+
+def test_spisok_big_list_log_is_short(home):
+    root, src, R = listed_tree(home)
+    rules = home / 'rules.json'
+    rules.write_text(json.dumps({'log_dir': '~/log', 'log_quiet_max': 2, 'rules': [dict(R, approved=True, open_every_s=5)]}))
+    r = run(home, rules)
+    assert r.returncode == 0, r.stderr
+    logs = ''.join(p.read_text() for p in (home / 'log').glob('*.log'))
+    assert 'построчно не пишу: 4 файлов' in logs and 'уберу [agreed_list' not in logs and 'отказов 1' in logs
+    r = run(home, rules, '--apply')
+    assert 'удалено 4 файлов' in r.stdout and [n for n in src if src[n].exists()] == [2]
 
 
 def test_log_rotation(home):
