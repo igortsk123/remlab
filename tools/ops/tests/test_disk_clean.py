@@ -553,9 +553,16 @@ def runs(home):
     git('init', '-q', '-b', 'main', cwd=logs / 'T-clone')
     git('add', '.', cwd=logs / 'T-clone')
     git('commit', '-qm', 'только здесь', cwd=logs / 'T-clone')
+    for name in ('T-linked', 'T-linked-fresh', 'T-hyarc', 'T-self'):
+        mk(logs / name / 'res.bin')
+    mk(logs / 'T-hyarc' / 'hunyuan-pack.tar.zst')
+    os.symlink(logs / 'T-linked' / 'res.bin', logs / 'T-keep' / 'in.bin')          # оставляемое смотрит внутрь старой папки
+    os.symlink(logs / 'T-self' / 'res.bin', logs / 'T-self' / 'again.bin')         # ссылка на себя не держит
     age(logs)
     mk(logs / 'T-fresh' / 'now.txt')
     os.symlink(logs / 'T-keep', logs / 'T-link')
+    os.symlink(logs / 'T-linked-fresh', logs / 'T-fresh' / 'src')                  # свежая задача берёт вход из старой
+    os.symlink(logs / 'T-old', logs / 'T-alias')                                   # ссылка прямо в корне — перенос, не держит
     keep = mk(home / 'keep.json', json.dumps({'keep': [{'path': p} for p in ('T-keep', 'router-manager/keepme', 'common-manager/holds/bedno.sh', 'trial')]}).encode())
     rule = {'id': 'auto_progony', 'kind': 'run_dirs', 'approved': True, 'repo': '~/igor/remlab', 'keep_file': str(keep),
             'ref_skip_re': r'(^\.memory_bank/|\.md$)', 'never_re': '(?i)hunyuan|hy3d|mesh-models', 'prompts_dir': '~/remlab-logs/prompty-arhiv',
@@ -574,7 +581,7 @@ def run_plan(runs, **kw):
 
 def test_runs_good_old_unreferenced_is_removed(runs):
     items, kept = run_plan(runs)
-    assert sorted(items) == ['T-bank', 'T-comment', 'T-doc', 'T-old', 'T-wt', 'router-manager/old'], (sorted(items), kept)
+    assert sorted(items) == ['T-bank', 'T-comment', 'T-doc', 'T-old', 'T-self', 'T-wt', 'router-manager/old'], (sorted(items), kept)
 
 
 def test_runs_bad_each_condition_keeps(runs):
@@ -591,6 +598,8 @@ def test_runs_bad_each_condition_keeps(runs):
     assert 'незакоммиченное' in why['T-dirty']
     assert 'невыложенными' in why['T-clone']
     assert 'T-link' not in items and 'T-link' not in why, 'ссылки не трогаются'
+    assert why['T-linked'].startswith('на неё ведёт символическая ссылка') and why['T-linked-fresh'].startswith('на неё ведёт')
+    assert why['T-hyarc'].startswith('внутри Hunyuan'), 'архив моделей Hunyuan — тоже НИКОГДА'
 
 
 def test_runs_prompts_copied_then_removed_and_journal(runs, home):

@@ -19,7 +19,8 @@
                       never_re — путь, который не удаляется, даже если попал в список (T-20261207-19: Hunyuan, модели);
                       open_every_s — для больших списков: снимок открытых файлов перед удалением не чаще раза в N с;
   run_dirs          — старые папки задач и прогонов БЕЗ ручных списков (T-20261207-20): старше idle_days своего диска, не в
-                      disk-keep.json, на них нет ссылки-пути из кода/тестов/расписаний, никто в них не работает, внутри нет
+                      disk-keep.json, на них нет ссылки-пути из кода/тестов/расписаний и символической ссылки изнутри других папок,
+                      никто в них не работает, внутри нет
                       git-копии с несохранённым, секретов и Hunyuan; перед удалением все промпты — копией в prompts_dir; копии
                       снимаются `git worktree remove`; удалённое — в log_dir/progony-udaleno.tsv. Часто — раз в час (служба
                       remlab-logs-archive-hourly) и ночью вместе со всеми правилами.
@@ -36,6 +37,7 @@
   ~/venvs/scout/bin/python tools/ops/disk_clean.py --report
   python -m pytest tools/ops/tests/test_disk_clean.py -q            # тесты на временной папке
 Переопределения: DISK_CLEAN_HOME (вместо ~), DISK_CLEAN_RULES (файл правил)."""
+import bisect
 import collections
 import datetime
 import fnmatch
@@ -664,6 +666,9 @@ NOT_TEXT = ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.so', '.pyc', '.g
             '.zip', '.gz', '.tar', '.zst', '.mp4', '.npy', '.npz')
 
 
+MODEL_OR_ARCHIVE = ('.glb', '.gltf', '.obj', '.ply', '.fbx', '.stl', '.blend', '.usdz', '.tar', '.tgz', '.zip', '.zst', '.7z', '.xz', '.bz2', '.gz')
+
+
 def cron_text():
     """Расписания этой машины (crontab и свои службы systemd) — тоже ссылки на папки. None — не прочитаны."""
     c, out = sh(['crontab', '-l'], timeout=60)
@@ -747,6 +752,46 @@ def git_copy_problem(d):
     return None
 
 
+def inner_links(starts):
+    """Все символические ссылки ВНУТРИ мест `starts` → [(цель realpath, где лежит ссылка)]. Ссылки прямо в корне уборки (имя папки →
+    её перенос на HDD) сюда не попадают: обходится содержимое папок."""
+    out = []
+    for start in starts:
+        for dp, dn, fn in os.walk(start, followlinks=False):
+            for n in dn + fn:
+                p = os.path.join(dp, n)
+                if os.path.islink(p):
+                    out.append((os.path.realpath(p), os.path.realpath(dp) + os.sep + n))
+            dn[:] = [d for d in dn if d not in PROMPT_SKIP_DIR]
+    return sorted(out)
+
+
+def link_starts(R, keep):
+    """Где искать ссылки: всё содержимое первого корня (быстрый диск), оставляемое на остальных и link_dirs правила."""
+    starts = []
+    for i, D in enumerate(R['roots']):
+        root = expand(D['path'])
+        if not os.path.isdir(root):
+            continue
+        if i == 0:
+            starts += [e.path for e in os.scandir(root) if e.is_dir(follow_symlinks=False)]
+        else:
+            starts += [p for k in keep for p in glob.glob(os.path.join(glob.escape(root), k)) if os.path.isdir(p) and not os.path.islink(p)]
+    return starts + [expand(d) for d in R.get('link_dirs') or [] if os.path.isdir(expand(d))]
+
+
+def linked_from_outside(path, links):
+    """Ссылка, лежащая вне папки и ведущая в неё (или на неё); None — таких нет."""
+    real = os.path.realpath(path)
+    i = bisect.bisect_left(links, (real,))
+    while i < len(links) and links[i][0].startswith(real):
+        target, src = links[i]
+        if (target == real or target.startswith(real + os.sep)) and not src.startswith(real + os.sep):
+            return src
+        i += 1
+    return None
+
+
 def scan_run_dir(path, cutoff, deny):
     """Один обход папки-кандидата. → (почему оставить | None, git-копии внутри)."""
     try:
@@ -770,7 +815,7 @@ def scan_run_dir(path, cutoff, deny):
             link = stat.S_ISLNK(st.st_mode)
             if not link and st.st_dev != top.st_dev:
                 return 'внутри точка монтирования', []
-            if deny.search(n) and (stat.S_ISDIR(st.st_mode) or n.lower().endswith(('.glb', '.gltf', '.obj', '.ply', '.fbx', '.stl'))):
+            if deny.search(n) and (stat.S_ISDIR(st.st_mode) or n.lower().endswith(MODEL_OR_ARCHIVE)):
                 return 'внутри Hunyuan или модели (never_re)', []
             if not link and (n == '_secrets' or (n.startswith('.env') and not n.endswith(('.example', '.sample')))):
                 return 'внутри секреты (.env / _secrets)', []
@@ -833,6 +878,7 @@ def rule_run_dirs(R, refs, now, held=None, cron=cron_text):
     if sources is None:
         return [], [(expand(R['repo']), 'репозиторий или расписания не прочитаны — ничего не удаляю (WARN)')]
     held = open_files() if held is None else held
+    links = inner_links(link_starts(R, keep))
     out, kept = [], []
     for D in R['roots']:
         root = expand(D['path'])
@@ -857,11 +903,14 @@ def rule_run_dirs(R, refs, now, held=None, cron=cron_text):
             elif busy(p, refs) or any(h.startswith(os.path.realpath(p) + os.sep) for h in held):
                 why = 'с ней работает процесс'
             copies = []
-            if why is None:
-                why, copies = scan_run_dir(p, cutoff, deny)
-            if why is None:
+            if why is None:                                      # дешёвое раньше обхода папки
                 src = referenced(rel, sources)
                 why = f'ссылка из кода: {src}' if src else None
+            if why is None:
+                src = linked_from_outside(p, links)
+                why = f'на неё ведёт символическая ссылка: {src}' if src else None
+            if why is None:
+                why, copies = scan_run_dir(p, cutoff, deny)
             if why is None:
                 why = next((f'{w}: {os.path.relpath(d, p)}' for d in copies for w in [git_copy_problem(d)] if w), None)
             big = None
