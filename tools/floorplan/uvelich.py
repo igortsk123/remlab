@@ -17,6 +17,7 @@
 import hashlib
 import io
 import json
+import math
 import os
 
 import cv2
@@ -164,6 +165,29 @@ def choose_k(w, h, p10, r=None):
     return k1, why
 
 
+def resized_size(width, height, max_edge, max_tokens):
+    """Размер, до которого Claude САМ ужимает картинку (перенесено один в один из документации Anthropic, vision-coordinates; клетка 28×28 точек).
+    Картинка, уже влезающая в пределы, возвращается как есть. → (ширина, высота). Пределы модели — `uvelich_rules.json` → predel_modeli."""
+    def fits(w, h):
+        return (math.ceil(w / 28) * 28 <= max_edge and math.ceil(h / 28) * 28 <= max_edge
+                and math.ceil(w / 28) * math.ceil(h / 28) <= max_tokens)
+
+    if fits(width, height):
+        return (width, height)
+    if height > width:
+        resized_h, resized_w = resized_size(height, width, max_edge, max_tokens)
+        return (resized_w, resized_h)
+    aspect_ratio = width / height
+    lo, hi = 1, width                     # lo всегда влезает, hi — никогда
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if fits(mid, max(round(mid / aspect_ratio), 1)):
+            lo = mid
+        else:
+            hi = mid
+    return (lo, max(round(lo / aspect_ratio), 1))
+
+
 def prepare(im, r=None):
     """PIL-картинка листа (RGB, прозрачное уже белое) → (PIL-картинка для модели, meta). Не мутирует вход."""
     r = r or rules()
@@ -178,8 +202,15 @@ def prepare(im, r=None):
         meta['shtrikh_sten'] = round(meta['shtrikh_sten'], 2)
     meta['p10_do'] = None if p10 is None else round(p10, 2)
     k, meta['k_pochemu'] = choose_k(w, h, p10, r)
-    if k > 1.0:
-        rgb = cv2.resize(rgb, (int(round(w * k)), int(round(h * k))), interpolation=cv2.INTER_LANCZOS4)
+    celevoj = (int(round(w * k)), int(round(h * k))) if k > 1.0 else (w, h)
+    pm = r.get('predel_modeli') or {}
+    if pm.get('on'):                                   # T-20261207-16: крупнее модель ужмёт молча, и точки стен в её пикселях уедут
+        uzhatyj = resized_size(celevoj[0], celevoj[1], int(pm['max_edge']), int(pm['max_tokens']))
+        if uzhatyj != celevoj:
+            celevoj, k = uzhatyj, uzhatyj[0] / float(w)
+            meta['k_pochemu'] += ' · ужато до размера, который модель не ужимает'
+    if celevoj != (w, h):
+        rgb = cv2.resize(rgb, celevoj, interpolation=cv2.INTER_LANCZOS4 if celevoj[0] > w else cv2.INTER_AREA)
         meta['k'] = round(k, 3)
     meta['p10_posle'] = None
     if p10 is not None:

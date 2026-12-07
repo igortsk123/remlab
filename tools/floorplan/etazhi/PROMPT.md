@@ -51,15 +51,15 @@ Format
 {
   "version": 1,
   "name": "<short name of the layout>",
-  "units": "m",
+  "units": "m", "sheet_view": "flat",
   "meta": {"source": "image", "scale_note": "<how you got the scale, how sure you are>", "notes": "<what you could not read, left out or guessed>"},
   "levels": [ {
     "id": "L0",
     "walls": [
-      {"id": "w1", "from": [0, 0], "to": [4, 0], "kind": "exterior", "thickness": 0.3},
-      {"id": "w2", "from": [4, 0], "to": [4, 2.8], "kind": "exterior", "thickness": 0.3},
-      {"id": "w3", "from": [4, 2.8], "to": [0, 2.8], "kind": "exterior", "thickness": 0.3},
-      {"id": "w4", "from": [0, 2.8], "to": [0, 0], "kind": "exterior", "thickness": 0.3}
+      {"id": "w1", "from": [0, 0], "to": [4, 0], "px_from": [112, 86], "px_to": [655, 86], "kind": "exterior", "thickness": 0.3},
+      {"id": "w2", "from": [4, 0], "to": [4, 2.8], "px_from": [655, 86], "px_to": [655, 466], "kind": "exterior", "thickness": 0.3},
+      {"id": "w3", "from": [4, 2.8], "to": [0, 2.8], "px_from": [655, 466], "px_to": [112, 466], "kind": "exterior", "thickness": 0.3},
+      {"id": "w4", "from": [0, 2.8], "to": [0, 0], "px_from": [112, 466], "px_to": [112, 86], "kind": "exterior", "thickness": 0.3}
     ],
     "openings": [
       {"id": "d1", "wall": "w1", "type": "door", "offset": 1.0, "width": 0.9},
@@ -81,6 +81,13 @@ Additional rules
 - A small protrusion of a wall (a duct box, column or shaft) is only a notch in that wall: never cut off the corner of the room around it. A room corner is where two drawn walls actually meet.
 - Every room drawn on the sheet must be in the plan — never drop a part of the apartment.
 - Trace a slanted wall along its slant — never straighten it.
+- The image is {W} x {H} pixels. For every wall also give where it is DRAWN on this image: "px_from" and "px_to" — the pixel coordinates [x, y] of its two ends (x to the right, y downward, origin = the top-left corner of this image), on the centreline of the wall's drawn strip, matching "from" and "to". Walls that meet share exactly the same pixel point, as they share coordinates in metres.
+- Take the metres from the printed dimensions and areas, and the pixels from the lines you see. Do not compute one from the other and do not adjust either to make them agree; if they disagree, keep both and say so in meta.notes.
+- Add a top-level "image_px": [{W}, {H}] (the size you were given).
+- First judge how this picture shows the sheet and set a top-level "sheet_view": "flat" (a scan or a straight-on picture: drawn walls run straight, the main wall directions are horizontal and vertical in the picture), "rotated" (the whole drawing is turned by a few degrees), "perspective" (a photo taken at an angle: parallel walls converge, right angles look skewed), or "bent" (a curved page: long straight walls look curved). If unsure, do not say "flat".
+- On any sheet that is not "flat", trace the apartment as the architect drew it, not as the camera shows it: walls that are parallel on the drawing stay parallel, right angles stay right angles, a straight wall stays straight, and every length in metres comes from the printed dimensions and areas. Never shorten, lengthen, bend or turn a wall in metres to fit the distortion of the picture.
+- The pixel points "px_from" and "px_to" always show where the wall's ends are drawn on THIS picture, distortion included. Do not correct them for the angle, the rotation or the bend, and do not make them agree with the metres.
+- If you set "sheet_view" to anything but "flat", say in meta.notes in a few words what you saw (for example: "photo from below, top wall shorter", "page bent near the left edge").
 
 Russian floor plan conventions (mandatory)
 

@@ -317,6 +317,17 @@ def oblast(plan, fit, sheet_wh, status, r: dict) -> tuple[tuple, str, str]:
     return box, 'ramka', 'рамка нынешнего плана + %g %%' % (100 * float(r['pole_dolya']))
 
 
+METKI_TOCHEK = ('"px_from"', '"image_px"', 'and the pixels from the lines you see', '"sheet_view"', 'On any sheet that is not "flat"')
+
+
+def bez_tochek(tekst: str) -> str:
+    """Задание чтения без строк «точек стен» и «вид листа» (T-20261207-16, советы 274/275b): второй проход и так весь в пикселях СВОЕЙ картинки (`dopiska.md`), а {W} x {H} первого прохода —
+    про другую картинку."""
+    tekst = re.sub(r', "px_from": \[[^\]]*\], "px_to": \[[^\]]*\]', '', tekst)
+    tekst = tekst.replace(' "sheet_view": "flat",', '')
+    return ''.join(s for s in tekst.splitlines(keepends=True) if not any(m in s for m in METKI_TOCHEK))
+
+
 def _mashtab(w, h):
     return min(MAX_SIDE / max(w, h), (MAX_PIX / (w * h)) ** 0.5)
 
@@ -398,7 +409,7 @@ def sobrat(papka, sheet, box, r: dict, repo: Path = REPO, obyav: dict | None = N
     data = [_jpg(im1), _jpg(im2)]
     for i, d in enumerate(data, 1):
         (papka / f'{i}.jpg').write_bytes(d)
-    tekst = (Path(repo) / r['osnova']).read_text(encoding='utf-8')
+    tekst = bez_tochek((Path(repo) / r['osnova']).read_text(encoding='utf-8'))
     for f in r['zadanie']:
         tekst += (Path(repo) / f).read_text(encoding='utf-8').replace('{W}', str(w2)).replace('{H}', str(h2))
     stroka, net = stroka_obyavleniya(obyav, r, Path(repo))

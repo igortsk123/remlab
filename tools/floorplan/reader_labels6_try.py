@@ -108,6 +108,15 @@ FORMAT_PLANA3 = FORMAT_PLANA2 + (
     " Every room also has \"apt\": int (1 when there is one apartment). After \"ceiling_height_text\" add \"apartments\": int, "
     "the number of complete apartments drawn (1 when one apartment or one is highlighted).")
 
+# T-20261207-16 (владелец TG 4079): концы отрезка каждого размера — тем же вызовом; слова про концы — из ZADANIE пробы T-20261204-19/proba_koncov.py, сетка та же 0–1000
+KONCY_RAZMEROV = (
+    " ANSWER FORMAT ADDITION, ENDS OF EVERY DIMENSION: every entry of \"dims\" also has \"p1\": [x, y]|null and \"p2\": [x, y]|null, on the same "
+    "0-1000 grid. For each number find the straight segment on the drawing that this number measures and give its two end points p1 and p2. The ends "
+    "are where the measured length starts and stops on the drawing: normally the inner faces of the two walls on both sides of the number, or the "
+    "ticks / arrows of a dimension line if there is one. A horizontal segment has the same y at both ends, a vertical one the same x. Walk over door "
+    "openings and thin partitions only if the measured length really continues past them. Take the end points ONLY from the lines you see; never use "
+    "the value of the number to decide how long the segment is. If you cannot see both ends, give null for p1 and p2.")
+
 # «как читать российские планы» — файлы советника слово в слово (одна строка); md5 сверяется при сборке задания: файл поправили — задание не собирается
 PRAVILA_DIR = os.path.join(HERE, 'labels_try')
 PRAVILA_FAJLY = {
@@ -130,10 +139,12 @@ ZADANIYA = {                                                         # верс�
     'labels8-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + PROMPT_LABELS5 + pravila_rf('labels7') + FORMAT_PLANA2,
     # совет 106 § 2.1 (урок 1105): правила 8b — сразу ПОСЛЕ запретов и ДО задания labels5: их исключение («тип можно вывести») идёт за общим запретом
     'labels8b-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + pravila_rf('labels8b').strip() + ' ' + PROMPT_LABELS5 + FORMAT_PLANA3,
+    # labels8c = labels8b слово в слово + концы p1/p2 каждого размера (точки для подтяжки стен, T-20261207-17)
+    'labels8c-try': lambda: ZADANIYA['labels8b-try']() + KONCY_RAZMEROV,
 }
-# версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). Включено labels8b после мерки против живого labels7-try (совет 106 § 2.1);
-# ОТКАТ — эта строка 'labels7-try'
-VERSIYA = 'labels8b-try'
+# версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). Включено labels8c (= 8b + концы размеров; владелец TG 4079, без пробы — сразу прогон 100);
+# ОТКАТ — эта строка 'labels8b-try'
+VERSIYA = 'labels8c-try'
 
 
 def zadanie(versiya: str | None = None) -> str:
