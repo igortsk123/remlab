@@ -140,7 +140,18 @@ def narusheniya(do, posle, s, R):
                 if t1 < 0.0 or t1 > 1.0:
                     d1 = min(float(np.hypot(*(posle[i][e] - q))) for q in posle[j])
                 if (d1 - d0) * s > N:
-                    out.append({'tip': 'styk', 'nomera': [i, j], 'px': round((d1 - d0) * s, 1)})
+                    out.append({'tip': 'styk', 'nomera': [i, j], 'px': round((d1 - d0) * s, 1), 'koncy': [e, None]})
+    # общий угол (концы двух стен ближе styk): разошёлся — стык порван (T-20261207-04 (г), совет 273)
+    for i, a in enumerate(do):
+        for j in range(i + 1, len(do)):
+            for e in (0, 1):
+                for f in (0, 1):
+                    d0 = float(np.hypot(*(a[e] - do[j][f])))
+                    if d0 > styk or _dlina(a) < 1e-6 or _dlina(do[j]) < 1e-6:
+                        continue
+                    d1 = float(np.hypot(*(posle[i][e] - posle[j][f])))
+                    if (d1 - d0) * s > N:
+                        out.append({'tip': 'ugol', 'nomera': [i, j], 'px': round((d1 - d0) * s, 1), 'koncy': [e, f]})
     return out
 
 
