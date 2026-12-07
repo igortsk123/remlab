@@ -139,16 +139,18 @@ def protected_by(path: str, r: dict) -> str:
     return ''
 
 
+def hunyuan_name(name: str) -> bool:
+    """Имя папки или архива моделей Hunyuan (HUNYUAN_NAMES) — общее для переноса на HDD и disk_clean."""
+    return any(fnmatch.fnmatchcase(name.lower(), g) for g in HUNYUAN_NAMES)
+
+
 def hunyuan_in(path: str) -> str:
     """Что в path (она сама или любая глубина) названо как модели Hunyuan: папка HUNYUAN_NAMES или архив с таким именем; нет — ''. По ссылкам не ходим: rmtree их цель не удаляет."""
-    def named(name: str) -> bool:
-        return any(fnmatch.fnmatchcase(name.lower(), g) for g in HUNYUAN_NAMES)
-
-    if named(os.path.basename(os.path.realpath(path))):
+    if hunyuan_name(os.path.basename(os.path.realpath(path))):
         return path
     for dp, dn, fn in os.walk(path):
         for n in dn + [f for f in fn if f.lower().endswith(ARCHIVE_ENDS)]:
-            if named(n):
+            if hunyuan_name(n):
                 return os.path.join(dp, n)
     return ''
 

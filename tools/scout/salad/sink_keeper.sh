@@ -90,7 +90,8 @@ run "чистка приёмника"  900 "$PY" "$HERE/receiver_purge.py" --app
 # Без неё обещание «болванки впредь не копятся» держалось бы только пока жив `batch_show`: вне
 # окна пула полет один этот сторож (находка verify 02.10). Скрипт сам переписывает приёмник и
 # при его недоступности не делает ничего, так что порядок здесь — не формальность (ADR-0231).
-run "чистка болванок"   900 "$PY" "$HERE/prune_shapes.py" --apply
+# С 07.12 (владелец TG 4086: вывод Hunyuan не удаляется) — только ПОКАЗ, без --apply.
+run "показ болванок"    900 "$PY" "$HERE/prune_shapes.py"
 
 AFTER="$("$PY" -c "import sink_health,json;r=sink_health.check();print(json.dumps({'ok':r['ok'],'dir':r['dir_gb'],'tight':bool(r['tight'])}))" 2>/dev/null)"
 say "финиш (приёмник: ${AFTER:-неизвестно}, сбоев шагов: $FAIL)"

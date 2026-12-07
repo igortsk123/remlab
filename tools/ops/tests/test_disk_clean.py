@@ -209,10 +209,50 @@ def test_mesh_old_generations(home):
     assert 'cccc0001' not in why and 'aaaa0003' not in why, 'единственное и самое свежее — не кандидаты и не шум'
     it = items[0]
     assert {os.path.basename(f) for f in it['act'][2:]} == {'model.glb', 'shape.glb', 'input.png', 'cutout.png', 'source.jpg'}
-    freed, err = dc.remove(it, {})
-    assert err is None and freed > 0
-    left = sorted(os.listdir(gens['aaaa0002']))
-    assert left == ['manifest.json', 'verdict.json'], 'json-записи остаются'
+    before = sorted(os.listdir(gens['aaaa0002']))
+    freed, err = dc.remove(it, {})                       # дерево лежит в meshes-hunyuan — не удаляется (TG 4086)
+    assert freed == 0 and dc.HUNYUAN_NO in err and sorted(os.listdir(gens['aaaa0002'])) == before
+    other = home / 'plain' / 'gen'                        # само действие rmfiles вне Hunyuan работает: тяжёлое уходит, записи остаются
+    mk(other / 'model.glb', b'x' * 100)
+    mk(other / 'manifest.json', b'{}')
+    freed, err = dc.remove({'rule': 'm', 'bytes': 100, 'act': ['rmfiles', str(other), str(other / 'model.glb')]}, {})
+    assert err is None and freed > 0 and sorted(os.listdir(other)) == ['manifest.json']
+
+
+def test_hunyuan_never_deleted_by_any_rule_or_list(home):
+    inside = home / 'scout-scenes' / 'meshes-hunyuan' / 'x' / 'a.json'
+    archive = home / 'logs' / 'old' / 'mesh-models-0911.tar.zst'
+    holder = home / 'logs' / 'cache-1'                    # папка с копией моделей внутри
+    plan_md = home / 'logs' / 'old' / 'mesh-models-trial-01.md'      # документ с похожим именем — не модели
+    for f in (inside, archive, holder / 'mesh-models-1118' / 'a.glb', plan_md):
+        mk(f, b'x' * 10)
+        age(f, OLD)
+    assert not dc.hunyuan(str(plan_md))
+    link = home / 'logs' / 'link'
+    os.symlink(inside.parent, link)
+    assert dc.hunyuan(str(link / 'a.json')), 'через ссылку — тоже Hunyuan'
+    for p in (inside, archive):
+        st = os.lstat(p)
+        assert dc.listed_problem(str(p), st.st_size, int(st.st_mtime), [str(home)]) == dc.HUNYUAN_NO
+        freed, err = dc.remove({'rule': 'r', 'bytes': 1, 'act': ['rmlisted', str(p), st.st_size, int(st.st_mtime), [str(home)], 0, 0]}, {})
+        assert freed == 0 and dc.HUNYUAN_NO in err and p.is_file()
+    for p in (holder, inside.parent):
+        freed, err = dc.remove({'rule': 'r', 'bytes': 1, 'act': ['rmtree', str(p)]}, {})
+        assert freed == 0 and dc.HUNYUAN_NO in err and p.is_dir()
+    rules = {'rules': [{'id': 'c', 'kind': 'cache_dirs', 'approved': True, 'globs': [str(home / 'logs' / 'cache-*')], 'idle_days': 0}]}
+    items, kept = dc.plan(rules, now=time.time(), refs=NOREFS)
+    assert items == [] and (('c', str(holder), dc.HUNYUAN_NO) in kept)
+
+
+def test_hunyuan_rules_in_repo_are_off():
+    rules = json.loads(Path(dc.REPO, 'tools', 'scout', 'rules', 'dev-disk-clean.json').read_text(encoding='utf-8'))
+    old = next(r for r in rules['rules'] if r['id'] == 'mesh_old_gen')
+    assert old['approved'] is False and '4086' in old['_why']
+    assert 'shape_delete_allowed' not in json.loads(Path(dc.REPO, 'tools', 'scout', 'rules', 'dev-disk.json').read_text(encoding='utf-8'))
+    for f in ('sink_keeper.sh', 'batch_show.py'):
+        calls = [s for s in Path(dc.REPO, 'tools', 'scout', 'salad', f).read_text(encoding='utf-8').splitlines()
+                 if 'prune_shapes.py' in s and not s.lstrip().startswith('#')]
+        assert calls and not any('--apply' in s for s in calls), f
 
 
 def test_mesh_db_down_gives_nothing(home):
@@ -481,7 +521,7 @@ def test_spisok_gz_list_and_never_re(home):
     items, kept = listed_plan(rule)
     assert sorted(i['target'] for i in items) == sorted(str(src[n]) for n in (1, 3, 4, 5))
     why = dict(kept)
-    assert why[str(kit)] == why[str(glb)] == 'запрещён правилом (never_re)'
+    assert why[str(kit)] == dc.HUNYUAN_NO and why[str(glb)] == 'запрещён правилом (never_re)'     # Hunyuan — раньше правила
     items, kept = listed_plan(dict(rule, never_re='('))           # битый запрет — не удаляется ничего
     assert not items and '(WARN)' in kept[0][1]
     packed.write_bytes(b'not gzip')

@@ -69,7 +69,7 @@ Bearer, что у `mesh_audit_sync.py`), а карту «каталог → по
 читаться как «убрали тогда-то», а не превращаться в загадку через месяц.
 
   ~/venvs/scout/bin/python prune_shapes.py            # показать, что удалил бы
-  ~/venvs/scout/bin/python prune_shapes.py --apply    # удалить
+  ~/venvs/scout/bin/python prune_shapes.py --apply    # ВЫКЛЮЧЕНО (TG 4086): без ключа правил shape_delete_allowed — только показ
   ~/venvs/scout/bin/python prune_shapes.py --selftest # самопроверка без диска проекта
 """
 import glob
@@ -90,6 +90,19 @@ JOURNAL = os.path.expanduser(os.environ.get(
 # приёмника почему-то солгала, свежий комплект прополка не тронет.
 MIN_AGE_H = float(os.environ.get('PRUNE_MIN_AGE_H', '48'))
 RULES_DISK = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'dev-disk.json')
+# УДАЛЕНИЕ ВЫКЛЮЧЕНО (T-20261207-19, владелец TG 4086: модели Hunyuan не удаляются никогда, болванка shape.glb — тоже вывод Hunyuan).
+# Удалять можно только при ключе `shape_delete_allowed: true` в правилах; в dev-disk.json его нет. Без ключа `--apply` — тот же показ.
+DELETE_KEY = 'shape_delete_allowed'
+DELETE_RULES = RULES_DISK          # отдельное имя — самопроверка подставляет свой файл с ключом
+REFUSAL = f'❗ Hunyuan не удаляется: ключа {DELETE_KEY} в правилах нет — только показ (владелец TG 4086)'
+
+
+def delete_allowed() -> bool:
+    try:
+        with open(DELETE_RULES, encoding='utf-8') as fh:
+            return json.load(fh).get(DELETE_KEY) is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def shape_max_age_d() -> float | None:
@@ -299,7 +312,10 @@ KEEP_LABEL = {'keep_no_model': 'без model.glb', 'keep_partial': 'неполн
 
 def prune(src: str, journal: str, apply: bool, sink: set,
           accepted: set, gen_of: dict, requeue: set = frozenset(), max_age_d: float | None = None, hold: set = frozenset()) -> dict:
-    """Пройти хранилище и (при `apply`) убрать болванки. Возвращает счётчики."""
+    """Пройти хранилище и (при `apply` и ключе правил `shape_delete_allowed`) убрать болванки. Возвращает счётчики."""
+    if apply and not delete_allowed():
+        print(f'  {REFUSAL}', flush=True)
+        apply = False
     c = {'комплектов': 0, 'удалить': 0, 'байт': 0, 'из них старше срока без приёмки': 0, 'байт старше срока': 0,
          **{v: 0 for v in KEEP_LABEL.values()}, 'байт оставлено': 0, 'ошибок': 0}
     done = []
@@ -370,6 +386,25 @@ def _selftest() -> int:
     import remlab_tmp  # временное селфтеста — на диске, не в /tmp; папка убирается при выходе (T-20261107-13)
     remlab_tmp.use('prune_shapes-selftest')
     bad = 0
+    global DELETE_RULES
+    if delete_allowed():
+        bad += 1
+        print(f'  FAIL в {RULES_DISK} включён {DELETE_KEY}: модели Hunyuan не удаляются (TG 4086)')
+    with tempfile.TemporaryDirectory() as tmp:
+        job = os.path.join(tmp, 'v2', 'sku_ok', 'job')
+        os.makedirs(job)
+        for f in ('model.glb', 'shape.glb', 'complete.json'):
+            with open(os.path.join(job, f), 'wb') as fh:
+                fh.write(b'x' * 100)
+            os.utime(os.path.join(job, f), (time.time() - (MIN_AGE_H + 24) * 3600,) * 2)
+        prune(os.path.join(tmp, 'v2'), os.path.join(tmp, 'j.jsonl'), apply=True, sink=set(), accepted={'g'}, gen_of={job: 'g'})
+        if not os.path.exists(os.path.join(job, 'shape.glb')):
+            bad += 1
+            print('  FAIL без ключа правил болванка УДАЛЕНА')
+    key_dir = tempfile.TemporaryDirectory()          # дальше — сама логика прополки: ключ включён только для временных деревьев
+    DELETE_RULES = os.path.join(key_dir.name, 'rules.json')
+    with open(DELETE_RULES, 'w', encoding='utf-8') as fh:
+        json.dump({DELETE_KEY: True}, fh)
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, 'v2')
         full = ('model.glb', 'shape.glb', 'complete.json', 'manifest.json')
@@ -544,6 +579,8 @@ def _selftest() -> int:
     if stop or sink != set():
         bad += 1
         print(f'  FAIL --no-sink-check: stop={stop}, перепись={sink}')
+    DELETE_RULES = RULES_DISK
+    key_dir.cleanup()
     print('самопроверка prune_shapes: ' + ('ОК' if not bad else f'ПРОВАЛОВ {bad}'))
     return bad
 
@@ -552,6 +589,9 @@ def main() -> int:
     if '--selftest' in sys.argv:
         return 1 if _selftest() else 0
     apply = '--apply' in sys.argv
+    if apply and not delete_allowed():
+        print(REFUSAL)
+        apply = False
     if not os.path.isdir(SRC):
         print(f'нет хранилища {SRC} — нечего полоть')
         return 0

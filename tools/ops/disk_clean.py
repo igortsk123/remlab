@@ -18,7 +18,8 @@
                       в log_dir/spisok-udaleno.tsv (T-20261207-03). Список может быть сжат (.gz, sha256 — от файла);
                       never_re — путь, который не удаляется, даже если попал в список (T-20261207-19: Hunyuan, модели);
                       open_every_s — для больших списков: снимок открытых файлов перед удалением не чаще раза в N с.
-НЕ ТРОГАЕТ НИКОГДА: путь с `.memory_bank`, `_secrets`, `.env*` в любом звене; ссылки; всё вне корней правила; чужие тома.
+НЕ ТРОГАЕТ НИКОГДА: путь с `.memory_bank`, `_secrets`, `.env*` в любом звене; ссылки; всё вне корней правила; чужие тома;
+модели Hunyuan и их архивы (`meshes-hunyuan*`, `mesh-models*`; владелец TG 4086) — отказ «❗ Hunyuan не удаляется» при любом правиле и approved.
 
 РЕЖИМЫ. По умолчанию — сухой: список «уберу» с причинами и сумма по правилам. `--apply` удаляет ТОЛЬКО по правилам с
 `approved: true` (по умолчанию все false — включает владелец), перед удалением каждый кандидат проверяется заново.
@@ -57,6 +58,10 @@ _spec = importlib.util.spec_from_file_location('disk_keeper', os.path.join(HERE,
 DK = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(DK)          # du (жёсткие ссылки — честно), newest_after: тот же счёт, что у первого круга
 du = DK.du
+_spec_la = importlib.util.spec_from_file_location('logs_archive_names', os.path.join(HERE, 'logs_archive.py'))
+LA = importlib.util.module_from_spec(_spec_la)
+_spec_la.loader.exec_module(LA)       # имена моделей Hunyuan (hunyuan_name, hunyuan_in) — одни на обе уборки
+HUNYUAN_NO = '❗ Hunyuan не удаляется'
 
 
 def home():
@@ -74,6 +79,25 @@ def expand(p):
 def forbidden(p):
     """Звено пути из запретного списка (банк памяти, секреты, .env*) — такой путь не удаляется ни при каком правиле."""
     return any(x in FORBIDDEN or x.startswith('.env') for x in os.path.realpath(p).split(os.sep))
+
+
+def hunyuan(path):
+    """Модели Hunyuan и их архивы не удаляются никогда (владелец TG 4086), какое бы правило или список ни просили: путь лежит в
+    `meshes-hunyuan*` / `mesh-models*`, сам так назван (папка или архив) или папка содержит такое внутри. approved это не отменяет."""
+    for p in (os.path.abspath(path), os.path.realpath(path)):
+        *dirs, last = p.split(os.sep)
+        if any(LA.hunyuan_name(x) for x in dirs):
+            return True
+        if LA.hunyuan_name(last) and (os.path.isdir(p) or last.lower().endswith(LA.ARCHIVE_ENDS)):
+            return True
+    return os.path.isdir(path) and not os.path.islink(path) and bool(LA.hunyuan_in(path))
+
+
+def hunyuan_target(item):
+    """Затрагивает ли действие кандидата модели Hunyuan (тома и контейнеры docker — не пути)."""
+    act = item['act']
+    paths = {'rmtree': act[1:2], 'rmfiles': act[1:], 'git-wt': act[2:3], 'rmlisted': act[1:2]}.get(act[0], [])
+    return any(hunyuan(p) for p in paths)
 
 
 def sh(cmd, timeout=120, inp=None):
@@ -527,6 +551,8 @@ def listed_problem(path, length, mtime, roots, idle=0):
         return 'вне корней правила'
     if forbidden(path):
         return 'запретный путь'
+    if hunyuan(path):
+        return HUNYUAN_NO
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -662,7 +688,11 @@ def plan(rules, only=None, now=None, refs=None):
         if only and R['id'] not in only:
             continue
         a, b = KINDS[R['kind']](R, refs, now)
-        items += a
+        for it in a:
+            if it['act'][0] != 'rmlisted' and hunyuan_target(it):     # файлы списка проверены в listed_problem
+                kept.append((R['id'], it['target'], HUNYUAN_NO))
+            else:
+                items.append(it)
         kept += [(R['id'], t, w) for t, w in b]
     return items, kept
 
@@ -671,6 +701,8 @@ def remove(item, rules):
     """Удалить одного кандидата. → (байт, ошибка|None). Ничего вне правил: запретный путь, ссылка — отказ."""
     act = item['act']
     kind = act[0]
+    if hunyuan_target(item):
+        return 0, f'{act[2] if kind == "git-wt" else act[1]}: {HUNYUAN_NO}'
     if kind == 'rmlisted':
         return remove_listed(act, rules, item['rule'])
     if kind in ('rmtree', 'rmfiles', 'git-wt'):
