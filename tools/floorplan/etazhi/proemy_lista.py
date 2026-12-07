@@ -324,6 +324,12 @@ def _otkryvanie(lv, gs, rooms, pr, rep):
         if lst:
             sw = {**lst, 'src': 'list'}
             kuda = None if 'hinge' in lst else 'сторона по листу, петлю выберет расстановка'
+        elif pr.get('opens_to_plana') and o.get('opens_to') in ('left', 'right'):
+            # Ч6 (владелец TG 4404, директор 07.12): ясной дуги нет — сторона из ответа нейросети (Opus видел дугу или черту створки) или чистки Ч6
+            # (вход без поля — наружу), раньше правил vhod/koridor. opens_to — сторона, если смотреть from→to стены (y вниз): left = (u_y, −u_x) = −нормаль → −1.
+            # Петлю не берём (сверена только сторона) — её выберет расстановка.
+            sw = {'side': -1 if o['opens_to'] == 'left' else 1, 'src': 'chistka_Ch6' if o.get('src') == 'chistka_Ch6' else 'opus'}
+            kuda = 'сторона из плана (%s), петлю выберет расстановка' % sw['src']
         elif g is vhodnaya and pr.get('vhodnaya_naruzhu'):
             side = next((i for i, r in zip((1, -1), g['sides']) if r is None), None)
             if side is None:                                    # снаружи комната (подъезд нарисован) — наружу = к ней
