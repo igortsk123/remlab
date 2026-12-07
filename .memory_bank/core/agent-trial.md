@@ -28,7 +28,7 @@ review_after: 2026-12-10
 - Задание = два процесса `try_etazhi.py job` подряд: **komnaty** (до таблицы), затем **build**. Внутри задания шаги по очереди;
   параллельны читатели подписей `labels5 ‖ labels6` (до таблицы 7–42 с) и замеры полос подтяжки — 4 процесса (`polosa_potokov`). Разные задания идут вместе — пул.
 - «Далее» жмёт сервер сам (`lib/trial/komnaty-auto.ts`; `TRIAL_KOMNATY_SHOW=1` вернёт таблицу): build берётся через 0–2 с.
-- build: агент Opus (`agent_step`, `heavy_slot`, срок 600 с) → подтяжка, поиск формы, пластилин → второй проход для плохих по В3 (Opus high, 1200 с, ≤ 30 в сутки; подтяжка нового с защитой → `zamena.reshit`; `core/podtyazhka-sten.md`) → `result.json`; 3D (v1-walls) — только
+- build: агент Opus (`agent_step`, `heavy_slot`, срок 600 с) → подтяжка, поиск формы, пластилин → второй проход для плохих по В3 (Opus high, 1200 с, потолка в сутки нет — TG 3713; подтяжка нового с защитой → `zamena.reshit`; `core/podtyazhka-sten.md`) → `result.json`; 3D (v1-walls) — только
   после ответа агента: чтение листа и 3D не параллельны.
 - Честное число «хороших» — по В3, не по сырому «на линии» (ADR-0539).
 - Вызов агента: повтор при переустановке claude (`tools/floorplan/uchetki.py:zapustit`); потолок выхода по усилию — `opus_agent.py:potolok` (`tools/floorplan/rules/opus_agent.json`).
