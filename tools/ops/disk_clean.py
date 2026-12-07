@@ -21,7 +21,8 @@
   run_dirs          — старые папки задач и прогонов БЕЗ ручных списков (T-20261207-20): старше idle_days своего диска, не в
                       disk-keep.json, на них нет ссылки-пути из кода/тестов/расписаний и символической ссылки изнутри других папок,
                       никто в них не работает, внутри нет
-                      git-копии с несохранённым, секретов и Hunyuan; перед удалением все промпты — копией в prompts_dir; копии
+                      git-копии с несохранённым, секретов, дампов базы, банка памяти вне git, Hunyuan (по именам и побайтным копиям
+                      never_copies_of); перед удалением все промпты — копией в prompts_dir; копии
                       снимаются `git worktree remove`; удалённое — в log_dir/progony-udaleno.tsv. Часто — раз в час (служба
                       remlab-logs-archive-hourly) и ночью вместе со всеми правилами.
 НЕ ТРОГАЕТ НИКОГДА: путь с `.memory_bank`, `_secrets`, `.env*` в любом звене; ссылки; всё вне корней правила; чужие тома.
@@ -669,6 +670,45 @@ NOT_TEXT = ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.so', '.pyc', '.g
 MODEL_OR_ARCHIVE = ('.glb', '.gltf', '.obj', '.ply', '.fbx', '.stl', '.blend', '.usdz', '.tar', '.tgz', '.zip', '.zst', '.7z', '.xz', '.bz2', '.gz')
 
 
+MODEL_FILES = ('.glb', '.gltf', '.obj', '.ply', '.fbx', '.stl', '.blend', '.usdz')
+DB_DUMP = re.compile(r'(?i)(\.(sql\.(gz|zst|xz)|pgdump)|^(db|pg|remlab)[\w.-]*\.dump)$')
+ENV_COPY = re.compile(r'(?i)(^|[-_.])env\.bak')
+
+
+def model_index(dirs):
+    """Оригиналы, копии которых тоже не удаляются (never_copies_of): размер → файлы моделей. None — каталог не прочитан или пуст."""
+    by = collections.defaultdict(list)
+    for d in dirs:
+        found = 0
+        for dp, dn, fn in os.walk(expand(d), followlinks=False):
+            for f in fn:
+                p = os.path.join(dp, f)
+                if f.lower().endswith(MODEL_FILES) and not os.path.islink(p):
+                    by[os.path.getsize(p)].append(p)
+                    found += 1
+        if not found:
+            return None
+    return by
+
+
+def copy_of_protected(path, index, hashes):
+    """Файл модели внутри папки, побайтно равный защищённому оригиналу (имя любое); None — таких нет."""
+    for dp, dn, fn in os.walk(path, followlinks=False):
+        for f in fn:
+            p = os.path.join(dp, f)
+            if not f.lower().endswith(MODEL_FILES) or os.path.islink(p):
+                continue
+            same_size = index.get(os.path.getsize(p))
+            if same_size:
+                h = sha256_file(p)
+                for q in same_size:
+                    if q not in hashes:
+                        hashes[q] = sha256_file(q)
+                    if hashes[q] == h:
+                        return p
+    return None
+
+
 def cron_text():
     """Расписания этой машины (crontab и свои службы systemd) — тоже ссылки на папки. None — не прочитаны."""
     c, out = sh(['crontab', '-l'], timeout=60)
@@ -817,8 +857,12 @@ def scan_run_dir(path, cutoff, deny):
                 return 'внутри точка монтирования', []
             if deny.search(n) and (stat.S_ISDIR(st.st_mode) or n.lower().endswith(MODEL_OR_ARCHIVE)):
                 return 'внутри Hunyuan или модели (never_re)', []
-            if not link and (n == '_secrets' or (n.startswith('.env') and not n.endswith(('.example', '.sample')))):
+            if not link and (n == '_secrets' or ENV_COPY.search(n) or (n.startswith('.env') and not n.endswith(('.example', '.sample')))):
                 return 'внутри секреты (.env / _secrets)', []
+            if not link and DB_DUMP.search(n):
+                return 'внутри дамп базы', []
+            if not link and n == '.memory_bank' and not any(p.startswith(c + os.sep) for c in copies):
+                return 'внутри банк памяти вне git', []
     if errors:
         return 'не читается', []
     return None, copies
@@ -879,6 +923,9 @@ def rule_run_dirs(R, refs, now, held=None, cron=cron_text):
         return [], [(expand(R['repo']), 'репозиторий или расписания не прочитаны — ничего не удаляю (WARN)')]
     held = open_files() if held is None else held
     links = inner_links(link_starts(R, keep))
+    protected, hashes = model_index(R.get('never_copies_of') or []), {}
+    if protected is None:
+        return [], [(str(R['never_copies_of']), 'защищённые модели не прочитаны — ничего не удаляю (WARN)')]
     out, kept = [], []
     for D in R['roots']:
         root = expand(D['path'])
@@ -913,6 +960,12 @@ def rule_run_dirs(R, refs, now, held=None, cron=cron_text):
                 why, copies = scan_run_dir(p, cutoff, deny)
             if why is None:
                 why = next((f'{w}: {os.path.relpath(d, p)}' for d in copies for w in [git_copy_problem(d)] if w), None)
+            if why is None and protected:
+                try:
+                    same = copy_of_protected(p, protected, hashes)
+                    why = f'внутри копия защищённой модели: {os.path.relpath(same, p)}' if same else None
+                except OSError:
+                    why = 'не читается'
             big = None
             if why is None:
                 big = next((f for f in prompt_files(p) if os.path.getsize(f) > float(R.get('prompt_max_mb', 5)) * 1e6), None)

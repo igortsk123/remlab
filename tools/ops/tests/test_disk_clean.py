@@ -553,8 +553,14 @@ def runs(home):
     git('init', '-q', '-b', 'main', cwd=logs / 'T-clone')
     git('add', '.', cwd=logs / 'T-clone')
     git('commit', '-qm', 'только здесь', cwd=logs / 'T-clone')
-    for name in ('T-linked', 'T-linked-fresh', 'T-hyarc', 'T-self'):
+    for name in ('T-linked', 'T-linked-fresh', 'T-hyarc', 'T-self', 'T-copy', 'T-dump', 'T-envbak', 'T-bankcopy', 'T-ownmodel'):
         mk(logs / name / 'res.bin')
+    mk(home / 'scout-scenes' / 'meshes-hunyuan' / 'a' / 'model.glb', b'hunyuan-bytes')
+    mk(logs / 'T-copy' / 'cache' / '31_item.glb', b'hunyuan-bytes')                  # та же модель под другим именем
+    mk(logs / 'T-ownmodel' / 'out.glb', b'another-bytes')                            # своя модель того же размера — не держит
+    mk(logs / 'T-dump' / 'remlab-before.sql.gz')
+    mk(logs / 'T-envbak' / 'worker-env.bak-1')
+    mk(logs / 'T-bankcopy' / '.memory_bank' / 'a.md')
     mk(logs / 'T-hyarc' / 'hunyuan-pack.tar.zst')
     os.symlink(logs / 'T-linked' / 'res.bin', logs / 'T-keep' / 'in.bin')          # оставляемое смотрит внутрь старой папки
     os.symlink(logs / 'T-self' / 'res.bin', logs / 'T-self' / 'again.bin')         # ссылка на себя не держит
@@ -565,7 +571,8 @@ def runs(home):
     os.symlink(logs / 'T-old', logs / 'T-alias')                                   # ссылка прямо в корне — перенос, не держит
     keep = mk(home / 'keep.json', json.dumps({'keep': [{'path': p} for p in ('T-keep', 'router-manager/keepme', 'common-manager/holds/bedno.sh', 'trial')]}).encode())
     rule = {'id': 'auto_progony', 'kind': 'run_dirs', 'approved': True, 'repo': '~/igor/remlab', 'keep_file': str(keep),
-            'ref_skip_re': r'(^\.memory_bank/|\.md$)', 'never_re': '(?i)hunyuan|hy3d|mesh-models', 'prompts_dir': '~/remlab-logs/prompty-arhiv',
+            'ref_skip_re': r'(^\.memory_bank/|\.md$)', 'never_re': '(?i)hunyuan|hy3d|mesh-models',
+            'never_copies_of': ['~/scout-scenes/meshes-hunyuan'], 'prompts_dir': '~/remlab-logs/prompty-arhiv',
             'roots': [{'path': '~/remlab-logs', 'idle_days': 5, 'globs': RUN_GLOBS}]}
     return logs, repo, rule
 
@@ -581,7 +588,7 @@ def run_plan(runs, **kw):
 
 def test_runs_good_old_unreferenced_is_removed(runs):
     items, kept = run_plan(runs)
-    assert sorted(items) == ['T-bank', 'T-comment', 'T-doc', 'T-old', 'T-self', 'T-wt', 'router-manager/old'], (sorted(items), kept)
+    assert sorted(items) == ['T-bank', 'T-comment', 'T-doc', 'T-old', 'T-ownmodel', 'T-self', 'T-wt', 'router-manager/old'], (sorted(items), kept)
 
 
 def test_runs_bad_each_condition_keeps(runs):
@@ -600,6 +607,9 @@ def test_runs_bad_each_condition_keeps(runs):
     assert 'T-link' not in items and 'T-link' not in why, 'ссылки не трогаются'
     assert why['T-linked'].startswith('на неё ведёт символическая ссылка') and why['T-linked-fresh'].startswith('на неё ведёт')
     assert why['T-hyarc'].startswith('внутри Hunyuan'), 'архив моделей Hunyuan — тоже НИКОГДА'
+    assert why['T-copy'].startswith('внутри копия защищённой модели')
+    assert why['T-dump'] == 'внутри дамп базы' and why['T-envbak'].startswith('внутри секреты')
+    assert why['T-bankcopy'] == 'внутри банк памяти вне git'
 
 
 def test_runs_prompts_copied_then_removed_and_journal(runs, home):
@@ -652,7 +662,7 @@ def test_runs_recheck_right_before_removal(runs, home):
     assert freed == 0 and 'незакоммиченное' in err and (logs / 'T-wt' / 'wt' / 'late.py').exists()
 
 
-@pytest.mark.parametrize('lomka', ['keep_missing', 'keep_empty', 'no_cron', 'no_repo'])
+@pytest.mark.parametrize('lomka', ['keep_missing', 'keep_empty', 'no_cron', 'no_repo', 'no_originals'])
 def test_runs_gives_nothing_when_a_source_is_missing(runs, home, lomka):
     logs, repo, rule = runs
     kw = {'held': set(), 'cron': ''}
@@ -662,6 +672,8 @@ def test_runs_gives_nothing_when_a_source_is_missing(runs, home, lomka):
         mk(Path(rule['keep_file']), b'{"keep": []}')
     elif lomka == 'no_cron':
         kw['cron'] = lambda: None
+    elif lomka == 'no_originals':
+        rule['never_copies_of'] = [str(home / 'nope')]
     else:
         rule['repo'] = str(home / 'nope')
     items, kept = dc.rule_run_dirs(rule, NOREFS, time.time(), **kw)
@@ -687,7 +699,9 @@ def test_runs_real_rule_and_keep_list():
     assert R['kind'] in dc.KINDS and R['approved'] is True and 'TG 4097/4121' in R['_approved_by']
     assert [d['idle_days'] for d in R['roots']] == [5, 10, 10]
     keep = [k['path'] for k in json.loads((root / R['keep_file']).read_text(encoding='utf-8'))['keep']]
-    for name in ('T-20261206-23', 'T-20261206-20', 'sovet-router', 'etazhi-walls', 'trial', 'prompty-arhiv', 'mesh-models-*'):
+    assert R['never_copies_of'] == ['~/scout-scenes/meshes-hunyuan']
+    for name in ('T-20261206-23', 'T-20261206-20', 'sovet-router', 'etazhi-walls', 'trial', 'prompty-arhiv', 'mesh-models-*',
+                 'router-manager/bekap-bd', 'router-manager/vrn-etalony'):
         assert name in keep, name
     for rel in ('T-20261206-23', 'etazhi-walls/otladka', 'mesh-models-1126', 'trial', 'router-transkripty-arhiv-20261207', 'etazhi-walls-ru-plans-svezhie2-_raw'):
         assert dc.kept_by_list('/nonexistent', rel, keep), rel
