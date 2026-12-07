@@ -612,6 +612,24 @@ def test_hdd_prune_one_removes_dir_and_dangling_link_only_inside_dst(world, tmp_
     assert not ok and (dst / 'hdd-plan-done').is_dir() and os.path.islink(src / 'hdd-plan-done')
 
 
+def test_hdd_prune_never_removes_hunyuan_models(world):
+    src, dst, repo, r = _hdd_world(world)                              # владелец TG 4086: ни список, ни удаление; кодом ссылка на них не нужна
+    for n, f in (('mesh-models-1118', 'a.glb'), ('old-with-dir', 'x/meshes-hunyuan/a.glb'), ('old-with-archive', 'y/mesh-models-0911.tar.zst')):
+        mk(dst / n, {f: 10}, 20)
+        os.symlink(dst / n, src / n)
+        os.utime(src / n, (NOW - 20 * DAY,) * 2, follow_symlinks=False)
+    mk(dst / 'old-with-plan', {'wt/plans/mesh-models-trial-01.md': 10}, 20)     # план с таким именем в копии репозитория — не модели
+    os.utime(dst / 'old-with-plan', (NOW - 20 * DAY,) * 2)
+    later = NOW + 15 * DAY                                            # ctime только что созданных папок без ссылки — «сегодня»
+    todo, skipped = la.hdd_candidates(r, str(repo), now=later, live=lambda: {})
+    sk = dict(skipped)
+    held = ('mesh-models-1118', 'old-with-archive', 'old-with-dir')
+    assert all('Hunyuan' in sk[n] for n in held) and not set(held) & set(names(todo)) and 'old-with-plan' in names(todo)
+    for n in held:                                                    # даже если кто-то подал папку на удаление напрямую
+        ok, line = la.prune_one({'name': n, 'path': str(dst / n), 'total': 1}, r, now=later, live=lambda: {})
+        assert not ok and 'Hunyuan' in line and (dst / n).is_dir() and os.path.islink(src / n)
+
+
 def test_main_prune_hdd_dry_by_default_and_apply_needs_flag(world, monkeypatch, capsys, tmp_path):
     src, dst, repo, r = _hdd_world(world)
     rules = tmp_path / 'rules2.json'

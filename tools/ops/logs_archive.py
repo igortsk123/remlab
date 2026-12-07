@@ -42,6 +42,8 @@ X ГБ» (и в обычном сухом прогоне строка итога
 держит: pid, возраст, команда» в выводе и DIGEST). Удаление `--prune-hdd` и снятие рабочих копий держат его, как раньше. Нет ключа в rules — выключено.
 ЗАЩИЩЁННОЕ (T-20261125-75/2): `~/remlab-inputs` (входы наборов: копии + MANIFEST.tsv, tools/ops/inputs_check.py) скрипт НЕ ТРОГАЕТ никогда — ни перенос, ни удаление с HDD; `protected_by` (по realpath: совпадает, внутри или родитель)
 проверяется у src/dst (отказ, код 2), у каждого кандидата, в move_one и prune_one; правило `archive.protected` только добавляет папки. 25.11 вход комода уехал вместе с папкой логов — входам набора там не место.
+HUNYUAN — С HDD НЕ УДАЛЯЕТСЯ НИКОГДА (T-20261207-19, владелец TG 4086): папка `mesh-models*` / `meshes-hunyuan*` или их архив — сама или где угодно внутри кандидата `--prune-hdd` — держит
+всю папку-кандидата (`hunyuan_in`, в hdd_candidates и prune_one). Имена заданы в коде: правилом rules и ссылками из кода это не выключается.
 Переопределения для проверки: LOGS_ARCHIVE_RULES (файл правил), LOGS_ARCHIVE_REPO (репозиторий для поиска ссылок)."""
 from __future__ import annotations
 
@@ -65,6 +67,8 @@ DEFAULTS = {'src': '~/remlab-logs', 'dst': '/mnt/hdd/remlab-logs-arhiv', 'days':
             'monitor_max_h': None, 'stale_holder_hours': None, 'grow_alert_gb': None, 'grow_window_h': None, 'grow_top': None, 'grow_alert_every_h': None, 'forecast_window_h': None, 'forecast_warn_h': None,
             'forecast_relief_enabled': None, 'forecast_relief_window_h': None, 'forecast_relief_cap': None, 'forecast_relief_gap_h': None}   # T-89: нет ключа в rules — наблюдатели держат как прежде, сторож роста выключен (чисел порогов в коде нет — они в dev-disk.json)
 PROTECTED_DEFAULT = ['~/remlab-inputs']   # входы наборов (T-20261125-75/2): не переносить, не удалять; правило `archive.protected` только ДОБАВЛЯЕТ папки
+HUNYUAN_NAMES = ('mesh-models*', 'meshes-hunyuan*')   # владелец TG 4086: модели Hunyuan и их архивы с HDD не удаляются никогда
+ARCHIVE_ENDS = ('.tar', '.tgz', '.zip', '.zst', '.gz', '.xz', '.7z')   # файл с таким именем — архив моделей; план mesh-models-*.md в копии репозитория не держит
 
 
 WT_DEFAULTS = {'idle_h': 12, 'big_mb': 200, 'base': 'origin/main', 'jobs': 4}
@@ -132,6 +136,20 @@ def protected_by(path: str, r: dict) -> str:
         root = os.path.realpath(os.path.expanduser(x))
         if rp == root or rp.startswith(root + os.sep) or root.startswith(rp.rstrip(os.sep) + os.sep):
             return root
+    return ''
+
+
+def hunyuan_in(path: str) -> str:
+    """Что в path (она сама или любая глубина) названо как модели Hunyuan: папка HUNYUAN_NAMES или архив с таким именем; нет — ''. По ссылкам не ходим: rmtree их цель не удаляет."""
+    def named(name: str) -> bool:
+        return any(fnmatch.fnmatchcase(name.lower(), g) for g in HUNYUAN_NAMES)
+
+    if named(os.path.basename(os.path.realpath(path))):
+        return path
+    for dp, dn, fn in os.walk(path):
+        for n in dn + [f for f in fn if f.lower().endswith(ARCHIVE_ENDS)]:
+            if named(n):
+                return os.path.join(dp, n)
     return ''
 
 
@@ -724,6 +742,10 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
         if newest_mtime(p, floor=cutoff) >= cutoff or moved_at(r, n, p) >= cutoff:
             skipped.append((n, f'лежит на HDD меньше {days:g} сут или менялась'))
             continue
+        hy = hunyuan_in(p)
+        if hy:
+            skipped.append((n, f'модели Hunyuan — не удаляются никогда ({os.path.relpath(hy, dst)})'))
+            continue
         dirs.append(n)
     scope = r.get('refs_scope')
     code = refs(dirs, repo) if refs else repo_refs(dirs, repo, r.get('refs_exclude') or [], scope)
@@ -765,6 +787,9 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None) -> tuple[bo
     why = hold_of(n, (live or (lambda: live_refs(r['src'])))())
     if why:
         return False, f'{n}: стала входом живого прогона ({why}) — пропуск'
+    hy = hunyuan_in(p)
+    if hy:
+        return False, f'❗ {n}: внутри модели Hunyuan ({hy}) — отказ удалять'
     shutil.rmtree(p)
     link = os.path.join(os.path.expanduser(r['src']), n)
     note = ''
