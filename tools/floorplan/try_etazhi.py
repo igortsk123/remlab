@@ -3129,6 +3129,25 @@ class _ZamerOtkaz(Exception):
     """Замер не свой (лист или привязка у загрузчика другие) — не ставится; текст — причина для `overlay/zamer.json`."""
 
 
+def _kraj_balkona(out: Path, pc: Path, sheet2: Path, fit: dict) -> list | None:
+    """T-20261207-04 (в): стенам замера в папке `out`, лежащим на тонкой линии ограждения балкона, — свой класс и цвет (`etazhi/kraj_balkona.py`), ДО установки замера.
+    None — выключено или не вышло (замер как был); [] — включено, таких стен нет."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import cv2
+        import kraj_balkona as KB
+        if KB.load_rules().get('vkl_kraj_balkona') is not True:
+            return None
+        g = cv2.imread(str(sheet2), cv2.IMREAD_GRAYSCALE)
+        if g is None:
+            raise ValueError('лист не открылся')
+        return KB.pometit(out, json.loads(pc.read_text(encoding='utf-8')), g, fit)
+    except Exception as e:  # noqa: BLE001 — разметка балкона не роняет замер
+        log('край балкона не размечен: %s: %s' % (type(e).__name__, str(e)[:120]))
+        return None
+
+
 def _zamer_v_kopii(st: Path, pc: Path, sheet2: Path, fitj: Path, out: Path, kol: dict, poisk: dict, bez_poiska: bool = False, list_zagr=None, gde: str = 'наложение') -> None:
     """Файлы замера (T-20261206-16) в ЛИЧНОЙ копии папки итога `st`, которую до обмена никто не читает: перенос `overlay.png`/`ink.json`/`walls.csv` (прежние — с суффиксом `.do-poiska`), шапка кадра,
     `overlay.json.do-poiska`, `overlay/zamer.json` и `overlay.json` (последним). Тело — прежнее, только пути `opus` заменены на `st`; плана, листа и привязки это не касается — они читаются с места."""
@@ -3292,6 +3311,9 @@ def _nalozhenie_poisk_telo(ctx, pc: Path, poisk: dict, bez_poiska: bool = False)
         for src, _dst, _old in perenos:                     # все или ни один: нет любого файла замера — прежние остаются целиком (не новый кадр при старом walls.csv)
             if not src.is_file() or not src.stat().st_size:
                 return '%s: нет %s' % (gde, src.name)
+        kraj = _kraj_balkona(out, pc, sheet2, poisk['fit_g2'])
+        if kraj:
+            kol['kraj_balkona'] = kraj
         list_zagr = None
         if bez_poiska:                                      # лист, который спросит загрузчик без поиска, — исходный лист покупателя (`try_vtoroj_prohod._list_pokupatelya`)
             import try_vtoroj_prohod as _VT

@@ -32,6 +32,7 @@ HOROSHIJ_STEN_DOLYA = 0.8
 SILUET_IOU_MIN = 0.90
 FON_DOPUSK = 18             # «не фон»: хотя бы один канал отличается от цвета края картинки больше этого (T-44, записано до счёта, не подбирался)
 VID_3D = 'render_3d'
+KRAJ_BALKONA = 'край балкона'   # класс walls.csv от `kraj_balkona.pometit` (T-20261207-04): стена на тонкой линии ограждения — не штраф и не зачёт
 MESTO_3D_VKL = os.environ.get('MESTO_3D') == '1'    # ВЫКЛЮЧАТЕЛЬ правила «3D сверху»; по умолчанию ВЫКЛ
 OPREDELENIYA = ('В0', 'В3')   # буква «В» — русская
 OPREDELENIE = os.environ.get('MESTO_OPREDELENIE', 'В0').replace('B', 'В')    # ВЫКЛЮЧАТЕЛЬ определения «хороший»; латинская B читается как русская, прочее — ошибка
@@ -100,6 +101,7 @@ def ocenka(kind: str, status: str, nyneshnie: dict, novye: list = (), siluet: fl
     """Место и стены одного листа → `horoshij`. kind — вид листа от читателя; status — статус наложения плана М; nyneshnie — {id стены: класс} нынешней мерки плана И
     (walls.csv); novye — `os_po_secheniyam.izmerit(…)['steny']` плана И (режим Д на 2D и условие В3); siluet — `siluet_iou` плана М (только 3D); plan — план И (только В3).
     vkl_3d / vkl_d / opredelenie — None = по выключателям. → {'mesto_verno', 'sten_na_linii', 'sten', 'horoshij'}"""
+    nyneshnie = {i: k for i, k in nyneshnie.items() if k != KRAJ_BALKONA}      # нет такого класса (выключено) — словарь тот же
     if kind == VID_3D:
         vkl_3d = MESTO_3D_VKL if vkl_3d is None else vkl_3d
         mesto = bool(vkl_3d and siluet is not None and siluet >= SILUET_IOU_MIN)        # статус по линиям на 3D место не подтверждает и не отменяет
