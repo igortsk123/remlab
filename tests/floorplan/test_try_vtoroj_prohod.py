@@ -235,7 +235,7 @@ def fx(tmp_path):
 def test_repo_rules_file_is_on_and_has_files():
     r = V.rules()
     assert V.DEFAULTS['enabled'] is False                                          # в коде умолчание ВЫКЛ: нет файла правил — шаг молчит
-    assert r['enabled'] is True and V.vklyucheno(r) is True                         # в репо ВКЛ: директор router 06.12, владелец TG 3596 (ADR-0536); откат — false
+    assert r['enabled'] is False and V.vklyucheno(r) is False                       # с 07.12 в репо ВЫКЛ (T-20261207-28 Ф1, владелец TG 4404, совет 283 §3: замена судит по наложению); было ВКЛ с 06.12 (TG 3596)
     for f in [r['osnova']] + r['zadanie']:
         assert (ROOT / f).is_file(), f
     assert r['model'] and r['effort'] and r['pole_dolya'] == 0.4 and r['ves_list_statusy'] == ['не легло']
@@ -263,7 +263,7 @@ def test_rules_bad_type_and_unknown_key_are_errors_with_key_name(tmp_path):
     assert 'ключ «(файл)»' in V.rules(p)[V.OSHIBKI][0] and not V.vklyucheno(V.rules(p))
     p.write_text(json.dumps({'vtoroj_prohod': dict(V.DEFAULTS, enabled=True)}), encoding='utf-8')
     assert V.OSHIBKI not in V.rules(p) and V.vklyucheno(V.rules(p))
-    assert V.OSHIBKI not in V.rules() and V.vklyucheno(V.rules())                                          # настоящий файл настроек в репо — без ошибок
+    assert V.OSHIBKI not in V.rules() and not V.vklyucheno(V.rules())  # с 07.12 ВЫКЛ (T-20261207-28, TG 4404)                                        # настоящий файл настроек в репо — без ошибок
 
 
 def test_step_with_bad_settings_is_not_applied_and_says_so(fx, tmp_path):

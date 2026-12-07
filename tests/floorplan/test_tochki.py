@@ -212,7 +212,7 @@ def test_stena_na_linii_ne_trogaetsya():
 # ---------- подтяжка целиком ----------
 
 def _gon(g, D, vkl):
-    R = dict(P.load_rules(), vkl_tochki=vkl)
+    R = dict(P.load_rules(), vkl_tochki=vkl, vkl_b=True, vkl_b_polosa=True)      # T-20261207-28 Ф1: Б в бою ВЫКЛ (TG 4404), точки живут внутри Б — тест включает её сам
     return P.podtyanut(_plan(), g, FIT, R, **({'tochki': D} if D else {}))
 
 
