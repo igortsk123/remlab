@@ -58,14 +58,51 @@ def _proemy(lv, i, k):
     return [(float(o.get('offset') or 0.0) * k, float(o.get('width') or 0.0) * k) for o in lv.get('openings') or [] if o.get('wall') == i and o.get('offset') is not None]
 
 
-def _uroven(lv_ref, lv, lv_prezh, k0, k, kp, s, R, bez, li, zh):
+def _vhod(lv_ref, lv, k0, k):
+    """стены уровня, что есть в обоих планах: (стены по id, id, «до» — как у Claude, текущие концы см, проёмы {id: [(начало, ширина) см]})."""
     A = {w.get('id'): (np.asarray(w['from'], float) * k0, np.asarray(w['to'], float) * k0) for w in lv_ref.get('walls') or []}
     steny = {w.get('id'): w for w in lv.get('walls') or []}
     ids = [i for i in A if i in steny]
-    do = [A[i] for i in ids]
     cur = [[np.asarray(steny[i]['from'], float) * k, np.asarray(steny[i]['to'], float) * k] for i in ids]
+    return steny, ids, [A[i] for i in ids], cur, {i: _proemy(lv, i, k) for i in ids}
+
+
+def _off(n, c, ids, ishodnye, nachalo):
+    """проёмы стены n в положении c: сдвиг начала стены вычтен (проём стоит на прежнем месте)."""
+    u = (ishodnye[n][1] - ishodnye[n][0]) / max(PR._dlina(ishodnye[n]), 1e-9)
+    nazad = float((c[n][0] - ishodnye[n][0]) @ u)
+    return [(o - nazad, w) for o, w in nachalo[ids[n]]]
+
+
+def _zapisat(lv, steny, ids, ishodnye, cur, nachalo, k, R) -> bool:
+    """новые концы → стены, проёмы, вершины комнат у сдвинутых концов. → меняли ли."""
+    uzel = float(R['pl_uzel_cm'])
+    sdvinuty = []
+    for n, i in enumerate(ids):
+        staroe, novoe = ishodnye[n], cur[n]
+        if all(np.allclose(a, b) for a, b in zip(staroe, novoe)):
+            continue
+        w = steny[i]
+        w['from'], w['to'] = ([round(float(x) / k, 4) for x in p] for p in novoe)
+        novye_off = iter(_off(n, cur, ids, ishodnye, nachalo))
+        for o in lv.get('openings') or []:
+            if o.get('wall') == i and o.get('offset') is not None:
+                a, shirina = next(novye_off)
+                o['offset'] = round(min(max(a, 0.0), max(PR._dlina(novoe) - shirina, 0.0)) / k, 4)
+        sdvinuty += [(a, b) for a, b in zip(staroe, novoe) if not np.allclose(a, b)]
+    for r in lv.get('rooms') or []:
+        Pg = r.get('polygon')
+        for t, p in enumerate(Pg or []):
+            q = np.asarray(p, float) * k
+            d, b = min(((float(np.hypot(*(q - a))), b) for a, b in sdvinuty), key=lambda x: x[0], default=(1e18, None))
+            if d <= uzel:
+                Pg[t] = [round(float(x) / k, 4) for x in b]
+    return bool(sdvinuty)
+
+
+def _uroven(lv_ref, lv, lv_prezh, k0, k, kp, s, R, bez, li, zh):
+    steny, ids, do, cur, nachalo = _vhod(lv_ref, lv, k0, k)
     ishodnye = [[p.copy() for p in w] for w in cur]
-    nachalo = {i: _proemy(lv, i, k) for i in ids}
     N = float(R['pl_pryamo_px'])
 
     def vse(c):
@@ -76,10 +113,7 @@ def _uroven(lv_ref, lv, lv_prezh, k0, k, kp, s, R, bez, li, zh):
         return [v for v in vse(c) if v['tip'] in STYKI or _klyuch(v) not in bylo]
 
     def off(n, c):
-        """проёмы стены n в положении c: сдвиг начала стены вычтен."""
-        u = (ishodnye[n][1] - ishodnye[n][0]) / max(PR._dlina(ishodnye[n]), 1e-9)
-        nazad = float((c[n][0] - ishodnye[n][0]) @ u)
-        return [(o - nazad, w) for o, w in nachalo[ids[n]]]
+        return _off(n, c, ids, ishodnye, nachalo)
 
     # 1. пересечения
     postavlen = set()
@@ -150,28 +184,7 @@ def _uroven(lv_ref, lv, lv_prezh, k0, k, kp, s, R, bez, li, zh):
     zh['otkaty'].extend({'uroven': li, 'stena': i, 'k': k_} for i, k_ in sorted(otkaty.items(), key=str))
     zh['ostalis'].extend({'uroven': li, 'tip': v['tip'], 'steny': [ids[n] for n in v['nomera']], 'px': v['px']} for v in plohie(cur))
 
-    # запись: стены, проёмы, вершины комнат
-    uzel = float(R['pl_uzel_cm'])
-    sdvinuty = []
-    for n, i in enumerate(ids):
-        staroe, novoe = ishodnye[n], cur[n]
-        if all(np.allclose(a, b) for a, b in zip(staroe, novoe)):
-            continue
-        w = steny[i]
-        w['from'], w['to'] = ([round(float(x) / k, 4) for x in p] for p in novoe)
-        novye_off = iter(off(n, cur))
-        for o in lv.get('openings') or []:
-            if o.get('wall') == i and o.get('offset') is not None:
-                a, shirina = next(novye_off)
-                o['offset'] = round(min(max(a, 0.0), max(PR._dlina(novoe) - shirina, 0.0)) / k, 4)
-        sdvinuty += [(a, b) for a, b in zip(staroe, novoe) if not np.allclose(a, b)]
-    for r in lv.get('rooms') or []:
-        Pg = r.get('polygon')
-        for t, p in enumerate(Pg or []):
-            q = np.asarray(p, float) * k
-            d, b = min(((float(np.hypot(*(q - a))), b) for a, b in sdvinuty), key=lambda x: x[0], default=(1e18, None))
-            if d <= uzel:
-                Pg[t] = [round(float(x) / k, 4) for x in b]
+    _zapisat(lv, steny, ids, ishodnye, cur, nachalo, k, R)
 
 
 def pochinit(plan_ref: dict, plan: dict, s: float, R: dict, bez=(), plan_prezh: dict | None = None) -> tuple[dict, dict]:
@@ -185,3 +198,29 @@ def pochinit(plan_ref: dict, plan: dict, s: float, R: dict, bez=(), plan_prezh: 
     for li, (lv_ref, lv) in enumerate(zip(plan_ref.get('levels') or [], out.get('levels') or [])):
         _uroven(lv_ref, lv, prezh[li] if li < len(prezh) else None, k0, k, kp, s, R, set(bez), li, zh)
     return (out if zh['pochineny'] or zh['otkaty'] else plan), zh
+
+
+def derzhat(plan_ref: dict, plan: dict, s: float, R: dict, bez=()) -> tuple[dict, dict]:
+    """после ОДНОГО шага геометрии: прямая Claude остаётся прямой (T-20261207-04 (а), после шага 1; TG 3877). Стены с поворотом или изломом цепочки против Claude
+    возвращаются на положение Claude (пока такие есть), затем стыки, разошедшиеся от шага или отката, — `pochinit`. Стены человека не трогаются (журнал `ostalis`).
+    → (план — тот же объект, если не меняли; журнал `pochinit` + `pryamye_otkaty`)."""
+    bez = set(bez)
+    otkaty = []
+    out = copy.deepcopy(plan)
+    k0, k = UNIT.get(plan_ref.get('units', 'cm'), 1.0), UNIT.get(plan.get('units', 'cm'), 1.0)
+    menyali = False
+    for li, (lv_ref, lv) in enumerate(zip(plan_ref.get('levels') or [], out.get('levels') or [])):
+        steny, ids, do, cur, nachalo = _vhod(lv_ref, lv, k0, k)
+        ishodnye = [[p.copy() for p in w] for w in cur]
+        vzyaty = set()
+        while True:
+            vinovnye = {n for v in PR.narusheniya(do, cur, s, R) if v['tip'] not in STYKI for n in v['nomera'] if ids[n] not in bez} - vzyaty
+            if not vinovnye:
+                break
+            for n in vinovnye:
+                cur[n] = [do[n][0].copy(), do[n][1].copy()]
+            vzyaty |= vinovnye
+        menyali = _zapisat(lv, steny, ids, ishodnye, cur, nachalo, k, R) or menyali
+        otkaty += [{'uroven': li, 'stena': ids[n]} for n in sorted(vzyaty)]
+    itog, zh = pochinit(plan_ref, out if menyali else plan, s, R, bez=bez)
+    return itog, dict(zh, pryamye_otkaty=otkaty)

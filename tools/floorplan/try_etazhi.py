@@ -2991,6 +2991,9 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
         t_pt = time.time()
         plan2, zh = PT.podtyanut(plan, g_pt, fit_pt, R, zamorozheny=zam, klassy=klassy, sheet=sheet_pt, zapret=zapret)
         log('подтяжка стен: замер и подтяжка %.1f с (потоков на полосы: %s)' % (time.time() - t_pt, R.get('polosa_potokov') or 1))
+        plan2, pryamo1 = _pryamo_posle_shaga(plan, plan2, fit_pt, zam)          # прямая Claude остаётся прямой и после шага 1 (ВЫКЛ — тот же план)
+        if pryamo1 is not None:
+            zh['pryamo_shag1'] = pryamo1
         plan_shag1 = plan2                                  # после шага 1, до пластилина — первая цель отката починки стыков
         plast = None
         try:                                               # «пластилин» (T-20261202-plastilin, плана § 16–17): после подтяжки и поиска формы стены к своим линиям листа, соседи плавно; ВЫКЛ — ничего не читает и не пишет
@@ -3150,6 +3153,25 @@ def _kraj_balkona(out: Path, pc: Path, sheet2: Path, fit: dict) -> list | None:
     except Exception as e:  # noqa: BLE001 — разметка балкона не роняет замер
         log('край балкона не размечен: %s: %s' % (type(e).__name__, str(e)[:120]))
         return None
+
+
+def _pryamo_posle_shaga(plan_claude: dict, plan2: dict, fit: dict, bez) -> tuple:
+    """T-20261207-04 (а): после шага 1 стены с поворотом/изломом против Claude — назад, стыки восстановить (`etazhi/styki.py:derzhat`); выключатель тот же, что у
+    пластилина — `vkl_pl_pryamoe_ostaetsya`. → (план, журнал или None — выключено/нечего/не вышло)."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import plastilin as PL
+        R = PL.load_rules()
+        if R.get('vkl_pl_pryamoe_ostaetsya') is not True or plan2 is plan_claude:
+            return plan2, None
+        import styki as ST
+        out, zh = ST.derzhat(plan_claude, plan2, float(fit['scale_px_per_unit_cm']), R, bez=bez or ())
+        log('подтяжка стен: прямые Claude после шага 1: стен назад %d, стыков восстановлено %d, откатов по стыкам %d' % (len(zh['pryamye_otkaty']), len(zh['pochineny']), len(zh['otkaty'])))
+        return out, zh
+    except Exception as e:  # noqa: BLE001 — сторож прямизны не роняет задание
+        log('подтяжка стен: прямые после шага 1: сбой %s: %s — план как есть' % (type(e).__name__, str(e)[:120]))
+        return plan2, None
 
 
 def _styki_ne_rvem(plan_claude: dict, plan2: dict, fit: dict, bez, plan_shag1: dict | None = None) -> tuple:
