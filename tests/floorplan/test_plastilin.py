@@ -547,12 +547,12 @@ def test_pryamye_linii_horoshee_molchit():
 def test_pryamye_linii_plohoe_lovit():
     """поворот стены, излом и ступенька цепочки соосных кусков, косая со сменой угла, отошедшее примыкание; порог — в точках листа."""
     do = [((0, 0), (400, 0)), ((400, 0), (400, 300)), ((400, 300), (0, 300)), ((0, 300), (0, 0))]
-    assert _porcha(do, [((0, 0), (400, 12))] + do[1:]) == [('povorot', (0,))]
+    assert _porcha(do, [((0, 0), (400, 12))] + do[1:]) == [('povorot', (0,)), ('ugol', (0, 1))]     # повернулась и разошёлся общий угол (T-20261207-04 (г))
     assert _porcha(do, [((0, 0), (400, 2))] + do[1:]) == []                            # 2 точки — меньше порога 3
-    assert _porcha(do, [((0, 0), (400, 2))] + do[1:], s=2.0) == [('povorot', (0,))]
+    assert _porcha(do, [((0, 0), (400, 2))] + do[1:], s=2.0) == [('povorot', (0,)), ('ugol', (0, 1))]
     kuski = do + [((0, 100), (200, 100)), ((200, 100), (400, 100))]
     assert ('izlom', (4, 5)) in _porcha(kuski, do + [((0, 100), (200, 110)), ((200, 110), (400, 100))])      # каждый кусок почти ровный, вместе — ломаная
-    assert _porcha(kuski, do + [((0, 100), (200, 100)), ((200, 112), (400, 112))]) == [('izlom', (4, 5))]    # ступенька: оба куска ровные
+    assert _porcha(kuski, do + [((0, 100), (200, 100)), ((200, 112), (400, 112))]) == [('izlom', (4, 5)), ('ugol', (4, 5))]    # ступенька: оба куска ровные
     assert _porcha(do + [((100, 50), (180, 130))], do + [((100, 50), (180, 150))]) == [('povorot', (4,))]    # косая обязана остаться под своим углом
     tavr = do + [((200, 0), (200, 300))]
     assert ('styk', (4, 2)) in _porcha(tavr, do + [((200, 0), (200, 280))])
@@ -563,8 +563,8 @@ def test_pryamye_linii_schet_po_id():
     a, b = _plan(), _plan()
     b['levels'][0]['walls'][0]['to'][1] = 40.0
     c = PR.schet(a, b, FIT['scale_px_per_unit_cm'], RP)
-    assert c['steny'] == [[0, 'w1'], [0, 'w5']] and c['bez_pary'] == 0, c                # w1 повернулась и от неё отошёл примыкающий конец w5
-    assert sorted(v['tip'] for v in c['narusheniya']) == ['povorot', 'styk'] and c['krivyh'] == 2, c
+    assert c['steny'] == [[0, 'w1'], [0, 'w2'], [0, 'w5']] and c['bez_pary'] == 0, c     # w1 повернулась, отошёл примыкающий конец w5 и разошёлся угол с w2
+    assert sorted(v['tip'] for v in c['narusheniya']) == ['povorot', 'styk', 'ugol'] and c['krivyh'] == 3, c
     b['levels'][0]['walls'].append({'id': 'novaya', 'from': [0, 0], 'to': [1, 0]})
     assert PR.schet(a, b, 0.55, RP)['bez_pary'] == 1
 
