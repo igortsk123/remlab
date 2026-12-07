@@ -1240,7 +1240,21 @@ def list_po_fit2(g, fit2, Rv):
     shape = (int(holst['px'][1]), int(holst['px'][0])) if holst else g.shape[:2]
     bb = (0.0, 0.0, float(shape[1]), float(shape[0]))
     kt = karta_polya(fun, shape, Rv, bb)
-    return primenit(g, kt, Rv['fon_ostalnoe']), kt, fun
+    return (_na_holst(g, kt) if holst else primenit(g, kt, Rv['fon_ostalnoe'])), kt, fun
+
+
+def _na_holst(g, kt):
+    """лист на расширенный холст: за краем листа — бумага того же края (яркость фона без линий), а не постоянная заливка: на серой фотографии белое поле давало ступеньку,
+    которую замер читал как чернила (T-20261207-04 (б), B3 kazan-14704918 — «пропущено» 43 %)."""
+    import cv2
+    H, W = g.shape[:2]
+    k = max(15, int(0.03 * max(H, W))) | 1
+    fon = cv2.GaussianBlur(cv2.morphologyEx(g, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8), borderType=cv2.BORDER_REPLICATE), (0, 0), k / 3.0)
+    mx, my = kt['mapx'], kt['mapy']
+    g2 = cv2.remap(g, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    vne = ~((mx >= 0) & (mx <= W - 1) & (my >= 0) & (my <= H - 1))
+    g2[vne] = cv2.remap(fon, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[vne]
+    return g2
 
 
 def fun_holsta(fit2):

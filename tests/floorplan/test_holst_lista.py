@@ -161,3 +161,15 @@ def test_list_celikom_ne_pomeshchaetsya_preobrazovanie_ne_beretsya():
         P = np.asarray(P, float)
         return np.where(P[:, :1] > 400, np.nan, P)
     assert 'не переносится' in V.holst_otkaz(rvanyj, g.shape, RV_VKL)
+
+
+def test_za_kraem_lista_bumaga_a_ne_belaya_zalivka():
+    """серое фото листа на расширенном холсте: за краем — та же бумага (нет ступеньки, нечего принять за чернила), линия у края наружу не тянется."""
+    g = np.full((600, 800), 200, np.uint8)
+    cv2.line(g, (0, 300), (400, 300), 20, 5)                                       # линия упирается в левый край
+    fit2 = {'gomografiya': _povorot(g, 7.0)}
+    fit2['holst'] = V.holst_dlya(V.fun_fit2(fit2), g.shape, RV_VKL)
+    g2, kt, _fun = V.list_po_fit2(g, fit2, RV_VKL)
+    H_, W_ = g.shape
+    vne = ~((kt['mapx'] >= 0) & (kt['mapx'] <= W_ - 1) & (kt['mapy'] >= 0) & (kt['mapy'] <= H_ - 1))
+    assert vne.any() and int(g2[vne].min()) >= 190 and int(g2[vne].max()) <= 210
