@@ -11,7 +11,7 @@ sha256 исходной сборки (до правки) — `955ebb3dc66da7cfd0
 
 | Файл | sha256 |
 | --- | --- |
-| `planwalk.html` (наш, с правками; = `dist/planwalk.html` + правки 1–4 и «чистый вид» А1–А9 ниже) | `b75840a12d05b8a5f4a28a926bb05d2e1b5db5ffa3ececb70f61b0b268137279` |
+| `planwalk.html` (наш, с правками; = `dist/planwalk.html` + правки 1–4, «чистый вид» А1–А9 и «площадь без округления» ниже) | `dd5c81b8fe56289978025a0a12dc5098c4b2d39a39b63da113ff902913802d08` |
 | `LICENSE` | `47bcf4133e8dbf73b780c8477d60522b557623f6962f3e05d10e38bbde62e566` |
 | `THIRD_PARTY_LICENSES.md` | `1edd9be3ba3762e7885e306774b40236d092c0ba5f053a084c35cf82d9b99b6f` |
 
@@ -31,6 +31,10 @@ sha256 исходной сборки (до правки) — `955ebb3dc66da7cfd0
 А5. 4594, вызов `$g({…,openFile:()=>N.click(),…})` → `openFile:hideTools?void 0:()=>N.click()` («Open file» в меню телефона).
 А6. 4594, `k.registerMenuHead(Wc({…}).el)` → `hideTools||k.registerMenuHead(…)` (переключатель PL/EN в шапке меню).
 Проверка — тот же тест `tests/unit/trial-brodilka-bez-paneli.test.ts` (блок «чистый вид»). Не переведено (отдельная задача): Dollhouse/Orbit/Top/Walk, Explode, Cutaway, Labels, Textures, слово «Menu».
+
+### Площадь без округления (T-20261207-14, 07.12; владелец TG 4196)
+П1. 4409, функция площади `Zo`: `new Intl.NumberFormat(t,{maximumFractionDigits:1})` → `maximumFractionDigits:2` — площадь как на листе (5,93 = 5,93), действует на всех, без параметра адреса. То же число пишет 2D (`areaText`, `lib/trial/plan-edit.ts`).
+Проверка — `tests/unit/trial-plan-edit.test.ts` («площадь: 3D (Planwalk) пишет то же число»): вырезает `Zo` из файла; при переименовании упадёт.
 
 Имена `ue`/`C`/`o`/`S`/`E` в новой сборке будут другими — искать по смыслу (показ панели, значок «⚠», число замечаний). Проверка — `tests/unit/trial-brodilka-bez-paneli.test.ts`
 (вырезает эти правила из файла и считает их; при переименовании упадёт — тогда перенести правки заново, а не ослаблять тест).

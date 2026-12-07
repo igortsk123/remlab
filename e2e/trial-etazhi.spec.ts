@@ -508,7 +508,7 @@ test("С4: окна и двери — лист и план в одном мас�
   await expect(page.locator("canvas").first()).toBeVisible({ timeout: 20_000 });
   await page.waitForTimeout(1500);
   // подписи 3D — на холсте; та же цифра: план, который открыл просмотрщик, несёт площадь комнаты (без неё Planwalk пишет «~» по контуру),
-  // и в формате Planwalk (Intl, ≤1 знака) она равна подписи под 2D
+  // и в формате Planwalk (Intl, ≤2 знаков — без округления, TG 4196) она равна подписи под 2D
   const src = new URL(href, BASE).searchParams.get("plan")!;
   const shown = (await (await request.get(new URL(src, BASE).toString())).json()) as { levels: { rooms: { area?: number }[] }[] };
   const a3d = shown.levels[0]!.rooms[0]!.area;
@@ -521,7 +521,7 @@ test("С4: окна и двери — лист и план в одном мас�
     expect(o1.filter((o) => !o0.some((p) => p.id === o.id))).toHaveLength(1);
     expect(o1.find((o) => o.id === o0[0]!.id)!.width).not.toBe(o0[0]!.width);
   }
-  expect(new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(a3d!)).toBe(a2d);
+  expect(new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format(a3d!)).toBe(a2d);
   full = true; await snap(page, "s4-7-3d"); full = false;
   expect(errors).toEqual([]);
 });
