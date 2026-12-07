@@ -2872,6 +2872,53 @@ def _vhod_podtyazhki(ctx, col: dict, ruki: dict | None) -> dict | None:
     return {'pc': pc, 'fp': fp, 'bak': bak, 'zp': zp, 'raw': raw, 'put': put, 'plan': plan, 'fit': fit, 'sheet': sheet, 'g': g}
 
 
+def _sten_na_linii(ctx, plan: dict, sheet, fit: dict, rab: Path) -> int:
+    """стен класса «на линии» у плана на листе `sheet` с привязкой `fit` — тот же лёгкий замер сайта по стенам, что у защиты подтяжки."""
+    import try_podtyazhka_novogo as PN
+    rab.mkdir(parents=True, exist_ok=True)
+    fitj = rab / 'fit.json'
+    _atomic(fitj, json.dumps(fit, ensure_ascii=False, indent=1, default=float) + '\n')
+    return sum(v[0] == 'на линии' for v in PN.mera_legkaya(ctx.vdir, rab, sheet, fitj)[0](plan)['steny'].values())
+
+
+def _poisk_s_arbitrom(ctx, VYP, plan: dict, g, fit: dict, Rv: dict, rabota: Path) -> dict | None:
+    """T-20261207-04 (владелец TG 3934: оставляем то, что сажает на линию): поиск без сторожа наклона; сторож возражает против найденного поворота — считаем и вариант
+    со сторожем (другой кандидат или без поиска) и меряем стены «на линии» в обоих. Поворот отвергается, только если без него стен на линии БОЛЬШЕ.
+    Замер не вышел — поворот остаётся (отказывать не на чем)."""
+    povorot = VYP.poisk_dlya_shaga1(plan, g, fit, dict(Rv, vkl_storozh_naklona=False), rabota=rabota)
+    if not povorot:
+        return povorot
+    try:
+        import storozh_naklona as SNK
+        bb = VYP._kontekst_poiska(plan, g, fit, Rv)['bb']
+        why = SNK.prichina(SNK.schet(SNK.otrezki(g, Rv), povorot['fit2']['gomografiya'], bb, Rv), Rv)
+        if not why:
+            return povorot
+        drugoj = VYP.poisk_dlya_shaga1(plan, g, fit, dict(Rv, vkl_storozh_naklona=True), rabota=rabota / 'so-storozhem')
+        rab = rabota / 'arbitr'
+        s_povorotom = _sten_na_linii(ctx, plan, povorot['sheet2'], povorot['fit_g2'], rab / 'povorot')
+        if drugoj:
+            bez_nego = _sten_na_linii(ctx, plan, drugoj['sheet2'], drugoj['fit_g2'], rab / 'drugoj')
+        else:
+            import cv2
+            (rab / 'drugoj').mkdir(parents=True, exist_ok=True)
+            ishodnyj = rab / 'drugoj' / 'list.png'
+            cv2.imwrite(str(ishodnyj), g)
+            bez_nego = _sten_na_linii(ctx, plan, ishodnyj, fit, rab / 'drugoj')
+        log('подтяжка стен: сторож наклона: %s; стен на линии с поворотом %d, без него %d — %s' % (
+            why, s_povorotom, bez_nego, 'поворот отвергнут' if bez_nego > s_povorotom else 'поворот оставлен'))
+        if bez_nego > s_povorotom:
+            if not drugoj:
+                VYP.poisk_dlya_shaga1.prichina = 'без поворота листа стен на линии больше (%d против %d)' % (bez_nego, s_povorotom)
+            return drugoj
+        return povorot
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ == 'TolkoSalad':
+            raise
+        log('подтяжка стен: сторож наклона по стенам сбой %s: %s — поворот оставлен' % (type(e).__name__, str(e)[:120]))
+        return povorot
+
+
 def _poisk_formy(ctx, plan: dict, g, fit: dict, rabota: Path, vyp_switch: Path | None, ostatok: bool) -> dict | None:
     """Поиск формы (`vypryamlenie.poisk_dlya_shaga1`); сбой или не принят — None. `ostatok`: привязка найденного положения собирается здесь ОДИН раз — доля на линиях уже новая,
     остаток тоже пересчитывается по выправленному листу (`mesto_plana.fit_s_ostatkom`; иначе остаётся остаток старой привязки и «весь план мимо листа» читает его)."""
@@ -2881,7 +2928,10 @@ def _poisk_formy(ctx, plan: dict, g, fit: dict, rabota: Path, vyp_switch: Path |
         import vypryamlenie as VYP
         Rv_poisk = VYP.load_rules(vyp_switch)
         with zamer(ctx, 'poisk_formy'):
-            poisk = VYP.poisk_dlya_shaga1(plan, g, fit, Rv_poisk, rabota=rabota)
+            if Rv_poisk.get('vkl_storozh_naklona_po_stenam') is True:
+                poisk = _poisk_s_arbitrom(ctx, VYP, plan, g, fit, Rv_poisk, Path(rabota))
+            else:
+                poisk = VYP.poisk_dlya_shaga1(plan, g, fit, Rv_poisk, rabota=rabota)
         if Rv_poisk.get('vkl_poisk_formy'):             # раньше причина отказа нигде не писалась (T-20261202-6 ч. 2: «почему на 9taTjy поиска нет» пришлось восстанавливать по входам)
             log('подтяжка стен: поиск формы %.1f с — %s' % (time.time() - t_poisk, 'принят' if poisk else 'не принят: %s' % (getattr(VYP.poisk_dlya_shaga1, 'prichina', None) or 'причина не названа')))
     except Exception as e:  # noqa: BLE001
