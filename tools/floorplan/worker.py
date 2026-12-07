@@ -17,7 +17,7 @@ TRIAL_FURNISH=0) → POST …/result; heartbeat сразу после claim, с�
 Пул (T-20261202-9; владелец TG 3257–3266: «сколько угодно страниц одновременно», «потолок не 10, а по памяти и лимитам»): один процесс ведёт СКОЛЬКО ТЯНЕТ машина —
 каждое взятое задание/пересборка идёт в своём потоке (своя папка, аренда, heartbeat, процесс стенда). Взять ещё одно можно, пока k < N, где N = min(по ОЗУ, по запасу
 учёток, TRIAL_POOL_MAX): по ОЗУ — свободно сверх TRIAL_MEM_MIN_GB хватает на (k+1) листов по TRIAL_POOL_MB_NA_LIST (600 МБ; пик стенда C 0,43 ГБ, RSS 0,48; запас — и на
-уже идущие, они ещё растут); по учёткам (путь Этажей) — сколько чтений ещё выдержат учётки до порога окна (`TRIAL_ETAZHI_FIVE_PAUSE`), по TRIAL_POOL_PCT_NA_CHTENIE (3 %) на чтение.
+уже идущие, они ещё растут); по учёткам (путь Этажей) — сколько чтений ещё выдержат учётки до порога окна (`rules/uchetki.json`) и сколько у них мест, по TRIAL_POOL_PCT_NA_CHTENIE (3 %) на чтение.
 Потолка нет по умолчанию; TRIAL_POOL_MAX — аварийный выключатель (1 — как раньше: по одному, прямо в потоке цикла). Не хватает — claim с paused, задание ждёт в очереди сервера.
 Остановка службы — все задания назад в очередь без траты попытки (`why == 'stop'`). Строка журнала на каждое взятие: «пул k/N, ОЗУ свободно X ГБ».
 
@@ -395,6 +395,7 @@ class Worker:
         self.pool_hold = False                       # пул сейчас полон или не хватает памяти — для строки журнала по краю
         self.numbers_seen: tuple = (0.0, None)       # счётчик лимита лучшей учётки: (когда, числа | исключение)
         self.room_seen: tuple = (0.0, None)          # запас учёток в чтениях: (когда, число)
+        self.mesto_seen: tuple = (0.0, None)         # место учётки для сайта: (когда, причина | None | исключение)
 
     @property
     def child(self) -> 'subprocess.Popen | None':
@@ -483,7 +484,7 @@ class Worker:
         return [sys.executable, str(HERE / 'try_etazhi.py')] if self.cfg.reader == 'etazhi' else list(self.cfg.pipeline)
 
     def etazhi_busy(self, now: float | None = None) -> str | None:
-        """Потолок прогонов агента за сутки на ВСЮ /try и страж недели (`try_etazhi.queue_busy`). Счётчик лимита — не чаще раза в минуту."""
+        """Потолок прогонов агента за сутки на ВСЮ /try и свободное место учётки (`try_etazhi.queue_busy`). Опрос учёток — не чаще раза в минуту."""
         now = time.time() if now is None else now
         with self.lock:
             flight = sorted(j for u, (_, j) in self.active.items() if u == j)      # только задания (у пересборки единица — её номер, не номер задания)
@@ -491,7 +492,8 @@ class Worker:
         if flight:
             # пул: задания уже идут — счёт суток СЧИТАЕМ заново на каждом взятии, вместе с теми из них, что ещё не записали прогон в `etazhi-runs.jsonl`
             # (иначе k заданий, взятых подряд за минуту, все прошли бы мимо потолка: проверка-потом-запись). Дорогой счётчик лимита учёток — раз в минуту (`pool_numbers`)
-            return try_etazhi.queue_busy(self.cfg.base, now=now, numbers=self.pool_numbers, pending=flight)
+            odin = os.environ.get('OPUS_AGENT_LIMIT_CMD')                    # задан один счётчик — мест нет, только его окно
+            return try_etazhi.queue_busy(self.cfg.base, now=now, numbers=self.pool_numbers, pending=flight, mesto=None if odin else self.pool_mesto)
         at, why = self.etazhi_seen
         if now - at < 60:
             return why
@@ -515,6 +517,21 @@ class Worker:
             raise val
         return val
 
+    def pool_mesto(self) -> str | None:
+        """«есть ли место для сайта», не чаще раза в минуту; сбой счётчика держится ту же минуту."""
+        now = time.time()
+        at, val = self.mesto_seen
+        if not at or now - at >= 60:
+            import try_etazhi
+            try:
+                val = try_etazhi.mesto_sayta()
+            except (ValueError, OSError, subprocess.SubprocessError) as e:
+                val = e
+            self.mesto_seen = (now, val)
+        if isinstance(val, Exception):
+            raise val
+        return val
+
     def acct_room(self, now: float | None = None) -> int | None:
         """Сколько чтений агентом ещё выдержат учётки до порога окна: по каждой подходящей учётке (`uchetki.pick`, она же выбирает вызов) — (порог − % окна) / `pool_pct`
         с округлением вниз. None — не считается (не путь Этажей: агент не зовётся). Не посчитали (учётки не ответили) — 1: по одному, а «пусто» решают ворота `queue_busy`.
@@ -531,7 +548,8 @@ class Worker:
             r = uchetki.pick()
             five = try_etazhi.five_pause()
             by = {s['name']: s for s in r['states']}
-            val = sum(max(0, int((five - by[n]['p5']) // self.cfg.pool_pct)) for n in r['order'])
+            mest = r.get('potoki')                                            # мест по памяти машины учётки; нет раздела в правилах — не ограничиваем
+            val = sum(min(max(0, int((five - by[n]['p5']) // self.cfg.pool_pct)), mest[n] if mest is not None else 10 ** 6) for n in r['order'])
         except Exception as e:  # noqa: BLE001 — нет правил учёток / сбой опроса: не гоним пачкой
             log(f'пул: запас учёток не посчитан ({type(e).__name__}: {str(e)[:120]}) — по одному')
             val = 1
@@ -1244,6 +1262,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--check', action='store_true', help='настройки и предохранитель; заданий не брать')
     a = ap.parse_args(argv)
+    os.environ.setdefault('UCHETKI_POTREBITEL', 'sayt')   # вызовы заданий сайта берут место учётки, которое пачки оставляют свободным
     cfg = Cfg.from_env()
     if not cfg.token:
         log('нет TRIAL_WORKER_TOKEN в окружении (юнит: EnvironmentFile=%h/.config/remlab/env) — выход')

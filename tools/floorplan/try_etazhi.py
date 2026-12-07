@@ -47,7 +47,6 @@ ZHIVOY_DEFAULT = '~/remlab-logs/etazhi-walls/voronka/ZHIVOY'   # строка 1 
 RUNNER = 'run_sb100.agent.py'
 READER_PY_DEFAULT = '~/venvs/nc-models/bin/python'             # как у экзамена (KAK-ZAPUSKAT / run_rezerv); нет файла — тот же питон, что у воркера
 DAY_CAP_DEFAULT = 100                                          # прогонов агентом за 24 ч на ВСЮ /try (TRIAL_ETAZHI_DAY_CAP; С1 — 100, TG 1963/1966)
-FIVE_PAUSE_DEFAULT = 70                                        # % пятичасового окна (как opus_agent.FIVE_PAUSE); стопа недели у /try нет (TG 1963/1966)
 LABELS5_CAP_USD = 0.30                                         # потолок денег на ОДИН лист: один вызов labels5 (≈ $0,005, худший $0,054)
 NO_LISTING = 'no listing text was provided for this sheet; the sheet itself is all there is'
 LISTING_MAX = 1500                                             # знаков текста объявления в добавке для агента
@@ -212,23 +211,32 @@ def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
 
 
 def five_pause(env=os.environ) -> int:
-    """Порог паузы пятичасового окна у /try, %: `TRIAL_ETAZHI_FIVE_PAUSE`, иначе FIVE_PAUSE_DEFAULT. ОДИН источник: им пользуются ворота (`queue_busy`) и прогон агента
-    (в его окружение уходит `OPUS_AGENT_FIVE_PAUSE` = это число) — агент внутри прогона не засыпает раньше, чем закрылись ворота."""
+    """Порог паузы пятичасового окна у /try, %: число из правил учёток (`uchetki.porog_dlya`); `TRIAL_ETAZHI_FIVE_PAUSE` — только ручной аварийный рычаг."""
     try:
-        return int(env.get('TRIAL_ETAZHI_FIVE_PAUSE', FIVE_PAUSE_DEFAULT))
-    except ValueError:
-        return FIVE_PAUSE_DEFAULT
+        return int(env['TRIAL_ETAZHI_FIVE_PAUSE'])
+    except (KeyError, ValueError):
+        import uchetki
+        return uchetki.porog_dlya()[0]
 
 
 def agent_five_env(env=os.environ) -> dict:
-    """Добавка окружения прогона агента: порог паузы окна, как на воротах. Вне 1…100 — прежние 70 (агент такое значение не примет)."""
+    """Добавка окружения прогона агента: только когда задан аварийный рычаг — тот же порог, что на воротах (иначе агент сам берёт число из правил). Вне 1…100 — не передаётся."""
+    if not (env.get('TRIAL_ETAZHI_FIVE_PAUSE') or '').strip():
+        return {}
     v = five_pause(env)
-    return {'OPUS_AGENT_FIVE_PAUSE': v if 1 <= v <= 100 else FIVE_PAUSE_DEFAULT}
+    return {'OPUS_AGENT_FIVE_PAUSE': v} if 1 <= v <= 100 else {}
 
 
-def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_numbers, pending=()) -> str | None:
-    """Причина «очередь занята, результат позже» или None (можно брать задание): потолок прогонов за сутки на всю /try и пятичасовое окно
-    ≥ FIVE_PAUSE % (как у обёртки экзамена `opus_agent`). Стопа недели у /try нет (С1, TG 1963/1966). Счётчик не читается — занято (без него не гоним).
+def mesto_sayta() -> str | None:
+    """есть ли открытая учётка со свободным местом для сайта (`uchetki.est_mesto`) → причина или None."""
+    import uchetki
+    return uchetki.est_mesto('sayt')
+
+
+def queue_busy(base, env=os.environ, now: float | None = None, numbers=None, pending=(), mesto=None) -> str | None:
+    """Причина «очередь занята, результат позже» или None (можно брать задание): потолок прогонов за сутки на всю /try и «нет открытой учётки со свободным местом»
+    (`mesto_sayta`; пороги окна и недели — там, из правил учёток). Подставлены свои числа (`numbers`), один счётчик (`OPUS_AGENT_LIMIT_CMD`) или аварийный рычаг
+    `TRIAL_ETAZHI_FIVE_PAUSE` — смотрим окно 5 ч этого счётчика. Не читается — занято (без него не гоним).
     `pending` — номера заданий, которые воркер (пул, T-20261202-9) ведёт СЕЙЧАС: прогон агента пишется в `etazhi-runs.jsonl` уже внутри задания, поэтому k заданий, взятых подряд,
     при голой проверке «записано < потолка» все прошли бы мимо потолка (проверка-потом-запись). Ещё не записанные из них считаются как уже сделанные. Сама запись — одна строка
     в режиме добавления (`record_run`): параллельные записи строк не теряют."""
@@ -244,9 +252,14 @@ def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_num
         n += len(wait)
     if n >= cap:
         return f'потолок прогонов за сутки: {n} из {cap}' + (f' (в пути, ещё не записаны: {len(wait)})' if wait else '')
-    five = five_pause(env)
+    po_mestam = mesto is not None or (numbers is None and not os.environ.get('OPUS_AGENT_LIMIT_CMD'))
     try:
-        p5, r5, _p7, _r7 = numbers()
+        if po_mestam:
+            why = (mesto or mesto_sayta)()
+            if why or not (env.get('TRIAL_ETAZHI_FIVE_PAUSE') or '').strip():
+                return why
+        five = five_pause(env)
+        p5, r5, _p7, _r7 = (numbers or limit_numbers)()
     except (ValueError, OSError, subprocess.SubprocessError) as e:
         return f'счётчик лимита недоступен: {e}'
     if p5 >= five and r5 > now:
@@ -1714,7 +1727,7 @@ def fon_zhivye(base, skip_job: str | None = None) -> int:
 
 def spawn_agent_fon(ctx, a=None, env=os.environ, busy=None) -> bool:
     """Агент фоном: процесс `try_etazhi.py agent-fon` в конце фазы komnaty (после экрана Э2), своя сессия — воркер его не ждёт и не гасит вместе с заданием; вывод — `etazhi/agent-fon/job.log`.
-    Запуск только при ВКЛ `TRIAL_AGENT_FON`, свободной очереди (`queue_busy` = None: сутки и пятичасовое окно, как у ворот воркера) и меньше `fon_max()` живых фоновых.
+    Запуск только при ВКЛ `TRIAL_AGENT_FON`, свободной очереди (`queue_busy` = None: сутки и свободное место учётки, как у ворот воркера) и меньше `fon_max()` живых фоновых.
     Повтор фазы (метка есть) второго процесса не заводит. Нет счёта прогонов (`runs_base`) — не гоним. → запущен ли (или уже идёт)."""
     if not fon_vklyuchen(env):
         return False

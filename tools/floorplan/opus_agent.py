@@ -9,9 +9,10 @@
 Что ни одно сообщение не молчит:
   • программы нет / не вошла в учётку / накладные входные токены контрольного вызова > 1000 / вход не по подписке → `AgentStop` до первого листа (`preflight`);
   • код возврата ≠ 0, таймаут 600 с — один повтор, снова сбой → отказ с причиной; пустой ответ, обрыв по длине, отказ модели — отказ без повтора;
-  • лимит подписки — стоп ВСЕЙ пачки (файл `<out>/STOP` с временем сброса), повторов нет; пятичасовое окно ≥ 70 % — пауза до сброса, неделя ≥ 60 % — стоп
-    (разовое исключение — `OPUS_AGENT_WEEK_ALLOW='<N>:<YYYY-MM-DD>[/<YYYY-MM-DD>]:<TG владельца>'`: не больше N листов сверх 60 % и только в эти даты UTC, каждый лист — строка журнала с причиной
-    «допуск TG…», счёт N по журналу переживает перезапуск; `OPUS_AGENT_WEEK_HARD` — жёсткий потолок недели, %, по умолчанию 60: с него стоп всегда; битая строка — стоп с причиной);
+  • пороги — один источник `rules/uchetki.json` (`uchetki.porog_dlya`): окно 5 ч — пауза до открытия, неделя — стоп, и только когда нет НИ ОДНОЙ открытой учётки. Лимит посреди вызова: обёртка
+    перебора говорит «ненадолго» (`zhdat_do`) — ждём и берём тот же лист снова; не говорит — стоп ВСЕЙ пачки (файл `<out>/STOP` с причиной)
+    (разовое исключение — `OPUS_AGENT_WEEK_ALLOW='<N>:<YYYY-MM-DD>[/<YYYY-MM-DD>]:<TG владельца>'`: не больше N листов сверх порога недели и только в эти даты UTC, каждый лист — строка журнала с причиной
+    «допуск TG…», счёт N по журналу переживает перезапуск; `OPUS_AGENT_WEEK_HARD` — жёсткий потолок недели, %, по умолчанию равен порогу: с него стоп всегда; битая строка — стоп с причиной);
   • у листа нет добавки из объявления (`dlya_llm`) — отказ БЕЗ вызова (`refuse_no_addendum`), а не запрос со словом «None».
 Журнал `<out>/vetka-a/calls.jsonl` — строка на каждый вызов и каждый отказ (деньги `usd` = 0.0: подписка; `usd_list` — цена по прейскуранту из ответа программы, для сравнения).
 Денег не тратится; платных ключей нет."""
@@ -34,8 +35,7 @@ LABELS5_WORST = 0.07                                 # худший замере
 SYSTEM = 'You are a helpful assistant.'              # нейтральный системный запрос (ваш пустой запрос программа не принимает как «нет»)
 TIMEOUT = 600
 OVERHEAD_MAX = 1000                                  # накладные входные токены контрольного вызова: больше — окружение протекло
-FIVE_PAUSE = 70                                      # % пятичасового окна: с этого — пауза до сброса
-WEEK_STOP = 60                                       # % недели: с этого — стоп пачки
+ZHDAT_RAZ_MAX = 60                                   # сколько раз подряд один лист ждёт «ненадолго» (куски ≤ 10 мин: окно 5 ч — до 30 раз), потом стоп пачки
 MAX_FAILS = 3                                        # отказов вызова подряд — стоп пачки
 KEY_RX = re.compile(r'(API_?KEY|TOKEN|SECRET|GATEWAY|ANTHROPIC|OPENAI|VERCEL|GEMINI|GOOGLE_API|CREDENTIAL|PASSWORD|TELEGRAM)', re.I)   # TELEGRAM_STATE_DIR: без неё claude -p не поднимает Telegram-плагин и не выбивает канал владельца (27.11)
 LIMIT_RX = re.compile(r'(usage limit|rate limit|limit reached|limit will reset|quota|overloaded_limit|5-hour limit|weekly limit)', re.I)
@@ -222,13 +222,24 @@ def limit_numbers():
 ALLOW_RX = re.compile(r'^(\d+):(\d{4}-\d{2}-\d{2})(?:/(\d{4}-\d{2}-\d{2}))?:(\S.*)$')
 
 
+def porogi():
+    """(порог 5 ч, порог недели) — из `rules/uchetki.json` (`uchetki.porog_dlya`), своих чисел здесь нет. Битый рычаг в окружении — AgentStop."""
+    try:
+        return uchetki.porog_dlya()
+    except uchetki.NoAccount as e:
+        raise AgentStop(str(e))
+
+
+def week_stop():
+    return porogi()[1]
+
+
 def five_pause():
-    """OPUS_AGENT_FIVE_PAUSE — порог паузы пятичасового окна, %: с него агент ждёт сброса окна. Не задан — FIVE_PAUSE (70: экзамен и мерки не меняются).
-    /try передаёт сюда тот же порог, что применил на своих воротах (`try_etazhi.five_pause`), — иначе ворота пускают до 85 %, а агент внутри прогона спит
-    с 70 % до сброса окна (задание vc3PO6s4, 30.11). Читается при каждой проверке, не при импорте. Битое значение — AgentStop."""
+    """порог паузы пятичасового окна, %: с него агент ждёт сброса. OPUS_AGENT_FIVE_PAUSE — только аварийный рычаг, не задан — число из правил учёток. Читается при каждой проверке.
+    Битое значение — AgentStop."""
     s = (os.environ.get('OPUS_AGENT_FIVE_PAUSE') or '').strip()
     if not s:
-        return FIVE_PAUSE
+        return porogi()[0]
     try:
         v = int(s)
         if not 1 <= v <= 100:
@@ -239,10 +250,10 @@ def five_pause():
 
 
 def week_hard():
-    """OPUS_AGENT_WEEK_HARD — жёсткий потолок недели, %: с него стоп ВСЕГДА, даже с допуском. Не задан — равен WEEK_STOP (допуск ничего не открывает). Битое значение — AgentStop."""
+    """OPUS_AGENT_WEEK_HARD — жёсткий потолок недели, %: с него стоп ВСЕГДА, даже с допуском. Не задан — равен порогу недели (допуск ничего не открывает). Битое значение — AgentStop."""
     s = (os.environ.get('OPUS_AGENT_WEEK_HARD') or '').strip()
     if not s:
-        return WEEK_STOP
+        return week_stop()
     try:
         v = int(s)
         if not 1 <= v <= 100:
@@ -253,7 +264,7 @@ def week_hard():
 
 
 def week_allow(s=None):
-    """OPUS_AGENT_WEEK_ALLOW='<N>:<YYYY-MM-DD>[/<YYYY-MM-DD>]:<TG владельца>' — разовый допуск: не больше N листов СВЕРХ WEEK_STOP и только в названные даты (UTC; две даты — обе разрешены, не диапазон).
+    """OPUS_AGENT_WEEK_ALLOW='<N>:<YYYY-MM-DD>[/<YYYY-MM-DD>]:<TG владельца>' — разовый допуск: не больше N листов СВЕРХ порога недели и только в названные даты (UTC; две даты — обе разрешены, не диапазон).
     Не задана/пуста → None (стоп как раньше). Битая → AgentStop с причиной (не молча). → {'n','dates','tg','key'}; key (TG+даты, без N) связывает строки журнала одного допуска."""
     s = os.environ.get('OPUS_AGENT_WEEK_ALLOW') if s is None else s
     s = (s or '').strip()
@@ -274,17 +285,18 @@ def week_allow(s=None):
 
 
 def gate(nums, now=None, allow=None, used=0, hard=None):
-    """('ok'|'pause'|'stop', причина, секунд паузы). Неделя ≥ 60 % — стоп; пятичасовое ≥ 70 % — пауза до сброса окна.
-    allow (week_allow) и used (сколько листов этого допуска уже вызвано): неделя между WEEK_STOP и hard (week_hard) пускает, если сегодня (UTC) — названная дата и used < N;
+    """('ok'|'pause'|'stop', причина, секунд паузы). Неделя ≥ порога — стоп; пятичасовое окно ≥ порога — пауза до сброса (пороги — `porogi`; числа счётчика — лучшей учётки).
+    allow (week_allow) и used (сколько листов этого допуска уже вызвано): неделя между порогом и hard (week_hard) пускает, если сегодня (UTC) — названная дата и used < N;
     тогда ответ 'ok' с НЕПУСТОЙ причиной «допуск …» (одно резервирование листа делает вызывающий). Неделя ≥ hard — стоп всегда. Пятичасовая пауза — как была."""
     p5, r5, p7, r7 = nums
     now = time.time() if now is None else now
+    stop = week_stop()
     hard = week_hard() if hard is None else hard
     over = ''
-    if (p7 >= WEEK_STOP or p7 >= hard) and r7 > now:
-        base = 'неделя %d %% ≥ %d %% (сброс %s)' % (p7, min(WEEK_STOP, hard), time.strftime('%d.%m %H:%M UTC', time.gmtime(r7)))
+    if (p7 >= stop or p7 >= hard) and r7 > now:
+        base = 'неделя %d %% ≥ %d %% (сброс %s)' % (p7, min(stop, hard), time.strftime('%d.%m %H:%M UTC', time.gmtime(r7)))
         if p7 >= hard:
-            return 'stop', base + ('' if hard == WEEK_STOP else ' · жёсткий потолок %d %%: допуск не действует' % hard), 0
+            return 'stop', base + ('' if hard == stop else ' · жёсткий потолок %d %%: допуск не действует' % hard), 0
         if allow is None:
             return 'stop', base, 0
         today = time.strftime('%Y-%m-%d', time.gmtime(now))
@@ -292,7 +304,7 @@ def gate(nums, now=None, allow=None, used=0, hard=None):
             return 'stop', base + ' · допуск %s не на сегодня (%s UTC; допуск на %s)' % (allow['tg'], today, '/'.join(allow['dates'])), 0
         if used >= allow['n']:
             return 'stop', base + ' · допуск %s исчерпан: %d из %d листов' % (allow['tg'], used, allow['n']), 0
-        over = 'допуск %s: лист %d из %d (осталось %d), неделя %d %% ≥ %d %%, потолок %d %%' % (allow['tg'], used + 1, allow['n'], allow['n'] - used - 1, p7, WEEK_STOP, hard)
+        over = 'допуск %s: лист %d из %d (осталось %d), неделя %d %% ≥ %d %%, потолок %d %%' % (allow['tg'], used + 1, allow['n'], allow['n'] - used - 1, p7, stop, hard)
     five = five_pause()
     if p5 >= five and r5 > now:
         return 'pause', '5 часов %d %% ≥ %d %%: пауза до сброса %s' % (p5, five, time.strftime('%H:%M UTC', time.gmtime(r5))), int(r5 - now) + 30
@@ -344,7 +356,8 @@ def _stop(reason):
 
 
 def _run(cmd, msg, env):
-    return subprocess.run(cmd, input=json.dumps(msg, ensure_ascii=False) + '\n', capture_output=True, text=True, cwd=CWD, env=env, timeout=TIMEOUT)
+    zhdet = uchetki.zhdat_mesta_s() if os.path.basename(cmd[0]) == 'uchetki_claude.py' else 0     # обёртка перебора сама ждёт свободного места потока
+    return subprocess.run(cmd, input=json.dumps(msg, ensure_ascii=False) + '\n', capture_output=True, text=True, cwd=CWD, env=env, timeout=TIMEOUT + zhdet)
 
 
 def preflight(out_dir, effort=None):
@@ -397,6 +410,31 @@ def refuse_no_addendum(cid, key):
     return False
 
 
+def dozhdatsya(cid, key, rec):
+    """счётчик лимита перед листом: ждёт паузу окна короткими отрезками (STOP-файл и счётчик перечитываются). → grant допуска или None; стоп — AgentStop."""
+    while True:
+        if OUT and os.path.exists(OUT + '/STOP'):
+            raise AgentStop('файл STOP')
+        nums = limit_numbers()
+        try:
+            v, why, secs, grant = gate_reserve(nums)
+        except AgentStop as e:                    # битая OPUS_AGENT_WEEK_ALLOW / _HARD: стоп ВСЕЙ пачки с причиной (STOP-файл), а не отказ каждого листа по очереди
+            _stop(str(e))
+            raise
+        if v == 'stop':
+            _stop(why)
+            raise AgentStop('стоп пачки: ' + why)
+        if v == 'pause':
+            rec.setdefault('pauses', []).append(why)
+            print(cid, key, why, flush=True)
+            sleep(min(secs, 600))
+            continue
+        if grant:                                 # разовый допуск сверх недельного стопа: лист записан с причиной (TG, номер листа, сколько осталось)
+            rec.update(grant)
+            print(cid, key, why, flush=True)
+        return grant
+
+
 def one(cid, key, prompt, img):
     """Тот же контракт, что vetka_a_run.one: True — ответ записан в <A>/raw/<key>/<cid>.txt; False — отказ (причина в calls.jsonl). Платного нет."""
     t0 = time.time()
@@ -407,32 +445,13 @@ def one(cid, key, prompt, img):
     rec.update(kuski_rec(kus))
     try:
         claude = find_claude()
-        while True:                                   # счётчик лимита перед каждым листом
-            if OUT and os.path.exists(OUT + '/STOP'):
-                raise AgentStop('файл STOP')
-            nums = limit_numbers()
-            try:
-                v, why, secs, grant = gate_reserve(nums)
-            except AgentStop as e:                    # битая OPUS_AGENT_WEEK_ALLOW / _HARD: стоп ВСЕЙ пачки с причиной (STOP-файл), а не отказ каждого листа по очереди
-                _stop(str(e))
-                raise
-            if v == 'stop':
-                _stop(why)
-                raise AgentStop('стоп пачки: ' + why)
-            if v == 'pause':
-                rec.setdefault('pauses', []).append(why)
-                print(cid, key, why, flush=True)
-                sleep(min(secs, 600))                 # короткими отрезками: STOP-файл и счётчик перечитываются
-                continue
-            if grant:                                 # разовый допуск сверх недельного стопа: лист записан с причиной (TG, номер листа, сколько осталось)
-                rec.update(grant)
-                print(cid, key, why, flush=True)
-            break
+        grant = dozhdatsya(cid, key, rec)
         env, _ = clean_env()
         cap = rec['potolok_vyhoda'] = potolok()
         msg = build_message(prompt, img, kus)
-        last = None
-        for attempt in (1, 2):
+        last, attempt, zhdali = None, 0, 0
+        while attempt < 2:
+            attempt += 1
             potok, beda = None, True                      # беда, пока не доказано обратное: поток такой попытки сохраняется (finally ниже)
             try:
                 try:
@@ -446,7 +465,16 @@ def one(cid, key, prompt, img):
                     last = 'таймаут %d с' % TIMEOUT
                     continue
                 hit = limit_hit(parsed)
-                if hit:                                   # лимит подписки: стоп всей пачки, повторов нет
+                do = (parsed.get('uchetka') or {}).get('zhdat_do')
+                if hit and do and not grant and zhdali < ZHDAT_RAZ_MAX:    # лимит ненадолго: этот же лист — первым, как только откроется учётка или место
+                    beda, zhdali, attempt = False, zhdali + 1, attempt - 1
+                    pauza = max(1, min(int(do - time.time()), 600))
+                    rec.setdefault('pauses', []).append('лимит: %s — жду %d с и беру тот же лист' % (hit[:200], pauza))
+                    print(cid, key, rec['pauses'][-1], flush=True)
+                    sleep(pauza)
+                    grant = dozhdatsya(cid, key, rec)
+                    continue
+                if hit:                                   # лимит без срока открытия: стоп всей пачки, повторов нет
                     _stop(hit)
                     raise AgentStop('лимит подписки: ' + hit)
                 res = parsed['result']

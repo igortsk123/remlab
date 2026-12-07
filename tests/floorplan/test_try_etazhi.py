@@ -135,13 +135,18 @@ def test_week_no_longer_stops_five_hour_and_broken_counter(tmp_path):
     assert te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p7=59, now=now)) is None
     assert te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p7=95, now=now)) is None              # стоп недели снят (С1, TG 1963/1966)
     assert te.queue_busy(tmp_path, env={'TRIAL_ETAZHI_WEEK_STOP': '60'}, now=now, numbers=nums(p7=70, now=now)) is None   # старая настройка не действует
-    assert 'пятичасовое окно 70 %' in te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p5=70, now=now))
+    assert 'пятичасовое окно 90 %' in te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p5=90, now=now))
+    assert te.queue_busy(tmp_path, env={}, now=now, numbers=nums(p5=89, now=now)) is None
     # сброс уже прошёл — окно открыто
     assert te.queue_busy(tmp_path, env={}, now=now, numbers=lambda: (99, int(now) - 5, 99, int(now) - 5)) is None
 
     def broken():
         raise ValueError('нет счётчика лимита')
     assert 'счётчик лимита недоступен' in te.queue_busy(tmp_path, env={}, now=now, numbers=broken)   # без счётчика не гоним
+    # боевой путь: «нет открытой учётки со свободным местом» (`uchetki.est_mesto`)
+    assert te.queue_busy(tmp_path, env={}, now=now, mesto=lambda: None) is None
+    assert te.queue_busy(tmp_path, env={}, now=now, mesto=lambda: 'нет открытой учётки') == 'нет открытой учётки'
+    assert 'счётчик лимита недоступен' in te.queue_busy(tmp_path, env={}, now=now, mesto=broken)
 
 
 # ── labels5 → экраны площадей ───────────────────────────────────────────────────────────────────────────────
@@ -869,7 +874,7 @@ def test_agent_step_passes_scheme_to_reader_p(tmp_path, sheet, monkeypatch):
 
 
 def test_agent_env_carries_five_pause_same_as_gate(tmp_path, sheet, monkeypatch):
-    """Порог паузы окна у /try — один источник: ворота (`queue_busy`) и окружение прогона агента (OPUS_AGENT_FIVE_PAUSE); 30.11 ворота 85 %, агент внутри — 70 % → спал до сброса."""
+    """Порог паузы окна у /try — из правил учёток; рычаг TRIAL_ETAZHI_FIVE_PAUSE действует и на воротах, и в окружении прогона агента (30.11 они расходились)."""
     got = {}
 
     class R:                                                    # подмена Popen раннера агента: вышел сразу с кодом 0
@@ -889,15 +894,13 @@ def test_agent_env_carries_five_pause_same_as_gate(tmp_path, sheet, monkeypatch)
     now = 10_000.0
     nums = lambda: (80, now + 3600, 10, now + 3600)                                         # 80 % — ворота пускают при 85
     assert te.queue_busy(tmp_path, env={'TRIAL_ETAZHI_FIVE_PAUSE': '85'}, now=now, numbers=nums) is None
-    # без настройки /try — по умолчанию 70, и агенту уходит 70 (не «ничего»: чужое окружение OPUS_AGENT_FIVE_PAUSE не просачивается)
+    # без рычага — агенту ничего не добавляем: он берёт то же число из правил, что и ворота
     monkeypatch.delenv('TRIAL_ETAZHI_FIVE_PAUSE', raising=False)
-    monkeypatch.setenv('OPUS_AGENT_FIVE_PAUSE', '99')
     te.agent_step(mk_ctx(tmp_path / 'b', sheet))
-    assert got['env']['OPUS_AGENT_FIVE_PAUSE'] == '70' and te.five_pause({}) == 70
-    # мусор в настройке /try — прежние 70 и на воротах, и у агента; вне 1…100 агенту — 70
-    assert te.five_pause({'TRIAL_ETAZHI_FIVE_PAUSE': 'x'}) == 70 and te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': 'x'}) == {'OPUS_AGENT_FIVE_PAUSE': 70}
-    assert te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': '0'}) == {'OPUS_AGENT_FIVE_PAUSE': 70}
-    assert te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': '90'}) == {'OPUS_AGENT_FIVE_PAUSE': 90}
+    assert 'OPUS_AGENT_FIVE_PAUSE' not in got['env'] and te.five_pause({}) == 90 and te.agent_five_env({}) == {}
+    # мусор в рычаге — число из правил; вне 1…100 агенту не передаётся
+    assert te.five_pause({'TRIAL_ETAZHI_FIVE_PAUSE': 'x'}) == 90 and te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': '0'}) == {}
+    assert te.agent_five_env({'TRIAL_ETAZHI_FIVE_PAUSE': '95'}) == {'OPUS_AGENT_FIVE_PAUSE': 95}
 
 
 # ── срок чтения агентом: одна попытка, обрыв без второй (T-20261130-chtenie-10min, владелец TG 2561) ──────────────────────

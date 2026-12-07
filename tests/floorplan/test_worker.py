@@ -1695,23 +1695,25 @@ def test_pool_limit_by_memory_accounts_and_switch(mk):
 def test_acct_room_counts_reads_per_account(mk, monkeypatch):
     import try_etazhi
     import uchetki
-    w = mk(reader='etazhi', pool_max=None)                                                      # порог окна 70 %, 3 % на чтение
+    w = mk(reader='etazhi', pool_max=None)                                                      # порог окна 90 % (правила учёток), 3 % на чтение
     st = lambda n, p5: {'name': n, 'ok': True, 'nums': (p5, 0, 0, 0), 'p5': p5, 'p7': 0, 'error': None}   # noqa: E731
     calls = []
-    states = [st('a', 10), st('b', 40), st('c', 70), st('d', 5)]
+    states = [st('a', 10), st('b', 40), st('c', 90), st('d', 5)]
 
     def pick():
         calls.append(1)
         return {'order': ['a', 'b', 'c'], 'states': states}                                    # d не в порядке (выключена/не подходит)
     monkeypatch.setattr(uchetki, 'pick', pick)
-    assert try_etazhi.five_pause({}) == 70
+    assert try_etazhi.five_pause({}) == 90
     now = time.time()
-    assert w.acct_room(now) == (60 // 3) + (30 // 3) + 0                                        # a: 20, b: 10, c: у порога — 0
-    assert w.acct_room(now + 10) == 30 and len(calls) == 1                                      # опрос учёток — раз в минуту
+    assert w.acct_room(now) == (80 // 3) + (50 // 3) + 0                                        # a: 26, b: 16, c: у порога — 0
+    assert w.acct_room(now + 10) == 42 and len(calls) == 1                                      # опрос учёток — раз в минуту
     w.cfg.pool_pct = 7
-    assert w.acct_room(now + 61) == (60 // 7) + (30 // 7) + 0 and len(calls) == 2
+    assert w.acct_room(now + 61) == (80 // 7) + (50 // 7) + 0 and len(calls) == 2
+    monkeypatch.setattr(uchetki, 'pick', lambda: {'order': ['a', 'b', 'c'], 'states': states, 'potoki': {'a': 4, 'b': 1, 'c': 8}})
+    assert w.acct_room(now + 125) == 4 + 1 + 0                                                  # не больше мест по памяти машины учётки
     monkeypatch.setattr(uchetki, 'pick', lambda: (_ for _ in ()).throw(uchetki.NoAccount('никто не ответил')))
-    assert w.acct_room(now + 130) == 1                                                          # не посчитали — по одному, «пусто» решают ворота
+    assert w.acct_room(now + 190) == 1                                                          # не посчитали — по одному, «пусто» решают ворота
     leg = mk(pool_max=None)
     assert leg.acct_room() is None                                                              # legacy: агент не зовётся — учётки не при чём
 
@@ -1749,6 +1751,14 @@ def test_worker_busy_counts_inflight_jobs_uncached(tmp_path, monkeypatch):
     w.etazhi_busy(now=t + 2)
     w.etazhi_busy(now=t + 3)
     assert got[1:] == [['J1', 'J2'], ['J1', 'J2']]
+
+
+def test_pool_mesto_cached_a_minute(tmp_path, monkeypatch):
+    import try_etazhi
+    n = []
+    monkeypatch.setattr(try_etazhi, 'mesto_sayta', lambda: n.append(1) or None)
+    w = wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi', furnish=False), api=object())
+    assert w.pool_mesto() is None and w.pool_mesto() is None and len(n) == 1                     # «место есть» тоже держится минуту
 
 
 def test_pool_numbers_cached_a_minute(tmp_path, monkeypatch):

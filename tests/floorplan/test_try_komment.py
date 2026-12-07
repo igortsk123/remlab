@@ -15,7 +15,7 @@ import try_komment as tk  # noqa: E402
 
 JOB = 'AbCdEfGhIjKlMnOpQrStUv'
 NUMS_OK = (5, 2_000_000_000, 40, 2_000_000_000)             # 5 ч — 5 %, неделя — 40 %; сброс далеко (в будущем)
-NUMS_WEEK = (5, 2_000_000_000, 76, 2_000_000_000)           # неделя 76 % ≥ 60 %
+NUMS_WEEK = (5, 2_000_000_000, 98, 2_000_000_000)           # неделя 98 % ≥ порога 97 % (rules/uchetki.json)
 
 
 def row(i=7, job=JOB, comment='В прихожей нет входной двери', knopka=tk.KNOPKA_LEARN, sha='0123456789abcdef', tip='otmetka-try'):
@@ -261,8 +261,8 @@ def test_stops_before_call_on_week_limit_and_on_not_subscription(env):
     write_journal(env['journal'], [row(7)])
     stub = Stub(lambda c: reply_of([good_item(7)]))
     rc, lines = go(env, stub, nums=NUMS_WEEK)
-    assert rc == 3 and stub.calls == [] and 'СТОП' in lines[-1] and 'неделя 76' in lines[-1]
-    rc, _ = go(env, stub, '--week-stop', '90', nums=NUMS_WEEK)                               # осознанный допуск — идёт
+    assert rc == 3 and stub.calls == [] and 'СТОП' in lines[-1] and 'неделя 98' in lines[-1]
+    rc, _ = go(env, stub, nums=(5, 2_000_000_000, 76, 2_000_000_000))                        # ниже порога — идёт
     assert rc == 0 and len(stub.calls) == 1
     write_journal(env['journal'], [row(7), row(8)])
     rc, lines = go(env, Stub(lambda c: reply_of([good_item(8)]), api='ANTHROPIC_API_KEY'))

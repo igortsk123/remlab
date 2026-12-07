@@ -24,7 +24,7 @@
   "TRIAL_DEV_KEEP_HOURS": {"tip": "chislo", "min": 1, "chto": "сколько часов хранить папки заданий на DEV"},
   "TRIAL_ETAZHI_ASK": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "экран площадей на пути Этажей; код: только 1 — вкл"},
   "TRIAL_ETAZHI_DAY_CAP": {"tip": "celoe", "min": 0, "chto": "потолок прогонов агента за сутки на всю /try"},
-  "TRIAL_ETAZHI_FIVE_PAUSE": {"tip": "celoe", "min": 1, "max": 100, "chto": "порог паузы пятичасового окна, %; вне 1…100 агент не примет (код молча вернёт 70)"},
+  "TRIAL_ETAZHI_FIVE_PAUSE": {"tip": "celoe", "min": 1, "max": 100, "chto": "ручной аварийный рычаг: порог паузы пятичасового окна, %; не задан — число из rules/uchetki.json; вне 1…100 агенту не передаётся"},
   "TRIAL_ETAZHI_FURNISH": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "мебель после подтверждения планировки; код: всё, кроме 0, — вкл"},
   "TRIAL_ETAZHI_PY": {"tip": "put", "chto": "питон раннера снимка"},
   "TRIAL_ETAZHI_SNAP": {"tip": "put", "chto": "папка снимка или файл-указатель; пусто — ZHIVOY"},

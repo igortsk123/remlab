@@ -1,5 +1,5 @@
 """T-20261127-176/week-allow: разовый допуск стража недели в tools/floorplan/opus_agent.py (владелец TG 3758, директор 27.11 22:12).
-OPUS_AGENT_WEEK_ALLOW='<N>:<YYYY-MM-DD>[/<YYYY-MM-DD>]:<TG>' пускает не больше N листов СВЕРХ недельного стопа (WEEK_STOP=60 %) и только в названные даты UTC; OPUS_AGENT_WEEK_HARD — потолок, выше которого стоп всегда.
+OPUS_AGENT_WEEK_ALLOW='<N>:<YYYY-MM-DD>[/<YYYY-MM-DD>]:<TG>' пускает не больше N листов СВЕРХ недельного стопа (порог — из rules/uchetki.json; здесь ставим 60 рычагом UCHETKI_WEEK_MAX) и только в названные даты UTC; OPUS_AGENT_WEEK_HARD — потолок, выше которого стоп всегда.
 Без сети и подписки: вместо `claude` — поддельная программа; «сейчас» заморожено (27.11.2026 23:00 UTC). Каждая проверка с отрицательным контролем (сломал проверку даты/N/потолка/счёта по журналу → красный):
 `OPUS_AGENT_DIR=<папка с испорченной копией opus_agent.py> python -m pytest tests/floorplan/test_opus_agent_week_allow.py` (скрипт порчи — в отчёте задачи)."""
 import calendar
@@ -34,6 +34,12 @@ print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 're
 PROMPT = 'PROMPT TEXT'
 IMG = b'\xff\xd8fake'
 
+
+
+@pytest.fixture(autouse=True)
+def porog60(monkeypatch):
+    monkeypatch.setenv('UCHETKI_WEEK_MAX', '60')
+    monkeypatch.delenv('OPUS_AGENT_FIVE_PAUSE', raising=False)
 
 @pytest.fixture
 def wk(tmp_path, monkeypatch):
@@ -130,7 +136,7 @@ def test_default_hard_equals_week_stop_so_allow_opens_nothing_without_hard(wk):
     """без OPUS_AGENT_WEEK_HARD потолок = WEEK_STOP: допуск сам по себе ничего не открывает (так задано заданием; пускать — только вместе с HARD выше 60)"""
     wk.allow('5:2026-11-27:TG3758', hard=None)
     assert wk.sheet(1) is False and wk.count() == 0 and 'неделя 65' in wk.stop()
-    assert AG.week_hard() == AG.WEEK_STOP
+    assert AG.week_hard() == AG.week_stop() == 60
 
 
 @pytest.mark.parametrize('bad', ['мусор', '0:2026-11-27:TG1', 'x:2026-11-27:TG1', '5:2026-13-45:TG1', '5:2026-11-27:', '5:2026-11-27', '5:2026-11-27/:TG1', '5:27.11.2026:TG1'])
@@ -196,7 +202,7 @@ def test_counts_sheets_not_attempts(wk):
 def test_five_hour_pause_unchanged_and_does_not_spend_allow(wk):
     wk.allow('1:2026-11-27:TG3758')
     wk.mp.setenv('OPUS_AGENT_WEEK_HARD', '70')
-    wk.limit('75 %d 65 %d' % (NOW + 3600, FAR))
+    wk.limit('95 %d 65 %d' % (NOW + 3600, FAR))
     slept = []
 
     def fake_sleep(s):
@@ -204,7 +210,7 @@ def test_five_hour_pause_unchanged_and_does_not_spend_allow(wk):
         wk.limit('0 0 65 %d' % FAR)                               # окно сбросилось
     wk.mp.setattr(AG, 'sleep', fake_sleep)
     assert wk.sheet(1) is True
-    assert slept and slept[0] > 0 and '5 часов 75' in wk.rows()[0]['pauses'][0]
+    assert slept and slept[0] > 0 and '5 часов 95' in wk.rows()[0]['pauses'][0]
     assert wk.rows()[0]['допуск_лист'] == 1 and wk.rows()[0]['допуск_осталось'] == 0      # пауза лист допуска не потратила
 
 

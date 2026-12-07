@@ -189,14 +189,14 @@ def test_success_resets_failure_streak(env):
 
 
 def test_week_limit_stops_without_call(env):
-    env.limit('10 4102444800 61 4102444800')
+    env.limit('10 4102444800 98 4102444800')
     assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is False
-    assert env.count() == 0 and 'неделя 61' in (env.out / 'STOP').read_text()
+    assert env.count() == 0 and 'неделя 98' in (env.out / 'STOP').read_text()
 
 
 def test_five_hour_pause_then_goes(env):
     reset = int(time.time()) + 3600
-    env.limit('75 %d 20 4102444800' % reset)
+    env.limit('95 %d 20 4102444800' % reset)
     slept = []
 
     def fake_sleep(s):
@@ -204,7 +204,7 @@ def test_five_hour_pause_then_goes(env):
         env.limit('0 0 20 4102444800')                           # окно сбросилось
     env.mp.setattr(AG, 'sleep', fake_sleep)
     assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is True
-    assert slept and slept[0] > 0 and '5 часов 75' in env.rows()[0]['pauses'][0]
+    assert slept and slept[0] > 0 and '5 часов 95' in env.rows()[0]['pauses'][0]
 
 
 def test_limit_counter_missing_or_garbage_says_so(env):
@@ -376,21 +376,21 @@ def test_attach_replaces_paid_reader(env):
 
 def test_gate_thresholds():
     now = 1000
-    assert AG.gate((69, 2000, 59, 2000), now)[0] == 'ok'
-    assert AG.gate((70, 2000, 10, 2000), now)[0] == 'pause'
-    assert AG.gate((10, 2000, 60, 2000), now)[0] == 'stop'
+    assert AG.gate((89, 2000, 96, 2000), now)[0] == 'ok'
+    assert AG.gate((90, 2000, 10, 2000), now)[0] == 'pause'
+    assert AG.gate((10, 2000, 97, 2000), now)[0] == 'stop'
     assert AG.gate((90, 900, 10, 900), now)[0] == 'ok'            # окно уже сброшено — старый процент не считаем
 
 
-def test_five_pause_threshold_from_env_default_70(monkeypatch):
-    """Порог паузы пятичасового окна — из окружения (/try передаёт тот же, что на своих воротах, 30.11: ворота пускали до 85 %, агент спал с 70 %); по умолчанию 70."""
+def test_five_pause_from_rules_env_is_manual_lever(monkeypatch):
+    """Порог паузы пятичасового окна — из rules/uchetki.json (90); OPUS_AGENT_FIVE_PAUSE — только ручной аварийный рычаг."""
     now = 1000
     monkeypatch.delenv('OPUS_AGENT_FIVE_PAUSE', raising=False)
-    assert AG.five_pause() == 70 and AG.FIVE_PAUSE == 70
-    assert AG.gate((71, 2000, 10, 2000), now)[0] == 'pause'                  # экзамен и мерки: как было
+    assert AG.five_pause() == 90 and not hasattr(AG, 'FIVE_PAUSE') and not hasattr(AG, 'WEEK_STOP')
+    assert AG.gate((91, 2000, 10, 2000), now)[0] == 'pause'
     monkeypatch.setenv('OPUS_AGENT_FIVE_PAUSE', '85')
     assert AG.five_pause() == 85
-    assert AG.gate((71, 2000, 10, 2000), now)[0] == 'ok'                     # 85 → 71 % не пауза (живой дефект vc3PO6s4)
+    assert AG.gate((71, 2000, 10, 2000), now)[0] == 'ok'                     # 85 → 71 % не пауза
     assert AG.gate((84, 2000, 10, 2000), now)[0] == 'ok'
     v, why, secs = AG.gate((85, 2000, 10, 2000), now)
     assert v == 'pause' and '85 %' in why and secs == 1000 + 30              # с порога — пауза, в причине порог из окружения
@@ -406,7 +406,7 @@ def test_five_pause_bad_env_stops_not_silent(monkeypatch, bad):
     with pytest.raises(AG.AgentStop):
         AG.gate((10, 2000, 10, 2000), 1000)
     monkeypatch.setenv('OPUS_AGENT_FIVE_PAUSE', '  ')                         # пусто — как не задан
-    assert AG.five_pause() == 70
+    assert AG.five_pause() == 90
 
 
 def test_parse_stream_ignores_garbage():

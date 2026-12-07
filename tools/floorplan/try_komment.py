@@ -22,7 +22,7 @@
   python tools/floorplan/try_komment.py --nomer 9000007  # разобрать именно эту строку (повторно — с --снова)
   python tools/floorplan/try_komment.py --suho           # что ушло бы в агента (размеры), без вызова
 
-Лимит: перед каждой пачкой — счётчик `limit-tekst --chisla`; неделя ≥ 60 % → стоп, 5 часов ≥ 70 % → пауза до следующего обхода (`--week-stop N` — осознанно выше).
+Лимит: перед каждой пачкой — счётчик лучшей учётки; пороги — `rules/uchetki.json` (`opus_agent.gate`): неделя — стоп, окно 5 часов — пауза до следующего обхода.
 Код возврата: 0 — всё разобрано/нечего; 1 — часть строк не разобрана (причины в `_vyzovy.jsonl`); 3 — пачку не начал/остановил лимит или вход не по подписке."""
 from __future__ import annotations
 
@@ -660,14 +660,11 @@ def run(argv=None, agent=call_claude, nums_fn=None, env=os.environ, log=print) -
     ap.add_argument('--suho', action='store_true', help='собрать запрос и показать размеры, агента не звать')
     ap.add_argument('--batch', type=int, default=BATCH_MAX)
     ap.add_argument('--effort', default='medium', choices=oa.EFFORTS)
-    ap.add_argument('--week-stop', type=int, default=None, help='неделя, процентов — с него стоп (по умолчанию %d, как у opus_agent)' % oa.WEEK_STOP)
     ap.add_argument('--izvestnoe', action='append', default=[], help='доп. файл «известного» (можно несколько)')
     for nm, hp in (('--journal', 'журнал владельца (по умолчанию owner_marks.journal_path)'), ('--faktura', 'корень фактуры (TRY_KOMMENT_FAKTURA)'),
                    ('--out', 'куда писать разборы (TRY_KOMMENT_OUT)'), ('--repo', 'корень репозитория для «известного» (TRY_KOMMENT_REPO)')):
         ap.add_argument(nm, help=hp)
     a = ap.parse_args(argv)
-    if a.week_stop is not None:
-        oa.WEEK_STOP = a.week_stop
     journal = Path(os.path.expanduser(a.journal)) if a.journal else om.journal_path(env)
     froot = Path(os.path.expanduser(a.faktura)) if a.faktura else faktura_root(env)
     out = Path(os.path.expanduser(a.out)) if a.out else out_root(env)

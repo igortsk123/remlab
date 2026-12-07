@@ -70,8 +70,10 @@ def limit_event_out():
 @pytest.fixture(autouse=True)
 def jr(tmp_path, monkeypatch):
     monkeypatch.setenv('UCHETKI_LOG', str(tmp_path / 'zhurnal.jsonl'))
-    for k in ('UCHETKI_FIVE_MAX', 'UCHETKI_WEEK_MAX', 'UCHETKI_RULES'):
+    for k in ('UCHETKI_FIVE_MAX', 'UCHETKI_WEEK_MAX', 'UCHETKI_RULES', 'UCHETKI_POTREBITEL', 'UCHETKI_MEMINFO', 'OPUS_AGENT_FIVE_PAUSE', 'OPUS_AGENT_LIMIT_CMD'):
         monkeypatch.delenv(k, raising=False)
+    for k, v in (('UCHETKI_SOSTOYANIE', 'sostoyanie.json'), ('UCHETKI_SLOTY', 'sloty'), ('UCHETKI_ROLI', 'roli.tsv')):    # настоящие файлы машины не трогаем
+        monkeypatch.setenv(k, str(tmp_path / v))
     return tmp_path / 'zhurnal.jsonl'
 
 
@@ -151,12 +153,8 @@ def test_none_answered_is_error_not_silence():
 def test_repo_rules_file_is_valid_and_has_four_accounts():
     r = U.load_rules()
     assert [a['name'] for a in r['uchetki']] == ['pakardev', 'algor', 'common', 'router']
-    assert U.thresholds(r, {}) == (100, 97, 70, 60)       # неделя 97 — правило владельца «≥ 97 % — пусто», как в снимке чтения (T-20261204-20); предпочтение = пороги стражей opus_agent (FIVE_PAUSE, WEEK_STOP)
-    import importlib.util                                                                       # свежая копия: try_komment.main() в соседнем тесте двигает oa.WEEK_STOP у общего модуля
-    sp = importlib.util.spec_from_file_location('opus_agent_fresh_uchetki', FP / 'opus_agent.py')
-    fresh = importlib.util.module_from_spec(sp)
-    sp.loader.exec_module(fresh)
-    assert (U.thresholds(r, {})[2], U.thresholds(r, {})[3]) == (fresh.FIVE_PAUSE, fresh.WEEK_STOP)
+    assert U.thresholds(r, {}) == (90, 97, 100, 100)                                          # совет 278: окно 90, неделя 97, предпочтение выключено
+    assert r['rezerv_rolej']['rho'] == 0.5 and r['pamyat']['max_na_uchetku'] == 8 and r['direktor']['okno'] == 'common:tg-remlab'
     assert all(a['limit'].endswith('limit-tekst') and a['claude'].endswith('/claude') for a in r['uchetki'])
     assert [a['name'] for a in U.enabled(r)] == ['pakardev', 'common', 'router']               # algor не трогаем — слово владельца (T-20261207-21)
 
@@ -246,17 +244,6 @@ def test_repo_rules_wrapper_on_common_and_router_only():
     for n in ('common', 'router'):                                                              # и в итоговой команде она стоит между env -i и claude
         a = next(x for x in rl['uchetki'] if x['name'] == n)
         assert U.claude_cmd(a, ['-p'], {})[-1].endswith(' /home/common/.local/bin/claude-po-ssh.sh /home/common/.local/bin/claude -p')
-
-
-def test_soft_preference_follows_guard_threshold_from_env():
-    """Предпочтение 5 ч = порог стража этого прогона (/try кладёт OPUS_AGENT_FIVE_PAUSE = порог ворот): при 100 учётка с 5 ч 93 % идёт первой (проходит оба порога), при 70 из файла — нет."""
-    rl = rules(('a', 'b'), porog={'pyat_chasov': 100, 'nedelya': 100, 'predpochtenie_pyat_chasov': 70, 'predpochtenie_nedelya': 60})
-    nums = {'a': (93, FUT, 10, FUT2), 'b': (50, FUT, 70, FUT2)}       # a: 5 ч высоко, неделя низко; b: 5 ч низко, неделя выше 60
-    assert U.thresholds(rl, {})[2] == 70 and U.thresholds(rl, {'OPUS_AGENT_FIVE_PAUSE': '100'})[2] == 100
-    assert U.pick(rl, env={}, run=Fake(nums), now=NOW)['order'] == ['b', 'a']                        # оба не проходят свои пороги → по 5 ч: b
-    assert U.pick(rl, env={'OPUS_AGENT_FIVE_PAUSE': '100'}, run=Fake(nums), now=NOW)['order'] == ['a', 'b']   # a проходит оба порога → первая
-    with pytest.raises(U.NoAccount, match='OPUS_AGENT_FIVE_PAUSE'):
-        U.thresholds(rl, {'OPUS_AGENT_FIVE_PAUSE': 'x'})
 
 
 def test_journal_has_choice_and_no_request_text_or_keys(jr):
@@ -528,3 +515,154 @@ def test_hvost_keeps_head_and_end_once():
     assert h.startswith('Traceback') and h.endswith('FileNotFoundError: нет claude') and 'пропущено' in h and len(h) < 1900
     assert U.hvost('сбой программы rc=1: ' + h) == 'сбой программы rc=1: ' + h                     # потребитель добавил приставку — второй раз не режем
     assert U.hvost('boom') == 'boom' and U.hvost(None) == ''
+
+
+# ── T-20261207-21 (совет 278): пороги из правил, резерв ролей, потоки по памяти, места, «закрыта до», одна ошибка ──
+
+def polnye(names=('a', 'b'), **kw):
+    r = rules(names, porog={'pyat_chasov': 90, 'nedelya': 97, 'predpochtenie_pyat_chasov': 100, 'predpochtenie_nedelya': 100},
+              pamyat={'gb_na_potok': 0.5, 'zapas_rol': 1.0, 'zapas': 0.5, 'max_na_uchetku': 8, 'zhdat_mesta_s': 40, 'shag_mesta_s': 20},
+              rezerv_rolej={'rho': 0.5, 'potolok': 97, 'kritichnye': ['директор', 'советник', 'бот']},
+              direktor={'host': 'u@h-dir', 'okno': 'common:tg-remlab'})
+    r.update(kw)
+    return r
+
+
+def zamer(p5, p7=10, gb=4.0, r5=FUT, r7=FUT2):
+    return 'MemAvailable: %d kB\n%d %d %d %d\n' % (int(gb * 1048576), p5, r5, p7, r7)
+
+
+SENT = SimpleNamespace(returncode=0, stdout='', stderr='')
+
+
+def test_no_threshold_numbers_left_in_consumers():
+    for name in ('opus_agent.py', 'try_etazhi.py', 'try_komment.py'):
+        text = (FP / name).read_text(encoding='utf-8')
+        assert not re.search(r'^\s*(?:\w+\.)?\w*(FIVE_PAUSE|WEEK_STOP)\w*\s*=\s*\d', text, re.M), name
+        assert 'FIVE_PAUSE_DEFAULT' not in text and '--week-stop' not in text, name
+
+
+def test_window_95_gets_no_sheet_and_limit_closes_until_reset():
+    f = Fake({'a': zamer(95), 'b': zamer(10)})
+    r = U.pick(polnye(), env={}, run=f, now=NOW)
+    assert r['order'] == ['b'] and '5 часов 95 % ≥ 90 %' in r['skipped']['a']
+    f = Fake({'a': zamer(1), 'b': zamer(2)}, {'a': limit_event_out, 'b': ok_out})
+    rc, _, _ = U.run_claude(['-p'], 'x', polnye(), env={}, run=f, now=NOW)
+    assert rc == 0 and [c[0] for c in f.calls] == ['a', 'b']
+    assert U.zakryta_do(NOW) == {'a': FUT + 60}                                                 # сброс окна из события лимита + 60 с
+    nums = Fake({'a': zamer(1), 'b': zamer(2)})                                                 # счётчик ещё показывает мало, но учётка закрыта
+    r = U.pick(polnye(), env={}, run=nums, now=NOW)
+    assert r['order'] == ['b'] and 'закрыта после лимита' in r['skipped']['a']
+    assert U.pick(polnye(), env={}, run=nums, now=FUT + 61)['order'] == ['a', 'b']              # открылась сама
+
+
+def test_account_with_role_reserve_is_not_chosen(tmp_path):
+    (tmp_path / 'roli.tsv').write_text('# комментарий\nrou\tдиректор,советник,бот\ncom\tведущий\n', encoding='utf-8')
+    rl = polnye(('rou', 'com'))
+    r7 = int(NOW) + 103 * 3600
+    r = U.pick(rl, env={}, run=Fake({'rou': zamer(5, 60, r7=r7), 'com': zamer(50, 23, r7=r7)}), now=NOW)
+    assert r['order'] == ['com'] and 'неделя 60 % ≥ 48 %' in r['skipped']['rou']                # 100 − 0,5 × 103 ч
+    assert U.porog_dlya('rou', rl, {}, NOW, r7) == (90, 48) and U.porog_dlya('com', rl, {}, NOW, r7) == (90, 97)
+    assert U.porog_dlya('rou', rl, {'UCHETKI_WEEK_MAX': '90'}, NOW, r7) == (90, 90)             # ручной аварийный рычаг важнее резерва
+    assert U.porog_dlya('rou', rl, {}, NOW, int(NOW) + 3600) == (90, 97)                        # перед сбросом резерв почти не нужен
+    rl['uchetki'][1]['nedelya'] = 80
+    assert U.porog_dlya('com', rl, {}, NOW, r7) == (90, 80)                                     # своё число учётки
+
+
+def test_one_message_when_all_closed_by_week_progress_line_when_by_window(jr):
+    def sent(f):
+        return [c for c in f.calls if c[0] == 'dir']
+    rl = polnye()
+    daleko = int(NOW) + 100 * 3600
+    f = Fake({'a': zamer(1), 'b': zamer(1)}, {'dir': SENT})
+    f.nums = {'a': zamer(95), 'b': zamer(96)}                                                   # все в паузе окна ≤ 5 ч — не ошибка
+    U.best_numbers(rl, env={}, run=f, now=NOW)
+    assert sent(f) == [] and 'все_в_паузе_до' in jr.read_text(encoding='utf-8')
+    f.nums = {'a': zamer(1, 99, r7=daleko), 'b': zamer(1, 98, r7=daleko)}
+    U.best_numbers(rl, env={}, run=f, now=NOW)
+    U.best_numbers(rl, env={}, run=f, now=NOW)
+    assert len(sent(f)) == 1 and 'чтения встали' in sent(f)[0][2] and 'common:tg-remlab' in sent(f)[0][1][-1]   # одна строка, без повторов
+    f.nums = {'a': zamer(1), 'b': zamer(1)}
+    U.best_numbers(rl, env={}, run=f, now=NOW)                                                  # открылись — признак «сказано» снят
+    f.nums = {'a': OSError('x'), 'b': OSError('y')}
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            U.best_numbers(rl, env={}, run=f, now=NOW)
+    assert len(sent(f)) == 2 and 'не отвечает ни один счётчик' in sent(f)[1][2]
+
+
+def test_threads_by_memory_and_halved_on_overload():
+    rl = polnye(('a',))
+    assert U.potokov('a', rl, 2.6, NOW, {}) == 4 and U.potokov('a', rl, 40.0, NOW, {}) == 8      # ⌊(2,6 − 0,5) / 0,5⌋; потолок 8
+    assert U.potokov('a', rl, 1.6, NOW, {'a': {'бот'}}) == 1 and U.potokov('a', rl, 0.4, NOW, {}) == 0
+    assert U.potokov('a', rl, None, NOW, {}) == 1                                               # память неизвестна
+    assert U.limit_cmd(rl['uchetki'][0], True)[-1].startswith('grep MemAvailable /proc/meminfo; ')      # память — тем же ssh
+    busy = SimpleNamespace(returncode=1, stderr='', stdout=json.dumps({'type': 'result', 'is_error': True, 'result': 'API Error: 529 overloaded_error'}) + '\n')
+    U.run_claude(['-p'], 'x', rl, env={}, run=Fake({'a': zamer(1)}, {'a': busy}), now=NOW)      # мест было 7
+    assert U.potokov('a', rl, 40.0, NOW, {}) == 3 and U.potokov('a', rl, 40.0, NOW + 3601, {}) == 8
+
+
+def test_batch_leaves_one_slot_to_site():
+    m = U.vzyat_mesto('a', 2, 'pachka', True)
+    assert m and U.vzyat_mesto('a', 2, 'pachka', True) is None                                  # последнее место лучшей — сайту
+    s = U.vzyat_mesto('a', 2, 'sayt')
+    assert s and U.vzyat_mesto('a', 2, 'sayt') is None
+    m.close()
+    s.close()
+    one_ = U.vzyat_mesto('a', 1, 'pachka', True)
+    assert one_                                                                                 # место всего одно — пачка не встаёт
+    one_.close()
+    assert U.vzyat_mesto('a', 0) is None
+
+
+def test_no_free_slot_waits_and_rechooses_instead_of_refusing(monkeypatch):
+    rl = polnye(('a',))
+    held = [U.vzyat_mesto('a', 1, 'sayt')]
+    waits = []
+
+    def free(sec):
+        waits.append(sec)
+        held[0].close()
+    monkeypatch.setattr(U, 'sleep', free)
+    f = Fake({'a': zamer(1, gb=1.0)}, {'a': ok_out})
+    assert U.est_mesto('sayt', rl, {}, f, NOW).startswith('у открытых учёток нет свободного места')
+    rc, _, _ = U.run_claude(['-p'], 'x', rl, env={}, run=f, now=NOW)
+    assert rc == 0 and waits == [20] and len(f.calls) == 1
+    assert U.est_mesto('sayt', rl, {}, f, NOW) is None
+    held[0] = U.vzyat_mesto('a', 1, 'sayt')
+    monkeypatch.setattr(U, 'sleep', waits.append)                                               # место так и не освободилось
+    f = Fake({'a': zamer(1, gb=1.0)}, {})
+    rc, out, _ = U.run_claude(['-p'], 'x', rl, env={}, run=f, now=NOW)
+    assert rc == 1 and f.calls == [] and AG.parse_stream(out)['uchetka']['zhdat_do'] == int(NOW) + 20
+    held[0].close()
+    assert 'нет открытой учётки' in U.est_mesto('sayt', rl, {}, Fake({'a': zamer(95)}, {'dir': SENT}), NOW)
+
+
+def test_blocked_by_window_says_wait_blocked_by_week_does_not():
+    f = Fake({'a': zamer(95)}, {'dir': SENT})
+    _, out, _ = U.run_claude(['-p'], 'x', polnye(('a',)), env={}, run=f, now=NOW)
+    assert AG.parse_stream(out)['uchetka']['zhdat_do'] == FUT + 60
+    f = Fake({'a': zamer(1, 99, r7=int(NOW) + 100 * 3600)}, {'dir': SENT})
+    _, out, _ = U.run_claude(['-p'], 'x', polnye(('a',)), env={}, run=f, now=NOW)
+    assert 'zhdat_do' not in AG.parse_stream(out)['uchetka']
+
+
+def test_agent_waits_and_takes_the_same_sheet(tmp_path, monkeypatch):
+    limit = limit_event_out().stdout + json.dumps({'type': 'uchetka', 'uchetka': 'a', 'zhdat_do': 1}) + '\n'
+    answers = [SimpleNamespace(returncode=1, stdout=limit, stderr=''), ok_out('ПЛАН')]
+    slept = []
+    (tmp_path / 'vetka-a').mkdir()
+    monkeypatch.setattr(AG, '_run', lambda cmd, msg, env: answers.pop(0))
+    monkeypatch.setattr(AG, 'find_claude', lambda: 'claude')
+    monkeypatch.setattr(AG, 'limit_numbers', lambda: (0, 0, 0, 0))
+    monkeypatch.setattr(AG, 'sleep', slept.append)
+    monkeypatch.setattr(AG, 'save_stream', lambda name, out: None)
+    monkeypatch.setattr(AG, 'A', str(tmp_path / 'vetka-a'))
+    monkeypatch.setattr(AG, 'OUT', str(tmp_path))
+    monkeypatch.setitem(AG.STATE, 'fails', 0)
+    monkeypatch.setitem(AG.STATE, 'version', '2.1.332')
+    for k in ('OPUS_AGENT_WEEK_ALLOW', 'OPUS_AGENT_WEEK_HARD'):
+        monkeypatch.delenv(k, raising=False)
+    assert AG.one('kazan-9__b', 'opus', 'PROMPT', b'\xff\xd8jpeg' * 20) is True
+    assert slept == [1] and answers == [] and not (tmp_path / 'STOP').exists()
+    assert (tmp_path / 'vetka-a/raw/opus/kazan-9__b.txt').read_text(encoding='utf-8') == 'ПЛАН'
