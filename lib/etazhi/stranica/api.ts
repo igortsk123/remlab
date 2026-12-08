@@ -1,8 +1,7 @@
 // «Доработать» на странице этажей (T-20261208-34): обращения к ручкам `/api/etazhi/dorabotka` и формы ответов.
-// Тело постановки — из контракта c4; поля сверх него (решение, текущая версия, список изменённого) — формы из
-// «нужно от c4» (ход T-34). Нет их на сервере — кнопка на странице не появляется (`stranica()` вернёт null).
+// Тела и список изменённого — из контракта. Выключено или чужой ключ — кнопка на странице не появляется (`stranica()` вернёт null).
 
-import type { DorabotkaIn } from "@/contracts/etazhi-dorabotka";
+import type { DorabotkaIn, DorabotkaIzmenenie } from "@/contracts/etazhi-dorabotka";
 
 export type Oblast = DorabotkaIn["oblast"];
 export type Status = "queued" | "running" | "done" | "failed" | "cancelled";
@@ -15,10 +14,7 @@ export type Zapis = {
 export type ListSvodka = { list: string; id: string; status: Status; reshenie: Reshenie; tekushaya: number };
 export type ListSostoyanie = { istoriya: Zapis[]; tekushaya: number; limit: Limit };
 export type Tochka = [number, number];
-export type Izmenenie = {
-  uroven: string; vid: "stena" | "proem" | "komnata" | "podpis" | "ploshchad" | "mebel" | "lestnica";
-  chto: "izmeneno" | "udaleno" | "dobavleno"; v_ramke: boolean; bylo: Tochka[] | null; stalo: Tochka[] | null;
-};
+export type Izmenenie = DorabotkaIzmenenie;
 export type Itog = { versiya: number; plan: Record<string, unknown>; result: { panels?: unknown[] }; izmeneniya?: Izmenenie[] };
 
 export type Postavleno = { ok: true; id: string } | { ok: false; error: string };
@@ -67,8 +63,10 @@ export function sdelatApi(stranica: string, key: string, base = "/api/etazhi/dor
     async reshit(id: string, delo: "ostavit" | "otmenit", peredNovoj = false): Promise<boolean> {
       return (await post("/reshenie", { id, delo, ...(peredNovoj ? { pered_novoj: true } : {}) })).status === 200;
     },
-    async vernut(list: string, versiya: number): Promise<boolean> {
-      return (await post("/reshenie", { stranica, list, delo: "vernut", versiya })).status === 200;
+    /** null — вернули; иначе причина отказа сервера. */
+    async vernut(list: string, versiya: number): Promise<string | null> {
+      const r = await post("/reshenie", { stranica, list, delo: "vernut", versiya });
+      return r.status === 200 ? null : String(r.json.error ?? "set");
     },
   };
 }

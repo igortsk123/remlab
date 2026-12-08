@@ -5,13 +5,16 @@ import io
 import json
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
 
 TOOLS = Path(__file__).resolve().parents[2] / 'tools' / 'floorplan'
+OBRAZEC = Path(__file__).resolve().parents[1] / 'fixtures' / 'dorabotka-izmeneniya.json'
 sys.path.insert(0, str(TOOLS))
 import dorabotka_core as C  # noqa: E402
+import dorabotka_izmeneniya as I  # noqa: E402
 import dorabotka_worker as W  # noqa: E402
 
 # две комнаты 4×3 м рядом; рамка — вокруг левой
@@ -159,6 +162,7 @@ def test_sborka_versii_bez_seti(tmp_path):
     out = W.sdelat(z, R, tmp_path / 'dannye', chitat=chitat, sborka=sborka)
     assert out['versiya'] == 2 and out['zametki'] == 'доработка: назвал' and out['result'] == {'panels': [1]}
     assert chto(out['vne']) == {('rooms', 'r2', 'изменён')}                    # тронутое вне рамки — пометка, не отказ
+    assert kratko(out['izmeneniya']) == [('podpis', 'izmeneno', True), ('podpis', 'izmeneno', False)]
     assert vidno['razmer'] == (900, 400) and vidno['ramka']
     assert '{W}' not in vidno['tekst'] and 'image_px: [900, 400]' in vidno['tekst']
     assert 'oblast_px: [60, 20, 310, 270]' in vidno['tekst'] and '"это кабинет"' in vidno['tekst'] and 'Режим доработки' in vidno['tekst']
@@ -192,6 +196,103 @@ def test_shag_otvechaet_sajtu(beda, ishod):
     assert W.shag({}, '.', zapros=zapros, delat=delat, zanyato=lambda: None) == ishod
     assert posty[0]['ishod'] == ishod and posty[0]['lease'] == 'l' and posty[0]['prichina']
     assert W.shag({}, '.', zapros=zapros, delat=delat, zanyato=lambda: 'окно 90 %') == 'ждём' and len(posty) == 1
+
+
+def kratko(izm):
+    return [(i['vid'], i['chto'], i['v_ramke']) for i in izm]
+
+
+# ── список изменённого: по геометрии, не по id ──────────────────────────────────────────────────────────
+
+def test_te_zhe_veshchi_pod_drugimi_id_ne_izmenenie():
+    b = plan()
+    lv = b['levels'][0]
+    for vid in ('walls', 'openings', 'rooms', 'furniture'):
+        for x in lv[vid]:
+            if vid == 'openings':
+                x['wall'] += '_2'
+            x['id'] += '_2'
+        lv[vid].reverse()
+    el(b, 'walls', 'mid_2')['to'] = [4.02, 3]                          # ближе 5 см — та же точка
+    el(b, 'rooms', 'r1_2')['polygon'] = [[4, 3], [0, 3], [0, 0], [2, 0], [4, 0]]   # другое начало обхода и точка посреди стороны
+    assert I.izmeneniya(plan(), b, RAMKA) == []
+    assert C.vne_ramki(plan(), b, RAMKA)['n'] > 0                      # строгая сверка по id это видит — человеку не показываем
+
+
+def test_rezka_i_skleivanie_sten_ne_izmenenie():
+    a, b = plan(), plan()
+    b['levels'][0]['walls'] = [x for x in b['levels'][0]['walls'] if x['id'] != 'top_r']
+    b['levels'][0]['walls'] += [stena('r1', [4, 0], [6, 0]), stena('r2', [6, 0], [8, 0])]
+    b['levels'][0]['openings'][1].update(wall='r1')                    # окно осталось на месте — на первом куске
+    assert I.izmeneniya(a, b, RAMKA) == [] and I.izmeneniya(b, a, RAMKA) == []
+
+
+def test_dver_pri_razvorote_steny_ta_zhe_a_drugaya_storona_net():
+    a = plan()
+    a['levels'][0]['openings'][1] = {'id': 'd', 'wall': 'top_r', 'type': 'door', 'offset': 1.0, 'width': 1.0, 'hinge': 'start', 'opens_to': 'left'}
+    b = copy.deepcopy(a)
+    el(b, 'walls', 'top_r').update({'from': [8, 0], 'to': [4, 0]})
+    el(b, 'openings', 'd').update(offset=2.0, hinge='end', opens_to='right')
+    assert I.izmeneniya(a, b, RAMKA) == []
+    el(b, 'openings', 'd').update(opens_to='left')
+    assert kratko(I.izmeneniya(a, b, RAMKA)) == [('proem', 'izmeneno', False)]
+
+
+def stalo_dlya_spiska():
+    """Правки разных видов: часть касается рамки (левая комната), часть — нет."""
+    b = plan()
+    lv = b['levels'][0]
+    el(b, 'rooms', 'r1')['name'] = 'Кабинет'
+    el(b, 'openings', 'win_l')['width'] = 1.4
+    el(b, 'walls', 'right')['to'] = [8, 2.0]
+    el(b, 'rooms', 'r2')['area'] = 12.4
+    lv['furniture'] = [x for x in lv['furniture'] if x['id'] != 'f2']
+    lv['walls'].append(stena('novaya', [6, 1], [6, 3]))
+    return b
+
+
+def test_spisok_izmenennogo():
+    izm = I.izmeneniya(plan(), stalo_dlya_spiska(), RAMKA)
+    assert sorted(kratko(izm)) == sorted([
+        ('podpis', 'izmeneno', True), ('proem', 'izmeneno', True), ('stena', 'izmeneno', False), ('stena', 'dobavleno', False),
+        ('ploshchad', 'izmeneno', False), ('mebel', 'udaleno', False)])
+    po = {(i['vid'], i['chto']): i for i in izm}
+    assert po['proem', 'izmeneno']['bylo'] == [[1.0, 0.0], [2.0, 0.0]] and po['proem', 'izmeneno']['stalo'] == [[1.0, 0.0], [2.4, 0.0]]
+    assert po['stena', 'izmeneno']['stalo'] == [[8.0, 0.0], [8.0, 2.0]]
+    assert po['stena', 'dobavleno']['bylo'] is None and po['mebel', 'udaleno']['stalo'] is None
+    assert len(po['mebel', 'udaleno']['bylo']) == 4 and len(po['podpis', 'izmeneno']['stalo']) == 4
+    # та же форма разбирается контрактом сайта (tests/unit/etazhi-dorabotka.test.ts читает этот файл)
+    assert izm == json.loads(OBRAZEC.read_text(encoding='utf-8'))
+
+
+def test_spisok_ves_plan_drugoj_etazh_i_novyj_etazh():
+    assert all(i['v_ramke'] for i in I.izmeneniya(plan(), stalo_dlya_spiska(), 'ves_plan'))
+    a = plan()
+    verh = copy.deepcopy(a['levels'][0])
+    verh['id'] = 'L1'
+    a['levels'].append(verh)
+    b = copy.deepcopy(a)
+    el(b, 'rooms', 'r1', 1)['name'] = 'Детская'
+    assert kratko(I.izmeneniya(a, b, RAMKA)) == [('podpis', 'izmeneno', False)]
+    assert kratko(I.izmeneniya(a, b, RAMKA, 'L1')) == [('podpis', 'izmeneno', True)]
+    propal = I.izmeneniya(a, plan(), RAMKA)
+    assert propal and {(i['uroven'], i['chto'], i['v_ramke']) for i in propal} == {('L1', 'udaleno', False)}
+
+
+@pytest.mark.parametrize('kod,ishody', [(409, ['gotovo']), (400, ['gotovo', 'otkaz'])])
+def test_sajt_ne_prinyal_otvet(kod, ishody):
+    posty = []
+
+    def zapros(method, body=None):
+        if method == 'GET':
+            return {'zadanie': {'id': 'a', 'lease': 'l', 'stranica': 's', 'list': 'e1'}}
+        posty.append(body['ishod'])
+        if body['ishod'] == 'gotovo':
+            raise urllib.error.HTTPError('u', kod, 'x', None, None)
+        return {'ok': True}
+
+    r = W.shag({}, '.', zapros=zapros, delat=lambda *_: {'izmeneniya': []}, zanyato=lambda: None)
+    assert posty == ishody and r == ('otbrosheno' if kod == 409 else 'otkaz')
 
 
 def test_vyklyucheno_po_umolchaniyu(monkeypatch, capsys):

@@ -16,7 +16,7 @@ export async function etazh(s: Sostoyanie, name: string, baza: number, uroven: s
 export async function vChernovik(s: Sostoyanie, name: string, z: Zapis): Promise<Otpravka | null> {
   const e = await etazh(s, name, z.baza, z.uroven);
   if (!e) return null;
-  const c: Otpravka = { ramka: dolyaIz(z.oblast, e.vb), ves: z.oblast === "ves_plan", text: z.tekst, uroven: e.u.id };
+  const c: Otpravka = { ramka: dolyaIz(z.oblast, e.vb), ves: z.oblast === "ves_plan", text: z.tekst, uroven: e.u.id, baza: z.baza };
   s.chernoviki.set(name, c);
   return c;
 }

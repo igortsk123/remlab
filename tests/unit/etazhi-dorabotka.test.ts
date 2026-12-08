@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/ratelimit/http", () => ({ guard: async () => null }));
 
+import { POST as reshenie } from "@/app/api/etazhi/dorabotka/reshenie/route";
 import { GET as pageGet, POST as pagePost } from "@/app/api/etazhi/dorabotka/route";
 import { GET as workerGet, POST as workerPost } from "@/app/api/etazhi/dorabotka/worker/route";
 import CFG from "@/lib/etazhi/dorabotka.json";
-import { dorabotkaIn } from "@/contracts/etazhi-dorabotka";
+import { dorabotkaIn, dorabotkaIzmenenie, dorabotkaWorkerIn, type DorabotkaIzmenenie } from "@/contracts/etazhi-dorabotka";
+import OBRAZEC from "../fixtures/dorabotka-izmeneniya.json";
 import { postavit, vzyat, zadanie, zakonchit } from "@/lib/etazhi/dorabotka";
 
 const KEY = "k".repeat(40);
@@ -44,8 +46,21 @@ const worker = (b?: unknown, token = TOKEN) => {
 };
 const gotovo = (id: string, lease: string) => ({
   ishod: "gotovo" as const, id, lease, versiya: 2, plan: { levels: [] }, result: { panels: [] }, vne: { n: 1, elementy: [{ uroven: "L0", vid: "rooms", id: "r2", chto: "изменён" }] },
-  zametki: "доработка: дверь", sek: 12,
+  izmeneniya: OBRAZEC as unknown as DorabotkaIzmenenie[], zametki: "доработка: дверь", sek: 12,
 });
+const get = async (q: string) => (await pageGet(new Request(url(`o=${KEY}&${q}`)))).json();
+const listSost = (list = "e001") => get(`stranica=${STR}&list=${list}`);
+const svodka = async () => (await get(`stranica=${STR}`)).listy;
+const reshit = (b: unknown, q = `o=${KEY}`) =>
+  reshenie(new Request(`http://localhost/api/etazhi/dorabotka/reshenie?${q}`, { method: "POST", body: JSON.stringify(b) }));
+/** Поставить, взять воркером и ответить: готово (версия `versiya`) или отказ. → id */
+async function proiti(over: Record<string, unknown>, versiya: number | null) {
+  const { id } = await (await post(body(over))).json();
+  const z = (await (await worker()).json()).zadanie;
+  expect(z.id).toBe(id);
+  await worker(versiya ? { ...gotovo(id, z.lease), versiya } : { ishod: "otkaz", id, lease: z.lease, prichina: "не собрался" });
+  return id as string;
+}
 
 describe("доработка этажей: ручки", () => {
   it("выключено — 404 у страницы и у воркера, даже с ключами", async () => {
@@ -84,9 +99,97 @@ describe("доработка этажей: ручки", () => {
     const z = (await (await pageGet(new Request(url(`o=${KEY}&id=${id}`)))).json()).zadanie;
     expect(z.status).toBe("done");
     expect(z.itog).toMatchObject({ versiya: 2, vne: { n: 1 } });
+    expect(z.itog.izmeneniya).toEqual(OBRAZEC);                 // контракт не срезает список изменённого
     expect(z).not.toHaveProperty("lease");
     const h = (await (await pageGet(new Request(url(`o=${KEY}&stranica=${STR}&list=e001`)))).json()).istoriya;
-    expect(h).toEqual([expect.objectContaining({ id, versiya: 2, vne: 1, tekst: "поправь дверь" })]);
+    expect(h).toEqual([expect.objectContaining({
+      id, versiya: 2, vne: OBRAZEC.filter((i) => !i.v_ramke).length, tekst: "поправь дверь", uroven: null, reshenie: null, pered_novoj: false, kto: "владелец",
+    })]);
+  });
+});
+
+describe("доработка этажей: решения и версии листа", () => {
+  it("список изменённого от воркера (`dorabotka_izmeneniya.py`) проходит контракт; без списка ответ не принят", () => {
+    for (const i of OBRAZEC) expect(dorabotkaIzmenenie.safeParse(i).success).toBe(true);
+    const bez: Record<string, unknown> = { ...gotovo("a", "b") };
+    delete bez.izmeneniya;
+    expect(dorabotkaWorkerIn.safeParse(bez).success).toBe(false);
+  });
+
+  it("готовое без решения держит лист; «Оставить» делает версию текущей, «Вернуть эту» — назад", async () => {
+    expect(await svodka()).toEqual([]);
+    const id = await proiti({}, 2);
+    expect(await svodka()).toEqual([{ list: "e001", id, status: "done", reshenie: null, tekushaya: 1 }]);
+    expect((await post(body({ request_id: "req-00000002" }))).status).toBe(409);
+    expect(await (await reshit({ id, delo: "ostavit", pered_novoj: true })).json()).toEqual({ ok: true, tekushaya: 2 });
+    expect((await reshit({ id, delo: "ostavit" })).status).toBe(200);          // повтор после обрыва связи
+    expect((await reshit({ id, delo: "otmenit" })).status).toBe(409);
+    expect(await listSost()).toMatchObject({ tekushaya: 2, limit: null, istoriya: [{ reshenie: "ostavleno", pered_novoj: true }] });
+    expect(await svodka()).toEqual([{ list: "e001", id, status: "done", reshenie: "ostavleno", tekushaya: 2 }]);
+
+    // рамку рисовали на прежней версии — не принимаем
+    expect((await (await post(body({ request_id: "req-00000003", baza: 1 }))).json()).error).toBe("stale");
+    const vernut = (versiya: number) => reshit({ stranica: STR, list: "e001", delo: "vernut", versiya });
+    expect((await vernut(7)).status).toBe(404);
+    expect(await (await vernut(1)).json()).toEqual({ ok: true, tekushaya: 1 });
+    expect(await svodka()).toEqual([]);                                        // версия первая, нерешённого нет
+    expect(await (await vernut(2)).json()).toEqual({ ok: true, tekushaya: 2 });
+
+    const vtoroj = await proiti({ request_id: "req-00000004", baza: 2 }, 3);
+    expect((await (await vernut(1)).json()).error).toBe("busy");
+    expect(await (await reshit({ id: vtoroj, delo: "otmenit" })).json()).toEqual({ ok: true, tekushaya: 2 });
+    expect((await vernut(3)).status).toBe(404);                                // отменённую не вернуть
+    expect((await listSost()).istoriya[1]).toMatchObject({ status: "done", reshenie: "otmeneno" });
+  });
+
+  it("отмена из очереди и во время чтения: поздний ответ отброшен, версии нет; сбой не держит лист", async () => {
+    const { id } = await (await post(body())).json();
+    expect((await reshit({ id, delo: "ostavit" })).status).toBe(409);          // ещё не готово
+    const z = (await (await worker()).json()).zadanie;
+    expect((await reshit({ id, delo: "otmenit" })).status).toBe(200);
+    expect((await reshit({ id, delo: "otmenit" })).status).toBe(200);
+    expect((await worker(gotovo(id, z.lease))).status).toBe(409);
+    expect((await listSost()).istoriya[0]).toMatchObject({ status: "cancelled", versiya: null, reshenie: null });
+    expect(await svodka()).toEqual([]);
+    expect((await (await worker()).json()).zadanie).toBeNull();
+
+    const sboj = await proiti({ request_id: "req-00000002" }, null);
+    expect(await svodka()).toEqual([expect.objectContaining({ id: sboj, status: "failed", reshenie: null })]);
+    expect((await post(body({ request_id: "req-00000003" }))).status).toBe(201);
+    expect((await reshit({ id: sboj, delo: "otmenit" })).status).toBe(200);
+  });
+
+  it("таймаут: ждёт дольше zhdat_max_s — сбой, лист свободен, воркер его не берёт и поздний ответ не принят", async () => {
+    const T0 = new Date("2026-12-08T12:00:00Z"), pozzhe = new Date(T0.getTime() + (CFG.zhdat_max_s + 1) * 1000);
+    const a = await postavit(inp(), T0), b = await postavit(inp({ list: "e002", request_id: "req-00000002" }), T0);
+    if (!a.ok || !b.ok) throw new Error("не поставилось");
+    const vzyatoe = (await vzyat(T0))!;
+    expect((await zadanie(a.id, new Date(T0.getTime() + CFG.zhdat_max_s * 1000)))!.status).not.toBe("failed");
+    expect(await zakonchit(gotovo(vzyatoe.id, vzyatoe.lease!), pozzhe)).toBe(false);
+    expect(await vzyat(pozzhe)).toBeNull();
+    for (const id of [a.id, b.id]) expect(await zadanie(id, pozzhe)).toMatchObject({ status: "failed", lease: null, itog: null });
+    expect((await postavit(inp({ request_id: "req-00000003" }), pozzhe)).ok).toBe(true);
+  });
+
+  it("лист для страницы говорит про исчерпанный потолок", async () => {
+    for (let i = 0; i < CFG.chas_max; i++) await postavit(inp({ list: `e${i}`, request_id: `req-hour-${i}` }));
+    expect((await listSost("e001")).limit).toBe("limit_hour");
+  });
+
+  it("ручки решения и сводки закрыты так же, как постановка", async () => {
+    const b = { id: "x".repeat(22), delo: "otmenit" };
+    expect((await reshit(b, "o=nope")).status).toBe(404);
+    expect((await reshit(b)).status).toBe(404);                                // нет такого задания
+    expect((await reshit({ ...b, delo: "udalit" })).status).toBe(400);
+    expect((await reshit({ ...b, lishnee: 1 })).status).toBe(400);
+    const chuzhoj = new Request(`http://localhost/api/etazhi/dorabotka/reshenie?o=${KEY}`,
+      { method: "POST", headers: { origin: "https://example.com" }, body: JSON.stringify(b) });
+    expect((await reshenie(chuzhoj)).status).toBe(403);
+    expect((await pageGet(new Request(url(`o=${KEY}&stranica=chuzhaya`)))).status).toBe(404);
+    expect((await pageGet(new Request(url(`o=${KEY}&stranica=${STR}&list=..%2Fetc`)))).status).toBe(400);
+    vi.stubEnv("ETAZHI_DORABOTKA", "");
+    expect((await reshit(b)).status).toBe(404);
+    expect((await pageGet(new Request(url(`o=${KEY}&stranica=${STR}`)))).status).toBe(404);
   });
 });
 
@@ -109,11 +212,12 @@ describe("доработка этажей: очередь", () => {
     if (!p.ok) throw new Error(p.error);
     const a = (await vzyat(at(1)))!;
     expect(await zakonchit({ ishod: "pozzhe", id: p.id, lease: a.lease!, prichina: "окно занято" }, at(2))).toBe(true);
-    expect(await zadanie(p.id)).toMatchObject({ status: "queued", attempts: 0 });
+    expect(await zadanie(p.id, at(2))).toMatchObject({ status: "queued", attempts: 0 });
     let t = 3;
     for (let i = 0; i < CFG.popytki; i++, t += CFG.arenda_s + 1) expect((await vzyat(at(t)))?.id).toBe(p.id);
     expect(await vzyat(at(t))).toBeNull();
-    expect(await zadanie(p.id)).toMatchObject({ status: "failed", lease: null });
+    expect(t).toBeLessThan(CFG.zhdat_max_s);                       // закрыли попытки, а не срок ожидания
+    expect(await zadanie(p.id, at(t))).toMatchObject({ status: "failed", lease: null, prichina: expect.stringContaining("попытки") });
   });
 
   it("опоздавший ответ после новой аренды ничего не меняет", async () => {
@@ -121,8 +225,9 @@ describe("доработка этажей: очередь", () => {
     if (!p.ok) throw new Error(p.error);
     const a = (await vzyat(at(1)))!;
     const b = (await vzyat(at(CFG.arenda_s + 5)))!;
-    expect(await zakonchit(gotovo(p.id, a.lease!))).toBe(false);
-    expect(await zakonchit({ ishod: "otkaz", id: p.id, lease: b.lease!, prichina: "лист не собрался" })).toBe(true);
-    expect(await zadanie(p.id)).toMatchObject({ status: "failed", prichina: "лист не собрался" });
+    const posle = at(CFG.arenda_s + 6);
+    expect(await zakonchit(gotovo(p.id, a.lease!), posle)).toBe(false);
+    expect(await zakonchit({ ishod: "otkaz", id: p.id, lease: b.lease!, prichina: "лист не собрался" }, posle)).toBe(true);
+    expect(await zadanie(p.id, posle)).toMatchObject({ status: "failed", prichina: "лист не собрался" });
   });
 });

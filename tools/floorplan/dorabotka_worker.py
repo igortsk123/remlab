@@ -2,7 +2,8 @@
 """Воркер «Доработать» на этажах (план etazhi-dorabotka-01, T-20261208-23). Соседний с воркером /try цикл, только на DEV.
 
 Задание с сайта (`/api/etazhi/dorabotka/worker`) → лист и план базовой версии → Opus по подписке ТЕМ ЖЕ вызовом, что /try (`opus_agent.one`,
-перебор учёток, усилие medium) с промптом `prompty/opus-edit/v1.md` → проверка ответа → «вне рамки» (только пометка) → новая версия листа
+перебор учёток, усилие medium) с промптом `prompty/opus-edit/v1.md` → проверка ответа → «вне рамки» и список изменённого по геометрии
+(`dorabotka_izmeneniya`, только пометка) → новая версия листа
 `<данные>/<страница>/<лист>/v<N>/`: сборка той же `try_etazhi.run_job(phase=build)` на КОПИИ рабочей папки, без новых чтений. Оригиналы не меняются,
 ничего не удаляется.
 
@@ -30,6 +31,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import dorabotka_core as C  # noqa: E402
+import dorabotka_izmeneniya as I  # noqa: E402
 
 CFG_PATH = HERE.parent.parent / 'lib' / 'etazhi' / 'dorabotka.json'
 PROMPT_PATH = HERE / 'prompty' / 'opus-edit' / 'v1.md'
@@ -264,10 +266,14 @@ def sdelat(z, R, dannye, chitat=None, sborka=None):
     C.validate_plan(novyj, R['plan_max_bytes'])
     vne = C.vne_ramki(staryj, novyj, oblast, uroven)
     (vdir / 'vne-ramki.json').write_text(json.dumps(vne, ensure_ascii=False, indent=1), encoding='utf-8')
+    izm = I.izmeneniya(staryj, novyj, oblast, uroven)
+    (vdir / 'izmeneniya.json').write_text(json.dumps(izm, ensure_ascii=False), encoding='utf-8')
+    if len(izm) > R['izmeneniya_max']:                       # обрезанный список соврал бы в счёте «вне рамки»
+        raise Otkaz('изменений %d — больше потолка %d' % (len(izm), R['izmeneniya_max']))
     kopiya_s_planom(wd, vdir / 'wd', novyj, raw)
     result = (sborka or sobrat)(vdir / 'wd', R['srok_sborki_s'])
     notes = (novyj.get('meta') or {}).get('notes') if isinstance(novyj.get('meta'), dict) else None
-    return {'versiya': n, 'plan': novyj, 'result': result, 'vne': {'n': vne['n'], 'elementy': vne['elementy'][:200]},
+    return {'versiya': n, 'plan': novyj, 'result': result, 'vne': {'n': vne['n'], 'elementy': vne['elementy'][:200]}, 'izmeneniya': izm,
             'zametki': str(notes or '')[:4000], 'sek': round(time.time() - t0, 1)}
 
 
@@ -291,8 +297,23 @@ def okno_zanyato():
         return 'счётчик лимита не читается: %s' % e
 
 
+def otdat(zapros, kto, otvet):
+    """Ответить сайту. → исход | 'otbrosheno' (запрос отменён или просрочен — версии у человека нет)."""
+    try:
+        zapros('POST', otvet)
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            log('запрос %s отменён или просрочен — ответ отброшен' % kto['id'])
+            return 'otbrosheno'
+        if e.code not in (400, 413) or otvet['ishod'] != 'gotovo':
+            raise
+        log('сайт не принял ответ по %s (HTTP %d)' % (kto['id'], e.code))
+        return otdat(zapros, kto, {'ishod': 'otkaz', **kto, 'prichina': 'сайт не принял ответ: HTTP %d' % e.code})
+    return otvet['ishod']
+
+
 def shag(R, dannye, zapros=api, delat=sdelat, zanyato=okno_zanyato):
-    """Один проход: взять задание и ответить. → 'пусто' | 'ждём' | 'gotovo' | 'otkaz' | 'pozzhe'."""
+    """Один проход: взять задание и ответить. → 'пусто' | 'ждём' | 'gotovo' | 'otkaz' | 'pozzhe' | 'otbrosheno'."""
     if zanyato():
         return 'ждём'
     z = zapros('GET').get('zadanie')
@@ -305,9 +326,9 @@ def shag(R, dannye, zapros=api, delat=sdelat, zanyato=okno_zanyato):
         otvet = {'ishod': 'pozzhe', **kto, 'prichina': str(e)[:2000]}
     except Exception as e:  # noqa: BLE001 — любой сбой задания — отказ с причиной, цикл живёт
         otvet = {'ishod': 'otkaz', **kto, 'prichina': ('%s: %s' % (type(e).__name__, e))[:2000]}
-    log('%s %s: %s %s' % (z['stranica'], z['list'], otvet['ishod'], otvet.get('prichina') or 'вне рамки %d' % otvet['vne']['n']))
-    zapros('POST', otvet)
-    return otvet['ishod']
+    log('%s %s: %s %s' % (z['stranica'], z['list'], otvet['ishod'], otvet.get('prichina') or
+                          'изменений %d, вне рамки %d' % (len(otvet['izmeneniya']), sum(not i['v_ramke'] for i in otvet['izmeneniya']))))
+    return otdat(zapros, kto, otvet)
 
 
 def main(argv=None):
@@ -325,7 +346,7 @@ def main(argv=None):
         obl = dict(zip(('x1', 'y1', 'x2', 'y2'), map(float, a.oblast.split(',')))) if a.oblast else 'ves_plan'
         z = {'id': 'proba', 'stranica': a.stranica, 'list': a.list, 'baza': a.baza, 'oblast': obl, 'tekst': a.tekst}
         out = sdelat(z, R, a.dannye, chitat=lambda *_: Path(a.otvet).read_text(encoding='utf-8'))
-        print(json.dumps({'versiya': out['versiya'], 'vne': out['vne']['n'], 'sek': out['sek'],
+        print(json.dumps({'versiya': out['versiya'], 'vne': out['vne']['n'], 'izmeneniy': len(out['izmeneniya']), 'sek': out['sek'],
                           'комнат': sum(len(p.get('rooms') or []) for p in out['result'].get('panels') or [])}, ensure_ascii=False))
         return 0
     ap = argparse.ArgumentParser()

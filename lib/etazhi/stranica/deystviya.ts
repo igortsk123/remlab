@@ -18,9 +18,12 @@ export function sdelatDeystviya(s: Sostoyanie, okno: Okno, polosa: Polosa, { ekr
     const name = tekushij().name;
     zakrytIstoriyu();
     v2d();
-    const e = await etazh(s, name, s.sost.get(name)?.tekushaya ?? 1, null);
+    const baza = s.sost.get(name)?.tekushaya ?? 1;
+    const e = await etazh(s, name, baza, null);
     if (!e || tekushij().name !== name || s.aktivnyj(name)) return;
-    const c = s.chernoviki.get(name) ?? pustoj();
+    const c: Otpravka = s.chernoviki.get(name) ?? pustoj();
+    if (c.baza !== undefined && c.baza !== baza) Object.assign(c, { ramka: null, ves: false });   // рамка была на другой версии
+    c.baza = baza;
     s.chernoviki.set(name, c);
     okno.otkryt("vybor");
     ekranVybor({
@@ -34,7 +37,7 @@ export function sdelatDeystviya(s: Sostoyanie, okno: Okno, polosa: Polosa, { ekr
     s.shlyom.set(name, c);
     s.neUshlo.delete(name);
     ekran();
-    const baza = s.sost.get(name)?.tekushaya ?? 1;
+    const baza = c.baza ?? s.sost.get(name)?.tekushaya ?? 1;   // та версия, на которой выделяли, а не та, что успела смениться
     const e = await etazh(s, name, baza, c.uroven);
     c.rid ??= crypto.randomUUID();                            // повтор после обрыва связи не создаёт второй запрос
     const r = e ? await s.api.postavit({
@@ -42,6 +45,7 @@ export function sdelatDeystviya(s: Sostoyanie, okno: Okno, polosa: Polosa, { ekr
       tekst: c.text.trim(), request_id: c.rid,
     }) : { ok: false as const, error: "set" };
     s.shlyom.delete(name);
+    if (!r.ok && r.error === "stale") return zanovo(name, c);
     const limit = !r.ok && (r.error === "limit_hour" || r.error === "limit_day") ? r.error : null;
     if (r.ok) {
       s.zapomnit(r.id);
@@ -55,6 +59,16 @@ export function sdelatDeystviya(s: Sostoyanie, okno: Okno, polosa: Polosa, { ekr
     const z = s.sost.get(name);
     if (limit && z) z.limit = limit;
     if (tekushij().name === name) ekran(); else polosa.znachki();
+  }
+
+  /** Пока выделяли, лист поменяли из другой вкладки: текст остаётся, рамку — заново по новой версии. */
+  async function zanovo(name: string, c: Otpravka): Promise<void> {
+    delete c.rid;
+    s.chernoviki.set(name, Object.assign(c, { ramka: null, ves: false }));
+    okno.otkryt(null);
+    await obnovit(name);
+    vsplyvashka("Лист изменился — выделите область заново");
+    if (tekushij().name === name) await nachat();
   }
 
   async function otmenit(name: string, z: Zapis): Promise<void> {

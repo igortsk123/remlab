@@ -6,7 +6,8 @@ import { naiti, type List } from "@/lib/etazhi/stranica/listalka";
 import { sdelatVersii, type Original, type Versiya } from "@/lib/etazhi/stranica/versii";
 import type { Chernovik } from "@/lib/etazhi/stranica/vybor";
 
-export type Otpravka = Chernovik & { rid?: string };
+/** `baza` — версия листа, на которой нарисована рамка черновика; `rid` — номер отправки для повтора после обрыва. */
+export type Otpravka = Chernovik & { baza?: number; rid?: string };
 export type Metka = "zhdem" | "srav" | "oshibka" | "";
 export const idyot = (s: string): boolean => s === "queued" || s === "running";
 

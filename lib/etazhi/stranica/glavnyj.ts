@@ -6,7 +6,7 @@ import { sdelatApi } from "@/lib/etazhi/stranica/api";
 import { sdelatDeystviya, type Deystviya } from "@/lib/etazhi/stranica/deystviya";
 import { byId, el } from "@/lib/etazhi/stranica/dom";
 import { sdelatEkran } from "@/lib/etazhi/stranica/ekran";
-import { istoriya, zakrytIstoriyu } from "@/lib/etazhi/stranica/ekrany";
+import { istoriya, vsplyvashka, zakrytIstoriyu } from "@/lib/etazhi/stranica/ekrany";
 import { obernut, otkrytList, pokazatSnova, tekushij, zagruzheno } from "@/lib/etazhi/stranica/listalka";
 import { sdelatOkno } from "@/lib/etazhi/stranica/okno";
 import { zapustitOpros } from "@/lib/etazhi/stranica/opros";
@@ -36,7 +36,10 @@ export async function zapustit(css: string, stili: string): Promise<void> {
     if (!novoe) return;
     s.sost.set(name, novoe);
     const z = novoe.istoriya.at(-1);
-    if (z) s.svodka.set(name, { list: name, id: z.id, status: z.status, reshenie: z.reshenie, tekushaya: novoe.tekushaya });
+    // в сводке, как на сервере, только то, что есть что показать, — иначе опрос каждый раз видел бы «изменение»
+    if (z && ((!z.reshenie && z.status !== "cancelled") || novoe.tekushaya !== 1))
+      s.svodka.set(name, { list: name, id: z.id, status: z.status, reshenie: z.reshenie, tekushaya: novoe.tekushaya });
+    else s.svodka.delete(name);
     if ((await s.primenit(name, novoe.tekushaya)) && tekushij().name === name && !okno.rezhim) peririsovat();
     if (tekushij().name === name) ekran(); else polosa.znachki();
   }
@@ -46,7 +49,8 @@ export async function zapustit(css: string, stili: string): Promise<void> {
     zakrytIstoriyu();
     const name = tekushij().name, z = s.sost.get(name);
     if (da && z) istoriya({ zapisi: z.istoriya, tekushaya: z.tekushaya, vernut: (v) => void (async () => {
-      await api.vernut(name, v);
+      const net = await api.vernut(name, v);
+      if (net) vsplyvashka(net === "busy" ? "Сначала решите по доработке этого листа" : "Не получилось вернуть версию — попробуйте ещё раз");
       await obnovit(name);
       if (tekushij().name === name) otkrytIstoriyu(true);
     })() });
