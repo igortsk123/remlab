@@ -9,7 +9,7 @@
   mask_cpu(img)                       — ЕДИНСТВЕННАЯ копия сырой маски на ЦП: полная BiRefNet, float32, ревизия закреплена (`cutout_origin.BIREFNET_REVISION`).
                                         (прежние копии: `cutout_sync.mask_local` и `trellis/make_inputs.cpu_cutout` — теперь вызывают её)
   cut_shape(src, net, role, steps=()) — цепочка до обрезки: гибрид → связность → заливка дыр → (счётчик «срезал бы» хвосты у пола) → щели → студийный белый фон → коллаж → кромка →
-                                        (главный предмет) → мягкий край. Возвращает (RGBA на полном холсте, info).
+                                        (главный предмет) → мягкий край → тень на полу внутри вырезки («состав», `floor_shadow`, T-20261208-38). Возвращает (RGBA на полном холсте, info).
   chain_cut(src, net, role, steps=()) — то же + обрезанная копия, вердикт маски, `photo` (то, что раньше делал `cutout_sync.chain`): (shape, cut, info).
   crop_box(shape)                     — рамка обрезки (зеркало `PRE.trim_alpha`).
 
@@ -35,6 +35,7 @@ from PIL import Image
 
 import collage
 import components
+import floor_shadow
 import hybrid_mask
 import preprocess as PRE
 import soft_edge
@@ -213,6 +214,10 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
         info['studio']['pollution']['final'] = studio_bg.pollution(np.asarray(shape)[..., 3].astype(np.float32) / 255.0, rcore)
     info['studio']['applied'] = bool(act)
     info['studio']['ms'] = ms
+    # тень на полу внутри вырезки (T-20261208-38, владелец TG 4933): только где найдена — низ из BiRefNet-matting; иначе вырезка и отчёт те же
+    shape, floor = floor_shadow.apply(src, shape, role)
+    if floor:
+        info['floor_shadow'] = floor
     if steps:       # только у входа формы: ночная оценка (steps пуст) своих отчётов не меняет
         info['chain'] = {'version': CO.CHAIN_VERSION, 'steps': sorted(steps)}
     return shape, info
@@ -259,4 +264,7 @@ def make_input(raw: bytes, role: str | None, steps=CO.STEPS_ALL, net: Image.Imag
         net = mask_cpu(src)
         cache = MC.label()             # правила кэша масок — в метке (только когда кэш включён и маска реально шла через `mask_cpu`; выключен — метка прежняя)
     shape, cut, info = chain_cut(src, net, role=role, steps=steps)
-    return shape, cut, info, CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'), mask_cache=cache)
+    origin = CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'), mask_cache=cache)
+    if (info.get('floor_shadow') or {}).get('applied'):
+        origin['floor_shadow'] = info['floor_shadow']['matting']       # метка: низ этой вырезки — из matting
+    return shape, cut, info, origin
