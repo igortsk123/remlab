@@ -5,13 +5,14 @@
 // Проверяет `tests/unit/trial-plan-edit.test.ts`.
 
 import { TRIAL_OPENING_CM_MAX, TRIAL_OPENING_CM_MIN, TRIAL_OPENING_OPS_MAX, type TrialOwnerPanel } from "@/contracts/trial";
+import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 
 export type Pt = [number, number];
 export type Wall = TrialOwnerPanel["walls"][number];
 export type Kind = "door" | "window" | "opening";
 export type Geo = { a: Pt; b: Pt; u: Pt; n: Pt; L: number; t: number; exterior: boolean };
 /** Проём на странице: `orig` — как в сборке (null — свой новый). */
-export type Op = { key: string; kind: Kind; wall: number; t: number; w: number; orig: { wall: number; t: number; w: number } | null; removed: boolean; swing?: DoorSwing };
+export type Op = { key: string; kind: Kind; wall: number; t: number; w: number; orig: { wall: number; t: number; w: number } | null; removed: boolean; swing?: DoorSwing; leaves?: 2 };
 /** Как открывается дверь относительно её стены (T-20261202-1, ц4): `side` — знак к нормали стены `n` (куда уходит створка), `hinge` — конец проёма с петлёй
  *  (`a` — у начала стены a, `b` — у конца); нет `hinge` — петля у начала, как раньше. Нет `swing` у проёма — запасное правило `swingN` (старые задания). */
 export type DoorSwing = { side: 1 | -1; hinge?: "a" | "b" };
@@ -64,7 +65,7 @@ export function initOps(panel: TrialOwnerPanel): Op[] {
     const hit = nearestWall(gs, o.c, Math.min(o.widthCm * 0.5, 60));
     if (!hit) return [];
     const swing = o.kind === "door" ? swingOf(gs[hit.wall]!, o.c, o.swing) : undefined;
-    return [{ key: o.key, kind: o.kind, wall: hit.wall, t: hit.s, w: o.widthCm, orig: { wall: hit.wall, t: hit.s, w: o.widthCm }, removed: false, ...(swing ? { swing } : {}) }];
+    return [{ key: o.key, kind: o.kind, wall: hit.wall, t: hit.s, w: o.widthCm, orig: { wall: hit.wall, t: hit.s, w: o.widthCm }, removed: false, ...(swing ? { swing } : {}), ...(o.leaves === 2 ? { leaves: 2 as const } : {}) }];
   });
 }
 
@@ -138,7 +139,7 @@ export function swingN(g: Geo, t: number, cen: Pt): Pt {
   return [g.n[0] * s, g.n[1] * s];
 }
 
-/** Дуга двери на плане — ОДНО правило стороны (T-20261202-1, ц4): с листа или по правилу из итога (`o.swing`: сторона и петля относительно стены), нет поля — запасное
+/** Открывание двери на плане — ОДНО правило стороны (T-20261202-1, ц4; дугу не рисуем, вид — `doorLeaves`): с листа или по правилу из итога (`o.swing`: сторона и петля относительно стены), нет поля — запасное
  *  `swingN` с петлёй у начала. → петля, конец створки в открытом положении, закрытое положение, направление створки `nn`, флаг дуги SVG. */
 export function doorArc(g: Geo, o: { t: number; w: number; swing?: DoorSwing }, cen: Pt): { hinge: Pt; leaf: Pt; close: Pt; nn: Pt; sweep: 0 | 1 } {
   const s0 = o.t - o.w / 2, p0 = at(g, s0), p1 = at(g, s0 + o.w);
@@ -148,6 +149,24 @@ export function doorArc(g: Geo, o: { t: number; w: number; swing?: DoorSwing }, 
   const hinge = atEnd ? p1 : p0, close = atEnd ? p0 : p1;
   const d: Pt = atEnd ? [-g.u[0], -g.u[1]] : g.u;
   return { hinge, leaf: [hinge[0] + nn[0] * o.w, hinge[1] + nn[1] * o.w], close, nn, sweep: nn[0] * d[1] - nn[1] * d[0] > 0 ? 1 : 0 };
+}
+
+/** Угол полотна к закрытому положению на 2D-плане (T-20261208-13) и порог двустворчатой: СТРОГО шире — два полотна
+ *  (= `rules/trial-room.json:double_door_min_cm` и `index.html:TR_DOOR_MAX`, тест сверяет). */
+export const DOOR_LEAF_DEG: number = PLAN_EDITOR.door_leaf_deg;
+export const DOUBLE_DOOR_CM = 120;
+
+/** Вид распашной двери в 2D: отрезки полотна [петля, конец] под `deg` к закрытому положению в сторону открывания, без дуги. Длина — ширина проёма;
+ *  у двустворчатой (`leaves: 2` или шире порога) — два полотна по половине ширины от обоих концов. Проём не меняется. */
+export function doorLeaves(g: Geo, o: { t: number; w: number; swing?: DoorSwing; leaves?: 2 }, cen: Pt, deg = DOOR_LEAF_DEG): [Pt, Pt][] {
+  const { hinge, close, nn } = doorArc(g, o, cen);
+  const two = o.leaves === 2 || o.w > DOUBLE_DOOR_CM, len = two ? o.w / 2 : o.w;
+  const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+  const leaf = (h: Pt, f: Pt): [Pt, Pt] => {
+    const L = Math.hypot(f[0] - h[0], f[1] - h[1]) || 1, d: Pt = [(f[0] - h[0]) / L, (f[1] - h[1]) / L];
+    return [h, [h[0] + (d[0] * c + nn[0] * s) * len, h[1] + (d[1] * c + nn[1] * s) * len]];
+  };
+  return two ? [leaf(hinge, close), leaf(close, hinge)] : [leaf(hinge, close)];
 }
 
 /** Где стена — словами, для полосы выбранного проёма. */
