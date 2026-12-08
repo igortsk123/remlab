@@ -45,6 +45,8 @@
      "width_cm": 120.0
     },
     {
+     "bez_storony": true,
+     "bez_storony_naruzhu": true,
      "hinge": "left",
      "is_entrance": false,
      "kind": "door",
@@ -78,6 +80,8 @@
       "width_cm": 120.0
      },
      {
+      "bez_storony": true,
+      "bez_storony_naruzhu": true,
       "hinge": "left",
       "is_entrance": false,
       "kind": "door",
@@ -935,6 +939,8 @@
       "width_cm": 120.0
      },
      {
+      "bez_storony": true,
+      "bez_storony_naruzhu": true,
       "hinge": "left",
       "is_entrance": false,
       "kind": "door",

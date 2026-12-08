@@ -951,3 +951,40 @@ def test_op_dist_takes_nearer_of_centre_and_edge_point():
     assert TR._op_dist(g, {'c': (150, 25), 'edge_q': (100, 25)}) == pytest.approx(0)
     assert TR._op_dist(g, {'c': (150, 25)}) == pytest.approx(50)                 # без точки на ребре — по центру, как было
     assert TR._op_dist(g, {'c': (90, 25), 'edge_q': (300, 25)}) == pytest.approx(0)
+
+
+def test_dver_bez_storony_priznak_a_rasstanovke_kak_bylo():
+    """T-20261208-16/2: нет стороны открывания в плане — проём несёт `bez_storony` (рисунку «просто проём»), зона открывания для
+    расстановки та же; есть сторона — признака нет."""
+    cfg = TR.rules()
+    cand_of = lambda o: {'openings': [{'o': o, 'wall': 'south', 'offset_cm': 100, 'width_cm': 90}], 'residues': []}
+    base = {'kind': 'door', 'exterior': False, 'w': 90.0, 'leaf': 90.0}
+    bez = TR.solver_openings(cand_of(dict(base, bez_storony=True)), cfg)[0]
+    est = TR.solver_openings(cand_of(dict(base)), cfg)[0]
+    assert bez.pop('bez_storony') is True and 'bez_storony' not in est
+    assert bez == est and bez['swing_cm'] == 90 and 'into' not in bez
+    from planner.models import Opening
+    assert Opening(**dict(est, bez_storony=True)) == Opening(**est)          # солвер признак не видит
+    ring = [(0.0, 0.0), (400.0, 0.0), (400.0, 300.0), (0.0, 300.0)]
+    fr = {'T': lambda p: (float(p[0]), float(p[1]))}
+    op = {'kind': 'door', 'c': (200.0, 0.0), 'widthCm': 90.0, 'w': 90.0, 'exterior': False, '_idx': 0, 'arc': True}
+    (a,), _ = TR.poly_openings(fr, ring, [dict(op)], cfg)
+    (b,), _ = TR.poly_openings(fr, ring, [dict(op, swing={'n': [0.0, 1.0]})], cfg)
+    assert a['kind'] == 'door' and a.pop('bez_storony') is True and 'bez_storony' not in b
+    assert a == b
+
+
+def test_dver_bez_storony_vnutr_obshchie_primery():
+    """T-20261208-16/3: то же правило, что TS и страница тура; из комнаты створка уходит только по правилу (`_naruzhu`)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tests', 'fixtures', 'dveri-vnutr.json')
+    imena = TR._plan_editor()['vnutr_imena']
+    t = lambda x: None if x is None else tuple(x)
+    for c in json.load(open(path, encoding='utf-8'))['cases']:
+        assert TR.pravilo_vnutr(t(c['a']), t(c['b']), imena) == c['want'], c['what']
+    sp = {'id': 'a', 'name': 'Спальня', 'contour': [[0, 0], [295, 0], [295, 400], [0, 400]]}
+    kor = {'id': 'b', 'name': 'Коридор', 'contour': [[305, 0], [500, 0], [500, 400], [305, 400]]}
+    panel = {'rooms': [sp, kor]}
+    door = {'kind': 'door', 'c': [300, 200]}
+    assert TR._s_vnutr(panel, sp, door) is door
+    assert TR._s_vnutr(panel, kor, door) == dict(door, _naruzhu=True) and '_naruzhu' not in door
+    assert TR._s_vnutr(panel, kor, dict(door, swing={'n': [1, 0]})).get('_naruzhu') is None
