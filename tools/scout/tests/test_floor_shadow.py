@@ -100,6 +100,23 @@ def main():
     out6 = np.asarray(FS.apply(photo, shape, 'диван', matting=lambda *_: stray)[0])[..., 3]
     ok(not (out6[-6:, :12] > 128).any(), 'отдельный посторонний кусок из matting не берётся')
 
+    # фото комнаты (край кадра пёстрый) — не трогаем и сеть не зовём
+    room = np.asarray(photo).copy()
+    wall = np.random.default_rng(1).integers(60, 210, room.shape, dtype=np.uint8)
+    side = np.asarray(shape)[..., 3] == 0
+    side[:, 40:-40] = False
+    side[:40] = np.asarray(shape)[:40, :, 3] == 0
+    room[side] = wall[side]
+    out7, rep7 = FS.apply(Image.fromarray(room), shape, 'диван', matting=no_net)
+    ok(out7 is shape and rep7 == {}, 'снимок в комнате: тень не лечим, сеть не зовём')
+
+    # matting принёс крупный посторонний кусок, прилипший к предмету — отказ, вырезка прежняя
+    greedy = matting.copy()
+    ys = np.where((old[..., 3] > 128).any(axis=1))[0]
+    greedy[int(ys.max() - (ys.max() - ys.min()) * 0.3):] = 255
+    out8, rep8 = FS.apply(photo, shape, 'диван', matting=lambda *_: greedy)
+    ok(out8 is shape and rep8['applied'] is False and 'слишком много' in rep8['error'], f'matting добавил лишний предмет: вырезка прежняя ({rep8.get("error")})')
+
     # шаг стоит в единой цепочке вырезки
     import cutout_one as CO1
     seen = []

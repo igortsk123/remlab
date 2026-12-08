@@ -4,6 +4,7 @@
 (3) это пятно попало внутрь маски. Только тогда нижняя зона маски берётся у BiRefNet-matting (он не тащит тень и не рвёт тонкие
 опоры). Нет тени — вырезка та же самая, байт-в-байт, и matting не грузится.
 
+Только студийный снимок (светлый ровный край кадра); если matting добавляет больше `max_added_share` маски — вырезка остаётся прежней.
 Куски matting, не касающиеся нашего предмета, не берутся: убранный «второй стул» или посторонний предмет не возвращается.
 Пороги и выключатель — `tools/scout/rules/cut-floor-shadow.json`; выключить на один запуск — `CUTOUT_FLOOR_SHADOW=0`.
 Белая и серая мебель не проверяется вовсе (предохранитель в `shadow_px`): тень от неё по цвету не отличить.
@@ -36,6 +37,15 @@ def skipped_role(role: str | None, cfg: dict) -> bool:
     return ((role or '').split() or [''])[0] in cfg['skip_roles']
 
 
+def studio_background(rgb: np.ndarray, cfg: dict) -> bool:
+    """Тень лечим только на студийном снимке: край кадра светлый и ровный. На фото комнаты matting тащит соседние предметы."""
+    import cv2
+    light = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)[..., 0].astype(np.float32)
+    edge = np.concatenate([light[:4].ravel(), light[:, :4].ravel(), light[:, -4:].ravel()])
+    median = float(np.median(edge))
+    return median >= cfg['studio_light_min'] and float((np.abs(edge - median) <= 10).mean()) >= cfg['studio_flat_share']
+
+
 def shadow_spot(rgb: np.ndarray, alpha: np.ndarray, cfg: dict):
     """Ступень 2 — есть ли тень на фото: пятно под предметом темнее фона, без цвета, связанное с низом маски. → (есть, маска пятна)."""
     import cv2
@@ -62,7 +72,7 @@ def shadow_px(rgb: np.ndarray, alpha: np.ndarray, cfg: dict) -> int:
     """Ступени 2–3: сколько точек тени лежит ВНУТРИ маски (0 — не трогать). rgb и alpha — весь кадр одного размера."""
     import cv2
     solid = alpha > 128
-    if int(solid.sum()) < cfg['min_mask_px']:
+    if int(solid.sum()) < cfg['min_mask_px'] or not studio_background(rgb, cfg):
         return 0
     found, spot = shadow_spot(rgb, alpha, cfg)
     if not found:
@@ -153,6 +163,9 @@ def apply(src: Image.Image, shape: Image.Image, role: str | None = None, matting
         new = compose(alpha, (matting or matting_alpha)(src, cfg), cfg)
     except Exception as e:  # noqa: BLE001 — шаг не роняет вырезку; отказ виден в отчёте
         return shape, {'applied': False, 'error': f'{type(e).__name__}: {str(e)[:120]}'}
+    grown = int(((alpha <= 128) & (new > 128)).sum())
+    if grown > cfg['max_added_share'] * int((alpha > 128).sum()):       # matting нашёл «лишний предмет» — это уже не чистка тени
+        return shape, {'applied': False, 'shadow_px': px, 'error': f'matting добавил слишком много: {grown} точек'}
     colour = full[..., :3].copy()
     added = (alpha <= 128) & (new > 0)
     colour[added] = rgb[added]
