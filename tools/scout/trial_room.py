@@ -222,7 +222,57 @@ def _openings_plan(panel: dict, room: dict, cfg: dict) -> tuple[list, list, list
         flags.add('opening_neighbour_side')
     elif side:
         amb = sorted(amb + side, key=lambda o: o['_idx'])
+    ours = [_s_vnutr(panel, room, o) for o in ours]
     return ours, amb, sorted(flags)
+
+
+def _plan_editor() -> dict:
+    return json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'plan-editor.json'), encoding='utf-8'))
+
+
+def pravilo_vnutr(a, b, imena: dict) -> int:
+    """Сторона двери без стороны (T-20261208-16/3, то же правило — `lib/trial/door-side.ts:vnutrRule`): a/b — (имя, площадь) помещений по две стороны
+    стены или None → 1 открывать в a, -1 в b, 0 комнат нет."""
+    if a is None and b is None:
+        return 0
+    est = lambda k, x: x is not None and bool(re.search(imena[k], x[0], re.I))
+    if est('balkon', a) != est('balkon', b):
+        return -1 if est('balkon', a) else 1
+    if a is None or b is None:
+        return -1 if a is not None else 1
+    for k in ('mokrye', 'prohodnye'):
+        if est(k, a) != est(k, b):
+            return -1 if est(k, a) else 1
+    return 1 if a[1] <= b[1] else -1
+
+
+def _s_vnutr(panel: dict, room: dict, op: dict) -> dict:
+    """Двери без стороны, которую по правилу открывают ИЗ этой комнаты, — копия с `_naruzhu` (рисунку; расстановка признак не читает)."""
+    if op.get('kind') != 'door' or isinstance(op.get('swing'), dict):
+        return op
+    pe = _plan_editor()
+    polys = [(r, Polygon(r['contour'])) for r in panel.get('rooms') or [] if len(r.get('contour') or []) >= 3]
+    mine = next((g for r, g in polys if r is room or r.get('id') == room.get('id')), None)
+    if mine is None:
+        return op
+    c = Point(op['c'])
+    ring = list(mine.exterior.coords)
+    a, b = min(zip(ring, ring[1:]), key=lambda s: LineString(s).distance(c))
+    L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
+    n = (-(b[1] - a[1]) / L, (b[0] - a[0]) / L)
+
+    def at(s):
+        for d in pe['vnutr_otstupy_cm']:
+            pt = Point(c.x + n[0] * s * d, c.y + n[1] * s * d)
+            hit = sorted(((g.area, i) for i, (_r, g) in enumerate(polys) if g.contains(pt)))
+            if hit:
+                r, g = polys[hit[0][1]]
+                return str(r.get('name') or ''), g.area, g is mine
+        return None
+    A, B = at(1), at(-1)
+    kuda = pravilo_vnutr(A, B, pe['vnutr_imena'])
+    svoya = 1 if A and A[2] else -1 if B and B[2] else 0
+    return dict(op, _naruzhu=True) if kuda and svoya and kuda != svoya else op
 
 
 def _at_neighbour_wall(poly: Polygon, others: list, op: dict, c: Point, cfg: dict) -> bool:
@@ -758,7 +808,9 @@ def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, li
                      is_entrance=bool(op.get('exterior')) and w < cfg['patio_door_min_cm'])
             into, hinge = _swing_of(op, fr['T'], (ux, uy), (-uy, ux))      # сторона открывания с плана (T-20261202-1); поля нет — расстановке как было
             if into is None:
-                o['bez_storony'] = True                                    # T-20261208-16/2: рисунку — проём без полотна; зона открывания та же
+                o['bez_storony'] = True                                    # T-20261208-16/2: сторона не с плана; зона открывания та же
+                if op.get('_naruzhu'):
+                    o['bez_storony_naruzhu'] = True                        # T-20261208-16/3: по правилу «внутрь» створка уходит в соседнее
             if hinge:
                 o['hinge'] = hinge
             if into is False:
@@ -877,6 +929,8 @@ def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> 
         into, hinge = _swing_of(op, T, (1, 0) if o['axis'] == 'x' else (0, 1), nin)
         if into is None:
             o['bez_storony'] = True
+            if op.get('_naruzhu'):
+                o['bez_storony_naruzhu'] = True
         if into is False:
             o['into'] = False
         if hinge:
@@ -1150,7 +1204,8 @@ def solver_openings(cand: dict, cfg: dict, hinge: str = 'left') -> list:
             # петля с листа (`hinge_pin`, T-20261202-1) главнее варианта солвера; `into: False` — створка с плана уходит из комнаты (публичный ключ: переживает `TR_strip`, страница читает его
             # как есть — `lib/configurator/fromDemo.ts`; солвер лишний ключ `Opening` игнорирует)
             out.append(dict(base, kind='door', swing_cm=round(leaf), hinge=o.get('hinge_pin') or hinge, is_entrance=ent, **({'into': False} if o.get('into') is False else {}),
-                            **({'bez_storony': True} if o.get('bez_storony') else {})))
+                            **({'bez_storony': True} if o.get('bez_storony') else {}),
+                            **({'bez_storony_naruzhu': True} if o.get('bez_storony_naruzhu') else {})))
     for r in cand['residues']:
         for wall, a, b in r['junctions']:
             if b - a < 5:
@@ -1242,7 +1297,8 @@ def annexes(cand: dict, ops: list, cfg: dict) -> list:
                 else:
                     ent = bool(o['exterior']) and o['w'] < cfg['patio_door_min_cm']
                     ops_out.append(dict(base, kind='door', swing_cm=round(min(o['leaf'], w)), hinge='left', is_entrance=ent,
-                                        **({'bez_storony': True} if o.get('bez_storony') else {})))
+                                        **({'bez_storony': True} if o.get('bez_storony') else {}),
+                                        **({'bez_storony_naruzhu': True} if o.get('bez_storony_naruzhu') else {})))
             out.append({'x': round(ax0 - x0, 1), 'y': round(ay0 - y0, 1), 'w': round(aw, 1), 'd': round(ad, 1),
                         'junction': wall, 'openings': ops_out})
     return out

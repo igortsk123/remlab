@@ -137,14 +137,16 @@ describe("тур: план квартиры и окно комнаты", () => {
   const RS = [{ id: "a", kind: "living", areaM2: 16, bbox: { x: 0, y: 0, w: 400, d: 400 } }, { id: "b", kind: "living", areaM2: 12, bbox: { x: 0, y: 400, w: 400, d: 300 } }];
   const open = (o: Record<string, unknown>, noSwing?: string) => api.trOpeningsOf({ openings: [{ kind: "door", c: [200, 400], widthCm: 80, arc: true, swing: { n: [0, 1] }, ...o }] }, RS, noSwing)[0]!;
 
-  it("дверь без стороны (или вектор вдоль стены) — проём без полотна; «po_pravilu» — как раньше", () => {
+  it("дверь без стороны (или вектор вдоль стены): по умолчанию полотно в меньшую комнату; «proyom» — без полотна", () => {
     for (const o of [{ swing: undefined }, { swing: { n: [1, 0] } }, { swing: undefined, widthCm: 140 }, { swing: undefined, leaves: 2 }]) {
-      const out = open(o);
+      const out = open(o, "proyom");
       expect(out.kind).toBe("door");
       expect(out.pts).toHaveLength(2);
       expect(api.trLeaves(out)).toHaveLength(0);
     }
     expect(api.trLeaves(open({ swing: undefined }, "po_pravilu"))).toHaveLength(1);
+    const [leaf] = api.trLeaves(open({ swing: undefined }));
+    expect(leaf![1][1]).toBeGreaterThan(400);   // комната «b» (12 м²) меньше «a» (16 м²) и лежит ниже стены
     expect(html).toContain("trOpeningsOf(p,rs,(window.__TOUR_EDITOR||{}).bez_otkryvaniya)");
   });
 
@@ -195,20 +197,17 @@ describe("тур: план квартиры и окно комнаты", () => {
     const two = parse(swingLeaf({ ...base, width_cm: 140, swing_cm: 70 }));
     expect(two.map(([h]) => h[0])).toEqual([100, 240]);
     for (const [h, e] of two) { const m = measure(h, e, [170, 0], [0, 1]); angleOk(m.deg); expect(m.len).toBeCloseTo(70, 5); }
-    expect(html).toContain("if(o.kind==='door'&&!no)stage.appendChild(TRIAL()?el('path',{d:swingLeaf(o)");
+    expect(html).toContain("if(o.kind==='door'&&!no)stage.appendChild(TRIAL()?el('path',{d:swingLeaf(trDverVid(o))");
     expect(fn("swing")).toContain(" A ${r*S}");
   });
 });
 
-describe("дверь без стороны открывания — просто проём (T-20261208-16, владелец TG 4592)", () => {
+describe("дверь без стороны открывания (T-20261208-16, /3: по умолчанию — внутрь)", () => {
   const P = panel([door("bez", [200, 0], 80), door("storona", [450, 0], 80, { swing: { n: [0, 1] } }), { key: "g1", kind: "opening", c: [600, 200], widthCm: 80, exterior: false }]);
   const svg = render(P);
 
-  it("нет стороны — полотна нет: тот же знак, что у прохода (два торца)", () => {
-    expect(svg).toMatch(/data-op="bez"[\s\S]*?data-leaves="0"/);
-    const L = segments(pathOf(svg, "bez"));
-    expect(L).toHaveLength(2);
-    expect(L.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]))).toEqual(segments(pathOf(svg, "g1")).map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1])).map((x) => x + 10));
+  it("нет стороны — по умолчанию полотно есть (T-20261208-16/3), место проёма не меняется", () => {
+    expect(svg).toMatch(/data-op="bez"[\s\S]*?data-leaves="1"/);
     expect(initOps(P).find((o) => o.key === "bez")).toMatchObject({ t: 200, w: 80, wall: 0 });
   });
 
@@ -219,13 +218,14 @@ describe("дверь без стороны открывания — просто
     expect(m.side).toBe(1);
   });
 
-  it("настройка: «proyom» по умолчанию, «po_pravilu» — как раньше; дверь, добавленная человеком, всегда с полотном", () => {
-    expect(PLAN_EDITOR.bez_otkryvaniya).toBe("proyom");
+  it("настройка: «vnutr» по умолчанию; «proyom» — без полотна, кроме двери, добавленной человеком", () => {
+    expect(PLAN_EDITOR.bez_otkryvaniya).toBe("vnutr");
     const G = geo(walls[0]!), o = { t: 200, w: 80, orig: { wall: 0, t: 200, w: 80 } };
-    expect(doorLeaves(G, o, [300, 200])).toHaveLength(0);
+    expect(doorLeaves(G, o, [300, 200])).toHaveLength(1);
+    expect(doorLeaves(G, o, [300, 200], DOOR_LEAF_DEG, "proyom")).toHaveLength(0);
     expect(doorLeaves(G, o, [300, 200], DOOR_LEAF_DEG, "po_pravilu")).toHaveLength(1);
-    expect(doorLeaves(G, { ...o, orig: null }, [300, 200])).toHaveLength(1);
-    expect(injectTour("<html><head></head><body></body></html>", "a".repeat(22), 1)).toContain('"bez_otkryvaniya":"proyom"');
+    expect(doorLeaves(G, { ...o, orig: null }, [300, 200], DOOR_LEAF_DEG, "proyom")).toHaveLength(1);
+    expect(injectTour("<html><head></head><body></body></html>", "a".repeat(22), 1)).toContain('"bez_otkryvaniya":"vnutr"');
   });
 });
 
@@ -233,13 +233,13 @@ describe("окно комнаты тура: дверь с признаком `be
   const src = html.slice(html.indexOf("\nfunction trNoLeaf("), html.indexOf("\n", html.indexOf("\nfunction trNoLeaf(") + 1));
   const make = (editor: unknown) => new Function("window", `${src}\nreturn trNoLeaf;`)({ __TOUR_EDITOR: editor }) as (o: Record<string, unknown>) => boolean;
 
-  it("только дверь с признаком; «po_pravilu» — полотно как раньше", () => {
+  it("без полотна — только «proyom» и дверь с признаком", () => {
     const f = make({ bez_otkryvaniya: "proyom" });
     expect(f({ kind: "door", bez_storony: true })).toBe(true);
     expect(f({ kind: "door" })).toBe(false);
     expect(f({ kind: "window", bez_storony: true })).toBe(false);
     expect(make({ bez_otkryvaniya: "po_pravilu" })({ kind: "door", bez_storony: true })).toBe(false);
-    expect(make(undefined)({ kind: "door", bez_storony: true })).toBe(true);
+    expect(make(undefined)({ kind: "door", bez_storony: true })).toBe(false);
   });
 
   it("рисунок спрашивает признак, зоны открывания для расстановки — нет", () => {

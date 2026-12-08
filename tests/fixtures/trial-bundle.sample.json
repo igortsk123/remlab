@@ -46,6 +46,7 @@
     },
     {
      "bez_storony": true,
+     "bez_storony_naruzhu": true,
      "hinge": "left",
      "is_entrance": false,
      "kind": "door",
@@ -80,6 +81,7 @@
      },
      {
       "bez_storony": true,
+      "bez_storony_naruzhu": true,
       "hinge": "left",
       "is_entrance": false,
       "kind": "door",
@@ -938,6 +940,7 @@
      },
      {
       "bez_storony": true,
+      "bez_storony_naruzhu": true,
       "hinge": "left",
       "is_entrance": false,
       "kind": "door",

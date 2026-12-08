@@ -6,6 +6,8 @@
 // (как `planFacts` в `repo-owner-plan.ts`) ↔ комната страницы по `id`. Контуры и стены не трогаем: у правленой комнаты 2D масштабирует контур, а стены
 // стоят (`room_edits.py`), окна и двери после правок уже в самом плане (С4).
 
+import { vnutrSide } from "@/lib/trial/door-side";
+import { DOOR_NO_SWING, type DoorNoSwing } from "@/lib/trial/plan-edit";
 import type { TrialLang } from "@/lib/trial/i18n";
 
 const UNIT_CM: Record<string, number> = { cm: 1, m: 100, mm: 0.1 };   // = repo-owner-plan.ts / plan_edits.py
@@ -41,6 +43,35 @@ export function roomsNow(bundleJson: string | null, lang: TrialLang): Map<string
   return out;
 }
 
+/** Дверь без `opens_to` в 3D (T-20261208-16/3): просмотрщик сам ставит «left» — пишем сторону по настройке (`vnutr`), в «proyom» — проход без полотна.
+ *  Правая сторона стены from→to (y вниз) — нормаль (−u_y, u_x), как в `etazhi/proemy_lista.py`. Файл плана не меняется. */
+function dveriUrovnya(lv: unknown, k: number, mode: DoorNoSwing): unknown {
+  const L = lv as { walls?: unknown; openings?: unknown; rooms?: unknown };
+  if (!L || typeof L !== "object" || !Array.isArray(L.walls) || !Array.isArray(L.openings)) return lv;
+  const xy = (p: unknown): [number, number] | null => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [Number(p[0]) * k, Number(p[1]) * k] : null);
+  const rooms = (Array.isArray(L.rooms) ? L.rooms : []).map((r) => {
+    const x = r as { name?: unknown; polygon?: unknown };
+    return { name: String(x?.name ?? ""), contour: (Array.isArray(x?.polygon) ? x.polygon : []).map(xy).filter((p): p is [number, number] => !!p) };
+  });
+  const walls = L.walls as { id?: unknown; from?: unknown; to?: unknown }[];
+  return { ...L, openings: L.openings.map((raw: unknown) => {
+    const o = raw as { type?: unknown; wall?: unknown; offset?: unknown; width?: unknown; opens_to?: unknown; hinge?: unknown };
+    if (!o || o.type !== "door" || o.opens_to === "left" || o.opens_to === "right") return raw;
+    if (mode === "proyom") {
+      const rest: Record<string, unknown> = { ...o, type: "passage" };
+      delete rest.hinge;
+      delete rest.opens_to;
+      return rest;
+    }
+    const w = walls.find((x) => x?.id === o.wall), a = xy(w?.from), b = xy(w?.to), t = (Number(o.offset) + Number(o.width) / 2) * k;
+    const len = a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
+    if (!a || !(len > 0) || !Number.isFinite(t)) return raw;
+    const u = [(b![0] - a[0]) / len, (b![1] - a[1]) / len] as const;
+    const side = vnutrSide([a[0] + u[0] * t, a[1] + u[1] * t], [-u[1], u[0]], rooms);
+    return side ? { ...o, opens_to: side === 1 ? "right" : "left" } : raw;
+  }) };
+}
+
 /** План для бродилки: верхнее `name` — наш заголовок; имя и площадь каждой комнаты — из текущей версии (нет пакета или комнаты — как лежало). */
 export function planForWalk(planText: string, bundleJson: string | null, lang: TrialLang, title: string): string {
   let plan: Record<string, unknown>;
@@ -53,6 +84,8 @@ export function planForWalk(planText: string, bundleJson: string | null, lang: T
   }
   const now = roomsNow(bundleJson, lang);
   const k = UNIT_CM[String(plan.units ?? "m")];
+  // двери без стороны — ДО замены имён: правило читает имена комнат самого плана
+  if (DOOR_NO_SWING !== "po_pravilu" && k && Array.isArray(plan.levels)) plan = { ...plan, levels: plan.levels.map((lv: unknown) => dveriUrovnya(lv, k, DOOR_NO_SWING)) };
   if (now.size > 0 && Array.isArray(plan.levels)) {
     plan = { ...plan, levels: plan.levels.map((lv: unknown, i: number) => {
       const L = lv as { rooms?: unknown };

@@ -6,6 +6,7 @@
 
 import { TRIAL_OPENING_CM_MAX, TRIAL_OPENING_CM_MIN, TRIAL_OPENING_OPS_MAX, type TrialOwnerPanel } from "@/contracts/trial";
 import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
+import { vnutrSide, type SideRoom } from "@/lib/trial/door-side";
 
 export type Pt = [number, number];
 export type Wall = TrialOwnerPanel["walls"][number];
@@ -154,16 +155,18 @@ export function doorArc(g: Geo, o: { t: number; w: number; swing?: DoorSwing }, 
 /** Угол полотна к закрытому положению на 2D-плане (T-20261208-13) и порог двустворчатой: СТРОГО шире — два полотна
  *  (= `rules/trial-room.json:double_door_min_cm` и `index.html:TR_DOOR_MAX`, тест сверяет). */
 export const DOOR_LEAF_DEG: number = PLAN_EDITOR.door_leaf_deg;
-/** Дверь без стороны открывания (T-20261208-16, `rules/plan-editor.json:bez_otkryvaniya`): `proyom` — без полотна, `po_pravilu` — запасное правило `swingN`. */
-export type DoorNoSwing = "proyom" | "po_pravilu";
-export const DOOR_NO_SWING: DoorNoSwing = PLAN_EDITOR.bez_otkryvaniya === "po_pravilu" ? "po_pravilu" : "proyom";
+/** Дверь без стороны открывания (`rules/plan-editor.json:bez_otkryvaniya`): `vnutr` — полотно внутрь комнаты (`door-side.ts`, T-20261208-16/3),
+ *  `proyom` — без полотна, `po_pravilu` — запасное правило `swingN`. */
+export type DoorNoSwing = "vnutr" | "proyom" | "po_pravilu";
+export const DOOR_NO_SWING: DoorNoSwing = PLAN_EDITOR.bez_otkryvaniya === "po_pravilu" ? "po_pravilu" : PLAN_EDITOR.bez_otkryvaniya === "proyom" ? "proyom" : "vnutr";
 export const DOUBLE_DOOR_CM = 120;
 
 /** Вид распашной двери в 2D: отрезки полотна [петля, конец] под `deg` к закрытому положению в сторону открывания, без дуги. Длина — ширина проёма;
  *  у двустворчатой (`leaves: 2` или шире порога) — два полотна по половине ширины от обоих концов. Проём не меняется. */
-export function doorLeaves(g: Geo, o: { t: number; w: number; swing?: DoorSwing; leaves?: 2; orig?: unknown }, cen: Pt, deg = DOOR_LEAF_DEG, noSwing: DoorNoSwing = DOOR_NO_SWING): [Pt, Pt][] {
+export function doorLeaves(g: Geo, o: { t: number; w: number; swing?: DoorSwing; leaves?: 2; orig?: unknown }, cen: Pt, deg = DOOR_LEAF_DEG, noSwing: DoorNoSwing = DOOR_NO_SWING, rooms: SideRoom[] = []): [Pt, Pt][] {
   if (!o.swing && o.orig !== null && noSwing === "proyom") return [];   // стороны нет — просто проём; `orig: null` — дверь добавил человек
-  const { hinge, close, nn } = doorArc(g, o, cen);
+  const side = !o.swing && noSwing === "vnutr" ? vnutrSide(at(g, o.t), g.n, rooms) : null;   // комнат рядом нет — запасное `swingN`
+  const { hinge, close, nn } = doorArc(g, side ? { ...o, swing: { side } } : o, cen);
   const two = o.leaves === 2 || o.w > DOUBLE_DOOR_CM, len = two ? o.w / 2 : o.w;
   const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
   const leaf = (h: Pt, f: Pt): [Pt, Pt] => {

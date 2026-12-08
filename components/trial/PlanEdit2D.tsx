@@ -54,7 +54,7 @@ export function PlanSvg({ panel, gs, vb, ops, sel, mode, k, fontPx, size, onOp, 
     }
     const h = g.t / 2 + 4, jambs = `M${P(at(g, s0, -h))}L${P(at(g, s0, h))}M${P(at(g, s0 + o.w, -h))}L${P(at(g, s0 + o.w, h))}`;   // торцы проёма
     if (o.kind === "opening") return <>{gap}<path className={cls} strokeWidth={wd} fill="none" d={jambs} /></>;
-    const leaves = doorLeaves(g, o, cen);                // сторона и петля — из итога (с листа или по правилу), нет поля — запасное правило (старые задания)
+    const leaves = doorLeaves(g, o, cen, undefined, undefined, panel.rooms);                // сторона и петля — из итога (с листа или по правилу), нет поля — запасное правило (старые задания)
     return <>{gap}<path className={cls} strokeWidth={wd} fill="none" data-swing={o.swing ? `${o.swing.side}${o.swing.hinge ?? ""}` : undefined}
       data-leaves={leaves.length} d={leaves.length ? leaves.map(([a, e]) => `M${P(a)}L${P(e)}`).join("") : jambs} /></>;
   };
