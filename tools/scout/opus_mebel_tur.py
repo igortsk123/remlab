@@ -26,6 +26,7 @@ for p in (HERE, FLOORPLAN):
 
 from shapely.geometry import LineString, Point, Polygon  # noqa: E402
 from shapely.geometry.polygon import orient  # noqa: E402
+from shapely.ops import nearest_points  # noqa: E402
 
 import korobki as K  # noqa: E402
 
@@ -398,13 +399,39 @@ def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ct
     return data, stats
 
 
+def kamery_v_komnatu(data: dict, otstup: float) -> int:
+    """Подбор ракурсов /demo в комнате с уступом иногда ставит камеру в стену (кадр — одна стена): такую возвращаем внутрь на
+    `otstup` см от стен. Мебель не трогаем. → сколько камер вернули."""
+    n = 0
+    for v in data.get('variants') or []:
+        g = (data.get('rooms_geo') or {}).get(v.get('room_id')) or data['room']
+        poly = Polygon(g.get('poly') or [(0, 0), (g['w'], 0), (g['w'], g['d']), (0, g['d'])])
+        vnutri = poly.buffer(-otstup, join_style=2)
+        for c in v.get('cams') or []:
+            p = Point(c['x'], c['y'])
+            if not poly.contains(p) and not vnutri.is_empty:
+                q = nearest_points(vnutri, p)[0]
+                c['x'], c['y'] = round(q.x), round(q.y)
+                n += 1
+    return n
+
+
 def save(data: dict, out: str, cams: bool = True) -> str | None:
     import build_stamp as BS
 
     import trial_bundle as TB
     data['build'] = BS.stamp()
     TB.write_atomic(out, data)
-    return TB.add_cams(out, []) if cams else None
+    if not cams:
+        return None
+    note = TB.add_cams(out, [])
+    with open(out, encoding='utf-8') as f:
+        gotovo = json.load(f)
+    n = kamery_v_komnatu(gotovo, rules()['kamera_otstup_cm'])
+    if n:
+        TB.write_atomic(out, gotovo)
+        note += f' · камер возвращено из стены в комнату: {n}'
+    return note
 
 
 def main(argv: list) -> int:

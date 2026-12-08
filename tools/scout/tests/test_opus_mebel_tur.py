@@ -109,3 +109,13 @@ def test_mebel_tura_rovno_mebel_otveta(monkeypatch):
     items = {i['role']: i for i in data['variants'][0]['items']}
     assert items['диван']['sku']['msid'] == 'm1' and 'strategy' not in items['диван']
     assert items['ванна']['strategy'] == O.BOX and items['ванна']['sku']['msid'] is None
+
+
+def test_kamera_iz_steny_vozvraschaetsya_v_komnatu():
+    # комната с уступом: полоска x<97 есть только при y от 272 до 478, камера (23, 483) — в стене под уступом
+    poly = [[97, 0], [408, 0], [408, 597], [97, 597], [97, 478], [0, 478], [0, 272], [97, 272]]
+    data = {'room': {'poly': poly}, 'variants': [{'cams': [{'x': 23, 'y': 483}, {'x': 200, 'y': 300}]}]}
+    assert O.kamery_v_komnatu(data, 15) == 1
+    a, b = data['variants'][0]['cams']
+    assert (a['x'], a['y']) == (23, 463)
+    assert (b['x'], b['y']) == (200, 300)

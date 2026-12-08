@@ -9321,7 +9321,7 @@ function shotListHtml(s){
         // только у того, что нашлось в расстановке, а ваза лежит в отдельном списке.
         const own=items.find(i=>(skuOf(i)||{}).name===a.name)
           ||decorList().find(x=>(x.sku||{}).name===a.name);
-        const box=!!own&&own.strategy==='opus_box';   // тур по ответу нейросети: коробка — не товар (ни цены, ни замены)
+        const box=trIconsOn()&&!!own&&!(skuOf(own)||{}).msid;   // тур по ответу нейросети: предмет без модели (коробка, ковёр) — не товар
         if(TR_NOGOODS())return trRowHtml(a,k,own);   // проба старой сборки (без товаров): картинка — наша 3D-модель, без цены и магазина (T-20261109-35/2); с товарами — строка /demo
         return `<div class="row" style="cursor:default" data-k="${k}"${a.sid?` data-sid="${escHtml(a.sid)}"`:''}>`+
           // первые 10 строк — сразу, остальные — лениво; до загрузки — заглушка тона страницы (demo-21 п.5), загрузилась — белая плитка
