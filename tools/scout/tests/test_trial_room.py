@@ -951,3 +951,24 @@ def test_op_dist_takes_nearer_of_centre_and_edge_point():
     assert TR._op_dist(g, {'c': (150, 25), 'edge_q': (100, 25)}) == pytest.approx(0)
     assert TR._op_dist(g, {'c': (150, 25)}) == pytest.approx(50)                 # без точки на ребре — по центру, как было
     assert TR._op_dist(g, {'c': (90, 25), 'edge_q': (300, 25)}) == pytest.approx(0)
+
+
+def test_dver_bez_storony_priznak_a_rasstanovke_kak_bylo():
+    """T-20261208-16/2: нет стороны открывания в плане — проём несёт `bez_storony` (рисунку «просто проём»), зона открывания для
+    расстановки та же; есть сторона — признака нет."""
+    cfg = TR.rules()
+    cand_of = lambda o: {'openings': [{'o': o, 'wall': 'south', 'offset_cm': 100, 'width_cm': 90}], 'residues': []}
+    base = {'kind': 'door', 'exterior': False, 'w': 90.0, 'leaf': 90.0}
+    bez = TR.solver_openings(cand_of(dict(base, bez_storony=True)), cfg)[0]
+    est = TR.solver_openings(cand_of(dict(base)), cfg)[0]
+    assert bez.pop('bez_storony') is True and 'bez_storony' not in est
+    assert bez == est and bez['swing_cm'] == 90 and 'into' not in bez
+    from planner.models import Opening
+    assert Opening(**dict(est, bez_storony=True)) == Opening(**est)          # солвер признак не видит
+    ring = [(0.0, 0.0), (400.0, 0.0), (400.0, 300.0), (0.0, 300.0)]
+    fr = {'T': lambda p: (float(p[0]), float(p[1]))}
+    op = {'kind': 'door', 'c': (200.0, 0.0), 'widthCm': 90.0, 'w': 90.0, 'exterior': False, '_idx': 0, 'arc': True}
+    (a,), _ = TR.poly_openings(fr, ring, [dict(op)], cfg)
+    (b,), _ = TR.poly_openings(fr, ring, [dict(op, swing={'n': [0.0, 1.0]})], cfg)
+    assert a['kind'] == 'door' and a.pop('bez_storony') is True and 'bez_storony' not in b
+    assert a == b

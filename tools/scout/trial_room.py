@@ -756,7 +756,9 @@ def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, li
         elif kind == 'door':
             o.update(swing_cm=round(_leaf_cm(op, w, cfg)), hinge='left',
                      is_entrance=bool(op.get('exterior')) and w < cfg['patio_door_min_cm'])
-            into, hinge = _swing_of(op, fr['T'], (ux, uy), (-uy, ux))      # сторона открывания с плана (T-20261202-1); поля нет — как было
+            into, hinge = _swing_of(op, fr['T'], (ux, uy), (-uy, ux))      # сторона открывания с плана (T-20261202-1); поля нет — расстановке как было
+            if into is None:
+                o['bez_storony'] = True                                    # T-20261208-16/2: рисунку — проём без полотна; зона открывания та же
             if hinge:
                 o['hinge'] = hinge
             if into is False:
@@ -870,8 +872,11 @@ def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> 
         # листе (T-51/2): двустворчатая реальной ширины; без дуги или без факта выше уже стала проходом/порталом.
         # 3D узнаёт пару по дуге (`opening-ir.ts:isDoubleDoor`)
         o['leaf'] = _leaf_cm(op, w, cfg)
-        # сторона открывания с плана (T-20261202-1): в кадре ядра смещение растёт вдоль +x / +y стороны; поля `swing` нет — ничего не добавляем (как было)
+        # сторона открывания с плана (T-20261202-1): в кадре ядра смещение растёт вдоль +x / +y стороны; поля `swing` нет — расстановке как было,
+        # рисунку — признак `bez_storony` (T-20261208-16/2, владелец TG 4592: без стороны — проём без полотна)
         into, hinge = _swing_of(op, T, (1, 0) if o['axis'] == 'x' else (0, 1), nin)
+        if into is None:
+            o['bez_storony'] = True
         if into is False:
             o['into'] = False
         if hinge:
@@ -1144,7 +1149,8 @@ def solver_openings(cand: dict, cfg: dict, hinge: str = 'left') -> list:
             leaf = min(o['leaf'], x['width_cm']) if x.get('niche') else o['leaf']
             # петля с листа (`hinge_pin`, T-20261202-1) главнее варианта солвера; `into: False` — створка с плана уходит из комнаты (публичный ключ: переживает `TR_strip`, страница читает его
             # как есть — `lib/configurator/fromDemo.ts`; солвер лишний ключ `Opening` игнорирует)
-            out.append(dict(base, kind='door', swing_cm=round(leaf), hinge=o.get('hinge_pin') or hinge, is_entrance=ent, **({'into': False} if o.get('into') is False else {})))
+            out.append(dict(base, kind='door', swing_cm=round(leaf), hinge=o.get('hinge_pin') or hinge, is_entrance=ent, **({'into': False} if o.get('into') is False else {}),
+                            **({'bez_storony': True} if o.get('bez_storony') else {})))
     for r in cand['residues']:
         for wall, a, b in r['junctions']:
             if b - a < 5:
@@ -1235,7 +1241,8 @@ def annexes(cand: dict, ops: list, cfg: dict) -> list:
                     ops_out.append(dict(base, kind='opening', **({'open': True} if o.get('open') else {})))
                 else:
                     ent = bool(o['exterior']) and o['w'] < cfg['patio_door_min_cm']
-                    ops_out.append(dict(base, kind='door', swing_cm=round(min(o['leaf'], w)), hinge='left', is_entrance=ent))
+                    ops_out.append(dict(base, kind='door', swing_cm=round(min(o['leaf'], w)), hinge='left', is_entrance=ent,
+                                        **({'bez_storony': True} if o.get('bez_storony') else {})))
             out.append({'x': round(ax0 - x0, 1), 'y': round(ay0 - y0, 1), 'w': round(aw, 1), 'd': round(ad, 1),
                         'junction': wall, 'openings': ops_out})
     return out

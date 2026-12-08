@@ -2323,7 +2323,7 @@ function trialPlanSvg(v){
     parts.forEach(p=>g.appendChild(el('rect',{x:X(p.x),y:Y(p.y),width:p.w*S,height:p.d*S,fill:'#FAF8F3',stroke:'#3A3A3A','stroke-width':3})));
     parts.forEach(p=>p.openings.forEach(o=>{const W0=p.w,H0=p.d,f=o.offset_cm||0,l=o.width_cm||0,
       q=o.wall==='south'?{x1:f,y1:0,x2:f+l,y2:0}:o.wall==='north'?{x1:f,y1:H0,x2:f+l,y2:H0}:o.wall==='west'?{x1:0,y1:f,x2:0,y2:f+l}:{x1:W0,y1:f,x2:W0,y2:f+l};
-      const gap=o.kind==='opening';   // проход и стык — разрыв стены цветом пола
+      const gap=o.kind==='opening'||trNoLeaf(o);   // проход, стык и дверь без стороны — разрыв стены цветом пола
       g.appendChild(el('line',{x1:X(p.x+q.x1),y1:Y(p.y+q.y1),x2:X(p.x+q.x2),y2:Y(p.y+q.y2),stroke:gap?'#FAF8F3':o.kind==='door'?'#C8783C':'#5A9BD4','stroke-width':gap?5:7}));}));
     // экземпляр комплекта без своего товара — цвет товара базовой роли ЭТОГО варианта (`skuOf` смотрит открытый в окне, не этот)
     const own={}; its.forEach(it=>{const b=baseRole(it.role); if(it.sku&&it.sku.name&&!own[b])own[b]=it.sku;});
@@ -4168,8 +4168,8 @@ function drawDoorCtl(){
     `<button id="dInto">${o.into?'открывается внутрь':'открывается наружу'}</button>`+
     `<button id="camNext" title="переставить точки съёмки в следующие углы">поменять ракурс</button>`;
   document.getElementById('camNext').onclick=()=>{cycleCams();};
-  document.getElementById('dHinge').onclick=()=>{o.hinge=(o.hinge==='start')?'end':'start';draw();};
-  document.getElementById('dInto').onclick=()=>{o.into=!o.into;draw();};
+  document.getElementById('dHinge').onclick=()=>{o.hinge=(o.hinge==='start')?'end':'start';delete o.bez_storony;draw();};   // человек задал сторону
+  document.getElementById('dInto').onclick=()=>{o.into=!o.into;delete o.bez_storony;draw();};
 }
 
 // ——— вкладки и схема квартиры
@@ -6533,12 +6533,12 @@ function draw(){
   stage.appendChild(el('rect',{x:X(0),y:Y(0),width:R.w*S,height:R.d*S,fill:'#FAF8F3',stroke:'#3A3A3A','stroke-width':3}));
   (R.radiators||[]).forEach(r=>{const p=wallSeg(r.wall,r.offset_cm,r.width_cm);
     stage.appendChild(el('line',{x1:X(p.x1),y1:Y(p.y1),x2:X(p.x2),y2:Y(p.y2),stroke:'#C8622F','stroke-width':7,opacity:.5}));});
-  (R.openings||[]).forEach(o=>{const p=wallSeg(o.wall,o.offset_cm,o.width_cm);
+  (R.openings||[]).forEach(o=>{const p=wallSeg(o.wall,o.offset_cm,o.width_cm), EN=LANG==='en', no=trNoLeaf(o);
     stage.appendChild(el('line',{x1:X(p.x1),y1:Y(p.y1),x2:X(p.x2),y2:Y(p.y2),
-      stroke:o.kind==='door'?'#C8783C':'#5A9BD4','stroke-width':8}));
-    if(o.kind==='door')stage.appendChild(TRIAL()?el('path',{d:swingLeaf(o),fill:'none',stroke:'#C8783C','stroke-width':2,'data-leaf':'1'})
+      stroke:no?'#FAF8F3':o.kind==='door'?'#C8783C':'#5A9BD4','stroke-width':8,...(no?{'data-proyom':'1'}:{})}));
+    if(o.kind==='door'&&!no)stage.appendChild(TRIAL()?el('path',{d:swingLeaf(o),fill:'none',stroke:'#C8783C','stroke-width':2,'data-leaf':'1'})
       :el('path',{d:swing(o),fill:'none',stroke:'#E0B389','stroke-width':1.5}));
-    const m=wallMid(o);stage.appendChild(txt(m.x,m.y,o.kind==='door'?'дверь':'окно',11,o.kind==='door'?'#B4652B':'#3E7BB0'));});
+    const m=wallMid(o);stage.appendChild(txt(m.x,m.y,no?(EN?'opening':'проём'):o.kind==='door'?'дверь':'окно',11,o.kind==='door'?'#B4652B':'#3E7BB0'));});
   items.slice().sort((a,b)=>(a.role.startsWith('ковёр')?0:1)-(b.role.startsWith('ковёр')?0:1)).forEach(it=>stage.appendChild(shape(it)));
   drawDecor();                                         // вазы на столешнице — видно, но не двигается
   drawLabels();                                        // подписи предметов — слоем над всеми предметами, без наездов
@@ -7474,6 +7474,9 @@ function swing(o){
   return `M ${X(hx)} ${Y(hy)} L ${X(ex)} ${Y(ey)} A ${r*S} ${r*S} 0 0 ${cross>0?1:0} ${X(ax)} ${Y(ay)} Z`;
 }
 
+// ДВЕРЬ БЕЗ СТОРОНЫ (T-20261208-16/2): признак сборщика комнаты `bez_storony` (`trial_room.py`) — проём без полотна. Только рисунок:
+// зоны открывания (`doorBox`, `vwDoorPolys`) прежние; `plan-editor.json:bez_otkryvaniya` = po_pravilu — полотно по запасному правилу
+function trNoLeaf(o){ return o.kind==='door'&&!!o.bez_storony&&(window.__TOUR_EDITOR||{}).bez_otkryvaniya!=='po_pravilu'; }
 // ВИД ДВЕРИ НА /try (T-20261208-13): полотно под `door_leaf_deg` к закрытому положению, без дуги. Двустворчатая (`swing_cm` — не больше 0,6 ширины,
 // как `lib/viewer3d/opening-ir.ts:isDoubleDoor`) — два полотна по половине. Зона открывания для подсказок (`doorBox`) прежняя
 function swingLeaf(o){
