@@ -439,6 +439,23 @@ def prefer_hd(want: dict) -> dict:
     return want
 
 
+def photo_gate(want: dict) -> dict:
+    """Фильтр «вырежется ли товар чисто» (`photo_bg.cut_gate`, T-20261208-28). Выключатель — в настройках фильтра (`photo_bg.CUT_RULES`),
+    по умолчанию ВЫКЛ: тогда спрос тот же, фото не качаются и OpenCV не импортируется. Включён — «брак» выпадает из спроса (`wanted` → `not_required`; выключили —
+    следующий прогон вернёт), готовые меши и каталог не трогаются. Сбой фильтра не роняет шаг и не режет спрос."""
+    try:
+        import photo_bg as PB
+        kept, st = PB.cut_gate(want)
+        if not st['enabled']:
+            return want
+        print(f"[mesh_queue] фильтр фото: проверено {st['checked']}, брак (не берём) {st['rejected']}, "
+              f"сомнительных (берём) {st['doubt']}, не проверено из-за сбоя {st['errors']}", flush=True)
+        return kept
+    except Exception as e:  # noqa: BLE001
+        print(f'[mesh_queue] ПРЕДУПРЕЖДЕНИЕ: фильтр фото не отработал ({type(e).__name__}: {str(e)[:80]}) — спрос не меняется', flush=True)
+        return want
+
+
 def run() -> None:
     db(SCHEMA)
     # Приоритет 1 — то, что уже стоит в комплектах: их видно на витрине сегодня.
@@ -462,6 +479,7 @@ def run() -> None:
     # уходит в not_required ниже; готовый меш при этом не трогаем
     want = {k: v for k, v in want.items() if v.get('role')}
     want = prefer_hd(want)
+    want = photo_gate(want)
     passport_observe({sku: v['role'] for sku, v in want.items()})     # фаза 1 «тень»: гейт спроса в observe, только счётчик
     for sku, v in want.items():
         db(f"""insert into mesh_demand (sku, role, priority, image_url, dims, name)

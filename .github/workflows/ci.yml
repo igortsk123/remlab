@@ -353,6 +353,7 @@ jobs:
       - run: pip install -r requirements-ci-scout-render.txt
       - run: python tools/scout/scene_checks.py --selftest   # ворота артефактов сцены демо (demo-05 п.1)
       - run: python tools/scout/tests/test_chandelier.py   # люстра гостиной: размер по мешу, подвес укорачивается до нормы, следующая — только если не влез корпус (T-20261112-66)
+      - run: python tools/scout/tests/test_photo_cut.py   # фильтр фото «вырежется ли чисто» на 8 настоящих фото и выключатель в отборе под меши, по умолчанию ВЫКЛ (T-20261208-28); numpy/pillow/opencv — строкой выше
       - run: python tools/scout/tests/test_pattern_metric.py   # test_photo_project — в своём job с pygltflib (ниже); здесь его зависимостей нет (CI 22.11) · метрика узора pattern_grad_ncc и проба проекции фото на UV (T-20261119-04/1): самопроверки модулей, нужны numpy и opencv (поставлены строкой выше) — были в репо без строки CI
       - run: python tools/assets/scene_extras_golden.py --check   # авто-ТВ и декор: сервер = эталон живой сцены (demo-05 п.9)
       - run: python tools/assets/tests/test_demo_ids.py   # лёгкие копии /rt/: все комнаты витрины, лента по типу комнаты, ковёр по стратегии (T-20261106-77)

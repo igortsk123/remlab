@@ -28,6 +28,7 @@
   ~/venvs/scout/bin/python photo_bg.py --sku a:1,b:2    # разобрать конкретные товары
 """
 import io
+import json
 import os
 import subprocess
 import sys
@@ -125,6 +126,161 @@ def fetch(url: str, timeout: int = 40) -> Image.Image:
     req = urllib.request.Request(url, headers={'User-Agent': 'remlab-scout/1.0'})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return Image.open(io.BytesIO(r.read()))
+
+
+# --------------------------------------------------------------------- фильтр «вырежется ли товар чисто» (T-20261208-28)
+# Владелец TG 4785 (08.12): товары, которые чисто не вырезать, — в брак ДО мешей. Только OpenCV по фото фида: без нейросетей,
+# без вырезки и без денег. Пороги и выключатель — `rules/photo-cut-filter.json` (по умолчанию ВЫКЛ: очередь мешей не меняется).
+# `measure()` выше отвечает на другой вопрос («белая ли карточка», метка на глаза) и не меняется.
+# Чего фильтр НЕ видит: чужой предмет, стоящий вплотную к товару (книги на полках, телевизор внутри стенки), — контур у них общий.
+CUT_RULES = os.path.join(HERE, 'rules', 'photo-cut-filter.json')
+CLEAN, DOUBT, REJECT = 'чистое', 'сомнительное', 'брак'
+
+
+def cut_rules(path: str | None = None) -> dict:
+    """Пороги и выключатель фильтра. Нет файла или он битый — исключение: порогов не угадываем."""
+    with open(path or CUT_RULES, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def cut_features(img: Image.Image, rules: dict | None = None) -> dict:
+    """Числа по фото: светлый фон у краёв, отдельные крупные предметы, касание края, «занятость» кадра."""
+    import cv2  # лениво: очередь мешей и CI без OpenCV импортируют модуль и с выключенным фильтром
+    r = (rules or cut_rules())['measure']
+    im = img
+    if im.mode in ('RGBA', 'LA', 'P'):
+        im = Image.alpha_composite(Image.new('RGBA', im.size, (255, 255, 255, 255)), im.convert('RGBA'))
+    im = im.convert('RGB')
+    k = r['work_side'] / max(im.size)
+    im = im.resize((max(8, round(im.width * k)), max(8, round(im.height * k))), Image.LANCZOS)
+    a = np.asarray(im).copy()
+    h, w = a.shape[:2]
+
+    # фон по каждой стороне отдельно: у интерьерных кадров фидов сверху и снизу белые поля, а слева и справа — комната
+    light = (a.min(axis=2) >= r['light_min']) & (a.max(axis=2).astype(int) - a.min(axis=2) <= r['light_chroma'])
+    b = max(2, round(min(h, w) * r['band']))
+    sides = [light[:b], light[-b:], light[:, :b], light[:, -b:]]
+    side_share = [float(s.mean()) for s in sides]
+    ring = np.concatenate([a[:b][light[:b]], a[-b:][light[-b:]], a[:, :b][light[:, :b]], a[:, -b:][light[:, -b:]]])
+    bg = np.median(ring, axis=0) if len(ring) else np.array([255.0, 255.0, 255.0])
+
+    # передний план: отличается от цвета фона ЛИБО несёт резкую границу (белое на белом держится только на контуре)
+    diff = np.abs(a.astype(np.int16) - bg.astype(np.int16)).max(axis=2)
+    gray = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
+    edges = cv2.Canny(gray, r['canny_lo'], r['canny_hi'])
+    fg = ((diff > r['fg_diff']) | (edges > 0)).astype(np.uint8)
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r['close_px'], r['close_px']))
+    fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, ker, borderType=cv2.BORDER_REPLICATE)
+    cont, _ = cv2.findContours(fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    solid = np.zeros_like(fg)
+    cv2.drawContours(solid, cont, -1, 1, cv2.FILLED)
+
+    n, lab, st, _ = cv2.connectedComponentsWithStats(solid, 8)
+    comps = sorted(range(1, n), key=lambda i: -int(st[i, cv2.CC_STAT_AREA]))
+    extra, extra_ratio, touch = 0, 0.0, 0
+    if comps:
+        m = comps[0]
+        mx, my, mw, mh, ma = (int(v) for v in st[m])
+        for i in comps[1:]:
+            x, y, cw, ch, area = (int(v) for v in st[i])
+            inside = max(0, min(x + cw, mx + mw) - max(x, mx)) * max(0, min(y + ch, my + mh) - max(y, my)) / (cw * ch)
+            if inside >= r['inside_main']:
+                continue                                   # деталь самого товара внутри его рамки
+            ratio = area / ma
+            if ratio >= r['extra_min_ratio'] and area >= r['extra_min_frame'] * h * w:
+                extra += 1
+                extra_ratio = max(extra_ratio, ratio)
+        # касание края — только плотный цвет: мягкая тень под товаром бледная и доходит до краёв кадра у честных карточек
+        dense = (lab == m) & (diff > r['touch_diff'])
+        for edge in (dense[0], dense[-1], dense[:, 0], dense[:, -1]):
+            touch += bool(edge.mean() >= r['touch_share'])
+
+    return {'bg_light': round(float(np.mean(side_share)), 3),
+            'bg_worst': round(min(side_share), 3),
+            'extra': extra,
+            'extra_ratio': round(extra_ratio, 3),
+            'touch': touch,
+            'fg_share': round(float(solid.mean()), 3),
+            'edges': round(float((edges > 0).mean()), 4)}
+
+
+def cut_verdict(f: dict, rules: dict | None = None) -> tuple[str, str]:
+    """(«чистое» | «сомнительное» | «брак», причина словами) по числам `cut_features`. Чистая функция."""
+    t = (rules or cut_rules())['verdict']
+    bad, doubt = [], []
+    if f['bg_light'] < t['bg_light_reject']:
+        bad.append(f'фон не однотонный светлый (светлого по краям {f["bg_light"]:.0%}) — похоже на снимок в комнате')
+    elif f['bg_light'] < t['bg_light_clean']:
+        doubt.append(f'светлый фон не везде ({f["bg_light"]:.0%} краёв)')
+    if f['extra'] and f['extra_ratio'] >= t['extra_ratio_reject']:
+        bad.append(f'в кадре ещё крупный отдельный предмет ({f["extra_ratio"]:.0%} от главного, всего лишних: {f["extra"]})')
+    elif f['extra']:
+        doubt.append(f'есть мелкие отдельные предметы или детали: {f["extra"]}')
+    if f['touch'] >= t['touch_sides_reject']:
+        bad.append(f'предмет упирается в края кадра с {f["touch"]} сторон')
+    elif f['touch']:
+        doubt.append('предмет касается края кадра')
+    if bad:
+        return REJECT, '; '.join(bad)
+    if doubt:
+        return DOUBT, '; '.join(doubt)
+    return CLEAN, 'один предмет на ровном светлом фоне, края кадра свободны'
+
+
+def cut_check(img: Image.Image, rules: dict | None = None) -> tuple[str, str, dict]:
+    rules = rules or cut_rules()
+    f = cut_features(img, rules)
+    v, why = cut_verdict(f, rules)
+    return v, why, f
+
+
+def cut_gate(want: dict, rules: dict | None = None, fetcher=None) -> tuple[dict, dict]:
+    """Отбор под меши: убрать из спроса {sku: {role, image_url}} товары с вердиктом из `reject`. Возвращает (спрос, счётчики).
+
+    Выключен (`enabled: false`) — спрос тот же объект, без сети и без OpenCV. Фото не скачалось или не разобралось — товар
+    ОСТАЁТСЯ (сбой сети не приговор фото), счётчик `errors` это показывает. Из каталога и БД ничего не удаляется."""
+    rules = rules or cut_rules()
+    stat = {'enabled': bool(rules.get('enabled')), 'checked': 0, 'rejected': 0, 'doubt': 0, 'errors': 0}
+    if not stat['enabled'] or not want:
+        return want, stat
+    import asset_strategy as AS
+    fetcher = fetcher or fetch
+    cache_path = os.path.expanduser(rules['cache'])
+    try:
+        with open(cache_path, encoding='utf-8') as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    stamp = json.dumps([rules['measure'], rules['verdict']], sort_keys=True)
+    if cache.get('_rules') != stamp:
+        cache = {'_rules': stamp}
+    keep = {}
+    for sku, item in want.items():
+        url = item.get('image_url') or ''
+        if not url or not AS.has_mesh(item.get('role')):
+            keep[sku] = item
+            continue
+        verdict = cache.get(url)
+        if verdict is None:
+            try:
+                verdict = cut_check(fetcher('https:' + url if url.startswith('//') else url), rules)[0]
+                cache[url] = verdict
+            except Exception as e:  # noqa: BLE001
+                stat['errors'] += 1
+                print(f'  фильтр фото: {sku} не проверен ({type(e).__name__})')
+                keep[sku] = item
+                continue
+        stat['checked'] += 1
+        stat['doubt'] += verdict == DOUBT
+        if verdict in rules['reject']:
+            stat['rejected'] += 1
+        else:
+            keep[sku] = item
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    with open(cache_path + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(cache, f, ensure_ascii=False)
+    os.replace(cache_path + '.tmp', cache_path)
+    return keep, stat
 
 
 def rows_for(where: str, limit: int) -> list:
