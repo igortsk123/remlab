@@ -135,6 +135,7 @@ def fetch(url: str, timeout: int = 40) -> Image.Image:
 # Чего фильтр НЕ видит: чужой предмет, стоящий вплотную к товару (книги на полках, телевизор внутри стенки), — контур у них общий.
 CUT_RULES = os.path.join(HERE, 'rules', 'photo-cut-filter.json')
 CLEAN, DOUBT, REJECT = 'чистое', 'сомнительное', 'брак'
+CUT_VERSION = 2          # поменял признаки или вердикт в коде — подними: кэш вердиктов сбросится
 
 
 def cut_rules(path: str | None = None) -> dict:
@@ -208,6 +209,8 @@ def cut_verdict(f: dict, rules: dict | None = None) -> tuple[str, str]:
     """(«чистое» | «сомнительное» | «брак», причина словами) по числам `cut_features`. Чистая функция."""
     t = (rules or cut_rules())['verdict']
     bad, doubt = [], []
+    if f.get('fg_share') == 0:
+        doubt.append('предмет на фото не найден (пустой кадр или заглушка)')
     if f['bg_light'] < t['bg_light_reject']:
         bad.append(f'фон не однотонный светлый (светлого по краям {f["bg_light"]:.0%}) — похоже на снимок в комнате')
     elif f['bg_light'] < t['bg_light_clean']:
@@ -234,6 +237,17 @@ def cut_check(img: Image.Image, rules: dict | None = None) -> tuple[str, str, di
     return v, why, f
 
 
+def _cut_save(path: str, cache: dict) -> None:
+    """Кэш вердиктов на диск. Не записался — только предупреждение: отбор от этого не меняется."""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(cache, f, ensure_ascii=False)
+        os.replace(path + '.tmp', path)
+    except OSError as e:
+        print(f'  фильтр фото: кэш не записан ({type(e).__name__})')
+
+
 def cut_gate(want: dict, rules: dict | None = None, fetcher=None) -> tuple[dict, dict]:
     """Отбор под меши: убрать из спроса {sku: {role, image_url}} товары с вердиктом из `reject`. Возвращает (спрос, счётчики).
 
@@ -251,10 +265,10 @@ def cut_gate(want: dict, rules: dict | None = None, fetcher=None) -> tuple[dict,
             cache = json.load(f)
     except (OSError, ValueError):
         cache = {}
-    stamp = json.dumps([rules['measure'], rules['verdict']], sort_keys=True)
+    stamp = json.dumps([CUT_VERSION, rules['measure'], rules['verdict']], sort_keys=True)
     if cache.get('_rules') != stamp:
         cache = {'_rules': stamp}
-    keep = {}
+    keep, fresh = {}, 0
     for sku, item in want.items():
         url = item.get('image_url') or ''
         if not url or not AS.has_mesh(item.get('role')):
@@ -265,9 +279,13 @@ def cut_gate(want: dict, rules: dict | None = None, fetcher=None) -> tuple[dict,
             try:
                 verdict = cut_check(fetcher('https:' + url if url.startswith('//') else url), rules)[0]
                 cache[url] = verdict
+                fresh += 1
+                if fresh % rules['cache_every'] == 0:      # первый прогон — тысячи фото: прерванный не начинает с нуля
+                    _cut_save(cache_path, cache)
             except Exception as e:  # noqa: BLE001
                 stat['errors'] += 1
-                print(f'  фильтр фото: {sku} не проверен ({type(e).__name__})')
+                if stat['errors'] <= 5:                    # мёртвых ссылок бывают сотни — всего их видно в итоговой строке
+                    print(f'  фильтр фото: {sku} не проверен ({type(e).__name__})')
                 keep[sku] = item
                 continue
         stat['checked'] += 1
@@ -276,10 +294,7 @@ def cut_gate(want: dict, rules: dict | None = None, fetcher=None) -> tuple[dict,
             stat['rejected'] += 1
         else:
             keep[sku] = item
-    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-    with open(cache_path + '.tmp', 'w', encoding='utf-8') as f:
-        json.dump(cache, f, ensure_ascii=False)
-    os.replace(cache_path + '.tmp', cache_path)
+    _cut_save(cache_path, cache)
     return keep, stat
 
 

@@ -59,6 +59,9 @@ clear[clear[:, :, :3].min(axis=2) > 245] = 0                       # белое 
 clear = Image.fromarray(clear)
 check('прозрачный фон читается как белый', PB.cut_check(clear, RULES)[0] == PB.CLEAN)
 
+v, why, _ = PB.cut_check(Image.new('RGB', (800, 800), 'white'), RULES)
+check('пустой белый кадр — не «чистое»', v == PB.DOUBT and 'не найден' in why, f'{v}: {why}')
+
 # вердикт — чистая функция над числами: «сомнительное» между чистым и браком
 F = {'bg_light': 1.0, 'extra': 0, 'extra_ratio': 0.0, 'touch': 0}
 check('касание одной стороны — сомнительное', PB.cut_verdict(dict(F, touch=1), RULES)[0] == PB.DOUBT)
@@ -105,6 +108,30 @@ on2['verdict']['extra_ratio_reject'] = 9.0
 calls.clear()
 got3, _ = PB.cut_gate(WANT, on2, fetcher=fake_fetch)
 check('сменили порог — кэш не используется, вердикт новый', '1:brak' in got3 and len(calls) == 3, (sorted(got3), calls))
+
+
+
+def cut_off(url):
+    if 'brak-televizor' in url:
+        raise KeyboardInterrupt                                      # прогон прервали на втором фото
+    return fake_fetch(url)
+
+
+on3 = copy.deepcopy(on)
+on3['cache'] = os.path.join(tempfile.mkdtemp(), 'sub', 'cache.json')
+on3['cache_every'] = 1
+try:
+    PB.cut_gate(WANT, on3, fetcher=cut_off)
+except KeyboardInterrupt:
+    pass
+calls.clear()
+PB.cut_gate(WANT, on3, fetcher=fake_fetch)
+check('прерванный прогон не теряет уже проверенное', 'https://cdn/chistoe-divan' not in calls and len(calls) == 2, calls)
+
+on4 = copy.deepcopy(on)
+on4['cache'] = os.path.join(FIX, 'chistoe-divan.jpg', 'cache.json')   # «папка» — это файл: записать некуда
+got4, st4 = PB.cut_gate(WANT, on4, fetcher=fake_fetch)
+check('кэш не записался — отбор всё равно работает', '1:brak' not in got4 and st4['rejected'] == 1, (sorted(got4), st4))
 
 print(f'ИТОГ: провалов {len(fails)}')
 sys.exit(1 if fails else 0)

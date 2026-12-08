@@ -6,6 +6,7 @@
  "_reject": "какие вердикты не пускать в меши; «сомнительное» проходит (его только считаем)",
  "reject": ["брак"],
  "cache": "~/.cache/remlab/photo-cut-filter.json",
+  "cache_every": 200,
  "measure": {
   "work_side": 640,
   "band": 0.03,
