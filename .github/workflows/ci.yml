@@ -730,6 +730,7 @@ jobs:
       - run: pip install pyyaml && python tools/ops/prepush_check.py --selftest   # перед пушем — проверки CI по изменённым файлам: карта из ci.yml (цикл, &&, pip срезан), «тест читает файл», потолок времени; правка refresh_daily.sh / rules/demo-realistic.json запускает demo-realistic (T-20261107-41)
       - run: pip install pyyaml && python tools/ops/tests/test_prompt_swap.py   # экспресс-замена промптов /try (T-20261208-12): входной файл, коммит поверх живого снимка, на одних промптах prepush гоняет только test_prompty.py
       - run: pip install pyyaml && python tools/scout/tests/test_prepush_switch_guard.py   # новый или изменённый .json правил → prepush запускает rule_switch_guard --check (T-20261208-02)
+      - run: pip install pyyaml && python tools/scout/tests/test_prepush_data_readers.py   # правка данных (.json) → самопроверки тех, кто берёт их через модуль-читатель: asset-strategies.json → паспорта типов (T-20261208-35)
       - run: python tools/scout/tests_bank_isolation.py   # новый банк рядом: копия не пишет sets3.json и общие файлы, ворота сборщика fail-closed (план conv-13)
       - run: diff -q tools/scout/asset_strategy.py tools/scout/salad/asset_strategy.py
       - run: diff -q tools/scout/rules/asset-strategies.json tools/scout/salad/asset-strategies.json
