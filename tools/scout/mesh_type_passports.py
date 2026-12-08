@@ -342,10 +342,11 @@ def _selftest() -> int:
 
     reg = load(force=True)
     ok('реестр проходит схему', validate(reg) == [])
-    ok('30 типов', len(reg['types']) == 30)
+    # 38 = 30 типов мебели и декора + 8 типов сантехники без 3D (route none, T-20261208-33)
+    ok('38 типов', len(reg['types']) == 38)
     prov = [n for n, p in reg['types'].items() if p['provisional']]
-    ok('сторожа только у кровати и подушки, остальные 28 — provisional',
-       sorted(set(reg['types']) - set(prov)) == ['кровать', 'подушка'] and len(prov) == 28)
+    ok('сторожа только у кровати и подушки, остальные 36 — provisional',
+       sorted(set(reg['types']) - set(prov)) == ['кровать', 'подушка'] and len(prov) == 36)
     ok('все паспорта в режиме observe', all(p['mode'] == 'observe' for p in reg['types'].values()))
     # маршрут — по AS.strategy(тип), не по ключам roles (кровать и тумба прикроватная идут через _default)
     miss = [n for n, p in reg['types'].items() if p['route'] != AS.strategy(n)]
@@ -432,12 +433,13 @@ def _selftest() -> int:
         PATH, _REG = saved_path, saved_reg
         reset_stats()
     # ---- политика покраски невидимых сторон (type-rules-code-01 § А)
-    ok('у КАЖДОГО из 30 типов paint.hidden_pattern/mode/hidden_exclusions/openings заданы явно',
+    ok('у КАЖДОГО из 38 типов paint.hidden_pattern/mode/hidden_exclusions/openings заданы явно',
        all(p['paint'].get('hidden_pattern') in HIDDEN_PATTERNS and p['paint'].get('mode') in PAINT_MODES and isinstance(p['paint'].get('hidden_exclusions'), list) and isinstance(p['paint'].get('openings'), list) for p in reg['types'].values()))
     want = {'continue': ['ваза', 'кашпо', 'торшер', 'лампа', 'люстра', 'бра', 'подушка', 'стол обеденный', 'столик'], 'body': ['комод', 'шкаф', 'тумба прикроватная', 'тв-тумба', 'стеллаж', 'витрина', 'стенка', 'полка'],
-            'same_fabric': ['диван', 'кресло', 'пуф', 'кровать'], 'plain': ['стул'], 'not_applicable': ['картина', 'ковёр', 'зеркало', 'часы', 'растение', 'статуэтка', 'шторы', 'плед']}
+            'same_fabric': ['диван', 'кресло', 'пуф', 'кровать'], 'plain': ['стул'], 'not_applicable': ['картина', 'ковёр', 'зеркало', 'часы', 'растение', 'статуэтка', 'шторы', 'плед',
+                                                                                   'унитаз', 'ванна', 'раковина', 'душевая кабина', 'тумба под раковину', 'пенал', 'зеркало в ванную', 'полотенцесушитель']}
     wrong = [(n, v, paint_policy(n, reg)['hidden_pattern']) for v, ns in want.items() for n in ns if paint_policy(n, reg)['hidden_pattern'] != v]
-    ok('политика по типам совпадает с планом (' + str(sum(len(v) for v in want.values())) + ' типов)' + (f' — расхождения: {wrong}' if wrong else ''), not wrong and sum(len(v) for v in want.values()) == 30)
+    ok('политика по типам совпадает с планом (' + str(sum(len(v) for v in want.values())) + ' типов)' + (f' — расхождения: {wrong}' if wrong else ''), not wrong and sum(len(v) for v in want.values()) == 38)
     al = [(a, n) for n, p in reg['types'].items() for a in p.get('aliases') or () if paint_policy(a, reg)['type'] != n]
     ok('каждый алиас даёт политику своего типа' + (f' — {al}' if al else ''), not al)
     pol = paint_policy('кресло', reg)

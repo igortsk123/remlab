@@ -772,6 +772,150 @@
     "openings": [],
     "mode": "observe"
    }
+  },
+  "унитаз": {
+   "aliases": [],
+   "family": "смешанное",
+   "provisional": true,
+   "mode": "observe",
+   "route": "none",
+   "needs_3d": false,
+   "cutout": {
+    "chain_flags": [],
+    "guards": []
+   },
+   "paint": {
+    "hidden_pattern": "not_applicable",
+    "hidden_exclusions": [],
+    "openings": [],
+    "mode": "observe"
+   }
+  },
+  "ванна": {
+   "aliases": [],
+   "family": "смешанное",
+   "provisional": true,
+   "mode": "observe",
+   "route": "none",
+   "needs_3d": false,
+   "cutout": {
+    "chain_flags": [],
+    "guards": []
+   },
+   "paint": {
+    "hidden_pattern": "not_applicable",
+    "hidden_exclusions": [],
+    "openings": [],
+    "mode": "observe"
+   }
+  },
+  "раковина": {
+   "aliases": [],
+   "family": "смешанное",
+   "provisional": true,
+   "mode": "observe",
+   "route": "none",
+   "needs_3d": false,
+   "cutout": {
+    "chain_flags": [],
+    "guards": []
+   },
+   "paint": {
+    "hidden_pattern": "not_applicable",
+    "hidden_exclusions": [],
+    "openings": [],
+    "mode": "observe"
+   }
+  },
+  "душевая кабина": {
+   "aliases": [],
+   "family": "смешанное",
+   "provisional": true,
+   "mode": "observe",
+   "route": "none",
+   "needs_3d": false,
+   "cutout": {
+    "chain_flags": [],
+    "guards": []
+   },
+   "paint": {
+    "hidden_pattern": "not_applicable",
+    "hidden_exclusions": [],
+    "openings": [],
+    "mode": "observe"
+   }
+  },
+  "тумба под раковину": {
+   "aliases": [],
+   "family": "корпусное",
+   "provisional": true,
+   "mode": "observe",
+   "route": "none",
+   "needs_3d": false,
+   "cutout": {
+    "chain_flags": [],
+    "guards": []
+   },
+   "paint": {
+    "hidden_pattern": "not_applicable",
+    "hidden_exclusions": [],
+    "openings": [],
+    "mode": "observe"
+   }
+  },
+  "пенал": {
+   "aliases": [],
+   "family": "корпусное",
+   "provisional": true,
+   "mode": "observe",
+   "route": "none",
+   "needs_3d": false,
+   "cutout": {
+    "chain_flags": [],
+    "guards": []
+   },
+   "paint": {
+    "hidden_pattern": "not_applicable",
+    "hidden_exclusions": [],
+    "openings": [],
+    "mode": "observe"
+   }
+  },
+  "зеркало в ванную": {
+   "aliases": [],
+   "family": "настенное",
+   "provisional": true,
+   "mode": "observe",
+   "route": "none",
+   "needs_3d": false,
+   "cutout": {
+    "chain_flags": [],
+    "guards": []
+   },
+   "paint": {
+    "hidden_pattern": "not_applicable",
+    "hidden_exclusions": [],
+    "openings": [],
+    "mode": "observe"
+   }
+  },
+  "полотенцесушитель": {
+   "aliases": [],
+   "family": "настенное",
+   "provisional": true,
+   "mode": "observe",
+   "route": "none",
+   "needs_3d": false,
+   "cutout": {
+    "chain_flags": [],
+    "guards": []
+   },
+   "paint": {
+    "hidden_pattern": "not_applicable",
+    "hidden_exclusions": [],
+    "openings": [],
+    "mode": "observe"
+   }
   }
  }
 }
