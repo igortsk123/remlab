@@ -22,6 +22,8 @@
 изменён или упоминает изменённый файл (те же признаки (б)), — в ЛЮБОМ job; запускается суженная `python -m pytest <только эти файлы> <опции шага>`. Нет pytest в python проверки —
 СТОП: «FAIL НЕ ЗАПУЩЕНА … нет pytest», счётчик в итоге, код 1 (проверка, которая не запустилась, не молчит и не равна «0 находок»; поставь pytest в venv). pytest без целей (весь репо) — CI.
 Новый или изменённый .json правил (пути — `rules_files` сторожа выключателей) — всегда `rule_switch_guard.py --check` (T-20261208-02).
+Изменённый .json — ещё и правка модулей (.py, .mjs), чей КОД его читает (T-20261208-35): берутся проверки, что запускают или импортируют такой модуль-читатель, хотя сами
+файл не называют. Комментарии и docstring связью не считаются; глубина — один шаг от читателя (вся цепочка импортов — сотни скриптов), дальше — CI.
 Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI.
 ВСЕГДА и первыми — команды `ALWAYS` (реестр конвейера `tools/ops/conveyor_check.py` и линт особых случаев `conveyor_ids.py`,
 T-20261112-121; страж заморозки `tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py`, T-try-etazhi-0 28.11 — в CI GitHub он без списков
@@ -40,6 +42,7 @@ Fable 28.11): при любой правке, в порядке `ALWAYS`;
   • память «зелёное»: проверка пропускается («ok  память»), если с её последнего зелёного прогона не изменились команда, env job, python, origin/main и
     содержимое её файлов и изменённых файлов, из-за которых она выбрана (отпечаток sha256). Упавшие и не успевшие не запоминаются; ALWAYS не пропускаются никогда.
 Код выхода: 1 — какая-то проверка упала (пуш остановить); 0 — все прошли или не успели в потолок (это не стоп, их проверит CI)."""
+import ast
 import concurrent.futures
 import hashlib
 import io
@@ -81,6 +84,7 @@ SBOI_TRIGGER = 'tools/floorplan/'
 # сторож выключателей (T-20261208-02): новый или изменённый .json правил — всегда запускаем его, хотя файл никто не «упоминает» (08.12 дважды: зелёный prepush у рабочего,
 # красный сторож только при вливании). Какие файлы считать правилами, решает сам сторож (`rules_files`) — своего списка путей здесь нет
 SWITCH_GUARD = 'tools/ops/rule_switch_guard.py'
+SELF = 'tools/ops/prepush_check.py'
 # промпты /try — данные (T-20261208-12, владелец TG 4538 «зачем общие тесты, если ты просто файлы подменяешь»): если изменены ТОЛЬКО они, вместо всего floorplan
 # идут ALWAYS и быстрый тест промптов. Любой другой файл рядом — обычный отбор. Это строка карты «путь → проверки», крюк не обходится
 PROMPTY_FAJLY = re.compile(r'^tools/floorplan/prompty/(AKTIVNYE\.json|(opus|gemini)/[^/]+\.md)$')
@@ -225,6 +229,34 @@ def mentions(src_path: str, src: str, f: str, unique_base: bool) -> bool:
     return False
 
 
+def code_only(path: str, text: str) -> str:
+    """Исходник без комментариев (для .py — и без docstring): «читает данные» решает код, а не упоминание в пояснении."""
+    if path.endswith('.py'):
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return text
+        for n in ast.walk(tree):
+            if isinstance(getattr(n, 'body', None), list):
+                n.body = [x for x in n.body if not (isinstance(x, ast.Expr) and isinstance(x.value, ast.Constant) and isinstance(x.value.value, str))]
+        return ast.unparse(tree)
+    return re.sub(r'/\*.*?\*/|(^|\s)//[^\n]*', ' ', text, flags=re.S)
+
+
+def data_readers(f: str, files: list, src, unique_base: bool) -> list:
+    """Модули репозитория (.py, .mjs), чей КОД читает файл данных `f` (те же признаки, что `mentions`). Этот скрипт — не читатель: имена файлов
+    в нём — примеры самопроверки, а берут его многие тесты."""
+    base = os.path.basename(f)
+    code = [m for m in files if m.endswith(('.py', '.mjs')) and m != SELF]
+    out = [m for m in code if base in src(m) and mentions(m, code_only(m, src(m)), f, unique_base)]
+    # подпапка правил читается папкой, имя файла собирают на ходу (`PROFILES = os.path.join(HERE, 'rules', 'profiles')` — room_profile): читатель — кто называет папку
+    rules, sub = os.path.split(os.path.dirname(f))
+    if os.path.basename(rules) == 'rules' and sub:
+        folder = re.compile(r'rules/' + re.escape(sub) + r'(?![\w-])|[\'"]rules[\'"]\s*,\s*[\'"]' + re.escape(sub) + r'[\'"]')
+        out += [m for m in code if m not in out and sub in src(m) and folder.search(code_only(m, src(m)))]
+    return out
+
+
 def rule_files_changed(changed: list, root: str) -> list:
     """Изменённые .json, которые сторож выключателей считает файлами правил в копии `root`. Функция берётся из сторожа РЯДОМ с этим скриптом: pre-push хук —
     ссылка на основную копию, а проверяет ветку, где сторож может быть старым."""
@@ -284,6 +316,22 @@ def select(units: list, changed: list, root: str) -> list:
     def ctx_hit(t):
         return [f for f, d in ctx.items() if d == '' or t == d or t.startswith(d + '/')]
 
+    # T-20261208-35: json читает модуль-загрузчик, а самопроверка — другой скрипт, который берёт загрузчик: сама она файл не называет (08.12: роли в
+    # asset-strategies.json → mesh_type_passports --selftest через asset_strategy.py, CI main красный ~1 ч). Правка данных = ещё и правка модулей, которые их читают.
+    readers = {}      # модуль-читатель → изменённые .json, которые он читает
+    for f in changed:
+        if f.endswith('.json'):
+            for m in data_readers(f, files, src, unique(f)):
+                readers.setdefault(m, []).append(f)
+    code = {}         # исходник проверки без комментариев: «берёт загрузчик» тоже решает код
+
+    def via_readers(p):
+        if not readers:
+            return []
+        if p not in code:
+            code[p] = code_only(p, src(p))
+        return [f for m, data in readers.items() if p == m or mentions(p, code[p], m, unique(m)) for f in data]
+
     always, direct, indirect = [], [], []
     for u in units:
         if u['slow']:
@@ -296,7 +344,7 @@ def select(units: list, changed: list, root: str) -> list:
                 if t in taken or t in why:
                     continue
                 w = [f for f in changed if f != t and mentions(t, src(t), f, unique(f))]
-                w = sorted(set(w) | set(ctx_hit(t)))
+                w = sorted(set(w) | set(ctx_hit(t)) | set(via_readers(t)))
                 if w:
                     why[t] = w
             if not why:
@@ -316,6 +364,7 @@ def select(units: list, changed: list, root: str) -> list:
             continue
         why = [f for f in changed for p in u['paths']
                if p != f and mentions(p, src(p), f, cnt.get(os.path.basename(f), 0) == 1)]
+        why += [f for p in u['paths'] for f in via_readers(p)]
         if why:
             indirect.append(dict(u, why=sorted(set(why))))
     always.sort(key=lambda u: ALWAYS.index(u['cmd']))     # порядок ALWAYS, не ci.yml (страж заморозки в ci.yml выше реестра конвейера)
@@ -641,7 +690,8 @@ HELP = """prepush_check.py — проверка ПЕРЕД ПУШЕМ: быст�
 ЧТО ДЕЛАЕТ. Берёт список изменённых файлов, находит в .github/workflows/ci.yml команды, которые их запускают или читают (карта «путь → команда» строится из
 ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py, conveyor_ids.py и страж заморозки test_no_frozen_sheets_in_repo.py. pytest-шаги сужаются до тестов, которые изменены или упоминают
 изменённый файл; правка conftest.py / __init__.py тянет ВСЕ тесты их каталога и подкаталогов из pytest-шагов CI. Новый или изменённый .json правил
-(какие — решает сторож выключателей) запускает rule_switch_guard.py --check. pnpm, docker, playwright, pip и pytest без целей
+(какие — решает сторож выключателей) запускает rule_switch_guard.py --check. Изменённый .json тянет и проверки тех, кто берёт его
+через модуль-читатель (.py, .mjs). pnpm, docker, playwright, pip и pytest без целей
 (весь репо) — не локально: их проверяет CI. Команды идут без живой базы (docker подменён, как в CI).
 
 ЗАПУСК.
