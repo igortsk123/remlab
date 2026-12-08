@@ -45,6 +45,7 @@ PRAVILA_MASKI = (
     'tools/scout/rules/okno-lodzhiya.json',
     'tools/scout/rules/rule-registry.json',
     'tools/scout/rules/etazhi-spalni.json',
+    'tools/scout/rules/try-korobki.json',                        # мебель из ответа коробками на плане (korobki.py)
     'tools/floorplan/etazhi/steny/steny_ten_config.json',        # меры теней стен (steny_core)
     'tools/floorplan/etazhi/steny/work/overlay_status_config.json',   # пороги статуса «легло/частично» — мера сайта
     'tools/floorplan/etazhi/steny/work/ink_kraj.json',           # край чернил — мера сайта

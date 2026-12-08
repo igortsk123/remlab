@@ -2786,6 +2786,18 @@ def proemy_v_result(res: dict, col: dict, rep: dict | None) -> int:
         return 0
 
 
+def korobki_v_result(res: dict, col: dict) -> int:
+    """`furniture` плана → `result.panels[].furniture` (`korobki.py`, T-20261208-29). Выключено или сбой — итог без поля."""
+    try:
+        if str(HERE) not in sys.path:
+            sys.path.append(str(HERE))
+        import korobki
+        return korobki.dobavit_v_result(res, col['plan'], log=log)
+    except Exception as e:  # noqa: BLE001 — итог не роняем
+        log('коробки мебели: сбой %s: %s — план без них' % (type(e).__name__, e))
+        return 0
+
+
 def proemy_flagi(rep: dict | None) -> list:
     """Флаги итога по отчёту `proemy_po_listu`: `arka_vmesto_dveri_kodom` — код превратил дверь без значка в проход; `balkon_propal` — подпись балкона есть, балкона на плане нет."""
     if not rep:
@@ -3765,6 +3777,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         _atomic(Path(ctx.wd) / 'ruki.json', json.dumps(ruki['zh'], ensure_ascii=False, indent=1) + '\n')
         res = ruki_v_result(res, ruki)
     privyazka_ne_tochka(ctx, col, res, ruki['fit'] if ruki and (ruki['do'] or ruki['zh'].get('fit_baza')) else col['fit'], ruki)   # тот же fit, что у переходника; план-точка на листе (T-20261207-02): другая привязка с замером по ней — до превью листа, имён комнат и второго прохода
+    korobki_v_result(res, col)                                  # мебель из ответа нейросети коробками на плане 2D (serye-korobki-01; выключатель try-korobki.json, выкл — ничего)
     proemy_v_result(res, col, pl)                               # сторона открывания дверей плана → `openings[].swing` итога (тур ставит створку и петли как на листе / по правилу)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
     if sc.get('areaM2'):
