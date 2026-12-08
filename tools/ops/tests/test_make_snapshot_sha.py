@@ -11,6 +11,7 @@
   8. то же для overlay_status.py и overlay_status_config.json; строка этого файла в списке базы — ОТКАЗ (T-20261204-47).
 Запуск: `python -m pytest tools/ops/tests/test_make_snapshot_sha.py -q -p no:cacheprovider`. Нужны только git и стандартная библиотека (реальные базы 2234/2105 не нужны — в CI их нет)."""
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -329,7 +330,9 @@ def test_overlay_status_pravka_only_path_line():
 
 
 # (путь в репо, путь в снимке) — промпт и раннер чтения /try
-CHTENIE = [("tools/floorplan/etazhi/PROMPT.md", "planwalk-src/repo/docs/PROMPT.md"), ("tools/floorplan/etazhi/run_sb100.agent.py", "run_sb100.agent.py")]
+# файл промпта — активная версия каталога (T-20261208-12): путь берём из AKTIVNYE.json, конкретную версию не зашиваем
+PROMPT_OPUS = "tools/floorplan/prompty/opus/%s.md" % json.loads((REPO / "tools/floorplan/prompty/AKTIVNYE.json").read_text(encoding="utf-8"))["opus"]["versiya"]
+CHTENIE = [(PROMPT_OPUS, "planwalk-src/repo/docs/PROMPT.md"), ("tools/floorplan/etazhi/run_sb100.agent.py", "run_sb100.agent.py")]
 
 
 def test_prompt_i_ranner_from_repo(two_runs):
@@ -353,7 +356,7 @@ def test_prompt_i_ranner_one_source(world, tmp_path):
     paths = [r[0] for r in B.load_list(str(REAL_LIST))]
     vneshnie = [d for _, d in PR.externals(str(tmp_path))]
     for rp, d in CHTENIE:
-        assert (rp, d) in B.REPO_MAP, d
+        assert (B.PROMPT_AKTIVNYJ if rp == PROMPT_OPUS else rp, d) in B.REPO_MAP, d
         assert d not in paths and d not in vneshnie, d
     old = world.ext / "run_sb100.agent.py"
     old.write_text("# старая внешняя копия раннера\n", encoding="utf-8")

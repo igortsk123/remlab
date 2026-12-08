@@ -1,4 +1,5 @@
-"""T-20261207-32 / T-20261208-09: промпты владельца v4 (Opus) и v3-2 (Gemini) — слово в слово, типы обоих известны коду; Opus получает ответ Gemini припиской."""
+"""T-20261207-32 / T-20261208-12: типы заданий v4 (Opus) и v3-2 (Gemini) известны коду; Opus получает ответ Gemini припиской. Здесь — замороженные версии каталога;
+активный промпт проверяет test_prompty.py."""
 import ast
 import hashlib
 import json
@@ -13,26 +14,22 @@ sys.path.insert(0, str(FP))
 import reader_labels6_try as L6  # noqa: E402
 import try_etazhi as te  # noqa: E402
 
-OPUS = (FP / 'etazhi' / 'PROMPT.md').read_bytes()
-GEMINI = L6.zadanie()
+OPUS = (FP / 'prompty' / 'opus' / 'v4.md').read_bytes()
+GEMINI = L6.zadanie('labels9-v3-2-try')
 TIPY = json.loads((FP / 'rules' / 'tipy_pomeshchenij.json').read_text(encoding='utf-8'))['tipy']
 PRIPISKA = (FP / 'etazhi' / 'PRIPISKA-gemini.md').read_bytes()
 
 
-def test_teksty_vladelca_slovo_v_slovo():
-    """Менять — только с согласия владельца (TG 4408): другой текст = другой sha256 = красный тест."""
-    assert hashlib.sha256(OPUS).hexdigest() == '45f2ef700295fc40eb4dd8f058f1fae7230a79b579d0756f937d025a1d6fbc11'
-    assert L6.VERSIYA == 'labels9-v3-2-try'
-    assert hashlib.sha256(GEMINI.encode('utf-8')).hexdigest() == 'fd04cfe591d5f7fb8dc7a26f9c8edca9a3f994945d6815a92059f8bc23929d95'
+def test_pripiska_vladelca_i_prezhnie_versii():
+    """Приписка — слово в слово (TG 4408); прежние версии заданий не удалены."""
     assert hashlib.md5(PRIPISKA).hexdigest() == 'eb852c4826ba5ab2d463687adabd4d5c'
-    assert {'labels8c-try', 'labels9-v3-try', 'labels9-v3-1-try'} <= set(L6.ZADANIYA)   # прежние версии не удалены
-    assert hashlib.sha256(L6.zadanie('labels9-v3-1-try').encode('utf-8')).hexdigest() == '20604ac1135e6ac1143e59959dd2602c2db8b7b6b7e375f86ccaf7d4693eda33'   # откат цел
+    assert {'labels8c-try', 'labels9-v3-try', 'labels9-v3-1-try', 'labels9-v3-2-try'} <= set(L6.ZADANIYA)
     assert L6.zadanie('labels9-v3-try') != GEMINI
 
 
 def test_tri_pravki_v3_1():
     for s in ('номер — в `name`, площадь — в `area_text` и `area_m2`', 'соответствующие внутренние грани стен', '— отдельное помещение'):
-        assert s in GEMINI and s not in L6.zadanie('labels9-v3-try'), s
+        assert s in L6.zadanie('labels9-v3-1-try') and s not in L6.zadanie('labels9-v3-try'), s
 
 
 def test_odin_spisok_tipov_v_oboih_zadaniyah():

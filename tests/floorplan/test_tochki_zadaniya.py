@@ -18,7 +18,7 @@ FP = REPO / 'tools' / 'floorplan'
 sys.path.insert(0, str(FP))
 import uvelich as U  # noqa: E402
 
-PROMPT = (FP / 'etazhi' / 'PROMPT.md').read_text(encoding='utf-8')
+PROMPT = (FP / 'prompty' / 'opus' / 'v4.md').read_text(encoding='utf-8')               # замороженная версия; обязательное для кода у активной — test_prompty.py
 PROMPT_DO_V3 = (FP / 'etazhi' / 'PROMPT-do-v3.md').read_text(encoding='utf-8')          # основа второго прохода (T-20261207-32)
 RUNNER_SRC = (FP / 'etazhi' / 'run_sb100.agent.py').read_text(encoding='utf-8')
 PM = U.rules()['predel_modeli']

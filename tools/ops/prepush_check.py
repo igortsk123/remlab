@@ -81,6 +81,10 @@ SBOI_TRIGGER = 'tools/floorplan/'
 # сторож выключателей (T-20261208-02): новый или изменённый .json правил — всегда запускаем его, хотя файл никто не «упоминает» (08.12 дважды: зелёный prepush у рабочего,
 # красный сторож только при вливании). Какие файлы считать правилами, решает сам сторож (`rules_files`) — своего списка путей здесь нет
 SWITCH_GUARD = 'tools/ops/rule_switch_guard.py'
+# промпты /try — данные (T-20261208-12, владелец TG 4538 «зачем общие тесты, если ты просто файлы подменяешь»): если изменены ТОЛЬКО они, вместо всего floorplan
+# идут ALWAYS и быстрый тест промптов. Любой другой файл рядом — обычный отбор. Это строка карты «путь → проверки», крюк не обходится
+PROMPTY_FAJLY = re.compile(r'^tools/floorplan/prompty/(AKTIVNYE\.json|(opus|gemini)/[^/]+\.md)$')
+PROMPTY_TEST = 'tests/floorplan/test_prompty.py'
 
 
 def _strip_installs(cmd: str) -> str:
@@ -234,8 +238,24 @@ def rule_files_changed(changed: list, root: str) -> list:
     return [f for f in js if f in seen]
 
 
+def tolko_prompty(units: list, changed: list):
+    """Набор проверок для коммита из одних промптов или None (не тот случай / теста нет в CI — тогда обычный отбор, молча ничего не пропускаем)."""
+    if not changed or not all(PROMPTY_FAJLY.match(f) for f in changed):
+        return None
+    bu = next((u for u in units if not u['slow'] and u.get('pytest') and PROMPTY_TEST in u['pytest']['tests'] and not u['pytest'].get('nodeid')), None)
+    if bu is None:
+        return None
+    pt = bu['pytest']
+    cmd = 'python -m pytest ' + PROMPTY_TEST + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
+    always = sorted((dict(u, why=['всегда'], always=True) for u in units if not u['slow'] and u['cmd'] in ALWAYS), key=lambda u: ALWAYS.index(u['cmd']))
+    return always + [dict(bu, cmd=cmd, paths=[PROMPTY_TEST], tests=[PROMPTY_TEST], pytest=dict(pt, tests=[PROMPTY_TEST]), why=['изменены только промпты'])]
+
+
 def select(units: list, changed: list, root: str) -> list:
     """Команды, которые касаются изменённых файлов: сперва запускающие их прямо, потом читающие."""
+    prompty = tolko_prompty(units, changed)
+    if prompty is not None:
+        return prompty
     files = _repo_files(root)
     cnt = {}
     for x in files:
@@ -598,9 +618,9 @@ def changed_files(root: str, argv: list, stdin) -> list:
         if len(p) != 4 or p[1] == ZERO:
             continue
         base = p[3] if p[3] != ZERO else (git('merge-base', p[1], 'origin/main') or [''])[0]
-        out += git('diff', '--name-only', f'{base}..{p[1]}') if base else git('show', '--name-only', '--format=', p[1])
+        out += git('diff', '--name-only', '--no-renames', f'{base}..{p[1]}') if base else git('show', '--name-only', '--no-renames', '--format=', p[1])
     if not lines:
-        out = git('diff', '--name-only', 'origin/main...HEAD')
+        out = git('diff', '--name-only', '--no-renames', 'origin/main...HEAD')
     return sorted(set(out))
 
 
@@ -823,7 +843,7 @@ jobs:
     # протокол pre-push (stdin) на этом репо: коммит HEAD против его родителя — файлы того коммита
     head = subprocess.run(['git', '-C', ROOT_DEFAULT, 'rev-parse', 'HEAD', 'HEAD~1'], capture_output=True, text=True).stdout.split()
     if len(head) == 2:
-        want = sorted(subprocess.run(['git', '-C', ROOT_DEFAULT, 'diff', '--name-only', head[1], head[0]],
+        want = sorted(subprocess.run(['git', '-C', ROOT_DEFAULT, 'diff', '--name-only', '--no-renames', head[1], head[0]],
                                      capture_output=True, text=True).stdout.split())
         got = changed_files(ROOT_DEFAULT, ['origin', 'git@example.invalid:r.git'], io.StringIO(f'refs/heads/x {head[0]} refs/heads/main {head[1]}\n'))
         check(got == want, 'pre-push stdin: файлы от удалённого sha до локального', (got, want))
@@ -831,7 +851,7 @@ jobs:
         check(got == [], 'pre-push stdin: удаление ветки — проверять нечего', got)
         # без признака хука (ручной запуск, `r`) протокол из stdin НЕ читается: берётся diff origin/main...HEAD, как при пустом stdin
         manual = changed_files(ROOT_DEFAULT, [], io.StringIO(f'refs/heads/x {head[0]} refs/heads/main {head[1]}\n'))
-        want_manual = sorted(set(subprocess.run(['git', '-C', ROOT_DEFAULT, 'diff', '--name-only', 'origin/main...HEAD'],
+        want_manual = sorted(set(subprocess.run(['git', '-C', ROOT_DEFAULT, 'diff', '--name-only', '--no-renames', 'origin/main...HEAD'],
                                                 capture_output=True, text=True).stdout.split()))
         check(manual == want_manual, 'ручной запуск без аргументов git — stdin не читаем (diff origin/main...HEAD)', (manual, want_manual))
     check(from_git_hook(['origin', 'git@x:r.git']) and from_git_hook(['--stdin-refs']) and from_git_hook(['--budget', '5', '--stdin-refs']),
