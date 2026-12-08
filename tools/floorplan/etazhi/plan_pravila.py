@@ -191,6 +191,15 @@ def sanuzel_vklyucheno() -> bool:
         return False
 
 
+def dva_tualeta_vklyucheno() -> bool:
+    """Выключатель `rules/imena.json → dva_tualeta.enabled`; нет файла или ключа — выкл."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'imena.json'), encoding='utf-8') as f:
+            return bool((json.load(f).get('dva_tualeta') or {}).get('enabled', False))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 NEJTR_IMYA = re.compile(r'^\s*(?:(?:комнат\w*|помещени\w*)\s*)?\d*\s*$', re.I)       # имя комнаты плана без слова вида: пусто, «4», «Комната 2», «Помещение»
 
 
@@ -362,7 +371,7 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
                 notes.append(f'имена без подписи на листе: не загрузился neutral_names ({e}) — как было')
         if ulichnye is None:
             ulichnye = {k for k, v in stroki.items() if isinstance(v, dict) and v.get('ulica')}
-    if podpisi is not None:                                                # два «туалета» без слов на листе: больший — «Ванная», меньший — «Туалет» (ч.4 T-20261202-10)
+    if podpisi is not None and dva_tualeta_vklyucheno():                   # два «туалета» без слов на листе: больший — «Ванная», меньший — «Туалет» (ч.4 T-20261202-10)
         try:
             p, got = _neutral_names().dva_tualeta(p, podpisi)
             for i, old, nm, why in got:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """T-98/16 · прогонщик субботних 100 свежих листов (владелец TG 3379): лист → Opus 5.5 (вход b, как П1.167) и GPT-6.2-sol (вход d = b + подсказка, как T-98/10)
-→ чистка (CLEAN_E004=1 CLEAN_NAMES=1, автоправка ВЫКЛ) → статус наложения (р.5 overlay_status; П1–П3 — звонок только с «легло») → сторож П1–П8 + П7 по геометрии, П7с, П10 (T-98/19; жёстко/справка по модели — storozh_rules.json) → таблица «лист · Opus · GPT+сторож · наложение · время · $».
+→ чистка (выключатели chistka_otveta.json, с 08.12 ВЫКЛ; автоправка ВЫКЛ) → статус наложения (р.5 overlay_status; П1–П3 — звонок только с «легло») → сторож П1–П8 + П7 по геометрии, П7с, П10 (T-98/19; жёстко/справка по модели — storozh_rules.json) → таблица «лист · Opus · GPT+сторож · наложение · время · $».
 
   bash run_sb100.sh --sheets-dir <папка с <id>/plan.* и listing.json> --snap ~/remlab-logs/etazhi-walls/voronka/versii/<время> [--cap 32] [--par 4]
   bash run_sb100.sh --dry --sheets-dir ~/remlab-logs/etazhi-walls/ru-plans --sheets a,b,c   # сухой прогон: моделей НЕ зовёт, берёт сохранённые ответы прошлых прогонов
@@ -60,6 +60,17 @@ def verify_snapshot(d):
         if not os.path.exists(d + '/' + f) or sha(d + '/' + f) != h:
             bad.append(f)
     return n, bad
+
+
+def chistka_env(papka):
+    """Выключатели чистки ответа (`chistka_otveta.json` в папке снимка) → окружение для clean_all. Нет файла, ключа или он кривой — ВЫКЛ (TG 4562)."""
+    try:
+        with open(papka + '/chistka_otveta.json', encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    vkl = lambda k: isinstance(d, dict) and isinstance(d.get(k), dict) and d[k].get('enabled') is True   # noqa: E731
+    return {'CLEAN_E004': '1' if vkl('clean_e004') else '0', 'CLEAN_NAMES': '1' if vkl('clean_names') else '0'}
 
 
 def sheet_file(plans, sid):
@@ -342,8 +353,7 @@ def main():
         return 2
     os.environ['VORONKA_DIR'] = vdir
     os.environ['SB_PLANS_DIR'] = plans
-    os.environ['CLEAN_E004'] = '1'
-    os.environ['CLEAN_NAMES'] = '1'
+    os.environ.update(chistka_env(vdir))                        # выключатели chistka_otveta.json снимка
     os.environ['VETKA_MAX_TOK'] = '32000'
     os.makedirs(out + '/vetka-a/input', exist_ok=True)
     cache = out + '/words_flags.json'                         # кэш флага «слова на листе»: стартовая копия из снимка, промахи — сюда
@@ -383,7 +393,8 @@ def main():
                 os.path.abspath(os.path.expanduser(a.labels5_from)) if a.labels5_from else W + '/voronka')) if (a.labels5 and a.dry) else   # T-176: в сухом прогоне шапка не должна говорить «читаем»
             ('подписи листа: ШАГ labels5 (reader_v2 из снимка, потолок шага $%.2f) — П1/П2/П7 работают' % a.labels5_cap) if a.labels5 else
             'подписи листа: ШАГА НЕТ (флаг --labels5 не задан) — у листов без готовых подписей П1/П2/П7 «проверить нечем» (класс Д)',
-            'чистка: CLEAN_E004=1 CLEAN_NAMES=1, автоправка ВЫКЛ · флаг «слова на листе»: OCR (words_on_sheet, кэш sha256 файла листа)',
+            'чистка: CLEAN_E004=%s CLEAN_NAMES=%s, автоправка ВЫКЛ · ' % (os.environ['CLEAN_E004'], os.environ['CLEAN_NAMES']) +
+            'флаг «слова на листе»: OCR (words_on_sheet, кэш sha256 файла листа)',
             'вне снимка (их SHA256): ' + ' · '.join('%s %s' % (os.path.basename(p), sha(p)[:12]) for p in (
                 UST + '/run_sb100.py', UST + '/storozh.py', UST + '/storozh_rules.json', UST + '/vetka_a_eval.py', UST + '/vetka_a_run.py', UST + '/ru_eval.py')),
             'правила сторожа (storozh_rules.json): жёсткие звонки Opus — %s; GPT — %s; остальное — справка; П4 — %s по геометрии (внутр. грани, без балконов; полоса %.2f…%.2f)' % (

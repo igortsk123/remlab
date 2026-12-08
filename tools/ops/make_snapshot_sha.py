@@ -72,6 +72,8 @@ REPO_MAP = [                                   # (путь в репо, путь
     # (planwalk-src, t176/ekz) свежим снимком вернули бы прежнее чтение. В раннере 4 пути папки живого снимка заменяет make_snapshot_sha_pravki.
     ('tools/floorplan/etazhi/PROMPT.md', 'planwalk-src/repo/docs/PROMPT.md'),
     ('tools/floorplan/etazhi/run_sb100.agent.py', 'run_sb100.agent.py'),
+    # T-20261208-15: выключатели чистки ответа (стены, имена) — раннер и try_polnyj читают их из корня снимка; без файла чистка выключена
+    ('tools/floorplan/etazhi/chistka_otveta.json', 'chistka_otveta.json'),
 ]
 FLOORPLAN_MAP = [('tools/floorplan/%s' % n, 'floorplan/%s' % n) for n in ('input_step.py', 'cleanup.py', 'apartment_cut.py',
                                                                           'quarter_turn.py', 'deskew_min.json', 'apartment_cut_rules.json')]      # резерв 74: cleanup читает deskew_min.json при импорте, input_step импортирует quarter_turn — оба рядом в плоском floorplan/

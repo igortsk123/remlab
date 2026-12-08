@@ -225,7 +225,8 @@ def primenit(plan, gray, fit, notes=None, pr=None, tj=None):
     `tj` — `tolshchina.to_px_fn(fit)` (подставляется в тестах); отчёт: {'arki': [...], 'otkryvanie': [...], 'stil': 'dugi'|None, 'dveri': N}."""
     pr = PRAVILA if pr is None else pr
     rep = {'arki': [], 'otkryvanie': [], 'stil': None, 'dveri': 0, 'vidy': {}}
-    if not (pr.get('arka_ne_dver') or pr.get('otkryvanie')):
+    po_pravilu = bool(pr.get('otkryvanie')) and pr.get('rezhim_otkryvaniya') == 'po_pravilu'     # «pusto»: в план сторону не дописываем
+    if not (pr.get('arka_ne_dver') or po_pravilu):
         return plan, rep
     if tj is None:
         import tolshchina as TL
@@ -279,7 +280,7 @@ def primenit(plan, gray, fit, notes=None, pr=None, tj=None):
                     g['arka'] = True
                     rep['arki'].append({'id': g['o'].get('id'), 'wall': g['wall'].get('id'), 'dugi': round(g['sila'], 2), 'shchel': round(g['gap'], 2), 'porog': round(porog, 2),
                                         'etalonov': len(ris), 'dverej': len(inner)})
-        if pr.get('otkryvanie'):
+        if po_pravilu:
             _otkryvanie(lv, gs, rooms, pr, rep)
     if notes is not None:
         if rep['stil']:
@@ -311,6 +312,29 @@ def _mesto(g, poly_h, side_h, pr) -> float:
     return best
 
 
+def swing_otveta(o) -> dict | None:
+    """Сторона и петля, как их дала нейросеть: `opens_to` left|right (смотря from→to, y вниз: left → −1), `hinge` start|end → a|b. Стороны нет — None."""
+    if o.get('opens_to') not in ('left', 'right'):
+        return None
+    sw = {'side': -1 if o['opens_to'] == 'left' else 1}
+    if o.get('hinge') in ('start', 'end'):
+        sw['hinge'] = 'a' if o['hinge'] == 'start' else 'b'
+    return sw
+
+
+def plan_s_otvetom(plan) -> dict:
+    """Копия плана ТОЛЬКО для переноса в итог (режим «pusto»): `swing` — из полей нейросети; чужой `swing` и двери без `opens_to` — без стороны."""
+    out = copy.deepcopy(plan)
+    for lv in out.get('levels') or []:
+        for o in lv.get('openings') or []:
+            sw = swing_otveta(o)
+            if sw:
+                o['swing'] = sw
+            else:
+                o.pop('swing', None)
+    return out
+
+
 def _otkryvanie(lv, gs, rooms, pr, rep):
     polys = {r.get('id'): p for r, p in rooms}
     vhodnaya = _vhodnaya(gs, rooms)
@@ -325,16 +349,16 @@ def _otkryvanie(lv, gs, rooms, pr, rep):
         if vsegda is not None:                                  # владелец TG 4449: входная — ВСЕГДА наружу, поверх дуги листа и opens_to нейросети
             sw = {'side': vsegda, 'src': 'vhod'}
             kuda = 'наружу из квартиры (входная — всегда, TG 4449)'
-        elif lst:
-            sw = {**lst, 'src': 'list'}
-            kuda = None if 'hinge' in lst else 'сторона по листу, петлю выберет расстановка'
         elif pr.get('opens_to_plana') and o.get('opens_to') in ('left', 'right') and (pr.get('opens_to_vnutrennie') or _vhod_plana(g, vhodnaya)):
             # Ч6 (владелец TG 4404, директор 07.12): ясной дуги нет — сторона из ответа нейросети (Opus видел дугу или черту створки) или чистки Ч6
             # (вход без поля — наружу), раньше правил vhod/koridor. opens_to — сторона, если смотреть from→to стены (y вниз): left = (u_y, −u_x) = −нормаль → −1.
-            # Петлю не берём (сверена только сторона) — её выберет расстановка. Внутренние двери — при opens_to_vnutrennie (владелец TG 4449: как нарисовано
+            # Нейросеть дала — берём как есть, раньше дуги листа (T-20261208-15), с петлёй, если дана. Внутренние двери — при opens_to_vnutrennie (владелец TG 4449: как нарисовано
             # на листе — дуга, иначе opens_to нейросети; не видно — в коридор).
-            sw = {'side': -1 if o['opens_to'] == 'left' else 1, 'src': 'chistka_Ch6' if o.get('src') == 'chistka_Ch6' else 'opus'}
-            kuda = 'сторона из плана (%s), петлю выберет расстановка' % sw['src']
+            sw = {**swing_otveta(o), 'src': 'chistka_Ch6' if o.get('src') == 'chistka_Ch6' else 'opus'}
+            kuda = 'сторона из плана (%s)%s' % (sw['src'], '' if 'hinge' in sw else ', петлю выберет расстановка')
+        elif lst:
+            sw = {**lst, 'src': 'list'}
+            kuda = None if 'hinge' in lst else 'сторона по листу, петлю выберет расстановка'
         elif g is vhodnaya and pr.get('vhodnaya_naruzhu'):
             side = _naruzhu(g)
             if side is not None:

@@ -27,7 +27,7 @@ import proemy_lista as PL  # noqa: E402
 
 S = 50.0                                   # px на метр листа (0,5 px/см)
 FIT = {'scale_px_per_unit_cm': S / 100.0, 'shift_px': [40, 40], 'rot_deg': 0, 'flipy': False, 'sheet_px': [480, 480]}
-VKL = dict(PL.PRAVILA, arka_ne_dver=True, otkryvanie=True, balkon_propal=True)
+VKL = dict(PL.PRAVILA, arka_ne_dver=True, otkryvanie=True, balkon_propal=True, rezhim_otkryvaniya='po_pravilu', vhod_vsegda_naruzhu=True)   # на /try — «pusto» (TG 4562)
 
 
 def px(x, y):
@@ -222,11 +222,11 @@ def _s_opens_to(**pole):
 
 def test_otkryvanie_opens_to_plana_ranshe_pravila():
     # TG 4449, дуг нет: внутренние — по opens_to нейросети (vmid (3,0)→(3,6): left = (1, 0) — в R1, −1, правило «в коридор» дало бы +1; d3 между комнатами — тоже),
-    # без поля — в коридор (d2); петля Opus не берётся. Входная d0 — наружу (−1), хотя поле внутрь (right = (0, 1), +1)
+    # без поля — в коридор (d2); петля Opus берётся, если дана. Входная d0 — наружу (−1), хотя поле внутрь (right = (0, 1), +1)
     p = _s_opens_to(d0={'opens_to': 'right'}, d1={'opens_to': 'left'}, d3={'opens_to': 'right', 'hinge': 'start'})
     _p, p2, rep, notes = run(sheet(), p)
     sw = {k: o.get('swing') for k, o in ops(p2).items()}
-    assert sw['d1'] == {'side': -1, 'src': 'opus'} and sw['d3'] == {'side': 1, 'src': 'opus'} and sw['d2'] == {'side': -1, 'src': 'koridor'}
+    assert sw['d1'] == {'side': -1, 'src': 'opus'} and sw['d3'] == {'side': 1, 'hinge': 'a', 'src': 'opus'} and sw['d2'] == {'side': -1, 'src': 'koridor'}
     assert sw['d0'] == {'side': -1, 'src': 'vhod'}
     assert any('d1' in n and 'из плана' in n for n in notes)
     # vhod_vsegda_naruzhu выкл — вход по полю (+1); opens_to_vnutrennie выкл — внутренние как раньше (d1 в коридор, d3 без стороны)
@@ -243,7 +243,9 @@ def test_otkryvanie_vhod_vsegda_naruzhu_poverh_dugi():
 
 
 def test_otkryvanie_vyklyuchateli_tg4449():
-    assert PL.PRAVILA['opens_to_plana'] is True and PL.PRAVILA['opens_to_vnutrennie'] is True and PL.PRAVILA['vhod_vsegda_naruzhu'] is True
+    assert PL.PRAVILA['opens_to_plana'] is True and PL.PRAVILA['opens_to_vnutrennie'] is True
+    assert PL.PRAVILA['vhod_vsegda_naruzhu'] is False and 'TG 4562' in PL.PRAVILA['_vhod_vsegda_naruzhu_enabled_why']       # с 08.12 на /try ВЫКЛ
+    assert PL.PRAVILA['rezhim_otkryvaniya'] == 'pusto'
     assert 'TG 4449' in PL.PRAVILA['_opens_to_vnutrennie_why'] and 'TG 4449' in PL.PRAVILA['_vhod_vsegda_naruzhu_why']
     p = plan()
     for o in p['levels'][0]['openings']:
@@ -257,8 +259,9 @@ def test_otkryvanie_opens_to_vykl_i_duga_silnee():
     p = _s_opens_to(d0={'opens_to': 'right'}, d1={'opens_to': 'right'})
     _p, p2, _r, _n = run(sheet(), p, pr=dict(VKL, opens_to_plana=False))           # выкл — как раньше: вход наружу по правилу
     assert ops(p2)['d0']['swing'] == {'side': -1, 'src': 'vhod'}
-    _p, p2, _r, _n = run(sheet([D1, D2, D3, D4]), p)                                 # ясная дуга сильнее поля: d1 как на листе (−1), не по полю (+1)
-    assert ops(p2)['d1']['swing'] == {'side': -1, 'hinge': 'a', 'src': 'list'}
+    _p, p2, _r, _n = run(sheet([D1, D2, D3, D4]), p)                                 # поле нейросети не перезаписывается дугой листа: d1 по полю (+1)
+    assert ops(p2)['d1']['swing'] == {'side': 1, 'src': 'opus'}
+    assert ops(p2)['d2']['swing']['src'] == 'list'                                      # где поля нет — дуга листа
 
 
 def test_otkryvanie_net_mesta_v_koridore():

@@ -37,6 +37,7 @@ def vykl(tmp_path, monkeypatch, **kw):
     f = tmp_path / 'imena.json'
     f.write_text(json.dumps(d), encoding='utf-8')
     monkeypatch.setattr(KT, 'IMENA_PATH', f)
+    monkeypatch.setattr(PP, 'dva_tualeta_vklyucheno', lambda: True)             # «два туалета» тоже выключено (TG 4562)
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +49,7 @@ def _imena_vklyucheny(tmp_path_factory, monkeypatch):
     f = tmp_path_factory.mktemp('imena') / 'imena.json'
     f.write_text(json.dumps(d), encoding='utf-8')
     monkeypatch.setattr(KT, 'IMENA_PATH', f)
+    monkeypatch.setattr(PP, 'dva_tualeta_vklyucheno', lambda: True)             # «два туалета» тоже выключено (TG 4562)
 
 
 def test_pravila_vykl_i_u_kazhdogo_poroga_why():
