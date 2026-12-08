@@ -136,6 +136,7 @@ def pravila_rf(kod: str) -> str:
 
 ZADANIE_V3 = ('ZADANIE-gemini-v3.md', '8ed6b2a52e5d75e39bcae8729fcc4b3f7619855cf9522cddd75f7d428efd51e5')
 ZADANIE_V31 = ('ZADANIE-gemini-v3-1.md', '20604ac1135e6ac1143e59959dd2602c2db8b7b6b7e375f86ccaf7d4693eda33')      # три правки словом владельца (TG 4454): § 2 номер/площадь, § 3 прихожая, § 4 внутренние грани
+ZADANIE_V32 = ('ZADANIE-gemini-v3-2.md', 'fd04cfe591d5f7fb8dc7a26f9c8edca9a3f994945d6815a92059f8bc23929d95')      # версия владельца (TG 4511–4513): обводка от руки, высота потолка — наблюдение, ванная и туалет через стену — два помещения, все длины и ширины помещений
 
 
 def zadanie_vladelca_v3(para=ZADANIE_V3) -> str:
@@ -171,10 +172,11 @@ ZADANIYA = {                                                         # верс�
     # T-20261207-32: задание владельца v3 целиком из файла, слово в слово (TG 4438–4443; править только с его согласия, TG 4408)
     'labels9-v3-try': lambda: zadanie_vladelca_v3(),
     'labels9-v3-1-try': lambda: zadanie_vladelca_v3(ZADANIE_V31),
+    'labels9-v3-2-try': lambda: zadanie_vladelca_v3(ZADANIE_V32),
 }
 # версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). Включено labels8c (= 8b + концы размеров; владелец TG 4079, без пробы — сразу прогон 100);
-# С 07.12 — labels9-v3-1-try (задание владельца v3 + три правки, TG 4443/4454). ОТКАТ — эта строка 'labels8c-try'
-VERSIYA = 'labels9-v3-1-try'
+# С 07.12 — labels9-v3-1-try (задание владельца v3 + три правки, TG 4443/4454); с 08.12 — labels9-v3-2-try (TG 4511–4513). ОТКАТ — эта строка 'labels9-v3-1-try'
+VERSIYA = 'labels9-v3-2-try'
 
 
 def zadanie(versiya: str | None = None) -> str:
