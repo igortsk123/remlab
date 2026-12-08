@@ -156,10 +156,42 @@ def shadow_left(rgb: np.ndarray, alpha: np.ndarray, rules: dict, net: np.ndarray
     return out, widest
 
 
+def photo_shadow(rgb: np.ndarray, alpha: np.ndarray, rules: dict) -> tuple[np.ndarray, int]:
+    """ПЕРВАЯ СТУПЕНЬ (владелец TG 4878): есть ли тень на самом ФОТО — бесцветное пятно темнее фона под предметом / между ножками / на полу рядом,
+    связанное с низом маски. Чистый белый у низа → тени нет (вырезку не смотрим и не трогаем). Возвращает (карта пятна, ширина в % ширины предмета)."""
+    from scipy import ndimage
+    c = rules.get('shadow') or {}
+    rgb = np.asarray(rgb)[..., :3].astype(np.float32)
+    m = np.asarray(alpha) > 127
+    none = np.zeros(m.shape, bool)
+    if not c or not m.any():
+        return none, 0
+    ys, xs = np.where(m)
+    top, bottom, left, right = ys.min(), ys.max(), xs.min(), xs.max()
+    h, width = bottom - top + 1, right - left + 1
+    lum = rgb.mean(axis=2)
+    ring = np.concatenate([lum[:4].ravel(), lum[-4:].ravel(), lum[:, :4].ravel(), lum[:, -4:].ravel()])
+    bg = float(np.median(ring))
+    cand = (rgb.max(axis=2) - rgb.min(axis=2) <= c.get('chroma', 14)) & (lum >= c.get('lum_min', 80)) & (lum <= bg - c.get('below_bg', 12))
+    cand &= ~ndimage.binary_dilation(m, np.ones((3, 3)), iterations=3)                  # кромку предмета (сглаживание) за тень не считаем
+    zone = none.copy()
+    zone[int(bottom - c.get('zone', 0.35) * h):int(bottom + c.get('floor', 0.12) * h) + 1, max(0, int(left - 0.05 * width)):int(right + 0.05 * width) + 1] = True
+    lab, _ = ndimage.label(ndimage.binary_opening(cand & zone, np.ones((3, 3))), structure=np.ones((3, 3)))
+    near = ndimage.binary_dilation(m & zone, np.ones((3, 3)), iterations=8)
+    out, widest = none, 0
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        w = sl[1].stop - sl[1].start
+        blob = lab[sl] == i
+        if w >= c.get('min_width', 0.08) * width and blob.sum() >= c.get('min_px', 150) and (blob & near[sl]).any():
+            out[sl] |= blob
+            widest = max(widest, int(100 * w / width))
+    return out, widest
+
+
 def look(alpha: np.ndarray, role: str | None, rules: dict, comp: dict | None = None, rgb: np.ndarray | None = None, net=None) -> list[str]:
     """Поводы посмотреть вырезку глазом (не отказ). `net` — альфа сети или функция, её отдающая (зовётся, только если цвет уже заподозрил тень)."""
     out = []
-    if rgb is not None and not is_flat(role, rules):
+    if rgb is not None and not is_flat(role, rules) and photo_shadow(rgb, alpha, rules)[1]:      # сперва: есть ли тень на фото
         _, w = shadow_left(rgb, alpha, rules)
         if w and net is not None:
             _, w = shadow_left(rgb, alpha, rules, net=net() if callable(net) else net)

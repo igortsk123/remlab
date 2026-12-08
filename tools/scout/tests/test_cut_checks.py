@@ -113,7 +113,7 @@ check('цельный предмет вдали от края — поводов
 # тень под товаром (владелец TG 4865): серая полоса у низа, которой не было в маске сети
 sofa = card()
 sofa[200:400, 150:650] = (120, 70, 40)
-sofa[400:408, 200:600] = (150, 150, 150)
+sofa[400:420, 200:600] = (150, 150, 150)
 body = np.zeros((600, 800), np.uint8)
 body[200:400, 150:650] = 255
 with_shadow = body.copy()
@@ -125,6 +125,16 @@ asked = []
 CC.look(body, 'диван', R, rgb=sofa, net=lambda: asked.append(1) or body)
 check('маску сети не спрашиваем, пока цвет ничего не заподозрил', not asked)
 check('тень — повод посмотреть', any('тень' in s for s in CC.look(with_shadow, 'диван', R, rgb=sofa, net=lambda: body)))
+
+check('тень на фото: пятно под предметом найдено, даже когда вырезка его уже убрала', CC.photo_shadow(sofa, body, R)[1] > 50)
+clean = card()
+clean[200:400, 150:650] = (120, 70, 40)
+check('тени на фото нет: чистый белый у низа', CC.photo_shadow(clean, body, R)[1] == 0)
+pale = card()
+pale[200:408, 150:650] = (225, 225, 225)
+pale_mask = np.zeros((600, 800), np.uint8)
+pale_mask[200:408, 150:650] = 255
+check('светлая серая мебель без тени — не тень, и в вырезке пометки нет', CC.photo_shadow(pale, pale_mask, R)[1] == 0 and not any('тень' in s for s in CC.look(pale_mask, 'диван', R, rgb=pale)))
 
 print('итог:', 'OK' if not fails else f'ПРОВАЛОВ {fails}')
 sys.exit(1 if fails else 0)
