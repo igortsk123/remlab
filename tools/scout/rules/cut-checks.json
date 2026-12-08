@@ -12,6 +12,18 @@
   "max_edge_share": 0.2,
   "look_share": 0.01
  },
+ "shadow": {
+  "_about": "«Тень осталась» (владелец TG 4865): в нижней доле zone маски — гладкие бесцветные (chroma) точки темнее фона на below_bg и не цвета товара (from_body), не дальше over_empty_px над пустотой, полосой от min_width ширины предмета. Только пометка: сама ничего не режет.",
+  "zone": 0.35,
+  "chroma": 14,
+  "lum_min": 80,
+  "below_bg": 12,
+  "from_body": 30,
+  "smooth": 40,
+  "over_empty_px": 10,
+  "min_width": 0.08,
+  "min_px": 150
+ },
  "pieces": {
   "_about": "Кусок крупный, если его площадь ≥ min_share от самого большого.",
   "min_share": 0.05

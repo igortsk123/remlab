@@ -116,9 +116,55 @@ def edges_touched(alpha: np.ndarray) -> list[str]:
     return [n for n, line in (('верх', m[0]), ('низ', m[-1]), ('лево', m[:, 0]), ('право', m[:, -1])) if line.any()]
 
 
-def look(alpha: np.ndarray, role: str | None, rules: dict, comp: dict | None = None) -> list[str]:
-    """Поводы посмотреть вырезку глазом (не отказ)."""
+def shadow_left(rgb: np.ndarray, alpha: np.ndarray, rules: dict, net: np.ndarray | None = None) -> tuple[np.ndarray, int]:
+    """«Тень осталась»: в низу маски гладкие бесцветные точки темнее фона и НЕ цвета товара, у самой кромки над пустотой, полосой.
+    С маской сети `net` берём только точки, которых в ней не было (тень добавляет наше уточнение, а не сеть) — так признак намного точнее.
+    Возвращает (карта таких точек, ширина самой широкой полосы в долях ширины предмета, %). Ничего не режет."""
+    from scipy import ndimage
+    c = rules.get('shadow') or {}
+    rgb = np.asarray(rgb)[..., :3].astype(np.float32)
+    m = np.asarray(alpha) > 127
+    none = np.zeros(m.shape, bool)
+    if not c or not m.any():
+        return none, 0
+    ys, xs = np.where(m)
+    top, bottom, width = ys.min(), ys.max(), xs.max() - xs.min() + 1
+    cut_y = int(bottom - c.get('zone', 0.35) * (bottom - top))
+    lum = rgb.mean(axis=2)
+    ring = np.concatenate([lum[:4].ravel(), lum[-4:].ravel(), lum[:, :4].ravel(), lum[:, -4:].ravel()])
+    bg = float(np.median(ring))
+    body = m.copy()
+    body[cut_y:] = False
+    med = np.median(rgb[body], axis=0) if body.any() else np.array([0.0, 0.0, 0.0])
+    cand = m & (rgb.max(axis=2) - rgb.min(axis=2) <= c.get('chroma', 14)) & (lum >= c.get('lum_min', 80)) & (lum <= bg - c.get('below_bg', 12))
+    cand &= np.linalg.norm(rgb - med, axis=2) >= c.get('from_body', 30)
+    smooth = ndimage.uniform_filter(np.abs(ndimage.sobel(lum, axis=1)), 5) <= c.get('smooth', 40)
+    cand &= smooth
+    cand[:cut_y] = False
+    reach = int(c.get('over_empty_px', 10))
+    empty_below = ndimage.maximum_filter1d((~m).astype(np.uint8), size=reach, axis=0, origin=-(reach // 2)).astype(bool)   # пустота не дальше reach px ВНИЗ
+    cand &= empty_below
+    if net is not None:
+        cand &= np.asarray(net) <= 127
+    lab, n = ndimage.label(ndimage.binary_opening(cand, np.ones((2, 2))), structure=np.ones((3, 3)))
+    out, widest = none, 0
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        w = sl[1].stop - sl[1].start
+        if w >= c.get('min_width', 0.08) * width and (lab[sl] == i).sum() >= c.get('min_px', 150):
+            out |= lab == i
+            widest = max(widest, int(100 * w / width))
+    return out, widest
+
+
+def look(alpha: np.ndarray, role: str | None, rules: dict, comp: dict | None = None, rgb: np.ndarray | None = None, net=None) -> list[str]:
+    """Поводы посмотреть вырезку глазом (не отказ). `net` — альфа сети или функция, её отдающая (зовётся, только если цвет уже заподозрил тень)."""
     out = []
+    if rgb is not None and not is_flat(role, rules):
+        _, w = shadow_left(rgb, alpha, rules)
+        if w and net is not None:
+            _, w = shadow_left(rgb, alpha, rules, net=net() if callable(net) else net)
+        if w:
+            out.append(f'тень осталась? серая полоса у низа шириной {w} % предмета')
     if (comp or {}).get('suspect'):                                   # уже считает вырезка (components.clean)
         out.append(f'вырезка отбросила крупный кусок: {100 * comp.get("dropped_share", 0):.1f} % маски')
     h = rules.get('holes') or {}

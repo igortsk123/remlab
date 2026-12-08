@@ -101,7 +101,9 @@ def main() -> int:
                     'input_hash_generator': origin['photo_sha256'][:16], 'size': list(shape.size), 'origin': origin,
                     'mask': {k: info.get(k) for k in ('verdict', 'reason') if k in info}}
         if (checks.get('look') or {}).get('enabled'):
-            res[sku]['look'] = CC.look(np.asarray(shape)[..., 3], role, checks, info.get('components'))
+            src = Image.open(io.BytesIO(raw)).convert('RGB')
+            res[sku]['look'] = CC.look(np.asarray(shape)[..., 3], role, checks, info.get('components'), rgb=np.asarray(src),
+                                       net=lambda: np.asarray(CO1.mask_cpu(src))[..., 3])   # маска сети — только если цвет заподозрил тень
         print(f'{sku}: {shape.size} sha256 {sha[:16]} маска {res[sku]["mask"]} цепочка {origin["chain_version"]} шаги {origin["steps"]}', flush=True)
     json.dump(res, open(os.path.join(a.out, 'inputs.json'), 'w'), ensure_ascii=False, indent=1)
     return 0

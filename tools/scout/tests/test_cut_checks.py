@@ -110,5 +110,21 @@ check('крупное отброшенное вырезкой (suspect) — по
       any('отбросила' in s for s in CC.look(a, 'комод', R, {'suspect': True, 'dropped_share': 0.05})) and CC.look(a, 'комод', R, {'suspect': False, 'dropped_components': 5}) == [])
 check('цельный предмет вдали от края — поводов нет', CC.look(a, 'комод', R) == [])
 
+# тень под товаром (владелец TG 4865): серая полоса у низа, которой не было в маске сети
+sofa = card()
+sofa[200:400, 150:650] = (120, 70, 40)
+sofa[400:408, 200:600] = (150, 150, 150)
+body = np.zeros((600, 800), np.uint8)
+body[200:400, 150:650] = 255
+with_shadow = body.copy()
+with_shadow[400:408, 200:600] = 255
+check('тень: серая полоса под предметом замечена', CC.shadow_left(sofa, with_shadow, R, net=body)[1] > 50)
+check('тень: полоса, которую сама сеть считает предметом, не помечается', CC.shadow_left(sofa, with_shadow, R, net=with_shadow)[1] == 0)
+check('тень: без полосы пометки нет', CC.shadow_left(sofa, body, R)[1] == 0)
+asked = []
+CC.look(body, 'диван', R, rgb=sofa, net=lambda: asked.append(1) or body)
+check('маску сети не спрашиваем, пока цвет ничего не заподозрил', not asked)
+check('тень — повод посмотреть', any('тень' in s for s in CC.look(with_shadow, 'диван', R, rgb=sofa, net=lambda: body)))
+
 print('итог:', 'OK' if not fails else f'ПРОВАЛОВ {fails}')
 sys.exit(1 if fails else 0)
