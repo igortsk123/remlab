@@ -1,0 +1,261 @@
+"""«Доработать» на этажах (план etazhi-dorabotka-01, T-20261208-23): проверка «вне рамки», разбор ответа, сборка версии листа.
+Без сети и моделей: вместо нейросети и сборки листа — подмены."""
+import copy
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+TOOLS = Path(__file__).resolve().parents[2] / 'tools' / 'floorplan'
+sys.path.insert(0, str(TOOLS))
+import dorabotka_core as C  # noqa: E402
+import dorabotka_worker as W  # noqa: E402
+
+# две комнаты 4×3 м рядом; рамка — вокруг левой
+RAMKA = {'x1': 0.5, 'y1': 0.0, 'x2': 3.0, 'y2': 2.5}
+
+
+def stena(i, a, b):
+    return {'id': i, 'from': a, 'to': b, 'px_from': [a[0] * 100 + 10, a[1] * 100 + 20], 'px_to': [b[0] * 100 + 10, b[1] * 100 + 20], 'thickness': 0.2}
+
+
+def plan():
+    return {'version': 1, 'name': 'План', 'units': 'm', 'sheet_view': 'flat', 'image_px': [900, 400], 'meta': {'notes': ''},
+            'levels': [{'id': 'L0', 'height': 2.7,
+                        'walls': [stena('top_l', [0, 0], [4, 0]), stena('mid', [4, 0], [4, 3]), stena('top_r', [4, 0], [8, 0]), stena('right', [8, 0], [8, 3])],
+                        'openings': [{'id': 'win_l', 'wall': 'top_l', 'type': 'window', 'offset': 1.0, 'width': 1.0},
+                                     {'id': 'win_r', 'wall': 'top_r', 'type': 'window', 'offset': 1.0, 'width': 1.0}],
+                        'rooms': [{'id': 'r1', 'name': 'Спальня', 'polygon': [[0, 0], [4, 0], [4, 3], [0, 3]]},
+                                  {'id': 'r2', 'name': 'Кухня', 'polygon': [[4, 0], [8, 0], [8, 3], [4, 3]]}],
+                        'furniture': [{'id': 'f1', 'type': 'кровать', 'room': 'r1', 'center': [1.5, 1.5], 'size': [1.6, 2.0]},
+                                      {'id': 'f2', 'type': 'стол', 'room': 'r2', 'center': [6.0, 1.5], 'size': [1.0, 0.8]}],
+                        'stairs': []}]}
+
+
+def chto(vne):
+    return {(e['vid'], e['id'], e['chto']) for e in vne['elementy']}
+
+
+def el(p, vid, ident, lv=0):
+    return next(x for x in p['levels'][lv][vid] if x['id'] == ident)
+
+
+def test_pravka_vnutri_ramki_i_zametki_ne_schitayutsya():
+    b = plan()
+    el(b, 'rooms', 'r1')['name'] = 'Кабинет'
+    el(b, 'openings', 'win_l')['width'] = 1.2
+    b['levels'][0]['furniture'] = [x for x in b['levels'][0]['furniture'] if x['id'] != 'f1']
+    b['meta']['notes'] = 'доработка: переименовал'
+    assert C.vne_ramki(plan(), b, RAMKA) == {'n': 0, 'elementy': []}
+
+
+def test_izmenenie_propazha_i_dobavlenie_vne_ramki():
+    b = plan()
+    el(b, 'rooms', 'r2')['name'] = 'Гостиная'
+    b['levels'][0]['furniture'] = [x for x in b['levels'][0]['furniture'] if x['id'] != 'f2']
+    b['levels'][0]['walls'].append(stena('novaya', [6, 0], [6, 3]))
+    el(b, 'walls', 'right')['to'] = [8, 3.1]
+    b['levels'][0]['height'] = 3.0
+    v = C.vne_ramki(plan(), b, RAMKA)
+    assert chto(v) == {('rooms', 'r2', 'изменён'), ('furniture', 'f2', 'пропал'), ('walls', 'novaya', 'добавлен'),
+                       ('walls', 'right', 'изменён'), ('level', 'height', 'изменён')}
+    assert v['n'] == 5
+
+
+def test_proyom_uehal_vmeste_so_stenoj_i_poryadok():
+    b = plan()
+    el(b, 'walls', 'top_r')['from'] = [4.3, 0]          # стена вне рамки сдвинута: запись проёма та же, а место другое
+    b['levels'][0]['rooms'].reverse()
+    v = chto(C.vne_ramki(plan(), b, RAMKA))
+    assert ('walls', 'top_r', 'изменён') in v and ('openings', 'win_r', 'изменён') in v
+    b2 = plan()
+    b2['levels'][0]['walls'] = list(reversed(b2['levels'][0]['walls']))
+    assert ('walls', 'walls', 'порядок') in chto(C.vne_ramki(plan(), b2, RAMKA))
+
+
+def test_ves_plan_i_drugoj_etazh():
+    a = plan()
+    verh = copy.deepcopy(a['levels'][0])
+    verh['id'] = 'L1'
+    a['levels'].append(verh)
+    b = copy.deepcopy(a)
+    el(b, 'rooms', 'r1', 1)['name'] = 'Детская'         # та же точка, но другой этаж — вне рамки
+    assert chto(C.vne_ramki(a, b, RAMKA)) == {('rooms', 'r1', 'изменён')}
+    assert C.vne_ramki(a, b, RAMKA, 'L1')['n'] == 0
+    assert C.vne_ramki(a, b, 'ves_plan')['n'] == 0
+    with pytest.raises(C.PlanError):
+        C.vne_ramki(a, b, RAMKA, 'L9')
+
+
+def test_ramka_v_piksely():
+    assert C.ramka_px(plan(), RAMKA) == [60, 20, 310, 270]
+    p = plan()
+    for w in p['levels'][0]['walls']:
+        del w['px_from'], w['px_to']
+    with pytest.raises(C.PlanError):
+        C.ramka_px(p, RAMKA)
+
+
+def test_razbor_i_proverka_otveta():
+    raw = 'вот\n```json\n%s\n```\n' % json.dumps(plan(), ensure_ascii=False)
+    assert C.extract_json(raw) == plan()
+    C.validate_plan(plan(), 10**6)
+    for plohoj in ('нет плана', '{"a": ', ''):
+        with pytest.raises(C.PlanError):
+            C.extract_json(plohoj)
+    for lomka in (lambda p: p.pop('levels'), lambda p: el(p, 'openings', 'win_l').update(wall='net'),
+                  lambda p: p['levels'][0]['walls'].append(stena('mid', [0, 0], [1, 1])), lambda p: el(p, 'rooms', 'r1').update(polygon=[[0, 0]])):
+        p = plan()
+        lomka(p)
+        with pytest.raises(C.PlanError):
+            C.validate_plan(p, 10**6)
+    with pytest.raises(C.PlanError):
+        C.validate_plan(plan(), 100)
+
+
+def list_na_diske(tmp_path):
+    from PIL import Image
+    wd = tmp_path / 'rab' / 'e001-abc'
+    opus = wd / 'etazhi' / 'run' / 'try-x1' / 'opus'
+    opus.mkdir(parents=True)
+    (opus / 'plan.json').write_text(json.dumps(plan(), ensure_ascii=False), encoding='utf-8')
+    (opus / 'answer.txt').write_text('старый ответ', encoding='utf-8')
+    (opus / 'guard.json').write_text('{}', encoding='utf-8')
+    (opus / 'plan-clean.json').write_text('{}', encoding='utf-8')
+    (wd / 'etazhi' / 'plans' / 'try-x1').mkdir(parents=True)
+    Image.new('RGB', (900, 400), 'white').save(wd / 'etazhi' / 'plans' / 'try-x1' / 'plan.png')
+    (wd / 'result.json').write_text('{"panels": []}', encoding='utf-8')
+    R = dict(W.cfg(), stranicy={'str': str(tmp_path / 'rab')})
+    return wd, R
+
+
+def snimok(d):
+    return {str(p.relative_to(d)): p.read_bytes() for p in d.rglob('*') if p.is_file()}
+
+
+def test_sborka_versii_bez_seti(tmp_path):
+    wd, R = list_na_diske(tmp_path)
+    do = snimok(wd)
+    novyj = plan()
+    el(novyj, 'rooms', 'r1')['name'] = 'Кабинет'
+    el(novyj, 'rooms', 'r2')['name'] = 'Гостиная'
+    novyj['meta']['notes'] = 'доработка: назвал'
+    vidno = {}
+
+    def chitat(vdir, tekst, img, s_ramkoj):
+        from PIL import Image
+        vidno.update(tekst=tekst, razmer=Image.open(io.BytesIO(img)).size, ramka=s_ramkoj is not None and s_ramkoj != img)
+        return '```json\n%s\n```' % json.dumps(novyj, ensure_ascii=False)
+
+    def sborka(wd_new, srok):
+        assert (W.opus_dir(wd_new) / 'plan.json').read_text(encoding='utf-8') == json.dumps(novyj, ensure_ascii=False)
+        (wd_new / 'result.json').write_text('{"panels": [1]}', encoding='utf-8')
+        return {'panels': [1]}
+
+    z = {'id': 'z1', 'stranica': 'str', 'list': 'e001', 'baza': 1, 'oblast': RAMKA, 'tekst': 'это кабинет'}
+    out = W.sdelat(z, R, tmp_path / 'dannye', chitat=chitat, sborka=sborka)
+    assert out['versiya'] == 2 and out['zametki'] == 'доработка: назвал' and out['result'] == {'panels': [1]}
+    assert chto(out['vne']) == {('rooms', 'r2', 'изменён')}                    # тронутое вне рамки — пометка, не отказ
+    assert vidno['razmer'] == (900, 400) and vidno['ramka']
+    assert '{W}' not in vidno['tekst'] and 'image_px: [900, 400]' in vidno['tekst']
+    assert 'oblast_px: [60, 20, 310, 270]' in vidno['tekst'] and '"это кабинет"' in vidno['tekst'] and 'Режим доработки' in vidno['tekst']
+    assert snimok(wd) == do                                                    # оригинал листа не тронут
+    v2 = tmp_path / 'dannye' / 'str' / 'e001-abc' / 'v2'
+    assert not (v2 / 'wd' / 'etazhi' / 'run' / 'try-x1' / 'opus' / 'plan-clean.json').exists()   # прежнее производное отодвинуто…
+    assert (v2 / 'wd' / 'staroe-do-dorabotki' / 'opus' / 'plan-clean.json').exists()             # …а не удалено
+
+    # «Доработать ещё»: поверх версии 2 — база берётся из неё, новая — v3
+    z2 = dict(z, baza=2, oblast='ves_plan')
+    out2 = W.sdelat(z2, R, tmp_path / 'dannye', chitat=lambda *a: json.dumps(novyj, ensure_ascii=False), sborka=sborka)
+    assert out2['versiya'] == 3 and out2['vne']['n'] == 0
+    with pytest.raises(W.Otkaz):
+        W.sdelat(dict(z, baza=9), R, tmp_path / 'dannye', chitat=chitat, sborka=sborka)
+    with pytest.raises(W.Otkaz):
+        W.sdelat(dict(z, tekst='я' * (R['tekst_max'] + 1)), R, tmp_path / 'dannye', chitat=chitat, sborka=sborka)
+
+
+@pytest.mark.parametrize('beda,ishod', [(W.Pozzhe('окно занято'), 'pozzhe'), (W.Otkaz('нет листа'), 'otkaz'), (RuntimeError('упало'), 'otkaz')])
+def test_shag_otvechaet_sajtu(beda, ishod):
+    posty = []
+
+    def zapros(method, body=None):
+        if method == 'GET':
+            return {'zadanie': {'id': 'a', 'lease': 'l', 'stranica': 's', 'list': 'e1'}}
+        posty.append(body)
+        return {'ok': True}
+
+    def delat(*_):
+        raise beda
+    assert W.shag({}, '.', zapros=zapros, delat=delat, zanyato=lambda: None) == ishod
+    assert posty[0]['ishod'] == ishod and posty[0]['lease'] == 'l' and posty[0]['prichina']
+    assert W.shag({}, '.', zapros=zapros, delat=delat, zanyato=lambda: 'окно 90 %') == 'ждём' and len(posty) == 1
+
+
+def test_vyklyucheno_po_umolchaniyu(monkeypatch, capsys):
+    monkeypatch.delenv('ETAZHI_DORABOTKA', raising=False)
+    monkeypatch.setattr(W, 'api', lambda *a, **k: pytest.fail('выключенный воркер пошёл на сайт'))
+    assert W.main(['--odin-raz']) == 0
+    assert 'выключено' in capsys.readouterr().out
+
+
+def podstavnoj_agent(monkeypatch, tmp_path, chisla=(0, 0, 0, 0)):
+    """Настоящий opus_agent (preflight, one, ворота лимита), подменены только программа claude и счётчик."""
+    import opus_agent as AG
+    for k in ('A', 'OUT', 'EFFORT', 'TIMEOUT', 'sleep'):
+        monkeypatch.setattr(AG, k, getattr(AG, k))
+    monkeypatch.setattr(AG, 'STATE', {'version': None, 'removed': [], 'preflight': None})
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'CWD', str(tmp_path / 'cwd'))
+    monkeypatch.setattr(AG, 'find_claude', lambda: '/bin/true')
+    monkeypatch.setattr(AG, 'limit_numbers', lambda: chisla)
+    for k in ('OPUS_AGENT_FIVE_PAUSE', 'OPUS_AGENT_WEEK_ALLOW', 'OPUS_AGENT_WEEK_HARD'):
+        monkeypatch.delenv(k, raising=False)
+    vyzovy = []
+
+    def run(cmd, msg, env):
+        vyzovy.append((cmd, msg['message']['content']))
+        sobytiya = [{'type': 'system', 'subtype': 'init', 'apiKeySource': 'none'},
+                    {'type': 'result', 'is_error': False, 'result': 'ответ', 'stop_reason': 'end_turn', 'usage': {'input_tokens': 10, 'output_tokens': 5}}]
+        return subprocess.CompletedProcess(cmd, 0, '\n'.join(json.dumps(x) for x in sobytiya), '')
+    monkeypatch.setattr(AG, '_run', run)
+    return AG, vyzovy
+
+
+def test_vyzov_opus_tot_zhe_chto_u_try(monkeypatch, tmp_path):
+    AG, vyzovy = podstavnoj_agent(monkeypatch, tmp_path)
+    assert W.sprosit_opus(tmp_path / 'v2', 'задание', b'list', b'ramka', W.cfg()) == 'ответ'
+    cmd, content = vyzovy[-1]
+    assert cmd[cmd.index('--model') + 1] == 'claude-opus-5-5' and cmd[cmd.index('--effort') + 1] == 'medium'
+    assert [x['type'] for x in content] == ['text', 'image', 'text', 'image'] and content[0]['text'] == 'задание'
+    assert AG.TIMEOUT == W.cfg()['srok_popytki_s']
+    assert W.sprosit_opus(tmp_path / 'v3', 'весь план', b'list', None, W.cfg()) == 'ответ'
+    assert [x['type'] for x in vyzovy[-1][1]] == ['text', 'image']                 # рамка прошлого задания не прилипла
+
+
+@pytest.mark.parametrize('chisla', [(99, 4_000_000_000, 0, 0), (0, 0, 99, 4_000_000_000)])
+def test_limit_podpiski_znachit_pozzhe(monkeypatch, tmp_path, chisla):
+    _AG, vyzovy = podstavnoj_agent(monkeypatch, tmp_path, chisla)
+    assert W.okno_zanyato()
+    with pytest.raises(W.Pozzhe):
+        W.sprosit_opus(tmp_path / 'v2', 'задание', b'list', None, W.cfg())
+    assert len(vyzovy) == 1                                                        # только контрольный вызов, лист не читали
+
+
+def test_svobodnyj_limit(monkeypatch, tmp_path):
+    podstavnoj_agent(monkeypatch, tmp_path)
+    assert W.okno_zanyato() is None
+
+
+def test_sborka_ne_mozhet_pozvat_model():
+    env = W.env_sborki({'TRIAL_ETAZHI_SNAP': '/x', 'no_proxy': '*', 'PATH': '/bin'})
+    assert env['OPUS_AGENT_CLAUDE'] == '/bin/false' and env['https_proxy'] == 'http://127.0.0.1:9'
+    assert 'TRIAL_ETAZHI_SNAP' not in env and 'no_proxy' not in env
+
+
+def test_promt_pravki_polnyj():
+    t = W.PROMPT_PATH.read_text(encoding='utf-8')
+    for kusok in ('## 0. Режим доработки', '## 8.', '{W}', '{H}', 'px_from', 'oblast_px', 'ves_plan'):
+        assert kusok in t, kusok
