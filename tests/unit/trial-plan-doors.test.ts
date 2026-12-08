@@ -20,7 +20,10 @@ const cut = (n: string) => {
   if (a < 0 || b < a) throw new Error(`в странице нет блока ${n}`);
   return html.slice(a, b);
 };
-const api = new Function(`${cut("TRLEAF")}\n${cut("TROPEN")}\nreturn {trOpeningsOf, trLeaves, trInDoor};`)() as Api;
+const raw = new Function(`${cut("TRLEAF")}\n${cut("TROPEN")}\nreturn {trOpeningsOf, trLeaves, trInDoor};`)() as Api;
+// здесь проверяются форма створок и запасное правило стороны — режим «po_pravilu» (по умолчанию дверь без стороны — проём, T-20261208-16: trial-plan-dveri-30)
+const full = raw.trOpeningsOf as unknown as (p: Parameters<Api["trOpeningsOf"]>[0], rs: Parameters<Api["trOpeningsOf"]>[1], noSwing: string) => ReturnType<Api["trOpeningsOf"]>;
+const api: Api = { ...raw, trOpeningsOf: (p, rs) => full(p, rs, "po_pravilu") };
 
 // две комнаты по обе стороны стены y = 400: сверху столовая 4×4 м, снизу гостиная 4×3 м; дверь — в середине стены
 const RS: Room[] = [

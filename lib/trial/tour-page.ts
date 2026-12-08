@@ -4,6 +4,7 @@
 
 import { CARD_KEY_RE } from "@/contracts/trial-cards";
 import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
+import { DOOR_NO_SWING } from "./plan-edit";
 import { partners } from "@/lib/partners/registry";
 import { confirmStepText } from "@/lib/trial/steps";
 import { TOKEN_RE } from "@/lib/token";
@@ -67,7 +68,7 @@ const stepsJs = (): string => JSON.stringify({ ru: confirmStepText("ru"), en: co
  *  (`_why` с источниками остаются в файле). Страница читает их поверх запасных значений `TRED_DEF` — своего второго набора нет. */
 export const editorLimits = (): Record<string, number> =>
   Object.fromEntries(Object.entries(PLAN_EDITOR).flatMap(([k, v]): [string, number][] => (!k.startsWith("_") && typeof v === "number" && Number.isFinite(v) ? [[k, v]] : [])));
-const editorJs = (): string => JSON.stringify(editorLimits()).replace(/</g, "\\u003c");
+const editorJs = (): string => JSON.stringify({ ...editorLimits(), bez_otkryvaniya: DOOR_NO_SWING }).replace(/</g, "\\u003c");
 
 /** `version` — номер результата на момент отдачи HTML: страница опрашивает `version.json` и обновляется, когда он вырастет.
  *  `cards` — готовые снимки карточек комнат «ключ расстановки → адрес» (`tour-cards.ts:pageCards`, T-20261112-29). */

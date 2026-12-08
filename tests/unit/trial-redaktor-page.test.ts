@@ -437,7 +437,7 @@ describe("пределы из plan-editor.json — один источник", (
     const out = injectTour("<html><head></head><body></body></html>", "a".repeat(22), 1);
     const m = /window\.__TOUR_EDITOR=(\{.*\});/.exec(out);
     expect(m).not.toBeNull();
-    expect(JSON.parse(m![1]!)).toEqual(editorLimits());
+    expect(JSON.parse(m![1]!)).toEqual({ ...editorLimits(), bez_otkryvaniya: PLAN_EDITOR.bez_otkryvaniya });   // плюс одно слово — вид двери без стороны (T-20261208-16)
     expect(editorLimits().door_max_cm).toBe(PLAN_EDITOR.door_max_cm);
     expect(Object.keys(editorLimits()).some((k) => k.startsWith("_"))).toBe(false);
     expect(L.tredLim?.({ __TOUR_EDITOR: { door_max_cm: 170, _why: "x" } }).door_max_cm).toBe(170);

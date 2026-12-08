@@ -2110,7 +2110,7 @@ function trPlanLayout(PN,BASE){
       rooms.push({id:r.id, x:px(b.x), y:py(b.y), w:m(b.w), d:m(b.d), outdoor:(r.flags||[]).includes('outdoor')||trOutdoor(r.id),
         poly:(r.contour||[]).length>=3?r.contour.map(q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)]):null});});
     const cv=q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)];
-    trOpeningsOf(p,rs).forEach(o=>ops.push(Object.assign(o,{pts:o.pts.map(cv), more:(o.more||[]).map(s=>s.map(cv)), t:+m(o.t).toFixed(3), panel:p.id})));
+    trOpeningsOf(p,rs,(window.__TOUR_EDITOR||{}).bez_otkryvaniya).forEach(o=>ops.push(Object.assign(o,{pts:o.pts.map(cv), more:(o.more||[]).map(s=>s.map(cv)), t:+m(o.t).toFixed(3), panel:p.id})));
     tf.push({id:p.id, ox, top, x0, y0});
     const n=(p.storey!=null?+p.storey:k)+1;
     // часть дома не этаж (гараж, T-20261111-11): подпись — её имя (`trial_bundle.panel_part` → `titleRu/titleEn`), иначе «Этаж N»
@@ -2238,7 +2238,7 @@ function trSegDist(p,a,b){ const dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy, t=L?
 function trPolyDist(p,P){ let d=Infinity; for(let i=0;i<P.length;i++)d=Math.min(d,trSegDist(p,P[i],P[(i+1)%P.length])); return d; }
 function trInPoly(p,P){ let c=false; for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i], b=P[j];
   if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])c=!c;} return c; }
-function trOpeningsOf(panel,rs){
+function trOpeningsOf(panel,rs,noSwing){
   const R=rs.map(r=>({r, P:trPolyOf(r), a:+r.areaM2||(r.bbox.w*r.bbox.d/1e4)})), out=[];
   (panel.openings||[]).forEach((o,i)=>{
     const c=o&&o.c; let w=+(o&&o.widthCm); if(!Array.isArray(c)||!(w>0)||!/^(door|window|opening)$/.test(o.kind))return;
@@ -2283,6 +2283,8 @@ function trOpeningsOf(panel,rs){
     // сторона — по знаку n относительно нормали ЭТОЙ стены (контур комнаты ведёт её в любую сторону, вектор n — абсолютный), петля — ниже.
     // Нет `swing` (старые задания, сторону не нашли) или вектор вдоль стены — прежнее правило («в комнату побольше, не в прихожую»)
     const dsw=o.swing&&Array.isArray(o.swing.n)&&o.swing.n.length>=2?o.swing.n[0]*n[0]+o.swing.n[1]*n[1]:0, byList=Math.abs(dsw)>=0.5;
+    // СТОРОНЫ НЕТ — ПРОСТО ПРОЁМ (T-20261208-16, владелец TG 4592; `plan-editor.json:bez_otkryvaniya`): дверь без створок; «po_pravilu» — прежнее правило
+    if(!byList&&noSwing!=='po_pravilu'){out.push({kind:'door', pts:[e1,e2], more, main, t, key, ext}); return;}
     const sg=byList?(dsw>0?1:-1):(k===0?1:-1), sw=byList?side[dsw>0?0:1]:side[k];   // в какую сторону открывается; sw — комната там (наружу — null)
     // ДВУСТВОРЧАТАЯ (T-20261112-48/2, П1.9: «всё ровно как у застройщика»): то же правило, что 3D (`trial_room.py:_place_opening`,
     // `trial-room.json:double_door_min_cm`/`door_leaf_max_cm`) — дверь СТРОГО шире TR_DOOR_MAX или с парой дуг на листе (`leaves: 2`,

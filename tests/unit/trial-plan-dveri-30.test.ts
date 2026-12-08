@@ -6,6 +6,7 @@ import { PlanSvg } from "@/components/trial/PlanEdit2D";
 import type { TrialOwnerPanel } from "@/contracts/trial";
 import { DOOR_LEAF_DEG, DOUBLE_DOOR_CM, doorLeaves, geo, initOps, type Pt } from "@/lib/trial/plan-edit";
 import { ownerPanels, planFacts } from "@/lib/trial/repo-owner-plan";
+import { injectTour } from "@/lib/trial/tour-page";
 import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 import TRIAL_ROOM from "@/tools/scout/rules/trial-room.json";
 
@@ -45,7 +46,7 @@ describe("результат /try и страница «этажи»", () => {
   const P = panel([
     door("d1", [200, 0], 80, { swing: { n: [0, 1], h: [160, 0] } }),
     door("d2", [600, 200], 90, { swing: { n: [-1, 0], h: [600, 245] } }),
-    door("d3", [150, 550], 70),                                                          // косая стена, стороны в данных нет
+    door("d3", [150, 550], 70, { swing: { n: [-0.7071, 0.7071] } }),                     // косая стена, сторона есть, петли нет
     door("d4", [450, 0], 140, { swing: { n: [0, 1] } }),                                 // шире порога — две створки
   ]);
   const svg = render(P);
@@ -73,7 +74,7 @@ describe("результат /try и страница «этажи»", () => {
     expect(m2.side).toBe(1);
   });
 
-  it("косая стена без стороны в данных — тоже 30° к стене", () => {
+  it("косая стена, сторона без петли — тоже 30° к стене", () => {
     const [[h, e]] = segments(pathOf(svg, "d3")) as [[Pt, Pt]];
     const u: Pt = [Math.SQRT1_2, Math.SQRT1_2], far: Pt = [h[0] + u[0] * 70, h[1] + u[1] * 70];
     const m = measure(h, e, far, [1, 1]);
@@ -131,10 +132,21 @@ describe("тур: план квартиры и окно комнаты", () => {
     return html.slice(a, b);
   };
   type Out = { kind: string; pts: Pt[] };
-  type Api = { trOpeningsOf: (p: unknown, rs: unknown) => Out[]; trLeaves: (o: Out) => [Pt, Pt, Pt][]; trLeafSeg: (o: Out, l: [Pt, Pt, Pt], deg: number) => [Pt, Pt] };
+  type Api = { trOpeningsOf: (p: unknown, rs: unknown, noSwing?: string) => Out[]; trLeaves: (o: Out) => [Pt, Pt, Pt][]; trLeafSeg: (o: Out, l: [Pt, Pt, Pt], deg: number) => [Pt, Pt] };
   const api = new Function(`${cut("TRLEAF")}\n${cut("TROPEN")}\nreturn {trOpeningsOf, trLeaves, trLeafSeg};`)() as Api;
   const RS = [{ id: "a", kind: "living", areaM2: 16, bbox: { x: 0, y: 0, w: 400, d: 400 } }, { id: "b", kind: "living", areaM2: 12, bbox: { x: 0, y: 400, w: 400, d: 300 } }];
-  const open = (o: Record<string, unknown>) => api.trOpeningsOf({ openings: [{ kind: "door", c: [200, 400], widthCm: 80, arc: true, ...o }] }, RS)[0]!;
+  const open = (o: Record<string, unknown>, noSwing?: string) => api.trOpeningsOf({ openings: [{ kind: "door", c: [200, 400], widthCm: 80, arc: true, swing: { n: [0, 1] }, ...o }] }, RS, noSwing)[0]!;
+
+  it("дверь без стороны (или вектор вдоль стены) — проём без полотна; «po_pravilu» — как раньше", () => {
+    for (const o of [{ swing: undefined }, { swing: { n: [1, 0] } }, { swing: undefined, widthCm: 140 }, { swing: undefined, leaves: 2 }]) {
+      const out = open(o);
+      expect(out.kind).toBe("door");
+      expect(out.pts).toHaveLength(2);
+      expect(api.trLeaves(out)).toHaveLength(0);
+    }
+    expect(api.trLeaves(open({ swing: undefined }, "po_pravilu"))).toHaveLength(1);
+    expect(html).toContain("trOpeningsOf(p,rs,(window.__TOUR_EDITOR||{}).bez_otkryvaniya)");
+  });
 
   it.each([[80, 1, 80], [110, 1, 110], [140, 2, 70]])("дверь %i см: полотен %i по %i см под 30° в сторону открывания", (widthCm, n, len) => {
     const o = open({ widthCm }), [a, b] = o.pts as [Pt, Pt], L = api.trLeaves(o);
@@ -185,5 +197,34 @@ describe("тур: план квартиры и окно комнаты", () => {
     for (const [h, e] of two) { const m = measure(h, e, [170, 0], [0, 1]); angleOk(m.deg); expect(m.len).toBeCloseTo(70, 5); }
     expect(html).toContain("if(o.kind==='door')stage.appendChild(TRIAL()?el('path',{d:swingLeaf(o)");
     expect(fn("swing")).toContain(" A ${r*S}");
+  });
+});
+
+describe("дверь без стороны открывания — просто проём (T-20261208-16, владелец TG 4592)", () => {
+  const P = panel([door("bez", [200, 0], 80), door("storona", [450, 0], 80, { swing: { n: [0, 1] } }), { key: "g1", kind: "opening", c: [600, 200], widthCm: 80, exterior: false }]);
+  const svg = render(P);
+
+  it("нет стороны — полотна нет: тот же знак, что у прохода (два торца)", () => {
+    expect(svg).toMatch(/data-op="bez"[\s\S]*?data-leaves="0"/);
+    const L = segments(pathOf(svg, "bez"));
+    expect(L).toHaveLength(2);
+    expect(L.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]))).toEqual(segments(pathOf(svg, "g1")).map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1])).map((x) => x + 10));
+    expect(initOps(P).find((o) => o.key === "bez")).toMatchObject({ t: 200, w: 80, wall: 0 });
+  });
+
+  it("сторона есть, петли нет — полотно по стороне", () => {
+    const [[h, e]] = segments(pathOf(svg, "storona")) as [[Pt, Pt]];
+    const m = measure(h, e, [490, 0], [0, 1]);
+    angleOk(m.deg);
+    expect(m.side).toBe(1);
+  });
+
+  it("настройка: «proyom» по умолчанию, «po_pravilu» — как раньше; дверь, добавленная человеком, всегда с полотном", () => {
+    expect(PLAN_EDITOR.bez_otkryvaniya).toBe("proyom");
+    const G = geo(walls[0]!), o = { t: 200, w: 80, orig: { wall: 0, t: 200, w: 80 } };
+    expect(doorLeaves(G, o, [300, 200])).toHaveLength(0);
+    expect(doorLeaves(G, o, [300, 200], DOOR_LEAF_DEG, "po_pravilu")).toHaveLength(1);
+    expect(doorLeaves(G, { ...o, orig: null }, [300, 200])).toHaveLength(1);
+    expect(injectTour("<html><head></head><body></body></html>", "a".repeat(22), 1)).toContain('"bez_otkryvaniya":"proyom"');
   });
 });
