@@ -170,6 +170,13 @@ class NoSideEffects(unittest.TestCase):
             self.assertIn(f"'{role}'", q)
         self.assertIn('p.cat_role not in (', q)
 
+    def test_flat_items_get_no_typical_depth(self):
+        for role, name, flat in ((B.R_SHOWER, 'Душевая дверь Kermi 90x200', True), (B.R_SHOWER, 'Душевой уголок RGW', False),
+                                 (B.R_SHOWER, 'Душевая кабина Timo', False), (B.R_MIRROR, 'Зеркало Dreja 65', True),
+                                 (B.R_MIRROR, 'Зеркало-шкаф Aquanet 50', False), (B.R_MIRROR, 'Шкаф зеркальный Neo', False),
+                                 ('диван', 'Диван с дверцей', False), ('зеркало', 'Зеркало настенное', False)):
+            self.assertEqual(B.flat_item(role, name), flat, name)
+
     def test_room_profiles_do_not_use_bath_roles(self):
         paths = glob.glob(os.path.join(SCOUT, 'rules', 'profiles', '*.json'))
         self.assertTrue(paths)

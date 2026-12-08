@@ -50,6 +50,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bath_dims  # noqa: E402 — плоское у сантехники: глубину не дописываем
 import dimless as DL  # noqa: E402 — категория без размеров: приор не ложится (catalog-holes-bank Н1)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -203,6 +204,9 @@ def main() -> int:
         if len(r) < 4:
             continue
         mid, eid, role, name = r[0], r[1], r[2], ' '.join(r[3:])
+        if bath_dims.flat_item(role, name):
+            skip['плоский предмет'] = skip.get('плоский предмет', 0) + 1
+            continue
         g = cal.get(f'{role}|{shape_of(role, name)}')
         if not g or not g['apply']:
             key = 'группа не прошла гейт' if g else 'группы нет в калибровке'

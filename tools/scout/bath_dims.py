@@ -61,6 +61,15 @@ _SINGLE = re.compile(r'(?<![\w.,/+\-№])(\d{2,3})(?:\s*(см))?(?=$|[\s,;()]|/(
 _DIA = re.compile(rf'(?:диаметр(?:ом)?|(?<![\w])[dø⌀ф])\s*[:=]?\s*(\d{{2,3}}(?:[.,]\d)?){_UNIT}(?![\d\w])', re.I)
 
 
+def flat_item(role: str, name: str) -> bool:
+    """Плоский предмет роли, где другие объёмные: дверь/ограждение душа и зеркало без шкафа. Глубина кабин и
+    зеркальных шкафов к ним не относится — типовую (`dim_prior`) не дописываем."""
+    low = (name or '').lower()
+    if role == R_SHOWER:
+        return bool(re.search(r'двер|ограждени|перегородк', low)) and not re.search(r'кабин|уголок|бокс', low)
+    return role == R_MIRROR and 'шкаф' not in low
+
+
 def clean(text: str | None) -> str:
     """HTML-сущности (бывают двойные: «&amp;quot;»), теги и неразрывные пробелы."""
     t = html.unescape(html.unescape(text or ''))
