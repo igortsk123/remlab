@@ -23,6 +23,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Callable
 
+import decor_dims
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLANNER = os.path.join(HERE, '..', '..', 'services', 'planner-solver')
 STYLE_AXES = os.path.join(HERE, 'rules', 'style-axes.json')
@@ -576,6 +578,13 @@ def build_variant(spec: Showcase, rec: dict, geo: dict, sku, dims_of, style_id, 
         if lst(role) or lst(base_role(role)):
             s = sku(items, role)
             if s:
+                # настольный декор без размеров своего типа — не в список и не в цену. В `dims_unknown` комнаты не пишем: там
+                # размещаемое без размера, и `room_guards` по нему бракует комнату целиком — ваза комнату не отменяет
+                sized = decor_dims.sized(role, s)
+                if sized is None:
+                    print(f"  декор {role}: «{s.get('name')}» — размеров по правилу типа нет, не в списке и не в цене", flush=True)
+                    continue
+                s = sized
                 # ТОЛЬКО В СПИСКЕ (`list_roles`): строка списка и запрос фото, в 3D её нет. Лампа спальни с T-20261113-22 — зависимый
                 # декор (`dep_roles`): строка без метки, место на тумбе и модель ставит `flat215_demo.room_dependent_decor`
                 decor.append({'role': role, 'sku': s, **({'list_only': True} if base_role(role) in spec.list_roles else {})})

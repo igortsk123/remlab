@@ -40,6 +40,7 @@ HUNGRY = RULES['hungry_style']                                        # «гол
 HUNGRY_STYLE_MIN = float(HUNGRY['style_min'])                         # 6,0 — только для пар, где замен меньше минимума
 STARVING_BELOW = int(RULES['starving_below'])                         # минимум замен в полосе на пару (один источник с `tests_chain`/`demo_band`)
 import price_tiers as PT                                              # ценовые ступени роли — одно место правила границ
+import decor_dims                                                    # правило размеров настольного декора по типу
 SEGMENTS_ON = os.environ.get('DEMO_SWAP_SEGMENTS', '1') != '0'        # 0 — откат на группу «подкатегория × стиль» (потолок на все цены)
 STYLES = ('лофт', 'сканди', 'джапанди', 'минимализм', 'неоклассика', 'современный')
 # роли, которые демо расставляет объёмными моделями (ковры и прочее плоское — вклейкой)
@@ -79,7 +80,7 @@ with cand as (
    where p.cat_role in ({_lit(ROLES)})
      and {"" if any_mesh else "p.mesh_status = 'ready' and "}p.in_stock and p.status = 'active'
      -- круглое (столик, пуф, кашпо) — диаметр за обе стороны: общая норма размеров (verify 14.10, conv-03)
-     and coalesce(p.w_cm, p.dia_cm) is not null and coalesce(p.d_cm, p.dia_cm) is not null and p.h_cm is not null
+     and coalesce(p.w_cm, p.dia_cm) is not null and coalesce(p.d_cm, p.dia_cm) is not null and p.h_cm is not null{decor_dims.sql_not_round(ROLES)}
      and coalesce(p.image_url_hd, p.image_url) is not null and coalesce(p.photo_alive, true)  -- conv-05
      -- СТИЛЬ — БАЛЛ 0–10 ≥ порога (conv-03, ADR-0245/0271; rules/demo-swap.json), а не ступень обогащения;
      -- «универсальный» без исключения — тоже по баллу, но ниже в порядке

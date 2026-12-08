@@ -30,6 +30,7 @@ if __name__ == '__main__':
     import build_stamp as _BSW  # noqa: E402
     _BSW.watch_rules()
 import bank_paths as _BP  # noqa: E402
+import decor_dims as _DECOR  # noqa: E402 — размеры настольного декора: правило по типу
 import atomic_io as _AIO  # noqa: E402 — выходные json сборки пишутся подменой, не обрезкой (T-20261105-59)
 import room_bindings as _RB  # noqa: E402 — привязка, индекс прода и правило годности модели (одно с банком, T-20261106-70)
 import product_names as _PN  # noqa: E402 — ЕДИНОЕ правило названия товара: витрина и туры (T-20261119-97)
@@ -1147,18 +1148,17 @@ def feed_envs() -> tuple[dict, dict]:
 def set_feed_row(base: str, it: dict | None, style: str | None) -> dict | None:
     """Товар набора → строка ленты замен его роли, или None, если показать его заменой нельзя. Одна проверка для ленты
     (`build`) и для счёта «есть ли чем заменить» (`bench_pool`, demo-19 Г2)."""
-    env_all, env_decor = feed_envs()
+    env_all, _ = feed_envs()
     if soft_role(base):
         return soft_feed_row(base, it, style)
     if base not in env_all or not it or not it.get('img'):
         return None
     lo, hi = env_all[base]
+    # НАСТОЛЬНЫЙ ДЕКОР — ПРАВИЛО РАЗМЕРОВ ЕГО ТИПА (`decor_dims`, то же, что у сборки вариантов): без ширины, глубины или высоты
+    # сцена вазу не поставит, а диаметр круглого служит шириной и глубиной
+    it = _DECOR.sized(base, it)
     # без ОБОИХ габаритов товар примерять нечестно: объект пришлось бы «додумать»
-    if not (it.get('w') and it.get('d')):
-        return None
-    # У НАСТОЛЬНОГО ДЕКОРА ТРЕБУЕМ И ВЫСОТУ (08.09). Ваза встаёт на столешницу, и без высоты сцена её поставить не может —
-    # предлагать в замену то, что не появится в кадре, нельзя (пул это условие держит с самого начала, лента — не держала).
-    if base in env_decor and not it.get('h'):
+    if it is None or not (it.get('w') and it.get('d')):
         return None
     side = max(it.get('w') or 0, it.get('d') or 0) if base == 'ковёр' else (it.get('w') or 0)
     if not (lo <= side <= hi):
@@ -2003,6 +2003,27 @@ def room_variants(room_type: str, apt: dict, flags: dict, variants: list, feeds:
     return geos, R.room_bands(spec, bank, geos)
 
 
+def set_decor(items: dict, dims_unknown: list, tag: str = '') -> list:
+    """Настольный декор и мягкое набора → строки списка варианта. Декор без размеров по правилу типа (`decor_dims`) в список и в
+    цену не идёт — как напольный предмет без размера, строкой в `dims_unknown` (T-20261208-07)."""
+    decor = []
+    for role, _it in (items or {}).items():
+        soft = soft_role(role)
+        if (role.split(' ')[0] in DECOR_ROLES or soft) and _it and _it.get('name'):
+            sk = _sku(items, role)
+            if sk:
+                if soft:
+                    sk['msid'] = None
+                sk = _DECOR.sized(role, sk)
+                if sk is None:
+                    print(f"  декор {tag} {role}: «{_it.get('name')}» — размеров по правилу типа нет, не в списке и не в цене",
+                          flush=True)
+                    dims_unknown.append({'role': role, 'name': _it.get('name')})
+                    continue
+                decor.append({'role': role, 'sku': sk})
+    return decor
+
+
 def build() -> dict:
     flat = json.load(open(os.path.join(HERE, 'flat215.json'), encoding='utf-8'))
     sets = json.load(open(BANK['bank'], encoding='utf-8'))
@@ -2077,15 +2098,7 @@ def build() -> dict:
         # МЯГКОЕ — ТЕМ ЖЕ СПИСКОМ, НО БЕЗ МЕСТА В 3D (demo-24, владелец 23.10: «должны быть в списке, но появляться на 3D-модели
         # не должны, а отправляться в GPT должны; нет смысла из них меши делать»). Подушки, шторы, плед — в списке, сумме и
         # «Улучшить фото»; сцена и план их не рисуют (`soft_role` по роли, на странице — `rules.soft_roles`). Модели у них нет: `msid` пуст
-        decor = []
-        for role, _it in (items or {}).items():
-            soft = soft_role(role)
-            if (role.split(' ')[0] in DECOR_ROLES or soft) and _it and _it.get('name'):
-                sk = _sku(items, role)
-                if sk:
-                    if soft:
-                        sk['msid'] = None
-                    decor.append({'role': role, 'sku': sk})
+        decor = set_decor(items, dims_unknown, f'set{n}')
         # ЛЮСТРА — В ЦЕНУ И НА ПОТОЛОК (T-20261112-66): раньше роль не выгружалась вовсе, в 3D висел условный плафон
         ch = chandelier_decor(sets, n - 1, f'set{n}', objs, (liv['w'], liv['d']))
         if ch:
