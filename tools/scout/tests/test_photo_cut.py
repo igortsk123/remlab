@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T-20261208-28: фильтр фото «вырежется ли товар чисто» (photo_bg.cut_*) на 8 настоящих фото фида и выключатель в отборе под меши.
+"""T-20261208-28: фильтр фото «вырежется ли товар чисто» (photo_bg.cut_*) на настоящих фото фида и выключатель в отборе под меши.
 
 Фото — уменьшенные копии (длинная сторона 480) из разметки глазом 08.12. Без БД и сети; нужны numpy, pillow, opencv.
   python tools/scout/tests/test_photo_cut.py
@@ -45,13 +45,50 @@ EXPECT = {
     'chistoe-stul-tonkie-nozhki': (PB.CLEAN, 'один предмет'),       # тонкие ножки не распадаются на «предметы»
     'chistoe-divan-ten-do-kraya': (PB.CLEAN, 'один предмет'),       # мягкая тень до краёв — не «обрезано»
     'brak-komnata': (PB.REJECT, 'снимок в комнате'),                # комната с белыми полями сверху и снизу
-    'brak-televizor': (PB.REJECT, 'отдельный предмет'),             # телевизор над тумбой
-    'brak-rossyp-detalej': (PB.REJECT, 'отдельный предмет'),
+    'obrezka-televizor': (PB.CROP, 'телевизор стоит отдельно'),     # тумба + отдельный телевизор — НЕ брак (владелец TG 4805)
+    'brak-tv-v-stenke': (PB.REJECT, 'телевизор вплотную'),          # телевизор внутри стенки
     'brak-obrezano': (PB.REJECT, 'упирается в края'),
 }
 for name, (want_v, word) in EXPECT.items():
     v, why, f = PB.cut_check(img(name), RULES)
     check(f'{name}: {want_v}', v == want_v and word in why, f'{v}: {why} {f}')
+
+v, why, _ = PB.cut_check(img('melochi-rossyp-detalej'), RULES)      # крепёж — не мебель, его отсекает список подкатегорий
+check('россыпь мелких деталей фильтр фото не бракует', v != PB.REJECT, f'{v}: {why}')
+
+# нормальные товары, которые фильтр браковал (найдено глазом по спросу): впритык к кадру и на студийном фоне — не брак
+for name in ('vpritik-komod', 'vpritik-stol', 'studiya-kreslo'):
+    v, why, _ = PB.cut_check(img(name), RULES)
+    check(f'{name} — не брак', v != PB.REJECT, f'{v}: {why}')
+grey = np.full((480, 640, 3), 185, np.uint8)                          # ровный серый фон без единой белой точки
+grey[120:380, 180:460] = (90, 60, 40)
+v, why, _ = PB.cut_check(Image.fromarray(grey), RULES)
+check('товар на ровном сером фоне — не брак', v == PB.DOUBT and 'студийный' in why, f'{v}: {why}')
+F2 = {'bg_light': 0.55, 'extra': 0, 'extra_ratio': 0.0, 'touch': 2, 'fg_share': 0.5, 'white_corners': 0, 'studio': False}
+check('комната без белых углов — брак', PB.cut_verdict(dict(F2, touch_opposite=True), RULES)[0] == PB.REJECT)
+check('впритык к противоположным краям — не брак',
+      PB.cut_verdict(dict(F2, bg_light=0.86, white_corners=4, touch_opposite=True), RULES)[0] == PB.DOUBT)
+check('обрезан по соседним краям — брак', PB.cut_verdict(dict(F2, bg_light=0.95, white_corners=4, touch_opposite=False), RULES)[0] == PB.REJECT)
+
+# рамка товара: тумба остаётся, телевизор — снаружи
+tv = np.array(img('obrezka-televizor').convert('RGB'))
+h, w = tv.shape[:2]
+_, _, f = PB.cut_check(Image.fromarray(tv), RULES)
+x0, y0, x1, y1 = (round(c * s) for c, s in zip(f['box'], (w, h, w, h)))
+ys, xs = np.where(tv.max(axis=2) < 60)
+top = ys < h // 2                                                    # тёмное в верхней половине — экран
+sx0, sx1, sy0, sy1 = xs[top].min(), xs[top].max() + 1, ys[top].min(), ys[top].max() + 1
+check('рамка не захватывает телевизор', y0 >= sy1, (f['box'], sy1 / h))
+check('рамка держит всю тумбу', x1 - x0 > 0.35 * w and y1 > 0.8 * h, f['box'])
+
+# тот же телевизор опущен на тумбу и перекрывает её — отрезать нечем
+over = tv.copy()
+screen = tv[sy0:sy1, sx0:sx1].copy()
+over[sy0:sy1, sx0:sx1] = 255
+bottom = y0 + (y1 - y0) // 2
+over[bottom - (sy1 - sy0):bottom, sx0:sx1] = screen
+v, why, _ = PB.cut_check(Image.fromarray(over), RULES)
+check('телевизор перекрывает товар — брак', v == PB.REJECT and 'телевизор вплотную' in why, f'{v}: {why}')
 
 # прозрачный фон = белый: тот же товар в RGBA не становится браком
 clear = np.array(img('chistoe-stul-tonkie-nozhki').convert('RGBA'))
@@ -66,6 +103,10 @@ check('пустой белый кадр — не «чистое»', v == PB.DOUB
 F = {'bg_light': 1.0, 'extra': 0, 'extra_ratio': 0.0, 'touch': 0}
 check('касание одной стороны — сомнительное', PB.cut_verdict(dict(F, touch=1), RULES)[0] == PB.DOUBT)
 check('мелкая отдельная деталь — сомнительное', PB.cut_verdict(dict(F, extra=1, extra_ratio=0.05), RULES)[0] == PB.DOUBT)
+check('крупный лишний с просветом — обрезка', PB.cut_verdict(dict(F, extra=1, extra_ratio=0.4, gap=0.1), RULES)[0] == PB.CROP)
+check('крупный лишний вплотную рядом — сомнительное', PB.cut_verdict(dict(F, extra=1, extra_ratio=0.4, gap=0.01), RULES)[0] == PB.DOUBT)
+check('два предмета одной величины — не режем', PB.cut_verdict(dict(F, extra=1, extra_ratio=0.9, gap=0.1, twin=True), RULES)[0] == PB.DOUBT)
+check('обрезка в комнате не спасает', PB.cut_verdict(dict(F, extra=1, extra_ratio=0.4, gap=0.1, bg_light=0.5), RULES)[0] == PB.REJECT)
 check('фон светлый не везде — сомнительное', PB.cut_verdict(dict(F, bg_light=0.85), RULES)[0] == PB.DOUBT)
 
 # выключатель: в конфиге репо ВЫКЛ, спрос не меняется, фото не качаются
@@ -77,7 +118,8 @@ def no_fetch(url):
 
 
 WANT = {'1:chist': {'role': 'диван', 'image_url': '//cdn/chistoe-divan'},
-        '1:brak': {'role': 'тв-тумба', 'image_url': 'https://cdn/brak-televizor'},
+        '1:brak': {'role': 'стенка', 'image_url': 'https://cdn/brak-tv-v-stenke'},
+        '1:tumba': {'role': 'тв-тумба', 'image_url': 'https://cdn/obrezka-televizor'},
         '1:kover': {'role': 'ковёр', 'image_url': 'https://cdn/brak-komnata'},
         '1:net': {'role': 'диван', 'image_url': 'https://cdn/net-takogo'}}
 got, st = PB.cut_gate(WANT, RULES, fetcher=no_fetch)
@@ -96,23 +138,26 @@ def fake_fetch(url):
 
 
 got, st = PB.cut_gate(WANT, on, fetcher=fake_fetch)
-check('включён: брак убран, остальное на месте', sorted(got) == ['1:chist', '1:kover', '1:net'], sorted(got))
-check('включён: счётчики', (st['checked'], st['rejected'], st['errors']) == (2, 1, 1), st)
+check('включён: брак убран, остальное на месте', sorted(got) == ['1:chist', '1:kover', '1:net', '1:tumba'], sorted(got))
+check('включён: счётчики', (st['checked'], st['rejected'], st['crop'], st['errors']) == (3, 1, 1, 1), st)
+check('с обрезкой — рамка в выходе, у прочих её нет',
+      len(got['1:tumba'].get('cut_box') or []) == 4 and 'cut_box' not in got['1:chist'] and 'cut_box' not in WANT['1:tumba'], got['1:tumba'])
 check('роль без меша не проверяется', not any('brak-komnata' in u for u in calls), calls)
 check('адрес без схемы дополняется https', 'https://cdn/chistoe-divan' in calls, calls)
 calls.clear()
 got2, _ = PB.cut_gate(WANT, on, fetcher=fake_fetch)
-check('повтор берёт вердикт из кэша (качает только то, что не скачалось)', calls == ['https://cdn/net-takogo'] and got2.keys() == got.keys(), calls)
+check('повтор берёт вердикт и рамку из кэша (качает только то, что не скачалось)',
+      calls == ['https://cdn/net-takogo'] and got2 == got, calls)
 on2 = copy.deepcopy(on)
-on2['verdict']['extra_ratio_reject'] = 9.0
+on2['measure']['screen_min_frame'] = 0.9                             # телевизор перестаём узнавать
 calls.clear()
 got3, _ = PB.cut_gate(WANT, on2, fetcher=fake_fetch)
-check('сменили порог — кэш не используется, вердикт новый', '1:brak' in got3 and len(calls) == 3, (sorted(got3), calls))
+check('сменили порог — кэш не используется, вердикт новый', '1:brak' in got3 and len(calls) == 4, (sorted(got3), calls))
 
 
 
 def cut_off(url):
-    if 'brak-televizor' in url:
+    if 'brak-tv' in url:
         raise KeyboardInterrupt                                      # прогон прервали на втором фото
     return fake_fetch(url)
 
@@ -126,7 +171,7 @@ except KeyboardInterrupt:
     pass
 calls.clear()
 PB.cut_gate(WANT, on3, fetcher=fake_fetch)
-check('прерванный прогон не теряет уже проверенное', 'https://cdn/chistoe-divan' not in calls and len(calls) == 2, calls)
+check('прерванный прогон не теряет уже проверенное', 'https://cdn/chistoe-divan' not in calls and len(calls) == 3, calls)
 
 on4 = copy.deepcopy(on)
 on4['cache'] = os.path.join(FIX, 'chistoe-divan.jpg', 'cache.json')   # «папка» — это файл: записать некуда

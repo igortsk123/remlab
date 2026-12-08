@@ -132,10 +132,10 @@ def fetch(url: str, timeout: int = 40) -> Image.Image:
 # Владелец TG 4785 (08.12): товары, которые чисто не вырезать, — в брак ДО мешей. Только OpenCV по фото фида: без нейросетей,
 # без вырезки и без денег. Пороги и выключатель — `rules/photo-cut-filter.json` (по умолчанию ВЫКЛ: очередь мешей не меняется).
 # `measure()` выше отвечает на другой вопрос («белая ли карточка», метка на глаза) и не меняется.
-# Чего фильтр НЕ видит: чужой предмет, стоящий вплотную к товару (книги на полках, телевизор внутри стенки), — контур у них общий.
+# Чего фильтр НЕ видит: чужое вплотную к товару, кроме телевизора (книги и декор на полках), — контур у них общий.
 CUT_RULES = os.path.join(HERE, 'rules', 'photo-cut-filter.json')
-CLEAN, DOUBT, REJECT = 'чистое', 'сомнительное', 'брак'
-CUT_VERSION = 2          # поменял признаки или вердикт в коде — подними: кэш вердиктов сбросится
+CLEAN, CROP, DOUBT, REJECT = 'чистое', 'чистое с обрезкой', 'сомнительное', 'брак'
+CUT_VERSION = 4          # поменял признаки или вердикт в коде — подними: кэш вердиктов сбросится
 
 
 def cut_rules(path: str | None = None) -> dict:
@@ -144,8 +144,47 @@ def cut_rules(path: str | None = None) -> dict:
         return json.load(f)
 
 
+def _cut_screens(a, r: dict) -> list:
+    """«Экраны» на кадре: ровные почти чёрные нейтральные прямоугольники с пропорцией телевизора. → [(x, y, ширина, высота)]."""
+    import cv2
+    h, w = a.shape[:2]
+    dark = ((a.max(axis=2) < r['screen_dark']) & (a.max(axis=2).astype(int) - a.min(axis=2) <= r['screen_chroma'])).astype(np.uint8)
+    dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dark, 8)
+    gray = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
+    out = []
+    for i in range(1, n):
+        x, y, cw, ch, area = (int(v) for v in st[i])
+        if cw * ch < r['screen_min_frame'] * h * w or area < r['screen_rect'] * cw * ch:
+            continue
+        if not r['screen_aspect'][0] <= cw / ch <= r['screen_aspect'][1]:
+            continue
+        inner = cv2.erode((lab == i).astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)
+        if inner.any() and float(gray[inner].std()) <= r['screen_std']:
+            out.append((x, y, cw, ch))
+    return out
+
+
+def _white_corners(a, r: dict) -> int:
+    """Сколько углов кадра (после срезки сплошных белых полей) белые. Комната с белыми полями — прямоугольный снимок, его углы
+    заняты обстановкой; у товара впритык к краям углы остаются фоном."""
+    white = a.min(axis=2) >= r['white_min']
+    rows = np.where(white.mean(axis=1) < r['bar_share'])[0]
+    cols = np.where(white.mean(axis=0) < r['bar_share'])[0]
+    if not len(rows) or not len(cols):
+        return 4
+    c = white[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+    cy, cx = max(3, round(c.shape[0] * r['corner_size'])), max(3, round(c.shape[1] * r['corner_size']))
+    return sum(float(q.mean()) >= r['corner_white'] for q in (c[:cy, :cx], c[:cy, -cx:], c[-cy:, :cx], c[-cy:, -cx:]))
+
+
+def _gap(a: tuple, b: tuple) -> int:
+    """Просвет между рамками (x0, y0, x1, y1) в пикселях; 0 — пересекаются или соприкасаются."""
+    return max(0, b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
+
+
 def cut_features(img: Image.Image, rules: dict | None = None) -> dict:
-    """Числа по фото: светлый фон у краёв, отдельные крупные предметы, касание края, «занятость» кадра."""
+    """Числа по фото: светлый фон у краёв, отдельные предметы и рамка товара, телевизор, касание края."""
     import cv2  # лениво: очередь мешей и CI без OpenCV импортируют модуль и с выключенным фильтром
     r = (rules or cut_rules())['measure']
     im = img
@@ -177,60 +216,120 @@ def cut_features(img: Image.Image, rules: dict | None = None) -> dict:
     cv2.drawContours(solid, cont, -1, 1, cv2.FILLED)
 
     n, lab, st, _ = cv2.connectedComponentsWithStats(solid, 8)
-    comps = sorted(range(1, n), key=lambda i: -int(st[i, cv2.CC_STAT_AREA]))
-    extra, extra_ratio, touch = 0, 0.0, 0
-    if comps:
-        m = comps[0]
-        mx, my, mw, mh, ma = (int(v) for v in st[m])
-        for i in comps[1:]:
-            x, y, cw, ch, area = (int(v) for v in st[i])
-            inside = max(0, min(x + cw, mx + mw) - max(x, mx)) * max(0, min(y + ch, my + mh) - max(y, my)) / (cw * ch)
-            if inside >= r['inside_main']:
-                continue                                   # деталь самого товара внутри его рамки
-            ratio = area / ma
-            if ratio >= r['extra_min_ratio'] and area >= r['extra_min_frame'] * h * w:
-                extra += 1
-                extra_ratio = max(extra_ratio, ratio)
-        # касание края — только плотный цвет: мягкая тень под товаром бледная и доходит до краёв кадра у честных карточек
-        dense = (lab == m) & (diff > r['touch_diff'])
-        for edge in (dense[0], dense[-1], dense[:, 0], dense[:, -1]):
-            touch += bool(edge.mean() >= r['touch_share'])
+    area = {i: int(st[i, cv2.CC_STAT_AREA]) for i in range(1, n)}
+    box = {i: (int(st[i, 0]), int(st[i, 1]), int(st[i, 0] + st[i, 2]), int(st[i, 1] + st[i, 3])) for i in range(1, n)}
+    screens = _cut_screens(a, r)
 
-    return {'bg_light': round(float(np.mean(side_share)), 3),
-            'bg_worst': round(min(side_share), 3),
-            'extra': extra,
-            'extra_ratio': round(extra_ratio, 3),
-            'touch': touch,
-            'fg_share': round(float(solid.mean()), 3),
-            'edges': round(float((edges > 0).mean()), 4)}
+    def is_screen(i):                 # предмет целиком и есть телевизор
+        x0, y0, x1, y1 = box[i]
+        return any(cw * ch >= r['screen_whole'] * (x1 - x0) * (y1 - y0) and x0 - 4 <= x and y0 - 4 <= y and x + cw <= x1 + 4
+                   and y + ch <= y1 + 4 for x, y, cw, ch in screens)
+
+    # ровный студийный фон (светло-серый, с переходом): все четыре стороны гладкие и без цвета — это не комната
+    soft = (a.min(axis=2) >= r['studio_min']) & (a.max(axis=2).astype(int) - a.min(axis=2) <= r['studio_chroma'])
+    smooth = all(float(s.mean()) >= r['studio_side'] for s in (soft[:b], soft[-b:], soft[:, :b], soft[:, -b:])) and \
+        all(float((s > 0).mean()) <= r['studio_edges'] for s in (edges[:b], edges[-b:], edges[:, :b], edges[:, -b:]))
+
+    res = {'bg_light': round(float(np.mean(side_share)), 3), 'bg_worst': round(min(side_share), 3), 'extra': 0, 'extra_ratio': 0.0,
+           'white_corners': _white_corners(a, r), 'studio': bool(smooth), 'touch_opposite': False,
+           'twin': False, 'gap': 1.0, 'tv_touch': False, 'tv_apart': False, 'box': None, 'touch': 0,
+           'fg_share': round(float(solid.mean()), 3), 'edges': round(float((edges > 0).mean()), 4)}
+    if not area:
+        return res
+
+    # ТОВАР: телевизор им не считается; из крупных предметов — тот, что стоит ниже всех
+    own = [i for i in area if not is_screen(i)] or list(area)
+    big = max(area[i] for i in own)
+    m = max((i for i in own if area[i] >= r['product_min_of_big'] * big), key=lambda i: (box[i][3], area[i]))
+
+    others = []
+    mx0, my0, mx1, my1 = box[m]
+    for i in area:
+        if i == m:
+            continue
+        x0, y0, x1, y1 = box[i]
+        inside = max(0, min(x1, mx1) - max(x0, mx0)) * max(0, min(y1, my1) - max(y0, my0)) / ((x1 - x0) * (y1 - y0))
+        if inside >= r['inside_main']:
+            continue                                       # деталь самого товара внутри его рамки
+        if area[i] / area[m] >= r['extra_min_ratio'] and area[i] >= r['extra_min_frame'] * h * w:
+            others.append(i)
+
+    keep = box[m]
+    if others:
+        res['extra'] = len(others)
+        res['extra_ratio'] = round(max(area[i] for i in others) / area[m], 3)
+        res['tv_apart'] = any(is_screen(i) for i in others)
+        res['twin'] = any(area[i] >= r['twin_ratio'] * area[m] and not is_screen(i) for i in others)
+        large = [i for i in others if area[i] >= r['large_ratio'] * area[m] or is_screen(i)]
+        for i in others:                                   # мелкое вплотную к товару — скорее его же часть: берём в рамку
+            if i not in large and _gap(box[m], box[i]) < r['crop_gap'] * max(h, w):
+                keep = (min(keep[0], box[i][0]), min(keep[1], box[i][1]), max(keep[2], box[i][2]), max(keep[3], box[i][3]))
+        if large:
+            res['gap'] = round(min(_gap(keep, box[i]) for i in large) / max(h, w), 3)
+    pad = round(r['box_pad'] * max(h, w))
+    if others and res['gap'] < 1.0:
+        pad = min(pad, round(res['gap'] * max(h, w) / 2))     # запас рамки не должен захватить лишний предмет
+    res['box'] = [round(max(0, keep[0] - pad) / w, 4), round(max(0, keep[1] - pad) / h, 4),
+                  round(min(w, keep[2] + pad) / w, 4), round(min(h, keep[3] + pad) / h, 4)]
+
+    # телевизор ВНУТРИ контура товара: стоит на нём вплотную, перекрывает или вписан в стенку — отрезать нечем
+    for x, y, cw, ch in screens:
+        cx, cy = x + cw // 2, y + ch // 2
+        if lab[cy, cx] == m and cw * ch <= r['screen_max_of_product'] * area[m]:
+            res['tv_touch'] = True
+
+    # касание края — только плотный цвет: мягкая тень под товаром бледная и доходит до краёв кадра у честных карточек
+    dense = (lab == m) & (diff > r['touch_diff'])
+    top, bottom, left, right = (bool(edge.mean() >= r['touch_share']) for edge in (dense[0], dense[-1], dense[:, 0], dense[:, -1]))
+    res['touch'] = top + bottom + left + right
+    res['touch_opposite'] = res['touch'] == 2 and (top and bottom or left and right)
+    return res
 
 
 def cut_verdict(f: dict, rules: dict | None = None) -> tuple[str, str]:
-    """(«чистое» | «сомнительное» | «брак», причина словами) по числам `cut_features`. Чистая функция."""
-    t = (rules or cut_rules())['verdict']
-    bad, doubt = [], []
+    """(«чистое» | «чистое с обрезкой» | «сомнительное» | «брак», причина словами) по числам `cut_features`. Чистая функция.
+
+    Лишний предмет сам по себе НЕ брак (владелец TG 4805): отдельно стоящий отрезается рамкой `box`. Брак — когда не отрезать."""
+    rules = rules or cut_rules()
+    t = rules['verdict']
+    gap_min = rules['measure']['crop_gap']
+    bad, doubt, crop = [], [], []
     if f.get('fg_share') == 0:
         doubt.append('предмет на фото не найден (пустой кадр или заглушка)')
-    if f['bg_light'] < t['bg_light_reject']:
+    studio = f['bg_light'] < t['bg_light_reject'] and f.get('studio')   # серый фон меряется от белого — касанию края не верим
+    if studio:
+        doubt.append('фон не белый, а ровный студийный')
+    elif f['bg_light'] < t['bg_light_reject'] and f.get('white_corners', 0) >= t['card_corners']:
+        doubt.append('товар впритык к краям кадра, углы белые')
+    elif f['bg_light'] < t['bg_light_reject']:
         bad.append(f'фон не однотонный светлый (светлого по краям {f["bg_light"]:.0%}) — похоже на снимок в комнате')
     elif f['bg_light'] < t['bg_light_clean']:
         doubt.append(f'светлый фон не везде ({f["bg_light"]:.0%} краёв)')
-    if f['extra'] and f['extra_ratio'] >= t['extra_ratio_reject']:
-        bad.append(f'в кадре ещё крупный отдельный предмет ({f["extra_ratio"]:.0%} от главного, всего лишних: {f["extra"]})')
-    elif f['extra']:
-        doubt.append(f'есть мелкие отдельные предметы или детали: {f["extra"]}')
-    if f['touch'] >= t['touch_sides_reject']:
+    if f.get('tv_touch'):
+        bad.append('телевизор вплотную к товару или перекрывает его — не отделить')
+    if f['extra']:
+        large = f.get('tv_apart') or f['extra_ratio'] >= rules['measure']['large_ratio']
+        if f.get('twin'):
+            doubt.append('несколько отдельных предметов одной величины — какой из них товар, не ясно')
+        elif large and f.get('gap', 0) >= gap_min:
+            what = 'телевизор' if f.get('tv_apart') else 'лишний предмет'
+            crop.append(f'{what} стоит отдельно и товара не касается — вырезать по рамке товара')
+        elif large:
+            doubt.append('лишний предмет совсем рядом с товаром — рамкой не отрезать')
+        else:
+            doubt.append(f'есть мелкие отдельные предметы или детали: {f["extra"]}')
+    if f['touch'] >= t['touch_sides_reject'] and not f.get('touch_opposite') and not studio:
         bad.append(f'предмет упирается в края кадра с {f["touch"]} сторон')
     elif f['touch']:
-        doubt.append('предмет касается края кадра')
-    if bad:
-        return REJECT, '; '.join(bad)
-    if doubt:
-        return DOUBT, '; '.join(doubt)
+        doubt.append('предмет касается края кадра' if f['touch'] == 1 else 'предмет впритык к двум противоположным краям кадра')
+    for verdict, why in ((REJECT, bad), (DOUBT, doubt), (CROP, crop)):
+        if why:
+            return verdict, '; '.join(why)
     return CLEAN, 'один предмет на ровном светлом фоне, края кадра свободны'
 
 
 def cut_check(img: Image.Image, rules: dict | None = None) -> tuple[str, str, dict]:
+    """→ (вердикт, причина, числа). `числа['box']` — рамка товара долями кадра [x0, y0, x1, y1]; нужна при «чистое с обрезкой»."""
     rules = rules or cut_rules()
     f = cut_features(img, rules)
     v, why = cut_verdict(f, rules)
@@ -251,10 +350,11 @@ def _cut_save(path: str, cache: dict) -> None:
 def cut_gate(want: dict, rules: dict | None = None, fetcher=None) -> tuple[dict, dict]:
     """Отбор под меши: убрать из спроса {sku: {role, image_url}} товары с вердиктом из `reject`. Возвращает (спрос, счётчики).
 
+    «Чистое с обрезкой» остаётся в спросе и получает `cut_box` — рамку товара долями кадра; в кэше она лежит рядом с вердиктом.
     Выключен (`enabled: false`) — спрос тот же объект, без сети и без OpenCV. Фото не скачалось или не разобралось — товар
     ОСТАЁТСЯ (сбой сети не приговор фото), счётчик `errors` это показывает. Из каталога и БД ничего не удаляется."""
     rules = rules or cut_rules()
-    stat = {'enabled': bool(rules.get('enabled')), 'checked': 0, 'rejected': 0, 'doubt': 0, 'errors': 0}
+    stat = {'enabled': bool(rules.get('enabled')), 'checked': 0, 'rejected': 0, 'crop': 0, 'doubt': 0, 'errors': 0}
     if not stat['enabled'] or not want:
         return want, stat
     import asset_strategy as AS
@@ -274,11 +374,11 @@ def cut_gate(want: dict, rules: dict | None = None, fetcher=None) -> tuple[dict,
         if not url or not AS.has_mesh(item.get('role')):
             keep[sku] = item
             continue
-        verdict = cache.get(url)
-        if verdict is None:
+        got = cache.get(url)
+        if got is None:
             try:
-                verdict = cut_check(fetcher('https:' + url if url.startswith('//') else url), rules)[0]
-                cache[url] = verdict
+                v, _why, f = cut_check(fetcher('https:' + url if url.startswith('//') else url), rules)
+                got = cache[url] = [v, f['box'] if v == CROP else None]
                 fresh += 1
                 if fresh % rules['cache_every'] == 0:      # первый прогон — тысячи фото: прерванный не начинает с нуля
                     _cut_save(cache_path, cache)
@@ -288,12 +388,14 @@ def cut_gate(want: dict, rules: dict | None = None, fetcher=None) -> tuple[dict,
                     print(f'  фильтр фото: {sku} не проверен ({type(e).__name__})')
                 keep[sku] = item
                 continue
+        verdict, box = got
         stat['checked'] += 1
+        stat['crop'] += verdict == CROP
         stat['doubt'] += verdict == DOUBT
         if verdict in rules['reject']:
             stat['rejected'] += 1
         else:
-            keep[sku] = item
+            keep[sku] = dict(item, cut_box=box) if box else item
     _cut_save(cache_path, cache)
     return keep, stat
 

@@ -449,7 +449,7 @@ def photo_gate(want: dict) -> dict:
         if not st['enabled']:
             return want
         print(f"[mesh_queue] фильтр фото: проверено {st['checked']}, брак (не берём) {st['rejected']}, "
-              f"сомнительных (берём) {st['doubt']}, не проверено из-за сбоя {st['errors']}", flush=True)
+              f"с обрезкой (берём) {st['crop']}, сомнительных (берём) {st['doubt']}, не проверено из-за сбоя {st['errors']}", flush=True)
         return kept
     except Exception as e:  # noqa: BLE001
         print(f'[mesh_queue] ПРЕДУПРЕЖДЕНИЕ: фильтр фото не отработал ({type(e).__name__}: {str(e)[:80]}) — спрос не меняется', flush=True)
