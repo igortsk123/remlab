@@ -76,9 +76,9 @@ def storona_geometriej(p, dver, okno):
     return 1 if (cx - kx) * rx + (cy - ky) * ry > 0 else -1
 
 
-def test_json_vkl_po_slovu_vladelca_u_kazhdogo_poroga_why():
+def test_json_vykl_po_slovu_vladelca_u_kazhdogo_poroga_why():
     d = json.loads((Path(DB.__file__).resolve().parent / 'dver_balkona.json').read_text(encoding='utf-8'))
-    assert d['enabled'] is True and d['_why'] and d['_enabled_why']
+    assert d['enabled'] is False and d['_why'] and 'TG 4562' in d['_enabled_why']
     assert all(('_' + k + '_why') in d for k in d if not k.startswith('_') and k != 'enabled')
     assert d['shirina_m'] == 0.7 and d['min_shirina_m'] == 0.6 and d['zazor_okna_m'] == 0.0
 
@@ -205,6 +205,7 @@ def test_dver_ne_stavitsya_v_naruzhnuyu_stenu_vdol_oboih_komnat():
 def test_skvoznoj_plan_pravila_pometka_okna_i_dver_odnim_prohodom(monkeypatch):
     """Безымянный Opus-балкон «5.53 м²»: строка читателя «Лоджия» (две площади) → use=balcony → окна по наружным стенам → дверь справа от окна общей стены.
     Окна балкона кодом ВЫКЛ (T-20261207-26, TG 4397): по json репо окон кода нет, дверь ставится как была; ниже — тот же путь с включённым правилом окон."""
+    monkeypatch.setitem(DB.PRAVILA, 'enabled', True)                                   # на /try ВЫКЛ (TG 4562) — тест включает сам
     src = plan([window(1.5)], name=' 4')
     stroki = {'B': {'ulica': True, 'imya': 'Лоджия', 'koef': 0.512, 'dve': '4,1/2,1', 'bez_podpisi': True}}
     pv, *_ = PP.primenit(src, '', None, None, podpisi='', ulichnye=None, stroki=stroki)

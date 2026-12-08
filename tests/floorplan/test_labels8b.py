@@ -605,6 +605,7 @@ def test_skvoznoj_antresol_na_liste_i_vysota_gemini(tmp_path, sheet, monkeypatch
 
 
 def test_minus_skvoznoj_bez_slov_lestnica_ubrana(tmp_path, sheet, monkeypatch):
+    monkeypatch.setattr(PP, 'lestnica_vklyucheno', lambda: True)                      # на /try ВЫКЛ (TG 4562) — тест включает сам
     monkeypatch.setattr(te, 'gemini_podpisi', lambda ctx: 'Холл\nКухня')
     p = TPP.with_level(stairs=[{'id': 's1', 'from': [0, 0], 'to': [0, 3], 'width': 1, 'steps': 14}])
     _res, pc, _ = TPP._run(tmp_path, sheet, monkeypatch, p)

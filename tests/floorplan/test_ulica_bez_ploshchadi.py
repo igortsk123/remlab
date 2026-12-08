@@ -42,9 +42,21 @@ def svyazat(otvet=None, stroki=None, nomera=None, po_tochke=None, zanyaty=()):
     return PP.svyazat_ulicu_bez_ploshchadi(otvet or plan(), stroki or [stroka()], nomera or nom(), po_tochke or {}, NM.metka_lista, zanyaty)
 
 
-def test_vyklyuchatel_vkl_i_s_poyasneniem():
+@pytest.fixture(autouse=True)
+def _imena_vklyucheny(tmp_path_factory, monkeypatch):
+    """На /try имена кодом выключены (владелец TG 4528, 4562–4570) — тесты поведения включают их сами в копии imena.json."""
     d = json.loads(KT.IMENA_PATH.read_text(encoding='utf-8'))
-    assert d['ulica_bez_ploshchadi']['enabled'] is True and d['_why_ulica_bez_ploshchadi'] and KT.ulica_bez_ploshchadi() is True
+    for k in ('ulica_po_privedennoj', 'bez_podpisi_po_pravilam', 'ulica_bez_ploshchadi'):
+        d[k] = dict(d[k], enabled=True)
+    f = tmp_path_factory.mktemp('imena') / 'imena.json'
+    f.write_text(json.dumps(d), encoding='utf-8')
+    monkeypatch.setattr(KT, 'IMENA_PATH', f)
+
+
+def test_vyklyuchatel_vykl_i_s_poyasneniem():
+    d = json.loads((ROOT / 'tools' / 'floorplan' / 'etazhi' / 'rules' / 'imena.json').read_text(encoding='utf-8'))      # живой файл, не копия фикстуры
+    assert d['ulica_bez_ploshchadi']['enabled'] is False and d['_why_ulica_bez_ploshchadi'] and 'TG 4562' in d['_why_vykl_0812']
+    assert KT.ulica_bez_ploshchadi(d) is False
 
 
 @pytest.mark.parametrize('po_tochke, kak', [({}, 'по номеру'), ({1: ('r2a', True)}, 'по номеру и точке')])
