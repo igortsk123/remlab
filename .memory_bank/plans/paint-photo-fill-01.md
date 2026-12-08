@@ -3,8 +3,10 @@ tier: 2
 topic: paint-photo-fill-01
 title: Покраска «фото + заливка» — порядок v3 (ADR-0457)
 scope: Покраска мешей «фото на видимое + заливка невидимого той же частью» — правило владельца программой; три прогона на 12 трудных
-status: in_progress
-updated: 2026-11-23
+status: partial
+pause_reason: "владелец 05.12 TG 5337 — фокус только рост хороших планов /try; мебель и покраска отложены"
+resume_trigger: "слово владельца вернуться к мебели/покраске"
+updated: 2026-12-08
 importance: high
 source: owner TG 99–111 (20.11), v3 — TG 839/857 (21.11) + Codex/GPT-6 ~/remlab-logs/codex-pipeline-a-{codex,gpt6}.md, Codex ~/remlab-logs/t159-1120/codex-dilemma-answer.md, второй советник (субагент Opus), исследование research-commercial-texturing.md, license-check.md
 ---

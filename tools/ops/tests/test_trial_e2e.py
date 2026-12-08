@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -19,11 +20,25 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"
 
 
+class Chasy:
+    """Часы заглушки по СОБЫТИЯМ: каждое обращение `trial_stub` к `time.time()` (загрузка, опрос) — шаг вперёд. Задание «идёт» по числу
+    обращений, поэтому нагрузка машины не меняет ни порядок стадий, ни очередь."""
+
+    def __init__(self, step: float):
+        self.t, self.step = time.time(), step
+
+    def time(self) -> float:
+        self.t += self.step
+        return self.t
+
+
 @pytest.fixture
-def stub():
+def stub(monkeypatch):
     made = []
 
-    def start(**kw):
+    def start(tick: float | None = None, **kw):
+        if tick:
+            monkeypatch.setattr(ts, "time", Chasy(tick))
         kw.setdefault("schedule", FAST)
         st = ts.StubState(**kw)
         srv = ts.serve(st)
@@ -108,7 +123,7 @@ def test_fresh_input_changes_hash_keeps_signature(plans):
 
 # ── сквозные на заглушке ──────────────────────────────────────────────────────────────────────────────
 def test_series_end_to_end(stub, plans, tmp_path):
-    st, base = stub()
+    st, base = stub(tick=0.04)  # опрос = 0,04 с часов заглушки: стадии (≥ 0,05 с) не проскакивают и под нагрузкой
     out = tmp_path / "out"
     rc = te.main(args(base, plans, out, "--input", f"E={plans / 'E.pdf'}", "--listing", f"E={plans / 'E.txt'}", "-n", "2"))
     assert rc == 0
@@ -185,12 +200,18 @@ def test_failed_job_reported(stub, plans, tmp_path):
 
 
 def test_batch_measures_queue(stub, plans, tmp_path):
-    _st, base = stub()
+    st, base = stub(tick=0.02)
     out = tmp_path / "out"
     assert te.main(args(base, plans, out, "-n", "3", "--batch", "3")) == 0
     _run, data, journal = load(out)
     q = [r["phases"]["queue"] for r in data["runs"]]
-    assert q[0] < 0.1 and q[1] > 0.4 and q[2] > q[1]  # каждое следующее ждёт предыдущее (concurrency 1)
+    assert q[0] == 0 and 0 < q[1] < q[2]  # первое взято сразу, каждое следующее ждёт дольше (concurrency 1)
+    jobs = [st.jobs[r["id"]] for r in data["runs"]]
+    assert [j["start"] for j in jobs[1:]] == [j["end"] for j in jobs[:-1]]  # взято ровно тогда, когда освободился воркер
+    for k in (1, 2):  # замерщик насчитал именно это ожидание: от загрузки до конца предыдущего
+        assert q[k] == pytest.approx(jobs[k - 1]["end"] - jobs[k]["created"], abs=0.002)
+    first = {n: next(e["status"] for e in journal if e["ev"] == "view" and e["run"] == n) for n in (1, 2, 3)}
+    assert first == {1: "running", 2: "queued", 3: "queued"}
     ahead = [e["queueAhead"] for e in journal if e["ev"] == "view" and e["run"] == 3 and e["status"] == "queued"]
     assert ahead[0] == 1  # впереди только ещё не взятое №2 (идущее №1 — не «в очереди»)
 

@@ -247,60 +247,84 @@ def test_posle_obmena_u_chitatelya_ne_bylo_smesi_v_okne(rabota, monkeypatch):
 KOD_DOLGIJ = ('import sys, time\nsys.path.insert(0, sys.argv[1])\nsys.path.append(sys.argv[2])\nimport json\nfrom pathlib import Path\nimport try_etazhi as TE\nimport try_polnyj as TP\n'
               'class Ctx:\n    py = sys.executable\n    vdir = Path(sys.argv[3])\n'
               'opus = Path(sys.argv[4])\nposk = {"sheet2": str(opus / "poisk-formy" / "list-poisk.png"), "fit_g2": json.loads((opus / "poisk-formy" / "fit-g2.json").read_text(encoding="utf-8"))}\n'
-              'def hook(s):\n    if s == "zamer-shapka":\n        Path(sys.argv[5]).write_text("v kopii")\n        time.sleep(float(sys.argv[6]))\n'
+              'def hook(s):\n    if s == "zamer-shapka":\n        Path(sys.argv[5]).write_text("v kopii")\n        t = time.time()\n'
+              '        while not Path(sys.argv[5] + ".go").exists() and time.time() - t < 600:\n            time.sleep(0.05)\n'
               'TP._kontrol_hook = hook\n'
               'sys.exit(0 if TE.nalozhenie_poisk(Ctx, opus / "plan-clean.json", posk) is None else 7)\n')
 
 
-def _zhdat(flag: Path, s: float = 60.0) -> None:
+def _zhdat(flag: Path, p: subprocess.Popen, s: float = 600.0) -> None:
+    """Ждём событие «первый стоит посреди копии»; срок — только страховка от зависания, умерший процесс виден сразу."""
     import time
     t0 = time.time()
     while not flag.exists():
+        assert p.poll() is None, p.communicate()
         assert time.time() - t0 < s, 'первый процесс не дошёл до середины установки'
         time.sleep(0.05)
 
 
-def _dolgij(opus: Path, flag: Path, pauza: float):
-    return subprocess.Popen([sys.executable, '-c', KOD_DOLGIJ, str(ROOT / 'tools' / 'floorplan'), str(ROOT / 'tools' / 'floorplan' / 'etazhi'), str(SNAP), str(opus), str(flag), str(pauza)],
+def _zamok_zanyat(monkeypatch, opus: Path, flag: Path) -> list:
+    """Подсматриваем замок `opus` этого процесса: занят (`BlockingIOError`) — значит второй ЖДЁТ первого; тут же пускаем первого дальше (`<flag>.go`).
+    → список отказов: пуст — второй прошёл, не ожидая."""
+    import fcntl
+    zanyat: list = []
+    nast = fcntl.flock
+
+    def flock(f, op):
+        try:
+            return nast(f, op)
+        except BlockingIOError:
+            if str(getattr(f, 'name', '')).endswith(f'{opus.name}.lock'):
+                zanyat.append(op)
+                Path(f'{flag}.go').write_text('')
+            raise
+    monkeypatch.setattr(fcntl, 'flock', flock)
+    return zanyat
+
+
+def _dolgij(opus: Path, flag: Path):
+    return subprocess.Popen([sys.executable, '-c', KOD_DOLGIJ, str(ROOT / 'tools' / 'floorplan'), str(ROOT / 'tools' / 'floorplan' / 'etazhi'), str(SNAP), str(opus), str(flag)],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
-def test_dva_processa_zamer_i_vtoraya_ustanovka_na_odin_opus_ne_snosyat_chuzhuyu_kopiyu(rabota, tmp_path):
+def test_dva_processa_zamer_i_vtoraya_ustanovka_na_odin_opus_ne_snosyat_chuzhuyu_kopiyu(rabota, tmp_path, monkeypatch):
     """Первый процесс — замер — стоит посреди наполнения своей копии (копия `<opus>.ustanovka-<pid>` на диске). Второй установщик (любая запись итога: `install()` идёт тем же помощником) приходит на ТОТ ЖЕ opus:
     под замком он ждёт, а не сносит чужую копию «как брошенную»; потом ставит своё поверх нового. Раньше (подбор остатков без замка) копия живого замера исчезала, и его обмен падал / ставил пустое."""
-    import time
     opus, pc, poisk, STARYJ = rabota
     _smenit_plan(pc)
     flag = tmp_path / 'flag-dir' / 'flag'
     flag.parent.mkdir()
-    p = _dolgij(opus, flag, 4.0)
+    zanyat = _zamok_zanyat(monkeypatch, opus, flag)
+    p = _dolgij(opus, flag)
     try:
-        _zhdat(flag)
+        _zhdat(flag, p)
         assert [n for n in musor(opus) if '.ustanovka-' in n], 'копия первого процесса должна лежать на диске'
-        t0 = time.time()
         TP.ustanovit_v_kopii(opus, lambda st, put: (st / 'vtoroj.txt').write_text('второй установщик', encoding='utf-8'))
-        zhdal = time.time() - t0
     finally:
-        out, err = p.communicate(timeout=120)
+        Path(f'{flag}.go').write_text('')                                                            # замка не ждали — первого всё равно отпускаем
+        out, err = p.communicate(timeout=600)
     assert p.returncode == 0, err[-500:]                                                             # первый довёл замер до конца: его копию никто не снёс
-    assert zhdal > 1.5, f'второй не ждал замок ({zhdal:.1f} с)'
+    assert zanyat, 'второй не ждал замок'
     assert (opus / 'vtoroj.txt').exists() and SO.zagruzit(opus).zamer.izmereno                       # оба результата на месте: замер первого и запись второго (поверх нового opus)
     assert komplekt(opus)['overlay/walls.csv'] != STARYJ['overlay/walls.csv'] and musor(opus) == []
 
 
-def test_dva_zamera_odnovremenno_ne_teryayut_zapis(rabota, tmp_path):
+def test_dva_zamera_odnovremenno_ne_teryayut_zapis(rabota, tmp_path, monkeypatch):
     """Два замера на один opus подряд под замком: второй видит opus после первого (его копия строится из уже НОВОГО opus), итог — один целый замер, мусора нет."""
     opus, pc, poisk, STARYJ = rabota
     _smenit_plan(pc)
     flag = tmp_path / 'flag-dir' / 'flag'
     flag.parent.mkdir()
-    p = _dolgij(opus, flag, 3.0)
+    zanyat = _zamok_zanyat(monkeypatch, opus, flag)
+    p = _dolgij(opus, flag)
     try:
-        _zhdat(flag)
+        _zhdat(flag, p)
         assert TE.nalozhenie_poisk(Ctx, pc, poisk) is None
     finally:
-        out, err = p.communicate(timeout=120)
+        Path(f'{flag}.go').write_text('')
+        out, err = p.communicate(timeout=600)
     assert p.returncode == 0, err[-500:]
+    assert zanyat, 'второй замер не ждал замок — одновременности не было'
     Z = SO.zagruzit(opus).zamer
     assert Z.izmereno and Z.osnovanie == 'hesh' and musor(opus) == []
     assert komplekt(opus)['overlay/walls.csv'] != STARYJ['overlay/walls.csv']

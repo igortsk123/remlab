@@ -21,6 +21,7 @@
 `python -m pytest <файлы/каталоги> <опции>` (T-20261127-175, карта prepush): цели раскрываются в тестовые файлы (`test_*.py`, `*_test.py`), берётся КАЖДЫЙ тест, который
 изменён или упоминает изменённый файл (те же признаки (б)), — в ЛЮБОМ job; запускается суженная `python -m pytest <только эти файлы> <опции шага>`. Нет pytest в python проверки —
 СТОП: «FAIL НЕ ЗАПУЩЕНА … нет pytest», счётчик в итоге, код 1 (проверка, которая не запустилась, не молчит и не равна «0 находок»; поставь pytest в venv). pytest без целей (весь репо) — CI.
+Новый или изменённый .json правил (пути — `rules_files` сторожа выключателей) — всегда `rule_switch_guard.py --check` (T-20261208-02).
 Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI.
 ВСЕГДА и первыми — команды `ALWAYS` (реестр конвейера `tools/ops/conveyor_check.py` и линт особых случаев `conveyor_ids.py`,
 T-20261112-121; страж заморозки `tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py`, T-try-etazhi-0 28.11 — в CI GitHub он без списков
@@ -77,6 +78,9 @@ STEP_ENV = {'python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py': {'
 # набор воспроизведения сбоев /try (T-20261206-17): гоняется при правке любого файла под SBOI_TRIGGER, даже если ни один тест его не упоминает
 SBOI_TEST = 'tests/floorplan/test_sboi_try.py'
 SBOI_TRIGGER = 'tools/floorplan/'
+# сторож выключателей (T-20261208-02): новый или изменённый .json правил — всегда запускаем его, хотя файл никто не «упоминает» (08.12 дважды: зелёный prepush у рабочего,
+# красный сторож только при вливании). Какие файлы считать правилами, решает сам сторож (`rules_files`) — своего списка путей здесь нет
+SWITCH_GUARD = 'tools/ops/rule_switch_guard.py'
 
 
 def _strip_installs(cmd: str) -> str:
@@ -217,6 +221,19 @@ def mentions(src_path: str, src: str, f: str, unique_base: bool) -> bool:
     return False
 
 
+def rule_files_changed(changed: list, root: str) -> list:
+    """Изменённые .json, которые сторож выключателей считает файлами правил в копии `root`. Функция берётся из сторожа РЯДОМ с этим скриптом: pre-push хук —
+    ссылка на основную копию, а проверяет ветку, где сторож может быть старым."""
+    js = [f for f in changed if f.endswith('.json')]
+    if not js:
+        return []
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import rule_switch_guard
+    seen = rule_switch_guard.rules_files(root)
+    return [f for f in js if f in seen]
+
+
 def select(units: list, changed: list, root: str) -> list:
     """Команды, которые касаются изменённых файлов: сперва запускающие их прямо, потом читающие."""
     files = _repo_files(root)
@@ -290,6 +307,15 @@ def select(units: list, changed: list, root: str) -> list:
             pt = bu['pytest']
             cmd = 'python -m pytest ' + SBOI_TEST + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
             direct.append(dict(bu, cmd=cmd, paths=[SBOI_TEST], tests=[SBOI_TEST], pytest=dict(pt, tests=[SBOI_TEST]), why=['всегда при правке %s** (набор сбоев /try, T-20261206-17)' % SBOI_TRIGGER]))
+    rules = rule_files_changed(changed, root)      # T-20261208-02: сторож выключателей — шагом CI, один раз; файлы правил в причинах (их содержимое видит память «зелёного»)
+    if rules:
+        gu = next((u for u in units if not u['slow'] and SWITCH_GUARD in u['paths'] and '--check' in u['cmd'].split()), None)
+        if gu:
+            have = next((u for u in direct + indirect if u['cmd'] == gu['cmd']), None)
+            if have:
+                have['why'] = sorted(set(have['why']) | set(rules))
+            else:
+                direct.append(dict(gu, why=rules))
     return always + direct + indirect
 
 
@@ -594,7 +620,8 @@ HELP = """prepush_check.py — проверка ПЕРЕД ПУШЕМ: быст�
 
 ЧТО ДЕЛАЕТ. Берёт список изменённых файлов, находит в .github/workflows/ci.yml команды, которые их запускают или читают (карта «путь → команда» строится из
 ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py, conveyor_ids.py и страж заморозки test_no_frozen_sheets_in_repo.py. pytest-шаги сужаются до тестов, которые изменены или упоминают
-изменённый файл; правка conftest.py / __init__.py тянет ВСЕ тесты их каталога и подкаталогов из pytest-шагов CI. pnpm, docker, playwright, pip и pytest без целей
+изменённый файл; правка conftest.py / __init__.py тянет ВСЕ тесты их каталога и подкаталогов из pytest-шагов CI. Новый или изменённый .json правил
+(какие — решает сторож выключателей) запускает rule_switch_guard.py --check. pnpm, docker, playwright, pip и pytest без целей
 (весь репо) — не локально: их проверяет CI. Команды идут без живой базы (docker подменён, как в CI).
 
 ЗАПУСК.

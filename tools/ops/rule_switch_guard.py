@@ -83,6 +83,18 @@ def match_any(name: str, patterns) -> str | None:
     return None
 
 
+def _found(root: str, patterns, recursive: bool = False) -> set:
+    """Файлы под шаблонами (пути от корня), без самих файлов сторожа."""
+    return {_rel(root, f) for g in patterns for f in glob.glob(os.path.join(root, g), recursive=recursive) if os.path.basename(f) not in SELF_FILES}
+
+
+def rules_files(root: str = ROOT) -> set:
+    """Все файлы, на которые смотрит сторож: RULES_GLOBS и шаблоны `scan` его настроек. Этим же prepush решает, запускать ли сторожа (T-20261208-02)."""
+    cfg = _load(os.path.join(root, 'tools', 'scout', 'rules', 'switch-settings.json'))
+    scan = list(cfg.get('scan') or []) if isinstance(cfg, dict) else []
+    return _found(root, RULES_GLOBS, True) | _found(root, scan)
+
+
 def collect(root: str, cfg: dict) -> tuple:
     """→ ({имя: значение}, [файлы правил вне scan и skip_files], [ошибки конфига])."""
     scan = list(cfg.get('scan') or [])
@@ -91,15 +103,10 @@ def collect(root: str, cfg: dict) -> tuple:
     for k, why in skip.items():
         if not (isinstance(why, str) and why.strip()):
             errs.append('skip_files «%s»: нет причины (почему файл не про покраску/конвейер)' % k)
-    files = sorted(set(f for g in RULES_GLOBS for f in glob.glob(os.path.join(root, g), recursive=True)))
-    rels = [_rel(root, f) for f in files if os.path.basename(f) not in SELF_FILES]
+    rels = sorted(_found(root, RULES_GLOBS, True))
     unclassified = [r for r in rels if not match_any(r, scan) and not match_any(r, skip)]
     # scan может вести и за пределы rules/ (data/flat3d/…): берём все файлы, подходящие под шаблоны
-    in_scope = set(r for r in rels if match_any(r, scan))
-    for pat in scan:
-        for f in glob.glob(os.path.join(root, pat)):
-            if os.path.basename(f) not in SELF_FILES:
-                in_scope.add(_rel(root, f))
+    in_scope = set(r for r in rels if match_any(r, scan)) | _found(root, scan)
     out = {}
     for rel in sorted(in_scope):
         d = _load(os.path.join(root, rel))

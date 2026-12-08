@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sostoyanie as SO  # noqa: E402
 import try_etazhi as TE  # noqa: E402
 import try_polnyj as TP  # noqa: E402
-from test_zamer_ustanovka import FIX, PO_OBMENA, SNAP, TOCHKI, TOCHKI_TOT_ZHE, Ctx, _smenit_plan, komplekt, musor  # noqa: E402
+from test_zamer_ustanovka import FIX, PO_OBMENA, SNAP, TOCHKI, TOCHKI_TOT_ZHE, Ctx, _smenit_plan, _zamok_zanyat, komplekt, musor  # noqa: E402
 
 REZHIMY = ('itog', 'okna')
 TOCHKI_MEZHDU = TOCHKI + ['mezhdu-pereimenovaniyami']
@@ -208,7 +208,7 @@ def test_pechat_vhoda_po_fakticheskim_vhodam_podmena_privyazki_posle_zamera_ne_i
 
 
 @pytest.mark.parametrize('rezhim', REZHIMY)
-def test_vhod_zamera_pod_zamkom_chuzhaya_kopiya_ne_snositsya(rabota2, tmp_path, rezhim):
+def test_vhod_zamera_pod_zamkom_chuzhaya_kopiya_ne_snositsya(rabota2, tmp_path, rezhim, monkeypatch):
     """Второй установщик на тот же opus, пока замер стоит посреди наполнения своей копии: ждёт замок, чужую копию не сносит; оба результата на месте."""
     import time
     opus, plans, list_, fit, STARYJ = rabota2
@@ -217,23 +217,25 @@ def test_vhod_zamera_pod_zamkom_chuzhaya_kopiya_ne_snositsya(rabota2, tmp_path, 
     kod = ('import sys, time\nsys.path.insert(0, sys.argv[1])\nsys.path.append(sys.argv[2])\nsys.path.insert(0, sys.argv[3])\nimport json\nfrom pathlib import Path\n'
            'import try_polnyj as TP\nimport test_zamer_ustanovka_vhody as V\n'
            'opus, plans = Path(sys.argv[4]), Path(sys.argv[5])\nfit = json.loads((opus / "overlay" / "fit.json").read_text(encoding="utf-8"))\n'
-           'def hook(s):\n    if s == "zamer-shapka":\n        Path(sys.argv[6]).write_text("v kopii")\n        time.sleep(4.0)\n'
+           'def hook(s):\n    if s == "zamer-shapka":\n        Path(sys.argv[6]).write_text("v kopii")\n        t = time.time()\n'
+           '        while not Path(sys.argv[6] + ".go").exists() and time.time() - t < 600:\n            time.sleep(0.05)\n'
            'TP._kontrol_hook = hook\nV._vhod(sys.argv[7], opus, plans, plans / "s1" / "plan.png", fit)\n')
+    zanyat = _zamok_zanyat(monkeypatch, opus, flag)
     p = subprocess.Popen([sys.executable, '-c', kod, str(ROOT / 'tools' / 'floorplan'), str(ROOT / 'tools' / 'floorplan' / 'etazhi'), str(Path(__file__).resolve().parent),
                           str(opus), str(plans), str(flag), rezhim], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         t0 = time.time()
-        while not flag.exists():
-            assert time.time() - t0 < 60, 'первый процесс не дошёл до середины установки'
+        while not flag.exists():                                                       # событие; срок — только страховка от зависания
+            assert p.poll() is None, p.communicate()
+            assert time.time() - t0 < 600, 'первый процесс не дошёл до середины установки'
             time.sleep(0.05)
         assert [n for n in musor(opus) if '.ustanovka-' in n]
-        t1 = time.time()
         TP.ustanovit_v_kopii(opus, lambda st, put: (st / 'vtoroj.txt').write_text('второй', encoding='utf-8'))
-        zhdal = time.time() - t1
     finally:
-        out, err = p.communicate(timeout=120)
+        Path(f'{flag}.go').write_text('')
+        out, err = p.communicate(timeout=600)
     assert p.returncode == 0, err[-500:]
-    assert zhdal > 1.5, f'второй не ждал замок ({zhdal:.1f} с)'
+    assert zanyat, 'второй не ждал замок'
     assert (opus / 'vtoroj.txt').exists() and _zagruzit(opus, list_).zamer.izmereno and musor(opus) == []
     assert komplekt(opus)['overlay/walls.csv'] != STARYJ['overlay/walls.csv']
 
