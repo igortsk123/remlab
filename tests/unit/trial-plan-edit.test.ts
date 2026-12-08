@@ -90,9 +90,9 @@ describe("С4: правка окон и дверей — логика стран
 
   it("площадь: 3D (Planwalk) пишет то же число, что 2D, — без округления (наша правка vendor-файла)", () => {
     const pw = readFileSync("public/vendor/planwalk/planwalk.html", "utf8");
-    const fn = pw.match(/function Zo\(n,e=!1,t=vt\(\)\)\{return`[^`]*`\}/);          // обновили сборку и имена другие — перенести правку (README рядом)
+    const fn = pw.match(/function Ko\(n,e=!1,t=vt\(\)\)\{return`[^`]*`\}/);          // обновили сборку и имена другие — перенести правку (README рядом)
     expect(fn).not.toBeNull();
-    const m2 = new Function(`${fn![0]};return Zo`)() as (n: number, est: boolean, lang: string) => string;
+    const m2 = new Function(`${fn![0]};return Ko`)() as (n: number, est: boolean, lang: string) => string;
     for (const v of [5.93, 14.95, 13.27, 6, 8.2, 0.3, 112.05]) expect(m2(v, false, "ru").replace(/\s*m²$/, " м²")).toBe(areaText(v));
   });
 

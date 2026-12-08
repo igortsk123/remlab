@@ -79,56 +79,9 @@ def _length(w: dict) -> float:
 
 
 def _corner_fills(axes: list, ts: list, wcfg: dict) -> list:
-    """Заливка внешнего угла в стыках стен: в каждом стыке стены по кругу, между соседними (против часовой) с разрывом БОЛЬШЕ 180° —
-    четырёхугольник «стык, край полосы первой, пересечение внешних линий, край полосы второй»; пересечение дальше `mitre_limit`·t/2 — фаска (треугольник)."""
-    tol, limit = float(wcfg['join_tol_cm']), float(wcfg['mitre_limit'])
-    ends = [(i, k, tuple(axes[i][k])) for i in range(len(axes)) for k in ('a', 'b') if _length(axes[i]) >= 1.0]
-    parent = list(range(len(ends)))
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-    for i in range(len(ends)):
-        for j in range(i + 1, len(ends)):
-            if ends[i][0] != ends[j][0] and math.dist(ends[i][2], ends[j][2]) <= tol:
-                parent[find(i)] = find(j)
-    groups: dict = {}
-    for n in range(len(ends)):
-        groups.setdefault(find(n), []).append(n)
-    fills = []
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        v = (sum(ends[n][2][0] for n in members) / len(members), sum(ends[n][2][1] for n in members) / len(members))
-        arms = []
-        for n in members:
-            i, k, p = ends[n]
-            q = axes[i]['b' if k == 'a' else 'a']
-            L = math.hypot(q[0] - p[0], q[1] - p[1])
-            if L >= 1.0:
-                arms.append((math.atan2(q[1] - p[1], q[0] - p[0]), ((q[0] - p[0]) / L, (q[1] - p[1]) / L), ts[i][0]))
-        if len(arms) < 2:
-            continue
-        arms.sort()
-        for m, (ang, u, t) in enumerate(arms):
-            ang2, u2, t2 = arms[(m + 1) % len(arms)]
-            gap = (ang2 - ang) % (2 * math.pi)
-            if gap <= math.pi + 1e-3:
-                continue
-            pi_ = (v[0] - u[1] * t / 2, v[1] + u[0] * t / 2)          # левая сторона первой (обращена в разрыв)
-            pj_ = (v[0] + u2[1] * t2 / 2, v[1] - u2[0] * t2 / 2)      # правая сторона второй
-            cr = u[0] * u2[1] - u[1] * u2[0]
-            poly = [v, pi_, pj_]
-            if abs(cr) > 1e-6:
-                s = ((pj_[0] - pi_[0]) * u2[1] - (pj_[1] - pi_[1]) * u2[0]) / cr
-                a = (pi_[0] + s * u[0], pi_[1] + s * u[1])
-                if math.dist(a, v) <= limit * max(t, t2) / 2:
-                    poly = [v, pi_, a, pj_]
-            g = Polygon(poly)
-            fills.append(g if g.is_valid else g.buffer(0))
-    return fills
+    """Заливка внешнего угла в стыках стен — `plan_to_result.corner_fills`: одна функция на переходник Этажей и на тело стен тура."""
+    ptr = _mod('plan_to_result', 'etazhi', 'plan_to_result.py')
+    return ptr.corner_fills([(w['a'], w['b']) for w in axes], [t[0] for t in ts], float(wcfg['join_tol_cm']), float(wcfg['mitre_limit']))
 
 
 class WallBody:
