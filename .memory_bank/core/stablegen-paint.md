@@ -3,7 +3,7 @@ tier: 1
 topic: stablegen-paint
 scope: Покраска мешей v3 — этапы, код, статус
 tier2: "../plans/paint-photo-fill-01.md"
-updated: 2026-11-23
+updated: 2026-12-08
 importance: high
 source: manual
 status: working
@@ -34,12 +34,8 @@ review_after: 2026-12-05
 06+07 — Salad CPU ≈$0,0003/товар; форма ≈$0,007; UltraTex ≈$0,01. Узкое место — наши ядра → P-072: каждая задача сперва
 «Salad или ядра?»; срез кода на Salad = локально (ленивые импорты — в срез, ImportError = отказ).
 
-## Открытое
-m4 (ветка `t187/pipeline-1122`): полоса стула, пятна шкафа/комода, «мало блоков → ровный тон» (ваза),
-UltraTex выкинут при `ut_align` uncertain (4/29), L части с ~2 % известного; торшеры; форма → авто-перегенерация
-(TG 1796); z-буфер в 04. Уроки 868–869.
-
-## StableGen — архив (до 20.11)
-Был основным до ADR-0455 (`tools/scout/stablegen/`, ≈$0,07/товар); дефекты — `plans/mesh-type-rules-01.md`.
+## Открытое (пауза с 08.12 — фокус владельца на /try, TG 5337)
+m4 (`t187/pipeline-1122`): полоса стула, пятна шкафа/комода, ровный тон вазы, UltraTex при `ut_align` uncertain, торшеры; уроки 868–869.
+StableGen (`tools/scout/stablegen/`) — архив до ADR-0455.
 
 **Tier 2:** `../plans/paint-photo-fill-01.md` · `../domain/viz-fidelity-playbook.md` · [[mesh-pipeline]].
