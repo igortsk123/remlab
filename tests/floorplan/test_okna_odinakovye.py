@@ -12,6 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
 import okna_odinakovye as OD  # noqa: E402
+import plan_pravila as PP  # noqa: E402
 
 
 def sq(x0, y0, x1, y1):
@@ -87,3 +88,9 @@ def test_tretye_drugogo_standarta_ostaetsya():
     p = plan(extra=[{'id': 'win3', 'wall': 'w_f', 'type': 'window', 'offset': 2.8, 'width': 0.9}])
     got = okna(OD.primenit(p))
     assert got['win1'][1] == got['win2'][1] == 1.5 and got['win3'] == (2.8, 0.9, None)
+
+
+def test_v_cepochke_pravil():
+    q = PP.primenit(plan())[0]
+    assert okna(q) == {'win1': (0.95, 1.5, 'chistka_Ch4'), 'win2': (4.99, 1.5, 'chistka_Ch4')}
+    assert not any(v[2] for v in okna(PP.primenit(plan(1.20, 1.50))[0]).values())

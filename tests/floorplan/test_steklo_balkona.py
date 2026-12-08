@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
+import plan_pravila as PP  # noqa: E402
 import steklo_balkona as SB  # noqa: E402
 import tip_komnaty as TK  # noqa: E402
 
@@ -119,3 +120,10 @@ def test_imena():
     assert [TK.tip(n) for n in ('Жилая комната (3)', '1ж', 'Комната 2', 'мастер спальня', 'кухня-зал', 'С/У', 'Кухня 4')] == \
         ['Комната', 'Комната', 'Комната', 'Спальня', 'Кухня-гостиная', 'Санузел', 'Кухня']
     assert [TK.tip(n) for n in ('', '7', '5,3 м²', 'Кухня / прихожая', 'Помещение 1', None)] == [None] * 6
+
+
+def test_v_cepochke_pravil():
+    """Подключён: сборка плана (`plan_pravila.primenit`) стеклит балкон без окон, комнату — нет."""
+    q, _h, _src, notes = PP.primenit(plan())
+    assert set(novye(q)) == {'w_bot', 'w_l', 'w_r'} and any('добавлено окон' in n for n in notes)
+    assert not novye(PP.primenit(plan('Комната'))[0])

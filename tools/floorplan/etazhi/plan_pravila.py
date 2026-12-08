@@ -23,6 +23,9 @@
    ВКЛ; поле opens_to от Opus — как дал Opus; пометка `src: chistka_Ch6`).
 7. Чистки ответа нейросети (владелец TG 4404), до правил 3–5: Ч1 — обрывки и столбики стен (`obryvki_sten.py`, `obryvki_sten.json`),
    Ч2 — слипшиеся двери (`slipshiesya_dveri.py`, `slipshiesya_dveri.json`); Ч1 ВЫКЛ (директор 07.12), Ч2 ВКЛ; пометки `src: chistka_Ch1/Ch2`, строка журнала на срабатывание.
+8. Чистки Ч3 и Ч4 (владелец TG 4452), ПОСЛЕ правил 3–6 (дверь балкона уже стоит): Ч3 — стекло балкона/лоджии, у которых на наружной стороне нет окон
+   (`steklo_balkona.py`, `steklo_balkona.json`; комнаты не трогает, открытый балкон не стеклит); затем Ч4 — окна одного фасада у помещений одного
+   назначения, попадающие в один стандарт, — одной ширины (`okna_odinakovye.py`, `okna_odinakovye.json`). Обе ВКЛ; пометки `src: chistka_Ch3/Ch4`, строка журнала.
 Модуль чистый: без внешних зависимостей; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
 Тест — tests/floorplan/test_plan_pravila.py (CI, job planner)."""
 import copy
@@ -36,6 +39,8 @@ import dveri_min  # рядом (tools/floorplan/etazhi): правило 3 — у
 import okna_balkona  # рядом: правило 4 — окна балкона/лоджии без окон на плане дорисованы кодом по наружным стенам, за флагом okna_balkona.json
 import vhod_naruzhu  # рядом: правило 6 (Ч6, TG 4404) — входная дверь без поля открывания открывается наружу, за флагом vhod_naruzhu.json
 import dver_balkona  # рядом: правило 5 — у балкона/лоджии без двери код ставит дверь на общей стене (справа от окна, иначе слева), за флагом dver_balkona.json
+import steklo_balkona  # рядом: Ч3 (TG 4452) — балкон/лоджия без окон на наружной стороне застекляются, за флагом steklo_balkona.json
+import okna_odinakovye  # рядом: Ч4 (TG 4404/4452) — окна одного фасада одного стандарта — одной ширины, за флагом okna_odinakovye.json
 
 # Пределы высоты потолка с ЛИСТА, м (владелец TG 2310, ответ 98б): жилая квартира 2,4–3,5 м. Вне — не высота (опечатка, размер, площадь «2,2»
 # двери, «25,5» без запятой): берём прежнюю. Единственное место порога. У объявления свои пределы — `listing.CEIL_M` (2,2–4,0), их не меняем.
@@ -395,4 +400,6 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
     p2 = okna_balkona.primenit(p2, notes, ulichnye=ulichnye)             # окна балкона без окон на плане (владелец 30.11): выкл — тот же объект плана
     p2 = dver_balkona.primenit(p2, notes, ulichnye=ulichnye)             # дверь балкона, если её нет (владелец TG 2730/2732): выкл — тот же объект плана
     p2 = vhod_naruzhu.primenit(p2, notes)                                # Ч6 входная дверь наружу (владелец TG 4404): выкл — тот же объект плана
+    p2 = steklo_balkona.primenit(p2, notes)                              # Ч3 стекло балкона/лоджии (TG 4452): после двери балкона; выкл — тот же объект плана
+    p2 = okna_odinakovye.primenit(p2, notes)                             # Ч4 одна ширина окон фасада: после Ч3; выкл — тот же объект плана
     return (p2 if p2 != plan else plan), h, src, notes
