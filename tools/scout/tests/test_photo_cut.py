@@ -5,6 +5,7 @@
   python tools/scout/tests/test_photo_cut.py
 """
 import copy
+import json
 import os
 import sys
 
@@ -110,7 +111,7 @@ check('обрезка в комнате не спасает', PB.cut_verdict(dic
 check('фон светлый не везде — сомнительное', PB.cut_verdict(dict(F, bg_light=0.85), RULES)[0] == PB.DOUBT)
 
 # выключатель: в конфиге репо ВЫКЛ, спрос не меняется, фото не качаются
-check('в репо фильтр выключен', RULES['enabled'] is False)
+check('в репо фильтр включён (директор после показа 200, TG 4881)', RULES['enabled'] is True)
 
 
 def no_fetch(url):
@@ -122,9 +123,18 @@ WANT = {'1:chist': {'role': 'диван', 'image_url': '//cdn/chistoe-divan'},
         '1:tumba': {'role': 'тв-тумба', 'image_url': 'https://cdn/obrezka-televizor'},
         '1:kover': {'role': 'ковёр', 'image_url': 'https://cdn/brak-komnata'},
         '1:net': {'role': 'диван', 'image_url': 'https://cdn/net-takogo'}}
-got, st = PB.cut_gate(WANT, RULES, fetcher=no_fetch)
+OFF = copy.deepcopy(RULES)
+OFF['enabled'] = False
+got, st = PB.cut_gate(WANT, OFF, fetcher=no_fetch)
 check('выключен: тот же спрос', got is WANT and st['checked'] == 0)
-check('выключен: mesh_queue.photo_gate ничего не меняет', MQ.photo_gate(WANT) is WANT)
+_off_path = os.path.join(tempfile.mkdtemp(), 'photo-cut-filter-off.json')
+with open(_off_path, 'w', encoding='utf-8') as _f:
+    json.dump(OFF, _f, ensure_ascii=False)
+_saved_rules_path, PB.CUT_RULES = PB.CUT_RULES, _off_path
+try:
+    check('выключен: mesh_queue.photo_gate ничего не меняет', MQ.photo_gate(WANT) is WANT)
+finally:
+    PB.CUT_RULES = _saved_rules_path
 
 on = copy.deepcopy(RULES)
 on['enabled'] = True
