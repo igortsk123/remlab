@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
 import opus_mebel_tur as O  # noqa: E402
+import trial_bundle as TB  # noqa: E402
 from test_trial_bundle import CTX, DOOR, JOB, WINDOW, panel, result, room  # noqa: E402
 
 CFG = O.rules()
@@ -92,7 +93,8 @@ PLAN = {'units': 'm', 'levels': [{'furniture': [
     {'id': 'f3', 'type': 'столик', 'room': 'r1', 'center': [2.5, 2.3], 'size': [0.8, 0.5]}]}]}
 
 
-def test_mebel_tura_rovno_mebel_otveta():
+def test_mebel_tura_rovno_mebel_otveta(monkeypatch):
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})      # подкраска и семьи моделей читаются из банка — в тесте его нет
     res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))
     cat = {'диван': [prod('1_a', 220, 95, 'm1', h=85.0)]}
     data, st = O.build(JOB, res, PLAN, catalog=cat, ctx=CTX)
