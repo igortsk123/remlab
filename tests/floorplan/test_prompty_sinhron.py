@@ -1,4 +1,4 @@
-"""T-20261207-32: промпты владельца v3 (Opus) и v3-1 (Gemini) — слово в слово, один список типов в обоих и в коде; Opus получает ответ Gemini припиской."""
+"""T-20261207-32 / T-20261208-09: промпты владельца v4 (Opus) и v3-2 (Gemini) — слово в слово, типы обоих известны коду; Opus получает ответ Gemini припиской."""
 import ast
 import hashlib
 import json
@@ -21,11 +21,12 @@ PRIPISKA = (FP / 'etazhi' / 'PRIPISKA-gemini.md').read_bytes()
 
 def test_teksty_vladelca_slovo_v_slovo():
     """Менять — только с согласия владельца (TG 4408): другой текст = другой sha256 = красный тест."""
-    assert hashlib.sha256(OPUS).hexdigest() == '0a7a97ac13125a08090d9b21c35e6abd1ebc29924d7d46ce0feb5dc3c96bf345'
-    assert L6.VERSIYA == 'labels9-v3-1-try'
-    assert hashlib.sha256(GEMINI.encode('utf-8')).hexdigest() == '20604ac1135e6ac1143e59959dd2602c2db8b7b6b7e375f86ccaf7d4693eda33'
+    assert hashlib.sha256(OPUS).hexdigest() == '45f2ef700295fc40eb4dd8f058f1fae7230a79b579d0756f937d025a1d6fbc11'
+    assert L6.VERSIYA == 'labels9-v3-2-try'
+    assert hashlib.sha256(GEMINI.encode('utf-8')).hexdigest() == 'fd04cfe591d5f7fb8dc7a26f9c8edca9a3f994945d6815a92059f8bc23929d95'
     assert hashlib.md5(PRIPISKA).hexdigest() == 'eb852c4826ba5ab2d463687adabd4d5c'
-    assert {'labels8c-try', 'labels9-v3-try'} <= set(L6.ZADANIYA)                       # прежние версии не удалены
+    assert {'labels8c-try', 'labels9-v3-try', 'labels9-v3-1-try'} <= set(L6.ZADANIYA)   # прежние версии не удалены
+    assert hashlib.sha256(L6.zadanie('labels9-v3-1-try').encode('utf-8')).hexdigest() == '20604ac1135e6ac1143e59959dd2602c2db8b7b6b7e375f86ccaf7d4693eda33'   # откат цел
     assert L6.zadanie('labels9-v3-try') != GEMINI
 
 
@@ -35,10 +36,11 @@ def test_tri_pravki_v3_1():
 
 
 def test_odin_spisok_tipov_v_oboih_zadaniyah():
-    opus = OPUS.decode('utf-8')
+    """Opus v4 террасы и веранды не включает — в его списке на один тип меньше; у Gemini v3-2 и в коде «Терраса» остаётся."""
+    spisok = re.search(r'Выбирай `name` только из списка: (.+)\.', OPUS.decode('utf-8')).group(1).split(', ')
     assert len(TIPY) == 22 and len({t['tip'] for t in TIPY}) == 22
+    assert spisok == [t['tip'] for t in TIPY if t['tip'] != 'Терраса']
     for t in TIPY:
-        assert t['tip'] in opus, ('Opus', t['tip'])
         assert t['tip'] in GEMINI, ('Gemini', t['tip'])
 
 
