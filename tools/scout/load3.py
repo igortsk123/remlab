@@ -188,7 +188,10 @@ def parse_offer(el, cats: dict) -> dict | None:
     if pic and '/None/' in pic:
         pic = None   # битый URL из фида — не скачается никогда (А2)
     desc = re.sub(r'<[^>]+>', ' ', el.findtext('description') or '')
-    desc = re.sub(r'\s+', ' ', desc).strip()[:DESC_MAX] or None
+    desc = re.sub(r'\s+', ' ', desc).strip()
+    # сантехника: размер бывает только в конце описания — разбору нужен весь текст (в базу идёт по-прежнему обрезанный)
+    desc_full = desc if mid in category_map.BATH_SHOPS else None
+    desc = desc[:DESC_MAX] or None
     price, oldp = _text(el, 'price'), _text(el, 'oldprice')
     cid = _text(el, 'categoryId')
     d_url = direct(url)
@@ -200,7 +203,7 @@ def parse_offer(el, cats: dict) -> dict | None:
         'shop': urllib.parse.urlparse(d_url).netloc.replace('www.', '') or str(mid),
         'pic': pic, 'pic_hd': norm_hd(_text(el, 'original_picture')),
         'price': int(float(price)) if price else None, 'oldprice': int(float(oldp)) if oldp else None,
-        'cid': cid, 'cat_path': cats.get(cid, ''), 'desc': desc,
+        'cid': cid, 'cat_path': cats.get(cid, ''), 'desc': desc, 'desc_full': desc_full,
         'params': {p.get('name'): (p.text or '') for p in el.findall('param')},
     }
 
@@ -239,7 +242,9 @@ def assign(o: dict, catrole: dict, known: set) -> dict:
     key = (o['mid'], str(o['cid']))
     mixed = getattr(category_map, 'MIXED', set())
     role = None
-    if key in catrole:
+    if o['mid'] in category_map.BATH_SHOPS:
+        role, o['bath_note'] = category_map.bath_role(o['name'], o['direct_url'])   # тип по разделу сайта (T-20261208-20)
+    elif key in catrole:
         role = catrole[key]
     elif f'{o["mid"]}:{o["cid"]}' in mixed and hasattr(category_map, 'role_by_name'):
         role = category_map.role_by_name(o['name'])          # П3.5: смешанная ветка — роль по названию
@@ -262,7 +267,7 @@ def assign(o: dict, catrole: dict, known: set) -> dict:
     o['known'] = key in known
     o['accepted'] = accepted
     if role:
-        dims, ev, dsrc = resolve_dims(o['mid'], o['name'], o['params'], role)
+        dims, ev, dsrc = resolve_dims(o['mid'], o['name'], o['params'], role, desc=o.get('desc_full'))
         # ГЛУБИНА С ЧЕРТЕЖА (conv-15): диваны mnogomebeli/divanboss без глубины в карточке — принятая `drawing_dims` d из
         # кэша, без сети; только при сверенном sha чертежа, карточка главнее. Нет кэша — как раньше
         dims, ev, dsrc = _drawing_overlay(o, role, dims, ev, dsrc)

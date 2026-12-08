@@ -17,6 +17,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from bath_dims import BATH_ROLES  # noqa: E402
 from style_tags import tag as style_tag  # noqa: E402
 from desc_quality import classify as _desc_class, trusted as _desc_trusted  # noqa: E402
 
@@ -139,6 +140,7 @@ def _rows(q: str) -> list[list[str]]:
 def pool(limit: int = 0) -> list[dict]:
     """Пул гостиной: то, что вообще может попасть в комплект."""
     lim = f'limit {limit}' if limit else ''
+    bath = ','.join(f"'{r}'" for r in BATH_ROLES)
     # Роль берём из КАТЕГОРИИ ФИДА (`cat_role`), а не из регекса по названию: магазин уже
     # разложил товар по дереву, и там карнизы отдельно от штор, а садовые кашпо отдельно от
     # всего остального (замечание владельца, 2026-08-06).
@@ -149,6 +151,7 @@ def pool(limit: int = 0) -> list[dict]:
       from products p
       left join product_enrichment e using (shop_mid, external_id)
      where p.cat_role is not null and p.price_rub is not null
+       and p.cat_role not in ({bath})  -- сантехника (T-20261208-20): не комплект гостиной, платное обогащение ей не нужно
        and coalesce(e.status,'active')='active'
        and p.in_stock  -- health.py гасит мёртвые карточки поверх статуса фида (А2)
      order by p.shop_mid, p.external_id {lim}

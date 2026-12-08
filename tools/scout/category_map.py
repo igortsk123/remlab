@@ -19,8 +19,11 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import bath_dims  # noqa: E402 — роли сантехники
 TAX = os.path.join(HERE, 'feed-taxonomy.json')
 OUT = os.path.join(HERE, 'category-roles.json')
 PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab',
@@ -376,6 +379,77 @@ def rug_role(role: str | None, name: str) -> tuple[str | None, str | None]:
     return None, 'подложка/крепёж ковра по названию — принадлежность, не ковёр'
 
 
+# САНТЕХНИКА (T-20261208-20, владелец TG 4685/4700): магазин, у которого категории фида — бренды, а тип товара лежит в
+# РАЗДЕЛЕ САЙТА из прямой ссылки (`sanok.ru/unitazi/napolnie-unitazi/<карточка>`). Роль — по разделу; название — только
+# вето («Стекло для двери» в разделе дверей) и запасной путь для раздела, которого мы ещё не видели. Правило действует
+# ТОЛЬКО на магазины из BATH_SHOPS: DENY «ванная» и роли мебельных магазинов не меняются.
+BATH_SHOPS = {109882}      # sanok.ru
+BATH_SECTIONS = {
+    'unitazi': bath_dims.R_TOILET, 'unitazi/navesnie-podvesnie-unitazi': bath_dims.R_TOILET,
+    'unitazi/napolnie-unitazi': bath_dims.R_TOILET, 'unitazi/pristavnie-unitazi': bath_dims.R_TOILET,
+    'unitazi/podvesnie-unitazi-s-installjacijami-komplekti': bath_dims.R_TOILET,
+    'vanny': bath_dims.R_BATH, 'vanny/akrilovye': bath_dims.R_BATH, 'vanny/stalnye': bath_dims.R_BATH,
+    'vanny/chugunnye': bath_dims.R_BATH, 'vanny/kvarilovye': bath_dims.R_BATH,
+    'vanny/iz-lit-evogo-mramora': bath_dims.R_BATH,
+    'mebel-dlya-vannoi/tumby': bath_dims.R_VANITY, 'mebel-dlya-vannoi/tumby-podvesnye': bath_dims.R_VANITY,
+    'rakovini': bath_dims.R_SINK, 'rakovini/rakovini-podvesnie': bath_dims.R_SINK,
+    'rakovini/vstraivaemie-rakovini': bath_dims.R_SINK, 'rakovini/nakladnie-rakovini': bath_dims.R_SINK,
+    'rakovini/rakovini-dvojnie': bath_dims.R_SINK, 'rakovini/rakovini-napolnie': bath_dims.R_SINK,
+    'dushevye-kabiny/dk': bath_dims.R_SHOWER, 'dushevye-kabiny/dushevie-ugolki': bath_dims.R_SHOWER,
+    'dushevye-kabiny/dushevie-dveri-ograzhdenija': bath_dims.R_SHOWER,
+    'polotencesushiteli/vodjanie': bath_dims.R_TOWEL, 'polotencesushiteli/jelektricheskie': bath_dims.R_TOWEL,
+    'mebel-dlya-vannoi/zerkala': bath_dims.R_MIRROR, 'mebel-dlya-vannoi/zerkal-nye-shkafy': bath_dims.R_MIRROR,
+    'mebel-dlya-vannoi/shkafy-kolonny': bath_dims.R_PENAL,
+}
+# Верхние разделы, которые мы видели: всё в них, чего нет в BATH_SECTIONS, — осознанно не берём (смесители, мойки,
+# поддоны, шторки, трапы, инсталляции, биде, писсуары, общественные санузлы, нержавейка и для инвалидов, детские).
+BATH_KNOWN_TOPS = {s.split('/')[0] for s in BATH_SECTIONS} | {
+    'smesiteli', 'mojki', 'dushi-dushevie-sistemi', 'installyacii', 'santehnika-iz-nerjaveiki', 'pissuari', 'bide',
+    'aksessuary-dlya-obschestvennyh-sanuzlov', 'santehnika-dlja-invalidov'}
+# прилагательные перед главным словом: «Акриловая», «Водяной», «Навесной | подвесной»
+_BATH_ADJ = r'(?:[а-яё-]+(?:ый|ий|ой|ая|яя|ое|ее|ые|ие)[\s|,/]+){0,3}'
+# главное слово — не сам предмет, а принадлежность или чужой тип
+_BATH_VETO = re.compile(
+    rf'^{_BATH_ADJ}(?:смесител|инсталляц|бач[ое]к|лот[ое]к|трап|поддон|штор|биде\b|сушилк|мойк|стекл|подставк|'
+    r'подголовник|обвязк|слив|сифон|крышк|сидень|сиденье|ручк|ножк|нож\b|каркас|экран|панел|креплен|креп[её]ж|полк|'
+    r'держател|клапан|кнопк|клавиш|профил|лейк|карниз|столешниц|светильник|подсветк|корзин|чехол|ножки|донн)', re.I)
+# запасной путь (раздела не знаем): главное слово называет сам предмет
+_BATH_HEADS = (
+    (r'унитаз|чаша\s+(?:\w+\s+)?унитаза', bath_dims.R_TOILET),
+    (r'ванна\b', bath_dims.R_BATH),
+    (r'тумба\b(?=.*раковин)', bath_dims.R_VANITY),
+    (r'(?:раковина|умывальник)\b', bath_dims.R_SINK),
+    (r'душев(?:ая\s+(?:кабина|дверь)|ой\s+(?:уголок|бокс)|ое\s+ограждение)', bath_dims.R_SHOWER),
+    (r'полотенцесушитель', bath_dims.R_TOWEL),
+    (r'зеркало\b|зеркальный\s+шкаф|шкаф\s+зеркальный', bath_dims.R_MIRROR),
+    (r'пенал\b|шкаф-(?:пенал|колонна)', bath_dims.R_PENAL),
+)
+
+
+def bath_section(direct_url: str | None) -> str:
+    """Раздел сайта из прямой ссылки карточки: путь без последнего звена."""
+    seg = [s for s in urllib.parse.urlparse(direct_url or '').path.split('/') if s]
+    return '/'.join(seg[:-1])
+
+
+def bath_role(name: str, direct_url: str | None) -> tuple[str | None, str]:
+    """(роль | None, причина) для товара сантехнического магазина."""
+    sec = bath_section(direct_url)
+    low = re.sub(r'\s+', ' ', (name or '').lower().replace('ё', 'е')).strip()
+    if sec in BATH_SECTIONS:
+        if _BATH_VETO.search(low):
+            return None, f'принадлежность в разделе {sec}'
+        return BATH_SECTIONS[sec], f'раздел {sec}'
+    if sec and sec.split('/')[0] in BATH_KNOWN_TOPS:
+        return None, f'раздел {sec} не берём'
+    if _BATH_VETO.search(low):
+        return None, 'принадлежность по названию'
+    for head, role in _BATH_HEADS:
+        if re.search(rf'^{_BATH_ADJ}(?:{head})', low):
+            return role, 'по названию (раздел незнаком)'
+    return None, 'тип не распознан'
+
+
 def classify(path: str) -> tuple[str | None, str]:
     """(роль или None, причина). Запреты сильнее разрешений, кроме точечных ALLOW_FIRST."""
     low = path.lower()
@@ -454,6 +528,7 @@ def apply() -> None:
                 "'детск|для детей|машинк|мультфильм|единорог|русалк|дракош|человек-паук|"
                 "принцесс|микки|лего|барби|смешарик|котят|щенячий|фиксик|подростков';")
     mixed_sql = ' or '.join(f"(p.shop_mid={k.split(':')[0]} and p.category_id::text='{k.split(':')[1]}')" for k in MIXED) or 'false'
+    mixed_sql += f" or p.shop_mid in ({','.join(map(str, sorted(BATH_SHOPS)))})"   # сантехника: роль по разделу сайта (load3)
     before = subprocess.run(PSQL, capture_output=True, text=True,
                             input="select count(*) from products where cat_role is not null").stdout.strip()
     # одна транзакция и проверка кода возврата: раньше сброс всех ролей и их восстановление шли

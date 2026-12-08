@@ -36,7 +36,7 @@ sys.path.insert(0, HERE)
 CUTOUT = {'плед', 'покрывало', 'шторы', 'подушка', 'часы', 'полка'}   # для обратной совместимости
 FLAT = {'ковёр', 'ковер', 'картина', 'зеркало'}
 _MAP = {'hunyuan3d': 'mesh', 'procedural_plane': 'flat', 'cutout': 'cutout',
-        'parametric_soft': 'cutout'}
+        'parametric_soft': 'cutout', 'none': 'none'}   # none — в 3D не попадает (сантехника), меш не ждём
 
 
 def square_roles() -> set[str]:
