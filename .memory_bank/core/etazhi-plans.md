@@ -19,7 +19,7 @@ review_after: 2026-12-10
 - /try = ТОЛЬКО ответ нейросети (TG 4562–4571): все наши чистки — выключатели ВЫКЛ (`tools/floorplan/etazhi/*.json`); в `tools/floorplan/etazhi/rules/imena.json` правила имён ВЫКЛ, кроме оформления (без номера листа, без склейки «A + B») и `imena_v3_kak_u_opus` — не переименовывать имена Opus из списка; остаются 2 защиты 3D (высота 2,4–3,5 м, окно в низкой стенке). Живое — снимок voronka/ZHIVOY (урок 1256; журнал и откат — `ZHIVOY-ZHURNAL.md`).
 - Читает агент Opus по подписке (`tools/floorplan/opus_agent.py`), учётка — перебором (`tools/floorplan/uchetki.py`, урок 1253).
 - Двери 2D — полотно 30° без дуги (`tools/scout/rules/plan-editor.json#door_leaf_deg`, `lib/trial/plan-edit.ts`); открывания нет — проём (TG 4592).
-- Промпты: включённые — `tools/floorplan/prompty/AKTIVNYE.json` (08.12: Opus v6 — комнаты «как человек», без «Комнаты», ADR-0544; Gemini v3-2); замена — `tools/ops/prompt_swap.py`. Таблицу Gemini /try берёт из рабочей копии (урок 1247).
+- Промпты: включённые — `tools/floorplan/prompty/AKTIVNYE.json` (08.12: Opus v8, Gemini v3-3, ADR-0544/0546); замена — `tools/ops/prompt_swap.py`. Таблицу Gemini /try берёт из рабочей копии (урок 1247).
 - Мебель нейросети (поле `furniture`) — [[furniture]].
 - «Хорошие планы» кодом владельцу не считать — смотрит сам (TG 4497).
 - Площадь комнаты — как на листе, без округления, в 2D и 3D (ADR-0541); контур — по осям стен, с листом сравнивать чистую площадь (уроки 1085, 1101, 1172).
