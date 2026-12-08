@@ -15,6 +15,7 @@ import {
   NAME, STEP_CM, addAt, areaText, at, centerOf, doorArc, geo, initOps, isChanged, moveBy, newKey, placeLabels, saveChunks, touched, wallWord, widen,
   type Box, type Geo, type Op, type OpOut, type Pt,
 } from "@/lib/trial/plan-edit";
+import { wallShapes } from "@/lib/trial/wall-shapes";
 
 type Mode = "door" | "window" | null;
 const P = (q: Pt): string => `${q[0].toFixed(1)} ${q[1].toFixed(1)}`;
@@ -67,7 +68,7 @@ export function PlanSvg({ panel, gs, vb, ops, sel, mode, k, fontPx, size, onOp, 
       {panel.rooms.map((r) => <polygon key={r.id} points={r.contour.map(P).join(" ")} className={s.room} />)}
       {mode ? gs.map((g, i) => (mode === "window" && !g.exterior ? null
         : <path key={`h${i}`} d={`M${P(g.a)}L${P(g.b)}`} className={s.hintWall} strokeWidth={g.t + 26} strokeLinecap="round" />)) : null}
-      {gs.map((g, i) => <path key={`w${i}`} d={`M${P(g.a)}L${P(g.b)}`} className={s.wall} strokeWidth={g.t} strokeLinecap="square" />)}
+      <path className={s.wall} data-walls={gs.length} d={wallShapes(gs).map((q) => `M${q.map(P).join("L")}Z`).join("")} />
       {live.map((o) => {
         const ed = isChanged(o);
         const og = o.orig ? gs[o.orig.wall]! : null;

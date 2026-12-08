@@ -157,6 +157,49 @@ def test_proyom_na_sdvigaemoj_stene_edet_s_nej_na_primykayushchej_stoit():
     assert op['o2']['offset'] == 1.0
 
 
+def _kraya(plan):
+    """id проёма → (края вдоль стены в координатах плана, по порядку точек; ширина) — не зависит от направления from/to стены."""
+    out = {}
+    for o in plan['levels'][0]['openings']:
+        w = wall(plan, o['wall'])
+        (x1, y1), (x2, y2) = w['from'], w['to']
+        L = math.hypot(x2 - x1, y2 - y1)
+        pts = sorted((x1 + (x2 - x1) * s / L, y1 + (y2 - y1) * s / L) for s in (o['offset'], o['offset'] + o['width']))
+        out[o['id']] = ([c for p in pts for c in p], o['width'])
+    return out
+
+
+def _s_proyomami():
+    p = dva()
+    p['levels'][0]['openings'] = [{'id': 'o1', 'wall': 'e1', 'type': 'window', 'offset': 2.8, 'width': 1.8},
+                                  {'id': 'a1', 'wall': 'e3', 'type': 'passage', 'offset': 0.5, 'width': 1.2},
+                                  {'id': 'd1', 'wall': 'i1', 'type': 'door', 'offset': 1.5, 'width': 0.8}]
+    return p
+
+
+def test_proyom_pri_masshtabe_stoit_na_svoyom_meste_steny():
+    """T-20261207-34 (ufa-11672687, k 0,877): окно и проход — оба края × k; дверь — центр × k, ширина прежняя."""
+    k = 0.877
+    q = PR.masshtab(_s_proyomami(), k)
+    op = {o['id']: o for o in q['levels'][0]['openings']}
+    assert op['o1']['offset'] == pytest.approx(2.8 * k, abs=1e-4) and op['o1']['width'] == pytest.approx(1.8 * k, abs=1e-4)
+    assert op['a1']['offset'] == pytest.approx(0.5 * k, abs=1e-4) and op['a1']['width'] == pytest.approx(1.2 * k, abs=1e-4)
+    assert op['d1']['width'] == 0.8 and op['d1']['offset'] + 0.4 == pytest.approx((1.5 + 0.4) * k, abs=1e-4)
+
+
+def test_proyom_pri_razvorote_steny_stoit_tam_zhe():
+    """Тот же план, у стен поменяны from/to (offset отсчитан от другого конца): после × k проёмы физически там же — положение зеркально по offset."""
+    p = _s_proyomami()
+    r = json.loads(json.dumps(p))
+    for o in r['levels'][0]['openings']:
+        w = wall(r, o['wall'])
+        o['offset'] = math.hypot(w['to'][0] - w['from'][0], w['to'][1] - w['from'][1]) - o['offset'] - o['width']
+        w['from'], w['to'] = w['to'], w['from']
+    a, b = _kraya(PR.masshtab(p, 0.877)), _kraya(PR.masshtab(r, 0.877))
+    for i in a:
+        assert b[i][0] == pytest.approx(a[i][0], abs=2e-4) and b[i][1] == a[i][1]
+
+
 def test_proyom_ostaetsya_menshe_06_otkat():
     p = dva()
     p['levels'][0]['openings'] = [{'id': 'o1', 'wall': 'e2', 'type': 'window', 'offset': 0.1, 'width': 0.65}]

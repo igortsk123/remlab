@@ -321,13 +321,22 @@ def _otkryvanie(lv, gs, rooms, pr, rep):
         sila = g['sila']
         sw = None
         lst = storona_i_petlya(g['ev'], pr) if rep['stil'] == 'dugi' and g.get('sheet_ok') else None
-        if lst:
+        vsegda = _naruzhu(g) if pr.get('vhod_vsegda_naruzhu') and _vhod_plana(g, vhodnaya) else None
+        if vsegda is not None:                                  # владелец TG 4449: входная — ВСЕГДА наружу, поверх дуги листа и opens_to нейросети
+            sw = {'side': vsegda, 'src': 'vhod'}
+            kuda = 'наружу из квартиры (входная — всегда, TG 4449)'
+        elif lst:
             sw = {**lst, 'src': 'list'}
             kuda = None if 'hinge' in lst else 'сторона по листу, петлю выберет расстановка'
+        elif pr.get('opens_to_plana') and o.get('opens_to') in ('left', 'right') and (pr.get('opens_to_vnutrennie') or _vhod_plana(g, vhodnaya)):
+            # Ч6 (владелец TG 4404, директор 07.12): ясной дуги нет — сторона из ответа нейросети (Opus видел дугу или черту створки) или чистки Ч6
+            # (вход без поля — наружу), раньше правил vhod/koridor. opens_to — сторона, если смотреть from→to стены (y вниз): left = (u_y, −u_x) = −нормаль → −1.
+            # Петлю не берём (сверена только сторона) — её выберет расстановка. Внутренние двери — при opens_to_vnutrennie (владелец TG 4449: как нарисовано
+            # на листе — дуга, иначе opens_to нейросети; не видно — в коридор).
+            sw = {'side': -1 if o['opens_to'] == 'left' else 1, 'src': 'chistka_Ch6' if o.get('src') == 'chistka_Ch6' else 'opus'}
+            kuda = 'сторона из плана (%s), петлю выберет расстановка' % sw['src']
         elif g is vhodnaya and pr.get('vhodnaya_naruzhu'):
-            side = next((i for i, r in zip((1, -1), g['sides']) if r is None), None)
-            if side is None:                                    # снаружи комната (подъезд нарисован) — наружу = к ней
-                side = next((i for i, r in zip((1, -1), g['sides']) if r is not None and _vid(r) != 'hall'), None)
+            side = _naruzhu(g)
             if side is not None:
                 sw = {'side': side, 'src': 'vhod'}
                 kuda = 'наружу из квартиры'
@@ -348,6 +357,19 @@ def _otkryvanie(lv, gs, rooms, pr, rep):
             o['swing'] = sw
             rep['otkryvanie'].append({'id': o.get('id'), 'wall': g['wall'].get('id'), 'src': sw['src'], 'kuda': kuda,
                                       'dugi': round(sila, 2)})
+
+
+def _naruzhu(g):
+    """Сторона «наружу из квартиры» у двери (+1/−1 к нормали стены): там, где нет комнаты; снаружи комната (подъезд нарисован) — к ней, если не коридор. Нет — None."""
+    side = next((i for i, r in zip((1, -1), g['sides']) if r is None), None)
+    if side is None:
+        side = next((i for i, r in zip((1, -1), g['sides']) if r is not None and _vid(r) != 'hall'), None)
+    return side
+
+
+def _vhod_plana(g, vhodnaya) -> bool:
+    """Входная дверь для стороны из плана: найдена здесь (`_vhodnaya`), или Opus назвал её d_entrance, или её нашла чистка Ч6 (`src: chistka_Ch6`)."""
+    return g is vhodnaya or g['o'].get('id') == 'd_entrance' or g['o'].get('src') == 'chistka_Ch6'
 
 
 def _vhodnaya(gs, rooms):

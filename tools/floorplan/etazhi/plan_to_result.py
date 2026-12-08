@@ -114,16 +114,76 @@ def guess_use(r):
     return r.get('use') or 'other'
 
 
+# Заливка внешнего угла в стыках стен — ОДНА на переходник и на тело стен тура (`tools/scout/trial_walls.py` берёт её отсюда: в снимок идёт один этот файл).
+# Без неё полосы с плоским торцом на изломе оставляют выемку (прямой угол) и зубцы (эркер) — T-20261207-30б, владелец TG 4405.
+UGOL_JOIN_CM, UGOL_MITRE = 6.0, 3.8     # = `tools/scout/rules/trial-room.json` telo_sten.join_tol_cm / mitre_limit (равенство держит тест)
+
+
+def corner_fills(segs, ts, tol=UGOL_JOIN_CM, limit=UGOL_MITRE):
+    """segs — оси [(a, b)] в см, ts — толщины. В каждом стыке стены по кругу; между соседними (против часовой) с разрывом БОЛЬШЕ 180° —
+    четырёхугольник «стык, край полосы первой, пересечение внешних линий, край полосы второй»; пересечение дальше `limit`·t/2 — фаска (треугольник)."""
+    ends = [(i, e, tuple(s[e])) for i, s in enumerate(segs) if math.dist(s[0], s[1]) >= 1.0 for e in (0, 1)]
+    parent = list(range(len(ends)))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for i in range(len(ends)):
+        for j in range(i + 1, len(ends)):
+            if ends[i][0] != ends[j][0] and math.dist(ends[i][2], ends[j][2]) <= tol:
+                parent[find(i)] = find(j)
+    groups = {}
+    for n in range(len(ends)):
+        groups.setdefault(find(n), []).append(n)
+    fills = []
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        v = (sum(ends[n][2][0] for n in members) / len(members), sum(ends[n][2][1] for n in members) / len(members))
+        arms = []
+        for n in members:
+            i, e, p = ends[n]
+            q = segs[i][1 - e]
+            L = math.hypot(q[0] - p[0], q[1] - p[1])
+            if L >= 1.0:
+                arms.append((math.atan2(q[1] - p[1], q[0] - p[0]), ((q[0] - p[0]) / L, (q[1] - p[1]) / L), ts[i]))
+        if len(arms) < 2:
+            continue
+        arms.sort()
+        for m, (ang, u, t) in enumerate(arms):
+            ang2, u2, t2 = arms[(m + 1) % len(arms)]
+            gap = (ang2 - ang) % (2 * math.pi)
+            if gap <= math.pi + 1e-3:
+                continue
+            pi_ = (v[0] - u[1] * t / 2, v[1] + u[0] * t / 2)          # левая сторона первой (обращена в разрыв)
+            pj_ = (v[0] + u2[1] * t2 / 2, v[1] - u2[0] * t2 / 2)      # правая сторона второй
+            cr = u[0] * u2[1] - u[1] * u2[0]
+            poly = [v, pi_, pj_]
+            if abs(cr) > 1e-6:
+                s = ((pj_[0] - pi_[0]) * u2[1] - (pj_[1] - pi_[1]) * u2[0]) / cr
+                a = (pi_[0] + s * u[0], pi_[1] + s * u[1])
+                if math.dist(a, v) <= limit * max(t, t2) / 2:
+                    poly = [v, pi_, a, pj_]
+            g = Polygon(poly)
+            fills.append(g if g.is_valid else g.buffer(0))
+    return fills
+
+
 def convert_level(lv, k, pi, notes):
     walls = {w['id']: w for w in lv.get('walls', [])}
-    wall_geo, axes = [], []
+    wall_geo, axes, segs, ts = [], [], [], []
     for w in walls.values():
         a, b = [c * k for c in w['from']], [c * k for c in w['to']]
         if math.hypot(b[0] - a[0], b[1] - a[1]) < 1.0:
             continue
         wall_geo.append(LineString([a, b]).buffer(thick_cm(w, k) / 2, cap_style=2))
         axes.append(wall_axis(w, a, b, k))
-    full = unary_union(wall_geo) if wall_geo else Polygon()
+        segs.append((a, b))
+        ts.append(thick_cm(w, k))
+    strips = unary_union(wall_geo) if wall_geo else Polygon()
+    full = unary_union(wall_geo + corner_fills(segs, ts)) if wall_geo else Polygon()     # сплошная стена — с углами
     ops, op_geo_all, op_geo_win = [], [], []
     for o in lv.get('openings', []):
         w = walls.get(o.get('wall'))
@@ -147,10 +207,11 @@ def convert_level(lv, k, pi, notes):
             op_geo_win.append(rect)
     holes = unary_union(op_geo_all) if op_geo_all else Polygon()
     bands = [{'z0': 0.0, 'z1': H, 'polys': polys_of(full.difference(holes))}]
+    # подоконники и перемычки — из полос БЕЗ заливки углов: это след проёма (`trial_room._footprint`), угол соседней стены его не должен кривить
     if op_geo_win:
-        bands.append({'z0': 0.0, 'z1': SILL, 'polys': polys_of(full.intersection(unary_union(op_geo_win)))})
+        bands.append({'z0': 0.0, 'z1': SILL, 'polys': polys_of(strips.intersection(unary_union(op_geo_win)))})
     if op_geo_all:
-        bands.append({'z0': LINTEL, 'z1': H, 'polys': polys_of(full.intersection(holes))})
+        bands.append({'z0': LINTEL, 'z1': H, 'polys': polys_of(strips.intersection(holes))})
     rooms = []
     explicit_living = any(r.get('use') == 'living' or (re.search(LIVING_EXPLICIT, (r.get('name') or '').lower()) and not is_diner_combo(r.get('name')))
                           for r in lv.get('rooms', []))
