@@ -21,6 +21,8 @@
    пороги и выключатель — `dver_balkona.json`, по умолчанию ВКЛ; дверь помечена `src: dver_balkona_kodom`).
 6. Входная дверь без открывания в ответе нейросети — наружу (Ч6, владелец TG 4404, `vhod_naruzhu.py`; выключатель — `vhod_naruzhu.json`,
    ВКЛ; поле opens_to от Opus — как дал Opus; пометка `src: chistka_Ch6`).
+7. Чистки ответа нейросети (владелец TG 4404), до правил 3–5: Ч1 — обрывки и столбики стен (`obryvki_sten.py`, `obryvki_sten.json`),
+   Ч2 — слипшиеся двери (`slipshiesya_dveri.py`, `slipshiesya_dveri.json`); Ч1 ВЫКЛ (директор 07.12), Ч2 ВКЛ; пометки `src: chistka_Ch1/Ch2`, строка журнала на срабатывание.
 Модуль чистый: без внешних зависимостей; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
 Тест — tests/floorplan/test_plan_pravila.py (CI, job planner)."""
 import copy
@@ -28,6 +30,8 @@ import json
 import os
 import re
 
+import obryvki_sten  # рядом: Ч1 (TG 4404) — стена с двумя свободными концами и малый замкнутый контур удаляются, за флагом obryvki_sten.json
+import slipshiesya_dveri  # рядом: Ч2 (TG 4404) — слипшиеся двери/проходы → один проём, за флагом slipshiesya_dveri.json
 import dveri_min  # рядом (tools/floorplan/etazhi): правило 3 — узкая дверь < 0,5 м → минимум по виду, за флагом dveri_min.json
 import okna_balkona  # рядом: правило 4 — окна балкона/лоджии без окон на плане дорисованы кодом по наружным стенам, за флагом okna_balkona.json
 import vhod_naruzhu  # рядом: правило 6 (Ч6, TG 4404) — входная дверь без поля открывания открывается наружу, за флагом vhod_naruzhu.json
@@ -385,7 +389,9 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
         notes.append(f'высота с листа вне {POTOLOK_M[0]}–{POTOLOK_M[1]} м (Opus {syraya or "—"}, Gemini {gemini!r}) — прежняя')
     elif h is not None:
         notes.append(f'высота потолка {h} м — {src}')
-    p2 = dveri_min.primenit(s_vysotoj(p, h), notes)   # узкая дверь (директор router 30.11): выкл — тот же объект плана
+    p1 = obryvki_sten.primenit(s_vysotoj(p, h), notes)                    # Ч1 обрывки стен (TG 4404): выкл — тот же объект плана
+    p1 = slipshiesya_dveri.primenit(p1, notes)                            # Ч2 слипшиеся двери — до правил, смотрящих на двери
+    p2 = dveri_min.primenit(p1, notes)                 # узкая дверь (директор router 30.11): выкл — тот же объект плана
     p2 = okna_balkona.primenit(p2, notes, ulichnye=ulichnye)             # окна балкона без окон на плане (владелец 30.11): выкл — тот же объект плана
     p2 = dver_balkona.primenit(p2, notes, ulichnye=ulichnye)             # дверь балкона, если её нет (владелец TG 2730/2732): выкл — тот же объект плана
     p2 = vhod_naruzhu.primenit(p2, notes)                                # Ч6 входная дверь наружу (владелец TG 4404): выкл — тот же объект плана
