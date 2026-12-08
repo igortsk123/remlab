@@ -2110,7 +2110,7 @@ function trPlanLayout(PN,BASE){
       rooms.push({id:r.id, x:px(b.x), y:py(b.y), w:m(b.w), d:m(b.d), outdoor:(r.flags||[]).includes('outdoor')||trOutdoor(r.id),
         poly:(r.contour||[]).length>=3?r.contour.map(q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)]):null});});
     const cv=q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)];
-    trOpeningsOf(p,rs).forEach(o=>ops.push(Object.assign(o,{pts:o.pts.map(cv), more:(o.more||[]).map(s=>s.map(cv)), t:+m(o.t).toFixed(3), panel:p.id})));
+    trOpeningsOf(p,rs,(window.__TOUR_EDITOR||{}).bez_otkryvaniya).forEach(o=>ops.push(Object.assign(o,{pts:o.pts.map(cv), more:(o.more||[]).map(s=>s.map(cv)), t:+m(o.t).toFixed(3), panel:p.id})));
     tf.push({id:p.id, ox, top, x0, y0});
     const n=(p.storey!=null?+p.storey:k)+1;
     // часть дома не этаж (гараж, T-20261111-11): подпись — её имя (`trial_bundle.panel_part` → `titleRu/titleEn`), иначе «Этаж N»
@@ -2145,6 +2145,11 @@ function trDoorR(o){ const [,,H,T]=o.pts; return Math.hypot(T[0]-H[0],T[1]-H[1])
 function trInLeaf(c,[H,T,F],pad){ const r=Math.hypot(T[0]-H[0],T[1]-H[1]), dx=c[0]-H[0], dy=c[1]-H[1]; if(!(r>0)||Math.hypot(dx,dy)>r+pad)return false;
   return (dx*(T[0]-H[0])+dy*(T[1]-H[1]))/r>=-pad&&(dx*(F[0]-H[0])+dy*(F[1]-H[1]))/r>=-pad; }
 function trInDoor(c,o,pad){ return trLeaves(o).some(l=>trInLeaf(c,l,pad)); }
+// ВИД ДВЕРИ (T-20261208-13, владелец TG 4557): полотно [петля, конец] под `deg` к закрытому положению, без дуги; длина — ширина проёма
+// (`pts[0]`–`pts[1]`), у двустворчатой — половина на створку. Рамка и подписи считаются по прежнему сектору — геометрия плана не меняется
+function trLeafSeg(o,[H,T,F],deg){ const [a,b]=o.pts, len=Math.hypot(b[0]-a[0],b[1]-a[1])/trLeaves(o).length, c=Math.cos(deg*Math.PI/180), s=Math.sin(deg*Math.PI/180);
+  const dir=P=>{const L=Math.hypot(P[0]-H[0],P[1]-H[1])||1; return [(P[0]-H[0])/L,(P[1]-H[1])/L];}, d=dir(F), n=dir(T);
+  return [H, [H[0]+(d[0]*c+n[0]*s)*len, H[1]+(d[1]*c+n[1]*s)*len]]; }
 // только линии двери — дуга и полотно (внутри сектора пусто: подпись там не мешает, если не задевает линий) — запасной уровень для кладовок
 function trOnDoor(c,o,pad){ return trLeaves(o).some(([H,T,F])=>{const r=Math.hypot(T[0]-H[0],T[1]-H[1]); if(trSegDist(c,H,T)<=pad)return true;
   return Math.abs(Math.hypot(c[0]-H[0],c[1]-H[1])-r)<=pad&&trInLeaf(c,[H,T,F],pad);}); }
@@ -2233,7 +2238,7 @@ function trSegDist(p,a,b){ const dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy, t=L?
 function trPolyDist(p,P){ let d=Infinity; for(let i=0;i<P.length;i++)d=Math.min(d,trSegDist(p,P[i],P[(i+1)%P.length])); return d; }
 function trInPoly(p,P){ let c=false; for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i], b=P[j];
   if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])c=!c;} return c; }
-function trOpeningsOf(panel,rs){
+function trOpeningsOf(panel,rs,noSwing){
   const R=rs.map(r=>({r, P:trPolyOf(r), a:+r.areaM2||(r.bbox.w*r.bbox.d/1e4)})), out=[];
   (panel.openings||[]).forEach((o,i)=>{
     const c=o&&o.c; let w=+(o&&o.widthCm); if(!Array.isArray(c)||!(w>0)||!/^(door|window|opening)$/.test(o.kind))return;
@@ -2278,6 +2283,8 @@ function trOpeningsOf(panel,rs){
     // сторона — по знаку n относительно нормали ЭТОЙ стены (контур комнаты ведёт её в любую сторону, вектор n — абсолютный), петля — ниже.
     // Нет `swing` (старые задания, сторону не нашли) или вектор вдоль стены — прежнее правило («в комнату побольше, не в прихожую»)
     const dsw=o.swing&&Array.isArray(o.swing.n)&&o.swing.n.length>=2?o.swing.n[0]*n[0]+o.swing.n[1]*n[1]:0, byList=Math.abs(dsw)>=0.5;
+    // СТОРОНЫ НЕТ — ПРОСТО ПРОЁМ (T-20261208-16, владелец TG 4592; `plan-editor.json:bez_otkryvaniya`): дверь без створок; «po_pravilu» — прежнее правило
+    if(!byList&&noSwing!=='po_pravilu'){out.push({kind:'door', pts:[e1,e2], more, main, t, key, ext}); return;}
     const sg=byList?(dsw>0?1:-1):(k===0?1:-1), sw=byList?side[dsw>0?0:1]:side[k];   // в какую сторону открывается; sw — комната там (наружу — null)
     // ДВУСТВОРЧАТАЯ (T-20261112-48/2, П1.9: «всё ровно как у застройщика»): то же правило, что 3D (`trial_room.py:_place_opening`,
     // `trial-room.json:double_door_min_cm`/`door_leaf_max_cm`) — дверь СТРОГО шире TR_DOOR_MAX или с парой дуг на листе (`leaves: 2`,
@@ -2603,7 +2610,7 @@ const TRE_TXT={
 // (страница получает их подстановкой `window.__TOUR_EDITOR`, `lib/trial/tour-page.ts`); запасные значения `TRED_DEF` — те же числа (тест сверяет)
 // TRED PURE START
 const TRED_DEF={door_min_cm:45, door_max_cm:160, door_default_cm:80, window_default_cm:120, opening_default_cm:90,
-  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03, source_min_px:200};
+  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03, source_min_px:200, door_leaf_deg:30};
 // пределы: запасные + числа из подстановки сервера (`_why` и прочий текст не берём)
 function tredLim(w){ const o=Object.assign({},TRED_DEF), s=(w&&w.__TOUR_EDITOR)||{};
   Object.keys(TRED_DEF).forEach(k=>{if(typeof s[k]==='number'&&isFinite(s[k])&&s[k]>0)o[k]=s[k];}); return o; }
@@ -4446,10 +4453,9 @@ function flatPlan(){
       ln(...sd(0),'#2F7FC1',0.035);
       [wa,wb].forEach(e=>ln([e[0]+nx,e[1]+ny],[e[0]-nx,e[1]-ny],'#3A3F3B',0.05));}}
     if(o.kind!=='door')return;
-    trLeaves(o).forEach(([H,T,F])=>{   // створка: дуга и полотно (у двустворчатой — две, T-20261112-48/2)
-      const rr=Math.hypot(T[0]-H[0],T[1]-H[1]), cr=(T[0]-H[0])*(F[1]-H[1])-(T[1]-H[1])*(F[0]-H[0]);
-      el('path',{d:`M ${T[0]} ${T[1]} A ${rr.toFixed(3)} ${rr.toFixed(3)} 0 0 ${cr>0?1:0} ${F[0]} ${F[1]}`,fill:'none',stroke:'#C8783C','stroke-width':0.035,'data-arc':'1'});
-      el('line',{x1:H[0],y1:H[1],x2:T[0],y2:T[1],stroke:'#C8783C','stroke-width':0.05,'data-arc':'1'});});
+    trLeaves(o).forEach(leaf=>{   // створка: только полотно (T-20261208-13; у двустворчатой — две, T-20261112-48/2)
+      const [H,E]=trLeafSeg(o,leaf,tredLim(window).door_leaf_deg);
+      el('line',{x1:H[0],y1:H[1],x2:E[0],y2:E[1],stroke:'#C8783C','stroke-width':0.05,'data-leaf':'1'});});
   });
   LB.forEach(l=>{el('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'}).textContent=l.t;});
   if(TRO_ON){const wr=document.createElement('div'); wr.className='tr-op-wrap'; wr.appendChild(svg); box.appendChild(wr); svg.setAttribute('data-tr-op-svg','1');
@@ -6530,7 +6536,8 @@ function draw(){
   (R.openings||[]).forEach(o=>{const p=wallSeg(o.wall,o.offset_cm,o.width_cm);
     stage.appendChild(el('line',{x1:X(p.x1),y1:Y(p.y1),x2:X(p.x2),y2:Y(p.y2),
       stroke:o.kind==='door'?'#C8783C':'#5A9BD4','stroke-width':8}));
-    if(o.kind==='door'){const sw=swing(o);stage.appendChild(el('path',{d:sw,fill:'none',stroke:'#E0B389','stroke-width':1.5}));}
+    if(o.kind==='door')stage.appendChild(TRIAL()?el('path',{d:swingLeaf(o),fill:'none',stroke:'#C8783C','stroke-width':2,'data-leaf':'1'})
+      :el('path',{d:swing(o),fill:'none',stroke:'#E0B389','stroke-width':1.5}));
     const m=wallMid(o);stage.appendChild(txt(m.x,m.y,o.kind==='door'?'дверь':'окно',11,o.kind==='door'?'#B4652B':'#3E7BB0'));});
   items.slice().sort((a,b)=>(a.role.startsWith('ковёр')?0:1)-(b.role.startsWith('ковёр')?0:1)).forEach(it=>stage.appendChild(shape(it)));
   drawDecor();                                         // вазы на столешнице — видно, но не двигается
@@ -7465,6 +7472,14 @@ function swing(o){
   const ax=hx+g.along.x*r, ay=hy+g.along.y*r;        // конец створки в закрытом положении
   const cross=g.along.x*g.open.y-g.along.y*g.open.x; // куда закручивать дугу
   return `M ${X(hx)} ${Y(hy)} L ${X(ex)} ${Y(ey)} A ${r*S} ${r*S} 0 0 ${cross>0?1:0} ${X(ax)} ${Y(ay)} Z`;
+}
+
+// ВИД ДВЕРИ НА /try (T-20261208-13): полотно под `door_leaf_deg` к закрытому положению, без дуги. Двустворчатая (`swing_cm` — не больше 0,6 ширины,
+// как `lib/viewer3d/opening-ir.ts:isDoubleDoor`) — два полотна по половине. Зона открывания для подсказок (`doorBox`) прежняя
+function swingLeaf(o){
+  const g=doorGeom(o), w=o.width_cm, two=o.swing_cm>0&&o.swing_cm<=w*0.6, len=two?w/2:w, a=tredLim(window).door_leaf_deg*Math.PI/180;
+  const leaf=(hx,hy,k)=>`M ${X(hx)} ${Y(hy)} L ${X(hx+(g.along.x*k*Math.cos(a)+g.open.x*Math.sin(a))*len)} ${Y(hy+(g.along.y*k*Math.cos(a)+g.open.y*Math.sin(a))*len)}`;
+  return leaf(g.hinge.x,g.hinge.y,1)+(two?' '+leaf(g.hinge.x+g.along.x*w, g.hinge.y+g.along.y*w, -1):'');
 }
 
 // ——— перетаскивание (мышь и палец)

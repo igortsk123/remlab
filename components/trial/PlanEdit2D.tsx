@@ -12,7 +12,7 @@ import s from "@/components/trial/plan-edit.module.css";
 import { SheetZoom } from "@/components/trial/SheetZoom";
 import type { TrialOwnerPanel } from "@/contracts/trial";
 import {
-  NAME, STEP_CM, addAt, areaText, at, centerOf, doorArc, geo, initOps, isChanged, moveBy, newKey, placeLabels, saveChunks, touched, wallWord, widen,
+  NAME, STEP_CM, addAt, areaText, at, centerOf, doorArc, doorLeaves, geo, initOps, isChanged, moveBy, newKey, placeLabels, saveChunks, touched, wallWord, widen,
   type Box, type Geo, type Op, type OpOut, type Pt,
 } from "@/lib/trial/plan-edit";
 import { wallShapes } from "@/lib/trial/wall-shapes";
@@ -52,13 +52,11 @@ export function PlanSvg({ panel, gs, vb, ops, sel, mode, k, fontPx, size, onOp, 
       return <>{gap}<path className={cls} strokeWidth={wd} fill="none"
         d={`M${P(at(g, s0, -d))}L${P(at(g, s0 + o.w, -d))}M${P(at(g, s0, d))}L${P(at(g, s0 + o.w, d))}M${P(at(g, s0, -h))}L${P(at(g, s0, h))}M${P(at(g, s0 + o.w, -h))}L${P(at(g, s0 + o.w, h))}`} /></>;
     }
-    if (o.kind === "opening") {
-      const h = g.t / 2 + 4;
-      return <>{gap}<path className={cls} strokeWidth={wd} fill="none" d={`M${P(at(g, s0, -h))}L${P(at(g, s0, h))}M${P(at(g, s0 + o.w, -h))}L${P(at(g, s0 + o.w, h))}`} /></>;
-    }
-    const da = doorArc(g, o, cen);                       // сторона и петля — из итога (с листа или по правилу), нет поля — запасное правило (старые задания)
+    const h = g.t / 2 + 4, jambs = `M${P(at(g, s0, -h))}L${P(at(g, s0, h))}M${P(at(g, s0 + o.w, -h))}L${P(at(g, s0 + o.w, h))}`;   // торцы проёма
+    if (o.kind === "opening") return <>{gap}<path className={cls} strokeWidth={wd} fill="none" d={jambs} /></>;
+    const leaves = doorLeaves(g, o, cen);                // сторона и петля — из итога (с листа или по правилу), нет поля — запасное правило (старые задания)
     return <>{gap}<path className={cls} strokeWidth={wd} fill="none" data-swing={o.swing ? `${o.swing.side}${o.swing.hinge ?? ""}` : undefined}
-      d={`M${P(da.hinge)}L${P(da.leaf)}A${o.w.toFixed(1)} ${o.w.toFixed(1)} 0 0 ${da.sweep} ${P(da.close)}`} /></>;
+      data-leaves={leaves.length} d={leaves.length ? leaves.map(([a, e]) => `M${P(a)}L${P(e)}`).join("") : jambs} /></>;
   };
   const so = live.find((o) => o.key === sel) ?? null;
   const labels = placeLabels(panel.rooms.map((r) => ({ contour: r.contour, name: r.name, area: r.areaM2 ? areaText(r.areaM2) : null })), arcs, fs, gs);

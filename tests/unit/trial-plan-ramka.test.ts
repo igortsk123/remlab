@@ -23,8 +23,9 @@ const cut = (n: string) => {
   return html.slice(a, b);
 };
 const api = new Function(
-  `const TR_EN=()=>false, trOutdoor=()=>false;\n${["TRLEAF", "TROPEN", "TRLAYOUT", "TRFRAME"].map(cut).join("\n")}\nreturn {trPlanLayout, trLeaves, trPlanFrame};`,
+  `const TR_EN=()=>false, trOutdoor=()=>false, window={__TOUR_EDITOR:{bez_otkryvaniya:'po_pravilu'}};\n${["TRLEAF", "TROPEN", "TRLAYOUT", "TRFRAME"].map(cut).join("\n")}\nreturn {trPlanLayout, trLeaves, trPlanFrame};`,
 )() as Api;
+// в данных этих планов сторон открывания нет — рамка проверяется на створках по запасному правилу (по умолчанию такие двери — проём, T-20261208-16)
 const DATA = JSON.parse(readFileSync("tests/unit/fixtures/trial-plan-ramka.json", "utf8")) as Record<string, Panel[]>;
 
 const PAD = 0.5;
