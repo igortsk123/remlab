@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import sys
@@ -39,11 +40,15 @@ def main() -> int:
     ap.add_argument('--set', help='JSON набора (select_set30.py): список {sku, role, name, hard}; роль берётся ПО ТОВАРУ — как у боевого конвейера')
     a = ap.parse_args()
     import catalog_media as CM
+    import cut_checks as CC
     import cutout_one as CO1
     import cutout_origin as CO
     import mesh_photo as MP
+    import numpy as np
     import preprocess as PRE
+    from PIL import Image
     rules = MP.load_rules()
+    checks = CC.load_rules()                       # автопроверки дырок и кусков: выключатели в rules/cut-checks.json
     os.makedirs(a.out, exist_ok=True)
     meta = {c['sku']: c for c in json.load(open(a.set, encoding='utf-8'))} if a.set else {}
     skus = a.skus or list(meta)
@@ -69,6 +74,12 @@ def main() -> int:
         try:
             raw = PRE.fetch(url)
             shape, cut, info, origin = CO1.make_input(raw, role)
+            if (checks.get('holes') or {}).get('fix_enabled') and CC.is_flat(role, checks):
+                shape, filled = CC.apply_flat(Image.open(io.BytesIO(raw)), shape, checks)
+                px = CO.pixels_sha256(shape)
+                if px != origin['pixels_sha256']:                        # метка происхождения держит хеш содержимого — любое изменение точек её обновляет
+                    cut = PRE.trim_alpha(shape)
+                    origin = {**origin, 'pixels_sha256': px, 'flat_fill_px': filled['filled_px']}
         except Exception as e:  # noqa: BLE001 — один плохой товар не должен класть набор из 30
             print(f'!! {sku}: вырезка упала — {type(e).__name__}: {str(e)[:120]}', flush=True)
             res[sku] = {'error': f'{type(e).__name__}: {str(e)[:120]}', 'image_url': url}
@@ -89,6 +100,8 @@ def main() -> int:
         res[sku] = {'role': role, 'name': meta.get(sku, {}).get('name'), 'hard': meta.get(sku, {}).get('hard'), 'image_url': url, 'input_png_sha256': sha,
                     'input_hash_generator': origin['photo_sha256'][:16], 'size': list(shape.size), 'origin': origin,
                     'mask': {k: info.get(k) for k in ('verdict', 'reason') if k in info}}
+        if (checks.get('look') or {}).get('enabled'):
+            res[sku]['look'] = CC.look(np.asarray(shape)[..., 3], role, checks, info.get('components'))
         print(f'{sku}: {shape.size} sha256 {sha[:16]} маска {res[sku]["mask"]} цепочка {origin["chain_version"]} шаги {origin["steps"]}', flush=True)
     json.dump(res, open(os.path.join(a.out, 'inputs.json'), 'w'), ensure_ascii=False, indent=1)
     return 0
