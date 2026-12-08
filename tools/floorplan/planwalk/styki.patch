@@ -1,0 +1,385 @@
+diff --git a/tests/viewer/joints.test.mjs b/tests/viewer/joints.test.mjs
+new file mode 100644
+index 0000000..8b5df46
+--- /dev/null
++++ b/tests/viewer/joints.test.mjs
+@@ -0,0 +1,98 @@
++// Mitred wall joints (remlab patch): a 135 degree corner has no teeth and no notch, a right angle stays square, a thin wall butting into
++// a thicker one stops inside it, a lone end is not changed, and the drawn prisms follow the cutaway.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { validatePlan } from '../../src/core/validate.js';
++import { pointInPolygon } from '../../src/core/geom2d.js';
++import { buildModel } from '../../viewer/src/geometry.js';
++import { PlanScene } from '../../viewer/src/scene.js';
++
++const ctx = new Proxy({}, {
++  get: (t, k) => (k === 'measureText' ? () => ({ width: 100 }) : k === 'createLinearGradient' ? () => ({ addColorStop() {} }) : k in t ? t[k] : () => {}),
++  set: (t, k, v) => { t[k] = v; return true; },
++});
++globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
++
++const model = (walls) => buildModel(validatePlan({ version: 'plan.v1', units: 'm', levels: [{ id: 'l', walls, rooms: [], openings: [] }] }).normalized);
++const wall = (id, from, to, thickness = 0.4) => ({ id, from, to, thickness });
++const feet = (m) => m.levels[0].walls.flatMap((w) => w.pieces.map((p) => p.foot).filter(Boolean));
++const covered = (m, p) => feet(m).some((f) => pointInPolygon(p, f));
++const R = Math.SQRT1_2;
++// along +x to (3, 0), then turned by 45 degrees: an inner angle of 135 degrees
++const bay = () => model([wall('a', [0, 0], [3, 0]), wall('b', [3, 0], [3 + 3 * R, 3 * R])]);
++
++test('a 135 degree corner: both walls end on one line, outer and inner faces meet in one point each', () => {
++  const [a, b] = bay().levels[0].walls.map((w) => w.pieces[0].foot);
++  const t = 0.2 * Math.tan(Math.PI / 8);
++  for (const corner of [[3 + t, -0.2], [3 - t, 0.2]]) {
++    for (const ring of [a, b]) assert.ok(ring.some((p) => Math.hypot(p[0] - corner[0], p[1] - corner[1]) < 1e-6), `${corner} in ${JSON.stringify(ring)}`);
++  }
++});
++
++test('a 135 degree corner: nothing sticks out past the faces and nothing is missing', () => {
++  const m = bay();
++  // outward of both faces at the corner: the square end of the old box of wall a used to be there
++  assert.ok(!covered(m, [3.19, -0.19]), 'no tooth');
++  assert.ok(covered(m, [3.05, -0.19]) && covered(m, [3.0, 0.0]) && covered(m, [2.95, 0.19]), 'no notch');
++});
++
++test('a right angle still fills its outer corner', () => {
++  const m = model([wall('a', [0, 0], [3, 0]), wall('b', [3, 0], [3, 3])]);
++  assert.ok(covered(m, [3.19, -0.17]) && covered(m, [2.81, 0.17])); // not on the mitre line itself
++  assert.ok(!covered(m, [3.21, -0.21]) && !covered(m, [3.25, 0]));
++});
++
++test('a thin wall butting into a thicker one stops at its axis; a lone end stays a box', () => {
++  const m = model([wall('long', [0, 0], [6, 0], 0.4), wall('stem', [3, 0], [3, 2], 0.1)]);
++  const [long, stem] = m.levels[0].walls;
++  assert.equal(stem.pieces[0].u0, 0);
++  assert.ok(!long.pieces[0].foot && !stem.pieces[0].foot);
++  const thick = model([wall('long', [0, 0], [6, 0], 0.1), wall('stem', [3, 0], [3, 2], 0.5)]);
++  assert.equal(thick.levels[0].walls[1].pieces[0].u0, 0, 'no stub past the thin wall');
++});
++
++test('a door nearer to the corner than the cut leaves boxes; further away the corner is mitred and the piece stays simple', () => {
++  const withDoor = (width) => buildModel(validatePlan({ version: 'plan.v1', units: 'm', levels: [{ id: 'l', rooms: [],
++    walls: [wall('a', [0, 0], [3, 0]), wall('b', [3, 0], [3 + 3 * R, 3 * R])],
++    openings: [{ id: 'd', type: 'door', wall: 'a', offset: 2.0, width }] }] }).normalized);
++  assert.equal(feet(withDoor(0.95)).length, 0); // 5 cm of wall left, the cut goes 8 cm in
++  const last = withDoor(0.8).levels[0].walls[0].pieces.find((p) => p.part === 'solid' && p.u0 > 2);
++  assert.ok(last.foot.every((p) => p[0] >= last.u0 - 1e-9), JSON.stringify(last.foot));
++});
++
++test('a window up to the corner leaves the joint as boxes, a pier wider than the cut keeps the mitre', () => {
++  const glazed = (offset) => buildModel(validatePlan({ version: 'plan.v1', units: 'm', levels: [{ id: 'l', rooms: [],
++    walls: [wall('side', [0, 2], [0, 0], 0.1), wall('front', [0, 0], [3, 0], 0.1)],
++    openings: [{ id: 'n', type: 'window', wall: 'front', offset, width: 2.5 }] }] }).normalized);
++  assert.equal(feet(glazed(0)).length, 0);
++  const side = glazed(0).levels[0].walls[0].pieces[0];
++  assert.ok(Math.abs(side.u1 - 2.05) < 1e-9, `the side wall still takes the corner: ${side.u1}`);
++  assert.ok(feet(glazed(0.3)).length >= 2);
++});
++
++test('prisms are closed solids with outward faces, follow the cutaway and carry a cap and metric uv', () => {
++  const scene = new PlanScene(bay(), 'textured');
++  const meshes = [];
++  scene.group.traverse((o) => { if (o.isMesh && o.pw?.prism) meshes.push(o); });
++  assert.equal(meshes.filter((o) => o.pw.mat === 'wall').length, 2);
++  assert.equal(meshes.filter((o) => o.pw.mat === 'wallcap').length, 2);
++  for (const mesh of meshes) {
++    const p = mesh.geometry.getAttribute('position');
++    let volume = 0;
++    for (let i = 0; i < p.count; i += 3) {
++      const [a, b, c] = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(p, i + k));
++      volume += a.dot(b.cross(c)) / 6;
++    }
++    assert.ok(volume > 0.5, `volume ${volume}`); // 3 m of wall 0.4 m thick, unit height; negative if the faces point inwards
++  }
++  const wallMesh = meshes.find((o) => o.pw.mat === 'wall');
++  const full = wallMesh.scale.y;
++  scene.setCut(1.2);
++  assert.ok(wallMesh.scale.y < full);
++  // on the side faces the texture stays in metres above the floor: from the floor (or its slab) up to the cut
++  const uv = wallMesh.geometry.getAttribute('uv'), k = wallMesh.pw.prism.k;
++  const sides = wallMesh.pw.prism.frame.map((f, i) => ({ f, i })).filter(({ f }) => f.axis !== 'top').map(({ i }) => uv.getY(i));
++  assert.ok(Math.abs(Math.max(...sides) - 1.2 * k) < 1e-5, `top ${Math.max(...sides) / k}`);
++  assert.ok(Math.abs(Math.max(...sides) - Math.min(...sides) - wallMesh.scale.y * k) < 1e-5);
++});
+diff --git a/tests/viewer/scene.test.mjs b/tests/viewer/scene.test.mjs
+index 55fd19e..3b315ff 100644
+--- a/tests/viewer/scene.test.mjs
++++ b/tests/viewer/scene.test.mjs
+@@ -73,7 +73,10 @@ test('floors use plan metres as uv, scaled by the texture of the floor', () => {
+ test('a cutaway keeps the texture scale and the height above the floor', () => {
+   const scene = new PlanScene(plan(), 'textured');
+   const tall = boxes(scene).filter((m) => m.name.startsWith('wall:') && m.pw.uv && m.scale.y > 2);
+-  assert.ok(tall.length > 5);
++  // walls that reach a joint are mitred prisms, not boxes (remlab patch; their uv under a cut are checked in joints.test.mjs)
++  let prisms = 0;
++  scene.group.traverse((o) => { if (o.isMesh && o.pw?.prism && o.pw.mat === 'wall' && o.scale.y > 2) prisms++; });
++  assert.ok(tall.length > 0 && tall.length + prisms > 5, `${tall.length} boxes, ${prisms} prisms`);
+   const before = new Map(tall.map((m) => [m, faceRange(m.geometry, 4)]));
+   scene.setCut(1.2);
+   for (const m of tall) {
+diff --git a/viewer/src/geometry.js b/viewer/src/geometry.js
+index 79e09b8..3ac2bb7 100644
+--- a/viewer/src/geometry.js
++++ b/viewer/src/geometry.js
+@@ -4,6 +4,7 @@
+ // Plan point (x, y) at height h maps to world (x, elevation + h, y). Angles are radians here, clockwise on the plan.
+ import { pointInPolygon, distancePointToSegment, polygonCentroid, bbox } from '../../src/core/geom2d.js';
+ import { CAPS, hasOwn } from '../../src/core/caps.js';
++import { joinWalls, pieceFoot } from './joints.js';
+ 
+ export const CUT_HEIGHT = 1.2;
+ export const EXPLODE_FACTOR = 1.2;
+@@ -89,12 +90,14 @@ function gapOf(w, o) {
+ // Wall solids: full pieces between the gaps, lintels above and (windows) pieces below. u runs along the wall.
+ function splitWall(w, ops) {
+   const L = w.length, H = w.height;
+-  const ext = (p, q) => [p <= 1e-6 ? p - w.ext[0] : p, q >= L - 1e-6 ? q + w.ext[1] : q];
++  const ext = (p, q) => [p <= 1e-6 ? p - w.cut[0] : p, q >= L - 1e-6 ? q + w.cut[1] : q];
+   const gaps = ops.map((o) => gapOf(w, o)).filter((g) => g.b - g.a > 1e-4 && g.top - g.sill > 1e-4).sort((x, y) => x.a - y.a);
+   const pieces = [];
++  // A piece that reaches a joined end of the wall also carries its mitred footprint (plan points); it is drawn instead of the box.
+   const add = (part, p, q, y0, y1, openingId) => {
+     const [u0, u1] = ext(p, q);
+-    pieces.push({ part, u0, u1, y0, y1, openingId });
++    const foot = pieceFoot(w, u0, u1, p <= 1e-6, q >= L - 1e-6);
++    pieces.push({ part, u0, u1, y0, y1, openingId, ...(foot && { foot }) });
+   };
+   let cur = 0;
+   for (const g of gaps) {
+@@ -229,6 +232,7 @@ export function buildModel(plan) {
+   const levelIndex = new Map(plan.levels.map((l, i) => [l.id, i]));
+   const levels = plan.levels.map((lv, index) => {
+     const walls = lv.walls.map((w) => prepareWall(w, lv.walls));
++    joinWalls(walls, lv.openings); // the drawing only: colliders keep wall.ext
+     const wallById = new Map(walls.map((w) => [w.id, w]));
+     const byWall = new Map();
+     const openings = [];
+diff --git a/viewer/src/joints.js b/viewer/src/joints.js
+new file mode 100644
+index 0000000..726528b
+--- /dev/null
++++ b/viewer/src/joints.js
+@@ -0,0 +1,99 @@
++// Mitred wall joints (remlab patch). Every wall used to be a box that reached half its thickness past a joint, so at an angled corner the
++// square ends stuck out as teeth. Now the walls whose ends meet in one point are cut along the common point of their faces, outside and
++// inside the corner; a joint too sharp (or too flat between two thicknesses) for that gets a straight bevel instead. An end that meets no
++// other end stays as it was, except that one butting into the middle of a wall now stops at that wall's axis. Same rule as the 2D plan.
++// A joint where an opening reaches into the cut part is left as boxes: there is no solid wall there to take the other half of the mitre.
++// Pure plan geometry: no DOM, no three.js. Colliders do not use it.
++import { distancePointToSegment } from '../../src/core/geom2d.js';
++
++const JOIN = 0.02; // ends closer than this (m) are one joint
++const MITER = 3; // the common point of two faces is at most this many half thicknesses from the joint
++const CROWD = 12; // more ends than this in one point is not a drawing of a flat: they stay boxes
++
++const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
++const plus = (p, v, k) => [p[0] + v[0] * k, p[1] + v[1] * k];
++const left = (d) => [-d[1], d[0]];
++
++// Where the left face of end i meets the right face of the next end j around joint n; null when they do not meet near the joint.
++function meet(n, i, j) {
++  const den = cross(i.d, j.d);
++  if (Math.abs(den) < 1e-6) return null;
++  const a = plus(n, left(i.d), i.h), b = plus(n, left(j.d), -j.h);
++  const ab = [b[0] - a[0], b[1] - a[1]];
++  const s = cross(ab, j.d) / den, r = cross(ab, i.d) / den; // a + s·i.d = b + r·j.d
++  const m = plus(a, i.d, s);
++  // not deeper into a wall than the two half thicknesses (else an almost straight joint grows a long wedge) nor than half its length
++  const deep = s > Math.min(i.h + j.h, i.L / 2) || r > Math.min(i.h + j.h, j.L / 2);
++  return deep || Math.hypot(m[0] - n[0], m[1] - n[1]) > MITER * Math.max(i.h, j.h) ? null : m;
++}
++
++// An end on its own that butts into the middle of another wall is drawn up to that wall's axis, whatever its own thickness.
++function buttEnd(walls, e) {
++  const out = [-e.d[0], -e.d[1]];
++  for (const g of walls) {
++    if (g === e.w || distancePointToSegment(e.p, g.from, g.to).dist > g.thickness / 2 + 0.005) continue;
++    const den = cross(out, g.dir);
++    if (Math.abs(den) < 0.2) continue; // almost along that wall: not a butt joint
++    const s = cross([g.from[0] - e.p[0], g.from[1] - e.p[1]], g.dir) / den;
++    e.w.cut[e.side] = Math.max(0, Math.min(s, e.w.thickness));
++    return;
++  }
++}
++
++// One joint. A wall is cut only by the walls at least as high as itself, so nothing is missing above a lower neighbour.
++function joinNode(node) {
++  const n = node[0].p;
++  const angle = (e) => Math.atan2(e.d[1], e.d[0]);
++  const round = [...node].sort((a, b) => angle(a) - angle(b));
++  const cuts = [];
++  for (const e of round) {
++    const group = round.filter((o) => o.w.height >= e.w.height - 0.01);
++    if (group.length < 2) continue;
++    const k = group.indexOf(e);
++    const next = group[(k + 1) % group.length], prev = group[(k + group.length - 1) % group.length];
++    const ring = [meet(n, prev, e) ?? plus(e.p, left(e.d), -e.h), n];
++    const l = meet(n, e, next);
++    const reflex = (angle(next) - angle(e) + 4 * Math.PI) % (2 * Math.PI) > Math.PI + 1e-6;
++    if (!l && reflex) ring.push(plus(n, left(next.d), -next.h)); // bevel on the outside of the corner
++    ring.push(l ?? plus(e.p, left(e.d), e.h));
++    // an opening nearer to the end than the cut goes into the wall: a window up to the corner of a glazed balcony
++    if (ring.some((q) => (q[0] - n[0]) * e.d[0] + (q[1] - n[1]) * e.d[1] > e.clear + 1e-6)) return;
++    cuts.push([e, ring]);
++  }
++  for (const [e, ring] of cuts) e.w.joint[e.side] = ring;
++}
++
++// Sets on every wall: joint = [ring at from, ring at to], a ring being the plan points that close a joined end (null: not joined), and
++// cut = how far each not joined end is drawn past its point (starts as wall.ext). openings: the plan openings of these walls.
++export function joinWalls(walls, openings = []) {
++  const nodes = [];
++  for (const w of walls) {
++    w.joint = [null, null];
++    w.cut = [...w.ext];
++    if (!(w.length > 1e-6)) continue;
++    const own = openings.filter((o) => o.wall === w.id && o.width > 0);
++    for (const side of [0, 1]) {
++      // clear: solid wall between this end and the nearest opening
++      const clear = Math.max(0, Math.min(w.length, ...own.map((o) => (side ? w.length - o.offset - o.width : o.offset))));
++      const e = { w, side, p: side ? w.to : w.from, d: side ? [-w.dir[0], -w.dir[1]] : w.dir, h: w.thickness / 2, L: w.length, clear };
++      const node = nodes.find((m) => Math.hypot(m[0].p[0] - e.p[0], m[0].p[1] - e.p[1]) <= JOIN);
++      if (node) node.push(e); else nodes.push([e]);
++    }
++  }
++  for (const node of nodes) {
++    if (node.length === 1) buttEnd(walls, node[0]);
++    else if (node.length <= CROWD) joinNode(node);
++  }
++}
++
++// Plan footprint of a wall piece that reaches a joined end (atFrom / atTo), or null for a plain box. u0 and u1 bound the piece along
++// the wall. Openings never come into a joined end (see joinNode), so a piece is always longer than the cut.
++export function pieceFoot(w, u0, u1, atFrom, atTo) {
++  const a = atFrom ? w.joint[0] : null, b = atTo ? w.joint[1] : null;
++  if (!a && !b) return null;
++  const h = w.thickness / 2;
++  const at = (u, v) => plus(plus(w.from, w.dir, u), left(w.dir), v);
++  const ring = [...(a ?? [at(u0, -h), at(u0, h)]), ...(b ?? [at(u1, h), at(u1, -h)])];
++  const same = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6;
++  return ring.filter((p, i) => !same(p, ring[(i + 1) % ring.length]));
++}
+diff --git a/viewer/src/scene.js b/viewer/src/scene.js
+index e82243c..3a77f3b 100644
+--- a/viewer/src/scene.js
++++ b/viewer/src/scene.js
+@@ -98,12 +98,77 @@ function makeLabel(name, area, widthWorld) {
+   return sprite;
+ }
+ 
++// A mitred wall piece: a prism of unit height (y from -0.5 to 0.5) on a plan footprint, relative to (cx, cy), flat shaded. frame keeps for
++// every vertex its place along and across the wall, so the uv match those of the boxes next to it (see setBoxUV).
++function prismGeometry(foot, cx, cy, angle) {
++  const ca = Math.cos(angle), sa = Math.sin(angle);
++  const ring = foot.map((p) => new THREE.Vector2(p[0], p[1]));
++  const turn = THREE.ShapeUtils.isClockWise(ring) ? -1 : 1;
++  const pos = [], nrm = [], frame = [];
++  const tri = (pts, n, axis) => {
++    const [a, b, c] = pts.map(([p, y]) => new THREE.Vector3(p.x - cx, y, p.y - cy));
++    const flip = b.clone().sub(a).cross(c.clone().sub(a)).dot(new THREE.Vector3(...n)) < 0;
++    for (const i of flip ? [0, 2, 1] : [0, 1, 2]) {
++      const [p, y] = pts[i];
++      pos.push(p.x - cx, y, p.y - cy);
++      nrm.push(...n);
++      frame.push({ axis, u: p.x * ca + p.y * sa, w: -p.x * sa + p.y * ca, y });
++    }
++  };
++  for (const t of THREE.ShapeUtils.triangulateShape(ring, [])) {
++    for (const y of [0.5, -0.5]) tri(t.map((i) => [ring[i], y]), [0, Math.sign(y), 0], 'top');
++  }
++  ring.forEach((a, i) => {
++    const b = ring[(i + 1) % ring.length];
++    const dx = b.x - a.x, dz = b.y - a.y, len = Math.hypot(dx, dz);
++    if (!(len > 1e-6)) return;
++    const n = [(turn * dz) / len, 0, (-turn * dx) / len];
++    const axis = Math.abs(dx * ca + dz * sa) >= Math.abs(dz * ca - dx * sa) ? 'long' : 'end';
++    tri([[a, -0.5], [b, -0.5], [b, 0.5]], n, axis);
++    tri([[a, -0.5], [b, 0.5], [a, 0.5]], n, axis);
++  });
++  const g = new THREE.BufferGeometry();
++  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
++  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nrm), 3));
++  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(frame.length * 2), 2));
++  return { geometry: g, frame };
++}
++
++function setPrismUV(g, frame, cy, sy, k) {
++  const uv = g.getAttribute('uv');
++  frame.forEach((f, i) => {
++    const height = cy + f.y * sy;
++    if (f.axis === 'top') uv.setXY(i, f.u * k, f.w * k);
++    else uv.setXY(i, (f.axis === 'long' ? f.u : f.w) * k, height * k);
++  });
++  uv.needsUpdate = true;
++}
++
+ // Stretches a box between the heights y0 and y1; its uv follow, so a texture keeps its scale (and its height above the floor) when a wall is cut.
+ function place(m, y0, y1) {
+   m.position.y = (y0 + y1) / 2;
+   m.scale.y = Math.max(1e-4, y1 - y0);
+   const f = m.pw?.uv;
+   if (f) setBoxUV(m.geometry, f.u, (y0 + y1) / 2, f.w, f.sx, y1 - y0, f.sz, f.k, f.swap);
++  const q = m.pw?.prism;
++  if (q) setPrismUV(m.geometry, q.frame, (y0 + y1) / 2, y1 - y0, q.k);
++}
++
++// The solid of a part: a box turned to its angle, or for a wall piece with a footprint the mitred prism. pw is not in userData: that goes into the GLB.
++function solid(b, material, name) {
++  if (b.foot) {
++    const { geometry, frame } = prismGeometry(b.foot, b.cx, b.cy, b.angle);
++    const m = new THREE.Mesh(geometry, material);
++    m.position.set(b.cx, 0, b.cy);
++    m.pw = { mat: name, prism: { frame, k: texScale(name) } };
++    return m;
++  }
++  const m = new THREE.Mesh(boxGeometry(), material);
++  m.position.set(b.cx, 0, b.cy);
++  m.rotation.y = -b.angle;
++  m.scale.set(b.sx, 1, b.sz);
++  m.pw = { mat: name, box: true };
++  return m;
+ }
+ 
+ export class PlanScene {
+@@ -128,15 +193,11 @@ export class PlanScene {
+   }
+ 
+   _box(parent, b, drop) {
+-    const material = mat(b.mat);
+-    const m = new THREE.Mesh(boxGeometry(), material);
++    const m = solid(b, mat(b.mat), b.mat);
+     m.name = b.name;
+-    m.position.set(b.cx, 0, b.cy);
+-    m.rotation.y = -b.angle;
+-    m.scale.set(b.sx, 1, b.sz);
+     // Texture frame: metres along the box's own axes, so a texture runs on along a wall and over the steps of a stair.
+     const ca = Math.cos(b.angle), sa = Math.sin(b.angle);
+-    m.pw = { mat: b.mat, box: true, uv: { u: b.cx * ca + b.cy * sa, w: -b.cx * sa + b.cy * ca, sx: b.sx, sz: b.sz, k: texScale(b.mat), swap: TURNED.has(b.mat) } }; // not in userData: that goes into the GLB
++    if (!b.foot) m.pw.uv = { u: b.cx * ca + b.cy * sa, w: -b.cx * sa + b.cy * ca, sx: b.sx, sz: b.sz, k: texScale(b.mat), swap: TURNED.has(b.mat) };
+     const y0 = b.y0 <= 1e-6 ? b.y0 - drop : b.y0;
+     place(m, y0, b.y1);
+     m.castShadow = b.mat !== 'glass';
+@@ -146,11 +207,8 @@ export class PlanScene {
+     this.cuttables.push(entry);
+     // Textured look: a dark cap on every solid wall piece, like the dark wall tops of an architectural cutaway drawing.
+     if (b.mat === 'wall' && b.name.includes('/solid')) {
+-      const cap = new THREE.Mesh(boxGeometry(), mat('wallcap'));
+-      cap.position.set(b.cx, 0, b.cy);
+-      cap.rotation.y = -b.angle;
+-      cap.scale.set(b.sx, 1, b.sz);
+-      cap.pw = { mat: 'wallcap', box: true, look: 'textured' };
++      const cap = solid(b, mat('wallcap'), 'wallcap');
++      cap.pw.look = 'textured';
+       cap.receiveShadow = true;
+       parent.add(cap);
+       entry.cap = cap;
+@@ -169,7 +227,7 @@ export class PlanScene {
+         const um = (p.u0 + p.u1) / 2;
+         this._box(wg, {
+           name: `wall:${w.id}/${p.part}${i}`, mat: 'wall', y0: p.y0, y1: p.y1,
+-          cx: w.from[0] + w.dir[0] * um, cy: w.from[1] + w.dir[1] * um, sx: p.u1 - p.u0, sz: w.thickness, angle: w.angle,
++          cx: w.from[0] + w.dir[0] * um, cy: w.from[1] + w.dir[1] * um, sx: p.u1 - p.u0, sz: w.thickness, angle: w.angle, foot: p.foot,
+         }, lv.slab);
+       });
+       g.add(wg);

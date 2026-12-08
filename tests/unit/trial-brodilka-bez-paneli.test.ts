@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 // (обычный клик, Ctrl/Shift, «в новой вкладке», долгое нажатие, прямой переход по адресу). Прежний обход (стиль через window.open) удалён.
 // Без параметра (страница владельца /check?o=, прямой planwalk.html на /demo) — панель как была.
 // Браузера в тесте нет: страницу тура режем по тексту и гоняем её функции на заглушках; файл просмотрщика проверяем по тексту (минифицирован) —
-// из него вырезаются сами правила показа (`ue`, `C.hidden`) и чтение параметра, и считаются на заданных значениях.
+// из него вырезаются сами правила показа (`ue`, `R.hidden`) и чтение параметра, и считаются на заданных значениях.
 // КОНТРОЛЬ «минус»: `BRODILKA_PAGE=<index.html из базы 31cc40213>` и `BRODILKA_PW=<planwalk.html из базы>` — красный.
 const html = readFileSync(process.env.BRODILKA_PAGE || "tools/scout/flat215-demo/index.html", "utf8");
 const pw = readFileSync(process.env.BRODILKA_PW || "public/vendor/planwalk/planwalk.html", "utf8");
@@ -59,10 +59,10 @@ describe("«Пройтись в 3D»: адрес кнопки тура", () => {
 });
 
 describe("planwalk.html: параметр `issues=0` прячет панель проверок и значок «⚠ N»", () => {
-  const sigSrc = at(pw, "function $g({", "{let f=n(\"style\"");
+  const sigSrc = at(pw, "function Kg({", "{let f=n(\"style\"");
   const ueSrc = at(pw, "let ue=()=>", ";function de()");
   const deSrc = at(pw, "function de(){", ",Y.hidden=");
-  const callSrc = at(pw, "onLayout:()=>{Xe(),Oe(),Dt()}", "});");
+  const callSrc = at(pw, "onLayout:()=>{Xe(),Oe(),Ut()}", "});");
 
   it("просмотрщик читает параметр рядом с `framing`/`materials`: `URLSearchParams(location.search).get(\"issues\")===\"0\"`, и передаёт его в верхнюю полосу", () => {
     expect(callSrc).toContain('hideIssues:new URLSearchParams(location.search).get("issues")==="0"');
@@ -78,12 +78,12 @@ describe("planwalk.html: параметр `issues=0` прячет панель �
     expect(read("?plan=X&issues=1")).toBe(false);
     expect(read("?plan=X&issues=")).toBe(false);
   });
-  it("панель (`ue`) и значок (`C.hidden`) при hideIssues не показываются ни при каком числе замечаний, раскладке и режиме; без него — как было", () => {
+  it("панель (`ue`) и значок (`R.hidden`) при hideIssues не показываются ни при каком числе замечаний, раскладке и режиме; без него — как было", () => {
     expect(ueSrc).toContain("!hideIssues");
-    expect(deSrc).toContain("C.hidden=E===0||hideIssues");
+    expect(deSrc).toContain("R.hidden=E===0||hideIssues");
     expect(deSrc).toContain("o.hidden=!ue()");
     const ue = (E: number, S: boolean, T: string, hideIssues: boolean) => new Function("E", "S", "T", "hideIssues", `${ueSrc};return ue()`)(E, S, T, hideIssues) as boolean;
-    const badge = (E: number, hideIssues: boolean) => new Function("E", "hideIssues", `const C={};${deSrc.slice(deSrc.indexOf("C.hidden="))};return C.hidden`)(E, hideIssues) as boolean;
+    const badge = (E: number, hideIssues: boolean) => new Function("E", "hideIssues", `const R={};${deSrc.slice(deSrc.indexOf("R.hidden="))};return R.hidden`)(E, hideIssues) as boolean;
     for (const E of [0, 1, 3, 40]) for (const S of [true, false]) for (const T of ["dollhouse", "top", "walk"]) expect(ue(E, S, T, true)).toBe(false);
     for (const E of [1, 3, 40]) expect(badge(E, true)).toBe(true);
     // контроль «как было»: без параметра панель раскрыта при замечаниях, значок виден
@@ -98,7 +98,7 @@ describe("planwalk.html: параметр `issues=0` прячет панель �
     expect(pw).toContain('class:"pw-issues",hidden');
   });
   it("правка точечная: других мест `hideIssues` в файле нет, страница владельца (lib/trial/owner-check.ts) параметр не добавляет", () => {
-    expect(pw.split("hideIssues").length - 1).toBe(4); // сигнатура, `ue`, `C.hidden`, вызов
+    expect(pw.split("hideIssues").length - 1).toBe(4); // сигнатура, `ue`, `R.hidden`, вызов
     const owner = readFileSync("lib/trial/owner-check.ts", "utf8");
     expect(owner).not.toContain("issues=0");
   });
@@ -113,13 +113,13 @@ describe("planwalk.html: `issues=0` — чистый вид для покупа�
     const end = "at.help)])"; const j = pw.indexOf(end, i); return j < 0 ? "" : pw.slice(i, j + end.length);
   })();
   const stub = new Proxy({}, { get: (_t, k) => String(k) });
-  const bar = (hideTools: boolean) => new Function("hideTools", "d", "Ge", "Kn", "T", "G", "Zc", "O", "$e", "p", "v", "f", "x", "at",
+  const bar = (hideTools: boolean) => new Function("hideTools", "d", "Ge", "ti", "T", "H", "Qc", "O", "$e", "p", "v", "f", "x", "at",
     `return [${toolsSrc}].flat()`)(hideTools, "EXAMPLES", (_t: string, _a: unknown, ...c: unknown[]) => c.flat().join(""), () => 0, 0, {}, () => 0, () => "", () => "",
     { controls: ["COPY", "COPYLONG", "SHARE"] }, { toolbarButton: "REPORT" }, { button: "ABOUT" }, { open: () => 0 }, stub) as string[];
 
   it("флаг один и тот же, что у панели: `hideTools=…get(\"issues\")===\"0\"` — создаётся в начале окна", () => {
     expect(pw).toContain('let hideTools=new URLSearchParams(location.search).get("issues")==="0",r=Object.fromEntries(');
-    expect(pw.split("hideTools").length - 1).toBe(5); // флаг, полоса, вызов Ag, «Open file», PL/EN (держим точечность)
+    expect(pw.split("hideTools").length - 1).toBe(5); // флаг, полоса, вызов Dg, «Open file», PL/EN (держим точечность)
   });
   it("полоса: при `issues=0` служебные кнопки не создаются совсем; без него — все на месте, в прежнем порядке", () => {
     expect(toolsSrc).not.toBe("");
@@ -129,7 +129,7 @@ describe("planwalk.html: `issues=0` — чистый вид для покупа�
   it("управление видом (режимы, Explode, Cutaway, Labels, Textures) — вне условия, остаётся при `issues=0`", () => {
     const barAll = at(pw, 'b=Ge("div",{class:"pw-bar"},', ",_=Ge(\"div\",{class:\"pw-card\"}");
     const cond = barAll.indexOf("...(hideTools?[]:[");
-    for (const keep of ['qc.map(I=>r[I])', "at.explode", "at.cutaway", "at.labels", "at.textures", 'class:"pw-spacer"']) {
+    for (const keep of ['Jc.map(I=>r[I])', "at.explode", "at.cutaway", "at.labels", "at.textures", 'class:"pw-spacer"']) {
       const k = barAll.indexOf(keep); expect(k).toBeGreaterThan(-1); expect(k).toBeLessThan(cond);
     }
     for (const gone of ["at.paste", "at.exportGlb", "at.exportPng", "at.standalone", "p.controls", "v.toolbarButton", "f.button", "at.help"]) {
@@ -138,7 +138,7 @@ describe("planwalk.html: `issues=0` — чистый вид для покупа�
   });
   it("меню телефона: «Open file» не передаётся, PL/EN в шапке меню не регистрируется — только при `issues=0`", () => {
     expect(pw).toContain("openFile:hideTools?void 0:()=>N.click(),onLayout");
-    expect(pw).toContain("hideTools||k.registerMenuHead(Wc({h:Ge,onPick:I=>Is(I)}).el),");
+    expect(pw).toContain("hideTools||k.registerMenuHead(Yc({h:Ge,onPick:I=>Ps(I)}).el),");
   });
   it("«Scale estimated»: по языку тура — `lang=ru` русский, `en` штатный; без `issues=0` как было", () => {
     const callSrc = at(pw, "hideTools?{ru:", ":null)");
@@ -150,14 +150,14 @@ describe("planwalk.html: `issues=0` — чистый вид для покупа�
     expect(arg("?lang=ru", false)).toBeNull();
   });
   it("значок масштаба: текст по `clean`, пустой — штатный; нажатие при `clean` не открывает «About»", () => {
-    const agSrc = at(pw, "function Ag(n,e,clean){", "var Vc=");
+    const agSrc = at(pw, "function Dg(n,e,clean){", "var Wc=");
     expect(agSrc).not.toBe("");
     const run = (clean: { ru: string; ruTip: string } | null) => {
       let eCalls = 0;
       const n = (_t: string, a: Record<string, unknown> = {}) => ({ a, textContent: "", title: "", hidden: false, disabled: false, hasAttribute: () => false, scrollTop: 0, onclick: a.onclick as undefined | (() => void) });
-      const Ag = new Function("Bt", "Eg", "Tg", "XS", "Kn", `${agSrc}\nreturn Ag;`)((k: string) => `EN:${k}`, () => false, () => ({}), () => [], () => 0) as
+      const Dg = new Function("Bt", "Lg", "Ng", "o1", "ti", `${agSrc}\nreturn Dg;`)((k: string) => `EN:${k}`, () => false, () => ({}), () => [], () => 0) as
         (n: unknown, e: () => unknown, c: unknown) => { badge: { textContent: string; title: string; onclick?: () => void } };
-      const r = Ag(n, () => { eCalls++; return { model: false }; }, clean);
+      const r = Dg(n, () => { eCalls++; return { model: false }; }, clean);
       r.badge.onclick?.();
       return { text: r.badge.textContent, tip: r.badge.title, eCalls };
     };

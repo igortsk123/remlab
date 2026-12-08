@@ -176,15 +176,15 @@ def test_zapasnoj_put_esli_umolchanij_net(tmp_path):
 
 
 def test_umolchaniya_i_uslovie_e007_po_vendornomu_fajlu():
-    """Страховка от «просмотрщик обновили»: умолчания = разбор planwalk.html = запас в правилах; условие E007 и допуск `On=.001` — в вендорном тексте как мы их эмулируем."""
+    """Страховка от «просмотрщик обновили»: умолчания = разбор planwalk.html = запас в правилах; условие E007 и допуск `Fn=.001` — в вендорном тексте как мы их эмулируем."""
     html = open(os.path.join(ROOT, 'public', 'vendor', 'planwalk', 'planwalk.html'), encoding='utf-8').read()
     um = PE.planwalk_umolchaniya()
     z = PE._proyomy_pravila()['umolchaniya_zapas']
     assert um['level'] == z['level'] and all(um[k] == tuple(z[k]) for k in ('door', 'window', 'passage'))
     assert um['window'] == (1.2, 0.9)
-    assert re.search(r'A\.height>F\.height\+On\?t\("E007"', html) and re.search(r'A\.sill\+A\.height>F\.height\+On&&t\("E007"', html)
+    assert re.search(r'A\.height>F\.height\+Fn\?t\("E007"', html) and re.search(r'A\.sill\+A\.height>F\.height\+Fn&&t\("E007"', html)
     assert '=.001' in html and PE._proyomy_pravila()['dopusk_m'] == TOL
-    assert re.search(r'On=\.001', html)
+    assert re.search(r'Fn=\.001', html)
 
 
 def test_pravilo_bez_id_i_vstavka_v_worker():
