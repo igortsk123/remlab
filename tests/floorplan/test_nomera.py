@@ -483,6 +483,7 @@ def test_perenos_stroka_v_zhurnal_zadaniya(tmp_path, monkeypatch, imena_staroe):
     (tmp_path / 'fit.json').write_text(json.dumps(dict(FIT, sheet_px=list(SHEET))), encoding='utf-8')
     zh = []
     monkeypatch.setattr(TE, 'log', zh.append)
+    monkeypatch.setattr(TE, 'imena_opus_zadaniya', lambda p: {})      # проверка имён по строкам: «Комната» здесь — не имя из ответа агента (правило v3 — test_imena_v3.py)
     res = {'panels': [{'id': 'p0', 'rooms': [{'id': 'p0-r%d' % i, 'name': 'Комната'} for i in range(4)]}]}
     import types
     TE.nomera_v_result(types.SimpleNamespace(wd=str(tmp_path), sheet=None), res, tmp_path / 'plan.json', tmp_path / 'fit.json')

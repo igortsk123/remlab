@@ -21,11 +21,15 @@
                 «~Balcony/~Loggia» без доказательства — всегда «Помещение N»: нежилое, мебель не ставится — директор router 29.11, цикл 2).
   Подписи РФ (`rf_label`, при любом флаге слов): «С/У», «с/у», «S/U», «C/У» → Санузел (bathroom, не wc); «1ж», «2ж» → «Комната 1/2» (жилая, номер с листа);
                 римские I…XI → номер подсобного: «Помещение III» (по сантехнике — её имя).
+ИМЯ ИЗ СПИСКА v3 (T-20261208-04, владелец TG 4466): комната, которую Opus назвал ровно словом списка заданий v3 (`rules/tipy_pomeshchenij.json`, «Помещение N» —
+                с любым числом), остаётся с этим именем — без перевода, «Комната N» и номеров одинаковым («Одинаковые типы без номеров», PROMPT.md § 6). Имя вне списка —
+                всё как выше. Выключатель `rules/imena.json → imena_v3_kak_u_opus`; тот же признак у правил плана и имён по номерам (`imena_opus`).
 Геометрию не трогает. Выключатель в конвейере: CLEAN_NAMES=1; по умолчанию ВЫКЛ. $0.   Слова на листе пока даёт глаз (`words_eye.json`); распознаватель текста листа — отдельная задача.
   python3 -I neutral_names.py --plan plan.json --words 0|1|none [--out plan-names.json]"""
 import argparse
 import copy
 import json
+import os
 import re
 import sys
 
@@ -67,6 +71,54 @@ DICT = [('kitchen-living', 'Кухня-гостиная'), ('kitchen-living room
         ('bedroom', 'Спальня'), ('room', 'Комната')]
 LATIN = re.compile(r'[A-Za-z]')
 CYR = re.compile(r'[А-Яа-яЁё]')
+
+
+# где лежат список v3 и выключатель: в снимке модуль в корне (папка tools/floorplan — рядом), в репо — в tools/floorplan/etazhi
+V3_SPISOK = ('tools/floorplan/rules/tipy_pomeshchenij.json', '../rules/tipy_pomeshchenij.json')
+V3_PRAVILA = ('tools/floorplan/etazhi/rules/imena.json', 'rules/imena.json')
+V3_NOMER = 'Помещение N'                  # строка списка с числом: «Помещение 1», «Помещение 2»…
+
+
+def _json_ryadom(puti):
+    """Первый читаемый json из путей от папки модуля; нет — {}."""
+    for p in puti:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), p), encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+def iz_spiska_v3(name):
+    """Имя ровно из списка v3 (после обрезки пробелов)."""
+    s = str(name or '').strip()
+    tipy = {t.get('tip') for t in _json_ryadom(V3_SPISOK).get('tipy') or []}
+    if V3_NOMER in tipy:
+        if re.fullmatch(r'Помещение [1-9]\d*', s):
+            return True
+        tipy.discard(V3_NOMER)
+    return s in tipy
+
+
+def imena_opus(plan):
+    """{id комнаты: имя} для комнат ОТВЕТА агента, названных словом списка v3 — эти имена сайт не меняет. Выключатель выключен, нет файла — {}."""
+    if not (_json_ryadom(V3_PRAVILA).get('imena_v3_kak_u_opus') or {}).get('enabled'):
+        return {}
+    return {r['id']: str(r['name']).strip() for lv in (plan or {}).get('levels') or [] for r in lv.get('rooms') or [] if r.get('id') and iz_spiska_v3(r.get('name'))}
+
+
+def vernut_imena(plan, imena):
+    """Комнатам `imena` ({id: имя Opus}) — их имя. → (копия плана, [(id, было, стало)]); нечего менять — (тот же объект, [])."""
+    new = copy.deepcopy(plan)
+    got = []
+    for lv in new.get('levels') or []:
+        for r in lv.get('rooms') or []:
+            nm = (imena or {}).get(r.get('id'))
+            if nm is not None and r.get('name') != nm:
+                got.append((r.get('id'), r.get('name'), nm))
+                r['name'] = nm
+    return (new, got) if got else (plan, [])
 
 
 def is_english(name):
@@ -587,7 +639,9 @@ def guess_name(lv, ri, facts, fix, living):
     return None, None
 
 
-def neutral(plan, words):
+def neutral(plan, words, kak_u_opus=True):
+    """`kak_u_opus=False` — без правила «имя из списка v3» (сторож П6 мерит догадки модели, а не то, что увидит человек)."""
+    derzhim = imena_opus(plan) if kak_u_opus else {}
     rep = {'слова_на_листе': words, 'переименовано': [], 'оставлено_по_видимому': [], 'по_проёмам': [], 'переведено': 0, 'нейтральных': 0,
            'догадки': [], 'подписи_рф': [], 'номер_листа_снят': [], 'малые': []}
     new = copy.deepcopy(plan)
@@ -602,6 +656,7 @@ def neutral(plan, words):
         fix = _fixtures(lv) if has_guess else {}
         living = living_rooms(lv, facts, fix) if has_guess else set()
         cnt, taken = {'Комната': 0, 'Помещение': 0}, {'Комната': set(used), 'Помещение': set(used)}      # счёт «Комната N» / «Помещение N» (номера листа заняты в обоих)
+        taken['Помещение'] |= {nm.split()[1] for r in rooms for nm in [derzhim.get(r.get('id'), '')] if nm.startswith('Помещение ')}   # номера Opus заняты: второго такого не выдаём
 
         def take(word, num=None):
             if not num:
@@ -715,6 +770,10 @@ def neutral(plan, words):
                         k += 1
                     r['name'] = f'{nm} {k}'
                     rep['переименовано'].append((r.get('id'), nm, r['name']))
+    if derzhim:                                                      # имя из списка v3 — как написал Opus (T-20261208-04)
+        new, _ = vernut_imena(new, derzhim)
+        rep['переименовано'] = [x for x in rep['переименовано'] if x[0] not in derzhim]
+        rep['как_у_opus'] = sorted(derzhim)
     rep['применено'] = bool(rep['переименовано'])
     rep['английских_имён_осталось'] = sum(1 for lv in new['levels'] for r in lv.get('rooms', []) if is_english(r.get('name')))
     return new, rep

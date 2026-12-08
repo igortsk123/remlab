@@ -2265,6 +2265,18 @@ def _nn_vid(tip) -> str:
     return nn.imya_po_vidu(tip) if nn else ''
 
 
+def imena_opus_zadaniya(plan_path) -> dict:
+    """{id комнаты: имя} из ответа агента (`plan.json` рядом с plan-clean): имена из списка v3, их сайт не меняет (T-20261208-04). Выключено, нет файла, нет shapely — {}."""
+    try:
+        import komnaty_tablica as KT
+        nn = KT._nn()
+        return nn.imena_opus(json.loads(Path(plan_path).with_name('plan.json').read_text(encoding='utf-8'))) if nn else {}
+    except Exception as e:  # noqa: BLE001 — имена не роняют задание
+        if not isinstance(e, FileNotFoundError):
+            log(f'имена из списка v3: сбой {type(e).__name__}: {e} — имена как раньше')
+        return {}
+
+
 def plan_po_pravilam(ctx, col: dict, l5: dict | None = None) -> float | None:
     """Правила владельца к плану агента ДО переходника (T-v98-kod-a, TG 2288/2310; `etazhi/plan_pravila.py`): одноуровневый план без слов
     «двухуровневая» — без лестниц и лишних уровней; высота потолка: слова человека / объявление → `level.height` Opus → Gemini, с листа — в пределах.
@@ -2291,7 +2303,8 @@ def plan_po_pravilam(ctx, col: dict, l5: dict | None = None) -> float | None:
             stroki[rid] = v
         plan2, h, _src, notes = PP.primenit(plan, tekst, h_txt, gemini_potolok(ctx), podpisi=gemini_podpisi(ctx),   # слова о двух уровнях на листе
                                             ulichnye=({k for k, v in stroki.items() if v['ulica']} | ulichnye_po_chitatelyu(plan, l5)) if stroki else ulichnye_po_chitatelyu(plan, l5),
-                                            stroki=stroki or None)     # балкон по подписям листа — окна правила 4; пометка use и имена без подписи — по строкам
+                                            stroki=stroki or None,     # балкон по подписям листа — окна правила 4; пометка use и имена без подписи — по строкам
+                                            imena_opus=imena_opus_zadaniya(pc))
         for n in notes:
             log(f'правила плана: {n}')
         if plan2 is not plan:
@@ -2429,7 +2442,7 @@ def _skleyka_vybor(panel: dict, rows: dict, nom: dict, nsv: dict) -> dict:
     return vybor
 
 
-def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=()) -> list:
+def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=(), kak_u_opus=()) -> list:
     """Имена комнат итога из номеров (совет 96 ❓2; директор router 30.11): комната плана, в которую легла ровно одна точка подписи
     (`nomera.sverit` → `komnaty`), получает имя строки таблицы с её номером — как на Э2 (`KT.imya_s_nomerom`: «Кухня 1», «Комната 2»).
     Имя таблицы нейтральное («Комната/Помещение N»), а у комнаты итога имя по правилу (Прихожая, Коридор, Спальня — `neutral_names`, кровать
@@ -2440,7 +2453,8 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=()) 
     малая (без `novye`) с нейтральным именем, чьё число занято номером листа, — следующий свободный номер (иначе две «Комнаты 3»); только если
     сверена хоть одна комната: без привязки номера листа ни с чем не связаны — имена как были. Меняет `res` на месте (уровень 0, `p0-r{j}`) → [(id, было, стало)].
     derzhat — индексы j комнат, названных по уличной строке без площади («Лоджия», `plan_pravila.pometit_ulicu` → `imya_ulicy`): именем строки таблицы не
-    переименовываем; в нумерации одноимённых они участвуют («Лоджия 1», «Лоджия 2»)."""
+    переименовываем; в нумерации одноимённых они участвуют («Лоджия 1», «Лоджия 2»).
+    kak_u_opus — индексы j комнат с именем из списка v3, как написал Opus (T-20261208-04): ни именем строки, ни номером одноимённых не меняем; их повторы — не повод к откату."""
     import komnaty_tablica as KT
     if not isinstance(nsv, dict) or not isinstance(kom, dict) or not (nsv.get('komnaty') or nsv.get('zony')):
         return []                                            # ни одна комната не сверена — номера листа ни с чем не связаны: имена как были
@@ -2458,13 +2472,14 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=()) 
             i += 1
         zanyaty.add(str(i))
         return str(i)
+    opus = {f'p0-r{j}' for j in kak_u_opus}
     got = []
     skl = KT.skleyka_po_ploshchadi()                         # отметка 9000005: склейка «A + B» и голые числа; выкл — побайтно как было
     for p in (res.get('panels') or [])[:1]:
         vybor = _skleyka_vybor(p, rows, nom, nsv) if skl else {}
         for r in p.get('rooms') or []:
             m = re.fullmatch(r'p0-r(\d+)', str(r.get('id') or ''))
-            if not m or m.group(1) in derzhat:
+            if not m or m.group(1) in derzhat or m.group(1) in kak_u_opus:
                 continue
             j, bylo = m.group(1), str(r.get('name') or '')
             be = 'Помещение' if skl and bylo.strip() and not re.search(r'[A-Za-zА-Яа-яЁё]', bylo) else bylo      # «1.5», «2.7» — Opus переписал площадь: не имя, нейтральное слово
@@ -2499,7 +2514,7 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=()) 
             rooms = p.get('rooms') or []
             novye = KT.bez_nomera([str(r.get('name') or '') for r in rooms])
             for r, nn in zip(rooms, novye):
-                if nn != str(r.get('name') or ''):
+                if nn != str(r.get('name') or '') and r.get('id') not in opus:
                     zapis = next((i for i, g in enumerate(got) if g[0] == r.get('id')), None)
                     if zapis is None:
                         got.append((r.get('id'), str(r.get('name') or ''), nn))
@@ -2508,7 +2523,7 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=()) 
                     r['name'] = nn
             got = [g for g in got if g[1] != g[2]]
         imena = [str(r.get('name') or '') for r in p.get('rooms') or []]
-        if len(set(imena)) != len(imena):                    # два одинаковых имени — не угадываем: откат всех переименований
+        if any(imena.count(str(r.get('name') or '')) > 1 for r in p.get('rooms') or [] if r.get('id') not in opus):   # два одинаковых имени — не угадываем: откат всех переименований
             po_id = {i: a for i, a, _b in got}
             for r in p.get('rooms') or []:
                 if r.get('id') in po_id:
@@ -2548,7 +2563,9 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path, om: dict | None = None)
             log(f"номера листа: {' и '.join(z['metki'])} — зона открытого пространства в одной комнате плана (p0-r{j}), сверены вместе")
         derzhat = {str(j) for j, r in enumerate((plan.get('levels') or [{}])[0].get('rooms') or [])
                    if r.get('imya_ulicy') and r.get('name') == r['imya_ulicy']}
-        got = imena_po_nomeram(res, kom, nsv, derzhat)
+        opus = imena_opus_zadaniya(plan_path)
+        kak_u_opus = {str(j) for j, r in enumerate((plan.get('levels') or [{}])[0].get('rooms') or []) if r.get('id') in opus and r.get('name') == opus[r['id']]}
+        got = imena_po_nomeram(res, kom, nsv, derzhat, kak_u_opus)
         if got and got[0][0] == 'откат':
             log(f'имена комнат по номерам: одинаковые имена ({got[0][2]}) — имена как были')
             return

@@ -513,7 +513,7 @@ def f6(plan, words):
         return None, 'на листе слова неизвестно (флаг не получен)'
     if words is True:
         return None, 'на листе имена словами есть (правило п.10 не применяется)'
-    _new, rep = NN.neutral(plan, False)
+    _new, rep = NN.neutral(plan, False, kak_u_opus=False)      # звонок — о догадке модели; что имя из списка v3 сайт оставит (T-20261208-04), его не гасит
     guess = [old for (_i, old, nw) in rep['переименовано'] if (old or '').strip() and not ROOM_N.match(old or '') and ROOM_N.match(nw or '') and not NN.is_english(old)
              and re.sub(r'[\d\s.()\-]+', '', str(old)).lower() not in ('', 'комната')]    # «3», «1 Комната» — номер/нейтральное имя с листа, не догадка
     return (not guess), ('имена «Комната N» или с опорой (плита/сантехника)' if not guess else 'имя без опоры на лист (слов на листе нет): ' + ', '.join(guess[:6]) + ('…' if len(guess) > 6 else ''))

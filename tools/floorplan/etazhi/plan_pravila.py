@@ -321,12 +321,13 @@ def pometit_ulicu(plan, stroki, notes, ne_ulica=None) -> dict:
     return out if changed else plan
 
 
-def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=None, stroki=None) -> tuple[dict, float | None, str, list]:
+def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=None, stroki=None, imena_opus=None) -> tuple[dict, float | None, str, list]:
     """Оба правила → (план для 3D, высота м или None, откуда высота, заметки для журнала).
     tekst — слова человека + объявление; h_teksta — `listing.ceiling_height` (прежний путь, м); gemini — «ceiling_height_text» как напечатано;
     podpisi — подписи листа (Gemini: имена помещений и итоги) одной строкой — слова о двух уровнях на листе;
     ulichnye — id комнат плана, названных читателем листа балконом/лоджией (правило 4, `okna_balkona`);
-    stroki — строки таблицы читателя по комнатам плана (`pometit_ulicu`, `neutral_names.po_pravilam_bez_podpisi`; совет 123): None — как до правила."""
+    stroki — строки таблицы читателя по комнатам плана (`pometit_ulicu`, `neutral_names.po_pravilam_bez_podpisi`; совет 123): None — как до правила;
+    imena_opus — {id: имя из списка v3, как написал Opus} (`neutral_names.imena_opus` ответа агента, T-20261208-04): правила имён их не меняют (пометки use ставятся как были)."""
     notes = []
     p, n = bez_lestnic(plan, tekst, podpisi)
     if n:
@@ -365,6 +366,13 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
                 notes.append(f'санузел: комната {i} «{old or ""}» → «{nm}» ({why})')
         except (ImportError, OSError) as e:
             notes.append(f'санузел: не загрузился neutral_names ({e}) — как было')
+    if imena_opus:                                                         # имя из списка v3 — как написал Opus: после всех правил имён, ДО правил окон и дверей (T-20261208-04)
+        try:
+            p, got = _neutral_names().vernut_imena(p, imena_opus)
+            for i, old, nm in got:
+                notes.append(f'имя из списка v3 — как у Opus: комната {i} «{old or ""}» → «{nm}»')
+        except (ImportError, OSError) as e:
+            notes.append(f'имя из списка v3: не загрузился neutral_names ({e}) — как было')
     if ulichnye:                                                           # те же «улицы по виду»: из `ulichnye` (читатель листа) — снять не огороженные стеной (окна и дверь балкона им не нужны)
         keep = set()
         for rid in ulichnye:
