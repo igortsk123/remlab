@@ -25,6 +25,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import category_map as CM  # noqa: E402 — под 3D только из отобранных подкатегорий (T-20261208-26)
 import mesh_photo as MP  # noqa: E402 — единое правило выбора фото меша (ADR-0452)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,22 +62,27 @@ def db(sql: str) -> list[list[str]]:
 
 
 def products() -> dict:
-    """Множество очереди — `products.mesh_required`, единственный источник.
+    """Множество очереди — `products.mesh_required` из отобранных подкатегорий (`category_map.MESH_SUBCATS`).
 
     Вход генератора берём как ADR-0182: HD-фото, иначе обычное. Габариты обязательны —
     без них товар и не получил бы пометку."""
     out = {}
     variants = 0
-    for sku, role, status, img, w, d, h, dia, rep in db(
+    refused = []
+    for sku, role, status, img, w, d, h, dia, rep, cid in db(
             "select shop_mid||':'||external_id, coalesce(cat_role,''), "
             "coalesce(mesh_status,'none'), " + MP.photo_sql(None) + ", "
             "coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(dia_cm,0), "
-            "coalesce(mesh_family_rep, shop_mid||':'||external_id) "
+            "coalesce(mesh_family_rep, shop_mid||':'||external_id), coalesce(category_id::text,'') "
             "from products where mesh_required;"):
         # ОДИН МЕШ НА МОДЕЛЬ (владелец 05.09, `mesh_family.py`): цветовой вариант в очередь не
         # встаёт — его меш и готовность приходят от представителя семейства.
         if rep != sku:
             variants += 1
+            continue
+        why = CM.mesh_subcat(sku.split(':')[0], cid, role)
+        if why:
+            refused.append((sku, cid, role, why))
             continue
         # ДИАМЕТР ПЕРЕДАЁМ КАК ЕСТЬ, НЕ ПОДСТАВЛЯЕМ (11.10, исправлено по разбору `verify`).
         # Пул пускает круглое по `(w или dia) и h` (mesh_bind), поэтому габарит обязан доехать до
@@ -91,6 +97,8 @@ def products() -> dict:
                                 'h': float(h) or None, 'dia': float(dia) or None}}
     if variants:
         print(f'вариантов семейств вне очереди: {variants}', flush=True)
+    for line in CM.mesh_subcat_journal(refused):
+        print(line, flush=True)
     if not out:
         sys.exit('в products нет ни одного mesh_required — это дефект, а не пустая очередь')
     return out
@@ -209,20 +217,25 @@ def set_item_sources() -> dict:
 
 def set_item_pick(src: dict, cards: dict, tried: set, mesh_role, skip: set | frozenset = frozenset()) -> list[dict]:
     """Чистый отбор яруса 3 (T-20261113-07; разбор Codex 13.11 — оплачиваем только то, что дойдёт до сцены, и не дважды).
-    `src` — `set_item_sources`; `cards[sku]` — (роль каталога, фото, название, w, d, h, dia, представитель, в наличии).
+    `src` — `set_item_sources`; `cards[sku]` — (роль каталога, фото, название, w, d, h, dia, представитель, в наличии,
+    categoryId); товар вне отобранных подкатегорий (`category_map.MESH_SUBCATS`) не берём.
     Берём: роль каталога НЕ пустая и с мешем по канону (`mesh_role`; без роли нет asset_strategy и строки привязки — меш в сцену
     не попадёт), в наличии (иначе нет строки `offer_asset_binding`), фото и ширина или диаметр (высота может быть пустой — у
     подушек каталога её часто нет; узел без неё молчит, `salad/pipeline.py: flat_shape`). Семья (`представитель`) — не в `tried`
     (у кого-то из семьи уже есть поколение, попытка в реестре или ready: отказ без model.glb пишется только в `asset_revisions`,
     и без этой проверки он оплачивался бы каждую ночь), не в `skip` (семья уже стоит выше в очереди), одна модель на семью.
     Порядок — больше наборов, затем sku. → готовые задания (форма `own_job`) с `strata.family`."""
-    jobs, fam = [], set()
+    jobs, fam, refused = [], set(), []
     for sku in sorted(src, key=lambda s: (-src[s], s)):
         c = cards.get(sku)
         if not c:
             continue
-        role, img, name, w, d, h, dia, rep, stock = c
+        role, img, name, w, d, h, dia, rep, stock, cid = c
         if not role or not mesh_role(role) or stock != 't' or rep in tried or rep in skip or rep in fam:
+            continue
+        why = CM.mesh_subcat(sku.split(':')[0], cid, role)
+        if why:
+            refused.append((sku, cid, role, why))
             continue
         dims = {k: float(v or 0) or None for k, v in zip(('w', 'd', 'h', 'dia'), (w, d, h, dia))}
         if not img or not (dims['w'] or dims['dia']):
@@ -231,6 +244,8 @@ def set_item_pick(src: dict, cards: dict, tried: set, mesh_role, skip: set | fro
         mid, eid = sku.split(':', 1)
         jobs.append({'sku': sku, 'mid': int(mid), 'eid': eid, 'role': role, 'name': name or '', 'image_url': img,
                      'dims_cm': dims, 'strata': {'set_item': src[sku], 'family': rep}})
+    for line in CM.mesh_subcat_journal(refused):
+        print(f'предметы наборов: {line}', flush=True)
     return jobs
 
 
@@ -255,7 +270,8 @@ def set_item_jobs(taken=()) -> list[dict]:
     cards = {r[0]: r[1:] for r in db(
         "select shop_mid||':'||external_id, coalesce(cat_role,''), " + MP.photo_sql(None) + ", coalesce(name,''), "
         "coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(dia_cm,0), "
-        "coalesce(mesh_family_rep, shop_mid||':'||external_id), case when in_stock then 't' else 'f' end "
+        "coalesce(mesh_family_rep, shop_mid||':'||external_id), case when in_stock then 't' else 'f' end, "
+        "coalesce(category_id::text,'') "
         f"from products where shop_mid||':'||external_id in ({lit});")}
     reps = {c[7] for c in cards.values()}
     if not reps:
@@ -290,14 +306,20 @@ def own_jobs(skus: list) -> dict:
     """sku варианта → готовое задание своего меша (`own_job`); пометку «требуется меш» и отсутствие своего поколения уже
     проверил `demo_band.own_gen_ok`."""
     lit = ','.join("'" + s.replace("'", "''") + "'" for s in skus)
-    out = {}
-    for r in db("select shop_mid||':'||external_id, coalesce(cat_role,''), " + MP.photo_sql(None) + ", coalesce(name,''), "
-                "coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(dia_cm,0) "
-                f"from products where shop_mid||':'||external_id in ({lit});"):
+    out, refused = {}, []
+    for *r, cid in db("select shop_mid||':'||external_id, coalesce(cat_role,''), " + MP.photo_sql(None) + ", coalesce(name,''), "
+                      "coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(dia_cm,0), coalesce(category_id::text,'') "
+                      f"from products where shop_mid||':'||external_id in ({lit});"):
+        why = CM.mesh_subcat(r[0].split(':')[0], cid, r[1])
+        if why:
+            refused.append((r[0], cid, r[1], why))
+            continue
         j = own_job(r)
         if j:
             out[j['sku']] = j
-    miss = [s for s in skus if s not in out]
+    for line in CM.mesh_subcat_journal(refused):
+        print(f'свои меши вариантов: {line}', flush=True)
+    miss = [s for s in skus if s not in out and s not in {x[0] for x in refused}]
     if miss:
         print(f'WARN:mesh_priority: своих мешей вариантам по сторожу цвета не собрано {len(miss)} (нет фото или габарита в '
               f'products): {", ".join(miss[:5])}', flush=True)
@@ -649,7 +671,10 @@ def _selftest() -> int:
              '9:10': ('', 'u10', 'Подушка', '45', '45', '10', '0', '9:10', 't'),     # пустая роль каталога — нет (не привяжется)
              '9:11': ('подушка', 'u11', '', '45', '45', '10', '0', '9:11', 'f'),    # не в наличии — нет
              '9:12': ('диван', 'u12', '', '200', '90', '80', '0', 'f:12', 't')}     # семья уже выше в очереди — нет
-    got = set_item_pick(SRC, CARDS, {'f:3', '9:9'}, lambda r: r != 'ковёр', {'f:12'})
+    # подкатегория выдуманного магазина «9» — отобранная: здесь проверяются прочие условия (список — test_mesh_subcats.py)
+    CM.MESH_SUBCATS['9:1'] = ('подушка', 'люстра', 'ковёр', 'лампа', 'торшер', 'диван')
+    got = set_item_pick(SRC, {k: v + ('1',) for k, v in CARDS.items()}, {'f:3', '9:9'}, lambda r: r != 'ковёр', {'f:12'})
+    del CM.MESH_SUBCATS['9:1']
     if [j['sku'] for j in got] != ['9:2', '9:1', '9:5'] \
             or got[1]['dims_cm'] != {'w': 45.0, 'd': 45.0, 'h': None, 'dia': None} \
             or got[0]['strata'] != {'set_item': 9, 'family': '9:2'} or got[2]['strata']['family'] != 'f:5' \
