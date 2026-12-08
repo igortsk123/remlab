@@ -11,6 +11,7 @@
   8. то же для overlay_status.py и overlay_status_config.json; строка этого файла в списке базы — ОТКАЗ (T-20261204-47).
 Запуск: `python -m pytest tools/ops/tests/test_make_snapshot_sha.py -q -p no:cacheprovider`. Нужны только git и стандартная библиотека (реальные базы 2234/2105 не нужны — в CI их нет)."""
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -329,7 +330,9 @@ def test_overlay_status_pravka_only_path_line():
 
 
 # (путь в репо, путь в снимке) — промпт и раннер чтения /try
-CHTENIE = [("tools/floorplan/etazhi/PROMPT.md", "planwalk-src/repo/docs/PROMPT.md"), ("tools/floorplan/etazhi/run_sb100.agent.py", "run_sb100.agent.py")]
+# файл промпта — активная версия каталога (T-20261208-12): путь берём из AKTIVNYE.json, конкретную версию не зашиваем
+PROMPT_OPUS = "tools/floorplan/prompty/opus/%s.md" % json.loads((REPO / "tools/floorplan/prompty/AKTIVNYE.json").read_text(encoding="utf-8"))["opus"]["versiya"]
+CHTENIE = [(PROMPT_OPUS, "planwalk-src/repo/docs/PROMPT.md"), ("tools/floorplan/etazhi/run_sb100.agent.py", "run_sb100.agent.py")]
 
 
 def test_prompt_i_ranner_from_repo(two_runs):

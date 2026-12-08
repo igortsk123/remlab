@@ -14,7 +14,8 @@
 СОСТАВ (раскладка — как у снимка 2234, плоская: раннер берёт `--snap <папка>`, `import storozh` из корня, `floorplan/` рядом с overlay_status):
   • из `git archive <SHA>` репо: storozh.py, storozh_rules.json, ru_eval.py, ext.py, plan_to_result.py, neutral_names.py, kruzhki.py (из tools/floorplan/etazhi/), vetka_fit.py, ink_kraj.json, overlay_status.py и overlay_status_config.json (из tools/floorplan/etazhi/steny/work/) и floorplan/{input_step,cleanup,apartment_cut}.py
     (из tools/floorplan/; ключ --floorplan 2234 берёт эти три из 2234 — они в репо ушли вперёд: входной шаг 4c отличается от проверенного экзаменом);
-  • тоже из репо (T-20261204-53): промпт чтения planwalk-src/repo/docs/PROMPT.md и раннер run_sb100.agent.py (из tools/floorplan/etazhi/);
+  • тоже из репо (T-20261204-53): промпт чтения planwalk-src/repo/docs/PROMPT.md (активная версия из tools/floorplan/prompty/AKTIVNYE.json того же SHA,
+    T-20261208-12; у коммитов до каталога — etazhi/PROMPT.md) и раннер run_sb100.agent.py (из tools/floorplan/etazhi/);
     сторож привязки privyazka.py (steny/work/) и его пороги podtyazhka.json (etazhi/rules/) — в корне снимка рядом с overlay_status;
   • тоже из репо (T-20261204-70): okno_lodzhiya.py (грузит neutral_names по пути файла) и rules/nomera.json (kruzhki). Всё, что переехавший в снимке модуль грузит по пути
     от своего `__file__` и что есть в репо, обязано быть видно из снимка — иначе ОТКАЗ (poteri_po_puti);
@@ -28,6 +29,7 @@
 import argparse
 import hashlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -44,6 +46,21 @@ SRC_TAGS = ('2234', '2234-sluzh', '2105', 'vneshniy')
 TEXT_EXT = ('.py', '.sh', '.mjs')
 SERVICE = {'FLOORPLAN-SHA.txt', 'KAK-ZAPUSKAT.md', 'SHA256SUMS', 'SHA256SUMS-ORIGINALY', 'SELFCHECK.txt', 'FAILED-SELFCHECK'}
 SKIP_DIRS = {'__pycache__', '_selfcheck'}
+AKTIVNYE_V_REPO = 'tools/floorplan/prompty/AKTIVNYE.json'
+PROMPT_V_SNIMKE = 'planwalk-src/repo/docs/PROMPT.md'
+PROMPT_DO_KATALOGA = 'tools/floorplan/etazhi/PROMPT.md'      # место промпта у коммитов до T-20261208-12
+
+
+def prompt_opus_v_kopii():
+    """Активный промпт Opus рабочей копии этого файла — для REPO_MAP; при сборке путь берётся заново по собираемому SHA (prompt_opus_v_repo)."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', AKTIVNYE_V_REPO), encoding='utf-8') as f:
+            return 'tools/floorplan/prompty/opus/%s.md' % json.load(f)['opus']['versiya']
+    except (OSError, ValueError, KeyError, TypeError):
+        return PROMPT_DO_KATALOGA
+
+
+PROMPT_AKTIVNYJ = prompt_opus_v_kopii()
 REPO_MAP = [                                   # (путь в репо, путь в снимке)
     ('tools/floorplan/etazhi/storozh.py', 'storozh.py'),
     ('tools/floorplan/etazhi/storozh_rules.json', 'storozh_rules.json'),
@@ -70,7 +87,7 @@ REPO_MAP = [                                   # (путь в репо, путь
     ('tools/floorplan/etazhi/rules/tochki.json', 'rules/tochki.json'),
     # 04.12 (T-20261204-53, совет 192 шаг Б, совет 217 § 3): промпт и раннер чтения /try — из репо (копия живого снимка побайтно, T-20261204-20); старые внешние копии
     # (planwalk-src, t176/ekz) свежим снимком вернули бы прежнее чтение. В раннере 4 пути папки живого снимка заменяет make_snapshot_sha_pravki.
-    ('tools/floorplan/etazhi/PROMPT.md', 'planwalk-src/repo/docs/PROMPT.md'),
+    (PROMPT_AKTIVNYJ, PROMPT_V_SNIMKE),
     ('tools/floorplan/etazhi/run_sb100.agent.py', 'run_sb100.agent.py'),
 ]
 FLOORPLAN_MAP = [('tools/floorplan/%s' % n, 'floorplan/%s' % n) for n in ('input_step.py', 'cleanup.py', 'apartment_cut.py',
@@ -113,6 +130,17 @@ def repo_files(repo, sha, paths, skip_links=None):
                 raise RuntimeError('недопустимый элемент архива: %s' % m.name)
             out[m.name] = (tf.extractfile(m).read(), m.mode & 0o777)
     return out
+
+
+def prompt_opus_v_repo(repo, sha):
+    """Путь в репо файла промпта Opus на этом SHA: активная версия каталога (sha256 сверяется); каталога в коммите нет — прежнее место."""
+    if not git(repo, 'ls-tree', '--name-only', sha, '--', AKTIVNYE_V_REPO):
+        return PROMPT_DO_KATALOGA
+    a = json.loads(git(repo, 'show', '%s:%s' % (sha, AKTIVNYE_V_REPO), binary=True))['opus']
+    put = 'tools/floorplan/prompty/opus/%s.md' % a['versiya']
+    if sha_b(git(repo, 'show', '%s:%s' % (sha, put), binary=True)) != a['sha256']:
+        raise RuntimeError('%s: sha256 не тот, что в %s' % (put, AKTIVNYE_V_REPO))
+    return put
 
 
 def walk(base):
@@ -384,6 +412,8 @@ def main():
         return 1
     rmap = REPO_MAP + (FLOORPLAN_MAP if a.floorplan == 'repo' else [])
     try:
+        prompt = prompt_opus_v_repo(a.repo, full)
+        rmap = [(prompt if d == PROMPT_V_SNIMKE else p, d) for p, d in rmap]
         rf = repo_files(a.repo, full, [p for p, _ in rmap])
     except RuntimeError as e:
         print('ОТКАЗ · %s' % e)

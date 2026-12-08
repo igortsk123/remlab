@@ -28,15 +28,15 @@ L7 = L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA    
 
 
 def test_vklyucheno_labels8b_otkat_odnoj_strokoj():
-    # T-20261208-09: живое — задание владельца labels9-v3-2; прежние версии сохранены для отката
-    assert L6.VERSIYA == 'labels9-v3-2-try' and L6.PROMPT == L6.zadanie('labels9-v3-2-try') == L6.zadanie()
+    # T-20261208-12: живое — активное задание владельца из prompty/AKTIVNYE.json; прежние версии сохранены для отката
+    assert L6.VERSIYA.startswith('labels9-') and L6.PROMPT == L6.zadanie(L6.VERSIYA) == L6.zadanie()
     z8c = L6.zadanie('labels8c-try')
     # T-20261207-16: labels8c = labels8b слово в слово + концы p1/p2 каждого размера в той же сетке 0–1000
     assert z8c == L6.zadanie('labels8b-try') + L6.KONCY_RAZMEROV and z8c.count('0-1000') >= 2
     for s in ('"p1": [x, y]|null', '"p2": [x, y]|null', 'never use the value of the number', 'give null for p1 and p2'):
         assert s in L6.KONCY_RAZMEROV and s not in L6.zadanie('labels8b-try'), s
     assert 'do not straighten the segment' in L6.KONCY_RAZMEROV                          # совет 276 П6: косой лист — концы как видны
-    assert L6.zadanie('labels7-try') == L7 and sorted(L6.ZADANIYA) == ['labels7-try', 'labels8-try', 'labels8b-try', 'labels8c-try', 'labels9-v3-1-try', 'labels9-v3-2-try', 'labels9-v3-try']
+    assert L6.zadanie('labels7-try') == L7 and sorted(k for k in L6.ZADANIYA if not k.startswith('labels9-')) == ['labels7-try', 'labels8-try', 'labels8b-try', 'labels8c-try']
     src = (Path(L6.__file__)).read_text(encoding='utf-8')
     assert src.count("\nVERSIYA = '") == 1                                                    # откат — одна строка
 

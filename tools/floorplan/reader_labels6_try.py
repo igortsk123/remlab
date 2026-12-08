@@ -134,18 +134,13 @@ def pravila_rf(kod: str) -> str:
     return ' ' + b.decode('utf-8').strip()
 
 
-ZADANIE_V3 = ('ZADANIE-gemini-v3.md', '8ed6b2a52e5d75e39bcae8729fcc4b3f7619855cf9522cddd75f7d428efd51e5')
-ZADANIE_V31 = ('ZADANIE-gemini-v3-1.md', '20604ac1135e6ac1143e59959dd2602c2db8b7b6b7e375f86ccaf7d4693eda33')      # три правки словом владельца (TG 4454): § 2 номер/площадь, § 3 прихожая, § 4 внутренние грани
-ZADANIE_V32 = ('ZADANIE-gemini-v3-2.md', 'fd04cfe591d5f7fb8dc7a26f9c8edca9a3f994945d6815a92059f8bc23929d95')      # версия владельца (TG 4511–4513): обводка от руки, высота потолка — наблюдение, ванная и туалет через стену — два помещения, все длины и ширины помещений
+sys.path.insert(0, HERE)                                             # запуск `python -I`: своей папки в пути нет
+import prompty_aktivnye as PA  # noqa: E402
 
 
-def zadanie_vladelca_v3(para=ZADANIE_V3) -> str:
-    """Текст владельца как есть; sha256 сверяется: файл поправили — задание не собирается."""
-    f, want = para
-    b = open(os.path.join(PRAVILA_DIR, f), 'rb').read()
-    if hashlib.sha256(b).hexdigest() != want:
-        raise ValueError('задание labels9-v3: sha256 файла %s не %s — текст владельца изменён' % (f, want[:8]))
-    return b.decode('utf-8')
+def zadanie_vladelca(versiya: str) -> str:
+    """Текст владельца из `prompty/gemini/<версия>.md` как есть; у активной версии сверяется sha256 из AKTIVNYE.json."""
+    return PA.bajty('gemini', versiya).decode('utf-8')
 
 
 TIPY_FILE = os.path.join(HERE, 'rules', 'tipy_pomeshchenij.json')
@@ -169,14 +164,11 @@ ZADANIYA = {                                                         # верс�
     'labels8b-try': lambda: PROVERKA_PLANA + ZAPRETY_A8 + pravila_rf('labels8b').strip() + ' ' + PROMPT_LABELS5 + FORMAT_PLANA3,
     # labels8c = labels8b слово в слово + концы p1/p2 каждого размера (точки для подтяжки стен, T-20261207-17)
     'labels8c-try': lambda: ZADANIYA['labels8b-try']() + KONCY_RAZMEROV,
-    # T-20261207-32: задание владельца v3 целиком из файла, слово в слово (TG 4438–4443; править только с его согласия, TG 4408)
-    'labels9-v3-try': lambda: zadanie_vladelca_v3(),
-    'labels9-v3-1-try': lambda: zadanie_vladelca_v3(ZADANIE_V31),
-    'labels9-v3-2-try': lambda: zadanie_vladelca_v3(ZADANIE_V32),
 }
-# версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`). Включено labels8c (= 8b + концы размеров; владелец TG 4079, без пробы — сразу прогон 100);
-# С 07.12 — labels9-v3-1-try (задание владельца v3 + три правки, TG 4443/4454); с 08.12 — labels9-v3-2-try (TG 4511–4513). ОТКАТ — эта строка 'labels9-v3-1-try'
-VERSIYA = 'labels9-v3-2-try'
+# задания владельца (T-20261207-32; править только с его согласия, TG 4408) — все версии каталога prompty/gemini: labels9-<версия>-try (T-20261208-12)
+ZADANIYA.update({'labels9-%s-try' % v: (lambda v=v: zadanie_vladelca(v)) for v in PA.versii('gemini')})
+# версия ЗАДАНИЯ (trace promptVersion, calls.jsonl `versiya`) — активная из prompty/AKTIVNYE.json; замена и откат — tools/ops/prompt_swap.py --gemini
+VERSIYA = 'labels9-%s-try' % PA.aktivnye()['gemini']['versiya']
 
 
 def zadanie(versiya: str | None = None) -> str:

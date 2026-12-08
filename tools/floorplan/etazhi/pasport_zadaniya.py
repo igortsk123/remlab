@@ -52,6 +52,7 @@ PRAVILA_MASKI = (
     'tools/floorplan/uluchsh/rules.json',                        # улучшатель плохого листа
     'tools/floorplan/rules/tipy_pomeshchenij.json',             # 22 типа промптов v3: перевод типа Gemini в код читателя (T-20261207-32)
     'tools/floorplan/labels_try/kvartira-vybor.json',            # выбор квартиры листа для таблицы комнат
+    'tools/floorplan/prompty/AKTIVNYE.json',                     # какой промпт активен и его sha256 (T-20261208-12): текст Gemini берётся из репо
     'tools/scout/salad/ocr/frozen/words_rules.json',             # правила слов OCR (ocr_stroki — читает try_etazhi)
 )
 # Файлы, которые код /try упоминает по имени, но в хеш правил НЕ входят — и почему (каждый — строка с причиной; сторож `ne_pokryto` берёт отсюда). Остальное — `PRAVILA_MASKI`.

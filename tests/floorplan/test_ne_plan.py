@@ -42,7 +42,7 @@ def ans(plan=..., kind='screenshot', rooms=True, **kw):
 def test_zadanie_labels7_poryadok_versiya_imena_failov():
     z7 = L6.zadanie('labels7-try')                                  # labels7-try — по-прежнему в словаре (откат одной строкой VERSIYA)
     assert z7 == L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA
-    assert L6.VERSIYA == 'labels9-v3-2-try' and L6.FAIL == 'labels6-try'   # 8c = 8b + концы размеров (T-20261207-16); имена файлов прежние
+    assert L6.VERSIYA.startswith('labels9-') and L6.FAIL == 'labels6-try'   # 8c = 8b + концы размеров (T-20261207-16); имена файлов прежние
     assert z7.startswith('STEP 0 - IS THIS AN APARTMENT FLOOR PLAN?') and z7.endswith('at most 8 words, in Russian.')
     z8c = L6.zadanie('labels8c-try')
     assert 'plan: "unsure"' not in z8c and '`"unsure"`, не `"no"`' in L6.PROMPT           # v3: то же правило словами владельца
