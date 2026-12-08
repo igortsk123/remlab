@@ -213,6 +213,54 @@ def test_otkryvanie_pravilo_bez_dug():
     assert 'hinge' not in sw['d1']                                      # петлю без листа выбирает расстановка
 
 
+def _s_opens_to(**pole):
+    p = plan()
+    for o in p['levels'][0]['openings']:
+        o.update(pole.get(o['id'], {}))
+    return p
+
+
+def test_otkryvanie_opens_to_plana_ranshe_pravila():
+    # TG 4449, дуг нет: внутренние — по opens_to нейросети (vmid (3,0)→(3,6): left = (1, 0) — в R1, −1, правило «в коридор» дало бы +1; d3 между комнатами — тоже),
+    # без поля — в коридор (d2); петля Opus не берётся. Входная d0 — наружу (−1), хотя поле внутрь (right = (0, 1), +1)
+    p = _s_opens_to(d0={'opens_to': 'right'}, d1={'opens_to': 'left'}, d3={'opens_to': 'right', 'hinge': 'start'})
+    _p, p2, rep, notes = run(sheet(), p)
+    sw = {k: o.get('swing') for k, o in ops(p2).items()}
+    assert sw['d1'] == {'side': -1, 'src': 'opus'} and sw['d3'] == {'side': 1, 'src': 'opus'} and sw['d2'] == {'side': -1, 'src': 'koridor'}
+    assert sw['d0'] == {'side': -1, 'src': 'vhod'}
+    assert any('d1' in n and 'из плана' in n for n in notes)
+    # vhod_vsegda_naruzhu выкл — вход по полю (+1); opens_to_vnutrennie выкл — внутренние как раньше (d1 в коридор, d3 без стороны)
+    _p, p2, _r, _n = run(sheet(), p, pr=dict(VKL, vhod_vsegda_naruzhu=False, opens_to_vnutrennie=False))
+    sw = {k: o.get('swing') for k, o in ops(p2).items()}
+    assert sw['d0'] == {'side': 1, 'src': 'opus'} and sw['d1'] == {'side': 1, 'src': 'koridor'} and sw['d3'] is None
+
+
+def test_otkryvanie_vhod_vsegda_naruzhu_poverh_dugi():
+    # дуга входа на листе внутрь (центр петли (1,0), вниз — в прихожую) — входная всё равно наружу (TG 4449); внутренние с дугой — как на листе
+    _p, p2, _r, _n = run(sheet([D1, D2, D3, D4, (1.0, 0, 0, 90)]))
+    assert ops(p2)['d0']['swing'] == {'side': -1, 'src': 'vhod'}
+    assert ops(p2)['d1']['swing']['src'] == 'list'
+
+
+def test_otkryvanie_vyklyuchateli_tg4449():
+    assert PL.PRAVILA['opens_to_plana'] is True and PL.PRAVILA['opens_to_vnutrennie'] is True and PL.PRAVILA['vhod_vsegda_naruzhu'] is True
+    assert 'TG 4449' in PL.PRAVILA['_opens_to_vnutrennie_why'] and 'TG 4449' in PL.PRAVILA['_vhod_vsegda_naruzhu_why']
+    p = plan()
+    for o in p['levels'][0]['openings']:
+        if o['id'] == 'd0':
+            o.update(id='vx', src='chistka_Ch6', opens_to='right')     # вход, найденный чисткой Ч6, — тоже входная: всегда наружу
+    _p, p2, _r, _n = run(sheet(), p)
+    assert ops(p2)['vx']['swing'] == {'side': -1, 'src': 'vhod'}
+
+
+def test_otkryvanie_opens_to_vykl_i_duga_silnee():
+    p = _s_opens_to(d0={'opens_to': 'right'}, d1={'opens_to': 'right'})
+    _p, p2, _r, _n = run(sheet(), p, pr=dict(VKL, opens_to_plana=False))           # выкл — как раньше: вход наружу по правилу
+    assert ops(p2)['d0']['swing'] == {'side': -1, 'src': 'vhod'}
+    _p, p2, _r, _n = run(sheet([D1, D2, D3, D4]), p)                                 # ясная дуга сильнее поля: d1 как на листе (−1), не по полю (+1)
+    assert ops(p2)['d1']['swing'] == {'side': -1, 'hinge': 'a', 'src': 'list'}
+
+
 def test_otkryvanie_net_mesta_v_koridore():
     def uzkij():
         walls = [{'id': 'wt', 'from': [0, 0], 'to': [5, 0], 'kind': 'exterior', 'thickness': 0.2}, {'id': 'wb', 'from': [0, 3], 'to': [5, 3], 'kind': 'exterior', 'thickness': 0.2},

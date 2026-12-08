@@ -49,6 +49,7 @@
   "tools/floorplan/etazhi/okna_balkona.json",
   "tools/floorplan/etazhi/tolshchina.json",
   "tools/floorplan/etazhi/dver_balkona.json",
+  "tools/floorplan/etazhi/vhod_naruzhu.json",
   "tools/floorplan/etazhi/storozh_rules.json",
   "tools/floorplan/etazhi/rules/*.json",
   "tools/floorplan/etazhi/steny/work/overlay_status_config.json",
