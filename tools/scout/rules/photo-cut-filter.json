@@ -1,0 +1,57 @@
+{
+  "_why": "Фильтр фото ДО мешей (T-20261208-28, владелец TG 4785 08.12): товары, которые чисто не вырезать (комната, чужие предметы, обрезано), под меши не берём. Только OpenCV, без нейросетей и денег. Код — photo_bg.cut_check / cut_gate. Из каталога ничего не удаляется.",
+  "_enabled": "false — очередь мешей не меняется вовсе. Включает директор после показа владельцу.",
+  "_porogi": "Подобраны по разметке глазом 08.12 (125 + 100 фото, T-20261208-28). large_ratio — лишний предмет «крупный» от этой доли товара; crop_gap — просвет (доля длинной стороны), с которого его можно отрезать рамкой; twin_ratio — два предмета такой близости по площади: не ясно, какой товар; screen_* — как узнаём телевизор. card_corners — столько белых углов из 4 значит «товар на белом», а не комната; studio_* — ровный студийный фон; касание двух противоположных краёв — не брак (кадр впритык).",
+  "enabled": false,
+  "_reject": "какие вердикты не пускать в меши; «сомнительное» проходит (его только считаем)",
+  "reject": [
+    "брак"
+  ],
+  "cache": "~/.cache/remlab/photo-cut-filter.json",
+  "cache_every": 200,
+  "measure": {
+    "work_side": 640,
+    "band": 0.03,
+    "light_min": 225,
+    "light_chroma": 20,
+    "fg_diff": 14,
+    "canny_lo": 30,
+    "canny_hi": 90,
+    "close_px": 7,
+    "inside_main": 0.5,
+    "extra_min_ratio": 0.04,
+    "extra_min_frame": 0.002,
+    "touch_share": 0.04,
+    "touch_diff": 60,
+    "twin_ratio": 0.6,
+    "large_ratio": 0.2,
+    "crop_gap": 0.04,
+    "box_pad": 0.015,
+    "product_min_of_big": 0.5,
+    "screen_dark": 72,
+    "screen_chroma": 14,
+    "screen_min_frame": 0.03,
+    "screen_rect": 0.9,
+    "screen_aspect": [
+      1.45,
+      1.95
+    ],
+    "screen_std": 3.5,
+    "screen_whole": 0.8,
+    "screen_max_of_product": 0.65,
+    "white_min": 248,
+    "bar_share": 0.995,
+    "corner_size": 0.05,
+    "corner_white": 0.3,
+    "studio_min": 165,
+    "studio_chroma": 22,
+    "studio_side": 0.97,
+    "studio_edges": 0.01
+  },
+  "verdict": {
+    "bg_light_reject": 0.8,
+    "bg_light_clean": 0.9,
+    "touch_sides_reject": 2,
+    "card_corners": 3
+  }
+}
