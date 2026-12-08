@@ -141,11 +141,20 @@ def run(repo, apply=False, rules=None, **kw):
     return rc, buf.getvalue()
 
 
+HOLD = "import sys; print(1, flush=True); sys.stdin.read()"  # «готов», дальше жив, пока открыт его stdin
+
+
 def start_holders(wt):
-    ps = [subprocess.Popen([sys.executable, "-c", "input()"], cwd=str(wt / "busy"), stdin=subprocess.PIPE),
-          subprocess.Popen([sys.executable, "-c", "input()"], cwd=str(wt.parent), stdin=subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(wt / "pypath") + ":/nonexistent")),
-          subprocess.Popen(["tail", "-F", str(wt / "tailed" / "x.small")], stdout=subprocess.DEVNULL)]
-    time.sleep(0.4)
+    ps = [subprocess.Popen([sys.executable, "-c", HOLD], cwd=str(wt / "busy"), stdin=subprocess.PIPE, stdout=subprocess.PIPE),
+          subprocess.Popen([sys.executable, "-c", HOLD], cwd=str(wt.parent), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                           env=dict(os.environ, PYTHONPATH=str(wt / "pypath") + ":/nonexistent")),
+          subprocess.Popen(["tail", "-F", str(wt / "tailed" / "x.small")], stdout=subprocess.PIPE)]
+    try:
+        for p in ps:  # ждём событие, а не секунды: python поднялся (cwd и окружение видны в /proc); tail напечатал строку файла — файл открыт
+            assert p.stdout.readline(), f"держатель {p.args} кончился, не начав держать"
+    except BaseException:
+        stop(ps)
+        raise
     return ps
 
 
@@ -155,7 +164,8 @@ def stop(ps):
             p.stdin.close()
         else:
             p.terminate()
-        p.wait(timeout=20)
+        p.wait(timeout=120)  # страховка от зависания, не мерка
+        p.stdout.close()
 
 
 def test_dry_run_changes_nothing(tmp_path):

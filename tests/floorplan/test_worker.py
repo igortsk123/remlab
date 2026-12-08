@@ -36,7 +36,7 @@ if os.environ.get('FAKE_ASK'):           # читатель подписей л�
     put('ask.json', os.environ['FAKE_ASK'])
 time.sleep(0.25)
 if mode == 'slow':
-    time.sleep(60)
+    put('slow-started', str(os.getpid())); time.sleep(60); put('slow-woke', '1')
 if mode == 'crash':
     os._exit(9)
 if mode == 'killed':                     # OOM / earlyoom: напечатал (без flush) и убит сигналом — строка должна остаться в журнале
@@ -168,7 +168,7 @@ mode = os.environ.get('FAKE_LIVING', 'ok')
 d = os.path.join(os.environ['TRIAL_SCENES_ROOT'], jid)
 os.makedirs(d, exist_ok=True)
 if mode == 'slow':
-    time.sleep(60)
+    open(os.path.join(d, 'living-started'), 'w').write(str(os.getpid())); time.sleep(60); open(os.path.join(d, 'living-woke'), 'w').close()
 if mode == 'crash':
     os._exit(9)
 if mode == 'stale':                      # упала тихо: scene.json не обновлён (лежит от прошлого раза)
@@ -475,13 +475,35 @@ def test_child_failure_signal_names_and_tail(tmp_path):
     assert len(got) == 200 and got.startswith('pipeline rc=1 · …я')
 
 
-def test_lease_lost_kills_pipeline_and_reports_nothing(prod, mk):
+def _lease_lost_in_stage(prod, root: Path, name: str):
+    """Аренда «теряется» по СОБЫТИЮ — стадия дошла до своего долгого сна (файл `<name>-started`), а не по таймеру: под нагрузкой таймер
+    срабатывал раньше самой стадии. → проверка после `loop`: стадию сняли посреди сна (процесса нет, `<name>-woke` не написан)."""
+    pids: list = []
+
+    def watch():
+        def started():
+            got = [p.read_text() for p in root.rglob(f'{name}-started')]
+            if got and got[0]:
+                pids.append(int(got[0]))
+            return bool(pids)
+        if _until(started):
+            prod.hb_status = 409
+    threading.Thread(target=watch, daemon=True).start()
+
+    def check():
+        assert pids, f'стадия «{name}» не началась'
+        assert not list(root.rglob(f'{name}-woke')), 'воркер дождался конца стадии вместо снятия'
+        with pytest.raises(ProcessLookupError):
+            os.kill(pids[0], 0)
+    return check
+
+
+def test_lease_lost_kills_pipeline_and_reports_nothing(prod, mk, tmp_path):
     prod.add_job()
     w = mk('slow')
-    t0 = time.time()
-    threading.Timer(0.6, lambda: setattr(prod, 'hb_status', 409)).start()
+    stage_killed = _lease_lost_in_stage(prod, tmp_path, 'slow')
     w.loop(max_iter=1)
-    assert time.time() - t0 < 10
+    stage_killed()
     assert w.done == [(JID, 'lost')]
     assert prod.by('/api/trial/worker/result') == [] and prod.by('/api/trial/worker/fail') == []
 
@@ -867,14 +889,14 @@ def test_conveyor_repeat_does_not_duplicate_versions(prod, mk, monkeypatch):
     assert w.done == [(JID, 'done'), (JID, 'done')] and len(prod.by('/api/trial/worker/result')) == 2
 
 
-def test_conveyor_lease_lost_during_living_stops_everything(prod, mk, monkeypatch):
+def test_conveyor_lease_lost_during_living_stops_everything(prod, mk, monkeypatch, tmp_path):
     monkeypatch.setenv('FAKE_LIVING', 'slow')
     prod.add_job()
     w = mk(furnish=True)
-    t0 = time.time()
-    threading.Timer(2.0, lambda: setattr(prod, 'hb_status', 409)).start()
+    stage_killed = _lease_lost_in_stage(prod, tmp_path, 'living')
     w.loop(max_iter=1)
-    assert time.time() - t0 < 20 and w.done == [(JID, 'lost')]
+    stage_killed()
+    assert w.done == [(JID, 'lost')]
     assert len(prod.bundles) == 1 and prod.by('/api/trial/worker/result') == [] and prod.by('/api/trial/worker/fail') == []
 
 
@@ -1080,14 +1102,14 @@ def test_rebuild_nothing_to_furnish_fails_with_code(prod, mk):
     assert prod.bundles == [] and w.done == [(RID, 'fail:nothing_to_furnish:200')]
 
 
-def test_rebuild_lease_lost_kills_stage_and_publishes_nothing(prod, mk, monkeypatch):
+def test_rebuild_lease_lost_kills_stage_and_publishes_nothing(prod, mk, monkeypatch, tmp_path):
     monkeypatch.setenv('FAKE_LIVING', 'slow')
     _rebuild(prod, ['living'])
     w = mk(furnish=True)
-    t0 = time.time()
-    threading.Timer(1.5, lambda: setattr(prod, 'hb_status', 409)).start()
+    stage_killed = _lease_lost_in_stage(prod, tmp_path, 'living')
     w.loop(max_iter=1)
-    assert time.time() - t0 < 20 and w.done == [(RID, 'lost')]
+    stage_killed()
+    assert w.done == [(RID, 'lost')]
     assert prod.bundles == [] and prod.by('/api/trial/worker/rebuild/publish') == [] and prod.by('/api/trial/worker/rebuild/fail') == []
 
 
@@ -1583,7 +1605,10 @@ def _mem_for(mk, jobs: float, min_gb: float = 3.0, per_mb: float = 600.0):
     mk.mem.write_text(f'MemTotal:       16000000 kB\nMemAvailable:    {kb} kB\n')
 
 
-def _until(cond, timeout=20.0):
+HANG_S = 600.0     # ожидание события: срок — только страховка от зависания, исход решает событие (под нагрузкой 20 с не хватало)
+
+
+def _until(cond, timeout=HANG_S):
     t0 = time.time()
     while time.time() - t0 < timeout:
         if cond():
@@ -1613,9 +1638,9 @@ def test_pool_takes_by_memory_then_waits_then_takes_and_stop_returns_all(mprod, 
     for j, d in zip(POOL_JIDS[:4], dirs):
         a = json.loads((d / 'argv.json').read_text())
         assert f'--job-id={j}' in a and a[a.index('--workdir') + 1] == str(d)
-    assert {h['id'] for h in mprod.by('/api/trial/worker/heartbeat')} >= set(POOL_JIDS[:4])        # у каждого своя аренда и heartbeat
+    assert _until(lambda: {h['id'] for h in mprod.by('/api/trial/worker/heartbeat')} >= set(POOL_JIDS[:4]))   # у каждого своя аренда и heartbeat
     w.stop.set()                                                                                    # остановка службы
-    th.join(30)
+    th.join(HANG_S)
     assert not th.is_alive() and not w.active
     fails = mprod.by('/api/trial/worker/fail')
     assert sorted(f['id'] for f in fails) == POOL_JIDS[:4]
@@ -1632,7 +1657,10 @@ def test_pool_runs_jobs_in_parallel_and_logs_each_take(mprod, mk, capsys):
     peak = []
     orig = w.process
 
+    vse_troe = threading.Barrier(3)     # ни одно не идёт дальше, пока не взяты все три: одновременность — событие, а не «успели за 0,75 с»
+
     def watch(job):
+        vse_troe.wait(HANG_S / 5)
         peak.append(len(w.active))
         orig(job)
     w.process = watch
@@ -1640,7 +1668,7 @@ def test_pool_runs_jobs_in_parallel_and_logs_each_take(mprod, mk, capsys):
     th.start()
     assert _until(lambda: len(w.done) == 3)
     w.stop.set()
-    th.join(30)
+    th.join(HANG_S)
     assert sorted(j for j, r in w.done if r == 'done') == POOL_JIDS[:3] and max(peak) == 3
     out = capsys.readouterr().out
     lines = [ln for ln in out.splitlines() if ' пул ' in ln and 'ОЗУ свободно' in ln and ': пул ' in ln]
