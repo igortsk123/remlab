@@ -61,6 +61,7 @@
   "tools/floorplan/etazhi/zamena.json"
  ],
  "skip_files": {
+  "tools/floorplan/rules/tipy_pomeshchenij.json": "справочник 22 типов помещений промптов v3 (T-20261207-32): тип → вид 3D и код читателя подписей; выключателей нет",
   "tools/floorplan/etazhi/tests/prompt_zamenennye.json": "данные теста сборки промпта чтения листа (T-20261207-16): прежние строки, которых в PROMPT.md быть не должно; выключателей нет",
   "tools/floorplan/etazhi/sudya_nezavisimyj.json": "числа независимого судьи наложения (T-20261203-14f): пороги и допуски, выключателей нет; судья вне конвейера /try",
   "tools/floorplan/etazhi/steny/work/ink_kraj.json": "пороги тёмного поля скана у края листа для vetka_fit.ink_mask (T-20261201-ink-kraj): доли бумаги и листа, перцентиль растяжения — числа, выключателей нет; нет файла — шаг выключен",
