@@ -2333,6 +2333,8 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
                                     'contour': (r.get('plan') or {}).get('contour') or r.get('contour'), 'flags': r.get('flags') or [],
                                     **({'edited': r['edited']} if r.get('edited') else {})} for r in p['rooms']],
                          'openings': p.get('openings') or [], 'walls': p.get('walls') or [],
+                         # мебель из ответа нейросети коробками (`tools/floorplan/korobki.py`; выключатель try-korobki.json — выкл, поля нет)
+                         **({'furniture': p['furniture']} if p.get('furniture') else {}),
                          **({'sheet': p['sheet']} if p.get('sheet') else {})} for i, p in enumerate(panels)],
              **source_meta(result)}
     room = rooms_geo.get(LIVING) or next(iter(rooms_geo.values()))

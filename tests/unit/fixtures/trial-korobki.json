@@ -1,0 +1,16 @@
+{
+ "_about": "Фикстура коробок мебели (T-20261208-29): план ответа нейросети в метрах — два этажа, поворот, ковёр, подвесная вещь, кривой предмет. Читают tests/floorplan/test_try_korobki.py и tests/unit/trial-korobki.test.ts",
+ "units": "m",
+ "levels": [
+  {"id": "L0", "furniture": [
+   {"id": "f1", "type": "диван", "room": "r1", "center": [2.0, 3.0], "size": [2.2, 0.9]},
+   {"id": "f2", "type": "кровать", "room": "r2", "center": [5.0, 1.5], "size": [1.6, 2.0], "rotation": 90},
+   {"id": "f3", "type": "банкетка", "room": "r3", "center": [1.0, 0.5], "size": [0.8, 0.35]},
+   {"id": "f4", "type": "шкаф-купе", "room": "r3", "center": [0.4, 1.4], "size": [1.8, 0.6], "rotation": 270, "height": 2.4},
+   {"id": "f5", "type": "ковёр", "room": "r1", "center": [2.0, 2.0], "size": [1.6, 1.2]},
+   {"id": "f6", "type": "люстра", "room": "r1", "center": [2.0, 2.0], "size": [0.5, 0.5]},
+   {"id": "f7", "type": "стул", "room": "r1", "center": [1.0, 1.0], "size": [0.0, 0.4]}
+  ]},
+  {"id": "L1", "furniture": [{"id": "f8", "type": "унитаз", "room": "r4", "center": [0.6, 0.6], "size": [0.4, 0.7]}]}
+ ]
+}

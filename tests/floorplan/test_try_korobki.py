@@ -1,0 +1,99 @@
+"""Коробки мебели /try (`tools/floorplan/korobki.py`, план serye-korobki-01, T-20261208-29): выключатель, геометрия ровно как в ответе, «есть товар», 3D-план."""
+import copy
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
+
+import korobki as K  # noqa: E402
+import plan_edits  # noqa: E402
+
+PLAN = json.loads((ROOT / 'tests' / 'unit' / 'fixtures' / 'trial-korobki.json').read_text(encoding='utf-8'))
+ROLI = {'диван', 'шкаф', 'пуф', 'ковёр'}
+
+
+def cfg(**kw):
+    return dict(K.rules(), enabled=True, **kw)
+
+
+def nelzya():
+    raise AssertionError('при выключенном шаге базу не зовём')
+
+
+def itog():
+    return {'panels': [{'id': 'p0', 'rooms': []}, {'id': 'p1', 'rooms': []}]}
+
+
+def test_po_umolchaniyu_vyklyucheno():
+    assert K.rules()['enabled'] is False and not K.vkl(K.rules()) and not K.vkl({}) and not K.vkl({'enabled': 'true'})
+
+
+def test_vykl_nichego_ne_chitaet(tmp_path):
+    res = itog()
+    assert K.dobavit_v_result(res, tmp_path / 'нет.json', cfg=K.rules(), roli=nelzya) == 0
+    assert res == itog()
+    plan = copy.deepcopy(PLAN)
+    assert K.dobavit_v_plan(plan, cfg=K.rules(), roli=nelzya) is plan and plan == PLAN
+
+
+def test_vkl_korobki_rovno_kak_v_otvete(tmp_path):
+    p = tmp_path / 'plan-clean.json'
+    p.write_text(json.dumps(PLAN, ensure_ascii=False), encoding='utf-8')
+    res = itog()
+    assert K.dobavit_v_result(res, p, log=lambda m: None, cfg=cfg(), roli=lambda: ROLI) == 6
+    a, b = res['panels'][0]['furniture'], res['panels'][1]['furniture']
+    # люстра не на полу, стул с нулевым размером — не рисуются
+    assert [x['type'] for x in a] == ['диван', 'кровать', 'банкетка', 'шкаф-купе', 'ковёр'] and [x['type'] for x in b] == ['унитаз']
+    assert a[0] == {'type': 'диван', 'c': [200.0, 300.0], 'w': 220.0, 'd': 90.0, 'rot': 0.0, 'h': 85.0, 'goods': True, 'ru': 'диван', 'en': 'sofa'}
+    assert (a[1]['c'], a[1]['w'], a[1]['d'], a[1]['rot'], a[1]['goods']) == ([500.0, 150.0], 160.0, 200.0, 90.0, False)
+    assert a[4]['flat'] is True
+
+
+def test_rol_kataloga_shkaf_kupe_i_banketka():
+    got = {t: K.predmet({'type': t, 'center': [1, 1], 'size': [1, 1]}, 100, {'шкаф', 'пуф'}, cfg())['goods'] for t in ('шкаф-купе', 'банкетка', 'кровать', 'шкаф')}
+    assert got == {'шкаф-купе': True, 'банкетка': True, 'кровать': False, 'шкаф': True}
+
+
+def test_vysota_iz_otveta_inache_tipovaya():
+    p = lambda **kw: K.predmet(dict({'type': 'шкаф-купе', 'center': [1, 1], 'size': [1, 1]}, **kw), 100, set(), cfg())['h']
+    assert p(height=2.4) == 240.0 and p() == 220.0
+    assert K.predmet({'type': 'неведомое', 'center': [1, 1], 'size': [1, 1]}, 100, set(), cfg())['h'] == 80.0
+
+
+def test_plan_3d_vysota_priznak_i_shema_planwalk():
+    out = K.dobavit_v_plan(plan_edits.ubrat_sluzhebnoe(PLAN), log=lambda m: None, cfg=cfg(), roli=lambda: ROLI)
+    f = out['levels'][0]['furniture']
+    assert [(x['type'], x['height'], x['x-tovar']) for x in f] == [
+        ('диван', 0.85, True), ('кровать', 0.55, False), ('банкетка', 0.45, True), ('шкаф-купе', 2.4, True), ('ковёр', 0.015, True)]
+    assert [(x['center'], x['size']) for x in f][:2] == [([2.0, 3.0], [2.2, 0.9]), ([5.0, 1.5], [1.6, 2.0])]
+    # повторная отправка (правка плана человеком): чистка служебного и шаг — тот же результат
+    assert K.dobavit_v_plan(plan_edits.ubrat_sluzhebnoe(out), log=lambda m: None, cfg=cfg(), roli=lambda: ROLI) == out
+
+
+def test_baza_ne_otvetila_korobok_net(tmp_path):
+    p = tmp_path / 'plan-clean.json'
+    p.write_text(json.dumps(PLAN, ensure_ascii=False), encoding='utf-8')
+    bad = lambda *a, **kw: subprocess.CompletedProcess(a, 1, '', 'нет контейнера')
+    with pytest.raises(RuntimeError):
+        K.roli_kataloga(run=bad)
+    log, res, plan = [], itog(), copy.deepcopy(PLAN)
+    assert K.dobavit_v_result(res, p, log=log.append, cfg=cfg(), roli=lambda: K.roli_kataloga(run=bad)) == 0 and res == itog()
+    assert K.dobavit_v_plan(plan, log=log.append, cfg=cfg(), roli=lambda: K.roli_kataloga(run=bad)) is plan
+    assert len(log) == 2 and all('не ответила' in m for m in log)
+
+
+def test_zapros_rolej_tolko_na_chtenie():
+    seen = []
+    ok = lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, 'диван\nшкаф\n', '')
+    assert K.roli_kataloga(run=ok) == {'диван', 'шкаф'}
+    assert 'PGOPTIONS=-c default_transaction_read_only=on' in seen[0] and K.SQL.startswith('select ')
+
+
+def test_try_etazhi_i_vorker_zovut_shag():
+    assert 'korobki_v_result(res, col)' in (ROOT / 'tools' / 'floorplan' / 'try_etazhi.py').read_text(encoding='utf-8')
+    assert 'korobki.dobavit_v_plan(plan' in (ROOT / 'tools' / 'floorplan' / 'worker.py').read_text(encoding='utf-8')
