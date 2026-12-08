@@ -195,7 +195,7 @@ describe("тур: план квартиры и окно комнаты", () => {
     const two = parse(swingLeaf({ ...base, width_cm: 140, swing_cm: 70 }));
     expect(two.map(([h]) => h[0])).toEqual([100, 240]);
     for (const [h, e] of two) { const m = measure(h, e, [170, 0], [0, 1]); angleOk(m.deg); expect(m.len).toBeCloseTo(70, 5); }
-    expect(html).toContain("if(o.kind==='door')stage.appendChild(TRIAL()?el('path',{d:swingLeaf(o)");
+    expect(html).toContain("if(o.kind==='door'&&!no)stage.appendChild(TRIAL()?el('path',{d:swingLeaf(o)");
     expect(fn("swing")).toContain(" A ${r*S}");
   });
 });
@@ -226,5 +226,29 @@ describe("дверь без стороны открывания — просто
     expect(doorLeaves(G, o, [300, 200], DOOR_LEAF_DEG, "po_pravilu")).toHaveLength(1);
     expect(doorLeaves(G, { ...o, orig: null }, [300, 200])).toHaveLength(1);
     expect(injectTour("<html><head></head><body></body></html>", "a".repeat(22), 1)).toContain('"bez_otkryvaniya":"proyom"');
+  });
+});
+
+describe("окно комнаты тура: дверь с признаком `bez_storony` — проём без полотна (T-20261208-16/2)", () => {
+  const src = html.slice(html.indexOf("\nfunction trNoLeaf("), html.indexOf("\n", html.indexOf("\nfunction trNoLeaf(") + 1));
+  const make = (editor: unknown) => new Function("window", `${src}\nreturn trNoLeaf;`)({ __TOUR_EDITOR: editor }) as (o: Record<string, unknown>) => boolean;
+
+  it("только дверь с признаком; «po_pravilu» — полотно как раньше", () => {
+    const f = make({ bez_otkryvaniya: "proyom" });
+    expect(f({ kind: "door", bez_storony: true })).toBe(true);
+    expect(f({ kind: "door" })).toBe(false);
+    expect(f({ kind: "window", bez_storony: true })).toBe(false);
+    expect(make({ bez_otkryvaniya: "po_pravilu" })({ kind: "door", bez_storony: true })).toBe(false);
+    expect(make(undefined)({ kind: "door", bez_storony: true })).toBe(true);
+  });
+
+  it("рисунок спрашивает признак, зоны открывания для расстановки — нет", () => {
+    expect(html).toContain("no=trNoLeaf(o);");
+    expect(html).toContain("const gap=o.kind==='opening'||trNoLeaf(o);");
+    for (const name of ["doorBox", "vwDoorPolys", "doorGeom"]) {
+      const a = html.indexOf(`\nfunction ${name}(`);
+      expect(a).toBeGreaterThan(0);
+      expect(html.slice(a, html.indexOf("\n}", a) + 2)).not.toContain("bez_storony");
+    }
   });
 });
