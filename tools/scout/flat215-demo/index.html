@@ -2096,6 +2096,7 @@ function trialPlanFromPanels(){
 }
 // раскладка этажей распознавания в схему плана: комнаты, подписи этажей, проёмы (`trOpeningsOf`) и перевод см панели → метры схемы
 // (`tf`: x = ox + (X − x0)/100) — по нему окна и двери агента переводят щелчок обратно в см панели (T-20261110-39)
+// TRLAYOUT START
 function trPlanLayout(PN,BASE){
   const m=v=>v/100, many=PN.length>1, top=many?0.7:0, rooms=[], labels=[], ops=[], tf=[];
   let ox=0;
@@ -2118,6 +2119,7 @@ function trPlanLayout(PN,BASE){
   });
   return {rooms, labels, ops, tf};
 }
+// TRLAYOUT END
 // ДВЕРИ И ОКНА ПЛАНА ПРОБЫ (T-20261110-04): у распознавания проём — центр в стене и ширина (`panels[].openings`: kind, c, widthCm), без
 // направления. Направление стены — ближайшее ребро контура комнаты (стена может быть и косой); по разные стороны — какие комнаты.
 // Дверь (до 1,2 м) — проём + полотно + дуга: открывается в комнату, а не в коридор/прихожую (кроме кладовок < 1,5 м² — в коридор),
@@ -2147,6 +2149,28 @@ function trInDoor(c,o,pad){ return trLeaves(o).some(l=>trInLeaf(c,l,pad)); }
 function trOnDoor(c,o,pad){ return trLeaves(o).some(([H,T,F])=>{const r=Math.hypot(T[0]-H[0],T[1]-H[1]); if(trSegDist(c,H,T)<=pad)return true;
   return Math.abs(Math.hypot(c[0]-H[0],c[1]-H[1])-r)<=pad&&trInLeaf(c,[H,T,F],pad);}); }
 // TRLEAF END
+// РАМКА СХЕМЫ ПЛАНА (T-20261208-05): всё нарисованное и поле вокруг. Дуга двери, открывающейся наружу (вход — всегда наружу, TG 4449;
+// балкон, лоджия), выходит за контур комнат — рамка по одним стенам её срезала. Дуга и полотно входят в рамку наравне со стенами
+// TRFRAME START
+// точки нарисованных створок (метры схемы): петля и четверть окружности от конца открытого полотна T до свободного конца F
+// (по точкам — у двери в косой стене дуга выступает дальше своих концов)
+function trArcPts(doors){ const out=[];
+  (doors||[]).forEach(o=>{ if(!o||o.kind!=='door')return; trLeaves(o).forEach(([H,T,F])=>{ out.push(H);
+    for(let k=0;k<=8;k++){const c=Math.cos(k*Math.PI/16), s=Math.sin(k*Math.PI/16);
+      out.push([H[0]+(T[0]-H[0])*c+(F[0]-H[0])*s, H[1]+(T[1]-H[1])*c+(F[1]-H[1])*s]);} }); });
+  return out; }
+// рамка {x,y,w,h} схемы `P` (комнаты, контур, подписи этажей), раздвинутая дугами дверей `doors`, плюс поле `pad`. Выступ дуги до 1 см
+// (дверь в самой стене, округление) рамку не двигает — у плана без дверей наружу она прежняя. `em` — ширина строки в кеглях: подпись
+// этажа у правого края двигает рамку, только если не помещается в поле
+function trPlanFrame(P,doors,pad,em){
+  const R=P.rooms||[], C=P.contour||[], LB=P.labels||[];
+  const xs=R.flatMap(r=>[r.x,r.x+r.w]).concat(C.map(p=>p[0]),LB.map(l=>l.x+em(l.t)*0.36-pad));
+  const ys=R.flatMap(r=>[r.y,r.y+r.d]).concat(C.map(p=>p[1]),LB.map(l=>l.y-0.45));
+  let x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys);
+  trArcPts(doors).forEach(([x,y])=>{ if(x<x0-0.01)x0=x; if(x>x1+0.01)x1=x; if(y<y0-0.01)y0=y; if(y>y1+0.01)y1=y; });
+  return {x:x0-pad, y:y0-pad, w:x1-x0+pad*2, h:y1-y0+pad*2};
+}
+// TRFRAME END
 // комнаты схемы → id → прямоугольники {x,y,w,h} из клеток комнаты, свободных от чужих контуров и от секторов дверей (`doors` —
 // `P.trOpenings`; /2: дуга шла через «Обустроить →» — кликабельную строку): {strict — вне секторов дверей, loose — не задевая только
 // дуг и полотен}; `trFitLabel` выберет. Свободного нет — сперва уступаем чужим контурам (наезд распознавания), двери — в последнюю очередь
@@ -4293,12 +4317,11 @@ function flatPlan(){
   const TRO_ON=TRIAL()&&TRO.on;                       // проба: режим «Окна и двери» агента — комнаты не открываются, проёмы из рабочей копии
   if(TRIAL())box.insertAdjacentHTML('beforeend',troBarHtml());
   const LB=P.labels||[];                              // подписи этажей (план пробы из этажей распознавания, `trialPlanFromPanels`)
-  const xs=R.flatMap(r=>[r.x,r.x+r.w]).concat((P.contour||[]).map(p=>p[0]));
-  const ys=R.flatMap(r=>[r.y,r.y+r.d]).concat((P.contour||[]).map(p=>p[1]),LB.map(l=>l.y-0.45));
-  const X0=Math.min(...xs), X1=Math.max(...xs), Y0=Math.min(...ys), Y1=Math.max(...ys);
   const PAD=0.5, ns='http://www.w3.org/2000/svg';
+  const OPS=TRO_ON?troLayoutOps():(P.trOpenings||[]);
+  const VB=trPlanFrame(P,OPS,PAD,t=>trTextEm(t,600));  // стены, подписи, дуги дверей (в том числе наружу) и поле
   const svg=document.createElementNS(ns,'svg');
-  svg.setAttribute('viewBox',`${X0-PAD} ${Y0-PAD} ${X1-X0+PAD*2} ${Y1-Y0+PAD*2}`);
+  svg.setAttribute('viewBox',`${VB.x} ${VB.y} ${VB.w} ${VB.h}`);
   svg.setAttribute('width','100%');svg.style.maxHeight='68vh';svg.style.display='block';
   const el=(t,a,parent)=>{const e=document.createElementNS(ns,t);
     for(const k in a)e.setAttribute(k,a[k]);(parent||svg).appendChild(e);return e;};
@@ -4319,7 +4342,6 @@ function flatPlan(){
   // ИМЯ, ПЛОЩАДЬ, ГОТОВНОСТЬ — ИЗ РЕЕСТРА КВАРТИРЫ (`homeRooms`, T-20261022-04): у схемы плана только геометрия, id — те же
   // вариант комнаты — по раскладке главной (`homeLayout`, home-mix-01): та же комната того же варианта, что на карточке
   const map=planRoomMap(), m=homeModel(), LAY=homeLayout(m), inc=window.__basket&&window.__basket.included;
-  const OPS=TRO_ON?troLayoutOps():(P.trOpenings||[]);
   const TRLB=TRIAL()?trLabelBoxes(R,OPS):null;           // проба: где в комнате свободно под подпись (контуры распознавания наезжают)
   R.forEach(r=>{                                     // комнаты: заливка + перегородки
     const br=map[r.id], room=br||{}, f=br&&inc?inc(br.id):null, ready=room.contentState==='ready';
