@@ -3,7 +3,7 @@
  "_why_vykl_0712": "ВЫКЛ с 07.12 (T-20261207-28 Ф1, совет 283 §3): второй проход с заменой плана (zamena.py судит по В3, то есть по чернилам) подменил бы ответ нейросети «лучшим по наложению»; владелец TG 4404 «наложением пока не занимаемся». Код не удалён: true — вернуть.",
  "vtoroj_prohod": {
   "enabled": false,
-  "osnova": "tools/floorplan/etazhi/PROMPT.md",
+  "osnova": "tools/floorplan/etazhi/PROMPT-do-v3.md",
   "zadanie": ["tools/floorplan/etazhi/vtoroj/dopiska.md", "tools/floorplan/etazhi/vtoroj/dopiska-okna.md"],
   "obyavlenie": "tools/floorplan/etazhi/vtoroj/dopiska-obyavlenie.md",
   "model": "claude-opus-5-5",

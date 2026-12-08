@@ -1,4 +1,4 @@
-"""Промпт чтения листа = общая часть + раздел страны из `tools/floorplan/strany/<код>.md` (T-20261207-16; база — promptB3, замены строк по сводке 07.12)."""
+"""ПРЕЖНИЙ (до v3, T-20261207-32) промпт чтения листа = общая часть + раздел страны из `tools/floorplan/strany/<код>.md` (T-20261207-16; база — promptB3, замены строк по сводке 07.12)."""
 import importlib.util
 import json
 import shutil
@@ -10,7 +10,7 @@ sp = importlib.util.spec_from_file_location('sobrat_prompt', FP / 'strany' / 'so
 S = importlib.util.module_from_spec(sp)
 sp.loader.exec_module(S)
 
-PROMPT = (FP / 'etazhi' / 'PROMPT.md').read_text(encoding='utf-8')
+PROMPT = (FP / 'etazhi' / 'PROMPT-do-v3.md').read_text(encoding='utf-8')
 RU = (FP / 'strany' / 'ru.md').read_text(encoding='utf-8')
 ZAMENENNYE = json.loads((HERE / 'prompt_zamenennye.json').read_text(encoding='utf-8'))
 ZAGOLOVOK = 'Russian floor plan conventions (mandatory)'
@@ -19,7 +19,7 @@ ZAGOLOVOK = 'Russian floor plan conventions (mandatory)'
 def test_razdel_odin_i_v_konce():
     assert PROMPT.count(ZAGOLOVOK) == 1
     assert PROMPT.endswith('\n\n' + RU)
-    assert PROMPT == S.sobrat(PROMPT)                          # PROMPT.md не разошёлся с файлом страны
+    assert PROMPT == S.sobrat(PROMPT)                          # файл не разошёлся с файлом страны
 
 
 def test_starye_stroki_zameneny():

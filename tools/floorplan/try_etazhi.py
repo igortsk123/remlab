@@ -1024,7 +1024,10 @@ def zadanie_reader(ctx) -> dict | None:
             ushlo = prompt                                  # T-20261207-16: раннер подставил {W} x {H} = размер присланной картинки (razmer_posle вызова)
             if rec.get('razmer_posle'):
                 ushlo = prompt.replace('{W}', str(rec['razmer_posle'][0])).replace('{H}', str(rec['razmer_posle'][1]))
-            for dop in dict.fromkeys(dops or ['']):
+            gem = ''
+            with contextlib.suppress(OSError):
+                gem = (Path(ctx.plans) / ctx.sid / GEMINI_PRIPISKA_FILE).read_text(encoding='utf-8')
+            for dop in dict.fromkeys(d_ + g_ for d_ in (dops or ['']) for g_ in (gem, '')):
                 if hashlib.sha256((ushlo + dop).encode('utf-8')).hexdigest() == rec['text_sha256']:
                     return _zadanie('reader', 'Чтение плана (Opus)', rec.get('model'), 'P-' + hashlib.md5(prompt.encode('utf-8')).hexdigest()[:8], ushlo + dop)
         log(f'задание Opus: собранный текст не сошёлся с text_sha256 вызова ({rec["text_sha256"][:12]}…) — кнопке не отдаю')
@@ -1516,6 +1519,38 @@ def labels5_usd(ctx: Ctx) -> float:
 _AGENTS_LIVE: list = []                                         # запущенные `agent_step` раннеры (Popen) этого процесса — для остановки агента фоном (`_fon_sigterm`)
 
 
+GEMINI_PRIPISKA = HERE / 'etazhi' / 'PRIPISKA-gemini.md'
+GEMINI_PRIPISKA_FILE = 'gemini-pripiska.txt'                    # в папке листа; читает раннер (`pripiska_gemini`)
+
+
+def gemini_dlya_opus(ctx: Ctx, chitat=None) -> str | None:
+    """T-20261207-32 (владелец TG 4440): до агента — ответ Gemini (тот же вызов, что таблица комнат: лежит — второго нет) → `<plans>/<id>/gemini-pripiska.txt`:
+    текст `etazhi/PRIPISKA-gemini.md` + JSON ответа СЛОВАМИ модели (из сырого ответа: типы по-русски). → md5 приписки без JSON или None (Gemini не ответил —
+    Opus читает один только лист, строка в журнал, чтение не падает). Раннер снимка приписку не читает (снимок до T-20261207-32) — Gemini здесь не зовётся."""
+    try:
+        umeet = 'def pripiska_gemini(' in (Path(ctx.vdir) / RUNNER).read_text(encoding='utf-8')
+    except (OSError, AttributeError, TypeError):
+        umeet = False
+    if not umeet:
+        return None
+    f = Path(ctx.plans) / ctx.sid / GEMINI_PRIPISKA_FILE
+    with contextlib.suppress(OSError):
+        f.unlink()                                              # прошлый ответ не должен уйти, если нынешний не получен
+    try:
+        (chitat or _komnaty_labels6)(ctx)
+        raw = (labels6_dir(ctx) / ctx.sid / 'raw-T-labels6-try.txt').read_text(encoding='utf-8')
+        j = json.loads(re.search(r'\{.*\}', raw, re.S).group(0))
+        shapka = GEMINI_PRIPISKA.read_text(encoding='utf-8')
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('\n\n' + shapka + '\n' + json.dumps(j, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+    except Exception as e:  # noqa: BLE001 — без Gemini читаем как раньше, чтение не роняем
+        log(f'Gemini для Opus: ответа нет ({type(e).__name__}: {str(e)[:150]}) — задание без приписки')
+        return None
+    md5 = hashlib.md5(shapka.encode('utf-8')).hexdigest()
+    log(f'Gemini для Opus: приписка md5 {md5} + ответ {len(raw)} знаков')
+    return md5
+
+
 def agent_step(ctx: Ctx) -> int:
     """Агент по подписке → чистка → сверка → наложение → сторож: `run_sb100.agent.py` снимка на одном листе (вход — папка листа, выход — `<run>/<id>/opus/*`).
     Под общей очередью тяжёлых (1 ядро), потоки библиотек = 1. Пока агент читает — стадия «labels» (читается), как только ответ лёг — «walls» (проверяется)."""
@@ -1524,6 +1559,7 @@ def agent_step(ctx: Ctx) -> int:
         record_run(ctx.runs_base, ctx.job_id)                   # прогон агента пошёл в счёт суточного потолка
     import try_effort                                           # T-20261130-effort-po-kachestvu: уровень размышления — по вердикту OpenCV листа, кодом (правило try-effort-po-kachestvu.json)
     ctx.effort = try_effort.resolve(ctx)
+    gemini_dlya_opus(ctx)
     cmd = [ctx.py, '-I', str(ctx.vdir / RUNNER), '--sheets-dir', str(ctx.plans), '--sheets', ctx.sid, '--reader', 'agent',
            '--agent-dir', str(ctx.vdir / 'tools' / 'floorplan'), '--agent-effort', ctx.effort['effort'], '--labels5', '--cap', '1', '--labels5-cap', f'{LABELS5_CAP_USD:.2f}',
            '--par', '1', '--snap', str(ctx.vdir), '--out', str(ctx.run)]

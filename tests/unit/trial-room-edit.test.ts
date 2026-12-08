@@ -26,9 +26,9 @@ describe("правка комнаты: контракт и правила", () =
 
   it("вид по имени: русские и английские; «Кухня-гостиная» — гостиная; непонятное — other", () => {
     expect(["Гостиная", "Спальня 2", "Детская", "Кухня", "Ванная", "Туалет", "Санузел", "Коридор", "Прихожая", "Кладовая", "Кухня-гостиная",
-      "Master bedroom", "WC", "Hallway"].map(roomKindOf))
+      "Master bedroom", "WC", "Hallway", "Постирочная", "Лестница"].map(roomKindOf))
       .toEqual(["living", "bedroom", "bedroom", "kitchen", "bathroom", "bathroom", "bathroom", "hall", "hall", "other", "living", "bedroom",
-        "bathroom", "hall"]);
+        "bathroom", "hall", "bathroom", "hall"]);
   });
 
   it("комната страницы → панель, id плана, подпись, текущие габариты (правка важнее прочитанного), центр в долях охвата панели", () => {

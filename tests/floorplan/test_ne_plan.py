@@ -42,12 +42,14 @@ def ans(plan=..., kind='screenshot', rooms=True, **kw):
 def test_zadanie_labels7_poryadok_versiya_imena_failov():
     z7 = L6.zadanie('labels7-try')                                  # labels7-try — по-прежнему в словаре (откат одной строкой VERSIYA)
     assert z7 == L6.PROVERKA_PLANA + L6.ZAPRETY_A8 + L6.PROMPT_LABELS5 + L6.FORMAT_PLANA
-    assert L6.VERSIYA == 'labels8c-try' and L6.FAIL == 'labels6-try'   # 8c = 8b + концы размеров (T-20261207-16); имена файлов прежние
+    assert L6.VERSIYA == 'labels9-v3-1-try' and L6.FAIL == 'labels6-try'   # 8c = 8b + концы размеров (T-20261207-16); имена файлов прежние
     assert z7.startswith('STEP 0 - IS THIS AN APARTMENT FLOOR PLAN?') and z7.endswith('at most 8 words, in Russian.')
-    for z in (z7, L6.PROMPT):                                        # «план ли это» — первым и в живом 8b
+    z8c = L6.zadanie('labels8c-try')
+    assert 'plan: "unsure"' not in z8c and '`"unsure"`, не `"no"`' in L6.PROMPT           # v3: то же правило словами владельца
+    for z in (z7, z8c):                                              # «план ли это» — первым и в 8b
         assert z.startswith('STEP 0') and z.index('STEP 0') < z.index('This is a real-estate floor plan sheet') < z.index('ANSWER FORMAT ADDITION')
     for frag in ('plan = "unsure", never "no"', 'a wrong "no" turns a real customer away', 'no text at all (walls only - no names, no numbers)'):
-        assert frag in L6.PROMPT, frag
+        assert frag in z8c, frag
     for k in ('floor_plan', 'photo_of_floor_plan', 'screenshot_with_floor_plan', 'render_3d', 'screenshot', 'room_photo', 'document', 'map', 'site_plan', 'building_floor', 'other'):
         assert k in L6.FORMAT_PLANA, k
 
