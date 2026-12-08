@@ -4,8 +4,11 @@ slug: style-tune-01-skandi-modern
 title: Докрутка определения стиля по отметкам владельца — сначала «Сканди» и «Современный»
 status: draft
 created: 2026-11-05
-updated: 2026-11-05
+updated: 2026-12-08
 completed:
+review_after: 2026-12-22
+pause_reason: стили отложены — фокус владельца на рост хороших планов /try (TG 5337, 05.12)
+resume_trigger: владелец возвращает стили/мебель в работу
 parent_plan: conv-01-style-gold-and-bench
 ---
 

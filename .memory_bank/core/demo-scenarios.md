@@ -3,7 +3,7 @@ tier: 1
 topic: demo-scenarios
 scope: Сценарии /demo — кнопки, проверки, дефекты
 tier2: "../domain/demo-scenario-map.md"
-updated: 2026-12-02
+updated: 2026-12-08
 importance: high
 source: manual
 status: working
