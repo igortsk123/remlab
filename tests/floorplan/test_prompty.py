@@ -58,7 +58,7 @@ def test_gemini_na_sajte_uhodit_aktivnyj(tmp_path):
 def test_opus_v_snimok_idet_aktivnyj():
     """Сборщик снимка кладёт в docs/PROMPT.md файл, названный AKTIVNYE.json того же коммита."""
     import make_snapshot_sha as B
-    assert (B.PROMPT_AKTIVNYJ, 'planwalk-src/repo/docs/PROMPT.md') in B.REPO_MAP
+    assert ('tools/floorplan/prompty/opus/%s.md' % PA.aktivnye()['opus']['versiya'], 'planwalk-src/repo/docs/PROMPT.md') in B.REPO_MAP
     import subprocess
     if subprocess.run(['git', '-C', str(REPO), 'cat-file', '-e', 'HEAD:' + B.AKTIVNYE_V_REPO], capture_output=True).returncode != 0:
         pytest.skip('в HEAD ещё нет каталога промптов')

@@ -356,7 +356,7 @@ def test_prompt_i_ranner_one_source(world, tmp_path):
     paths = [r[0] for r in B.load_list(str(REAL_LIST))]
     vneshnie = [d for _, d in PR.externals(str(tmp_path))]
     for rp, d in CHTENIE:
-        assert (B.PROMPT_AKTIVNYJ if rp == PROMPT_OPUS else rp, d) in B.REPO_MAP, d
+        assert (rp, d) in B.REPO_MAP, d
         assert d not in paths and d not in vneshnie, d
     old = world.ext / "run_sb100.agent.py"
     old.write_text("# старая внешняя копия раннера\n", encoding="utf-8")
