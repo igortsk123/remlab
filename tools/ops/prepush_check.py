@@ -247,7 +247,14 @@ def data_readers(f: str, files: list, src, unique_base: bool) -> list:
     """Модули репозитория (.py, .mjs), чей КОД читает файл данных `f` (те же признаки, что `mentions`). Этот скрипт — не читатель: имена файлов
     в нём — примеры самопроверки, а берут его многие тесты."""
     base = os.path.basename(f)
-    return [m for m in files if m.endswith(('.py', '.mjs')) and m != SELF and base in src(m) and mentions(m, code_only(m, src(m)), f, unique_base)]
+    code = [m for m in files if m.endswith(('.py', '.mjs')) and m != SELF]
+    out = [m for m in code if base in src(m) and mentions(m, code_only(m, src(m)), f, unique_base)]
+    # подпапка правил читается папкой, имя файла собирают на ходу (`PROFILES = os.path.join(HERE, 'rules', 'profiles')` — room_profile): читатель — кто называет папку
+    rules, sub = os.path.split(os.path.dirname(f))
+    if os.path.basename(rules) == 'rules' and sub:
+        folder = re.compile(r'rules/' + re.escape(sub) + r'(?![\w-])|[\'"]rules[\'"]\s*,\s*[\'"]' + re.escape(sub) + r'[\'"]')
+        out += [m for m in code if m not in out and sub in src(m) and folder.search(code_only(m, src(m)))]
+    return out
 
 
 def rule_files_changed(changed: list, root: str) -> list:

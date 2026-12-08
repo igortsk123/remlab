@@ -32,6 +32,7 @@ jobs:
   gate:
     steps:
       - run: python tools/scout/passports.py --selftest
+      - run: python tools/scout/passports2.py --selftest
       - run: python tools/scout/by_comment.py --selftest
       - run: python tools/scout/mentions_loader.py --selftest
       - run: node tools/ops/check.mjs --selftest
@@ -49,6 +50,9 @@ jobs:
     'tools/ops/lib.mjs': 'export const R = readFileSync(new URL("../scout/rules/roles.json", import.meta.url));\n',
     'tools/ops/check.mjs': 'import { R } from "./lib.mjs";\n',
     'tools/scout/rules/alone.json': '{}\n',
+    'tools/scout/rules/profiles/hall.json': '{}\n',
+    'tools/scout/folder_loader.py': 'import os\nP = os.path.join(os.path.dirname(__file__), "rules", "profiles")\n',   # имя файла собирают на ходу
+    'tools/scout/passports2.py': 'import folder_loader\n',
 }
 
 
@@ -75,6 +79,8 @@ check('python tools/scout/by_comment.py --selftest' not in cmds, '(−) файл
 check('python tools/scout/mentions_loader.py --selftest' not in cmds, '(−) читатель назван только в комментарии проверки — не выбрана', cmds)
 check(all(u['why'] == [DATA] for u in s), 'причина — сам файл данных (его содержимое видит память «зелёного»)', [u['why'] for u in s])
 check(pick(root, ['tools/scout/rules/alone.json']) == [], '(−) файл, который никто не читает, ничего не тянет')
+got = [u['cmd'] for u in pick(root, ['tools/scout/rules/profiles/hall.json'])]
+check(got == ['python tools/scout/passports2.py --selftest'], 'подпапка правил читается папкой (имя файла собирают на ходу) — проверка читателя выбрана', got)
 
 # настоящий ci.yml: пары «данные → самопроверка», которые прежняя карта пропускала
 units = PC.ci_units(os.path.join(ROOT, '.github', 'workflows', 'ci.yml'), ROOT)
@@ -84,6 +90,7 @@ PAIRS = {
     'tools/scout/salad/asset-strategies.json': (PASSPORTS,),
     'tools/scout/rules/mesh-type-passports.json': (PASSPORTS, 'python tools/scout/cutout_guards.py --selftest', 'python tools/scout/passport_shadow.py --selftest',
                                                    'python tools/scout/tests/test_mesh_type_passports.py'),
+    'tools/scout/rules/profiles/hall.json': ('python tools/scout/room_profile.py --selftest',),
 }
 for data, want in PAIRS.items():
     got = [u['cmd'] for u in PC.select(units, [data], ROOT)]
