@@ -52,6 +52,20 @@ describe("мост витрина → конфигуратор", () => {
     expect(r.catalogue.options.find((o) => o.id === "opt:decor:ваза#0")!.price).toBe(2490);
   });
 
+  // T-20261208-41: тур этажей с мебелью по ответу нейросети — у предмета без модели брусок того же размера и на том же месте
+  it("метка opus_box: предмет без модели — брусок на своём месте; ковёр без модели — плоский, не брусок", () => {
+    const box = { role: "ванна", x: 40, y: 100, rot: 90, w: 170, d: 70, h: 60, strategy: "opus_box", sku: { name: "Ванна" } };
+    const rug = { role: "ковёр", x: 200, y: 200, rot: 0, w: 200, d: 150, h: 1, strategy: "opus_box", sku: { name: "Ковёр" } };
+    const r = fromDemoVariant({ ...data, variants: [{ ...data.variants[0]!, id: "opus-r1", items: [box, rug], decor: [] }] }, "opus-r1", CTX)!;
+    const furniture = r.apartment.slots.filter((s) => s.kind === "furniture");
+    expect(furniture.map((s) => s.id)).toEqual(["ванна#0", "ковёр#0"]);
+    const flat = r.catalogue.options.find((o) => o.id === "opt:ковёр#0")!;
+    expect(flat.asset.kind === "kit" && flat.asset.kit).toBe("rug");
+    expect(furniture[0]!.placement).toMatchObject({ x: 40, y: 100, rot: 90, wCm: 170, dCm: 70, hCm: 60 });
+    const opt = r.catalogue.options.find((o) => o.id === "opt:ванна#0")!;
+    expect(opt.asset.kind === "kit" && opt.asset.kit).toBe("box");
+  });
+
   it("сохраняет координаты и поворот как есть — конвенции совпадают", () => {
     const r = fromDemoVariant(data, "set16", CTX)!;
     const sofa = r.apartment.slots[0]!;

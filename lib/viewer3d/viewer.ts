@@ -23,6 +23,7 @@ import { buildKitchen } from "@/lib/viewer3d/kits/kitchen";
 import { buildBathroom } from "@/lib/viewer3d/kits/bathroom";
 import { buildBed, buildRug, buildWardrobe } from "@/lib/viewer3d/kits/bedroom";
 import { buildTv } from "@/lib/viewer3d/kits/tv";
+import { buildBox } from "@/lib/viewer3d/kits/box";
 import { blockedByName, fitPlant, measureThroat, mountOf, pickPlant, placePlant, plantKindOf, PLANTS_IN_PHOTO, plantSize, plantUrl, type PlantDef, type PlantKind, type PlantLogEntry, type PlantMount, type Throat } from "@/lib/viewer3d/kits/plants";
 import { buildWallPlane } from "@/lib/viewer3d/kits/wall-plane";
 import type { KitCtx } from "@/lib/viewer3d/kits/common";
@@ -878,6 +879,8 @@ export class FlatViewer {
         depthCm: p.dCm,
         vanityMaterialId: spec.vanityMaterialId,
       });
+    } else if (spec.kind === "box") {
+      group = buildBox({ widthCm: p.wCm, depthCm: p.dCm, heightCm: p.hCm });
     } else if (spec.kind === "tv") {
       group = buildTv(this.kitCtx, { widthCm: p.wCm, heightCm: p.hCm, depthCm: p.dCm, hung: spec.hung });
     } else if (spec.kind === "wall-plane") {
@@ -2569,6 +2572,7 @@ function signatureOf(spec: ObjectSpec): string {
   }
   if (spec.kind === "bathroom") return `bath|${spec.level}|${spec.features.join(",")}|${spec.vanityMaterialId}|${geom}|${at}`;
   if (spec.kind === "tv") return `tv|${spec.hung}|${geom}`;
+  if (spec.kind === "box") return `box|${geom}`;
   if (spec.kind === "wall-plane") return `plane|${spec.mirror}|${spec.materialId}|${geom}`;
   // штора собрана в координатах своего окна — сдвиг места тоже пересборка
   if (spec.kind === "textile") return `textile|${spec.shape}|${spec.opening ?? "-"}|${spec.sheer}|${spec.label ? "label" : "-"}|${spec.materialId}|${geom}|${at}`;

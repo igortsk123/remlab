@@ -85,7 +85,8 @@ export type Material = z.infer<typeof material>;
 export const kitAsset = z.object({
   kind: z.literal("kit"),
   // `textile` (T-20261112-74) — условная штора или плед цветом товара (`lib/configurator/textile.ts`); признак формы — в `features`
-  kit: z.enum(["kitchen", "bathroom", "bed", "wardrobe", "rug", "wall-plane", "textile"]),
+  // `box` (T-20261208-41) — мебель без модели по ответу нейросети: брусок по месту (`lib/viewer3d/kits/box.ts`)
+  kit: z.enum(["kitchen", "bathroom", "bed", "wardrobe", "rug", "wall-plane", "textile", "box"]),
   /** Уровень исполнения — им кит решает, что показать (например, встроенную технику). */
   level: z.enum(["base", "practical", "comfort", "premium"]).default("base"),
   materials: z.record(z.string(), z.string()).default({}), // слот кита → id материала
