@@ -96,7 +96,9 @@ def test_garderob_pri_zhiloj_ustupaet():
 
 
 def test_v_pravilah_plana_i_vyklyuchatel(monkeypatch):
-    assert PP.sanuzel_vklyucheno()                             # imena.json: включено
+    assert not PP.sanuzel_vklyucheno()                         # imena.json: на /try ВЫКЛ (владелец TG 4528, 4562–4570)
+    assert imena(PP.primenit(plan(VANNA, TUALET))[0])['c'] == 'Помещение 2'
+    monkeypatch.setattr(PP, 'sanuzel_vklyucheno', lambda: True)
     p2, _h, _src, notes = PP.primenit(plan(VANNA, TUALET))
     assert imena(p2)['c'] == 'Санузел'
     assert any(n.startswith('санузел:') for n in notes)

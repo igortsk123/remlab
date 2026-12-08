@@ -140,6 +140,16 @@ def bez_lestnic(plan, tekst, podpisi=None) -> tuple[dict, str | None]:
                 f'в словах человека и объявлении нет «двухуровневая» — лестница подъезда (владелец TG 2288)')
 
 
+def lestnica_vklyucheno() -> bool:
+    """Выключатель `lestnica_podezda.json → enabled` (рядом); нет файла или ключа — ВКЛ, как до выключателя.
+    ВЫКЛ 08.12 — владелец TG 4562–4570: на /try только ответ нейросети, лестницу подъезда наш код не убирает."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lestnica_podezda.json'), encoding='utf-8') as f:
+            return bool(json.load(f).get('enabled', True))
+    except (OSError, ValueError):
+        return True
+
+
 def s_vysotoj(plan, h_m) -> dict:
     """Копия плана: `level.height` каждого уровня = h_m (в единицах плана); h_m нет — высота вне пределов убирается, в пределах остаётся."""
     k = UNIT_M.get(plan.get('units') or 'm') or 1.0
@@ -177,6 +187,15 @@ def sanuzel_vklyucheno() -> bool:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'imena.json'), encoding='utf-8') as f:
             return bool((json.load(f).get('sanuzel_malenkoe') or {}).get('enabled', False))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def dva_tualeta_vklyucheno() -> bool:
+    """Выключатель `rules/imena.json → dva_tualeta.enabled`; нет файла или ключа — выкл."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'imena.json'), encoding='utf-8') as f:
+            return bool((json.load(f).get('dva_tualeta') or {}).get('enabled', False))
     except (OSError, ValueError, AttributeError):
         return False
 
@@ -329,7 +348,7 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
     stroki — строки таблицы читателя по комнатам плана (`pometit_ulicu`, `neutral_names.po_pravilam_bez_podpisi`; совет 123): None — как до правила;
     imena_opus — {id: имя из списка v3, как написал Opus} (`neutral_names.imena_opus` ответа агента, T-20261208-04): правила имён их не меняют (пометки use ставятся как были)."""
     notes = []
-    p, n = bez_lestnic(plan, tekst, podpisi)
+    p, n = bez_lestnic(plan, tekst, podpisi) if lestnica_vklyucheno() else (plan, None)
     if n:
         notes.append(n)
     ne_ulica = set()                                                      # улица только по виду читателя и без стены (ч.3): не «Балкон», окон и двери балкона не даём
@@ -352,7 +371,7 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
                 notes.append(f'имена без подписи на листе: не загрузился neutral_names ({e}) — как было')
         if ulichnye is None:
             ulichnye = {k for k, v in stroki.items() if isinstance(v, dict) and v.get('ulica')}
-    if podpisi is not None:                                                # два «туалета» без слов на листе: больший — «Ванная», меньший — «Туалет» (ч.4 T-20261202-10)
+    if podpisi is not None and dva_tualeta_vklyucheno():                   # два «туалета» без слов на листе: больший — «Ванная», меньший — «Туалет» (ч.4 T-20261202-10)
         try:
             p, got = _neutral_names().dva_tualeta(p, podpisi)
             for i, old, nm, why in got:

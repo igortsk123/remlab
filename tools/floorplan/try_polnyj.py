@@ -117,7 +117,8 @@ def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = N
     os.chmod(wrap, 0o755)
     for k in ('INK_PALE', 'INK_THICK', 'INK_LAYERS', 'KEEP_FRAME', 'SB_RULES', 'AREA_FLAG_DIR', 'REMLAB_FLOORPLAN', 'CORRECT_V2', 'SOFT_INK'):
         os.environ.pop(k, None)
-    os.environ.update(VORONKA_DIR=snap, SB_PLANS_DIR=plans, CLEAN_E004='1', CLEAN_NAMES='1', VETKA_MAX_TOK='32000', WORDS_FLAGS_CACHE=cache,
+    os.environ.update(chistka_env(snap))                       # чистка ответа — выключатели chistka_otveta.json снимка (как у раннера)
+    os.environ.update(VORONKA_DIR=snap, SB_PLANS_DIR=plans, VETKA_MAX_TOK='32000', WORDS_FLAGS_CACHE=cache,
                       LABELS_SRC='labels5', OVERLAY_PY=wrap)
     sys.path[:0] = [snap]
     import clean_all as CA  # noqa: E402
@@ -226,6 +227,17 @@ def kolonka_po_mestu(snap: str, wd: str, plan_mesta: str, sheet2: str, fit_g2: s
     if kol.get('overlay_status') in (None, 'не проверено'):
         raise SystemExit('СТОП: наложение по найденному положению не проверено: %s' % kol.get('причина'))
     return kol
+
+
+def chistka_env(papka):
+    """Выключатели чистки ответа (`chistka_otveta.json` в папке снимка) → окружение для clean_all. Нет файла, ключа или он кривой — ВЫКЛ (TG 4562)."""
+    try:
+        with open(papka + '/chistka_otveta.json', encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    vkl = lambda k: isinstance(d, dict) and isinstance(d.get(k), dict) and d[k].get('enabled') is True   # noqa: E731
+    return {'CLEAN_E004': '1' if vkl('clean_e004') else '0', 'CLEAN_NAMES': '1' if vkl('clean_names') else '0'}
 
 
 def main(argv=None) -> int:

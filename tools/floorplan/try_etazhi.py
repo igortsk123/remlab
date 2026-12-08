@@ -2770,11 +2770,16 @@ def proemy_po_listu(ctx, col: dict, ruki: dict | None, l5: dict | None, pr: dict
 
 
 def proemy_v_result(res: dict, col: dict, rep: dict | None) -> int:
-    """`swing` проёмов плана (`opus/plan-clean.json` после всех шагов) → `openings[].swing` итога (`proemy_lista.v_result`). Шаг не работал (`rep` None) или сторон нет — 0, итог как был."""
-    if not rep or not rep.get('otkryvanie'):
-        return 0
+    """`swing` проёмов плана (`opus/plan-clean.json` после всех шагов) → `openings[].swing` итога (`proemy_lista.v_result`). Шаг не работал (`rep` None) или сторон нет — 0, итог как был.
+    Режим «pusto» (`rezhim_otkryvaniya`, с 08.12 по умолчанию): план не дописывается, в итог идут только `opens_to`/`hinge` из ответа нейросети; лист и привязка не нужны."""
     try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
         import proemy_lista as PL
+        if PL.PRAVILA.get('otkryvanie') and PL.PRAVILA.get('rezhim_otkryvaniya') != 'po_pravilu':
+            return PL.v_result(res, PL.plan_s_otvetom(json.loads(Path(col['plan']).read_text(encoding='utf-8'))))
+        if not rep or not rep.get('otkryvanie'):
+            return 0
         return PL.v_result(res, json.loads(Path(col['plan']).read_text(encoding='utf-8')))
     except Exception as e:  # noqa: BLE001 — итог не роняем
         log('проёмы по листу: сторона открывания не перенесена в итог (%s: %s)' % (type(e).__name__, e))

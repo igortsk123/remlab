@@ -4,6 +4,7 @@
     расширению мешает конец стены или перегородка — не трогаем;
   выкл (okna_odinakovye.json enabled) — план тот же объект (контроль: тест способен упасть)."""
 import copy
+import json
 import sys
 from pathlib import Path
 
@@ -33,8 +34,16 @@ def okna(p):
     return {o['id']: (o['offset'], o['width'], o.get('src')) for o in p['levels'][0]['openings'] if o['type'] == 'window'}
 
 
+@pytest.fixture(autouse=True)
+def _pravilo_vklyucheno(monkeypatch):
+    """На /try правило выключено (владелец TG 4562–4568: только ответ нейросети) — тесты поведения включают его сами."""
+    monkeypatch.setitem(OD.PRAVILA, 'enabled', True)
+
+
 def test_vyklyuchatel():
-    assert OD.PRAVILA['enabled'] is True and 'TG 4452' in OD.PRAVILA['_why']
+    zhivoj = json.loads((Path(OD.__file__).resolve().parent / 'okna_odinakovye.json').read_text(encoding='utf-8'))
+    assert zhivoj['enabled'] is False and 'TG 4562' in zhivoj['_enabled_why']
+    assert 'TG 4452' in OD.PRAVILA['_why']
     p = plan()
     assert OD.primenit(p, pr=dict(OD.PRAVILA, enabled=False)) is p
 

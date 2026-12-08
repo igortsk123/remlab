@@ -37,12 +37,25 @@ def vykl(tmp_path, monkeypatch, **kw):
     f = tmp_path / 'imena.json'
     f.write_text(json.dumps(d), encoding='utf-8')
     monkeypatch.setattr(KT, 'IMENA_PATH', f)
+    monkeypatch.setattr(PP, 'dva_tualeta_vklyucheno', lambda: True)             # «два туалета» тоже выключено (TG 4562)
 
 
-def test_pravila_vkl_i_u_kazhdogo_poroga_why():
+@pytest.fixture(autouse=True)
+def _imena_vklyucheny(tmp_path_factory, monkeypatch):
+    """На /try имена кодом выключены (владелец TG 4528, 4562–4570) — тесты поведения включают их сами в копии imena.json."""
     d = json.loads(KT.IMENA_PATH.read_text(encoding='utf-8'))
+    for k in ('ulica_po_privedennoj', 'bez_podpisi_po_pravilam', 'ulica_bez_ploshchadi'):
+        d[k] = dict(d[k], enabled=True)
+    f = tmp_path_factory.mktemp('imena') / 'imena.json'
+    f.write_text(json.dumps(d), encoding='utf-8')
+    monkeypatch.setattr(KT, 'IMENA_PATH', f)
+    monkeypatch.setattr(PP, 'dva_tualeta_vklyucheno', lambda: True)             # «два туалета» тоже выключено (TG 4562)
+
+
+def test_pravila_vykl_i_u_kazhdogo_poroga_why():
+    d = json.loads((ROOT / 'tools' / 'floorplan' / 'etazhi' / 'rules' / 'imena.json').read_text(encoding='utf-8'))      # живой файл, не копия фикстуры
     for k in ('ulica_po_privedennoj', 'bez_podpisi_po_pravilam'):
-        assert d[k]['enabled'] is True and d['_why_' + k]
+        assert d[k]['enabled'] is False and d['_why_' + k] and 'TG 4562' in d['_why_vykl_0812']
     u = d['ulica_po_privedennoj']
     assert u['polosa'] == [0.25, 0.55] and u['_polosa_why'] and u['_lodzhiya_ot_why']
     assert KT.ulica_po_privedennoj() and KT.bez_podpisi_po_pravilam() is True
@@ -328,8 +341,10 @@ def test_ulica_po_vidu_polosa_bez_steny_ne_balkon_bez_use_okon_i_dveri():
     assert any('улица по виду без стены' in n for n in notes) and len(p['levels'][0]['rooms']) == 5                # комнату не сливали, строка 4.4 на месте
 
 
-def test_ulica_po_vidu_stena_80_procentov_i_bolshe_balkon_use_okna_i_dver_na_obshchej():
+def test_ulica_po_vidu_stena_80_procentov_i_bolshe_balkon_use_okna_i_dver_na_obshchej(monkeypatch):
     pytest.importorskip('shapely')
+    import dver_balkona
+    monkeypatch.setitem(dver_balkona.PRAVILA, 'enabled', True)                       # дверь балкона кодом на /try ВЫКЛ (TG 4562)
     p, *_, notes = PP.primenit(plan_5c2f(stena_polnaya=True), '', None, None, podpisi='', ulichnye={'r1'}, stroki=copy.deepcopy(STROKA_ULICA_PO_VIDU))
     r1 = next(r for r in p['levels'][0]['rooms'] if r['id'] == 'r1')
     assert r1['use'] == 'balcony' and r1['name'] == 'Балкон'

@@ -4,8 +4,11 @@
   − комната с именем «Комната» (случай salavat-14712544) → ничего; широкое помещение «Балкон» внутри квартиры → ничего; открытое ограждение → без окон;
   выкл (steklo_balkona.json enabled) — план тот же объект (контроль: тест способен упасть)."""
 import copy
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
@@ -41,8 +44,16 @@ def novye(p):
 FRONT = {'id': 'win_f', 'wall': 'w_bot', 'type': 'window', 'offset': 0.2, 'width': 2.6}
 
 
+@pytest.fixture(autouse=True)
+def _pravilo_vklyucheno(monkeypatch):
+    """На /try правило выключено (владелец TG 4562–4568: только ответ нейросети) — тесты поведения включают его сами."""
+    monkeypatch.setitem(SB.PRAVILA, 'enabled', True)
+
+
 def test_vyklyuchatel():
-    assert SB.PRAVILA['enabled'] is True and 'TG 4452' in SB.PRAVILA['_why']
+    zhivoj = json.loads((Path(SB.__file__).resolve().parent / 'steklo_balkona.json').read_text(encoding='utf-8'))
+    assert zhivoj['enabled'] is False and 'TG 4562' in zhivoj['_enabled_why']
+    assert 'TG 4452' in SB.PRAVILA['_why']
     p = plan()
     assert SB.primenit(p, pr=dict(SB.PRAVILA, enabled=False)) is p
 

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plan_pravila as PP  # noqa: E402
 import plan_ruki as PR  # noqa: E402
 import test_try_etazhi as T  # noqa: E402  — заглушка снимка, подмена агента, аргументы задания
 import try_etazhi as te  # noqa: E402
@@ -419,6 +420,7 @@ def _dvazhdy(tmp_path, sheet, monkeypatch, plan_in, komnaty):
 def test_job_build_dvazhdy_pobajtno(tmp_path, sheet, monkeypatch, kak):
     """Правка человека не удваивается: result.json, ruki.json, fit-ruki.json (и план для 3D) после второго прохода побайтно те же;
     do-ruki == план после правил (без лестницы), do-pravil == ответ агента."""
+    monkeypatch.setattr(PP, 'lestnica_vklyucheno', lambda: True)          # правилу нужно что-то изменить; на /try лестница ВЫКЛ (TG 4562)
     p = s_lestnicej(dva())
     if kak == 'storona':
         k = kom([row(0, 'A', 20.0, dlina=C(round(vnutr(dva(), 0)['w'] + 0.4, 3))), row(1, 'B', 12.0)])

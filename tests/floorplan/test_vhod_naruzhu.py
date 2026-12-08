@@ -2,8 +2,11 @@
   + вход без поля открывания → opens_to наружу (сторона без пола квартиры), src chistka_Ch6; стена задом наперёд — сторона зеркальна; вход без d_entrance — по комнате;
   − поле opens_to есть и смотрит внутрь → как дал Opus, строка в журнал; два кандидата на вход — не трогаем;
   выкл (vhod_naruzhu.json enabled) — план тот же объект (контроль: тест способен упасть)."""
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
@@ -25,8 +28,16 @@ def dver(p, i='d_entrance'):
     return next(o for o in p['levels'][0]['openings'] if o['id'] == i)
 
 
-def test_vyklyuchatel_vkl_s_why():
-    assert V.PRAVILA['enabled'] is True and 'TG 4404' in V.PRAVILA['_enabled_why']
+@pytest.fixture(autouse=True)
+def _pravilo_vklyucheno(monkeypatch):
+    """На /try правило выключено (владелец TG 4562–4568: только ответ нейросети) — тесты поведения включают его сами."""
+    monkeypatch.setitem(V.PRAVILA, 'enabled', True)
+
+
+def test_vyklyuchatel_vykl_s_why():
+    zhivoj = json.loads((Path(V.__file__).resolve().parent / 'vhod_naruzhu.json').read_text(encoding='utf-8'))
+    assert zhivoj['enabled'] is False and 'TG 4562' in zhivoj['_enabled_why']
+    assert 'TG 4404' in V.PRAVILA['_enabled_why']
 
 
 def test_bez_polya_naruzhu():

@@ -73,7 +73,8 @@ def test_primenit_vysota_istochniki_i_predely():
 
 # ── лестницы ────────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_odnourovnevyj_s_lestnicej_bez():
+def test_odnourovnevyj_s_lestnicej_bez(monkeypatch):
+    monkeypatch.setattr(PP, 'lestnica_vklyucheno', lambda: True)                      # на /try ВЫКЛ (TG 4562) — тест включает сам
     src_plan = plan(lv('L0', stairs=2), lv('L1', rooms=0, stairs=1, elevation=3.0))
     p, h, src, notes = PP.primenit(src_plan, 'Продаётся 2-комн. квартира, 5 этаж из 9')
     assert [x['id'] for x in p['levels']] == ['L0'] and p['levels'][0]['stairs'] == []
@@ -149,6 +150,7 @@ def test_job_obyavlenie_glavnee_lista(tmp_path, sheet, monkeypatch):
 
 
 def test_job_lestnica_podezda_ubrana(tmp_path, sheet, monkeypatch):
+    monkeypatch.setattr(PP, 'lestnica_vklyucheno', lambda: True)                      # на /try ВЫКЛ (TG 4562) — тест включает сам
     p = with_level(stairs=[{'id': 's1', 'from': [0, 0], 'to': [0, 3], 'width': 1, 'steps': 14}])
     p['levels'].append({'id': 'L2', 'rooms': [], 'walls': [], 'stairs': [{'id': 's2', 'from': [0, 0], 'to': [0, 3], 'width': 1, 'steps': 14}]})
     res, pc, path = _run(tmp_path, sheet, monkeypatch, p)

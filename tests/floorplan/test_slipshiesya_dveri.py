@@ -2,8 +2,11 @@
   + две двери 0,8 с налезанием 0,3 → одна 0,8 по центру объединения, src chistka_Ch2; объединение > 1,2 м → двустворчатая; стена, разбитая в узле, — тоже пара;
   − две двери с простенком 0,2 → обе на месте; окно рядом с дверью — не пара; перегородка между дверями — не трогаем;
   выкл (slipshiesya_dveri.json enabled) — план тот же объект (контроль: тест способен упасть)."""
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
@@ -32,6 +35,12 @@ def kv(*openings, seredina=None, dop=(), niz='Коридор'):
 
 def proyomy(p):
     return [(o['id'], o['wall'], o['type'], round(o['offset'], 3), round(o['width'], 3)) for o in p['levels'][0]['openings']]
+
+
+@pytest.fixture(autouse=True)
+def _pravilo_vklyucheno(monkeypatch):
+    """На /try правило выключено (владелец TG 4562–4568: только ответ нейросети) — тесты поведения включают его сами."""
+    monkeypatch.setitem(S.PRAVILA, 'enabled', True)
 
 
 def test_nalezayut_odna_standartnaya_dver():
@@ -72,7 +81,9 @@ def test_prostenok_okno_i_peregorodka_ne_trogaem():
 
 
 def test_vkl_s_why_v_konvejere_i_vykl(monkeypatch):
-    assert S.PRAVILA['enabled'] is True and 'TG 4404' in S.PRAVILA['_enabled_why']
+    zhivoj = json.loads((Path(S.__file__).resolve().parent / 'slipshiesya_dveri.json').read_text(encoding='utf-8'))
+    assert zhivoj['enabled'] is False and 'TG 4562' in zhivoj['_enabled_why']
+    assert 'TG 4404' in S.PRAVILA['_enabled_why']
     p = kv(dv('d1', 1.0, 0.6), dv('d2', 1.4, 0.6))
     q, _h, _s, notes = PP.primenit(p, podpisi='')
     assert len(proyomy(q)) == 1 and any(n.startswith('Ч2') for n in notes)

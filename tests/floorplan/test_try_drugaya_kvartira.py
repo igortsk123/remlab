@@ -377,8 +377,14 @@ def _komnaty(sid, tmp_path):
     return src, json.loads((wd / 'komnaty.json').read_text(encoding='utf-8'))
 
 
-def test_imena_novye_pravila_na_zolotom_otvete(tmp_path):
+def test_imena_novye_pravila_na_zolotom_otvete(tmp_path, monkeypatch):
     """Правила имён (совет 123) на настоящем ответе 8b kazan-10643283: две лоджии «A/B» с B≈0,5·A и санузлы без подписи получают имя; остальное — как в золоте."""
+    import komnaty_tablica as KT
+    d = json.loads(KT.IMENA_PATH.read_text(encoding='utf-8'))                           # на /try ВЫКЛ (TG 4528/4562) — тест включает сам
+    for k in ('ulica_po_privedennoj', 'bez_podpisi_po_pravilam'):
+        d[k] = dict(d[k], enabled=True)
+    (tmp_path / 'imena.json').write_text(json.dumps(d), encoding='utf-8')
+    monkeypatch.setattr(KT, 'IMENA_PATH', tmp_path / 'imena.json')
     _src, got = _komnaty('kazan-10643283', tmp_path)
     gold = json.loads((DATA / 'zoloto-komnaty-kazan-10643283.json').read_text(encoding='utf-8'))
     ime = {r['nomer']: r['nazvanie'] for r in got['stroki']}
