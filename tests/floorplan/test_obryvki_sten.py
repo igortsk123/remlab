@@ -1,9 +1,11 @@
 """Ч1: столбики и обрывки стен (T-20261207-31; владелец TG 4404; план etazhi-nejroset-chistki-01 Ф2, совет 283 § 2 Ч1). Без сети, моделей и данных DEV.
   + стена 0,6 м посреди комнаты → удалена (копия с src chistka_Ch1); квадрат 0,4 × 0,4 посреди комнаты → удалён;
   − стенка 1 м от стены прихожей (один конец свободен) → осталась; квадрат 0,4 × 0,4 у стены (короб) → остался; стена с проёмом — осталась;
-  выкл (obryvki_sten.json enabled) — план тот же объект (контроль: тест способен упасть)."""
+  в файле правило ВЫКЛ (директор 07.12): план тот же объект; логику проверяем, включая флаг фикстурой `vkl`."""
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
@@ -11,6 +13,11 @@ sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
 import obryvki_sten as O  # noqa: E402
 import plan_edits as PE  # noqa: E402
 import plan_pravila as PP  # noqa: E402
+
+
+@pytest.fixture
+def vkl(monkeypatch):
+    monkeypatch.setitem(O.PRAVILA, 'enabled', True)
 
 
 def stena(i, a, b, t=0.1, kind='interior'):
@@ -33,7 +40,7 @@ def ids(p):
     return [w['id'] for w in p['levels'][0]['walls']]
 
 
-def test_obryvok_posredi_komnaty_udalen():
+def test_obryvok_posredi_komnaty_udalen(vkl):
     p, notes = kv(stena('s', (3, 2), (3.6, 2))), []
     q = O.primenit(p, notes)
     assert ids(q) == ['w1', 'w2', 'w3', 'w4'] and ids(p)[-1] == 's'                      # вход не изменён
@@ -43,7 +50,7 @@ def test_obryvok_posredi_komnaty_udalen():
     assert ids(O.primenit(kv(*korob(3, 2)))) == ['w1', 'w2', 'w3', 'w4']                  # малый замкнутый контур 0,16 м²
 
 
-def test_stenka_ot_steny_ostalas():
+def test_stenka_ot_steny_ostalas(vkl):
     p = kv(stena('s', (3, 0), (3, 1)))                                                  # один конец на стене прихожей, второй свободен
     assert O.primenit(p) is p
     bok = kv(stena('s', (3, 0.18), (3, 1)))                                               # до бока стены 0,18 − 0,15 = 3 см ≤ 5 см
@@ -54,7 +61,7 @@ def test_stenka_ot_steny_ostalas():
     assert O.primenit(bolshoj) is bolshoj
 
 
-def test_korob_u_steny_i_stena_s_proyomom_ostalis():
+def test_korob_u_steny_i_stena_s_proyomom_ostalis(vkl):
     p = kv(*korob(0, 1))                                                                # короб прижат к левой стене
     assert O.primenit(p) is p
     s = kv(stena('s', (2, 2), (4, 2)), openings=[{'id': 'd1', 'wall': 's', 'type': 'door', 'offset': 0.5, 'width': 0.8}])
@@ -62,10 +69,11 @@ def test_korob_u_steny_i_stena_s_proyomom_ostalis():
     assert O.primenit(s, notes) is s and 'проём — не трогаю' in notes[0]
 
 
-def test_vkl_s_why_v_konvejere_i_vykl(monkeypatch):
-    assert O.PRAVILA['enabled'] is True and 'TG 4404' in O.PRAVILA['_enabled_why']
-    q, _h, _s, notes = PP.primenit(kv(stena('s', (3, 2), (3.6, 2))), podpisi='')
-    assert 's' not in ids(q) and any(n.startswith('Ч1') for n in notes)
+def test_vykl_s_why_i_vklyuchaetsya_v_konvejere(monkeypatch):
+    assert O.PRAVILA['enabled'] is False and 'kazan-10263001' in O.PRAVILA['_enabled_why']
     p = kv(stena('s', (3, 2), (3.6, 2)))
-    monkeypatch.setitem(O.PRAVILA, 'enabled', False)
-    assert O.primenit(p) is p and 's' in ids(PP.primenit(p, podpisi='')[0])
+    q, _h, _s, notes = PP.primenit(p, podpisi='')
+    assert O.primenit(p) is p and 's' in ids(q) and not any(n.startswith('Ч1') for n in notes)
+    monkeypatch.setitem(O.PRAVILA, 'enabled', True)                                      # контроль: тест способен упасть
+    q, _h, _s, notes = PP.primenit(p, podpisi='')
+    assert 's' not in ids(q) and any(n.startswith('Ч1') for n in notes)

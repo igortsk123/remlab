@@ -20,7 +20,7 @@
 5. Дверь балкона/лоджии, которой нет на плане, — код ставит на общей стене: справа от окна, нет места — слева (владелец TG 2730/2732, `dver_balkona.py`;
    пороги и выключатель — `dver_balkona.json`, по умолчанию ВКЛ; дверь помечена `src: dver_balkona_kodom`).
 7. Чистки ответа нейросети (владелец TG 4404), до правил 3–5: Ч1 — обрывки и столбики стен (`obryvki_sten.py`, `obryvki_sten.json`),
-   Ч2 — слипшиеся двери (`slipshiesya_dveri.py`, `slipshiesya_dveri.json`); обе ВКЛ, пометки `src: chistka_Ch1/Ch2`, строка журнала на срабатывание.
+   Ч2 — слипшиеся двери (`slipshiesya_dveri.py`, `slipshiesya_dveri.json`); Ч1 ВЫКЛ (директор 07.12), Ч2 ВКЛ; пометки `src: chistka_Ch1/Ch2`, строка журнала на срабатывание.
 Модуль чистый: без внешних зависимостей; вход не меняет (возвращает копию). Зовёт `try_etazhi.plan_po_pravilam` (фаза build, до переходника).
 Тест — tests/floorplan/test_plan_pravila.py (CI, job planner)."""
 import copy
