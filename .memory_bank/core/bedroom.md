@@ -8,8 +8,8 @@ importance: med
 source: manual
 status: working
 source_of_truth: canonical
-review_after: 2026-12-05
-last_verified: 2026-11-24
+review_after: 2027-01-09
+last_verified: 2026-12-09
 ---
 
 # Спальня — Tier 1 сводка
@@ -27,7 +27,7 @@ last_verified: 2026-11-24
   иначе соседний стиль (`tools/scout/dependent_decor.py`); лампа с моделью раньше лампы без модели (ADR-0431, `tools/scout/compose_bedroom.py:decor_pick`); плед — ярлык с фото и ценой (`data/flat3d/textile.json:label`), шторы — `tools/scout/textile_abstract.py`; сторож `tools/scout/priced_vs_3d.py`.
 
 ## Расстановка
-- Угловая кровать — в угол; ковёр по выступу 45–70 см (`tools/scout/compose_bedroom.py:rug_norm`).
+- Угловая кровать — в угол; ковёр по выступу 45–60 см (до 70 при `overhang_tolerated`) (`tools/scout/compose_bedroom.py:rug_norm`).
 - **Группы (ADR-0392, [[room-templates]]):** паспорт `services/planner-solver/rules/room-templates/bedroom.json`; движок —
   `services/planner-solver/planner/bedroom_checks.py:engine` (`groups`, откат `BEDROOM_ENGINE=items`); P1–P10 (ADR-0384): пара в тесной —
   140, в малой квадратной — без шкафа, без кровати — «кабинет»; гостевой — тумба через compact (ADR-0404).

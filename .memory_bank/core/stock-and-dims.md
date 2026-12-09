@@ -8,8 +8,8 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-01
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Наличие и размеры честно — Tier 1 (план `stock-and-dims-honesty`, 03.09)

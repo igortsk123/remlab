@@ -8,8 +8,8 @@ importance: high
 source: _intake/brief
 status: working
 source_of_truth: supporting
-last_verified: 2026-10-11
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Product Brief — remlab (remont-lab.online): бесплатная платформа «планировка → 3D с мебелью» (ADR-0496)

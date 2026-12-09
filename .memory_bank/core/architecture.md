@@ -8,8 +8,8 @@ importance: high
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-12-02
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Architecture — Tier 1 (по коду)
@@ -18,7 +18,7 @@ review_after: 2026-12-05
 TS strict, pnpm, Next.js 15 App Router. Drizzle — только schema+query (`db/schema.ts`); миграции — raw SQL
 `db/init/*.sql` + `tools/apply-db-init.sh` (drizzle-kit нет). Zod: `contracts/`. Провайдеры `lib/providers`
 (`Result<T,E>`): gateway (по умолчанию)/gemini/fake/traced. Аналитика `lib/analytics.ts` (PostHog); Sentry нет. Vitest + Playwright.
-CI: `.github/workflows/` — `ci`, `deploy`, `memory-audit` + 15 `build-*` (образы Salad).
+CI: `.github/workflows/` — `ci`, `deploy`, `memory-audit` + 16 `build-*` (образы Salad).
 
 ## UI-слой (ADR-0041)
 Untitled UI React, `components/base|application`; бренд — `styles/brand.css`; `.claude/rules/ui-rules.md`.
@@ -33,7 +33,7 @@ Untitled UI React, `components/base|application`; бренд — `styles/brand.c
   owner-reviews, retention; legacy М5 — ideas, room-analysis, visual-generation, generation-job.
 - **Смета (v0.4):** `contracts/estimate.ts`, `lib/estimate/*`, `lib/pricing/works`; наружу только через `/go/`.
   **Калькулятор v2 (ADR-0018):** `contracts/calc.ts` + `lib/calc/*` + `components/calc/*` (localStorage).
-- `/db` (init 001–055), `/contracts`, `/lib` (+ `configurator`, `viewer3d`, `basket`, `collections`, `partners`,
+- `/db` (init 001–056), `/contracts`, `/lib` (+ `configurator`, `viewer3d`, `basket`, `collections`, `partners`,
   `embed`, `legal`, `telegram`, `trial`, `mesh-review`, `mesh-audit`, `cutout-check`), `/e2e`, `/docs`; `/tools` — в git, кроме данных
   scout (ADR-0055); каталог/меши — `tools/scout/` (Python, дев-БД).
 - AI legacy М5: `app/api/p/[id]/generate` → `runGenerate` (синхронно, 60 с).

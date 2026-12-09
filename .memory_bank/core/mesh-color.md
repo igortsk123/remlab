@@ -8,8 +8,8 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-01
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Цвет мешей — Tier 1 сводка
@@ -30,7 +30,7 @@ review_after: 2026-12-05
 **Рычаги.** Перепокраска формы (paint = 42% задания) — **`shape.glb` живёт ≤14 сут, кроме очереди перегона/перекраски
 (`tools/scout/rules/dev-disk.json`), у прочих — только перегон**. **К8:** отложен; `tools/scout/mesh_color_check.py` метит, `room_bindings.py`
 прячет вариант семьи на чужом меше; дальше (TG 1614) — правка только сильно расходящихся с фото.
-Плюс сдвиг экспозиции входа (`photo_color.shift_exposure`, `tools/scout/salad/exposure_plan.py`, `EV_MAX` ±0.45; покраска реагирует ~0.8 ст. на ступень).
+Плюс сдвиг экспозиции входа (`photo_color.shift_exposure`, `tools/scout/salad/exposure_plan.py`, `HARD` 0.45; покраска реагирует ~0.8 ст. на ступень).
 
 **Подкраска `sku.tint` (mcg-v3):** опорная часть `tools/scout/mesh_color_check.py:anchor_part` (урок 710). Перекраска — ADR-0445; у семейств
 с tint — только через гейт по всем вариантам `tools/scout/salad/recolor_variants_gate.py` (ADR-0446, урок 727), запись на живое —

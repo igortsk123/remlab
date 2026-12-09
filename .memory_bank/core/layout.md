@@ -4,12 +4,12 @@ topic: layout
 scope: Расстановка: правила, зоны, прод-ядро
 tier2: ../domain/occupancy-rules.md
 updated: 2026-12-04
-last_verified: 2026-12-04
+last_verified: 2026-12-09
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-review_after: 2026-12-05
+review_after: 2027-01-09
 ---
 
 # Расстановка — Tier 1

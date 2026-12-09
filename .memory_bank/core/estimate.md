@@ -8,8 +8,8 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-03
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Смета-лист — Tier 1 (ядро «Смета-first», ADR-0016)
@@ -36,7 +36,7 @@ review_after: 2026-12-05
 Мультикомната + параметры + формулы (golden) → смета; состояние клиентское (`lib/calc/*`,
 localStorage). UX: в комнате размеры → ссылка → лид (ADR-0037); проёмы у стены
 фактом ввода (плитка/краска ADR-0035, обои — в запас); плитка — размер в СМ, цена за м²/шт/упак;
-ламинат — за м² (ADR-0030); Роадмап `calc-materials-roadmap.md`.
+ламинат — за м² (ADR-0030).
 
 ## Чтение ссылок (ADR-0031/0032)
 Только сервер: direct → прокси `PARSE_PROXY_URLS`; `parse-product.ts`: regex+OG → JSON-LD →

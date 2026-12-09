@@ -6,10 +6,10 @@ tier2: "../lessons/README.md"
 updated: 2026-12-09
 importance: high
 source: manual
-review_after: 2026-12-05
+review_after: 2027-01-09
 status: working
 source_of_truth: supporting
-last_verified: 2026-11-18
+last_verified: 2026-12-09
 ---
 
 # Lessons — маршрутизатор

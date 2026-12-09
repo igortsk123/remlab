@@ -8,8 +8,8 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-05
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Демо-планировщик — Tier 1 сводка
@@ -34,6 +34,6 @@ review_after: 2026-12-05
 встраивание — `/embed/<партнёр>/<квартира>` (ADR-0283).
 - **Кадры (ADR-0280/0291/0304/0320/0329/0332):** прогрев `tools/ops/demo-warm.mjs`; одна расстановка и пара точек — `index.html:camPairAll`.
   Обложка `camPosterBad`; `cams_own` — на стиль (`tools/flat3d/demo-cams.mjs`); `camPairV2` — [[demo-planner-camera]].
-- **22–24.10 (ADR-0319…0326) и 12.11:** без формы только плед (index.html:6596); цвета образцами; карточка выбранного (12.11 — вариант Б,
+- **22–24.10 (ADR-0319…0326) и 12.11:** без формы только плед (`tools/scout/flat215-demo/index.html`); цвета образцами; карточка выбранного (12.11 — вариант Б,
   `index.html:vwCardInfo`); свайп у края фото = ракурс — [[demo-planner-window]].
 - **Сценарии, дефекты, живые проверки** — [[demo-scenarios]].
