@@ -224,9 +224,9 @@ def primenit(plan, gray, fit, notes=None, pr=None, tj=None):
     """План + лист + привязка → (план, отчёт). Выключены оба правила или нет чернил — тот же объект плана и пустой отчёт.
     `tj` — `tolshchina.to_px_fn(fit)` (подставляется в тестах); отчёт: {'arki': [...], 'otkryvanie': [...], 'stil': 'dugi'|None, 'dveri': N}."""
     pr = PRAVILA if pr is None else pr
-    rep = {'arki': [], 'otkryvanie': [], 'stil': None, 'dveri': 0, 'vidy': {}}
+    rep = {'arki': [], 'otkryvanie': [], 'stil': None, 'dveri': 0, 'vidy': {}, 'storozh': []}
     po_pravilu = bool(pr.get('otkryvanie')) and pr.get('rezhim_otkryvaniya') == 'po_pravilu'     # «pusto»: в план сторону не дописываем
-    if not (pr.get('arka_ne_dver') or po_pravilu):
+    if not (pr.get('arka_ne_dver') or po_pravilu or pr.get('bez_dugi_v_komnatu')):
         return plan, rep
     if tj is None:
         import tolshchina as TL
@@ -282,6 +282,10 @@ def primenit(plan, gray, fit, notes=None, pr=None, tj=None):
                                         'etalonov': len(ris), 'dverej': len(inner)})
         if po_pravilu:
             _otkryvanie(lv, gs, rooms, pr, rep)
+        if pr.get('bez_dugi_v_komnatu') and rep['stil'] == 'dugi':      # лист рисует дуги — значит, у двери без дуги её нет не случайно
+            for g in gs:
+                g['lst'] = storona_i_petlya(g['ev'], pr) if g.get('sheet_ok') else None
+            storozh_bez_dugi(gs, pr, rep)
     if notes is not None:
         if rep['stil']:
             notes.append(f"двери по значкам листа: лист рисует дуги ({rep['dveri']} дверей)")
@@ -289,7 +293,9 @@ def primenit(plan, gray, fit, notes=None, pr=None, tj=None):
             notes.append(f"проём {a['id']}: на листе нет значка двери (дуга {a['dugi']}, щель {a['shchel']} < порога {a['porog']}; рисунок у {a['etalonov']} из {a['dverej']} дверей) — проход, не дверь")
         for o in rep['otkryvanie']:
             notes.append(f"дверь {o['id']}: открывание {o['src']} — {o['kuda'] or 'сторона и петля по листу'}")
-    return (p2 if (rep['arki'] or rep['otkryvanie']) else plan), rep
+        for o in rep['storozh']:
+            notes.append(f"дверь {o['id']}: на листе дуг рисуют, у этой нет, нейросеть открыла её {o['bylo']} — открыта в комнату (страховка bez_dugi_v_komnatu)")
+    return (p2 if (rep['arki'] or rep['otkryvanie'] or rep['storozh']) else plan), rep
 
 
 def _sektor(h, u_dir, n_dir, r, m=18):
@@ -381,6 +387,36 @@ def _otkryvanie(lv, gs, rooms, pr, rep):
             o['swing'] = sw
             rep['otkryvanie'].append({'id': o.get('id'), 'wall': g['wall'].get('id'), 'src': sw['src'], 'kuda': kuda,
                                       'dugi': round(sila, 2)})
+
+
+def storozh_bez_dugi(gs, pr, rep):
+    """СТРАХОВКА (директор 09.12, дверь Воронежа 14865499 комната 8↔коридор; выключатель `bez_dugi_v_komnatu`): межкомнатная дверь, у которой на листе, рисующем дуги, дуги НЕТ
+    (`g['lst']` — сторона с листа — пуста), а нейросеть открыла её в коридор/прихожую (или стороны не дала), — открывается В КОМНАТУ (в жилую и в санузел: проходное помещение
+    никогда не «внутрь»). Дуга на листе ясная — не трогаем (ответ нейросети и дуга как были); наружная и входная — не трогаем; между двумя комнатами или двумя проходными — не трогаем.
+    `mokrye_naruzhu` = true: санузел/ванная/туалет остаются как дала нейросеть (из мокрой комнаты наружу, как в промпте v10). Пишет `opens_to` в `g['o']` (петля `hinge` как была)
+    и строку в `rep['storozh']`. g: нужны ключи o, wall, ext, sides, lst; sides — (комната на +n, комната на −n), n = (−uy, ux)."""
+    mokrye = None
+    if pr.get('mokrye_naruzhu'):
+        r = json.loads((HERE.parents[1] / 'scout' / 'rules' / 'plan-editor.json').read_text(encoding='utf-8'))['vnutr_imena']['mokrye']
+        mokrye = re.compile(r, re.I)
+    for g in gs:
+        o = g['o']
+        if o.get('type') != 'door' or g.get('ext') or g.get('lst') or o.get('id') == 'd_entrance' or o.get('src') == 'chistka_Ch6':
+            continue
+        vs = [_vid(r) if r is not None else None for r in g['sides']]
+        if sorted(v or '' for v in vs) != ['hall', 'room']:
+            continue
+        hall_s = 1 if vs[0] == 'hall' else -1                       # сторона проходного помещения: +1 — к комнате на +n, −1 — на −n
+        komnata = g['sides'][1 if hall_s == 1 else 0]
+        if mokrye is not None and mokrye.search('%s' % (komnata.get('name') or '')):
+            continue
+        sw = swing_otveta(o)
+        if sw is not None and sw['side'] != hall_s:
+            continue                                                # нейросеть уже открыла в комнату
+        bylo = 'в коридор' if sw is not None else 'без стороны'
+        o['opens_to'] = 'left' if -hall_s == -1 else 'right'
+        o['opens_to_src'] = 'storozh_bez_dugi'
+        rep['storozh'].append({'id': o.get('id'), 'wall': g['wall'].get('id'), 'bylo': bylo, 'komnata': komnata.get('name')})
 
 
 def _naruzhu(g):

@@ -1,13 +1,14 @@
 // Пересчёт ПРИМЕРНЫХ площадей комнат (план ploshchadi-primernye-01 Ф3; владелец TG 4402/4403/4417, T-20261209-a5-noch Н8).
 // Нейросеть (промпт v11) помечает площадь, которую на листе не разобрать, `area_approx: true` — это оценка. Человек правит любую площадь: она становится
 // ТОЧНОЙ (`area_approx: false`, `area_by: "человек"`), остальные ПРИМЕРНЫЕ пересчитываются по пропорции плана. ТОЧНЫЕ (с листа или от человека) — никогда.
-// Правило одно, на все планы, без ID; числа и выключатель — `tools/floorplan/etazhi/ploshchadi_primernye.json`:
+// Правило одно, на все планы, без ID; числа и выключатель — `tools/scout/rules/ploshchadi-primernye.json`:
 //  • есть общая площадь S: остаток S − ΣT (T — точные) делится между примерными пропорционально площадям их контуров;
 //  • S нет: масштаб k = ΣT / Σ(контуры точных), примерная = контур × k; нет ни одной точной — остаются оценками нейросети (без флага);
+//  • area = null (нейросеть площадь не дала), а length и width комнаты есть: площадь = length × width, area_approx = true, area_by = "код" (шаг до пересчёта);
 //  • остаток ≤ 0, примерная меньше минимума, нет контура — НЕ пересчитывать (без подгонки), `check = true`: «проверьте площади».
 // Тот же модуль на Python — `tools/floorplan/etazhi/ploshchadi_primernye.py`; общие примеры — `tests/fixtures/ploshchadi-primernye.json`.
 // Чистые функции: входные списки не меняются.
-import RULES from "@/tools/floorplan/etazhi/ploshchadi_primernye.json";
+import RULES from "@/tools/scout/rules/ploshchadi-primernye.json";
 
 type Pt = [number, number];
 export type ApproxRoom = {
@@ -15,11 +16,13 @@ export type ApproxRoom = {
   area?: number | null;
   area_approx?: boolean;
   area_by?: string;
+  length?: number | null;
+  width?: number | null;
   contour?: Pt[];
   polygon?: Pt[];
   [k: string]: unknown;
 };
-export type ApproxRules = { enabled: boolean; min_primernaya_m2: number; okruglenie_znakov: number; area_by_chelovek: string };
+export type ApproxRules = { enabled: boolean; min_primernaya_m2: number; okruglenie_znakov: number; area_by_chelovek: string; area_by_kod: string };
 export type ApproxWhy = "ostatok" | "malo" | "bez_kontura" | null;
 export type ApproxResult<R extends ApproxRoom> = { rooms: R[]; check: boolean; why: ApproxWhy };
 
@@ -39,10 +42,26 @@ export function contourM2(poly: Pt[] | undefined): number {
 }
 const contourOf = (r: ApproxRoom) => contourM2(r.contour?.length ? r.contour : r.polygon);
 
+/** Копии комнат, где area не число (null), а length и width — положительные числа: area = length × width, area_approx = true, area_by = "код". Выключатель выключен — копии как пришли. */
+export function estimateByDims<R extends ApproxRoom>(rooms: R[], rules: Partial<ApproxRules> = {}): R[] {
+  const pr: ApproxRules = { ...(RULES as ApproxRules), ...rules };
+  const out = copy(rooms);
+  if (!pr.enabled) return out;
+  for (const r of out) {
+    const { length: d, width: w } = r;
+    if (!num(r.area) && num(d) && num(w) && d > 0 && w > 0) {
+      r.area = round(d * w, pr.okruglenie_znakov);
+      r.area_approx = true;
+      r.area_by = pr.area_by_kod;
+    }
+  }
+  return out;
+}
+
 /** Комнаты → копии с пересчитанными примерными. `total` — общая площадь квартиры (null — нет). */
 export function recalcApprox<R extends ApproxRoom>(rooms: R[], total: number | null = null, rules: Partial<ApproxRules> = {}): ApproxResult<R> {
   const pr: ApproxRules = { ...(RULES as ApproxRules), ...rules };
-  const out = copy(rooms);
+  const out = estimateByDims(rooms, rules);
   if (!pr.enabled) return { rooms: out, check: false, why: null };
   const n = pr.okruglenie_znakov;
   const approx = out.filter((r) => r.area_approx === true && num(r.area));

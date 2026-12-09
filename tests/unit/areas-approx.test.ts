@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { contourM2, editArea, recalcApprox, type ApproxRoom } from "@/lib/trial/areas-approx";
-import RULES from "@/tools/floorplan/etazhi/ploshchadi_primernye.json";
+import { contourM2, editArea, estimateByDims, recalcApprox, type ApproxRoom } from "@/lib/trial/areas-approx";
+import RULES from "@/tools/scout/rules/ploshchadi-primernye.json";
 
 // Н8 (план ploshchadi-primernye-01 Ф3): общие примеры — те же гоняет tests/floorplan/test_ploshchadi_primernye.py.
 type Case = {
@@ -60,5 +60,52 @@ describe("пересчёт примерных площадей — одно пр
     expect(contourM2([[0, 0], [4, 0], [4, 5], [0, 5]])).toBe(20);
     expect(contourM2([[0, 0], [1, 1]])).toBe(0);
     expect(contourM2(undefined)).toBe(0);
+  });
+});
+
+// area = null → length × width, area_approx=true, area_by="код" (e038: лист без печатных площадей) — те же проверки в tests/floorplan/test_ploshchadi_primernye.py.
+const E038 = JSON.parse(readFileSync(path.join(root, "tests/fixtures/e038-opus-komnaty.json"), "utf8")) as { rooms: ApproxRoom[]; want_area: Record<string, number> };
+
+describe("оценка площади по length × width, где нейросеть дала null", () => {
+  it("e038: все 8 комнат — примерные, area_by «код», вход не тронут", () => {
+    const res = recalcApprox(E038.rooms, null);
+    expect(res.check).toBe(false);
+    expect(res.why).toBeNull();
+    for (const r of res.rooms) {
+      expect(r.area).toBeCloseTo(E038.want_area[String(r.id)]!, 9);
+      expect(r.area_approx).toBe(true);
+      expect(r.area_by).toBe("код");
+    }
+    expect(E038.rooms.every((r) => r.area === null)).toBe(true);
+  });
+
+  it("не трогает комнату с площадью и без размеров", () => {
+    const rooms: ApproxRoom[] = [
+      { id: "a", area: 12.5, area_approx: false, length: 3, width: 3 },
+      { id: "b", area: null, length: null, width: 2 },
+      { id: "c", area: null, length: 0, width: 2 },
+      { id: "d", area: null, length: 2, width: 2.5 },
+    ];
+    const by = new Map(estimateByDims(rooms).map((r) => [r.id, r]));
+    expect(by.get("a")).toEqual(rooms[0]);
+    expect(by.get("b")!.area).toBeNull();
+    expect(by.get("c")!.area).toBeNull();
+    expect(by.get("d")).toMatchObject({ area: 5, area_approx: true, area_by: "код" });
+  });
+
+  it("выключатель выключен — как пришли", () => {
+    const res = recalcApprox(E038.rooms, null, { enabled: false });
+    expect(res.rooms.every((r) => r.area === null && r.area_approx === undefined)).toBe(true);
+  });
+
+  it("есть общая площадь и одна точная: остальные делят остаток, сумма сходится", () => {
+    const rooms = E038.rooms.map((r) => ({ ...r }));
+    rooms[0]!.area = 12;
+    rooms[0]!.area_approx = false;
+    const res = recalcApprox(rooms, 100);
+    expect(res.check).toBe(false);
+    expect(res.rooms[0]!.area).toBe(12);
+    expect(res.rooms.reduce((a, r) => a + (r.area as number), 0)).toBeCloseTo(100, 9);
+    expect(res.rooms.slice(1).every((r) => r.area_by === "код")).toBe(true);
   });
 });

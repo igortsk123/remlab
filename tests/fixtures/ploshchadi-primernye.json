@@ -1,5 +1,5 @@
 {
-  "_what": "Общие примеры пересчёта примерных площадей (Н8): гоняют и tests/floorplan/test_ploshchadi_primernye.py (Python), и tests/unit/areas-approx.test.ts (TS). Контуры — прямоугольники: A 4×5 = 20 м², B 3×4 = 12, C 2×3 = 6. rules — поверх ploshchadi_primernye.json; edit — правка человеком {id, value}.",
+  "_what": "Общие примеры пересчёта примерных площадей (Н8): гоняют и tests/floorplan/test_ploshchadi_primernye.py (Python), и tests/unit/areas-approx.test.ts (TS). Контуры — прямоугольники: A 4×5 = 20 м², B 3×4 = 12, C 2×3 = 6. rules — поверх tools/scout/rules/ploshchadi-primernye.json; edit — правка человеком {id, value}.",
   "cases": [
     {
       "what": "общая площадь известна: остаток 50 − 20 делится на примерные по контурам 12 : 6 → 20 и 10; точная A не тронута",
