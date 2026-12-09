@@ -481,15 +481,17 @@ def test_gpu_hit():
 
 
 def test_gpu_off():
-    print('14. по умолчанию выключено: вход формы идёт как раньше, метка прежняя; правила пустого отпечатка — тоже выключено')
+    print('14. правила: включено с 09.12, но без попадания в хранилище вход формы идёт как раньше; пустой отпечаток и enabled=false — выключено')
     stub_model()
     p = photo(32)
     with tempfile.TemporaryDirectory() as td:
         with env(MASK_GPU=None, MASK_GPU_DIR=td, MASK_CACHE=0):
             real = MC.gpu_rules()
-            ok(real['enabled'] is False, 'файл правил из репозитория: enabled=false (включает директор после приёмки пробы)')
+            ok(real['enabled'] is True and len(real['weights']) == 64, 'файл правил из репозитория: включено с 09.12 (приёмка пробы директором), отпечаток весов 64 знака')
             _, src, w = CO1.mask_net(p)
-            ok(src == CO.MASK_SOURCE and w is None, 'mask_net при выключенном — ядра')
+            ok(src == CO.MASK_SOURCE and w is None, 'включено, но фото нет в хранилище → ядра')
+            with env(MASK_GPU=0):
+                ok(MC.gpu_rules()['enabled'] is False, 'MASK_GPU=0 выключает без правки файла (откат)')
         with env(**gpu_env(td, {'weights': ''}), MASK_CACHE=0):
             ok(MC.gpu_rules()['enabled'] is False, 'enabled=true, но отпечатка весов нет → всё равно выключено')
         with env(**gpu_env(td, enabled=False), MASK_CACHE=0):

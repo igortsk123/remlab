@@ -1,6 +1,7 @@
 {
- "_why": "Допущенные источники сырой маски для входа формы (T-20261208-42, совет 290). Проверка метки происхождения (salad/cutout_origin.py:check — её зовёт и trellis_trial) принимает только источники отсюда. Сейчас допущен ТОЛЬКО ядерный (birefnet-full-cpu-fp32, закреплённая ревизия). Источник «birefnet-full-gpu-fp32» (маска той же сети на видеокарте Salad, float32, TF32 выключен) добавляется в этот список ТОЛЬКО после приёмки пробы 20 трудных фото директором — записью с полем weights (отпечаток весов закреплённой ревизии: salad/trellis/mask_import.py --expected). Нет файла/битый — допущен один ядерный.",
+ "_why": "Допущенные источники сырой маски для входа формы (T-20261208-42, совет 290). Проверка метки происхождения (salad/cutout_origin.py:check — её зовёт и trellis_trial) принимает только источники отсюда. Допущены: ядерный (birefnet-full-cpu-fp32) и, с 09.12 после приёмки пробы директором (19 из 19 выше порогов совета 290), видеокарта Salad. Источник «birefnet-full-gpu-fp32» (маска той же сети на видеокарте Salad, float32, TF32 выключен) добавляется в этот список ТОЛЬКО после приёмки пробы 20 трудных фото директором — записью с полем weights (отпечаток весов закреплённой ревизии: salad/trellis/mask_import.py --expected). Нет файла/битый — допущен один ядерный.",
  "allowed": [
-  {"source": "birefnet-full-cpu-fp32", "repo": "ZhengPeng7/BiRefNet", "revision": "e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4"}
+  {"source": "birefnet-full-cpu-fp32", "repo": "ZhengPeng7/BiRefNet", "revision": "e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4"},
+  {"source": "birefnet-full-gpu-fp32", "repo": "ZhengPeng7/BiRefNet", "revision": "e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4", "weights": "b158f2872ef3de3db73fbe7128398331c8849911b15dc53ec5da808f278683ca"}
  ]
 }
