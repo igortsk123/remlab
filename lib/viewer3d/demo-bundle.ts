@@ -6,5 +6,7 @@ declare const __ENGINE_BUILD__: string;
 
 export const build: string = typeof __ENGINE_BUILD__ === "string" ? __ENGINE_BUILD__ : "dev";
 export { carrierWhere, createDemoScene, liveApartment, sceneAssetUrls, sceneMeshUrls, wallArtWhere } from "@/lib/viewer3d/demo-scene";
+// вся квартира тура одной сценой: виды «Сверху» и «Аксонометрия», нажатие на комнату (T-20261209-04 п.9)
+export { createFlatScene, tourApartment } from "@/lib/viewer3d/flat-scene";
 // куда идёт деньга выбора (сертификат / доплата застройщику / цена квартиры) — то же ядро, что у /flat (demo-06)
 export { settle } from "@/lib/configurator/settlement";

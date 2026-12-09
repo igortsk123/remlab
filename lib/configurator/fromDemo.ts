@@ -184,7 +184,9 @@ type DemoRoom = RoomGeo;
  */
 export type DemoData = { room?: DemoRoom; rooms_geo?: Record<string, DemoRoom>;
   apartment_rooms?: { id?: string; kind?: string; ordinal?: number; titleRu?: string; titleEn?: string }[];
-  variants?: DemoVariant[]; variant_aliases?: Record<string, string>; feeds?: Record<string, FeedItem[]> };
+  variants?: DemoVariant[]; variant_aliases?: Record<string, string>; feeds?: Record<string, FeedItem[]>;
+  /** Места комнат на плане (`demo-rooms.ts:roomsPosFromPanels`): есть — комнаты стык в стык по плану, нет — лесенкой. */
+  rooms_pos?: Record<string, { x: number; y: number }> };
 
 /**
  * Какой вариант открыть по ссылке (demo-05 п.10): номер варианта меняется при пересборке витрины, а ссылки менеджеров
