@@ -82,14 +82,14 @@ def frames_of(data: dict, name: str, log=print) -> tuple:
 
 
 def key_of_digest(digest: str, jobs_path: str) -> str:
-    """Ключ кадра по отпечатку сцены — из записей службы кадров: последнее готовое задание с этим отпечатком. Нет записи — ''."""
+    """Ключ кадра по отпечатку сцены — из записей службы кадров: САМОЕ НОВОЕ задание с этим отпечатком, и только если оно готово. Сменилась программа рендера (свет, материалы) — ключ другой, служба ставит новое задание; старое готовое с прежним ключом — устаревшие кадры, брать их нельзя. Нет записи или новое ещё не готово — ''."""
     try:
         jobs = json.load(open(jobs_path, encoding='utf-8')).get('jobs') or {}
     except (OSError, ValueError):
         return ''
-    best = max((j for j in jobs.values() if isinstance(j, dict) and j.get('hash') == digest and j.get('status') == 'done' and j.get('key')),
+    best = max((j for j in jobs.values() if isinstance(j, dict) and j.get('hash') == digest and j.get('key')),
                key=lambda j: float(j.get('ts') or 0), default=None)
-    return str(best['key']) if best else ''
+    return str(best['key']) if best and best.get('status') == 'done' else ''
 
 
 def ready_keys(digs: dict, results: str, jobs_path: str) -> dict:
