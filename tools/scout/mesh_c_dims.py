@@ -5,6 +5,9 @@
 габаритная» карточки, вторая горизонтальная = «глубина», вертикаль (Y) = «высота»; на сцену надевается внешний узел со scale по осям
 (мировая рамка), геометрия и карты не трогаются; единицы после правила — метры. Применять ко ВСЕМ вариантам модели (чтобы крутились вместе).
 Нет размеров в карточке (нет высоты или нет двух горизонтальных) — НЕ ТЯНУТЬ, вернуть причину строкой.
+Предохранитель (директор, 09.12): растяжка одной оси относительно другой больше MAX_STRETCH (2,5×, одна общая константа) — не тянуть молча:
+модель остаётся как была, статус «размеры: проверить» (флаг, код выхода 2), строка в журнал (--log) и кадр с пометкой на этапе страницы —
+так ловим повёрнутую модель или неверные размеры карточки.
 Проверка этапа: Ш×Г×В модели = карточке ±1 % (после записи габарит читается заново из выходного файла).
 
   mesh_c_dims.py <in.glb> <out.glb> --cm Дл Гл В                # размеры из карточки заданы числами
@@ -15,12 +18,15 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mesh_c_glb as G  # noqa: E402
 
 TOL = 0.01
+MAX_STRETCH = 2.5   # предохранитель: растяжка одной оси относительно другой больше — модель не тянем, товар «размеры: проверить»
+CHECK = 'размеры: проверить'
 _KEYS = {'L': r'^Размеры: Длина габаритная$', 'W': r'^Размеры: Ширина габаритная$', 'D': r'^Размеры: Глубина габаритная$', 'H': r'^Размеры: Высота габаритная$'}
 
 
@@ -56,6 +62,12 @@ def apply(src, dst, cm):
     j, rest = G.read_glb(src)
     ext = G.extent(j)
     s = scales(ext, cm)
+    ratio = max(s) / min(s)
+    if ratio > MAX_STRETCH:
+        # повёрнутая модель или неверные размеры карточки: молча не тянем — модель без изменений, товар помечен (журнал и кадр — по флагу)
+        shutil.copyfile(src, dst)
+        return {'status': CHECK, 'flag': True, 'ok': False, 'ratio': round(ratio, 2), 'было': tuple(round(v, 4) for v in ext), 'карточка_см': tuple(cm),
+                'scale': [round(v, 4) for v in s], 'причина': 'растяжка осей %.2f× > %.1f×: повёрнутая модель или неверные размеры карточки' % (ratio, MAX_STRETCH)}
     sc = j['scenes'][j.get('scene', 0)]
     j['nodes'].append({'name': 'proporcii-kartochki', 'scale': [round(v, 6) for v in s], 'children': list(sc['nodes'])})
     sc['nodes'] = [len(j['nodes']) - 1]
@@ -64,8 +76,19 @@ def apply(src, dst, cm):
     L, D, H = [v / 100 for v in cm]
     want = (L, H, D) if ext[0] >= ext[2] else (D, H, L)
     ok = all(abs(a - w) / w <= TOL for a, w in zip(after, want))
-    return {'status': 'по карточке' if ok else 'ОШИБКА: габарит не сошёлся', 'было': tuple(round(v, 4) for v in ext),
+    return {'status': 'по карточке' if ok else 'ОШИБКА: габарит не сошёлся', 'flag': False, 'ratio': round(ratio, 2), 'было': tuple(round(v, 4) for v in ext),
             'стало': tuple(round(v, 4) for v in after), 'scale': [round(v, 4) for v in s], 'ok': ok}
+
+
+def log_flag(path, src, res):
+    """Строка журнала «размеры: проверить» (время по Лондону): файл, растяжка, габарит модели, карточка."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    line = '\t'.join([datetime.now(ZoneInfo('Europe/London')).strftime('%Y-%m-%d %H:%M'), os.path.basename(src), CHECK, res['причина'],
+                      'модель X×Y×Z м %s' % (res['было'],), 'карточка Дл×Гл×В см %s' % (res['карточка_см'],)])
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(line + '\n')
+    return line
 
 
 def selftest():
@@ -98,6 +121,29 @@ def selftest():
             check('Дл×Гл×В 200×100×80 → ±1 %%: %s %s' % (name, r['стало']), r['ok'])
             j2, rest2 = G.read_glb(b)
             check('бинарная часть байт в байт: ' + name, rest2 == b'\x00\x00\x00\x00BIN\x00')
+    # предохранитель: растяжка осей > MAX_STRETCH — не тянуть, пометить, модель байт в байт
+    def box(ext_xyz):
+        return {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0}],
+                'meshes': [{'primitives': [{'attributes': {'POSITION': 0}}]}],
+                'accessors': [{'componentType': 5126, 'count': 8, 'type': 'VEC3', 'min': [0, 0, 0], 'max': list(ext_xyz)}]}
+    blob = b'\x00\x00\x00\x00BIN\x00'
+    with tempfile.TemporaryDirectory() as td:
+        a, b, lg = os.path.join(td, 'a.glb'), os.path.join(td, 'b.glb'), os.path.join(td, 'log.tsv')
+        G.write_glb(a, box((0.9309, 0.357, 0.3621)), blob)
+        r = apply(a, b, (237.0, 170.0, 85.0))
+        check('образец (диван №2): растяжка %.2f× ≤ %.1f× — тянем' % (r['ratio'], MAX_STRETCH), r['ok'] and not r['flag'] and r['ratio'] < MAX_STRETCH)
+        G.write_glb(a, box((1.0, 0.4, 0.5)), blob)
+        r = apply(a, b, (300.0, 30.0, 80.0))      # размеры карточки не сходятся с формой модели (или модель повёрнута)
+        check('растяжка %.2f× > %.1f× — не тянем, «%s»' % (r['ratio'], MAX_STRETCH, CHECK), r['flag'] and not r['ok'] and r['status'] == CHECK)
+        check('при пометке модель байт в байт как была', open(a, 'rb').read() == open(b, 'rb').read())
+        line = log_flag(lg, a, r)
+        check('строка журнала: имя, пометка, карточка', CHECK in line and 'a.glb' in line and '300.0' in line and open(lg, encoding='utf-8').read().count('\n') == 1)
+        r = apply(a, b, (200.0, 100.0, 80.0))      # те же формы, но карточка сходится — тянем (растяжка 1×)
+        check('карточка сходится — тянем', r['ok'] and r['ratio'] == 1.0)
+        # граница: ровно в пороге ещё тянем, чуть выше — нет
+        G.write_glb(a, box((1.0, 1.0, 1.0)), blob)
+        check('граница: ровно %.1f× — тянем' % MAX_STRETCH, apply(a, b, (250.0, 100.0, 100.0))['ok'])
+        check('граница: %.1f× чуть выше — не тянем' % (MAX_STRETCH + 0.05), apply(a, b, (255.0, 100.0, 100.0))['flag'])
     # квантованный акцессор (нормированный int16, как в лёгких копиях)
     j = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0, 'scale': [0.5, 0.2, 0.25]}],
          'meshes': [{'primitives': [{'attributes': {'POSITION': 0}}]}],
@@ -112,6 +158,7 @@ if __name__ == '__main__':
     ap.add_argument('paths', nargs='*')
     ap.add_argument('--cm', nargs=3, type=float)
     ap.add_argument('--params')
+    ap.add_argument('--log', help='файл журнала: строка при «размеры: проверить»')
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
     if a.selftest:
@@ -124,4 +171,6 @@ if __name__ == '__main__':
         sys.exit(0)
     res = apply(a.paths[0], a.paths[1], cm)
     print(res)
-    sys.exit(0 if res['ok'] else 1)
+    if res['flag'] and a.log:
+        log_flag(a.log, a.paths[0], res)
+    sys.exit(0 if res['ok'] else 2 if res['flag'] else 1)   # 2 = «размеры: проверить» (модель не тронута, кадр с пометкой — на этапе страницы)
