@@ -108,9 +108,10 @@ def _f(v) -> float | None:
     return x if math.isfinite(x) and x > 0 else None
 
 
-def load_catalog(cfg: dict, fetch=None, has_mesh=None) -> dict:
+def load_catalog(cfg: dict, fetch=None, has_mesh=None, foto=None) -> dict:
     """{тип: [товар]} по ролям правил: товар в продаже с размерами. `mesh` — годная для кадра модель (`trial_demo.item_has_mesh`:
-    лежит на сервере и своего цвета), `msid` — её ключ."""
+    лежит на сервере и своего цвета), `msid` — её ключ. `foto(sid, адрес)` → 'img/…' | None — фото плоского товара (ковра): нет функции —
+    только готовая плитка витрины `/demo/img`; нет фото — товара как будто нет."""
     import catalog_items as CI
     fetch = fetch or CI.fetch
     rows: dict = {}
@@ -144,7 +145,32 @@ def load_catalog(cfg: dict, fetch=None, has_mesh=None) -> dict:
                 got.append({'sid': sid, 'name': name, 'w': w, 'd': d, 'h': h, 'img': img, 'origin': origin, 'msid': seen_mesh[sid],
                             'role': key.split(':', 1)[1]})
         out[tip] = got
+    for tip, keys in cfg.get('ploskie', {}).items():
+        out[tip] = _ploskie(tip, [r for key in keys for r in rows.get(key, [])], cfg, foto)
     return out
+
+
+def _ploskie(tip: str, rows: list, cfg: dict, foto=None) -> list:
+    """ПЛОСКИЕ ВИДЫ (ковёр; владелец TG 4964, стратегия `procedural_plane` канона `rules/asset-strategies.json`): модели нет и не будет —
+    тур рисует плоскость ТОЧНОГО размера товара с вырезкой его фото. Нужны фото и две стороны; высота не нужна; детские, резиновые и
+    прочие «не для комнаты» (`unfit`, `rug_kids`) не берём."""
+    import rug_kids
+    import unfit
+    import trial_bundle as TB
+    foto = foto or (lambda sid, url: TB.demo_img(url))
+    ne = [x.lower() for x in cfg['ne_beryom'].get(tip, [])]
+    got = []
+    for (mid, eid, name, w, d, h, img, ln, dia), origin in rows:
+        w, d = _f(w) or _f(ln), _f(d) or _f(dia)
+        if not (w and d and img) or any(x in str(name).lower() for x in ne) or unfit.unfit(tip, name, None, None, d=d) \
+                or rug_kids.is_kids_rug(img):
+            continue
+        sid = f'{mid}_{eid}'
+        f = foto(sid, img)
+        if f:
+            got.append({'sid': sid, 'name': name, 'w': w, 'd': d, 'h': cfg['ploskie_tolschina_cm'], 'img': img, 'foto': f, 'origin': origin,
+                        'msid': None, 'role': tip})
+    return got
 
 
 def bez_tyazhyolyh(catalog: dict, ves, cfg: dict) -> int:
@@ -184,6 +210,15 @@ def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict) -> tuple[dict
     if not fits:
         return None, 'форма'
     return min(fits, key=lambda x: (round(x[0], 3), x[1]['sid']))[1], ''
+
+
+def choose_flat(tip: str, w: float, d: float, catalog: dict) -> dict | None:
+    """Плоский товар (ковёр), ближайший по размеру месту w×d: стороны сравниваются длинная с длинной. Ничего нет — None (останется
+    плоская плита места без фото)."""
+    pool = catalog.get(tip) or []
+    a, b = max(w, d), min(w, d)
+    return min(pool, key=lambda p: (round(abs(math.log(a / max(p['w'], p['d']))) + abs(math.log(b / min(p['w'], p['d']))), 3), p['sid']),
+               default=None)
 
 
 def zakaz(catalog: dict, tipichnyj: dict, cfg: dict) -> list:
@@ -294,7 +329,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     by_src = {(p['id'], r['src_id']): r['id'] for p in data['trial']['panels'] for r in p['rooms']}
     levels = furniture_of(plan, kcfg)
     stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0, 'storona_nasha': 0,
-             'sverka': sverka(plan, levels, kcfg)}
+             'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg)}
     rooms_geo, variants, plan2d = {}, [], {}
     entries = {r['id']: r for r in data['apartment_rooms']}
     for panel in result['panels']:
@@ -317,34 +352,46 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             for it in here:
                 rot, w, d = facing(it, [o for o in here if o is not it], P, cfg)
                 tip = it['type']
-                prod, why = choose(tip, w, d, catalog, cfg)
-                mesh = prod is not None
+                flat = tip in cfg.get('ploskie', {})
+                prod, why = (choose_flat(tip, w, d, catalog), '') if flat else choose(tip, w, d, catalog, cfg)
+                mesh = prod is not None and not flat
+                if flat and prod:                     # плита каталожного размера вдоль длинной стороны места (центр и поворот — ответа)
+                    long_, short_ = max(prod['w'], prod['d']), min(prod['w'], prod['d'])
+                    stats['ploskie_otlichie'].append(round(max(abs(max(w, d) - long_) / max(w, d), abs(min(w, d) - short_) / min(w, d)), 3))
+                    w, d = (long_, short_) if w >= d else (short_, long_)
                 seen_roles[tip] = seen_roles.get(tip, 0) + 1
                 role = tip if seen_roles[tip] == 1 else f'{tip} {seen_roles[tip]}'
                 h = it['h']
                 sid = None
-                if mesh:
+                if flat and prod:
+                    sid, h = prod['sid'], prod['h']
+                    stats['ploskie'] += 1
+                elif mesh:
                     sid, h = prod['sid'], prod['h']
                 else:
                     stats['pochemu_korobka'][why] = stats['pochemu_korobka'].get(why, 0) + 1
                 ru, en = it['ru'], it['en']
                 sku = {'name': ru, 'name_en': en, 'colour_en': '', 'msid': prod['msid'] if mesh else None, 'w': round(w), 'd': round(d),
                        'h': round(h)}
+                plosk = bool(flat and prod)
                 if sid and goods is not None:
                     sku = TB.attach_goods(sku, sid, tip, goods, prod['origin'])
+                if plosk and not sku.get('img'):
+                    sku['img'] = prod['foto']                  # у ковра плитки витрины может не быть — своё фото из каталога
                 item = {'role': role, 'x': round(it['c'][0] - x0, 1), 'y': round(it['c'][1] - y0, 1), 'rot': rot, 'w': round(w, 1),
-                        'd': round(d, 1), 'h': round(h, 1), 'dims_src': 'нейросеть', 'sku': sku,
-                        **({} if mesh else {'strategy': BOX})}
+                        'd': round(d, 1), 'h': round(h, 1), 'dims_src': 'каталог' if plosk else 'нейросеть', 'sku': sku,
+                        **({} if mesh or plosk else {'strategy': BOX})}
                 if sid:
                     item = TB._keep_sid(item, sid)
                 out_items.append(item)
-                stats['mesh' if mesh else 'box'] += 1
+                if not plosk:
+                    stats['mesh' if mesh else 'box'] += 1
                 stats['items'] += 1
                 stats['bez_rotation'] += not it['rot_est']
                 stats['storona_nasha'] += not (it['rot_est'] and it['rot'] in cfg['rotation_storona'] and tip not in cfg['k_stolu'])
                 plan2d.setdefault(panel['id'], []).append(
                     {**{k: it[k] for k in ('type', 'c', 'h', 'ru', 'en')}, 'w': round(w, 1), 'd': round(d, 1), 'rot': (-rot) % 360,
-                     'goods': bool(mesh), **({'flat': True} if it.get('flat') else {})})
+                     'goods': bool(mesh or plosk), **({'flat': True} if it.get('flat') else {})})
             entry = entries[rid]
             title = {'w': geo['w'], 'd': geo['d'], **TB._geo_titles(room, geo, entry['kind'])}
             full = {**title, **{k: geo[k] for k in ('openings', 'radiators', 'poly', 'poly_openings')}, 'approx': TB._approx(room, geo)}

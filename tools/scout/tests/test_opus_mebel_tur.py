@@ -111,6 +111,22 @@ def test_mebel_tura_rovno_mebel_otveta(monkeypatch):
     assert items['ванна']['strategy'] == O.BOX and items['ванна']['sku']['msid'] is None
 
 
+def test_kovyor_plosko_tochnogo_razmera_kataloga(monkeypatch):
+    # владелец TG 4964: ковёр моделью не делаем — плита каталожного размера на месте из ответа, с фото товара; не коробка
+    monkeypatch.setattr(TB, "scene_live", lambda skus: {})
+    plan = {"units": "m", "levels": [{"furniture": [{"id": "f1", "type": "ковёр", "room": "r1", "center": [2.5, 2.0], "size": [1.5, 2.1], "rotation": 90}]}]}
+    res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
+    rug = lambda sid, w, d: {**prod(sid, w, d, role="ковёр", h=1.0), "foto": "img/%016x.jpg" % int(sid[2:], 16)}   # noqa: E731
+    cat = {"ковёр": [rug("1_a", 300, 200), rug("1_b", 200, 140)]}
+    data, st = O.build(JOB, res, plan, catalog=cat, ctx=CTX)
+    assert (st["items"], st["ploskie"], st["mesh"], st["box"]) == (1, 1, 0, 0)
+    it = data["variants"][0]["items"][0]
+    assert (it["w"], it["d"]) == (140.0, 200.0) and "strategy" in it and it["strategy"] != O.BOX      # длинная сторона места — длинная товара
+    assert it["dims_src"] == "каталог" and data["trial"]["panels"][0]["furniture"][0]["c"] == [250.0, 200.0]      # центр — из ответа
+    assert it["sku"]["img"] == "img/000000000000000b.jpg" and it["sku"]["msid"] is None
+    assert st["ploskie_otlichie"] == [0.067]          # 200×140 против 210×150 (больший перекос — по короткой стороне): ближайший ковёр, отличие считаем
+
+
 def test_kamera_iz_steny_vozvraschaetsya_v_komnatu():
     # комната с уступом: полоска x<97 есть только при y от 272 до 478, камера (23, 483) — в стене под уступом
     poly = [[97, 0], [408, 0], [408, 597], [97, 597], [97, 478], [0, 478], [0, 272], [97, 272]]
