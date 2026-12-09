@@ -135,6 +135,36 @@ def media(mid, eid):
     return _load().get((str(mid), str(eid)))
 
 
+_ROOM_CACHE = None
+
+
+def _load_room_alive() -> frozenset:
+    """Ключи `<mid>_<eid>` живых строк комнатного каталога `room_catalog` (спальня, прихожая): оффер в последнем свежем фиде
+    (`missing_runs = 0`) и есть цена — то же определение наличия, что в `room_catalog.py` (ADR-0171). Кровати, тумбы и прочая
+    мебель комнат лежат ТОЛЬКО там, в `products` их нет намеренно (разбор Codex 14.10). БД недоступна — исключение, не пустой набор
+    (пустой означал бы «всё выбыло» без ошибки; как в `_load`), кэш не заполняем."""
+    global _ROOM_CACHE
+    if _ROOM_CACHE is not None:
+        return _ROOM_CACHE
+    r = subprocess.run(PSQL + ["select shop_mid||'_'||external_id from room_catalog "
+                               "where coalesce(missing_runs,0)=0 and price_rub is not null"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f'catalog_media: psql room_catalog rc={r.returncode}: {r.stderr.strip()[:200]}')
+    _ROOM_CACHE = frozenset(x.strip() for x in r.stdout.splitlines() if x.strip())
+    return _ROOM_CACHE
+
+
+def available(mid, eid) -> bool:
+    """ЕДИНЫЙ ИСТОЧНИК НАЛИЧИЯ товара: жив в `products` (`media` → не None и не `gone`; `unknown` — магазин в карантине — не снимаем)
+    ИЛИ жив в `room_catalog` (любая комната). Без списков ролей: где товар лежит, зависит от каталога, а не от роли в банке.
+    До 09.12 наличие смотрело только `products` — все 60 кроватей и 59 тумб банка спальни выглядели «ушедшими», спальни /try
+    отказывали `no_products` (T-20261209-04)."""
+    m = media(mid, eid)
+    if m is not None and m.get('state') != 'gone':
+        return True
+    return f'{mid}_{eid}' in _load_room_alive()
+
+
 def sync_bank(path: str = 'sets3.json', apply: bool = False) -> dict:
     """Привести медиа банка к каталогу. Позиции, которых нет в фиде, помечаются `_gone: true` —
     решение о замене принимает лечение (`sets_incremental.py`), не этот модуль."""

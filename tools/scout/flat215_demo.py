@@ -769,16 +769,18 @@ def drop_unavailable(sets: list) -> int:
     Страница не считает наличие сама: спрашивает каталог, единственный источник (ADR-0141).
     `unknown` (фид магазина не приехал) НЕ снимаем — «не знаю про фид» это не «товара нет».
     Тот же рубеж у тура загруженного плана: банки гостиной и спальни (`trial_demo.build`, `trial_bedroom.default_ctx`, T-20261112-96).
+
+    НАЛИЧИЕ — `catalog_media.available`: жив в `products` ИЛИ в `room_catalog` (кровати и тумбы спальни лежат только там; раньше
+    смотрели один `products` — банк спальни обнулялся, спальни /try отказывали `no_products`, T-20261209-04).
     """
-    from catalog_media import media as _media
+    from catalog_media import available as _available
     n = 0
     for st in sets:
         items = st.get('items') or {}
         for role, it in list(items.items()):
             if not it or not it.get('mid'):
                 continue
-            m = _media(it.get('mid'), it.get('eid'))
-            if m is None or m.get('state') == 'gone':
+            if not _available(it.get('mid'), it.get('eid')):
                 items.pop(role)
                 n += 1
     return n
