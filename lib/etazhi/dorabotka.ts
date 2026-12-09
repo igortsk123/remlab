@@ -1,0 +1,246 @@
+// Очередь «Доработать» на этажах (план etazhi-dorabotka-01, T-20261208-23; решения и версии листа — T-20261208-43). Листы этажей — папки
+// пачки на DEV, а не задания /try, поэтому очередь лёгкая, файлами: по json на задание в томе пробы (`<TRIAL_DIR>/etazhi-dorabotka/`;
+// чистка пробы эту папку не трогает), рядом `listy/` — какая версия листа показана.
+// Воркер DEV забирает задание сам (`/api/etazhi/dorabotka/worker`, тот же Bearer, что у воркера /try).
+// Приложение одно, поэтому всё, что читает и пишет очередь, идёт по очереди промисов в процессе.
+// Выключатель: ETAZHI_DORABOTKA=1; без него ручки отвечают 404.
+
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import type { DorabotkaIn, DorabotkaReshenieIn, DorabotkaWorkerIn } from "@/contracts/etazhi-dorabotka";
+import CFG from "@/lib/etazhi/dorabotka.json";
+import { randomToken, TOKEN_RE } from "@/lib/token";
+import { trialDir } from "@/lib/trial/config";
+
+export const dorabotkaOn = (env: Record<string, string | undefined> = process.env): boolean => env.ETAZHI_DORABOTKA === "1";
+
+export const znakomayaStranica = (stranica: string): boolean => Object.prototype.hasOwnProperty.call(CFG.stranicy, stranica);
+
+export type DorabotkaStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+export type Reshenie = "ostavleno" | "otmeneno" | null;
+export type Zadanie = Omit<DorabotkaIn, "request_id"> & {
+  id: string;
+  requestId: string;
+  status: DorabotkaStatus;
+  createdAt: string;
+  updatedAt: string;
+  attempts: number;
+  lease: string | null;
+  leaseUntil: number | null;
+  prichina: string | null;
+  itog: Omit<Extract<DorabotkaWorkerIn, { ishod: "gotovo" }>, "ishod" | "id" | "lease"> | null;
+  /** Что человек решил по запросу; null — ещё не решал. */
+  reshenie: Reshenie;
+  /** Итог принят кнопкой «Доработать ещё». */
+  peredNovoj: boolean;
+  /** Кто поставил: вход один — ссылка владельца. */
+  kto: string;
+};
+export type Limit = "limit_hour" | "limit_day" | null;
+
+const dir = (env = process.env) => path.join(trialDir(env), "etazhi-dorabotka");
+/** `__` не встречается в именах страниц и листов (контракт) — пара читается однозначно. */
+const putLista = (stranica: string, list: string) => path.join(dir(), "listy", `${stranica}__${list}.json`);
+
+let hvost: Promise<unknown> = Promise.resolve();
+function poOcheredi<T>(fn: () => Promise<T>): Promise<T> {
+  const r = hvost.then(fn, fn);
+  hvost = r.catch(() => undefined);
+  return r;
+}
+
+async function zapisatFajl(put: string, data: unknown): Promise<void> {
+  await fs.mkdir(path.dirname(put), { recursive: true });
+  await fs.writeFile(`${put}.part`, JSON.stringify(data), "utf8");
+  await fs.rename(`${put}.part`, put);
+}
+const zapisat = (z: Zadanie) => zapisatFajl(path.join(dir(), `${z.id}.json`), z);
+
+async function prochitat(id: string): Promise<Zadanie | null> {
+  if (!TOKEN_RE.test(id)) return null;
+  try {
+    return JSON.parse(await fs.readFile(path.join(dir(), `${id}.json`), "utf8")) as Zadanie;
+  } catch {
+    return null;
+  }
+}
+
+const idyot = (z: Zadanie): boolean => z.status === "queued" || z.status === "running";
+/** Запрос ещё ждёт человека: идёт, готов или сорвался, а решения нет. */
+const nereshen = (z: Zadanie): boolean => !z.reshenie && z.status !== "cancelled";
+/** Пока такой есть, новый запрос по листу не принимаем: сорвавшийся не держит. */
+const derzhit = (z: Zadanie): boolean => nereshen(z) && z.status !== "failed";
+const togoZhe = (stranica: string, list: string) => (z: Zadanie): boolean => z.stranica === stranica && z.list === list;
+
+/** Ждёт или идёт дольше `zhdat_max_s` — сбой: аренда снимается, поздний ответ воркера уже не примется. Только внутри очереди. */
+async function srok(z: Zadanie, now: Date): Promise<Zadanie> {
+  if (!idyot(z) || now.getTime() - Date.parse(z.createdAt) <= CFG.zhdat_max_s * 1000) return z;
+  const s: Zadanie = { ...z, status: "failed", updatedAt: now.toISOString(), lease: null, leaseUntil: null, prichina: "не дождались ответа в срок" };
+  await zapisat(s);
+  return s;
+}
+
+/** Все задания, старые первыми, просроченные уже закрыты. Битый файл пропускается. Только внутри очереди. */
+async function vse(now: Date): Promise<Zadanie[]> {
+  const names = await fs.readdir(dir()).catch(() => [] as string[]);
+  const out: Zadanie[] = [];
+  for (const n of names) {
+    if (!n.endsWith(".json")) continue;
+    const z = await prochitat(n.slice(0, -5));
+    if (z) out.push(await srok(z, now));
+  }
+  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+}
+
+export const zadanie = (id: string, now = new Date()): Promise<Zadanie | null> =>
+  poOcheredi(async () => {
+    const z = await prochitat(id);
+    return z && srok(z, now);
+  });
+
+/** Показанная версия листа: 1 — как на странице. */
+async function tekushayaVersiya(stranica: string, list: string): Promise<number> {
+  try {
+    return (JSON.parse(await fs.readFile(putLista(stranica, list), "utf8")) as { tekushaya: number }).tekushaya;
+  } catch {
+    return 1;
+  }
+}
+const postavitVersiyu = (stranica: string, list: string, tekushaya: number) => zapisatFajl(putLista(stranica, list), { tekushaya });
+
+function limit(all: Zadanie[], now: Date): Limit {
+  const za = (ms: number) => all.filter((z) => now.getTime() - Date.parse(z.createdAt) < ms).length;
+  if (za(86_400_000) >= CFG.sutki_max) return "limit_day";
+  return za(3_600_000) >= CFG.chas_max ? "limit_hour" : null;
+}
+
+export type Postavleno =
+  | { ok: true; id: string; povtor: boolean }
+  | { ok: false; error: "unknown_page" | "busy" | "stale" | "limit_hour" | "limit_day" };
+
+export function postavit(inp: DorabotkaIn, now = new Date()): Promise<Postavleno> {
+  return poOcheredi(async () => {
+    if (!znakomayaStranica(inp.stranica)) return { ok: false, error: "unknown_page" };
+    const all = await vse(now);
+    const { request_id, ...rest } = inp;
+    const lista = all.filter(togoZhe(inp.stranica, inp.list));
+    const same = lista.find((z) => z.requestId === request_id);
+    if (same) return { ok: true, id: same.id, povtor: true };
+    if (lista.some(derzhit)) return { ok: false, error: "busy" };
+    // рамка нарисована на той версии, что человек видел: пока он выделял, лист могли поменять из другой вкладки
+    if (inp.baza !== (await tekushayaVersiya(inp.stranica, inp.list))) return { ok: false, error: "stale" };
+    const l = limit(all, now);
+    if (l) return { ok: false, error: l };
+    const at = now.toISOString();
+    const id = randomToken();
+    await zapisat({ ...rest, id, requestId: request_id, status: "queued", createdAt: at, updatedAt: at, attempts: 0,
+      lease: null, leaseUntil: null, prichina: null, itog: null, reshenie: null, peredNovoj: false, kto: "владелец" });
+    return { ok: true, id, povtor: false };
+  });
+}
+
+/** Лист для страницы: история без планов и аренды, показанная версия, исчерпанный потолок. */
+export function sostoyanieLista(stranica: string, list: string, now = new Date()) {
+  return poOcheredi(async () => {
+    const all = await vse(now);
+    const istoriya = all.filter(togoZhe(stranica, list)).map((z) => ({
+      id: z.id, status: z.status, createdAt: z.createdAt, tekst: z.tekst, oblast: z.oblast, uroven: z.uroven, baza: z.baza,
+      versiya: z.itog?.versiya ?? null, vne: z.itog?.izmeneniya?.filter((i) => !i.v_ramke).length ?? null,
+      reshenie: z.reshenie, pered_novoj: z.peredNovoj, kto: z.kto,
+    }));
+    return { istoriya, tekushaya: await tekushayaVersiya(stranica, list), limit: limit(all, now) };
+  });
+}
+
+/** Листы страницы, где есть что показать после перезагрузки: нерешённый запрос или версия не первая. */
+export function svodkaStranicy(stranica: string, now = new Date()) {
+  return poOcheredi(async () => {
+    const poslednie = new Map<string, Zadanie>();
+    for (const z of await vse(now)) if (z.stranica === stranica) poslednie.set(z.list, z);
+    const listy = await Promise.all([...poslednie].map(async ([list, z]) => {
+      const tekushaya = await tekushayaVersiya(stranica, list);
+      return nereshen(z) || tekushaya !== 1 ? { list, id: z.id, status: z.status, reshenie: z.reshenie, tekushaya } : null;
+    }));
+    return listy.filter((x) => x !== null);
+  });
+}
+
+export type Resheno = { ok: true; tekushaya: number } | { ok: false; error: "not_found" | "ne_gotovo" | "resheno" | "busy" };
+
+/** «Оставить», «Отменить» (и отмена запроса из очереди), «Вернуть эту». Повтор того же решения — тот же ответ. */
+export function reshit(b: DorabotkaReshenieIn, now = new Date()): Promise<Resheno> {
+  return poOcheredi(async (): Promise<Resheno> => {
+    if (b.delo === "vernut") {
+      const lista = (await vse(now)).filter(togoZhe(b.stranica, b.list));
+      if (!znakomayaStranica(b.stranica)) return { ok: false, error: "not_found" };
+      if (lista.some(derzhit)) return { ok: false, error: "busy" };
+      // вернуть можно только первую или ту, что человек уже оставлял
+      if (b.versiya !== 1 && !lista.some((z) => z.reshenie === "ostavleno" && z.itog?.versiya === b.versiya)) return { ok: false, error: "not_found" };
+      await postavitVersiyu(b.stranica, b.list, b.versiya);
+      return { ok: true, tekushaya: b.versiya };
+    }
+    const prezhnee = await prochitat(b.id);
+    if (!prezhnee) return { ok: false, error: "not_found" };
+    const z = await srok(prezhnee, now);
+    const gotovo = async (): Promise<Resheno> => ({ ok: true, tekushaya: await tekushayaVersiya(z.stranica, z.list) });
+    const base = { ...z, updatedAt: now.toISOString() };
+    if (b.delo === "ostavit") {
+      if (z.reshenie === "ostavleno") return gotovo();
+      if (z.reshenie || z.status === "cancelled") return { ok: false, error: "resheno" };
+      if (z.status !== "done" || !z.itog) return { ok: false, error: "ne_gotovo" };
+      // сперва версия: оборвись запись между двумя файлами, запрос останется нерешённым и «Оставить» повторится
+      await postavitVersiyu(z.stranica, z.list, z.itog.versiya);
+      await zapisat({ ...base, reshenie: "ostavleno", peredNovoj: !!b.pered_novoj });
+    } else {
+      if (z.reshenie === "otmeneno" || z.status === "cancelled") return gotovo();
+      if (z.reshenie) return { ok: false, error: "resheno" };
+      // из очереди — снять (аренды нет: поздний ответ воркера = lease_lost, версии нет); готовое и сбой — закрыть
+      await zapisat(idyot(z) ? { ...base, status: "cancelled", lease: null, leaseUntil: null } : { ...base, reshenie: "otmeneno" });
+    }
+    return gotovo();
+  });
+}
+
+/** Что видит страница по номеру задания. */
+export const vid = (z: Zadanie) => ({
+  id: z.id, status: z.status, createdAt: z.createdAt, updatedAt: z.updatedAt, stranica: z.stranica, list: z.list, baza: z.baza,
+  uroven: z.uroven, oblast: z.oblast, tekst: z.tekst, reshenie: z.reshenie, prichina: z.status === "failed" ? z.prichina : null, itog: z.itog,
+});
+
+/** Взять самое старое ждущее задание (или с истёкшей арендой). Исчерпавшие попытки закрываются отказом. */
+export function vzyat(now = new Date()): Promise<Zadanie | null> {
+  return poOcheredi(async () => {
+    for (const z of await vse(now)) {
+      const broshennoe = z.status === "running" && (z.leaseUntil ?? 0) < now.getTime();
+      if (z.status !== "queued" && !broshennoe) continue;
+      const base = { ...z, updatedAt: now.toISOString() };
+      if (z.attempts >= CFG.popytki) {
+        await zapisat({ ...base, status: "failed", lease: null, leaseUntil: null, prichina: "попытки кончились: воркер не закончил в срок" });
+        continue;
+      }
+      const taken: Zadanie = { ...base, status: "running", attempts: z.attempts + 1, lease: randomToken(), leaseUntil: now.getTime() + CFG.arenda_s * 1000 };
+      await zapisat(taken);
+      return taken;
+    }
+    return null;
+  });
+}
+
+/** Ответ воркера. false — задания нет или аренда уже не та (отменено, просрочено, опоздавший ответ ничего не меняет). */
+export function zakonchit(b: DorabotkaWorkerIn, now = new Date()): Promise<boolean> {
+  return poOcheredi(async () => {
+    const prezhnee = await prochitat(b.id);
+    const z = prezhnee && (await srok(prezhnee, now));
+    if (!z || z.status !== "running" || z.lease !== b.lease) return false;
+    const base = { ...z, updatedAt: now.toISOString(), lease: null, leaseUntil: null };
+    if (b.ishod === "gotovo") {
+      const { versiya, plan, result, vne, izmeneniya, zametki, sek } = b;
+      await zapisat({ ...base, status: "done", prichina: null, itog: { versiya, plan, result, vne, izmeneniya, zametki, sek } });
+    } else if (b.ishod === "pozzhe") {
+      await zapisat({ ...base, status: "queued", attempts: Math.max(0, z.attempts - 1), prichina: b.prichina });
+    } else {
+      await zapisat({ ...base, status: "failed", prichina: b.prichina });
+    }
+    return true;
+  });
+}

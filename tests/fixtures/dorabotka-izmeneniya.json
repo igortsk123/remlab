@@ -1,0 +1,8 @@
+[
+ {"uroven": "L0", "vid": "stena", "chto": "izmeneno", "v_ramke": false, "bylo": [[8.0, 0.0], [8.0, 3.0]], "stalo": [[8.0, 0.0], [8.0, 2.0]]},
+ {"uroven": "L0", "vid": "stena", "chto": "dobavleno", "v_ramke": false, "bylo": null, "stalo": [[6.0, 1.0], [6.0, 3.0]]},
+ {"uroven": "L0", "vid": "proem", "chto": "izmeneno", "v_ramke": true, "bylo": [[1.0, 0.0], [2.0, 0.0]], "stalo": [[1.0, 0.0], [2.4, 0.0]]},
+ {"uroven": "L0", "vid": "mebel", "chto": "udaleno", "v_ramke": false, "bylo": [[5.5, 1.1], [6.5, 1.1], [6.5, 1.9], [5.5, 1.9]], "stalo": null},
+ {"uroven": "L0", "vid": "podpis", "chto": "izmeneno", "v_ramke": true, "bylo": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]], "stalo": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]},
+ {"uroven": "L0", "vid": "ploshchad", "chto": "izmeneno", "v_ramke": false, "bylo": [[4.0, 0.0], [8.0, 0.0], [8.0, 3.0], [4.0, 3.0]], "stalo": [[4.0, 0.0], [8.0, 0.0], [8.0, 3.0], [4.0, 3.0]]}
+]
