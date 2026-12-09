@@ -46,6 +46,8 @@ export interface FlatScene {
   showAll(): void;
   /** Комната под точкой экрана (виды сверху); мимо — null. */
   pickRoom(clientX: number, clientY: number): string | null;
+  /** «Прогулка»: тап по полу — шаг туда, по окну — подойти к нему (как в 3D комнаты). */
+  walkTap(clientX: number, clientY: number): void;
   /** Комната, на которую смотрим/в которой стоим (null — вся квартира). */
   onRoom(fn: (roomId: string | null) => void): () => void;
   /** Пользовательский жест: поворот (px), приближение (см). Виды сверху; «Сверху» не крутится. */
@@ -98,6 +100,13 @@ export function createFlatScene(canvas: HTMLCanvasElement, opts: FlatSceneOption
     enterRoom: (id) => viewer.goToRoom(id),
     showAll: () => viewer.showAllRooms(),
     pickRoom: (x, y) => viewer.pickRoom(x, y, canvas.getBoundingClientRect()),
+    walkTap: (x, y) => {
+      const rect = canvas.getBoundingClientRect();
+      const aim = viewer.walkAim(x, y, rect);
+      viewer.hideWalkTarget();
+      if (aim.kind === "window") viewer.walkToWindow(x, y, rect);
+      else if (aim.kind === "floor") viewer.goTo(aim.x, aim.y);
+    },
     onRoom: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     look: (dx, dy) => viewer.look(dx, dy),
     zoom: (d) => viewer.zoom(d),

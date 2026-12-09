@@ -15303,36 +15303,42 @@ function quizPick(rule, answers, available, styleColours){
 #vkInfo.on{display:flex}
 #vkInfo .vkName{flex:1;min-width:120px;font-size:15px}
 #vkInfo button.vkGo{background:#b06a4a}
+#vkRooms{position:absolute;left:0;right:0;top:0;z-index:2;display:none;gap:6px;overflow-x:auto;padding:8px 10px;-webkit-overflow-scrolling:touch}
+#vkRooms.on{display:flex}
+#vkRooms button{flex:0 0 auto;border:0;border-radius:999px;padding:7px 12px;font:inherit;font-weight:600;font-size:13px;background:rgba(0,0,0,.55);color:#fff;cursor:pointer}
+#vkRooms button.on{background:#b06a4a}
 #vkLoad{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:500;opacity:.85}
 </style>
-<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkStage"><div id="vkLoad"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div></div>
+<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkStage"><div id="vkLoad"></div><div id="vkRooms"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div></div>
 <script>
 (function(){
   'use strict';
   var en=function(){ return typeof LANG==='string'&&LANG==='en'; };
   var T=function(ru,e){ return en()?e:ru; };
   var $=function(id){ return document.getElementById(id); };
-  var sc=null, cv=null, openStyle='top', picked=null, token=0, bound=false;
+  // два вида (TG 4244): «Вид сверху» — вся квартира без потолка, под углом, крутить и приближать (движок: axon); «Прогулка» — ходьба из комнаты в комнату (walk)
+  var sc=null, cv=null, openStyle='axon', picked=null, token=0, bound=false, here=null, offRoom=null;
 
   function haveTour(){
     try{ return !!(typeof D==='object'&&D&&D.trial&&Array.isArray(D.trial.panels)&&D.trial.panels.some(function(p){return p.rooms&&p.rooms.length;})&&D.rooms_geo&&allVariants().length); }
     catch(e){ return false; }
   }
   function texts(){
-    $('vkTopBtn').textContent=T('Квартира сверху','Flat from above');
-    $('vkAxonBtn').textContent=T('Аксонометрия','Axonometry');
-    $('vkT1').textContent=T('Сверху','Top');
-    $('vkT2').textContent=T('Аксонометрия','Axonometry');
-    $('vkTitle').textContent=T('Виды квартиры','Flat views');
+    $('vkTopBtn').textContent=T('Вид сверху','Top view');
+    $('vkAxonBtn').textContent=T('Прогулка','Walk');
+    $('vkT1').textContent=T('Вид сверху','Top view');
+    $('vkT2').textContent=T('Прогулка','Walk');
+    $('vkTitle').textContent=T('Квартира в 3D','The flat in 3D');
     $('vkLoad').textContent=T('Собираем квартиру…','Building the flat…');
-    $('vkGo').textContent=T('Войти в комнату','Enter the room');
     $('vkAll').textContent=T('Вся квартира','Whole flat');
     $('vkClose').setAttribute('aria-label',T('Закрыть','Close'));
+    labelGo();
   }
+  function labelGo(){ $('vkGo').textContent=openStyle==='walk'?T('Товары комнаты','Room goods'):T('Войти в комнату','Enter the room'); }
   function hint(){
-    $('vkHint').textContent=openStyle==='axon'
-      ? T('Тяните — повернуть, колесо или щипок — приблизить. Нажмите на комнату.','Drag to rotate, wheel or pinch to zoom. Tap a room.')
-      : T('Тяните — сдвинуть, колесо или щипок — приблизить. Нажмите на комнату.','Drag to pan, wheel or pinch to zoom. Tap a room.');
+    $('vkHint').textContent=openStyle==='walk'
+      ? T('Тяните — осмотреться, нажмите на пол — идти. Комнаты — вверху.','Drag to look around, tap the floor to walk. Rooms are at the top.')
+      : T('Тяните — повернуть, колесо или щипок — приблизить. Нажмите на комнату.','Drag to rotate, wheel or pinch to zoom. Tap a room.');
   }
   function syncBar(){
     var bar=$('vkBar'); if(!bar)return;
@@ -15340,11 +15346,21 @@ function quizPick(rule, answers, available, styleColours){
     var hv=$('hmView'); bar.style.display=(!open&&haveTour()&&hv&&!hv.hidden&&hv.offsetParent!==null)?'flex':'none';
     texts();
   }
-  function setStyle(s){
-    openStyle=s;
-    $('vkT1').classList.toggle('on',s==='top'); $('vkT2').classList.toggle('on',s==='axon');
-    if(sc){ sc.setView(s==='axon'?'axon':'top'); }
-    picked=null; $('vkInfo').classList.remove('on'); hint();
+  function roomTitle(id){
+    var r=sc&&sc.rooms().filter(function(x){return x.id===id;})[0];
+    return r?((en()?(r.titleEn||r.titleRu):r.titleRu)||id):'';
+  }
+  function chips(){
+    var box=$('vkRooms'); box.textContent='';
+    if(!sc||openStyle!=='walk'){ box.classList.remove('on'); return; }
+    sc.rooms().forEach(function(r){
+      var b=document.createElement('button'); b.type='button'; b.dataset.room=r.id;
+      b.textContent=(en()?(r.titleEn||r.titleRu):r.titleRu)||r.id;
+      if(r.id===here)b.className='on';
+      b.addEventListener('click',function(){ sc.enterRoom(r.id); here=r.id; chips(); showInfo(r.id); });
+      box.appendChild(b);
+    });
+    box.classList.add('on');
   }
   function variantOfRoom(id){
     var list=allVariants();
@@ -15352,12 +15368,28 @@ function quizPick(rule, answers, available, styleColours){
     return -1;
   }
   function showInfo(id){
-    var r=sc.rooms().filter(function(x){return x.id===id;})[0];
-    if(!r){ $('vkInfo').classList.remove('on'); return; }
+    var name=roomTitle(id);
+    if(!name){ $('vkInfo').classList.remove('on'); return; }
     picked=id;
-    $('vkName').textContent=(en()?(r.titleEn||r.titleRu):r.titleRu)||id;
+    $('vkName').textContent=name;
     $('vkGo').style.display=variantOfRoom(id)>=0?'':'none';
+    $('vkAll').style.display=openStyle==='walk'?'none':'';
+    labelGo();
     $('vkInfo').classList.add('on'); $('vkHint').textContent='';
+  }
+  function setStyle(s, roomId){
+    openStyle=s;
+    $('vkT1').classList.toggle('on',s==='axon'); $('vkT2').classList.toggle('on',s==='walk');
+    picked=null; $('vkInfo').classList.remove('on'); labelGo();
+    if(sc){
+      sc.setView(s);
+      if(s==='walk'){
+        var id=roomId||here||offRoom||(sc.rooms()[0]&&sc.rooms()[0].id);
+        if(id){ here=id; sc.enterRoom(id); }
+        chips(); if(id)showInfo(id);
+      } else { chips(); }
+    }
+    if(!$('vkInfo').classList.contains('on'))hint();
   }
   function size(){
     if(!sc)return; var st=$('vkStage');
@@ -15368,45 +15400,48 @@ function quizPick(rule, answers, available, styleColours){
     $('vkBox').classList.remove('on');
     if(sc){ try{sc.stop();}catch(e){} try{sc.dispose();}catch(e){} sc=null; }
     if(cv&&cv.parentNode)cv.parentNode.removeChild(cv); cv=null;
+    $('vkRooms').classList.remove('on');
     document.documentElement.style.overflow='';
     syncBar();
   }
   function bindGestures(st){
     var pts=new Map(), moved=0, t0=0, lastPinch=0;
     st.addEventListener('pointerdown',function(e){
-      if(!sc||(e.target.closest&&e.target.closest('#vkInfo')))return; st.setPointerCapture(e.pointerId); pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(!sc||(e.target.closest&&e.target.closest('#vkInfo,#vkRooms')))return; st.setPointerCapture(e.pointerId); pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
       if(pts.size===1){ moved=0; t0=Date.now(); } lastPinch=0;
     });
     st.addEventListener('pointermove',function(e){
       var p=pts.get(e.pointerId); if(!sc||!p)return;
       var dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY;
+      if(openStyle==='walk'){ moved+=Math.abs(dx)+Math.abs(dy); sc.look(dx,dy); return; }
       if(pts.size>=2){
         var a=Array.from(pts.values()), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
         if(lastPinch)sc.zoom(-(d-lastPinch)*4); lastPinch=d; moved=99; return;
       }
       moved+=Math.abs(dx)+Math.abs(dy);
-      if(openStyle==='axon'&&!e.shiftKey&&e.buttons!==2)sc.look(dx,dy); else sc.pan(-dx*2.2,dy*2.2);
+      if(!e.shiftKey&&e.buttons!==2)sc.look(dx,dy); else sc.pan(-dx*2.2,dy*2.2);
     });
     var up=function(e){
       var had=pts.delete(e.pointerId);
       if(!sc||!had||pts.size)return;
       if(moved<8&&Date.now()-t0<600){
+        if(openStyle==='walk'){ sc.walkTap(e.clientX,e.clientY); return; }
         var id=sc.pickRoom(e.clientX,e.clientY);
         if(id){ sc.enterRoom(id); showInfo(id); }
       }
     };
     st.addEventListener('pointerup',up); st.addEventListener('pointercancel',function(e){ pts.delete(e.pointerId); });
-    st.addEventListener('wheel',function(e){ if(!sc)return; e.preventDefault(); sc.zoom(e.deltaY*0.8); },{passive:false});
+    st.addEventListener('wheel',function(e){ if(!sc)return; e.preventDefault(); if(openStyle==='axon')sc.zoom(e.deltaY*0.8); },{passive:false});
     st.addEventListener('contextmenu',function(e){ e.preventDefault(); });
   }
   async function open(style){
     if(!haveTour())return;
     var my=++token;
-    texts(); openStyle=style;
+    openStyle=style; texts();
     $('vkBox').classList.add('on'); $('vkBar').style.display='none';
     document.documentElement.style.overflow='hidden';
     $('vkLoad').style.display='flex'; $('vkInfo').classList.remove('on'); hint();
-    $('vkT1').classList.toggle('on',style==='top'); $('vkT2').classList.toggle('on',style==='axon');
+    $('vkT1').classList.toggle('on',style==='axon'); $('vkT2').classList.toggle('on',style==='walk');
     try{
       if(typeof isTouchUI==='function'&&isTouchUI()&&typeof liveDrop==='function'){ try{liveDrop();}catch(e){} }   // на телефоне два видеоконтекста не держим
       await sceneModule();
@@ -15417,12 +15452,18 @@ function quizPick(rule, answers, available, styleColours){
       var st=$('vkStage');
       cv=document.createElement('canvas'); st.insertBefore(cv,st.firstChild);
       var v=allVariants()[cur]||{};
+      try{ offRoom=roomIdOf(v)||null; }catch(e){ offRoom=null; }
+      here=null;
       sc=M.createFlatScene(cv,{data:D,variantId:v.id||(D.variants&&D.variants[0]&&D.variants[0].id)||'',base:location.href,runtimeMeshes:rt,lite:typeof isTouchUI==='function'&&isTouchUI(),layout:'plan'});
+      sc.onRoom(function(id){
+        if(openStyle!=='walk'||!id||id===here)return;
+        here=id; chips(); showInfo(id);
+      });
       size(); sc.start();
       await sc.ready;
       if(my!==token){ return; }
       $('vkLoad').style.display='none';
-      sc.setView(style==='axon'?'axon':'top');
+      setStyle(style);
       if(!bound){ bindGestures(st); bound=true; }
     }catch(err){
       if(my!==token)return;
@@ -15431,20 +15472,21 @@ function quizPick(rule, answers, available, styleColours){
       if(sc){ try{sc.dispose();}catch(e){} sc=null; }
     }
   }
-  window.addEventListener('DOMContentLoaded',function(){});
-  $('vkTopBtn').addEventListener('click',function(){ open('top'); });
-  $('vkAxonBtn').addEventListener('click',function(){ open('axon'); });
-  $('vkT1').addEventListener('click',function(){ setStyle('top'); });
-  $('vkT2').addEventListener('click',function(){ setStyle('axon'); });
+  $('vkTopBtn').addEventListener('click',function(){ open('axon'); });
+  $('vkAxonBtn').addEventListener('click',function(){ open('walk'); });
+  $('vkT1').addEventListener('click',function(){ setStyle('axon'); });
+  $('vkT2').addEventListener('click',function(){ setStyle('walk',picked); });
   $('vkClose').addEventListener('click',close);
   $('vkAll').addEventListener('click',function(){ if(sc){ sc.showAll(); picked=null; $('vkInfo').classList.remove('on'); hint(); } });
   $('vkGo').addEventListener('click',function(){
-    var id=picked, i=id?variantOfRoom(id):-1; close();
+    var id=picked;
+    if(openStyle!=='walk'){ setStyle('walk',id); return; }      // из вида сверху — «Войти в комнату»: встаём в неё в той же сцене
+    var i=id?variantOfRoom(id):-1; close();                      // из прогулки — «Товары комнаты»: окно комнаты с её товарами
     if(i>=0&&typeof vwOpenVariant==='function')vwOpenVariant(i);
   });
   document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&$('vkBox').classList.contains('on'))close(); });
   window.addEventListener('resize',function(){ if(sc)size(); });
-  window.__vidyKvartiry={open:open,close:close,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,ready:!!sc}; }};
+  window.__vidyKvartiry={open:open,close:close,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
   texts(); setInterval(syncBar,1000); syncBar();
 })();
 </script>
