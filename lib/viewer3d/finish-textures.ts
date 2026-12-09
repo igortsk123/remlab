@@ -68,3 +68,16 @@ export function accentWallFor(style?: string): { material: Rec; anchor: "behind-
   if (!rec || !finishTexFromUrl()) return undefined;
   return { material: withUrls(rec, rec.id), anchor: "behind-focal" };
 }
+
+/**
+ * Пол мокрых помещений и балкона — плитка, не паркет (замечание директора по кадру e001, T-20261209-04): санузел и лоджия с паркетной планкой
+ * читаются ошибкой. Материал каталога `tile-stone-grey` (керамогранит, свои карты и цвет); `id` — с приставкой комнаты, как у паспортного
+ * пола. Нет записи в каталоге материалов — undefined (остаётся паспортный пол).
+ */
+const TILE = (materialsJson as { materials: Rec[] }).materials.find((m) => m.id === "tile-stone-grey");
+export function wetFloorMaterial(id: string): Rec | undefined {
+  return TILE ? withUrls(TILE, id) : undefined;
+}
+
+/** Комната с плиточным полом: санузел/ванная/туалет (`bathroom-N`) и балкон/лоджия (`outdoor-N`) — по id комнаты тура. */
+export const hasTileFloor = (roomId: string, kind?: string): boolean => kind === "bathroom" || /^(bathroom|outdoor)(-\d+)?$/.test(roomId);

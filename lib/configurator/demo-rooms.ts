@@ -41,7 +41,12 @@ export type RoomGeo = {
 };
 type Variant = { id?: string; style?: string; room_id?: string; room_type?: string };
 type RoomMeta = { id?: string; kind?: string; ordinal?: number; titleRu?: string; titleEn?: string };
-type Data<V> = { room?: RoomGeo; rooms_geo?: Record<string, RoomGeo>; apartment_rooms?: RoomMeta[]; variants?: V[] };
+/** Где комната стоит на плане, см: юго-западный угол ЯДРА комнаты (начало координат её `poly`/проёмов) в координатах плана этажа. */
+export type RoomPos = { x: number; y: number };
+type Data<V> = { room?: RoomGeo; rooms_geo?: Record<string, RoomGeo>; apartment_rooms?: RoomMeta[]; variants?: V[];
+  /** РАССТАНОВКА ПО ПЛАНУ (T-20261209-04 п.9): есть — комнаты встают на свои места плана (стык в стык, двери ведут в соседние),
+   *  а не лесенкой; комнаты без места здесь (другой этаж) в квартиру не входят, кроме комнаты открытого варианта. Нет — лесенка. */
+  rooms_pos?: Record<string, RoomPos> };
 
 /** Комната варианта (ADR-0330 п.3): `room_id`; у старой сборки поля нет — гостиная (как `index.html:roomOfV`). */
 export const roomIdOf = (v: { room_id?: string }): string => v.room_id || LIVING;
@@ -81,17 +86,21 @@ export function planRooms<V extends Variant>(data: Data<V>, open: V, fits: (v: V
   const ids = [...new Set([roomIdOf(open), ...vs.map(roomIdOf)])].map((id, i) => ({ id, i }))
     .sort((a, b) => order(a.id) - order(b.id) || a.i - b.i).map((x) => x.id);
   const out: RoomAt<V>[] = [];
+  const pos = data.rooms_pos && Object.keys(data.rooms_pos).length ? data.rooms_pos : undefined;
   let nextX = 0, nextY = 0;   // где кончается предыдущая комната (с зазором); у косой комнаты — по охвату контура, не ядра
   for (const id of ids) {
     const mine = vs.filter((v) => roomIdOf(v) === id);
-    const variant = id === roomIdOf(open) ? open : mine.find((v) => v.style === open.style && fits(v)) ?? mine.find(fits);
-    if (!variant || (variant !== open && !fits(variant))) continue;
+    // по плану (`rooms_pos`) комната нужна и пустая — это стена между соседями; лесенкой пустую комнату не показываем (как раньше)
+    const variant = id === roomIdOf(open) ? open : mine.find((v) => v.style === open.style && fits(v)) ?? mine.find(fits) ?? (pos?.[id] ? mine[0] : undefined);
+    if (!variant || (variant !== open && !fits(variant) && !pos?.[id])) continue;
     const own = id === LIVING ? data.room ?? data.rooms_geo?.[LIVING] : data.rooms_geo?.[id];
     const geo = own ?? data.room;
     if (!geo?.w || !geo?.d) continue;
     const m = meta.get(id);
     const ext = geoExtent(geo as RoomGeo & { w: number; d: number });
-    const ox = nextX - ext.x0, oy = nextY - ext.y0;
+    const at = pos?.[id];
+    if (pos && !at && id !== roomIdOf(open)) continue;   // комната другого этажа плана
+    const ox = at ? at.x : nextX - ext.x0, oy = at ? at.y : nextY - ext.y0;
     out.push({
       id,
       kind: id === LIVING ? "living" : kindOf(m?.kind, variant.room_type, id.replace(/-\d+$/, "")),
@@ -108,6 +117,24 @@ export function planRooms<V extends Variant>(data: Data<V>, open: V, fits: (v: V
     nextY = oy + ext.y1 + ROOM_GAP_CM;
   }
   return out;
+}
+
+/**
+ * Места комнат по плану тура (`trial.panels[].rooms[].bbox`, см): комнаты ОДНОГО листа (этажа) — того, где комната `openId` (нет такой —
+ * первого листа). Угол bbox = начало координат ядра комнаты (контур `poly` и проёмы сборщик считает от него: `poly = contour − bbox`).
+ * Меньше двух комнат с местом — null: плана для сборки нет, остаётся лесенка.
+ */
+export function roomsPosFromPanels(
+  panels: { rooms?: { id?: string; bbox?: { x?: number; y?: number } }[] }[] | undefined, openId?: string,
+): Record<string, RoomPos> | null {
+  const ps = (panels ?? []).filter((p) => Array.isArray(p?.rooms));
+  const panel = ps.find((p) => p.rooms!.some((r) => r?.id === openId)) ?? ps[0];
+  const out: Record<string, RoomPos> = {};
+  for (const r of panel?.rooms ?? []) {
+    const b = r?.bbox;
+    if (r?.id && b && Number.isFinite(b.x) && Number.isFinite(b.y)) out[r.id] = { x: b.x!, y: b.y! };
+  }
+  return Object.keys(out).length >= 2 ? out : null;
 }
 
 /** Охват комнаты от угла ядра, см: ядро `0…w × 0…d`; у косой комнаты (`poly`) — охват контура (он выходит за ядро и в минус). */

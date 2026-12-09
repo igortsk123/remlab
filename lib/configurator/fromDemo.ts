@@ -17,7 +17,8 @@ import { alternatives, feedForStyle, placeOf, roomFeedKey, type FeedItem } from 
 import { planRooms, type RoomAt, type RoomGeo } from "@/lib/configurator/demo-rooms";
 import { maskedName, roleEn, styleEn } from "@/lib/configurator/demo-mask";
 import { finishPassport } from "@/lib/viewer3d/finish-passport";
-import { accentWallFor, texturedFinish } from "@/lib/viewer3d/finish-textures";
+import { reconcilePlanDoors, type JointRoom, type PlanFill } from "@/lib/configurator/plan-joints";
+import { accentWallFor, hasTileFloor, texturedFinish, wetFloorMaterial } from "@/lib/viewer3d/finish-textures";
 import { DEFAULT_CEILING_CM, apartment as apartmentSchema, type Annex, type Apartment, type CropWindow, type Opening } from "@/contracts/apartment";
 import { catalogue as catalogueSchema, type Catalogue, type Configuration } from "@/contracts/configurator";
 import { isTextileDecor, textilePart, type TextileLook, type TextilePlace } from "@/lib/configurator/textile";
@@ -184,7 +185,11 @@ type DemoRoom = RoomGeo;
  */
 export type DemoData = { room?: DemoRoom; rooms_geo?: Record<string, DemoRoom>;
   apartment_rooms?: { id?: string; kind?: string; ordinal?: number; titleRu?: string; titleEn?: string }[];
-  variants?: DemoVariant[]; variant_aliases?: Record<string, string>; feeds?: Record<string, FeedItem[]> };
+  variants?: DemoVariant[]; variant_aliases?: Record<string, string>; feeds?: Record<string, FeedItem[]>;
+  /** Места комнат на плане (`demo-rooms.ts:roomsPosFromPanels`): есть — комнаты стык в стык по плану, нет — лесенкой. */
+  rooms_pos?: Record<string, { x: number; y: number }>;
+  /** Дыры плана (`plan-joints.ts:planFillFromPanels`): участки внутри квартиры без комнаты — каждый получает свою закрытую коробку. */
+  rooms_fill?: PlanFill[] };
 
 /**
  * Какой вариант открыть по ссылке (demo-05 п.10): номер варианта меняется при пересборке витрины, а ссылки менеджеров
@@ -387,16 +392,7 @@ export function fromDemoVariant(data: DemoData, variantId: string, ctx: DemoCont
   const title = v.style ? v.style.charAt(0).toUpperCase() + v.style.slice(1) : (v.title ?? "Вариант");
   const titleEn = styleEn(v.style) || title;   // английские подписи — без кириллицы стиля (demo-31)
   const living = main.prefix === "";
-  const apartment = apartmentSchema.parse({
-    id: ctx.apartmentId,
-    baseVariant: variantId,
-    ...(v.style ? { style: v.style } : {}),
-    titleRu: `${title} — ${living ? main.geo.title ?? "гостиная" : main.titleRu}`,
-    titleEn: `${titleEn} — ${living ? "living room" : main.titleEn}`,
-    areaM2: Math.round((rooms.reduce((s, r) => s + r.geo.w * r.geo.d, 0) / 10000) * 10) / 10,
-    developerId: ctx.partnerId,
-    basePrice: ctx.basePrice,
-    rooms: rooms.map((r) => ({
+  const roomObjs = rooms.map((r) => ({
       id: r.id,
       kind: r.kind,
       titleRu: r.titleRu,
@@ -420,7 +416,24 @@ export function fromDemoVariant(data: DemoData, variantId: string, ctx: DemoCont
               ? { polyWallCm: r.geo.poly_wall_cm } : {}),
           }
         : {}),
-    })),
+    }));
+  // КОМНАТЫ ПО ПЛАНУ: общие двери — створка у одной комнаты, проём у другой; дыры плана — своя коробка (`plan-joints.ts`)
+  const planned = data.rooms_pos ? reconcilePlanDoors(roomObjs as JointRoom[]) : roomObjs;
+  const fills = data.rooms_pos ? (data.rooms_fill ?? []).map((f) => ({
+    id: f.id, kind: "bedroom" as const, titleRu: "Закрытый участок плана", titleEn: "Closed part of the plan", x: f.x, y: f.y, w: f.w, d: f.d,
+    heightCm: DEFAULT_CEILING_CM, openings: [], poly: f.poly.map(([px, py]): [number, number] => [px + f.x, py + f.y]), polyOpenings: [],
+    finish: finishPassport({ floor: { colorHex: "#c9c3b8" }, wall: { colorHex: "#e8e5e0" } }),
+  })) : [];
+  const apartment = apartmentSchema.parse({
+    id: ctx.apartmentId,
+    baseVariant: variantId,
+    ...(v.style ? { style: v.style } : {}),
+    titleRu: `${title} — ${living ? main.geo.title ?? "гостиная" : main.titleRu}`,
+    titleEn: `${titleEn} — ${living ? "living room" : main.titleEn}`,
+    areaM2: Math.round((rooms.reduce((s, r) => s + r.geo.w * r.geo.d, 0) / 10000) * 10) / 10,
+    developerId: ctx.partnerId,
+    basePrice: ctx.basePrice,
+    rooms: [...planned, ...fills],
     slots: parts.flatMap((x) => x.slots),
     cameras: parts.flatMap((x) => x.cameras),
     // Старт прогулки — у середины комнаты открытого варианта, лицом вглубь: так человек сразу видит расстановку.
@@ -649,6 +662,7 @@ function roomPart(data: DemoData, at: RoomAt<DemoVariant>, ctx: DemoContext): Ro
   // материал паспорта соседней комнаты — со своим id: одинаковый id с другим цветом слился бы с гостиной при сборке каталога
   // нет выбора застройщика — паспортная поверхность с фактурой CC0 (`finish-textures.ts`, цвет паспорта сохраняется), иначе плоская краска
   const floorMat: Mat = defOf(fc)?.material ?? (mine ? ctx.floorMaterial : undefined)
+    ?? (hasTileFloor(at.id, at.kind) && !at.geo.finish?.floor ? wetFloorMaterial(pre + "tile-floor") : undefined)   // санузел и балкон — плитка, не паркет
     ?? texturedFinish("floor", fp.floor, pre + fp.floor.id)
     ?? { id: pre + fp.floor.id, titleRu: "Пол", titleEn: "Floor", colorHex: fp.floor.colorHex, roughness: 0.7 };
   const wallMat: Mat = defOf(wc)?.material ?? (mine ? ctx.wallMaterial?.material : undefined)

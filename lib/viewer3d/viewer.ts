@@ -217,6 +217,16 @@ interface Placed {
 /** Нейтральная белая краска — когда в каталоге нет ни одного материала. */
 const NEUTRAL_WALL: Material = materialSchema.parse({ id: "neutral-white", titleRu: "Белый", titleEn: "White", colorHex: "#f2f0ec", roughness: 0.95 });
 
+/** Вид сверху: `doll` — кукольный дом (перспектива), `plan` — «Сверху» (ортокамера строго вниз), `axon` — «Аксонометрия» (ортокамера под углом). */
+export type TopStyle = "doll" | "plan" | "axon";
+/** Наклон ортокамер, градусы: «Сверху» — почти отвесно (ровно −90° камера не умеет: взгляд вдоль оси «вверх»), аксонометрия — 35° к горизонту. */
+const PLAN_PITCH = -89.5;
+const AXON_PITCH = -35;
+/** Аксонометрия — «срез»: НАРУЖНЫЕ стены, обращённые к камере, ниже в эту долю (≈1 м), иначе они закрывают комнаты; внутренние — полной высоты (владелец, TG 4137). Шторы и вид за окном в ней гасятся. */
+const AXON_WALL_K = 0.4;
+/** Поворот ортокамер: у «Сверху» — юг плана внизу, как на листе (камера смотрит вдоль −y, ось x вправо); у аксонометрии — одна из диагоналей. */
+const PLAN_HEADING = 180;
+
 export class FlatViewer {
   readonly scene = new THREE.Scene();
   private renderer: THREE.WebGLRenderer;
@@ -295,6 +305,13 @@ export class FlatViewer {
   private topTarget = new THREE.Vector2();   // точка, вокруг которой крутится вид сверху
   private topDistanceCm = 620;
   private topPitch = -52;
+  /**
+   * ВИДЫ ВСЕЙ КВАРТИРЫ (T-20261209-04 п.9, владелец TG 3938/3942): `doll` — прежний «кукольный дом» (перспектива, наклон крутится);
+   * `plan` — «Сверху»: строго вниз, ортографическая камера, север плана вверху (план в 3D); `axon` — «Аксонометрия»: ортографическая
+   * камера под 35° к горизонту, поворот вокруг квартиры по диагоналям. Активны только при `viewMode === "top"`.
+   */
+  private topStyle: TopStyle = "doll";
+  private ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 400);
   /** Последняя разрешённая сцена — по ней догружаем комнату, в которую вошли. */
   private lastScene: ResolvedScene | null = null;
   private syncing = false;
@@ -305,6 +322,9 @@ export class FlatViewer {
   /** Запечённая тень мебели на полу (`contact-shadow.ts`); пересоздаётся с оболочкой. */
   private contact: ContactShadow | null = null;
   private curtains: THREE.Group | null = null;
+  /** Стены для «среза» аксонометрии (`indexCutWalls`) и подпись последнего применённого набора. */
+  private cutWalls: { nx: number; nz: number; exterior: boolean; parts: { o: THREE.Object3D; py0: number }[] }[] = [];
+  private cutSig = "";
   private radiators: THREE.Group | null = null;
 
   constructor(
@@ -472,13 +492,15 @@ export class FlatViewer {
       const { group, floors } = buildRoom(this.matCtx, room, floorMat, wallMat, { entranceWall, doorsClosed, lamp, ...(accent ? { accent } : {}) });
       group.userData.roomId = room.id;
       for (const f of floors) f.userData.roomId = room.id;   // пол пристройки — пол её комнаты (T-20261112-36)
-      if (this.viewMode === "top") group.traverse((o) => { if (o.name === "window-view:skirt") o.visible = false; });
+      if (this.viewMode === "top") group.traverse((o) => { if (o.name === "window-view:skirt" || (o.name === "window-view" && this.topStyle !== "doll")) o.visible = false; });
       this.scene.add(group);
       this.roomGroups.set(room.id, group);
       this.floors.push(...floors);
     }
     this.aimLights();
     this.shellExtras();
+    this.indexCutWalls();
+    this.cutawayLook();
   }
 
   /** Тень мебели на полу и шторы — по комнатам квартиры; пересоздаются с оболочкой (комнаты могли смениться). */
@@ -966,7 +988,7 @@ export class FlatViewer {
     this.photo = null;
     applyPhotoShift(this.camera, 0); // сдвиг объектива — только у фото-позы
     this.scene.traverse((o) => {
-      if (o.name.startsWith("ceiling:") || o.name === "window-view:skirt") o.visible = mode !== "top";
+      if (o.name.startsWith("ceiling:") || o.name === "window-view:skirt" || o.name === "window-view") o.visible = mode !== "top" || o.name === "window-view";   // плоскость вида за окном в «кукольном доме» остаётся; в видах квартиры её гасит `setTopStyle`
     });
     if (mode === "top") {
       // по умолчанию показываем ВСЮ квартиру («кукольный дом»), а выбор комнаты приближает к ней
@@ -975,6 +997,9 @@ export class FlatViewer {
       this.heading = this.bestTopHeading(null);
       this.fitTop(null);
     } else {
+      this.topStyle = "doll";   // из прогулки обратно «сверху» — прежним «кукольным домом»; виды квартиры включает `setTopStyle`
+      this.topPitch = -52;
+      this.cutawayLook();
       this.camera.fov = this.quality.fov;
       this.camera.updateProjectionMatrix();
       if (this.currentRoom) this.goToRoom(this.currentRoom);
@@ -1019,7 +1044,7 @@ export class FlatViewer {
     this.poseAnim = null;
     if (this.viewMode === "top") {
       this.scene.traverse((o) => {
-        if (o.name.startsWith("ceiling:") || o.name === "window-view:skirt") o.visible = true;
+        if (o.name.startsWith("ceiling:") || o.name === "window-view:skirt" || o.name === "window-view") o.visible = true;
       });
     }
     this.viewMode = "photo";
@@ -1190,13 +1215,165 @@ export class FlatViewer {
     const d = this.topDistanceCm * CM;
     const tx = this.topTarget.x * CM;
     const tz = this.topTarget.y * CM;
-    this.camera.position.set(
+    const cam = this.topCamera();
+    if (cam === this.ortho) {
+      // ортографическая камера: «расстояние» задаёт размер кадра — как у перспективы с тем же углом обзора на том же расстоянии
+      const half = d * Math.tan((this.camera.fov * Math.PI) / 360);
+      const a = Math.max(0.1, this.camera.aspect);
+      this.ortho.left = -half * a;
+      this.ortho.right = half * a;
+      this.ortho.top = half;
+      this.ortho.bottom = -half;
+      this.ortho.updateProjectionMatrix();
+    }
+    // аксонометрия целится в середину высоты стен (иначе квартира съезжает вверх кадра: пол в центре, стены над ним)
+    const th = this.topStyle === "axon" ? (Math.max(...this.apartment.rooms.map((r) => r.heightCm ?? 250)) * CM) / 2 : 0.4;
+    cam.position.set(
       tx - Math.sin(rad) * Math.cos(pitchRad) * d,
-      Math.max(1.2, -Math.sin(pitchRad) * d),
+      cam === this.camera ? Math.max(1.2, -Math.sin(pitchRad) * d) : th - Math.sin(pitchRad) * d,
       tz - Math.cos(rad) * Math.cos(pitchRad) * d,
     );
-    this.camera.lookAt(tx, 0.4, tz);
-    this.camera.updateMatrixWorld();
+    cam.lookAt(tx, th, tz);
+    cam.updateMatrixWorld();
+    if (this.topStyle === "axon") this.cutawayLook();   // поворот меняет, какие наружные стены ближние
+  }
+
+  /** Камера вида сверху: перспективная («кукольный дом») или ортографическая («Сверху», «Аксонометрия»). */
+  private topCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    return this.topStyle === "doll" ? this.camera : this.ortho;
+  }
+
+  /** Вид квартиры целиком — `TopStyle`; включает режим «сверху», если он был выключен. Выбранная комната остаётся (вид приближен к ней). */
+  setTopStyle(style: TopStyle): void {
+    if (this.viewMode !== "top") this.setViewMode("top");
+    this.topStyle = style;
+    this.cutawayLook();
+    // вид за окном — плоская картинка на 30 см за стеной: в виде сверху и в аксонометрии она висит в воздухе — гасим (в «кукольном доме» прежняя)
+    this.scene.traverse((o) => { if (o.name === "window-view") o.visible = style === "doll"; });
+    if (style === "doll") {
+      this.topPitch = -52;
+      this.heading = this.bestTopHeading(null);
+    } else if (style === "plan") {
+      this.topPitch = PLAN_PITCH;
+      this.heading = PLAN_HEADING;
+    } else {
+      this.topPitch = AXON_PITCH;
+      this.heading = this.bestAxonHeading();
+    }
+    this.fitTop(this.currentRoom);
+  }
+
+  /** «Срез» аксонометрии: стены ниже, шторы убраны; в остальных видах и в прогулке — всё как было. */
+  private cutawayLook(): void {
+    const cut = this.viewMode === "top" && this.topStyle === "axon";
+    if (this.curtains) this.curtains.visible = !cut;
+    if (!cut && this.cutSig === "") return;
+    // камера смотрит из точки (−sin h, −cos h) от цели: стена, чей наружный вид обращён к ней, — ближняя
+    const rad = (this.heading * Math.PI) / 180;
+    const cx = -Math.sin(rad);
+    const cz = -Math.cos(rad);
+    const low = this.cutWalls.map((w) => cut && w.exterior && w.nx * cx + w.nz * cz > 0.25);
+    const sig = cut ? low.map((b) => (b ? "1" : "0")).join("") : "";
+    if (sig === this.cutSig) return;
+    this.cutSig = sig;
+    this.cutWalls.forEach((w, i) => {
+      for (const p of w.parts) {
+        p.o.scale.y = low[i] ? AXON_WALL_K : 1;
+        p.o.position.y = p.py0 * (low[i] ? AXON_WALL_K : 1);
+      }
+    });
+  }
+
+  /**
+   * Стены для «среза» аксонометрии: по ключу «комната:сторона» собираем все части (стена, столярка, тень стыка, плинтус, угол),
+   * наружная нормаль — по повороту куска стены (его лицо смотрит в комнату), «наружная» — за стеной на 50 см нет другой комнаты
+   * (у большинства кусков). Внутренние стены остаются полной высоты (владелец 09.12, TG 4137).
+   */
+  private indexCutWalls(): void {
+    this.cutWalls = [];
+    this.cutSig = "";
+    const kinds = new Set(["wall", "joinery", "joints", "fixtures", "corner"]);
+    for (const [roomId, g] of this.roomGroups) {
+      const byKey = new Map<string, { walls: THREE.Object3D[]; parts: { o: THREE.Object3D; py0: number }[] }>();
+      for (const o of g.children) {
+        const [kind, rid, side] = o.name.split(":");
+        if (!kind || !kinds.has(kind) || rid !== roomId || !side) continue;
+        const e = byKey.get(side) ?? { walls: [], parts: [] };
+        e.parts.push({ o, py0: o.position.y });
+        if (kind === "wall") e.walls.push(o);
+        byKey.set(side, e);
+      }
+      for (const e of byKey.values()) {
+        const first = e.walls[0];
+        if (!first) continue;
+        const nx = -Math.sin(first.rotation.y);
+        const nz = -Math.cos(first.rotation.y);
+        const outside = e.walls.filter((m) => {
+          const hit = roomAt(this.apartment, m.position.x / CM + nx * 50, m.position.z / CM + nz * 50);
+          return !hit || hit.id === roomId;
+        }).length;
+        this.cutWalls.push({ nx, nz, exterior: outside * 2 >= e.walls.length, parts: e.parts });
+      }
+    }
+  }
+
+  get topStyleNow(): TopStyle {
+    return this.topStyle;
+  }
+
+  /** Вся квартира в кадр (виды сверху): выбор комнаты снят. */
+  showAllRooms(): void {
+    if (this.viewMode !== "top") return;
+    this.roomChanged(null);
+    this.fitTop(null);
+  }
+
+  /** Сдвинуть вид сверху: `right` — вправо по экрану, `up` — вверх по экрану (см), с учётом поворота; за квартиру дальше метра не уходит. */
+  panTop(right: number, up: number): void {
+    if (this.viewMode !== "top") return;
+    const radT = (this.heading * Math.PI) / 180;
+    this.topTarget.x += Math.sin(radT) * up + Math.cos(radT) * right;
+    this.topTarget.y += Math.cos(radT) * up - Math.sin(radT) * right;
+    this.clampTopTarget();
+  }
+
+  /** Диагональ аксонометрии, с которой квартира целиком подходит ближе всего (как `bestTopHeading` у «кукольного дома»). */
+  private bestAxonHeading(): number {
+    const { corners, cx, cy } = this.topCorners(null);
+    this.topTarget.set(cx, cy);
+    const keepHeading = this.heading;
+    const keepDistance = this.topDistanceCm;
+    let best = 225;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const h of [45, 135, 225, 315]) {
+      this.heading = h;
+      const d = this.fitDistance(corners);
+      if (d < bestDistance - 1) {
+        bestDistance = d;
+        best = h;
+      }
+    }
+    this.heading = keepHeading;
+    this.topDistanceCm = keepDistance;
+    return best;
+  }
+
+  /**
+   * Комната под точкой экрана в виде сверху (нажатие на комнату — «зайти в неё»): луч с камеры вида по полам комнат; null — мимо.
+   * Работает в любом стиле сверху.
+   */
+  pickRoom(clientX: number, clientY: number, rect: DOMRect): string | null {
+    if (this.viewMode !== "top" || !rect.width || !rect.height) return null;
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.topCamera());
+    // первый видимый кусок оболочки (пол, стена; потолки в виде сверху скрыты) → комната его группы
+    const shown = (o: THREE.Object3D | null): boolean => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+    const hit = this.raycaster.intersectObjects([...this.roomGroups.values()], true).find((h) => shown(h.object));
+    for (let o: THREE.Object3D | null = hit?.object ?? null; o; o = o.parent) {
+      const id = o.userData?.roomId;
+      if (typeof id === "string" && id) return id.startsWith("fill-") ? null : id;   // закрытый участок плана — не комната
+    }
+    return null;
   }
 
   /** Углы коробки (пол + стены) комнаты или всей квартиры — по ним и кадрируем. */
@@ -1206,7 +1383,9 @@ export class FlatViewer {
     const x1 = room ? room.x + room.w : Math.max(...this.apartment.rooms.map((r) => r.x + r.w));
     const y0 = room ? room.y : Math.min(...this.apartment.rooms.map((r) => r.y));
     const y1 = room ? room.y + room.d : Math.max(...this.apartment.rooms.map((r) => r.y + r.d));
-    const top = Math.max(...this.apartment.rooms.map((r) => r.heightCm ?? 250));
+    const full = Math.max(...this.apartment.rooms.map((r) => r.heightCm ?? 250));
+    // в «срезе» аксонометрии стены низкие — в кадр берём их (и шкафы над ними) с запасом, а не полную высоту: иначе квартира мелкая
+    const top = full;
     const corners: THREE.Vector3[] = [];
     for (const x of [x0, x1]) for (const y of [y0, y1]) for (const h of [0, top]) {
       corners.push(new THREE.Vector3(x * CM, h * CM, y * CM));
@@ -1227,7 +1406,7 @@ export class FlatViewer {
       this.placeTopCamera();
       let worst = 0;
       for (const c of corners) {
-        const ndc = c.clone().project(this.camera);
+        const ndc = c.clone().project(this.topCamera());
         worst = Math.max(worst, Math.abs(ndc.x), Math.abs(ndc.y));
       }
       return Number.isFinite(worst) && worst <= 0.97;
@@ -1308,8 +1487,12 @@ export class FlatViewer {
     this.faceAt = null;
     if (this.viewMode === "top") {
       // сверху мышь крутит сцену вокруг точки и меняет наклон, а не «голову»
+      if (this.topStyle === "plan") return;   // «Сверху» — план в 3D: север вверху, не крутится (двигать и приближать можно)
       this.heading = (this.heading + dxPx * 0.25 + 360) % 360;
-      this.topPitch = Math.max(-85, Math.min(-22, this.topPitch - dyPx * 0.2));
+      // аксонометрия — угол к горизонту держим в рабочих пределах: ниже стены закрывают комнаты, выше она перестаёт быть «под углом»
+      this.topPitch = this.topStyle === "axon"
+        ? Math.max(-50, Math.min(-25, this.topPitch - dyPx * 0.2))
+        : Math.max(-85, Math.min(-22, this.topPitch - dyPx * 0.2));
       return;
     }
     if (this.viewMode === "photo" && this.photo) {
@@ -2069,18 +2252,9 @@ export class FlatViewer {
     }
     const rad = (this.heading * Math.PI) / 180;
     if (this.viewMode === "top") {
-      // вид сверху: камера на дуге вокруг точки интереса
-      const pitchRad = (this.topPitch * Math.PI) / 180;
-      const d = this.topDistanceCm * CM;
-      const tx = this.topTarget.x * CM;
-      const tz = this.topTarget.y * CM;
-      this.camera.position.set(
-        tx - Math.sin(rad) * Math.cos(pitchRad) * d,
-        Math.max(1.2, -Math.sin(pitchRad) * d),
-        tz - Math.cos(rad) * Math.cos(pitchRad) * d,
-      );
-      this.camera.lookAt(tx, 0.4, tz);
-      this.renderer.render(this.scene, this.camera);
+      // вид сверху: камера на дуге вокруг точки интереса (перспективная или ортографическая — `topStyle`)
+      this.placeTopCamera();
+      this.renderer.render(this.scene, this.topCamera());
       return;
     }
     const pitchRad = (this.pitch * Math.PI) / 180;
@@ -2278,12 +2452,16 @@ export class FlatViewer {
         this.camera.aspect = width / height;
         if (this.photo) this.camera.fov = verticalFov(this.photo.fov ?? 72, this.camera.aspect);
         this.camera.updateProjectionMatrix();
-        this.renderer.render(this.scene, this.camera);
+        if (this.viewMode === "top") {
+          this.placeTopCamera();   // ортокамера берёт пропорцию кадра отсюда
+          this.renderer.render(this.scene, this.topCamera());
+        } else this.renderer.render(this.scene, this.camera);
       } finally {
         if (ring) ring.visible = true;
         this.camera.aspect = prevAspect;
         this.camera.fov = prevFov;
         this.camera.updateProjectionMatrix();
+        if (this.viewMode === "top") this.placeTopCamera();
       }
     });
   }
