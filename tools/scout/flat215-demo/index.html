@@ -15296,7 +15296,25 @@ function quizPick(rule, answers, available, styleColours){
 #vkTop button.on{background:#b06a4a;color:#fff}
 #vkTop button,#vkInfo button{background:rgba(255,255,255,.14);color:#fff}
 #vkTop button:hover,#vkInfo button:hover{background:rgba(255,255,255,.26)}
-#vkStage{position:relative;flex:1;min-height:0;touch-action:none}
+#vkBody{flex:1;min-height:0;display:flex}
+#vkStage{position:relative;flex:1;min-width:0;min-height:0;touch-action:none}
+#vkSide{display:none;width:340px;flex:0 0 340px;flex-direction:column;overflow:auto;background:#faf7f3;color:#2b2623;font-weight:500}
+#vkSide.on{display:flex}
+#vkSide .vkSH{position:sticky;top:0;z-index:1;display:flex;align-items:baseline;gap:10px;width:100%;border-radius:0;padding:12px 14px;background:#fff;color:#2b2623;text-align:left;border-bottom:1px solid #e8e0d8;flex:0 0 auto}
+#vkSide .vkSN{font-size:16px;font-weight:700}
+#vkSide .vkSS{margin-left:auto;font-size:13px;color:#7a6f68;white-space:nowrap}
+#vkSide .vkSC{display:none;font-size:11px;color:#7a6f68}
+#vkSide .vkSL{padding:2px 14px}
+.vkRow{display:grid;grid-template-columns:56px 1fr auto;gap:10px;padding:10px 0;border-bottom:1px solid #e8e0d8;align-items:start}
+.vkRow img,.vkNo{width:56px;height:56px;object-fit:contain;background:#fff;border-radius:8px}
+.vkT b{display:block;font-size:14px;line-height:1.25}
+.vkT span{display:block;font-size:12px;color:#7a6f68;margin-top:2px}
+.vkT a{display:inline-block;margin-top:3px;font-size:12px;color:#b06a4a}
+.vkP{font-size:14px;font-weight:700;white-space:nowrap}
+.vkEmpty{padding:18px 0;font-size:13px;color:#7a6f68}
+#vkSide .vkSW:hover{background:#9c5a3c}
+#vkSide .vkSW{position:sticky;bottom:10px;margin:10px 14px 14px;background:#b06a4a;color:#fff;flex:0 0 auto}
+@media(max-width:700px){#vkBody.side{flex-direction:column}#vkSide{width:auto;flex:0 0 auto;max-height:50px;overflow:hidden}#vkSide.open{max-height:55vh;overflow:auto}#vkSide .vkSC{display:inline}#vkSide.open .vkSC{transform:rotate(180deg)}}
 #vkStage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #vkHint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);padding:7px 12px;border-radius:12px;background:rgba(0,0,0,.55);font-weight:500;font-size:13px;pointer-events:none;text-align:center;max-width:92%}
 #vkInfo{position:absolute;left:10px;right:10px;bottom:10px;display:none;align-items:center;gap:8px;padding:9px 10px;border-radius:14px;background:rgba(0,0,0,.66);flex-wrap:wrap}
@@ -15309,7 +15327,7 @@ function quizPick(rule, answers, available, styleColours){
 #vkRooms button.on{background:#b06a4a}
 #vkLoad{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:500;opacity:.85}
 </style>
-<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkStage"><div id="vkLoad"></div><div id="vkRooms"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div></div>
+<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkBody"><div id="vkStage"><div id="vkLoad"></div><div id="vkRooms"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div><div id="vkSide"></div></div></div>
 <script>
 (function(){
   'use strict';
@@ -15367,8 +15385,37 @@ function quizPick(rule, answers, available, styleColours){
     for(var i=0;i<list.length;i++){ try{ if(roomIdOf(list[i])===id) return i; }catch(e){} }
     return -1;
   }
+  // ТОВАРЫ ТЕКУЩЕЙ КОМНАТЫ В «ПРОГУЛКЕ» (TG 4244): ПК — справа, телефон — свёрнутая полоса снизу; меняются сами при переходе в другую комнату
+  function esc(x){ return typeof escHtml==='function'?escHtml(String(x==null?'':x)):String(x==null?'':x).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+  function goodsOf(id){
+    var i=variantOfRoom(id); if(i<0)return null;
+    var v=allVariants()[i], all=variantProducts(v), own=variantItems(v);
+    return {all:all, own:own, sum:totalsOf(all).sum};
+  }
+  function side(id){
+    var box=$('vkSide'), name=roomTitle(id), g=id?goodsOf(id):null;
+    if(openStyle!=='walk'||!name){ box.classList.remove('on'); $('vkBody').classList.remove('side'); size(); return; }
+    var rows=g?g.all.map(function(a){
+      var own=g.own.find(function(i){ return (skuOf(i)||{}).name===a.name; });
+      var boxy=typeof trIconsOn==='function'&&trIconsOn()&&!!own&&!(skuOf(own)||{}).msid;   // предмет без модели (коробка, ковёр) — не товар
+      var meta=[(a.role||''),(typeof itemShop==='function'&&itemShop(a))||''].filter(Boolean).join(' · ')+((a.qty||1)>1?' · '+a.qty+' '+T('шт.','pcs'):'')+(boxy?' · '+T('пока без модели','no model yet'):'');
+      var url=typeof itemUrl==='function'?itemUrl(a):'';
+      return '<div class="vkRow">'+(a.img?'<img src="'+esc(a.img)+'" alt="" loading="lazy">':'<div class="vkNo"></div>')
+        +'<div class="vkT"><b>'+esc(typeof itemName==='function'?itemName(a,a.role):a.name)+'</b><span>'+esc(meta)+'</span>'
+        +(url&&!boxy?'<a href="'+esc(url)+'" target="_blank" rel="noopener">'+T('В магазин','To the shop')+'</a>':'')+'</div>'
+        +'<div class="vkP">'+(boxy?'':esc(money(a.price)))+'</div></div>';
+    }).join(''):'';
+    var head='<button type="button" class="vkSH" id="vkSH" aria-expanded="false"><span class="vkSN">'+esc(name)+'</span><span class="vkSS">'+(g?T('Товары','Goods')+' · '+g.all.length+' · '+esc(money(g.sum)):'')+'</span><span class="vkSC" aria-hidden="true">▲</span></button>';
+    box.innerHTML=head+'<div class="vkSL">'+(rows||'<div class="vkEmpty">'+T('В этой комнате пока нет товаров','No goods in this room yet')+'</div>')+'</div>'
+      +(g?'<button type="button" class="vkSW" id="vkSW">'+T('Открыть окно комнаты','Open the room window')+'</button>':'');
+    box.classList.remove('open'); box.classList.add('on'); $('vkBody').classList.add('side');
+    $('vkSH').addEventListener('click',function(){ var o=!box.classList.contains('open'); box.classList.toggle('open',o); $('vkSH').setAttribute('aria-expanded',o?'true':'false'); });
+    var w=$('vkSW'); if(w)w.addEventListener('click',function(){ var i=variantOfRoom(id); close(); if(i>=0&&typeof vwOpenVariant==='function')vwOpenVariant(i); });
+    size();
+  }
   function showInfo(id){
     var name=roomTitle(id);
+    if(openStyle==='walk'){ picked=id; $('vkInfo').classList.remove('on'); $('vkHint').textContent=''; side(id); return; }   // в прогулке название и товары — в боковой панели
     if(!name){ $('vkInfo').classList.remove('on'); return; }
     picked=id;
     $('vkName').textContent=name;
@@ -15387,9 +15434,9 @@ function quizPick(rule, answers, available, styleColours){
         var id=roomId||here||offRoom||(sc.rooms()[0]&&sc.rooms()[0].id);
         if(id){ here=id; sc.enterRoom(id); }
         chips(); if(id)showInfo(id);
-      } else { chips(); }
+      } else { chips(); side(null); }
     }
-    if(!$('vkInfo').classList.contains('on'))hint();
+    if(!$('vkInfo').classList.contains('on')&&s!=='walk')hint();
   }
   function size(){
     if(!sc)return; var st=$('vkStage');
@@ -15400,7 +15447,7 @@ function quizPick(rule, answers, available, styleColours){
     $('vkBox').classList.remove('on');
     if(sc){ try{sc.stop();}catch(e){} try{sc.dispose();}catch(e){} sc=null; }
     if(cv&&cv.parentNode)cv.parentNode.removeChild(cv); cv=null;
-    $('vkRooms').classList.remove('on');
+    $('vkRooms').classList.remove('on'); $('vkSide').classList.remove('on'); $('vkBody').classList.remove('side');
     document.documentElement.style.overflow='';
     syncBar();
   }
@@ -15486,6 +15533,7 @@ function quizPick(rule, answers, available, styleColours){
   });
   document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&$('vkBox').classList.contains('on'))close(); });
   window.addEventListener('resize',function(){ if(sc)size(); });
+  if(typeof ResizeObserver==='function')new ResizeObserver(function(){ if(sc)size(); }).observe($('vkStage'));   // боковая панель/полоса меняет размер сцены
   window.__vidyKvartiry={open:open,close:close,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
   texts(); setInterval(syncBar,1000); syncBar();
 })();
