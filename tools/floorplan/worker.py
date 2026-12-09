@@ -29,7 +29,7 @@ TRIAL_FP_CACHE (кэш analyze стенда, по умолчанию нет).
 (`try_etazhi.py job`: проверка SHA256SUMS снимка перед каждым заданием, агент Opus по подписке, сторож, переходник в result.json); первый проход —
 только стены, фото тура нет; из пересборок — только `edit` (`etazhi_edit.EtazhiEdit`): правка окон и дверей владельца (С4 — одна версия «стены и
 проёмы», затем план с правками для 3D, `send_edited_plan`) и «Подтвердить планировку» (`confirm`) → мебель гостиной и спален (T-try-mebel-etazhi,
-TG 2362; TRIAL_ETAZHI_FURNISH=0 — откат: подтверждение без мебели); TRIAL_ETAZHI_SNAP — снимок (по умолчанию ZHIVOY), TRIAL_ETAZHI_DAY_CAP — прогонов агента в сутки на всю /try (100; стоп
+TG 2362; TRIAL_ETAZHI_FURNISH=0 — откат: подтверждение без мебели; =2 — мебель по ответу нейросети, `opus_mebel_tur.py`, T-20261209-04); TRIAL_ETAZHI_SNAP — снимок (по умолчанию ZHIVOY), TRIAL_ETAZHI_DAY_CAP — прогонов агента в сутки на всю /try (100; стоп
 недели снят, TG 1963/1966), TRIAL_ETAZHI_TIMEOUT_S (2400), TRIAL_ETAZHI_PY (питон раннера снимка).
 С1 (план try-skvoznoy-02): сервер с экраном Э2 шлёт в claim `komnaty` → фаза `komnaty` (таблица комнат → POST …/komnaty, задание ЖДЁТ «Далее»,
 агент не зовётся); после «Далее» — `build` в той же папке с журналом правок. В конце задания (готово или сбой) — шаги вызовов на POST …/trace
@@ -153,6 +153,9 @@ class Cfg:
     # «Подтвердить планировку» на пути Этажей → мебель гостиной и спален (`etazhi_edit`, T-try-mebel-etazhi, TG 2362); TRIAL_ETAZHI_FURNISH=0 — откат:
     # подтверждение как правка окон и дверей («стены и проёмы»). Первый проход etazhi мебели не строит в любом случае (`furnish` выше).
     etazhi_furnish: bool = True
+    # TRIAL_ETAZHI_FURNISH=2 — мебель по ответу нейросети (`opus_mebel_tur.py`, T-20261209-04, TG 4267) вместо старых стадий: 0 — без мебели, 1 — старый конвейер,
+    # 2 — по нейросети (умолчание остаётся 1, пока директор не посмотрит кадры)
+    etazhi_nejroset: bool = False
 
     @classmethod
     def from_env(cls, env=os.environ) -> 'Cfg':
@@ -179,6 +182,7 @@ class Cfg:
                    furnish=env.get('TRIAL_FURNISH', '1') != '0' and reader != 'etazhi',     # etazhi: мебели нет (слово владельца 4214)
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
                    etazhi_furnish=env.get('TRIAL_ETAZHI_FURNISH', '1') != '0',
+                   etazhi_nejroset=env.get('TRIAL_ETAZHI_FURNISH', '1') == '2',
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
                    cards=env.get('TRIAL_CARDS', '1') != '0')
@@ -946,6 +950,23 @@ class Worker:
         """План агента задания (`<задание>/etazhi/run/<sid>/opus/plan-clean.json`, где `try_etazhi.Ctx.opus`)."""
         return wd / 'etazhi' / 'run' / try_trace.sid_of(jid) / 'opus' / 'plan-clean.json'
 
+    def agent_plan(self, jid: str, wd: Path) -> Path | None:
+        """План агента для мебели по нейросети (режим 2): с сервера (`GET …/<id>/plan` — тот же, что воркер отправил `send_plan`), а не из папки первого
+        прохода: у пересборки своя папка, а прежняя могла быть убрана или лежать на другой машине. → путь копии в папке пересборки | None (сбой —
+        журнал: подтверждение уйдёт версией «стены и проёмы»)."""
+        try:
+            st, body = self.api.call('GET', f'/api/trial/worker/{jid}/plan', read_max=PLAN_MAX + 64 * 1024)
+        except NetError as e:
+            log(f'{jid}: план агента для мебели: {e}')
+            return None
+        plan = (body or {}).get('plan') if st == 200 else None
+        if not isinstance(plan, dict):
+            log(f'{jid}: плана агента для мебели нет ({st})')
+            return None
+        p = wd / 'plan-agent.json'
+        p.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
+        return p
+
     def send_plan(self, jid: str, wd: Path) -> bool:
         """План агента → прод `POST …/<id>/plan` (Bearer) — кнопка «Посмотреть в 3D» (planwalk) на Э4. Тело `{id, plan}`; файла нет или он
         больше 2 МБ — тихо пропустить (кнопки не будет); сбой — только журнал. Сервер хранит его и как ИСХОДНЫЙ (правки С4 ложатся на него)."""
@@ -1129,7 +1150,9 @@ class Worker:
             elif edit and etazhi:
                 import etazhi_edit
                 cv = etazhi_edit.EtazhiEdit(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops,
-                                            confirm=rb.get('confirm') is True, furnish=self.cfg.etazhi_furnish)
+                                            confirm=rb.get('confirm') is True, furnish=self.cfg.etazhi_furnish,
+                                            nejroset=self.cfg.etazhi_nejroset,
+                                            plan_path=self.agent_plan(jid, wd) if self.cfg.etazhi_nejroset and rb.get('confirm') is True else None)
                 end = cv.rebuild()
             elif edit:
                 end = conveyor.EditRebuild(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops,

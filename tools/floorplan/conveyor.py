@@ -82,6 +82,7 @@ def bedroom_stage_ready() -> bool:
 def default_cmds(py: str) -> dict:
     """Команды стадий (префиксы; аргументы добавляет конвейер). `bedrooms: None` — модуля спален нет."""
     return {'bundle': [py, str(SCOUT / 'trial_bundle.py')],
+            'opus': [py, str(SCOUT / 'opus_mebel_tur.py')],     # мебель по ответу нейросети (T-20261209-04, TG 4267): `etazhi_edit`, режим 2
             'living': [py, str(SCOUT / 'trial_demo.py')],
             'bedrooms': [py, str(HERE / 'conveyor.py'), 'bedrooms'] if bedroom_stage_ready() else None}
 
@@ -116,6 +117,7 @@ class Conveyor:
         self.prev_bundle: Path | None = None         # файл последней СОБРАННОЙ версии: следующая сборка берёт из него пары ракурсов (`trial_bundle --old`, R1 tour-speed-01)
         self.cur_bytes: bytes | None = None          # её точные байты (итоговая публикация «только последней» — `final_only`)
         self.final_only = False                      # пересборка: промежуточные версии не публикуются, только итог
+        self.opus_plan: Path | None = None           # план агента: есть — версию собирает `opus_mebel_tur` (мебель по ответу нейросети, etazhi_edit режим 2)
         self.walls = False                           # итоговая версия БЕЗ стадий мебели (путь Этажей): сборщику `--walls-only` — «ждёт подтверждения», не «подбирается»
         self.release: list = []
         self.timings: dict = {}
@@ -152,20 +154,27 @@ class Conveyor:
         промежуточная у пересборки): ракурсы не считаем (`trial_bundle --no-cams`, до 2 мин на версию)."""
         self.n += 1
         out = self.wd / f'bundle-{self.n}-{tag}.json'
-        cmd = self.cmds['bundle'] + [self.jid, str(self.result_path)]
-        if scene:
-            cmd += ['--scene', str(scene)]
-        if parts:
-            cmd += ['--parts', str(parts)]
-        if self.release:
-            cmd += ['--release', ','.join(self.release)]
-        if self.walls:
-            cmd += ['--walls-only']
-        if not cams:
-            cmd += ['--no-cams']
-        elif self.prev_bundle is not None:           # v2 берёт пары у v1, v3 — у v2 (гостиная та же): ракурсы 208 с на версию не считаются заново
-            cmd += ['--old', str(self.prev_bundle)]
-        cmd += ['--out', str(out)]
+        opus = getattr(self, 'opus_plan', None)
+        if opus:                                     # мебель по ответу нейросети: сборщик `opus_mebel_tur.py` (стены + предметы ответа), без сцены и стадий
+            cmd = self.cmds['opus'] + [self.jid, str(self.result_path), str(opus)]
+            if not cams:
+                cmd += ['--no-cams']
+            cmd += ['--out', str(out)]
+        else:
+            cmd = self.cmds['bundle'] + [self.jid, str(self.result_path)]
+            if scene:
+                cmd += ['--scene', str(scene)]
+            if parts:
+                cmd += ['--parts', str(parts)]
+            if self.release:
+                cmd += ['--release', ','.join(self.release)]
+            if self.walls:
+                cmd += ['--walls-only']
+            if not cams:
+                cmd += ['--no-cams']
+            elif self.prev_bundle is not None:       # v2 берёт пары у v1, v3 — у v2 (гостиная та же): ракурсы 208 с на версию не считаются заново
+                cmd += ['--old', str(self.prev_bundle)]
+            cmd += ['--out', str(out)]
         rc, why = self._stage(f'bundle-{self.n}-{tag}', cmd, self.cfg.bundle_timeout_s)
         if why:
             return None, f'bundle_{why}'
