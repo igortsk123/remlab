@@ -17,6 +17,9 @@
   С 29.11 то же правило зовёт и первый проход (`try_etazhi.build_result`): спальни есть в туре ещё до «Подтвердить»; здесь оно
   досчитывает старые задания (их result.json собран без него) — у новых комнат kind other для него уже не осталось.
   Итог мебели версии — `trial.furniture_outcome` пакета (`trial_bundle.furniture_summary`).
+  РЕЖИМ 2 (`TRIAL_ETAZHI_FURNISH=2`, T-20261209-04, владелец TG 4267): подтверждение собирает версию `opus_mebel_tur.py` — мебель ВО ВСЕХ комнатах, где
+  нейросеть дала предметы (центр, размер, поворот — из ответа), товар наш по типу и размеру, нет товара — серая коробка; один вариант на комнату,
+  стили не переключаются; стадии `trial_demo`/`trial_bedroom` не идут. Откат — значение 1 (старый конвейер) или 0 (без мебели).
 * Фото тура (рендеры Salad) на пути Этажей нет ни в каком случае (`_tour` — пусто): только мебель.
 Агент Opus и платное не зовутся: лист заново не читается. После публикации воркер переносит итог проёмов на исходный план агента для 3D
 (`plan_edits.from_result`, `worker.send_edited_plan`). Модуль отдельный (директор 29.11): `try_etazhi.py` и `conveyor.py` не меняются.
@@ -75,11 +78,18 @@ class EtazhiEdit(conveyor.EditRebuild):
     """`kind: edit` на пути Этажей → 'published' | 'stale' | 'lost' | 'stop' | 'failed:<код>'.
     `confirm` — «Подтвердить планировку»; `furnish` — настройка `TRIAL_ETAZHI_FURNISH` (выкл — подтверждение как правка: стены и проёмы)."""
 
-    def __init__(self, w, lease: dict, wd, hb, result_path, job_id: str, rooms, edits, opening_edits=None, confirm=False, furnish=True):
+    def __init__(self, w, lease: dict, wd, hb, result_path, job_id: str, rooms, edits, opening_edits=None, confirm=False, furnish=True,
+                 nejroset=False, plan_path=None):
         super().__init__(w, lease, wd, hb, result_path, job_id, rooms, edits, opening_edits=opening_edits, confirm=confirm)
-        self.mebel = bool(self.confirm and furnish)
+        # `nejroset` — режим 2 настройки `TRIAL_ETAZHI_FURNISH` (T-20261209-04, владелец TG 4267): мебель по ответу нейросети (`opus_mebel_tur.py`),
+        # старые стадии (гостиная `trial_demo`, спальни `trial_bedroom`) не идут; `plan_path` — копия плана агента с сервера (`worker.agent_plan`)
+        self.opus = bool(self.confirm and furnish and nejroset)
+        self.mebel = bool(self.confirm and furnish and not self.opus)
+        if self.opus and plan_path is not None and Path(plan_path).is_file():
+            self.opus_plan = Path(plan_path)
         if self.mebel:
             self.want = [VSE]                    # подтвердил план — согласие «размеры примерные» для всех ждущих проверки
+        if self.mebel or self.opus:
             res = json.loads(json.dumps(self.result))       # копия: канон (`self.canon`) не трогаем
             got = spalni(res)
             if got:
@@ -121,8 +131,36 @@ class EtazhiEdit(conveyor.EditRebuild):
         self._progress_write()
         return None
 
+    def _rebuild_opus(self) -> str:
+        """Мебель по ответу нейросети: ОДНА итоговая версия — стены и проёмы плюс предметы ответа (центр, размер, поворот — из ответа; товар наш по типу
+        и размеру, нет товара — серая коробка), `opus_mebel_tur.py` вместо стадий гостиной и спален. Плана агента нет или сборщик отказал —
+        версия «стены и проёмы», как при `TRIAL_ETAZHI_FURNISH=0` (подтверждение не теряется)."""
+        t0 = time.time()
+        if self.opus_plan is None:
+            self.log('etazhi: мебель по нейросети — плана агента задания нет, версия «стены и проёмы» без мебели')
+        else:
+            self.log(f'etazhi: «Подтвердить планировку» — мебель по ответу нейросети (план {self.opus_plan.name}), правленые комнаты {sorted(self.dirty)}')
+        self.walls = True
+
+        def fallback(code):
+            self.log(f'etazhi: мебель по нейросети не собралась ({code}) — версия «стены и проёмы» без мебели')
+            self.opus_plan = None
+            return None, None
+        self.step('v1-final', None, None, fallback)
+        self.timings['rebuild_s'] = round(time.time() - t0, 1)
+        if self.stopped:
+            return self.stopped
+        if self.cur is None:
+            return 'failed:pipeline_error'
+        self.log(f'мебель по нейросети: {self.outcome}, время {json.dumps(self.timings)}')
+        if self.outcome in ('published', 'stale'):
+            return self.outcome
+        return 'failed:pipeline_error'
+
     def rebuild(self) -> str:
         self._log_off_wall()
+        if self.opus:
+            return self._rebuild_opus()
         if self.mebel:
             self.log(f'etazhi: «Подтвердить планировку» — мебель (гостиная, спальни), правленые комнаты {sorted(self.dirty)}')
             return super().rebuild()

@@ -4013,6 +4013,16 @@ function dimsText(o){ // размеры показываем только изв
 function totalsOf(products){ return {n:products.length, sum:products.reduce((t,a)=>t+(a.price||0)*(a.qty||1),0)}; }
 function variantProducts(v){ return productsOf(variantItems(v), variantDecor(v)); }
 function variantCount(v){ return totalsOf(variantProducts(v)).n; }
+// BOXES START
+// КОРОБКА НЕ ТОВАР (T-20261209-04, слово директора по плану мебели нейросети): предмет ответа нейросети без подходящего товара — серая коробка его размера
+// (`strategy: opus_box`, `opus_mebel_tur.py`) — стоит в сцене, но в «N товаров», список и цену не идёт; её число — подписью «+ K коробок»
+const isBoxItem=i=>!!(i&&i.strategy==='opus_box');
+function variantBoxes(v){ return (variantItems(v)||[]).filter(isBoxItem).length; }
+function boxesWord(k){ const en=LANG==='en', one=en?'box':'коробка', few=en?'boxes':'коробки', many=en?'boxes':'коробок';
+  return k+' '+(en?(k===1?one:many):(k%10===1&&k%100!==11?one:(k%10>=2&&k%10<=4&&(k%100<10||k%100>=20)?few:many))); }
+// «N товаров + K коробок» / «K коробок» (товаров нет) / «N товаров» (коробок нет — как было); `word` — «товар/товара/товаров» для N
+function countText(n,v,word){ const k=variantBoxes(v); return k?(n?n+' '+word+' + '+boxesWord(k):boxesWord(k)):n+' '+word; }
+// BOXES END
 function variantPrice(v){ return totalsOf(variantProducts(v)).sum; }
 function myVariants(){
   try{return JSON.parse(localStorage.getItem('flat215-mine')||'[]');}catch(e){return [];}
@@ -6883,7 +6893,7 @@ function decorWhere(x){
   return s?dwOn(s.role,true):dwT('noTop');
 }
 function basket(){                    // СПИСОК ТОВАРОВ КОМНАТЫ — справа от плана (структура референса,
-  const withSku=items.filter(i=>i.sku&&i.sku.name);   // 26.08): строка = миниатюра, название, магазин,
+  const withSku=items.filter(i=>i.sku&&i.sku.name&&!isBoxItem(i));   // 26.08): строка = миниатюра, название, магазин,
   const box=document.getElementById('blist');         // цена, «Заменить» и ссылка в магазин; снизу итог
   if(!withSku.length){box.innerHTML='<div class="hint">Товары ещё не назначены: выберите комплект или подберите предмет вручную.</div>';priceCard(0,0);return;}
   const groups=groupBySku(withSku);
@@ -7247,7 +7257,7 @@ function listJpg(){
   // картинка — не текст страницы, слой перевода её не видит: переводим стиль и роль его же функцией (verify b2b-12)
   const T=t=>(EN&&window.__trText&&window.__trText(String(t||'')))||String(t||'');
   const st=T(v.style||v.title||'');
-  const withSku=items.filter(i=>i.sku&&i.sku.name);
+  const withSku=items.filter(i=>i.sku&&i.sku.name&&!isBoxItem(i));
   const groups=groupBySku(withSku).concat(decorList().map(x=>({sku:x.sku,slots:[x],first:x})));
   const W=1080, rowH=78, top=230, H=top+groups.length*rowH+170;
   const c=document.createElement('canvas'); c.width=W; c.height=H; const g=c.getContext('2d');
@@ -7287,7 +7297,7 @@ function openList(){
     return `<div class="srow${i===cur?' on':''}"><span>${x.style||x.title||''}`+
       (n?` <span class="c">(${n})</span>`:'')+`</span><span>${money(pr)}</span></div>`;
   }).join('');
-  const withSku=items.filter(i=>i.sku&&i.sku.name);
+  const withSku=items.filter(i=>i.sku&&i.sku.name&&!isBoxItem(i));
   // на странице «на вынос» декор идёт наравне с мебелью, по одной штуке
   const groups=groupBySku(withSku).concat(decorList().map(x=>({sku:x.sku,slots:[x],first:x})));
   const list=groups.map(gr=>{const p=gr.sku, n=buys(gr.slots.length,p);
@@ -7791,7 +7801,7 @@ function saveShots(){ /* браузер кадры не хранит: состо
 // уходили голые картинки без цен и ссылок — то есть без того, ради чего подборка и нужна.
 // Список строим на странице: она точно знает, что стоит в комнате.
 function productsOf(list, decor){
-  const withSku=(list||[]).filter(i=>(i.sku||{}).name);
+  const withSku=(list||[]).filter(i=>(i.sku||{}).name&&!isBoxItem(i));
   const out=groupBySku(withSku).map(gr=>{const p=gr.sku, n=buys(gr.slots.length,p);
     return {name:p.name,price:p.price,url:p.url,img:p.img,shop:p.shop,sid:p.sid||'',
             role:gr.first.role,qty:n};});
@@ -8640,7 +8650,7 @@ function drawHome(force){
       (c.refused&&TRIAL()&&trCanFurnish()&&roomOutcome(c.r.id)==='awaiting'?`<button class="btn tr-fur" type="button" data-tr-furnish="${escHtml(c.r.id)}">${EN?'Furnish':'Обустроить'}</button>`:'')+
       `<button class="hm-go" type="button" data-swap="${c.i}" aria-label="${EN?'Open the room':'Открыть комнату'}">›</button></div></article>`;}
     return `<button class="hm-pick${on?' on':''}" type="button" data-room-pick="${c.i}" aria-pressed="${on}"><b>${t}</b>`+
-      `<span>${trJoin(money(c.sum),c.n+' '+plural(c.n))}</span></button>`+
+      `<span>${trJoin(money(c.sum),countText(c.n,c.v,plural(c.n)))}</span></button>`+
       `<article class="hm-room${on?' on':''}" data-room="${c.r.id}" data-style="${c.want}"${vs!==c.want?` data-shown="${vs}"`:''} data-variant="${escHtml(c.v.id)}" data-open="${c.i}"${c.stale?' data-stale="1"':''}>`+
       `<div class="hm-ph${c.stale?' stale':''}" data-open="${c.i}">`+
       // ЧЁТКО НА КОМПЬЮТЕРЕ (photo-sharp-keep-01, владелец 07.11 TG 349: «фото сжимается, пока не увеличишь»): миниатюра — 640 px,
@@ -11063,8 +11073,8 @@ function vwSum(){
     t.onRequest.length?`<div class="vpl-dev">${EN?'price on request: ':'цена уточняется у менеджера: '}${t.onRequest.map(escHtml).join(', ')}</div>`:''].join(''):'';
   // ПЛАШКА СЕРТИФИКАТА (demo-02 v3, владелец 16.10: «явно и ярко: сертификат на N, выбрано столько-то, остаток такой-то»):
   // отдельный элемент над шторкой (телефон) / шапкой колонки (компьютер), вне прокрутки — сумма видна при замене из глубины списка
-  if(TR_NOGOODS())return `<div class="vpl-h"><span>${n} ${word}</span></div>`;   // проба: число предметов без цены
-  if(!cert)return `<div class="vpl-h"><span>${n} ${word}</span><b data-k="sum" data-to="${sumC}">${money(sumC)}</b></div>${extra}`;
+  if(TR_NOGOODS())return `<div class="vpl-h"><span>${countText(n,v,word)}</span></div>`;   // проба: число предметов без цены
+  if(!cert)return `<div class="vpl-h"><span>${countText(n,v,word)}</span><b data-k="sum" data-to="${sumC}">${money(sumC)}</b></div>${extra}`;
   // ШКАЛА ОКНА = ШКАЛА НИЗА ГЛАВНОЙ (макет 373:7035, home-figma-02; прежде — корзина избранного и «светлая часть — что добавит»):
   // «Выбрано» — все комнаты главной, эта — своей нынешней расстановкой (замена видна сразу); полоса двумя цветами — эта комната и
   // другие, легенда «Эта комната X» (строки «Другие комнаты» нет, T-20261108-74); в «i» — доступно/выбрано/осталось, как на главной
@@ -11100,7 +11110,8 @@ function vwChipWord(){ const EN=LANG==='en'; return TRIAL()&&!devGroups().length
 function vwChipText(){ const v=allVariants()[cur]||{}, n=variantCount(v);
   if(!n&&(varRefused(v)||varPending(v)))return '⌃ '+vwChipWord();   // комната без мебели — без «· 0»
   const p=fmtCard(toCard(variantPrice(v)));   // проба: цены нет — без пустых скобок
-  return '⌃ '+vwChipWord()+' · '+n+(p?' ('+p+')':''); }
+  const k=variantBoxes(v);     // коробки — не товары: «5 + 2 коробки» (T-20261209-04)
+  return '⌃ '+vwChipWord()+' · '+(k?(n?n+' + '+boxesWord(k):boxesWord(k)):n)+(p?' ('+p+')':''); }
 // СТРОКА ВМЕСТО СПИСКА ТОВАРОВ (T-20261109-35): комната без мебели — почему (по коду исхода, RU/EN) и что можно сделать: агенту с ключом —
 // «Обустроить», если комната ждёт проверки размера (та же кнопка, что на карточке и плане, `data-tr-furnish`)
 function vwNoneHtml(){ const v=allVariants()[cur], EN=LANG==='en';

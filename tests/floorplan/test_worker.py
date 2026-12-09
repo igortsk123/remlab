@@ -161,6 +161,28 @@ json.dump(data, open(out, 'w'))
 print(json.dumps({'ok': True}))
 '''
 
+FAKE_OPUS = r'''
+import json, os, sys
+a = sys.argv[1:]
+out = a[a.index('--out') + 1]
+jid, res, plan = a[0], a[1], a[2]
+if os.environ.get('FAKE_OPUS', 'ok') == 'refuse':
+    print(json.dumps({'refusal': 'no_rooms', 'detail': 'x'})); sys.exit(2)
+result = json.load(open(res))
+rooms, pages, n = [], [], {}
+for p in result['panels']:
+    pages.append({'id': p['id'], 'rooms': []})
+    for r in p['rooms']:
+        n[r['kind']] = n.get(r['kind'], 0) + 1
+        rid = 'living' if r['kind'] == 'living' and n['living'] == 1 else f"{r['kind']}-{n[r['kind']]}"
+        pages[-1]['rooms'].append({'id': rid, 'src_id': r['id'], 'name': r.get('name'), 'bbox': r.get('bbox')})
+        rooms.append({'id': rid, 'kind': r['kind'], 'furniture_state': 'ready', 'furniture_code': None})
+data = {'apartment_rooms': rooms, 'opus': {'argv': a, 'plan': os.path.basename(plan)}, 'cams': '--no-cams' not in a,
+        'trial': {'job_id': jid, 'complete': True, 'furniture': 'ready', 'panels': pages}}
+json.dump(data, open(out, 'w'))
+print(json.dumps({'ok': True}))
+'''
+
 FAKE_LIVING = r'''
 import json, os, sys, time
 jid = sys.argv[1]
@@ -206,6 +228,7 @@ class Prod:
         self.result_codes = []
         self.bundle_codes = []
         self.bundles = []                       # принятые версии: {'sha', 'data'} — как манифест `trial_jobs.bundle_version/hash`
+        self.plan = None                        # план агента для `GET …/<id>/plan` (режим 2 мебели по нейросети; нет — 404)
         self.rebuilds = []                      # очередь пересборок «Обустроить» (claim отдаёт после заданий)
         self.rebuild_codes = []                 # ответы …/rebuild/publish по очереди: (код, error)
         self.ask_codes = []                     # ответы …/worker/ask по очереди (пусто — 200)
@@ -253,6 +276,8 @@ def make_handler(prod: Prod):
                 if prod.input_status != 200:
                     return self.send(prod.input_status, {'error': 'x'})
                 return self.send(200, raw=prod.input)
+            if self.path == f'/api/trial/worker/{JID}/plan' and prod.plan is not None:
+                return self.send(200, {'plan': prod.plan})
             if self.path.startswith('/api/trial/worker/rebuild/') and self.path.endswith('/input'):   # = rebuild/[id]/input
                 L = prod.lease
                 if not L or self.path != f'/api/trial/worker/rebuild/{L["id"]}/input' or L.get('kind') not in ('listing', 'reparse') or \
@@ -359,7 +384,7 @@ def mk(prod, tmp_path, monkeypatch):
     mem.write_text('MemTotal:       16000000 kB\nMemAvailable:    8000000 kB\n')
 
     stages = {}
-    for name, src in (('bundle', FAKE_BUNDLE), ('living', FAKE_LIVING), ('bedrooms', FAKE_BEDROOMS)):
+    for name, src in (('bundle', FAKE_BUNDLE), ('opus', FAKE_OPUS), ('living', FAKE_LIVING), ('bedrooms', FAKE_BEDROOMS)):
         p = tmp_path / f'fake_{name}.py'
         p.write_text(src)
         stages[name] = [sys.executable, str(p)]
