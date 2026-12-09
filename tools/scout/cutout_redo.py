@@ -291,7 +291,7 @@ def cmd_edges(a) -> int:
 
 # ------------------------------------------------------------------ masks (Salad)
 
-def classify(out: dict | None, raw_sha: str) -> tuple[str, str]:
+def classify(out: dict | None, raw_sha: str, want: str | None = None) -> tuple[str, str]:
     """Ответ ноды → ('ok'|'moved'|'fail', причина). Чистая: маска есть и sha совпал — ok; фото подменили — moved; прочее — fail с причиной."""
     if not isinstance(out, dict):
         return 'fail', 'нет ответа воркера'
@@ -300,6 +300,8 @@ def classify(out: dict | None, raw_sha: str) -> tuple[str, str]:
         return 'fail', f'{st}: {str(out.get("error") or "")[:160]}'
     if not out.get('mask_png_b64'):
         return 'fail', 'mask: пустая маска'
+    if want and out.get('precision') != want:       # попросили fp32, а старый образ молча посчитал fp16 — такую маску не берём
+        return 'fail', f'нода не вернула precision={want} (образ без fp32-режима?)'
     if out.get('sha256') != raw_sha:
         return 'moved', f'фото изменилось (наш sha {raw_sha[:8]}, у ноды {str(out.get("sha256"))[:8]})'
     return 'ok', ''
@@ -389,18 +391,20 @@ def cmd_masks(a) -> int:
             return
         open(os.path.join(d, 'photos', sha + '.img'), 'wb').write(raw)
         for attempt in (1, 2):
-            qid, why = QR.submit(a.queue, {'sku': sku, 'image_url': r['photo_url'], 'role': r['role']}, {'t': 'T-104', 'sku': sku})
+            qid, why = QR.submit(a.queue, {'sku': sku, 'image_url': r['photo_url'], 'role': r['role'], **({'mask_precision': a.precision} if a.precision else {})},
+                                 {'t': 'T-104', 'sku': sku})
             if not qid:
                 reason = f'submit: {why}'
                 continue
             out = wait_job(a.queue, qid)
-            st, reason = classify(out, sha)
+            st, reason = classify(out, sha, a.precision)
             if st == 'ok':
                 open(os.path.join(d, 'masks', sha + '.png'), 'wb').write(base64.b64decode(out['mask_png_b64']))
                 with lock:
                     stat['ok'] += 1
                     state['streak'] = 0
-                jl_append(mpath, {'sku': sku, 'sha': sha, 'status': 'ok', 'secs': out.get('secs'), 'photo_url': r['photo_url']}, lock)
+                jl_append(mpath, {'sku': sku, 'sha': sha, 'status': 'ok', 'secs': out.get('secs'), 'photo_url': r['photo_url'],
+                                  **({'node': {k: out.get(k) for k in ('precision', 'device', 'torch', 'weights')}} if a.precision else {})}, lock)
                 return
             if st == 'moved':
                 break
@@ -639,6 +643,7 @@ def main() -> int:
     m.add_argument('--adopt', action='store_true', help='группа уже запущена прошлым прогоном этого драйвера (его убили до готовности): без нового /start')
     m.add_argument('--all', action='store_true')
     m.add_argument('--group', default=GROUP)
+    m.add_argument('--precision', choices=('fp32',), default=None, help='fp32 — маска в float32, как на ядрах (T-20261208-42); без ключа — прежний fp16 образа')
     m.add_argument('--queue', default=QUEUE)
     m.add_argument('--cap', type=float, default=3.0, help='потолок денег, $')
     m.add_argument('--workers', type=int, default=4)

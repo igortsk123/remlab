@@ -230,15 +230,20 @@ def mask_job(job: dict) -> dict:
     try:
         raw = PRE.fetch(job['image_url'])
         src = Image.open(io.BytesIO(raw)).convert('RGB')
-        net = PRE.cutout(src)
+        fp32 = job.get('mask_precision') == 'fp32'          # T-20261208-42 (совет 290): маска в float32, как на ядрах; без ключа — прежний fp16
+        alpha = PRE.mask_fp32(src) if fp32 else PRE.cutout(src).getchannel('A')
         buf = io.BytesIO()
-        net.getchannel('A').save(buf, 'PNG', optimize=True)
+        alpha.save(buf, 'PNG', optimize=True)
+        extra = {}
+        if fp32:
+            import torch
+            extra = {'precision': 'fp32', 'device': torch.cuda.get_device_name(0), 'torch': torch.__version__, 'weights': PRE.weights_digest()}
     except Exception as e:  # noqa: BLE001 — мёртвое фото не должно ронять ноду; причина уходит в ответ
         STATE['failed'] += 1
         return input_failed(sku, e)
     STATE['done'] += 1
     return {'sku': sku, 'status': 'mask', 'sha256': hashlib.sha256(raw).hexdigest(), 'size': list(src.size),
-            'mask_png_b64': base64.b64encode(buf.getvalue()).decode(), 'secs': round(time.time() - t0, 2)}
+            'mask_png_b64': base64.b64encode(buf.getvalue()).decode(), 'secs': round(time.time() - t0, 2), **extra}
 
 
 @app.post('/generate')
