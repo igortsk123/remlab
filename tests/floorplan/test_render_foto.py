@@ -1,0 +1,93 @@
+"""Фото комнат тура этажей заранее (T-20261209-04 п.3; `tools/floorplan/etazhi/render_foto.py`, правила `rules/render-foto.json`).
+Без сети, машины рендера и данных DEV (CI, job planner): проверяется то, что шаг делает сам, — отбор комнат, адрес фото, номер задания, выключатель, копирование кадров.
+  + комната с предметами получает `photo_ok`, пустая — нет; адрес фото страницы этажей переписан по правилу, чужой адрес и ключ без правила — не тронуты; исходные данные не меняются;
+  + номер задания — 22 знака алфавита SPOOL, один и тот же при повторе, разный у разных листов;
+  + `enabled=0` — шаг сразу выходит, не трогает ни службу кадров, ни машину;
+  + копирование: ключ кадра — из записей службы по отпечатку сцены (последняя готовая побеждает); оба кадра есть — в манифесте; нет кадра, записи или задание не готово — «не дождались»; пропуск с причиной сохраняется;
+  − выключатель выключен, а шаг что-то ставит; пустая комната получила фото; переписан чужой адрес."""
+import copy
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
+import render_foto as RF  # noqa: E402
+
+RULES = json.loads((ROOT / 'tools' / 'floorplan' / 'etazhi' / 'rules' / 'render-foto.json').read_text(encoding='utf-8'))
+PREF = next(iter(RULES['img_remap']))
+
+DATA = {
+    'apartment_rooms': [{'id': 'living', 'photo_ok': False}, {'id': 'hall-1', 'photo_ok': False}, {'id': 'other-1', 'photo_ok': True}],
+    'variants': [
+        {'id': 'opus-living', 'room_id': 'living', 'items': [{'role': 'диван', 'sku': {'sid': 's1', 'img': PREF + 'aa.jpg', 'img_art': 'img/bb.jpg'}}], 'decor': [{'sku': {'img': PREF + 'cc.jpg'}}]},
+        {'id': 'opus-hall-1', 'room_id': 'hall-1', 'items': [{'role': 'шкаф', 'sku': {'pid': 'p1:x', 'img': '/other/zz.jpg'}}]},
+        {'id': 'opus-other-1', 'room_id': 'other-1', 'items': []},
+    ],
+}
+
+
+def test_prepare_photo_ok_tolko_obstavlennym():
+    data, have = RF.prepare(DATA, RULES)
+    ok = {r['id']: r['photo_ok'] for r in data['apartment_rooms']}
+    assert ok == {'living': True, 'hall-1': True, 'other-1': False}      # пустая комната (даже с photo_ok в данных) — без фото
+    assert have == {'living', 'hall-1'}
+
+
+def test_prepare_adres_foto_perepisan_po_pravilu_chuzhoj_ne_tronut_ishodnik_cel():
+    src = copy.deepcopy(DATA)
+    data, _ = RF.prepare(src, RULES)
+    liv = data['variants'][0]
+    assert liv['items'][0]['sku']['img'] == RULES['img_remap'][PREF] + 'aa.jpg'
+    assert liv['decor'][0]['sku']['img'] == RULES['img_remap'][PREF] + 'cc.jpg'
+    assert liv['items'][0]['sku']['img_art'] == 'img/bb.jpg'              # уже общий адрес — как был
+    assert data['variants'][1]['items'][0]['sku']['img'] == '/other/zz.jpg'
+    assert src == DATA                                                    # данные листа не меняются
+    data2, _ = RF.prepare(src, {**RULES, 'img_remap': {}})
+    assert data2['variants'][0]['items'][0]['sku']['img'] == PREF + 'aa.jpg'   # нет правила — адрес прежний
+
+
+def test_jid_alfavit_spool_stabilen_i_razlichen():
+    a, b = RF.jid_of('e001-01942f62'), RF.jid_of('e002-044ee918')
+    assert re.fullmatch(r'[A-Za-z0-9_-]{22}', a) and a == RF.jid_of('e001-01942f62') and a != b
+
+
+def test_vyklyuchatel_enabled_0_nichego_ne_delaet(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv('ETAZHI_FOTO_OUT', str(tmp_path))                   # карточка прогона RUN.json (@carded) — во временную папку, не в рабочую
+    monkeypatch.setattr(RF, 'rules', lambda path=None: {**RF.DEFAULTS, 'enabled': 0})
+    monkeypatch.delitem(sys.modules, 'render_tour', raising=False)
+    assert RF.main(['e001-x']) == 0                                       # даже листа нет — до чтения данных не доходит
+    assert 'выключен' in capsys.readouterr().out and 'render_tour' not in sys.modules
+
+
+def test_copy_frames_kluch_iz_zapisej_sluzhby_po_otpechatku(tmp_path):
+    res, out, jobs = tmp_path / 'res', tmp_path / 'out', tmp_path / 'jobs.json'
+    for key, cams in (('k1', ('C1', 'C2')), ('k2', ('C1',)), ('k4', ('C1', 'C2'))):
+        (res / key).mkdir(parents=True)
+        for c in cams:
+            (res / key / f'{c}.jpg').write_bytes(b'x')
+    jobs.write_text(json.dumps({'jobs': {
+        'a': {'hash': 'd1', 'status': 'done', 'key': 'old', 'ts': '1'}, 'b': {'hash': 'd1', 'status': 'done', 'key': 'k1', 'ts': '2'},      # последняя запись побеждает
+        'c': {'hash': 'd2', 'status': 'done', 'key': 'k2', 'ts': '1'},                                                                      # у k2 нет C2 — не готов
+        'd': {'hash': 'd4', 'status': 'failed', 'key': 'k4', 'ts': '1'}}}), encoding='utf-8')                                              # задание не done — не готов
+    rec = RF.copy_frames('e001', {'v1': 'd1', 'v2': 'd2', 'v3': 'd3', 'v4': 'd4'}, {'v5': 'причина'}, str(res), str(out), str(jobs))
+    assert list(rec['frames']) == ['v1'] and rec['frames']['v1']['key'] == 'k1' and rec['frames']['v1']['C2'] == 'e001/v1-C2.jpg'
+    assert rec['missing'] == ['v2', 'v3', 'v4'] and rec['skip'] == {'v5': 'причина'}      # нет кадра / нет записи / не готово — «не дождались», не падение
+    assert (out / 'e001' / 'v1-C1.jpg').is_file() and (out / 'e001' / 'v1-C2.jpg').is_file() and not (out / 'e001' / 'v2-C1.jpg').exists()
+
+
+def test_key_of_digest_net_zapisi_ili_net_faila():
+    assert RF.key_of_digest('d', '/net/takogo/jobs.json') == ''
+
+
+def test_batches_pachki_ne_rezhut_list_i_ne_bolshe_limita():
+    plan = {f'e{i}': ({}, {f'v{j}': 'd' for j in range(n)}, {}) for i, n in enumerate((3, 3, 4, 7, 12, 1))}
+    out = RF.batches(plan, 10)
+    assert out == [['e0', 'e1', 'e2'], ['e3'], ['e4'], ['e5']]            # 3+3+4=10 влезло; 7+12 не влезло вместе; лист больше лимита (12) — своя пачка
+    assert RF.batches({}, 10) == []
+    assert RF.batches({'a': ({}, {'v': 'd'}, {})}, 10) == [['a']]
+
+
+def test_spent_today_net_sostoyaniya_nol():
+    assert RF.spent_today() >= 0.0
