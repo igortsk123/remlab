@@ -621,6 +621,7 @@ jobs:
           exit $rc
       - run: python tools/scout/mesh_photo_survey.py --selftest   # замер входа мешей: таблица порог → сколько отсечём, оценка по ролям без вырезки (бесплатно: только заголовки файлов)
       - run: python tools/scout/photo_hash.py --selftest   # хеш фото меша: адрес — то же правило mesh_photo (nullif), комнаты, гостиная
+      - run: python tools/scout/photo_same.py --selftest   # «та же картинка» для привязки меша (T-20261209-04): другой хост — та же картинка = годна, другая форма/цвет = photo_changed, нет хеша = закрыто
       - run: python tools/scout/room_bindings.py --selftest   # привязка товар→меш комнат: готовность (фото, поколение, sha, ориентация, паспорт), семья ссылкой, снимок и таблица (T-20261105-45)
       - run: python tools/scout/tests_scene_dims.py   # глубина «для сцены» у стульев К2: солвер и предметы демо — по мешу, подпись — каталог, банк не тронут, откат флагом (T-20261107-25/9)
       - run: python tools/scout/room_publish.py --selftest && python tools/scout/mesh_publish.py --selftest   # публикация мешей комнат: файл привязки с проверкой sha, представитель один раз, без настройки — гостиная как прежде (T-20261105-47)
