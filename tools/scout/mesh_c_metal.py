@@ -32,11 +32,35 @@ def rules(path: str | None = None) -> dict:
 
 def mode_for_card(card: dict | None, r: dict | None = None) -> str:
     """'zero' — металла в карточке нет; 'keep' — есть слова про металл или карточки нет."""
+    h = _metal_hits(card, r)
+    return 'keep' if h is None or h else 'zero'
+
+
+def _metal_hits(card: dict | None, r: dict | None = None):
+    """Где в карточке слова про металл: список имён параметров ('name' — название товара); None — карточки нет (осторожно: как «металл есть»).
+    Параметры из ignore_params_regex (списки цветов вида «Исполнение: … Noel Steel …») не считаются."""
     r = r or rules()
     if not card or not card.get('params'):
-        return 'keep'
-    text = ' '.join(str(v) for v in card['params'].values()) + ' ' + str(card.get('name') or '')
-    return 'keep' if re.search(r['metal_words_regex'], text, re.I) else 'zero'
+        return None
+    hits = []
+    for k, v in card['params'].items():
+        if re.search(r['ignore_params_regex'], str(k), re.I):
+            continue
+        if re.search(r['metal_words_regex'], str(v), re.I):
+            hits.append(str(k))
+    if re.search(r['metal_words_regex'], str(card.get('name') or ''), re.I):
+        hits.append('name')
+    return hits
+
+
+def area_limit_for_card(card: dict | None, r: dict | None = None):
+    """Доля площади карты, больше которой «металл» не верим (совет 296 §2): металл только у мелких частей (ножки, опоры, ручки) → предел
+    small_part_max_area; металл «целиком» (рама, каркас, арматура, название) или карточки нет → без предела (None)."""
+    r = r or rules()
+    hits = _metal_hits(card, r)
+    if not hits or any(not re.search(r['small_part_params_regex'], h, re.I) for h in hits):
+        return None
+    return float(r['small_part_max_area'])
 
 
 def _mr_images(j):
@@ -48,9 +72,11 @@ def _mr_images(j):
     return out
 
 
-def fix_glb(src: str, dst: str, mode: str, thr: int | None = None) -> dict:
-    """GLB → GLB с исправленной картой metallic. -> статистика B до/после. Нет карты metallicRoughness — копия как есть (`материалов_с_mr` = 0)."""
+def fix_glb(src: str, dst: str, mode: str, thr: int | None = None, max_area: float | None = None) -> dict:
+    """GLB → GLB с исправленной картой metallic. -> статистика B до/после. Нет карты metallicRoughness — копия как есть (`материалов_с_mr` = 0).
+    max_area (только keep): доля текселей с B ≥ порога больше предела → «металл» нереален (ножки не занимают полкарты) → как zero."""
     assert mode in ('zero', 'keep'), mode
+    mode0 = mode
     thr = int(thr if thr is not None else rules()['threshold'])
     j, rest = G.read_glb(src)
     bin_ = bytearray(G.bin_chunk(rest))
@@ -59,6 +85,10 @@ def fix_glb(src: str, dst: str, mode: str, thr: int | None = None) -> dict:
         im = np.asarray(G.image(j, bytes(bin_), tex_i).convert('RGB')).copy()
         b = im[..., 2]
         st['B_до'] = {'медиана': int(np.median(b)), 'доля_≥порога': round(float((b >= thr).mean()), 4)}
+        mode = mode0
+        if mode == 'keep' and max_area is not None and st['B_до']['доля_≥порога'] > max_area:
+            mode = 'zero'
+            st['режим'] = f'keep→zero (металла {st["B_до"]["доля_≥порога"]:.0%} карты > {max_area:.0%}, а в карточке он только у мелких частей)'
         im[..., 2] = 0 if mode == 'zero' else np.where(b >= thr, b, 0)
         st['B_после'] = {'медиана': int(np.median(im[..., 2])), 'доля_≥порога': round(float((im[..., 2] >= thr).mean()), 4)}
         buf = io.BytesIO()
@@ -87,7 +117,7 @@ def apply(src: str, dst: str, card: dict | None) -> dict:
         import shutil
         shutil.copyfile(src, dst)
         return {'режим': 'выключено'}
-    return fix_glb(src, dst, mode_for_card(card, r), r['threshold'])
+    return fix_glb(src, dst, mode_for_card(card, r), r['threshold'], area_limit_for_card(card, r))
 
 
 def _synthetic_glb(path: str, mr: np.ndarray) -> None:
@@ -133,6 +163,11 @@ def selftest() -> bool:
     check('«ножки Металл» → keep', mode_for_card({'name': 'Стол', 'params': {'Материал ножек (опор)': 'Металл'}}, r) == 'keep')
     check('«Нержавеющая сталь» → keep', mode_for_card({'name': 'Кресло', 'params': {'Каркас': 'Нержавеющая сталь'}}, r) == 'keep')
     check('нет карточки → keep', mode_for_card(None, r) == 'keep')
+    check('«Исполнение: Noel Steel (стальной)» — список цветов, не металл → zero', mode_for_card({'name': 'Пуф', 'params': {'Исполнение': 'Noel Steel (стальной) Noel Grey'}}, r) == 'zero')
+    leg = {'name': 'Стол', 'params': {'Материал ножек (опор)': 'Металл'}}
+    check('металл у ножек → предел площади', area_limit_for_card(leg, r) == r['small_part_max_area'])
+    check('металл «рама» → без предела', area_limit_for_card({'name': 'Зеркало', 'params': {'Материал рамы': 'Металл'}}, r) is None)
+    check('нет карточки → без предела', area_limit_for_card(None, r) is None)
     mr = np.zeros((64, 64, 3), np.uint8)
     mr[..., 1], mr[..., 2] = 150, 60
     mr[:8, :8, 2] = 250
@@ -151,6 +186,11 @@ def selftest() -> bool:
                 check('zero: metallicFactor 0', j['materials'][0]['pbrMetallicRoughness']['metallicFactor'] == 0.0)
             else:
                 check('keep: metallicFactor 1 (не трогаем)', j['materials'][0]['pbrMetallicRoughness']['metallicFactor'] == 1.0)
+        # предел площади: «ножки металл», а B≥128 у 1,6 % карты — ок (остаётся); при пределе 1 % — это уже много → zero
+        st = fix_glb(src, td + '/area_ok.glb', 'keep', 128, 0.10)
+        check('keep + предел 10 %: металл 1,6 % остаётся', st['режим'] == 'keep' and st['B_после']['доля_≥порога'] > 0)
+        st = fix_glb(src, td + '/area_bad.glb', 'keep', 128, 0.005)
+        check('keep + предел 0,5 %: металла 1,6 % слишком много → zero', st['режим'].startswith('keep→zero') and st['B_после']['доля_≥порога'] == 0)
         # выключатель: enabled=false → копия без изменений
         import shutil
         saved = dict(r)
