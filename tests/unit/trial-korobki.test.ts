@@ -15,12 +15,16 @@ const cut = (n: string) => {
   return html.slice(a, b);
 };
 const api = new Function(
-  `const TR_EN=()=>false, trOutdoor=()=>false, window={__TOUR_EDITOR:{bez_otkryvaniya:'po_pravilu'}};\n${["TRLEAF", "TROPEN", "TRLAYOUT", "TRFURN"].map(cut).join("\n")}\nreturn {trPlanLayout, trFurnQuad, trFurnMarks};`,
+  `const TR_GRID=32, TR_FS_MIN=0.14, trTextEm=(s)=>String(s).length*0.55, TR_EN=()=>false, trOutdoor=()=>false, window={__TOUR_EDITOR:{bez_otkryvaniya:'po_pravilu'}};\n${["TRLEAF", "TROPEN", "TRLAYOUT", "TRFURN", "TRLABEL"].map(cut).join("\n")}\nreturn {trPlanLayout, trFurnQuad, trFurnMarks, trfDoorBoxes, trLabelBoxes, trFitLabel};`,
 )() as {
   trPlanLayout: (p: unknown[]) => { rooms: unknown[]; furn?: Item[] };
   trFurnQuad: (f: { c: Pt; w: number; d: number; rot: number }) => Pt[];
   trFurnMarks: (items: Item[], S: number, taken: Box[], em: (t: string) => number, en: boolean) => Mark[];
+  trfDoorBoxes: (ops: unknown[]) => Box[];
+  trLabelBoxes: (R: unknown[], doors: unknown[], furn?: Item[]) => Record<string, { strict: Rect[]; loose: Rect[]; alt?: unknown }>;
+  trFitLabel: (B: unknown, L: { t: string; k: number; a?: object }[], r: { w: number; d: number; x: number; y: number }) => { fs: number; cx: number; cy: number; n: number } | null;
 };
+type Rect = { x: number; y: number; w: number; h: number };
 
 const room = { id: "living", bbox: { x: 100, y: 50, w: 600, d: 400 }, contour: [[100, 50], [700, 50], [700, 450], [100, 450]], flags: [] };
 const furn = [
@@ -67,6 +71,49 @@ describe("коробки мебели на 2D-плане /try", () => {
     const n = api.trFurnMarks([items()[2]!], 45, [label], em, false)[0]!.num!;
     expect(n.x + n.r <= label.x0 || n.x - n.r >= label.x1 || n.y + n.r <= label.y0 || n.y - n.r >= label.y1).toBe(true);
     expect(Math.hypot(n.x - 0.5, n.y - 3.5)).toBeLessThan(0.45);
+  });
+
+  // тесная раскладка: 9 малышей вплотную (по 0,16 м через 0,2 м), на 45 px/м кружок диаметром 12 px шире самой коробки
+  const tight = () => api.trPlanLayout([{ id: "p0", rooms: [room], openings: [], furniture: Array.from({ length: 9 }, (_, i) => ({ type: "тумба", c: [200 + i * 20, 200], w: 16, d: 16, rot: 0, h: 50, goods: i % 2 === 0, ru: "тумба " + i, en: "x" })) }]).furn!;
+  const circles = (taken: Box[] = []) => api.trFurnMarks(tight(), 45, taken, em, false).filter((m) => m.num).map((m) => m.num!);
+
+  it("кружки-номера не слипаются друг с другом и не лежат на подписи комнаты и на двери; тесно — мельче, не крупнее обычного", () => {
+    const label = { x0: 2.2, x1: 3.4, y0: 1.8, y1: 2.2 };
+    const door = api.trfDoorBoxes([{ kind: "door", pts: [[3.0, 2.0], [3.9, 2.0], [3.0, 2.0], [3.9, 2.0], [3.0, 2.9]] }, { kind: "window", pts: [[0, 0], [9, 9]] }]);
+    expect(door).toHaveLength(2);                      // проём и полотно; окно — не считается
+    const c = circles([label, ...door]);
+    expect(c).toHaveLength(9);
+    c.forEach((a, i) => {
+      expect(a.r).toBeLessThanOrEqual(6 / 45 + 1e-9);
+      expect(a.r).toBeGreaterThanOrEqual(4.5 / 45 - 1e-9);
+      for (const b of c.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y), `${a.n}↔${b.n}`).toBeGreaterThanOrEqual(a.r + b.r - 1e-9);
+      for (const z of [label, ...door]) expect(a.x + a.r <= z.x0 || a.x - a.r >= z.x1 || a.y + a.r <= z.y0 || a.y - a.r >= z.y1, `${a.n} на занятом`).toBe(true);
+    });
+  });
+
+  it("просторно — кружок обычного размера", () => {
+    const one = api.trFurnMarks([tight()[0]!], 45, [], em, false)[0]!.num!;
+    expect(one.r).toBeCloseTo(6 / 45, 6);
+  });
+
+  const R1 = [{ id: "living", x: 1, y: 0.5, w: 6, d: 4 }];
+  const quad = (x0: number, x1: number): Item => ({ pts: [[x0, 0.5], [x1, 0.5], [x1, 4.5], [x0, 4.5]], c: [(x0 + x1) / 2, 2.5], w: x1 - x0, d: 4, rot: 0, goods: false, flat: false, ru: "шкаф", en: "x" });
+  const L1 = [{ t: "Гостиная", k: 1, a: { "font-weight": "600" } }];
+  const R1r = { x: 1, y: 0.5, w: 6, d: 4 };
+
+  it("подпись комнаты уходит с коробок в свободное место; ковёр не мешает", () => {
+    const B = api.trLabelBoxes(R1, [], [quad(1, 5.2)])["living"]!;
+    [...B.strict, ...B.loose].forEach((r) => expect(r.x).toBeGreaterThanOrEqual(5.2 - 6 / 32));
+    const z = api.trFitLabel(B, L1, R1r)!;
+    expect(z.cx - 0.3).toBeGreaterThanOrEqual(5.2 - 6 / 32);
+    const rug = api.trFitLabel(api.trLabelBoxes(R1, [], [{ ...quad(1, 5.2), flat: true }])["living"], L1, R1r)!;
+    expect(rug.cx).toBeCloseTo(4, 0);                  // ковёр подпись не двигает — как без мебели
+  });
+
+  it("коробки закрыли комнату целиком — подпись остаётся посреди (как раньше), не пропадает", () => {
+    const z = api.trFitLabel(api.trLabelBoxes(R1, [], [quad(0.9, 7.1)])["living"], L1, R1r)!;
+    expect(z.n).toBe(1);
+    expect(z.fs).toBeGreaterThanOrEqual(0.14);
   });
 
   it("контракт результата принимает и сохраняет мебель панели", () => {

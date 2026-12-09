@@ -2128,7 +2128,7 @@ function trPlanLayout(PN,BASE){
 // КОРОБКИ МЕБЕЛИ НА ПЛАНЕ (T-20261208-29, владелец TG 4698, 4788): тёплая — такой товар в каталоге есть, серая — пока нет. Крупные подписаны,
 // мелкие — номер, название по нажатию («крупная» = подпись от 9 px экрана влезает в коробку: на телефоне таких меньше, чем на компьютере)
 // TRFURN START
-const TRF_PX=[12,11,10,9], TRF_R=6;   // кегли подписи и радиус кружка с номером, px экрана
+const TRF_PX=[12,11,10,9], TRF_R=6, TRF_RS=[6,5,4.5];   // кегли подписи, базовый радиус кружка с номером и ряд радиусов по плотности (крупный → мелкий), px экрана
 const trfOver=(a,b)=>Math.max(0,Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0))*Math.max(0,Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0));
 // место под подпись/кружок размером `len`×`thick` (вдоль длинной и короткой стороны), занимающее на экране ±hw×±hh: центр коробки, иначе сдвиг внутри неё —
 // где не накрывает подписи комнат и соседние (`taken`); `free:false` — свободного нет, отдано место с наименьшим наездом
@@ -2136,9 +2136,11 @@ const trfOver=(a,b)=>Math.max(0,Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0))*Math.ma
 function trfSpot(it,len,thick,hw,hh,taken,near){ const [A,B,C]=it.pts, w=[B[0]-A[0],B[1]-A[1]], d=[C[0]-B[0],C[1]-B[1]], u=it.w>=it.d?w:d, v=it.w>=it.d?d:w;
   const L=Math.max(it.w,it.d), T=Math.min(it.w,it.d), a=Math.max(0,(L-len)/2/L), b=Math.max(0,(T-thick)/2/T), at=[]; let best=null;
   for(const j of [0,1,-1]) for(const k of [0,0.5,-0.5,1,-1]) at.push([a*k, b*j]);
-  if(near) for(const g of [0,1]){ const E=0.5+g*len/2/L, F=0.5+g*thick/2/T;
+  if(near) for(const g of [0,1,2]){ const E=0.5+g*len/2/L, F=0.5+g*thick/2/T;
     for(const k of [0,0.25,-0.25,0.5,-0.5]) at.push([k,F],[k,-F]); for(const j of [0,0.25,-0.25]) at.push([E,j],[-E,j]); }
-  for(const [k,j] of at){ const x=it.c[0]+u[0]*k+v[0]*j, y=it.c[1]+u[1]*k+v[1]*j, r={x0:x-hw, x1:x+hw, y0:y-hh, y1:y+hh};
+  const ps=at.map(([k,j])=>[it.c[0]+u[0]*k+v[0]*j, it.c[1]+u[1]*k+v[1]*j]);   // кружок, когда у коробки тесно: кольца вокруг неё, всё дальше (8 сторон)
+  if(near) for(const m of [1.6,2.8,4]) for(let a=0;a<8;a++){ const q=Math.max(L,T)/2+hw*m, g=a*Math.PI/4; ps.push([it.c[0]+q*Math.cos(g), it.c[1]+q*Math.sin(g)]); }
+  for(const [x,y] of ps){ const r={x0:x-hw, x1:x+hw, y0:y-hh, y1:y+hh};
     const over=taken.reduce((s,t)=>s+trfOver(r,t),0); if(!over)return {x,y,r,free:true}; if(!best||over<best.over)best={x,y,r,over,free:false}; }
   return best; }
 // подписи коробок: S — px экрана в метре схемы; `em(текст)` — ширина строки в кеглях. → [{it, text:{x,y,fs,ang,t}} | {it, num:{x,y,r,n,t}}]
@@ -2150,8 +2152,14 @@ function trFurnMarks(items,S,taken,em,en){
       const fs=px/S, hl=em(t)*fs/2, h=fs/2, c=Math.abs(Math.cos(a*Math.PI/180)), s=Math.abs(Math.sin(a*Math.PI/180)), q=trfSpot(it,hl*2,h*2,hl*c+h*s,hl*s+h*c,used);
       if(!q.free)continue; used.push(q.r); out.push({it, text:{x:q.x, y:q.y, fs, ang:+a.toFixed(1), t}}); return; }
     let n=names.indexOf(t); if(n<0)n=names.push(t)-1;
-    const r=TRF_R/S, q=trfSpot(it,r*2,r*2,r,r,used,true);
-    used.push(q.r); out.push({it, num:{x:q.x, y:q.y, r, n:n+1, t}}); });
+    // кружок: сперва крупный; тесно — мельче (до TRF_RS[-1]); `used` держит зазор вокруг кружка (×1.2), чтобы соседние не слипались
+    let q=null, px=TRF_RS[TRF_RS.length-1];
+    for(const cand of TRF_RS){ const r=cand/S, c=trfSpot(it,r*2,r*2,r*1.2,r*1.2,used,true); if(c.free){q=c; px=cand; break;} if(cand===px)q=c; }
+    used.push(q.r); out.push({it, num:{x:q.x, y:q.y, r:px/S, n:n+1, t, k:px/TRF_R}}); });
+  return out; }
+// места дверей и проходов (проём и полотна), метры схемы: на них кружки и подписи не ставим
+function trfDoorBoxes(ops){ const out=[], pad=0.08, add=(a,b)=>out.push({x0:Math.min(a[0],b[0])-pad, x1:Math.max(a[0],b[0])+pad, y0:Math.min(a[1],b[1])-pad, y1:Math.max(a[1],b[1])+pad});
+  (ops||[]).forEach(o=>{ if(!o||o.kind==='window'||!o.pts||o.pts.length<2)return; add(o.pts[0],o.pts[1]); for(let i=2;i+1<o.pts.length;i+=3)add(o.pts[i],o.pts[i+1]); });
   return out; }
 // TRFURN END
 // ЗНАЧКИ МЕБЕЛИ ВИД СВЕРХУ (T-20261208-41, владелец TG 4940/4941: «в режиме плана заглушки красивые»): вместо коробок с подписями —
@@ -2245,7 +2253,7 @@ function trFurnDraw(svg,items,VB,taken){
     if(m.text){const q=m.text; g.appendChild(el('text',{x:q.x, y:q.y+q.fs*0.35, 'text-anchor':'middle', 'font-size':q.fs, fill:'#222', 'data-furn-label':'1',
       transform:`rotate(${q.ang} ${q.x} ${q.y})`})).textContent=q.t;}
     else{const q=m.num; g.appendChild(el('circle',{cx:q.x, cy:q.y, r:q.r, fill:'#fff', stroke:'#55524E', 'stroke-width':1/S, 'data-furn-num':'1'}));
-      g.appendChild(el('text',{x:q.x, y:q.y+2.9/S, 'text-anchor':'middle', 'font-size':8.5/S, fill:'#222'})).textContent=q.n;}
+      g.appendChild(el('text',{x:q.x, y:q.y+2.9*(q.k||1)/S, 'text-anchor':'middle', 'font-size':8.5*(q.k||1)/S, fill:'#222'})).textContent=q.n;}
     tap(g,m.it); });
   svg.addEventListener('click',hide); }
 function trFurnLegend(){ if(trIconsOn())return ''; const en=TR_EN(), sw=(f,l)=>`<span style="display:inline-block;width:16px;height:12px;border-radius:3px;border:1.5px solid ${l};background:${f};margin-right:6px;vertical-align:-1px"></span>`;
@@ -2308,25 +2316,29 @@ function trPlanFrame(P,doors,pad,em){
   return {x:x0-pad, y:y0-pad, w:x1-x0+pad*2, h:y1-y0+pad*2};
 }
 // TRFRAME END
+// TRLABEL START
 // комнаты схемы → id → прямоугольники {x,y,w,h} из клеток комнаты, свободных от чужих контуров и от секторов дверей (`doors` —
 // `P.trOpenings`; /2: дуга шла через «Обустроить →» — кликабельную строку): {strict — вне секторов дверей, loose — не задевая только
 // дуг и полотен}; `trFitLabel` выберет. Свободного нет — сперва уступаем чужим контурам (наезд распознавания), двери — в последнюю очередь
-function trLabelBoxes(R,doors){
+function trLabelBoxes(R,doors,furn){
   const P=R.map(r=>r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]]), out={};
-  const DR=(doors||[]).filter(o=>o&&o.kind==='door'&&o.pts&&o.pts.length>=5), PAD=0.06;
+  const DR=(doors||[]).filter(o=>o&&o.kind==='door'&&o.pts&&o.pts.length>=5), PAD=0.06, FU=(furn||[]).filter(f=>f&&!f.flat&&f.pts&&f.pts.length>=3);   // FU — коробки мебели: подпись уходит с них
   R.forEach((r,i)=>{
     const N=TR_GRID, cw=r.w/N, ch=r.d/N;
     const oth=P.filter((q,j)=>j!==i&&q.some(p=>p[0]>r.x-1&&p[0]<r.x+r.w+1)&&q.some(p=>p[1]>r.y-1&&p[1]<r.y+r.d+1));
     const dr=DR.filter(o=>{const H=o.pts[2], rr=trDoorR(o)+PAD; return H[0]>r.x-rr&&H[0]<r.x+r.w+rr&&H[1]>r.y-rr&&H[1]<r.y+r.d+rr;});
     // ed: 1 — сектор двери занят, 2 — заняты только её линии, 0 — двери не учитываем
-    const grid=(ex,ed)=>{const g=[]; let any=false;
+    const grid=(ex,ed,nf)=>{const g=[]; let any=false;
       for(let y=0;y<N;y++){const row=[]; for(let x=0;x<N;x++){const c=[r.x+(x+.5)*cw, r.y+(y+.5)*ch];
-        const ok=trInPoly(c,P[i])&&!(ex&&oth.some(q=>trInPoly(c,q)))&&!(ed===1&&dr.some(o=>trInDoor(c,o,PAD)))&&!(ed===2&&dr.some(o=>trOnDoor(c,o,PAD)));
+        const ok=trInPoly(c,P[i])&&!(ex&&oth.some(q=>trInPoly(c,q)))&&!(ed===1&&dr.some(o=>trInDoor(c,o,PAD)))&&!(ed===2&&dr.some(o=>trOnDoor(c,o,PAD)))&&!(nf&&FU.some(f=>trInPoly(c,f.pts)));
         row.push(ok); any=any||ok;} g.push(row);}
       return any?g:null;};
     const strict=grid(true,1)||grid(false,1), loose=grid(true,2)||grid(false,2)||grid(true,0)||grid(false,0);
     if(!loose)return;
     out[r.id]={strict:strict?trRects(strict,r,cw,ch):[], loose:trRects(loose,r,cw,ch)};
+    // с коробками: те же клетки без клеток под мебелью — подпись ляжет туда; `alt` (как раньше, поверх мебели) — когда свободного места мало (`trFitLabel`)
+    if(FU.length){ const s1=grid(true,1,1)||grid(false,1,1), l1=grid(true,2,1)||grid(false,2,1)||grid(true,0,1)||grid(false,0,1);
+      if(s1||l1)out[r.id]={strict:s1?trRects(s1,r,cw,ch):[], loose:l1?trRects(l1,r,cw,ch):[], alt:out[r.id]}; }
   });
   return out;
 }
@@ -2355,10 +2367,12 @@ function trFitLabel(B,L,r){
     return b&&b.fs>0?{fs:b.fs, cx:b.c.x+b.c.w/2, cy:b.c.y+b.c.h/2, n}:null;};
   const best=rects=>{ if(!rects||!rects.length)return null; let z=fit(rects,L.length);
     for(let n=L.length-1;n>=1&&(!z||z.fs<TR_FS_MIN);n--){const z2=fit(rects,n); if(z2)z=z2;} return z; };
-  let z=best(B.strict);
-  if(!z||z.fs<TR_FS_MIN){const z2=best(B.loose); if(z2&&(!z||z2.fs>z.fs))z=z2;}
+  const pick=S=>{ let z=best(S.strict); if(!z||z.fs<TR_FS_MIN){const z2=best(S.loose); if(z2&&(!z||z2.fs>z.fs))z=z2;} return z; };
+  let z=pick(B);
+  if(B.alt&&(!z||z.fs<TR_FS_MIN)){const z2=pick(B.alt); if(z2&&(!z||z2.fs>z.fs))z=z2;}   // вне мебели не влезает — как раньше, поверх неё
   return z&&z.fs<TR_FS_TINY?{fs:TR_FS_MIN, cx:r.x+r.w/2, cy:r.y+r.d/2, n:0}:z;
 }
+// TRLABEL END
 // Внутренняя «дверь» шире 1,2 м (/2): у распознавания рамка двери бывает вдвое шире настоящей (кухня–прихожая тура D — 160 см при двери
 // ~80 на чертеже; 184 см у ванной там, где на чертеже двери нет) — стену не стираем: проём стандартной ширины TR_DOOR_STD по центру, без
 // дуги (направление и сама дверь сомнительны). Наружная или «проход» — реальной ширины
@@ -4494,9 +4508,10 @@ function flatPlan(){
   // ИМЯ, ПЛОЩАДЬ, ГОТОВНОСТЬ — ИЗ РЕЕСТРА КВАРТИРЫ (`homeRooms`, T-20261022-04): у схемы плана только геометрия, id — те же
   // вариант комнаты — по раскладке главной (`homeLayout`, home-mix-01): та же комната того же варианта, что на карточке
   const map=planRoomMap(), m=homeModel(), LAY=homeLayout(m), inc=window.__basket&&window.__basket.included;
-  const TRLB=TRIAL()?trLabelBoxes(R,OPS):null;           // проба: где в комнате свободно под подпись (контуры распознавания наезжают)
-  // коробки мебели (есть только при включённом выключателе): подписи комнат уходят в слой над ними; без коробок всё рисуется как раньше
-  const FURN=TRIAL()&&!TRO_ON&&(P.trFurn||[]).length?P.trFurn:null, ABOVE=FURN?document.createElementNS(ns,'g'):null, TAKEN=[];
+  // коробки мебели (есть только при включённом выключателе): подпись комнаты уходит с них в свободное место (`trLabelBoxes`), слой подписей — над ними;
+  // двери и проходы — занятое место для кружков и подписей коробок; без коробок всё рисуется как раньше
+  const FURN=TRIAL()&&!TRO_ON&&(P.trFurn||[]).length?P.trFurn:null, ABOVE=FURN?document.createElementNS(ns,'g'):null, TAKEN=FURN?trfDoorBoxes(OPS):[];
+  const TRLB=TRIAL()?trLabelBoxes(R,OPS,FURN):null;      // проба: где в комнате свободно под подпись (контуры распознавания и коробки мебели наезжают)
   R.forEach(r=>{                                     // комнаты: заливка + перегородки
     const br=map[r.id], room=br||{}, f=br&&inc?inc(br.id):null, ready=room.contentState==='ready';
     const rv=br&&ready?((LAY.find(x=>x.r.id===br.id)||{}).rv||m.roomVariants.find(x=>x.roomId===br.id)):null;
