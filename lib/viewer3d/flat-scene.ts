@@ -7,9 +7,10 @@ import type { Apartment } from "@/contracts/apartment";
 import type { Catalogue } from "@/contracts/configurator";
 import { roomsPosFromPanels } from "@/lib/configurator/demo-rooms";
 import { fromDemoVariant, type DemoData } from "@/lib/configurator/fromDemo";
+import { planFillFromPanels } from "@/lib/configurator/plan-joints";
 import { setRuntimeMeshes, type RuntimeEntry } from "@/lib/configurator/mesh-url";
 import { defaultConfiguration, resolveScene } from "@/lib/configurator/resolve";
-import { DESKTOP_QUALITY, FlatViewer, LITE_QUALITY, type TopStyle } from "@/lib/viewer3d/viewer";
+import { DESKTOP_QUALITY, FlatViewer, LITE_QUALITY, type QualityProfile, type TopStyle } from "@/lib/viewer3d/viewer";
 
 /** Данные тура: те же, что у страницы (`d/<лист>.json`), плюс план этажей `trial.panels[].rooms[].bbox`. */
 export type FlatTourData = DemoData & { trial?: { panels?: Parameters<typeof roomsPosFromPanels>[0] } };
@@ -58,13 +59,17 @@ export interface FlatScene {
   dispose(): void;
 }
 
+/** Качество для сцены всей квартиры: мебель грузится во ВСЕХ комнатах сразу (прогулка по умолчанию — только в своей и двух ближайших). */
+export const flatQuality = (lite: boolean): QualityProfile => ({ ...(lite ? LITE_QUALITY : DESKTOP_QUALITY), preloadRooms: 99 });
+
 const CTX = { apartmentId: "tour-flat", partnerId: "demo", currency: "RUB" as const, basePrice: 0 };
 
 /** Квартира тура целиком (комнаты по плану) — без движка: для проверок и подсчёта (сколько комнат, где стоят). */
 export function tourApartment(opts: Pick<FlatSceneOptions, "data" | "variantId" | "base" | "layout">): { apartment: Apartment; catalogue: Catalogue } | null {
   const v = (opts.data.variants ?? []).find((x) => x.id === opts.variantId) as { room_id?: string } | undefined;
   const pos = opts.layout === "ladder" ? null : roomsPosFromPanels(opts.data.trial?.panels, v?.room_id || "living");
-  return fromDemoVariant(pos ? { ...opts.data, rooms_pos: pos } : opts.data, opts.variantId, { ...CTX, assetBase: opts.base });
+  const fill = pos ? planFillFromPanels(opts.data.trial?.panels, v?.room_id || "living") : [];
+  return fromDemoVariant(pos ? { ...opts.data, rooms_pos: pos, rooms_fill: fill } : opts.data, opts.variantId, { ...CTX, assetBase: opts.base });
 }
 
 export function createFlatScene(canvas: HTMLCanvasElement, opts: FlatSceneOptions): FlatScene {
@@ -72,7 +77,7 @@ export function createFlatScene(canvas: HTMLCanvasElement, opts: FlatSceneOption
   const built = tourApartment(opts);
   if (!built) throw new Error("квартира тура не собралась");
   const listeners = new Set<(id: string | null) => void>();
-  const viewer = new FlatViewer(canvas, built.apartment, built.catalogue, opts.lite ? LITE_QUALITY : DESKTOP_QUALITY, {
+  const viewer = new FlatViewer(canvas, built.apartment, built.catalogue, flatQuality(!!opts.lite), {
     onRoomChange: (id) => listeners.forEach((f) => f(id)),
   }, {});
   const sc = resolveScene(built.apartment, built.catalogue, defaultConfiguration(built.apartment, built.catalogue));
@@ -87,7 +92,7 @@ export function createFlatScene(canvas: HTMLCanvasElement, opts: FlatSceneOption
   };
   return {
     ready,
-    rooms: () => built.apartment.rooms.map((r) => ({ id: r.id, kind: r.kind, titleRu: r.titleRu, titleEn: r.titleEn })),
+    rooms: () => built.apartment.rooms.filter((r) => !r.id.startsWith("fill-")).map((r) => ({ id: r.id, kind: r.kind, titleRu: r.titleRu, titleEn: r.titleEn })),
     view: () => view,
     setView: set,
     enterRoom: (id) => viewer.goToRoom(id),

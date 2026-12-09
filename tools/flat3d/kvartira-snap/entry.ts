@@ -4,10 +4,11 @@
 
 import type { RuntimeEntry } from "@/lib/configurator/mesh-url";
 import { setRuntimeMeshes } from "@/lib/configurator/mesh-url";
-import { fromDemoVariant, type DemoData } from "@/lib/configurator/fromDemo";
-import { roomsPosFromPanels } from "@/lib/configurator/demo-rooms";
+import type { DemoData } from "@/lib/configurator/fromDemo";
+import type { roomsPosFromPanels } from "@/lib/configurator/demo-rooms";
+import { flatQuality, tourApartment } from "@/lib/viewer3d/flat-scene";
 import { defaultConfiguration, resolveScene } from "@/lib/configurator/resolve";
-import { DESKTOP_QUALITY, FlatViewer, LITE_QUALITY } from "@/lib/viewer3d/viewer";
+import { FlatViewer } from "@/lib/viewer3d/viewer";
 
 interface Case {
   data: DemoData & { trial?: { panels?: Parameters<typeof roomsPosFromPanels>[0] } };
@@ -35,13 +36,10 @@ window.kvSnap = async (c: Case) => {
   canvas.width = c.width;
   canvas.height = c.height;
   setRuntimeMeshes(c.rt);
-  const v = (c.data.variants ?? []).find((x) => x.id === c.variantId);
-  const pos = c.layout === "plan" ? roomsPosFromPanels(c.data.trial?.panels, (v as { room_id?: string } | undefined)?.room_id) : null;
-  const data: DemoData = pos ? { ...c.data, rooms_pos: pos } : { ...c.data };
-  const built = fromDemoVariant(data, c.variantId, { apartmentId: "kv-snap", partnerId: "demo", currency: "RUB", basePrice: 0, assetBase: location.href });
+  const built = tourApartment({ data: c.data, variantId: c.variantId, base: location.href, layout: c.layout });
   if (!built) throw new Error("квартира не собралась");
   const t0 = performance.now();
-  const viewer = new FlatViewer(canvas, built.apartment, built.catalogue, c.lite ? LITE_QUALITY : DESKTOP_QUALITY, {
+  const viewer = new FlatViewer(canvas, built.apartment, built.catalogue, flatQuality(c.lite), {
     onProgress: () => undefined, onContextLost: () => undefined, onSwapFailed: () => undefined,
   }, {});
   const sc = resolveScene(built.apartment, built.catalogue, defaultConfiguration(built.apartment, built.catalogue));
@@ -60,6 +58,12 @@ window.kvSnap = async (c: Case) => {
     out[view] = await toDataUrl(await viewer.exportFrame(c.width, c.height, "image/jpeg", 0.9));
   }
   const rooms = built.apartment.rooms.map((r) => ({ id: r.id, x: r.x, y: r.y, w: r.w, d: r.d, doors: r.openings.filter((o) => o.kind === "door").length }));
+  const placed: string[] = [];
+  type Obj = { visible: boolean; userData: { slotId?: string }; position: { x: number; y: number; z: number }; children: Obj[] };
+  const root = (viewer as unknown as { scene: Obj }).scene;
+  for (const o of root.children) if (o.userData?.slotId) placed.push(`${o.userData.slotId} vis=${o.visible} pos=${Math.round(o.position.x * 100)},${Math.round(o.position.y * 100)},${Math.round(o.position.z * 100)} kids=${o.children.map((c) => (c.visible ? 1 : 0)).join("")}`);
+  const perRoom: Record<string, string[]> = {};
+  for (const s of built.apartment.slots) (perRoom[s.roomId] ??= []).push(`${s.kind}:${s.category}${s.placement ? `@${Math.round(s.placement.x)},${Math.round(s.placement.y)}` : ""}`);
   viewer.dispose();
-  return { frames: out, rooms, readyMs, info: { slots: built.apartment.slots.length } };
+  return { frames: out, rooms, readyMs, info: { slots: built.apartment.slots.length, perRoom, placed } };
 };

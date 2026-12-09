@@ -1307,7 +1307,7 @@ export class FlatViewer {
     const hit = this.raycaster.intersectObjects([...this.roomGroups.values()], true).find((h) => shown(h.object));
     for (let o: THREE.Object3D | null = hit?.object ?? null; o; o = o.parent) {
       const id = o.userData?.roomId;
-      if (typeof id === "string" && id) return id;
+      if (typeof id === "string" && id) return id.startsWith("fill-") ? null : id;   // закрытый участок плана — не комната
     }
     return null;
   }
