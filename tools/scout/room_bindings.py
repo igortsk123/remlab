@@ -235,12 +235,14 @@ class Facts:
     """Факты для правил — словари; сборка их наполняет из БД/диска, селфтест — руками.
     revs {sku: [rev]} · gens {generation_key: gen} · manifest(gen) → dict · glb(gen) → (полный sha | None, причина | None)
     orient {(sku, glb_sha16): row} · ppc {sku: (url, sha64)} · products {sku: {mesh_status, family, rep}} · two_reps {family}
-    colour {sku: цвет} · prod {mesh_id: размер | None} | None · contract · directed(role, name) → bool."""
+    colour {sku: цвет} · prod {mesh_id: размер | None} | None · contract · directed(role, name) → bool ·
+    same_pic(sku, rev) → (bool, причина): фото ревизии меша и текущее фото — одна картинка (`photo_same`; по умолчанию «нет»)."""
 
     def __init__(self, **kw):
         self.revs, self.gens, self.orient, self.ppc, self.products = {}, {}, {}, {}, {}
         self.two_reps, self.colour, self.prod = set(), {}, None
         self.contract, self.directed = 'orient-v1', (lambda role, name='': False)
+        self.same_pic = lambda sku, rev: (False, 'нет хеша')   # перцептивное «то же фото» (`photo_same`, T-20261209-04)
         self.manifest, self.glb = (lambda g: {}), (lambda g: (None, 'glb_missing'))
         self.urls = {}                       # {sku: адреса фото} — для представителя семьи (его фото сверяем по его адресам)
         self.mesh_colour = {}                # {sku: вердикт сторожа цвета} — `mesh_color_check.load_table` (T-20261107-14/2)
@@ -265,7 +267,10 @@ def asset_of(sku: str, cat_urls: set, F: Facts, pol: dict) -> tuple:
         photo = {'basis': 'hash', 'current_sha': sha}
         if cat_urls and url not in cat_urls:
             pre.append('photo_url_changed')        # хеш посчитан по старому адресу — текущего фото не знаем
-        ok = lambda r: bool(sha) and sha.startswith(r['sha16'])  # noqa: E731
+        by_bytes = lambda r: bool(sha) and sha.startswith(r['sha16'])  # noqa: E731
+        # те же байты ИЛИ та же картинка (магазин перезалил фото на другой хост: байты другие, картинка та же; меш верен) —
+        # `photo_same`: форма и цвет; хеша нет — «не знаю» = как раньше (photo_changed)
+        ok = lambda r: by_bytes(r) or F.same_pic(sku, r)[0]  # noqa: E731
     elif P['photo'].get('url_fallback'):
         photo = {'basis': 'url', 'current_sha': None}
         ok = lambda r: (F.manifest(F.gens.get(r.get('current_generation_key')) or {}).get('input') or {}).get('image_url') in cat_urls  # noqa: E731
@@ -280,6 +285,8 @@ def asset_of(sku: str, cat_urls: set, F: Facts, pol: dict) -> tuple:
         return None, None, had, photo, warn, pre + (['photo_changed'] if had else ['no_revision'])
     if photo['basis'] == 'url':
         warn.append('photo_by_url')
+    elif photo['basis'] == 'hash' and not (sha and sha.startswith(rev['sha16'])):
+        warn.append('photo_same_picture')          # привязка принята по картинке, не по байтам (`photo_same`)
     reasons = list(pre)
     if rev['status'] not in P['generation']['revision_status_ok']:
         reasons.append(f"revision_{rev['status']}")
@@ -1202,12 +1209,19 @@ def load_facts(prod_src: str, ssh: bool, out_dir: str) -> tuple:
         print(f'WARN:mesh_colour: таблица сторожа цвета не читается ({mcol_why}) — привязка без отметок mesh_color_mismatch',
               flush=True)
     mcol = mcol or {}
+    import photo_same as PSM
+    pcache = PSM.load_cache()      # хеши картинок пишет photo_hash/`photo_same --fill`; здесь только чтение (нет — «не знаю»)
+    def _same_pic(sku, rev):
+        url, sha = ppc.get(sku) or (None, None)
+        return PSM.rescue(pcache, rev['sha16'], sha, url)
+
     F = Facts(revs=revs, gens=gens, orient=orient, ppc=ppc, products=products, two_reps=two, colour=colour, prod=prod,
               contract=OW.CONTRACT, directed=lambda role, name='': OW.directed_role(role, name, ''),
-              manifest=manifest, glb=make_glb(cache), mesh_colour=mcol, quar=quar)
+              manifest=manifest, glb=make_glb(cache), mesh_colour=mcol, quar=quar,
+              same_pic=_same_pic)
     import mesh_queue as MQ
     sources = {'asset_revisions': _digest(revs), 'mesh_generations': _digest(gens), 'orientation_state': _digest(sorted(orient.items())),
-               'product_photo_current': _digest(ppc), 'products_mesh': _digest(products), 'enrichment_colour': _digest(colour),
+               'product_photo_current': _digest(ppc), 'photo_same': _digest(sorted(pcache)), 'products_mesh': _digest(products), 'enrichment_colour': _digest(colour),
                'mesh_quarantine': _digest(quar),
                'policy': _digest(pol), 'orient_contract': OW.CONTRACT, 'directed_roles': sorted(MQ.DIRECTED),
                'prod': {'source': prod_why, 'digest': _digest(prod)},
@@ -1518,6 +1532,24 @@ def _selftest() -> int:
     ok('фото сменилось (хеш другой) — не ready', bind('1:a', cat(1, 'a', 176, 214, 100), F7)['reasons'] == ['photo_changed'])
     F7.ppc = dict(F.ppc, **{'1:a': ('u-old', 'ph1' + 'f' * 61)})
     ok('хеш фото по старому адресу — не ready', 'photo_url_changed' in bind('1:a', cat(1, 'a', 176, 214, 100), F7)['reasons'])
+    # «та же картинка» (`photo_same`): байты другие, картинка та же — привязка годна; хеша нет или картинка другая — как раньше
+    F7.ppc = dict(F.ppc, **{'1:a': ('u1', 'zzz' + 'f' * 61)})
+    seen_pic = []
+    F7.same_pic = lambda sku, rev: (seen_pic.append((sku, rev['sha16'])) or True, 'pHash 0, dHash 0')
+    r_same = bind('1:a', cat(1, 'a', 176, 214, 100), F7)
+    ok('фото другие байты, та же картинка — ready, отметка photo_same_picture', r_same['status'] == 'ready'
+       and 'photo_changed' not in r_same['reasons'] and 'photo_same_picture' in r_same.get('warnings', [])) or print(r_same)
+    ok('рескью спрашивает про этот товар и sha16 его ревизии', ('1:a', 'ph1') in seen_pic)
+    F7.same_pic = lambda sku, rev: (False, 'форма: pHash 20/10')
+    ok('фото другие байты, картинка другая — photo_changed, как раньше',
+       bind('1:a', cat(1, 'a', 176, 214, 100), F7)['reasons'] == ['photo_changed'])
+    Fd = copy.copy(F7)
+    Fd.same_pic = Facts().same_pic
+    ok('по умолчанию (кэша хешей нет) — photo_changed: «не знаю» = закрыто',
+       bind('1:a', cat(1, 'a', 176, 214, 100), Fd)['reasons'] == ['photo_changed']
+       and Facts().same_pic('x', {})[0] is False)
+    F7b = copy.copy(F)
+    ok('байты те же — рескью не зовётся и отметки нет', 'photo_same_picture' not in bind('1:a', cat(1, 'a', 176, 214, 100), F7b).get('warnings', []))
     # семья: ссылкой на представителя
     v = bind('6:v', cat(6, 'v', 93, 50, 76, role='комод', origin='products', urls=('uv',)))
     ok('вариант семьи берёт ассет представителя ссылкой, цвет одной группы — ready',

@@ -125,13 +125,29 @@ def missing_stats(now: float | None = None) -> tuple[int, float]:
     return len(miss), oldest_hours(miss, _load_missing(), now or time.time())
 
 
+def _picture_hashes(sha: str, data: bytes) -> None:
+    """Перцептивные хеши картинки (`photo_same`) — из тех же байтов, что уже скачаны для sha: вторая загрузка не нужна.
+    Сбой хеширования (битая картинка, нет PIL) хеш фото не валит: рескью просто не узнает эту картинку."""
+    try:
+        import photo_same as PSM
+        PSM.put(_PCACHE, data, sha)
+    except Exception as e:  # noqa: BLE001
+        print(f'  photo_same {sha[:12]}: {type(e).__name__}: {str(e)[:60]}', flush=True)
+
+
+_PCACHE: dict = {}
+
+
 def _hash_rows(rows: list[list[str]], dry: bool) -> dict:
     """Скачивание параллельно (CDN держат 8 потоков), запись последовательно (psql через docker exec).
     Отказ скачивания не валит прогон, но считается и печатается с классом ошибки."""
     def one(r):
         sku, url = r
         try:
-            return sku, url, hashlib.sha256(fetch(url)).hexdigest(), None
+            data = fetch(url)
+            sha = hashlib.sha256(data).hexdigest()
+            _picture_hashes(sha, data)
+            return sku, url, sha, None
         except Exception as e:  # noqa: BLE001 — мёртвое фото не валит прогон, но не молчит
             return sku, url, None, f'{type(e).__name__}: {str(e)[:70]}'
 
@@ -147,6 +163,12 @@ def _hash_rows(rows: list[list[str]], dry: bool) -> dict:
             st['hashed'] += 1
             if not dry:
                 db(upsert_sql(sku, url, sha))
+    if _PCACHE and not dry:
+        import photo_same as PSM
+        merged = PSM.load_cache()
+        merged.update(_PCACHE)
+        PSM.save_cache(merged)
+        _PCACHE.clear()
     if errs:
         print('  отказы скачивания по классам: ' + ', '.join(f'{k} ×{n}' for k, n in errs.most_common(5)), flush=True)
     return st
