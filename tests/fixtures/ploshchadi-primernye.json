@@ -1,0 +1,155 @@
+{
+  "_what": "Общие примеры пересчёта примерных площадей (Н8): гоняют и tests/floorplan/test_ploshchadi_primernye.py (Python), и tests/unit/areas-approx.test.ts (TS). Контуры — прямоугольники: A 4×5 = 20 м², B 3×4 = 12, C 2×3 = 6. rules — поверх ploshchadi_primernye.json; edit — правка человеком {id, value}.",
+  "cases": [
+    {
+      "what": "общая площадь известна: остаток 50 − 20 делится на примерные по контурам 12 : 6 → 20 и 10; точная A не тронута",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": 50,
+      "want": {"areas": {"A": 20, "B": 20, "C": 10}, "approx": {"A": false, "B": true, "C": true}, "check": false, "why": null}
+    },
+    {
+      "what": "общей нет: масштаб k = 10 / 20 = 0,5 по точной A → B = 12 × 0,5 = 6, C = 3",
+      "rooms": [
+        {"id": "A", "area": 10, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": null,
+      "want": {"areas": {"A": 10, "B": 6, "C": 3}, "check": false, "why": null}
+    },
+    {
+      "what": "остаток ≤ 0 (общая 18 < точной 20): не пересчитываем, «проверьте площади»",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": 18,
+      "want": {"areas": {"A": 20, "B": 15, "C": 9}, "check": true, "why": "ostatok"}
+    },
+    {
+      "what": "остаток 0,8 даёт C ≈ 0,27 м² < 0,5: не пересчитываем, «проверьте площади»",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": 20.8,
+      "want": {"areas": {"A": 20, "B": 15, "C": 9}, "check": true, "why": "malo"}
+    },
+    {
+      "what": "ни одной точной и общей нет: остаются оценками нейросети, без флага",
+      "rooms": [
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": null,
+      "want": {"areas": {"B": 15, "C": 9}, "check": false, "why": null}
+    },
+    {
+      "what": "примерных нет (ответ v10 без метки): ничего не меняется",
+      "rooms": [
+        {"id": "A", "area": 20, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "contour": [[0,0],[3,0],[3,4],[0,4]]}
+      ],
+      "total": 50,
+      "want": {"areas": {"A": 20, "B": 15}, "check": false, "why": null}
+    },
+    {
+      "what": "человек поправил примерную B до 25 (общая 50): B точная, area_by «человек»; C = 50 − 20 − 25 = 5; A не тронута",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": 50,
+      "edit": {"id": "B", "value": 25},
+      "want": {"areas": {"A": 20, "B": 25, "C": 5}, "approx": {"A": false, "B": false, "C": true}, "by": {"B": "человек"}, "check": false, "why": null}
+    },
+    {
+      "what": "правка без общей: после B = 8 масштаб (10 + 8) / (20 + 12) = 0,5625, C = 6 × 0,5625 = 3,375 → 3,38 (округление половины вверх)",
+      "rooms": [
+        {"id": "A", "area": 10, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": null,
+      "edit": {"id": "B", "value": 8},
+      "want": {"areas": {"A": 10, "B": 8, "C": 3.38}, "approx": {"B": false, "C": true}, "by": {"B": "человек"}, "check": false, "why": null}
+    },
+    {
+      "what": "правка поправила последнюю примерную: пересчитывать нечего, сумма не навязывается",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]}
+      ],
+      "total": 50,
+      "edit": {"id": "B", "value": 12.34},
+      "want": {"areas": {"A": 20, "B": 12.34}, "approx": {"A": false, "B": false}, "by": {"B": "человек"}, "check": false, "why": null}
+    },
+    {
+      "what": "правка: число 0 или меньше не принимается",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]}
+      ],
+      "total": 50,
+      "edit": {"id": "B", "value": 0},
+      "want": {"rejected": true}
+    },
+    {
+      "what": "правка: нет такой комнаты — не принимается",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]}
+      ],
+      "total": 50,
+      "edit": {"id": "Z", "value": 5},
+      "want": {"rejected": true}
+    },
+    {
+      "what": "сумма сходится с общей при округлении: три равные примерные по 20/3 → 6,66 + 6,67 + 6,67 (невязка −0,01 на первую из самых больших)",
+      "rooms": [
+        {"id": "A", "area": 10, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 7, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]},
+        {"id": "C", "area": 7, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]},
+        {"id": "D", "area": 7, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": 30,
+      "want": {"areas": {"A": 10, "B": 6.66, "C": 6.67, "D": 6.67}, "check": false, "why": null}
+    },
+    {
+      "what": "выключатель enabled=false: ничего не пересчитывается, флага нет",
+      "rules": {"enabled": false},
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": 50,
+      "want": {"areas": {"A": 20, "B": 15, "C": 9}, "check": false, "why": null}
+    },
+    {
+      "what": "у примерной нет контура: не пересчитываем, «проверьте площади»",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true}
+      ],
+      "total": 50,
+      "want": {"areas": {"A": 20, "B": 15}, "check": true, "why": "bez_kontura"}
+    },
+    {
+      "what": "контур под ключом polygon (результат нейросети) — тот же ответ, что у случая 1",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "polygon": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "polygon": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "polygon": [[0,0],[2,0],[2,3],[0,3]]}
+      ],
+      "total": 50,
+      "want": {"areas": {"A": 20, "B": 20, "C": 10}, "check": false, "why": null}
+    }
+  ]
+}

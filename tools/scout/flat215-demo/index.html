@@ -1462,6 +1462,10 @@ button.tr-acc-st{cursor:pointer}
 .tr-acc .tr-sizes{margin-top:10px}
 .tr-acc .tr-sizes p{margin:0 0 8px}
 /* полоса «загрузите 2D-план» под шапкой тура по 3D-картинке (`tr3dBar`, макет Б T-20261204-23) */
+.ar-note,.ar-hint{margin:0 0 8px;font-size:13px;line-height:1.4}
+.ar-note{display:flex;gap:8px;align-items:baseline;padding:8px 12px;border-radius:10px;background:#fff1e4;color:#7a3b13}
+.ar-note b{font-size:16px;color:#B4531C}
+.ar-hint{color:#8a7f77}
 .tr-plan2d{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:center;padding:10px 16px;background:#fff6e5;border-bottom:1px solid #ecd9b0;font-size:14px;line-height:1.4;color:#2b2b2b}
 .tr-plan2d span{flex:0 1 auto}
 .tr-plan2d .btn{width:auto;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;line-height:normal}
@@ -4440,7 +4444,85 @@ function openWantedShot(){
 // санузлы ядром, окна разрывом в стене, двери дугой открывания. Геометрия — из `flat215.json`
 // (`plan_example`), гостиная в НАСТОЯЩИХ габаритах 4,39 × 3,25 м. Клик по комнате открывает её.
 let TR_CLIP=0;                                       // номер обрезки синей кромки комнаты тура (id в документе — разные)
+// ПЛОЩАДИ НА 2D (Н7, владелец TG 4402/4403/4417; план ploshchadi-primernye-01 Ф2): площадь у каждой комнаты плана нажимается и правится; у ПРИМЕРНОЙ
+// (`area_approx: true` у комнаты панели `trial.panels[].rooms[]`, запасной путь — метка `area_approx` в `flags`) — «~» и пунктирный цвет, над планом — подпись.
+// Поправленная человеком становится ТОЧНОЙ (`area_by: "человек"`), остальные ПРИМЕРНЫЕ пересчитываются по пропорции плана, ТОЧНЫЕ — никогда: один модуль
+// на TS и Python (`lib/trial/areas-approx.ts`, a5), на страницу он приходит в бандле сцены (`RemlabScene.editArea`) и грузится только при правке. Правки
+// хранятся в браузере (`tourAreas`; у тура сотни — своё хранилище на лист), на сервер не идут. Выключатели — `tools/scout/rules/tur-ekran.json`
+var AREA_KEY='tourAreas';
+var AREA_CHECK=false;
+function areaRule(k){ return Object.assign({area_edit:true,area_banner:true},window.__TOUR_EKRAN||{})[k]!==false; }
+function areaIsApprox(r){ if(!r)return false; if(typeof r.area_approx==='boolean')return r.area_approx; return Array.isArray(r.flags)&&r.flags.indexOf('area_approx')>=0; }
+function areaParse(txt){ const n=parseFloat(String(txt==null?'':txt).replace(/\s/g,'').replace(',','.')); return n>0&&n<=500?Math.round(n*100)/100:0; }
+// комнаты панели → вход модуля пересчёта: площадь, метка, чем получена, контур (см; пропорция от единиц не зависит)
+function areaRoomsFor(panelRooms){ return (panelRooms||[]).map(r=>({id:r.id,area:r.areaM2,area_approx:areaIsApprox(r),area_by:r.area_by,contour:r.contour})); }
+function areaPanelRooms(){ const o=[]; ((((typeof D!=='undefined'&&D)||{}).trial||{}).panels||[]).forEach(p=>(p.rooms||[]).forEach(r=>o.push(r))); return o; }
+function areaOn(){ return areaRule('area_edit')&&areaPanelRooms().length>0; }
+function areaApprox(id){ const r=areaPanelRooms().find(x=>x.id===id); if(r)return areaIsApprox(r); return areaIsApprox((((D&&D.apartment_rooms)||[]).find(x=>x.id===id))); }
+function areaSet(id,v,approx,by){      // площадь — в обе таблицы: панель (план) и реестр (карточки, подписи)
+  areaPanelRooms().filter(x=>x.id===id).forEach(r=>{r.areaM2=v; r.area_approx=approx; if(by)r.area_by=by;});
+  ((D&&D.apartment_rooms)||[]).filter(x=>x.id===id).forEach(r=>{r.areaM2=v; r.area_approx=approx; if(by)r.area_by=by;});
+}
+function areaRestore(){                // сохранённые правки — на данные листа, один раз; прежние значения запоминаем (сохраняем только изменённое)
+  if(typeof D==='undefined'||!D||D.__areas0||!areaOn())return;
+  D.__areas0={}; areaPanelRooms().forEach(r=>{D.__areas0[r.id]={a:r.areaM2,p:areaIsApprox(r)};});
+  const m=lsJson(AREA_KEY,{}); Object.keys(m).forEach(id=>{const x=m[id]; if(x&&x.a>0&&D.__areas0[id])areaSet(id,x.a,!!x.p,x.by||undefined);});
+}
+function areaSave(){
+  const m={}, z=(typeof D!=='undefined'&&D&&D.__areas0)||{};
+  areaPanelRooms().forEach(r=>{const o=z[r.id]; if(o&&(o.a!==r.areaM2||o.p!==areaIsApprox(r)))m[r.id]={a:r.areaM2,p:areaIsApprox(r),by:r.area_by||''};});
+  lsPut(AREA_KEY,m);
+}
+async function areaApply(id,v){
+  let res=null;
+  try{ const M=await sceneModule(); res=M&&M.editArea?M.editArea(areaRoomsFor(areaPanelRooms()),id,v,null):null; }catch(e){ res=null; }
+  if(!res)return false;   // модуль не загрузился или число не принято — ничего не меняем, окно скажет об этом
+  res.rooms.forEach(x=>areaSet(x.id,x.area,x.area_approx===true,x.area_by)); AREA_CHECK=!!res.check;
+  areaSave(); flatPlan(); try{drawHome(true);}catch(e){}
+  return true;
+}
+function areaBanner(){
+  if(!areaOn())return '';
+  const EN=LANG==='en', T=(ru,en)=>EN?en:ru, any=areaPanelRooms().some(areaIsApprox);
+  if(!any&&!AREA_CHECK)return areaRule('area_banner')?`<p class="ar-hint">${T('Нажмите на площадь комнаты, чтобы поправить','Tap a room area to correct it')}</p>`:'';
+  const a=any&&areaRule('area_banner')?T('На плане есть примерные площади — уточните их перед публикацией тура','The plan has approximate areas — please refine them before publishing the tour'):'';
+  const c=AREA_CHECK?T('Площади не сходятся с планом — проверьте их','The areas do not add up with the plan — please check them'):'';
+  return `<p class="ar-note" role="status"><b>~</b> <span>${[a,c].filter(Boolean).join('. ')}</span></p>`;
+}
+function areaLine(id,a){
+  const on=areaOn(), ap=on&&areaApprox(id);
+  return {t:(ap?'~':'')+homeM2(a),k:0.95,a:Object.assign({fill:ap?'#B4531C':'#5C655E'},on?{'data-area':id,role:'button',tabindex:'0',style:'cursor:pointer','text-decoration':ap?'underline':'none'}:{})};
+}
+function areaBind(svg){
+  if(!areaOn())return;
+  const go=e=>{const t=e.target.closest&&e.target.closest('[data-area]'); if(!t)return false; e.stopPropagation(); e.preventDefault(); areaEdit(t.getAttribute('data-area')); return true;};
+  svg.addEventListener('click',go,true);
+  svg.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e);},true);
+}
+function areaEdit(id){
+  const r=areaPanelRooms().find(x=>x.id===id); if(!r)return;
+  const EN=LANG==='en', T=(ru,en)=>EN?en:ru, ap=areaIsApprox(r), h=(homeRooms().find(x=>x.id===id)||{});
+  const old=document.getElementById('areaEd'); if(old)old.remove();
+  const bk=document.createElement('div'); bk.id='areaEd'; bk.setAttribute('role','dialog'); bk.setAttribute('aria-modal','true');
+  bk.style.cssText='position:fixed;inset:0;z-index:9600;background:rgba(30,27,25,.55);display:flex;align-items:center;justify-content:center;padding:16px';
+  const bt='border:0;border-radius:999px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer';
+  bk.innerHTML=`<form style="background:#fff;border-radius:16px;padding:18px 18px 14px;width:min(340px,100%);box-shadow:0 12px 40px rgba(0,0,0,.3);color:#292524;font:inherit">`+
+    `<b style="display:block;font-size:17px;margin-bottom:4px">${escHtml(String(h.title||r.name||id))}</b>`+
+    `<div style="font-size:13px;line-height:1.4;color:#6d655e;margin-bottom:10px">${ap?T('Площадь примерная. Введите точную — остальные примерные пересчитаются по пропорции плана','The area is approximate. Enter the exact one — other approximate areas will be recalculated by the plan proportions'):T('Площадь комнаты. Поправите — примерные площади других комнат пересчитаются','Room area. Once corrected, approximate areas of other rooms are recalculated')}</div>`+
+    `<label style="display:flex;align-items:center;gap:8px"><input data-a="in" type="text" inputmode="decimal" autocomplete="off" aria-label="${T('Площадь, м²','Area, m²')}" style="flex:1;min-width:0;font:inherit;font-size:20px;padding:9px 12px;border:1px solid #d8cfc6;border-radius:10px"><span>${T('м²','m²')}</span></label>`+
+    `<div data-a="err" style="color:#a1452b;font-size:13px;min-height:18px;margin-top:4px"></div>`+
+    `<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button type="button" data-a="no" style="${bt};background:#f1ece6;color:#292524">${T('Отмена','Cancel')}</button><button type="submit" data-a="ok" style="${bt};background:#b06a4a;color:#fff">${T('Сохранить','Save')}</button></div></form>`;
+  const q=n=>bk.querySelector('[data-a="'+n+'"]'), inp=q('in'), close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true);}, esc=e=>{if(e.key==='Escape'){e.preventDefault(); e.stopPropagation(); close();}};
+  inp.value=String(r.areaM2==null?'':r.areaM2).replace('.',EN?'.':',');
+  document.addEventListener('keydown',esc,true);
+  q('no').onclick=close; bk.addEventListener('click',e=>{if(e.target===bk)close();});
+  bk.querySelector('form').onsubmit=async e=>{e.preventDefault(); const v=areaParse(inp.value);
+    if(!v){q('err').textContent=T('Введите число больше нуля','Enter a number above zero'); inp.focus(); return;}
+    q('ok').disabled=true; const ok=await areaApply(id,v); if(!ok){q('err').textContent=T('Не получилось пересчитать площади, попробуйте ещё раз','Could not recalculate the areas, please try again'); q('ok').disabled=false; return;} close();};
+  document.body.appendChild(bk); inp.focus(); inp.select();
+}
 function flatPlan(){
+  areaRestore();
   const P=D.plan||{}, R=P.rooms||[];
   // ОДНА КВАРТИРА — ОДНО ЧИСЛО (владелец 01.09: «проверь, что этот блок чётко»). В шапке
   // стояло 73,7 м² (сумма наших комнат), а на вкладке плана — 76,5 м² из ЧЕРТЕЖА-ИСТОЧНИКА
@@ -4449,6 +4531,7 @@ function flatPlan(){
   // чертежа-источника (`P.title`) НЕ показываем — он про другую квартиру. Карточки ещё нет — нейтрально.
   document.getElementById('flatTitle').textContent=flatTitle();
   const box=document.getElementById('flatRooms');box.innerHTML='';
+  box.insertAdjacentHTML('beforeend',areaBanner());   // Н7: подпись про примерные площади — над планом
   if(!R.length){box.innerHTML=`<div class="hint">${LANG==='en'?'The floor plan is not loaded.':'План не загружен.'}</div>`;return;}
   if(TRIAL()&&TRE.state!=='idle')box.insertAdjacentHTML('beforeend',trBanner());   // правка комнаты: «пересобираю» / «не получилось» — и над планом, где правили
   const TRO_ON=TRIAL()&&TRO.on;                       // проба: режим «Окна и двери» агента — комнаты не открываются, проёмы из рабочей копии
@@ -4519,7 +4602,7 @@ function flatPlan(){
       wrap2(f.name,r.w*0.9/(fs*0.95*0.56)).forEach(t=>L.push({t,k:0.95,a:{fill:'#2A2F2C'}}));
       L.push({t:(f.sumText?f.sumText+' ':'')+'→',k:0.95,a:{fill:'#3B76A2','font-weight':'700'}});
     }else{
-      L.push({t:homeM2(TL.a),k:0.95,a:{fill:'#5C655E'}});
+      L.push(areaLine(br?br.id:r.id,TL.a));   // Н7: «~» у примерной, нажатие — правка площади
       const o=TRIAL()&&!rv&&br?roomOutcome(br.id):'';   // проба: комната без варианта — исход по коду (не обставляется / подбирается)
       // проба: ждёт проверки размера — причина строкой; у агента с ключом ниже действие «Обустроить как есть» (Р1). Не «Обустроить →»:
       // на плане эта надпись значит «открыть обстановку» обставленной комнаты — одно слово для двух действий путало бы
@@ -4548,6 +4631,8 @@ function flatPlan(){
     if(!go||TRO_ON)return;
     const open=()=>{
       if(f){const i=allVariants().findIndex(v=>v.cid===f.id); if(i>=0)vwOpenVariant(i); else location.hash='#c='+f.id; return;}
+      const vk=window.__vidyKvartiry;   // Н2: из 2D — в 3D этой комнаты (вся квартира одной сценой, встаём в комнату); сцены нет — прежнее окно комнаты
+      if(br&&vk&&vk.can&&vk.can()){vk.open('walk',br.id); return;}
       if(rv)vwOpenVariant(rv.index); else showTab('room');
     };
     g.setAttribute('role','button'); g.setAttribute('tabindex','0');
@@ -4594,6 +4679,7 @@ function flatPlan(){
       el('line',{x1:H[0],y1:H[1],x2:E[0],y2:E[1],stroke:'#C8783C','stroke-width':0.05,'data-leaf':'1'});});
   });
   LB.forEach(l=>{el('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'}).textContent=l.t;});
+  areaBind(svg);
   if(TRO_ON){const wr=document.createElement('div'); wr.className='tr-op-wrap'; wr.appendChild(svg); box.appendChild(wr); svg.setAttribute('data-tr-op-svg','1');
     svg.addEventListener('pointerdown',e=>{if(e.button>0)return; e.preventDefault(); troDown(svg,e);});
     svg.addEventListener('pointermove',e=>{if(TRO.add&&e.pointerType!=='touch')troHover(svg,e);}); troPaint(svg);}
@@ -8016,6 +8102,7 @@ function homeDefRoom(){
   const c=homeLayout(homeModel()).find(x=>x.rv&&!homeTiny(x.r)); return c?c.r.id:'living';
 }
 function homeRooms(){
+  areaRestore();
   const EN=LANG==='en', card=FLAT&&Array.isArray(FLAT.rooms)&&FLAT.rooms.length?FLAT.rooms:null;
   if(card)return card.map(r=>({id:r.id, kind:r.kind, ordinal:r.ordinal, title:r.title, areaM2:r.areaM2, contentState:roomOn(r)}));
   const raw=(D&&D.apartment_rooms)||[];
@@ -15314,13 +15401,18 @@ function quizPick(rule, answers, available, styleColours){
 #vkRooms button{flex:0 0 auto;border:0;border-radius:999px;padding:7px 12px;font:inherit;font-weight:600;font-size:13px;background:rgba(0,0,0,.55);color:#fff;cursor:pointer}
 #vkRooms button.on{background:#b06a4a}
 #vkLoad{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:500;opacity:.85}
+#vkCard{position:absolute;left:50%;bottom:17%;z-index:2;transform:translate(-50%,10px);opacity:0;pointer-events:none;text-align:center;max-width:90%;color:#fff;text-shadow:0 1px 12px rgba(0,0,0,.7),0 0 2px rgba(0,0,0,.55);transition:opacity .55s ease,transform .55s ease}
+#vkCard.on{opacity:1;transform:translate(-50%,0)}
+#vkCard b{display:block;font-size:26px;font-weight:700;letter-spacing:.2px}
+#vkCard span{display:block;margin-top:3px;font-size:14px;font-weight:500;opacity:.92}
 </style>
-<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkBody"><div id="vkStage"><div id="vkLoad"></div><div id="vkRooms"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div><div id="vkSide"></div></div></div>
+<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkBody"><div id="vkStage"><div id="vkLoad"></div><div id="vkRooms"></div><div id="vkCard" aria-live="polite"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div><div id="vkSide"></div></div></div>
 <script>
 (function(){
   'use strict';
   var en=function(){ return typeof LANG==='string'&&LANG==='en'; };
   var T=function(ru,e){ return en()?e:ru; };
+  var RU=Object.assign({plan_click_3d:true,room_card:true,room_card_ms:2600},window.__TOUR_EKRAN||{});   // выключатели — tools/scout/rules/tur-ekran.json
   var $=function(id){ return document.getElementById(id); };
   // два вида (TG 4244): «Вид сверху» — вся квартира без потолка, под углом, крутить и приближать (движок: axon); «Прогулка» — ходьба из комнаты в комнату (walk)
   var sc=null, cv=null, openStyle='axon', picked=null, token=0, bound=false, here=null, offRoom=null;
@@ -15401,9 +15493,21 @@ function quizPick(rule, answers, available, styleColours){
     var w=$('vkSW'); if(w)w.addEventListener('click',function(){ var i=variantOfRoom(id); close(); if(i>=0&&typeof vwOpenVariant==='function')vwOpenVariant(i); });
     size();
   }
+  // НАЗВАНИЕ КОМНАТЫ ПРИ ВХОДЕ (Н3, TG 4417): крупно и ненавязчиво в нижней трети сцены, само гаснет; при каждом переходе — заново
+  var cardT=0;
+  function card(id){
+    var c=$('vkCard'); clearTimeout(cardT); c.classList.remove('on');
+    var h=null; try{ h=typeof homeRooms==='function'?homeRooms().filter(function(x){return x.id===id;})[0]:null; }catch(e){}
+    var name=id?((h&&h.title)||roomTitle(id)):'', a=h&&h.areaM2?homeM2(h.areaM2):'';
+    if(!RU.room_card||openStyle!=='walk'||!name)return;
+    c.textContent=''; var b=document.createElement('b'); b.textContent=name; c.appendChild(b);
+    if(a){ var s=document.createElement('span'); s.textContent=a; c.appendChild(s); }
+    void c.offsetWidth; c.classList.add('on');
+    cardT=setTimeout(function(){ c.classList.remove('on'); }, Math.max(800,+RU.room_card_ms||2600));
+  }
   function showInfo(id){
     var name=roomTitle(id);
-    if(openStyle==='walk'){ picked=id; $('vkInfo').classList.remove('on'); $('vkHint').textContent=''; side(id); return; }   // в прогулке название и товары — в боковой панели
+    if(openStyle==='walk'){ picked=id; card(id); $('vkInfo').classList.remove('on'); $('vkHint').textContent=''; side(id); return; }   // в прогулке название и товары — в боковой панели
     if(!name){ $('vkInfo').classList.remove('on'); return; }
     picked=id;
     $('vkName').textContent=name;
@@ -15432,7 +15536,7 @@ function quizPick(rule, answers, available, styleColours){
   }
   function close(){
     token++;
-    $('vkBox').classList.remove('on');
+    $('vkBox').classList.remove('on'); clearTimeout(cardT); $('vkCard').classList.remove('on');
     if(sc){ try{sc.stop();}catch(e){} try{sc.dispose();}catch(e){} sc=null; }
     if(cv&&cv.parentNode)cv.parentNode.removeChild(cv); cv=null;
     $('vkRooms').classList.remove('on'); $('vkSide').classList.remove('on'); $('vkBody').classList.remove('side');
@@ -15469,7 +15573,7 @@ function quizPick(rule, answers, available, styleColours){
     st.addEventListener('wheel',function(e){ if(!sc)return; e.preventDefault(); if(openStyle==='axon')sc.zoom(e.deltaY*0.8); },{passive:false});
     st.addEventListener('contextmenu',function(e){ e.preventDefault(); });
   }
-  async function open(style){
+  async function open(style, roomId){
     if(!haveTour())return;
     var my=++token;
     openStyle=style; texts();
@@ -15498,7 +15602,7 @@ function quizPick(rule, answers, available, styleColours){
       await sc.ready;
       if(my!==token){ return; }
       $('vkLoad').style.display='none';
-      setStyle(style);
+      setStyle(style, roomId||undefined);
       if(!bound){ bindGestures(st); bound=true; }
     }catch(err){
       if(my!==token)return;
@@ -15522,9 +15626,168 @@ function quizPick(rule, answers, available, styleColours){
   document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&$('vkBox').classList.contains('on'))close(); });
   window.addEventListener('resize',function(){ if(sc)size(); });
   if(typeof ResizeObserver==='function')new ResizeObserver(function(){ if(sc)size(); }).observe($('vkStage'));   // боковая панель/полоса меняет размер сцены
-  window.__vidyKvartiry={open:open,close:close,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
+  window.__vidyKvartiry={open:open,close:close,can:function(){ return !!RU.plan_click_3d&&haveTour(); },rules:RU,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
   texts(); setInterval(syncBar,1000); syncBar();
 })();
 </script>
 <!-- ВИДЫ КВАРТИРЫ END -->
+<!-- ЛИСТАЛКА СОТНИ BEGIN (T-20261209-a4-noch Н1; владелец TG 3910/4244/4417): листы по одному — стрелки, ← →, свайп, номер листа и «Все листы»; рядом с нашим планом
+     (ВЕКТОР, SVG страницы, не снимок) — исходный лист; нажатие на кнопку «на весь экран» — масштаб колесом/щипком и перетаскивание, остаётся чётким.
+     Список листов — `sheets.json` рядом со страницей (его пишет `tools/flat3d/sotnya-sheets.mjs`); нет файла или листа в нём — этого блока на странице нет.
+     Выключатели — `tools/scout/rules/tur-ekran.json` (`pager`, `sheet_beside`, `plan_zoom`) -->
+<style>
+#pgBar{display:none;align-items:center;gap:6px;box-sizing:border-box;max-width:1180px;margin:0 auto;padding:8px 12px;font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#292524}
+#pgBar.on{display:flex}
+#pgBar button,#pgBar a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:44px;box-sizing:border-box;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:22px;text-decoration:none;cursor:pointer;padding:0 14px}
+#pgBar button:disabled{opacity:.35;cursor:default}
+#pgBar a{font-size:14px;margin-left:auto;white-space:nowrap}
+#pgBar .pgN{flex:1 1 auto;text-align:center;min-width:0}
+#pgBar .pgN small{display:block;font-weight:500;font-size:12px;color:#8a7f77;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:14px;align-items:start}
+.pg-two .pg-col{min-width:0}
+.pg-cap{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:13px;font-weight:600;color:#6d655e}
+.pg-cap button{margin-left:auto;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:13px;padding:6px 12px;cursor:pointer}
+.pg-img{display:block;width:100%;max-height:72vh;object-fit:contain;background:#fff;border:1px solid #eee7dd;border-radius:10px;cursor:zoom-in}
+.pg-seg{display:none;gap:6px;margin:0 0 10px}
+.pg-seg button{flex:1;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-weight:600;font-size:14px;padding:10px 8px;cursor:pointer}
+.pg-seg button.on{background:#292524;color:#fff;border-color:#292524}
+.pg-two.nosrc{grid-template-columns:minmax(0,1fr)}
+.pg-two.nosrc .pg-src,.pg-two.nosrc .pg-seg{display:none}
+@media(max-width:700px){.pg-two{grid-template-columns:minmax(0,1fr)}.pg-seg{display:flex}.pg-two[data-v="our"] .pg-src,.pg-two[data-v="src"] .pg-our{display:none}.pg-cap{display:none}.pg-img{max-height:none}#pgBar{padding:8px 12px 4px}}
+#pgZoom{position:fixed;inset:0;z-index:9500;background:#f4efe9;touch-action:none;user-select:none;-webkit-user-select:none}
+#pgZoom svg{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#pgZoom .pgZB{position:absolute;right:12px;display:flex;flex-direction:column;gap:8px;top:max(10px,env(safe-area-inset-top))}
+#pgZoom .pgZB button{width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#292524;font-size:24px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.2);cursor:pointer}
+#pgZoom .pgZT{position:absolute;left:12px;top:max(14px,env(safe-area-inset-top));padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.9);font:600 13px/1.2 system-ui,sans-serif;color:#292524}
+</style>
+<script>
+(function(){
+  'use strict';
+  var RU=Object.assign({pager:true,sheet_beside:true,plan_zoom:true},window.__TOUR_EKRAN||{});
+  var en=function(){ return typeof LANG==='string'&&LANG==='en'; };
+  var T=function(ru,e){ return en()?e:ru; };
+  var $=function(id){ return document.getElementById(id); };
+  // PURE BEGIN — чистые функции (тест достаёт блок из страницы как есть)
+  function pgNeighbour(list,id,step){ var i=-1; for(var k=0;k<list.length;k++){ if(list[k].id===id){ i=k; break; } } var j=i+step; return i<0||j<0||j>=list.length?null:list[j]; }
+  function pgUrl(search,hash,id){ var q=new URLSearchParams(search); q.set('p',id); return '?'+q.toString()+(hash||''); }
+  function pgSwipe(dx,dy,dt){ return dt<700&&Math.abs(dx)>=70&&Math.abs(dy)<=Math.abs(dx)*0.5?(dx<0?1:-1):0; }   // влево — следующий лист (+1), вправо — прежний (−1)
+  function pgFit(vb,cw,ch){ var sc=Math.min(cw/vb[2],ch/vb[3]); return {sc:sc,ox:(cw-vb[2]*sc)/2,oy:(ch-vb[3]*sc)/2}; }
+  function pgZoom(vb,base,f,px,py,cw,ch){   // приблизить в f раз вокруг точки (px,py) окна; от 1× до 14× базового кадра
+    var k=base[2]/vb[2], nk=Math.min(14,Math.max(1,k*f)); f=nk/k; if(Math.abs(f-1)<1e-9)return vb.slice();
+    var m=pgFit(vb,cw,ch), ux=vb[0]+(px-m.ox)/m.sc, uy=vb[1]+(py-m.oy)/m.sc, sc=m.sc*f;
+    return [ux-(px-m.ox)/sc, uy-(py-m.oy)/sc, vb[2]/f, vb[3]/f];
+  }
+  function pgPan(vb,dx,dy,cw,ch){ var m=pgFit(vb,cw,ch); return [vb[0]-dx/m.sc, vb[1]-dy/m.sc, vb[2], vb[3]]; }
+  // PURE END
+  var PL=(new URLSearchParams(location.search).get('p')||'').replace(/[^a-z0-9-]/g,'').slice(0,40);
+  var S=null, cur=null;
+  function modalOpen(){ return !!($('vkBox')&&$('vkBox').classList.contains('on'))||!!$('areaEd')||!!$('pgZoom')||!!$('trSrcZoom')||!!($('shot')&&$('shot').classList.contains('on')); }
+  function go(step){
+    var n=pgNeighbour(S.sheets,PL,step); if(!n)return;
+    location.assign(location.pathname+pgUrl(location.search,location.hash,n.id));
+  }
+  function bar(){
+    var b=$('pgBar'); if(!b){ b=document.createElement('div'); b.id='pgBar'; document.body.insertBefore(b,document.body.firstChild); }
+    var i=S.sheets.indexOf(cur), n=S.sheets.length;
+    b.textContent='';
+    var mk=function(id,txt,label,step){ var x=document.createElement('button'); x.type='button'; x.id=id; x.textContent=txt; x.setAttribute('aria-label',label); x.disabled=!pgNeighbour(S.sheets,PL,step); x.addEventListener('click',function(){ go(step); }); return x; };
+    b.appendChild(mk('pgPrev','‹',T('Предыдущий лист','Previous sheet'),-1));
+    var m=document.createElement('span'); m.className='pgN'; var t=document.createElement('b'); t.textContent=T('Лист ','Sheet ')+(i+1)+T(' из ',' of ')+n; var sm=document.createElement('small'); sm.textContent=PL; m.appendChild(t); m.appendChild(sm); b.appendChild(m);
+    b.appendChild(mk('pgNext','›',T('Следующий лист','Next sheet'),1));
+    if(S.index){ var a=document.createElement('a'); a.href=S.index; a.textContent=T('Все листы','All sheets'); b.appendChild(a); }
+    b.classList.add('on');
+  }
+  function keys(){
+    document.addEventListener('keydown',function(e){
+      if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'))return;
+      var tg=e.target||{}; if(/INPUT|TEXTAREA|SELECT/.test(tg.tagName||'')||tg.isContentEditable||modalOpen())return;
+      e.preventDefault(); go(e.key==='ArrowLeft'?-1:1);
+    });
+    var t0=null;
+    var inScroller=function(el){ for(;el&&el!==document.body;el=el.parentElement){ if(el.scrollWidth>el.clientWidth+4&&/(auto|scroll)/.test(getComputedStyle(el).overflowX))return true; } return false; };
+    document.addEventListener('touchstart',function(e){
+      var s=$('screen-plan'); t0=null; if(e.touches.length!==1||modalOpen()||!s||s.hidden||!s.contains(e.target)||inScroller(e.target))return;
+      t0={x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()};
+    },{passive:true});
+    document.addEventListener('touchend',function(e){
+      if(!t0||!e.changedTouches.length)return; var c=e.changedTouches[0], d=pgSwipe(c.clientX-t0.x,c.clientY-t0.y,Date.now()-t0.t); t0=null;
+      if(d)go(d);
+    },{passive:true});
+  }
+  // ПЛАН НА ВЕСЬ ЭКРАН: тот же вектор (клон SVG плана) или лист как <image> в той же рамке; масштаб и перетаскивание — по `viewBox`, поэтому линии остаются чёткими
+  function zoomOpen(kind){
+    if(!RU.plan_zoom||$('pgZoom'))return;
+    var NS='http://www.w3.org/2000/svg', svg, base;
+    if(kind==='plan'){
+      var src=document.querySelector('#flatRooms svg'); if(!src)return;
+      svg=src.cloneNode(true); base=(src.getAttribute('viewBox')||'0 0 1 1').split(/[\s,]+/).map(Number);
+      svg.removeAttribute('width'); svg.removeAttribute('height'); svg.removeAttribute('style'); svg.removeAttribute('data-tr-src');
+    } else {
+      var im=$('pgImg'); if(!im||!im.naturalWidth)return;
+      svg=document.createElementNS(NS,'svg'); base=[0,0,im.naturalWidth,im.naturalHeight];
+      var ii=document.createElementNS(NS,'image'); ii.setAttribute('href',im.currentSrc||im.src); ii.setAttribute('width',base[2]); ii.setAttribute('height',base[3]); svg.appendChild(ii);
+    }
+    var bk=document.createElement('div'); bk.id='pgZoom'; bk.setAttribute('role','dialog'); bk.setAttribute('aria-modal','true');
+    bk.setAttribute('aria-label',kind==='plan'?T('Наш план','Our plan'):T('Исходный лист','Source sheet'));
+    svg.setAttribute('viewBox',base.join(' ')); svg.setAttribute('preserveAspectRatio','xMidYMid meet'); svg.removeAttribute('tabindex');
+    bk.appendChild(svg);
+    var tt=document.createElement('div'); tt.className='pgZT'; tt.textContent=kind==='plan'?T('Наш план — вектор','Our plan — vector'):T('Исходный лист','Source sheet'); bk.appendChild(tt);
+    var bb=document.createElement('div'); bb.className='pgZB';
+    var vb=base.slice();
+    var apply=function(n){ vb=n; svg.setAttribute('viewBox',vb.join(' ')); };
+    var size=function(){ var r=svg.getBoundingClientRect(); return [r.width||1,r.height||1,r.left,r.top]; };
+    var zoomBy=function(f,px,py){ var s=size(); apply(pgZoom(vb,base,f,px==null?s[0]/2:px-s[2],py==null?s[1]/2:py-s[3],s[0],s[1])); };
+    [['+',T('Приблизить','Zoom in'),function(){ zoomBy(1.6); }],['−',T('Отдалить','Zoom out'),function(){ zoomBy(1/1.6); }],['⟲',T('Весь лист','Fit'),function(){ apply(base.slice()); }],['✕',T('Закрыть','Close'),function(){ close(); }]].forEach(function(d){
+      var x=document.createElement('button'); x.type='button'; x.textContent=d[0]; x.setAttribute('aria-label',d[1]); x.addEventListener('click',d[2]); x.addEventListener('pointerdown',function(e){ e.stopPropagation(); }); bb.appendChild(x);
+    });
+    bk.appendChild(bb);
+    var P=new Map(), d0=0, moved=0;
+    bk.addEventListener('pointerdown',function(e){ if(e.target.closest('.pgZB'))return; bk.setPointerCapture(e.pointerId); P.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(P.size===2){ var a=Array.from(P.values()); d0=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); } });
+    bk.addEventListener('pointermove',function(e){
+      var p=P.get(e.pointerId); if(!p)return; var dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY; var s=size();
+      if(P.size>=2){ var a=Array.from(P.values()), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); if(d0>0)zoomBy(d/d0,(a[0].x+a[1].x)/2,(a[0].y+a[1].y)/2); d0=d; return; }
+      moved+=Math.abs(dx)+Math.abs(dy); apply(pgPan(vb,dx,dy,s[0],s[1]));
+    });
+    var up=function(e){ P.delete(e.pointerId); if(P.size<2)d0=0; };
+    bk.addEventListener('pointerup',up); bk.addEventListener('pointercancel',up);
+    bk.addEventListener('wheel',function(e){ e.preventDefault(); zoomBy(Math.exp(-e.deltaY*0.0016),e.clientX,e.clientY); },{passive:false});
+    bk.addEventListener('dblclick',function(e){ if(e.target.closest('.pgZB'))return; var k=base[2]/vb[2]; if(k>1.05)apply(base.slice()); else zoomBy(2.5,e.clientX,e.clientY); });
+    var esc=function(e){ if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(); } };
+    function close(){ bk.remove(); document.removeEventListener('keydown',esc,true); }
+    document.addEventListener('keydown',esc,true);
+    document.body.appendChild(bk);
+  }
+  // ПАНЕЛЬ ПЛАНА: слева исходный лист, справа наш план (на телефоне — переключатель)
+  function mount(){
+    var panel=document.querySelector('#screen-plan .panel'), fr=$('flatRooms'); if(!panel||!fr||$('pgTwo'))return;
+    var two=document.createElement('div'); two.id='pgTwo'; two.className='pg-two'; two.setAttribute('data-v','our');
+    var cap=function(txt,kind){ var c=document.createElement('div'); c.className='pg-cap'; var s=document.createElement('span'); s.textContent=txt; c.appendChild(s);
+      if(RU.plan_zoom){ var b=document.createElement('button'); b.type='button'; b.textContent=T('⤢ На весь экран','⤢ Full screen'); b.addEventListener('click',function(){ zoomOpen(kind); }); c.appendChild(b); } return c; };
+    var seg=document.createElement('div'); seg.className='pg-seg'; seg.setAttribute('role','group');
+    [['our',T('Наш план','Our plan')],['src',T('Исходный лист','Source sheet')]].forEach(function(d){
+      var b=document.createElement('button'); b.type='button'; b.textContent=d[1]; b.setAttribute('data-v',d[0]); b.className=d[0]==='our'?'on':'';
+      b.addEventListener('click',function(){ two.setAttribute('data-v',d[0]); Array.prototype.forEach.call(seg.children,function(x){ x.classList.toggle('on',x===b); }); }); seg.appendChild(b);
+    });
+    var left=document.createElement('div'); left.className='pg-col pg-src'; left.appendChild(cap(T('Исходный лист','Source sheet'),'sheet'));
+    var im=document.createElement('img'); im.id='pgImg'; im.className='pg-img'; im.alt=T('Исходный лист','Source sheet'); im.decoding='async';
+    im.addEventListener('error',function(){ two.classList.add('nosrc'); });
+    im.addEventListener('click',function(){ zoomOpen('sheet'); });
+    im.src=new URL(cur.list,document.baseURI).href; left.appendChild(im);
+    var right=document.createElement('div'); right.className='pg-col pg-our'; right.appendChild(cap(T('Наш план — вектор','Our plan — vector'),'plan'));
+    panel.appendChild(two); two.appendChild(seg); two.appendChild(left); two.appendChild(right); right.appendChild(fr);
+    if(!RU.sheet_beside||!cur.list)two.classList.add('nosrc');
+  }
+  function warm(){   // соседние листы — в кэш заранее: переход без ожидания
+    [-1,1].forEach(function(s){ var n=pgNeighbour(S.sheets,PL,s); if(!n)return; var l=document.createElement('link'); l.rel='prefetch'; l.href='d/'+n.id+'.json'; document.head.appendChild(l); });
+  }
+  function start(j){
+    if(!j||!Array.isArray(j.sheets)||!PL)return;
+    cur=null; j.sheets.forEach(function(x){ if(x&&x.id===PL)cur=x; }); if(!cur)return;
+    S=j; bar(); keys(); mount(); warm();
+    window.__pager={go:go,state:function(){ return {id:PL,n:S.sheets.length,i:S.sheets.indexOf(cur)+1}; }};
+  }
+  if(RU.pager&&PL){ fetch('sheets.json',{cache:'no-cache'}).then(function(r){ return r.ok?r.json():null; }).then(start).catch(function(){}); }
+})();
+</script>
+<!-- ЛИСТАЛКА СОТНИ END -->
 </body></html>
