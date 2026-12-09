@@ -73,6 +73,48 @@ def say(*a) -> None:
     print(time.strftime('%H:%M:%S', time.gmtime()), *a, flush=True)
 
 
+PUT_C_RULES = os.path.join(SCOUT, 'rules', 'put-c-shablon.json')      # сторож пути С (T-20261209-02-g, владелец TG 4338/4340/4341/4349)
+
+
+def put_c_rules() -> dict:
+    return json.load(open(PUT_C_RULES, encoding='utf-8'))
+
+
+def put_c_guard(a, env=None) -> str | None:
+    """Путь С — только шаблон владельца как есть: режим `pixal3d-tex` и флаги `--shape-dir` / `--tex-align` (краска Pixal3D по нашей форме) запрещены.
+    Возвращает текст отказа или None. Обход — только `PUT_C_STARY_REZHIM_TG=<номер TG владельца>` (число; пишется в лог)."""
+    r = put_c_rules()
+    env = os.environ if env is None else env
+    hits = []
+    if getattr(a, 'model', None) in r['zapret_rezhimy']:
+        hits.append(f'--model {a.model}')
+    if getattr(a, 'shape_dir', None):
+        hits.append('--shape-dir')
+    if getattr(a, 'tex_align', None):
+        hits.append('--tex-align')
+    if not hits:
+        return None
+    tg = str(env.get(r['obhod_env'], '')).strip()
+    if tg.isdigit():
+        say(f"ВНИМАНИЕ: старый режим пути С ({', '.join(hits)}) разрешён обходом {r['obhod_env']}={tg} (слово владельца, TG {tg})")
+        return None
+    return f"ОТКАЗ ({', '.join(hits)}): путь С: только шаблон владельца как есть (TG 4338); старый режим запрещён"
+
+
+def drop_ploskie(skus: list[str], inputs: dict, meta: dict | None = None) -> tuple[list[str], list[str]]:
+    """Товары плоских типов (`ploskie_tipy` правила: ковёр, картина — их делает код, не меш) выкидываются из пакета ДО старта строкой «плоский тип: пропуск».
+    Роль — из inputs.json, иначе из набора (`meta`); роли нет — остаётся. Настенное зеркало и шкаф с зеркалом идут (TG 4348)."""
+    flat = {x.strip() for x in put_c_rules()['ploskie_tipy']}
+    keep, skipped = [], []
+    for k in skus:
+        role = ((inputs.get(k) or {}).get('role') or ((meta or {}).get(k) or {}).get('role') or '').strip()
+        if role in flat:
+            skipped.append(f'плоский тип: пропуск {k} ({role})')
+        else:
+            keep.append(k)
+    return keep, skipped
+
+
 RESULTS_ROOT = os.path.expanduser('~/remlab-logs/mesh-models-1118')
 
 
@@ -674,6 +716,14 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
     skus = a.skus or [k for k, v in inputs.items() if isinstance(v, dict) and v.get('input_png_sha256')]      # без --skus — весь набор из inputs.json (30 товаров)
+    _sp = a.set or os.path.join(os.path.dirname(os.path.abspath(a.inputs)), 'set30.json')
+    _meta = {x['sku']: x for x in json.load(open(_sp, encoding='utf-8'))} if os.path.exists(_sp) else {}
+    skus, _flat = drop_ploskie(skus, inputs, _meta)       # плоские типы (ковёр, картина) — до метки происхождения, группы и денег
+    for _line in _flat:
+        say(_line)
+    if not skus:
+        say('ОТКАЗ: все товары — плоские типы (ковёр, картина): в пакет нечего слать, группа не создаётся')
+        return 2
     perr = CORIGIN.inputs_errors(inputs, [k for k in skus if k in inputs], a.inputs)      # метка в inputs.json И внутри PNG, sha файла — ДО группы и денег
     if perr:
         say(f'ОТКАЗ: входы формы без актуальной метки происхождения ({len(perr)}): ' + ' | '.join(perr[:3]) + (' …' if len(perr) > 3 else '')
@@ -1196,7 +1246,7 @@ def main() -> int:
     ap.add_argument('--supra-refine', action='store_true', help='supratex: --refine апстрима (чёткий мелкий рисунок, +≈2 мин на 3090)')
     ap.add_argument('--supra-texture-size', type=int, default=4096, help='supratex: размер текстуры выпуска (1024/2048/4096; 4096 — как в апстриме)')
     ap.add_argument('--supra-decimation', type=int, default=500000, help='supratex: целевое число граней выпуска (по умолчанию 500000, как в апстриме; форма пересобирается ремешем)')
-    ap.add_argument('--tex-align', default='fit', help='pixal3d-tex: варианты через запятую, по заданию на вариант: fit (подгонка фото по силуэту формы), official (как в апстриме Pixal3D); добавки: +g<сила направляющей, по умолчанию 1>, +s<проходов сглаживания формы для латента>; пример: fit,official,fit+g3,fit+s60')
+    ap.add_argument('--tex-align', default=None, help='pixal3d-tex: варианты через запятую, по заданию на вариант: fit (подгонка фото по силуэту формы), official (как в апстриме Pixal3D); добавки: +g<сила направляющей, по умолчанию 1>, +s<проходов сглаживания формы для латента>; пример: fit,official,fit+g3,fit+s60')
     ap.add_argument('--mv-yaw', default='auto', help='mvadapter-i2tex: поворот формы к виду 0 (лицом к камере): auto — по силуэту фото, либо 0/90/180/270 (силуэты 0° и 180° зеркальны — различаются только несимметричностью предмета)')
     ap.add_argument('--mv-uv-size', type=int, default=4096, help='mvadapter-i2tex: размер развёртки при проекции видов (1024/2048/4096; 4096 — как в апстриме, самый тяжёлый по памяти)')
     ap.add_argument('--mv-steps', type=int, default=50, help='mvadapter-i2tex: шагов SDXL (по умолчанию 50, как в апстриме)')
@@ -1233,6 +1283,10 @@ def main() -> int:
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--stop-only', action='store_true')
     a = ap.parse_args()
+    _deny = put_c_guard(a)                                # путь С: только шаблон владельца как есть — ДО импортов Salad, группы и денег
+    if _deny:
+        say(_deny)
+        return 2
     import bench_run as BR
     import migrate_groups as MG
     if a.stop_only:
