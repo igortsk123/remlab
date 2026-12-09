@@ -5,7 +5,8 @@
 Правило (`rules/opus-mebel-tur.json` → `dveri_ne_zagorazhivat`, выключатель `enabled`):
   • зона двери — полоса перед проёмом: ширина проёма × `polosa_cm` (80) внутрь комнаты, плюс (`stvorka`) дуга створки: четверть круга радиуса полотна (`swing_cm`)
     от петли; петля неизвестна (`bez_storony`), створок две (полотно ≈ половина проёма) — от обоих косяков; створка уходит наружу (`into: False`) — только полоса;
-  • проверяется каждый предмет, кроме плоских (ковёр) и настенных (`ne_proveryat`): его пятно на полу — прямоугольник ответа (центр, ширина, глубина, поворот);
+  • проверяется каждый предмет, кроме плоских (ковёр), настенных и САНТЕХНИКИ (`ne_proveryat`; решение директора 09.12: ванну, унитаз, раковину, душ не убираем и не двигаем,
+    а зашедших в зону двери только считаем — `pometka_u_dveri`, «у двери»): пятно на полу — прямоугольник ответа (центр, ширина, глубина, поворот);
   • загородило (пятно пересекает зону больше `dopusk_cm2`) — по порядку: 1) УМЕНЬШИТЬ — укоротить ширину и/или глубину (шагом `shag_umenshit`, не ниже `umenshit_do` от
     ответа и не меньше `min_storona_cm`), дальний от двери край стоит на месте; дальше товар и коробка подбираются уже по новому размеру (`choose`);
     2) иначе СДВИНУТЬ — вдоль осей предмета на `shag_cm` до `sdvig_max_cm`, ближайшее место, где зона свободна, пятно в контуре комнаты и на других предметах
@@ -114,13 +115,18 @@ def _sdvinut(it: dict, r: Polygon, zone, others: list, P: Polygon, cfg: dict, un
 
 def prover(here: list, zones: list, P: Polygon, cfg: dict, unit, ploskie=()) -> tuple:
     """Предметы комнаты (`korobki.predmet`: type, c, w, d, rot) + зоны её дверей → (предметы без убранных, счётчики).
-    Счётчики: dverej, predmetov (проверяемых), zagorozheno_bylo/stalo, umensheno, sdvinuto, ubrano, ubrano_spisok [вид]."""
+    Счётчики: dverej, predmetov (проверяемых), zagorozheno_bylo/stalo (мебелью — сантехника отдельно), umensheno, sdvinuto, ubrano, ubrano_spisok [вид];
+    u_dveri / u_dveri_spisok — сантехника (`pometka_u_dveri`) в зоне двери: остаётся на месте с пометкой."""
     tol = float(cfg['dopusk_cm2'])
-    sc = {'dverej': len(zones), 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'umensheno': 0, 'sdvinuto': 0, 'ubrano': 0,
-          'ubrano_spisok': []}
+    sc = {'dverej': len(zones), 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'umensheno': 0, 'sdvinuto': 0, 'ubrano': 0, 'u_dveri': 0,
+          'ubrano_spisok': [], 'u_dveri_spisok': []}
     if not zones:
         return list(here), sc
     union = unary_union(zones)
+    for it in here:                                                    # сантехника у двери: стоит где стоит (не убираем, не двигаем), но видна в счётчиках
+        if it['type'] in cfg.get('pometka_u_dveri', ()) and _rect(it['c'], it['w'], it['d'], it['rot']).intersection(union).area > tol:
+            sc['u_dveri'] += 1
+            sc['u_dveri_spisok'].append(it['type'])
     checked = [i for i, it in enumerate(here) if _proveryaem(it, cfg, ploskie)]
     sc['predmetov'] = len(checked)
     rects = {i: _rect(here[i]['c'], here[i]['w'], here[i]['d'], here[i]['rot']) for i in range(len(here))}

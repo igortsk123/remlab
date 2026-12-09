@@ -96,6 +96,21 @@ def test_kovyor_i_nastennoe_ne_proveryayutsya():
     assert out == [rug, mirror, flat] and sc['predmetov'] == 0 and sc['zagorozheno_bylo'] == 0
 
 
+def test_santehnika_u_dveri_ostayotsya_na_meste_s_pometkoj():
+    """Решение директора 09.12: ванну, унитаз, биде, раковину, тумбу под раковину, душ не убираем и не двигаем; в зоне двери — считаем («у двери»)."""
+    san = ['ванна', 'унитаз', 'биде', 'раковина', 'тумба под раковину', 'душевая кабина']
+    assert set(san) <= set(DC['ne_proveryat']) and set(san) == set(DC['pometka_u_dveri'])
+    here = [mk(t, (460, 200), 80, 80) for t in san]                                      # все — прямо в проёме, их никак не уместить рядом
+    out, sc = go(here)
+    assert out == here and (sc['umensheno'], sc['sdvinuto'], sc['ubrano']) == (0, 0, 0)
+    assert sc['u_dveri'] == 6 and sc['u_dveri_spisok'] == san
+    assert sc['predmetov'] == 0 and sc['zagorozheno_bylo'] == 0                          # «мебель» — отдельный счёт: сантехника в него не входит
+    free_sink = mk('раковина', (150, 200), 60, 50)                                       # не у двери — без пометки
+    assert go([free_sink])[1]['u_dveri'] == 0
+    mixed, sc = go([mk('ванна', (460, 200), 170, 70), mk('шкаф', (460, 200), 80, 80)])  # рядом с ванной шкаф в той же зоне — шкаф чиним, ванну нет
+    assert [i['type'] for i in mixed] == ['ванна', 'шкаф'] and mixed[0]['c'] == [460, 200] and mixed[1].get('dveri') == 'sdvinuto' and sc['u_dveri'] == 1
+
+
 def test_ne_v_zone_ne_trogaem_i_bez_dverej_tozhe():
     it = mk('диван', (150, 200), 200, 90)
     out, sc = go([it])
@@ -134,6 +149,14 @@ def test_v_ture_shkaf_v_dveri_sdvinut_i_schyot(monkeypatch):
     f = data['trial']['panels'][0]['furniture'][0]
     assert math.dist(f['c'], [470.0, 200.0]) >= 80                                       # ушёл из полосы
     assert sorted((f['w'], f['d'])) == [60.0, 100.0]                                     # размер как в ответе: уменьшением не ушёл (ширина/глубина — по лицу)
+
+
+def test_v_ture_vanna_v_dveri_na_meste_s_pometkoj(monkeypatch):
+    data, st = _tour(monkeypatch, _plan([4.7, 2.0], [0.7, 1.7], tip='ванна'))
+    assert st['items'] == 1 and st['dveri']['ubrano'] == 0 and st['dveri']['u_dveri'] == 1 and st['vne_komnat'] == 0
+    assert st['dveri_u_dveri'] == [{'room': 'living', 'type': 'ванна'}] and st['dveri_ubrano'] == []
+    f = data['trial']['panels'][0]['furniture'][0]
+    assert f['c'] == [470.0, 200.0]                                                      # там, где поставила нейросеть
 
 
 def test_v_ture_vyklyuchatel_kak_bylo(monkeypatch):
