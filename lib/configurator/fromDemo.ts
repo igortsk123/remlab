@@ -345,9 +345,17 @@ export function wallArtItems(decor: DemoDecor[]): DemoItem[] {
   });
 }
 
-/** Что ставит вариант: предметы с моделью и габаритами (без меша серая коробка хуже отсутствия). */
+/**
+ * МЕБЕЛЬ ПО ОТВЕТУ НЕЙРОСЕТИ (T-20261208-41, `tools/scout/opus_mebel_tur.py`): у предмета без модели `strategy: opus_box` — его
+ * место показывается бруском того же размера. Ставит метку только та сборка; у остальных данных предмет без модели не показывается.
+ */
+const isBox = (it: { strategy?: string }): boolean => it.strategy === "opus_box";
+/** Комната такой сборки показывается и пустой (коридор без мебели): владелец смотрит ВСЕ комнаты. */
+const isOpusRoom = (v: DemoVariant): boolean => String(v.id).startsWith("opus-");
+
+/** Что ставит вариант: предметы с моделью и габаритами (без меша серая коробка хуже отсутствия) и коробки ответа нейросети. */
 const placeable = (v: DemoVariant): DemoItem[] =>
-  (v.items ?? []).filter((it) => it.w && it.d && it.h && it.sku?.msid && !isWallPlane(it));
+  (v.items ?? []).filter((it) => it.w && it.d && it.h && (it.sku?.msid || (isBox(it) && !isRugRole(it.role))) && !isWallPlane(it));
 
 /** Запись каталога до проверки схемой (материал, опция): у всех есть id. */
 type Mat = Record<string, unknown> & { id: string };
@@ -366,7 +374,7 @@ type RoomPart = { slots: object[]; options: Mat[]; materials: Mat[]; cameras: ob
 export function fromDemoVariant(data: DemoData, variantId: string, ctx: DemoContext): { apartment: Apartment; catalogue: Catalogue } | null {
   const v = (data.variants ?? []).find((x) => x.id === variantId);
   if (!v) return null;
-  const rooms = planRooms(data, v, (x) => placeable(x).length > 0);
+  const rooms = planRooms(data, v, (x) => isOpusRoom(x) || placeable(x).length > 0);
   const main = rooms.find((r) => r.variant === v);
   if (!main) return null;
   const parts = rooms.map((at) => roomPart(data, at, ctx));
@@ -456,7 +464,7 @@ function roomPart(data: DemoData, at: RoomAt<DemoVariant>, ctx: DemoContext): Ro
   const keyOf = (it: DemoItem): string => `${pre}${it.sku?.url ?? ""}|${it.sku?.name ?? ""}`;
   // СТУЛЬЯ ЗА ОДНИМ СТОЛОМ МЕНЯЮТСЯ ВСЕ РАЗОМ (владелец 30.09; клиент — `useFlatConfig.choose`, сервер — `resolve.sameInGroups`):
   // у группы одна общая опция; упаковки считает `resolve.packPrices`
-  const chairIdx = items.map((it, i) => ({ it, i })).filter(({ it }) => baseOf(it.role) === "стул").map(({ i }) => i);
+  const chairIdx = items.map((it, i) => ({ it, i })).filter(({ it }) => baseOf(it.role) === "стул" && !isBox(it)).map(({ i }) => i);
   const chairGroup = chairIdx.length >= 2 && chairIdx.every((i) => keyOf(items[i]!) === keyOf(items[chairIdx[0]!]!)) ? chairIdx : [];
   const inGroup = new Set(chairGroup);
   const defaultOf = (i: number): string => (inGroup.has(i) ? `opt:${pre}стул` : `opt:${ids[i]}`);
@@ -689,7 +697,7 @@ function roomPart(data: DemoData, at: RoomAt<DemoVariant>, ctx: DemoContext): Ro
       ...(it.sku?.img ? { previewUrl: assetUrl(it.sku.img, ctx.assetBase) } : {}),
       availability: "available" as const,
       roomKinds: kinds,
-      asset: {
+      asset: isBox(it) ? { kind: "kit" as const, kit: "box" as const, materials: {}, features: [baseOf(it.role)] } : {
         kind: "mesh" as const,
         // Ссылку не кладём: `meshUrl()` сам возьмёт лёгкую runtime-копию, а её нет — исходник
         // галереи по meshId. Своя ссылка отключила бы этот выбор.

@@ -54,6 +54,14 @@ export type ObjectSpec =
       vanityMaterialId?: string;
     }
   | {
+      /** Мебель без модели (T-20261208-41): брусок по месту и размеру — препятствие, как и модель. */
+      kind: "box";
+      slotId: string;
+      roomId: string;
+      titleRu: string;
+      placement: Placement;
+    }
+  | {
       kind: "bed" | "wardrobe" | "rug";
       slotId: string;
       roomId: string;
@@ -192,6 +200,11 @@ export function planObjects(
         features: [...asset.features],
         vanityMaterialId: asset.materials.vanity,
       });
+      continue;
+    }
+
+    if (asset.kit === "box") {
+      out.push({ kind: "box", slotId: item.slotId, roomId: item.roomId, titleRu: item.titleRu, placement: item.placement });
       continue;
     }
 
