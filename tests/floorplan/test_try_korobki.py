@@ -29,8 +29,9 @@ def itog():
     return {'panels': [{'id': 'p0', 'rooms': []}, {'id': 'p1', 'rooms': []}]}
 
 
-def test_po_umolchaniyu_vyklyucheno():
-    assert K.rules()['enabled'] is False and not K.vkl(K.rules()) and not K.vkl({}) and not K.vkl({'enabled': 'true'})
+def test_vyklyuchatel_tolko_bool():
+    # шаг включён владельцем (TG 4114); выключатель — только True, строки и пустой конфиг не включают
+    assert isinstance(K.rules()['enabled'], bool) and K.vkl({'enabled': True}) and not K.vkl({}) and not K.vkl({'enabled': 'true'})
 
 
 def test_vykl_nichego_ne_chitaet(tmp_path):
