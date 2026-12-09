@@ -30,14 +30,62 @@ def dver(p, i='d_entrance'):
 
 @pytest.fixture(autouse=True)
 def _pravilo_vklyucheno(monkeypatch):
-    """На /try правило выключено (владелец TG 4562–4568: только ответ нейросети) — тесты поведения включают его сами."""
+    """Правило поведения: включено, без «всегда» (прежнее поведение Ч6, TG 4404) — страховка TG 4267 включается тестами `vsegda` сама."""
     monkeypatch.setitem(V.PRAVILA, 'enabled', True)
+    monkeypatch.setitem(V.PRAVILA, 'vsegda', False)
 
 
-def test_vyklyuchatel_vykl_s_why():
+def test_vyklyuchatel_vkl_s_why():
     zhivoj = json.loads((Path(V.__file__).resolve().parent / 'vhod_naruzhu.json').read_text(encoding='utf-8'))
-    assert zhivoj['enabled'] is False and 'TG 4562' in zhivoj['_enabled_why']
-    assert 'TG 4404' in V.PRAVILA['_enabled_why']
+    assert zhivoj['enabled'] is True and zhivoj['vsegda'] is True and 'TG 4267' in zhivoj['_enabled_why'] and 'TG 4267' in zhivoj['_vsegda_why']
+
+
+def two_rooms(entr=None, mid=None):
+    """Две комнаты 3×4 (A слева, B справа), вход d_entrance на верхней наружной стене (наружу — y < 0 → 'left' при from→to слева направо),
+    межкомнатная d_mid на перегородке x=3."""
+    walls = [{'id': 'w1', 'from': [0, 0], 'to': [6, 0], 'kind': 'exterior', 'thickness': 0.3},
+             {'id': 'w2', 'from': [6, 0], 'to': [6, 4], 'kind': 'exterior', 'thickness': 0.3},
+             {'id': 'w3', 'from': [6, 4], 'to': [0, 4], 'kind': 'exterior', 'thickness': 0.3},
+             {'id': 'w4', 'from': [0, 4], 'to': [0, 0], 'kind': 'exterior', 'thickness': 0.3},
+             {'id': 'w5', 'from': [3, 0], 'to': [3, 4], 'kind': 'interior', 'thickness': 0.12}]
+    ops = [dict({'id': 'd_entrance', 'wall': 'w1', 'type': 'door', 'offset': 0.5, 'width': 0.9}, **(entr or {})),
+           dict({'id': 'd_mid', 'wall': 'w5', 'type': 'door', 'offset': 1.5, 'width': 0.8}, **(mid or {}))]
+    rooms = [{'id': 'A', 'name': 'Прихожая', 'polygon': [[0, 0], [3, 0], [3, 4], [0, 4]]}, {'id': 'B', 'name': 'Комната', 'polygon': [[3, 0], [6, 0], [6, 4], [3, 4]]}]
+    return {'units': 'm', 'levels': [{'id': 'L0', 'walls': walls, 'openings': ops, 'rooms': rooms}]}
+
+
+def test_vsegda_vhod_vnutr_stanovitsya_naruzhu_mezhkomnatnaya_ne_menyaetsya(monkeypatch):
+    """Страховка TG 4267: нейросеть дала входной opens_to внутрь → наружу (src chistka_Ch6, петля как дала нейросеть); межкомнатная — как дала нейросеть."""
+    monkeypatch.setitem(V.PRAVILA, 'vsegda', True)
+    p = two_rooms(entr={'opens_to': 'right', 'hinge': 'end'}, mid={'opens_to': 'right', 'hinge': 'start'})
+    do = json.loads(json.dumps(p))
+    notes = []
+    q = V.primenit(p, notes)
+    assert p == do                                                                                  # вход не меняется — копия
+    assert dver(q)['opens_to'] == 'left' and dver(q)['src'] == 'chistka_Ch6' and dver(q)['hinge'] == 'end'
+    assert dver(q, 'd_mid') == dver(do, 'd_mid')                                                    # межкомнатная — ровно как дала нейросеть
+    assert any('страховка TG 4267' in n for n in notes)
+    q2, _h, _s, _n = PP.primenit(two_rooms(entr={'opens_to': 'right'}, mid={'opens_to': 'left'}), podpisi='')        # и в конвейере плана
+    assert dver(q2)['opens_to'] == 'left' and dver(q2, 'd_mid')['opens_to'] == 'left'
+
+
+def test_vsegda_vhod_uzhe_naruzhu_tot_zhe_obekt(monkeypatch):
+    monkeypatch.setitem(V.PRAVILA, 'vsegda', True)
+    p = two_rooms(entr={'opens_to': 'left'}, mid={'opens_to': 'right'})
+    assert V.primenit(p) is p
+
+
+def test_vsegda_vykl_vnutr_kak_dal_opus(monkeypatch):
+    """Контроль (способен упасть): без «всегда» тот же вход внутрь остаётся как дала нейросеть."""
+    p = two_rooms(entr={'opens_to': 'right'})
+    assert V.primenit(p) is p and dver(p)['opens_to'] == 'right'
+
+
+def test_vsegda_ne_trogaet_vkl_off(monkeypatch):
+    monkeypatch.setitem(V.PRAVILA, 'vsegda', True)
+    monkeypatch.setitem(V.PRAVILA, 'enabled', False)
+    p = two_rooms(entr={'opens_to': 'right'})
+    assert V.primenit(p) is p
 
 
 def test_bez_polya_naruzhu():

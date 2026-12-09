@@ -23,7 +23,7 @@ import try_etazhi as TE  # noqa: E402
 import vhod_naruzhu  # noqa: E402
 
 sheet = TPP.sheet                                                   # фикстура листа
-VYKLYUCHATELI = ('dver_balkona', 'vhod_naruzhu', 'slipshiesya_dveri', 'steklo_balkona', 'okna_odinakovye', 'lestnica_podezda')
+VYKLYUCHATELI = ('dver_balkona', 'slipshiesya_dveri', 'steklo_balkona', 'okna_odinakovye', 'lestnica_podezda')   # vhod_naruzhu с 09.12 ВКЛ (страховка входной, владелец TG 4267)
 IMENA_VYKL = ('sanuzel_malenkoe', 'bez_podpisi_po_pravilam', 'ulica_po_privedennoj', 'ulica_bez_ploshchadi')
 
 
@@ -37,7 +37,7 @@ def otvet():
     w = lambda i, a, b, kind='exterior': {'id': i, 'from': list(a), 'to': list(b), 'kind': kind, 'thickness': 0.2}
     walls = [w('t', (0, 0), (8, 0)), w('l', (0, 0), (0, 4)), w('r', (8, 0), (8, 4)), w('b', (0, 4), (8, 4)), w('m', (4, 0), (4, 4), 'interior'),
              w('bb', (0.5, 5.2), (3.5, 5.2)), w('bl', (0.5, 4), (0.5, 5.2)), w('br', (3.5, 4), (3.5, 5.2))]
-    openings = [{'id': 'd_entrance', 'wall': 'r', 'type': 'door', 'offset': 1.0, 'width': 0.9},
+    openings = [{'id': 'd_entrance', 'wall': 'r', 'type': 'door', 'offset': 1.0, 'width': 0.9, 'opens_to': 'left'},      # вход уже наружу: страховка TG 4267 (vhod_naruzhu) его не трогает
                 {'id': 'd1', 'wall': 'm', 'type': 'door', 'offset': 1.0, 'width': 0.6}, {'id': 'd2', 'wall': 'm', 'type': 'door', 'offset': 1.4, 'width': 0.6},
                 {'id': 'win1', 'wall': 't', 'type': 'window', 'offset': 1.0, 'width': 1.4}, {'id': 'win2', 'wall': 't', 'type': 'window', 'offset': 5.0, 'width': 1.48}]
     rooms = [{'id': 'A', 'name': 'Спальня', 'polygon': sq(0, 0, 4, 4)}, {'id': 'C', 'name': 'Гостиная', 'polygon': sq(4, 0, 8, 4)},
@@ -48,6 +48,11 @@ def otvet():
 
 def kak_fajl(p):
     return json.dumps(p, ensure_ascii=False)
+
+
+def test_vhod_naruzhu_vklyuchen_tg4267():
+    d = json.loads((ET / 'vhod_naruzhu.json').read_text(encoding='utf-8'))
+    assert d['enabled'] is True and d['vsegda'] is True and 'TG 4267' in d['_enabled_why'] and 'TG 4267' in d['_vsegda_why']
 
 
 def test_zhivye_vyklyuchateli_vykl_s_tg():

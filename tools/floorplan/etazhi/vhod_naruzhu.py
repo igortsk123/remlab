@@ -5,8 +5,9 @@
 (вид «вход» — как `dveri_min.vid`). Кандидатов больше одного — не трогаем (заметка).
 «Наружу» — сторона стены, где нет пола квартиры: точка в `otstup_m` от центра двери по нормали стены не попала ни в одну комнату.
 Обе стороны в комнатах или обе вне — не трогаем (заметка).
-Поле `opens_to` уже есть (Opus видел дугу: промпт «omit any swing field you cannot determine») — оставляем как дал Opus; если оно внутрь —
-строка в журнал «вход внутрь — как дал Opus» (счёт: > 10 % листов — правило «всегда наружу» владельцу на решение).
+Поле `opens_to` уже есть (Opus видел дугу: промпт «omit any swing field you cannot determine»): при `vsegda` = false — оставляем как дал Opus; если оно внутрь —
+строка в журнал «вход внутрь — как дал Opus». При `vsegda` = true (владелец TG 4267, 09.12: «страховку на входную дверь — наружную») входная ВСЕГДА наружу, даже
+если нейросеть дала внутрь; остальные двери правило не трогает (петля `hinge` и межкомнатные — как дала нейросеть).
 Поля нет — ставим `opens_to` наружу, пометка `src: chistka_Ch6`. Петлю (`hinge`) не ставим — её выберет расстановка.
 `opens_to` — сторона открывания, если смотреть от "from" к "to" стены (ось x вправо, y вниз, как на листе).
 Выключатель и пороги — `vhod_naruzhu.json` (у каждого `_why`); `enabled: false` → план тот же объект. Вход не меняется — копия."""
@@ -99,8 +100,17 @@ def primenit(plan, notes=None, pr=PRAVILA):
             notes.append('вход %s: сторону «наружу» не определить (с обеих сторон пол квартиры или нет) — не трогаем' % o.get('id'))
             continue
         if o.get('opens_to') in ('left', 'right'):
-            if o['opens_to'] != kuda:
+            if o['opens_to'] == kuda:
+                continue
+            if not pr.get('vsegda'):
                 notes.append('вход %s открывается внутрь — как дал Opus (поле opens_to есть: дуга на листе), не меняем' % o.get('id'))
+                continue
+            # страховка (владелец TG 4267): входная — ВСЕГДА наружу, даже если нейросеть дала внутрь; петля `hinge` (конец стены) остаётся как дала нейросеть
+            if p is None:
+                p = copy.deepcopy(plan)
+            q = next(x for x in p['levels'][li]['openings'] if x is not None and x.get('id') == o.get('id') and x.get('wall') == o.get('wall'))
+            q['opens_to'], q['src'] = kuda, 'chistka_Ch6'
+            notes.append('вход %s (%s): нейросеть дала внутрь — наружу (%s), страховка TG 4267' % (o.get('id'), pochemu, kuda))
             continue
         if p is None:
             p = copy.deepcopy(plan)
