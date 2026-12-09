@@ -285,7 +285,11 @@ def annotate_crop(data: dict, out_dir: str, r: dict | None = None) -> tuple[int,
         if img not in seen:
             src = os.path.join(out_dir, img)
             name = 'img/' + os.path.basename(img)[:-4] + '-art.jpg'
-            asp = float(p['w']) / float(p['h']) if p.get('w') and p.get('h') else None
+            w_, h_ = p.get('w'), p.get('h')
+            if w_ and h_ and p.get('img_aspect'):         # Ш и В карточки перепутаны — по фото, как в сцене (`flat_orient.orient`, rules/flat-orient.json)
+                import flat_orient as _FO
+                w_, h_, _ = _FO.orient(float(w_), float(h_), p['img_aspect'])
+            asp = float(w_) / float(h_) if w_ and h_ else None
             try:
                 seen[img] = name if crop_white(art_source(src), os.path.join(out_dir, name), r, aspect=asp) else None
             except (OSError, ValueError):

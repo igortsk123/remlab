@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -45,6 +46,14 @@ def orient(w: float, h: float, aspect_photo: float | None, rules: dict | None = 
     return w, h, False
 
 
+def oriented(role: str | None, w: float, h: float, aspect_photo: float | None, rules: dict | None = None) -> tuple[float, float, bool]:
+    """То же, что `orient`, но с проверкой роли (как `orientedFlat` в `lib/configurator/flat-orient.ts`): роль не плоская — как есть."""
+    r = rules or load_rules()
+    if not applies(_base_role(role), r):
+        return w, h, False
+    return orient(w, h, aspect_photo, r)
+
+
 def photo_aspect(png: str, rules: dict | None = None) -> float | None:
     """Ш/В вырезки по рамке непрозрачных пикселей; нет файла или вырезка пустая — None."""
     r = rules or load_rules()
@@ -52,11 +61,62 @@ def photo_aspect(png: str, rules: dict | None = None) -> float | None:
         return None
     import numpy as np
     from PIL import Image
-    a = np.asarray(Image.open(png).convert('RGBA'))[..., 3] > int(r.get('alpha_min', 127))
+    im = np.asarray(Image.open(png).convert('RGBA'))
+    a = im[..., 3] > int(r.get('alpha_min', 127))
+    if a.all():             # без прозрачности это не вырезка: на фото с серым фоном и полосами «не белое» даёт рамку всего снимка (картины витрины) — не угадываем
+        return None
     ys, xs = np.where(a)
     if len(xs) < int(r.get('min_px', 50)):
         return None
     return (xs.max() - xs.min() + 1) / (ys.max() - ys.min() + 1)
+
+
+def _base_role(role: str | None) -> str:
+    return re.sub(r'\s+\d+$', '', str(role or '')).strip().lower()
+
+
+def cutout_lookup(sids: list[str]) -> dict[str, str]:
+    """sid витрины («магазин_артикул») → путь к вырезке в кэше (`product_photo_current.source_sha` → `cutouts/<sha>.png`); нет вырезки — нет ключа."""
+    sids = sorted({s for s in sids if re.fullmatch(r'[\w.\-]+', s or '')})
+    if not sids:
+        return {}
+    skus = ','.join("'" + s.replace('_', ':', 1) + "'" for s in sids)
+    out = {}
+    for sku, sha in _psql(f'select sku, source_sha from product_photo_current where sku in ({skus})'):
+        p = os.path.join(CACHE, sha + '.png')
+        if sha and os.path.exists(p):
+            out[sku.replace(':', '_', 1)] = p
+    return out
+
+
+def annotate_aspect(data: dict, rules: dict | None = None, lookup=None) -> tuple[int, int]:
+    """Пропорция ВЫРЕЗКИ плоских предметов → `sku.img_aspect` (Ш/В) в предметах и декоре вариантов и в лентах (`feeds`) витрины: сцена
+    (`lib/configurator/flat-orient.ts`, тот же `rules/flat-orient.json`) по ней решает, менять ли Ш и В карточки. Только по вырезке с
+    прозрачностью: на фото витрины фон серый и с полосами — «не белое» даёт рамку всего снимка (картины 800×600 → ложные развороты).
+    Нет вырезки — поле не пишем, сцена берёт карточку как есть. `lookup(sids) → {sid: путь}` (по умолчанию `cutout_lookup`, база DEV).
+    → (записано, всего плоских)."""
+    r = rules or load_rules()
+    if not r.get('enabled'):
+        return 0, 0
+    roles = {x.lower() for x in r['roles']}
+    targets: list[dict] = []
+    for v in data.get('variants') or []:
+        for it in (v.get('items') or []) + (v.get('decor') or []):
+            if _base_role(it.get('role')) in roles and isinstance(it.get('sku'), dict):
+                targets.append(it['sku'])
+    for k, lst in (data.get('feeds') or {}).items():
+        if _base_role(k.split(':')[-1]) in roles:
+            targets += [p for p in lst if isinstance(p, dict)]
+    paths = (lookup or cutout_lookup)([p.get('sid') or '' for p in targets])
+    done, cache = 0, {}
+    for p in targets:
+        png = paths.get(p.get('sid') or '')
+        if png and png not in cache:
+            cache[png] = photo_aspect(png, r)
+        if png and cache[png]:
+            p['img_aspect'] = round(float(cache[png]), 4)
+            done += 1
+    return done, len(targets)
 
 
 # ——— каталог: было → стало ———
@@ -148,6 +208,34 @@ def selftest() -> int:
         ok('photo_aspect: пустая вырезка → None', photo_aspect(os.path.join(d, 'e.png'), R) is None)
         ok('photo_aspect: нет файла → None', photo_aspect(os.path.join(d, 'нет.png'), R) is None)
         ok('сквозь: карточка 101×51 + эта вырезка → 51×101', orient(101, 51, asp, R)[2] is True)
+    # общий список случаев с TS (tests/unit/flat-orient.test.ts читает тот же файл)
+    cases = json.load(open(os.path.join(HERE, 'tests', 'flat_orient_cases.json'), encoding='utf-8'))['cases']
+    for c in cases:
+        w, h, sw = oriented(c['role'], c['w'], c['h'], c['aspect'], R)
+        ok('случай: ' + c['name'], [w, h, sw] == c['expect'])
+    ok('случаев в общем списке ≥ 10', len(cases) >= 10)
+    with tempfile.TemporaryDirectory() as d:
+        # снимок витрины без прозрачности: серый фон с полосами — не угадываем (иначе вся картина 800×600 «шире»)
+        sheet = np.full((300, 400, 3), 243, np.uint8)
+        sheet[:30] = 232
+        sheet[270:] = 232
+        sheet[50:250, 150:250] = (90, 90, 90)
+        Image.fromarray(sheet).save(os.path.join(d, 'tile.png'))
+        ok('photo_aspect: снимок без прозрачности → None (не вырезка)', photo_aspect(os.path.join(d, 'tile.png'), R) is None)
+        cut = np.zeros((300, 400, 4), np.uint8)
+        cut[50:250, 150:250] = (90, 90, 90, 255)
+        Image.fromarray(cut, 'RGBA').save(os.path.join(d, 'cut.png'))
+        paths = {'1_m': os.path.join(d, 'cut.png'), '1_pic': os.path.join(d, 'tile.png')}
+        data = {'variants': [{'items': [{'role': 'зеркало', 'sku': {'sid': '1_m', 'w': 101, 'h': 51}}, {'role': 'диван', 'sku': {'sid': '1_m'}}],
+                              'decor': [{'role': 'картина 2', 'sku': {'sid': '1_pic'}}, {'role': 'ваза', 'sku': {'sid': '1_m'}}]}],
+                'feeds': {'жилая:зеркало': [{'sid': '1_m'}, {'sid': '1_нет'}], 'диван': [{'sid': '1_m'}]}}
+        got = annotate_aspect(data, R, lambda sids: paths)
+        v = data['variants'][0]
+        ok('annotate_aspect: плоских 4 (зеркало, картина 2, две в ленте зеркал), записано 2 — картина без вырезки и «1_нет» не пишутся', got == (2, 4))
+        ok('annotate_aspect: диван и ваза не тронуты', 'img_aspect' not in v['items'][1]['sku'] and 'img_aspect' not in v['decor'][1]['sku'])
+        ok('annotate_aspect: у картины без вырезки поля нет — Ш×В как в карточке', 'img_aspect' not in v['decor'][0]['sku'])
+        ok('annotate_aspect: пропорция вырезки 100×200 → 0,5', abs(v['items'][0]['sku']['img_aspect'] - 0.5) < 1e-6)
+        ok('annotate_aspect: ВЫКЛ → ничего', annotate_aspect({'variants': []}, {**R, 'enabled': False}, lambda s: {}) == (0, 0))
     print(f"ИТОГ {'все пройдены' if not bad else 'ПАДЕНИЕ: ' + ', '.join(bad)}")
     return 1 if bad else 0
 

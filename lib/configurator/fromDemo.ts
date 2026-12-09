@@ -24,6 +24,7 @@ import { catalogue as catalogueSchema, type Catalogue, type Configuration } from
 import { isTextileDecor, textilePart, type TextileLook, type TextilePlace } from "@/lib/configurator/textile";
 import { CARRIER_STRATEGY, carrierLink, isCarrierDecor, type CarrierPlace } from "@/lib/configurator/carrier-decor";
 import wallArtRules from "@/data/flat3d/wall-art.json";
+import { orientedFlat } from "@/lib/configurator/flat-orient";
 
 export { isTextileDecor } from "@/lib/configurator/textile";
 
@@ -140,6 +141,8 @@ type DemoItem = {
   /** Место картины, выбранное покупателем (`sku.wall_at` декора, T-20261112-97) — в слот как `wallPin`. */
   wallPin?: WallPin;
   sku?: { name?: string; name_en?: string; price?: number; url?: string; shop?: string; msid?: string; sid?: string; pack?: number; yaw?: number; img?: string;
+    /** Ш/В фото плоского предмета (зеркало, картина) — пишет сборщик витрины (`flat_orient.annotate_aspect`); по нему сцена решает, не перепутаны ли Ш и В карточки (`flat-orient.ts`). */
+    img_aspect?: number;
     /** Подкраска цветового варианта на модели семейства (`flat215_demo.annotate_tint`): множитель цвета по каналу. */
     tint?: number[] };
 };
@@ -289,7 +292,11 @@ function wallPlanes(items: DemoItem[], at: RoomAt<DemoVariant>, kinds: string[],
     const id = `${at.prefix}${ids[k]}`;
     const mirror = baseRoleOf(it.role) === "зеркало";
     const img = assetUrl(it.sku?.img, ctx.assetBase);
-    const [w, d, h] = [it.w as number, it.d as number, it.h as number];
+    // карточка и фото спорят о ориентации (Verda Арена 101×51, а на фото вертикальный «стадион») — верим фото: общее правило
+    // плоских, `tools/scout/rules/flat-orient.json`; середина предмета остаётся на месте — меняется только вытянутость
+    const fo = orientedFlat(it.role, it.w as number, it.h as number, it.sku?.img_aspect);
+    const [w, d, h] = [fo.w, it.d as number, fo.h];
+    const elev = fo.swapped ? Math.max(0, (it.elev ?? 0) + ((it.h as number) - h) / 2) : Math.max(0, it.elev ?? 0);
     const mat = `plane:${at.prefix}${k}:${it.sku?.sid ?? it.sku?.img ?? ""}`;
     return {
       // рама зеркала — светлый нейтральный цвет; у картины полотно — фото товара
@@ -306,7 +313,7 @@ function wallPlanes(items: DemoItem[], at: RoomAt<DemoVariant>, kinds: string[],
         ...(it.wallArt ? { wallArt: true } : {}),
         ...(it.wallArt && it.wallPin ? { wallPin: it.wallPin } : {}),
         placement: { x: (it.x ?? 0) + at.ox, y: (it.y ?? 0) + at.oy, rot: it.rot ?? 0, wCm: w, dCm: d, hCm: h,
-          elevCm: Math.max(0, it.elev ?? 0) } },
+          elevCm: elev } },
     };
   });
 }
@@ -341,10 +348,11 @@ export const isTabletopDecor = (x: DemoDecor): boolean =>
 export function wallArtItems(decor: DemoDecor[]): DemoItem[] {
   return decor.filter(isWallArtDecor).map((x) => {
     const sk = x.sku!;
-    const d = sk.d && sk.d > 0 && sk.d < sk.h! ? sk.d : WALL_ART_DEPTH_CM;
+    const fo = orientedFlat(x.role, sk.w!, sk.h!, sk.img_aspect);   // Ш и В карточки перепутаны — по фото (`flat-orient.ts`)
+    const d = sk.d && sk.d > 0 && sk.d < fo.h ? sk.d : WALL_ART_DEPTH_CM;
     const pin = sk.wall_at;
     const okPin = !!pin && ["north", "south", "east", "west"].includes(pin.wall) && Number.isFinite(pin.along) && Number.isFinite(pin.elev);
-    return { role: x.role, strategy: "procedural_plane", wallArt: true, x: 0, y: 0, rot: 0, w: sk.w, d, h: sk.h,
+    return { role: x.role, strategy: "procedural_plane", wallArt: true, x: 0, y: 0, rot: 0, w: fo.w, d, h: fo.h,
       ...(okPin ? { wallPin: { wall: pin.wall, along: +pin.along, elev: +pin.elev } } : {}),
       sku: { ...sk, img: sk.img_art ?? sk.img } };
   });

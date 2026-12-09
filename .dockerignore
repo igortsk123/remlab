@@ -31,3 +31,7 @@ services/knowledge-db
 !tools/floorplan/komnaty_rules.json
 # contracts/trial.ts и lib/trial/tour-page.ts импортируют настройки редактора размеров (S1–S3 + ф.2, e5e1ca4d1) — без строки next build в образе упал бы (conveyor_check docker_context, vlit10 30.11)
 !tools/scout/rules/plan-editor.json
+
+# flat-orient: сцена (lib/configurator/flat-orient.ts) импортирует правило ориентации плоских — без строки next build в образе упал бы (T-20261209-a1-noch)
+!tools/scout/rules/flat-orient.json
+!tools/scout/tests/flat_orient_cases.json
