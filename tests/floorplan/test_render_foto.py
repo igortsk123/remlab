@@ -70,15 +70,25 @@ def test_copy_frames_kluch_iz_zapisej_sluzhby_po_otpechatku(tmp_path):
     jobs.write_text(json.dumps({'jobs': {
         'a': {'hash': 'd1', 'status': 'done', 'key': 'old', 'ts': '1'}, 'b': {'hash': 'd1', 'status': 'done', 'key': 'k1', 'ts': '2'},      # последняя запись побеждает
         'c': {'hash': 'd2', 'status': 'done', 'key': 'k2', 'ts': '1'},                                                                      # у k2 нет C2 — не готов
-        'd': {'hash': 'd4', 'status': 'failed', 'key': 'k4', 'ts': '1'}}}), encoding='utf-8')                                              # задание не done — не готов
-    rec = RF.copy_frames('e001', {'v1': 'd1', 'v2': 'd2', 'v3': 'd3', 'v4': 'd4'}, {'v5': 'причина'}, str(res), str(out), str(jobs))
+        'd': {'hash': 'd4', 'status': 'failed', 'key': 'k4', 'ts': '1'},
+        'e': {'hash': 'd5', 'status': 'done', 'key': 'k5old', 'ts': '1'}, 'f': {'hash': 'd5', 'status': 'queued', 'key': 'k5new', 'ts': '2'}}}), encoding='utf-8')   # новое задание (свет другой, ключ другой) не готово — старые кадры не берём                                              # задание не done — не готов
+    rec = RF.copy_frames('e001', {'v1': 'd1', 'v2': 'd2', 'v3': 'd3', 'v4': 'd4', 'v6': 'd5'}, {'v5': 'причина'}, str(res), str(out), str(jobs))
     assert list(rec['frames']) == ['v1'] and rec['frames']['v1']['key'] == 'k1' and rec['frames']['v1']['C2'] == 'e001/v1-C2.jpg'
-    assert rec['missing'] == ['v2', 'v3', 'v4'] and rec['skip'] == {'v5': 'причина'}      # нет кадра / нет записи / не готово — «не дождались», не падение
+    assert rec['missing'] == ['v2', 'v3', 'v4', 'v6'] and rec['skip'] == {'v5': 'причина'}      # нет кадра / нет записи / не готово — «не дождались», не падение
     assert (out / 'e001' / 'v1-C1.jpg').is_file() and (out / 'e001' / 'v1-C2.jpg').is_file() and not (out / 'e001' / 'v2-C1.jpg').exists()
 
 
 def test_key_of_digest_net_zapisi_ili_net_faila():
     assert RF.key_of_digest('d', '/net/takogo/jobs.json') == ''
+
+
+def test_key_of_digest_novoe_zadanie_vazhnee_staryh_gotovyh(tmp_path):
+    jobs = tmp_path / 'jobs.json'
+    jobs.write_text(json.dumps({'jobs': {'a': {'hash': 'd', 'status': 'done', 'key': 'old', 'ts': '1'}, 'b': {'hash': 'd', 'status': 'running', 'key': 'new', 'ts': '2'}}}), encoding='utf-8')
+    assert RF.key_of_digest('d', str(jobs)) == ''
+    jobs.write_text(json.dumps({'jobs': {'a': {'hash': 'd', 'status': 'done', 'key': 'old', 'ts': '1'}, 'b': {'hash': 'd', 'status': 'done', 'key': 'new', 'ts': '2'}}}), encoding='utf-8')
+    assert RF.key_of_digest('d', str(jobs)) == 'new'
+
 
 
 def test_batches_pachki_ne_rezhut_list_i_ne_bolshe_limita():
@@ -91,3 +101,19 @@ def test_batches_pachki_ne_rezhut_list_i_ne_bolshe_limita():
 
 def test_spent_today_net_sostoyaniya_nol():
     assert RF.spent_today() >= 0.0
+
+
+def test_key_of_digest_klyuch_kotoryj_sluzhba_poschitaet_seychas(tmp_path, monkeypatch):
+    import types
+    ri = types.SimpleNamespace(frame_key=lambda d, r, p: f'{d}|{r}|{p}', renderer_digest=lambda b: 'R:' + b, preset_digest=lambda pr: 'P:' + pr)
+    rx = types.SimpleNamespace(preset=lambda: 'now')
+    monkeypatch.setitem(sys.modules, 'render_input', ri)
+    monkeypatch.setitem(sys.modules, 'render_exec', rx)
+    res, jobs = tmp_path / 'res', tmp_path / 'jobs.json'
+    jobs.write_text(json.dumps({'jobs': {'a': {'hash': 'd1', 'status': 'done', 'key': 'old', 'ts': '1', 'result': {'versions': {'blender': 'b5'}}}}}), encoding='utf-8')
+    assert RF.key_of_digest('d1', str(jobs)) == 'd1|R:b5|P:now'              # старый готовый ключ 'old' (другая программа) не берётся
+    assert RF.ready_keys({'v': 'd1'}, str(res), str(jobs)) == {}              # новых кадров ещё нет в кэше — не готов
+    (res / 'd1|R:b5|P:now').mkdir(parents=True)
+    for c in ('C1', 'C2'):
+        (res / 'd1|R:b5|P:now' / f'{c}.jpg').write_bytes(b'x')
+    assert RF.ready_keys({'v': 'd1'}, str(res), str(jobs)) == {'v': 'd1|R:b5|P:now'}
