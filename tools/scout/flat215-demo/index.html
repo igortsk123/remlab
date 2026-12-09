@@ -2125,43 +2125,6 @@ function trPlanLayout(PN,BASE){
   return furn.length?{rooms, labels, ops, tf, furn}:{rooms, labels, ops, tf};
 }
 // TRLAYOUT END
-// КОРОБКИ МЕБЕЛИ НА ПЛАНЕ (T-20261208-29, владелец TG 4698, 4788): тёплая — такой товар в каталоге есть, серая — пока нет. Крупные подписаны,
-// мелкие — номер, название по нажатию («крупная» = подпись от 9 px экрана влезает в коробку: на телефоне таких меньше, чем на компьютере)
-// TRFURN START
-const TRF_PX=[12,11,10,9], TRF_R=6, TRF_RS=[6,5,4.5];   // кегли подписи, базовый радиус кружка с номером и ряд радиусов по плотности (крупный → мелкий), px экрана
-const trfOver=(a,b)=>Math.max(0,Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0))*Math.max(0,Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0));
-// место под подпись/кружок размером `len`×`thick` (вдоль длинной и короткой стороны), занимающее на экране ±hw×±hh: центр коробки, иначе сдвиг внутри неё —
-// где не накрывает подписи комнат и соседние (`taken`); `free:false` — свободного нет, отдано место с наименьшим наездом
-// `near` (кружок с номером): внутри всё занято — ищем у края коробки, на самой кромке и вплотную снаружи
-function trfSpot(it,len,thick,hw,hh,taken,near){ const [A,B,C]=it.pts, w=[B[0]-A[0],B[1]-A[1]], d=[C[0]-B[0],C[1]-B[1]], u=it.w>=it.d?w:d, v=it.w>=it.d?d:w;
-  const L=Math.max(it.w,it.d), T=Math.min(it.w,it.d), a=Math.max(0,(L-len)/2/L), b=Math.max(0,(T-thick)/2/T), at=[]; let best=null;
-  for(const j of [0,1,-1]) for(const k of [0,0.5,-0.5,1,-1]) at.push([a*k, b*j]);
-  if(near) for(const g of [0,1,2]){ const E=0.5+g*len/2/L, F=0.5+g*thick/2/T;
-    for(const k of [0,0.25,-0.25,0.5,-0.5]) at.push([k,F],[k,-F]); for(const j of [0,0.25,-0.25]) at.push([E,j],[-E,j]); }
-  const ps=at.map(([k,j])=>[it.c[0]+u[0]*k+v[0]*j, it.c[1]+u[1]*k+v[1]*j]);   // кружок, когда у коробки тесно: кольца вокруг неё, всё дальше (8 сторон)
-  if(near) for(const m of [1.6,2.8,4]) for(let a=0;a<8;a++){ const q=Math.max(L,T)/2+hw*m, g=a*Math.PI/4; ps.push([it.c[0]+q*Math.cos(g), it.c[1]+q*Math.sin(g)]); }
-  for(const [x,y] of ps){ const r={x0:x-hw, x1:x+hw, y0:y-hh, y1:y+hh};
-    const over=taken.reduce((s,t)=>s+trfOver(r,t),0); if(!over)return {x,y,r,free:true}; if(!best||over<best.over)best={x,y,r,over,free:false}; }
-  return best; }
-// подписи коробок: S — px экрана в метре схемы; `em(текст)` — ширина строки в кеглях. → [{it, text:{x,y,fs,ang,t}} | {it, num:{x,y,r,n,t}}]
-function trFurnMarks(items,S,taken,em,en){
-  const used=taken.slice(), names=[], out=[];
-  items.slice().sort((a,b)=>b.w*b.d-a.w*a.d).forEach(it=>{ if(it.flat)return;
-    const t=String((en?it.en:it.ru)||''); let a=((it.rot+(it.w>=it.d?0:90)+90)%180+180)%180-90; const long=Math.max(it.w,it.d)*S, short=Math.min(it.w,it.d)*S;
-    for(const px of TRF_PX){ if(!t||em(t)*px+4>long||px+2>short)continue;
-      const fs=px/S, hl=em(t)*fs/2, h=fs/2, c=Math.abs(Math.cos(a*Math.PI/180)), s=Math.abs(Math.sin(a*Math.PI/180)), q=trfSpot(it,hl*2,h*2,hl*c+h*s,hl*s+h*c,used);
-      if(!q.free)continue; used.push(q.r); out.push({it, text:{x:q.x, y:q.y, fs, ang:+a.toFixed(1), t}}); return; }
-    let n=names.indexOf(t); if(n<0)n=names.push(t)-1;
-    // кружок: сперва крупный; тесно — мельче (до TRF_RS[-1]); `used` держит зазор вокруг кружка (×1.2), чтобы соседние не слипались
-    let q=null, px=TRF_RS[TRF_RS.length-1];
-    for(const cand of TRF_RS){ const r=cand/S, c=trfSpot(it,r*2,r*2,r*1.2,r*1.2,used,true); if(c.free){q=c; px=cand; break;} if(cand===px)q=c; }
-    used.push(q.r); out.push({it, num:{x:q.x, y:q.y, r:px/S, n:n+1, t, k:px/TRF_R}}); });
-  return out; }
-// места дверей и проходов (проём и полотна), метры схемы: на них кружки и подписи не ставим
-function trfDoorBoxes(ops){ const out=[], pad=0.08, add=(a,b)=>out.push({x0:Math.min(a[0],b[0])-pad, x1:Math.max(a[0],b[0])+pad, y0:Math.min(a[1],b[1])-pad, y1:Math.max(a[1],b[1])+pad});
-  (ops||[]).forEach(o=>{ if(!o||o.kind==='window'||!o.pts||o.pts.length<2)return; add(o.pts[0],o.pts[1]); for(let i=2;i+1<o.pts.length;i+=3)add(o.pts[i],o.pts[i+1]); });
-  return out; }
-// TRFURN END
 // ЗНАЧКИ МЕБЕЛИ ВИД СВЕРХУ (T-20261208-41, владелец TG 4940/4941: «в режиме плана заглушки красивые»): вместо коробок с подписями —
 // условные знаки архитектурного плана в тон страницы, название по нажатию. Только у данных с `trial.mebel_znachki`
 // (`tools/scout/opus_mebel_tur.py`); у остальных — коробки как были. Рамка знака — место и размер из ответа, спинка/изголовье — сверху (−d/2).
@@ -2169,7 +2132,13 @@ function trfDoorBoxes(ops){ const out=[], pad=0.08, add=(a,b)=>out.push({x0:Math
 // Значки мебели на плане: рисунок — только у частых видов (диван/кресло, кровать, шкаф, стол, стул, тумба, кухонный ряд, ванна, унитаз,
 // раковина), всё остальное — скруглённый прямоугольник в тон. Местные оси предмета: спинка у −d/2, перед у +d/2.
 const TRI_SOFT='#EDE3D5', TRI_PAD='#F8F3EC', TRI_WOOD='#E9DCC5', TRI_WHITE='#FFFFFF', TRI_RUG='#F1ECE3';
-function trIconShapes(type,w,d){
+// палитры значка: `TRI_DEF` — туры «Этажи»; на плане /try — тёплая (товар такой роли в каталоге есть) и серая (пока нет): тот же рисунок, другая заливка и линия
+const TRI_DEF={soft:TRI_SOFT, pad:TRI_PAD, wood:TRI_WOOD, white:TRI_WHITE, rug:TRI_RUG, water:'#EEF3F5', dark:'#4A4742', line:'#7A736A'};
+const TRI_WARM={soft:'#F0D6C4', pad:'#F8EADF', wood:'#EBCFB9', white:'#FFF9F4', rug:'#FBF3EC', water:'#F6E7DC', dark:'#8A5A44', line:'#B06A4A'};
+const TRI_GREY={soft:'#B4B4B2', pad:'#CFCFCD', wood:'#BDBDBB', white:'#E4E4E2', rug:'#E4E4E2', water:'#D6D6D4', dark:'#6F6F6D', line:'#8C8C8A'};
+const trIconPal=(goods,etazhi)=>etazhi?TRI_DEF:(goods?TRI_WARM:TRI_GREY);
+function trIconShapes(type,w,d,pal){
+  const P=pal||TRI_DEF;
   const t=String(type||''), x=-w/2, y=-d/2, m=Math.min(w,d), out=[];
   const R=(x0,y0,ww,hh,fill,r)=>out.push(['rect',{x:x0,y:y0,width:Math.max(0,ww),height:Math.max(0,hh),rx:r||0,fill:fill||'none'}]);
   const L=(x1,y1,x2,y2)=>out.push(['line',{x1,y1,x2,y2}]);
@@ -2179,46 +2148,46 @@ function trIconShapes(type,w,d){
   const cells=(size,max)=>Math.max(1,Math.min(max,Math.round(w/size)));
   const split=(n,y0,y1)=>{for(let i=1;i<n;i++)L(x+w*i/n,y0,x+w*i/n,y1);};
   if(t==='диван'||t==='кресло'||t==='садовое кресло'){
-    body(TRI_SOFT,Math.min(0.12,m*0.2));
+    body(P.soft,Math.min(0.12,m*0.2));
     const back=d*0.26, arm=Math.min(0.16,w*0.14), n=t==='диван'?Math.max(2,Math.min(4,Math.round((w-arm*2)/0.7))):1, sw=(w-arm*2)/n;
-    for(let i=0;i<n;i++)R(x+arm+sw*i,y+back,sw,d-back-d*0.05,TRI_PAD,Math.min(0.07,sw*0.15));
+    for(let i=0;i<n;i++)R(x+arm+sw*i,y+back,sw,d-back-d*0.05,P.pad,Math.min(0.07,sw*0.15));
     L(x+arm,y+back,x+w-arm,y+back); L(x+arm,y+back,x+arm,y+d-d*0.05); L(x+w-arm,y+back,x+w-arm,y+d-d*0.05);
   } else if(t==='кровать'){
-    body(TRI_PAD,Math.min(0.06,m*0.08));
+    body(P.pad,Math.min(0.06,m*0.08));
     const head=Math.min(0.09,d*0.06), n=w>=1.2?2:1, pw=w/n*0.78, ph=Math.min(0.4,d*0.2);
-    R(x,y,w,head,TRI_WOOD,head*0.3);
-    for(let i=0;i<n;i++)R(x+w/n*(i+0.5)-pw/2,y+head+d*0.03,pw,ph,TRI_WHITE,ph*0.3);
-    const fold=y+head+d*0.05+ph+d*0.04; R(x,fold,w,y+d-fold,TRI_SOFT,Math.min(0.06,m*0.08)); L(x,fold+d*0.1,x+w,fold+d*0.1);
+    R(x,y,w,head,P.wood,head*0.3);
+    for(let i=0;i<n;i++)R(x+w/n*(i+0.5)-pw/2,y+head+d*0.03,pw,ph,P.white,ph*0.3);
+    const fold=y+head+d*0.05+ph+d*0.04; R(x,fold,w,y+d-fold,P.soft,Math.min(0.06,m*0.08)); L(x,fold+d*0.1,x+w,fold+d*0.1);
   } else if(t==='шкаф'||t==='шкаф-купе'){
-    body(TRI_WOOD,0.01); L(x+w*0.04,0,x+w*0.96,0);
+    body(P.wood,0.01); L(x+w*0.04,0,x+w*0.96,0);
     const n=Math.max(3,Math.min(18,Math.round(w/0.14)));
     for(let i=0;i<n;i++){const cx=x+w*(i+0.5)/n, k=(i%2?1:-1)*d*0.04; L(cx-k,y+d*0.18,cx+k,y+d*0.82);}
   } else if(t.indexOf('стол')===0||t==='письменный стол'||t==='садовый стол'){
-    if(Math.abs(w-d)<m*0.1&&m<1.2){C(0,0,m/2,TRI_WOOD); C(0,0,m*0.38);}
-    else{body(TRI_WOOD,Math.min(0.1,m*0.16)); R(x+m*0.09,y+m*0.09,w-m*0.18,d-m*0.18,'none',Math.min(0.07,m*0.12));}
+    if(Math.abs(w-d)<m*0.1&&m<1.2){C(0,0,m/2,P.wood); C(0,0,m*0.38);}
+    else{body(P.wood,Math.min(0.1,m*0.16)); R(x+m*0.09,y+m*0.09,w-m*0.18,d-m*0.18,'none',Math.min(0.07,m*0.12));}
   } else if(t==='стул'||t==='стул рабочий'){
-    R(x+w*0.08,y+d*0.12,w*0.84,d*0.84,TRI_SOFT,m*0.24); R(x+w*0.06,y,w*0.88,d*0.16,TRI_WOOD,m*0.07);
+    R(x+w*0.08,y+d*0.12,w*0.84,d*0.84,P.soft,m*0.24); R(x+w*0.06,y,w*0.88,d*0.16,P.wood,m*0.07);
   } else if(t==='тумба прикроватная'){
-    body(TRI_WOOD); C(0,0,m*0.24,TRI_PAD);
+    body(P.wood); C(0,0,m*0.24,P.pad);
   } else if(t==='тв-тумба'){
-    body(TRI_WOOD,0.015); R(-w*0.34,y+d*0.14,w*0.68,Math.min(0.07,d*0.18),'#4A4742',0.01); L(-w*0.1,y+d*0.45,w*0.1,y+d*0.45);
+    body(P.wood,0.015); R(-w*0.34,y+d*0.14,w*0.68,Math.min(0.07,d*0.18),P.dark,0.01); L(-w*0.1,y+d*0.45,w*0.1,y+d*0.45);
   } else if(t==='комод'||t==='обувница'){
-    body(TRI_WOOD,0.015); L(x,y+d*0.84,x+w,y+d*0.84); split(cells(0.5,4),y+d*0.84,y+d);
+    body(P.wood,0.015); L(x,y+d*0.84,x+w,y+d*0.84); split(cells(0.5,4),y+d*0.84,y+d);
   } else if(t.indexOf('кухня')===0){
-    body(TRI_PAD,0.01); L(x,y+d*0.9,x+w,y+d*0.9);
+    body(P.pad,0.01); L(x,y+d*0.9,x+w,y+d*0.9);
     const n=cells(0.6,10), cw=w/n; split(n,y,y+d*0.9);
     if(n>=3){const sink=Math.floor(n*0.25), hob=Math.min(n-1,Math.ceil(n*0.65)), r=Math.min(cw,d)*0.13;
-      R(x+cw*sink+cw*0.14,y+d*0.2,cw*0.72,d*0.52,TRI_WHITE,0.06);
+      R(x+cw*sink+cw*0.14,y+d*0.2,cw*0.72,d*0.52,P.white,0.06);
       [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([i,j])=>C(x+cw*(hob+0.5)+i*r*1.35,y+d*0.45+j*r*1.35,r));}
   } else if(t==='ванна'){
-    body(TRI_WHITE,Math.min(0.05,m*0.08)); const g=m*0.1; R(x+g,y+g,w-g*2,d-g*2,'#EEF3F5',m*0.3);
-    if(w>=d)C(x+g+m*0.22,0,m*0.045,TRI_WHITE); else C(0,y+g+m*0.22,m*0.045,TRI_WHITE);
+    body(P.white,Math.min(0.05,m*0.08)); const g=m*0.1; R(x+g,y+g,w-g*2,d-g*2,P.water,m*0.3);
+    if(w>=d)C(x+g+m*0.22,0,m*0.045,P.white); else C(0,y+g+m*0.22,m*0.045,P.white);
   } else if(t==='унитаз'){
-    const tank=d*0.26; R(x+w*0.04,y,w*0.92,tank,TRI_WHITE,0.03);
-    E(0,y+tank+(d-tank)/2,w*0.4,(d-tank)/2,TRI_WHITE); E(0,y+tank+(d-tank)*0.54,w*0.27,(d-tank)*0.34,'#EEF3F5');
+    const tank=d*0.26; R(x+w*0.04,y,w*0.92,tank,P.white,0.03);
+    E(0,y+tank+(d-tank)/2,w*0.4,(d-tank)/2,P.white); E(0,y+tank+(d-tank)*0.54,w*0.27,(d-tank)*0.34,P.water);
   } else if(t==='раковина'||t==='тумба под раковину'){
-    body(t==='раковина'?TRI_WHITE:TRI_WOOD,Math.min(0.06,m*0.12)); E(0,d*0.06,Math.min(w*0.34,d*0.5),d*0.32,TRI_WHITE); C(0,y+d*0.14,m*0.045,TRI_WHITE);
-  } else body(t==='ковёр'||t==='коврик'?TRI_RUG:TRI_PAD,Math.min(0.08,m*0.18));
+    body(t==='раковина'?P.white:P.wood,Math.min(0.06,m*0.12)); E(0,d*0.06,Math.min(w*0.34,d*0.5),d*0.32,P.white); C(0,y+d*0.14,m*0.045,P.white);
+  } else body(t==='ковёр'||t==='коврик'?P.rug:P.pad,Math.min(0.08,m*0.18));
   return out;
 }
 // порядок слоёв: ковры под всем, стулья под столами
@@ -2228,18 +2197,15 @@ const trIconsOn=()=>!!(typeof D!=='undefined'&&D&&D.trial&&D.trial.mebel_znachki
 function trIconLayer(g,items){ items.slice().sort((a,b)=>trIconRank(a)-trIconRank(b)).forEach(it=>{
   const n=it.node=g.appendChild(el('g',{transform:`translate(${it.c[0]} ${it.c[1]}) rotate(${it.rot})`, 'data-furn':it.goods?'goods':'none', 'data-furn-icon':it.type||''}));
   n.appendChild(el('rect',{x:-it.w/2, y:-it.d/2, width:it.w, height:it.d, fill:'transparent'}));
-  trIconShapes(it.type,it.w,it.d).forEach(([tag,a])=>n.appendChild(el(tag,Object.assign({stroke:'#7A736A', 'stroke-width':1, 'vector-effect':'non-scaling-stroke'},a))));
+  const pal=trIconPal(it.goods,trIconsOn());
+  trIconShapes(it.type,it.w,it.d,pal).forEach(([tag,a])=>n.appendChild(el(tag,Object.assign({stroke:pal.line, 'stroke-width':1, 'vector-effect':'non-scaling-stroke'},a))));
 }); }
-const trfFill=it=>it.goods?(it.flat?'#FBF3EC':'#F6E7DC'):(it.flat?'#E4E4E2':'#C4C4C2'), trfLine=it=>it.goods?'#B06A4A':'#8C8C8A';
-function trFurnLayer(svg,items){ const g=svg.appendChild(el('g',{'data-tr-furn':'1'}));
-  if(trIconsOn())return trIconLayer(g,items);
-  items.slice().sort((a,b)=>(b.flat?1:0)-(a.flat?1:0)).forEach(it=>{it.node=g.appendChild(el('polygon',{points:it.pts.map(q=>q.join(',')).join(' '),
-    fill:trfFill(it), stroke:trfLine(it), 'stroke-width':0.025, 'data-furn':it.goods?'goods':'none'}));}); }
-// подписи, номера и «нажал — видно название»; зовётся, когда схема уже на странице (масштаб берётся с экрана)
-function trFurnDraw(svg,items,VB,taken){
+function trFurnLayer(svg,items){ return trIconLayer(svg.appendChild(el('g',{'data-tr-furn':'1'})),items); }
+// «нажал — видно название» (подписей и номеров у предметов нет, владелец TG 4115–4117); зовётся, когда схема уже на странице (масштаб берётся с экрана)
+function trFurnDraw(svg,items,VB){
   const b=svg.getBoundingClientRect?svg.getBoundingClientRect():{width:0}, S=b.width>0?Math.min(b.width/VB.w, b.height/VB.h||1e9)
     :Math.min(Math.min((window.innerWidth||375)-32,560)/VB.w, (window.innerHeight||700)*0.68/VB.h);
-  const en=TR_EN(), top=svg.appendChild(el('g',{'data-tr-furn-marks':'1'})), tipG=svg.appendChild(el('g',{'data-tr-furn-tip':'1'}));
+  const en=TR_EN(), tipG=svg.appendChild(el('g',{'data-tr-furn-tip':'1'}));
   let open=null;
   const hide=()=>{while(tipG.firstChild)tipG.removeChild(tipG.firstChild); open=null;};
   const show=it=>{const was=open===it; hide(); if(was)return; open=it;
@@ -2249,17 +2215,11 @@ function trFurnDraw(svg,items,VB,taken){
     tipG.appendChild(el('text',{x, y:y+fs*0.35, 'text-anchor':'middle', 'font-size':fs, fill:'#fff'})).textContent=t;};
   const tap=(node,it)=>{node.style.cursor='pointer'; node.addEventListener('click',e=>{e.stopPropagation(); show(it);});};
   items.forEach(it=>{ if(it.node){ it.node.appendChild(el('title',{})).textContent=String((en?it.en:it.ru)||''); tap(it.node,it); } });
-  (trIconsOn()?[]:trFurnMarks(items,S,taken,t=>trTextEm(t,500),en)).forEach(m=>{ const g=top.appendChild(el('g',{}));
-    if(m.text){const q=m.text; g.appendChild(el('text',{x:q.x, y:q.y+q.fs*0.35, 'text-anchor':'middle', 'font-size':q.fs, fill:'#222', 'data-furn-label':'1',
-      transform:`rotate(${q.ang} ${q.x} ${q.y})`})).textContent=q.t;}
-    else{const q=m.num; g.appendChild(el('circle',{cx:q.x, cy:q.y, r:q.r, fill:'#fff', stroke:'#55524E', 'stroke-width':1/S, 'data-furn-num':'1'}));
-      g.appendChild(el('text',{x:q.x, y:q.y+2.9*(q.k||1)/S, 'text-anchor':'middle', 'font-size':8.5*(q.k||1)/S, fill:'#222'})).textContent=q.n;}
-    tap(g,m.it); });
   svg.addEventListener('click',hide); }
 function trFurnLegend(){ if(trIconsOn())return ''; const en=TR_EN(), sw=(f,l)=>`<span style="display:inline-block;width:16px;height:12px;border-radius:3px;border:1.5px solid ${l};background:${f};margin-right:6px;vertical-align:-1px"></span>`;
   return `<div class="hint" data-tr-furn-legend="1" style="display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:center;margin-top:8px">`+
     `<span>${sw('#F6E7DC','#B06A4A')}${en?'we have such products':'такой товар есть'}</span><span>${sw('#C4C4C2','#8C8C8A')}${en?'no product yet':'товара пока нет'}</span>`+
-    `<span>${en?'tap a number to see what it is':'номер — нажмите, чтобы увидеть название'}</span></div>`; }
+    `</div>`; }
 // ДВЕРИ И ОКНА ПЛАНА ПРОБЫ (T-20261110-04): у распознавания проём — центр в стене и ширина (`panels[].openings`: kind, c, widthCm), без
 // направления. Направление стены — ближайшее ребро контура комнаты (стена может быть и косой); по разные стороны — какие комнаты.
 // Дверь (до 1,2 м) — проём + полотно + дуга: открывается в комнату, а не в коридор/прихожую (кроме кладовок < 1,5 м² — в коридор),
@@ -4509,8 +4469,8 @@ function flatPlan(){
   // вариант комнаты — по раскладке главной (`homeLayout`, home-mix-01): та же комната того же варианта, что на карточке
   const map=planRoomMap(), m=homeModel(), LAY=homeLayout(m), inc=window.__basket&&window.__basket.included;
   // коробки мебели (есть только при включённом выключателе): подпись комнаты уходит с них в свободное место (`trLabelBoxes`), слой подписей — над ними;
-  // двери и проходы — занятое место для кружков и подписей коробок; без коробок всё рисуется как раньше
-  const FURN=TRIAL()&&!TRO_ON&&(P.trFurn||[]).length?P.trFurn:null, ABOVE=FURN?document.createElementNS(ns,'g'):null, TAKEN=FURN?trfDoorBoxes(OPS):[];
+  // без коробок всё рисуется как раньше
+  const FURN=TRIAL()&&!TRO_ON&&(P.trFurn||[]).length?P.trFurn:null, ABOVE=FURN?document.createElementNS(ns,'g'):null;
   const TRLB=TRIAL()?trLabelBoxes(R,OPS,FURN):null;      // проба: где в комнате свободно под подпись (контуры распознавания и коробки мебели наезжают)
   R.forEach(r=>{                                     // комнаты: заливка + перегородки
     const br=map[r.id], room=br||{}, f=br&&inc?inc(br.id):null, ready=room.contentState==='ready';
@@ -4569,7 +4529,6 @@ function flatPlan(){
     if(TRLB){const z=trFitLabel(TRLB[r.id],L,r); if(z){fs=z.fs; cx=z.cx; cy=z.cy; L.length=z.n;}}   // проба: подпись целиком в стенах
     const LH=fs*1.2; let y=cy-LH*(L.length-1)/2+fs*0.35;
     const tg=ABOVE?el('g',{},ABOVE):g;
-    if(FURN)L.forEach((l,i)=>{const w=trTextEm(l.t,(l.a||{})['font-weight'])*fs*l.k/2, base=y+LH*i; TAKEN.push({x0:cx-w, x1:cx+w, y0:base-fs*l.k, y1:base+fs*l.k*0.25});});   // занято — по строкам
     L.forEach(l=>{el('text',Object.assign({x:cx,y,'text-anchor':'middle','font-size':fs*l.k},FURN?{'paint-order':'stroke',stroke:'#FBFAF7','stroke-width':fs*0.22,'stroke-linejoin':'round'}:{},l.a),tg).textContent=l.t;
       if(l.a&&l.a['data-tr-ic'])trPlanIcon(tg,l,cx,y,fs); y+=LH;});
     if(pend){const sr=fs*0.42, sx=r.x+r.w-sr*2, sy=r.y+sr*2;   // крутилка в углу комнаты на плане
@@ -4630,7 +4589,7 @@ function flatPlan(){
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());   // Р6: «Добавить окно / дверь / проём» — под планом
   if(TRIAL())trSrcPlan(box,svg,TRO_ON);               // агент: его чертёж рядом (T-20261112-52)
-  if(FURN){trFurnDraw(svg,FURN,VB,TAKEN); box.insertAdjacentHTML('beforeend',trFurnLegend());}
+  if(FURN){trFurnDraw(svg,FURN,VB); box.insertAdjacentHTML('beforeend',trFurnLegend());}
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
   if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}
