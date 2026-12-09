@@ -11,3 +11,5 @@ export { createFlatScene, tourApartment } from "@/lib/viewer3d/flat-scene";
 // куда идёт деньга выбора (сертификат / доплата застройщику / цена квартиры) — то же ядро, что у /flat (demo-06)
 export { settle } from "@/lib/configurator/settlement";
 export { setDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
+// площади комнат: пересчёт примерных при правке на 2D (Н7, a5 Н8) — страница берёт из бандла по требованию
+export { editArea, recalcApprox } from "@/lib/trial/areas-approx";
