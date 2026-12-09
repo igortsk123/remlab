@@ -1,0 +1,10 @@
+{
+  "enabled": 1,
+  "img_remap": {"/test/etazhi-sotnya-v8/dimg/": "img/"},
+  "max_frames": 400,
+  "batch_frames": 20,
+  "cap_usd": 3.0,
+  "wait_min": 25,
+  "poll_s": 30,
+  "_note": "T-20261209-04 п.3: фото обставленных комнат тура этажей заранее (tools/floorplan/etazhi/render_foto.py). enabled=0 — шаг ничего не ставит и машину не включает; img_remap — адрес фото товара страницы этажей → общая папка демо у службы кадров; потолок денег — day_cap_usd машины рендера (salad-groups.json), здесь cap_usd (стоп между пачками) и max_frames за запуск; batch_frames — кадров в пачке (заготовка живёт в очереди 30 мин)"
+}

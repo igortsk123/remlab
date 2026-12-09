@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""ЭТАЖИ: ФОТО ВСЕХ ОБСТАВЛЕННЫХ КОМНАТ ТУРА — ГОТОВЫ ЗАРАНЕЕ (T-20261209-04 п.3, a2; план `etazhi-demo-01`, слово владельца 09.12 TG 3910).
+
+Шаг конвейера этажей «после расстановки → рендеры комнат». Штатный путь ADR-0435, своего рендера нет: данные тура кладутся в SPOOL (`render_tour.publish`) →
+`TourWarmer` службы кадров ставит заготовки (после заказов людей) → машина рендера Salad считает → кадры C1/C2 ложатся в кэш службы по ключу кадра.
+Шаг только ждёт кадров и копирует их рядом с туром: `<out>/<лист>/<вариант>-C1.jpg|C2.jpg` + `manifest-<лист>.json` (ключ кадра, файлы, пропуски с причиной).
+
+Что делает кодом сверх штатного пути (всё — в `rules/render-foto.json`, выключатель `enabled`; 0 — шаг ничего не ставит и машину не включает):
+  • `photo_ok` у этажей: страница этажей — не заказ покупателя; фото комнаты можно, если в ней есть расставленные предметы (штатное правило «гостиная/спальня + проверенный масштаб»
+    для пробы по объявлению не подходит: у листа масштаб не сверяют). Комнаты без предметов — не ставятся.
+  • адрес фото товара: у страницы этажей он свой (`img_remap`), у службы кадров те же файлы лежат в общей папке демо `img/<хеш>.jpg` — адрес переписывается в КОПИИ данных.
+  • что снимок не принимает — пропуск со строкой, не падение: предмет без ключа каталога (серая коробка: `bad_item`), нет файла сцены (`inputs_missing`).
+  • деньги: дневной потолок машины (`day_cap_usd` в `salad-groups.json`; сверх него службе нельзя) + свой `cap_usd` (стоп между пачками, когда за день потрачено ≥ него) + `max_frames` за запуск;
+  • пачки по `batch_frames` кадров: заготовка живёт в очереди 30 минут (`ttl_s`), всю сотню разом поставить нельзя — не доживёт; следующая пачка — когда прошлая готова; готовые листы (manifest без «не дождались») при повторе пропускаются (`--again` — заново).
+Запуск: ETAZHI_TOUR_DATA=<папка данных листов> ETAZHI_FOTO_OUT=<папка кадров> python render_foto.py <лист> [<лист> …] [--dry] [--wait=МИН на пачку] [--again]   (--dry: только счёт кадров, машину не включает)
+Самопроверка: tests/floorplan/test_render_foto.py."""
+import base64
+import hashlib
+import json
+import os
+import shutil
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+RULES = os.path.join(HERE, 'rules', 'render-foto.json')
+DEFAULTS = {'enabled': 1, 'img_remap': {}, 'max_frames': 400, 'batch_frames': 20, 'cap_usd': 3.0, 'wait_min': 25, 'poll_s': 30}
+
+
+def rules(path: str = RULES) -> dict:
+    r = dict(DEFAULTS)
+    try:
+        r.update(json.load(open(path, encoding='utf-8')))
+    except (OSError, ValueError):
+        pass
+    return r
+
+
+def jid_of(name: str) -> str:
+    """Номер «задания» для SPOOL из имени листа: 22 знака [A-Za-z0-9_-] (как `render_tour.TOKEN_RE`), один и тот же при повторе."""
+    return base64.urlsafe_b64encode(hashlib.sha256(name.encode()).digest())[:22].decode()
+
+
+def prepare(data: dict, r: dict) -> tuple:
+    """Данные тура → копия для заготовки: `photo_ok` = в комнате есть вариант с предметами; адрес фото товара переписан по `img_remap`. → (копия, {комнаты с предметами})."""
+    data = json.loads(json.dumps(data))
+    have = {str(v.get('room_id') or 'living') for v in data.get('variants') or [] if v.get('items')}
+    for room in data.get('apartment_rooms') or []:
+        room['photo_ok'] = str(room.get('id')) in have
+    remap = r.get('img_remap') or {}
+    for v in data.get('variants') or []:
+        for it in (v.get('items') or []) + (v.get('decor') or []):
+            sku = it.get('sku') or {}
+            for k in ('img', 'img_art'):
+                x = sku.get(k)
+                for old, new in remap.items():
+                    if isinstance(x, str) and x.startswith(old):
+                        sku[k] = new + x[len(old):]
+    return data, have
+
+
+def frames_of(data: dict, name: str, log=print) -> tuple:
+    """Какие кадры ждём: {вариант: отпечаток сцены} и {вариант: причина пропуска}. Тот же отбор, что у `TourWarmer` (`render_tour.eligible_snaps`) + «нет файла сцены».
+    Ключ кадра здесь НЕ считается: службу кадров держат с версиями на момент её старта, а код в папке мог уйти вперёд (9.12: расчёт здесь дал другие ключи, чем у службы) —
+    ключ берётся из записи самой службы по отпечатку (`key_of_digest`)."""
+    import render_tour as RT
+    snaps = RT.eligible_snaps(data, f'tour:{jid_of(name)}', log)
+    digs, skip = {}, {}
+    got = {lb.split('/')[-1] for lb, _ in snaps}
+    for v in data.get('variants') or []:
+        if v['id'] not in got and v.get('items'):
+            skip[v['id']] = 'снимок не принят: предмет без ключа каталога (серая коробка)'
+    for label, snap in snaps:
+        vid = label.split('/')[-1]
+        miss = (snap.get('frame_inputs') or {}).get('missing')
+        if miss:
+            skip[vid] = 'inputs_missing: ' + str(miss)[:120]
+        else:
+            digs[vid] = snap.get('scene_digest') or snap['scene_hash']
+    return digs, skip
+
+
+def key_of_digest(digest: str, jobs_path: str) -> str:
+    """Ключ кадра по отпечатку сцены — из записей службы кадров: последнее готовое задание с этим отпечатком. Нет записи — ''."""
+    try:
+        jobs = json.load(open(jobs_path, encoding='utf-8')).get('jobs') or {}
+    except (OSError, ValueError):
+        return ''
+    best = max((j for j in jobs.values() if isinstance(j, dict) and j.get('hash') == digest and j.get('status') == 'done' and j.get('key')),
+               key=lambda j: float(j.get('ts') or 0), default=None)
+    return str(best['key']) if best else ''
+
+
+def ready_keys(digs: dict, results: str, jobs_path: str) -> dict:
+    """{вариант: ключ} тех кадров, что уже готовы (оба кадра лежат в кэше службы)."""
+    out = {}
+    for vid, dg in digs.items():
+        k = key_of_digest(dg, jobs_path)
+        if k and all(os.path.isfile(os.path.join(results, k, f'{c}.jpg')) for c in ('C1', 'C2')):
+            out[vid] = k
+    return out
+
+
+def copy_frames(name: str, digs: dict, skip: dict, results: str, out: str, jobs_path: str) -> dict:
+    """Готовые кадры → <out>/<лист>/<вариант>-C1|C2.jpg; → запись манифеста листа (кадры, пропуски с причиной, «не дождались»)."""
+    rec = {'frames': {}, 'skip': skip, 'missing': []}
+    os.makedirs(os.path.join(out, name), exist_ok=True)
+    got = ready_keys(digs, results, jobs_path)
+    for vid in digs:
+        if vid not in got:
+            rec['missing'].append(vid)
+            continue
+        files = {}
+        for c in ('C1', 'C2'):
+            shutil.copy(os.path.join(results, got[vid], f'{c}.jpg'), os.path.join(out, name, f'{vid}-{c}.jpg'))
+            files[c] = f'{name}/{vid}-{c}.jpg'
+        rec['frames'][vid] = {'key': got[vid], **files}
+    return rec
+
+
+def batches(plan: dict, limit: int) -> list:
+    """Листы пачками по ≤ `limit` кадров (лист не режется; лист больше лимита — своя пачка). Заготовка тура живёт в очереди `ttl_s` (30 мин) и потом снимается — всю сотню разом
+    ставить нельзя: машина (один рабочий на заготовки) успеет только часть, остальное пропадёт. Пачка должна считаться заметно быстрее срока."""
+    out, cur, n = [], [], 0
+    for name, (_, digs, _) in plan.items():
+        if cur and n + len(digs) > limit:
+            out.append(cur)
+            cur, n = [], 0
+        cur.append(name)
+        n += len(digs)
+    return out + ([cur] if cur else [])
+
+
+def spent_today() -> float:
+    """Сколько машина рендера потратила за сегодня (по Лондону), долл. — из её состояния; нет данных — 0."""
+    try:
+        import render_machine as RM
+        st = json.load(open(os.path.join(RM.STATE_DIR, 'state.json'), encoding='utf-8'))
+        return float(st.get('spent_usd') or 0) if st.get('spent_date') == RM.london_date(time.time()) else 0.0
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def main(argv: list) -> int:
+    names = [a for a in argv if not a.startswith('--')]
+    opt = {a.split('=')[0]: (a.split('=')[1] if '=' in a else '1') for a in argv if a.startswith('--')}
+    r = rules()
+    if not int(r['enabled']):
+        print('шаг выключен (rules/render-foto.json: enabled=0) — ничего не ставлю, машину не включаю')
+        return 0
+    scout = os.path.join(REPO, 'tools', 'scout')
+    sys.path[:0] = [scout, os.path.join(scout, 'render_gpu'), os.path.join(scout, 'salad')]
+    os.environ.setdefault('RENDER_KEY_V2', '1')
+    os.environ.setdefault('RENDER_EXECUTOR', 'salad-gpu,local-cpu')
+    import render_tour as RT
+    src_dir, out = opt.get('--src') or os.environ['ETAZHI_TOUR_DATA'], opt.get('--out') or os.environ['ETAZHI_FOTO_OUT']
+    results = os.environ.get('RENDER_RESULTS') or os.path.expanduser('~/scout-scenes/render-cycles')
+    jobs_path = os.environ.get('RENDER_JOBS') or os.path.expanduser('~/scout-scenes/render-jobs.json')
+    os.makedirs(out, exist_ok=True)
+    plan, total = {}, 0
+    for name in names:
+        done = os.path.join(out, f'manifest-{name}.json')
+        if os.path.isfile(done) and '--again' not in opt:
+            try:
+                if not json.load(open(done, encoding='utf-8')).get('missing'):
+                    print(f'{name}: уже готов (manifest) — пропуск')
+                    continue
+            except (OSError, ValueError):
+                pass
+        data, _ = prepare(json.load(open(os.path.join(src_dir, f'{name}.json'), encoding='utf-8')), r)
+        digs, skip = frames_of(data, name)
+        plan[name] = (data, digs, skip)
+        total += len(digs)
+        print(f'{name}: кадров {len(digs)}, пропуск {len(skip)}', flush=True)
+    print('кадров всего:', total, flush=True)
+    if total > int(r['max_frames']):
+        print(f'больше потолка max_frames={r["max_frames"]} — не ставлю')
+        return 2
+    if '--dry' in opt or not total:
+        print('машину не включаю')
+        return 0
+    py, cap, bad = sys.executable, float(r['cap_usd']), 0
+    start_spent = spent_today()
+    ready_n = 0
+    for chunk in batches(plan, int(r['batch_frames'])):
+        if spent_today() >= cap:
+            print(f'потрачено за день {spent_today():.2f} долл. ≥ потолка {cap} — стоп, остальное не ставлю', flush=True)
+            return 3
+        for name in chunk:
+            if plan[name][1]:
+                RT.begin(jid_of(name), py, print)
+                RT.publish(jid_of(name), json.dumps(plan[name][0], ensure_ascii=False).encode('utf-8'), 'etazhi')
+        t0 = time.time()
+        while time.time() - t0 < float(opt.get('--wait') or r['wait_min']) * 60:
+            left = sum(len(plan[n][1]) - len(ready_keys(plan[n][1], results, jobs_path)) for n in chunk)
+            print(time.strftime('%H:%M:%S'), f'пачка {chunk[0]}…{chunk[-1]}: осталось кадров {left}, потрачено сегодня {spent_today():.3f} долл.', flush=True)
+            if not left:
+                break
+            time.sleep(float(r['poll_s']))
+        miss = 0
+        for name in chunk:
+            m = copy_frames(name, plan[name][1], plan[name][2], results, out, jobs_path)
+            RT.finish(jid_of(name))
+            json.dump(m, open(os.path.join(out, f'manifest-{name}.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+            ready_n += len(m['frames'])
+            miss += len(m['missing'])
+        print(f'пачка готова: кадров всего {ready_n}, не дождались в пачке {miss}, за прогон потрачено {spent_today() - start_spent:.3f} долл.', flush=True)
+        bad = bad + 1 if miss else 0
+        if bad >= 2:
+            print('две пачки подряд без кадров — стоп (машина не поднялась? потолок?)', flush=True)
+            return 4
+    print('готово кадров:', ready_n, flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
