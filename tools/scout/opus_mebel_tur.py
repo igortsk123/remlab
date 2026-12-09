@@ -29,6 +29,7 @@ from shapely.geometry.polygon import orient  # noqa: E402
 from shapely.ops import nearest_points  # noqa: E402
 
 import korobki as K  # noqa: E402
+import opus_stulya as OS  # noqa: E402
 
 RULES = os.path.join(HERE, 'rules', 'opus-mebel-tur.json')
 BOX = 'opus_box'                 # `strategy` предмета без модели: 3D рисует коробку его размера (`lib/configurator/fromDemo.ts`)
@@ -329,7 +330,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     by_src = {(p['id'], r['src_id']): r['id'] for p in data['trial']['panels'] for r in p['rooms']}
     levels = furniture_of(plan, kcfg)
     stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0, 'storona_nasha': 0,
-             'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg)}
+             'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
+             'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0}}
     rooms_geo, variants, plan2d = {}, [], {}
     entries = {r['id']: r for r in data['apartment_rooms']}
     for panel in result['panels']:
@@ -347,6 +349,17 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             if P.geom_type == 'MultiPolygon':
                 P = max(P.geoms, key=lambda g: g.area)
             here = got.get(room['id'], [])
+            scfg = cfg.get('stulya_k_stolu') or {}
+            if scfg.get('enabled'):                       # п.8: стулья к обеденному столу — общее правило (`opus_stulya.py`), нейросеть их часто не даёт
+                zones = OS.door_zones([o for o in geo['poly_openings'] if o.get('kind') == 'door'], (x0, y0), geo['poly'], P, scfg['dver_polosa_cm'])
+
+                def make(tip, c, w, d):
+                    x = K.predmet({'type': tip, 'center': [c[0], c[1]], 'size': [w, d], 'rotation': 0}, 1.0, set(), kcfg)
+                    return {**x, 'rot_est': False} if x else None
+                new, sc = OS.dostavit(here, scfg, P, zones, make, _unit)
+                here = here + [x for x in new if x]
+                for k, v in sc.items():
+                    stats['stulya'][k] += v
             out_items = []
             seen_roles: dict = {}
             for it in here:
@@ -379,7 +392,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 if plosk and not sku.get('img'):
                     sku['img'] = prod['foto']                  # у ковра плитки витрины может не быть — своё фото из каталога
                 item = {'role': role, 'x': round(it['c'][0] - x0, 1), 'y': round(it['c'][1] - y0, 1), 'rot': rot, 'w': round(w, 1),
-                        'd': round(d, 1), 'h': round(h, 1), 'dims_src': 'каталог' if plosk else 'нейросеть', 'sku': sku,
+                        'd': round(d, 1), 'h': round(h, 1), 'dims_src': 'каталог' if plosk else ('правило стульев' if it.get('dobavlen') else 'нейросеть'), 'sku': sku,
                         **({} if mesh or plosk else {'strategy': BOX})}
                 if sid:
                     item = TB._keep_sid(item, sid)
@@ -429,7 +442,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
         else:
             p.pop('furniture', None)
     TB.assert_public(data, [], goods=True)
-    stats['vne_komnat'] = stats['sverka']['razobrano'] - stats['items']      # этаж или комната без тура — предмет не показан
+    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['items'] - stats['stulya']['dobavleno'])      # этаж или комната без тура — предмет не показан
     return stats
 
 

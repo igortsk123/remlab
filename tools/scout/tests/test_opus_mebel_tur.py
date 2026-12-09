@@ -135,3 +135,85 @@ def test_kamera_iz_steny_vozvraschaetsya_v_komnatu():
     a, b = data['variants'][0]['cams']
     assert (a['x'], a['y']) == (23, 463)
     assert (b['x'], b['y']) == (200, 300)
+
+
+# ───────────── п.8 (T-20261209-04): стулья к обеденному столу, общее правило под выключателем ─────────────
+import opus_stulya as OS  # noqa: E402
+
+
+def _mk(tip, c, w, d):
+    return {'type': tip, 'c': [c[0], c[1]], 'w': w, 'd': d, 'rot': 0.0, 'rot_est': False, 'h': 90.0, 'ru': tip, 'en': 'chair'}
+
+
+def _go(here, cfg=None, zones=(), poly=ROOM):
+    return OS.dostavit(here, cfg or CFG['stulya_k_stolu'], poly, list(zones), _mk, O._unit)
+
+
+def test_stulya_pryamougolnyj_stol_po_dva_s_dlinnoj_storony():
+    stol = item('стол обеденный', (250, 200), 140, 80)
+    new, st = _go([stol])
+    assert (st['stolov'], st['mest'], st['dobavleno']) == (1, 4, 4) and all(x['type'] == 'стул' and x['dobavlen'] for x in new)
+    ys = sorted(round(x['c'][1]) for x in new)
+    assert ys[0] == ys[1] < 200 < ys[2] == ys[3]                       # две с одной длинной стороны, две с другой
+    assert all(not OS._rect(tuple(x['c']), 45, 45, 0).intersects(OS._rect((250, 200), 140, 80, 0)) for x in new)    # на столе не стоят
+
+
+def test_stulya_malenkij_stol_po_odnomu_s_dlinnoj_storony():
+    new, st = _go([item('стол обеденный', (250, 200), 100, 70)])
+    assert (st['mest'], st['dobavleno']) == (2, 2)
+
+
+def test_stulya_kvadratnyj_sadovyj_stol_chetyre_kresla():
+    new, st = _go([item('садовый стол', (250, 200), 60, 60)])
+    assert (st['mest'], st['dobavleno']) == (4, 4) and {x['type'] for x in new} == {'садовое кресло'}
+
+
+def test_stulya_uzhe_stoyashchie_zanimayut_mesta():
+    stol = item('стол обеденный', (250, 200), 140, 80)
+    new, st = _go([stol, item('стул', (215, 140), 45, 45), item('стул', (285, 140), 45, 45)])
+    assert (st['bylo'], st['dobavleno']) == (2, 2) and all(x['c'][1] > 200 for x in new)         # обе верхние места заняты — достраиваем нижние
+
+
+def test_stulya_ne_na_prohode_k_dveri_mesta_perenosyatsya_na_tortsy():
+    stol = item('стол обеденный', (250, 200), 140, 80)
+    dver = Polygon([(180, 120), (320, 120), (320, 40), (180, 40)])      # полоса прохода над столом — верхние места закрыты
+    new, st = _go([stol], zones=[dver])
+    assert (st['dobavleno'], st['perenesno'], st['ne_vlezlo']) == (4, 2, 0)    # 2 снизу + 2 не влезших перенесены на торцы (директор 09.12)
+    xs = sorted(round(x['c'][0]) for x in new if abs(x['c'][1] - 200) < 1)
+    assert len(xs) == 2 and xs[0] < 180 and xs[1] > 320                  # торцы слева и справа
+    assert all(not dver.intersects(OS._rect(tuple(x['c']), 45, 45, 0)) for x in new)
+
+
+def test_stulya_u_steny_mesta_za_stenoj_ne_berem_a_perenosim():
+    new, st = _go([item('стол обеденный', (250, 40), 140, 80)])
+    assert st['dobavleno'] == 4 and st['ne_vlezlo'] == 0 and all(OS._rect(tuple(x['c']), 45, 45, 0).within(ROOM) for x in new)
+
+
+def test_stulya_ne_na_drugom_predmete():
+    shkaf = item('шкаф', (250, 262), 200, 20)                          # впритык под столом: нижние места заняты, торцы свободны
+    new, st = _go([item('стол обеденный', (250, 200), 140, 80), shkaf])
+    assert st['dobavleno'] == 4 and st['perenesno'] == 2 and all(abs(x['c'][1] - 262) > 10 for x in new)
+
+
+def test_stulya_ne_vlezlo_tolko_ostatok_i_stol_bez_stula():
+    tesno = Polygon([(100, 150), (400, 150), (400, 250), (100, 250)])    # комната 300×100: стол 280×90 — ни места, ни торцов
+    new, st = _go([item('стол обеденный', (250, 200), 280, 90)], poly=tesno)
+    assert new == [] and st['ne_vlezlo'] > 0 and st['bez_stula'] == 1 and st['dobavleno'] == 0
+
+
+def test_stulya_vyklyuchatel():
+    cfg = {**CFG['stulya_k_stolu'], 'enabled': 0}
+    new, st = _go([item('стол обеденный', (250, 200), 140, 80)], cfg=cfg)
+    assert new == [] and st['dobavleno'] == 0
+
+
+def test_stulya_v_ture_pomecheny_i_sverka_ne_lomaetsya(monkeypatch):
+    monkeypatch.setattr(TB, "scene_live", lambda skus: {})
+    plan = {"units": "m", "levels": [{"furniture": [{"id": "f1", "type": "стол обеденный", "room": "r1", "center": [2.5, 2.0], "size": [1.4, 0.8], "rotation": 0}]}]}
+    res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
+    data, st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
+    assert st["stulya"]["dobavleno"] >= 2 and st["items"] == 1 + st["stulya"]["dobavleno"] and st["vne_komnat"] == 0
+    its = data["variants"][0]["items"]
+    chairs = [i for i in its if i["dims_src"] == "правило стульев"]
+    assert len(chairs) == st["stulya"]["dobavleno"] and all(i["strategy"] == O.BOX for i in chairs)        # нет товара — серая коробка
+    assert [i for i in its if i["dims_src"] == "нейросеть"][0]["w"] in (140.0, 80.0)                         # стол — как в ответе
