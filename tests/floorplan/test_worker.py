@@ -619,7 +619,14 @@ DASH_JID = '-Z81ShbmyuxJFYL9xYLe8Q'          # T-04 №1: base64url-id с «-» 
 
 def _pipeline_args(argv: list, monkeypatch) -> dict:
     """Разбор командной строки настоящим `pipeline.main` (без запуска стенда): argparse стенда видит ровно то, что дал воркер."""
-    import pipeline as pl
+    # одноимённый `pipeline.py` есть и в tools/scout (читает .env и ходит в OpenAI на импорте); `bank_invariants` и др. кладут tools/scout в начало
+    # пути при импорте — берём модуль воркера явно, порядок файлов в прогоне не влияет (T-20261209-a2-noch п.0)
+    import importlib
+    fp = str((ROOT / 'tools' / 'floorplan').resolve())
+    monkeypatch.syspath_prepend(fp)
+    if str(Path(getattr(sys.modules.get('pipeline'), '__file__', '') or '').resolve().parent) != fp:
+        monkeypatch.delitem(sys.modules, 'pipeline', raising=False)
+    pl = importlib.import_module('pipeline')
     got = {}
     monkeypatch.setattr(pl, 'job_main', lambda a: got.update(vars(a)) or 0)
     assert pl.main(argv) == 0
