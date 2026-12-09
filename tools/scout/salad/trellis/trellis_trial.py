@@ -80,10 +80,44 @@ def put_c_rules() -> dict:
     return json.load(open(PUT_C_RULES, encoding='utf-8'))
 
 
-def put_c_guard(a, env=None) -> str | None:
-    """Путь С — только шаблон владельца как есть: режим `pixal3d-tex` и флаги `--shape-dir` / `--tex-align` (краска Pixal3D по нашей форме) запрещены.
+def graph_canon_sha(graph: dict) -> str:
+    """Контрольная сумма графа шаблона не зависит от пробелов и порядка ключей: JSON с sort_keys, разделители `,` `:`, без escape кириллицы."""
+    import hashlib
+    return hashlib.sha256(json.dumps(graph, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def worker_graph(worker_py: str | None = None) -> dict | None:
+    """Граф шаблона, зашитый в воркер (`COMFY_PROMPT = json.loads(r'''…''')` в worker_trellis.py), или None (воркер без режима comfy)."""
+    path = worker_py or os.path.join(HERE, 'worker_trellis.py')
+    m = re.search(r"COMFY_PROMPT = json\.loads\(r'''(.*?)'''\)", open(path, encoding='utf-8').read(), re.S)
+    return json.loads(m.group(1)) if m else None
+
+
+def put_c_graph_error(r: dict, worker_py: str | None = None) -> str | None:
+    """Режим comfy пускаем только с графом шаблона владельца: граф воркера (канонически) == `sha256_kanon` правила; файл графа, если лежит на этой машине, —
+    тот же `sha256` и тот же граф. Возвращает текст отказа или None."""
+    g = worker_graph(worker_py)
+    if g is None:
+        return 'в воркере нет графа шаблона (COMFY_PROMPT) — режим comfy недоступен'
+    got = graph_canon_sha(g)
+    if got != r['sha256_kanon']:
+        return f"граф воркера не совпадает с шаблоном владельца (sha {got[:12]}… ≠ {r['sha256_kanon'][:12]}…)"
+    path = os.path.expanduser(r['shablon_graf'])
+    if os.path.exists(path):
+        import hashlib
+        raw = open(path, 'rb').read()
+        if hashlib.sha256(raw).hexdigest() != r['sha256']:
+            return f'файл графа {r["shablon_graf"]} изменён: sha256 не совпадает с правилом'
+        if graph_canon_sha(json.loads(raw)) != got:
+            return f'граф воркера не совпадает с файлом {r["shablon_graf"]}'
+    return None
+
+
+def put_c_guard(a, env=None, rules: dict | None = None, worker_py: str | None = None) -> str | None:
+    """Путь С — только шаблон владельца как есть. `pixal3d-tex` (и флаги `--shape-dir` / `--tex-align`) разрешены ТОЛЬКО в режиме comfy
+    (`--worker-env PIXTEX_SHAPE_FROM=comfy`) и при совпадении графа воркера с шаблоном (`put_c_graph_error`); «краска по нашей форме» без comfy — отказ.
     Возвращает текст отказа или None. Обход — только `PUT_C_STARY_REZHIM_TG=<номер TG владельца>` (число; пишется в лог)."""
-    r = put_c_rules()
+    r = rules or put_c_rules()
     env = os.environ if env is None else env
     hits = []
     if getattr(a, 'model', None) in r['zapret_rezhimy']:
@@ -98,7 +132,20 @@ def put_c_guard(a, env=None) -> str | None:
     if tg.isdigit():
         say(f"ВНИМАНИЕ: старый режим пути С ({', '.join(hits)}) разрешён обходом {r['obhod_env']}={tg} (слово владельца, TG {tg})")
         return None
-    return f"ОТКАЗ ({', '.join(hits)}): путь С: только шаблон владельца как есть (TG 4338); старый режим запрещён"
+    comfy = any(str(x).strip() == r['comfy_env'] for x in (getattr(a, 'worker_env', None) or []))
+    if getattr(a, 'model', None) in r['zapret_rezhimy'] and comfy:
+        err = put_c_graph_error(r, worker_py)
+        return f"ОТКАЗ ({', '.join(hits)}): путь С: {err} (TG 4338)" if err else None
+    return f"ОТКАЗ ({', '.join(hits)}): путь С: только шаблон владельца как есть (TG 4338); старый режим запрещён (нужны --model pixal3d-tex и --worker-env {r['comfy_env']})"
+
+
+def put_c_summary_errors(summary: dict) -> list[str]:
+    """Сверка итога прогона (`summary-trial-*.json`) после запуска: у каждого готового задания `metrics.mode` == `comfy_template`. Пусто — запуск был по шаблону."""
+    bad = []
+    for j in summary.get('jobs') or []:
+        if j.get('status') == 'done' and (j.get('metrics') or {}).get('mode') != 'comfy_template':
+            bad.append(f"{j.get('sku') or j.get('job_id')}: metrics.mode={(j.get('metrics') or {}).get('mode')!r} — не по шаблону")
+    return bad
 
 
 def drop_ploskie(skus: list[str], inputs: dict, meta: dict | None = None) -> tuple[list[str], list[str]]:
@@ -1282,8 +1329,15 @@ def main() -> int:
     ap.add_argument('--no-oom-retry', dest='oom_retry', action='store_false', help='выключить автоповтор упавших по памяти заданий на большой карте (по умолчанию: один повтор, T-186/2)')
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--stop-only', action='store_true')
+    ap.add_argument('--check-put-c-summary', default=None, metavar='summary-trial-*.json', help='сверка итога прогона с путём С: у каждого готового задания metrics.mode == comfy_template; нарушение — код 1 (ничего не запускает)')
     a = ap.parse_args()
-    _deny = put_c_guard(a)                                # путь С: только шаблон владельца как есть — ДО импортов Salad, группы и денег
+    if a.check_put_c_summary:
+        _errs = put_c_summary_errors(json.load(open(a.check_put_c_summary, encoding='utf-8')))
+        for _e in _errs:
+            say(f'ПУТЬ С: {_e}')
+        say('ПУТЬ С: итог — ' + ('все задания по шаблону' if not _errs else f'не по шаблону: {len(_errs)}'))
+        return 1 if _errs else 0
+    _deny = put_c_guard(a)                              # путь С: только шаблон владельца как есть — ДО импортов Salad, группы и денег
     if _deny:
         say(_deny)
         return 2

@@ -1,13 +1,16 @@
 {
- "_about": "СТОРОЖ ПУТИ С (Pixal3D по шаблону владельца как есть). Читает tools/scout/salad/trellis/trellis_trial.py (put_c_guard, drop_ploskie); тест — tests_put_c_guard.py. Решения владельца: TG 4338/4340/4341 (шаблон как есть, старый режим запрещён), TG 4299/4341 (ковёр — плоскость), TG 4349 (картину делает код как на демо — wall_art), TG 4348 (настенное зеркало делаем мешем).",
+ "_about": "СТОРОЖ ПУТИ С (Pixal3D по шаблону владельца как есть). Читает tools/scout/salad/trellis/trellis_trial.py (put_c_guard, put_c_graph_error, put_c_summary_errors, drop_ploskie); тест — tests_put_c_guard.py. Решения владельца: TG 4338/4340/4341 (шаблон как есть, режим «краска по нашей форме» запрещён), TG 4299/4341 (ковёр — плоскость), TG 4349 (картину делает код как на демо — wall_art), TG 4348 (настенное зеркало делаем). zapret_rezhimy — режимы, которые разрешены ТОЛЬКО при comfy_env и графе воркера == шаблону; без этого — отказ.",
  "shablon_graf": "~/remlab-logs/T-20261209-02/comfy/api.json",
  "shablon_graf_ishodnik": "3d_pixal3d_trellis2_image_to_model.json (шаблон ComfyUI, 66 узлов; api.json — его перевод в API-формат, 61 узел, a3 T-20261209-02)",
  "sha256": "e6cefb79b50784a1824a545441a412c9b88f5dcb6782dc89e93e455ee07f2784",
+ "sha256_kanon": "d4a0563668ba80bea6d8cf56cefef45f7f538029604b7f5c65c6c4597a473577",
+ "sha256_kanon_kak": "sha256 от json.dumps(граф, sort_keys=True, separators=(',', ':'), ensure_ascii=False); граф воркера — COMFY_PROMPT в worker_trellis.py",
+ "comfy_env": "PIXTEX_SHAPE_FROM=comfy",
  "zapret_rezhimy": ["pixal3d-tex"],
  "zapret_flagi": ["--shape-dir", "--tex-align"],
  "obhod_env": "PUT_C_STARY_REZHIM_TG",
  "ploskie_tipy": ["ковёр", "ковер", "картина"],
  "ploskie_ne_otsekat": ["зеркало"],
  "tg": "4338/4340/4341/4349/4348",
- "pochemu": "Путь С = только шаблон владельца как есть; старый режим (краска Pixal3D по нашей форме) запрещён, а ковёр и картина — плоскости (код), в пакет мешей не идут; зеркало меш."
+ "pochemu": "Путь С = только шаблон владельца как есть: pixal3d-tex идёт лишь в режиме comfy с графом шаблона (sha графа воркера и файла совпадают с правилом); краска Pixal3D по нашей форме без comfy запрещена; ковёр и картина — плоскости (код), в пакет мешей не идут; зеркало меш."
 }
