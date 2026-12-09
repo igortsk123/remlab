@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+"""ТУР С МЕБЕЛЬЮ ПО ОТВЕТУ НЕЙРОСЕТИ (T-20261208-41, владелец TG 4940/4941): `demo-data.json` тура, где во ВСЕХ комнатах стоит мебель
+из поля `furniture` ответа — центр и размер РОВНО из ответа (ADR-0543: кодом не двигаем и не режем). У вида есть годная модель
+подходящей формы — модель (растянута в размер из ответа), иначе коробка того же размера (`strategy: opus_box`). На 2D-плане тура —
+значки (`trial.mebel_znachki`, `trial.panels[].furniture`). Комната тура — весь контур комнаты (`rooms_geo[].poly`), не вырезанное «ядро»:
+мебель стоит там, где её поставила нейросеть, в любой части комнаты.
+
+Решает кодом только одно, чего в ответе нет: КУДА СМОТРИТ предмет (`facing`: спинкой к ближней стене, стул — к столу) — правила
+`rules/opus-mebel-tur.json`. Сборка отдельная: сайт /try её не вызывает.
+
+  ~/venvs/scout/bin/python opus_mebel_tur.py <job_id> <result.json> <plan-clean.json> --out demo-data.json [--no-cams]
+Список видов без единой модели (под генерацию, по одному товару на вид) — `zakaz()`. Код выхода: 0 — собрано, 2 — честный отказ.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FLOORPLAN = os.path.join(HERE, '..', 'floorplan')
+for p in (HERE, FLOORPLAN):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from shapely.geometry import LineString, Point, Polygon  # noqa: E402
+from shapely.geometry.polygon import orient  # noqa: E402
+from shapely.ops import nearest_points  # noqa: E402
+
+import korobki as K  # noqa: E402
+
+RULES = os.path.join(HERE, 'rules', 'opus-mebel-tur.json')
+BOX = 'opus_box'                 # `strategy` предмета без модели: 3D рисует коробку его размера (`lib/configurator/fromDemo.ts`)
+
+
+def rules() -> dict:
+    with open(RULES, encoding='utf-8') as f:
+        return json.load(f)
+
+
+# ───────────────────────── куда смотрит предмет ─────────────────────────
+
+def _unit(deg: float) -> tuple[float, float]:
+    r = math.radians(deg)
+    return (math.cos(r), math.sin(r))
+
+
+def wall_gap(c: tuple, n: tuple, half: float, poly: Polygon) -> float:
+    """Расстояние от задней грани предмета (`n` — куда смотрит лицо) до стены комнаты за спиной, см. Центр вне комнаты — далеко."""
+    far = LineString([c, (c[0] - n[0] * 5000, c[1] - n[1] * 5000)])
+    hit = far.intersection(poly.exterior)
+    if hit.is_empty:
+        return 1e9
+    return max(0.0, Point(c).distance(hit) - half)
+
+
+def facing(item: dict, others: list, poly: Polygon, cfg: dict) -> tuple[float, float, float]:
+    """Предмет `korobki.predmet` (c, w, d, rot) → (угол лица `rot` тура: лицо = (sin, cos), ширина, глубина). Прямоугольник на полу
+    остаётся тем же: поворачиваем только «где у него перед», при этом ширина и глубина могут поменяться местами."""
+    tip, c, w, d = item['type'], (item['c'][0], item['c'][1]), item['w'], item['d']
+    if item.get('rot_est') and item['rot'] in cfg['rotation_storona'] and tip not in cfg['k_stolu']:
+        return item['rot'], w, d                                 # нейросеть назвала сторону — ставим по ней
+    ax, ay = _unit(item['rot']), _unit(item['rot'] + 90)          # оси ширины и глубины ответа
+    along_w = False                                                # лицо вдоль оси ширины ответа?
+    if tip in cfg['spinka_dlinnaya'] and d > w * 1.15:
+        along_w = True
+    if tip in cfg['spinka_korotkaya'] and w > d * 1.15:
+        along_w = True
+    base, other, wf, df = (ax, ay, d, w) if along_w else (ay, ax, w, d)
+    dirs = [(base[0], base[1], wf, df), (-base[0], -base[1], wf, df)]
+    side = [(other[0], other[1], df, wf), (-other[0], -other[1], df, wf)]
+    if tip not in cfg['spinka_dlinnaya'] and tip not in cfg['spinka_korotkaya']:
+        dirs += side                                               # кресло, стул, пуф — любая из четырёх сторон
+
+    def toward(targets: list, cand: list):
+        near = min(targets, key=lambda o: math.dist(c, o['c']))
+        vx, vy = near['c'][0] - c[0], near['c'][1] - c[1]
+        return max(cand, key=lambda k: k[0] * vx + k[1] * vy)
+
+    pick = None
+    if tip in cfg['k_stolu']:
+        tables = [o for o in others if o['type'] in cfg['stoly']]
+        if tables:
+            pick = toward(tables, dirs)
+    if pick is None:
+        gaps = [wall_gap(c, (k[0], k[1]), k[3] / 2, poly) for k in dirs]
+        i = min(range(len(dirs)), key=lambda j: (round(gaps[j]), j))
+        if tip in cfg['k_centru'] and gaps[i] > cfg['u_steny_cm']:
+            targets = [o for o in others if o['type'] in cfg['centry']]
+            if targets:
+                pick = toward(targets, dirs)
+        elif len(dirs) > 1 and abs(gaps[0] - gaps[1]) < 1:         # обе стороны одинаково — лицом к середине комнаты
+            m = poly.representative_point()
+            pick = max(dirs[:2], key=lambda k: k[0] * (m.x - c[0]) + k[1] * (m.y - c[1]))
+        pick = pick or dirs[i]
+    nx, ny, wf, df = pick
+    return (round(math.degrees(math.atan2(nx, ny)) % 360, 1), wf, df)
+
+
+# ───────────────────────── товары ─────────────────────────
+
+def _f(v) -> float | None:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) and x > 0 else None
+
+
+def load_catalog(cfg: dict, fetch=None, has_mesh=None, foto=None) -> dict:
+    """{тип: [товар]} по ролям правил: товар в продаже с размерами. `mesh` — годная для кадра модель (`trial_demo.item_has_mesh`:
+    лежит на сервере и своего цвета), `msid` — её ключ. `foto(sid, адрес)` → 'img/…' | None — фото плоского товара (ковра): нет функции —
+    только готовая плитка витрины `/demo/img`; нет фото — товара как будто нет."""
+    import catalog_items as CI
+    fetch = fetch or CI.fetch
+    rows: dict = {}
+    for r in fetch("select cat_role, shop_mid, external_id, name, w_cm, d_cm, h_cm, coalesce(image_url_hd, image_url), len_cm, dia_cm "
+                   "from products where in_stock and cat_role is not null"):
+        rows.setdefault(f'products:{r[0]}', []).append((r[1:], 'products'))
+    for room in ('bedroom', 'hall'):
+        M = CI._rc(room)
+        for r in fetch(f"select role, shop_mid, external_id, name, w_cm, d_cm, h_cm, coalesce(image_url_hd, image_url), null, null "
+                       f"from room_catalog where {M.shown_where(M.rules())}"):
+            rows.setdefault(f'{room}:{r[0]}', []).append((r[1:], f'room_catalog:{room}'))
+    if has_mesh is None:
+        import flat215_demo as FD
+        import trial_demo as TD
+
+        def has_mesh(mid, eid, name):  # noqa: E306
+            return FD._msid(f'{mid}_{eid}') if TD.item_has_mesh({'mid': mid, 'eid': eid, 'name': name}) else None
+    out: dict = {}
+    seen_mesh: dict = {}
+    for tip, keys in cfg['roli'].items():
+        got = []
+        ne = [s.lower() for s in cfg['ne_beryom'].get(tip, [])]
+        for key in keys:
+            for (mid, eid, name, w, d, h, img, ln, dia), origin in rows.get(key, []):
+                w, d, h = _f(w) or _f(ln) or _f(dia), _f(d) or _f(dia), _f(h)
+                if not (w and d and h) or any(s in str(name).lower() for s in ne) or h > cfg['vysota_max_cm'].get(tip, 1e9):
+                    continue
+                sid = f'{mid}_{eid}'
+                if sid not in seen_mesh:
+                    seen_mesh[sid] = has_mesh(mid, eid, name)
+                got.append({'sid': sid, 'name': name, 'w': w, 'd': d, 'h': h, 'img': img, 'origin': origin, 'msid': seen_mesh[sid],
+                            'role': key.split(':', 1)[1]})
+        out[tip] = got
+    for tip, keys in cfg.get('ploskie', {}).items():
+        out[tip] = _ploskie(tip, [r for key in keys for r in rows.get(key, [])], cfg, foto)
+    return out
+
+
+def _ploskie(tip: str, rows: list, cfg: dict, foto=None) -> list:
+    """ПЛОСКИЕ ВИДЫ (ковёр; владелец TG 4964, стратегия `procedural_plane` канона `rules/asset-strategies.json`): модели нет и не будет —
+    тур рисует плоскость ТОЧНОГО размера товара с вырезкой его фото. Нужны фото и две стороны; высота не нужна; детские, резиновые и
+    прочие «не для комнаты» (`unfit`, `rug_kids`) не берём."""
+    import rug_kids
+    import unfit
+    import trial_bundle as TB
+    foto = foto or (lambda sid, url: TB.demo_img(url))
+    ne = [x.lower() for x in cfg['ne_beryom'].get(tip, [])]
+    got = []
+    for (mid, eid, name, w, d, h, img, ln, dia), origin in rows:
+        w, d = _f(w) or _f(ln), _f(d) or _f(dia)
+        if not (w and d and img) or any(x in str(name).lower() for x in ne) or unfit.unfit(tip, name, None, None, d=d) \
+                or rug_kids.is_kids_rug(img):
+            continue
+        sid = f'{mid}_{eid}'
+        f = foto(sid, img)
+        if f:
+            got.append({'sid': sid, 'name': name, 'w': w, 'd': d, 'h': cfg['ploskie_tolschina_cm'], 'img': img, 'foto': f, 'origin': origin,
+                        'msid': None, 'role': tip})
+    return got
+
+
+def bez_tyazhyolyh(catalog: dict, ves, cfg: dict) -> int:
+    """Модель на сайте ≤ `model_max_bytes` (P-040): `ves(msid)` — размер файла, который реально отдаст сервер (лёгкая копия, иначе исходник
+    галереи), None — не отдаётся. Тяжёлой или пропавшей модели у товара как будто нет. → сколько разных моделей отсеяно."""
+    drop: dict = {}
+    for pool in catalog.values():
+        for p in pool:
+            if p['msid']:
+                if p['msid'] not in drop:
+                    n = ves(p['msid'])
+                    drop[p['msid']] = n is None or n > cfg['model_max_bytes']
+                if drop[p['msid']]:
+                    p['msid'] = None
+    return sum(drop.values())
+
+
+def misfit(w: float, d: float, p: dict, cfg: dict) -> float | None:
+    """Насколько товар не подходит месту w×d (0 — точь-в-точь); None — модель растягивать нельзя. Длинная/короткая стороны сравниваются
+    как есть: у каталога ширина и глубина записаны вдоль тех же осей, что у предмета после `facing`."""
+    rw, rd = w / p['w'], d / p['d']
+    if max(rw, 1 / rw, rd, 1 / rd) > cfg['storona_max'] or max(rw / rd, rd / rw) > cfg['proporciya_max']:
+        return None
+    return abs(math.log(rw)) + abs(math.log(rd))
+
+
+def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict) -> tuple[dict | None, str]:
+    """(товар с моделью | None, почему коробка: '' | 'нет товара' | 'нет модели' | 'форма'). Из моделей вида — ближайшая по размеру;
+    ни одна не подходит без заметного искажения — коробка."""
+    pool = catalog.get(tip) or []
+    if not pool:
+        return None, 'нет товара'
+    with_mesh = [p for p in pool if p['msid']]
+    if not with_mesh:
+        return None, 'нет модели'
+    fits = [(m, p) for p in with_mesh if (m := misfit(w, d, p, cfg)) is not None]
+    if not fits:
+        return None, 'форма'
+    return min(fits, key=lambda x: (round(x[0], 3), x[1]['sid']))[1], ''
+
+
+def choose_flat(tip: str, w: float, d: float, catalog: dict) -> dict | None:
+    """Плоский товар (ковёр), ближайший по размеру месту w×d: стороны сравниваются длинная с длинной. Ничего нет — None (останется
+    плоская плита места без фото)."""
+    pool = catalog.get(tip) or []
+    a, b = max(w, d), min(w, d)
+    return min(pool, key=lambda p: (round(abs(math.log(a / max(p['w'], p['d']))) + abs(math.log(b / min(p['w'], p['d']))), 3), p['sid']),
+               default=None)
+
+
+def zakaz(catalog: dict, tipichnyj: dict, cfg: dict) -> list:
+    """ОДНА МОДЕЛЬ НА ВИД (совет 289): виды мебели, у которых в каталоге есть товары, но ни у одного нет модели, — по ОДНОМУ товару на вид
+    под генерацию: с фото, ближайший к типичному размеру вида (`tipichnyj` — {вид: (ширина, глубина) см}). Плоскому (`bez_zakaza`)
+    модель не нужна."""
+    out, roli = [], set()
+    for tip, pool in sorted(catalog.items()):
+        if tip in cfg['bez_zakaza'] or not pool or any(p['msid'] for p in pool):
+            continue
+        if {(p['origin'], p['role']) for p in pool} & roli:      # «письменный стол» и «стол рабочий» — одна роль каталога, модель одна
+            continue
+        w, d = tipichnyj.get(tip) or (None, None)
+        with_img = [p for p in pool if p['img']]
+        if not with_img:
+            continue
+
+        def far(p):
+            return (abs(math.log(w / p['w'])) + abs(math.log(d / p['d'])) if w and d else 0.0, p['sid'])
+        p = min(with_img, key=far)
+        roli.add((p['origin'], p['role']))
+        out.append({'sku': p['sid'].replace('_', ':', 1), 'photo': p['img'], 'role': p['role'], 'vid': tip, 'name': p['name'],
+                    'origin': p['origin'], 'dims_cm': [p['w'], p['d'], p['h']]})
+    return out
+
+
+# ───────────────────────── комната тура ─────────────────────────
+
+def room_geo(panel: dict, room: dict, tr_cfg: dict) -> dict:
+    """Комната тура = весь контур: коробка по охвату, `poly` — стены, проёмы листа на их рёбрах. → geo + `_shift` (сдвиг плана в комнату)."""
+    import trial_room as TR
+    x0, y0 = min(p[0] for p in room['contour']), min(p[1] for p in room['contour'])
+    pts = [(p[0] - x0, p[1] - y0) for p in room['contour']]
+    S = Polygon(pts).buffer(0)
+    if S.geom_type == 'MultiPolygon':
+        S = max(S.geoms, key=lambda g: g.area)
+    S = S.simplify(1.0, preserve_topology=True)
+    ring = [(round(x, 1), round(y, 1)) for x, y in list(orient(S, 1.0).exterior.coords)[:-1]]
+    w, d = max(p[0] for p in ring), max(p[1] for p in ring)
+
+    def T(pt):
+        return (pt[0] - x0, pt[1] - y0)
+    ours, _amb = TR._openings_of(panel, room, tr_cfg)
+    on_poly, _dropped = TR.poly_openings({'T': T}, ring, ours, tr_cfg)
+    # проёмы на сторонах охвата — и в `openings` (их читают свет, шторы, ракурсы и ходьба), как у косых комнат (`trial_bundle.with_poly`)
+    core = []
+    for o in on_poly:
+        a, b = ring[o['edge']], ring[(o['edge'] + 1) % len(ring)]
+        L = math.dist(a, b) or 1.0
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        p1 = (a[0] + ux * o['offset_cm'], a[1] + uy * o['offset_cm'])
+        p2 = (p1[0] + ux * o['width_cm'], p1[1] + uy * o['width_cm'])
+        for wall, axis, val in (('south', 1, 0.0), ('north', 1, d), ('west', 0, 0.0), ('east', 0, w)):
+            if abs(p1[axis] - val) < 3 and abs(p2[axis] - val) < 3:
+                k = 1 - axis
+                core.append({**{kk: v for kk, v in o.items() if kk != 'edge'}, 'wall': wall, 'offset_cm': round(min(p1[k], p2[k]), 1)})
+                break
+    return {'w': round(w, 1), 'd': round(d, 1), 'openings': core, 'radiators': [], 'poly': [list(p) for p in ring],
+            'poly_openings': on_poly, '_shift': (x0, y0)}
+
+
+def assign(levels_items: list, rooms: list) -> dict:
+    """Предмет этажа → комната итога: та, чей контур содержит центр; ни одна — ближайшая. {id комнаты итога: [предметы]}."""
+    polys = [(r['id'], Polygon(r['contour']).buffer(0)) for r in rooms]
+    out: dict = {}
+    for it in levels_items:
+        pt = Point(it['c'])
+        inside = [(P.area, rid) for rid, P in polys if P.contains(pt)]
+        rid = min(inside)[1] if inside else min(polys, key=lambda x: x[1].distance(pt))[0]
+        out.setdefault(rid, []).append(it)
+    return out
+
+
+def furniture_of(plan: dict, kcfg: dict) -> list:
+    """Мебель по этажам плана в сантиметрах: [[предмет], …] — тот же разбор, что у коробок T-29 (`korobki.predmet`);
+    `rot_est` — назвала ли нейросеть поворот (разбор отсутствующий поворот пишет нулём)."""
+    k = K.UNIT.get(plan.get('units', 'cm'), 1.0)
+    out = []
+    for lv in plan.get('levels') or []:
+        got = ((K.predmet(f, k, set(), kcfg), f) for f in lv.get('furniture') or [])
+        out.append([{**x, 'rot_est': f.get('rotation') is not None} for x, f in got if x])
+    return out
+
+
+# ───────────────────────── сборка ─────────────────────────
+
+def sverka(plan: dict, levels: list, kcfg: dict) -> dict:
+    """МЕБЕЛЬ ТУРА = МЕБЕЛЬ ОТВЕТА (мерка совета 289): сколько предметов в ответе, сколько разобрано в тур и что не рисуется и почему."""
+    k = K.UNIT.get(plan.get('units', 'cm'), 1.0)
+    vsego, ne_risuem, bitye = 0, {}, 0
+    for lv in plan.get('levels') or []:
+        for f in lv.get('furniture') or []:
+            vsego += 1
+            if K.predmet(f, k, set(), kcfg) is None:
+                if f.get('type') in kcfg.get('ne_risuem', []):
+                    ne_risuem[f['type']] = ne_risuem.get(f['type'], 0) + 1
+                else:
+                    bitye += 1
+    return {'v_otvete': vsego, 'razobrano': sum(len(x) for x in levels), 'ne_risuem': ne_risuem, 'bez_mesta_ili_razmera': bitye}
+
+
+def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg: dict, goods=None, tr_cfg: dict | None = None) -> dict:
+    """`data` — версия «только стены» (`trial_bundle.build(..., walls_only=True)`), меняется на месте: все комнаты — с мебелью ответа.
+    → счётчики {'rooms', 'items', 'mesh', 'box', 'pochemu_korobka', 'sverka'}."""
+    import trial_bundle as TB
+    import trial_room as TR
+    tr_cfg = tr_cfg or TR.rules()
+    by_src = {(p['id'], r['src_id']): r['id'] for p in data['trial']['panels'] for r in p['rooms']}
+    levels = furniture_of(plan, kcfg)
+    stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0, 'storona_nasha': 0,
+             'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg)}
+    rooms_geo, variants, plan2d = {}, [], {}
+    entries = {r['id']: r for r in data['apartment_rooms']}
+    for panel in result['panels']:
+        pid = str(panel['id'])
+        i = int(pid[1:]) if pid[:1] == 'p' and pid[1:].isdigit() else -1
+        items = levels[i] if 0 <= i < len(levels) else []
+        got = assign(items, panel['rooms']) if panel['rooms'] else {}
+        for room in panel['rooms']:
+            rid = by_src.get((panel['id'], room['id']))
+            if rid is None or rid not in entries:
+                continue
+            geo = room_geo(panel, room, tr_cfg)
+            x0, y0 = geo.pop('_shift')
+            P = Polygon(room['contour']).buffer(0)
+            if P.geom_type == 'MultiPolygon':
+                P = max(P.geoms, key=lambda g: g.area)
+            here = got.get(room['id'], [])
+            out_items = []
+            seen_roles: dict = {}
+            for it in here:
+                rot, w, d = facing(it, [o for o in here if o is not it], P, cfg)
+                tip = it['type']
+                flat = tip in cfg.get('ploskie', {})
+                prod, why = (choose_flat(tip, w, d, catalog), '') if flat else choose(tip, w, d, catalog, cfg)
+                mesh = prod is not None and not flat
+                if flat and prod:                     # плита каталожного размера вдоль длинной стороны места (центр и поворот — ответа)
+                    long_, short_ = max(prod['w'], prod['d']), min(prod['w'], prod['d'])
+                    stats['ploskie_otlichie'].append(round(max(abs(max(w, d) - long_) / max(w, d), abs(min(w, d) - short_) / min(w, d)), 3))
+                    w, d = (long_, short_) if w >= d else (short_, long_)
+                seen_roles[tip] = seen_roles.get(tip, 0) + 1
+                role = tip if seen_roles[tip] == 1 else f'{tip} {seen_roles[tip]}'
+                h = it['h']
+                sid = None
+                if flat and prod:
+                    sid, h = prod['sid'], prod['h']
+                    stats['ploskie'] += 1
+                elif mesh:
+                    sid, h = prod['sid'], prod['h']
+                else:
+                    stats['pochemu_korobka'][why] = stats['pochemu_korobka'].get(why, 0) + 1
+                ru, en = it['ru'], it['en']
+                sku = {'name': ru, 'name_en': en, 'colour_en': '', 'msid': prod['msid'] if mesh else None, 'w': round(w), 'd': round(d),
+                       'h': round(h)}
+                plosk = bool(flat and prod)
+                if sid and goods is not None:
+                    sku = TB.attach_goods(sku, sid, tip, goods, prod['origin'])
+                if plosk and not sku.get('img'):
+                    sku['img'] = prod['foto']                  # у ковра плитки витрины может не быть — своё фото из каталога
+                item = {'role': role, 'x': round(it['c'][0] - x0, 1), 'y': round(it['c'][1] - y0, 1), 'rot': rot, 'w': round(w, 1),
+                        'd': round(d, 1), 'h': round(h, 1), 'dims_src': 'каталог' if plosk else 'нейросеть', 'sku': sku,
+                        **({} if mesh or plosk else {'strategy': BOX})}
+                if sid:
+                    item = TB._keep_sid(item, sid)
+                out_items.append(item)
+                if not plosk:
+                    stats['mesh' if mesh else 'box'] += 1
+                stats['items'] += 1
+                stats['bez_rotation'] += not it['rot_est']
+                stats['storona_nasha'] += not (it['rot_est'] and it['rot'] in cfg['rotation_storona'] and tip not in cfg['k_stolu'])
+                plan2d.setdefault(panel['id'], []).append(
+                    {**{k: it[k] for k in ('type', 'c', 'h', 'ru', 'en')}, 'w': round(w, 1), 'd': round(d, 1), 'rot': (-rot) % 360,
+                     'goods': bool(mesh or plosk), **({'flat': True} if it.get('flat') else {})})
+            entry = entries[rid]
+            title = {'w': geo['w'], 'd': geo['d'], **TB._geo_titles(room, geo, entry['kind'])}
+            full = {**title, **{k: geo[k] for k in ('openings', 'radiators', 'poly', 'poly_openings')}, 'approx': TB._approx(room, geo)}
+            if entry['kind'] != TB.LIVING:
+                full['kind'] = entry['kind']
+            if result.get('ceilingCm'):
+                full['height_cm'] = TB._num(float(result['ceilingCm']))
+            old = data['rooms_geo'].get(rid) or {}
+            if old.get('storey') is not None:
+                full['storey'] = old['storey']
+            elif entry.get('storey') is not None:
+                full['storey'] = entry['storey']
+            rooms_geo[rid] = full
+            v = TB._empty_variant(rid, full, 'ready')
+            v.update(id=f'opus-{rid}', items=out_items)
+            variants.append(v)
+            entry.update(TB._outcome('ready'), contentState='ready', photo_ok=False)
+            entry.pop('approx_consent', None)
+            stats['rooms'] += 1
+    if not variants:
+        raise TB.BundleRefused('no_rooms', 'ни одной комнаты')
+    variants.sort(key=lambda v: entries[v['room_id']]['ordinal'])
+    TB.name_items(variants)
+    TB.put_swatches(variants)
+    TB.scene_fields(variants, TB.scene_live if goods is not None else None)
+    data.update(variants=variants, rooms_geo=rooms_geo, room=rooms_geo.get(TB.LIVING) or rooms_geo[variants[0]['room_id']],
+                rooms_enabled=sorted(rooms_geo), feeds={}, sofa_feed=[])
+    trial = data['trial']
+    trial.update(furniture='ready', complete=True, furniture_outcome=TB.furniture_summary(data['apartment_rooms']), mebel_znachki=True,
+                 refused_rooms=[], **TB.goods_meta(variants, TB.uk_money() if goods is not None else None))
+    trial.pop('pometki', None)
+    for p in trial['panels']:
+        if plan2d.get(p['id']):
+            p['furniture'] = plan2d[p['id']]
+        else:
+            p.pop('furniture', None)
+    TB.assert_public(data, [], goods=True)
+    stats['vne_komnat'] = stats['sverka']['razobrano'] - stats['items']      # этаж или комната без тура — предмет не показан
+    return stats
+
+
+def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ctx: dict | None = None) -> tuple[dict, dict]:
+    """`catalog` и `ctx` — общие на пачку листов (каталог и банк читаются один раз)."""
+    import trial_bundle as TB
+    cfg = rules()
+    kcfg = K.rules()
+    ctx = ctx or TB.default_ctx()
+    data = TB.build(job_id, result, ctx=ctx, walls_only=True)
+    if catalog is None:
+        catalog = load_catalog(cfg)
+    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=TB._Goods(ctx.get('goods'), ctx.get('room_goods')))
+    return data, stats
+
+
+def kamery_v_komnatu(data: dict, otstup: float) -> int:
+    """Подбор ракурсов /demo в комнате с уступом иногда ставит камеру в стену (кадр — одна стена): такую возвращаем внутрь на
+    `otstup` см от стен. Мебель не трогаем. → сколько камер вернули."""
+    n = 0
+    for v in data.get('variants') or []:
+        g = (data.get('rooms_geo') or {}).get(v.get('room_id')) or data['room']
+        poly = Polygon(g.get('poly') or [(0, 0), (g['w'], 0), (g['w'], g['d']), (0, g['d'])])
+        vnutri = poly.buffer(-otstup, join_style=2)
+        for c in v.get('cams') or []:
+            p = Point(c['x'], c['y'])
+            if not poly.contains(p) and not vnutri.is_empty:
+                q = nearest_points(vnutri, p)[0]
+                c['x'], c['y'] = round(q.x), round(q.y)
+                n += 1
+    return n
+
+
+def save(data: dict, out: str, cams: bool = True) -> str | None:
+    import build_stamp as BS
+
+    import trial_bundle as TB
+    data['build'] = BS.stamp()
+    TB.write_atomic(out, data)
+    if not cams:
+        return None
+    note = TB.add_cams(out, [])
+    with open(out, encoding='utf-8') as f:
+        gotovo = json.load(f)
+    n = kamery_v_komnatu(gotovo, rules()['kamera_otstup_cm'])
+    if n:
+        TB.write_atomic(out, gotovo)
+        note += f' · камер возвращено из стены в комнату: {n}'
+    return note
+
+
+def main(argv: list) -> int:
+    import trial_bundle as TB
+    args = list(argv)
+    out = TB._arg(args, '--out')
+    cams = '--no-cams' not in args
+    args = [a for a in args if a != '--no-cams']
+    if len(args) != 3 or not out:
+        print(__doc__)
+        return 1
+    job_id, result_path, plan_path = args
+    with open(result_path, encoding='utf-8') as f:
+        result = json.load(f)
+    with open(plan_path, encoding='utf-8') as f:
+        plan = json.load(f)
+    try:
+        data, stats = build(job_id, result, plan)
+    except TB.BundleRefused as e:
+        print(json.dumps({'refusal': e.code, 'detail': e.detail}, ensure_ascii=False))
+        return 2
+    note = save(data, out, cams)
+    if note:
+        print(note, flush=True)
+    print(json.dumps({'ok': True, **stats}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -341,7 +341,7 @@ res, sent = run_batch_show(nine() + [stopped('sg')])
 ok(len(sent) == 1, f'batch_show.ensure_group_started: при 9 живых /start уходит ({LAST_BS[0][-200:]!r})')
 
 # путь 3: grey_probe, путь 4: cutout_redo — порядок в коде: ворота раньше POST /start (сам main тяжёлый: GPU, очередь, фото)
-for rel, gate, start in (('grey_probe.py', 'SC.admit_start(a.group)', "'/containers/{a.group}/start'"), ('../cutout_redo.py', 'SC.admit(MG, a.group, None)', "f'/{a.group}/start'")):
+for rel, gate, start in (('grey_probe.py', 'SC.admit_start(a.group)', "'/containers/{a.group}/start'"), ('../cutout_redo.py', 'SC.admit(MG, a.group, a.replicas_start or None)', "f'/{a.group}/start'")):
     text = open(os.path.join(HERE, rel), encoding='utf-8').read()
     ok(gate in text and start in text and text.index(gate) < text.index(start), f'{rel}: ворота стоят ДО POST /start')
     ok('if not okc:' in text[text.index(gate):text.index(start)], f'{rel}: отказ ворот прекращает старт')

@@ -10,7 +10,8 @@
      делает меш «не по текущему фото» (см. `hd_backfill.py`); сети для него нет совсем;
   2. проверяет текущий `image_url_hd`: 404/410 — мёртв; живая картинка — `kept` (не трогает); «не смог проверить» (сеть, 5xx, 403,
      не картинка) — отказ с причиной, адрес не меняется (мёртвым считается только проверенный 404);
-  3. берёт страницу товара (`page_url` из правила, не партнёрскую ссылку), из JSON-LD Product (sku = артикулу) — фото № `image_index`;
+  3. берёт страницу товара (`page_url` из правила по артикулу, либо адрес из параметра `page_url_param` ссылки товара — только на хост `page_host`),
+     из JSON-LD Product (sku = артикулу; у ProductGroup — вариант) — фото № `image_index`; если в правиле есть `min_px` — фото не меньше этого размера;
   4. проверяет, что новый адрес открывается и это картинка (по сигнатуре байтов); тогда — `replace`.
 Запись (`--apply`): только поле `image_url_hd`, по условию «адрес всё ещё прежний и меша нет» (compare-and-set), одной транзакцией;
 перед записью — копия этих строк (`backup-*.tsv`) и `revert.sql` в папке отчёта. Удалений нет.
@@ -72,7 +73,17 @@ def load_rules(path: str | None = None) -> dict:
 
 def shop_rule(rules: dict, shop: str | None) -> dict | None:
     r = (rules.get('shops') or {}).get(shop or '')
-    return r if isinstance(r, dict) and r.get('page_url') else None
+    return r if isinstance(r, dict) and (r.get('page_url') or (r.get('page_url_param') and r.get('page_host'))) else None
+
+
+def page_url_for(rule: dict, row: dict) -> str:
+    """Адрес страницы товара: шаблон `page_url` по артикулу, либо параметр `page_url_param` из ссылки товара (`url`) — только на хост `page_host`."""
+    article = (row.get('article') or '').strip()
+    if rule.get('page_url'):
+        return rule['page_url'].format(article=urllib.parse.quote(article, safe=''))
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(row.get('url') or '').query).get(rule.get('page_url_param') or '', [''])[0].strip()
+    u = urllib.parse.urlparse(q)
+    return q if u.scheme in ('http', 'https') and u.hostname == rule.get('page_host') else ''
 
 
 # ------------------------------------------------------------------------------------------------ сеть
@@ -165,6 +176,8 @@ def _flatten(node):
         yield node
         if '@graph' in node:
             yield from _flatten(node['@graph'])
+        if 'hasVariant' in node:   # группа вариантов (ProductGroup): товар страницы — вариант с нужным артикулом
+            yield from _flatten(node['hasVariant'])
 
 
 def _urls(img) -> list[str]:
@@ -215,6 +228,49 @@ def picture_head(body: bytes) -> dict:
     return {'pic': body.startswith(MAGIC)}
 
 
+def image_dims(body: bytes):
+    """(ширина, высота) по заголовку jpeg/png/gif/webp/avif; не удалось — None."""
+    try:
+        if body.startswith(b'\x89PNG') and len(body) >= 24:
+            return int.from_bytes(body[16:20], 'big'), int.from_bytes(body[20:24], 'big')
+        if body.startswith(b'GIF8') and len(body) >= 10:
+            return int.from_bytes(body[6:8], 'little'), int.from_bytes(body[8:10], 'little')
+        if body.startswith(b'\xff\xd8'):
+            i = 2
+            while i + 9 < len(body):
+                if body[i] != 0xFF:
+                    i += 1
+                    continue
+                m = body[i + 1]
+                if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7 or m == 0xFF:
+                    i += 1 if m == 0xFF else 2
+                    continue
+                if m in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    return int.from_bytes(body[i + 7:i + 9], 'big'), int.from_bytes(body[i + 5:i + 7], 'big')
+                i += 2 + int.from_bytes(body[i + 2:i + 4], 'big')
+            return None
+        if body[:4] == b'RIFF' and body[8:12] == b'WEBP':
+            k = body[12:16]
+            if k == b'VP8X':
+                return int.from_bytes(body[24:27], 'little') + 1, int.from_bytes(body[27:30], 'little') + 1
+            if k == b'VP8L':
+                b = int.from_bytes(body[21:25], 'little')
+                return (b & 0x3FFF) + 1, ((b >> 14) & 0x3FFF) + 1
+            if k == b'VP8 ':
+                return int.from_bytes(body[26:28], 'little') & 0x3FFF, int.from_bytes(body[28:30], 'little') & 0x3FFF
+        j = body.find(b'ispe')
+        if j > 0 and b'ftyp' in body[:16] and j + 16 <= len(body):
+            return int.from_bytes(body[j + 8:j + 12], 'big'), int.from_bytes(body[j + 12:j + 16], 'big')
+    except (IndexError, ValueError):
+        return None
+    return None
+
+
+def picture_dims(body: bytes) -> dict:
+    d = image_dims(body)
+    return {'pic': body.startswith(MAGIC), 'wh': list(d) if d else None}
+
+
 # ------------------------------------------------------------------------------------------------ решение по одному товару
 def probe_image(f: Fetcher, url: str, dead: list[int]) -> str:
     """alive | dead | not_picture | unknown. dead — только проверенный 404/410 (dead_status правила)."""
@@ -249,7 +305,9 @@ def decide(row: dict, rule: dict, f: Fetcher, rules: dict) -> dict:
         return out('kept', 'hd_alive')
     if hd_state != 'dead':
         return out('refused', 'hd_probe_' + hd_state)
-    page_url = rule['page_url'].format(article=urllib.parse.quote(article, safe=''))
+    page_url = page_url_for(rule, row)
+    if not page_url:
+        return out('refused', 'no_page_url')
     pg = f.get(page_url, 'page', 4_000_000, page_blocks)
     if pg['status'] in dead:
         return out('refused', 'page_gone')
@@ -267,6 +325,14 @@ def decide(row: dict, rule: dict, f: Fetcher, rules: dict) -> dict:
     state = probe_image(f, cand, dead)
     if state != 'alive':
         return out('refused', 'new_image_' + state, new_hd=cand)
+    mp = rule.get('min_px')
+    if isinstance(mp, list) and len(mp) == 2 and all(isinstance(v, int) and not isinstance(v, bool) for v in mp):
+        sz = f.get(cand, 'imgsz', 65536, picture_dims, byte_range=True)
+        wh = (sz['data'] or {}).get('wh')
+        if not wh:
+            return out('refused', 'new_image_size_unknown', new_hd=cand)
+        if max(wh) < max(mp) or min(wh) < min(mp):
+            return out('refused', 'new_image_too_small', new_hd=cand)
     return out('replace', 'hd_dead_page_alive', new_hd=cand)
 
 
@@ -292,14 +358,14 @@ def select_sql(shop: str, scope: str, seed: str) -> str:
     """Товары магазина: active — как у витрины catalog_ready (в наличии + стиль + размеры), all — все в наличии."""
     active = ('join catalog_ready cr on cr.shop_mid = p.shop_mid and cr.external_id = p.external_id '
               "where cr.in_stock and coalesce(cr.top_style,'') <> '' and cr.\"размеры_есть\" and ") if scope == 'active' else 'where p.in_stock and '
-    return (f"select p.shop_mid, p.external_id, coalesce(p.article,''), coalesce(p.image_url_hd,''), {HELD_SQL}::text "
+    return (f"select p.shop_mid, p.external_id, coalesce(p.article,''), coalesce(p.image_url_hd,''), {HELD_SQL}::text, coalesce(p.url,'') "
             f"from products p {active}p.shop = {lit(shop)} "
             f"order by md5(p.external_id || {lit(seed)})")
 
 
 def fetch_rows(shop: str, scope: str, seed: str) -> list[dict]:
-    return [{'shop_mid': int(r[0]), 'external_id': r[1], 'article': r[2], 'image_url_hd': r[3], 'held': r[4] == 'true'}
-            for r in psql(select_sql(shop, scope, seed)) if len(r) == 5]
+    return [{'shop_mid': int(r[0]), 'external_id': r[1], 'article': r[2], 'image_url_hd': r[3], 'held': r[4] == 'true', 'url': r[5]}
+            for r in psql(select_sql(shop, scope, seed)) if len(r) == 6]
 
 
 def update_sql(replaces: list[dict]) -> str:

@@ -20,6 +20,9 @@ masks.jsonl (результат каждого фото), chain.jsonl, summary-*
   ~/venvs/scout/bin/python cutout_redo.py masks --run <метка> --trial 5           # проба: 5 товаров (комод, диван, люстра с тросами — первыми)
   ~/venvs/scout/bin/python cutout_redo.py masks --run <метка> --all               # все, чего ещё нет в masks/
   ~/venvs/scout/bin/python ../ops/heavy-slot.sh … cutout_redo.py chain --run <метка> [--only sku,sku]   # цепочка на ЦП — под heavy-slot
+  ~/venvs/scout/bin/python cutout_redo.py masks --run <метка> --all --precision fp32 --replicas-start 2 --ladder-to 5 --ladder-min 30 --cap 2 --workers 10
+                                                                                  # несколько машин: старт 2, через 30 мин от старта — до 5 (ворота предела `salad_ceiling`),
+                                                                                  # деньги — по машино-секундам, держатель в реестре, пересадка при тишине > 10 мин (T-20261208-42)
   ~/venvs/scout/bin/python cutout_redo.py --selftest                              # без сети и базы
 """
 import argparse
@@ -307,6 +310,39 @@ def classify(out: dict | None, raw_sha: str, want: str | None = None) -> tuple[s
     return 'ok', ''
 
 
+STALL_S = 600                # нет ни одного итога задания дольше — пересадка нод (T-20261208-42, директор)
+REALLOC_MAX = 4              # пересадок за прогон; не помогли — стоп
+LADDER_RETRY_S = 300         # ворота предела отказали — спросить ещё раз через столько
+
+
+def patch_replicas(MG, group: str, n: int) -> tuple[int, dict]:
+    """Число машин группы: PATCH `replicas`. Salad принимает только merge-patch (обычный json отвечает 415, 09.12). → (HTTP, тело ошибки)."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(f'{MG.API}/{group}', data=json.dumps({'replicas': n}).encode(), method='PATCH',
+                                 headers={'Salad-Api-Key': os.environ['SALAD_API_KEY'], 'User-Agent': 'remlab-mesh/1.0', 'Content-Type': 'application/merge-patch+json'})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, {}
+    except urllib.error.HTTPError as e:
+        return e.code, {'error': e.read()[:200].decode('utf-8', 'replace')}
+
+
+def ladder_due(now: float, ladder_at: float, cur: int, to: int, pending: bool) -> bool:
+    """Пора ли поднимать группу до `to` машин: ступень задана, ещё не поднята, срок вышел и работа осталась."""
+    return bool(to) and cur < to and pending and now >= ladder_at
+
+
+def accrue(paid_s: float, last_t: float, now: float, running: int) -> float:
+    """Деньги считаются по машино-секундам: сколько машин было `running` за прошедший круг (одна машина — как раньше)."""
+    return paid_s + max(0.0, now - last_t) * max(0, running)
+
+
+def stalled(now: float, last_progress: float, ready: int, running: int, pending: bool) -> bool:
+    """Нет хода: машины running и ready, работа осталась, а итогов заданий нет дольше STALL_S."""
+    return bool(pending and ready and running and now - last_progress > STALL_S)
+
+
 def cost_usd(paid_s: float, price_h: float) -> float:
     return paid_s / 3600.0 * price_h
 
@@ -363,6 +399,9 @@ def cmd_masks(a) -> int:
     done = {r['sha'] for r in jl_read(os.path.join(d, 'masks.jsonl')) if r.get('status') == 'ok'}
     todo = pick_trial(rows, a.trial, tuple(x for x in a.first.split(',') if x)) if a.trial else [r for r in rows if r['photo_url']]
     price = SG.price(a.group)
+    import holder_registry as HR
+    import node_health as NH
+    HR.write(a.group)     # держатель группы (задача — REMLAB_TASK из окружения): сторож salad_live знает, чья она и жив ли драйвер
     if not price:
         sys.exit(f'{a.group}: нет цены в rules/salad-groups.json — деньги без цены не считаем')
     lock = threading.Lock()
@@ -440,7 +479,19 @@ def cmd_masks(a) -> int:
         say(f'группа уже запущена (статус {st0}) — подхватываю без нового /start (деньги считаю с первого running)')
     else:
         import salad_ceiling as SC                                 # предел живых машин Salad перед /start (T-20261124-58/2)
-        okc, why = SC.admit(MG, a.group, None)
+        if a.replicas_start:
+            okc, why = SC.admit(MG, a.group, a.replicas_start)
+            say(why)
+            if not okc:
+                HR.clear(a.group)
+                sys.exit(1)
+            code, _ = patch_replicas(MG, a.group, a.replicas_start)
+            code2, g2 = MG.api(f'/{a.group}')
+            say(f'реплик на старте {a.replicas_start}: PATCH HTTP {code}, GET реплик {g2.get("replicas")}')
+            if code >= 300 or g2.get('replicas') != a.replicas_start:
+                HR.clear(a.group)
+                sys.exit('реплики не выставились — не стартую')
+        okc, why = SC.admit(MG, a.group, a.replicas_start or None)
         say(why)
         if not okc:
             sys.exit(1)
@@ -449,19 +500,49 @@ def cmd_masks(a) -> int:
         if code >= 300:
             sys.exit(1)
     run_since, paid, stopped_by, ok_stop = None, 0.0, None, False
+    last_t, last_prog, prog_n, cur_rep, reallocs = time.time(), time.time(), 0, a.replicas_start or 1, 0
+    ladder_at = t_start + a.ladder_min * 60
     pool = ThreadPoolExecutor(max_workers=a.workers)
     futs = []
     try:
         while True:
             t = time.time()
             c, stt, cnt = BR.group_state(a.group)
+            HR.beat(a.group)
+            nrun = (cnt or {}).get('running_count', 0) if isinstance(cnt, dict) else 0
             ready = QR.ready_by_group([a.group])[a.group]
             _, ins = BR.instances(a.group)
             if any(i.get('state') == 'running' for i in ins) and run_since is None:
                 run_since = t
                 say(f'первый running: t+{t - t_start:.0f} с от /start')
-            if run_since is not None:
-                paid = t - run_since
+            paid = accrue(paid, last_t, t, nrun)                  # деньги — по машино-секундам (машин может быть несколько)
+            last_t = t
+            pending = bool(futs) and not all(f.done() for f in futs)
+            if stat['ok'] + stat['fail'] != prog_n:
+                prog_n, last_prog = stat['ok'] + stat['fail'], t
+            if ladder_due(t, ladder_at, cur_rep, a.ladder_to, pending):
+                okl, whyl = SC.admit(MG, a.group, a.ladder_to)
+                say(f'лестница {cur_rep} → {a.ladder_to}: {whyl}')
+                if okl:
+                    codel, _ = patch_replicas(MG, a.group, a.ladder_to)
+                    say(f'лестница: PATCH replicas={a.ladder_to} HTTP {codel}')
+                    if codel < 300:
+                        cur_rep = a.ladder_to
+                    else:
+                        ladder_at = t + LADDER_RETRY_S
+                else:
+                    ladder_at = t + LADDER_RETRY_S
+            if stalled(t, last_prog, ready, nrun, pending):
+                _, insts = BR.instances(a.group)
+                for i in insts:
+                    if i.get('state') == 'running' and reallocs < REALLOC_MAX and NH.take_cull_slot(1):
+                        NH.reallocate(a.group, i['id'], f'нет хода по маскам > {STALL_S // 60} мин')
+                        reallocs += 1
+                say(f'нет хода > {STALL_S // 60} мин (ready {ready}, running {nrun}) — пересадка нод, всего {reallocs}')
+                last_prog = t
+                if reallocs >= REALLOC_MAX:
+                    stopped_by = f'нет хода: {REALLOC_MAX} пересадки не помогли'
+                    break
             if stt in ('failed',):
                 stopped_by = f'группа в статусе {stt}'
                 break
@@ -490,6 +571,8 @@ def cmd_masks(a) -> int:
         state['stop'] = state['stop'] or (stopped_by or 'прервано')
         pool.shutdown(wait=True, cancel_futures=True)
         ok_stop = BR.stop_and_verify(a.group)
+        if ok_stop:
+            HR.clear(a.group)
     summary = {'group': a.group, 'todo': len(todo), 'ok': stat['ok'], 'fail': stat['fail'], 'already': stat['already'], 'skipped': stat['skipped'],
                'reasons': dict(reasons), 'running_s': round(paid, 1), 'price_usd_h': price, 'cost_usd_est': round(cost_usd(paid, price), 3),
                'stopped_by': stopped_by, 'stop_verified': ok_stop, 'to_first_running_s': round(run_since - t_start, 1) if run_since else None}
@@ -625,6 +708,49 @@ def _selftest() -> int:
     except ValueError:
         got = False
     ok('PNG с огромным текстовым блоком метаданных открывается (общее правило чтения фото)', got)
+    # --- лестница машин, деньги по машино-секундам, пересадка (T-20261208-42)
+    ok('лестница: срок вышел, работа есть, ступень не поднята → пора', ladder_due(100, 90, 2, 5, True))
+    ok('лестница: срок не вышел → не пора', not ladder_due(80, 90, 2, 5, True))
+    ok('лестница: уже на верхней ступени → не пора', not ladder_due(100, 90, 5, 5, True))
+    ok('лестница: работы не осталось → не пора', not ladder_due(100, 90, 2, 5, False))
+    ok('лестница: ступень не задана (0) → не пора', not ladder_due(100, 90, 1, 0, True))
+    ok('деньги: 2 машины × 30 с = 60 машино-секунд', accrue(0.0, 100.0, 130.0, 2) == 60.0)
+    ok('деньги: 0 машин running — не копится (ждём прогрев бесплатно)', accrue(5.0, 100.0, 130.0, 0) == 5.0)
+    ok('деньги: время назад не отнимает', accrue(5.0, 130.0, 100.0, 3) == 5.0)
+    ok('деньги: одна машина — как прежде (секунды работы)', accrue(0.0, 0.0, 144.0, 1) == 144.0 and cost_usd(accrue(0.0, 0.0, 3600.0, 5), 0.1) == 0.5)
+    ok('пересадка: running+ready, работа есть, итогов нет > 10 мин → да', stalled(1000, 300, 1, 2, True))
+    ok('пересадка: итог был недавно → нет', not stalled(1000, 700, 1, 2, True))
+    ok('пересадка: машина не ready (прогрев) → нет', not stalled(1000, 300, 0, 2, True))
+    ok('пересадка: работы не осталось → нет', not stalled(1000, 300, 1, 2, False))
+    import types as _types
+    import urllib.request as _ur
+    seen = {}
+
+    class _Resp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *e):
+            return False
+
+    def fake_open(req, timeout=0):
+        seen['m'], seen['ct'], seen['body'], seen['url'] = req.get_method(), req.get_header('Content-type'), req.data, req.full_url
+        return _Resp()
+    real_open, key0 = _ur.urlopen, os.environ.get('SALAD_API_KEY')
+    os.environ['SALAD_API_KEY'] = 'k'
+    _ur.urlopen = fake_open
+    try:
+        code, _ = patch_replicas(_types.SimpleNamespace(API='https://x/g'), 'grp', 5)
+    finally:
+        _ur.urlopen = real_open
+        if key0 is None:
+            os.environ.pop('SALAD_API_KEY')
+        else:
+            os.environ['SALAD_API_KEY'] = key0
+    ok('PATCH реплик: метод, merge-patch (иначе Salad даёт 415), тело, адрес', code == 200 and seen['m'] == 'PATCH' and seen['ct'] == 'application/merge-patch+json'
+       and json.loads(seen['body']) == {'replicas': 5} and seen['url'] == 'https://x/g/grp')
     print('ИТОГ:', 'ВСЁ ЗЕЛЁНОЕ' if not bad else f'{bad} провалов')
     return 1 if bad else 0
 
@@ -643,6 +769,9 @@ def main() -> int:
     m.add_argument('--adopt', action='store_true', help='группа уже запущена прошлым прогоном этого драйвера (его убили до готовности): без нового /start')
     m.add_argument('--all', action='store_true')
     m.add_argument('--group', default=GROUP)
+    m.add_argument('--replicas-start', type=int, default=0, help='сколько машин на старте (PATCH replicas до /start); 0 — как создана группа')
+    m.add_argument('--ladder-to', type=int, default=0, help='лестница: до скольких машин поднять через --ladder-min мин от старта (ворота предела `salad_ceiling`); 0 — без лестницы')
+    m.add_argument('--ladder-min', type=float, default=30)
     m.add_argument('--precision', choices=('fp32',), default=None, help='fp32 — маска в float32, как на ядрах (T-20261208-42); без ключа — прежний fp16 образа')
     m.add_argument('--queue', default=QUEUE)
     m.add_argument('--cap', type=float, default=3.0, help='потолок денег, $')
