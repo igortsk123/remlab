@@ -3,7 +3,7 @@ tier: 1
 topic: mesh-pipeline
 scope: 3D-меши — генерация, учёт, приёмка
 tier2: "../domain/viz-fidelity-playbook.md"
-updated: 2026-12-02
+updated: 2026-12-09
 importance: high
 source: manual
 status: working
@@ -14,12 +14,12 @@ review_after: 2027-01-09
 
 # Конвейер 3D-мешей — Tier 1 сводка
 
-**Генератор формы — TRELLIS.2 на Salad** (ADR-0455/0461, с 20–22.11; драйвер `tools/scout/salad/trellis/trellis_trial.py`,
+**Генератор формы — TRELLIS.2 на Salad** (ADR-0455/0461; драйвер `tools/scout/salad/trellis/trellis_trial.py`,
 ворота `tools/scout/rules/circle-origin.json:20` allowed trellis / denied hunyuan). Путь сейчас: вырезка → форма TRELLIS.2 → Ш0 → покраска
-(канон `plans/paint-photo-fill-01.md`). Hunyuan3D 2.1 (ADR-0131) — только старый каталог; волн нет (`wave_guard: stopped_by_owner`, 02.12), не показывать (TG 2029).
+(канон `plans/paint-photo-fill-01.md`). Hunyuan3D 2.1 (ADR-0131) — старый каталог, волн нет (`wave_guard: stopped_by_owner`, 02.12), не показывать (TG 2029).
 Пул — [[mesh-pool]]; приёмка — [[mesh-owner-audit]]; прогон — [[mesh-run]].
-История Hunyuan (пост-шаги `batch_show.py:post_steps`, ADR-0129/0133/0143/0182) — Tier 2. Цвет — [[mesh-color]].
-**Вход** — крупное фото, сторож 512 px (ADR-0452). Покраска и вырезка (пробы) — ADR-0454, уроки 765–768.
+История Hunyuan — Tier 2. Цвет — [[mesh-color]].
+**Вход** — крупное фото, сторож 512 px (ADR-0452). Вход в пакет — только свежей вырезки с чисткой тени (ADR-0547). Покраска и вырезка (пробы) — ADR-0454, уроки 765–768.
 
 **`shape.glb`** (продукт — `model.glb`) полется у принятых (ADR-0233) или старше 14 сут (`dev-disk.json`; условия — `prune_shapes.py:classify`), кроме стоящих в перегон/перекраску.
 **Ориентация:** на прод — только решённые (`tools/scout/orient_policy.py`; Tier 2 § «Ориентация мешей»).

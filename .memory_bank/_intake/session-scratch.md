@@ -13,4 +13,4 @@
 > только для этого диалога. Значения секретов — НИКОГДА (только в `_secrets/`, вне git).
 
 <!-- SCRATCH START — /memory-check переносит обработанное в банк и усекает до этой метки -->
-- 2026-12-09 — свод выполнен (/memory-check 04:34, router, ночной): уроки 1265–1266 (dev-ops), совет 290 и ход 03:45–04:25 → plans/etazhi-sotnya-noch-01.md; стенограмма советника 284–290 — уже в банке (decisions «без сайта», etazhi-dorabotka-01 Ф3, plan-zadach П1.256, план ночи); блокнот чист
+- 2026-12-09 — свод выполнен (/memory-check 09:00, algor директор): ADR-0547, уроки 1267–1269, core/etazhi-plans + core/mesh-pipeline; остальное утра — уже в plans/etazhi-demo-01, mesh-variant-c-pixal3d-01, mesh-blik-metall-cvet-01; блокнот чист
