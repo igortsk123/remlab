@@ -81,8 +81,28 @@ def frames_of(data: dict, name: str, log=print) -> tuple:
     return digs, skip
 
 
+def expected_key(digest: str, jobs_path: str) -> str:
+    """Ключ кадра, под которым служба положит кадры сейчас: `render_input.frame_key(отпечаток, программа сейчас, пресет сейчас)`. Версию Blender берём из последнего готового задания службы
+    (Blender стоит на машине Salad, не здесь). Не удалось посчитать (нет готовых заданий, нет модулей) — ''."""
+    try:
+        import render_exec as RX
+        import render_input as RI
+        jobs = json.load(open(jobs_path, encoding='utf-8')).get('jobs') or {}
+        done = [j for j in jobs.values() if isinstance(j, dict) and j.get('status') == 'done' and ((j.get('result') or {}).get('versions') or {}).get('blender')]
+        if not done:
+            return ''
+        ver = max(done, key=lambda j: float(j.get('ts') or 0))['result']['versions']
+        return RI.frame_key(digest, RI.renderer_digest(ver['blender']), RI.preset_digest(RX.preset()))
+    except Exception:  # noqa: BLE001 — нет модулей/файла: запасной путь по записям службы
+        return ''
+
+
 def key_of_digest(digest: str, jobs_path: str) -> str:
-    """Ключ кадра по отпечатку сцены — из записей службы кадров: САМОЕ НОВОЕ задание с этим отпечатком, и только если оно готово. Сменилась программа рендера (свет, материалы) — ключ другой, служба ставит новое задание; старое готовое с прежним ключом — устаревшие кадры, брать их нельзя. Нет записи или новое ещё не готово — ''."""
+    """Ключ кадра по отпечатку сцены. Сперва — тот, что служба посчитает СЕЙЧАС (`expected_key`): сменилась программа рендера (свет, материалы) — ключ другой, старые кадры устарели и их брать нельзя,
+    а новые ещё не лежат. Не посчитать — запасной путь: САМОЕ НОВОЕ задание службы с этим отпечатком, и только если оно готово. Нет записи или не готово — ''."""
+    k = expected_key(digest, jobs_path)
+    if k:
+        return k
     try:
         jobs = json.load(open(jobs_path, encoding='utf-8')).get('jobs') or {}
     except (OSError, ValueError):
