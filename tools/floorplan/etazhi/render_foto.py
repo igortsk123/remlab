@@ -142,6 +142,25 @@ def spent_today() -> float:
         return 0.0
 
 
+def _card_dir(argv=None, *a, **kw):
+    """папка прогона для карточки RUN.json = папка кадров (--out или ETAZHI_FOTO_OUT)"""
+    for x in (argv if argv is not None else sys.argv[1:]):
+        if x.startswith('--out='):
+            return x.split('=', 1)[1]
+    return os.environ.get('ETAZHI_FOTO_OUT') or os.getcwd()
+
+
+try:
+    sys.path.append(os.path.join(REPO, 'tools', 'ops'))     # в конец: модули вызывающего не заслоняем
+    from run_card import carded  # noqa: E402  (П1.161 шаг 5: карточка прогона RUN.json у CLI; сбой карточки прогон не валит)
+except ImportError as _rc_err:
+    print('render_foto: карточка прогона недоступна (%s) — прогон идёт без неё' % _rc_err, file=sys.stderr)
+
+    def carded(run_dir, task=None, intermediate=None):
+        return lambda fn: fn
+
+
+@carded(_card_dir)
 def main(argv: list) -> int:
     names = [a for a in argv if not a.startswith('--')]
     opt = {a.split('=')[0]: (a.split('=')[1] if '=' in a else '1') for a in argv if a.startswith('--')}
