@@ -7,8 +7,8 @@ updated: 2026-11-18
 importance: high
 source: manual
 status: working
-last_verified: 2026-12-01
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Замер комнаты по фото — Tier 1
