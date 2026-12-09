@@ -2,7 +2,7 @@
 tier: 2
 topic: lessons-dev-ops
 scope: Уроки DEV-машины — память, earlyoom, туннели, systemd
-updated: 2026-12-03
+updated: 2026-12-09
 importance: med
 source: manual
 status: working
@@ -298,3 +298,4 @@ status: working
 - **1261 (08.12 20:58, директор router, новый файл правил вне сторожа выключателей)** — T-36 добавил `tools/scout/rules/cut-checks.json` с выключателями, не вписав в `switch-settings.json` → prepush упало 3 (`rule_switch_guard --check`, `test_rule_switch_guard`, `test_rules_guard`). Правило: новый `*.json` в `tools/scout/rules/` — в том же коммите в `scan`/`skip_files` и реестр или `settings`; в брифы рабочим строкой. Автопроверка: `rule_switch_guard.py --check` в prepush и CI.
 - **1262 (08.12 18:33, algor, вход Claude истёк)** — на algor «Login reached its time limit»: рабочие стоят, нужен /login владельца по коду. Правило: перед переносом ролей и раздачей на algor — заглянуть в окно на «Not logged in»/«time limit». Автопроверка: нет (вход — решение владельца); строка в памятке переноса.
 - **1263 (08.12 17:44, директор router, dim_resolver в чистом worktree)** — `dim_resolver --selftest` в merge-worktree упал (13 FAIL src=plaus): `unit-priors.json` не в git, в чистом дереве его нет. Правило: при приёмке гонять с `SCOUT_PRIORS_PATH` на файл основной копии (как CI); не считать это регрессом задачи. Автопроверка: нет — кандидат: selftest сам говорит «нет unit-priors.json» вместо 13 FAIL.
+- **1264 (09.12 01:35, common, T-20261208-44, перенос логов молча 0)** — штатный `tools/ops/logs_archive.py` несколько суток переносил 0 папок: поиск ссылок на папки из репозитория не укладывался в 300 с, после таймаута все папки считались «нужными», без предупреждения. Починка 2d7f11b11 (поиск ссылок одним проходом, WARN при сбое), влито 0b90bdca3; итог: / свободно 31 → 65 ГБ (19 ГБ удалено по списку директора, 14 ГБ на /mnt/hdd). Правило: шаг уборки, перенёсший 0 при растущем диске, — сбой, а не «нечего»; таймаут поиска — громко (WARN), не молча «всё нужно».

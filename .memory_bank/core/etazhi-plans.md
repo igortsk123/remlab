@@ -4,7 +4,7 @@ topic: etazhi-plans
 scope: Этажи — РФ-планы → 3D: чтение нейросетью, проверки, набор
 tier2: ../domain/etazhi-vneshnee-issledovanie-2026-11-26.md
 last_verified: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-09
 importance: high
 source: manual
 status: working
@@ -28,6 +28,7 @@ review_after: 2026-12-10
 - Набор (скрипты вне репо): чтение без heavy-slot, полный путь — Salad пачками (ADR-0541); /try читает под heavy-slot (`tools/floorplan/try_etazhi.py`).
 - `rc=3` = отказ с `error.json` листа (`tools/floorplan/regress_cache.py`); фото целого этажа дома — «не план».
 - Приёмка видимого — живым туром (урок 1193); правки, меняющие ответ, — слепыми парами (урок 1088).
+- Проба промпта ≤ 20 листов, перепрогон — те же 100 (TG 4937).
 
 ## Принцип и набор (ADR-0488)
 - Просьбы владельца — и строкой в промпт (TG 3299); цифра на листе главнее рисунка (TG 3494).
