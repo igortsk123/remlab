@@ -39,7 +39,7 @@ import { buildRoom, buildSurroundings } from "@/lib/viewer3d/rooms";
 import { boxPoints, livePitchDeg, liveSpot, lookPitchRange, LIVE_EYE_CM, type LiveBand, type LivePoint } from "@/lib/viewer3d/live-eye";
 import { blocksWalk, canStand, frameSpot, inRooms, nearestStandable, obstacleDistanceCm, walkArea, walkRoomAt, type WalkArea } from "@/lib/viewer3d/walk";
 import { followRoute, newRoute, planRoute, slideStep, type RouteState, type SlideMemo } from "@/lib/viewer3d/walk-motion";
-import { chooseAim, seeThroughWins, type WalkHits } from "@/lib/viewer3d/walk-aim";
+import { chooseAim, isShadeOverlay, seeThroughWins, type WalkHits } from "@/lib/viewer3d/walk-aim";
 import { createWalkMarker, placeWalkMarker, pulseWalkMarker, type WalkMarker } from "@/lib/viewer3d/walk-marker";
 import { windowAtPoint, windowGap, windowSpot } from "@/lib/viewer3d/window-walk";
 
@@ -1395,7 +1395,8 @@ export class FlatViewer {
       if (spec && !isFlatOnSurface(spec) && hits.block === undefined) hits.block = h.distance;   // ТВ над тумбой закрывает пол за ним
     }
     let floorAt: THREE.Vector3 | null = null;
-    const shell = this.raycaster.intersectObjects([...this.roomGroups.values()], true).find((h) => shown(h.object));
+    // тень стыка (`joint-floor:`/`joint-ceiling:`/`joint`) лежит вровень с полом и стеной и первой попадает под луч — это не цель и не преграда (`isShadeOverlay`)
+    const shell = this.raycaster.intersectObjects([...this.roomGroups.values()], true).find((h) => shown(h.object) && !isShadeOverlay(h.object.name));
     if (shell && this.floors.includes(shell.object as THREE.Mesh)) {
       hits.floor = shell.distance;
       floorAt = shell.point;

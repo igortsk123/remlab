@@ -436,6 +436,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     trial.update(furniture='ready', complete=True, furniture_outcome=TB.furniture_summary(data['apartment_rooms']), mebel_znachki=True,
                  refused_rooms=[], **TB.goods_meta(variants, TB.uk_money() if goods is not None else None))
     trial.pop('pometki', None)
+    if cfg.get('dver_3d_deg'):                       # п.7: двери в 3D открыты на этот угол (страница читает `trial.door_leaf_deg`; нет поля — как раньше)
+        trial['door_leaf_deg'] = float(cfg['dver_3d_deg'])
     for p in trial['panels']:
         if plan2d.get(p['id']):
             p['furniture'] = plan2d[p['id']]

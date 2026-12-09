@@ -184,6 +184,21 @@ function windowIR(u0: number, u1: number, sill: number, top: number): IrBox[] {
   ];
 }
 
+/**
+ * УГОЛ ОТКРЫТОЙ ДВЕРИ В 3D (T-20261209-04 п.7, владелец TG 3922): на каком угле к закрытому положению стоит межкомнатная створка.
+ * `null` — как всегда (≈99°, «распахнута»: /demo, /flat, серверные кадры, эталон `opening_golden`). Страница этажей включает 30° — тот же угол,
+ * что у двери на её 2D-плане (`plan-editor.json:door_leaf_deg`, T-20261208-13). Переключатель модульный, а не поле проёма: до `doorIR`
+ * проёмы идут через `rooms.ts` → `openings.ts`, а их данные приходят из плана без этого поля; значение задаёт страница до `createDemoScene`.
+ */
+export const DEFAULT_DOOR_LEAF_DEG = 99;
+let doorLeafDeg: number | null = null;
+export function setDoorLeafDeg(deg: number | null): void {
+  doorLeafDeg = deg !== null && Number.isFinite(deg) && deg >= 5 && deg <= 120 ? deg : null;
+}
+export function getDoorLeafDeg(): number {
+  return doorLeafDeg ?? DEFAULT_DOOR_LEAF_DEG;
+}
+
 /** Как стоит полотно: петли у u0 или у u1 (`hinge`), створка в комнату или наружу (`swingCm === 0`), входная — закрыта;
  *  `double` — двустворчатая (две створки по половине проёма). */
 interface LeafPose {
@@ -285,8 +300,10 @@ function doorIR(u0: number, u1: number, top: number, pose: LeafPose): { boxes: I
   // петель в данных: зеркало `rooms.ts:openingsOnSide`). Закрытое полотно занимает тот же проём при любых петлях — ставим его
   // от u0, а ручку переносим к свободному краю.
   const z = pose.closed ? 0 : pose.outward ? -2 : 2;
-  const swingStart = pose.outward ? 99 : -99;
-  const swingEnd = pose.outward ? 81 : -81;
+  // угол θ от закрытого положения: петли у u0 — поворот на θ; у u1 полотно построено от петли вдоль +X, то есть «навстречу» — на 180° − θ
+  const theta = getDoorLeafDeg();
+  const swingStart = pose.outward ? theta : -theta;
+  const swingEnd = pose.outward ? 180 - theta : -(180 - theta);
   if (pose.double) {
     // две створки по половине проёма за вычетом зазора притвора, петли у обоих краёв, ручки — у притвора (как принято у
     // распашных пар: рабочая ручка и парная ей на второй створке); распахнуты — каждая к своей петле

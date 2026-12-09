@@ -13452,9 +13452,12 @@ function liveRestoreSoon(cv){
 // одним правилом с кадром (`scene-extras.decorLayout`) и приходит одним состоянием с расстановкой
 function liveDecor(){ return clone(((allVariants()[cur]||{}).decor||[]).filter(in3dDecor)); }   // мягкого (demo-24) и «только в списке» (лампа спальни, T-77) в 3D нет
 // модуль движка (~1,1 МБ) — один на страницу: его берут и сцена, и подгрузка заранее; ядро денег пришло — строки опций в сумме
+// УГОЛ ОТКРЫТОЙ ДВЕРИ В 3D (T-20261209-04 п.7): данные тура этажей несут `trial.door_leaf_deg` (`opus-mebel-tur.json:dver_3d_deg`, 30° — как дверь на плане);
+// есть поле — просим движок поставить створки под этим углом, нет (/demo, /try) — как раньше. До первой сцены: модуль один на страницу
+function doorLeaf3d(M){ const g=D&&D.trial&&+D.trial.door_leaf_deg; if(M&&M.setDoorLeafDeg)M.setDoorLeafDeg(g>0?g:null); }
 let _sceneMod=null;
 function sceneModule(){ if(!_sceneMod)_sceneMod=sceneManifest().then(m=>import(new URL('lib/'+m.file,document.baseURI).href))
-  .then(M=>{window.RemlabScene=M; if(typeof vwSumUpdate==='function')vwSumUpdate(); return M;}).catch(e=>{_sceneMod=null; throw e;}); return _sceneMod; }
+  .then(M=>{window.RemlabScene=M; doorLeaf3d(M); if(typeof vwSumUpdate==='function')vwSumUpdate(); return M;}).catch(e=>{_sceneMod=null; throw e;}); return _sceneMod; }
 // таблица лёгких копий — одна на страницу: по ней и сцена, и подгрузка заранее строят адреса (`?v=`), иначе кэш мимо
 let _rtMeshes=null;
 function rtMeshes(){ if(!_rtMeshes)_rtMeshes=fetch('rt-meshes.json',{cache:'no-store'}).then(r=>r.json()).then(j=>j.meshes)

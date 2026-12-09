@@ -217,3 +217,16 @@ def test_stulya_v_ture_pomecheny_i_sverka_ne_lomaetsya(monkeypatch):
     chairs = [i for i in its if i["dims_src"] == "правило стульев"]
     assert len(chairs) == st["stulya"]["dobavleno"] and all(i["strategy"] == O.BOX for i in chairs)        # нет товара — серая коробка
     assert [i for i in its if i["dims_src"] == "нейросеть"][0]["w"] in (140.0, 80.0)                         # стол — как в ответе
+
+
+def test_dver_3d_deg_v_dannyh_tura_pod_vyklyuchatelem(monkeypatch):
+    """п.7 (T-20261209-04): `trial.door_leaf_deg` = rules `dver_3d_deg` (30); 0 — поля нет, страница ставит двери как раньше."""
+    monkeypatch.setattr(TB, "scene_live", lambda skus: {})
+    plan = {"units": "m", "levels": [{"furniture": []}]}
+    res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
+    assert CFG["dver_3d_deg"] == 30
+    data, _st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
+    assert data["trial"]["door_leaf_deg"] == 30.0
+    monkeypatch.setattr(O, "rules", lambda: {**CFG, "dver_3d_deg": 0})
+    data, _st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
+    assert "door_leaf_deg" not in data["trial"]
