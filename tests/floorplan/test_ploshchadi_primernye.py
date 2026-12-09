@@ -79,3 +79,44 @@ def test_kontur_m2():
     assert P.kontur_m2([[0, 0], [4, 0], [4, 5], [0, 5]]) == 20
     assert P.kontur_m2([[0, 0], [1, 1]]) == 0
     assert P.kontur_m2(None) == 0
+
+
+# ── area = null → length × width, area_approx=true, area_by="код" (e038: лист без печатных площадей) ───────────────────────────────
+
+E038 = json.loads((KORNI / 'tests' / 'fixtures' / 'e038-opus-komnaty.json').read_text(encoding='utf-8'))
+
+
+def test_e038_null_ploshchadi_ocenivayutsya_po_dlina_shirina():
+    rez = P.pereschitat(E038['rooms'], None)
+    assert rez['proverit'] is False and rez['prichina'] is None
+    for r in rez['komnaty']:
+        assert r['area'] == pytest.approx(E038['want_area'][r['id']], abs=1e-9), r['id']
+        assert r['area_approx'] is True and r['area_by'] == 'код', r['id']
+    assert all(r['area'] is None for r in E038['rooms'])                       # вход не тронут
+
+
+def test_ocenka_ne_trogaet_est_ploshchad_i_bez_razmerov():
+    komnaty = [{'id': 'a', 'area': 12.5, 'area_approx': False, 'length': 3, 'width': 3},
+               {'id': 'b', 'area': None, 'length': None, 'width': 2},
+               {'id': 'c', 'area': None, 'length': 0, 'width': 2},
+               {'id': 'd', 'area': None, 'length': 2, 'width': 2.5}]
+    po = {r['id']: r for r in P.ocenit_po_razmeram(komnaty)}
+    assert po['a']['area'] == 12.5 and po['a']['area_approx'] is False and 'area_by' not in po['a']
+    assert po['b']['area'] is None and po['c']['area'] is None
+    assert po['d']['area'] == 5.0 and po['d']['area_approx'] is True and po['d']['area_by'] == 'код'
+
+
+def test_ocenka_pod_tem_zhe_vyklyuchatelem():
+    rez = P.pereschitat(E038['rooms'], None, {'enabled': False})
+    assert all(r['area'] is None and 'area_approx' not in r for r in rez['komnaty'])
+
+
+def test_ocenka_potom_proporcionalno_pri_obshchej_ploshchadi():
+    """Есть общая S и одна точная: остальные (оценки по размерам) делят остаток по контурам; точная не тронута."""
+    komnaty = copy.deepcopy(E038['rooms'])
+    komnaty[0]['area'], komnaty[0]['area_approx'] = 12.0, False
+    rez = P.pereschitat(komnaty, 100.0)
+    po = {r['id']: r for r in rez['komnaty']}
+    assert po['r1']['area'] == 12.0 and rez['proverit'] is False
+    assert sum(r['area'] for r in rez['komnaty']) == pytest.approx(100.0, abs=1e-9)
+    assert all(po[i]['area_by'] == 'код' for i in po if i != 'r1')

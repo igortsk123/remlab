@@ -7,6 +7,7 @@
 ПРАВИЛО (одно, на все планы, без ID; числа и выключатель — `tools/scout/rules/ploshchadi-primernye.json`):
   • есть общая площадь квартиры S: остаток S − ΣT (T — точные) делится между примерными пропорционально площадям их контуров на плане;
   • S нет: масштаб k = ΣT / Σ(контуры точных), каждая примерная = её контур × k; нет ни одной точной — остаются оценками нейросети (без флага);
+  • area = null (нейросеть площадь не дала — на листе её не напечатано), а length и width комнаты есть: площадь = length × width, `area_approx = True`, `area_by = "код"` (шаг до пересчёта; нет размеров — остаётся null);
   • остаток ≤ 0, примерная вышла меньше `min_primernaya_m2`, у примерной нет контура — НЕ пересчитывать (честно, без подгонки), `proverit = True`: «проверьте площади».
 Тот же модуль на TS — `lib/trial/areas-approx.ts`; общие примеры — `tests/fixtures/ploshchadi-primernye.json` (гоняют оба теста).
 Чистые функции: входные списки не меняются, вернутся копии."""
@@ -43,11 +44,27 @@ def _chislo(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
+def ocenit_po_razmeram(komnaty: list, pravila: dict = None) -> list:
+    """Копии комнат, где `area` не число (null), а `length` и `width` — положительные числа: area = length × width, `area_approx = True`, `area_by = "код"`.
+    Есть площадь (точная или примерная) — не трогается; выключатель `enabled` выключен — копии как пришли."""
+    pr = {**PRAVILA, **(pravila or {})}
+    rez = copy.deepcopy(komnaty)
+    if not pr.get('enabled'):
+        return rez
+    for r in rez:
+        d, sh = r.get('length'), r.get('width')
+        if not _chislo(r.get('area')) and _chislo(d) and _chislo(sh) and d > 0 and sh > 0:
+            r['area'] = _okrugl(d * sh, int(pr['okruglenie_znakov']))
+            r['area_approx'] = True
+            r['area_by'] = pr['area_by_kod']
+    return rez
+
+
 def pereschitat(komnaty: list, total=None, pravila: dict = None) -> dict:
     """Комнаты → {'komnaty': копии с пересчитанными примерными, 'proverit': bool, 'prichina': None|'ostatok'|'malo'|'bez_kontura'}.
     `total` — общая площадь квартиры (None — нет)."""
     pr = {**PRAVILA, **(pravila or {})}
-    rez = copy.deepcopy(komnaty)
+    rez = ocenit_po_razmeram(komnaty, pravila)
     if not pr.get('enabled'):
         return {'komnaty': rez, 'proverit': False, 'prichina': None}
     znakov = int(pr['okruglenie_znakov'])
