@@ -1449,6 +1449,30 @@
       "check_field": null,
       "enabled": false,
       "note": "Кэш меняет, откуда берётся сырая маска, поэтому файл правил входит в метку набора правил (rules_label: вся папка rules), а включённый кэш пишется в метку вырезки (origin.mask.cache). Включает директор после приёмки Fable, только на границе ступени. Маски с видеокарты в кэш не попадают."
+    },
+    {
+      "rule_id": "R-MASK-GPU",
+      "title": "Сырая маска входа формы с видеокарты Salad (float32, TF32 выключен): свой источник birefnet-full-gpu-fp32, своё хранилище и ключ, веса сверены с закреплённой ревизией. Выключено до приёмки пробы 20 трудных фото директором",
+      "state": "proposed",
+      "source": [
+        "T-20261208-42 (совет 290, директор: «пиши переходник», условия 1–4)"
+      ],
+      "applies": {
+        "types": [
+          "all"
+        ]
+      },
+      "executor": "а.2 (T-42/5, ветка t42-salad-mask)",
+      "consumer": "tools/scout/salad/cutout_one.py:mask_net",
+      "runtime": "off",
+      "test": "tools/scout/salad/tests_mask_cache.py",
+      "test_positive": "tools/scout/salad/tests_mask_cache.py::test_gpu_hit",
+      "test_negative": "tools/scout/salad/tests_mask_cache.py::test_gpu_off",
+      "run_id": null,
+      "flag": "tools/scout/rules/cutout-mask-gpu.json#enabled",
+      "check_field": null,
+      "enabled": false,
+      "note": "Маска сети на видеокарте в float32 попадает во вход формы ТОЛЬКО из своего хранилища (mask_import после сверки отпечатка весов ноды с закреплённой ревизией); метка вырезки несёт источник и отпечаток, trellis_trial принимает её только если источник допущен в rules/cutout-mask-sources.json (туда — после приёмки пробы). Ядерный кэш масок и его ключи не затронуты. Включает директор после пробы: маска IoU ≥ 0,995 (порог 0,5) и полоса края 3 px ≤ 1 %, итоговая вырезка IoU ≥ 0,99 на 20 трудных (5 белое на белом, 5 хром, 5 тонкие ножки, 5 тень на полу)."
     }
   ],
   "_active_rule": "active = consumer определён (ast) и вызывается боевым кодом + runtime=enforce и флаг включён + тест в CI + test_positive и test_negative на пример типа + run_id прогона. Без любого — trial (rule_registry_audit: ошибка). run_id — папка прогона в ~/remlab-logs, где правило отработало; проверка прогона структурная (--run): extra.rules[] с rule_id, type, digest, applied|abstain.",

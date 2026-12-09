@@ -36,6 +36,7 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES = os.path.join(os.path.dirname(HERE), 'rules', 'cutout-mask-cache.json')
 DISK_RULES = os.path.join(os.path.dirname(HERE), 'rules', 'dev-disk.json')
+GPU_RULES = os.path.join(os.path.dirname(HERE), 'rules', 'cutout-mask-gpu.json')
 MASK_CACHE_VERSION = 1        # поднимать при ЛЮБОЙ правке того, что меняет сырую маску (Resize, нормировка, сигмоида, dtype) — старые файлы станут промахами
 DEFAULT_DIR = '~/remlab-logs/mask-cache'
 DEFAULT_MAX_GB = 3.0
@@ -87,6 +88,38 @@ def torch_version() -> str:
 
 def env_tag(repo: str, revision: str) -> str:
     return f'{repo}@{revision}|in1024|cpu-full-fp32|v{MASK_CACHE_VERSION}|torch{torch_version()}'
+
+
+GPU_KIND = 'gpu-full-fp32'
+DEFAULT_GPU_DIR = '~/remlab-logs/mask-gpu'
+
+
+def env_tag_gpu(repo: str, revision: str, weights: str) -> str:
+    """Строка среды для маски С ВИДЕОКАРТЫ (T-20261208-42, совет 290): другой вид («gpu-full-fp32», TF32 выключен) и отпечаток весов — ключ с ядерным (`env_tag`) не пересекается
+    никогда, даже в одной папке. Версия torch ЦП сюда не входит (считала нода; её версия — в записи импорта)."""
+    return f'{repo}@{revision}|in1024|{GPU_KIND}|tf32off|v{MASK_CACHE_VERSION}|w{weights[:16]}'
+
+
+def gpu_rules(path: str | None = None) -> dict:
+    """Правила хранилища масок с видеокарты (`rules/cutout-mask-gpu.json`): `enabled` (ПО УМОЛЧАНИЮ false — включает директор после приёмки пробы), `dir` (своя папка, не папка
+    ядерного кэша), `max_gb`, `weights` — отпечаток весов закреплённой ревизии (его считает приёмная сторона по своему снимку, не нода). Пустой отпечаток = выключено.
+    Для проб: MASK_GPU (0/1), MASK_GPU_DIR, MASK_GPU_RULES."""
+    try:
+        r = json.load(open(path or os.environ.get('MASK_GPU_RULES') or GPU_RULES, encoding='utf-8'))
+        if not isinstance(r, dict):
+            r = {}
+    except Exception:  # noqa: BLE001
+        r = {}
+    en = r.get('enabled') is True
+    if os.environ.get('MASK_GPU') in ('0', '1'):
+        en = os.environ['MASK_GPU'] == '1'
+    try:
+        mg = float(r.get('max_gb') or DEFAULT_MAX_GB)
+    except (TypeError, ValueError):
+        mg = DEFAULT_MAX_GB
+    w = str(r.get('weights') or '')
+    return {'enabled': bool(en and w), 'dir': os.path.expanduser(os.environ.get('MASK_GPU_DIR') or r.get('dir') or DEFAULT_GPU_DIR),
+            'max_gb': mg if mg > 0 else DEFAULT_MAX_GB, 'weights': w}
 
 
 def key_for(src: Image.Image, tag: str) -> str:

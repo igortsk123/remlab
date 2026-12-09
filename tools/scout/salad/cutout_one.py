@@ -89,6 +89,21 @@ def mask_cpu(img: Image.Image) -> Image.Image:
     return out
 
 
+def mask_net(img: Image.Image) -> tuple[Image.Image, str, str | None]:
+    """Сырая маска для входа формы → (RGBA, источник, отпечаток весов или None). Маска с видеокарты Salad берётся ТОЛЬКО из своего хранилища (`mask_cache.gpu_rules`, ключ
+    `env_tag_gpu`; по умолчанию выключено) и только если фото уже там; нет — считаем на ядрах (`mask_cpu`), источник честно ядерный. Модель здесь не грузится при попадании.
+    Хранилище пишет `salad/trellis/mask_import.py` после сверки весов ноды с закреплённой ревизией."""
+    src = img.convert('RGB')
+    g = MC.gpu_rules()
+    if g['enabled']:
+        hit = MC.get(src, MC.env_tag_gpu(BIREFNET_REPO, BIREFNET_REVISION, g['weights']), g)
+        if hit is not None:
+            out = src.convert('RGBA')
+            out.putalpha(hit)
+            return out, CO.MASK_SOURCE_GPU, g['weights']
+    return mask_cpu(img), CO.MASK_SOURCE, None
+
+
 def pick_main_object(cut: Image.Image) -> tuple[Image.Image, dict]:
     """Шаг «главный предмет»: пара одинаковых предметов (два крупных компонента, меньший ≥ 40 % большего, их bbox по X почти не пересекаются — как у старого
     `preprocess._pick_main_object`) → оставить ОДИН. Отличие от старого: при РАВНЫХ площадях (меньший ≥ EQUAL_SHARE большего) берётся ЛЕВЫЙ по bbox.x — результат
@@ -266,11 +281,14 @@ def make_input(raw: bytes, role: str | None, steps=CO.STEPS_ALL, net: Image.Imag
     Возвращает (shape RGBA полного холста, обрезанная копия, info, origin). Решать «годен ли» (размер, коллаж, сбой гибрида) — вызывающему: отчёт в `info`."""
     src = Image.open(io.BytesIO(raw)).convert('RGB')
     cache = None
+    mask_src, mask_w = CO.MASK_SOURCE, None
     if net is None:
-        net = mask_cpu(src)
-        cache = MC.label()             # правила кэша масок — в метке (только когда кэш включён и маска реально шла через `mask_cpu`; выключен — метка прежняя)
+        net, mask_src, mask_w = mask_net(src)
+        if mask_src == CO.MASK_SOURCE:
+            cache = MC.label()         # правила кэша масок — в метке (только когда кэш включён и маска реально шла через `mask_cpu`; выключен — метка прежняя)
     shape, cut, info = chain_cut(src, net, role=role, steps=steps)
-    origin = CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'), mask_cache=cache)
+    origin = CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'), mask_cache=cache,
+                      **({'mask_source': mask_src, 'mask_weights': mask_w} if mask_src != CO.MASK_SOURCE else {}))
     if (info.get('floor_shadow') or {}).get('applied'):
         origin['floor_shadow'] = info['floor_shadow']['matting']       # метка: низ этой вырезки — из matting
     if (info.get('edge_keep') or {}).get('applied'):

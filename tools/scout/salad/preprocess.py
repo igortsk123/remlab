@@ -108,6 +108,50 @@ def cutout(img: Image.Image) -> Image.Image:
     return out
 
 
+_MODEL32 = None
+_WEIGHTS_SHA = None
+
+
+def mask_fp32(img: Image.Image) -> Image.Image:
+    """Сырая маска BiRefNet на видеокарте в float32 (T-20261208-42, совет 290) — ТО ЖЕ вычисление, что `cutout_one.mask_cpu` на ядрах: тот же вход 1024, та же
+    нормировка, сигмоида, 8 бит и `resize` до размера фото. Отличие одно — устройство. TF32 выключен явно: по умолчанию свёртки на Ampere/Ada идут в TF32 (меньше
+    точность, чем fp32 на ЦП), а смысл этой маски — совпасть с ядрами. Возвращает режим 'L' размера фото. Старый `cutout` (fp16) не тронут."""
+    global _MODEL32
+    from torchvision import transforms
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    if _MODEL32 is None:
+        from transformers import AutoModelForImageSegmentation
+        path = os.path.join(os.environ.get('WEIGHTS_DIR', '/opt/weights'), 'birefnet')
+        _MODEL32 = AutoModelForImageSegmentation.from_pretrained(path, trust_remote_code=True).to('cuda').float().eval()
+    tf = transforms.Compose([transforms.Resize((1024, 1024)), transforms.ToTensor(), transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])])
+    src = img.convert('RGB')
+    with torch.no_grad():
+        pred = _MODEL32(tf(src).unsqueeze(0).to('cuda').float())[-1].sigmoid().cpu()[0].squeeze()
+    return Image.fromarray((pred.numpy() * 255).astype(np.uint8)).resize(src.size)
+
+
+def weights_digest() -> dict:
+    """sha256 каждого файла весов и кода модели в `<WEIGHTS_DIR>/birefnet` (один раз на процесс). Уходит в ответ задания: принимающая сторона сверяет их с закреплённой
+    ревизией и не берёт маску, если веса на ноде другие (в образе они скачаны без закрепления ревизии)."""
+    global _WEIGHTS_SHA
+    if _WEIGHTS_SHA is None:
+        import hashlib
+        root = os.path.join(os.environ.get('WEIGHTS_DIR', '/opt/weights'), 'birefnet')
+        out = {}
+        for name in sorted(os.listdir(root)):
+            p = os.path.join(root, name)
+            if name.startswith('.') or not os.path.isfile(p):
+                continue
+            h = hashlib.sha256()
+            with open(p, 'rb') as f:
+                for chunk in iter(lambda: f.read(1 << 22), b''):
+                    h.update(chunk)
+            out[name] = h.hexdigest()
+        _WEIGHTS_SHA = out
+    return _WEIGHTS_SHA
+
+
 def clean_edges(img: Image.Image, bg_lum: float, rep: dict, bg_rgb=None) -> Image.Image:
     """Чистка кромки по цвету (T-20261119-99): ореол `edge_halo` + островки `clean_islands`; счётчики — в `rep`. Сбой шага не валит вырезку.
     Вынесено из `defringe`, чтобы пробы и замеры гоняли ровно этот шаг на готовых вырезках (у сохранённых вырезок RGB в прозрачном = 0,

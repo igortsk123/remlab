@@ -21,6 +21,7 @@
   "tools/scout/rules/mesh-grey-top.json",
   "tools/scout/rules/mesh-input.json",
   "tools/scout/rules/cutout-mask-cache.json",
+  "tools/scout/rules/cutout-mask-gpu.json",
   "tools/scout/rules/mesh-photo.json",
   "tools/scout/rules/mesh-pinned.json",
   "tools/scout/rules/mesh-priority.json",
@@ -69,6 +70,7 @@
   "tools/scout/rules/cut-kromki.json"
  ],
  "skip_files": {
+    "tools/scout/rules/cutout-mask-sources.json": "список допущенных источников сырой маски для проверки метки происхождения входа формы (T-20261208-42, совет 290): это перечень, выключателей нет; источник видеокарты вносит директор после приёмки пробы",
   "tools/floorplan/prompty/AKTIVNYE.json": "какая версия промпта /try активна и её sha256 (T-20261208-12), меняет tools/ops/prompt_swap.py; выключателей нет",
   "tools/floorplan/rules/tipy_pomeshchenij.json": "справочник 22 типов помещений промптов v3 (T-20261207-32): тип → вид 3D и код читателя подписей; выключателей нет",
   "tools/floorplan/etazhi/tests/prompt_zamenennye.json": "данные теста сборки промпта чтения листа (T-20261207-16): прежние строки, которых в PROMPT.md быть не должно; выключателей нет",

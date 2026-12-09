@@ -439,6 +439,176 @@ def test_label_and_gpu():
     ok('MC.get(' in 'x = MC.get(src)' and 'mask_cache' in 'def mask_salad(): mask_cache', '−контроль: проверка по тексту видит вызов кэша, если бы он появился в видеокарточном пути')
 
 
+GPU_W = 'ab' * 32            # отпечаток весов в правилах пробы (настоящий считает mask_import --expected)
+
+
+def gpu_env(td, rules_extra=None, enabled=True):
+    """Правила хранилища масок с видеокарты во временной папке: свой файл правил, своя папка."""
+    import json
+    rp = os.path.join(td, 'gpu-rules.json')
+    json.dump({'enabled': enabled, 'dir': os.path.join(td, 'gpu'), 'max_gb': 3, 'weights': GPU_W, **(rules_extra or {})}, open(rp, 'w'))
+    return dict(MASK_GPU_RULES=rp, MASK_GPU=None, MASK_GPU_DIR=None)
+
+
+def test_gpu_hit():
+    print('13. маска с видеокарты: своё хранилище и свой ключ; попадание не грузит модель; промах — честно ядра')
+    stub_model()
+    p = photo(31)
+    gpu_alpha = Image.new('L', p.size, 77)
+    with tempfile.TemporaryDirectory() as td:
+        with env(**gpu_env(td), MASK_CACHE=0):
+            g = MC.gpu_rules()
+            tag = MC.env_tag_gpu(CO1.BIREFNET_REPO, CO1.BIREFNET_REVISION, GPU_W)
+            ok(g['enabled'] and g['dir'] == os.path.join(td, 'gpu') and g['weights'] == GPU_W, 'правила: включено, своя папка, отпечаток весов')
+            n0 = Net.calls
+            out, src, w = CO1.mask_net(p)
+            ok(src == CO.MASK_SOURCE and w is None and Net.calls == n0 + 1, 'пусто в хранилище: маска с ядер, источник честно ядерный (модель позвана)')
+            ok(MC.put(gpu_alpha, p, tag, g), 'маску видеокарты записали в своё хранилище')
+            n1 = Net.calls
+            out2, src2, w2 = CO1.mask_net(p)
+            ok(src2 == CO.MASK_SOURCE_GPU and w2 == GPU_W and Net.calls == n1 and same(out2.getchannel('A'), gpu_alpha), 'есть в хранилище: источник — видеокарта, отпечаток весов, модель НЕ позвана, альфа та самая')
+            ok(same(out2.convert('RGB'), p.convert('RGB')), 'цвета — из самого фото')
+        ok(MC.env_tag_gpu('r', 'v', GPU_W) != MC.env_tag('r', 'v') and MC.key_for(p, MC.env_tag_gpu('r', 'v', GPU_W)) != MC.key_for(p, MC.env_tag('r', 'v')),
+           'ключи видеокарты и ядер разные на одном фото')
+        with env(**base_env(td), MASK_GPU_RULES=os.path.join(td, 'gpu-rules.json'), MASK_GPU_DIR=td):
+            MC.put(gpu_alpha, p, MC.env_tag_gpu(CO1.BIREFNET_REPO, CO1.BIREFNET_REVISION, GPU_W), MC.gpu_rules())
+            ok(MC.get(p, MC.env_tag(CO1.BIREFNET_REPO, CO1.BIREFNET_REVISION), MC.rules()) is None,
+               'даже в ОДНОЙ папке ядерный ключ не видит маску видеокарты (не смешиваются)')
+        with env(**gpu_env(td, {'weights': 'cd' * 32}), MASK_CACHE=0):
+            n2 = Net.calls
+            _, src3, _ = CO1.mask_net(p)
+            ok(src3 == CO.MASK_SOURCE and Net.calls == n2 + 1, '−контроль: отпечаток весов другой → промах → ядра')
+
+
+def test_gpu_off():
+    print('14. по умолчанию выключено: вход формы идёт как раньше, метка прежняя; правила пустого отпечатка — тоже выключено')
+    stub_model()
+    p = photo(32)
+    with tempfile.TemporaryDirectory() as td:
+        with env(MASK_GPU=None, MASK_GPU_DIR=td, MASK_CACHE=0):
+            real = MC.gpu_rules()
+            ok(real['enabled'] is False, 'файл правил из репозитория: enabled=false (включает директор после приёмки пробы)')
+            _, src, w = CO1.mask_net(p)
+            ok(src == CO.MASK_SOURCE and w is None, 'mask_net при выключенном — ядра')
+        with env(**gpu_env(td, {'weights': ''}), MASK_CACHE=0):
+            ok(MC.gpu_rules()['enabled'] is False, 'enabled=true, но отпечатка весов нет → всё равно выключено')
+        with env(**gpu_env(td, enabled=False), MASK_CACHE=0):
+            ok(MC.gpu_rules()['enabled'] is False, '−контроль: enabled=false → выключено при любых весах')
+            with env(MASK_GPU=1):
+                ok(MC.gpu_rules()['enabled'] is True, 'MASK_GPU=1 включает для пробы')
+    buf = io.BytesIO()
+    Image.new('RGB', (60, 40), (250, 250, 250)).save(buf, 'PNG')
+    shape = Image.new('RGBA', (60, 40), (10, 10, 10, 255))
+    cpu = CO.build(buf.getvalue(), shape=shape, code='abcdef1')
+    ok(cpu['mask']['source'] == CO.MASK_SOURCE and 'weights' not in cpu['mask'] and CO.check(cpu) == [], 'метка ядерной маски — прежняя, поле weights не появилось, проверка проходит')
+
+
+def test_gpu_origin():
+    print('15. метка: источник видеокарты — свой, допущен только списком из json вместе с отпечатком весов')
+    buf = io.BytesIO()
+    Image.new('RGB', (60, 40), (250, 250, 250)).save(buf, 'PNG')
+    shape = Image.new('RGBA', (60, 40), (10, 10, 10, 255))
+    gpu = CO.build(buf.getvalue(), shape=shape, code='abcdef1', mask_source=CO.MASK_SOURCE_GPU, mask_weights=GPU_W)
+    ok(gpu['mask']['source'] == 'birefnet-full-gpu-fp32' and gpu['mask']['weights'] == GPU_W, 'метка: источник birefnet-full-gpu-fp32 и отпечаток весов')
+    errs = CO.check(gpu)
+    ok(len(errs) == 1 and 'не в списке допущенных' in errs[0], 'файл допущенных из репозитория (только ядра): метку видеокарты проверка НЕ принимает')
+    allowed = CO.allowed_sources() + [{'source': CO.MASK_SOURCE_GPU, 'repo': CO.BIREFNET_REPO, 'revision': CO.BIREFNET_REVISION, 'weights': GPU_W}]
+    ok(CO.check(gpu, allowed) == [], 'в списке с этим источником и этими весами — принимает')
+    other = [dict(allowed[-1], weights='cd' * 32)]
+    ok(CO.check(gpu, CO.allowed_sources() + other) != [], '−контроль: в списке другие веса — не принимает')
+    ok(CO.check(CO.build(buf.getvalue(), shape=shape, code='abcdef1'), allowed) == [], 'ядерная метка проходит и по расширенному списку')
+    try:
+        CO.build(buf.getvalue(), shape=shape, code='abcdef1', mask_source=CO.MASK_SOURCE_GPU)
+        ok(False, 'видеокарта без отпечатка весов должна отказывать')
+    except ValueError:
+        ok(True, 'метка видеокарты без отпечатка весов не пишется')
+    try:
+        CO.build(buf.getvalue(), shape=shape, code='abcdef1', mask_source='fal')
+        ok(False, 'чужой источник должен отказывать')
+    except ValueError:
+        ok(True, 'неизвестный источник маски не пишется')
+    with tempfile.TemporaryDirectory() as td:
+        rp = os.path.join(td, 'sources.json')
+        import json
+        json.dump({'allowed': [{'source': 'fal', 'repo': 'x', 'revision': 'y'}]}, open(rp, 'w'))
+        only_cpu = CO.allowed_sources(rp)
+        ok(len(only_cpu) == 1 and only_cpu[0]['source'] == CO.MASK_SOURCE, 'файл допущенных с чужим источником/битый/пустой → только ядерный')
+    import json as _j
+    real = _j.load(open(CO.SOURCES_RULES, encoding='utf-8'))
+    ok([x['source'] for x in real['allowed']] == [CO.MASK_SOURCE] or all(x.get('weights') for x in real['allowed'] if x['source'] == CO.MASK_SOURCE_GPU),
+       'файл из репозитория: видеокарта допущена только с отпечатком весов')
+
+
+def test_gpu_make_input():
+    print('16. вход формы: метка видеокарты только когда маска пришла из хранилища; цепочка подменена заглушкой')
+    stub_model()
+    p = photo(33, (60, 40))
+    buf = io.BytesIO()
+    p.save(buf, 'PNG')
+    raw = buf.getvalue()
+    fake_shape = Image.new('RGBA', p.size, (10, 10, 10, 255))
+    seen = {}
+
+    def fake_chain(src, net, role=None, steps=()):
+        seen['alpha'] = net.getchannel('A').tobytes()
+        return fake_shape, fake_shape, {}
+    with tempfile.TemporaryDirectory() as td, patched(CO1, 'chain_cut', fake_chain):
+        with env(**gpu_env(td), MASK_CACHE=0):
+            g = MC.gpu_rules()
+            _, _, _, origin = CO1.make_input(raw, None)
+            ok(origin['mask']['source'] == CO.MASK_SOURCE and 'weights' not in origin['mask'], 'нет в хранилище → метка ядерная')
+            gpu_alpha = Image.new('L', p.size, 99)
+            MC.put(gpu_alpha, p, MC.env_tag_gpu(CO1.BIREFNET_REPO, CO1.BIREFNET_REVISION, GPU_W), g)
+            _, _, _, origin2 = CO1.make_input(raw, None)
+            ok(origin2['mask']['source'] == CO.MASK_SOURCE_GPU and origin2['mask']['weights'] == GPU_W and seen['alpha'] == gpu_alpha.tobytes(),
+               'есть в хранилище → цепочка получила маску видеокарты и метка — видеокарта с отпечатком весов')
+            ok('cache' not in origin2['mask'], 'ядерное правило кэша в метке видеокарты не пишется')
+            _, _, _, origin3 = CO1.make_input(raw, None, net=p.convert('RGBA'))
+            ok(origin3['mask']['source'] == CO.MASK_SOURCE, '−контроль: готовая сеть передана снаружи (тест) → метка прежняя, ядерная')
+
+
+def test_gpu_import():
+    print('17. импорт масок Salad: только с совпавшими весами и fp32; чужие веса — отказ всей пачки')
+    import json
+    sys.path.insert(0, os.path.join(HERE, 'trellis'))
+    import mask_import as MI
+    p = photo(34)
+    buf = io.BytesIO()
+    p.save(buf, 'PNG')
+    raw = buf.getvalue()
+    import hashlib
+    sha = hashlib.sha256(raw).hexdigest()
+    w = {n: hashlib.sha256(n.encode()).hexdigest() for n in MI.WEIGHTS_FILES}
+    exp = CO.weights_fingerprint(w)
+    ok(MI.node_fingerprint({**w, 'README.md': 'zz'}) == exp and MI.node_fingerprint({k: v for k, v in w.items() if k != 'model.safetensors'}) is None,
+       'отпечаток считается по нужным файлам (лишние не мешают), без файла весов — не сверен')
+
+    def make(td, node):
+        run = os.path.join(td, 'run')
+        for d in ('photos', 'masks'):
+            os.makedirs(os.path.join(run, d), exist_ok=True)
+        open(os.path.join(run, 'photos', sha + '.img'), 'wb').write(raw)
+        Image.new('L', p.size, 55).save(os.path.join(run, 'masks', sha + '.png'))
+        open(os.path.join(run, 'masks.jsonl'), 'w').write(json.dumps({'sku': 'a:1', 'sha': sha, 'status': 'ok', 'node': node}) + '\n')
+        return run
+    good = {'precision': 'fp32', 'device': 'RTX', 'torch': '2', 'weights': w}
+    with tempfile.TemporaryDirectory() as td:
+        cfg = {'enabled': True, 'dir': os.path.join(td, 'gpu'), 'max_gb': 3}
+        st = MI.import_run(make(td, good), exp, cfg)
+        tag = MC.env_tag_gpu(CO.BIREFNET_REPO, CO.BIREFNET_REVISION, exp)
+        got = MC.get(p, tag, cfg)
+        ok(st['imported'] == 1 and got is not None and got.tobytes() == Image.new('L', p.size, 55).tobytes(), 'веса сошлись, fp32 → маска в хранилище под ключом видеокарты')
+    with tempfile.TemporaryDirectory() as td:
+        cfg = {'enabled': True, 'dir': os.path.join(td, 'gpu'), 'max_gb': 3}
+        bad_w = dict(w, **{'model.safetensors': 'ff' * 32})
+        st = MI.import_run(make(td, dict(good, weights=bad_w)), exp, cfg)
+        ok(st['bad_weights'] == 1 and st['imported'] == 0 and files(cfg['dir']) == [], 'веса на ноде другие → отказ, в хранилище пусто')
+    with tempfile.TemporaryDirectory() as td:
+        cfg = {'enabled': True, 'dir': os.path.join(td, 'gpu'), 'max_gb': 3}
+        st = MI.import_run(make(td, {'precision': 'fp16', 'weights': w}), exp, cfg)
+        ok(st['no_node'] == 1 and st['imported'] == 0, 'маска не fp32 (старый образ) → не берём')
+
+
 if __name__ == '__main__':
     test_hit()
     test_key_parts()
@@ -448,5 +618,10 @@ if __name__ == '__main__':
     test_overflow()
     test_low_disk()
     test_label_and_gpu()
+    test_gpu_hit()
+    test_gpu_off()
+    test_gpu_origin()
+    test_gpu_make_input()
+    test_gpu_import()
     print(f'tests_mask_cache: ошибок {len(bad)}')
     sys.exit(1 if bad else 0)
