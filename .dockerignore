@@ -31,3 +31,6 @@ services/knowledge-db
 !tools/floorplan/komnaty_rules.json
 # contracts/trial.ts и lib/trial/tour-page.ts импортируют настройки редактора размеров (S1–S3 + ф.2, e5e1ca4d1) — без строки next build в образе упал бы (conveyor_check docker_context, vlit10 30.11)
 !tools/scout/rules/plan-editor.json
+# lib/trial/tour-page.ts и lib/trial/areas-approx.ts импортируют экран тура и пересчёт примерных площадей (a4 75d1c7897, a5) — без строк next build в образе упал бы (conveyor_check docker_context, wt-noch 09.12)
+!tools/scout/rules/tur-ekran.json
+!tools/floorplan/etazhi/ploshchadi_primernye.json
