@@ -135,7 +135,7 @@ def fetch(url: str, timeout: int = 40) -> Image.Image:
 # Чего фильтр НЕ видит: чужое вплотную к товару, кроме телевизора (книги и декор на полках), — контур у них общий.
 CUT_RULES = os.path.join(HERE, 'rules', 'photo-cut-filter.json')
 CLEAN, CROP, DOUBT, REJECT = 'чистое', 'чистое с обрезкой', 'сомнительное', 'брак'
-CUT_VERSION = 4          # поменял признаки или вердикт в коде — подними: кэш вердиктов сбросится
+CUT_VERSION = 5          # поменял признаки или вердикт в коде — подними: кэш вердиктов сбросится
 
 
 def cut_rules(path: str | None = None) -> dict:
@@ -229,6 +229,11 @@ def cut_features(img: Image.Image, rules: dict | None = None) -> dict:
     soft = (a.min(axis=2) >= r['studio_min']) & (a.max(axis=2).astype(int) - a.min(axis=2) <= r['studio_chroma'])
     smooth = all(float(s.mean()) >= r['studio_side'] for s in (soft[:b], soft[-b:], soft[:, :b], soft[:, -b:])) and \
         all(float((s > 0).mean()) <= r['studio_edges'] for s in (edges[:b], edges[-b:], edges[:, :b], edges[:, -b:]))
+    # то же для фона любого цвета и яркости (чёрный, цветной, светящийся): у краёв ни границ, ни перепада яркости. Комната и карточка-инфографика
+    # на краях всегда несут предметы и текст (доля границ ≥ 0,024, разброс яркости ≥ 33 на 2566 фото спроса и разметке глазом)
+    uniform = all(float((e > 0).mean()) <= r['uniform_edges'] and float(g.std()) <= r['uniform_std']
+                  for e, g in ((edges[:b], gray[:b]), (edges[-b:], gray[-b:]), (edges[:, :b], gray[:, :b]), (edges[:, -b:], gray[:, -b:])))
+    smooth = smooth or uniform
 
     res = {'bg_light': round(float(np.mean(side_share)), 3), 'bg_worst': round(min(side_share), 3), 'extra': 0, 'extra_ratio': 0.0,
            'white_corners': _white_corners(a, r), 'studio': bool(smooth), 'touch_opposite': False,
