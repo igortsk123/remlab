@@ -4,7 +4,7 @@
 Нейросеть (промпт v11) помечает площадь, которую на листе не разобрать, `area_approx: true`; такая площадь — оценка. Человек правит любую площадь: она становится
 ТОЧНОЙ (`area_approx: false`, `area_by: "человек"`), остальные ПРИМЕРНЫЕ пересчитываются по пропорции плана. ТОЧНЫЕ (с листа или от человека) не меняются НИКОГДА.
 
-ПРАВИЛО (одно, на все планы, без ID; числа и выключатель — `ploshchadi_primernye.json`):
+ПРАВИЛО (одно, на все планы, без ID; числа и выключатель — `tools/scout/rules/ploshchadi-primernye.json`):
   • есть общая площадь квартиры S: остаток S − ΣT (T — точные) делится между примерными пропорционально площадям их контуров на плане;
   • S нет: масштаб k = ΣT / Σ(контуры точных), каждая примерная = её контур × k; нет ни одной точной — остаются оценками нейросети (без флага);
   • остаток ≤ 0, примерная вышла меньше `min_primernaya_m2`, у примерной нет контура — НЕ пересчитывать (честно, без подгонки), `proverit = True`: «проверьте площади».
@@ -15,7 +15,7 @@ import json
 import math
 from pathlib import Path
 
-PRAVILA = json.loads((Path(__file__).resolve().parent / 'ploshchadi_primernye.json').read_text(encoding='utf-8'))
+PRAVILA = json.loads((Path(__file__).resolve().parents[2] / 'scout' / 'rules' / 'ploshchadi-primernye.json').read_text(encoding='utf-8'))
 
 
 def _okrugl(v: float, znakov: int) -> float:

@@ -1,13 +1,13 @@
 // Пересчёт ПРИМЕРНЫХ площадей комнат (план ploshchadi-primernye-01 Ф3; владелец TG 4402/4403/4417, T-20261209-a5-noch Н8).
 // Нейросеть (промпт v11) помечает площадь, которую на листе не разобрать, `area_approx: true` — это оценка. Человек правит любую площадь: она становится
 // ТОЧНОЙ (`area_approx: false`, `area_by: "человек"`), остальные ПРИМЕРНЫЕ пересчитываются по пропорции плана. ТОЧНЫЕ (с листа или от человека) — никогда.
-// Правило одно, на все планы, без ID; числа и выключатель — `tools/floorplan/etazhi/ploshchadi_primernye.json`:
+// Правило одно, на все планы, без ID; числа и выключатель — `tools/scout/rules/ploshchadi-primernye.json`:
 //  • есть общая площадь S: остаток S − ΣT (T — точные) делится между примерными пропорционально площадям их контуров;
 //  • S нет: масштаб k = ΣT / Σ(контуры точных), примерная = контур × k; нет ни одной точной — остаются оценками нейросети (без флага);
 //  • остаток ≤ 0, примерная меньше минимума, нет контура — НЕ пересчитывать (без подгонки), `check = true`: «проверьте площади».
 // Тот же модуль на Python — `tools/floorplan/etazhi/ploshchadi_primernye.py`; общие примеры — `tests/fixtures/ploshchadi-primernye.json`.
 // Чистые функции: входные списки не меняются.
-import RULES from "@/tools/floorplan/etazhi/ploshchadi_primernye.json";
+import RULES from "@/tools/scout/rules/ploshchadi-primernye.json";
 
 type Pt = [number, number];
 export type ApproxRoom = {

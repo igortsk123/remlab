@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { contourM2, editArea, recalcApprox, type ApproxRoom } from "@/lib/trial/areas-approx";
-import RULES from "@/tools/floorplan/etazhi/ploshchadi_primernye.json";
+import RULES from "@/tools/scout/rules/ploshchadi-primernye.json";
 
 // Н8 (план ploshchadi-primernye-01 Ф3): общие примеры — те же гоняет tests/floorplan/test_ploshchadi_primernye.py.
 type Case = {

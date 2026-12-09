@@ -49,7 +49,6 @@
   "tools/floorplan/etazhi/dveri_min.json",
   "tools/floorplan/etazhi/lestnica_podezda.json",
   "tools/floorplan/etazhi/proemy_lista.json",
-  "tools/floorplan/etazhi/ploshchadi_primernye.json",
   "tools/floorplan/etazhi/chistka_otveta.json",
   "tools/floorplan/etazhi/okna_balkona.json",
   "tools/floorplan/etazhi/okna_odinakovye.json",
@@ -71,7 +70,7 @@
   "tools/scout/rules/cut-kromki.json"
  ],
  "skip_files": {
-    "tools/floorplan/etazhi/ploshchadi_primernye.json": "пересчёт примерных площадей на 2D тура (ploshchadi-primernye-01 Ф3, a5, решение директора 09.12): пороги остатка и мелкой комнаты, выключатель показа — не покраска и не конвейер мешей",
+    "tools/scout/rules/ploshchadi-primernye.json": "пересчёт примерных площадей на 2D тура (ploshchadi-primernye-01 Ф3, a5, решение директора 09.12): пороги остатка и мелкой комнаты, выключатель показа — не покраска и не конвейер мешей",
     "tools/scout/rules/tur-ekran.json": "экран тура сотни (etazhi-demo-01 Н1/Н2/Н3/Н7, a4, решение директора 09.12): листалка, лист рядом, «на весь экран», подпись примерных площадей — показ страницы, не покраска и не конвейер мешей",
     "tools/scout/rules/page-photo.json": "магазины с мёртвыми адресами фото и откуда брать фото со страницы товара (T-20261209-01, владелец TG 4981): адрес страницы, номер фото, пороги вежливости к магазину (запросов/с, повторы, кэш) — числа и шаблоны; выключателей нет, шаг запускается вручную по слову директора",
     "tools/scout/rules/cutout-mask-sources.json": "список допущенных источников сырой маски для проверки метки происхождения входа формы (T-20261208-42, совет 290): это перечень, выключателей нет; источник видеокарты вносит директор после приёмки пробы",
