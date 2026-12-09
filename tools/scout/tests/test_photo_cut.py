@@ -65,6 +65,22 @@ grey = np.full((480, 640, 3), 185, np.uint8)                          # ровн
 grey[120:380, 180:460] = (90, 60, 40)
 v, why, _ = PB.cut_check(Image.fromarray(grey), RULES)
 check('товар на ровном сером фоне — не брак', v == PB.DOUBT and 'студийный' in why, f'{v}: {why}')
+# бра и люстры на чёрном, цветном и сером фоне браковались как «снимок в комнате» (найдено глазом по очереди мешей, T-20261209-08):
+# ровный фон ЛЮБОГО цвета — студия, а инфографика-карточка с фото комнаты и текстом на краях остаётся браком
+for name in ('studiya-bra-chernyj', 'studiya-bra-cvetnoj', 'studiya-lyustra-seryj'):
+    v, why, _ = PB.cut_check(img(name), RULES)
+    check(f'{name} — не брак (ровный фон)', v == PB.DOUBT and 'студийный' in why, f'{v}: {why}')
+v, why, _ = PB.cut_check(img('brak-infografika-stul'), RULES)
+check('инфографика с комнатой и текстом — брак', v == PB.REJECT and 'снимок в комнате' in why, f'{v}: {why}')
+black = np.zeros((480, 640, 3), np.uint8)                             # ровный чёрный фон, товар посередине
+black[120:380, 180:460] = (200, 170, 120)
+v, why, _ = PB.cut_check(Image.fromarray(black), RULES)
+check('товар на ровном чёрном фоне — не брак', v == PB.DOUBT and 'студийный' in why, f'{v}: {why}')
+rng = np.random.default_rng(7)
+noisy = np.clip(np.full((480, 640, 3), 60, np.int16) + rng.integers(-70, 70, (480, 640, 3)), 0, 255).astype(np.uint8)   # пёстрый тёмный кадр, края в крапе
+noisy[120:380, 180:460] = (200, 170, 120)
+v, why, _ = PB.cut_check(Image.fromarray(noisy), RULES)
+check('пёстрый тёмный кадр с предметами по краям — брак', v == PB.REJECT, f'{v}: {why}')
 F2 = {'bg_light': 0.55, 'extra': 0, 'extra_ratio': 0.0, 'touch': 2, 'fg_share': 0.5, 'white_corners': 0, 'studio': False}
 check('комната без белых углов — брак', PB.cut_verdict(dict(F2, touch_opposite=True), RULES)[0] == PB.REJECT)
 check('впритык к противоположным краям — не брак',
