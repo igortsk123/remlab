@@ -15620,4 +15620,163 @@ function quizPick(rule, answers, available, styleColours){
 })();
 </script>
 <!-- ВИДЫ КВАРТИРЫ END -->
+<!-- ЛИСТАЛКА СОТНИ BEGIN (T-20261209-a4-noch Н1; владелец TG 3910/4244/4417): листы по одному — стрелки, ← →, свайп, номер листа и «Все листы»; рядом с нашим планом
+     (ВЕКТОР, SVG страницы, не снимок) — исходный лист; нажатие на кнопку «на весь экран» — масштаб колесом/щипком и перетаскивание, остаётся чётким.
+     Список листов — `sheets.json` рядом со страницей (его пишет `tools/flat3d/sotnya-sheets.mjs`); нет файла или листа в нём — этого блока на странице нет.
+     Выключатели — `tools/scout/rules/tur-ekran.json` (`pager`, `sheet_beside`, `plan_zoom`) -->
+<style>
+#pgBar{display:none;align-items:center;gap:6px;box-sizing:border-box;max-width:1180px;margin:0 auto;padding:8px 12px;font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#292524}
+#pgBar.on{display:flex}
+#pgBar button,#pgBar a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:44px;box-sizing:border-box;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:22px;text-decoration:none;cursor:pointer;padding:0 14px}
+#pgBar button:disabled{opacity:.35;cursor:default}
+#pgBar a{font-size:14px;margin-left:auto;white-space:nowrap}
+#pgBar .pgN{flex:1 1 auto;text-align:center;min-width:0}
+#pgBar .pgN small{display:block;font-weight:500;font-size:12px;color:#8a7f77;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:14px;align-items:start}
+.pg-two .pg-col{min-width:0}
+.pg-cap{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:13px;font-weight:600;color:#6d655e}
+.pg-cap button{margin-left:auto;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:13px;padding:6px 12px;cursor:pointer}
+.pg-img{display:block;width:100%;max-height:72vh;object-fit:contain;background:#fff;border:1px solid #eee7dd;border-radius:10px;cursor:zoom-in}
+.pg-seg{display:none;gap:6px;margin:0 0 10px}
+.pg-seg button{flex:1;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-weight:600;font-size:14px;padding:10px 8px;cursor:pointer}
+.pg-seg button.on{background:#292524;color:#fff;border-color:#292524}
+.pg-two.nosrc{grid-template-columns:minmax(0,1fr)}
+.pg-two.nosrc .pg-src,.pg-two.nosrc .pg-seg{display:none}
+@media(max-width:700px){.pg-two{grid-template-columns:minmax(0,1fr)}.pg-seg{display:flex}.pg-two[data-v="our"] .pg-src,.pg-two[data-v="src"] .pg-our{display:none}.pg-cap{display:none}.pg-img{max-height:none}#pgBar{padding:8px 12px 4px}}
+#pgZoom{position:fixed;inset:0;z-index:9500;background:#f4efe9;touch-action:none;user-select:none;-webkit-user-select:none}
+#pgZoom svg{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#pgZoom .pgZB{position:absolute;right:12px;display:flex;flex-direction:column;gap:8px;top:max(10px,env(safe-area-inset-top))}
+#pgZoom .pgZB button{width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#292524;font-size:24px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.2);cursor:pointer}
+#pgZoom .pgZT{position:absolute;left:12px;top:max(14px,env(safe-area-inset-top));padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.9);font:600 13px/1.2 system-ui,sans-serif;color:#292524}
+</style>
+<script>
+(function(){
+  'use strict';
+  var RU=Object.assign({pager:true,sheet_beside:true,plan_zoom:true},window.__TOUR_EKRAN||{});
+  var en=function(){ return typeof LANG==='string'&&LANG==='en'; };
+  var T=function(ru,e){ return en()?e:ru; };
+  var $=function(id){ return document.getElementById(id); };
+  // PURE BEGIN — чистые функции (тест достаёт блок из страницы как есть)
+  function pgNeighbour(list,id,step){ var i=-1; for(var k=0;k<list.length;k++){ if(list[k].id===id){ i=k; break; } } var j=i+step; return i<0||j<0||j>=list.length?null:list[j]; }
+  function pgUrl(search,hash,id){ var q=new URLSearchParams(search); q.set('p',id); return '?'+q.toString()+(hash||''); }
+  function pgSwipe(dx,dy,dt){ return dt<700&&Math.abs(dx)>=70&&Math.abs(dy)<=Math.abs(dx)*0.5?(dx<0?1:-1):0; }   // влево — следующий лист (+1), вправо — прежний (−1)
+  function pgFit(vb,cw,ch){ var sc=Math.min(cw/vb[2],ch/vb[3]); return {sc:sc,ox:(cw-vb[2]*sc)/2,oy:(ch-vb[3]*sc)/2}; }
+  function pgZoom(vb,base,f,px,py,cw,ch){   // приблизить в f раз вокруг точки (px,py) окна; от 1× до 14× базового кадра
+    var k=base[2]/vb[2], nk=Math.min(14,Math.max(1,k*f)); f=nk/k; if(Math.abs(f-1)<1e-9)return vb.slice();
+    var m=pgFit(vb,cw,ch), ux=vb[0]+(px-m.ox)/m.sc, uy=vb[1]+(py-m.oy)/m.sc, sc=m.sc*f;
+    return [ux-(px-m.ox)/sc, uy-(py-m.oy)/sc, vb[2]/f, vb[3]/f];
+  }
+  function pgPan(vb,dx,dy,cw,ch){ var m=pgFit(vb,cw,ch); return [vb[0]-dx/m.sc, vb[1]-dy/m.sc, vb[2], vb[3]]; }
+  // PURE END
+  var PL=(new URLSearchParams(location.search).get('p')||'').replace(/[^a-z0-9-]/g,'').slice(0,40);
+  var S=null, cur=null;
+  function modalOpen(){ return !!($('vkBox')&&$('vkBox').classList.contains('on'))||!!$('areaEd')||!!$('pgZoom')||!!$('trSrcZoom')||!!($('shot')&&$('shot').classList.contains('on')); }
+  function go(step){
+    var n=pgNeighbour(S.sheets,PL,step); if(!n)return;
+    location.assign(location.pathname+pgUrl(location.search,location.hash,n.id));
+  }
+  function bar(){
+    var b=$('pgBar'); if(!b){ b=document.createElement('div'); b.id='pgBar'; document.body.insertBefore(b,document.body.firstChild); }
+    var i=S.sheets.indexOf(cur), n=S.sheets.length;
+    b.textContent='';
+    var mk=function(id,txt,label,step){ var x=document.createElement('button'); x.type='button'; x.id=id; x.textContent=txt; x.setAttribute('aria-label',label); x.disabled=!pgNeighbour(S.sheets,PL,step); x.addEventListener('click',function(){ go(step); }); return x; };
+    b.appendChild(mk('pgPrev','‹',T('Предыдущий лист','Previous sheet'),-1));
+    var m=document.createElement('span'); m.className='pgN'; var t=document.createElement('b'); t.textContent=T('Лист ','Sheet ')+(i+1)+T(' из ',' of ')+n; var sm=document.createElement('small'); sm.textContent=PL; m.appendChild(t); m.appendChild(sm); b.appendChild(m);
+    b.appendChild(mk('pgNext','›',T('Следующий лист','Next sheet'),1));
+    if(S.index){ var a=document.createElement('a'); a.href=S.index; a.textContent=T('Все листы','All sheets'); b.appendChild(a); }
+    b.classList.add('on');
+  }
+  function keys(){
+    document.addEventListener('keydown',function(e){
+      if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'))return;
+      var tg=e.target||{}; if(/INPUT|TEXTAREA|SELECT/.test(tg.tagName||'')||tg.isContentEditable||modalOpen())return;
+      e.preventDefault(); go(e.key==='ArrowLeft'?-1:1);
+    });
+    var t0=null;
+    var inScroller=function(el){ for(;el&&el!==document.body;el=el.parentElement){ if(el.scrollWidth>el.clientWidth+4&&/(auto|scroll)/.test(getComputedStyle(el).overflowX))return true; } return false; };
+    document.addEventListener('touchstart',function(e){
+      var s=$('screen-plan'); t0=null; if(e.touches.length!==1||modalOpen()||!s||s.hidden||!s.contains(e.target)||inScroller(e.target))return;
+      t0={x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()};
+    },{passive:true});
+    document.addEventListener('touchend',function(e){
+      if(!t0||!e.changedTouches.length)return; var c=e.changedTouches[0], d=pgSwipe(c.clientX-t0.x,c.clientY-t0.y,Date.now()-t0.t); t0=null;
+      if(d)go(d);
+    },{passive:true});
+  }
+  // ПЛАН НА ВЕСЬ ЭКРАН: тот же вектор (клон SVG плана) или лист как <image> в той же рамке; масштаб и перетаскивание — по `viewBox`, поэтому линии остаются чёткими
+  function zoomOpen(kind){
+    if(!RU.plan_zoom||$('pgZoom'))return;
+    var NS='http://www.w3.org/2000/svg', svg, base;
+    if(kind==='plan'){
+      var src=document.querySelector('#flatRooms svg'); if(!src)return;
+      svg=src.cloneNode(true); base=(src.getAttribute('viewBox')||'0 0 1 1').split(/[\s,]+/).map(Number);
+      svg.removeAttribute('width'); svg.removeAttribute('height'); svg.removeAttribute('style'); svg.removeAttribute('data-tr-src');
+    } else {
+      var im=$('pgImg'); if(!im||!im.naturalWidth)return;
+      svg=document.createElementNS(NS,'svg'); base=[0,0,im.naturalWidth,im.naturalHeight];
+      var ii=document.createElementNS(NS,'image'); ii.setAttribute('href',im.currentSrc||im.src); ii.setAttribute('width',base[2]); ii.setAttribute('height',base[3]); svg.appendChild(ii);
+    }
+    var bk=document.createElement('div'); bk.id='pgZoom'; bk.setAttribute('role','dialog'); bk.setAttribute('aria-modal','true');
+    bk.setAttribute('aria-label',kind==='plan'?T('Наш план','Our plan'):T('Исходный лист','Source sheet'));
+    svg.setAttribute('viewBox',base.join(' ')); svg.setAttribute('preserveAspectRatio','xMidYMid meet'); svg.removeAttribute('tabindex');
+    bk.appendChild(svg);
+    var tt=document.createElement('div'); tt.className='pgZT'; tt.textContent=kind==='plan'?T('Наш план — вектор','Our plan — vector'):T('Исходный лист','Source sheet'); bk.appendChild(tt);
+    var bb=document.createElement('div'); bb.className='pgZB';
+    var vb=base.slice();
+    var apply=function(n){ vb=n; svg.setAttribute('viewBox',vb.join(' ')); };
+    var size=function(){ var r=svg.getBoundingClientRect(); return [r.width||1,r.height||1,r.left,r.top]; };
+    var zoomBy=function(f,px,py){ var s=size(); apply(pgZoom(vb,base,f,px==null?s[0]/2:px-s[2],py==null?s[1]/2:py-s[3],s[0],s[1])); };
+    [['+',T('Приблизить','Zoom in'),function(){ zoomBy(1.6); }],['−',T('Отдалить','Zoom out'),function(){ zoomBy(1/1.6); }],['⟲',T('Весь лист','Fit'),function(){ apply(base.slice()); }],['✕',T('Закрыть','Close'),function(){ close(); }]].forEach(function(d){
+      var x=document.createElement('button'); x.type='button'; x.textContent=d[0]; x.setAttribute('aria-label',d[1]); x.addEventListener('click',d[2]); x.addEventListener('pointerdown',function(e){ e.stopPropagation(); }); bb.appendChild(x);
+    });
+    bk.appendChild(bb);
+    var P=new Map(), d0=0, moved=0;
+    bk.addEventListener('pointerdown',function(e){ if(e.target.closest('.pgZB'))return; bk.setPointerCapture(e.pointerId); P.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(P.size===2){ var a=Array.from(P.values()); d0=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); } });
+    bk.addEventListener('pointermove',function(e){
+      var p=P.get(e.pointerId); if(!p)return; var dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY; var s=size();
+      if(P.size>=2){ var a=Array.from(P.values()), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); if(d0>0)zoomBy(d/d0,(a[0].x+a[1].x)/2,(a[0].y+a[1].y)/2); d0=d; return; }
+      moved+=Math.abs(dx)+Math.abs(dy); apply(pgPan(vb,dx,dy,s[0],s[1]));
+    });
+    var up=function(e){ P.delete(e.pointerId); if(P.size<2)d0=0; };
+    bk.addEventListener('pointerup',up); bk.addEventListener('pointercancel',up);
+    bk.addEventListener('wheel',function(e){ e.preventDefault(); zoomBy(Math.exp(-e.deltaY*0.0016),e.clientX,e.clientY); },{passive:false});
+    bk.addEventListener('dblclick',function(e){ if(e.target.closest('.pgZB'))return; var k=base[2]/vb[2]; if(k>1.05)apply(base.slice()); else zoomBy(2.5,e.clientX,e.clientY); });
+    var esc=function(e){ if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(); } };
+    function close(){ bk.remove(); document.removeEventListener('keydown',esc,true); }
+    document.addEventListener('keydown',esc,true);
+    document.body.appendChild(bk);
+  }
+  // ПАНЕЛЬ ПЛАНА: слева исходный лист, справа наш план (на телефоне — переключатель)
+  function mount(){
+    var panel=document.querySelector('#screen-plan .panel'), fr=$('flatRooms'); if(!panel||!fr||$('pgTwo'))return;
+    var two=document.createElement('div'); two.id='pgTwo'; two.className='pg-two'; two.setAttribute('data-v','our');
+    var cap=function(txt,kind){ var c=document.createElement('div'); c.className='pg-cap'; var s=document.createElement('span'); s.textContent=txt; c.appendChild(s);
+      if(RU.plan_zoom){ var b=document.createElement('button'); b.type='button'; b.textContent=T('⤢ На весь экран','⤢ Full screen'); b.addEventListener('click',function(){ zoomOpen(kind); }); c.appendChild(b); } return c; };
+    var seg=document.createElement('div'); seg.className='pg-seg'; seg.setAttribute('role','group');
+    [['our',T('Наш план','Our plan')],['src',T('Исходный лист','Source sheet')]].forEach(function(d){
+      var b=document.createElement('button'); b.type='button'; b.textContent=d[1]; b.setAttribute('data-v',d[0]); b.className=d[0]==='our'?'on':'';
+      b.addEventListener('click',function(){ two.setAttribute('data-v',d[0]); Array.prototype.forEach.call(seg.children,function(x){ x.classList.toggle('on',x===b); }); }); seg.appendChild(b);
+    });
+    var left=document.createElement('div'); left.className='pg-col pg-src'; left.appendChild(cap(T('Исходный лист','Source sheet'),'sheet'));
+    var im=document.createElement('img'); im.id='pgImg'; im.className='pg-img'; im.alt=T('Исходный лист','Source sheet'); im.decoding='async';
+    im.addEventListener('error',function(){ two.classList.add('nosrc'); });
+    im.addEventListener('click',function(){ zoomOpen('sheet'); });
+    im.src=new URL(cur.list,document.baseURI).href; left.appendChild(im);
+    var right=document.createElement('div'); right.className='pg-col pg-our'; right.appendChild(cap(T('Наш план — вектор','Our plan — vector'),'plan'));
+    panel.appendChild(two); two.appendChild(seg); two.appendChild(left); two.appendChild(right); right.appendChild(fr);
+    if(!RU.sheet_beside||!cur.list)two.classList.add('nosrc');
+  }
+  function warm(){   // соседние листы — в кэш заранее: переход без ожидания
+    [-1,1].forEach(function(s){ var n=pgNeighbour(S.sheets,PL,s); if(!n)return; var l=document.createElement('link'); l.rel='prefetch'; l.href='d/'+n.id+'.json'; document.head.appendChild(l); });
+  }
+  function start(j){
+    if(!j||!Array.isArray(j.sheets)||!PL)return;
+    cur=null; j.sheets.forEach(function(x){ if(x&&x.id===PL)cur=x; }); if(!cur)return;
+    S=j; bar(); keys(); mount(); warm();
+    window.__pager={go:go,state:function(){ return {id:PL,n:S.sheets.length,i:S.sheets.indexOf(cur)+1}; }};
+  }
+  if(RU.pager&&PL){ fetch('sheets.json',{cache:'no-cache'}).then(function(r){ return r.ok?r.json():null; }).then(start).catch(function(){}); }
+})();
+</script>
+<!-- ЛИСТАЛКА СОТНИ END -->
 </body></html>
