@@ -9,7 +9,7 @@ source: manual
 status: working
 source_of_truth: supporting
 last_verified: 2026-11-18
-review_after: 2026-12-05
+review_after: 2027-01-09
 ---
 
 # Market — Tier 1 (RU/UK; v0.4, база май 2026)
@@ -28,7 +28,7 @@ review_after: 2026-12-05
 ## Оценки
 RU **8/10**; UK **7/10**; обе ~**8/10** при общем AI-core + локальных каталогах (Tier 2).
 
-## Монетизация v0.4 (ADR-0016; мастер: `../plans/MASTER-cost-first.md`)
+## Монетизация v0.4 — история, с 28.11 доход — комиссия (ADR-0496) (ADR-0016; мастер: `../plans/MASTER-cost-first.md`)
 1) **Реф-комиссия из сметы** (deeplink чужих ссылок + наши подборы; чек материалов
 50–200 тыс. ₽ × 1–5%); 2) **мастера-лиды** (CPA бирж); 3) **paid** позже (смета/PDF,
 виз.-премиум; цены ⏸). v0.3 (room pack/застройщики) — истор., в М5. Kill: CAC>2×дохода.

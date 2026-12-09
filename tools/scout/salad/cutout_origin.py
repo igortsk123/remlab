@@ -25,6 +25,9 @@ CHAIN_VERSION = 'c2'                   # версия единой цепочк�
 ORIGIN_FORMAT = 1                      # версия формата записи
 METHOD = 'cutout_one'                  # способ вырезки (единственный разрешённый для входа формы)
 MASK_SOURCE = 'birefnet-full-cpu-fp32'  # источник сырой маски входа формы: ПОЛНАЯ BiRefNet на ЦП, float32 (fal-Light — только ночная оценка)
+MASK_SOURCE_GPU = 'birefnet-full-gpu-fp32'  # маска той же сети на видеокарте Salad в float32, TF32 выключен (T-20261208-42, совет 290): свой источник, с ядерным не смешивается
+MASK_SOURCES = ('birefnet-full-cpu-fp32', MASK_SOURCE_GPU)
+SOURCES_RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'rules', 'cutout-mask-sources.json')
 BIREFNET_REPO = 'ZhengPeng7/BiRefNet'
 # Ревизия закреплена полным хешем (T-46/3): без неё transformers тянет свежий код автора и исполняет его без проверки. Смена — только с пробой.
 BIREFNET_REVISION = 'e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4'
@@ -52,7 +55,25 @@ def pixels_sha256(img) -> str:
     return hashlib.sha256(f'{im.width}x{im.height}:RGBA:'.encode() + im.tobytes()).hexdigest()
 
 
-def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str | None = None, *, shape=None, pixels: str | None = None, pick: str = 'none', mask_cache: str | None = None) -> dict:
+def weights_fingerprint(files: dict) -> str:
+    """Один отпечаток весов и кода модели по `{имя файла: sha256}` (порядок имён не важен): по нему допущенный источник узнаёт «те самые» веса."""
+    return hashlib.sha256('\n'.join(f'{k}:{v}' for k, v in sorted(files.items())).encode()).hexdigest()
+
+
+def allowed_sources(path: str | None = None) -> list[dict]:
+    """Допущенные источники маски — из `rules/cutout-mask-sources.json` (`allowed`: source, repo, revision, у видеокарты ещё `weights`). Нет файла / битый / пустой —
+    только ядерный (закреплённый в коде): ничего нового молча не допускаем. Новый источник добавляется в файл только после пробы."""
+    base = [{'source': MASK_SOURCE, 'repo': BIREFNET_REPO, 'revision': BIREFNET_REVISION}]
+    try:
+        d = json.load(open(path or SOURCES_RULES, encoding='utf-8'))
+        got = [x for x in d.get('allowed', []) if isinstance(x, dict) and x.get('source') in MASK_SOURCES and x.get('repo') and x.get('revision')]
+    except Exception:  # noqa: BLE001
+        got = []
+    return got or base
+
+
+def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str | None = None, *, shape=None, pixels: str | None = None, pick: str = 'none', mask_cache: str | None = None,
+          mask_source: str | None = None, mask_weights: str | None = None) -> dict:
     """Запись происхождения входа, сделанного из фото `raw` (исходные байты) единой цепочкой с набором шагов `steps`; `shape` — готовая вырезка полного холста (RGBA) или (для тестов) готовый `pixels` — хеш содержимого."""
     if shape is None and pixels is None:
         raise ValueError('нужна готовая вырезка (shape) — хеш её содержимого входит в запись')
@@ -63,7 +84,13 @@ def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str 
     if pick not in PICKS:
         raise ValueError(f'pick={pick!r}: допустимо {PICKS}')
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    mask = {'source': MASK_SOURCE, 'repo': BIREFNET_REPO, 'revision': BIREFNET_REVISION}
+    if mask_source not in (None, *MASK_SOURCES):
+        raise ValueError(f'mask_source={mask_source!r}: допустимо {MASK_SOURCES}')
+    mask = {'source': mask_source or MASK_SOURCE, 'repo': BIREFNET_REPO, 'revision': BIREFNET_REVISION}
+    if mask['source'] == MASK_SOURCE_GPU:
+        if not mask_weights:
+            raise ValueError('маска с видеокарты без отпечатка весов (mask_weights) — метку не пишем')
+        mask['weights'] = mask_weights
     if mask_cache:
         mask['cache'] = mask_cache          # дисковый кэш сырой маски включён (T-175/mask-cache): правило в метке; выключен — поля нет, метка прежняя
     return {'format': ORIGIN_FORMAT, 'method': METHOD, 'chain_version': CHAIN_VERSION, 'steps': st, 'pick': pick,
@@ -74,7 +101,7 @@ def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str 
             'created': now.astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
 
 
-def check(origin) -> list[str]:
+def check(origin, allowed: list[dict] | None = None) -> list[str]:
     """Ошибки записи происхождения (пусто = вход сделан актуальной цепочкой). Каждая — фраза для человека, без исключений."""
     if not isinstance(origin, dict):
         return ['нет метки происхождения (поле origin): вход сделан не единым модулем вырезки — сделай его заново `salad/trellis/make_inputs.py`']
@@ -94,8 +121,11 @@ def check(origin) -> list[str]:
     if origin.get('pick') not in PICKS:
         errs.append(f'pick={origin.get("pick")!r}: допустимо {PICKS}')
     m = origin.get('mask')
-    if not isinstance(m, dict) or (m.get('source'), m.get('repo'), m.get('revision')) != (MASK_SOURCE, BIREFNET_REPO, BIREFNET_REVISION):
-        errs.append(f'источник маски {m!r} ≠ {{source: {MASK_SOURCE}, repo: {BIREFNET_REPO}, revision: {BIREFNET_REVISION[:8]}…}}')
+    ok_src = allowed if allowed is not None else allowed_sources()
+    if not isinstance(m, dict) or not any((m.get('source'), m.get('repo'), m.get('revision')) == (x['source'], x['repo'], x['revision'])
+                                          and (not x.get('weights') or m.get('weights') == x['weights']) for x in ok_src):
+        errs.append(f'источник маски {m!r} не в списке допущенных (rules/cutout-mask-sources.json): '
+                    + ', '.join(f'{x["source"]}@{x["revision"][:8]}' + ('+веса' if x.get('weights') else '') for x in ok_src))
     code = origin.get('code')
     if not isinstance(code, str) or not re.fullmatch(r'[0-9a-f]{7,40}', code):
         errs.append(f'версия кода {code!r}: нужен хеш коммита (git недоступен при сборке входа?)')

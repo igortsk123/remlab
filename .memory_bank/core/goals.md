@@ -8,8 +8,8 @@ importance: high
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-12-02
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Goals — платформа «планировка → 3D с мебелью» (ADR-0496; до 28.11 — «Смета-first» ADR-0016)

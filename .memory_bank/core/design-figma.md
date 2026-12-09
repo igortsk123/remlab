@@ -8,8 +8,8 @@ importance: med
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-12-03
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Дизайн демо в Фигме — Tier 1 сводка

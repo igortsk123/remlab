@@ -3,8 +3,10 @@ tier: 2
 topic: paint-cycles-1123
 title: Круги покраски до «в целом хорошо»
 scope: Круги покраски до «в целом хорошо» (владелец 23.11 TG 2256/2258/2260): прогон → снимки со всех сторон → косяки → GPT → план → проба
-updated: 2026-11-24
-status: in_progress
+updated: 2026-12-09
+status: partial
+pause_reason: без движения с 24.11 — покраска ведётся по канону plans/paint-photo-fill-01.md
+resume_trigger: слово директора или владельца вернуть круги
 importance: high
 owner: директор (algor)
 source: manual

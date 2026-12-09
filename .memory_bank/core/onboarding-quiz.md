@@ -8,8 +8,8 @@ importance: med
 source: manual
 status: draft
 source_of_truth: canonical
-last_verified: 2026-12-01
-review_after: 2026-12-05
+last_verified: 2026-12-09
+review_after: 2027-01-09
 ---
 
 # Опрос-знакомство — Tier 1 (метаплан `onb-00-quiz-master`, ADR-0330)

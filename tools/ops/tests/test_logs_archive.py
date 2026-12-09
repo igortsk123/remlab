@@ -930,3 +930,59 @@ def test_rules_file_has_stale_holder_hours_and_default_is_off(tmp_path, monkeypa
     p.write_text(_j.dumps({'archive': {}}))
     monkeypatch.setenv('LOGS_ARCHIVE_RULES', str(p))
     assert la.rules()['stale_holder_hours'] is None                                              # нет ключа — выключено, держит как раньше
+
+
+# ───────────── T-20261208-44: поиск ссылок одним проходом; сбой — WARN, а не молчаливое «всё названо» ─────────────
+def test_repo_refs_one_pass_scope_exclude_and_many_names(world):
+    src, dst, repo, r = world
+    (repo / 'tools' / 'old').mkdir(parents=True)
+    (repo / 'docs').mkdir()
+    (repo / 'tools' / 'a.py').write_text('OUT = "run-65-slepaya"  # и run-7\n')
+    (repo / 'tools' / 'old' / 'b.txt').write_text('run-excluded\n')
+    (repo / 'tools' / 'bin.dat').write_bytes(b'\0\1run-in-binary\0')
+    (repo / 'tools' / 'gone.py').write_text('x\n')
+    os.symlink('../logs/run-linked', repo / 'tools' / 'link')
+    (repo / 'docs' / 'c.md').write_text('run-outside-scope\n')
+    _commit(repo)
+    (repo / 'tools' / 'gone.py').unlink()                                            # в индексе есть, в копии нет — не сбой
+    (repo / 'tools' / 'untracked.py').write_text('run-untracked\n')
+    want = ['run-65', 'run-65-slepaya', 'run-7', 'run-excluded', 'run-in-binary', 'run-linked', 'run-outside-scope', 'run-untracked']
+    want += [f'net-{i:04d}' for i in range(600)]
+    la.REF_WARNS.clear()
+    got = la.repo_refs(want, str(repo), ['tools/old'], ['tools'])
+    assert got == {'run-65', 'run-65-slepaya', 'run-7', 'run-in-binary', 'run-linked'}         # подстрока, как у прежнего grep -F
+    assert la.REF_WARNS == []
+
+
+@pytest.mark.parametrize('boom', ['timeout', 'not-a-repo', 'unreadable'])
+def test_repo_refs_failure_holds_everything_and_warns(world, monkeypatch, tmp_path, boom):
+    src, dst, repo, r = world
+    where = str(repo)
+    if boom == 'timeout':
+        def slow(*a, **k):
+            raise subprocess.TimeoutExpired('git', 300)
+        monkeypatch.setattr(la.subprocess, 'run', slow)
+    elif boom == 'not-a-repo':
+        where = str(tmp_path / 'empty')
+        os.mkdir(where)
+        monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path))
+    else:
+        if os.geteuid() == 0:
+            pytest.skip('root читает любой файл')
+        os.chmod(repo / 'plan.md', 0)
+    la.REF_WARNS.clear()
+    assert la.repo_refs(['a-1', 'b-2'], where) == {'a-1', 'b-2'}
+    assert len(la.REF_WARNS) == 1 and la.REF_WARNS[0].startswith('WARN:logs_archive_refs:') and 'все 2 папок' in la.REF_WARNS[0]
+
+
+def test_main_prints_refs_warn_and_moves_nothing(world, monkeypatch, capsys, tmp_path):
+    src, dst = _main_env(monkeypatch, world, tmp_path, 14.4)
+    mk(src / 't-day', {'a': 1000}, 3)
+    empty = tmp_path / 'empty'
+    empty.mkdir()
+    monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path))
+    monkeypatch.setenv('LOGS_ARCHIVE_REPO', str(empty))
+    assert la.main(['--apply', '--digest', '--if-low']) == 0
+    out = capsys.readouterr().out
+    assert any(ln.startswith('WARN:logs_archive_refs:') for ln in out.splitlines())
+    assert (src / 't-day').is_dir() and not (src / 't-day').is_symlink()

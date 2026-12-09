@@ -9,7 +9,8 @@
   mask_cpu(img)                       — ЕДИНСТВЕННАЯ копия сырой маски на ЦП: полная BiRefNet, float32, ревизия закреплена (`cutout_origin.BIREFNET_REVISION`).
                                         (прежние копии: `cutout_sync.mask_local` и `trellis/make_inputs.cpu_cutout` — теперь вызывают её)
   cut_shape(src, net, role, steps=()) — цепочка до обрезки: гибрид → связность → заливка дыр → (счётчик «срезал бы» хвосты у пола) → щели → студийный белый фон → коллаж → кромка →
-                                        (главный предмет) → мягкий край → тень на полу внутри вырезки («состав», `floor_shadow`, T-20261208-38). Возвращает (RGBA на полном холсте, info).
+                                        (главный предмет) → мягкий край → тень на полу внутри вырезки («состав», `floor_shadow`, T-20261208-38) → возврат съеденной чистками
+                                        кромки (белое на белом, хром; `edge_keep`, T-20261208-42). Возвращает (RGBA на полном холсте, info).
   chain_cut(src, net, role, steps=()) — то же + обрезанная копия, вердикт маски, `photo` (то, что раньше делал `cutout_sync.chain`): (shape, cut, info).
   crop_box(shape)                     — рамка обрезки (зеркало `PRE.trim_alpha`).
 
@@ -35,6 +36,7 @@ from PIL import Image
 
 import collage
 import components
+import edge_keep
 import floor_shadow
 import hybrid_mask
 import preprocess as PRE
@@ -85,6 +87,21 @@ def mask_cpu(img: Image.Image) -> Image.Image:
     if cfg['enabled']:
         MC.put(alpha, src, tag, cfg)         # не бросает: нет места/не пишется — строка, результат остаётся
     return out
+
+
+def mask_net(img: Image.Image) -> tuple[Image.Image, str, str | None]:
+    """Сырая маска для входа формы → (RGBA, источник, отпечаток весов или None). Маска с видеокарты Salad берётся ТОЛЬКО из своего хранилища (`mask_cache.gpu_rules`, ключ
+    `env_tag_gpu`; по умолчанию выключено) и только если фото уже там; нет — считаем на ядрах (`mask_cpu`), источник честно ядерный. Модель здесь не грузится при попадании.
+    Хранилище пишет `salad/trellis/mask_import.py` после сверки весов ноды с закреплённой ревизией."""
+    src = img.convert('RGB')
+    g = MC.gpu_rules()
+    if g['enabled']:
+        hit = MC.get(src, MC.env_tag_gpu(BIREFNET_REPO, BIREFNET_REVISION, g['weights']), g)
+        if hit is not None:
+            out = src.convert('RGBA')
+            out.putalpha(hit)
+            return out, CO.MASK_SOURCE_GPU, g['weights']
+    return mask_cpu(img), CO.MASK_SOURCE, None
 
 
 def pick_main_object(cut: Image.Image) -> tuple[Image.Image, dict]:
@@ -218,7 +235,11 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
     shape, floor = floor_shadow.apply(src, shape, role)
     if floor:
         info['floor_shadow'] = floor
-    if steps:       # только у входа формы: ночная оценка (steps пуст) своих отчётов не меняет
+    # кромка, съеденная чистками выше (T-20261208-42): где сеть уверена в товаре, выкусы и точки цвета товара возвращаются; нечего вернуть — вырезка и отчёт те же
+    shape, kept = edge_keep.apply(src, net, shape, role, info)
+    if kept:
+        info['edge_keep'] = kept
+    if steps:      # только у входа формы: ночная оценка (steps пуст) своих отчётов не меняет
         info['chain'] = {'version': CO.CHAIN_VERSION, 'steps': sorted(steps)}
     return shape, info
 
@@ -260,11 +281,16 @@ def make_input(raw: bytes, role: str | None, steps=CO.STEPS_ALL, net: Image.Imag
     Возвращает (shape RGBA полного холста, обрезанная копия, info, origin). Решать «годен ли» (размер, коллаж, сбой гибрида) — вызывающему: отчёт в `info`."""
     src = Image.open(io.BytesIO(raw)).convert('RGB')
     cache = None
+    mask_src, mask_w = CO.MASK_SOURCE, None
     if net is None:
-        net = mask_cpu(src)
-        cache = MC.label()             # правила кэша масок — в метке (только когда кэш включён и маска реально шла через `mask_cpu`; выключен — метка прежняя)
+        net, mask_src, mask_w = mask_net(src)
+        if mask_src == CO.MASK_SOURCE:
+            cache = MC.label()         # правила кэша масок — в метке (только когда кэш включён и маска реально шла через `mask_cpu`; выключен — метка прежняя)
     shape, cut, info = chain_cut(src, net, role=role, steps=steps)
-    origin = CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'), mask_cache=cache)
+    origin = CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'), mask_cache=cache,
+                      **({'mask_source': mask_src, 'mask_weights': mask_w} if mask_src != CO.MASK_SOURCE else {}))
     if (info.get('floor_shadow') or {}).get('applied'):
         origin['floor_shadow'] = info['floor_shadow']['matting']       # метка: низ этой вырезки — из matting
+    if (info.get('edge_keep') or {}).get('applied'):
+        origin['edge_keep'] = info['edge_keep']['returned_px']         # метка: сколько точек кромки возвращено
     return shape, cut, info, origin

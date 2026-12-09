@@ -192,6 +192,12 @@
       "queue": "mesh-q-mask",
       "_why": "ТОЛЬКО ПЕРЕВЫРЕЗКА ТОВАРОВ /demo (T-20261119-104, владелец TG 2098/2102): режим MASK_ONLY — нода считает лишь маску BiRefNet (Hunyuan не грузится), цепочку вырезки гоняет `cutout_redo.py` у нас. Образ mask-102fcd64 (digest ...cdf9b6ba5, слой кода поверх боевого bb42eb56 — `salad/image_append.py`). 1 реплика, создана остановленной; в SALAD_GROUP её нет. Потолок $3, гасит `cutout_redo.py` сам (проверка stopped)."
     },
+    "mesh-q-mask32-canary": {
+      "tier": "low",
+      "price_class": "RTX 4060 Ti (16 GB)",
+      "queue": "mesh-q-mask32",
+      "_why": "ТОЛЬКО ПРОБА МАСКИ С ВИДЕОКАРТЫ FP32 (T-20261208-42, совет 290): режим MASK_ONLY, но маска считается в float32 с выключенным TF32 (задание mask_precision=fp32) и в ответе — отпечаток весов; образ mask32-3d1653f0 (слой worker.py+preprocess.py поверх mask-102fcd64, `salad/image_append.py`). 1 реплика, создана остановленной; в SALAD_GROUP её нет. Потолок пробы 0,3 долл., не дала машину за 40 мин — стоп; гасит `cutout_redo.py` сам (проверка stopped)."
+    },
     "mesh-q-greytop2-canary": {
       "tier": "low",
       "price_class": "RTX 4060 Ti (16 GB)",

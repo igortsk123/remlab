@@ -6,7 +6,7 @@
 
 ЧТО УЕЗЖАЕТ (правила — tools/scout/rules/dev-disk.json → archive): папка первого уровня src, у которой
   • самый свежий файл (и сама папка) старше `days` суток (по умолчанию 5);
-  • на её ИМЯ нет ссылок из КОДА (`git grep -F` по имени в `refs_scope`: tools/, app/, lib/, .github/ … — код, правила tools/scout/rules, CI; T-20261124-67) —
+  • на её ИМЯ нет ссылок из КОДА (подстрока имени в отслеживаемых файлах `refs_scope`: tools/, app/, lib/, .github/ … — код, правила tools/scout/rules, CI; T-20261124-67) —
     «на неё ссылаются» = остаётся. Упоминание в `.memory_bank/**` (брифы, планы, паспорта, ADR) папку НЕ держит: у неё лишь пометка «упомянута в N доках» (пути из памяти
     продолжают работать — на месте остаётся ссылка). Нет `refs_scope` в правилах — как раньше, весь репозиторий (минус `refs_exclude`);
   • она не вход/выход ЖИВОГО прогона (`live_refs`): путь на неё в командной строке любого живого процесса, держателя heavy-slot (`holder*`, строка cmd=) и реестра
@@ -225,25 +225,48 @@ def sizes(path: str) -> tuple[int, int]:
     return total, freed
 
 
+REF_WARNS: list = []                                    # строки «поиск ссылок не удался» за этот запуск (main печатает: молча «всё названо» — переносили бы ноль неделями)
+
+
 def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list | None = None) -> set:
-    """Какие из имён встречаются в отслеживаемых файлах репозитория (один `git grep -o -F -f`: печатает найденные подстроки); `scope` — только эти пути (код), иначе весь репозиторий."""
+    """Какие из имён встречаются (подстрокой) в отслеживаемых файлах репозитория; `scope` — только эти пути (код), иначе весь репозиторий.
+    ОДИН проход по файлам из `git ls-files` (T-20261208-44): прежний `git grep -F -f` перебирал все имена на каждой строке и на ~170 именах не укладывался
+    в 300 с — все папки молча считались названными. Не смогли проверить — по-прежнему считаем, что ссылаются на всё, но пишем WARN в REF_WARNS."""
     if not names:
         return set()
-    with tempfile.NamedTemporaryFile('w', suffix='.pat', delete=False) as f:
-        f.write('\n'.join(names) + '\n')
-        pat = f.name
     try:
-        r = subprocess.run(['git', '-C', repo, 'grep', '-h', '-o', '-F', '-f', pat, '--'] + list(scope or ['.']) + [f':(exclude){x}' for x in (exclude or [])], capture_output=True, text=True, timeout=300)
-        if r.returncode not in (0, 1):                       # 1 — совпадений нет (норма); больше — git не смог (нет репо и т.п.)
-            return set(names)
-        return {ln.strip() for ln in r.stdout.splitlines() if ln.strip()}
-    except (OSError, subprocess.SubprocessError):
-        return set(names)                                    # не смогли проверить — считаем, что ссылаются на всё (ничего не переносим)
-    finally:
-        try:
-            os.unlink(pat)
-        except OSError:
-            pass
+        r = subprocess.run(['git', '-C', repo, 'ls-files', '-z', '--'] + list(scope or ['.']) + [f':(exclude){x}' for x in (exclude or [])], capture_output=True, timeout=300)
+        if r.returncode != 0:
+            raise OSError(f'git ls-files код {r.returncode}: {os.fsdecode(r.stderr).strip()[:160]}')
+        left = {n: os.fsencode(n) for n in names}
+        found: set = set()
+        base = os.fsencode(repo)
+        for rel in r.stdout.split(b'\0'):
+            if not left:
+                break
+            if not rel:
+                continue
+            path = os.path.join(base, rel)
+            try:
+                mode = os.lstat(path).st_mode
+                if stat.S_ISLNK(mode):
+                    data = os.readlink(path)                    # ссылка в репозитории: названо то, куда она ведёт
+                elif stat.S_ISREG(mode):
+                    with open(path, 'rb') as f:
+                        data = f.read()
+                else:
+                    continue                                    # подмодуль и прочее не файл
+            except FileNotFoundError:
+                continue                                        # удалён в рабочей копии, но ещё в индексе
+            for n in [n for n, b in left.items() if b in data]:
+                found.add(n)
+                del left[n]
+        return found
+    except (OSError, subprocess.SubprocessError) as e:
+        line = f'WARN:logs_archive_refs: поиск ссылок в репозитории не удался ({type(e).__name__}: {str(e)[:200]}) — все {len(names)} папок считаю названными: ничего из них не переношу и не удаляю'
+        if line not in REF_WARNS:
+            REF_WARNS.append(line)
+        return set(names)
 
 
 def worktree_paths(repo: str) -> set:
@@ -1068,6 +1091,8 @@ def worktrees_report(r: dict, repo: str, now: float | None = None, busy=None, as
     with ThreadPoolExecutor(max_workers=int(r['wt']['jobs'])) as ex:
         infos = list(ex.map(lambda w: wt_info(w, repo, r, now, busy), wts))
     big = big_outputs(infos, repo, r)
+    for ln in REF_WARNS:
+        print(ln, file=sys.stderr)                            # stderr: не ломает --json
     rev = _git(repo, 'rev-parse', '--short', r['wt']['base'])[1].strip()
     if as_json:
         print(json.dumps({'base': r['wt']['base'], 'base_sha': rev, 'worktrees': [{k: v for k, v in i.items() if k != 'entries'} for i in infos], 'big': big}, ensure_ascii=False, indent=1))
@@ -1289,6 +1314,7 @@ def growth_check(r: dict, now: float | None = None, du=None, state_path: str | N
 
 def main(argv: list) -> int:
     apply_ = '--apply' in argv
+    REF_WARNS.clear()
     r = rules()
     global MONITOR_MAX_H
     MONITOR_MAX_H = r.get('monitor_max_h')                    # забытые наблюдатели tail -F старше порога папку не держат (T-89)
@@ -1340,13 +1366,15 @@ def main(argv: list) -> int:
         todo = todo[:limit]
     hdd_todo, hdd_skipped = hdd_candidates(r, repo) if ('--prune-hdd' in argv or not apply_) else ([], [])
     if '--json' in argv:
-        print(json.dumps({'todo': todo, 'skipped': skipped, 'src': r['src'], 'dst': r['dst'], 'days': r['days'], 'hdd_prune': {'todo': hdd_todo, 'skipped': hdd_skipped}}, ensure_ascii=False, indent=1))
+        print(json.dumps({'todo': todo, 'skipped': skipped, 'warns': REF_WARNS, 'src': r['src'], 'dst': r['dst'], 'days': r['days'], 'hdd_prune': {'todo': hdd_todo, 'skipped': hdd_skipped}}, ensure_ascii=False, indent=1))
         return 0
     tot = sum(c['total'] for c in todo)
     fr = sum(c['freed'] for c in todo)
     if why_days:
         print(why_days)
     print(f'{r["src"]} → {r["dst"]} · старше {r["days"]} сут и без ссылок из репозитория: {len(todo)} папок, {tot / GB:.1f} ГБ, освободит {fr / GB:.1f} ГБ ({"ПЕРЕНОС" if apply_ else "сухо"})')
+    for ln in REF_WARNS:                                      # T-20261208-44: «0 папок» из-за несработавшего поиска ссылок не должно выглядеть как «нечего переносить»
+        print(ln)
     for c in todo:
         print(f'  {"перенесу" if not apply_ else "переношу"} {c["name"]}  {c["total"] / GB:.2f} ГБ, освободит {c["freed"] / GB:.2f} ГБ, возраст {c["age_d"]} сут' + (f', упомянута в {c["docs"]} доках' if c.get('docs') else ''))
     for n, why in skipped:
