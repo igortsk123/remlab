@@ -55,7 +55,7 @@ draft → in_progress → completed → перенос в completed_plans/
 | paint-trial-item-01 | Пробный товар по кругу — хронология (совет Fable → опыт → статус) | in_progress | — | 2026-11-25 |
 | paint-photo-fill-01 | Покраска «фото + заливка» — порядок v3 (ADR-0457) | partial | — | 2026-12-08 |
 | paint-material-01 | Покраска — деталь → материал → вся деталь | in_progress | — | 2026-11-25 |
-| paint-cycles-1123 | Круги покраски до «в целом хорошо» | in_progress | — | 2026-11-24 |
+| paint-cycles-1123 | Круги покраски до «в целом хорошо» | partial | — | 2026-12-09 |
 | mesh-models-trial-01 | Проба открытых генераторов мешей против Hunyuan3D 2.1 | partial | — | 2026-12-05 |
 | logs-archive-stale-holders-01 | — | draft | — | 2026-11-26 |
 | heredoc-guard-01 | Хук против heredoc/herestring в Bash агентов | in_progress | — | 2026-11-26 |
