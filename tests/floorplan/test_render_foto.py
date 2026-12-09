@@ -53,7 +53,8 @@ def test_jid_alfavit_spool_stabilen_i_razlichen():
     assert re.fullmatch(r'[A-Za-z0-9_-]{22}', a) and a == RF.jid_of('e001-01942f62') and a != b
 
 
-def test_vyklyuchatel_enabled_0_nichego_ne_delaet(monkeypatch, capsys):
+def test_vyklyuchatel_enabled_0_nichego_ne_delaet(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv('ETAZHI_FOTO_OUT', str(tmp_path))                   # карточка прогона RUN.json (@carded) — во временную папку, не в рабочую
     monkeypatch.setattr(RF, 'rules', lambda path=None: {**RF.DEFAULTS, 'enabled': 0})
     monkeypatch.delitem(sys.modules, 'render_tour', raising=False)
     assert RF.main(['e001-x']) == 0                                       # даже листа нет — до чтения данных не доходит
