@@ -5,6 +5,9 @@
 значки (`trial.mebel_znachki`, `trial.panels[].furniture`). Комната тура — весь контур комнаты (`rooms_geo[].poly`), не вырезанное «ядро»:
 мебель стоит там, где её поставила нейросеть, в любой части комнаты.
 
+Исключения из «кодом не двигаем» — общие правила владельца: стулья к обеденному столу (`opus_stulya.py`) и мебель не загораживает двери — уменьшить, иначе
+сдвинуть, иначе убрать (`opus_dveri.py`, правила `dveri_ne_zagorazhivat`, выключатель `enabled`).
+
 Решает кодом только одно, чего в ответе нет: КУДА СМОТРИТ предмет (`facing`: спинкой к ближней стене, стул — к столу) — правила
 `rules/opus-mebel-tur.json`. Сборка отдельная: сайт /try её не вызывает.
 
@@ -29,6 +32,7 @@ from shapely.geometry.polygon import orient  # noqa: E402
 from shapely.ops import nearest_points  # noqa: E402
 
 import korobki as K  # noqa: E402
+import opus_dveri as OD  # noqa: E402
 import opus_stulya as OS  # noqa: E402
 
 RULES = os.path.join(HERE, 'rules', 'opus-mebel-tur.json')
@@ -331,7 +335,9 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     levels = furniture_of(plan, kcfg)
     stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0, 'storona_nasha': 0,
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
-             'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0}}
+             'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
+             'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'umensheno': 0, 'sdvinuto': 0, 'ubrano': 0},
+             'dveri_ubrano': []}
     rooms_geo, variants, plan2d = {}, [], {}
     entries = {r['id']: r for r in data['apartment_rooms']}
     for panel in result['panels']:
@@ -360,6 +366,14 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 here = here + [x for x in new if x]
                 for k, v in sc.items():
                     stats['stulya'][k] += v
+            dcfg = cfg.get('dveri_ne_zagorazhivat') or {}
+            if dcfg.get('enabled'):                       # Н5: мебель не загораживает двери — уменьшить, иначе сдвинуть, иначе убрать (`opus_dveri.py`)
+                dz = OD.zony([o for o in geo['poly_openings'] if o.get('kind') in dcfg['vidy']], (x0, y0), geo['poly'], P, dcfg)
+                here, sc = OD.prover(here, dz, P, dcfg, _unit, cfg.get('ploskie', {}))
+                for k, v in sc.items():
+                    if k != 'ubrano_spisok':
+                        stats['dveri'][k] += v
+                stats['dveri_ubrano'] += [{'room': rid, 'type': t} for t in sc['ubrano_spisok']]
             out_items = []
             seen_roles: dict = {}
             for it in here:
@@ -444,7 +458,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
         else:
             p.pop('furniture', None)
     TB.assert_public(data, [], goods=True)
-    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['items'] - stats['stulya']['dobavleno'])      # этаж или комната без тура — предмет не показан
+    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['items'] - stats['stulya']['dobavleno'] + stats['dveri']['ubrano'])   # этаж или комната без тура — предмет не показан; убранные с двери — в `dveri.ubrano`
     return stats
 
 
