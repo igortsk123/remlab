@@ -2,7 +2,7 @@
 workstream: mesh
 slug: mesh-blik-metall-cvet-01
 title: "Модели товаров: убрать запечённые блики, хром → матовый металл, подкраска цвета модели под фото (владелец 09.12 TG 4967–4976, «1 да», «затем код»)"
-status: paused
+status: partial
 pause_reason: "владелец TG 3954 09.12: модель пока не правим — до результатов варианта С (Pixal3D)"
 resume_trigger: "итог mesh-variant-c-pixal3d-01 Ш4 (страница А | С) показан владельцу"
 created: 2026-12-09

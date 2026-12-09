@@ -8,6 +8,12 @@ BiRefNet-matting (сеть в проверке не грузится — под�
 """
 import os
 import sys
+import types
+
+try:
+    import torch  # noqa: F401
+except ImportError:                      # CI без torch: preprocess (через cutout_one) использует его только внутри функций
+    sys.modules['torch'] = types.ModuleType('torch')
 
 import numpy as np
 from PIL import Image
