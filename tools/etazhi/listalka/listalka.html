@@ -1,0 +1,137 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><title>Планы этажей — лист за листом</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#FAF7F2;color:#2A2522;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+#app{max-width:1280px;margin:0 auto;padding:10px 14px 24px;min-height:100%;display:flex;flex-direction:column}
+.bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#FAF7F2;padding:8px 0 10px}
+.nav{display:flex;align-items:center;gap:10px}
+.arr{width:46px;height:46px;border-radius:50%;border:1px solid #e3d9cc;background:#fff;color:#2A2522;font-size:26px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0 0 3px}
+.arr:disabled{opacity:.35;cursor:default}
+.cnt{font-weight:700;font-size:17px;min-width:150px;text-align:center}
+.cnt small{display:block;font-weight:400;font-size:12px;color:#8a6d5c;overflow-wrap:anywhere}
+.go{background:#B06A4A;color:#fff;text-decoration:none;padding:11px 22px;border-radius:99px;font-weight:600;white-space:nowrap;border:0;font-size:15px}
+.go.off{background:#d8d0c6;pointer-events:none}
+.card{background:#fff;border-radius:16px;padding:12px;box-shadow:0 2px 10px rgba(0,0,0,.05);flex:1;touch-action:pan-y}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pic{position:relative;display:flex;align-items:center;justify-content:center;height:min(66vh,620px);background:#fff;border:1px solid #eee7dd;border-radius:10px;overflow:hidden}
+.pic.lst{cursor:zoom-in}
+.pic img{width:100%;height:100%;object-fit:contain}
+.pic .tag{position:absolute;left:8px;top:8px;z-index:2;background:rgba(42,37,34,.72);color:#fff;font-size:12px;padding:3px 9px;border-radius:99px;pointer-events:none}
+.net{padding:14px;text-align:center;color:#8a6d5c}
+/* наш план — вектор: SVG вставлен в страницу, масштаб и перетаскивание прямо в рамке */
+.vw{touch-action:pan-y;user-select:none;-webkit-user-select:none;background:#FAF7F2}
+.vw.zoomed{touch-action:none;cursor:grab}
+.vw.drag{cursor:grabbing}
+.vw svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.vb{position:absolute;right:8px;bottom:8px;z-index:3;display:flex;gap:6px}
+.vb button{min-width:40px;height:40px;border-radius:99px;border:1px solid #e3d9cc;background:rgba(255,255,255,.95);color:#2A2522;font-size:20px;line-height:1;cursor:pointer;padding:0 10px}
+.vb button.t{font-size:13px;font-weight:600}
+.wait{color:#8a6d5c;padding:20px;text-align:center}
+.foot{margin-top:10px;color:#6d655e;display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.hint{margin:10px 2px 0;color:#9a8f85;font-size:12.5px}
+@media(max-width:640px){
+  .pair{grid-template-columns:1fr}
+  .pic{height:auto;min-height:150px;max-height:30vh}.pic img{height:auto;max-height:30vh}
+  .pic.vw{height:46vh;max-height:none}
+  .cnt{min-width:96px;font-size:15px}.go{padding:10px 16px}
+}
+#fs{position:fixed;inset:0;z-index:50;background:#FAF7F2;display:none}
+#fs.on{display:block}
+#fs .vw{position:absolute;inset:0;height:auto;border:0;border-radius:0}
+.fsx{position:absolute;right:12px;top:calc(12px + env(safe-area-inset-top));z-index:5;width:46px;height:46px;border-radius:50%;border:1px solid #e3d9cc;background:#fff;font-size:22px;color:#2A2522;cursor:pointer;padding:0}
+.fst{position:absolute;left:12px;top:calc(12px + env(safe-area-inset-top));background:rgba(255,255,255,.9);border:1px solid #eee7dd;border-radius:99px;padding:7px 14px;font-weight:600;z-index:5}
+#fs .vb{bottom:calc(12px + env(safe-area-inset-bottom));right:12px}
+</style></head><body>
+<div id="app">
+ <div class="bar">
+  <div class="nav"><button class="arr" id="prev" aria-label="Предыдущий лист">‹</button>
+   <div class="cnt" id="cnt"></div>
+   <button class="arr" id="next" aria-label="Следующий лист">›</button></div>
+  <a class="go" id="go" target="_blank" rel="noopener">3D-тур</a>
+ </div>
+ <div class="card" id="card"></div>
+ <p class="hint">Листать: стрелки ‹ › · клавиши ← → · свайп по листу на телефоне. План справа — вектор: колесо или щипок — приблизить, тянуть — двигать, «⤢» — на весь экран. Ссылка на лист — адрес с <b>#e015</b>. Обновлено __STAMP__ (Лондон). __LEAD__</p>
+</div>
+<div id="fs"><div class="fst" id="fst"></div><button class="fsx" id="fsx" aria-label="Закрыть">✕</button><div id="fsbox"></div></div>
+<script>
+const L=__DATA__;
+const $=id=>document.getElementById(id);
+const idx=n=>L.findIndex(x=>x.n===n);
+let cur=0;
+/* ===== вид плана: SVG вставлен как есть, масштаб — через viewBox (вектор: при приближении линии и подписи остаются чёткими) ===== */
+const cache=new Map();
+function loadSvg(name){if(!cache.has(name))cache.set(name,fetch('plan/'+name+'.svg').then(r=>{if(!r.ok)throw new Error(r.status);return r.text();}));return cache.get(name);}
+function makeView(box,name,full){
+  box.classList.add('vw');
+  const w=document.createElement('div');w.className='wait';w.textContent='Загружаю план…';box.appendChild(w);
+  const bar=document.createElement('div');bar.className='vb';
+  bar.innerHTML=(full?'':'<button class="t" data-a="full" aria-label="На весь экран">⤢</button>')+'<button data-a="in" aria-label="Приблизить">+</button><button data-a="out" aria-label="Отдалить">−</button><button class="t" data-a="reset" aria-label="Весь план">весь</button>';
+  box.appendChild(bar);
+  let svg=null,vb0=null,vb=null;const pts=new Map();let pinch=null;
+  const set=()=>{svg.setAttribute('viewBox',vb.join(' '));box.classList.toggle('zoomed',vb[2]<vb0[2]*0.98);};
+  const clamp=()=>{const[x0,y0,w0,h0]=vb0;let[x,y,w,h]=vb;w=Math.min(w,w0);h=Math.min(h,h0);w=Math.max(w,w0/40);h=Math.max(h,h0/40);
+    x=Math.max(x0-w*0.3,Math.min(x0+w0-w*0.7,x));y=Math.max(y0-h*0.3,Math.min(y0+h0-h*0.7,y));vb=[x,y,w,h];};
+  /* окно вмещает viewBox по «meet»: пересчёт долей окна в единицы плана с учётом полей */
+  const geom=()=>{const r=box.getBoundingClientRect(),k=Math.min(r.width/vb[2],r.height/vb[3]);return{r,k,ox:(r.width-vb[2]*k)/2,oy:(r.height-vb[3]*k)/2};};
+  const zoomAt=(f,cx,cy)=>{if(!svg)return;const g=geom(),px=vb[0]+(cx-g.r.left-g.ox)/g.k,py=vb[1]+(cy-g.r.top-g.oy)/g.k;
+    const nw=Math.min(vb0[2],Math.max(vb0[2]/40,vb[2]/f)),nh=nw*vb[3]/vb[2],nk=Math.min(g.r.width/nw,g.r.height/nh);
+    vb=[px-(cx-g.r.left-(g.r.width-nw*nk)/2)/nk,py-(cy-g.r.top-(g.r.height-nh*nk)/2)/nk,nw,nh];clamp();set();};
+  const mid=()=>{const r=box.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2];};
+  loadSvg(name).then(t=>{
+    if(!box.isConnected)return;
+    const d=document.createElement('div');d.innerHTML=t;svg=d.querySelector('svg');if(!svg)throw new Error('нет svg');
+    w.remove();svg.removeAttribute('width');svg.removeAttribute('height');svg.setAttribute('preserveAspectRatio','xMidYMid meet');
+    svg.style.cssText='position:absolute;inset:0;width:100%;height:100%;display:block';
+    vb0=svg.getAttribute('viewBox').split(/[\s,]+/).map(Number);vb=vb0.slice();box.insertBefore(svg,bar);set();box._svg=svg;
+  }).catch(()=>{w.textContent='План не загрузился. Обновите страницу.';});
+  box.addEventListener('wheel',e=>{if(!svg)return;e.preventDefault();zoomAt(e.deltaY<0?1.25:1/1.25,e.clientX,e.clientY);},{passive:false});
+  box.addEventListener('pointerdown',e=>{if(!svg||e.target.closest('.vb'))return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pts.size===2){const[a,b]=[...pts.values()];pinch=Math.hypot(a.x-b.x,a.y-b.y);box.classList.add('zoomed');}
+    try{box.setPointerCapture(e.pointerId);}catch(_){}});
+  box.addEventListener('pointermove',e=>{if(!svg||!pts.has(e.pointerId))return;const p=pts.get(e.pointerId);
+    if(pts.size===1&&box.classList.contains('zoomed')){const g=geom();vb[0]-=(e.clientX-p.x)/g.k;vb[1]-=(e.clientY-p.y)/g.k;clamp();set();box.classList.add('drag');}
+    else if(pts.size===2&&pinch){pts.set(e.pointerId,{x:e.clientX,y:e.clientY});const[a,b]=[...pts.values()],d=Math.hypot(a.x-b.x,a.y-b.y);zoomAt(d/pinch,(a.x+b.x)/2,(a.y+b.y)/2);pinch=d;return;}
+    pts.set(e.pointerId,{x:e.clientX,y:e.clientY});});
+  const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)box.classList.remove('drag');if(svg)set();};
+  box.addEventListener('pointerup',up);box.addEventListener('pointercancel',up);
+  bar.addEventListener('click',e=>{const a=e.target.closest('button');if(!a||!svg&&a.dataset.a!=='full')return;const[cx,cy]=mid();
+    if(a.dataset.a==='in')zoomAt(1.5,cx,cy);else if(a.dataset.a==='out')zoomAt(1/1.5,cx,cy);else if(a.dataset.a==='reset'){vb=vb0.slice();set();}else if(a.dataset.a==='full')openFs(L[cur]);});
+  box._zoomed=()=>box.classList.contains('zoomed');
+  return box;
+}
+function openFs(x){$('fs').classList.add('on');$('fst').textContent='лист '+(cur+1)+' · '+x.name;const b=$('fsbox');b.innerHTML='';const v=document.createElement('div');v.className='pic';b.appendChild(v);makeView(v,x.name,true);}
+function closeFs(){$('fs').classList.remove('on');$('fsbox').innerHTML='';}
+$('fsx').onclick=closeFs;
+/* ===== листалка ===== */
+function fromHash(){const h=(location.hash||'').replace('#','').toLowerCase();const m=h.match(/^e?(\d{1,3})/);if(!m)return 0;const k=idx('e'+String(+m[1]).padStart(3,'0'));return k<0?0:k;}
+function show(k,push){
+  cur=Math.max(0,Math.min(L.length-1,k));const x=L[cur];
+  $('cnt').innerHTML='лист '+(cur+1)+' из '+L.length+'<small>'+x.name+'</small>';
+  $('prev').disabled=cur===0;$('next').disabled=cur===L.length-1;
+  const go=$('go');
+  if(x.ok){go.href='t/?p='+x.name+'&quiz=0&lang=ru';go.classList.remove('off');}else{go.removeAttribute('href');go.classList.add('off');}
+  const info=x.ok?'<span>комнат '+x.rooms+' · мебели '+x.items+': моделей <b>'+x.mesh+'</b> / коробок <b>'+x.box+'</b> / ковров с фото <b>'+x.kovry+'</b></span>':'<span>тура нет</span>';
+  $('card').innerHTML='<div class="pair"><div class="pic lst" id="pl"><span class="tag">лист</span><img src="img/'+x.name+'-list.jpg" alt="лист '+(cur+1)+'"></div><div class="pic" id="pp"></div></div><div class="foot">'+info+'</div>';
+  const pp=$('pp');
+  if(x.ok&&x.plan){const t=document.createElement('span');t.className='tag';t.textContent='наш план с мебелью · вектор';pp.appendChild(t);makeView(pp,x.name,false);}
+  else{pp.classList.add('net');pp.textContent=x.why||'плана нет';}
+  $('pl').onclick=()=>window.open('img/'+x.name+'-list.jpg','_blank');
+  if(push!==false){history.replaceState(null,'','#'+x.n);}
+  [cur-1,cur+1].forEach(j=>{if(L[j]){new Image().src='img/'+L[j].name+'-list.jpg';if(L[j].plan)loadSvg(L[j].name).catch(()=>{});}});
+  document.title='Лист '+(cur+1)+' из '+L.length+' — планы этажей';
+}
+$('prev').onclick=()=>show(cur-1);$('next').onclick=()=>show(cur+1);
+addEventListener('hashchange',()=>{const k=fromHash();if(k!==cur)show(k,false);});
+addEventListener('keydown',e=>{
+  if($('fs').classList.contains('on')){if(e.key==='Escape')closeFs();return;}
+  if(e.key==='ArrowLeft')show(cur-1);else if(e.key==='ArrowRight')show(cur+1);});
+/* свайп по карточке — листает; по приближенному плану не листает (там перетаскивание) */
+(()=>{let s=null;const c=$('card');
+  c.addEventListener('touchstart',e=>{const pv=e.target.closest('.vw');if(e.touches.length===1&&!(pv&&pv._zoomed&&pv._zoomed()))s={x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now(),pv};else s=null;},{passive:true});
+  c.addEventListener('touchend',e=>{if(!s)return;const t=e.changedTouches[0],dx=t.clientX-s.x,dy=t.clientY-s.y;
+    if(!(s.pv&&s.pv._zoomed&&s.pv._zoomed())&&Math.abs(dx)>60&&Math.abs(dx)>1.6*Math.abs(dy)&&Date.now()-s.t<800){show(cur+(dx<0?1:-1));}s=null;},{passive:true});})();
+show(fromHash(),false);
+</script></body></html>
