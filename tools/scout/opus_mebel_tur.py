@@ -331,7 +331,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     levels = furniture_of(plan, kcfg)
     stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0, 'storona_nasha': 0,
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
-             'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0}}
+             'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0}}
     rooms_geo, variants, plan2d = {}, [], {}
     entries = {r['id']: r for r in data['apartment_rooms']}
     for panel in result['panels']:

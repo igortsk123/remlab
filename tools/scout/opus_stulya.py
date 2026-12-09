@@ -74,10 +74,36 @@ def seats(table: dict, cfg: dict, size: tuple, unit) -> list:
     return out
 
 
+def extra_seats(table: dict, cfg: dict, size: tuple, unit) -> list:
+    """Запасные места для тех, что не влезли на длинную сторону (директор 09.12): сперва ТОРЦЫ стола (по `max(1, короткая // mesto_cm)` с каждого торца),
+    потом свободная длинная сторона плотнее — шаг `size[0] + plotno_cm`. Квадратный/круглый стол: торцы уже в основных местах — только плотная сторона."""
+    c, w, d, rot = table['c'], table['w'], table['d'], table['rot']
+    ax, ay = unit(rot), unit(rot + 90)
+    long_w = w >= d
+    L, S = (w, d) if long_w else (d, w)
+    la, sa = (ax, ay) if long_w else (ay, ax)
+    gap, ch = float(cfg['zazor_cm']), max(size)
+    out = []
+
+    def side(axis_along, axis_out, length, off, sign, pitch):
+        n = max(1, int(length // pitch))
+        for i in range(n):
+            t = length * ((i + 0.5) / n - 0.5)
+            out.append((c[0] + axis_along[0] * t + axis_out[0] * sign * off, c[1] + axis_along[1] * t + axis_out[1] * sign * off))
+
+    if L >= S * float(cfg['kvadrat_do']):
+        for sign in (1, -1):
+            side(sa, la, S, L / 2 + ch / 2 + gap, sign, float(cfg['mesto_cm']))
+    pitch = size[0] + float(cfg['plotno_cm'])
+    for sign in (1, -1):
+        side(la, sa, L, S / 2 + ch / 2 + gap, sign, pitch)
+    return out
+
+
 def dostavit(here: list, cfg: dict, P: Polygon, zones: list, make, unit) -> tuple[list, dict]:
     """→ (новые предметы комнаты, счёт {'stolov','mest','bylo','dobavleno','ne_vlezlo'}). `make(tip, c, w, d)` → предмет в формате `korobki.predmet`
     (с `rot_est=False`); `here` — предметы комнаты (в координатах листа, см)."""
-    stat = {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0}
+    stat = {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0}
     if not cfg or not int(cfg.get('enabled', 0)):
         return [], stat
     new: list = []
@@ -100,16 +126,36 @@ def dostavit(here: list, cfg: dict, P: Polygon, zones: list, make, unit) -> tupl
             j = min((k for k in range(len(places)) if k not in taken), key=lambda k: math.dist(places[k][0], h['c']), default=None)
             if j is not None:
                 taken.add(j)
-        for j, (pc, _face) in enumerate(places):
-            if j in taken:
-                continue
+        added = 0
+        failed = 0
+
+        def try_put(pc):
             r = _rect(pc, w, d, 0.0)
             if not room.contains(r) or (zone is not None and zone.intersects(r)) or any(r.buffer(-1.0).intersects(b) for b in busy):
-                stat['ne_vlezlo'] += 1
-                continue
+                return False
             item = make(chair, pc, w, d)
             item['dobavlen'] = True
             new.append(item)
             busy.append(r)
-            stat['dobavleno'] += 1
+            return True
+
+        for j, (pc, _face) in enumerate(places):
+            if j in taken:
+                continue
+            if try_put(pc):
+                added += 1
+            else:
+                failed += 1
+        moved = 0
+        if failed:                                      # не влезшие — на торцы, потом на свободную длинную сторону; «не влезло» — только остаток
+            for pc in extra_seats(t, cfg, (w, d), unit):
+                if moved >= failed:
+                    break
+                if try_put(pc):
+                    moved += 1
+        stat['perenesno'] += moved
+        stat['dobavleno'] += added + moved
+        stat['ne_vlezlo'] += failed - moved
+        if not have and not added and not moved:
+            stat['bez_stula'] += 1                      # стол остался совсем без стула
     return new, stat

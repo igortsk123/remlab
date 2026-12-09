@@ -174,20 +174,31 @@ def test_stulya_uzhe_stoyashchie_zanimayut_mesta():
     assert (st['bylo'], st['dobavleno']) == (2, 2) and all(x['c'][1] > 200 for x in new)         # обе верхние места заняты — достраиваем нижние
 
 
-def test_stulya_ne_na_prohode_k_dveri_i_ne_v_stene():
+def test_stulya_ne_na_prohode_k_dveri_mesta_perenosyatsya_na_tortsy():
     stol = item('стол обеденный', (250, 200), 140, 80)
     dver = Polygon([(180, 120), (320, 120), (320, 40), (180, 40)])      # полоса прохода над столом — верхние места закрыты
     new, st = _go([stol], zones=[dver])
-    assert st['dobavleno'] == 2 and st['ne_vlezlo'] == 2 and all(x['c'][1] > 200 for x in new)
-    at_wall = item('стол обеденный', (250, 40), 140, 80)               # у верхней стены: места за стеной не берём
-    new, st = _go([at_wall])
-    assert st['dobavleno'] == 2 and all(x['c'][1] > 40 for x in new)
+    assert (st['dobavleno'], st['perenesno'], st['ne_vlezlo']) == (4, 2, 0)    # 2 снизу + 2 не влезших перенесены на торцы (директор 09.12)
+    xs = sorted(round(x['c'][0]) for x in new if abs(x['c'][1] - 200) < 1)
+    assert len(xs) == 2 and xs[0] < 180 and xs[1] > 320                  # торцы слева и справа
+    assert all(not dver.intersects(OS._rect(tuple(x['c']), 45, 45, 0)) for x in new)
+
+
+def test_stulya_u_steny_mesta_za_stenoj_ne_berem_a_perenosim():
+    new, st = _go([item('стол обеденный', (250, 40), 140, 80)])
+    assert st['dobavleno'] == 4 and st['ne_vlezlo'] == 0 and all(OS._rect(tuple(x['c']), 45, 45, 0).within(ROOM) for x in new)
 
 
 def test_stulya_ne_na_drugom_predmete():
-    shkaf = item('шкаф', (250, 262), 200, 20)                          # впритык под столом: нижние места заняты
+    shkaf = item('шкаф', (250, 262), 200, 20)                          # впритык под столом: нижние места заняты, торцы свободны
     new, st = _go([item('стол обеденный', (250, 200), 140, 80), shkaf])
-    assert st['dobavleno'] == 2 and all(x['c'][1] < 200 for x in new)
+    assert st['dobavleno'] == 4 and st['perenesno'] == 2 and all(abs(x['c'][1] - 262) > 10 for x in new)
+
+
+def test_stulya_ne_vlezlo_tolko_ostatok_i_stol_bez_stula():
+    tesno = Polygon([(100, 150), (400, 150), (400, 250), (100, 250)])    # комната 300×100: стол 280×90 — ни места, ни торцов
+    new, st = _go([item('стол обеденный', (250, 200), 280, 90)], poly=tesno)
+    assert new == [] and st['ne_vlezlo'] > 0 and st['bez_stula'] == 1 and st['dobavleno'] == 0
 
 
 def test_stulya_vyklyuchatel():
