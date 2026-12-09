@@ -16,6 +16,16 @@
    "image_source": "jsonld_product_image",
    "image_index": 0,
    "require_sku_match": true
+  },
+  "divan.ru": {
+   "_why": "T-20261209-02 Ш2 (директор 08:00): страницы товара — на своём хосте, а `products.url` — партнёрская ссылка с адресом страницы в параметре `goto`; берём его, только если хост = `page_host`. Артикул товара = `sku` на странице (у группы вариантов — вариант с нужным sku). Фото берётся только если оно не меньше `min_px` (800×600).",
+   "page_url_param": "goto",
+   "page_host": "www.divan.ru",
+   "article_field": "article",
+   "image_source": "jsonld_product_image",
+   "image_index": 0,
+   "require_sku_match": true,
+   "min_px": [800, 600]
   }
  }
 }

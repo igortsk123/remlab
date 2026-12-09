@@ -9,12 +9,14 @@
   7) Общее правило: в коде нет имени магазина и ID товара; магазин — в rules/page-photo.json; битые правила — шаг ничего не делает.
   8) Прогон `run`: лимит считается по товарам без меша, меш-товары всегда в отчёте; без `--apply` база не пишется.
   9) load3 по-прежнему держит непустой HD (замена живёт здесь, не в SQL загрузки).
+ 10) T-20261209-02 Ш2: страница из параметра ссылки товара (только свой хост), группа вариантов, фото не меньше `min_px` (читается по заголовку).
     python tools/scout/tests/test_page_photo.py"""
 import ast
 import json
 import os
 import re
 import sys
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCOUT = os.path.abspath(os.path.join(HERE, '..'))
@@ -235,6 +237,68 @@ try:
     check('магазин вне правил — остановка', False)
 except SystemExit:
     check('магазин вне правил — остановка', True)
+
+# ---- 10. страница по ссылке товара (page_url_param), группа вариантов, минимальный размер (T-20261209-02 Ш2)
+def jpg(w, h):
+    return b'\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00' + b'\xff\xc0\x00\x11\x08' + h.to_bytes(2, 'big') + w.to_bytes(2, 'big') + b'\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01' + b'0' * 40
+
+
+def png(w, h):
+    return b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + w.to_bytes(4, 'big') + h.to_bytes(4, 'big') + b'\x08\x02\x00\x00\x00' + b'0' * 20
+
+
+def webp_x(w, h):
+    return b'RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00' + (w - 1).to_bytes(3, 'little') + (h - 1).to_bytes(3, 'little') + b'0' * 20
+
+
+def avif(w, h):
+    return b'\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1' + b'0' * 30 + b'\x00\x00\x00\x14ispe\x00\x00\x00\x00' + w.to_bytes(4, 'big') + h.to_bytes(4, 'big')
+
+
+check('размер по заголовку: jpeg/png/webp/avif', (PP.image_dims(jpg(1200, 800)), PP.image_dims(png(900, 700)), PP.image_dims(webp_x(1267, 839)), PP.image_dims(avif(1268, 840)))
+      == ((1200, 800), (900, 700), (1267, 839), (1268, 840)), (PP.image_dims(jpg(1200, 800)), PP.image_dims(png(900, 700)), PP.image_dims(webp_x(1267, 839)), PP.image_dims(avif(1268, 840))))
+check('размер: мусор и пустое — None, без падения', PP.image_dims(b'') is None and PP.image_dims(b'\xff\xd8\xff\xe0') is None and PP.image_dims(b'<html>') is None)
+
+HOST = 'www.shop.example'
+PPAGE = f'https://{HOST}/product/p1'
+PURL = 'https://partner.example/cm/ab/?mid=1&goto=' + urllib.parse.quote(PPAGE, safe='') + '&erid=zz'
+PRULE = {'page_url_param': 'goto', 'page_host': HOST, 'image_index': 0, 'require_sku_match': True, 'min_px': [800, 600]}
+rr = row(url=PURL)
+net = Net({OLD: (404, b''), PPAGE: (200, ld()), NEW1: (200, jpg(1200, 900))})
+f, _ = fetcher(net)
+d = PP.decide(rr, PRULE, f, RULES)
+check('страница из параметра ссылки товара; фото ≥ min_px → replace', d['status'] == 'replace' and d['new_hd'] == NEW1 and PPAGE in net.calls, (d, net.calls))
+for bad, name in (('https://partner.example/cm/?goto=' + urllib.parse.quote('https://evil.example/product/p1', safe=''), 'чужой хост'),
+                  ('https://partner.example/cm/?mid=1', 'нет параметра'), ('', 'нет ссылки'),
+                  ('https://partner.example/cm/?goto=' + urllib.parse.quote('ftp://' + HOST + '/p', safe=''), 'не http')):
+    net = Net({OLD: (404, b'')})
+    f, _ = fetcher(net)
+    d = PP.decide(row(url=bad), PRULE, f, RULES)
+    check(f'ссылка товара: {name} — отказ no_page_url, страницу не запрашиваем', d['status'] == 'refused' and d['reason'] == 'no_page_url' and net.calls == [OLD], (d, net.calls))
+for body, why, name in ((jpg(640, 480), 'new_image_too_small', '640×480'), (jpg(1200, 500), 'new_image_too_small', 'короткая сторона 500'),
+                        (b'\xff\xd8\xff\xe0' + b'0' * 64, 'new_image_size_unknown', 'размер не читается')):
+    net = Net({OLD: (404, b''), PPAGE: (200, ld()), NEW1: (200, body)})
+    f, _ = fetcher(net)
+    d = PP.decide(rr, PRULE, f, RULES)
+    check(f'min_px: {name} — отказ {why}, адрес не меняется', d['status'] == 'refused' and d['reason'] == why, d)
+net = Net({OLD: (404, b''), PPAGE: (200, ld()), NEW1: (200, jpg(640, 480))})
+f, _ = fetcher(net)
+d = PP.decide(rr, {k: v for k, v in PRULE.items() if k != 'min_px'}, f, RULES)
+check('без min_px размер не смотрим (как у прежнего магазина)', d['status'] == 'replace' and net.calls == [OLD, PPAGE, NEW1], (d, net.calls))
+grp = json.dumps({'@type': 'ProductGroup', 'hasVariant': [{'@type': 'Product', 'sku': 'Z9', 'image': ['https://cdn.example/z']}, {'@type': 'Product', 'sku': 'A1', 'image': [NEW1]}]})
+ghtml = f'<script type="application/ld+json">{grp}</script>'.encode()
+check('группа вариантов: берём вариант с нужным sku', PP.product_images(PP.page_blocks(ghtml), 'A1', PPAGE) == ([NEW1], ''))
+check('группа вариантов: чужой sku — sku_mismatch', PP.product_images(PP.page_blocks(ghtml), 'Q', PPAGE)[1] == 'sku_mismatch')
+check('сама группа без вариантов — не товар (no_product)', PP.product_images(PP.page_blocks(f'<script type="application/ld+json">{json.dumps({"@type": "ProductGroup"})}</script>'.encode()), 'A1', PPAGE)[1] == 'no_product')
+check('правило с параметром ссылки без хоста — правила нет (чужие хосты не ходим)', PP.shop_rule({'shops': {'x': {'page_url_param': 'goto'}}}, 'x') is None
+      and PP.shop_rule({'shops': {'x': PRULE}}, 'x') == PRULE)
+check('в json есть правило divan.ru с min_px 800×600, у tvoydom min_px нет', RULES['shops']['divan.ru']['min_px'] == [800, 600] and 'min_px' not in RULES['shops']['tvoydom.ru']
+      and PP.shop_rule(RULES, 'divan.ru') is not None)
+check('select_sql отдаёт ссылку товара (p.url)', 'p.url' in PP.select_sql('s', 'active', 'x'))
+_psql, PP.psql = PP.psql, lambda sql, tuples=True: [['7', 'e9', 'A9', OLD, 'false', PURL], ['7', 'e8', 'A8', OLD, 'true', ''], ['bad']]
+fr = PP.fetch_rows('s', 'all', 'x')
+PP.psql = _psql
+check('fetch_rows: 6 столбцов, url, held; кривая строка пропущена', len(fr) == 2 and fr[0]['url'] == PURL and fr[0]['held'] is False and fr[1]['held'] is True, fr)
 
 # ---- 9. load3 держит непустой HD
 l3 = open(os.path.join(SCOUT, 'load3.py'), encoding='utf-8').read()
