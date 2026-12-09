@@ -90,7 +90,13 @@ def mesh_unfit(sku: str, role: str | None) -> str | None:
     rep = p.get('rep') or sku
     if sku in M.mesh_ok or rep in M.mesh_ok:
         return None
-    if (M.prod.get(rep) or p).get('eligible') or rep in M.awaiting:
+    rp = M.prod.get(rep) or p
+    if rp.get('subcat'):
+        # ОДНО ПРАВИЛО С ОЧЕРЕДЬЮ МЕШЕЙ (T-20261208-26, владелец TG 4220): новую модель заказываем только из отобранных подкатегорий
+        # (`category_map.mesh_subcat`, список `MESH_SUBCATS`, дубли распродажи); `mesh_required` этого не знает — без проверки сборка
+        # ждала бы меш товара, которого очередь не закажет никогда (готовые меши выше — остаются).
+        return 'вне отобранных под 3D подкатегорий: ' + rp['subcat']
+    if rp.get('eligible') or rep in M.awaiting:
         return None                 # ждёт только обогащения — его даст ночная порция (товары кандидата — первыми)
     return 'не мешепригоден (mesh_required=false)'
 
@@ -232,14 +238,16 @@ def _selftest() -> int:
                      'dia': None, 'has_h': True, 'tr': False, 'proven': False, **k}
     prod = {'1:ok': P(), '1:ne': P(eligible=False), '1:noh': P(h=None, has_h=False, eligible=False),
             '1:mesh': P(eligible=False), '1:var': P(eligible=False, rep='1:ok'), '1:var2': P(eligible=False, rep='1:ne'),
-            '1:bed': P(tr=True), '1:pil': P(role='подушка', eligible=False, h=None), '1:wait': P(eligible=False)}
+            '1:bed': P(tr=True), '1:pil': P(role='подушка', eligible=False, h=None), '1:wait': P(eligible=False),
+            '1:sub': P(subcat='подкатегория не отобрана под 3D'), '1:wsub': P(eligible=False, subcat='дубль товара из основного раздела (распродажа)'),
+            '1:subrdy': P(subcat='подкатегория не отобрана под 3D', rep='1:mesh')}
 
     def fake(alive=lambda u: True, photo=lambda s, context=None: True, mesh=lambda s: True, blocked=None, rules=None):
         global BLOCKED, MESHF
         sys.modules['img_alive'] = types.SimpleNamespace(alive_now=alive, alive=lambda u, unknown=True: True)
         sys.modules['slot_contract'] = types.SimpleNamespace(photo_ok=photo, mesh_ok=mesh)
         BLOCKED = {} if blocked is None else blocked
-        MESHF = types.SimpleNamespace(prod=prod, mesh_ok={'1:mesh'}, square=set(), rules=rules or {}, awaiting={'1:wait'},
+        MESHF = types.SimpleNamespace(prod=prod, mesh_ok={'1:mesh'}, square=set(), rules=rules or {}, awaiting={'1:wait', '1:wsub'},
                                       strategy=lambda r: 'cutout' if r == 'подушка' else 'mesh')
         FAILS.clear()
         UNFIT.clear()
@@ -276,6 +284,11 @@ def _selftest() -> int:
            and admit('1:var2', '//img', 'диван') is not None)
         ok('не хватает только обогащения (каталожная часть предиката пройдена) — берём: обогащение возьмёт товар кандидата первым',
            admit('1:wait', '//img', 'диван') is None)
+        ok('ОДНО ПРАВИЛО С ОЧЕРЕДЬЮ МЕШЕЙ: mesh_required=true, но подкатегория не отобрана (или дубль распродажи) — отказ с причиной; '
+           'ждёт обогащения из неотобранной — тоже отказ; готовый меш (у товара/представителя) остаётся',
+           'вне отобранных под 3D подкатегорий' in (admit('1:sub', '//img', 'диван') or '')
+           and 'вне отобранных' in (admit('1:wsub', '//img', 'диван') or '')
+           and admit('1:subrdy', '//img', 'диван') is None and admit('1:ok', '//img', 'диван') is None)
         ok('не мешевая роль (подушка) и вызов без роли — мешепригодность не спрашиваем',
            admit('1:pil', '//img', 'подушка') is None and admit('1:ne', '//img') is None)
         ok('готовый меш: у товара, у представителя; нет — не готов; мешевой долг — только мешевой роли',

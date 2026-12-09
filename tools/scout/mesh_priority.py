@@ -69,18 +69,19 @@ def products() -> dict:
     out = {}
     variants = 0
     refused = []
-    for sku, role, status, img, w, d, h, dia, rep, cid in db(
+    for sku, role, status, img, w, d, h, dia, rep, cid, dup in db(
             "select shop_mid||':'||external_id, coalesce(cat_role,''), "
             "coalesce(mesh_status,'none'), " + MP.photo_sql(None) + ", "
             "coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(dia_cm,0), "
-            "coalesce(mesh_family_rep, shop_mid||':'||external_id), coalesce(category_id::text,'') "
-            "from products where mesh_required;"):
+            "coalesce(mesh_family_rep, shop_mid||':'||external_id), coalesce(category_id::text,''), "
+            + CM.sale_dup_sql('p') + "::text "
+            "from products p where mesh_required;"):
         # ОДИН МЕШ НА МОДЕЛЬ (владелец 05.09, `mesh_family.py`): цветовой вариант в очередь не
         # встаёт — его меш и готовность приходят от представителя семейства.
         if rep != sku:
             variants += 1
             continue
-        why = CM.mesh_subcat(sku.split(':')[0], cid, role)
+        why = CM.mesh_subcat(sku.split(':')[0], cid, role, dup == 'true')
         if why:
             refused.append((sku, cid, role, why))
             continue
@@ -230,10 +231,10 @@ def set_item_pick(src: dict, cards: dict, tried: set, mesh_role, skip: set | fro
         c = cards.get(sku)
         if not c:
             continue
-        role, img, name, w, d, h, dia, rep, stock, cid = c
+        role, img, name, w, d, h, dia, rep, stock, cid, *dup = c      # dup — 'true' из `category_map.sale_dup_sql` (нет — не дубль)
         if not role or not mesh_role(role) or stock != 't' or rep in tried or rep in skip or rep in fam:
             continue
-        why = CM.mesh_subcat(sku.split(':')[0], cid, role)
+        why = CM.mesh_subcat(sku.split(':')[0], cid, role, bool(dup) and dup[0] == 'true')
         if why:
             refused.append((sku, cid, role, why))
             continue
@@ -271,9 +272,9 @@ def set_item_jobs(taken=()) -> list[dict]:
         "select shop_mid||':'||external_id, coalesce(cat_role,''), " + MP.photo_sql(None) + ", coalesce(name,''), "
         "coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(dia_cm,0), "
         "coalesce(mesh_family_rep, shop_mid||':'||external_id), case when in_stock then 't' else 'f' end, "
-        "coalesce(category_id::text,'') "
-        f"from products where shop_mid||':'||external_id in ({lit});")}
-    reps = {c[7] for c in cards.values()}
+        "coalesce(category_id::text,''), " + CM.sale_dup_sql('p') + "::text "
+        f"from products p where shop_mid||':'||external_id in ({lit});")}
+    reps ={c[7] for c in cards.values()}
     if not reps:
         return []
     rlit = ','.join("'" + s.replace("'", "''") + "'" for s in reps)
@@ -307,10 +308,11 @@ def own_jobs(skus: list) -> dict:
     проверил `demo_band.own_gen_ok`."""
     lit = ','.join("'" + s.replace("'", "''") + "'" for s in skus)
     out, refused = {}, []
-    for *r, cid in db("select shop_mid||':'||external_id, coalesce(cat_role,''), " + MP.photo_sql(None) + ", coalesce(name,''), "
-                      "coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(dia_cm,0), coalesce(category_id::text,'') "
-                      f"from products where shop_mid||':'||external_id in ({lit});"):
-        why = CM.mesh_subcat(r[0].split(':')[0], cid, r[1])
+    for *r, cid, dup in db("select shop_mid||':'||external_id, coalesce(cat_role,''), " + MP.photo_sql(None) + ", coalesce(name,''), "
+                           "coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(dia_cm,0), coalesce(category_id::text,''), "
+                           + CM.sale_dup_sql('p') + "::text "
+                           f"from products p where shop_mid||':'||external_id in ({lit});"):
+        why = CM.mesh_subcat(r[0].split(':')[0], cid, r[1], dup == 'true')
         if why:
             refused.append((r[0], cid, r[1], why))
             continue

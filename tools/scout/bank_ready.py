@@ -160,16 +160,21 @@ PROVEN_SQL = (
 
 def load_prod() -> dict:
     from mesh_queue import db
+    import category_map as CM
     prod = {}
+    # `subcat` — причина «вне отобранных под 3D подкатегорий» (`category_map.mesh_subcat`, то же правило, что у очереди мешей `mesh_priority`):
+    # пустая строка — подкатегория отобрана. Нужна воротам сборки (`compose_gates.mesh_unfit`): `mesh_required` одним не отвечает.
     for r in db("select p.shop_mid||':'||p.external_id, coalesce(p.cat_role,''), coalesce(p.mesh_status,'none'), "
                 "coalesce(p.mesh_required,false)::text, coalesce(p.mesh_family_rep, p.shop_mid||':'||p.external_id), "
                 "coalesce(p.w_cm,0), coalesce(p.d_cm,0), coalesce(p.h_cm,0), coalesce(p.dia_cm,0), "
-                f"{TRANSFORMER_SQL}::text, {PROVEN_SQL}::text, (p.mesh_uri is not null)::text from products p"):
-        if len(r) == 12:
+                f"{TRANSFORMER_SQL}::text, {PROVEN_SQL}::text, (p.mesh_uri is not null)::text, "
+                f"coalesce(p.category_id::text,''), {CM.sale_dup_sql('p')}::text from products p"):
+        if len(r) == 14:
             num = lambda v: float(v) or None  # noqa: E731
             prod[r[0]] = {'role': r[1], 'status': r[2], 'eligible': r[3] == 'true', 'rep': r[4], 'w': num(r[5]),
                           'd': num(r[6]), 'h': num(r[7]), 'dia': num(r[8]), 'has_h': num(r[7]) is not None,
-                          'tr': r[9] == 'true', 'proven': r[10] == 'true', 'model': r[11] == 'true'}
+                          'tr': r[9] == 'true', 'proven': r[10] == 'true', 'model': r[11] == 'true',
+                          'subcat': CM.mesh_subcat(r[0].split(':')[0], r[12], r[1], r[13] == 'true') or ''}
     return prod
 
 

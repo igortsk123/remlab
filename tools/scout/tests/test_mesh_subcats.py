@@ -47,13 +47,24 @@ for mid, cid, role in ((112923, 409, 'стеллаж'), (112923, 2295, 'витр
                        (112923, 42, 'шкаф'), (99272, 7357, 'кашпо'), (114667, 63, 'пуф'), (93965, 965, 'кресло')):
     check(f'берётся: {mid}:{cid} {role}', CM.mesh_subcat(mid, cid, role) is None, CM.mesh_subcat(mid, cid, role))
 
+# 2б) ответы владельца TG 4220: подушки — да; светильники tvoydom 7025 — да; распродажа — без дублей основных разделов
+for why, mid, cid, role in (('подушки divan.ru', 112923, 3748, 'подушка'), ('подушки tvoydom', 99272, 7270, 'подушка'),
+                            ('настенно-потолочные: люстра', 99272, 7025, 'люстра'), ('настенно-потолочные: бра', 99272, 7025, 'бра'),
+                            ('распродажа: диван', 112923, 334, 'диван'), ('распродажа: пуф', 112923, 334, 'пуф')):
+    check(f'берётся (TG 4220): {why}', CM.mesh_subcat(mid, cid, role) is None, CM.mesh_subcat(mid, cid, role))
+check('распродажа: дубль основного раздела — не берётся, уникальный — берётся',
+      CM.mesh_subcat(112923, 334, 'диван', True) == CM.MESH_DUP_MAIN and CM.mesh_subcat(112923, 334, 'диван', False) is None)
+check('признак дубля касается только распродажи', CM.mesh_subcat(112923, 2, 'диван', True) is None)
+check('выражение базы: то же название в другой подкатегории того же магазина',
+      all(s in CM.sale_dup_sql('p') for s in ('p.shop_mid=112923', 'p.category_id=334', 'q.category_id<>p.category_id', 'lower(q.name)=lower(p.name)')))
+
 # 3) не берётся
 for why, mid, cid, role in (
         ('антресоли под «Стеллажи»', 114082, 60, 'стеллаж'),
         ('ширмы под «Шкафы и стеллажи»', 99272, 6985, 'стеллаж'),
         ('кронштейны фурнитурного магазина', 96431, 3411, 'стеллаж'),
-        ('распродажа', 112923, 334, 'диван'),
-        ('декоративные подушки — текстиль', 112923, 3748, 'подушка'),
+        ('плед в распродаже', 112923, 334, 'плед'),
+        ('торшер в «Настенно-потолочных» (роль не отобрана)', 99272, 7025, 'торшер'),
         ('чужая роль в отобранной подкатегории', 112923, 30, 'стул')):
     check(f'не берётся: {why}', CM.mesh_subcat(mid, cid, role) == CM.MESH_NOT_PICKED, CM.mesh_subcat(mid, cid, role))
 
@@ -77,24 +88,28 @@ def run(fn):
     return res, buf.getvalue()
 
 
-ITEMS = (('112923:ok', '409', 'стеллаж'), ('112923:doska', '411', 'полка'), ('112923:new', '999999', 'стеллаж'))
+ITEMS = (('112923:ok', '409', 'стеллаж'), ('112923:doska', '411', 'полка'), ('112923:new', '999999', 'стеллаж'),
+         ('112923:uniq', '334', 'диван'), ('112923:dup', '334', 'диван'))
+DUP = {'112923:dup'}          # то же название есть в основном разделе (признак из `category_map.sale_dup_sql`)
 real_db = MPR.db
 try:
-    MPR.db = lambda q: [[sku, role, 'none', 'u', '80', '30', '180', '0', sku, cid] for sku, cid, role in ITEMS]
+    MPR.db = lambda q: [[sku, role, 'none', 'u', '80', '30', '180', '0', sku, cid, 'true' if sku in DUP else 'false'] for sku, cid, role in ITEMS]
     got, out = run(MPR.products)
-    check('очередь (products): только из отобранной подкатегории', sorted(got) == ['112923:ok'], sorted(got))
+    check('очередь (products): только из отобранной подкатегории, дубль распродажи отсеян, уникальный из распродажи — берётся',
+          sorted(got) == ['112923:ok', '112923:uniq'], sorted(got))
     check('очередь: новая подкатегория названа в журнале', f'{CM.MESH_NEW_SUBCAT}: 112923:999999' in out, out)
 
-    MPR.db = lambda q: [[sku, role, 'u', 'x', '80', '30', '180', '0', cid] for sku, cid, role in ITEMS]
+    MPR.db = lambda q: [[sku, role, 'u', 'x', '80', '30', '180', '0', cid, 'true' if sku in DUP else 'false'] for sku, cid, role in ITEMS]
     got, out = run(lambda: MPR.own_jobs([i[0] for i in ITEMS]))
-    check('свои меши вариантов (own_jobs): только из отобранной', sorted(got) == ['112923:ok'], sorted(got))
+    check('свои меши вариантов (own_jobs): только из отобранной, без дубля распродажи', sorted(got) == ['112923:ok', '112923:uniq'], sorted(got))
     check('свои меши: отказ по списку не выдаётся за «нет фото»', 'нет фото или габарита' not in out, out)
 finally:
     MPR.db = real_db
 
-cards = {sku: (role, 'u', 'x', '80', '30', '180', '0', sku, 't', cid) for sku, cid, role in ITEMS}
+cards = {sku: (role, 'u', 'x', '80', '30', '180', '0', sku, 't', cid, 'true' if sku in DUP else 'false') for sku, cid, role in ITEMS}
 got, out = run(lambda: MPR.set_item_pick({i[0]: 1 for i in ITEMS}, cards, set(), lambda r: True))
-check('предметы наборов (set_item_pick): только из отобранной', [j['sku'] for j in got] == ['112923:ok'], got)
+check('предметы наборов (set_item_pick): только из отобранной, без дубля распродажи',
+      sorted(j['sku'] for j in got) == ['112923:ok', '112923:uniq'], got)
 
 # 6) список ↔ канон ролей
 bad = sorted({r for roles in CM.MESH_SUBCATS.values() for r in roles if AS.strategy(r) != 'hunyuan3d'})

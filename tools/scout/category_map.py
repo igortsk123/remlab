@@ -480,9 +480,9 @@ MESH_SUBCATS: dict[str, tuple[str, ...]] = {
     '112923:39': ('шкаф',),              # Угловые шкафы
     '112923:41': ('шкаф',),              # Гардеробные системы (модули-шкафы)
     '112923:411': (),                    # Полки для дома — вперемешку доски и полки с отсеками
-    '112923:334': (),                    # Распродажа — подкатегория не называет тип
+    '112923:334': (),                    # Распродажа — тип не называет; роли = все отобранные выше, ниже в `SALE_SUBCATS` (дубли основных — нет)
     '112923:3746': (),                   # Пледы и покрывала — текстиль
-    '112923:3748': (),                   # Декоративные подушки — текстиль
+    '112923:3748': ('подушка',),         # Декоративные подушки — ДА (владелец TG 4220, 09.12: подушки в 3D оставить в отборе)
     # divanboss.ru
     '114082:47': ('диван', 'кресло'),    # Диваны
     '114082:63': ('кресло',),            # Кресла
@@ -517,8 +517,8 @@ MESH_SUBCATS: dict[str, tuple[str, ...]] = {
     '99272:6921': ('камин',),            # Обрамления (порталы)
     '99272:6922': ('камин',),            # Очаги каминные
     '99272:6985': (),                    # «Шкафы и стеллажи» — под стеллажом лежат ширмы и витрина
-    '99272:7025': (),                    # Настенно-потолочные светильники — встраиваемые и подсветка вперемешку
-    '99272:7270': (),                    # Декоративные подушки — текстиль
+    '99272:7025': ('люстра', 'бра'),     # Настенно-потолочные светильники — ДА (владелец TG 4220: на листе выглядят нормально); канон ролей сам пускает только мешепригодные (в очереди 16: 14 люстр, 2 бра)
+    '99272:7270': ('подушка',),          # Декоративные подушки — ДА (владелец TG 4220)
     '99272:7274': (),                    # Пледы и покрывала — текстиль
     # gipfel.ru
     '112098:1207': ('ваза',),            # Вазы для цветов
@@ -539,14 +539,37 @@ MESH_SUBCATS: dict[str, tuple[str, ...]] = {
 }
 MESH_NEW_SUBCAT = 'новая подкатегория, отобрать глазами'
 MESH_NOT_PICKED = 'подкатегория не отобрана под 3D'
+MESH_DUP_MAIN = 'дубль товара из основного раздела (распродажа)'
+
+# РАСПРОДАЖА — ДУБЛИ ОСНОВНЫХ РАЗДЕЛОВ НЕ ДЕЛАЕМ (владелец TG 4220, 09.12: «если товар уже есть в основном разделе — исключить, если
+# уникален — оставить»). Подкатегория типа не называет, поэтому берёт все роли, отобранные хоть в одной подкатегории; дубль — то же
+# название у товара ТОГО ЖЕ магазина в другой подкатегории (цветовой вариант одной модели — это семья `mesh_family_rep`, у неё один
+# меш, второго заказа нет). Решение в базе: `sale_dup_sql` — одно выражение для очереди (`mesh_priority`) и ворот сборки (`bank_ready`).
+SALE_SUBCATS = frozenset({'112923:334'})
+MESH_SALE_ROLES = tuple(sorted({r for roles in MESH_SUBCATS.values() for r in roles}))
+for _k in SALE_SUBCATS:
+    MESH_SUBCATS[_k] = MESH_SALE_ROLES
 
 
-def mesh_subcat(mid, cid, role: str | None) -> str | None:
-    """None — модель этому товару делать можно; иначе причина отказа (список `MESH_SUBCATS`)."""
-    roles = MESH_SUBCATS.get(f'{mid}:{cid}')
+def sale_dup_sql(alias: str = 'p') -> str:
+    """SQL-булево: товар из подкатегории-распродажи с таким же названием в другой подкатегории магазина; для прочих — false."""
+    a = alias
+    if not SALE_SUBCATS:
+        return 'false'
+    pairs = ' or '.join(f'({a}.shop_mid={int(m)} and {a}.category_id={int(c)})' for m, c in (k.split(':') for k in sorted(SALE_SUBCATS)))
+    return (f'(({pairs}) and exists(select 1 from products q where q.shop_mid={a}.shop_mid and q.category_id<>{a}.category_id '
+            f'and lower(q.name)=lower({a}.name)))')
+
+
+def mesh_subcat(mid, cid, role: str | None, dup_main: bool = False) -> str | None:
+    """None — модель этому товару делать можно; иначе причина отказа (список `MESH_SUBCATS`; `dup_main` — из `sale_dup_sql`)."""
+    key = f'{mid}:{cid}'
+    roles = MESH_SUBCATS.get(key)
     if roles is None:
         return MESH_NEW_SUBCAT
-    return None if role in roles else MESH_NOT_PICKED
+    if role not in roles:
+        return MESH_NOT_PICKED
+    return MESH_DUP_MAIN if dup_main and key in SALE_SUBCATS else None
 
 
 def mesh_subcat_journal(refused: list) -> list[str]:
