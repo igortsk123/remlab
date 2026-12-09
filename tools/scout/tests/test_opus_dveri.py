@@ -98,12 +98,13 @@ def test_kovyor_i_nastennoe_ne_proveryayutsya():
 
 def test_santehnika_u_dveri_ostayotsya_na_meste_s_pometkoj():
     """Решение директора 09.12: ванну, унитаз, биде, раковину, тумбу под раковину, душ не убираем и не двигаем; в зоне двери — считаем («у двери»)."""
-    san = ['ванна', 'унитаз', 'биде', 'раковина', 'тумба под раковину', 'душевая кабина']
+    san = ['ванна', 'унитаз', 'биде', 'раковина', 'тумба под раковину', 'душевая кабина',
+           'стиральная машина', 'посудомоечная машина', 'бойлер', 'полотенцесушитель']        # всё на воде/канализации (директор 09.12, ❓1)
     assert set(san) <= set(DC['ne_proveryat']) and set(san) == set(DC['pometka_u_dveri'])
     here = [mk(t, (460, 200), 80, 80) for t in san]                                      # все — прямо в проёме, их никак не уместить рядом
     out, sc = go(here)
     assert out == here and (sc['umensheno'], sc['sdvinuto'], sc['ubrano']) == (0, 0, 0)
-    assert sc['u_dveri'] == 6 and sc['u_dveri_spisok'] == san
+    assert sc['u_dveri'] == len(san) and sc['u_dveri_spisok'] == san
     assert sc['predmetov'] == 0 and sc['zagorozheno_bylo'] == 0                          # «мебель» — отдельный счёт: сантехника в него не входит
     free_sink = mk('раковина', (150, 200), 60, 50)                                       # не у двери — без пометки
     assert go([free_sink])[1]['u_dveri'] == 0
