@@ -63,11 +63,11 @@ def parse_card_dims(params: dict, name: str = '') -> tuple[float, float, float] 
 
 
 def orient(w: float, h: float, aspect_photo: float) -> tuple[float, float, bool]:
-    """Карточка и фото спорят об ориентации (одна «шире», другая «выше», перекос > 15 %) — верим фото: меняем Ш и В. Возвращает (ш, в, менял)."""
-    ac = w / h
-    if (ac > 1.15 and aspect_photo < 0.87) or (ac < 0.87 and aspect_photo > 1.15):
-        return h, w, True
-    return w, h, False
+    """Карточка и фото спорят об ориентации — верим фото: меняем Ш и В. Общее правило плоских — `flat_orient.orient` (порог и выключатель —
+    `rules/flat-orient.json`, не здесь). Возвращает (ш, в, менял)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from flat_orient import orient as _orient
+    return _orient(w, h, aspect_photo)
 
 
 # ——— фото → маски ———
