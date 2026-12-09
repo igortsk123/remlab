@@ -33,6 +33,7 @@ ap.add_argument('--threads', type=int, default=8)
 ap.add_argument('--persistent', type=int, default=0, help='1 — render.use_persistent_data: между кадрами одного процесса не пересобирать BVH и текстуры (проба T-22; по умолчанию как раньше)')
 ap.add_argument('--sun', type=float, default=4.0)
 ap.add_argument('--sky', type=float, default=1.0)
+ap.add_argument('--ceil-seen', type=float, default=0.55, help='яркость потолка В КАДРЕ (T-20261209-04 п.3): плита потолка с камерой внутри комнаты без света сверху рисовалась чёрной; камерному лучу — свой цвет × это число (линейно), свету комнаты потолок не прибавляет (0 — как раньше, чёрный)')
 ap.add_argument('--sky-sat', type=float, default=1.0, help='насыщенность света неба Nishita (1 — как есть; меньше — голубизна белых стен и постели слабее)')
 ap.add_argument('--sun-angle', type=float, default=1.5, help='угловой размер солнца, ° (мягкость края тени; Codex: 3–5)')
 ap.add_argument('--fill', type=float, default=60.0)
@@ -347,6 +348,21 @@ ROUGH = {'диван': 0.9, 'кресло': 0.9, 'стул': 0.75, 'кроват
 # ---------------- комната (плиты — свет не протекает) ----------------
 wall_mat = principled('wall', hexrgb(M['finish']['wall']['colorHex']), rough=0.92, spec=0.2)
 ceil_mat = principled('ceiling', hexrgb(M['finish']['ceiling']['colorHex']), rough=0.95, spec=0.1)
+if a.ceil_seen > 0:
+    # ПОТОЛОК В КАДРЕ: свет комнаты идёт от стен и с торшеров (люстра 0 Вт, заполняющий свет смотрит вниз), снизу потолок не освещён — в кадре, где его видно,
+    # он чёрный. Камерному лучу отдаём цвет потолка паспорта × `--ceil-seen`; остальным лучам (свет, отражения, тени) потолок остаётся прежним — освещение мебели и стен не меняется.
+    _cn = ceil_mat.node_tree
+    _cb = _cn.nodes['Principled BSDF']
+    _co = _cn.nodes['Material Output']
+    _ce = _cn.nodes.new('ShaderNodeEmission')
+    _ce.inputs['Color'].default_value = (*srgb2lin(hexrgb(M['finish']['ceiling']['colorHex'])), 1.0)
+    _ce.inputs['Strength'].default_value = a.ceil_seen
+    _cl = _cn.nodes.new('ShaderNodeLightPath')
+    _cm = _cn.nodes.new('ShaderNodeMixShader')
+    _cn.links.new(_cl.outputs['Is Camera Ray'], _cm.inputs['Fac'])
+    _cn.links.new(_cb.outputs['BSDF'], _cm.inputs[1])
+    _cn.links.new(_ce.outputs['Emission'], _cm.inputs[2])
+    _cn.links.new(_cm.outputs['Shader'], _co.inputs['Surface'])
 
 # СТЕНЫ И ПОЛ — только из описания сцены (`scene-export.json`, render-3d-01 шаг 0): карты, физический размер повтора (`tileCm`) и тонировка
 # посчитаны браузерным кодом (`lib/viewer3d/scene-export.ts`, `finish-passport.ts:tintHex`) — своих правил (доски, штукатурка) здесь нет.
