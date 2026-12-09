@@ -35,7 +35,7 @@
 ## Контроллер машины рендера (T-20261117-24/1)
 Один держатель желаемого состояния — `render_machine.py` на DEV (pakardev). Состояние — `~/remlab-logs/render-machine/state.json` (вне репо), всё под `flock`.
 Параметры и предохранители — данными в `rules/salad-groups.json` → `render_machine` (группа `render-3090`, образ-digest цели `agent`, `idle_stop_min` 20,
-`max_run_min` 240, `day_cap_usd` 2, `warmup_max_min` 15, `degraded_stop_min` 10, `guard_stale_min` 10). Образ сменили → НОВОЕ имя группы (PATCH остановленной не применяется), старую не удалять без владельца.
+`max_run_min` 240, `day_cap_usd` 2, `warmup_max_min` 15 (у группы render-4090m14 в salad-groups.json — 25), `degraded_stop_min` 10, `guard_stale_min` 10). Образ сменили → НОВОЕ имя группы (PATCH остановленной не применяется), старую не удалять без владельца.
 
 | Команда (на pakardev; с common/algor — `r '…'`) | Что делает | Что печатает (RU; `--lang en` — пара) |
 |---|---|---|
