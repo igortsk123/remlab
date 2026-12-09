@@ -8,3 +8,4 @@ export const build: string = typeof __ENGINE_BUILD__ === "string" ? __ENGINE_BUI
 export { carrierWhere, createDemoScene, liveApartment, sceneAssetUrls, sceneMeshUrls, wallArtWhere } from "@/lib/viewer3d/demo-scene";
 // куда идёт деньга выбора (сертификат / доплата застройщику / цена квартиры) — то же ядро, что у /flat (demo-06)
 export { settle } from "@/lib/configurator/settlement";
+export { setDoorLeafDeg } from "@/lib/viewer3d/opening-ir";

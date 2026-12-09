@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import * as THREE from "three";
 
 import type { Room } from "@/contracts/apartment";
 import { openings as demoOpenings } from "@/lib/configurator/fromDemo";
-import { DOOR_HANDLE_Y_CM, DOOR_MEET_GAP_CM, openingIR, viewRooms, wallRects as irWallRects } from "@/lib/viewer3d/opening-ir";
+import { DEFAULT_DOOR_LEAF_DEG, DOOR_HANDLE_Y_CM, DOOR_MEET_GAP_CM, getDoorLeafDeg, openingIR, setDoorLeafDeg, viewRooms, wallRects as irWallRects } from "@/lib/viewer3d/opening-ir";
 import { ceilingLampIR, wallFixturesIR } from "@/lib/viewer3d/fixtures-ir";
 import { joineryOf, wallRects } from "@/lib/viewer3d/rooms";
 import golden from "@/tests/fixtures/opening-golden.json";
@@ -296,5 +296,53 @@ describe("обжитая коробка (demo-04 п.6)", () => {
     expect(lamp!.x).toBeCloseTo(219.5, 3);
     expect(lamp!.z).toBeCloseTo(162.5, 3);
     expect(lamp!.y + lamp!.h / 2).toBeLessThanOrEqual(270);
+  });
+});
+
+// УГОЛ ОТКРЫТОЙ ДВЕРИ В 3D (T-20261209-04 п.7, владелец TG 3922): по умолчанию ≈99° как всегда (эталон выше не меняется), страница этажей просит 30°
+describe("угол открытой двери (setDoorLeafDeg)", () => {
+  const H2 = { wallHeightCm: 260 };
+  /** Угол полотна к закрытому положению (вдоль стены от петли в сторону проёма), градусы; z со знаком: внутрь комнаты +. */
+  const openAngle = (o: Parameters<typeof openingIR>[0]) => {
+    const ir = openingIR(o, H2);
+    const g = ir.groups.leaf!;
+    const leafW = ir.boxes.find((x) => x.role === "leaf")!.w;
+    const r = (g.rotYDeg * Math.PI) / 180;
+    const dx = Math.cos(r) * leafW;
+    const dz = -Math.sin(r) * leafW;
+    const toward = o.hinge === "right" ? -dx : dx;
+    return { deg: (Math.atan2(Math.abs(dz), toward) * 180) / Math.PI, inside: dz > 0 };
+  };
+  const base = { kind: "door" as const, wall: "south" as const, offsetCm: 100, widthCm: 90 };
+  afterEach(() => setDoorLeafDeg(null));
+
+  it("без переключателя — как раньше: ≈99° от закрытого положения, обе петли", () => {
+    expect(getDoorLeafDeg()).toBe(DEFAULT_DOOR_LEAF_DEG);
+    expect(openAngle(base).deg).toBeCloseTo(99, 5);
+    expect(openAngle({ ...base, hinge: "right" }).deg).toBeCloseTo(99, 5);
+  });
+
+  it("30° — для обеих петель и обеих сторон открывания; сторона не меняется", () => {
+    setDoorLeafDeg(30);
+    for (const hinge of [undefined, "right"] as const) {
+      const a = openAngle({ ...base, hinge });
+      expect(a.deg).toBeCloseTo(30, 5);
+      expect(a.inside).toBe(true);                                             // в комнату
+      const out = openAngle({ ...base, hinge, swingCm: 0 });
+      expect(out.deg).toBeCloseTo(30, 5);
+      expect(out.inside).toBe(false);                                          // наружу
+    }
+  });
+
+  it("двустворчатая — обе створки под 30°; закрытая входная — без поворота; мусор в переключателе — как раньше", () => {
+    setDoorLeafDeg(30);
+    const ir = openingIR({ ...base, widthCm: 180, swingCm: 90 }, H2);
+    expect(Math.abs(ir.groups.leaf!.rotYDeg)).toBeCloseTo(30, 5);
+    expect(Math.abs(ir.groups.leaf2!.rotYDeg)).toBeCloseTo(150, 5);            // петли у другого края: полотно построено «навстречу»
+    expect(openingIR(base, { ...H2, entrance: true }).groups.leaf!.rotYDeg).toBe(0);
+    setDoorLeafDeg(Number.NaN);
+    expect(getDoorLeafDeg()).toBe(DEFAULT_DOOR_LEAF_DEG);
+    setDoorLeafDeg(500);
+    expect(getDoorLeafDeg()).toBe(DEFAULT_DOOR_LEAF_DEG);
   });
 });
