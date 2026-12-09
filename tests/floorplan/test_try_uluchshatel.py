@@ -73,8 +73,8 @@ def go(sheet, tmp_path, env, agent, **kw):
 # ── копии пробы 21 побайтно ──────────────────────────────────────────────────────────────────────────────────
 
 def test_kopii_md5():
-    assert U.VERSIYA == 'A9d'                                                                            # по умолчанию A9d (решение директора 29.11, мерка на 20 листах)
-    assert U.md5(U.ZADANIE) == U.ZADANIE_MD5 == '6936f23d1a66bac74383020ee86cb8cb'                      # задание A9d (A9c + две фразы, ответ 106 § 2.3) — дословно
+    assert U.VERSIYA == 'A9f'                                                                            # по умолчанию A9f (решение директора 29.11, мерка на 20 листах)
+    assert U.md5(U.ZADANIE) == U.ZADANIE_MD5 == 'ed5492ed417c5c73200602b9600eac17'                      # задание A9f (A9d + одна фраза: вход наружу, TG 4254) — дословно
     assert U.md5(U.ZADANIYA['A9c'][0]) == U.ZADANIYA['A9c'][1] == '432cce77448083a5d1a0201dc73f2cde'    # A9c — доступно по --versiya, для мерок
     assert U.md5(U.ZADANIYA['A8'][0]) == U.ZADANIYA['A8'][1] == '67b1d30f05da26db86bab4035bf1e439'      # A8 — только для мерки A8 против A9c
     assert U.md5(U.STROKA) == U.STROKA_MD5 == 'a02a78301192e2c0a85c82de943ecaf4'                        # строка Б — STROKA-B3 (ответ 98)
@@ -165,11 +165,11 @@ def test_versiya_zadaniya_v_zapisi_shagov_i_ploshchad_v_vyzove(tmp_path, env):
     """Ответы A8 и A9c различаются по записи шагов (promptVersion/params) и по итогу; площадь из объявления — в конце задания, что видит агент."""
     a = Agent()
     rec, wd, _ = go(PLOKHOJ, tmp_path, env, a, obyavlenie='комнат 2; общая 62,6 м²; жилая 40 м²')
-    assert rec['zadanie_versiya'] == 'A9d' and rec['zadanie_md5'] == U.ZADANIE_MD5 == '6936f23d1a66bac74383020ee86cb8cb' and rec['ploshchad']['m2'] == 62.6   # по умолчанию A9d
+    assert rec['zadanie_versiya'] == 'A9f' and rec['zadanie_md5'] == U.ZADANIE_MD5 == 'ed5492ed417c5c73200602b9600eac17' and rec['ploshchad']['m2'] == 62.6   # по умолчанию A9f
     assert a.calls[0][0].rstrip('\n').endswith('Общая площадь квартиры: 62,6 м²')
     assert (U.papka(wd) / 'zadanie.txt').read_text(encoding='utf-8') == a.calls[0][0]
     st = [json.loads(x) for x in U.trace_file(wd, 'JOBtest_uluchsh_000001').read_text(encoding='utf-8').splitlines()][1]
-    assert st['promptVersion'] == 'A9d md5 6936f23d' and st['params']['zadanie'] == 'A9d' and st['params']['ploshchad_m2'] == 62.6
+    assert st['promptVersion'] == 'A9f md5 ed5492ed' and st['params']['zadanie'] == 'A9f' and st['params']['ploshchad_m2'] == 62.6
     assert 'Толщин стен на плане одна' in st['promptText']
     a8 = Agent()
     rec8, wd8, _ = go(PLOKHOJ, tmp_path / 'a8', env, a8, versiya='A8')
@@ -382,7 +382,7 @@ def _job(tmp_path, env, monkeypatch, agent, **kw):
 
 def test_job_shlet_sostoyaniya_i_kladet_v_fakturu(tmp_path, env, monkeypatch):
     rec, wd, calls = _job(tmp_path, env, monkeypatch, Agent())
-    assert rec["state"] == "ok" and rec["zadanie_versiya"] == "A9d"
+    assert rec["state"] == "ok" and rec["zadanie_versiya"] == "A9f"
     assert calls == [("/api/trial/worker/JOBtest_uluchsh_000001/uluchsh", "wait", None, False), ("/api/trial/worker/JOBtest_uluchsh_000001/uluchsh", "ok", None, True)]
     f = tmp_path / "fakt" / "JOBtest_uluchsh_000001" / "uluchsh"
     assert {p.name for p in f.iterdir()} == {"uluchsh.json", "zadanie.txt", "shema.svg", "uluchsh.webp"}     # агент разбора комментариев увидит улучшенное и задание
@@ -471,12 +471,12 @@ def test_sovm_ves_u_kak_est_ecc_tolko_dovodit(tmp_path):
 
 def test_po_umolchaniyu_A9d_v_itoge_i_klyuche_kesha_A9c_po_versiya(tmp_path, env):
     """По умолчанию задание A9d (md5 6936f23d) — в итоге, в записи шагов и в ключе кэша; A9c и A8 остаются по `versiya` (для мерок) и получают свой ключ кэша."""
-    assert U.VERSIYA == 'A9d' and U.ZADANIE_MD5 == '6936f23d1a66bac74383020ee86cb8cb' and sorted(U.ZADANIYA) == ['A8', 'A9c', 'A9d', 'A9e']
+    assert U.VERSIYA == 'A9f' and U.ZADANIE_MD5 == 'ed5492ed417c5c73200602b9600eac17' and sorted(U.ZADANIYA) == ['A8', 'A9c', 'A9d', 'A9e', 'A9f']
     a = Agent()
     rec, wd, _ = go(PLOKHOJ, tmp_path, env, a)
-    assert rec['zadanie_versiya'] == 'A9d' and rec['zadanie_md5'] == '6936f23d1a66bac74383020ee86cb8cb'
-    assert json.loads((U.papka(wd) / 'uluchsh.json').read_text(encoding='utf-8'))['zadanie_md5'] == '6936f23d1a66bac74383020ee86cb8cb'
-    assert 'data-znak="net"' in a.calls[0][0] and 'как сказано в «Двери»' in a.calls[0][0]                       # агенту ушёл текст A9d (обе вставки)
+    assert rec['zadanie_versiya'] == 'A9f' and rec['zadanie_md5'] == 'ed5492ed417c5c73200602b9600eac17'
+    assert json.loads((U.papka(wd) / 'uluchsh.json').read_text(encoding='utf-8'))['zadanie_md5'] == 'ed5492ed417c5c73200602b9600eac17'
+    assert 'data-znak="net"' in a.calls[0][0] and 'как сказано в «Двери»' in a.calls[0][0]                       # агенту ушёл текст A9f (обе вставки A9d + вход наружу)
     rec, _, _ = go(PLOKHOJ, tmp_path / 'b', env, a)
     assert rec['kesh'] is True and len(a.calls) == 1                                                             # тот же ключ — из кэша
     rec9c, _, _ = go(PLOKHOJ, tmp_path / 'c', env, a, versiya='A9c')
@@ -606,7 +606,7 @@ def test_zadanie_A9d_dve_vstavki_A9c_ne_tronut():
     assert back == c                                                                                                   # убрали обе вставки — ровно A9c, больше ничего не менялось
     assert 'ближе к углу комнаты.' + V1 in d and 'примерно посередине этой стены, шириной' in d
     t = U.zadanie(432, 540, 'A9d')
-    assert 'viewBox="0 0 432 540"' in t and '{W}' not in t and U.VERSIYA == 'A9d'                                      # по умолчанию A9d
+    assert 'viewBox="0 0 432 540"' in t and '{W}' not in t and U.VERSIYA == 'A9f'                                      # по умолчанию A9f
 
 
 # ── A9e (T-20261130-a9e, совет 118 § 3): A9d без выбора квартиры моделью, без дверей «по правилу», без метров, без «толщин одна-две» ─────────────────
@@ -628,13 +628,23 @@ def _a9(v):
 def test_a9e_klyuch_zadaniya_po_umolchaniyu_A9d():
     """Ключ `zadanie` в rules.json: по умолчанию (файл, нет ключа, чужая версия, сбой) — A9d; `A9e` — A9e. −контроль: A9d побайтно как был."""
     import json as _j
-    assert _j.loads(U.RULES.read_text(encoding='utf-8'))['zadanie'] == 'A9d' and U.VERSIYA == 'A9d' and U.versiya_zadaniya() == 'A9d'
+    assert _j.loads(U.RULES.read_text(encoding='utf-8'))['zadanie'] == 'A9f' and U.VERSIYA == 'A9f' and U.versiya_zadaniya() == 'A9f'
     assert U.versiya_zadaniya({'zadanie': 'A9e'}) == 'A9e' and U.versiya_zadaniya({'zadanie': 'A9d'}) == 'A9d'
-    assert U.versiya_zadaniya({}) == 'A9d' and U.versiya_zadaniya({'zadanie': 'A9z'}) == 'A9d' and U.versiya_zadaniya({'zadanie': None}) == 'A9d'
+    assert U.versiya_zadaniya({}) == 'A9f' and U.versiya_zadaniya({'zadanie': 'A9z'}) == 'A9f' and U.versiya_zadaniya({'zadanie': None}) == 'A9f'
     assert U.md5(U.ZADANIYA['A9d'][0]) == U.ZADANIYA['A9d'][1] == '6936f23d1a66bac74383020ee86cb8cb'
-    d = U.zadanie(432, 540)                                                                              # по умолчанию — задание A9d и площадь в конце, как раньше
-    assert d == _a9('A9d').replace('{W}', '432').replace('{H}', '540')
+    d = U.zadanie(432, 540)                                                                              # по умолчанию — задание A9f и площадь в конце, как раньше
+    assert d == _a9('A9f').replace('{W}', '432').replace('{H}', '540')
     assert U.zadanie(432, 540, ploshchad=62.6).rstrip('\n').endswith('Общая площадь квартиры: 62,6 м²')
+
+
+def test_a9f_ot_a9d_odna_fraza_vhod_naruzhu():
+    """A9f (владелец TG 4254, П1.257): ровно одна фраза — вход в квартиру открывается НАРУЖУ; A9d побайтно как был (md5), остальное не тронуто."""
+    d, f = _a9('A9d'), _a9('A9f')
+    assert U.md5(U.ZADANIYA['A9d'][0]) == U.ZADANIYA['A9d'][1] == '6936f23d1a66bac74383020ee86cb8cb'
+    assert U.md5(U.ZADANIYA['A9f'][0]) == U.ZADANIYA['A9f'][1] == 'ed5492ed417c5c73200602b9600eac17'
+    assert d.count('у входной двери — внутрь квартиры') == 1 and f.count('у входной двери — наружу, из квартиры') == 1
+    assert 'у входной двери — внутрь квартиры' not in f
+    assert f.replace('у входной двери — наружу, из квартиры', 'у входной двери — внутрь квартиры') == d
 
 
 def test_a9e_tekst_ubrano_i_d_pobajtno():
@@ -720,4 +730,4 @@ def test_a9e_zapret_ne_trogaet_drugoe(dva_plana, tmp_path, env, monkeypatch):
 
 def test_rules_json_vyklyuchatel_zapreta_stoit():
     R = json.loads((ROOT / 'tools' / 'floorplan' / 'uluchsh' / 'rules.json').read_text(encoding='utf-8'))
-    assert R['a9e_zapret_mnogo_planov'] is True and R['zadanie'] == 'A9d' and R['enabled'] is False        # ворота и версия не менялись
+    assert R['a9e_zapret_mnogo_planov'] is True and R['zadanie'] == 'A9f' and R['enabled'] is False        # ворота и версия не менялись

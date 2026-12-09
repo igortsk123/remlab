@@ -152,7 +152,7 @@ describe("строки «Целостность плана» (T-20261130-celostn
 });
 
 describe("строка улучшателя на Э4 (T-try-S3, часть 2)", () => {
-  const U = { chitali: "ishodnik+uluchshennoe", versiya: ZADANIE_VERSIYA, md5: "6936f23d", W: 400, H: 300, snapshotP: "20261129-1520-uluchsh-P", stroka: "Строка Б.", ploshchad: "Общая площадь квартиры: 41,5 м²" } as const;
+  const U = { chitali: "ishodnik+uluchshennoe", versiya: ZADANIE_VERSIYA, md5: "ed5492ed", W: 400, H: 300, snapshotP: "20261129-1520-uluchsh-P", stroka: "Строка Б.", ploshchad: "Общая площадь квартиры: 41,5 м²" } as const;
   const withU = (u: unknown): EtazhiBlock => etazhiBlock.parse({ ...BLOCK, uluchshenie: u });
   it("поля нет — строки нет (улучшателя не было, прежний путь)", () => {
     expect(BLOCK.uluchshenie).toBeUndefined();
@@ -167,7 +167,7 @@ describe("строка улучшателя на Э4 (T-try-S3, часть 2)", 
   });
   it("«Посмотреть задание»: задание версии с размером листа, строка площади, строка Б; чужая версия — null", () => {
     const t = uluchshenieTask(withU(U).uluchshenie!);
-    expect(t).toContain(`версия ${ZADANIE_VERSIYA} (md5 6936f23d)`);
+    expect(t).toContain(`версия ${ZADANIE_VERSIYA} (md5 ed5492ed)`);
     expect(t).toContain('viewBox="0 0 400 300"');
     expect(t).not.toContain("{W}");
     expect(t).toContain("Общая площадь квартиры: 41,5 м²");
