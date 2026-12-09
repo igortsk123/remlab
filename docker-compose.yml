@@ -114,6 +114,8 @@ services:
       # Путь чтения /try (ADR-0498, ADR-0503): etazhi — путь Этажей (стены без мебели, таблица комнат, Э4); legacy — прежний.
       # Должен совпадать с TRIAL_READER воркера DEV (~/.config/remlab/env). Откат — TRIAL_READER=legacy в /opt/remlab/.env + воркер.
       - TRIAL_READER=${TRIAL_READER:-etazhi}
+      # «Доработать» на этажах (план etazhi-dorabotka-01): ручки открыты только при 1 — то же значение у воркера dorabotka_worker.py. Пусто — ВЫКЛ (404).
+      - ETAZHI_DORABOTKA=${ETAZHI_DORABOTKA:-}
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial

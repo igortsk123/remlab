@@ -1,0 +1,82 @@
+// Контракт «Доработать» на этажах (план etazhi-dorabotka-01, T-20261208-23, ручки под страницу — T-20261208-43): тела ручек
+// `/api/etazhi/dorabotka` (страница), `…/reshenie` (решение человека) и `…/worker` (воркер DEV). Числа потолков — `lib/etazhi/dorabotka.json`.
+
+import { z } from "zod";
+import CFG from "@/lib/etazhi/dorabotka.json";
+
+export const dorabotkaSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/);
+const metry = z.number().finite().min(-1000).max(1000);
+const versiya = z.number().int().min(1).max(999);
+
+/** Рамка в метрах плана (x вправо, y вниз) или «весь план». */
+export const dorabotkaOblast = z.union([
+  z.literal("ves_plan"),
+  z.object({ x1: metry, y1: metry, x2: metry, y2: metry }).strict()
+    .refine((r) => r.x2 > r.x1 && r.y2 > r.y1, { message: "empty frame" }),
+]);
+
+export const dorabotkaIn = z.object({
+  stranica: dorabotkaSlug,
+  list: dorabotkaSlug,
+  /** Версия листа, поверх которой правим: 1 — как на странице, 2+ — прежняя доработка. Должна быть показанной сейчас. */
+  baza: versiya.default(1),
+  /** Этаж плана (`levels[].id`); null — первый. */
+  uroven: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/).nullable().default(null),
+  oblast: dorabotkaOblast,
+  tekst: z.string().trim().min(1).max(CFG.tekst_max),
+  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+}).strict();
+
+/** Решение человека: по итогу запроса («оставить» / «отменить», оно же отмена запроса из очереди) или возврат прежней версии листа. */
+export const dorabotkaReshenieIn = z.union([
+  z.object({
+    id: z.string().min(1).max(128),
+    delo: z.enum(["ostavit", "otmenit"]),
+    /** «Доработать ещё»: итог принят ради следующей доработки — в истории серая пометка. */
+    pered_novoj: z.boolean().optional(),
+  }).strict(),
+  z.object({ stranica: dorabotkaSlug, list: dorabotkaSlug, delo: z.literal("vernut"), versiya }).strict(),
+]);
+
+/** Итог проверки «вне рамки не тронуто» (по id, байт в байт): запись для разбора, не отказ (владелец, TG 4645). */
+export const dorabotkaVne = z.object({
+  n: z.number().int().nonnegative(),
+  elementy: z.array(z.object({ uroven: z.string(), vid: z.string(), id: z.string(), chto: z.string() })).max(200),
+});
+
+const tochka = z.tuple([metry, metry]);
+const tochki = z.array(tochka).min(2).max(200).nullable();
+
+/** Что изменилось в плане ЦЕЛИКОМ — сравнение старого и нового по геометрии с допуском, не по id (`dorabotka_core.izmeneniya`).
+ *  Только по этому списку страница подсвечивает и считает «вне рамки». Точки — в метрах плана: стена и лестница — 2 конца оси,
+ *  проём — 2 конца вдоль стены, комната / подпись / площадь — контур комнаты, мебель — 4 угла. */
+export const dorabotkaIzmenenie = z.object({
+  uroven: z.string().max(80),
+  vid: z.enum(["stena", "proem", "komnata", "podpis", "ploshchad", "mebel", "lestnica"]),
+  chto: z.enum(["izmeneno", "udaleno", "dobavleno"]),
+  v_ramke: z.boolean(),
+  bylo: tochki,
+  stalo: tochki,
+}).strict();
+
+export const dorabotkaWorkerIn = z.discriminatedUnion("ishod", [
+  z.object({
+    ishod: z.literal("gotovo"),
+    id: z.string(), lease: z.string(),
+    versiya: z.number().int().min(2).max(999),
+    plan: z.record(z.string(), z.unknown()),
+    result: z.record(z.string(), z.unknown()),
+    vne: dorabotkaVne,
+    izmeneniya: z.array(dorabotkaIzmenenie).max(CFG.izmeneniya_max),
+    zametki: z.string().max(4000),
+    sek: z.number().nonnegative(),
+  }),
+  z.object({ ishod: z.literal("otkaz"), id: z.string(), lease: z.string(), prichina: z.string().max(2000) }),
+  /** «позже»: лимит подписки или нет входа — задание возвращается в очередь, попытка не тратится. */
+  z.object({ ishod: z.literal("pozzhe"), id: z.string(), lease: z.string(), prichina: z.string().max(2000) }),
+]);
+
+export type DorabotkaIn = z.infer<typeof dorabotkaIn>;
+export type DorabotkaReshenieIn = z.infer<typeof dorabotkaReshenieIn>;
+export type DorabotkaIzmenenie = z.infer<typeof dorabotkaIzmenenie>;
+export type DorabotkaWorkerIn = z.infer<typeof dorabotkaWorkerIn>;

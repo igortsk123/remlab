@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>100 планировок — листать</title>
+<!--
+  Листалка по сотне (владелец TG 4157): лист на весь экран, слева фото листа, справа план; стрелки, клавиши ← →, свайп.
+  Своих данных нет: читает соседний dannye.html (его собирает T-20261207-07/gen.py) — карточки, фото sheet/*.webp, планы svg/*.svg («После правок»).
+  Новый прогон: пересобрать index.html как обычно и положить этот файл рядом. Адрес листа: listalka.html#staryj/12.
+  Проверка с другим источником: listalka.html?iz=другая-папка/index.html
+  2D | 3D (T-20261207-27, владелец TG 4325/4354): у раздела данных data-pw — копия просмотрщика planwalk рядом, у карточки data-walk — план для 3D.
+  Нет их (старый index.html T-07) — кнопка «3D» неактивна. Выбранный вид сохраняется при листании.
+  «Нейросеть | Наша» (TG 4376): «Наша» — итог (колонка figure.col без .nn, data-walk), «Нейросеть» — ответ модели без наших правок (figure.col.nn, data-walk-nn).
+  С 07.12 (T-20261207-28, владелец TG 4412) группа «Нейросеть | Наша» скрыта (hidden): на странице только «2D | 3D». Показать для разбора — vylozhit.py --s-nn.
+-->
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#fbf8f3;color:#292524;font:15px/1.35 Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh}
+header{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid #e7e5e4}
+h1{margin:0;flex:1 1 auto;min-width:0;font-size:17px;font-weight:700;overflow-wrap:anywhere}
+h1 small{color:#78716c;font-weight:400;margin-right:8px;white-space:nowrap}
+button{font:inherit;font-weight:600;min-height:44px;min-width:44px;padding:6px 12px;border-radius:999px;border:1px solid #d6d3d1;background:#fff;color:#292524;cursor:pointer}
+button[aria-pressed=true]{background:#b06a4a;border-color:#b06a4a;color:#fff}
+button:disabled{opacity:.35;cursor:default}
+#tabs{display:flex;gap:6px;flex:none}
+main{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:6px;padding:6px 66px;touch-action:pan-y pinch-zoom}
+figure{margin:0;min-width:0;min-height:0;display:flex;flex-direction:column;gap:4px;background:#fff;border:1px solid #e7e5e4;border-radius:10px;padding:4px}
+figure img{flex:1 1 0;min-width:0;min-height:0;width:100%;object-fit:contain;-webkit-user-drag:none;user-select:none}
+figure p{margin:auto;color:#78716c}
+.vid{display:flex;justify-content:flex-end;gap:4px;flex:none}
+.vid button{min-height:40px;min-width:52px;padding:4px 10px;font-size:14px}
+.vid .gr{display:flex;gap:4px}
+.vid .gr[hidden]{display:none}
+.vid .gr:not([hidden])+.gr{margin-left:6px}
+#uvel{margin-right:auto}
+#uvel::before{content:"⤢";display:none;font-size:18px}
+@media (max-width:420px){#uvel{min-width:44px;padding:4px}#uvel span{display:none}#uvel::before{display:inline}}
+.telo{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:4px}
+.telo iframe{flex:1 1 0;min-height:0;width:100%;border:0;border-radius:8px;background:#fff}
+#plan.ves{position:fixed;inset:0;z-index:20;border-radius:0;border:0;padding:6px;padding-bottom:max(6px,env(safe-area-inset-bottom))}
+.nav{position:fixed;top:50%;transform:translateY(-50%);width:52px;height:52px;font-size:26px;line-height:1;background:rgba(255,255,255,.88);box-shadow:0 1px 6px rgba(0,0,0,.18)}
+#prev{left:10px}
+#next{right:10px}
+@media (orientation:portrait){
+  main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);padding:6px 6px 68px}
+  header{flex-wrap:wrap}
+  h1{flex-basis:100%}
+  .nav{top:auto;bottom:10px;transform:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1 aria-live="polite"><small id="num"></small><span id="name">Загружаю…</span></h1>
+  <div id="tabs" role="group" aria-label="Промпт"></div>
+</header>
+<main id="main">
+  <figure id="sheet" aria-label="Фото листа"></figure>
+  <figure id="plan" aria-label="План">
+    <div class="vid">
+      <button type="button" id="uvel" hidden aria-label="Увеличить" title="Увеличить"><span>Увеличить</span></button>
+      <div class="gr" role="group" aria-label="Чей план" hidden>
+        <button type="button" id="cNn" aria-pressed="false" title="План, как его отдала нейросеть, без наших правок">Нейросеть</button>
+        <button type="button" id="cNash" aria-pressed="true" title="Итог после наших правок">Наша</button>
+      </div>
+      <div class="gr" role="group" aria-label="Вид плана">
+        <button type="button" id="v2d" aria-pressed="true">2D</button>
+        <button type="button" id="v3d" aria-pressed="false">3D</button>
+      </div>
+    </div>
+    <div class="telo" id="planbody"></div>
+  </figure>
+</main>
+<button class="nav" id="prev" type="button" aria-label="Предыдущий лист">‹</button>
+<button class="nav" id="next" type="button" aria-label="Следующий лист">›</button>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const iz = new URLSearchParams(location.search).get('iz') || 'dannye.html';
+let nabory = [], tek = 0, n = 0, vid = '2d', chej = 'nash';
+
+// карточка index.html → {name, sheet, plans[]}; пути — относительно index.html
+function razobrat(doc, baza) {
+  const abs = (img) => new URL(img.getAttribute('src'), baza).href;
+  return [...doc.querySelectorAll('section[role=tabpanel]')].map((s) => ({
+    id: s.id,
+    pw: s.dataset.pw ? new URL(s.dataset.pw, baza).href : null,
+    title: (doc.querySelector('[data-tab="' + s.id + '"]') || {}).textContent || s.id,
+    listy: [...s.querySelectorAll('article.card')].map((a) => {
+      const cols = a.querySelectorAll('figure.col:not(.nn)'), nn = a.querySelector('figure.col.nn');
+      const h = a.querySelector('h2').cloneNode(true);
+      h.querySelectorAll('small').forEach((x) => x.remove());
+      const sheet = cols[0] && cols[0].querySelector('img');
+      const plans = cols.length ? [...cols[cols.length - 1].querySelectorAll('img')] : [];   // последняя колонка — «После правок»
+      const url = (v) => (v ? new URL(v, baza).href : null);
+      return { name: h.textContent.trim(), sheet: sheet ? abs(sheet) : null,
+        nash: { plans: plans.map(abs), walk: url(a.dataset.walk) },
+        nn: { plans: nn ? [...nn.querySelectorAll('img')].map(abs) : [], walk: url(a.dataset.walkNn) } };
+    }),
+  })).filter((x) => x.listy.length);
+}
+
+function kartinki(box, srcs, alt, pusto) {
+  box.replaceChildren(...(srcs.length ? srcs.map((src) => {
+    const i = new Image();
+    i.src = src; i.alt = alt; i.draggable = false;
+    return i;
+  }) : [Object.assign(document.createElement('p'), { textContent: pusto })]));
+}
+
+// план листа: 2D — рисунки, 3D — тот же план в просмотрщике planwalk (копия рядом со страницей; план ему — только полным адресом)
+function plan(nabor, x) {
+  const estNn = !!(x.nn.plans.length || x.nn.walk);
+  $('cNn').disabled = !estNn;
+  $('cNn').title = estNn ? 'План, как его отдала нейросеть, без наших правок' : 'Плана нейросети для этого листа нет';
+  const c = chej === 'nn' && estNn ? 'nn' : 'nash', p = x[c];
+  $('cNn').setAttribute('aria-pressed', c === 'nn');
+  $('cNash').setAttribute('aria-pressed', c === 'nash');
+  const est3d = !!(nabor.pw && p.walk), v3 = vid === '3d' && est3d;
+  $('v3d').disabled = !est3d;
+  $('v3d').title = est3d ? '' : 'Для этого листа 3D нет';
+  $('v2d').setAttribute('aria-pressed', !v3);
+  $('v3d').setAttribute('aria-pressed', v3);
+  $('uvel').hidden = !v3;
+  const kto = c === 'nn' ? 'План нейросети ' : 'Наш план ';
+  if (!v3) {
+    uvelichit(false);
+    kartinki($('planbody'), p.plans, kto + x.name, c === 'nn' ? 'план нейросети не построен' : 'план не построен');
+    return;
+  }
+  const u = new URL(nabor.pw);
+  u.searchParams.set('plan', p.walk); u.searchParams.set('lang', 'ru'); u.searchParams.set('issues', '0');
+  const src = u.href;
+  const old = $('planbody').querySelector('iframe');
+  if (old && old.dataset.src === src) return;
+  const f = document.createElement('iframe');
+  f.src = src; f.dataset.src = src; f.title = '3D: ' + kto + x.name; f.allow = 'fullscreen';
+  $('planbody').replaceChildren(f);
+}
+
+function uvelichit(da) {
+  $('plan').classList.toggle('ves', da);
+  const t = da ? 'Свернуть' : 'Увеличить';
+  $('uvel').firstElementChild.textContent = t; $('uvel').title = t; $('uvel').setAttribute('aria-label', t);
+}
+
+function pokazat() {
+  const nabor = nabory[tek], l = nabor.listy;
+  n = Math.min(Math.max(n, 0), l.length - 1);
+  const x = l[n];
+  $('num').textContent = (n + 1) + ' / ' + l.length;
+  $('name').textContent = x.name;
+  kartinki($('sheet'), x.sheet ? [x.sheet] : [], 'Фото листа ' + x.name, 'нет фото');
+  plan(nabor, x);
+  $('prev').disabled = n === 0;
+  $('next').disabled = n === l.length - 1;
+  [...$('tabs').children].forEach((b, i) => b.setAttribute('aria-pressed', i === tek));
+  history.replaceState(null, '', '#' + nabor.id + '/' + (n + 1));
+  [l[n + 1], l[n - 1]].forEach((s) => s && [s.sheet, ...s[chej].plans].forEach((u) => { if (u) new Image().src = u; }));   // соседи — заранее
+}
+
+function shag(d) {
+  if (!nabory.length) return;
+  n += d;
+  pokazat();
+}
+
+function izAdresa() {
+  const [id, num] = location.hash.slice(1).split('/');
+  const i = nabory.findIndex((x) => x.id === id);
+  tek = i < 0 ? 0 : i;
+  n = (parseInt(num, 10) || 1) - 1;
+  pokazat();
+}
+
+$('prev').onclick = () => shag(-1);
+$('next').onclick = () => shag(1);
+$('v2d').onclick = () => { vid = '2d'; uvelichit(false); nabory.length && pokazat(); };
+$('v3d').onclick = () => { vid = '3d'; nabory.length && pokazat(); };
+$('cNn').onclick = () => { chej = 'nn'; nabory.length && pokazat(); };
+$('cNash').onclick = () => { chej = 'nash'; nabory.length && pokazat(); };
+$('uvel').onclick = () => uvelichit(!$('plan').classList.contains('ves'));
+addEventListener('keydown', (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === 'Escape' && $('plan').classList.contains('ves')) { uvelichit(false); return; }
+  if (e.key === 'ArrowLeft') { e.preventDefault(); shag(-1); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); shag(1); }
+});
+addEventListener('hashchange', () => nabory.length && izAdresa());
+
+// свайп одним пальцем; при увеличенном щипком экране не листаем — человек двигает картинку
+let t0 = null;
+$('main').addEventListener('touchstart', (e) => {
+  const uvelichen = window.visualViewport && window.visualViewport.scale > 1.05;
+  t0 = e.touches.length === 1 && !uvelichen ? [e.touches[0].clientX, e.touches[0].clientY] : null;
+}, { passive: true });
+$('main').addEventListener('touchend', (e) => {
+  if (!t0 || e.touches.length) return;
+  const dx = e.changedTouches[0].clientX - t0[0], dy = e.changedTouches[0].clientY - t0[1];
+  t0 = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) shag(dx < 0 ? 1 : -1);
+}, { passive: true });
+
+fetch(iz, { cache: 'no-cache' })
+  .then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); })
+  .then((html) => {
+    nabory = razobrat(new DOMParser().parseFromString(html, 'text/html'), new URL(iz, location.href));
+    if (!nabory.length) throw new Error('в странице нет листов');
+    $('tabs').replaceChildren(...(nabory.length > 1 ? nabory.map((x, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = x.title;
+      b.onclick = () => { tek = i; pokazat(); };
+      return b;
+    }) : []));
+    izAdresa();
+  })
+  .catch((e) => { $('name').textContent = 'Не удалось загрузить листы: ' + e.message; });
+</script>
+</body>
+</html>
