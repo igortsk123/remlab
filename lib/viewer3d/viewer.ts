@@ -222,6 +222,8 @@ export type TopStyle = "doll" | "plan" | "axon";
 /** Наклон ортокамер, градусы: «Сверху» — почти отвесно (ровно −90° камера не умеет: взгляд вдоль оси «вверх»), аксонометрия — 35° к горизонту. */
 const PLAN_PITCH = -89.5;
 const AXON_PITCH = -35;
+/** Аксонометрия — «срез»: стены всех комнат ниже в эту долю (≈1,15 м), иначе ближние стены закрывают кухню и ванную. Шторы и вид за окном в ней гасятся. */
+const AXON_WALL_K = 0.46;
 /** Поворот ортокамер: у «Сверху» — юг плана внизу, как на листе (камера смотрит вдоль −y, ось x вправо); у аксонометрии — одна из диагоналей. */
 const PLAN_HEADING = 180;
 
@@ -488,12 +490,14 @@ export class FlatViewer {
       group.userData.roomId = room.id;
       for (const f of floors) f.userData.roomId = room.id;   // пол пристройки — пол её комнаты (T-20261112-36)
       if (this.viewMode === "top") group.traverse((o) => { if (o.name === "window-view:skirt" || (o.name === "window-view" && this.topStyle !== "doll")) o.visible = false; });
+      if (this.viewMode === "top" && this.topStyle === "axon") group.scale.y = AXON_WALL_K;
       this.scene.add(group);
       this.roomGroups.set(room.id, group);
       this.floors.push(...floors);
     }
     this.aimLights();
     this.shellExtras();
+    this.cutawayLook();
   }
 
   /** Тень мебели на полу и шторы — по комнатам квартиры; пересоздаются с оболочкой (комнаты могли смениться). */
@@ -992,6 +996,7 @@ export class FlatViewer {
     } else {
       this.topStyle = "doll";   // из прогулки обратно «сверху» — прежним «кукольным домом»; виды квартиры включает `setTopStyle`
       this.topPitch = -52;
+      this.cutawayLook();
       this.camera.fov = this.quality.fov;
       this.camera.updateProjectionMatrix();
       if (this.currentRoom) this.goToRoom(this.currentRoom);
@@ -1219,7 +1224,7 @@ export class FlatViewer {
       this.ortho.updateProjectionMatrix();
     }
     // аксонометрия целится в середину высоты стен (иначе квартира съезжает вверх кадра: пол в центре, стены над ним)
-    const th = this.topStyle === "axon" ? (Math.max(...this.apartment.rooms.map((r) => r.heightCm ?? 250)) * CM) / 2 : 0.4;
+    const th = this.topStyle === "axon" ? (Math.max(...this.apartment.rooms.map((r) => r.heightCm ?? 250)) * AXON_WALL_K * CM) / 2 : 0.4;
     cam.position.set(
       tx - Math.sin(rad) * Math.cos(pitchRad) * d,
       cam === this.camera ? Math.max(1.2, -Math.sin(pitchRad) * d) : th - Math.sin(pitchRad) * d,
@@ -1238,6 +1243,7 @@ export class FlatViewer {
   setTopStyle(style: TopStyle): void {
     if (this.viewMode !== "top") this.setViewMode("top");
     this.topStyle = style;
+    this.cutawayLook();
     // вид за окном — плоская картинка на 30 см за стеной: в виде сверху и в аксонометрии она висит в воздухе — гасим (в «кукольном доме» прежняя)
     this.scene.traverse((o) => { if (o.name === "window-view") o.visible = style === "doll"; });
     if (style === "doll") {
@@ -1251,6 +1257,13 @@ export class FlatViewer {
       this.heading = this.bestAxonHeading();
     }
     this.fitTop(this.currentRoom);
+  }
+
+  /** «Срез» аксонометрии: стены ниже, шторы убраны; в остальных видах и в прогулке — всё как было. */
+  private cutawayLook(): void {
+    const cut = this.viewMode === "top" && this.topStyle === "axon";
+    for (const g of this.roomGroups.values()) g.scale.y = cut ? AXON_WALL_K : 1;
+    if (this.curtains) this.curtains.visible = !cut;
   }
 
   get topStyleNow(): TopStyle {
@@ -1319,7 +1332,9 @@ export class FlatViewer {
     const x1 = room ? room.x + room.w : Math.max(...this.apartment.rooms.map((r) => r.x + r.w));
     const y0 = room ? room.y : Math.min(...this.apartment.rooms.map((r) => r.y));
     const y1 = room ? room.y + room.d : Math.max(...this.apartment.rooms.map((r) => r.y + r.d));
-    const top = Math.max(...this.apartment.rooms.map((r) => r.heightCm ?? 250));
+    const full = Math.max(...this.apartment.rooms.map((r) => r.heightCm ?? 250));
+    // в «срезе» аксонометрии стены низкие — в кадр берём их (и шкафы над ними) с запасом, а не полную высоту: иначе квартира мелкая
+    const top = this.viewMode === "top" && this.topStyle === "axon" ? Math.min(full, Math.max(full * AXON_WALL_K, 170)) : full;
     const corners: THREE.Vector3[] = [];
     for (const x of [x0, x1]) for (const y of [y0, y1]) for (const h of [0, top]) {
       corners.push(new THREE.Vector3(x * CM, h * CM, y * CM));
