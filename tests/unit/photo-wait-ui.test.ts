@@ -86,6 +86,32 @@ describe("ход на карточке комнаты: без процентов
     }
   });
 
+  it("заказ в очереди (сервер: ahead): правда об очереди, без «Делаю фото · 0 %», «Обычно около N мин» и отсчёта (10.12: заказ 6 мин стоял за заготовкой)", () => {
+    const { api, now } = mk("ru", 100_000);
+    const ru = "Сейчас машина дорисовывает заготовку кадров — ваш снимок следующий. Подождите, пожалуйста.";
+    const job = { kind: "render", t0: 100_000, queue: 1, eta: 200, etaAt: 100_000, est: 45, pct: 0, mach: { state: "ready", text: "", text_en: "", eta_s: 0 },
+      ahead: { people: 0, prewarm: true, text: ru, text_en: "The machine is finishing a prepared frame — your photo is next. Please wait." } };
+    for (const dt of [0, 60_000, 400_000]) {
+      now.t = 100_000 + dt;
+      for (const p of [api.jobProg(job), api.jobCardProg(job)]) {
+        expect(p.text).toBe(ru);
+        expect(p.pct).toBe(0);
+        expect(p.note).toBe("");
+        expect(`${p.text}${p.note}`).not.toMatch(/Делаю фото|Создание фото|Обычно около|≈|%|Ещё немного/);
+      }
+    }
+    const en = mk("en", 100_000).api.jobProg(job);
+    expect(en.text).toBe("The machine is finishing a prepared frame — your photo is next. Please wait.");
+    // люди впереди — текст сервера «Перед вами в очереди: N»; ушёл из очереди (ahead нет) — обычный ход с процентами
+    const q2 = { ...job, ahead: { people: 2, prewarm: false, text: "Перед вами в очереди: 2. Подождите, пожалуйста.", text_en: "x" } };
+    expect(api.jobProg(q2).text).toBe("Перед вами в очереди: 2. Подождите, пожалуйста.");
+    const run = { ...job, ahead: null, queue: 0, pct: 40 };
+    expect(api.jobProg(run).text).toBe("Делаю фото · 40 %");
+    // прогрев машины важнее очереди: идёт запуск — текст запуска
+    const w = { ...job, mach: { state: "warming", text: "Запускается рендер…", text_en: "x", eta_s: 0 } };
+    expect(api.jobProg(w).text).toBe("Запускается рендер…");
+  });
+
   it("запасной путь: вместо отсчёта — текст сервера «Снимок будет готов через ≈N мин…»", () => {
     const { api } = mk("ru", 100_000);
     const t = "Снимок будет готов через ≈2 мин. Подождите, пожалуйста.";

@@ -9427,6 +9427,8 @@ function jobProg(job){
     const mc=job.mach;
     if(mc&&mc.state==='warming'){const t=EN?(mc.text_en||mc.text):(mc.text||mc.text_en);
       if(t)return {pct:0, left:Math.max(0,+mc.eta_s||0), text:t, note:job.queue>0?(EN?'In the queue: ':'В очереди: ')+job.queue:'', warm:true};}
+    // ЗАКАЗ ЕЩЁ В ОЧЕРЕДИ (сервер: `ahead` — люди впереди или машина дорисовывает заготовку кадров): правда об очереди, без «Делаю фото · 0 %» и «Обычно около N мин»
+    const ah=job.ahead; if(ah){const t=EN?(ah.text_en||ah.text):(ah.text||ah.text_en); if(t)return {pct:0, left:0, text:t, note:'', warm:true};}
     const pct=Math.max(0,Math.min(99,job.pct||0)), e=job.est||0;
     // срок — из ответа сервера: до ~1,5 мин «около минуты», дальше «около N минут» (до 5 мин — по минутам, дольше — по 5); долгий — с «можно закрыть страницу»
     const long=e>=300, mins=e<300?Math.max(2,Math.round(e/60)):Math.round(e/300)*5;
@@ -9451,6 +9453,7 @@ function jobCardProg(job){
       if(t){ const left=Math.max(0,(+mc.eta_s||0)-(now-(job.machAt||now))/1000); job.warmTot=Math.max(job.warmTot||0,left);
         const pw=job.warmTot>0?Math.min(97,100*(1-left/job.warmTot)):0; job.pmax=Math.max(job.pmax||0,pw);
         return {pct:job.pmax, left, text:t, note:job.queue>0?(EN?'In the queue: ':'В очереди: ')+job.queue:'', warm:true};}}
+    const ah=job.ahead; if(ah){const t=EN?(ah.text_en||ah.text):(ah.text||ah.text_en); if(t)return {pct:0, left:0, text:t, note:'', warm:true};}      // заказ в очереди: правда об очереди вместо «Создание фото…» и отсчёта
     // срок и полоса — по времени, плавно: остаток = eta сервера минус прошедшее с его ответа; нет eta — оценка (первый eta прогретой / срок заказа / 25 с) минус прошедшее с заказа
     const el0=(now-(job.t0||now))/1000, tot=Math.max(job.tot||0,job.eta0||job.est||25), left=job.eta>0?Math.max(0,job.eta-(now-(job.etaAt||now))/1000):Math.max(0,tot-el0);
     job.tot=Math.max(tot,el0+left);
@@ -13707,6 +13710,7 @@ async function vwRenderRun(job, cb, resumeId){
       if(e&&(run?!job.estRun:e>(job.est||0))){job.est=e; if(run)job.estRun=true;}
       job.queue=+v.queue||0; if((+v.eta||0)!==job.eta)job.etaAt=Date.now(); job.eta=+v.eta||0; if(v.percent!=null)job.pct=Math.max(job.pct||0,+v.percent||0);
       job.mach=(v.machine&&typeof v.machine==='object')?v.machine:null; if(job.mach&&(!job.machAt||job.mach.eta_s!==job.machEta)){job.machAt=Date.now(); job.machEta=job.mach.eta_s;}
+      job.ahead=(v.ahead&&typeof v.ahead==='object'&&v.status==='queued')?v.ahead:null;      // сервер: что впереди заказа (люди, заготовка кадров) — пишем вместо «Делаю фото · 0 %»
       if(!job.eta0&&(+v.eta||0)>0&&!(job.mach&&(job.mach.state==='warming'||job.mach.state==='fallback')))job.eta0=+v.eta;      // срок ПРОГРЕТОЙ машины — первый eta сервера вне прогрева/запасного (на ней ≈25 с, а не «около минуты»)
  };       // статус машины рендера — от сервера (T-20261118-10/7): «прогревается», «запасной путь»
     let r, j;

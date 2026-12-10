@@ -305,6 +305,28 @@ class RenderQueue:
         return [jid for jid, j in sorted(q, key=lambda t: (0 if (not t[1].get('warm') and (t[1].get('prio', 0) == 0 or now - t[1].get('ts', now) > 1800))
                                                           else 1, -int(t[1].get('wprio', 0)), t[1].get('ts', 0)))]
 
+    def _humans_busy(self) -> bool:
+        """Есть ли заказ человека в очереди или в работе (под замком хранилища: зовётся из `_take`, там замок уже взят)."""
+        return any(j.get('status') in ('queued', 'running') and not j.get('warm') for j in self.store.jobs.values())
+
+    def ahead_of(self, jid: str) -> dict | None:
+        """Что стоит ПЕРЕД заказом человека, пока он в очереди (10.12, владелец: надпись — правда): `{people: N, prewarm: bool, text, text_en}` или None.
+        people — заказы людей впереди (в очереди раньше + считающиеся сейчас); prewarm — машина дорисовывает заготовку кадров (её нельзя прервать на полпути).
+        Числа срока не обещаем: сколько ещё считать чужое, не знаем — только очередь как есть."""
+        j = self.store.jobs.get(jid) or {}
+        if j.get('status') != 'queued' or j.get('warm'):
+            return None
+        pos = self._order().index(jid)
+        run = [x for x in self.store.jobs.values() if x.get('status') == 'running']
+        people = pos + sum(1 for x in run if not x.get('warm'))
+        pre = any(x.get('warm') for x in run)
+        if people > 0:
+            return {'people': people, 'prewarm': pre, 'text': f'Перед вами в очереди: {people}. Подождите, пожалуйста.', 'text_en': f'Orders ahead of yours: {people}. Please wait.'}
+        if pre:
+            return {'people': 0, 'prewarm': True, 'text': 'Сейчас машина дорисовывает заготовку кадров — ваш снимок следующий. Подождите, пожалуйста.',
+                    'text_en': 'The machine is finishing a prepared frame — your photo is next. Please wait.'}
+        return None
+
     def warm_ok(self) -> bool:
         """Можно ли сейчас брать заготовку кадров: только если её посчитает машина рендера (исполнитель сам говорит — `warm_ok`); без неё заготовки ждут."""
         f = getattr(self.executor, 'warm_ok', None)
@@ -461,6 +483,9 @@ class RenderQueue:
                 out['machine'] = mi
                 if mi.get('state') == 'warming':             # машина прогревается: процента у ожидания нет — честно 0 (страница рисует неопределённую полосу)
                     out.update(percent=0, frames_done=0, frame=None)
+            ah = self.ahead_of(jid)                           # заказ ещё в очереди: что впереди (люди, заготовка) — страница пишет это вместо «Делаю фото · 0 %»
+            if ah:
+                out['ahead'] = ah
             return out
 
     def progress_of(self, j: dict) -> dict:
@@ -507,6 +532,10 @@ class RenderQueue:
                 order = self._order()
                 if warm_only:
                     order = [x for x in order if self.store.jobs[x].get('warm')]          # дополнительный поток: только заготовки, человека не берёт
+                    if self._humans_busy():
+                        order = []                                                         # заказ человека ждёт или считается — заготовка не стартует (10.12: покупатель ждал её 6 мин)
+                elif self.warm_workers > 0:
+                    order = [x for x in order if not self.store.jobs[x].get('warm')]     # есть свой поток заготовок — основной держим свободным для заказа человека
                 if order and self.store.jobs[order[0]].get('warm') and not self.warm_ok():
                     order = [x for x in order if not self.store.jobs[x].get('warm')]     # заготовки ждут машину; людям она не мешает
                 if order:
@@ -526,6 +555,8 @@ class RenderQueue:
             import log_stamp as LS                              # строки журнала на время задания — с номером задания и тура (T-20261118-22/8)
             with LS.context(job=jid, tour=(self.store.jobs.get(jid) or {}).get('tour')):
                 self.run_one(jid)
+            with self.cond:
+                self.cond.notify_all()                          # заказ человека кончился — поток заготовок, ждавший его, берётся сразу, а не через 5 с
 
     def run_one(self, jid: str) -> None:
         st = self.store
@@ -868,6 +899,89 @@ def _selftest() -> int:
         ok(st10.dur_ex == ['salad-gpu', 'salad-gpu:warm'], 'замер заготовки кадров — под своим именем, на срок заказа человека не влияет')
         ok(st10.durs[0] < 1.2, 'ожидание прогрева машины (timing.machine_wait) вычтено из замера заказа')
         q10.close()
+        # 10.12 (T-20261210-p-demofoto): заказ человека ВСЕГДА впереди заготовки кадров. Прод: RENDER_WARM_WORKERS=1, основной поток тоже брал заготовки — покупатель ждал её ~6 мин.
+        class Gate(Fake):
+            name = 'fb'
+            gates: dict = {}
+
+            def expected(self):
+                return 'salad-gpu'
+
+            def warm_ok(self):
+                return True
+
+            def render(self, snap_, out_dir, progress):
+                g = Gate.gates.setdefault(snap_['scene_hash'], threading.Event())
+                g.wait(10)
+                return super().render(snap_, out_dir, progress)
+
+        def gate(h):
+            return Gate.gates.setdefault(h, threading.Event())
+
+        def status_of(q_, jid):
+            return (q_.view(jid) or {}).get('status')
+
+        def until(cond, t=3.0):
+            t0 = time.time()
+            while time.time() - t0 < t:
+                if cond():
+                    return True
+                time.sleep(0.02)
+            return False
+        # а) две заготовки считаются, приходит заказ человека: основной поток свободен — заказ берётся сразу, не ждёт чужую заготовку
+        st11 = RenderStore(os.path.join(d, 'j11.json'), os.path.join(d, 'res11'))
+        q11 = RenderQueue(st11, Gate(st11), workers=1, warm_workers=1)
+        q11.start()
+        w1 = q11.submit(snap('pw1'), 'kpw1', ip='', warm=True)['job']
+        w2 = q11.submit(snap('pw2'), 'kpw2', ip='', warm=True)['job']
+        ok(until(lambda: status_of(q11, w1) == 'running'), 'заготовка взята потоком заготовок')
+        time.sleep(0.2)
+        ok(status_of(q11, w2) == 'queued', 'вторую заготовку основной поток НЕ берёт (поток заготовок один) — основной свободен для человека')
+        hq = q11.submit(snap('ph1'), 'kph1', ip='7.7.7.1')['job']
+        ok(until(lambda: status_of(q11, hq) == 'running'), 'заказ человека берётся сразу, пока заготовка считается (не ждёт её окончания)')
+        ok('ahead' not in q11.view(hq), 'считающийся заказ без «ahead»')
+        # б) заготовка не стартует, пока заказ человека ждёт или считается
+        gate('pw1').set()
+        ok(until(lambda: status_of(q11, w1) == 'done'), 'первая заготовка дошла до конца')
+        time.sleep(0.3)
+        ok(status_of(q11, w2) == 'queued', 'пока заказ человека считается, следующая заготовка не стартует')
+        gate('ph1').set()
+        ok(until(lambda: status_of(q11, hq) == 'done'), 'заказ человека готов')
+        ok(until(lambda: status_of(q11, w2) == 'running'), 'заказов людей нет — заготовка продолжается')
+        gate('pw2').set()
+        ok(until(lambda: status_of(q11, w2) == 'done'), 'вторая заготовка готова')
+        q11.close()
+        # в) очередь людей: «ahead» — люди впереди, правдой, без срока
+        st12 = RenderStore(os.path.join(d, 'j12.json'), os.path.join(d, 'res12'))
+        q12 = RenderQueue(st12, Gate(st12), workers=1, warm_workers=1)
+        q12.start()
+        a1 = q12.submit(snap('qa1'), 'kqa1', ip='7.7.8.1')['job']
+        ok(until(lambda: status_of(q12, a1) == 'running'), 'первый заказ человека считается')
+        a2 = q12.submit(snap('qa2'), 'kqa2', ip='7.7.8.2')['job']
+        va2 = q12.view(a2)
+        ok(va2['status'] == 'queued' and va2['ahead']['people'] == 1 and va2['ahead']['text'] == 'Перед вами в очереди: 1. Подождите, пожалуйста.'
+           and va2['ahead']['text_en'].startswith('Orders ahead of yours: 1'), 'второй заказ в очереди: «Перед вами в очереди: 1» (сервер, RU/EN)')
+        ok(not any(ch.isdigit() for ch in va2['ahead']['text'].replace('1', '')) and 'мин' not in va2['ahead']['text'] and '%' not in va2['ahead']['text'], 'в тексте очереди нет срока и процентов')
+        gate('qa1').set()
+        gate('qa2').set()
+        ok(until(lambda: status_of(q12, a2) == 'done'), 'очередь людей разошлась')
+        q12.close()
+        # г) старая настройка без потока заготовок (warm_workers=0): основной поток берёт заготовки, как раньше; заказ, пришедший за считающейся заготовкой, пишет про неё
+        st13 = RenderStore(os.path.join(d, 'j13.json'), os.path.join(d, 'res13'))
+        q13 = RenderQueue(st13, Gate(st13), workers=1, warm_workers=0)
+        q13.start()
+        w3 = q13.submit(snap('zw1'), 'kzw1', ip='', warm=True)['job']
+        ok(until(lambda: status_of(q13, w3) == 'running'), 'без потока заготовок их берёт основной (прежнее поведение)')
+        h3 = q13.submit(snap('zh1'), 'kzh1', ip='7.7.9.1')['job']
+        time.sleep(0.2)
+        v3 = q13.view(h3)
+        ok(v3['status'] == 'queued' and v3['ahead']['prewarm'] is True and v3['ahead']['people'] == 0
+           and v3['ahead']['text'].startswith('Сейчас машина дорисовывает заготовку кадров — ваш снимок следующий'), 'заказ за считающейся заготовкой: честно «дорисовывает заготовку, ваш снимок следующий»')
+        ok('%' not in v3['ahead']['text'] and 'мин' not in v3['ahead']['text'] and 'сек' not in v3['ahead']['text'], 'без срока и процентов')
+        gate('zw1').set()
+        gate('zh1').set()
+        ok(until(lambda: status_of(q13, h3) == 'done'), 'заказ дошёл до конца')
+        q13.close()
         # очистка кэша: лишние каталоги уходят, нужные заданию остаются
         st5.keep_results = 1
         for k in ('a', 'b', 'c'):
