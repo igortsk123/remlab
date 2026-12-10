@@ -1773,8 +1773,12 @@ def seq_machine(sink, jid, busy_s, took=True):
     threading.Thread(target=go, daemon=True).start()
 
 
+RUN_SINK = {'s': None}
+
+
 def run_wait(prog, busy_s, took=True, pre_picked=False):
     s13, m13 = FakeSink(), FakeMachine()
+    RUN_SINK['s'] = s13
     ex13 = Exec(s13, m13, PUBLIC)
     jid = 'seq-' + uuid_hex()
     s13.put(f'{JP.PREFIX}/{jid}/job.json', b'{}')
@@ -1799,8 +1803,8 @@ def cancelled(s13):
 
 
 # а) человек за начатой заготовкой дольше pickup_s (1 с): «не взяли» не срабатывает, пока машина доделывает заготовку
-t_busy0 = time.time()
-pa = QProg(warm_running=lambda: time.time() - t_busy0 < 1.6)
+
+pa = QProg(warm_running=lambda: RUN_SINK['s'] is not None and not any(k.endswith('/progress.json') for k in list(RUN_SINK['s'].f)))      # заготовка «считается», пока машина не взяла наше задание (по часам было бы зависимо от нагрузки машины)
 res, err, s13, dt = run_wait(pa, 1.8)
 ok('человек за начатой заготовкой дольше pickup_s: не gpu_no_pickup, дождался результата; стадия pickup отдана очереди (страница пишет «дорисовывает заготовку»)',
    err is None and res and res.get('ok') and pa.stages[:1] == ['pickup'] and not cancelled(s13))
@@ -1820,6 +1824,109 @@ ok('заготовка без ждущих людей: прежний срок �
 # е) исполнитель без признаков очереди (прежние вызовы, тесты, функция вместо объекта) — работает как раньше
 res, err, s13, dt = run_wait(lambda s: None, 0.2)
 ok('progress-функция без признаков очереди — прежнее поведение', err is None and res and res.get('ok'))
+
+# ═══ 14. T-20261210-p-demofoto/2 (советник 54, P2.1): гонка уступки — очередь сняла заготовку (cancel.json), а машина её уже взяла: воркер видит снятие
+#       и при сборке сцены, и пока считает, и перед сдачей — машина освобождается сразу, result.json снятого задания не кладётся
+RW.CANCEL_POLL_S = 0.2
+state14 = {'n': 0, 'sink': None}
+
+
+def mine(w):
+    return getattr(w.sink, '_sink', w.sink) is state14['sink']
+
+
+def race_job(fb_mode, cancel_when, frame_s='0.3'):
+    """Задание через исполнитель, воркер — настоящим `loop` в потоке. cancel_when(w, sink, jid) решает, когда ставить cancel.json. → (воркер, хранилище, jid, сек до конца задания на машине)."""
+    os.environ['FAKE_BLENDER'], os.environ['FAKE_FRAME_S'] = fb_mode, frame_s
+    s14, m14 = FakeSink(), FakeMachine()
+    state14['sink'] = s14             # подмены ниже действуют только на воркер ЭТОГО хранилища: воркеры прежних разделов (медленный Blender 60 с) ещё живы и тоже зовут _cancelled
+    m14.rules_['executor'].update(pair_max_s=12, pickup_s=30)
+    w14 = new_worker(s14)
+    threading.Thread(target=w14.loop, daemon=True).start()
+    ex14 = Exec(s14, m14, PUBLIC)
+
+    def go():
+        try:
+            ex14.render(SNAP, os.path.join(TMP, 'o14'), lambda s: None)
+        except Exception:  # noqa: BLE001 — исполнитель сам уйдёт по сроку; нас интересует воркер
+            pass
+    threading.Thread(target=go, daemon=True).start()
+    t_end = time.time() + 8
+    jid = None
+    while time.time() < t_end and not jid:
+        jid = next((k.split('/')[1] for k in list(s14.f) if k.endswith('/job.json')), None)
+        time.sleep(0.02)
+    cancel_when(w14, s14, jid)
+    t0 = time.time()
+    while time.time() < t0 + 6 and jid not in w14.done:
+        time.sleep(0.05)
+    return w14, s14, jid, time.time() - t0
+
+
+def has_result(s, jid):
+    return f'{JP.PREFIX}/{jid}/result.json' in s.hist if hasattr(s, 'hist') else False
+
+
+# а) сняли, пока Blender считает (медленный: 60 с на кадр) — гасится за секунды, а не доживает до конца; результата нет
+def cancel_after_take(w, s, jid):
+    t_end = time.time() + 8
+    while time.time() < t_end and f'{JP.PREFIX}/{jid}/progress.json' not in s.f:
+        time.sleep(0.02)
+    time.sleep(0.4)
+    s.put(f'{JP.PREFIX}/{jid}/cancel.json', b'{"why":"gpu_preempted"}')
+
+
+w14, s14, jid14, dt14 = race_job('slow', cancel_after_take)
+ok(f'снятое ПОСЛЕ взятия задание: Blender гасится за секунды ({dt14:.1f} с, не 60), машина свободна', jid14 in w14.done and dt14 < 4 and RW.MA.STATE.get('busy') is None)
+ok('снятое после взятия: result.json не положен', not has_result(s14, jid14))
+
+# б) сняли, пока тянется сцена (проверка до запуска Blender): Blender не запускался, результата нет
+
+_orig_cancelled = RW.Worker._cancelled
+
+
+def cancelled_first_call(self, jid):
+    if not mine(self):
+        return _orig_cancelled(self, jid)
+    state14['n'] += 1
+    return state14['n'] == 1 or _orig_cancelled(self, jid)
+
+
+RW.Worker._cancelled = cancelled_first_call
+w14, s14, jid14, dt14 = race_job('ok', lambda *a: None)
+RW.Worker._cancelled = _orig_cancelled
+
+ok('снято при сборке сцены: задание закрыто без Blender, result.json нет', jid14 in w14.done and not has_result(s14, jid14) and not any(k.rsplit('/', 1)[-1][:1] == 'C' and k.endswith(('.jpg', '.png')) for k in s14.hist))   # кадры называются C1…, C2…
+
+# в) сняли в самом конце — после расчёта, перед сдачей: кадры посчитаны, но результат снятого задания не кладём
+RW.CANCEL_POLL_S = 100            # watchdog не смотрит в ходе счёта: проверяем именно последнюю проверку перед сдачей
+
+
+def cancelled_at_save(self, jid):
+    return mine(self) and state14.get('save', False)         # стадия 'save' — последняя перед сдачей (progress → save, затем финальная проверка)
+
+
+_orig_progress = RW.Worker.progress
+
+
+def progress_mark(self, jid, stage):
+    if mine(self):
+        state14['save'] = stage == 'save'
+    return _orig_progress(self, jid, stage)
+
+
+RW.Worker.progress, RW.Worker._cancelled = progress_mark, cancelled_at_save
+state14['save'] = False
+w14, s14, jid14, dt14 = race_job('ok', lambda *a: None)
+RW.Worker.progress, RW.Worker._cancelled = _orig_progress, _orig_cancelled
+RW.CANCEL_POLL_S = 0.2
+ok('снято перед сдачей: result.json не положен, задание закрыто, машина свободна', jid14 in w14.done and not has_result(s14, jid14) and RW.MA.STATE.get('busy') is None)
+
+# г) контроль: не снятое задание сдаётся как прежде
+w14, s14, jid14, dt14 = race_job('ok', lambda *a: None)
+ok('контроль: не снятое задание — result.json есть, ok', has_result(s14, jid14) and json.loads(s14.hist[f'{JP.PREFIX}/{jid14}/result.json']).get('ok') is True)
+os.environ['FAKE_BLENDER'] = 'ok'
+os.environ.pop('FAKE_FRAME_S', None)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print('итог:', 'чисто' if not BAD else f'ПРОВАЛЕНО {len(BAD)}: {BAD}')

@@ -43,7 +43,8 @@ import machine_agent as MA  # noqa: E402
 WORK = os.environ.get('WORK', '/work')
 POLL = float(os.environ.get('JOB_POLL_S', '0.5'))    # было 3 с (T-24/4), потом 1 с; T-24/11 — 0,5 с: ожидание задания в среднем 0,25 с
 MAX_AGE = float(os.environ.get('JOB_MAX_AGE_S', '7200'))
-ABORT_S = float(os.environ.get('JOB_ABORT_S', '120'))           # каталог без job.json старше этого — отправка брошена (job.json пишется последним): навсегда пропускаем, не пере-проверяем (≈0,6 с на каталог на каждом круге)
+CANCEL_POLL_S = float(os.environ.get('JOB_CANCEL_POLL_S', '2'))   # как часто смотрим cancel.json у задания, которое уже считается (гонка уступки заготовки, T-20261210-p-demofoto/2, советник 54 п. P2.1)
+ABORT_S = float(os.environ.get('JOB_ABORT_S', '120'))          # каталог без job.json старше этого — отправка брошена (job.json пишется последним): навсегда пропускаем, не пере-проверяем (≈0,6 с на каталог на каждом круге)
 CACHE_N = int(os.environ.get('CACHE_N', '3'))
 CACHE_GB = float(os.environ.get('CACHE_GB', '1.5'))
 BLOB_GB = float(os.environ.get('BLOB_GB', '4'))
@@ -475,6 +476,15 @@ class Worker:
         fut.result()
         return out
 
+    def _cancelled(self, jid: str) -> bool:
+        """Снято ли задание очередью (`cancel.json`) — ПОСЛЕ того, как машина его взяла. Очередь снимает только не взятую заготовку (нет progress.json), но между её
+        проверкой и записью cancel.json машина могла успеть взять (гонка ~секунд): задание идёт, а человек ждёт чужую заготовку. Сбой приёмника — «не снято»."""
+        try:
+            raw = getattr(self.sink, '_sink', self.sink)         # без обёртки замеров: журнал обращений описывает путь задания (выбор, ход, выгрузка), эти проверки в него не входят
+            return any(f.get('name') == 'cancel.json' for f in raw.ls(f'{JP.PREFIX}/{jid}').get('files', []))
+        except Exception:  # noqa: BLE001 — не знаем: считаем дальше, как раньше
+            return False
+
     def pick(self):
         """Первое готовое к работе задание (старые — вперёд) или None. Каждый круг — в журнал (`Journal.cycle`)."""
         tc = time.time()
@@ -699,6 +709,8 @@ class Worker:
             return err('bundle', 'В пакете сцены нет программы рендера.', 'The scene bundle has no renderer.')
         limit = float(job.get('limits', {}).get('blenderSec', 1500)) * len(job['cams'])
         res_extra = {'fmt': job['v'], **({'assets': stats} if stats else {})}
+        if self._cancelled(jid):                      # сняли, пока тянули сцену: Blender не запускаем, машина свободна для человека
+            return {'ok': False, 'cancelled': True, 'at': 'scene'}
         self.progress(jid, job['cams'][0])
         t1 = time.time()
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', start_new_session=True,
@@ -717,7 +729,14 @@ class Worker:
                     except OSError:
                         pass
                     return
-                time.sleep(2)
+                if self._cancelled(jid):          # сняли уже после взятия (гонка уступки): гасим Blender — машина сразу свободна для заказа человека
+                    killed = 'cancel'
+                    try:
+                        os.killpg(os.getpgid(proc.pid), 9)
+                    except OSError:
+                        pass
+                    return
+                time.sleep(CANCEL_POLL_S)
         threading.Thread(target=watchdog, daemon=True).start()
         for line in proc.stdout:
             line = line.rstrip()
@@ -759,6 +778,8 @@ class Worker:
         rc = proc.wait()
         timing['render'] = round(time.time() - t1, 1)
         timing['bl_exit'] = round(time.time() - t1, 2)
+        if killed == 'cancel':
+            return {'ok': False, 'cancelled': True, 'at': 'render'}
         if killed == 'cpu':
             return err('gpu_failed', 'Видеокарта машины не взялась за рендер.', 'The machine GPU did not take the render.', device=device)
         if killed == 'timeout':
@@ -796,6 +817,8 @@ class Worker:
         timing['qa'] = round(time.time() - tq, 2)
         if qa:
             res_extra['qa'] = qa          # урезанные отчёты сторожа по кадрам: исполнитель решает по ним, публиковать ли пару (ворота, T-20261118-03/7)
+        if self._cancelled(jid):                      # последняя проверка перед сдачей: результат снятого задания в хранилище не кладём (loop пропустит result.json)
+            return {'ok': False, 'cancelled': True, 'at': 'deliver'}
         timing['total'] = round(time.time() - t0, 1)
         return {'ok': True, 'timing': timing, 'device': device, 'files': files, 'frames': fr, **res_extra}
 
