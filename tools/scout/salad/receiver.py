@@ -36,7 +36,14 @@ TOKEN = os.environ.get('MESH_SINK_TOKEN', '')
 MAX_DIR_GB = float(os.environ.get('MESH_MAX_DIR_GB', '8'))
 MIN_FREE_GB = float(os.environ.get('MESH_MIN_FREE_GB', '5'))
 MAX_FILE_MB = float(os.environ.get('MESH_MAX_FILE_MB', '80'))
-PORT = int(os.environ.get('MESH_SINK_PORT', '8770'))
+# ФОТО «Сделать фото» (T-20261210-p-demofoto): резерв места в 5 ГБ защищает сервер от БОЛЬШИХ комплектов мешей. Рендеру он не нужен: его префиксы
+# (`renderjobs`, `renderassets`) уже ограничены своими потолками (SERVE_MAX_DIR_GB + ASSET_MAX_GB), а метки машины (`ready.json`) — единицы КБ.
+# 10.12 при 3,7 ГБ свободных приёмник отвечал 507 даже на `ready.json` в 300 байт: машина рендера никогда не «прогревалась» и ни один заказ
+# фото не получал кадр. Поэтому для раздаваемых префиксов, ассетов и МАЛЫХ файлов (≤ CTL_MAX_KB) резерв — `MIN_FREE_RENDER_GB`;
+# мешам и всему крупному остальному — прежние `MIN_FREE_GB`.
+MIN_FREE_RENDER_GB = float(os.environ.get('MESH_MIN_FREE_RENDER_GB', '1.5'))
+CTL_MAX_KB = float(os.environ.get('MESH_CTL_MAX_KB', '64'))
+PORT =int(os.environ.get('MESH_SINK_PORT', '8770'))
 # Слушаем ШЛЮЗ docker-сети, а не 0.0.0.0: так приёмник доступен контейнеру Caddy (он и
 # терминирует TLS для нод), но НЕ поднимается на публичном интерфейсе сервера. Разница
 # существенна: рядом живёт боевая VPN-нода, лишний открытый порт там не нужен.
@@ -149,9 +156,18 @@ def _would_refuse(extra_bytes: int = 0, served: bool = False, asset: bool = Fals
             return f'каталог заданий {served_gb():.2f} ГБ (предел {SERVE_MAX_DIR_GB:g}) — нужна уборка'
     elif dir_gb() + extra_bytes / 2 ** 30 > MAX_DIR_GB:
         return f'каталог {dir_gb():.1f} ГБ (предел {MAX_DIR_GB}) — нужен drain'
-    if free_gb() - extra_bytes / 2 ** 30 < MIN_FREE_GB:
-        return f'свободно {free_gb():.1f} ГБ (< {MIN_FREE_GB})'
+    floor = min_free_for(extra_bytes, served, asset)
+    if free_gb() - extra_bytes / 2 ** 30 < floor:
+        return f'свободно {free_gb():.1f} ГБ (< {floor:g})'
     return ''
+
+
+def min_free_for(extra_bytes: int, served: bool = False, asset: bool = False) -> float:
+    """Резерв свободного места под этот PUT: рендеру (раздаваемый префикс, ассет) и малым файлам-меткам — меньший `MIN_FREE_RENDER_GB`,
+    остальному (меши) — `MIN_FREE_GB`. Меньший резерв никогда не выше общего (ставят общий ниже — действует он)."""
+    if served or asset or 0 < extra_bytes <= CTL_MAX_KB * 1024:     # 0 — проба «готов ли приёмник» (/health, /ready): мерка мешей
+        return min(MIN_FREE_GB, MIN_FREE_RENDER_GB)
+    return MIN_FREE_GB
 
 
 def free_gb() -> float:
