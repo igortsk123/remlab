@@ -2349,13 +2349,16 @@ function trSegDist(p,a,b){ const dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy, t=L?
 function trPolyDist(p,P){ let d=Infinity; for(let i=0;i<P.length;i++)d=Math.min(d,trSegDist(p,P[i],P[(i+1)%P.length])); return d; }
 function trInPoly(p,P){ let c=false; for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i], b=P[j];
   if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])c=!c;} return c; }
-const TR_VNUTR={balkon:/балкон|лоджи|террас|веранд|balcon|loggia|terrace|veranda/i, mokrye:/ванн|туалет|сануз|с\/у|уборн|душев|bath|toilet|shower/i, prohodnye:/прихож|коридор|холл|тамбур|hall|corridor|lobby/i};
+const TR_VNUTR={chulany:/кладов|гардероб|чулан|storage|pantry|closet|wardrobe/i, balkon:/балкон|лоджи|террас|веранд|balcon|loggia|terrace|veranda/i, mokrye:/ванн|туалет|сануз|с\/у|уборн|душев|bath|toilet|shower/i, prohodnye:/прихож|коридор|холл|тамбур|hall|corridor|lobby/i};
 // СТОРОНА ДВЕРИ БЕЗ СТОРОНЫ (T-20261208-16/3; то же правило — `lib/trial/door-side.ts:vnutrRule`): A, B — комнаты по +n и −n ({r, a} | null)
 function trVnutr(A,B){
   if(!A&&!B)return 0;
   const is=(k,x)=>!!x&&TR_VNUTR[k].test((x.r&&(x.r.name||x.r.title))||'');
   if(is('balkon',A)!==is('balkon',B))return is('balkon',A)?-1:1;
   if(!A||!B)return A?-1:1;
+  // кладовка/гардеробная меньше порога (`plan-editor.json:vnutr_chulan_max_m2`) — из неё наружу: внутри полотну негде открыться
+  const max=typeof tredLim==='function'?tredLim(window).vnutr_chulan_max_m2:0, chulan=x=>is('chulany',x)&&x.a<max;
+  if(chulan(A)!==chulan(B))return chulan(A)?-1:1;
   if(is('mokrye',A)!==is('mokrye',B))return is('mokrye',A)?-1:1;
   if(is('prohodnye',A)!==is('prohodnye',B))return is('prohodnye',A)?-1:1;
   return A.a<=B.a?1:-1;
@@ -2781,7 +2784,7 @@ const TRE_TXT={
 // (страница получает их подстановкой `window.__TOUR_EDITOR`, `lib/trial/tour-page.ts`); запасные значения `TRED_DEF` — те же числа (тест сверяет)
 // TRED PURE START
 const TRED_DEF={door_min_cm:45, door_max_cm:160, door_default_cm:80, window_default_cm:120, opening_default_cm:90,
-  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03, source_min_px:200, door_leaf_deg:30};
+  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03, source_min_px:200, vnutr_chulan_max_m2:1, door_leaf_deg:30};
 // пределы: запасные + числа из подстановки сервера (`_why` и прочий текст не берём)
 function tredLim(w){ const o=Object.assign({},TRED_DEF), s=(w&&w.__TOUR_EDITOR)||{};
   Object.keys(TRED_DEF).forEach(k=>{if(typeof s[k]==='number'&&isFinite(s[k])&&s[k]>0)o[k]=s[k];}); return o; }

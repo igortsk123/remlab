@@ -980,7 +980,7 @@ def test_dver_bez_storony_vnutr_obshchie_primery():
     imena = TR._plan_editor()['vnutr_imena']
     t = lambda x: None if x is None else tuple(x)
     for c in json.load(open(path, encoding='utf-8'))['cases']:
-        assert TR.pravilo_vnutr(t(c['a']), t(c['b']), imena) == c['want'], c['what']
+        assert TR.pravilo_vnutr(t(c['a']), t(c['b']), imena, TR._plan_editor()['vnutr_chulan_max_m2']) == c['want'], c['what']
     sp = {'id': 'a', 'name': 'Спальня', 'contour': [[0, 0], [295, 0], [295, 400], [0, 400]]}
     kor = {'id': 'b', 'name': 'Коридор', 'contour': [[305, 0], [500, 0], [500, 400], [305, 400]]}
     panel = {'rooms': [sp, kor]}
@@ -988,3 +988,14 @@ def test_dver_bez_storony_vnutr_obshchie_primery():
     assert TR._s_vnutr(panel, sp, door) is door
     assert TR._s_vnutr(panel, kor, door) == dict(door, _naruzhu=True) and '_naruzhu' not in door
     assert TR._s_vnutr(panel, kor, dict(door, swing={'n': [1, 0]})).get('_naruzhu') is None
+
+
+def test_dver_kladovki_naruzhu_listy_e083_e098():
+    """Кладовка меньше порога без стороны на листе — дверь из неё наружу (`_naruzhu` у комнаты-кладовки, у прихожей — нет)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tests', 'fixtures', 'dveri-vnutr.json')
+    for l in json.load(open(path, encoding='utf-8'))['listy']:
+        panel, door = {'rooms': l['rooms']}, {'kind': 'door', 'c': l['c']}
+        kl = next(r for r in l['rooms'] if r['id'] == 'other-2')
+        hall = next(r for r in l['rooms'] if r['id'] == 'hall-1')
+        assert TR._s_vnutr(panel, kl, door) == dict(door, _naruzhu=True), l['what']
+        assert TR._s_vnutr(panel, hall, door) is door, l['what']
