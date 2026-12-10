@@ -35,9 +35,10 @@ import { MeshLibrary, chaiseSide, disposeObject, placeMesh, stubBox } from "@/li
 import { outlineFrame } from "@/lib/viewer3d/outline";
 import { renderThumbs } from "@/lib/viewer3d/thumbs";
 import { SwapGhosts, standsOn } from "@/lib/viewer3d/swap-ghost";
-import { buildRoom, buildSurroundings } from "@/lib/viewer3d/rooms";
+import { buildRoom, contoursBesides, buildSurroundings } from "@/lib/viewer3d/rooms";
 import { boxPoints, livePitchDeg, liveSpot, lookPitchRange, LIVE_EYE_CM, type LiveBand, type LivePoint } from "@/lib/viewer3d/live-eye";
 import { blocksWalk, canStand, frameSpot, inRooms, nearestStandable, obstacleDistanceCm, walkArea, walkRoomAt, type WalkArea } from "@/lib/viewer3d/walk";
+import { startFrame } from "@/lib/viewer3d/walk-start";
 import { followRoute, newRoute, planRoute, slideStep, type RouteState, type SlideMemo } from "@/lib/viewer3d/walk-motion";
 import { chooseAim, isShadeOverlay, seeThroughWins, type WalkHits } from "@/lib/viewer3d/walk-aim";
 import { createWalkMarker, placeWalkMarker, pulseWalkMarker, type WalkMarker } from "@/lib/viewer3d/walk-marker";
@@ -489,7 +490,8 @@ export class FlatViewer {
       const accent = s.wall?.accent;
       // условный плафон — только когда люстры-товара нет (T-20261112-66: место `ceilingOver` от решателя паспорта)
       const lamp = !this.apartment.slots.some((sl) => sl.roomId === room.id && sl.ceilingOver);
-      const { group, floors } = buildRoom(this.matCtx, room, floorMat, wallMat, { entranceWall, doorsClosed, lamp, ...(accent ? { accent } : {}) });
+      const others = contoursBesides(this.apartment.rooms, room.id); // вид за окном не заходит в соседние комнаты
+      const { group, floors } = buildRoom(this.matCtx, room, floorMat, wallMat, { entranceWall, doorsClosed, lamp, others, ...(accent ? { accent } : {}) });
       group.userData.roomId = room.id;
       for (const f of floors) f.userData.roomId = room.id;   // пол пристройки — пол её комнаты (T-20261112-36)
       if (this.viewMode === "top") group.traverse((o) => { if (o.name === "window-view:skirt" || (o.name === "window-view" && this.topStyle !== "doll")) o.visible = false; });
@@ -1729,7 +1731,14 @@ export class FlatViewer {
       const ly = dx * Math.sin(a) + dy * Math.cos(a);
       return Math.hypot(Math.max(Math.abs(lx) - t.wCm / 2, 0), Math.max(Math.abs(ly) - t.dCm / 2, 0));
     }));
-    for (const cand of candidates) {
+    // КОМНАТА С КОНТУРОМ (план объявления, T-20261209-a2-noch): старт — внутри контура с отступом от стен, вид — на мебель или середину,
+    // без голой стены во весь кадр и не в окно (`walk-start.ts`). Не нашлось точки — прежний выбор ниже.
+    if (room.poly && room.poly.length >= 3) {
+      const st = startFrame({ poly: room.poly as [number, number][], openings: room.polyOpenings ?? [], items: obstacles, tvs,
+        canStand: (x, y) => canStand(this.area, x, y) });
+      if (st) { best = { x: st.x, y: st.y }; lookAt = st.target; }
+    }
+    for (const cand of best ? [] : candidates) {
       const spot = nearestStandable(this.area, cand.x, cand.y, 8, 6);
       if (!spot) continue;
       const free = clearance(spot.x, spot.y);

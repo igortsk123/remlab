@@ -125,6 +125,19 @@ export const boxesOf = (room: Pick<Room, "x" | "y" | "w" | "d" | "annexes">): Re
   ...(room.annexes ?? []).filter((a) => !a.outdoor).map((a) => ({ x: room.x + a.x, y: room.y + a.y, w: a.w, d: a.d })),
 ];
 
+const rectContour = (x: number, y: number, w: number, d: number): [number, number][] => [[x, y], [x + w, y], [x + w, y + d], [x, y + d]];
+
+/**
+ * КОНТУРЫ ОСТАЛЬНЫХ КОМНАТ КВАРТИРЫ (координаты квартиры, пристройки и балконы тоже) — в них вид за окном этой комнаты не заходит (T-20261209-a2-noch):
+ * кайма тянется вдоль стены на `SKIRT_U_CM` в обе стороны, и у окна на общей стене (или рядом с уступом дома) «картинка улицы» вставала поперёк
+ * соседней комнаты — камера «Прогулки» в гостиной e053 видела двор вместо комнаты.
+ */
+export const contoursBesides = (rooms: readonly Pick<Room, "id" | "x" | "y" | "w" | "d" | "poly" | "annexes">[], selfId: string): [number, number][][] =>
+  rooms.filter((r) => r.id !== selfId).flatMap((r) => [
+    r.poly && r.poly.length >= 3 ? (r.poly as [number, number][]) : rectContour(r.x, r.y, r.w, r.d),
+    ...(r.annexes ?? []).map((a) => rectContour(r.x + a.x, r.y + a.y, a.w, a.d)),
+  ]);
+
 /**
  * ВИД ЗА ОКНОМ НЕ ЗАХОДИТ В СОСЕДНЮЮ КОРОБКУ (T-try-okno-p1, владелец TG 2317/2322). Плоскость вида и кайма (`openings.ts`) стоят за стеной
  * на глубине `viewDepthSpan` и тянутся вдоль неё на метры; если за стеной этой коробки стоит другая коробка той же комнаты (пристройка-закуток
@@ -156,13 +169,18 @@ function blockedAlong(f: WallFrame, side: WallSide, boxes: Rect[], openingsCount
 export function joineryOf(
   room: Room,
   side: WallSide,
-  opts: { entranceWall?: string; doorsClosed?: boolean; outdoors?: Rect[]; boxes?: Rect[] } = {},
+  opts: { entranceWall?: string; doorsClosed?: boolean; outdoors?: Rect[]; boxes?: Rect[]; others?: [number, number][][] } = {},
 ): THREE.Group | null {
   const wallOpenings = openingsOnSide(room, side);
   if (wallOpenings.length === 0) return null;
   const f = frameOf(room, side);
   // вид за окном не заходит ни в какую коробку комнаты (ядро + пристройки); у пристройки своих `annexes` нет — коробки приходят от ядра
   const blocked = blockedAlong(f, side, opts.boxes ?? boxesOf(room), wallOpenings.length);
+  // и ни в какую другую комнату квартиры (`contoursBesides`)
+  if (opts.others?.length) {
+    const [dLo, dHi] = viewDepthSpan(wallOpenings.length);
+    blocked.push(...viewBlockedSpans([], f, [dLo, (dLo + dHi) / 2, dHi], -SKIRT_U_CM, f.lengthCm + SKIRT_U_CM, 1, opts.others));
+  }
   const joinery = buildOpenings(wallOpenings, side, {
     heightCm: room.heightCm,
     entranceWall: opts.entranceWall,
@@ -189,6 +207,8 @@ export function buildRoom(
     outdoors?: Rect[];
     /** Коробки комнаты (ядро + пристройки без балконов, координаты квартиры) — для пристройки; не задано — из `room` (`boxesOf`). */
     boxes?: Rect[];
+    /** Контуры остальных комнат квартиры (`contoursBesides`) — вид за окном в них не заходит; не задано — одна комната, как раньше. */
+    others?: [number, number][][];
   } = {},
 ): RoomVisual {
   // КОСЫЕ СТЕНЫ (А2): контур по рёбрам, не коробка; прямая комната идёт прежним путём ниже, побайтно
@@ -293,7 +313,7 @@ export function buildRoom(
     delete sub.annexes;
     delete sub.poly;
     delete sub.polyOpenings;
-    const box = buildRoom(ctx, sub, floorMat, wallMat, { ceiling: opts.ceiling !== false, doorsClosed: true, lamp: false, outdoors: outdoorRects(room), boxes: boxesOf(room) });
+    const box = buildRoom(ctx, sub, floorMat, wallMat, { ceiling: opts.ceiling !== false, doorsClosed: true, lamp: false, outdoors: outdoorRects(room), boxes: boxesOf(room), others: opts.others });
     group.add(box.group);
     floors.push(...box.floors);
   });
@@ -352,7 +372,7 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
     // толщина этой стены (А3, `polyWallCm`): откосы проёмов глубиной в стену, плоскость вида — за ней (ниже и глубина проверки «за стеной — комната»)
     const wallCm = room.polyWallCm?.[i] ?? 0;
     const [dLo, dHi] = viewDepthSpan(wallOpenings.length, wallCm);
-    const blocked = wallOpenings.length === 0 ? [] : viewBlockedSpans(poly, fr, [dLo, (dLo + dHi) / 2, dHi], -SKIRT_U_CM, fr.lengthCm + SKIRT_U_CM);
+    const blocked = wallOpenings.length === 0 ? [] : viewBlockedSpans(poly, fr, [dLo, (dLo + dHi) / 2, dHi], -SKIRT_U_CM, fr.lengthCm + SKIRT_U_CM, 1, opts.others);
     const joinery = wallOpenings.length === 0 ? null : buildOpenings(wallOpenings, side, {
       heightCm: room.heightCm, entranceWall: opts.entranceWall, doorsClosed: opts.doorsClosed, windowView: room.windowView,
       lengthCm: fr.lengthCm, noView: false, blocked, wallCm,

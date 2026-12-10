@@ -104,11 +104,15 @@ export function insidePoly(poly: readonly Pt[], x: number, y: number): boolean {
  * улица; у контура с вогнутой вершиной продолжение окна уходит внутрь комнаты и встаёт панорамой посреди неё (живой тур Воронежа
  * zcxFcAAe, спальня, 30.11). Тот же смысл, что у `rooms.ts:blockedAlong` (отрезки, занятые другой коробкой).
  */
-export function viewBlockedSpans(poly: readonly Pt[], fr: EdgeFrame, depths: readonly number[], uLo: number, uHi: number, step = 1): [number, number][] {
+export function viewBlockedSpans(poly: readonly Pt[], fr: Pick<EdgeFrame, "ox" | "oy" | "dx" | "dy">, depths: readonly number[], uLo: number, uHi: number, step = 1,
+  others: readonly (readonly Pt[])[] = []): [number, number][] {
   const out: [number, number][] = [];
   let open: number | null = null;
   for (let u = uLo; u <= uHi + 1e-9; u += step) {
-    const hit = depths.some((t) => insidePoly(poly, fr.ox + fr.dx * u + fr.dy * t, fr.oy + fr.dy * u - fr.dx * t));
+    const hit = depths.some((t) => {
+      const x = fr.ox + fr.dx * u + fr.dy * t, y = fr.oy + fr.dy * u - fr.dx * t;
+      return insidePoly(poly, x, y) || others.some((o) => insidePoly(o, x, y));
+    });
     if (hit && open === null) open = u;
     if (!hit && open !== null) { out.push([open, u - step]); open = null; }
   }
