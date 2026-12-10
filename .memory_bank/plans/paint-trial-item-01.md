@@ -3,8 +3,10 @@ tier: 2
 topic: paint-trial-item-01
 title: Пробный товар по кругу — хронология (совет Fable → опыт → статус)
 scope: Пробный стол …135772 по кругу с владельцем (TG 2803/2825); владелец 25.11 TG 2848 — после каждого совета Fable записывать опыт и статус, вести хронологию и сверяться с ней перед каждым шагом
-updated: 2026-11-25
-status: in_progress
+updated: 2026-12-10
+status: partial
+pause_reason: "круг пробного товара закрыт переходом на конвейер v3 и 75 эталонов (plans/paint-photo-fill-01.md, страница /test/c75n/)"
+resume_trigger: "новая проба одного товара по кругу с владельцем (правило feedback-paint-trial-item-loop)"
 importance: high
 owner: директор (algor)
 source: manual
