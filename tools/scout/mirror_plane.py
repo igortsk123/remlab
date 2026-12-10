@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""НАСТЕННОЕ ЗЕРКАЛО КОДОМ (T-20261209-02-z / T-20261209-a1-noch, владелец TG 4348/4447 п.4): модель без нейросети, по образцу картины
+(`tools/scout/wall_art.py`, `lib/viewer3d/kits/wall-plane.ts`).
+
+  • размер Ш×В×Г — из карточки товара (`parse_card_dims`); у карточки Ш/В бывают перепутаны — ориентацию сверяем с силуэтом фото (`orient`);
+  • рама — по фото: ВНЕШНИЙ контур = силуэт вырезки (прямоугольник / круг-овал / «стадион» / арка / свободный контур), цвет — медиана пикселей рамы;
+  • зеркальная поверхность — ВНУТРЕННИЙ контур (отверстие рамы на фото: пиксели внутри силуэта, не похожие на цвет рамы), материал `mirror_glass` =
+    тот же, что у зеркала на демо (`MIRROR` в wall-plane.ts): светлый, гладкий, слабый металл + лёгкое свечение, градиент низ 0,86 → верх 1 (цвет вершин).
+    Отражения С ФОТО НЕ запекаются: картинка на стекле не рисуется, отражает окружение вьюера (envMap).
+Модель стоит лицом к +Z, центр в начале координат, метры, Y вверх. Выход — GLB (≤5 МБ) + разбор в JSON.
+
+  mirror_plane.py <вырезка.rgba.png> <out.glb> --w 80 --h 170 --depth 4.5 [--metal]
+  mirror_plane.py --batch <cards.json> <inputs-папка> <out-папка> [--role зеркало]
+  mirror_plane.py --selftest
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+
+import numpy as np
+
+# ——— числа: одно место с демо (`wall-plane.ts`) ———
+FRAME_FRAC, FRAME_MIN_CM, FRAME_MAX_CM = 0.06, 1.5, 4.0         # ширина рамы: 6 % меньшей стороны, 1,5…4 см (`frameCm`)
+MIRROR = {'color': '#f3f7f9', 'metalness': 0.1, 'roughness': 0.06, 'emissive': '#3a4246'}
+MIRROR_SHADE = {'bottom': 0.86, 'top': 1.0}                       # доля яркости полотна внизу и вверху
+SHADE_RGB = (0.97, 0.99, 1.0)                                     # «чуть холоднее к синему» (`mirrorSheetGeometry`)
+# ——— разбор фото ———
+FRAME_DELTA = 60.0           # евклид по RGB: пиксель внутри силуэта, отличающийся от цвета рамы не меньше, — стекло
+OPEN_CONTOUR = 0.6           # площадь заполненной маски / площадь выпуклой оболочки меньше этого — вырезка = только контур рамы (с разрывами): силуэт = оболочка
+PRIMITIVE_IOU = 0.96         # форма по образцу (прямоугольник/эллипс/стадион/арка), если совпала с маской не хуже; иначе свободный контур
+FRAME_PHOTO_MIN_CM, FRAME_PHOTO_MAX_CM = 0.8, 8.0   # ширина рамы по фото зажата этими пределами; отверстия на фото нет — правило демо (`frame_cm`)
+FRAME_KEEP = 0.8             # стекло не ближе этой доли ширины рамы к краю (рама видна и там, где в вырезке разрыв)
+DEFAULT_FRAME_RGB = (60, 60, 60)
+CONTOUR_POINTS = 160         # точек свободного контура после выравнивания
+SMOOTH_SIGMA = 2.0           # сглаживание свободного контура, точек
+THIN_RING = 0.1              # непрозрачных пикселей меньше этой доли силуэта — вырезка = тонкое кольцо рамы
+RING_BAND, RING_INLIERS =0.08, 0.85   # кольцо без замкнутости: эллипс по пикселям, если ≥85 % пикселей лежат в полосе ±8 % радиуса
+OFFSET_IOU = 0.9             # внутренний контур с фото ≈ равномерный отступ внешнего (IoU ≥) — берём ровный отступ: на перекошенном фото (вид сбоку) рама иначе «уезжает» на одну сторону
+
+
+def frame_cm(w_cm: float, h_cm: float) -> float:
+    return float(min(FRAME_MAX_CM, max(FRAME_MIN_CM, min(w_cm, h_cm) * FRAME_FRAC)))
+
+
+def parse_card_dims(params: dict, name: str = '') -> tuple[float, float, float] | None:
+    """Ш×В×Г, см. Поля карточки: «Размеры: Длина/Высота/Глубина габаритная», либо «Ширина/Высота/Длина» (Длина — толщина), иначе «80x170» в названии."""
+    def num(k):
+        m = re.search(r'[\d.,]+', str(params.get(k, '')))
+        return float(m.group(0).replace(',', '.')) if m else None
+    w, h, d = num('Размеры: Длина габаритная'), num('Размеры: Высота габаритная'), num('Размеры: Глубина габаритная')
+    if w and h:
+        return w, h, d or 3.0
+    w, h, d = num('Ширина'), num('Высота'), num('Длина')
+    if w and h:
+        return w, h, d or 3.0
+    m = re.search(r'(\d+)\s*[xх×]\s*(\d+)', name or '')
+    return (float(m.group(1)), float(m.group(2)), 3.0) if m else None
+
+
+def orient(w: float, h: float, aspect_photo: float) -> tuple[float, float, bool]:
+    """Карточка и фото спорят об ориентации — верим фото: меняем Ш и В. Общее правило плоских — `flat_orient.orient` (порог и выключатель —
+    `rules/flat-orient.json`, не здесь). Возвращает (ш, в, менял)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from flat_orient import orient as _orient
+    return _orient(w, h, aspect_photo)
+
+
+# ——— фото → маски ———
+def load_cutout(path: str):
+    from PIL import Image
+    im = np.asarray(Image.open(path).convert('RGBA'))
+    a = im[..., 3] > 127
+    ys, xs = np.where(a)
+    if len(xs) < 50:
+        raise ValueError('вырезка пустая')
+    return im[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+
+
+def _hull_mask(mask):
+    import cv2
+    pts = cv2.findNonZero(mask.astype(np.uint8))
+    out = np.zeros(mask.shape, np.uint8)
+    cv2.fillConvexPoly(out, cv2.convexHull(pts), 1)
+    return out.astype(bool)
+
+
+def silhouette(rgba) -> np.ndarray:
+    """Полный силуэт зеркала: заполненная маска вырезки; если вырезка — лишь контур с разрывами (заполнение даёт кольцо), берём выпуклую оболочку."""
+    import cv2
+    from scipy import ndimage as ndi
+    a = rgba[..., 3] > 127
+    k = max(3, int(min(a.shape) * 0.03)) | 1
+    closed = cv2.morphologyEx(a.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))).astype(bool)
+    filled = ndi.binary_fill_holes(closed)
+    hull = _hull_mask(a)
+    if filled.sum() / max(1, hull.sum()) >= OPEN_CONTOUR:
+        return filled
+    return _ring_ellipse(a) if _ring_ellipse(a) is not None else hull          # вырезка — только контур рамы: эллипс по точкам кольца (разрывы не мешают), иначе оболочка
+
+
+def _ring_ellipse(a):
+    """Эллипс по пикселям тонкого кольца (cv2.fitEllipse); берём, если на нём лежит не меньше `RING_INLIERS` пикселей кольца, иначе None (оболочка недостроенной дуги резала бы круг хордой)."""
+    import cv2
+    pts = cv2.findNonZero(a.astype(np.uint8))
+    if pts is None or len(pts) < 50:
+        return None
+    (cx, cy), (d1, d2), ang = cv2.fitEllipse(pts)
+    p = pts.reshape(-1, 2).astype(np.float64)
+    t = math.radians(ang)
+    dx, dy = p[:, 0] - cx, p[:, 1] - cy
+    u, v = dx * math.cos(t) + dy * math.sin(t), -dx * math.sin(t) + dy * math.cos(t)
+    rho = np.sqrt((u / (d1 / 2)) ** 2 + (v / (d2 / 2)) ** 2)
+    if (np.abs(rho - 1) < RING_BAND).mean() < RING_INLIERS:
+        return None
+    m = np.zeros(a.shape, np.uint8)
+    cv2.ellipse(m, (int(round(cx)), int(round(cy))), (int(round(d1 / 2)), int(round(d2 / 2))), ang, 0, 360, 1, -1)
+    return m.astype(bool)
+
+
+def frame_rgb(rgba, sil) -> tuple[int, int, int]:
+    """Цвет рамы — медиана непрозрачных пикселей у границы силуэта (полоса ≈4 % меньшей стороны)."""
+    import cv2
+    k = max(3, int(min(sil.shape) * 0.04)) | 1
+    inner = cv2.erode(sil.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)), borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)   # край кадра — тоже край
+    band = sil & ~inner & (rgba[..., 3] > 127)
+    if band.sum() < 20:
+        return DEFAULT_FRAME_RGB
+    px = rgba[..., :3][band]
+    if (rgba[..., 3] > 127).sum() < THIN_RING * sil.sum():           # тонкое кольцо: по краям светлая кайма вырезки — цвет рамы в тёмной половине пикселей
+        px = rgba[..., :3][rgba[..., 3] > 127]                         # кольцо целиком, не полоса у края (там как раз кайма)
+        luma = px @ np.array([0.2126, 0.7152, 0.0722])
+        px = px[luma <= np.median(luma)]
+    return tuple(int(v) for v in np.median(px, axis=0))
+
+
+def glass_mask(rgba, sil, frame_col, fmin_px: float) -> np.ndarray:
+    """Отверстие рамы: внутри силуэта прозрачные или непохожие на цвет рамы пиксели; компонента, где центр масс силуэта; не ближе `fmin_px` к краю (рама видна всегда)."""
+    import cv2
+    from scipy import ndimage as ndi
+    d = np.sqrt(((rgba[..., :3].astype(np.float32) - np.array(frame_col, np.float32)) ** 2).sum(axis=2))
+    cand = sil & ((rgba[..., 3] <= 127) | (d > FRAME_DELTA))
+    r = max(1, int(fmin_px))
+    inner_zone = cv2.erode(sil.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)), borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
+    cand &= inner_zone
+    k = max(3, int(min(sil.shape) * 0.02)) | 1
+    cand = cv2.morphologyEx(cand.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))).astype(bool)
+    lab, n = ndi.label(cand)
+    if n == 0:
+        return np.zeros_like(sil)
+    cy, cx = [int(v) for v in ndi.center_of_mass(sil)]
+    pick = lab[cy, cx] if lab[cy, cx] else int(np.argmax(ndi.sum(cand, lab, range(1, n + 1)))) + 1
+    return ndi.binary_fill_holes(lab == pick)
+
+
+# ——— форма: образец или свободный контур ———
+def _primitive_masks(shape, bbox):
+    import cv2
+    x0, y0, x1, y1 = bbox
+    h, w = shape
+    cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+    out = {}
+    m = np.zeros(shape, np.uint8)
+    cv2.rectangle(m, (int(round(x0)), int(round(y0))), (int(round(x1)), int(round(y1))), 1, -1)
+    out['прямоугольник'] = m
+    m = np.zeros(shape, np.uint8)
+    cv2.ellipse(m, (int(round(cx)), int(round(cy))), (int(round(rx)), int(round(ry))), 0, 0, 360, 1, -1)
+    out['эллипс'] = m
+    r = min(rx, ry)
+    m = np.zeros(shape, np.uint8)
+    cv2.rectangle(m, (int(round(x0)), int(round(y0 + r))), (int(round(x1)), int(round(y1 - r))), 1, -1) if ry > r else None
+    cv2.rectangle(m, (int(round(x0 + r)), int(round(y0))), (int(round(x1 - r)), int(round(y1))), 1, -1) if rx > r else None
+    cv2.circle(m, (int(round(x0 + r)), int(round(y0 + r))), int(round(r)), 1, -1)
+    cv2.circle(m, (int(round(x1 - r)), int(round(y0 + r))), int(round(r)), 1, -1)
+    cv2.circle(m, (int(round(x0 + r)), int(round(y1 - r))), int(round(r)), 1, -1)
+    cv2.circle(m, (int(round(x1 - r)), int(round(y1 - r))), int(round(r)), 1, -1)
+    out['стадион'] = m
+    m = np.zeros(shape, np.uint8)                              # арка: прямая нижняя часть, верх — половина эллипса шириной в раму
+    cv2.rectangle(m, (int(round(x0)), int(round(y0 + rx))), (int(round(x1)), int(round(y1))), 1, -1)
+    cv2.ellipse(m, (int(round(cx)), int(round(y0 + rx))), (int(round(rx)), int(round(rx))), 0, 180, 360, 1, -1)
+    out['арка'] = m
+    return {k: v.astype(bool) for k, v in out.items()}
+
+
+def classify(mask) -> tuple[str, float]:
+    """(название формы, IoU) — лучший из образцов; ниже `PRIMITIVE_IOU` — «свободный»."""
+    ys, xs = np.where(mask)
+    bbox = (xs.min(), ys.min(), xs.max(), ys.max())
+    best, bi = 'свободный', 0.0
+    for name, pm in _primitive_masks(mask.shape, bbox).items():
+        iou = float((pm & mask).sum() / max(1, (pm | mask).sum()))
+        if iou > bi + 0.003:                                    # ничья (круг = эллипс = стадион) — первый образец в порядке словаря
+            best, bi = name, iou
+    return (best if bi >= PRIMITIVE_IOU else 'свободный'), bi
+
+
+def contour(mask) -> np.ndarray:
+    """Свободный контур маски: самый длинный внешний, равномерные точки, сглажен — массив N×2 (x, y в пикселях, y вниз)."""
+    import cv2
+    from scipy.ndimage import gaussian_filter1d
+    cs, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    c = max(cs, key=lambda x: cv2.arcLength(x, True))[:, 0, :].astype(np.float64)
+    seg = np.sqrt((np.diff(np.vstack([c, c[:1]]), axis=0) ** 2).sum(axis=1))
+    s = np.concatenate([[0], np.cumsum(seg)])
+    t = np.linspace(0, s[-1], CONTOUR_POINTS, endpoint=False)
+    p = np.stack([np.interp(t, s, np.append(c[:, 0], c[0, 0])), np.interp(t, s, np.append(c[:, 1], c[0, 1]))], 1)
+    return np.stack([gaussian_filter1d(p[:, 0], SMOOTH_SIGMA, mode='wrap'), gaussian_filter1d(p[:, 1], SMOOTH_SIGMA, mode='wrap')], 1)
+
+
+def _poly_primitive(kind, bbox, n=96):
+    """Многоугольник образца в пикселях (x, y вниз)."""
+    x0, y0, x1, y1 = bbox
+    cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+    if kind == 'прямоугольник':
+        return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], float)
+    a = np.linspace(0, 2 * math.pi, n, endpoint=False)
+    if kind == 'эллипс':
+        return np.stack([cx + rx * np.cos(a), cy + ry * np.sin(a)], 1)
+    if kind == 'стадион':
+        r = min(rx, ry)
+        pts = []
+        for k, (ccx, ccy, a0) in enumerate(((x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180))):
+            for t in np.linspace(a0, a0 + 90, n // 4 + 1):
+                pts.append([ccx + r * math.cos(math.radians(t)), ccy + r * math.sin(math.radians(t))])
+        return np.array(pts)
+    if kind == 'арка':
+        ty = y0 + rx
+        pts = [[x1, y1], [x0, y1], [x0, ty]]
+        for t in np.linspace(180, 360, n // 2):
+            pts.append([cx + rx * math.cos(math.radians(t)), ty + rx * math.sin(math.radians(t))])
+        pts.append([x1, ty])
+        return np.array(pts)
+    raise ValueError(kind)
+
+
+def shape_polygon(mask) -> tuple[np.ndarray, str, float]:
+    kind, iou = classify(mask)
+    if kind == 'свободный':
+        return contour(mask), kind, iou
+    ys, xs = np.where(mask)
+    return _poly_primitive(kind, (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)), kind, iou
+
+
+# ——— сборка модели ———
+def _lin(c):
+    c = c / 255.0
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def _hex_lin(h):
+    return [float(v) for v in _lin(np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], float))]
+
+
+def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
+    """Фото → контуры в сантиметрах (центр в нуле, y вверх) + разбор. Ш/В из карточки подгоняются под ориентацию фото."""
+    rgba = load_cutout(photo_path)
+    H, W = rgba.shape[:2]
+    sil = silhouette(rgba)
+    ys, xs = np.where(sil)
+    bb = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
+    w_cm, h_cm, swapped = orient(w_cm, h_cm, (bb[2] - bb[0]) / (bb[3] - bb[1]))
+    fc_rule = frame_cm(w_cm, h_cm)
+    px_per_cm = (bb[2] - bb[0]) / w_cm
+    col = frame_rgb(rgba, sil)
+    g0 = glass_mask(rgba, sil, col, 1)                      # отверстие без запаса — по нему мерим ширину рамы на фото: площадь рамы / длина контура
+    if g0.sum() >= 0.05 * sil.sum():
+        import cv2
+        per = max(cv2.arcLength(c, True) for c in cv2.findContours(sil.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0])
+        fc = float(min(FRAME_PHOTO_MAX_CM, max(FRAME_PHOTO_MIN_CM, (sil.sum() - g0.sum()) / per / px_per_cm)))
+    else:
+        fc = fc_rule                                        # отверстия на фото нет — ширина рамы по правилу демо
+    g = glass_mask(rgba, sil, col, FRAME_KEEP * fc * px_per_cm)
+    out_poly, out_kind, out_iou = shape_polygon(sil)
+    bb = (out_poly[:, 0].min(), out_poly[:, 1].min(), out_poly[:, 0].max(), out_poly[:, 1].max())      # размеры карточки — на габарит ВНЕШНЕГО контура (после выравнивания)
+    notes = []
+    if g.sum() < 0.05 * sil.sum():
+        notes.append('отверстие рамы на фото не найдено — стекло = силуэт, сжатый на ширину рамы')
+        gl_poly, gl_kind, gl_iou = out_poly.copy(), out_kind, out_iou
+        c = out_poly.mean(axis=0)
+        gl_poly = c + (out_poly - c) * max(0.2, 1 - 2 * fc / min(w_cm, h_cm))
+    else:
+        gl_poly, gl_kind, gl_iou = shape_polygon(g)
+        # равномерная рама: если отверстие с фото почти равно внешнему контуру, сдвинутому внутрь на ширину рамы, берём ровный отступ (перекос ракурса не искажает раму)
+        try:
+            from shapely.geometry import Polygon as _P
+            import cv2
+            off = _P(out_poly).buffer(0).buffer(-fc * px_per_cm)
+            if off.geom_type == 'Polygon' and not off.is_empty:
+                om = np.zeros(sil.shape, np.uint8)
+                cv2.fillPoly(om, [np.round(np.array(off.exterior.coords)).astype(np.int32)], 1)
+                iou_off = float((om.astype(bool) & g).sum() / max(1, (om.astype(bool) | g).sum()))
+                if iou_off >= OFFSET_IOU:
+                    gl_poly, gl_kind, gl_iou = np.array(off.exterior.coords)[:-1], 'отступ от внешнего', iou_off
+        except Exception:                                      # ровный отступ — улучшение; нет — остаётся контур с фото
+            pass
+
+    def to_cm(p):
+        x = (p[:, 0] - bb[0]) / (bb[2] - bb[0]) * w_cm - w_cm / 2
+        y = -((p[:, 1] - bb[1]) / (bb[3] - bb[1]) * h_cm - h_cm / 2)
+        return np.stack([x, y], 1)
+    return {'outer': to_cm(out_poly), 'glass': to_cm(gl_poly), 'outer_kind': out_kind, 'outer_iou': round(out_iou, 3), 'glass_kind': gl_kind, 'glass_iou': round(gl_iou, 3),
+            'frame_rgb': col, 'frame_cm': round(fc, 2), 'w_cm': w_cm, 'h_cm': h_cm, 'swapped': swapped, 'notes': notes,
+            'glass_share': round(float(g.sum() / max(1, sil.sum())), 3)}
+
+
+def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: float, metal: bool = False) -> dict:
+    import trimesh
+    from shapely.geometry import Polygon
+    from trimesh.visual import ColorVisuals, TextureVisuals
+    from trimesh.visual.material import PBRMaterial
+    r = analyse(photo_path, w_cm, h_cm, depth_cm)
+    w_cm, h_cm = r['w_cm'], r['h_cm']
+    O = Polygon(r['outer']).buffer(0)
+    G = Polygon(r['glass']).buffer(0).intersection(O.buffer(-r['frame_cm'] * FRAME_KEEP))
+    if G.geom_type != 'Polygon' or G.is_empty:
+        G = max(G.geoms, key=lambda x: x.area) if G.geom_type == 'MultiPolygon' else Polygon(r['glass']).buffer(-0.1)
+    m = 0.01
+    D = depth_cm * m
+    back_t = min(0.004, D * 0.2)
+    recess = min(0.005, D * 0.25)
+    ring = trimesh.creation.extrude_polygon(O.difference(G), depth_cm)          # контуры в см: z 0…Г → после масштаба и сдвига −Г/2…Г/2
+    ring.apply_scale(m)
+    ring.apply_translation([0, 0, -D / 2])
+    back = trimesh.creation.extrude_polygon(G, back_t / m)
+    back.apply_scale(m)
+    back.apply_translation([0, 0, -D / 2])
+    # стекло: плоский многоугольник на z = D/2 − recess, лицом к +Z, градиент цветом вершин
+    vs, fs = trimesh.creation.triangulate_polygon(G, engine='earcut')
+    vs = vs * m
+    z = D / 2 - recess
+    v3 = np.column_stack([vs, np.full(len(vs), z)])
+    hm = h_cm * m
+    t = np.clip(v3[:, 1] / hm + 0.5, 0, 1)
+    s = MIRROR_SHADE['bottom'] + (MIRROR_SHADE['top'] - MIRROR_SHADE['bottom']) * t
+    vcol = np.column_stack([s * SHADE_RGB[0], s * SHADE_RGB[1], s * SHADE_RGB[2], np.ones(len(s))])
+    glass = trimesh.Trimesh(vertices=v3, faces=fs, process=False)
+    if np.cross(v3[fs[0][1]] - v3[fs[0][0]], v3[fs[0][2]] - v3[fs[0][0]])[2] < 0:
+        glass.faces = glass.faces[:, ::-1]
+    glass.visual = ColorVisuals(mesh=glass, vertex_colors=(vcol * 255).astype(np.uint8))
+    fl = (_lin(np.array(r['frame_rgb'], float))).tolist() + [1.0]
+    frame_mat = PBRMaterial(name='ruchka_rama', baseColorFactor=fl, metallicFactor=0.6 if metal else 0.0, roughnessFactor=0.5 if metal else 0.6, doubleSided=False)
+    glass_mat = PBRMaterial(name='mirror_glass', baseColorFactor=_hex_lin(MIRROR['color']) + [1.0], metallicFactor=MIRROR['metalness'], roughnessFactor=MIRROR['roughness'],
+                            emissiveFactor=_hex_lin(MIRROR['emissive']), doubleSided=False)
+    for mesh, mat in ((ring, frame_mat), (back, frame_mat)):
+        uv = np.zeros((len(mesh.vertices), 2))
+        mesh.visual = TextureVisuals(uv=uv, material=mat)
+    glass.visual = ColorVisuals(mesh=glass, vertex_colors=(vcol * 255).astype(np.uint8))      # COLOR_0 = градиент низ→верх (как `mirrorSheetGeometry`)
+    glass.visual.material = glass_mat                                                         # материал рядом с цветами вершин: экспорт glTF берёт оба
+    sc = trimesh.Scene()
+    sc.add_geometry(ring, geom_name='rama')
+    sc.add_geometry(back, geom_name='podlozhka')
+    sc.add_geometry(glass, geom_name='steklo-zerkalo')
+    sc.export(out_glb)
+    ext = sc.bounds[1] - sc.bounds[0]
+    r2 = {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in r.items() if k not in ('outer', 'glass')}
+    r2.update({'габарит_см': [round(float(x) * 100, 2) for x in ext], 'карточка_см': [w_cm, h_cm, depth_cm], 'МБ': round(os.path.getsize(out_glb) / 1048576, 3)})
+    return r2
+
+
+def batch(cards_json: str, inputs_dir: str, out_dir: str, role: str = 'зеркало') -> list[dict]:
+    cards = json.load(open(cards_json, encoding='utf-8'))
+    os.makedirs(out_dir, exist_ok=True)
+    res = []
+    for sku, c in cards.items():
+        if (c.get('role') or '').strip() != role:
+            continue
+        dims = parse_card_dims(c.get('params') or {}, c.get('name') or '')
+        photo = os.path.join(inputs_dir, sku.replace(':', '_') + '.rgba.png')
+        if not dims or not os.path.exists(photo):
+            res.append({'sku': sku, 'ошибка': 'нет габаритов в карточке' if not dims else f'нет вырезки {photo}'})
+            continue
+        out = os.path.join(out_dir, sku.replace(':', '_') + '-mirror.glb')
+        metal = 'метал' in str((c.get('params') or {}).get('Материал рамы', '') + (c.get('params') or {}).get('Материал', '')).lower()
+        r = build(photo, out, *dims, metal=metal)
+        r.update({'sku': sku, 'name': c.get('name'), 'glb': out})
+        res.append(r)
+    return res
+
+
+def selftest() -> bool:
+    import tempfile
+    import cv2
+    import trimesh
+    ok = []
+
+    def check(n, c):
+        ok.append(bool(c))
+        print(('ok   ' if c else 'FAIL ') + n)
+
+    def photo(kind, td, w=400, h=600, fr=(70, 40, 20)):
+        """Синтетика: рама цветом fr, внутри светлое «стекло»; kind — форма."""
+        im = np.zeros((h, w, 4), np.uint8)
+        out = np.zeros((h, w), np.uint8)
+        inn = np.zeros((h, w), np.uint8)
+        if kind == 'круг':
+            cv2.circle(out, (w // 2, h // 2), w // 2 - 2, 1, -1)
+            cv2.circle(inn, (w // 2, h // 2), w // 2 - 30, 1, -1)
+        else:
+            cv2.rectangle(out, (2, 2), (w - 3, h - 3), 1, -1)
+            cv2.rectangle(inn, (30, 30), (w - 31, h - 31), 1, -1)
+        im[out > 0] = (*fr, 255)
+        im[inn > 0] = (225, 230, 235, 255)
+        from PIL import Image
+        p = os.path.join(td, f'{kind}.png')
+        Image.fromarray(im).save(p)
+        return p
+
+    check('габариты: «Размеры: …габаритная»', parse_card_dims({'Размеры: Длина габаритная': '80см', 'Размеры: Высота габаритная': '80см', 'Размеры: Глубина габаритная': '2.5см'}) == (80, 80, 2.5))
+    check('габариты: Ширина/Высота/Длина-толщина', parse_card_dims({'Ширина': '101см', 'Высота': '51см', 'Длина': '3см'}) == (101, 51, 3))
+    check('габариты: из названия', parse_card_dims({}, 'Зеркало 80x170')[:2] == (80, 170))
+    check('ориентация: карточка «лежит», фото «стоит» → Ш и В меняются', orient(101, 51, 0.45) == (51, 101, True))
+    check('ориентация: сошлось → без перемены', orient(80, 170, 0.47)[2] is False and orient(80, 80, 1.0)[2] is False)
+    check('рама: зажата 1,5…4 см, 6 % меньшей', frame_cm(10, 10) == 1.5 and frame_cm(200, 300) == 4.0 and abs(frame_cm(50, 100) - 3.0) < 1e-9)
+    with tempfile.TemporaryDirectory() as td:
+        for kind, wc, hc, shape in (('прямоугольник', 60, 90, 'прямоугольник'), ('круг', 60, 90, 'эллипс')):
+            p = photo(kind, td, 400, 400 if kind == 'круг' else 600)
+            wc, hc = (60, 60) if kind == 'круг' else (60, 90)
+            o = os.path.join(td, kind + '.glb')
+            r = build(p, o, wc, hc, 3.0)
+            sc = trimesh.load(o)
+            ext = (sc.bounds[1] - sc.bounds[0]) * 100
+            check(f'{kind}: внешняя форма «{shape}» (IoU {r["outer_iou"]})', r['outer_kind'] == shape)
+            check(f'{kind}: габарит Ш×В×Г = карточка ±1 мм ({np.round(ext, 2)})', abs(ext[0] - wc) < 0.1 and abs(ext[1] - hc) < 0.1 and abs(ext[2] - 3.0) < 0.2)
+            check(f'{kind}: стекло найдено и меньше силуэта ({r["glass_share"]})', 0.3 < r['glass_share'] < 0.95)
+            check(f'{kind}: цвет рамы по фото {r["frame_rgb"]}', max(abs(a - b) for a, b in zip(r['frame_rgb'], (70, 40, 20))) < 6)
+            check(f'{kind}: геометрия — рама, подложка, стекло', set(sc.geometry) == {'rama', 'podlozhka', 'steklo-zerkalo'})
+            check(f'{kind}: ≤ 5 МБ ({r["МБ"]})', r['МБ'] <= 5)
+            mat = sc.geometry['steklo-zerkalo'].visual.material
+            check(f'{kind}: стекло — материал mirror_glass как на демо', mat.name == 'mirror_glass' and abs(mat.roughnessFactor - 0.06) < 1e-6 and abs(mat.metallicFactor - 0.1) < 1e-6)
+            check(f'{kind}: стекло без картинки (нет текстуры)', getattr(mat, 'baseColorTexture', None) is None)
+    # свободный контур («песочные часы») → «свободный»
+    with tempfile.TemporaryDirectory() as td:
+        from PIL import Image
+        im = np.zeros((600, 300, 4), np.uint8)
+        out = np.zeros((600, 300), np.uint8)
+        pts = np.array([[20, 10], [280, 10], [200, 300], [280, 590], [20, 590], [100, 300]], np.int32)
+        cv2.fillPoly(out, [pts], 1)
+        im[out > 0] = (90, 60, 40, 255)
+        cv2.fillPoly(im, [np.array([[70, 70], [230, 70], [165, 300], [230, 530], [70, 530], [135, 300]], np.int32)], (225, 230, 235, 255))
+        p = os.path.join(td, 'hg.png')
+        Image.fromarray(im).save(p)
+        r = build(p, os.path.join(td, 'hg.glb'), 40, 80, 4.0)
+        check(f'песочные часы → свободный контур ({r["outer_kind"]}, IoU {r["outer_iou"]})', r['outer_kind'] == 'свободный')
+    print('ИТОГ', sum(ok), 'из', len(ok))
+    return all(ok)
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser()
+    ap.add_argument('args', nargs='*')
+    ap.add_argument('--w', type=float)
+    ap.add_argument('--h', type=float)
+    ap.add_argument('--depth', type=float, default=3.0)
+    ap.add_argument('--metal', action='store_true')
+    ap.add_argument('--batch', action='store_true')
+    ap.add_argument('--role', default='зеркало')
+    ap.add_argument('--selftest', action='store_true')
+    a = ap.parse_args()
+    if a.selftest:
+        sys.exit(0 if selftest() else 1)
+    if a.batch:
+        print(json.dumps(batch(a.args[0], a.args[1], a.args[2], a.role), ensure_ascii=False, indent=1))
+    else:
+        print(json.dumps(build(a.args[0], a.args[1], a.w, a.h, a.depth, a.metal), ensure_ascii=False))

@@ -2991,6 +2991,11 @@ def main() -> None:
     data = cache_images(data)
     print(f'разворот фронта в предметах вариантов: {annotate_yaw(data)}')
     print(f'стратегия плоскости (зеркало, картина, ковёр) в предметах вариантов: {annotate_strategy(data)}')
+    try:   # пропорция вырезки плоских (зеркало, картина) → `sku.img_aspect`: сцена и подрезка картин меняют Ш и В карточки по фото (rules/flat-orient.json); ДО annotate_crop
+        import flat_orient as _FO
+        print('плоские: пропорция вырезки — {} из {}'.format(*_FO.annotate_aspect(data)))
+    except Exception as e:  # noqa: BLE001 — без пропорции Ш и В — как в карточке
+        print(f'WARN:flat_aspect: {repr(e)[:160]}')
     try:
         import wall_art as _WA
         print('картины: фото без белого поля — {} из {}'.format(*_WA.annotate_crop(data, OUT)))
