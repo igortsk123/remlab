@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 SCOUT = os.path.join(ROOT, 'tools', 'scout')
 sys.path.insert(0, SCOUT)
+import mesh_photo as MP  # noqa: E402
 import refs_check as RC  # noqa: E402
 
 OUT = os.path.expanduser('~/scout-scenes/bench-refs')
@@ -64,7 +65,7 @@ def variant_items(style: str) -> tuple:
         url = None
         if '_' in sid:
             mid, eid = sid.split('_', 1)
-            r = db(f"select coalesce(image_url_hd, image_url) from products where shop_mid={int(mid)} and external_id='{eid}'")
+            r = db(f"select {MP.photo_sql(None)} from products where shop_mid={int(mid)} and external_id='{eid}'")
             url = r[0][0] if r and r[0] else None
         items.append({**it, 'x': +it['x'], 'y': +it['y'], 'w': +it['w'], 'd': +it['d'], 'rot': +it.get('rot') or 0,
                       'sku_name': sku.get('name') or '', 'img_url': url})

@@ -24,14 +24,15 @@ def psql(sql: str) -> list[list[str]]:
 def funnel_sql(role: str) -> str:
     lit = "'" + role.replace("'", "''") + "'"
     return ("select count(*), count(*) filter (where in_stock), count(*) filter (where in_stock and mesh_status = 'ready'), "
-            "count(*) filter (where in_stock and mesh_status = 'ready' and photo_alive) "
+            "count(*) filter (where in_stock and mesh_status = 'ready' and photo_alive), "
+            "count(*) filter (where in_stock and mesh_status = 'ready' and coalesce(photo_alive, true)) "
             f"from products where cat_role = {lit}")
 
 
 def line(role: str, counts: list, sets: list) -> str:
-    total, stock, mesh, photo = counts
+    total, stock, mesh, photo, admitted = counts
     in_sets = sum(1 for s in sets if (s.get('items') or {}).get(role))
-    return (f'WARN:role_funnel: «{role}»: каталог {total} → в наличии {stock} → меш готов {mesh} → фото живо {photo} '
+    return (f'WARN:role_funnel: «{role}»: каталог {total} → в наличии {stock} → меш готов {mesh} → фото проверено живо {photo}, допущено отбором {admitted} (с непроверенными) '
             f'→ в наборах банка {in_sets} из {len(sets)}')
 
 

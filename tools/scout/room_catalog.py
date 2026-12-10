@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import zipfile
+import mesh_photo as MP  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -417,7 +418,7 @@ PHOTO_OK_SQL = "coalesce(photo_alive, true)"
 def shown_where(R: dict | None = None) -> str:
     """Что показываем: есть цена, есть ЖИВОЕ фото, оффер в последнем свежем фиде (один предикат для отчёта и экспорта)."""
     R = R or rules()
-    return (f"room='{ROOM}' and price_rub is not null and coalesce(image_url_hd, image_url) is not null and {PHOTO_OK_SQL} "
+    return (f"room='{ROOM}' and price_rub is not null and {MP.photo_sql(None)} is not null and {PHOTO_OK_SQL} "
             f"and missing_runs < {int(R.get('missing_hide_after', 1))}")
 
 
@@ -523,7 +524,7 @@ def report(photos: int = 0) -> int:
     R = rules()
     beds = ','.join(_lit(r) for r in R.get('bed_roles', ('кровать',)))
     # полные размеры: три оси; у не-кроватей ещё и `footprint_ok` (туда пишется проверка правдоподобия `dims_of`)
-    rows = sql(f"select role, shop, price_rub, coalesce(image_url_hd, image_url), (w_cm is not null and d_cm is not null "
+    rows = sql(f"select role, shop, price_rub, {MP.photo_sql(None)}, (w_cm is not null and d_cm is not null "
                f"and h_cm is not null and (role in ({beds}) or coalesce(footprint_ok, false))), coalesce(footprint_ok, false), "
                f"name, {'kids' if kids_store_on(R) else 'false'} from room_catalog where {shown_where(R)}")
     if not rows:

@@ -161,6 +161,20 @@ for rel in PLACES:
     hits = [ln.strip() for ln in code.split('\n') if BAD.search(ln) and not ln.strip().startswith(('Хеш', '`', '-'))]
     check(f'{rel}: берёт правило из mesh_photo', 'import mesh_photo as MP' in src or rel == 'catalog_media.py', rel)
     check(f'{rel}: нет собственного coalesce(image_url_hd, …) без nullif', not hits, '; '.join(hits[:2]))
+TOOLS = os.path.dirname(SCOUT)
+own = []
+for top, _dirs, names in os.walk(TOOLS):
+    if os.sep + 'tests' in top or 'node_modules' in top:
+        continue
+    for n in names:
+        if not n.endswith('.py'):
+            continue
+        with open(os.path.join(top, n), encoding='utf-8') as fh:
+            for no, ln in enumerate(fh, 1):
+                # комментарии и описания в обратных кавычках — не код
+                if BAD.search(ln) and not ln.lstrip().startswith('#') and '`coalesce' not in ln:
+                    own.append(f'{os.path.relpath(os.path.join(top, n), TOOLS)}:{no}')
+check('во всём tools/ нет своего coalesce(image_url_hd, image_url): пустая строка проглатывает обычное фото', not own, '; '.join(own[:5]))
 cm = open(os.path.join(SCOUT, 'catalog_media.py'), encoding='utf-8').read()
 check("catalog_media: отдаёт оригинал отдельным ключом img_hd, а превью витрины 'img' не тронуто",
       "'img_hd'" in cm and "{'img': p[2] or None," in cm and 'coalesce(p.image_url_hd' in cm)

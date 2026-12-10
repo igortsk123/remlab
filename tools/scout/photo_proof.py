@@ -5,17 +5,19 @@ compare-and-set) и сразу хеш в `product_photo_current` (`photo_hash.up
 
 `page_photo` не меняет адрес фото у товара с мешем: меш сделан по конкретному кадру, и «похожее» фото со страницы — не доказательство.
 Здесь для таких товаров берётся новый адрес со страницы (та же логика и вежливость, что в `page_photo.decide`) и сравнивается
-с кадром, по которому делали меш (`input.png` рядом с моделью). Порядок доказательств, первое сработавшее:
+с кадром, по которому делали меш (`input.png` рядом с моделью). Доказательство — только по самой картинке, первое сработавшее:
   sha      — байты нового фото те же, что на входе меша (`mesh_generations.source_sha`);
-  filename — имя файла в новом адресе то же, что в старом, и оно не обезличенное (`proof.min_stem` знаков, есть цифра);
   phash    — pHash ≤ `proof.phash_same_max`, И цвет не разошёлся (`proof.colour_same_max`: один хеш не различает цвет обивки),
              И тот же предмет по своей рамке: пропорция (`proof.aspect_same_max`), форма (`proof.shape_same_max`) и тон
              (`proof.tone_same_max`). Одного кадра
              целиком мало: тонкие вещи на белом (торшеры) на нём неразличимы — разные давали расстояние 0.
+Имя файла доказательством НЕ является (под тем же именем магазин отдаёт и другой предмет — Astra, ход 41): картинка не
+доказана, а имя в новом адресе то же и не обезличенное (`proof.min_stem` знаков, есть цифра) → `filename`, КАНДИДАТ на
+проверку глазом (кадр пары в `review/`, в поле `image` — что сказала картинка).
 Иначе товар остаётся «held»: `review` (pHash до `proof.phash_review_max`, или форма та же, а цвет другой — кадр пары в `review/`),
 `differs` (дальше), `no_frame` (кадра меша нет). Кадров несколько (разные принятые ревизии) — доказать надо каждый.
 
-Почему только `sha`: меш привязан к байтам входа (`source_sha`), поэтому смена адреса при `filename`/`phash` сделает меш
+Почему пишется только `sha`: меш привязан к байтам входа (`source_sha`), поэтому смена адреса при `phash` сделает меш
 `stale` (нужен перенос доказательства — отдельная задача).
 
   photo_proof.py --shop tvoydom.ru --out DIR (--dry | --apply-sha) [--limit N]
@@ -40,7 +42,7 @@ import page_photo as PP
 import phash as PH
 
 THUMB = 320
-PROVEN = ('sha', 'filename', 'phash')
+PROVEN = ('sha', 'phash')          # `filename` — кандидат на проверку, не доказательство
 
 
 def _flat(im: Image.Image) -> Image.Image:
@@ -110,13 +112,11 @@ def same_name(old: str, new: str, min_stem: int) -> bool:
 
 
 def prove(new: dict, old_url: str, new_url: str, frames: list[dict], proof: dict) -> dict:
-    """frames: [{'sha': source_sha меша, 'sig': подпись кадра или None}]. Возврат: verdict ∈ PROVEN|review|differs|no_frame."""
+    """frames: [{'sha': source_sha меша, 'sig': подпись кадра или None}]. Возврат: verdict ∈ PROVEN|filename|review|differs|no_frame."""
     if not frames:
         return {'verdict': 'no_frame'}
     if all(f['sha'] and new['sha'].startswith(f['sha']) for f in frames):
         return {'verdict': 'sha'}
-    if same_name(old_url, new_url, int(proof['min_stem'])):
-        return {'verdict': 'filename'}
     worst = {'verdict': 'phash', 'dist': 0, 'colour': 0.0, 'frame': 0}
     rank = {'phash': 0, 'no_frame': 1, 'review': 2, 'differs': 3}
     for i, f in enumerate(frames):
@@ -137,6 +137,8 @@ def prove(new: dict, old_url: str, new_url: str, frames: list[dict], proof: dict
                 v = 'differs'
         if (rank[v], d or 0) >= (rank[worst['verdict']], worst['dist'] or 0):
             worst = {'verdict': v, 'dist': d, 'colour': None if c is None else round(c, 1), 'frame': i}
+    if worst['verdict'] not in PROVEN and same_name(old_url, new_url, int(proof['min_stem'])):
+        return {**worst, 'verdict': 'filename', 'image': worst['verdict']}
     return worst
 
 
@@ -230,7 +232,7 @@ def run(rows: list[dict], frames: dict, roles: dict, rule: dict, rules: dict, f:
                 fr = frames.get(sku) or []
                 res.update(prove(sig, d['old_hd'], d['new_hd'], fr, proof))
                 res['new_sha'] = sig['sha']
-                if res['verdict'] == 'review':
+                if res['verdict'] in ('review', 'filename') and fr and fr[res['frame']].get('sig'):
                     pair_png(os.path.join(out_dir, 'review', sku.replace(':', '_') + '.png'), fr[res['frame']]['sig'], sig,
                              f"{res['article']} d={res['dist']} colour={res['colour']}: mesh frame | page photo")
         results.append(res)
@@ -249,6 +251,7 @@ def run(rows: list[dict], frames: dict, roles: dict, rule: dict, rules: dict, f:
     proven = [r for r in results if r['verdict'] in PROVEN]
     lamps = [r for r in results if r['role'] == 'торшер']
     summary = {'товаров_с_мешем': len(results), 'итоги': count(results), 'стало_бы_живыми': len(proven),
+               'кандидатов_на_проверку': sum(r['verdict'] in ('filename', 'review') for r in results),
                'из_них_торшеров': sum(r['role'] == 'торшер' for r in proven), 'торшеры': count(lamps),
                'к_записи_sha': len(sha_replaces(results)), 'из_них_торшеров_sha': sum(r['role'] == 'торшер' and r['verdict'] == 'sha' for r in results)}
     json.dump(summary, open(os.path.join(out_dir, 'summary.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

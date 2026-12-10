@@ -21,6 +21,7 @@ import random
 import re
 import sys
 import time
+import mesh_photo as MP  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -204,7 +205,7 @@ def sample(n_total: int, seed: int = 50) -> list:
     ROLES (масштаб под n_total), внутри роли магазины по кругу — бедные фиды в выборке, а не только divan.ru."""
     import room_catalog as RC
     R = RC.rules()
-    rows = RC.sql(f"select role, shop_mid, external_id, shop, name, params::text, coalesce(image_url_hd, image_url), url, "
+    rows = RC.sql(f"select role, shop_mid, external_id, shop, name, params::text, {MP.photo_sql(None)}, url, "
                   f"w_cm, d_cm, h_cm from room_catalog where {RC.shown_where(R)} and role in ("
                   + ','.join(RC._lit(r) for r in ROLES) + ") order by shop_mid, external_id")
     f = lambda x: float(x) if x else None  # noqa: E731

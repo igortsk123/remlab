@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import urllib.request
+import mesh_photo as MP  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.expanduser(os.environ.get('RUG_KIDS_CACHE', '~/scout-scenes/rug-kids.json'))
@@ -119,8 +120,8 @@ def db(sql: str) -> list[list[str]]:
 
 def rugs() -> list[dict]:
     """Ковры в продаже с фото — и уже снятые этим шагом (роль пуста, причина в кэше), чтобы отчёт видел их."""
-    rows = db("select shop_mid, external_id, name, coalesce(image_url_hd, image_url), cat_role, coalesce(image_url, '') from products "
-              "where status='active' and coalesce(image_url_hd, image_url) is not null "
+    rows = db(f"select shop_mid, external_id, name, {MP.photo_sql(None)}, cat_role, coalesce(image_url, '') from products "
+              f"where status='active' and {MP.photo_sql(None)} is not null "
               "and (cat_role='ковёр' or (cat_role is null and name ~* '^ков[её]р'))")
     return [{'mid': r[0], 'eid': r[1], 'name': r[2], 'img': r[3], 'role': r[4] or None, 'img2': r[5] or None} for r in rows if len(r) >= 6]
 
