@@ -1875,6 +1875,11 @@ let D=null, cur=0, items=[], sel=null, S=1, PAD=18;
 // странице по коду и языку (RU/EN, владелец 09.11 TG 486), не из данных: «нет подходящих товаров» — честная надпись, не вечная крутилка
 // NOFURN START — исход комнаты пробы и тексты (тест `tests/unit/trial-no-furniture.test.ts` берёт блок отсюда)
 const TRIAL=()=>!!(D&&D.trial);
+// ТУР ОДНИМ ЭКРАНОМ (T-20261210-a5, владелец TG 4505/4507): в туре планировки на странице нет рядов «Интерьер / План квартиры /
+// Вид сверху / Прогулка» — один экран (лист и наш план, под ним список комнат), комната по умолчанию не выбрана; клик по комнате —
+// окно с одним рядом «Фото · Интерьер · Вид сверху · Прогулка». `/demo` и встройка не меняются. Выключатель `vid_odin_ekran`
+// (`tools/scout/rules/tur-ekran.json`), false — прежний тур
+const vidOdin=()=>TRIAL()&&!window.__EMBED&&(window.__TOUR_EKRAN||{}).vid_odin_ekran!==false;
 const TR_EN=()=>LANG==='en';
 // ТОВАР КАК В /demo (T-20261110-25, владелец 10.11 TG 744): данные с товарами (`D.trial.goods`, сборщик `trial_bundle.py:attach_goods`)
 // показывают название, цену, фото, магазин и «В магазин» ТЕМ ЖЕ кодом, что /demo; на английском — маска показа (`MASK`: английское
@@ -3916,7 +3921,7 @@ function init(){
   // «убери кнопки „Комплект 1 · 103 тыс“, просто подпиши Вариант 1 · 103 т.р.»). Вариантов не
   // больше четырёх плюс сохранённый человеком.
   drawVariants();
-  const closeShot=()=>{document.getElementById('shot').classList.remove('on');
+  const closeShot=()=>{document.getElementById('shot').classList.remove('on'); if(vidOdin())syncHash('plan');
     const x=document.getElementById('shotx'); if(x)x.setAttribute('aria-label',LANG==='en'?'Close':'Закрыть');};
   // СТРАНИЦА СПИСКА: закрытие и сохранение. «PDF» делаем печатью браузера — он сам предлагает
   // «Сохранить как PDF», и это работает везде без сторонней библиотеки. Печатная вёрстка
@@ -4350,9 +4355,11 @@ function drawDoorCtl(){
 function showTab(which){
   trTabsSync();
   if(which==='room'&&trNoInterior())which='plan';   // проба без мебели: «Интерьера» нет, любой вход на него ведёт на «План квартиры»
-  const room=which==='room', fav=which==='fav';
-  document.getElementById('screen-plan').hidden=which!=='plan';
-  document.getElementById('screen-room').hidden=!room;
+  const one=which!=='fav'&&vidOdin(), list=one&&!trNoInterior();   // один экран: план и список комнат вместе
+  const room=which==='room'&&!one, fav=which==='fav';
+  document.body.classList.toggle('vid-odin',vidOdin());
+  document.getElementById('screen-plan').hidden=!one&&which!=='plan';
+  document.getElementById('screen-room').hidden=!room&&!list;
   document.getElementById('screen-fav').hidden=!fav;
   // строка «Выбрать другой · Поделиться» и подсказка — только на витрине; на плане квартиры и в избранном их нет (план — про всю квартиру,
   // не про вариант). Названия в строке нет (T-20261108-76), обе кнопки скрыты — строки нет и на витрине, без пустой полосы над карточками.
@@ -4363,13 +4370,14 @@ function showTab(which){
     v.querySelectorAll('[data-view]').forEach(b=>{const on=b.dataset.view===which; b.classList.toggle('on',on); b.setAttribute('aria-selected',String(on));});}}
   document.body.classList.toggle('on-fav',fav);   // экран избранного: строка ЖК, кнопки и строка «Избранное» скрыты (CSS)
   syncHash(which);
-  if(which==='plan')flatPlan();   // план — каждый раз заново: подписи комнат зависят от того, что сейчас в сертификате (demo-20 А8)
-  if(room){draw(); drawHome(); try{fitMeta();}catch(e){}}
+  if(which==='plan'||one)flatPlan();   // план — каждый раз заново: подписи комнат зависят от того, что сейчас в сертификате (demo-20 А8)
+  if(room||list){draw(); drawHome(); try{fitMeta();}catch(e){}}
   if(fav&&window.__fav)window.__fav.draw();
 }
 // какой экран показан: витрина, план квартиры или избранное (demo-17)
 function curScreen(){
   if(!document.getElementById('screen-fav').hidden)return 'fav';
+  if(vidOdin())return 'plan';   // один экран: «план» — по этой метке идут перерисовки плана
   return document.getElementById('screen-room').hidden?'plan':'room';
 }
 const ROOM_PREVIEWS=false;              // прежние «оживления» кухни и спальни (b2b-10 этап 0) — выключены; неготовые комнаты — заглушки главной
@@ -4377,6 +4385,8 @@ const ROOM_PREVIEWS=false;              // прежние «оживления»
 // В адресе живёт открытый вариант: `#v=<id>`. Открыв такую ссылку, человек сразу видит тот же
 // вариант и его фотографию, а не общую витрину. `#plan` (план квартиры) работает как прежде.
 function hashFor(which){
+  // один экран: комната по умолчанию не выбрана — «#v=» в адресе только пока открыто её окно (иначе перезагрузка открыла бы комнату)
+  if(which!=='fav'&&vidOdin()){const v=document.getElementById('shot').classList.contains('on')?curVid():''; return v?'#v='+encodeURIComponent(v):'#plan';}
   if(which==='plan')return '#plan';
   if(which==='fav')return '#fav';
   const vid=curVid();
@@ -4465,6 +4475,7 @@ function applyHash(){
     }
     if(i>=0&&i!==cur){ cur=i; load(); showSwap(); drawColl(true); }
     showTab('room');
+    if(vidOdin()&&i>=0){_wantShot=''; vwOpenVariant(i); return;}   // один экран: ссылка «#v=» — сразу окно этой комнаты
     _wantShot=vid; openWantedShot();
     return;
   }
@@ -4652,7 +4663,7 @@ function flatPlan(){
         :aw?{t:awaitShort(),k:0.85,a:{fill:'#96601F','data-outcome':'awaiting'}}:pend?{t:pendTxt(),k:0.85,a:{fill:'#5C655E'}}:none?{t:varNoneShort(allVariants()[rv.index]),k:0.85,a:{fill:trNoneFill(roomOutcome(roomIdOf(allVariants()[rv.index]))),'data-refused':'1'}}:go?{t:trIconsOn()?'3D →':'Обустроить →',k:0.9,a:{fill:'#3B76A2','font-weight':'600'}}
         :o==='pending'?{t:pendTxt(),k:0.85,a:{fill:'#5C655E','data-outcome':o}}:o&&TR_NONE.test(o)?{t:outcomeTxt(br.id,true),k:0.85,a:{fill:trNoneFill(o),'data-outcome':o}}:{t:'скоро',k:0.85,a:{fill:'#9AA098'}});
     }
-    if(r.outdoor&&!f)L.length=Math.min(L.length,2);   // балкон: имя и площадь, без «не обставляется» — и так видно, что он на улице
+    if(r.outdoor&&!f)L.length=Math.min(L.length,vidOdin()&&go&&rv?3:2);   // балкон: имя и площадь, без «не обставляется» — и так видно, что он на улице; один экран — «3D →» у каждой комнаты
     // проба, агент с ключом: карандаш у имени (правка комнаты, T-20261110-36); правленая — «✓ скорректировано» под площадью
     if(TRIAL()&&br&&trCanEdit()&&!TRO_ON&&trPanelRoom(br.id)){L[0].t+=TRE_PAD; L[0].a=Object.assign({},L[0].a,{'data-tr-ic':'pen','data-tr-room':br.id});}
     // «Подтвердить планировку»: черновик — «не подтверждено», пересчёт — «считаем · ≈ 0:45», готово — «✓ готово» (вместо «скорректировано»)
@@ -4672,6 +4683,7 @@ function flatPlan(){
     const open=()=>{
       if(f){const i=allVariants().findIndex(v=>v.cid===f.id); if(i>=0)vwOpenVariant(i); else location.hash='#c='+f.id; return;}
       const vk=window.__vidyKvartiry;   // Н2: из 2D — в 3D этой комнаты (вся квартира одной сценой, встаём в комнату); сцены нет — прежнее окно комнаты
+      if(vidOdin()&&rv){vwOpenVariant(rv.index); vwMode('walk'); return;}   // один экран: «3D →» — окно этой комнаты сразу в 3D
       if(br&&vk&&vk.can&&vk.can()){vk.open('walk',br.id); return;}
       if(rv)vwOpenVariant(rv.index); else showTab('room');
     };
@@ -8745,7 +8757,7 @@ function drawHome(force){
     const wj=VJ.job&&!VJ.job.auto&&VJ.job.stateId===variantStateOf(v)?jobCardProg(VJ.job):null;
     return {r, i:rv.index, v, want, img, full, ld, card, n:variantCount(v), sum:variantPrice(v), stale, back, wait:wj};
   });
-  if(TRIAL()&&TR_HS.want.length)trHomeShotsSoon();
+  if(TRIAL()&&TR_HS.want.length&&!vidOdin())trHomeShotsSoon();   // один экран: больших карточек нет — снимать для них нечего
   // картинки не моргают (как `drawColl`): пересобираем, только если изменилось то, из чего экран состоит
   const sig=JSON.stringify([LANG, FLAT?[FLAT.id,FLAT.currency,fxRate()]:0, HOME.room, mixEncode(mixEff(HOME.sel,m.styles.map(s=>s.id))), m.styles.map(s=>s.id), cards.map(c=>c.stub?[c.r.id]:[c.r.id,c.i,c.want,c.img,c.ld,c.n,c.sum,c.stale,c.back,!!c.wait]), m.rooms.map(r=>[r.title,r.areaM2])]);
   homeFavUi(); homeCertDraw(); homeTips();
@@ -8755,7 +8767,7 @@ function drawHome(force){
   // слева одна большая карточка текущей комнаты, справа список ВСЕХ комнат по плану — готовые нажимаются (`data-room-pick`) и меняют
   // карточку слева без прокрутки, текущая выделена; неготовые неактивны. Телефон — как было: карточки и плашки одним столбцом
   // (плитки выбора скрыты стилем). Текущая — `HOME.room` (выбрана плиткой или из `?room=`), нет такой карточки — первая готовая
-  const shown=cards.find(c=>!c.stub&&c.r.id===HOME.room)||cards.find(c=>!c.stub), shownId=shown?shown.r.id:'';
+  const shown=vidOdin()?null:cards.find(c=>!c.stub&&c.r.id===HOME.room)||cards.find(c=>!c.stub), shownId=shown?shown.r.id:'';
   box.removeAttribute('aria-busy');   // скелет до данных (T-20261110-40) заменяется карточками
   box.innerHTML=cards.map(c=>{
     if(c.stub&&homeTiny(c.r))return '';   // безымянная кладовка 1,5 м² — только на плане, список не засоряет (T-20261109-20/3)
@@ -8807,8 +8819,8 @@ function drawHome(force){
   }).join('')+
   // «ПЛАН КВАРТИРЫ» — ПЛАШКОЙ В РЯД С КОМНАТАМИ, ЧУТЬ ВЫДЕЛЕН ЦВЕТОМ (владелец 22.10, demo-20 А7); прежняя ссылка под комнатами убрана.
   // Клик — делегатом `#hmRooms` (ниже): плашка рисуется заново, разовая привязка `[data-plan]` её бы не увидела
-  `<a class="hm-stub hm-plan-tile" data-plan href="#plan"><b>${EN?'Apartment plan':'План квартиры'}${FLAT&&FLAT.areaM2?` <small>· ${homeM2(FLAT.areaM2)}</small>`:''}</b>`+
-    `<span>${EN?'all rooms':'все комнаты'}</span></a>`;
+  (vidOdin()?'':`<a class="hm-stub hm-plan-tile" data-plan href="#plan"><b>${EN?'Apartment plan':'План квартиры'}${FLAT&&FLAT.areaM2?` <small>· ${homeM2(FLAT.areaM2)}</small>`:''}</b>`+
+    `<span>${EN?'all rooms':'все комнаты'}</span></a>`);
   // компьютер: карточка гостиной слева на столько рядов, сколько плашек справа (комнаты реестра + «План квартиры») — иначе лишние
   // уезжают строкой под неё (второй санузел, T-20261022-04)
   box.style.setProperty('--hm-rows',String(Math.max(1,box.querySelectorAll(':scope > .hm-stub, :scope > .hm-pick').length)));
@@ -8934,6 +8946,7 @@ document.addEventListener('click',e=>{
   const pl=e.target.closest('[data-plan]'); if(pl){e.preventDefault(); showTab('plan'); pageScrollTo(0); return;}
   // комната справа (компьютер, Д5): вариант этой комнаты в текущем стиле — в большую карточку слева; прокрутку не трогаем
   const pk=e.target.closest('[data-room-pick]'); if(pk){const i=+pk.dataset.roomPick; if(!(i>=0))return;
+    if(vidOdin()){vwOpenVariant(i); return;}   // один экран: клик по комнате — как по фото, без промежуточного выбора
     HOME.room=roomIdOf(allVariants()[i]); if(i!==cur)pickVariant(i); syncHomeParam(); drawHome(true); return;}
   // кнопки на пометке «Вы изменили комнату» (T-20261108-71/2) — своё действие, окно вторым кликом не открывают
   const hs=e.target.closest('[data-hst]'); if(hs){e.preventDefault(); e.stopPropagation();
@@ -10741,6 +10754,15 @@ function editKeep(){ const v=allVariants()[cur]; if(!editShelf(v)||!items||!item
    «Фото» (нет снимка) колонки не занимает */
 .vmodes{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:4px;border-radius:999px;
  background:var(--veil);z-index:var(--zl-float);box-shadow:var(--e3)}
+.vmodes.vk4{grid-auto-columns:auto;white-space:nowrap}
+@media(min-width:701px) and (max-width:1150px){.vmodes.vk4~.vprice{top:60px}}
+/* ТУР ОДНИМ ЭКРАНОМ (T-20261210-a5): рядов «Интерьер / План / Вид сверху / Прогулка» нет; под планом — список комнат без выбранной */
+body.vid-odin #hmView,body.vid-odin #vkBar,body.vid-odin .hm-tipw{display:none!important}
+body.vid-odin #hmRooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin-top:12px}
+body.vid-odin #hmRooms .hm-room{display:none}
+body.vid-odin #hmRooms .hm-room:has(.tr-fur){display:block;grid-column:auto;grid-row:auto}   /* «Обустроить» комнаты, ждущей проверки размера, живёт на карточке */
+body.vid-odin #hmRooms .hm-pick,body.vid-odin #hmRooms .hm-stub{grid-column:auto;grid-row:auto;padding:10px 12px}
+body.vid-odin #hmRooms .hm-pick{display:flex;justify-content:center;margin:0;border:0;text-align:left;font:inherit;color:var(--ink);cursor:pointer;background:var(--surface);box-shadow:var(--e1)}
 .vmodes[hidden]{display:none}   /* переключатель виден всегда (T-20261113-16, `vwModeUi`); правило — на случай скрытия кодом */
 .vmodes button{text-align:center}
 .vmodes button{border:0;background:transparent;color:#fff;font-size:15px;padding:7px 14px;border-radius:999px;cursor:pointer}
@@ -11135,6 +11157,10 @@ div.vcth{background:var(--wash)}
   .vprice{top:11px;right:60px;height:36px;padding:0 14px;font-size:14px}   /* в 3D — на месте «Сменить стиль» (T-75) */
   /* узкий телефон (320): равные половинки «Фото | 3D» шире — поля поуже, чтобы верхний ряд не наезжал (T-75, TG 614) */
   @media (max-width:360px){.vmodes button{padding:6px 7px}.vstyle,.vprice{padding:0 10px;font-size:13px}}
+  /* ряд из четырёх (тур одним экраном): ширины по словам; «Сменить стиль» и цены — строкой ниже */
+  .vmodes.vk4 button{padding:6px 7px;font-size:13px}
+  .vmodes.vk4~.vstyle,.vmodes.vk4~.vprice{top:56px;right:10px}
+  @media (max-width:360px){.vmodes.vk4 button{padding:6px 5px;font-size:12px}}
   #shot.v2 .vrow{display:none}
   .vhist{top:58px;bottom:auto;left:10px}
   /* сцена — только над шторкой: под полуоткрытой шторкой мебель иначе пряталась, а видно было потолок */
@@ -11263,6 +11289,15 @@ function vwRowHtml(){
 }
 document.addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('#vOther,#vOtherTop'); if(!b)return;
   e.preventDefault(); mixOpen(roomIdOf(allVariants()[cur]||{}));});
+// РЯД РЕЖИМОВ ОКНА: /demo и прежний тур — «Фото | 3D»; тур одним экраном — «Фото · Интерьер · Вид сверху · Прогулка» (TG 4507):
+// «Интерьер» — прежний «3D» этой комнаты, два последних открывают виды квартиры (`__vidyKvartiry`) на этой комнате.
+// «Фото | 3D» без «План» (макет 373:7035, home-figma-02): план квартиры — на главной; режим `plan` в коде остаётся
+function vwModesHtml(EN){
+  const vk=window.__vidyKvartiry, one=vidOdin()&&!!(vk&&vk.has&&vk.has());
+  return `<div class="vmodes${one?' vk4':''}" role="tablist"><button data-vm="photo" class="${VW.mode==='photo'?'on':''}">${one&&EN?'Photo':'Фото'}</button>`+
+    `<button data-vm="walk" class="${VW.mode==='walk'?'on':''}">${one?(EN?'Interior':'Интерьер'):'3D'}</button>`+
+    (one?`<button data-vk="axon">${EN?'Top view':'Вид сверху'}</button><button data-vk="walk">${EN?'Walk':'Прогулка'}</button>`:'')+`</div>`;
+}
 function vwHtml(s, navs, list){
   const EN=LANG==='en';
   // старое фото без номера состояния — честная пометка (Codex 14.10: «состояние неизвестно», а не «точно другое»)
@@ -11275,9 +11310,7 @@ function vwHtml(s, navs, list){
   // строка по причине (`vwNoneHtml`); `data-empty` — для проверок, вид от него не зависит
   const v0=allVariants()[cur], empty=varRefused(v0)?'none':varPending(v0)?'pending':'';
   return `<div class="vw"${empty?` data-empty="${empty}"`:''}><div class="vstage">${confirmTag(roomIdOf(v0||{}))}<div class="shotwrap">${img}${navs}${old}</div>`+
-    `<div class="vmodes" role="tablist"><button data-vm="photo" class="${VW.mode==='photo'?'on':''}">Фото</button>`+
-    // «Фото | 3D» без «План» (макет 373:7035, home-figma-02): план квартиры — на главной; режим `plan` в коде остаётся
-    `<button data-vm="walk" class="${VW.mode==='walk'?'on':''}">3D</button></div>`+
+    vwModesHtml(EN)+
     `<button class="vstyle" id="vOtherTop" type="button" aria-haspopup="dialog"${vwCanStyle()?'':' hidden'}>${EN?'Change style':'Сменить стиль'}</button>`+
     (TR_NOGOODS()?'':`<button class="vprice" id="vPriceTop" type="button" data-off="${PRICES_OFF?1:0}">${vwPriceLabel()}</button>`)+   // проба: цен нет — и кнопки нет
     // РАКУРСЫ СЛОВАМИ (владелец 18.10, demo-15 п.3: «стрелочки непонятно что значат»): один переключатель для «Фото» и 3D,
@@ -12503,6 +12536,7 @@ function vwMount(s){
   else{VW.sheetVis=0; vwLayout(); vwSheet(0);}
   vwHist();
   shot.querySelectorAll('[data-vm]').forEach(b=>b.onclick=()=>{VW.wantPhoto=0; vwMode(b.dataset.vm);});
+  shot.querySelectorAll('[data-vk]').forEach(b=>b.onclick=()=>{VW.wantPhoto=0; const vk=window.__vidyKvartiry; if(vk)vk.open(b.dataset.vk,roomIdOf(allVariants()[cur]));});
   {const pt=document.getElementById('vPriceTop'); if(pt)pt.onclick=vwPricesToggle;}
   vwModeUi();
   shot.querySelectorAll('[data-cam]').forEach(b=>b.onclick=()=>vwCamGo(+b.dataset.cam));
@@ -15412,6 +15446,14 @@ function quizPick(rule, answers, available, styleColours){
 #vkTop{display:flex;align-items:center;gap:6px;padding:8px 10px;background:rgba(0,0,0,.45)}
 #vkTop .vkTitle{flex:1;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.85}
 #vkTop button.on{background:#b06a4a;color:#fff}
+#vkTop .vkSeg{display:contents}
+#vkBox.odin .vkTitle{display:none}
+#vkBox.odin .vkSeg{display:flex;gap:2px;margin:0 auto;padding:4px;border-radius:999px;background:rgba(255,255,255,.14)}
+#vkBox.odin .vkSeg button{min-height:0;padding:7px 14px;border-radius:999px;background:transparent;color:#fff;font-size:15px;font-weight:500;white-space:nowrap}
+#vkBox.odin .vkSeg button.on{background:#fff;color:#292524;font-weight:600}
+@media(max-width:700px){#vkBox.odin .vkSeg{margin-left:0}#vkBox.odin .vkSeg button{padding:7px 8px;font-size:13px}}
+@media(max-width:400px){#vkBox.odin #vkTop{gap:4px;padding-left:6px;padding-right:6px}#vkBox.odin .vkSeg button{padding:7px 6px;font-size:12.5px}}
+@media(max-width:360px){#vkBox.odin .vkSeg button{padding:7px 4px;font-size:12px}}
 #vkTop button,#vkInfo button{background:rgba(255,255,255,.14);color:#fff}
 #vkTop button:hover,#vkInfo button:hover{background:rgba(255,255,255,.26)}
 #vkBody{flex:1;min-height:0;display:flex}
@@ -15449,7 +15491,7 @@ function quizPick(rule, answers, available, styleColours){
 #vkCard b{display:block;font-size:26px;font-weight:700;letter-spacing:.2px}
 #vkCard span{display:block;margin-top:3px;font-size:14px;font-weight:500;opacity:.92}
 </style>
-<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkBody"><div id="vkStage"><div id="vkLoad"></div><div id="vkRooms"></div><div id="vkCard" aria-live="polite"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div><div id="vkSide"></div></div></div>
+<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><span class="vkSeg"><button type="button" id="vkPh" hidden></button><button type="button" id="vkIn" hidden></button><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button></span><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkBody"><div id="vkStage"><div id="vkLoad"></div><div id="vkRooms"></div><div id="vkCard" aria-live="polite"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div><div id="vkSide"></div></div></div>
 <script>
 (function(){
   'use strict';
@@ -15469,6 +15511,8 @@ function quizPick(rule, answers, available, styleColours){
     $('vkAxonBtn').textContent=T('Прогулка','Walk');
     $('vkT1').textContent=T('Вид сверху','Top view');
     $('vkT2').textContent=T('Прогулка','Walk');
+    $('vkPh').textContent=T('Фото','Photo');
+    $('vkIn').textContent=T('Интерьер','Interior');
     $('vkTitle').textContent=T('Квартира в 3D','The flat in 3D');
     $('vkLoad').textContent=T('Собираем квартиру…','Building the flat…');
     $('vkAll').textContent=T('Вся квартира','Whole flat');
@@ -15586,6 +15630,18 @@ function quizPick(rule, answers, available, styleColours){
     document.documentElement.style.overflow='';
     syncBar();
   }
+  var fromRoom=null;   // комната, из окна или с плана которой открыли виды
+  function shotOn(){ var s=$('shot'); return !!s&&s.classList.contains('on'); }
+  function toRoom(mode){   // «Фото» / «Интерьер» из видов: окно той комнаты, где человек сейчас
+    var id=picked||here||fromRoom, i=id?variantOfRoom(id):-1, was=shotOn();
+    if(i<0&&!was){ if(typeof toast==='function')toast(T('Нажмите на комнату','Tap a room')); return; }
+    close();
+    if(i>=0&&(!was||i!==cur))vwOpenVariant(i);
+    vwMode(mode);
+  }
+  function closeAll(){   // «✕» видов, открытых из окна комнаты, закрывает всё: для человека это одно окно
+    var both=vidOdin()&&shotOn(); close(); if(both)$('shotx').click();
+  }
   function bindGestures(st){
     var pts=new Map(), moved=0, t0=0, lastPinch=0;
     st.addEventListener('pointerdown',function(e){
@@ -15620,6 +15676,10 @@ function quizPick(rule, answers, available, styleColours){
     if(!haveTour())return;
     var my=++token;
     openStyle=style; texts();
+    // тур одним экраном: тот же ряд, что в окне комнаты; «Фото» и «Интерьер» ведут в окно комнаты (есть что показать — есть варианты)
+    var one=vidOdin(); fromRoom=roomId||null; $('vkBox').classList.toggle('odin',one);
+    $('vkPh').hidden=$('vkIn').hidden=!one||trNoInterior();
+    if(one&&shotOn()&&typeof liveHide==='function')liveHide();   // сцена окна под видами не рисуется впустую
     $('vkBox').classList.add('on'); $('vkBar').style.display='none';
     document.documentElement.style.overflow='hidden';
     $('vkLoad').style.display='flex'; $('vkInfo').classList.remove('on'); hint();
@@ -15658,7 +15718,9 @@ function quizPick(rule, answers, available, styleColours){
   $('vkAxonBtn').addEventListener('click',function(){ open('walk'); });
   $('vkT1').addEventListener('click',function(){ setStyle('axon'); });
   $('vkT2').addEventListener('click',function(){ setStyle('walk',picked); });
-  $('vkClose').addEventListener('click',close);
+  $('vkClose').addEventListener('click',closeAll);
+  $('vkPh').addEventListener('click',function(){ toRoom('photo'); });
+  $('vkIn').addEventListener('click',function(){ toRoom('walk'); });
   $('vkAll').addEventListener('click',function(){ if(sc){ sc.showAll(); picked=null; $('vkInfo').classList.remove('on'); hint(); } });
   $('vkGo').addEventListener('click',function(){
     var id=picked;
@@ -15669,7 +15731,7 @@ function quizPick(rule, answers, available, styleColours){
   document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&$('vkBox').classList.contains('on'))close(); });
   window.addEventListener('resize',function(){ if(sc)size(); });
   if(typeof ResizeObserver==='function')new ResizeObserver(function(){ if(sc)size(); }).observe($('vkStage'));   // боковая панель/полоса меняет размер сцены
-  window.__vidyKvartiry={open:open,close:close,can:function(){ return !!RU.plan_click_3d&&haveTour(); },rules:RU,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
+  window.__vidyKvartiry={has:haveTour,open:open,close:close,can:function(){ return !!RU.plan_click_3d&&haveTour(); },rules:RU,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
   texts(); setInterval(syncBar,1000); syncBar();
 })();
 </script>
