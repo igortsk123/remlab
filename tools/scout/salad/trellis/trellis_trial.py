@@ -73,6 +73,95 @@ def say(*a) -> None:
     print(time.strftime('%H:%M:%S', time.gmtime()), *a, flush=True)
 
 
+PUT_C_RULES = os.path.join(SCOUT, 'rules', 'put-c-shablon.json')      # сторож пути С (T-20261209-02-g, владелец TG 4338/4340/4341/4349)
+
+
+def put_c_rules() -> dict:
+    return json.load(open(PUT_C_RULES, encoding='utf-8'))
+
+
+def graph_canon_sha(graph: dict) -> str:
+    """Контрольная сумма графа шаблона не зависит от пробелов и порядка ключей: JSON с sort_keys, разделители `,` `:`, без escape кириллицы."""
+    import hashlib
+    return hashlib.sha256(json.dumps(graph, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def worker_graph(worker_py: str | None = None) -> dict | None:
+    """Граф шаблона, зашитый в воркер (`COMFY_PROMPT = json.loads(r'''…''')` в worker_trellis.py), или None (воркер без режима comfy)."""
+    path = worker_py or os.path.join(HERE, 'worker_trellis.py')
+    m = re.search(r"COMFY_PROMPT = json\.loads\(r'''(.*?)'''\)", open(path, encoding='utf-8').read(), re.S)
+    return json.loads(m.group(1)) if m else None
+
+
+def put_c_graph_error(r: dict, worker_py: str | None = None) -> str | None:
+    """Режим comfy пускаем только с графом шаблона владельца: граф воркера (канонически) == `sha256_kanon` правила; файл графа, если лежит на этой машине, —
+    тот же `sha256` и тот же граф. Возвращает текст отказа или None."""
+    g = worker_graph(worker_py)
+    if g is None:
+        return 'в воркере нет графа шаблона (COMFY_PROMPT) — режим comfy недоступен'
+    got = graph_canon_sha(g)
+    if got != r['sha256_kanon']:
+        return f"граф воркера не совпадает с шаблоном владельца (sha {got[:12]}… ≠ {r['sha256_kanon'][:12]}…)"
+    path = os.path.expanduser(r['shablon_graf'])
+    if os.path.exists(path):
+        import hashlib
+        raw = open(path, 'rb').read()
+        if hashlib.sha256(raw).hexdigest() != r['sha256']:
+            return f'файл графа {r["shablon_graf"]} изменён: sha256 не совпадает с правилом'
+        if graph_canon_sha(json.loads(raw)) != got:
+            return f'граф воркера не совпадает с файлом {r["shablon_graf"]}'
+    return None
+
+
+def put_c_guard(a, env=None, rules: dict | None = None, worker_py: str | None = None) -> str | None:
+    """Путь С — только шаблон владельца как есть. `pixal3d-tex` (и флаги `--shape-dir` / `--tex-align`) разрешены ТОЛЬКО в режиме comfy
+    (`--worker-env PIXTEX_SHAPE_FROM=comfy`) и при совпадении графа воркера с шаблоном (`put_c_graph_error`); «краска по нашей форме» без comfy — отказ.
+    Возвращает текст отказа или None. Обход — только `PUT_C_STARY_REZHIM_TG=<номер TG владельца>` (число; пишется в лог)."""
+    r = rules or put_c_rules()
+    env = os.environ if env is None else env
+    hits = []
+    if getattr(a, 'model', None) in r['zapret_rezhimy']:
+        hits.append(f'--model {a.model}')
+    if getattr(a, 'shape_dir', None):
+        hits.append('--shape-dir')
+    if getattr(a, 'tex_align', None):
+        hits.append('--tex-align')
+    if not hits:
+        return None
+    tg = str(env.get(r['obhod_env'], '')).strip()
+    if tg.isdigit():
+        say(f"ВНИМАНИЕ: старый режим пути С ({', '.join(hits)}) разрешён обходом {r['obhod_env']}={tg} (слово владельца, TG {tg})")
+        return None
+    comfy = any(str(x).strip() == r['comfy_env'] for x in (getattr(a, 'worker_env', None) or []))
+    if getattr(a, 'model', None) in r['zapret_rezhimy'] and comfy:
+        err = put_c_graph_error(r, worker_py)
+        return f"ОТКАЗ ({', '.join(hits)}): путь С: {err} (TG 4338)" if err else None
+    return f"ОТКАЗ ({', '.join(hits)}): путь С: только шаблон владельца как есть (TG 4338); старый режим запрещён (нужны --model pixal3d-tex и --worker-env {r['comfy_env']})"
+
+
+def put_c_summary_errors(summary: dict) -> list[str]:
+    """Сверка итога прогона (`summary-trial-*.json`) после запуска: у каждого готового задания `metrics.mode` == `comfy_template`. Пусто — запуск был по шаблону."""
+    bad = []
+    for j in summary.get('jobs') or []:
+        if j.get('status') == 'done' and (j.get('metrics') or {}).get('mode') != 'comfy_template':
+            bad.append(f"{j.get('sku') or j.get('job_id')}: metrics.mode={(j.get('metrics') or {}).get('mode')!r} — не по шаблону")
+    return bad
+
+
+def drop_ploskie(skus: list[str], inputs: dict, meta: dict | None = None) -> tuple[list[str], list[str]]:
+    """Товары плоских типов (`ploskie_tipy` правила: ковёр, картина — их делает код, не меш) выкидываются из пакета ДО старта строкой «плоский тип: пропуск».
+    Роль — из inputs.json, иначе из набора (`meta`); роли нет — остаётся. Настенное зеркало и шкаф с зеркалом идут (TG 4348)."""
+    flat = {x.strip() for x in put_c_rules()['ploskie_tipy']}
+    keep, skipped = [], []
+    for k in skus:
+        role = ((inputs.get(k) or {}).get('role') or ((meta or {}).get(k) or {}).get('role') or '').strip()
+        if role in flat:
+            skipped.append(f'плоский тип: пропуск {k} ({role})')
+        else:
+            keep.append(k)
+    return keep, skipped
+
+
 RESULTS_ROOT = os.path.expanduser('~/remlab-logs/mesh-models-1118')
 
 
@@ -676,6 +765,14 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
     skus = a.skus or [k for k, v in inputs.items() if isinstance(v, dict) and v.get('input_png_sha256')]      # без --skus — весь набор из inputs.json (30 товаров)
+    _sp = a.set or os.path.join(os.path.dirname(os.path.abspath(a.inputs)), 'set30.json')
+    _meta = {x['sku']: x for x in json.load(open(_sp, encoding='utf-8'))} if os.path.exists(_sp) else {}
+    skus, _flat = drop_ploskie(skus, inputs, _meta)       # плоские типы (ковёр, картина) — до метки происхождения, группы и денег
+    for _line in _flat:
+        say(_line)
+    if not skus:
+        say('ОТКАЗ: все товары — плоские типы (ковёр, картина): в пакет нечего слать, группа не создаётся')
+        return 2
     perr = CORIGIN.inputs_errors(inputs, [k for k in skus if k in inputs], a.inputs)      # метка в inputs.json И внутри PNG, sha файла — ДО группы и денег
     if perr:
         say(f'ОТКАЗ: входы формы без актуальной метки происхождения ({len(perr)}): ' + ' | '.join(perr[:3]) + (' …' if len(perr) > 3 else '')
@@ -1198,7 +1295,7 @@ def main() -> int:
     ap.add_argument('--supra-refine', action='store_true', help='supratex: --refine апстрима (чёткий мелкий рисунок, +≈2 мин на 3090)')
     ap.add_argument('--supra-texture-size', type=int, default=4096, help='supratex: размер текстуры выпуска (1024/2048/4096; 4096 — как в апстриме)')
     ap.add_argument('--supra-decimation', type=int, default=500000, help='supratex: целевое число граней выпуска (по умолчанию 500000, как в апстриме; форма пересобирается ремешем)')
-    ap.add_argument('--tex-align', default='fit', help='pixal3d-tex: варианты через запятую, по заданию на вариант: fit (подгонка фото по силуэту формы), official (как в апстриме Pixal3D); добавки: +g<сила направляющей, по умолчанию 1>, +s<проходов сглаживания формы для латента>; пример: fit,official,fit+g3,fit+s60')
+    ap.add_argument('--tex-align', default=None, help='pixal3d-tex: варианты через запятую, по заданию на вариант: fit (подгонка фото по силуэту формы), official (как в апстриме Pixal3D); добавки: +g<сила направляющей, по умолчанию 1>, +s<проходов сглаживания формы для латента>; пример: fit,official,fit+g3,fit+s60')
     ap.add_argument('--mv-yaw', default='auto', help='mvadapter-i2tex: поворот формы к виду 0 (лицом к камере): auto — по силуэту фото, либо 0/90/180/270 (силуэты 0° и 180° зеркальны — различаются только несимметричностью предмета)')
     ap.add_argument('--mv-uv-size', type=int, default=4096, help='mvadapter-i2tex: размер развёртки при проекции видов (1024/2048/4096; 4096 — как в апстриме, самый тяжёлый по памяти)')
     ap.add_argument('--mv-steps', type=int, default=50, help='mvadapter-i2tex: шагов SDXL (по умолчанию 50, как в апстриме)')
@@ -1234,7 +1331,18 @@ def main() -> int:
     ap.add_argument('--no-oom-retry', dest='oom_retry', action='store_false', help='выключить автоповтор упавших по памяти заданий на большой карте (по умолчанию: один повтор, T-186/2)')
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--stop-only', action='store_true')
+    ap.add_argument('--check-put-c-summary', default=None, metavar='summary-trial-*.json', help='сверка итога прогона с путём С: у каждого готового задания metrics.mode == comfy_template; нарушение — код 1 (ничего не запускает)')
     a = ap.parse_args()
+    if a.check_put_c_summary:
+        _errs = put_c_summary_errors(json.load(open(a.check_put_c_summary, encoding='utf-8')))
+        for _e in _errs:
+            say(f'ПУТЬ С: {_e}')
+        say('ПУТЬ С: итог — ' + ('все задания по шаблону' if not _errs else f'не по шаблону: {len(_errs)}'))
+        return 1 if _errs else 0
+    _deny = put_c_guard(a)                              # путь С: только шаблон владельца как есть — ДО импортов Salad, группы и денег
+    if _deny:
+        say(_deny)
+        return 2
     import bench_run as BR
     import migrate_groups as MG
     if a.stop_only:
