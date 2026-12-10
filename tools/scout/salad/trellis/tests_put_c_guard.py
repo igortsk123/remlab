@@ -15,6 +15,7 @@ import sys
 import tempfile
 import types
 
+os.environ['NO_3D_DB'] = '0'            # сторож «ковёр — не 3D» берёт роль из inputs/набора; БД в тесте не трогаем (CI без docker)
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..', '..')))
@@ -65,7 +66,7 @@ def fake_worker(d, graph, name='worker.py'):
 
 R = T.put_c_rules()
 print('[1] правило put-c-shablon.json')
-ok('поля на месте', all(k in R for k in ('shablon_graf', 'sha256', 'sha256_kanon', 'comfy_env', 'zapret_rezhimy', 'ploskie_tipy', 'ploskie_ne_otsekat', 'tg', 'pochemu', 'obhod_env')), sorted(R))
+ok('поля на месте', all(k in R for k in ('shablon_graf', 'sha256', 'sha256_kanon', 'comfy_env', 'zapret_rezhimy', 'tg', 'pochemu', 'obhod_env')), sorted(R))
 ok('sha256 и sha256_kanon — 64 hex', all(len(R[k]) == 64 and all(c in '0123456789abcdef' for c in R[k]) for k in ('sha256', 'sha256_kanon')), (R['sha256'], R['sha256_kanon']))
 ok('режим pixal3d-tex под сторожем', 'pixal3d-tex' in R['zapret_rezhimy'], R['zapret_rezhimy'])
 _graf = os.path.expanduser(R['shablon_graf'])
@@ -77,7 +78,7 @@ else:
     print(f'  – файл графа вне репо ({R["shablon_graf"]}), сверка sha по файлу пропущена')
 import asset_strategy as AS  # noqa: E402
 ok('ковёр и картина — плоскости канона asset-strategies', all(AS.strategy(x) == 'procedural_plane' for x in ('ковёр', 'ковер', 'картина')), None)
-ok('плоские типы — только ковёр и картина (зеркало не отсекается, TG 4348)', set(R['ploskie_tipy']) == {'ковёр', 'ковер', 'картина'} and 'зеркало' not in R['ploskie_tipy'] and R['ploskie_ne_otsekat'] == ['зеркало'], R)
+ok('список «не 3D» — один, в каноне: ковёр и картина (зеркало не отсекается, TG 4348); второго списка в правиле пути С нет', AS.no_3d_roles() == {'ковёр', 'ковер', 'картина'} and 'зеркало' not in AS.no_3d_roles() and 'ploskie_tipy' not in R, (AS.no_3d_roles(), sorted(R)))
 
 print('[2] pixal3d-tex: только comfy и граф шаблона')
 with tempfile.TemporaryDirectory() as d:
@@ -138,8 +139,14 @@ inp = {'a:1': {'role': 'ковёр'}, 'a:2': {'role': 'картина'}, 'a:3': 
 keep, skip = T.drop_ploskie(list(inp), inp, {'a:6': {'role': 'картина'}})
 ok('ковёр, картина, ковер, картина из набора — отсеяны', keep == ['a:3', 'a:4', 'a:5'] and len(skip) == 4, (keep, skip))
 ok('зеркало и шкаф с зеркалом — проходят', 'a:3' in keep and 'a:4' in keep, keep)
-ok('строка «плоский тип: пропуск»', all(s.startswith('плоский тип: пропуск ') for s in skip), skip)
-ok('роли нет нигде — остаётся', T.drop_ploskie(['z'], {'z': {}}, {})[0] == ['z'], None)
+ok('строка «<роль> — не 3D (слово владельца), пропущен»', all('— не 3D (слово владельца), пропущен: ' in s for s in skip) and skip[0].startswith('ковёр — не 3D'), skip)
+keep2, res2 = T.drop_no_3d_skus(list(inp), inp, {'a:6': {'role': 'картина'}}, lambda s: None)
+ok('счётчик пропусков для итога прогона', res2['no_3d_skipped'] == 4 and res2['no_3d_by_role'] == {'ковёр': 1, 'ковер': 1, 'картина': 2} and keep2 == keep, res2)
+ok('роли нет нигде — в 3D НЕ отправляется (Codex 10.12), строка и счётчик есть', T.drop_ploskie(['z'], {'z': {}}, {})[0] == [] and T.drop_no_3d_skus(['z'], {'z': {}}, {}, lambda s: None)[1]['no_3d_role_unknown'] == 1, None)
+k3, r3 = T.drop_no_3d_skus(['1_9@r2', '1_8'], {'1:9': {'role': 'ковёр'}, '1_8': {'role': 'диван'}}, {}, lambda s: None)
+ok('ключ «1:9» из inputs и «1_9@r2» из списка — один товар (ковёр отсеян), диван идёт', k3 == ['1_8'] and r3['no_3d_skipped'] == 1 and r3['no_3d_keys'] == ['1_9@r2'], (k3, r3))
+k4, r4 = T.drop_no_3d_skus(['1_9'], {'1:9': {}}, {'1:9': {'role': 'картина'}}, lambda s: None)
+ok('роль только в наборе под другим видом ключа — находится (картина отсеяна)', k4 == [] and r4['no_3d_skipped'] == 1, (k4, r4))
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

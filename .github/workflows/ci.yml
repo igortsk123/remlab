@@ -623,6 +623,7 @@ jobs:
       - run: python tools/scout/asset_coverage.py --selftest   # аудит покрытия мешей: статус товара (привязан/сирота/брак), вариант семьи, корзины, банк (T-20261105-42)
       - run: python tools/scout/room_mesh_demand.py --selftest && python tools/scout/room_mesh_jobs.py --selftest   # спрос мешей комнат: общий остаток ≤ 500 ₽ на все комнаты и запуски (два запуска подряд), спрос по вариантам витрины (T-20261106-75)
       - run: python tools/scout/tests/test_mesh_subcats.py   # 3D только из отобранных подкатегорий фида (T-20261208-26)
+      - run: NO_3D_DB=0 python tools/scout/tests/test_no_3d_gate.py   # КОВЁР — НЕ 3D НИКОГДА (слово владельца TG 4964/4611, T-20261210-p-kovry): один список `no_3d_roles` в каноне и отказ строкой «ковёр — не 3D (слово владельца), пропущен» + счётчик в итог на КАЖДОМ входе (trellis_trial, stage_trial, loop5, sg_salad/sg_runpod, UltraTex, mesh_pilot, ssh_run, mesh_queue); диван проходит; без БД и платного
       - run: python tools/scout/tests/test_front_roles.py   # перед меша — свойство роли в данных (front в asset-strategies.json): гостиная и спальня как были, прихожая направленная, резерв спроса тот же (T-20261106-78)
       # вход мешей (T-20261119-96, ADR-0452): одно правило фото (HD, иначе превью; пустая строка — не HD), сторож размера вырезки на пороге и рядом, вердикт photo_too_small, пересчёт хранимого вердикта, спрос из сетов с HD, ни одно место не держит свой coalesce без nullif
       # падение — строки FAIL/ошибки в аннотации (их видно без входа в GitHub; на DEV тест зелёный, в CI красный с 188ce21b)

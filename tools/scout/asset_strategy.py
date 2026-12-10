@@ -40,6 +40,35 @@ def strategy(role: str | None) -> str:
     return r.get(base_role(role), r.get('_default', 'hunyuan3d'))
 
 
+NO_3D_LINE = '{role} — не 3D (слово владельца), пропущен'
+
+
+def no_3d_roles() -> set:
+    """Роли, которые НИКОГДА не уходят в 3D-генерацию и покраску (`no_3d_roles` канона: ковёр, картина — слово владельца TG 4964/4611). Ключа нет — пусто."""
+    return {base_role(r).lower() for r in (_load().get('no_3d_roles') or ())}
+
+
+def is_no_3d(role: str | None) -> bool:
+    return bool(role) and base_role(role).lower() in no_3d_roles()
+
+
+def drop_no_3d(items, role_of, key_of=str, say=print) -> tuple[list, dict]:
+    """ОДИН вход-сторож «ковёр — не 3D» для всех путей генерации формы и покраски: из `items` убирает товары запрещённых ролей (`no_3d_roles`), на каждого пишет строку
+    `NO_3D_LINE` + ключ, возвращает (оставшиеся, итог `{'no_3d_skipped': N, 'no_3d_by_role': {роль: n}, 'no_3d_keys': [...]}`) — итог кладут в итог прогона.
+    `role_of(item)` — роль товара из того, что есть у входа (строка входа, каталог, БД); роли нет (None/'') — товар остаётся (стратегию такой роли решает `strategy`)."""
+    keep, keys, by = [], [], {}
+    for it in items:
+        role = role_of(it)
+        if is_no_3d(role):
+            r = base_role(role)
+            say(f'{NO_3D_LINE.format(role=r)}: {key_of(it)}')
+            keys.append(str(key_of(it)))
+            by[r] = by.get(r, 0) + 1
+        else:
+            keep.append(it)
+    return keep, {'no_3d_skipped': len(keys), 'no_3d_by_role': by, 'no_3d_keys': keys}
+
+
 def mesh_strategies() -> tuple:
     """Стратегии, которые дают роли 3D-модель (`mesh_strategies` канона): лёгкая копия на /rt/ и показ в галерее мешей — вместо
     литерала `== 'hunyuan3d'` у потребителей (T-20261120-150/1). Ключа нет — прежнее поведение: только `hunyuan3d`."""
