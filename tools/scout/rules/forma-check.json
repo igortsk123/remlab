@@ -1,0 +1,30 @@
+{
+  "_": "T-20261210-forma75: проверка формы GLB кодом (forma_check.py). Пороги — общие на все товары; меняются только по замеру на 73 шаблонах (отчёт ~/remlab-logs/T-20261210-forma75/).",
+  "enabled": true,
+  "weld_tol": 0.0001,
+  "podlozhka": {
+    "body_from": 0.25,
+    "body_to": 0.6,
+    "plate_scan": 0.2,
+    "plate_ratio": 2.0,
+    "plate_max_h": 0.12
+  },
+  "ostrova": {
+    "island_min_share": 0.003,
+    "island_min_size": 0.04,
+    "island_pad": 0.02
+  },
+  "dyry": {
+    "hole_min_size": 0.06,
+    "hole_min_edges": 12
+  },
+  "siluet": {
+    "view_px": 256,
+    "view_px_hi": 400,
+    "edge_px": 2,
+    "miss_min": 0.008,
+    "extra_min": 0.03,
+    "iou_tol_min": 0.85,
+    "open_r": 4
+  }
+}

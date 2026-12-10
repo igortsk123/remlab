@@ -1044,6 +1044,9 @@ def comfy_tex_overrides(api: dict, params: dict, sm_n: int, tex_cfg: float) -> N
         api['12']['inputs']['steps'] = int(round(fill * 100))
     if params.get('tex_seed'):
         api['12']['inputs']['seed'] = int(params['tex_seed'])
+    if params.get('shape_seed'):                 # T-20261210-forma75: `+d<N>` — зерно формы: seed KSampler 18/3/23 шаблона + N (огрех формы → другая форма, всё остальное как в шаблоне)
+        for kk in ('18', '3', '23'):
+            api[kk]['inputs']['seed'] = int(api[kk]['inputs']['seed']) + int(params['shape_seed'])
     if sm_n >= 2:
         api['241']['inputs']['smooth_iters'] = sm_n
     if tex_cfg > 1.0:
@@ -1464,7 +1467,7 @@ class ComfyBackend:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
         import shutil
         shutil.copyfile(outs[-1], path)
-        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api['12']['inputs']['steps'], 'tex_seed': api['12']['inputs']['seed'], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
+        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api['12']['inputs']['steps'], 'tex_seed': api['12']['inputs']['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
                 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
 
     def on_error(self, e: BaseException) -> dict:
