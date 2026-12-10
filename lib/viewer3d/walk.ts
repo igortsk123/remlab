@@ -5,12 +5,55 @@
 
 import type { Apartment, Room } from "@/contracts/apartment";
 import { insidePoly } from "@/lib/viewer3d/poly-geometry";
+import RULES from "@/tools/scout/rules/progulka-prohody.json";
 
 export interface Passage {
   x0: number;
   x1: number;
   y0: number;
   y1: number;
+  /** Проход по проёму косой стены: сами углы (тогда `x0…y1` — только охват). */
+  poly?: [number, number][];
+}
+
+export function inPassage(p: Passage, x: number, y: number): boolean {
+  return x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1 && (!p.poly || insidePoly(p.poly, x, y));
+}
+
+/**
+ * ПРОХОДЫ КОМНАТ С КОНТУРОМ (T-20261210-a4-prohody, владелец TG 4505: «входить в помещения и ходить между ними»). У тура по плану
+ * стены — это контур `poly`, а двери — `polyOpenings` на его рёбрах; прежние проходы шли по сторонам коробки комнаты (`openings`) и
+ * искали соседа в 20 см — у толстой стены или непрямой комнаты проход вставал не там, и из 600 комнат сотни не войти было в 176.
+ * Здесь: за проёмом (до `wall_max_cm`) ищем контур другой комнаты — нашли, пол прохода тянется от этой комнаты до той; не нашли
+ * (входная, наружу) — прохода нет, на улицу не выйти. Сквозь стену без проёма пути нет.
+ */
+export function polyPassages(rooms: Room[]): Passage[] {
+  const out: Passage[] = [];
+  for (const r of rooms) {
+    const poly = r.poly as [number, number][] | undefined;
+    if (!poly || poly.length < 3) continue;
+    for (const o of r.polyOpenings ?? []) {
+      if (o.kind === "window" || o.isEntrance) continue;
+      const i = o.edge ?? -1, p = poly[i], q = poly[(i + 1) % poly.length];
+      if (!p || !q) continue;
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / len, uy = (q[1] - p[1]) / len;
+      const mid = o.offsetCm + o.widthCm / 2, mx = p[0] + ux * mid, my = p[1] + uy * mid;
+      const out3 = insidePoly(poly, mx - uy * 3, my + ux * 3) ? -1 : 1, nx = -uy * out3, ny = ux * out3; // наружу из комнаты
+      let gap = -1;
+      for (let g = 4; g <= RULES.wall_max_cm && gap < 0; g += 4) {
+        const x = mx + nx * g, y = my + ny * g;
+        if (rooms.some((b) => b !== r && !!b.poly && insidePoly(b.poly as [number, number][], x, y))) gap = g;
+      }
+      if (gap < 0) continue;
+      const u0 = o.offsetCm + RULES.jamb_cm, u1 = o.offsetCm + o.widthCm - RULES.jamb_cm;
+      if (u1 <= u0) continue;
+      const at = (u: number, v: number): [number, number] => [p[0] + ux * u + nx * v, p[1] + uy * u + ny * v];
+      const quad = [at(u0, -RULES.depth_cm), at(u1, -RULES.depth_cm), at(u1, gap + RULES.depth_cm), at(u0, gap + RULES.depth_cm)];
+      const xs = quad.map((c) => c[0]), ys = quad.map((c) => c[1]);
+      out.push({ x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), poly: quad });
+    }
+  }
+  return out;
 }
 
 /**
@@ -63,7 +106,9 @@ function insideRoom(r: Room, x: number, y: number, marginCm: number): boolean {
   // КОСЫЕ СТЕНЫ (А2): внутри контура и не ближе `marginCm` к любому его ребру (у прямой комнаты — прежний прямоугольник ниже)
   if (r.poly && r.poly.length >= 3) {
     const poly = r.poly as [number, number][];
-    return insidePoly(poly, x, y) && poly.every((p, i) => segDist(x, y, p, poly[(i + 1) % poly.length]!) >= marginCm);
+    // крошечная кладовка: с полным отступом в ней негде встать — берём половину ширины без 8 см
+    const margin = Math.min(marginCm, Math.max(RULES.min_margin_cm, Math.min(r.w, r.d) / 2 - 8));
+    return insidePoly(poly, x, y) && poly.every((p, i) => segDist(x, y, p, poly[(i + 1) % poly.length]!) >= margin);
   }
   return (
     x >= r.x + marginCm && x <= r.x + r.w - marginCm && y >= r.y + marginCm && y <= r.y + r.d - marginCm
@@ -135,10 +180,13 @@ export function walkRoomAt(a: Apartment, x: number, y: number): string | null {
   return r ? r.id.split("~")[0]! : null;
 }
 
-export function walkArea(a: Apartment, marginCm = 28, obstacles: Obstacle[] = [], bodyCm = BODY_CM): WalkArea {
+export function walkArea(a: Apartment, marginCm = 28, obstacles: Obstacle[] = [], bodyCm?: number): WalkArea {
   // проходы — между комнатами и пристройками (портал стыка): `passages` видит пристройку «комнатой с той стороны»
   const rooms = walkRooms(a);
-  return { rooms, passages: passages({ ...a, rooms }), marginCm, obstacles, bodyCm };
+  const edged = RULES.poly_passages ? rooms.filter((r) => !!r.poly && r.poly.length >= 3) : [];
+  const boxed = rooms.filter((r) => !edged.includes(r));
+  return { rooms, passages: [...polyPassages(edged), ...(boxed.length ? passages({ ...a, rooms }) : [])], marginCm, obstacles,
+    bodyCm: bodyCm ?? (edged.length ? RULES.body_cm : BODY_CM) };
 }
 
 function insideObstacle(o: Obstacle, x: number, y: number, pad: number): boolean {
@@ -163,14 +211,14 @@ export function obstacleDistanceCm(o: Obstacle, x: number, y: number): number {
 /** Внутри комнаты или проёма — без учёта мебели. */
 export function inRooms(area: WalkArea, x: number, y: number): boolean {
   for (const r of area.rooms) if (insideRoom(r, x, y, area.marginCm)) return true;
-  for (const p of area.passages) if (x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1) return true;
+  for (const p of area.passages) if (inPassage(p, x, y)) return true;
   return false;
 }
 
 export function canStand(area: WalkArea, x: number, y: number): boolean {
   if (area.obstacles?.some((o) => insideObstacle(o, x, y, area.bodyCm ?? BODY_CM))) return false;
   for (const r of area.rooms) if (insideRoom(r, x, y, area.marginCm)) return true;
-  for (const p of area.passages) if (x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1) return true;
+  for (const p of area.passages) if (inPassage(p, x, y)) return true;
   return false;
 }
 

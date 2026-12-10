@@ -38,5 +38,7 @@ services/knowledge-db
 # flat-orient: сцена (lib/configurator/flat-orient.ts) импортирует правило ориентации плоских — без строки next build в образе упал бы (T-20261209-a1-noch)
 !tools/scout/rules/flat-orient.json
 !tools/scout/tests/flat_orient_cases.json
+# «Прогулка» тура (T-20261210-a4-prohody): читает lib/viewer3d
+!tools/scout/rules/progulka-prohody.json
 # «Прогулка» тура (T-20261210-a4-kamera): читает lib/viewer3d
 !tools/scout/rules/progulka-tesnye.json

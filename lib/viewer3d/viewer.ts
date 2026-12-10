@@ -37,7 +37,7 @@ import { renderThumbs } from "@/lib/viewer3d/thumbs";
 import { SwapGhosts, standsOn } from "@/lib/viewer3d/swap-ghost";
 import { buildRoom, contoursBesides, buildSurroundings } from "@/lib/viewer3d/rooms";
 import { boxPoints, livePitchDeg, liveSpot, lookPitchRange, LIVE_EYE_CM, type LiveBand, type LivePoint } from "@/lib/viewer3d/live-eye";
-import { blocksWalk, canStand, frameSpot, inRooms, nearestStandable, obstacleDistanceCm, walkArea, walkRoomAt, type WalkArea } from "@/lib/viewer3d/walk";
+import { blocksWalk, BODY_CM, canStand, frameSpot, inRooms, nearestStandable, obstacleDistanceCm, walkArea, walkRoomAt, type WalkArea } from "@/lib/viewer3d/walk";
 import { getDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
 import { isTightRoom, startFrame } from "@/lib/viewer3d/walk-start";
 import { followRoute, newRoute, planRoute, slideStep, type RouteState, type SlideMemo } from "@/lib/viewer3d/walk-motion";
@@ -1478,6 +1478,11 @@ export class FlatViewer {
     this.topDistanceCm = Math.min(TOP_MAX_CM, Math.max(TOP_MIN_CM, this.topDistanceCm + deltaCm));
   }
 
+  /** Где стоит камера прогулки: точка плана (см) и курс (градусы). */
+  where(): { x: number; y: number; heading: number } {
+    return { x: this.pos.x, y: this.pos.y, heading: this.heading };
+  }
+
   keyDown(code: string): void {
     this.keys.add(code);
   }
@@ -1736,7 +1741,7 @@ export class FlatViewer {
     // без голой стены во весь кадр и не в окно (`walk-start.ts`). Не нашлось точки — прежний выбор ниже.
     if (room.poly && room.poly.length >= 3) {
       const st = startFrame({ poly: room.poly as [number, number][], openings: room.polyOpenings ?? [], items: obstacles, tvs,
-        canStand: (x, y) => canStand(this.area, x, y), tight: isTightRoom(room as Parameters<typeof isTightRoom>[0]), leafDeg: getDoorLeafDeg() });
+        canStand: (x, y) => canStand({ ...this.area, bodyCm: BODY_CM }, x, y), tight: isTightRoom(room as Parameters<typeof isTightRoom>[0]), leafDeg: getDoorLeafDeg() });
       if (st) { best = { x: st.x, y: st.y }; lookAt = st.target; }
     }
     for (const cand of best ? [] : candidates) {
