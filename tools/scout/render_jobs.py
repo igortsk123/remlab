@@ -309,12 +309,31 @@ class RenderQueue:
         """Есть ли заказ человека в очереди или в работе (под замком хранилища: зовётся из `_take`, там замок уже взят)."""
         return any(j.get('status') in ('queued', 'running') and not j.get('warm') for j in self.store.jobs.values())
 
+    def humans_waiting(self) -> bool:
+        """Есть ли заказ человека в очереди или в работе — для исполнителя (зовётся из его потока, без замка): заготовка, ещё не взятая машиной, уступает."""
+        with self.store.lock:
+            return self._humans_busy()
+
+    def warm_running(self, exclude: str = '') -> bool:
+        """Считается ли сейчас заготовка (кроме `exclude`): машина рендера делает задания по одному, начатую заготовку не прервать."""
+        with self.store.lock:
+            return any(x.get('status') == 'running' and x.get('warm') and k != exclude for k, x in self.store.jobs.items())
+
     def ahead_of(self, jid: str) -> dict | None:
         """Что стоит ПЕРЕД заказом человека, пока он в очереди (10.12, владелец: надпись — правда): `{people: N, prewarm: bool, text, text_en}` или None.
         people — заказы людей впереди (в очереди раньше + считающиеся сейчас); prewarm — машина дорисовывает заготовку кадров (её нельзя прервать на полпути).
         Числа срока не обещаем: сколько ещё считать чужое, не знаем — только очередь как есть."""
         j = self.store.jobs.get(jid) or {}
-        if j.get('status') != 'queued' or j.get('warm'):
+        if j.get('warm'):
+            return None
+        if j.get('status') == 'running':
+            # заказ уже отправлен на машину, но она ещё не начала его (стадия `pickup`: нет progress.json), потому что доделывает заготовку — задания у неё идут по одному.
+            # Для страницы это то же ожидание, что и в очереди: «running» без этой надписи прятал бы его (Codex 10.12, ветка demofoto)
+            if j.get('stage') == 'pickup' and self.warm_running():
+                return {'people': 0, 'prewarm': True, 'text': 'Сейчас машина дорисовывает заготовку кадров — ваш снимок следующий. Подождите, пожалуйста.',
+                        'text_en': 'The machine is finishing a prepared frame — your photo is next. Please wait.'}
+            return None
+        if j.get('status') != 'queued':
             return None
         pos = self._order().index(jid)
         run = [x for x in self.store.jobs.values() if x.get('status') == 'running']
@@ -576,6 +595,9 @@ class RenderQueue:
                 if jid in st.jobs and st.jobs[jid].get('status') == 'running':
                     st.jobs[jid]['machine'] = info
         progress.note = note
+        progress.warm = warm                                   # исполнитель: заготовка уступает человеку, пока машина её не взяла; человек не считает «не взяли», пока машина доделывает заготовку
+        progress.humans_waiting = self.humans_waiting
+        progress.warm_running = lambda: self.warm_running(exclude=jid)
         who0 = self.expected()
         try:
             ex = getattr(self.executor, 'primary', self.executor) if warm else self.executor        # заготовка — только на машине рендера, запасного (процессор DEV) у неё нет
@@ -608,6 +630,8 @@ class RenderQueue:
                     jj = st.jobs.get(jid)
                     if jj and jj.get('status') == 'running' and int(jj.get('attempts', 0)) < MAX_ATTEMPTS + 2:
                         jj.update(status='queued', stage='', started=None, machine=None)
+                        if e.code == 'gpu_preempted':          # уступила человеку до того, как машина её взяла — не попытка и не сбой
+                            jj['attempts'] = max(0, int(jj.get('attempts', 0)) - 1)
                         st.save()
                         print(f'заготовка {jid}: машина недоступна ({e.code}) — ждёт в очереди', flush=True)
                         return
@@ -982,6 +1006,47 @@ def _selftest() -> int:
         gate('zh1').set()
         ok(until(lambda: status_of(q13, h3) == 'done'), 'заказ дошёл до конца')
         q13.close()
+        # д) Codex 10.12: машина рендера делает задания ПО ОДНОМУ и начатую заготовку не прервёт — «отдельный поток» человека не освобождает от неё.
+        #    Seq — такая машина: задание ждёт, пока она свободна (стадия `pickup`, как в render_exec._wait), заготовка, ещё не взятая машиной, уступает человеку.
+        class Seq(Gate):
+            machine = threading.Lock()
+
+            def render(self, snap_, out_dir, progress):
+                progress('pickup')
+                while not Seq.machine.acquire(timeout=0.03):
+                    if getattr(progress, 'warm', False) and progress.humans_waiting():
+                        raise ExecutorUnavailable('gpu_preempted', 'уступила', 'yielded')
+                try:
+                    progress('C1')
+                    return Gate.render(self, snap_, out_dir, progress)
+                finally:
+                    Seq.machine.release()
+
+        st14 = RenderStore(os.path.join(d, 'j14.json'), os.path.join(d, 'res14'))
+        q14 = RenderQueue(st14, Seq(st14), workers=1, warm_workers=2)
+        q14.start()
+        pw1 = q14.submit(snap('sw1'), 'ksw1', ip='', warm=True)['job']
+        ok(until(lambda: st14.jobs[pw1].get('stage') == 'C1'), 'заготовка 1 уже на машине (считается)')
+        pw2 = q14.submit(snap('sw2'), 'ksw2', ip='', warm=True)['job']
+        ok(until(lambda: st14.jobs[pw2].get('stage') == 'pickup'), 'заготовка 2 отправлена на машину, но та занята первой (ждёт взятия)')
+        ph = q14.submit(snap('sh1'), 'ksh1', ip='7.7.10.1')['job']
+        ok(until(lambda: status_of(q14, pw2) == 'queued'), 'заготовка, которую машина ещё не взяла, уступила человеку и вернулась в очередь')
+        ok(st14.jobs[pw2].get('attempts') == 0, 'уступка — не попытка (счётчик попыток не растёт)')
+        ok(until(lambda: st14.jobs[ph].get('stage') == 'pickup'), 'заказ человека отправлен на машину и ждёт: она доделывает заготовку 1')
+        vh = q14.view(ph)
+        ok(vh['status'] == 'running' and vh['ahead']['prewarm'] is True and vh['ahead']['people'] == 0
+           and vh['ahead']['text'].startswith('Сейчас машина дорисовывает заготовку кадров — ваш снимок следующий'),
+           'человек за начатой заготовкой: «running», но с честной надписью очереди (ahead), а не скрытое ожидание')
+        ok('%' not in vh['ahead']['text'] and 'мин' not in vh['ahead']['text'] and 'сек' not in vh['ahead']['text'], 'в надписи нет срока и процентов')
+        gate('sw1').set()
+        ok(until(lambda: st14.jobs[ph].get('stage') == 'C1'), 'машина свободна — заказ человека взят ПЕРЕД второй заготовкой')
+        ok('ahead' not in q14.view(ph) and status_of(q14, pw2) == 'queued', 'ушёл на рендер — надписи очереди нет; вторая заготовка ждёт человека')
+        gate('sh1').set()
+        ok(until(lambda: status_of(q14, ph) == 'done'), 'заказ человека готов')
+        ok(until(lambda: status_of(q14, pw2) == 'running'), 'людей нет — заготовка 2 продолжается')
+        gate('sw2').set()
+        ok(until(lambda: status_of(q14, pw2) == 'done'), 'заготовка 2 доделана')
+        q14.close()
         # очистка кэша: лишние каталоги уходят, нужные заданию остаются
         st5.keep_results = 1
         for k in ('a', 'b', 'c'):

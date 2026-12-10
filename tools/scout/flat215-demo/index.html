@@ -13710,7 +13710,7 @@ async function vwRenderRun(job, cb, resumeId){
       if(e&&(run?!job.estRun:e>(job.est||0))){job.est=e; if(run)job.estRun=true;}
       job.queue=+v.queue||0; if((+v.eta||0)!==job.eta)job.etaAt=Date.now(); job.eta=+v.eta||0; if(v.percent!=null)job.pct=Math.max(job.pct||0,+v.percent||0);
       job.mach=(v.machine&&typeof v.machine==='object')?v.machine:null; if(job.mach&&(!job.machAt||job.mach.eta_s!==job.machEta)){job.machAt=Date.now(); job.machEta=job.mach.eta_s;}
-      job.ahead=(v.ahead&&typeof v.ahead==='object'&&v.status==='queued')?v.ahead:null;      // сервер: что впереди заказа (люди, заготовка кадров) — пишем вместо «Делаю фото · 0 %»
+      job.ahead=(v.ahead&&typeof v.ahead==='object'&&(v.status==='queued'||v.status==='running'))?v.ahead:null;      // сервер: что впереди заказа (люди, заготовка кадров; running — заказ уже на машине, она доделывает заготовку) — пишем вместо «Делаю фото · 0 %»
       if(!job.eta0&&(+v.eta||0)>0&&!(job.mach&&(job.mach.state==='warming'||job.mach.state==='fallback')))job.eta0=+v.eta;      // срок ПРОГРЕТОЙ машины — первый eta сервера вне прогрева/запасного (на ней ≈25 с, а не «около минуты»)
  };       // статус машины рендера — от сервера (T-20261118-10/7): «прогревается», «запасной путь»
     let r, j;

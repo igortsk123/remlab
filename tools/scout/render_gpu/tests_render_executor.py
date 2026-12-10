@@ -238,7 +238,7 @@ ok('журнал воркера в meta: timing.loop — t_job, круги вы�
    and 't0' in meta_dev['dev'] and 'qa' in meta_dev)
 meta = json.load(open(os.path.join(out, 'meta.json')))
 ok('meta: исполнитель salad-gpu, хеши кадров, размер, версии', meta['executor'] == 'salad-gpu' and set(meta['sha']) == {'C1', 'C2'} and meta['size'] == [64, 48] and meta['versions']['preset'])
-ok('стадии как у LocalCpuExecutor: scene → C1 → C2 → save (без повторов и пропусков)', stages == ['scene', 'C1', 'C2', 'save'])
+ok('стадии как у LocalCpuExecutor: scene → pickup (ждём взятия машиной) → C1 → C2 → save (без повторов и пропусков)', stages == ['scene', 'pickup', 'C1', 'C2', 'save'])
 ok('timing: C1/C2/pack/upload/download/total', all(k in res['timing'] for k in ('C1', 'C2', 'pack', 'upload', 'download', 'export', 'dump')) and 'total' in meta['timing'])
 puts = [r for k, r in sink.log if k == 'put' and '/' in r and r.split('/')[0] == 'renderjobs' and r.split('/')[2] in ('job.json',) or r.endswith('.tgz')]
 order = [r.split('/')[-1] for k, r in sink.log if k == 'put' and r.split('/')[-1] in ('job.json',) or r.endswith('.tgz') or r.endswith('result.json')]
@@ -631,7 +631,7 @@ run_worker_thread(w, stop)
 ex = Exec2(sink, m, PUBLIC, tex=(T1, T2))
 stages, res = render(ex, os.path.join(TMP, 'o15'))
 tm = res['timing']
-ok('fmt 2: сквозной прогон — пара готова, формат 2, стадии как всегда', tm.get('fmt') == 2 and stages == ['scene', 'C1', 'C2', 'save'] and sorted(os.listdir(os.path.join(TMP, 'o15'))) == ['C1.jpg', 'C2.jpg', 'meta.json'])
+ok('fmt 2: сквозной прогон — пара готова, формат 2, стадии как всегда', tm.get('fmt') == 2 and stages == ['scene', 'pickup', 'C1', 'C2', 'save'] and sorted(os.listdir(os.path.join(TMP, 'o15'))) == ['C1.jpg', 'C2.jpg', 'meta.json'])
 jk = next(k for k in sink.hist if k.endswith('job.json'))
 j2 = json.loads(sink.hist[jk])
 ok('fmt 2: job.json v=2, полная схема, годен для воркера (job_id = имя каталога)', j2['v'] == 2 and JP.validate_job(j2, expect_id=jk.split('/')[1]) == '' and j2['manifest_sha'] == JP.manifest_sha(j2['bundle'], j2['assets']))
@@ -1694,7 +1694,7 @@ run_worker_thread(wW, stopW)
 exW = Exec(sinkW, mW, PUBLIC)
 stagesW, resW = render(exW, os.path.join(TMP, 'outW'))
 stopW.set()
-ok('заказ при выключенной машине: включение by=order, стадии scene → machine → C1 → C2 → save', mW.ons == ['order'] and stagesW == ['scene', 'machine', 'C1', 'C2', 'save'])
+ok('заказ при выключенной машине: включение by=order, стадии scene → machine → pickup → C1 → C2 → save', mW.ons == ['order'] and stagesW == ['scene', 'machine', 'pickup', 'C1', 'C2', 'save'])
 ok('timing: woke=1, machine_wait>0 (ждали прогрев после подготовки), результат — кадры C1/C2', resW['timing'].get('woke') == 1 and resW['timing'].get('machine_wait', 0) > 0
    and sorted(os.listdir(os.path.join(TMP, 'outW'))) == ['C1.jpg', 'C2.jpg', 'meta.json'])
 ok('ожидание прогрева продлевает «занято» (автостоп не погасит машину до задания)', len([x for x in mW.pulses if x > 0]) >= 2 and mW.pulses[-1] == 0)
@@ -1750,6 +1750,76 @@ exW = Exec(FakeSink(), WakeMachine(), PUBLIC)
 ok('простой постоянных процессов подготовки — PREP_IDLE_S (≥10 мин), а не 120 с: и у Python-выгрузки, и у Node-дампа',
    RE.PREP_IDLE_S >= 600 and exW._prep_env()['EXPORT_SERVER_IDLE_S'] == f'{RE.PREP_IDLE_S:g}' and exW._dump_client('b.json').env['DUMP_SERVER_IDLE_S'] == f'{RE.PREP_IDLE_S:g}')
 ok('Fallback.warm_prep пробрасывается основному, у основного без метода — молча', callable(getattr(RE.Fallback, 'warm_prep', None)) and RE.Fallback(type('P', (), {'name': 'p'})(), Backup()).warm_prep() is None)
+
+# ═══ 13. T-20261210-p-demofoto/2 (Codex 10.12): машина делает задания ПО ОДНОМУ — заготовка, уже стоящая на ней, ждёт человека; ждёт его и «не взяли»
+class QProg:
+    """progress с признаками очереди (как его собирает render_jobs.run_one): warm, humans_waiting(), warm_running()."""
+
+    def __init__(self, warm=False, humans=lambda: False, warm_running=lambda: False):
+        self.stages, self.warm, self.humans_waiting, self.warm_running = [], warm, humans, warm_running
+
+    def __call__(self, s):
+        self.stages.append(s)
+
+
+def seq_machine(sink, jid, busy_s, took=True):
+    """Последовательная машина: чужая заготовка занята busy_s секунд, потом берёт наше задание (progress.json) и отдаёт результат."""
+    def go():
+        time.sleep(busy_s)
+        if took:
+            sink.put(f'{JP.PREFIX}/{jid}/progress.json', json.dumps({'stage': 'C1'}).encode())
+            time.sleep(0.15)
+            sink.put(f'{JP.PREFIX}/{jid}/result.json', json.dumps({'ok': True, 'frames': 'png'}).encode())
+    threading.Thread(target=go, daemon=True).start()
+
+
+def run_wait(prog, busy_s, took=True, pre_picked=False):
+    s13, m13 = FakeSink(), FakeMachine()
+    ex13 = Exec(s13, m13, PUBLIC)
+    jid = 'seq-' + uuid_hex()
+    s13.put(f'{JP.PREFIX}/{jid}/job.json', b'{}')
+    if pre_picked:
+        s13.put(f'{JP.PREFIX}/{jid}/progress.json', json.dumps({'stage': 'C1'}).encode())
+    seq_machine(s13, jid, busy_s, took)
+    t = time.time()
+    try:
+        res = ex13._wait(s13, m13, jid, prog, 90, 0.05, 1.0, 20)
+        return res, None, s13, time.time() - t
+    except RE.ExecutorUnavailable as e:
+        return None, e, s13, time.time() - t
+
+
+def uuid_hex():
+    import uuid
+    return uuid.uuid4().hex[:6]
+
+
+def cancelled(s13):
+    return [r for k, r in s13.log if k == 'put' and r.endswith('cancel.json')]
+
+
+# а) человек за начатой заготовкой дольше pickup_s (1 с): «не взяли» не срабатывает, пока машина доделывает заготовку
+t_busy0 = time.time()
+pa = QProg(warm_running=lambda: time.time() - t_busy0 < 1.6)
+res, err, s13, dt = run_wait(pa, 1.8)
+ok('человек за начатой заготовкой дольше pickup_s: не gpu_no_pickup, дождался результата; стадия pickup отдана очереди (страница пишет «дорисовывает заготовку»)',
+   err is None and res and res.get('ok') and pa.stages[:1] == ['pickup'] and not cancelled(s13))
+# б) контроль: заготовки на машине нет, а задание не берут дольше pickup_s — прежний gpu_no_pickup
+res, err, s13, dt = run_wait(QProg(), 1.8)
+ok('контроль: заготовки на машине нет, не взяли за pickup_s → gpu_no_pickup и cancel.json (прежнее поведение)', err is not None and err.code == 'gpu_no_pickup' and len(cancelled(s13)) == 1)
+# в) заготовка, которую машина ещё не взяла, при ждущем человеке уступает: cancel.json, gpu_preempted, быстро
+res, err, s13, dt = run_wait(QProg(warm=True, humans=lambda: True), 5, took=False)
+ok('заготовка не взята машиной, человек ждёт → gpu_preempted, cancel.json (воркер её не возьмёт), не ждёт pickup_s', err is not None and err.code == 'gpu_preempted'
+   and len(cancelled(s13)) == 1 and b'gpu_preempted' in s13.f[cancelled(s13)[0]] and dt < 0.9)
+# г) заготовка уже взята машиной (progress.json есть) — её не снимаем, даже если человек ждёт: доделает
+res, err, s13, dt = run_wait(QProg(warm=True, humans=lambda: True), 0.3, pre_picked=True)
+ok('заготовка уже на машине (progress.json) — не снимается при ждущем человеке, доделывается', err is None and res and res.get('ok') and not cancelled(s13))
+# д) заготовка, человека нет: ждёт взятия как раньше и по сроку получает gpu_no_pickup
+res, err, s13, dt = run_wait(QProg(warm=True), 1.8)
+ok('заготовка без ждущих людей: прежний срок «не взяли» (gpu_no_pickup)', err is not None and err.code == 'gpu_no_pickup')
+# е) исполнитель без признаков очереди (прежние вызовы, тесты, функция вместо объекта) — работает как раньше
+res, err, s13, dt = run_wait(lambda s: None, 0.2)
+ok('progress-функция без признаков очереди — прежнее поведение', err is None and res and res.get('ok'))
 
 shutil.rmtree(TMP, ignore_errors=True)
 print('итог:', 'чисто' if not BAD else f'ПРОВАЛЕНО {len(BAD)}: {BAD}')

@@ -1788,8 +1788,9 @@ class SaladGpuExecutor(SceneExecutor):
         """Ждать result.json: ход — по progress.json воркера; не взяли за pickup_s / не уложились в pair_max_s / машину выключили — снять задание
         (`cancel.json`) и `ExecutorUnavailable`. Пока ждём — продлеваем «занято» (автостоп не сработает)."""
         import jobs_proto as JP
-        t0 = last_beat = self.now()
+        t0 = last_beat = t_pick = self.now()
         stage = None
+        progress('pickup')                       # задание на машине, она его ещё не начала: страница честно пишет очередь, если машина доделывает заготовку (render_jobs.ahead_of)
         while True:
             now = self.now()
             if now - last_beat >= 15:
@@ -1820,7 +1821,19 @@ class SaladGpuExecutor(SceneExecutor):
                 progress(stage)
             elapsed = now - t0
             why = ''
-            if pg is None and elapsed > pickup_s:
+            if pg is None:
+                # машина берёт задания по одному, начатую заготовку не прервать (T-20261210-p-demofoto/2, Codex): заготовка, которую машина ещё не взяла, уступает человеку
+                # (снимаем её — очередь вернёт её в ожидание), а заказ человека не считается «не взятым», пока машина доделывает чужую заготовку
+                if getattr(progress, 'warm', False) and callable(getattr(progress, 'humans_waiting', None)) and progress.humans_waiting():
+                    print(f'рендер: заготовка уступает заказу человека (машина её ещё не взяла, {elapsed:.0f} с) — снимаю задание', flush=True)
+                    try:
+                        sink.put(f'{JP.PREFIX}/{jid}/cancel.json', json.dumps({'why': 'gpu_preempted', 'ts': now}).encode())
+                    except JP.SinkError:
+                        pass
+                    raise self._gpu_unavailable('gpu_preempted')
+                if not getattr(progress, 'warm', False) and callable(getattr(progress, 'warm_running', None)) and progress.warm_running():
+                    t_pick = now
+            if pg is None and now - t_pick > pickup_s:
                 why = 'gpu_no_pickup'
             elif elapsed > pair_max_s:
                 why = 'gpu_timeout'
