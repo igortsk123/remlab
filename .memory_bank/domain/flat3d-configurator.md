@@ -3,8 +3,8 @@ tier: 2
 topic: flat3d-configurator-details
 scope: 3D-конфигуратор квартиры — подробности модели, сцены и конвейера ассетов
 tier1: ../core/apartment-configurator.md
-updated: 2026-11-24
-last_verified: 2026-12-01
+updated: 2026-12-10
+last_verified: 2026-12-10
 importance: med
 source: manual
 status: working
@@ -296,6 +296,14 @@ runtime-текстура (KTX2) — уйдёт при переходе на пе
   сертификат · менеджер (по живой ссылке ЭТОЙ квартиры; ссылка менеджера другой квартиры в 3D не уходит), внизу «сервис remont-lab».
 - **Устаревший номер варианта** — история «номер → стиль» в `demo-data.json:variant_aliases` (`flat215_demo.merge_aliases`);
   `fromDemo.resolveVariantId` открывает текущий вариант того же стиля с пометкой (`source.resolveFlat.replaced`).
+- **Ориентация плоских** (09.12, a1, TG 4348/4447): Ш×В зеркала и картины — по пропорции вырезки `sku.img_aspect` (Ш/В, пишет
+  сборщик витрины `tools/scout/flat_orient.py:annotate_flat_aspect`); карточка и фото спорят (порог 1,15) — Ш и В меняются местами,
+  середина предмета на месте; почти квадрат и вырезка из нескольких крупных кусков — верим карточке. Код —
+  `lib/configurator/flat-orient.ts` (`orientFlat`, вызовы в `fromDemo.ts` для предметов и `wallArtItems`); правила одни на Python и TS —
+  `tools/scout/rules/flat-orient.json` (`enabled`, `porog`, роли зеркало / зеркало в ванную / картина); общий эталон
+  `tools/scout/tests/flat_orient_cases.json`. Зеркало кодом — `tools/scout/mirror_plane.py` (рама и стекло по контурам вырезки).
+- **Новое после 01.12 (не расписано):** кит `box` — мебель без модели тура этажей (`lib/viewer3d/kits/box.ts`); угол полотна двери
+  `opening-ir.ts:setDoorLeafDeg` (по умолчанию 99°, страница этажей — 30°); `walk-aim.ts:isShadeOverlay` — тень стыка не стена и не пол.
 - **«Фото» — живой снимок** (16.10): ракурсы окна считает сборка демо тем же блоком страницы (`index.html:camPair`; при одной
   расстановке на все стили — одна пара `camPairAll`) скриптом `tools/flat3d/demo-cams.mjs` → `v.cams` → `apartment.cameras`
   (`pose` = `index.html:POSE_VER`, сейчас 3); `components/flat3d/LivePhoto.tsx` рисует сцену в

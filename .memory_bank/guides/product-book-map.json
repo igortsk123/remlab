@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-09",
+ "generated": "2026-12-10",
  "paragraphs": [
   {
    "line": 36,
@@ -186,7 +186,7 @@
    "plans": [
     {
      "slug": "paint-trial-item-01",
-     "status": "in_progress"
+     "status": "partial"
     }
    ],
    "verdict": "ok"

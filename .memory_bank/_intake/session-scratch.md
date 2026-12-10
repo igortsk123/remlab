@@ -13,4 +13,5 @@
 > только для этого диалога. Значения секретов — НИКОГДА (только в `_secrets/`, вне git).
 
 <!-- SCRATCH START — /memory-check переносит обработанное в банк и усекает до этой метки -->
-- 2026-12-09 — свод выполнен (/memory-check 21:30, algor директор): уроки 1275–1276, памятка шаг 8 (тихие часы TG 4440/4441); остальное — в планах mesh-variant-c-pixal3d-01, etazhi-demo-01, ploshchadi-primernye-01, mesh-type-rules-01, ADR; блокнот чист
+- 2026-12-10 — свод выполнен (/memory-check, ночной algor 02:3x): уроки 1277–1280, итог ночи в mesh-variant-c-pixal3d-01, строки в mesh-type-rules-01 / otbor-pod-3d-01 / etazhi-dorabotka-01, flat-orient в domain/flat3d-configurator; блокнот чист
+- 2026-12-10 — свод выполнен (/memory-check, ночной router 04:34): стенограмма r1/r2 → урок 1281, ход в mesh-variant-c-pixal3d-01 / otbor-pod-3d-01 / etazhi-sotnya-noch-01; блокнот чист
