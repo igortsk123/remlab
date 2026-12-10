@@ -72,6 +72,40 @@ describe("проходы по проёмам контура", () => {
     expect(canStand(area, 375, 190)).toBe(false);
   });
 
+  // приёмка Codex 10.12 (vetki-47): запасные прямоугольные проходы — только для комнат БЕЗ контура; появление такой комнаты в
+  // квартире не открывает путь сквозь глухую стену между комнатами с контуром
+  describe("смешанная квартира: часть комнат без контура", () => {
+    // у комнат с контуром есть и коробочный проём (как у данных тура): на восточной стене a, y 150…230 — но у b встречного проёма нет
+    const boxDoor = { kind: "door", wall: "east", offsetCm: 150, widthCm: 80 };
+    const withBox = (r: Room, openings: object[]): Room => ({ ...r, openings }) as unknown as Room;
+    const noPoly = (id: string, x: number, y: number, w: number, d: number, openings: object[]): Room =>
+      ({ id, kind: "living", titleRu: id, titleEn: id, x, y, w, d, heightCm: 270, openings }) as unknown as Room;
+    const wall = (area: ReturnType<typeof walkArea>): boolean[] => {
+      const out: boolean[] = [];
+      for (let x = 275; x <= 335; x += 5) for (let y = 150; y <= 230; y += 5) out.push(canStand(area, x, y));
+      return out;
+    };
+    const a = (): Room => withBox(rect("a", 0, 0, 300, 400, [{ ...door }]), [boxDoor]);
+    const b = (): Room => withBox(rect("b", 310, 0, 300, 400, []), []);
+
+    it("без третьей комнаты глухая стена b — стена", () => {
+      expect(wall(walkArea({ rooms: [a(), b()] } as unknown as Apartment)).some(Boolean)).toBe(false);
+    });
+
+    it("третья комната без контура вдали — глухая стена по-прежнему стена", () => {
+      const far = noPoly("far", 1000, 0, 200, 200, []);
+      expect(wall(walkArea({ rooms: [a(), b(), far] } as unknown as Apartment)).some(Boolean)).toBe(false);
+    });
+
+    it("запасной проход остаётся для самих комнат без контура: дверь между двумя коробками", () => {
+      const p = noPoly("p", 0, 1000, 300, 400, [{ kind: "door", wall: "east", offsetCm: 150, widthCm: 80 }]);
+      const q = noPoly("q", 310, 1000, 300, 400, []);
+      const area = walkArea({ rooms: [a(), b(), p, q] } as unknown as Apartment);
+      expect(canStand(area, 305, 1190)).toBe(true);
+      expect(wall(area).some(Boolean)).toBe(false);
+    });
+  });
+
   it("дверь наружу (за ней нет комнаты) прохода не даёт", () => {
     const area = walkArea(flat([{ ...door, edge: 3 }]));
     expect(canStand(area, -10, 200)).toBe(false);

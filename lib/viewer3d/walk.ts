@@ -95,13 +95,14 @@ export function polyPassages(rooms: Room[]): Passage[] {
  * дверь — из гостиной нельзя было выйти в коридор (жалоба владельца 30.09). Берём 90 см: полоса
  * ±45 см с запасом перекрывает отступ 28 см, но не выходит за ширину самого проёма.
  */
-export function passages(a: Apartment, thicknessCm = 90): Passage[] {
+export function passages(a: Apartment, thicknessCm = 90, only?: readonly Room[]): Passage[] {
   const out: Passage[] = [];
   // Комната с той стороны проёма должна БЫТЬ. Иначе через входную дверь человек выходит на
   // улицу и гуляет по газону (замер 30.09: ушёл на 40 см за стену дома).
   const roomBeyond = (x: number, y: number): boolean =>
     a.rooms.some((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.d);
-  for (const r of a.rooms) {
+  // `only` — чьи проёмы разбираем (комнаты без контура); «есть ли комната с той стороны» смотрим по всем комнатам квартиры
+  for (const r of only ?? a.rooms) {
     for (const o of r.openings) {
       if (o.kind === "window") continue;
       const t = thicknessCm / 2;
@@ -218,7 +219,7 @@ export function walkArea(a: Apartment, marginCm = 28, obstacles: Obstacle[] = []
   const boxed = rooms.filter((r) => !edged.includes(r));
   // `fill-N` — закрытая коробка дыры плана (`plan-joints.ts`), не комната: встать в неё нельзя. Проход она по-прежнему перегораживает
   // (`polyPassages` видит её третьей комнатой между стенами)
-  return { rooms: rooms.filter((r) => !r.id.startsWith("fill-")), passages: [...polyPassages(edged), ...(boxed.length ? passages({ ...a, rooms }) : [])], marginCm, obstacles,
+  return { rooms: rooms.filter((r) => !r.id.startsWith("fill-")), passages: [...polyPassages(edged), ...(boxed.length ? passages({ ...a, rooms }, 90, boxed) : [])], marginCm, obstacles,
     bodyCm: bodyCm ?? (edged.length ? RULES.body_cm : BODY_CM) };
 }
 
