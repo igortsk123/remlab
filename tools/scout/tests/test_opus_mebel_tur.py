@@ -111,6 +111,20 @@ def test_mebel_tura_rovno_mebel_otveta(monkeypatch):
     assert items['ванна']['strategy'] == O.BOX and items['ванна']['sku']['msid'] is None
 
 
+def test_tovar_bez_plitki_foto_stavitsya_v_ochered_nochnogo_kesha(monkeypatch):
+    """Товар каталога без плитки витрины (в туре «нет фото», 38 товаров сотни): адреса его фото уходят в очередь ночного кэша плиток, как у тура
+    старой сборки (`trial_bundle.build`); раньше сборщик этого тура очередь не вёл — плитки не появлялись никогда."""
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))
+    cat = {'диван': [prod('1_a', 220, 95, 'm1', h=85.0)]}
+    queued = []
+    ctx = {**CTX, 'goods': lambda sid, role: {'name': 'Диван', 'price': 100, 'img': None, '_imgs': ['https://shop/p.jpg']},
+           'img_queue': lambda want: queued.append(want) or len(want)}
+    data, st = O.build(JOB, res, PLAN, catalog=cat, ctx=ctx)
+    assert queued == [{'1_a': ['https://shop/p.jpg']}] and st['img_queued'] == {'new': 1, 'want': 1}
+    assert 'img' not in data['variants'][0]['items'][0]['sku'] or not data['variants'][0]['items'][0]['sku']['img']
+
+
 def test_kovyor_plosko_tochnogo_razmera_kataloga(monkeypatch):
     # владелец TG 4964: ковёр моделью не делаем — плита каталожного размера на месте из ответа, с фото товара; не коробка
     monkeypatch.setattr(TB, "scene_live", lambda skus: {})

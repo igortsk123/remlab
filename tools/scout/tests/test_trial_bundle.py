@@ -1264,7 +1264,8 @@ def test_catalog_goods_like_demo_sku_bank_first_price_from_catalog(monkeypatch, 
     idx = TB.bank_index([str(bank), str(tmp_path / 'нет.json')])
     assert set(idx) == {'1_a', '2_b'}
     g = TB.catalog_goods('1_a', 'диван', idx)
-    assert g == {'name': 'Каталог', 'name_en': 'Sofa', 'colour_en': None, 'price': 900, 'img': None, 'url': 'https://bank.example/x', 'shop': 'divan.ru'}
+    assert g == {'name': 'Каталог', 'name_en': 'Sofa', 'colour_en': None, 'price': 900, 'img': None, 'url': 'https://bank.example/x', 'shop': 'divan.ru',
+                 '_imgs': ['//nope']}
     assert TB.catalog_goods('2_b', 'кровать', idx)['price'] == 300
     assert TB.catalog_goods('3_c', 'диван', idx) is None
     cat[('1', 'a')]['state'] = 'gone'                     # товар банка снят с продажи — в туре его нет, как в демо (T-96)
@@ -1273,6 +1274,20 @@ def test_catalog_goods_like_demo_sku_bank_first_price_from_catalog(monkeypatch, 
     g4 = TB.catalog_goods('4_d', 'диван', idx)
     assert (g4['name'], g4['url'], g4['shop']) == ('Только каталог', None, 's')
     assert TB.catalog_goods('9_z', 'диван', idx) is None and TB.catalog_goods(None, 'диван', idx) is None
+
+
+def test_catalog_goods_url_shop_from_catalog_when_bank_copy_trimmed(monkeypatch, tmp_path):
+    """Товар банка есть, но только урезанной копией (название + цена, без ссылки и магазина): ссылка «В магазин» и магазин — из каталога, а не пусто
+    (сотня на main: 3 товара из 38 были без «В магазин»); адреса фото каталога идут наружу в `_imgs` — `_Goods` ставит их в очередь кэша плиток."""
+    import catalog_media as CM
+    cat = {('1', 'a'): {'name': 'Каталог', 'price': 900, 'url': 'https://cat.example/x', 'shop': 'cat', 'img': '//cat/p.jpg', 'state': 'available'}}
+    monkeypatch.setattr(CM, 'media', lambda mid, eid: cat.get((str(mid), str(eid))))
+    monkeypatch.setattr(TB.TD, '_names_en', lambda it, role: {'name_en': 'Sofa'})
+    bank = tmp_path / 'b.json'
+    bank.write_text(json.dumps({'sets': [{'items': {'диван': {'mid': 1, 'eid': 'a', 'name': 'Банк', 'price': 100}}}]}))
+    idx = TB.bank_index([str(bank)])
+    g = TB.catalog_goods('1_a', 'диван', idx)
+    assert (g['url'], g['shop'], g['_imgs']) == ('https://cat.example/x', 'cat', ['//cat/p.jpg'])
 
 
 # ───────────── плитки фото всех товаров банков пробы (T-20261110-25/2): без сети ─────────────

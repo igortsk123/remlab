@@ -539,7 +539,7 @@ def bank_index(paths: list | None = None) -> dict:
 def catalog_goods(sid: str | None, role: str, bank: dict | None = None, tile=None) -> dict | None:
     """Товар по ключу `sid` («mid_eid») — ровно как у товара `/demo` (`flat215_demo._sku`): название, фото, партнёрская ссылка и
     магазин — из товара БАНКА, цена — текущая из каталога `catalog_media`, нет её — цена банка. Товара нет в банке (старые сцены) —
-    всё из каталога. Английское название — `trial_demo._names_en` (правило живой витрины). Не нашли / без названия / без цены — None
+    всё из каталога. `_imgs` — адреса фото по порядку (внутреннее, как у `room_goods`: очередь кэша плиток в `_Goods`). Английское название — `trial_demo._names_en` (правило живой витрины). Не нашли / без названия / без цены — None
     (предмет остаётся нейтральным); каталог говорит «ушёл из продажи» — None и для товара банка (как демо снимает его из банка). Каталог недоступен — исключение."""
     if not isinstance(sid, str) or '_' not in sid:
         return None
@@ -559,10 +559,13 @@ def catalog_goods(sid: str | None, role: str, bank: dict | None = None, tile=Non
     name = PN.pick_name(m) or PN.clean(src.get('name') or '') or None   # нет в каталоге — имя банка, но пробелы по тому же правилу (T-20261119-105/1)
     if not name or not isinstance(price, (int, float)) or not price > 0:
         return None
-    url = src.get('url') if URL_RE.fullmatch(str(src.get('url') or '')) else None
+    # ссылка и магазин: товар банка, а у урезанной копии банка (название + цена) их нет — каталог (иначе у товара в туре нет «В магазин»)
+    url = next((x['url'] for x in (src, m) if URL_RE.fullmatch(str(x.get('url') or ''))), None)
+    shop = src.get('shop') or m.get('shop') or None
     ne = TD._names_en({'name': name, 'mid': mid, 'eid': eid}, role)
+    urls = goods_img_urls(b, m)         # адреса фото по порядку — `_Goods` ставит их в очередь кэша плиток, если плитки ещё нет
     return {'name': name, 'name_en': ne.get('name_en') or None, 'colour_en': ne.get('colour_en') or None, 'price': int(price),
-            'img': demo_img(goods_img_urls(b, m)) or (tile(sid) if tile else None), 'url': url, 'shop': (src.get('shop') or None)}
+            'img': demo_img(urls) or (tile(sid) if tile else None), 'url': url, 'shop': shop, '_imgs': urls}
 
 
 # ───────────────────────── предложение `room_catalog` (T-20261112-96/3, ответ Codex В2) ─────────────────────────

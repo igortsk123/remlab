@@ -472,7 +472,13 @@ def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ct
     data = TB.build(job_id, result, ctx=ctx, walls_only=True)
     if catalog is None:
         catalog = load_catalog(cfg)
-    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=TB._Goods(ctx.get('goods'), ctx.get('room_goods')))
+    goods = TB._Goods(ctx.get('goods'), ctx.get('room_goods'))
+    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=goods)
+    if goods.want_img and ctx.get('img_queue'):      # товар без плитки фото — адреса в очередь ночного кэша, как у тура старой сборки (trial_bundle.build)
+        try:
+            stats['img_queued'] = {'new': ctx['img_queue'](goods.want_img), 'want': len(goods.want_img)}
+        except OSError as e:
+            print(f'WARN:trial_img_queue: {repr(e)[:160]}', flush=True)
     return data, stats
 
 
