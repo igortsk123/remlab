@@ -328,36 +328,67 @@ describe("комната на плане вместо кнопки «3D», пл�
   });
 });
 
-describe("зона правки площади — большая (TG 5105)", () => {
-  const dropped: string[] = [];
+describe("зона правки площади — большая (TG 5105, 5110)", () => {
   type Z = { attrs: Record<string, string | number>; setAttribute: (k: string, v: string | number) => void; onclick?: () => void };
-  const zone = (room: { x: number; y: number; w: number; d: number }, label = { left: 10, top: 10, width: 40, height: 14 }) => {
+  type Room = { x: number; y: number; w: number; d: number };
+  const dropped: string[] = [];
+  // 50 px на метр без сдвига: прямоугольник зоны обратно в px, чтобы сверять с правилом
+  const zone = (room: Room, finger = false, label = { left: 80, top: 80, width: 40, height: 14 }, title: object | null = null) => {
     const added: Z[] = [];
     const classList = { add: () => {}, remove: (c: string) => void dropped.push(c) };
     const host = { querySelector: () => null, insertBefore: (z: Z) => void added.push(z) };
-    const text = { classList, __room: room, parentNode: host, closest: () => null, getBoundingClientRect: () => label, getAttribute: (k: string) => (k === "data-area" ? "living" : null) };
+    const rect = { ...label, right: label.left + label.width, bottom: label.top + label.height };
+    const name = !title ? undefined : "getBoundingClientRect" in title ? title : { getAttribute: () => null, hasAttribute: () => false, setAttribute: () => {}, removeAttribute: () => {}, getBoundingClientRect: () => title };
+    const text = { classList, __room: room, __name: name, parentNode: host, closest: () => null, getBoundingClientRect: () => rect, getAttribute: (k: string) => (k === "data-area" ? "living" : null) };
     const svg = { clientWidth: 500, getScreenCTM: () => ({ a: 50, d: 50, e: 0, f: 0 }), querySelectorAll: (q: string) => (q === "text[data-area]" ? [text] : []) };
-    run<void>(`${cut("const AREA_HIT=", "\n")}\n${fn("areaZones")}\nareaZones(svg);`, {
-      svg, document: { createElementNS: (): Z => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) },
+    run<void>(`${cut("const AREA_HIT=", "\n")}\n${fn("areaBox")}\n${fn("areaZones")}\nareaZones(svg);`, {
+      svg, window: { matchMedia: () => ({ matches: finger }) }, document: { createElementNS: (): Z => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) },
     });
-    return added[0]!;
+    const z = added[0]!, px = (k: string) => Math.round(Number(z.attrs[k]) * 50);
+    return { z, box: [px("x"), px("y"), px("width"), px("height")] };
   };
-  it("не меньше 44×44 px, с полем вокруг числа, и считается нажимаемой", () => {
-    const z = zone({ x: 0, y: 0, w: 4, d: 3 });
-    expect([z.attrs.width, z.attrs.height]).toEqual([60 / 50, 44 / 50]);
+  const big = { x: 0, y: 0, w: 6, d: 6 };   // 300×300 px
+  it("мышью: не меньше 44×44 px, с полем вокруг числа, и считается нажимаемой", () => {
+    const { z, box } = zone(big);
+    expect(box.slice(2)).toEqual([60, 44]);
     expect(z.attrs["data-area"]).toBe("living");
     expect(typeof z.onclick).toBe("function");
   });
+  // комната в px при 50 px на метр; название — строка над площадью
+  const nameAt = (left: number, top: number, width: number) => ({ left, right: left + width, top, bottom: top + 16 });
+  it("пальцем: вся подпись с полем по 24 px, не меньше 64×56; остальное поле комнаты свободно", () => {
+    expect(zone(big, true, { left: 80, top: 80, width: 40, height: 14 }, nameAt(70, 64, 60)).box).toEqual([46, 40, 108, 78]);
+    expect(zone(big, true, { left: 90, top: 80, width: 8, height: 14 }).box.slice(2)).toEqual([64, 62]);
+  });
+  it("пальцем в тесной комнате: подпись целиком в поле, под 3D остаётся полоса 24 px; совсем тесно — вся комната", () => {
+    // комната 73×81 px: зона 57 по высоте у того края, где подпись; снизу 24 px под 3D
+    expect(zone({ x: 0, y: 0, w: 1.46, d: 1.62 }, true, { left: 12, top: 36, width: 50, height: 14 }, nameAt(8, 20, 58)).box).toEqual([0, 0, 73, 57]);
+    expect(zone({ x: 0, y: 0, w: 1.16, d: 0.76 }, true, { left: 12, top: 12, width: 34, height: 14 }).box).toEqual([-3, -9, 64, 56]);
+  });
+  it("пальцем название открывает правку, мышью — нет", () => {
+    for (const finger of [true, false]) {
+      const set: string[] = [];
+      const name = { ...nameAt(0, 0, 10), getAttribute: () => null, hasAttribute: () => false, getBoundingClientRect: () => nameAt(70, 64, 60), setAttribute: (k: string) => void set.push(k), removeAttribute: () => {} };
+      zone(big, finger, { left: 80, top: 80, width: 40, height: 14 }, name);
+      expect(set).toEqual(finger ? ["data-area-name"] : []);
+    }
+    let opened = "";
+    const on: Record<string, (e: unknown) => void> = {};
+    const title = { getAttribute: (k: string) => (k === "data-area-name" ? "living" : null) };
+    run<void>(`${fn("areaBind")}\nareaBind(svg);`, { areaOn: () => true, areaEdit: (id: string) => (opened = id), svg: { addEventListener: (k: string, f: (e: unknown) => void) => (on[k] = f) } });
+    on.click!({ target: { closest: (q: string) => (q.includes("[data-area-name]") ? title : null) }, stopPropagation: () => {}, preventDefault: () => {} });
+    expect(opened).toBe("living");
+  });
   it("при перерисовке черта снимается; линии окон и дверей палец не перехватывают", () => {
     dropped.length = 0;
-    zone({ x: 0, y: 0, w: 4, d: 3 });
+    zone(big);
     expect(dropped).toEqual(["pl-area-hov"]);
     expect(html).toContain("svg:not([data-tr-op-svg])>:is(line,path,polygon[data-win]){pointer-events:none}");
   });
   it("у стены сдвигается внутрь комнаты, в узкой — по её середине", () => {
-    expect([zone({ x: 0, y: 0, w: 4, d: 3 }).attrs.x, zone({ x: 0, y: 0, w: 4, d: 3 }).attrs.y]).toEqual([0, 0]);
-    const narrow = zone({ x: 0, y: 0, w: 1, d: 3 });
-    expect(Number(narrow.attrs.x) + Number(narrow.attrs.width) / 2).toBeCloseTo(0.5);
+    expect(zone(big, false, { left: 2, top: 2, width: 40, height: 14 }).box.slice(0, 2)).toEqual([0, 0]);
+    const [x, , w] = zone({ x: 0, y: 0, w: 1, d: 6 }, false, { left: 10, top: 80, width: 40, height: 14 }).box;
+    expect(x! + w! / 2).toBeCloseTo(25, 0);
   });
 });
 
