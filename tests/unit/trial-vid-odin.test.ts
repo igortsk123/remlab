@@ -47,6 +47,7 @@ describe("адрес после открытия окна комнаты (Codex 
     run<void>(`var cur=${from};
       function curVid(){return ["room-a","room-b"][cur];}
       function pickVariant(i){cur=i; syncHash();}
+      function histPushRoom(){}
       ${fn("hashFor")}\n${fn("syncHash")}\n${cut("function vwOpenVariant(", "\nfunction openLiveWindow(")}
       vwOpenVariant(1);`, {
       vidOdin: () => true, curScreen: () => "plan", location: loc, history: { state: null, replaceState: (_s: unknown, _t: string, h: string) => { loc.hash = h; } },
@@ -58,6 +59,127 @@ describe("адрес после открытия окна комнаты (Codex 
   it("другая комната и уже выбранная — в адресе «#v=» открытой", () => {
     expect(open(0)).toBe("#v=room-b");
     expect(open(1)).toBe("#v=room-b");
+  });
+});
+
+// Страница на заглушках: настоящие функции адреса и окна комнаты + своя история браузера (записи, `popstate`, `hashchange`).
+const page = (startHash: string, search = "") => {
+  const entries: { state: Record<string, unknown> | null; hash: string }[] = [{ state: null, hash: startHash }];
+  let at = 0, clock = 10_000;
+  const queue: (() => void)[] = [];
+  const classes: Record<string, Set<string>> = {};
+  const el = (id: string) => {
+    classes[id] ||= new Set<string>();
+    const c = classes[id]!;
+    return {
+      classList: { contains: (n: string) => c.has(n), add: (n: string) => c.add(n), remove: (n: string) => c.delete(n) },
+      setAttribute: () => {}, click: () => { if (id === "shotx") api.close(); },
+    };
+  };
+  const location = { search, origin: "https://remont-lab.online", pathname: "/test/etazhi-sotnya-a5/t/", get hash() { return entries[at]!.hash; } };
+  const go = (d: number) => queue.push(() => {
+    if (!entries[at + d]) return;
+    const was = location.hash;
+    at += d;
+    api.popstate({ state: entries[at]!.state });
+    if (location.hash !== was) api.applyHash();
+  });
+  const history = {
+    get state() { return entries[at]!.state; },
+    replaceState: (state: Record<string, unknown> | null, _t: string, url?: string) => { entries[at] = { state, hash: url || location.hash }; },
+    pushState: (state: Record<string, unknown>, _t: string, url?: string) => { entries.splice(at + 1); entries.push({ state, hash: url || location.hash }); at++; },
+    back: () => go(-1), forward: () => go(1),
+  };
+  const src = `var cur=0, _wantShot='', NAV={restoring:0,t:0}, VW={mode:'walk',photo:0}, IC={eat:false,on:false}, D={}, ml=null;
+    function curVid(){return ["room-a","room-b"][cur];}
+    function pickVariant(i){cur=i; syncHash();}
+    function showTab(w){syncHash(w);}
+    function openLiveWindow(){document.getElementById('shot').classList.add('on');}
+    ${fn("hashFor")}\n${fn("syncHash")}\n${fn("applyHash")}\n${fn("histPushRoom")}\n${fn("histLeaveRoom")}\n${fn("closeRoomLayers")}\n${fn("closeRoomWindow")}
+    ${fn("restoreView")}\n${fn("linkParams")}\n${fn("pageRoot")}\n${fn("variantLink")}
+    ${cut("function vwOpenVariant(", "\nfunction openLiveWindow(")}
+    ${cut("  const closeShot=", "  // СТРАНИЦА СПИСКА")}
+    var popstate; ${cut("window.addEventListener('popstate',e=>{\n  // карточка товара", "// ♡ N").replace("window.addEventListener('popstate',", "popstate=(").replace(/\);\s*$/, ");")}
+    var backdrop; ${cut("  on('shot','onclick'", "\n").replace("on('shot','onclick',", "backdrop=(")}
+    return {applyHash:applyHash, open:vwOpenVariant, close:closeShot, popstate:popstate, backdrop:backdrop, link:variantLink};`;
+  const api = run<{ applyHash: () => void; open: (i: number) => void; close: () => void; popstate: (e: unknown) => void; backdrop: (e: unknown) => void; link: (v: string) => string }>(src, {
+    vidOdin: () => true, TRIAL: () => true, LANG: "ru", curScreen: () => "plan", location, history, window: {},
+    document: { getElementById: el }, allVariants: () => [{ id: "room-a" }, { id: "room-b" }], Date: { now: () => clock },
+    setTimeout: (f: () => void) => { queue.push(f); return 0; }, clearTimeout: () => {}, requestAnimationFrame: () => 0,
+    load: () => {}, showSwap: () => {}, drawColl: () => {}, openWantedShot: () => {}, homeSeen: () => {}, roomIdOf: () => "r", pageY: () => 0, pageScrollTo: () => {},
+    vwPhotoShots: () => [], vwMode: () => {}, vwCamGo: () => {}, VW_PHONE: () => false, VW_SLOW: () => false, vwSheet: () => {},
+  });
+  const flush = () => { while (queue.length) queue.shift()!(); };
+  // действие человека: прошло больше окна «идёт восстановление», потом доделываем отложенное
+  const act = (f: () => void) => { clock += 5000; f(); flush(); };
+  return {
+    api, act, history, entries,
+    typed: (hash: string) => act(() => { history.pushState(null as never, "", hash); api.applyHash(); }),
+    seen: () => [location.hash, el("shot").classList.contains("on")] as const,
+    length: () => entries.length,
+  };
+};
+
+describe("окно комнаты и «назад» (Codex ход 51)", () => {
+  it("план → комната → назад → план → вперёд → комната", () => {
+    const p = page("#plan");
+    p.act(() => p.api.open(1));
+    expect(p.seen()).toEqual(["#v=room-b", true]);
+    p.act(() => p.history.back());
+    expect(p.seen()).toEqual(["#plan", false]);
+    p.act(() => p.history.forward());
+    expect(p.seen()).toEqual(["#v=room-b", true]);
+    expect(p.length()).toBe(2);
+  });
+  it("переход на «#plan» закрывает комнату, адрес не возвращается к «#v=»", () => {
+    const p = page("#plan");
+    p.act(() => p.api.open(1));
+    p.typed("#plan");
+    expect(p.seen()).toEqual(["#plan", false]);
+  });
+  it("«×» и нажатие мимо окна — на план; записи не копятся, «вперёд» снова открывает комнату", () => {
+    for (const shut of ["close", "backdrop"] as const) {
+      const p = page("#plan");
+      p.act(() => p.api.open(1));
+      p.act(() => (shut === "close" ? p.api.close() : p.api.backdrop({ target: { id: "shot" } })));
+      expect(p.seen()).toEqual(["#plan", false]);
+      p.act(() => p.history.forward());
+      expect(p.seen()).toEqual(["#v=room-b", true]);
+      expect(p.length()).toBe(2);
+    }
+  });
+  it("смена комнаты внутри окна — та же запись: «назад» всё равно на план", () => {
+    const p = page("#plan");
+    p.act(() => p.api.open(1));
+    p.act(() => p.api.open(0));
+    expect(p.seen()).toEqual(["#v=room-a", true]);
+    p.act(() => p.history.back());
+    expect(p.seen()).toEqual(["#plan", false]);
+  });
+  it("открыли по ссылке — лишней записи нет, «×» оставляет на странице с «#plan»", () => {
+    const p = page("#v=room-b");
+    p.act(() => p.api.applyHash());
+    expect(p.seen()).toEqual(["#v=room-b", true]);
+    expect(p.length()).toBe(1);
+    p.act(() => p.api.close());
+    expect(p.seen()).toEqual(["#plan", false]);
+    expect(p.length()).toBe(1);
+  });
+});
+
+describe("«Поделиться» держит лист сотни (Codex ход 51)", () => {
+  it("в ссылке остаётся ?p=, и скопированная ссылка открывает с нуля ту же комнату", () => {
+    const from = page("#plan", "?p=e042&lang=ru");
+    const link = from.api.link("room-b");
+    expect(link).toBe("https://remont-lab.online/test/etazhi-sotnya-a5/t/?p=e042#v=room-b");
+    const u = new URL(link), got = page(u.hash, u.search);
+    got.act(() => got.api.applyHash());
+    expect(got.seen()).toEqual(["#v=room-b", true]);
+    expect(new URL(got.api.link("room-b")).searchParams.get("p")).toBe("e042");
+  });
+  it("метка опроса не теряется, без листа — как было", () => {
+    expect(page("#plan", "?p=e042&quiz=0").api.link("room-a")).toContain("?quiz=0&p=e042#v=room-a");
+    expect(page("#plan").api.link("room-a")).toBe("https://remont-lab.online/test/etazhi-sotnya-a5/t/#v=room-a");
   });
 });
 
