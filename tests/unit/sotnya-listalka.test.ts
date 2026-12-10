@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error — .mjs без типов
-import { sheetsIndex } from "@/tools/flat3d/sotnya-sheets.mjs";
+import { absoluteImagePaths, sheetsIndex } from "@/tools/flat3d/sotnya-sheets.mjs";
 
 // Н1 (T-20261209-a4-noch, владелец TG 3910/4244/4417): листалка листов сотни на странице тура + исходный лист рядом с НАШИМ планом, план — вектор (SVG страницы),
 // на весь экран с масштабом и перетаскиванием. Правила общие, без ID листов; выключатели — `tools/scout/rules/tur-ekran.json` (`pager`, `sheet_beside`, `plan_zoom`).
@@ -62,5 +62,15 @@ describe("список листов для листалки (sheets.json)", () =
     expect(html).toContain("if(!RU.sheet_beside||!cur.list)two.classList.add('nosrc');");
     expect(html).toContain("if(!RU.plan_zoom||$('pgZoom'))return;");
     expect(html).toContain("if(!j||!Array.isArray(j.sheets)||!PL)return;");
+  });
+});
+
+describe("пути картинок тура — относительно страницы, без имени папки выкладки", () => {
+  it("«/test/…/dimg/…» находится на любой глубине; img/, ../dimg/, https и ссылки магазина — нет", () => {
+    const tour = { variants: [{ items: [{ sku: { img: "/test/etazhi-sotnya-v8/dimg/a1.jpg", url: "https://shop.ru/x" } }, { sku: { img: "img/b2.jpg" } }], decor: [{ sku: { img: "../dimg/c3.jpg", swatch: "/x/y.png" } }] }], cover: "https://cdn.ru/p.webp?v=2", proto: "//cdn.ru/p.png" };
+    expect(absoluteImagePaths(tour)).toEqual(["/test/etazhi-sotnya-v8/dimg/a1.jpg", "/x/y.png"]);
+  });
+  it("тур с относительными путями — пусто", () => {
+    expect(absoluteImagePaths({ a: ["img/a.jpg", "../dimg/b.JPG", { c: "https://h/i.png" }], d: "/api/route" })).toEqual([]);
   });
 });
