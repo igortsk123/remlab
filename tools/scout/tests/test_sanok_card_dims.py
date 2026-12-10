@@ -75,6 +75,15 @@ class Sink(unittest.TestCase):
         # Д пуста: в «Ш» лежит длина (120,4), глубина — из поля «Размер (глубина)»
         self.assertEqual(axes(D.R_SINK, card([None, '120.4см', '11.4см'], wid=120, depf=45))[0], {'w': 120.0, 'd': 45.0, 'h': 11.4})
 
+    def test_only_depth_field_picks_order_by_it(self):
+        # ширины на карточке нет, глубина 50: Д=49 — это глубина, значит w=100, d=49 (а не по подписи w=49, d=100)
+        self.assertEqual(axes(D.R_SINK, card(['49.0см', '100.0см', '21.0см'], depf=50))[0], {'w': 100.0, 'd': 49.0, 'h': 21.0})
+        self.assertEqual(axes(D.R_SINK, card(['55.0см', '44.0см', '17.0см'], depf=45))[0], {'w': 55.0, 'd': 44.0, 'h': 17.0})
+
+    def test_only_depth_field_contradicting_is_refused(self):
+        # поле глубины 30 не согласуется ни с одним из чисел (49 и 100) в пределах 15 % — отказ, а не подпись «как есть»
+        self.assertEqual(axes(D.R_SINK, card(['49.0см', '100.0см', '21.0см'], depf=30)), ({}, 'card_fields_vs_dhv'))
+
     def test_no_fields_takes_label_order(self):
         self.assertEqual(axes(D.R_SINK, card(['58.0см', '38.0см', None]))[0], {'w': 58.0, 'd': 38.0})
 

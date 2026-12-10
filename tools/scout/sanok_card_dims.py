@@ -105,6 +105,10 @@ def derive(role: str, c: dict) -> tuple[dict, str]:
         w, d = (a, b) if abs(a - wid) <= abs(b - wid) else (b, a)
         if _far(w, wid):
             return {}, 'card_fields_vs_dhv'
+    elif dep:
+        d, w = (b, a) if abs(b - dep) <= abs(a - dep) else (a, b)
+        if _far(d, dep):
+            return {}, 'card_fields_vs_dhv'
     else:
         w, d = a, b
     return {'w': w, 'd': d, 'h': h}, ''
