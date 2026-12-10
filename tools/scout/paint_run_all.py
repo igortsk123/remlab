@@ -26,6 +26,7 @@ RULES = os.path.join(HERE, 'rules', 'paint-run-all.json')
 sys.path.insert(0, HERE)
 import paint_check as PC  # noqa: E402  (классификация этапов — тот же код, что в этапе 9)
 import paint_stage as PS  # noqa: E402
+import no_3d_gate as NG  # noqa: E402  (сторож «ковёр — не 3D», слово владельца TG 4964/4611: один на все входы)
 import circle_origin as CO  # noqa: E402  (откуда вход: форма, карточка, профиль правил — проверка на старте круга, T-175/10)
 import paint_stops as PST  # noqa: E402  (журнал остановок товара с номером причины, T-175/11)
 
@@ -490,6 +491,11 @@ def main(argv: list) -> int:
                 s = stage_status(a.run, a.sku, p, cr)
                 print(f"{p:12} {cr['words'][s['status']]:10} {s['reason']}")
         return 0
+    if a.cmd in ('plan', 'run'):                                                                         # ковёр и картина — не 3D (слово владельца TG 4964/4611): отказ ДО проверки входа и любого этапа; `--allow-old-origin` этот отказ не снимает
+        _keep, _res = NG.gate([a.sku], rows={a.sku: {'role': a.product_role}} if a.product_role else None, catalog_path=a.catalog or None, who='paint_run_all', say=lambda m: print(m, file=sys.stderr))
+        if not _keep:
+            print(f'ОТКАЗ: {a.sku} — не 3D, покраска не запускается (канон `no_3d_roles`): {json.dumps(_res, ensure_ascii=False)}', file=sys.stderr)
+            return 3
     if a.cmd == 'plan':
         print(CO.render(origin_start(a.run, a.sku, d, a.allow_old_origin, rules, cr, only, a.rules_label or None)))   # план показывает, пустит ли проверка входа, но не отказывает
         for it in plan(a.run, a.sku, d, rules, cr, only):

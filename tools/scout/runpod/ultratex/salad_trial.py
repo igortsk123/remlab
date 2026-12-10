@@ -25,6 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SALAD = os.path.abspath(os.path.join(HERE, '..', '..', 'salad'))
 sys.path.insert(0, SALAD)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..', '..', 'render_gpu')))     # bench_run (group_state/instances/stop_and_verify)
+sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..', '..')))      # tools/scout: no_3d_gate (сторож «ковёр — не 3D»)
+import no_3d_gate as NG  # noqa: E402
 import kit_driver as KD  # noqa: E402
 import kit_worker as KW  # noqa: E402
 from kit_driver import Gateway, cost_usd, effective_cap, head, safe_print, say, weights_stalled  # noqa: E402,F401 — имена прежнего драйвера (тесты, вызовы)
@@ -155,6 +157,9 @@ def make_spec(a, head_fn=head) -> KD.Spec:
     if getattr(a, 'diag', False):
         return make_diag_spec(a)
     jobs = parse_jobs(a.jobs)
+    jobs, a.no_3d = NG.gate(jobs, say=say, who='salad_trial')      # ковёр и картина — не 3D (слово владельца, канон `no_3d_roles`): до группы и денег; счётчик — в итог прогона (kit_driver читает a.no_3d)
+    if not jobs:
+        raise SystemExit(f'все задания — «не 3D» (ковёр, картина; пропущено {a.no_3d["no_3d_skipped"]}): группа не создаётся')
     variants = parse_variants(getattr(a, 'variants', ''))
     unknown = sorted({split_job(j)[1] for j in jobs} - set(variants) - {''})
     if unknown:

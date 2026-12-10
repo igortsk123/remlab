@@ -20,6 +20,8 @@ sys.path.insert(0, SALAD)
 sys.path.insert(0, os.path.abspath(os.path.join(SALAD, '..', 'render_gpu')))          # bench_run (group_state/instances/stop_and_verify)
 import kit_driver as KD  # noqa: E402
 import kit_worker as KW  # noqa: E402
+sys.path.append(os.path.abspath(os.path.join(SALAD, '..')))                           # tools/scout: no_3d_gate (сторож «ковёр — не 3D»)
+import no_3d_gate as NG  # noqa: E402
 
 say = KD.say
 MODELS = ('p3sam', 'partllm')
@@ -207,6 +209,10 @@ def main() -> int:
         MG.env_from_file()
         return 0 if KD.stop_ladder(BR, name) else 1
     items = json.load(open(a.items))
+    _keep, a.no_3d = NG.gate([str(i['sid']) for i in items], rows={str(i['sid']): i for i in items}, say=say, who='parts_trial')       # ковёр и картина — не 3D (слово владельца TG 4964/4611): до группы и денег
+    items = [i for i in items if str(i['sid']) in set(_keep)]
+    if not items:
+        sys.exit('все товары входа — «не 3D» (ковёр, картина): отправлять нечего')
     variants = json.load(open(a.variants)) if a.variants else []
     plan = make_plan(items, variants)
     price_ref = [None]

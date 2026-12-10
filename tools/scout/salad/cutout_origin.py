@@ -255,7 +255,7 @@ def write_test_inputs(inputs_dir: str, skus) -> dict:
     inp = {}
     for sku in skus:
         open(os.path.join(inputs_dir, sku.replace(':', '_') + '.rgba.png'), 'wb').write(png)
-        inp[sku] = {'input_png_sha256': sha, 'origin': example()}
+        inp[sku] = {'input_png_sha256': sha, 'origin': example(), 'role': 'диван'}      # роль нужна сторожу «ковёр — не 3D» (роли нет → не отправляем)
     with open(os.path.join(inputs_dir, 'inputs.json'), 'w', encoding='utf-8') as f:
         json.dump(inp, f)
     return inp

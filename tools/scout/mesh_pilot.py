@@ -31,6 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mesh_photo as MP  # noqa: E402 — ЕДИНОЕ правило выбора фото меша (ADR-0452)
+import asset_strategy as AS  # noqa: E402 — канон: роли «никогда не 3D» (ковёр, картина) — `no_3d_roles`
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INDEX = os.path.join(HERE, 'candidates-index.json')
@@ -44,7 +45,7 @@ REPEAT_SKUS = 25                    # товаров с повтором на т
 REPEAT_SEEDS = [0, 1, 2]
 
 # Роли, которым 3D-реконструкция не нужна по существу (см. docstring)
-SKIP_ROLES = {'подушка', 'плед', 'покрывало', 'ковёр', 'ковер'}
+SKIP_ROLES = {'подушка', 'плед', 'покрывало'}      # мягкое — только для ВЫБОРКИ пилота; «ковёр, картина — не 3D» — не здесь, а в каноне (`asset_strategy.no_3d_roles`), одним списком на все входы
 
 GLASS = ('стекло', 'хрусталь', 'акрил', 'поликарбонат')
 METAL = ('металл', 'сталь', 'латунь', 'алюминий', 'хром', 'железо', 'чугун')
@@ -131,12 +132,17 @@ def build_sample() -> dict:
     order: list[str] = []                 # порядок первого появления — стабильный
     role_of: dict[str, str] = {}
     sets_map: list[dict] = []
+    no_3d: dict[str, int] = {}                  # пропуски «ковёр — не 3D» (слово владельца) по ролям → в итог выборки
     for n, s in enumerate(sets):
         ids = []
         for role, v in (s.get('items') or {}).items():
             if not isinstance(v, dict) or 'mid' not in v:
                 continue
             base = role.split(' ')[0]     # «кресло 3» → «кресло»
+            if AS.is_no_3d(role):
+                print(f"{AS.NO_3D_LINE.format(role=AS.base_role(role))}: {v['mid']}:{v['eid']}", flush=True)
+                no_3d[AS.base_role(role)] = no_3d.get(AS.base_role(role), 0) + 1
+                continue
             if base in SKIP_ROLES:
                 continue
             pid = f"{v['mid']}:{v['eid']}"
@@ -193,6 +199,7 @@ def build_sample() -> dict:
 
     out = {'seed': SEED, 'source': 'sets3.json', 'sets_total': len(sets_map),
            'sets_full': full, 'skus': len(jobs), 'missing': missing,
+           'no_3d_skipped': sum(no_3d.values()), 'no_3d_by_role': no_3d,
            'generations': sum(len(j['seeds']) for j in jobs),
            'repeat_skus': sorted(rep), 'sets': sets_map, 'jobs': jobs}
     json.dump(out, open(SAMPLE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

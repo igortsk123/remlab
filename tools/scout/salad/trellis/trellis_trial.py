@@ -35,6 +35,10 @@ sys.path.insert(0, os.path.join(SCOUT, 'salad'))
 sys.path.insert(0, os.path.join(SCOUT, 'render_gpu'))
 sys.path.insert(0, HERE)
 import cutout_origin as CORIGIN  # noqa: E402 — метка происхождения входа формы (T-175/9): способ+версия цепочки, источник маски, код, хеши
+import asset_strategy as AS  # noqa: E402 — канон стратегий: список «никогда не 3D» (ковёр, картина) — `no_3d_roles`, один на все входы
+if SCOUT not in sys.path:
+    sys.path.insert(0, SCOUT)
+import no_3d_gate as NG  # noqa: E402 — единый разрешатель роли и сторож «ковёр — не 3D» (ключи всех источников нормализованы; роли нет → в 3D не отправляем)
 import kit_driver as KD  # noqa: E402 — общий вход «отправить задание» (post_job: таймаут по размеру тела, POST без ответа → вопрос воркеру)
 
 CARD = {'class_name': 'RTX 4090 (24 GB)', 'class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b'}
@@ -148,18 +152,19 @@ def put_c_summary_errors(summary: dict) -> list[str]:
     return bad
 
 
+def drop_no_3d_skus(skus: list[str], inputs: dict, meta: dict | None = None, say_fn=None) -> tuple[list[str], dict]:
+    """Ковёр и картина НЕ уходят в 3D (слово владельца, TG 4964/4611): список ролей — ЕДИНЫЙ канон `asset_strategy.no_3d_roles` (`rules/asset-strategies.json`), не второй список здесь.
+    Роль — через ОБЩИЙ разрешатель `no_3d_gate.resolve_roles` (inputs.json → набор `meta` → БД; ключи «1:9»/«1_9»/«1_9@r2» — один товар); роли нет нигде — в 3D НЕ отправляем
+    (Codex 10.12: раньше «роли нет — остаётся»). Настенное зеркало и шкаф с зеркалом идут (TG 4348).
+    → (оставшиеся, итог: no_3d_skipped, no_3d_by_role, no_3d_keys, no_3d_role_unknown, no_3d_unknown_keys); строку на каждого пропущенного пишет сама функция."""
+    return NG.gate(skus, rows=inputs, meta=meta, say=say_fn or say, who='trellis_trial')
+
+
 def drop_ploskie(skus: list[str], inputs: dict, meta: dict | None = None) -> tuple[list[str], list[str]]:
-    """Товары плоских типов (`ploskie_tipy` правила: ковёр, картина — их делает код, не меш) выкидываются из пакета ДО старта строкой «плоский тип: пропуск».
-    Роль — из inputs.json, иначе из набора (`meta`); роли нет — остаётся. Настенное зеркало и шкаф с зеркалом идут (TG 4348)."""
-    flat = {x.strip() for x in put_c_rules()['ploskie_tipy']}
-    keep, skipped = [], []
-    for k in skus:
-        role = ((inputs.get(k) or {}).get('role') or ((meta or {}).get(k) or {}).get('role') or '').strip()
-        if role in flat:
-            skipped.append(f'плоский тип: пропуск {k} ({role})')
-        else:
-            keep.append(k)
-    return keep, skipped
+    """Прежний вид для вызовов и тестов: (оставшиеся, строки отказа) — через `drop_no_3d_skus`."""
+    lines: list[str] = []
+    keep, _ = drop_no_3d_skus(skus, inputs, meta, lines.append)
+    return keep, lines
 
 
 RESULTS_ROOT = os.path.expanduser('~/remlab-logs/mesh-models-1118')
@@ -767,11 +772,11 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     skus = a.skus or [k for k, v in inputs.items() if isinstance(v, dict) and v.get('input_png_sha256')]      # без --skus — весь набор из inputs.json (30 товаров)
     _sp = a.set or os.path.join(os.path.dirname(os.path.abspath(a.inputs)), 'set30.json')
     _meta = {x['sku']: x for x in json.load(open(_sp, encoding='utf-8'))} if os.path.exists(_sp) else {}
-    skus, _flat = drop_ploskie(skus, inputs, _meta)       # плоские типы (ковёр, картина) — до метки происхождения, группы и денег
-    for _line in _flat:
-        say(_line)
+    skus, _no3d = drop_no_3d_skus(skus, inputs, _meta)    # ковёр и картина — не 3D (канон `no_3d_roles`): до метки происхождения, группы и денег; строку на каждого печатает сама функция
+    if result is not None:
+        result['no_3d'] = _no3d
     if not skus:
-        say('ОТКАЗ: все товары — плоские типы (ковёр, картина): в пакет нечего слать, группа не создаётся')
+        say(f'ОТКАЗ: все товары — «не 3D» (ковёр, картина; пропущено {_no3d["no_3d_skipped"]}): в пакет нечего слать, группа не создаётся')
         return 2
     perr = CORIGIN.inputs_errors(inputs, [k for k in skus if k in inputs], a.inputs)      # метка в inputs.json И внутри PNG, sha файла — ДО группы и денег
     if perr:
@@ -959,7 +964,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         say(f'группа {name} уже есть ({(g.get("current_state") or {}).get("status")}) — не пересоздаю молча (другая --suffix)')
         return 2
     summary = {'group': name, 'model': a.model, 'image': a.image, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'jobs': [], 'failed': 0,
-               'stop_verified': False, 'stopped_by': None, **KD.API_COUNTERS}
+               'stop_verified': False, 'stopped_by': None, **KD.API_COUNTERS, **_no3d}      # _no3d: пропуски «ковёр — не 3D» — в итог прогона (no_3d_skipped, no_3d_by_role, no_3d_keys)
     if result is not None:
         result['summary'] = summary
     code, resp, _n = KD.api_retry(MG, '', 'POST', body, name, say, sleep, None, summary)       # общий вход: 504 → ищем группу по имени, 503 → повтор; счётчики — в итог (T-20261123-03/1)

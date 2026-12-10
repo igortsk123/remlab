@@ -9,6 +9,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
+os.environ.setdefault('NO_3D_DB', '0')      # сторож «ковёр — не 3D» ищет роль в БД; тесту база не нужна (T-20261210-p-kovry)
 import loop5 as L  # noqa: E402
 
 ALLOW_OLD = 'тест потолка Salad: вход круга здесь не предмет проверки'     # ворота входа круга (T-175/10) зовутся до всего; тесты ниже проверяют другое — обход ключом

@@ -126,6 +126,10 @@ bake_started_at = Q.bake_started_at
 
 def run(a, api: Api, sleep=time.sleep, clock=time.time, popen=subprocess.Popen) -> int:
     runs = S.parse_runs(a.runs)
+    runs, no_3d = S.drop_no_3d_runs(runs)                  # ковёр и картина не красим: до пода и денег (слово владельца, канон `no_3d_roles`)
+    if not runs:
+        say(f'ОТКАЗ: все прогоны — «не 3D» (ковёр, картина; пропущено {no_3d["no_3d_skipped"]}) — под не создаю')
+        return 5
     spec = S.weights_for(runs)
     urls = S.weight_urls(spec, S.load_weights_catalog())
     name = f'trial-sg-rp-{a.suffix}'
@@ -160,7 +164,7 @@ def run(a, api: Api, sleep=time.sleep, clock=time.time, popen=subprocess.Popen) 
         say(f'!! цена ${price}/ч выше допустимых ${a.max_price}/ч — удаляю')
         terminate(api, pod)
         return 2
-    summary = {'pod': pod, 'image': a.image, 'price_usd_h': price, 'cap_usd': a.cap, 'weights': spec, 'runs': [], 'failed': 0, 'stopped_by': None, 'terminated': False}
+    summary = {'pod': pod, 'image': a.image, 'price_usd_h': price, 'cap_usd': a.cap, 'weights': spec, 'runs': [], 'failed': 0, 'stopped_by': None, 'terminated': False, **no_3d}
     os.makedirs(a.out, exist_ok=True)
     base = f'https://{pod}-{PORT}.proxy.runpod.net'
     relay, running_at, ready_at, last_minute, last_say = None, None, None, 0.0, 0.0

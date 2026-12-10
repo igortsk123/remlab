@@ -1972,7 +1972,7 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
     os.makedirs(a.out, exist_ok=True)
     summary = {'group': name, 'image': a.image, 'image_gib': image_gib, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'probe_cap_usd': a.probe_cap,
                'work_type': spec.work_type, 'profile': prof, 'profile_basis': basis_text(prof), 'jobs': {}, 'failed': 0, 'stop_verified': False, 'stopped_by': None,
-               **API_COUNTERS}
+               **API_COUNTERS, **(getattr(a, 'no_3d', None) or {})}      # no_3d: пропуски «ковёр — не 3D» драйвера пробы (no_3d_skipped, no_3d_by_role, no_3d_keys) — в итог прогона (T-20261210-p-kovry)
     if result is not None:
         result['summary'] = summary
     if adopt:

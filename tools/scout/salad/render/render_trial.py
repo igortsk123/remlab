@@ -32,6 +32,8 @@ import kit_worker as KW  # noqa: E402
 import pose_trial as PT  # noqa: E402  — общие куски пакетной пробы: безопасная распаковка
 import worker_render as WR  # noqa: E402
 from kit_driver import Gateway, say  # noqa: E402
+sys.path.append(os.path.abspath(os.path.join(HERE, '..', '..')))                          # tools/scout: no_3d_gate (сторож «ковёр — не 3D»)
+import no_3d_gate as NG  # noqa: E402
 
 WORK_TYPE = 'forms_render'                                        # профиль ресурсов: rules/salad-resources.json (T-186/1) — карта, vCPU, RAM, диск, shm, тариф только оттуда
 CARD = KD.resource_profile(WORK_TYPE)['card']
@@ -169,6 +171,7 @@ def main() -> int:
     r = load_rules()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--image', help='образ группы: имя@sha256:digest (по тегу — отказ, ADR-0137)')
+    ap.add_argument('--catalog', default='', help='выгрузка каталога [{sid,name,role,params}]: роль для сторожа «ковёр — не 3D» (иначе — из БД)')
     ap.add_argument('--skus', default='', help='ключи товаров через запятую (список — аргументом, в код не зашит)')
     ap.add_argument('--seats', default='', help='из --skus: сидячие (диван/кресло/стул/кушетка) — им добавляется низкий боковой вид')
     ap.add_argument('--glb-dir', default=os.path.expanduser('~/remlab-logs/t178-forms-1122/forms-out'))
@@ -201,6 +204,12 @@ def main() -> int:
     if a.stop_only:
         MG.env_from_file()
         return 0 if KD.stop_ladder(BR, f'{PREFIX}-{a.suffix}') else 1
+    if a.skus:                                                  # ковёр и картина — не 3D (слово владельца TG 4964/4611): до группы, денег и воркера
+        _k, a.no_3d = NG.gate([s for s in a.skus.split(',') if s], catalog_path=a.catalog or None, say=say, who='render_trial')
+        a.skus = ','.join(_k)
+        a.seats = ','.join(s for s in a.seats.split(',') if s in _k)
+        if not _k:
+            sys.exit('все товары входа — «не 3D» (ковёр, картина): отправлять нечего')
     if not a.skus or not a.image:
         sys.exit('нужны --image и --skus')
     return run(a, MG, BR)

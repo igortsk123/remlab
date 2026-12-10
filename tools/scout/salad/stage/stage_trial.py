@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.join(SALAD, 'parts'))                                
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..', '..', 'render_gpu')))       # bench_run (group_state/instances/stop_and_verify)
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'scout'))
 import circle_origin as CO  # noqa: E402  (ворота входа круга, T-175/10)
+import no_3d_gate as NG  # noqa: E402  (сторож «ковёр — не 3D», слово владельца TG 4964/4611)
 import kit_driver as KD  # noqa: E402
 import kit_worker as KW  # noqa: E402
 import worker_stage as WS  # noqa: E402
@@ -78,6 +79,13 @@ def build_body(name: str, image: str, tier: str, class_id: str, auth: dict, life
     if worker_z:
         command, env['KIT_WORKER_Z'] = worker_command()[0], worker_z
     return KD.group_body(name, image, tier, class_id, PORT, env, auth, command, work_type=WORK_TYPE, variant=variant)
+
+
+def gate_no_3d(a, inputs: dict[str, dict]) -> dict[str, dict]:
+    """Убрать из входа товары «не 3D» (ковёр, картина — канон `asset_strategy.no_3d_roles`, слово владельца TG 4964/4611) ДО ворот входа, группы и денег. Роль — из строки входа,
+    иначе из `--catalog`, иначе из БД (`no_3d_gate`). Строка на каждого пропущенного — в лог; счётчик — в `a.no_3d` (его читает `kit_driver.run_probe` → итог прогона)."""
+    keep, a.no_3d = NG.gate(list(inputs), rows=inputs, catalog_path=getattr(a, 'catalog', '') or None, say=say, who='stage_trial')
+    return {k: inputs[k] for k in keep}
 
 
 def load_inputs(path: str) -> dict[str, dict]:
@@ -685,7 +693,10 @@ def main() -> int:
     inputs = load_inputs(a.inputs) if a.inputs else (seam_inputs(a.fill_root, a.vis_root, a.skus) if from_fill else vis_inputs(a.vis_root, a.skus))
     if not inputs:
         sys.exit('нет товаров для пакета')
-    o_rows = json.load(open(a.origin_rows, encoding='utf-8')) if a.origin_rows else {}
+    inputs = gate_no_3d(a, inputs)                                       # ковёр и картина — не 3D, ни этап 06, ни 07, ни шов, ни 08 (слово владельца, канон `no_3d_roles`): до ворот входа, группы и денег
+    if not inputs:
+        sys.exit(f'все товары — «не 3D» (ковёр, картина; пропущено {a.no_3d["no_3d_skipped"]}): нечего считать, группа не создаётся')
+    o_rows =json.load(open(a.origin_rows, encoding='utf-8')) if a.origin_rows else {}
     CO.starter_gate({s: {**(o_rows.get(s) or {}), **{k: v for k, v in (inputs[s] or {}).items() if k in ('glb', 'photo', 'pose_run', 'card')}} for s in inputs},
                     who='stage_trial', out_dir=os.path.join(a.out, '_origin-' + (a.suffix or 'x')), dry=not a.apply, allow_old=a.allow_old_origin, catalog=os.path.expanduser(a.catalog) if a.catalog else None,
                     pose_roots=[p for p in a.pose_root.split(',') if p], say=say)          # ВОРОТА ВХОДА КРУГА до создания группы Salad (T-175/10): отказ без --allow-old-origin = SystemExit(3)
