@@ -4738,25 +4738,33 @@ function areaBind(svg){
   svg.addEventListener('click',go,true);
   svg.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e);},true);
 }
-// ЗОНА ПРАВКИ — БОЛЬШАЯ (владелец TG 5105/5110/5112/5113). Мышью — число, ✎ и поле, не меньше AREA_HIT; название — 3D.
-// Пальцем — ВСЯ подпись комнаты (название, площадь, ✎) с полем AREA_F.pad, не меньше 64×56; 3D — остальное поле комнаты. Тесно по
-// высоте — зона прижимается к краю с подписью и оставляет под 3D полосу AREA_F.free; не выходит и это — вся комната под правку.
+// ЗОНА ПРАВКИ — БОЛЬШАЯ, НО НЕ ВСЯ КОМНАТА (владелец TG 5105/5110/5112/5113, директор 10.12). Мышью — число, ✎ и поле, не меньше
+// AREA_HIT; название — 3D. Пальцем — ВСЯ подпись комнаты (название, площадь, ✎) с полем AREA_F.pad, не меньше 64×56, но не больше
+// AREA_F.share площади комнаты на экране `A`: тесно — поле сжимается до 44×44, а зона прижимается к стороне подписи, чтобы свободная часть
+// комнаты была одним куском. Комната так мала, что и 44×44 больше этой доли, — правка только по площади с ✎, название открывает 3D
+// (`only`); если при 44×44 свободной полосы под палец (24 px) не остаётся ни в одну сторону, зона сжимается к самой строке площади.
 // Прозрачный прямоугольник лежит ПОД подписями (чужая подпись остаётся своей). Свой `onclick` — чтобы палец считал зону нажимаемой и не
 // отдавал нажатие комнате (само нажатие забирает `areaBind`). Все размеры — px на экране
-const AREA_HIT=44, AREA_PAD=10, AREA_F={w:64,h:56,pad:24,free:24};
-function areaBox(b,R,name,finger){
+const AREA_HIT=44, AREA_PAD=10, AREA_F={w:64,h:56,pad:24,share:0.6};
+function areaBox(b,R,name,finger,A){
   const mid=(c,len,from,to)=>to-from>=len?Math.max(from+len/2,Math.min(to-len/2,c)):(from+to)/2;
   if(!finger){const w=Math.max(AREA_HIT,b.width+AREA_PAD*2), h=Math.max(AREA_HIT,b.height+AREA_PAD*2); return {l:mid((b.left+b.right)/2,w,R.l,R.r)-w/2,t:mid((b.top+b.bottom)/2,h,R.t,R.b)-h/2,w,h};}
-  const u=name?{l:Math.min(b.left,name.left),r:Math.max(b.right,name.right),t:Math.min(b.top,name.top),b:Math.max(b.bottom,name.bottom)}:{l:b.left,r:b.right,t:b.top,b:b.bottom};
-  const F=AREA_F, cx=(u.l+u.r)/2, cy=(u.t+u.b)/2, H=R.b-R.t;
-  let w=Math.max(F.w,u.r-u.l+F.pad*2), x=mid(cx,w,R.l,R.r);
-  if(R.r-R.l<w+F.pad){w=Math.max(F.w,R.r-R.l); x=(R.l+R.r)/2;}                     // сбоку не остаётся полосы под палец — на всю ширину
-  let h=Math.max(F.h,u.b-u.t+F.pad*2), y=mid(cy,h,R.t,R.b);
-  if(H<h+F.free*2){
-    if(H>=F.h+F.free){h=Math.max(F.h,Math.min(h,H-F.free)); y=cy<(R.t+R.b)/2?R.t+h/2:R.b-h/2;}   // полоса под 3D — одна, целиком
-    else{h=Math.max(F.h,H); y=(R.t+R.b)/2;}
+  const F=AREA_F, rw=R.r-R.l, rh=R.b-R.t, cap=F.share*(A||rw*rh);
+  const own={l:b.left,r:b.right,t:b.top,b:b.bottom};
+  const u=name?{l:Math.min(own.l,name.left),r:Math.max(own.r,name.right),t:Math.min(own.t,name.top),b:Math.max(own.b,name.bottom)}:own;
+  // вдоль одной оси: просторно — по середине подписи; тесно (`press`) — от того края комнаты, у которого подпись, не теряя её из зоны
+  const along=(lo,hi,len,from,to,press)=>!press?mid((lo+hi)/2,len,from,to)-len/2:(lo+hi)<(from+to)?Math.min(lo,Math.max(from,hi-len)):Math.max(hi-len,Math.min(to-len,lo));
+  const place=(w,h,v,press,only)=>({l:along(v.l,v.r,w,R.l,R.r,press),t:along(v.t,v.b,h,R.t,R.b,press),w,h,only});
+  // наибольшая зона между (w0,h0) и (w1,h1), которая не больше доли комнаты; меньше (w0,h0) не бывает
+  const fit=(w0,h0,w1,h1)=>{let lo=0,hi=1; if(w1*h1<=cap)return {w:w1,h:h1}; for(let i=0;i<20;i++){const k=(lo+hi)/2; if((w0+(w1-w0)*k)*(h0+(h1-h0)*k)<=cap)lo=k; else hi=k;} return {w:w0+(w1-w0)*lo,h:h0+(h1-h0)*lo};};
+  const big={w:Math.max(F.w,u.r-u.l+F.pad*2),h:Math.max(F.h,u.b-u.t+F.pad*2)}, small={w:Math.max(AREA_HIT,u.r-u.l),h:Math.max(AREA_HIT,u.b-u.t)};
+  if(AREA_HIT*AREA_HIT<=cap&&small.w*small.h<=cap){
+    const q=fit(small.w,small.h,big.w,big.h), narrow=rw-q.w<F.pad*2&&rh-q.h<F.pad*2;
+    return place(q.w,q.h,u,narrow||q.w<big.w||q.h<big.h,false);
   }
-  return {l:x-w/2,t:y-h/2,w,h};
+  const line={w:own.r-own.l,h:own.b-own.t}, hit={w:Math.max(AREA_HIT,line.w),h:Math.max(AREA_HIT,line.h)};
+  const q=rw-hit.w<F.pad&&rh-hit.h<F.pad?fit(line.w,line.h,hit.w,hit.h):hit;
+  return place(q.w,q.h,own,true,true);
 }
 function areaZones(svg){
   const m=svg.getScreenCTM&&svg.getScreenCTM(); if(!m||!m.a||!svg.clientWidth)return;   // план скрыт — позовёт ResizeObserver
@@ -4766,8 +4774,9 @@ function areaZones(svg){
     t.classList.remove('pl-area-hov');   // прежнее поле убрано без `pointerleave` — черта не должна залипнуть
     const r=t.__room; if(!r||t.getAttribute('display')==='none')return;
     const n=t.__name, name=n&&n!==t&&n.getAttribute('display')!=='none'?n.getBoundingClientRect():null;
-    if(n&&n!==t){if(finger&&!n.hasAttribute('data-tr-ic'))n.setAttribute('data-area-name',t.getAttribute('data-area')); else n.removeAttribute('data-area-name');}   // пальцем название — тоже правка
-    const q=areaBox(t.getBoundingClientRect(),{l:r.x*m.a+m.e,t:r.y*m.d+m.f,r:(r.x+r.w)*m.a+m.e,b:(r.y+r.d)*m.d+m.f},name,finger);
+    const P=r.poly&&r.poly.length>=3?r.poly:null, A=(P?Math.abs(P.reduce((s,p,i)=>{const o=P[(i+1)%P.length]; return s+p[0]*o[1]-o[0]*p[1];},0))/2:r.w*r.d)*m.a*m.d;
+    const q=areaBox(t.getBoundingClientRect(),{l:r.x*m.a+m.e,t:r.y*m.d+m.f,r:(r.x+r.w)*m.a+m.e,b:(r.y+r.d)*m.d+m.f},name,finger,A);
+    if(n&&n!==t){if(finger&&!q.only&&!n.hasAttribute('data-tr-ic'))n.setAttribute('data-area-name',t.getAttribute('data-area')); else n.removeAttribute('data-area-name');}   // пальцем название — тоже правка, если комната не тесная
     const S=finger&&svg.getBoundingClientRect&&svg.getBoundingClientRect();   // за краем картинки зона не нажимается — сдвигаем внутрь
     if(S){q.l=Math.max(S.left,Math.min(S.right-q.w,q.l)); q.t=Math.max(S.top,Math.min(S.bottom-q.h,q.t));}
     const z=document.createElementNS('http://www.w3.org/2000/svg','rect');

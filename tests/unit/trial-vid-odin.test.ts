@@ -360,15 +360,32 @@ describe("зона правки площади — большая (TG 5105, 5110
     expect(zone(big, true, { left: 80, top: 80, width: 40, height: 14 }, nameAt(70, 64, 60)).box).toEqual([46, 40, 108, 78]);
     expect(zone(big, true, { left: 90, top: 80, width: 8, height: 14 }).box.slice(2)).toEqual([64, 62]);
   });
-  it("пальцем в тесной комнате: подпись целиком в поле, под 3D остаётся полоса 24 px; совсем тесно — вся комната", () => {
-    // комната 73×81 px: зона 57 по высоте у того края, где подпись; снизу 24 px под 3D
-    expect(zone({ x: 0, y: 0, w: 1.46, d: 1.62 }, true, { left: 12, top: 36, width: 50, height: 14 }, nameAt(8, 20, 58)).box).toEqual([0, 0, 73, 57]);
-    expect(zone({ x: 0, y: 0, w: 1.16, d: 0.76 }, true, { left: 12, top: 12, width: 34, height: 14 }).box).toEqual([-3, -9, 64, 56]);
+  const area = (box: number[]) => box[2]! * box[3]!;
+  it("пальцем: зона не больше 60 % комнаты, подпись внутри, свободная часть — полосой под палец", () => {
+    // комната 73×81 px: полное поле 106×78 не помещается в долю — сжимается
+    const { box } = zone({ x: 0, y: 0, w: 1.46, d: 1.62 }, true, { left: 12, top: 36, width: 50, height: 14 }, nameAt(8, 20, 58));
+    expect(area(box)).toBeLessThanOrEqual(0.6 * 73 * 81 + 60);
+    expect(box[2]).toBeGreaterThanOrEqual(58);
+    expect(box[3]).toBeGreaterThanOrEqual(44);
+    expect(81 - box[3]!).toBeGreaterThanOrEqual(24);
+  });
+  it("пальцем в тесной комнате: правка только по площади, название — 3D; совсем крошечная — зона по самой строке", () => {
+    const named = (room: Room) => {
+      const set: string[] = [], gone: string[] = [];
+      const name = { getAttribute: () => null, hasAttribute: () => false, getBoundingClientRect: () => nameAt(8, 2, 58), setAttribute: (k: string) => void set.push(k), removeAttribute: (k: string) => void gone.push(k) };
+      return { box: zone(room, true, { left: 12, top: 20, width: 34, height: 14 }, name).box, set, gone };
+    };
+    const tight = named({ x: 0, y: 0, w: 1.5, d: 0.9 });   // 75×45 px: 44×44 — меньше 60 %, но с названием уже нет
+    expect([tight.box.slice(2), tight.set, tight.gone]).toEqual([[44, 44], [], ["data-area-name"]]);
+    const tiny = named({ x: 0, y: 0, w: 1, d: 0.9 });      // 50×45 px: 44×44 не оставляет полосы — зона по строке площади
+    expect(area(tiny.box)).toBeLessThanOrEqual(0.6 * 50 * 45 + 60);
+    expect(tiny.box[2]).toBeGreaterThanOrEqual(34);
+    expect(tiny.set).toEqual([]);
   });
   it("пальцем: узкая комната у края плана — зона целиком внутри картинки, за краем она не нажимается", () => {
     const narrow = { x: 0, y: 0, w: 0.6, d: 6 }, label = { left: 2, top: 80, width: 20, height: 14 };
-    expect(zone(narrow, true, label).box.slice(0, 3)).toEqual([-17, expect.any(Number), 64]);
-    expect(zone(narrow, true, label, null, { left: 0, top: 0, right: 500, bottom: 500 }).box.slice(0, 3)).toEqual([0, expect.any(Number), 64]);
+    expect(zone(narrow, true, label).box.slice(0, 3)).toEqual([-19, expect.any(Number), 68]);
+    expect(zone(narrow, true, label, null, { left: 0, top: 0, right: 500, bottom: 500 }).box.slice(0, 3)).toEqual([0, expect.any(Number), 68]);
   });
   it("пальцем название открывает правку, мышью — нет", () => {
     for (const finger of [true, false]) {
