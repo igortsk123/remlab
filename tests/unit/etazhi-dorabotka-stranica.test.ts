@@ -1,11 +1,15 @@
 // «Доработать» на странице этажей (T-20261208-34): расчёты рамки и подсветки, рисунок новой версии и адрес 3D.
 
-import { describe, expect, it } from "vitest";
+import * as React from "react";
+import { describe, expect, it, vi } from "vitest";
 
 import { dorabotkaIn } from "@/contracts/etazhi-dorabotka";
 import type { Izmenenie } from "@/lib/etazhi/stranica/api";
 import { dolyaIz, kolca, oblastIz, podsvetit, union, viewBoxOf, vRamke } from "@/lib/etazhi/stranica/geom";
 import { adres3d, urovniPlana } from "@/lib/etazhi/stranica/risunok";
+import { sdelatVersii } from "@/lib/etazhi/stranica/versii";
+
+import { ITOG } from "../../e2e/etazhi-dorabotka/listy";
 
 const vb = { x: -45, y: -45, w: 890, h: 690 };
 const svg = `<svg width="890" height="690" viewBox="-45 -45 890 690"><text x="200" y="300">Кухня</text><text x="200" y="340" data-area="1">12 м²</text></svg>`;
@@ -67,5 +71,22 @@ describe("новая версия", () => {
     const text = Buffer.from(u.hash.replace("#plan=", ""), "base64url").toString("utf8");
     expect(JSON.parse(text).levels[0].walls[0].id).toBe("w");
     expect(text).not.toMatch(/image_px|sheet_view|px_from|px_to|"length"|"width"|"room"/);
+  });
+});
+
+describe("«Было» в сравнении", () => {
+  vi.stubGlobal("React", React);                       // vitest собирает .tsx классическим JSX — React нужен глобально
+  const versii = (itog: object) => sdelatVersii({ itog: async () => itog } as unknown as Parameters<typeof sdelatVersii>[0], "");
+
+  it("рисуется из итога тем же кодом, что «стало»", async () => {
+    const v = await versii({ ...ITOG, versiya: 2 }).izItoga("z1", null);
+    expect(v.bylo!.map((u) => u.id)).toEqual(v.urovni.map((u) => u.id));
+    expect(v.bylo![0]!.svg).toContain("Спальня");
+    expect(v.urovni[0]!.svg).toContain("Кабинет");
+  });
+
+  it("итог без «было» (старый воркер) — страница берёт свои картинки", async () => {
+    const v = await versii({ ...ITOG, bylo: undefined, versiya: 2 }).izItoga("z2", null);
+    expect(v.bylo).toBeUndefined();
   });
 });

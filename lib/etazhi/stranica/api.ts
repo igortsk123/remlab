@@ -15,7 +15,8 @@ export type ListSvodka = { list: string; id: string; status: Status; reshenie: R
 export type ListSostoyanie = { istoriya: Zapis[]; tekushaya: number; limit: Limit };
 export type Tochka = [number, number];
 export type Izmenenie = DorabotkaIzmenenie;
-export type Itog = { versiya: number; plan: Record<string, unknown>; result: { panels?: unknown[] }; izmeneniya?: Izmenenie[] };
+export type Sborka = { plan: Record<string, unknown>; result: { panels?: unknown[] } };
+export type Itog = Sborka & { versiya: number; izmeneniya?: Izmenenie[]; bylo?: Sborka };
 
 export type Postavleno = { ok: true; id: string } | { ok: false; error: string };
 

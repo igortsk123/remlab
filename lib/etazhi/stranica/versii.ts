@@ -1,9 +1,11 @@
 // «Доработать»: рисунки версий листа. Версия 1 — картинки самой страницы; 2+ — по plan и result итога доработки.
+// В сравнении обе половины рисуются из итога одним кодом (`bylo`): картинки страницы собраны раньше, по прежним правилам рисунка
+// (дверь без стороны — проёмом), и рядом с новым рисунком показали бы «изменения», которых нет.
 
 import type { Api, Itog } from "@/lib/etazhi/stranica/api";
 import { adres3d, narisovat, urovniPlana, type Uroven } from "@/lib/etazhi/stranica/risunok";
 
-export type Versiya = { urovni: Uroven[]; itog: Itog | null; walk3d: string | null };
+export type Versiya = { urovni: Uroven[]; itog: Itog | null; walk3d: string | null; bylo?: Uroven[] };
 export type Original = { plans: string[]; walk: string | null };
 
 async function tekst(url: string): Promise<string> {
@@ -32,7 +34,8 @@ export function sdelatVersii(api: Api, css: string) {
       const itog = await api.itog(id);
       const urovni = itog ? narisovat(itog, css) : [];
       if (!itog || !urovni.length) throw new Error("нет итога доработки");
-      return { urovni, itog, walk3d: pw ? adres3d(pw, itog.plan) : null };
+      const bylo = itog.bylo ? narisovat(itog.bylo, css) : [];
+      return { urovni, itog, walk3d: pw ? adres3d(pw, itog.plan) : null, bylo: bylo.length ? bylo : undefined };
     }),
   };
 }

@@ -161,6 +161,7 @@ def test_sborka_versii_bez_seti(tmp_path):
     z = {'id': 'z1', 'stranica': 'str', 'list': 'e001', 'baza': 1, 'oblast': RAMKA, 'tekst': 'это кабинет'}
     out = W.sdelat(z, R, tmp_path / 'dannye', chitat=chitat, sborka=sborka)
     assert out['versiya'] == 2 and out['zametki'] == 'доработка: назвал' and out['result'] == {'panels': [1]}
+    assert out['bylo'] == {'plan': plan(), 'result': {'panels': []}}            # «Было» на экране — из того же, что и «Стало»
     assert chto(out['vne']) == {('rooms', 'r2', 'изменён')}                    # тронутое вне рамки — пометка, не отказ
     assert kratko(out['izmeneniya']) == [('podpis', 'izmeneno', True), ('podpis', 'izmeneno', False)]
     assert vidno['razmer'] == (900, 400) and vidno['ramka']
@@ -175,6 +176,7 @@ def test_sborka_versii_bez_seti(tmp_path):
     z2 = dict(z, baza=2, oblast='ves_plan')
     out2 = W.sdelat(z2, R, tmp_path / 'dannye', chitat=lambda *a: json.dumps(novyj, ensure_ascii=False), sborka=sborka)
     assert out2['versiya'] == 3 and out2['vne']['n'] == 0
+    assert out2['bylo'] == {'plan': novyj, 'result': {'panels': [1]}}
     with pytest.raises(W.Otkaz):
         W.sdelat(dict(z, baza=9), R, tmp_path / 'dannye', chitat=chitat, sborka=sborka)
     with pytest.raises(W.Otkaz):
