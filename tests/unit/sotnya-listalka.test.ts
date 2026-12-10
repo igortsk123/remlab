@@ -113,3 +113,30 @@ describe("пути картинок тура — относительно стр
     expect(absoluteImagePaths({ a: ["img/a.jpg", "../dimg/b.JPG", { c: "https://h/i.png" }], d: "/api/route" })).toEqual([]);
   });
 });
+
+describe("«Все листы» — сетка плиток (директор 10.12)", () => {
+  const src = part("function pgUrl(", "function pgSwipe(");
+  const u = new Function(`${src}\nreturn {pgUrl:pgUrl,pgGridUrl:pgGridUrl,pgPlanImg:pgPlanImg};`)() as {
+    pgUrl(s: string, h: string, id: string): string; pgGridUrl(s: string, h: string, on: boolean): string; pgPlanImg(x: { id: string; list?: string }): string;
+  };
+  it("адрес сетки — тот же лист плюс vse; переход на лист сетку из адреса убирает", () => {
+    expect(u.pgGridUrl("?p=e001-aa&lang=en", "#plan", true)).toBe("?p=e001-aa&lang=en&vse=1#plan");
+    expect(u.pgGridUrl("?p=e001-aa&vse=1", "", false)).toBe("?p=e001-aa");
+    expect(u.pgUrl("?p=e001-aa&vse=1", "", "e002-bb")).toBe("?p=e002-bb");
+    expect(u.pgPlanImg({ id: "e002-bb", list: "../img/e002-bb-list.jpg" })).toBe("../img/e002-bb-plan.jpg");
+    expect(u.pgPlanImg({ id: "e002-bb" })).toBe("../img/e002-bb-plan.jpg");
+  });
+  it("плитка на каждый лист: лист, наш план, номер; текущий выделен", () => {
+    const body = el("body") as El & { id?: string };
+    const doc = { createElement: el, body, documentElement: { style: {} as Record<string, string> }, baseURI: "https://h/x/t/" };
+    new Function("document", "$", "T", "S", "PL", "location", "pgUrl", "pgPlanImg", "gridClose", `${part("function gridShow(){", "function gridHide(){")}\ngridShow();`)(
+      doc, () => null, (ru: string) => ru, { sheets: [{ id: "e001-aa", list: "../img/e001-aa-list.jpg" }, ...list.slice(1)] }, "e001-aa", { search: "?p=e001-aa" }, u.pgUrl, u.pgPlanImg, () => {});
+    const [head, tiles] = body.kids[0]!.kids as [El, El];
+    expect(texts(head)).toEqual(["Все листы · 3", "✕"]);
+    expect(tiles.kids.map((a) => a.className)).toEqual(["pgT on", "pgT", "pgT"]);
+    const imgs = (a: El) => a.kids.flatMap((w) => w.kids).map((i) => (i as El & { src?: string }).src);
+    expect(imgs(tiles.kids[0]!)).toEqual(["https://h/x/img/e001-aa-list.jpg", "https://h/x/img/e001-aa-plan.jpg"]);
+    expect(imgs(tiles.kids[1]!)).toEqual(["https://h/x/img/e002-bb-plan.jpg"]);   // без исходного листа — только план
+    expect(tiles.kids.map((a) => texts(a).at(-1))).toEqual(["1", "2", "3"]);
+  });
+});

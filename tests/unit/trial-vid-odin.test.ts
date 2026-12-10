@@ -40,6 +40,27 @@ describe("адрес: комната по умолчанию не выбрана
   });
 });
 
+describe("адрес после открытия окна комнаты (Codex ход 44)", () => {
+  const open = (from: number) => {
+    const loc = { hash: "#plan" };
+    let shown = false;
+    run<void>(`var cur=${from};
+      function curVid(){return ["room-a","room-b"][cur];}
+      function pickVariant(i){cur=i; syncHash();}
+      ${fn("hashFor")}\n${fn("syncHash")}\n${cut("function vwOpenVariant(", "\nfunction openLiveWindow(")}
+      vwOpenVariant(1);`, {
+      vidOdin: () => true, curScreen: () => "plan", location: loc, history: { state: null, replaceState: (_s: unknown, _t: string, h: string) => { loc.hash = h; } },
+      window: {}, document: { getElementById: () => ({ classList: { contains: () => shown } }) },
+      allVariants: () => [{ id: "room-a" }, { id: "room-b" }], openLiveWindow: () => { shown = true; }, homeSeen: () => {}, roomIdOf: () => "r",
+    });
+    return loc.hash;
+  };
+  it("другая комната и уже выбранная — в адресе «#v=» открытой", () => {
+    expect(open(0)).toBe("#v=room-b");
+    expect(open(1)).toBe("#v=room-b");
+  });
+});
+
 describe("ряд режимов окна комнаты", () => {
   const row = (odin: boolean, EN: boolean) => run<string>(`${fn("vwModesHtml")}\nreturn vwModesHtml(${EN});`, {
     vidOdin: () => odin, VW: { mode: "walk" }, window: { __vidyKvartiry: { has: () => true } },
@@ -106,13 +127,21 @@ describe("страница плана — только 2D (TG 4624–4626)", () 
     expect(open3d(true)).toEqual([["квартира", "walk"]]);
     expect(open3d(false)).toEqual([["комната", 1], ["режим", "walk"]]);
   });
-  const px = (natural: number, nameEm: number, w: number, h: number) =>
-    run<{ name: number; rest: number; show: boolean }>(`${cut("function planLabelPx(", "// PLANTYPO END")}\nreturn planLabelPx(${natural},${nameEm},${w},${h},2);`, {});
-  it("подписи одной шкалой: имя 13–16 px, площадь на ступень меньше, не мельче 11; не влезает — только площадь", () => {
-    expect(px(20, 5, 300, 200)).toEqual({ name: 16, rest: 14, show: true });
-    expect(px(7, 5, 300, 200)).toEqual({ name: 13, rest: 11, show: true });
-    expect(px(12, 6, 74, 200)).toEqual({ name: 11.5, rest: 11, show: true });
-    expect(px(7, 7, 60, 60)).toEqual({ name: 11, rest: 11, show: false });
+  const typo = <T,>(call: string) => run<T>(`${cut("function planLabelSteps(", "// PLANTYPO END")}\nreturn ${call};`, {});
+  it("подписи одной шкалой: имя 13–16 px вниз до 11, площадь на ступень меньше, не мельче 11; в конце — только площадь", () => {
+    const st = typo<{ name: number; rest: number; show: boolean }[]>("planLabelSteps(20)");
+    expect(st[0]).toEqual({ name: 16, rest: 14, show: true });
+    expect(st.slice(-2)).toEqual([{ name: 11, rest: 11, show: true }, { name: 11, rest: 11, show: false }]);
+    expect(typo<{ name: number }[]>("planLabelSteps(7)")[0]!.name).toBe(13);
+  });
+  it("подпись не пересекает полотно двери: уходит в свободное место, а не влезает — только площадь", () => {
+    expect(typo<boolean>("planSegHit([0,0],[4,4],{x0:1,y0:1,x1:2,y1:2})")).toBe(true);
+    expect(typo<boolean>("planSegHit([0,0],[4,0],{x0:1,y0:1,x1:2,y1:2})")).toBe(false);
+    // комната 100×60, дверь — по вертикали x=50: имя шириной 70 нигде не встаёт, одна площадь (30) — встаёт сбоку
+    const free = "R=>R.x0>=0&&R.x1<=100&&R.y0>=0&&R.y1<=60&&!planSegHit([50,0],[50,60],R)";
+    const size = "z=>({w:z.show?70:30,h:20})";
+    const spots = "[[50,30],[20,30],[80,30]]";
+    expect(typo<{ z: { show: boolean }; p: number[] }>(`planLabelPlace(planLabelSteps(13),${spots},${size},[${free}])`)).toMatchObject({ z: { show: false }, p: [20, 30] });
   });
   it("плашки о масштабе нет; прежний вид и /demo — как были", () => {
     const st = (odin: boolean) => run<{ st: unknown; more: string[] }>(`${fn("trAccInfo")}\nreturn trAccInfo([]);`, {
@@ -122,6 +151,22 @@ describe("страница плана — только 2D (TG 4624–4626)", () 
     });
     expect(st(true)).toMatchObject({ st: null, more: [] });
     expect(st(false).st).toEqual({ t: "Масштаб не подтверждён" });
+  });
+});
+
+describe("кнопки «3D» комнат и 3D-страница (TG 4643/4645)", () => {
+  it("кнопка комнаты открывает 3D этой комнаты и не срабатывает дважды", () => {
+    const node = () => ({ style: {} as Record<string, string>, on: {} as Record<string, (e: unknown) => void>, setAttribute: () => {}, appendChild: () => {},
+      addEventListener(t: string, f: (e: unknown) => void) { this.on[t] = f; } });
+    const made: ReturnType<typeof node>[] = [], log: string[] = [];
+    run<void>(`${fn("planBtn3d")}\nplanBtn3d({appendChild:()=>{}},"Кухня",1,1,0.2,open);`, {
+      document: { createElementNS: () => { const n = node(); made.push(n); return n; } }, open: () => log.push("кухня"),
+    });
+    made[0]!.on.click!({ preventDefault: () => {}, stopPropagation: () => log.push("стоп") });
+    expect(log).toEqual(["стоп", "кухня"]);
+  });
+  it("в копии плана на весь экран кнопок нет", () => {
+    expect(html).toContain("svg.querySelectorAll('[data-3d]')");
   });
 });
 
@@ -153,5 +198,38 @@ describe("цена у плоскостей с фото", () => {
   it("оба списка берут одно правило; точка перед «В магазин» — только после «Заменить»", () => {
     expect(html.match(/trFlatGoods\(own,a\)/g)).toHaveLength(3);
     expect(html).toContain("own.strategy!=='ceiling_over'&&!box?' · ':''");
+  });
+});
+
+describe("тесная комната: площадь вдоль, без «м²» или спрятана — но не на двери и не на соседней подписи", () => {
+  type Txt = { textContent: string; a: Record<string, string>; setAttribute(k: string, v: unknown): void; removeAttribute(k: string): void; getAttribute(k: string): string | null; getComputedTextLength(): number };
+  const txt = (textContent: string): Txt => ({ textContent, a: {},
+    setAttribute(k, v) { this.a[k] = String(v); }, removeAttribute(k) { delete this.a[k]; }, getAttribute(k) { return this.a[k] ?? null; },
+    getComputedTextLength() { return this.textContent.length * 0.55 * Number(this.a["font-size"] ?? 0.3); } });
+  const draw = (w: number, d: number) => {
+    const texts = [txt("Санузел"), txt("~2,49 м²")], tips: { textContent: string }[] = [];
+    const g = { querySelector: () => null, appendChild: (n: { textContent: string }) => { tips.push(n); return n; } };
+    const r = { id: "wc", x: 0, y: 0, w, d };
+    run<void>(`${fn("trInPoly")}\n${cut("function planLabelSteps(", "// PLANTYPO END")}\n${fn("planTypo")}
+      planTypo({getScreenCTM:()=>({a:40}),clientWidth:300}, LBL, {rooms:[r],furn:[],lines:[]});`, {
+      r, LBL: [{ r, g, cx: w / 2, cy: d / 2, fs: 0.3, k: 1, area: 1, name: "Санузел", texts }], document: { createElementNS: () => ({ textContent: "" }) },
+    });
+    return { area: texts[1]!, name: texts[0]!, tips };
+  };
+  it("узкая высокая — площадь повёрнута вдоль", () => {
+    const o = draw(0.5, 3);
+    expect(o.area.a.display).toBeUndefined();
+    expect(o.area.a.transform).toMatch(/^rotate\(-90 /);
+    expect(o.name.a.display).toBe("none");
+  });
+  it("крошечная — ничего не кладём, имя и площадь остаются подсказкой", () => {
+    const o = draw(0.3, 0.3);
+    expect([o.name.a.display, o.area.a.display]).toEqual(["none", "none"]);
+    expect(o.tips.map((x) => x.textContent)).toEqual(["Санузел, ~2,49 м²"]);
+  });
+  it("чуть уже строки — без «м²»", () => {
+    const o = draw(1.35, 0.6);
+    expect(o.area.textContent).toBe("~2,49");
+    expect(o.area.a.transform).toBeUndefined();
   });
 });
