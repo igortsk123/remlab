@@ -131,6 +131,55 @@ def pometit_v_result(res: dict, plan: dict, pravila: dict = None) -> int:
     return n
 
 
+def pometit_d(d: dict, plan: dict = None, pravila: dict = None) -> int:
+    """Метка «~» в готовом файле тура `d/<лист>.json` (комнаты `trial.panels[0].rooms[]` с `src_id` вида `p0-r{j}`): то же правило, что `pometit_v_result`.
+    Есть `plan` (plan-clean.json) — по нему; нет — «площадь напечатана» = у комнаты есть флаг `area_from_label` (так её отметил переходник). Выключатели — как у `pometit_v_result`."""
+    panels = ((d or {}).get('trial') or {}).get('panels') or []
+    if not panels:
+        return 0
+    rooms = panels[0].get('rooms') or []
+    ids = [str(r.get('src_id') or '') for r in rooms]
+    if plan is None:
+        j = [int(i[4:]) for i in ids if i.startswith('p0-r') and i[4:].isdigit()]
+        pl = [{'area': None} for _ in range((max(j) + 1) if j else 0)]
+        for r, i in zip(rooms, ids):
+            if i.startswith('p0-r') and i[4:].isdigit() and 'area_from_label' in (r.get('flags') or []):
+                pl[int(i[4:])] = {'area': 1.0}
+        plan = {'levels': [{'rooms': pl}]}
+    res = {'panels': [{'rooms': [{'id': i, 'flags': []} for i in ids]}]}
+    n = pometit_v_result(res, plan, pravila)
+    for r, x in zip(rooms, res['panels'][0]['rooms']):
+        if 'area_approx' in x['flags']:
+            r['flags'] = list(dict.fromkeys(list(r.get('flags') or []) + ['area_approx']))
+            r['area_approx'] = True
+            r['area_by'] = x['area_by']
+    return n
+
+
+def _cli(argv: list) -> int:
+    """python3 -I ploshchadi_primernye.py metka <файл.json> [--plan plan-clean.json] [--out файл]: файл — `d/<лист>.json` тура или `result.json` /try; метка ставится с ВКЛЮЧЁННЫМ
+    выключателем `metka_v_itoge` (для тестового сайта сотни; живой /try берёт выключатель из json). Печатает число помеченных комнат."""
+    import argparse
+    ap = argparse.ArgumentParser(prog='ploshchadi_primernye.py')
+    ap.add_argument('rezhim', choices=['metka'])
+    ap.add_argument('fajl')
+    ap.add_argument('--plan')
+    ap.add_argument('--out')
+    a = ap.parse_args(argv)
+    d = json.loads(Path(a.fajl).read_text(encoding='utf-8'))
+    plan = json.loads(Path(a.plan).read_text(encoding='utf-8')) if a.plan else None
+    vkl = {'metka_v_itoge': True}
+    if isinstance(d.get('trial'), dict):
+        n = pometit_d(d, plan, vkl)
+    else:
+        if plan is None:
+            raise SystemExit('для result.json нужен --plan (plan-clean.json)')
+        n = pometit_v_result(d, plan, vkl)
+    Path(a.out or a.fajl).write_text(json.dumps(d, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    print(n)
+    return 0
+
+
 def pravka(komnaty: list, id_komnaty, znachenie, total=None, pravila: dict = None) -> dict:
     """Человек поправил площадь комнаты: она точная (`area_approx: false`, `area_by: "человек"`), остальные примерные пересчитаны. Тот же ответ, что у `pereschitat`.
     Число не больше нуля или комнаты нет — ValueError (правка не принимается)."""
@@ -145,3 +194,8 @@ def pravka(komnaty: list, id_komnaty, znachenie, total=None, pravila: dict = Non
             r['area_by'] = pr['area_by_chelovek']
             return pereschitat(rez, total, pravila)
     raise ValueError('нет такой комнаты')
+
+
+if __name__ == '__main__':
+    import sys
+    raise SystemExit(_cli(sys.argv[1:]))

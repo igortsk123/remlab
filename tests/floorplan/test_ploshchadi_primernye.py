@@ -166,3 +166,44 @@ def test_metka_v_itoge_e038_vse_komnaty_pomecheny():
     res = {'panels': [{'rooms': [{'id': 'p0-r%d' % j, 'areaM2': 1.0, 'flags': []} for j in range(8)]}]}
     assert P.pometit_v_result(res, plan, {'metka_v_itoge': True}) == 8
     assert all('area_approx' in r['flags'] and r['area_by'] == 'код' for r in res['panels'][0]['rooms'])
+
+
+# ── готовые файлы тура: pometit_d и командная строка `metka` (тестовый сайт сотни) ──────────────────────────────────────────────────────
+
+def _d_file():
+    return {'trial': {'panels': [{'rooms': [
+        {'id': 'hall-1', 'src_id': 'p0-r0', 'areaM2': 6.6, 'flags': ['area_from_label']},
+        {'id': 'corr', 'src_id': 'p0-r1', 'areaM2': 7.85, 'flags': []},
+        {'id': 'loj', 'src_id': 'p0-r2', 'areaM2': 3.0, 'flags': ['outdoor']}]}]}}
+
+
+def test_pometit_d_bez_plana_po_flagu_area_from_label():
+    d = _d_file()
+    assert P.pometit_d(d, None, {'metka_v_itoge': True}) == 2
+    po = {r['id']: r for r in d['trial']['panels'][0]['rooms']}
+    assert 'area_approx' not in po['hall-1']['flags'] and 'area_approx' not in po['hall-1']
+    assert po['corr']['flags'] == ['area_approx'] and po['corr']['area_approx'] is True and po['corr']['area_by'] == 'код'
+    assert po['loj']['flags'] == ['outdoor', 'area_approx']
+    assert P.pometit_d(d, None, {'metka_v_itoge': True}) == 2 and po['corr']['flags'] == ['area_approx']     # повтор не дублирует
+
+
+def test_pometit_d_s_planom_i_po_umolchaniyu_vyklyuchena():
+    d = _d_file()
+    assert P.pometit_d(d) == 0 and 'area_approx' not in str(d)
+    plan = {'levels': [{'rooms': [{'area': 6.6}, {'area': 9.0, 'area_approx': True}, {'area': 3.0}]}]}
+    assert P.pometit_d(d, plan, {'metka_v_itoge': True}) == 1
+    assert d['trial']['panels'][0]['rooms'][1]['area_by'] == 'нейросеть'
+    assert P.pometit_d({}, None, {'metka_v_itoge': True}) == 0
+
+
+def test_cli_metka_vklyuchaet_vyklyuchatel_sam(tmp_path):
+    import subprocess
+    f = tmp_path / 'd.json'
+    f.write_text(json.dumps(_d_file(), ensure_ascii=False), encoding='utf-8')
+    r = subprocess.run([sys.executable, '-I', str(KORNI / 'tools' / 'floorplan' / 'etazhi' / 'ploshchadi_primernye.py'), 'metka', str(f), '--out', str(tmp_path / 'o.json')],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.strip() == '2', r.stderr
+    o = json.loads((tmp_path / 'o.json').read_text(encoding='utf-8'))
+    assert o['trial']['panels'][0]['rooms'][1]['area_approx'] is True
+    assert 'area_approx' not in f.read_text(encoding='utf-8')                                      # без --out исходный не тронут, пока не просили
+    assert P.PRAVILA['metka_v_itoge'] is False                                                     # json не менялся: живой /try по выключателю
