@@ -213,8 +213,18 @@ export function doorwayFrame({ poly, openings, items, canStand, leafDeg = 30 }: 
 }
 
 export function startFrame(input: StartInput): StartFrame | null {
-  if (!input.tight) return insideFrame(input);
-  return doorwayFrame(input) ?? insideFrame(input) ?? doorwayFrame(input, TIGHT, true);
+  const old = insideFrame(input);
+  if (!input.tight) return old;
+  const door = doorwayFrame(input);
+  // ПРАВИЛО НЕ УХУДШАЕТ НИ ОДНУ КОМНАТУ: от двери стена в середине кадра ближе, чем из прежней точки, — остаётся прежняя
+  if (door && old && frameSightCm(input, old) > frameSightCm(input, door)) return old;
+  return door ?? old ?? doorwayFrame(input, TIGHT, true);
+}
+
+/** До ближайшей стены или створки в середине кадра (лучи `VIEW_RAYS_DEG`) — мерка «в упор», см. */
+export function frameSightCm({ poly, openings, leafDeg = 30 }: StartInput, f: StartFrame): number {
+  const heading = (Math.atan2(f.target.x - f.x, f.target.y - f.y) * 180) / Math.PI, leaves = leafSegments(poly, openings, leafDeg);
+  return Math.min(...VIEW_RAYS_DEG.map((d) => sightCm(poly, leaves, f.x, f.y, heading + d) ?? 0));
 }
 
 function insideFrame({ poly, openings, items, tvs = [], canStand }: StartInput): StartFrame | null {

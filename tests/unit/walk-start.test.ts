@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { insidePoly, type Pt } from "@/lib/viewer3d/poly-geometry";
-import { hitsWindow, startFrame, VIEW_RAYS_DEG, wallDist, wallHit, type StartFrame, type StartInput, doorwayFrame, isTightRoom, leafSegments, sightCm } from "@/lib/viewer3d/walk-start";
+import { hitsWindow, startFrame, VIEW_RAYS_DEG, wallDist, wallHit, type StartFrame, type StartInput, doorwayFrame, isTightRoom, leafSegments, sightCm, frameSightCm } from "@/lib/viewer3d/walk-start";
 
 // СТАРТ «ПРОГУЛКИ» (T-20261209-a2-noch, лист e053): внутри контура, стена не во весь кадр, вид на мебель, не в окно.
 const rect = (w: number, d: number): Pt[] => [[0, 0], [w, 0], [w, d], [0, d]];
@@ -116,6 +116,14 @@ describe("тесные санузел и кладовка: камера в дв�
     expect(f.y).toBeLessThanOrEqual(5);
     expect(f.target.y).toBeGreaterThan(f.y + 30);
     expect(startFrame(input)).toBeNull(); // не тесная — как было
+  });
+
+  it("от двери ближе, чем из прежней точки, — остаётся прежняя", () => {
+    const long = rect(320, 110);
+    const input = { poly: long, openings: [{ edge: 0, offsetCm: 115, widthCm: 70, kind: "opening" }], items: [], canStand: (x: number, y: number) => wallDist(long, x, y) >= 28 };
+    const kept = startFrame(input)!;
+    expect(startFrame({ ...input, tight: true })).toEqual(kept);
+    expect(frameSightCm(input, kept)).toBeGreaterThan(frameSightCm(input, doorwayFrame(input)!));
   });
 
   it("из проёма дальше полуметра не видно — null, остаётся прежний выбор", () => {
