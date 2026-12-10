@@ -58,6 +58,7 @@ draft → in_progress → completed → перенос в completed_plans/
 | paint-cycles-1123 | Круги покраски до «в целом хорошо» | partial | — | 2026-12-09 |
 | mesh-models-trial-01 | Проба открытых генераторов мешей против Hunyuan3D 2.1 | partial | — | 2026-12-05 |
 | logs-archive-stale-holders-01 | — | draft | — | 2026-11-26 |
+| konveyer-75-avto-01 | — | active | — | 2026-12-10 |
 | heredoc-guard-01 | Хук против heredoc/herestring в Bash агентов | in_progress | — | 2026-11-26 |
 | etazhi-walls-model-01 | Этажи — второй способ находить стены (обученная модель рядом с правилами) | draft | — | 2026-11-27 |
 | edge-smooth-01 | Рваные кромки формы — выпрямление и сглаживание линий излома, все товары | draft | — | 2026-11-26 |
