@@ -4,6 +4,9 @@
 import { z } from "zod";
 import CFG from "@/lib/etazhi/dorabotka.json";
 
+/** Короче — «пусто» (совет 262, п.4). Кнопка на странице строже: 3 буквы или цифры (`lib/etazhi/stranica/dorabotka-tekst.ts`, тест сверяет числа). */
+export const DORABOTKA_TEKST_MIN = 3;
+
 export const dorabotkaSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/);
 const metry = z.number().finite().min(-1000).max(1000);
 const versiya = z.number().int().min(1).max(999);
@@ -23,7 +26,7 @@ export const dorabotkaIn = z.object({
   /** Этаж плана (`levels[].id`); null — первый. */
   uroven: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/).nullable().default(null),
   oblast: dorabotkaOblast,
-  tekst: z.string().trim().min(1).max(CFG.tekst_max),
+  tekst: z.string().trim().min(DORABOTKA_TEKST_MIN).max(CFG.tekst_max),
   request_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
 }).strict();
 

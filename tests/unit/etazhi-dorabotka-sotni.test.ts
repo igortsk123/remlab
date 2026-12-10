@@ -1,15 +1,20 @@
 // «Доработать» на листе сотни (T-20261210-p-dorabotka): текст ≥3 букв, рамка плана → рамка на фото, переходник листалки сотни,
 // рисунок версии вместо iframe, «Было — ваш лист | Стало» с переключателем «Прежний план». Среда vitest — node: DOM подменён малой заглушкой.
 
+import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DORABOTKA_TEKST_MIN, dorabotkaIn } from "@/contracts/etazhi-dorabotka";
+import { narisovatPervuyu, planVersiiIz, sdelatPervuyuSotni } from "@/lib/etazhi/stranica/dorabotka-sotni-versiya1";
 import { ramkaNaFoto } from "@/lib/etazhi/stranica/dorabotka-foto";
 import { ekranSravnenieFoto, type OpciiFoto } from "@/lib/etazhi/stranica/dorabotka-sravnenie-foto";
 import { adresLista, idIzAdresa, listyIz, sdelatListalkuSotni, type Pager, type Sreda } from "@/lib/etazhi/stranica/dorabotka-sotni";
 import { oblastSvg, podmenitKolonku } from "@/lib/etazhi/stranica/dorabotka-sotni-risunok";
-import { podskazkaTeksta, schyotchik, tekstGodnyj, TEKST_MAX, znakov } from "@/lib/etazhi/stranica/dorabotka-tekst";
+import { podskazkaTeksta, schyotchik, tekstGodnyj, TEKST_MAX, TEKST_MIN, znakov } from "@/lib/etazhi/stranica/dorabotka-tekst";
 import { VES, type Dolya } from "@/lib/etazhi/stranica/geom";
 import type { Stsena, Vybor } from "@/lib/etazhi/stranica/stsena";
+
+import { ITOG } from "../../e2e/etazhi-dorabotka/listy";
 
 // ── заглушка DOM: ровно то, что трогают el/knopka и проверяемые функции ──────────────────────────────────────────────────────────
 class FEl {
@@ -56,6 +61,22 @@ describe("текст «что исправить»", () => {
     expect(podskazkaTeksta("ок")).toContain("3");
     expect(podskazkaTeksta("стена")).toBe("");
     expect(schyotchik("абв")).toBe(`3 / ${TEKST_MAX}`);
+  });
+});
+
+describe("текст: сервер и кнопка согласованы", () => {
+  const body = (tekst: string) => ({ stranica: "s", list: "l", oblast: "ves_plan", tekst, request_id: "12345678" });
+  it("ручка не принимает короче трёх знаков и принимает от трёх; число то же, что у кнопки", () => {
+    expect(TEKST_MIN).toBe(DORABOTKA_TEKST_MIN);
+    for (const t of ["", "  ", "да", "  ну "]) expect(dorabotkaIn.safeParse(body(t)).success, JSON.stringify(t)).toBe(false);
+    for (const t of ["дом", "  дом  "]) expect(dorabotkaIn.safeParse(body(t)).success, t).toBe(true);
+    expect(dorabotkaIn.safeParse(body("я".repeat(TEKST_MAX + 1))).success).toBe(false);
+  });
+  it("всё, что пропускает кнопка, пропускает и сервер", () => {
+    for (const t of ["дом", "стена тут", "12 м", "а, б. в"]) {
+      expect(tekstGodnyj(t)).toBe(true);
+      expect(dorabotkaIn.safeParse(body(t)).success, t).toBe(true);
+    }
   });
 });
 
@@ -190,6 +211,38 @@ describe("рамка на SVG версии, не на iframe тура", () => {
     p.vernut();
     expect([cap.hidden, fr.hidden, uzheSkryt.hidden]).toEqual([false, false, true]);
     expect(kol.children).toEqual([cap, fr, uzheSkryt]);
+  });
+});
+
+// ── план версии 1 из plan.json ────────────────────────────────────────────────────────────────────────────────────────────
+describe("версия 1 сотни рисуется из plan.json тем же кодом, что версии 2+", () => {
+  beforeEach(() => { vi.stubGlobal("React", React); });   // vitest собирает .tsx классическим JSX — React нужен глобально (общий afterEach сбрасывает заглушки)
+  const bylo = ITOG.bylo!;                              // plan + result листа «до правки»
+
+  it("форма ответа: нужны этажи и панели, иначе null", () => {
+    expect(planVersiiIz({ plan: bylo.plan, result: bylo.result })).not.toBeNull();
+    for (const j of [null, {}, { plan: {}, result: {} }, { plan: { levels: [] }, result: { panels: [{}] } }, { plan: { levels: [{}] }, result: { panels: [] } }, "x", []]) {
+      expect(planVersiiIz(j), JSON.stringify(j)).toBeNull();
+    }
+  });
+  it("рисунок есть, у этажа тот же id, что в плане; 3D и итог не заданы", () => {
+    const p = planVersiiIz({ plan: bylo.plan, result: bylo.result });
+    const v = narisovatPervuyu(p, "");
+    expect(v.urovni.length).toBeGreaterThan(0);
+    expect(v.urovni[0]!.svg).toContain("Спальня");
+    expect(v.urovni[0]!.url).toMatch(/^data:image\/svg\+xml/);
+    expect(v.itog).toBeNull();
+    expect(v.walk3d).toBeNull();
+  });
+  it("нет плана — ошибка, а не пустой рисунок; загрузка запоминается, неудача — нет", async () => {
+    expect(() => narisovatPervuyu(null, "")).toThrow(/версии 1/);
+    const zagruzit = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ plan: bylo.plan, result: bylo.result });
+    const pervaya = sdelatPervuyuSotni(zagruzit, "");
+    await expect(pervaya("e001")).rejects.toThrow();
+    const a = pervaya("e001");
+    expect(pervaya("e001")).toBe(a);
+    expect((await a).urovni.length).toBeGreaterThan(0);
+    expect(zagruzit).toHaveBeenCalledTimes(2);
   });
 });
 

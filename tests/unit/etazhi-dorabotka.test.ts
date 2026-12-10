@@ -78,7 +78,7 @@ describe("доработка этажей: ручки", () => {
   });
 
   it("негодное тело: пустой текст, слишком длинный, пустая рамка, лишнее поле", async () => {
-    for (const b of [body({ tekst: "   " }), body({ tekst: "я".repeat(CFG.tekst_max + 1) }), body({ oblast: { x1: 1, y1: 0, x2: 1, y2: 2 } }),
+    for (const b of [body({ tekst: "   " }), body({ tekst: "  да " }), body({ tekst: "я".repeat(CFG.tekst_max + 1) }), body({ oblast: { x1: 1, y1: 0, x2: 1, y2: 2 } }),
       body({ list: "../etc" }), body({ lishnee: 1 })]) expect((await post(b)).status).toBe(400);
     expect((await post(body({ stranica: "chuzhaya" }))).status).toBe(404);
   });
