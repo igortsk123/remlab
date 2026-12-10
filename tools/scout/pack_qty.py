@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import mesh_photo as MP  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -160,7 +161,7 @@ def candidates(roles: tuple, limit: int, redo: bool) -> list:
     skip = '' if redo else 'and pk.shop_mid is null'
     rows = db(f"""
     select p.shop_mid||'\x1f'||p.external_id||'\x1f'||p.name||'\x1f'
-           ||coalesce(p.image_url_hd, p.image_url, '')||'\x1f'||coalesce(left(p.description,600),'')
+           ||coalesce({MP.photo_sql('p')}, '')||'\x1f'||coalesce(left(p.description,600),'')
       from products p
       join product_enrichment e on e.shop_mid=p.shop_mid and e.external_id=p.external_id
       left join product_pack pk on pk.shop_mid=p.shop_mid and pk.external_id=p.external_id

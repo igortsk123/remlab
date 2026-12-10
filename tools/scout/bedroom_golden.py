@@ -36,6 +36,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from bedroom_enrich import _COL, COLOURS, NA, PALETTE, UNK, _cls, _first, name_tail_colour, rules_fields  # noqa: E402
+import mesh_photo as MP  # noqa: E402
 
 MODEL = os.environ.get('GOLDEN_MODEL', 'gpt-6-luna')
 CAP_USD = 0.30                       # потолок всей пробы (ведущий 05.11: из прежнего лимита пробы)
@@ -127,7 +128,7 @@ def pick(n_total: int, seed: int = 20) -> tuple:
     QUOTA (масштаб под n_total), внутри роли магазины по кругу; в магазине первыми — карточки с большим числом спорных полей."""
     import room_catalog as RC
     R = RC.rules()
-    rows = RC.sql(f"select role, shop_mid, external_id, shop, name, params::text, coalesce(image_url_hd, image_url), url, "
+    rows = RC.sql(f"select role, shop_mid, external_id, shop, name, params::text, {MP.photo_sql(None)}, url, "
                   f"w_cm, d_cm, h_cm from room_catalog where {RC.shown_where(R)} and role in ("
                   + ','.join(RC._lit(r) for r in QUOTA) + ") order by shop_mid, external_id")
     f = lambda x: float(x) if x else None  # noqa: E731
@@ -304,7 +305,7 @@ def disputed_offers() -> list:
     """Все спорные показываемые офферы спальни (те же условия, что у отбора 30), без дедупа. fam — модель без магазина."""
     import room_catalog as RC
     R = RC.rules()
-    rows = RC.sql(f"select role, shop_mid, external_id, shop, name, params::text, coalesce(image_url_hd, image_url), url, "
+    rows = RC.sql(f"select role, shop_mid, external_id, shop, name, params::text, {MP.photo_sql(None)}, url, "
                   f"w_cm, d_cm, h_cm from room_catalog where {RC.shown_where(R)} and role in ("
                   + ','.join(RC._lit(r) for r in QUOTA) + ") order by shop_mid, external_id")
     f = lambda x: float(x) if x else None  # noqa: E731

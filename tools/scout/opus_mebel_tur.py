@@ -34,6 +34,7 @@ from shapely.ops import nearest_points  # noqa: E402
 import korobki as K  # noqa: E402
 import opus_dveri as OD  # noqa: E402
 import opus_stulya as OS  # noqa: E402
+import mesh_photo as MP  # noqa: E402
 
 RULES = os.path.join(HERE, 'rules', 'opus-mebel-tur.json')
 BOX = 'opus_box'                 # `strategy` предмета без модели: 3D рисует коробку его размера (`lib/configurator/fromDemo.ts`)
@@ -120,12 +121,12 @@ def load_catalog(cfg: dict, fetch=None, has_mesh=None, foto=None) -> dict:
     import catalog_items as CI
     fetch = fetch or CI.fetch
     rows: dict = {}
-    for r in fetch("select cat_role, shop_mid, external_id, name, w_cm, d_cm, h_cm, coalesce(image_url_hd, image_url), len_cm, dia_cm "
+    for r in fetch(f"select cat_role, shop_mid, external_id, name, w_cm, d_cm, h_cm, {MP.photo_sql(None)}, len_cm, dia_cm "
                    "from products where in_stock and cat_role is not null"):
         rows.setdefault(f'products:{r[0]}', []).append((r[1:], 'products'))
     for room in ('bedroom', 'hall'):
         M = CI._rc(room)
-        for r in fetch(f"select role, shop_mid, external_id, name, w_cm, d_cm, h_cm, coalesce(image_url_hd, image_url), null, null "
+        for r in fetch(f"select role, shop_mid, external_id, name, w_cm, d_cm, h_cm, {MP.photo_sql(None)}, null, null "
                        f"from room_catalog where {M.shown_where(M.rules())}"):
             rows.setdefault(f'{room}:{r[0]}', []).append((r[1:], f'room_catalog:{room}'))
     if has_mesh is None:

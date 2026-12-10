@@ -22,11 +22,12 @@ export function sdelatEkran(s: Sostoyanie, okno: Okno, polosa: Polosa, d: () => 
     okno.kluch = moj;
     try {
       const m = naiti(name)!;
-      const [stalo, bylo] = await Promise.all([s.versii.izItoga(z.id, m.nabor.pw), s.versiya(name, z.baza)]);
+      const stalo = await s.versii.izItoga(z.id, m.nabor.pw);
+      const bylo = stalo.bylo ?? (await s.versiya(name, z.baza)).urovni;
       if (okno.kluch !== moj) return;
       okno.box.replaceChildren();
       ekranSravnenie({
-        box: okno.box, alt: `План ${name}`, bylo: bylo.urovni, stalo: stalo.urovni, oblast: z.oblast, uroven: z.uroven,
+        box: okno.box, alt: `План ${name}`, bylo, stalo: stalo.urovni, oblast: z.oblast, uroven: z.uroven,
         izmeneniya: stalo.itog?.izmeneniya, zametka: s.limitTekst(name), ostavit: () => void d().reshit(name, z, "ostavit"),
         otmenit: () => void d().reshit(name, z, "otmenit"), eshche: () => void d().reshit(name, z, "ostavit", true),
       });

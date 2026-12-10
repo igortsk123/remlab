@@ -38,6 +38,7 @@ BANK = _BP.demo_plan(os.environ, OUT)
 # ОДНА РАССТАНОВКА НА ВСЕ СТИЛИ (demo-31, `demo_one_layout.py`): включено — солвер берёт только гипотезы опорной подписи
 # (`rules/demo-layout.json`), раскладки — со своим суффиксом `-one` (общие `v3set{n}-layout.json` пересчитывают другие прогоны)
 import demo_one_layout as _ONE  # noqa: E402
+import mesh_photo as MP  # noqa: E402
 ONE_LAYOUT = _ONE.enabled()
 # ВАРИАНТЫ РАССТАНОВКИ и КОМПЛЕКТЫ ТОВАРОВ — РАЗНЫЕ СУЩНОСТИ (владелец 26.08):
 # «шаблоны не называть стилями, а просто варианты; далее под любой из шаблонов показываем наши
@@ -1677,7 +1678,7 @@ def room_photo_catalog(room_type: str) -> dict:
         from mesh_queue import db as _db
         M = CI._rc(room_type)
         R = M.rules()
-        rows = _db("select role, shop_mid||':'||external_id, name, shop, url, coalesce(image_url_hd, image_url), price_rub, "
+        rows = _db(f"select role, shop_mid||':'||external_id, name, shop, url, {MP.photo_sql(None)}, price_rub, "
                    "w_cm, d_cm, h_cm, sleep_w_cm, sleep_l_cm, coalesce(footprint_ok,false), "
                    "to_char(max(last_seen) over (), 'YYYY-MM-DD'), "
                    # модель привязки годна для сцены (готова или не решён только разворот — режим сторожа orient): таких берём в

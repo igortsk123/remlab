@@ -45,7 +45,7 @@ const worker = (b?: unknown, token = TOKEN) => {
   return b ? workerPost(req) : workerGet(req);
 };
 const gotovo = (id: string, lease: string) => ({
-  ishod: "gotovo" as const, id, lease, versiya: 2, plan: { levels: [] }, result: { panels: [] }, vne: { n: 1, elementy: [{ uroven: "L0", vid: "rooms", id: "r2", chto: "изменён" }] },
+  ishod: "gotovo" as const, id, lease, versiya: 2, plan: { levels: [] }, result: { panels: [] }, bylo: { plan: { levels: [] }, result: { panels: [1] } }, vne: { n: 1, elementy: [{ uroven: "L0", vid: "rooms", id: "r2", chto: "изменён" }] },
   izmeneniya: OBRAZEC as unknown as DorabotkaIzmenenie[], zametki: "доработка: дверь", sek: 12,
 });
 const get = async (q: string) => (await pageGet(new Request(url(`o=${KEY}&${q}`)))).json();
@@ -100,6 +100,7 @@ describe("доработка этажей: ручки", () => {
     expect(z.status).toBe("done");
     expect(z.itog).toMatchObject({ versiya: 2, vne: { n: 1 } });
     expect(z.itog.izmeneniya).toEqual(OBRAZEC);                 // контракт не срезает список изменённого
+    expect(z.itog.bylo).toEqual({ plan: { levels: [] }, result: { panels: [1] } });   // «Было» доходит до страницы
     expect(z).not.toHaveProperty("lease");
     const h = (await (await pageGet(new Request(url(`o=${KEY}&stranica=${STR}&list=e001`)))).json()).istoriya;
     expect(h).toEqual([expect.objectContaining({
@@ -114,6 +115,7 @@ describe("доработка этажей: решения и версии лис
     const bez: Record<string, unknown> = { ...gotovo("a", "b") };
     delete bez.izmeneniya;
     expect(dorabotkaWorkerIn.safeParse(bez).success).toBe(false);
+    expect(dorabotkaWorkerIn.safeParse({ ...gotovo("a", "b"), bylo: undefined }).success).toBe(true);   // старый воркер без «было»
   });
 
   it("готовое без решения держит лист; «Оставить» делает версию текущей, «Вернуть эту» — назад", async () => {

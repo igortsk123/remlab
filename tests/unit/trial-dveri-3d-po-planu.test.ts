@@ -128,12 +128,103 @@ describe("страница: одно правило и выключатель", 
     expect(html.match(/create(Demo|Flat)Scene\(cv2?,/g)).toHaveLength(4);
   });
 
+  const trData = () => html.slice(html.indexOf("var trData3dMemo=null;"), html.indexOf("\nfunction trRoom3d("));
+  const make = (trial: boolean, on: boolean | undefined, calls: unknown[]) => {
+    const D = { rooms_geo: { a: { w: 1 } }, trial: { panels: [] as unknown[] } };
+    const run = new Function("window", "D", "TRIAL", "trDveriKomnat", `${trData()}\nreturn trData3d;`)(
+      { __TOUR_EKRAN: on === undefined ? {} : { dveri_kak_na_plane: on } }, D, () => trial,
+      (d: typeof D) => { calls.push(1); return { ...d, rooms_geo: { a: { w: 2 } } }; }) as () => typeof D;
+    return { D, run };
+  };
+
   it("выключено или не проба — данные как есть", () => {
-    const src = html.split("\n").find((l) => l.startsWith("function trData3d("))!;
-    const make = (trial: boolean, on?: boolean) => new Function("window", "D", "TRIAL", "trDveriKomnat", `${src}\nreturn trData3d();`)(
-      { __TOUR_EKRAN: on === undefined ? {} : { dveri_kak_na_plane: on } }, "как есть", () => trial, () => "по плану") as string;
-    expect(make(true)).toBe("по плану");
-    expect(make(true, false)).toBe("как есть");
-    expect(make(false, true)).toBe("как есть");
+    expect(make(true, undefined, []).run().rooms_geo.a.w).toBe(2);
+    for (const [trial, on] of [[true, false], [false, true]] as const) {
+      const m = make(trial, on, []);
+      expect(m.run()).toBe(m.D);
+    }
+  });
+
+  it("двери для показа считаются заново только после правки комнат или проёмов плана", () => {
+    const calls: unknown[] = [], m = make(true, true, calls);
+    m.run(); m.run();
+    expect(calls).toHaveLength(1);
+    m.D.trial.panels.push({});
+    m.run();
+    expect(calls).toHaveLength(2);
+  });
+});
+
+// ОДНА ДВЕРЬ У ВСЕХ ПОТРЕБИТЕЛЕЙ: схема комнаты (`doorGeom`), зоны открывания (`doorBox`, `vwDoorPolys`) и 3D (адаптер)
+const fn = (name: string) => {
+  const a = html.indexOf(`\nfunction ${name}(`), b = html.indexOf("\n}", a);
+  expect(a).toBeGreaterThan(0);
+  return html.slice(a, b + 3);
+};
+type XY = { x: number; y: number };
+type Geom = { hinge: XY; open: XY };
+type Box = { x0: number; y0: number; x1: number; y1: number };
+const wallSegSrc = html.slice(html.indexOf("\nfunction wallSeg("), html.indexOf("// CAMFIT END"));
+const page = (shown: (r: unknown) => unknown = (r) => r) => new Function("camRoom", "trRoom3d",
+  `${wallSegSrc}\n${fn("doorGeom")}${html.slice(html.indexOf("\nfunction doorLeaves("), html.indexOf("\nfunction radBox("))}${fn("vwDoorPolys")}return {doorGeom, doorBox, vwDoorPolys};`,
+)(() => ({ w: 400, d: 300 }), shown) as { doorGeom: (o: unknown) => Geom; doorBox: (o: unknown) => Box; vwDoorPolys: (r: unknown) => number[][][] };
+
+describe("схема комнаты", () => {
+  it("петля и сторона открывания на схеме те же, что на плане", () => {
+    const doors = L.trOpeningsOf(panel, ROOMS, "vnutr").filter((o) => o.kind === "door");
+    const out = L.trDveriKomnat(data(boxGeo()), "vnutr").rooms_geo.a! as unknown as { openings: unknown[] };
+    expect(out.openings).toHaveLength(4);
+    for (const o of out.openings) {
+      const g = page().doorGeom(o), h: Pt = [g.hinge.x + 300, g.hinge.y + 300];
+      const d = doors.find((x) => Math.hypot(x.pts[2]![0] - h[0], x.pts[2]![1] - h[1]) <= 8);
+      expect(d, `петля ${h.join(",")} есть на плане`).toBeDefined();
+      const [, , H, E] = d!.pts as [Pt, Pt, Pt, Pt];
+      expect((E[0] - H[0]) * g.open.x + (E[1] - H[1]) * g.open.y).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("«наружу» в данных, а на плане дверь открывается в комнату", () => {
+  // правая дверь: на листе петля и сторона внутрь комнаты «a»
+  const shown = (o: Record<string, unknown>) => {
+    const d = data({ w: 400, d: 300, openings: [o] } as unknown as DemoRoomGeo);
+    return (L.trDveriKomnat(d, "vnutr").rooms_geo.a! as unknown as { openings: Record<string, unknown>[] }).openings[0]!;
+  };
+  const ir = (o: unknown) => openings({ openings: [o] } as unknown as DemoRoomGeo)[0]!;
+
+  it("снимаются оба признака — 3D не открывает дверь наружу", () => {
+    const q = shown({ ...door("east", 135, 90), swing_cm: 0, into: false });
+    expect(q.into).toBeUndefined();
+    expect(q.swing_cm).toBeUndefined();
+    expect(ir(q).swingCm).not.toBe(0);
+    expect(isDoubleDoor(ir(q))).toBe(false);
+  });
+
+  it.each([{ swing_cm: 0, double: true }, { swing_cm: 70 }])("две створки остаются двумя: %o", (extra) => {
+    const q = shown({ ...door("east", 110, 140), ...extra, into: false });
+    expect(q.into).toBeUndefined();
+    expect(q.swing_cm).toBe(70);
+    expect(isDoubleDoor(ir(q))).toBe(true);
+  });
+});
+
+describe("зоны открывания", () => {
+  const south = { kind: "door", wall: "south", offset_cm: 100, width_cm: 80, swing_cm: 80, hinge: "start" };
+
+  it("считаются по показанной двери, а не по исходной", () => {
+    const polys = page(() => ({ openings: [{ ...south, hinge: "end" }] })).vwDoorPolys({ openings: [{ ...south, into: false }] });
+    expect(polys).toEqual([[[180, 0], [100, 0], [100, 80], [180, 80]]]);
+  });
+
+  it("двустворчатая занимает обе половины проёма", () => {
+    const two = { ...south, width_cm: 140, swing_cm: 70 };
+    expect(page().vwDoorPolys({ openings: [two] })).toHaveLength(2);
+    expect(page().doorBox(two)).toEqual({ x0: 100, y0: 0, x1: 240, y1: 70 });
+    expect(page().doorBox(south)).toEqual({ x0: 100, y0: 0, x1: 180, y1: 80 });
+  });
+
+  it("проверки расстановки берут показанную комнату", () => {
+    expect(html.split("(trRoom3d(curRoom()).openings||[]).find(o=>o.kind==='door')")).toHaveLength(2);
+    expect(html.split("(trRoom3d(R).openings||[]).find(o=>o.kind==='door')")).toHaveLength(2);
   });
 });

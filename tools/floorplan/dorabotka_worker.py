@@ -273,7 +273,10 @@ def sdelat(z, R, dannye, chitat=None, sborka=None):
     kopiya_s_planom(wd, vdir / 'wd', novyj, raw)
     result = (sborka or sobrat)(vdir / 'wd', R['srok_sborki_s'])
     notes = (novyj.get('meta') or {}).get('notes') if isinstance(novyj.get('meta'), dict) else None
-    return {'versiya': n, 'plan': novyj, 'result': result, 'vne': {'n': vne['n'], 'elementy': vne['elementy'][:200]}, 'izmeneniya': izm,
+    # «Было» на экране рисуется из плана и сборки до правки — тем же кодом, что «Стало» (картинки страницы собраны раньше, по прежним правилам)
+    byl = wd / 'result.json'
+    bylo = {'bylo': {'plan': staryj, 'result': json.loads(byl.read_text(encoding='utf-8'))}} if byl.is_file() else {}
+    return {'versiya': n, 'plan': novyj, 'result': result, **bylo, 'vne': {'n': vne['n'], 'elementy': vne['elementy'][:200]}, 'izmeneniya': izm,
             'zametki': str(notes or '')[:4000], 'sek': round(time.time() - t0, 1)}
 
 

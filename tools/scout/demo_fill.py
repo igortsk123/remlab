@@ -24,6 +24,7 @@ N из 126, предел 25 %»), поэтому снятые с продажи 
 import os
 import re
 import sys
+import mesh_photo as MP  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -46,14 +47,14 @@ def rug_fits(w: float, d: float, sofa: float = 0) -> bool:
 
 # СТИЛЬ КОВРА ДОЗАПОЛНЕНИЯ — СТУПЕНЬ ОБОГАЩЕНИЯ, у ленты (`demo_swap_pool.rug_sql`) — БАЛЛ ≥ порога: несовпадение известно,
 # решит ведущий отдельно (T-20261107-11/2); запасной нейтральный — `demo_swap_pool.universal_rugs`, общий для обоих
-RUG_SQL = """
+RUG_SQL = f"""
 select p.shop_mid||':'||p.external_id, coalesce(p.name,''), coalesce(p.shop,''),
-       coalesce(p.image_url_hd, p.image_url), p.url, coalesce(coalesce(p.price_shown_rub, p.price_rub)::text,''), p.w_cm, p.d_cm, s.style
+       {MP.photo_sql('p')}, p.url, coalesce(coalesce(p.price_shown_rub, p.price_rub)::text,''), p.w_cm, p.d_cm, s.style
   from products p
   join product_enrichment e using (shop_mid, external_id)
   cross join lateral (select unnest(array['лофт','сканди','джапанди','минимализм','неоклассика','современный']) as style) s
  where p.cat_role = 'ковёр' and p.in_stock and p.status = 'active'
-   and p.w_cm is not null and p.d_cm is not null and coalesce(p.image_url_hd, p.image_url) is not null
+   and p.w_cm is not null and p.d_cm is not null and {MP.photo_sql('p')} is not null
    and e.payload->'model'->'styles'->>s.style in ('высокая','средняя')
  order by coalesce(e.quality,0) desc, 1"""
 

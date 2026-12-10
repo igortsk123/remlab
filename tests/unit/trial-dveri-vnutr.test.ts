@@ -24,9 +24,9 @@ describe("сторона двери без стороны — одно прав�
 
   it("страница тура: те же ответы и те же слова", () => {
     const words = /const TR_VNUTR=\{[^\n]*\};/.exec(html)![0];
-    const rule = new Function(`${words}\n${fn("trVnutr")}\nreturn {trVnutr, TR_VNUTR};`)() as
+    const rule = new Function("tredLim", "window", `${words}\n${fn("trVnutr")}\nreturn {trVnutr, TR_VNUTR};`)(() => PLAN_EDITOR, {}) as
       { trVnutr: (a: unknown, b: unknown) => number; TR_VNUTR: Record<string, RegExp> };
-    for (const k of ["balkon", "mokrye", "prohodnye"] as const) expect(rule.TR_VNUTR[k]!.source).toBe(new RegExp(PLAN_EDITOR.vnutr_imena[k]).source);
+    for (const k of ["balkon", "mokrye", "prohodnye", "chulany"] as const) expect(rule.TR_VNUTR[k]!.source).toBe(new RegExp(PLAN_EDITOR.vnutr_imena[k]).source);
     const side = (x: [string, number] | null) => (x ? { r: { name: x[0] }, a: x[1] } : null);
     for (const c of CASES) expect([c.what, rule.trVnutr(side(c.a), side(c.b))]).toEqual([c.what, c.want]);
   });
@@ -66,5 +66,38 @@ describe("2D и 3D: полотно в спальню", () => {
     expect(d!.opens_to).toBe("right");
     expect(d2!.opens_to).toBe("left");
     expect(o).toEqual(plan.levels[0]!.openings[2]);
+  });
+});
+
+// КЛАДОВКА МЕНЬШЕ ПОРОГА БЕЗ СТОРОНЫ НА ЛИСТЕ — НАРУЖУ: настоящая геометрия листов e083 и e098 (общий файл примеров — его же читает trial_room.py)
+type List = { what: string; c: [number, number]; widthCm: number; offset_cm: number; rooms: { id: string; name: string; areaM2: number; contour: [number, number][] }[] };
+const LISTY = (JSON.parse(readFileSync(path.join(root, "tests/fixtures/dveri-vnutr.json"), "utf8")) as { listy: List[] }).listy;
+const block = html.slice(html.indexOf("// TROPEN START"), html.indexOf("// TROPEN END"));
+type Opening = { into?: boolean; hinge?: string; swing_cm?: number };
+const tour = (max: number) => new Function("tredLim", "window", `${block}\nreturn { trOpeningsOf, trDveriKomnat };`)(
+  () => ({ vnutr_chulan_max_m2: max }), {}) as {
+  trOpeningsOf: (panel: unknown, rs: unknown[], noSwing: string) => { kind: string; pts: [number, number][] }[];
+  trDveriKomnat: (data: unknown, noSwing: string) => { rooms_geo: Record<string, { openings: Opening[] }> };
+};
+
+describe.each(LISTY)("$what", (l) => {
+  const panel = { id: "p", rooms: l.rooms, openings: [{ kind: "door", c: l.c, widthCm: l.widthCm }] };
+  const line = l.c[0];   // дверь на правой стене кладовки: всё, что правее, — снаружи
+  const end = (max: number) => tour(max).trOpeningsOf(panel, l.rooms, "vnutr").find((o) => o.kind === "door")!.pts[3]![0];
+  const box = l.rooms.find((r) => r.id === "other-2")!.contour[2]!, k0 = l.rooms.find((r) => r.id === "other-2")!.contour[0]!;
+  const kl = { w: box[0] - k0[0], d: box[1] - k0[1], openings: [{ kind: "door", wall: "east", offset_cm: l.offset_cm, width_cm: l.widthCm, swing_cm: l.widthCm, hinge: "left", bez_storony: true }] };
+
+  it("2D-план: полотно в прихожую; без порога — было бы в кладовку", () => {
+    expect(end(PLAN_EDITOR.vnutr_chulan_max_m2)).toBeGreaterThan(line);
+    expect(end(0)).toBeLessThan(line);
+  });
+
+  it("3D, схема и зоны берут то же: из кладовки дверь открывается наружу", () => {
+    const out = tour(PLAN_EDITOR.vnutr_chulan_max_m2).trDveriKomnat({ rooms_geo: { "other-2": kl }, trial: { panels: [panel] } }, "vnutr");
+    expect(out.rooms_geo["other-2"]!.openings[0]!.into).toBe(false);
+  });
+
+  it("редактор плана (TS) — та же сторона", () => {
+    expect(vnutrSide(l.c, [1, 0], l.rooms)).toBe(1);
   });
 });
