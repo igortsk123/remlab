@@ -87,6 +87,11 @@ describe("страница плана: подписи и место листал
     expect([texts(left)[0], texts(right)[0]]).toEqual(["Исходный лист", "Планировка"]);
     expect(html).not.toContain("Наш план");
   });
+  it("заголовка карточки нет ни на телефоне, ни на ПК: слово уже на кнопке и над правой колонкой; без листалки и без кнопок — остаётся", () => {
+    expect(pager).toContain("\n#screen-plan .panel:has(#pgTwo:not(.nosrc)) #flatTitle{display:none}\n");
+    expect(pager).toContain("@media(min-width:701px){#screen-plan .panel:has(#pgTwo) #flatTitle{display:none}}");
+    expect(html.match(/#flatTitle\{display:none\}/g)).toHaveLength(2);
+  });
   it("листалка — последней в странице, а не над ней", () => {
     const wrap = el("div"), body = el("body"), first = el("section");
     wrap.appendChild(first);

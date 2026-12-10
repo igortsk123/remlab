@@ -15763,6 +15763,9 @@ function quizPick(rule, answers, available, styleColours){
 .pg-seg button.on{background:#292524;color:#fff;border-color:#292524}
 .pg-two.nosrc{grid-template-columns:minmax(0,1fr)}
 .pg-two.nosrc .pg-src,.pg-two.nosrc .pg-seg{display:none}
+/* заголовок карточки не нужен: «Планировка» уже стоит на кнопке (телефон) и над правой колонкой (ПК); лист без картинки на телефоне кнопок не имеет — там заголовок остаётся */
+#screen-plan .panel:has(#pgTwo:not(.nosrc)) #flatTitle{display:none}
+@media(min-width:701px){#screen-plan .panel:has(#pgTwo) #flatTitle{display:none}}
 @media(max-width:700px){.pg-two{grid-template-columns:minmax(0,1fr)}.pg-seg{display:flex}.pg-two[data-v="our"] .pg-src,.pg-two[data-v="src"] .pg-our{display:none}.pg-cap{display:none}.pg-img{max-height:none}}
 #pgZoom{position:fixed;inset:0;z-index:9500;background:#f4efe9;touch-action:none;user-select:none;-webkit-user-select:none}
 #pgZoom svg{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
