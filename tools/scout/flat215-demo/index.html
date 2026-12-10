@@ -2431,7 +2431,8 @@ function trOpeningsOf(panel,rs,noSwing){
 }
 // ДВЕРИ КОМНАТ = ДВЕРИ ПЛАНА (П1.265 п.7): сторону открывания и петлю решает только `trOpeningsOf` — то, что нарисовано на 2D. Здесь его ответ
 // переносится в проёмы комнат (`rooms_geo`: стороны коробки, рёбра `poly`, пристройки), по которым строятся 3D и схема комнаты. Своего правила
-// здесь нет — только перевод в кадр комнаты. Данные `D` не меняются (зоны открывания и расстановка — прежние): возвращается копия.
+// здесь нет — только перевод в кадр комнаты. Данные `D` не меняются: возвращается копия. Зоны открывания и проверка переноса мебели
+// (`doorBox`, `vwDoorPolys`) смотрят на неё же — на показанную дверь; уже расставленные товары не двигаются.
 // Выключатель — `rules/tur-ekran.json:dveri_kak_na_plane`.
 const TR_DVER_NEAR=50;   // см между центрами: дверь комнаты и дверь плана — одна и та же
 function trDveriKomnat(data,noSwing){
@@ -2441,7 +2442,7 @@ function trDveriKomnat(data,noSwing){
     const rs=(panel.rooms||[]).filter(r=>r&&r.id&&r.bbox&&r.bbox.w>0&&r.bbox.d>0); if(!rs.length)return;
     // из рисунка плана: центр проёма, ось, петля и куда уходит открытое полотно (`pts` = e1, e2, петля, конец открытого, …)
     const doors=trOpeningsOf(panel,rs,noSwing).filter(o=>o.kind==='door'&&o.pts.length>=5).map(o=>{const [e1,e2,H,E]=o.pts, L=Math.hypot(e2[0]-e1[0],e2[1]-e1[1])||1;
-      return {c:[(e1[0]+e2[0])/2,(e1[1]+e2[1])/2], u:[(e2[0]-e1[0])/L,(e2[1]-e1[1])/L], hinge:H, open:[E[0]-H[0],E[1]-H[1]]};});
+      return {c:[(e1[0]+e2[0])/2,(e1[1]+e2[1])/2], u:[(e2[0]-e1[0])/L,(e2[1]-e1[1])/L], hinge:H, open:[E[0]-H[0],E[1]-H[1]], two:o.leaves===2};});
     rs.forEach(r=>{const g=geo[r.id]; if(!g)return;
       // c — центр проёма в см листа, u — куда растёт смещение проёма, nin — внутрь комнаты
       const fit=(o,c,u,nin)=>{ if(o.kind!=='door')return o;
@@ -2449,8 +2450,14 @@ function trDveriKomnat(data,noSwing){
         doors.forEach(d=>{const s=Math.hypot(d.c[0]-c[0],d.c[1]-c[1]); if(s<=bd&&Math.abs(d.u[0]*u[0]+d.u[1]*u[1])>0.9){bd=s; best=d;}});
         if(!best)return o;
         const into=best.open[0]*nin[0]+best.open[1]*nin[1]>0;
-        const q=Object.assign({},o,{hinge:(best.hinge[0]-c[0])*u[0]+(best.hinge[1]-c[1])*u[1]>0?'right':'left'});
-        delete q.bez_storony_naruzhu; if(into)delete q.into; else q.into=false;
+        // петля — словом страницы `start|end` (`doorGeom` знает только `end`; адаптер 3D переводит его в `right`): одно значение всем
+        const q=Object.assign({},o,{hinge:(best.hinge[0]-c[0])*u[0]+(best.hinge[1]-c[1])*u[1]>0?'end':'start'});
+        delete q.bez_storony_naruzhu;
+        // «наружу» в данных — это и `into:false`, и `swing_cm:0` (адаптер читает любой из двух): внутрь снимаются оба, число створок остаётся
+        // (по комнате; у `swing_cm:0` без `double` его не видно — тогда по плану)
+        if(into){ delete q.into;
+          if(q.swing_cm===0){ if(o.double||best.two)q.swing_cm=Math.round((+o.width_cm||0)/2); else delete q.swing_cm; } }
+        else q.into=false;
         return q; };
       const box=(list,x,y,w,d)=>(list||[]).map(o=>{const m=(+o.offset_cm||0)+(+o.width_cm||0)/2;
         return o.wall==='south'?fit(o,[x+m,y],[1,0],[0,1]):o.wall==='north'?fit(o,[x+m,y+d],[1,0],[0,-1]):
@@ -7738,15 +7745,21 @@ function swing(o){
 }
 
 // ДВЕРЬ БЕЗ СТОРОНЫ (T-20261208-16/2, /3): признаки сборщика комнаты `bez_storony`, `bez_storony_naruzhu` (`trial_room.py`). Только рисунок:
-// зоны открывания (`doorBox`, `vwDoorPolys`) прежние. `plan-editor.json:bez_otkryvaniya`: vnutr — полотно внутрь по правилу (из этой комнаты —
+// зоны открывания считаются по двери для показа (`trRoom3d`). `plan-editor.json:bez_otkryvaniya`: vnutr — полотно внутрь по правилу (из этой комнаты —
 // зеркалим), proyom — без полотна, po_pravilu — как раньше
 // данные и комната ДЛЯ ПОКАЗА: двери — как на 2D-плане (`trDveriKomnat`); не проба или выключено — как есть
-function trData3d(){ return !D||!TRIAL()||(window.__TOUR_EKRAN||{}).dveri_kak_na_plane===false?D:trDveriKomnat(D,(window.__TOUR_EDITOR||{}).bez_otkryvaniya); }
+var trData3dMemo=null;
+function trData3d(){
+  if(!D||!TRIAL()||(window.__TOUR_EKRAN||{}).dveri_kak_na_plane===false)return D;
+  const ns=(window.__TOUR_EDITOR||{}).bez_otkryvaniya, key=JSON.stringify([ns,D.trial&&D.trial.panels,D.rooms_geo,D.room]);
+  if(!trData3dMemo||trData3dMemo.key!==key){const v=trDveriKomnat(D,ns); trData3dMemo={key:key, geo:v.rooms_geo, room:v.room};}
+  return Object.assign({},D,{rooms_geo:trData3dMemo.geo},trData3dMemo.room?{room:trData3dMemo.room}:{});
+}
 function trRoom3d(room){ const g=D&&D.rooms_geo, id=g&&room&&Object.keys(g).find(k=>g[k]===room), d=id?trData3d():null; return d?d.rooms_geo[id]:room; }
 function trNoLeaf(o){ return o.kind==='door'&&!!o.bez_storony&&(window.__TOUR_EDITOR||{}).bez_otkryvaniya==='proyom'; }
 function trDverVid(o){ return o.bez_storony&&o.bez_storony_naruzhu&&(window.__TOUR_EDITOR||{}).bez_otkryvaniya!=='po_pravilu'?Object.assign({},o,{into:false}):o; }
 // ВИД ДВЕРИ НА /try (T-20261208-13): полотно под `door_leaf_deg` к закрытому положению, без дуги. Двустворчатая (`swing_cm` — не больше 0,6 ширины,
-// как `lib/viewer3d/opening-ir.ts:isDoubleDoor`) — два полотна по половине. Зона открывания для подсказок (`doorBox`) прежняя
+// как `lib/viewer3d/opening-ir.ts:isDoubleDoor`) — два полотна по половине
 function swingLeaf(o){
   const g=doorGeom(o), w=o.width_cm, two=o.swing_cm>0&&o.swing_cm<=w*0.6, len=two?w/2:w, a=tredLim(window).door_leaf_deg*Math.PI/180;
   const leaf=(hx,hy,k)=>`M ${X(hx)} ${Y(hy)} L ${X(hx+(g.along.x*k*Math.cos(a)+g.open.x*Math.sin(a))*len)} ${Y(hy+(g.along.y*k*Math.cos(a)+g.open.y*Math.sin(a))*len)}`;
@@ -10443,7 +10456,7 @@ function hintFor(it){
       return Math.max(0,Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0))*Math.max(0,Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0))>400;});
     if(other)return `${name} наезжает на «${other.role}». Разведите предметы.`;
   }
-  const door=(curRoom().openings||[]).find(o=>o.kind==='door');
+  const door=(trRoom3d(curRoom()).openings||[]).find(o=>o.kind==='door');
   if(door&&!isRug){                                               // 2) зона открывания двери
     const sw=doorBox(door);
     const bad=()=>{const c=box(it);
@@ -10519,10 +10532,17 @@ function showTip(it,force){
   if(!tipTimer)t.style.display='none';          // всё в порядке — молчим
 }
 function gap(a,b){const dx=Math.max(0,Math.max(a.x0-b.x1,b.x0-a.x1)),dy=Math.max(0,Math.max(a.y0-b.y1,b.y0-a.y1));return Math.hypot(dx,dy);}
+// петли створок и куда каждая закрывается: одна, у двустворчатой — две от обоих концов проёма (как `swingLeaf`)
+function doorLeaves(o){
+  const g=doorGeom(o), w=+o.width_cm||0, two=o.swing_cm>0&&o.swing_cm<=w*0.6, r=two?w/2:g.r;
+  const one={h:g.hinge, a:g.along, o:g.open, r:r};
+  return two?[one,{h:{x:g.hinge.x+g.along.x*w, y:g.hinge.y+g.along.y*w}, a:{x:-g.along.x, y:-g.along.y}, o:g.open, r:r}]:[one];
+}
 function doorBox(o){                       // прямоугольник, который створка заметает В КОМНАТЕ
-  const g=doorGeom(o), r=g.r, h=g.hinge;
+  const g=doorGeom(o), h=g.hinge;
   if(g.open.x===0&&g.open.y===0)return{x0:h.x,y0:h.y,x1:h.x,y1:h.y};
-  const xs=[h.x, h.x+g.along.x*r, h.x+g.open.x*r], ys=[h.y, h.y+g.along.y*r, h.y+g.open.y*r];
+  const xs=[], ys=[];
+  doorLeaves(o).forEach(l=>{xs.push(l.h.x, l.h.x+l.a.x*l.r, l.h.x+l.o.x*l.r); ys.push(l.h.y, l.h.y+l.a.y*l.r, l.h.y+l.o.y*l.r);});
   return {x0:Math.min(...xs), y0:Math.min(...ys), x1:Math.max(...xs), y1:Math.max(...ys)};}
 function radBox(r){const p=wallSeg(r.wall,r.offset_cm,r.width_cm),dep=r.depth_cm||12;
   const R=curRoom();
@@ -10542,7 +10562,7 @@ function routeWidth(skip){                   // ширина коридора о
   for(let it=0;it<3;it++){for(let i=0;i<W;i++)for(let j=0;j<H;j++){if(blocked[i][j]){dist[i][j]=0;continue;}
     const n=[[i-1,j],[i+1,j],[i,j-1],[i,j+1]];n.forEach(([a,b])=>{if(a<0||b<0||a>=W||b>=H)return;
       dist[i][j]=Math.min(dist[i][j],dist[a][b]+step);});}}
-  const door=(R.openings||[]).find(o=>o.kind==='door');if(!door)return 0;
+  const door=(trRoom3d(R).openings||[]).find(o=>o.kind==='door');if(!door)return 0;
   const db=doorBox(door),si=Math.min(W-1,Math.max(0,Math.floor(((db.x0+db.x1)/2)/step))),
         sj=Math.min(H-1,Math.max(0,Math.floor(((db.y0+db.y1)/2)/step)));
   const ci=Math.floor(W/2),cj=Math.floor(H/2);
@@ -12261,8 +12281,10 @@ function snapWall(b, W, D, tol){
 // MOVESNAP END
 // зона открывания двери, открывающейся в комнату: квадрат со стороной створки от петель (тот же расчёт, что дуга плана, `doorGeom`)
 function vwDoorPolys(R){
-  return (R&&R.openings||[]).filter(o=>o.kind==='door'&&o.into!==false).map(o=>{const g=doorGeom(o), r=g.r, h=g.hinge;
-    return [[h.x,h.y],[h.x+g.along.x*r,h.y+g.along.y*r],[h.x+g.along.x*r+g.open.x*r,h.y+g.along.y*r+g.open.y*r],[h.x+g.open.x*r,h.y+g.open.y*r]];});
+  const S=trRoom3d(R), out=[];             // дверь та, что нарисована: сторона и петля как на плане
+  (S&&S.openings||[]).filter(o=>o.kind==='door'&&o.into!==false).forEach(o=>doorLeaves(o).forEach(l=>{const h=l.h, a=l.a, d=l.o, r=l.r;
+    out.push([[h.x,h.y],[h.x+a.x*r,h.y+a.y*r],[h.x+a.x*r+d.x*r,h.y+a.y*r+d.y*r],[h.x+d.x*r,h.y+d.y*r]]);}));
+  return out;
 }
 function vwDoorHits(it, R){ const A=fpPoly(it); return vwDoorPolys(R).filter(P=>polyHit(A,P)).length; }
 // место (x, y) под углом rot подходит предмету i: внутри комнаты, без новых наездов и без новой двери против исходного места (`VW.mv.base`)
