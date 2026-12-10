@@ -55,6 +55,14 @@ def wait_text(secs: float) -> tuple:
     return (f'Снимок будет готов через {ru}. Подождите, пожалуйста.', f'Your photo will be ready in {en}. Please wait.')
 
 
+def starting_text(typical_s: float) -> tuple:
+    """(RU, EN) пока машина НЕ готова (выключена, включается, прогревается): без отсчёта и «≈20 сек» — честно про запуск (владелец 10.12, TG 4596).
+    «Запускается рендер… первый запуск обычно занимает N мин, но иногда дольше. Пожалуйста, подождите.»; N — типичный прогрев из правил (`wake_typical_s`)."""
+    n = max(1, int(round(float(typical_s) / 60.0)))
+    return (f'Запускается рендер… первый запуск обычно занимает {n} мин, но иногда дольше. Пожалуйста, подождите.',
+            f'Starting the renderer… the first launch usually takes {n} min, sometimes longer. Please wait.')
+
+
 def first_text(first_s: float, next_s: float) -> tuple:
     """(RU, EN) первый снимок после включения: «Первое создание снимка займёт ≈N мин, далее ≈S сек. Подождите, пожалуйста.» (образец владельца)."""
     n = max(1, int(-(-float(first_s) // 60)))

@@ -70,6 +70,22 @@ describe("ход на карточке комнаты: без процентов
     expect(b.pct).toBeLessThan(60);
   });
 
+  it("машина не готова (eta_s 0): текст запуска без отсчёта и процентов, сколько бы ни прошло (10.12: «≈20 сек» висело 12 минут)", () => {
+    const { api, now } = mk("ru", 100_000);
+    const text = "Запускается рендер… первый запуск обычно занимает 3 мин, но иногда дольше. Пожалуйста, подождите.";
+    const job = { kind: "render", t0: 100_000, mach: { state: "warming", text, text_en: "x", eta_s: 0 }, machAt: 100_000, queue: 0 };
+    for (const dt of [0, 30_000, 200_000, 720_000]) {
+      now.t = 100_000 + dt;
+      const a = api.jobCardProg(job), c = api.jobProg(job);
+      expect(a.text).toBe(text);
+      expect(a.pct).toBe(0);
+      expect(a.note).toBe("");
+      expect(c.text).toBe(text);
+      expect(c.pct).toBe(0);
+      expect(`${a.note} ${c.note} ${a.text}`).not.toMatch(/≈\s*\d+\s*(с|сек)|Ещё немного/);
+    }
+  });
+
   it("запасной путь: вместо отсчёта — текст сервера «Снимок будет готов через ≈N мин…»", () => {
     const { api } = mk("ru", 100_000);
     const t = "Снимок будет готов через ≈2 мин. Подождите, пожалуйста.";

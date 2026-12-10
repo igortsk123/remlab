@@ -1670,7 +1670,9 @@ ok('фазы машины: годна → ready; включена, не прог
 ok('фазы: предел дня исчерпан → cap; включение по заказу выключено правилом → disabled; деградация → degraded',
    phase_of(spent_usd=2.0) == 'cap' and phase_of(wake=False) == 'disabled' and phase_of(desired='on', gen=2, warm_gen=2, degraded_since=5) == 'degraded')
 mi = Exec(FakeSink(), WakeMachine(), PUBLIC).machine_info()
-ok('machine_info при выключенной (заказ включит): warming, текст про снимок RU/EN «Первое создание снимка займёт ≈N мин, далее ≈25 сек», без слов про машину, eta_s>0', mi['state'] == 'warming' and mi['text'].startswith('Первое создание снимка займёт ≈') and 'далее ≈25 сек' in mi['text'] and not any(w in mi['text'].lower() for w in ('машин', 'рендер', 'запасн')) and mi['text_en'].startswith('The first photo will take') and mi['eta_s'] > 0)
+ok('machine_info при выключенной (заказ включит): warming, честный текст про запуск RU/EN «Запускается рендер… первый запуск обычно занимает N мин, но иногда дольше», без «≈N сек» и без отсчёта (eta_s 0) (T-20261210-p-demofoto)', mi['state'] == 'warming' and mi['text'].startswith('Запускается рендер… первый запуск обычно занимает ') and mi['text'].endswith('но иногда дольше. Пожалуйста, подождите.') and 'сек' not in mi['text'] and mi['text_en'].startswith('Starting the renderer…') and 'sec' not in mi['text_en'] and mi['eta_s'] == 0)
+mi_w = Exec(FakeSink(), WakeMachine(desired='on', gen=2, warm_gen=0, on_at=time.time() - 1000), PUBLIC).machine_info()
+ok('machine_info включена, но не прогрелась ДОЛЬШЕ типичного срока: тот же текст запуска, никакого «≈20 сек» и отсчёта (10.12: надпись висела 12 минут)', mi_w['state'] == 'warming' and mi_w['text'] == mi['text'] and mi_w['eta_s'] == 0)
 mi2 = Exec(FakeSink(), WakeMachine(spent_usd=2.0), PUBLIC).machine_info()
 ok('machine_info при пределе дня: fallback, текст подставит очередь (`_fill`: «Снимок будет готов через ≈N …»), у исполнителя пусто, eta_s 0', mi2['state'] == 'fallback' and mi2['text'] == '' and mi2['text_en'] == '' and mi2['eta_s'] == 0)
 mi3 = Exec(FakeSink(), WakeMachine(desired='on', gen=2, warm_gen=2), PUBLIC).machine_info()

@@ -674,13 +674,12 @@ class SceneExecutor:
         if phase == 'ready':
             return {'state': 'ready', 'text': '', 'text_en': '', 'eta_s': 0}
         if phase in ('warming', 'off_wakeable'):
-            eta = self.wake_wait()[0]
+            # ПОКА МАШИНА НЕ ГОТОВА — честный текст про запуск, БЕЗ отсчёта (владелец 10.12, TG 4589/4596): 10.12 надпись «≈20 сек» висела 12 минут, потому что срок
+            # прогрева (`wake_wait`) не опускается ниже 20 с — отсчёт был выдуман. Срок и проценты страница получает только когда состояние `ready` (рендер пошёл):
+            # из ответа сервера (`eta`, `percent`). `eta_s` у прогрева 0 — страница не рисует ни полосу, ни убывающий срок.
             import render_jobs as RJ
-            if eta <= 30:
-                ru, en = RJ.wait_text(eta)                 # почти готова: «Снимок будет готов через ≈N сек.»
-            else:                                          # «Первое создание снимка займёт ≈N мин, далее ≈S сек.» (образец владельца TG 1892; S — из правил `photo_next_s`)
-                ru, en = RJ.first_text(eta, self.photo_next_s())
-            return {'state': 'warming', 'text': ru, 'text_en': en, 'eta_s': int(eta)}
+            ru, en = RJ.starting_text(self.wake_cfg()[2])
+            return {'state': 'warming', 'text': ru, 'text_en': en, 'eta_s': 0}
         # запасной путь: текст и срок («Снимок будет готов через ≈N мин…») подставляет очередь по замерам запасного исполнителя (`RenderQueue._fill`); причина — в журнале и коде
         return {'state': 'fallback', 'text': '', 'text_en': '', 'eta_s': 0}
 
