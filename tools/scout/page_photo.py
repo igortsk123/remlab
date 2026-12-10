@@ -52,7 +52,9 @@ MAGIC = (b'\xff\xd8\xff', b'\x89PNG', b'GIF8', b'RIFF', b'<svg', b'\x00\x00\x00 
 UNKNOWN_CODES = (None, 429)   # плюс все 5xx — «не смог проверить», в кэш не пишем
 
 DEFAULT_RULES = {'rate_per_s': 2, 'user_agent': 'remlab-catalog/1.0 (photo-check)', 'timeout_s': 30, 'retries': 2,
-                 'retry_pause_s': 5, 'cache_ttl_days': 14, 'dead_status': [404, 410], 'shops': {}}
+                 'retry_pause_s': 5, 'cache_ttl_days': 14, 'dead_status': [404, 410], 'shops': {},
+                 'proof': {'phash_same_max': 8, 'phash_review_max': 16, 'colour_same_max': 14.0, 'aspect_same_max': 0.08, 'shape_same_max': 8.0, 'tone_same_max': 10.0, 'min_stem': 8},
+                 'dead_watch': {'min_products': 100, 'sample': 50, 'min_known': 20, 'max_dead_share': 0.3}}
 
 
 # ------------------------------------------------------------------------------------------------ правила
