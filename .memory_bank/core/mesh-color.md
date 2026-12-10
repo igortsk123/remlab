@@ -14,7 +14,7 @@ review_after: 2027-01-09
 
 # Цвет мешей — Tier 1 сводка
 
-**Диагноз (191 модель, 01.09).** Врёт СВЕТЛОТА, не оттенок: хрома ±3/255, |ΔL|>40 у 26% моделей; бьёт по однотонным серым.
+**Диагноз (191 модель, 01.09).** Врёт СВЕТЛОТА, не оттенок: |ΔL|>40 у 26% моделей, бьёт по серым.
 
 **Чем НЕЛЬЗЯ** (ADR-0145): промптом; чисткой фото (`tools/scout/salad/photo_color.py`); обратным делением альбедо; перегоном с другим seed.
 
@@ -37,5 +37,4 @@ review_after: 2027-01-09
 `tools/scout/salad/recolor_window.py`, откат `recolor_rollback.sh`.
 **«Серая крышка» (ADR-0436, 0447):** детектор `tools/scout/mesh_grey_top.py` (`gt-v5` с 20.11 — и серое любой яркости, если на фото серого нет; мерка gt-v4: 92/92, 7 ложных из 3013) + мягкий карантин;
 разметка — `tools/scout/rules/mesh-grey-top-labels.json`; детали — Tier 2 § «серая крышка». Урок 711.
-**Tier 2:** `../domain/viz-fidelity-playbook.md` · [[mesh-pipeline]] · ADR-0145 ·
-разбор Codex — `archive/evidence/codex-color-answer.md`.
+**Tier 2:** `../domain/viz-fidelity-playbook.md` (§ «Pixal3D 10.12»: сдвиг систематический — не sRGB/int8/зерно) · [[mesh-pipeline]] · ADR-0145.

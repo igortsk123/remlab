@@ -39,5 +39,6 @@ review_after: 2027-01-09
 - **RunPod (19.11):** карты ≥40 ГБ — Tier 2.
 - **GitHub CI (19.11):** ключ чтения Actions до ≈17.02.2027 — Tier 2.
 - **Гдеслон (03.09):** фиды первичны, API — комиссия; связь по `article` (id округлён) — ADR-0171.
+- **divan.ru MCP (10.12)** — Tier 2.
 - **Telegram `@remlabservice_bot`:** токен в `tools/scout/.env.alert` (+ сторож каталога на сервере); клиентский бот, UptimeRobot — Tier 2.
 - **Tectly** — не покупать; **etagi.com** — поддомены (citySelectionData); Tier 2.

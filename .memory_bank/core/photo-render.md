@@ -30,10 +30,9 @@ last_verified: 2026-12-01
 **Какое фото в окне (ADR-0434):** только снимок текущего состава — `index.html:realPubPick` + `tools/scout/rules/demo-photo-pick.json`; готовый
 рендер нетронутого варианта — `check` сервиса. Ключ кадра по комнате — `tools/scout/render_input.py` (за `RENDER_KEY_V2`, план `render-key-01`).
 
-**Подготовка:** кэш `render_exec._prep_key` (урок 707). **Сторож кадров:** `tools/scout/cycles_probe/frame_qa.py` (выкл
-`RENDER_QA_GATE=0`), ночью `tools/scout/render_gpu/qa_night.py`.
+**Сторож кадров:** `tools/scout/cycles_probe/frame_qa.py` (выкл `RENDER_QA_GATE=0`); кэш подготовки — урок 707.
 
 **Заказ из тура:** ключ `sku.pid` (`tools/scout/product_pid.py:pid_of`); карточка — сперва из предметов варианта
-(`tools/scout/render_snapshot.py:_item`), замена переносит `pid` (урок 732). Ключ службы на DEV — ADR-0450.
+(`tools/scout/render_snapshot.py:_item`), замена переносит `pid` (урок 732).
 **Ожидание (ADR-0439):** заказ живёт вне окна — `index.html:ordersResume`. Ключ тура = страницы — ADR-0442, урок 726; скорость — ADR-0444.
-ADR-0419 на пересмотре (TG 1811). Детали — Tier 2. Уроки 697–720, 731–732.
+10.12 (TG 4596): тёплой не держать; до запуска — «Запускается рендер…», потом %; задержки — диск exit-fi < 5 ГБ (507).

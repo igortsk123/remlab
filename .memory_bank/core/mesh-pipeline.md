@@ -14,19 +14,19 @@ review_after: 2027-01-09
 
 # Конвейер 3D-мешей — Tier 1 сводка
 
+> **КОВРЫ В 3D — НИКОГДА** (TG 4341, 4611): кубики; ковёр — плоскость с фото; запрет кодом — T-20261210-p-kovry.
+
 **Генератор формы — TRELLIS.2 на Salad** (ADR-0455/0461; драйвер `tools/scout/salad/trellis/trellis_trial.py`,
 ворота `tools/scout/rules/circle-origin.json:20` allowed trellis / denied hunyuan). Путь сейчас: вырезка → форма TRELLIS.2 → Ш0 → покраска
 (канон `plans/paint-photo-fill-01.md`). Hunyuan3D 2.1 (ADR-0131) — старый каталог, волн нет (`wave_guard: stopped_by_owner`, 02.12), не показывать (TG 2029).
-Пул — [[mesh-pool]]; приёмка — [[mesh-owner-audit]]; прогон — [[mesh-run]].
-История Hunyuan — Tier 2. Цвет — [[mesh-color]].
+Пул — [[mesh-pool]]; приёмка — [[mesh-owner-audit]]; прогон — [[mesh-run]]; цвет — [[mesh-color]].
 **Вход** — крупное фото, сторож 512 px (ADR-0452). Вход в пакет — только свежей вырезки с чисткой тени (ADR-0547). Покраска и вырезка (пробы) — ADR-0454, уроки 765–768.
 
 **`shape.glb`** (продукт — `model.glb`) полется у принятых (ADR-0233) или старше 14 сут (`dev-disk.json`; условия — `prune_shapes.py:classify`), кроме стоящих в перегон/перекраску.
 **Ориентация:** на прод — только решённые (`tools/scout/orient_policy.py`; Tier 2 § «Ориентация мешей»).
 
-**Учёт поколений (ADR-0188…0191).** Физический меш = строка `mesh_generations`; ревизия держит
-`current_generation_key` (`tools/scout/salad/ingest_registry.py`), статус владельца живёт, пока
-поколение то же (тест `tools/scout/tests/mesh_owner_audit_dbtest.py`).
+**Учёт поколений (ADR-0188…0191).** Меш = строка `mesh_generations`; ревизия держит `current_generation_key`
+(`tools/scout/salad/ingest_registry.py`), статус владельца живёт, пока поколение то же.
 
 **Один меш на модель (ADR-0196).** Цвет/ткань — варианты семейства
 (`tools/scout/mesh_family.py`, `mesh_family_rep` липкий); в очередь встаёт представитель,
@@ -37,9 +37,8 @@ review_after: 2027-01-09
 `<снимок>.progress.json`; пересборка — только `tools/scout/mesh_wave_start.sh`;
 профиль демо — `MESH_QUEUE_PROFILE=demo` (ADR-0241). Подробно — [[mesh-run]].
 
-**Публикация на прод (ADR-0243):** `mesh_publish.py` перед сборкой витрины; индекс
-`/test/mesh-pilot10/mesh-index.json` пересобирается по серверу. Только товары банка.
+**Публикация (ADR-0243):** `mesh_publish.py` перед витриной; индекс `/test/mesh-pilot10/mesh-index.json` — живой, не переносить.
 
-**Автобрак:** `generated` = годный (`tools/scout/mesh_ready.py`); `ALIEN_CUT=0` в `tools/scout/salad/pipeline.py`.
+**Автобрак:** `tools/scout/mesh_ready.py`; `ALIEN_CUT=0` в `tools/scout/salad/pipeline.py`.
 
-**Tier 2:** `../domain/viz-fidelity-playbook.md` · ADR-0129…0134, 0146, 0168–0178, 0182, 0188–0197.
+**Tier 2:** `../domain/viz-fidelity-playbook.md` (история Hunyuan, ADR-0129…0197).

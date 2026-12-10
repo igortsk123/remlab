@@ -466,3 +466,9 @@ base 2833 против 85 у `gpt-4o`, то есть в долларах как 
 - Скорость (30.11 15:25): мало новых — от городов, не от блоков: свежий город 70–90/ч без блоков, выработанный 3–10/ч. Проба 25 городов подряд на одном сервере (~10 запросов на город) выбивает «Security check» с середины — пробовать по 5–8 городов на паузу и на разных серверах.
 - Сборщики — ВНЕ репо, без git: `~/remlab-logs/etazhi-walls/ru_collect_svezhie2h.py`, `~/remlab-logs/ru-brauzer-sbor/ru_collect_svezhie2h_brauzer.py`; кэш выдачи `_raw/list-<город>-r<к>-p<с>-g<N>.html` — на HDD через ссылку (30.11, TG 2684). Правка 16:51: для кругов ≥ 2 файл кэша годен, только если новее старта процесса (`svezhe_posle=START`), тест `~/remlab-logs/sbor-kesh-kruga/test_kesh_kruga.py`, прежние версии `.bak-1700` (урок 1176).
 - **Серверы d и e остановлены 02.12 08:58 директором algor** (после возврата 07:15 за 1,5 ч новых планов 0: «Security check», паузы «3 отказа»); b и c идут. Вернуть: `cd ~/remlab-logs/etazhi-walls && ~/venvs/scout/bin/python -u ru_collect_svezhie2h.py --server d|e --need-new 33 --step-on-block 18` (фоном). Сервер a — стоп по диску 01.12 04:35, не перезапущен.
+
+## divan.ru MCP (10.12, TG 4793–4796)
+
+- `https://mcp.divan.ru/mcp`, JSON-RPC без ключа; `regionId` обязателен (Москва 1). `divan_get_category_products {slug, regionId, page}` — 24 товара/стр.; `divan_get_product {slug, regionId}` — ракурсы RGBA 2400 px (`cdn.servicecdn.ru`), размеры, наличие.
+
+- Дополнение к Гдеслону; основным — после прямого реф-кода (переключатель в плане). Разбор страниц сайта — нет, только MCP. План — `plans/divan-mcp-01.md`.
