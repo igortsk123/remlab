@@ -99,6 +99,38 @@ def pereschitat(komnaty: list, total=None, pravila: dict = None) -> dict:
     return {'komnaty': rez, 'proverit': False, 'prichina': None}
 
 
+def pometit_v_result(res: dict, plan: dict, pravila: dict = None) -> int:
+    """Метка «~» в итог /try (шаг ПОСЛЕ переходника plan_to_result): комната `p0-r{j}` панели 0 ↔ комната j уровня 0 плана (plan-clean.json). Примерная — у неё в плане нет площади
+    (`area` не число > 0: на листе не напечатана) ИЛИ нейросеть пометила `area_approx: true`: в `flags` добавляется `area_approx`, а в комнате — `area_approx = True`
+    и `area_by` («нейросеть», если метка от неё, иначе «код»; показываемая площадь не меняется — она уже по контуру). Площадь с листа (`area_from_label`) не трогается.
+    Выключатели `enabled` и `metka_v_itoge` (по умолчанию выкл). → сколько комнат помечено; итог меняется на месте."""
+    pr = {**PRAVILA, **(pravila or {})}
+    if not (pr.get('enabled') and pr.get('metka_v_itoge')):
+        return 0
+    levels = (plan or {}).get('levels') or []
+    prooms = (levels[0].get('rooms') if levels and isinstance(levels[0], dict) else None) or []
+    panels = (res or {}).get('panels') or []
+    if not panels:
+        return 0
+    n = 0
+    for room in panels[0].get('rooms') or []:
+        rid = str(room.get('id') or '')
+        if not (rid.startswith('p0-r') and rid[4:].isdigit()) or int(rid[4:]) >= len(prooms):
+            continue
+        pl = prooms[int(rid[4:])]
+        ot_nejroseti = pl.get('area_approx') is True
+        if not ot_nejroseti and _chislo(pl.get('area')) and pl['area'] > 0:
+            continue
+        fl = list(room.get('flags') or [])
+        if 'area_approx' not in fl:
+            fl.append('area_approx')
+        room['flags'] = fl
+        room['area_approx'] = True
+        room['area_by'] = 'нейросеть' if ot_nejroseti else pr['area_by_kod']
+        n += 1
+    return n
+
+
 def pravka(komnaty: list, id_komnaty, znachenie, total=None, pravila: dict = None) -> dict:
     """Человек поправил площадь комнаты: она точная (`area_approx: false`, `area_by: "человек"`), остальные примерные пересчитаны. Тот же ответ, что у `pereschitat`.
     Число не больше нуля или комнаты нет — ValueError (правка не принимается)."""

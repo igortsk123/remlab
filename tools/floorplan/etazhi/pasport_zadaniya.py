@@ -45,6 +45,7 @@ PRAVILA_MASKI = (
     'tools/scout/rules/okno-lodzhiya.json',
     'tools/scout/rules/rule-registry.json',
     'tools/scout/rules/etazhi-spalni.json',
+    'tools/scout/rules/ploshchadi-primernye.json',               # метка «~» примерных площадей в итоге /try (ploshchadi_primernye.pometit_v_result; и пересчёт на сайте — тот же json)
     'tools/scout/rules/try-korobki.json',                        # мебель из ответа коробками на плане (korobki.py)
     'tools/floorplan/etazhi/steny/steny_ten_config.json',        # меры теней стен (steny_core)
     'tools/floorplan/etazhi/steny/work/overlay_status_config.json',   # пороги статуса «легло/частично» — мера сайта
@@ -59,7 +60,6 @@ PRAVILA_MASKI = (
 # Файлы, которые код /try упоминает по имени, но в хеш правил НЕ входят — и почему (каждый — строка с причиной; сторож `ne_pokryto` берёт отсюда). Остальное — `PRAVILA_MASKI`.
 ISKLYUCHENIYA = {
     'tools/floorplan/rules/uchetki.json': 'список учёток подписки Claude и порядок перебора — решает, КАКАЯ учётка зовёт модель, а не что она ответит; результат задания не определяет',
-    'tools/scout/rules/ploshchadi-primernye.json': 'пересчёт примерных площадей (Н8, ploshchadi_primernye.py / lib/trial/areas-approx.ts): работает при правке площади человеком на сайте и на странице тура, не в задании чтения /try; в задание подключат — строка перейдёт в PRAVILA_MASKI',
     'tools/scout/rules/plan-editor.json': 'правила редактора плана на сайте (room_edits, source_preview) — это правка плана человеком, не задание /try',
     'tools/scout/rules/salad-groups.json': 'группы нод Salad для воркера (worker.py) — где считать, а не что считать; /try считает на наших ядрах',
     'tools/scout/rules/trial-room.json': 'пороги проёмов/комнат бенча и редактора проёмов (bench, opening_edits упоминают в комментариях) — не читаются заданием /try',

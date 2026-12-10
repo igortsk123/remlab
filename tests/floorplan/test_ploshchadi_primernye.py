@@ -120,3 +120,49 @@ def test_ocenka_potom_proporcionalno_pri_obshchej_ploshchadi():
     assert po['r1']['area'] == 12.0 and rez['proverit'] is False
     assert sum(r['area'] for r in rez['komnaty']) == pytest.approx(100.0, abs=1e-9)
     assert all(po[i]['area_by'] == 'код' for i in po if i != 'r1')
+
+
+# ── метка «~» в итоге /try (pometit_v_result): комнаты без напечатанной площади / area_approx от нейросети ─────────────────────────────
+
+def _itog_i_plan():
+    plan = {'levels': [{'rooms': [
+        {'id': 'a', 'area': 12.5, 'polygon': [[0, 0], [1, 0], [1, 1]]},                      # напечатана — точная
+        {'id': 'b', 'area': None, 'polygon': [[0, 0], [1, 0], [1, 1]]},                      # не напечатана — «код»
+        {'id': 'c', 'area': 9.0, 'area_approx': True, 'polygon': [[0, 0], [1, 0], [1, 1]]},  # от нейросети — «нейросеть»
+        {'id': 'd', 'area': 0, 'polygon': [[0, 0], [1, 0], [1, 1]]}]}]}
+    res = {'panels': [{'rooms': [{'id': 'p0-r0', 'areaM2': 12.5, 'flags': ['area_from_label']}, {'id': 'p0-r1', 'areaM2': 7.0, 'flags': []},
+                                 {'id': 'p0-r2', 'areaM2': 9.0, 'flags': ['area_from_label']}, {'id': 'p0-r3', 'areaM2': 3.0, 'flags': ['outdoor']},
+                                 {'id': 'p0-r9', 'areaM2': 1.0, 'flags': []}]}]}
+    return res, plan
+
+
+def test_metka_v_itoge_po_umolchaniyu_vyklyuchena():
+    assert P.PRAVILA['metka_v_itoge'] is False
+    res, plan = _itog_i_plan()
+    assert P.pometit_v_result(res, plan) == 0 and 'area_approx' not in str(res)
+
+
+def test_metka_v_itoge_pomechaet_tolko_bez_pechatnoj_ili_ot_nejroseti():
+    res, plan = _itog_i_plan()
+    assert P.pometit_v_result(res, plan, {'metka_v_itoge': True}) == 3
+    po = {r['id']: r for r in res['panels'][0]['rooms']}
+    assert 'area_approx' not in po['p0-r0']['flags'] and 'area_approx' not in po['p0-r0']                     # с листа — точная
+    assert po['p0-r1']['flags'] == ['area_approx'] and po['p0-r1']['area_approx'] is True and po['p0-r1']['area_by'] == 'код'
+    assert po['p0-r2']['flags'] == ['area_from_label', 'area_approx'] and po['p0-r2']['area_by'] == 'нейросеть'
+    assert po['p0-r3']['flags'] == ['outdoor', 'area_approx']                                                 # площадь 0 — не напечатана
+    assert 'area_approx' not in po['p0-r9']['flags']                                                           # комнаты нет в плане — не трогаем
+    assert po['p0-r1']['areaM2'] == 7.0                                                                        # показываемая площадь не меняется
+    assert P.pometit_v_result(res, plan, {'metka_v_itoge': True}) == 3 and po['p0-r1']['flags'] == ['area_approx']   # повтор не дублирует флаг
+
+
+def test_metka_v_itoge_pod_vyklyuchatelem_enabled_i_bez_paneli():
+    res, plan = _itog_i_plan()
+    assert P.pometit_v_result(res, plan, {'metka_v_itoge': True, 'enabled': False}) == 0
+    assert P.pometit_v_result({}, plan, {'metka_v_itoge': True}) == 0 and P.pometit_v_result(res, {}, {'metka_v_itoge': True}) == 0
+
+
+def test_metka_v_itoge_e038_vse_komnaty_pomecheny():
+    plan = {'levels': [{'rooms': E038['rooms']}]}
+    res = {'panels': [{'rooms': [{'id': 'p0-r%d' % j, 'areaM2': 1.0, 'flags': []} for j in range(8)]}]}
+    assert P.pometit_v_result(res, plan, {'metka_v_itoge': True}) == 8
+    assert all('area_approx' in r['flags'] and r['area_by'] == 'код' for r in res['panels'][0]['rooms'])
