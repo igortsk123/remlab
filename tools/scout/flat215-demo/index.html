@@ -15547,6 +15547,9 @@ function quizPick(rule, answers, available, styleColours){
 #vkRooms.on{display:flex}
 #vkRooms button{flex:0 0 auto;border:0;border-radius:999px;padding:7px 12px;font:inherit;font-weight:600;font-size:13px;background:rgba(0,0,0,.55);color:#fff;cursor:pointer}
 #vkRooms button.on{background:#b06a4a}
+#vkBox.odin #vkRooms{top:auto;bottom:0;justify-content:safe center}
+#vkBox.odin #vkRooms.on~#vkHint{bottom:58px}
+#vkBox.odin #vkHint:empty{display:none}
 #vkLoad{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:500;opacity:.85}
 #vkCard{position:absolute;left:50%;bottom:17%;z-index:2;transform:translate(-50%,10px);opacity:0;pointer-events:none;text-align:center;max-width:90%;color:#fff;text-shadow:0 1px 12px rgba(0,0,0,.7),0 0 2px rgba(0,0,0,.55);transition:opacity .55s ease,transform .55s ease}
 #vkCard.on{opacity:1;transform:translate(-50%,0)}
@@ -15593,16 +15596,18 @@ function quizPick(rule, answers, available, styleColours){
     var hv=$('hmView'); bar.style.display=(!open&&haveTour()&&hv&&!hv.hidden&&hv.offsetParent!==null)?'flex':'none';
     texts();
   }
+  // название комнаты из данных сцены бывает с площадью «19.0 м²» — показываем «19 м²», дробное по-русски с запятой
+  var m2Title=function(s){ return String(s||'').replace(/(\d+)\.(\d+)(?=\s*[мm]²)/g,function(x,a,b){ return +b?a+(en()?'.':',')+b:a; }); };
   function roomTitle(id){
     var r=sc&&sc.rooms().filter(function(x){return x.id===id;})[0];
-    return r?((en()?(r.titleEn||r.titleRu):r.titleRu)||id):'';
+    return r?(m2Title(en()?(r.titleEn||r.titleRu):r.titleRu)||id):'';
   }
   function chips(){
     var box=$('vkRooms'); box.textContent='';
     if(!sc||openStyle!=='walk'){ box.classList.remove('on'); return; }
     sc.rooms().forEach(function(r){
       var b=document.createElement('button'); b.type='button'; b.dataset.room=r.id;
-      b.textContent=(en()?(r.titleEn||r.titleRu):r.titleRu)||r.id;
+      b.textContent=m2Title(en()?(r.titleEn||r.titleRu):r.titleRu)||r.id;
       if(r.id===here)b.className='on';
       b.addEventListener('click',function(){ sc.enterRoom(r.id); here=r.id; chips(); showInfo(r.id); });
       box.appendChild(b);
