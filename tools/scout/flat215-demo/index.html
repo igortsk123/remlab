@@ -4600,10 +4600,12 @@ function planFoot(){
   f.innerHTML=areaBanner()+`<button type="button" id="plan3d">${EN?'View in 3D':'Смотреть в 3D'} →</button>`;
   f.querySelector('#plan3d').onclick=plan3dOpen;
 }
-// отдельный 3D на весь экран — вся квартира («Прогулка»); сцены нет — окно первой обставленной комнаты
+// «Смотреть в 3D» — как в /demo: окно комнаты на «3D», тот же код и тот же переход, своего отдельного экрана нет (владелец TG 5039, ADR-0550).
+// Комната — та, что смотрели последней, иначе первая с обстановкой; обставленных нет — вид квартиры
 function plan3dOpen(){
-  const vk=window.__vidyKvartiry; if(vk&&vk.can&&vk.can()){vk.open('walk'); return;}
-  const i=allVariants().findIndex(v=>!!roomIdOf(v)); if(i>=0){vwOpenVariant(i); vwMode('walk');}
+  const L=allVariants(), i=roomIdOf(L[cur]||{})?cur:L.findIndex(v=>!!roomIdOf(v));
+  if(i>=0){vwOpenVariant(i); vwMode('walk'); return;}
+  const vk=window.__vidyKvartiry; if(vk&&vk.can&&vk.can())vk.open('walk');
 }
 // ПОДПИСИ КОМНАТ ОДНОЙ ШКАЛОЙ (совет 260): имя 13–16 px на экране вниз по полпункта до 11, площадь на ступень меньше, не мельче 11;
 // не влезает и при 11 px, не пересекая полотно двери, — остаётся только площадь, имя — подсказкой комнаты (замечание директора 10.12)
@@ -16109,7 +16111,7 @@ function quizPick(rule, answers, available, styleColours){
     var apply=function(n){ vb=n; svg.setAttribute('viewBox',vb.join(' ')); };
     var size=function(){ var r=svg.getBoundingClientRect(); return [r.width||1,r.height||1,r.left,r.top]; };
     var zoomBy=function(f,px,py){ var s=size(); apply(pgZoom(vb,base,f,px==null?s[0]/2:px-s[2],py==null?s[1]/2:py-s[3],s[0],s[1])); };
-    [['+',T('Приблизить','Zoom in'),function(){ zoomBy(1.6); }],['−',T('Отдалить','Zoom out'),function(){ zoomBy(1/1.6); }],['⟲',T('Весь лист','Fit'),function(){ apply(base.slice()); }],['✕',T('Закрыть','Close'),function(){ close(); }]].forEach(function(d){
+    [['✕',T('Закрыть','Close'),function(){ close(); }],['+',T('Приблизить','Zoom in'),function(){ zoomBy(1.6); }],['−',T('Отдалить','Zoom out'),function(){ zoomBy(1/1.6); }],['⟲',T('Весь лист','Fit'),function(){ apply(base.slice()); }]].forEach(function(d){
       var x=document.createElement('button'); x.type='button'; x.textContent=d[0]; x.setAttribute('aria-label',d[1]); x.addEventListener('click',d[2]); x.addEventListener('pointerdown',function(e){ e.stopPropagation(); }); bb.appendChild(x);
     });
     bk.appendChild(bb);

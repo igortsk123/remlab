@@ -183,6 +183,13 @@ describe("«Поделиться» держит лист сотни (Codex хо�
   });
 });
 
+describe("окно плана на весь экран (TG 5038)", () => {
+  it("кнопки сверху вниз: закрыть, приблизить, отдалить, весь лист", () => {
+    const zoom = cut("function zoomOpen(", "bk.appendChild(bb);");
+    expect([...zoom.matchAll(/\['(.)',T\('([^']+)'/g)].map((m) => m[1])).toEqual(["✕", "+", "−", "⟲"]);
+  });
+});
+
 describe("ряд режимов окна комнаты", () => {
   const row = (odin: boolean, EN: boolean) => run<string>(`${fn("vwModesHtml")}\nreturn vwModesHtml(${EN});`, {
     vidOdin: () => odin, VW: { mode: "walk" }, window: { __vidyKvartiry: { has: () => true } },
@@ -236,18 +243,20 @@ describe("страница плана — только 2D (TG 4624–4626)", () 
     expect(foot(true, "en").html).toContain(">View in 3D →</button>");
     expect(foot(false, "ru")).toEqual({ html: "", n: 0 });
   });
-  const open3d = (can: boolean) => {
+  const open3d = (cur: number, list: { id: string; room?: string }[]) => {
     const log: unknown[][] = [];
-    run<void>(`${fn("plan3dOpen")}\nplan3dOpen();`, {
-      window: { __vidyKvartiry: { can: () => can, open: (...a: unknown[]) => log.push(["квартира", ...a]) } },
-      allVariants: () => [{ id: "a" }, { id: "b", room: "r2" }], roomIdOf: (v: { room?: string }) => v.room,
+    run<void>(`var cur=${cur};\n${fn("plan3dOpen")}\nplan3dOpen();`, {
+      window: { __vidyKvartiry: { can: () => true, open: (...a: unknown[]) => log.push(["квартира", ...a]) } },
+      allVariants: () => list, roomIdOf: (v: { room?: string }) => v.room,
       vwOpenVariant: (i: number) => log.push(["комната", i]), vwMode: (m: string) => log.push(["режим", m]),
     });
     return log;
   };
-  it("кнопка — отдельный 3D всей квартиры; сцены нет — окно первой комнаты с обстановкой", () => {
-    expect(open3d(true)).toEqual([["квартира", "walk"]]);
-    expect(open3d(false)).toEqual([["комната", 1], ["режим", "walk"]]);
+  it("кнопка — тем же переходом, что в /demo: окно комнаты на «3D», своего экрана нет (TG 5039)", () => {
+    const list = [{ id: "a" }, { id: "b", room: "r2" }, { id: "c", room: "r3" }];
+    expect(open3d(0, list)).toEqual([["комната", 1], ["режим", "walk"]]);
+    expect(open3d(2, list)).toEqual([["комната", 2], ["режим", "walk"]]);   // последняя открытая
+    expect(open3d(0, [{ id: "a" }])).toEqual([["квартира", "walk"]]);       // обставленных комнат нет
   });
   const typo = <T,>(call: string) => run<T>(`${cut("function planLabelSteps(", "// PLANTYPO END")}\nreturn ${call};`, {});
   it("подписи одной шкалой: имя 13–16 px вниз до 11, площадь на ступень меньше, не мельче 11; в конце — только площадь", () => {
