@@ -81,6 +81,16 @@ describe("тесные санузел и кладовка: камера в дв�
     expect(isTightRoom({ kind: "bathroom", titleRu: "Санузел", poly })).toBe(true); // подписи площади нет — по контуру 3,0
   });
 
+  it("граница порога: ровно 3,5 м² — тесная, 3,51 — уже нет (и по подписи, и по контуру)", () => {
+    expect(isTightRoom({ kind: "bathroom", titleRu: "Санузел 3.5 м²" })).toBe(true);
+    expect(isTightRoom({ kind: "bathroom", titleRu: "Санузел 3,5 м²" })).toBe(true);
+    expect(isTightRoom({ kind: "bathroom", titleRu: "Санузел 3.51 м²" })).toBe(false);
+    expect(isTightRoom({ kind: "bathroom", titleRu: "Санузел", poly: rect(350, 100) })).toBe(true); // 3,50 по контуру
+    expect(isTightRoom({ kind: "bathroom", titleRu: "Санузел", poly: rect(351, 100) })).toBe(false); // 3,51 по контуру
+    expect(isTightRoom({ kind: "living", titleRu: "Кладовая 3.5 м²" })).toBe(true);
+    expect(isTightRoom({ kind: "living", titleRu: "Кладовая 3.51 м²" })).toBe(false);
+  });
+
   it("выключатель: doorway=false — тесных нет", () => {
     expect(isTightRoom({ kind: "bathroom", titleRu: "Санузел 3.0 м²" }, { doorway: false, max_area_m2: 3.5, kinds: ["bathroom"], title_re: "кладов", min_view_cm: 60 })).toBe(false);
   });
