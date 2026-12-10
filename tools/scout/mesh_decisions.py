@@ -154,6 +154,14 @@ def _since(arg: str | None) -> str:
     return time.strftime('%Y-%m-%d', time.localtime(time.time() - days * 86400))
 
 
+def _info_sql(quoted_skus: list) -> str:
+    """SQL справки по товарам. `products.shop` — текст, `shop_mid` — число: coalesce без приведения типов падает в Postgres
+    («COALESCE types text and integer cannot be matched»; ночной шаг mesh_comments стоял FAIL с 09.12) — число приводим к тексту."""
+    return ("select shop_mid||':'||external_id, coalesce(shop, shop_mid::text), coalesce(cat_role,''), coalesce(image_url,''), "
+            "(image_url_hd is not null)::text, left(coalesce(name,''),80), coalesce(url,'') from products "
+            f"where shop_mid||':'||external_id in ({','.join(quoted_skus)})")
+
+
 def _info(skus: set) -> dict:
     """Магазин, роль, источник фото (хост HD-фото, иначе обычного), имя, ссылка — из каталога DEV."""
     if not skus:
@@ -161,10 +169,7 @@ def _info(skus: set) -> dict:
     from urllib.parse import urlparse
     from mesh_queue import db, q
     out = {}
-    for sku, shop, role, img, hd, name, url in db(
-            "select shop_mid||':'||external_id, coalesce(shop, shop_mid), coalesce(cat_role,''), coalesce(image_url,''), "
-            "(image_url_hd is not null)::text, left(coalesce(name,''),80), coalesce(url,'') from products "
-            f"where shop_mid||':'||external_id in ({','.join(q(s) for s in sorted(skus))})"):
+    for sku, shop, role, img, hd, name, url in db(_info_sql([q(s) for s in sorted(skus)])):
         out[sku] = {'shop': shop, 'role': role, 'name': name, 'url': url,
                     'photo': (urlparse(img).hostname or '?') + (' (HD)' if hd == 'true' else '')}
     return out
@@ -264,6 +269,15 @@ def _selftest() -> int:
     seed = latest(_seed())
     ok('Tubo — явный replace_needed из журнала (отказ владельца, rules/mesh-pinned.json)',
        seed.get('99272:2147763667486905198', {}).get('decision') == 'replace_needed', seed)
+    # справка по товарам: магазин — текст, shop_mid — число; coalesce без приведения типов Postgres не принимает
+    sql = _info_sql(["'1:a'"])
+    ok('справка по товарам: coalesce магазина приводит shop_mid к тексту', 'coalesce(shop, shop_mid::text)' in sql, sql)
+    import glob
+    import re
+    bare = re.compile(r'coalesce\(\s*shop\s*,\s*shop_mid\s*\)')        # общее правило: ни в одном модуле scout этого запроса нет
+    hits = [os.path.basename(p) for p in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), '*.py'))
+            if bare.search(open(p, encoding='utf-8').read())]
+    ok('в tools/scout нет coalesce магазина с голым shop_mid (без приведения типов)', not hits, hits)
     print(f'mesh_decisions selftest: ошибок {bad}')
     return 1 if bad else 0
 
