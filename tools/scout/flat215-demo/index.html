@@ -4154,10 +4154,11 @@ function homeCertDraw(){
   }
   homeBotShow();
 }
-// липкий низ — на витрине и плане квартиры (экран главной); в избранном нет
+// липкий низ — на витрине и плане квартиры (экран главной); в избранном нет. Тур одним экраном — без него (владелец TG 4573):
+// «Выбрано» — только в окне комнаты, где выбирают товары
 function homeBotShow(){
   const b=document.getElementById('hmBot'); if(!b)return;
-  const on=!!D&&curScreen()!=='fav'&&(!TRIAL()||!!certCard());   // тур: шкала — только с сертификатом витрины, «отправить риелтору» скрыта
+  const on=!!D&&!vidOdin()&&curScreen()!=='fav'&&(!TRIAL()||!!certCard());   // тур: шкала — только с сертификатом витрины, «отправить риелтору» скрыта
   if(b.hidden===on)b.hidden=!on;
   document.body.classList.toggle('hm-bot-on',on);
   certStick();
@@ -15745,7 +15746,7 @@ function quizPick(rule, answers, available, styleColours){
      Список листов — `sheets.json` рядом со страницей (его пишет `tools/flat3d/sotnya-sheets.mjs`); нет файла или листа в нём — этого блока на странице нет.
      Выключатели — `tools/scout/rules/tur-ekran.json` (`pager`, `sheet_beside`, `plan_zoom`) -->
 <style>
-#pgBar{display:none;align-items:center;gap:6px;box-sizing:border-box;max-width:1180px;margin:0 auto;padding:8px 12px;font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#292524}
+#pgBar{display:none;align-items:center;gap:6px;box-sizing:border-box;max-width:1180px;margin:16px auto 0;padding:8px 0 calc(12px + env(safe-area-inset-bottom,0px));font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#292524}
 #pgBar.on{display:flex}
 #pgBar button,#pgBar a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:44px;box-sizing:border-box;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:22px;text-decoration:none;cursor:pointer;padding:0 14px}
 #pgBar button:disabled{opacity:.35;cursor:default}
@@ -15762,7 +15763,7 @@ function quizPick(rule, answers, available, styleColours){
 .pg-seg button.on{background:#292524;color:#fff;border-color:#292524}
 .pg-two.nosrc{grid-template-columns:minmax(0,1fr)}
 .pg-two.nosrc .pg-src,.pg-two.nosrc .pg-seg{display:none}
-@media(max-width:700px){.pg-two{grid-template-columns:minmax(0,1fr)}.pg-seg{display:flex}.pg-two[data-v="our"] .pg-src,.pg-two[data-v="src"] .pg-our{display:none}.pg-cap{display:none}.pg-img{max-height:none}#pgBar{padding:8px 12px 4px}}
+@media(max-width:700px){.pg-two{grid-template-columns:minmax(0,1fr)}.pg-seg{display:flex}.pg-two[data-v="our"] .pg-src,.pg-two[data-v="src"] .pg-our{display:none}.pg-cap{display:none}.pg-img{max-height:none}}
 #pgZoom{position:fixed;inset:0;z-index:9500;background:#f4efe9;touch-action:none;user-select:none;-webkit-user-select:none}
 #pgZoom svg{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 #pgZoom .pgZB{position:absolute;right:12px;display:flex;flex-direction:column;gap:8px;top:max(10px,env(safe-area-inset-top))}
@@ -15796,7 +15797,7 @@ function quizPick(rule, answers, available, styleColours){
     location.assign(location.pathname+pgUrl(location.search,location.hash,n.id));
   }
   function bar(){
-    var b=$('pgBar'); if(!b){ b=document.createElement('div'); b.id='pgBar'; document.body.insertBefore(b,document.body.firstChild); }
+    var b=$('pgBar'); if(!b){ b=document.createElement('div'); b.id='pgBar'; (document.querySelector('.wrap')||document.body).appendChild(b); }   // внизу страницы (TG 4578)
     var i=S.sheets.indexOf(cur), n=S.sheets.length;
     b.textContent='';
     var mk=function(id,txt,label,step){ var x=document.createElement('button'); x.type='button'; x.id=id; x.textContent=txt; x.setAttribute('aria-label',label); x.disabled=!pgNeighbour(S.sheets,PL,step); x.addEventListener('click',function(){ go(step); }); return x; };
@@ -15837,10 +15838,10 @@ function quizPick(rule, answers, available, styleColours){
       var ii=document.createElementNS(NS,'image'); ii.setAttribute('href',im.currentSrc||im.src); ii.setAttribute('width',base[2]); ii.setAttribute('height',base[3]); svg.appendChild(ii);
     }
     var bk=document.createElement('div'); bk.id='pgZoom'; bk.setAttribute('role','dialog'); bk.setAttribute('aria-modal','true');
-    bk.setAttribute('aria-label',kind==='plan'?T('Наш план','Our plan'):T('Исходный лист','Source sheet'));
+    bk.setAttribute('aria-label',kind==='plan'?T('Планировка','Floor plan'):T('Исходный лист','Source sheet'));
     svg.setAttribute('viewBox',base.join(' ')); svg.setAttribute('preserveAspectRatio','xMidYMid meet'); svg.removeAttribute('tabindex');
     bk.appendChild(svg);
-    var tt=document.createElement('div'); tt.className='pgZT'; tt.textContent=kind==='plan'?T('Наш план — вектор','Our plan — vector'):T('Исходный лист','Source sheet'); bk.appendChild(tt);
+    var tt=document.createElement('div'); tt.className='pgZT'; tt.textContent=kind==='plan'?T('Планировка','Floor plan'):T('Исходный лист','Source sheet'); bk.appendChild(tt);
     var bb=document.createElement('div'); bb.className='pgZB';
     var vb=base.slice();
     var apply=function(n){ vb=n; svg.setAttribute('viewBox',vb.join(' ')); };
@@ -15866,14 +15867,14 @@ function quizPick(rule, answers, available, styleColours){
     document.addEventListener('keydown',esc,true);
     document.body.appendChild(bk);
   }
-  // ПАНЕЛЬ ПЛАНА: слева исходный лист, справа наш план (на телефоне — переключатель)
+  // ПАНЕЛЬ ПЛАНА: слева «Исходный лист», справа «Планировка» (на телефоне — переключатель из этих двух кнопок, TG 4575/4576)
   function mount(){
     var panel=document.querySelector('#screen-plan .panel'), fr=$('flatRooms'); if(!panel||!fr||$('pgTwo'))return;
     var two=document.createElement('div'); two.id='pgTwo'; two.className='pg-two'; two.setAttribute('data-v','our');
     var cap=function(txt,kind){ var c=document.createElement('div'); c.className='pg-cap'; var s=document.createElement('span'); s.textContent=txt; c.appendChild(s);
       if(RU.plan_zoom){ var b=document.createElement('button'); b.type='button'; b.textContent=T('⤢ На весь экран','⤢ Full screen'); b.addEventListener('click',function(){ zoomOpen(kind); }); c.appendChild(b); } return c; };
     var seg=document.createElement('div'); seg.className='pg-seg'; seg.setAttribute('role','group');
-    [['our',T('Наш план','Our plan')],['src',T('Исходный лист','Source sheet')]].forEach(function(d){
+    [['src',T('Исходный лист','Source sheet')],['our',T('Планировка','Floor plan')]].forEach(function(d){
       var b=document.createElement('button'); b.type='button'; b.textContent=d[1]; b.setAttribute('data-v',d[0]); b.className=d[0]==='our'?'on':'';
       b.addEventListener('click',function(){ two.setAttribute('data-v',d[0]); Array.prototype.forEach.call(seg.children,function(x){ x.classList.toggle('on',x===b); }); }); seg.appendChild(b);
     });
@@ -15882,7 +15883,7 @@ function quizPick(rule, answers, available, styleColours){
     im.addEventListener('error',function(){ two.classList.add('nosrc'); });
     im.addEventListener('click',function(){ zoomOpen('sheet'); });
     im.src=new URL(cur.list,document.baseURI).href; left.appendChild(im);
-    var right=document.createElement('div'); right.className='pg-col pg-our'; right.appendChild(cap(T('Наш план — вектор','Our plan — vector'),'plan'));
+    var right=document.createElement('div'); right.className='pg-col pg-our'; right.appendChild(cap(T('Планировка','Floor plan'),'plan'));
     panel.appendChild(two); two.appendChild(seg); two.appendChild(left); two.appendChild(right); right.appendChild(fr);
     if(!RU.sheet_beside||!cur.list)two.classList.add('nosrc');
   }

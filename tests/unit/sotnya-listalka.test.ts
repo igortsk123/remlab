@@ -65,6 +65,40 @@ describe("список листов для листалки (sheets.json)", () =
   });
 });
 
+// настоящие функции блока на заглушках узлов: что и куда страница кладёт
+type El = { tag: string; id?: string; textContent: string; className: string; kids: El[]; children: El[]; attrs: Record<string, string>; appendChild(x: El): El; setAttribute(k: string, v: string): void; addEventListener(): void; classList: { add(): void } };
+const el = (tag: string): El => {
+  const kids: El[] = [];
+  const o: El = { tag, textContent: "", className: "", kids, children: kids, attrs: {}, appendChild: (x) => { kids.push(x); return x; }, setAttribute: (k, v) => { o.attrs[k] = v; }, addEventListener: () => {}, classList: { add: () => {} } };
+  return o;
+};
+const pager = html.slice(html.indexOf("ЛИСТАЛКА СОТНИ BEGIN"));
+const part = (from: string, to: string) => pager.slice(pager.indexOf(from), pager.indexOf(to, pager.indexOf(from)));
+const texts = (e: El): string[] => [...(e.textContent && !e.kids.length ? [e.textContent] : []), ...e.kids.flatMap(texts)];
+
+describe("страница плана: подписи и место листалки (TG 4575/4576/4578)", () => {
+  it("«Исходный лист», потом «Планировка» — и в переключателе телефона, и над колонками", () => {
+    const panel = el("div"), rooms = el("div");
+    const doc = { createElement: el, baseURI: "https://h/t/", querySelector: () => panel };
+    new Function("document", "$", "T", "RU", "cur", "zoomOpen", `${part("function mount(){", "function warm(){")}\nmount();`)(
+      doc, (id: string) => (id === "flatRooms" ? rooms : null), (ru: string) => ru, { plan_zoom: false, sheet_beside: true }, { list: "a.jpg" }, () => {});
+    const [seg, left, right] = panel.kids[0]!.kids as [El, El, El];
+    expect(seg.kids.map((b) => b.textContent)).toEqual(["Исходный лист", "Планировка"]);
+    expect([texts(left)[0], texts(right)[0]]).toEqual(["Исходный лист", "Планировка"]);
+    expect(html).not.toContain("Наш план");
+  });
+  it("листалка — последней в странице, а не над ней", () => {
+    const wrap = el("div"), body = el("body"), first = el("section");
+    wrap.appendChild(first);
+    const doc = { createElement: el, body, querySelector: (s: string) => (s === ".wrap" ? wrap : null) };
+    new Function("document", "$", "T", "S", "cur", "PL", "pgNeighbour", "go", `${part("function bar(){", "function keys(){")}\nbar();`)(
+      doc, () => null, (ru: string) => ru, { sheets: list, index: "../" }, list[0], "e001-aa", L.pgNeighbour, () => {});
+    expect(wrap.kids.map((x) => x.id ?? x.tag)).toEqual(["section", "pgBar"]);
+    expect(body.kids).toHaveLength(0);
+    expect(texts(wrap.kids[1]!)).toEqual(["‹", "Лист 1 из 3", "e001-aa", "›", "Все листы"]);
+  });
+});
+
 describe("пути картинок тура — относительно страницы, без имени папки выкладки", () => {
   it("«/test/…/dimg/…» находится на любой глубине; img/, ../dimg/, https и ссылки магазина — нет", () => {
     const tour = { variants: [{ items: [{ sku: { img: "/test/etazhi-sotnya-v8/dimg/a1.jpg", url: "https://shop.ru/x" } }, { sku: { img: "img/b2.jpg" } }], decor: [{ sku: { img: "../dimg/c3.jpg", swatch: "/x/y.png" } }] }], cover: "https://cdn.ru/p.webp?v=2", proto: "//cdn.ru/p.png" };

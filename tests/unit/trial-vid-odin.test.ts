@@ -58,6 +58,22 @@ describe("ряд режимов окна комнаты", () => {
   });
 });
 
+describe("нижняя полоса «Выбрано» на странице плана", () => {
+  const bot = (odin: boolean, trial: boolean) => {
+    const el = { hidden: false }, cls = new Map<string, boolean>();
+    run<void>(`${fn("homeBotShow")}\nhomeBotShow();`, {
+      D: {}, vidOdin: () => odin, TRIAL: () => trial, curScreen: () => "plan", certCard: () => ({}), certStick: () => {},
+      document: { getElementById: () => el, body: { classList: { toggle: (c: string, on: boolean) => cls.set(c, on) } } },
+    });
+    return { hidden: el.hidden, pad: cls.get("hm-bot-on") };
+  };
+  it("тур одним экраном — полосы нет и отступа под неё нет; /demo и прежний тур — как были", () => {
+    expect(bot(true, true)).toEqual({ hidden: true, pad: false });
+    expect(bot(false, false)).toEqual({ hidden: false, pad: true });
+    expect(bot(false, true)).toEqual({ hidden: false, pad: true });
+  });
+});
+
 describe("подпись «пока без модели»", () => {
   const src = cut("const trNoModelNote=", "\n");
   const note = (noMsid: boolean, strategy?: string) => run<boolean>(`${src}\nreturn trNoModelNote(${noMsid},${JSON.stringify({ strategy })});`, {});
