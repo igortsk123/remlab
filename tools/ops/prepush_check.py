@@ -913,10 +913,10 @@ jobs:
         proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), '--dry', '--root', ROOT_DEFAULT],
                                 stdin=subprocess.PIPE, stdout=so, stderr=subprocess.STDOUT, text=True)   # stdin открыт и молчит
         try:
-            rc = proc.wait(timeout=60)
+            rc = proc.wait(timeout=180)     # было 60 с: `--dry` по diff ветки с rules-json на загруженной машине (load ~70) идёт 66–154 с — красный флак, не зависание (T-20261210-p-kovry, решение директора 10.12)
             check(rc == 0, 'открытый молчащий пайп stdin без признака хука — не виснем', rc)
         except subprocess.TimeoutExpired:
-            check(False, 'открытый молчащий пайп stdin без признака хука — ВИСИТ (>60 с)')
+            check(False, 'открытый молчащий пайп stdin без признака хука — ВИСИТ (>180 с)')
         finally:
             proc.stdin.close()      # отпускаем (старый код тут дочитал бы до EOF и вышел) — без kill
             proc.wait(timeout=120)
