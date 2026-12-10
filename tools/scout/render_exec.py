@@ -1406,8 +1406,8 @@ def asset_kind(rel: str) -> str | None:
         return 'map'
     if rel.startswith('tools/scout/') and rel.endswith('.py'):
         return 'code'
-    if rel.startswith('data/flat3d/') and rel.endswith('.json'):
-        return 'data'
+    if (rel.startswith('data/flat3d/') or rel.startswith('tools/scout/rules/')) and rel.endswith('.json'):
+        return 'data'                # правила, которые читает код рендера (rules/flat-orient.json, 10.12) — тоже данные-ассет, не в маленький пакет
     return None
 
 
