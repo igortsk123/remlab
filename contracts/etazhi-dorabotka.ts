@@ -81,7 +81,15 @@ export const dorabotkaWorkerIn = z.discriminatedUnion("ishod", [
   z.object({ ishod: z.literal("pozzhe"), id: z.string(), lease: z.string(), prichina: z.string().max(2000) }),
 ]);
 
+/** План и сборка листа версии 1 (до первой доработки) — для страницы листа сотни: она рисует «Прежний план» и рамку тем же кодом, что версии 2+
+ *  (`narisovat`). Нужны этажи и панели: без них рисовать нечего. Файл кладёт не ручка (она только читает), а DEV-воркер или оператор. */
+export const dorabotkaPlan1 = z.object({
+  plan: z.record(z.string(), z.unknown()).refine((p) => Array.isArray(p.levels) && p.levels.length > 0, { message: "no levels" }),
+  result: z.record(z.string(), z.unknown()).refine((r) => Array.isArray(r.panels) && r.panels.length > 0, { message: "no panels" }),
+}).strict();
+
 export type DorabotkaIn = z.infer<typeof dorabotkaIn>;
+export type DorabotkaPlan1 = z.infer<typeof dorabotkaPlan1>;
 export type DorabotkaReshenieIn = z.infer<typeof dorabotkaReshenieIn>;
 export type DorabotkaIzmenenie = z.infer<typeof dorabotkaIzmenenie>;
 export type DorabotkaWorkerIn = z.infer<typeof dorabotkaWorkerIn>;

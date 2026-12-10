@@ -5,7 +5,7 @@ import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DORABOTKA_TEKST_MIN, dorabotkaIn } from "@/contracts/etazhi-dorabotka";
-import { narisovatPervuyu, planVersiiIz, sdelatPervuyuSotni } from "@/lib/etazhi/stranica/dorabotka-sotni-versiya1";
+import { narisovatPervuyu, planVersiiIz, sdelatPervuyuSotni, zagruzitPlanVersii1 } from "@/lib/etazhi/stranica/dorabotka-sotni-versiya1";
 import { ramkaNaFoto } from "@/lib/etazhi/stranica/dorabotka-foto";
 import { ekranSravnenieFoto, type OpciiFoto } from "@/lib/etazhi/stranica/dorabotka-sravnenie-foto";
 import { adresLista, idIzAdresa, listyIz, sdelatListalkuSotni, type Pager, type Sreda } from "@/lib/etazhi/stranica/dorabotka-sotni";
@@ -233,6 +233,16 @@ describe("версия 1 сотни рисуется из plan.json тем же 
     expect(v.urovni[0]!.url).toMatch(/^data:image\/svg\+xml/);
     expect(v.itog).toBeNull();
     expect(v.walk3d).toBeNull();
+  });
+  it("загрузчик: адрес ручки с plan=1 и ключом; не 200 и обрыв — null", async () => {
+    const vyzov = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, plan: 1 }) })
+      .mockResolvedValueOnce({ ok: false, json: async () => ({}) }).mockRejectedValueOnce(new Error("сеть"));
+    const z = zagruzitPlanVersii1("str", "kluch", vyzov as unknown as typeof fetch);
+    expect(await z("e001")).toEqual({ ok: true, plan: 1 });
+    expect(vyzov.mock.calls[0]![0]).toBe("/api/etazhi/dorabotka?o=kluch&stranica=str&list=e001&plan=1");
+    expect(vyzov.mock.calls[0]![1]).toMatchObject({ cache: "no-store", referrerPolicy: "origin" });
+    expect(await z("e002")).toBeNull();
+    expect(await z("e003")).toBeNull();
   });
   it("нет плана — ошибка, а не пустой рисунок; загрузка запоминается, неудача — нет", async () => {
     expect(() => narisovatPervuyu(null, "")).toThrow(/версии 1/);

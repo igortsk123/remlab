@@ -7,7 +7,7 @@
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { DorabotkaIn, DorabotkaReshenieIn, DorabotkaWorkerIn } from "@/contracts/etazhi-dorabotka";
+import { dorabotkaPlan1, dorabotkaSlug, type DorabotkaIn, type DorabotkaPlan1, type DorabotkaReshenieIn, type DorabotkaWorkerIn } from "@/contracts/etazhi-dorabotka";
 import CFG from "@/lib/etazhi/dorabotka.json";
 import { randomToken, TOKEN_RE } from "@/lib/token";
 import { trialDir } from "@/lib/trial/config";
@@ -97,6 +97,26 @@ export const zadanie = (id: string, now = new Date()): Promise<Zadanie | null> =
     const z = await prochitat(id);
     return z && srok(z, now);
   });
+
+const putPlan1 = (stranica: string, list: string) => path.join(dir(), "plan1", `${stranica}__${list}.json`);
+/** Потолок файла плана версии 1: план листа ≤ `plan_max_bytes`, сборка листа с панелями — в разы больше. */
+const PLAN1_MAX = 8 * 1024 * 1024;
+
+/**
+ * План и сборка листа версии 1 — ТОЛЬКО ЧТЕНИЕ файла `<том пробы>/etazhi-dorabotka/plan1/<страница>__<лист>.json` (его кладёт воркер DEV или оператор).
+ * Нет файла, он велик, не разбирается или не той формы — null (страница оставит листу прежний вид, а не нарисует пустоту).
+ */
+export async function plan1(stranica: string, list: string): Promise<DorabotkaPlan1 | null> {
+  if (!znakomayaStranica(stranica) || !dorabotkaSlug.safeParse(list).success) return null;     // имя листа идёт в имя файла
+  try {
+    const put = putPlan1(stranica, list);
+    if ((await fs.stat(put)).size > PLAN1_MAX) return null;
+    const r = dorabotkaPlan1.safeParse(JSON.parse(await fs.readFile(put, "utf8")));
+    return r.success ? r.data : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Показанная версия листа: 1 — как на странице. */
 async function tekushayaVersiya(stranica: string, list: string): Promise<number> {

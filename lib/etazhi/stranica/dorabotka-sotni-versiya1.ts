@@ -18,6 +18,19 @@ export function planVersiiIz(j: unknown): PlanVersii | null {
   return { plan: j.plan, result: j.result as PlanVersii["result"] };
 }
 
+/** Загрузчик для `sdelatPervuyuSotni`: ручка `GET /api/etazhi/dorabotka?stranica=&list=&plan=1` (те же ключ `?o=` и политика запроса, что у `api.ts`).
+ *  Не 200 или обрыв — null: «нет плана» (нарисовать нечего), а не исключение. */
+export function zagruzitPlanVersii1(stranica: string, key: string, vyzov: typeof fetch = (...a) => fetch(...a), base = "/api/etazhi/dorabotka") {
+  return async (list: string): Promise<unknown> => {
+    try {
+      const r = await vyzov(`${base}?${new URLSearchParams({ o: key, stranica, list, plan: "1" })}`, { cache: "no-store", referrerPolicy: "origin" });
+      return r.ok ? await r.json() : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
 /** `css` — правила рисунка (`plan-edit.module.css`, как у остальных версий). Нельзя нарисовать — ошибка, как у `izItoga`. */
 export function narisovatPervuyu(p: PlanVersii | null, css: string): Versiya {
   const urovni = p ? narisovat(p, css) : [];
