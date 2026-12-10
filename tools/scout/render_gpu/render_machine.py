@@ -83,8 +83,12 @@ T = {
     'stop_idle': ('Машина рендера выключена: {min} мин без заказов (автостоп). Сегодня потрачено ${spent:.2f}.', 'Render machine stopped: {min} min idle (auto-stop). Spent today ${spent:.2f}.'),
     'stop_maxrun': ('Машина рендера выключена: проработала подряд {min} мин (предел). Включить снова — /render_on.', 'Render machine stopped: {min} min of continuous run (limit).'),
     'stop_cap': ('❗ Машина рендера выключена: дневной потолок ${cap:.2f} (потрачено ${spent:.2f}).', '❗ Render machine stopped: daily cap ${cap:.2f} reached (spent ${spent:.2f}).'),
-    'stop_warmup': ('❗ Машина рендера не прогрелась за {min} мин — выключаю, чтобы не платить зря. Рендер идёт на CPU.',
-                    '❗ Render machine did not warm up in {min} min — stopping to avoid cost. CPU fallback.'),
+    'stop_warmup': ('❗ Машина рендера не прогрелась за {min} мин — выключаю, чтобы не платить зря. Рендер идёт на CPU. Причина: {why}.',
+                    '❗ Render machine did not warm up in {min} min — stopping to avoid cost. CPU fallback. Reason: {why}.'),
+    'stop_sink': ('❗ Машина рендера запущена, но не может отметиться: на сервере приёмника свободно {free:.1f} ГБ, нужно не меньше {need:.1f} ГБ. Выключаю, чтобы не платить зря; рендер идёт на CPU. Освободить место на сервере (exit-fi).',
+                  '❗ The render machine is up but cannot report ready: the receiver server has {free:.1f} GB free, needs at least {need:.1f} GB. Stopping to avoid cost; CPU fallback. Free space on the server (exit-fi).'),
+    'on_refused_sink': ('Не включаю машину: на сервере приёмника свободно {free:.1f} ГБ (нужно не меньше {need:.1f} ГБ) — она не сможет отметиться, фото идёт на CPU. Освободить место на сервере (exit-fi).',
+                        'Not starting the machine: the receiver server has {free:.1f} GB free (needs at least {need:.1f} GB) — it could not report ready; photos go to the CPU. Free space on the server (exit-fi).'),
 }
 
 
@@ -99,6 +103,10 @@ DEFAULT_RULES = {
     'ready_stale_s': 120, 'slow_probe_sec': 1.2, 'hot_wait_max_min': 6, 'degraded_stop_min': 10, 'guard_stale_min': 10, 'restart_max': 2, 'start_retry_s': 45, 'sink_prefix': 'rendermachine',
     'cpu': 8, 'memory_mb': 16384, 'storage_gb': 10, 'price_class': 'RTX 4090 (24 GB)', 'tier': 'high',
     'gpu_class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b', 'controller_stale_s': 300,
+    # T-20261210-p-demofoto/2: машина отмечается готовностью ТОЛЬКО через приёмник на сервере (PUT ready.json). Мало места там = машина не сможет отметиться,
+    # сколько ни жди: `sink_min_free_gb` — тот же резерв, что у приёмника для малых файлов (salad/receiver.py MIN_FREE_RENDER_GB; тест сверяет оба);
+    # `silent_min` — через сколько минут «running без готовности» разбираем причину (и гасим, если причина — место)
+    'sink_min_free_gb': 1.5, 'silent_min': 3,
     # исполнитель (render_exec.SaladGpuExecutor): ждать взятия задания, потолок пары, опрос результата, «занято» на время ожидания
     'executor': {'pickup_s': 90, 'pair_max_s': 900, 'poll_s': 3, 'busy_s': 90, 'bundle_max_mb': 95},
     'alert_sh': '/home/pakar/igor/remlab/tools/scout/alert.sh', 'donor_group': 'mesh-q-low-1',
@@ -203,6 +211,22 @@ def hot_pending(ready: dict) -> bool:
     return isinstance(h, dict) and not h.get('done')
 
 
+def why_silent(ready: dict | None, free_gb: float | None, rules: dict, now: float) -> tuple[str, str]:
+    """Почему машина «running», а готовности нет (T-20261210-p-demofoto/2: 10.12 она работала 12 мин, приёмник отвечал 507 «нет места» на её ready.json,
+    контроллер молчал о причине и платил до стопа). → (код, слова): sink — на сервере приёмника мало места; nofile — файла нет; stale — устарел;
+    gpu — отметилась, но проба/GPU не готовы. Чистая: без сети."""
+    need = float(rules.get('sink_min_free_gb', 1.5))
+    if free_gb is not None and free_gb < need:
+        return 'sink', f'на сервере приёмника свободно {free_gb:.1f} ГБ — меньше резерва {need:.1f} ГБ, машина не может отметиться'
+    if not ready:
+        return 'nofile', 'машина не прислала ready.json (ещё грузится или не доходит до приёмника)'
+    if now - float(ready.get('ts', 0)) > rules['ready_stale_s']:
+        return 'stale', 'отметка машины устарела (давно не обновлялась)'
+    if not ready.get('ready'):
+        return 'gpu', 'машина отметилась, но проба GPU не прошла' + (f": {ready.get('note')}" if ready.get('note') else '')
+    return 'ok', 'готова'
+
+
 def plan(state: dict, obs: dict, rules: dict, now: float) -> tuple[dict, list]:
     """obs: {'status': str|None (статус группы Salad; None — группы нет), 'running': int, 'ready': dict|None (ready.json), 'price': float}.
     Возвращает (новое состояние, [(действие, аргументы)]). Действия: ('start',), ('stop', причина), ('notify', ключ, {поля})."""
@@ -247,8 +271,20 @@ def plan(state: dict, obs: dict, rules: dict, now: float) -> tuple[dict, list]:
     idle_ref = max(s['last_activity'], s['on_at'])
     if is_ready and now >= s.get('busy_until', 0) and (now - idle_ref) / 60 >= rules['idle_stop_min']:
         return _stop(s, acts, 'idle', 'stop_idle', min=rules['idle_stop_min'], spent=s['spent_usd'])
+    # running, а готовности нет: через silent_min минут — причина в журнал (одна строка на запуск); если причина — место на приёмнике, ждать бессмысленно
+    # (машина не сможет ни отметиться, ни отдать кадр) — гасим сразу, а не через warmup_max_min; заказы уходят на CPU (T-20261210-p-demofoto/2)
+    why_code, why_text = ('ok', '')
+    if st == 'running' and not is_ready:
+        why_code, why_text = why_silent(ready or None, obs.get('sink_free_gb'), rules, now)
+        quiet_min = (now - s['running_since']) / 60 if s['running_since'] else 0
+        if quiet_min >= rules.get('silent_min', 3) and s['warm_gen'] != s['gen']:      # только «так и не стала готовой»; пропавшая после готовности — путь «деградация» ниже
+            if s.get('silent_gen') != s['gen']:
+                s['silent_gen'] = s['gen']
+                acts.append(('say', f'running {quiet_min:.0f} мин без готовности: {why_text}'))
+            if why_code == 'sink':
+                return _stop(s, acts, 'sink', 'stop_sink', free=float(obs.get('sink_free_gb') or 0), need=float(rules.get('sink_min_free_gb', 1.5)))
     if s['warm_gen'] != s['gen'] and age_min >= rules['warmup_max_min'] and not is_ready:      # готова, но ждёт подогрев — срок у него свой (hot_wait_max_min)
-        return _stop(s, acts, 'warmup', 'stop_warmup', min=rules['warmup_max_min'])
+        return _stop(s, acts, 'warmup', 'stop_warmup', min=rules['warmup_max_min'], why=why_text or 'машина не дошла до готовности (статус Salad: ' + str(st) + ')')
 
     # потеря машины: группа остановлена/упала, а мы хотим «включено»
     if st in ('stopped', 'failed') and now - s['on_at'] > 20:
@@ -406,6 +442,23 @@ def read_ready(rules: dict) -> dict | None:
         return None
 
 
+def read_sink_free(rules: dict, timeout: int = 15) -> float | None:
+    """Свободно ГБ на разделе приёмника (exit-fi). None — не узнали (ssh/разбор не удались; тесты — DRY): тогда решений по месту не принимаем."""
+    if os.environ.get('RENDER_MACHINE_DRY'):
+        return None
+    try:
+        r = subprocess.run(SERVER + [f'df -B1M --output=avail {SINK_ROOT} | tail -1'], capture_output=True, text=True, timeout=timeout)
+        return int(r.stdout.strip().split()[-1]) / 1024 if r.returncode == 0 else None
+    except (subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+def sink_refusal(rules: dict) -> tuple[float, float] | None:
+    """Приёмник не примет отметку машины (мало места)? → (свободно, нужно) или None (места хватает или не узнали)."""
+    free, need = read_sink_free(rules), float(rules.get('sink_min_free_gb', 1.5))
+    return (free, need) if free is not None and free < need else None
+
+
 def beat_server(rules: dict, now: float) -> bool:
     """Отметка для сторожа на сервере: файл `controller.json` (время — по mtime)."""
     d = f"{SINK_ROOT}/{rules['sink_prefix']}/.staging"
@@ -482,8 +535,12 @@ def retire_previous(rules: dict, s: dict, now: float, price: float, lang: str = 
 
 def observe(sal: Salad, rules: dict, with_ready: bool = True) -> dict:
     g, st, cnt = sal.group()
+    ready = read_ready(rules) if (with_ready and st == 'running') else None
+    fresh = bool(ready and ready.get('ready') and time.time() - float(ready.get('ts', 0)) <= rules['ready_stale_s'])
+    # место на приёмнике читаем только когда готовности нет (разбор причины): на готовой машине лишний ssh не нужен
+    free = read_sink_free(rules) if (with_ready and st == 'running' and not fresh) else None
     return {'status': st if g else None, 'running': sal.running_count(cnt), 'exists': g is not None, 'group': g,
-            'ready': read_ready(rules) if (with_ready and st == 'running') else None, 'price': price_usd_h(rules)}
+            'ready': ready, 'sink_free_gb': free, 'price': price_usd_h(rules)}
 
 
 def image_of(rules: dict) -> str:
@@ -555,6 +612,10 @@ def cmd_on(a, rules) -> str:
                      degraded_since=0, restarts=0, stop_reason='')
             b.save()
             return tr('on_already', a.lang, st=obs['status'])
+        no_room = sink_refusal(rules)
+        if no_room:                                       # приёмнику некуда принять отметку машины — не включаем, заказ сразу идёт на CPU (исполнитель видит желаемое «выключено»)
+            b.save()
+            return tr('on_refused_sink', a.lang, free=no_room[0], need=no_room[1])
         try:
             why = start_or_create(sal, rules, obs)
         except Exception as e:  # noqa: BLE001

@@ -215,7 +215,7 @@ s_, a = RM.plan(dict(sc, stop_notified_gen=1), obs('running', ready_at(T0 + 50))
 ok('о стопе по запуску уже писали — второго нет', 'notify:stop_cap' not in keys(a) and 'stop' in keys(a))
 
 # ── надписи: у каждой пара RU/EN, форматируются ──
-fill = dict(st='running', cap=2.0, spent=0.5, g='render-x1', why='x', age=5, left=3, min=15, n=1, max=2, p=1.9, thr=1.2, old='render-x0', new='render-x1')
+fill = dict(st='running', cap=2.0, spent=0.5, g='render-x1', why='x', free=0.8, need=1.5, age=5, left=3, min=15, n=1, max=2, p=1.9, thr=1.2, old='render-x0', new='render-x1')
 ok('все надписи — пара RU/EN и форматируются', all(len(v) == 2 and RM.tr(k, 'ru', **fill) and RM.tr(k, 'en', **fill) for k, v in RM.T.items()))
 ok('RU-надписи не пустые и без английского вместо русского', all(any('а' <= c.lower() <= 'я' for c in RM.tr(k, 'ru', **fill)) for k in RM.T))
 
@@ -223,8 +223,8 @@ ok('RU-надписи не пустые и без английского вме�
 _sent = []
 RM.alert = lambda rules, text: _sent.append(text) or True
 _noop = types.SimpleNamespace(stop=lambda: 202, group=lambda: (None, 'stopped', {}))
-for key in ('stop_idle', 'stop_cap', 'stop_maxrun', 'stop_warmup', 'recovered_stop', 'gave_up', 'lost', 'warm', 'degraded'):
-    _kw = {'stop_idle': {'min': 20, 'spent': 0.4}, 'stop_cap': {'cap': 2.0, 'spent': 2.1}, 'stop_maxrun': {'min': 240}, 'stop_warmup': {'min': 15},
+for key in ('stop_idle', 'stop_cap', 'stop_maxrun', 'stop_warmup', 'stop_sink', 'recovered_stop', 'gave_up', 'lost', 'warm', 'degraded'):
+    _kw = {'stop_idle': {'min': 20, 'spent': 0.4}, 'stop_cap': {'cap': 2.0, 'spent': 2.1}, 'stop_maxrun': {'min': 240}, 'stop_warmup': {'min': 15, 'why': 'x'}, 'stop_sink': {'free': 0.8, 'need': 1.5},
            'recovered_stop': {'min': 10}, 'gave_up': {'max': 2}, 'lost': {'st': 'stopped', 'n': 1, 'max': 2}, 'warm': {'min': 3},
            'degraded': {'why': 'x', 'min': 10}}[key]
     try:
@@ -232,7 +232,7 @@ for key in ('stop_idle', 'stop_cap', 'stop_maxrun', 'stop_warmup', 'recovered_st
     except Exception as e:  # noqa: BLE001
         ok(f'execute notify {key}', False)
         print('   ', type(e).__name__, e)
-ok('execute: все надписи уведомлений уходят без ошибок', len(_sent) == 9)
+ok('execute: все надписи уведомлений уходят без ошибок', len(_sent) == 10)
 
 # ── команды на подмене Salad ──
 
@@ -509,6 +509,88 @@ for _f in ('render_exec.py', 'render_prewarm.py', 'render_jobs.py'):
     _src = open(os.path.join(_scout, _f), encoding='utf-8').read()
     _calls += [(_f, _m.group(1)) for _m in _re.finditer(r"\.turn_on\(([^)]*)\)", _src)] + [(_f, _m.group(1)) for _m in _re.finditer(r"\.wake\(([^)]*)\)", _src)]
 ok('turn_on/wake зовут с меткой («prewarm», «order», by) — без пустых вызовов', _calls and all(a.strip() for _, a in _calls))
+
+# ── T-20261210-p-demofoto/2: «running, а готовой не стала» — причина, и нет смысла ждать, когда на приёмнике нет места ──
+RM.time.time = _real_time
+RS = dict(R, silent_min=3, sink_min_free_gb=1.5)
+_run4 = on_state(T0, running_since=T0 - 4 * 60, restarts=0)          # running уже 4 мин, готовой не было
+ok('why_silent: мало места на приёмнике → sink (первее прочего)', RM.why_silent(None, 0.8, RS, T0)[0] == 'sink' and RM.why_silent(ready_at(T0 - 500), 0.8, RS, T0)[0] == 'sink')
+ok('why_silent: места хватает, файла нет → nofile; старый → stale; ready=false → gpu; готов → ok',
+   RM.why_silent(None, 5.0, RS, T0)[0] == 'nofile' and RM.why_silent(ready_at(T0 - 500), 5.0, RS, T0)[0] == 'stale'
+   and RM.why_silent(ready_at(T0 - 5, False), 5.0, RS, T0)[0] == 'gpu' and RM.why_silent(ready_at(T0 - 5), 5.0, RS, T0)[0] == 'ok')
+ok('why_silent: место не узнали (None) — по месту не судим', RM.why_silent(None, None, RS, T0)[0] == 'nofile')
+ok('why_silent: ровно резерв — это ещё можно (строго меньше — нельзя)', RM.why_silent(None, 1.5, RS, T0)[0] == 'nofile' and RM.why_silent(None, 1.49, RS, T0)[0] == 'sink')
+_o = dict(obs('running', None), sink_free_gb=0.8)
+s_, a_ = RM.plan(_run4, _o, RS, T0)
+ok('running ≥ 3 мин без готовности и на приёмнике нет места → стоп сразу (не ждём warmup 25 мин) + одно сообщение',
+   keys(a_) == ['stop', 'notify:stop_sink'] and s_['desired'] == 'off' and s_['stop_reason'] == 'sink' and [x for x in a_ if x[0] == 'notify'][0][2] == {'free': 0.8, 'need': 1.5})
+s_, a_ = RM.plan(on_state(T0, running_since=T0 - 60), _o, RS, T0)
+ok('running всего 1 мин — ещё грузится: не гасим из-за места, ждём silent_min', a_ == [] and s_['desired'] == 'on')
+s_, a_ = RM.plan(_run4, dict(obs('running', None), sink_free_gb=9.0), RS, T0)
+ok('места хватает, готовности нет 4 мин — не гасим (ждём warmup), причина — строка журнала один раз', keys(a_) == [] and any(x[0] == 'say' and 'ready.json' in x[1] for x in a_) and s_['desired'] == 'on')
+s_2, a_2 = RM.plan(s_, dict(obs('running', None), sink_free_gb=9.0), RS, T0 + 60)
+ok('строка журнала про причину — одна на запуск, не каждую минуту', not any(x[0] == 'say' for x in a_2))
+s_, a_ = RM.plan(_run4, obs('running', None), RS, T0)
+ok('место не узнали (нет поля) — прежнее поведение: ждём, не гасим', keys(a_) == [] and s_['desired'] == 'on')
+_ready_ = on_state(T0, running_since=T0 - 600, warm_gen=1, ready_since=T0 - 500)
+s_, a_ = RM.plan(_ready_, dict(obs('running', ready_at(T0 - 10)), sink_free_gb=0.2), RS, T0)
+ok('машина уже готова (свежий ready) — место не причина стопа', 'stop' not in keys(a_) and s_['desired'] == 'on')
+s_, a_ = RM.plan(on_state(T0, on_at=T0 - 26 * 60, running_since=T0 - 20 * 60), dict(obs('running', ready_at(T0 - 5, False)), sink_free_gb=9.0), RS, T0)
+ok('не прогрелась за warmup_max_min: сообщение называет причину (проба GPU), не молчит', keys(a_) == ['stop', 'notify:stop_warmup'] and 'проба GPU' in a_[-1][2]['why'])
+s_, a_ = RM.plan(on_state(T0, on_at=T0 - 26 * 60), obs('deploying'), RS, T0)
+ok('не прогрелась, группа ещё deploying: причина — статус Salad, формат цел', keys(a_) == ['stop', 'notify:stop_warmup'] and 'deploying' in a_[-1][2]['why'])
+
+# observe читает место только когда готовности нет; cmd_on не включает машину, которой некуда отметиться
+_reads = []
+RM.read_sink_free = lambda rules, timeout=15: _reads.append(1) or 0.9
+FakeSalad.status, FakeSalad.calls = 'running', []
+RM.read_ready = lambda rules: ready_at(_real_time() - 5)
+_o2 = RM.observe(FakeSalad(R), R)
+ok('observe: готова — лишнего чтения места нет', _reads == [] and _o2['sink_free_gb'] is None)
+RM.read_ready = lambda rules: None
+_o2 = RM.observe(FakeSalad(R), R)
+ok('observe: готовности нет — место читаем и кладём в obs', _reads == [1] and _o2['sink_free_gb'] == 0.9)
+RM.Salad = MultiSalad                                   # cmd_on ниже — на подмене с журналом вызовов (как соседние проверки смены группы)
+RM.time.time = lambda: T0
+_on = lambda lang='ru': RM.cmd_on(types.SimpleNamespace(busy=0.0, by='order', lang=lang, json=False), R11)
+
+
+def _reset_on():
+    with RM.Box() as b:
+        b.state = RM.new_state()
+        b.state.update(group='render-4090m11', desired='off', spent_date=RM.london_date(T0), spent_usd=0.0, spent_by={})
+        b.save()
+    MultiSalad.groups = {'render-4090m11': 'stopped'}
+    MultiSalad.log = []
+
+
+_reset_on()
+_out = _on()
+with RM.Box() as b:
+    ok('on при нехватке места на приёмнике: отказ словами, Salad не трогаем, желаемое осталось «выключено» (исполнитель сразу идёт на CPU)',
+       'Не включаю' in _out and '0.9' in _out and MultiSalad.log == [] and b.state['desired'] == 'off')
+_out_en = _on('en')
+ok('on при нехватке места: английская надпись', 'Not starting' in _out_en and 'CPU' in _out_en)
+RM.read_sink_free = lambda rules, timeout=15: None
+_reset_on()
+_out = _on()
+ok('on, когда место не узнали (ssh не ответил) — включает как раньше (не блокируем по неизвестному)', ('start', 'render-4090m11') in MultiSalad.log and 'Включаю' in _out)
+RM.read_sink_free = lambda rules, timeout=15: 9.0
+_reset_on()
+_on()
+ok('on при достаточном месте — включает', ('start', 'render-4090m11') in MultiSalad.log)
+
+# резерв контроллера = резерв приёмника для малых файлов (один источник истины: сдвинули одно — тест покажет второе)
+import importlib.util as _ilu  # noqa: E402
+_sp = _ilu.spec_from_file_location('recv_chk', os.path.join(HERE, '..', 'salad', 'receiver.py'))
+_rc = _ilu.module_from_spec(_sp)
+_env_old = os.environ.pop('MESH_MIN_FREE_RENDER_GB', None)
+_sp.loader.exec_module(_rc)
+_rules_json = _j.load(open(os.path.join(HERE, '..', 'rules', 'salad-groups.json'), encoding='utf-8'))['render_machine']
+ok('резерв места: rules.render_machine.sink_min_free_gb = receiver.MIN_FREE_RENDER_GB = DEFAULT_RULES',
+   _rules_json['sink_min_free_gb'] == _rc.MIN_FREE_RENDER_GB == RM.DEFAULT_RULES['sink_min_free_gb'])
+if _env_old is not None:
+    os.environ['MESH_MIN_FREE_RENDER_GB'] = _env_old
 
 RM.time.time, RM.time.sleep = _real_time, _real_sleep
 print('итог:', 'чисто' if not BAD else f'ПРОВАЛЕНО {len(BAD)}: {BAD}')
