@@ -18,6 +18,7 @@ import remlab_tmp  # noqa: E402
 remlab_tmp.use("test_loop5")
 
 SK = ['112923_1', '112923_2', '112923_3', '112923_4', '112923_5']
+ROLE_3D = 'комод'      # обычная мебельная роль (не ковёр и не картина)
 
 
 def make_base(tmp, with_fill=True):
@@ -32,9 +33,10 @@ def make_base(tmp, with_fill=True):
             open(p, 'wb').write(b'x')
     shards = os.path.join(tmp, 'shards')
     os.makedirs(shards)
-    json.dump({s: {'glb': f'/g/{s}.glb', 'photo': f'/p/{s}.png', 'pose_run': f'/pose/{s}', 'args': ['--card-json', '@in/card.json'], 'extra_in': {'card.json': '/c.json'}} for s in SK[:3]},
+    # `role` — у каждой строки входа: сторож «ковёр — не 3D» не пускает товар с неизвестной ролью (Codex 10.12), роль «не из БД» берётся из строки
+    json.dump({s: {'role': ROLE_3D, 'glb': f'/g/{s}.glb', 'photo': f'/p/{s}.png', 'pose_run': f'/pose/{s}', 'args': ['--card-json', '@in/card.json'], 'extra_in': {'card.json': '/c.json'}} for s in SK[:3]},
               open(os.path.join(shards, 'sh0.json'), 'w'))
-    json.dump({s: {'glb': f'/g/{s}.glb', 'photo': f'/p/{s}.png', 'pose_run': f'/pose/{s}'} for s in SK[3:]}, open(os.path.join(shards, 'sh1.json'), 'w'))
+    json.dump({s: {'role': ROLE_3D, 'glb': f'/g/{s}.glb', 'photo': f'/p/{s}.png', 'pose_run': f'/pose/{s}'} for s in SK[3:]}, open(os.path.join(shards, 'sh1.json'), 'w'))
     r = L.load_rules()
     r.update({'golden': SK, 'base_root': root, 'shard_inputs_glob': os.path.join(shards, 'sh*.json'), 'out_root': os.path.join(tmp, 'out'), 'input_set': None})
     return r, root
@@ -362,6 +364,34 @@ class T(unittest.TestCase):
         rn = {**r, 'machines': 2, 'queue': {'enabled': False}}
         self.assertTrue(L.prepare_retry(rn, 6, todo[:4], '1', live(*others(0)), said.append))
         self.assertEqual(rn['machines'], 4)
+
+    def test_gate_skus_no_3d_by_explicit_role_and_unknown_role(self):
+        """Сторож круга: ковёр/картина по явной роли — отсечены; товар БЕЗ роли тоже не идёт (Codex 10.12), но причина названа отдельно; обычная роль проходит."""
+        with tempfile.TemporaryDirectory() as tmp:
+            r, _ = make_base(tmp)
+            r['catalog'] = os.path.join(tmp, 'net-kataloga.json')
+            rows = {'112923_1': {'role': 'ковёр'}, '112923_2': {'role': 'картина'}, '112923_3': {'role': ROLE_3D}, '112923_4': {}, '112923_5': {'role': ROLE_3D}}
+            keep, res = L.gate_skus(r, SK, rows=rows)
+            self.assertEqual(keep, ['112923_3', '112923_5'])
+            self.assertEqual((res['no_3d_skipped'], res['no_3d_role_unknown'], res['no_3d_unknown_keys']), (2, 1, ['112923_4']))
+            # все без роли → ни один не проходит, счётчик «роль не определена» = 5
+            keep2, res2 = L.gate_skus(r, SK, rows={})
+            self.assertEqual((keep2, res2['no_3d_skipped'], res2['no_3d_role_unknown']), ([], 0, 5))
+
+    def test_cli_stops_with_unknown_role_reason_when_all_rows_have_no_role(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r, _ = make_base(tmp)
+            for f in glob.glob(os.path.join(tmp, 'shards', 'sh*.json')):
+                d = json.load(open(f))
+                for v in d.values():
+                    v.pop('role')
+                json.dump(d, open(f, 'w'))
+            rp = os.path.join(tmp, 'rules.json')
+            json.dump(r, open(rp, 'w'))
+            with self.assertRaises(SystemExit) as e:
+                L.main(['--code-ref', 'HEAD', '--from', '08', '--dry', '--rules', rp, '--allow-old-origin', ALLOW_OLD])
+            self.assertIn('роль не определена 5', str(e.exception))
+            self.assertIn('ковёр/картина 0', str(e.exception))
 
     def test_cli_refuses_when_ceiling_exhausted_and_when_count_unreadable(self):
         with tempfile.TemporaryDirectory() as tmp:
