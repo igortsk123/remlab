@@ -56,9 +56,11 @@ import photo_hash as PH   # noqa: E402  (единственный писател
 import pool_gate as PG    # noqa: E402  (ворота пула и граница 0.65)
 import mesh_photo as MP    # noqa: E402  (ЕДИНОЕ правило фото меша и сторож размера, ADR-0452)
 import passport_shadow as PS  # noqa: E402  (тень паспортов типов, без torch; фаза 1)
+import divan_alpha as DA  # noqa: E402  («готовая альфа магазина» divan.ru вместо сети; правило `rules/divan-alpha.json`, по умолчанию выкл)
 
 CACHE = os.path.expanduser(os.environ.get('CUTOUT_CACHE', '~/scout-scenes/cutouts'))
 BACKEND = os.environ.get('CUTOUT_BACKEND', 'fal')
+DA_CFG = DA.load_rules()       # правило «готовая альфа магазина»: читаем один раз при старте прогона (нет файла / битый → выключено)
 WORKERS = int(os.environ.get('CUTOUT_WORKERS', '2'))
 DAILY_MAX = int(os.environ.get('CUTOUT_DAILY_MAX', '400'))
 UA = {'User-Agent': 'remlab-cutout/1.0'}
@@ -270,17 +272,25 @@ def one(job) -> tuple[str, str | None]:
             # Считать по НОВЫМ байтам нельзя — запишем результат под чужим ключом; пусть
             # следующий ingest обновит sha, и товар вернётся сюда сам.
             return 'moved', f'{sku}: фото изменилось (sha {sha[:8]} → {got[:8]})'
-        src = Image.open(io.BytesIO(raw)).convert('RGB')
-        net = BACKENDS[BACKEND](raw)
-        if net.size != src.size:
-            net = net.resize(src.size, Image.LANCZOS)
-        cut, info = chain(src, net, role=role)
+        # «ГОТОВАЯ АЛЬФА МАГАЗИНА» (plans/divan-mcp-01.md): фото divan.ru → PNG с прозрачным фоном вместо сети; выключено (`rules/divan-alpha.json`) / не divan.ru / не вырезка / сбой сети → None → путь ниже как был
+        nat = DA.native_for(url, fetch, DA_CFG) if DA.enabled(DA_CFG) else None
+        if nat:
+            raw_png, shape_n, meta_n = nat
+            cut, info = CO1.chain_native(shape_n, meta_n)
+            raw_src, backend = raw_png, DA.MASK_SOURCE       # кадр, смещение `object_xy` и сторожа паспортов — в системе координат этого PNG
+        else:
+            src = Image.open(io.BytesIO(raw)).convert('RGB')
+            net = BACKENDS[BACKEND](raw)
+            if net.size != src.size:
+                net = net.resize(src.size, Image.LANCZOS)
+            cut, info = chain(src, net, role=role)
+            raw_src, backend = raw, BACKEND
         he = MP.hybrid_error(info)
         if he:      # ADR-0452: сбой гибридной маски — видим в журнале ночи, а не только внутри измерений
             print(f'WARN:hybrid_error {sku}: {he}', flush=True)
         os.makedirs(CACHE, exist_ok=True)
         cut.save(dst)
-        info['backend'] = BACKEND
+        info['backend'] = backend
         from photo_fit import verdict_from_metrics
         verdict = verdict_from_metrics(role, info)[0]
         db("insert into photo_assessment (source_sha, assessor_version, metrics, verdict) "
@@ -290,7 +300,7 @@ def one(job) -> tuple[str, str | None]:
            "metrics=excluded.metrics, verdict=excluded.verdict")
         # ТЕНЬ паспортов (план mesh-type-passports-01, фаза 1): вердикты сторожей роли — только в `passport_shadow`, в СВОЁМ try внутри
         # `after_assessment` (не бросает; сбой = WARN + счётчик shadow_fail, вырезка остаётся `ok`, FAIL_STREAK_MAX не трогаем).
-        PS.after_assessment(role, sku, sha, raw, dst, info)
+        PS.after_assessment(role, sku, sha, raw_src, dst, info)
         return 'ok', None
     except FatalBackend as e:
         STOP.set()

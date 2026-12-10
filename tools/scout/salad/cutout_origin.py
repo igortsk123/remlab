@@ -26,7 +26,8 @@ ORIGIN_FORMAT = 1                      # версия формата запис�
 METHOD = 'cutout_one'                  # способ вырезки (единственный разрешённый для входа формы)
 MASK_SOURCE = 'birefnet-full-cpu-fp32'  # источник сырой маски входа формы: ПОЛНАЯ BiRefNet на ЦП, float32 (fal-Light — только ночная оценка)
 MASK_SOURCE_GPU = 'birefnet-full-gpu-fp32'  # маска той же сети на видеокарте Salad в float32, TF32 выключен (T-20261208-42, совет 290): свой источник, с ядерным не смешивается
-MASK_SOURCES = ('birefnet-full-cpu-fp32', MASK_SOURCE_GPU)
+MASK_SOURCE_DIVAN = 'divan-mcp-alpha'  # «готовая альфа магазина» divan.ru (plans/divan-mcp-01.md, `divan_alpha.py`): PNG с прозрачным фоном вместо BiRefNet; допуск — ТОЛЬКО записью в `rules/cutout-mask-sources.json` после листа кадров директору
+MASK_SOURCES = ('birefnet-full-cpu-fp32', MASK_SOURCE_GPU, MASK_SOURCE_DIVAN)
 SOURCES_RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'rules', 'cutout-mask-sources.json')
 BIREFNET_REPO = 'ZhengPeng7/BiRefNet'
 # Ревизия закреплена полным хешем (T-46/3): без неё transformers тянет свежий код автора и исполняет его без проверки. Смена — только с пробой.
@@ -73,7 +74,7 @@ def allowed_sources(path: str | None = None) -> list[dict]:
 
 
 def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str | None = None, *, shape=None, pixels: str | None = None, pick: str = 'none', mask_cache: str | None = None,
-          mask_source: str | None = None, mask_weights: str | None = None) -> dict:
+          mask_source: str | None = None, mask_weights: str | None = None, mask_repo: str | None = None, mask_revision: str | None = None) -> dict:
     """Запись происхождения входа, сделанного из фото `raw` (исходные байты) единой цепочкой с набором шагов `steps`; `shape` — готовая вырезка полного холста (RGBA) или (для тестов) готовый `pixels` — хеш содержимого."""
     if shape is None and pixels is None:
         raise ValueError('нужна готовая вырезка (shape) — хеш её содержимого входит в запись')
@@ -87,6 +88,10 @@ def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str 
     if mask_source not in (None, *MASK_SOURCES):
         raise ValueError(f'mask_source={mask_source!r}: допустимо {MASK_SOURCES}')
     mask = {'source': mask_source or MASK_SOURCE, 'repo': BIREFNET_REPO, 'revision': BIREFNET_REVISION}
+    if mask['source'] == MASK_SOURCE_DIVAN:     # не сеть: «репозиторий» и «ревизия» — правило снятия тени (версия + порог), без них метку не пишем
+        if not (mask_repo and mask_revision):
+            raise ValueError('маска divan-mcp-alpha без mask_repo/mask_revision (версия правила и порог) — метку не пишем')
+        mask['repo'], mask['revision'] = mask_repo, mask_revision
     if mask['source'] == MASK_SOURCE_GPU:
         if not mask_weights:
             raise ValueError('маска с видеокарты без отпечатка весов (mask_weights) — метку не пишем')
