@@ -9,9 +9,11 @@ import { planRoute } from "@/lib/viewer3d/walk-motion";
 const rect = (id: string, x: number, y: number, w: number, d: number, polyOpenings: object[]): Room =>
   ({ id, kind: "living", titleRu: id, titleEn: id, x, y, w, d, heightCm: 270, openings: [],
     poly: [[x, y], [x + w, y], [x + w, y + d], [x, y + d]], polyOpenings }) as unknown as Room;
-// две комнаты за стеной 25 см; дверь — на правой стене левой комнаты (ребро 1), у соседа своего проёма нет
+// две комнаты за стеной 25 см; дверь — на правой стене левой комнаты (ребро 1), у соседа на этом месте проём без створки (ребро 3, отсчёт
+// снизу вверх: y 150…230) — так двери по общей стене хранит сборка тура (`plan-joints.ts:reconcilePlanDoors`)
 const door = { kind: "door", edge: 1, offsetCm: 150, widthCm: 80 };
-const flat = (openings: object[]): Apartment => ({ rooms: [rect("a", 0, 0, 300, 400, openings), rect("b", 325, 0, 300, 400, [])] }) as unknown as Apartment;
+const back = { kind: "opening", edge: 3, offsetCm: 170, widthCm: 80 };
+const flat = (openings: object[], other: object[] = [back]): Apartment => ({ rooms: [rect("a", 0, 0, 300, 400, openings), rect("b", 325, 0, 300, 400, other)] }) as unknown as Apartment;
 const from = { x: 150, y: 190 };
 const to = { x: 475, y: 190 };
 
@@ -30,8 +32,44 @@ describe("проходы по проёмам контура", () => {
 
   it("проёма нет, окно или входная — стена остаётся стеной", () => {
     for (const openings of [[], [{ ...door, kind: "window" }], [{ ...door, isEntrance: true }]]) {
-      expect(canStand(walkArea(flat(openings)), 312, 190)).toBe(false);
+      expect(canStand(walkArea(flat(openings, [])), 312, 190)).toBe(false);
     }
+  });
+
+  // приёмка Codex 10.12: у соседа на этом месте глухая стена (проёма нет или он в стороне) — сквозь неё не пройти
+  it("без встречного проёма у соседа прохода нет — ни с какой стороны", () => {
+    for (const other of [[], [{ ...back, kind: "window" }], [{ ...back, offsetCm: 20 }], [{ ...back, edge: 1 }]]) {
+      const area = walkArea(flat([door], other));
+      for (let x = 275; x <= 350; x += 5) for (let y = 150; y <= 230; y += 5) {
+        if (x > 272 && x < 353) expect(canStand(area, x, y), `x=${x} y=${y}`).toBe(false);
+      }
+    }
+  });
+
+  // приёмка Codex 10.12: сосед начинается ниже верхнего края двери — точка (345,160) вне обеих комнат
+  it("проход не выходит за комнаты и общую часть проёмов", () => {
+    const rooms = [rect("a", 0, 0, 300, 400, [door]), rect("b", 325, 180, 300, 220, [{ kind: "opening", edge: 3, offsetCm: 170, widthCm: 50 }])];
+    const area = walkArea({ rooms } as unknown as Apartment);
+    expect(canStand(area, 345, 160)).toBe(false);
+    expect(canStand(area, 312, 160)).toBe(false); // стена выше нижней комнаты
+    expect(canStand(area, 312, 205)).toBe(true);
+    for (let x = 200; x <= 420; x += 2) for (let y = 100; y <= 300; y += 2) {
+      if (!canStand(area, x, y)) continue;
+      const inA = x < 300, inB = x > 325 && y > 180, inHole = x >= 297 && x <= 328 && y >= 180 && y <= 230;
+      expect(inA || inB || inHole, `x=${x} y=${y}`).toBe(true);
+    }
+  });
+
+  it("закрытая коробка дыры плана (fill-N) — не комната: в ней не встать", () => {
+    const area = walkArea({ rooms: [rect("a", 0, 0, 300, 400, []), rect("fill-1", 320, 0, 70, 400, [])] } as unknown as Apartment);
+    expect(canStand(area, 355, 200)).toBe(false);
+  });
+
+  it("между стенами третья комната — проём не сквозной", () => {
+    const rooms = [rect("a", 0, 0, 300, 400, [door]), rect("b", 380, 0, 300, 400, [back]), rect("c", 310, 0, 60, 400, [])];
+    const area = walkArea({ rooms } as unknown as Apartment);
+    expect(canStand(area, 305, 190)).toBe(false);
+    expect(canStand(area, 375, 190)).toBe(false);
   });
 
   it("дверь наружу (за ней нет комнаты) прохода не даёт", () => {
