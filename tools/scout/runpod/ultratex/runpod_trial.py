@@ -200,7 +200,7 @@ def run(api: Api, args, gpu: dict, sleep=time.sleep, now=time.time, ledger=None)
     else:
         body = pod_body(gpu, args.image, args.cap, os.environ.get('HF_TOKEN', ''), args.registry)
         st, pod = api.call('POST', '/pods', body)
-    summary: dict = {'gpu': gpu, 'cap': args.cap, 'per_sku': {}, 'stop_verified': False}
+    summary: dict = {'gpu': gpu, 'cap': args.cap, 'per_sku': {}, 'stop_verified': False, **(getattr(args, 'no_3d', None) or {})}
     if st not in (200, 201, 202) or not pod.get('id'):
         say(f'создание пода отказано: HTTP {st} {redact(json.dumps(pod, ensure_ascii=False)[:300])}')
         summary['error'] = f'create HTTP {st}'
@@ -345,6 +345,14 @@ def apply_jobs(args) -> None:
             args.steps_by_sku.setdefault(sku, []).append(int(st or 25))
 
 
+def gate_skus(args) -> None:
+    """Убрать из `args.skus` товары «не 3D» (ковёр, картина — канон `asset_strategy.no_3d_roles`); роль — из БД (`no_3d_gate`). Счётчик пропусков — `args.no_3d` (идёт в итог прогона)."""
+    sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..', '..')))
+    import no_3d_gate as NG
+    args.skus, args.no_3d = NG.gate(args.skus, say=say, who='runpod_trial')
+    args.steps_by_sku = {k: v for k, v in (getattr(args, 'steps_by_sku', None) or {}).items() if k in args.skus}
+
+
 def dry_run(api: Api, args) -> int:
     miss = missing_inputs(args)
     if args.skus:
@@ -397,6 +405,11 @@ def main(argv=None) -> int:
         return 2
     api = Api(key)
     apply_jobs(args)
+    if args.skus:
+        gate_skus(args)                                       # ковёр и картина — не 3D (слово владельца, канон `no_3d_roles`): до пода и денег; счётчик — в итог прогона
+        if not args.skus:
+            say(f'ОТКАЗ: все товары — «не 3D» (ковёр, картина; пропущено {args.no_3d["no_3d_skipped"]}) — под не создаю')
+            return 2
     if args.dry_run:
         return dry_run(api, args)
     if not args.cap or args.cap <= 0 or args.cap > MAX_CAP:

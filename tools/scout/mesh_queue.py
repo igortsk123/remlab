@@ -47,7 +47,7 @@ PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab',
 def _mesh_needed(role: str | None) -> bool:
     try:
         import asset_strategy as _AS
-        return _AS.strategy(role) == 'hunyuan3d'
+        return not _AS.is_no_3d(role) and _AS.strategy(role) == 'hunyuan3d'      # ковёр/картина — «никогда не 3D» (`no_3d_roles`), до стратегии
     except Exception:  # noqa: BLE001 — канон недоступен: не выдумываем, считаем что нужен
         return True
 # НАПРАВЛЕННЫЕ РОЛИ (фронт обязателен, ADR-0131) — ИЗ ДАННЫХ, не списком в коде (T-20261106-78): карта `front` канона
@@ -478,6 +478,11 @@ def run() -> None:
     # товар без роли (кровать, секция дивана, топпер — T-53) в спрос не идёт: колонка role NOT NULL, а выпавший из `want`
     # уходит в not_required ниже; готовый меш при этом не трогаем
     want = {k: v for k, v in want.items() if v.get('role')}
+    # ПОСЛЕДНИЙ СТОРОЖ «ковёр — не 3D» (слово владельца TG 4964/4611): источники спроса уже отсекают роли по канону (`_mesh_needed`), здесь — страховка на любой новый источник спроса;
+    # прошедшего быть не должно — тогда строка в лог на каждого и счётчик в итоговой строке прогона
+    import asset_strategy as _AS
+    _kept, no_3d = _AS.drop_no_3d(list(want.items()), lambda kv: kv[1].get('role'), key_of=lambda kv: kv[0], say=lambda m: print(f'[mesh_queue] {m}', flush=True))
+    want = dict(_kept)
     want = prefer_hd(want)
     want = photo_gate(want)
     passport_observe({sku: v['role'] for sku, v in want.items()})     # фаза 1 «тень»: гейт спроса в observe, только счётчик
@@ -518,7 +523,8 @@ def run() -> None:
     # СЕТОВ (критика Codex 29.08). Здесь остаётся только учёт спроса и хешей.
     new = []
     print(f'[mesh_queue] спрос {len(want)} | ingest +{got} | legacy-ревизий {legacy} | '
-          f'новых заданий {len(new)} | отсечено сторожем размера (photo_too_small) {small}', flush=True)
+          f'новых заданий {len(new)} | отсечено сторожем размера (photo_too_small) {small} | '
+          f'не 3D (ковёр, слово владельца): прорвалось в спрос и отсечено {no_3d["no_3d_skipped"]}', flush=True)
     passport_report()
 
 

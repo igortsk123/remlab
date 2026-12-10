@@ -34,7 +34,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCOUT = os.path.normpath(os.path.join(HERE, '..'))
 sys.path.insert(0, os.path.join(SCOUT, 'salad'))
 sys.path.insert(0, os.path.join(SCOUT, 'render_gpu'))
+sys.path.insert(0, SCOUT)
 sys.path.insert(0, HERE)
+import no_3d_gate as NG  # noqa: E402 — сторож «ковёр — не 3D» (слово владельца TG 4964/4611; канон `no_3d_roles`)
 
 CARD = {'class_name': 'RTX 4090 (24 GB)', 'class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b'}
 PORT = 8000
@@ -139,6 +141,13 @@ def parse_runs(spec: str) -> list[tuple[str, str]]:
     if not out:
         raise ValueError('нет прогонов (--runs)')
     return out
+
+
+def drop_no_3d_runs(runs: list[tuple[str, str]], say_fn=None, roles_db=None) -> tuple[list[tuple[str, str]], dict]:
+    """Ковёр и картина НЕ красим (слово владельца, канон `no_3d_roles`): прогоны таких товаров убираются ДО группы и денег, строка на каждого + счётчик в итог (`no_3d_skipped`…).
+    Роль товара «магазин_внешнийid» — из БД (`no_3d_gate`); ключ «товар@форма» режется до товара. → (оставшиеся прогоны, итог)."""
+    keep, res = NG.gate(list(dict.fromkeys(k for k, _ in runs)), say=say_fn or say, roles_db=roles_db, who='sg_salad')
+    return [r for r in runs if r[0] in keep], res
 
 
 def weights_for(runs: list[tuple[str, str]]) -> str:
@@ -401,6 +410,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, head=h
         say('ОТКАЗ:', refused, '— группу не создаю')
         return 4
     runs = parse_runs(a.runs)
+    runs, no_3d = drop_no_3d_runs(runs)                    # ковёр и картина не красим: до группы и денег
+    if not runs:
+        say(f'ОТКАЗ: все прогоны — «не 3D» (ковёр, картина; пропущено {no_3d["no_3d_skipped"]}) — группу не создаю')
+        return 5
     spec = weights_for(runs)
     urls = weight_urls(spec, load_weights_catalog())
     name = f'trial-sg-{a.suffix}'
@@ -447,7 +460,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, head=h
     if code == 200:
         say(f'группа {name} уже есть — не пересоздаю молча (другая --suffix)')
         return 2
-    summary = {'group': name, 'image': a.image, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'weights': spec, 'runs': [], 'failed': 0, 'stop_verified': False, 'stopped_by': None, **KD.API_COUNTERS}
+    summary = {'group': name, 'image': a.image, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'weights': spec, 'runs': [], 'failed': 0, 'stop_verified': False, 'stopped_by': None, **KD.API_COUNTERS, **no_3d}
     if result is not None:
         result['summary'] = summary
     code, resp, _n = api_retry(MG, '', 'POST', body, name, say, sleep, None, summary)

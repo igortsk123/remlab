@@ -37,6 +37,7 @@ NODE_CLOCK = os.path.join(ROOT, 'tools', 'scout', 'salad', 'node_clock.py')   # 
 HEAVY = os.path.join(ROOT, 'tools', 'ops', 'heavy-slot.sh')
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'scout'))
 import circle_origin as CO  # noqa: E402  (ворота входа круга, T-175/10: зовутся до первого платного шага)
+import no_3d_gate as NG  # noqa: E402  (сторож «ковёр — не 3D», слово владельца TG 4964/4611)
 
 
 def say(msg: str) -> None:
@@ -167,6 +168,11 @@ def shard_inputs(rules: dict, skus: list[str], start: str, base: dict[str, str],
         for s in skus:
             sel[s]['vis'] = os.path.join(base[s], '06-visible')
     return sel
+
+
+def gate_skus(rules: dict, skus: list[str], rows: dict | None = None) -> tuple[list[str], dict]:
+    """Сторож «ковёр — не 3D» круга: роль товара — из строки входа (`rows`, по умолчанию `load_rows`), иначе из каталога круга (`rules.catalog`), иначе из БД. → (оставшиеся, счётчик для summary.json)."""
+    return NG.gate(skus, rows=load_rows(rules) if rows is None else rows, catalog_path=ex(rules['catalog']), say=say, who='loop5')
 
 
 def all_skus(rules: dict) -> list[str]:
@@ -858,6 +864,9 @@ def main(argv=None) -> int:
     skus = [s for s in pool if not a.skus or s in a.skus.split(',')]
     if not skus:
         raise SystemExit('нет товаров: --skus не совпал с золотыми')
+    skus, no_3d = gate_skus(rules, skus)                   # ковёр и картина — не 3D (слово владельца, канон `no_3d_roles`): до деления по нодам, ворот и денег; счётчик — в summary.json
+    if not skus:
+        raise SystemExit(f'все товары — «не 3D» (ковёр, картина; пропущено {no_3d["no_3d_skipped"]}): круг не нужен')
     sha = resolve_sha(a.code_ref)
     base = base_dirs(rules, skus)
     bad = need_files(a.start, base)
@@ -977,7 +986,7 @@ def main(argv=None) -> int:
     page = compose(rules, run_dir, sha, a.start, rows, ev_html)
     t_all = time.time() - t0
     summ = {'code_ref': a.code_ref, 'sha': sha, 'from': a.start, 'run_dir': run_dir, 'page': page, 'seconds_salad': round(t_salad), 'seconds_total': round(t_all), 'codes': rcs, 'sheets_rc': [rc_b, rc_a], 'sheets_s': sheets_s,
-            'money': money, 'skus': {r['sku']: r['status'] for r in rows},
+            'money': money, 'skus': {r['sku']: r['status'] for r in rows}, **no_3d,
             'types': types, 'by_type': by_type(types, None if ev is None else ev.get('per_sku')),
             'eval': None if ev is None else {'passed_all': ev['summary']['passed_all'], 'items': ev['summary']['items'], 'passed_all_pct': ev['summary']['passed_all_pct'], 'measured': ev['summary'].get('measured'), 'failed': ev['summary'].get('failed'), 'na_features': ev['summary'].get('na_features'), 'na_views': ev['summary'].get('na_views'), 'na_by_reason': ev['summary'].get('na_by_reason'), 'with_unmeasured': ev['summary'].get('with_unmeasured'), 'unmeasured_ids': ev['summary'].get('unmeasured_ids'), 'uncertain': ev['summary'].get('uncertain'), 'worst_first': ev['summary']['worst_first'],
                                               'per_sku': {k: {'score': v['score'], 'ok': v['ok'], 'status': v.get('status'), 'unmeasured': v.get('unmeasured'), 'fails': v['fails'], 'type': (types.get(k) or {}).get('type'), 'hidden_pattern': v.get('hidden_pattern'), 'passport_digest': v.get('passport_digest'), 'policy_reason': v.get('policy_reason'), 'front': {x: (fronts.get(k) or {}).get(x) for x in ('theta', 'source', 'flags')}} for k, v in ev['per_sku'].items()}}}
