@@ -333,14 +333,14 @@ describe("зона правки площади — большая (TG 5105, 5110
   type Room = { x: number; y: number; w: number; d: number };
   const dropped: string[] = [];
   // 50 px на метр без сдвига: прямоугольник зоны обратно в px, чтобы сверять с правилом
-  const zone = (room: Room, finger = false, label = { left: 80, top: 80, width: 40, height: 14 }, title: object | null = null) => {
+  const zone = (room: Room, finger = false, label = { left: 80, top: 80, width: 40, height: 14 }, title: object | null = null, frame: object | null = null) => {
     const added: Z[] = [];
     const classList = { add: () => {}, remove: (c: string) => void dropped.push(c) };
     const host = { querySelector: () => null, insertBefore: (z: Z) => void added.push(z) };
     const rect = { ...label, right: label.left + label.width, bottom: label.top + label.height };
     const name = !title ? undefined : "getBoundingClientRect" in title ? title : { getAttribute: () => null, hasAttribute: () => false, setAttribute: () => {}, removeAttribute: () => {}, getBoundingClientRect: () => title };
     const text = { classList, __room: room, __name: name, parentNode: host, closest: () => null, getBoundingClientRect: () => rect, getAttribute: (k: string) => (k === "data-area" ? "living" : null) };
-    const svg = { clientWidth: 500, getScreenCTM: () => ({ a: 50, d: 50, e: 0, f: 0 }), querySelectorAll: (q: string) => (q === "text[data-area]" ? [text] : []) };
+    const svg = { clientWidth: 500, ...(frame ? { getBoundingClientRect: () => frame } : {}), getScreenCTM: () => ({ a: 50, d: 50, e: 0, f: 0 }), querySelectorAll: (q: string) => (q === "text[data-area]" ? [text] : []) };
     run<void>(`${cut("const AREA_HIT=", "\n")}\n${fn("areaBox")}\n${fn("areaZones")}\nareaZones(svg);`, {
       svg, window: { matchMedia: () => ({ matches: finger }) }, document: { createElementNS: (): Z => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) },
     });
@@ -364,6 +364,11 @@ describe("зона правки площади — большая (TG 5105, 5110
     // комната 73×81 px: зона 57 по высоте у того края, где подпись; снизу 24 px под 3D
     expect(zone({ x: 0, y: 0, w: 1.46, d: 1.62 }, true, { left: 12, top: 36, width: 50, height: 14 }, nameAt(8, 20, 58)).box).toEqual([0, 0, 73, 57]);
     expect(zone({ x: 0, y: 0, w: 1.16, d: 0.76 }, true, { left: 12, top: 12, width: 34, height: 14 }).box).toEqual([-3, -9, 64, 56]);
+  });
+  it("пальцем: узкая комната у края плана — зона целиком внутри картинки, за краем она не нажимается", () => {
+    const narrow = { x: 0, y: 0, w: 0.6, d: 6 }, label = { left: 2, top: 80, width: 20, height: 14 };
+    expect(zone(narrow, true, label).box.slice(0, 3)).toEqual([-17, expect.any(Number), 64]);
+    expect(zone(narrow, true, label, null, { left: 0, top: 0, right: 500, bottom: 500 }).box.slice(0, 3)).toEqual([0, expect.any(Number), 64]);
   });
   it("пальцем название открывает правку, мышью — нет", () => {
     for (const finger of [true, false]) {

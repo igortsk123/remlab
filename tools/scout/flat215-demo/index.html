@@ -4768,6 +4768,8 @@ function areaZones(svg){
     const n=t.__name, name=n&&n!==t&&n.getAttribute('display')!=='none'?n.getBoundingClientRect():null;
     if(n&&n!==t){if(finger&&!n.hasAttribute('data-tr-ic'))n.setAttribute('data-area-name',t.getAttribute('data-area')); else n.removeAttribute('data-area-name');}   // пальцем название — тоже правка
     const q=areaBox(t.getBoundingClientRect(),{l:r.x*m.a+m.e,t:r.y*m.d+m.f,r:(r.x+r.w)*m.a+m.e,b:(r.y+r.d)*m.d+m.f},name,finger);
+    const S=finger&&svg.getBoundingClientRect&&svg.getBoundingClientRect();   // за краем картинки зона не нажимается — сдвигаем внутрь
+    if(S){q.l=Math.max(S.left,Math.min(S.right-q.w,q.l)); q.t=Math.max(S.top,Math.min(S.bottom-q.h,q.t));}
     const z=document.createElementNS('http://www.w3.org/2000/svg','rect');
     Object.entries({x:(q.l-m.e)/m.a,y:(q.t-m.f)/m.d,width:q.w/m.a,height:q.h/m.d,fill:'transparent','data-area':t.getAttribute('data-area'),'data-area-hit':'1',style:'cursor:pointer'}).forEach(([k,v])=>z.setAttribute(k,v));
     z.onclick=()=>{}; z.onpointerenter=()=>t.classList.add('pl-area-hov'); z.onpointerleave=()=>t.classList.remove('pl-area-hov');
