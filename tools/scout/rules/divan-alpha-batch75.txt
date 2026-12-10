@@ -1,0 +1,62 @@
+# Партия 75 (T-20261210-p-divanmcp): токены образов главных фото divan.ru; правило divan-alpha.json, only_tokens_file. Пусто/нет ключа — весь divan.ru.
+czM6Ly9kaXZhbi9wcm9kdWN0LzYzMDI4MTEucG5n  # 112923:10588882839817258224 ТВ-тумба divan.ru Дигарс 143x60 Терракотовый
+czM6Ly9kaXZhbi9wcm9kdWN0LzU3OTQ3NTIucG5n  # 112923:11327072606844882426 Зеркало настенное divan.ru Ири Оливковый 80
+czM6Ly9kaXZhbi9wcm9kdWN0LzYzMDI2NzQucG5n  # 112923:11342897777296896875 Стеллаж divan.ru Дигарс 43x220 Графитовый/Черный
+czM6Ly9kaXZhbi9wcm9kdWN0LzYzMDIzNTAucG5n  # 112923:11645789188615473120 Комод divan.ru Дигарс 163x81 Орех Карини/Черный
+czM6Ly9kaXZhbi9wcm9kdWN0LzUzODQ1OTkucG5n  # 112923:12032785772088559221 Кухонный стол divan.ru Лоис 200x90 Древесный черны
+czM6Ly9kaXZhbi9wcm9kdWN0LzU1MTMwMzcucG5n  # 112923:12330956897896974405 Стул детский divan.ru Филлис Мини Кремовый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYwMDQwNDMucG5n  # 112923:12339434037380228055 Консоль divan.ru Могенс 110x38 Черный
+czM6Ly9kaXZhbi9wcm9kdWN0LzYxMjQ5NzMucG5n  # 112923:12504151862916647424 Зеркало настенное divan.ru Онежец Орех 80x170
+czM6Ly9kaXZhbi9wcm9kdWN0LzYwMjU3MDIucG5n  # 112923:12960298072772376658 Полка divan.ru Стор 25x136 Латте
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyNjk2NTIucG5n  # 112923:13076941648210127484 Стул divan.ru Селтис Рогожка Оливковый/Натуральный
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyMDA4MjgucG5n  # 112923:13755710248006612839 Диван прямой divan.ru Мелоу
+czM6Ly9kaXZhbi9wcm9kdWN0LzYxNDM1NjcucG5n  # 112923:14356914619450256505 Кровать divan.ru Табия 90 Букле Бежевый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyNjIyODQucG5n  # 112923:15180338770039859672 Стол divan.ru Марлон
+czM6Ly9kaXZhbi9wcm9kdWN0LzU2NjIzNDEucG5n  # 112923:15684502915203935022 Консоль divan.ru Волкер 118x50 Дуб Барбера/Белый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyMzU4NTAucG5n  # 112923:15809977583706059259 Комод divan.ru Изи 80x91 Оливковый
+czM6Ly9kaXZhbi9wcm9kdWN0LzU4NzA2MzAucG5n  # 112923:15815643058501979270 Письменный стол divan.ru Дикинс 120x60 Серо-зелены
+czM6Ly9kaXZhbi9wcm9kdWN0LzU4ODkyNTAucG5n  # 112923:16113730752842275262 Обувница divan.ru Трейвис 2-58x114 Пихтовый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYwNjY5NDcucG5n  # 112923:16191645528894522337 Кровать divan.ru Ева-П 140 Шенилл Светло-серый
+czM6Ly9kaXZhbi9wcm9kdWN0LzU5MDA4NzAucG5n  # 112923:16797977547803211918 ТВ-тумба divan.ru Вест 180x50 Дуб натуральный
+czM6Ly9kaXZhbi9wcm9kdWN0LzQ2NDE1NzIucG5n  # 112923:16901213746938787992 Подушка divan.ru Деко Велюр Горчичный
+czM6Ly9kaXZhbi9wcm9kdWN0LzU3ODEwMjUucG5n  # 112923:16949424525961196107 Распашной шкаф divan.ru Моррис 2-87x242 Серо-зелен
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyNDM4MzYuanBn  # 112923:17031070699390316319 Настольная лампа divan.ru Дэнди Белый
+czM6Ly9kaXZhbi9wcm9kdWN0LzUxMTUxMDMucG5n  # 112923:17216640032394404411 Прихожая divan.ru Неста 77x190 Графитовый
+czM6Ly9kaXZhbi9wcm9kdWN0LzUxNjUxMTkucG5n  # 112923:1723330863028091088 Стол детский divan.ru Трикси 215x55 Лес ​
+czM6Ly9kaXZhbi9wcm9kdWN0LzYwNzYzNjAucG5n  # 112923:1759980658635164805 Кровать divan.ru Кевия 180 Букле Серый
+czM6Ly9kaXZhbi9wcm9kdWN0LzU4MDIzODgucG5n  # 112923:17736135220876328671 Подушка divan.ru Бирни Велюр Светло-серый 50x30
+czM6Ly9kaXZhbi9wcm9kdWN0LzUyMDE1NjYucG5n  # 112923:18048541963806178799 Вешалка divan.ru Сайрис 46x92 Терракотовый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyODgwMjMucG5n  # 112923:18128894081683234550 Журнальный стол divan.ru Алонсо Графитовый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYwMTE2NDQucG5n  # 112923:18291362359141535271 Вешалка divan.ru Изи 75x178 Графитовый
+czM6Ly9kaXZhbi9wcm9kdWN0LzU4MDA0ODAucG5n  # 112923:18436774490906293580 Угловое кресло divan.ru Альди-6 Букле Желтый
+czM6Ly9kaXZhbi9wcm9kdWN0LzQxOTU0MDUucG5n  # 112923:191610126930531761 Модуль для гардероба divan.ru Дели 3-60x210 Белый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYwNzI4MzUucG5n  # 112923:2295103692483064794 Кресло divan.ru Телсо Шенилл Терракотовый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyOTQxMDgucG5n  # 112923:2303891659939030238 Кровать выдвижная детская divan.ru Велди 90 Велюр 
+czM6Ly9kaXZhbi9wcm9kdWN0LzYwMzQ4MjMucG5n  # 112923:2470955434479488112 Стол divan.ru Джарвис 100x55 Черный
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyNjQ0MzQucG5n  # 112923:2633452556214284439 Тумба divan.ru Брисон-1 149x83 Орех Карини
+czM6Ly9kaXZhbi9wcm9kdWN0LzU1NDAxMzYucG5n  # 112923:2730236163416187309 Декоративный чехол divan.ru Шайн Абстракция 1 30x5
+czM6Ly9kaXZhbi9wcm9kdWN0LzQ5MTY1NjQucG5n  # 112923:3006281657332922245 Стол детский divan.ru Руффи 70x50 Белый
+czM6Ly9kaXZhbi9wcm9kdWN0LzU1MTMwNDMucG5n  # 112923:3136295476366353387 Стул детский divan.ru Филлис Мини Желтый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYxMjcwMDkucG5n  # 112923:3170281722725585207 Письменный стол divan.ru Дорис-3 120x60 Коричневый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyNjc0MjAucG5n  # 112923:3622183786542803707 Обувница подвесная divan.ru Сайрис 50x99 Латте
+czM6Ly9kaXZhbi9wcm9kdWN0LzU0Njk2MzMucG5n  # 112923:3887831554527736557 Обувница divan.ru Торвалль 60x107 Латте
+czM6Ly9kaXZhbi9wcm9kdWN0LzYxNjI0NTUucG5n  # 112923:4172127657220248982 Стул полубарный divan.ru Эйлин Рогожка Бежевый/Чер
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyOTY5NjQucG5n  # 112923:4840165225423216007 Диван прямой divan.ru Кела Мини
+czM6Ly9kaXZhbi9wcm9kdWN0LzU0MDIwMTYucG5n  # 112923:4931844241000074255 Стул divan.ru Берри Рогожка Оливковый/Черный
+czM6Ly9kaXZhbi9wcm9kdWN0LzYzMDI3ODIucG5n  # 112923:5445305099272072640 Тумба прикроватная подвесная divan.ru Дигарс 43x21
+czM6Ly9kaXZhbi9wcm9kdWN0LzUwODE2MTIucG5n  # 112923:5595219080109416345 Письменный стол divan.ru Лесли-2 130x120 Береза
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyOTMyNzIucG5n  # 112923:5797944114757567751 Кресло divan.ru Брера Букле Бежевый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyOTk3MTEucG5n  # 112923:6001756262787138496 Пуф поворотный divan.ru Киби Мех Бежевый
+czM6Ly9kaXZhbi9wcm9kdWN0LzU5NDk5NTcucG5n  # 112923:649887378626656061 Детская кровать divan.ru Имми 90 Рогожка Серый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyNjU4MjMucG5n  # 112923:660525822996864005 ТВ-тумба divan.ru Брисон-1 185x57 Орех Карини
+czM6Ly9kaXZhbi9wcm9kdWN0LzU5NTI0MjcucG5n  # 112923:7558830949855768153 Офисное кресло divan.ru Шерман Велюр Серый/Хром
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyNTIxNTAucG5n  # 112923:7640980403209027354 Пуф divan.ru Поул Букле Мятный
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyODc4NjAucG5n  # 112923:773609107037182805 Стол divan.ru Марлон
+czM6Ly9kaXZhbi9wcm9kdWN0LzQ4NTU3MTYucG5n  # 112923:7835506523070239223 Тумба прикроватная подвесная divan.ru Ивейн 5-42x1
+czM6Ly9kaXZhbi9wcm9kdWN0LzYwMTE2MDkucG5n  # 112923:8018727758335532761 Вешалка divan.ru Изи 75x178 Оливковый/Оранжевый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyMDk3NjMucG5n  # 112923:8277437603533011458 Журнальный стол divan.ru Пакси Оливковый
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyODMzOTgucG5n  # 112923:9516552720674323005 Пуф divan.ru Брера-15
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyNzc5ODQucG5n  # 112923:9603769487903122989 Журнальный стол divan.ru Харпер-1 Древесный натура
+czM6Ly9kaXZhbi9wcm9kdWN0LzYyOTMyNzcucG5n  # 112923:9860435321788455788 Диван угловой divan.ru Онте Букле Молочный
+czM6Ly9kaXZhbi9wcm9kdWN0LzYxOTMwMDUucG5n  # 112923:9946975706398844571 Кровать модульная divan.ru Кальви 200 Рогожка Белы
+czM6Ly9kaXZhbi9wcm9kdWN0LzQ3MDkwNDIucG5n  # 112923:9993590075016507773 Тумба прикроватная подвесная divan.ru Ивейн 6-42x2

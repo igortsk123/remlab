@@ -276,9 +276,35 @@ def chain_cut(src: Image.Image, net: Image.Image, role: str | None = None, steps
     return shape, cut, info
 
 
-def make_input(raw: bytes, role: str | None, steps=CO.STEPS_ALL, net: Image.Image | None = None):
+def chain_native(shape: Image.Image, meta: dict) -> tuple[Image.Image, dict]:
+    """Хвост цепочки для «готовой альфы магазина» (`divan_alpha`): вырезка полного холста уже сделана (порог тени снят) — обрезка, вердикт маски, `photo`, как у `chain_cut`.
+    Сети, гибрида и чисток нет: альфа магазина не пересчитывается. Коллажа не бывает (кадр с прозрачными краями — одиночный предмет): `collage.verdict` False.
+    Возвращает (обрезанная копия, info); `info['alpha_source']` — метка источника, порог и замер краёв."""
+    cut = PRE.trim_alpha(shape)
+    box = crop_box(shape)
+    info = dict(PRE.mask_verdict(cut))
+    info['collage'] = {'verdict': False, 'why': [], 'features': {}}
+    info['alpha_source'] = dict(meta)
+    fw, fh = shape.size
+    cw, ch = cut.size
+    info['photo'] = {'frame_wh': [fw, fh], 'object_wh': [cw, ch],
+                     'object_share': round(cw * ch / max(fw * fh, 1), 4),
+                     'object_rel_side': round(max(cw, ch) / max(max(fw, fh), 1), 3),
+                     'object_min_side': int(min(cw, ch)),
+                     'object_xy': [box[0], box[1]]}
+    return cut, info
+
+
+def make_input(raw: bytes, role: str | None, steps=CO.STEPS_ALL, net: Image.Image | None = None, native: tuple | None = None):
     """ВХОД ФОРМЫ из байтов фото: сырая маска (`mask_cpu`; `net` — готовая, только для тестов) → `chain_cut` → запись происхождения.
+    `native` = (байты PNG, shape, meta) из `divan_alpha.native_for` — «готовая альфа магазина»: сети и чисток нет, `chain_native`, в метке источник `divan-mcp-alpha`
+    (допущен только записью в `rules/cutout-mask-sources.json`; без неё `cutout_origin.check` вход откажет). Тогда `raw` не используется: исходное фото — PNG.
     Возвращает (shape RGBA полного холста, обрезанная копия, info, origin). Решать «годен ли» (размер, коллаж, сбой гибрида) — вызывающему: отчёт в `info`."""
+    if native is not None:
+        raw_png, shape, meta = native
+        cut, info = chain_native(shape, meta)
+        origin = CO.build(raw_png, (), shape=shape, pick='none', mask_source=meta['source'], mask_repo=meta['repo'], mask_revision=meta['revision'])
+        return shape, cut, info, origin
     src = Image.open(io.BytesIO(raw)).convert('RGB')
     cache = None
     mask_src, mask_w = CO.MASK_SOURCE, None
