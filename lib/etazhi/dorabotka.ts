@@ -7,7 +7,7 @@
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { dorabotkaPlan1, dorabotkaSlug, type DorabotkaIn, type DorabotkaPlan1, type DorabotkaReshenieIn, type DorabotkaWorkerIn } from "@/contracts/etazhi-dorabotka";
+import { dorabotkaPlan1, dorabotkaSlug, type DorabotkaIn, type DorabotkaPlan1, type DorabotkaPlan1In, type DorabotkaReshenieIn, type DorabotkaWorkerIn } from "@/contracts/etazhi-dorabotka";
 import CFG from "@/lib/etazhi/dorabotka.json";
 import { randomToken, TOKEN_RE } from "@/lib/token";
 import { trialDir } from "@/lib/trial/config";
@@ -100,7 +100,28 @@ export const zadanie = (id: string, now = new Date()): Promise<Zadanie | null> =
 
 const putPlan1 = (stranica: string, list: string) => path.join(dir(), "plan1", `${stranica}__${list}.json`);
 /** Потолок файла плана версии 1: план листа ≤ `plan_max_bytes`, сборка листа с панелями — в разы больше. */
-const PLAN1_MAX = 8 * 1024 * 1024;
+export const PLAN1_MAX = 8 * 1024 * 1024;
+
+/** Какие листы страницы уже имеют файл версии 1 — воркер докладывает только недостающие. Имена листов, без файлов-мусора. */
+export async function imenaPlan1(stranica: string): Promise<string[]> {
+  if (!znakomayaStranica(stranica)) return [];
+  const pref = `${stranica}__`;
+  const names = await fs.readdir(path.join(dir(), "plan1")).catch(() => [] as string[]);
+  return names.filter((n) => n.startsWith(pref) && n.endsWith(".json")).map((n) => n.slice(pref.length, -5)).filter((l) => dorabotkaSlug.safeParse(l).success).sort();
+}
+
+/**
+ * Положить план и сборку листа версии 1 (от воркера DEV, в его конвейере). Запись — целиком и атомарно (`.part` → rename), поверх прежнего:
+ * лист мог быть пересобран. Чужая страница, негодное имя, форма не `dorabotkaPlan1` или размер больше потолка — отказ, файл не трогается.
+ */
+export async function polozhitPlan1(b: DorabotkaPlan1In): Promise<"ok" | "unknown_page" | "bad_form" | "too_big"> {
+  if (!znakomayaStranica(b.stranica)) return "unknown_page";
+  const data = dorabotkaPlan1.safeParse({ plan: b.plan, result: b.result });
+  if (!dorabotkaSlug.safeParse(b.list).success || !data.success) return "bad_form";
+  if (Buffer.byteLength(JSON.stringify(data.data)) > PLAN1_MAX) return "too_big";
+  await zapisatFajl(putPlan1(b.stranica, b.list), data.data);
+  return "ok";
+}
 
 /**
  * План и сборка листа версии 1 — ТОЛЬКО ЧТЕНИЕ файла `<том пробы>/etazhi-dorabotka/plan1/<страница>__<лист>.json` (его кладёт воркер DEV или оператор).

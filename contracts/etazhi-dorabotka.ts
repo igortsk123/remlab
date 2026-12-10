@@ -82,14 +82,16 @@ export const dorabotkaWorkerIn = z.discriminatedUnion("ishod", [
 ]);
 
 /** План и сборка листа версии 1 (до первой доработки) — для страницы листа сотни: она рисует «Прежний план» и рамку тем же кодом, что версии 2+
- *  (`narisovat`). Нужны этажи и панели: без них рисовать нечего. Файл кладёт не ручка (она только читает), а DEV-воркер или оператор. */
-export const dorabotkaPlan1 = z.object({
-  plan: z.record(z.string(), z.unknown()).refine((p) => Array.isArray(p.levels) && p.levels.length > 0, { message: "no levels" }),
-  result: z.record(z.string(), z.unknown()).refine((r) => Array.isArray(r.panels) && r.panels.length > 0, { message: "no panels" }),
-}).strict();
+ *  (`narisovat`). Нужны этажи и панели: без них рисовать нечего. Читает ручка страницы (`GET …&plan=1`); кладёт воркер DEV в своём конвейере
+ *  (`POST …/worker/plan1`, тело — `dorabotkaPlan1In`). */
+const planPole = z.record(z.string(), z.unknown()).refine((p) => Array.isArray(p.levels) && p.levels.length > 0, { message: "no levels" });
+const resultPole = z.record(z.string(), z.unknown()).refine((r) => Array.isArray(r.panels) && r.panels.length > 0, { message: "no panels" });
+export const dorabotkaPlan1 = z.object({ plan: planPole, result: resultPole }).strict();
+export const dorabotkaPlan1In = z.object({ stranica: dorabotkaSlug, list: dorabotkaSlug, plan: planPole, result: resultPole }).strict();
 
 export type DorabotkaIn = z.infer<typeof dorabotkaIn>;
 export type DorabotkaPlan1 = z.infer<typeof dorabotkaPlan1>;
+export type DorabotkaPlan1In = z.infer<typeof dorabotkaPlan1In>;
 export type DorabotkaReshenieIn = z.infer<typeof dorabotkaReshenieIn>;
 export type DorabotkaIzmenenie = z.infer<typeof dorabotkaIzmenenie>;
 export type DorabotkaWorkerIn = z.infer<typeof dorabotkaWorkerIn>;

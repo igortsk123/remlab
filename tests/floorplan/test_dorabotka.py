@@ -3,6 +3,7 @@
 import copy
 import io
 import json
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -356,6 +357,90 @@ def test_sborka_ne_mozhet_pozvat_model():
     env = W.env_sborki({'TRIAL_ETAZHI_SNAP': '/x', 'no_proxy': '*', 'PATH': '/bin'})
     assert env['OPUS_AGENT_CLAUDE'] == '/bin/false' and env['https_proxy'] == 'http://127.0.0.1:9'
     assert 'TRIAL_ETAZHI_SNAP' not in env and 'no_proxy' not in env
+
+
+# ── план версии 1 на сайт (T-20261210-p-dorabotka): воркер кладёт в своём конвейере, сайт папок пачки не видит ──────────────
+
+PANELI = {'panels': [{'id': 'p0', 'rooms': [{'id': 'r1'}]}]}
+
+
+def list_s_planom(tmp_path, imya='e001-abc', result=None):
+    """Лист на диске + result.json со сборкой (у `list_na_diske` панелей нет)."""
+    wd, R = list_na_diske(tmp_path)
+    if imya != wd.name:
+        wd = wd.rename(wd.parent / imya)
+    (wd / 'result.json').write_text(json.dumps(PANELI if result is None else result), encoding='utf-8')
+    return wd, R
+
+
+def test_plan1_lista_plan_i_sborka_kak_est(tmp_path):
+    wd, _ = list_s_planom(tmp_path)
+    p1 = W.plan1_lista(wd)
+    assert p1 == {'plan': plan(), 'result': PANELI}
+
+
+@pytest.mark.parametrize('result', [{'panels': []}, {}, [1]])
+def test_plan1_lista_bez_panelej_none(tmp_path, result):
+    wd, _ = list_s_planom(tmp_path, result=result)
+    assert W.plan1_lista(wd) is None
+
+
+def test_plan1_lista_net_fajlov_none(tmp_path):
+    wd, _ = list_s_planom(tmp_path)
+    (wd / 'result.json').unlink()
+    assert W.plan1_lista(wd) is None
+    assert W.plan1_lista(tmp_path / 'net-takoj') is None
+
+
+def fake_sajt(est=(), otkaz=None):
+    zvali = []
+
+    def zapros(method, body=None, put=''):
+        zvali.append((method, put, body))
+        if method == 'GET':
+            return {'ok': True, 'est': list(est)}
+        if otkaz and body['list'] in otkaz:
+            raise urllib.error.HTTPError('u', otkaz[body['list']], 'x', None, None)
+        return {'ok': True}
+    return zapros, zvali
+
+
+def test_vylozhit_plan1_tolko_nedostayushchie_i_godnye(tmp_path):
+    wd, R = list_s_planom(tmp_path)
+    rab = wd.parent
+    for imya in ('e002-abc', 'e003-abc'):
+        shutil.copytree(wd, rab / imya)
+    pustoj = rab / 'e004-bez-panelej'
+    shutil.copytree(wd, pustoj)
+    (pustoj / 'result.json').write_text('{"panels": []}', encoding='utf-8')
+    shutil.copytree(wd, rab / 'BadName')                     # имя не по контракту сайта — не посылаем
+    (rab / 'ne-papka.txt').write_text('x', encoding='utf-8')
+    do = snimok(rab)
+    zapros, zvali = fake_sajt(est=['e002-abc'])
+    itog = W.vylozhit_plan1(R, zapros=zapros)
+    assert itog == {'polozheno': 2, 'propuscheno': 2}
+    assert zvali[0] == ('GET', '/plan1?stranica=str', None)
+    posty = [(put, b['stranica'], b['list']) for m, put, b in zvali if m == 'POST']
+    assert posty == [('/plan1', 'str', 'e001-abc'), ('/plan1', 'str', 'e003-abc')]
+    assert set(zvali[1][2]) == {'stranica', 'list', 'plan', 'result'} and zvali[1][2]['result'] == PANELI
+    assert snimok(rab) == do                                # папки пачки не изменены
+
+
+def test_vylozhit_plan1_otkaz_sajta_po_listu_ne_ostanavlivaet(tmp_path):
+    wd, R = list_s_planom(tmp_path)
+    shutil.copytree(wd, wd.parent / 'e002-abc')
+    zapros, zvali = fake_sajt(otkaz={'e001-abc': 400})
+    assert W.vylozhit_plan1(R, zapros=zapros) == {'polozheno': 1, 'propuscheno': 1}
+    assert [b['list'] for m, _, b in zvali if m == 'POST'] == ['e001-abc', 'e002-abc']
+    zapros, _ = fake_sajt(otkaz={'e001-abc': 500})
+    with pytest.raises(urllib.error.HTTPError):               # сбой сайта (не отказ по форме) — наружу, цикл воркера подождёт
+        W.vylozhit_plan1(R, zapros=zapros)
+
+
+def test_vylozhit_plan1_net_papki_stranicy_nichego_ne_zovet(tmp_path):
+    zapros, zvali = fake_sajt()
+    assert W.vylozhit_plan1({'stranicy': {'str': str(tmp_path / 'net')}}, zapros=zapros) == {'polozheno': 0, 'propuscheno': 0}
+    assert zvali == []
 
 
 def test_promt_pravki_polnyj():
