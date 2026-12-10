@@ -305,7 +305,8 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         S = R['siluet']
         if s.get('iou_допуск', 1) < S['iou_tol_min']:
             why.append(f'силуэт не совпадает с фото: IoU с допуском {s.get("iou_допуск")} < {S["iou_tol_min"]} (IoU {s["iou"]})')
-        if s.get('провал_макс_кусок', 0) >= S['miss_min']:
+        miss_min = S.get('miss_min_soft', S['miss_min']) if role in S.get('soft_roles', []) else S['miss_min']   # у мягкой скруглённой мебели подгонка камеры даёт тонкие полоски по краю — порог выше
+        if s.get('провал_макс_кусок', 0) >= miss_min:
             why.append(f'в модели провал там, где в фото предмет: кусок {s["провал_макс_кусок"]} площади')
         if s.get('лишнее_макс_кусок', 0) >= S['extra_min']:
             why.append(f'в модели лишнее вне силуэта фото: кусок {s["лишнее_макс_кусок"]} площади')

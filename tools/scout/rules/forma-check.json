@@ -22,7 +22,7 @@
     "view_px": 256,
     "view_px_hi": 400,
     "edge_px": 2,
-    "miss_min": 0.008,
+    "miss_min": 0.008, "miss_min_soft": 0.025, "soft_roles": ["диван", "кресло", "пуф", "банкетка", "подушка", "кровать", "кровать детская"],
     "extra_min": 0.03,
     "iou_tol_min": 0.85,
     "open_r": 4
