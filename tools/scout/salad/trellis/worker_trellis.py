@@ -1035,6 +1035,21 @@ def apply_alloc_conf(torch) -> dict:
     return res
 
 
+def comfy_tex_overrides(api: dict, params: dict, sm_n: int, tex_cfg: float) -> None:
+    """Параметры пробы поверх графа шаблона (T-20261209-02), только текстурный сэмплер и сглаживание; форму (KSampler 18/3/23) и всё остальное не трогает.
+    `shape_fill` < 1 → шаги KSampler 12 (`+f<N>`); `tex_seed` → seed KSampler 12 (`+t<N>`, по умолчанию 43 из шаблона); `sm_n` ≥ 2 → RemeshMesh 241 smooth_iters (`+s<N>`);
+    `tex_cfg` > 1 → cfg KSampler 12 (`+g<N>`), RescaleCFG на текстуру не вставляется (совет 297)."""
+    fill = float(params.get('shape_fill') or 1.0)
+    if fill < 1.0:
+        api['12']['inputs']['steps'] = int(round(fill * 100))
+    if params.get('tex_seed'):
+        api['12']['inputs']['seed'] = int(params['tex_seed'])
+    if sm_n >= 2:
+        api['241']['inputs']['smooth_iters'] = sm_n
+    if tex_cfg > 1.0:
+        api['12']['inputs']['cfg'] = tex_cfg
+
+
 class PixalTexBackend:
     """`pixal3d-tex`: форма TRELLIS.2 (готовый GLB, `<job>.mesh.glb`) + краска Pixal3D по одному фото. Грузим ТОЛЬКО то, что нужно покраске: поток краски 1024 и декодер краски из
     `TencentARC/Pixal3D`, кодировщик формы из `microsoft/TRELLIS.2-4B` (у Pixal3D его нет), экстрактор DINOv3 + NAF стадии tex_1024 и MoGe-2 (камера). Потоки формы и структуры не грузятся
@@ -1233,6 +1248,228 @@ class PixalTexBackend:
         free_gpu()
         r.update(seconds=round(time.time() - t, 2), mem_after=gpu_mem())
         return r
+
+
+COMFY_PROMPT = json.loads(r'''{"91":{"class_type":"Trellis2ShapeStage","inputs":{"positive":["314",0],"negative":["315",0],"voxel":["119",0]},"_meta":{"title":"Trellis2ShapeStage"}},"207":{"class_type":"PreviewImage","inputs":{"images":["147",1]},"_meta":{"title":"Metallic"}},"208":{"class_type":"PreviewImage","inputs":{"images":["147",2]},"_meta":{"title":"Roughness"}},"164":{"class_type":"PreviewImage","inputs":{"images":["147",0]},"_meta":{"title":"Base Color"}},"118":{"class_type":"VAELoader","inputs":{"vae_name":"trellis_2_texture_vae_bf16.safetensors"},"_meta":{"title":"VAELoader"}},"93":{"class_type":"VaeDecodeTextureTrellis","inputs":{"samples":["12",0],"vae":["118",0],"shape_subdivides":["92",1]},"_meta":{"title":"VaeDecodeTextureTrellis"}},"15":{"class_type":"CLIPVisionLoader","inputs":{"clip_name":"dino_v3_L_naf_fp32.safetensors"},"_meta":{"title":"CLIPVisionLoader"}},"202":{"class_type":"GetMeshInfo","inputs":{"mesh":["92",0]},"_meta":{"title":"GetMeshInfo"}},"261":{"class_type":"RenderUVAtlas","inputs":{"resolution":1024,"mesh":["196",0]},"_meta":{"title":"RenderUVAtlas"}},"262":{"class_type":"PreviewImage","inputs":{"images":["261",0]},"_meta":{"title":"PreviewImage"}},"12":{"class_type":"KSampler","inputs":{"seed":43,"steps":12,"cfg":1,"sampler_name":"euler","scheduler":"normal","denoise":1,"model":["318",0],"positive":["98",0],"negative":["98",1],"latent_image":["98",2]},"_meta":{"title":"KSampler"}},"210":{"class_type":"ApplyTextureToMesh","inputs":{"mesh":["196",0],"base_color":["164",0],"metallic":["207",0],"roughness":["208",0],"occlusion":["235",0],"normal_map":["226",0]},"_meta":{"title":"ApplyTextureToMesh"}},"147":{"class_type":"BakeTextureFromVoxel","inputs":{"mesh":["196",0],"voxel_colors":["93",0],"reference_mesh":["92",0],"texture_size":["288",0]},"_meta":{"title":"BakeTextureFromVoxel"}},"288":{"class_type":"PrimitiveInt","inputs":{"value":4096},"_meta":{"title":"Texture Resolution"}},"238":{"class_type":"MeshSmoothNormals","inputs":{"crease_angle":180,"mesh":["186",0]},"_meta":{"title":"MeshSmoothNormals"}},"18":{"class_type":"KSampler","inputs":{"seed":42,"steps":20,"cfg":7.5,"sampler_name":"euler","scheduler":"normal","denoise":1,"model":["126",0],"positive":["91",0],"negative":["91",1],"latent_image":["91",2]},"_meta":{"title":"KSampler"}},"252":{"class_type":"PaintMesh","inputs":{"mesh":["238",0],"voxel_colors":["93",0]},"_meta":{"title":"PaintMesh"}},"279":{"class_type":"CFGOverride","inputs":{"cfg":1,"start_percent":0.769,"end_percent":1,"model":["318",0]},"_meta":{"title":"CFGOverride"}},"126":{"class_type":"RescaleCFG","inputs":{"multiplier":0.5,"model":["279",0]},"_meta":{"title":"RescaleCFG"}},"192":{"class_type":"RemoveBackground","inputs":{"bg_removal_model":["193",0],"image":["122",0]},"_meta":{"title":"RemoveBackground"}},"248":{"class_type":"ComfySwitchNode","inputs":{"switch":true,"on_false":["122",1],"on_true":["192",0]},"_meta":{"title":"Switch: Remove background"}},"303":{"class_type":"MaskPreview","inputs":{"mask":["248",0]},"_meta":{"title":"MaskPreview"}},"302":{"class_type":"PreviewImage","inputs":{"images":["312",0]},"_meta":{"title":"PreviewImage"}},"119":{"class_type":"VaeDecodeStructureTrellis2","inputs":{"resolution":"32","samples":["3",0],"vae":["117",0]},"_meta":{"title":"VaeDecodeStructureTrellis2"}},"4":{"class_type":"VoxelToMesh","inputs":{"algorithm":"basic","threshold":0.6,"voxel":["119",0]},"_meta":{"title":"VoxelToMesh"}},"247":{"class_type":"MeshToFile3D","inputs":{"mesh":["4",0]},"_meta":{"title":"MeshToFile3D"}},"3":{"class_type":"KSampler","inputs":{"seed":56,"steps":12,"cfg":7.5,"sampler_name":"euler","scheduler":"normal","denoise":1,"model":["108",0],"positive":["314",0],"negative":["315",0],"latent_image":["87",0]},"_meta":{"title":"KSampler"}},"125":{"class_type":"RescaleCFG","inputs":{"multiplier":0.7,"model":["199",0]},"_meta":{"title":"RescaleCFG"}},"199":{"class_type":"CFGOverride","inputs":{"cfg":1,"start_percent":0.667,"end_percent":1,"model":["318",0]},"_meta":{"title":"CFGOverride"}},"108":{"class_type":"ModelSamplingSD3","inputs":{"shift":5,"model":["125",0]},"_meta":{"title":"ModelSamplingSD3"}},"94":{"class_type":"Trellis2UpsampleStage","inputs":{"target_resolution":1536,"positive":["91",0],"negative":["91",1],"shape_latent":["18",0],"vae":["117",0]},"_meta":{"title":"Trellis2UpsampleStage"}},"233":{"class_type":"BakeAmbientOcclusion","inputs":{"resolution":1024,"samples":64,"max_distance":0.71,"strength":1,"bias":0.01,"low_poly":["196",0],"high_poly":["241",0]},"_meta":{"title":"BakeAmbientOcclusion"}},"224":{"class_type":"BakeNormalMapFromMesh","inputs":{"resolution":2048,"cage_distance":0.05,"ignore_backfaces":true,"low_poly":["196",0],"high_poly":["241",0]},"_meta":{"title":"BakeNormalMapFromMesh"}},"226":{"class_type":"PreviewImage","inputs":{"images":["224",0]},"_meta":{"title":"Normal"}},"235":{"class_type":"PreviewImage","inputs":{"images":["233",0]},"_meta":{"title":"Ambiant Occlusion"}},"241":{"class_type":"RemeshMesh","inputs":{"resolution":768,"band":1,"project_back":0,"fix_poles":false,"smooth_iters":20,"drop_small_components":0.01,"precluster_max_verts":20000000,"sign_mode":"solid","sign_mode.fill":20,"sign_mode.qef":false,"mesh":["202",0]},"_meta":{"title":"RemeshMesh"}},"186":{"class_type":"DecimateMesh","inputs":{"target_face_count":700000,"placement_mode":"midpoint","mesh":["241",0]},"_meta":{"title":"DecimateMesh"}},"196":{"class_type":"UnwrapMesh","inputs":{"segmenter":"pec","padding":1,"weld_distance":0.0002,"mesh":["238",0],"resolution":["288",0]},"_meta":{"title":"UnwrapMesh"}},"117":{"class_type":"VAELoader","inputs":{"vae_name":"trellis_2_shape_vae_bf16.safetensors"},"_meta":{"title":"VAELoader"}},"55":{"class_type":"LoadMoGeModel","inputs":{"model_name":"moge_2_vitl_normal_fp16.safetensors"},"_meta":{"title":"LoadMoGeModel"}},"193":{"class_type":"LoadBackgroundRemovalModel","inputs":{"bg_removal_name":"birefnet.safetensors"},"_meta":{"title":"LoadBackgroundRemovalModel"}},"56":{"class_type":"MoGeInference","inputs":{"resolution_level":9,"fov_x_degrees":0,"batch_size":4,"force_projection":true,"apply_mask":true,"refine_steps":3,"moge_model":["55",0],"image":["302",0]},"_meta":{"title":"MoGeInference"}},"242":{"class_type":"MoGeGeometryToFOV","inputs":{"axis":"horizontal","unit":"degrees","moge_geometry":["56",0]},"_meta":{"title":"MoGeGeometryToFOV"}},"299":{"class_type":"Trellis2Conditioning","inputs":{"clip_vision_model":["15",0],"image":["302",0]},"_meta":{"title":"Trellis2Conditioning"}},"298":{"class_type":"Pixal3DConditioning","inputs":{"clip_vision_model":["15",0],"image":["302",0],"camera_angle_x":["242",0]},"_meta":{"title":"Pixal3DConditioning"}},"92":{"class_type":"VaeDecodeShapeTrellis","inputs":{"samples":["23",0],"vae":["117",0]},"_meta":{"title":"VaeDecodeShapeTrellis"}},"40":{"class_type":"UNETLoader","inputs":{"unet_name":"trellis_2_int8_convrot.safetensors","weight_dtype":"default"},"_meta":{"title":"UNETLoader"}},"98":{"class_type":"Trellis2TextureStage","inputs":{"positive":["94",0],"negative":["94",1],"shape_latent":["23",0]},"_meta":{"title":"Trellis2TextureStage"}},"282":{"class_type":"MeshToFile3D","inputs":{"mesh":["252",0]},"_meta":{"title":"MeshToFile3D"}},"260":{"class_type":"MeshSmoothNormals","inputs":{"crease_angle":180,"mesh":["210",0]},"_meta":{"title":"MeshSmoothNormals"}},"285":{"class_type":"MeshToFile3D","inputs":{"mesh":["260",0]},"_meta":{"title":"MeshToFile3D"}},"87":{"class_type":"EmptyTrellis2LatentStructure","inputs":{"batch_size":1},"_meta":{"title":"EmptyTrellis2LatentStructure"}},"23":{"class_type":"KSampler","inputs":{"seed":42,"steps":12,"cfg":7.5,"sampler_name":"euler","scheduler":"simple","denoise":1,"model":["126",0],"positive":["94",0],"negative":["94",1],"latent_image":["94",2]},"_meta":{"title":"KSampler"}},"122":{"class_type":"LoadImage","inputs":{"image":"viking_wolf_rune_axe.png"},"_meta":{"title":"LoadImage"}},"312":{"class_type":"ImageCropToMask","inputs":{"width":1024,"height":1024,"pad_factor":1.1,"grow_mask":0,"background":"#000000","images":["122",0],"masks":["303",0]},"_meta":{"title":"ImageCropToMask"}},"314":{"class_type":"ComfySwitchNode","inputs":{"on_false":["298",0],"on_true":["299",0],"switch":["316",0]},"_meta":{"title":"ComfySwitchNode"}},"315":{"class_type":"ComfySwitchNode","inputs":{"on_false":["298",1],"on_true":["299",1],"switch":["316",0]},"_meta":{"title":"ComfySwitchNode"}},"316":{"class_type":"PrimitiveBoolean","inputs":{"value":false},"_meta":{"title":"Boolean (Switch to Trellis2)"}},"318":{"class_type":"ComfySwitchNode","inputs":{"on_false":["319",0],"on_true":["40",0],"switch":["316",0]},"_meta":{"title":"ComfySwitchNode"}},"319":{"class_type":"UNETLoader","inputs":{"unet_name":"pixal3d_int8_convrot.safetensors","weight_dtype":"default"},"_meta":{"title":"UNETLoader"}},"322":{"class_type":"Save3DAdvanced","inputs":{"filename_prefix":"3d/ComfyUI","width":1024,"height":1024,"viewport_state":"","model_3d":["285",0]},"_meta":{"title":"Save3DAdvanced"}}}''')      # шаблон Comfy-Org в API-форме (ui2api, проверен на ComfyUI 0.46 без видеокарты)
+
+
+COMFY_REF = 'a277b5bf213e8a44fa34817b7770b54f86ef4cea'          # ComfyUI v0.46.0 — на этой версии проверен граф (проверка узлов без видеокарты, T-20261209-02)
+COMFY_WEIGHTS = {
+    'int8': [('Comfy-Org/TRELLIS.2', 'diffusion_models/trellis_2_int8_convrot.safetensors'), ('Comfy-Org/Pixal3D', 'diffusion_models/pixal3d_int8_convrot.safetensors')],
+    'bf16': [('Comfy-Org/TRELLIS.2', 'diffusion_models/trellis_2_bf16.safetensors'), ('Comfy-Org/Pixal3D', 'diffusion_models/pixal3d_bf16.safetensors')],
+}
+COMFY_WEIGHTS['both'] = COMFY_WEIGHTS['int8'] + COMFY_WEIGHTS['bf16']      # проба цвета (T-20261209-02 Ш7): оба набора на одной машине; по заданию — `+s1` = bf16
+COMFY_COMMON = [('Comfy-Org/Pixal3D', 'vae/trellis_2_texture_vae_bf16.safetensors'), ('Comfy-Org/Pixal3D', 'vae/trellis_2_shape_vae_bf16.safetensors'),
+                ('Comfy-Org/Pixal3D', 'clip_vision/dino_v3_L_naf_fp32.safetensors'), ('Comfy-Org/MoGe', 'geometry_estimation/moge_2_vitl_normal_fp16.safetensors'),
+                ('Comfy-Org/BiRefNet', 'background_removal/birefnet.safetensors')]
+
+
+def _srgb_lab(rgb):
+    import numpy as np
+    c = np.asarray(rgb, np.float64) / 255.0
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    M = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
+    xyz = M @ lin / np.array([0.95047, 1.0, 1.08883])
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return [round(float(v), 1) for v in (116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2]))]
+
+
+def _img_stat(path, bg):
+    """Проба цвета (T-20261209-02 Ш7): медиана RGB пикселей картинки без фона (bg: black|white) + Lab + миниатюра 384 px JPEG в base64."""
+    import base64
+    import io
+    import numpy as np
+    from PIL import Image
+    im = Image.open(path).convert('RGB')
+    a = np.asarray(im).reshape(-1, 3)
+    keep = (a.max(1) > 12) if bg == 'black' else (a.min(1) < 243)
+    med = np.median(a[keep], axis=0) if keep.sum() else np.zeros(3)
+    th = im.copy()
+    th.thumbnail((384, 384))
+    buf = io.BytesIO()
+    th.save(buf, 'JPEG', quality=85)
+    return {'median_rgb': [int(v) for v in med], 'lab': _srgb_lab(med), 'px': int(keep.sum()), 'size': list(im.size), 'jpg_b64': base64.b64encode(buf.getvalue()).decode()}
+
+
+def _glb_vertex_colors(path):
+    """Медиана COLOR_0 вершин GLB (цвет вокселей после PaintMesh): как записано и как если бы линейное → sRGB."""
+    import struct
+    import numpy as np
+    b = open(path, 'rb').read()
+    jl = struct.unpack('<I', b[12:16])[0]
+    j = json.loads(b[20:20 + jl])
+    off = 20 + jl + 8
+    prim = j['meshes'][0]['primitives'][0]
+    acc = j['accessors'][prim['attributes']['COLOR_0']]
+    bv = j['bufferViews'][acc['bufferView']]
+    comp = {5121: np.uint8, 5123: np.uint16, 5126: np.float32}[acc['componentType']]
+    n = {'VEC3': 3, 'VEC4': 4}[acc['type']]
+    isz = np.dtype(comp).itemsize
+    stride = bv.get('byteStride') or isz * n
+    start = off + bv.get('byteOffset', 0) + acc.get('byteOffset', 0)
+    raw = np.frombuffer(b, np.uint8, count=(acc['count'] - 1) * stride + isz * n, offset=start)
+    arr = np.lib.stride_tricks.as_strided(raw, shape=(acc['count'], isz * n), strides=(stride, 1)).copy().view(comp).reshape(acc['count'], n)[:, :3].astype(np.float64)
+    arr = arr / 255.0 if comp is np.uint8 else (arr / 65535.0 if comp is np.uint16 else arr)
+    med = np.median(arr, axis=0)
+    lin2s = np.where(med <= 0.0031308, 12.92 * med, 1.055 * med ** (1 / 2.4) - 0.055)
+    return {'n_vertices': int(acc['count']), 'median_rgb_as_written': [int(round(v * 255)) for v in med], 'lab_as_written': _srgb_lab(med * 255),
+            'median_rgb_if_linear': [int(round(v * 255)) for v in lin2s], 'lab_if_linear': _srgb_lab(lin2s * 255)}
+
+
+class ComfyBackend:
+    """`pixal3d-tex` с PIXTEX_SHAPE_FROM=comfy (T-20261209-02, владелец TG 3900/3902): шаблон Comfy-Org «Pixal3D & TRELLIS.2: Image to Model» ЦЕЛИКОМ, форма и краска одним заходом
+    (форма TRELLIS.2 → shape_latent → текстурная ступень Pixal3D → вершины → развёртка → запекание). ComfyUI ставится при старте (исходники по хешу коммита + requirements поверх
+    образа pixal3d-bw), веса — одним safetensors на узел из Comfy-Org, граф `COMFY_PROMPT` — шаблон в API-форме. Наша форма не используется. Переменные: PIXTEX_COMFY_QUANT (int8|bf16),
+    PIXTEX_COMFY_UP (разрешение подъёма формы, по умолчанию 1536), PIXTEX_COMFY_FLAGS (флаги ComfyUI через запятую, например --lowvram). Вариант задания: `fit` — Pixal3D, `official` — TRELLIS.2."""
+    name = 'pixal3d-tex'
+    proc = None
+    port = 8188
+
+    def _sh(self, cmd: list, what: str, **kw) -> None:
+        r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+        if r.returncode != 0:
+            raise RuntimeError(f'{what}: код {r.returncode}: {(r.stderr or r.stdout)[-600:]}')
+
+    def load(self) -> dict:
+        hf = os.environ.get('HF_HOME', '/data/hf')
+        root = os.environ.get('PIXTEX_COMFY_ROOT') or os.path.join(os.path.dirname(hf.rstrip('/')) or '/tmp', 'comfy')
+        self.src, self.base = os.path.join(root, 'src'), os.path.join(root, 'base')
+        quant = os.environ.get('PIXTEX_COMFY_QUANT', 'int8')
+        t0 = time.time()
+        STATE['phase'] = 'comfy_install'
+        os.makedirs(self.src, exist_ok=True)
+        self._sh(['bash', '-c', f'curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/{COMFY_REF}.tar.gz | tar xz --strip-components=1 -C {self.src}'], 'исходники ComfyUI')
+        self._sh([sys.executable, '-m', 'pip', 'install', '-q', '-r', os.path.join(self.src, 'requirements.txt')], 'pip install requirements ComfyUI')
+        t_install = time.time() - t0
+        STATE['phase'] = 'comfy_weights'
+        t = time.time()
+        from huggingface_hub import hf_hub_download
+        for sub in ('diffusion_models', 'vae', 'clip_vision', 'geometry_estimation', 'background_removal'):
+            os.makedirs(os.path.join(self.base, 'models', sub), exist_ok=True)
+        for sub in ('input', 'output', 'temp', 'user', 'custom_nodes'):
+            os.makedirs(os.path.join(self.base, sub), exist_ok=True)
+        for repo, fn in COMFY_COMMON + COMFY_WEIGHTS[quant]:
+            cached = hf_hub_download(repo, fn, token=os.environ.get('HF_TOKEN') or None)
+            link = os.path.join(self.base, 'models', fn)
+            if not os.path.lexists(link):
+                os.symlink(cached, link)
+        t_w = time.time() - t
+        STATE['phase'] = 'comfy_start'
+        flags = [x for x in os.environ.get('PIXTEX_COMFY_FLAGS', '').split(',') if x]
+        self.log = open(os.path.join(root, 'comfy.log'), 'ab')
+        self.proc = subprocess.Popen([sys.executable, 'main.py', '--listen', '127.0.0.1', '--port', str(self.port), '--base-directory', self.base, '--disable-auto-launch'] + flags,
+                                     cwd=self.src, stdout=self.log, stderr=subprocess.STDOUT)
+        import urllib.request
+        for _ in range(120):
+            if self.proc.poll() is not None:
+                raise RuntimeError('ComfyUI завершился при старте: ' + open(os.path.join(root, 'comfy.log'), errors='replace').read()[-600:])
+            try:
+                urllib.request.urlopen(f'http://127.0.0.1:{self.port}/system_stats', timeout=3).read()
+                break
+            except Exception:  # noqa: BLE001
+                time.sleep(3)
+        else:
+            raise RuntimeError('ComfyUI не ответил за 6 минут')
+        STATE['config'] = {'comfy_ref': COMFY_REF, 'quant': quant, 'up': int(os.environ.get('PIXTEX_COMFY_UP', '1536')), 'flags': flags}
+        return {'weights_s': round(t_w, 1), 'to_gpu_s': 0.0, 'comfy_install_s': round(t_install, 1), 'comfy_start_s': round(time.time() - t0 - t_install - t_w, 1)}
+
+    def _vram_watch(self, stop, box: dict) -> None:
+        while not stop.is_set():
+            try:
+                v = subprocess.run(['nvidia-smi', '--query-gpu=memory.used', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5).stdout.split()[0]
+                box['peak_mb'] = max(box.get('peak_mb', 0), int(v))
+            except Exception:  # noqa: BLE001
+                pass
+            stop.wait(1.0)
+
+    def generate(self, image, params: dict, path: str) -> dict:
+        import glob
+        import urllib.request
+        from PIL import Image
+        quant = os.environ.get('PIXTEX_COMFY_QUANT', 'int8')
+        sm_n = int(params.get('shape_smooth') or 0)
+        probe_bf16 = quant == 'both' and sm_n == 1          # проба цвета: «+s1» = полные веса bf16 (в режиме comfy сглаживание не используется)
+        quant = 'bf16' if probe_bf16 else ('int8' if quant == 'both' else quant)
+        tex_cfg = float(params.get('tex_guidance') or 1.0)                                 # проба цвета: «+g<N>» = cfg текстурного KSampler 12 (по умолчанию 1 — как в шаблоне)
+        t2 = (params.get('align') or 'fit') == 'official'
+        jid = str(params.get('job_id') or int(time.time()))
+        rgba = crop_square_rgba(image)
+        bg = Image.new('RGB', rgba.size, (255, 255, 255))                     # вырезка на белом — вход для BiRefNet шаблона (вход ComfyUI — RGB)
+        bg.paste(rgba, mask=rgba.getchannel('A'))
+        name = f'in_{jid}.png'
+        bg.save(os.path.join(self.base, 'input', name))
+        api = json.loads(json.dumps(COMFY_PROMPT))
+        api['122']['inputs']['image'] = name
+        api['316']['inputs']['value'] = bool(t2)                              # Switch to Trellis2: false = Pixal3D, true = TRELLIS.2
+        api['94']['inputs']['target_resolution'] = int(os.environ.get('PIXTEX_COMFY_UP', '1536'))
+        api['40']['inputs']['unet_name'] = 'trellis_2_int8_convrot.safetensors' if quant == 'int8' else 'trellis_2_bf16.safetensors'
+        api['319']['inputs']['unet_name'] = 'pixal3d_int8_convrot.safetensors' if quant == 'int8' else 'pixal3d_bf16.safetensors'
+        api['322']['inputs']['filename_prefix'] = f'3d/{jid}'
+        comfy_tex_overrides(api, params, sm_n, tex_cfg)
+        dump = os.environ.get('PIXTEX_COMFY_DUMP') == '1'
+        if dump:                                                               # проба цвета (TG 4378): цвет вокселей (узел 93 → PaintMesh 252 → 282) отдельным GLB; граф шаблона не меняется, только добавлен выход
+            api['T9'] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-vox', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['282', 0]}}
+        import hashlib
+        graph_sha = hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest()
+        t = time.time()
+        stop, box = threading.Event(), {}
+        th = threading.Thread(target=self._vram_watch, args=(stop, box), daemon=True)
+        th.start()
+        try:
+            req = urllib.request.Request(f'http://127.0.0.1:{self.port}/prompt', data=json.dumps({'prompt': api}).encode(), headers={'Content-Type': 'application/json'})
+            r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            if r.get('node_errors'):
+                raise RuntimeError('граф не принят: ' + json.dumps(r['node_errors'], ensure_ascii=False)[:500])
+            pid = r['prompt_id']
+            hist = None
+            for _ in range(2400):                                              # до 40 минут; потолок задания держит драйвер
+                if self.proc.poll() is not None:
+                    raise RuntimeError('ComfyUI упал во время задания: ' + open(self.log.name, errors='replace').read()[-800:])
+                h = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{self.port}/history/{pid}', timeout=30).read())
+                if pid in h and (h[pid].get('status') or {}).get('completed') is not None:
+                    hist = h[pid]
+                    break
+                time.sleep(1)
+            if hist is None:
+                raise RuntimeError('ComfyUI: задание не завершилось')
+            st = hist.get('status') or {}
+            if st.get('status_str') != 'success':
+                errs = [m[1] for m in st.get('messages', []) if m and m[0] == 'execution_error']
+                raise RuntimeError('ComfyUI: ' + json.dumps(errs, ensure_ascii=False, default=str)[:700])
+        finally:
+            stop.set()
+            th.join(timeout=3)
+        allouts = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}*.glb')), key=os.path.getmtime)
+        outs = [x for x in allouts if '-vox' not in os.path.basename(x)]
+        dumpres = {}
+        if dump:
+            try:
+                dumpres['n122_input_on_white'] = _img_stat(os.path.join(self.base, 'input', name), 'white')
+                im302 = ((hist.get('outputs') or {}).get('302') or {}).get('images') or []
+                if im302:
+                    d302 = os.path.join(self.base, im302[0].get('type') or 'temp', im302[0].get('subfolder') or '', im302[0]['filename'])
+                    dumpres['n302_texture_stage_input'] = _img_stat(d302, 'black')
+                im164 = ((hist.get('outputs') or {}).get('164') or {}).get('images') or []
+                if im164:
+                    d164 = os.path.join(self.base, im164[0].get('type') or 'temp', im164[0].get('subfolder') or '', im164[0]['filename'])
+                    dumpres['n164_bake147_basecolor'] = _img_stat(d164, 'black')
+                vox = [x for x in allouts if '-vox' in os.path.basename(x)]
+                if vox:
+                    dumpres['n93_voxel_colors'] = _glb_vertex_colors(vox[-1])
+                else:
+                    dumpres['n93_voxel_colors'] = {'error': 'GLB вокселей не появился'}
+            except Exception as e:  # noqa: BLE001
+                dumpres['error'] = f'{type(e).__name__}: {str(e)[:300]}'
+        if not outs:
+            raise RuntimeError('ComfyUI: GLB в output/3d не появился')
+        import shutil
+        shutil.copyfile(outs[-1], path)
+        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api['12']['inputs']['steps'], 'tex_seed': api['12']['inputs']['seed'], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
+                'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
+
+    def on_error(self, e: BaseException) -> dict:
+        s = f'{type(e).__name__}: {str(e)[:300]}'
+        return {'kind': 'oom' if 'out of memory' in s.lower() else 'other', 'fatal': False, 'error': s}
 
 
 class LocalMeshBackend:
@@ -2671,6 +2908,8 @@ class SupraTexBackend:
 
 
 def backend():
+    if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy':
+        return ComfyBackend()
     return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()
 
 

@@ -428,6 +428,24 @@ ok('варианты: суффиксы id, align, сила направляющ�
 ok('один вариант: id как был', [j['job_id'] for j in one] == ['a_1-1024-42-0'] and one[0]['align'] == 'official')
 ok('неверные записи вариантов отвергаются', all(T.parse_tex_variant(x) is None for x in ('zzz', 'fit+x3', 'fit+g0', 'fit+g11', 'fit+s0', 'fit+sabc', 'fit+s501', 'fit+f19', 'fit+f101', 'fit+fabc', '')))
 
+# серия 2 (совет 298): токен t<N> — seed текстуры; параметры пробы поверх графа шаблона — одной чистой функцией
+vt = [T.parse_tex_variant(x) for x in ('fit', 'fit+t44', 'fit+f40+g2+t45')]
+jt = T.expand_align_jobs([{'job_id': 'a'}], vt)
+ok('вариант +t<N>: seed текстуры; по умолчанию None; в id и в задании', [v['tex_seed'] for v in vt] == [None, 44, 45] and [j['tex_seed'] for j in jt] == [None, 44, 45]
+   and [j['job_id'] for j in jt] == ['a-fit', 'a-fit-t44', 'a-fit-f40-g2-t45'] and vt[2]['fill'] == 0.4 and vt[2]['guidance'] == 2.0)
+ok('+t<N>: неверные значения отвергаются', all(T.parse_tex_variant(x) is None for x in ('fit+t0', 'fit+t100000', 'fit+tabc', 'fit+t')))
+G0 = json.loads(json.dumps(W.COMFY_PROMPT))
+ok('граф шаблона: 61 узел; текстурный KSampler 12 — seed 43, шаги 12, cfg 1; форма — seed 42/56/42', len(G0) == 61 and (G0['12']['inputs']['seed'], G0['12']['inputs']['steps'], G0['12']['inputs']['cfg']) == (43, 12, 1)
+   and (G0['18']['inputs']['seed'], G0['3']['inputs']['seed'], G0['23']['inputs']['seed']) == (42, 56, 42))
+G1 = json.loads(json.dumps(W.COMFY_PROMPT))
+W.comfy_tex_overrides(G1, {}, 0, 1.0)
+ok('comfy_tex_overrides без параметров — граф не меняется', G1 == G0)
+W.comfy_tex_overrides(G1, {'tex_seed': 45, 'shape_fill': 0.4, 'tex_guidance': 2.0}, 3, 2.0)
+dif = sorted(k for k in G0 if G0[k] != G1[k])
+ok('comfy_tex_overrides: меняются ТОЛЬКО KSampler 12 (seed/шаги/cfg) и RemeshMesh 241 (smooth_iters); форма и остальное — как в шаблоне', dif == ['12', '241']
+   and (G1['12']['inputs']['seed'], G1['12']['inputs']['steps'], G1['12']['inputs']['cfg'], G1['241']['inputs']['smooth_iters']) == (45, 40, 2.0, 3)
+   and all(G1[k] == G0[k] for k in ('18', '3', '23', '279', '126')))
+
 # лесенка формы TRELLIS.2 (T-20261119-94): в `run` уходит только заданное, остальное — по умолчанию апстрима
 ok('trellis2_run_kwargs: пусто → ничего не меняем (прежние задания работают как раньше)', W.trellis2_run_kwargs({'job_id': 'x', 'seed': 1}) == {})
 ok('trellis2_run_kwargs: шаги ×2 и rescale формы → только `shape_slat_sampler_params`, steps целое', W.trellis2_run_kwargs({'shape_steps': 24, 'shape_rescale': 0.7}) == {'shape_slat_sampler_params': {'steps': 24, 'guidance_rescale': 0.7}})
