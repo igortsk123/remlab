@@ -36,7 +36,7 @@ review_after: 2026-12-28
 `source.finishChoiceOf(hit,"wall")`, `?opt=`), итоги `totals.bySettlement`/`byBudget` (ADR-0308); UK-двойник — курс × маска (ADR-0328, `demo-mask.ts`) — Tier 2.
 **С 11–12.11:** свет F + шторы (ADR-0367), пол CC0 (ADR-0365, `data/flat3d/floor-scans.json`), картины (ADR-0366,
 `lib/configurator/wall-art.ts`); прогулка `lib/viewer3d/walk-motion.ts` (телефон — `walk-aim.ts`, ADR-0387); «Переместить» — поворот 90° в /demo, 15° в /flat (ADR-0378);
-двери и ковёр — `lib/viewer3d/opening-ir.ts` (сторона и петля двери в 3D /demo и туров этажей = как на 2D-плане: одно правило `tools/scout/flat215-demo/index.html:trOpeningsOf` → `trDveriKomnat`, только для показа; выключатель `tools/scout/rules/tur-ekran.json:dveri_kak_na_plane`, 10.12, 9b7661cbf), `lib/viewer3d/kits/bedroom.ts:buildRug` — Tier 2 § «Движок сцены 3D».
+двери и ковёр — `lib/viewer3d/opening-ir.ts` (двери 3D = как на плане — Tier 2), `lib/viewer3d/kits/bedroom.ts:buildRug` — Tier 2 § «Движок сцены 3D».
 **Косые комнаты** (30.11) — `lib/viewer3d/rooms.ts:buildPolyRoom`. **Нет:** маски перекраски, лайтмапов. Кухня (`lib/viewer3d/kits/kitchen.ts`) на паузе (08.11).
 
 **Уроки:** `lessons/flat3d-configurator.md` · [[demo-planner]]
