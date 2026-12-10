@@ -163,7 +163,7 @@ try:
     ok(jb and jb[0]['status'] == 'queued', 'машину вытеснили посреди заготовки — заготовка снова в очереди, не ошибка')
     ex.render = orig
     ex.up = True
-    ok(wait_for(lambda: st.cached('klost') is not None, 5), 'машина вернулась — заготовка досчитана')
+    ok(wait_for(lambda: st.cached('klost') is not None, 12), 'машина вернулась — заготовка досчитана')      # поток опрашивает очередь раз в 5 с: ждать ровно 5 с под нагрузкой prepush не хватало
     q.close()
 
     # ——— проход заготовки
