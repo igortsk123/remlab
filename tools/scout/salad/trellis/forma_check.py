@@ -283,6 +283,8 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     rep = {'вершин': int(len(V)), 'граней': int(len(F))}
     why = []
     p = podlozhka(V, R['podlozhka'])
+    if role in R['podlozhka'].get('skip_roles', []):        # у лампы широкий диск-основание — норма, не подложка
+        p = dict(p, есть=False)
     rep['подложка'] = p
     if p['есть']:
         why.append(f'подложка снизу: плита {p["ratio"]}× площади тела, толщина {p["толщина_доля_высоты"]} высоты')

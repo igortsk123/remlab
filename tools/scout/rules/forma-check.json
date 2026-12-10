@@ -6,7 +6,7 @@
     "body_from": 0.25,
     "body_to": 0.6,
     "plate_scan": 0.2,
-    "plate_ratio": 2.0,
+    "plate_ratio": 2.0, "skip_roles": ["лампа"],
     "plate_max_h": 0.12
   },
   "ostrova": {
