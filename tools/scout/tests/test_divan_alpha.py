@@ -41,7 +41,7 @@ def ok(name, cond):
 
 TOK = base64.urlsafe_b64encode(b's3://divan/product/6269652.png').decode().rstrip('=')
 URL = f'https://cdn.servicecdn.ru/@wmp-core/img/v1/rs:fit:800:600:1:1:ce:0:0/g:ce:0:0/bg:ffffff/q:85/{TOK}.jpg'
-CFG = {'enabled': True, 'threshold': 96, 'rule_version': 'v1', 'border_transparent_min': 0.90, 'transparent_share_min': 0.02}
+CFG = {'enabled': True, 'threshold': 96, 'rule_version': 'v2', 'shadow_core': 235, 'shadow_reach': 6, 'border_transparent_min': 0.90, 'transparent_share_min': 0.02}
 
 
 def product_png(w=200, h=150, shadow=True):
@@ -87,7 +87,21 @@ ok('тень α=60 снята, предмет цел', shape.getpixel((100, 3 * 
 cut, info = CO1.chain_native(shape, meta)
 ok('обрезка по предмету, вердикт маски есть', cut.width < shape.width and cut.height < shape.height and 'verdict' in info and info['collage']['verdict'] is False)
 ok('photo: размеры кадра и смещение — в системе координат PNG', info['photo']['frame_wh'] == [200, 150] and info['photo']['object_xy'][0] <= 50 and info['alpha_source']['source'] == 'divan-mcp-alpha')
-ok('порог 160 против 96 даёт другую ревизию метки', DA.mask_revision({**CFG, 'threshold': 160}) != DA.mask_revision(CFG) and DA.mask_revision(CFG) == 'v1-thr96')
+ok('порог 160 против 96 даёт другую ревизию метки', DA.mask_revision({**CFG, 'threshold': 160}) != DA.mask_revision(CFG) and DA.mask_revision(CFG) == 'v2-thr96-c235-r6')
+
+# 3б. плотная тень шире края (α=180 переживает порог 96) — снимается; мягкий край предмета (α=150, 2 px) — остаётся
+dense = product_png(shadow=False)
+dpx = dense.load()
+for x in range(60, 140):
+    for y in range(3 * 150 // 4, 3 * 150 // 4 + 20):
+        dpx[x, y] = (20, 20, 20, 180)                  # тень толщиной 20 px (в кадре 200 px reach=1 → полоса 3 px)
+    for y in (3 * 150 // 4 - 1,):
+        dpx[x, y] = (200, 30, 30, 150)                 # мягкая кромка предмета: вплотную к плотному — остаётся
+big = Image.new('RGBA', (2400, 1800), (255, 255, 255, 0))
+big.alpha_composite(dense.resize((2400, 1800), Image.NEAREST))
+sh_d, _m = DA.native_cut(to_png(big), CFG)
+ok('плотная тень α=180 шире края снята (кадр 2400)', sh_d.getpixel((1200, int(1800 * 0.75) + 150))[3] == 0)
+ok('мягкая кромка (2 px от плотного) осталась, дальше полосы (11 px) — снята', sh_d.getpixel((1200, 1333))[3] > 0 and sh_d.getpixel((1200, 1343))[3] == 0 and sh_d.getpixel((1200, 600))[3] == 255)
 
 # 4. фото интерьера и предмет без альфы — не вырезка
 inter = Image.new('RGBA', (200, 150), (180, 170, 160, 255))
@@ -96,11 +110,11 @@ ok('RGB без альфы → None', DA.native_cut(to_png(inter.convert('RGB')),
 
 # 5. метка происхождения: источник допущен только записью в cutout-mask-sources.json
 sh, cu, inf, origin = CO1.make_input(b'', 'стул', native=(to_png(product_png()), shape, meta))
-ok('make_input(native): метка с источником divan-mcp-alpha, шагов нет', origin['mask']['source'] == 'divan-mcp-alpha' and origin['steps'] == [] and origin['mask']['revision'] == 'v1-thr96')
+ok('make_input(native): метка с источником divan-mcp-alpha, шагов нет', origin['mask']['source'] == 'divan-mcp-alpha' and origin['steps'] == [] and origin['mask']['revision'] == 'v2-thr96-c235-r6')
 ok('make_input(native): photo_sha256 — хеш PNG, pixels_sha256 — хеш вырезки', origin['photo_sha256'] == hashlib.sha256(to_png(product_png())).hexdigest() and origin['pixels_sha256'] == CO.pixels_sha256(sh))
 errs_default = CO.check(origin)
 ok('без записи в cutout-mask-sources.json вход формы ОТКАЗЫВАЕТ (допуск — решение директора)', any('источник маски' in e for e in errs_default))
-allowed = CO.allowed_sources() + [{'source': 'divan-mcp-alpha', 'repo': DA.MASK_REPO, 'revision': 'v1-thr96'}]
+allowed = CO.allowed_sources() + [{'source': 'divan-mcp-alpha', 'repo': DA.MASK_REPO, 'revision': 'v2-thr96-c235-r6'}]
 ok('с записью в списке допущенных — метка чистая', CO.check(origin, allowed) == [])
 ok('другой порог (ревизия) допущенной записи не равен', CO.check({**origin, 'mask': {**origin['mask'], 'revision': 'v1-thr24'}}, allowed) != [])
 try:

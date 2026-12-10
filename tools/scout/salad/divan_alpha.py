@@ -50,7 +50,7 @@ def enabled(cfg: dict) -> bool:
 
 def mask_revision(cfg: dict) -> str:
     """«Ревизия» источника для метки: версия правила и порог — вход, снятый другим порогом, не равен входу этого."""
-    return f"{cfg.get('rule_version', 'v1')}-thr{int(cfg.get('threshold', 96))}"
+    return f"{cfg.get('rule_version', 'v2')}-thr{int(cfg.get('threshold', 96))}-c{int(cfg.get('shadow_core', 235))}-r{int(cfg.get('shadow_reach', 6))}"
 
 
 def image_token(url: str | None, cfg: dict | None = None) -> str | None:
@@ -108,10 +108,19 @@ def is_cutout(rep: dict, cfg: dict) -> bool:
         and rep.get('transparent_share', 0) >= cfg.get('transparent_share_min', 0.02)
 
 
-def cut_shape(img: Image.Image, threshold: int) -> Image.Image:
-    """Полнокадровая RGBA-вырезка: α < порога → 0, остальное как есть (RGB не трогаем)."""
+def cut_shape(img: Image.Image, threshold: int, shadow_core: int = 0, shadow_reach: int = 0) -> Image.Image:
+    """Полнокадровая RGBA-вырезка: α < порога → 0, остальное как есть (RGB не трогаем).
+    Второй шаг (shadow_core > 0): плотная тень на полу (α 100–220, шире края) переживает порог. Пиксель с α < shadow_core оставляем,
+    только если в квадрате shadow_reach px (на кадре 2400) есть почти непрозрачный (α ≥ shadow_core): мягкий край, ворс и букле — в полосе, тень — шире.
+    Проверено глазом на 26 типах и по площади на 61 главном фото (plans/divan-mcp-01.md, лист кадров): предмет и тонкие ножки целы."""
+    from PIL import ImageChops, ImageFilter
     im = img.convert('RGBA')
     a = im.getchannel('A').point([0 if v < threshold else v for v in range(256)])
+    if shadow_core > 0 and shadow_reach > 0:
+        r = max(1, round(shadow_reach * max(im.size) / 2400))
+        core = a.point([255 if v >= shadow_core else 0 for v in range(256)])
+        keep = core.filter(ImageFilter.MaxFilter(2 * r + 1))          # «рядом с плотным» (квадрат); сам плотный входит
+        a = ImageChops.multiply(a, keep.point([0] + [255] * 255))     # вне полосы — 0, в полосе — α как есть (multiply делит на 255)
     im.putalpha(a)
     return im
 
@@ -128,8 +137,9 @@ def native_cut(raw_png: bytes, cfg: dict):
     rep = alpha_report(img, thr)
     if not is_cutout(rep, cfg):
         return None
-    shape = cut_shape(img, thr)
+    shape = cut_shape(img, thr, int(cfg.get('shadow_core', 235)), int(cfg.get('shadow_reach', 6)))
     meta = {'source': MASK_SOURCE, 'repo': MASK_REPO, 'revision': mask_revision(cfg), 'threshold': thr,
+            'shadow_core': int(cfg.get('shadow_core', 235)), 'shadow_reach': int(cfg.get('shadow_reach', 6)),
             'frame_wh': [shape.width, shape.height], **{k: rep[k] for k in ('transparent_share', 'border_transparent')}}
     return shape, meta
 
@@ -186,7 +196,7 @@ def _selftest() -> int:
     ok('вырезка принята', g is not None)
     shape, meta = g
     ok('тень (α=60 < 96) снята', shape.getpixel((40, 46))[3] == 0 and shape.getpixel((40, 30))[3] == 255)
-    ok('метка источника', meta['source'] == MASK_SOURCE and meta['revision'] == 'v1-thr96' and meta['border_transparent'] == 1.0)
+    ok('метка источника', meta['source'] == MASK_SOURCE and meta['revision'] == 'v2-thr96-c235-r6' and meta['border_transparent'] == 1.0)
     ok('фото интерьера (края непрозрачны) — не вырезка', native_cut(png(mk(80, 60, border_opaque=True)), cfg) is None)
     ok('нет альфы (RGB) — не вырезка', native_cut(png(Image.new('RGB', (40, 30), (9, 9, 9))), cfg) is None)
     ok('мусор вместо PNG — None, не исключение', native_cut(b'not a png', cfg) is None)
