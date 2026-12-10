@@ -13,6 +13,7 @@ from __future__ import annotations
 import sys
 import time
 
+import mesh_photo as MP
 import page_photo as PP
 
 
@@ -22,8 +23,9 @@ def shops_sql(min_products: int) -> str:
 
 
 def sample_sql(shop: str, seed: str, n: int) -> str:
-    return ("select coalesce(nullif(image_url_hd,''), image_url) from products "
-            f"where in_stock and shop = {PP.lit(shop)} and coalesce(nullif(image_url_hd,''), image_url, '') <> '' "
+    shown = MP.photo_sql(None)
+    return (f"select {shown} from products "
+            f"where in_stock and shop = {PP.lit(shop)} and {shown} is not null "
             f"order by md5(external_id || {PP.lit(seed)}) limit {int(n)}")
 
 

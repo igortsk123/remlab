@@ -370,15 +370,16 @@ def fetch_rows(shop: str, scope: str, seed: str) -> list[dict]:
             for r in psql(select_sql(shop, scope, seed)) if len(r) == 6]
 
 
-def update_sql(replaces: list[dict]) -> str:
-    """Одна транзакция, только image_url_hd, compare-and-set: адрес всё ещё прежний и меша нет. Печатает число обновлённых."""
+def update_sql(replaces: list[dict], held: bool = False) -> str:
+    """Одна транзакция, только image_url_hd, compare-and-set: адрес всё ещё прежний и меша нет (`held` — наоборот, меш есть:
+    так пишет только `photo_proof` для доказанного байт-в-байт). Печатает число обновлённых."""
     rows = ''.join(f"{d['shop_mid']}\t{d['external_id']}\t{d['old_hd']}\t{d['new_hd']}\n" for d in replaces
                    if all('\t' not in str(d[k]) and '\n' not in str(d[k]) for k in ('external_id', 'old_hd', 'new_hd')))
     return ("begin;\ncreate temp table pp_new (shop_mid int, external_id text, old_hd text, new_hd text) on commit drop;\n"
             f"copy pp_new from stdin;\n{rows}\\.\n"
             "with u as (update products p set image_url_hd = n.new_hd from pp_new n "
             "where p.shop_mid = n.shop_mid and p.external_id = n.external_id and p.image_url_hd = n.old_hd "
-            f"and not {HELD_SQL} returning 1) select count(*) from u;\ncommit;\n")
+            f"and {'' if held else 'not '}{HELD_SQL} returning 1) select count(*) from u;\ncommit;\n")
 
 
 def revert_sql(replaces: list[dict]) -> str:
@@ -386,7 +387,7 @@ def revert_sql(replaces: list[dict]) -> str:
                    f"and external_id = {lit(d['external_id'])} and image_url_hd = {lit(d['new_hd'])};\n" for d in replaces)
 
 
-def apply(replaces: list[dict], out_dir: str) -> int:
+def apply(replaces: list[dict], out_dir: str, held: bool = False) -> int:
     """Копия строк до записи (`backup-*.tsv` + `revert.sql`), потом одна транзакция. Возврат — сколько строк обновлено."""
     if not replaces:
         return 0
@@ -399,7 +400,7 @@ def apply(replaces: list[dict], out_dir: str) -> int:
         raise RuntimeError('копия строк перед записью не получилась: ' + r.stderr[:300])
     open(os.path.join(out_dir, f'backup-{stamp}.tsv'), 'w', encoding='utf-8').write(r.stdout)
     open(os.path.join(out_dir, f'revert-{stamp}.sql'), 'w', encoding='utf-8').write(revert_sql(replaces))
-    res = psql(update_sql(replaces))
+    res = psql(update_sql(replaces, held))
     return int(res[0][0]) if res and res[0] and res[0][0].isdigit() else 0
 
 

@@ -28,6 +28,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import mesh_photo as MP  # noqa: E402 — ОДНО выражение показываемого адреса фото (HD, иначе image_url)
+
 CACHE = os.path.join(HERE, 'img-alive.json')
 TTL_DAYS = 14
 _MEM: dict | None = None
@@ -174,16 +177,20 @@ def _verdict_rows() -> list:
 def sync_db() -> dict:
     """ЕДИНСТВЕННЫЙ ПИСАТЕЛЬ `products.photo_alive` (план conv-05, ADR-0261): вердикт из кэша проверок.
 
+    АДРЕС — тот, что показывает витрина (`mesh_photo.photo_sql`: HD, иначе `image_url`). До 10.12 судили по `image_url`:
+    у «Твоего дома» CDN фида умер, а новые живые HD-фото 6,5 тыс. товаров оставались «мёртвыми» (T-20261210).
+
     Вердикт — только у записей текущей версии проверки и не старше TTL; остальное — NULL («не проверяли»),
     как и у `alive(unknown=True)`: старые записи версии 2 на 81 % были ложными приговорами троттлинга."""
     import subprocess as _sp
     rows = _verdict_rows()
+    shown = MP.photo_sql('p')
     sql = ("create temp table pa (url text primary key, ok boolean, ts bigint);\n"
            "copy pa from stdin;\n" + ''.join(r + '\n' for r in rows) + "\\.\n"
            "update products p set photo_alive = null, photo_alive_at = null where p.photo_alive is not null "
-           "and not exists (select 1 from pa where pa.url = p.image_url);\n"
+           f"and not exists (select 1 from pa where pa.url = {shown});\n"
            "update products p set photo_alive = pa.ok, photo_alive_at = to_timestamp(pa.ts) from pa "
-           "where pa.url = p.image_url and (p.photo_alive is distinct from pa.ok or p.photo_alive_at is distinct from to_timestamp(pa.ts));\n"
+           f"where pa.url = {shown} and (p.photo_alive is distinct from pa.ok or p.photo_alive_at is distinct from to_timestamp(pa.ts));\n"
            "select coalesce(photo_alive::text,'null'), count(*) from products where in_stock group by 1;\n")
     psql = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab', '-q', '-v',
             'ON_ERROR_STOP=1', '-t', '-A', '-F', '|']
@@ -202,9 +209,9 @@ def sync_db() -> dict:
 # Правило то же, что у гостиной: та же проверка `_probe`, тот же кэш и TTL, вердикт в ОДНО поле `room_catalog.photo_alive`
 # (миграция `017-room-photo-alive.sql`), NULL = «не проверяли» = показываем. Писатель поля — только `sync_rooms_db`; показ читает его через
 # `room_catalog.PHOTO_OK_SQL` (в `shown_where` обеих комнат), ленты — через `dead_room_photos`.
-# АДРЕС — показываемый: HD, иначе обычный (как `photo_hash.RURL` и `bedroom_catalog`); пустая строка = нет адреса.
-ROOM_URL_SQL = "coalesce(nullif(image_url_hd, ''), nullif(image_url, ''))"
-ROOM_URL_R = "coalesce(nullif(r.image_url_hd, ''), nullif(r.image_url, ''))"
+# АДРЕС — показываемый: HD, иначе обычный; пустая строка = нет адреса. Выражение одно на товары и комнаты — `mesh_photo.photo_sql`.
+ROOM_URL_SQL = MP.photo_sql(None)
+ROOM_URL_R = MP.photo_sql('r')
 
 
 def _psql(sql: str):
@@ -250,14 +257,15 @@ def sync_rooms_db() -> dict:
 
 
 def dead_room_photos() -> set:
-    """Адреса фото, которые `room_catalog` и `products` знают мёртвыми (`photo_alive = false`) — для лент замен комнат:
-    в ленте и товары комнат, и декор гостиной. Только поле базы, без своих проверок (тот же вердикт, что у показа)."""
+    """Мёртвые адреса фото для лент замен комнат (в ленте и товары комнат, и декор гостиной): показываемый адрес строк с
+    `photo_alive = false` и всякий адрес с вердиктом «мёртв» в кэше проверок — банк хранит адрес, записанный при сборке,
+    и он бывает мёртв у товара с живым новым фото. Своих проверок здесь нет."""
     r = _psql(f"select {ROOM_URL_SQL} from room_catalog where photo_alive = false and {ROOM_URL_SQL} is not null\n"
-              "union select image_url from products where photo_alive = false and image_url is not null\n"
-              "union select image_url_hd from products where photo_alive = false and image_url_hd is not null;\n")
+              f"union select {ROOM_URL_SQL} from products where photo_alive = false and {ROOM_URL_SQL} is not null;\n")
     if r.returncode != 0:
         raise RuntimeError(f'мёртвые фото комнат: {r.stderr[:300]}')
-    return {u.strip() for u in r.stdout.splitlines() if u.strip()}
+    cached = {x.split('\t')[0] for x in _verdict_rows() if x.split('\t')[1] == 'f'}
+    return {u.strip() for u in r.stdout.splitlines() if u.strip()} | cached
 
 
 def _cli_rooms() -> None:
@@ -278,20 +286,24 @@ def _bank_urls() -> list[str]:
     return out
 
 
+def _shown_urls() -> list:
+    """Показываемые адреса всех товаров в наличии — по ним `sync_db` и пишет вердикт."""
+    shown = MP.photo_sql('p')
+    r = _psql(f'select distinct {shown} from products p where p.in_stock and {shown} is not null;\n')
+    if r.returncode != 0:
+        raise RuntimeError(f'адреса фото товаров: {r.stderr[:300]}')
+    return [u.strip() for u in r.stdout.splitlines() if u.strip()]
+
+
 def _pool_urls(all_products: bool = False) -> list:
-    """Ссылки на фото: весь каталог (--all) или пул подбора (`candidates-index.json`)."""
-    if all_products:
-        import subprocess
-        out = subprocess.run(['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab',
-                              '-d', 'remlab', '-tAc',
-                              "select image_url from products where in_stock and image_url is not null"],
-                             capture_output=True, text=True).stdout
-        return [u.strip() for u in out.splitlines() if u.strip()]
+    """Ссылки на фото обхода: показываемые адреса товаров в наличии; без --all — ещё адреса пула подбора
+    (`candidates-index.json`): они записаны при его сборке и могут отличаться от нынешних."""
+    shown = _shown_urls()
     p = os.path.join(HERE, 'candidates-index.json')
-    if not os.path.exists(p):
-        return []
+    if all_products or not os.path.exists(p):
+        return shown
     c = json.load(open(p, encoding='utf-8'))
-    return [v['img'] for v in c['items'].values() if v.get('img')]
+    return [v['img'] for v in c['items'].values() if v.get('img')] + shown
 
 
 def sweep(urls: list, minutes: float = 25.0, workers: int = 16) -> tuple:
