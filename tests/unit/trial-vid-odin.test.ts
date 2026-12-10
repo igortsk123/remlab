@@ -467,13 +467,13 @@ describe("тесная комната: площадь вдоль, без «м²�
   const txt = (textContent: string): Txt => ({ textContent, a: {},
     setAttribute(k, v) { this.a[k] = String(v); }, removeAttribute(k) { delete this.a[k]; }, getAttribute(k) { return this.a[k] ?? null; },
     getComputedTextLength() { return this.textContent.length * 0.55 * Number(this.a["font-size"] ?? 0.3); } });
-  const draw = (w: number, d: number, area = "~2,49 м²") => {
+  const draw = (w: number, d: number, area = "~2,49 м²", wet: number[][][] = []) => {
     const texts = [txt("Санузел"), txt(area)], tips: { textContent: string }[] = [];
     const g = { querySelector: () => null, appendChild: (n: { textContent: string }) => { tips.push(n); return n; } };
     const r = { id: "wc", x: 0, y: 0, w, d };
     run<void>(`${fn("trInPoly")}\n${cut("function planLabelSteps(", "// PLANTYPO END")}\n${fn("areaPen")}\n${fn("planTypo")}
-      planTypo({getScreenCTM:()=>({a:40}),clientWidth:300}, LBL, {rooms:[r],furn:[],lines:[]});`, {
-      r, LBL: [{ r, g, cx: w / 2, cy: d / 2, fs: 0.3, k: 1, area: 1, name: "Санузел", texts }], document: { createElementNS: () => ({ textContent: "", setAttribute: () => {} }) },
+      planTypo({getScreenCTM:()=>({a:40}),clientWidth:300}, LBL, {rooms:[r],furn:wet,wet,lines:[]});`, {
+      wet, r, LBL: [{ r, g, cx: w / 2, cy: d / 2, fs: 0.3, k: 1, area: 1, name: "Санузел", texts }], document: { createElementNS: () => ({ textContent: "", setAttribute: () => {} }) },
     });
     return { area: texts[1]!, name: texts[0]!, tips };
   };
@@ -487,6 +487,15 @@ describe("тесная комната: площадь вдоль, без «м²�
     const o = draw(0.3, 0.3);
     expect([o.name.a.display, o.area.a.display]).toEqual(["none", "none"]);
     expect(o.tips.map((x) => x.textContent)).toEqual(["Санузел, ~2,49 м²"]);
+  });
+  it("сантехника важнее имени: подпись уходит с ванны, а где некуда — остаётся одна площадь", () => {
+    const bath = (d: number) => [[[0, 0], [2, 0], [2, d], [0, d]]];
+    const free = draw(2, 1.8, "~2,49 м²", bath(0.8));
+    expect([free.name.a.display, free.area.a.display]).toEqual([undefined, undefined]);
+    expect(Number(free.name.a.y)).toBeGreaterThan(0.8);
+    const tight = draw(2, 1.2, "~2,49 м²", bath(0.7));
+    expect([tight.name.a.display, tight.area.a.display]).toEqual(["none", undefined]);
+    expect(Number(tight.area.a.y)).toBeGreaterThan(0.7);
   });
   it("чуть уже строки — без «м²»", () => {
     const o = draw(1.35, 0.6);

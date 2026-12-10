@@ -4661,6 +4661,7 @@ function areaPen(x){
 }
 // КОМНАТА ПОДСВЕЧИВАЕТСЯ И ПОД ПОДПИСЬЮ (TG 5050): подпись лежит отдельным слоем, и `:hover` комнаты на ней гаснет
 function planHoverLabel(g,tg){ tg.onpointerenter=()=>g.classList.add('pl-hov'); tg.onpointerleave=()=>g.classList.remove('pl-hov'); }
+const PLAN_WET=/ванна|унитаз|раковин|умывальник|душев|биде/i;   // типы значков сантехники
 function planTypo(svg,LBL,env){
   const m=svg.getScreenCTM&&svg.getScreenCTM(), px=m&&m.a; if(!px||!svg.clientWidth)return;   // план скрыт — позовёт ResizeObserver, когда покажут
   const poly=r=>r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
@@ -4669,6 +4670,9 @@ function planTypo(svg,LBL,env){
   const apartR=(a,b)=>a.x1<=b.x0||b.x1<=a.x0||a.y1<=b.y0||b.y1<=a.y0;
   const onFurn=R=>env.furn.some(f=>grid(R,0).some(p=>trInPoly(p,f))||f.some(([x,y])=>x>R.x0&&x<R.x1&&y>R.y0&&y<R.y1));
   const placed=[];   // уже поставленные подписи и кнопки всех комнат — следующая на них не ложится
+  // САНТЕХНИКА ВАЖНЕЕ ИМЕНИ (директор 10.12): `hides` — какую долю самого закрытого предмета прячет прямоугольник подписи
+  const wet=(env.wet||[]).map(f=>{const X=f.map(p=>p[0]), Y=f.map(p=>p[1]); return {x0:Math.min(...X), y0:Math.min(...Y), x1:Math.max(...X), y1:Math.max(...Y)};});
+  const hides=R=>wet.reduce((q,f)=>Math.max(q, Math.max(0,Math.min(R.x1,f.x1)-Math.max(R.x0,f.x0))*Math.max(0,Math.min(R.y1,f.y1)-Math.max(R.y0,f.y0))/((f.x1-f.x0)*(f.y1-f.y0)||1)), 0);
   LBL.forEach(o=>{
     const t=o.texts; if(!t.length)return;
     t.forEach(x=>{x.removeAttribute('display'); x.removeAttribute('transform'); if(x.__full==null)x.__full=x.textContent; else x.textContent=x.__full;});
@@ -4696,14 +4700,19 @@ function planTypo(svg,LBL,env){
     let hit=null;   // имя важнее кегля и мебели: прячем его, только когда не встаёт нигде
     // тесная комната (санузел, узкий балкон): одна площадь — вдоль комнаты, затем без «м²»; не встала и так — не показываем
     const last=steps[steps.length-1], tight=o.area>0?[{turn:true},{short:true},{short:true,turn:true}].map(v=>[Object.assign({},last,v)]):[];
-    for(const part of [steps.filter(z=>z.show),steps.filter(z=>!z.show),...tight]){
-      for(const ok of levels){hit=planLabelPlace(ok.small?part.slice().reverse():part,spots,z=>box(z,rowsOf(z)),[ok]); if(hit)break;}
-      if(hit)break;
+    const parts=[steps.filter(z=>z.show),steps.filter(z=>!z.show),...tight];
+    let most=1;   // сперва ищем место, где предмет закрыт не больше чем на 10 % (без имени, вдоль — тоже годится), потом на 30 %, потом любое
+    for(const max of wet.length?[0.1,0.3,0.6,1]:[1]){
+      for(const part of parts){
+        for(const ok of levels){hit=planLabelPlace(ok.small?part.slice().reverse():part,spots,z=>box(z,rowsOf(z)),[(R,z)=>hides(R)<=max&&ok(R,z)]); if(hit)break;}
+        if(hit)break;
+      }
+      if(hit){most=max; break;}
     }
     const z=hit?hit.z:{name:11,rest:11,show:false}, at=hit?hit.p:[o.cx,o.cy];
     const rows=hit?rowsOf(z).slice():[];   // не встала никуда — не кладём поверх двери: остаётся подсказкой комнаты
     t.forEach((x,i)=>{if(z.turn||!i||must.includes(i))return; const more=rows.concat(i).sort((u,v)=>u-v), b=box(z,more);   // прочие строки — если тоже встают
-      if(hit&&hard(rect(at,b.w,b.h)))rows.splice(0,rows.length,...more);});
+      if(hit&&hard(rect(at,b.w,b.h))&&hides(rect(at,b.w,b.h))<=most)rows.splice(0,rows.length,...more);});
     const B=box(z,rows)||{w:0,h:0};
     let y=at[1]-B.h/2+1/px;
     t.forEach((x,i)=>{const size=sizeOf(z,i)/px; x.setAttribute('font-size',size); if(o.halo)x.setAttribute('stroke-width',size*0.22);
@@ -4968,6 +4977,7 @@ function flatPlan(){
   if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}
   if(LBL.length){
     const env={rooms:R, furn:(FURN||[]).filter(f=>f&&!f.flat&&f.pts&&f.pts.length>=3).map(f=>f.pts),
+      wet:(FURN||[]).filter(f=>f&&f.pts&&f.pts.length>=3&&PLAN_WET.test(f.type)).map(f=>f.pts),
       lines:planLines(svg)};
     const fit=()=>planTypo(svg,LBL,env); fit(); if(window.ResizeObserver)new ResizeObserver(fit).observe(svg);
   }
