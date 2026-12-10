@@ -4,7 +4,7 @@ topic: etazhi-plans
 scope: Этажи — РФ-планы → 3D: чтение нейросетью, проверки, набор
 tier2: ../domain/etazhi-vneshnee-issledovanie-2026-11-26.md
 last_verified: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-10
 importance: high
 source: manual
 status: working
@@ -13,16 +13,16 @@ review_after: 2026-12-10
 
 # Этажи: плохие планировки → 3D — Tier 1
 
-Планы — `plans/etazhi-walls-model-01.md`, с 07.12 — `plans/etazhi-nejroset-chistki-01.md`, «Доработать» — `plans/etazhi-dorabotka-01.md`; решения — ADR-0485…0488, 0492/0493, 0499–0502, 0519, 0531, 0540–0544, 0547.
+Планы — `plans/etazhi-walls-model-01.md`, с 07.12 — `plans/etazhi-nejroset-chistki-01.md`, «Доработать» — `plans/etazhi-dorabotka-01.md`; решения — ADR-0485…0550 (индекс `decisions.md`).
 
 ## Как устроено сейчас (ADR-0543, 08.12)
-- /try = ТОЛЬКО ответ нейросети: все наши чистки — выключатели ВЫКЛ (`tools/floorplan/etazhi/*.json`); в `tools/floorplan/etazhi/rules/imena.json` правила имён ВЫКЛ, кроме оформления (без номера листа, без склейки «A + B») и `imena_v3_kak_u_opus` — не переименовывать имена Opus из списка; остаются 2 защиты 3D (высота 2,4–3,5 м, окно в низкой стенке). Живое — снимок voronka/ZHIVOY (урок 1256; журнал и откат — `ZHIVOY-ZHURNAL.md`).
+- /try = ТОЛЬКО ответ нейросети: все наши чистки — выключатели ВЫКЛ (`tools/floorplan/etazhi/*.json`); в `tools/floorplan/etazhi/rules/imena.json` правила имён ВЫКЛ, кроме оформления (без номера листа, без склейки «A + B») и `imena_v3_kak_u_opus` — не переименовывать имена Opus из списка; остаются 2 защиты 3D. Живое — снимок voronka/ZHIVOY (урок 1256).
 - Читает агент Opus по подписке (`tools/floorplan/opus_agent.py`), учётка — перебором (`tools/floorplan/uchetki.py`, урок 1253).
-- Двери 2D — полотно 30° (`plan-editor.json#door_leaf_deg`); сторона — от нейросети, нет — `door-side.ts`: внутрь; вход — всегда наружу (`tools/floorplan/etazhi/vhod_naruzhu.json` vsegda, TG 4267; 09.12 — в ветке 5a7f1b04a, вливается).
+- Двери 2D — полотно 30° (`plan-editor.json#door_leaf_deg`); сторона — от нейросети, нет — `door-side.ts`: внутрь, кладовки < 1 м² — наружу (TG 4541, порог `plan-editor.json`); вход — всегда наружу (`tools/floorplan/etazhi/vhod_naruzhu.json` vsegda, TG 4267; 09.12 — в ветке 5a7f1b04a, вливается).
 - Промпты: включённые — `tools/floorplan/prompty/AKTIVNYE.json` (09.12: Opus v10, Gemini v3-3; ADR-0544/0547); замена — `tools/ops/prompt_swap.py`. Таблицу Gemini /try берёт из рабочей копии (урок 1247).
 - Мебель (TG 4267): места — нейросеть, товар — наш по размеру, нет — коробка (`tools/scout/opus_mebel_tur.py`, сборка тура); /try 09.12 ещё на старом — a2.
-- «Хорошие планы» кодом не считать.
-- Площадь комнаты — как на листе, без округления, в 2D и 3D (ADR-0541); контур — по осям стен, с листом сравнивать чистую площадь (урок 1172).
+- «Хорошие планы» кодом не считать. Ссылка сотни: лист = фото | 2D, «3D» у комнат, вид 3D — ADR-0550.
+- Площадь — как на листе, без округления (ADR-0541); контур по осям стен (урок 1172).
 
 ## Прогон набора
 - Набор (скрипты вне репо): чтение без heavy-slot, полный путь — Salad пачками (ADR-0541); /try читает под heavy-slot (`tools/floorplan/try_etazhi.py`).
