@@ -99,6 +99,87 @@ def pereschitat(komnaty: list, total=None, pravila: dict = None) -> dict:
     return {'komnaty': rez, 'proverit': False, 'prichina': None}
 
 
+def pometit_v_result(res: dict, plan: dict, pravila: dict = None) -> int:
+    """Метка «~» в итог /try (шаг ПОСЛЕ переходника plan_to_result): комната `p0-r{j}` панели 0 ↔ комната j уровня 0 плана (plan-clean.json). Примерная — у неё в плане нет площади
+    (`area` не число > 0: на листе не напечатана) ИЛИ нейросеть пометила `area_approx: true`: в `flags` добавляется `area_approx`, а в комнате — `area_approx = True`
+    и `area_by` («нейросеть», если метка от неё, иначе «код»; показываемая площадь не меняется — она уже по контуру). Площадь с листа (`area_from_label`) не трогается.
+    Выключатели `enabled` и `metka_v_itoge` (по умолчанию выкл). → сколько комнат помечено; итог меняется на месте."""
+    pr = {**PRAVILA, **(pravila or {})}
+    if not (pr.get('enabled') and pr.get('metka_v_itoge')):
+        return 0
+    levels = (plan or {}).get('levels') or []
+    prooms = (levels[0].get('rooms') if levels and isinstance(levels[0], dict) else None) or []
+    panels = (res or {}).get('panels') or []
+    if not panels:
+        return 0
+    n = 0
+    for room in panels[0].get('rooms') or []:
+        rid = str(room.get('id') or '')
+        if not (rid.startswith('p0-r') and rid[4:].isdigit()) or int(rid[4:]) >= len(prooms):
+            continue
+        pl = prooms[int(rid[4:])]
+        ot_nejroseti = pl.get('area_approx') is True
+        if not ot_nejroseti and _chislo(pl.get('area')) and pl['area'] > 0:
+            continue
+        fl = list(room.get('flags') or [])
+        if 'area_approx' not in fl:
+            fl.append('area_approx')
+        room['flags'] = fl
+        room['area_approx'] = True
+        room['area_by'] = 'нейросеть' if ot_nejroseti else pr['area_by_kod']
+        n += 1
+    return n
+
+
+def pometit_d(d: dict, plan: dict = None, pravila: dict = None) -> int:
+    """Метка «~» в готовом файле тура `d/<лист>.json` (комнаты `trial.panels[0].rooms[]` с `src_id` вида `p0-r{j}`): то же правило, что `pometit_v_result`.
+    Есть `plan` (plan-clean.json) — по нему; нет — «площадь напечатана» = у комнаты есть флаг `area_from_label` (так её отметил переходник). Выключатели — как у `pometit_v_result`."""
+    panels = ((d or {}).get('trial') or {}).get('panels') or []
+    if not panels:
+        return 0
+    rooms = panels[0].get('rooms') or []
+    ids = [str(r.get('src_id') or '') for r in rooms]
+    if plan is None:
+        j = [int(i[4:]) for i in ids if i.startswith('p0-r') and i[4:].isdigit()]
+        pl = [{'area': None} for _ in range((max(j) + 1) if j else 0)]
+        for r, i in zip(rooms, ids):
+            if i.startswith('p0-r') and i[4:].isdigit() and 'area_from_label' in (r.get('flags') or []):
+                pl[int(i[4:])] = {'area': 1.0}
+        plan = {'levels': [{'rooms': pl}]}
+    res = {'panels': [{'rooms': [{'id': i, 'flags': []} for i in ids]}]}
+    n = pometit_v_result(res, plan, pravila)
+    for r, x in zip(rooms, res['panels'][0]['rooms']):
+        if 'area_approx' in x['flags']:
+            r['flags'] = list(dict.fromkeys(list(r.get('flags') or []) + ['area_approx']))
+            r['area_approx'] = True
+            r['area_by'] = x['area_by']
+    return n
+
+
+def _cli(argv: list) -> int:
+    """python3 -I ploshchadi_primernye.py metka <файл.json> [--plan plan-clean.json] [--out файл]: файл — `d/<лист>.json` тура или `result.json` /try; метка ставится с ВКЛЮЧЁННЫМ
+    выключателем `metka_v_itoge` (для тестового сайта сотни; живой /try берёт выключатель из json). Печатает число помеченных комнат."""
+    import argparse
+    ap = argparse.ArgumentParser(prog='ploshchadi_primernye.py')
+    ap.add_argument('rezhim', choices=['metka'])
+    ap.add_argument('fajl')
+    ap.add_argument('--plan')
+    ap.add_argument('--out')
+    a = ap.parse_args(argv)
+    d = json.loads(Path(a.fajl).read_text(encoding='utf-8'))
+    plan = json.loads(Path(a.plan).read_text(encoding='utf-8')) if a.plan else None
+    vkl = {'metka_v_itoge': True}
+    if isinstance(d.get('trial'), dict):
+        n = pometit_d(d, plan, vkl)
+    else:
+        if plan is None:
+            raise SystemExit('для result.json нужен --plan (plan-clean.json)')
+        n = pometit_v_result(d, plan, vkl)
+    Path(a.out or a.fajl).write_text(json.dumps(d, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    print(n)
+    return 0
+
+
 def pravka(komnaty: list, id_komnaty, znachenie, total=None, pravila: dict = None) -> dict:
     """Человек поправил площадь комнаты: она точная (`area_approx: false`, `area_by: "человек"`), остальные примерные пересчитаны. Тот же ответ, что у `pereschitat`.
     Число не больше нуля или комнаты нет — ValueError (правка не принимается)."""
@@ -113,3 +194,8 @@ def pravka(komnaty: list, id_komnaty, znachenie, total=None, pravila: dict = Non
             r['area_by'] = pr['area_by_chelovek']
             return pereschitat(rez, total, pravila)
     raise ValueError('нет такой комнаты')
+
+
+if __name__ == '__main__':
+    import sys
+    raise SystemExit(_cli(sys.argv[1:]))
