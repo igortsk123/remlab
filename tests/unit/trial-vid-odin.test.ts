@@ -57,3 +57,18 @@ describe("ряд режимов окна комнаты", () => {
     expect(row(false, false)).not.toContain("data-vk");
   });
 });
+
+describe("подпись «пока без модели»", () => {
+  const src = cut("const trNoModelNote=", "\n");
+  const note = (noMsid: boolean, strategy?: string) => run<boolean>(`${src}\nreturn trNoModelNote(${noMsid},${JSON.stringify({ strategy })});`, {});
+  it("коробка без модели — да; ковёр, картина, зеркало (плоскость с фото) — нет; товар с моделью — нет", () => {
+    expect(note(true, "opus_box")).toBe(true);
+    expect(note(true)).toBe(true);
+    expect(note(true, "procedural_plane")).toBe(false);
+    expect(note(false, "opus_box")).toBe(false);
+  });
+  it("оба списка (окно комнаты и «Прогулка») берут одно правило", () => {
+    expect(html.match(/trNoModelNote\(box/g)).toHaveLength(2);
+    expect(html.match(/пока без модели':/g)).toHaveLength(1);
+  });
+});

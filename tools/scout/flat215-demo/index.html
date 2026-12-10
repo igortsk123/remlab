@@ -4067,6 +4067,8 @@ function variantCount(v){ return totalsOf(variantProducts(v)).n; }
 // КОРОБКА НЕ ТОВАР (T-20261209-04, слово директора по плану мебели нейросети): предмет ответа нейросети без подходящего товара — серая коробка его размера
 // (`strategy: opus_box`, `opus_mebel_tur.py`) — стоит в сцене, но в «N товаров», список и цену не идёт; её число — подписью «+ K коробок»
 const isBoxItem=i=>!!(i&&i.strategy==='opus_box');
+// «пока без модели» — не про плоскости: ковёр, картина, зеркало — это фото товара на плоскости, другой модели им не будет
+const trNoModelNote=(noMsid,i)=>!!noMsid&&!(i&&i.strategy==='procedural_plane');
 function variantBoxes(v){ return (variantItems(v)||[]).filter(isBoxItem).length; }
 function boxesWord(k){ const en=LANG==='en', one=en?'box':'коробка', few=en?'boxes':'коробки', many=en?'boxes':'коробок';
   return k+' '+(en?(k===1?one:many):(k%10===1&&k%100!==11?one:(k%10>=2&&k%10<=4&&(k%100<10||k%100>=20)?few:many))); }
@@ -9458,7 +9460,7 @@ function shotListHtml(s){
           `<div class="t"><b>${itemName(a,a.role)}</b>`+
           // мягкое (demo-24) — без пометки, роль без номера слота (владелец и ведущий 23.10)
           // условная ткань (T-74/2) — с пометкой «у окна, вид условный», как в списке декора (`decorRows`)
-          `<span>${own&&isCloth3d(own)?baseRole(a.role)+' · '+decorWhere(own):isSoft(a.role)?baseRole(a.role):(a.role||'')}${itemShop(a)?' · '+itemShop(a):''}${(a.qty||1)>1?' · '+a.qty+' шт.':''}${box?' · пока без модели':''}</span>`+
+          `<span>${own&&isCloth3d(own)?baseRole(a.role)+' · '+decorWhere(own):isSoft(a.role)?baseRole(a.role):(a.role||'')}${itemShop(a)?' · '+itemShop(a):''}${(a.qty||1)>1?' · '+a.qty+' шт.':''}${trNoModelNote(box,own)?' · пока без модели':''}</span>`+
           swatchRow(own&&(own.sku&&own.sku.name?own.sku:skuOf(own)),a.role)+`</div>`+
           `<div class="p">${box?'':money(a.price)}</div>`+
           // действия — своей строкой под фото и текстом: цена их не сжимает (`.row>.acts`, demo-26 Г)
@@ -15565,7 +15567,7 @@ function quizPick(rule, answers, available, styleColours){
     var rows=g?g.all.map(function(a){
       var own=g.own.find(function(i){ return (skuOf(i)||{}).name===a.name; });
       var boxy=typeof trIconsOn==='function'&&trIconsOn()&&!!own&&!(skuOf(own)||{}).msid;   // предмет без модели (коробка, ковёр) — не товар
-      var meta=[(a.role||''),(typeof itemShop==='function'&&itemShop(a))||''].filter(Boolean).join(' · ')+((a.qty||1)>1?' · '+a.qty+' '+T('шт.','pcs'):'')+(boxy?' · '+T('пока без модели','no model yet'):'');
+      var meta=[(a.role||''),(typeof itemShop==='function'&&itemShop(a))||''].filter(Boolean).join(' · ')+((a.qty||1)>1?' · '+a.qty+' '+T('шт.','pcs'):'')+(trNoModelNote(boxy,own)?' · '+T('пока без модели','no model yet'):'');
       var url=typeof itemUrl==='function'?itemUrl(a):'';
       return '<div class="vkRow">'+(a.img?'<img src="'+esc(a.img)+'" alt="" loading="lazy">':'<div class="vkNo"></div>')
         +'<div class="vkT"><b>'+esc(typeof itemName==='function'?itemName(a,a.role):a.name)+'</b><span>'+esc(meta)+'</span>'
