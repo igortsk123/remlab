@@ -22,6 +22,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bank_tiers as PT  # noqa: E402 — ОДИН resolver ступеней цены банка (T-20261118-61/6)
+import mesh_photo as MP  # noqa: E402 — ОДНО выражение показываемого адреса фото (HD, иначе image_url)
 import pool_gate as PG  # noqa: E402 — граница качества 0.65 включительно (план mesh-14)
 INDEX = os.path.join(HERE, 'candidates-index.json')
 PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab',
@@ -63,7 +64,7 @@ def build() -> dict:
     data = rows(f"""
       select e.shop_mid, e.external_id, p.name, p.price_rub, p.shop,
              coalesce(p.w_cm,0), coalesce(p.d_cm,0), coalesce(p.h_cm,0), coalesce(p.dia_cm,0),
-             p.image_url, coalesce(p.direct_url, p.url),
+             {MP.photo_sql('p')}, coalesce(p.direct_url, p.url),
              e.payload->'model'->>'role', e.payload->'model'->>'functional_subtype',
              e.payload->'model'->>'primary_color', e.payload->'model'->>'materials',
              e.payload->'model'->>'styles', e.payload->'model'->>'style_strength',
@@ -71,7 +72,7 @@ def build() -> dict:
              p.url
         from product_enrichment e join products p using (shop_mid, external_id)
        where e.payload is not null and e.status='active' and {PG.quality_ok('e.quality')}
-         and p.price_rub is not null and p.image_url is not null and coalesce(p.photo_alive, true)  -- conv-05
+         and p.price_rub is not null and {MP.photo_sql('p')} is not null and coalesce(p.photo_alive, true)  -- conv-05
          and p.in_stock  -- мёртвые карточки (health.py) не должны попадать в комплекты (А2)
          and p.cat_role is not null  -- роль снята каталогом (детское по названию или картинке, demo-05 17.10) — не кандидат
     """)

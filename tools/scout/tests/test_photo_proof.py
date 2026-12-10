@@ -3,7 +3,7 @@
   1) те же байты → `sha`; то же имя файла → `filename`; обезличенное имя («big.jpg», «1.jpg») доказательством не считается.
   2) тот же кадр пережатый/уменьшенный → `phash`; другой предмет → не доказано; та же форма другого цвета → `review`, не `phash`.
   3) кадра меша нет → `no_frame`; два кадра — доказывать надо оба.
-  4) в `photo_proof` нет записи в базу (SQL без update/insert/delete), без `--dry` не запускается.
+  4) пишется только `sha`: через `page_photo` (compare-and-set, меш есть, копия и revert) + хеш фото; без режима не запускается.
   5) сторож: > порога → `DIGEST:!`; ниже — без тревоги; «не смог проверить» в долю не входит; мало проверенных → отдельная строка.
   6) воронка: числа и наборы банка в одной строке; сбой запроса — строка о сбое, не падение.
     python tools/scout/tests/test_photo_proof.py"""
@@ -96,12 +96,30 @@ ok('прозрачный фон — белый', PF.signature(rgba.getvalue())['
 ok('не картинка — пусто', PF.signature(b'<html>') == {})
 
 code = open(os.path.join(SCOUT, 'photo_proof.py'), encoding='utf-8').read()
-ok('в доказательстве нет записи в базу', not re.search(r'\b(update\s+products|insert\s+into|delete\s+from)\b|PP\.apply|update_sql', code, re.I))
+ok('своего SQL записи нет — только page_photo и photo_hash', not re.search(r'\b(update\s+products|insert\s+into|delete\s+from)\b', code, re.I))
+res = [{'sku': '1:a', 'verdict': 'sha', 'old_hd': 'https://o/1', 'new_hd': 'https://n/1', 'new_sha': 'ab' * 32},
+       {'sku': '1:b', 'verdict': 'phash', 'old_hd': 'https://o/2', 'new_hd': 'https://n/2', 'new_sha': 'cd' * 32},
+       {'sku': '1:c', 'verdict': 'review', 'old_hd': 'https://o/3', 'new_hd': 'https://n/3', 'new_sha': 'ef' * 32},
+       {'sku': '1:d', 'verdict': 'filename', 'old_hd': 'https://o/4', 'new_hd': 'https://n/4', 'new_sha': 'ab' * 32}]
+ok('к записи только sha', [r['sku'] for r in PF.sha_replaces(res)] == ['1:a'])
+q = PP.update_sql(PF.sha_replaces(res), held=True)
+ok('compare-and-set по старому адресу и только с мешем', 'p.image_url_hd = n.old_hd' in q and f'and {PP.HELD_SQL}' in q and f'not {PP.HELD_SQL}' not in q)
+ok('у page_photo по умолчанию по-прежнему только без меша', f'not {PP.HELD_SQL}' in PP.update_sql(PF.sha_replaces(res)))
+seen = []
+real_apply, real_psql = PP.apply, PP.psql
+PP.apply = lambda reps, out, held=False: seen.append(('apply', len(reps), held)) or len(reps)
+PP.psql = lambda sql, tuples=True: seen.append(('sql', sql)) or ([['1', 'a', 'https://n/1']] if sql.startswith('select') else [])
+try:
+    got = PF.apply_sha(res, '/nonexistent')
+finally:
+    PP.apply, PP.psql = real_apply, real_psql
+ok(f'запись: одна строка + хеш ({got})', got == {'к_записи': 1, 'записано': 1, 'хешей': 1} and seen[0] == ('apply', 1, True)
+   and 'product_photo_current' in seen[-1][1] and 'https://n/1' in seen[-1][1] and 'https://n/2' not in seen[-1][1])
 try:
     PF.main(['--shop', 'x', '--out', '/nonexistent'])
-    ok('без --dry не запускается', False)
+    ok('без режима не запускается', False)
 except SystemExit as e:
-    ok('без --dry не запускается', e.code == 2)
+    ok('без режима не запускается', e.code == 2)
 
 cfg = rules['dead_watch']
 

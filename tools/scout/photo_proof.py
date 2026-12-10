@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""ДОКАЗАТЕЛЬСТВО ФОТО для товара С МЕШЕМ (совет 299 п.2, T-20261210). Только сухой отчёт: в базу этот модуль не пишет — записи в нём нет.
+"""ДОКАЗАТЕЛЬСТВО ФОТО для товара С МЕШЕМ (совет 299 п.2, T-20261210). `--dry` — только отчёт; `--apply-sha` пишет адрес
+ТОЛЬКО тем, у кого доказательство `sha` (меш не станет `stale`), — через `page_photo.apply` (копия строк, revert.sql,
+compare-and-set) и сразу хеш в `product_photo_current` (`photo_hash.upsert_sql`, единственный писатель).
 
 `page_photo` не меняет адрес фото у товара с мешем: меш сделан по конкретному кадру, и «похожее» фото со страницы — не доказательство.
 Здесь для таких товаров берётся новый адрес со страницы (та же логика и вежливость, что в `page_photo.decide`) и сравнивается
@@ -13,10 +15,10 @@
 Иначе товар остаётся «held»: `review` (pHash до `proof.phash_review_max`, или форма та же, а цвет другой — кадр пары в `review/`),
 `differs` (дальше), `no_frame` (кадра меша нет). Кадров несколько (разные принятые ревизии) — доказать надо каждый.
 
-Важно для будущей записи: меш привязан к байтам входа (`source_sha`), поэтому смена адреса при `filename`/`phash` без переноса
-доказательства сделает меш `stale`; без последствий меняется только `sha`.
+Почему только `sha`: меш привязан к байтам входа (`source_sha`), поэтому смена адреса при `filename`/`phash` сделает меш
+`stale` (нужен перенос доказательства — отдельная задача).
 
-  photo_proof.py --shop tvoydom.ru --out DIR --dry [--limit N]
+  photo_proof.py --shop tvoydom.ru --out DIR (--dry | --apply-sha) [--limit N]
 """
 from __future__ import annotations
 
@@ -178,6 +180,34 @@ def pair_png(path: str, old: dict, new: dict, title: str) -> None:
     w.save(path)
 
 
+def sha_replaces(results: list[dict]) -> list[dict]:
+    """Что можно писать без последствий для меша: только доказательство `sha`."""
+    out = []
+    for r in results:
+        if r.get('verdict') == 'sha' and r.get('new_hd') and r.get('new_sha'):
+            mid, ext = r['sku'].split(':', 1)
+            out.append({'sku': r['sku'], 'shop_mid': int(mid), 'external_id': ext, 'old_hd': r['old_hd'], 'new_hd': r['new_hd'],
+                        'new_sha': r['new_sha']})
+    return out
+
+
+def apply_sha(results: list[dict], out_dir: str) -> dict:
+    """Копия строк и revert.sql → compare-and-set → хеш фото тем, у кого адрес действительно сменился (иначе mesh_bind
+    до ночного пересчёта хеша не увидит связи модели с новым адресом)."""
+    import photo_hash as H
+    reps = sha_replaces(results)
+    written = PP.apply(reps, out_dir, held=True)
+    if not reps:
+        return {'к_записи': 0, 'записано': 0, 'хешей': 0}
+    keys = ','.join(f"({r['shop_mid']},{PP.lit(r['external_id'])})" for r in reps)
+    now = {(int(x[0]), x[1]): x[2] for x in PP.psql('select shop_mid, external_id, image_url_hd from products '
+                                                    f'where (shop_mid, external_id) in ({keys})') if len(x) == 3}
+    done = [r for r in reps if now.get((r['shop_mid'], r['external_id'])) == r['new_hd']]
+    if done:
+        PP.psql('begin;\n' + '\n'.join(H.upsert_sql(r['sku'], r['new_hd'], r['new_sha']) for r in done) + '\ncommit;\n')
+    return {'к_записи': len(reps), 'записано': written, 'хешей': len(done)}
+
+
 def run(rows: list[dict], frames: dict, roles: dict, rule: dict, rules: dict, f: PP.Fetcher, out_dir: str) -> dict:
     proof = rules['proof']
     os.makedirs(os.path.join(out_dir, 'review'), exist_ok=True)
@@ -199,6 +229,7 @@ def run(rows: list[dict], frames: dict, roles: dict, rule: dict, rules: dict, f:
             else:
                 fr = frames.get(sku) or []
                 res.update(prove(sig, d['old_hd'], d['new_hd'], fr, proof))
+                res['new_sha'] = sig['sha']
                 if res['verdict'] == 'review':
                     pair_png(os.path.join(out_dir, 'review', sku.replace(':', '_') + '.png'), fr[res['frame']]['sig'], sig,
                              f"{res['article']} d={res['dist']} colour={res['colour']}: mesh frame | page photo")
@@ -218,7 +249,8 @@ def run(rows: list[dict], frames: dict, roles: dict, rule: dict, rules: dict, f:
     proven = [r for r in results if r['verdict'] in PROVEN]
     lamps = [r for r in results if r['role'] == 'торшер']
     summary = {'товаров_с_мешем': len(results), 'итоги': count(results), 'стало_бы_живыми': len(proven),
-               'из_них_торшеров': sum(r['role'] == 'торшер' for r in proven), 'торшеры': count(lamps), 'запись_в_базу': 'нет'}
+               'из_них_торшеров': sum(r['role'] == 'торшер' for r in proven), 'торшеры': count(lamps),
+               'к_записи_sha': len(sha_replaces(results)), 'из_них_торшеров_sha': sum(r['role'] == 'торшер' and r['verdict'] == 'sha' for r in results)}
     json.dump(summary, open(os.path.join(out_dir, 'summary.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     return summary
 
@@ -227,12 +259,12 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--shop', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--dry', action='store_true', help='обязателен: другого режима нет')
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--dry', action='store_true', help='только отчёт')
+    mode.add_argument('--apply-sha', action='store_true', help='записать новый адрес только доказанным по байтам')
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--cache', default=os.environ.get('SCOUT_PAGE_PHOTO_CACHE') or os.path.join(PP.HERE, 'page-photo-cache'))
     a = ap.parse_args(argv)
-    if not a.dry:
-        ap.error('только --dry: записи в базу у этого шага нет')
     rules = PP.load_rules()
     rule = PP.shop_rule(rules, a.shop)
     if rule is None:
@@ -242,6 +274,9 @@ def main(argv: list[str]) -> int:
         rows = rows[:a.limit]
     frames, roles = load_frames(a.shop)
     s = run(rows, frames, roles, rule, rules, PP.Fetcher(rules, a.cache), a.out)
+    if a.apply_sha:
+        with open(os.path.join(a.out, 'report.jsonl'), encoding='utf-8') as fh:
+            s['запись'] = apply_sha([json.loads(x) for x in fh], a.out)
     print(json.dumps(s, ensure_ascii=False, indent=1))
     return 0
 
