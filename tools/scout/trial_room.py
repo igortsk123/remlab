@@ -230,9 +230,9 @@ def _plan_editor() -> dict:
     return json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'plan-editor.json'), encoding='utf-8'))
 
 
-def pravilo_vnutr(a, b, imena: dict) -> int:
+def pravilo_vnutr(a, b, imena: dict, chulan_m2: float = 0.0) -> int:
     """Сторона двери без стороны (T-20261208-16/3, то же правило — `lib/trial/door-side.ts:vnutrRule`): a/b — (имя, площадь) помещений по две стороны
-    стены или None → 1 открывать в a, -1 в b, 0 комнат нет."""
+    стены или None (площадь — м²) → 1 открывать в a, -1 в b, 0 комнат нет. Кладовка меньше `chulan_m2` — из неё наружу."""
     if a is None and b is None:
         return 0
     est = lambda k, x: x is not None and bool(re.search(imena[k], x[0], re.I))
@@ -240,6 +240,9 @@ def pravilo_vnutr(a, b, imena: dict) -> int:
         return -1 if est('balkon', a) else 1
     if a is None or b is None:
         return -1 if a is not None else 1
+    chulan = lambda x: est('chulany', x) and x[1] < chulan_m2
+    if chulan(a) != chulan(b):
+        return -1 if chulan(a) else 1
     for k in ('mokrye', 'prohodnye'):
         if est(k, a) != est(k, b):
             return -1 if est(k, a) else 1
@@ -267,10 +270,10 @@ def _s_vnutr(panel: dict, room: dict, op: dict) -> dict:
             hit = sorted(((g.area, i) for i, (_r, g) in enumerate(polys) if g.contains(pt)))
             if hit:
                 r, g = polys[hit[0][1]]
-                return str(r.get('name') or ''), g.area, g is mine
+                return str(r.get('name') or ''), g.area / 1e4, g is mine
         return None
     A, B = at(1), at(-1)
-    kuda = pravilo_vnutr(A, B, pe['vnutr_imena'])
+    kuda = pravilo_vnutr(A, B, pe['vnutr_imena'], pe['vnutr_chulan_max_m2'])
     svoya = 1 if A and A[2] else -1 if B and B[2] else 0
     return dict(op, _naruzhu=True) if kuda and svoya and kuda != svoya else op
 
