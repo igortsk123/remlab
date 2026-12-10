@@ -68,7 +68,21 @@ def photo_aspect(png: str, rules: dict | None = None) -> float | None:
     ys, xs = np.where(a)
     if len(xs) < int(r.get('min_px', 50)):
         return None
+    if pieces(a, r) > int(r.get('max_pieces', 1)):    # на фото набор (тумба + пенал, унитаз + тумба): рамка вырезки — не пропорция зеркала
+        return None
     return (xs.max() - xs.min() + 1) / (ys.max() - ys.min() + 1)
+
+
+def pieces(mask, rules: dict | None = None) -> int:
+    """Сколько крупных кусков в маске вырезки (кусок — не меньше `piece_share` от всей непрозрачной площади; мелкий мусор и лампа не считаются)."""
+    import numpy as np
+    from scipy import ndimage
+    r = rules or load_rules()
+    lab, n = ndimage.label(mask)
+    if n <= 1:
+        return n
+    sz = ndimage.sum(mask, lab, range(1, n + 1))
+    return int(np.sum(np.asarray(sz) >= float(r.get('piece_share', 0.05)) * float(mask.sum())))
 
 
 def _base_role(role: str | None) -> str:
@@ -207,6 +221,17 @@ def selftest() -> int:
         Image.fromarray(np.zeros((20, 20, 4), np.uint8), 'RGBA').save(os.path.join(d, 'e.png'))
         ok('photo_aspect: пустая вырезка → None', photo_aspect(os.path.join(d, 'e.png'), R) is None)
         ok('photo_aspect: нет файла → None', photo_aspect(os.path.join(d, 'нет.png'), R) is None)
+        # на фото набор (два крупных куска, как БЕАТРИЧЕ и ЭКЛИПС): пропорция рамки не принадлежит зеркалу — не определяем, верим карточке
+        two = np.zeros((200, 200, 4), np.uint8)
+        two[10:190, 10:50] = (60, 60, 60, 255)
+        two[120:190, 100:190] = (60, 60, 60, 255)
+        Image.fromarray(two, 'RGBA').save(os.path.join(d, 'two.png'))
+        ok('photo_aspect: два крупных куска → None', photo_aspect(os.path.join(d, 'two.png'), R) is None)
+        ok('photo_aspect: два куска, но max_pieces=2 в json → считает', photo_aspect(os.path.join(d, 'two.png'), {**R, 'max_pieces': 2}) is not None)
+        lamp = a.copy()
+        lamp[2:6, 2:8] = (60, 60, 60, 255)                # мелкий кусок (лампа, пыль) < 5 % — не в счёт
+        Image.fromarray(lamp, 'RGBA').save(os.path.join(d, 'lamp.png'))
+        ok('photo_aspect: основной кусок + мелочь → считает', photo_aspect(os.path.join(d, 'lamp.png'), R) is not None)
         ok('сквозь: карточка 101×51 + эта вырезка → 51×101', orient(101, 51, asp, R)[2] is True)
     # общий список случаев с TS (tests/unit/flat-orient.test.ts читает тот же файл)
     cases = json.load(open(os.path.join(HERE, 'tests', 'flat_orient_cases.json'), encoding='utf-8'))['cases']
