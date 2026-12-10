@@ -11012,6 +11012,8 @@ body.vid-odin #screen-plan .panel{margin-top:0}
 body.vid-odin #flatRooms svg [data-area]:focus-visible [data-num]{text-decoration:underline}
 /* линии окон и дверей лежат поверх подписей и не нажимаются: нажатие доходит до комнаты или поля площади (TG 5105); правка проёмов агентом — как была */
 body.vid-odin #flatRooms svg:not([data-tr-op-svg])>:is(line,path,polygon[data-win]){pointer-events:none}
+/* пальцем мебель не нажимается: тап по ней открывает 3D комнаты; название предмета — только мышью (директор 10.12) */
+@media(hover:none){body.vid-odin #flatRooms svg [data-tr-furn]{pointer-events:none}}
 #planFoot{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:14px}
 #planFoot .ar-note,#planFoot .ar-hint{flex:1 1 220px;min-width:0;margin:0;padding:0;background:none;color:#7a6f66;font-size:13px;line-height:1.4}
 #planFoot #plan3d{margin-left:auto;min-height:44px;padding:0 24px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;font-size:16px;font-weight:700;white-space:nowrap;cursor:pointer}

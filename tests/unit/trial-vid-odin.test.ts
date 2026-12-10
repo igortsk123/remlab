@@ -384,6 +384,7 @@ describe("зона правки площади — большая (TG 5105, 5110
     zone(big);
     expect(dropped).toEqual(["pl-area-hov"]);
     expect(html).toContain("svg:not([data-tr-op-svg])>:is(line,path,polygon[data-win]){pointer-events:none}");
+    expect(html).toContain("@media(hover:none){body.vid-odin #flatRooms svg [data-tr-furn]{pointer-events:none}}");   // пальцем тап по мебели — в комнату
   });
   it("у стены сдвигается внутрь комнаты, в узкой — по её середине", () => {
     expect(zone(big, false, { left: 2, top: 2, width: 40, height: 14 }).box.slice(0, 2)).toEqual([0, 0]);
