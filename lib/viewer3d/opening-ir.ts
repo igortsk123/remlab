@@ -215,8 +215,8 @@ interface LeafPose {
  * порога здесь нет: дуга в данных — это и место, которое расстановщик оставил под створку, иначе 3D разошлось бы с расстановкой.
  * У витрины дуга = ширине, там одна створка.
  */
-export const isDoubleDoor = (o: Pick<Opening, "kind" | "widthCm" | "swingCm">): boolean =>
-  o.kind === "door" && !!o.swingCm && o.swingCm > 0 && o.swingCm <= o.widthCm * 0.6;
+export const isDoubleDoor = (o: Pick<Opening, "kind" | "widthCm" | "swingCm" | "double">): boolean =>
+  o.kind === "door" && (o.double === true || (!!o.swingCm && o.swingCm > 0 && o.swingCm <= o.widthCm * 0.6));
 
 /** Толщина полотна, зазор между створками двустворчатой и теневой шов полотна у коробки, см (T-20261112-35). */
 const LEAF_D = 4;

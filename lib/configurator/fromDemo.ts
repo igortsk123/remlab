@@ -13,6 +13,7 @@
 // данных: диван 162 см шириной стоит в x=166 при комнате 439 см, то есть 85…247 — у стены.
 // Поворот витрины — градусы по часовой, 0 — «лицом на +y», тоже как у нас.
 
+import { isDoubleDoor } from "@/lib/viewer3d/opening-ir";
 import { alternatives, feedForStyle, placeOf, roomFeedKey, type FeedItem } from "@/lib/configurator/demo-feeds";
 import { planRooms, type RoomAt, type RoomGeo } from "@/lib/configurator/demo-rooms";
 import { maskedName, roleEn, styleEn } from "@/lib/configurator/demo-mask";
@@ -213,6 +214,13 @@ const WALLS = ["north", "south", "east", "west"] as const;
 type Wall = (typeof WALLS)[number];
 const wallOf = (s?: string): Wall => (WALLS as readonly string[]).includes(s ?? "") ? (s as Wall) : "north";
 
+/** Куда открывается и насколько: наружу — `swingCm` 0 (зоны открывания в комнате нет); двустворчатую наружу помечаем `double`, иначе
+ *  3D нарисовал бы одну створку на весь проём. */
+function swing(o: { into?: boolean; swing_cm?: number }, kind: Opening["kind"], widthCm: number): Pick<Opening, "swingCm" | "double"> {
+  if (o.into !== false && o.swing_cm !== 0) return o.swing_cm !== undefined ? { swingCm: o.swing_cm } : {};
+  return { swingCm: 0, ...(isDoubleDoor({ kind, widthCm, swingCm: o.swing_cm }) ? { double: true } : {}) };
+}
+
 /** Проёмы витрины → проёмы конфигуратора: другие имена полей, та же геометрия. */
 export function openings(room: DemoRoom): Opening[] {
   return (room.openings ?? [])
@@ -226,7 +234,7 @@ export function openings(room: DemoRoom): Opening[] {
       ...(o.height_cm !== undefined ? { heightCm: o.height_cm } : {}),
       // петли и створка с плана витрины (`index.html:doorGeom`: hinge start|end, into) — та же дверь в 3D и на кадре
       ...(o.hinge === "end" || o.hinge === "right" ? { hinge: "right" as const } : {}),
-      ...(o.into === false || o.swing_cm === 0 ? { swingCm: 0 } : o.swing_cm !== undefined ? { swingCm: o.swing_cm } : {}),
+      ...swing(o, o.kind === "window" || o.kind === "balcony" || o.kind === "opening" ? o.kind : "door", o.width_cm as number),
       // входная дверь — флаг данных экземпляра (`flat215-hall.json` is_entrance, T-20261106-72)
       ...(o.is_entrance === true ? { isEntrance: true } : {}),
       // стык частей одной комнаты тура (T-20261112-41): портал без стены над ним и без наличника
@@ -251,7 +259,7 @@ export function polyOpenings(room: DemoRoom): Opening[] {
       ...(o.sill_cm !== undefined ? { sillCm: o.sill_cm } : {}),
       ...(o.height_cm !== undefined ? { heightCm: o.height_cm } : {}),
       ...(o.hinge === "end" || o.hinge === "right" ? { hinge: "right" as const } : {}),
-      ...(o.swing_cm !== undefined ? { swingCm: o.swing_cm } : {}),
+      ...swing(o, o.kind === "window" || o.kind === "opening" ? o.kind : "door", width),
       ...(o.is_entrance === true ? { isEntrance: true } : {}),
       ...(o.kind === "opening" && o.open === true ? { open: true } : {}),
     }];
