@@ -84,6 +84,20 @@ def png_url(url: str | None, cfg: dict | None = None) -> str | None:
     return f'{base}{tok}.png'
 
 
+def token_allowed(cfg: dict, tok: str | None) -> bool:
+    """Ограничение «сперва только партия 75» (директор, divan-mcp-01 ❓2): `only_tokens_file` в правиле — файл рядом с правилом, по токену образа на строку
+    (`#` — комментарий). Ключа нет или пусто — без ограничения (весь divan.ru). Ключ есть, а файл не читается — никому: сбой не расширяет допуск."""
+    name = (cfg or {}).get('only_tokens_file')
+    if not name:
+        return bool(tok)
+    try:
+        with open(os.path.join(os.path.dirname(RULES_PATH), name), encoding='utf-8') as f:
+            allowed = {ln.split('#')[0].strip() for ln in f}
+    except OSError:
+        return False
+    return bool(tok) and tok in allowed
+
+
 def alpha_report(img: Image.Image, threshold: int) -> dict:
     """Что за картинка по альфе: доля прозрачного (α < порога) и доля прозрачного на кольце краёв холста. Без альфы — has_alpha False."""
     if img.mode not in ('RGBA', 'LA', 'PA') and not (img.mode == 'P' and 'transparency' in img.info):
@@ -149,7 +163,7 @@ def native_for(url: str | None, fetch, cfg: dict):
     if not enabled(cfg):
         return None
     pu = png_url(url, cfg)
-    if not pu:
+    if not pu or not token_allowed(cfg, image_token(url, cfg)):
         return None
     try:
         raw = fetch(pu)

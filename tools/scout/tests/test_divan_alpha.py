@@ -103,6 +103,17 @@ sh_d, _m = DA.native_cut(to_png(big), CFG)
 ok('плотная тень α=180 шире края снята (кадр 2400)', sh_d.getpixel((1200, int(1800 * 0.75) + 150))[3] == 0)
 ok('мягкая кромка (2 px от плотного) осталась, дальше полосы (11 px) — снята', sh_d.getpixel((1200, 1333))[3] > 0 and sh_d.getpixel((1200, 1343))[3] == 0 and sh_d.getpixel((1200, 600))[3] == 255)
 
+# 3в. «сперва только партия 75»: правило из репозитория ограничено файлом токенов, сбой файла — никому
+rr = DA.load_rules()
+toks = [ln.split('#')[0].strip() for ln in open(os.path.join(os.path.dirname(DA.RULES_PATH), rr['only_tokens_file']), encoding='utf-8') if ln.split('#')[0].strip()]
+ok('файл партии 75: 61 токен, каждый — образ divan.ru', len(toks) == 61 and all(DA.image_token('https://cdn.servicecdn.ru/x/' + t + '.jpg') == t for t in toks))
+ok('токен из партии допущен, чужой — нет', DA.token_allowed(rr, toks[0]) and not DA.token_allowed(rr, None))
+ok('нет ключа only_tokens_file — весь divan.ru; файл не читается — никому', DA.token_allowed(CFG, TOK) and not DA.token_allowed({**CFG, 'only_tokens_file': 'net-takogo.txt'}, TOK))
+ALIEN = base64.urlsafe_b64encode(b's3://divan/product/0000000000-not-in-batch.png').decode().rstrip('=')
+URL_ALIEN = f'https://cdn.servicecdn.ru/@wmp-core/img/v1/rs:fit:800:600/{ALIEN}.jpg'
+ok('токен не из партии не допущен', not DA.token_allowed(rr, ALIEN))
+ok('native_for: чужой токен при ограничении — None, PNG не запрашивали', DA.native_for(URL_ALIEN, lambda u: (_ for _ in ()).throw(AssertionError('сеть')), {**CFG, 'only_tokens_file': rr['only_tokens_file']}) is None)
+
 # 4. фото интерьера и предмет без альфы — не вырезка
 inter = Image.new('RGBA', (200, 150), (180, 170, 160, 255))
 ok('фото интерьера (края непрозрачны) → None', DA.native_cut(to_png(inter), CFG) is None)
@@ -112,8 +123,11 @@ ok('RGB без альфы → None', DA.native_cut(to_png(inter.convert('RGB')),
 sh, cu, inf, origin = CO1.make_input(b'', 'стул', native=(to_png(product_png()), shape, meta))
 ok('make_input(native): метка с источником divan-mcp-alpha, шагов нет', origin['mask']['source'] == 'divan-mcp-alpha' and origin['steps'] == [] and origin['mask']['revision'] == 'v2-thr96-c235-r6')
 ok('make_input(native): photo_sha256 — хеш PNG, pixels_sha256 — хеш вырезки', origin['photo_sha256'] == hashlib.sha256(to_png(product_png())).hexdigest() and origin['pixels_sha256'] == CO.pixels_sha256(sh))
-errs_default = CO.check(origin)
-ok('без записи в cutout-mask-sources.json вход формы ОТКАЗЫВАЕТ (допуск — решение директора)', any('источник маски' in e for e in errs_default))
+no_divan = [x for x in CO.allowed_sources() if x['source'] != 'divan-mcp-alpha']
+ok('без записи divan-mcp-alpha в списке допущенных вход формы ОТКАЗЫВАЕТ', any('источник маски' in e for e in CO.check(origin, no_divan)))
+ok('запись divan-mcp-alpha в cutout-mask-sources.json есть, с причиной, и её ревизия = ревизия правила divan-alpha.json (дрейф порога/ядра/полосы ловит этот тест)',
+   any(x['source'] == 'divan-mcp-alpha' and x.get('why') and x['revision'] == DA.mask_revision(DA.load_rules()) and x['repo'] == DA.MASK_REPO for x in CO.allowed_sources()))
+ok('метка, собранная по правилу из репозитория, проходит проверку со списком из репозитория', CO.check(CO.build(b'x', (), shape=shape, mask_source='divan-mcp-alpha', mask_repo=DA.MASK_REPO, mask_revision=DA.mask_revision(DA.load_rules()))) == [])
 allowed = CO.allowed_sources() + [{'source': 'divan-mcp-alpha', 'repo': DA.MASK_REPO, 'revision': 'v2-thr96-c235-r6'}]
 ok('с записью в списке допущенных — метка чистая', CO.check(origin, allowed) == [])
 ok('другой порог (ревизия) допущенной записи не равен', CO.check({**origin, 'mask': {**origin['mask'], 'revision': 'v1-thr24'}}, allowed) != [])
