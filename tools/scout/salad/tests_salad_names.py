@@ -25,6 +25,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 sys.path.insert(0, HERE)
+os.environ.setdefault('NO_3D_DB', '0')      # сторож «ковёр — не 3D» ищет роль в БД; тесту база не нужна (T-20261210-p-kovry)
 sys.path.append(os.path.abspath(os.path.join(HERE, '..')))
 import remlab_tmp  # noqa: E402
 remlab_tmp.use('tests_salad_names')
