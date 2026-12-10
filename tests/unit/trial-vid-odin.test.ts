@@ -312,7 +312,7 @@ describe("комната на плане вместо кнопки «3D», пл�
     expect(line(true, false).t).toBe("19 м² ✎");
     expect(line(true, true).t).toBe("~19 м² ✎");
     expect(line(true, true).a["text-decoration"]).toBe("none");
-    expect(html).toContain("[data-area]:hover [data-num]{text-decoration:underline}");
+    expect(html).toContain("[data-area]:hover [data-num],body.vid-odin #flatRooms svg text.pl-area-hov [data-num]{text-decoration:underline}");
   });
   it("прежний вид (выключатель) — без ✎, черта под примерной как была", () => {
     expect(line(false, true)).toMatchObject({ t: "~19 м²", a: { "text-decoration": "underline" } });
@@ -325,6 +325,31 @@ describe("комната на плане вместо кнопки «3D», пл�
       x, document: { createElementNS: (): N => ({ textContent: "", attrs: [], setAttribute(k: string) { this.attrs.push(k); } }) },
     });
     expect(kids.map((k) => [k.attrs[0], k.textContent])).toEqual([["data-num", "~19 м²"], ["data-pen", " ✎"]]);
+  });
+});
+
+describe("зона правки площади — большая (TG 5105)", () => {
+  type Z = { attrs: Record<string, string | number>; setAttribute: (k: string, v: string | number) => void; onclick?: () => void };
+  const zone = (room: { x: number; y: number; w: number; d: number }, label = { left: 10, top: 10, width: 40, height: 14 }) => {
+    const added: Z[] = [];
+    const host = { querySelector: () => null, insertBefore: (z: Z) => void added.push(z) };
+    const text = { __room: room, parentNode: host, closest: () => null, getBoundingClientRect: () => label, getAttribute: (k: string) => (k === "data-area" ? "living" : null) };
+    const svg = { clientWidth: 500, getScreenCTM: () => ({ a: 50, d: 50, e: 0, f: 0 }), querySelectorAll: (q: string) => (q === "text[data-area]" ? [text] : []) };
+    run<void>(`${cut("const AREA_HIT=", "\n")}\n${fn("areaZones")}\nareaZones(svg);`, {
+      svg, document: { createElementNS: (): Z => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) },
+    });
+    return added[0]!;
+  };
+  it("не меньше 44×44 px, с полем вокруг числа, и считается нажимаемой", () => {
+    const z = zone({ x: 0, y: 0, w: 4, d: 3 });
+    expect([z.attrs.width, z.attrs.height]).toEqual([60 / 50, 44 / 50]);
+    expect(z.attrs["data-area"]).toBe("living");
+    expect(typeof z.onclick).toBe("function");
+  });
+  it("у стены сдвигается внутрь комнаты, в узкой — по её середине", () => {
+    expect([zone({ x: 0, y: 0, w: 4, d: 3 }).attrs.x, zone({ x: 0, y: 0, w: 4, d: 3 }).attrs.y]).toEqual([0, 0]);
+    const narrow = zone({ x: 0, y: 0, w: 1, d: 3 });
+    expect(Number(narrow.attrs.x) + Number(narrow.attrs.width) / 2).toBeCloseTo(0.5);
   });
 });
 

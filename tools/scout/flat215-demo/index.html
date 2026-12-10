@@ -4729,6 +4729,25 @@ function areaBind(svg){
   svg.addEventListener('click',go,true);
   svg.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e);},true);
 }
+// ЗОНА ПРАВКИ — БОЛЬШАЯ (владелец TG 5105): число, ✎ и поле вокруг, не меньше AREA_HIT px на экране; остальная комната — 3D.
+// Прозрачный прямоугольник лежит ПОД подписями (имя комнаты и чужая подпись остаются своими) и у стены сдвигается внутрь комнаты.
+// Свой `onclick` — чтобы палец считал зону нажимаемой и не отдавал нажатие комнате (само нажатие забирает `areaBind`)
+const AREA_HIT=44, AREA_PAD=10;
+function areaZones(svg){
+  const m=svg.getScreenCTM&&svg.getScreenCTM(); if(!m||!m.a||!svg.clientWidth)return;   // план скрыт — позовёт ResizeObserver
+  svg.querySelectorAll('rect[data-area-hit]').forEach(n=>n.remove());
+  svg.querySelectorAll('text[data-area]').forEach(t=>{
+    const r=t.__room; if(!r||t.getAttribute('display')==='none')return;
+    const b=t.getBoundingClientRect(), side=(px,k)=>Math.max(AREA_HIT,px+AREA_PAD*2)/k, w=side(b.width,m.a), h=side(b.height,m.d);
+    const mid=(c,len,from,size)=>size>=len?Math.max(from+len/2,Math.min(from+size-len/2,c)):from+size/2;
+    const x=mid((b.left+b.width/2-m.e)/m.a,w,r.x,r.w), y=mid((b.top+b.height/2-m.f)/m.d,h,r.y,r.d);
+    const z=document.createElementNS('http://www.w3.org/2000/svg','rect');
+    Object.entries({x:x-w/2,y:y-h/2,width:w,height:h,fill:'transparent','data-area':t.getAttribute('data-area'),'data-area-hit':'1',style:'cursor:pointer'}).forEach(([k,v])=>z.setAttribute(k,v));
+    z.onclick=()=>{}; z.onpointerenter=()=>t.classList.add('pl-area-hov'); z.onpointerleave=()=>t.classList.remove('pl-area-hov');
+    const top=t.closest('[data-labels]'), host=top||t.parentNode;
+    host.insertBefore(z,top?top.firstChild:host.querySelector('text'));
+  });
+}
 function areaEdit(id){
   const r=areaPanelRooms().find(x=>x.id===id); if(!r)return;
   const EN=LANG==='en', T=(ru,en)=>EN?en:ru, ap=areaIsApprox(r), h=(homeRooms().find(x=>x.id===id)||{});
@@ -4795,6 +4814,7 @@ function flatPlan(){
   // коробки мебели (есть только при включённом выключателе): подпись комнаты уходит с них в свободное место (`trLabelBoxes`), слой подписей — над ними;
   // без коробок всё рисуется как раньше
   const FURN=TRIAL()&&!TRO_ON&&(P.trFurn||[]).length?P.trFurn:null, ABOVE=FURN?document.createElementNS(ns,'g'):null;
+  if(ABOVE)ABOVE.setAttribute('data-labels','1');
   const TRLB=TRIAL()?trLabelBoxes(R,OPS,FURN):null;      // проба: где в комнате свободно под подпись (контуры распознавания и коробки мебели наезжают)
   const LBL=[];                                      // тур одним экраном: подписи комнат — под одну шкалу после вставки (`planTypo`)
   R.forEach(r=>{                                     // комнаты: заливка + перегородки
@@ -4857,7 +4877,7 @@ function flatPlan(){
     const tg=ABOVE?el('g',{},ABOVE):g;
     const nodes=[];
     L.forEach(l=>{const t=el('text',Object.assign({x:cx,y,'text-anchor':'middle','font-size':fs*l.k},FURN?{'paint-order':'stroke',stroke:'#FBFAF7','stroke-width':fs*0.22,'stroke-linejoin':'round'}:{},l.a),tg); t.textContent=l.t; nodes.push(t);
-      if(l.a&&l.a['data-tr-ic'])trPlanIcon(tg,l,cx,y,fs); if(l.area)areaPen(t); y+=LH;});
+      if(l.a&&l.a['data-tr-ic'])trPlanIcon(tg,l,cx,y,fs); if(l.area){areaPen(t); t.__room=r;} y+=LH;});
     const lbl=vidOdin()&&!L.some(l=>l.a&&l.a['data-tr-ic'])?{r,g,cx,cy,fs,k:L.length?L[0].k:1,area:L.findIndex(l=>l.area),name,texts:nodes,halo:!!FURN}:null;   // значки карандаша и «✓» стоят по прежним размерам — такие подписи не трогаем
     if(lbl)LBL.push(lbl);
     // ОДИН ЭКРАН: отдельной кнопки «3D» у комнаты нет (TG 5050) — нажимается сама комната: и обставленная, и та, где есть только 3D квартиры
@@ -4933,6 +4953,8 @@ function flatPlan(){
       lines:planLines(svg)};
     const fit=()=>planTypo(svg,LBL,env); fit(); if(window.ResizeObserver)new ResizeObserver(fit).observe(svg);
   }
+  // зоны правки — после подписей: наблюдатель заведён вторым и при смене размера идёт за `planTypo`
+  if(vidOdin()){const zones=()=>areaZones(svg); zones(); if(window.ResizeObserver)new ResizeObserver(zones).observe(svg);}
   planFoot();
 
 }
@@ -10967,8 +10989,8 @@ body.vid-odin #hmView,body.vid-odin #vkBar,body.vid-odin .hm-tipw{display:none!i
    наведении), под планом — подпись о примерных площадях и одна кнопка «Смотреть в 3D» */
 body.vid-odin #hmRooms{display:none}
 body.vid-odin #screen-plan .panel{margin-top:0}
-@media(hover:hover){body.vid-odin #flatRooms svg g[role=button]:hover>polygon:first-of-type,body.vid-odin #flatRooms svg g[role=button]:hover>rect:first-of-type,body.vid-odin #flatRooms svg g.pl-hov>polygon:first-of-type,body.vid-odin #flatRooms svg g.pl-hov>rect:first-of-type{fill:#F6EADF}
-  body.vid-odin #flatRooms svg [data-area]:hover [data-num]{text-decoration:underline}}
+@media(hover:hover){body.vid-odin #flatRooms svg g[role=button]:hover>polygon:first-of-type,body.vid-odin #flatRooms svg g[role=button]:hover>rect:first-of-type:not([data-area-hit]),body.vid-odin #flatRooms svg g.pl-hov>polygon:first-of-type,body.vid-odin #flatRooms svg g.pl-hov>rect:first-of-type{fill:#F6EADF}
+  body.vid-odin #flatRooms svg [data-area]:hover [data-num],body.vid-odin #flatRooms svg text.pl-area-hov [data-num]{text-decoration:underline}}
 body.vid-odin #flatRooms svg [data-area]:focus-visible [data-num]{text-decoration:underline}
 #planFoot{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:14px}
 #planFoot .ar-note,#planFoot .ar-hint{flex:1 1 220px;min-width:0;margin:0;padding:0;background:none;color:#7a6f66;font-size:13px;line-height:1.4}
