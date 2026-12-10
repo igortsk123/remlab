@@ -32,7 +32,7 @@ def catalog_roles(path: str | None) -> dict[str, str]:
         data = json.load(open(os.path.expanduser(path), encoding='utf-8'))
     except (OSError, ValueError):
         return {}
-    return {str(x.get('sid')): str(x.get('role') or '') for x in data if isinstance(x, dict) and x.get('sid')}
+    return {norm(str(x.get('sid'))): str(x.get('role') or '') for x in data if isinstance(x, dict) and x.get('sid')}      # ключ — norm(): sid каталога «112923:9» и ключ товара «112923_9» — один товар
 
 
 def db_roles(skus: list[str]) -> dict[str, str]:

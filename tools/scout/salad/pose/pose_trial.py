@@ -30,6 +30,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..', '..', 'render_gpu'))
 import kit_driver as KD  # noqa: E402
 import kit_worker as KW  # noqa: E402
 from kit_driver import Gateway, say  # noqa: E402
+sys.path.append(os.path.abspath(os.path.join(HERE, '..', '..')))                          # tools/scout: no_3d_gate (сторож «ковёр — не 3D»)
+import no_3d_gate as NG  # noqa: E402
 
 WORK_TYPE = 'pose_camera'                                         # профиль ресурсов: rules/salad-resources.json (T-186/1) — карта, vCPU, RAM, диск, shm, тариф только оттуда
 CARD = KD.resource_profile(WORK_TYPE)['card']
@@ -288,6 +290,11 @@ def main() -> int:
     ap.add_argument('--python', default=sys.executable, help='--local: интерпретатор воркера (venv с теми же версиями библиотек)')
     a = ap.parse_args()
     a.roles = roles_from_catalog(a.catalog)
+    if a.skus:                                                  # ковёр и картина — не 3D (слово владельца TG 4964/4611): до группы, денег и воркера
+        _k, a.no_3d = NG.gate([s for s in a.skus.split(',') if s], catalog_path=a.catalog or None, say=say, who='pose_trial')
+        a.skus = ','.join(_k)
+        if not _k:
+            sys.exit('все товары входа — «не 3D» (ковёр, картина): отправлять нечего')
     if a.local:
         if not a.skus or not a.code:
             sys.exit('--local: нужны --skus и --code')

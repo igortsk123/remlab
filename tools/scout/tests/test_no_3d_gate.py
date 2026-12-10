@@ -162,5 +162,105 @@ with tempfile.TemporaryDirectory() as d:
 check('mesh_pilot: в выборку попал только диван; ковёр, ковёр 2, картина — нет', [j['sku'] for j in smp['jobs']] == ['1:sofa'], smp['jobs'])
 check('mesh_pilot: счётчик в итоге выборки и строка на каждого', smp['no_3d_skipped'] == 3 and smp['no_3d_by_role'] == {'ковёр': 2, 'картина': 1} and buf.getvalue().count(LINE) == 3, (smp.get('no_3d_by_role'), buf.getvalue()))
 
+# 4.9 paint_run_all — общий вход покраски (пакет 75, prep на ноде, ручной запуск): отказ ДО проверки входа и этапов, обход `--allow-old-origin` не снимает
+import paint_run_all as RA  # noqa: E402
+
+
+class _Went(Exception):
+    """Сторож пропустил товар дальше (дошли до проверки входа круга)."""
+
+
+def _ra(argv, catalog_roles=None):
+    old = RA.origin_start
+    RA.origin_start = lambda *a, **k: (_ for _ in ()).throw(_Went())
+    err = io.StringIO()
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            if catalog_roles is not None:
+                cp = os.path.join(d, 'cat.json')
+                json.dump([{'sid': s, 'name': 'x', 'role': r, 'params': {'a': '1'}} for s, r in catalog_roles.items()], open(cp, 'w', encoding='utf-8'))
+                argv = argv + ['--catalog', cp]
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    rc = RA.main(argv + ['--native', 'n.glb', '--photo', 'p.png'])
+                except _Went:
+                    rc = 'went'
+    finally:
+        RA.origin_start = old
+    return rc, err.getvalue()
+
+
+base = ['run', '/nonexistent-run']
+for role in ('ковёр', 'ковер 2', 'картина'):
+    rc, err = _ra(base + ['112923:9', '--product-role', role])
+    check(f'paint_run_all run: «{role}» — отказ 3 до проверки входа, строка «не 3D»', rc == 3 and 'не 3D' in err and 'пропущен' in err, (rc, err))
+rc, err = _ra(['plan', '/nonexistent-run', '112923:9', '--product-role', 'ковёр'])
+check('paint_run_all plan: ковёр — тоже отказ (план покраски ковра не показываем)', rc == 3 and 'не 3D' in err, (rc, err))
+rc, err = _ra(base + ['112923:9', '--product-role', 'ковёр', '--allow-old-origin', 'причина причина причина'])
+check('paint_run_all: `--allow-old-origin` отказ «не 3D» НЕ снимает', rc == 3, (rc, err))
+rc, err = _ra(base + ['112923:9'], catalog_roles={'112923:9': 'картина'})
+check('paint_run_all: роль из каталога (--catalog) без --product-role — картина отсечена', rc == 3 and 'картина' in err, (rc, err))
+rc, err = _ra(base + ['112923:8', '--product-role', 'диван'])
+check('paint_run_all: диван проходит сторож (дошли до проверки входа круга)', rc == 'went', (rc, err))
+rc, err = _ra(base + ['112923:8', '--product-role', 'зеркало'])
+check('paint_run_all: зеркало проходит сторож (TG 4348)', rc == 'went', (rc, err))
+
+# 4.9б пробы Salad «камера / кадры форм / части»: сторож в main до группы и денег (run/спецификация подменены — платное не стартует)
+for _d in ('pose', 'render', 'parts'):
+    sys.path.insert(0, os.path.join(SCOUT, 'salad', _d))
+import pose_trial as PTR  # noqa: E402
+import render_trial as RTR  # noqa: E402
+import parts_trial as PAR  # noqa: E402
+
+
+def _main_probe(mod, argv, run_name='run'):
+    """Вызвать mod.main() с argv; run подменён и записывает аргументы. → (код выхода|'ok', a, stdout)."""
+    got = {}
+    old_run, old_argv = getattr(mod, run_name), sys.argv
+    setattr(mod, run_name, lambda a, *x, **k: got.setdefault('a', a) and 0)
+    sys.argv = ['x'] + argv
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            try:
+                rc = mod.main()
+            except SystemExit as e:
+                rc = e.code
+    finally:
+        setattr(mod, run_name, old_run)
+        sys.argv = old_argv
+    return rc, got.get('a'), out.getvalue()
+
+
+with tempfile.TemporaryDirectory() as d:
+    cat = os.path.join(d, 'cat.json')
+    json.dump([{'sid': '1:rug', 'name': 'r', 'role': 'ковёр', 'params': {}}, {'sid': '1:sofa', 'name': 's', 'role': 'диван', 'params': {}}, {'sid': '1:pic', 'name': 'p', 'role': 'картина', 'params': {}}],
+              open(cat, 'w', encoding='utf-8'))
+    rc, a, out = _main_probe(PTR, ['--image', 'img', '--skus', '1:rug,1:sofa,1:pic', '--catalog', cat])
+    check('pose_trial: ковёр и картина вне --skus, диван идёт; счётчик в args', a is not None and a.skus == '1:sofa' and a.no_3d['no_3d_skipped'] == 2 and out.count(LINE) == 2, (rc, getattr(a, 'skus', None), out))
+    rc, a, out = _main_probe(PTR, ['--image', 'img', '--skus', '1:rug,1:pic', '--catalog', cat])
+    check('pose_trial: все товары — ковры/картины → выход без отправки', a is None and rc and 'не 3D' in str(rc), (rc, a))
+    json.dump([{'sid': '1:rug', 'path': 'x.glb', 'role': 'ковёр'}, {'sid': '1:sofa', 'path': 'y.glb', 'role': 'диван'}], open(os.path.join(d, 'items.json'), 'w'))
+    seen = {}
+    old_mp = PAR.make_plan
+    PAR.make_plan = lambda items, variants: (seen.setdefault('items', items), (_ for _ in ()).throw(SystemExit('стоп: план собран')))[1]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as _o:
+            try:
+                sys.argv = ['x', '--model', 'p3sam', '--image', 'img', '--items', os.path.join(d, 'items.json'), '--out', d]
+                PAR.main()
+            except SystemExit:
+                pass
+    finally:
+        PAR.make_plan = old_mp
+    check('parts_trial: ковёр убран из --items до плана, диван остался', [i['sid'] for i in seen.get('items', [])] == ['1:sofa'] and _o.getvalue().count(LINE) == 1, (seen, _o.getvalue()))
+    rc, a, out = _main_probe(RTR, ['--image', 'img', '--skus', '1:rug,1:sofa', '--seats', '1:rug,1:sofa', '--catalog', cat], 'run')
+    check('render_trial: ковёр вне --skus и --seats, диван идёт; счётчик', a is not None and a.skus == '1:sofa' and a.seats == '1:sofa' and a.no_3d['no_3d_skipped'] == 1, (rc, getattr(a, 'skus', None), getattr(a, 'seats', None), out))
+
+# 4.10 одно правило ↔ канон: «не 3D» — подмножество procedural_plane; расхождение (зеркало) названо явно, не случайно
+plane = {r for r, s in AS._load()['roles'].items() if s == 'procedural_plane'}
+check('каждая роль «не 3D» — procedural_plane в каноне (одно правило, не второй список)', {AS.base_role(r) for r in AS.no_3d_roles()} <= plane, (AS.no_3d_roles(), plane))
+check('procedural_plane шире «не 3D» ТОЛЬКО зеркалом (слово владельца TG 4348: зеркала делаем)', plane - AS.no_3d_roles() == {'зеркало'}, plane - AS.no_3d_roles())
+
 print('ИТОГО: ' + ('всё в норме' if not fails else f'провалов {fails}'))
 sys.exit(1 if fails else 0)
