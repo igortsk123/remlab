@@ -74,6 +74,57 @@ describe("нижняя полоса «Выбрано» на странице п�
   });
 });
 
+describe("страница плана — только 2D (TG 4624–4626)", () => {
+  it("карточек комнат нет, «3D →» у комнат нет, подпись о площадях — не над планом", () => {
+    expect(html).toContain("\nbody.vid-odin #hmRooms{display:none}\n");
+    expect(html).toContain(":go?vidOdin()?null:{t:trIconsOn()?'3D →'");
+    expect(html).toContain("if(!vidOdin())box.insertAdjacentHTML('beforeend',areaBanner());");
+  });
+  const foot = (odin: boolean, lang: string) => {
+    const btn: { onclick?: unknown } = {}, f = { id: "", innerHTML: "", querySelector: () => btn, remove: () => {} }, put: unknown[] = [];
+    run<void>(`${fn("planFoot")}\nplanFoot();`, {
+      vidOdin: () => odin, LANG: lang, areaBanner: () => "<p class=ar-note>~</p>", plan3dOpen: () => {},
+      document: { getElementById: () => null, querySelector: () => ({ appendChild: (x: unknown) => put.push(x) }), createElement: () => f },
+    });
+    return { html: f.innerHTML, n: put.length };
+  };
+  it("под планом — подпись, потом одна кнопка «Смотреть в 3D» (RU и EN); /demo — без неё", () => {
+    expect(foot(true, "ru").html).toBe('<p class=ar-note>~</p><button type="button" id="plan3d">Смотреть в 3D →</button>');
+    expect(foot(true, "en").html).toContain(">View in 3D →</button>");
+    expect(foot(false, "ru")).toEqual({ html: "", n: 0 });
+  });
+  const open3d = (can: boolean) => {
+    const log: unknown[][] = [];
+    run<void>(`${fn("plan3dOpen")}\nplan3dOpen();`, {
+      window: { __vidyKvartiry: { can: () => can, open: (...a: unknown[]) => log.push(["квартира", ...a]) } },
+      allVariants: () => [{ id: "a" }, { id: "b", room: "r2" }], roomIdOf: (v: { room?: string }) => v.room,
+      vwOpenVariant: (i: number) => log.push(["комната", i]), vwMode: (m: string) => log.push(["режим", m]),
+    });
+    return log;
+  };
+  it("кнопка — отдельный 3D всей квартиры; сцены нет — окно первой комнаты с обстановкой", () => {
+    expect(open3d(true)).toEqual([["квартира", "walk"]]);
+    expect(open3d(false)).toEqual([["комната", 1], ["режим", "walk"]]);
+  });
+  const px = (natural: number, nameEm: number, w: number, h: number) =>
+    run<{ name: number; rest: number; show: boolean }>(`${cut("function planLabelPx(", "// PLANTYPO END")}\nreturn planLabelPx(${natural},${nameEm},${w},${h},2);`, {});
+  it("подписи одной шкалой: имя 13–16 px, площадь на ступень меньше, не мельче 11; не влезает — только площадь", () => {
+    expect(px(20, 5, 300, 200)).toEqual({ name: 16, rest: 14, show: true });
+    expect(px(7, 5, 300, 200)).toEqual({ name: 13, rest: 11, show: true });
+    expect(px(12, 6, 74, 200)).toEqual({ name: 11.5, rest: 11, show: true });
+    expect(px(7, 7, 60, 60)).toEqual({ name: 11, rest: 11, show: false });
+  });
+  it("плашки о масштабе нет; прежний вид и /demo — как были", () => {
+    const st = (odin: boolean) => run<{ st: unknown; more: string[] }>(`${fn("trAccInfo")}\nreturn trAccInfo([]);`, {
+      vidOdin: () => odin, TR_EN: () => false, trRoom: () => null, roomApprox: () => false, D: {}, roomOutcome: () => "", outcomeTxt: () => "",
+      TRL: {}, trAskSizes: () => false, trKey: () => "", consentTxt: () => "",
+      scaleUnconfirmed: () => true, scaleTxt: () => "Масштаб не подтверждён", scaleArea: () => false, scaleAreaTxt: () => "",
+    });
+    expect(st(true)).toMatchObject({ st: null, more: [] });
+    expect(st(false).st).toEqual({ t: "Масштаб не подтверждён" });
+  });
+});
+
 describe("подпись «пока без модели»", () => {
   const src = cut("const trNoModelNote=", "\n");
   const note = (noMsid: boolean, strategy?: string) => run<boolean>(`${src}\nreturn trNoModelNote(${noMsid},${JSON.stringify({ strategy })});`, {});
