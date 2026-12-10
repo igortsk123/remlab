@@ -11511,6 +11511,27 @@ function vwModesHtml(EN){
     `<button data-vm="walk" class="${VW.mode==='walk'?'on':''}">${one?(EN?'Interior':'Интерьер'):'3D'}</button>`+
     (one?`<button data-vk="axon">${EN?'Top view':'Вид сверху'}</button><button data-vk="walk">${EN?'Walk':'Прогулка'}</button>`:'')+`</div>`;
 }
+// СТРАНИЦА 3D = ОКНО КОМНАТЫ /demo + ДВА РЯДА КНОПОК (владелец TG 4667/4668): сверху виды (`vwModesHtml`), снизу — комнаты (`vwRoomsUi`)
+function vwKvartira(){ const vk=window.__vidyKvartiry; return !!(vk&&vk.inWindow&&vk.inWindow()); }   // в сцене окна показана вся квартира
+function vwRoomsUi(){
+  const box=document.querySelector('#shot .box'); if(!box)return;
+  const vk=window.__vidyKvartiry, rooms=vidOdin()&&vk&&vk.has&&vk.has()?homeRooms():[];
+  let nav=document.getElementById('vRooms');
+  if(rooms.length<2){if(nav)nav.remove(); return;}
+  if(!nav){nav=document.createElement('nav'); nav.id='vRooms'; box.appendChild(nav);}
+  const now=vwKvartira()?vk.state().here:roomIdOf(allVariants()[cur]||{});
+  nav.textContent='';
+  rooms.forEach(r=>{const b=document.createElement('button'); b.type='button'; b.dataset.room=r.id;
+    b.textContent=(r.title||r.id)+(r.areaM2?' '+homeM2(r.areaM2):''); if(r.id===now)b.className='on';
+    b.onclick=()=>vwGoRoom(r.id); nav.appendChild(b);});
+  const on=nav.querySelector('.on'); if(on)nav.scrollLeft=on.offsetLeft-(nav.clientWidth-on.offsetWidth)/2;
+}
+function vwGoRoom(id){
+  const vk=window.__vidyKvartiry; if(vwKvartira()){vk.room(id); return;}   // смотрим квартиру целиком — идём в комнату той же сценой
+  const i=allVariants().findIndex(v=>roomIdOf(v)===id);
+  if(i>=0){vwOpenVariant(i); vwMode('walk');} else if(vk)vk.open('walk',id);   // комната без набора мебели — «Прогулкой»
+  vwRoomsUi();
+}
 function vwHtml(s, navs, list){
   const EN=LANG==='en';
   // старое фото без номера состояния — честная пометка (Codex 14.10: «состояние неизвестно», а не «точно другое»)
@@ -12749,10 +12770,11 @@ function vwMount(s){
   // память положения во вкладке снята); «назад» браузера возвращает снимок (`restoreView`). Перерисовка открытого окна (пришёл
   // эскиз, другой ракурс) — шторка на той же высоте, без анимации: иначе «сдвиг» глушил бы нажатия по содержимому (v5.1)
   const sd0=document.getElementById('vside'); if(sd0)sd0.dataset.pos='';
+  vwRoomsUi(); if(vwKvartira())window.__vidyKvartiry.refresh();
   if(VW.sheetVis>0){vwLayout();}
   else{VW.sheetVis=0; vwLayout(); vwSheet(0);}
   vwHist();
-  shot.querySelectorAll('[data-vm]').forEach(b=>b.onclick=()=>{VW.wantPhoto=0; vwMode(b.dataset.vm);});
+  shot.querySelectorAll('[data-vm]').forEach(b=>b.onclick=()=>{VW.wantPhoto=0; if(vwKvartira())window.__vidyKvartiry.close(); vwMode(b.dataset.vm);});
   shot.querySelectorAll('[data-vk]').forEach(b=>b.onclick=()=>{VW.wantPhoto=0; const vk=window.__vidyKvartiry; if(vk)vk.open(b.dataset.vk,roomIdOf(allVariants()[cur]));});
   {const pt=document.getElementById('vPriceTop'); if(pt)pt.onclick=vwPricesToggle;}
   vwModeUi();
@@ -12832,6 +12854,7 @@ function vwModeUi(){
   if(typeof histKeepSoon==='function')histKeepSoon();   // правка в окне — снимок вида в текущую запись истории (шаг 3)
   const shot=document.getElementById('shot'), m=VW.mode, EN=LANG==='en';
   shot.querySelectorAll('[data-vm]').forEach(x=>x.classList.toggle('on',x.dataset.vm===m));
+  if(vwKvartira())window.__vidyKvartiry.tabs();   // смотрим квартиру целиком: подсвечен её вид («Вид сверху» / «Прогулка»), «Интерьер» — нет
   shot.classList.toggle('vwalk',m==='walk'); shot.classList.toggle('vplan',m==='plan'); shot.classList.toggle('vphoto',m==='photo');
   // «Фото» — только когда есть реалистичный снимок ЭТОЙ расстановки (demo-09); стрелки — по снимкам в «Фото», по позам в 3D
   // …или пока фото этой расстановки рисуется (demo-20 Б3): вкладка появляется сразу, на ней — ход работы (`vwPhWaitUi`)
@@ -12884,6 +12907,7 @@ function vwMode(m){
   if(!['photo','walk','plan'].includes(m))return;
   VW.wantPhoto=0;   // режим выбран (кнопкой, кодом, съёмкой) — по приходу реестра кадров окно не переключаем (`loadShots`, T-66/2)
   if(VJ.job&&!VJ.self)VJ.job.moved=true;   // человек сам ушёл с вкладки — по готовности не переключаем, если он не на «Фото»
+  if(m!=='walk'&&vwKvartira())window.__vidyKvartiry.close();   // снимок готов или открыт план — вид квартиры в сцене убираем
   VW.mode=m; vwModeUi();
   if(m==='plan'){liveHide(); return;}
   vwPhotoShow();
@@ -14039,7 +14063,7 @@ function liveHide(){
   if(LIVE.scene)LIVE.scene.stop();
 }
 // окно кадра закрылось (крестик, Esc, переход в конструктор) — сцену прячем и цикл кадров останавливаем
-new MutationObserver(()=>{if(!document.getElementById('shot').classList.contains('on')){liveHide(); if(typeof histKeepSoon==='function')histKeepSoon();}})
+new MutationObserver(()=>{if(!document.getElementById('shot').classList.contains('on')){if(vwKvartira())window.__vidyKvartiry.close(); liveHide(); if(typeof histKeepSoon==='function')histKeepSoon();}})
   .observe(document.getElementById('shot'),{attributes:true,attributeFilter:['class']});
 // КАДР ЖИВОЙ СЦЕНЫ НА КОМПЬЮТЕРЕ — 3:2, КАК СЕРВЕРНЫЙ (прогон d8 14.10): окно почти квадратное, и при 72° по горизонтали
 // сверху был потолок, а сужение угла срезало диван краем. В полосе 3:2 по центру сцены кадр совпадает с серверным один в
@@ -14081,6 +14105,7 @@ function liveHint(){
     _liveHintT=setTimeout(()=>{b.classList.add('gone'); vwPins();},3000); }));   // 3 с (T-20261112-117; было 5)
 }
 async function liveShow(){
+  if(vwKvartira()){liveHide(); return;}
   if(VW.mode==='plan'){liveHide(); vwPlanDraw(); return;}   // в «План» сцены нет — после правки перерисовывается план
   // «Фото» — только снимок нейросети (demo-09): живая сцена — в «3D»
   if(VW.mode==='photo'){liveHide(); livePrefetchSoon(); return;}   // модели 3D — в кэш, пока смотрят фото (demo-26)
@@ -15665,6 +15690,15 @@ function quizPick(rule, answers, available, styleColours){
 #vkTop button.on{background:#b06a4a;color:#fff}
 #vkTop .vkSeg{display:contents}
 #vkBox.odin .vkTitle{display:none}
+#vkBox.invin{position:absolute;inset:auto;z-index:calc(var(--zl-scene) + 1)}
+#vkBox.invin #vkTop,#vkBox.invin #vkSide,#vkBox.invin #vkRooms,#vkBox.invin #vkInfo,#vkBox.invin #vkHint{display:none!important}
+#shot.vflat .vcams,#shot.vflat .vslots,#shot.vflat .vhist,#shot.vflat .vpins,#shot.vflat .vprice,#shot.vflat .vload,#shot.vflat .vready,#shot.vflat .tr-approx{display:none!important}
+#vRooms{flex:none;display:flex;justify-content:safe center;gap:6px;overflow-x:auto;scrollbar-width:none;position:relative;z-index:var(--zl-sheet);
+ padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px));background:var(--surface);border-top:1px solid var(--line)}
+#vRooms::-webkit-scrollbar{display:none}
+#vRooms button{flex:none;min-height:38px;padding:7px 14px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px;white-space:nowrap;cursor:pointer}
+#vRooms button.on{background:var(--ink);border-color:var(--ink);color:var(--surface);font-weight:600}
+#shot:not(.v2) #vRooms{display:none}
 #vkBox.odin .vkSeg{display:flex;gap:2px;margin:0 auto;padding:4px;border-radius:999px;background:rgba(255,255,255,.14)}
 #vkBox.odin .vkSeg button{min-height:0;padding:7px 14px;border-radius:999px;background:transparent;color:#fff;font-size:15px;font-weight:500;white-space:nowrap}
 #vkBox.odin .vkSeg button.on{background:#fff;color:#292524;font-weight:600}
@@ -15689,8 +15723,6 @@ function quizPick(rule, answers, available, styleColours){
 .vkT a{display:inline-block;margin-top:3px;font-size:12px;color:#b06a4a}
 .vkP{font-size:14px;font-weight:700;white-space:nowrap}
 .vkEmpty{padding:18px 0;font-size:13px;color:#7a6f68}
-#vkSide .vkSW:hover{background:#9c5a3c}
-#vkSide .vkSW{position:sticky;bottom:10px;margin:10px 14px 14px;background:#b06a4a;color:#fff;flex:0 0 auto}
 @media(max-width:700px){#vkBody.side{flex-direction:column}#vkSide{width:auto;flex:0 0 auto;max-height:50px;overflow:hidden}#vkSide.open{max-height:55vh;overflow:auto}#vkSide .vkSC{display:inline}#vkSide.open .vkSC{transform:rotate(180deg)}}
 #vkStage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #vkHint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);padding:7px 12px;border-radius:12px;background:rgba(0,0,0,.55);font-weight:500;font-size:13px;pointer-events:none;text-align:center;max-width:92%}
@@ -15745,6 +15777,38 @@ function quizPick(rule, answers, available, styleColours){
       ? T('Тяните — осмотреться, нажмите на пол — идти. Комнаты — вверху.','Drag to look around, tap the floor to walk. Rooms are at the top.')
       : T('Тяните — повернуть, колесо или щипок — приблизить. Нажмите на комнату.','Drag to rotate, wheel or pinch to zoom. Tap a room.');
   }
+  // ВИДЫ КВАРТИРЫ ВНУТРИ ОКНА КОМНАТЫ (TG 4668 «своих панелей и окон — ноль»): при `vid_odin_ekran` `#vkBox` ложится ровно на
+  // сцену окна — вкладки, панель товаров, «Сделать фото» и шторка остаются от /demo
+  var inWin=false;
+  function nest(){ var box=$('shot').querySelector('.box'), v=$('vkBox'); if(v.parentNode!==box)box.appendChild(v); v.classList.add('invin'); inWin=true; }
+  function unnest(){ if(!inWin)return; inWin=false; var v=$('vkBox'); v.classList.remove('invin'); v.style.cssText=''; document.body.appendChild(v);
+    tabs(); if(typeof vwRoomsUi==='function')vwRoomsUi(); if(shotOn()&&typeof vwModeUi==='function')vwModeUi(); }
+  function tabs(){
+    var s=$('shot'); if(!s)return; s.classList.toggle('vflat',inWin);
+    s.querySelectorAll('[data-vm],[data-vk]').forEach(function(b){
+      if(inWin)b.classList.toggle('on',b.dataset.vk===openStyle); else if(b.dataset.vk)b.classList.remove('on'); });
+  }
+  function fit(){   // место сцены окна; на телефоне — над шторкой
+    if(!inWin)return;
+    var box=$('shot').querySelector('.box'), st=$('shot').querySelector('.vstage'), side=$('vside'); if(!box||!st)return;
+    var b=box.getBoundingClientRect(), r=st.getBoundingClientRect(), bottom=r.bottom;
+    if(side){ var q=side.getBoundingClientRect(); if(q.width>=r.width-1)bottom=Math.min(bottom,q.top); }
+    var v=$('vkBox'); v.style.left=(r.left-b.left)+'px'; v.style.top=(r.top-b.top)+'px';
+    v.style.width=r.width+'px'; v.style.height=Math.max(200,bottom-r.top)+'px'; size();
+  }
+  function refresh(){   // окно перерисовано (другая комната): вкладки, кнопки комнат и место — заново
+    if(!inWin)return; tabs(); if(typeof vwRoomsUi==='function')vwRoomsUi(); fit();
+    var side=$('vside'); if(side&&!side.vkFit){ side.vkFit=1; side.addEventListener('transitionend',fit); side.addEventListener('pointerup',function(){ setTimeout(fit,350); }); }
+    setTimeout(fit,400);
+  }
+  function roomSync(id){   // в «Прогулке» вошли в другую комнату — панель окна показывает её товары
+    var i=variantOfRoom(id);
+    if(i>=0&&i!==cur&&typeof vwOpenVariant==='function')vwOpenVariant(i); else if(typeof vwRoomsUi==='function')vwRoomsUi();
+  }
+  function room(id){ setStyle('walk',id); roomSync(id); }
+  $('shot').addEventListener('click',function(e){   // «Заменить» из панели — сначала обратно в комнату, чтобы замену было видно
+    if(inWin&&e.target.closest&&e.target.closest('[data-rep],[data-swap]')){ close(); if(typeof vwMode==='function')vwMode('walk'); }
+  },true);
   function syncBar(){
     var bar=$('vkBar'); if(!bar)return;
     var open=$('vkBox').classList.contains('on');
@@ -15783,7 +15847,7 @@ function quizPick(rule, answers, available, styleColours){
   }
   function side(id){
     var box=$('vkSide'), name=roomTitle(id), g=id?goodsOf(id):null;
-    if(openStyle!=='walk'||!name){ box.classList.remove('on'); $('vkBody').classList.remove('side'); size(); return; }
+    if(inWin||openStyle!=='walk'||!name){ box.classList.remove('on'); $('vkBody').classList.remove('side'); size(); return; }
     var rows=g?g.all.map(function(a){
       var own=g.own.find(function(i){ return (skuOf(i)||{}).name===a.name; });
       var boxy=typeof trIconsOn==='function'&&trIconsOn()&&!!own&&!(skuOf(own)||{}).msid;   // предмет без модели (коробка, ковёр) — не товар
@@ -15795,11 +15859,9 @@ function quizPick(rule, answers, available, styleColours){
         +'<div class="vkP">'+(boxy&&!trFlatGoods(own,a)?'':esc(money(a.price)))+'</div></div>';
     }).join(''):'';
     var head='<button type="button" class="vkSH" id="vkSH" aria-expanded="false"><span class="vkSN">'+esc(name)+'</span><span class="vkSS">'+(g?T('Товары','Goods')+' · '+g.all.length+' · '+esc(money(g.sum)):'')+'</span><span class="vkSC" aria-hidden="true">▲</span></button>';
-    box.innerHTML=head+'<div class="vkSL">'+(rows||'<div class="vkEmpty">'+T('В этой комнате пока нет товаров','No goods in this room yet')+'</div>')+'</div>'
-      +(g?'<button type="button" class="vkSW" id="vkSW">'+T('Открыть окно комнаты','Open the room window')+'</button>':'');
+    box.innerHTML=head+'<div class="vkSL">'+(rows||'<div class="vkEmpty">'+T('В этой комнате пока нет товаров','No goods in this room yet')+'</div>')+'</div>';   // «Открыть окно комнаты» убрано (TG 4661): окно комнаты — и есть страница 3D
     box.classList.remove('open'); box.classList.add('on'); $('vkBody').classList.add('side');
     $('vkSH').addEventListener('click',function(){ var o=!box.classList.contains('open'); box.classList.toggle('open',o); $('vkSH').setAttribute('aria-expanded',o?'true':'false'); });
-    var w=$('vkSW'); if(w)w.addEventListener('click',function(){ var i=variantOfRoom(id); close(); if(i>=0&&typeof vwOpenVariant==='function')vwOpenVariant(i); });
     size();
   }
   // НАЗВАНИЕ КОМНАТЫ ПРИ ВХОДЕ (Н3, TG 4417): крупно и ненавязчиво в нижней трети сцены, само гаснет; при каждом переходе — заново
@@ -15837,6 +15899,7 @@ function quizPick(rule, answers, available, styleColours){
         chips(); if(id)showInfo(id);
       } else { chips(); side(null); }
     }
+    if(inWin){ tabs(); if(typeof vwRoomsUi==='function')vwRoomsUi(); }
     if(!$('vkInfo').classList.contains('on')&&s!=='walk')hint();
   }
   function size(){
@@ -15850,7 +15913,7 @@ function quizPick(rule, answers, available, styleColours){
     if(cv&&cv.parentNode)cv.parentNode.removeChild(cv); cv=null;
     $('vkRooms').classList.remove('on'); $('vkSide').classList.remove('on'); $('vkBody').classList.remove('side');
     document.documentElement.style.overflow='';
-    syncBar();
+    unnest(); syncBar();
   }
   var fromRoom=null;   // комната, из окна или с плана которой открыли виды
   function shotOn(){ var s=$('shot'); return !!s&&s.classList.contains('on'); }
@@ -15887,7 +15950,7 @@ function quizPick(rule, answers, available, styleColours){
       if(moved<8&&Date.now()-t0<600){
         if(openStyle==='walk'){ sc.walkTap(e.clientX,e.clientY); return; }
         var id=sc.pickRoom(e.clientX,e.clientY);
-        if(id){ sc.enterRoom(id); showInfo(id); }
+        if(id&&inWin)room(id); else if(id){ sc.enterRoom(id); showInfo(id); }
       }
     };
     st.addEventListener('pointerup',up); st.addEventListener('pointercancel',function(e){ pts.delete(e.pointerId); });
@@ -15896,6 +15959,12 @@ function quizPick(rule, answers, available, styleColours){
   }
   async function open(style, roomId){
     if(!haveTour())return;
+    if(inWin&&$('vkBox').classList.contains('on')){ setStyle(style, roomId||undefined); return; }   // уже в окне — только сменить вид
+    if(vidOdin()){
+      nest();   // до открытия окна: живую сцену комнаты тогда не поднимают
+      if(!shotOn()){ var wi=variantOfRoom(roomId); vwOpenVariant(wi<0?0:wi); vwMode('walk'); }
+      if(!shotOn())unnest();
+    }
     var my=++token;
     openStyle=style; texts();
     // тур одним экраном: тот же ряд, что в окне комнаты; «Фото» и «Интерьер» ведут в окно комнаты (есть что показать — есть варианты)
@@ -15906,6 +15975,7 @@ function quizPick(rule, answers, available, styleColours){
     document.documentElement.style.overflow='hidden';
     $('vkLoad').style.display='flex'; $('vkInfo').classList.remove('on'); hint();
     $('vkT1').classList.toggle('on',style==='axon'); $('vkT2').classList.toggle('on',style==='walk');
+    refresh();
     try{
       if(typeof isTouchUI==='function'&&isTouchUI()&&typeof liveDrop==='function'){ try{liveDrop();}catch(e){} }   // на телефоне два видеоконтекста не держим
       await sceneModule();
@@ -15921,13 +15991,13 @@ function quizPick(rule, answers, available, styleColours){
       sc=M.createFlatScene(cv,{data:trData3d(),variantId:v.id||(D.variants&&D.variants[0]&&D.variants[0].id)||'',base:location.href,runtimeMeshes:rt,lite:typeof isTouchUI==='function'&&isTouchUI(),layout:'plan'});
       sc.onRoom(function(id){
         if(openStyle!=='walk'||!id||id===here)return;
-        here=id; chips(); showInfo(id);
+        here=id; chips(); showInfo(id); if(inWin)roomSync(id);
       });
       size(); sc.start();
       await sc.ready;
       if(my!==token){ return; }
       $('vkLoad').style.display='none';
-      setStyle(style, roomId||undefined);
+      setStyle(openStyle, roomId||undefined); refresh();
       if(!bound){ bindGestures(st); bound=true; }
     }catch(err){
       if(my!==token)return;
@@ -15951,9 +16021,9 @@ function quizPick(rule, answers, available, styleColours){
     if(i>=0&&typeof vwOpenVariant==='function')vwOpenVariant(i);
   });
   document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&$('vkBox').classList.contains('on'))close(); });
-  window.addEventListener('resize',function(){ if(sc)size(); });
+  window.addEventListener('resize',function(){ if(inWin)fit(); else if(sc)size(); });
   if(typeof ResizeObserver==='function')new ResizeObserver(function(){ if(sc)size(); }).observe($('vkStage'));   // боковая панель/полоса меняет размер сцены
-  window.__vidyKvartiry={has:haveTour,open:open,close:close,can:function(){ return !!RU.plan_click_3d&&haveTour(); },rules:RU,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
+  window.__vidyKvartiry={has:haveTour,open:open,close:close,room:room,refresh:refresh,tabs:tabs,inWindow:function(){ return inWin; },can:function(){ return !!RU.plan_click_3d&&haveTour(); },rules:RU,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
   texts(); setInterval(syncBar,1000); syncBar();
 })();
 </script>
