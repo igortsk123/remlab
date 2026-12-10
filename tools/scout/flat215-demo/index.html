@@ -2429,6 +2429,46 @@ function trOpeningsOf(panel,rs,noSwing){
   });
   return out;
 }
+// ДВЕРИ КОМНАТ = ДВЕРИ ПЛАНА (П1.265 п.7): сторону открывания и петлю решает только `trOpeningsOf` — то, что нарисовано на 2D. Здесь его ответ
+// переносится в проёмы комнат (`rooms_geo`: стороны коробки, рёбра `poly`, пристройки), по которым строятся 3D и схема комнаты. Своего правила
+// здесь нет — только перевод в кадр комнаты. Данные `D` не меняются (зоны открывания и расстановка — прежние): возвращается копия.
+// Выключатель — `rules/tur-ekran.json:dveri_kak_na_plane`.
+const TR_DVER_NEAR=50;   // см между центрами: дверь комнаты и дверь плана — одна и та же
+function trDveriKomnat(data,noSwing){
+  const geo=data&&data.rooms_geo; if(!geo)return data;
+  const out={};
+  ((data.trial&&data.trial.panels)||[]).forEach(panel=>{
+    const rs=(panel.rooms||[]).filter(r=>r&&r.id&&r.bbox&&r.bbox.w>0&&r.bbox.d>0); if(!rs.length)return;
+    // из рисунка плана: центр проёма, ось, петля и куда уходит открытое полотно (`pts` = e1, e2, петля, конец открытого, …)
+    const doors=trOpeningsOf(panel,rs,noSwing).filter(o=>o.kind==='door'&&o.pts.length>=5).map(o=>{const [e1,e2,H,E]=o.pts, L=Math.hypot(e2[0]-e1[0],e2[1]-e1[1])||1;
+      return {c:[(e1[0]+e2[0])/2,(e1[1]+e2[1])/2], u:[(e2[0]-e1[0])/L,(e2[1]-e1[1])/L], hinge:H, open:[E[0]-H[0],E[1]-H[1]]};});
+    rs.forEach(r=>{const g=geo[r.id]; if(!g)return;
+      // c — центр проёма в см листа, u — куда растёт смещение проёма, nin — внутрь комнаты
+      const fit=(o,c,u,nin)=>{ if(o.kind!=='door')return o;
+        let best=null, bd=TR_DVER_NEAR;
+        doors.forEach(d=>{const s=Math.hypot(d.c[0]-c[0],d.c[1]-c[1]); if(s<=bd&&Math.abs(d.u[0]*u[0]+d.u[1]*u[1])>0.9){bd=s; best=d;}});
+        if(!best)return o;
+        const into=best.open[0]*nin[0]+best.open[1]*nin[1]>0;
+        const q=Object.assign({},o,{hinge:(best.hinge[0]-c[0])*u[0]+(best.hinge[1]-c[1])*u[1]>0?'right':'left'});
+        delete q.bez_storony_naruzhu; if(into)delete q.into; else q.into=false;
+        return q; };
+      const box=(list,x,y,w,d)=>(list||[]).map(o=>{const m=(+o.offset_cm||0)+(+o.width_cm||0)/2;
+        return o.wall==='south'?fit(o,[x+m,y],[1,0],[0,1]):o.wall==='north'?fit(o,[x+m,y+d],[1,0],[0,-1]):
+          o.wall==='west'?fit(o,[x,y+m],[0,1],[1,0]):o.wall==='east'?fit(o,[x+w,y+m],[0,1],[-1,0]):o;});
+      const x=+r.bbox.x, y=+r.bbox.y, q=Object.assign({},g);
+      if(g.openings)q.openings=box(g.openings,x,y,+g.w,+g.d);
+      // ребро контура: смещение — вдоль ребра, внутрь комнаты — слева от хода (`poly-geometry.ts:edgeFrames`)
+      if(g.poly&&g.poly_openings)q.poly_openings=g.poly_openings.map(o=>{const a=g.poly[o.edge], b=g.poly[(o.edge+1)%g.poly.length]; if(!a||!b)return o;
+        const L=Math.hypot(b[0]-a[0],b[1]-a[1])||1, u=[(b[0]-a[0])/L,(b[1]-a[1])/L], m=(+o.offset_cm||0)+(+o.width_cm||0)/2;
+        return fit(o,[x+a[0]+u[0]*m, y+a[1]+u[1]*m],u,[-u[1],u[0]]);});
+      if(g.annexes)q.annexes=g.annexes.map(a=>a&&a.openings?Object.assign({},a,{openings:box(a.openings,x+(+a.x||0),y+(+a.y||0),+a.w,+a.d)}):a);
+      out[r.id]=q;
+    });
+  });
+  // гостиная в файле лежит дважды (`room` и `rooms_geo[…]`; на странице это один объект — `roomsAlias`): обе копии должны получить одно и то же
+  const rooms=Object.assign({},geo,out), main=data.room?JSON.stringify(data.room):'', living=main&&Object.keys(geo).find(k=>geo[k]===data.room||JSON.stringify(geo[k])===main);
+  return Object.assign({},data,{rooms_geo:rooms},living?{room:rooms[living]}:{});
+}
 // TROPEN END
 // ПРЕВЬЮ КАРТОЧКИ ПРОБЫ (фото нейросети у задания нет): план комнаты сверху с мебелью — тем же рисунком, что план окна (`shape`),
 // в тон страницы; масштаб и отступ подменяются на время рисунка и возвращаются
@@ -6756,7 +6796,7 @@ function draw(){
   stage.appendChild(el('rect',{x:X(0),y:Y(0),width:R.w*S,height:R.d*S,fill:'#FAF8F3',stroke:'#3A3A3A','stroke-width':3}));
   (R.radiators||[]).forEach(r=>{const p=wallSeg(r.wall,r.offset_cm,r.width_cm);
     stage.appendChild(el('line',{x1:X(p.x1),y1:Y(p.y1),x2:X(p.x2),y2:Y(p.y2),stroke:'#C8622F','stroke-width':7,opacity:.5}));});
-  (R.openings||[]).forEach(o=>{const p=wallSeg(o.wall,o.offset_cm,o.width_cm), EN=LANG==='en', no=trNoLeaf(o);
+  (trRoom3d(R).openings||[]).forEach(o=>{const p=wallSeg(o.wall,o.offset_cm,o.width_cm), EN=LANG==='en', no=trNoLeaf(o);
     stage.appendChild(el('line',{x1:X(p.x1),y1:Y(p.y1),x2:X(p.x2),y2:Y(p.y2),
       stroke:no?'#FAF8F3':o.kind==='door'?'#C8783C':'#5A9BD4','stroke-width':8,...(no?{'data-proyom':'1'}:{})}));
     if(o.kind==='door'&&!no)stage.appendChild(TRIAL()?el('path',{d:swingLeaf(trDverVid(o)),fill:'none',stroke:'#C8783C','stroke-width':2,'data-leaf':'1'})
@@ -7700,6 +7740,9 @@ function swing(o){
 // ДВЕРЬ БЕЗ СТОРОНЫ (T-20261208-16/2, /3): признаки сборщика комнаты `bez_storony`, `bez_storony_naruzhu` (`trial_room.py`). Только рисунок:
 // зоны открывания (`doorBox`, `vwDoorPolys`) прежние. `plan-editor.json:bez_otkryvaniya`: vnutr — полотно внутрь по правилу (из этой комнаты —
 // зеркалим), proyom — без полотна, po_pravilu — как раньше
+// данные и комната ДЛЯ ПОКАЗА: двери — как на 2D-плане (`trDveriKomnat`); не проба или выключено — как есть
+function trData3d(){ return !D||!TRIAL()||(window.__TOUR_EKRAN||{}).dveri_kak_na_plane===false?D:trDveriKomnat(D,(window.__TOUR_EDITOR||{}).bez_otkryvaniya); }
+function trRoom3d(room){ const g=D&&D.rooms_geo, id=g&&room&&Object.keys(g).find(k=>g[k]===room), d=id?trData3d():null; return d?d.rooms_geo[id]:room; }
 function trNoLeaf(o){ return o.kind==='door'&&!!o.bez_storony&&(window.__TOUR_EDITOR||{}).bez_otkryvaniya==='proyom'; }
 function trDverVid(o){ return o.bez_storony&&o.bez_storony_naruzhu&&(window.__TOUR_EDITOR||{}).bez_otkryvaniya!=='po_pravilu'?Object.assign({},o,{into:false}):o; }
 // ВИД ДВЕРИ НА /try (T-20261208-13): полотно под `door_leaf_deg` к закрытому положению, без дуги. Двустворчатая (`swing_cm` — не больше 0,6 ширины,
@@ -8310,7 +8353,7 @@ async function trHomeShot(v){
   const cv=document.createElement('canvas'); cv.width=1024; cv.height=723;
   const decor=clone(((v.decor)||[]).filter(in3dDecor));   // как `liveDecor`
   // пол и стены — отделка застройщика, как в окне (`liveEngine`): снимок на карточке = то, что откроется в 3D, и те же адреса текстур в кэше
-  const sc=M.createDemoScene(cv,{room, items:its, decor, base:location.href, runtimeMeshes:rt, lite:isTouchUI(), walk:false,
+  const sc=M.createDemoScene(cv,{room:trRoom3d(room), items:its, decor, base:location.href, runtimeMeshes:rt, lite:isTouchUI(), walk:false,
     floor:devFloor()||undefined, wall:devWall()||undefined, style:v.style||undefined});
   try{ sc.setSize(1024,723);
     let tm=0; const late=new Promise((_,no)=>{tm=setTimeout(()=>no(new Error('сцена снимка не собралась за '+TR_HS_MAX_MS/1000+' с')),TR_HS_MAX_MS);});
@@ -13639,7 +13682,7 @@ function liveEngine(){
       await sceneModule();
       const rt=await rtMeshes();
       const cv=document.createElement('canvas'); cv.className='livecv'; cv.width=896; cv.height=597;
-      sc=window.RemlabScene.createDemoScene(cv,{room, items:clone(items), decor:liveDecor(), base:location.href,
+      sc=window.RemlabScene.createDemoScene(cv,{room:trRoom3d(room), items:clone(items), decor:liveDecor(), base:location.href,
         runtimeMeshes:rt, lite:isTouchUI(), walk:true, floor:devFloor()||undefined, wall:devWall()||undefined, style:(allVariants()[cur]||{}).style||undefined});
       const sc1=sc; sc1.on('contextlost',()=>liveLost(sc1));
       // крутилка считает модели: «Загружаем модели 3 из 8» при первом открытии, «Обновляем…» при замене (то же слово, что до загрузки,
@@ -13665,7 +13708,7 @@ function liveEngine(){
       if(!LIVE.force&&!pr.software&&!isTouchUI()&&pr.p95Ms>60&&pr.p95Ms<=120){
         sc.dispose();
         const cv2=document.createElement('canvas'); cv2.className='livecv'; cv2.width=896; cv2.height=597;
-        sc=window.RemlabScene.createDemoScene(cv2,{room, items:clone(items), decor:liveDecor(), base:location.href, runtimeMeshes:rt, lite:true, walk:true,
+        sc=window.RemlabScene.createDemoScene(cv2,{room:trRoom3d(room), items:clone(items), decor:liveDecor(), base:location.href, runtimeMeshes:rt, lite:true, walk:true,
           floor:devFloor()||undefined, wall:devWall()||undefined, style:(allVariants()[cur]||{}).style||undefined});
         const sc2=sc; sc2.on('contextlost',()=>liveLost(sc2));
         sc2.setSize(896,597); await sc2.ready;
@@ -15593,7 +15636,7 @@ function quizPick(rule, answers, available, styleColours){
       var v=allVariants()[cur]||{};
       try{ offRoom=roomIdOf(v)||null; }catch(e){ offRoom=null; }
       here=null;
-      sc=M.createFlatScene(cv,{data:D,variantId:v.id||(D.variants&&D.variants[0]&&D.variants[0].id)||'',base:location.href,runtimeMeshes:rt,lite:typeof isTouchUI==='function'&&isTouchUI(),layout:'plan'});
+      sc=M.createFlatScene(cv,{data:trData3d(),variantId:v.id||(D.variants&&D.variants[0]&&D.variants[0].id)||'',base:location.href,runtimeMeshes:rt,lite:typeof isTouchUI==='function'&&isTouchUI(),layout:'plan'});
       sc.onRoom(function(id){
         if(openStyle!=='walk'||!id||id===here)return;
         here=id; chips(); showInfo(id);

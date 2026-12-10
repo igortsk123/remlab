@@ -25,6 +25,7 @@ export const opening = z.object({
   sillCm: z.number().nonnegative().optional(), // подоконник; у двери нет
   heightCm: z.number().positive().optional(),
   swingCm: z.number().nonnegative().optional(), // глубина зоны открывания внутрь комнаты; 0 — дверь открывается наружу
+  double: z.boolean().optional(), // двустворчатая, открывается наружу: при `swingCm` 0 длину створки взять неоткуда (П1.265 п.7)
   hinge: z.enum(["left", "right"]).optional(), // петли у начала отступа (left, по умолчанию) или у конца — как у расстановщика
   // входная дверь квартиры — данные экземпляра (T-20261106-72), тот же флаг, что `planner/models.py:Opening.is_entrance`
   isEntrance: z.boolean().optional(),
