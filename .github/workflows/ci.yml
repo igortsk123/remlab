@@ -140,6 +140,7 @@ jobs:
       - run: pip install numpy scipy pillow && python tools/assets/tests/test_sides_eval.py && python tools/scout/front_axis.py --selftest && python tools/scout/salad/trellis/silhouette_edge_angle.py --selftest && python tools/scout/tests/test_front_axis_witness.py
       # конвейер С, этапы 6–7 (T-20261209-02, r2): сила AO по замеру модели (mesh_c_ao.py) и габарит по карточке (mesh_c_dims.py), общий разбор GLB — mesh_c_glb.py; на синтетических GLB
       - run: pip install numpy pillow && python tools/scout/mesh_c_ao.py --selftest && python tools/scout/mesh_c_dims.py --selftest && python tools/scout/mesh_c_metal.py --selftest
+      - run: pip install numpy && python tools/scout/mesh_c_pose.py --selftest   # корпус ставится по осям до растяжки под карточку (T-20261210, трапеции); на синтетических коробах
       # «фронт сплошной» (T-20261124-18, front_continuity.py): полосы чужого тона и пятна по фронту корпусных; пороги — data/flat3d/front-continuity.json
       - run: pip install numpy scipy pillow && python tools/assets/tests/test_front_continuity.py
       # мерка «по поверхностям» без света сайта (tools/assets/surface_eval.py, T-20261124-65): перёд/бок/верх/зад модели против своей полосы на фото, синтетический ящик, без сети; пороги — data/flat3d/surface-eval.json
