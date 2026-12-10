@@ -71,7 +71,20 @@ with tempfile.TemporaryDirectory() as d:
     check('роль у всех найдена — «не проверен» 0', res['no_3d_role_unknown'] == 0 and not any('не определена' in s for s in said), said)
     said = []
     keep, res = NG.gate(['99_1', '99_2'], rows={}, catalog_path=None, say=said.append, roles_db=lambda s: {})
-    check('роли нигде нет — товар остаётся, но громко: «ковёр не проверен у 2»', keep == ['99_1', '99_2'] and res['no_3d_role_unknown'] == 2 and any('не определена у 2' in s for s in said), (res, said))
+    check('роли нигде нет — в 3D НЕ отправляются (Codex 10.12), громко: «не определена у 2», ключи в итоге', keep == [] and res['no_3d_role_unknown'] == 2 and res['no_3d_unknown_keys'] == ['99_1', '99_2'] and any('не определена у 2' in s and 'НЕ отправляются' in s for s in said), (res, said))
+    # воспроизведение Codex (10.12): ключ строки входа «1:9» ≠ ключ товара «1_9@r2» — раньше ковёр проходил
+    said = []
+    keep, res = NG.gate(['1_9@r2'], rows={'1:9': {'role': 'ковёр'}}, roles_db=lambda _: {}, say=said.append)
+    check('Codex: gate(["1_9@r2"], rows={"1:9": ковёр}) → 0 оставшихся, 1 пропуск', keep == [] and res['no_3d_skipped'] == 1 and res['no_3d_role_unknown'] == 0 and res['no_3d_keys'] == ['1_9@r2'], (keep, res))
+    for k in ('1:9', '1_9', '1_9@r2', '1:9@r2b1+newcut'):
+        check(f'ключ строки входа «{k}» → тот же товар (ковёр отсеян)', NG.gate(['1_9@r2'], rows={k: {'role': 'ковёр'}}, roles_db=lambda _: {}, say=lambda s: None)[0] == [], k)
+    check('ключ списка «1:9» и строка «1_9@r2» — тоже', NG.gate(['1:9'], rows={'1_9@r2': {'role': 'картина'}}, roles_db=lambda _: {}, say=lambda s: None)[0] == [])
+    check('набор (meta) с другим видом ключа — роль находится', NG.gate(['2_3'], rows={}, meta={'2:3': {'role': 'ковер 2'}}, roles_db=lambda _: {}, say=lambda s: None)[0] == [])
+    check('каталог с sid «1:9» — роль находится (norm)', NG.resolve_roles(['1_9@r2'], catalog_path=cat, roles_db=lambda _: {}) == {} and NG.resolve_roles(['10_1@r2'], catalog_path=cat, roles_db=lambda _: {}) == {'10_1@r2': 'ковёр'})
+    check('БД отвечает ключом «1:9» — тоже находится (norm ответа)', NG.gate(['1_9@r2'], rows={}, roles_db=lambda _: {'1:9': 'ковёр'}, say=lambda s: None)[0] == [])
+    check('источники расходятся: строка «диван», набор «ковёр» → ковёр (при сомнении не 3D)', NG.gate(['3_1'], rows={'3_1': {'role': 'диван'}}, meta={'3:1': {'role': 'ковёр'}}, roles_db=lambda _: {}, say=lambda s: None)[0] == [])
+    check('зеркало идёт, диван идёт, роль пустая строка — не знаем → не идёт', NG.gate(['4_1', '4_2', '4_3'], rows={'4_1': {'role': 'зеркало'}, '4_2': {'role': 'диван'}, '4_3': {'role': '  '}}, roles_db=lambda _: {}, say=lambda s: None)[0] == ['4_1', '4_2'])
+    check('значение строки не словарь / роль не строка — не падаем, роли нет', NG.gate(['5_1', '5_2'], rows={'5_1': 'ковёр', '5_2': {'role': 7}}, roles_db=lambda _: {}, say=lambda s: None)[0] == [])
     check('нет файла каталога — не падаем', NG.gate(['1_1'], rows={'1_1': {'role': 'ковёр'}}, catalog_path=os.path.join(d, 'нет.json'), say=lambda s: None)[1]['no_3d_skipped'] == 1)
 
 print('[4] каждый вход')

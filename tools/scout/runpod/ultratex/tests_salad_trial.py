@@ -16,6 +16,8 @@ import contextlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import salad_trial as S  # noqa: E402
+import no_3d_gate as _NG  # noqa: E402
+_NG.db_roles = lambda skus: {_NG.norm(s): 'диван' for s in skus}   # тест: БД нет; сторожу «ковёр — не 3D» нужна роль (роли нет → в 3D не отправляем, Codex 10.12) — у всех «диван»
 import kit_driver as KD  # noqa: E402
 
 FAILS = []

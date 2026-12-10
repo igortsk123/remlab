@@ -216,7 +216,7 @@ def make_inputs(tmp, skus=('a:1',)):
     for s in skus:
         png = T.CORIGIN.placeholder_png(T.CORIGIN.example())
         open(os.path.join(tmp, s.replace(':', '_') + '.rgba.png'), 'wb').write(png)
-        inp[s] = {'input_png_sha256': __import__('hashlib').sha256(png).hexdigest(), 'origin': T.CORIGIN.example()}
+        inp[s] = {'input_png_sha256': __import__('hashlib').sha256(png).hexdigest(), 'origin': T.CORIGIN.example(), 'role': 'диван'}
     json.dump(inp, open(os.path.join(tmp, 'inputs.json'), 'w'))
 
 

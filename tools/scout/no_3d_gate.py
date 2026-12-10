@@ -55,29 +55,50 @@ def db_roles(skus: list[str]) -> dict[str, str]:
     return out
 
 
-def gate(skus: list[str], rows: dict | None = None, catalog_path: str | None = None, say=print, roles_db=None, who: str = '') -> tuple[list[str], dict]:
-    """Убрать из списка товары запрещённых ролей (ковёр, картина). Роль: `rows[sku]['role']` → каталог → БД (`roles_db(skus)`, по умолчанию `db_roles`; в тестах — подмена).
-    → (оставшиеся, итог `drop_no_3d` + `no_3d_role_unknown`). Строка на каждого пропущенного и одна строка про «роль не определена» — через `say`."""
+def _row_roles(src: dict | None) -> dict[str, str]:
+    """{norm(ключ): роль} из словаря строк входа (`inputs.json`, набор товаров, items): ключ может быть «1:9», «1_9» или «1_9@r2» — один товар. Значение не словарь / роли нет — пропуск.
+    Две строки одного товара с разными ролями — берётся запрещённая (при сомнении в 3D не отправляем)."""
+    out: dict[str, str] = {}
+    for k, v in (src or {}).items():
+        r = (v.get('role') or '').strip() if isinstance(v, dict) and isinstance(v.get('role'), str) else ''
+        if r and (norm(k) not in out or AS.is_no_3d(r)):
+            out[norm(k)] = r
+    return out
+
+
+def resolve_roles(skus: list[str], rows: dict | None = None, meta: dict | None = None, catalog_path: str | None = None, roles_db=None) -> dict[str, str]:
+    """ЕДИНЫЙ РАЗРЕШАТЕЛЬ РОЛИ для всех входов, где роль не в самой строке: → {ключ из `skus`: роль} только для тех, чья роль найдена.
+    Источники (ключи у ВСЕХ — через `norm`): `rows` (строки входа) → `meta` (набор товаров) → каталог круга → БД (`roles_db(skus)`, по умолчанию `db_roles`; в тестах — подмена).
+    Роли из `rows`/`meta`/каталога сверяются все: если хоть один источник даёт запрещённую роль (ковёр, картина) — берётся она (сомнение → не 3D). БД — только для тех,
+    у кого роли нет нигде (один запрос на весь список)."""
     skus = list(skus)
-    rows = rows or {}
+    srcs = [_row_roles(rows), _row_roles(meta), catalog_roles(catalog_path)]
     role: dict[str, str] = {}
     for s in skus:
-        r = ((rows.get(s) or {}).get('role') or '').strip() if isinstance(rows.get(s), dict) else ''
-        if r:
-            role[s] = r
-    cat = catalog_roles(catalog_path)
-    for s in skus:
-        if s not in role and cat.get(norm(s)):
-            role[s] = cat[norm(s)]
+        found = [src[norm(s)] for src in srcs if src.get(norm(s))]
+        if found:
+            role[s] = next((r for r in found if AS.is_no_3d(r)), found[0])
     rest = [s for s in skus if s not in role]
     if rest:
-        got = (roles_db or db_roles)(rest)
+        got = {norm(k): v for k, v in ((roles_db or db_roles)(rest) or {}).items()}
         for s in rest:
-            if got.get(norm(s)):
-                role[s] = got[norm(s)]
+            if (got.get(norm(s)) or '').strip():
+                role[s] = got[norm(s)].strip()
+    return role
+
+
+def gate(skus: list[str], rows: dict | None = None, catalog_path: str | None = None, say=print, roles_db=None, who: str = '', meta: dict | None = None) -> tuple[list[str], dict]:
+    """Убрать из списка товары запрещённых ролей (ковёр, картина) И товары, чья роль нигде не нашлась: «не знаем, что это» → в 3D НЕ отправляем (слово владельца TG 4964/4611:
+    «ковры в 3D не делаем никогда»; Codex 10.12: неизвестная роль пропускалась). Роль — `resolve_roles` (строки входа → набор → каталог → БД, ключи нормализованы).
+    → (оставшиеся, итог `drop_no_3d` + `no_3d_role_unknown` (число) + `no_3d_unknown_keys`). Строка на каждого пропущенного и одна — про «роль не определена» — через `say`.
+    Кто хочет пустить товар без роли — даёт роль в строке входа / каталоге (`role`), а не обходит сторож."""
+    skus = list(skus)
+    role = resolve_roles(skus, rows=rows, meta=meta, catalog_path=catalog_path, roles_db=roles_db)
     keep, res = AS.drop_no_3d(skus, lambda s: role.get(s, ''), say=say)
     unknown = [s for s in keep if s not in role]
+    keep = [s for s in keep if s in role]
     res['no_3d_role_unknown'] = len(unknown)
+    res['no_3d_unknown_keys'] = [str(s) for s in unknown]
     if unknown:
-        say(f'⚠ {who + ": " if who else ""}роль не определена у {len(unknown)} из {len(keep)} товаров (ни в строке входа, ни в каталоге, ни в БД) — «ковёр — не 3D» у них НЕ проверен: {unknown[:5]}{"…" if len(unknown) > 5 else ""}')
+        say(f'⚠ {who + ": " if who else ""}роль не определена у {len(unknown)} из {len(unknown) + len(keep)} товаров (ни в строке входа, ни в наборе, ни в каталоге, ни в БД) — в 3D НЕ отправляются: {unknown[:5]}{"…" if len(unknown) > 5 else ""}')
     return keep, res

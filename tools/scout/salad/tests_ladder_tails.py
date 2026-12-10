@@ -19,6 +19,8 @@ os.environ.setdefault('NO_3D_DB', '0')      # сторож «ковёр — не
 sys.path.append(os.path.abspath(os.path.join(HERE, '..')))  # tools/scout — помощник временного
 import remlab_tmp  # noqa: E402
 remlab_tmp.use('tests_ladder_tails')
+import no_3d_gate as _NG  # noqa: E402
+_NG.db_roles = lambda skus: {_NG.norm(s): 'диван' for s in skus}   # тест: БД нет; сторожу «ковёр — не 3D» нужна роль (роли нет → в 3D не отправляем, Codex 10.12) — у всех «диван»
 os.environ.pop('SALAD_CEILING_DIR', None)
 os.environ.pop('NODE_CLOCK_MARK', None)
 import kit_driver as KD  # noqa: E402

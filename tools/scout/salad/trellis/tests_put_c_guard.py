@@ -15,6 +15,7 @@ import sys
 import tempfile
 import types
 
+os.environ['NO_3D_DB'] = '0'            # сторож «ковёр — не 3D» берёт роль из inputs/набора; БД в тесте не трогаем (CI без docker)
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..', '..')))
@@ -141,7 +142,11 @@ ok('зеркало и шкаф с зеркалом — проходят', 'a:3' 
 ok('строка «<роль> — не 3D (слово владельца), пропущен»', all('— не 3D (слово владельца), пропущен: ' in s for s in skip) and skip[0].startswith('ковёр — не 3D'), skip)
 keep2, res2 = T.drop_no_3d_skus(list(inp), inp, {'a:6': {'role': 'картина'}}, lambda s: None)
 ok('счётчик пропусков для итога прогона', res2['no_3d_skipped'] == 4 and res2['no_3d_by_role'] == {'ковёр': 1, 'ковер': 1, 'картина': 2} and keep2 == keep, res2)
-ok('роли нет нигде — остаётся', T.drop_ploskie(['z'], {'z': {}}, {})[0] == ['z'], None)
+ok('роли нет нигде — в 3D НЕ отправляется (Codex 10.12), строка и счётчик есть', T.drop_ploskie(['z'], {'z': {}}, {})[0] == [] and T.drop_no_3d_skus(['z'], {'z': {}}, {}, lambda s: None)[1]['no_3d_role_unknown'] == 1, None)
+k3, r3 = T.drop_no_3d_skus(['1_9@r2', '1_8'], {'1:9': {'role': 'ковёр'}, '1_8': {'role': 'диван'}}, {}, lambda s: None)
+ok('ключ «1:9» из inputs и «1_9@r2» из списка — один товар (ковёр отсеян), диван идёт', k3 == ['1_8'] and r3['no_3d_skipped'] == 1 and r3['no_3d_keys'] == ['1_9@r2'], (k3, r3))
+k4, r4 = T.drop_no_3d_skus(['1_9'], {'1:9': {}}, {'1:9': {'role': 'картина'}}, lambda s: None)
+ok('роль только в наборе под другим видом ключа — находится (картина отсеяна)', k4 == [] and r4['no_3d_skipped'] == 1, (k4, r4))
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

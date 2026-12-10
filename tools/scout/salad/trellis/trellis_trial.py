@@ -36,6 +36,9 @@ sys.path.insert(0, os.path.join(SCOUT, 'render_gpu'))
 sys.path.insert(0, HERE)
 import cutout_origin as CORIGIN  # noqa: E402 — метка происхождения входа формы (T-175/9): способ+версия цепочки, источник маски, код, хеши
 import asset_strategy as AS  # noqa: E402 — канон стратегий: список «никогда не 3D» (ковёр, картина) — `no_3d_roles`, один на все входы
+if SCOUT not in sys.path:
+    sys.path.insert(0, SCOUT)
+import no_3d_gate as NG  # noqa: E402 — единый разрешатель роли и сторож «ковёр — не 3D» (ключи всех источников нормализованы; роли нет → в 3D не отправляем)
 import kit_driver as KD  # noqa: E402 — общий вход «отправить задание» (post_job: таймаут по размеру тела, POST без ответа → вопрос воркеру)
 
 CARD = {'class_name': 'RTX 4090 (24 GB)', 'class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b'}
@@ -151,9 +154,10 @@ def put_c_summary_errors(summary: dict) -> list[str]:
 
 def drop_no_3d_skus(skus: list[str], inputs: dict, meta: dict | None = None, say_fn=None) -> tuple[list[str], dict]:
     """Ковёр и картина НЕ уходят в 3D (слово владельца, TG 4964/4611): список ролей — ЕДИНЫЙ канон `asset_strategy.no_3d_roles` (`rules/asset-strategies.json`), не второй список здесь.
-    Роль — из inputs.json, иначе из набора (`meta`); роли нет — остаётся. Настенное зеркало и шкаф с зеркалом идут (TG 4348).
-    → (оставшиеся, итог: no_3d_skipped, no_3d_by_role, no_3d_keys); строку на каждого пропущенного пишет сама функция."""
-    return AS.drop_no_3d(skus, lambda k: ((inputs.get(k) or {}).get('role') or ((meta or {}).get(k) or {}).get('role') or '').strip(), say=say_fn or say)
+    Роль — через ОБЩИЙ разрешатель `no_3d_gate.resolve_roles` (inputs.json → набор `meta` → БД; ключи «1:9»/«1_9»/«1_9@r2» — один товар); роли нет нигде — в 3D НЕ отправляем
+    (Codex 10.12: раньше «роли нет — остаётся»). Настенное зеркало и шкаф с зеркалом идут (TG 4348).
+    → (оставшиеся, итог: no_3d_skipped, no_3d_by_role, no_3d_keys, no_3d_role_unknown, no_3d_unknown_keys); строку на каждого пропущенного пишет сама функция."""
+    return NG.gate(skus, rows=inputs, meta=meta, say=say_fn or say, who='trellis_trial')
 
 
 def drop_ploskie(skus: list[str], inputs: dict, meta: dict | None = None) -> tuple[list[str], list[str]]:
