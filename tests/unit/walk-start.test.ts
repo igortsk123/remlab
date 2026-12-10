@@ -131,3 +131,29 @@ describe("тесные санузел и кладовка: камера в дв�
     expect(doorwayFrame({ poly: slot, openings: [{ ...portal, offsetCm: 10 }], items: [], canStand: (x, y) => wallDist(slot, x, y) >= 1 })).toBeNull();
   });
 });
+
+// Приёмка Codex 10.12: запасной выбор (встать негде) не ставит камеру ни в высокий предмет, ни за контур комнаты
+describe("запасной выбор камеры тесной комнаты", () => {
+  const ell: Pt[] = [[0, 0], [150, 0], [150, 40], [40, 40], [40, 150], [0, 150]];
+  const nowhere = (): boolean => false;
+
+  it("комната целиком под шкафом — камеры в шкафу нет, с проёмом и без", () => {
+    const small = rect(100, 55);
+    const items = [{ x: 50, y: 27.5, wCm: 100, dCm: 55, rot: 0, hCm: 240 }];
+    for (const openings of [[], [{ edge: 0, offsetCm: 20, widthCm: 60, kind: "opening" }]]) {
+      expect(startFrame({ poly: small, openings, items, canStand: nowhere, tight: true })).toBeNull();
+    }
+  });
+
+  it("Г-образная без дверей: середина по площади снаружи — камера всё равно внутри", () => {
+    const f = startFrame({ poly: ell, openings: [], items: [], canStand: nowhere, tight: true })!;
+    expect(insidePoly(ell, f.x, f.y)).toBe(true);
+  });
+
+  it("Г-образная со шкафом в углу: внутри контура и не в шкафу", () => {
+    const items = [{ x: 20, y: 20, wCm: 40, dCm: 40, rot: 0, hCm: 240 }];
+    const f = startFrame({ poly: ell, openings: [], items, canStand: nowhere, tight: true })!;
+    expect(insidePoly(ell, f.x, f.y)).toBe(true);
+    expect(Math.hypot(Math.max(f.x - 40, 0), Math.max(f.y - 40, 0))).toBeGreaterThanOrEqual(5);
+  });
+});

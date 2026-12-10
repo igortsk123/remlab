@@ -160,9 +160,36 @@ const DOOR_AIM_CM = 110;
 /** Предмет ближе этого по курсу закрывает кадр из проёма. */
 const DOOR_ITEM_NEAR_CM = 50;
 
+/** Ближе этого к высокому предмету камера не встаёт ни в каком режиме. */
+const EYE_GAP_CM = 5;
+/** Шаг поиска запасной точки внутри контура. */
+const FALLBACK_STEP_CM = 5;
+
+/** Камера не в высоком предмете (шкаф, пенал, холодильник) — обязательно и в запасном режиме (приёмка Codex 10.12). */
+const clearOfTall = (items: readonly StartItem[], x: number, y: number): boolean =>
+  items.every((o) => (o.elevCm ?? 0) + (o.hCm ?? 0) < TALL_CM || itemDist(o, x, y) >= EYE_GAP_CM);
+
+/** Точка внутри контура и не в высоком предмете: середина по площади, не годится (у непрямой комнаты она за стеной) — самая дальняя
+ *  от стен; такой нет — null. */
+function pointInside(poly: readonly Pt[], items: readonly StartItem[]): { x: number; y: number } | null {
+  const ok = (x: number, y: number): boolean => insidePoly(poly, x, y) && clearOfTall(items, x, y);
+  const c = centroid(poly);
+  if (ok(c.x, c.y)) return c;
+  const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+  let best: { x: number; y: number } | null = null, top = 0;
+  for (let x = Math.min(...xs) + FALLBACK_STEP_CM / 2; x < Math.max(...xs); x += FALLBACK_STEP_CM) {
+    for (let y = Math.min(...ys) + FALLBACK_STEP_CM / 2; y < Math.max(...ys); y += FALLBACK_STEP_CM) {
+      const wall = wallDist(poly, x, y);
+      if (wall > top && ok(x, y)) { top = wall; best = { x, y }; }
+    }
+  }
+  return best;
+}
+
 /** Точка в дверном проёме с самым свободным взглядом внутрь; ни из одной двери не видно дальше `min_view_cm` — null.
  *  `lastResort` — комната так мала, что внутри встать некуда (кладовка глубиной 55 см): любой порог, без `canStand` и `min_view_cm`;
- *  прежний запасной выбор ставил камеру снаружи, за створку двери соседней комнаты, и кадр был сплошным серым. */
+ *  прежний запасной выбор ставил камеру снаружи, за створку двери соседней комнаты, и кадр был сплошным серым. Внутри контура и не
+ *  в высоком предмете точка обязана быть и тогда. */
 export function doorwayFrame({ poly, openings, items, canStand, leafDeg = 30 }: StartInput, rules: TightRules = TIGHT, lastResort = false): StartFrame | null {
   const leaves = leafSegments(poly, openings, leafDeg);
   let best: StartFrame | null = null, top = -Infinity;
@@ -175,7 +202,7 @@ export function doorwayFrame({ poly, openings, items, canStand, leafDeg = 30 }: 
       for (const depth of DOOR_DEPTH_CM) {
         const u = o.offsetCm + o.widthCm / 2 + shift;
         const x = e.p[0] + e.ux * u + e.nx * depth, y = e.p[1] + e.uy * u + e.ny * depth;
-        if (!insidePoly(poly, x, y) || (!lastResort && !canStand(x, y))) continue;
+        if (!insidePoly(poly, x, y) || !clearOfTall(items, x, y) || (!lastResort && !canStand(x, y))) continue;
         const straight = (Math.atan2(e.nx, e.ny) * 180) / Math.PI;
         for (let turn = -DOOR_TURN_DEG; turn <= DOOR_TURN_DEG; turn += 5) {
           const heading = straight + turn;
@@ -202,8 +229,8 @@ export function doorwayFrame({ poly, openings, items, canStand, leafDeg = 30 }: 
     }
   }
   // у комнаты нет ни одной двери на контуре (дыра в чтении листа) — из середины в самую дальнюю сторону
-  if (!best && lastResort) {
-    const c = centroid(poly);
+  const c = !best && lastResort ? pointInside(poly, items) : null;
+  if (c) {
     for (let heading = 0; heading < 360; heading += 15) {
       const view = sightCm(poly, leaves, c.x, c.y, heading) ?? 0, h = (heading * Math.PI) / 180, far = Math.min(view, DOOR_AIM_CM);
       if (view > top) { top = view; best = { x: c.x, y: c.y, target: { x: c.x + Math.sin(h) * far, y: c.y + Math.cos(h) * far } }; }
