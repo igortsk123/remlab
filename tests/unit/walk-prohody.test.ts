@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Apartment, Room } from "@/contracts/apartment";
 import { walkKey } from "@/lib/viewer3d/flat-scene";
+import { setDoorLeafDeg, walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
+import { leafSegments } from "@/lib/viewer3d/walk-start";
 import { canStand, walkArea } from "@/lib/viewer3d/walk";
 import { planRoute } from "@/lib/viewer3d/walk-motion";
 
@@ -103,6 +105,49 @@ describe("проходы по проёмам контура", () => {
       const area = walkArea({ rooms: [a(), b(), p, q] } as unknown as Apartment);
       expect(canStand(area, 305, 1190)).toBe(true);
       expect(wall(area).some(Boolean)).toBe(false);
+    });
+  });
+
+  // приёмка проходов, советник 10.12 (P1): при 30° полотно перекрывало середину проёма, и камера на каждом переходе шла сквозь створку.
+  // В «Прогулке» двери открыты широко (`walkDoorLeafDeg`), створка преградой не служит — путь через проём обязан её обойти.
+  describe("путь через проём не пересекает створку", () => {
+    const cross = (p: [number, number], q: [number, number], a: { x: number; y: number }, b: { x: number; y: number }): boolean => {
+      const o = (u: { x: number; y: number }, v: { x: number; y: number }, w: { x: number; y: number }): number => (v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x);
+      const P = { x: p[0], y: p[1] }, Q = { x: q[0], y: q[1] };
+      return o(P, Q, a) * o(P, Q, b) < 0 && o(a, b, P) * o(a, b, Q) < 0;
+    };
+    const hits = (hinge: string | undefined, deg: number, route: { x: number; y: number }[]): number => {
+      const poly: [number, number][] = [[0, 0], [300, 0], [300, 400], [0, 400]];
+      const leaves = leafSegments(poly, [{ kind: "door", edge: 1, offsetCm: 150, widthCm: 80, ...(hinge ? { hinge } : {}) }], deg);
+      let n = 0;
+      for (let i = 1; i < route.length; i++) for (const [p, q] of leaves) if (cross([route[i - 1]!.x, route[i - 1]!.y], [route[i]!.x, route[i]!.y], { x: p[0], y: p[1] }, { x: q[0], y: q[1] })) n += 1;
+      return n;
+    };
+    const routes = (door: object): { x: number; y: number }[][] => {
+      const area = walkArea(flat([door]));
+      return [from, { x: 150, y: 160 }, { x: 150, y: 225 }].flatMap((f) => [to, { x: 560, y: 160 }, { x: 560, y: 225 }].map((t) => [f, ...(planRoute(area, f, t) ?? [])]));
+    };
+
+    it("в прогулке (99°) ни один путь из комнаты в комнату не режет створку — обе петли", () => {
+      for (const hinge of [undefined, "right"]) {
+        for (const r of routes({ ...door, ...(hinge ? { hinge } : {}) })) {
+          expect(r.length).toBeGreaterThan(1);
+          expect(hits(hinge, walkDoorLeafDeg(), r), `hinge=${hinge} ${JSON.stringify(r)}`).toBe(0);
+        }
+      }
+    });
+
+    it("при 30° (вид сверху, план) тот же путь створку режет — тест не пустой", () => {
+      expect(hits(undefined, 30, routes(door)[0]!)).toBe(1);
+      expect(hits("right", 30, routes({ ...door, hinge: "right" })[0]!)).toBe(1);
+    });
+
+    it("страница этажей просит 30°, прогулка всё равно открывает двери широко", () => {
+      setDoorLeafDeg(30);
+      try {
+        expect(walkDoorLeafDeg()).toBeGreaterThanOrEqual(90);
+        expect(hits(undefined, walkDoorLeafDeg(), routes(door)[0]!)).toBe(0);
+      } finally { setDoorLeafDeg(null); }
     });
   });
 

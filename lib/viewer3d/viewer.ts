@@ -38,7 +38,8 @@ import { SwapGhosts, standsOn } from "@/lib/viewer3d/swap-ghost";
 import { buildRoom, contoursBesides, buildSurroundings } from "@/lib/viewer3d/rooms";
 import { boxPoints, livePitchDeg, liveSpot, lookPitchRange, LIVE_EYE_CM, type LiveBand, type LivePoint } from "@/lib/viewer3d/live-eye";
 import { blocksWalk, BODY_CM, canStand, frameSpot, inRooms, nearestStandable, obstacleDistanceCm, walkArea, walkRoomAt, type WalkArea } from "@/lib/viewer3d/walk";
-import { getDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
+import { getDoorLeafDeg, walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
+import { poseDoorLeaves } from "@/lib/viewer3d/openings";
 import { isTightRoom, startFrame } from "@/lib/viewer3d/walk-start";
 import { followRoute, newRoute, planRoute, slideStep, type RouteState, type SlideMemo } from "@/lib/viewer3d/walk-motion";
 import { chooseAim, isShadeOverlay, seeThroughWins, type WalkHits } from "@/lib/viewer3d/walk-aim";
@@ -504,6 +505,12 @@ export class FlatViewer {
     this.shellExtras();
     this.indexCutWalls();
     this.cutawayLook();
+    this.poseDoors();
+  }
+
+  /** Угол открытых створок по режиму камеры: в прогулке — широко (камера идёт сквозь проём), сверху и в фото — как на странице (`walkDoorLeafDeg`). */
+  private poseDoors(): void {
+    poseDoorLeaves(this.scene, this.viewMode === "walk" ? walkDoorLeafDeg() : getDoorLeafDeg());
   }
 
   /** Тень мебели на полу и шторы — по комнатам квартиры; пересоздаются с оболочкой (комнаты могли смениться). */
@@ -987,6 +994,7 @@ export class FlatViewer {
   setViewMode(mode: "walk" | "top"): void {
     if (this.viewMode === mode) return;
     this.viewMode = mode;
+    this.poseDoors();
     this.walkBlend = null;
     this.photo = null;
     applyPhotoShift(this.camera, 0); // сдвиг объектива — только у фото-позы
@@ -1051,6 +1059,7 @@ export class FlatViewer {
       });
     }
     this.viewMode = "photo";
+    this.poseDoors();
     this.walkBlend = null;
   }
 
@@ -1174,6 +1183,7 @@ export class FlatViewer {
     const eye0 = this.photo ? this.liveRay(this.photo).eye[1] : EYE_CM;
     const fov0 = this.camera.fov;
     this.viewMode = "walk";
+    this.poseDoors();
     this.photo = null;
     this.poseAnim = null;
     applyPhotoShift(this.camera, 0);
@@ -1741,7 +1751,7 @@ export class FlatViewer {
     // без голой стены во весь кадр и не в окно (`walk-start.ts`). Не нашлось точки — прежний выбор ниже.
     if (room.poly && room.poly.length >= 3) {
       const st = startFrame({ poly: room.poly as [number, number][], openings: room.polyOpenings ?? [], items: obstacles, tvs,
-        canStand: (x, y) => canStand({ ...this.area, bodyCm: BODY_CM }, x, y), tight: isTightRoom(room as Parameters<typeof isTightRoom>[0]), leafDeg: getDoorLeafDeg() });
+        canStand: (x, y) => canStand({ ...this.area, bodyCm: BODY_CM }, x, y), tight: isTightRoom(room as Parameters<typeof isTightRoom>[0]), leafDeg: walkDoorLeafDeg() });
       if (st) { best = { x: st.x, y: st.y }; lookAt = st.target; }
     }
     for (const cand of best ? [] : candidates) {

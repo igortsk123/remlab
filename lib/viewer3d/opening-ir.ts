@@ -199,6 +199,30 @@ export function getDoorLeafDeg(): number {
   return doorLeafDeg ?? DEFAULT_DOOR_LEAF_DEG;
 }
 
+/**
+ * УГОЛ ДВЕРИ В «ПРОГУЛКЕ» (приёмка проходов, советник 10.12, TG 3801): камера идёт сквозь проём, а полотно при 30° перекрывает его
+ * середину на ~23 см (дверь 80 см) — на каждом переходе кадр упирался в створку. Поэтому в режиме прогулки межкомнатные двери открыты
+ * широко (не уже 90°, прежние 99°); виды сверху, фото и 2D-план остаются на угле страницы (`getDoorLeafDeg`). Одно правило на все двери:
+ * `Viewer` ставит створки по режиму (`poseDoorLeaves`), створку преградой не делаем — при 30° щель меньше тела и закрылись бы все двери.
+ */
+export const WALK_DOOR_LEAF_MIN_DEG = 90;
+export function walkDoorLeafDeg(): number {
+  const d = getDoorLeafDeg();
+  return d >= WALK_DOOR_LEAF_MIN_DEG ? d : DEFAULT_DOOR_LEAF_DEG;
+}
+
+/**
+ * Поворот группы полотна (`IrGroup.rotYDeg`), построенной на угол `builtDeg`, — под угол `wantDeg`. Полотно с петлями у u0 стоит на
+ * ±θ, у u1 — на ±(180° − θ) (`doorIR`); какой из двух случаев, видно по самому повороту. Закрытое (0) не трогаем. При θ = 90° случаи
+ * неразличимы, но тогда и менять нечего: ширше 90° створку не открываем (`walkDoorLeafDeg`).
+ */
+export function leafRotYDeg(rotYDeg: number, builtDeg: number, wantDeg: number): number {
+  if (rotYDeg === 0 || builtDeg === wantDeg) return rotYDeg;
+  const a = Math.abs(rotYDeg);
+  const atStart = Math.abs(a - builtDeg) <= Math.abs(a - (180 - builtDeg));
+  return Math.sign(rotYDeg) * (atStart ? wantDeg : 180 - wantDeg);
+}
+
 /** Как стоит полотно: петли у u0 или у u1 (`hinge`), створка в комнату или наружу (`swingCm === 0`), входная — закрыта;
  *  `double` — двустворчатая (две створки по половине проёма). */
 interface LeafPose {
