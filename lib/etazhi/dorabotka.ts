@@ -234,8 +234,8 @@ export function zakonchit(b: DorabotkaWorkerIn, now = new Date()): Promise<boole
     if (!z || z.status !== "running" || z.lease !== b.lease) return false;
     const base = { ...z, updatedAt: now.toISOString(), lease: null, leaseUntil: null };
     if (b.ishod === "gotovo") {
-      const { versiya, plan, result, vne, izmeneniya, zametki, sek } = b;
-      await zapisat({ ...base, status: "done", prichina: null, itog: { versiya, plan, result, vne, izmeneniya, zametki, sek } });
+      const { versiya, plan, result, bylo, vne, izmeneniya, zametki, sek } = b;
+      await zapisat({ ...base, status: "done", prichina: null, itog: { versiya, plan, result, bylo, vne, izmeneniya, zametki, sek } });
     } else if (b.ishod === "pozzhe") {
       await zapisat({ ...base, status: "queued", attempts: Math.max(0, z.attempts - 1), prichina: b.prichina });
     } else {

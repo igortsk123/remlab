@@ -33,16 +33,18 @@ const izmeneniya: Izmenenie[] = [
   { uroven: "L1", vid: "ploshchad", chto: "izmeneno", v_ramke: false, bylo: kontur(0, 5), stalo: kontur(0, 4) },
 ];
 
-export const ITOG: Omit<Itog, "versiya"> = {
-  plan: stalo,
+/** План и сборка листа, как их отдаёт воркер. */
+const sborka = (p: ReturnType<typeof plan>) => ({
+  plan: p,
   result: {
     panels: [{
       id: "p0", openings: [], walls: [],
-      rooms: stalo.levels[0]!.rooms.map((r, i) => ({ id: `p0-r${i}`, name: r.name, contour: r.polygon.map(([a, b]) => [a! * 100, b! * 100]) })),
+      rooms: p.levels[0]!.rooms.map((r, i) => ({ id: `p0-r${i}`, name: r.name, contour: r.polygon.map(([a, b]) => [a! * 100, b! * 100]) })),
     }],
   },
-  izmeneniya,
-};
+});
+
+export const ITOG: Omit<Itog, "versiya"> = { ...sborka(stalo), bylo: sborka(plan(5, "Спальня")), izmeneniya };
 
 const kartochka = (n: string, svg: number) => `<article class="card" data-walk="walk/${n}.json"><h2>${n}</h2><figure class="col"><img src="sheet/${n}.svg" alt=""></figure>` +
   `<figure class="col">${Array.from({ length: svg }, (_, i) => `<img src="svg/${n}-${i}.svg" alt="">`).join("")}</figure></article>`;

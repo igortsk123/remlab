@@ -141,6 +141,8 @@ for (const e of EKRANY) {
 
       await expect(knopka(page, "Оставить")).toBeVisible();
       await expect(page.locator(".para .stalo img")).toBeVisible();
+      // «Было» рисуется тем же кодом, что «Стало» (метка — стили рисунка /try), а не картинкой страницы, собранной раньше
+      if (itog.bylo) for (const pol of ["bylo", "stalo"]) await expect(page.locator(`.para .${pol} img`)).toHaveAttribute("src", /--color-bg-primary/);
       await kadr(page, `${e.imya}-06-stalo`);
       const vne = itog.izmeneniya!.filter((i) => !i.v_ramke).length;
       await knopka(page, `Изменено вне рамки: ${vne} · показать`).click();
