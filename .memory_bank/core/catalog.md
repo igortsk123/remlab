@@ -3,7 +3,7 @@ tier: 1
 topic: catalog
 scope: Каталог — загрузка из фидов/API, свежесть, сторожа
 tier2: "../domain/catalog-enrichment.md"
-updated: 2026-12-09
+updated: 2026-12-10
 importance: high
 source: manual
 status: working
@@ -29,9 +29,9 @@ API (`catalog_api_sync.py`, ежедневно, ADR-0239) — `charge`, пуст
 **Дельта (`load3.py:HASH_VERSION` = 10; смена правил `dim_resolver` — подъём, сторож `RULES_FINGERPRINT`):** text/geometry/image/attrs → `stale`
 (commercial и image_hd — счётчики), смена контракта → baseline. Исчез → `missing`; 3 прогона подряд (`missing_runs`) → `archived`.
 Порог «< 70 %» — по магазину против последнего успеха (`catalog_import_runs`).
-Карантин фидов — `feed_guard.py` (30–54 ч `degraded` грузится; `stale/broken/empty` — пропуск). Обогащение `enrich.py --vision` — ежедневно (кроме `openai.off`), ≤200, сперва товары банков (`enrich.py:daily_pick`).
+Карантин фидов — `feed_guard.py`; обогащение — `enrich.py --vision` ежедневно (Tier 2).
 
-**Мёртвые фото (T-20261209/10):** магазин сменил адреса — `page_photo.py` берёт новое фото со страницы (только товары без меша); товарам с мешем адрес меняют лишь с доказательством, что фото то же (`photo_proof.py`, пока только `--dry`); долю мёртвых по магазинам раз в сутки меряет `photo_dead_watch.py` (> 30 % → `DIGEST:!`); пороги — `rules/page-photo.json`; выпавшая роль — `role_funnel.py` в журнале сборки.
+**Мёртвые фото** — `tools/scout/page_photo.py`, `tools/scout/photo_proof.py`; Tier 2 § «10.12».
 
 **Наличие и размеры** — [[stock-and-dims]] (без размеров — карантин, ADR-0309, `dimless.py`).
 
