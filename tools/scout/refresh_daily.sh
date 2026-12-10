@@ -352,6 +352,8 @@ STEP_DB_WAIT=60 step price_truth "$PY" price_truth.py
 STEP_DB_WAIT=60 step pool_photos "$PY" img_alive.py --pool --minutes "${PHOTO_SWEEP_MIN:-25}"
 # фото товаров комнат — то же правило и кэш, писатель `room_catalog.photo_alive` (T-20261106-84); показ комнат его читает
 step rooms_alive "$PY" img_alive.py --rooms --minutes "${ROOMS_ALIVE_MIN:-10}"
+# доля мёртвых фото по магазину — тревога в сводку (совет 299: у «Твоего дома» 95,7 % висели 10 дней молча)
+step photo_dead_watch "$PY" photo_dead_watch.py
 
 # 3. Отпечатки картинок по кэшу — бесплатно, ловит «URL сменился, картинка та же»
 step phash "$PY" phash.py --from-cache

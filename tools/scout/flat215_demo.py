@@ -1533,6 +1533,10 @@ def choose_banks(flat: dict, sets: list, ranked: dict) -> tuple[list, dict, list
             print(f'WARN:demo_style_dropped: стиль «{style}»: полного варианта нет ({", ".join(why["missing"])}) — не публикуем',
                   flush=True)
             incomplete.append(why)
+    empty = [r for r in DF.CORE if any(r in w['missing'] for w in incomplete)]
+    if empty:   # на какой ступени отбора кончились товары этой роли (совет 299)
+        import role_funnel
+        print('\n'.join(role_funnel.report(empty, sets)), flush=True)
     _write_demo_sets(sets)
     return banks[:6], journal, incomplete
 

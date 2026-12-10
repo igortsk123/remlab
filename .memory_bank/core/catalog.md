@@ -31,6 +31,8 @@ API (`catalog_api_sync.py`, ежедневно, ADR-0239) — `charge`, пуст
 Порог «< 70 %» — по магазину против последнего успеха (`catalog_import_runs`).
 Карантин фидов — `feed_guard.py` (30–54 ч `degraded` грузится; `stale/broken/empty` — пропуск). Обогащение `enrich.py --vision` — ежедневно (кроме `openai.off`), ≤200, сперва товары банков (`enrich.py:daily_pick`).
 
+**Мёртвые фото (T-20261209/10):** магазин сменил адреса — `page_photo.py` берёт новое фото со страницы (только товары без меша); товарам с мешем адрес меняют лишь с доказательством, что фото то же (`photo_proof.py`, пока только `--dry`); долю мёртвых по магазинам раз в сутки меряет `photo_dead_watch.py` (> 30 % → `DIGEST:!`); пороги — `rules/page-photo.json`; выпавшая роль — `role_funnel.py` в журнале сборки.
+
 **Наличие и размеры** — [[stock-and-dims]] (без размеров — карантин, ADR-0309, `dimless.py`).
 
 **Стили и готовность к мешам (ADR-0237/0238).** `style_score.py` (правила → CLIP → `gpt-6-luna`) пишет в `product_style_scores`;
