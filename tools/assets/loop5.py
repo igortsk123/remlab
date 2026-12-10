@@ -866,7 +866,8 @@ def main(argv=None) -> int:
         raise SystemExit('нет товаров: --skus не совпал с золотыми')
     skus, no_3d = gate_skus(rules, skus)                   # ковёр и картина — не 3D (слово владельца, канон `no_3d_roles`): до деления по нодам, ворот и денег; счётчик — в summary.json
     if not skus:
-        raise SystemExit(f'все товары — «не 3D» (ковёр, картина; пропущено {no_3d["no_3d_skipped"]}): круг не нужен')
+        raise SystemExit(f'круг не нужен: все товары отсечены сторожем «не 3D» — ковёр/картина {no_3d["no_3d_skipped"]}, роль не определена {no_3d.get("no_3d_role_unknown", 0)} '
+                         f'(неизвестная роль в 3D не идёт: дайте `role` в строке входа или каталоге)')
     sha = resolve_sha(a.code_ref)
     base = base_dirs(rules, skus)
     bad = need_files(a.start, base)
