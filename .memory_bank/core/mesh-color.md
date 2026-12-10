@@ -23,14 +23,16 @@ review_after: 2027-01-09
 **Мерка.** Рендер БЕЗ света (`UNLIT=1`, `tools/scout/mesh_render.py`) против фото, разница в стопах + гейт на коллапс (чёрный: `tools/scout/salad/color_o2.py:COLLAPSE_Y`);
 знак совпал с 43 слепыми отметками в 89% (`archive/evidence/owner-marks-mesh-color-0109.txt`).
 
-**CAL (13.11, T-49):** поправка светлоты видов до запекания `tools/scout/salad/mv_color_cal.py` — влита, в боевых группах выключена.
+**Поправка Pixal3D** (принята 3/3, TG 4992): полная L+a+b по материалам, сверка без света — Tier 2 § «Pixal3D 10.12».
+
+**CAL (T-49):** `tools/scout/salad/mv_color_cal.py` — влита, в боевых выключена.
 
 **ADR-0185:** часть промаха — свет на sRGB (`SCENE3D_LIGHT_LINEAR=1`); без карты — `meshes.ts` `fallbackMeshColor`.
 
 **Рычаги.** Перепокраска формы (paint = 42% задания) — **`shape.glb` живёт ≤14 сут, кроме очереди перегона/перекраски
 (`tools/scout/rules/dev-disk.json`), у прочих — только перегон**. **К8:** отложен; `tools/scout/mesh_color_check.py` метит, `room_bindings.py`
 прячет вариант семьи на чужом меше; дальше (TG 1614) — правка только сильно расходящихся с фото.
-Плюс сдвиг экспозиции входа (`photo_color.shift_exposure`, `tools/scout/salad/exposure_plan.py`, `HARD` 0.45; покраска реагирует ~0.8 ст. на ступень).
+Плюс сдвиг экспозиции входа (`tools/scout/salad/exposure_plan.py`; детали — Tier 2).
 
 **Подкраска `sku.tint` (mcg-v3):** опорная часть `tools/scout/mesh_color_check.py:anchor_part` (урок 710). Перекраска — ADR-0445; у семейств
 с tint — только через гейт по всем вариантам `tools/scout/salad/recolor_variants_gate.py` (ADR-0446, урок 727), запись на живое —
