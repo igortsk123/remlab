@@ -4069,6 +4069,8 @@ function variantCount(v){ return totalsOf(variantProducts(v)).n; }
 const isBoxItem=i=>!!(i&&i.strategy==='opus_box');
 // «пока без модели» — не про плоскости: ковёр, картина, зеркало — это фото товара на плоскости, другой модели им не будет
 const trNoModelNote=(noMsid,i)=>!!noMsid&&!(i&&i.strategy==='procedural_plane');
+// плоскость с ценой — товар: входит в сумму комнаты, значит цена и ссылка в строке есть (директор 10.12); без цены (зеркало) — как коробка
+const trFlatGoods=(i,a)=>!!(i&&i.strategy==='procedural_plane'&&a&&a.price>0);
 function variantBoxes(v){ return (variantItems(v)||[]).filter(isBoxItem).length; }
 function boxesWord(k){ const en=LANG==='en', one=en?'box':'коробка', few=en?'boxes':'коробки', many=en?'boxes':'коробок';
   return k+' '+(en?(k===1?one:many):(k%10===1&&k%100!==11?one:(k%10>=2&&k%10<=4&&(k%100<10||k%100>=20)?few:many))); }
@@ -9462,11 +9464,11 @@ function shotListHtml(s){
           // условная ткань (T-74/2) — с пометкой «у окна, вид условный», как в списке декора (`decorRows`)
           `<span>${own&&isCloth3d(own)?baseRole(a.role)+' · '+decorWhere(own):isSoft(a.role)?baseRole(a.role):(a.role||'')}${itemShop(a)?' · '+itemShop(a):''}${(a.qty||1)>1?' · '+a.qty+' шт.':''}${trNoModelNote(box,own)?' · пока без модели':''}</span>`+
           swatchRow(own&&(own.sku&&own.sku.name?own.sku:skuOf(own)),a.role)+`</div>`+
-          `<div class="p">${box?'':money(a.price)}</div>`+
+          `<div class="p">${box&&!trFlatGoods(own,a)?'':money(a.price)}</div>`+
           // действия — своей строкой под фото и текстом: цена их не сжимает (`.row>.acts`, demo-26 Г)
           `<span class="acts">`+
             (own&&own.strategy!=='ceiling_over'&&!box?`<button class="lnk" data-rep="${k}">Заменить</button>`:'')+   // люстра — без замены (T-66); нет кнопки — нет и в карточке
-            (itemUrl(a)?`${own&&own.strategy!=='ceiling_over'?' · ':''}<a href="${itemUrl(a)}" target="_blank" rel="noopener">В магазин</a>`:'')+
+            (itemUrl(a)?`${own&&own.strategy!=='ceiling_over'&&!box?' · ':''}<a href="${itemUrl(a)}" target="_blank" rel="noopener">В магазин</a>`:'')+
           `</span></div>`;}).join('')+
       `</div>`;
 }
@@ -15571,8 +15573,8 @@ function quizPick(rule, answers, available, styleColours){
       var url=typeof itemUrl==='function'?itemUrl(a):'';
       return '<div class="vkRow">'+(a.img?'<img src="'+esc(a.img)+'" alt="" loading="lazy">':'<div class="vkNo"></div>')
         +'<div class="vkT"><b>'+esc(typeof itemName==='function'?itemName(a,a.role):a.name)+'</b><span>'+esc(meta)+'</span>'
-        +(url&&!boxy?'<a href="'+esc(url)+'" target="_blank" rel="noopener">'+T('В магазин','To the shop')+'</a>':'')+'</div>'
-        +'<div class="vkP">'+(boxy?'':esc(money(a.price)))+'</div></div>';
+        +(url&&(!boxy||trFlatGoods(own,a))?'<a href="'+esc(url)+'" target="_blank" rel="noopener">'+T('В магазин','To the shop')+'</a>':'')+'</div>'
+        +'<div class="vkP">'+(boxy&&!trFlatGoods(own,a)?'':esc(money(a.price)))+'</div></div>';
     }).join(''):'';
     var head='<button type="button" class="vkSH" id="vkSH" aria-expanded="false"><span class="vkSN">'+esc(name)+'</span><span class="vkSS">'+(g?T('Товары','Goods')+' · '+g.all.length+' · '+esc(money(g.sum)):'')+'</span><span class="vkSC" aria-hidden="true">▲</span></button>';
     box.innerHTML=head+'<div class="vkSL">'+(rows||'<div class="vkEmpty">'+T('В этой комнате пока нет товаров','No goods in this room yet')+'</div>')+'</div>'

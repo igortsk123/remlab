@@ -72,3 +72,19 @@ describe("подпись «пока без модели»", () => {
     expect(html.match(/пока без модели':/g)).toHaveLength(1);
   });
 });
+
+describe("цена у плоскостей с фото", () => {
+  const src = cut("const trFlatGoods=", "\n");
+  const goods = (strategy: string, price: number | null) =>
+    run<boolean>(`${src}\nreturn trFlatGoods(${JSON.stringify({ strategy })},${JSON.stringify({ price })});`, {});
+  it("ковёр с ценой — товар; зеркало без цены и коробка — нет", () => {
+    expect(goods("procedural_plane", 7690)).toBe(true);
+    expect(goods("procedural_plane", null)).toBe(false);
+    expect(goods("procedural_plane", 0)).toBe(false);
+    expect(goods("opus_box", 7690)).toBe(false);
+  });
+  it("оба списка берут одно правило; точка перед «В магазин» — только после «Заменить»", () => {
+    expect(html.match(/trFlatGoods\(own,a\)/g)).toHaveLength(3);
+    expect(html).toContain("own.strategy!=='ceiling_over'&&!box?' · ':''");
+  });
+});
