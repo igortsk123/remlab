@@ -21,6 +21,7 @@ import random
 import re
 import subprocess
 import sys
+import mesh_photo as MP  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -85,12 +86,12 @@ def _model_key():
 
 def sample() -> int:
     model_key = _model_key()  # дедуп семейств как в бою
-    raw = rows("""select l.role, p.shop_mid, p.external_id, p.name, coalesce(p.image_url_hd, p.image_url), p.shop,
+    raw = rows(f"""select l.role, p.shop_mid, p.external_id, p.name, {MP.photo_sql('p')}, p.shop,
                          coalesce(p.params->>'Стиль',''), coalesce(s.scores::text,'')
                     from lr_roles l join products p using (shop_mid, external_id)
                     left join product_style_scores s using (shop_mid, external_id)
                    where l.role is not null and p.in_stock and coalesce(p.photo_alive, true)
-                     and coalesce(p.image_url_hd, p.image_url) is not null""")
+                     and {MP.photo_sql('p')} is not null""")
     fams: dict = {}
     for r in raw:
         k = (r[5], model_key(r[3]))

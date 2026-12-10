@@ -41,6 +41,7 @@ HUNGRY_STYLE_MIN = float(HUNGRY['style_min'])                         # 6,0 — 
 STARVING_BELOW = int(RULES['starving_below'])                         # минимум замен в полосе на пару (один источник с `tests_chain`/`demo_band`)
 import price_tiers as PT                                              # ценовые ступени роли — одно место правила границ
 import decor_dims                                                    # правило размеров настольного декора по типу
+import mesh_photo as MP  # noqa: E402
 SEGMENTS_ON = os.environ.get('DEMO_SWAP_SEGMENTS', '1') != '0'        # 0 — откат на группу «подкатегория × стиль» (потолок на все цены)
 STYLES = ('лофт', 'сканди', 'джапанди', 'минимализм', 'неоклассика', 'современный')
 # роли, которые демо расставляет объёмными моделями (ковры и прочее плоское — вклейкой)
@@ -70,7 +71,7 @@ with cand as (
          coalesce(p.mesh_family_rep, p.shop_mid||':'||p.external_id) as rep,
          coalesce(e.payload->'model'->>'functional_subtype', p.cat_role) as sub,
          s.style, p.cat_role, coalesce(p.name,'') as name, coalesce(p.shop,'') as shop,
-         coalesce(p.image_url_hd, p.image_url) as img, p.url, coalesce(p.price_shown_rub, p.price_rub) as price,
+         {MP.photo_sql('p')} as img, p.url, coalesce(p.price_shown_rub, p.price_rub) as price,
          coalesce(p.w_cm, p.dia_cm) as w_cm, coalesce(p.d_cm, p.dia_cm) as d_cm, p.h_cm, coalesce(e.quality, 0) as q,
          coalesce((ps.scores->>s.style)::numeric, 0) as st_score, coalesce(ps.universal, false) as uni
     from products p
@@ -81,7 +82,7 @@ with cand as (
      and {"" if any_mesh else "p.mesh_status = 'ready' and "}p.in_stock and p.status = 'active'
      -- круглое (столик, пуф, кашпо) — диаметр за обе стороны: общая норма размеров (verify 14.10, conv-03)
      and coalesce(p.w_cm, p.dia_cm) is not null and coalesce(p.d_cm, p.dia_cm) is not null and p.h_cm is not null{decor_dims.sql_not_round(ROLES)}
-     and coalesce(p.image_url_hd, p.image_url) is not null and coalesce(p.photo_alive, true)  -- conv-05
+     and {MP.photo_sql('p')} is not null and coalesce(p.photo_alive, true)  -- conv-05
      -- СТИЛЬ — БАЛЛ 0–10 ≥ порога (conv-03, ADR-0245/0271; rules/demo-swap.json), а не ступень обогащения;
      -- «универсальный» без исключения — тоже по баллу, но ниже в порядке
      and coalesce((ps.scores->>s.style)::numeric, 0) >= {in_style_min}),
@@ -104,7 +105,7 @@ def rug_sql(in_style_min: float = IN_STYLE_MIN, with_score: bool = False) -> str
     return f"""
 with cand as (
   select p.shop_mid||':'||p.external_id as sku, s.style, coalesce(p.name,'') as name, coalesce(p.shop,'') as shop,
-         coalesce(p.image_url_hd, p.image_url) as img, p.url, coalesce(p.price_shown_rub, p.price_rub) as price,
+         {MP.photo_sql('p')} as img, p.url, coalesce(p.price_shown_rub, p.price_rub) as price,
          greatest(p.w_cm, p.d_cm) as w_cm, least(p.w_cm, p.d_cm) as d_cm, coalesce(e.quality, 0) as q,
          coalesce((ps.scores->>s.style)::numeric, 0) as st_score, coalesce(ps.universal, false) as uni
     from products p
@@ -113,7 +114,7 @@ with cand as (
     cross join lateral (select unnest(array[{_lit(STYLES)}]) as style) s
    where p.cat_role = '{RUG}' and p.in_stock and p.status = 'active'
      and p.w_cm is not null and p.d_cm is not null
-     and coalesce(p.image_url_hd, p.image_url) is not null and coalesce(p.photo_alive, true)
+     and {MP.photo_sql('p')} is not null and coalesce(p.photo_alive, true)
      and coalesce((ps.scores->>s.style)::numeric, 0) >= {in_style_min}),
 ranked as (
   select *, row_number() over (partition by style order by uni asc, q desc, st_score desc, price asc nulls last, sku) as rn from cand)
@@ -130,14 +131,14 @@ def universal_rug_sql() -> str:
     flag = 'and coalesce(ps.universal, false)' if UNI_RUG.get('universal_flag') else ''
     return f"""
 select p.shop_mid||':'||p.external_id as sku, p.shop_mid||':'||p.external_id, '{RUG}', '', '{RUG}', coalesce(p.name,''),
-       coalesce(p.shop,''), coalesce(p.image_url_hd, p.image_url), p.url,
+       coalesce(p.shop,''), {MP.photo_sql('p')}, p.url,
        coalesce(coalesce(p.price_shown_rub, p.price_rub)::text,''), greatest(p.w_cm, p.d_cm), least(p.w_cm, p.d_cm), 1
   from products p
   join product_enrichment e using (shop_mid, external_id)
   join product_style_scores ps using (shop_mid, external_id)
  where p.cat_role = '{RUG}' and p.in_stock and p.status = 'active'
    and p.w_cm is not null and p.d_cm is not null
-   and coalesce(p.image_url_hd, p.image_url) is not null and coalesce(p.photo_alive, true)
+   and {MP.photo_sql('p')} is not null and coalesce(p.photo_alive, true)
    and e.payload->'model'->>'primary_color' in ({_lit(UNI_RUG['colors'])})
    and e.payload->'model'->'specific'->>'rug_pattern' in ({_lit(UNI_RUG['patterns'])})
    {flag}
@@ -189,7 +190,7 @@ def soft_sql(role: str, in_style_min: float = IN_STYLE_MIN) -> str:
     return f"""
 with cand as (
   select p.shop_mid||':'||p.external_id as sku, s.style, coalesce(p.name,'') as name, coalesce(p.shop,'') as shop,
-         coalesce(p.image_url_hd, p.image_url) as img, p.url, coalesce(p.price_shown_rub, p.price_rub) as price,
+         {MP.photo_sql('p')} as img, p.url, coalesce(p.price_shown_rub, p.price_rub) as price,
          coalesce(p.w_cm, 0) as w_cm, coalesce(p.d_cm, 0) as d_cm, coalesce(p.h_cm, 0) as h_cm, coalesce(e.quality, 0) as q,
          coalesce((ps.scores->>s.style)::numeric, 0) as st_score, coalesce(ps.universal, false) as uni,
          coalesce(e.payload->'model'->>'image_type', '') in ('товар_в_интерьере', 'несколько_товаров') as scene
@@ -199,7 +200,7 @@ with cand as (
     cross join lateral (select unnest(array[{_lit(STYLES)}]) as style) s
    where p.cat_role = {_lit([role])} and p.in_stock and p.status = 'active'
      and p.url is not null and coalesce(p.price_shown_rub, p.price_rub) is not null
-     and coalesce(p.image_url_hd, p.image_url) is not null and coalesce(p.photo_alive, true)
+     and {MP.photo_sql('p')} is not null and coalesce(p.photo_alive, true)
      and coalesce((ps.scores->>s.style)::numeric, 0) >= {in_style_min}),
 ranked as (
   select *, row_number() over (partition by style order by uni asc, scene asc, q desc, st_score desc, price asc nulls last, sku) as rn

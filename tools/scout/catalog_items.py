@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import mesh_photo as MP  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = os.path.join(HERE, 'rules', 'catalog-item.schema.json')
@@ -192,7 +193,7 @@ def product_item(r: list, room_type: str, flag_names: list) -> CatalogItem:
         dims={'w': _f(r[8]), 'd': _f(r[9]), 'h': _f(r[10]), 'len': _f(r[11]), 'dia': _f(r[12]), 'sleep_w': None,
               'sleep_l': None, 'source': r[13], 'footprint_ok': None, 'note': None,
               'h_evidence': {'source': r[14], 'cm': r[15], 'drop_min': r[16]}},
-        photo={'url': r[17], 'url_hd': r[18], 'best': r[18] if r[18] is not None else r[17], 'alive': _b(r[19]),
+        photo={'url': r[17], 'url_hd': r[18], 'best': MP.pick(r[18], r[17])[0], 'alive': _b(r[19]),
                'revision': None},
         style=json.loads(r[28]) if r[28] is not None else None,
         asset={'mesh_status': r[26], 'mesh_url': r[27], 'revision': None, 'defect': None},
@@ -201,7 +202,7 @@ def product_item(r: list, room_type: str, flag_names: list) -> CatalogItem:
 
 
 ROOM_CATALOG_COLS = ("role, shop_mid, external_id, name, shop, brand, price_rub, w_cm, d_cm, h_cm, sleep_w_cm, sleep_l_cm, "
-                     "footprint_ok, dims_note, image_url, image_url_hd, coalesce(image_url_hd, image_url), url")
+                     f"footprint_ok, dims_note, image_url, image_url_hd, {MP.photo_sql(None)}, url")
 N_ROOM = 18
 
 

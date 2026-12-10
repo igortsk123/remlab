@@ -17,6 +17,7 @@ import os
 import re
 import statistics
 import sys
+import mesh_photo as MP  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES_PATH = os.path.join(HERE, 'rules', 'price-segments.json')
@@ -100,13 +101,13 @@ select p.cat_role, p.shop_mid, p.external_id, coalesce(p.mesh_family_rep, ''), c
        coalesce(p.price_shown_rub, p.price_rub)
   from products p
  where p.in_stock and p.status = 'active' and coalesce(p.price_shown_rub, p.price_rub) > 0
-   and coalesce(p.image_url_hd, p.image_url) is not null and coalesce(p.photo_alive, true) {where_role}"""
+   and {MP.photo_sql('p')} is not null and coalesce(p.photo_alive, true) {where_role}"""
     if rooms:
-        sql += """
+        sql += f"""
 union
 select c.role, c.shop_mid, c.external_id, '', coalesce(c.name, ''), coalesce(c.w_cm, 0), c.price_rub
   from room_catalog c
- where c.room in ('bedroom', 'hall') and c.price_rub > 0 and coalesce(c.image_url_hd, c.image_url) is not null
+ where c.room in ('bedroom', 'hall') and c.price_rub > 0 and {MP.photo_sql('c')} is not null
    and coalesce(c.photo_alive, true) and c.missing_runs < 1
    and not exists (select 1 from products q where q.shop_mid = c.shop_mid and q.external_id = c.external_id and q.cat_role = c.role
                     and q.in_stock and q.status = 'active' and coalesce(q.price_shown_rub, q.price_rub) > 0)"""

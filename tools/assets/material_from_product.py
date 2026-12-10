@@ -41,6 +41,8 @@ from PIL import Image, ImageFilter
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scout'))
+import mesh_photo as MP  # noqa: E402
 from material_pipeline import (  # noqa: E402
     PREVIEW,
     TILE,
@@ -330,7 +332,7 @@ def main() -> int:
     ap.add_argument("--manifest", default="data/flat3d/materials.json")
     a = ap.parse_args()
 
-    where = ["status = 'active'", "coalesce(image_url_hd, image_url) is not null"]
+    where = ["status = 'active'", f"{MP.photo_sql(None)} is not null"]
     if a.sid:
         mid_, eid_ = a.sid.split("_", 1)
         where.append(f"shop_mid = {int(mid_)} and external_id = '{eid_}'")
@@ -340,7 +342,7 @@ def main() -> int:
             where.append(f"name ilike '%{a.like}%'")
     rows = q(
         "select shop_mid||'_'||external_id, name, shop, coalesce(direct_url, url), "
-        "coalesce(image_url_hd, image_url) from products where "
+        f"{MP.photo_sql(None)} from products where "
         + " and ".join(where)
         + f" order by coalesce(price_rub, 0) desc limit {max(1, a.take)}"
     )

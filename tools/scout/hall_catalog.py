@@ -25,6 +25,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import room_catalog as C  # noqa: E402
+import mesh_photo as MP  # noqa: E402
 
 RULES = os.path.join(HERE, 'rules', 'hall-roles.json')
 ROOM = 'hall'
@@ -115,7 +116,7 @@ def with_dims(offers: list, R: dict) -> list:
 def shown_where(R: dict | None = None) -> str:
     """Что показываем: есть цена, есть живое фото, оффер в последнем свежем фиде (как `room_catalog.shown_where`, комната — hall)."""
     R = R or rules()
-    return (f"room='{ROOM}' and price_rub is not null and coalesce(image_url_hd, image_url) is not null and {C.PHOTO_OK_SQL} "
+    return (f"room='{ROOM}' and price_rub is not null and {MP.photo_sql(None)} is not null and {C.PHOTO_OK_SQL} "
             f"and missing_runs < {int(R.get('missing_hide_after', 1))}")
 
 
@@ -188,7 +189,7 @@ def items_of(offers: list) -> list:
 
 def report(photos: int = 0) -> int:
     R = rules()
-    rows = C.sql(f"select role, shop, price_rub, coalesce(image_url_hd, image_url), (w_cm is not null and d_cm is not null "
+    rows = C.sql(f"select role, shop, price_rub, {MP.photo_sql(None)}, (w_cm is not null and d_cm is not null "
                  f"and h_cm is not null and coalesce(footprint_ok, false)), coalesce(footprint_ok, false), name "
                  f"from room_catalog where {shown_where(R)}")
     if not rows:

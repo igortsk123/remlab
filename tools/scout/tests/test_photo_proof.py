@@ -57,7 +57,13 @@ old = 'https://s/photos/100/271/1002710111/1002710111_1.jpg'
 new = 'https://c/dam/data/aaaa/240072'
 
 ok('те же байты — sha', PF.prove(sig, old, new, frame, P)['verdict'] == 'sha')
-ok('то же имя файла — filename', PF.prove(PF.signature(lamp(shade=False)), old, 'https://c/x/1002710111_1.jpg', frame, P)['verdict'] == 'filename')
+r = PF.prove(PF.signature(lamp(shade=False)), old, 'https://c/x/1002710111_1.jpg', frame, P)
+ok(f'то же имя файла, другой предмет — только кандидат на проверку ({r})', r['verdict'] == 'filename' and r['verdict'] not in PF.PROVEN
+   and r['image'] in ('review', 'differs'))
+r = PF.prove(PF.signature(lamp(side=380, fmt='JPEG', q=70)), old, 'https://c/x/1002710111_1.jpg', frame, P)
+ok(f'то же имя и та же картинка — доказано картинкой ({r})', r['verdict'] == 'phash')
+r = PF.prove(PF.signature(lamp(shade=False)), old, 'https://c/x/1002710111_1.jpg', [{'sha': 'ffff', 'sig': None}], P)
+ok(f'то же имя, кадра меша нет — кандидат, не доказано ({r})', r['verdict'] == 'filename' and r['image'] == 'no_frame')
 ok('обезличенное имя не доказательство', not PF.same_name('https://a/x/big.jpg', 'https://b/y/big.jpg', P['min_stem'])
    and not PF.same_name('https://a/1.jpg', 'https://b/1.jpg', P['min_stem']))
 r = PF.prove(PF.signature(lamp(side=380, fmt='JPEG', q=70)), old, new, frame, P)
@@ -149,8 +155,8 @@ ok('«не смог» не входит в долю', r['known'] == 30 and r['de
 ok('порог и выборка из правил', cfg['max_dead_share'] == 0.3 and cfg['sample'] == 50)
 
 sets = [{'items': {'торшер': 1}}, {'items': {}}, {}]
-out = RF.report(['торшер'], sets, query=lambda q: [['267', '163', '130', '1']])
-ok('воронка одной строкой', out == ['WARN:role_funnel: «торшер»: каталог 267 → в наличии 163 → меш готов 130 → фото живо 1 → в наборах банка 1 из 3'])
+out = RF.report(['торшер'], sets, query=lambda q: [['267', '163', '130', '1', '4']])
+ok('воронка одной строкой', out == ['WARN:role_funnel: «торшер»: каталог 267 → в наличии 163 → меш готов 130 → фото проверено живо 1, допущено отбором 4 (с непроверенными) → в наборах банка 1 из 3'])
 
 
 def boom(q):
