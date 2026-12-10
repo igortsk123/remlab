@@ -3,9 +3,10 @@
 // Прежний выбор шёл по прямоугольнику охвата комнаты: у непрямой комнаты его середина бывает за стеной, и кадр упирался в стену в 40 см.
 // Чистые функции без three.js (тест `tests/unit/walk-start.test.ts`). Комнаты без контура (демо) сюда не попадают — их старт настроен отдельно.
 import { insidePoly, type Pt } from "@/lib/viewer3d/poly-geometry";
+import TIGHT from "@/tools/scout/rules/progulka-tesnye.json";
 
 export interface StartItem { x: number; y: number; wCm: number; dCm: number; rot: number; hCm?: number; elevCm?: number }
-export interface StartOpening { edge?: number; offsetCm: number; widthCm: number; kind: string; isEntrance?: boolean }
+export interface StartOpening { edge?: number; offsetCm: number; widthCm: number; kind: string; isEntrance?: boolean; hinge?: string; swingCm?: number }
 export interface StartInput {
   poly: readonly Pt[];
   openings: readonly StartOpening[];
@@ -15,6 +16,10 @@ export interface StartInput {
   tvs?: readonly StartItem[];
   /** Можно ли стоять (зона прогулки движка). */
   canStand: (x: number, y: number) => boolean;
+  /** Тесный санузел или кладовка (`isTightRoom`) — сперва пробуем встать в дверной проём. */
+  tight?: boolean;
+  /** На сколько градусов приоткрыты межкомнатные двери (`opening-ir.ts:getDoorLeafDeg`). */
+  leafDeg?: number;
 }
 export interface StartFrame { x: number; y: number; target: { x: number; y: number } }
 
@@ -89,7 +94,130 @@ const doorCentres = (poly: readonly Pt[], openings: readonly StartOpening[]): { 
     return [{ x: p[0] + (q[0] - p[0]) * k, y: p[1] + (q[1] - p[1]) * k, entrance: !!o.isEntrance }];
   });
 
-export function startFrame({ poly, openings, items, tvs = [], canStand }: StartInput): StartFrame | null {
+// ТЕСНЫЙ САНУЗЕЛ И КЛАДОВКА (T-20261210-a4-kamera, владелец TG 4468): камера — в дверном проёме этой комнаты, взгляд внутрь.
+// Пороги и выключатель — `tools/scout/rules/progulka-tesnye.json`.
+export type TightRules = Pick<typeof TIGHT, "doorway" | "max_area_m2" | "kinds" | "title_re" | "min_view_cm">;
+
+/** Площадь из подписи комнаты («Санузел 3.0 м²»); подписи нет — null. */
+export function labelAreaM2(title: string): number | null {
+  const m = /(\d+(?:[.,]\d+)?)\s*м²/.exec(title);
+  return m ? Number(m[1]!.replace(",", ".")) : null;
+}
+
+const polyAreaM2 = (poly: readonly Pt[]): number =>
+  Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]!; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 20_000;
+
+export function isTightRoom(room: { kind: string; titleRu: string; poly?: readonly Pt[] }, rules: TightRules = TIGHT): boolean {
+  if (!rules.doorway) return false;
+  if (!rules.kinds.includes(room.kind) && !new RegExp(rules.title_re, "i").test(room.titleRu)) return false;
+  const area = labelAreaM2(room.titleRu) ?? (room.poly ? polyAreaM2(room.poly) : null);
+  return area !== null && area <= rules.max_area_m2;
+}
+
+/** Ребро проёма: начало, орт вдоль и орт внутрь комнаты. */
+function openingEdge(poly: readonly Pt[], o: StartOpening): { p: Pt; ux: number; uy: number; nx: number; ny: number } | null {
+  const i = o.edge ?? -1, p = poly[i], q = poly[(i + 1) % poly.length];
+  if (!p || !q) return null;
+  const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / len, uy = (q[1] - p[1]) / len;
+  const mid = o.offsetCm + o.widthCm / 2;
+  const inward = insidePoly(poly, p[0] + ux * mid - uy * 3, p[1] + uy * mid + ux * 3) ? 1 : -1;
+  return { p, ux, uy, nx: -uy * inward, ny: ux * inward };
+}
+
+/** Створки, открытые внутрь комнаты, — отрезками на полу (петли и поворот — как у `opening-ir.ts:doorIR`). */
+export function leafSegments(poly: readonly Pt[], openings: readonly StartOpening[], leafDeg: number): [Pt, Pt][] {
+  const a = (leafDeg * Math.PI) / 180;
+  return openings.flatMap((o): [Pt, Pt][] => {
+    const e = o.kind === "door" && !o.isEntrance && o.swingCm !== 0 ? openingEdge(poly, o) : null;
+    if (!e) return [];
+    const double = !!o.swingCm && o.swingCm <= o.widthCm * 0.6;
+    const len = double ? o.widthCm / 2 : o.widthCm;
+    const leaf = (u: number, dir: 1 | -1): [Pt, Pt] => {
+      const hx = e.p[0] + e.ux * u, hy = e.p[1] + e.uy * u;
+      return [[hx, hy], [hx + (e.ux * dir * Math.cos(a) + e.nx * Math.sin(a)) * len, hy + (e.uy * dir * Math.cos(a) + e.ny * Math.sin(a)) * len]];
+    };
+    if (double) return [leaf(o.offsetCm, 1), leaf(o.offsetCm + o.widthCm, -1)];
+    return [o.hinge === "right" ? leaf(o.offsetCm + o.widthCm, -1) : leaf(o.offsetCm, 1)];
+  });
+}
+
+/** До стены или открытой створки по лучу взгляда, см (луч никуда не попал — null). */
+export function sightCm(poly: readonly Pt[], leaves: readonly [Pt, Pt][], x: number, y: number, heading: number): number | null {
+  let best = wallHit(poly, x, y, heading)?.dist ?? null;
+  for (const [p, q] of leaves) {
+    const hit = wallHit([p, q], x, y, heading)?.dist;
+    if (hit !== undefined && (best === null || hit < best)) best = hit;
+  }
+  return best;
+}
+
+const DOOR_DEPTH_CM = [2, 5, 10, 15, 20, 25, 30, 35, 40];
+const DOOR_TURN_DEG = 50;
+/** Цель взгляда из проёма не дальше этого: вьюер наклоняет камеру по расстоянию до цели, и сантехника с полом попадают в кадр,
+ *  а не одна пустая стена над ними. */
+const DOOR_AIM_CM = 110;
+
+/** Предмет ближе этого по курсу закрывает кадр из проёма. */
+const DOOR_ITEM_NEAR_CM = 50;
+
+/** Точка в дверном проёме с самым свободным взглядом внутрь; ни из одной двери не видно дальше `min_view_cm` — null.
+ *  `lastResort` — комната так мала, что внутри встать некуда (кладовка глубиной 55 см): любой порог, без `canStand` и `min_view_cm`;
+ *  прежний запасной выбор ставил камеру снаружи, за створку двери соседней комнаты, и кадр был сплошным серым. */
+export function doorwayFrame({ poly, openings, items, canStand, leafDeg = 30 }: StartInput, rules: TightRules = TIGHT, lastResort = false): StartFrame | null {
+  const leaves = leafSegments(poly, openings, leafDeg);
+  let best: StartFrame | null = null, top = -Infinity;
+  for (const o of openings) {
+    if (o.kind === "window" || o.kind === "balcony") continue;
+    const e = openingEdge(poly, o);
+    if (!e) continue;
+    const side = Math.max(o.widthCm / 2 - 8, 0);
+    for (const shift of [0, -side / 2, side / 2, -side, side]) {
+      for (const depth of DOOR_DEPTH_CM) {
+        const u = o.offsetCm + o.widthCm / 2 + shift;
+        const x = e.p[0] + e.ux * u + e.nx * depth, y = e.p[1] + e.uy * u + e.ny * depth;
+        if (!insidePoly(poly, x, y) || (!lastResort && !canStand(x, y))) continue;
+        const straight = (Math.atan2(e.nx, e.ny) * 180) / Math.PI;
+        for (let turn = -DOOR_TURN_DEG; turn <= DOOR_TURN_DEG; turn += 5) {
+          const heading = straight + turn;
+          const rays = VIEW_RAYS_DEG.map((d) => sightCm(poly, leaves, x, y, heading + d));
+          if (rays.some((r) => r === null)) continue;
+          const view = Math.min(...(rays as number[]));
+          if (!lastResort && view < rules.min_view_cm) continue;
+          let furniture = 0, near = 0;
+          for (const it of items) {
+            const diff = Math.abs((((Math.atan2(it.x - x, it.y - y) * 180) / Math.PI - heading + 540) % 360) - 180);
+            const d = itemDist(it, x, y);
+            if (diff <= 30) furniture += 30;
+            if (diff <= 45 && d < DOOR_ITEM_NEAR_CM) near = Math.min(near, (it.elevCm ?? 0) + (it.hCm ?? 0) >= TALL_CM ? -150 : -80);
+          }
+          const window = hitsWindow(wallHit(poly, x, y, heading), openings) ? -100 : 0;
+          const value = Math.min(view, 220) + Math.min(furniture, 60) + near + window - Math.abs(turn) * 0.5 - depth * 0.5 - Math.abs(shift) * 0.3;
+          if (value > top) {
+            const far = Math.min(wallHit(poly, x, y, heading)?.dist ?? DOOR_AIM_CM, DOOR_AIM_CM), h = (heading * Math.PI) / 180;
+            top = value;
+            best = { x, y, target: { x: x + Math.sin(h) * far, y: y + Math.cos(h) * far } };
+          }
+        }
+      }
+    }
+  }
+  // у комнаты нет ни одной двери на контуре (дыра в чтении листа) — из середины в самую дальнюю сторону
+  if (!best && lastResort) {
+    const c = centroid(poly);
+    for (let heading = 0; heading < 360; heading += 15) {
+      const view = sightCm(poly, leaves, c.x, c.y, heading) ?? 0, h = (heading * Math.PI) / 180, far = Math.min(view, DOOR_AIM_CM);
+      if (view > top) { top = view; best = { x: c.x, y: c.y, target: { x: c.x + Math.sin(h) * far, y: c.y + Math.cos(h) * far } }; }
+    }
+  }
+  return best;
+}
+
+export function startFrame(input: StartInput): StartFrame | null {
+  if (!input.tight) return insideFrame(input);
+  return doorwayFrame(input) ?? insideFrame(input) ?? doorwayFrame(input, TIGHT, true);
+}
+
+function insideFrame({ poly, openings, items, tvs = [], canStand }: StartInput): StartFrame | null {
   const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const grid = (can: (x: number, y: number) => boolean): { x: number; y: number; wall: number }[] => {
