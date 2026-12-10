@@ -329,11 +329,13 @@ describe("комната на плане вместо кнопки «3D», пл�
 });
 
 describe("зона правки площади — большая (TG 5105)", () => {
+  const dropped: string[] = [];
   type Z = { attrs: Record<string, string | number>; setAttribute: (k: string, v: string | number) => void; onclick?: () => void };
   const zone = (room: { x: number; y: number; w: number; d: number }, label = { left: 10, top: 10, width: 40, height: 14 }) => {
     const added: Z[] = [];
+    const classList = { add: () => {}, remove: (c: string) => void dropped.push(c) };
     const host = { querySelector: () => null, insertBefore: (z: Z) => void added.push(z) };
-    const text = { __room: room, parentNode: host, closest: () => null, getBoundingClientRect: () => label, getAttribute: (k: string) => (k === "data-area" ? "living" : null) };
+    const text = { classList, __room: room, parentNode: host, closest: () => null, getBoundingClientRect: () => label, getAttribute: (k: string) => (k === "data-area" ? "living" : null) };
     const svg = { clientWidth: 500, getScreenCTM: () => ({ a: 50, d: 50, e: 0, f: 0 }), querySelectorAll: (q: string) => (q === "text[data-area]" ? [text] : []) };
     run<void>(`${cut("const AREA_HIT=", "\n")}\n${fn("areaZones")}\nareaZones(svg);`, {
       svg, document: { createElementNS: (): Z => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) },
@@ -345,6 +347,12 @@ describe("зона правки площади — большая (TG 5105)", ()
     expect([z.attrs.width, z.attrs.height]).toEqual([60 / 50, 44 / 50]);
     expect(z.attrs["data-area"]).toBe("living");
     expect(typeof z.onclick).toBe("function");
+  });
+  it("при перерисовке черта снимается; линии окон и дверей палец не перехватывают", () => {
+    dropped.length = 0;
+    zone({ x: 0, y: 0, w: 4, d: 3 });
+    expect(dropped).toEqual(["pl-area-hov"]);
+    expect(html).toContain("svg:not([data-tr-op-svg])>:is(line,path,polygon[data-win]){pointer-events:none}");
   });
   it("у стены сдвигается внутрь комнаты, в узкой — по её середине", () => {
     expect([zone({ x: 0, y: 0, w: 4, d: 3 }).attrs.x, zone({ x: 0, y: 0, w: 4, d: 3 }).attrs.y]).toEqual([0, 0]);
