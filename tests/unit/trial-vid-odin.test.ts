@@ -183,10 +183,24 @@ describe("«Поделиться» держит лист сотни (Codex хо�
   });
 });
 
-describe("окно плана на весь экран (TG 5038)", () => {
-  it("кнопки сверху вниз: закрыть, приблизить, отдалить, весь лист", () => {
-    const zoom = cut("function zoomOpen(", "bk.appendChild(bb);");
-    expect([...zoom.matchAll(/\['(.)',T\('([^']+)'/g)].map((m) => m[1])).toEqual(["✕", "+", "−", "⟲"]);
+describe("окно плана на весь экран (TG 5038, 5042, 5043)", () => {
+  const zoom = cut("function zoomOpen(", "bk.appendChild(bb);");
+  const buttons = (kind: string) => run<string[]>(`${zoom.slice(zoom.indexOf("var zbs="), zoom.indexOf(".forEach(function(d){", zoom.indexOf("(kind===\'plan\'?zbs")))}.map(function(d){return d[0];});`.replace("(kind===", "return (kind==="), {
+    kind, T: (ru: string) => ru, close: () => {}, zoomBy: () => {}, apply: () => {}, base: [],
+  });
+  it("у плана-вектора — один крестик; у листа-картинки кнопки масштаба остаются, крестик первым", () => {
+    expect(buttons("plan")).toEqual(["✕"]);
+    expect(buttons("sheet")).toEqual(["✕", "+", "−", "⟲"]);
+  });
+  it("в копии плана комнаты и площади не берут фокус (чёрный овал) и карандашей нет", () => {
+    const src = cut("      Array.prototype.forEach.call(svg.querySelectorAll('[data-pen]')", "    } else {");
+    const attrs = new Map<string, string>([["tabindex", "0"], ["role", "button"], ["aria-label", "Гостиная"], ["data-area", "1"]]);
+    const room = { style: {} as Record<string, string>, removeAttribute: (a: string) => void attrs.delete(a) };
+    let pen = 1;
+    run<void>(src, { svg: { querySelectorAll: (q: string) => (q === "[data-pen]" ? [{ remove: () => pen-- }] : [room]) } });
+    expect([...attrs.keys()]).toEqual([]);
+    expect(pen).toBe(0);
+    expect(html).toContain("#pgZoom svg :focus{outline:none}");
   });
 });
 
@@ -285,19 +299,70 @@ describe("страница плана — только 2D (TG 4624–4626)", () 
   });
 });
 
-describe("кнопки «3D» комнат и 3D-страница (TG 4643/4645)", () => {
-  it("кнопка комнаты открывает 3D этой комнаты и не срабатывает дважды", () => {
-    const node = () => ({ style: {} as Record<string, string>, on: {} as Record<string, (e: unknown) => void>, setAttribute: () => {}, appendChild: () => {},
-      addEventListener(t: string, f: (e: unknown) => void) { this.on[t] = f; } });
-    const made: ReturnType<typeof node>[] = [], log: string[] = [];
-    run<void>(`${fn("planBtn3d")}\nplanBtn3d({appendChild:()=>{}},"Кухня",1,1,0.2,open);`, {
-      document: { createElementNS: () => { const n = node(); made.push(n); return n; } }, open: () => log.push("кухня"),
-    });
-    made[0]!.on.click!({ preventDefault: () => {}, stopPropagation: () => log.push("стоп") });
-    expect(log).toEqual(["стоп", "кухня"]);
+describe("комната на плане вместо кнопки «3D», площадь с карандашом (TG 5050, 5052)", () => {
+  it("отдельной кнопки «3D» нет; нажимается и обставленная комната, и та, где есть только 3D квартиры", () => {
+    expect(html).not.toContain("planBtn3d");
+    expect(html).toContain("if(TRO_ON||!(go||in3))return;");
+    expect(html).toContain("g.style.cursor='pointer'; g.setAttribute('role','button')");
   });
-  it("в копии плана на весь экран кнопок нет", () => {
-    expect(html).toContain("svg.querySelectorAll('[data-3d]')");
+  const line = (odin: boolean, approx: boolean) => run<{ t: string; a: Record<string, string> }>(`${fn("areaLine")}\nreturn areaLine("2",19);`, {
+    areaOn: () => true, areaApprox: () => approx, vidOdin: () => odin, homeM2: (a: number) => `${a} м²`,
+  });
+  it("тур одним экраном: ✎ у любой площади и без вечной черты под «~»", () => {
+    expect(line(true, false).t).toBe("19 м² ✎");
+    expect(line(true, true).t).toBe("~19 м² ✎");
+    expect(line(true, true).a["text-decoration"]).toBe("none");
+    expect(html).toContain("[data-area]:hover [data-num]{text-decoration:underline}");
+  });
+  it("прежний вид (выключатель) — без ✎, черта под примерной как была", () => {
+    expect(line(false, true)).toMatchObject({ t: "~19 м²", a: { "text-decoration": "underline" } });
+  });
+  it("число и ✎ — разные куски: черта только под числом", () => {
+    type N = { textContent: string; attrs: string[]; setAttribute: (k: string) => void };
+    const kids: N[] = [];
+    const x = { textContent: "~19 м² ✎", appendChild: (n: N) => void kids.push(n) };
+    run<void>(`${fn("areaPen")}\nareaPen(x);`, {
+      x, document: { createElementNS: (): N => ({ textContent: "", attrs: [], setAttribute(k: string) { this.attrs.push(k); } }) },
+    });
+    expect(kids.map((k) => [k.attrs[0], k.textContent])).toEqual([["data-num", "~19 м²"], ["data-pen", " ✎"]]);
+  });
+});
+
+describe("лист сотни не открывается пустой заготовкой (TG 5043)", () => {
+  const src = cut("(function(){var q=location.search; if(!/[?&]p=", "})();</script>") + "})();";
+  const open = (search: string) => {
+    const cls = new Set<string>(), added: { id?: string }[] = [], timers: (() => void)[] = [];
+    const node = () => ({ appendChild: () => {}, setAttribute: () => {}, remove: () => {} });
+    const win: { __pgDone?: (ok: boolean) => void } = {};
+    run<void>(src, {
+      location: { search }, window: win, clearTimeout: () => {}, setTimeout: (f: () => void) => timers.push(f),
+      document: {
+        documentElement: { classList: { add: (c: string) => cls.add(c), remove: (c: string) => cls.delete(c) } },
+        getElementById: () => null, createElement: node, body: { appendChild: (n: { id?: string }) => added.push(n) },
+      },
+    });
+    return { cls, added, timers, win };
+  };
+  it("лист грузится — надпись; загрузился — убрана", () => {
+    const w = open("?p=e003-0997ece4&lang=ru");
+    expect([...w.cls]).toEqual(["pg-wait"]);
+    w.win.__pgDone!(true);
+    expect([...w.cls]).toEqual([]);
+    expect(w.added).toEqual([]);
+  });
+  it("не загрузился за отведённое время — сообщение с «Обновить»", () => {
+    const w = open("?p=e003-0997ece4");
+    w.timers[0]!();
+    expect(w.added.map((n) => n.id)).toEqual(["pgFail"]);
+  });
+  it("без листа в адресе (/demo, тур покупателя) — ничего не делает", () => {
+    const w = open("?lang=en");
+    expect([...w.cls]).toEqual([]);
+    expect(w.timers).toEqual([]);
+  });
+  it("страница сама говорит «готово» и «сбой»", () => {
+    expect(html).toContain("if(window.__pgDone)window.__pgDone(true);");
+    expect(html).toContain("if(window.__pgDone)window.__pgDone(false);");
   });
 });
 
@@ -337,13 +402,13 @@ describe("тесная комната: площадь вдоль, без «м²�
   const txt = (textContent: string): Txt => ({ textContent, a: {},
     setAttribute(k, v) { this.a[k] = String(v); }, removeAttribute(k) { delete this.a[k]; }, getAttribute(k) { return this.a[k] ?? null; },
     getComputedTextLength() { return this.textContent.length * 0.55 * Number(this.a["font-size"] ?? 0.3); } });
-  const draw = (w: number, d: number) => {
-    const texts = [txt("Санузел"), txt("~2,49 м²")], tips: { textContent: string }[] = [];
+  const draw = (w: number, d: number, area = "~2,49 м²") => {
+    const texts = [txt("Санузел"), txt(area)], tips: { textContent: string }[] = [];
     const g = { querySelector: () => null, appendChild: (n: { textContent: string }) => { tips.push(n); return n; } };
     const r = { id: "wc", x: 0, y: 0, w, d };
-    run<void>(`${fn("trInPoly")}\n${cut("function planLabelSteps(", "// PLANTYPO END")}\n${fn("planTypo")}
+    run<void>(`${fn("trInPoly")}\n${cut("function planLabelSteps(", "// PLANTYPO END")}\n${fn("areaPen")}\n${fn("planTypo")}
       planTypo({getScreenCTM:()=>({a:40}),clientWidth:300}, LBL, {rooms:[r],furn:[],lines:[]});`, {
-      r, LBL: [{ r, g, cx: w / 2, cy: d / 2, fs: 0.3, k: 1, area: 1, name: "Санузел", texts }], document: { createElementNS: () => ({ textContent: "" }) },
+      r, LBL: [{ r, g, cx: w / 2, cy: d / 2, fs: 0.3, k: 1, area: 1, name: "Санузел", texts }], document: { createElementNS: () => ({ textContent: "", setAttribute: () => {} }) },
     });
     return { area: texts[1]!, name: texts[0]!, tips };
   };
@@ -362,5 +427,17 @@ describe("тесная комната: площадь вдоль, без «м²�
     const o = draw(1.35, 0.6);
     expect(o.area.textContent).toBe("~2,49");
     expect(o.area.a.transform).toBeUndefined();
+  });
+  it("без «м²» карандаш остаётся (TG 5050)", () => {
+    const parts: string[] = [];
+    const t2 = txt("~2,49 м² ✎") as Txt & { appendChild?: (n: { textContent: string }) => void };
+    t2.appendChild = (n) => void parts.push(n.textContent);
+    const texts = [txt("Санузел"), t2], r = { id: "wc", x: 0, y: 0, w: 1.6, d: 0.6 };
+    run<void>(`${fn("trInPoly")}\n${cut("function planLabelSteps(", "// PLANTYPO END")}\n${fn("areaPen")}\n${fn("planTypo")}
+      planTypo({getScreenCTM:()=>({a:40}),clientWidth:300}, LBL, {rooms:[r],furn:[],lines:[]});`, {
+      r, LBL: [{ r, g: { querySelector: () => null, appendChild: (n: unknown) => n }, cx: 0.8, cy: 0.3, fs: 0.3, k: 1, area: 1, name: "Санузел", texts }],
+      document: { createElementNS: () => ({ textContent: "", setAttribute: () => {} }) },
+    });
+    expect(parts.join("")).toMatch(/^~2,49( м²)? ✎$/);
   });
 });

@@ -1,4 +1,13 @@
 <!doctype html><html lang="ru"><head><meta name="mitgo-verification" content="8572a725-f6ad-4904-aeb2-42d84c5124d8" />
+<script>/* ЛИСТ СОТНИ НЕ ОТКРЫВАЕТСЯ ПУСТОЙ ЗАГОТОВКОЙ (TG 5043): пока лист `?p=` грузится — надпись; не открылся за 20 с — сказать и дать «Обновить» */
+(function(){var q=location.search; if(!/[?&]p=[a-z0-9-]{1,40}(&|$)/.test(q))return;
+  var h=document.documentElement, en=/[?&]lang=en(&|$)/.test(q), timer=0; h.classList.add('pg-wait'); if(en)h.classList.add('pg-en');
+  window.__pgDone=function(ok){ clearTimeout(timer); var f=document.getElementById('pgFail'); if(f)f.remove(); h.classList.remove('pg-wait'); if(ok)return;
+    var d=document.createElement('div'), s=document.createElement('p'), b=document.createElement('button'); d.id='pgFail'; d.setAttribute('role','alert');
+    s.textContent=en?'The sheet did not load':'Лист не загрузился'; b.type='button'; b.textContent=en?'Reload':'Обновить'; b.onclick=function(){ location.reload(); };
+    d.appendChild(s); d.appendChild(b); (document.body||h).appendChild(d); };
+  timer=setTimeout(function(){ window.__pgDone(false); },20000);
+})();</script>
 <script>/* ссылку на коллекцию `#c=<id>` запоминаем ДО того, как страница перепишет адрес на открытый вариант (b2b-05) */
 window.__collHash=(String(location.hash).match(/^#c=([A-Za-z0-9_-]{22})/)||[])[1]||'';
 /* адрес, с которым пришли (onb-03, опрос): глубокая ссылка `#v/#c/#fav/#plan` и `?style=` — обход опроса; позже страница их переписывает сама */
@@ -905,6 +914,11 @@ a.srcbtn:hover{color:var(--accent);border-color:var(--accent)}
 .vtab.add{border-style:dashed;color:var(--accent)}
 /* СХЕМА КОМНАТ: площади разные, поэтому плитки масштабируются по площади — но это схема, а не план */
 #flatRooms{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+/* ЛИСТ СОТНИ (TG 5043): надпись вместо серой заготовки, пока грузится; не загрузился — кнопка «Обновить» */
+html.pg-wait body::after{content:'Загружаем лист…';position:fixed;inset:0;z-index:9300;display:flex;align-items:center;justify-content:center;background:#faf7f3;color:#6d655e;font:600 16px/1.4 system-ui,sans-serif}
+html.pg-wait.pg-en body::after{content:'Loading the sheet…'}
+#pgFail{position:fixed;inset:0;z-index:9300;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:#faf7f3;color:#292524;font:600 16px/1.4 system-ui,sans-serif}
+#pgFail button{min-height:44px;padding:0 24px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;cursor:pointer}
 /* ЧЁРНЫЙ ОВАЛ НА ПЛАНЕ (T-20261107-36, владелец TG 381–382): комната плана — группа SVG с `tabindex`, координаты в МЕТРАХ (`viewBox`
    `flatPlan`). Рамка фокуса (`:focus-visible` выше; у Chrome своя чёрно-белая `auto`) рисуется в тех же единицах: 2px = 2 м, ~120 px
    поверх соседних комнат со скруглением. Рамку и подсветку касания снимаем; фокус с клавиатуры — обводкой самой комнаты */
@@ -3910,8 +3924,9 @@ function trImgAbs(o){ if(Array.isArray(o)){o.forEach(trImgAbs); return o;}
     if(k==='img'&&typeof x==='string'&&TR_IMG.test(x))o[k]='/demo/'+x; else if(x&&typeof x==='object')trImgAbs(x);}
   return o; }
 dataFetch().then(r=>trDataEtag(r).json()).then(d=>pageReady().then(()=>d)).then(d=>{D=roomsAlias(d);if(TRIAL()){trImgAbs(D);trialSetup();}init();camsFill();
+  if(window.__pgDone)window.__pgDone(true);
   if(TRIAL()){window.__trialReady=1; document.dispatchEvent(new Event('trialready'));}})   // проба: опрос без карточки квартиры (`decide`)
-  .catch(e=>{try{console.error('запуск страницы:',e);}catch(_){}   // сбой запуска виден в консоли, а не только надписью (T-43)
+  .catch(e=>{if(window.__pgDone)window.__pgDone(false); try{console.error('запуск страницы:',e);}catch(_){}   // сбой запуска виден в консоли, а не только надписью (T-43)
     const b=document.getElementById('sub'), msg=(pageEn()?'Could not load the data: ':'Не удалось загрузить данные: ')+String(e.message||e).slice(0,140);
     if(b)b.textContent=msg;
     // скелет карточек не мерцает вечно: вместо него — та же надпись
@@ -4637,20 +4652,15 @@ function planLines(svg){
   return out;
 }
 // PLANTYPO END
-// КНОПКА «3D» КОМНАТЫ (владелец TG 4643): белая с оранжевой кромкой — залитая на странице одна, общая «Смотреть в 3D». Место и размер
-// на экране ставит `planTypo`; здесь — запасные под последней строкой подписи (подписи со значками он не трогает)
-function planBtn3d(parent,name,cx,y,fs,open){
-  const ns='http://www.w3.org/2000/svg', mk=(t,a,p)=>{const n=document.createElementNS(ns,t); Object.keys(a).forEach(k=>n.setAttribute(k,a[k])); p.appendChild(n); return n;};
-  const g=mk('g',{'data-3d':'1',role:'button',tabindex:'0','aria-label':'3D — '+name},parent); g.style.cursor='pointer'; g.style.pointerEvents='all';
-  const rect=mk('rect',{fill:'#fff',stroke:'#B06A4A'},g), text=mk('text',{'text-anchor':'middle',fill:'#B06A4A','font-weight':'700'},g); text.textContent='3D';
-  const b={g,rect,text,place(x,top,w,h,u){   // x — середина, top — верх, w×h — в метрах плана; u — метров в одном px
-    rect.setAttribute('x',x-w/2); rect.setAttribute('y',top); rect.setAttribute('width',w); rect.setAttribute('height',h); rect.setAttribute('rx',h/2); rect.setAttribute('stroke-width',1.5*u);
-    text.setAttribute('x',x); text.setAttribute('y',top+h*0.7); text.setAttribute('font-size',h*0.58);}};
-  b.place(cx,y-fs*0.35,fs*2.4,fs*1.3,fs/14);
-  const go=e=>{e.preventDefault(); e.stopPropagation(); open();};
-  g.addEventListener('click',go); g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e);});
-  return b;
+// ПЛОЩАДЬ МОЖНО ПРАВИТЬ (TG 5050/5052): рядом всегда ✎, подчёркивается только число и только под курсором. Число и карандаш — два
+// `tspan`; `planTypo` переписывает текст подписи целиком и зовёт `areaPen` снова
+function areaPen(x){
+  const s=x.textContent||''; if(!s.endsWith(' ✎'))return;
+  x.textContent='';
+  [['data-num',s.slice(0,-2)],['data-pen',' ✎']].forEach(([k,v])=>{const n=document.createElementNS('http://www.w3.org/2000/svg','tspan'); n.setAttribute(k,'1'); n.textContent=v; x.appendChild(n);});
 }
+// КОМНАТА ПОДСВЕЧИВАЕТСЯ И ПОД ПОДПИСЬЮ (TG 5050): подпись лежит отдельным слоем, и `:hover` комнаты на ней гаснет
+function planHoverLabel(g,tg){ tg.onpointerenter=()=>g.classList.add('pl-hov'); tg.onpointerleave=()=>g.classList.remove('pl-hov'); }
 function planTypo(svg,LBL,env){
   const m=svg.getScreenCTM&&svg.getScreenCTM(), px=m&&m.a; if(!px||!svg.clientWidth)return;   // план скрыт — позовёт ResizeObserver, когда покажут
   const poly=r=>r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
@@ -4665,8 +4675,6 @@ function planTypo(svg,LBL,env){
     const r=o.r, em=t.map(x=>x.getComputedTextLength()/(parseFloat(x.getAttribute('font-size'))||o.fs));
     const must=(o.area>0?[0,o.area]:[0]), mine=poly(r), others=env.rooms.filter(q=>q.id!==r.id).map(poly);
     const sizeOf=(z,i)=>i?z.rest:z.name;
-    const btn=o.btn&&Math.min(r.w,r.d)*px>=44?o.btn:null;   // комната на экране меньше 44 px — кнопки нет, нажимается сама комната (совет 261)
-    const bh=z=>Math.round(Math.max(18,z.name*1.6)), bw=z=>Math.round(bh(z)*1.8);   // кнопка «3D», px
     // всегда: внутри своей комнаты (не на стене), не на полотне двери или окне и не на чужой подписи
     const hard=R=>grid(R,0.04).every(p=>trInPoly(p,mine))&&placed.every(q=>apartR(R,q))&&!env.lines.some(([u,v,pad])=>planSegHit(u,v,{x0:R.x0-pad,y0:R.y0-pad,x1:R.x1+pad,y1:R.y1+pad}));
     const apart=R=>hard(R)&&!grid(R,0).some(p=>others.some(q=>trInPoly(p,q)));
@@ -4675,23 +4683,15 @@ function planTypo(svg,LBL,env){
     const spots=[]; for(let i=1;i<24;i++)for(let j=1;j<24;j++)spots.push([r.x+r.w*i/24, r.y+r.d*j/24]);
     const near=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
     spots.sort((u,v)=>near(u,[o.cx,o.cy])-near(v,[o.cx,o.cy])); spots.unshift([o.cx,o.cy]);
-    // место кнопки при подписи `L`: под ней, справа, слева, над ней, потом ближайшее свободное; сперва мимо мебели
-    const btnAt=(L,z)=>{
-      const w=bw(z)/px, h=bh(z)/px, cx=(L.x0+L.x1)/2, cy=(L.y0+L.y1)/2, gap=3/px;
-      const list=[[cx,L.y1+gap+h/2],[L.x1+gap+w/2,cy],[L.x0-gap-w/2,cy],[cx,L.y0-gap-h/2]].concat(spots.slice().sort((u,v)=>near(u,[cx,cy])-near(v,[cx,cy])));
-      for(const ok of [clean,hard])for(const p of list){const B=rect(p,w,h); if(apartR(L,B)&&ok(B))return p;}
-      return null;
-    };
     const rowsOf=z=>z.show?must:must.slice(1);
-    const bare=x=>x.__full.replace(/\s*(м²|m²)$/,'');
+    const bare=x=>x.__full.replace(/\s*(м²|m²)(?= ✎$|$)/,'');
     const emOf=(z,i)=>z.short&&i===o.area?em[i]*bare(t[i]).length/t[i].__full.length:em[i];
     const box=(z,rows)=>{if(!rows.length)return null;
       const w=(Math.max(...rows.map(i=>emOf(z,i)*sizeOf(z,i)))+4)/px, h=(rows.reduce((q,i)=>q+1.2*sizeOf(z,i),0)+2)/px;
       return z.turn?{w:h,h:w}:{w,h};};
-    const withBtn=ok=>(R,z)=>ok(R)&&!!btnAt(R,z);
     const few=[under(0.2),under(0.4)];   // здесь имя берём с самого мелкого кегля: чем меньше подпись, тем меньше она закрывает
-    const smallFirst=ok=>Object.assign(ok,{small:1}), fewBtn=few.map(f=>smallFirst(withBtn(f))); few.forEach(smallFirst);
-    const levels=btn?[withBtn(clean),clean,...fewBtn,...few,withBtn(apart),withBtn(hard),hard]:[clean,...few,apart,hard];
+    few.forEach(ok=>Object.assign(ok,{small:1}));
+    const levels=[clean,...few,apart,hard];
     const steps=planLabelSteps(o.fs*o.k*px);
     let hit=null;   // имя важнее кегля и мебели: прячем его, только когда не встаёт нигде
     // тесная комната (санузел, узкий балкон): одна площадь — вдоль комнаты, затем без «м²»; не встала и так — не показываем
@@ -4709,21 +4709,19 @@ function planTypo(svg,LBL,env){
     t.forEach((x,i)=>{const size=sizeOf(z,i)/px; x.setAttribute('font-size',size); if(o.halo)x.setAttribute('stroke-width',size*0.22);
       if(!rows.includes(i)){x.setAttribute('display','none'); return;}
       if(z.short&&i===o.area)x.textContent=bare(x);
+      if(i===o.area)areaPen(x);
       x.setAttribute('x',at[0]);
       if(z.turn){x.setAttribute('y',at[1]+0.35*size); x.setAttribute('transform','rotate(-90 '+at[0]+' '+at[1]+')'); return;}
       x.setAttribute('y',y+0.95*size); y+=1.2*size;});
-    const bp=btn?btnAt(rect(at,B.w,B.h),z):null;
-    if(o.btn)o.btn.g.setAttribute('display',bp?'inline':'none');
-    if(bp)o.btn.place(bp[0], bp[1]-bh(z)/px/2, bw(z)/px, bh(z)/px, 1/px);
-    if(rows.length)placed.push(rect(at,B.w,B.h)); if(bp)placed.push(rect(bp,bw(z)/px,bh(z)/px));
+    if(rows.length)placed.push(rect(at,B.w,B.h));
     let tip=o.g.querySelector(':scope>title');
     const lost=o.area>0&&!rows.includes(o.area);
     if(!z.show||lost){if(!tip)tip=o.g.appendChild(document.createElementNS('http://www.w3.org/2000/svg','title')); tip.textContent=o.name+(lost?', '+t[o.area].__full:'');} else if(tip)tip.remove();
   });
 }
 function areaLine(id,a){
-  const on=areaOn(), ap=on&&areaApprox(id);
-  return {t:(ap?'~':'')+homeM2(a),k:0.95,a:Object.assign({fill:ap?'#B4531C':'#5C655E'},on?{'data-area':id,role:'button',tabindex:'0',style:'cursor:pointer','text-decoration':ap?'underline':'none'}:{})};
+  const on=areaOn(), ap=on&&areaApprox(id), pen=on&&vidOdin();   // тур одним экраном: ✎ вместо вечной черты под «~» (TG 5050/5052)
+  return {t:(ap?'~':'')+homeM2(a)+(pen?' ✎':''),k:0.95,a:Object.assign({fill:ap?'#B4531C':'#5C655E'},on?{'data-area':id,role:'button',tabindex:'0',style:'cursor:pointer','text-decoration':ap&&!pen?'underline':'none'}:{})};
 }
 function areaBind(svg){
   if(!areaOn())return;
@@ -4859,14 +4857,15 @@ function flatPlan(){
     const tg=ABOVE?el('g',{},ABOVE):g;
     const nodes=[];
     L.forEach(l=>{const t=el('text',Object.assign({x:cx,y,'text-anchor':'middle','font-size':fs*l.k},FURN?{'paint-order':'stroke',stroke:'#FBFAF7','stroke-width':fs*0.22,'stroke-linejoin':'round'}:{},l.a),tg); t.textContent=l.t; nodes.push(t);
-      if(l.a&&l.a['data-tr-ic'])trPlanIcon(tg,l,cx,y,fs); y+=LH;});
+      if(l.a&&l.a['data-tr-ic'])trPlanIcon(tg,l,cx,y,fs); if(l.area)areaPen(t); y+=LH;});
     const lbl=vidOdin()&&!L.some(l=>l.a&&l.a['data-tr-ic'])?{r,g,cx,cy,fs,k:L.length?L[0].k:1,area:L.findIndex(l=>l.area),name,texts:nodes,halo:!!FURN}:null;   // значки карандаша и «✓» стоят по прежним размерам — такие подписи не трогаем
     if(lbl)LBL.push(lbl);
-    const vk3=window.__vidyKvartiry, can3=vidOdin()&&!TRO_ON&&!!br&&(go||!!(vk3&&vk3.can&&vk3.can()));   // кнопка «3D» у каждой комнаты, где есть куда войти (TG 4643)
+    // ОДИН ЭКРАН: отдельной кнопки «3D» у комнаты нет (TG 5050) — нажимается сама комната: и обставленная, и та, где есть только 3D квартиры
+    const vk3=window.__vidyKvartiry, in3=vidOdin()&&!!br&&!!(vk3&&vk3.can&&vk3.can());
     if(pend){const sr=fs*0.42, sx=r.x+r.w-sr*2, sy=r.y+sr*2;   // крутилка в углу комнаты на плане
       const c=el('circle',{cx:sx,cy:sy,r:sr,fill:'none',stroke:'#C7652B','stroke-width':sr*0.3,'stroke-linecap':'round','stroke-dasharray':`${sr*4} ${sr*2.3}`,'data-pending':'1'},tg);
       el('animateTransform',{attributeName:'transform',type:'rotate',from:`0 ${sx} ${sy}`,to:`360 ${sx} ${sy}`,dur:'1.1s',repeatCount:'indefinite'},c);}
-    if(TRO_ON||!(go||can3))return;
+    if(TRO_ON||!(go||in3))return;
     const open=()=>{
       if(f){const i=allVariants().findIndex(v=>v.cid===f.id); if(i>=0)vwOpenVariant(i); else location.hash='#c='+f.id; return;}
       const vk=window.__vidyKvartiry;   // Н2: из 2D — в 3D этой комнаты (вся квартира одной сценой, встаём в комнату); сцены нет — прежнее окно комнаты
@@ -4874,12 +4873,10 @@ function flatPlan(){
       if(br&&vk&&vk.can&&vk.can()){vk.open('walk',br.id); return;}
       if(rv)vwOpenVariant(rv.index); else showTab('room');
     };
-    if(can3){const b=planBtn3d(tg,name,cx,y,fs,open); if(lbl)lbl.btn=b;}
-    if(!go)return;
-    g.setAttribute('role','button'); g.setAttribute('tabindex','0');
+    g.style.cursor='pointer'; g.setAttribute('role','button'); g.setAttribute('tabindex','0');
     g.setAttribute('aria-label',name+(f?' · '+f.name+(f.sumText?' · '+f.sumText:''):''));
     g.onclick=open; g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault(); open();}};
-    if(tg!==g){tg.style.cursor='pointer'; tg.onclick=open;}
+    if(tg!==g){tg.style.cursor='pointer'; tg.onclick=open; planHoverLabel(g,tg);}
   });
   if(FURN){trFurnLayer(svg,FURN); svg.appendChild(ABOVE);}
   (P.windows||[]).forEach(w=>{                       // окно: белый разрыв стены + двойная линия
@@ -10970,7 +10967,9 @@ body.vid-odin #hmView,body.vid-odin #vkBar,body.vid-odin .hm-tipw{display:none!i
    наведении), под планом — подпись о примерных площадях и одна кнопка «Смотреть в 3D» */
 body.vid-odin #hmRooms{display:none}
 body.vid-odin #screen-plan .panel{margin-top:0}
-@media(hover:hover){body.vid-odin #flatRooms svg g[role=button]:hover>polygon:first-of-type,body.vid-odin #flatRooms svg g[role=button]:hover>rect:first-of-type{fill:#F6EADF}}
+@media(hover:hover){body.vid-odin #flatRooms svg g[role=button]:hover>polygon:first-of-type,body.vid-odin #flatRooms svg g[role=button]:hover>rect:first-of-type,body.vid-odin #flatRooms svg g.pl-hov>polygon:first-of-type,body.vid-odin #flatRooms svg g.pl-hov>rect:first-of-type{fill:#F6EADF}
+  body.vid-odin #flatRooms svg [data-area]:hover [data-num]{text-decoration:underline}}
+body.vid-odin #flatRooms svg [data-area]:focus-visible [data-num]{text-decoration:underline}
 #planFoot{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:14px}
 #planFoot .ar-note,#planFoot .ar-hint{flex:1 1 220px;min-width:0;margin:0;padding:0;background:none;color:#7a6f66;font-size:13px;line-height:1.4}
 #planFoot #plan3d{margin-left:auto;min-height:44px;padding:0 24px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;font-size:16px;font-weight:700;white-space:nowrap;cursor:pointer}
@@ -16069,6 +16068,7 @@ function quizPick(rule, answers, available, styleColours){
 #pgGrid .pgTN{position:absolute;left:8px;top:8px;padding:3px 9px;border-radius:999px;background:#292524;color:#fff;font-size:13px}
 #pgZoom{position:fixed;inset:0;z-index:9500;background:#f4efe9;touch-action:none;user-select:none;-webkit-user-select:none}
 #pgZoom svg{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#pgZoom svg :focus{outline:none}
 #pgZoom .pgZB{position:absolute;right:12px;display:flex;flex-direction:column;gap:8px;top:max(10px,env(safe-area-inset-top))}
 #pgZoom .pgZB button{width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#292524;font-size:24px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.2);cursor:pointer}
 #pgZoom .pgZT{position:absolute;left:12px;top:max(14px,env(safe-area-inset-top));padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.9);font:600 13px/1.2 system-ui,sans-serif;color:#292524}
@@ -16165,7 +16165,9 @@ function quizPick(rule, answers, available, styleColours){
       var src=document.querySelector('#flatRooms svg'); if(!src)return;
       svg=src.cloneNode(true); base=(src.getAttribute('viewBox')||'0 0 1 1').split(/[\s,]+/).map(Number);
       svg.removeAttribute('width'); svg.removeAttribute('height'); svg.removeAttribute('style'); svg.removeAttribute('data-tr-src');
-      Array.prototype.forEach.call(svg.querySelectorAll('[data-3d]'),function(n){ n.remove(); });   // кнопки «3D» в копии не нажимаются
+      // копия только для разглядывания: комнаты и площади в ней не нажимаются. Фокус на группе SVG в метрах рисует чёрный овал в пол-плана (TG 5042)
+      Array.prototype.forEach.call(svg.querySelectorAll('[data-pen]'),function(n){ n.remove(); });
+      Array.prototype.forEach.call(svg.querySelectorAll('[tabindex],[role=button],[data-area]'),function(n){ ['tabindex','role','aria-label','data-area','text-decoration'].forEach(function(a){ n.removeAttribute(a); }); n.style.cursor='inherit'; });
     } else {
       var im=$('pgImg'); if(!im||!im.naturalWidth)return;
       svg=document.createElementNS(NS,'svg'); base=[0,0,im.naturalWidth,im.naturalHeight];
@@ -16181,7 +16183,9 @@ function quizPick(rule, answers, available, styleColours){
     var apply=function(n){ vb=n; svg.setAttribute('viewBox',vb.join(' ')); };
     var size=function(){ var r=svg.getBoundingClientRect(); return [r.width||1,r.height||1,r.left,r.top]; };
     var zoomBy=function(f,px,py){ var s=size(); apply(pgZoom(vb,base,f,px==null?s[0]/2:px-s[2],py==null?s[1]/2:py-s[3],s[0],s[1])); };
-    [['✕',T('Закрыть','Close'),function(){ close(); }],['+',T('Приблизить','Zoom in'),function(){ zoomBy(1.6); }],['−',T('Отдалить','Zoom out'),function(){ zoomBy(1/1.6); }],['⟲',T('Весь лист','Fit'),function(){ apply(base.slice()); }]].forEach(function(d){
+    // у плана-вектора — один крестик (TG 5043): приблизить можно щипком, колесом и двойным нажатием; кнопки масштаба остаются у листа-картинки
+    var zbs=[['✕',T('Закрыть','Close'),function(){ close(); }],['+',T('Приблизить','Zoom in'),function(){ zoomBy(1.6); }],['−',T('Отдалить','Zoom out'),function(){ zoomBy(1/1.6); }],['⟲',T('Весь лист','Fit'),function(){ apply(base.slice()); }]];
+    (kind==='plan'?zbs.slice(0,1):zbs).forEach(function(d){
       var x=document.createElement('button'); x.type='button'; x.textContent=d[0]; x.setAttribute('aria-label',d[1]); x.addEventListener('click',d[2]); x.addEventListener('pointerdown',function(e){ e.stopPropagation(); }); bb.appendChild(x);
     });
     bk.appendChild(bb);
