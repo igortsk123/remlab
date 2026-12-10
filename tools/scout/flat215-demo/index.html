@@ -4742,10 +4742,10 @@ function areaBind(svg){
 // AREA_HIT; название — 3D. Пальцем — ВСЯ подпись комнаты (название, площадь, ✎) с полем AREA_F.pad, не меньше 64×56, но не больше
 // AREA_F.share площади комнаты на экране `A`: тесно — поле сжимается до 44×44, а зона прижимается к стороне подписи, чтобы свободная часть
 // комнаты была одним куском. Комната так мала, что и 44×44 больше этой доли, — правка только по площади с ✎, название открывает 3D
-// (`only`); если при 44×44 свободной полосы под палец (24 px) не остаётся ни в одну сторону, зона сжимается к самой строке площади.
+// (`only`); если вокруг 44×44 не остаётся и AREA_F.free ни в одну сторону, зона сжимается к самой строке площади (она нажимается и вне зоны).
 // Прозрачный прямоугольник лежит ПОД подписями (чужая подпись остаётся своей). Свой `onclick` — чтобы палец считал зону нажимаемой и не
 // отдавал нажатие комнате (само нажатие забирает `areaBind`). Все размеры — px на экране
-const AREA_HIT=44, AREA_PAD=10, AREA_F={w:64,h:56,pad:24,share:0.6};
+const AREA_HIT=44, AREA_PAD=10, AREA_F={w:64,h:56,pad:24,share:0.6,free:12};
 function areaBox(b,R,name,finger,A){
   const mid=(c,len,from,to)=>to-from>=len?Math.max(from+len/2,Math.min(to-len/2,c)):(from+to)/2;
   if(!finger){const w=Math.max(AREA_HIT,b.width+AREA_PAD*2), h=Math.max(AREA_HIT,b.height+AREA_PAD*2); return {l:mid((b.left+b.right)/2,w,R.l,R.r)-w/2,t:mid((b.top+b.bottom)/2,h,R.t,R.b)-h/2,w,h};}
@@ -4762,8 +4762,7 @@ function areaBox(b,R,name,finger,A){
     const q=fit(small.w,small.h,big.w,big.h), narrow=rw-q.w<F.pad*2&&rh-q.h<F.pad*2;
     return place(q.w,q.h,u,narrow||q.w<big.w||q.h<big.h,false);
   }
-  const line={w:own.r-own.l,h:own.b-own.t}, hit={w:Math.max(AREA_HIT,line.w),h:Math.max(AREA_HIT,line.h)};
-  const q=rw-hit.w<F.pad&&rh-hit.h<F.pad?fit(line.w,line.h,hit.w,hit.h):hit;
+  const q=rw-AREA_HIT<F.free&&rh-AREA_HIT<F.free?fit(Math.min(AREA_HIT,own.r-own.l),Math.min(AREA_HIT,own.b-own.t),AREA_HIT,AREA_HIT):{w:AREA_HIT,h:AREA_HIT};
   return place(q.w,q.h,own,true,true);
 }
 function areaZones(svg){

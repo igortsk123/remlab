@@ -373,7 +373,7 @@ describe("зона правки площади — большая (TG 5105, 5110
     const named = (room: Room) => {
       const set: string[] = [], gone: string[] = [];
       const name = { getAttribute: () => null, hasAttribute: () => false, getBoundingClientRect: () => nameAt(8, 2, 58), setAttribute: (k: string) => void set.push(k), removeAttribute: (k: string) => void gone.push(k) };
-      return { box: zone(room, true, { left: 12, top: 20, width: 34, height: 14 }, name).box, set, gone };
+      return { box: zone(room, true, { left: 12, top: 20, width: room.w > 1.2 ? 60 : 34, height: 14 }, name).box, set, gone };
     };
     const tight = named({ x: 0, y: 0, w: 1.5, d: 0.9 });   // 75×45 px: 44×44 — меньше 60 %, но с названием уже нет
     expect([tight.box.slice(2), tight.set, tight.gone]).toEqual([[44, 44], [], ["data-area-name"]]);
