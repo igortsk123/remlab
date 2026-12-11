@@ -110,9 +110,24 @@ def klassificirovat(shag: str, prichina: str = '', chisla: dict | None = None) -
 
 # ---------- строка попытки ----------
 
+_NE_V_OTPECHATKE = re.compile(r'(^|_)(vremya|time|sha|usd|dollar|dollary|stoimost|den[gi]|popytk|popytki|rychag)', re.I)     # время, sha, деньги, попытки (приёмка 95, P2)
+
+
+def _chisla_dlya_otpechatka(x):
+    """Числа проверки без времени, sha, денег и `popytka*` (они меняются и при пустом повторе); дробные — до 2 знаков."""
+    if isinstance(x, dict):
+        return {k: _chisla_dlya_otpechatka(v) for k, v in x.items() if not _NE_V_OTPECHATKE.search(str(k))}
+    if isinstance(x, (list, tuple)):
+        return [_chisla_dlya_otpechatka(v) for v in x]
+    if isinstance(x, float):
+        return round(x, 2)
+    return x
+
+
 def otpechatok_otkaza(shag: str, kod: str, chisla: dict | None) -> str:
-    """Короткий отпечаток отказа: шаг + причина + числа проверки. Рычаг ничего не изменил → отпечаток тот же → «два одинаковых отказа подряд»."""
-    s = json.dumps([shag, kod, chisla or {}], sort_keys=True, ensure_ascii=False, default=str)
+    """Короткий отпечаток отказа: шаг + причина + числа проверки (без времени, sha, денег, `popytka*`; дробные до 2 знаков).
+    Рычаг ничего не изменил → отпечаток тот же → «два одинаковых отказа подряд»."""
+    s = json.dumps([shag, kod, _chisla_dlya_otpechatka(chisla or {})], sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(s.encode('utf-8')).hexdigest()[:8]
 
 

@@ -343,3 +343,13 @@ if __name__ == '__main__':
             fn()
             n += 1
     print(f'{n} passed')
+
+
+def test_otpechatok_bez_vremeni_sha_deneg_i_okruglyaet():
+    """Приёмка 95, P2: пустой повтор даёт тот же отпечаток, настоящее изменение чисел — другой."""
+    a = {"vremya_s": 1.2, "sha_glb_syroy": "aa", "dollary": 0.12, "popytka": {"nomer": 1}, "x": {"ssim": 0.9312, "vremya_s": 3}, "proporcii": 1.2101}
+    b = {"vremya_s": 9.9, "sha_glb_syroy": "bb", "dollary": 0.24, "popytka": {"nomer": 2}, "x": {"ssim": 0.9314, "vremya_s": 7}, "proporcii": 1.2149}
+    assert V.otpechatok_otkaza("forma", "dyra", a) == V.otpechatok_otkaza("forma", "dyra", b)
+    c = dict(b, proporcii=1.35)
+    assert V.otpechatok_otkaza("forma", "dyra", a) != V.otpechatok_otkaza("forma", "dyra", c)
+    assert V.otpechatok_otkaza("forma", "dyra", a) != V.otpechatok_otkaza("forma", "naklon", a)
