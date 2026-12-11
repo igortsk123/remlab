@@ -211,6 +211,15 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
         return K.ne_provereno('путь «несколько фото»: драйвер mv не подключён (kontekst.dop["mv_skript"]; build_mv ещё не в репозитории) — форму по одному фото не подставляем')
     if put == 'mv' and not os.path.isfile(dop['mv_skript']):
         return K.ne_provereno(f'путь «несколько фото»: нет файла драйвера mv {dop["mv_skript"]}')
+    if put == 'mv':          # файл mv — не одиночная вырезка (к PNG приклеен zip): метка происхождения у него своя, в inputs.json папки mv_vhody
+        try:
+            with open(os.path.join(dop.get('mv_vhody') or '', 'inputs.json'), encoding='utf-8') as f:
+                row_mv = json.load(f).get(nomer)
+        except (OSError, ValueError):
+            row_mv = None
+        if not row_mv:
+            return K.ne_provereno('путь «несколько фото»: у входа mv нет строки с меткой происхождения (inputs.json папки mv_vhody)')
+        row = row_mv
     pop = PUT.popytka_tovara(tovar)
     base = dop.get('gen_tex_align', 'fit')
     variant = base if not pop['seed'] else f'{base}+d{pop["seed"]}'

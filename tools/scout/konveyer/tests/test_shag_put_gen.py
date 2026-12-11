@@ -87,6 +87,8 @@ def make_inputs():
         z.writestr('view0.png', b'view-zero')
         z.writestr('view1.png', b'view-one')
     open(os.path.join(MVV, A + '.rgba.png'), 'wb').write(data + buf.getvalue())
+    json.dump({SK[A]: {'role': 'диван', 'name': 'тест mv', 'input_png_sha256': K.sha_fayla(os.path.join(MVV, A + '.rgba.png'))}},   # у входа mv своя метка: файл ≠ одиночной вырезке
+              open(os.path.join(MVV, 'inputs.json'), 'w'), ensure_ascii=False)
 
 
 make_inputs()
@@ -266,7 +268,10 @@ def test_gen_mv_bez_drivera_ne_provereno_i_s_driverom_razvorot():
     r = G.run(t, kt).proverit()
     assert r.status == 'proshla' and r.chisla['put'] == 'mv' and r.chisla['fotografij'] == 2, r
     assert z.calls[0][2] == skript and z.calls[0][z.calls[0].index('--model') + 1] == 'pixal3d'
-    raw = open(os.path.join(z.calls[0][z.calls[0].index('--out') + 1], f'{A}-1024-42-0.glb'), 'rb').read()
+    stage = z.calls[0][z.calls[0].index('--inputs') + 1]
+    row = json.load(open(os.path.join(stage, 'inputs.json'), encoding='utf-8'))[SK[A]]
+    assert row['input_png_sha256'] == K.sha_fayla(os.path.join(stage, A + '.rgba.png')), 'метка во входе драйвера — у файла mv, а не у одиночной вырезки (пробу 11.12 отклонил драйвер)'
+    raw =open(os.path.join(z.calls[0][z.calls[0].index('--out') + 1], f'{A}-1024-42-0.glb'), 'rb').read()
     pos_raw, pos_new = _positions(raw), _positions(open(r.vyhod['glb_syroy'], 'rb').read())
     assert np.allclose(pos_new[:, 0], -pos_raw[:, 0]) and np.allclose(pos_new[:, 2], -pos_raw[:, 2]) and np.allclose(pos_new[:, 1], pos_raw[:, 1])
 
