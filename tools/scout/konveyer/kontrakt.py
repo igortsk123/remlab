@@ -154,6 +154,7 @@ class Tovar:
     nomer: str                                                                  # полный «магазин:хеш»
     papka: str                                                                  # папка товара: <прогон>/<магазин>_<хеш>
     fayly: dict = dataclasses.field(default_factory=dict)                       # логическое имя → путь; заполняет run.py из паспорта
+    razresheno: frozenset | None = None                                         # имена, которые шаг вправе читать (`vhod` из shagi.json); None — без ограничения (тесты)
 
     def korotkij(self) -> str:
         return korotkij_nomer(self.nomer)
@@ -168,6 +169,8 @@ class Tovar:
         """Файл, записанный предыдущим шагом. Нет — `NetFayla` (шаг отвечает `ne_provereno`)."""
         if imya not in IMYA_FAYLA:
             raise KontraktError(f'нет такого имени файла: {imya!r} (есть: {", ".join(FAYLY)})')
+        if self.razresheno is not None and imya not in self.razresheno:
+            raise KontraktError(f'шаг читает файл «{imya}», которого нет в его `vhod` (shagi.json): {sorted(self.razresheno)} — иначе смена файла не пересчитает шаг')
         put = self.fayly.get(imya)
         if not put or not os.path.isfile(put):
             raise NetFayla(f'нет файла «{imya}» от предыдущих шагов')
@@ -200,6 +203,15 @@ class Rezultat:
     dollary: float = 0.0
     pasport: dict = dataclasses.field(default_factory=dict)                     # только ключи из POLYA_OT_SHAGA
     popytki: list = dataclasses.field(default_factory=list)                     # причины новых попыток (строки) — в паспорт «popytki»
+
+    def __post_init__(self):
+        """`vyhod`: имя → путь. Шаги, читавшие запись паспорта (`{имя: [путь, sha]}`), отдают пару — принимаем её и сводим к пути; sha из пары
+        обязан совпасть с файлом (паспорт всё равно пересчитает sha по диску сам)."""
+        for imya, v in list(self.vyhod.items()):
+            if isinstance(v, (list, tuple)) and len(v) == 2 and isinstance(v[0], str):
+                if os.path.isfile(v[0]) and v[1] and sha_fayla(v[0]) != v[1]:
+                    raise KontraktError(f'файл «{imya}»: sha в паре не совпал с файлом {v[0]!r}')
+                self.vyhod[imya] = v[0]
 
     def proverit(self) -> 'Rezultat':
         """Договор: возвращает себя или поднимает KontraktError."""
