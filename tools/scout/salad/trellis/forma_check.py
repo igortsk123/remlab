@@ -115,6 +115,21 @@ def podlozhka(V: np.ndarray, R: dict) -> dict:
 
 
 # ── 2. острова, 3. дыры ────────────────────────────────────────────────────────────────────────────────────────────────────
+def _surface_samples(V: np.ndarray, F: np.ndarray, n: int) -> np.ndarray:
+    """n точек на гранях (по площади, зерно фиксировано) + вершины: чтобы расстояние между кусками считалось по поверхностям."""
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    ar = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    if ar.sum() <= 0:
+        return V[np.unique(F)]
+    rng = np.random.default_rng(0)
+    idx = rng.choice(len(F), size=n, p=ar / ar.sum())
+    u, v = rng.random(n), rng.random(n)
+    f = u + v > 1
+    u[f], v[f] = 1 - u[f], 1 - v[f]
+    pts = a[idx] + (b[idx] - a[idx]) * u[:, None] + (c[idx] - a[idx]) * v[:, None]
+    return np.concatenate([pts, V[np.unique(F)]])
+
+
 def islands(Vw: np.ndarray, Fw: np.ndarray, R: dict) -> dict:
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -131,16 +146,25 @@ def islands(Vw: np.ndarray, Fw: np.ndarray, R: dict) -> dict:
     mlo, mhi = Vw[mv].min(0), Vw[mv].max(0)
     pad = R['island_pad'] * diag_all
     extra = []
+    gap_min, gap_share, gap_size = R.get('gap_min'), R.get('gap_min_share', 0.0005), R.get('gap_min_size', 0.05)
+    tree = None
     for c in order[1:]:
         share = cnt[c] / cnt[main]
-        if share < R['island_min_share']:
+        if share < (min(R['island_min_share'], gap_share) if gap_min else R['island_min_share']):
             break
         vi = np.unique(Fw[fl == c])
         P = Vw[vi]
         size = float(np.linalg.norm(P.max(0) - P.min(0))) / diag_all
         inside = bool(np.all(P.min(0) <= mhi + pad) and np.all(P.max(0) >= mlo - pad))     # коробка куска пересекает коробку тела: часть изделия (плинтус, абажур, дверца), не «остров»
-        if size >= R['island_min_size'] and not inside:
+        if share >= R['island_min_share'] and size >= R['island_min_size'] and not inside:
             extra.append({'граней': int(cnt[c]), 'доля_к_главному': round(float(share), 4), 'габарит_доля': round(size, 3)})
+        elif gap_min and size >= gap_size and share >= gap_share:        # оторванный кусок в стороне от тела (директор 11.12, п.2): доля площади мала, но зазор виден — коробка куска может лежать «внутри» коробки тела
+            if tree is None:
+                from scipy.spatial import cKDTree
+                tree = cKDTree(_surface_samples(Vw, Fw[fl == main], 40000))
+            gap = float(tree.query(_surface_samples(Vw, Fw[fl == c], 3000))[0].min()) / diag_all      # расстояние между ПОВЕРХНОСТЯМИ (точки на гранях), а не вершин: касающиеся плиты и створки зазором не считаются
+            if gap >= gap_min:
+                extra.append({'граней': int(cnt[c]), 'доля_к_главному': round(float(share), 4), 'габарит_доля': round(size, 3), 'зазор_доля': round(gap, 3)})
     return {'кусков_всего': int(nc), 'лишних': extra}
 
 
@@ -298,7 +322,7 @@ def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -
 
 
 # ── итог ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None, dims_h_cm: float | None = None) -> dict:
+def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None, dims_h_cm: float | None = None, card_params: dict | None = None) -> dict:
     R = R or rules()
     if R.get('enabled') is False:           # выключатель правила (приёмка 11.12): выключено — не «ok», а «не проверено»
         return {'итог': 'не проверено', 'причины': [], 'не_проверено': ['проверка формы выключена правилом (forma-check.json: enabled=false)'], 'версия': code_version(R)}
@@ -325,9 +349,24 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     rep['дыры'] = hs
     if len(hs['крупные']) >= 1:
         why.append(f'дыры в оболочке: {len(hs["крупные"])} контуров ≥ {R["dyry"]["hole_min_size"]} габарита (крупнейший {hs["крупные"][0]["габарит_доля"]})')
+    Ry = R.get('pryamo') or {}
+    Rm = None                                  # поворот выпрямления (если сторож углов считал) — пропорции меряем по выпрямленным вершинам
+    if Ry.get('enabled') and role not in Ry.get('skip_roles', []):        # сторож углов (T-20261211-rovno): сырая форма ровная, но повёрнута и наклонена; снимаем это и меряем углы — косая сама по себе форма дальше не идёт
+        import forma_pryamo as FPY
+        Rm, info = FPY.orientation(Vn, Fn)
+        ang = FPY.angles(Vn @ Rm.T, Fn)
+        rep['углы'] = dict(ang, снято=info)
+        bad, unm = FPY.guard(ang, Ry, straightened=True, kind=FPY.role_kind(role, name, Ry))
+        if bad and Ry.get('refuse'):
+            why.extend(bad)
+        elif bad:
+            rep.setdefault('подсказки', []).extend(bad)
+        unchecked.extend('углы: ' + u for u in unm)               # неизмеренный угол — «не проверено», не «ок» (приёмка 11.12)
+        if info.get('глазом'):
+            unchecked.append('углы: ' + info['глазом'])
     if photo_path and os.path.exists(photo_path):
         Vs, Fs = V, F
-        if p['есть']:                       # плита растягивает рамку модели и даёт ложные «провалы» — силуэт считаем без неё (она уже названа огрехом)
+        if p['есть']:                     # плита растягивает рамку модели и даёт ложные «провалы» — силуэт считаем без неё (она уже названа огрехом)
             ycut = V[:, 1].min() + (p['толщина_доля_высоты'] + 0.015) * (V[:, 1].max() - V[:, 1].min())
             Fs = F[V[F][:, :, 1].mean(1) > ycut]
         s = silhouette_check(Vs, Fs, np.array(Image.open(photo_path).convert('RGBA')), R['siluet'])
@@ -359,6 +398,18 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
                     why.append(zr['причина'])
                 else:
                     rep.setdefault('подсказки', []).append(zr['причина'])       # не отказ, пока замер даёт > 1 ложного (директор 11.12)
+    Rp = R.get('prop') or {}
+    if Rp.get('enabled') and role not in Rp.get('skip_roles', []):    # пропорции против карточки (диван Брера — глубокое «корыто» при ok): отношения глубина/длина и высота/длина
+        import forma_prop as FPR
+        pr = FPR.report(V @ Rm.T if Rm is not None else V, card_params, Rp, role)     # по выпрямленным вершинам (приёмка 11.12): наклон формы не раздувает высоту/глубину
+        rep['пропорции'] = pr
+        if pr.get('не_проверено'):
+            unchecked.append('пропорции: ' + pr['не_проверено'])
+        elif pr['огрех']:
+            if Rp.get('refuse'):
+                why.append(pr['причина'])
+            else:
+                rep.setdefault('подсказки', []).append(pr['причина'])
     if 'niche' in R:                         # глубина ниш (лучи вдоль фронта): считаем всегда, огрех — только там, где по типу на фото ниша
         import forma_niche as FN
         cam = (rep.get('силуэт') or {}).get('камера') or (0, 8)
@@ -488,8 +539,9 @@ def main(argv=None) -> int:
     ap.add_argument('--name', default=None)
     ap.add_argument('--kadr', default=None)
     ap.add_argument('--dims-h', type=float, default=None, help='высота по каталогу, см: у низкой мягкой мебели (< back_min_h_cm) спинку не ждём')
+    ap.add_argument('--params', default=None, help='JSON полей карточки («Размеры: … габаритная»): пропорции модели сверяются с карточкой; нет — «не проверено»')
     a = ap.parse_args(argv)
-    rep = check(a.glb, a.photo, a.role, name=a.name, dims_h_cm=a.dims_h)
+    rep = check(a.glb, a.photo, a.role, name=a.name, dims_h_cm=a.dims_h, card_params=json.loads(a.params) if a.params else None)
     if a.kadr:
         kadr(a.glb, a.photo, rep, a.kadr)
     rep.pop('_sil', None)
