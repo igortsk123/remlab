@@ -1,0 +1,311 @@
+"""Шаги `put` и `gen` (P0-4/P0-2, T-20261211-konveyer): выбор пути по воротам ракурсов ветки p6 и обвязка генерации — без сети, Salad и денег (подставной запуск драйвера).
+  put: одно фото законно · несколько + вердикт глазом + готовый вход mv → mv · нет вердикта / нет входа mv / нет вырезки / метка не совпала / нет данных → ne_provereno ·
+       обход только с причиной · хеш входа меняется с вырезкой и правилами.
+  gen: команда шаблона владельца (pixal3d-tex, fit, вход и куб-заглушка), деньги из сводки, гашение группы ВСЕГДА (в т. ч. при падении драйвера; не погашена — видно),
+       сбой/нет GLB → ne_provereno с причиной и деньгами, mv без драйвера → ne_provereno (по одному фото не подставляем), развёрнутый на 180° выход mv; сквозной прогон через run.py: повтор = 0.
+    python3 tools/scout/konveyer/tests/test_shag_put_gen.py          (или pytest)"""
+import atexit
+import io
+import json
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import zipfile
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
+sys.path.insert(0, ROOT)
+sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_shag_put_gen')
+
+from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import pasport as P  # noqa: E402
+from tools.scout.konveyer import run as R  # noqa: E402
+from tools.scout.konveyer import shag_gen as G  # noqa: E402
+from tools.scout.konveyer import shag_put as S  # noqa: E402
+
+TMP = tempfile.mkdtemp(prefix='sh-pg-')
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)
+F75, VYR, MVV = (os.path.join(TMP, d) for d in ('foto75', 'vyrezki', 'mv-vhody'))
+for d in (F75, VYR, MVV):
+    os.makedirs(d)
+
+A, B, F, G_, U = ('112923_200000000000000000' + str(i) for i in range(1, 6))     # A: 2 ракурса + вердикт + вход mv · B: один · F: 2 без вердикта · G_: 2 с вердиктом, входа mv нет · U: не в foto75
+SK = {x: x.replace('_', ':', 1) for x in (A, B, F, G_, U)}
+
+
+def png(path, shape='rect', size=(400, 300), colour=(200, 50, 50, 255)):
+    im = Image.new('RGBA', size, (0, 0, 0, 0))
+    box = {'rect': (60, 60, 340, 240), 'tall': (150, 10, 250, 290), 'wide': (10, 110, 390, 190)}[shape]
+    ImageDraw.Draw(im).rectangle(box, fill=colour)
+    im.save(path)
+
+
+idx, v1 = [], []
+for key, files, vp in ((A, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}), (B, [('v0.png', 'rect')], {}),
+                       (F, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}), (G_, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'})):
+    os.makedirs(os.path.join(F75, key))
+    for n, shp in files:
+        png(os.path.join(F75, key, n), shp)
+    idx.append({'id': SK[key], 'files': [{'file': n, 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': False} for n, _ in files]})
+    v1.append({'id': SK[key], 'v1plus_cutouts': [{'view': n, 'tier': t} for n, t in vp.items()]})
+json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
+json.dump({'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
+RULES = os.path.join(TMP, 'rules.json')
+json.dump({'foto75_dir': F75, 'min_usable': 2, 'same_angle_iou': 0.97, 'mcp_shops': ['112923'], 'paint_models': [],
+           'verdicts': {A: {'seen': 'тест: годен'}, G_: {'seen': 'тест: годен'}}}, open(RULES, 'w'))
+
+
+def make_inputs():
+    rows = {}
+    for i, key in enumerate((A, B, F, G_, U)):
+        p = os.path.join(VYR, key + '.rgba.png')
+        png(p, 'rect', colour=(10 * i + 5, 80, 120, 255))
+        rows[SK[key]] = {'role': 'диван', 'name': f'тест {i}', 'image_url': f'https://x/{i}.jpg', 'input_png_sha256': K.sha_fayla(p)}
+    json.dump(rows, open(os.path.join(VYR, 'inputs.json'), 'w'), ensure_ascii=False)
+    # вход mv для A: вырезка + приклеенный zip с двумя разными видами (как у build_mv)
+    data = open(os.path.join(VYR, A + '.rgba.png'), 'rb').read()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr('transforms.json', json.dumps({'frames': [{'file_path': 'view0.png'}, {'file_path': 'view1.png'}]}))
+        z.writestr('view0.png', b'view-zero')
+        z.writestr('view1.png', b'view-one')
+    open(os.path.join(MVV, A + '.rgba.png'), 'wb').write(data + buf.getvalue())
+
+
+make_inputs()
+
+
+def kont(**dop):
+    base = {'vyrezki': VYR, 'mv_vhody': MVV, 'views_rules': RULES}
+    return K.Kontekst(papka_progona=tempfile.mkdtemp(prefix='run-', dir=TMP), versiya_koda='t', dop={**base, **dop}, potolok=15.0)
+
+
+def tovar(key, kt):
+    return K.Tovar(SK[key], K.papka_tovara(kt.papka_progona, SK[key]))
+
+
+# ---------------------------------------------------------------- put
+def test_put_odno_foto_zakonno():
+    kt = kont()
+    t = tovar(B, kt)
+    r = S.run(t, kt).proverit()
+    assert r.status == 'proshla' and os.path.isfile(r.vyhod['rgba']), r
+    p = r.pasport
+    assert p['put']['put'] == 'odno' and p['put']['rakursy']['est'] == 1 and p['put']['obhod'] is False, p
+    assert p['vhod']['foto'] == [K.sha_fayla(r.vyhod['rgba'])] and p['vhod']['maska'] == p['vhod']['foto'][0]
+
+
+def test_put_mv_s_verdiktom_i_gotovym_vhodom():
+    kt = kont()
+    r = S.run(tovar(A, kt), kt).proverit()
+    assert r.status == 'proshla' and r.pasport['put']['put'] == 'mv', r
+    assert len(r.pasport['vhod']['foto']) == 2 and r.chisla['foto_v_zadanii'] == 2 and r.pasport['put']['rakursy']['est'] == 2
+    assert 'вердикт глазом есть' in r.pasport['put']['prichina']
+    assert K.sha_fayla(r.vyhod['rgba']) == K.sha_fayla(os.path.join(MVV, A + '.rgba.png')), 'в rgba должен лежать вход mv, а не одиночная вырезка'
+
+
+def test_put_bez_verdikta_glazom_ne_provereno():
+    kt = kont()
+    r = S.run(tovar(F, kt), kt).proverit()
+    assert r.status == 'ne_provereno' and 'глазом' in r.prichina and not r.vyhod, r
+
+
+def test_put_mv_bez_gotovogo_vhoda_ne_podstavlyaet_odno_foto():
+    kt = kont()
+    r = S.run(tovar(G_, kt), kt).proverit()
+    assert r.status == 'ne_provereno' and not r.vyhod, r
+    assert 'вместо mv' in r.prichina and 'одно фото' in r.prichina.lower(), r.prichina
+
+
+def test_put_net_vyrezki_net_metki_metka_ne_sovpala_net_dannyh():
+    k0 = kont(vyrezki=os.path.join(TMP, 'pusto'))
+    assert 'нет вырезки' in S.run(tovar(B, k0), k0).prichina
+    kt2 = kont()
+    p = os.path.join(VYR, B + '.rgba.png')
+    orig = open(p, 'rb').read()
+    try:
+        png(p, 'wide')                                                           # файл подменили после записи метки
+        r = S.run(tovar(B, kt2), kt2)
+        assert r.status == 'ne_provereno' and 'метка' in r.prichina, r
+    finally:
+        open(p, 'wb').write(orig)
+    r = S.run(tovar(U, kt2), kt2)
+    assert r.status == 'ne_provereno' and 'ракурсы не проверены' in r.prichina, r
+    k1 = kont(vyrezki='')
+    assert S.run(tovar(B, k1), k1).status == 'ne_provereno'
+
+
+def test_put_obhod_tolko_s_prichinoj():
+    kt = kont(obhod={F: 'тест: второй кадр — открытые дверцы'})
+    r = S.run(tovar(F, kt), kt).proverit()
+    assert r.status == 'proshla' and r.pasport['put']['put'] == 'odno' and r.pasport['put']['obhod'] is True, r
+    assert 'открытые дверцы' in r.pasport['put']['prichina']
+    k2 = kont(obhod={F: ''})
+    r2 = S.run(tovar(F, k2), k2)
+    assert r2.status == 'ne_provereno', 'обход без причины — не обход'
+
+
+def test_put_vneshnij_vhod_menyaetsya():
+    kt = kont()
+    a = S.vneshnij_vhod(tovar(B, kt), kt)
+    assert a == S.vneshnij_vhod(tovar(B, kt), kt)
+    kx = kont(obhod={B: 'x'})
+    assert S.vneshnij_vhod(tovar(B, kx), kx) != a
+    assert S.vneshnij_vhod(tovar(A, kt), kt)['mv'] != 'net' and a['mv'] == 'net'
+
+
+# ---------------------------------------------------------------- gen
+class Zapusk:
+    """Подставной драйвер Salad: на запуск кладёт сводку группы и GLB (или нет), на `--stop-only` отвечает кодом гашения."""
+
+    def __init__(self, glb=True, stopped_by=None, upast=False, stop_rc=0, tcost=0.041, job_error=None):
+        self.calls, self.glb, self.stopped_by, self.upast, self.stop_rc, self.cost, self.job_error = [], glb, stopped_by, upast, stop_rc, tcost, job_error
+
+    def __call__(self, cmd, log, env=None, cwd=None):
+        self.calls.append(list(cmd))
+        if '--stop-only' in cmd:
+            return self.stop_rc
+        if self.upast:
+            raise OSError('сеть хоста пропала')
+        out, sku = cmd[cmd.index('--out') + 1], cmd[cmd.index('--skus') + 1]
+        k = sku.replace(':', '_', 1)
+        os.makedirs(out, exist_ok=True)
+        jobs = [{'job_id': k + '-1024-42-0', 'sku': sku, 'status': 'failed' if self.job_error else 'done', 'error': self.job_error}]
+        json.dump({'group': 'trellis-g1', 'card': 'RTX 5090 (32 GB)', 'cost_usd_est': self.cost, 'jobs': jobs, 'stopped_by': self.stopped_by}, open(os.path.join(out, 'summary-1.json'), 'w'))
+        if self.glb:
+            if '--model' in cmd and cmd[cmd.index('--model') + 1] == 'pixal3d-tex':
+                open(os.path.join(out, f'{k}-1024-42-0-tex.glb'), 'wb').write(b'glb-odno')
+            else:
+                v = np.array([[1, 2, 3], [-4, 5, 6], [7, -8, 9]], np.float32)
+                open(os.path.join(out, f'{k}-1024-42-0.glb'), 'wb').write(G._glb_bytes(v, [0, 1, 2], normals=np.array([[0, 0, 1]] * 3, np.float32)))
+        return 0
+
+
+def put_i_gen(key, **dop):
+    kt = kont(gen_stop_pauza_s=0, **dop)
+    t = tovar(key, kt)
+    rp = S.run(t, kt).proverit()
+    assert rp.status == 'proshla', rp
+    t.fayly = dict(rp.vyhod)
+    return kt, t
+
+
+def test_gen_odno_komanda_dengi_gashenie():
+    z = Zapusk()
+    kt, t = put_i_gen(B, zapusk=z)
+    r = G.run(t, kt).proverit()
+    assert r.status == 'proshla' and os.path.isfile(r.vyhod['glb_syroy']) and open(r.vyhod['glb_syroy'], 'rb').read() == b'glb-odno', r
+    assert abs(r.dollary - 0.041) < 1e-9 and r.pasport['gen']['gpu'].startswith('RTX 5090') and len(r.pasport['gen']['zapros_sha']) == 64 and r.pasport['gen']['pogashena'] is True
+    start, stop = z.calls
+    assert '--apply' in start and '--stop-only' in stop and '--apply' not in stop
+    assert start[start.index('--model') + 1] == 'pixal3d-tex' and start[start.index('--tex-align') + 1] == 'fit' and 'PIXTEX_SHAPE_FROM=comfy' in start
+    assert start[start.index('--suffix') + 1] == stop[stop.index('--suffix') + 1], 'гасим ту же группу'
+    assert float(start[start.index('--cap') + 1]) <= 1.0
+    stage = start[start.index('--inputs') + 1]
+    assert os.path.isfile(os.path.join(stage, B + '.rgba.png')) and os.path.isfile(os.path.join(stage, 'inputs.json'))
+    assert os.path.isfile(os.path.join(stage, 'forma-c', f'{B}-1024-42-0.clean.glb')), 'куб-заглушка для --shape-dir'
+
+
+def test_gen_gruppa_gasitsya_dazhe_pri_padenii_i_net_glb():
+    z = Zapusk(upast=True)
+    kt, t = put_i_gen(B, zapusk=z)
+    r = G.run(t, kt).proverit()
+    assert r.status == 'ne_provereno' and 'драйвер упал' in r.prichina and not r.vyhod, r
+    assert any('--stop-only' in c for c in z.calls), 'после падения драйвера группа обязана гаситься'
+    z2 = Zapusk(glb=False, stopped_by='no_machine', tcost=0.0)
+    kt, t = put_i_gen(B, zapusk=z2)
+    r = G.run(t, kt)
+    assert r.status == 'ne_provereno' and 'no_machine' in r.prichina, r
+    z3 = Zapusk(glb=False, job_error='CUDA out of memory', tcost=0.03)
+    kt, t = put_i_gen(B, zapusk=z3)
+    r = G.run(t, kt)
+    assert 'CUDA' in r.prichina and abs(r.dollary - 0.03) < 1e-9, 'потраченное записывается и при отказе'
+
+
+def test_gen_ne_pogashena_vidno():
+    z = Zapusk(stop_rc=1)
+    kt, t = put_i_gen(B, zapusk=z)
+    r = G.run(t, kt)
+    assert r.status == 'proshla' and r.pasport['gen']['pogashena'] is False and 'predupr' in r.pasport['gen']
+    assert sum('--stop-only' in c for c in z.calls) == G.STOP_TRIES
+
+
+def test_gen_mv_bez_drivera_ne_provereno_i_s_driverom_razvorot():
+    z = Zapusk()
+    kt, t = put_i_gen(A, zapusk=z)
+    r = G.run(t, kt)
+    assert r.status == 'ne_provereno' and 'не подключён' in r.prichina and z.calls == [], 'без драйвера mv — ни запуска, ни подмены одним фото'
+    skript = os.path.join(TMP, 'build_mv_fake.py')
+    open(skript, 'w').write('# подставной драйвер\n')
+    kt, t = put_i_gen(A, zapusk=z, mv_skript=skript)
+    r = G.run(t, kt).proverit()
+    assert r.status == 'proshla' and r.chisla['put'] == 'mv' and r.chisla['fotografij'] == 2, r
+    assert z.calls[0][2] == skript and z.calls[0][z.calls[0].index('--model') + 1] == 'pixal3d'
+    raw = open(os.path.join(z.calls[0][z.calls[0].index('--out') + 1], f'{A}-1024-42-0.glb'), 'rb').read()
+    pos_raw, pos_new = _positions(raw), _positions(open(r.vyhod['glb_syroy'], 'rb').read())
+    assert np.allclose(pos_new[:, 0], -pos_raw[:, 0]) and np.allclose(pos_new[:, 2], -pos_raw[:, 2]) and np.allclose(pos_new[:, 1], pos_raw[:, 1])
+
+
+def _positions(glb: bytes):
+    n = struct.unpack_from('<I', glb, 12)[0]
+    j = json.loads(glb[20:20 + n])
+    acc = j['accessors'][j['meshes'][0]['primitives'][0]['attributes']['POSITION']]
+    view = j['bufferViews'][acc['bufferView']]
+    return np.frombuffer(glb, np.float32, acc['count'] * 3, 20 + n + 8 + view['byteOffset']).reshape(-1, 3)
+
+
+def test_turn_mv_dvazhdy_ravno_ishodnomu_i_cube():
+    d = tempfile.mkdtemp(dir=TMP)
+    a, b, c = (os.path.join(d, x) for x in ('a.glb', 'b.glb', 'c.glb'))
+    open(a, 'wb').write(G._glb_bytes([[1, 2, 3], [4, 5, 6], [7, 8, 9]], [0, 1, 2], normals=[[0, 0, 1]] * 3))
+    G.turn_mv(a, b)
+    G.turn_mv(b, c)
+    assert open(a, 'rb').read() == open(c, 'rb').read() and open(a, 'rb').read() != open(b, 'rb').read()
+    cube = G.cube_glb(os.path.join(d, 'cube.glb'))
+    raw = open(cube, 'rb').read()
+    assert raw[:4] == b'glTF' and struct.unpack_from('<I', raw, 8)[0] == len(raw) and _positions(raw).shape == (8, 3)
+
+
+# ---------------------------------------------------------------- сквозной прогон через run.py
+CFG = {'poryadok': ['put', 'gen'], 'obyazatelnye': ['put', 'gen'], 'ostanovka_posle_otkaza': True,
+       'shagi': {'put': {'modul': 'tools.scout.konveyer.shag_put', 'vhod': [], 'mashina': False, 'versiya': '1'},
+                 'gen': {'modul': 'tools.scout.konveyer.shag_gen', 'vhod': ['rgba'], 'mashina': True, 'ocenka_dollary': 0.12, 'versiya': '1'}}}
+
+
+def test_skvoznoj_progon_povtor_stoit_nol_i_suho():
+    z = Zapusk()
+    kt = kont(zapusk=z, gen_stop_pauza_s=0)
+    r1 = R.vypolnit_tovar(SK[B], kt, CFG, log=lambda *a: None)
+    assert r1['shagi'] == {'put': 'proshla', 'gen': 'proshla'} and abs(r1['dollary'] - 0.041) < 1e-9, r1
+    n = len(z.calls)
+    r2 = R.vypolnit_tovar(SK[B], kt, CFG, log=lambda *a: None)
+    assert r2['schitano'] == [] and len(z.calls) == n and r2['dollary'] == 0, 'повтор той же команды: 0 пересчётов, 0 долл.'
+    pas = json.load(open(os.path.join(K.papka_tovara(kt.papka_progona, SK[B]), 'pasport.json'), encoding='utf-8'))
+    assert pas['put']['put'] == 'odno' and pas['gen']['vetka'] == 'pixal3d-tex/comfy' and pas['vhod']['maska']
+    z2 = Zapusk()
+    ks = kont(zapusk=z2)
+    ks.suho = True
+    rs = R.vypolnit_tovar(SK[B], ks, CFG, log=lambda *a: None)
+    assert rs['shagi'] == {'put': 'proshla', 'gen': 'ne_provereno'} and z2.calls == [], rs
+
+
+def main() -> int:
+    n = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith('test_') and callable(fn):
+            fn()
+            n += 1
+            print('ok', name)
+    print(f'{n} passed')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
