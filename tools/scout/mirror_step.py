@@ -76,7 +76,7 @@ def one(sku: str, card: dict | None, out_dir: str, cutouts: str) -> dict:
         glb = os.path.join(out_dir, file_stem(sku) + '-mirror.glb')
         p = card.get('params') or {}
         metal = 'метал' in str(p.get('Материал рамы', '') + p.get('Материал', '')).lower()
-        r = MP.build(photo, glb, *dims, metal=metal, strict=True, colors=MP.card_color_text(p, card.get('name') or ''))
+        r = MP.build(photo, glb, *dims, metal=metal, strict=True, colors=MP.card_color_text(p))
         r.update(j)
         if r['статус'] == 'готов':
             r['glb'] = glb
