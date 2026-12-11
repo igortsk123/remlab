@@ -147,7 +147,8 @@
   "tools/floorplan/etazhi/test_plan_to_result_fixtures/*": "фикстуры тестов plan_to_result — данные",
   "tools/floorplan/etazhi/tests/fixtures/*": "фикстуры тестов Этажей — данные",
   "tools/floorplan/etazhi/fixtures/*": "фикстуры Этажей — данные",
-  "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга"
+  "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга",
+    "tools/scout/rules/views-gate.json": "ворота «несколько фото» (T-20261211-vorota-mv, TG 5377): вердикты глазом по артикулам и порог ракурсов; выключателей нет — обход только --views-bypass АРТИКУЛ=причина; читает tools/scout/views_gate.py"
  },
  "settings": {
   "tools/scout/rules/rt-phone.json#enabled": "общий выключатель шага «версия модели для телефона» (T-20261211-szhatie, phone_copy.py): false — шаг ничего не делает, основные модели не затрагиваются (и так не меняются ни на байт); это не правило покраски и не меш, а включение отдельного файла рядом",
