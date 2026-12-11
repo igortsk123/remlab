@@ -92,6 +92,22 @@ R.MIN_FREE_GB = 0.5
 check(R.min_free_for(300, mark=True) == 0.5 and R.min_free_for(10 * MB, served=True) == 0.5, 'min(общий, рендерный)')
 R.MIN_FREE_GB = 5.0
 
+print('каталог мешей дорос до 8 ГБ (MAX_DIR_GB), свободно 10 ГБ — метку машины потолок мешей не касается (приёмка 67, P2)')
+import json  # noqa: E402
+import time  # noqa: E402
+with_free(10.0)
+R._SIZE.update(bytes=int(8 * 2 ** 30), reserved=0, inited=True, at=time.time())      # dir_gb() = 8,0 ГБ: предел 8 достигнут
+check(R.dir_gb() >= R.MAX_DIR_GB, f'стенд: каталог мешей {R.dir_gb():.1f} ГБ ≥ предела {R.MAX_DIR_GB:g}')
+check(R._would_refuse(300, **MARK) == '', 'метка машины 300 байт при каталоге 8 ГБ и 10 ГБ свободных — принимается')
+check(R._would_refuse(64 * KB, **MARK) == '', 'метка 64 КБ при каталоге 8 ГБ — принимается')
+check(R._would_refuse(50 * MB) != '' and R._would_refuse(300) != '', 'меш и малый json меша при каталоге 8 ГБ — по-прежнему 507 (потолок мешей на месте)')
+
+print('префикс машины: salad-groups.json (render_machine.sink_prefix) ↔ MESH_MACHINE_PREFIXES приёмника')
+_groups = json.load(open(os.path.join(HERE, '..', 'rules', 'salad-groups.json'), encoding='utf-8'))
+_sp = _groups['render_machine']['sink_prefix'].strip('/')
+check(_sp in R.MACHINE_PREFIXES, f'sink_prefix «{_sp}» входит в MESH_MACHINE_PREFIXES приёмника {R.MACHINE_PREFIXES}')
+check(R.is_machine_mark(_sp, 'ready.json', 300), f'ready.json в префиксе из salad-groups.json («{_sp}») приёмник считает меткой')
+
 print('настоящие PUT по HTTP, свободно 3 ГБ')
 with_free(3.0)
 srv = ThreadingHTTPServer(('127.0.0.1', 0), R.Handler)
@@ -122,6 +138,28 @@ try:
     check(c == 507, f'PUT rendermachine/notes.json (чужое имя) → {c}, ждём 507')
     c = put('renderjobs/job1/result.json', b'{"ok": 1}')
     check(200 <= c < 300, f'PUT renderjobs/job1/result.json → {c} (раздаваемый префикс принят)')
+
+    # приёмка 67, P2: каталог мешей 8 ГБ, свободно 10 ГБ
+    with_free(10.0)
+    R._SIZE.update(bytes=int(8 * 2 ** 30), reserved=0, inited=True, at=time.time())
+    c = put('rendermachine/ready.json', b'{"ready": true, "at": 2}')
+    check(200 <= c < 300, f'PUT rendermachine/ready.json при каталоге 8 ГБ, свободно 10 → {c} (метка принята)')
+    c = put('mesh-778/model.glb', b'x' * 1024)
+    check(c == 507, f'PUT mesh-778/model.glb при каталоге 8 ГБ → {c}, ждём 507 (меш — отказ)')
+    # отказ по МЕСТУ метку машины не стирает .staging; отказ меша — стирает, как раньше
+    _stg = R.safe('rendermachine', '.staging')
+    os.makedirs(_stg, exist_ok=True)
+    _probe = os.path.join(_stg, 'probe-keep.json')
+    open(_probe, 'w').write('{}')
+    with_free(1.0)                                                      # ниже резерва рендера (1,5): отказ по месту
+    c = put('rendermachine/ready.json', b'{"ready": true, "at": 3}')
+    check(c == 507, f'PUT rendermachine/ready.json при 1 ГБ свободных → {c}, ждём 507')
+    check(os.path.isdir(_stg) and os.path.exists(_probe), 'отказ по месту метке машины НЕ стирает rendermachine/.staging')
+    _mst = R.safe('mesh-779', '.staging')
+    os.makedirs(_mst, exist_ok=True)
+    open(os.path.join(_mst, 'part1.bin'), 'w').write('x')
+    c = put('mesh-779/model.glb', b'x' * 1024)
+    check(c == 507 and not os.path.exists(_mst), f'отказ меша (→ {c}) по-прежнему стирает его .staging (прежнее поведение)')
 finally:
     srv.shutdown()
 

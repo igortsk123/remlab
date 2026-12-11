@@ -166,7 +166,7 @@ def _would_refuse(extra_bytes: int = 0, served: bool = False, asset: bool = Fals
     elif served:
         if served_gb() + extra_bytes / 2 ** 30 > SERVE_MAX_DIR_GB:
             return f'каталог заданий {served_gb():.2f} ГБ (предел {SERVE_MAX_DIR_GB:g}) — нужна уборка'
-    elif dir_gb() + extra_bytes / 2 ** 30 > MAX_DIR_GB:
+    elif not mark and dir_gb() + extra_bytes / 2 ** 30 > MAX_DIR_GB:        # метка машины (ready.json ≤ 64 КБ) потолок каталога мешей не проверяет (приёмка 67, P2)
         return f'каталог {dir_gb():.1f} ГБ (предел {MAX_DIR_GB}) — нужен drain'
     floor = min_free_for(extra_bytes, served, asset, mark)
     if free_gb() - extra_bytes / 2 ** 30 < floor:
@@ -405,9 +405,10 @@ class Handler(BaseHTTPRequestHandler):
         # чтобы параллельные PUT не прошли гейт все разом (04.09). При отказе сносим staging
         # этого префикса: первые файлы комплекта уже легли и иначе остались бы навсегда.
         with _lock:
-            why = _would_refuse(n, served, mark=is_machine_mark(prefix, name, n))
+            mark = is_machine_mark(prefix, name, n)
+            why = _would_refuse(n, served, mark=mark)
             if why:
-                if not served:       # задания рендера не сносим: их убирает исполнитель/уборка, а не отказ PUT
+                if not served and not mark:       # задания рендера и метку машины не сносим: `.staging` машины держит её ready.json и файлы-пробы (приёмка 67, P2)
                     # байты уже легших файлов комплекта учтены — вычесть, иначе счётчик только растёт
                     gone = _walk_bytes(d) if os.path.isdir(d) else 0
                     shutil.rmtree(d, ignore_errors=True)
