@@ -9,6 +9,8 @@
 Запуск:  forma_check.py <model.glb> <photo.rgba.png> [--role шкаф] [--kadr out.jpg] → json в stdout; код выхода 0 = ok, 3 = огрех.
 Только numpy/scipy/trimesh/cv2/PIL; платного нет, GPU не нужен."""
 import argparse
+import glob
+import hashlib
 import json
 import os
 import sys
@@ -25,6 +27,22 @@ FOV_DEG = 25.0
 
 def rules() -> dict:
     return json.load(open(RULES, encoding='utf-8'))
+
+
+def _code_hash() -> str:
+    h = hashlib.md5()
+    for f in sorted(glob.glob(os.path.join(HERE, 'forma_*.py'))):
+        with open(f, 'rb') as fh:
+            h.update(os.path.basename(f).encode() + fh.read())
+    return h.hexdigest()
+
+
+CODE_HASH = _code_hash()        # один раз при загрузке модуля: долгий процесс, у которого дерево потом правили, отвечает тем кодом, что реально загружен (Холден 11.12: ok → огрех от правки дерева)
+
+
+def code_version(R: dict | None = None) -> str:
+    """Отпечаток (12 знаков) загруженного кода forma_*.py и порогов R, по которым считали ответ: один вход и два разных ответа → сравнить версии."""
+    return hashlib.md5((CODE_HASH + json.dumps(R if R is not None else {}, sort_keys=True, ensure_ascii=False, default=str)).encode()).hexdigest()[:12]
 
 
 # ── загрузка ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -283,7 +301,7 @@ def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -
 def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None, dims_h_cm: float | None = None) -> dict:
     R = R or rules()
     if R.get('enabled') is False:           # выключатель правила (приёмка 11.12): выключено — не «ok», а «не проверено»
-        return {'итог': 'не проверено', 'причины': [], 'не_проверено': ['проверка формы выключена правилом (forma-check.json: enabled=false)']}
+        return {'итог': 'не проверено', 'причины': [], 'не_проверено': ['проверка формы выключена правилом (forma-check.json: enabled=false)'], 'версия': code_version(R)}
     V, F = load_mesh(glb)
     diag = float(np.linalg.norm(V.max(0) - V.min(0)))
     Vn, Fn = load_mesh(glb, skip_patch=True)           # оболочка без «заплатки» задней стенки — для дыр и островов
@@ -325,6 +343,22 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
             why.append(f'в модели провал там, где в фото предмет: кусок {s["провал_макс_кусок"]} площади')
         if s.get('лишнее_макс_кусок', 0) >= S['extra_min']:
             why.append(f'в модели лишнее вне силуэта фото: кусок {s["лишнее_макс_кусок"]} площади')
+    Rr = R.get('rear') or {}
+    if Rr.get('enabled') and role in Rr.get('roles', []):       # корпус без задней стенки (Орматек 576403): сзади видна изнанка — у закрытой мебели с задником такого нет
+        cam_r = (rep.get('силуэт') or {}).get('камера')
+        if cam_r is None:
+            unchecked.append('задняя стенка: камера не подогнана по фото — сторону «зад» не определить')
+        else:
+            import forma_rear as FR
+            zr = FR.defect(V, F, float(cam_r[0]), Rr)
+            rep['задняя_стенка'] = zr
+            if zr.get('не_проверено'):
+                unchecked.append('задняя стенка: ' + zr['не_проверено'])
+            elif zr['огрех']:
+                if Rr.get('refuse'):
+                    why.append(zr['причина'])
+                else:
+                    rep.setdefault('подсказки', []).append(zr['причина'])       # не отказ, пока замер даёт > 1 ложного (директор 11.12)
     if 'niche' in R:                         # глубина ниш (лучи вдоль фронта): считаем всегда, огрех — только там, где по типу на фото ниша
         import forma_niche as FN
         cam = (rep.get('силуэт') or {}).get('камера') or (0, 8)
@@ -365,6 +399,7 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     rep['итог'] = 'огрех' if why else ('не проверено' if unchecked else 'ok')
     rep['причины'] = why
     rep['не_проверено'] = unchecked
+    rep['версия'] = code_version(R)
     return rep
 
 
