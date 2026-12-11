@@ -326,16 +326,20 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     if len(hs['крупные']) >= 1:
         why.append(f'дыры в оболочке: {len(hs["крупные"])} контуров ≥ {R["dyry"]["hole_min_size"]} габарита (крупнейший {hs["крупные"][0]["габарит_доля"]})')
     Ry = R.get('pryamo') or {}
+    Rm = None                                  # поворот выпрямления (если сторож углов считал) — пропорции меряем по выпрямленным вершинам
     if Ry.get('enabled') and role not in Ry.get('skip_roles', []):        # сторож углов (T-20261211-rovno): сырая форма ровная, но повёрнута и наклонена; снимаем это и меряем углы — косая сама по себе форма дальше не идёт
         import forma_pryamo as FPY
         Rm, info = FPY.orientation(Vn, Fn)
         ang = FPY.angles(Vn @ Rm.T, Fn)
         rep['углы'] = dict(ang, снято=info)
-        bad = FPY.guard(ang, Ry, straightened=True)
+        bad, unm = FPY.guard(ang, Ry, straightened=True)
         if bad and Ry.get('refuse'):
             why.extend(bad)
         elif bad:
             rep.setdefault('подсказки', []).extend(bad)
+        unchecked.extend('углы: ' + u for u in unm)               # неизмеренный угол — «не проверено», не «ок» (приёмка 11.12)
+        if info.get('глазом'):
+            unchecked.append('углы: ' + info['глазом'])
     if photo_path and os.path.exists(photo_path):
         Vs, Fs = V, F
         if p['есть']:                     # плита растягивает рамку модели и даёт ложные «провалы» — силуэт считаем без неё (она уже названа огрехом)
@@ -373,7 +377,7 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     Rp = R.get('prop') or {}
     if Rp.get('enabled') and role not in Rp.get('skip_roles', []):    # пропорции против карточки (диван Брера — глубокое «корыто» при ok): отношения глубина/длина и высота/длина
         import forma_prop as FPR
-        pr = FPR.report(V, card_params, Rp, role)
+        pr = FPR.report(V @ Rm.T if Rm is not None else V, card_params, Rp, role)     # по выпрямленным вершинам (приёмка 11.12): наклон формы не раздувает высоту/глубину
         rep['пропорции'] = pr
         if pr.get('не_проверено'):
             unchecked.append('пропорции: ' + pr['не_проверено'])

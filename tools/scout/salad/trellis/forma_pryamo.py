@@ -17,6 +17,50 @@ ANISO_MIN = 0.35               # анизотропия боковых гран�
 MIN_STEP_DEG = 0.3
 
 
+ROUND_CIRC_MIN = 0.90          # «круглое» — по КОНТУРУ ПЛАНА (вид сверху): 4π·площадь/периметр² выпуклой оболочки; круг 1,0, шестиугольник 0,91, квадрат 0,785, прямоугольник 0,5×0,4 — 0,776
+YAW_EYE_DEG = 40.0             # поворот больше этого — «какая грань перёд» решает глаз
+
+
+def _hull2d(P):
+    """Выпуклая оболочка точек плана (монотонная цепочка Эндрю), P — (n, 2); → массив вершин по кругу."""
+    P = np.unique(np.round(np.asarray(P, float), 6), axis=0)
+    if len(P) < 3:
+        return P
+    P = P[np.lexsort((P[:, 1], P[:, 0]))]
+
+    def half(pts):
+        h = []
+        for p in pts:
+            while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (p[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0]) <= 0:
+                h.pop()
+            h.append(p)
+        return h
+    lo, up = half(P), half(P[::-1])
+    return np.array(lo[:-1] + up[:-1])
+
+
+def plan_circularity(V):
+    """Круглость контура плана (вид сверху, оси X и Z): 4π·A/P² выпуклой оболочки; 0 — вырожденный контур."""
+    V = np.asarray(V, float)
+    xz = V[:, [0, 2]]
+    d = float(np.ptp(xz, axis=0).max())
+    if d <= 0:
+        return 0.0
+    q = np.unique(np.round(xz / d * 4000).astype(np.int64), axis=0).astype(float)      # сетка 1/4000 габарита: сотни тысяч вершин → тысячи точек, форма контура та же
+    H = _hull2d(q)
+    if len(H) < 3:
+        return 0.0
+    x, z = H[:, 0], H[:, 1]
+    A = 0.5 * abs(float(np.dot(x, np.roll(z, -1)) - np.dot(z, np.roll(x, -1))))
+    Pm = float(np.linalg.norm(H - np.roll(H, -1, axis=0), axis=1).sum())
+    return 0.0 if Pm <= 0 else float(4 * np.pi * A / Pm ** 2)
+
+
+def is_round(V):
+    """Круглое (пуф, лампа, круглый стол) — контур плана близок к кругу. Низкая «анизотропия» граней круглым НЕ считается: косой ящик 1×1 на 45–50° тоже даёт низкую анизотропию."""
+    return plan_circularity(V) >= ROUND_CIRC_MIN
+
+
 def normals_area(V, F):
     """Площадные нормали граней, считаются из вершин (не из кэша): → (n единичные, площадь)."""
     V = np.asarray(V, float)
@@ -71,10 +115,12 @@ def _roty(deg):
     return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
 
 
-def orientation(V, F):
-    """→ (R 3×3, info). R выпрямляет модель: R @ v. info: наклон°, поворот° (снят), доля верха, анизотропия, причина пропуска."""
+def orientation(V, F, cam_yaw=None):
+    """→ (R 3×3, info). R выпрямляет модель: R @ v. info: наклон°, поворот° (снят), доля верха, анизотропия, причина пропуска, глазом (поворот больше 40°).
+    Поворот по модулю 90° даёт четыре одинаково «прямых» положения (yaw + 90·k). cam_yaw — азимут камеры фото в системе модели (°, 0 = камера на +Z; `silhouette_check` → 'камера'[0]):
+    есть — берём то из четырёх, при котором камера фото смотрит ближе всего в «перёд»; нет — наименьший поворот. Поворот больше 40° — info['глазом']: какая грань перёд, решает глаз."""
     n, a = normals_area(V, F)
-    info = {'наклон': 0.0, 'поворот': 0.0, 'доля_верха': 0.0, 'анизотропия': 0.0, 'не_вращали': ''}
+    info = {'наклон': 0.0, 'поворот': 0.0, 'доля_верха': 0.0, 'анизотропия': 0.0, 'не_вращали': '', 'глазом': ''}
     u, sh = top_axis(n, a)
     info['доля_верха'] = round(sh, 3)
     tilt = float(np.degrees(np.arccos(min(1.0, u[1]))))
@@ -95,6 +141,13 @@ def orientation(V, F):
         info['не_вращали'] = 'круглое/органика — поворот не снимаем'
         return R, info
     yaw = float(np.degrees(np.angle(z)) / 4.0)          # (−45, 45]: наименьший поворот — «перед» не теряется
+    if cam_yaw is not None:                              # из четырёх положений — ближайшее к камере фото: после поворота на −yaw камера окажется на азимуте cam_yaw − yaw
+        cands = [yaw + 90.0 * k for k in (-1, 0, 1, 2)]
+        yaw = min(cands, key=lambda c: abs((cam_yaw - c + 180.0) % 360.0 - 180.0))
+        yaw = (yaw + 180.0) % 360.0 - 180.0
+        info['перёд_по_камере'] = True
+    if abs(yaw) > YAW_EYE_DEG:
+        info['глазом'] = f'поворот {yaw:.1f}° больше {YAW_EYE_DEG:g}° — какая из четырёх граней «перёд», решает глаз'
     if abs(yaw) >= MIN_STEP_DEG:
         R = _roty(-yaw) @ R                                # поворот вокруг Y на −yaw: оси предмета ложатся на X и Z
         info['поворот'] = round(yaw, 2)
@@ -113,7 +166,9 @@ def angles(V, F):
             if abs(d[1]) < 0.45 and sh > 0:
                 side.append((sh, d))
     side.sort(key=lambda x: -x[0])
-    out = {'верх_от_горизонта': round(float(np.degrees(np.arccos(min(1.0, abs(top[1]))))), 2), 'доля_верха': round(tsh, 3), 'перед_бок': None, 'перед_верх': None, 'анизотропия': 0.0}
+    circ = plan_circularity(V)
+    out = {'верх_от_горизонта': round(float(np.degrees(np.arccos(min(1.0, abs(top[1]))))), 2), 'доля_верха': round(tsh, 3), 'перед_бок': None, 'перед_верх': None, 'анизотропия': 0.0,
+           'круглость_плана': round(circ, 3), 'круглое': bool(circ >= ROUND_CIRC_MIN)}
     hz = np.abs(n[:, 1]) < 0.5
     if hz.any() and a[hz].sum() > 0:                      # у круглого (лампа, пуф) боковые грани «во все стороны» — углов перед–бок и перед–верх у него нет
         out['анизотропия'] = round(float(abs(np.sum(a[hz] * np.exp(4j * np.arctan2(n[hz, 0], n[hz, 2])))) / a[hz].sum()), 3)
@@ -128,17 +183,24 @@ def angles(V, F):
 
 
 def guard(ang, R, straightened=False):
-    """Причины отказа по углам: перед–бок и перед–верх 90 ± tol; верх от горизонта ≤ tilt_max (только у выпрямленной формы)."""
-    why = []
+    """→ (отказы, не_измерено). Отказы: перед–бок и перед–верх 90 ± tol; верх от горизонта ≤ tilt_max (только у выпрямленной формы).
+    Не измерено (приёмка 11.12): угол, который у НЕкруглой формы найти не удалось (нет второй боковой грани / нет боковых граней) — это НЕ «годна», проверка кладёт его в «не проверено».
+    Круглое — по контуру плана (`круглое`, `is_round`), не по анизотропии граней; у круглого углов перед–бок/перед–верх нет — не отказ и не «не измерено»."""
+    why, unm = [], []
     tol, tmax = float(R.get('angle_tol', 2.0)), float(R.get('tilt_max', 1.0))
-    boxy = ang.get('анизотропия', 1.0) >= ANISO_MIN        # круглое/органика — углы перед–бок/перед–верх не меряем
-    if boxy and ang.get('перед_бок') is not None and abs(ang['перед_бок'] - 90.0) > tol:
-        why.append(f'углы формы косые: перед–бок {ang["перед_бок"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
-    if boxy and ang.get('перед_верх') is not None and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['перед_верх'] - 90.0) > tol:
-        why.append(f'углы формы косые: перед–верх {ang["перед_верх"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
+    rnd = ang['круглое'] if 'круглое' in ang else ang.get('анизотропия', 1.0) < ANISO_MIN
+    if not rnd:
+        if ang.get('перед_бок') is None:
+            unm.append('перед–бок не измерен: нет второй боковой грани под углом ≥ 40° к первой с долей ≥ 5 % площади')
+        elif abs(ang['перед_бок'] - 90.0) > tol:
+            why.append(f'углы формы косые: перед–бок {ang["перед_бок"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
+        if ang.get('перед_верх') is None:
+            unm.append('перед–верх не измерен: боковых граней не нашли')
+        elif ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['перед_верх'] - 90.0) > tol:
+            why.append(f'углы формы косые: перед–верх {ang["перед_верх"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
     if straightened and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and ang['верх_от_горизонта'] > tmax:
         why.append(f'форма наклонена: верх от горизонта {ang["верх_от_горизонта"]}° (не больше {tmax:g})')
-    return why
+    return why, unm
 
 
 def stretch_ok(size, target, limit=0.40):

@@ -600,7 +600,7 @@ ok('ящик повёрнут на 20° и наклонён на 8°: выпря
 a_str = FY.angles(Vq @ Rq.T, Fq)
 ok('после выпрямления: верх от горизонта ≤ 1°, перед–бок и перед–верх 90 ± 2°', a_str['верх_от_горизонта'] <= RY['tilt_max'] and abs(a_str['перед_бок'] - 90) <= RY['angle_tol'] and abs(a_str['перед_верх'] - 90) <= RY['angle_tol'], str(a_str))
 Sq = np.array([1.3, 0.8, 1.6])                              # масштаб по осям МИРА в родительском узле: подгонка под карточку
-ok('сперва выпрямить, потом масштаб по осям мира (родитель scale, дочерний поворот): углы остаются 90°', not FY.guard(FY.angles((Vq @ Rq.T) * Sq, Fq), RY, straightened=True), str(FY.angles((Vq @ Rq.T) * Sq, Fq)))
+ok('сперва выпрямить, потом масштаб по осям мира (родитель scale, дочерний поворот): углы остаются 90°', not FY.guard(FY.angles((Vq @ Rq.T) * Sq, Fq), RY, straightened=True)[0], str(FY.angles((Vq @ Rq.T) * Sq, Fq)))
 a_old = FY.angles(Vq * Sq, Fq)
 ok('прежний порядок (масштаб по осям мира у повёрнутой формы) косит: перед–бок уходит от 90° больше чем на 5° — ради этого и выпрямляем сперва', a_old['перед_бок'] is not None and abs(a_old['перед_бок'] - 90) > 5, str(a_old))
 okA, _, whyA = FY.stretch_ok((1, 1, 1), (1.8, 1.0, 1.0), 0.40)
@@ -608,7 +608,7 @@ okB, _, _ = FY.stretch_ok((1, 1, 1), (1.2, 1.0, 1.0), 0.40)
 ok('stretch_ok: по оси больше 40 % — отказ с причиной, до 40 % — можно', (not okA) and 'заново' in whyA and okB, whyA)
 Vc, Fc = box_mesh((1.6, 0.9, 0.4), 20.0, 8.0, shear=0.6)     # форма, косая сама по себе (параллелограмм в плане)
 ac = FY.angles(*(lambda Rm: (Vc @ Rm.T, Fc))(FY.orientation(Vc, Fc)[0]))
-ok('косая сама по себе форма (параллелограмм ≈ 59°) после выпрямления остаётся косой — сторож её ловит', bool(FY.guard(ac, RY, straightened=True)), str(ac))
+ok('косая сама по себе форма (параллелограмм ≈ 59°) после выпрямления остаётся косой — сторож её ловит', bool(FY.guard(ac, RY, straightened=True)[0]), str(ac))
 gd = os.path.join(os.environ.get('TMPDIR', '/tmp'), 'pryamo-test')
 os.makedirs(gd, exist_ok=True)
 g_ok, g_skew = os.path.join(gd, 'ok.glb'), os.path.join(gd, 'skew.glb')
@@ -619,6 +619,55 @@ r_sk = FC.check(g_skew, None, 'комод', R, 'тест')
 ok('forma_check: ровный ящик, повёрнутый на 20° и наклонённый на 8° — без причин «углы формы» (поворот и наклон снимаются до проверки)', not any('углы формы' in w or 'наклонена' in w for w in r_ok['причины']), str(r_ok['причины']))
 ok('forma_check: косой ящик — причина «углы формы косые», итог огрех', any('углы формы косые' in w for w in r_sk['причины']) and r_sk['итог'] == 'огрех', str(r_sk['причины']))
 ok('правило pryamo: включено, отказ true, допуск 2°, наклон ≤ 1°', RY['enabled'] is True and RY['refuse'] is True and RY['angle_tol'] == 2.0 and RY['tilt_max'] == 1.0)
+
+# ── приёмка 11.12 (советник, ответ 62): неизмеренный угол не «годен»; круглое — по контуру плана ──
+def shear_box(ex, ang_deg):
+    """Ящик, у которого боковая грань наклонена к фронтальной на ang_deg (параллелограмм в плане): сдвиг x на z/tan(ang)."""
+    b = trimesh.creation.box(extents=ex)
+    Vb = np.asarray(b.vertices, float)
+    Vb = Vb + np.stack([Vb[:, 2] / np.tan(np.radians(ang_deg)), 0 * Vb[:, 1], 0 * Vb[:, 0]], 1)
+    return Vb, np.asarray(b.faces, np.int64)
+
+
+def verdict(Vv, Fv):
+    Rm, _ = FY.orientation(Vv, Fv)
+    return FY.guard(FY.angles(Vv @ Rm.T, Fv), RY, straightened=True)
+
+
+for ex, what in (((1.0, 0.8, 1.0), 'план 1×1'), ((0.5, 0.8, 0.4), 'план 0,5×0,4')):
+    for ang_deg in (45.0, 50.0):
+        Vs_, Fs_ = shear_box(ex, ang_deg)
+        w_, u_ = verdict(Vs_, Fs_)
+        ok(f'{what}, боковая грань под {ang_deg:g}° — отказ «углы формы косые» (не круглое, не «годна»)', any('перед–бок' in x and 'косые' in x for x in w_) and not FY.is_round(Vs_), str((w_, u_, FY.plan_circularity(Vs_))))
+for ang_deg in (59.0, 70.0, 85.0):
+    Vs_, Fs_ = shear_box((2.0, 0.5, 0.1), ang_deg)
+    w_, u_ = verdict(Vs_, Fs_)
+    ok(f'план 2×0,1, угол {ang_deg:g}° — «не проверено» (перед–бок не измерен), не годна и не отказ', not w_ and any('перед–бок не измерен' in x for x in u_), str((w_, u_)))
+pf = trimesh.creation.cylinder(radius=0.4, height=0.4, sections=48)           # настоящий пуф: цилиндр, ось вдоль Y
+Vp = np.asarray(pf.vertices, float)[:, [0, 2, 1]]
+Fp = np.asarray(pf.faces, np.int64)
+wp_, up_ = verdict(Vp, Fp)
+ok('настоящий пуф (круглый в плане) — круглое по контуру, без отказа и без «не измерено»', FY.is_round(Vp) and not wp_ and not up_, str((FY.plan_circularity(Vp), wp_, up_)))
+ok('круглость контура: круг 1,0; квадрат ≈ 0,785; ящик 1,6×0,4 ≈ 0,6 — порог 0,90 между кругом и всем остальным', FY.plan_circularity(Vp) > 0.97 and 0.7 < FY.plan_circularity(shear_box((1, 0.8, 1), 90.0)[0]) < 0.82)
+w_, u_ = verdict(*box_mesh((1.6, 0.9, 0.4), 20.0, 8.0))
+ok('прямой повёрнутый ящик: углы измерены — ни отказов, ни «не измерено»', not w_ and not u_, str((w_, u_)))
+g_thin = os.path.join(gd, 'thin.glb')
+trimesh.Trimesh(*shear_box((2.0, 0.5, 0.1), 70.0), process=False).export(g_thin)
+r_th = FC.check(g_thin, None, 'комод', R, 'тест')
+ok('forma_check: неизмеренный перед–бок идёт в «не проверено» (итог не «ok»)', r_th['итог'] != 'ok' and any('перед–бок не измерен' in x for x in r_th['не_проверено']), str((r_th['итог'], r_th['не_проверено'])))
+Vy, Fy = box_mesh((1.6, 0.9, 0.4), 43.0, 0.0)
+_, iy = FY.orientation(Vy, Fy)
+ok('поворот больше 40° (ящик на 43°: наименьший из четырёх — 43°) — «глазом»', 'глазом' in iy and iy['глазом'], str(iy))
+_, iy2 = FY.orientation(*box_mesh((1.6, 0.9, 0.4), 20.0, 0.0))
+ok('поворот 20° — «глазом» не нужен', not iy2['глазом'], str(iy2))
+Vz, Fz = box_mesh((1.6, 0.9, 0.4), 20.0, 0.0)
+for cam, want in ((0.0, 20.0), (90.0, 110.0), (-90.0, -70.0)):
+    Rz, iz = FY.orientation(Vz, Fz, cam_yaw=cam + 20.0)
+    ok(f'камера фото на {cam + 20:g}° → из четырёх поворотов берётся ближайший к камере (поворот {want:g}°, а не наименьший)', abs(iz['поворот'] - want) < 1.5 or abs(abs(iz['поворот']) - abs(want)) < 1.5, str(iz))
+Vtl = box_mesh((1.6, 0.9, 0.4), 0.0, 25.0)[0]                       # наклон 25°: высота рамки по осям мира раздута; выпрямленный габарит — по карточке
+Rtl, _ = FY.orientation(Vtl, box_mesh((1.6, 0.9, 0.4), 0.0, 25.0)[1])
+_h_raw, _h_str = float(np.ptp(Vtl[:, 1])), float(np.ptp((Vtl @ Rtl.T)[:, 1]))
+ok('пропорции по выпрямленным вершинам: у ящика, наклонённого на 25°, высота после выпрямления ≈ 0,9 (по сырым — раздута)', abs(_h_str - 0.9) < 0.02 and _h_raw > 0.95, str((_h_raw, _h_str)))
 
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)
