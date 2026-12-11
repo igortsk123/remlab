@@ -141,6 +141,7 @@ jobs:
       # конвейер С, этапы 6–7 (T-20261209-02, r2): сила AO по замеру модели (mesh_c_ao.py) и габарит по карточке (mesh_c_dims.py), общий разбор GLB — mesh_c_glb.py; на синтетических GLB
       - run: pip install numpy pillow && python tools/scout/mesh_c_ao.py --selftest && python tools/scout/mesh_c_dims.py --selftest && python tools/scout/mesh_c_metal.py --selftest
       - run: pip install numpy && python tools/scout/mesh_c_pose.py --selftest   # корпус ставится по осям до растяжки под карточку (T-20261210, трапеции); на синтетических коробах
+      - run: pip install numpy scipy && python tools/scout/mesh_rovno_razmer.py --selftest && python tools/scout/mesh_c_pose.py --selftest   # «сначала ровно, потом размер» (T-20261211-razmer): наклонённый короб 10° → ровно и по карточке, стенки отвесны; старый порядок сторож роняет
       - run: pip install numpy && python tools/scout/mesh_c_cards.py --selftest   # габариты карточки: products, иначе room_catalog (T-20261210); база подменена
       # «фронт сплошной» (T-20261124-18, front_continuity.py): полосы чужого тона и пятна по фронту корпусных; пороги — data/flat3d/front-continuity.json
       - run: pip install numpy scipy pillow && python tools/assets/tests/test_front_continuity.py
