@@ -135,6 +135,15 @@ describe("кнопки на плане: нет там, где не нужны", 
     expect(p.cap.kids).toHaveLength(0);
     expect(p.flat.cls.has("pg-nofur")).toBe(false);
   });
+  it("выключатель снят, в адресе «без мебели», открыт полный экран плана — мебель видна везде (приёмка 65)", () => {
+    const p = make({ furniture: true, ru: { mebel_knopka: false }, search: "?p=e001-aa&mebel=0" });
+    p.flat.classList.add("pg-nofur");                                // даже если класс уже стоял — снимается
+    p.zoom.classList.add("pg-nofur");
+    p.api.furApply();                                                // его зовёт открытие полного экрана
+    expect(p.flat.cls.has("pg-nofur")).toBe(false);
+    expect(p.zoom.cls.has("pg-nofur")).toBe(false);
+    expect(p.zoom.cls.has("pgZP")).toBe(false);
+  });
   it("встройка (window.__EMBED) — кнопок нет и план не слушаем, даже при включённом выключателе", () => {
     const p = make({ furniture: true, search: "?p=e001-aa&mebel=0", embed: true });
     p.api.furInit();

@@ -16207,7 +16207,7 @@ function quizPick(rule, answers, available, styleColours){
   function furOn(){ return pgFurnOn(location.search); }
   function furHas(){ return !!document.querySelector('#flatRooms svg [data-tr-furn] [data-furn]'); }   // на листе мебели нет — кнопок нет
   function furApply(){
-    var on=furOn(), has=furHas();
+    var on=!RU.mebel_knopka||furOn(), has=RU.mebel_knopka&&furHas();   // выключатель снят — мебель всегда на плане, как бы ни был записан адрес (`?mebel=0`): класс прячущий мебель не ставится ни из какого места
     [$('flatRooms'),$('pgZoom')].forEach(function(n){ if(n)n.classList.toggle('pg-nofur',has&&!on); });
     var z=$('pgZoom'); if(z)z.classList.toggle('pgZP',has&&!!z.querySelector('.pgZF'));   // кнопки видны — место под ними занято, план вписан выше
     Array.prototype.forEach.call(document.querySelectorAll('.pg-fur'),function(g){
