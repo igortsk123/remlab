@@ -128,6 +128,30 @@ def _pick_transform(tr: list, name: str) -> tuple[list[float], list[float]]:
     raise RuntimeError('неподдерживаемо: у материалов разные UV-преобразования, материал части по имени не найден')
 
 
+def _base_color_factor(mat) -> tuple[float, float, float]:
+    """baseColorFactor материала (RGB, линейный, 0…1; в glTF по умолчанию 1,1,1). Читаем то, что отдал trimesh (uint8 0…255 = линейное ×255); не число — честный отказ."""
+    f = getattr(mat, 'baseColorFactor', None)
+    if f is None:
+        return (1.0, 1.0, 1.0)
+    raw = np.asarray(f).reshape(-1)
+    a = raw.astype(np.float64)
+    if a.size < 3 or not np.all(np.isfinite(a[:3])):
+        raise RuntimeError('неподдерживаемо: baseColorFactor материала не прочитать')
+    if raw.dtype.kind in 'iu':                                    # trimesh хранит uint8 (линейное значение ×255)
+        a = a / 255.0
+    return tuple(float(x) for x in np.clip(a[:3], 0.0, 1.0))
+
+
+def _apply_factor(tex: np.ndarray, fac: tuple) -> np.ndarray:
+    """Цвет, который видно в сцене: текстура × baseColorFactor, умножение в линейном свете (glTF), обратно в sRGB uint8. Множитель 1,1,1 — текстура как есть."""
+    if all(abs(x - 1.0) < 1e-6 for x in fac):
+        return tex
+    c = tex.astype(np.float64) / 255.0
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4) * np.array(fac)
+    s = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(np.maximum(lin, 0.0), 1 / 2.4) - 0.055)
+    return np.clip(np.rint(s * 255.0), 0, 255).astype(np.uint8)
+
+
 def load_final(glb: str, tmp: str) -> dict:
     """Итоговый GLB → {'verts' (мир), 'faces', 'uv' (glTF: v вниз, с KHR_texture_transform материала своей части), 'texs' [RGB uint8], 'tid' (номер текстуры на грань)}.
     Сжатый meshopt разжимаем gltfpack (во временной папке). Часть без текстуры/UV или материал, чьё преобразование не определить, — RuntimeError → «не измерено»."""
@@ -147,21 +171,23 @@ def load_final(glb: str, tmp: str) -> dict:
     parts = sc.dump(concatenate=False)
     v, f, uv, tid, off = [], [], [], [], 0
     texs: list[np.ndarray] = []
-    seen: dict[int, int] = {}
-    for g in parts:                                                # у каждой части — СВОЯ текстура и своё UV-преобразование (материал части), а не первая найденная
+    seen: dict[tuple, int] = {}
+    for g in parts:                                              # у каждой части — СВОЯ текстура и своё UV-преобразование (материал части), а не первая найденная
         img = getattr(g.visual.material, 'baseColorTexture', None)
         if img is None or getattr(g.visual, 'uv', None) is None:
             raise RuntimeError('неподдерживаемо: у части итогового GLB нет текстуры цвета или UV')
-        if id(img) not in seen:
-            seen[id(img)] = len(texs)
-            texs.append(np.asarray(img.convert('RGB')))
+        fac = _base_color_factor(g.visual.material)
+        key = (id(img), tuple(fac))
+        if key not in seen:
+            seen[key] = len(texs)
+            texs.append(_apply_factor(np.asarray(img.convert('RGB')), fac))
         scale, offset = _pick_transform(trs, getattr(g.visual.material, 'name', '') or '')
         u = np.asarray(g.visual.uv, dtype=np.float64)
         u = np.stack([u[:, 0], 1.0 - u[:, 1]], axis=1)             # trimesh переворачивает v при чтении — возвращаем глTF-порядок (v вниз)
         uv.append(u * np.array(scale) + np.array(offset))
         v.append(np.asarray(g.vertices))
         f.append(np.asarray(g.faces) + off)
-        tid.append(np.full(len(g.faces), seen[id(img)], dtype=np.int64))
+        tid.append(np.full(len(g.faces), seen[key], dtype=np.int64))
         off += len(g.vertices)
     if not texs:
         raise RuntimeError('у итогового GLB нет текстуры цвета')

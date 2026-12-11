@@ -256,6 +256,33 @@ def test_glass_reflection_on_photo_does_not_make_a_reject():
     assert not m2['нет_в_модели']['na']
 
 
+def test_load_final_multiplies_base_color_factor_in_linear_light():
+    """Codex 60 P1: белая текстура × чёрный baseColorFactor — это чёрное, а не белое; серый множитель 0,5 (линейный) даёт sRGB ≈ 188; одна текстура с разным множителем у двух частей."""
+    import trimesh
+    from PIL import Image
+    white = Image.fromarray(np.full((8, 8, 3), 255, dtype=np.uint8))
+    boxes = []
+    for i, fac in enumerate(([0, 0, 0, 255], [128, 128, 128, 255], [255, 255, 255, 255])):
+        b = trimesh.creation.box(extents=[1, 1, 1])
+        b.apply_translation([3 * i, 0, 0])
+        b.visual = trimesh.visual.TextureVisuals(uv=np.tile([0.5, 0.5], (len(b.vertices), 1)),
+                                                 material=trimesh.visual.material.PBRMaterial(name='m%d' % i, baseColorTexture=white, baseColorFactor=fac))
+        boxes.append(b)
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'f.glb')
+        trimesh.Scene(boxes).export(p)
+        fin = C.load_final(p, d)
+        assert len(fin['texs']) == 3, 'одна текстура с разными множителями — три разных цвета'
+        lab, area, cen = C.face_colors(fin)
+        black, grey, whit = (lab[(cen[:, 0] >= 3 * i - 1.5) & (cen[:, 0] < 3 * i + 1.5), 0].mean() for i in range(3))
+        assert black < 3.0, black                                  # белая × чёрный = чёрное
+        assert abs(grey - C.srgb_to_lab(np.array([[188, 188, 188]], dtype=np.uint8))[0, 0]) < 2.0, grey
+        assert whit > 98.0, whit
+    # множитель 1,1,1 — текстура как есть, без копии и без округления
+    t = np.full((2, 2, 3), 77, dtype=np.uint8)
+    assert C._apply_factor(t, (1.0, 1.0, 1.0)) is t
+
+
 def test_load_final_each_part_has_its_own_texture_and_transform():
     """Codex 59 P1: у каждой части свой материал — красный куб и синий куб читаются своими цветами, а не первой найденной текстурой; своё UV-преобразование у каждого материала."""
     import trimesh
