@@ -460,3 +460,52 @@ def solidity_loss(mask: np.ndarray) -> float:
     """Мера «выедено»: доля выпуклой оболочки маски, которая в маску не вошла (вмятины, откусы по краю, дыры). У целого прямоугольного ковра ≈ 0."""
     hull = _hull_mask(mask)
     return float((hull & ~mask).sum() / max(hull.sum(), 1))
+
+
+# ───────────── выбор маски на сайте и в туре (приёмка 66 Г) ─────────────
+def legacy_mask(rgb: np.ndarray) -> tuple[np.ndarray, float]:
+    """ПРЕЖНЯЯ маска ковра `draft_render._paste_rug` (до T-20261211-kovry): фон по цвету углов фото, замыкание, самый большой кусок, дыры залиты.
+    → (маска bool HxW, доля кадра). Доля < 0,30 — «подозрительно мала» (решает потребитель). Код перенесён без изменений."""
+    from scipy import ndimage as _ndi
+    src = np.asarray(rgb, np.float32)[..., :3]
+    corn = np.concatenate([src[:6, :6].reshape(-1, 3), src[:6, -6:].reshape(-1, 3), src[-6:, :6].reshape(-1, 3), src[-6:, -6:].reshape(-1, 3)])
+    bg = np.median(corn, axis=0)
+    dist = np.linalg.norm(src - bg, axis=2)
+    msk = (dist > 22).astype(np.uint8) * 255
+    msk = (_ndi.binary_closing(msk > 0, iterations=3)).astype(np.uint8) * 255
+    lab, n = _ndi.label(msk > 0)
+    if n:
+        sizes = np.bincount(lab.ravel())[1:]
+        msk = ((lab == (int(np.argmax(sizes)) + 1)) * 255).astype(np.uint8)
+        msk = (_ndi.binary_fill_holes(msk > 0)).astype(np.uint8) * 255
+    return msk > 128, float((msk > 128).mean())
+
+
+def rug_enabled(rules: dict | None = None) -> bool:
+    """ОДИН выключатель на оба пути (вход вырезки `make_inputs` и сайт/тур `draft_render._paste_rug`): `rules/cut-checks.json` → rug.enabled."""
+    if rules is None:
+        import cut_checks as _CC
+        rules = _CC.load_rules()
+    return bool((rules.get('rug') or {}).get('enabled'))
+
+
+def site_mask(rgb: np.ndarray, rules: dict | None = None) -> tuple[np.ndarray, dict]:
+    """Маска ковра для сайта и тура → (bool HxW, info). Включено и фото принято сторожем — новая `rug_mask`. Иначе (выключено ИЛИ не принято) — ПРЕЖНЯЯ маска,
+    и только если и она < 30 % кадра — всё фото, как делалось всегда. Белые поля и буквы магазина не попадают в кадр, пока есть прежняя маска (приёмка 66 Г)."""
+    if rules is None:
+        import cut_checks as _CC
+        rules = _CC.load_rules()
+    info: dict = {'выключатель': rug_enabled(rules)}
+    if info['выключатель']:
+        m, ri = rug_mask(np.asarray(rgb)[..., :3].astype(np.uint8), (rules.get('rug') or {}).get('rules'))
+        info['rug_mask'] = ri
+        if ri.get('ok'):
+            info['маска'] = 'новая'
+            return m, info
+    old, cover = legacy_mask(rgb)
+    info['доля_прежней'] = round(cover, 3)
+    if cover < 0.30:
+        info['маска'] = 'всё фото'
+        return np.ones(old.shape, bool), info
+    info['маска'] = 'прежняя'
+    return old, info

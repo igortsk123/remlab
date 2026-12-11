@@ -213,6 +213,31 @@ letters(im, 92, 104, n=4, step=18)                                         # п�
 m, info = RM.rug_mask(im)
 check('строка букв задевает угол ковра одной буквой: фото не принято', info.get('ok') is False and info.get('логотип') is True, str(info))
 
+# 19. выбор маски на сайте и в туре (приёмка 66 Г): не принято / выключено — ПРЕЖНЯЯ маска, всё фото — только если и она мала
+on, off = {'rug': {'enabled': True}}, {'rug': {'enabled': False}}
+im = card()
+im[100:500, 150:650] = (236, 230, 220)
+letters(im, 92, 104, n=4, step=18)                                         # как в п. 18: фото не принято сторожем
+m, info = RM.site_mask(im, on)
+old, cover = RM.legacy_mask(im)
+check('ковёр с буквами: сторож не принял — прежняя маска, не всё фото, белые поля вне кадра ковра', info['маска'] == 'прежняя' and np.array_equal(m, old) and m.mean() < 0.6 and not m[20, 20] and not m[580, 780], str(info))
+im = card()
+im[100:500, 150:650] = (150, 140, 135)
+m_on, i_on = RM.site_mask(im, on)
+m_off, i_off = RM.site_mask(im, off)
+check('выключатель true: принятая фото — новая маска', i_on['маска'] == 'новая' and m_on[300, 400], str(i_on))
+check('выключатель false: прежняя маска, новая не считается', i_off['маска'] == 'прежняя' and 'rug_mask' not in i_off and np.array_equal(m_off, RM.legacy_mask(im)[0]), str(i_off))
+check('rug_enabled: тот же флаг, что у is_rug', RM.rug_enabled(on) and not RM.rug_enabled(off) and not RM.rug_enabled({}) and CC.is_rug('ковёр', on) == RM.rug_enabled(on))
+im = card()
+im[280:330, 380:430] = (150, 140, 135)                                     # ковёр мал на карточке: и прежняя маска < 30 % — всё фото, как всегда
+m, info = RM.site_mask(im, off)
+check('и прежняя маска < 30 % — всё фото', info['маска'] == 'всё фото' and m.all(), str(info))
+m, info = RM.site_mask(im, on)
+check('включено, не принято, прежняя < 30 % — всё фото', info['маска'] == 'всё фото' and m.all(), str(info))
+src_dr = open(os.path.join(SCOUT, 'draft_render.py'), encoding='utf-8').read()
+body = src_dr[src_dr.index('def _paste_rug'):src_dr.index('def _paste_rug') + 4000]
+check('_paste_rug берёт маску через site_mask (один выключатель на оба пути), а не rug_mask напрямую', 'site_mask(' in body and '_RM.rug_mask(' not in body)
+
 # 14. скорость: большое фото считается на уменьшенном
 big = np.full((2400, 3200, 3), 255, np.uint8)
 big[400:2000, 600:2600] = (150, 140, 135)
