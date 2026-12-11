@@ -34,7 +34,7 @@ FRAME_DELTA = 60.0           # евклид по RGB: пиксель внутр�
 OPEN_CONTOUR = 0.6           # площадь заполненной маски / площадь выпуклой оболочки меньше этого — вырезка = только контур рамы (с разрывами): силуэт = оболочка
 PRIMITIVE_IOU = 0.96         # форма по образцу (прямоугольник/эллипс/стадион/арка), если совпала с маской не хуже; иначе свободный контур
 FRAME_PHOTO_MIN_CM, FRAME_PHOTO_MAX_CM = 0.8, 8.0   # ширина рамы по фото зажата этими пределами; отверстия на фото нет — правило демо (`frame_cm`)
-FRAME_ROUGHNESS, FRAME_RENDER_OFFSET = 0.85, 0        # матовая рама (меньше бликов окружения); поправка цвета на подсветку вьюера — подбирается замером кадра
+FRAME_ROUGHNESS = 0.85        # матовая рама (меньше бликов окружения): цвет на кадре ≈ цвет фото (Онежец 79·52·42 против 73·47·32, Ири 76·78·64 против 76·78·65)
 THIN_RATIO = 0.1                              # меньшая сторона меньше 10 % большей — это не зеркало 4×97, а толщина попала в «ширину»
 ASPECT_WARN = 0.2                              # карточка и фото расходятся по пропорции больше чем на 20 % — предупреждение в `notes`
 DEPTH_MAX_FRAC, DEPTH_DEFAULT = 0.25, 3.0     # толщина зеркала не больше четверти меньшей стороны, иначе карточке не верим — типовые 3 см
@@ -126,7 +126,9 @@ def silhouette(rgba) -> np.ndarray:
     from scipy import ndimage as ndi
     a = rgba[..., 3] > 127
     k = max(3, int(min(a.shape) * 0.03)) | 1
-    closed = cv2.morphologyEx(a.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))).astype(bool)
+    # поле вокруг вырезки: без него закрытие (граница кадра для него «сплошная») прилепляет всё ближе ~1 % к краю к рамке кадра — на боках появляется излом (совет 303)
+    pad = k + 1
+    closed = cv2.morphologyEx(np.pad(a, pad).astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))[pad:-pad, pad:-pad].astype(bool)
     filled = ndi.binary_fill_holes(closed)
     hull = _hull_mask(a)
     if filled.sum() / max(1, hull.sum()) >= OPEN_CONTOUR:
@@ -224,7 +226,7 @@ def classify(mask) -> tuple[str, float]:
     best, bi = 'свободный', 0.0
     for name, pm in _primitive_masks(mask.shape, bbox).items():
         iou = float((pm & mask).sum() / max(1, (pm | mask).sum()))
-        if iou > bi + 0.003:                                    # ничья (круг = эллипс = стадион) — первый образец в порядке словаря
+        if iou > bi + 0.006:                                    # ничья (круг = эллипс = стадион) — первый образец в порядке словаря
             best, bi = name, iou
     return (best if bi >= PRIMITIVE_IOU else 'свободный'), bi
 
@@ -528,7 +530,7 @@ def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: flo
     if np.cross(v3[fs[0][1]] - v3[fs[0][0]], v3[fs[0][2]] - v3[fs[0][0]])[2] < 0:
         glass.faces = glass.faces[:, ::-1]
     glass.visual = ColorVisuals(mesh=glass, vertex_colors=(vcol * 255).astype(np.uint8))
-    fl = (_lin(np.clip(np.array(r['frame_rgb'], float) - FRAME_RENDER_OFFSET, 0, 255))).tolist() + [1.0]      # поправка на подсветку вьюера: на кадре рама светлее цвета фото на ≈ FRAME_RENDER_OFFSET
+    fl = (_lin(np.array(r['frame_rgb'], float))).tolist() + [1.0]
     frame_mat = PBRMaterial(name='ruchka_rama', baseColorFactor=fl, metallicFactor=0.6 if metal else 0.0, roughnessFactor=0.5 if metal else FRAME_ROUGHNESS, doubleSided=False)
     glass_mat = PBRMaterial(name='mirror_glass', baseColorFactor=_hex_lin(MIRROR['color']) + [1.0], metallicFactor=MIRROR['metalness'], roughnessFactor=MIRROR['roughness'],
                             emissiveFactor=_hex_lin(MIRROR['emissive']), doubleSided=False)
@@ -711,8 +713,16 @@ def selftest() -> bool:
         check(f'− контроль: та же волна со «ступенькой» внизу по бокам → отказ ({cl["steps"]} ступенек)', cl['steps'] > 0 and any('ступенька' in x for x in refusal_reasons(al)))
         check('− контроль: строгая сборка со ступенькой не пишет GLB и называет причину', (lambda rr: rr['статус'] == 'отказ' and not os.path.exists(os.path.join(td, 'l.glb')) and bool(rr['причина']))(build(pl, os.path.join(td, 'l.glb'), 50, 100, 4.0, strict=True)))
         wd = np.array(aw['outer'])
-        check('мера «наибольший отход»: прямоугольник по габариту от волны далеко (> 10 %), сама волна — близко',
-              max_dev(np.array([[-25, -50], [25, -50], [25, 50], [-25, 50]] * 1), wd) / 50 > 0.0 and max_dev(wd, wd) == 0)
+        rect_pts = np.vstack([np.column_stack([np.linspace(-25, 25, 60), np.full(60, -50.0)]), np.column_stack([np.full(120, 25.0), np.linspace(-50, 50, 120)]),
+                              np.column_stack([np.linspace(25, -25, 60), np.full(60, 50.0)]), np.column_stack([np.full(120, -25.0), np.linspace(50, -50, 120)])])
+        d_rect = max_dev(rect_pts, wd) / 50
+        check(f'мера «наибольший отход»: прямоугольник по габариту от волны далеко ({d_rect * 100:.0f} % > 10 %), сама волна — близко (0)', d_rect > 0.1 and max_dev(wd, wd) == 0)
+        # силуэт: узкая выемка у самого края вырезки (< 1 % ширины) не заклеивается рамкой кадра (совет 303; без поля вокруг вырезки выемка исчезала — излом боков)
+        bay = np.zeros((600, 300, 4), np.uint8)
+        bay[:, :, 3] = 255
+        bay[280:290, 0:5, 3] = 0
+        sb = silhouette(bay)
+        check('силуэт: выемка 10×5 px у края вырезки остаётся выемкой (не заклеена краем кадра)', not sb[285, 1] and sb[285, 10] and sb[100, 1])
         # нет отверстия в раме → отказ с причиной; карточка спорит с фото по пропорции → отказ
         solid = np.zeros((600, 400, 4), np.uint8)
         solid[20:580, 20:380] = (90, 90, 90, 255)
