@@ -273,7 +273,7 @@ def count_triangles(js: dict) -> int:
     return tri
 
 
-def pack(src_path: str, dst_path: str, simplify: float = 0.0, ktx2: bool = True, tex_flags: tuple | list = ()) -> tuple[bool, str]:
+def pack(src_path: str, dst_path: str, simplify: float = 0.0, ktx2: bool = True, tex_flags: tuple | list = (), error: float | None = None) -> tuple[bool, str]:
     """Сжатие геометрии (meshopt) и текстур (KTX2). Нет бинаря — честно говорим и не падаем. `tex_flags` — добавочные ключи gltfpack для текстур (например `-tu` UASTC),
     только вместе с KTX2; по умолчанию пусто — копии сайта собираются как раньше."""
     exe = GLTFPACK if os.path.exists(GLTFPACK) else shutil.which("gltfpack")
@@ -285,6 +285,8 @@ def pack(src_path: str, dst_path: str, simplify: float = 0.0, ktx2: bool = True,
         cmd += list(tex_flags)
     if simplify > 0:
         cmd += ["-si", str(simplify)]
+        if error is not None:                      # предел ошибки упрощения (доля габарита; у gltfpack 0.01): строже — мелкие детали живут (detail_guard.py)
+            cmd += ["-se", str(error)]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
