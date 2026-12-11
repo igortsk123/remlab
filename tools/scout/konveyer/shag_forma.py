@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Шаг конвейера «ФОРМА» (P0-5 плана `priemka-astra/konveyer-75-plan-itog.md`, ночь 11→12.12; р.6).
+
+Что делает. Берёт сырой GLB от генерации (`glb_syroy`) и по порядку: ПОВОРОТ в плане → РОВНО (низ горизонтален) → РАЗМЕР по карточке
+(всё это — `tools/scout/mesh_rovno_razmer.apply`, без упаковки: упаковка — отдельный шаг `upak`), потом ПРОВЕРКИ как ворота:
+  1. габариты ДО растяжки пишутся в числа шага (сырой как есть; после поворота и «ровно»; карточка; растяжка по каждой оси). Растяжка по оси > `rastyazhka_peredelka`
+     (20 % от равного масштаба) — форма переделывается, размер её не маскирует (`ne_proshla`);
+  2. сторож `mesh_rovno_razmer.check` (габарит ±3 % карточки, низ ≤ 1°, поворот и прямые углы в плане) и сторож углов формы — внутри `apply`;
+  3. форма против фото — `forma_check.check` (подложка, лишние куски, дыры, углы, силуэт, пропорции по карточке, ниши, задняя стенка, спинка);
+  4. ОПОРЫ: каждая ожидаемая ножка касается пола (допуск `noga_dopusk_mm`, исключения — подвесное, колёса, консоль) — `nozhki_kasayutsya` ниже;
+  5. ножки против фото по маскам — `legs_check.legs_report` на масках силуэта `forma_check` (одна рамка у модели и фото).
+Результат — `glb_forma` (только при `proshla`). Не прошла — старый `glb_forma` (если был) не трогаем, новый не пишем.
+
+Статус — одно из четырёх (`kontrakt.py`): proshla · ne_proshla (+причина) · ne_provereno · ne_primenyaetsya. Измерить нечем (нет карточки, фото, низ неясен, файл
+не читается) — `ne_provereno`: «прошла» не бывает без проверки. Ковёр / картина / зеркало — `ne_primenyaetsya` («плоскость с фото», делается кодом).
+
+Вход. Файлы — только `tovar.fayl("glb_syroy")` и `tovar.fayl("rgba")`. Карточка (роль, имя, поля «Размеры: … габаритная», либо готовые `razmery_sm` = [Ш, В, Г]) —
+`kontekst.dop['kartochki'][nomer]`; нет — поле `vhod.razmery` {sh, g, v} из паспорта товара (читается из `pasport.json`, пишет его шаг `put`).
+Пороги — словарь `DEFAULTS` (переопределяются `kontekst.dop['forma']`); ID товаров в коде нет. Деньги 0 долл., Salad не нужен.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCOUT = os.path.dirname(HERE)
+for _p in (os.path.join(SCOUT, 'salad', 'trellis'), SCOUT):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+try:                                                   # как пакет (`tools.scout.konveyer`) и как скрипт рядом с kontrakt.py
+    from tools.scout.konveyer import kontrakt as K
+except ImportError:                                    # pragma: no cover
+    import kontrakt as K  # type: ignore
+
+PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = K.STATUSY
+
+DEFAULTS = {
+    'rastyazhka_peredelka': 0.20,      # растяжка по оси от равного масштаба > 20 % — форма переделывается (план P0-5); меряется на 70 GLB, правится только по замеру
+    'noga_dopusk_mm': 4.0,             # нога «касается пола», если её низ не выше пола больше чем на столько (гипотеза старта 3–5 мм)
+    'noga_zona': 0.12,                 # ножки ищем в нижней полосе такой доли высоты предмета
+    'noga_max_dolya': 0.35,            # пятно шире этой доли габарита в плане — цоколь/корпус, не ножка
+    'noga_min_nozhek': 2,              # меньше двух раздельных ножек — проверка не применима (цоколь, одна опора)
+    'noga_yacheek': 120,               # сетка плана: ячеек по длинной стороне
+    'noga_min_tochek': 6,              # меньше вершин в пятне — шум
+    'nogi_ne_zhdem': ('подвес', 'навесн', 'настен', 'консол', 'полк', 'люстр', 'бра', 'колес', 'колёс', 'картин', 'зеркал', 'ковёр', 'ковер'),
+    'legs_match_zhestko': False,       # сверка ножек с фото по маскам: пока только число в отчёт (неделя режима отчёта), «ворота» — по слову директора
+    'ploskie_roli': ('ковёр', 'картина', 'зеркало'),
+}
+NE_MERIT_PRICHINY = ('низ неясен', 'не прочитан', 'affine', 'нет ширины/высоты/глубины')     # отказ apply, когда ИЗМЕРИТЬ нечем, а не форма плоха
+
+
+# ---------- вход ----------
+
+def _rules(kontekst) -> dict:
+    d = dict(DEFAULTS)
+    d.update((getattr(kontekst, 'dop', None) or {}).get('forma', {}) or {})
+    return d
+
+
+def _pasport_razmery(tovar) -> list | None:
+    """[Ш, В, Г] из паспорта (vhod.razmery {sh, g, v}); нет паспорта/полей — None."""
+    try:
+        with open(os.path.join(tovar.papka, 'pasport.json'), encoding='utf-8') as f:
+            r = (json.load(f).get('vhod') or {}).get('razmery') or {}
+        sh, v, g = r.get('sh'), r.get('v'), r.get('g')
+        return [float(sh), float(v), float(g)] if sh and v and g else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def kartochka(tovar, kontekst) -> dict:
+    """→ {'role', 'name', 'params', 'card_cm' [Ш, В, Г] или None, 'istochnik'}."""
+    k = ((getattr(kontekst, 'dop', None) or {}).get('kartochki') or {}).get(tovar.nomer) or {}
+    out = {'role': k.get('role') or '', 'name': k.get('name') or '', 'params': k.get('params') or None, 'card_cm': None, 'istochnik': ''}
+    rz = k.get('razmery_sm')
+    if rz and len(rz) == 3 and all(rz):
+        out.update(card_cm=[float(x) for x in rz], istochnik='kontekst.razmery_sm')
+        return out
+    if out['params']:
+        try:
+            import mesh_c_dims as D
+            dl_gl_v, why = D.card_dims(out['params'])
+            if dl_gl_v:
+                out.update(card_cm=[dl_gl_v[0], dl_gl_v[2], dl_gl_v[1]], istochnik='kontekst.params')
+                return out
+        except ImportError:                                                         # pragma: no cover
+            pass
+    rz = _pasport_razmery(tovar)
+    if rz:
+        out.update(card_cm=rz, istochnik='pasport.vhod.razmery')
+    return out
+
+
+def _fake_params(card_cm) -> dict:
+    sh, v, g = card_cm
+    return {'Размеры: Длина габаритная': f'{sh:g}см', 'Размеры: Глубина габаритная': f'{g:g}см', 'Размеры: Высота габаритная': f'{v:g}см'}
+
+
+def _sha_pravil() -> str:
+    h = []
+    for imya in ('mesh-razmer.json', 'forma-check.json', 'camera-check.json'):
+        p = os.path.join(SCOUT, 'rules', imya)
+        h.append(K.sha_fayla(p) if os.path.isfile(p) else 'net')
+    return K.sha_dannyh(h)
+
+
+def vneshnij_vhod(tovar, kontekst) -> dict:
+    """Что, кроме `glb_syroy`, меняет результат: фото, карточка, пороги и пороги модулей (run.py кладёт это в хеш входа шага)."""
+    k = kartochka(tovar, kontekst)
+    rgba = tovar.fayly.get('rgba')
+    return {'rgba': K.sha_fayla(rgba) if rgba and os.path.isfile(rgba) else 'net', 'role': k['role'], 'card_cm': k['card_cm'], 'params': k['params'],
+            'pravila': _sha_pravil(), 'porogi': {a: b for a, b in _rules(kontekst).items()}}
+
+
+# ---------- опоры: каждая ожидаемая ножка касается пола ----------
+
+def nozhki_kasayutsya(v: np.ndarray, f: np.ndarray | None = None, R: dict | None = None) -> dict:
+    """Вершины v (метры, y вверх; пол — самая низкая вершина) и грани f. Ножки = раздельные пятна в плане нижней полосы `noga_zona` высоты:
+    пятно = закрашенные треугольники граней, целиком лежащих в полосе (у ножки-бруска это её торец: боковым граням вершин в полосе может не хватать);
+    касается = у пятна есть вершина ниже допуска `noga_dopusk_mm`. Нет граней — берутся точки вершин (грубее). Цоколь/одно широкое пятно (шире `noga_max_dolya` габарита)
+    и меньше `noga_min_nozhek` ножек — «не применимо», не отказ. → {'primenimo', 'nozhek', 'visyat', 'zazory_mm', 'ok', 'prichina'}."""
+    from PIL import Image, ImageDraw
+    from scipy import ndimage
+    R = dict(DEFAULTS, **(R or {}))
+    v = np.asarray(v, float)
+    y0 = float(v[:, 1].min())
+    H = float(v[:, 1].max()) - y0
+    out = {'primenimo': False, 'nozhek': 0, 'visyat': 0, 'zazory_mm': [], 'ok': True, 'prichina': ''}
+    if H <= 0 or len(v) < 10:
+        out['prichina'] = 'нет высоты'
+        return out
+    tol = R['noga_dopusk_mm'] / 1000.0
+    h = v[:, 1] - y0
+    zmax = R['noga_zona'] * H
+    ext = v.max(0) - v.min(0)
+    side = max(float(ext[0]), float(ext[2]))
+    cell = side / int(R['noga_yacheek'])
+    lo = np.array([v[:, 0].min(), v[:, 2].min()])
+    nx, nz = int(ext[0] / cell) + 3, int(ext[2] / cell) + 3
+
+    def ij(p):
+        return np.floor((np.asarray(p)[:, [0, 2]] - lo) / cell).astype(int) + 1
+
+    img = Image.new('L', (nz, nx), 0)
+    dr = ImageDraw.Draw(img)
+    if f is not None and len(f):
+        f = np.asarray(f)
+        tri = f[(h[f] <= zmax).all(1)]
+        for a, b, c in tri:
+            p = ij(v[[a, b, c]])
+            dr.polygon([(int(q[1]), int(q[0])) for q in p], fill=255)
+        used = np.unique(tri) if len(tri) else np.array([], int)
+        zv = v[used]
+    else:
+        zv = v[h <= zmax]
+        for q in ij(zv):
+            dr.point((int(q[1]), int(q[0])), fill=255)
+    if len(zv) < R['noga_min_tochek']:
+        out['prichina'] = 'нижняя полоса пуста'
+        return out
+    gz = ndimage.binary_dilation(np.array(img) > 0, iterations=1)
+    lab, m = ndimage.label(gz, structure=np.ones((3, 3)))
+    nogi = []
+    for i in range(1, m + 1):
+        ii, jj = np.nonzero(lab == i)
+        if len(ii) < 4:
+            continue
+        w = max(ii.max() - ii.min() + 1, jj.max() - jj.min() + 1) * cell
+        if w > R['noga_max_dolya'] * side:                                              # цоколь, корпус до пола
+            continue
+        nogi.append(lab == i)
+    if len(nogi) < R['noga_min_nozhek']:
+        out['prichina'] = f'раздельных ножек {len(nogi)} < {R["noga_min_nozhek"]}: проверка не применима (цоколь / одна опора)'
+        return out
+    out['primenimo'] = True
+    out['nozhek'] = len(nogi)
+    zq = ij(zv)
+    zh = zv[:, 1] - y0
+    zaz = []
+    for msk in nogi:
+        vnutri = msk[zq[:, 0], zq[:, 1]]
+        if not vnutri.any():
+            zaz.append(None)
+        else:
+            low = float(zh[vnutri].min())
+            zaz.append(0.0 if low <= tol else round(low * 1000, 1))               # зазор: самая низкая вершина пятна над полом
+    out['zazory_mm'] = zaz
+    out['visyat'] = int(sum(1 for z in zaz if z != 0.0))
+    out['ok'] = out['visyat'] == 0
+    if not out['ok']:
+        out['prichina'] = f'ножки не касаются пола: {out["visyat"]} из {out["nozhek"]} выше пола на {", ".join("?" if z is None else f"{z:g}" for z in zaz if z != 0.0)} мм (допуск {R["noga_dopusk_mm"]:g})'
+    return out
+
+
+# ---------- сверка ножек с фото ----------
+
+def nozhki_s_foto(sil: dict | None) -> dict:
+    """`legs_check.legs_report` на масках силуэта `forma_check` (модель `_M`, фото `_P` — в одной рамке). Нет масок/модуля — {'primenimo': None}."""
+    if not sil or '_M' not in sil or '_P' not in sil:
+        return {'primenimo': None, 'prichina': 'нет масок силуэта'}
+    try:
+        import legs_check as LC
+        rep = LC.legs_report(np.asarray(sil['_M'], bool), np.asarray(sil['_P'], bool), LC.load_rules())
+    except Exception as e:  # noqa: BLE001
+        return {'primenimo': None, 'prichina': f'legs_check: {type(e).__name__}: {str(e)[:120]}'}
+    return {'primenimo': bool(rep.get('applicable')), 'mismatch': bool(rep.get('mismatch')), 'nozhek_foto': rep.get('n_photo'), 'nozhek_forma': rep.get('n_mesh'),
+            'oshibka_k_tolshchine': rep.get('err_over_w_max'), 'pol_dy_pct': rep.get('floor_dy_pct'), 'prichina': rep.get('why') or ''}
+
+
+# ---------- ядро ----------
+
+def _okrugl(x, n=1):
+    return None if x is None else [round(float(a), n) for a in x]
+
+
+def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
+    """Всё, кроме договора с `run.py`: → (статус, причина, числа). Файл `dst` пишется ТОЛЬКО при `proshla`."""
+    import mesh_rovno_razmer as RR
+    chisla: dict = {'karta_sm': kar['card_cm'], 'istochnik_karty': kar['istochnik'], 'rol': kar['role']}
+    card = kar['card_cm']
+    with tempfile.TemporaryDirectory(prefix='forma-', dir=os.path.dirname(dst)) as td:
+        try:
+            chisla['syroj_sm'] = _okrugl((lambda v: (v.max(0) - v.min(0)) * 100)(RR.vertices(glb_syroy, td)))      # габарит сырого файла как есть — до поворота и растяжки
+        except Exception as e:  # noqa: BLE001
+            return NE_PROVERENO, f'сырой файл не прочитан: {type(e).__name__}: {str(e)[:160]}', chisla
+        out = os.path.join(td, 'glb_forma.glb')
+        rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=force_level, pack=False, stretch_limit=RR.STRETCH_LIMIT)
+        chisla['ravnyj_sm'] = rep.get('габарит_ровный_см')
+        chisla['povernuto_nizom_grad'] = rep.get('наклон_до_град')
+        iskaz = rep.get('искажение_формы')
+        if iskaz:
+            chisla['rastyazhka_osi_pct'] = [round(100 * (float(x) - 1), 1) for x in iskaz]       # Ш, В, Г: + тянем, − сжимаем, от равного масштаба
+        chisla['rastyazhka_max_pct'] = rep.get('растяжка_макс_%')
+        chisla['apply_status'] = rep.get('статус')
+        if rep.get('растяжка_макс_%') is not None and rep['растяжка_макс_%'] > 100 * R['rastyazhka_peredelka']:
+            return NE_PROSHLA, (f'растяжка по оси {rep["растяжка_макс_%"]:g} % > {100 * R["rastyazhka_peredelka"]:g} %: форма переделывается, '
+                                f'размер её не маскирует (сырая {chisla["syroj_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см)'), chisla
+        if not rep.get('готово'):
+            why = str(rep.get('причина') or 'apply без причины')
+            return (NE_PROVERENO if any(s in why for s in NE_MERIT_PRICHINY) else NE_PROSHLA), why, chisla
+        chisla['zamer_posle'] = rep.get('замер_после')
+        chisla['ugly_formy'] = rep.get('углы_формы')
+        # «проверить» от apply — только в числа: углы судит сторож `forma_check` (forma_pryamo) на выпрямленной форме, растяжку — порог выше;
+        # свой, более жёсткий порог углов здесь отклонял годную Келу (перед–верх 87,8° при исходных 87,99°)
+        chisla['zametki'] = [t for t in (rep.get('проверить') or []) if not t.startswith('растяжка')]
+        # форма против фото — ворота
+        import forma_check as FC
+        fc = FC.check(out, rgba, kar['role'] or None, name=kar['name'] or None, dims_h_cm=card[1], card_params=kar['params'] or _fake_params(card))
+        sil = fc.pop('_sil', None)
+        chisla['forma_check'] = {'itog': fc.get('итог'), 'prichiny': fc.get('причины'), 'ne_provereno': fc.get('не_проверено'), 'podskazki': fc.get('подсказки'), 'versiya': fc.get('версия'),
+                                 'siluet': {k: v for k, v in (fc.get('силуэт') or {}).items() if not k.startswith('_')}}
+        if fc.get('итог') == 'огрех':
+            return NE_PROSHLA, 'форма: ' + '; '.join(fc.get('причины') or ['огрех без причины']), chisla
+        if fc.get('итог') != 'ok':
+            return NE_PROVERENO, 'форма не проверена: ' + '; '.join(fc.get('не_проверено') or ['нет причины']), chisla
+        # опоры
+        zh = any(w in (kar['role'] + ' ' + kar['name']).lower() for w in R['nogi_ne_zhdem'])
+        if zh:
+            chisla['opory'] = {'primenimo': False, 'prichina': 'подвесное / колёса / консоль — ножек у пола не ждём'}
+        else:
+            ov, of = RR.P.load(RR.flatten(out, td, keep_scale=True)[0])
+            chisla['opory'] = nozhki_kasayutsya(ov, of, R)
+            if chisla['opory']['primenimo'] and not chisla['opory']['ok']:
+                return NE_PROSHLA, 'опоры: ' + chisla['opory']['prichina'], chisla
+        lg = nozhki_s_foto(sil)
+        chisla['nozhki_s_foto'] = lg
+        if R['legs_match_zhestko'] and lg.get('primenimo') and lg.get('mismatch'):
+            return NE_PROSHLA, f'ножки не как на фото: {lg.get("prichina") or "legs_match"}', chisla
+        os.replace(out, dst + '.tmp')
+    os.replace(dst + '.tmp', dst)
+    return PROSHLA, '', chisla
+
+
+def run(tovar, kontekst):
+    t0 = time.time()
+    R = _rules(kontekst)
+    kar = kartochka(tovar, kontekst)
+    if any(w == (kar['role'] or '').lower() for w in R['ploskie_roli']):
+        return K.ne_primenyaetsya(f'{kar["role"]}: плоскость с фото, не меш — делается кодом', vremya_s=round(time.time() - t0, 2))
+    src = tovar.fayl('glb_syroy')                                                           # нет файла — NetFayla, run.py ответит ne_provereno
+    rgba = tovar.fayl('rgba')
+    if not kar['card_cm']:
+        return K.ne_provereno('нет размеров карточки (ширина/высота/глубина): ровно и размер не посчитать', vremya_s=round(time.time() - t0, 2))
+    dst = tovar.novyj_put('glb_forma')
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    force = tovar.nomer in ((getattr(kontekst, 'dop', None) or {}).get('forma', {}) or {}).get('force_level', [])
+    st, why, chisla = vypolnit(src, rgba, dst, kar, R, force_level=force)
+    rez = K.Rezultat(status=st, prichina=why, chisla=json.loads(json.dumps(chisla, ensure_ascii=False, default=str)), vremya_s=round(time.time() - t0, 2))
+    if st == PROSHLA:
+        rez.vyhod = {'glb_forma': dst}
+    return rez
+
+
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description='Шаг «форма» на одном файле: поворот → ровно → размер → проверки. Файл glb_forma пишется только при proshla.')
+    ap.add_argument('glb')
+    ap.add_argument('rgba')
+    ap.add_argument('dst')
+    ap.add_argument('--cm', type=float, nargs=3, required=True, metavar=('SH', 'V', 'G'), help='карточка: ширина высота глубина, см')
+    ap.add_argument('--role', default='')
+    ap.add_argument('--name', default='')
+    ap.add_argument('--params', default=None, help='JSON полей карточки')
+    ap.add_argument('--force-level', action='store_true')
+    a = ap.parse_args(argv)
+    kar = {'role': a.role, 'name': a.name, 'params': json.loads(a.params) if a.params else None, 'card_cm': list(a.cm), 'istochnik': 'cli'}
+    st, why, chisla = vypolnit(a.glb, a.rgba, a.dst, kar, dict(DEFAULTS), a.force_level)
+    chisla.pop('zamer_posle', None)
+    print(json.dumps({'status': st, 'prichina': why, 'chisla': chisla}, ensure_ascii=False, default=str))
+    return {PROSHLA: 0, NE_PROSHLA: 3, NE_PROVERENO: 4, NE_PRIMENYAETSYA: 0}[st]
+
+
+if __name__ == '__main__':
+    sys.exit(main())
