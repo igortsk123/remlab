@@ -1,5 +1,5 @@
 import { dorabotkaIn, dorabotkaSlug } from "@/contracts/etazhi-dorabotka";
-import { plan1, postavit, sostoyanieLista, svodkaStranicy, vid, zadanie, znakomayaStranica } from "@/lib/etazhi/dorabotka";
+import { plan1, postavit, sostoyanieLista, svodkaStranicy, turTekushij, vid, zadanie, znakomayaStranica } from "@/lib/etazhi/dorabotka";
 import { dopusk } from "@/lib/etazhi/dorabotka-dostup";
 import { foreignOrigin } from "@/lib/http/origin";
 import { fail, parseBody, trialJson } from "@/lib/trial/http";
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 // «Доработать» на этажах (план etazhi-dorabotka-01). ТОЛЬКО по ссылке владельца (`?o=`) и только при ETAZHI_DORABOTKA=1;
 // иначе 404 как «нет такого». POST — поставить доработку {stranica, list, baza, uroven, oblast, tekst, request_id} → {id}.
 // GET ?id= — состояние и итог одной доработки; GET ?stranica= — листы, где есть что показать; GET ?stranica=&list= — история листа,
-// показанная версия и исчерпанный потолок; …&list=&plan=1 — план и сборка листа версии 1 (файл `plan1/`, только чтение; нет — 404 no_plan). Решения человека — соседняя ручка `reshenie`.
+// показанная версия и исчерпанный потолок; …&list=&plan=1 — план и сборка листа версии 1 (файл `plan1/`, только чтение; нет — 404 no_plan); …&list=&tur=1 — тур показанной версии (нет — 404 no_tur). Решения человека — соседняя ручка `reshenie`.
 
 export async function POST(req: Request): Promise<Response> {
   if (foreignOrigin(req)) return fail(403, "forbidden");
@@ -42,6 +42,10 @@ export async function GET(req: Request): Promise<Response> {
   if (p.get("plan") === "1") {                                                  // план версии 1 для страницы сотни: только чтение файла
     const plan = await plan1(stranica, list);
     return plan ? trialJson({ ok: true, ...plan }) : fail(404, "no_plan");
+  }
+  if (p.get("tur") === "1") {                                                   // тур показанной версии (страница сотни); версия 1 или тура нет — 404 no_tur, страница берёт свой файл
+    const tur = await turTekushij(stranica, list);
+    return tur ? trialJson({ ok: true, tur }) : fail(404, "no_tur");
   }
   return trialJson({ ok: true, ...(await sostoyanieLista(stranica, list)) });
 }

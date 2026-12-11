@@ -10,12 +10,13 @@ export function ekranZhdem(box: HTMLElement, o: { chuzhoj: boolean; otmenit: (()
     o.chuzhoj ? el("small", {}, "запрос уже отправлен, ~2–5 мин") : o.otmenit ? knopka("Отменить запрос", o.otmenit) : null));
 }
 
-export function ekranOshibka(box: HTMLElement, o: { tekst: string; ves: boolean; eshche: () => void; zakryt: () => void }): void {
+export function ekranOshibka(box: HTMLElement, o: { tekst: string; ves: boolean; eshche: () => void; zakryt: () => void; prichina?: string | null }): void {
   box.append(
     el("div", { class: "dr" }, knopka("✕", o.zakryt, { class: "vpravo", "aria-label": "Закрыть", title: "Закрыть" })),
     el("div", { class: "zhdem", role: "alert" },
       el("b", {}, "!"),
       el("span", {}, "Не получилось доработать — попробуйте ещё раз"),
+      ...(o.prichina ? [el("small", { class: "prichina" }, o.prichina)] : []),
       el("small", {}, `«${o.tekst.trim()}» · ${o.ves ? "весь план" : "часть плана"}`),
       knopka("Ещё раз", o.eshche, { class: "dgl" })));
 }

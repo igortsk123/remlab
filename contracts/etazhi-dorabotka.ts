@@ -71,6 +71,8 @@ export const dorabotkaWorkerIn = z.discriminatedUnion("ishod", [
     result: z.record(z.string(), z.unknown()),
     /** План и сборка листа ДО правки: из них страница рисует «Было» тем же кодом, что «Стало». Нет (старый воркер) — «Было» из картинок страницы. */
     bylo: z.object({ plan: z.record(z.string(), z.unknown()), result: z.record(z.string(), z.unknown()) }).strict().optional(),
+    /** Тур этой версии в формате `t/d/<лист>.json` страницы сотни (`dorabotka_tur.py`); нет — страница после «Оставить» остаётся на прежних данных листа. */
+    tur: z.record(z.string(), z.unknown()).optional(),
     vne: dorabotkaVne,
     izmeneniya: z.array(dorabotkaIzmenenie).max(CFG.izmeneniya_max),
     zametki: z.string().max(4000),

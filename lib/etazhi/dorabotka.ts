@@ -188,6 +188,7 @@ export function sostoyanieLista(stranica: string, list: string, now = new Date()
       id: z.id, status: z.status, createdAt: z.createdAt, tekst: z.tekst, oblast: z.oblast, uroven: z.uroven, baza: z.baza,
       versiya: z.itog?.versiya ?? null, vne: z.itog?.izmeneniya?.filter((i) => !i.v_ramke).length ?? null,
       reshenie: z.reshenie, pered_novoj: z.peredNovoj, kto: z.kto,
+      prichina: z.status === "failed" ? (z.prichina ?? "").slice(0, 200) : null,   // страница переводит её в слова (`prichinaOtkaza`); сырой текст не показывает
     }));
     return { istoriya, tekushaya: await tekushayaVersiya(stranica, list), limit: limit(all, now) };
   });
@@ -242,11 +243,27 @@ export function reshit(b: DorabotkaReshenieIn, now = new Date()): Promise<Reshen
   });
 }
 
-/** Что видит страница по номеру задания. */
+/** Что видит страница по номеру задания. Тур версии (сотни килобайт) сюда не входит: страница берёт его отдельным запросом (`turTekushij`). */
 export const vid = (z: Zadanie) => ({
   id: z.id, status: z.status, createdAt: z.createdAt, updatedAt: z.updatedAt, stranica: z.stranica, list: z.list, baza: z.baza,
-  uroven: z.uroven, oblast: z.oblast, tekst: z.tekst, reshenie: z.reshenie, prichina: z.status === "failed" ? z.prichina : null, itog: z.itog,
+  uroven: z.uroven, oblast: z.oblast, tekst: z.tekst, reshenie: z.reshenie, prichina: z.status === "failed" ? z.prichina : null,
+  itog: z.itog && bezTura(z.itog),
 });
+const bezTura = <T extends { tur?: unknown }>(i: T): Omit<T, "tur"> => { const { tur, ...ostalnoe } = i; void tur; return ostalnoe; };
+
+/**
+ * Тур ПОКАЗАННОЙ версии листа в формате `t/d/<лист>.json` (страница сотни подставляет его вместо файла на сервере) — только чтение.
+ * Версия 1, нет оставленной доработки с туром, чужая страница или негодное имя — null: страница берёт свой файл как была.
+ */
+export function turTekushij(stranica: string, list: string, now = new Date()): Promise<Record<string, unknown> | null> {
+  return poOcheredi(async () => {
+    if (!znakomayaStranica(stranica) || !dorabotkaSlug.safeParse(list).success) return null;
+    const tek = await tekushayaVersiya(stranica, list);
+    if (tek === 1) return null;
+    const z = (await vse(now)).filter(togoZhe(stranica, list)).reverse().find((q) => q.reshenie === "ostavleno" && q.itog?.versiya === tek);
+    return z?.itog?.tur ?? null;
+  });
+}
 
 /** Взять самое старое ждущее задание (или с истёкшей арендой). Исчерпавшие попытки закрываются отказом. */
 export function vzyat(now = new Date()): Promise<Zadanie | null> {
@@ -275,8 +292,8 @@ export function zakonchit(b: DorabotkaWorkerIn, now = new Date()): Promise<boole
     if (!z || z.status !== "running" || z.lease !== b.lease) return false;
     const base = { ...z, updatedAt: now.toISOString(), lease: null, leaseUntil: null };
     if (b.ishod === "gotovo") {
-      const { versiya, plan, result, bylo, vne, izmeneniya, zametki, sek } = b;
-      await zapisat({ ...base, status: "done", prichina: null, itog: { versiya, plan, result, bylo, vne, izmeneniya, zametki, sek } });
+      const { versiya, plan, result, bylo, tur, vne, izmeneniya, zametki, sek } = b;
+      await zapisat({ ...base, status: "done", prichina: null, itog: { versiya, plan, result, bylo, tur, vne, izmeneniya, zametki, sek } });
     } else if (b.ishod === "pozzhe") {
       await zapisat({ ...base, status: "queued", attempts: Math.max(0, z.attempts - 1), prichina: b.prichina });
     } else {

@@ -359,6 +359,11 @@ def test_sborka_ne_mozhet_pozvat_model():
     assert 'TRIAL_ETAZHI_SNAP' not in env and 'no_proxy' not in env
 
 
+def test_sborka_stanovitsya_v_ochered_kak_chelovek_zhdyot():
+    """Человек ждёт у кнопки: сборка идёт в общую очередь тяжёлого с классом 1 (как загрузка тура /try), а не за мешами и тестами (проба 11.12: e003 простояла 15 мин)."""
+    assert W.env_sborki({'HEAVY_SLOT_PRIO': '0'})['HEAVY_SLOT_PRIO'] == '1'
+
+
 # ── план версии 1 на сайт (T-20261210-p-dorabotka): воркер кладёт в своём конвейере, сайт папок пачки не видит ──────────────
 
 PANELI = {'panels': [{'id': 'p0', 'rooms': [{'id': 'r1'}]}]}

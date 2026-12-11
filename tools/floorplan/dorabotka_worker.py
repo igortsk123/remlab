@@ -202,7 +202,9 @@ def kopiya_s_planom(wd_baza, wd_new, plan, raw):
 def env_sborki(env=os.environ):
     """Сборка не читает заново: claude подменён /bin/false, наружу не выйти (мёртвый прокси) — платный вызов не пройдёт."""
     out = {k: v for k, v in env.items() if k not in ('TRIAL_ETAZHI_SNAP', 'no_proxy', 'NO_PROXY')}
-    out.update(TRIAL_READER='etazhi', PYTHONUNBUFFERED='1', OPUS_AGENT_CLAUDE='/bin/false')
+    # HEAVY_SLOT_PRIO=1 — «человек ждёт» (как у загрузки тура /try): сборка идёт в общую очередь тяжёлого (heavy-slot) и без класса стояла бы
+    # за мешами и тестами — на пробе 11.12 сборка e003 простояла в очереди и не уложилась в srok_sborki_s (900 с), человеку — «не получилось»
+    out.update(TRIAL_READER='etazhi', PYTHONUNBUFFERED='1', OPUS_AGENT_CLAUDE='/bin/false', HEAVY_SLOT_PRIO='1')
     for k in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'all_proxy'):
         out[k] = 'http://127.0.0.1:9'
     return out
@@ -219,6 +221,9 @@ def sobrat(wd, srok_s):
     res = Path(wd) / 'result.json'
     if rc != 0 or not res.is_file():
         err = Path(wd) / 'error.json'
+        if err.is_file() and 'DiskLow' in err.read_text(encoding='utf-8'):
+            # сторож диска не пустил тяжёлый шаг (мало места на сервере) — не вина просьбы; страница скажет человеку это словами
+            raise Otkaz('на сервере не хватает места на диске (сторож DiskLow), сборка не запускалась')
         raise Otkaz('лист не собрался (rc=%s): %s' % (rc, err.read_text(encoding='utf-8')[:300] if err.is_file() else 'см. pipeline.log'))
     return json.loads(res.read_text(encoding='utf-8'))
 
@@ -245,8 +250,8 @@ def sborka_v_processe(wd):
     return TE.run_job(a, chain=chain)
 
 
-def sdelat(z, R, dannye, chitat=None, sborka=None):
-    """Одно задание → поля ответа «gotovo». `chitat(vdir, tekst, img, s_ramkoj)` и `sborka(wd, srok)` — подмены для тестов и сухой пробы."""
+def sdelat(z, R, dannye, chitat=None, sborka=None, sdelat_tur=None):
+    """Одно задание → поля ответа «gotovo». `chitat(vdir, tekst, img, s_ramkoj)`, `sborka(wd, srok)` и `sdelat_tur(wd, лист, …)` — подмены для тестов и сухой пробы."""
     t0 = time.time()
     wd1, wd = wd_versii(R, dannye, z['stranica'], z['list'], int(z.get('baza') or 1))
     staryj = json.loads((opus_dir(wd) / 'plan.json').read_text(encoding='utf-8'))
@@ -279,8 +284,29 @@ def sdelat(z, R, dannye, chitat=None, sborka=None):
     # «Было» на экране рисуется из плана и сборки до правки — тем же кодом, что «Стало» (картинки страницы собраны раньше, по прежним правилам)
     byl = wd / 'result.json'
     bylo = {'bylo': {'plan': staryj, 'result': json.loads(byl.read_text(encoding='utf-8'))}} if byl.is_file() else {}
-    return {'versiya': n, 'plan': novyj, 'result': result, **bylo, 'vne': {'n': vne['n'], 'elementy': vne['elementy'][:200]}, 'izmeneniya': izm,
-            'zametki': str(notes or '')[:4000], 'sek': round(time.time() - t0, 1)}
+    tur = tur_versii(z, R, vdir / 'wd', sdelat_tur)
+    return {'versiya': n, 'plan': novyj, 'result': result, **bylo, **({'tur': tur} if tur else {}), 'vne': {'n': vne['n'], 'elementy': vne['elementy'][:200]},
+            'izmeneniya': izm, 'zametki': str(notes or '')[:4000], 'sek': round(time.time() - t0, 1)}
+
+
+_TUR_SREDA = {}                    # страница → (каталог, банк, картинки): читаются один раз за жизнь воркера
+
+
+def tur_versii(z, R, wd, sdelat_tur=None):
+    """Тур версии для страниц, чьи листы — туры (`dorabotka.json` → `tur`). Нет настройки страницы → None. Не собрался — None и строка в журнал:
+    версия от этого не пропадает, страница после «Оставить» честно покажет прежние данные листа (3D этой версии не будет)."""
+    nast = (R.get('tur') or {}).get(z['stranica'])
+    if not nast:
+        return None
+    import dorabotka_tur as DT
+    try:
+        if z['stranica'] not in _TUR_SREDA:
+            _TUR_SREDA[z['stranica']] = DT.zagruzit_okruzhenie(nast)
+        kat, ctx, kart = _TUR_SREDA[z['stranica']]
+        return (sdelat_tur or DT.sobrat_tur)(wd, z['list'], kat, ctx, kart, R.get('tur_max_bytes') or 3_000_000, kamery_s=nast.get('kamery_s', 600))
+    except DT.NetTura as e:
+        log('тур версии не собран (%s %s): %s' % (z['stranica'], z['list'], e))
+        return None
 
 
 # ── сайт ────────────────────────────────────────────────────────────────────────────────────────────────

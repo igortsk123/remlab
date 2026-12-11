@@ -5,7 +5,8 @@
 
 import type { Izmenenie, Itog, Oblast } from "@/lib/etazhi/stranica/api";
 import { el, knopka } from "@/lib/etazhi/stranica/dom";
-import { dolyaIz, kolca, podsvetit, union, VES, viewBoxOf, vRamke, type Dolya } from "@/lib/etazhi/stranica/geom";
+import { podsvetitSotnyu, strokaIzmenenij } from "@/lib/etazhi/stranica/dorabotka-otmetki";
+import { dolyaIz, kolca, union, VES, viewBoxOf, vRamke, type Dolya } from "@/lib/etazhi/stranica/geom";
 import { svgUrl, type Uroven } from "@/lib/etazhi/stranica/risunok";
 import { stsena, type Stsena } from "@/lib/etazhi/stranica/stsena";
 
@@ -17,6 +18,8 @@ export type OpciiFoto = {
   naFoto: Dolya | null;
   bylo: Uroven[]; stalo: Uroven[]; oblast: Oblast; uroven: string | null; izmeneniya: Itog["izmeneniya"];
   zametka: string | null; ostavit: () => void; otmenit: () => void; eshche: () => void;
+  /** Планы «стало» и «было» — для строки «что изменилось» (названия комнат у изменённого). */
+  planStalo?: unknown; planBylo?: unknown;
   /** Для теста: подмена `stsena`. */
   sdelat?: typeof stsena;
 };
@@ -33,7 +36,7 @@ export function ekranSravnenieFoto(o: OpciiFoto, vybran: string | null = o.urove
   const ramkaFoto = ves ? { ...VES } : o.naFoto;
 
   const sFoto: Stsena = sdelat(o.foto, `${o.alt}: ваш лист`, { ramka: ramkaFoto, ves });
-  const sStalo: Stsena = sdelat(svgUrl(podsvetit(vRamke(novyj.svg, vb), spisok, novyj.id)), `${o.alt}: стало`, { ramka: ramkaPlana, ves }, { kolca: kolca(spisok, novyj.id, vb) });
+  const sStalo: Stsena = sdelat(svgUrl(podsvetitSotnyu(vRamke(novyj.svg, vb), spisok, novyj.id)), `${o.alt}: стало`, { ramka: ramkaPlana, ves }, { kolca: kolca(spisok, novyj.id, vb) });
   const sStaryj: Stsena = sdelat(svgUrl(vRamke(staryj.svg, vb)), `${o.alt}: прежний план`, { ramka: ramkaPlana, ves });
   sStalo.hidden = vid !== "stalo";
   sStaryj.hidden = vid !== "staryj";
@@ -74,6 +77,7 @@ export function ekranSravnenieFoto(o: OpciiFoto, vybran: string | null = o.urove
     el("div", { class: "perekl", role: "group", "aria-label": "Было или стало" }, bB, bS),
     para,
     el("div", { class: "dr etazhi", role: "group", "aria-label": "Стало или прежний план" }, kS, kP),
+    el("p", { class: "izm-stroka", role: "status" }, strokaIzmenenij(spisok, o.planStalo, o.planBylo)),
     vne.length ? knopka(`Изменено вне рамки: ${vne.length} · показать`, pokazatVne, { class: "vne" }) : null,
     el("div", { class: "dr srav-kn" },
       knopka("Оставить", o.ostavit, { class: "dgl" }),
