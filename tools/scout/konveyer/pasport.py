@@ -40,6 +40,11 @@ def _atomno(put: str, tekst: str) -> None:
         raise
 
 
+def zapisat_json_atomno(put: str, obyekt) -> None:
+    """Любой JSON прогона (паспорт, svodka.json) — только так: временный файл рядом → fsync → os.replace."""
+    _atomno(put, json.dumps(obyekt, ensure_ascii=False, indent=1) + '\n')
+
+
 def novyj(nomer: str, versiya_koda: str = 'neizvestno') -> dict:
     return {
         'skhema': K.SHEMA, 'nomer': K.polnyj_nomer(nomer), 'versiya_koda': versiya_koda,
@@ -153,7 +158,7 @@ class Pasport:
         bad = proverit_pasport(self.d)
         if bad:
             raise K.KontraktError('паспорт не годен, не пишу: ' + '; '.join(bad[:5]))
-        _atomno(self.put, json.dumps(self.d, ensure_ascii=False, indent=1) + '\n')
+        zapisat_json_atomno(self.put, self.d)
 
     def slit_polya(self, polya: dict) -> None:
         for k, v in polya.items():
