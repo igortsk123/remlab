@@ -290,8 +290,82 @@ export function walkArea(a: Apartment, marginCm = 28, obstacles: Obstacle[] = []
   const boxed = rooms.filter((r) => !edged.includes(r));
   // `fill-N` — закрытая коробка дыры плана (`plan-joints.ts`), не комната: встать в неё нельзя. Проход она по-прежнему перегораживает
   // (`polyPassages` видит её третьей комнатой между стенами)
-  return { rooms: rooms.filter((r) => !r.id.startsWith("fill-")), passages: [...polyPassages(edged), ...(boxed.length ? passages({ ...a, rooms }, 90, boxed) : [])], marginCm, obstacles,
-    bodyCm: bodyCm ?? (edged.length ? RULES.body_cm : BODY_CM), leaves: leafBarriers(a, marginCm) };
+  return relaxLeaves({ rooms: rooms.filter((r) => !r.id.startsWith("fill-")), passages: [...polyPassages(edged), ...(boxed.length ? passages({ ...a, rooms }, 90, boxed) : [])], marginCm, obstacles,
+    bodyCm: bodyCm ?? (edged.length ? RULES.body_cm : BODY_CM), leaves: leafBarriers(a, marginCm) });
+}
+
+const RELAX_STEP_CM = 10;
+/** Меньше стольких клеток (по 10 см) — не место для старта камеры: закуток за створкой не считаем запертым. */
+const RELAX_MIN_CELLS = 40;
+const RELAX_MAX_CELLS = 150000;
+
+/**
+ * НЕ ЗАПИРАТЬ КАМЕРУ ПОЛОТНОМ (приёмка 306 P1-2: в 4 комнатах из 699 полотно вместе с мебелью отрезало старт от гостиной — e009, e033,
+ * e037, e078). Пол с мебелью и полотнами заливается клетками по 10 см; если полотно — единственное, что отделяет от основной области
+ * (самая большая связная) закуток не меньше `RELAX_MIN_CELLS` клеток, оно преградой не считается: человек не должен быть заперт, а стена
+ * от этого не пропадает (стены и мебель держит `canStand`). Лишь полотна, снятые по этой причине; остальные остаются.
+ */
+function relaxLeaves(area: WalkArea): WalkArea {
+  const all = area.leaves ?? [];
+  if (all.length === 0 || area.rooms.length === 0) return area;
+  const S = RELAX_STEP_CM;
+  const pts = area.rooms.flatMap((r) => (r.poly && r.poly.length >= 3 ? (r.poly as Pt[]) : ([[r.x, r.y], [r.x + r.w, r.y + r.d]] as Pt[])));
+  const x0 = Math.min(...pts.map((p) => p[0])), y0 = Math.min(...pts.map((p) => p[1]));
+  const nx = Math.ceil((Math.max(...pts.map((p) => p[0])) - x0) / S) + 1, ny = Math.ceil((Math.max(...pts.map((p) => p[1])) - y0) / S) + 1;
+  if (nx * ny > RELAX_MAX_CELLS) return area;
+  // соседи «через полотно»: у самого полотна по 6 см с каждой стороны стоять нельзя — смежные клетки (10 см) его не разделяют, берём до 2 клеток
+  const NB: [number, number][] = [];
+  for (let dj = 0; dj <= 2; dj += 1) for (let di = -2; di <= 2; di += 1) if (dj > 0 || di > 0) NB.push([di, dj]);
+  let live = all.slice();
+  for (let pass = 0; pass < all.length; pass += 1) {
+    const cur: WalkArea = { ...area, leaves: live };
+    const ok = new Uint8Array(nx * ny);
+    for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) ok[j * nx + i] = canStand(cur, x0 + i * S, y0 + j * S) ? 1 : 0;
+    const label = new Int32Array(nx * ny).fill(-1), size: number[] = [];
+    for (let s = 0; s < nx * ny; s += 1) {
+      if (!ok[s] || (label[s] ?? -1) >= 0) continue;
+      const id = size.length;
+      let n = 0;
+      const stack = [s];
+      label[s] = id;
+      while (stack.length) {
+        const c = stack.pop()!, ci = c % nx, cj = (c - ci) / nx;
+        n += 1;
+        for (let dj = -1; dj <= 1; dj += 1) for (let di = -1; di <= 1; di += 1) {
+          const ai = ci + di, aj = cj + dj;
+          if ((!di && !dj) || ai < 0 || aj < 0 || ai >= nx || aj >= ny) continue;
+          const b = aj * nx + ai;
+          if (!ok[b] || (label[b] ?? -1) >= 0 || crossesLeaf(cur, x0 + ci * S, y0 + cj * S, x0 + ai * S, y0 + aj * S)) continue;
+          label[b] = id;
+          stack.push(b);
+        }
+      }
+      size.push(n);
+    }
+    if (size.length < 2) break;
+    const main = size.indexOf(Math.max(...size));
+    let drop = -1;
+    for (let li = 0; li < live.length && drop < 0; li += 1) {
+      const only: WalkArea = { ...area, leaves: [live[li]!] }, rest: WalkArea = { ...area, leaves: live.filter((_, k) => k !== li) };
+      for (let j = 0; j < ny && drop < 0; j += 1) for (let i = 0; i < nx && drop < 0; i += 1) {
+        const a = j * nx + i;
+        if (!ok[a]) continue;
+        for (const [di, dj] of NB) {
+          const bi = i + di, bj = j + dj;
+          if (bi < 0 || bj < 0 || bi >= nx || bj >= ny) continue;
+          const b = bj * nx + bi;
+          if (!ok[b] || label[a] === label[b]) continue;
+          const ax = x0 + i * S, ay = y0 + j * S, bx = x0 + bi * S, by = y0 + bj * S;
+          if (!crossesLeaf(only, ax, ay, bx, by) || crossesLeaf(rest, ax, ay, bx, by)) continue;
+          const [la, lb] = [label[a]!, label[b]!];
+          if ((la === main && size[lb]! >= RELAX_MIN_CELLS) || (lb === main && size[la]! >= RELAX_MIN_CELLS)) { drop = li; break; }
+        }
+      }
+    }
+    if (drop < 0) break;
+    live = live.filter((_, k) => k !== drop);
+  }
+  return live.length === all.length ? area : { ...area, leaves: live };
 }
 
 function insideObstacle(o: Obstacle, x: number, y: number, pad: number): boolean {

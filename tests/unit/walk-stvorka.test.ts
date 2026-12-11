@@ -167,6 +167,30 @@ describe("створка двери — преграда в прогулке", (
     });
   });
 
+  // приёмка 306 P1-2: полотно вместе с мебелью не должно отрезать часть комнаты от остальной квартиры (e033, e078)
+  describe("полотно не запирает камеру", () => {
+    const back = { kind: "opening", edge: 3, offsetCm: 150, widthCm: 80 };
+    const flat = (): Apartment => apt(rect("a", 0, 0, 300, 400, [door]), rect("b", 325, 0, 300, 400, [back]));
+
+    it("кровать поперёк комнаты запирает закуток между стеной и концом полотна — полотно снимается, путь есть", () => {
+      const [, end] = leaf();
+      expect(walkArea(flat()).leaves).toHaveLength(1);
+      // кровать закрывает проход мимо свободного конца полотна: от конца до западной стены
+      const bed = { x: (end[0] + 10) / 2, y: end[1], w: end[0] + 10, d: 60, rot: 0, h: 60 };
+      const area = walkArea(flat(), 28, [bed]);
+      expect(area.leaves ?? []).toHaveLength(0);
+      for (const from of [{ x: 100, y: 40 }, { x: 100, y: 360 }]) {
+        const route = planRoute(area, from, { x: 480, y: 200 });
+        expect(route, `из (${from.x},${from.y})`).not.toBeNull();
+      }
+    });
+
+    it("мебель не отрезает закуток — полотно остаётся преградой", () => {
+      const small = { x: 40, y: 40, w: 60, d: 60, rot: 0, h: 60 };
+      expect(walkArea(flat(), 28, [small]).leaves).toHaveLength(1);
+    });
+  });
+
   // приёмка 306 P1-1: полотно, закрытое в 3D (`closedLeaf`), в прогулке не преграда — иначе невидимая стена
   describe("закрытая в 3D дверь — не преграда", () => {
     const leaves = (a: Apartment): number => walkArea(a).leaves?.length ?? 0;
