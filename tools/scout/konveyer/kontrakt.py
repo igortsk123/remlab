@@ -201,6 +201,15 @@ class Rezultat:
     pasport: dict = dataclasses.field(default_factory=dict)                     # только ключи из POLYA_OT_SHAGA
     popytki: list = dataclasses.field(default_factory=list)                     # причины новых попыток (строки) — в паспорт «popytki»
 
+    def __post_init__(self):
+        """`vyhod`: имя → путь. Шаги, читавшие запись паспорта (`{имя: [путь, sha]}`), отдают пару — принимаем её и сводим к пути; sha из пары
+        обязан совпасть с файлом (паспорт всё равно пересчитает sha по диску сам)."""
+        for imya, v in list(self.vyhod.items()):
+            if isinstance(v, (list, tuple)) and len(v) == 2 and isinstance(v[0], str):
+                if os.path.isfile(v[0]) and v[1] and sha_fayla(v[0]) != v[1]:
+                    raise KontraktError(f'файл «{imya}»: sha в паре не совпал с файлом {v[0]!r}')
+                self.vyhod[imya] = v[0]
+
     def proverit(self) -> 'Rezultat':
         """Договор: возвращает себя или поднимает KontraktError."""
         if self.status not in STATUSY:
