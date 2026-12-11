@@ -39,6 +39,7 @@ import asset_strategy as AS  # noqa: E402 — канон стратегий: с�
 if SCOUT not in sys.path:
     sys.path.insert(0, SCOUT)
 import no_3d_gate as NG  # noqa: E402 — единый разрешатель роли и сторож «ковёр — не 3D» (ключи всех источников нормализованы; роли нет → в 3D не отправляем)
+import views_gate as VG  # noqa: E402 — ворота «несколько фото» (TG 5377): есть ≥2 пригодных ракурса, а в задании одно фото — запуск не стартует
 import kit_driver as KD  # noqa: E402 — общий вход «отправить задание» (post_job: таймаут по размеру тела, POST без ответа → вопрос воркеру)
 
 CARD = {'class_name': 'RTX 4090 (24 GB)', 'class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b'}
@@ -786,6 +787,12 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         say(f'ОТКАЗ: входы формы без актуальной метки происхождения ({len(perr)}): ' + ' | '.join(perr[:3]) + (' …' if len(perr) > 3 else '')
             + ' — сделай входы заново: salad/trellis/make_inputs.py (единый модуль вырезки); группа не создаётся')
         return 2
+    verr, _views = VG.check_launch(skus, inputs, getattr(a, 'views_bypass', None), say=say)    # ВОРОТА «несколько фото» (TG 5377): до группы и денег; журнал: по товару сколько ракурсов есть/взято/почему
+    if result is not None:
+        result['views'] = _views
+    if verr:
+        say(f'ОТКАЗ: ворота «несколько фото» ({len(verr)}): ' + ' | '.join(verr) + ' — группа не создаётся; обход только явным ключом `--views-bypass АРТИКУЛ=причина`')
+        return 2
     jobs = build_jobs(skus, parse_plan(a.plan), inputs, a.seed)
     name = f'trial-{a.model}-{a.suffix}'
     if not getattr(a, 'out', None):
@@ -967,7 +974,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         say(f'группа {name} уже есть ({(g.get("current_state") or {}).get("status")}) — не пересоздаю молча (другая --suffix)')
         return 2
     summary = {'group': name, 'model': a.model, 'image': a.image, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'jobs': [], 'failed': 0,
-               'stop_verified': False, 'stopped_by': None, **KD.API_COUNTERS, **_no3d}      # _no3d: пропуски «ковёр — не 3D» — в итог прогона (no_3d_skipped, no_3d_by_role, no_3d_keys)
+               'stop_verified': False, 'stopped_by': None, 'views': _views, **KD.API_COUNTERS, **_no3d}      # _no3d: пропуски «ковёр — не 3D» — в итог прогона (no_3d_skipped, no_3d_by_role, no_3d_keys)
     if result is not None:
         result['summary'] = summary
     code, resp, _n = KD.api_retry(MG, '', 'POST', body, name, say, sleep, None, summary)       # общий вход: 504 → ищем группу по имени, 503 → повтор; счётчики — в итог (T-20261123-03/1)
@@ -1337,6 +1344,7 @@ def main() -> int:
                     'CUDA_LAUNCH_BLOCKING, TORCH_SHOW_CPP_STACKTRACES; другим моделям не передаётся')
     ap.add_argument('--debug-cuda', action='store_true', help='pixal3d-tex / mvadapter-i2tex / mvpainter: CUDA_LAUNCH_BLOCKING=1 и TORCH_SHOW_CPP_STACKTRACES=1 в группу (ошибка CUDA — на своей строке, со стеком C++; медленнее). По умолчанию выключено')
     ap.add_argument('--no-oom-retry', dest='oom_retry', action='store_false', help='выключить автоповтор упавших по памяти заданий на большой карте (по умолчанию: один повтор, T-186/2)')
+    ap.add_argument('--views-bypass', action='append', default=[], metavar='АРТИКУЛ=причина', help='ворота «несколько фото» (TG 5377): пустить товар с одним фото, хотя пригодных ракурсов ≥2 (или ракурсы не проверены) — только явно, по артикулу, с причиной ("несколько фото вышло хуже, кадр такой-то"); причина пишется в журнал и в итог')
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--stop-only', action='store_true')
     ap.add_argument('--check-put-c-summary', default=None, metavar='summary-trial-*.json', help='сверка итога прогона с путём С: у каждого готового задания metrics.mode == comfy_template; нарушение — код 1 (ничего не запускает)')
