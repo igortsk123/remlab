@@ -153,9 +153,36 @@ def test_service_refs_crontab_failure_holds_everything(tmp_path):
     assert la.service_refs(['x'], d, crontab=boom) == {'x'}
 
 
-def test_service_refs_env_and_secrets_are_not_read(tmp_path):
-    d = units(tmp_path, {'svc.env': 'LOGS=/home/u/remlab-logs/keep-env\n', '_secrets/a.service': 'ExecStart=/x/keep-secret\n', 'ok.service': 'ExecStart=/bin/true\n'})
-    assert la.service_refs(['keep-env', 'keep-secret'], d, crontab=lambda: '') == set()    # не читали — не нашли (сами файлы с секретами в вывод не попадают)
+def test_service_refs_unit_with_token_key_env_in_name_still_holds(tmp_path):
+    """Приёмка 66 P2: юнит/drop-in с «token/key/env» в ИМЕНИ — живая служба; называет папку — держит (раньше пропускался молча)."""
+    for name in ('x-token.service', 'github-token-remind.service', 'tokeny-vygruzka-a.service', 'my-env.service', 'key-v2.service', 'a.service.d/internal-token.conf', 'a.service.d/key-v2.conf'):
+        d = units(tmp_path / name.replace('/', '_'), {name: 'ExecStart=/bin/sh /home/u/remlab-logs/keep-me/run.sh\n'})
+        assert la.service_refs(['keep-me', 'other'], d, crontab=lambda: '') == {'keep-me'}, name
+    d = units(tmp_path / 'ctl', {'x-token.service': 'ExecStart=/bin/true\n'})
+    assert la.service_refs(['keep-me'], d, crontab=lambda: '') == set()                  # контроль: юнит с token в имени, папку не называет — не держит
+
+
+def test_service_refs_real_env_file_is_not_opened(tmp_path):
+    d = units(tmp_path, {'svc.env': 'LOGS=/home/u/remlab-logs/keep-env\n', 'ok.service': 'ExecStart=/bin/true\n'})
+    f = Path(d) / 'svc.env'
+    f.chmod(0)                                            # откроем — упадёт (кроме root): не падает, значит не открывали
+    try:
+        before = list(la.REF_WARNS)
+        assert la.service_refs(['keep-env'], d, crontab=lambda: '') == set()
+        assert list(la.REF_WARNS) == before
+    finally:
+        f.chmod(0o644)
+
+
+def test_service_refs_skipped_unit_holds_everything(tmp_path):
+    """Пропущенный юнит (в каталоге секретов или цель EnvironmentFile=) = «не смогли проверить» = держим все имена; текст юнита в WARN не попадает."""
+    d = units(tmp_path / 's', {'_secrets/a.service': 'ExecStart=/x/SECRET-BODY-123\n', 'ok.service': 'ExecStart=/bin/true\n'})
+    before = len(la.REF_WARNS)
+    assert la.service_refs(['keep-1', 'keep-2'], d, crontab=lambda: '') == {'keep-1', 'keep-2'}
+    assert len(la.REF_WARNS) > before and not any('SECRET-BODY-123' in w for w in la.REF_WARNS)
+    d2 = units(tmp_path / 'e', {'a.service': f'EnvironmentFile={tmp_path}/e/b.conf\n', 'b.conf': 'LOGS=/home/u/remlab-logs/keep-3\n'})
+    assert la.service_refs(['keep-3'], d2, crontab=lambda: '') == {'keep-3'}            # цель EnvironmentFile= не открыта → держим все
+
 
 
 def test_hdd_candidates_and_prune_hold_service_named_folder(world, tmp_path):

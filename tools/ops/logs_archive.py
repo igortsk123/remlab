@@ -277,36 +277,61 @@ def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list |
 
 PROC_ROOT = '/proc'                                      # тесты подставляют поддельный /proc
 UNIT_SUFFIXES = ('.service', '.timer', '.path', '.socket', '.mount', '.automount', '.target', '.conf')
-SECRET_PARTS = ('env', 'secret', 'token', 'credential', 'password', 'key')    # такие файлы и папки не читаем (EnvironmentFile, _secrets, *.env)
+SECRET_DIRS = ('_secrets', 'secrets', '.secrets')                              # каталоги секретов — не открываем (приёмка 66: по слову «token/key/env» в ИМЕНИ юнита нельзя — это живые службы)
+ENV_FILE = re.compile(r'^\s*EnvironmentFile\s*=\s*-?(\S+)', re.M)
 
 
-def _is_secret_path(rel: str) -> bool:
-    return any(any(w in part.lower() for w in SECRET_PARTS) for part in rel.split('/'))
+def _is_env_file(name: str) -> bool:
+    """Настоящий файл окружения: `*.env`, `env`, `.env`. Юнит или drop-in с «token/key/env» в имени (`github-token-remind.service`, `internal-token.conf`) — НЕ он."""
+    n = name.lower()
+    return n == 'env' or n == '.env' or n.endswith('.env')
 
 
 def service_refs(names: list, units_dir: str | None = None, crontab=None) -> set:
     """Какие из имён названы службой вне git: юнитом systemd пользователя (`~/.config/systemd/user/**`: .service/.timer/.path/.socket/.conf drop-in) или crontab (`crontab -l`).
-    Подстрока имени в тексте — держит (широко, как для удаления). Файлы env и секреты НЕ читаются (имя/путь содержит env/secret/token/key…; `EnvironmentFile=` не раскрываем).
-    Не смогли прочитать (каталог, файл, crontab) — держим ВСЕ имена и пишем WARN: удаление необратимо (приёмка 65)."""
+    Подстрока имени в тексте — держит (широко, как для удаления); текст юнита не печатается и не логируется. Читаем ВСЕ юниты и drop-in, в том числе с «token/key/env» в имени
+    (приёмка 66: `tokeny-vygruzka-*`, `github-token-remind.*`, `internal-token.conf` молча не читались и папку не держали). Не открываем только настоящие файлы окружения:
+    `*.env`, каталоги `_secrets`, цель `EnvironmentFile=`. Любой пропущенный юнит (юнитный суффикс, но открывать нельзя) или сбой чтения (каталог, файл, crontab) — держим ВСЕ имена + WARN:
+    удаление необратимо (приёмки 65, 66). НЕ смотрим системные юниты и cron (`/etc/systemd/system`, `/etc/cron.d`, `/etc/crontab`): на 11.12 там `remlab-logs` нет; появится — читать и там."""
     if not names:
         return set()
     texts: list = []
+    skipped: list = []
     try:
         base = os.path.expanduser(units_dir or '~/.config/systemd/user')
         if os.path.isdir(base):
             def onerr(e):
                 raise e
+            cands: list = []
             for dp, dn, fn in os.walk(base, onerror=onerr):
-                dn[:] = [d for d in dn if not _is_secret_path(os.path.relpath(os.path.join(dp, d), base))]
+                for d in list(dn):
+                    if d.lower() in SECRET_DIRS:
+                        dn.remove(d)
+                        rel_d = os.path.relpath(os.path.join(dp, d), base)
+                        for dp2, _dn2, fn2 in os.walk(os.path.join(dp, d)):          # внутри секретного каталога только пересчёт имён юнитов (не открываем)
+                            skipped += [os.path.join(rel_d, f2) for f2 in fn2 if f2.endswith(UNIT_SUFFIXES)]
                 for f in fn:
-                    rel = os.path.relpath(os.path.join(dp, f), base)
-                    if _is_secret_path(rel) or not f.endswith(UNIT_SUFFIXES):
-                        continue
                     full = os.path.join(dp, f)
+                    if _is_env_file(f):
+                        continue                                  # настоящий файл окружения — не юнит и не открываем
+                    if not f.endswith(UNIT_SUFFIXES):
+                        continue
                     if os.path.islink(full) and not os.path.exists(full):
-                        continue                              # висячая ссылка (enable без цели) — читать нечего
-                    with open(full, 'r', encoding='utf-8', errors='replace') as fh:
-                        texts.append(fh.read())
+                        continue                                  # висячая ссылка (enable без цели) — читать нечего
+                    cands.append(full)
+            targets: set = set()
+            for full in sorted(cands, key=lambda x: x.endswith('.conf')):    # сперва юниты, drop-in в конце: цель EnvironmentFile= узнаём до того, как откроем .conf
+                if os.path.realpath(full) in targets:
+                    skipped.append(os.path.relpath(full, base))
+                    continue
+                with open(full, 'r', encoding='utf-8', errors='replace') as fh:
+                    t = fh.read()
+                texts.append(t)
+                for m in ENV_FILE.finditer(t):
+                    tp = os.path.expanduser(m.group(1).replace('%h', '~'))
+                    targets.add(os.path.realpath(tp))
+        if skipped:
+            raise OSError(f'юнитов не открыто (секретный каталог или цель EnvironmentFile): {len(skipped)}')
         if crontab is None:
             try:
                 cp = subprocess.run(['crontab', '-l'], capture_output=True, text=True, timeout=20)
