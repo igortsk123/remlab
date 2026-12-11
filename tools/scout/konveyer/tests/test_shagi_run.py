@@ -1,0 +1,132 @@
+"""`run(tovar, kontekst)` шагов упаковки и листа против НАСТОЯЩЕГО договора `kontrakt.py` (P0-7): имена файлов, статусы, «не проверено без файлов», проход через `run.vypolnit_tovar`."""
+import importlib
+import os
+import sys
+
+import pytest
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
+sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.join(REPO, 'tools', 'assets'))
+
+K = importlib.import_module('tools.scout.konveyer.kontrakt')
+U = importlib.import_module('tools.scout.konveyer.shag_upak')
+L = importlib.import_module('tools.scout.konveyer.list')
+
+NOMER = '112923:736557'
+
+
+def _tovar(tmp_path, **fayly):
+    papka = tmp_path / '112923_736557'
+    papka.mkdir()
+    pu = {}
+    for imya, soderzhimoe in fayly.items():
+        f = papka / K.IMYA_FAYLA[imya]
+        f.write_bytes(soderzhimoe)
+        pu[imya] = str(f)
+    return K.Tovar(NOMER, str(papka), pu, razresheno=None)
+
+
+def _fake_upakovat(status, vyhod_names=('glb', 'glb_tel'), prichina='', detali=()):
+    def f(src, dst, **kw):
+        vyhod = {}
+        if 'glb' in vyhod_names:
+            open(dst, 'wb').write(b'g' * 10)
+            vyhod['glb'] = [dst, K.sha_fayla(dst)]
+        if 'glb_tel' in vyhod_names:
+            tel = dst[:-4] + '-tel.glb'
+            open(tel, 'wb').write(b't' * 5)
+            vyhod['glb_tel'] = [tel, K.sha_fayla(tel)]
+        return {'status': status, 'prichina': prichina, 'chisla': {'bytes': 10, 'vremya_s': 1.5}, 'vyhod': vyhod,
+                'popytki': [{'stupen': 1, 'storona': 2048, 'kachestvo': 82, 'ok': True, 'dolya_granej': 1.0, 'ssim': 0.98}], 'detali': list(detali)}
+    return f
+
+
+def test_upak_proshla_imena_iz_dogovora(tmp_path, monkeypatch):
+    t = _tovar(tmp_path, glb_cvet=b'c')
+    monkeypatch.setattr(U, 'upakovat', _fake_upakovat(U.PROSHLA))
+    r = U.run(t, K.Kontekst(str(tmp_path)))
+    assert r.status == 'proshla' and set(r.vyhod) == {'glb', 'glb_tel'}
+    assert os.path.basename(r.vyhod['glb']) == K.IMYA_FAYLA['glb'] and os.path.basename(r.vyhod['glb_tel']) == K.IMYA_FAYLA['glb_tel']   # glb.glb, glb-tel.glb
+    assert r.popytki and 'ssim 0.98' in r.popytki[0] and r.dollary == 0.0
+
+
+def test_upak_stupeni_iz_konteksta_dohodyat_do_upakovat(tmp_path, monkeypatch):
+    t = _tovar(tmp_path, glb_cvet=b'c')
+    videno = {}
+
+    def spy(src, dst, **kw):
+        videno.update(kw)
+        return _fake_upakovat(U.PROSHLA)(src, dst)
+    monkeypatch.setattr(U, 'upakovat', spy)
+    U.run(t, K.Kontekst(str(tmp_path), dop={'upak_stupeni': [[2048, 82], [1024, 70]]}))
+    assert videno['stupeni'] == ((2048, 82), (1024, 70))
+    U.run(t, K.Kontekst(str(tmp_path)))
+    assert videno['stupeni'] == U.STUPENI
+
+
+def test_upak_net_vhoda_ne_provereno_bez_faylov(tmp_path):
+    r = U.run(_tovar(tmp_path), K.Kontekst(str(tmp_path)))
+    assert r.status == 'ne_provereno' and r.prichina and not r.vyhod
+
+
+def test_upak_ne_provereno_ne_otdaet_faily(tmp_path, monkeypatch):
+    t = _tovar(tmp_path, glb_cvet=b'c')
+    monkeypatch.setattr(U, 'upakovat', _fake_upakovat(U.NE_PROVERENO, prichina='сжатая копия: формат image/ktx2'))
+    r = U.run(t, K.Kontekst(str(tmp_path)))
+    assert r.status == 'ne_provereno' and r.vyhod == {}                  # договор: непроверенное не выглядит готовым
+
+
+def test_upak_detal_poteryana_prichina_s_detalyu(tmp_path, monkeypatch):
+    t = _tovar(tmp_path, glb_cvet=b'c')
+    monkeypatch.setattr(U, 'upakovat', _fake_upakovat(U.NE_PROSHLA, vyhod_names=(), prichina=U.P_DETAL, detali=['ручка на фасаде [1.5, 6.0]']))
+    r = U.run(t, K.Kontekst(str(tmp_path)))
+    assert r.status == 'ne_proshla' and r.prichina.startswith(U.P_DETAL) and 'ручка' in r.prichina and r.vyhod == {}
+
+
+def test_upak_ne_primenyaetsya_otdaet_glb_i_prichina_est(tmp_path, monkeypatch):
+    t = _tovar(tmp_path, glb_cvet=b'c')
+    monkeypatch.setattr(U, 'upakovat', _fake_upakovat(U.NE_PRIMENYAETSYA, prichina='в модели нет цветовых текстур'))
+    r = U.run(t, K.Kontekst(str(tmp_path)))
+    assert r.status == 'ne_primenyaetsya' and 'glb' in r.vyhod
+
+
+def test_upak_razresheno_tolko_glb_cvet(tmp_path, monkeypatch):
+    t = _tovar(tmp_path, glb_cvet=b'c', rgba=b'r')
+    t.razresheno = frozenset({'glb_cvet'})                               # как делает run.py по shagi.json
+    monkeypatch.setattr(U, 'upakovat', _fake_upakovat(U.PROSHLA))
+    assert U.run(t, K.Kontekst(str(tmp_path))).status == 'proshla'
+
+
+def test_list_proshla_pishet_jpg_s_imenem_dogovora(tmp_path, monkeypatch):
+    t = _tovar(tmp_path, glb=b'g', rgba=b'r')
+
+    def fake(glb, foto, papka, az=0.0, **kw):
+        png = os.path.join(papka, 'list.png')
+        Image.new('RGB', (100, 60), (10, 200, 30)).save(png)
+        return {'status': L.PROSHLA, 'prichina': '', 'chisla': {'vremya_s': 2.0}, 'vyhod': {'list': [png, 'x']}}
+    monkeypatch.setattr(L, 'sdelat_list', fake)
+    r = L.run(t, K.Kontekst(str(tmp_path)))
+    assert r.status == 'proshla' and os.path.basename(r.vyhod['list']) == 'list.jpg'
+    assert Image.open(r.vyhod['list']).size == (100, 60) and sorted(os.listdir(t.papka)) == ['glb.glb', 'list.jpg', 'rgba.png']   # в папке товара — только файлы шага
+
+
+def test_list_ne_narisovan_ne_provereno_bez_faylov(tmp_path, monkeypatch):
+    t = _tovar(tmp_path, glb=b'g', rgba=b'r')
+    monkeypatch.setattr(L, 'sdelat_list', lambda *a, **k: {'status': L.NE_PROVERENO, 'prichina': L.P_VID, 'chisla': {}, 'vyhod': {}})
+    r = L.run(t, K.Kontekst(str(tmp_path)))
+    assert r.status == 'ne_provereno' and r.vyhod == {} and not os.path.exists(os.path.join(t.papka, 'list.jpg'))
+
+
+def test_list_net_vhoda(tmp_path):
+    assert L.run(_tovar(tmp_path, glb=b'g'), K.Kontekst(str(tmp_path))).status == 'ne_provereno'      # нет rgba
+
+
+def test_shagi_podklyucheny_v_shagi_json_i_vhody_sovpadayut():
+    import json
+    cfg = json.load(open(os.path.join(REPO, 'tools', 'scout', 'konveyer', 'shagi.json'), encoding='utf-8'))
+    assert cfg['shagi']['upak']['modul'] == 'tools.scout.konveyer.shag_upak' and cfg['shagi']['upak']['vhod'] == ['glb_cvet']
+    assert cfg['shagi']['list']['modul'] == 'tools.scout.konveyer.list' and cfg['shagi']['list']['vhod'] == ['glb', 'rgba']
+    assert callable(U.run) and callable(L.run)

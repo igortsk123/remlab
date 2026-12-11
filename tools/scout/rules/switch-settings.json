@@ -69,7 +69,8 @@
   "tools/scout/rules/cut-checks.json",
   "tools/scout/rules/cut-floor-shadow.json",
   "tools/scout/rules/cut-kromki.json",
-  "tools/scout/rules/divan-alpha.json"
+  "tools/scout/rules/divan-alpha.json",
+  "tools/scout/rules/color-fidelity.json"
  ],
  "skip_files": {
   "tools/scout/rules/mesh-razmer.json": "пороги шага «ровно → в плане → размер по карточке» (T-20261211-razmer, директор 11.12, совет 71 В P2): растяжка, допуски сторожа — только числа, выключателей нет; модуль tools/scout/mesh_rovno_razmer.py с самотестом в CI; вызывается шагом forma конвейера tools/scout/konveyer (ночь 11.12, приёмка 90)",
@@ -152,6 +153,7 @@
     "tools/scout/rules/views-gate.json": "ворота «несколько фото» (T-20261211-vorota-mv, TG 5377): вердикты глазом по артикулам и порог ракурсов; выключателей нет — обход только --views-bypass АРТИКУЛ=причина; читает tools/scout/views_gate.py"
  },
  "settings": {
+  "tools/scout/rules/color-fidelity.json#enabled": "общий выключатель шага «поправка цвета по частям после краски» (color_fidelity.py, шаг cvet конвейера tools/scout/konveyer, ADR-0554, ночь 11.12 приёмка 94): false — цвет не правится, модель остаётся как после краски; мерка ΔL ≥ −5, ΔE ≤ 5 — числа, не выключатели",
   "tools/scout/rules/rt-phone.json#enabled": "общий выключатель шага «версия модели для телефона» (T-20261211-szhatie, phone_copy.py): false — шаг ничего не делает, основные модели не затрагиваются (и так не меняются ни на байт); это не правило покраски и не меш, а включение отдельного файла рядом",
   "tools/floorplan/etazhi/rules/sudya_balkony.json#vkl_privyazka": "параллельная привязка ограждения балкона к тонкой черте листа (T-20261203-14j): функция sudya_balkony.privyazat есть и проверена тестами и меркой на 33 листах, но в конвейер /try НЕ подключена — пока не шаг; выкл по умолчанию; подключать отдельной задачей после слова владельца и тогда вписать правилом в реестр",
   "tools/floorplan/etazhi/rules/podtyazhka.json#polosa_jac": "настройка скорости подтяжки стен (T-20261202-6 ч.2, a8b984fce): подгонка полос с аналитической матрицей производных, ×2,4 быстрее; ВЫКЛ — ответ побитово прежний, вкл даёт сдвиги стен 0,1–0,3 см у ~1 % подгонок; не правило товара и не конвейер, включает директор по слову владельца",

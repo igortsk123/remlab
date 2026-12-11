@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""Шаг конвейера «ЦВЕТ ПО ЧАСТЯМ» (P0-6 плана `priemka-astra/konveyer-75-plan-itog.md`, ночь 11→12.12; р.5).
+
+Что делает. На НЕСЖАТОМ файле формы (`glb_forma`) правит цвет только по частям способом Б (принятый Дикинс): материал = части с одной текстурой модели;
+ОДИН общий сдвиг L*a*b* на материал — к цвету фото на самой освещённой вертикальной стороне; насыщенность ×≤1,5, тон ≤15° (за пределом цель обрезается,
+а мерка честно не проходит). Потом МЕРКА ПО КАЖДОЙ ВИДИМОЙ ЧАСТИ: ΔL ≥ −5 и ΔE ≤ 5 против светлых мест той же части на фото (не медиана силуэта).
+Плюс проверка «цвета, которого нет на фото» (`tools/scout/paint_color_check.py`: color_excess / color_missing — ловит полку 376658, которую пропускала медиана).
+Часть без видимых точек или с ненадёжным сопоставлением — «не проверено», не «прошла»; вся покрытая площадь ниже порога — шаг «не проверено».
+
+Статус шага — одно из четырёх (договор частей `konveyer/kontrakt.py`): proshla · ne_proshla (+причина) · ne_provereno · ne_primenyaetsya.
+Исходный GLB формы не трогается: результат — новый файл `glb_cvet` (Б). Пороги — словарь DEFAULTS ниже (ID товаров в коде нет).
+
+Свет. Подбор и мерка здесь — в областях «светлые места части» кадра БЕЗ света (альбедо), как у `var_b.py` и `paint_color_check.py`; кадр при свете тура 0,9 (three.js) —
+отдельный модуль листа (`konveyer/list.py`, р.2); в отчёт шага он приходит как `kontekst['kadr_tura']` и пока не измеряется (поле `svet_tura: ne_provereno`).
+
+Вход функции `vypolnit`: glb формы, фото `.rgba.png`, (необязательно) метки частей `chasti = {'mesh': <glb с метками>, 'faces': <faces.npy>, 'names': <names.json>}`,
+необязательно `views=[(фото, yaw, el)]` (несколько фото) и `rx` (наклон). Без `chasti` весь предмет — одна часть («Lamp»-режим).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tempfile
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCOUT = os.path.dirname(HERE)
+for _p in (os.path.join(SCOUT, 'salad', 'trellis'), SCOUT):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+DEFAULTS = {
+    'dl_min': -5.0,         # порог владельца: часть не темнее фото больше чем на 5 L*
+    'de_max': 5.0,          # и ΔE76 ≤ 5
+    'sat_max': 1.5,         # множитель насыщенности (хроматичность цели / хроматичность модели) ≤ 1,5
+    'hue_max_deg': 15.0,    # сдвиг тона ≤ 15°
+    'chroma_min': 8.0,      # у почти серого тон не определён — ограничение тона и множителя не применяется
+    'dl_max': 16.0,         # сдвиг светлоты материала не больше (как у color_fidelity)
+    'ab_max': 30.0,         # и сдвиг a*, b*
+    'min_px': 120,          # меньше точек части в кадре — «не проверено»
+    'own_area': 0.005,      # часть меньше этой доли атласа в материал не берём (кроме ножек/мелочи ниже)
+    'own_area_small': 0.0015,  # ножки, ручки, планки — свои зоны, порог ниже
+    'mat_de': 7.0,          # части ближе этого ΔE по средней текстуре — один материал
+    'cover_min': 0.5,       # «прошла» только если измерено ≥ этой доли площади частей (≥ 1 % атласа)
+    'part_min_share': 0.01,
+    'edge_px': 4,
+    'win': (60, 90),        # «светлые места» части на фото и в модели: перцентили L*
+    'side_vertical': (0, 1, 4, 5),   # стороны нормали: ±x, ±z (ось y — вертикаль: верх и низ не берём целью)
+}
+LEG = ('leg', 'foot', 'feet', 'rod', 'caster', 'glide', 'runner', 'stand')
+SMALL = ('handle', 'knob', 'button', 'piping', 'trim', 'pull', 'strip', 'bar')
+
+PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = 'proshla', 'ne_proshla', 'ne_provereno', 'ne_primenyaetsya'
+
+
+# ───────────────────────────── чистые функции (тесты без геометрии) ─────────────────────────────
+def kind(nm: str) -> str:
+    return re.sub(r'[^a-z ]', '', str(nm).lower()).strip()
+
+
+def is_small(nm: str) -> bool:
+    k = kind(nm)
+    return any(w in k for w in LEG) or any(w in k for w in SMALL)
+
+
+def gruppy_materialov(mean_lab, share, names, P: dict | None = None) -> dict:
+    """Части → материалы. Материал = части с одной текстурой (ΔE средних Lab < mat_de), кроме ножек/мелочи: те — каждая своя зона (план: «мелкие детали — отдельные зоны»).
+    Часть меньше своего порога доли — без сдвига (причина в отчёте). → {'группы': [[p…]], 'без_сдвига': {p: причина}}."""
+    P = {**DEFAULTS, **(P or {})}
+    n = len(mean_lab)
+    base = [p for p in range(n) if share[p] >= P['own_area'] and not is_small(names[p])]
+    par = {p: p for p in base}
+
+    def root(q):
+        while par[q] != q:
+            q = par[q]
+        return q
+    for i, p in enumerate(base):
+        for q in base[i + 1:]:
+            if float(np.sqrt(((np.asarray(mean_lab[p]) - np.asarray(mean_lab[q])) ** 2).sum())) < P['mat_de']:
+                par[root(q)] = root(p)
+    groups: dict[int, list[int]] = {}
+    for p in base:
+        groups.setdefault(root(p), []).append(p)
+    out = list(groups.values())
+    skip = {}
+    for p in range(n):
+        if p in par:
+            continue
+        if is_small(names[p]) and share[p] >= P['own_area_small']:
+            out.append([p])
+        else:
+            skip[p] = 'мала доля' if share[p] < (P['own_area_small'] if is_small(names[p]) else P['own_area']) else 'не взята'
+    return {'группы': out, 'без_сдвига': skip}
+
+
+def ogranichit_sdvig(target, model, P: dict | None = None) -> tuple[np.ndarray, list]:
+    """Сдвиг материала model→target Lab: ΔL в ±dl_max, a*b* в ±ab_max; насыщенность цели ≤ sat_max × насыщенность модели, тон ≤ hue_max_deg (если модель хроматична).
+    → (сдвиг [dL, da, db], флаги: что обрезано). Обрезанное = цель за пределом правила — мерка потом честно покажет, достаточно ли."""
+    P = {**DEFAULTS, **(P or {})}
+    t, m = np.asarray(target, float), np.asarray(model, float)
+    d = t - m
+    flags = []
+    dl = float(np.clip(d[0], -P['dl_max'], P['dl_max']))
+    if abs(dl - d[0]) > 1e-6:
+        flags.append('светлота')
+    ab = np.clip(d[1:], -P['ab_max'], P['ab_max'])
+    if np.abs(ab - d[1:]).max() > 1e-6:
+        flags.append('a*b*')
+    tab = m[1:] + ab
+    cm, ct = float(np.hypot(*m[1:])), float(np.hypot(*tab))
+    if cm > P['chroma_min']:
+        if ct > cm * P['sat_max'] + 1e-6:
+            tab = tab * (cm * P['sat_max'] / ct)
+            flags.append('насыщенность ×%.1f' % P['sat_max'])
+            ct = float(np.hypot(*tab))
+        if ct > 1e-6:
+            hm, ht = np.degrees(np.arctan2(m[2], m[1])), np.degrees(np.arctan2(tab[1], tab[0]))
+            dh = (ht - hm + 180.0) % 360.0 - 180.0
+            if abs(dh) > P['hue_max_deg'] + 1e-6:
+                hh = np.radians(hm + np.sign(dh) * P['hue_max_deg'])
+                tab = np.array([np.cos(hh), np.sin(hh)]) * ct
+                flags.append('тон %d°' % int(P['hue_max_deg']))
+    return np.array([dl, tab[0] - m[1], tab[1] - m[2]]), flags
+
+
+def merka_chasti(photo_lab, model_lab, P: dict | None = None) -> dict:
+    """Одна видимая часть: ΔL (модель − фото; отрицательное — темнее) и ΔE76; «ok» при ΔL ≥ dl_min и ΔE ≤ de_max."""
+    P = {**DEFAULTS, **(P or {})}
+    d = np.asarray(model_lab, float) - np.asarray(photo_lab, float)
+    dl, de = float(d[0]), float(np.sqrt((d ** 2).sum()))
+    return {'ΔL': round(dl, 1), 'ΔE': round(de, 1), 'ok': bool(dl >= P['dl_min'] and de <= P['de_max'])}
+
+
+def itog_shaga(chasti: dict, share: dict, pcc: dict | None = None, P: dict | None = None) -> tuple[str, str, dict]:
+    """Свёртка. chasti {p: {'статус': 'ok'|'ne_ok'|'ne_provereno', 'имя', …}}; share {p: доля атласа}; pcc — отчёт paint_color_check или None.
+    → (статус шага, причина, числа). ne_proshla: любая видимая часть не в мерке ИЛИ чужой/пропавший цвет (paint_color_check «брак»). proshla — только при покрытии ≥ cover_min.
+    Иначе (нет измеренных частей/мало покрытия) — ne_provereno: «не проверено» не равно «прошла»."""
+    P = {**DEFAULTS, **(P or {})}
+    big = [p for p in chasti if share.get(p, 0) >= P['part_min_share']]
+    tot = sum(share[p] for p in big) or 1.0
+    meas = [p for p in big if chasti[p]['статус'] in ('ok', 'ne_ok')]
+    cover = sum(share[p] for p in meas) / tot
+    bad = [p for p in chasti if chasti[p]['статус'] == 'ne_ok']
+    nums = {'покрытие': round(cover, 3), 'измерено_частей': len(meas), 'не_ok_частей': len(bad), 'без_проверки_частей': sum(1 for p in big if chasti[p]['статус'] == 'ne_provereno')}
+    why = []
+    if bad:
+        why.append('часть вне мерки: ' + ', '.join('%s (ΔL %s, ΔE %s)' % (chasti[p]['имя'], chasti[p].get('ΔL'), chasti[p].get('ΔE')) for p in bad[:4]))
+    pit = (pcc or {}).get('итог')
+    if pit == 'брак':
+        why.append('paint_color_check: брак — ' + '; '.join(str(x.get('причина', x)) if isinstance(x, dict) else str(x) for x in ((pcc or {}).get('причины') or [])[:3]))
+    nums['paint_color_check'] = pit
+    if why:
+        return NE_PROSHLA, ' | '.join(why), nums
+    if cover < P['cover_min'] or not meas:
+        return NE_PROVERENO, 'измерено %.0f %% площади частей (нужно ≥ %.0f %%)' % (cover * 100, P['cover_min'] * 100), nums
+    return PROSHLA, '', nums
+
+
+# ───────────────────────────── геометрия: перенос var_b_ch.py ─────────────────────────────
+def _svetlye(rgb, R, win):
+    """Светлые места: Lab медиана точек между перцентилями win по L*, без пересвета (copy `cfp_mat._light`)."""
+    import color_fidelity as CF
+    if len(rgb) < 30:
+        return None
+    ok = ~(rgb >= R['clip_max']).any(1)
+    if ok.sum() < 30:
+        return None
+    lab = CF.rgb_to_lab(rgb[ok])
+    lo, hi = np.percentile(lab[:, 0], win)
+    s = (lab[:, 0] >= lo) & (lab[:, 0] <= hi)
+    return np.median(lab[s], axis=0), int(ok.sum())
+
+
+def _despeckle_labels(tm, fl, min_faces=30, min_share=0.0005):
+    """Острова из нескольких граней чужой метки внутри другой → метка соседа (copy `cfp_mat.despeckle_labels`)."""
+    from scipy import sparse
+    import scipy.sparse.csgraph  # noqa: F401
+    fl = np.asarray(fl).astype(int).copy()
+    ad = np.asarray(tm.face_adjacency)
+    if not len(ad):
+        return fl
+    lim = max(min_faces, min_share * len(fl))
+    for _ in range(2):
+        same = fl[ad[:, 0]] == fl[ad[:, 1]]
+        g = sparse.coo_matrix((np.ones(int(same.sum())), (ad[same, 0], ad[same, 1])), shape=(len(fl), len(fl)))
+        nc, cc = sparse.csgraph.connected_components(g, directed=False)
+        small = np.bincount(cc, minlength=nc)[cc] < lim
+        if not small.any():
+            break
+        votes: dict = {}
+        for a, b in ad[~same]:
+            for x, y in ((a, b), (b, a)):
+                if small[x] and not small[y]:
+                    votes.setdefault(int(cc[x]), {}).setdefault(int(fl[y]), 0)
+                    votes[int(cc[x])][int(fl[y])] += 1
+        ch = 0
+        for c, v in votes.items():
+            m = cc == c
+            fl[m] = max(v, key=v.get)
+            ch += int(m.sum())
+        if not ch:
+            break
+    return fl
+
+
+def atlas_chastei(lab_glb, faces, S, H, Wd, uvc):
+    """Метки граней меша с метками → растр атласа S×S и метки граней полного меша по центрам UV (copy `cfp_mat._atlas`)."""
+    import cv2
+    import trimesh
+    from scipy import ndimage
+    import a1_tone as A
+    import color_fidelity as CF
+    tm = trimesh.load(lab_glb, force='mesh', process=False)
+    fl = np.asarray(faces).astype(int)
+    assert len(fl) == len(tm.faces), (len(fl), len(tm.faces))
+    jl, bl = A.read_glb(lab_glb)
+    _, _, uvc_l = CF.mesh_arrays(jl, bl)
+    uvt = np.asarray(tm.visual.uv, float)[np.asarray(tm.faces)]
+    flip = np.abs(np.stack([uvt[..., 0], 1 - uvt[..., 1]], -1).mean(1) - uvc_l).mean() < np.abs(uvt.mean(1) - uvc_l).mean()
+    if flip:
+        uvt = np.stack([uvt[..., 0], 1 - uvt[..., 1]], -1)
+    fl = _despeckle_labels(tm, fl)
+    uniq = sorted(set(fl.tolist()))
+    assert len(uniq) < 255, 'частей ≥ 255'
+    remap = {u: i for i, u in enumerate(uniq)}
+    tris = np.round(uvt * np.array([S, S]) * 16).astype(np.int32)
+    lab8 = np.full((S, S), 255, np.uint8)
+    for kk in range(len(fl)):
+        cv2.fillConvexPoly(lab8, tris[kk], int(remap[fl[kk]]), lineType=cv2.LINE_8, shift=4)
+    miss = lab8 == 255
+    if miss.any():
+        _, (iy, ix) = ndimage.distance_transform_edt(miss, return_indices=True)
+        lab8 = lab8[iy, ix]
+    atlas = lab8.astype(np.int32)
+    rr = np.clip((uvc[:, 1] * S).astype(int), 0, S - 1)
+    cc = np.clip((uvc[:, 0] * S).astype(int), 0, S - 1)
+    return atlas, atlas[rr, cc], uniq
+
+
+def _ispravit_yaw(glb, views, rx):
+    """Силуэт под yaw и yaw+180 почти одинаков — решает содержимое: ΔE по сетке 40×40 и IoU (copy `konveyer.fix_yaw` + `cfp_mat.yaw_scores`). → (views, журнал)."""
+    import cv2
+    import color_fidelity as CF
+    j, binc, ii, tex, V, F, uvc = CF.load_glb(glb)
+    c_, s_ = np.cos(np.radians(rx)), np.sin(np.radians(rx))
+    V2 = V @ np.array([[1, 0, 0], [0, c_, -s_], [0, s_, c_]]).T
+    fa = CF.face_colors(tex, uvc)
+    out, jr = [], []
+    for ph, yaw, el in views:
+        try:
+            prgb, pmask = CF.load_photo(ph)
+            sc = {}
+            for name, yw in (('yaw', yaw), ('flip', (yaw + 180) % 360)):
+                img, _, msk = CF.render_flat2(V2, F, fa, np.zeros(len(F), np.int32), yw, el, CF.VIEW_PX)
+                pr, pm = CF.align_photo_to_view(prgb, pmask, msk)
+                both = msk & pm
+                if both.sum() < 200:
+                    sc[name] = (99.0, 0.0)
+                    continue
+                a = cv2.resize(np.where(both[..., None], pr, 0).astype(np.float32), (40, 40), interpolation=cv2.INTER_AREA)
+                b = cv2.resize(np.where(both[..., None], img, 0).astype(np.float32), (40, 40), interpolation=cv2.INTER_AREA)
+                w = cv2.resize(both.astype(np.float32), (40, 40), interpolation=cv2.INTER_AREA)
+                ok = w > 0.6
+                la, lb = CF.rgb_to_lab((a[ok] / w[ok][:, None]).astype(np.uint8)), CF.rgb_to_lab((b[ok] / w[ok][:, None]).astype(np.uint8))
+                sc[name] = (float(np.sqrt(((la - lb) ** 2).sum(1)).mean()), float(CF.iou(pm, msk)))
+            (d0, i0), (d1, i1) = sc['yaw'], sc['flip']
+            flip = (d1 + 2 < d0 and i1 >= i0 - 0.05) or (d1 + 10 < d0 and i1 >= i0 - 0.2) or (i1 >= i0 + 0.08 and d1 <= d0 + 3)
+            out.append((ph, (yaw + 180) % 360 if flip else yaw, el))
+            jr.append({'фото': os.path.basename(ph), 'yaw': round(yaw), 'ΔE': round(d0, 1), 'IoU': round(i0, 2), 'развёрнут': bool(flip)})
+        except Exception as e:  # noqa: BLE001
+            out.append((ph, yaw, el))
+            jr.append({'фото': os.path.basename(ph), 'сбой': f'{type(e).__name__}: {str(e)[:60]}'})
+    return out, jr
+
+
+def _pcc_na_foto(glb_cvet, foto, chasti, sku='tovar'):
+    """Проверка «цвета, которого нет на фото» (paint_color_check): временная папка в раскладке `konv/` (ссылки на файлы шага). Сбой проверки = «не измерено», не «брак»."""
+    try:
+        import paint_color_check as PCC
+        from PIL import Image
+        with tempfile.TemporaryDirectory(prefix='shag-cvet-') as tmp:
+            for d in ('glb', 'img', 'rec', 'in', f'parts/{sku}'):
+                os.makedirs(os.path.join(tmp, d), exist_ok=True)
+            os.symlink(os.path.abspath(glb_cvet), os.path.join(tmp, 'glb', sku + '.glb'))
+            im = Image.open(foto).convert('RGBA')
+            bg = Image.new('RGBA', im.size, (255, 255, 255, 255))
+            bg.alpha_composite(im)
+            bg.convert('RGB').save(os.path.join(tmp, 'img', sku + '-f.jpg'), quality=95)
+            if chasti:
+                os.symlink(os.path.abspath(chasti['mesh']), os.path.join(tmp, 'in', sku + '.glb'))
+                os.symlink(os.path.abspath(chasti['faces']), os.path.join(tmp, 'parts', sku, 'faces.npy'))
+                os.symlink(os.path.abspath(chasti['names']), os.path.join(tmp, 'parts', sku, 'names.json'))
+            rep = PCC.check_sku(tmp, sku)
+        return {k: rep.get(k) for k in ('итог', 'причины', 'измерено', 'покрытие', 'пропущено', 'чужой_цвет', 'нет_в_модели') if k in rep} or rep
+    except Exception as e:  # noqa: BLE001
+        return {'итог': 'не измерено', 'ошибка': f'{type(e).__name__}: {str(e)[:120]}'}
+
+
+def _szhatie_glb(glb: str) -> str:
+    """'' — вершины читаются напрямую; иначе имя расширения (meshopt/квантование), на котором читалка индексов падает IndexError."""
+    import struct
+    with open(glb, 'rb') as f:
+        head = f.read(20)
+        j = json.loads(f.read(struct.unpack('<I', head[12:16])[0]))
+    ext = set(j.get('extensionsUsed') or []) & {'EXT_meshopt_compression', 'KHR_mesh_quantization', 'KHR_draco_mesh_compression'}
+    return ', '.join(sorted(ext))
+
+
+def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, views: list | None = None, rx: float = 0.0, P: dict | None = None, pcc: bool = True) -> dict:
+    """Цвет по частям (Б) + мерка по каждой видимой части + paint_color_check. Пишет out_glb (исходный glb не трогает). → отчёт {статус, причина, числа, части, материалы, …}."""
+    import cv2
+    import a1_tone as A
+    import color_fidelity as CF
+    P = {**DEFAULTS, **(P or {})}
+    R = dict(CF.rules())
+    R.update({'enabled': True, 'l_only': False, 'cluster_l_weight': 0.3, 'dark_l': 0})     # порог тёмного материала не выкидывает товар (директор 11.12 18:23)
+    szhat = _szhatie_glb(glb)
+    if szhat:
+        return {'статус': NE_PROVERENO, 'причина': f'вход сжат ({szhat}): шаг цвета читает несжатый glb_forma (до упаковки), на сжатом не считает', 'числа': {}, 'части': [], 'материалы': [], 'камера': [None, None, None], 'svet_tura': None}
+    j, binc, ii, tex, V, F, uvc = CF.load_glb(glb)
+    H, Wd = tex.shape[:2]
+    if views is None:
+        _, pmask = CF.load_photo(foto)
+        key, _iou = CF.camera(V, F, pmask, R)
+        views = [(foto, key[0], key[1])]
+    views, yaw_log = _ispravit_yaw(glb, views, rx)
+    S = min(max(H, Wd), 2048)
+    if chasti:
+        names = json.load(open(chasti['names'], encoding='utf-8'))
+        atlas, lab_f, uniq = atlas_chastei(chasti['mesh'], np.load(chasti['faces']), S, H, Wd, uvc)
+    else:
+        names = {'0': 'cel'}
+        atlas, lab_f, uniq = np.zeros((S, S), np.int32), np.zeros(len(F), np.int64), [0]
+    atlas_t = cv2.resize(atlas.astype(np.uint8), (Wd, H), interpolation=cv2.INTER_NEAREST).astype(np.int32) if (S, S) != (H, Wd) else atlas
+    NP = len(uniq)
+    cnt = np.bincount(atlas_t.ravel(), minlength=NP)
+    share = [float(cnt[p] / atlas_t.size) for p in range(NP)]
+    nmx = [str(names.get(str(uniq[p]), uniq[p])) for p in range(NP)]
+    c_, s_ = np.cos(np.radians(rx)), np.sin(np.radians(rx))
+    V2 = V @ np.array([[1, 0, 0], [0, c_, -s_], [0, s_, c_]]).T
+    PX = CF.VIEW_PX
+    tex_lab = CF.rgb_to_lab(tex.reshape(-1, 3)).reshape(tex.shape).astype(np.float32)
+    mean_lab = [tex_lab[atlas_t == p].mean(0) if cnt[p] else np.zeros(3) for p in range(NP)]
+    # кадры: «стороны» поверхности (часть × сторона нормали), голоса по хорошо видимым точкам
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    ax = np.abs(fn).argmax(1)
+    fb = (ax * 2 + (fn[np.arange(len(F)), ax] > 0)).astype(np.int64)
+    sub_ids = lab_f.astype(np.int64) * 6 + fb
+    fa = CF.face_colors(tex, uvc)
+    vs = []
+    for p_, yaw, el in views:
+        prgb, pmask = CF.load_photo(p_)
+        img_m, idm, msk = CF.render_flat2(V2, F, fa, lab_f, yaw, el, PX)
+        pr, pm = CF.align_photo_to_view(prgb, pmask, msk)
+        _i, idm_s, _m = CF.render_flat2(V2, F, fa, sub_ids, yaw, el, PX)
+        vs.append({'name': os.path.basename(p_), 'yaw': yaw, 'el': el, 'ids': idm - 1, 'ids_s': idm_s, 'msk': msk, 'pr': pr, 'pm': pm, 'img': img_m})
+    sent: dict = {}
+    for v in vs:
+        both = CF.erode(v['msk'] & v['pm'], R['edge_px'])
+        for sid in np.unique(v['ids_s'][both]) - 1:
+            if sid < 0:
+                continue
+            m = CF.erode(both & (v['ids_s'] == sid + 1), 1)
+            if m.sum() < P['min_px']:
+                continue
+            a, b = _svetlye(v['pr'][m], R, P['win']), _svetlye(v['img'][m], R, P['win'])
+            if a is not None and b is not None:
+                sent.setdefault(int(sid), []).append((a[0], b[0], min(a[1], b[1])))
+    gm = gruppy_materialov(mean_lab, share, nmx, P)
+    ent_pb = {}
+    for sid, es in sent.items():
+        p_, b_ = divmod(sid, 6)
+        w_ = np.array([e[2] for e in es], float)
+        ent_pb[(p_, b_)] = (CF._wmed(np.array([e[0] for e in es]), w_), CF._wmed(np.array([e[1] for e in es]), w_), float(w_.sum()))
+    def merka_vseh(fcol_):
+        """Мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели с раскраской fcol_."""
+        rep_: dict = {}
+        for p in range(NP):
+            best = None
+            for v in vs:
+                img_v, _i, _m = CF.render_flat2(V2, F, fcol_, lab_f, v['yaw'], v['el'], PX)
+                m = CF.erode(CF.erode(v['msk'] & v['pm'], R['edge_px']) & (v['ids'] == p), 1)
+                if m.sum() < P['min_px']:
+                    continue
+                a, b = _svetlye(v['pr'][m], R, P['win']), _svetlye(img_v[m], R, P['win'])
+                if a is None or b is None:
+                    continue
+                if best is None or m.sum() > best[0]:
+                    best = (int(m.sum()), a[0], b[0], v['name'])
+            row = {'имя': nmx[p], 'доля': round(share[p], 4)}
+            if best is None:
+                row.update({'статус': 'ne_provereno', 'почему': 'не видна на фото или мало точек'})
+            else:
+                mr = merka_chasti(best[1], best[2], P)
+                row.update({'статус': 'ok' if mr['ok'] else 'ne_ok', 'ΔL': mr['ΔL'], 'ΔE': mr['ΔE'], 'точек': best[0], 'кадр': best[3], 'фото_Lab': [round(float(x), 1) for x in best[1]], 'модель_Lab': [round(float(x), 1) for x in best[2]]})
+            rep_[p] = row
+        return rep_
+
+    pre = merka_vseh(fa)                       # мерка модели ДО сдвига: часть уже в мерке — не трогаем (подбор по самой освещённой стороне иначе ломает тёмное с тенями — Кела 216007)
+    sf = np.zeros((H, Wd, 3), np.float32)
+    mat_rep = []
+    for ps in gm['группы']:
+        ents = {k_: v for k_, v in ent_pb.items() if k_[0] in ps and v[2] >= 2 * P['min_px']}
+        row = {'части': [nmx[p] for p in ps], 'доля': round(sum(share[p] for p in ps), 3)}
+        pre_st = [pre[p]['статус'] for p in ps]
+        if 'ok' in pre_st and 'ne_ok' not in pre_st:
+            row.update({'сдвиг': [0.0, 0.0, 0.0], 'почему': 'модель уже в мерке до сдвига — без сдвига', 'до_сдвига': {nmx[p]: {k_: pre[p].get(k_) for k_ in ('ΔL', 'ΔE')} for p in ps if pre[p]['статус'] == 'ok'}})
+            mat_rep.append(row)
+            continue
+        if not ents:
+            row.update({'сдвиг': None, 'почему': 'нет хорошо видимых точек на фото — без сдвига'})
+            mat_rep.append(row)
+            continue
+        cand = [k_ for k_ in ents if k_[1] in P['side_vertical']] or list(ents)
+        kl = max(cand, key=lambda k_: ents[k_][0][0])           # самая освещённая вертикальная сторона
+        T, mdl, _w = ents[kl]
+        sh, flags = ogranichit_sdvig(T, mdl, P)
+        for p in ps:
+            sf[atlas_t == p] = sh
+        row.update({'цель_Lab': [round(float(x), 1) for x in T], 'модель_Lab': [round(float(x), 1) for x in mdl], 'сдвиг': [round(float(x), 1) for x in sh], 'сторона': [int(kl[0]), int(kl[1])], 'обрезано': flags})
+        mat_rep.append(row)
+    new_tex = np.round(CF.lab_to_rgb(tex_lab + sf)[0]).astype(np.uint8)
+    nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
+    A.write_glb(out_glb, nj, nb)
+    # мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели «после»
+    chasti_rep = merka_vseh(CF.face_colors(new_tex, uvc))
+    pc = _pcc_na_foto(out_glb, foto, chasti) if pcc else None
+    status, why, nums = itog_shaga(chasti_rep, dict(enumerate(share)), pc, P)
+    return {'статус': status, 'причина': why, 'числа': nums, 'части': [chasti_rep[p] for p in range(NP)], 'материалы': mat_rep, 'без_сдвига': {nmx[p]: w for p, w in gm['без_сдвига'].items()},
+            'paint_color_check': pc, 'камера': [{'yaw': v['yaw'], 'el': v['el'], 'фото': v['name']} for v in vs], 'yaw_журнал': yaw_log, 'выход': out_glb, 'svet_tura': 'ne_provereno',
+            'вход_glb': glb, 'tex': [H, Wd]}
+
+
+def _kontrakt():
+    try:
+        from . import kontrakt as K          # как пакет: python -m tools.scout.konveyer.run
+    except ImportError:
+        import kontrakt as K                 # отдельно: тесты и ручной запуск из папки konveyer
+    return K
+
+
+def _chasti_tovara(tovar, kontekst):
+    """Метки частей товара: `kontekst.dop['chasti'][номер]` или папка товара `chasti/{mesh.glb,faces.npy,names.json}`; нет — весь предмет одна часть."""
+    dop = getattr(kontekst, 'dop', None) or {}
+    c = (dop.get('chasti') or {}).get(tovar.nomer)
+    if c:
+        return c
+    d = os.path.join(tovar.papka, 'chasti')
+    if all(os.path.exists(os.path.join(d, f)) for f in ('mesh.glb', 'faces.npy', 'names.json')):
+        return {'mesh': os.path.join(d, 'mesh.glb'), 'faces': os.path.join(d, 'faces.npy'), 'names': os.path.join(d, 'names.json')}
+    return None
+
+
+def run(tovar, kontekst):
+    """Шаг «cvet» по договору `kontrakt.py`: вход — `glb_forma` и `rgba` от предыдущих шагов (нет файла → ne_provereno), выход — `glb_cvet` (Б), числа мерки — в паспорт.
+    ne_provereno файлов не отдаёт (договор): Б при этом лежит рядом как `cvet-neproverennyj.glb` для глаза, но дальше по конвейеру не идёт.
+    Доп. вход из `kontekst.dop`: `chasti` {номер: {mesh, faces, names}}, `views` {номер: [(фото, yaw, el)]}, `rx` {номер: градусы}."""
+    import time
+    K = _kontrakt()
+    t0 = time.time()
+    try:
+        glb, foto = tovar.fayl('glb_forma'), tovar.fayl('rgba')
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    dop = getattr(kontekst, 'dop', None) or {}
+    out = tovar.novyj_put('glb_cvet')
+    tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
+    try:
+        rep = vypolnit(glb, foto, tmp, chasti=_chasti_tovara(tovar, kontekst), views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)))
+    except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
+        return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
+    with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
+        json.dump(rep, f, ensure_ascii=False, indent=1, default=str)
+    chisla = {**rep['числа'], 'части': [{k: v for k, v in p.items() if k in ('имя', 'статус', 'ΔL', 'ΔE', 'доля')} for p in rep['части']],
+              'материалы': [{k: m.get(k) for k in ('части', 'сдвиг', 'обрезано')} for m in rep['материалы']], 'svet_tura': rep['svet_tura'], 'камера': rep['камера'][:2]}
+    if rep['статус'] == NE_PROVERENO:
+        return K.ne_provereno(rep['причина'] or 'не проверено', chisla=chisla, vremya_s=round(time.time() - t0, 1))
+    os.replace(tmp, out)
+    r = K.Rezultat(status=rep['статус'], prichina=rep['причина'], chisla=chisla, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
+    return r.proverit()
+
+
+def main(argv=None) -> int:
+    a = list(sys.argv[1:] if argv is None else argv)
+    if len(a) < 3:
+        print('shag_cvet.py <glb_forma> <фото.rgba.png> <выход.glb> [меш_с_метками faces.npy names.json]')
+        return 2
+    chasti = {'mesh': a[3], 'faces': a[4], 'names': a[5]} if len(a) >= 6 else None
+    rep = vypolnit(a[0], a[1], a[2], chasti=chasti)
+    json.dump(rep, open(a[2] + '.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1, default=str)
+    print(json.dumps({k: rep[k] for k in ('статус', 'причина', 'числа')}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

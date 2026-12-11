@@ -1,0 +1,321 @@
+"""Шаг «упаковка» (P0-7): SSIM, лестница текстур, предел 5 000 000 байт, пропавшая деталь, «не проверено» ≠ «прошла». Без Chromium, без gltfpack: настоящие `optimise`/`shrink`/`phone`
+подменяются; чтение GLB и SSIM — настоящие, на крошечных GLB, собранных здесь же."""
+import importlib.util
+import io
+import json
+import os
+import sys
+
+import numpy as np
+import pytest
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+KONV = os.path.abspath(os.path.join(HERE, '..'))
+sys.path.insert(0, os.path.abspath(os.path.join(KONV, '..', '..', 'assets')))
+import runtime_mesh as RM  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location('konveyer_shag_upak', os.path.join(KONV, 'shag_upak.py'))
+U = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(U)
+
+
+def _noise(seed=1, n=256):
+    """Ткань: яркость — зерно 4 px вокруг среднего, оттенок слабый (насыщенность как у обивки, не как у случайных ярких цветов)."""
+    rng = np.random.default_rng(seed)
+    g = rng.integers(70, 190, (n // 4, n // 4)).astype(np.float64)
+    g = np.kron(g, np.ones((4, 4)))
+    tint = np.array([1.0, 0.93, 0.85])
+    return Image.fromarray(np.clip(g[..., None] * tint, 0, 255).astype(np.uint8))
+
+
+def _gladkaya(n=512):
+    x = np.linspace(0, 1, n)
+    g = (60 + 140 * np.outer(x, x)).astype(np.uint8)
+    return Image.fromarray(np.stack([g, g * 9 // 10, g * 8 // 10], axis=-1).astype(np.uint8))
+
+
+def _png(im):
+    b = io.BytesIO()
+    im.save(b, 'PNG')
+    return b.getvalue()
+
+
+def _jpg(im, q):
+    b = io.BytesIO()
+    im.convert('RGB').save(b, 'JPEG', quality=q)
+    return b.getvalue()
+
+
+def _glb(path, images, mime='image/png'):
+    """Крошечный GLB: по материалу на картинку, каждый с baseColorTexture."""
+    blob, views, imgs, texs, mats = b'', [], [], [], []
+    for i, raw in enumerate(images):
+        pad = (4 - len(blob) % 4) % 4
+        blob += b'\0' * pad
+        views.append({'buffer': 0, 'byteOffset': len(blob), 'byteLength': len(raw)})
+        blob += raw
+        imgs.append({'bufferView': i, 'mimeType': mime})
+        texs.append({'source': i})
+        mats.append({'pbrMetallicRoughness': {'baseColorTexture': {'index': i}}})
+    js = {'asset': {'version': '2.0'}, 'buffers': [{'byteLength': len(blob)}], 'bufferViews': views, 'images': imgs, 'textures': texs, 'materials': mats}
+    open(path, 'wb').write(RM.write_glb(js, blob))
+
+
+# ---------- SSIM ----------
+
+def test_ssim_odinakovye_ravny_edinice():
+    a = np.asarray(_noise().convert('L'), dtype=np.float64)
+    assert U.ssim_gray(a, a) == pytest.approx(1.0, abs=1e-9)
+
+
+def test_ssim_shum_protiv_gladkogo_nizkiy():
+    a = np.asarray(_noise().convert('L'), dtype=np.float64)
+    assert U.ssim_gray(a, np.full_like(a, a.mean())) < 0.3
+
+
+def test_ssim_jpeg82_prohodit_a_jpeg3_net():
+    im = _noise(2, 512)
+    good = Image.open(io.BytesIO(_jpg(im, 82)))
+    bad = Image.open(io.BytesIO(_jpg(im.resize((24, 24)).resize((512, 512)), 3)))
+    assert U.ssim_images(im, good) >= U.SSIM_MIN
+    assert U.ssim_images(im, bad) < U.SSIM_MIN
+
+
+def test_ssim_ne_zavisit_ot_razmera_kartinok():
+    im = _gladkaya(512)
+    small = im.resize((256, 256), Image.LANCZOS)
+    assert U.ssim_images(im, small) > 0.98                       # то же изображение в половину стороны — сравнение идёт на общей стороне
+
+
+# ---------- чтение GLB и SSIM файла ----------
+
+def test_ssim_glb_proshla(tmp_path):
+    im = _noise(4, 256)
+    _glb(str(tmp_path / 'a.glb'), [_png(im)])
+    _glb(str(tmp_path / 'b.glb'), [_jpg(im, 90)], 'image/jpeg')
+    r = U.ssim_glb(str(tmp_path / 'a.glb'), str(tmp_path / 'b.glb'))
+    assert r['status'] == U.PROSHLA and r['ssim_min'] >= 0.95 and r['tekstur'] == 1
+
+
+def test_ssim_glb_ne_proshla_kogda_tkan_isporchena(tmp_path):
+    im = _noise(5, 256)
+    _glb(str(tmp_path / 'a.glb'), [_png(im)])
+    _glb(str(tmp_path / 'b.glb'), [_jpg(im.resize((16, 16)).resize((256, 256)), 3)], 'image/jpeg')
+    r = U.ssim_glb(str(tmp_path / 'a.glb'), str(tmp_path / 'b.glb'))
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_SSIM and r['ssim_min'] < 0.95
+
+
+def test_ssim_glb_hudshaya_iz_neskolkih_tekstur(tmp_path):
+    a, b = _noise(6, 256), _noise(7, 256)
+    _glb(str(tmp_path / 'a.glb'), [_png(a), _png(b)])
+    _glb(str(tmp_path / 'b.glb'), [_jpg(a, 92), _jpg(b.resize((16, 16)).resize((256, 256)), 3)], 'image/jpeg')
+    r = U.ssim_glb(str(tmp_path / 'a.glb'), str(tmp_path / 'b.glb'))
+    assert r['status'] == U.NE_PROSHLA and r['tekstur'] == 2 and r['po_tekstoram'][0] > 0.95 > r['po_tekstoram'][1] and r['ssim_min'] == r['po_tekstoram'][1]
+
+
+def test_ssim_glb_bez_tekstur_ne_primenyaetsya(tmp_path):
+    js = {'asset': {'version': '2.0'}, 'materials': [{'pbrMetallicRoughness': {'baseColorFactor': [1, 0, 0, 1]}}]}
+    for n in ('a', 'b'):
+        open(tmp_path / f'{n}.glb', 'wb').write(RM.write_glb(js, b''))
+    assert U.ssim_glb(str(tmp_path / 'a.glb'), str(tmp_path / 'b.glb'))['status'] == U.NE_PRIMENYAETSYA
+
+
+def test_ssim_glb_ktx2_ne_provereno_a_ne_proshla(tmp_path):
+    im = _noise(8, 128)
+    _glb(str(tmp_path / 'a.glb'), [_png(im)])
+    _glb(str(tmp_path / 'b.glb'), [b'KTX2'], 'image/ktx2')
+    r = U.ssim_glb(str(tmp_path / 'a.glb'), str(tmp_path / 'b.glb'))
+    assert r['status'] == U.NE_PROVERENO and r['status'] != U.PROSHLA and 'декодера нет' in r['prichina']
+
+
+def test_ssim_glb_raznoe_chislo_tekstur_ne_provereno(tmp_path):
+    im = _noise(9, 128)
+    _glb(str(tmp_path / 'a.glb'), [_png(im), _png(im)])
+    _glb(str(tmp_path / 'b.glb'), [_jpg(im, 90)], 'image/jpeg')
+    assert U.ssim_glb(str(tmp_path / 'a.glb'), str(tmp_path / 'b.glb'))['status'] == U.NE_PROVERENO
+
+
+# ---------- шаг целиком, подставные упаковщик и сторож ----------
+
+class Fakes:
+    def __init__(self, size=3_000_000, ok=True, lost=None, ssims=None, phone_used='phone'):
+        self.size, self.ok, self.lost, self.ssims, self.phone_used = size, ok, lost, list(ssims or [{'status': U.PROSHLA, 'prichina': '', 'ssim_min': 0.98, 'tekstur': 1, 'po_tekstoram': [0.98]}]), phone_used
+        self.opt_calls, self.shrink_calls = [], []
+
+    def optimise(self, data, side, q):
+        self.opt_calls.append((side, q))
+        return data, {}
+
+    def shrink(self, src, dst, limit):
+        self.shrink_calls.append(limit)
+        if not self.ok:
+            return {'ok': False, 'ratio': None, 'error': None, 'bytes': None, 'tried': [{}] * 3, 'lost': self.lost}
+        open(dst, 'wb').write(b'x' * self.size)
+        return {'ok': True, 'ratio': 1.0, 'error': None, 'bytes': self.size, 'tried': [{}], 'lost': None}
+
+    def ssim(self, before, after):
+        return self.ssims.pop(0) if len(self.ssims) > 1 else self.ssims[0]
+
+    def phone(self, main):
+        if self.phone_used == 'phone':
+            p = main[:-4] + '-tel.glb'
+            open(p, 'wb').write(b'y' * 1000)
+            return {'used': 'phone', 'path': p, 'phone_tris': 140000}
+        return {'used': 'main', 'path': main, 'reason': 'основная уже ≤ 150000 граней'}
+
+
+def _go(tmp_path, f, **kw):
+    src = tmp_path / 'in.glb'
+    src.write_bytes(b'z' * 100)
+    dst = tmp_path / 'out' / 'model.glb'
+    os.makedirs(dst.parent)
+    return U.upakovat(str(src), str(dst), optimise=f.optimise, shrink=f.shrink, ssim=f.ssim, phone=f.phone, **kw), dst
+
+
+def test_shag_proshla_predel_5_000_000_i_telefon(tmp_path):
+    f = Fakes(size=4_999_999)
+    r, dst = _go(tmp_path, f)
+    assert r['status'] == U.PROSHLA and r['chisla']['bytes'] == 4_999_999 <= U.LIMIT_BYTES == 5_000_000
+    assert f.shrink_calls == [5_000_000]                        # сторожу детали отдан именно предел плана, не 5 МиБ
+    assert r['vyhod']['glb'][0] == str(dst) and len(r['vyhod']['glb'][1]) == 64
+    assert 'glb_tel' in r['vyhod'] and r['chisla']['bytes_tel'] == 1000 and r['chisla']['ssim_min'] == 0.98
+    assert 'KTX2' in r['chisla']['ssim_tel']                    # SSIM телефонной копии не считается — записано, не замолчано
+
+
+def test_shag_deltal_poteryana_ne_proshla_bez_vyhoda(tmp_path):
+    f = Fakes(ok=False, lost=[{'где': 'ручка на фасаде', 'размер_см': [1.5, 6.0]}])
+    r, dst = _go(tmp_path, f)
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_DETAL and r['detali'] == ['ручка на фасаде [1.5, 6.0]']
+    assert 'glb' not in r['vyhod'] and 'glb_tel' not in r['vyhod'] and not dst.exists()
+
+
+def test_shag_ne_vlezlo_prichina_razmer(tmp_path):
+    r, _ = _go(tmp_path, Fakes(ok=False, lost=None))
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_RAZMER
+
+
+def test_shag_storozh_vral_o_razmere_vse_ravno_ne_proshla(tmp_path):
+    r, _ = _go(tmp_path, Fakes(size=5_000_001))
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_RAZMER and 'glb_tel' not in r['vyhod']
+
+
+LOW = {'status': U.NE_PROSHLA, 'prichina': U.P_SSIM, 'ssim_min': 0.90, 'tekstur': 1, 'po_tekstoram': [0.90]}
+GOOD = {'status': U.PROSHLA, 'prichina': '', 'ssim_min': 0.97, 'tekstur': 1, 'po_tekstoram': [0.97]}
+RUCHKA = [{'где': 'ручка на фасаде', 'размер_см': [1.5, 6.0]}]
+
+
+class Lestnitsa(Fakes):
+    """shrink отвечает по списку: True — копия влезла и деталь цела, False — деталь пропала (или не влезло, если lost=None)."""
+
+    def __init__(self, otvety, lost=RUCHKA, **kw):
+        super().__init__(**kw)
+        self.otvety, self.lost_ = list(otvety), lost
+
+    def shrink(self, src, dst, limit):
+        self.shrink_calls.append(limit)
+        if self.otvety.pop(0):
+            open(dst, 'wb').write(b'x' * self.size)
+            return {'ok': True, 'ratio': 0.7, 'error': None, 'bytes': self.size, 'tried': [{}], 'lost': None}
+        return {'ok': False, 'ratio': None, 'error': None, 'bytes': None, 'tried': [{}] * 3, 'lost': self.lost_}
+
+
+def test_stupeni_po_umolchaniyu_tri_tekstura_ubyvaet_2048_1024():
+    assert len(U.STUPENI) == U.MAX_STUPENEY == 3
+    assert [s for s, _ in U.STUPENI] == [2048, 1536, 1024] and U.STUPENI[0][0] == 2048 and U.STUPENI[-1][0] == 1024
+
+
+def test_otkaz_pervoj_stupeni_vtoraya_stupen_tekstura_men_she_proshla(tmp_path):
+    f = Lestnitsa([False, True], ssims=[GOOD])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.PROSHLA and f.opt_calls == [U.STUPENI[0], U.STUPENI[1]]            # деталь пропала → текстура 2048 → 1536
+    assert r['chisla']['stupen'] == 2 and r['chisla']['storona_tekstur'] == 1536 and r['detali'] == []
+    assert [x['stupen'] for x in r['popytki']] == [1, 2] and r['popytki'][0]['prichina'] == U.P_DETAL and r['popytki'][1]['ok']
+
+
+def test_otkaz_dvuh_stupenej_tretya_1024_proshla(tmp_path):
+    f = Lestnitsa([False, False, True], ssims=[GOOD])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.PROSHLA and [c[0] for c in f.opt_calls] == [2048, 1536, 1024] and r['chisla']['storona_tekstur'] == 1024
+    assert 'glb' in r['vyhod'] and 'glb_tel' in r['vyhod']
+
+
+def test_otkaz_vseh_tryoh_stupenej_ne_proshla_prichina_detal_ne_chetvyortogo_shaga(tmp_path):
+    f = Lestnitsa([False, False, False, True, True], ssims=[GOOD])
+    r, dst = _go(tmp_path, f)
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_DETAL and len(f.opt_calls) == 3 == len(f.shrink_calls)     # больше трёх ступеней не бывает
+    assert r['detali'] == ['ручка на фасаде [1.5, 6.0]'] and 'glb' not in r['vyhod'] and 'glb_tel' not in r['vyhod'] and not dst.exists()
+
+
+def test_stupeni_parametrom_i_potolok_tri(tmp_path):
+    f = Lestnitsa([False, True], ssims=[GOOD])
+    r, _ = _go(tmp_path, f, stupeni=((2048, 82), (1024, 70)))
+    assert [c for c in f.opt_calls] == [(2048, 82), (1024, 70)] and r['status'] == U.PROSHLA
+    f = Lestnitsa([False] * 6, ssims=[GOOD])
+    (tmp_path / 'b').mkdir()
+    _go(tmp_path / 'b', f, stupeni=((4096, 90), (2048, 82), (1536, 80), (1024, 78), (512, 70)))
+    assert len(f.opt_calls) == 3                                                                # лишние ступени параметра режутся до трёх
+
+
+def test_otkaz_po_razmeru_tozhe_idet_vniz_po_lestnice(tmp_path):
+    f = Lestnitsa([False, True], lost=None, ssims=[GOOD])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.PROSHLA and r['popytki'][0]['prichina'] == U.P_RAZMER
+
+
+def test_ssim_nizkiy_perepro_buet_to_zhe_storonu_s_kachestvom_vyshe_i_prohodit(tmp_path):
+    f = Lestnitsa([True, True], ssims=[LOW, GOOD])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.PROSHLA and f.opt_calls == [(2048, 82), (2048, 92)] and r['chisla']['kachestvo_jpeg'] == 92
+    assert [x['stupen'] for x in r['popytki']] == [1, 1]                # это не новая ступень, а перепробовка той же
+
+
+def test_ssim_nizkiy_dazhe_s_kachestvom_vyshe_ne_proshla_i_ne_spuskaetsya_po_tekstury(tmp_path):
+    f = Lestnitsa([True, True], ssims=[LOW])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_SSIM and f.opt_calls == [(2048, 82), (2048, 92)] and 'glb_tel' not in r['vyhod']
+
+
+def test_ssim_perepro_buet_ne_vlezla_ostayotsya_pervaya_kopiya_i_ssim_nizkiy(tmp_path):
+    f = Lestnitsa([True, False], ssims=[LOW])
+    r, dst = _go(tmp_path, f)
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_SSIM and r['chisla']['ssim_min'] == 0.90
+
+
+def test_shag_ne_provereno_ne_stanovitsya_proshla(tmp_path):
+    f = Fakes(ssims=[{'status': U.NE_PROVERENO, 'prichina': 'сжатая копия: формат image/ktx2', 'ssim_min': None, 'tekstur': 1, 'po_tekstoram': []}])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.NE_PROVERENO and r['status'] != U.PROSHLA and 'glb' in r['vyhod']
+    assert len(f.opt_calls) == 1                                # «не проверено» лестницу текстур не гонит
+
+
+def test_shag_bez_tekstur_ne_primenyaetsya_ssim_no_fayl_est(tmp_path):
+    f = Fakes(ssims=[{'status': U.NE_PRIMENYAETSYA, 'prichina': 'в модели нет цветовых текстур', 'ssim_min': None, 'tekstur': 0, 'po_tekstoram': []}])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.NE_PRIMENYAETSYA and 'glb' in r['vyhod']
+
+
+def test_shag_telefon_ne_nuzhen_prichina_zapisana(tmp_path):
+    r, _ = _go(tmp_path, Fakes(phone_used='main'))
+    assert r['status'] == U.PROSHLA and 'glb_tel' not in r['vyhod'] and 'основная уже' in r['chisla']['telefon_prichina']
+
+
+def test_shag_net_vhoda(tmp_path):
+    r = U.upakovat(str(tmp_path / 'net.glb'), str(tmp_path / 'o.glb'))
+    assert r['status'] == U.NE_PROVERENO and r['prichina'] == U.P_VHOD
+
+
+def test_shag_pustoy_otvet_ssim_ne_menyaet_vhod(tmp_path):
+    f = Fakes()
+    src = tmp_path / 'in.glb'
+    src.write_bytes(b'z' * 100)
+    dst = tmp_path / 'o.glb'
+    U.upakovat(str(src), str(dst), optimise=f.optimise, shrink=f.shrink, ssim=f.ssim, phone=f.phone)
+    assert src.read_bytes() == b'z' * 100                      # исходный несжатый файл шагом не трогается
+
+
+def test_nastoyashchiy_phone_i_shrink_podklyucheny_po_umolchaniyu():
+    import detail_guard as DG
+    import phone_copy as PC
+    assert callable(DG.shrink_keep_details) and callable(PC.make) and callable(RM.optimise)
+    assert json.dumps(U.STUPENI)                                # лестница — кортежи (сторона, качество)
