@@ -585,3 +585,7 @@ date	doc	reason	claims	mismatch	fixed	note
 2026-12-10	.memory_bank/domain/flat3d-configurator.md	drift	110	0	0	
 2026-12-10	.memory_bank/core/apartment-configurator.md	code	30	0	0	
 2026-12-10	.memory_bank/core/apartment-configurator.md	code	33	0	0	
+2026-12-11	core/etazhi-plans.md	code	15	3	3	
+2026-12-11	core/room-templates.md	code	16	0	0	
+2026-12-11	domain/brief-details.md	drift	9	3	3	
+2026-12-11	domain/market-research.md	drift	12	4	4	

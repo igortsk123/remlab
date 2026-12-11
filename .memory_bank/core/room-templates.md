@@ -3,13 +3,13 @@ tier: 1
 topic: room-templates
 scope: Шаблоны комнат — порядок, паспорт, листы
 tier2: "../domain/room-templates.md"
-updated: 2026-11-18
+updated: 2026-12-11
 importance: high
 source: _intake/session-scratch.md
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-08
-review_after: 2026-12-10
+last_verified: 2026-12-11
+review_after: 2027-01-11
 ---
 
 # Шаблоны комнат — Tier 1

@@ -3,7 +3,7 @@ tier: 1
 topic: market
 scope: Рынок RU/UK — спрос, монетизация
 tier2: "../domain/market-research.md"
-updated: 2026-12-04
+updated: 2026-12-11
 importance: high
 source: manual
 status: working
@@ -42,9 +42,7 @@ RU (Вордстат 11.07): Remplanner (~35–40k бренд-спроса), Pla
 `guides/product-book-plan.md` § Поправки).
 
 ## Выводы для remlab
-- Copilot остаётся целью; вход v0.4 — смета (расчёт→список→покупка), виз. — усилитель доверия.
+- Вход — своя планировка → 3D с реальной мебелью, доход — комиссия, агентам 40 % (ADR-0496/0548); вход «смета» — история.
 - Moat = **last mile**: локальный каталог/цены/наличие + объяснения + execution.
 - Compliance (RU ПДн, UK regs) — с первого дня.
 **Tier 2:** `../domain/market-research.md`; полное — `../../docs/market-research-ru-uk.md`.
-
-> Сверено 18.11; разброс оценок, Вордстат — Tier 2.

@@ -3,8 +3,9 @@ title: Хук против heredoc/herestring в Bash агентов
 tier: 3
 topic: Хук против heredoc/herestring в Bash агентов (python, работает и на algor)
 scope: tools/hooks/guard_heredoc.py, tools/hooks/guard_heredoc_test.py, .claude/settings.json (строку добавляет директор)
-status: in_progress
-updated: 2026-11-26
+status: completed
+updated: 2026-12-11
+completed: 2026-11-26
 owner_word: TG 3014 ❓2 → TG 3015–3017 «мелкие вопросы не задавать, жду результат» (26.11)
 ---
 
@@ -34,3 +35,6 @@ heredoc/herestring в Bash запрещены правилом директор�
 - Выход: код 0/2 + stderr; журнал срабатываний.
 - Что чистит шаг: ничего.
 - Salad или наши ядра: наши, мгновенно.
+
+## Итог (сверено 11.12)
+Хук подключён в `.claude/settings.json` (PreToolUse Bash), режим `block` с вечера 26.11, тест — в `ci.yml` (43 проверки, 0 провалов); журнал живой — отказы 11.12 00:13 и 00:25Z.

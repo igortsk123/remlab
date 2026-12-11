@@ -3,8 +3,10 @@ title: Покраска вариант А — перенос правил в к�
 tier: 3
 topic: Покраска вариант А — перенос проверенных правил в код под выключенными флагами (T-94/2)
 scope: tools/scout (part_material_stage, part_grain, plan_grain, шаг владельца текселя, дилатация), tools/scout/rules
-status: in_progress
-updated: 2026-11-26
+status: partial
+updated: 2026-12-11
+pause_reason: "фазы 1–4 и 6 влиты под выключенными флагами (c10a53725, 4b19bd9b2, 0accdb75d); 5 и 7 не делались — покраска идёт другим путём: шаблон Pixal3D + цвет по частям (plans/konveyer-75-avto-01.md)"
+resume_trigger: слово владельца вернуться к покраске v3 (вариант А)
 owner_word: TG 3012/3015–3017 (26.11: «мелочи — сам или Fable», «жду результат»); Fable 26.11 07:1x — да, флаги выкл, побайтно
 ---
 
