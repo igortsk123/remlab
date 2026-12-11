@@ -32,6 +32,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mesh_photo as MP  # noqa: E402 — ЕДИНОЕ правило выбора фото меша (ADR-0452)
 import asset_strategy as AS  # noqa: E402 — канон: роли «никогда не 3D» (ковёр, картина) — `no_3d_roles`
+import views_gate as VG  # noqa: E402 — ворота «несколько фото»: форма по одному фото при ≥2 ракурсах не идёт
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INDEX = os.path.join(HERE, 'candidates-index.json')
@@ -177,6 +178,7 @@ def build_sample() -> dict:
             'seeds': [0],
         })
 
+    jobs = VG.gate_jobs(jobs, lambda j: j['sku'], say=lambda m: print(m, flush=True), who=' (mesh_pilot)')      # ворота «несколько фото» (TG 5377, приёмка 79): вход берёт ОДНО фото из БД
     # Повторы на трёх seed — по кругу ролей, чтобы стохастичность мерялась не на одних диванах
     have = {j['sku'] for j in jobs}
     pool = sorted(have, key=lambda p: _rank(f'repeat|{p}'))

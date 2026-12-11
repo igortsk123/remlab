@@ -483,6 +483,8 @@ def run() -> None:
     import asset_strategy as _AS
     _kept, no_3d = _AS.drop_no_3d(list(want.items()), lambda kv: kv[1].get('role'), key_of=lambda kv: kv[0], say=lambda m: print(f'[mesh_queue] {m}', flush=True))
     want = dict(_kept)
+    import views_gate as _VG      # ворота «несколько фото» (TG 5377, приёмка 79): спрос берёт ОДНО фото из БД — ≥2 ракурсов или нет данных → в спрос не ставим, строка на каждого
+    want = dict(_VG.gate_jobs(list(want.items()), lambda kv: kv[0], say=lambda m: print(f'[mesh_queue] {m}', flush=True), who=' (mesh_queue)'))
     want = prefer_hd(want)
     want = photo_gate(want)
     passport_observe({sku: v['role'] for sku, v in want.items()})     # фаза 1 «тень»: гейт спроса в observe, только счётчик

@@ -149,7 +149,8 @@
   "tools/floorplan/etazhi/test_plan_to_result_fixtures/*": "фикстуры тестов plan_to_result — данные",
   "tools/floorplan/etazhi/tests/fixtures/*": "фикстуры тестов Этажей — данные",
   "tools/floorplan/etazhi/fixtures/*": "фикстуры Этажей — данные",
-  "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга"
+  "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга",
+    "tools/scout/rules/views-gate.json": "ворота «несколько фото» (T-20261211-vorota-mv, TG 5377): вердикты глазом по артикулам и порог ракурсов; выключателей нет — обход только --views-bypass АРТИКУЛ=причина; читает tools/scout/views_gate.py"
  },
  "settings": {
   "tools/scout/rules/color-fidelity.json#enabled": "общий выключатель шага «поправка цвета по частям после краски» (color_fidelity.py, шаг cvet конвейера tools/scout/konveyer, ADR-0554, ночь 11.12 приёмка 94): false — цвет не правится, модель остаётся как после краски; мерка ΔL ≥ −5, ΔE ≤ 5 — числа, не выключатели",

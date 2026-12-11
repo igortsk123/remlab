@@ -1,0 +1,384 @@
+"""Шаг `gen` — генерация формы и цвета одним воркфлоу ComfyUI на Salad (P0-2/P0-4, `konveyer-noch-razbivka.md` § 1–2).
+
+Это тонкая обвязка над боевыми драйверами, а не новый драйвер:
+  • одно фото  → `salad/trellis/trellis_trial.py` по шаблону владельца (`--model pixal3d-tex`, форма и цвет одним заданием, `PIXTEX_SHAPE_FROM=comfy`);
+  • несколько  → драйвер mv (`kontekst.dop["mv_skript"]`: `build_mv` с повтором опроса и воротами p6; в репозитории его пока нет — нет пути = `ne_provereno`,
+    по одному фото вместо mv форму НЕ подставляем), выход разворачивается на 180° вокруг вертикали (`turn_mv`: выход mv смотрит назад).
+Путь выбирает не этот шаг, а `put`: сколько видов реально лежит в файле входа `rgba` (`views_gate.job_photos`) — столько и берём. Ворота внутри драйверов — вторая линия.
+
+ПАЧКА (совет 92, P1-А): `run_paket(tovary, kontekst) -> {номер: Rezultat}` — все товары одним запуском драйвера (`--skus a b c …`) на одной прогретой машине: холодный старт 7–25 мин
+не платится на каждый товар. Товары с одним путём и зерном идут вместе; пачки по `dop["paket"]["max"]` (20) поровну (`min` — справочно: поровну куски ≥ max/2); до `grupp` (4) пачек одновременно. `run(tovar)` — пачка из одного.
+Попытка переделки — `tovar.popytka` (плоский словарь `povtor.py`): `seed_formy_plus` → вариант зерна формы `fit+d<N>`, `seed_tekstury_plus` → `--seed 42+N`; в хеш входа шага
+идёт через `shagi.json` (`popytka`), хеш считает `run.py`, в `vneshnij_vhod` её нет.
+
+Договор: вход — только `rgba`; пишет `glb_syroy`; поле паспорта `gen` {graf_sha, vesa, vetka, seed, kamera, gpu, zapros_sha}. Деньги — из сводок группы (`cost_usd_est`), по товарам пачки.
+Группа гасится ВСЕГДА (`--stop-only`, до 3 попыток) — после любого выхода драйвера, в т. ч. при исключении. Сбой сети, отказ машины, нет сводки — `ne_provereno` с причиной
+(это не брак модели, P0-8), но потраченное записывается. Повтор и второе зерно решает не шаг, а `povtor.py`.
+
+`kontekst.dop`: `vyrezki` (папка с inputs.json — строка товара копируется во вход драйвера), `gen_tex_align` ('fit' по умолчанию, 'fit+d1' — другое зерно формы),
+`gen_potolok` (долл. на ТОВАР, по умолчанию 0.35; потолок пачки = × число товаров), `paket` ({min, max, grupp}), `gen_image` (образ), `mv_skript`, `zapusk` (функция (cmd, log, env, cwd) → rc; по умолчанию subprocess; в тестах — подставная),
+`gen_python` (интерпретатор драйвера).
+"""
+import glob
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+from . import kontrakt as K
+from . import shag_put as PUT
+
+SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+TRELLIS_DIR = os.path.join(SCOUT, 'salad', 'trellis')
+TRELLIS = os.path.join(TRELLIS_DIR, 'trellis_trial.py')
+for _p in (SCOUT, TRELLIS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+import views_gate as VG  # noqa: E402
+
+IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial:pixal3d-bw'                          # образ шаблона владельца (T-20261211-vhod)
+TEX = ['--model', 'pixal3d-tex', '--worker-env', 'PIXTEX_SHAPE_FROM=comfy', '--worker-env', 'PIXTEX_COMFY_QUANT=int8']
+MV_ARGS = ['--model', 'pixal3d', '--card', 'RTX 5090 (32 GB)', '--decimation', '700000', '--texture', '4096']
+SEED = 42
+STOP_TRIES = 3
+GEN_POTOLOK = 0.35          # долл. на товар (совет 91: на товар ≤ 0,35, как лимит povtor.py)
+PAKET_MAX = 20              # товаров в одном запуске драйвера (одна прогретая машина)
+PARALLELI = 4               # пачек одновременно (лестница, ≤ 10 машин)
+
+
+# ---------- мелкие GLB-помощники (без внешних библиотек) ----------
+
+def _glb_bytes(positions, indices, normals=None) -> bytes:
+    pos = np.asarray(positions, np.float32).reshape(-1, 3)
+    idx = np.asarray(indices, np.uint16).reshape(-1)
+    parts, views, accs, attrs = [], [], [], {}
+    off = 0
+
+    def add(buf: bytes, target: int):
+        nonlocal off
+        views.append({'buffer': 0, 'byteOffset': off, 'byteLength': len(buf), 'target': target})
+        parts.append(buf + b'\0' * (-len(buf) % 4))
+        off += len(parts[-1])
+        return len(views) - 1
+    vp = add(pos.tobytes(), 34962)
+    accs.append({'bufferView': vp, 'componentType': 5126, 'count': len(pos), 'type': 'VEC3', 'min': pos.min(0).tolist(), 'max': pos.max(0).tolist()})
+    attrs['POSITION'] = 0
+    if normals is not None:
+        nr = np.asarray(normals, np.float32).reshape(-1, 3)
+        vn = add(nr.tobytes(), 34962)
+        accs.append({'bufferView': vn, 'componentType': 5126, 'count': len(nr), 'type': 'VEC3'})
+        attrs['NORMAL'] = len(accs) - 1
+    vi = add(idx.tobytes(), 34963)
+    accs.append({'bufferView': vi, 'componentType': 5123, 'count': len(idx), 'type': 'SCALAR'})
+    js = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0}],
+          'meshes': [{'primitives': [{'attributes': attrs, 'indices': len(accs) - 1}]}], 'accessors': accs, 'bufferViews': views, 'buffers': [{'byteLength': off}]}
+    jb = json.dumps(js, separators=(',', ':')).encode()
+    jb += b' ' * (-len(jb) % 4)
+    binb = b''.join(parts)
+    total = 12 + 8 + len(jb) + 8 + len(binb)
+    return struct.pack('<III', 0x46546C67, 2, total) + struct.pack('<II', len(jb), 0x4E4F534A) + jb + struct.pack('<II', len(binb), 0x004E4942) + binb
+
+
+def cube_glb(path: str) -> str:
+    """Заглушка формы-куб: воркер comfy форму не читает, но драйвер требует файл в `--shape-dir`."""
+    v = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)], np.float32)
+    f = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]
+    with open(path, 'wb') as fh:
+        fh.write(_glb_bytes(v, f))
+    return path
+
+
+def turn_mv(src: str, dst: str) -> None:
+    """Выход mv смотрит назад относительно шаблона: поворот на 180° вокруг вертикали (X и Z по POSITION/NORMAL/TANGENT × −1). Только сырой GLB без расширений
+    (сжатый meshopt не трогаем: `ValueError` → шаг ответит ne_provereno)."""
+    b = bytearray(open(src, 'rb').read())
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = json.loads(bytes(b[20:20 + n]))
+    start = 20 + n + 8
+    if j.get('extensionsUsed') or not all(set(x) <= {'name', 'mesh'} for x in j['nodes']):
+        raise ValueError(f'{src}: GLB с расширениями или трансформами узлов — развернуть нельзя')
+    seen = set()
+    for mesh in j['meshes']:
+        for prim in mesh['primitives']:
+            for name, i in prim['attributes'].items():
+                if name not in ('POSITION', 'NORMAL', 'TANGENT') or i in seen:
+                    continue
+                seen.add(i)
+                acc = j['accessors'][i]
+                view = j['bufferViews'][acc['bufferView']]
+                width = 4 if name == 'TANGENT' else 3
+                if acc['componentType'] != 5126 or view.get('byteStride') not in (None, 4 * width):
+                    raise ValueError(f'{src}: {name} не float32 без шага — развернуть нельзя')
+                off = start + view.get('byteOffset', 0) + acc.get('byteOffset', 0)
+                a = np.frombuffer(b, np.float32, acc['count'] * width, off).reshape(-1, width).copy()
+                a[:, [0, 2]] *= -1
+                b[off:off + a.nbytes] = a.tobytes()
+    with open(dst, 'wb') as f:
+        f.write(b)
+
+
+# ---------- запуск драйвера ----------
+
+def zapusk_po_umolchaniyu(cmd: list, log: str, env: dict | None = None, cwd: str | None = None) -> int:
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    with open(log, 'ab') as f:
+        return subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env).returncode
+
+
+def _suffix(k: str, i: int = 0) -> str:
+    return f'kv{time.strftime("%d%H%M")}p{os.getpid() % 1000}{i}{k[-3:]}'
+
+
+def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: float, variant: str, seed: int = SEED) -> tuple[list, list]:
+    """→ (команда запуска, команда гашения той же группы). `skus` — один номер или список (пачка: один запуск, одна прогретая машина). Гашение — тот же драйвер
+    с теми же общими ключами (модель, образ, env), `--stop-only` и суффиксом группы."""
+    skus = [skus] if isinstance(skus, str) else list(skus)
+    py = dop.get('gen_python') or sys.executable
+    obshchie = ['--image', dop.get('gen_image') or IMAGE]
+    if put == 'mv':
+        skript, model = dop.get('mv_skript'), MV_ARGS
+        dop_klyuchi = ['--inputs', stage]
+    else:
+        skript, model = TRELLIS, TEX
+        dop_klyuchi = ['--inputs', stage, '--shape-dir', os.path.join(stage, 'forma-c'), '--tex-align', variant]
+    obshchie_vse = [*model, *obshchie] if put == 'odno' else [*obshchie, *model]
+    start = [py, '-u', skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', '--max-min', '100', '--ready-min', '45',
+             '--suffix', suf, '--out', out, '--apply']
+    stop = [py, '-u', skript, *obshchie_vse, '--stop-only', '--suffix', suf]
+    return start, stop
+
+def _svodki(out: str) -> list:
+    res = []
+    for p in sorted(glob.glob(os.path.join(out, 'summary*.json'))):
+        try:
+            with open(p, encoding='utf-8') as f:
+                res.append(json.load(f))
+        except (OSError, ValueError):
+            pass
+    return res
+
+
+def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
+    """Что ещё, кроме `rgba`, меняет результат: вариант зерна, образ, путь mv-скрипта и ПОПЫТКА товара (зерно формы/текстуры из `povtor.py`) — сменилась, шаг пересчитывается."""
+    dop = kontekst.dop or {}
+    return {'variant': dop.get('gen_tex_align', 'fit'), 'image': dop.get('gen_image') or IMAGE, 'mv_skript': dop.get('mv_skript') or ''}
+
+
+def _porcii(spisok: list, dop: dict) -> list:
+    """Делит товары группы на пачки по `dop["paket"]["max"]` (20) поровну: хвоста-обрезка не оставляем — прогрев машины окупается только на пачке."""
+    pk = dop.get('paket') or {}
+    mx = max(1, int(pk.get('max', PAKET_MAX)))
+    n = len(spisok)
+    chastej = -(-n // mx)                      # максимум — жёсткий; поровну дают куски ≥ max/2, т. е. выше min, кроме общей мелочи (n < min — одна пачка)
+    baza, ostatok = divmod(n, chastej)
+    res, i = [], 0
+    for j in range(chastej):
+        d = baza + (1 if j < ostatok else 0)
+        res.append(spisok[i:i + d])
+        i += d
+    return res
+
+
+def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
+    """Всё, что нужно до запуска: вход, строка товара, путь, вариант зерна. → словарь задания или готовый `Rezultat` (отказ без трат)."""
+    dop = kontekst.dop or {}
+    nomer, k = tovar.nomer, tovar.nomer.replace(':', '_', 1)
+    try:
+        rgba = tovar.fayl('rgba')
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    try:
+        with open(os.path.join(dop.get('vyrezki') or '', 'inputs.json'), encoding='utf-8') as f:
+            row = json.load(f).get(nomer)
+    except (OSError, ValueError):
+        row = None
+    if not row:
+        return K.ne_provereno('нет строки товара в inputs.json вырезок (драйверу нужны роль и название)')
+    probe = os.path.join(tovar.papka, 'gen', 'vhod-probe')
+    os.makedirs(probe, exist_ok=True)
+    shutil.copyfile(rgba, os.path.join(probe, k + '.rgba.png'))
+    n_foto, jnote = VG.job_photos(nomer, probe)
+    if n_foto < 1:
+        return K.ne_provereno(f'во входе нет фото: {jnote}')
+    put = 'mv' if n_foto >= 2 else 'odno'
+    if put == 'mv' and not dop.get('mv_skript'):
+        return K.ne_provereno('путь «несколько фото»: драйвер mv не подключён (kontekst.dop["mv_skript"]; build_mv ещё не в репозитории) — форму по одному фото не подставляем')
+    if put == 'mv' and not os.path.isfile(dop['mv_skript']):
+        return K.ne_provereno(f'путь «несколько фото»: нет файла драйвера mv {dop["mv_skript"]}')
+    pop = PUT.popytka_tovara(tovar)
+    base = dop.get('gen_tex_align', 'fit')
+    variant = base if not pop['seed'] else f'{base}+d{pop["seed"]}'
+    return {'tovar': tovar, 'nomer': nomer, 'k': k, 'rgba': rgba, 'row': row, 'put': put, 'n_foto': n_foto, 'variant': variant,
+            'seed': SEED + int(pop['seed_tex']), 'popytka': pop}
+
+
+def _kletka(spisok: list) -> tuple:
+    return spisok[0]['put'], spisok[0]['variant'], spisok[0]['seed']
+
+
+def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: float) -> dict:
+    """Одна пачка = один запуск драйвера (`--skus` со всеми товарами пачки) на одной прогретой машине + гашение группы. → {номер: Rezultat}."""
+    dop = kontekst.dop or {}
+    put, variant, seed = _kletka(spisok)
+    t0 = time.time()
+    root = os.path.join(kontekst.papka_progona, 'gen-paket')
+    suf = _suffix(spisok[0]['k'], nomer_zadaniya)
+    stage, out = os.path.join(root, f'vhod-{suf}'), os.path.join(root, f'out-{suf}')
+    os.makedirs(os.path.join(stage, 'forma-c'), exist_ok=True)
+    os.makedirs(out, exist_ok=True)
+    rows = {}
+    for x in spisok:
+        shutil.copyfile(x['rgba'], os.path.join(stage, x['k'] + '.rgba.png'))
+        rows[x['nomer']] = x['row']
+        if put == 'odno':
+            cube_glb(os.path.join(stage, 'forma-c', f'{x["k"]}-1024-{seed}-0.clean.glb'))
+    with open(os.path.join(stage, 'inputs.json'), 'w', encoding='utf-8') as f:
+        json.dump(rows, f, ensure_ascii=False, indent=1)
+    nomera = [x['nomer'] for x in spisok]
+    cmd, stop_cmd = komanda(put, dop, stage, nomera, out, suf, potolok, variant, seed)
+    zapusk = dop.get('zapusk') or zapusk_po_umolchaniyu
+    log = os.path.join(root, f'salad-{suf}.log')
+    env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
+    env.pop('TMPDIR', None)
+    rc, oshibka = None, ''
+    try:
+        rc = zapusk(cmd, log, env, TRELLIS_DIR)
+    except Exception as e:  # noqa: BLE001 — гашение группы в finally всё равно будет
+        oshibka = f'драйвер упал: {type(e).__name__}: {str(e)[:150]}'
+    finally:
+        pogashena = False
+        for i in range(STOP_TRIES):
+            try:
+                if zapusk(stop_cmd, log, env, TRELLIS_DIR) == 0:
+                    pogashena = True
+                    break
+            except Exception:  # noqa: BLE001
+                pass
+            if i + 1 < STOP_TRIES:
+                time.sleep(float(dop.get('gen_stop_pauza_s', 30)))
+    svodki = _svodki(out)
+    vsego = round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4)
+    jobs = [j for s in svodki for j in (s.get('jobs') or [])]
+    dollary = _delit_dengi(vsego, jobs, nomera)
+    vremya = round((time.time() - t0) / max(1, len(spisok)), 1)
+    gruppa = svodki[0].get('group') if svodki else ''
+    gpu = next((str(s.get('card')) for s in svodki if s.get('card')), '')
+    graf = _graf_sha()
+    res = {}
+    for x in spisok:
+        nomer, k, tovar = x['nomer'], x['k'], x['tovar']
+        zapros = K.sha_dannyh({'put': put, 'variant': variant if put == 'odno' else 'mv', 'image': dop.get('gen_image') or IMAGE, 'rgba': K.sha_fayla(x['rgba']), 'seed': x['seed']})
+        gen = {'graf_sha': graf, 'vesa': dop.get('gen_image') or IMAGE, 'vetka': 'pixal3d-tex/comfy' if put == 'odno' else 'pixal3d-mv',
+               'seed': x['seed'] if variant == 'fit' or put == 'mv' else f'{x["seed"]}:{variant}', 'kamera': 'fit' if put == 'odno' else 'mv-pozy',
+               'gpu': gpu, 'zapros_sha': zapros, 'gruppa': gruppa, 'pogashena': pogashena, 'paket': len(spisok), 'popytka': x['popytka']}
+        popytki = [f'{put}: {variant if put == "odno" else "по позам"}']
+        if not pogashena:
+            gen['predupr'] = 'гашение группы не подтверждено — проверить руками'
+        d = dollary.get(nomer, 0.0)
+        glb = _najti_glb(out, k, put, x['seed'])
+        if not glb:
+            pr = oshibka or _prichina(svodki, [j for j in jobs if _tovar_zadaniya(j, nomer, k)] or jobs, rc, log)
+            res[nomer] = K.Rezultat(status='ne_provereno', prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
+                                    pasport={'gen': gen}, popytki=popytki, chisla={'dollary': d})
+            continue
+        dst = tovar.novyj_put('glb_syroy')
+        try:
+            if put == 'mv':
+                turn_mv(glb, dst)
+            else:
+                shutil.copyfile(glb, dst)
+        except (ValueError, OSError, KeyError, struct.error) as e:
+            res[nomer] = K.Rezultat(status='ne_provereno', prichina=f'GLB получен, но не обработан: {type(e).__name__}: {str(e)[:150]}', dollary=d, pasport={'gen': gen}, popytki=popytki)
+            continue
+        res[nomer] = K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, dollary=d, vremya_s=vremya, pasport={'gen': gen}, popytki=popytki,
+                                chisla={'dollary': d, 'put': put, 'sha_glb_syroy': K.sha_fayla(dst)[:16], 'fotografij': x['n_foto'], 'paket': len(spisok)})
+    return res
+
+
+def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
+    """Пачка (совет 92, P1-А): все переданные товары — одним запуском на прогретой машине. → {номер: Rezultat}; запись `gen` у КАЖДОГО.
+    Товары с одинаковыми путём и зерном идут вместе (`--skus` со всеми); пачки по `paket.max` (20) поровну, до `paket.grupp` (4) пачек одновременно.
+    Потолок денег — `gen_potolok` на товар × число товаров пачки, и не больше доли остатка прогона; деньги пачки делятся по товарам по сводке."""
+    dop = kontekst.dop or {}
+    rez, gotovye = {}, []
+    for t in tovary:
+        x = _podgotovit(t, kontekst)
+        if isinstance(x, K.Rezultat):
+            rez[t.nomer] = x
+        else:
+            gotovye.append(x)
+    gruppy: dict = {}
+    for x in gotovye:
+        gruppy.setdefault((x['put'], x['variant'], x['seed']), []).append(x)
+    zadaniya = [porciya for lst in gruppy.values() for porciya in _porcii(lst, dop)]
+    vsego = sum(len(p) for p in zadaniya) or 1
+    ostatok = max(kontekst.ostatok(), 0.0)
+    na_tovar = float(dop.get('gen_potolok', GEN_POTOLOK))
+
+    def odno(i_p):
+        i, p = i_p
+        potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
+        try:
+            return _zapustit(i, p, kontekst, potolok)
+        except Exception as e:  # noqa: BLE001 — сбой одной пачки не роняет остальные
+            return {x['nomer']: K.ne_provereno(f'пачка не запущена: {type(e).__name__}: {str(e)[:150]}') for x in p}
+    if zadaniya:
+        with ThreadPoolExecutor(max_workers=max(1, min(int((dop.get('paket') or {}).get('grupp', PARALLELI)), len(zadaniya)))) as ex:
+            for r in ex.map(odno, list(enumerate(zadaniya))):
+                rez.update(r)
+    return rez
+
+
+def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
+    """Один товар = пачка из одного (тот же код)."""
+    return run_paket([tovar], kontekst)[tovar.nomer]
+
+
+def _delit_dengi(vsego: float, jobs: list, nomera: list) -> dict:
+    """Деньги пачки по товарам: у задания есть своя оценка — берём её; иначе поровну между товарами пачки (сводка отдаёт сумму группы)."""
+    sobstv = {}
+    for j in jobs:
+        sku = j.get('sku')
+        if sku in nomera and j.get('cost_usd_est') is not None:
+            sobstv[sku] = sobstv.get(sku, 0.0) + float(j['cost_usd_est'])
+    if len(sobstv) == len(nomera):
+        return {n: round(v, 4) for n, v in sobstv.items()}
+    dolya = round(vsego / max(1, len(nomera)), 4)
+    return {n: dolya for n in nomera}
+
+
+def _tovar_zadaniya(j: dict, nomer: str, k: str) -> bool:
+    return j.get('sku') == nomer or str(j.get('job_id', '')).startswith(k)
+
+
+def _graf_sha() -> str:
+    try:
+        import trellis_trial as TT
+        g = TT.worker_graph()
+        return TT.graph_canon_sha(g) if g else 'neizvestno'
+    except Exception:  # noqa: BLE001
+        return 'neizvestno'
+
+
+def _najti_glb(out: str, k: str, put: str, seed: int = SEED) -> str | None:
+    if put == 'mv':
+        p = os.path.join(out, f'{k}-1024-{seed}-0.glb')
+        return p if os.path.isfile(p) else None
+    got = sorted(glob.glob(os.path.join(out, f'{k}-1024-*-tex*.glb')))
+    return got[0] if got else None
+
+
+def _prichina(svodki: list, jobs: list, rc, log: str) -> str:
+    if not svodki:
+        return f'драйвер не оставил сводки (код выхода {rc}); лог {log}'
+    for j in jobs:
+        if j.get('error'):
+            return f'задание {j.get("job_id")}: {str(j.get("error"))[:200]}'
+    sb = next((s.get('stopped_by') for s in svodki if s.get('stopped_by')), None)
+    return f'форма не получена: {sb or "причина не указана"} (код выхода {rc}); лог {log}'
