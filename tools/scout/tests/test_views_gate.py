@@ -313,8 +313,8 @@ print('[5] боевая настройка и данные')
 os.environ.pop('VIEWS_GATE_RULES')
 R = VG.rules()
 ok('rules/views-gate.json читается, порог 2', R['min_usable'] == 2 and 'verdicts' in R)
-ok('вердикты глазом: 20 «двухфотных» без новых ракурсов (а3) + 17 с годными кадрами (seen: а3 3, директор 11.12 — 14) + 2 «не годен» (404411, 316319) = 39',
-   len(R['verdicts']) == 39 and sum(1 for v in R['verdicts'].values() if 'seen' in v) == 17 and sum(1 for v in R['verdicts'].values() if 'extra_rejected' in v) == 20
+ok('вердикты глазом: 20 «двухфотных» без новых ракурсов (а3) + 21 с годными кадрами (seen: а3 3, директор 11.12 — 14 + 4 по листу 2) + 2 «не годен» (404411, 316319) = 43',
+   len(R['verdicts']) == 43 and sum(1 for v in R['verdicts'].values() if 'seen' in v) == 21 and sum(1 for v in R['verdicts'].values() if 'extra_rejected' in v) == 20
    and sum(1 for v in R['verdicts'].values() if 'ne_goden' in v) == 2, len(R['verdicts']))
 ok('дефект правила «прямоугольный кадр — интерьер» записан в паспорт ворот (P-034)', any('rect_no_cutout' in x.get('defekt', '') for x in R.get('defekty_pravila', [])))
 src = open(os.path.join(SCOUT, 'views_gate.py'), encoding='utf-8').read()
