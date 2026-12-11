@@ -88,7 +88,7 @@ for key, files, vp, sh in (
     v1.append(v_)
 json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
 json.dump({'rule': 'тест', 'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
-RULES = {'foto75_dir': F75, 'min_usable': 2, 'same_angle_iou': 0.97, 'mcp_shops': ['112923'],
+RULES = {'foto75_dir': F75, 'min_usable': 2, 'paint_models': ['mvadapter-i2tex', 'mvpainter', 'supratex'], 'same_angle_iou': 0.97, 'mcp_shops': ['112923'],
          'verdicts': {E: {'extra_rejected': 'открытые дверцы (глазом)'}, A: {'seen': 'тест: годен'}, C: {'seen': 'тест: годен'}}}
 json.dump(RULES, open(os.path.join(TMP, 'rules.json'), 'w'))
 os.environ['VIEWS_GATE_RULES'] = os.path.join(TMP, 'rules.json')
@@ -99,8 +99,9 @@ def sku(key):
 
 
 # ── вход формы — в формате make_inputs.py: PNG `<товар>.rgba.png` с меткой происхождения + строка inputs.json (role, name, image_url, input_png_sha256, origin, …) ──
-def put_input(d, s, n):
-    """Файл входа так, как его кладёт конвейер: одна вырезка; для n≥2 — вырезка с приклеенным zip (transforms.json + виды), как у build_mv."""
+def put_input(d, s, n, same=False):
+    """Файл входа так, как его кладёт конвейер: одна вырезка; для n≥2 — вырезка с приклеенным zip (transforms.json + виды), как у build_mv.
+    same=True — все «виды» одинаковые (копии одного кадра)."""
     data = T.CORIGIN.placeholder_png(T.CORIGIN.example())
     if n >= 2:
         frames = [{'file_path': f'view{i}.png', 'name': f'view{i}', 'transform_matrix': [[1, 0, 0, 0]] * 4} for i in range(n)]
@@ -108,7 +109,7 @@ def put_input(d, s, n):
         with zipfile.ZipFile(buf, 'w') as z:
             z.writestr('transforms.json', json.dumps({'camera_angle_x': 0.5, 'frames': frames}))
             for f in frames:
-                z.writestr(f['file_path'], b'x')
+                z.writestr(f['file_path'], b'x' if same else f'вид {f["name"]}'.encode())
         data += buf.getvalue()
     open(os.path.join(d, s.replace(':', '_') + '.rgba.png'), 'wb').write(data)
     return {'role': 'диван', 'name': 'тест', 'hard': False, 'image_url': 'https://x/1.jpg', 'input_png_sha256': hashlib.sha256(data).hexdigest(),
@@ -155,6 +156,9 @@ ok('чужой магазин — карточка единственное фо
 print('[2] ворота: фото считаются по файлу входа')
 ok('файл с приклеенным zip на 3 вида → взято 3; одиночная вырезка → 1; нет файла → 0',
    VG.job_photos('s:1', mk_inputs({'s:1': 3})[0])[0] == 3 and VG.job_photos('s:1', mk_inputs({'s:1': 1})[0])[0] == 1 and VG.job_photos('s:2', mk_inputs({'s:1': 1})[0])[0] == 0)
+_d = tempfile.mkdtemp(prefix='vgs-', dir=TMP)
+put_input(_d, 's:9', 3, same=True)
+ok('приёмка 83 (P3): zip из трёх копий одного кадра → один вид (по sha), не три', VG.job_photos('s:9', _d)[0] == 1, VG.job_photos('s:9', _d))
 errs, rep, lines = chk({sku(A): 1})
 ok('2 ракурса и одно фото в файле → ОТКАЗ, в тексте артикул, список фото и подсказка про заготовку', len(errs) == 1 and sku(A) in errs[0] and 'v0.png' in errs[0] and 'v1.png' in errs[0] and 'zagotovka-mv' in errs[0], errs)
 ok('отчёт: есть 2, взято 1, вердикт refused', rep[0]['available'] == 2 and rep[0]['taken'] == 1 and rep[0]['verdict'] == 'refused', rep)
@@ -220,6 +224,10 @@ ok('многоракурсный и «нет данных» не пущены, �
 os.environ['VIEWS_BYPASS'] = f'{sku(A)}=Hunyuan по одному фото, решение директора'
 kept = VG.gate_jobs(items, lambda j: j['sku'], say=lines.append)
 ok('обход VIEWS_BYPASS с причиной пускает ровно названный артикул', [j['sku'] for j in kept] == [sku(A), sku(B), '555:77'], kept)
+lines2 = []
+os.environ['VIEWS_BYPASS'] = f'{sku(A)}=Hunyuan по одному фото, решение директора'
+VG.gate_jobs(items, lambda j: j['sku'], say=lines2.append, who=' (тест)')
+ok('приёмка 83 (P2-б): каждый обход — строка «ОБХОД: артикул — причина»', any(x.startswith('ОБХОД') and sku(A) in x and 'решение директора' in x for x in lines2), lines2)
 os.environ['VIEWS_BYPASS'] = sku(A)
 kept = VG.gate_jobs(items, lambda j: j['sku'], say=lines.append)
 ok('VIEWS_BYPASS без причины не пускает', sku(A) not in [j['sku'] for j in kept], kept)
@@ -240,9 +248,9 @@ class NoTouch:
         raise Boom(n)
 
 
-def drive(photos, bypass=None, prep=None, decl=None):
+def drive(photos, bypass=None, prep=None, decl=None, model='trellis2'):
     d, inp = mk_inputs(photos, decl)
-    a = types.SimpleNamespace(donor='x', set=None, model='trellis2', image='ghcr.io/x/y:t', inputs=d, skus=list(photos), plan='1024:1', seed=42, decimation=500000, texture=2048,
+    a = types.SimpleNamespace(donor='x', set=None, model=model, image='ghcr.io/x/y:t', inputs=d, skus=list(photos), plan='1024:1', seed=42, decimation=500000, texture=2048,
                               tier='low', cap=3.0, max_min=90, suffix='vg', out=os.path.join(d, 'out'), apply=True, stop_only=False, views_bypass=bypass or [], zagotovka_mv=prep or [])
     buf = io.StringIO()
     res = {}
@@ -273,6 +281,33 @@ rc, out, res = drive({sku(B): 1})
 ok('один ракурс → ворота пройдены', rc != 2 and 'ворота «несколько фото»' not in out, (rc, out[-300:]))
 rc, out, res = drive({sku(A): 1}, [f'{sku(A)}='])
 ok('обход без причины → код 2', rc == 2, (rc, out[-300:]))
+for m in ('trellis2', 'pixal3d', 'pixal3d-tex', 'localmesh', 'hunyuan21'):
+    rc, out, res = drive({sku(A): 1}, model=m)
+    ok(f'приёмка 83 (P1-б): модель формы {m} — ворота отказывают (2 ракурса, одно фото)', rc == 2 and 'ворота «несколько фото»' in out, (rc, out[-200:]))
+for m in ('mvpainter', 'supratex', 'mvadapter-i2tex'):
+    rc, out, res = drive({sku(A): 1}, model=m)
+    ok(f'приёмка 83 (P1-б): покраска {m} ворот не проходит — то же фото идёт дальше', 'ОТКАЗ: ворота' not in out and 'не для модели' in out and res.get('views') == [], (rc, out[-200:]))
+_choices = __import__('re').search(r"'--model'.*?choices=\[([^\]]*)\]", tt_src := open(os.path.join(SCOUT, 'salad', 'trellis', 'trellis_trial.py'), encoding='utf-8').read())
+_models = {x.strip().strip("'") for x in _choices.group(1).split(',')}
+_R = VG.rules(os.path.join(SCOUT, 'rules', 'views-gate.json'))      # боевой файл, не тестовый
+ok('каждая модель trellis_trial названа ровно в одном списке views-gate.json (form_models или paint_models) — новую модель придётся отнести явно',
+   _models == set(_R['form_models']) | set(_R['paint_models']) and not (set(_R['form_models']) & set(_R['paint_models'])), (_models, _R['form_models'], _R['paint_models']))
+
+print('[4б] заготовка на странице: метка и сборщик')
+_f = tempfile.mkdtemp(prefix='vgm-', dir=TMP)
+ok('папка без метки заготовки — можно ставить', VG.folder_blocked(_f, sku(A)) == '')
+rc, out, res = drive({sku(A): 1}, prep=[sku(A)])
+VG.write_marker(_f, [sku(A)], say=lambda m: None)
+ok('метка заготовки есть, шага mv нет → страница ЗАПРЕЩЕНА', 'заготовка для mv' in VG.folder_blocked(_f, sku(A)), VG.folder_blocked(_f, sku(A)))
+ok('метка есть для другого товара — этот не задет', VG.folder_blocked(_f, sku(B)) == '')
+json.dump({'статус': 'ошибка', 'причина': 'сбой'}, open(os.path.join(_f, 'mv-step.json'), 'w'))
+ok('шаг mv «ошибка» → всё ещё запрещено', VG.folder_blocked(_f, sku(A)) != '')
+json.dump({sku(A): {'статус': 'отказ', 'причина': 'ракурсов с надёжной позой 1'}}, open(os.path.join(_f, 'mv-step.json'), 'w'))
+ok('шаг mv отказал с причиной → можно', VG.folder_blocked(_f, sku(A)) == '')
+json.dump({'статус': 'ok'}, open(os.path.join(_f, 'mv-step.json'), 'w'))
+ok('шаг mv прошёл → можно', VG.folder_blocked(_f, sku(A)) == '')
+ok('trellis_trial пишет метку заготовки рядом с результатом; сборщик страницы gallery_build её проверяет',
+   'VG.write_marker(a.out' in tt_src and 'VG.folder_blocked(' in open(os.path.join(SCOUT, 'salad', 'gallery_build.py'), encoding='utf-8').read())
 
 print('[5] боевая настройка и данные')
 os.environ.pop('VIEWS_GATE_RULES')

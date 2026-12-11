@@ -27,6 +27,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import views_gate as VG  # noqa: E402 — заготовка формы для mv на страницу не ставится до шага mv
 
 SRC = os.environ.get('GALLERY_SRC', os.path.expanduser('~/scout-scenes/meshes-hunyuan/meshes/hunyuan21/v2'))   # склад Hunyuan; GALLERY_SRC можно задать списком через «:»
 RT_TABLE = os.environ.get('RT_MANIFEST') or os.path.expanduser('~/scout-scenes/flat3d-rt/runtime-meshes.json')   # таблица лёгких копий: оттуда — отказы по весу
@@ -378,6 +379,10 @@ def build() -> str:
         if not os.path.exists(man_p):
             continue
         man = json.load(open(man_p, encoding='utf-8'))
+        _blk = VG.folder_blocked(d, man.get('sku'))      # заготовка формы для mv (метка zagotovka-mv.json): на страницу — только после шага mv (ok или отказ с причиной), приёмка 83 P1-а
+        if _blk:
+            print(f'[галерея] {man.get("sku")}: {d} НЕ ставлю — {_blk}', flush=True)
+            continue
         mans[d] = man
         painted = man.get('source') == pcfg['source']
         entries.append({'dir': d, 'sku': man['sku'], 'owner_reject': os.path.exists(os.path.join(d, 'owner_reject.json')),

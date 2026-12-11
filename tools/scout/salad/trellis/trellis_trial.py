@@ -787,7 +787,11 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         say(f'ОТКАЗ: входы формы без актуальной метки происхождения ({len(perr)}): ' + ' | '.join(perr[:3]) + (' …' if len(perr) > 3 else '')
             + ' — сделай входы заново: salad/trellis/make_inputs.py (единый модуль вырезки); группа не создаётся')
         return 2
-    verr, _views = VG.check_launch(skus, inputs, getattr(a, 'views_bypass', None), say=say, inputs_dir=a.inputs, prep_items=getattr(a, 'zagotovka_mv', None))    # ВОРОТА «несколько фото» (TG 5377): до группы и денег; фото считаются по ФАЙЛУ входа (приёмка 79), не по полю inputs.json
+    if VG.applies_to_model(a.model):      # ворота — для моделей ФОРМЫ; покраска готовой формы (`paint_models` в views-gate.json) берёт готовую модель, не фото (приёмка 83, P1-б)
+        verr, _views = VG.check_launch(skus, inputs, getattr(a, 'views_bypass', None), say=say, inputs_dir=a.inputs, prep_items=getattr(a, 'zagotovka_mv', None))    # ВОРОТА «несколько фото» (TG 5377): до группы и денег; фото считаются по ФАЙЛУ входа (приёмка 79), не по полю inputs.json
+    else:
+        verr, _views = [], []
+        say(f'ворота «несколько фото» не для модели {a.model} (покраска готовой формы)')
     if result is not None:
         result['views'] = _views
     _prep = [x['sku'] for x in _views if x.get('verdict') == 'zagotovka_mv']
@@ -989,6 +993,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         return 1
     ok_stop = False
     os.makedirs(a.out, exist_ok=True)
+    VG.write_marker(a.out, _prep, say=say)      # заготовка для mv: метка рядом с результатом — галерея не поставит такую форму на страницу до шага mv (приёмка 83, P1-а)
     t_start = run_since = None
     guard = (pull_guard or KD.PullGuard)(name) if getattr(a, 'pull_guard', True) else None     # сторож докачки образа до running (общий, kit_driver; числа — rules/salad-groups.json → pull_guard)
     if guard is not None:

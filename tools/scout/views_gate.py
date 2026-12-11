@@ -31,6 +31,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -53,7 +54,55 @@ def rules(path: str | None = None) -> dict:
     d.setdefault('same_angle_iou', 0.97)
     d.setdefault('mcp_shops', ['112923'])
     d.setdefault('verdicts', {})
+    d.setdefault('paint_models', [])
+    d.setdefault('form_models', [])
     return d
+
+
+def applies_to_model(model: str, r: dict | None = None) -> bool:
+    """Ворота — для моделей ФОРМЫ. Покраска готовой формы (`paint_models` в views-gate.json) их не проходит: она берёт готовую модель, а не фото.
+    Модель, которой нет ни в одном списке, ворота проходит (безопасная сторона); тест требует, чтобы каждая модель trellis_trial была в одном из двух списков."""
+    r = r or rules()
+    return str(model) not in [str(m) for m in r['paint_models']]
+
+
+MARKER = 'zagotovka-mv.json'
+
+
+def write_marker(out_dir: str, skus: list, say=print) -> None:
+    """Рядом с результатом заготовки — метка `zagotovka-mv.json` ({товар: …}): форма по одному фото, итоговой не считается."""
+    if not skus:
+        return
+    p = os.path.join(out_dir, MARKER)
+    try:
+        cur = json.load(open(p, encoding='utf-8'))
+    except (OSError, ValueError):
+        cur = {}
+    for s in skus:
+        cur[str(s)] = {'note': 'заготовка для mv: форма по одному фото, итоговой не считать (views_gate.final_gate)'}
+    os.makedirs(out_dir, exist_ok=True)
+    json.dump(cur, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    say(f'метка заготовки записана: {p}')
+
+
+def folder_blocked(folder: str, sku: str, r: dict | None = None) -> str:
+    """Папку результата с меткой заготовки НЕЛЬЗЯ ставить на страницу / в выкладку, пока `final_gate` не пустит: шаг mv — запись `mv-step.json`
+    в той же папке (`{'статус': 'ok'|'отказ', 'причина': …}`, либо словарь {товар: запись}). → '' (можно) или причина запрета.
+    Нет метки — не заготовка, можно."""
+    try:
+        mk = json.load(open(os.path.join(folder, MARKER), encoding='utf-8'))
+    except (OSError, ValueError):
+        return ''
+    if str(sku) not in mk:
+        return ''
+    try:
+        step = json.load(open(os.path.join(folder, 'mv-step.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        step = None
+    if isinstance(step, dict) and str(sku) in step and isinstance(step[str(sku)], dict):
+        step = step[str(sku)]
+    ok_, why = final_gate(sku, step, r=r)
+    return '' if ok_ else f'заготовка для mv: {why}'
 
 
 def foto_dir(r: dict) -> str:
@@ -180,8 +229,15 @@ def job_photos(sku: str, inputs_dir: str | None) -> tuple[int, str]:
             meta = json.loads(z.read('transforms.json')) if 'transforms.json' in names else None
     except (zipfile.BadZipFile, OSError, ValueError):
         return 1, 'одиночная вырезка'
-    files = {f.get('file_path') for f in (meta or {}).get('frames', []) if isinstance(f, dict) and f.get('file_path') in names}
-    return (len(files), f'вырезка + zip: {len(files)} видов') if files else (1, 'zip без видов — одна вырезка')
+    shas = set()                          # виды считаем по sha содержимого: копии одного кадра — один вид (приёмка 83, P3)
+    try:
+        with zipfile.ZipFile(p) as z:
+            for f in (meta or {}).get('frames', []):
+                if isinstance(f, dict) and f.get('file_path') in names:
+                    shas.add(hashlib.sha256(z.read(f['file_path'])).hexdigest())
+    except (zipfile.BadZipFile, OSError, KeyError):
+        return 1, 'zip не читается — одна вырезка'
+    return (len(shas), f'вырезка + zip: {len(shas)} разных видов (по sha)') if shas else (1, 'zip без видов — одна вырезка')
 
 
 def parse_prep(items) -> tuple[set, list[str]]:
@@ -288,6 +344,9 @@ def gate_jobs(items: list, sku_of, say=print, who: str = '') -> list:
         say(f'ВОРОТА «несколько фото»{who}: правила не прочитаны ({type(e).__name__}: {str(e)[:120]}) — запуск отказан')
         return []
     bad = {x['sku']: x for x in rep if x['verdict'] in ('refused', 'unchecked')}
+    for x in rep:
+        if x['verdict'] == 'bypass':                  # приёмка 83, P2-б: обход не молчит — строка «ОБХОД: артикул — причина» на каждого
+            say(f'ОБХОД{who}: {x["sku"]} — {x["reason"]}')
     out = []
     for x, s in zip(items, skus):
         if s in bad:
