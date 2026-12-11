@@ -162,6 +162,13 @@ ka = np.asarray(kl)
 ok('стенка: ТВ над тумбой убран, тумба и декор остались', ka[50, 200, 3] == 0 and ka[240, 200, 3] == 255 and ka[195, 155, 3] == 255 and ki.get('keep_lowest_dropped') == 1, str(ki))
 kb, kbi = C1.role_steps(Image.fromarray(tw, 'RGBA'), 'комод', ('keep_lowest',))
 ok('другая роль: ТВ не трогаем', not kbi and np.asarray(kb)[50, 200, 3] == 255)
+ok('правило ролей: зеркало → fill_glass, стенка и тв-тумба → keep_lowest, комод → ничего',
+   C1.role_step_names('зеркало') == ('fill_glass',) and C1.role_step_names('стенка') == ('keep_lowest',) and C1.role_step_names('тв-тумба') == ('keep_lowest',) and C1.role_step_names('комод') == ())
+_saved = C1._RS
+C1._RS = {'fill_glass': {'enabled': False, 'roles': ['зеркало']}, 'keep_lowest': {'enabled': True, 'roles': ['стенка']}}
+ok('выключатель enabled=false: шаг молчит, у выключенной роли шагов нет',
+   C1.role_step_names('зеркало') == () and not C1.role_steps(img, 'зеркало', ('fill_glass',))[1] and C1.role_step_names('тв-тумба') == ())
+C1._RS = _saved
 errs = CO.check({'format': 1, 'method': 'cutout_one', 'chain_version': 'c2', 'steps': ['fill_glass'], 'pick': 'none',
                  'mask': {'source': 'birefnet-full-cpu-fp32', 'repo': CO.BIREFNET_REPO, 'revision': CO.BIREFNET_REVISION}, 'code': 'abcdef123',
                  'photo_sha256': '0' * 64, 'pixels_sha256': '1' * 64, 'created': '2026-12-10T22:00:00Z'})

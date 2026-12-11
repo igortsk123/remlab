@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import time
 
@@ -247,8 +248,28 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
 
 
 # Шаги по роли (T-20261210-forma75, CO.STEPS_OPTIONAL): включаются только явным steps; без них вырезка байт-в-байт прежняя.
-GLASS_ROLES = ('зеркало',)       # fill_glass: BiRefNet принимает стекло за фон → форма «шар» (кольцо с дужкой) или «клин» (светлое стекло внутри рамки)
-LOWEST_ROLES = ('стенка',)       # keep_lowest: на фото ТВ на стене отдельным куском над тумбой — форма нужна только у тумбы
+ROLE_STEPS_RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'rules', 'cutout-role-steps.json')   # выключатель и роли каждого шага
+_RS = None
+
+
+def step_roles(step: str) -> tuple:
+    """Роли, для которых шаг включён правилом (rules/cutout-role-steps.json: enabled + roles); выключен/нет правила — пусто (вырезка прежняя)."""
+    global _RS
+    if _RS is None:
+        try:
+            _RS = json.load(open(ROLE_STEPS_RULES, encoding='utf-8'))
+        except (OSError, ValueError):
+            _RS = {}
+    r = _RS.get(step) or {}
+    return tuple(r.get('roles') or ()) if r.get('enabled') else ()
+
+
+def role_step_names(role: str | None) -> tuple:
+    """Дополнительные шаги (CO.STEPS_OPTIONAL), включённые правилом для этой роли."""
+    r = ((role or '').split() or [''])[0]
+    return tuple(s for s in CO.STEPS_OPTIONAL if r in step_roles(s))
+
+
 GLASS_RGB = (176, 184, 190)      # нейтральный серо-голубой тон стекла: твёрдая панель, не «пустое»
 
 
@@ -316,10 +337,10 @@ def role_steps(shape: Image.Image, role: str | None, steps) -> tuple[Image.Image
     """Шаги по роли (STEPS_OPTIONAL) над готовой вырезкой; роль не из списка шага — шаг молчит."""
     info = {}
     r = ((role or '').split() or [''])[0]
-    if 'fill_glass' in steps and r in GLASS_ROLES:
+    if 'fill_glass' in steps and r in step_roles('fill_glass'):
         shape, i = fill_glass(shape)
         info.update(i)
-    if 'keep_lowest' in steps and r in LOWEST_ROLES:
+    if 'keep_lowest' in steps and r in step_roles('keep_lowest'):
         shape, i = keep_lowest(shape)
         info.update(i)
     return shape, info
@@ -376,7 +397,7 @@ def chain_native(shape: Image.Image, meta: dict) -> tuple[Image.Image, dict]:
     return cut, info
 
 
-def make_input(raw: bytes, role: str | None, steps=CO.STEPS_ALL, net: Image.Image | None = None, native: tuple | None = None):
+def make_input(raw: bytes, role: str | None, steps=None, net: Image.Image | None = None, native: tuple | None = None):
     """ВХОД ФОРМЫ из байтов фото: сырая маска (`mask_cpu`; `net` — готовая, только для тестов) → `chain_cut` → запись происхождения.
     `native` = (байты PNG, shape, meta) из `divan_alpha.native_for` — «готовая альфа магазина»: сети и чисток нет, `chain_native`, в метке источник `divan-mcp-alpha`
     (допущен только записью в `rules/cutout-mask-sources.json`; без неё `cutout_origin.check` вход откажет). Тогда `raw` не используется: исходное фото — PNG.
@@ -393,6 +414,8 @@ def make_input(raw: bytes, role: str | None, steps=CO.STEPS_ALL, net: Image.Imag
         net, mask_src, mask_w = mask_net(src)
         if mask_src == CO.MASK_SOURCE:
             cache = MC.label()         # правила кэша масок — в метке (только когда кэш включён и маска реально шла через `mask_cpu`; выключен — метка прежняя)
+    if steps is None:
+        steps = tuple(CO.STEPS_ALL) + role_step_names(role)         # набор по умолчанию + шаги, включённые правилом для роли (зеркало, стенка/тв-тумба)
     shape, cut, info = chain_cut(src, net, role=role, steps=steps)
     origin = CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'), mask_cache=cache,
                       **({'mask_source': mask_src, 'mask_weights': mask_w} if mask_src != CO.MASK_SOURCE else {}))
