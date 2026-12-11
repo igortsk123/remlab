@@ -162,20 +162,11 @@ describe("листалка сотни и панель «Доработать»",
 // Окно ✎ в самом шаблоне (T-20261211-nazvanie-ploshchad/4, замечания советника, ответ 73): ключ хранилища — на лист, имя — только печатные знаки.
 describe("хранилище правок и проверка имени в шаблоне", () => {
   const fn = (name: string): string => { const i = html.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(0); return html.slice(i, html.indexOf("\n", i)); };
-  const ключ = (search: string, pathname: string): string => new Function("location", "URLSearchParams", `${fn("areaKey")}; return areaKey();`)({ search, pathname }, URLSearchParams);
-
-  it("ключ — на лист: два листа сотни в одном браузере не делят правки; тот же лист — тот же ключ", () => {
-    const a = ключ("?p=e078-aaaa&o=K", "/test/etazhi-sotnya-a5/t/"), b = ключ("?p=e014-bbbb", "/test/etazhi-sotnya-a5/t/");
-    expect(a).toBe("tourAreas:/test/etazhi-sotnya-a5/t:e078-aaaa");
-    expect(b).not.toBe(a);
-    expect(ключ("?p=e078-aaaa", "/test/etazhi-sotnya-a5/t/index.html")).toBe(a);   // с ключом ?o= и без — одно хранилище
-    expect(ключ("", "/try/abc/tour/")).toBe("tourAreas:/try/abc/tour");           // обычный тур — по адресу страницы
-    expect(ключ("", "/try/xyz/tour/")).not.toBe(ключ("", "/try/abc/tour/"));
-  });
-
-  it("прежний общий ключ больше нигде не читается и не пишется", () => {
-    expect(html).not.toMatch(/(lsJson|lsPut)\('tourAreas'/);
-    expect(html).not.toContain("AREA_KEY");
+  it("ключ хранилища один — `tourAreas`; правки разных листов не смешиваются приставкой песочницы сотни (`trial:t41-<лист>:`, её ставит сборка страницы сотни), поэтому ключ НЕ менять: иначе сохранённые правки людей перестанут читаться", () => {
+    expect(html).toContain("var AREA_KEY='tourAreas';");
+    expect(html).not.toMatch(/function areaKey\(/);
+    // каждое чтение и запись — через AREA_KEY, второго ключа нет
+    expect([...html.matchAll(/(?:lsJson|lsPut)\(([A-Za-z_']+),/g)].map((m) => m[1]).filter((k) => /AREA|tourAreas/.test(k!))).toEqual(["AREA_KEY", "AREA_KEY"]);
   });
 
   it("имя: управляющие знаки (перенос строки, табуляция) и невидимые знаки смены направления — отказ; обычное, с дефисом, цифрой, ё, эмодзи — можно", () => {

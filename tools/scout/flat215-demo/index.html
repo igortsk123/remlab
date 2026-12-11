@@ -4589,8 +4589,8 @@ let TR_CLIP=0;                                       // номер обрезк�
 // Поправленная человеком становится ТОЧНОЙ (`area_by: "человек"`), остальные ПРИМЕРНЫЕ пересчитываются по пропорции плана, ТОЧНЫЕ — никогда: один модуль
 // на TS и Python (`lib/trial/areas-approx.ts`, a5), на страницу он приходит в бандле сцены (`RemlabScene.editArea`) и грузится только при правке. Правки
 // хранятся в браузере (`tourAreas`; у тура сотни — своё хранилище на лист), на сервер не идут. Выключатели — `tools/scout/rules/tur-ekran.json`
-// Ключ хранилища — на ЛИСТ (адрес страницы + ?p=): номера комнат на листах повторяются (hall-1, living…), общий ключ переносил имя и площадь с листа на лист. Прежний общий ключ `tourAreas` не читается и не удаляется (лист, на котором правили, не известен)
-function areaKey(){ var p=(new URLSearchParams(location.search).get('p')||'').replace(/[^a-z0-9-]/g,'').slice(0,40), w=String(location.pathname).replace(/\/index\.html$/,'').replace(/\/+$/,''); return 'tourAreas:'+w+(p?':'+p:''); }
+// Ключ один, но хранилище уже разделено по листам: песочница тура (шапка страницы, PRE=trial:t41-<лист>:) ставит приставку листа ко всем ключам localStorage — правки одного листа другому не видны
+var AREA_KEY='tourAreas';
 var AREA_CHECK=false;
 function areaRule(k){ return Object.assign({area_edit:true,area_banner:true},window.__TOUR_EKRAN||{})[k]!==false; }
 function areaIsApprox(r){ if(!r)return false; if(typeof r.area_approx==='boolean')return r.area_approx; return Array.isArray(r.flags)&&r.flags.indexOf('area_approx')>=0; }
@@ -4625,13 +4625,13 @@ function nameBad(n){ return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(n); }
 function areaRestore(){                // сохранённые правки — на данные листа, один раз; прежние значения запоминаем (сохраняем только изменённое)
   if(typeof D==='undefined'||!D||D.__areas0||!areaOn())return;
   D.__areas0={}; areaPanelRooms().forEach(r=>{D.__areas0[r.id]={a:r.areaM2,p:areaIsApprox(r),n:String(r.name||'')};});
-  const m=lsJson(areaKey(),{}); Object.keys(m).forEach(id=>{const x=m[id]; if(!x||!D.__areas0[id])return; if(x.a>0)areaSet(id,x.a,!!x.p,x.by||undefined); if(typeof x.n==='string'&&x.n.trim()&&!nameBad(x.n))nameSet(id,x.n);});
+  const m=lsJson(AREA_KEY,{}); Object.keys(m).forEach(id=>{const x=m[id]; if(!x||!D.__areas0[id])return; if(x.a>0)areaSet(id,x.a,!!x.p,x.by||undefined); if(typeof x.n==='string'&&x.n.trim()&&!nameBad(x.n))nameSet(id,x.n);});
 }
 function areaSave(){
   const m={}, z=(typeof D!=='undefined'&&D&&D.__areas0)||{};
   areaPanelRooms().forEach(r=>{const o=z[r.id]; if(!o)return; const sa=o.a!==r.areaM2||o.p!==areaIsApprox(r), sn=o.n!==String(r.name||'');
     if(sa||sn)m[r.id]={a:r.areaM2,p:areaIsApprox(r),by:r.area_by||'',...(sn?{n:String(r.name||'')}:{})};});
-  lsPut(areaKey(),m);
+  lsPut(AREA_KEY,m);
 }
 async function areaCompute(id,v){
   try{ const M=await sceneModule(); return M&&M.editArea?M.editArea(areaRoomsFor(areaPanelRooms()),id,v,null):null; }catch(e){ return null; }
