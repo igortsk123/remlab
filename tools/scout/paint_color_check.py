@@ -104,20 +104,36 @@ def _glb_json(path: str) -> dict:
         return json.loads(f.read(n))
 
 
-def _texture_transform(js: dict) -> tuple[list[float], list[float]]:
-    try:
-        bt = js['materials'][0]['pbrMetallicRoughness']['baseColorTexture']
-        t = bt.get('extensions', {}).get('KHR_texture_transform', {})
-        return list(t.get('scale', [1.0, 1.0])), list(t.get('offset', [0.0, 0.0]))
-    except (KeyError, IndexError, TypeError):
-        return [1.0, 1.0], [0.0, 0.0]
+def _material_transforms(js: dict) -> list[tuple[str, list[float], list[float]]]:
+    """По каждому материалу GLB: (имя, scale, offset) из KHR_texture_transform базового цвета (нет — единичное)."""
+    out = []
+    for m in js.get('materials') or []:
+        try:
+            t = m['pbrMetallicRoughness']['baseColorTexture'].get('extensions', {}).get('KHR_texture_transform', {})
+        except (KeyError, TypeError, AttributeError):
+            t = {}
+        if t.get('rotation'):
+            raise RuntimeError('неподдерживаемо: поворот в KHR_texture_transform')
+        out.append((m.get('name') or '', list(t.get('scale', [1.0, 1.0])), list(t.get('offset', [0.0, 0.0]))))
+    return out or [('', [1.0, 1.0], [0.0, 0.0])]
+
+
+def _pick_transform(tr: list, name: str) -> tuple[list[float], list[float]]:
+    """Преобразование UV материала этой части: по имени материала; имени нет и преобразования у материалов разные — честный отказ («не измерено»), а не чужое преобразование."""
+    same = [t for t in tr if t[0] == name] if name else []
+    if len(same) == 1:
+        return same[0][1], same[0][2]
+    if len({(tuple(t[1]), tuple(t[2])) for t in tr}) == 1:
+        return tr[0][1], tr[0][2]
+    raise RuntimeError('неподдерживаемо: у материалов разные UV-преобразования, материал части по имени не найден')
 
 
 def load_final(glb: str, tmp: str) -> dict:
-    """Итоговый GLB → {'verts' (мир), 'faces', 'uv' (glTF: v вниз, с KHR_texture_transform), 'tex' RGB uint8}. Сжатый meshopt разжимаем gltfpack (во временной папке)."""
+    """Итоговый GLB → {'verts' (мир), 'faces', 'uv' (glTF: v вниз, с KHR_texture_transform материала своей части), 'texs' [RGB uint8], 'tid' (номер текстуры на грань)}.
+    Сжатый meshopt разжимаем gltfpack (во временной папке). Часть без текстуры/UV или материал, чьё преобразование не определить, — RuntimeError → «не измерено»."""
     import trimesh
     js = _glb_json(glb)
-    scale, offset = _texture_transform(js)
+    trs = _material_transforms(js)
     src = glb
     if 'EXT_meshopt_compression' in (js.get('extensionsUsed') or []):
         exe = GLTFPACK if os.path.exists(GLTFPACK) else None
@@ -129,32 +145,47 @@ def load_final(glb: str, tmp: str) -> dict:
             raise RuntimeError('gltfpack: ' + (r.stderr or r.stdout)[-200:])
     sc = trimesh.load(src, force='scene', process=False)
     parts = sc.dump(concatenate=False)
-    v, f, uv, off = [], [], [], 0
-    tex = None
-    for g in parts:
+    v, f, uv, tid, off = [], [], [], [], 0
+    texs: list[np.ndarray] = []
+    seen: dict[int, int] = {}
+    for g in parts:                                                # у каждой части — СВОЯ текстура и своё UV-преобразование (материал части), а не первая найденная
+        img = getattr(g.visual.material, 'baseColorTexture', None)
+        if img is None or getattr(g.visual, 'uv', None) is None:
+            raise RuntimeError('неподдерживаемо: у части итогового GLB нет текстуры цвета или UV')
+        if id(img) not in seen:
+            seen[id(img)] = len(texs)
+            texs.append(np.asarray(img.convert('RGB')))
+        scale, offset = _pick_transform(trs, getattr(g.visual.material, 'name', '') or '')
+        u = np.asarray(g.visual.uv, dtype=np.float64)
+        u = np.stack([u[:, 0], 1.0 - u[:, 1]], axis=1)             # trimesh переворачивает v при чтении — возвращаем глTF-порядок (v вниз)
+        uv.append(u * np.array(scale) + np.array(offset))
         v.append(np.asarray(g.vertices))
         f.append(np.asarray(g.faces) + off)
+        tid.append(np.full(len(g.faces), seen[id(img)], dtype=np.int64))
         off += len(g.vertices)
-        u = np.asarray(g.visual.uv, dtype=np.float64).copy()
-        uv.append(u)
-        if tex is None and getattr(g.visual.material, 'baseColorTexture', None) is not None:
-            tex = np.asarray(g.visual.material.baseColorTexture.convert('RGB'))
-    if tex is None:
+    if not texs:
         raise RuntimeError('у итогового GLB нет текстуры цвета')
-    uv = np.concatenate(uv)
-    raw = np.stack([uv[:, 0], 1.0 - uv[:, 1]], axis=1)          # trimesh переворачивает v при чтении — возвращаем глTF-порядок (v вниз)
-    raw = raw * np.array(scale) + np.array(offset)
-    return {'verts': np.concatenate(v), 'faces': np.concatenate(f), 'uv': raw, 'tex': tex}
+    return {'verts': np.concatenate(v), 'faces': np.concatenate(f), 'uv': np.concatenate(uv), 'texs': texs, 'tid': np.concatenate(tid)}
 
 
 def face_colors(m: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Цвет текстуры в центре каждой грани → (Lab (F,3), площадь (F), центр (F,3))."""
-    f, v, uv, tex = m['faces'], m['verts'], m['uv'], m['tex']
-    h, w = tex.shape[:2]
+    """Цвет текстуры в центре каждой грани (текстура — своя у каждой грани: `tid` → `texs`) → (Lab (F,3), площадь (F), центр (F,3))."""
+    f, v, uv = m['faces'], m['verts'], m['uv']
+    texs = m.get('texs') or [m['tex']]
+    tid = m.get('tid')
+    if tid is None:
+        tid = np.zeros(len(f), dtype=np.int64)
     cuv = uv[f].mean(axis=1)
-    x = np.clip((cuv[:, 0] % 1.0) * w, 0, w - 1).astype(int)
-    y = np.clip((cuv[:, 1] % 1.0) * h, 0, h - 1).astype(int)
-    lab = srgb_to_lab(tex[y, x])
+    rgb = np.zeros((len(f), 3), dtype=np.uint8)
+    for k, tex in enumerate(texs):
+        sel = tid == k
+        if not sel.any():
+            continue
+        h, w = tex.shape[:2]
+        x = np.clip((cuv[sel, 0] % 1.0) * w, 0, w - 1).astype(int)
+        y = np.clip((cuv[sel, 1] % 1.0) * h, 0, h - 1).astype(int)
+        rgb[sel] = tex[y, x]
+    lab = srgb_to_lab(rgb)
     p = v[f]
     area = 0.5 * np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
     return lab, area, p.mean(axis=1)
@@ -367,7 +398,9 @@ def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo
             ce['серый'] = bool(chroma(np.array(ce['цвет_Lab'])) <= rules['color_excess']['grey_chroma_max'])
             sel = [(nm, float(ex[m].sum())) for nm, m in by_name.items() if nm not in excluded]
             ce['по_частям'] = {nm: round(v, 4) for nm, v in sorted(sel, key=lambda t: -t[1]) if v > 0.0005}
-        if sub.any():
+        if excluded:                                                # отражение стекла/зеркала остаётся на фото, а выделить его область нельзя: «цвет с фото, которого нет в модели» не проверяем
+            miss = {'доля_фото': 0.0, 'na': True, 'причина': 'стекло/зеркало: его отражение на фото не отделить'}
+        elif sub.any():
             share, col = photo_color_missing(lab[sub], area[sub], photo_px, rules)
             miss = {'доля_фото': round(share, 4), 'na': False}
             if col:
@@ -412,7 +445,7 @@ def verdict(meas: dict, rules: dict) -> dict:
     if g.get('na'):
         gaps.append('предмет на фото не выделился (белый на белом фоне?) — проверки «чужой цвет» и «цвет с фото» не сделаны')
     if cov['исключено']:
-        gaps.append('стекло/зеркало не сверяли (%s): %.0f %% площади' % (', '.join(cov['исключено']), 100 * cov['исключено_доля']))
+        gaps.append('стекло/зеркало не сверяли (%s): %.0f %% площади; отражение на фото не отделить — проверка «цвет с фото, которого нет в модели» не делалась' % (', '.join(cov['исключено']), 100 * cov['исключено_доля']))
     if gaps:
         return {'итог': 'проверено частично', 'причины': [{'проверка': 'покрытие', 'причина': t} for t in gaps], **out}
     return {'итог': 'проходит', 'причины': [], **out}
@@ -472,19 +505,29 @@ def main(argv: list[str]) -> int:
         outd = tmp_out.name
     if outd:
         os.makedirs(outd, exist_ok=True)
+    run_dir = None
+    if argv[0] == 'all':
+        run_dir = tempfile.mkdtemp(prefix='run-', dir=outd)         # отчёты ЭТОГО запуска — в своей папке: отчёт прежнего запуска за новый не принять и не стереть
+    failed = 0
     for s in skus:
         if argv[0] == 'all':
             # каждый товар — своим процессом: память не копится от товара к товару (пик одного товара ≈ 0,4 ГБ; одним процессом за 20 товаров рос до 9 ГБ)
-            subprocess.run([sys.executable, '-W', 'ignore', os.path.abspath(__file__), 'run', konv, s, '--out', outd], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            p = os.path.join(outd, s + '.json')
-            r = _read_json(p) if os.path.exists(p) else {'итог': 'не измерено', 'причины': [{'проверка': 'вход', 'причина': 'процесс разбора товара упал без отчёта'}]}
+            cp = subprocess.run([sys.executable, '-W', 'ignore', os.path.abspath(__file__), 'run', konv, s, '--out', run_dir], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            p = os.path.join(run_dir, s + '.json')
+            if cp.returncode != 0 or not os.path.exists(p):
+                failed += 1
+                r = {'итог': 'не измерено', 'причины': [{'проверка': 'вход', 'причина': 'процесс разбора товара упал (код выхода %s), отчёта этого запуска нет' % cp.returncode}]}
+            else:
+                r = _read_json(p)
         else:
             r = check_sku(konv, s, rules)
             if outd:
                 with open(os.path.join(outd, s + '.json'), 'w', encoding='utf-8') as f:
                     json.dump(r, f, ensure_ascii=False, indent=1)
         print(summary_line(s, r), flush=True)
-    return 0
+    if run_dir:
+        print('отчёты запуска: %s%s' % (run_dir, ' · упало процессов: %d' % failed if failed else ''), flush=True)
+    return 1 if failed else 0
 
 
 if __name__ == '__main__':

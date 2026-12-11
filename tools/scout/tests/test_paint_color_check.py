@@ -238,6 +238,84 @@ def test_measure_excludes_glass_and_mirror_parts():
     assert C.verdict(m, RULES)['итог'] == 'проверено частично'
 
 
+def test_glass_reflection_on_photo_does_not_make_a_reject():
+    """Codex 59 P2: стекло исключено из модели, а его отражение (синее) осталось на фото — «цвет с фото, которого нет в модели» не должен давать брак; итог — «проверено частично»."""
+    tex = _tex([(200, 120, 50), (90, 150, 200)])
+    fin = _final([((0, 0, 0), 1.0, (0.25, 0.5)), ((3, 0, 0), 1.0, (0.75, 0.5))], tex)
+    n = len(fin['faces']) // 2
+    labels = np.array([0] * n + [1] * n)
+    lab_frame = C.srgb_to_lab(np.array([[200, 120, 50]], dtype=np.uint8))[0]
+    rec = {'Frame': {'фото_Lab': lab_frame.tolist(), 'голосов': 999}}
+    blue = C.srgb_to_lab(np.array([[90, 150, 200]], dtype=np.uint8))[0]
+    px = np.vstack([lab_cloud(lab_frame, 3000, 1.0), lab_cloud(blue, 3000, 1.0)])                          # на фото: половина рамы, половина отражения в стекле
+    m = C.measure(fin, labels, {'0': 'Frame', '1': 'Glass Top'}, rec, px, RULES)
+    assert m['нет_в_модели']['na'], m['нет_в_модели']
+    r = C.verdict(m, RULES)
+    assert r['итог'] == 'проверено частично' and 'отражение' in r['причины'][0]['причина'], r
+    m2 = C.measure(fin, labels, {'0': 'Frame', '1': 'Door'}, rec, px, RULES)                                # то же без стекла (вторая часть — просто дверь) — цвет с фото, которого нет в модели, виден
+    assert not m2['нет_в_модели']['na']
+
+
+def test_load_final_each_part_has_its_own_texture_and_transform():
+    """Codex 59 P1: у каждой части свой материал — красный куб и синий куб читаются своими цветами, а не первой найденной текстурой; своё UV-преобразование у каждого материала."""
+    import trimesh
+    from PIL import Image
+    red, blue = (220, 30, 30), (30, 30, 220)
+    boxes = []
+    for i, c in enumerate((red, blue)):
+        b = trimesh.creation.box(extents=[1, 1, 1])
+        b.apply_translation([3 * i, 0, 0])
+        im = Image.fromarray(np.full((8, 8, 3), c, dtype=np.uint8))
+        b.visual = trimesh.visual.TextureVisuals(uv=np.tile([0.5, 0.5], (len(b.vertices), 1)), material=trimesh.visual.material.PBRMaterial(name='m%d' % i, baseColorTexture=im))
+        boxes.append(b)
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'two.glb')
+        trimesh.Scene(boxes).export(p)
+        fin = C.load_final(p, d)
+        lab, area, cen = C.face_colors(fin)
+        want = C.srgb_to_lab(np.array([red, blue], dtype=np.uint8))
+        left, right = cen[:, 0] < 1.5, cen[:, 0] >= 1.5
+        assert left.any() and right.any()
+        assert np.abs(lab[left] - want[0]).max() < 1.0 and np.abs(lab[right] - want[1]).max() < 1.0, (lab[left][:1], lab[right][:1], want)
+    # материалы с разными преобразованиями, а имя материала части найти нельзя — честный отказ, не чужое преобразование
+    tr = [('a', [1.0, 1.0], [0.0, 0.0]), ('b', [2.0, 2.0], [0.0, 0.0])]
+    try:
+        C._pick_transform(tr, 'нет такого')
+        raise AssertionError('неоднозначное преобразование должно давать отказ')
+    except RuntimeError:
+        pass
+    assert C._pick_transform(tr, 'b') == ([2.0, 2.0], [0.0, 0.0])
+
+
+def test_all_does_not_take_a_stale_report_after_a_crash():
+    """Codex 59 P1: процесс товара упал (код 1), в `--out` лежит старый «проходит» — в таблице «не измерено», общий код ≠ 0, старый отчёт не тронут."""
+    import io
+    import json
+    import contextlib
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, 'glb'))
+        open(os.path.join(d, 'glb', 'sku1.glb'), 'wb').close()
+        out = os.path.join(d, 'out')
+        os.makedirs(out)
+        old = os.path.join(out, 'sku1.json')
+        with open(old, 'w', encoding='utf-8') as f:
+            json.dump({'sku': 'sku1', 'итог': 'проходит', 'причины': [], 'измерено': {'части': 1.0}}, f)
+
+        class Dead:
+            returncode = 1
+        real = C.subprocess.run
+        C.subprocess.run = lambda *a, **k: Dead()
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = C.main(['all', d, '--out', out])
+        finally:
+            C.subprocess.run = real
+        txt = buf.getvalue()
+        assert rc != 0 and 'не измерено' in txt and 'проходит' not in txt, (rc, txt)
+        assert json.load(open(old, encoding='utf-8'))['итог'] == 'проходит'                                    # старый отчёт на месте
+
+
 def test_load_final_labels_and_check_sku_on_synthetic_glb():
     """Чтение настоящего GLB (UV, текстура, Lab), перенос меток по ближайшей грани и весь check_sku на папке в раскладке конвейера."""
     import json
