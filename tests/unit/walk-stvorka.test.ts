@@ -311,17 +311,39 @@ describe("створка двери — преграда в прогулке", (
       expect(clearStartOfLeaves({ ...area, bodyCm: BODY_CM }, far)).toBe(far);
     });
 
-    it("крошечная комната без места для `canStand` (lastResort): точка отодвигается от полотна внутри комнаты, не наружу", () => {
+    it("крошечная комната без места для `canStand` (lastResort): стоять негде — не двигаем, ни в мебель, ни наружу", () => {
       const closet = rect("k", 0, 0, 105, 55, [{ kind: "door", edge: 0, offsetCm: 25, widthCm: 60 }]);
       const area = walkArea(apt(closet));
-      const A = { ...area, bodyCm: BODY_CM, rooms: [], passages: [] };   // встать негде нигде: `canStand` всюду ложь, остаётся только «подальше от полотна»
+      const A = { ...area, bodyCm: BODY_CM, rooms: [], passages: [] };   // встать негде нигде: `canStand` всюду ложь
       const inside = (x: number, y: number): boolean => x > 0 && x < 105 && y > 0 && y < 55;
       const bad = { x: 20, y: 25 };
       expect(dist(area, bad)).toBeLessThan(10);
       expect(canStand(A, bad.x, bad.y)).toBe(false);
       const moved = clearStartOfLeaves(A, bad, inside);
-      expect(inside(moved.x, moved.y)).toBe(true);
-      expect(dist(area, moved)).toBeGreaterThan(dist(area, bad));
+      expect(moved).toEqual(bad);
+    });
+
+    // приёмка 64 (Codex): запасной поиск без canStand ставил камеру в мебель (комната 100×200, полотно по x=0, мебель x=10…100, старт (3,100) → (83,100))
+    it("старт у полотна, а дальше только мебель: в мебель не сдвигаем — остаётся стоячая точка (отодвинуться можно лишь в щели у стены)", () => {
+      const room = rect("m", 0, 0, 100, 200, []);
+      const base = walkArea(alone(room), 0, [{ x: 55, y: 100, w: 90, d: 200, rot: 0, h: 80 }], 0);
+      const area = { ...base, openLeaves: [[[0, 0], [0, 200]]] as [Pt2, Pt2][] };
+      const start = { x: 3, y: 100 };
+      expect(canStand(area, start.x, start.y)).toBe(true);
+      expect(nearOpenLeaf(area, start.x, start.y)).toBe(true);
+      expect(canStand(area, 83, 100)).toBe(false);                                        // то, куда прежний запасной поиск ставил камеру
+      const out = clearStartOfLeaves(area, start, (x, y) => x > 0 && x < 100 && y > 0 && y < 200);
+      expect(out.x).toBeLessThan(10);                                                      // в щели до мебели, не в мебели
+      expect(canStand(area, out.x, out.y)).toBe(true);
+    });
+
+    it("контроль: мебель убрана — тот же старт уходит от полотна на стоячую точку", () => {
+      const room = rect("m", 0, 0, 100, 200, []);
+      const base = walkArea(alone(room), 0, [], 0);
+      const area = { ...base, openLeaves: [[[0, 40], [0, 160]]] as [Pt2, Pt2][] };
+      const out = clearStartOfLeaves(area, { x: 3, y: 100 }, (x, y) => x > 0 && x < 100 && y > 0 && y < 200);
+      expect(nearOpenLeaf(area, out.x, out.y)).toBe(false);
+      expect(canStand(area, out.x, out.y)).toBe(true);
     });
 
     it("вьюер применяет контроль после ВСЕХ путей выбора: сразу перед постановкой камеры", () => {

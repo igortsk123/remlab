@@ -248,7 +248,7 @@ export function nearOpenLeaf(area: WalkArea, x: number, y: number, padCm = LEAF_
  * ЗАКЛЮЧИТЕЛЬНЫЙ КОНТРОЛЬ СТАРТА (приёмка 63, P2): выбранная точка старта не ближе `padCm` к открытому полотну на экране. Общий для ВСЕХ путей выбора —
  * основного (`startFrame`), запасных (дверь, мягкие проходы, «самое свободное») и `lastResort` (`walk-start.ts:doorwayFrame` в кладовке без `canStand`;
  * в сохранённом замере e067 other-1 стоял в 3 см от полотна при `stand=true`). Точка у полотна → ближайшая рядом (кольца по 5 см до 80 см), где можно стоять
- * и полотна нет; стоять негде (крошечная комната) — самая далёкая от полотен точка комнаты. Не нашлось — точка как была. `inside` — «эта точка в той же комнате»
+ * и полотна нет; стоять негде (крошечная комната) — самая далёкая от полотен из стоячих точек комнаты. Стоячих нет вовсе (комната в мебели) или лучше не нашлось — точка как была. `inside` — «эта точка в той же комнате»
  * (вьюер подаёт `walkRoomAt`; без него — любая точка зоны прогулки).
  */
 export function clearStartOfLeaves(area: WalkArea, p: { x: number; y: number }, inside?: (x: number, y: number) => boolean, padCm = LEAF_HALF_CM + 4): { x: number; y: number } {
@@ -273,7 +273,7 @@ export function clearStartOfLeaves(area: WalkArea, p: { x: number; y: number }, 
   let best = p, top = leafDist(p.x, p.y);
   ring((x, y) => {
     const d = leafDist(x, y);
-    if (d > top && here(x, y)) { top = d; best = { x, y }; }
+    if (d > top && here(x, y) && canStand(area, x, y)) { top = d; best = { x, y }; }   // только стоячие (приёмка 64): камера не встаёт в мебель; таких нет — точка как была
     return false;
   });
   return best;
@@ -361,10 +361,18 @@ function relaxLeaves(area: WalkArea): WalkArea {
   const NB: [number, number][] = [];
   for (let dj = 0; dj <= 2; dj += 1) for (let di = -2; di <= 2; di += 1) if (dj > 0 || di > 0) NB.push([di, dj]);
   let live = all.slice();
+  // «можно стоять» без полотен — ОДИН раз (комнаты, проходы, мебель — дорого: 10⁴ клеток × все предметы); на каждом проходе — только срез у живых полотен (nearLeaf, 6 см)
+  const noLeaves: WalkArea = { ...area, leaves: [] };
+  const base = new Uint8Array(nx * ny);
+  for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) base[j * nx + i] = canStand(noLeaves, x0 + i * S, y0 + j * S) ? 1 : 0;
   for (let pass = 0; pass < all.length; pass += 1) {
     const cur: WalkArea = { ...area, leaves: live };
-    const ok = new Uint8Array(nx * ny);
-    for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) ok[j * nx + i] = canStand(cur, x0 + i * S, y0 + j * S) ? 1 : 0;
+    const ok = base.slice();
+    for (const [lp, lq] of live) {
+      const iA = Math.max(0, Math.floor((Math.min(lp[0], lq[0]) - LEAF_HALF_CM - x0) / S)), iB = Math.min(nx - 1, Math.ceil((Math.max(lp[0], lq[0]) + LEAF_HALF_CM - x0) / S));
+      const jA = Math.max(0, Math.floor((Math.min(lp[1], lq[1]) - LEAF_HALF_CM - y0) / S)), jB = Math.min(ny - 1, Math.ceil((Math.max(lp[1], lq[1]) + LEAF_HALF_CM - y0) / S));
+      for (let j = jA; j <= jB; j += 1) for (let i = iA; i <= iB; i += 1) if (ok[j * nx + i] && segDist(x0 + i * S, y0 + j * S, lp, lq) < LEAF_HALF_CM) ok[j * nx + i] = 0;
+    }
     const label = new Int32Array(nx * ny).fill(-1), size: number[] = [];
     for (let s = 0; s < nx * ny; s += 1) {
       if (!ok[s] || (label[s] ?? -1) >= 0) continue;
