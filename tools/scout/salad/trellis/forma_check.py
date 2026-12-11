@@ -343,6 +343,22 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
             why.append(f'в модели провал там, где в фото предмет: кусок {s["провал_макс_кусок"]} площади')
         if s.get('лишнее_макс_кусок', 0) >= S['extra_min']:
             why.append(f'в модели лишнее вне силуэта фото: кусок {s["лишнее_макс_кусок"]} площади')
+    Rr = R.get('rear') or {}
+    if Rr.get('enabled') and role in Rr.get('roles', []):       # корпус без задней стенки (Орматек 576403): сзади видна изнанка — у закрытой мебели с задником такого нет
+        cam_r = (rep.get('силуэт') or {}).get('камера')
+        if cam_r is None:
+            unchecked.append('задняя стенка: камера не подогнана по фото — сторону «зад» не определить')
+        else:
+            import forma_rear as FR
+            zr = FR.defect(V, F, float(cam_r[0]), Rr)
+            rep['задняя_стенка'] = zr
+            if zr.get('не_проверено'):
+                unchecked.append('задняя стенка: ' + zr['не_проверено'])
+            elif zr['огрех']:
+                if Rr.get('refuse'):
+                    why.append(zr['причина'])
+                else:
+                    rep.setdefault('подсказки', []).append(zr['причина'])       # не отказ, пока замер даёт > 1 ложного (директор 11.12)
     if 'niche' in R:                         # глубина ниш (лучи вдоль фронта): считаем всегда, огрех — только там, где по типу на фото ниша
         import forma_niche as FN
         cam = (rep.get('силуэт') or {}).get('камера') or (0, 8)

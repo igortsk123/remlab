@@ -460,5 +460,45 @@ with tempfile.TemporaryDirectory() as td:
     pr2 = subprocess.run([sys.executable, '-I', '-W', 'ignore', '-c', "import sys, json; sys.path.insert(0, %r); import forma_check as F; print(F.code_version({}))" % cp], capture_output=True, text=True)
     ok('новый процесс после правки файла — уже другая версия', pr2.stdout.strip() and pr2.stdout.strip() != va, pr2.stdout[-80:] + pr2.stderr[-120:])
 
+# ── задняя стенка корпуса (Орматек 576403: сзади изнанка дверей; контроль — 125847 со сплошной спиной) ───────────────────────────────────────────────────
+import forma_rear as FR  # noqa: E402
+
+
+def cupboard(back=True, rot=0.0, shelf=True):
+    """шкаф 1,0×1,8×0,4 м: боковины, верх/низ, двери спереди (+z), спинка сзади — или без неё; повёрнут вокруг вертикали на rot градусов."""
+    W, H, D, t = 1.0, 1.8, 0.4, 0.02
+    parts = [((t, H, D), (-W / 2, 0, 0)), ((t, H, D), (W / 2, 0, 0)), ((W, t, D), (0, H / 2, 0)), ((W, t, D), (0, -H / 2, 0)), ((W, H, t), (0, 0, D / 2))]
+    if back:
+        parts.append(((W, H, t), (0, 0, -D / 2)))
+    if shelf:
+        parts.append(((W, t, D * 0.9), (0, 0.2, 0)))
+    ms = []
+    for ext, c in parts:
+        b = trimesh.creation.box(extents=ext)
+        b.apply_translation(c)
+        ms.append(b)
+    m = trimesh.util.concatenate(ms)
+    m.apply_transform(trimesh.transformations.rotation_matrix(np.radians(rot), [0, 1, 0]))
+    return np.asarray(m.vertices, float), np.asarray(m.faces)
+
+
+RR = dict(R['rear'])
+for rot in (0.0, 35.0, -40.0):
+    Vb, Fb = cupboard(True, rot)
+    Vn_, Fn_ = cupboard(False, rot)
+    d_back = FR.defect(Vb, Fb, rot, RR)
+    d_open = FR.defect(Vn_, Fn_, rot, RR)
+    ok(f'шкаф со спинкой, повёрнут на {rot:g}° — стенка есть (не огрех)', d_back['проверяли'] and not d_back['огрех'], str(d_back))
+    ok(f'шкаф БЕЗ спинки, повёрнут на {rot:g}° — «нет задней стенки»', d_open['проверяли'] and d_open['огрех'] and 'нет задней стенки' in d_open['причина'], str(d_open))
+Vb, Fb = cupboard(True, 38.0)
+Vn_, Fn_ = cupboard(False, 38.0)
+ok('камера фото на 38° от фронта корпуса (как у подгонки по силуэту): спинка есть — не огрех, нет — огрех',
+   not FR.defect(Vb, Fb, 0.0, RR)['огрех'] and FR.defect(Vn_, Fn_, 0.0, RR)['огрех'])
+ok('фронт — направление из пары, ближнее к камере фото: камера сзади (180°) — «зад» и «перед» меняются местами',
+   abs(abs(FR.front_azimuth(*cupboard(True, 0.0), 180.0)) - 180.0) < 1.0 and abs(FR.front_azimuth(*cupboard(True, 0.0), 0.0)) < 1.0)
+ok('правило rear читается: включено; refuse=true (по замеру на 75: поймала 2 из 2, зря 1 — не больше одного ложного, директор 11.12)', RR['enabled'] is True and RR['refuse'] is True)
+ok('«refuse»: при false причина уходит в подсказки, при true — в причины отказа (по коду check)',
+   "rep.setdefault('подсказки', [])" in open(os.path.join(HERE, 'forma_check.py'), encoding='utf-8').read() and "why.append(zr['причина'])" in open(os.path.join(HERE, 'forma_check.py'), encoding='utf-8').read())
+
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)
