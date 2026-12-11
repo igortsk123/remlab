@@ -3,8 +3,8 @@
 // Правило простое: внутри комнаты с отступом от стен ИЛИ в дверном проёме между комнатами.
 // Без второго условия пройти из комнаты в комнату нельзя — отступ от стены закрывает дверь.
 
-import type { Apartment, Room } from "@/contracts/apartment";
-import { walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
+import { entranceOf, isIsolatedRoom, type Apartment, type Opening, type Room } from "@/contracts/apartment";
+import { closedLeaf, walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
 import { insidePoly, type Pt } from "@/lib/viewer3d/poly-geometry";
 import { leafSegments, openingEdge, type StartOpening } from "@/lib/viewer3d/walk-start";
 import RULES from "@/tools/scout/rules/progulka-prohody.json";
@@ -225,7 +225,9 @@ function leafBarriers(a: Apartment, marginCm: number): [Pt, Pt][] {
   return rooms.flatMap((r) => {
     const outline = outlineOf(r);
     const gap = (r.poly && r.poly.length >= 3 ? polyMargin(r, marginCm) : marginCm) + LEAF_HALF_CM + 4;
-    return openingsOf(r).flatMap((o) => {
+    // полотно, закрытое в 3D (комната без соседей, вход, стена входа), не распахнуто — преграды нет: один признак `closedLeaf`
+    const closedOpts = { doorsClosed: isIsolatedRoom(a, r), entranceWall: entranceOf(r).fallbackWall };
+    return openingsOf(r).filter((o) => !closedLeaf(o as Opening, (o as { wall?: string }).wall ?? "", closedOpts)).flatMap((o) => {
       const frame = openingEdge(outline, o);
       return leafSegments(outline, [o], deg, true).filter(([hinge, end]) => walls.every(([p, q]) => {
         // стена параллельна стене двери (допуск ~3°, как в `polyPassages`)

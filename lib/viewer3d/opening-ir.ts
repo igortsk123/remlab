@@ -200,6 +200,16 @@ export function getDoorLeafDeg(): number {
 }
 
 /**
+ * ПОЛОТНО ЗАКРЫТО — ОДИН ПРИЗНАК ДЛЯ 3D И ПРОГУЛКИ (T-20261211-stvorka, приёмка 306 P1-1). Закрыто: все двери комнаты (комната без
+ * соседей — `doorsClosed` = `isIsolatedRoom`), проём — вход по флагу `isEntrance`, или стена входа по прежней эвристике (`entranceOf` →
+ * `entranceWall`). 3D (`openings.ts:buildOpenings`) рисует такое полотно закрытым, а прогулка (`walk.ts:leafBarriers`) не считает его
+ * преградой: открытая створка есть только там, где она есть на экране.
+ */
+export function closedLeaf(o: Opening, side: string, opts: { entranceWall?: string; doorsClosed?: boolean }): boolean {
+  return !!opts.doorsClosed || o.isEntrance === true || opts.entranceWall === side;
+}
+
+/**
  * УГОЛ ДВЕРИ В «ПРОГУЛКЕ» (приёмка проходов, советник 10.12, TG 3801): камера идёт сквозь проём, а полотно при 30° перекрывает его
  * середину на ~23 см (дверь 80 см) — на каждом переходе кадр упирался в створку. Поэтому в режиме прогулки межкомнатные двери открыты
  * широко (не уже 90°, прежние 99°); виды сверху, фото и 2D-план остаются на угле страницы (`getDoorLeafDeg`). Одно правило на все двери:

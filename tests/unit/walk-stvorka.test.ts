@@ -13,7 +13,10 @@ const rect = (id: string, x: number, y: number, w: number, d: number, polyOpenin
     poly: [[x, y], [x + w, y], [x + w, y + d], [x, y + d]], polyOpenings }) as unknown as Room;
 const boxed = (id: string, x: number, y: number, w: number, d: number, openings: object[]): Room =>
   ({ id, kind: "living", titleRu: id, titleEn: id, x, y, w, d, heightCm: 270, openings }) as unknown as Room;
-const apt = (...rooms: Room[]): Apartment => ({ rooms }) as unknown as Apartment;
+/** Одна комната — «комната без соседей» (3D рисует её двери закрытыми), поэтому для проверок створки ставим соседа вплотную. */
+const apt = (...rooms: Room[]): Apartment =>
+  ({ rooms: rooms.length > 1 ? rooms : [rooms[0]!, rect("nb", rooms[0]!.x + rooms[0]!.w + 10, rooms[0]!.y, 100, rooms[0]!.d, [])] }) as unknown as Apartment;
+const alone = (room: Room): Apartment => ({ rooms: [room] }) as unknown as Apartment;
 
 /** Пример Codex (ход 58): комната 300×400, дверь на ребре 1, смещение 150, ширина 80, угол 99°. */
 const door = { kind: "door", edge: 1, offsetCm: 150, widthCm: 80 };
@@ -161,6 +164,31 @@ describe("створка двери — преграда в прогулке", (
       const area = walkArea(apt(rect("c", 0, 0, 150, 200, [room])));
       const end = walk(area, { x: 40, y: 30 }, { x: 40, y: 170 });
       expect(Math.hypot(end.x - 40, end.y - 170)).toBeLessThan(5);
+    });
+  });
+
+  // приёмка 306 P1-1: полотно, закрытое в 3D (`closedLeaf`), в прогулке не преграда — иначе невидимая стена
+  describe("закрытая в 3D дверь — не преграда", () => {
+    const leaves = (a: Apartment): number => walkArea(a).leaves?.length ?? 0;
+    const south = { kind: "door", wall: "south", offsetCm: 100, widthCm: 80 };
+    const east = { kind: "door", wall: "east", offsetCm: 150, widthCm: 80 };
+
+    it("комната без соседей: преград 0 (и по контуру, и коробкой); с соседом вплотную — полотно есть", () => {
+      expect(leaves(alone(rect("a", 0, 0, 300, 400, [door])))).toBe(0);
+      expect(leaves(alone(boxed("a", 0, 0, 300, 400, [east])))).toBe(0);
+      expect(leaves(apt(rect("a", 0, 0, 300, 400, [door])))).toBe(1);
+      expect(leaves(apt(boxed("a", 0, 0, 300, 400, [east])))).toBe(1);
+    });
+
+    it("прихожая без флага входа: дверь в южной стене (стена входа) закрыта — преграды нет; в восточной — есть", () => {
+      const hall = (o: object): Room => ({ ...boxed("h", 0, 0, 300, 400, [o]), kind: "hall" }) as Room;
+      expect(leaves(apt(hall(south)))).toBe(0);
+      expect(leaves(apt(hall(east)))).toBe(1);
+      expect(leaves(apt({ ...boxed("l", 0, 0, 300, 400, [south]), kind: "living" } as Room))).toBe(1);
+    });
+
+    it("проём с isEntrance — полотно закрыто, преграды нет", () => {
+      expect(leaves(apt(rect("a", 0, 0, 300, 400, [{ ...door, isEntrance: true }])))).toBe(0);
     });
   });
 });
