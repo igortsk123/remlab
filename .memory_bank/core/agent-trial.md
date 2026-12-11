@@ -3,12 +3,12 @@ tier: 1
 topic: agent-trial
 scope: Проба агента (UK) — воркер, стадии, тур /try
 tier2: "../plans/MASTER-agent-trial.md"
-updated: 2026-12-10
+updated: 2026-12-11
 importance: high
 source: _intake/session-scratch.md
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-10
+last_verified: 2026-12-11
 review_after: 2026-12-24
 ---
 
@@ -18,8 +18,8 @@ review_after: 2026-12-24
 
 ## По коду (подробно — Tier 2, § «Справка по коду»)
 - **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/022-trial-jobs.sql` … 056; 056 — стадии verify/redraw второго прохода); лимиты ADR-0371.
-- **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`; не берёт при < 3 ГБ, ≥ 2 тяжёлых, прод не 200.
-  **Пул** (T-20261202-9, `cbbdaf524`, с 02.12 10:08): N заданий сразу, N = min((своб. ОЗУ − `TRIAL_MEM_MIN_GB`)/`TRIAL_POOL_MB_NA_LIST`,
+- **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`; не берёт при < 3 ГБ, ≥ 2 ждущих в heavy-slot, прод не 200, сбоях подряд; чтение — стоп с 60 % недели, по допуску 90 (P-072).
+  **Пул** (с 02.12): N заданий сразу, N = min((своб. ОЗУ − `TRIAL_MEM_MIN_GB`)/`TRIAL_POOL_MB_NA_LIST`,
   запас учёток по `TRIAL_POOL_PCT_NA_CHTENIE`); `TRIAL_POOL_MAX=1` — аварийно по одному.
 - **Стены:** `TRIAL_READER` (ADR-0498): `legacy` (умолч. в коде) — `pipeline.py`; `etazhi` — `try_etazhi.py`; **живой воркер — `etazhi`**.
 - **Стадии, тур, правка агентом, фото:** `conveyor.py` → `trial_demo.py` → `trial_bedroom.py`; тур `app/try/[id]/tour/`.
