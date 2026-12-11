@@ -52,7 +52,12 @@ DEV_FAIL_FRAC = 0.02         # отход контура от фото > 2 % м�
 GLASS_SHARE_MIN = 0.2        # доля стекла в силуэте меньше — отверстие рамы определено неверно (рама на пол-зеркала), отказ
 THIN_RING = 0.1              # непрозрачных пикселей меньше этой доли силуэта — вырезка = тонкое кольцо рамы
 RING_BAND, RING_INLIERS =0.08, 0.85   # кольцо без замкнутости: эллипс по пикселям, если ≥85 % пикселей лежат в полосе ±8 % радиуса
-OFFSET_IOU = 0.9             # внутренний контур с фото ≈ равномерный отступ внешнего (IoU ≥) — берём ровный отступ: на перекошенном фото (вид сбоку) рама иначе «уезжает» на одну сторону
+HALO_MAX_FRAC = 0.04         # кайма вырезки не толще 4 % меньшей стороны
+HALO_LUMA, HALO_CHROMA, HALO_DROP = 215.0, 25.0, 35.0   # кайма: светлее 215, бесцветнее 25; слой за ней темнее на 35 и больше
+HALO_FRAME_CHROMA, HALO_FRAME_DARK = 30.0, 120.0         # …и это цвет рамы: насыщенный (≥ 30) или тёмный (< 120); светлое серое стекло за белой рамой — не рама
+DECOR_REFUSE, DECOR_DEPTH = 0.04, 0.03   # выступающий декор (силуэт за рамой «отверстие + ширина рамы»): больше 4 % силуэта или глубже 3 % меньшей стороны — «резная рама», отказ
+RING_COVER = 0.97            # рама «отверстие + ширина» лежит в силуэте не меньше чем на 97 % — иначе контур настоящий (волна с овальным стеклом), правило не трогает
+OFFSET_IOU = 0.9            # внутренний контур с фото ≈ равномерный отступ внешнего (IoU ≥) — берём ровный отступ: на перекошенном фото (вид сбоку) рама иначе «уезжает» на одну сторону
 
 
 def frame_cm(w_cm: float, h_cm: float) -> float:
@@ -102,6 +107,37 @@ def orient(w: float, h: float, aspect_photo: float) -> tuple[float, float, bool]
 
 
 # ——— фото → маски ———
+def peel_halo(im):
+    """Срез светлой каймы вырезки (остаток белого фона по контуру): ведущие слои от внешнего края — светлые и бесцветные (не толще `HALO_MAX_FRAC`), а следующий слой
+    темнее на `HALO_DROP` и больше и цветной/тёмный (цвет рамы). Настоящая белая рама: за ней светлое стекло — не срезается. Возвращает копию с обнулённой прозрачностью каймы."""
+    from scipy import ndimage as ndi
+    a = im[..., 3] > 127
+    filled = ndi.binary_fill_holes(a)
+    dist = ndi.distance_transform_edt(np.pad(filled, 1))[1:-1, 1:-1]          # глубина от внешнего края (край кадра — тоже край); отверстия рамы не считаются краем
+    kmax = max(2, int(min(a.shape) * HALO_MAX_FRAC))
+    rgb = im[..., :3].astype(np.float32)
+    luma = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    chroma = rgb.max(axis=2) - rgb.min(axis=2)
+    lay = []                                                    # медианы (яркость, цветность) слоёв 1…kmax+1 от внешнего края
+    for d in range(1, kmax + 2):
+        m = a & (dist > d - 1) & (dist <= d)
+        if m.sum() < 10:
+            return im
+        lay.append((float(np.median(luma[m])), float(np.median(chroma[m]))))
+    run = 0
+    while run < kmax and lay[run][0] >= HALO_LUMA and lay[run][1] <= HALO_CHROMA:
+        run += 1                                                # ведущие светлые бесцветные слои
+    nl, nc = lay[run] if run < len(lay) else (255.0, 0.0)
+    run_l = float(np.median([x[0] for x in lay[:run]])) if run else 255.0
+    # кайма — если за светлым бесцветным слоем резко темнее И дальше цвет рамы (насыщенный) или тёмный; белая рама за которой светлое/серое стекло — не кайма
+    peel = run if (run and nl <= run_l - HALO_DROP and (nc >= HALO_FRAME_CHROMA or nl < HALO_FRAME_DARK)) else 0
+    if not peel:
+        return im
+    out = im.copy()
+    out[..., 3][a & (dist <= peel)] = 0
+    return out
+
+
 def load_cutout(path: str):
     from PIL import Image
     im = np.asarray(Image.open(path).convert('RGBA'))
@@ -109,6 +145,9 @@ def load_cutout(path: str):
     ys, xs = np.where(a)
     if len(xs) < 50:
         raise ValueError('вырезка пустая')
+    im = im[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    im = peel_halo(im)                                         # кайма цвета фона — не рама: ни габарит, ни цвет, ни ширина рамы её не берут
+    ys, xs = np.where(im[..., 3] > 127)
     return im[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
 
 
@@ -381,6 +420,7 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
     out_poly, out_kind, out_iou = shape_polygon(sil, cinfo)
     bb = (out_poly[:, 0].min(), out_poly[:, 1].min(), out_poly[:, 0].max(), out_poly[:, 1].max())      # размеры карточки — на габарит ВНЕШНЕГО контура (после выравнивания)
     notes = []
+    decor = decor_depth = 0.0
     if g.sum() < 0.05 * sil.sum():
         notes.append('отверстие рамы на фото не найдено — стекло = силуэт, сжатый на ширину рамы')
         gl_poly, gl_kind, gl_iou = out_poly.copy(), out_kind, out_iou
@@ -388,6 +428,14 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
         gl_poly = c + (out_poly - c) * max(0.2, 1 - 2 * fc / min(w_cm, h_cm))
     else:
         gl_poly, gl_kind, gl_iou = shape_polygon(g)
+        if out_kind == 'свободный' and g0.sum() >= 0.05 * sil.sum():           # внешний контур — «свободный»: не из-за ли выступающего декора вокруг простого отверстия?
+            h0_poly, h0_kind, _ = shape_polygon(g0)
+            hr = hole_ring(sil, g0, h0_poly, h0_kind) if h0_kind != 'свободный' else None
+            if hr:
+                out_poly, out_kind, out_iou, decor, decor_depth = hr['poly'], 'отверстие + рама', hr['iou'], hr['decor'], hr['depth']
+                bb = (out_poly[:, 0].min(), out_poly[:, 1].min(), out_poly[:, 0].max(), out_poly[:, 1].max())
+                fc = max(FRAME_PHOTO_MIN_CM, min(FRAME_PHOTO_MAX_CM, hr['frame_px'] / px_per_cm))
+                notes.append(f'форма рамы — по отверстию ({h0_kind}) плюс ширина рамы; выступающий декор {decor * 100:.1f} % силуэта в контур не берётся')
         # равномерная рама: если отверстие с фото почти равно внешнему контуру, сдвинутому внутрь на ширину рамы, берём ровный отступ (перекос ракурса не искажает раму)
         try:
             from shapely.geometry import Polygon as _P
@@ -407,8 +455,34 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
         y = -((p[:, 1] - bb[1]) / (bb[3] - bb[1]) * h_cm - h_cm / 2)
         return np.stack([x, y], 1)
     return {'outer': to_cm(out_poly), 'glass': to_cm(gl_poly), 'outer_kind': out_kind, 'outer_iou': round(out_iou, 3), 'glass_kind': gl_kind, 'glass_iou': round(gl_iou, 3),
-            'frame_rgb': col, 'frame_cm': round(fc, 2), 'w_cm': w_cm, 'h_cm': h_cm, 'swapped': swapped, 'notes': notes,
+            'frame_rgb': col, 'frame_cm': round(fc, 2), 'w_cm': w_cm, 'h_cm': h_cm, 'swapped': swapped, 'notes': notes, 'decor_share': round(float(decor), 3), 'decor_depth': round(float(decor_depth), 3),
             'glass_share': round(float(g.sum() / max(1, sil.sum())), 3), 'contour': cinfo, 'aspect_photo': round((bb[2] - bb[0]) / (bb[3] - bb[1]), 3)}
+
+
+def hole_ring(sil, g, hole_poly, hole_kind):
+    """Рама простого отверстия (круг, овал, прямоугольник, стадион, арка) с выступающим декором снаружи: контур = отверстие + ширина рамы (медиана расстояния от края силуэта
+    до отверстия — выступы на медиану не влияют). Берём, если эта рама лежит в силуэте не меньше чем на `RING_COVER` (иначе контур настоящий, как у волны с овальным стеклом).
+    None — правило не подходит; иначе {'poly', 'iou', 'frame_px', 'decor', 'depth'} — decor = доля силуэта за этой рамой (выступы), depth = на сколько они уходят, доля меньшей стороны."""
+    import cv2
+    from scipy import ndimage as ndi
+    from shapely.geometry import Polygon
+    edge = sil & ~cv2.erode(sil.astype(np.uint8), np.ones((3, 3), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
+    if not edge.any():
+        return None
+    fw = float(np.median(ndi.distance_transform_edt(~g)[edge]))
+    ring = Polygon(hole_poly).buffer(0).buffer(fw, join_style=2 if hole_kind == 'прямоугольник' else 1)
+    if ring.geom_type != 'Polygon' or ring.is_empty or fw < 2:
+        return None
+    pad = int(fw) + 4
+    om = np.zeros((sil.shape[0] + 2 * pad, sil.shape[1] + 2 * pad), np.uint8)
+    cv2.fillPoly(om, [np.round(np.array(ring.exterior.coords) + pad).astype(np.int32)], 1)
+    sp = np.pad(sil, pad)
+    om = om.astype(bool)
+    if (om & sp).sum() / max(1, om.sum()) < RING_COVER:
+        return None
+    out_px = sp & ~om
+    depth = float(np.percentile(ndi.distance_transform_edt(~om)[out_px], 99.5) / min(sil.shape)) if out_px.any() else 0.0           # насколько выступы уходят за раму (99,5-й процентиль — без шума края)
+    return {'poly': np.array(ring.exterior.coords)[:-1], 'iou': float((om & sp).sum() / max(1, (om | sp).sum())), 'frame_px': fw, 'decor': float(out_px.sum() / max(1, sp.sum())), 'depth': depth}
 
 
 def _offset_ring(pts, dist: float, side: float):
@@ -482,6 +556,8 @@ def refusal_reasons(r: dict) -> list[str]:
     a_card, a_ph = r['w_cm'] / r['h_cm'], r['aspect_photo']
     if abs(a_ph - a_card) / max(a_ph, a_card) > ASPECT_WARN:
         out.append(f'пропорция карточки {a_card:.2f} не сходится с фото {a_ph:.2f} (больше {int(ASPECT_WARN * 100)} %) — размеры карточки под вопросом')
+    if r.get('decor_share', 0) > DECOR_REFUSE or r.get('decor_depth', 0) > DECOR_DEPTH:
+        out.append(f'резная рама: выступающий декор ({r["decor_share"] * 100:.1f} % силуэта, уходит за раму на {r["decor_depth"] * 100:.1f} % меньшей стороны) — украшения кодом не лепим, модель без них была бы не тем товаром')
     ci = r.get('contour') or {}
     if ci and ci['steps']:
         out.append(f'ступенька на контуре: {ci["steps"]} резких изгибов разного знака рядом (радиус < {STEP_RADIUS_FRAC * 100:g} % меньшей стороны) — после сглаживания остались')
@@ -758,6 +834,61 @@ def selftest() -> bool:
         got_min = ow.exterior.distance(gw.exterior)
         check(f'рама по месту: самое узкое место как на фото ({got_min:.2f} см при {want_min:.2f}, ±30 %), а не средняя ширина {av["frame_cm"]} см', abs(got_min - want_min) <= 0.3 * want_min and got_min < 0.6 * av['frame_cm'])
         check(f'− контроль: ровный отступ на среднюю ширину в талии был бы {av["frame_cm"]} см — шире фото в {av["frame_cm"] / want_min:.1f} раза', av['frame_cm'] > 1.5 * want_min)
+    # кайма вырезки (остаток светлого фона по контуру) — не рама: срезается, цвет и габарит берутся по раме; ± контроль: настоящая белая рама остаётся белой и целой
+    with tempfile.TemporaryDirectory() as td:
+        from PIL import Image
+
+        def halo_png(fr, name, glass=(225, 230, 235)):
+            im = np.zeros((420, 320, 4), np.uint8)
+            im[..., :3], im[..., 3] = (245, 243, 240), 255                # весь прямоугольник — светлая кайма 6 px
+            im[6:-6, 6:-6, :3] = fr
+            im[36:-36, 36:-36, :3] = glass
+            pth = os.path.join(td, name)
+            Image.fromarray(im).save(pth)
+            return pth
+        pw, pwhite = halo_png((177, 133, 96), 'wood.png'), halo_png((240, 240, 240), 'white.png')
+        cw, cwhite = load_cutout(pw), load_cutout(pwhite)
+        aw, awhite = analyse(pw, 32, 42, 3.0), analyse(pwhite, 32, 42, 3.0)
+        check(f'кайма: у деревянной рамы срезана (вырезка {cw.shape[1]}×{cw.shape[0]}, было 320×420)', cw.shape[:2] == (408, 308))
+        check(f'кайма: цвет рамы — дерево, а не белое ({aw["frame_rgb"]})', max(abs(a - b) for a, b in zip(aw['frame_rgb'], (177, 133, 96))) < 10)
+        check(f'− контроль: белая рама не срезается (вырезка {cwhite.shape[1]}×{cwhite.shape[0]})', cwhite.shape[:2] == (420, 320))
+        check(f'− контроль: белая рама остаётся белой ({awhite["frame_rgb"]})', min(awhite['frame_rgb']) >= 235)
+        pg = halo_png((240, 240, 240), 'white-grey.png', glass=(150, 150, 150))
+        check('− контроль: белая рама перед тёмно-серым стеклом (нет цветной рамы за каймой) не срезается', load_cutout(pg).shape[:2] == (420, 320))
+    # выступающий декор вокруг простого отверстия: форма рамы — отверстие + ширина рамы, декор не берётся в контур; заметный декор — отказ «резная рама»; ± контроль: гладкое кольцо, волна с овальным стеклом
+    with tempfile.TemporaryDirectory() as td:
+        from PIL import Image
+
+        def ring_png(name, bumps, r_out=150, r_in=120, size=400):
+            im = np.zeros((size, size, 4), np.uint8)
+            c = size // 2
+            cv2.circle(im, (c, c), r_out, (183, 154, 100, 255), -1)
+            for k in range(4):
+                ang = math.pi / 2 * k
+                cv2.circle(im, (int(c + (r_out + bumps[0]) * math.cos(ang)), int(c + (r_out + bumps[0]) * math.sin(ang))), bumps[1], (183, 154, 100, 255), -1)
+            cv2.circle(im, (c, c), r_in, (225, 230, 235, 255), -1)
+            pth = os.path.join(td, name)
+            Image.fromarray(im).save(pth)
+            return pth
+        pd = ring_png('decor.png', (10, 22))                        # 4 выступа: центр на 10 px за кольцом, радиус 22 → уходят за раму на ~32 px (8 % стороны)
+        pp = ring_png('plain.png', (0, 1))                          # гладкое кольцо (контроль)
+        ad, ap = analyse(pd, 60, 60, 3.0), analyse(pp, 60, 60, 3.0)
+        gw = np.ptp(np.array(ad['glass'])[:, 0])
+        check(f'декор: форма рамы по отверстию, а не по силуэту с выступами (внешняя «{ad["outer_kind"]}»)', ad['outer_kind'] == 'отверстие + рама')
+        check(f'декор: стекло ≈ 0,8 рамы, как на фото 120/150 ({gw:.1f} см из 60, ±2)', abs(gw - 48) < 2)
+        check(f'декор: выступы уходят за раму ({ad["decor_depth"] * 100:.1f} % стороны) → отказ «резная рама»', any('резная рама' in x for x in refusal_reasons(ad)))
+        check(f'− контроль: гладкое кольцо — без отказа, внешняя «{ap["outer_kind"]}»', refusal_reasons(ap) == [] and ap['decor_share'] == 0 and ap['outer_kind'] in ('эллипс', 'стадион'))      # квадратный круг: эллипс и стадион совпадают
+        # волна с овальным стеклом: рама «отверстие + ширина» вылезла бы за настоящий контур — правило не берётся
+        Wp, Hp = 300, 600
+        yy = np.linspace(20, Hp - 20, 200)
+        half = 95 + 45 * np.sin((yy - 20) / (Hp - 40) * 2 * math.pi + math.pi / 2)
+        im = np.zeros((Hp, Wp, 4), np.uint8)
+        cv2.fillPoly(im, [np.round(np.vstack([np.column_stack([Wp / 2 + half, yy]), np.column_stack([Wp / 2 - half, yy])[::-1]])).astype(np.int32)], (73, 47, 32, 255))
+        cv2.ellipse(im, (Wp // 2, Hp // 2), (50, 220), 0, 0, 360, (225, 230, 235, 255), -1)
+        pv = os.path.join(td, 'wave-oval.png')
+        Image.fromarray(im).save(pv)
+        av = analyse(pv, 50, 100, 4.0)
+        check(f'− контроль: волна с овальным стеклом остаётся «{av["outer_kind"]}» (декора нет: {av["decor_share"]})', av['outer_kind'] == 'свободный' and av['decor_share'] == 0)
     print('ИТОГ', sum(ok), 'из', len(ok))
     return all(ok)
 
