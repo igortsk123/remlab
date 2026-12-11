@@ -55,6 +55,24 @@ def load_prev(path: str):
     return mod
 
 
+def lost_frame(rgb: np.ndarray, mask: np.ndarray) -> bool:
+    """Ковёр потерял СВОЮ рамку: часть контура ковра, не вошедшая в маску (кроме тонкого кольца внутреннего среза), ≥ 0,2 % контура и по цвету ближе к телу ковра, чем к фону."""
+    from scipy import ndimage as nd
+    raw, info = RM.raw_silhouette(rgb)
+    if raw is None or not mask.any() or mask.all():
+        return False
+    sil = nd.binary_fill_holes(raw)
+    rin = int(round(min(rgb.shape[:2]) * RM.RULES['edge_inset']))
+    cut = sil & ~nd.binary_dilation(mask, RM._disk(rin + 2))
+    if cut.sum() < 0.002 * sil.sum():
+        return False
+    px = rgb[..., :3].astype(np.float32)
+    body = np.median(px[nd.binary_erosion(mask, RM._disk(max(2, int(min(rgb.shape[:2]) * 0.05))))], axis=0) if nd.binary_erosion(mask, RM._disk(max(2, int(min(rgb.shape[:2]) * 0.05)))).any() else np.median(px[mask], axis=0)
+    strip = np.median(px[cut], axis=0)
+    bg = np.array(info.get('фон') or [[255, 255, 255]], np.float32)
+    return bool(float(np.min(np.linalg.norm(bg - strip, axis=1))) > float(np.linalg.norm(strip - body)))
+
+
 def put(rgb: np.ndarray, mask: np.ndarray, label: str, bad: bool) -> Image.Image:
     out = np.where(mask[..., None], rgb, np.array([255, 0, 255], np.uint8)).astype(np.uint8)
     im = Image.fromarray(out)
@@ -100,8 +118,10 @@ def main():
              'форма': info.get('форма'), 'принято': bool(info.get('ok')), 'дыры_сырой': info.get('дыры'), 'стало_выедено': round(RM.solidity_loss(nm), 4),
              'причина': info.get('причина', ''), 'съедено_было': round(float((nm & ~om).sum() / max(nm.sum(), 1)), 4),
              'логотип': bool(info.get('логотип')), 'мелочи_вне_контура': info.get('мелочи_вне_контура', 0), 'углы': info.get('углы'),
-             'угол_поворота': info.get('угол_поворота'), 'срезано_каймы_px': info.get('срезано_каймы_px', 0)}
+             'угол_поворота': info.get('угол_поворота'), 'срезано_каймы_px': info.get('срезано_каймы_px', 0), 'кромка_сохранена': info.get('кромка_сохранена', '')}
+        r['рамка_потеряна'] = lost_frame(rgb, nm)
         if pm is not None:
+            r['рамка_потеряна_прошлой'] = lost_frame(rgb, pm)
             r['схожесть_с_прошлой'] = round(float((pm & nm).sum() / max((pm | nm).sum(), 1)), 4)
             r['форма_прошлой'] = pinfo.get('форма')
         r['было_плохо'] = r['было_дыры'] > HOLE_TH or (r['форма'] in ('прямоугольный', 'круглый') and r['было_выедено'] > LOSS_TH) or r['съедено_было'] > LOSS_TH
@@ -122,6 +142,9 @@ def main():
             'с_логотипом_на_фото': sum(r['логотип'] for r in R),
             'логотип_список': [r['sku'] for r in R if r['логотип']],
             'срезана_кайма_у': sum(r['срезано_каймы_px'] > 0 for r in R),
+            'рамка_потеряна_стало': sum(r['рамка_потеряна'] for r in R),
+            'рамка_потеряна_прошлой_версией': sum(r.get('рамка_потеряна_прошлой', False) for r in R),
+            'кромка_сохранена_у': sum(bool(r['кромка_сохранена']) for r in R),
             'пороги': {'дыры': HOLE_TH, 'выедено': LOSS_TH, **RM.RULES}}
     changed = [t for t in rows if t[4] is not None and t[0]['схожесть_с_прошлой'] < CHANGED]
     if prev:

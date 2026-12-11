@@ -25,16 +25,20 @@ RULES = {
     'rect_tilt': 8.0,          # прямоугольник ищем при повороте в этих пределах, градусов
     'rect_iou': 0.96,          # тело совпадает с прямоугольником не меньше — стороны прямые, углы 90°; иначе перспектива (оболочка тела)
     'stuff_contrast': 55.0,    # предмет вне ковра — «надпись/значок», если по яркости отличается от ковра больше этого (бахрома цвета ковра не в счёт)
+    'stuff_on_ratio': 3.0,     # и не больше стольких раз превышает саму мелочь вне контура (иначе это полоса края ковра, а не надпись)
     'stuff_on_px': 25,         # его контрастный след внутри прямоугольника не меньше стольких px — лежит поверх ковра, фото не принято
     'text_max_h': 0.09,        # буква надписи: высота не больше этой доли меньшей стороны ковра (крупные мотивы узора — не буквы),
-    'text_inside': 2,          # из них на самом ковре не меньше стольких букв — надпись на ковре, фото не принято
-    'text_run': 4,             # надпись = подряд не меньше стольких значков одной высоты в один ряд (строка букв)
+    'text_inside': 1,          # из них на самом ковре не меньше стольких букв (Hometex: на угол ковра заходит 1 буква) — надпись на ковре, фото не принято
+    'text_run': 3,             # надпись = подряд не меньше стольких значков одной высоты в один ряд (строка букв)
     'stuff_px': 30,         # кусок контура вне прямоугольника не меньше стольких px — «мелочь вне контура» (надпись, значок магазина), только счёт
     'peel_tol': 30.0,          # срез каймы: точка края маски, не дальше стольких от цвета фона, — кайма
     'peel_max': 0.03,          # срез каймы не глубже этой доли меньшей стороны
     'peel_min_contrast': 40.0, # срез каймы только если сам ковёр от фона дальше этого (белый ковёр на белом фоне не режем)
     'side_tol': 9.0,           # срез по сторонам: линия у края отличается от тела ковра (расстояние по RGB) больше этого — тень/кайма
     'side_max': 0.025,         # и не глубже этой доли меньшей стороны
+    'side_flat': 14.0,         # срезаемая линия — ровная полоса: 90-й перцентиль отклонения вдоль линии от её медианы не больше этого (рисунок/кромка с узором — не режем)
+    'straight_bg': 0.85,       # прямая сторона: линию у края снимаем, пока не меньше этой доли её точек — цвета фона (прямая полоса, без выемок по светлому рисунку)
+    'text_edge': 0.04,         # надпись считаем только вне полотна и в полосе такой доли меньшей стороны у края кадра или у кромки полотна: рисунок внутри ковра буквами не считается
     'work_px': 800,            # считаем на кадре не больше этого по большей стороне
     'edge_inset': 0.008,     # срез маски внутрь от найденного края, доля меньшей стороны (кромка фото и тень)
     'ring_step': 6,           # шаг квантования цветов каймы при поиске кластеров фона
@@ -135,6 +139,9 @@ def _text_on_rug(rect: np.ndarray, px: np.ndarray, R: dict, sil: np.ndarray | No
     med = float(np.median(luma[inner]))
     con = (np.abs(luma - med) > R['stuff_contrast']) & (rect if sil is None else (rect | sil))   # буквы и на ковре, и рядом с ним (за краем)
     lab, n = ndimage.label(con, structure=np.ones((3, 3)))
+    fh, fw = rect.shape
+    edge = max(2, int(min(rh, rw) * R['text_edge']))
+    din = ndimage.distance_transform_edt(rect)                      # расстояние внутри полотна до его края: буквы на самой кромке (вперемежку с фоном) считаем
     items = []                                                      # значки: (центр x, центр y, высота) — кусочки по 6+ px, не крупнее буквы
     for i, sl in enumerate(ndimage.find_objects(lab), 1):
         if sl is None:
@@ -142,6 +149,9 @@ def _text_on_rug(rect: np.ndarray, px: np.ndarray, R: dict, sil: np.ndarray | No
         h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
         if int((lab[sl] == i).sum()) >= 6 and 5 <= h <= R['text_max_h'] * min(rh, rw) and w <= 2.0 * h:
             cx, cy = (sl[1].start + sl[1].stop) / 2, (sl[0].start + sl[0].stop) / 2
+            on_rug = bool(rect[min(int(cy), fh - 1), min(int(cx), fw - 1)])
+            if on_rug and min(cx, cy, fw - cx, fh - cy) > edge and din[min(int(cy), fh - 1), min(int(cx), fw - 1)] > edge:
+                continue                                            # внутри полотна и не у края кадра — это рисунок ковра, не буквы (ложный отказ Юник Графитовый)
             items.append((cx, cy, h, bool(rect[min(int(cy), rect.shape[0] - 1), min(int(cx), rect.shape[1] - 1)])))
     items.sort()
     best = (0, 0)                                                   # строка букв: подряд по x значки одной высоты в один ряд, зазор не больше двух высот → (длина, сколько внутри ковра)
@@ -185,7 +195,9 @@ def _stuff(sil: np.ndarray, rect: np.ndarray, px: np.ndarray, R: dict) -> tuple[
     rl, rn = ndimage.label(region, structure=np.ones((3, 3)))
     over = False
     for i in np.unique(rl[mine & region]):
-        if i and int(((rl == i) & rect).sum()) >= R['stuff_on_px']:
+        inside = int(((rl == i) & rect).sum())
+        outside = int(((rl == i) & mine).sum())
+        if i and inside >= R['stuff_on_px'] and inside <= R['stuff_on_ratio'] * max(outside, 1):     # продолжение на ковре сопоставимо с самой мелочью; длинная полоса вдоль всей стороны — край самого ковра (Юник)
             over = True
     return n, over
 
@@ -219,7 +231,49 @@ def _peel_background(mask: np.ndarray, px: np.ndarray, cents: list, R: dict) -> 
     return out, int(round(float(edt[drop].max())))
 
 
-def _peel_sides(mask: np.ndarray, px: np.ndarray, R: dict) -> tuple[np.ndarray, list]:
+def _peel_background_straight(mask: np.ndarray, px: np.ndarray, cents: list, R: dict) -> tuple[np.ndarray, int]:
+    """Срез цвета фона у ПРЯМОУГОЛЬНОГО ковра — только линиями: с каждой стороны снимаем крайние строки/столбцы, пока не меньше straight_bg их точек цвета фона
+    (не глубже peel_max). Светлый рисунок у края (белая полоса узора) такую долю фона не даёт — выемок нет, край прямой. Ковёр, близкий к фону по цвету, не режем."""
+    from scipy import ndimage
+    ys, xs = np.nonzero(mask)
+    if not cents or not len(xs):
+        return mask, 0
+    c = np.array(cents, np.float32)
+    dist_bg = np.min(np.linalg.norm(px.astype(np.float32)[:, :, None, :] - c[None, None], axis=3), axis=2)
+    h, w = mask.shape
+    inner = ndimage.binary_erosion(mask, _disk(max(2, int(min(h, w) * 0.05))))
+    if not inner.any() or float(np.median(dist_bg[inner])) < R['peel_min_contrast']:
+        return mask, 0
+    x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+    pmax = max(1, int(min(h, w) * R['peel_max']))
+    like = dist_bg <= R['peel_tol']
+
+    def frac(kind: str, d: int) -> float:
+        if kind in 'lr':
+            col = x0 + d if kind == 'l' else x1 - d
+            m_, b_ = mask[y0:y1 + 1, col], like[y0:y1 + 1, col]
+        else:
+            row = y0 + d if kind == 't' else y1 - d
+            m_, b_ = mask[row, x0:x1 + 1], like[row, x0:x1 + 1]
+        n = len(m_)
+        a, z = int(0.2 * n), int(0.8 * n)
+        m_, b_ = m_[a:z], b_[a:z]
+        return float(b_[m_].mean()) if m_.sum() >= 0.3 * len(m_) else 0.0
+    cut = {}
+    for kind in 'lrtb':
+        k = 0
+        while k < pmax and frac(kind, k) >= R['straight_bg']:
+            k += 1
+        cut[kind] = k
+    out = mask.copy()
+    out[:, :x0 + cut['l']] = False
+    out[:, x1 - cut['r'] + 1:] = False
+    out[:y0 + cut['t'], :] = False
+    out[y1 - cut['b'] + 1:, :] = False
+    return (out, max(cut.values())) if out.any() else (mask, 0)
+
+
+def _peel_sides(mask: np.ndarray, px: np.ndarray, R: dict, cents: list | None = None, kept: list | None = None) -> tuple[np.ndarray, list]:
     """Срез по сторонам по ФАКТУ цвета: у каждой стороны снимаем крайние линии, пока их цвет заметно отличается от тела ковра (мягкая тень и светлая кайма карточки —
     не цвет фона, но и не ковёр), не глубже side_max от меньшей стороны. Тело — полоса за этой глубиной. → (маска, [слева, справа, сверху, снизу] px)."""
     ys, xs = np.nonzero(mask)
@@ -241,13 +295,29 @@ def _peel_sides(mask: np.ndarray, px: np.ndarray, R: dict) -> tuple[np.ndarray, 
             return np.median(f[y0 + d, xa:xb], axis=0)
         return np.median(f[y1 - d, xa:xb], axis=0)
 
+    def flat(kind: str, d: int) -> float:
+        """Ровность линии: 90-й перцентиль отклонения её точек от медианы линии (полоса фона/тени ровная, узор и кромка с рисунком — нет)."""
+        if kind in 'lr':
+            ln = f[ya:yb, x0 + d] if kind == 'l' else f[ya:yb, x1 - d]
+        else:
+            ln = f[y0 + d, xa:xb] if kind == 't' else f[y1 - d, xa:xb]
+        return float(np.percentile(np.linalg.norm(ln - np.median(ln, axis=0), axis=1), 90))
+    bgc = np.array(cents, np.float32) if cents else None
     cut = []
     for kind in 'lrtb':
         ref = np.median(np.stack([lines(kind, d) for d in range(dmax + 2, dmax + 9)]), axis=0)
         k = 0
         while k <= dmax and float(np.linalg.norm(lines(kind, k) - ref)) > R['side_tol']:
             k += 1
-        cut.append(k if k <= dmax else 0)                              # не дошли до тела за dmax — не режем (край ковра по цвету не отличить)
+        k = k if k <= dmax else 0                                      # не дошли до тела за dmax — не режем (край ковра по цвету не отличить)
+        if k:
+            strip = np.median(np.stack([lines(kind, d) for d in range(k)]), axis=0)
+            far_bg = bgc is not None and float(np.min(np.linalg.norm(bgc - strip, axis=1))) > float(np.linalg.norm(strip - ref))
+            if far_bg and kept is not None:
+                kept.append(kind)
+            if far_bg or max(flat(kind, d) for d in range(k)) > R['side_flat']:
+                k = 0                                                  # полоса ближе к ковру, чем к фону (тёмная рамка, кромка своего цвета), или с рисунком — родная кромка, не трогаем
+        cut.append(k)
     out = mask.copy()
     out[:, :x0 + cut[0]] = False
     out[:, x1 - cut[1] + 1:] = False
@@ -374,10 +444,15 @@ def _rug_mask(rgb: np.ndarray, R: dict) -> tuple[np.ndarray, dict]:
     if rin >= 1:
         eroded = ndimage.binary_erosion(mask, _disk(rin))
         mask = eroded if eroded.any() else mask
-    mask, sides = _peel_sides(mask, px, R)                                    # тень и светлая кайма карточки по сторонам — по цвету
-    mask, peeled = _peel_background(mask, px, info.get('фон') or [], R)       # кайма цвета фона по краю маски — по факту цвета, а не по ширине
+    kept: list = []
+    mask, sides = _peel_sides(mask, px, R, info.get('фон') or [], kept)             # тень и светлая кайма карточки по сторонам — по цвету, только полоса фона/тени
+    if shape == 'прямоугольный' and info.get('углы') == 90:
+        mask, peeled = _peel_background_straight(mask, px, info.get('фон') or [], R)   # у прямоугольного край остаётся прямым: линии, а не куски
+    else:
+        mask, peeled = _peel_background(mask, px, info.get('фон') or [], R)   # кайма цвета фона по краю маски — по факту цвета, а не по ширине
     info.update({'форма': shape, 'ok': True, 'причина': '', 'охват_оболочки': round(hull_fill, 3), 'плотность': round(solidity, 3), 'эллипс': round(iou, 3),
-                 'срезано_каймы_px': peeled, 'срезано_по_сторонам_px': sides})
+                 'срезано_каймы_px': peeled, 'срезано_по_сторонам_px': sides,
+                 'кромка_сохранена': ''.join({'l': 'Л', 'r': 'П', 't': 'В', 'b': 'Н'}[c] for c in kept)})
     return mask, info
 
 
