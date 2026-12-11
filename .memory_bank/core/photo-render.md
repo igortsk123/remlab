@@ -3,7 +3,7 @@ tier: 1
 topic: photo-render
 scope: Фото по кнопке — рендер, «Улучшить», машина Salad
 tier2: "../domain/viz-fidelity-playbook.md"
-updated: 2026-11-19
+updated: 2026-12-11
 importance: high
 source: manual
 status: working
@@ -35,4 +35,4 @@ last_verified: 2026-12-01
 **Заказ из тура:** ключ `sku.pid` (`tools/scout/product_pid.py:pid_of`); карточка — сперва из предметов варианта
 (`tools/scout/render_snapshot.py:_item`), замена переносит `pid` (урок 732).
 **Ожидание (ADR-0439):** заказ живёт вне окна — `index.html:ordersResume`. Ключ тура = страницы — ADR-0442, урок 726; скорость — ADR-0444.
-10.12 (TG 4596): тёплой не держать; до запуска — «Запускается рендер…», потом %; задержки — диск exit-fi < 5 ГБ (507).
+10.12 (TG 4596): тёплой не держать; «Запускается рендер…», потом %; задержки — 507 exit-fi, очередь (урок 1294).
