@@ -156,6 +156,39 @@ _facts = PC.facts
 PC.facts = lambda p: _facts(p) if p == MAIN else dict(_facts(p), bytes=_facts(p)['bytes'] + F['bytes'])   # кандидат «весит» на вес основной больше
 refuse('вес больше основной', BIGGER, 'вес')
 PC.facts = _facts
+
+
+# ——— приёмка 70, P2: метка (stamp) увеличивает файл; вес проверяют у ПОМЕЧЕННОГО. Копия на несколько байт легче основной до метки и тяжелее после неё ———
+def padded_just_below(src, target_bytes, name):
+    """Копия GOOD с добавкой в asset.extras: размер файла от target_bytes−8 до target_bytes (метка main_sha256 добавит ≈ 90 Б и перешагнёт основную)."""
+    js0, bn = RM.parse_glb(open(src, 'rb').read())
+    best = None
+    base = len(RM.write_glb(js0, bn))
+    n0 = max(0, target_bytes - base - 40)                      # «pad» добавит ≈ n + 12 Б; ищем точнее в узком окне, а не перебором с нуля
+    for n in range(n0, n0 + 60):
+        js = json.loads(json.dumps(js0))
+        js.setdefault('asset', {}).setdefault('extras', {})['pad'] = 'x' * n
+        blob = RM.write_glb(js, bn)
+        if len(blob) > target_bytes:
+            break
+        best = blob
+        if len(blob) >= target_bytes - 8:
+            break
+    p = os.path.join(TMP, name)
+    open(p, 'wb').write(best)
+    return p
+
+
+NEAR = padded_just_below(GOOD, F['bytes'], 'near.glb')
+nb = PC.facts(NEAR)['bytes']
+ok('заготовка «чуть легче основной»: до метки не тяжелее, после метки тяжелее', F['bytes'] - 8 <= nb <= F['bytes'] and nb + 80 > F['bytes'], f"основная {F['bytes']} Б, заготовка {nb} Б")
+refuse('вес копии после метки больше основной (метка увеличила файл)', NEAR, 'вес')
+res_near = run(NEAR)
+ok('  такая копия не уходит телефону: телефон = основная, -tel нет', res_near['used'] == 'main' and res_near['path'] == MAIN and not os.path.exists(dst), str(res_near))
+if os.path.exists(dst):
+    os.remove(dst)
+res_ok = run(GOOD)
+ok('  хорошая копия и после переноса проверки принята, вес помеченного ≤ основной', res_ok['used'] == 'phone' and os.path.getsize(dst) <= F['bytes'] and PC.stamped_sha(dst) == sha(MAIN), str(res_ok))
 refuse('упаковщик ничего не выдал', None, 'упаковщик отказал')
 
 

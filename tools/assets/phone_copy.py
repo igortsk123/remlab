@@ -176,12 +176,13 @@ def make(main: str, rule_path: str | None = None, pack=None, extents=_extents, f
                     got = facts(new)['tris']
                     out['rows'].append({'se': err, 'доля': round(ratio, 4), 'граней': got})
                     if got <= r['max_triangles']:
+                        main_sha = sha256_file(main)
+                        stamp(new, main_sha)                            # метка увеличивает файл — вес проверяем уже у помеченного, того, что уйдёт телефону (приёмка 70, P2)
                         probs = verify(main, new, r, extents, lost)
                         if probs:
                             reasons.append('проверка: ' + '; '.join(probs))
                             break
-                        out['main_sha256'] = sha256_file(main)
-                        stamp(new, out['main_sha256'])
+                        out['main_sha256'] = main_sha
                         os.replace(new, dst)
                         out.update(used='phone', path=dst, reason='', **{'phone_tris': got, 'phone_bytes': os.path.getsize(dst)})
                         return out
