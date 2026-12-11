@@ -73,6 +73,15 @@ describe("pravit (чистая функция)", () => {
     expect(back.pravki).toEqual([]);
   });
 
+  it("площади соседей от устаревшей вкладки (drugie) не затирают площадь, которую человек поправил сам (ответ 73, P2)", () => {
+    // кухня p0-r2 уже поправлена человеком (другая вкладка): 7,0; устаревшая вкладка правит гостиную и шлёт для кухни своё «примерное» 6,5
+    const b = BAZA();
+    Object.assign(komnaty(b)[2]!, { areaM2: 7, area_approx: false, area_by: "человек" });
+    const r = pravit(b, [], { komnata: "p0-r1", ploshchad: 21.4, drugie: [{ komnata: "p0-r2", ploshchad: 6.5, primernaya: true }, { komnata: "p0-r0", ploshchad: 4.9, primernaya: true }] });
+    if ("error" in r) throw new Error(r.error);
+    expect(komnaty(r).map((x) => [x.name, x.areaM2, x.area_by ?? null])).toEqual([["Прихожая", 4.9, null], ["Гостиная", 21.4, "человек"], ["Кухня", 7, "человек"]]);   // кухня 7 цела, прихожая пересчитана
+  });
+
   it("«Как было» после правки одного имени не трогает примерные площади соседей от других правок (найдено на стенде р.9)", () => {
     const a = pravit(BAZA(), [], { komnata: "p0-r1", ploshchad: 21.4, drugie: [{ komnata: "p0-r2", ploshchad: 6.5, primernaya: true }] });
     if ("error" in a) throw new Error(a.error);
@@ -136,7 +145,7 @@ describe("ручка /ruchnaya", () => {
     expect(t?.pravki.find((x) => x.komnata === "p0-r1")).toMatchObject({ name: "Спальня", areaM2: 21.4 });
     expect((await post({ ...REQ, request_id: "req-00000003", baza: 3, kak_bylo: true })).status).toBe(201);
     t = await turIPravki(STR, "e001");
-    expect(t).toBeNull();                                          // всё как на листе: нечего накладывать
+    expect(t).toEqual({ versiya: 4, tur: null, pravki: [] });       // всё как на листе: накладывать нечего, но версия известна странице
   });
 
   it("пустое имя и 61 знак — отказ; ровно 60 — можно; площадь без смысла — отказ", async () => {
@@ -167,5 +176,10 @@ describe("ручка /ruchnaya", () => {
     expect(dorabotkaRuchnaya.safeParse({ ...REQ, komnata: "living", baza: 1, name: "А" }).success).toBe(false);
     expect(dorabotkaRuchnaya.safeParse({ ...REQ, baza: 1, name: "А", lishnee: 1 }).success).toBe(false);
     expect(dorabotkaRuchnaya.safeParse({ ...REQ, baza: 1, kak_bylo: true, name: "А" }).success).toBe(false);
+  });
+
+  it("имя — только печатные знаки: перенос строки, табуляция, знаки смены направления, разделитель строк — отказ; обычное, с дефисом, цифрой, эмодзи — можно", () => {
+    for (const x of ["А\nБ", "А\tБ", "\u202Eмот", "А\u200Eб", "А\u2066б", "А\u2028Б", "А\u0000"]) expect(dorabotkaRuchnaya.safeParse({ ...REQ, baza: 1, name: x }).success, JSON.stringify(x)).toBe(false);
+    for (const x of ["Гостиная", "Спальня 2", "Кабинет-студия", "Ёлочная", "Детская 🧸"]) expect(dorabotkaRuchnaya.safeParse({ ...REQ, baza: 1, name: x }).success, x).toBe(true);
   });
 });

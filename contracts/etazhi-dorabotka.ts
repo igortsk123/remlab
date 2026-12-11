@@ -102,7 +102,8 @@ export const dorabotkaRuchnaya = z.object({
   /** Показанная сейчас версия листа (как у `dorabotkaIn.baza`). */
   baza: versiya.default(1),
   komnata: z.string().regex(/^p\d{1,2}-r\d{1,3}$/),
-  name: z.string().trim().min(1).max(RUCHNAYA_NAME_MAX).optional(),
+  // 1–60 знаков, только печатные: без управляющих (перенос строки, табуляция) и невидимых знаков смены направления текста — то же правило у страницы (nameBad в index.html)
+  name: z.string().trim().min(1).max(RUCHNAYA_NAME_MAX).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u).optional(),
   ploshchad: z.number().finite().gt(0).max(RUCHNAYA_M2_MAX).optional(),
   /** Площади других комнат после пересчёта примерных — как их насчитала страница тем же модулем (`lib/trial/areas-approx.ts`), чтобы сервер и страница не разошлись. */
   drugie: z.array(z.object({

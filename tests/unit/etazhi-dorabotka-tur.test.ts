@@ -69,17 +69,18 @@ describe("тур версии листа", () => {
     expect((await reshit({ id, delo: "ostavit" })).status).toBe(200);
     const r = await get(q);
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ ok: true, tur: TUR });
+    expect(await r.json()).toEqual({ ok: true, versiya: 2, tur: TUR });
     expect((await reshit({ stranica: STR, list: "e001", delo: "vernut", versiya: 1 })).status).toBe(200);
     expect((await get(q)).status).toBe(404);
     expect((await reshit({ stranica: STR, list: "e001", delo: "vernut", versiya: 2 })).status).toBe(200);
     expect((await (await get(q)).json()).tur.marker).toBe("tur-versii-2");
   });
 
-  it("версия оставлена, а тура воркер не собрал — 404 (страница возьмёт файл листа), а не тур чужой версии", async () => {
+  it("версия оставлена, а тура воркер не собрал — ответ без тура (страница возьмёт файл листа), а не тур чужой версии", async () => {
     const id = await sdelat("e002");
     await reshit({ id, delo: "ostavit" });
-    expect((await get(`stranica=${STR}&list=e002&tur=1`)).status).toBe(404);
+    const j = await (await get(`stranica=${STR}&list=e002&tur=1`)).json();
+    expect(j).toEqual({ ok: true, versiya: 2 });                              // 200 без тура: страница берёт файл листа, а версию запоминает для «устарело»
   });
 
   it("тур каждого листа свой; версия 3 заменяет тур версии 2", async () => {

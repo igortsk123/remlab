@@ -336,14 +336,18 @@ export function sdelatSotnyu(o: Opcii): void {
 
   // ── ручная правка названия и площади: окно ✎ страницы (index.html, `areaEdit`) шлёт её сюда; с ключом она идёт новой версией листа на сервер ──
   // Страница после успеха перезагружается сама — как после «Оставить»: данные листа тогда берутся из тура показанной версии с ручными правками (`?tur=1`).
+  // Основа — версия, с которой страница ЗАГРУЖЕНА (её запомнила ранняя подмена данных в шапке — window.__etazhiVersiya; нет — версия при запуске), а не свежая:
+  // вкладка, открытая до чужой правки, получает от сервера «устарело» и не затирает чужое (замечание советника, ответ 73, P2).
+  let zagruzhena: number | null = null;
   (window as unknown as { __etazhiRuchnaya?: RuchnayaMost }).__etazhiRuchnaya = async ({ rid, ...pravka }) => {
-    await obnovit();
-    return api.ruchnaya({ list, baza: sost.tekushaya, request_id: rid, ...pravka });
+    const baza = (window as unknown as { __etazhiVersiya?: number }).__etazhiVersiya ?? zagruzhena ?? sost.tekushaya;
+    return api.ruchnaya({ list, baza, request_id: rid, ...pravka });
   };
 
   // ── запуск ──────────────────────────────────────────────────────────────────────────────────────────────
   void (async () => {
     await obnovit();
+    zagruzhena = sost.tekushaya;
     const z = aktivnyj();
     if (z && idyot(z.status)) startOprosa();
   })();

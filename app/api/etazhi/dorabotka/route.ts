@@ -45,7 +45,7 @@ export async function GET(req: Request): Promise<Response> {
   }
   if (p.get("tur") === "1") {                                                   // тур показанной версии (страница сотни); версия 1 или тура нет — 404 no_tur, страница берёт свой файл
     const tur = await turIPravki(stranica, list);                               // `pravki` — ручные правки названий и площадей поверх тура (T-20261211-nazvanie-ploshchad)
-    return tur ? trialJson({ ok: true, ...(tur.tur ? { tur: tur.tur } : {}), ...(tur.pravki.length ? { pravki: tur.pravki } : {}) }) : fail(404, "no_tur");
+    return tur ? trialJson({ ok: true, versiya: tur.versiya, ...(tur.tur ? { tur: tur.tur } : {}), ...(tur.pravki.length ? { pravki: tur.pravki } : {}) }) : fail(404, "no_tur");
   }
   return trialJson({ ok: true, ...(await sostoyanieLista(stranica, list)) });
 }

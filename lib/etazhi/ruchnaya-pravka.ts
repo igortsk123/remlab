@@ -79,7 +79,8 @@ export function pravit(baza: Sborka, bazovye: DorabotkaPravka[], p: Pravit): Pra
       if (celPlana) celPlana.area = p.ploshchad;
       for (const d of p.drugie ?? []) {
         const r = vse.find((x) => x.id === d.komnata);
-        if (r && r !== cel) { r.areaM2 = d.ploshchad; r.area_approx = d.primernaya; }
+        // площадь, которую человек поправил сам (в другой вкладке), чужим пересчётом не затирается
+        if (r && r !== cel && r.area_by !== OT_CHELOVEKA) { r.areaM2 = d.ploshchad; r.area_approx = d.primernaya; }
       }
     }
   }

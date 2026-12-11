@@ -19,11 +19,12 @@ function nalozhit(D,pr){var P=(D.trial&&D.trial.panels)||[],A=D.apartment_rooms|
   pr.forEach(function(q){var tr=null; P.forEach(function(pn){(pn.rooms||[]).forEach(function(r){if(r&&r.src_id===q.komnata)tr=r;});}); if(!tr||typeof q.name!=='string')return;
     tr.name=q.name; if(q.areaM2!=null)tr.areaM2=q.areaM2; tr.area_approx=!!q.area_approx; if(q.area_by)tr.area_by=q.area_by;
     A.forEach(function(a){if(a&&a.id===tr.id){a.titleRu=q.name; a.titleEn=q.name; a.name_src=q.name; if(q.areaM2!=null)a.areaM2=q.areaM2; a.area_approx=!!q.area_approx; if(q.area_by)a.area_by=q.area_by;}});
-    var g=G[tr.id]; if(!g)return; var was=g.title_ru, ar=q.areaM2!=null?' '+q.areaM2:'';
-    [g,D.room&&D.room.title_ru===was?D.room:null].forEach(function(t){if(!t)return; t.title_ru=q.name+ar+(ar?' м²':''); t.title_en=q.name+ar+(ar?' m²':''); t.title=t.title_ru; t.name_src=q.name;});});}
+    var g=G[tr.id]; if(!g)return; var was=g.title_ru, ar=q.areaM2!=null?String(q.areaM2):'', ren=!q.bylo||q.bylo.name!==q.name;
+    [g,D.room&&D.room.title_ru===was?D.room:null].forEach(function(t){if(!t)return; var en=ren?q.name:String(t.title_en||'').replace(/\s[\d.,]+\s*m²$/,''); t.title_ru=q.name+(ar?' '+ar.replace('.',',')+' м²':''); t.title_en=en+(ar?' '+ar+' m²':''); t.title=t.title_ru; if(ren)t.name_src=q.name;});});}
 var F=window.fetch;window.fetch=function(i,x){var u=String(i&&i.url||i); if(u!=='demo-data.json')return F.call(window,i,x);
   var url='/api/etazhi/dorabotka?'+new URLSearchParams({o:o,stranica:m[1],list:p,tur:'1'}), J=function(D){return new Response(JSON.stringify(D),{status:200,headers:{'content-type':'application/json'}});};
-  return F.call(window,url,{cache:'no-store',referrerPolicy:'origin'}).then(function(r){return r.ok?r.json():null;}).then(function(j){
+  return F.call(window,url,{cache:'no-store',referrerPolicy:'origin'}).then(function(r){if(r.ok)return r.json(); if(r.status===404)window.__etazhiVersiya=1; return null;}).then(function(j){
+    if(j&&j.versiya>0)window.__etazhiVersiya=j.versiya;   /* версия, с которой страница ЗАГРУЖЕНА: мост шлёт её серверу как основу — вкладка, открытая на старой версии, получает «устарело», а не затирает чужую правку */
     var pr=j&&Array.isArray(j.pravki)?j.pravki:[]; if(pr.length)window.__etazhiPravki=pr;
     if(j&&j.tur){if(pr.length)nalozhit(j.tur,pr); return J(j.tur);}
     if(!pr.length)return F.call(window,i,x);
@@ -4588,7 +4589,8 @@ let TR_CLIP=0;                                       // номер обрезк�
 // Поправленная человеком становится ТОЧНОЙ (`area_by: "человек"`), остальные ПРИМЕРНЫЕ пересчитываются по пропорции плана, ТОЧНЫЕ — никогда: один модуль
 // на TS и Python (`lib/trial/areas-approx.ts`, a5), на страницу он приходит в бандле сцены (`RemlabScene.editArea`) и грузится только при правке. Правки
 // хранятся в браузере (`tourAreas`; у тура сотни — своё хранилище на лист), на сервер не идут. Выключатели — `tools/scout/rules/tur-ekran.json`
-var AREA_KEY='tourAreas';
+// Ключ хранилища — на ЛИСТ (адрес страницы + ?p=): номера комнат на листах повторяются (hall-1, living…), общий ключ переносил имя и площадь с листа на лист. Прежний общий ключ `tourAreas` не читается и не удаляется (лист, на котором правили, не известен)
+function areaKey(){ var p=(new URLSearchParams(location.search).get('p')||'').replace(/[^a-z0-9-]/g,'').slice(0,40), w=String(location.pathname).replace(/\/index\.html$/,'').replace(/\/+$/,''); return 'tourAreas:'+w+(p?':'+p:''); }
 var AREA_CHECK=false;
 function areaRule(k){ return Object.assign({area_edit:true,area_banner:true},window.__TOUR_EKRAN||{})[k]!==false; }
 function areaIsApprox(r){ if(!r)return false; if(typeof r.area_approx==='boolean')return r.area_approx; return Array.isArray(r.flags)&&r.flags.indexOf('area_approx')>=0; }
@@ -4601,6 +4603,14 @@ function areaApprox(id){ const r=areaPanelRooms().find(x=>x.id===id); if(r)retur
 function areaSet(id,v,approx,by){      // площадь — в обе таблицы: панель (план) и реестр (карточки, подписи)
   areaPanelRooms().filter(x=>x.id===id).forEach(r=>{r.areaM2=v; r.area_approx=approx; if(by)r.area_by=by;});
   ((D&&D.apartment_rooms)||[]).filter(x=>x.id===id).forEach(r=>{r.areaM2=v; r.area_approx=approx; if(by)r.area_by=by;});
+  titleSet(id);
+}
+// Подпись комнаты в 3D (`rooms_geo[id].title_*`, `room`): «<название> <площадь> м²», по-русски с запятой («17,3»), по-английски с точкой. Английское название не трогаем, пока человек не переименовал комнату
+function titleSet(id){
+  const g=D&&D.rooms_geo&&D.rooms_geo[id], r=areaPanelRooms().find(x=>x.id===id); if(!g||!r)return;
+  const n=String(r.name||'').trim(), a=r.areaM2>0?String(r.areaM2):'', o=(D.__areas0||{})[id], ren=!o||o.n!==n, was=g.title_ru;
+  const enBase=ren?n:String(g.title_en||'').replace(/\s[\d.,]+\s*m²$/,'');
+  [g,D.room&&D.room.title_ru===was?D.room:null].forEach(t=>{if(!t)return; t.title_ru=n+(a?' '+a.replace('.',',')+' м²':''); t.title_en=enBase+(a?' '+a+' m²':''); t.title=t.title_ru; if(ren)t.name_src=n;});
 }
 // НАЗВАНИЕ КОМНАТЫ (T-20261211-nazvanie-ploshchad, владелец TG 5237/5284): правится в том же окне ✎, что и площадь. Меняется только подпись: панель плана, реестр комнат,
 // подписи 3D (`rooms_geo`, `room`). Тип комнаты (`kind`), мебель и геометрия — как были.
@@ -4608,20 +4618,20 @@ function nameOf(id){ const r=areaPanelRooms().find(x=>x.id===id); return r?Strin
 function nameSet(id,n){
   areaPanelRooms().filter(x=>x.id===id).forEach(r=>{r.name=n;});
   ((D&&D.apartment_rooms)||[]).filter(x=>x.id===id).forEach(r=>{r.titleRu=n; r.titleEn=n; r.name_src=n;});
-  const g=D&&D.rooms_geo&&D.rooms_geo[id], tail=(s,re)=>(re.exec(String(s||''))||[''])[0];
-  if(!g)return; const was=g.title_ru;
-  [g,D.room&&D.room.title_ru===was?D.room:null].forEach(t=>{if(!t)return; t.title_ru=n+tail(t.title_ru,/\s[\d.,]+\s*м²$/); t.title_en=n+tail(t.title_en,/\s[\d.,]+\s*m²$/); t.title=t.title_ru; t.name_src=n;});
+  titleSet(id);
 }
+// Название: только печатные знаки — без управляющих (перенос строки, табуляция) и невидимых знаков смены направления текста; 1–60 знаков (то же правило у сервера, `contracts/etazhi-dorabotka.ts`)
+function nameBad(n){ return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(n); }
 function areaRestore(){                // сохранённые правки — на данные листа, один раз; прежние значения запоминаем (сохраняем только изменённое)
   if(typeof D==='undefined'||!D||D.__areas0||!areaOn())return;
   D.__areas0={}; areaPanelRooms().forEach(r=>{D.__areas0[r.id]={a:r.areaM2,p:areaIsApprox(r),n:String(r.name||'')};});
-  const m=lsJson(AREA_KEY,{}); Object.keys(m).forEach(id=>{const x=m[id]; if(!x||!D.__areas0[id])return; if(x.a>0)areaSet(id,x.a,!!x.p,x.by||undefined); if(typeof x.n==='string'&&x.n.trim())nameSet(id,x.n);});
+  const m=lsJson(areaKey(),{}); Object.keys(m).forEach(id=>{const x=m[id]; if(!x||!D.__areas0[id])return; if(x.a>0)areaSet(id,x.a,!!x.p,x.by||undefined); if(typeof x.n==='string'&&x.n.trim()&&!nameBad(x.n))nameSet(id,x.n);});
 }
 function areaSave(){
   const m={}, z=(typeof D!=='undefined'&&D&&D.__areas0)||{};
   areaPanelRooms().forEach(r=>{const o=z[r.id]; if(!o)return; const sa=o.a!==r.areaM2||o.p!==areaIsApprox(r), sn=o.n!==String(r.name||'');
     if(sa||sn)m[r.id]={a:r.areaM2,p:areaIsApprox(r),by:r.area_by||'',...(sn?{n:String(r.name||'')}:{})};});
-  lsPut(AREA_KEY,m);
+  lsPut(areaKey(),m);
 }
 async function areaCompute(id,v){
   try{ const M=await sceneModule(); return M&&M.editArea?M.editArea(areaRoomsFor(areaPanelRooms()),id,v,null):null; }catch(e){ return null; }
@@ -4906,6 +4916,7 @@ function areaEdit(id){
     const n=nm.value.trim(), v=areaParse(inp.value), len=[...n].length;
     if(!len){q('err').textContent=T('Введите название','Enter a name'); nm.focus(); return;}
     if(len>60){q('err').textContent=T('Название — не длиннее 60 знаков','The name must be at most 60 characters'); nm.focus(); return;}
+    if(nameBad(n)){q('err').textContent=T('В названии — только обычные знаки, без переносов и невидимых символов','Use plain characters only: no line breaks or invisible symbols'); nm.focus(); return;}
     if(!v){q('err').textContent=T('Введите число больше нуля','Enter a number above zero'); inp.focus(); return;}
     const nameCh=n!==cur, areaCh=v!==r.areaM2||ap;     // менять можно одно из двух; ничего не менялось — просто закрыть
     if(!nameCh&&!areaCh){close(); return;}

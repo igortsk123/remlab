@@ -18,7 +18,7 @@ function prognat(o: { search: string; path?: string; embed?: boolean; ekran?: Re
     if (u.startsWith("/api/etazhi/dorabotka")) {
       if (o.api === "obryv") return Promise.reject(new Error("net"));
       const a = o.api ?? { status: 404, body: "{}" };
-      return Promise.resolve({ ok: a.status === 200, json: () => Promise.resolve(JSON.parse(a.body)) });
+      return Promise.resolve({ ok: a.status === 200, status: a.status, json: () => Promise.resolve(JSON.parse(a.body)) });
     }
     return Promise.resolve({ ok: true, body: `orig:${u}`, json: () => Promise.resolve(structuredClone(o.orig ?? {})) });
   };
@@ -26,7 +26,7 @@ function prognat(o: { search: string; path?: string; embed?: boolean; ekran?: Re
   const win: Record<string, unknown> = { fetch: F, __TOUR_EKRAN: o.ekran ?? { dorabotka: true }, __EMBED: o.embed };
   const loc = { search: o.search, pathname: o.path ?? "/test/etazhi-sotnya-a5/t/" };
   new Function("window", "location", "URLSearchParams", "Response", rannij)(win, loc, URLSearchParams, Resp);
-  return { fetch: win.fetch as (i: string) => Promise<{ body?: string }>, calls };
+  return { fetch: win.fetch as (i: string) => Promise<{ body?: string }>, calls, win };
 }
 const KEY = "K".repeat(40);
 const TUR = { ok: true, tur: { rooms_geo: [1], marker: "novaya-versiya" } };
@@ -80,6 +80,23 @@ describe("ранняя подмена данных листа (страница 
   });
   const ПРАВКА = { komnata: "p0-r1", name: "Спальня", areaM2: 21.4, area_approx: false, area_by: "человек", bylo: { name: "Гостиная", areaM2: 17.3, area_approx: false, area_by: null } };
 
+  it("версия, с которой страница загружена, запоминается: ответ 200 — её номер, 404 — первая, обрыв — не известна (мост тогда берёт версию при запуске)", async () => {
+    const mk = async (api: Otvet | "obryv") => { const s = prognat({ search: `?p=e001&o=${KEY}`, orig: ДАННЫЕ(), api }); await s.fetch("demo-data.json"); return s.win.__etazhiVersiya; };
+    expect(await mk({ status: 200, body: JSON.stringify({ ok: true, versiya: 5, pravki: [ПРАВКА] }) })).toBe(5);
+    expect(await mk({ status: 200, body: JSON.stringify({ ok: true, versiya: 3 }) })).toBe(3);
+    expect(await mk({ status: 404, body: "{}" })).toBe(1);
+    expect(await mk("obryv")).toBeUndefined();
+  });
+
+  it("3D: правка одной площади — подпись «Гостиная 18,8 м²» (запятая), английское название прежнее; переименование — новое имя в обоих", async () => {
+    const mk = async (pr: unknown) => { const s = prognat({ search: `?p=e001&o=${KEY}`, orig: ДАННЫЕ(), api: { status: 200, body: JSON.stringify({ ok: true, pravki: [pr] }) } }); return JSON.parse((await s.fetch("demo-data.json")).body!); };
+    const a = await mk({ ...ПРАВКА, name: "Гостиная", areaM2: 18.8 });
+    expect(a.rooms_geo.living).toMatchObject({ title_ru: "Гостиная 18,8 м²", title_en: "Living room 18.8 m²" });
+    expect(a.room.title_ru).toBe("Гостиная 18,8 м²");
+    const b = await mk(ПРАВКА);
+    expect(b.rooms_geo.living).toMatchObject({ title_ru: "Спальня 21,4 м²", title_en: "Спальня 21.4 m²" });
+  });
+
   it("только правки (тура нет): названия и площадь — поверх файла листа; тип, мебель, другие комнаты — как были", async () => {
     const s = prognat({ search: `?p=e001&o=${KEY}`, orig: ДАННЫЕ(), api: { status: 200, body: JSON.stringify({ ok: true, pravki: [ПРАВКА] }) } });
     const D = JSON.parse((await s.fetch("demo-data.json")).body!);
@@ -88,8 +105,8 @@ describe("ранняя подмена данных листа (страница 
     expect(D.trial.panels[0].rooms[1]).toEqual(was.trial.panels[0]!.rooms[1]);
     expect(D.apartment_rooms[0]).toMatchObject({ titleRu: "Спальня", titleEn: "Спальня", name_src: "Спальня", areaM2: 21.4, kind: "living" });
     expect(D.apartment_rooms[1]).toEqual(was.apartment_rooms[1]);
-    expect(D.rooms_geo.living).toMatchObject({ title_ru: "Спальня 21.4 м²", title_en: "Спальня 21.4 m²", w: 331 });
-    expect(D.room.title_ru).toBe("Спальня 21.4 м²");
+    expect(D.rooms_geo.living).toMatchObject({ title_ru: "Спальня 21,4 м²", title_en: "Спальня 21.4 m²", w: 331 });
+    expect(D.room.title_ru).toBe("Спальня 21,4 м²");
     expect(D.variants).toEqual(was.variants);
   });
 
@@ -139,5 +156,31 @@ describe("листалка сотни и панель «Доработать»",
 
   it("выключатель по умолчанию не задан (RU.dorabotka берётся только из tur-ekran.json)", () => {
     expect(html).toContain("var RU=Object.assign({pager:true,sheet_beside:true,plan_zoom:true,mebel_knopka:true},window.__TOUR_EKRAN||{});");
+  });
+});
+
+// Окно ✎ в самом шаблоне (T-20261211-nazvanie-ploshchad/4, замечания советника, ответ 73): ключ хранилища — на лист, имя — только печатные знаки.
+describe("хранилище правок и проверка имени в шаблоне", () => {
+  const fn = (name: string): string => { const i = html.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(0); return html.slice(i, html.indexOf("\n", i)); };
+  const ключ = (search: string, pathname: string): string => new Function("location", "URLSearchParams", `${fn("areaKey")}; return areaKey();`)({ search, pathname }, URLSearchParams);
+
+  it("ключ — на лист: два листа сотни в одном браузере не делят правки; тот же лист — тот же ключ", () => {
+    const a = ключ("?p=e078-aaaa&o=K", "/test/etazhi-sotnya-a5/t/"), b = ключ("?p=e014-bbbb", "/test/etazhi-sotnya-a5/t/");
+    expect(a).toBe("tourAreas:/test/etazhi-sotnya-a5/t:e078-aaaa");
+    expect(b).not.toBe(a);
+    expect(ключ("?p=e078-aaaa", "/test/etazhi-sotnya-a5/t/index.html")).toBe(a);   // с ключом ?o= и без — одно хранилище
+    expect(ключ("", "/try/abc/tour/")).toBe("tourAreas:/try/abc/tour");           // обычный тур — по адресу страницы
+    expect(ключ("", "/try/xyz/tour/")).not.toBe(ключ("", "/try/abc/tour/"));
+  });
+
+  it("прежний общий ключ больше нигде не читается и не пишется", () => {
+    expect(html).not.toMatch(/(lsJson|lsPut)\('tourAreas'/);
+    expect(html).not.toContain("AREA_KEY");
+  });
+
+  it("имя: управляющие знаки (перенос строки, табуляция) и невидимые знаки смены направления — отказ; обычное, с дефисом, цифрой, ё, эмодзи — можно", () => {
+    const bad = new Function(`${fn("nameBad")}; return nameBad;`)() as (n: string) => boolean;
+    for (const x of ["А\nБ", "А\tБ", "\u202Eмот", "А\u200Eб", "А\u2066б", "А\u2028Б", "А\u0000"]) expect(bad(x), JSON.stringify(x)).toBe(true);
+    for (const x of ["Гостиная", "Спальня 2", "Кабинет-студия", "Ёлочная", "Детская 🧸"]) expect(bad(x), x).toBe(false);
   });
 });

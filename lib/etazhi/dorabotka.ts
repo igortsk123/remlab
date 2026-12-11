@@ -314,7 +314,7 @@ export function turTekushij(stranica: string, list: string, now = new Date()): P
  * Тур показанной версии и ручные правки комнат поверх него (страница накладывает их на данные тура). Ручная версия своего тура не хранит:
  * тур — от версии `tur_ot` (null — файл на странице, `tur: null`). Нечего подставлять (версия 1, чужая страница, нет ни тура, ни правок) — null.
  */
-export function turIPravki(stranica: string, list: string, now = new Date()): Promise<{ tur: Record<string, unknown> | null; pravki: DorabotkaPravka[] } | null> {
+export function turIPravki(stranica: string, list: string, now = new Date()): Promise<{ versiya: number; tur: Record<string, unknown> | null; pravki: DorabotkaPravka[] } | null> {
   return poOcheredi(async () => {
     if (!znakomayaStranica(stranica) || !dorabotkaSlug.safeParse(list).success) return null;
     const tek = await tekushayaVersiya(stranica, list);
@@ -325,7 +325,7 @@ export function turIPravki(stranica: string, list: string, now = new Date()): Pr
     if (!itog) return null;
     const pravki = itog.pravki ?? [];
     const tur = itog.tur ?? (itog.tur_ot ? ostavlena(itog.tur_ot)?.tur ?? null : null);
-    return tur || pravki.length ? { tur: tur ?? null, pravki } : null;
+    return { versiya: tek, tur: tur ?? null, pravki };      // versiya — с какой версией страница загружена: ручная правка идёт от неё (устарела — «устарело»)
   });
 }
 
