@@ -57,6 +57,23 @@ def test_statusy():
         assert raises(K.KontraktError, K.Rezultat('proshla', dollary=-1).proverit), 'минус деньги'
 
 
+def test_vyhod_para_put_sha():
+    """Шаг может отдать выход как запись паспорта [путь, sha] — принимается как путь; чужой sha — нарушение; пара, паспорт принимает."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        fayl = zapisat_fayl(os.path.join(d, 'x', 'glb.glb'), 'glb')
+        sha = K.sha_fayla(fayl)
+        r = K.Rezultat('proshla', vyhod={'glb': [fayl, sha]})
+        assert r.vyhod == {'glb': fayl} and r.proverit()
+        assert K.Rezultat('proshla', vyhod={'glb': (fayl, '')}).vyhod == {'glb': fayl}
+        assert raises(K.KontraktError, K.Rezultat, 'proshla', vyhod={'glb': [fayl, 'ab' * 32]}), 'sha не тот'
+        assert raises(K.KontraktError, K.Rezultat('proshla', vyhod={'glb': [os.path.join(d, 'net'), sha]}).proverit), 'файла нет'
+        assert raises(K.KontraktError, K.Rezultat('proshla', vyhod={'glb': [1, 2, 3]}).proverit), 'не пара'
+        papka = os.path.join(d, 'tovar')
+        p = P.Pasport.otkryt(papka, NOMER)
+        p.zapisat_shag('c', K.Rezultat('proshla', vyhod={'glb': [fayl, sha]}), 'h', PORYADOK)
+        assert p.sha_vyhoda('glb') == sha
+
+
 def test_tovar_fayl():
     with remlab_tmp.tmpdir('konv-') as d:
         t = K.Tovar(NOMER, os.path.join(d, '112923_10588882839817258224'))
