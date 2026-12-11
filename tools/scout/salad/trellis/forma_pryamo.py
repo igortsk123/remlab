@@ -18,7 +18,8 @@ MIN_STEP_DEG = 0.3
 
 
 ROUND_CIRC_MIN = 0.90          # «круглое» — по КОНТУРУ ПЛАНА (вид сверху): 4π·площадь/периметр² выпуклой оболочки; круг 1,0, шестиугольник 0,91, квадрат 0,785, прямоугольник 0,5×0,4 — 0,776
-PARALLEL_TOL = 5.0             # противоположные грани коробки: непараллельность больше этого — отказ (трапеция, клин: Сайрис обувница, Неста)
+PARALLEL_TOL = 10.0            # противоположные грани коробки: непараллельность больше этого — отказ (клин: Сайрис обувница 14°); 5–10° — «глазом» (Орматек шкаф-купе, Велди, Неста, Трейвис — директору на глаз)
+PARALLEL_EYE = 5.0
 PLAN_FILL_ROTATE = 0.70        # поворот плана по наименьшему прямоугольнику — от этого заполнения (Могенс 0,71); «свободная форма» для углов — ниже PLAN_FILL_MIN
 PLAN_FILL_MIN = 0.75          # заполнение наименьшего прямоугольника плана: ниже — свободная форма (трапеция, столешница-«амёба»), прямоугольник плана не опора
 PLAN_YAW_MAX = 3.0             # поворот плана после выпрямления больше этого — «глазом» (предмет стоит не фасадом вперёд)
@@ -274,8 +275,8 @@ def affine_fix(V, F, max_deg=8.0):
     if tsh < TOP_SHARE_MIN:
         return None, f'верхняя грань мала ({tsh:.2f} < {TOP_SHARE_MIN})'
     wedge = max(_nonparallel(side, s1), _nonparallel(side, s2))
-    if wedge > PARALLEL_TOL:
-        return None, f'противоположные грани не параллельны ({wedge}° > {PARALLEL_TOL:g}°) — клин/трапеция, аффинно не лечится'
+    if wedge > PARALLEL_EYE:
+        return None, f'противоположные грани не параллельны ({wedge}° > {PARALLEL_EYE:g}°) — клин/трапеция, аффинно не лечится'
     dev = {'перед_бок': abs(_ang(s1, s2) - 90.0), 'перед_верх': abs(_ang(s1, top) - 90.0), 'бок_верх': abs(_ang(s2, top) - 90.0)}
     worst = max(dev.values())
     if worst > max_deg:
@@ -327,7 +328,9 @@ def guard(ang, R, straightened=False, kind=None):
         unm.extend('глазом: ' + w.replace('углы формы косые: ', 'углы ') for w in why if w.startswith('углы формы косые'))
         why = [w for w in why if not w.startswith('углы формы косые')]
     wedge = max(ang.get('непараллельно_перед', 0.0), ang.get('непараллельно_бок', 0.0))
-    if (not rnd) and not free and kind != 'eye' and wedge > float(R.get('parallel_tol', PARALLEL_TOL)):       # трапеция/клин: противоположные грани не параллельны — отказ (Сайрис обувница, Неста; директор 11.12)
+    if (not rnd) and not free and kind != 'eye' and float(R.get('parallel_eye', PARALLEL_EYE)) < wedge <= float(R.get('parallel_tol', PARALLEL_TOL)):
+        unm.append(f'глазом: противоположные грани не параллельны на {wedge}° (от {R.get("parallel_eye", PARALLEL_EYE):g}° до отказа {R.get("parallel_tol", PARALLEL_TOL):g}°) — слабый клин, решает глаз')
+    if (not rnd) and not free and kind != 'eye' and wedge > float(R.get('parallel_tol', PARALLEL_TOL)):       # трапеция/клин: противоположные грани не параллельны — отказ (Сайрис обувница 14°; директор 11.12)
         why.append(f'форма клином: противоположные грани не параллельны на {wedge}° (допуск {R.get("parallel_tol", PARALLEL_TOL):g}°) (forma_pryamo.py)')
     if (not rnd) and not free and abs(ang.get('поворот_плана', 0.0)) > float(R.get('plan_yaw_max', PLAN_YAW_MAX)) and ang.get('заполнение_плана', 0) >= PLAN_FILL_MIN:
         unm.append(f'глазом: план повёрнут на {ang["поворот_плана"]}° относительно осей — предмет стоит не фасадом вперёд (допуск {R.get("plan_yaw_max", PLAN_YAW_MAX):g}°)')

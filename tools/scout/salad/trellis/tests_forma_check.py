@@ -768,7 +768,7 @@ ex = _isl(isl_main, isl_far)
 ok('п.2: кусок внутри габарита тела, но с зазором ≥ 5 % габарита, доля ≥ 2 % — «оторван» (лишний кусок с зазором)', bool(ex) and ex[0].get('зазор_доля', 0) >= 0.05, str(ex))
 ok('п.2: кусок почти касается тела (зазор ≈ 1 %) — не отказ', not _isl(isl_main, isl_near), str(_isl(isl_main, isl_near)))
 # трапеция / клин: противоположные грани не параллельны
-def trapezoid(h=0.5, top_half=0.9):
+def trapezoid(h=0.5, top_half=0.85):
     P = [(-1.0, 0.0), (1.0, 0.0), (top_half, 1.0), (-top_half, 1.0)]
     Vt = np.array([(x, y0, z) for y0 in (0.0, h) for x, z in P], float)
     Ft = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7)] + [(i, (i + 1) % 4, 4 + (i + 1) % 4) for i in range(4)] + [(i, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
@@ -778,9 +778,14 @@ def trapezoid(h=0.5, top_half=0.9):
 Vt_, Ft_ = trapezoid()
 at_ = FY.angles(Vt_, Ft_)
 wt_, ut_ = FY.guard(at_, _R, straightened=True)
-ok('трапеция в плане (бока клином ≈ 11°): противоположные грани не параллельны — отказ «клином»', max(at_.get('непараллельно_перед', 0), at_.get('непараллельно_бок', 0)) > 5 and any('клином' in x for x in wt_), str((at_, wt_)))
+ok('трапеция в плане (бока клином ≈ 17° > 10°): противоположные грани не параллельны — отказ «клином»', max(at_.get('непараллельно_перед', 0), at_.get('непараллельно_бок', 0)) > 5 and any('клином' in x for x in wt_), str((at_, wt_)))
 At_, it_ = FY.affine_fix(Vt_, Ft_, 8.0)
 ok('affine_fix: трапеция — не правим (клин аффинно не лечится)', At_ is None, str(it_))
+Vtw, Ftw = trapezoid(0.5, 0.95)                                                  # слабый клин ≈ 5,7°: не отказ (иначе годные шкафы-купе уходят на переделку за деньги), а «глазом»
+atw = FY.angles(Vtw, Ftw)
+wtw, utw = FY.guard(atw, _R, straightened=True)
+ok('слабый клин 5–10° — не отказ, «глазом: противоположные грани не параллельны»', 5.0 < max(atw.get('непараллельно_перед', 0), atw.get('непараллельно_бок', 0)) <= 10.0 and not any('клином' in x for x in wtw)
+   and any(x.startswith('глазом') and 'не параллельны' in x for x in utw), str((atw, wtw, utw)))
 wb_, _ = verdict(*box_mesh((1.6, 0.9, 0.4), 20.0, 8.0))
 ok('прямой ящик: «клином» нет', not any('клином' in x for x in wb_))
 
