@@ -46,6 +46,9 @@ HUNYUAN — С HDD НЕ УДАЛЯЕТСЯ НИКОГДА (T-20261207-19, вла
 всю папку-кандидата (`hunyuan_in`, в hdd_candidates и prune_one). Имена заданы в коде: правилом rules и ссылками из кода это не выключается.
 ХРАНИТЬ ВСЕГДА (T-20261207-19, директор 07.12): эталоны (`*etalon*`, `*эталон*`, в т.ч. vrn-etalony), замороженное (`*zamoroz*`), ручная разметка (`*razmetk*`) и сырьё листов
 (`*ru-plans*_raw`, `ru-plans*/_raw`), сырой сбор (`*brauzer-sbor*`, `*_raw` внутри `*sbor*`), снимок фида `gdeslon_raw` — папка или файл с таким именем где угодно внутри кандидата `--prune-hdd` держит всю папку (`keep_in`, там же). Имена тоже в коде.
+СБОЙ ОДНОЙ ПАПКИ (11.12, T-20261211-krugovye): перенос и удаление не падают целиком — код выхода всегда 0 (иначе юнит обрывается и второй шаг, чистка второго диска, не запускается); каждая неудавшаяся папка —
+строка «❗ …: причина» и ОДНА общая тревога на проход (`fail_alert`), которая повторяется каждую ночь, пока причина не снята. Каталог без права записи внутри (`_klyuch` режим 500) → отказ ДО копирования
+(`readonly_dirs`: раньше rsync копировал и падал с кодом 23 на удалении исходника, на HDD оставалась недокопия); stderr rsync попадает в строку (`rsync_cause`). Права скрипт не меняет — решение владельца.
 Переопределения для проверки: LOGS_ARCHIVE_RULES (файл правил), LOGS_ARCHIVE_REPO (репозиторий для поиска ссылок)."""
 from __future__ import annotations
 
@@ -847,7 +850,13 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None) -> tuple[bo
     kp = keep_in(p)
     if kp:
         return False, f'❗ {n}: хранить всегда ({kp}) — отказ удалять'
-    shutil.rmtree(p)
+    ro = readonly_dirs(p)
+    if ro:
+        return False, f'❗ {n}: {ro_reason(ro)} — удаление не начато'
+    try:
+        shutil.rmtree(p)
+    except OSError as e:                                             # сбой одной папки не роняет проход: часть могла уже уйти — разбор руками
+        return False, f'❗ {n}: удаление прервалось ({type(e).__name__}: {str(e)[:100]}) — разбор руками'
     link = os.path.join(os.path.expanduser(r['src']), n)
     note = ''
     if os.path.islink(link) and os.path.realpath(link) == os.path.realpath(p) or (os.path.islink(link) and os.readlink(link) == p):
@@ -924,6 +933,37 @@ def hdd_free_gb(dst: str) -> float:
     return st.f_bavail * st.f_frsize / GB
 
 
+def _run_rsync(cmd: list) -> tuple[int, str]:
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    return p.returncode, p.stderr or ''
+
+
+def readonly_dirs(path: str, limit: int = 3) -> list:
+    """Непустые каталоги внутри path без права записи (режим 500 у `_klyuch`: ключ слепой оценки запирают от правок): из них нельзя ни убрать файлы (rsync --remove-source-files → код 23),
+    ни снести дерево (shutil.rmtree → PermissionError). Права не меняем — это решение владельца. → до `limit` путей относительно path."""
+    out = []
+    for dp, dn, fn in os.walk(path, followlinks=False):
+        if (dn or fn) and not os.access(dp, os.W_OK | os.X_OK):
+            out.append(os.path.relpath(dp, path))
+            if len(out) >= limit:
+                break
+    return out
+
+
+def ro_reason(ro: list) -> str:
+    return 'внутри каталог без права записи (' + ', '.join(ro) + ') — файлы из него не убрать (rsync код 23); нужно `chmod -R u+w` этих каталогов — решение владельца'
+
+
+def rsync_cause(err: str) -> str:
+    """Причина из stderr rsync: первая строка с ошибкой; «Permission denied» — по-русски."""
+    lines = [ln.strip() for ln in (err or '').splitlines() if ln.strip().startswith('rsync')]
+    if not lines:
+        return ''
+    if any('Permission denied' in ln for ln in lines):
+        return ' (нет прав: ' + lines[0][:140] + ')'
+    return ' (' + lines[0][:160] + ')'
+
+
 def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, live=None) -> tuple[bool, str]:
     """Перенос одной папки: перепроверка → rsync → пустые каталоги → ссылка. (успех, строка). Данные удаляет только rsync после успешной копии."""
     p, n, dst = c['path'], c['name'], r['dst']
@@ -947,12 +987,16 @@ def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, 
     free = hdd_free_gb(dst)
     if free < need:
         return False, f'❗ {n}: на HDD свободно {free:.0f} ГБ, нужно {need:.0f} — пропуск'
+    ro = readonly_dirs(p)
+    if ro:                                                           # 11.12: _klyuch (режим 500) — rsync копирует, но убрать из него исходные файлы не может → код 23 каждую ночь и недокопия на HDD
+        return False, f'❗ {n}: {ro_reason(ro)} — перенос не начат, данные на месте'
     target = os.path.join(dst, n)
     os.makedirs(target, exist_ok=True)
     cmd = ['rsync', '-aH', '--remove-source-files', p + '/', target + '/']
-    rc = (rsync or (lambda cm: subprocess.run(cm, capture_output=True, text=True).returncode))(cmd)
+    res = (rsync or _run_rsync)(cmd)
+    rc, err = res if isinstance(res, tuple) else (res, '')
     if rc != 0:
-        return False, f'❗ {n}: rsync вернул {rc} — ссылки нет, данные на месте и частично на HDD'
+        return False, f'❗ {n}: rsync вернул {rc}{rsync_cause(err)} — ссылки нет, данные на месте и частично на HDD'
     for dp, dn, fn in os.walk(p, topdown=False, followlinks=False):
         try:
             os.rmdir(dp)                                      # только пустой; непустой — исключение, оставляем
@@ -1120,14 +1164,22 @@ def worktrees_report(r: dict, repo: str, now: float | None = None, busy=None, as
     return 0
 
 
-def alert(text: str) -> None:
+def alert(text: str, tg: bool = True) -> None:
     try:
         sys.path.insert(0, HERE)
         import disk_guard as DG
         DG._journal(text)
-        DG._send_tg(text)
+        if tg:
+            DG._send_tg(text)
     except Exception:
         pass
+
+
+def fail_alert(what: str, fails: list, argv: list) -> None:
+    """Одна строка тревоги на проход: сколько папок не обработано и почему (до 900 знаков). Повторяется каждую ночь, пока причина не снята.
+    Сбой одной папки НЕ меняет код выхода: службе второй шаг (чистка второго диска) не должен отменяться из-за чужой папки. Часовой запуск (--if-low) — только в журнал, без Telegram."""
+    if fails:
+        alert(f'❗ {what}: не обработано {len(fails)} — ' + '; '.join(f.lstrip('❗ ') for f in fails)[:900], tg='--if-low' not in argv)
 
 
 # ───────────── сторож роста (T-20261125-89, владелец TG 2769) ─────────────
@@ -1414,9 +1466,8 @@ def main(argv: list) -> int:
             elif '❗' in line:
                 pfails.append(line)
         print(f'DIGEST:логи на HDD: удалено {pr} из {len(hdd_todo)} (старше {hp_days:g} сут), освободило {pg / GB:.1f} ГБ')
-        if pfails:
-            alert('❗ удаление логов на HDD: ' + '; '.join(pfails)[:900])
-        return 1 if pfails else 0
+        fail_alert('удаление логов на HDD', pfails, argv)
+        return 0
     if not apply_:
         return 0
     moved = got = 0
@@ -1436,9 +1487,8 @@ def main(argv: list) -> int:
         print(summary)
     else:
         print(summary.replace('DIGEST:', ''))
-    if fails:
-        alert('❗ перенос логов на HDD: ' + '; '.join(fails)[:900])
-    return 1 if fails else 0
+    fail_alert('перенос логов на HDD', fails, argv)
+    return 0
 
 
 if __name__ == '__main__':
