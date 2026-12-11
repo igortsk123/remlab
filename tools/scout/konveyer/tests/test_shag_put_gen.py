@@ -97,8 +97,10 @@ def kont(**dop):
     return K.Kontekst(papka_progona=tempfile.mkdtemp(prefix='run-', dir=TMP), versiya_koda='t', dop={**base, **dop}, potolok=15.0)
 
 
-def tovar(key, kt):
-    return K.Tovar(SK[key], K.papka_tovara(kt.papka_progona, SK[key]))
+def tovar(key, kt, popytka=None):
+    t = K.Tovar(SK[key], K.papka_tovara(kt.papka_progona, SK[key]))
+    t.popytka = popytka                                                              # как делает run.py: плоский словарь povtor.parametry_popytki
+    return t
 
 
 # ---------------------------------------------------------------- put
@@ -308,19 +310,19 @@ def test_put_tip_ne_3d_i_net_razmerov_i_pustaya_maska_ne_proshla():
 
 
 def test_put_sleduyushchee_foto_po_popytke():
-    kt = kont(popytka={SK[B]: {'foto': 1, 'seed': 0, 'seed_tex': 0, 'put': None}})
-    r = S.run(tovar(B, kt), kt).proverit()
+    kt = kont()
+    r = S.run(tovar(B, kt, {'foto_glavnoe': 1, 'seed_formy_plus': 0, 'seed_tekstury_plus': 0, 'put': None}), kt).proverit()
     alt = os.path.join(VYR, B + '.f1.rgba.png')
     assert r.status == 'proshla' and K.sha_fayla(r.vyhod['rgba']) == K.sha_fayla(alt), 'вход шага — второе фото, а не первое'
     assert 'другое главное фото №1' in r.pasport['put']['prichina'] and r.pasport['put']['popytka']['foto'] == 1 and r.pasport['put']['obhod'] is False, 'один ракурс — ворота не отказывают, обход не нужен'
-    k2 = kont(popytka={SK[B]: {'foto': 2}})
-    r2 = S.run(tovar(B, k2), k2)
+    k2 = kont()
+    r2 = S.run(tovar(B, k2, {'foto_glavnoe': 2}), k2)
     assert r2.status == 'ne_proshla' and 'нет пригодного фото' in r2.prichina, r2
-    k3 = kont(popytka={SK[B]: {'put': 'mv'}})                                        # mv потребовали, а ракурс один
-    assert S.run(tovar(B, k3), k3).status == 'ne_proshla'
-    # имена параметров прямо из povtor.parametry_popytki работают так же
-    k4 = kont(popytka={SK[B]: {'foto_glavnoe': 1}})
-    assert S.run(tovar(B, k4), k4).pasport['put']['popytka']['foto'] == 1
+    k3 = kont()                                                                      # mv потребовали, а ракурс один
+    assert S.run(tovar(B, k3, {'put': 'mv'}), k3).status == 'ne_proshla'
+    k4 = kont()                                                                      # старые ключи и dop['popytka'] не читаются — договор один
+    k4.dop['popytka'] = {SK[B]: {'foto': 1, 'foto_glavnoe': 1}}
+    assert S.run(tovar(B, k4, {'foto': 1}), k4).pasport['put']['popytka']['foto'] == 0
 
 
 def test_put_pole_paspota_dlya_povtora_i_popytka_v_hesh():
@@ -328,18 +330,17 @@ def test_put_pole_paspota_dlya_povtora_i_popytka_v_hesh():
     r = S.run(tovar(A, kt), kt).proverit()
     p = r.pasport['put']
     assert p['rakursov_raznyh'] == 2 and p['foto_vsego'] == 2 and p['vrashchayushcheesya'] is False and r.pasport['vhod']['razmery'] == RAZ
-    kp = kont(popytka={SK[A]: {'seed': 1}})
-    assert S.vneshnij_vhod(tovar(A, kt), kt) != S.vneshnij_vhod(tovar(A, kp), kp), 'попытка меняет хеш входа put'
+    assert S.vneshnij_vhod(tovar(A, kt, {'seed_formy_plus': 1}), kt) == S.vneshnij_vhod(tovar(A, kt), kt), 'попытку в хеш кладёт run.py по shagi.json, не шаг'
     kr = kont(razmery={SK[A]: {**RAZ, 'sh': 81}})
     assert S.vneshnij_vhod(tovar(A, kt), kt) != S.vneshnij_vhod(tovar(A, kr), kr), 'смена размеров пересчитывает put (P3 приёмки 92)'
 
 
 # ---------------------------------------------------------------- gen: пачка
-def put_vse(keys, **dop):
+def put_vse(keys, popytki=None, **dop):
     kt = kont(gen_stop_pauza_s=0, **dop)
     ts = []
     for key in keys:
-        t = tovar(key, kt)
+        t = tovar(key, kt, (popytki or {}).get(key))
         rp = S.run(t, kt).proverit()
         assert rp.status == 'proshla', (key, rp)
         t.fayly = dict(rp.vyhod)
@@ -374,16 +375,16 @@ def test_gen_paket_chast_otkaz_chast_ok_i_porcii_i_zerna():
     assert len(zapuski) == 2 and sorted(len(c[c.index('--skus') + 1:c.index('--seed')]) for c in zapuski) == [3, 3], 'шесть при максимуме 4 → 3 + 3, а не 4 + 2 (хвост < 4 не оставляем)'
     assert all(r.status == 'proshla' for r in rez.values())
     # у части товаров попытка с другим зерном → отдельная пачка с другим вариантом и своим хешем входа
-    pop = {SK[PACK[0]]: {'seed': 1}, SK[PACK[1]]: {'seed': 1}, SK[PACK[2]]: {'seed_tex': 1}}
+    pop = {PACK[0]: {'seed_formy_plus': 1}, PACK[1]: {'seed_formy_plus': 1}, PACK[2]: {'seed_tekstury_plus': 1}}
     z2 = Zapusk()
-    kt, ts = put_vse(PACK[:4], zapusk=z2, popytka=pop)
+    kt, ts = put_vse(PACK[:4], popytki=pop, zapusk=z2)
     rez = G.run_paket(ts, kt)
     st = [c for c in z2.calls if '--stop-only' not in c]
     assert len(st) == 3, 'группы: обычное зерно / зерно формы +1 / зерно текстуры +1'
     var = {tuple(c[c.index('--skus') + 1:c.index('--seed')]): (c[c.index('--tex-align') + 1], c[c.index('--seed') + 1]) for c in st}
     assert var[(SK[PACK[0]], SK[PACK[1]])] == ('fit+d1', '42') and var[(SK[PACK[2]],)] == ('fit', '43') and var[(SK[PACK[3]],)] == ('fit', '42')
     assert rez[SK[PACK[0]]].pasport['gen']['popytka']['seed'] == 1 and rez[SK[PACK[2]]].pasport['gen']['seed'] == 43
-    assert G.vneshnij_vhod(ts[0], kt) != G.vneshnij_vhod(ts[3], kt), 'попытка входит в хеш входа gen'
+    assert G.vneshnij_vhod(ts[0], kt) == G.vneshnij_vhod(ts[3], kt), 'попытка в vneshnij_vhod не кладётся: хеш считает run.py по shagi.json'
 
 
 def test_gen_paket_otkaz_po_vhodu_ne_stoit_deneg_i_potolok_po_umolchaniyu():

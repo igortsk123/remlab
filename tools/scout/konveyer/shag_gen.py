@@ -8,7 +8,8 @@
 
 ПАЧКА (совет 92, P1-А): `run_paket(tovary, kontekst) -> {номер: Rezultat}` — все товары одним запуском драйвера (`--skus a b c …`) на одной прогретой машине: холодный старт 7–25 мин
 не платится на каждый товар. Товары с одним путём и зерном идут вместе; пачки по `gen_paket_max` (20) поровну; до `gen_paralleli` (4) пачек одновременно. `run(tovar)` — пачка из одного.
-Попытка переделки (`kontekst.dop["popytka"][номер]` = {foto, seed, seed_tex, put} от `povtor.py`): `seed` → вариант зерна формы `fit+d<N>`, `seed_tex` → `--seed 42+N`; входит в `vneshnij_vhod`.
+Попытка переделки — `tovar.popytka` (плоский словарь `povtor.py`): `seed_formy_plus` → вариант зерна формы `fit+d<N>`, `seed_tekstury_plus` → `--seed 42+N`; в хеш входа шага
+идёт через `shagi.json` (`popytka`), хеш считает `run.py`, в `vneshnij_vhod` её нет.
 
 Договор: вход — только `rgba`; пишет `glb_syroy`; поле паспорта `gen` {graf_sha, vesa, vetka, seed, kamera, gpu, zapros_sha}. Деньги — из сводок группы (`cost_usd_est`), по товарам пачки.
 Группа гасится ВСЕГДА (`--stop-only`, до 3 попыток) — после любого выхода драйвера, в т. ч. при исключении. Сбой сети, отказ машины, нет сводки — `ne_provereno` с причиной
@@ -166,8 +167,7 @@ def _svodki(out: str) -> list:
 def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     """Что ещё, кроме `rgba`, меняет результат: вариант зерна, образ, путь mv-скрипта и ПОПЫТКА товара (зерно формы/текстуры из `povtor.py`) — сменилась, шаг пересчитывается."""
     dop = kontekst.dop or {}
-    return {'variant': dop.get('gen_tex_align', 'fit'), 'image': dop.get('gen_image') or IMAGE, 'mv_skript': dop.get('mv_skript') or '',
-            'popytka': PUT.popytka_tovara(dop, tovar.nomer)}
+    return {'variant': dop.get('gen_tex_align', 'fit'), 'image': dop.get('gen_image') or IMAGE, 'mv_skript': dop.get('mv_skript') or ''}
 
 
 def _porcii(spisok: list, dop: dict) -> list:
@@ -210,7 +210,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
         return K.ne_provereno('путь «несколько фото»: драйвер mv не подключён (kontekst.dop["mv_skript"]; build_mv ещё не в репозитории) — форму по одному фото не подставляем')
     if put == 'mv' and not os.path.isfile(dop['mv_skript']):
         return K.ne_provereno(f'путь «несколько фото»: нет файла драйвера mv {dop["mv_skript"]}')
-    pop = PUT.popytka_tovara(dop, nomer)
+    pop = PUT.popytka_tovara(tovar)
     base = dop.get('gen_tex_align', 'fit')
     variant = base if not pop['seed'] else f'{base}+d{pop["seed"]}'
     return {'tovar': tovar, 'nomer': nomer, 'k': k, 'rgba': rgba, 'row': row, 'put': put, 'n_foto': n_foto, 'variant': variant,

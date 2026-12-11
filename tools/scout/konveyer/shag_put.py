@@ -15,8 +15,8 @@
 Отказы ДО генерации (совет 91 § 3, 0 долл.): тип не 3D (ковёр, картина — `no_3d_gate`), нет ни одного размера, пустая маска, нет пригодного фото → `ne_proshla` с причиной
 словами словаря `povtor.py` (пустая вырезка → рычаг «следующее фото»; остальное — стоп без трат). Нет данных (роль, размеры не переданы, ракурсы не проверены) → `ne_provereno`.
 Неполные размеры (в карточке два из трёх габаритов — подушка, полка) — не отказ: число пишется в `chisla.razmerov_iz_3`.
-Попытка переделки — `kontekst.dop["popytka"][номер]` = {foto, seed, seed_tex, put}: `foto` > 0 берёт `<вырезки>/<товар>.f<N>.rgba.png` (метка — `inputs.json[товар].foto_dop[N].input_png_sha256`),
-`put: "mv"` без второго ракурса — `ne_proshla`; попытка входит в `vneshnij_vhod` (как и размеры). В паспорт `put` для `povtor.py`: `rakursov_raznyh`, `foto_vsego`, `vrashchayushcheesya` (из строки входа).
+Попытка переделки — `tovar.popytka` (плоский словарь `povtor.py`; читаем foto_glavnoe, seed_formy_plus, seed_tekstury_plus, put): `foto_glavnoe` > 0 берёт `<вырезки>/<товар>.f<N>.rgba.png` (метка — `inputs.json[товар].foto_dop[N].input_png_sha256`),
+`put: "mv"` без второго ракурса — `ne_proshla`; попытка в хеш входа идёт через `shagi.json` (`popytka`), в `vneshnij_vhod` — только размеры. В паспорт `put` для `povtor.py`: `rakursov_raznyh`, `foto_vsego`, `vrashchayushcheesya` (из строки входа).
 
 `kontekst.dop`: `vyrezki` (папка вырезок + inputs.json, обязательно), `mv_vhody` (папка входов mv), `views_rules` (файл правил ворот; по умолчанию как у ворот),
 `obhod` ({артикул: причина}), `razmery` ({номер: {sh, g, v, istochnik}}).
@@ -73,14 +73,15 @@ def _foto_shas(put: str) -> list[str]:
         pass
     return [K.sha_fayla(put)]
 
-def popytka_tovara(dop: dict, nomer: str) -> dict:
-    """Параметры попытки переделки товара из `kontekst.dop["popytka"][номер]` (их кладёт петля `run.py` по решению `povtor.py`): {foto, seed, seed_tex, put}.
-    Имена `povtor.parametry_popytki` (foto_glavnoe, seed_formy_plus, seed_tekstury_plus) принимаются тоже. Нет попытки — нули (первая генерация)."""
-    p = ((dop or {}).get('popytka') or {}).get(nomer) or {}
+def popytka_tovara(tovar) -> dict:
+    """Параметры попытки переделки — ОДИН договор (приёмка 94, P1-1): плоский накопительный словарь `povtor.parametry_popytki` в `tovar.popytka`; шаг читает только
+    `tovar.popytka.get('<ключ>')` с ключами povtor.py: foto_glavnoe, seed_formy_plus, seed_tekstury_plus, put. Нет попытки (первая генерация) — нули.
+    В хеш входа шага попытка идёт не отсюда: ключи на шаг — в `shagi.json` (поле `popytka`), хеш считает `run.py`."""
+    p = getattr(tovar, 'popytka', None)
     if not isinstance(p, dict):
         p = {}
-    return {'foto': int(p.get('foto', p.get('foto_glavnoe', 0)) or 0), 'seed': int(p.get('seed', p.get('seed_formy_plus', 0)) or 0),
-            'seed_tex': int(p.get('seed_tex', p.get('seed_tekstury_plus', 0)) or 0), 'put': p.get('put') or None}
+    return {'foto': int(p.get('foto_glavnoe') or 0), 'seed': int(p.get('seed_formy_plus') or 0),
+            'seed_tex': int(p.get('seed_tekstury_plus') or 0), 'put': p.get('put') or None}
 
 
 def _razmery(dop: dict, row: dict, nomer: str):
@@ -131,14 +132,13 @@ def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
         sha['pravila'] = 'net'
     sha['obhod'] = (dop.get('obhod') or {}).get(VG.norm(tovar.nomer), '')
     sha['razmery'] = (dop.get('razmery') or {}).get(tovar.nomer) if isinstance(dop.get('razmery'), dict) else None
-    sha['popytka'] = popytka_tovara(dop, tovar.nomer)
     return sha
 
 
 def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     dop = kontekst.dop or {}
     k, nomer = _key(tovar.nomer), tovar.nomer
-    pop = popytka_tovara(dop, nomer)
+    pop = popytka_tovara(tovar)
     vyrezki = dop.get('vyrezki')
     if not vyrezki:
         return K.ne_provereno('не задана папка вырезок (kontekst.dop["vyrezki"])')
