@@ -589,3 +589,6 @@ date	doc	reason	claims	mismatch	fixed	note
 2026-12-11	core/room-templates.md	code	16	0	0	
 2026-12-11	domain/brief-details.md	drift	9	3	3	
 2026-12-11	domain/market-research.md	drift	12	4	4	
+2026-12-11	.memory_bank/core/manager-links.md	rotation	32	0	0	
+2026-12-11	.memory_bank/core/partners.md	rotation	17	1	1	
+2026-12-11	.memory_bank/core/photo-render.md	drift	26	3	3	

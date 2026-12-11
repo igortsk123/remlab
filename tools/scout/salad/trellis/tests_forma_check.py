@@ -391,6 +391,30 @@ with tempfile.TemporaryDirectory() as td:
     ok('диван со спинкой: пустоты нет', d_ok['провал_под_сиденьем'] > -RS['pit_max'], str(d_ok))
     R_off = dict(R, soft=dict(RS, enabled=False))
     ok('карточки правил: soft.enabled читается', R_off['soft']['enabled'] is False and R['soft']['enabled'] is True)
+    # приёмка 304 P2: короткая отдельная спинка (уже половины ширины, модульный диван), угловой, камера дальше 45°, две плиты без сиденья
+    short = trimesh.util.concatenate([box((1.6, 0.45, 0.8), (0, 0.225, 0)), box((0.6, 0.9, 0.2), (0, 0.45, -0.3))])      # модуль без подлокотников: спинка короче половины ширины
+    corner = trimesh.util.concatenate([box((2.4, 0.45, 0.8), (0, 0.225, -0.4)), box((2.4, 0.9, 0.2), (0, 0.45, -0.7)), box((0.8, 0.45, 0.8), (-0.8, 0.225, 0.4)), box((0.2, 0.7, 1.6), (-1.1, 0.35, 0)), box((0.2, 0.7, 0.8), (1.1, 0.35, -0.4))])
+    slabs = trimesh.util.concatenate([box((0.2, 0.7, 0.8), (-0.9, 0.35, 0)), box((0.2, 0.7, 0.8), (0.9, 0.35, 0))])
+    for nm, mesh in (('short', short), ('corner', corner), ('slabs', slabs)):
+        paths[nm] = os.path.join(td, nm + '.glb')
+        densify(mesh, 1).export(paths[nm])
+    d_sh = FS.defect(paths['short'], 0.0, 'диван', 'Диван модульный', RS)
+    ok('короткая отдельная спинка (40 % ширины) — годен, не «нет спинки»', not d_sh['огрех'] and d_sh['спинка_доля'] >= RS['back_share_min'], str(d_sh))
+    H_sh, _ = FS.hmap(paths['short'], 0.0, RS['grid'])
+    old_rows = np.array([np.nanmedian(r) if np.isfinite(r).sum() >= 3 else np.nan for r in H_sh])
+    ok('короткая спинка: прежняя мера (медиана ряда) её не видела — зад−сиденье < back_min', np.nanmedian(old_rows[int(.85 * 36):]) - np.nanmedian(old_rows[int(.15 * 36):int(.5 * 36)]) < RS['back_min'])
+    d_co = FS.defect(paths['corner'], 0.0, 'диван', 'Диван угловой', RS)
+    ok('угловой диван (шезлонг спереди слева) — годен, без ложной «пустоты внутри»', not d_co['огрех'], str(d_co))
+    d_50 = FS.defect(paths['sofa'], 50.0, 'диван', 'Диван прямой', RS)
+    ok('камера 50° (> 45°) — «не проверено», не огрех и не ok по спинке', not d_50['проверяли'] and not d_50['огрех'] and '50' in d_50['не_проверено'], str(d_50))
+    d_44 = FS.defect(paths['sofa'], 44.0, 'диван', 'Диван прямой', RS)
+    ok('камера 44° — ещё проверяется', d_44['проверяли'] and not d_44['огрех'], str(d_44))
+    ok('камера −50° и 130° — тоже «не проверено»', all(not FS.defect(paths['sofa'], y, 'диван', 'Диван прямой', RS)['проверяли'] for y in (-50.0, 130.0)))
+    d_sl = FS.defect(paths['slabs'], 0.0, 'диван', 'Диван прямой', RS)
+    ok('две плиты без сиденья — огрех «нет сиденья», не nan и не ok', d_sl['огрех'] and 'нет сиденья' in d_sl['причина'], str(d_sl))
+    ok('отчёт без nan: значения None, JSON собирается', json.dumps(d_sl) and all(not (isinstance(v, float) and v != v) for v in d_sl.values()), str(d_sl))
+    d_sl2 = FS.defect(paths['slabs'], 0.0, 'кресло', 'Кресло без спинки', RS)
+    ok('две плиты без сиденья бракуются и у типа без спинки', d_sl2['огрех'], str(d_sl2))
 
 # ── третий итог «не проверено» и выключатель правила (приёмка 11.12) ────────────────────────────────────────────────────────────
 with tempfile.TemporaryDirectory() as td:
@@ -404,6 +428,8 @@ with tempfile.TemporaryDirectory() as td:
     ok('пустая вырезка фото → «не проверено», не ok', r_empty['итог'] == 'не проверено' and any('силуэт не измерен' in w for w in r_empty['не_проверено']), str(r_empty['итог']))
     r_good = FC.check(gq, full_png, role='пуф', R=R)       # мягкая роль: порог провала выше — у синтетической коробки по краю прямоугольного фото остаются полоски
     ok('± контроль: фото на месте, форма цела — ok (не «не проверено»)', r_good['итог'] == 'ok' and r_good['не_проверено'] == [], str((r_good['итог'], r_good['причины'], r_good['не_проверено'])))
+    r_cam = FC.check(gq, full_png, role='диван', name='Диван прямой', R=dict(R, soft=dict(R['soft'], yaw_max=0.0)))
+    ok('мягкая роль, камера вне допуска → итог «не проверено» с причиной про камеру (не ok)', r_cam['итог'] == 'не проверено' and any('камера' in w for w in r_cam['не_проверено']) and not r_cam['причины'], str((r_cam['итог'], r_cam['причины'], r_cam['не_проверено'])))
     ok('код выхода CLI: не проверено = 4, не 0', FC.main([gq, empty_png, '--role', 'комод']) == 4 and FC.main([gq, full_png, '--role', 'пуф']) == 0)
     R_off = dict(R, enabled=False)
     r_off = FC.check(gq, full_png, role='комод', R=R_off)

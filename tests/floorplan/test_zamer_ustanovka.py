@@ -143,7 +143,7 @@ def test_isklyuchenie_posle_kazhdogo_dejstviya_ili_prezhnij_celikom_ili_novyj_ce
     assert SO.zagruzit(opus).zamer.izmereno and musor(opus) == []
 
 
-KOD_UBIT = ('import os, sys\nsys.path.insert(0, sys.argv[1])\nsys.path.append(sys.argv[2])\nimport json\nfrom pathlib import Path\nimport try_etazhi as TE\nimport try_polnyj as TP\n'
+KOD_UBIT = ('import os, sys\nsys.path.insert(0, sys.argv[1])\nsys.path.append(sys.argv[2])\nimport json\nfrom pathlib import Path\nimport try_etazhi as TE\n_z = TE._zamer_timeout\nTE._zamer_timeout = lambda: max(_z(), 900.0)\nimport try_polnyj as TP\n'
             'class Ctx:\n    py = sys.executable\n    vdir = Path(sys.argv[3])\n'
             'opus = Path(sys.argv[4])\nposk = {"sheet2": str(opus / "poisk-formy" / "list-poisk.png"), "fit_g2": json.loads((opus / "poisk-formy" / "fit-g2.json").read_text(encoding="utf-8"))}\n'
             'if sys.argv[6] == "bez-obmena":\n    def _net(a, b):\n        raise OSError(38, "нет обмена")\n    TP._obmen = _net\n'
@@ -244,7 +244,7 @@ def test_posle_obmena_u_chitatelya_ne_bylo_smesi_v_okne(rabota, monkeypatch):
 
 
 # --- T-20261206-21 Б-2: общий установщик (замок), два процесса на один opus, печать по фактическим входам ----------------------------------------------------------------------
-KOD_DOLGIJ = ('import sys, time\nsys.path.insert(0, sys.argv[1])\nsys.path.append(sys.argv[2])\nimport json\nfrom pathlib import Path\nimport try_etazhi as TE\nimport try_polnyj as TP\n'
+KOD_DOLGIJ = ('import sys, time\nsys.path.insert(0, sys.argv[1])\nsys.path.append(sys.argv[2])\nimport json\nfrom pathlib import Path\nimport try_etazhi as TE\n_z = TE._zamer_timeout\nTE._zamer_timeout = lambda: max(_z(), 900.0)\nimport try_polnyj as TP\n'
               'class Ctx:\n    py = sys.executable\n    vdir = Path(sys.argv[3])\n'
               'opus = Path(sys.argv[4])\nposk = {"sheet2": str(opus / "poisk-formy" / "list-poisk.png"), "fit_g2": json.loads((opus / "poisk-formy" / "fit-g2.json").read_text(encoding="utf-8"))}\n'
               'def hook(s):\n    if s == "zamer-shapka":\n        Path(sys.argv[5]).write_text("v kopii")\n        t = time.time()\n'

@@ -109,7 +109,7 @@ def _privyazka(plan_path, sheet_path, out_dir, fit):
     os.makedirs(out_dir, exist_ok=True)
     env = dict(os.environ, CORRECT_V2='1', SOFT_INK='1', OMP_NUM_THREADS='1')
     r = subprocess.run([sys.executable, '-I', str(SNAP / 'vetka_fit.py'), '--plan', plan_path, '--sheet', sheet_path, '--out', out_dir] + OP.frame_args(fit),
-                       env=env, capture_output=True, text=True, timeout=300)
+                       env=env, capture_output=True, text=True, timeout=900)   # срок теста: prepush гонит шаги разом, машина под нагрузкой (load 50+) — проверка прежняя
     return r.returncode, r.stderr[-300:]
 
 

@@ -17,6 +17,30 @@ ROOT = Path(__file__).resolve().parents[2]
 _OWN = {'test_try_korobki'}                      # сами тесты коробок: запрос ролей проверяют они
 
 
+_SROK_TESTA_S = 900.0                            # потолок одного перемера итога в ТЕСТАХ (боевой — `podtyazhka.json → zamer_perezamer_s`, 120)
+
+
+@pytest.fixture(autouse=True, scope='module')
+def _srok_perezamera_v_testah():
+    """Срок подпроцесса перемера итога (`try_etazhi._zamer_timeout`, боевой 120 с) — только в тестовом окружении: prepush гоняет десятки pytest-шагов разом, на загруженной
+    машине (load 50+) `overlay_po_poisku.py` честно считает дольше 120 с, и тесты падали `TimeoutExpired` — то один, то другой (10.12: prepush проходов 3 и 4, два разных теста
+    `test_zamer_ustanovka_vhody`). Проверка та же, ответ тот же — ждём дольше. Область — модуль: общие модульные фикстуры (`zagotovka` в test_zamer_ustanovka.py ставит замер сама) идут
+    ДО функциональных и тоже зовут перемер (у соседа по прогону 63 ошибки сразу). Боевой срок и файл правил не трогаем; свой срок выше 900 с не урезаем. Подмена — не через `monkeypatch`
+    (см. ниже: тест вправе звать `monkeypatch.undo()`); модуль не импортируем — берём, если тест его уже загрузил."""
+    TE = sys.modules.get('try_etazhi')
+    was = getattr(TE, '_zamer_timeout', None)
+    if was is not None:
+        def testovyj_srok() -> float:
+            return max(float(was()), _SROK_TESTA_S)
+        testovyj_srok.__wrapped__ = was                   # боевая функция — тесту, который проверяет именно боевой срок (test_try_etazhi_zamer)
+        TE._zamer_timeout = testovyj_srok
+    try:
+        yield
+    finally:
+        if was is not None:
+            TE._zamer_timeout = was
+
+
 @pytest.fixture(autouse=True)
 def _bez_zhivoj_bazy_korobok(request):
     """Подмена — не через `monkeypatch`: тест вправе звать `monkeypatch.undo()` посреди себя (test_try_etazhi так делает для «второй половины»),

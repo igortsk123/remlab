@@ -356,6 +356,8 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         else:
             sf = FS.defect(glb, rep['силуэт']['камера'][0], role, name, R['soft'], dims_h_cm)
             rep['спинка'] = sf
+            if sf.get('не_проверено'):
+                unchecked.append(sf['не_проверено'])
             if sf['огрех']:
                 why.append(sf['причина'])
     if not (photo_path and os.path.exists(photo_path)):
