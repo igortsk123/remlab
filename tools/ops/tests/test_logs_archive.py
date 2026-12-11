@@ -209,8 +209,8 @@ def test_systemd_units_exist_and_do_not_enable_themselves():
 def test_refs_exclude_ignores_history_but_not_code(world):
     src, dst, repo, r = world
     (repo / '.memory_bank' / 'changelog').mkdir(parents=True)
-    (repo / '.memory_bank' / 'changelog' / 'log.md').write_text('делали в jrn-777, вывод в папке jrn-777\n')
-    (repo / 'tool.py').write_text("OUT = 'code-888'\n")
+    (repo / '.memory_bank' / 'changelog' / 'log.md').write_text('делали в jrn-777, вывод в remlab-logs/jrn-777\n')
+    (repo / 'tool.py').write_text("OUT = '~/remlab-logs/code-888'\n")
     subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
     subprocess.run(['git', '-C', str(repo), '-c', 'user.email=a@b', '-c', 'user.name=t', 'commit', '-qm', 'y'], check=True)
     mk(src / 'jrn-777', {'a': 10}, 9)
@@ -320,7 +320,7 @@ def test_worktrees_big_outputs_listed_with_refs(wtw):
     repo, src, r = wtw
     (src / 'unmerged' / 'out-big').mkdir()
     (src / 'unmerged' / 'out-big' / 'a.bin').write_bytes(b'x' * 5000)
-    (repo / 'plan.md').write_text('смотри out-big там\n')
+    (repo / 'plan.md').write_text('смотри remlab-logs/out-big там\n')
     _g(repo, 'add', '.')
     _g(repo, 'commit', '-qm', 'plan')
     (src / 'merged' / 'shots').mkdir()
@@ -488,7 +488,7 @@ def _scoped(world):
     (repo / '.memory_bank' / 'plans').mkdir(parents=True)
     (repo / '.memory_bank' / '_intake').mkdir()
     (repo / 'tools').mkdir()
-    (repo / '.memory_bank' / '_intake' / 'brief.md').write_text('вход — remlab-logs/mem-only-1, ещё раз mem-only-1; и mem-only-2\n')
+    (repo / '.memory_bank' / '_intake' / 'brief.md').write_text('вход — remlab-logs/mem-only-1, ещё раз mem-only-1; и remlab-logs/mem-only-2\n')
     (repo / 'tools' / 'tool.py').write_text("IN = '~/remlab-logs/code-ref-1/in.json'\n")
     _commit(repo)
     r = dict(r, refs_scope=['tools', '.github'], memory_paths=['.memory_bank'])
@@ -570,7 +570,7 @@ def _old_link(src, dst, name, days=20):
 
 def _hdd_world(world):
     src, dst, repo, r = _scoped(world)
-    (repo / 'tools' / 'tool2.py').write_text("X = 'hdd-code'\n")
+    (repo / 'tools' / 'tool2.py').write_text("X = '/mnt/hdd/remlab-logs/hdd-code/x'\n")
     (repo / '.memory_bank' / 'plans' / 'live-plan.md').write_text('---\nstatus: in_progress\n---\nвход — hdd-plan-act\n')
     (repo / '.memory_bank' / 'plans' / 'old-plan.md').write_text('---\nstatus: completed\n---\nбыл вход — hdd-plan-done\n')
     (repo / '.memory_bank' / 'plans' / 'nostatus.md').write_text('вход — hdd-plan-nostatus\n')
@@ -937,20 +937,20 @@ def test_repo_refs_one_pass_scope_exclude_and_many_names(world):
     src, dst, repo, r = world
     (repo / 'tools' / 'old').mkdir(parents=True)
     (repo / 'docs').mkdir()
-    (repo / 'tools' / 'a.py').write_text('OUT = "run-65-slepaya"  # и run-7\n')
-    (repo / 'tools' / 'old' / 'b.txt').write_text('run-excluded\n')
-    (repo / 'tools' / 'bin.dat').write_bytes(b'\0\1run-in-binary\0')
+    (repo / 'tools' / 'a.py').write_text('OUT = "remlab-logs/run-65-slepaya"  # и remlab-logs-arhiv/run-7; голое run-bare и T-run-task-id в комментарии не держат\n')
+    (repo / 'tools' / 'old' / 'b.txt').write_text('remlab-logs/run-excluded\n')
+    (repo / 'tools' / 'bin.dat').write_bytes(b'\0\1remlab-logs/run-in-binary\0')
     (repo / 'tools' / 'gone.py').write_text('x\n')
-    os.symlink('../logs/run-linked', repo / 'tools' / 'link')
-    (repo / 'docs' / 'c.md').write_text('run-outside-scope\n')
+    os.symlink('../remlab-logs/run-linked', repo / 'tools' / 'link')
+    (repo / 'docs' / 'c.md').write_text('remlab-logs/run-outside-scope\n')
     _commit(repo)
     (repo / 'tools' / 'gone.py').unlink()                                            # в индексе есть, в копии нет — не сбой
-    (repo / 'tools' / 'untracked.py').write_text('run-untracked\n')
-    want = ['run-65', 'run-65-slepaya', 'run-7', 'run-excluded', 'run-in-binary', 'run-linked', 'run-outside-scope', 'run-untracked']
+    (repo / 'tools' / 'untracked.py').write_text('remlab-logs/run-untracked\n')
+    want = ['run-65', 'run-65-slepaya', 'run-7', 'run-excluded', 'run-in-binary', 'run-linked', 'run-outside-scope', 'run-untracked', 'run-bare', 'T-run-task-id']
     want += [f'net-{i:04d}' for i in range(600)]
     la.REF_WARNS.clear()
     got = la.repo_refs(want, str(repo), ['tools/old'], ['tools'])
-    assert got == {'run-65', 'run-65-slepaya', 'run-7', 'run-in-binary', 'run-linked'}         # подстрока, как у прежнего grep -F
+    assert got == {'run-65', 'run-65-slepaya', 'run-7', 'run-in-binary', 'run-linked'}         # путь remlab-logs/<имя> (и remlab-logs-arhiv/), подстрокой; голое имя и номер задачи — нет
     assert la.REF_WARNS == []
 
 

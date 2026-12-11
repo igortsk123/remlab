@@ -228,11 +228,12 @@ def sizes(path: str) -> tuple[int, int]:
     return total, freed
 
 
+REF_PREFIXES = (b'remlab-logs/', b'remlab-logs-arhiv/')   # папку держит упоминание ИМЕННО пути до неё, а не имени (номер задачи в комментарии, «T-20261211-arhiv» в тексте)
 REF_WARNS: list = []                                    # строки «поиск ссылок не удался» за этот запуск (main печатает: молча «всё названо» — переносили бы ноль неделями)
 
 
 def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list | None = None) -> set:
-    """Какие из имён встречаются (подстрокой) в отслеживаемых файлах репозитория; `scope` — только эти пути (код), иначе весь репозиторий.
+    """Какие из имён встречаются в отслеживаемых файлах репозитория как часть пути `remlab-logs/<имя>` или `remlab-logs-arhiv/<имя>` (подстрокой); `scope` — только эти пути (код), иначе весь репозиторий.
     ОДИН проход по файлам из `git ls-files` (T-20261208-44): прежний `git grep -F -f` перебирал все имена на каждой строке и на ~170 именах не укладывался
     в 300 с — все папки молча считались названными. Не смогли проверить — по-прежнему считаем, что ссылаются на всё, но пишем WARN в REF_WARNS."""
     if not names:
@@ -261,7 +262,7 @@ def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list |
                     continue                                    # подмодуль и прочее не файл
             except FileNotFoundError:
                 continue                                        # удалён в рабочей копии, но ещё в индексе
-            for n in [n for n, b in left.items() if b in data]:
+            for n in [n for n, b in left.items() if any(pre + b in data for pre in REF_PREFIXES)]:      # только путь remlab-logs/<имя>: голый номер задачи в тексте папку не держит (11.12, приёмка 62)
                 found.add(n)
                 del left[n]
         return found
@@ -769,6 +770,37 @@ def moved_at(r: dict, name: str, path: str) -> float:
         return time.time()
 
 
+def git_unsaved(path: str, git_timeout: int = 300) -> str:
+    """Причина «не удалять», если в папке (или глубже) есть рабочая копия git с несохранённой работой: `git status --porcelain` не пуст, не ответил или упал. Пусто — нет `.git` или везде чисто.
+    `.git` ищем на любой глубине (не заходя внутрь `.git` и по ссылкам): на HDD лежат и целые копии репозитория, и пакеты с вложенными (приёмка 62, `t2463-wt`: 3 файла не в коммитах)."""
+    for dp, dn, fn in os.walk(path, followlinks=False):
+        has = '.git' in dn or '.git' in fn
+        if '.git' in dn:
+            dn.remove('.git')
+        if not has:
+            continue
+        rel = os.path.relpath(dp, path)
+        where = 'в корне' if rel == '.' else rel
+        try:
+            p = subprocess.run(['git', '--no-optional-locks', '-C', dp, 'status', '--porcelain'], capture_output=True, text=True, timeout=git_timeout)
+        except (OSError, subprocess.SubprocessError) as e:
+            return f'рабочая копия git ({where}): git status не ответил ({type(e).__name__}) — считаю, что есть несохранённое'
+        if p.returncode != 0:
+            return f'рабочая копия git ({where}): git status упал (код {p.returncode}: {p.stderr.strip()[:80]}) — считаю, что есть несохранённое'
+        n = len([x for x in p.stdout.splitlines() if x.strip()])
+        if n:
+            return f'в рабочей копии git ({where}) {n} несохранённых изменений — не в коммитах'
+    return ''
+
+
+def half_moved(r: dict, name: str) -> str:
+    """Перенос не завершён: на основном диске под этим именем лежит настоящая папка (или файл), а не ссылка — после оборванного rsync там может быть единственный экземпляр части файлов."""
+    link = os.path.join(os.path.expanduser(r['src']), name)
+    if os.path.lexists(link) and not os.path.islink(link):
+        return 'перенос не завершён: на основном диске под этим именем лежит настоящая папка, а не ссылка'
+    return ''
+
+
 def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live=None, plans=None) -> tuple[list, list]:
     """(удалил бы с HDD, оставляю с причинами). Запись: {name, path, total, age_d}. Возраст — от самого позднего: свежий файл внутри / момент переноса."""
     now = time.time() if now is None else now
@@ -802,6 +834,14 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
         kp = keep_in(p)
         if kp:
             skipped.append((n, f'хранить всегда: эталоны, замороженное, разметка, сырьё листов ({os.path.relpath(kp, dst)})'))
+            continue
+        hm = half_moved(r, n)
+        if hm:
+            skipped.append((n, hm))
+            continue
+        gu = git_unsaved(p)
+        if gu:
+            skipped.append((n, gu))
             continue
         dirs.append(n)
     scope = r.get('refs_scope')
@@ -850,6 +890,12 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None) -> tuple[bo
     kp = keep_in(p)
     if kp:
         return False, f'❗ {n}: хранить всегда ({kp}) — отказ удалять'
+    hm = half_moved(r, n)
+    if hm:
+        return False, f'❗ {n}: {hm} — отказ удалять'
+    gu = git_unsaved(p)
+    if gu:
+        return False, f'❗ {n}: {gu} — отказ удалять'
     ro = readonly_dirs(p)
     if ro:
         return False, f'❗ {n}: {ro_reason(ro)} — удаление не начато'
@@ -991,7 +1037,10 @@ def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, 
     if ro:                                                           # 11.12: _klyuch (режим 500) — rsync копирует, но убрать из него исходные файлы не может → код 23 каждую ночь и недокопия на HDD
         return False, f'❗ {n}: {ro_reason(ro)} — перенос не начат, данные на месте'
     target = os.path.join(dst, n)
-    os.makedirs(target, exist_ok=True)
+    try:
+        os.makedirs(target, exist_ok=True)
+    except OSError as e:                                             # сбой одной папки не роняет проход
+        return False, f'❗ {n}: не создать {target} ({type(e).__name__}: {str(e)[:100]}) — перенос не начат, данные на месте'
     cmd = ['rsync', '-aH', '--remove-source-files', p + '/', target + '/']
     res = (rsync or _run_rsync)(cmd)
     rc, err = res if isinstance(res, tuple) else (res, '')
@@ -1004,7 +1053,10 @@ def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, 
             pass
     if os.path.exists(p):
         return False, f'❗ {n}: после rsync не опустела — ссылку не ставлю (разбор руками)'
-    os.symlink(target, p)
+    try:
+        os.symlink(target, p)
+    except OSError as e:
+        return False, f'❗ {n}: данные скопированы в {target}, а ссылку на старом месте не поставить ({type(e).__name__}: {str(e)[:100]}) — разбор руками'
     return True, f'{n}: перенесено → {target} ({c["total"] / GB:.2f} ГБ, освободило {c["freed"] / GB:.2f} ГБ)'
 
 
@@ -1164,22 +1216,28 @@ def worktrees_report(r: dict, repo: str, now: float | None = None, busy=None, as
     return 0
 
 
-def alert(text: str, tg: bool = True) -> None:
+def alert(text: str, tg: bool = True) -> bool:
+    """В журнал и (tg) в Telegram. Истина — доставлено или Telegram не требовался; ложь — тревога не ушла (сбой канала, исключение)."""
     try:
         sys.path.insert(0, HERE)
         import disk_guard as DG
         DG._journal(text)
         if tg:
-            DG._send_tg(text)
+            return bool(DG._send_tg(text))
+        return True
     except Exception:
-        pass
+        return False
 
 
-def fail_alert(what: str, fails: list, argv: list) -> None:
+def fail_alert(what: str, fails: list, argv: list) -> str:
     """Одна строка тревоги на проход: сколько папок не обработано и почему (до 900 знаков). Повторяется каждую ночь, пока причина не снята.
-    Сбой одной папки НЕ меняет код выхода: службе второй шаг (чистка второго диска) не должен отменяться из-за чужой папки. Часовой запуск (--if-low) — только в журнал, без Telegram."""
-    if fails:
-        alert(f'❗ {what}: не обработано {len(fails)} — ' + '; '.join(f.lstrip('❗ ') for f in fails)[:900], tg='--if-low' not in argv)
+    Возвращает строку `DIGEST:!…`, если тревога не доставлена (иначе пусто). Сбой одной папки НЕ меняет код выхода: службе второй шаг (чистка второго диска) не должен отменяться из-за чужой папки. Часовой запуск (--if-low) — только в журнал, без Telegram."""
+    if not fails:
+        return ''
+    text = f'❗ {what}: не обработано {len(fails)} — ' + '; '.join(f.lstrip('❗ ') for f in fails)[:900]
+    if alert(text, tg='--if-low' not in argv):
+        return ''
+    return 'DIGEST:!' + text[:420] + ' (тревога НЕ ушла в Telegram — смотреть disk-guard.log)'      # 11.12 приёмка 62: служба зелёная, а сигнала нет — строка в сводку
 
 
 # ───────────── сторож роста (T-20261125-89, владелец TG 2769) ─────────────
@@ -1466,7 +1524,9 @@ def main(argv: list) -> int:
             elif '❗' in line:
                 pfails.append(line)
         print(f'DIGEST:логи на HDD: удалено {pr} из {len(hdd_todo)} (старше {hp_days:g} сут), освободило {pg / GB:.1f} ГБ')
-        fail_alert('удаление логов на HDD', pfails, argv)
+        undelivered = fail_alert('удаление логов на HDD', pfails, argv)
+        if undelivered:
+            print(undelivered)
         return 0
     if not apply_:
         return 0
@@ -1487,7 +1547,9 @@ def main(argv: list) -> int:
         print(summary)
     else:
         print(summary.replace('DIGEST:', ''))
-    fail_alert('перенос логов на HDD', fails, argv)
+    undelivered = fail_alert('перенос логов на HDD', fails, argv)
+    if undelivered:
+        print(undelivered)
     return 0
 
 
