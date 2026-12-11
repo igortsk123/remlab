@@ -1,0 +1,272 @@
+"""Договор частей и паспорт товара (P0-1; `konveyer-noch-razbivka.md` раздел 3): 4 статуса, номера, итог, атомарная запись, повтор = 0 пересчётов,
+смена входа снимает следующие шаги, перезапись файла снимает приёмку, ne_provereno никогда не «прошла». Без сети, без Salad, 0 долл.
+    python3 tools/scout/konveyer/tests/test_kontrakt.py          (или pytest tools/scout/konveyer/tests/test_kontrakt.py)"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
+sys.path.insert(0, ROOT)
+sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_kontrakt')
+
+from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import pasport as P  # noqa: E402
+
+NOMER = '112923:10588882839817258224'
+PORYADOK = ['a', 'b', 'c']
+
+
+def zapisat_fayl(put, tekst):
+    os.makedirs(os.path.dirname(put), exist_ok=True)
+    with open(put, 'w', encoding='utf-8') as f:
+        f.write(tekst)
+    return put
+
+
+def raises(exc, f, *a, **kw):
+    try:
+        f(*a, **kw)
+    except exc:
+        return True
+    except Exception as e:  # noqa: BLE001
+        print('   другое исключение:', type(e).__name__, e)
+        return False
+    return False
+
+
+def test_statusy():
+    with remlab_tmp.tmpdir('konv-') as d:
+        fayl = zapisat_fayl(os.path.join(d, 'x.glb'), 'glb')
+        assert K.Rezultat('proshla').proverit()
+        assert K.Rezultat('ne_proshla', prichina='наклон 13°').proverit()
+        assert K.ne_provereno('нет машины (--suho)').proverit()
+        assert K.ne_primenyaetsya('зеркало — кодом').proverit()
+        assert K.STATUSY == ('proshla', 'ne_proshla', 'ne_provereno', 'ne_primenyaetsya')
+        assert raises(K.KontraktError, K.Rezultat('ne_proshla').proverit), 'ne_proshla без причины'
+        assert raises(K.KontraktError, K.Rezultat('ne_provereno').proverit), 'ne_provereno без причины'
+        assert raises(K.KontraktError, K.Rezultat('ne_primenyaetsya', prichina=' ').proverit), 'ne_primenyaetsya без причины'
+        assert raises(K.KontraktError, K.Rezultat('gotovo').proverit), 'чужой статус'
+        assert raises(K.KontraktError, K.Rezultat('ne_provereno', prichina='x', vyhod={'glb': fayl}).proverit), 'ne_provereno с файлом'
+        assert raises(K.KontraktError, K.Rezultat('proshla', vyhod={'chuzhoj': fayl}).proverit), 'имя файла не из списка'
+        assert raises(K.KontraktError, K.Rezultat('proshla', vyhod={'glb': os.path.join(d, 'net.glb')}).proverit), 'файл не записан'
+        assert raises(K.KontraktError, K.Rezultat('proshla', pasport={'itog': {}}).proverit), 'шаг не пишет итог'
+        assert raises(K.KontraktError, K.Rezultat('proshla', chisla={'s': {1, 2}}).proverit), 'не JSON'
+        assert raises(K.KontraktError, K.Rezultat('proshla', dollary=-1).proverit), 'минус деньги'
+
+
+def test_tovar_fayl():
+    with remlab_tmp.tmpdir('konv-') as d:
+        t = K.Tovar(NOMER, os.path.join(d, '112923_10588882839817258224'))
+        assert t.korotkij() == '258224'
+        assert t.novyj_put('glb_cvet').endswith('glb_cvet.glb')
+        assert raises(K.NetFayla, t.fayl, 'glb_forma'), 'нет файла от предыдущего шага'
+        assert raises(K.KontraktError, t.fayl, 'chuzhoj')
+        t.fayly['glb_forma'] = zapisat_fayl(t.novyj_put('glb_forma'), 'x')
+        assert t.fayl('glb_forma') == t.fayly['glb_forma']
+
+
+def test_nomera():
+    polnye = ['112923:10588882839817258224', '99272:10883900372479286161', '114667:15720171431240619440', '5:111111258224']
+    assert K.polnyj_nomer('112923_10588882839817258224') == NOMER
+    assert K.papka_tovara('/p', NOMER) == '/p/112923_10588882839817258224'
+    assert K.razreshit_nomer(NOMER, polnye) == NOMER
+    assert K.razreshit_nomer('286161', polnye) == '99272:10883900372479286161'
+    assert raises(K.NomerError, K.razreshit_nomer, '258224', polnye), 'два с хвостом 258224 — неоднозначно'
+    assert raises(K.NomerError, K.razreshit_nomer, '000000', polnye), 'нет в списке'
+    assert raises(K.NomerError, K.razreshit_nomer, '1:2:3'), 'не номер'
+    assert raises(K.NomerError, K.razreshit_nomer, '77:123', polnye), 'полный номер не из списка'
+    with remlab_tmp.tmpdir('konv-') as d:
+        sp = zapisat_fayl(os.path.join(d, 'spisok.txt'), '# десятка\n286161  # Дикинс\n\n112923_10588882839817258224\n286161\n99272:10883900372479286161\n')
+        assert K.chitat_spisok(sp, polnye) == ['99272:10883900372479286161', NOMER], 'повторы убраны, порядок сохранён'
+
+
+def test_sha():
+    with remlab_tmp.tmpdir('konv-') as d:
+        a = zapisat_fayl(os.path.join(d, 'a'), 'abc')
+        assert K.sha_fayla(a) == 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+        v1 = K.vhod_sha_shaga('forma', '1', {'glb': 'x', 'rgba': 'y'})
+        assert v1 == K.vhod_sha_shaga('forma', '1', {'rgba': 'y', 'glb': 'x'}), 'порядок ключей не важен'
+        assert v1 != K.vhod_sha_shaga('forma', '2', {'glb': 'x', 'rgba': 'y'}), 'версия кода шага меняет хеш'
+        assert v1 != K.vhod_sha_shaga('forma', '1', {'glb': 'z', 'rgba': 'y'}), 'вход меняет хеш'
+
+
+def zap(status, prichina='', sha='a' * 64):
+    return {'status': status, 'prichina': prichina, 'vhod_sha': sha}
+
+
+def test_itog():
+    ob = ['a', 'b']
+    z = {'a': zap('proshla'), 'b': zap('ne_primenyaetsya', 'зеркало — кодом')}
+    assert K.schitat_itog(z, ob, 's', 's')['status'] == 'gotovo'
+    assert K.schitat_itog(z, ob, 's', 'другой')['status'] == 'ne_provereno', 'файл перезаписан после проверки'
+    assert K.schitat_itog(z, ob, None, None)['status'] == 'ne_provereno', 'нет файла'
+    z['b'] = zap('ne_provereno', 'нет машины')
+    assert K.schitat_itog(z, ob, 's', 's')['status'] == 'ne_provereno', 'ne_provereno НИКОГДА не «готово»'
+    z['b'] = zap('ne_proshla', 'наклон 13°')
+    it = K.schitat_itog(z, ob, 's', 's')
+    assert it['status'] == 'ne_gotovo' and 'наклон' in it['prichina']
+    assert K.schitat_itog({'a': zap('proshla')}, ob, 's', 's')['status'] == 'ne_provereno', 'шаг b не выполнялся'
+    z = {'a': zap('ne_provereno', 'нет машины'), 'b': zap('ne_proshla', 'дыра')}
+    assert K.schitat_itog(z, ob, 's', 's')['status'] == 'ne_gotovo', 'отказ важнее непроверенного'
+
+
+def rez_fayla(papka, imya, tekst, status='proshla', prichina='', dollary=0.0):
+    put = zapisat_fayl(os.path.join(papka, K.IMYA_FAYLA[imya]), tekst)
+    return K.Rezultat(status, prichina=prichina, vyhod={imya: put}, dollary=dollary, chisla={'t': tekst})
+
+
+def test_pasport_atomno():
+    with remlab_tmp.tmpdir('konv-') as d:
+        papka = os.path.join(d, 'tovar')
+        p = P.Pasport.otkryt(papka, NOMER, 'abc123')
+        assert p.d['itog']['status'] == 'ne_provereno' and P.proverit_pasport(p.d) == []
+        p.zapisat_shag('a', rez_fayla(papka, 'rgba', 'png'), 'h1', PORYADOK)
+        assert sorted(os.listdir(papka)) == ['pasport.json', 'rgba.png'], 'временного файла не осталось'
+        z = json.load(open(os.path.join(papka, 'pasport.json'), encoding='utf-8'))
+        assert z['nomer'] == NOMER and z['versiya_koda'] == 'abc123' and z['shagi'][0]['vyhod']['rgba'][0] == 'rgba.png', 'путь внутри папки — относительный'
+        p2 = P.Pasport.otkryt(papka, NOMER, 'def456')
+        assert p2.d['shagi'] == p.d['shagi'] and p2.d['versiya_koda'] == 'def456'
+        assert raises(K.KontraktError, P.Pasport.otkryt, papka, '112923:1'), 'чужой номер не затираем'
+        # сбой на замене: старый паспорт цел, мусора нет
+        stroka = open(os.path.join(papka, 'pasport.json'), encoding='utf-8').read()
+        zam = os.replace
+
+        def lomaem(a, b):
+            raise OSError('диск')
+        os.replace = lomaem
+        try:
+            assert raises(OSError, p.zapisat)
+        finally:
+            os.replace = zam
+        assert open(os.path.join(papka, 'pasport.json'), encoding='utf-8').read() == stroka
+        assert sorted(os.listdir(papka)) == ['pasport.json', 'rgba.png']
+        # битый паспорт не открываем
+        zapisat_fayl(os.path.join(papka, 'pasport.json'), json.dumps({'skhema': 1, 'nomer': NOMER}))
+        assert raises(K.KontraktError, P.Pasport.otkryt, papka, NOMER)
+
+
+def hod(p, papka, versii, suho=False, poryadok=PORYADOK):
+    """Мини-раннер на 3 вымышленных шагах: a → b → c; выход шага зависит от входа (шаг делает файл «<имя>:<вход>:<версия>»). → сколько шагов посчитали."""
+    imena_fayla = {'a': 'rgba', 'b': 'glb_forma', 'c': 'glb'}
+    posle = {'a': None, 'b': 'a', 'c': 'b'}
+    schitano = 0
+    for imya in poryadok:
+        vhod = {} if posle[imya] is None else {'pred': p.sha_vyhoda(imena_fayla[posle[imya]]) or 'net'}
+        vsha = K.vhod_sha_shaga(imya, versii[imya], vhod)
+        if not p.nuzhen_pereschet(imya, vsha, suho=suho):
+            continue
+        schitano += 1
+        if suho and imya == 'b':
+            rez = K.ne_provereno('нужна машина')
+        else:
+            rez = rez_fayla(papka, imena_fayla[imya], f'{imya}:{vhod}:{versii[imya]}', dollary=0.1)
+        p.zapisat_shag(imya, rez, vsha, poryadok)
+    return schitano
+
+
+def test_povtor_i_smena_vhoda():
+    with remlab_tmp.tmpdir('konv-') as d:
+        papka = os.path.join(d, 't')
+        p = P.Pasport.otkryt(papka, NOMER)
+        v = {'a': '1', 'b': '1', 'c': '1'}
+        assert hod(p, papka, v) == 3
+        assert abs(p.d['dollary_vsego'] - 0.3) < 1e-9
+        assert p.zapisat_itog(['a', 'b', 'c'], imya_glb='glb')['status'] == 'gotovo'
+        assert hod(p, papka, v) == 0, 'повтор той же команды стоит 0'
+        assert abs(p.d['dollary_vsego'] - 0.3) < 1e-9, 'повтор денег не добавляет'
+        assert hod(P.Pasport.otkryt(papka, NOMER), papka, v) == 0, 'и после перечитывания паспорта'
+        # сменилась версия шага b: пересчитываются b и c (c — потому что выход b другой), a не трогаем
+        v['b'] = '2'
+        assert hod(p, papka, v) == 2
+        assert p.zapis('a')['vhod_sha'] and len(p.d['shagi']) == 3
+        # сменился вход a, но его выход тот же по sha? — тут выход зависит от версии, значит другой: a, b, c заново
+        v['a'] = '2'
+        assert hod(p, papka, v) == 3
+        # шаг дал другой результат — следующие записи сняты сразу при записи
+        p.zapisat_shag('a', rez_fayla(papka, 'rgba', 'другое'), 'h-new', PORYADOK)
+        assert [z['imya'] for z in p.d['shagi']] == ['a'] and p.d['itog']['status'] == 'ne_provereno'
+
+
+def test_vyhod_tot_zhe_sledujushie_ostayutsya():
+    """Пересчитали шаг a, выход тот же по sha — b и c остаются (их вход не изменился)."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        papka = os.path.join(d, 't')
+        p = P.Pasport.otkryt(papka, NOMER)
+        p.zapisat_shag('a', rez_fayla(papka, 'rgba', 'один'), 'h1', PORYADOK)
+        p.zapisat_shag('b', rez_fayla(papka, 'glb_forma', 'два'), 'h2', PORYADOK)
+        snyato = p.zapisat_shag('a', rez_fayla(papka, 'rgba', 'один'), 'h1-другой-вход', PORYADOK)
+        assert snyato == [] and [z['imya'] for z in p.d['shagi']] == ['a', 'b']
+
+
+def test_perezapis_glb_snimaet_priemku():
+    with remlab_tmp.tmpdir('konv-') as d:
+        papka = os.path.join(d, 't')
+        p = P.Pasport.otkryt(papka, NOMER)
+        v = {'a': '1', 'b': '1', 'c': '1'}
+        hod(p, papka, v)
+        assert p.zapisat_itog(PORYADOK)['status'] == 'gotovo'
+        assert p.proverit_fayly(PORYADOK) == []
+        zapisat_fayl(os.path.join(papka, 'glb_forma.glb'), 'кто-то перезаписал')                # перезапись файла шага b
+        nashli = p.proverit_fayly(PORYADOK)
+        assert nashli and nashli[0][0] == 'b' and 'изменён' in nashli[0][1]
+        assert [z['imya'] for z in p.d['shagi']] == ['a'], 'сняты b и все следующие'
+        assert p.d['itog']['status'] == 'ne_provereno'
+        assert hod(p, papka, v) == 2, 'b и c пересчитываются'
+        # итог по файлу на диске: правка glb после записи итога — не «готово»
+        assert p.zapisat_itog(PORYADOK)['status'] == 'gotovo'
+        zapisat_fayl(os.path.join(papka, 'glb.glb'), 'правка после приёмки')
+        assert p.zapisat_itog(PORYADOK)['status'] == 'ne_provereno'
+        # удалённый файл тоже ловится
+        zapisat_fayl(os.path.join(papka, 'glb.glb'), 'c:{...}')
+        os.unlink(os.path.join(papka, 'rgba.png'))
+        assert p.proverit_fayly(PORYADOK)[0][0] == 'a' and p.d['shagi'] == []
+
+
+def test_suho_ne_proshla_nikogda():
+    with remlab_tmp.tmpdir('konv-') as d:
+        papka = os.path.join(d, 't')
+        p = P.Pasport.otkryt(papka, NOMER)
+        v = {'a': '1', 'b': '1', 'c': '1'}
+        assert hod(p, papka, v, suho=True) == 3
+        assert p.zapis('b')['status'] == 'ne_provereno'
+        assert p.zapisat_itog(PORYADOK)['status'] == 'ne_provereno', 'после --suho готово быть не может'
+        assert hod(p, papka, v, suho=True) == 0, 'в --suho непроверенное повторно не считаем'
+        sch = hod(p, papka, v, suho=False)
+        assert sch >= 1 and p.zapis('b')['status'] == 'proshla', 'настоящий прогон досчитал'
+
+
+def test_polya_popytki_dollary():
+    with remlab_tmp.tmpdir('konv-') as d:
+        papka = os.path.join(d, 't')
+        p = P.Pasport.otkryt(papka, NOMER)
+        rez = rez_fayla(papka, 'rgba', 'png', dollary=0.043)
+        rez.pasport = {'put': {'put': 'mv', 'prichina': '3 разных ракурса'}, 'gen': {'seed': 42, 'gpu': 'RTX 5090'}}
+        rez.popytki = ['перекос низа 13°']
+        p.zapisat_shag('a', rez, 'h1', PORYADOK)
+        assert p.d['put']['put'] == 'mv' and p.d['gen']['seed'] == 42
+        assert p.d['popytki'] == [{'nomer': 1, 'prichina': 'перекос низа 13°'}]
+        assert abs(p.d['dollary_vsego'] - 0.043) < 1e-9
+        assert raises(K.KontraktError, p.slit_polya, {'itog': {}})
+        assert raises(K.KontraktError, p.dobavit_popytku, ' ')
+        assert raises(K.KontraktError, p.zapisat_shag, 'chuzhoj', K.Rezultat('proshla'), 'h', PORYADOK)
+
+
+def main():
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith('test_') and callable(f)]
+    bad = 0
+    for n, f in tests:
+        try:
+            f()
+            print('  ok  ', n)
+        except Exception as e:  # noqa: BLE001
+            bad += 1
+            print('  FAIL', n, type(e).__name__, e)
+    print(f'{len(tests) - bad} passed, {bad} failed')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
