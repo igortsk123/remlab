@@ -151,6 +151,8 @@ def _synthetic_glb(path: str, mr: np.ndarray) -> None:
 
 
 def selftest() -> bool:
+    import remlab_tmp  # временное селфтеста — на диске, не в /tmp (T-20261107-13)
+    remlab_tmp.use('mesh_c_metal-selftest')
     import tempfile
     ok = []
 

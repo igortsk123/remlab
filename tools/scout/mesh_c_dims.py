@@ -92,6 +92,8 @@ def log_flag(path, src, res):
 
 
 def selftest():
+    import remlab_tmp  # временное селфтеста — на диске, не в /tmp (T-20261107-13)
+    remlab_tmp.use('mesh_c_dims-selftest')
     import tempfile
     import numpy as np
     ok = []

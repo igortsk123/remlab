@@ -19,6 +19,8 @@ os.environ['NO_3D_DB'] = '0'            # сторож «ковёр — не 3D�
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..', '..')))
+import remlab_tmp  # noqa: E402 — временное на диске, не в /tmp (T-20261107-13)
+remlab_tmp.use('tests_put_c_guard')
 import trellis_trial as T  # noqa: E402
 
 bad = 0

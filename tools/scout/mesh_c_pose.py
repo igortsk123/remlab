@@ -338,6 +338,8 @@ def _glb(path, v, f):
 
 
 def selftest():
+    import remlab_tmp  # временное селфтеста — на диске, не в /tmp (T-20261107-13)
+    remlab_tmp.use('mesh_c_pose-selftest')
     ok = []
 
     def check(name, cond):

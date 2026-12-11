@@ -19,7 +19,7 @@ const noteSrc = at("function trPlanFurnNote(box){", "\n}\n") + "\n}";
 const showTabSrc = at("function showTab(which){", "\n}\n") + "\n}";
 
 type Btn = { dataset: { view: string }; onclick: unknown; classList: { toggle: () => void }; setAttribute: () => void; remove: () => void };
-function world(o: { trial: boolean; items: boolean; flags?: string[]; confirmed?: boolean; en?: boolean }) {
+function world(o: { trial: boolean; items: boolean; flags?: string[]; confirmed?: boolean; en?: boolean; odin?: boolean }) {
   const kids: Btn[] = [];
   const mk = (view: string): Btn => { const b: Btn = { dataset: { view }, onclick: () => undefined, classList: { toggle() {} }, setAttribute() {}, remove() { const i = kids.indexOf(b); if (i >= 0) kids.splice(i, 1); } }; return b; };
   kids.push(mk("room"), mk("plan"));
@@ -29,7 +29,7 @@ function world(o: { trial: boolean; items: boolean; flags?: string[]; confirmed?
     "screen-fav": { hidden: true, children: [] }, hmMix: { hidden: false, children: [] } };
   const calls: string[] = [];
   const stubs = {
-    TRIAL: () => o.trial, D: { variants: [{ items: o.items ? [{}] : [] }, { items: [] }], trial: { flags: o.flags ?? [] } },
+    TRIAL: () => o.trial, vidOdin: () => !!o.odin, D: { variants: [{ items: o.items ? [{}] : [] }, { items: [] }], trial: { flags: o.flags ?? [] } },
     document: { getElementById: (id: string) => (id === "hmView" ? hv : els[id] ?? { hidden: false, children: [] }), body: { classList: { toggle() {} } } },
     homeTips: () => {}, homeBotShow: () => {}, syncHash: (w: string) => calls.push("hash:" + w), flatPlan: () => calls.push("flatPlan"), draw: () => calls.push("draw"),
     drawHome: () => calls.push("drawHome"), fitMeta: () => {}, curScreen: () => "plan", pageScrollTo: () => {},

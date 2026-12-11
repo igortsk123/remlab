@@ -1,4 +1,13 @@
 <!doctype html><html lang="ru"><head><meta name="mitgo-verification" content="8572a725-f6ad-4904-aeb2-42d84c5124d8" />
+<script>/* ЛИСТ СОТНИ НЕ ОТКРЫВАЕТСЯ ПУСТОЙ ЗАГОТОВКОЙ (TG 5043): пока лист `?p=` грузится — надпись; не открылся за 20 с — сказать и дать «Обновить» */
+(function(){var q=location.search; if(!/[?&]p=[a-z0-9-]{1,40}(&|$)/.test(q))return;
+  var h=document.documentElement, en=/[?&]lang=en(&|$)/.test(q), timer=0; h.classList.add('pg-wait'); if(en)h.classList.add('pg-en');
+  window.__pgDone=function(ok){ clearTimeout(timer); var f=document.getElementById('pgFail'); if(f)f.remove(); h.classList.remove('pg-wait'); if(ok)return;
+    var d=document.createElement('div'), s=document.createElement('p'), b=document.createElement('button'); d.id='pgFail'; d.setAttribute('role','alert');
+    s.textContent=en?'The sheet did not load':'Лист не загрузился'; b.type='button'; b.textContent=en?'Reload':'Обновить'; b.onclick=function(){ location.reload(); };
+    d.appendChild(s); d.appendChild(b); (document.body||h).appendChild(d); };
+  timer=setTimeout(function(){ window.__pgDone(false); },20000);
+})();</script>
 <script>/* ссылку на коллекцию `#c=<id>` запоминаем ДО того, как страница перепишет адрес на открытый вариант (b2b-05) */
 window.__collHash=(String(location.hash).match(/^#c=([A-Za-z0-9_-]{22})/)||[])[1]||'';
 /* адрес, с которым пришли (onb-03, опрос): глубокая ссылка `#v/#c/#fav/#plan` и `?style=` — обход опроса; позже страница их переписывает сама */
@@ -905,6 +914,11 @@ a.srcbtn:hover{color:var(--accent);border-color:var(--accent)}
 .vtab.add{border-style:dashed;color:var(--accent)}
 /* СХЕМА КОМНАТ: площади разные, поэтому плитки масштабируются по площади — но это схема, а не план */
 #flatRooms{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+/* ЛИСТ СОТНИ (TG 5043): надпись вместо серой заготовки, пока грузится; не загрузился — кнопка «Обновить» */
+html.pg-wait body::after{content:'Загружаем лист…';position:fixed;inset:0;z-index:9300;display:flex;align-items:center;justify-content:center;background:#faf7f3;color:#6d655e;font:600 16px/1.4 system-ui,sans-serif}
+html.pg-wait.pg-en body::after{content:'Loading the sheet…'}
+#pgFail{position:fixed;inset:0;z-index:9300;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:#faf7f3;color:#292524;font:600 16px/1.4 system-ui,sans-serif}
+#pgFail button{min-height:44px;padding:0 24px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;cursor:pointer}
 /* ЧЁРНЫЙ ОВАЛ НА ПЛАНЕ (T-20261107-36, владелец TG 381–382): комната плана — группа SVG с `tabindex`, координаты в МЕТРАХ (`viewBox`
    `flatPlan`). Рамка фокуса (`:focus-visible` выше; у Chrome своя чёрно-белая `auto`) рисуется в тех же единицах: 2px = 2 м, ~120 px
    поверх соседних комнат со скруглением. Рамку и подсветку касания снимаем; фокус с клавиатуры — обводкой самой комнаты */
@@ -1875,6 +1889,11 @@ let D=null, cur=0, items=[], sel=null, S=1, PAD=18;
 // странице по коду и языку (RU/EN, владелец 09.11 TG 486), не из данных: «нет подходящих товаров» — честная надпись, не вечная крутилка
 // NOFURN START — исход комнаты пробы и тексты (тест `tests/unit/trial-no-furniture.test.ts` берёт блок отсюда)
 const TRIAL=()=>!!(D&&D.trial);
+// ТУР ОДНИМ ЭКРАНОМ (T-20261210-a5, владелец TG 4505/4507): в туре планировки на странице нет рядов «Интерьер / План квартиры /
+// Вид сверху / Прогулка» — один экран (лист и наш план, под ним список комнат), комната по умолчанию не выбрана; клик по комнате —
+// окно с одним рядом «Фото · Интерьер · Вид сверху · Прогулка». `/demo` и встройка не меняются. Выключатель `vid_odin_ekran`
+// (`tools/scout/rules/tur-ekran.json`), false — прежний тур
+const vidOdin=()=>TRIAL()&&!window.__EMBED&&(window.__TOUR_EKRAN||{}).vid_odin_ekran!==false;
 const TR_EN=()=>LANG==='en';
 // ТОВАР КАК В /demo (T-20261110-25, владелец 10.11 TG 744): данные с товарами (`D.trial.goods`, сборщик `trial_bundle.py:attach_goods`)
 // показывают название, цену, фото, магазин и «В магазин» ТЕМ ЖЕ кодом, что /demo; на английском — маска показа (`MASK`: английское
@@ -2069,6 +2088,10 @@ function tr3dBar(){
   head.parentNode.insertBefore(box,head.nextSibling);
 }
 // TR 3D END
+// У КАЖДОЙ КОМНАТЫ — СВОЙ ВАРИАНТ (Codex ход 55): комната без варианта мебели получала чужие товары, адрес и «Фото». Ей — пустой вариант
+// этой комнаты: окно, адрес «#v=», 3D и «назад» идут обычным путём, в шторке — «пока нет товаров»
+function trOwnVariants(vs, geo){ const have=new Set((vs||[]).map(roomIdOf));
+  return (vs||[]).concat(Object.keys(geo||{}).filter(id=>!have.has(id)).map(id=>({id:'bare-'+id, room_id:id, title:'', style:'', items:[], decor:[]}))); }
 function trialSetup(){
   document.body.classList.add('trial');
   if(!D.trial.goods)document.body.classList.add('tr-nogoods');   // старая сборка без товаров — прежний вид без цен и фото (T-20261110-25)
@@ -2080,6 +2103,7 @@ function trialSetup(){
   // стиль, для которого товаров не нашлось, в комнате с другими обставленными стилями — не показываем (выбирать в нём нечего)
   const full=new Set((D.variants||[]).filter(v=>(v.items||[]).length).map(roomIdOf));
   D.variants=(D.variants||[]).filter(v=>(v.items||[]).length||v.pending||v.furniture_state==='pending'||!full.has(roomIdOf(v)));
+  if(vidOdin())D.variants=trOwnVariants(D.variants, D.rooms_geo);
   (D.variants||[]).forEach(v=>{if(varRefused(v)){v.items=[]; v.decor=[];}});   // отказ по комнате: сцена пустая, даже если у варианта остались предметы
   // ковёр — плита (в данных витрины высота 1 см, только для расчёта сцены); сборка задания даёт высоту товара (60 см) — сцена ставила
   // прозрачный короб 3×2 м поверх столика (T-20261109-20/3)
@@ -2655,12 +2679,13 @@ function trAccInfo(R){
   const outs=[...new Set((D.apartment_rooms||[]).filter(r=>/^(no_products|no_space|not_readable)$/.test(roomOutcome(r.id)||''))
     .map(r=>outcomeTxt(r.id,true)+'. '+outcomeTxt(r.id,false)))];
   const done=!!TRL.listing&&!trAskSizes();   // размеры агента применены, уточнять больше нечего
+  const hush=vidOdin();                  // тур одним экраном: плашки о масштабе нет (владелец TG 4624)
   const st=done?{t:T('Размеры уточнены','Sizes confirmed'), ok:true}
-    :scaleUnconfirmed()?{t:scaleTxt()}:scaleArea()?{t:scaleAreaTxt()}:consent.length?{t:consentTxt()}
+    :!hush&&scaleUnconfirmed()?{t:scaleTxt()}:!hush&&scaleArea()?{t:scaleAreaTxt()}:consent.length?{t:consentTxt()}
     :shape.length?{t:T('Форма комнат примерная','Room shapes are approximate')}:null;
   const more=[];
-  if(scaleUnconfirmed())more.push(T('Масштаб плана не подтверждён, поэтому размеры комнат примерные.','The plan scale is not confirmed, so the room sizes are approximate.'));
-  if(scaleArea())more.push(T('Размеров комнат на плане нет. Посчитали их по общей площади квартиры.','The plan has no room sizes. We worked them out from the total floor area.'));
+  if(!hush&&scaleUnconfirmed())more.push(T('Масштаб плана не подтверждён, поэтому размеры комнат примерные.','The plan scale is not confirmed, so the room sizes are approximate.'));
+  if(!hush&&scaleArea())more.push(T('Размеров комнат на плане нет. Посчитали их по общей площади квартиры.','The plan has no room sizes. We worked them out from the total floor area.'));
   if(consent.length)more.push(T('Обставлено «как есть», размеры не проверены: ','Furnished as is, sizes not checked: ')+names(consent)+'.');
   if(shape.length)more.push(T('Форма приблизительная: ','Approximate shape: ')+names(shape)+'.');
   outs.forEach(t=>more.push(t));
@@ -2669,7 +2694,7 @@ function trAccInfo(R){
 }
 function trPlanInfo(box,R){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, a=trAccInfo(R);
-  if(!a.st&&!a.ask&&!a.more.length)return;
+  if(!a.st&&!a.ask&&(!a.more.length||vidOdin()))return;
   if(trSizesState())TRA.ask=true;            // ответ на отправку (принято / ошибка) виден всегда — поле открыто
   const ic=a.st&&a.st.ok?'✓':'≈';
   const st=a.st?a.st.t:T('Размеры комнат','Room sizes');
@@ -3904,8 +3929,9 @@ function trImgAbs(o){ if(Array.isArray(o)){o.forEach(trImgAbs); return o;}
     if(k==='img'&&typeof x==='string'&&TR_IMG.test(x))o[k]='/demo/'+x; else if(x&&typeof x==='object')trImgAbs(x);}
   return o; }
 dataFetch().then(r=>trDataEtag(r).json()).then(d=>pageReady().then(()=>d)).then(d=>{D=roomsAlias(d);if(TRIAL()){trImgAbs(D);trialSetup();}init();camsFill();
+  if(window.__pgDone)window.__pgDone(true);
   if(TRIAL()){window.__trialReady=1; document.dispatchEvent(new Event('trialready'));}})   // проба: опрос без карточки квартиры (`decide`)
-  .catch(e=>{try{console.error('запуск страницы:',e);}catch(_){}   // сбой запуска виден в консоли, а не только надписью (T-43)
+  .catch(e=>{if(window.__pgDone)window.__pgDone(false); try{console.error('запуск страницы:',e);}catch(_){}   // сбой запуска виден в консоли, а не только надписью (T-43)
     const b=document.getElementById('sub'), msg=(pageEn()?'Could not load the data: ':'Не удалось загрузить данные: ')+String(e.message||e).slice(0,140);
     if(b)b.textContent=msg;
     // скелет карточек не мерцает вечно: вместо него — та же надпись
@@ -3926,7 +3952,7 @@ function init(){
   // «убери кнопки „Комплект 1 · 103 тыс“, просто подпиши Вариант 1 · 103 т.р.»). Вариантов не
   // больше четырёх плюс сохранённый человеком.
   drawVariants();
-  const closeShot=()=>{document.getElementById('shot').classList.remove('on');
+  const closeShot=()=>{document.getElementById('shot').classList.remove('on'); if(vidOdin())histLeaveRoom();
     const x=document.getElementById('shotx'); if(x)x.setAttribute('aria-label',LANG==='en'?'Close':'Закрыть');};
   // СТРАНИЦА СПИСКА: закрытие и сохранение. «PDF» делаем печатью браузера — он сам предлагает
   // «Сохранить как PDF», и это работает везде без сторонней библиотеки. Печатная вёрстка
@@ -3963,7 +3989,7 @@ function init(){
     return top;};
   window.addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented)return;
     const t=topLayer(), f=t&&ESC_CLOSE[t.id]; if(f){f(); e.preventDefault();}});
-  on('shot','onclick',e=>{if(e.target.id==='shot')e.currentTarget.classList.remove('on');});
+  on('shot','onclick',e=>{if(e.target.id==='shot')closeShot();});
   // кнопок «повернуть» и «подобрать товар» больше нет: поворот — за угловые ручки предмета,
   // товар — по значку на предмете или строке в списке справа (владелец 26.08)
   on('sh-close','onclick',()=>pickerCancel());
@@ -4072,6 +4098,10 @@ function variantCount(v){ return totalsOf(variantProducts(v)).n; }
 // КОРОБКА НЕ ТОВАР (T-20261209-04, слово директора по плану мебели нейросети): предмет ответа нейросети без подходящего товара — серая коробка его размера
 // (`strategy: opus_box`, `opus_mebel_tur.py`) — стоит в сцене, но в «N товаров», список и цену не идёт; её число — подписью «+ K коробок»
 const isBoxItem=i=>!!(i&&i.strategy==='opus_box');
+// «пока без модели» — не про плоскости: ковёр, картина, зеркало — это фото товара на плоскости, другой модели им не будет
+const trNoModelNote=(noMsid,i)=>!!noMsid&&!(i&&i.strategy==='procedural_plane');
+// плоскость с ценой — товар: входит в сумму комнаты, значит цена и ссылка в строке есть (директор 10.12); без цены (зеркало) — как коробка
+const trFlatGoods=(i,a)=>!!(i&&i.strategy==='procedural_plane'&&a&&a.price>0);
 function variantBoxes(v){ return (variantItems(v)||[]).filter(isBoxItem).length; }
 function boxesWord(k){ const en=LANG==='en', one=en?'box':'коробка', few=en?'boxes':'коробки', many=en?'boxes':'коробок';
   return k+' '+(en?(k===1?one:many):(k%10===1&&k%100!==11?one:(k%10>=2&&k%10<=4&&(k%100<10||k%100>=20)?few:many))); }
@@ -4155,10 +4185,11 @@ function homeCertDraw(){
   }
   homeBotShow();
 }
-// липкий низ — на витрине и плане квартиры (экран главной); в избранном нет
+// липкий низ — на витрине и плане квартиры (экран главной); в избранном нет. Тур одним экраном — без него (владелец TG 4573):
+// «Выбрано» — только в окне комнаты, где выбирают товары
 function homeBotShow(){
   const b=document.getElementById('hmBot'); if(!b)return;
-  const on=!!D&&curScreen()!=='fav'&&(!TRIAL()||!!certCard());   // тур: шкала — только с сертификатом витрины, «отправить риелтору» скрыта
+  const on=!!D&&!vidOdin()&&curScreen()!=='fav'&&(!TRIAL()||!!certCard());   // тур: шкала — только с сертификатом витрины, «отправить риелтору» скрыта
   if(b.hidden===on)b.hidden=!on;
   document.body.classList.toggle('hm-bot-on',on);
   certStick();
@@ -4360,9 +4391,11 @@ function drawDoorCtl(){
 function showTab(which){
   trTabsSync();
   if(which==='room'&&trNoInterior())which='plan';   // проба без мебели: «Интерьера» нет, любой вход на него ведёт на «План квартиры»
-  const room=which==='room', fav=which==='fav';
-  document.getElementById('screen-plan').hidden=which!=='plan';
-  document.getElementById('screen-room').hidden=!room;
+  const one=which!=='fav'&&vidOdin(), list=one&&!trNoInterior();   // один экран: план и список комнат вместе
+  const room=which==='room'&&!one, fav=which==='fav';
+  document.body.classList.toggle('vid-odin',vidOdin());
+  document.getElementById('screen-plan').hidden=!one&&which!=='plan';
+  document.getElementById('screen-room').hidden=!room&&!list;
   document.getElementById('screen-fav').hidden=!fav;
   // строка «Выбрать другой · Поделиться» и подсказка — только на витрине; на плане квартиры и в избранном их нет (план — про всю квартиру,
   // не про вариант). Названия в строке нет (T-20261108-76), обе кнопки скрыты — строки нет и на витрине, без пустой полосы над карточками.
@@ -4373,13 +4406,14 @@ function showTab(which){
     v.querySelectorAll('[data-view]').forEach(b=>{const on=b.dataset.view===which; b.classList.toggle('on',on); b.setAttribute('aria-selected',String(on));});}}
   document.body.classList.toggle('on-fav',fav);   // экран избранного: строка ЖК, кнопки и строка «Избранное» скрыты (CSS)
   syncHash(which);
-  if(which==='plan')flatPlan();   // план — каждый раз заново: подписи комнат зависят от того, что сейчас в сертификате (demo-20 А8)
-  if(room){draw(); drawHome(); try{fitMeta();}catch(e){}}
+  if(which==='plan'||one)flatPlan();   // план — каждый раз заново: подписи комнат зависят от того, что сейчас в сертификате (demo-20 А8)
+  if(room||list){draw(); drawHome(); try{fitMeta();}catch(e){}}
   if(fav&&window.__fav)window.__fav.draw();
 }
 // какой экран показан: витрина, план квартиры или избранное (demo-17)
 function curScreen(){
   if(!document.getElementById('screen-fav').hidden)return 'fav';
+  if(vidOdin())return 'plan';   // один экран: «план» — по этой метке идут перерисовки плана
   return document.getElementById('screen-room').hidden?'plan':'room';
 }
 const ROOM_PREVIEWS=false;              // прежние «оживления» кухни и спальни (b2b-10 этап 0) — выключены; неготовые комнаты — заглушки главной
@@ -4387,6 +4421,8 @@ const ROOM_PREVIEWS=false;              // прежние «оживления»
 // В адресе живёт открытый вариант: `#v=<id>`. Открыв такую ссылку, человек сразу видит тот же
 // вариант и его фотографию, а не общую витрину. `#plan` (план квартиры) работает как прежде.
 function hashFor(which){
+  // один экран: комната по умолчанию не выбрана — «#v=» в адресе только пока открыто её окно (иначе перезагрузка открыла бы комнату)
+  if(which!=='fav'&&vidOdin()){const v=document.getElementById('shot').classList.contains('on')?curVid():''; return v?'#v='+encodeURIComponent(v):'#plan';}
   if(which==='plan')return '#plan';
   if(which==='fav')return '#fav';
   const vid=curVid();
@@ -4407,7 +4443,9 @@ const SHARE_SVG='<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="tr
 // менеджера `?s=` уходила ссылка без него (заход не засчитывался менеджеру), из встройки — адрес `/embed/…` вне рамки. Как `collUrl`.
 function linkParams(){
   // проба: ни метки менеджера, ни квартиры из адреса; ссылка агента (`?quiz=0`) и покупателя (`?quiz=1`) остаётся собой
-  if(TRIAL()){const z=location.search.match(/[?&](quiz=[01])(?:&|$)/); return (LANG==='en'?['lang=en']:[]).concat(z?[z[1]]:[]);}
+  // у сотни этажей лист задан `?p=` — без него получатель ссылки не узнает, какой план открывать (Codex ход 51)
+  if(TRIAL()){const z=location.search.match(/[?&](quiz=[01])(?:&|$)/), p=location.search.match(/[?&](p=[a-z0-9-]{1,40})(?:&|$)/);
+    return (LANG==='en'?['lang=en']:[]).concat(z?[z[1]]:[], p?[p[1]]:[]);}
   // метка менеджера — и из адреса (ответ /api/sends мог ещё не прийти), квартира `?flat=` — чтобы ссылка открыла её, а не демо (Codex 18.10)
   const q=[], sid=window.__sendId||(location.search.match(/[?&]s=([A-Za-z0-9_-]{22})(?:&|$)/)||[])[1], fl=(location.search.match(/[?&]flat=([a-z0-9-]{2,40})(?:&|$)/)||[])[1];
   if(LANG==='en')q.push('lang=en'); if(sid)q.push('s='+encodeURIComponent(sid)); if(fl&&!sid)q.push('flat='+fl);
@@ -4475,10 +4513,41 @@ function applyHash(){
     }
     if(i>=0&&i!==cur){ cur=i; load(); showSwap(); drawColl(true); }
     showTab('room');
+    if(vidOdin()&&i>=0){_wantShot=''; vwOpenVariant(i,true); return;}   // один экран: ссылка «#v=» — сразу окно этой комнаты
     _wantShot=vid; openWantedShot();
     return;
   }
+  if(vidOdin())closeRoomWindow();   // адрес больше не про комнату («#plan», «назад») — окно не остаётся над планом (Codex ход 51)
   showTab(location.hash==='#plan'?'plan':'room');
+}
+// ОКНО КОМНАТЫ И «НАЗАД» (тур одним экраном; Codex ход 51). Открыли с плана — своя запись истории: «назад» — план, «вперёд» — снова комната
+// (`popstate` → `restoreView`). Открыли по адресу (ссылка, `hashchange`) — запись уже есть, новую не пишем.
+function histPushRoom(){
+  if(window.__EMBED||!vidOdin()||(history.state||{}).view==='variant'||/^#(v|c)=/.test(location.hash))return;
+  try{history.replaceState(Object.assign({},history.state,{remlab:1, view:'home', y:Math.round(pageY())}),'');
+    history.pushState({remlab:1, view:'variant', vid:curVid(), fromPlan:1},'','#v='+encodeURIComponent(curVid()));}catch(e){}
+}
+// окно закрыли: свою запись снимаем «назад», у открытого по ссылке — только переписываем адрес. Следующим тактом: тот же клик мог
+// увести на «Избранное», тогда назад не идём
+function histLeaveRoom(){
+  if(!(history.state||{}).fromPlan){syncHash('plan'); return;}
+  setTimeout(()=>{ if(document.getElementById('shot').classList.contains('on')||curScreen()==='fav'||!(history.state||{}).fromPlan)return;
+    NAV.restoring=Date.now(); history.back(); },0);
+}
+// слои, открытые из окна комнаты (виды квартиры, замены, список), — вместе с ним: иначе лента с затемнением оставалась бы над планом
+function closeRoomLayers(){
+  const k=window.__vidyKvartiry; if(k&&k.state().open)k.close();
+  const on=(id,c)=>{const e=document.getElementById(id); return !!e&&e.classList.contains(c);};
+  if(on('itemCard','on'))itemCardClose(true);
+  if(on('sheet','open'))pickerCancel();
+  if(on('swapBox','on'))closeSwapFull();
+  if(on('mixBox','on'))mixClose();
+  if(on('mlist','on'))document.getElementById('mlist').classList.remove('on');
+}
+function closeRoomWindow(){
+  if(!document.getElementById('shot').classList.contains('on'))return;
+  closeRoomLayers();
+  const x=document.getElementById('shotx'); if(x)x.click();
 }
 // КАДРЫ ПРИЕЗЖАЮТ С СЕРВЕРА ПОЗЖЕ, ЧЕМ РАЗБИРАЕТСЯ АДРЕС, поэтому «открыть фотографию варианта»
 // — отложенное намерение: сработает либо сразу, либо когда список кадров дойдёт (`loadShots`).
@@ -4539,15 +4608,223 @@ function areaBanner(){
   const c=AREA_CHECK?T('Площади не сходятся с планом — проверьте их','The areas do not add up with the plan — please check them'):'';
   return `<p class="ar-note" role="status"><b>~</b> <span>${[a,c].filter(Boolean).join('. ')}</span></p>`;
 }
+// ПОД ПЛАНОМ (владелец TG 4624–4626): подпись о примерных площадях и одна кнопка «Смотреть в 3D». Живёт вне `#flatRooms` (его
+// перерисовывают целиком); с листалкой сотни — в сетке колонок, под планом
+function planFoot(){
+  let f=document.getElementById('planFoot');
+  if(!vidOdin()){if(f)f.remove(); return;}
+  const host=document.getElementById('pgTwo')||document.querySelector('#screen-plan .panel'); if(!host)return;
+  if(!f){f=document.createElement('div'); f.id='planFoot';}
+  host.appendChild(f);
+  const EN=LANG==='en';
+  f.innerHTML=areaBanner()+`<button type="button" id="plan3d">${EN?'View in 3D':'Смотреть в 3D'} →</button>`;
+  f.querySelector('#plan3d').onclick=plan3dOpen;
+}
+// «Смотреть в 3D» — как в /demo: окно комнаты на «3D», тот же код и тот же переход, своего отдельного экрана нет (владелец TG 5039, ADR-0550).
+// Комната — та, что смотрели последней, иначе первая с обстановкой; обставленных нет — вид квартиры
+function plan3dOpen(){
+  const L=allVariants(), i=roomIdOf(L[cur]||{})?cur:L.findIndex(v=>!!roomIdOf(v));
+  if(i>=0){vwOpenVariant(i); vwMode('walk'); return;}
+  const vk=window.__vidyKvartiry; if(vk&&vk.can&&vk.can())vk.open('walk');
+}
+// ПОДПИСИ КОМНАТ ОДНОЙ ШКАЛОЙ (совет 260): имя 13–16 px на экране вниз по полпункта до 11, площадь на ступень меньше, не мельче 11;
+// не влезает и при 11 px, не пересекая полотно двери, — остаётся только площадь, имя — подсказкой комнаты (замечание директора 10.12)
+function planLabelSteps(natural){
+  const out=[]; for(let n=Math.min(16,Math.max(13,natural));n>11;n-=0.5)out.push({name:n,rest:Math.max(11,n-2),show:true});
+  out.push({name:11,rest:11,show:true},{name:11,rest:11,show:false}); return out;
+}
+// отрезок задевает прямоугольник {x0,y0,x1,y1} (Лианг — Барски)
+function planSegHit(a,b,R){
+  let t0=0, t1=1; const dx=b[0]-a[0], dy=b[1]-a[1];
+  for(const [p,q] of [[-dx,a[0]-R.x0],[dx,R.x1-a[0]],[-dy,a[1]-R.y0],[dy,R.y1-a[1]]]){
+    if(!p){if(q<0)return false; continue;}
+    const t=q/p; if(p<0){if(t>t1)return false; if(t>t0)t0=t;} else {if(t<t0)return false; if(t<t1)t1=t;}
+  }
+  return true;
+}
+// место блока подписи: крупнейший кегль и ближайшая к прежней точка (`spots` по порядку), где прямоугольник свободен; `free` — проверки
+// от строгой к мягкой, получают прямоугольник и кегль. Не нашлось — null
+function planLabelPlace(steps,spots,size,free){
+  for(const z of steps){const b=size(z); if(!b)continue;
+    for(const ok of free)for(const p of spots)if(ok({x0:p[0]-b.w/2, y0:p[1]-b.h/2, x1:p[0]+b.w/2, y1:p[1]+b.h/2},z))return {z,p};}
+  return null;
+}
+// двери и окна, как они нарисованы: отрезки [начало, конец, половина толщины]
+function planLines(svg){
+  const n=(e,a)=>+e.getAttribute(a)||0;
+  const out=[...svg.querySelectorAll('line[data-leaf],line[data-win]')].map(l=>[[n(l,'x1'),n(l,'y1')],[n(l,'x2'),n(l,'y2')],n(l,'stroke-width')/2]);
+  svg.querySelectorAll('polygon[data-win]').forEach(g=>{const p=g.getAttribute('points').trim().split(/\s+/).map(q=>q.split(',').map(Number)); p.forEach((u,i)=>out.push([u,p[(i+1)%p.length],0]));});
+  return out;
+}
+// PLANTYPO END
+// ПЛОЩАДЬ МОЖНО ПРАВИТЬ (TG 5050/5052): рядом всегда ✎, подчёркивается только число и только под курсором. Число и карандаш — два
+// `tspan`; `planTypo` переписывает текст подписи целиком и зовёт `areaPen` снова
+function areaPen(x){
+  const s=x.textContent||''; if(!s.endsWith(' ✎'))return;
+  x.textContent='';
+  [['data-num',s.slice(0,-2)],['data-pen',' ✎']].forEach(([k,v])=>{const n=document.createElementNS('http://www.w3.org/2000/svg','tspan'); n.setAttribute(k,'1'); n.textContent=v; x.appendChild(n);});
+}
+// КОМНАТА ПОДСВЕЧИВАЕТСЯ И ПОД ПОДПИСЬЮ (TG 5050): подпись лежит отдельным слоем, и `:hover` комнаты на ней гаснет
+function planHoverLabel(g,tg){ tg.onpointerenter=()=>g.classList.add('pl-hov'); tg.onpointerleave=()=>g.classList.remove('pl-hov'); }
+const PLAN_WET=/ванна|унитаз|раковин|умывальник|душев|биде/i;   // типы значков сантехники
+function planTypo(svg,LBL,env){
+  const m=svg.getScreenCTM&&svg.getScreenCTM(), px=m&&m.a; if(!px||!svg.clientWidth)return;   // план скрыт — позовёт ResizeObserver, когда покажут
+  const poly=r=>r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
+  const grid=(R,pad)=>{const out=[]; for(let i=0;i<=4;i++)for(let j=0;j<=2;j++)out.push([R.x0-pad+(R.x1-R.x0+2*pad)*i/4, R.y0-pad+(R.y1-R.y0+2*pad)*j/2]); return out;};
+  const rect=(p,w,h)=>({x0:p[0]-w/2, y0:p[1]-h/2, x1:p[0]+w/2, y1:p[1]+h/2});
+  const apartR=(a,b)=>a.x1<=b.x0||b.x1<=a.x0||a.y1<=b.y0||b.y1<=a.y0;
+  const onFurn=R=>env.furn.some(f=>grid(R,0).some(p=>trInPoly(p,f))||f.some(([x,y])=>x>R.x0&&x<R.x1&&y>R.y0&&y<R.y1));
+  const placed=[];   // уже поставленные подписи и кнопки всех комнат — следующая на них не ложится
+  // САНТЕХНИКА ВАЖНЕЕ ИМЕНИ (директор 10.12): `hides` — какую долю самого закрытого предмета прячет прямоугольник подписи
+  const wet=(env.wet||[]).map(f=>{const X=f.map(p=>p[0]), Y=f.map(p=>p[1]); return {x0:Math.min(...X), y0:Math.min(...Y), x1:Math.max(...X), y1:Math.max(...Y)};});
+  const hides=R=>wet.reduce((q,f)=>Math.max(q, Math.max(0,Math.min(R.x1,f.x1)-Math.max(R.x0,f.x0))*Math.max(0,Math.min(R.y1,f.y1)-Math.max(R.y0,f.y0))/((f.x1-f.x0)*(f.y1-f.y0)||1)), 0);
+  LBL.forEach(o=>{
+    const t=o.texts; if(!t.length)return;
+    t.forEach(x=>{x.removeAttribute('display'); x.removeAttribute('transform'); if(x.__full==null)x.__full=x.textContent; else x.textContent=x.__full;});
+    const r=o.r, em=t.map(x=>x.getComputedTextLength()/(parseFloat(x.getAttribute('font-size'))||o.fs));
+    const must=(o.area>0?[0,o.area]:[0]), mine=poly(r), others=env.rooms.filter(q=>q.id!==r.id).map(poly);
+    const sizeOf=(z,i)=>i?z.rest:z.name;
+    // всегда: внутри своей комнаты (не на стене), не на полотне двери или окне и не на чужой подписи
+    const hard=R=>grid(R,0.04).every(p=>trInPoly(p,mine))&&placed.every(q=>apartR(R,q))&&!env.lines.some(([u,v,pad])=>planSegHit(u,v,{x0:R.x0-pad,y0:R.y0-pad,x1:R.x1+pad,y1:R.y1+pad}));
+    const apart=R=>hard(R)&&!grid(R,0).some(p=>others.some(q=>trInPoly(p,q)));
+    const clean=R=>apart(R)&&!onFurn(R);
+    const cover=R=>{const p=grid(R,0); return p.filter(q=>env.furn.some(f=>trInPoly(q,f))).length/p.length;}, under=max=>R=>apart(R)&&cover(R)<=max;   // без мебели не встать — берём, где её под подписью меньше
+    const spots=[]; for(let i=1;i<24;i++)for(let j=1;j<24;j++)spots.push([r.x+r.w*i/24, r.y+r.d*j/24]);
+    const near=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+    spots.sort((u,v)=>near(u,[o.cx,o.cy])-near(v,[o.cx,o.cy])); spots.unshift([o.cx,o.cy]);
+    const rowsOf=z=>z.show?must:must.slice(1);
+    const bare=x=>x.__full.replace(/\s*(м²|m²)(?= ✎$|$)/,'');
+    const emOf=(z,i)=>z.short&&i===o.area?em[i]*bare(t[i]).length/t[i].__full.length:em[i];
+    const box=(z,rows)=>{if(!rows.length)return null;
+      const w=(Math.max(...rows.map(i=>emOf(z,i)*sizeOf(z,i)))+4)/px, h=(rows.reduce((q,i)=>q+1.2*sizeOf(z,i),0)+2)/px;
+      return z.turn?{w:h,h:w}:{w,h};};
+    const few=[under(0.2),under(0.4)];   // здесь имя берём с самого мелкого кегля: чем меньше подпись, тем меньше она закрывает
+    few.forEach(ok=>Object.assign(ok,{small:1}));
+    const levels=[clean,...few,apart,hard];
+    const steps=planLabelSteps(o.fs*o.k*px);
+    let hit=null;   // имя важнее кегля и мебели: прячем его, только когда не встаёт нигде
+    // тесная комната (санузел, узкий балкон): одна площадь — вдоль комнаты, затем без «м²»; не встала и так — не показываем
+    const last=steps[steps.length-1], tight=o.area>0?[{turn:true},{short:true},{short:true,turn:true}].map(v=>[Object.assign({},last,v)]):[];
+    const parts=[steps.filter(z=>z.show),steps.filter(z=>!z.show),...tight];
+    let most=1;   // сперва ищем место, где предмет закрыт не больше чем на 10 % (без имени, вдоль — тоже годится), потом на 30 %, потом любое
+    for(const max of wet.length?[0.1,0.3,0.6,1]:[1]){
+      for(const part of parts){
+        for(const ok of levels){hit=planLabelPlace(ok.small?part.slice().reverse():part,spots,z=>box(z,rowsOf(z)),[(R,z)=>hides(R)<=max&&ok(R,z)]); if(hit)break;}
+        if(hit)break;
+      }
+      if(hit){most=max; break;}
+    }
+    const z=hit?hit.z:{name:11,rest:11,show:false}, at=hit?hit.p:[o.cx,o.cy];
+    const rows=hit?rowsOf(z).slice():[];   // не встала никуда — не кладём поверх двери: остаётся подсказкой комнаты
+    t.forEach((x,i)=>{if(z.turn||!i||must.includes(i))return; const more=rows.concat(i).sort((u,v)=>u-v), b=box(z,more);   // прочие строки — если тоже встают
+      if(hit&&hard(rect(at,b.w,b.h))&&hides(rect(at,b.w,b.h))<=most)rows.splice(0,rows.length,...more);});
+    const B=box(z,rows)||{w:0,h:0};
+    let y=at[1]-B.h/2+1/px;
+    t.forEach((x,i)=>{const size=sizeOf(z,i)/px; x.setAttribute('font-size',size); if(o.halo)x.setAttribute('stroke-width',size*0.22);
+      if(!rows.includes(i)){x.setAttribute('display','none'); return;}
+      if(z.short&&i===o.area)x.textContent=bare(x);
+      if(i===o.area)areaPen(x);
+      x.setAttribute('x',at[0]);
+      if(z.turn){x.setAttribute('y',at[1]+0.35*size); x.setAttribute('transform','rotate(-90 '+at[0]+' '+at[1]+')'); return;}
+      x.setAttribute('y',y+0.95*size); y+=1.2*size;});
+    if(rows.length)placed.push(rect(at,B.w,B.h));
+    let tip=o.g.querySelector(':scope>title');
+    const lost=o.area>0&&!rows.includes(o.area);
+    if(!z.show||lost){if(!tip)tip=o.g.appendChild(document.createElementNS('http://www.w3.org/2000/svg','title')); tip.textContent=o.name+(lost?', '+t[o.area].__full:'');} else if(tip)tip.remove();
+  });
+}
 function areaLine(id,a){
-  const on=areaOn(), ap=on&&areaApprox(id);
-  return {t:(ap?'~':'')+homeM2(a),k:0.95,a:Object.assign({fill:ap?'#B4531C':'#5C655E'},on?{'data-area':id,role:'button',tabindex:'0',style:'cursor:pointer','text-decoration':ap?'underline':'none'}:{})};
+  const on=areaOn(), ap=on&&areaApprox(id), pen=on&&vidOdin();   // тур одним экраном: ✎ вместо вечной черты под «~» (TG 5050/5052)
+  return {t:(ap?'~':'')+homeM2(a)+(pen?' ✎':''),k:0.95,a:Object.assign({fill:ap?'#B4531C':'#5C655E'},on?{'data-area':id,role:'button',tabindex:'0',style:'cursor:pointer','text-decoration':ap&&!pen?'underline':'none'}:{})};
 }
 function areaBind(svg){
   if(!areaOn())return;
-  const go=e=>{const t=e.target.closest&&e.target.closest('[data-area]'); if(!t)return false; e.stopPropagation(); e.preventDefault(); areaEdit(t.getAttribute('data-area')); return true;};
+  const go=e=>{const t=e.target.closest&&e.target.closest('[data-area],[data-area-name]'); if(!t)return false; e.stopPropagation(); e.preventDefault(); areaEdit(t.getAttribute('data-area')||t.getAttribute('data-area-name')); return true;};
   svg.addEventListener('click',go,true);
   svg.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e);},true);
+}
+// ЗОНА ПРАВКИ — БОЛЬШАЯ, НО НЕ ВСЯ КОМНАТА (владелец TG 5105/5110/5112/5113, директор 10.12). Мышью — число, ✎ и поле, не меньше
+// AREA_HIT; название — 3D. Пальцем — ВСЯ подпись комнаты (название, площадь, ✎) с полем AREA_F.pad, не меньше 64×56, но не больше
+// AREA_F.share площади комнаты на экране `A`: тесно — поле сжимается до 44×44, а зона прижимается к стороне подписи, чтобы свободная часть
+// комнаты была одним куском. Комната так мала, что и 44×44 больше этой доли, — правка только по площади с ✎, название открывает 3D
+// (`only`); если вокруг 44×44 не остаётся и AREA_F.free ни в одну сторону, зона сжимается к самой строке площади (она нажимается и вне зоны).
+// Прозрачный прямоугольник лежит ПОД подписями (чужая подпись остаётся своей). Свой `onclick` — чтобы палец считал зону нажимаемой и не
+// отдавал нажатие комнате (само нажатие забирает `areaBind`). Зона не выходит за контур СВОЕЙ комнаты (`areaFit`, Codex ход 55): иначе
+// нажатие у соседа открывало бы правку чужой площади. Все размеры — px на экране
+// AREA_F.share (60 %) — НЕ жёсткий предел (решение директора 11.12 по Codex ход 56; владелец TG 5110): в тесной комнате большая зона
+// правки важнее доли (44×44 в комнате 40×60 px — 73 %, так и нужно). Жёсткие два условия: зона не выходит из контура комнаты и
+// под палец остаётся место, откуда открывается 3D.
+const AREA_HIT=44, AREA_PAD=10, AREA_F={w:64,h:56,pad:24,share:0.6,free:12};
+function areaBox(b,R,name,finger,A){
+  const mid=(c,len,from,to)=>to-from>=len?Math.max(from+len/2,Math.min(to-len/2,c)):(from+to)/2;
+  if(!finger){const w=Math.max(AREA_HIT,b.width+AREA_PAD*2), h=Math.max(AREA_HIT,b.height+AREA_PAD*2); return {l:mid((b.left+b.right)/2,w,R.l,R.r)-w/2,t:mid((b.top+b.bottom)/2,h,R.t,R.b)-h/2,w,h};}
+  const F=AREA_F, rw=R.r-R.l, rh=R.b-R.t, cap=F.share*(A||rw*rh);
+  const own={l:b.left,r:b.right,t:b.top,b:b.bottom};
+  const u=name?{l:Math.min(own.l,name.left),r:Math.max(own.r,name.right),t:Math.min(own.t,name.top),b:Math.max(own.b,name.bottom)}:own;
+  // вдоль одной оси: просторно — по середине подписи; тесно (`press`) — от того края комнаты, у которого подпись, не теряя её из зоны
+  const along=(lo,hi,len,from,to,press)=>!press?mid((lo+hi)/2,len,from,to)-len/2:(lo+hi)<(from+to)?Math.min(lo,Math.max(from,hi-len)):Math.max(hi-len,Math.min(to-len,lo));
+  const place=(w,h,v,press,only)=>({l:along(v.l,v.r,w,R.l,R.r,press),t:along(v.t,v.b,h,R.t,R.b,press),w,h,only});
+  // наибольшая зона между (w0,h0) и (w1,h1), которая не больше доли комнаты; меньше (w0,h0) не бывает
+  const fit=(w0,h0,w1,h1)=>{let lo=0,hi=1; if(w1*h1<=cap)return {w:w1,h:h1}; for(let i=0;i<20;i++){const k=(lo+hi)/2; if((w0+(w1-w0)*k)*(h0+(h1-h0)*k)<=cap)lo=k; else hi=k;} return {w:w0+(w1-w0)*lo,h:h0+(h1-h0)*lo};};
+  const big={w:Math.max(F.w,u.r-u.l+F.pad*2),h:Math.max(F.h,u.b-u.t+F.pad*2)}, small={w:Math.max(AREA_HIT,u.r-u.l),h:Math.max(AREA_HIT,u.b-u.t)};
+  if(AREA_HIT*AREA_HIT<=cap&&small.w*small.h<=cap){
+    const q=fit(small.w,small.h,big.w,big.h), narrow=rw-q.w<F.pad*2&&rh-q.h<F.pad*2;
+    return place(q.w,q.h,u,narrow||q.w<big.w||q.h<big.h,false);
+  }
+  const q=rw-AREA_HIT<F.free&&rh-AREA_HIT<F.free?fit(Math.min(AREA_HIT,own.r-own.l),Math.min(AREA_HIT,own.b-own.t),AREA_HIT,AREA_HIT):{w:AREA_HIT,h:AREA_HIT};
+  return place(q.w,q.h,own,true,true);
+}
+// из прямоугольников внутри контура `P`, задевающих подпись `b`: тот, где зоне ближе всего к 44×44, потом больше подписи в зоне, потом
+// крупнее и с наименьшим сдвигом от желаемой `q`. Стороны — по вершинам контура, краям `q` и подписи. Некуда — null (нажимается подпись)
+function areaFit(q,b,P){
+  const lim=(v,lo,hi)=>Math.max(lo,Math.min(hi,v)), e=0.5;
+  const cand=(i,lo,len,own)=>[...new Set(P.map(p=>lim(p[i],lo-len,lo+2*len)).concat(lo,lo+len,own))].sort((x,y)=>x-y);
+  const xs=cand(0,q.l,q.w,[b.left,b.right]), ys=cand(1,q.t,q.h,[b.top,b.bottom]);
+  const crosses=(a,c,x0,y0,x1,y1)=>{ let t0=0, t1=1; const dx=c[0]-a[0], dy=c[1]-a[1];   // сторона контура заходит внутрь прямоугольника
+    for(const [p,r] of [[-dx,a[0]-x0],[dx,x1-a[0]],[-dy,a[1]-y0],[dy,y1-a[1]]]){
+      if(!p){ if(r<=0)return false; continue; }
+      if(p<0)t0=Math.max(t0,r/p); else t1=Math.min(t1,r/p);
+      if(t0>=t1)return false; }
+    return true; };
+  const inside=(x,y)=>P.reduce((n,a,i)=>{const c=P[(i+1)%P.length]; return (a[1]>y)!==(c[1]>y)&&x<a[0]+(y-a[1])*(c[0]-a[0])/(c[1]-a[1])?!n:n;},false);
+  const fits=(x0,y0,x1,y1)=>inside((x0+x1)/2,(y0+y1)/2)&&!P.some((a,m)=>crosses(a,P[(m+1)%P.length],x0+e,y0+e,x1-e,y1-e));
+  let best=null, key=null;
+  for(let i=0;i<xs.length;i++)for(let j=i+1;j<xs.length;j++){
+    const x0=xs[i], x1=xs[j]; if(x1-x0<=2*e||x1<=b.left||x0>=b.right)continue;
+    for(let k=0;k<ys.length;k++)for(let n=k+1;n<ys.length;n++){
+      const y0=ys[k], y1=ys[n]; if(y1-y0<=2*e||y1<=b.top||y0>=b.bottom)continue;
+      const w=Math.min(q.w,x1-x0), h=Math.min(q.h,y1-y0), l=lim(q.l,x0,x1-w), t=lim(q.t,y0,y1-h);
+      const over=Math.max(0,Math.min(l+w,b.right)-Math.max(l,b.left))*Math.max(0,Math.min(t+h,b.bottom)-Math.max(t,b.top)); if(!over)continue;
+      const now=[Math.min(w,AREA_HIT)*Math.min(h,AREA_HIT), over, w*h, -Math.abs(l-q.l)-Math.abs(t-q.t)];
+      if(key){const d=now.findIndex((v,m)=>Math.abs(v-key[m])>1e-6); if(d<0||now[d]<key[d])continue;}
+      if(!fits(x0,y0,x1,y1))continue;
+      best={l,t,w,h}; key=now; } }
+  // скошенная стена: сторон по вершинам и подписи мало — 44×44 (меньше, если просили меньше) ищем перебором мест у подписи, ближайшее к `q`
+  const W=Math.min(AREA_HIT,q.w), H=Math.min(AREA_HIT,q.h);
+  if(!best||best.w<W-e||best.h<H-e){ let near=Infinity;
+    for(let x=b.left-W+1;x<b.right;x+=2)for(let y=b.top-H+1;y<b.bottom;y+=2){
+      const d=Math.abs(x-q.l)+Math.abs(y-q.t); if(d<near&&fits(x,y,x+W,y+H)){ near=d; best={l:x,t:y,w:W,h:H}; } } }
+  return best;
+}
+function areaZones(svg){
+  const m=svg.getScreenCTM&&svg.getScreenCTM(); if(!m||!m.a||!svg.clientWidth)return;   // план скрыт — позовёт ResizeObserver
+  const finger=!!(window.matchMedia&&window.matchMedia('(hover:none)').matches);
+  svg.querySelectorAll('rect[data-area-hit]').forEach(n=>n.remove());
+  svg.querySelectorAll('text[data-area]').forEach(t=>{
+    t.classList.remove('pl-area-hov');   // прежнее поле убрано без `pointerleave` — черта не должна залипнуть
+    const r=t.__room; if(!r||t.getAttribute('display')==='none')return;
+    const n=t.__name, name=n&&n!==t&&n.getAttribute('display')!=='none'?n.getBoundingClientRect():null;
+    const P=r.poly&&r.poly.length>=3?r.poly:null, A=(P?Math.abs(P.reduce((s,p,i)=>{const o=P[(i+1)%P.length]; return s+p[0]*o[1]-o[0]*p[1];},0))/2:r.w*r.d)*m.a*m.d;
+    const b=t.getBoundingClientRect(), q=areaBox(b,{l:r.x*m.a+m.e,t:r.y*m.d+m.f,r:(r.x+r.w)*m.a+m.e,b:(r.y+r.d)*m.d+m.f},name,finger,A);
+    if(n&&n!==t){if(finger&&!q.only&&!n.hasAttribute('data-tr-ic'))n.setAttribute('data-area-name',t.getAttribute('data-area')); else n.removeAttribute('data-area-name');}   // пальцем название — тоже правка, если комната не тесная
+    const own=(P||[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]]).map(p=>[p[0]*m.a+m.e,p[1]*m.d+m.f]);
+    const hit=areaFit(q,b,own); if(!hit)return;
+    const z=document.createElementNS('http://www.w3.org/2000/svg','rect');
+    Object.entries({x:(hit.l-m.e)/m.a,y:(hit.t-m.f)/m.d,width:hit.w/m.a,height:hit.h/m.d,fill:'transparent','data-area':t.getAttribute('data-area'),'data-area-hit':'1',style:'cursor:pointer'}).forEach(([k,v])=>z.setAttribute(k,v));
+    z.onclick=()=>{}; z.onpointerenter=()=>t.classList.add('pl-area-hov'); z.onpointerleave=()=>t.classList.remove('pl-area-hov');
+    const top=t.closest('[data-labels]'), host=top||t.parentNode;
+    host.insertBefore(z,top?top.firstChild:host.querySelector('text'));
+  });
 }
 function areaEdit(id){
   const r=areaPanelRooms().find(x=>x.id===id); if(!r)return;
@@ -4581,7 +4858,7 @@ function flatPlan(){
   // чертежа-источника (`P.title`) НЕ показываем — он про другую квартиру. Карточки ещё нет — нейтрально.
   document.getElementById('flatTitle').textContent=flatTitle();
   const box=document.getElementById('flatRooms');box.innerHTML='';
-  box.insertAdjacentHTML('beforeend',areaBanner());   // Н7: подпись про примерные площади — над планом
+  if(!vidOdin())box.insertAdjacentHTML('beforeend',areaBanner());   // Н7: подпись про примерные площади — над планом (тур одним экраном — под ним, `planFoot`)
   if(!R.length){box.innerHTML=`<div class="hint">${LANG==='en'?'The floor plan is not loaded.':'План не загружен.'}</div>`;return;}
   if(TRIAL()&&TRE.state!=='idle')box.insertAdjacentHTML('beforeend',trBanner());   // правка комнаты: «пересобираю» / «не получилось» — и над планом, где правили
   const TRO_ON=TRIAL()&&TRO.on;                       // проба: режим «Окна и двери» агента — комнаты не открываются, проёмы из рабочей копии
@@ -4615,7 +4892,9 @@ function flatPlan(){
   // коробки мебели (есть только при включённом выключателе): подпись комнаты уходит с них в свободное место (`trLabelBoxes`), слой подписей — над ними;
   // без коробок всё рисуется как раньше
   const FURN=TRIAL()&&!TRO_ON&&(P.trFurn||[]).length?P.trFurn:null, ABOVE=FURN?document.createElementNS(ns,'g'):null;
+  if(ABOVE)ABOVE.setAttribute('data-labels','1');
   const TRLB=TRIAL()?trLabelBoxes(R,OPS,FURN):null;      // проба: где в комнате свободно под подпись (контуры распознавания и коробки мебели наезжают)
+  const LBL=[];                                      // тур одним экраном: подписи комнат — под одну шкалу после вставки (`planTypo`)
   R.forEach(r=>{                                     // комнаты: заливка + перегородки
     const br=map[r.id], room=br||{}, f=br&&inc?inc(br.id):null, ready=room.contentState==='ready';
     const rv=br&&ready?((LAY.find(x=>x.r.id===br.id)||{}).rv||m.roomVariants.find(x=>x.roomId===br.id)):null;
@@ -4652,16 +4931,17 @@ function flatPlan(){
       wrap2(f.name,r.w*0.9/(fs*0.95*0.56)).forEach(t=>L.push({t,k:0.95,a:{fill:'#2A2F2C'}}));
       L.push({t:(f.sumText?f.sumText+' ':'')+'→',k:0.95,a:{fill:'#3B76A2','font-weight':'700'}});
     }else{
-      L.push(areaLine(br?br.id:r.id,TL.a));   // Н7: «~» у примерной, нажатие — правка площади
+      L.push(Object.assign(areaLine(br?br.id:r.id,TL.a),{area:true}));   // Н7: «~» у примерной, нажатие — правка площади
       const o=TRIAL()&&!rv&&br?roomOutcome(br.id):'';   // проба: комната без варианта — исход по коду (не обставляется / подбирается)
       // проба: ждёт проверки размера — причина строкой; у агента с ключом ниже действие «Обустроить как есть» (Р1). Не «Обустроить →»:
       // на плане эта надпись значит «открыть обстановку» обставленной комнаты — одно слово для двух действий путало бы
       const aw=TRIAL()&&br&&roomOutcome(br.id)==='awaiting', can=aw&&trCanFurnish();
       if(can)L.push({t:awaitShort(),k:0.8,a:{fill:'#96601F'}});
       L.push(can?{t:TR_EN()?'Furnish as is':'Обустроить как есть',k:0.85,a:{fill:'#96601F','font-weight':'700','text-decoration':'underline','data-tr-furnish':br.id,role:'button',style:'cursor:pointer'}}
-        :aw?{t:awaitShort(),k:0.85,a:{fill:'#96601F','data-outcome':'awaiting'}}:pend?{t:pendTxt(),k:0.85,a:{fill:'#5C655E'}}:none?{t:varNoneShort(allVariants()[rv.index]),k:0.85,a:{fill:trNoneFill(roomOutcome(roomIdOf(allVariants()[rv.index]))),'data-refused':'1'}}:go?{t:trIconsOn()?'3D →':'Обустроить →',k:0.9,a:{fill:'#3B76A2','font-weight':'600'}}
+        :aw?{t:awaitShort(),k:0.85,a:{fill:'#96601F','data-outcome':'awaiting'}}:pend?{t:pendTxt(),k:0.85,a:{fill:'#5C655E'}}:none?{t:varNoneShort(allVariants()[rv.index]),k:0.85,a:{fill:trNoneFill(roomOutcome(roomIdOf(allVariants()[rv.index]))),'data-refused':'1'}}:go?vidOdin()?null:{t:trIconsOn()?'3D →':'Обустроить →',k:0.9,a:{fill:'#3B76A2','font-weight':'600'}}
         :o==='pending'?{t:pendTxt(),k:0.85,a:{fill:'#5C655E','data-outcome':o}}:o&&TR_NONE.test(o)?{t:outcomeTxt(br.id,true),k:0.85,a:{fill:trNoneFill(o),'data-outcome':o}}:{t:'скоро',k:0.85,a:{fill:'#9AA098'}});
     }
+    for(let i=L.length-1;i>0;i--)if(!L[i])L.splice(i,1);   // тур одним экраном: «3D →» у комнат нет — открывает сама комната, общая кнопка под планом
     if(r.outdoor&&!f)L.length=Math.min(L.length,2);   // балкон: имя и площадь, без «не обставляется» — и так видно, что он на улице
     // проба, агент с ключом: карандаш у имени (правка комнаты, T-20261110-36); правленая — «✓ скорректировано» под площадью
     if(TRIAL()&&br&&trCanEdit()&&!TRO_ON&&trPanelRoom(br.id)){L[0].t+=TRE_PAD; L[0].a=Object.assign({},L[0].a,{'data-tr-ic':'pen','data-tr-room':br.id});}
@@ -4670,25 +4950,31 @@ function flatPlan(){
     if(TCL)L.splice(f?1:2,0,TCL);
     else if(TRIAL()&&br&&trEditable()&&trEdited(br.id))L.splice(f?1:2,0,{t:TRE_PAD+(TR_EN()?'adjusted':'скорректировано'),k:0.75,a:{fill:'#2F7D4F','font-weight':'600','data-tr-ic':'ok'}});
     if(OVK&&br)L.splice(f?1:2,0,{t:(TR_EN()?'overlaps ':'наезжает на ')+OVK.map(k=>String((map[k]||{}).title||k)).join(', '),k:0.7,a:{fill:'#A1452B','font-weight':'600','data-tr-ovl':br.id}});
-    if(TRLB){const z=trFitLabel(TRLB[r.id],L,r); if(z){fs=z.fs; cx=z.cx; cy=z.cy; L.length=z.n;}}   // проба: подпись целиком в стенах
+    if(TRLB){const z=trFitLabel(TRLB[r.id],L,r); if(z){fs=z.fs; cx=z.cx; cy=z.cy; if(!vidOdin())L.length=z.n;}}   // проба: подпись целиком в стенах
     const LH=fs*1.2; let y=cy-LH*(L.length-1)/2+fs*0.35;
     const tg=ABOVE?el('g',{},ABOVE):g;
-    L.forEach(l=>{el('text',Object.assign({x:cx,y,'text-anchor':'middle','font-size':fs*l.k},FURN?{'paint-order':'stroke',stroke:'#FBFAF7','stroke-width':fs*0.22,'stroke-linejoin':'round'}:{},l.a),tg).textContent=l.t;
-      if(l.a&&l.a['data-tr-ic'])trPlanIcon(tg,l,cx,y,fs); y+=LH;});
+    const nodes=[];
+    L.forEach(l=>{const t=el('text',Object.assign({x:cx,y,'text-anchor':'middle','font-size':fs*l.k},FURN?{'paint-order':'stroke',stroke:'#FBFAF7','stroke-width':fs*0.22,'stroke-linejoin':'round'}:{},l.a),tg); t.textContent=l.t; nodes.push(t);
+      if(l.a&&l.a['data-tr-ic'])trPlanIcon(tg,l,cx,y,fs); if(l.area){areaPen(t); t.__room=r; t.__name=nodes[0];} y+=LH;});
+    const lbl=vidOdin()&&!L.some(l=>l.a&&l.a['data-tr-ic'])?{r,g,cx,cy,fs,k:L.length?L[0].k:1,area:L.findIndex(l=>l.area),name,texts:nodes,halo:!!FURN}:null;   // значки карандаша и «✓» стоят по прежним размерам — такие подписи не трогаем
+    if(lbl)LBL.push(lbl);
+    // ОДИН ЭКРАН: отдельной кнопки «3D» у комнаты нет (TG 5050) — нажимается сама комната: и обставленная, и та, где есть только 3D квартиры
+    const vk3=window.__vidyKvartiry, in3=vidOdin()&&!!br&&!!(vk3&&vk3.can&&vk3.can());
     if(pend){const sr=fs*0.42, sx=r.x+r.w-sr*2, sy=r.y+sr*2;   // крутилка в углу комнаты на плане
       const c=el('circle',{cx:sx,cy:sy,r:sr,fill:'none',stroke:'#C7652B','stroke-width':sr*0.3,'stroke-linecap':'round','stroke-dasharray':`${sr*4} ${sr*2.3}`,'data-pending':'1'},tg);
       el('animateTransform',{attributeName:'transform',type:'rotate',from:`0 ${sx} ${sy}`,to:`360 ${sx} ${sy}`,dur:'1.1s',repeatCount:'indefinite'},c);}
-    if(!go||TRO_ON)return;
+    if(TRO_ON||!(go||in3))return;
     const open=()=>{
       if(f){const i=allVariants().findIndex(v=>v.cid===f.id); if(i>=0)vwOpenVariant(i); else location.hash='#c='+f.id; return;}
       const vk=window.__vidyKvartiry;   // Н2: из 2D — в 3D этой комнаты (вся квартира одной сценой, встаём в комнату); сцены нет — прежнее окно комнаты
+      if(vidOdin()&&rv){vwOpenVariant(rv.index); vwMode('walk'); return;}   // один экран: «3D →» — окно этой комнаты сразу в 3D
       if(br&&vk&&vk.can&&vk.can()){vk.open('walk',br.id); return;}
       if(rv)vwOpenVariant(rv.index); else showTab('room');
     };
-    g.setAttribute('role','button'); g.setAttribute('tabindex','0');
+    g.style.cursor='pointer'; g.setAttribute('role','button'); g.setAttribute('tabindex','0');
     g.setAttribute('aria-label',name+(f?' · '+f.name+(f.sumText?' · '+f.sumText:''):''));
     g.onclick=open; g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault(); open();}};
-    if(tg!==g){tg.style.cursor='pointer'; tg.onclick=open;}
+    if(tg!==g){tg.style.cursor='pointer'; tg.onclick=open; planHoverLabel(g,tg);}
   });
   if(FURN){trFurnLayer(svg,FURN); svg.appendChild(ABOVE);}
   (P.windows||[]).forEach(w=>{                       // окно: белый разрыв стены + двойная линия
@@ -4740,6 +5026,15 @@ function flatPlan(){
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
   if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}
+  if(LBL.length){
+    const env={rooms:R, furn:(FURN||[]).filter(f=>f&&!f.flat&&f.pts&&f.pts.length>=3).map(f=>f.pts),
+      wet:(FURN||[]).filter(f=>f&&f.pts&&f.pts.length>=3&&PLAN_WET.test(f.type)).map(f=>f.pts),
+      lines:planLines(svg)};
+    const fit=()=>planTypo(svg,LBL,env); fit(); if(window.ResizeObserver)new ResizeObserver(fit).observe(svg);
+  }
+  // зоны правки — после подписей: наблюдатель заведён вторым и при смене размера идёт за `planTypo`
+  if(vidOdin()){const zones=()=>areaZones(svg); zones(); if(window.ResizeObserver)new ResizeObserver(zones).observe(svg);}
+  planFoot();
 
 }
 // ЧЕРТЁЖ АГЕНТА РЯДОМ С НАШИМ ПЛАНОМ (T-20261112-52; владелец TG 855, выбор TG 1000 вариант А, TG 1002): «2D-планировка» — загруженный
@@ -8761,7 +9056,7 @@ function drawHome(force){
     const wj=VJ.job&&!VJ.job.auto&&VJ.job.stateId===variantStateOf(v)?jobCardProg(VJ.job):null;
     return {r, i:rv.index, v, want, img, full, ld, card, n:variantCount(v), sum:variantPrice(v), stale, back, wait:wj};
   });
-  if(TRIAL()&&TR_HS.want.length)trHomeShotsSoon();
+  if(TRIAL()&&TR_HS.want.length&&!vidOdin())trHomeShotsSoon();   // один экран: больших карточек нет — снимать для них нечего
   // картинки не моргают (как `drawColl`): пересобираем, только если изменилось то, из чего экран состоит
   const sig=JSON.stringify([LANG, FLAT?[FLAT.id,FLAT.currency,fxRate()]:0, HOME.room, mixEncode(mixEff(HOME.sel,m.styles.map(s=>s.id))), m.styles.map(s=>s.id), cards.map(c=>c.stub?[c.r.id]:[c.r.id,c.i,c.want,c.img,c.ld,c.n,c.sum,c.stale,c.back,!!c.wait]), m.rooms.map(r=>[r.title,r.areaM2])]);
   homeFavUi(); homeCertDraw(); homeTips();
@@ -8771,7 +9066,7 @@ function drawHome(force){
   // слева одна большая карточка текущей комнаты, справа список ВСЕХ комнат по плану — готовые нажимаются (`data-room-pick`) и меняют
   // карточку слева без прокрутки, текущая выделена; неготовые неактивны. Телефон — как было: карточки и плашки одним столбцом
   // (плитки выбора скрыты стилем). Текущая — `HOME.room` (выбрана плиткой или из `?room=`), нет такой карточки — первая готовая
-  const shown=cards.find(c=>!c.stub&&c.r.id===HOME.room)||cards.find(c=>!c.stub), shownId=shown?shown.r.id:'';
+  const shown=vidOdin()?null:cards.find(c=>!c.stub&&c.r.id===HOME.room)||cards.find(c=>!c.stub), shownId=shown?shown.r.id:'';
   box.removeAttribute('aria-busy');   // скелет до данных (T-20261110-40) заменяется карточками
   box.innerHTML=cards.map(c=>{
     if(c.stub&&homeTiny(c.r))return '';   // безымянная кладовка 1,5 м² — только на плане, список не засоряет (T-20261109-20/3)
@@ -8823,8 +9118,8 @@ function drawHome(force){
   }).join('')+
   // «ПЛАН КВАРТИРЫ» — ПЛАШКОЙ В РЯД С КОМНАТАМИ, ЧУТЬ ВЫДЕЛЕН ЦВЕТОМ (владелец 22.10, demo-20 А7); прежняя ссылка под комнатами убрана.
   // Клик — делегатом `#hmRooms` (ниже): плашка рисуется заново, разовая привязка `[data-plan]` её бы не увидела
-  `<a class="hm-stub hm-plan-tile" data-plan href="#plan"><b>${EN?'Apartment plan':'План квартиры'}${FLAT&&FLAT.areaM2?` <small>· ${homeM2(FLAT.areaM2)}</small>`:''}</b>`+
-    `<span>${EN?'all rooms':'все комнаты'}</span></a>`;
+  (vidOdin()?'':`<a class="hm-stub hm-plan-tile" data-plan href="#plan"><b>${EN?'Apartment plan':'План квартиры'}${FLAT&&FLAT.areaM2?` <small>· ${homeM2(FLAT.areaM2)}</small>`:''}</b>`+
+    `<span>${EN?'all rooms':'все комнаты'}</span></a>`);
   // компьютер: карточка гостиной слева на столько рядов, сколько плашек справа (комнаты реестра + «План квартиры») — иначе лишние
   // уезжают строкой под неё (второй санузел, T-20261022-04)
   box.style.setProperty('--hm-rows',String(Math.max(1,box.querySelectorAll(':scope > .hm-stub, :scope > .hm-pick').length)));
@@ -8918,7 +9213,7 @@ function restoreView(s){
   NAV.restoring=Date.now();
   const sh=document.getElementById('shot'), open=sh.classList.contains('on'), close=()=>{const x=document.getElementById('shotx'); if(x&&sh.classList.contains('on'))x.click();};
   if(s.view==='favorites'){ if(window.__basket)window.__basket.open(s.room||''); return; }
-  if(s.view==='home'){ close(); if(window.__basket&&window.__basket.close)window.__basket.close(); setTimeout(()=>pageScrollTo(s.y||0),30); return; }
+  if(s.view==='home'){ if(vidOdin()&&open)closeRoomLayers(); close(); if(window.__basket&&window.__basket.close)window.__basket.close(); setTimeout(()=>pageScrollTo(s.y||0),30); return; }
   if(s.view!=='variant')return;
   const i=allVariants().findIndex(v=>(v.id||'')===s.vid); if(i<0)return;
   if(!open||i!==cur)vwOpenVariant(i);
@@ -8950,6 +9245,7 @@ document.addEventListener('click',e=>{
   const pl=e.target.closest('[data-plan]'); if(pl){e.preventDefault(); showTab('plan'); pageScrollTo(0); return;}
   // комната справа (компьютер, Д5): вариант этой комнаты в текущем стиле — в большую карточку слева; прокрутку не трогаем
   const pk=e.target.closest('[data-room-pick]'); if(pk){const i=+pk.dataset.roomPick; if(!(i>=0))return;
+    if(vidOdin()){vwOpenVariant(i); return;}   // один экран: клик по комнате — как по фото, без промежуточного выбора
     HOME.room=roomIdOf(allVariants()[i]); if(i!==cur)pickVariant(i); syncHomeParam(); drawHome(true); return;}
   // кнопки на пометке «Вы изменили комнату» (T-20261108-71/2) — своё действие, окно вторым кликом не открывают
   const hs=e.target.closest('[data-hst]'); if(hs){e.preventDefault(); e.stopPropagation();
@@ -9461,13 +9757,13 @@ function shotListHtml(s){
           `<div class="t"><b>${itemName(a,a.role)}</b>`+
           // мягкое (demo-24) — без пометки, роль без номера слота (владелец и ведущий 23.10)
           // условная ткань (T-74/2) — с пометкой «у окна, вид условный», как в списке декора (`decorRows`)
-          `<span>${own&&isCloth3d(own)?baseRole(a.role)+' · '+decorWhere(own):isSoft(a.role)?baseRole(a.role):(a.role||'')}${itemShop(a)?' · '+itemShop(a):''}${(a.qty||1)>1?' · '+a.qty+' шт.':''}${box?' · пока без модели':''}</span>`+
+          `<span>${own&&isCloth3d(own)?baseRole(a.role)+' · '+decorWhere(own):isSoft(a.role)?baseRole(a.role):(a.role||'')}${itemShop(a)?' · '+itemShop(a):''}${(a.qty||1)>1?' · '+a.qty+' шт.':''}${trNoModelNote(box,own)?' · пока без модели':''}</span>`+
           swatchRow(own&&(own.sku&&own.sku.name?own.sku:skuOf(own)),a.role)+`</div>`+
-          `<div class="p">${box?'':money(a.price)}</div>`+
+          `<div class="p">${box&&!trFlatGoods(own,a)?'':money(a.price)}</div>`+
           // действия — своей строкой под фото и текстом: цена их не сжимает (`.row>.acts`, demo-26 Г)
           `<span class="acts">`+
             (own&&own.strategy!=='ceiling_over'&&!box?`<button class="lnk" data-rep="${k}">Заменить</button>`:'')+   // люстра — без замены (T-66); нет кнопки — нет и в карточке
-            (itemUrl(a)?`${own&&own.strategy!=='ceiling_over'?' · ':''}<a href="${itemUrl(a)}" target="_blank" rel="noopener">В магазин</a>`:'')+
+            (itemUrl(a)?`${own&&own.strategy!=='ceiling_over'&&!box?' · ':''}<a href="${itemUrl(a)}" target="_blank" rel="noopener">В магазин</a>`:'')+
           `</span></div>`;}).join('')+
       `</div>`;
 }
@@ -10764,6 +11060,26 @@ function editKeep(){ const v=allVariants()[cur]; if(!editShelf(v)||!items||!item
    «Фото» (нет снимка) колонки не занимает */
 .vmodes{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:4px;border-radius:999px;
  background:var(--veil);z-index:var(--zl-float);box-shadow:var(--e3)}
+.vmodes.vk4{grid-auto-columns:auto;white-space:nowrap}
+@media(min-width:701px) and (max-width:1150px){.vmodes.vk4~.vprice{top:60px}}
+/* ТУР ОДНИМ ЭКРАНОМ (T-20261210-a5): рядов «Интерьер / План / Вид сверху / Прогулка» нет; под планом — список комнат без выбранной */
+body.vid-odin #hmView,body.vid-odin #vkBar,body.vid-odin .hm-tipw{display:none!important}
+/* СТРАНИЦА ПЛАНА — ТОЛЬКО 2D (владелец TG 4624–4626, совет 260): карточек комнат нет — комната нажимается на самом плане (заливка при
+   наведении), под планом — подпись о примерных площадях и одна кнопка «Смотреть в 3D» */
+body.vid-odin #hmRooms{display:none}
+body.vid-odin #screen-plan .panel{margin-top:0}
+@media(hover:hover){body.vid-odin #flatRooms svg g[role=button]:hover>polygon:first-of-type,body.vid-odin #flatRooms svg g[role=button]:hover>rect:first-of-type:not([data-area-hit]),body.vid-odin #flatRooms svg g.pl-hov>polygon:first-of-type,body.vid-odin #flatRooms svg g.pl-hov>rect:first-of-type{fill:#F6EADF}
+  body.vid-odin #flatRooms svg [data-area]:hover [data-num],body.vid-odin #flatRooms svg text.pl-area-hov [data-num]{text-decoration:underline}}
+body.vid-odin #flatRooms svg [data-area]:focus-visible [data-num]{text-decoration:underline}
+/* линии окон и дверей лежат поверх подписей и не нажимаются: нажатие доходит до комнаты или поля площади (TG 5105); правка проёмов агентом — как была */
+body.vid-odin #flatRooms svg:not([data-tr-op-svg])>:is(line,path,polygon[data-win]){pointer-events:none}
+/* пальцем мебель не нажимается: тап по ней открывает 3D комнаты; название предмета — только мышью (директор 10.12) */
+@media(hover:none){body.vid-odin #flatRooms svg [data-tr-furn]{pointer-events:none}}
+#planFoot{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:14px}
+#planFoot .ar-note,#planFoot .ar-hint{flex:1 1 220px;min-width:0;margin:0;padding:0;background:none;color:#7a6f66;font-size:13px;line-height:1.4}
+#planFoot #plan3d{margin-left:auto;min-height:44px;padding:0 24px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;font-size:16px;font-weight:700;white-space:nowrap;cursor:pointer}
+@media(max-width:700px){body.vid-odin #screen-plan .panel{padding:12px}#planFoot .ar-note,#planFoot .ar-hint{flex-basis:100%}#planFoot #plan3d{width:100%;min-height:48px;margin-left:0}}
+@media(min-width:1024px){body.vid-odin #flatKind{font-size:24px;font-weight:700}}
 .vmodes[hidden]{display:none}   /* переключатель виден всегда (T-20261113-16, `vwModeUi`); правило — на случай скрытия кодом */
 .vmodes button{text-align:center}
 .vmodes button{border:0;background:transparent;color:#fff;font-size:15px;padding:7px 14px;border-radius:999px;cursor:pointer}
@@ -11158,6 +11474,10 @@ div.vcth{background:var(--wash)}
   .vprice{top:11px;right:60px;height:36px;padding:0 14px;font-size:14px}   /* в 3D — на месте «Сменить стиль» (T-75) */
   /* узкий телефон (320): равные половинки «Фото | 3D» шире — поля поуже, чтобы верхний ряд не наезжал (T-75, TG 614) */
   @media (max-width:360px){.vmodes button{padding:6px 7px}.vstyle,.vprice{padding:0 10px;font-size:13px}}
+  /* ряд из четырёх (тур одним экраном): ширины по словам; «Сменить стиль» и цены — строкой ниже */
+  .vmodes.vk4 button{padding:6px 7px;font-size:13px}
+  .vmodes.vk4~.vstyle,.vmodes.vk4~.vprice{top:56px;right:10px}
+  @media (max-width:360px){.vmodes.vk4 button{padding:6px 5px;font-size:12px}}
   #shot.v2 .vrow{display:none}
   .vhist{top:58px;bottom:auto;left:10px}
   /* сцена — только над шторкой: под полуоткрытой шторкой мебель иначе пряталась, а видно было потолок */
@@ -11270,7 +11590,7 @@ function vwChipText(){ const v=allVariants()[cur]||{}, n=variantCount(v);
 // «Обустроить», если комната ждёт проверки размера (та же кнопка, что на карточке и плане, `data-tr-furnish`)
 function vwNoneHtml(){ const v=allVariants()[cur], EN=LANG==='en';
   if(varPending(v))return `<div class="vnone"><p>${pendSpin}${EN?'Choosing furniture, it will appear here':'Подбираем мебель, она появится здесь'}</p></div>`;
-  if(!varRefused(v))return '';
+  if(!varRefused(v))return vidOdin()&&v&&!(v.items||[]).length?`<div class="vnone"><p>${EN?'No goods in this room yet':'В этой комнате пока нет товаров'}</p></div>`:'';
   const id=roomIdOf(v), aw=roomOutcome(id)==='awaiting'&&trCanFurnish();
   return `<div class="vnone" data-outcome="${escHtml(roomOutcome(id)||'')}"><p>${escHtml(varNoneTxt(v))}${aw?(EN?'. You can furnish it as is, sizes will be approximate.':'. Можно обустроить как есть, размеры будут примерными.'):''}</p>`+
     (aw?`<button class="btn tr-fur" type="button" data-tr-furnish="${escHtml(id)}">${EN?'Furnish':'Обустроить'}</button>`:'')+`</div>`; }
@@ -11286,6 +11606,36 @@ function vwRowHtml(){
 }
 document.addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('#vOther,#vOtherTop'); if(!b)return;
   e.preventDefault(); mixOpen(roomIdOf(allVariants()[cur]||{}));});
+// РЯД РЕЖИМОВ ОКНА: /demo и прежний тур — «Фото | 3D»; тур одним экраном — «Фото · Интерьер · Вид сверху · Прогулка» (TG 4507):
+// «Интерьер» — прежний «3D» этой комнаты, два последних открывают виды квартиры (`__vidyKvartiry`) на этой комнате.
+// «Фото | 3D» без «План» (макет 373:7035, home-figma-02): план квартиры — на главной; режим `plan` в коде остаётся
+function vwModesHtml(EN){
+  const vk=window.__vidyKvartiry, one=vidOdin()&&!!(vk&&vk.has&&vk.has());
+  return `<div class="vmodes${one?' vk4':''}" role="tablist"><button data-vm="photo" class="${VW.mode==='photo'?'on':''}">${one&&EN?'Photo':'Фото'}</button>`+
+    `<button data-vm="walk" class="${VW.mode==='walk'?'on':''}">${one?(EN?'Interior':'Интерьер'):'3D'}</button>`+
+    (one?`<button data-vk="axon">${EN?'Top view':'Вид сверху'}</button><button data-vk="walk">${EN?'Walk':'Прогулка'}</button>`:'')+`</div>`;
+}
+// СТРАНИЦА 3D = ОКНО КОМНАТЫ /demo + ДВА РЯДА КНОПОК (владелец TG 4667/4668): сверху виды (`vwModesHtml`), снизу — комнаты (`vwRoomsUi`)
+function vwKvartira(){ const vk=window.__vidyKvartiry; return !!(vk&&vk.inWindow&&vk.inWindow()); }   // в сцене окна показана вся квартира
+function vwRoomsUi(){
+  const box=document.querySelector('#shot .box'); if(!box)return;
+  const vk=window.__vidyKvartiry, rooms=vidOdin()&&vk&&vk.has&&vk.has()?homeRooms():[];
+  let nav=document.getElementById('vRooms');
+  if(rooms.length<2){if(nav)nav.remove(); return;}
+  if(!nav){nav=document.createElement('nav'); nav.id='vRooms'; box.appendChild(nav);}
+  const now=vwKvartira()?vk.state().here:roomIdOf(allVariants()[cur]||{});
+  nav.textContent='';
+  rooms.forEach(r=>{const b=document.createElement('button'); b.type='button'; b.dataset.room=r.id;
+    b.textContent=(r.title||r.id)+(r.areaM2?' '+homeM2(r.areaM2):''); if(r.id===now)b.className='on';
+    b.onclick=()=>vwGoRoom(r.id); nav.appendChild(b);});
+  const on=nav.querySelector('.on'); if(on)nav.scrollLeft=on.offsetLeft-(nav.clientWidth-on.offsetWidth)/2;
+}
+function vwGoRoom(id){
+  const vk=window.__vidyKvartiry; if(vwKvartira()){vk.room(id); return;}   // смотрим квартиру целиком — идём в комнату той же сценой
+  const i=allVariants().findIndex(v=>roomIdOf(v)===id);
+  if(i>=0){vwOpenVariant(i); vwMode('walk');} else if(vk)vk.open('walk',id);   // комната без набора мебели — «Прогулкой»
+  vwRoomsUi();
+}
 function vwHtml(s, navs, list){
   const EN=LANG==='en';
   // старое фото без номера состояния — честная пометка (Codex 14.10: «состояние неизвестно», а не «точно другое»)
@@ -11298,9 +11648,7 @@ function vwHtml(s, navs, list){
   // строка по причине (`vwNoneHtml`); `data-empty` — для проверок, вид от него не зависит
   const v0=allVariants()[cur], empty=varRefused(v0)?'none':varPending(v0)?'pending':'';
   return `<div class="vw"${empty?` data-empty="${empty}"`:''}><div class="vstage">${confirmTag(roomIdOf(v0||{}))}<div class="shotwrap">${img}${navs}${old}</div>`+
-    `<div class="vmodes" role="tablist"><button data-vm="photo" class="${VW.mode==='photo'?'on':''}">Фото</button>`+
-    // «Фото | 3D» без «План» (макет 373:7035, home-figma-02): план квартиры — на главной; режим `plan` в коде остаётся
-    `<button data-vm="walk" class="${VW.mode==='walk'?'on':''}">3D</button></div>`+
+    vwModesHtml(EN)+
     `<button class="vstyle" id="vOtherTop" type="button" aria-haspopup="dialog"${vwCanStyle()?'':' hidden'}>${EN?'Change style':'Сменить стиль'}</button>`+
     (TR_NOGOODS()?'':`<button class="vprice" id="vPriceTop" type="button" data-off="${PRICES_OFF?1:0}">${vwPriceLabel()}</button>`)+   // проба: цен нет — и кнопки нет
     // РАКУРСЫ СЛОВАМИ (владелец 18.10, demo-15 п.3: «стрелочки непонятно что значат»): один переключатель для «Фото» и 3D,
@@ -11349,9 +11697,11 @@ function vwHist(){
 // карточка, ссылка #v= → окно варианта по правилам режимов (demo-09): «Фото» при реалистичном снимке этой расстановки, иначе 3D
 // сохранённая расстановка (коллекция) — со своей отделкой, как по ссылке (`openId`): иначе номер состояния не совпадёт с сохранённым,
 // и её фото в окне не найдётся (demo-20 Б3)
-function vwOpenVariant(i){ const v=allVariants()[i];
+function vwOpenVariant(i,byAddress){ const v=allVariants()[i];
   if(i>=0&&i!==cur){ if(v&&v.cid&&v.dev){DEVOPT=devCanon(v.dev); devApply(); devDraw();} pickVariant(i); }
+  if(!byAddress)histPushRoom();   // открыли с плана — «назад» вернёт на план (Codex ход 51)
   openLiveWindow();
+  syncHash();   // адрес — после открытия: `pickVariant` пишет его при ещё закрытом окне, и комната терялась при перезагрузке (Codex ход 44)
   if(v)try{homeSeen(roomIdOf(v));}catch(e){} }   // комнату открывали — вторая подсказка вместо первой (home-figma-02; чипа на карточке нет с 08.11)
 function openLiveWindow(){
   setTimeout(vwPreSoon,0);   // окно этой расстановки открыто — кадры для «Сделать реалистичнее» заранее (T-20261109-32)
@@ -12524,10 +12874,12 @@ function vwMount(s){
   // память положения во вкладке снята); «назад» браузера возвращает снимок (`restoreView`). Перерисовка открытого окна (пришёл
   // эскиз, другой ракурс) — шторка на той же высоте, без анимации: иначе «сдвиг» глушил бы нажатия по содержимому (v5.1)
   const sd0=document.getElementById('vside'); if(sd0)sd0.dataset.pos='';
+  vwRoomsUi(); if(vwKvartira())window.__vidyKvartiry.refresh();
   if(VW.sheetVis>0){vwLayout();}
   else{VW.sheetVis=0; vwLayout(); vwSheet(0);}
   vwHist();
-  shot.querySelectorAll('[data-vm]').forEach(b=>b.onclick=()=>{VW.wantPhoto=0; vwMode(b.dataset.vm);});
+  shot.querySelectorAll('[data-vm]').forEach(b=>b.onclick=()=>{VW.wantPhoto=0; if(vwKvartira())window.__vidyKvartiry.close(); vwMode(b.dataset.vm);});
+  shot.querySelectorAll('[data-vk]').forEach(b=>b.onclick=()=>{VW.wantPhoto=0; const vk=window.__vidyKvartiry; if(vk)vk.open(b.dataset.vk,roomIdOf(allVariants()[cur]));});
   {const pt=document.getElementById('vPriceTop'); if(pt)pt.onclick=vwPricesToggle;}
   vwModeUi();
   shot.querySelectorAll('[data-cam]').forEach(b=>b.onclick=()=>vwCamGo(+b.dataset.cam));
@@ -12606,6 +12958,7 @@ function vwModeUi(){
   if(typeof histKeepSoon==='function')histKeepSoon();   // правка в окне — снимок вида в текущую запись истории (шаг 3)
   const shot=document.getElementById('shot'), m=VW.mode, EN=LANG==='en';
   shot.querySelectorAll('[data-vm]').forEach(x=>x.classList.toggle('on',x.dataset.vm===m));
+  if(vwKvartira())window.__vidyKvartiry.tabs();   // смотрим квартиру целиком: подсвечен её вид («Вид сверху» / «Прогулка»), «Интерьер» — нет
   shot.classList.toggle('vwalk',m==='walk'); shot.classList.toggle('vplan',m==='plan'); shot.classList.toggle('vphoto',m==='photo');
   // «Фото» — только когда есть реалистичный снимок ЭТОЙ расстановки (demo-09); стрелки — по снимкам в «Фото», по позам в 3D
   // …или пока фото этой расстановки рисуется (demo-20 Б3): вкладка появляется сразу, на ней — ход работы (`vwPhWaitUi`)
@@ -12658,6 +13011,7 @@ function vwMode(m){
   if(!['photo','walk','plan'].includes(m))return;
   VW.wantPhoto=0;   // режим выбран (кнопкой, кодом, съёмкой) — по приходу реестра кадров окно не переключаем (`loadShots`, T-66/2)
   if(VJ.job&&!VJ.self)VJ.job.moved=true;   // человек сам ушёл с вкладки — по готовности не переключаем, если он не на «Фото»
+  if(m!=='walk'&&vwKvartira())window.__vidyKvartiry.close();   // снимок готов или открыт план — вид квартиры в сцене убираем
   VW.mode=m; vwModeUi();
   if(m==='plan'){liveHide(); return;}
   vwPhotoShow();
@@ -13813,7 +14167,7 @@ function liveHide(){
   if(LIVE.scene)LIVE.scene.stop();
 }
 // окно кадра закрылось (крестик, Esc, переход в конструктор) — сцену прячем и цикл кадров останавливаем
-new MutationObserver(()=>{if(!document.getElementById('shot').classList.contains('on')){liveHide(); if(typeof histKeepSoon==='function')histKeepSoon();}})
+new MutationObserver(()=>{if(!document.getElementById('shot').classList.contains('on')){if(vwKvartira())window.__vidyKvartiry.close(); liveHide(); if(typeof histKeepSoon==='function')histKeepSoon();}})
   .observe(document.getElementById('shot'),{attributes:true,attributeFilter:['class']});
 // КАДР ЖИВОЙ СЦЕНЫ НА КОМПЬЮТЕРЕ — 3:2, КАК СЕРВЕРНЫЙ (прогон d8 14.10): окно почти квадратное, и при 72° по горизонтали
 // сверху был потолок, а сужение угла срезало диван краем. В полосе 3:2 по центру сцены кадр совпадает с серверным один в
@@ -13855,6 +14209,7 @@ function liveHint(){
     _liveHintT=setTimeout(()=>{b.classList.add('gone'); vwPins();},3000); }));   // 3 с (T-20261112-117; было 5)
 }
 async function liveShow(){
+  if(vwKvartira()){liveHide(); return;}
   if(VW.mode==='plan'){liveHide(); vwPlanDraw(); return;}   // в «План» сцены нет — после правки перерисовывается план
   // «Фото» — только снимок нейросети (demo-09): живая сцена — в «3D»
   if(VW.mode==='photo'){liveHide(); livePrefetchSoon(); return;}   // модели 3D — в кэш, пока смотрят фото (demo-26)
@@ -15437,6 +15792,23 @@ function quizPick(rule, answers, available, styleColours){
 #vkTop{display:flex;align-items:center;gap:6px;padding:8px 10px;background:rgba(0,0,0,.45)}
 #vkTop .vkTitle{flex:1;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.85}
 #vkTop button.on{background:#b06a4a;color:#fff}
+#vkTop .vkSeg{display:contents}
+#vkBox.odin .vkTitle{display:none}
+#vkBox.invin{position:absolute;inset:auto;z-index:calc(var(--zl-scene) + 1)}
+#vkBox.invin #vkTop,#vkBox.invin #vkSide,#vkBox.invin #vkRooms,#vkBox.invin #vkInfo,#vkBox.invin #vkHint{display:none!important}
+#shot.vflat .vcams,#shot.vflat .vslots,#shot.vflat .vhist,#shot.vflat .vpins,#shot.vflat .vprice,#shot.vflat .vload,#shot.vflat .vready,#shot.vflat .tr-approx{display:none!important}
+#vRooms{flex:none;display:flex;justify-content:safe center;gap:6px;overflow-x:auto;scrollbar-width:none;position:relative;z-index:var(--zl-sheet);
+ padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px));background:var(--surface);border-top:1px solid var(--line)}
+#vRooms::-webkit-scrollbar{display:none}
+#vRooms button{flex:none;min-height:38px;padding:7px 14px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px;white-space:nowrap;cursor:pointer}
+#vRooms button.on{background:var(--ink);border-color:var(--ink);color:var(--surface);font-weight:600}
+#shot:not(.v2) #vRooms{display:none}
+#vkBox.odin .vkSeg{display:flex;gap:2px;margin:0 auto;padding:4px;border-radius:999px;background:rgba(255,255,255,.14)}
+#vkBox.odin .vkSeg button{min-height:0;padding:7px 14px;border-radius:999px;background:transparent;color:#fff;font-size:15px;font-weight:500;white-space:nowrap}
+#vkBox.odin .vkSeg button.on{background:#fff;color:#292524;font-weight:600}
+@media(max-width:700px){#vkBox.odin .vkSeg{margin-left:0}#vkBox.odin .vkSeg button{padding:7px 8px;font-size:13px}}
+@media(max-width:400px){#vkBox.odin #vkTop{gap:4px;padding-left:6px;padding-right:6px}#vkBox.odin .vkSeg button{padding:7px 6px;font-size:12.5px}}
+@media(max-width:360px){#vkBox.odin .vkSeg button{padding:7px 4px;font-size:12px}}
 #vkTop button,#vkInfo button{background:rgba(255,255,255,.14);color:#fff}
 #vkTop button:hover,#vkInfo button:hover{background:rgba(255,255,255,.26)}
 #vkBody{flex:1;min-height:0;display:flex}
@@ -15455,8 +15827,6 @@ function quizPick(rule, answers, available, styleColours){
 .vkT a{display:inline-block;margin-top:3px;font-size:12px;color:#b06a4a}
 .vkP{font-size:14px;font-weight:700;white-space:nowrap}
 .vkEmpty{padding:18px 0;font-size:13px;color:#7a6f68}
-#vkSide .vkSW:hover{background:#9c5a3c}
-#vkSide .vkSW{position:sticky;bottom:10px;margin:10px 14px 14px;background:#b06a4a;color:#fff;flex:0 0 auto}
 @media(max-width:700px){#vkBody.side{flex-direction:column}#vkSide{width:auto;flex:0 0 auto;max-height:50px;overflow:hidden}#vkSide.open{max-height:55vh;overflow:auto}#vkSide .vkSC{display:inline}#vkSide.open .vkSC{transform:rotate(180deg)}}
 #vkStage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #vkHint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);padding:7px 12px;border-radius:12px;background:rgba(0,0,0,.55);font-weight:500;font-size:13px;pointer-events:none;text-align:center;max-width:92%}
@@ -15468,13 +15838,16 @@ function quizPick(rule, answers, available, styleColours){
 #vkRooms.on{display:flex}
 #vkRooms button{flex:0 0 auto;border:0;border-radius:999px;padding:7px 12px;font:inherit;font-weight:600;font-size:13px;background:rgba(0,0,0,.55);color:#fff;cursor:pointer}
 #vkRooms button.on{background:#b06a4a}
+#vkBox.odin #vkRooms{top:auto;bottom:0;justify-content:safe center}
+#vkBox.odin #vkRooms.on~#vkHint{bottom:58px}
+#vkBox.odin #vkHint:empty{display:none}
 #vkLoad{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:500;opacity:.85}
 #vkCard{position:absolute;left:50%;bottom:17%;z-index:2;transform:translate(-50%,10px);opacity:0;pointer-events:none;text-align:center;max-width:90%;color:#fff;text-shadow:0 1px 12px rgba(0,0,0,.7),0 0 2px rgba(0,0,0,.55);transition:opacity .55s ease,transform .55s ease}
 #vkCard.on{opacity:1;transform:translate(-50%,0)}
 #vkCard b{display:block;font-size:26px;font-weight:700;letter-spacing:.2px}
 #vkCard span{display:block;margin-top:3px;font-size:14px;font-weight:500;opacity:.92}
 </style>
-<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkBody"><div id="vkStage"><div id="vkLoad"></div><div id="vkRooms"></div><div id="vkCard" aria-live="polite"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div><div id="vkSide"></div></div></div>
+<div id="vkBox" role="dialog" aria-modal="true" aria-label="Flat views"><div id="vkTop"><span class="vkTitle" id="vkTitle"></span><span class="vkSeg"><button type="button" id="vkPh" hidden></button><button type="button" id="vkIn" hidden></button><button type="button" id="vkT1"></button><button type="button" id="vkT2"></button></span><button type="button" id="vkClose" aria-label="Закрыть">✕</button></div><div id="vkBody"><div id="vkStage"><div id="vkLoad"></div><div id="vkRooms"></div><div id="vkCard" aria-live="polite"></div><div id="vkHint"></div><div id="vkInfo"><span class="vkName" id="vkName"></span><button type="button" class="vkGo" id="vkGo"></button><button type="button" id="vkAll"></button></div></div><div id="vkSide"></div></div></div>
 <script>
 (function(){
   'use strict';
@@ -15494,6 +15867,8 @@ function quizPick(rule, answers, available, styleColours){
     $('vkAxonBtn').textContent=T('Прогулка','Walk');
     $('vkT1').textContent=T('Вид сверху','Top view');
     $('vkT2').textContent=T('Прогулка','Walk');
+    $('vkPh').textContent=T('Фото','Photo');
+    $('vkIn').textContent=T('Интерьер','Interior');
     $('vkTitle').textContent=T('Квартира в 3D','The flat in 3D');
     $('vkLoad').textContent=T('Собираем квартиру…','Building the flat…');
     $('vkAll').textContent=T('Вся квартира','Whole flat');
@@ -15506,22 +15881,56 @@ function quizPick(rule, answers, available, styleColours){
       ? T('Тяните — осмотреться, нажмите на пол — идти. Комнаты — вверху.','Drag to look around, tap the floor to walk. Rooms are at the top.')
       : T('Тяните — повернуть, колесо или щипок — приблизить. Нажмите на комнату.','Drag to rotate, wheel or pinch to zoom. Tap a room.');
   }
+  // ВИДЫ КВАРТИРЫ ВНУТРИ ОКНА КОМНАТЫ (TG 4668 «своих панелей и окон — ноль»): при `vid_odin_ekran` `#vkBox` ложится ровно на
+  // сцену окна — вкладки, панель товаров, «Сделать фото» и шторка остаются от /demo
+  var inWin=false;
+  function nest(){ var box=$('shot').querySelector('.box'), v=$('vkBox'); if(v.parentNode!==box)box.appendChild(v); v.classList.add('invin'); inWin=true; }
+  function unnest(){ if(!inWin)return; inWin=false; var v=$('vkBox'); v.classList.remove('invin'); v.style.cssText=''; document.body.appendChild(v);
+    tabs(); if(typeof vwRoomsUi==='function')vwRoomsUi(); if(shotOn()&&typeof vwModeUi==='function')vwModeUi(); }
+  function tabs(){
+    var s=$('shot'); if(!s)return; s.classList.toggle('vflat',inWin);
+    s.querySelectorAll('[data-vm],[data-vk]').forEach(function(b){
+      if(inWin)b.classList.toggle('on',b.dataset.vk===openStyle); else if(b.dataset.vk)b.classList.remove('on'); });
+  }
+  function fit(){   // место сцены окна; на телефоне — над шторкой
+    if(!inWin)return;
+    var box=$('shot').querySelector('.box'), st=$('shot').querySelector('.vstage'), side=$('vside'); if(!box||!st)return;
+    var b=box.getBoundingClientRect(), r=st.getBoundingClientRect(), bottom=r.bottom;
+    if(side){ var q=side.getBoundingClientRect(); if(q.width>=r.width-1)bottom=Math.min(bottom,q.top); }
+    var v=$('vkBox'); v.style.left=(r.left-b.left)+'px'; v.style.top=(r.top-b.top)+'px';
+    v.style.width=r.width+'px'; v.style.height=Math.max(200,bottom-r.top)+'px'; size();
+  }
+  function refresh(){   // окно перерисовано (другая комната): вкладки, кнопки комнат и место — заново
+    if(!inWin)return; tabs(); if(typeof vwRoomsUi==='function')vwRoomsUi(); fit();
+    var side=$('vside'); if(side&&!side.vkFit){ side.vkFit=1; side.addEventListener('transitionend',fit); side.addEventListener('pointerup',function(){ setTimeout(fit,350); }); }
+    setTimeout(fit,400);
+  }
+  function roomSync(id){   // в «Прогулке» вошли в другую комнату — панель окна показывает её товары
+    var i=variantOfRoom(id);
+    if(i>=0&&i!==cur&&typeof vwOpenVariant==='function')vwOpenVariant(i); else if(typeof vwRoomsUi==='function')vwRoomsUi();
+  }
+  function room(id){ setStyle('walk',id); roomSync(id); }
+  $('shot').addEventListener('click',function(e){   // «Заменить» из панели — сначала обратно в комнату, чтобы замену было видно
+    if(inWin&&e.target.closest&&e.target.closest('[data-rep],[data-swap]')){ close(); if(typeof vwMode==='function')vwMode('walk'); }
+  },true);
   function syncBar(){
     var bar=$('vkBar'); if(!bar)return;
     var open=$('vkBox').classList.contains('on');
     var hv=$('hmView'); bar.style.display=(!open&&haveTour()&&hv&&!hv.hidden&&hv.offsetParent!==null)?'flex':'none';
     texts();
   }
+  // название комнаты из данных сцены бывает с площадью «19.0 м²» — показываем «19 м²», дробное по-русски с запятой
+  var m2Title=function(s){ return String(s||'').replace(/(\d+)\.(\d+)(?=\s*[мm]²)/g,function(x,a,b){ return +b?a+(en()?'.':',')+b:a; }); };
   function roomTitle(id){
     var r=sc&&sc.rooms().filter(function(x){return x.id===id;})[0];
-    return r?((en()?(r.titleEn||r.titleRu):r.titleRu)||id):'';
+    return r?(m2Title(en()?(r.titleEn||r.titleRu):r.titleRu)||id):'';
   }
   function chips(){
     var box=$('vkRooms'); box.textContent='';
     if(!sc||openStyle!=='walk'){ box.classList.remove('on'); return; }
     sc.rooms().forEach(function(r){
       var b=document.createElement('button'); b.type='button'; b.dataset.room=r.id;
-      b.textContent=(en()?(r.titleEn||r.titleRu):r.titleRu)||r.id;
+      b.textContent=m2Title(en()?(r.titleEn||r.titleRu):r.titleRu)||r.id;
       if(r.id===here)b.className='on';
       b.addEventListener('click',function(){ sc.enterRoom(r.id); here=r.id; chips(); showInfo(r.id); });
       box.appendChild(b);
@@ -15542,23 +15951,21 @@ function quizPick(rule, answers, available, styleColours){
   }
   function side(id){
     var box=$('vkSide'), name=roomTitle(id), g=id?goodsOf(id):null;
-    if(openStyle!=='walk'||!name){ box.classList.remove('on'); $('vkBody').classList.remove('side'); size(); return; }
+    if(inWin||openStyle!=='walk'||!name){ box.classList.remove('on'); $('vkBody').classList.remove('side'); size(); return; }
     var rows=g?g.all.map(function(a){
       var own=g.own.find(function(i){ return (skuOf(i)||{}).name===a.name; });
       var boxy=typeof trIconsOn==='function'&&trIconsOn()&&!!own&&!(skuOf(own)||{}).msid;   // предмет без модели (коробка, ковёр) — не товар
-      var meta=[(a.role||''),(typeof itemShop==='function'&&itemShop(a))||''].filter(Boolean).join(' · ')+((a.qty||1)>1?' · '+a.qty+' '+T('шт.','pcs'):'')+(boxy?' · '+T('пока без модели','no model yet'):'');
+      var meta=[(a.role||''),(typeof itemShop==='function'&&itemShop(a))||''].filter(Boolean).join(' · ')+((a.qty||1)>1?' · '+a.qty+' '+T('шт.','pcs'):'')+(trNoModelNote(boxy,own)?' · '+T('пока без модели','no model yet'):'');
       var url=typeof itemUrl==='function'?itemUrl(a):'';
       return '<div class="vkRow">'+(a.img?'<img src="'+esc(a.img)+'" alt="" loading="lazy">':'<div class="vkNo"></div>')
         +'<div class="vkT"><b>'+esc(typeof itemName==='function'?itemName(a,a.role):a.name)+'</b><span>'+esc(meta)+'</span>'
-        +(url&&!boxy?'<a href="'+esc(url)+'" target="_blank" rel="noopener">'+T('В магазин','To the shop')+'</a>':'')+'</div>'
-        +'<div class="vkP">'+(boxy?'':esc(money(a.price)))+'</div></div>';
+        +(url&&(!boxy||trFlatGoods(own,a))?'<a href="'+esc(url)+'" target="_blank" rel="noopener">'+T('В магазин','To the shop')+'</a>':'')+'</div>'
+        +'<div class="vkP">'+(boxy&&!trFlatGoods(own,a)?'':esc(money(a.price)))+'</div></div>';
     }).join(''):'';
     var head='<button type="button" class="vkSH" id="vkSH" aria-expanded="false"><span class="vkSN">'+esc(name)+'</span><span class="vkSS">'+(g?T('Товары','Goods')+' · '+g.all.length+' · '+esc(money(g.sum)):'')+'</span><span class="vkSC" aria-hidden="true">▲</span></button>';
-    box.innerHTML=head+'<div class="vkSL">'+(rows||'<div class="vkEmpty">'+T('В этой комнате пока нет товаров','No goods in this room yet')+'</div>')+'</div>'
-      +(g?'<button type="button" class="vkSW" id="vkSW">'+T('Открыть окно комнаты','Open the room window')+'</button>':'');
+    box.innerHTML=head+'<div class="vkSL">'+(rows||'<div class="vkEmpty">'+T('В этой комнате пока нет товаров','No goods in this room yet')+'</div>')+'</div>';   // «Открыть окно комнаты» убрано (TG 4661): окно комнаты — и есть страница 3D
     box.classList.remove('open'); box.classList.add('on'); $('vkBody').classList.add('side');
     $('vkSH').addEventListener('click',function(){ var o=!box.classList.contains('open'); box.classList.toggle('open',o); $('vkSH').setAttribute('aria-expanded',o?'true':'false'); });
-    var w=$('vkSW'); if(w)w.addEventListener('click',function(){ var i=variantOfRoom(id); close(); if(i>=0&&typeof vwOpenVariant==='function')vwOpenVariant(i); });
     size();
   }
   // НАЗВАНИЕ КОМНАТЫ ПРИ ВХОДЕ (Н3, TG 4417): крупно и ненавязчиво в нижней трети сцены, само гаснет; при каждом переходе — заново
@@ -15596,6 +16003,7 @@ function quizPick(rule, answers, available, styleColours){
         chips(); if(id)showInfo(id);
       } else { chips(); side(null); }
     }
+    if(inWin){ tabs(); if(typeof vwRoomsUi==='function')vwRoomsUi(); }
     if(!$('vkInfo').classList.contains('on')&&s!=='walk')hint();
   }
   function size(){
@@ -15609,7 +16017,19 @@ function quizPick(rule, answers, available, styleColours){
     if(cv&&cv.parentNode)cv.parentNode.removeChild(cv); cv=null;
     $('vkRooms').classList.remove('on'); $('vkSide').classList.remove('on'); $('vkBody').classList.remove('side');
     document.documentElement.style.overflow='';
-    syncBar();
+    unnest(); syncBar();
+  }
+  var fromRoom=null;   // комната, из окна или с плана которой открыли виды
+  function shotOn(){ var s=$('shot'); return !!s&&s.classList.contains('on'); }
+  function toRoom(mode){   // «Фото» / «Интерьер» из видов: окно той комнаты, где человек сейчас
+    var id=picked||here||fromRoom, i=id?variantOfRoom(id):-1, was=shotOn();
+    if(i<0&&(id||!was)){ if(typeof toast==='function')toast(id?T('В этой комнате пока нет товаров','No goods in this room yet'):T('Нажмите на комнату','Tap a room')); return; }
+    close();
+    if(i>=0&&(!was||i!==cur))vwOpenVariant(i);
+    vwMode(mode);
+  }
+  function closeAll(){   // «✕» видов, открытых из окна комнаты, закрывает всё: для человека это одно окно
+    var both=vidOdin()&&shotOn(); close(); if(both)$('shotx').click();
   }
   function bindGestures(st){
     var pts=new Map(), moved=0, t0=0, lastPinch=0;
@@ -15634,7 +16054,7 @@ function quizPick(rule, answers, available, styleColours){
       if(moved<8&&Date.now()-t0<600){
         if(openStyle==='walk'){ sc.walkTap(e.clientX,e.clientY); return; }
         var id=sc.pickRoom(e.clientX,e.clientY);
-        if(id){ sc.enterRoom(id); showInfo(id); }
+        if(id&&inWin)room(id); else if(id){ sc.enterRoom(id); showInfo(id); }
       }
     };
     st.addEventListener('pointerup',up); st.addEventListener('pointercancel',function(e){ pts.delete(e.pointerId); });
@@ -15643,12 +16063,23 @@ function quizPick(rule, answers, available, styleColours){
   }
   async function open(style, roomId){
     if(!haveTour())return;
+    if(inWin&&$('vkBox').classList.contains('on')){ setStyle(style, roomId||undefined); return; }   // уже в окне — только сменить вид
+    if(vidOdin()){
+      nest();   // до открытия окна: живую сцену комнаты тогда не поднимают
+      if(!shotOn()){ var wi=roomId?variantOfRoom(roomId):0; if(wi>=0){ vwOpenVariant(wi); vwMode('walk'); } }
+      if(!shotOn())unnest();
+    }
     var my=++token;
     openStyle=style; texts();
+    // тур одним экраном: тот же ряд, что в окне комнаты; «Фото» и «Интерьер» ведут в окно комнаты (есть что показать — есть варианты)
+    var one=vidOdin(); fromRoom=roomId||null; $('vkBox').classList.toggle('odin',one);
+    $('vkPh').hidden=$('vkIn').hidden=!one||trNoInterior();
+    if(one&&shotOn()&&typeof liveHide==='function')liveHide();   // сцена окна под видами не рисуется впустую
     $('vkBox').classList.add('on'); $('vkBar').style.display='none';
     document.documentElement.style.overflow='hidden';
     $('vkLoad').style.display='flex'; $('vkInfo').classList.remove('on'); hint();
     $('vkT1').classList.toggle('on',style==='axon'); $('vkT2').classList.toggle('on',style==='walk');
+    refresh();
     try{
       if(typeof isTouchUI==='function'&&isTouchUI()&&typeof liveDrop==='function'){ try{liveDrop();}catch(e){} }   // на телефоне два видеоконтекста не держим
       await sceneModule();
@@ -15664,13 +16095,13 @@ function quizPick(rule, answers, available, styleColours){
       sc=M.createFlatScene(cv,{data:trData3d(),variantId:v.id||(D.variants&&D.variants[0]&&D.variants[0].id)||'',base:location.href,runtimeMeshes:rt,lite:typeof isTouchUI==='function'&&isTouchUI(),layout:'plan'});
       sc.onRoom(function(id){
         if(openStyle!=='walk'||!id||id===here)return;
-        here=id; chips(); showInfo(id);
+        here=id; chips(); showInfo(id); if(inWin)roomSync(id);
       });
       size(); sc.start();
       await sc.ready;
       if(my!==token){ return; }
       $('vkLoad').style.display='none';
-      setStyle(style, roomId||undefined);
+      setStyle(openStyle, roomId||undefined); refresh();
       if(!bound){ bindGestures(st); bound=true; }
     }catch(err){
       if(my!==token)return;
@@ -15683,7 +16114,9 @@ function quizPick(rule, answers, available, styleColours){
   $('vkAxonBtn').addEventListener('click',function(){ open('walk'); });
   $('vkT1').addEventListener('click',function(){ setStyle('axon'); });
   $('vkT2').addEventListener('click',function(){ setStyle('walk',picked); });
-  $('vkClose').addEventListener('click',close);
+  $('vkClose').addEventListener('click',closeAll);
+  $('vkPh').addEventListener('click',function(){ toRoom('photo'); });
+  $('vkIn').addEventListener('click',function(){ toRoom('walk'); });
   $('vkAll').addEventListener('click',function(){ if(sc){ sc.showAll(); picked=null; $('vkInfo').classList.remove('on'); hint(); } });
   $('vkGo').addEventListener('click',function(){
     var id=picked;
@@ -15692,9 +16125,9 @@ function quizPick(rule, answers, available, styleColours){
     if(i>=0&&typeof vwOpenVariant==='function')vwOpenVariant(i);
   });
   document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&$('vkBox').classList.contains('on'))close(); });
-  window.addEventListener('resize',function(){ if(sc)size(); });
+  window.addEventListener('resize',function(){ if(inWin)fit(); else if(sc)size(); });
   if(typeof ResizeObserver==='function')new ResizeObserver(function(){ if(sc)size(); }).observe($('vkStage'));   // боковая панель/полоса меняет размер сцены
-  window.__vidyKvartiry={open:open,close:close,can:function(){ return !!RU.plan_click_3d&&haveTour(); },rules:RU,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
+  window.__vidyKvartiry={has:haveTour,open:open,close:close,room:room,refresh:refresh,tabs:tabs,inWindow:function(){ return inWin; },can:function(){ return !!RU.plan_click_3d&&haveTour(); },rules:RU,state:function(){ return {open:$('vkBox').classList.contains('on'),style:openStyle,picked:picked,here:here,ready:!!sc}; }};
   texts(); setInterval(syncBar,1000); syncBar();
 })();
 </script>
@@ -15704,26 +16137,43 @@ function quizPick(rule, answers, available, styleColours){
      Список листов — `sheets.json` рядом со страницей (его пишет `tools/flat3d/sotnya-sheets.mjs`); нет файла или листа в нём — этого блока на странице нет.
      Выключатели — `tools/scout/rules/tur-ekran.json` (`pager`, `sheet_beside`, `plan_zoom`) -->
 <style>
-#pgBar{display:none;align-items:center;gap:6px;box-sizing:border-box;max-width:1180px;margin:0 auto;padding:8px 12px;font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#292524}
+#pgBar{display:none;align-items:center;gap:6px;box-sizing:border-box;max-width:1180px;margin:32px auto 0;justify-content:center;flex-wrap:wrap;position:relative;padding:0 0 calc(12px + env(safe-area-inset-bottom,0px));font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#292524}
 #pgBar.on{display:flex}
 #pgBar button,#pgBar a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:44px;box-sizing:border-box;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:22px;text-decoration:none;cursor:pointer;padding:0 14px}
 #pgBar button:disabled{opacity:.35;cursor:default}
-#pgBar a{font-size:14px;margin-left:auto;white-space:nowrap}
-#pgBar .pgN{flex:1 1 auto;text-align:center;min-width:0}
-#pgBar .pgN small{display:block;font-weight:500;font-size:12px;color:#8a7f77;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pg-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:14px;align-items:start}
+#pgBar a{position:absolute;right:0;font-size:14px;white-space:nowrap;border:0;background:none;color:#6d655e;text-decoration:underline}
+#pgBar .pgN{flex:0 1 auto;text-align:center;min-width:150px}
+#pgBar .pgN small{display:block;font-weight:500;font-size:11px;color:#b0a69d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 32px;align-items:start}
+.pg-two>#planFoot{grid-column:2}.pg-two.nosrc>#planFoot{grid-column:1}
+.pg-win{position:relative;min-width:0}
+.pg-zb{position:absolute;top:8px;right:8px;z-index:1;width:32px;height:32px;padding:0;border:1px solid #e4dbd1;border-radius:8px;background:rgba(255,255,255,.82);color:#292524;font-size:17px;line-height:1;cursor:pointer}
+.pg-our #flatRooms{margin-top:0}
+@media(min-width:701px){.pg-src .pg-win{display:flex;align-items:center;justify-content:center;height:640px}.pg-our #flatRooms>svg{height:640px;max-height:none!important}}
 .pg-two .pg-col{min-width:0}
-.pg-cap{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:13px;font-weight:600;color:#6d655e}
-.pg-cap button{margin-left:auto;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:13px;padding:6px 12px;cursor:pointer}
-.pg-img{display:block;width:100%;max-height:72vh;object-fit:contain;background:#fff;border:1px solid #eee7dd;border-radius:10px;cursor:zoom-in}
+.pg-cap{margin:0 0 8px;font-size:14px;font-weight:400;color:#6d655e}
+.pg-img{display:block;max-width:100%;max-height:100%;border-radius:12px;cursor:zoom-in}
 .pg-seg{display:none;gap:6px;margin:0 0 10px}
 .pg-seg button{flex:1;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-weight:600;font-size:14px;padding:10px 8px;cursor:pointer}
 .pg-seg button.on{background:#292524;color:#fff;border-color:#292524}
 .pg-two.nosrc{grid-template-columns:minmax(0,1fr)}
 .pg-two.nosrc .pg-src,.pg-two.nosrc .pg-seg{display:none}
-@media(max-width:700px){.pg-two{grid-template-columns:minmax(0,1fr)}.pg-seg{display:flex}.pg-two[data-v="our"] .pg-src,.pg-two[data-v="src"] .pg-our{display:none}.pg-cap{display:none}.pg-img{max-height:none}#pgBar{padding:8px 12px 4px}}
+/* заголовок карточки не нужен: «Планировка» уже стоит на кнопке (телефон) и над правой колонкой (ПК); лист без картинки на телефоне кнопок не имеет — там заголовок остаётся */
+#screen-plan .panel:has(#pgTwo:not(.nosrc)) #flatTitle{display:none}
+@media(min-width:701px){#screen-plan .panel:has(#pgTwo) #flatTitle{display:none}}
+@media(max-width:700px){.pg-two{grid-template-columns:minmax(0,1fr)}.pg-seg{display:flex}.pg-two[data-v="our"] .pg-src,.pg-two[data-v="src"] .pg-our{display:none}.pg-cap{display:none}.pg-img{width:100%;max-height:none}.pg-two>#planFoot{grid-column:1}.pg-two[data-v="src"] #planFoot>p{display:none}#pgBar a{position:static;flex-basis:100%;height:36px}}
+#pgGrid{position:fixed;inset:0;z-index:9400;overflow:auto;overscroll-behavior:contain;background:#faf7f3;color:#292524;font:600 14px/1.2 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+#pgGrid .pgGH{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:1400px;margin:0 auto;padding:10px 16px;box-sizing:border-box;background:#faf7f3;font-size:18px}
+#pgGrid .pgGH button{width:44px;height:44px;border-radius:50%;border:1px solid #e4dbd1;background:#fff;color:#292524;font-size:20px;line-height:1;cursor:pointer}
+#pgGrid .pgGL{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;max-width:1400px;margin:0 auto;padding:0 16px 24px;box-sizing:border-box}
+#pgGrid .pgT{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;padding:8px;border:1px solid #e4dbd1;border-radius:14px;background:#fff}
+#pgGrid .pgT.on{border-color:#b06a4a;box-shadow:0 0 0 2px #b06a4a}
+#pgGrid .pgTI{display:flex;align-items:center;justify-content:center;aspect-ratio:4/5;overflow:hidden}
+#pgGrid .pgTI img{display:block;max-width:100%;max-height:100%}
+#pgGrid .pgTN{position:absolute;left:8px;top:8px;padding:3px 9px;border-radius:999px;background:#292524;color:#fff;font-size:13px}
 #pgZoom{position:fixed;inset:0;z-index:9500;background:#f4efe9;touch-action:none;user-select:none;-webkit-user-select:none}
 #pgZoom svg{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#pgZoom svg :focus{outline:none}
 #pgZoom .pgZB{position:absolute;right:12px;display:flex;flex-direction:column;gap:8px;top:max(10px,env(safe-area-inset-top))}
 #pgZoom .pgZB button{width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#292524;font-size:24px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.2);cursor:pointer}
 #pgZoom .pgZT{position:absolute;left:12px;top:max(14px,env(safe-area-inset-top));padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.9);font:600 13px/1.2 system-ui,sans-serif;color:#292524}
@@ -15737,7 +16187,9 @@ function quizPick(rule, answers, available, styleColours){
   var $=function(id){ return document.getElementById(id); };
   // PURE BEGIN — чистые функции (тест достаёт блок из страницы как есть)
   function pgNeighbour(list,id,step){ var i=-1; for(var k=0;k<list.length;k++){ if(list[k].id===id){ i=k; break; } } var j=i+step; return i<0||j<0||j>=list.length?null:list[j]; }
-  function pgUrl(search,hash,id){ var q=new URLSearchParams(search); q.set('p',id); return '?'+q.toString()+(hash||''); }
+  function pgUrl(search,hash,id){ var q=new URLSearchParams(search); q.set('p',id); q.delete('vse'); return '?'+q.toString()+(hash||''); }
+  function pgGridUrl(search,hash,on){ var q=new URLSearchParams(search); if(on)q.set('vse','1'); else q.delete('vse'); return '?'+q.toString()+(hash||''); }
+  function pgPlanImg(x){ return (x.list||'../img/'+x.id+'-list.jpg').replace(/-list\.jpg$/,'-plan.jpg'); }
   function pgSwipe(dx,dy,dt){ return dt<700&&Math.abs(dx)>=70&&Math.abs(dy)<=Math.abs(dx)*0.5?(dx<0?1:-1):0; }   // влево — следующий лист (+1), вправо — прежний (−1)
   function pgFit(vb,cw,ch){ var sc=Math.min(cw/vb[2],ch/vb[3]); return {sc:sc,ox:(cw-vb[2]*sc)/2,oy:(ch-vb[3]*sc)/2}; }
   function pgZoom(vb,base,f,px,py,cw,ch){   // приблизить в f раз вокруг точки (px,py) окна; от 1× до 14× базового кадра
@@ -15749,23 +16201,51 @@ function quizPick(rule, answers, available, styleColours){
   // PURE END
   var PL=(new URLSearchParams(location.search).get('p')||'').replace(/[^a-z0-9-]/g,'').slice(0,40);
   var S=null, cur=null;
-  function modalOpen(){ return !!($('vkBox')&&$('vkBox').classList.contains('on'))||!!$('areaEd')||!!$('pgZoom')||!!$('trSrcZoom')||!!($('shot')&&$('shot').classList.contains('on')); }
+  function modalOpen(){ return !!$('pgGrid')||!!($('vkBox')&&$('vkBox').classList.contains('on'))||!!$('areaEd')||!!$('pgZoom')||!!$('trSrcZoom')||!!($('shot')&&$('shot').classList.contains('on')); }
   function go(step){
     var n=pgNeighbour(S.sheets,PL,step); if(!n)return;
     location.assign(location.pathname+pgUrl(location.search,location.hash,n.id));
   }
   function bar(){
-    var b=$('pgBar'); if(!b){ b=document.createElement('div'); b.id='pgBar'; document.body.insertBefore(b,document.body.firstChild); }
+    var b=$('pgBar'); if(!b){ b=document.createElement('div'); b.id='pgBar'; (document.querySelector('.wrap')||document.body).appendChild(b); }   // внизу страницы (TG 4578)
     var i=S.sheets.indexOf(cur), n=S.sheets.length;
     b.textContent='';
     var mk=function(id,txt,label,step){ var x=document.createElement('button'); x.type='button'; x.id=id; x.textContent=txt; x.setAttribute('aria-label',label); x.disabled=!pgNeighbour(S.sheets,PL,step); x.addEventListener('click',function(){ go(step); }); return x; };
     b.appendChild(mk('pgPrev','‹',T('Предыдущий лист','Previous sheet'),-1));
     var m=document.createElement('span'); m.className='pgN'; var t=document.createElement('b'); t.textContent=T('Лист ','Sheet ')+(i+1)+T(' из ',' of ')+n; var sm=document.createElement('small'); sm.textContent=PL; m.appendChild(t); m.appendChild(sm); b.appendChild(m);
     b.appendChild(mk('pgNext','›',T('Следующий лист','Next sheet'),1));
-    if(S.index){ var a=document.createElement('a'); a.href=S.index; a.textContent=T('Все листы','All sheets'); b.appendChild(a); }
+    if(n>1){ var a=document.createElement('a'); a.href='?p='+encodeURIComponent(PL)+'&vse=1'+T('','&lang=en'); a.textContent=T('Все листы','All sheets');
+      a.addEventListener('click',function(e){ e.preventDefault(); gridOpen(); }); b.appendChild(a); }
     b.classList.add('on');
   }
+  // ВСЕ ЛИСТЫ (директор 10.12): плитки поверх страницы — исходный лист, наш план, номер; «Назад» браузера сетку закрывает
+  var pushed=false;
+  function gridShow(){
+    if($('pgGrid'))return;
+    var mk=function(tag,cls,txt){ var e=document.createElement(tag); if(cls)e.className=cls; if(txt!=null)e.textContent=txt; return e; };
+    var g=mk('div'); g.id='pgGrid'; g.setAttribute('role','dialog'); g.setAttribute('aria-modal','true'); g.setAttribute('aria-label',T('Все листы','All sheets'));
+    var head=mk('div','pgGH'); head.appendChild(mk('b','',T('Все листы','All sheets')+' · '+S.sheets.length));
+    var x=mk('button','','✕'); x.type='button'; x.setAttribute('aria-label',T('Закрыть','Close')); x.addEventListener('click',gridClose); head.appendChild(x); g.appendChild(head);
+    var list=mk('div','pgGL'), now=null;
+    S.sheets.forEach(function(sh,i){
+      var a=mk('a','pgT'+(sh.id===PL?' on':'')); a.href=pgUrl(location.search,'',sh.id);
+      [[sh.list,T('Исходный лист','Source sheet')],[pgPlanImg(sh),T('Планировка','Floor plan')]].forEach(function(d){
+        var w=mk('span','pgTI'); a.appendChild(w); if(!d[0])return;
+        var im=mk('img'); im.loading='lazy'; im.decoding='async'; im.alt=d[1]+' '+(i+1); im.addEventListener('error',function(){ im.remove(); }); im.src=new URL(d[0],document.baseURI).href; w.appendChild(im);
+      });
+      a.appendChild(mk('span','pgTN',String(i+1)));
+      if(sh.id===PL){ now=a; a.addEventListener('click',function(e){ e.preventDefault(); gridClose(); }); }
+      list.appendChild(a);
+    });
+    g.appendChild(list); document.body.appendChild(g); document.documentElement.style.overflow='hidden';
+    if(now&&now.scrollIntoView)now.scrollIntoView({block:'center'});
+  }
+  function gridHide(){ var g=$('pgGrid'); if(g){ g.remove(); document.documentElement.style.overflow=''; } }
+  function gridOpen(){ if($('pgGrid'))return; history.pushState(history.state,'',pgGridUrl(location.search,location.hash,true)); pushed=true; gridShow(); }
+  function gridClose(){ if(pushed){ history.back(); return; } history.replaceState(history.state,'',pgGridUrl(location.search,location.hash,false)); gridHide(); }
   function keys(){
+    window.addEventListener('popstate',function(){ if(new URLSearchParams(location.search).has('vse'))gridShow(); else { gridHide(); pushed=false; } });
+    document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&$('pgGrid')&&!e.defaultPrevented){ e.preventDefault(); gridClose(); } });
     document.addEventListener('keydown',function(e){
       if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'))return;
       var tg=e.target||{}; if(/INPUT|TEXTAREA|SELECT/.test(tg.tagName||'')||tg.isContentEditable||modalOpen())return;
@@ -15790,22 +16270,27 @@ function quizPick(rule, answers, available, styleColours){
       var src=document.querySelector('#flatRooms svg'); if(!src)return;
       svg=src.cloneNode(true); base=(src.getAttribute('viewBox')||'0 0 1 1').split(/[\s,]+/).map(Number);
       svg.removeAttribute('width'); svg.removeAttribute('height'); svg.removeAttribute('style'); svg.removeAttribute('data-tr-src');
+      // копия только для разглядывания: комнаты и площади в ней не нажимаются. Фокус на группе SVG в метрах рисует чёрный овал в пол-плана (TG 5042)
+      Array.prototype.forEach.call(svg.querySelectorAll('[data-pen]'),function(n){ n.remove(); });
+      Array.prototype.forEach.call(svg.querySelectorAll('[tabindex],[role=button],[data-area]'),function(n){ ['tabindex','role','aria-label','data-area','text-decoration'].forEach(function(a){ n.removeAttribute(a); }); n.style.cursor='inherit'; });
     } else {
       var im=$('pgImg'); if(!im||!im.naturalWidth)return;
       svg=document.createElementNS(NS,'svg'); base=[0,0,im.naturalWidth,im.naturalHeight];
       var ii=document.createElementNS(NS,'image'); ii.setAttribute('href',im.currentSrc||im.src); ii.setAttribute('width',base[2]); ii.setAttribute('height',base[3]); svg.appendChild(ii);
     }
     var bk=document.createElement('div'); bk.id='pgZoom'; bk.setAttribute('role','dialog'); bk.setAttribute('aria-modal','true');
-    bk.setAttribute('aria-label',kind==='plan'?T('Наш план','Our plan'):T('Исходный лист','Source sheet'));
+    bk.setAttribute('aria-label',kind==='plan'?T('Планировка','Floor plan'):T('Исходный лист','Source sheet'));
     svg.setAttribute('viewBox',base.join(' ')); svg.setAttribute('preserveAspectRatio','xMidYMid meet'); svg.removeAttribute('tabindex');
     bk.appendChild(svg);
-    var tt=document.createElement('div'); tt.className='pgZT'; tt.textContent=kind==='plan'?T('Наш план — вектор','Our plan — vector'):T('Исходный лист','Source sheet'); bk.appendChild(tt);
+    var tt=document.createElement('div'); tt.className='pgZT'; tt.textContent=kind==='plan'?T('Планировка','Floor plan'):T('Исходный лист','Source sheet'); bk.appendChild(tt);
     var bb=document.createElement('div'); bb.className='pgZB';
     var vb=base.slice();
     var apply=function(n){ vb=n; svg.setAttribute('viewBox',vb.join(' ')); };
     var size=function(){ var r=svg.getBoundingClientRect(); return [r.width||1,r.height||1,r.left,r.top]; };
     var zoomBy=function(f,px,py){ var s=size(); apply(pgZoom(vb,base,f,px==null?s[0]/2:px-s[2],py==null?s[1]/2:py-s[3],s[0],s[1])); };
-    [['+',T('Приблизить','Zoom in'),function(){ zoomBy(1.6); }],['−',T('Отдалить','Zoom out'),function(){ zoomBy(1/1.6); }],['⟲',T('Весь лист','Fit'),function(){ apply(base.slice()); }],['✕',T('Закрыть','Close'),function(){ close(); }]].forEach(function(d){
+    // у плана-вектора — один крестик (TG 5043): приблизить можно щипком, колесом и двойным нажатием; кнопки масштаба остаются у листа-картинки
+    var zbs=[['✕',T('Закрыть','Close'),function(){ close(); }],['+',T('Приблизить','Zoom in'),function(){ zoomBy(1.6); }],['−',T('Отдалить','Zoom out'),function(){ zoomBy(1/1.6); }],['⟲',T('Весь лист','Fit'),function(){ apply(base.slice()); }]];
+    (kind==='plan'?zbs.slice(0,1):zbs).forEach(function(d){
       var x=document.createElement('button'); x.type='button'; x.textContent=d[0]; x.setAttribute('aria-label',d[1]); x.addEventListener('click',d[2]); x.addEventListener('pointerdown',function(e){ e.stopPropagation(); }); bb.appendChild(x);
     });
     bk.appendChild(bb);
@@ -15825,24 +16310,27 @@ function quizPick(rule, answers, available, styleColours){
     document.addEventListener('keydown',esc,true);
     document.body.appendChild(bk);
   }
-  // ПАНЕЛЬ ПЛАНА: слева исходный лист, справа наш план (на телефоне — переключатель)
+  // ПАНЕЛЬ ПЛАНА: слева «Исходный лист», справа «Планировка» (на телефоне — переключатель из этих двух кнопок, TG 4575/4576)
   function mount(){
     var panel=document.querySelector('#screen-plan .panel'), fr=$('flatRooms'); if(!panel||!fr||$('pgTwo'))return;
     var two=document.createElement('div'); two.id='pgTwo'; two.className='pg-two'; two.setAttribute('data-v','our');
-    var cap=function(txt,kind){ var c=document.createElement('div'); c.className='pg-cap'; var s=document.createElement('span'); s.textContent=txt; c.appendChild(s);
-      if(RU.plan_zoom){ var b=document.createElement('button'); b.type='button'; b.textContent=T('⤢ На весь экран','⤢ Full screen'); b.addEventListener('click',function(){ zoomOpen(kind); }); c.appendChild(b); } return c; };
+    var cap=function(txt){ var c=document.createElement('div'); c.className='pg-cap'; var s=document.createElement('span'); s.textContent=txt; c.appendChild(s); return c; };
+    var win=function(kind){ var w=document.createElement('div'); w.className='pg-win';
+      if(RU.plan_zoom){ var b=document.createElement('button'); b.type='button'; b.className='pg-zb'; b.textContent='⤢'; var tt=T('На весь экран','Full screen'); b.setAttribute('title',tt); b.setAttribute('aria-label',tt);
+        b.addEventListener('click',function(){ zoomOpen(kind); }); w.appendChild(b); } return w; };
     var seg=document.createElement('div'); seg.className='pg-seg'; seg.setAttribute('role','group');
-    [['our',T('Наш план','Our plan')],['src',T('Исходный лист','Source sheet')]].forEach(function(d){
+    [['src',T('Исходный лист','Source sheet')],['our',T('Планировка','Floor plan')]].forEach(function(d){
       var b=document.createElement('button'); b.type='button'; b.textContent=d[1]; b.setAttribute('data-v',d[0]); b.className=d[0]==='our'?'on':'';
       b.addEventListener('click',function(){ two.setAttribute('data-v',d[0]); Array.prototype.forEach.call(seg.children,function(x){ x.classList.toggle('on',x===b); }); }); seg.appendChild(b);
     });
-    var left=document.createElement('div'); left.className='pg-col pg-src'; left.appendChild(cap(T('Исходный лист','Source sheet'),'sheet'));
+    var left=document.createElement('div'); left.className='pg-col pg-src'; left.appendChild(cap(T('Исходный лист','Source sheet')));
     var im=document.createElement('img'); im.id='pgImg'; im.className='pg-img'; im.alt=T('Исходный лист','Source sheet'); im.decoding='async';
     im.addEventListener('error',function(){ two.classList.add('nosrc'); });
     im.addEventListener('click',function(){ zoomOpen('sheet'); });
-    im.src=new URL(cur.list,document.baseURI).href; left.appendChild(im);
-    var right=document.createElement('div'); right.className='pg-col pg-our'; right.appendChild(cap(T('Наш план — вектор','Our plan — vector'),'plan'));
-    panel.appendChild(two); two.appendChild(seg); two.appendChild(left); two.appendChild(right); right.appendChild(fr);
+    im.src=new URL(cur.list,document.baseURI).href; var ws=win('sheet'); ws.appendChild(im); left.appendChild(ws);
+    var right=document.createElement('div'); right.className='pg-col pg-our'; right.appendChild(cap(T('Планировка','Floor plan'))); var wp=win('plan'); right.appendChild(wp);
+    panel.appendChild(two); two.appendChild(seg); two.appendChild(left); two.appendChild(right); wp.appendChild(fr);
+    var ft=$('planFoot'); if(ft)two.appendChild(ft);
     if(!RU.sheet_beside||!cur.list)two.classList.add('nosrc');
   }
   function warm(){   // соседние листы — в кэш заранее: переход без ожидания
@@ -15851,7 +16339,7 @@ function quizPick(rule, answers, available, styleColours){
   function start(j){
     if(!j||!Array.isArray(j.sheets)||!PL)return;
     cur=null; j.sheets.forEach(function(x){ if(x&&x.id===PL)cur=x; }); if(!cur)return;
-    S=j; bar(); keys(); mount(); warm();
+    S=j; bar(); keys(); mount(); warm(); if(new URLSearchParams(location.search).has('vse'))gridShow();
     window.__pager={go:go,state:function(){ return {id:PL,n:S.sheets.length,i:S.sheets.indexOf(cur)+1}; }};
   }
   if(RU.pager&&PL){ fetch('sheets.json',{cache:'no-cache'}).then(function(r){ return r.ok?r.json():null; }).then(start).catch(function(){}); }
