@@ -116,19 +116,6 @@ def test_itog_pcc_not_measured_does_not_fail():
     assert st == S.PROSHLA and n['paint_color_check'] == 'не измерено'
 
 
-# ───────────── шаг без входа ─────────────
-class _Tovar:
-    def __init__(self, papka):
-        self.papka = papka
-
-    def fayl(self, imya):
-        return os.path.join(self.papka, imya + '.x')
-
-
-def test_run_without_input_is_ne_provereno():
-    with tempfile.TemporaryDirectory() as d:
-        r = S.run(_Tovar(d), {})
-    assert r['статус'] == S.NE_PROVERENO and 'нет входа' in r['причина'] and r['выход'] == {}
 
 
 # ───────────── сквозной проход на синтетической коробке ─────────────
@@ -208,6 +195,64 @@ def test_e2e_original_glb_bytes_untouched():
         before = open(glb, 'rb').read()
         S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False)
         assert open(glb, 'rb').read() == before
+
+
+# ───────────── шаг по договору kontrakt.py ─────────────
+def _tovar(d, **fayly):
+    import kontrakt as K
+    return K.Tovar(nomer='112923:123456', papka=d, fayly=fayly)
+
+
+def _kont(d):
+    import kontrakt as K
+    return K.Kontekst(papka_progona=d)
+
+
+def test_run_without_input_is_ne_provereno_no_files():
+    with tempfile.TemporaryDirectory() as d:
+        r = S.run(_tovar(d), _kont(d))
+    assert r.status == 'ne_provereno' and 'нет файла' in r.prichina and r.vyhod == {}
+    r.proverit()
+
+
+def test_run_bad_input_is_ne_provereno_not_crash():
+    with tempfile.TemporaryDirectory() as d:
+        bad = os.path.join(d, 'x.glb')
+        open(bad, 'wb').write(b'not a glb')
+        r = S.run(_tovar(d, glb_forma=bad, rgba=bad), _kont(d))
+    assert r.status == 'ne_provereno' and 'сбой шага цвета' in r.prichina and r.vyhod == {}
+
+
+def test_run_contract_proshla_and_ne_proshla():
+    if not _have_geo():
+        return
+    with tempfile.TemporaryDirectory() as d:
+        foto = _photo_of((170, 115, 90), d)
+        glb = os.path.join(d, 'forma.glb')
+        _box_glb(glb, (150, 100, 80))
+        pap = os.path.join(d, 'tovar')
+        os.makedirs(pap)
+        r = S.run(_tovar(pap, glb_forma=glb, rgba=foto), _kont(d))
+        assert r.status in ('proshla', 'ne_proshla', 'ne_provereno'), r.status
+        r.proverit()                                       # договор: причина у не-proshla, файлы только у не-ne_provereno
+        if r.status != 'ne_provereno':
+            assert os.path.isfile(r.vyhod['glb_cvet'])
+        assert os.path.isfile(os.path.join(pap, 'cvet-otchet.json'))
+        assert 'части' in r.chisla and r.chisla['svet_tura'] == 'ne_provereno'
+
+
+def test_run_ne_proshla_returns_file_and_reason():
+    if not _have_geo():
+        return
+    with tempfile.TemporaryDirectory() as d:
+        foto = _photo_of((200, 40, 40), d)
+        glb = os.path.join(d, 'forma.glb')
+        _box_glb(glb, (128, 128, 128))
+        pap = os.path.join(d, 'tovar')
+        os.makedirs(pap)
+        r = S.run(_tovar(pap, glb_forma=glb, rgba=foto), _kont(d))
+        assert r.status == 'ne_proshla' and r.prichina and os.path.isfile(r.vyhod['glb_cvet'])
+        r.proverit()
 
 
 if __name__ == '__main__':

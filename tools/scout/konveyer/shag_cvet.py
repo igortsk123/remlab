@@ -412,22 +412,53 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
             'вход_glb': glb, 'tex': [H, Wd]}
 
 
-# ───────────────────────────── интерфейс шага (договор kontrakt.py) ─────────────────────────────
-def run(tovar, kontekst=None):
-    """Шаг «cvet»: вход `tovar.fayl('rgba')` и `tovar.fayl('glb_forma')` (+ метки частей из `kontekst['chasti']` или папки товара `chasti/`); выход `glb_cvet.glb` в папке товара.
-    Возвращает словарь {статус, причина, числа, выход:{glb_cvet: путь}, отчёт}; точная форма Rezultat — по kontrakt.py (р.8), приводится в шаге интеграции."""
-    kontekst = kontekst or {}
-    papka = getattr(tovar, 'papka', None) or kontekst.get('papka')
-    glb, foto = tovar.fayl('glb_forma'), tovar.fayl('rgba')
-    if not glb or not foto or not os.path.exists(glb) or not os.path.exists(foto):
-        return {'статус': NE_PROVERENO, 'причина': 'нет входа: glb_forma или rgba', 'числа': {}, 'выход': {}}
-    chasti = kontekst.get('chasti')
-    if chasti is None and papka and os.path.exists(os.path.join(papka, 'chasti', 'faces.npy')):
-        chasti = {'mesh': os.path.join(papka, 'chasti', 'mesh.glb'), 'faces': os.path.join(papka, 'chasti', 'faces.npy'), 'names': os.path.join(papka, 'chasti', 'names.json')}
-    out = os.path.join(papka or os.path.dirname(glb), 'glb_cvet.glb')
-    rep = vypolnit(glb, foto, out, chasti=chasti, views=kontekst.get('views'), rx=float(kontekst.get('rx', 0.0)))
-    json.dump(rep, open(os.path.join(os.path.dirname(out), 'cvet-otchet.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1, default=str)
-    return {'статус': rep['статус'], 'причина': rep['причина'], 'числа': rep['числа'], 'выход': {'glb_cvet': out}, 'отчёт': rep}
+def _kontrakt():
+    try:
+        from . import kontrakt as K          # как пакет: python -m tools.scout.konveyer.run
+    except ImportError:
+        import kontrakt as K                 # отдельно: тесты и ручной запуск из папки konveyer
+    return K
+
+
+def _chasti_tovara(tovar, kontekst):
+    """Метки частей товара: `kontekst.dop['chasti'][номер]` или папка товара `chasti/{mesh.glb,faces.npy,names.json}`; нет — весь предмет одна часть."""
+    dop = getattr(kontekst, 'dop', None) or {}
+    c = (dop.get('chasti') or {}).get(tovar.nomer)
+    if c:
+        return c
+    d = os.path.join(tovar.papka, 'chasti')
+    if all(os.path.exists(os.path.join(d, f)) for f in ('mesh.glb', 'faces.npy', 'names.json')):
+        return {'mesh': os.path.join(d, 'mesh.glb'), 'faces': os.path.join(d, 'faces.npy'), 'names': os.path.join(d, 'names.json')}
+    return None
+
+
+def run(tovar, kontekst):
+    """Шаг «cvet» по договору `kontrakt.py`: вход — `glb_forma` и `rgba` от предыдущих шагов (нет файла → ne_provereno), выход — `glb_cvet` (Б), числа мерки — в паспорт.
+    ne_provereno файлов не отдаёт (договор): Б при этом лежит рядом как `cvet-neproverennyj.glb` для глаза, но дальше по конвейеру не идёт.
+    Доп. вход из `kontekst.dop`: `chasti` {номер: {mesh, faces, names}}, `views` {номер: [(фото, yaw, el)]}, `rx` {номер: градусы}."""
+    import time
+    K = _kontrakt()
+    t0 = time.time()
+    try:
+        glb, foto = tovar.fayl('glb_forma'), tovar.fayl('rgba')
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    dop = getattr(kontekst, 'dop', None) or {}
+    out = tovar.novyj_put('glb_cvet')
+    tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
+    try:
+        rep = vypolnit(glb, foto, tmp, chasti=_chasti_tovara(tovar, kontekst), views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)))
+    except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
+        return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
+    with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
+        json.dump(rep, f, ensure_ascii=False, indent=1, default=str)
+    chisla = {**rep['числа'], 'части': [{k: v for k, v in p.items() if k in ('имя', 'статус', 'ΔL', 'ΔE', 'доля')} for p in rep['части']],
+              'материалы': [{k: m.get(k) for k in ('части', 'сдвиг', 'обрезано')} for m in rep['материалы']], 'svet_tura': rep['svet_tura'], 'камера': rep['камера'][:2]}
+    if rep['статус'] == NE_PROVERENO:
+        return K.ne_provereno(rep['причина'] or 'не проверено', chisla=chisla, vremya_s=round(time.time() - t0, 1))
+    os.replace(tmp, out)
+    r = K.Rezultat(status=rep['статус'], prichina=rep['причина'], chisla=chisla, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
+    return r.proverit()
 
 
 def main(argv=None) -> int:
