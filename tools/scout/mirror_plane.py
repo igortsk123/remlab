@@ -54,6 +54,10 @@ THIN_RING = 0.1              # непрозрачных пикселей мен�
 RING_BAND, RING_INLIERS =0.08, 0.85   # кольцо без замкнутости: эллипс по пикселям, если ≥85 % пикселей лежат в полосе ±8 % радиуса
 CORNER_MIN_FRAC = 0.03       # радиус скругления углов от 3 % меньшей стороны — «скруглённый прямоугольник» (острые углы были бы ошибкой формы)
 CORNER_WINDOW = 0.3          # окно меры углов: 30 % меньшей стороны (R до 30 % — дальше это уже стадион)
+GAP_REFUSE = 0.05            # прозрачного внутри рамы (за вычетом отверстия) больше 5 % силуэта — ажурная рама (лучи «солнца», переплёт окна), отказ; у арок ~2 %
+LIGHT_WORDS = ('бел', 'серебр', 'кремов', 'молоч', 'айвори', 'жемчуж', 'шампан', 'бежев', 'слонов', 'песоч', 'ванил', 'светл')    # карточка называет светлую раму
+DARK_WORDS = ('дерев', 'древес', 'орех', 'дуб', 'коричнев', 'венге', 'черн', 'бордов', 'терракот', 'оливков', 'красн', 'зелен', 'темн')   # карточка называет дерево, чёрный или тёмный цвет
+CONFLICT_WHITE, CONFLICT_DARK = 195.0, 70.0   # рама по фото «белая» (яркость ≥ 195, бесцветная) при тёмной/деревянной карточке — разошлись; тёмная (< 70) при белой карточке — тоже
 HALO_MAX_FRAC = 0.04        # кайма вырезки не толще 4 % меньшей стороны
 HALO_LUMA, HALO_CHROMA, HALO_DROP = 215.0, 25.0, 35.0   # кайма: светлее 215, бесцветнее 25; слой за ней темнее на 35 и больше
 HALO_FRAME_CHROMA, HALO_FRAME_DARK = 30.0, 120.0         # …и это цвет рамы: насыщенный (≥ 30) или тёмный (< 120); светлое серое стекло за белой рамой — не рама
@@ -124,7 +128,7 @@ def peel_halo(im):
     for d in range(1, kmax + 2):
         m = a & (dist > d - 1) & (dist <= d)
         if m.sum() < 10:
-            return im
+            return im, 0
         lay.append((float(np.median(luma[m])), float(np.median(chroma[m]))))
     run = 0
     while run < kmax and lay[run][0] >= HALO_LUMA and lay[run][1] <= HALO_CHROMA:
@@ -134,13 +138,45 @@ def peel_halo(im):
     # кайма — если за светлым бесцветным слоем резко темнее И дальше цвет рамы (насыщенный) или тёмный; белая рама за которой светлое/серое стекло — не кайма
     peel = run if (run and nl <= run_l - HALO_DROP and (nc >= HALO_FRAME_CHROMA or nl < HALO_FRAME_DARK)) else 0
     if not peel:
-        return im
+        return im, 0
     out = im.copy()
     out[..., 3][a & (dist <= peel)] = 0
-    return out
+    return out, peel
 
 
-def load_cutout(path: str):
+def _crop(im):
+    ys, xs = np.where(im[..., 3] > 127)
+    return im[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+
+
+def light_card(colors: str) -> bool:
+    """Цвет карточки (текст «Цвет рамы»/«Цвет»/название) называет светлую раму — белую, серебряную, кремовую и т. п.: кайму такой вырезки не срезаем (рама тоже светлая)."""
+    return any(w in colors for w in LIGHT_WORDS)
+
+
+def card_color_text(params: dict | None, name: str = '') -> str:
+    """Текст цвета карточки в нижнем регистре: «Цвет рамы» — если есть, иначе «Цвет» и «Цвет основной», иначе название товара."""
+    p = params or {}
+    t = str(p.get('Цвет рамы') or '') or (str(p.get('Цвет') or '') + ' ' + str(p.get('Цвет основной') or '')).strip() or name
+    return t.lower().replace('ё', 'е')
+
+
+def frame_color_conflict(frame_rgb, colors: str) -> str:
+    """Причина отказа, если цвет рамы с фото не сходится с цветом карточки: рама белая, а карточка — дерево/чёрный/тёмный цвет (кайма вырезки не срезана или не то фото), или наоборот.
+    Пустая строка — сходится или карточка цвета не называет."""
+    if not colors:
+        return ''
+    rgb = np.array(frame_rgb, float)
+    luma, chroma = float(rgb @ np.array([0.2126, 0.7152, 0.0722])), float(rgb.max() - rgb.min())
+    dark_card = any(w in colors for w in DARK_WORDS) and not light_card(colors)
+    if dark_card and luma >= CONFLICT_WHITE and chroma <= 30:
+        return f'цвет рамы по фото белый ({tuple(int(v) for v in rgb)}), по карточке «{colors}» — разошлись (кайма вырезки или не то фото)'
+    if light_card(colors) and not any(w in colors for w in DARK_WORDS + ('золот',)) and luma < CONFLICT_DARK:
+        return f'цвет рамы по фото тёмный ({tuple(int(v) for v in rgb)}), по карточке «{colors}» — разошлись'
+    return ''
+
+
+def load_cutout(path: str, peel: bool = True):
     from PIL import Image
     im = np.asarray(Image.open(path).convert('RGBA'))
     a = im[..., 3] > 127
@@ -148,9 +184,9 @@ def load_cutout(path: str):
     if len(xs) < 50:
         raise ValueError('вырезка пустая')
     im = im[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-    im = peel_halo(im)                                         # кайма цвета фона — не рама: ни габарит, ни цвет, ни ширина рамы её не берут
-    ys, xs = np.where(im[..., 3] > 127)
-    return im[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    if peel:
+        im = _crop(peel_halo(im)[0])                           # кайма цвета фона — не рама: ни габарит, ни цвет, ни ширина рамы её не берут
+    return im
 
 
 def _hull_mask(mask):
@@ -415,9 +451,27 @@ def _hex_lin(h):
     return [float(v) for v in _lin(np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], float))]
 
 
-def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
+def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float, colors: str = '') -> dict:
+    """Вырезка → разбор (`_analyse`) + кайма и цвет карточки. Кайму срезаем, только если карточка не называет светлую раму (белая/серебро/кремовая) и после среза отверстие
+    находится; сколько срезано — `halo_px`. `colors` — текст цвета карточки (`card_color_text`); рама с фото не сходится с ним → `color_conflict` (причина отказа)."""
+    raw = load_cutout(photo_path, peel=False)
+    cut, px = raw, 0
+    if not light_card(colors):
+        pe, px = peel_halo(raw)
+        cut = _crop(pe) if px else raw
+    r = _analyse(cut, w_cm, h_cm, depth_cm)
+    if px and any('отверстие рамы на фото не найдено' in n for n in r['notes']):          # после среза отверстия нет — резали зря (тонкая светлая рама), берём вырезку как есть
+        r = _analyse(raw, w_cm, h_cm, depth_cm)
+        r['notes'].append(f'кайма {px} px не срезана: после среза отверстие не находится')
+        px = 0
+    r['halo_px'] = px
+    r['colors'] = colors
+    r['color_conflict'] = frame_color_conflict(r['frame_rgb'], colors)
+    return r
+
+
+def _analyse(rgba, w_cm: float, h_cm: float, depth_cm: float) -> dict:
     """Фото → контуры в сантиметрах (центр в нуле, y вверх) + разбор. Ш/В из карточки подгоняются под ориентацию фото."""
-    rgba = load_cutout(photo_path)
     H, W = rgba.shape[:2]
     sil = silhouette(rgba)
     ys, xs = np.where(sil)
@@ -473,7 +527,7 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
         y = -((p[:, 1] - bb[1]) / (bb[3] - bb[1]) * h_cm - h_cm / 2)
         return np.stack([x, y], 1)
     return {'outer': to_cm(out_poly), 'glass': to_cm(gl_poly), 'outer_kind': out_kind, 'outer_iou': round(out_iou, 3), 'glass_kind': gl_kind, 'glass_iou': round(gl_iou, 3),
-            'frame_rgb': col, 'frame_cm': round(fc, 2), 'w_cm': w_cm, 'h_cm': h_cm, 'swapped': swapped, 'notes': notes, 'decor_share': round(float(decor), 3), 'decor_depth': round(float(decor_depth), 3),
+            'frame_rgb': col, 'frame_cm': round(fc, 2), 'w_cm': w_cm, 'h_cm': h_cm, 'swapped': swapped, 'notes': notes, 'gap_share': round(float((sil & ~(g0 if g0.sum() >= 0.05 * sil.sum() else g) & (rgba[..., 3] <= 127)).sum() / max(1, sil.sum())), 3), 'decor_share': round(float(decor), 3), 'decor_depth': round(float(decor_depth), 3),
             'glass_share': round(float(g.sum() / max(1, sil.sum())), 3), 'contour': cinfo, 'aspect_photo': round((bb[2] - bb[0]) / (bb[3] - bb[1]), 3)}
 
 
@@ -574,6 +628,10 @@ def refusal_reasons(r: dict) -> list[str]:
     a_card, a_ph = r['w_cm'] / r['h_cm'], r['aspect_photo']
     if abs(a_ph - a_card) / max(a_ph, a_card) > ASPECT_WARN:
         out.append(f'пропорция карточки {a_card:.2f} не сходится с фото {a_ph:.2f} (больше {int(ASPECT_WARN * 100)} %) — размеры карточки под вопросом')
+    if r.get('color_conflict'):
+        out.append(r['color_conflict'])
+    if r.get('gap_share', 0) > GAP_REFUSE:
+        out.append(f'просветы в раме {r["gap_share"] * 100:.1f} % силуэта (> {GAP_REFUSE * 100:g} %) — рама ажурная (лучи, переплёт), сплошной рамой её не собрать')
     if r.get('decor_share', 0) > DECOR_REFUSE or r.get('decor_depth', 0) > DECOR_DEPTH:
         out.append(f'резная рама: выступающий декор ({r["decor_share"] * 100:.1f} % силуэта, уходит за раму на {r["decor_depth"] * 100:.1f} % меньшей стороны) — украшения кодом не лепим, модель без них была бы не тем товаром')
     ci = r.get('contour') or {}
@@ -584,13 +642,13 @@ def refusal_reasons(r: dict) -> list[str]:
     return out
 
 
-def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: float, metal: bool = False, strict: bool = False) -> dict:
+def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: float, metal: bool = False, strict: bool = False, colors: str = '') -> dict:
     """strict=True — при причинах отказа GLB не пишется, результат `статус: отказ` и `причина`; иначе GLB пишется всегда, причины — в `замечания`."""
     import trimesh
     from shapely.geometry import Polygon
     from trimesh.visual import ColorVisuals, TextureVisuals
     from trimesh.visual.material import PBRMaterial
-    r = analyse(photo_path, w_cm, h_cm, depth_cm)
+    r = analyse(photo_path, w_cm, h_cm, depth_cm, colors)
     w_cm, h_cm = r['w_cm'], r['h_cm']
     reasons = refusal_reasons(r)
     if strict and reasons:
@@ -660,7 +718,7 @@ def batch(cards_json: str, inputs_dir: str, out_dir: str, role: str = 'зерк�
         dims = (dims[0], dims[1], sane_depth(*dims))
         out = os.path.join(out_dir, sku.replace(':', '_') + '-mirror.glb')
         metal = 'метал' in str((c.get('params') or {}).get('Материал рамы', '') + (c.get('params') or {}).get('Материал', '')).lower()
-        r = build(photo, out, *dims, metal=metal, strict=True)           # причины отказа есть — GLB не пишется, в результате «статус: отказ» и «причина»
+        r = build(photo, out, *dims, metal=metal, strict=True, colors=card_color_text(c.get('params'), c.get('name') or ''))       # причины отказа есть — GLB не пишется, в результате «статус: отказ» и «причина»
         r.update({'sku': sku, 'name': c.get('name')})
         if r['статус'] == 'готов':
             r['glb'] = out
@@ -932,6 +990,60 @@ def selftest() -> bool:
         Image.fromarray(im).save(pv)
         av = analyse(pv, 50, 100, 4.0)
         check(f'− контроль: волна с овальным стеклом остаётся «{av["outer_kind"]}» (декора нет: {av["decor_share"]})', av['outer_kind'] == 'свободный' and av['decor_share'] == 0)
+    # приёмка 305: (1) срез каймы не съедает тонкую светлую раму; (2) цвет рамы с фото сверяется с цветом карточки; (3) ажурная рама (просветы > 5 % силуэта) — отказ
+    with tempfile.TemporaryDirectory() as td:
+        from PIL import Image
+
+        def frame_png(name, fr, glass, fw=8, kant=None, w=320, h=420):
+            im = np.zeros((h, w, 4), np.uint8)
+            im[..., 3] = 255
+            im[..., :3] = fr
+            if kant:                                                  # кант у стекла
+                im[fw:-fw, fw:-fw, :3] = kant
+                im[fw + 2:-fw - 2, fw + 2:-fw - 2, :3] = glass
+            else:
+                im[fw:-fw, fw:-fw, :3] = glass
+            pth = os.path.join(td, name)
+            Image.fromarray(im).save(pth)
+            return pth
+        pwh = frame_png('thin-white.png', (240, 240, 240), (100, 100, 100))             # белая рама 2,5 % стороны, тёмное стекло: «слой за ней — цвет», срез съел бы её целиком
+        a1, a2 = analyse(pwh, 32, 42, 3.0, 'белый'), analyse(pwh, 32, 42, 3.0, '')
+        check(f'тонкая белая рама, карточка «белый»: не срезана (halo_px {a1["halo_px"]}), рама белая {a1["frame_rgb"]}, отказа нет', a1['halo_px'] == 0 and min(a1['frame_rgb']) >= 235 and refusal_reasons(a1) == [])
+        check(f'тонкая белая рама без цвета карточки: срез не помог (отверстие не найдено) — возврат к целой вырезке (halo_px {a2["halo_px"]}, рама {a2["frame_rgb"]})', a2['halo_px'] == 0 and min(a2['frame_rgb']) >= 235)
+        pk = frame_png('white-kant.png', (240, 240, 240), (225, 230, 235), fw=10, kant=(200, 160, 60))      # белая рама с золотым кантом у стекла
+        ak, ak2 = analyse(pk, 32, 42, 3.0, 'белый, золотой'), analyse(pk, 32, 42, 3.0, 'натуральное дерево')
+        check(f'белая рама с золотым кантом, карточка «белый»: не срезана (halo_px {ak["halo_px"]}, рама {ak["frame_rgb"]})', ak['halo_px'] == 0 and min(ak['frame_rgb']) >= 200)
+        check(f'− контроль: та же вырезка, карточка — дерево: срез пробуется, но после него отверстия нет — вырезка цела, в замечаниях причина ({ak2["halo_px"]} px; {ak2["notes"]})', ak2['halo_px'] == 0 and any('не срезана' in n for n in ak2['notes']))
+        imh = np.zeros((420, 320, 4), np.uint8)
+        imh[..., 3], imh[..., :3] = 255, (245, 243, 240)                 # кайма 6 px вокруг деревянной рамы 30 px
+        imh[6:-6, 6:-6, :3] = (177, 133, 96)
+        imh[36:-36, 36:-36, :3] = (225, 230, 235)
+        Image.fromarray(imh).save(os.path.join(td, 'wood-halo.png'))
+        ah = analyse(os.path.join(td, 'wood-halo.png'), 32, 42, 3.0, 'натуральное дерево')
+        check(f'− контроль: деревянная рама с каймой, карточка «Натуральное дерево» — режется как раньше, в журнале {ah["halo_px"]} px, цвет {ah["frame_rgb"]}', ah['halo_px'] >= 5 and max(abs(a - b) for a, b in zip(ah['frame_rgb'], (177, 133, 96))) < 10)
+        # сверка цвета рамы с карточкой
+        pwood = frame_png('wood.png', (177, 133, 96), (225, 230, 235), fw=30)
+        pwhite30 = frame_png('white30.png', (243, 242, 240), (225, 230, 235), fw=30)
+        c_bad, c_ok1, c_ok2, c_none = analyse(pwhite30, 32, 42, 3.0, 'древесный'), analyse(pwhite30, 32, 42, 3.0, 'белый'), analyse(pwood, 32, 42, 3.0, 'древесный'), analyse(pwhite30, 32, 42, 3.0, '')
+        check(f'цвет: рама по фото белая, карточка «Древесный» → отказ «разошлись»', bool(c_bad['color_conflict']) and any('разошлись' in x for x in refusal_reasons(c_bad)))
+        check('− контроль: белая рама при карточке «белый» / без цвета — без отказа по цвету', not c_ok1['color_conflict'] and not c_none['color_conflict'])
+        check('− контроль: деревянная рама при карточке «древесный» — без отказа по цвету', not c_ok2['color_conflict'])
+        check('цвет: тёмная рама при карточке «белый» → отказ; золотая карточка не считается белой', bool(frame_color_conflict((40, 40, 40), 'белый')) and not frame_color_conflict((40, 40, 40), 'белый, золотой') and not frame_color_conflict((200, 170, 90), 'золотой'))
+        check('цвет карточки: «Цвет рамы» главнее «Цвета», без обоих — название', card_color_text({'Цвет рамы': 'Натуральное дерево', 'Цвет': 'Белый'}, 'Зеркало X') == 'натуральное дерево' and card_color_text({}, 'Зеркало Лейс Темно-древесный') == 'зеркало лейс темно-древесный')
+        # ажурная рама: просветы внутри рамы > 5 % силуэта — отказ; ± контроль: два малых просвета (арка ~2 %) проходят
+        def ring_gaps(name, n_gaps, rg):
+            im = np.zeros((400, 400, 4), np.uint8)
+            cv2.circle(im, (200, 200), 190, (183, 154, 100, 255), -1)
+            cv2.circle(im, (200, 200), 100, (225, 230, 235, 255), -1)
+            for k in range(n_gaps):
+                ang = 2 * math.pi * k / n_gaps
+                cv2.circle(im, (int(200 + 145 * math.cos(ang)), int(200 + 145 * math.sin(ang))), rg, (0, 0, 0, 0), -1)
+            pth = os.path.join(td, name)
+            Image.fromarray(im).save(pth)
+            return pth
+        ag, ac = analyse(ring_gaps('rays.png', 12, 15), 60, 60, 3.0), analyse(ring_gaps('arch.png', 2, 9), 60, 60, 3.0)
+        check(f'просветы: 12 дыр в раме ({ag["gap_share"] * 100:.1f} % силуэта) → отказ «ажурная»', ag['gap_share'] > GAP_REFUSE and any('просветы' in x for x in refusal_reasons(ag)))
+        check(f'− контроль: две малые дыры ({ac["gap_share"] * 100:.1f} % силуэта) — без отказа', ac['gap_share'] < GAP_REFUSE and not any('просветы' in x for x in refusal_reasons(ac)))
     print('ИТОГ', sum(ok), 'из', len(ok))
     return all(ok)
 
