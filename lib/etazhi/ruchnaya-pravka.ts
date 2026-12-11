@@ -56,12 +56,16 @@ export function pravit(baza: Sborka, bazovye: DorabotkaPravka[], p: Pravit): Pra
   if (p.kak_bylo) {
     const prezhnee = bylo.get(p.komnata);
     if (!prezhnee) return { error: "net_pravki" };
+    const seichas = snimok(cel), ploshchadMenyalas = seichas.areaM2 !== prezhnee.areaM2 || seichas.area_approx !== prezhnee.area_approx;
     postavit(cel, prezhnee);
     if (celPlana) { celPlana.name = prezhnee.name; if (prezhnee.areaM2 !== null) celPlana.area = prezhnee.areaM2; }
-    // площади, которые страница пересчитала вслед за человеком (не правленные им самим), тоже возвращаются; названия других комнат не трогаем
-    for (const r of vse) {
-      const b = bylo.get(String(r.id));
-      if (r !== cel && b && r.area_by !== OT_CHELOVEKA) postavit(r, { ...b, name: typeof r.name === "string" ? r.name : b.name });
+    // площади, которые страница пересчитала вслед за человеком (не правленные им самим), возвращаются, только если вернулась площадь комнаты:
+    // правка одного имени соседей не трогала, и их примерные площади (от других правок человека) остаются. Названия других комнат не трогаем
+    if (ploshchadMenyalas) {
+      for (const r of vse) {
+        const b = bylo.get(String(r.id));
+        if (r !== cel && b && r.area_by !== OT_CHELOVEKA) postavit(r, { ...b, name: typeof r.name === "string" ? r.name : b.name });
+      }
     }
   } else {
     if (p.name !== undefined) {

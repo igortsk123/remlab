@@ -72,6 +72,20 @@ describe("pravit (чистая функция)", () => {
     expect(komnaty(back).map((x) => [x.name, x.areaM2])).toEqual(komnaty(b).map((x) => [x.name, x.areaM2]));
     expect(back.pravki).toEqual([]);
   });
+
+  it("«Как было» после правки одного имени не трогает примерные площади соседей от других правок (найдено на стенде р.9)", () => {
+    const a = pravit(BAZA(), [], { komnata: "p0-r1", ploshchad: 21.4, drugie: [{ komnata: "p0-r2", ploshchad: 6.5, primernaya: true }] });
+    if ("error" in a) throw new Error(a.error);
+    const b = pravit(a, a.pravki, { komnata: "p0-r0", name: "Холл" });
+    if ("error" in b) throw new Error(b.error);
+    const back = pravit(b, b.pravki, { komnata: "p0-r0", kak_bylo: true });
+    if ("error" in back) throw new Error(back.error);
+    expect(komnaty(back).map((x) => [x.name, x.areaM2])).toEqual([["Прихожая", 4.8], ["Гостиная", 21.4], ["Кухня", 6.5]]);   // имя вернулось, 21,4 и ~6,5 остались
+    // а «Как было» по правке ПЛОЩАДИ по-прежнему возвращает и пересчитанных соседей
+    const full = pravit(back, back.pravki, { komnata: "p0-r1", kak_bylo: true });
+    if ("error" in full) throw new Error(full.error);
+    expect(komnaty(full).map((x) => [x.name, x.areaM2])).toEqual([["Прихожая", 4.8], ["Гостиная", 17.3], ["Кухня", 5.9]]);
+  });
 });
 
 describe("ручка /ruchnaya", () => {
