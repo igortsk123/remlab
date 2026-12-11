@@ -12,6 +12,12 @@
   3. Обход ворот — только ключ `obhod` {артикул: причина} в `kontekst.dop` (причина записывается в паспорт, путь тогда `odno`, `obhod: true`).
   4. Кладёт выбранный файл как `rgba` (его читают следующие шаги) и пишет поля паспорта `vhod` (sha фото, маски, размеры) и `put` (путь, причина, ракурсы: есть / взято / почему).
 
+Отказы ДО генерации (совет 91 § 3, 0 долл.): тип не 3D (ковёр, картина — `no_3d_gate`), нет ни одного размера, пустая маска, нет пригодного фото → `ne_proshla` с причиной
+словами словаря `povtor.py` (пустая вырезка → рычаг «следующее фото»; остальное — стоп без трат). Нет данных (роль, размеры не переданы, ракурсы не проверены) → `ne_provereno`.
+Неполные размеры (в карточке два из трёх габаритов — подушка, полка) — не отказ: число пишется в `chisla.razmerov_iz_3`.
+Попытка переделки — `kontekst.dop["popytka"][номер]` = {foto, seed, seed_tex, put}: `foto` > 0 берёт `<вырезки>/<товар>.f<N>.rgba.png` (метка — `inputs.json[товар].foto_dop[N].input_png_sha256`),
+`put: "mv"` без второго ракурса — `ne_proshla`; попытка входит в `vneshnij_vhod` (как и размеры). В паспорт `put` для `povtor.py`: `rakursov_raznyh`, `foto_vsego`, `vrashchayushcheesya` (из строки входа).
+
 `kontekst.dop`: `vyrezki` (папка вырезок + inputs.json, обязательно), `mv_vhody` (папка входов mv), `views_rules` (файл правил ворот; по умолчанию как у ворот),
 `obhod` ({артикул: причина}), `razmery` ({номер: {sh, g, v, istochnik}}).
 """
@@ -85,11 +91,15 @@ def _razmery(dop: dict, row: dict, nomer: str):
     return rz, (isinstance(mapa, dict) or 'razmery' in row)
 
 
-def _razmery_est(rz) -> bool:
-    try:
-        return all(float(rz[x]) > 0 for x in ('sh', 'g', 'v'))
-    except (TypeError, KeyError, ValueError):
-        return False
+def _razmerov(rz) -> int:
+    """Сколько из трёх габаритов (sh, g, v) известно. Подушка, настенная полка — в карточке два: это не «нет размеров», пропорции по двум всё равно проверяются."""
+    n = 0
+    for x in ('sh', 'g', 'v'):
+        try:
+            n += float((rz or {})[x]) > 0
+        except (TypeError, KeyError, ValueError):
+            pass
+    return n
 
 
 def _vyrezka_pusta(path: str) -> bool:
@@ -148,7 +158,7 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
             return K.ne_provereno('роль товара не определена (нет `role` в inputs.json): без роли в 3D не отправляем')
         return _ne_proshla(f'тип не 3D: роль «{row.get("role", "?")}» — в 3D не делаем (ковёр, картина; слово владельца TG 4964/4611)')
     rz, est_dannye = _razmery(dop, row, nomer)
-    if not _razmery_est(rz):
+    if not _razmerov(rz):
         if not est_dannye:
             return K.ne_provereno('размеры не переданы шагу (kontekst.dop["razmery"]): проверить, что они есть, нечем')
         return _ne_proshla('нет размеров в карточке: пропорции не проверить — генерацию не запускаем')
@@ -161,7 +171,7 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     pv = VG.product_views(nomer, row, r)
     n_av = len(pv['usable'])
     zhurnal = {'est': n_av, 'prigodnye': [u['view'] for u in pv['usable']], 'otvergnuty': pv['rejected'], 'glazom': pv['eye'], 'primechanie': pv['note']}
-    chisla = {'rakursov_est': n_av}
+    chisla = {'rakursov_est': n_av, 'razmerov_iz_3': _razmerov(rz)}
     if not pv['known']:
         return K.ne_provereno(f'ракурсы не проверены: {pv["note"]}', chisla=chisla)
     if n_av == 0:

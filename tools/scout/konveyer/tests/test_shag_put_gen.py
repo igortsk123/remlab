@@ -298,6 +298,9 @@ def test_put_tip_ne_3d_i_net_razmerov_i_pustaya_maska_ne_proshla():
     assert r.status == 'ne_proshla' and 'нет размеров' in r.prichina, r
     r = S.run(tovar(EMPTY, kt), kt).proverit()
     assert r.status == 'ne_proshla' and 'вырезка пустая' in r.prichina, r             # слова словаря povtor.py: «вырезка пуст» → рычаг «следующее фото»
+    kd = kont(razmery={SK[B]: {'sh': 50, 'g': 0, 'v': 30}})                         # подушка: в карточке два габарита — это не «нет размеров»
+    rd = S.run(tovar(B, kd), kd).proverit()
+    assert rd.status == 'proshla' and rd.chisla['razmerov_iz_3'] == 2, rd
     k2 = kont(razmery=None)
     del k2.dop['razmery']
     r = S.run(tovar(B, k2), k2)
