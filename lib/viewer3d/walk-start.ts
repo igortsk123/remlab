@@ -6,7 +6,7 @@ import { insidePoly, type Pt } from "@/lib/viewer3d/poly-geometry";
 import TIGHT from "@/tools/scout/rules/progulka-tesnye.json";
 
 export interface StartItem { x: number; y: number; wCm: number; dCm: number; rot: number; hCm?: number; elevCm?: number }
-export interface StartOpening { edge?: number; offsetCm: number; widthCm: number; kind: string; isEntrance?: boolean; hinge?: string; swingCm?: number }
+export interface StartOpening { edge?: number; offsetCm: number; widthCm: number; kind: string; isEntrance?: boolean; hinge?: string; swingCm?: number; double?: boolean }
 export interface StartInput {
   poly: readonly Pt[];
   openings: readonly StartOpening[];
@@ -115,7 +115,7 @@ export function isTightRoom(room: { kind: string; titleRu: string; poly?: readon
 }
 
 /** Ребро проёма: начало, орт вдоль и орт внутрь комнаты. */
-function openingEdge(poly: readonly Pt[], o: StartOpening): { p: Pt; ux: number; uy: number; nx: number; ny: number } | null {
+export function openingEdge(poly: readonly Pt[], o: StartOpening): { p: Pt; ux: number; uy: number; nx: number; ny: number } | null {
   const i = o.edge ?? -1, p = poly[i], q = poly[(i + 1) % poly.length];
   if (!p || !q) return null;
   const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / len, uy = (q[1] - p[1]) / len;
@@ -124,17 +124,24 @@ function openingEdge(poly: readonly Pt[], o: StartOpening): { p: Pt; ux: number;
   return { p, ux, uy, nx: -uy * inward, ny: ux * inward };
 }
 
-/** Створки, открытые внутрь комнаты, — отрезками на полу (петли и поворот — как у `opening-ir.ts:doorIR`). */
-export function leafSegments(poly: readonly Pt[], openings: readonly StartOpening[], leafDeg: number): [Pt, Pt][] {
+/**
+ * Створки открытых дверей отрезками на полу (петля — первая точка; петли и поворот — как у `opening-ir.ts:doorIR`). По умолчанию — только
+ * открытые ВНУТРЬ комнаты (взгляд из проёма, `sightCm`); `withOutward` — ещё и наружу (`swingCm === 0`, полотно в соседней комнате):
+ * так «Прогулка» ставит створки преградой шагу (`walk.ts:walkArea`). Входная дверь закрыта — створки нет.
+ */
+export function leafSegments(poly: readonly Pt[], openings: readonly StartOpening[], leafDeg: number, withOutward = false): [Pt, Pt][] {
   const a = (leafDeg * Math.PI) / 180;
   return openings.flatMap((o): [Pt, Pt][] => {
-    const e = o.kind === "door" && !o.isEntrance && o.swingCm !== 0 ? openingEdge(poly, o) : null;
+    const out = o.swingCm === 0;
+    const e = o.kind === "door" && !o.isEntrance && (withOutward || !out) ? openingEdge(poly, o) : null;
     if (!e) return [];
-    const double = !!o.swingCm && o.swingCm <= o.widthCm * 0.6;
+    // как `opening-ir.ts:isDoubleDoor`: дуга короче 0,6 ширины — две створки; наружу дуги нет, там двустворчатость — флаг `double`
+    const double = o.double === true || (!!o.swingCm && o.swingCm <= o.widthCm * 0.6);
     const len = double ? o.widthCm / 2 : o.widthCm;
+    const s = out ? -1 : 1;
     const leaf = (u: number, dir: 1 | -1): [Pt, Pt] => {
       const hx = e.p[0] + e.ux * u, hy = e.p[1] + e.uy * u;
-      return [[hx, hy], [hx + (e.ux * dir * Math.cos(a) + e.nx * Math.sin(a)) * len, hy + (e.uy * dir * Math.cos(a) + e.ny * Math.sin(a)) * len]];
+      return [[hx, hy], [hx + (e.ux * dir * Math.cos(a) + e.nx * s * Math.sin(a)) * len, hy + (e.uy * dir * Math.cos(a) + e.ny * s * Math.sin(a)) * len]];
     };
     if (double) return [leaf(o.offsetCm, 1), leaf(o.offsetCm + o.widthCm, -1)];
     return [o.hinge === "right" ? leaf(o.offsetCm + o.widthCm, -1) : leaf(o.offsetCm, 1)];

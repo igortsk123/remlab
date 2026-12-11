@@ -4,7 +4,9 @@
 // Без второго условия пройти из комнаты в комнату нельзя — отступ от стены закрывает дверь.
 
 import type { Apartment, Room } from "@/contracts/apartment";
-import { insidePoly } from "@/lib/viewer3d/poly-geometry";
+import { walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
+import { insidePoly, type Pt } from "@/lib/viewer3d/poly-geometry";
+import { leafSegments, openingEdge, type StartOpening } from "@/lib/viewer3d/walk-start";
 import RULES from "@/tools/scout/rules/progulka-prohody.json";
 
 export interface Passage {
@@ -134,12 +136,16 @@ function segDist(px: number, py: number, a: [number, number], b: [number, number
   return Math.hypot(px - (a[0] + vx * t), py - (a[1] + vy * t));
 }
 
+/** Отступ от стен комнаты с контуром: у крошечной кладовки с полным отступом негде встать — берём половину ширины без 8 см. */
+function polyMargin(r: Room, marginCm: number): number {
+  return Math.min(marginCm, Math.max(RULES.min_margin_cm, Math.min(r.w, r.d) / 2 - 8));
+}
+
 function insideRoom(r: Room, x: number, y: number, marginCm: number): boolean {
   // КОСЫЕ СТЕНЫ (А2): внутри контура и не ближе `marginCm` к любому его ребру (у прямой комнаты — прежний прямоугольник ниже)
   if (r.poly && r.poly.length >= 3) {
     const poly = r.poly as [number, number][];
-    // крошечная кладовка: с полным отступом в ней негде встать — берём половину ширины без 8 см
-    const margin = Math.min(marginCm, Math.max(RULES.min_margin_cm, Math.min(r.w, r.d) / 2 - 8));
+    const margin = polyMargin(r, marginCm);
     return insidePoly(poly, x, y) && poly.every((p, i) => segDist(x, y, p, poly[(i + 1) % poly.length]!) >= margin);
   }
   return (
@@ -166,6 +172,69 @@ export interface WalkArea {
   obstacles: Obstacle[];
   /** Полуширина человека: столько держим от края предмета. */
   bodyCm: number;
+  /** Открытые створки дверей отрезками на полу (петля — первая точка): тонкая преграда шагу и пути, `leafBarriers`. Нет поля — створок нет. */
+  leaves?: [Pt, Pt][];
+}
+
+/** Полуширина полотна как преграды, см: ближе к створке камера не встаёт (иначе кадр внутри полотна), а сам отрезок насквозь не пересечь. */
+export const LEAF_HALF_CM = 6;
+
+/** Шаг `(ax,ay)→(bx,by)` пересекает полотно открытой створки насквозь. Касание не считаем: у самого полотна держит `canStand`. */
+export function crossesLeaf(area: WalkArea, ax: number, ay: number, bx: number, by: number): boolean {
+  if (!area.leaves?.length) return false;
+  const side = (px: number, py: number, qx: number, qy: number, rx: number, ry: number): number => (qx - px) * (ry - py) - (qy - py) * (rx - px);
+  return area.leaves.some(([p, q]) => side(ax, ay, bx, by, p[0], p[1]) * side(ax, ay, bx, by, q[0], q[1]) < 0
+    && side(p[0], p[1], q[0], q[1], ax, ay) * side(p[0], p[1], q[0], q[1], bx, by) < 0);
+}
+
+const nearLeaf = (area: WalkArea, x: number, y: number): boolean =>
+  !!area.leaves?.some(([p, q]) => segDist(x, y, p, q) < LEAF_HALF_CM);
+
+/** Контур комнаты: свой, а у комнаты без контура — прямоугольник (юг, восток, север, запад — рёбра 0…3). */
+const outlineOf = (r: Room): Pt[] => r.poly && r.poly.length >= 3 ? r.poly as Pt[]
+  : [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.d], [r.x, r.y + r.d]];
+
+/**
+ * Проёмы комнаты в осях её контура (`outlineOf`): у контура — `polyOpenings`; у коробки — `openings` по сторонам, отсчёт у севера и запада
+ * зеркален, а петля меняет конец — ровно как `rooms.ts:openingsOnSide`, иначе полотно встало бы не там, где его рисует 3D.
+ */
+function openingsOf(r: Room): StartOpening[] {
+  if (r.poly && r.poly.length >= 3) return r.polyOpenings ?? [];
+  const EDGE = { south: 0, east: 1, north: 2, west: 3 } as const;
+  return (r.openings ?? []).map((o): StartOpening => {
+    const mirror = o.wall === "north" || o.wall === "west";
+    const len = o.wall === "north" ? r.w : r.d;
+    return { ...o, edge: EDGE[o.wall], offsetCm: mirror ? len - o.offsetCm - o.widthCm : o.offsetCm,
+      ...(mirror ? { hinge: o.hinge === "right" ? "left" : "right" } : {}) };
+  });
+}
+
+/**
+ * ОТКРЫТАЯ СТВОРКА — ПРЕГРАДА (T-20261211-stvorka; находка Codex, приёмка ход 58: комната 300×400, дверь на ребре 1, смещение 150, ширина 80,
+ * 99° — путь (240,110)→(240,175) шёл сквозь полотно). Угол створки в прогулке — `walkDoorLeafDeg`, петли и сторона — `leafSegments`
+ * (те же, откуда их берёт 3D: `Viewer.poseDoorLeaves`, `opening-ir.ts:doorIR`); своего правила здесь нет.
+ *
+ * НЕ ЗАПИРАЕМ ЧЕЛОВЕКА: полотно перестаёт быть преградой, если его свободный конец ближе отступа от стен (+ полуширина полотна и запас)
+ * к стене — между ним и стеной не пройти, и узкая комната (кладовка, санузел, коридор 1 м) закрылась бы целиком. Стены считаем все,
+ * кроме той, на которой стоит дверь (и параллельной стены соседа за ней: она ближе к петле, чем к концу полотна).
+ */
+function leafBarriers(a: Apartment, marginCm: number): [Pt, Pt][] {
+  const deg = walkDoorLeafDeg();
+  const rooms = a.rooms.filter((r) => !r.id.startsWith("fill-"));
+  const walls = a.rooms.flatMap((r) => { const o = outlineOf(r); return o.map((p, i): [Pt, Pt] => [p, o[(i + 1) % o.length]!]); });
+  return rooms.flatMap((r) => {
+    const outline = outlineOf(r);
+    const gap = (r.poly && r.poly.length >= 3 ? polyMargin(r, marginCm) : marginCm) + LEAF_HALF_CM + 4;
+    return openingsOf(r).flatMap((o) => {
+      const frame = openingEdge(outline, o);
+      return leafSegments(outline, [o], deg, true).filter(([hinge, end]) => walls.every(([p, q]) => {
+        // стена параллельна стене двери (допуск ~3°, как в `polyPassages`)
+        const along = Math.abs((q[0] - p[0]) * (frame?.uy ?? 0) - (q[1] - p[1]) * (frame?.ux ?? 0)) < 0.05 * Math.hypot(q[0] - p[0], q[1] - p[1]);
+        const dEnd = segDist(end[0], end[1], p, q);
+        return (along && segDist(hinge[0], hinge[1], p, q) <= dEnd) || dEnd >= gap;
+      }));
+    });
+  });
 }
 
 /**
@@ -220,7 +289,7 @@ export function walkArea(a: Apartment, marginCm = 28, obstacles: Obstacle[] = []
   // `fill-N` — закрытая коробка дыры плана (`plan-joints.ts`), не комната: встать в неё нельзя. Проход она по-прежнему перегораживает
   // (`polyPassages` видит её третьей комнатой между стенами)
   return { rooms: rooms.filter((r) => !r.id.startsWith("fill-")), passages: [...polyPassages(edged), ...(boxed.length ? passages({ ...a, rooms }, 90, boxed) : [])], marginCm, obstacles,
-    bodyCm: bodyCm ?? (edged.length ? RULES.body_cm : BODY_CM) };
+    bodyCm: bodyCm ?? (edged.length ? RULES.body_cm : BODY_CM), leaves: leafBarriers(a, marginCm) };
 }
 
 function insideObstacle(o: Obstacle, x: number, y: number, pad: number): boolean {
@@ -251,6 +320,7 @@ export function inRooms(area: WalkArea, x: number, y: number): boolean {
 
 export function canStand(area: WalkArea, x: number, y: number): boolean {
   if (area.obstacles?.some((o) => insideObstacle(o, x, y, area.bodyCm ?? BODY_CM))) return false;
+  if (nearLeaf(area, x, y)) return false;
   for (const r of area.rooms) if (insideRoom(r, x, y, area.marginCm)) return true;
   for (const p of area.passages) if (inPassage(p, x, y)) return true;
   return false;

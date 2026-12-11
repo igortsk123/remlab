@@ -8,11 +8,16 @@
 // касательная сохраняется — камера скользит вдоль преграды и никогда не идёт назад. Обход мебели на пути к точке тапа
 // делает не шаг, а путь по сетке (`planRoute`), поэтому шагу метаться незачем.
 
-import { canStand, inRooms, type WalkArea } from "@/lib/viewer3d/walk";
+import { canStand, crossesLeaf, inRooms, type WalkArea } from "@/lib/viewer3d/walk";
 
 export interface Pt {
   x: number;
   y: number;
+}
+
+/** Шаг `a → b` можно сделать: цель проходима и полотно открытой створки не между ними (створка — тонкая преграда, `walk.ts:leafBarriers`). */
+function canStep(area: WalkArea, a: Pt, b: Pt): boolean {
+  return canStand(area, b.x, b.y) && !crossesLeaf(area, a.x, a.y, b.x, b.y);
 }
 
 /** Доля хода (0…1), которую можно пройти по прямой: делением пополам, точность ~1 %. */
@@ -21,7 +26,7 @@ function reach(area: WalkArea, from: Pt, dx: number, dy: number): number {
   let hi = 1;
   for (let k = 0; k < 7; k += 1) {
     const mid = (lo + hi) / 2;
-    if (canStand(area, from.x + dx * mid, from.y + dy * mid)) lo = mid;
+    if (canStep(area, from, { x: from.x + dx * mid, y: from.y + dy * mid })) lo = mid;
     else hi = mid;
   }
   return lo;
@@ -35,7 +40,7 @@ function freeNormal(area: WalkArea, x: number, y: number): Pt | null {
     const ang = (a / 16) * Math.PI * 2;
     const ux = Math.cos(ang);
     const uy = Math.sin(ang);
-    if (canStand(area, x + ux * 8, y + uy * 8)) {
+    if (canStep(area, { x, y }, { x: x + ux * 8, y: y + uy * 8 })) {
       nx += ux;
       ny += uy;
     }
@@ -51,7 +56,7 @@ function freeNormal(area: WalkArea, x: number, y: number): Pt | null {
  */
 export function slideStep(area: WalkArea, from: Pt, dx: number, dy: number, memo?: SlideMemo): Pt {
   const direct = { x: from.x + dx, y: from.y + dy };
-  if (canStand(area, direct.x, direct.y)) {
+  if (canStep(area, from, direct)) {
     // сторону забываем не сразу: у скошенного края прямой ход открывается на кадр-другой — иначе обход метался бы
     if (memo && ++memo.free >= 12) memo.side = 0;
     return direct;
@@ -69,7 +74,7 @@ export function slideStep(area: WalkArea, from: Pt, dx: number, dy: number, memo
       const r = (s * deg * Math.PI) / 180;
       const ex = dx * Math.cos(r) - dy * Math.sin(r);
       const ey = dx * Math.sin(r) + dy * Math.cos(r);
-      if (canStand(area, from.x + ex, from.y + ey) && canStand(area, from.x + ex * 3, from.y + ey * 3)) {
+      if (canStep(area, from, { x: from.x + ex, y: from.y + ey }) && canStep(area, from, { x: from.x + ex * 3, y: from.y + ey * 3 })) {
         memo.side = s;
         return { x: from.x + ex, y: from.y + ey };
       }
@@ -105,6 +110,7 @@ function slideAlong(area: WalkArea, from: Pt, dx: number, dy: number): Pt {
 
 /** Видно ли по прямой (шаг 5 см): по такому отрезку человек проходит без упора. */
 export function clearLine(area: WalkArea, a: Pt, b: Pt): boolean {
+  if (crossesLeaf(area, a.x, a.y, b.x, b.y)) return false;
   const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 5));
   for (let k = 1; k <= n; k += 1) {
     if (!canStand(area, a.x + ((b.x - a.x) * k) / n, a.y + ((b.y - a.y) * k) / n)) return false;
@@ -213,6 +219,7 @@ export function planRoute(area: WalkArea, from: Pt, to: Pt, cellCm = 10): Pt[] |
       const j = jy * nx + jx;
       if (!ok(j)) continue;
       if (dx && dy && (!ok(iy * nx + jx) || !ok(jy * nx + ix))) continue; // угол не срезаем
+      if (crossesLeaf(area, cx(i), cy(i), cx(j), cy(j))) continue;        // полотно открытой створки — преграда
       const c = cost[i]! + (dx && dy ? Math.SQRT2 : 1) * cellCm;
       if (c < cost[j]!) {
         cost[j] = c;

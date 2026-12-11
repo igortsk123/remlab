@@ -109,7 +109,7 @@ describe("проходы по проёмам контура", () => {
   });
 
   // приёмка проходов, советник 10.12 (P1): при 30° полотно перекрывало середину проёма, и камера на каждом переходе шла сквозь створку.
-  // В «Прогулке» двери открыты широко (`walkDoorLeafDeg`), створка преградой не служит — путь через проём обязан её обойти.
+  // В «Прогулке» двери открыты широко (`walkDoorLeafDeg`), створка с T-20261211-stvorka — тонкая преграда (tests/unit/walk-stvorka.test.ts), путь через проём обязан её обойти.
   describe("путь через проём не пересекает створку", () => {
     const cross = (p: [number, number], q: [number, number], a: { x: number; y: number }, b: { x: number; y: number }): boolean => {
       const o = (u: { x: number; y: number }, v: { x: number; y: number }, w: { x: number; y: number }): number => (v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x);
