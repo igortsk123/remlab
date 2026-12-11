@@ -3,12 +3,12 @@ tier: 1
 topic: observability-tracing
 scope: Трейсинг AI-пайплайна — лог, разбор
 tier2: ../domain/observability.md
-updated: 2026-11-18
+updated: 2026-12-11
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-07
+last_verified: 2026-12-11
 review_after: 2027-01-07
 ---
 

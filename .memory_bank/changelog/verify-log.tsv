@@ -594,3 +594,5 @@ date	doc	reason	claims	mismatch	fixed	note
 2026-12-11	.memory_bank/core/photo-render.md	drift	26	3	3	
 2026-12-11	core/podtyazhka-sten.md	rotation	10	4	4	
 2026-12-11	core/mesh-pipeline.md	drift	12	0	0	
+2026-12-11	core/observability-tracing.md	rotation	22	0	0	
+2026-12-11	core/market.md	rotation	14	1	1	
