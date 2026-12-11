@@ -1122,6 +1122,242 @@ def worker_progress_refusal(path: str) -> str:
     return '; '.join(bad)
 
 
+# ===== T-20261211-konveyer · P0-2 «Salad без потерь» (ночь 11→12.12, советник): опрос с повтором, журнал заданий на диске, таймаут 2,5×, пачка ≥ 4, запись запроса и sha входа =====
+POLL_DEFAULT = {'tries': 6, 'pauses_s': [5, 10, 20, 30, 60], 'codes': [-1, 502, 503, 504, 520, 521, 522, 523, 524, 599]}       # запасные; живые — rules/salad-groups.json → poll_retry
+JOB_TIMEOUT_FACTOR = 2.5                # задание ждём не дольше 2,5 × обычного времени (P0-2 плана 11.12)
+MIN_BATCH = 4                           # пачка на прогрев: меньше 4 заданий на холодную машину не посылаем (27 из 27 за 0,889 долл. — на одной прогретой)
+BIG_FIELD = 2000                        # строковое поле запроса длиннее — в журнале только sha256 и размер (картинка base64 не копируется)
+LEDGER_VERSION = 1
+
+
+def poll_rules() -> dict:
+    return {**POLL_DEFAULT, **salad_rules('poll_retry')}
+
+
+def sha256_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def sha256_json(obj) -> str:
+    """sha256 канонического JSON (ключи по порядку, юникод как есть) — одинаков у одинакового запроса."""
+    return sha256_bytes(json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+
+
+def job_timeout_s(normal_s: float, factor: float = JOB_TIMEOUT_FACTOR) -> float:
+    """Потолок ожидания одного задания: 2,5 × обычное время (`normal_s` > 0)."""
+    if normal_s <= 0:
+        raise ValueError('обычное время задания должно быть > 0')
+    return float(normal_s) * float(factor)
+
+
+def batch_refusal(n_jobs: int, warm: bool = False, min_batch: int = MIN_BATCH) -> str | None:
+    """Пачка меньше `min_batch` на ХОЛОДНУЮ машину — отказ с причиной (прогрев стоит дороже заданий); на уже прогретую — можно любое число. Нет заданий — тоже отказ."""
+    if n_jobs <= 0:
+        return 'нет заданий'
+    if not warm and n_jobs < min_batch:
+        return f'пачка {n_jobs} < {min_batch}: холодную машину ради неё не греем (нужна прогретая или пачка ≥ {min_batch})'
+    return None
+
+
+def poll_job(gw, path: str, say_fn=say, sleep=time.sleep, rules: dict | None = None, counters: dict | None = None, timeout: int = 30) -> tuple[int, dict, int]:
+    """GET `path` у ноды с повтором при обрыве сети и ответах шлюза (T-20261211 P0-2): код из `poll_retry.codes` (в т. ч. −1 — нет ответа) → пауза из `pauses_s` → ещё раз, всего `tries` попыток.
+    Обрыв НЕ означает «задание потеряно» и ничего не пересылает: только опрос. Возвращает (код, ответ, число_повторов); исчерпали — последний код (−1 = сеть так и не вернулась), решает вызывающий.
+    Каждый повтор — строка в журнал (`say_fn`) и счётчик `retries_poll` в `counters`."""
+    r = rules if rules is not None else poll_rules()
+    codes = {int(x) for x in r['codes']}
+    pauses = r['pauses_s']
+    n = 0
+    code, resp = gw.call('GET', path, timeout=timeout)
+    while code in codes and n + 1 < int(r['tries']):
+        pause = float(pauses[min(n, len(pauses) - 1)])
+        n += 1
+        bump(counters, 'retries_poll')
+        say_fn(f'опрос {path}: ответ {code} — повтор {n}/{int(r["tries"]) - 1} через {pause:g} с [retries_poll]')
+        sleep(pause)
+        code, resp = gw.call('GET', path, timeout=timeout)
+    return code, resp, n
+
+
+def node_state(gw, ready_probe: Callable[[], bool] | None = None) -> str:
+    """«жив» отвечает сразу (GET /health 200 — процесс слушает), «готов» — только рабочий запрос `ready_probe` (например, крошечное задание); без него готовность не доказана → 'жив'.
+    Возвращает 'нет ответа' / 'жив' / 'готов' / 'сломан' (health сообщает broken или ok=false)."""
+    c, h = gw.call('GET', '/health', timeout=20)
+    if c != 200:
+        return 'нет ответа'
+    if isinstance(h, dict) and (h.get('broken') or h.get('ok') is False):
+        return 'сломан'
+    if ready_probe is None:
+        return 'жив'
+    try:
+        return 'готов' if ready_probe() else 'жив'
+    except Exception:  # noqa: BLE001 — рабочий запрос упал: живой, но не готовый
+        return 'жив'
+
+
+def request_record(body: dict) -> dict:
+    """Что пишем в журнал о запросе: поля тела (крупные строки — вместо них sha256 и размер) + `zapros_sha` (sha ПОЛНОГО тела) + sha каждого крупного поля.
+    Картинка входа в журнал не копируется, но по sha видно, ровно ли тот же вход подан повторно."""
+    brief, big = {}, {}
+    for k, v in body.items():
+        if isinstance(v, str) and len(v) > BIG_FIELD:
+            big[k] = {'sha256': sha256_bytes(v.encode('utf-8')), 'chars': len(v)}
+            brief[k] = f'<{k}: sha256 {big[k]["sha256"][:12]}…, {len(v)} симв.>'
+        else:
+            brief[k] = v
+    return {'zapros': brief, 'zapros_sha': sha256_json(body), 'krupnye': big}
+
+
+class JobLedger:
+    """Журнал заданий и групп на ДИСКЕ (`<папка прогона>/zadaniya.json`, запись атомарная: временный файл → os.replace). Нужен, чтобы после обрыва/перезапуска драйвера:
+      • выполненное с тем же sha входа НЕ посылалось (и не оплачивалось) второй раз — `plan` → 'skip';
+      • отправленное, но не дождавшееся — опрашивалось, а не посылалось снова — `plan` → 'poll';
+      • группы, созданные драйвером, были известны и погашены — `live_groups`.
+    По заданию: `vhod_sha` (sha входа), `zapros` + `zapros_sha` (запрос без крупных полей, sha полного), `posts` (сколько раз ДОШЛО до POST — должно быть 1), `status`, `group`."""
+
+    def __init__(self, path: str, clock: Callable[[], float] = time.time):
+        self.path, self.clock = path, clock
+        self.data = {'version': LEDGER_VERSION, 'jobs': {}, 'groups': {}}
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                loaded = json.load(f)
+            if loaded.get('version') != LEDGER_VERSION:
+                raise ValueError(f'журнал {path}: версия {loaded.get("version")} ≠ {LEDGER_VERSION}')
+            self.data = loaded
+
+    def save(self) -> None:
+        d = os.path.dirname(os.path.abspath(self.path))
+        os.makedirs(d, exist_ok=True)
+        tmp = f'{self.path}.tmp{os.getpid()}'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=1, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)
+
+    def job(self, job_id: str) -> dict | None:
+        return self.data['jobs'].get(job_id)
+
+    def plan(self, job_id: str, vhod_sha: str) -> str:
+        """'skip' — задание выполнено с этим же входом; 'poll' — отправлено с этим входом и не закончено; 'post' — нового нет или вход сменился (прежняя запись снимается: новый вход = новое задание)."""
+        j = self.job(job_id)
+        if not j or j.get('vhod_sha') != vhod_sha:
+            return 'post'
+        if j.get('status') == 'done':
+            return 'skip'
+        if j.get('status') in ('submitted', 'running', 'lost'):      # lost = опрос не дозвонился: сперва спросить ноду, не слать заново (задание могло дойти и идти)
+            return 'poll'
+        return 'post'                                              # failed/timeout — можно перезапустить (платится осознанно; счётчик `posts` покажет)
+
+    def start(self, job_id: str, vhod_sha: str, body: dict, group: str = '') -> None:
+        """Перед POST: записываем запрос и sha входа (запись — ДО отправки, чтобы обрыв не оставил задание без следа)."""
+        prev = self.job(job_id) or {}
+        same = prev.get('vhod_sha') == vhod_sha
+        self.data['jobs'][job_id] = {'vhod_sha': vhod_sha, **request_record(body), 'group': group, 'status': 'submitted', 'submitted_at': self.clock(),
+                                     'posts': (int(prev.get('posts', 0)) if same else 0) + 1}
+        self.save()
+
+    def update(self, job_id: str, **fields) -> None:
+        self.data['jobs'][job_id].update(fields)
+        self.save()
+
+    def add_group(self, name: str) -> None:
+        self.data['groups'][name] = {'state': 'live', 'since': self.clock()}
+        self.save()
+
+    def group_stopped(self, name: str) -> None:
+        g = self.data['groups'].setdefault(name, {})
+        g.update(state='stopped', stopped_at=self.clock())
+        self.save()
+
+    def live_groups(self) -> list[str]:
+        return sorted(n for n, g in self.data['groups'].items() if g.get('state') != 'stopped')
+
+    def repaid(self) -> list[str]:
+        """Задания, у которых POST ушёл больше одного раза с одним входом (повторная оплата)."""
+        return sorted(k for k, j in self.data['jobs'].items() if int(j.get('posts', 0)) > 1)
+
+
+def stop_ledger_groups(BR, ledger: JobLedger, say_fn=say) -> dict:
+    """Гасит КАЖДУЮ группу журнала, не помеченную остановленной (код, а не «мёртвая рука»: она ловит только сирот). Возвращает {имя: True/False}; не погашенная остаётся «live» в журнале и в отчёте."""
+    res = {}
+    for name in ledger.live_groups():
+        try:
+            ok = bool(stop_and_verify(BR, name))
+        except Exception as e:  # noqa: BLE001 — одна группа не должна мешать погасить остальные
+            say_fn(f'!! группа {name}: гашение упало: {type(e).__name__} {str(e)[:100]}')
+            ok = False
+        res[name] = ok
+        if ok:
+            ledger.group_stopped(name)
+        else:
+            say_fn(f'!! группа {name}: «0 нод» не подтверждено — остаётся живой в журнале')
+    return res
+
+
+def run_batch(gw, jobs: list[dict], ledger: JobLedger, normal_job_s: float, say_fn=say, sleep=time.sleep, clock=time.time, rules: dict | None = None,
+              counters: dict | None = None, poll_every_s: float = 10.0, group: str = '', warm: bool = True, min_batch: int = MIN_BATCH, post_rules: dict | None = None) -> dict:
+    """Пачка заданий на ОДНОЙ (прогретой) ноде, без потерь (P0-2): каждое задание — [журнал → POST (`post_job`) → опрос с повтором (`poll_job`) до done/failed или 2,5 × `normal_job_s`].
+    `jobs`: [{'job_id', 'path' ('/generate'), 'body', 'vhod_sha'}]. Что делает при ПЕРЕЗАПУСКЕ с тем же журналом: 'skip' (выполнено) — не посылает и не оплачивает; 'poll' (отправлено) — только опрашивает.
+    Обрыв сети при опросе — повтор опроса, НЕ повтор задания. Возвращает {'results': {job_id: статус}, 'posted', 'skipped', 'resumed', 'retries_poll', 'repaid'}.
+    Статусы: done · failed (воркер сообщил) · timeout (2,5 × без ответа done/failed) · lost (опрос не дозвонился после всех повторов — задание НЕ перепосылается, разбор вручную)."""
+    why = batch_refusal(len(jobs), warm=warm, min_batch=min_batch)
+    if why:
+        raise ValueError(why)
+    counters = counters if counters is not None else {}
+    limit = job_timeout_s(normal_job_s)
+    out = {'results': {}, 'posted': 0, 'skipped': 0, 'resumed': 0}
+    for jb in jobs:
+        jid, sha = jb['job_id'], jb['vhod_sha']
+        what = ledger.plan(jid, sha)
+        if what == 'skip':
+            out['skipped'] += 1
+            out['results'][jid] = 'done'
+            say_fn('задание', jid, '→ уже выполнено с тем же входом (журнал), не посылаю и не оплачиваю')
+            continue
+        tries_net = int((rules if rules is not None else poll_rules())['tries'])
+        reposted = False
+        status = None
+        while status is None:
+            if what == 'post':
+                ledger.start(jid, sha, jb['body'], group)
+                c, r, info = post_job(gw, jb.get('path', '/generate'), jb['body'], '/job/' + jid, say_fn=say_fn, rules=post_rules, sleep=sleep, counters=counters)
+                out['posted'] += 1
+                if c not in (200, 202, 409):
+                    ledger.update(jid, status='failed', error=f'POST {c} {str((info or {}).get("reason") or r)[:120]}')
+                    status = 'failed'
+                    break
+            else:
+                out['resumed'] += 1
+                say_fn('задание', jid, '→ уже отправлено (журнал): только опрашиваю, второй POST не шлю')
+            t0 = ledger.job(jid).get('submitted_at') if what == 'poll' else clock()
+            t0 = t0 if isinstance(t0, (int, float)) else clock()
+            while status is None:
+                c, r, _n = poll_job(gw, '/job/' + jid, say_fn=say_fn, sleep=sleep, rules=rules, counters=counters)
+                if c == 200 and r.get('status') in ('done', 'failed'):
+                    status = r['status']
+                    ledger.update(jid, status=status, finished_at=clock(), metrics=r.get('metrics'), error=r.get('error'))
+                elif c == 404 and what == 'poll' and not reposted:
+                    reposted = True                                # воркер задание не знает (другая машина): ОДИН раз посылаем заново — `posts`=2 попадёт в `repaid`, видно в отчёте
+                    what = 'post'
+                    say_fn('задание', jid, '→ воркер такого задания не знает (404) — один раз посылаю заново [repost]')
+                    break
+                elif c in poll_rules()['codes'] if rules is None else c in {int(x) for x in rules['codes']}:
+                    status = 'lost'                                # опрос не дозвонился после всех повторов: НЕ перепосылаем (оплата), разбор вручную
+                    ledger.update(jid, status='lost', error=f'опрос: код {c} после {tries_net} попыток')
+                elif c == 404 or clock() - t0 > limit:
+                    status = 'timeout' if c != 404 else 'lost'
+                    ledger.update(jid, status=status, error=(f'нет done/failed за {limit:g} с (2,5 × {normal_job_s:g})' if c != 404 else 'воркер задание не знает (404)'))
+                else:
+                    sleep(poll_every_s)
+                    if clock() - t0 > limit:
+                        status = 'timeout'
+                        ledger.update(jid, status='timeout', error=f'нет done/failed за {limit:g} с (2,5 × {normal_job_s:g})')
+        out['results'][jid] = status
+    out['retries_poll'] = counters.get('retries_poll', 0)
+    out['repaid'] = ledger.repaid()
+    return out
+
+
 class JobStall:
     """Сторож зависшего задания по ходу из /health (`State.job_view`): шаг тот же и GPU < порога подряд дольше `stuck_min` → причина стопа. Время подаёт вызывающий."""
 
