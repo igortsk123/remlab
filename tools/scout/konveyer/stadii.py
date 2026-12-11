@@ -104,8 +104,8 @@ def tablica(rez: dict) -> str:
             ug = ' / '.join('—' if u.get(k) is None else f'{u[k]:g}' for k in ('перед_бок', 'перед_верх', 'бок_верх')) if u else '—'
             if m.get('kruglo'):
                 ug += ' (круглое)'
-            s.append(f'| {imya} | {z["stadiya"]} | {" × ".join(f"{x:g}" for x in m["gabarit_sm"])} | {m["naklon_niza_grad"]:g} | {m["dolya_niza"]:g} | '
-                     f'{"—" if m["povorot_v_plane_grad"] is None else m["povorot_v_plane_grad"]:g} | {ug} |')
+            yaw = '—' if m['povorot_v_plane_grad'] is None else f'{m["povorot_v_plane_grad"]:g}'
+            s.append(f'| {imya} | {z["stadiya"]} | {" × ".join(f"{x:g}" for x in m["gabarit_sm"])} | {m["naklon_niza_grad"]:g} | {m["dolya_niza"]:g} | {yaw} | {ug} |')
     return '\n'.join(s) + '\n'
 
 
