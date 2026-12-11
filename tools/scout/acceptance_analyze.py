@@ -24,7 +24,9 @@ BASE = lambda r: r.split()[0] if r.split() and r.split()[-1].isdigit() else r  #
 def classify(rec):
     """Таксономия V5 (адаптация): провалы сцены → категория."""
     if rec['fails'] == ['TIMEOUT']:
-        return 'SEARCH_COMPLEXITY'          # солвер не уложился в 300 с
+        if rec.get('timeout') == 'wall':
+            return 'INFRA_CRASH'            # снят страховкой по часам при невыбранном процессоре — завис (база, блокировка, сеть), не сложный поиск
+        return 'SEARCH_COMPLEXITY'          # солвер не уложился в предел процессорного времени (rules/acceptance-limits.json; записи до 11.12 — 900 с по часам)
     if rec.get('rc'):
         return 'INFRA_CRASH'                # rc!=0 — среда/крэш, см. err
     if rec['missing']:

@@ -16,6 +16,10 @@ import sys
 import threading
 
 WORKERS = int(os.environ.get('ACC_WORKERS', '4'))   # RAM 4 ГБ: 4 солвера параллельно — безопасно
+import time  # noqa: E402
+_T_START = time.time()
+# общий бюджет прогона, с (ставит resolve_affected из rules/acceptance-limits.json; ручной полный прогон — без бюджета): после него новые сцены SKIPPED
+_BUDGET_S = float(os.environ.get('ACC_BUDGET_S') or 0)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = os.path.expanduser('~/venvs/scout/bin/python')
@@ -50,6 +54,7 @@ REPORT_SUFFIX = os.environ.get('ACC_REPORT_SUFFIX', '')
 # читаем напрямую — живой не копируем; ей обязателен свой ACC_REPORT_SUFFIX (`bank_paths.acceptance_plan`).
 sys.path.insert(0, HERE)
 import bank_paths as _BP  # noqa: E402
+import acceptance_limits as _AL  # noqa: E402  — пределы solver_run по процессору (rules/acceptance-limits.json)
 PLAN = _BP.acceptance_plan(os.environ)
 if PLAN['copy']:
     try:
@@ -66,7 +71,11 @@ else:
 def _one(engine, sc):
     """Один прогон сцены; уникальный LAYOUT_SUFFIX на СЦЕНУ — параллельные воркеры не дерутся
     за файлы раскладок (set3-base и set3-pylons писали бы в один v3set3-layout-*.json)."""
+    if _AL.budget_exceeded(_T_START, _BUDGET_S):
+        # общий бюджет шага вышел: новую сцену не берём. SKIPPED, не TIMEOUT; в jsonl не пишется (run_engine) — следующий прогон её досчитает
+        return dict(scene=sc['id'], set=sc['set'], ok=False, fails=['SKIPPED_BUDGET'], missing=[], soft_score=None, skipped_budget=True)
     env = dict(os.environ, LAYOUT_ENGINE=engine, LAYOUT_SUFFIX=f"{PLAN['layout_sfx']}-acc-{engine}-{sc['id']}")
+    env = _AL.thread_env(env)     # один поток у пулов BLAS/OpenMP: ≈29 потоков спинятся и жгут процессорное время (приёмка 75 Б-1)
     args = [PY, os.path.join(HERE, 'solver_run.py'), str(sc['set']), '--v3']
     if sc['kind'] == 'demo':
         # ДЕМО-ГОСТИНАЯ (conv-06): геометрия — из той же квартиры, что у витрины (`flat215.json`), одно место правды
@@ -88,13 +97,14 @@ def _one(engine, sc):
         env['SCENE_OPENINGS'] = json.dumps(sc['openings'])
     import time as _tm
     _t0 = _tm.time()
-    try:
-        # W5 (урок 213 + 10.08): при >2 воркерах контеншн замедляет тяжёлые сцены —
-        # таймаут 600, чтобы они ДОСЧИТЫВАЛИСЬ, а не падали ложным TIMEOUT
-        r = subprocess.run(args, capture_output=True, text=True, timeout=900, env=env)  # P2/P3 свода №12: beam ×1.5 — порог 600 введён при greedy
-    except subprocess.TimeoutExpired:
+    # Предел — по ПРОЦЕССОРУ решателя (rules/acceptance-limits.json: 900 с), по часам стены — только страховка 3600 с: на занятой машине
+    # (11.12: нагрузка 40+, 11 ложных TIMEOUT из 96) очередь за ядром не должна снимать сцену; настоящий долгий решатель снимается так же (T-20261211-snimok-238/3)
+    r, _why, _cpu = _AL.run(args, env, *_AL.limits())
+    if r is None:
+        print(f'{sc["id"]}: TIMEOUT по {"процессору" if _why == "cpu" else "часам (страховка, завис)"}, процессор {_cpu} с', flush=True)
         return dict(scene=sc['id'], set=sc['set'], ok=False,
-                    fails=['TIMEOUT'], missing=[], soft_score=None)
+                    fails=['TIMEOUT'], missing=[], soft_score=None,
+                    timeout=_why, cpu_s=_cpu)   # timeout: cpu — не уложился в процессорное время; wall — завис (INFRA_CRASH). duration_s у TIMEOUT нет — scene-durations ставит им 1800 («первыми в очередь»)
     out = r.stdout
     fails = [l.strip() for l in out.splitlines() if l.startswith('FAIL')]
     m = re.search(r'НЕ размещены: (\[.*\])', out)
@@ -118,6 +128,7 @@ def _one(engine, sc):
                group=(re.search(r'зонная группа: (\S+)', out) or [None, None])[1],
                topo=(re.search(r'^TOPO (.+)$', out, re.M) or [None, None])[1])
     rec['duration_s'] = round(_tm.time() - _t0, 1)   # телеметрия времени (ускорение 17.08)
+    rec['cpu_s'] = _cpu                              # процессорное время сцены (wait4): у кого оно больше часового — пулы потоков (приёмка 75 Б-1)
     if r.returncode != 0:   # крэш без FAIL-строк иначе неотличим от «просто не ok»
         rec['rc'] = r.returncode
         rec['err'] = (r.stderr or '').strip()[-400:]
@@ -147,11 +158,16 @@ def run_engine(engine):
         _dur = {}
     todo.sort(key=lambda sc: -float(_dur.get(sc['id'], 0)))
     lock = threading.Lock()
+    skipped_budget = []
     jl = open(jl_path, 'a')
     with cf.ThreadPoolExecutor(WORKERS) as ex:
         futs = {ex.submit(_one, engine, sc): sc for sc in todo}
         for fut in cf.as_completed(futs):
             rec = fut.result()
+            if rec.get('skipped_budget'):                # бюджет шага вышел: ни в jsonl, ни в «готовые» — завтра досчитается
+                skipped_budget.append(rec)
+                print(f"{rec['scene']} [{engine}]: SKIPPED (бюджет шага {int(_BUDGET_S)} с вышел) [{len(skipped_budget)}]", flush=True)
+                continue
             with lock:
                 done[rec['scene']] = rec
                 jl.write(json.dumps(rec, ensure_ascii=False) + '\n'); jl.flush()
@@ -160,6 +176,9 @@ def run_engine(engine):
                   + f" soft={rec['soft_score']} [{len(done)}/{len(SCENES)}]", flush=True)
     jl.close()
     report = [done[sc['id']] for sc in SCENES if sc['id'] in done]
+    if skipped_budget:
+        print(f'[{engine}] ПРОПУЩЕНО по бюджету шага ({int(_BUDGET_S)} с): {len(skipped_budget)} сцен — не пересчитаны, в jsonl их нет, следующий прогон досчитает: '
+              + ', '.join(r['scene'] for r in skipped_budget[:30]), flush=True)
     # ТЕЛЕМЕТРИЯ ДЛЯ ШЕДУЛЕРА (22.08): длительности сцен — в scene-durations.json;
     # сортировка «тяжёлые первыми» выше читает именно его (файл прежде никем не писался —
     # сортировка была мёртвой, и XL-хвост ловил TIMEOUT при пустеющем пуле воркеров)

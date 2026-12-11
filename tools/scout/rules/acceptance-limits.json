@@ -1,0 +1,7 @@
+{
+  "_doc": "Пределы приёмочного прогона расстановки (acceptance_run.py → acceptance_limits.py), T-20261211-snimok-238/3–4, приёмка 75 Б. cpu_seconds — предел одного solver_run по ВРЕМЕНИ ПРОЦЕССОРА (все потоки): съел столько — снят SIGXCPU, запись TIMEOUT с timeout=cpu. На занятой машине (нагрузка 40+ на 15 ядер) решатель ждёт очереди, процессорное время не течёт — ложного TIMEOUT нет. wall_seconds — только страховка от зависания по часам (2× cpu_seconds): выход по ней = timeout=wall → INFRA_CRASH, не медленный поиск. step_budget_seconds — общий бюджет шага resolve_affected (resolve_affected кладёт его в ACC_BUDGET_S): после него новые сцены не берём, они SKIPPED (не TIMEOUT, в jsonl не пишутся — следующий прогон их досчитает); сцена, начатая до срока, доходит до своих пределов, то есть шаг длится не дольше step_budget_seconds + wall_seconds. Пробное значение 7200 с: наибольший шаг с 22.11 — 6426 с (05.12, 4 ядра, 25734 с процессора); после него ждут bank_promote, layout_page, demo_live. solver_threads — OMP/OPENBLAS/MKL_NUM_THREADS решателя (пулы по ≈29 потоков спинятся и жгут процессорное время). 11.12 в шаге resolve_affected было 11 TIMEOUT из 96 сцен при обычных 2–4 в день.",
+  "cpu_seconds": 900,
+  "wall_seconds": 1800,
+  "step_budget_seconds": 7200,
+  "solver_threads": 1
+}

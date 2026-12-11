@@ -93,7 +93,9 @@ def main() -> int:
         return 0
     dropped = drop_from_report(set(scenes))
     print(f'из кэша отчёта убрано записей: {dropped}')
-    env = {**os.environ, 'ACC_SCENES': ','.join(scenes)}
+    import acceptance_limits as AL
+    # общий бюджет шага (rules/acceptance-limits.json): после него acceptance_run новые сцены не берёт — SKIPPED, не TIMEOUT (приёмка 75 Б-2)
+    env = {**os.environ, 'ACC_SCENES': ','.join(scenes), 'ACC_BUDGET_S': str(AL.step_budget())}
     r = subprocess.run([PY, os.path.join(HERE, 'acceptance_run.py'), 'zoned'], env=env)
     if r.returncode != 0:
         print('прогон сцен завершился с ошибкой — отчёт мог остаться неполным')
