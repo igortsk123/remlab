@@ -262,6 +262,62 @@ def test_stadii_chetyre():
     assert md.count('\n') == 6 and 'upakovano' in md
 
 
+def test_ryab_myagkaya_ne_vorota():
+    v, f = stol()
+    t, k = mk_tovar(v, f)
+    ryab = 'рябь на плоской грани «перед»: нормали гуляют на 2.55° (медиана; порог 1.5°)'
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=[ryab]), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'proshla' and r.chisla['forma_myagkie'] == [ryab], (r.status, r.prichina)
+    t, k = mk_tovar(v, f)
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=[ryab, 'дыры в оболочке: 1']), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'ne_proshla' and 'дыры' in r.prichina and 'рябь' not in r.prichina and r.chisla['prichina_kod'] == 'dyra', r.prichina
+
+
+def test_niz_neyasen_povtor_s_glavnoj_gran():
+    sv, sf = MP._sphere()
+    t, k = mk_tovar(sv, sf, role='пуф', card=[50.0, 50.0, 50.0])
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+    assert 'nizy_neyasen' in r.chisla and 'низ неясен' in r.chisla['nizy_neyasen'], r.chisla      # без повтора это был бы ne_provereno «низ неясен» на любом круглом
+    t, k = mk_tovar(sv, sf, role='пуф', card=[50.0, 50.0, 50.0])
+    k.dop['forma'] = {'nizy_neyasen_povtor': False}
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'ne_provereno' and 'низ неясен' in r.prichina and not r.vyhod
+
+
+# ---------- код причины для povtor.py (совет 91, § 6) ----------
+
+def test_kod_prichiny_po_paragrafu_6():
+    est = {
+        'дыры в оболочке: 2 контура': 'dyra', 'нет полки: ниши': 'net_polki', 'пропорции не сходятся с карточкой: глубина': 'proporcii',
+        'зад уже переда на 30 %': 'trapeciya', 'опоры: ножки не касаются пола': 'visyashchaya_nozhka',
+        'лишние куски: 2': 'lishnij_kusok', 'подложка снизу: плита': 'lishnij_kusok', 'низ наклонён на 3°': 'naklon', 'сторож углов: перед_верх хуже': 'perekos',
+        'повёрнут в плане на 90°': 'povorot_v_plane', 'что-то новое': 'forma_drugoe',
+    }
+    for tekst, kod in est.items():
+        assert SF.kod_prichiny(tekst) == kod, (tekst, SF.kod_prichiny(tekst))
+    assert {SF.GRUPPA[k] for k in ('dyra', 'proporcii', 'trapeciya', 'visyashchaya_nozhka')} == {'A'}
+    assert {SF.GRUPPA[k] for k in ('lishnij_kusok', 'naklon', 'perekos')} == {'B'} and SF.GRUPPA['povorot_v_plane'] == 'V'
+
+
+def test_kod_prichiny_v_rezultate():
+    v, f = stol()
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # растяжка > 20 %
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'ne_proshla' and r.prichina.startswith('proporcii: ') and r.chisla['prichina_kod'] == 'proporcii' and r.chisla['gruppa_peredelki'] == 'A', r.prichina
+    v, f = stol(ne_dostayot_mm=9.0)
+    t, k = mk_tovar(v, f)
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
+    assert r.chisla['prichina_kod'] == 'visyashchaya_nozhka' and r.prichina.startswith('visyashchaya_nozhka: ')
+    v, f = stol()
+    t, k = mk_tovar(v, f)
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=['лишние куски: 1 (самый крупный 90 граней)', 'дыры в оболочке: 1']), lambda: SF.run(t, k))
+    assert r.chisla['prichina_kod'] == 'lishnij_kusok' and r.chisla['prichiny_kody'] == ['dyra', 'lishnij_kusok'] and r.chisla['gruppa_peredelki'] == 'B'
+    v, f = stol()
+    t, k = mk_tovar(v, f)
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
+    assert r.status == 'proshla' and 'prichina_kod' not in r.chisla                # у прошедшей кода отказа нет
+
+
 if __name__ == '__main__':
     n = 0
     for name, fn in sorted(globals().items()):

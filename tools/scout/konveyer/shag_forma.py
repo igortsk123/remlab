@@ -51,6 +51,8 @@ DEFAULTS = {
     'noga_yacheek': 120,               # сетка плана: ячеек по длинной стороне
     'noga_min_tochek': 6,              # меньше вершин в пятне — шум
     'nogi_ne_zhdem': ('подвес', 'навесн', 'настен', 'консол', 'полк', 'люстр', 'бра', 'колес', 'колёс', 'картин', 'зеркал', 'ковёр', 'ковер'),
+    'nizy_neyasen_povtor': True,       # низ неясен (мягкое/круглое): повтор с главной нижней гранью (как «поворот принят глазом»), итог судят сторожа
+    'myagkie_prichiny': ('рябь на плоской грани',),     # причины forma_check, которые не ворота: в числа (forma_myagkie), не в отказ
     'legs_match_zhestko': False,       # сверка ножек с фото по маскам: пока только число в отчёт (неделя режима отчёта), «ворота» — по слову директора
     'ploskie_roli': ('ковёр', 'картина', 'зеркало'),
 }
@@ -221,18 +223,25 @@ def _okrugl(x, n=1):
     return None if x is None else [round(float(a), n) for a in x]
 
 
-def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
+def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
     """Всё, кроме договора с `run.py`: → (статус, причина, числа). Файл `dst` пишется ТОЛЬКО при `proshla`."""
     import mesh_rovno_razmer as RR
     chisla: dict = {'karta_sm': kar['card_cm'], 'istochnik_karty': kar['istochnik'], 'rol': kar['role']}
     card = kar['card_cm']
     with tempfile.TemporaryDirectory(prefix='forma-', dir=os.path.dirname(dst)) as td:
         try:
-            chisla['syroj_sm'] = _okrugl((lambda v: (v.max(0) - v.min(0)) * 100)(RR.vertices(glb_syroy, td)))      # габарит сырого файла как есть — до поворота и растяжки
+            gab = lambda v: (v.max(0) - v.min(0)) * 100  # noqa: E731
+            chisla['syroj_sm'] = _okrugl(gab(RR.vertices(glb_syroy, td)))                          # габарит файла как есть (узлы с прежним масштабом считаются)
+            flat0, cut0 = RR.flatten(glb_syroy, td)
+            chisla['syroj_bez_masshtaba_sm'] = _okrugl(gab(RR.P.load(flat0)[0]))                    # форма нейросети без прежней растяжки узлами — до поворота и до размера
+            chisla['masshtabov_snyato'] = cut0
         except Exception as e:  # noqa: BLE001
             return NE_PROVERENO, f'сырой файл не прочитан: {type(e).__name__}: {str(e)[:160]}', chisla
         out = os.path.join(td, 'glb_forma.glb')
         rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=force_level, pack=False, stretch_limit=RR.STRETCH_LIMIT)
+        if not rep.get('готово') and 'низ неясен' in str(rep.get('причина')) and not force_level and R['nizy_neyasen_povtor']:
+            chisla['nizy_neyasen'] = rep.get('причина')                                   # мягкое/круглое: нижней грани нет — ровняем по главной нижней, итог судят сторожа ниже
+            rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=True, pack=False, stretch_limit=RR.STRETCH_LIMIT)
         chisla['ravnyj_sm'] = rep.get('габарит_ровный_см')
         chisla['povernuto_nizom_grad'] = rep.get('наклон_до_град')
         iskaz = rep.get('искажение_формы')
@@ -242,7 +251,7 @@ def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_leve
         chisla['apply_status'] = rep.get('статус')
         if rep.get('растяжка_макс_%') is not None and rep['растяжка_макс_%'] > 100 * R['rastyazhka_peredelka']:
             return NE_PROSHLA, (f'растяжка по оси {rep["растяжка_макс_%"]:g} % > {100 * R["rastyazhka_peredelka"]:g} %: форма переделывается, '
-                                f'размер её не маскирует (сырая {chisla["syroj_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см)'), chisla
+                                f'размер её не маскирует (сырая без прежней растяжки {chisla["syroj_bez_masshtaba_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см)'), chisla
         if not rep.get('готово'):
             why = str(rep.get('причина') or 'apply без причины')
             return (NE_PROVERENO if any(s in why for s in NE_MERIT_PRICHINY) else NE_PROSHLA), why, chisla
@@ -257,9 +266,11 @@ def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_leve
         sil = fc.pop('_sil', None)
         chisla['forma_check'] = {'itog': fc.get('итог'), 'prichiny': fc.get('причины'), 'ne_provereno': fc.get('не_проверено'), 'podskazki': fc.get('подсказки'), 'versiya': fc.get('версия'),
                                  'siluet': {k: v for k, v in (fc.get('силуэт') or {}).items() if not k.startswith('_')}}
-        if fc.get('итог') == 'огрех':
-            return NE_PROSHLA, 'форма: ' + '; '.join(fc.get('причины') or ['огрех без причины']), chisla
-        if fc.get('итог') != 'ok':
+        zhestkie = [p for p in (fc.get('причины') or []) if not any(m in p for m in R['myagkie_prichiny'])]
+        chisla['forma_myagkie'] = [p for p in (fc.get('причины') or []) if p not in zhestkie]       # рябь граней: лечится выравниванием (forma_flat.py), глазом годной не видна — в заметки
+        if fc.get('итог') == 'огрех' and (zhestkie or not chisla['forma_myagkie']):
+            return NE_PROSHLA, 'форма: ' + '; '.join(zhestkie or ['огрех без причины']), chisla
+        if fc.get('итог') != 'ok' and not (fc.get('итог') == 'огрех' and chisla['forma_myagkie'] and not zhestkie):
             return NE_PROVERENO, 'форма не проверена: ' + '; '.join(fc.get('не_проверено') or ['нет причины']), chisla
         # опоры
         zh = any(w in (kar['role'] + ' ' + kar['name']).lower() for w in R['nogi_ne_zhdem'])
@@ -277,6 +288,45 @@ def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_leve
         os.replace(out, dst + '.tmp')
     os.replace(dst + '.tmp', dst)
     return PROSHLA, '', chisla
+
+
+# ---------- код причины отказа (совет 91, § 6 konveyer-noch-razbivka.md): по нему povtor.py выбирает путь переделки ----------
+# Три группы пути для forma: А — (mv, другое фото, зерно +1); Б — (зерно +1, mv, другое фото); В — только повтор шага кодом.
+# Коды — слова § 6 латиницей; словарь `povtor.py` (р.1) — единственный источник: при расхождении имён правится ЭТА таблица.
+GRUPPA = {'dyra': 'A', 'net_polki': 'A', 'neverna_glubina': 'A', 'proporcii': 'A', 'trapeciya': 'A', 'visyashchaya_nozhka': 'A',
+          'lishnij_kusok': 'B', 'naklon': 'B', 'perekos': 'B', 'povorot_v_plane': 'V', 'forma_drugoe': 'A'}
+KODY_PO_SLOVAM = (                                    # порядок важен: берётся причина, чьё слово стоит в тексте РАНЬШЕ всех; ключ — подстрока (нижний регистр)
+    ('опоры:', 'visyashchaya_nozhka'), ('ножки не как на фото', 'visyashchaya_nozhka'),
+    ('повёрнут в плане', 'povorot_v_plane'), ('повернут в плане', 'povorot_v_plane'),
+    ('растяжка по оси', 'proporcii'), ('пропорции не сходятся', 'proporcii'), ('габарит расходится', 'proporcii'), ('оси карточки переставлены', 'proporcii'),
+    ('глубин', 'neverna_glubina'),
+    ('зад уже переда', 'trapeciya'), ('трапец', 'trapeciya'),
+    ('стойки наклонены', 'naklon'), ('низ наклонён', 'naklon'), ('наклон', 'naklon'),
+    ('прямые углы', 'perekos'), ('углы формы косые', 'perekos'), ('сторож углов', 'perekos'), ('перекос', 'perekos'), ('рябь', 'perekos'),
+    ('лишние куски', 'lishnij_kusok'), ('подложка', 'lishnij_kusok'),
+    ('дыр', 'dyra'), ('сквозное окно', 'dyra'), ('провал', 'dyra'),
+    ('ниши', 'net_polki'), ('пустая коробка', 'net_polki'), ('спинк', 'net_polki'), ('полк', 'net_polki'), ('перегородк', 'net_polki'),
+    ('силуэт не совпадает', 'proporcii'),
+)
+
+
+def kod_prichiny(tekst: str) -> str:
+    """Причина, чьё слово стоит в тексте раньше всех → код из GRUPPA; не узнали — forma_drugoe (путь группы А)."""
+    t = (tekst or '').lower()
+    nashli = [(t.find(k), n, kod) for n, (k, kod) in enumerate(KODY_PO_SLOVAM) if k in t]
+    return min(nashli)[2] if nashli else 'forma_drugoe'
+
+
+def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
+    """→ (статус, причина, числа). При ne_proshla причина начинается с кода («proporcii: …»); в числах — prichina_kod, prichiny_kody, gruppa_peredelki (A/B/V)."""
+    st, why, chisla = _vypolnit(glb_syroy, rgba, dst, kar, R, force_level)
+    if st == NE_PROSHLA:
+        kod = kod_prichiny(why)
+        chisla['prichina_kod'] = kod
+        chisla['prichiny_kody'] = sorted({kod_prichiny(x) for x in why.split(';') if x.strip()} | {kod})
+        chisla['gruppa_peredelki'] = GRUPPA[kod]
+        why = f'{kod}: {why}'
+    return st, why, chisla
 
 
 def run(tovar, kontekst):
