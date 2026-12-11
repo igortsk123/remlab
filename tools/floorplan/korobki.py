@@ -9,14 +9,59 @@ import copy
 import json
 import math
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 RULES = Path(__file__).resolve().parents[1] / 'scout' / 'rules' / 'try-korobki.json'
 UNIT = {'cm': 1.0, 'm': 100.0, 'mm': 0.1}          # = plan_to_result.UNIT
-SQL = 'select distinct cat_role from products where in_stock and cat_role is not null'
+SQL = "select 'products:' || cat_role from products where in_stock and cat_role is not null"
+ROOMS = ('bedroom', 'hall')                        # = `opus_mebel_tur.load_catalog`: кровать, тумба прикроватная, обувница… лежат в room_catalog, не в products
 PSQL = ('docker', 'exec', '-e', 'PGOPTIONS=-c default_transaction_read_only=on', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab',
-        '-At', '-v', 'ON_ERROR_STOP=1', '-c', SQL)
+        '-At', '-v', 'ON_ERROR_STOP=1')            # без `-c <запрос>`: запрос — `sql_rolej()`
+
+
+TUR = Path(__file__).resolve().parents[1] / 'scout' / 'rules' / 'opus-mebel-tur.json'   # `roli` — ОДИН список «тип → где искать товар», общий с турами
+
+
+def sql_rolej(log=print) -> str:
+    """Роли каталога ключами тура — `products:<роль>` (в наличии) и `<комната>:<роль>` (room_catalog спальни и прихожей по ТОМУ ЖЕ показу `shown_where`,
+    что у туров, `opus_mebel_tur.load_catalog`). Раньше было одно products → кровать, тумба и обувница всегда «серые» (T-20261211-korobki).
+    Модули комнат при импорте вставляют `tools/scout` в НАЧАЛО `sys.path` → следующий `import pipeline` в воркере взял бы `scout/pipeline.py` (лезет в сеть, падает;
+    проба советника 11.12): `sys.path` возвращается всегда, и при ошибке. Ошибка правила одной комнаты — комната пропущена (строка в журнал), products остаются."""
+    parts = [SQL]
+    saved = list(sys.path)
+    try:
+        scout = str(Path(__file__).resolve().parents[1] / 'scout')
+        if scout not in sys.path:
+            sys.path.append(scout)
+        import catalog_items as CI                 # лёгкий модуль; room_catalog/hall_catalog читают только свои правила
+        for room in ROOMS:
+            try:
+                M = CI._rc(room)
+                parts.append(f"select '{room}:' || role from room_catalog where {M.shown_where(M.rules())} and role is not null")
+            except Exception as e:  # noqa: BLE001 — одна комната не снимает все коробки
+                log('коробки мебели: правило комнаты %s не прочиталось (%s: %s) — роли комнаты пропущены, products остаются' % (room, type(e).__name__, e))
+    except Exception as e:  # noqa: BLE001
+        log('коробки мебели: модули комнат не загрузились (%s: %s) — роли только из products' % (type(e).__name__, e))
+    finally:
+        sys.path[:] = saved
+    return ' union '.join(f'({p})' for p in parts)
+
+
+_TUR: dict = {}                                    # {'m': mtime, 'v': {тип: [ключи]}}
+
+
+def roli_tipov() -> dict:
+    """{тип ответа нейросети: [ключи ролей]} — `roli` из `opus-mebel-tur.json`, как у туров. Типа нет в списке — одна роль `products:<тип>`."""
+    try:
+        m = TUR.stat().st_mtime
+        if _TUR.get('m') != m:
+            got = (json.loads(TUR.read_text(encoding='utf-8')).get('roli') or {})
+            _TUR.update(m=m, v={str(k): [str(x) for x in v] for k, v in got.items() if isinstance(v, list)})
+        return _TUR['v']
+    except (OSError, ValueError, AttributeError):
+        return {}
 PRIZNAK = 'x-tovar'                                # ключ плана 3D; `x-…` строгая схема planwalk пропускает без жалоб
 
 
@@ -42,7 +87,7 @@ def roli_kataloga(run=subprocess.run, timeout_s: float = 90) -> set:
     zhivoj = run is subprocess.run
     if zhivoj and _ROLI and time.monotonic() - _ROLI['t'] < TTL_S:
         return set(_ROLI['v'])
-    p = run(list(PSQL), capture_output=True, text=True, timeout=timeout_s)
+    p = run([*PSQL, '-c', sql_rolej()], capture_output=True, text=True, timeout=timeout_s)
     if p.returncode != 0:
         raise RuntimeError('база каталога не ответила: ' + (p.stderr or '').strip()[:200])
     got = {s.strip() for s in p.stdout.splitlines() if s.strip()}
@@ -75,10 +120,10 @@ def predmet(f, k: float, roli: set, cfg: dict) -> dict | None:
         return None
     h = _num(f.get('height'))
     h_cm = h * k if h is not None and h > 0 else float((cfg.get('vysota_m') or {}).get(tip, cfg.get('vysota_umolch_m', 0.8))) * 100
-    rol = (cfg.get('rol') or {}).get(tip, tip)
+    keys = roli_tipov().get(tip) or [f'products:{tip}']                    # тот же список, что у туров; типа в нём нет — роль с тем же именем
     ru = (cfg.get('korotko') or {}).get(tip, tip)
     return {'type': tip, 'c': [round(c[0] * k, 1), round(c[1] * k, 1)], 'w': round(size[0] * k, 1), 'd': round(size[1] * k, 1),
-            'rot': round((_num(f.get('rotation')) or 0.0) % 360, 1), 'h': round(h_cm, 1), 'goods': rol in roli,
+            'rot': round((_num(f.get('rotation')) or 0.0) % 360, 1), 'h': round(h_cm, 1), 'goods': any(k in roli for k in keys),
             'ru': ru, 'en': (cfg.get('en') or {}).get(tip, 'item'), **({'flat': True} if tip in (cfg.get('ploskie') or []) else {})}
 
 
