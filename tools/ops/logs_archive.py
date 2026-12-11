@@ -46,6 +46,9 @@ HUNYUAN — С HDD НЕ УДАЛЯЕТСЯ НИКОГДА (T-20261207-19, вла
 всю папку-кандидата (`hunyuan_in`, в hdd_candidates и prune_one). Имена заданы в коде: правилом rules и ссылками из кода это не выключается.
 ХРАНИТЬ ВСЕГДА (T-20261207-19, директор 07.12): эталоны (`*etalon*`, `*эталон*`, в т.ч. vrn-etalony), замороженное (`*zamoroz*`), ручная разметка (`*razmetk*`) и сырьё листов
 (`*ru-plans*_raw`, `ru-plans*/_raw`), сырой сбор (`*brauzer-sbor*`, `*_raw` внутри `*sbor*`), снимок фида `gdeslon_raw` — папка или файл с таким именем где угодно внутри кандидата `--prune-hdd` держит всю папку (`keep_in`, там же). Имена тоже в коде.
+СБОЙ ОДНОЙ ПАПКИ (11.12, T-20261211-krugovye): перенос и удаление не падают целиком — код выхода всегда 0 (иначе юнит обрывается и второй шаг, чистка второго диска, не запускается); каждая неудавшаяся папка —
+строка «❗ …: причина» и ОДНА общая тревога на проход (`fail_alert`), которая повторяется каждую ночь, пока причина не снята. Каталог без права записи внутри (`_klyuch` режим 500) → отказ ДО копирования
+(`readonly_dirs`: раньше rsync копировал и падал с кодом 23 на удалении исходника, на HDD оставалась недокопия); stderr rsync попадает в строку (`rsync_cause`). Права скрипт не меняет — решение владельца.
 Переопределения для проверки: LOGS_ARCHIVE_RULES (файл правил), LOGS_ARCHIVE_REPO (репозиторий для поиска ссылок)."""
 from __future__ import annotations
 
@@ -225,11 +228,14 @@ def sizes(path: str) -> tuple[int, int]:
     return total, freed
 
 
+REF_PREFIXES = (b'remlab-logs/', b'remlab-logs-arhiv/')   # ПЕРЕНОС: папку держит упоминание ИМЕННО пути до неё, а не имени (номер задачи в комментарии, «T-20261211-arhiv» в тексте).
+# УДАЛЕНИЕ с HDD — широко (`broad=True`): любое упоминание имени держит папку, в т. ч. `Path.home() / "remlab-logs" / имя` и `ROOT / имя` (приёмка 64 P1: путь собран кодом, подстроки пути нет);
+# перенос оставляет ссылку на месте, ошибиться узко не опасно, удаление необратимо.
 REF_WARNS: list = []                                    # строки «поиск ссылок не удался» за этот запуск (main печатает: молча «всё названо» — переносили бы ноль неделями)
 
 
-def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list | None = None) -> set:
-    """Какие из имён встречаются (подстрокой) в отслеживаемых файлах репозитория; `scope` — только эти пути (код), иначе весь репозиторий.
+def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list | None = None, broad: bool = False) -> set:
+    """Какие из имён встречаются в отслеживаемых файлах репозитория как часть пути `remlab-logs/<имя>` или `remlab-logs-arhiv/<имя>` (подстрокой; `broad=True` — как угодно, любое упоминание имени, для удаления); `scope` — только эти пути (код), иначе весь репозиторий.
     ОДИН проход по файлам из `git ls-files` (T-20261208-44): прежний `git grep -F -f` перебирал все имена на каждой строке и на ~170 именах не укладывался
     в 300 с — все папки молча считались названными. Не смогли проверить — по-прежнему считаем, что ссылаются на всё, но пишем WARN в REF_WARNS."""
     if not names:
@@ -258,7 +264,7 @@ def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list |
                     continue                                    # подмодуль и прочее не файл
             except FileNotFoundError:
                 continue                                        # удалён в рабочей копии, но ещё в индексе
-            for n in [n for n, b in left.items() if b in data]:
+            for n in [n for n, b in left.items() if (b in data if broad else any(pre + b in data for pre in REF_PREFIXES))]:      # только путь remlab-logs/<имя>: голый номер задачи в тексте папку не держит (11.12, приёмка 62)
                 found.add(n)
                 del left[n]
         return found
@@ -267,6 +273,83 @@ def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list |
         if line not in REF_WARNS:
             REF_WARNS.append(line)
         return set(names)
+
+
+PROC_ROOT = '/proc'                                      # тесты подставляют поддельный /proc
+UNIT_SUFFIXES = ('.service', '.timer', '.path', '.socket', '.mount', '.automount', '.target', '.conf')
+SECRET_DIRS = ('_secrets', 'secrets', '.secrets')                              # каталоги секретов — не открываем (приёмка 66: по слову «token/key/env» в ИМЕНИ юнита нельзя — это живые службы)
+ENV_FILE = re.compile(r'^\s*EnvironmentFile\s*=\s*-?(\S+)', re.M)
+
+
+def _is_env_file(name: str) -> bool:
+    """Настоящий файл окружения: `*.env`, `env`, `.env`. Юнит или drop-in с «token/key/env» в имени (`github-token-remind.service`, `internal-token.conf`) — НЕ он."""
+    n = name.lower()
+    return n == 'env' or n == '.env' or n.endswith('.env')
+
+
+def service_refs(names: list, units_dir: str | None = None, crontab=None) -> set:
+    """Какие из имён названы службой вне git: юнитом systemd пользователя (`~/.config/systemd/user/**`: .service/.timer/.path/.socket/.conf drop-in) или crontab (`crontab -l`).
+    Подстрока имени в тексте — держит (широко, как для удаления); текст юнита не печатается и не логируется. Читаем ВСЕ юниты и drop-in, в том числе с «token/key/env» в имени
+    (приёмка 66: `tokeny-vygruzka-*`, `github-token-remind.*`, `internal-token.conf` молча не читались и папку не держали). Не открываем только настоящие файлы окружения:
+    `*.env`, каталоги `_secrets`, цель `EnvironmentFile=`. Любой пропущенный юнит (юнитный суффикс, но открывать нельзя) или сбой чтения (каталог, файл, crontab) — держим ВСЕ имена + WARN:
+    удаление необратимо (приёмки 65, 66). НЕ смотрим системные юниты и cron (`/etc/systemd/system`, `/etc/cron.d`, `/etc/crontab`): на 11.12 там `remlab-logs` нет; появится — читать и там."""
+    if not names:
+        return set()
+    texts: list = []
+    skipped: list = []
+    try:
+        base = os.path.expanduser(units_dir or '~/.config/systemd/user')
+        if os.path.isdir(base):
+            def onerr(e):
+                raise e
+            cands: list = []
+            for dp, dn, fn in os.walk(base, onerror=onerr):
+                for d in list(dn):
+                    if d.lower() in SECRET_DIRS:
+                        dn.remove(d)
+                        rel_d = os.path.relpath(os.path.join(dp, d), base)
+                        for dp2, _dn2, fn2 in os.walk(os.path.join(dp, d)):          # внутри секретного каталога только пересчёт имён юнитов (не открываем)
+                            skipped += [os.path.join(rel_d, f2) for f2 in fn2 if f2.endswith(UNIT_SUFFIXES)]
+                for f in fn:
+                    full = os.path.join(dp, f)
+                    if _is_env_file(f):
+                        continue                                  # настоящий файл окружения — не юнит и не открываем
+                    if not f.endswith(UNIT_SUFFIXES):
+                        continue
+                    if os.path.islink(full) and not os.path.exists(full):
+                        continue                                  # висячая ссылка (enable без цели) — читать нечего
+                    cands.append(full)
+            targets: set = set()
+            for full in sorted(cands, key=lambda x: x.endswith('.conf')):    # сперва юниты, drop-in в конце: цель EnvironmentFile= узнаём до того, как откроем .conf
+                if os.path.realpath(full) in targets:
+                    skipped.append(os.path.relpath(full, base))
+                    continue
+                with open(full, 'r', encoding='utf-8', errors='replace') as fh:
+                    t = fh.read()
+                texts.append(t)
+                for m in ENV_FILE.finditer(t):
+                    tp = os.path.expanduser(m.group(1).replace('%h', '~'))
+                    targets.add(os.path.realpath(tp))
+        if skipped:
+            raise OSError(f'юнитов не открыто (секретный каталог или цель EnvironmentFile): {len(skipped)}')
+        if crontab is None:
+            try:
+                cp = subprocess.run(['crontab', '-l'], capture_output=True, text=True, timeout=20)
+            except FileNotFoundError:                          # программы crontab нет вовсе (минимальный образ, CI) — crontab'а нет
+                cp = subprocess.CompletedProcess(['crontab', '-l'], 1, '', 'no crontab (программы нет)')
+            if cp.returncode == 0:
+                texts.append(cp.stdout)
+            elif 'no crontab' not in (cp.stderr or '').lower():
+                raise OSError(f'crontab -l код {cp.returncode}: {(cp.stderr or "").strip()[:120]}')
+        else:
+            texts.append(crontab())
+    except (OSError, subprocess.SubprocessError) as e:
+        line = f'WARN:logs_archive_services: чтение юнитов/crontab не удалось ({type(e).__name__}: {str(e)[:160]}) — все {len(names)} папок считаю названными службой: ничего не удаляю'
+        if line not in REF_WARNS:
+            REF_WARNS.append(line)
+        return set(names)
+    blob = '\n'.join(texts)
+    return {n for n in names if n in blob}
 
 
 def worktree_paths(repo: str) -> set:
@@ -766,7 +849,38 @@ def moved_at(r: dict, name: str, path: str) -> float:
         return time.time()
 
 
-def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live=None, plans=None) -> tuple[list, list]:
+def git_unsaved(path: str, git_timeout: int = 300) -> str:
+    """Причина «не удалять», если в папке (или глубже) есть рабочая копия git с несохранённой работой: `git status --porcelain` не пуст, не ответил или упал. Пусто — нет `.git` или везде чисто.
+    `.git` ищем на любой глубине (не заходя внутрь `.git` и по ссылкам): на HDD лежат и целые копии репозитория, и пакеты с вложенными (приёмка 62, `t2463-wt`: 3 файла не в коммитах)."""
+    for dp, dn, fn in os.walk(path, followlinks=False):
+        has = '.git' in dn or '.git' in fn
+        if '.git' in dn:
+            dn.remove('.git')
+        if not has:
+            continue
+        rel = os.path.relpath(dp, path)
+        where = 'в корне' if rel == '.' else rel
+        try:
+            p = subprocess.run(['git', '--no-optional-locks', '-C', dp, 'status', '--porcelain'], capture_output=True, text=True, timeout=git_timeout)
+        except (OSError, subprocess.SubprocessError) as e:
+            return f'рабочая копия git ({where}): git status не ответил ({type(e).__name__}) — считаю, что есть несохранённое'
+        if p.returncode != 0:
+            return f'рабочая копия git ({where}): git status упал (код {p.returncode}: {p.stderr.strip()[:80]}) — считаю, что есть несохранённое'
+        n = len([x for x in p.stdout.splitlines() if x.strip()])
+        if n:
+            return f'в рабочей копии git ({where}) {n} несохранённых изменений — не в коммитах'
+    return ''
+
+
+def half_moved(r: dict, name: str) -> str:
+    """Перенос не завершён: на основном диске под этим именем лежит настоящая папка (или файл), а не ссылка — после оборванного rsync там может быть единственный экземпляр части файлов."""
+    link = os.path.join(os.path.expanduser(r['src']), name)
+    if os.path.lexists(link) and not os.path.islink(link):
+        return 'перенос не завершён: на основном диске под этим именем лежит настоящая папка, а не ссылка'
+    return ''
+
+
+def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live=None, plans=None, busy=None, services=None) -> tuple[list, list]:
     """(удалил бы с HDD, оставляю с причинами). Запись: {name, path, total, age_d}. Возраст — от самого позднего: свежий файл внутри / момент переноса."""
     now = time.time() if now is None else now
     hp = r.get('hdd_prune') or {}
@@ -800,15 +914,27 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
         if kp:
             skipped.append((n, f'хранить всегда: эталоны, замороженное, разметка, сырьё листов ({os.path.relpath(kp, dst)})'))
             continue
+        hm = half_moved(r, n)
+        if hm:
+            skipped.append((n, hm))
+            continue
+        gu = git_unsaved(p)
+        if gu:
+            skipped.append((n, gu))
+            continue
         dirs.append(n)
     scope = r.get('refs_scope')
-    code = refs(dirs, repo) if refs else repo_refs(dirs, repo, r.get('refs_exclude') or [], scope)
+    code = refs(dirs, repo) if refs else repo_refs(dirs, repo, r.get('refs_exclude') or [], scope, broad=True)      # удаление — широко
     lv = live() if live else live_refs(r['src'])
     pm = plans(dirs, repo) if plans else plan_mentions(dirs, repo)
+    svc = services(dirs) if services else service_refs(dirs)                  # юниты systemd пользователя и crontab — вне git (приёмка 65)
     todo = []
     for n in dirs:
         if n in code:
             skipped.append((n, 'на имя ссылается код/правила/CI'))
+            continue
+        if n in svc:
+            skipped.append((n, 'названа службой (юнит systemd пользователя или crontab; не смогли прочитать — тоже держим)'))
             continue
         why = hold_of(n, lv)
         if why:
@@ -818,12 +944,16 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
             skipped.append((n, f'названа в действующем плане {pm[n]}'))
             continue
         p = os.path.join(dst, n)
+        who = (busy or (lambda q: busy_by(q, proc_root=PROC_ROOT)))(p)           # как при переносе, но по ФАКТИЧЕСКОМУ пути на HDD; stale_h не передаём — забытый ждун при удалении тоже держит
+        if who:
+            skipped.append((n, f'занята: {who}'))
+            continue
         total, _ = sizes(p)
         todo.append({'name': n, 'path': p, 'total': total, 'age_d': round((now - max(newest_mtime(p), moved_at(r, n, p))) / 86400, 1)})
     return todo, skipped
 
 
-def prune_one(c: dict, r: dict, now: float | None = None, live=None) -> tuple[bool, str]:
+def prune_one(c: dict, r: dict, now: float | None = None, live=None, repo: str | None = None, refs=None, busy=None, services=None) -> tuple[bool, str]:
     """Удаление одной папки на HDD: перепроверка (внутри dst, не ссылка, не стала живой/свежей) → rmtree → висячая ссылка на основном диске (только ведущая ровно сюда)."""
     n, p = c['name'], c['path']
     dst = os.path.realpath(os.path.expanduser(r['dst']))
@@ -847,7 +977,28 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None) -> tuple[bo
     kp = keep_in(p)
     if kp:
         return False, f'❗ {n}: хранить всегда ({kp}) — отказ удалять'
-    shutil.rmtree(p)
+    if repo is not None:                                             # код мог получить ссылку после выбора кандидатов: перед rmtree — широкая перепроверка
+        hit_ref = (refs([n], repo) if refs else repo_refs([n], repo, r.get('refs_exclude') or [], r.get('refs_scope'), broad=True))
+        if n in hit_ref:
+            return False, f'❗ {n}: имя упомянуто в коде репозитория — отказ удалять'
+    hm = half_moved(r, n)
+    if hm:
+        return False, f'❗ {n}: {hm} — отказ удалять'
+    gu = git_unsaved(p)
+    if gu:
+        return False, f'❗ {n}: {gu} — отказ удалять'
+    ro = readonly_dirs(p)
+    if ro:
+        return False, f'❗ {n}: {ro_reason(ro)} — удаление не начато'
+    if n in (services([n]) if services else service_refs([n])):
+        return False, f'❗ {n}: названа службой (юнит systemd пользователя или crontab) — отказ удалять'
+    who = (busy or (lambda q: busy_by(q, proc_root=PROC_ROOT)))(p)              # ПРЯМО перед rmtree: cwd/открытый файл внутри папки, в т. ч. через ссылку с основного диска
+    if who:
+        return False, f'❗ {n}: занята ({who}) — отказ удалять'
+    try:
+        shutil.rmtree(p)
+    except OSError as e:                                             # сбой одной папки не роняет проход: часть могла уже уйти — разбор руками
+        return False, f'❗ {n}: удаление прервалось ({type(e).__name__}: {str(e)[:100]}) — разбор руками'
     link = os.path.join(os.path.expanduser(r['src']), n)
     note = ''
     if os.path.islink(link) and os.path.realpath(link) == os.path.realpath(p) or (os.path.islink(link) and os.readlink(link) == p):
@@ -924,6 +1075,37 @@ def hdd_free_gb(dst: str) -> float:
     return st.f_bavail * st.f_frsize / GB
 
 
+def _run_rsync(cmd: list) -> tuple[int, str]:
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    return p.returncode, p.stderr or ''
+
+
+def readonly_dirs(path: str, limit: int = 3) -> list:
+    """Непустые каталоги внутри path без права записи (режим 500 у `_klyuch`: ключ слепой оценки запирают от правок): из них нельзя ни убрать файлы (rsync --remove-source-files → код 23),
+    ни снести дерево (shutil.rmtree → PermissionError). Права не меняем — это решение владельца. → до `limit` путей относительно path."""
+    out = []
+    for dp, dn, fn in os.walk(path, followlinks=False):
+        if (dn or fn) and not os.access(dp, os.W_OK | os.X_OK):
+            out.append(os.path.relpath(dp, path))
+            if len(out) >= limit:
+                break
+    return out
+
+
+def ro_reason(ro: list) -> str:
+    return 'внутри каталог без права записи (' + ', '.join(ro) + ') — файлы из него не убрать (rsync код 23); нужно `chmod -R u+w` этих каталогов — решение владельца'
+
+
+def rsync_cause(err: str) -> str:
+    """Причина из stderr rsync: первая строка с ошибкой; «Permission denied» — по-русски."""
+    lines = [ln.strip() for ln in (err or '').splitlines() if ln.strip().startswith('rsync')]
+    if not lines:
+        return ''
+    if any('Permission denied' in ln for ln in lines):
+        return ' (нет прав: ' + lines[0][:140] + ')'
+    return ' (' + lines[0][:160] + ')'
+
+
 def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, live=None) -> tuple[bool, str]:
     """Перенос одной папки: перепроверка → rsync → пустые каталоги → ссылка. (успех, строка). Данные удаляет только rsync после успешной копии."""
     p, n, dst = c['path'], c['name'], r['dst']
@@ -947,12 +1129,19 @@ def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, 
     free = hdd_free_gb(dst)
     if free < need:
         return False, f'❗ {n}: на HDD свободно {free:.0f} ГБ, нужно {need:.0f} — пропуск'
+    ro = readonly_dirs(p)
+    if ro:                                                           # 11.12: _klyuch (режим 500) — rsync копирует, но убрать из него исходные файлы не может → код 23 каждую ночь и недокопия на HDD
+        return False, f'❗ {n}: {ro_reason(ro)} — перенос не начат, данные на месте'
     target = os.path.join(dst, n)
-    os.makedirs(target, exist_ok=True)
+    try:
+        os.makedirs(target, exist_ok=True)
+    except OSError as e:                                             # сбой одной папки не роняет проход
+        return False, f'❗ {n}: не создать {target} ({type(e).__name__}: {str(e)[:100]}) — перенос не начат, данные на месте'
     cmd = ['rsync', '-aH', '--remove-source-files', p + '/', target + '/']
-    rc = (rsync or (lambda cm: subprocess.run(cm, capture_output=True, text=True).returncode))(cmd)
+    res = (rsync or _run_rsync)(cmd)
+    rc, err = res if isinstance(res, tuple) else (res, '')
     if rc != 0:
-        return False, f'❗ {n}: rsync вернул {rc} — ссылки нет, данные на месте и частично на HDD'
+        return False, f'❗ {n}: rsync вернул {rc}{rsync_cause(err)} — ссылки нет, данные на месте и частично на HDD'
     for dp, dn, fn in os.walk(p, topdown=False, followlinks=False):
         try:
             os.rmdir(dp)                                      # только пустой; непустой — исключение, оставляем
@@ -960,7 +1149,10 @@ def move_one(c: dict, r: dict, now: float | None = None, busy=None, rsync=None, 
             pass
     if os.path.exists(p):
         return False, f'❗ {n}: после rsync не опустела — ссылку не ставлю (разбор руками)'
-    os.symlink(target, p)
+    try:
+        os.symlink(target, p)
+    except OSError as e:
+        return False, f'❗ {n}: данные скопированы в {target}, а ссылку на старом месте не поставить ({type(e).__name__}: {str(e)[:100]}) — разбор руками'
     return True, f'{n}: перенесено → {target} ({c["total"] / GB:.2f} ГБ, освободило {c["freed"] / GB:.2f} ГБ)'
 
 
@@ -1077,7 +1269,7 @@ def big_outputs(infos: list, repo: str, r: dict) -> list:
             total, freed = sizes(full) if os.path.isdir(full) else (os.lstat(full).st_size, os.lstat(full).st_size if os.lstat(full).st_nlink == 1 else 0)
             if total >= thr:
                 rows.append({'wt': inf['path'], 'entry': n, 'kind': 'не отслеживается' if c == '??' else 'в .gitignore', 'total': total, 'freed': freed})
-    refd = repo_refs(sorted({os.path.basename(x['entry'].rstrip('/')) for x in rows}), repo, r.get('refs_exclude') or []) if rows else set()
+    refd = repo_refs(sorted({os.path.basename(x['entry'].rstrip('/')) for x in rows}), repo, r.get('refs_exclude') or [], broad=True) if rows else set()
     for x in rows:
         x['ref'] = os.path.basename(x['entry'].rstrip('/')) in refd
     rows.sort(key=lambda x: -x['freed'])
@@ -1120,14 +1312,28 @@ def worktrees_report(r: dict, repo: str, now: float | None = None, busy=None, as
     return 0
 
 
-def alert(text: str) -> None:
+def alert(text: str, tg: bool = True) -> bool:
+    """В журнал и (tg) в Telegram. Истина — доставлено или Telegram не требовался; ложь — тревога не ушла (сбой канала, исключение)."""
     try:
         sys.path.insert(0, HERE)
         import disk_guard as DG
         DG._journal(text)
-        DG._send_tg(text)
+        if tg:
+            return bool(DG._send_tg(text))
+        return True
     except Exception:
-        pass
+        return False
+
+
+def fail_alert(what: str, fails: list, argv: list) -> str:
+    """Одна строка тревоги на проход: сколько папок не обработано и почему (до 900 знаков). Повторяется каждую ночь, пока причина не снята.
+    Возвращает строку `DIGEST:!…`, если тревога не доставлена (иначе пусто). Сбой одной папки НЕ меняет код выхода: службе второй шаг (чистка второго диска) не должен отменяться из-за чужой папки. Часовой запуск (--if-low) — только в журнал, без Telegram."""
+    if not fails:
+        return ''
+    text = f'❗ {what}: не обработано {len(fails)} — ' + '; '.join(f.lstrip('❗ ') for f in fails)[:900]
+    if alert(text, tg='--if-low' not in argv):
+        return ''
+    return 'DIGEST:!' + text[:420] + ' (тревога НЕ ушла в Telegram — смотреть disk-guard.log)'      # 11.12 приёмка 62: служба зелёная, а сигнала нет — строка в сводку
 
 
 # ───────────── сторож роста (T-20261125-89, владелец TG 2769) ─────────────
@@ -1399,7 +1605,7 @@ def main(argv: list) -> int:
         pr = pg = 0
         pfails = []
         for c in hdd_todo:
-            ok_, line = prune_one(c, r)
+            ok_, line = prune_one(c, r, repo=repo)
             print('  ' + line)
             alert_line = f'логи на HDD: {line}'
             try:
@@ -1414,9 +1620,10 @@ def main(argv: list) -> int:
             elif '❗' in line:
                 pfails.append(line)
         print(f'DIGEST:логи на HDD: удалено {pr} из {len(hdd_todo)} (старше {hp_days:g} сут), освободило {pg / GB:.1f} ГБ')
-        if pfails:
-            alert('❗ удаление логов на HDD: ' + '; '.join(pfails)[:900])
-        return 1 if pfails else 0
+        undelivered = fail_alert('удаление логов на HDD', pfails, argv)
+        if undelivered:
+            print(undelivered)
+        return 0
     if not apply_:
         return 0
     moved = got = 0
@@ -1436,9 +1643,10 @@ def main(argv: list) -> int:
         print(summary)
     else:
         print(summary.replace('DIGEST:', ''))
-    if fails:
-        alert('❗ перенос логов на HDD: ' + '; '.join(fails)[:900])
-    return 1 if fails else 0
+    undelivered = fail_alert('перенос логов на HDD', fails, argv)
+    if undelivered:
+        print(undelivered)
+    return 0
 
 
 if __name__ == '__main__':
