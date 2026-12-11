@@ -654,3 +654,11 @@ def test_plavayushchij_popytka_kladetsya_v_tovar_a_ne_v_dop():
             return gen0(t, k)
         R.vypolnit([N1], kont(d), CFG, {**p, 'gen': (gen, '1'), '_povtor': reshit_zerno}, log=tihij)
         assert vidno == [({}, False, False), ({'rychag': 'zerno_formy', 'seed_formy_plus': 1}, False, False)], vidno
+
+
+def test_shagi_json_popytka_po_resheniyu_94():
+    """Приёмка 94 P1-1: у шагов в боевом shagi.json — поле `popytka` (ключи плоского договора, входящие в хеш шага)."""
+    cfg = R.zagruzit_konfig()
+    ozhid = {"put": ["put", "foto_glavnoe"], "gen": ["put", "foto_glavnoe", "seed_formy_plus", "seed_tekstury_plus"], "forma": ["povorot_kodom"],
+             "cvet": ["chasti_po_materialam", "seed_tekstury_plus"], "upak": ["stupen_upak"]}
+    assert {k: v.get("popytka") for k, v in cfg["shagi"].items() if k in ozhid} == ozhid
