@@ -272,13 +272,12 @@ def test_peredelka_forma_potom_gotovo():
 
 
 def test_peredelka_hesh_vhoda_s_parametrami():
-    t = K.Tovar(N1, '/x', {})
-    k1, k2 = K.Kontekst('/p'), K.Kontekst('/p', dop={'popytka': {'gen': {'zerno': 1}}})
+    t1, t2, t3 = K.Tovar(N1, '/x', {}), K.Tovar(N1, '/x', {}, popytka={'gen': {'zerno': 1}}), K.Tovar(N1, '/x', {}, popytka={'put': {'foto': 2}})
+    k = K.Kontekst('/p')
     sh = CFG['shagi']['gen']
-    assert R.vhod_shaga('gen', sh, '1', t, None, k1) != R.vhod_shaga('gen', sh, '1', t, None, k2), 'параметры gen меняют хеш gen'
-    assert R.vhod_shaga('put', CFG['shagi']['put'], '1', t, None, k1) == R.vhod_shaga('put', CFG['shagi']['put'], '1', t, None, k2), 'а хеш put — нет (его параметров нет)'
-    k3 = K.Kontekst('/p', dop={'popytka': {'put': {'foto': 2}}})
-    assert R.vhod_shaga('put', CFG['shagi']['put'], '1', t, None, k1) != R.vhod_shaga('put', CFG['shagi']['put'], '1', t, None, k3)
+    assert R.vhod_shaga('gen', sh, '1', t1, None, k) != R.vhod_shaga('gen', sh, '1', t2, None, k), 'параметры gen меняют хеш gen'
+    assert R.vhod_shaga('put', CFG['shagi']['put'], '1', t1, None, k) == R.vhod_shaga('put', CFG['shagi']['put'], '1', t2, None, k), 'а хеш put — нет (его параметров нет)'
+    assert R.vhod_shaga('put', CFG['shagi']['put'], '1', t1, None, k) != R.vhod_shaga('put', CFG['shagi']['put'], '1', t3, None, k)
 
 
 def test_peredelka_ne_godem_i_limity():
@@ -353,6 +352,107 @@ def test_peredelka_vyklyuchena_pri_12_i_v_suho():
         assert vyzovy == [], 'dop.peredelka=false выключает'
         s = R.vypolnit([N2], kont(d), CFG, shagi_peredelki(zerno_nuzhno=9), log=tihij)      # povtor.py ещё нет в сборке — «не годен: переделка не подключена»
         assert 'не подключена' in s['tovary'][N2]['prichina'] or 'не годен' in s['tovary'][N2]['prichina']
+
+
+def nomera_n(n):
+    return [f'112923:{10588882839817258200 + i}' for i in range(n)]
+
+
+def shagi_paket(zerno_nuzhno=0, vyzovy=None, propusti=(), upadi=False, dollary=0.05):
+    """gen с run_paket: пишет, сколько товаров в каждом вызове пакета; forma отказывает, пока зерно товара < нужного."""
+    vyzovy = [] if vyzovy is None else vyzovy
+    p = shagi_peredelki(zerno_nuzhno)
+
+    def zerno(t):
+        return (t.popytka or {}).get('gen', {}).get('zerno', 0)
+
+    def gen_paket(tovary, k):
+        vyzovy.append([t.nomer for t in tovary])
+        if upadi:
+            raise RuntimeError('группа не поднялась')
+        out = {}
+        for t in tovary:
+            if t.nomer in propusti:
+                continue
+            CHISLO['gen'] += 1
+            out[t.nomer] = K.Rezultat('proshla', vyhod={'glb_syroy': _zap(t.novyj_put('glb_syroy'), f'glb:zerno{zerno(t)}')}, dollary=dollary, pasport={'gen': {'seed': 42 + zerno(t)}})
+        return out
+    return {**p, 'gen': (p['gen'][0], '1', None, gen_paket)}, vyzovy
+
+
+def test_paket_8_tovarov_odin_vyzov():
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        podmena, vyzovy = shagi_paket()
+        nom = nomera_n(8)
+        s = R.vypolnit(nom, kont(d), CFG, podmena, log=tihij)
+        assert vyzovy == [nom], 'один запуск gen на все 8 (а не 8 холодных стартов)'
+        assert CHISLO['put'] == 8 and CHISLO['forma'] == 8 and s['itogi'] == {'gotovo': 8}, (CHISLO, s['itogi'])
+        for n in nom:
+            p = P.Pasport.otkryt(K.papka_tovara(d, n), n)
+            z = p.zapis('gen')
+            assert z['status'] == 'proshla' and abs(p.d['dollary_vsego'] - 0.05) < 1e-9, z
+        assert abs(s['potracheno'] - 0.4) < 1e-9
+        R.vypolnit(nom, kont(d), CFG, podmena, log=tihij)
+        assert len(vyzovy) == 1, 'повтор команды — пачки нет, 0 долл.'
+
+
+def test_paket_porjadok_shagov_a_ne_tovarov():
+    """Шаги идут «все товары → шаг» : put у всех до первого gen."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        sled = []
+        podmena, _ = shagi_paket()
+        put0, gen0, forma0 = podmena['put'][0], podmena['gen'][3], podmena['forma'][0]
+        podmena['put'] = (lambda t, k: (sled.append('put'), put0(t, k))[1], '1')
+        podmena['forma'] = (lambda t, k: (sled.append('forma'), forma0(t, k))[1], '1')
+        podmena['gen'] = (podmena['gen'][0], '1', None, lambda ts, k: (sled.append('PAKET'), gen0(ts, k))[1])
+        R.vypolnit(nomera_n(3), kont(d), CFG, podmena, log=tihij)
+        assert sled == ['put'] * 3 + ['PAKET'] + ['forma'] * 3, sled
+
+
+def test_paket_sboi_i_potolok():
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        nom = nomera_n(4)
+        podmena, vyzovy = shagi_paket(propusti=(nom[1],))
+        s = R.vypolnit(nom, kont(d), CFG, podmena, log=tihij)
+        assert 'не вернул результата' in P.Pasport.otkryt(K.papka_tovara(d, nom[1]), nom[1]).zapis('gen')['prichina'] and s['itogi'] == {'gotovo': 3, 'ne_provereno': 1}, s['itogi']
+    with remlab_tmp.tmpdir('konv-') as d:
+        podmena, vyzovy = shagi_paket(upadi=True)
+        s = R.vypolnit(nomera_n(3), kont(d), CFG, podmena, log=tihij)
+        assert s['po_shagam']['gen'] == {'ne_provereno': 3} and 'proshla' not in s['po_shagam']['gen'] and s['potracheno'] == 0 and len(vyzovy) == 1, s['po_shagam']
+        assert 'сбой пакета' in P.Pasport.otkryt(K.papka_tovara(d, nomera_n(3)[0]), nomera_n(3)[0]).zapis('gen')['prichina']
+    with remlab_tmp.tmpdir('konv-') as d:
+        # потолок 0.25 при оценке 0.1 на товар: в пачку берутся только те, на кого денег хватает; остальным — ne_provereno «потолок»
+        podmena, vyzovy = shagi_paket()
+        nom = nomera_n(4)
+        s = R.vypolnit(nom, K.Kontekst(d, versiya_koda='t', potolok=0.25), CFG, podmena, log=tihij)
+        assert vyzovy == [nom[:2]], vyzovy
+        assert 'потолок' in P.Pasport.otkryt(K.papka_tovara(d, nom[2]), nom[2]).zapis('gen')['prichina']
+    with remlab_tmp.tmpdir('konv-') as d:
+        podmena, vyzovy = shagi_paket()
+        R.vypolnit(nomera_n(3), kont(d, suho=True), CFG, podmena, log=tihij)
+        assert vyzovy == [], '--suho пачку не зовёт'
+
+
+def test_paket_peredelka_krugami():
+    """3 товара: у двух форма отказывает (дыра) → вторая попытка у них ВМЕСТЕ — один вызов пакета на двоих, с их собственными параметрами."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        nom = nomera_n(3)
+        podmena, vyzovy = shagi_paket(zerno_nuzhno=1)
+        forma0 = podmena['forma'][0]
+        plohie = set(nom[:2])
+        podmena['forma'] = (lambda t, k: forma0(t, k) if t.nomer in plohie else K.Rezultat('proshla', vyhod={'glb': _zap(t.novyj_put('glb'), 'итог')}), '1')
+        s = R.vypolnit(nom, kont(d), CFG, {**podmena, '_povtor': reshit_zerno}, log=tihij)
+        assert vyzovy == [nom, nom[:2]], vyzovy
+        assert s['itogi'] == {'gotovo': 3} and s['tovary'][nom[0]]['popytok'] == 1 and s['tovary'][nom[2]]['popytok'] == 0, s['tovary']
+        assert P.Pasport.otkryt(K.papka_tovara(d, nom[0]), nom[0]).d['gen']['seed'] == 43
 
 
 def test_potolok_na_papku_a_ne_na_zapusk():
