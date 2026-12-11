@@ -200,29 +200,86 @@ def test_shag_storozh_vral_o_razmere_vse_ravno_ne_proshla(tmp_path):
     assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_RAZMER and 'glb_tel' not in r['vyhod']
 
 
-def test_shag_ssim_nizkiy_idet_po_lestnice_tekstur(tmp_path):
-    low = {'status': U.NE_PROSHLA, 'prichina': U.P_SSIM, 'ssim_min': 0.90, 'tekstur': 1, 'po_tekstoram': [0.90]}
-    good = {'status': U.PROSHLA, 'prichina': '', 'ssim_min': 0.97, 'tekstur': 1, 'po_tekstoram': [0.97]}
-    f = Fakes(ssims=[low, good])
+LOW = {'status': U.NE_PROSHLA, 'prichina': U.P_SSIM, 'ssim_min': 0.90, 'tekstur': 1, 'po_tekstoram': [0.90]}
+GOOD = {'status': U.PROSHLA, 'prichina': '', 'ssim_min': 0.97, 'tekstur': 1, 'po_tekstoram': [0.97]}
+RUCHKA = [{'где': 'ручка на фасаде', 'размер_см': [1.5, 6.0]}]
+
+
+class Lestnitsa(Fakes):
+    """shrink отвечает по списку: True — копия влезла и деталь цела, False — деталь пропала (или не влезло, если lost=None)."""
+
+    def __init__(self, otvety, lost=RUCHKA, **kw):
+        super().__init__(**kw)
+        self.otvety, self.lost_ = list(otvety), lost
+
+    def shrink(self, src, dst, limit):
+        self.shrink_calls.append(limit)
+        if self.otvety.pop(0):
+            open(dst, 'wb').write(b'x' * self.size)
+            return {'ok': True, 'ratio': 0.7, 'error': None, 'bytes': self.size, 'tried': [{}], 'lost': None}
+        return {'ok': False, 'ratio': None, 'error': None, 'bytes': None, 'tried': [{}] * 3, 'lost': self.lost_}
+
+
+def test_stupeni_po_umolchaniyu_tri_tekstura_ubyvaet_2048_1024():
+    assert len(U.STUPENI) == U.MAX_STUPENEY == 3
+    assert [s for s, _ in U.STUPENI] == [2048, 1536, 1024] and U.STUPENI[0][0] == 2048 and U.STUPENI[-1][0] == 1024
+
+
+def test_otkaz_pervoj_stupeni_vtoraya_stupen_tekstura_men_she_proshla(tmp_path):
+    f = Lestnitsa([False, True], ssims=[GOOD])
     r, _ = _go(tmp_path, f)
-    assert r['status'] == U.PROSHLA and f.opt_calls == [U.TEX_LADDER[0], U.TEX_LADDER[1]] and len(r['popytki']) == 2 and r['chisla']['kachestvo_jpeg'] == U.TEX_LADDER[1][1]
+    assert r['status'] == U.PROSHLA and f.opt_calls == [U.STUPENI[0], U.STUPENI[1]]            # деталь пропала → текстура 2048 → 1536
+    assert r['chisla']['stupen'] == 2 and r['chisla']['storona_tekstur'] == 1536 and r['detali'] == []
+    assert [x['stupen'] for x in r['popytki']] == [1, 2] and r['popytki'][0]['prichina'] == U.P_DETAL and r['popytki'][1]['ok']
 
 
-def test_shag_ssim_nizkiy_na_vseh_stupenyah_ne_proshla_telefon_ne_delaetsya(tmp_path):
-    low = {'status': U.NE_PROSHLA, 'prichina': U.P_SSIM, 'ssim_min': 0.90, 'tekstur': 1, 'po_tekstoram': [0.90]}
-    f = Fakes(ssims=[low])
+def test_otkaz_dvuh_stupenej_tretya_1024_proshla(tmp_path):
+    f = Lestnitsa([False, False, True], ssims=[GOOD])
     r, _ = _go(tmp_path, f)
-    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_SSIM and len(f.opt_calls) == len(U.TEX_LADDER) and 'glb_tel' not in r['vyhod']
+    assert r['status'] == U.PROSHLA and [c[0] for c in f.opt_calls] == [2048, 1536, 1024] and r['chisla']['storona_tekstur'] == 1024
+    assert 'glb' in r['vyhod'] and 'glb_tel' in r['vyhod']
 
 
-def test_shag_sleduyushchaya_stupen_ne_vlezla_prichina_ostayotsya_ssim(tmp_path):
-    low = {'status': U.NE_PROSHLA, 'prichina': U.P_SSIM, 'ssim_min': 0.90, 'tekstur': 1, 'po_tekstoram': [0.90]}
+def test_otkaz_vseh_tryoh_stupenej_ne_proshla_prichina_detal_ne_chetvyortogo_shaga(tmp_path):
+    f = Lestnitsa([False, False, False, True, True], ssims=[GOOD])
+    r, dst = _go(tmp_path, f)
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_DETAL and len(f.opt_calls) == 3 == len(f.shrink_calls)     # больше трёх ступеней не бывает
+    assert r['detali'] == ['ручка на фасаде [1.5, 6.0]'] and 'glb' not in r['vyhod'] and 'glb_tel' not in r['vyhod'] and not dst.exists()
 
-    class F2(Fakes):
-        def shrink(self, src, dst, limit):
-            return super().shrink(src, dst, limit) if len(self.shrink_calls) < 1 else (self.shrink_calls.append(limit) or {'ok': False, 'lost': None, 'tried': []})
-    r, _ = _go(tmp_path, F2(ssims=[low]))
-    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_SSIM
+
+def test_stupeni_parametrom_i_potolok_tri(tmp_path):
+    f = Lestnitsa([False, True], ssims=[GOOD])
+    r, _ = _go(tmp_path, f, stupeni=((2048, 82), (1024, 70)))
+    assert [c for c in f.opt_calls] == [(2048, 82), (1024, 70)] and r['status'] == U.PROSHLA
+    f = Lestnitsa([False] * 6, ssims=[GOOD])
+    (tmp_path / 'b').mkdir()
+    _go(tmp_path / 'b', f, stupeni=((4096, 90), (2048, 82), (1536, 80), (1024, 78), (512, 70)))
+    assert len(f.opt_calls) == 3                                                                # лишние ступени параметра режутся до трёх
+
+
+def test_otkaz_po_razmeru_tozhe_idet_vniz_po_lestnice(tmp_path):
+    f = Lestnitsa([False, True], lost=None, ssims=[GOOD])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.PROSHLA and r['popytki'][0]['prichina'] == U.P_RAZMER
+
+
+def test_ssim_nizkiy_perepro_buet_to_zhe_storonu_s_kachestvom_vyshe_i_prohodit(tmp_path):
+    f = Lestnitsa([True, True], ssims=[LOW, GOOD])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.PROSHLA and f.opt_calls == [(2048, 82), (2048, 92)] and r['chisla']['kachestvo_jpeg'] == 92
+    assert [x['stupen'] for x in r['popytki']] == [1, 1]                # это не новая ступень, а перепробовка той же
+
+
+def test_ssim_nizkiy_dazhe_s_kachestvom_vyshe_ne_proshla_i_ne_spuskaetsya_po_tekstury(tmp_path):
+    f = Lestnitsa([True, True], ssims=[LOW])
+    r, _ = _go(tmp_path, f)
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_SSIM and f.opt_calls == [(2048, 82), (2048, 92)] and 'glb_tel' not in r['vyhod']
+
+
+def test_ssim_perepro_buet_ne_vlezla_ostayotsya_pervaya_kopiya_i_ssim_nizkiy(tmp_path):
+    f = Lestnitsa([True, False], ssims=[LOW])
+    r, dst = _go(tmp_path, f)
+    assert r['status'] == U.NE_PROSHLA and r['prichina'] == U.P_SSIM and r['chisla']['ssim_min'] == 0.90
 
 
 def test_shag_ne_provereno_ne_stanovitsya_proshla(tmp_path):
@@ -261,4 +318,4 @@ def test_nastoyashchiy_phone_i_shrink_podklyucheny_po_umolchaniyu():
     import detail_guard as DG
     import phone_copy as PC
     assert callable(DG.shrink_keep_details) and callable(PC.make) and callable(RM.optimise)
-    assert json.dumps(U.TEX_LADDER)                             # лестница текстур — кортежи (сторона, качество)
+    assert json.dumps(U.STUPENI)                                # лестница — кортежи (сторона, качество)

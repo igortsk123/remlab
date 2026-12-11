@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,6 +28,7 @@ if ASSETS not in sys.path:
 
 FRONT_ELEV = 0                 # вид «перед» строго спереди: 12° сверху давали ложную «крышку» на корпусе (владелец/директор 11.12)
 FRONT_NAME = 'перед'
+JPEG_Q = 92                    # лист в паспорте — JPEG (имя `list` в договоре — list.jpg); качество — чтобы глаз видел ткань
 THREE_VERSION = '0.186.1'      # версия three.js тура — проверяется по правилам листа (libs.three), расхождение → «не проверено»
 
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = 'proshla', 'ne_proshla', 'ne_provereno', 'ne_primenyaetsya'
@@ -99,11 +101,22 @@ def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=N
 
 
 def run(tovar, kontekst=None):
-    """Шаг по договору частей (`kontrakt.py`): вход — `glb` (основная копия после упаковки) и `rgba` (фото-вырезка), выход — `list`. Паспорт не пишет."""
-    from . import kontrakt as K  # noqa: PLC0415 — договор приходит с каркасом р.8
-    papka = os.path.join(tovar.papka, 'list') if hasattr(tovar, 'papka') else os.path.dirname(tovar.fayl('glb'))
-    r = sdelat_list(tovar.fayl('glb'), tovar.fayl('rgba'), papka, az=float(getattr(kontekst, 'az', 0.0) or 0.0))
-    return K.Rezultat(status=r['status'], prichina=r['prichina'], chisla=r['chisla'], vyhod=r['vyhod'], vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0)
+    """Шаг по договору частей (`kontrakt.py`): вход — `glb` (основная копия после упаковки) и `rgba` (фото-вырезка), выход — `list` (JPEG, имя из договора). Паспорт не пишет.
+    Рисует во временной папке, в папку товара кладёт один файл; не нарисовалось — `ne_provereno` без файлов."""
+    from . import kontrakt as K  # noqa: PLC0415
+    try:
+        glb, foto = tovar.fayl('glb'), tovar.fayl('rgba')
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    from PIL import Image
+    with tempfile.TemporaryDirectory(prefix='list-', dir=os.environ.get('SLIM_TMP') or None) as td:
+        r = sdelat_list(glb, foto, td, az=float(((getattr(kontekst, 'dop', None) or {}).get('az')) or 0.0))
+        vyhod = {}
+        if r['status'] == PROSHLA:
+            dst = tovar.novyj_put('list')
+            Image.open(r['vyhod']['list'][0]).convert('RGB').save(dst, 'JPEG', quality=JPEG_Q)
+            vyhod = {'list': dst}
+    return K.Rezultat(status=r['status'], prichina=r['prichina'], chisla=r['chisla'], vyhod=vyhod, vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0).proverit()
 
 
 def main(argv: list) -> int:

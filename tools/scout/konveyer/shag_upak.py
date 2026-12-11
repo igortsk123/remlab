@@ -21,6 +21,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import time
 
 import numpy as np
@@ -32,7 +33,10 @@ if ASSETS not in sys.path:
 
 LIMIT_BYTES = 5_000_000                       # предел плана P0-7: один на основную копию («5 МБ» = 5 000 000 байт, не 5 МиБ)
 SSIM_MIN = 0.95                               # сжатая и несжатая картинка цвета не расходятся сильнее
-TEX_LADDER = ((2048, 82), (2048, 92), (4096, 90))   # (сторона, качество JPEG): если SSIM низкий — следующая ступень, пока файл влезает в предел
+STUPENI = ((2048, 82), (1536, 80), (1024, 78))   # лестница при ОТКАЗЕ (совет 91): (сторона текстуры, качество JPEG); дальше по ней — меньше места под текстуру, больше граней, пока деталь не сохранится
+MAX_STUPENEY = 3                              # не больше трёх ступеней на товар (совет 91); больше задаёт только параметр `stupeni`, и он тоже режется до этого числа
+SSIM_Q_UP = 10                                # SSIM низкий на ступени — одна перепробовка той же стороны с качеством выше на столько (не ниже по лестнице: ткань хуже не станет лучше)
+SSIM_Q_MAX = 95
 SSIM_SIDE = 1024                              # обе картинки приводятся к этой стороне перед сравнением (скорость; мелкий рисунок ткани живёт и на 1024)
 SSIM_WIN = 7                                  # окно, как у skimage.metrics.structural_similarity по умолчанию
 
@@ -135,11 +139,23 @@ def ssim_glb(before: str, after: str) -> dict:
 
 # ---------- упаковка ----------
 
-def _tmp_dir(dst: str) -> str:
-    return os.environ.get('SLIM_TMP') or os.path.dirname(os.path.abspath(dst))
+def _tmp_dir():
+    """Где лежит промежуточный файл упаковки (≈ размер несжатой модели): SLIM_TMP, иначе TMPDIR. Не папка товара — там остаются только файлы шага."""
+    return os.environ.get('SLIM_TMP') or None
 
 
-def upakovat(src: str, dst: str, limit: int = LIMIT_BYTES, ladder: tuple = TEX_LADDER, optimise=None, shrink=None, ssim=None, phone=None) -> dict:
+def upakovat(src: str, dst: str, limit: int = LIMIT_BYTES, stupeni: tuple = STUPENI, optimise=None, shrink=None, ssim=None, phone=None) -> dict:
+    """Обёртка: считает `_upakovat`, потом убирает свой промежуточный файл `<dst>.try.glb`."""
+    try:
+        return _upakovat(src, dst, limit, stupeni, optimise, shrink, ssim, phone)
+    finally:
+        try:
+            os.remove(dst + '.try.glb')
+        except OSError:
+            pass
+
+
+def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone) -> dict:
     """Основная копия + SSIM + телефон. Параметры `optimise`, `shrink`, `ssim`, `phone` — подмена для тестов (по умолчанию настоящие `runtime_mesh.optimise`,
     `detail_guard.shrink_keep_details`, `ssim_glb`, `phone_copy.make`). Возврат: {status, prichina, chisla{}, vyhod{}, popytki[], detali[]}."""
     t0 = time.time()
@@ -157,30 +173,41 @@ def upakovat(src: str, dst: str, limit: int = LIMIT_BYTES, ladder: tuple = TEX_L
     ssim = ssim or ssim_glb
     data = open(src, 'rb').read()
     res['chisla']['bytes_vhod'] = len(data)
-    ssim_row = None
-    for i, (side, q) in enumerate(ladder):
+    stupeni = tuple(stupeni)[:MAX_STUPENEY]
+    res['chisla']['stupeni_dopusk'] = len(stupeni)
+
+    def popytka(side, q, nomer):
+        """Одна упаковка: текстуры (side, q) → сторож деталей → предел. → (r сторожа, строка попытки)."""
         out, _info = optimise(data, side, q)
-        tmp = os.path.join(_tmp_dir(dst), os.path.basename(dst) + '.tmp.glb')
-        open(tmp, 'wb').write(out)
-        r = shrink(tmp, dst, limit)
-        row = {'storona': side, 'kachestvo': q, 'ok': bool(r['ok']), 'bayt': r.get('bytes'), 'dolya_granej': r.get('ratio'), 'lest_shagov': len(r.get('tried') or [])}
+        with tempfile.TemporaryDirectory(prefix='upak-', dir=_tmp_dir()) as td:
+            tmp = os.path.join(td, 'tekstury.glb')
+            open(tmp, 'wb').write(out)
+            r = shrink(tmp, dst, limit)
+        row = {'stupen': nomer, 'storona': side, 'kachestvo': q, 'ok': bool(r['ok']), 'bayt': r.get('bytes'), 'dolya_granej': r.get('ratio'), 'lest_shagov': len(r.get('tried') or [])}
         if not r['ok']:
-            lost = r.get('lost')
-            row['prichina'] = P_DETAL if lost else P_RAZMER
-            res['popytki'].append(row)
-            res['detali'] = [f"{x.get('где')} {x.get('размер_см')}" for x in (lost or [])]
-            # на первой ступени — это причина шага; на следующей (ступень текстур выше не влезла) настоящая причина прежняя — ssim
-            res['status'], res['prichina'] = NE_PROSHLA, (row['prichina'] if i == 0 else P_SSIM)
-            break
-        ssim_row = ssim(src, dst)
-        row['ssim'] = ssim_row.get('ssim_min')
+            row['prichina'] = P_DETAL if r.get('lost') else P_RAZMER
         res['popytki'].append(row)
-        res['chisla'].update(bytes=r['bytes'], dolya_granej=r['ratio'], ssim_min=ssim_row.get('ssim_min'), tekstur=ssim_row.get('tekstur'), ssim_po_tekstoram=ssim_row.get('po_tekstoram'),
-                             storona_tekstur=side, kachestvo_jpeg=q)
-        res['status'], res['prichina'] = ssim_row['status'], ssim_row['prichina']
-        if ssim_row['status'] != NE_PROSHLA:            # прошла / не проверено / не применяется — дальше по лестнице текстур не идём; не прошла — ступень качества выше
-            break
-    have = bool(res['popytki']) and res['popytki'][-1]['ok'] and os.path.exists(dst)
+        return r, row
+
+    for i, (side, q) in enumerate(stupeni, 1):
+        r, row = popytka(side, q, i)
+        if not r['ok']:                                  # деталь пропала / не влезло → следующая ступень: текстура меньше, граней больше
+            res['status'], res['prichina'] = NE_PROSHLA, row['prichina']
+            res['detali'] = [f"{x.get('где')} {x.get('размер_см')}" for x in (r.get('lost') or [])]
+            continue
+        res['detali'] = []
+        sr = ssim(src, dst)
+        row['ssim'] = sr.get('ssim_min')
+        if sr['status'] == NE_PROSHLA and q + SSIM_Q_UP <= SSIM_Q_MAX:    # ткань испорчена сжатием: та же сторона, качество выше (одна перепробовка)
+            r2, row2 = popytka(side, q + SSIM_Q_UP, i)
+            if r2['ok']:
+                r, row, sr = r2, row2, ssim(src, dst)
+                row['ssim'] = sr.get('ssim_min')
+        res['chisla'].update(bytes=r['bytes'], dolya_granej=r['ratio'], ssim_min=sr.get('ssim_min'), tekstur=sr.get('tekstur'), ssim_po_tekstoram=sr.get('po_tekstoram'),
+                             storona_tekstur=row['storona'], kachestvo_jpeg=row['kachestvo'], stupen=i)
+        res['status'], res['prichina'] = sr['status'], sr['prichina']
+        break                                            # прошла / не проверено / не применяется / SSIM низкий — дальше вниз по текстурам не идём (ткань хуже не станет лучше)
+    have = any(x['ok'] for x in res['popytki']) and os.path.exists(dst)      # dst — последняя удавшаяся копия (неудавшаяся его не трогает)
     if have:
         res['vyhod']['glb'] = [dst, sha256_file(dst)]
         res['chisla']['bytes'] = os.path.getsize(dst)
@@ -200,13 +227,23 @@ def upakovat(src: str, dst: str, limit: int = LIMIT_BYTES, ladder: tuple = TEX_L
 
 
 def run(tovar, kontekst=None):
-    """Шаг по договору частей (`kontrakt.py`): вход — файл `glb_cvet` (несжатый, цвет принят), выход — `glb` и `glb_tel` в папке товара. Паспорт не пишет."""
-    from . import kontrakt as K  # noqa: PLC0415 — договор приходит с каркасом р.8
-    src = tovar.fayl('glb_cvet')
-    dst = os.path.join(tovar.papka, 'upak', 'model.glb') if hasattr(tovar, 'papka') else os.path.splitext(src)[0] + '-upak.glb'
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    r = upakovat(src, dst)
-    return K.Rezultat(status=r['status'], prichina=r['prichina'], chisla=r['chisla'], vyhod=r['vyhod'], vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0)
+    """Шаг по договору частей (`kontrakt.py`): вход — `glb_cvet` (несжатый, цвет принят), выход — `glb` и `glb_tel` в папке товара. Паспорт не пишет.
+    Файлы отдаются только при `proshla`/`ne_primenyaetsya`: «не проверено» и отказ не выглядят готовыми (договор: ne_provereno без файлов)."""
+    from . import kontrakt as K  # noqa: PLC0415
+    try:
+        src = tovar.fayl('glb_cvet')
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    r = upakovat(src, tovar.novyj_put('glb'), stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
+    vyhod = dict(r['vyhod']) if r['status'] in (PROSHLA, NE_PRIMENYAETSYA) else {}
+    prichina = r['prichina'] or ''
+    if r['status'] != PROSHLA and not prichina.strip():
+        prichina = 'ssim не посчитан' if r['status'] == NE_PROVERENO else 'проверка не нужна'
+    if r['detali']:
+        prichina += ': ' + '; '.join(r['detali'])
+    popytki = [f"ступень {x['stupen']}: текстуры {x['storona']}/q{x['kachestvo']}, доля граней {x['dolya_granej']}: " + ('влезло' if x['ok'] else str(x.get('prichina')))
+               + (f", ssim {x['ssim']}" if x.get('ssim') is not None else '') for x in r['popytki']]
+    return K.Rezultat(status=r['status'], prichina=prichina, chisla=r['chisla'], vyhod=vyhod, vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0, popytki=popytki).proverit()
 
 
 def main(argv: list) -> int:
