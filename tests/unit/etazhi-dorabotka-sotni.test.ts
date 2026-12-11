@@ -265,7 +265,8 @@ function ekran(over: Partial<OpciiFoto> = {}) {
   const sdelat = ((src: string, alt: string, v: Vybor, o?: { kolca?: Dolya[] }) => { calls.push({ src, alt, v, o }); return new FEl("div"); }) as never;
   const o: OpciiFoto = {
     box: box as unknown as HTMLElement, alt: "e001", foto: "https://x/img/e001-list.jpg", naFoto: { x: 0.1, y: 0.2, w: 0.3, h: 0.4 },
-    bylo: [urov("L0", "План")], stalo: [urov("L0", "План")], oblast: { x1: 1, y1: 1, x2: 3, y2: 2 }, uroven: "L0", izmeneniya: [],
+    bylo: [urov("L0", "План")], stalo: [urov("L0", "План")], oblast: { x1: 1, y1: 1, x2: 3, y2: 2 }, uroven: "L0",
+    izmeneniya: [{ uroven: "L0", vid: "stena", chto: "izmeneno", v_ramke: true, bylo: [[1, 1], [2, 1]], stalo: [[1, 1.5], [2, 1.5]] }],
     zametka: null, ostavit: vi.fn(), otmenit: vi.fn(), eshche: vi.fn(), sdelat, ...over,
   };
   ekranSravnenieFoto(o);
@@ -312,6 +313,15 @@ describe("«Было — ваш лист» | «Стало — план посл�
     expect(o.otmenit).toHaveBeenCalledTimes(1);
     expect(box.knopki("Доработать ещё")[0]!.attrs.disabled).toBeDefined();
     expect(box.deep().some((e) => e.text === "На сегодня доработок больше нет")).toBe(true);
+  });
+  it("ничего не изменено: нет «Оставить», «Отменить» и «Стало | Прежний план»; есть «Доработать ещё» и «Закрыть» (закрыть = отменить задание)", () => {
+    const { box, o } = ekran({ izmeneniya: [] });
+    for (const t of ["Оставить", "Отменить", "Прежний план"]) expect(box.knopki(t)).toHaveLength(0);
+    expect(box.knopki("Стало").filter((b) => b.parent?.attrs["aria-label"] === "Стало или прежний план")).toHaveLength(0);
+    expect(box.knopki("Доработать ещё")).toHaveLength(1);
+    box.knopki("Закрыть")[0]!.click();
+    expect(o.otmenit).toHaveBeenCalledTimes(1);
+    expect(box.deep().some((e) => e.text.startsWith("Ничего не изменено"))).toBe(true);
   });
   it("изменено вне рамки — кнопка с числом из списка сервера; пустой список — кнопки нет", () => {
     expect(ekran().box.deep().some((e) => e.text.startsWith("Изменено вне рамки"))).toBe(false);

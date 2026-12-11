@@ -137,6 +137,18 @@ export function prichinaOtkaza(prichina: string | null | undefined): string | nu
 
 export const NICHEGO = "Ничего не изменено";
 
+/** В заметке нейросети комнаты названы служебно («r4 (помещение 4)») — человеку нужно название с плана: «Санузел». Номера, которого нет на плане, — просто «комната». */
+export function nazvaniyaVmestoNomerov(tekst: string, plan: unknown): string {
+  const imena = new Map<string, string>();
+  for (const lv of (plan as Plan | null)?.levels ?? []) {
+    for (const r of lv.rooms ?? []) {
+      const id = (r as { id?: unknown }).id, imya = typeof r.name === "string" ? r.name.trim() : "";
+      if (typeof id === "string" && imya) imena.set(id.toLowerCase(), imya);
+    }
+  }
+  return tekst.replace(/\b[rR](\d+)\b(?:\s*\((?:помещени[еяю]|комнат[аыу])\s*\d+\))?/g, (_v, n: string) => (imena.has(`r${n}`) ? `«${imena.get(`r${n}`)!}»` : "комната"));
+}
+
 /** До 140 знаков по границе предложения (иначе по слову с «…»): строка под планом одна и короткая. */
 function korotko(s: string, max = 140): string {
   if (s.length <= max) return s;
@@ -153,7 +165,7 @@ export function strokaIzmenenij(list: Izmenenie[] | undefined, planNovyj: unknow
   const spisok = list ?? [];
   if (!spisok.length) {
     const zametka = (planNovyj as Plan | null)?.meta?.notes;
-    const syroe = typeof zametka === "string" ? zametka.trim().replace(/\s+/g, " ").replace(/^доработка:\s*изменений нет\.?\s*/i, "") : "";
+    const syroe = typeof zametka === "string" ? nazvaniyaVmestoNomerov(zametka.trim().replace(/\s+/g, " ").replace(/^доработка:\s*изменений нет\.?\s*/i, ""), planNovyj) : "";
     return `${NICHEGO}: ${syroe ? korotko(syroe) : "нейросеть оставила план как был"}`;
   }
   const frazy = spisok.map((i) => fraza(i, planNovyj, planStaryj)).filter((f, k, a) => a.indexOf(f) === k);

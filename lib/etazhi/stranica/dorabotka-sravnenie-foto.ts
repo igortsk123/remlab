@@ -29,6 +29,7 @@ export function ekranSravnenieFoto(o: OpciiFoto, vybran: string | null = o.urove
   const novyj = o.stalo.find((u) => u.id === vybran) ?? o.stalo[0]!;
   const staryj = o.bylo.find((u) => u.id === novyj.id) ?? o.bylo[0]!;
   const spisok: Izmenenie[] = o.izmeneniya ?? [];
+  const nichego = spisok.length === 0;
   const vb = union(viewBoxOf(staryj.svg)!, viewBoxOf(novyj.svg)!);
   const ves = o.oblast === "ves_plan";
   const zdes = !o.uroven || novyj.id === o.uroven;
@@ -76,13 +77,14 @@ export function ekranSravnenieFoto(o: OpciiFoto, vybran: string | null = o.urove
       ...o.stalo.map((x) => knopka(x.name, () => { o.box.replaceChildren(); ekranSravnenieFoto(o, x.id, vid); }, { "aria-pressed": String(x.id === novyj.id) }))) : null,
     el("div", { class: "perekl", role: "group", "aria-label": "Было или стало" }, bB, bS),
     para,
-    el("div", { class: "dr etazhi", role: "group", "aria-label": "Стало или прежний план" }, kS, kP),
+    // ничего не изменилось: сравнивать нечего и «оставлять» нечего — только «Доработать ещё» и «Закрыть»
+    nichego ? null : el("div", { class: "dr etazhi", role: "group", "aria-label": "Стало или прежний план" }, kS, kP),
     el("p", { class: "izm-stroka", role: "status" }, strokaIzmenenij(spisok, o.planStalo, o.planBylo)),
     vne.length ? knopka(`Изменено вне рамки: ${vne.length} · показать`, pokazatVne, { class: "vne" }) : null,
     el("div", { class: "dr srav-kn" },
-      knopka("Оставить", o.ostavit, { class: "dgl" }),
-      knopka("Отменить", o.otmenit),
-      knopka("Доработать ещё", o.eshche, { disabled: !!o.zametka, title: o.zametka })),
+      ...(nichego ? [] : [knopka("Оставить", o.ostavit, { class: "dgl" }), knopka("Отменить", o.otmenit)]),
+      knopka("Доработать ещё", o.eshche, { disabled: !!o.zametka, title: o.zametka }),
+      ...(nichego ? [knopka("Закрыть", o.otmenit)] : [])),
     o.zametka ? el("div", { class: "limit" }, o.zametka) : null,
   ].filter((x): x is HTMLDivElement | HTMLButtonElement => !!x));
   if (mignut) requestAnimationFrame(mig);

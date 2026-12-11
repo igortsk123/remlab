@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Izmenenie } from "@/lib/etazhi/stranica/api";
-import { NICHEGO, podsvetitSotnyu, prichinaOtkaza, strokaIzmenenij } from "@/lib/etazhi/stranica/dorabotka-otmetki";
+import { NICHEGO, nazvaniyaVmestoNomerov, podsvetitSotnyu, prichinaOtkaza, strokaIzmenenij } from "@/lib/etazhi/stranica/dorabotka-otmetki";
 
 const SVG = '<svg width="1000" height="800" viewBox="0 0 1000 800"><text x="150" y="100">Кухня</text></svg>';
 const iz = (o: Partial<Izmenenie>): Izmenenie => ({ uroven: "L0", vid: "stena", chto: "izmeneno", v_ramke: true, bylo: [[1, 1], [3, 1]], stalo: [[1, 1], [3, 1]], ...o });
@@ -109,6 +109,14 @@ describe("строка «что изменилось»", () => {
     expect(strokaIzmenenij([], { meta: { notes: "x".repeat(300) } }, null).length).toBeLessThan(170);
     // как на пробе e050: служебная приставка снимается, обрезка — по границе предложения, не посреди слова
     const zam = "доработка: изменений нет. Комментарий просит переименовать r4 в «Ванная», но это противоречит листу. В помещении 4 вверху нарисован унитаз: бачок-прямоугольник и овал с кругом. Ниже ванна.";
-    expect(strokaIzmenenij([], { meta: { notes: zam } }, null)).toBe(`${NICHEGO}: Комментарий просит переименовать r4 в «Ванная», но это противоречит листу.`);
+    const plan = { levels: [{ id: "L0", rooms: [{ id: "r4", name: "Санузел", polygon: [[0, 0], [1, 0], [1, 1]] }] }], meta: { notes: zam } };
+    expect(strokaIzmenenij([], plan, null)).toBe(`${NICHEGO}: Комментарий просит переименовать «Санузел» в «Ванная», но это противоречит листу.`);
+  });
+
+  it("служебные номера комнат («r4 (помещение 4)») → название с плана; номера нет на плане — «комната», без «r…»", () => {
+    const plan = { levels: [{ id: "L0", rooms: [{ id: "r4", name: "Санузел" }, { id: "r2", name: "Кухня" }] }] };
+    expect(nazvaniyaVmestoNomerov("r4 (помещение 4) рядом с r2, а r9 нет", plan)).toBe("«Санузел» рядом с «Кухня», а комната нет");
+    expect(nazvaniyaVmestoNomerov("в r4 унитаз", null)).toBe("в комната унитаз");
+    expect(nazvaniyaVmestoNomerov("цвет r4ed и RAL9005", plan)).toBe("цвет r4ed и RAL9005");
   });
 });
