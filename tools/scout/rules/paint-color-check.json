@@ -1,0 +1,45 @@
+{
+  "_about": "Автопроверка ЦВЕТА готовых 3D-моделей (T-20261211-cvet-check): цвет частей ПО МОДЕЛИ (текстура итогового GLB, L*a*b*, без света) против цвета на фото. Читает tools/scout/paint_color_check.py. Пороги ТОЛЬКО здесь; ID товаров в коде нет. Первичные значения — по замеру на готовых GLB папки конвейера (см. отчёт задачи).",
+  "version": "cvet-v1",
+  "l_weight": 0.5,
+  "part": {
+    "_about": "Какие части измеряем: видимые на фото (голосов не меньше min_votes) и не мелкие (доля площади модели не меньше min_area_frac).",
+    "min_votes": 200,
+    "min_area_frac": 0.04
+  },
+  "photo": {
+    "_about": "Предмет на фото = всё, что отличается от фона (медиана рамки border_px) больше чем на bg_dist (RGB), с эрозией erode_px.",
+    "border_px": 6,
+    "bg_dist": 8,
+    "close_px": 1,
+    "erode_px": 2,
+    "min_fg_px": 2000
+  },
+  "same_material": {
+    "_about": "Проверка 1: части одного цвета на фото (ΔE фото ≤ photo_same_de), в модели разные (ΔE ≥ model_diff_de и больше фото на margin_de).",
+    "l_weight": 1.0,
+    "photo_same_de": 4.0,
+    "model_diff_de": 6.5,
+    "margin_de": 3.5
+  },
+  "color_excess": {
+    "_about": "Проверка 2: цвета модели, которых на фото нет (в том числе сзади). Цвета модели — в клетки cell по Lab, у клетки доля площади m; доля предмета на фото в радиусе radius_de — p; лишнее = max(0, m − ratio·p); сумма лишнего не меньше min_area_frac — брак. grey_chroma_max — только для подписи причины («серое»).",
+    "cell": 3.0,
+    "radius_de": 7.0,
+    "ratio": 2.0,
+    "photo_sample": 6000,
+    "min_area_frac": 0.06,
+    "white_model_l_min": 95.0,
+    "white_model_chroma_max": 4.0,
+    "white_photo_l_min": 70.0,
+    "white_photo_chroma_max": 6.0,
+    "white_photo_frac_min": 0.15,
+    "grey_chroma_max": 6.0
+  },
+  "part_vs_photo": {
+    "_about": "Проверка 3: цвет части в модели далёк от цвета этой части на фото: медиана ΔE > median_de или доля площади части с ΔE > far_de больше far_frac.",
+    "median_de": 14.0,
+    "far_de": 25.0,
+    "far_frac": 0.35
+  }
+}
