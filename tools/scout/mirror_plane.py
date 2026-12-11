@@ -39,13 +39,14 @@ THIN_RATIO = 0.1                              # меньшая сторона м
 ASPECT_WARN = 0.2                              # карточка и фото расходятся по пропорции больше чем на 20 % — предупреждение в `notes`
 DEPTH_MAX_FRAC, DEPTH_DEFAULT = 0.25, 3.0     # толщина зеркала не больше четверти меньшей стороны, иначе карточке не верим — типовые 3 см
 PROFILE_LEVELS, PROFILE_BEVEL, PROFILE_BEVEL_DEPTH = 5, 0.45, 0.4     # профиль рамы: гладкая подушка у лица, 5 уровней по четверти окружности; ширина скоса — 45 % ширины рамы, высота и ширина не более 40 % глубины
-FRAME_KEEP = 0.8            # стекло не ближе этой доли ширины рамы к краю (рама видна и там, где в вырезке разрыв)
+FRAME_KEEP = 0.8            # доля нижнего предела ширины рамы (FRAME_PHOTO_MIN_CM): стекло не ближе к краю — рама видна и там, где в вырезке разрыв
+GLASS_EDGE_KEEP_CM = FRAME_KEEP * FRAME_PHOTO_MIN_CM   # общий запас стекла у края, см (ширина рамы дальше — по месту, по фото)
 DEFAULT_FRAME_RGB = (60, 60, 60)
 CONTOUR_POINTS = 240         # точек свободного контура после выравнивания
 SMOOTH_LADDER = (1.0, 1.5, 2.0, 3.0)   # лестница сглаживания свободного контура (σ в точках); берётся первая ступень, где контур без изломов
 RADIUS_MIN_FRAC = 0.08       # цель: наименьший радиус кривизны контура ≥ 8 % меньшей стороны (иначе на кадре видна «ступенька»)
 STEP_RADIUS_FRAC, STEP_WINDOW_FRAC = 0.08, 0.12   # ступенька = резкий выпуклый и резкий вогнутый изгиб (радиус < 8 % меньшей стороны) в пределах 12 % длины контура; после сглаживания осталась — зеркало не выдаём
-LOCAL_RADIUS_FRAC, LOCAL_ITERS = 0.12, 80   # местное сглаживание: цель — радиус кривизны ≥ 12 % меньшей стороны там, где он меньше (в пределах DEV_MAX_FRAC)
+LOCAL_RADIUS_FRAC, LOCAL_ITERS = 0.12, 80 # местное сглаживание: цель — радиус кривизны ≥ 12 % меньшей стороны там, где он меньше (в пределах DEV_MAX_FRAC)
 DEV_MAX_FRAC = 0.015        # сглаживание не уводит контур от фото дальше 1,5 % меньшей стороны (мера «наибольший отход», а не IoU)
 DEV_FAIL_FRAC = 0.02         # отход контура от фото > 2 % меньшей стороны — контур не повторяет фото, отказ
 GLASS_SHARE_MIN = 0.2        # доля стекла в силуэте меньше — отверстие рамы определено неверно (рама на пол-зеркала), отказ
@@ -373,7 +374,7 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
         fc = float(min(FRAME_PHOTO_MAX_CM, max(FRAME_PHOTO_MIN_CM, (sil.sum() - g0.sum()) / per / px_per_cm)))
     else:
         fc = fc_rule                                        # отверстия на фото нет — ширина рамы по правилу демо
-    g = glass_mask(rgba, sil, col, FRAME_KEEP * fc * px_per_cm)
+    g = glass_mask(rgba, sil, col, GLASS_EDGE_KEEP_CM * px_per_cm)      # отверстие с фото как есть: ширина рамы — по месту (там, где на фото нитка, и в модели нитка), общий запас у края — только GLASS_EDGE_KEEP_CM
     cinfo: dict = {}
     out_poly, out_kind, out_iou = shape_polygon(sil, cinfo)
     bb = (out_poly[:, 0].min(), out_poly[:, 1].min(), out_poly[:, 0].max(), out_poly[:, 1].max())      # размеры карточки — на габарит ВНЕШНЕГО контура (после выравнивания)
@@ -429,7 +430,8 @@ def frame_profile(O, G, depth_cm: float, frame_cm_: float):
     from shapely.geometry import LinearRing, Polygon
     from shapely.geometry.polygon import orient
     flat = lambda: trimesh.creation.extrude_polygon(O.difference(G), depth_cm)           # noqa: E731
-    bevel = min(frame_cm_ * PROFILE_BEVEL, depth_cm * PROFILE_BEVEL_DEPTH)
+    narrow = O.exterior.distance(G.exterior) if O.geom_type == 'Polygon' and G.geom_type == 'Polygon' else frame_cm_        # самое узкое место рамы: скос не шире его
+    bevel = min(min(frame_cm_, narrow) * PROFILE_BEVEL, depth_cm * PROFILE_BEVEL_DEPTH)
     if bevel < 0.05 or O.geom_type != 'Polygon' or G.geom_type != 'Polygon':
         return flat()
     po, pg = orient(Polygon(O.exterior), 1.0), orient(Polygon(G.exterior), 1.0)
@@ -500,7 +502,7 @@ def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: flo
         r2.update({'статус': 'отказ', 'причина': reasons, 'карточка_см': [w_cm, h_cm, depth_cm]})
         return r2
     O = Polygon(r['outer']).buffer(0)
-    G = Polygon(r['glass']).buffer(0).intersection(O.buffer(-r['frame_cm'] * FRAME_KEEP))
+    G = Polygon(r['glass']).buffer(0).intersection(O.buffer(-GLASS_EDGE_KEEP_CM))
     if G.geom_type != 'Polygon' or G.is_empty:
         G = max(G.geoms, key=lambda x: x.area) if G.geom_type == 'MultiPolygon' else Polygon(r['glass']).buffer(-0.1)
     m = 0.01
@@ -720,6 +722,30 @@ def selftest() -> bool:
         check('− контроль: верная карточка 50×100 — без отказа по пропорции', not any('пропорция' in x for x in refusal_reasons(aw)))
         fz = trimesh.load(build(pw, os.path.join(td, 'w2.glb'), 50, 100, 4.0) and os.path.join(td, 'w2.glb')).geometry['rama'].vertices[:, 2]
         check(f'рама: гладкая подушка — не меньше {PROFILE_LEVELS + 1} уровней по высоте у лица, без отдельных ступеней ({len(np.unique(np.round(fz, 5)))} уровней)', len(np.unique(np.round(fz, 5))) >= PROFILE_LEVELS + 2)
+    # ширина рамы по месту: в талии рама узкая («нитка»), у краёв широкая — модель повторяет это, а не одну среднюю ширину; ± контроль: ровный отступ талию утолщает
+    with tempfile.TemporaryDirectory() as td:
+        from PIL import Image
+        from shapely.geometry import Polygon as _Poly, box as _box
+        Wp, Hp = 300, 600
+        yy = np.linspace(20, Hp - 20, 200)
+        half = 95 + 45 * np.sin((yy - 20) / (Hp - 40) * 2 * math.pi + math.pi / 2)
+        hh =half - (10 + 40 * (half - 50) / 90)                                              # ширина рамы: 10 px в талии … 50 px у краёв
+        outer = _Poly(np.vstack([np.column_stack([Wp / 2 + half, yy]), np.column_stack([Wp / 2 - half, yy])[::-1]])).buffer(0)
+        hole = _Poly(np.vstack([np.column_stack([Wp / 2 + hh, yy]), np.column_stack([Wp / 2 - hh, yy])[::-1]])).buffer(0).intersection(_box(0, 60, Wp, Hp - 60))      # сверху и снизу рама ≥ 40 px
+        im = np.zeros((Hp, Wp, 4), np.uint8)
+        m = np.zeros((Hp, Wp), np.uint8)
+        cv2.fillPoly(m, [np.round(np.array(outer.exterior.coords)).astype(np.int32)], 1)
+        im[m > 0] = (73, 47, 32, 255)
+        cv2.fillPoly(im, [np.round(np.array(hole.exterior.coords)).astype(np.int32)], (225, 230, 235, 255))
+        pv = os.path.join(td, 'var.png')
+        Image.fromarray(im).save(pv)
+        av = analyse(pv, 50, 100, 4.0)
+        sc_cm = 50 / (outer.bounds[2] - outer.bounds[0])
+        want_min = outer.exterior.distance(hole.exterior) * sc_cm
+        ow, gw = _Poly(av['outer']).buffer(0), _Poly(av['glass']).buffer(0)
+        got_min = ow.exterior.distance(gw.exterior)
+        check(f'рама по месту: самое узкое место как на фото ({got_min:.2f} см при {want_min:.2f}, ±30 %), а не средняя ширина {av["frame_cm"]} см', abs(got_min - want_min) <= 0.3 * want_min and got_min < 0.6 * av['frame_cm'])
+        check(f'− контроль: ровный отступ на среднюю ширину в талии был бы {av["frame_cm"]} см — шире фото в {av["frame_cm"] / want_min:.1f} раза', av['frame_cm'] > 1.5 * want_min)
     print('ИТОГ', sum(ok), 'из', len(ok))
     return all(ok)
 
