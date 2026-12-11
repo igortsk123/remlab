@@ -103,6 +103,8 @@ def run(skus: list[str], out_dir: str, cutouts: str | None = None, loader=None) 
 
 
 def selftest() -> bool:
+    import remlab_tmp  # временное селфтеста — на диске, не в /tmp (T-20261107-13)
+    remlab_tmp.use('mirror_step-selftest')
     import tempfile
     import cv2
     import numpy as np
