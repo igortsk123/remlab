@@ -206,6 +206,23 @@ def color_excess(lab: np.ndarray, area: np.ndarray, photo_px: np.ndarray, rules:
     tm = cKDTree(cen * w)
     m_near = np.array([m[nb].sum() for nb in tm.query_ball_point(cen * w, r=r)])
     wgt = np.clip(1.0 - c['ratio'] * p_ph / np.maximum(m_near, 1e-12), 0.0, 1.0)[inv]
+    # Брак цвета — связное цветовое пятно (серый бок, розовая полоса). Россыпь мелких «чужих» цветов (книги, вазы, узор) — шум занятой фотографии: берём только скопления цветов
+    # (клетки с лишним, связанные друг с другом в радиусе `radius_de`), у которых сумма лишнего не меньше `min_cluster_frac`.
+    bins_ex = np.bincount(inv, weights=area / tot * wgt)
+    cand = np.where(np.bincount(inv, weights=wgt * area) / np.maximum(a, 1e-12) > 0.05)[0]
+    keep = np.zeros(len(a), dtype=bool)
+    if len(cand):
+        import scipy.sparse as sp
+        from scipy.sparse.csgraph import connected_components
+        sub = cKDTree(cen[cand] * w)
+        pairs = sub.query_pairs(r=r, output_type='ndarray')
+        g = sp.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(cand), len(cand)))
+        _, comp = connected_components(g, directed=False)
+        tot_by = np.bincount(comp, weights=bins_ex[cand])
+        peak_by = np.zeros(comp.max() + 1)
+        np.maximum.at(peak_by, comp, bins_ex[cand])                 # самая «тяжёлая» клетка скопления: у брака есть ядро, у россыпи — одни крошки
+        keep[cand] = (tot_by[comp] >= c['min_cluster_frac']) & (peak_by[comp] >= c['min_peak_frac'])
+    wgt = np.where(keep[inv], wgt, 0.0)
     # белое на светлой фото: светлота белого на фото зависит от света (тень, ракурс), у модели текстура — чистая белая; это не брак цвета
     ph_white = float(np.mean((photo_px[:, 0] >= c['white_photo_l_min']) & (chroma(photo_px) <= c['white_photo_chroma_max'])))
     if ph_white >= c['white_photo_frac_min']:

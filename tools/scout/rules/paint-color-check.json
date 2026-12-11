@@ -29,6 +29,8 @@
     "ratio": 2.0,
     "photo_sample": 6000,
     "min_area_frac": 0.06,
+    "min_cluster_frac": 0.03,
+    "min_peak_frac": 0.015,
     "white_model_l_min": 95.0,
     "white_model_chroma_max": 4.0,
     "white_photo_l_min": 70.0,

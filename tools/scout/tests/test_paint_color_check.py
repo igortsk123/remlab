@@ -51,6 +51,20 @@ def test_excess_alien_color_flagged():
     assert alien[700:].mean() > 0.9 and alien[:700].mean() < 0.05
 
 
+def test_excess_scatter_of_small_colors_is_not_a_patch():
+    """Занятая фотография (книги, вазы, узор): десятки мелких цветов модели без пары на фото — россыпь, не пятно; одно крупное пятно того же суммарного объёма — брак."""
+    px = lab_cloud([72, 1, 5], 5000, 1.0)                                                  # на фото только бежевая полка
+    base = lab_cloud([72, 1, 5], 700, 1.0)
+    cols = [[L, a, b] for L in (20, 35, 50) for a in (-24, -8, 8, 24) for b in (-24, -8, 8, 24)]    # 48 разных цветов, по ~0,6 % площади
+    scatter = np.vstack([lab_cloud(c, 6, 0.3) for c in cols])
+    lab = np.vstack([base, scatter])
+    ex, _ = C.color_excess(lab, np.ones(len(lab)), px, RULES)
+    assert ex.sum() < RULES['color_excess']['min_area_frac'], ex.sum()
+    patch = np.vstack([base, lab_cloud([35, -8, 8], len(scatter), 0.5)])                    # те же 288 граней одним цветом
+    ex2, _ = C.color_excess(patch, np.ones(len(patch)), px, RULES)
+    assert ex2.sum() >= RULES['color_excess']['min_area_frac'], ex2.sum()
+
+
 def test_excess_back_side_margin():
     px = np.vstack([lab_cloud([60, 10, 55], 3000), lab_cloud([45, 5, 12], 2000)])        # на фото 60 % / 40 %
     lab = np.vstack([lab_cloud([60, 10, 55], 500), lab_cloud([45, 5, 12], 500)])         # в модели 50 / 50: цвет сзади занимает больше — норма
