@@ -7,7 +7,8 @@
 // вкладки его не теряют. «Оставить» перезагружает страницу: ранняя подмена в шапке шаблона берёт данные листа оставленной версии (`?tur=1`).
 // Нет ключа `?o=`, встройка, выключатель `tur-ekran.json#dorabotka` или ручка отвечает «нет такого» — страница как была.
 
-import { sdelatApi, type Api, type ListSostoyanie, type Oblast, type Zapis } from "@/lib/etazhi/stranica/api";
+import type { DorabotkaRuchnaya } from "@/contracts/etazhi-dorabotka";
+import { sdelatApi, type Api, type ListSostoyanie, type Oblast, type Postavleno, type Zapis } from "@/lib/etazhi/stranica/api";
 import { el, kogda, knopka, LIMIT_TEKST } from "@/lib/etazhi/stranica/dom";
 import { ekranOshibka, vsplyvashka } from "@/lib/etazhi/stranica/ekrany";
 import { ramkaNaFoto } from "@/lib/etazhi/stranica/dorabotka-foto";
@@ -56,6 +57,9 @@ export async function zapustitSotnyu(css: string, stili: string): Promise<void> 
   document.head.append(el("style", {}, stili));
   sdelatSotnyu({ api, stranica, key, list, css, cap, dva });
 }
+
+/** Мост к окну ✎ страницы: `rid` — номер отправки (повтор после обрыва не создаёт вторую версию). */
+type RuchnayaMost = (p: Pick<DorabotkaRuchnaya, "komnata" | "name" | "ploshchad" | "drugie" | "kak_bylo"> & { rid: string }) => Promise<Postavleno>;
 
 type Opcii = { api: Api; stranica: string; key: string; list: string; css: string; cap: HTMLElement; dva: HTMLElement };
 
@@ -329,6 +333,13 @@ export function sdelatSotnyu(o: Opcii): void {
       el("header", {}, el("strong", {}, `Сейчас версия ${sost.tekushaya}`), knopka("✕", () => okoIstorii(false), { "aria-label": "Закрыть историю" })),
       el("ul", {}, ...stroki, stroka("Версия 1", "как прочла нейросеть", 1))));
   }
+
+  // ── ручная правка названия и площади: окно ✎ страницы (index.html, `areaEdit`) шлёт её сюда; с ключом она идёт новой версией листа на сервер ──
+  // Страница после успеха перезагружается сама — как после «Оставить»: данные листа тогда берутся из тура показанной версии с ручными правками (`?tur=1`).
+  (window as unknown as { __etazhiRuchnaya?: RuchnayaMost }).__etazhiRuchnaya = async ({ rid, ...pravka }) => {
+    await obnovit();
+    return api.ruchnaya({ list, baza: sost.tekushaya, request_id: rid, ...pravka });
+  };
 
   // ── запуск ──────────────────────────────────────────────────────────────────────────────────────────────
   void (async () => {

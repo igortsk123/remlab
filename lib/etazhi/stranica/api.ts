@@ -1,7 +1,7 @@
 // «Доработать» на странице этажей (T-20261208-34): обращения к ручкам `/api/etazhi/dorabotka` и формы ответов.
 // Тела и список изменённого — из контракта. Выключено или чужой ключ — кнопка на странице не появляется (`stranica()` вернёт null).
 
-import type { DorabotkaIn, DorabotkaIzmenenie } from "@/contracts/etazhi-dorabotka";
+import type { DorabotkaIn, DorabotkaIzmenenie, DorabotkaRuchnaya } from "@/contracts/etazhi-dorabotka";
 
 export type Oblast = DorabotkaIn["oblast"];
 export type Status = "queued" | "running" | "done" | "failed" | "cancelled";
@@ -60,6 +60,11 @@ export function sdelatApi(stranica: string, key: string, base = "/api/etazhi/dor
     },
     async postavit(body: Omit<DorabotkaIn, "stranica">): Promise<Postavleno> {
       const r = await post("", { stranica, ...body });
+      return r.status === 200 || r.status === 201 ? { ok: true, id: String(r.json.id) } : { ok: false, error: String(r.json.error ?? "set") };
+    },
+    /** Ручная правка комнаты (название/площадь/«Как было») — новая версия листа сразу. */
+    async ruchnaya(body: Omit<DorabotkaRuchnaya, "stranica">): Promise<Postavleno> {
+      const r = await post("/ruchnaya", { stranica, ...body });
       return r.status === 200 || r.status === 201 ? { ok: true, id: String(r.json.id) } : { ok: false, error: String(r.json.error ?? "set") };
     },
     async reshit(id: string, delo: "ostavit" | "otmenit", peredNovoj = false): Promise<boolean> {

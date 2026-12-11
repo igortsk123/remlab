@@ -13,10 +13,21 @@
    Встаёт ДО строки `__dataP` ниже (она просит `demo-data.json` из шапки) */
 (function(){try{var q=new URLSearchParams(location.search),o=q.get('o'),p=(q.get('p')||'').replace(/[^a-z0-9-]/g,'').slice(0,40),m=/^\/test\/([a-z0-9-]{1,60})\//.exec(location.pathname),E=window.__TOUR_EKRAN||{};
 if(!o||!p||!m||window.__EMBED||E.dorabotka!==true)return;
+/* РУЧНЫЕ ПРАВКИ НАЗВАНИЙ И ПЛОЩАДЕЙ (T-20261211-nazvanie-ploshchad): сервер к туру версии прикладывает `pravki` — какие комнаты человек правил (`komnata` = `src_id` комнаты панели).
+   Накладываем их на данные листа: подписи плана, список комнат и подписи в 3D (`rooms_geo`, `room`). Тип комнаты, мебель и геометрию не трогаем. Идемпотентно. `window.__etazhiPravki` — для окна ✎ («Как было») */
+function nalozhit(D,pr){var P=(D.trial&&D.trial.panels)||[],A=D.apartment_rooms||[],G=D.rooms_geo||{};
+  pr.forEach(function(q){var tr=null; P.forEach(function(pn){(pn.rooms||[]).forEach(function(r){if(r&&r.src_id===q.komnata)tr=r;});}); if(!tr||typeof q.name!=='string')return;
+    tr.name=q.name; if(q.areaM2!=null)tr.areaM2=q.areaM2; tr.area_approx=!!q.area_approx; if(q.area_by)tr.area_by=q.area_by;
+    A.forEach(function(a){if(a&&a.id===tr.id){a.titleRu=q.name; a.titleEn=q.name; a.name_src=q.name; if(q.areaM2!=null)a.areaM2=q.areaM2; a.area_approx=!!q.area_approx; if(q.area_by)a.area_by=q.area_by;}});
+    var g=G[tr.id]; if(!g)return; var was=g.title_ru, ar=q.areaM2!=null?' '+q.areaM2:'';
+    [g,D.room&&D.room.title_ru===was?D.room:null].forEach(function(t){if(!t)return; t.title_ru=q.name+ar+(ar?' м²':''); t.title_en=q.name+ar+(ar?' m²':''); t.title=t.title_ru; t.name_src=q.name;});});}
 var F=window.fetch;window.fetch=function(i,x){var u=String(i&&i.url||i); if(u!=='demo-data.json')return F.call(window,i,x);
-  var url='/api/etazhi/dorabotka?'+new URLSearchParams({o:o,stranica:m[1],list:p,tur:'1'});
+  var url='/api/etazhi/dorabotka?'+new URLSearchParams({o:o,stranica:m[1],list:p,tur:'1'}), J=function(D){return new Response(JSON.stringify(D),{status:200,headers:{'content-type':'application/json'}});};
   return F.call(window,url,{cache:'no-store',referrerPolicy:'origin'}).then(function(r){return r.ok?r.json():null;}).then(function(j){
-    return j&&j.tur?new Response(JSON.stringify(j.tur),{status:200,headers:{'content-type':'application/json'}}):F.call(window,i,x);},function(){return F.call(window,i,x);});};}catch(e){}})();</script>
+    var pr=j&&Array.isArray(j.pravki)?j.pravki:[]; if(pr.length)window.__etazhiPravki=pr;
+    if(j&&j.tur){if(pr.length)nalozhit(j.tur,pr); return J(j.tur);}
+    if(!pr.length)return F.call(window,i,x);
+    return F.call(window,i,x).then(function(r){return r.json();}).then(function(D){nalozhit(D,pr); return J(D);});},function(){return F.call(window,i,x);});};}catch(e){}})();</script>
 <script>/* ссылку на коллекцию `#c=<id>` запоминаем ДО того, как страница перепишет адрес на открытый вариант (b2b-05) */
 window.__collHash=(String(location.hash).match(/^#c=([A-Za-z0-9_-]{22})/)||[])[1]||'';
 /* адрес, с которым пришли (onb-03, опрос): глубокая ссылка `#v/#c/#fav/#plan` и `?style=` — обход опроса; позже страница их переписывает сама */
@@ -4591,24 +4602,49 @@ function areaSet(id,v,approx,by){      // площадь — в обе табл�
   areaPanelRooms().filter(x=>x.id===id).forEach(r=>{r.areaM2=v; r.area_approx=approx; if(by)r.area_by=by;});
   ((D&&D.apartment_rooms)||[]).filter(x=>x.id===id).forEach(r=>{r.areaM2=v; r.area_approx=approx; if(by)r.area_by=by;});
 }
+// НАЗВАНИЕ КОМНАТЫ (T-20261211-nazvanie-ploshchad, владелец TG 5237/5284): правится в том же окне ✎, что и площадь. Меняется только подпись: панель плана, реестр комнат,
+// подписи 3D (`rooms_geo`, `room`). Тип комнаты (`kind`), мебель и геометрия — как были.
+function nameOf(id){ const r=areaPanelRooms().find(x=>x.id===id); return r?String(r.name||''):''; }
+function nameSet(id,n){
+  areaPanelRooms().filter(x=>x.id===id).forEach(r=>{r.name=n;});
+  ((D&&D.apartment_rooms)||[]).filter(x=>x.id===id).forEach(r=>{r.titleRu=n; r.titleEn=n; r.name_src=n;});
+  const g=D&&D.rooms_geo&&D.rooms_geo[id], tail=(s,re)=>(re.exec(String(s||''))||[''])[0];
+  if(!g)return; const was=g.title_ru;
+  [g,D.room&&D.room.title_ru===was?D.room:null].forEach(t=>{if(!t)return; t.title_ru=n+tail(t.title_ru,/\s[\d.,]+\s*м²$/); t.title_en=n+tail(t.title_en,/\s[\d.,]+\s*m²$/); t.title=t.title_ru; t.name_src=n;});
+}
 function areaRestore(){                // сохранённые правки — на данные листа, один раз; прежние значения запоминаем (сохраняем только изменённое)
   if(typeof D==='undefined'||!D||D.__areas0||!areaOn())return;
-  D.__areas0={}; areaPanelRooms().forEach(r=>{D.__areas0[r.id]={a:r.areaM2,p:areaIsApprox(r)};});
-  const m=lsJson(AREA_KEY,{}); Object.keys(m).forEach(id=>{const x=m[id]; if(x&&x.a>0&&D.__areas0[id])areaSet(id,x.a,!!x.p,x.by||undefined);});
+  D.__areas0={}; areaPanelRooms().forEach(r=>{D.__areas0[r.id]={a:r.areaM2,p:areaIsApprox(r),n:String(r.name||'')};});
+  const m=lsJson(AREA_KEY,{}); Object.keys(m).forEach(id=>{const x=m[id]; if(!x||!D.__areas0[id])return; if(x.a>0)areaSet(id,x.a,!!x.p,x.by||undefined); if(typeof x.n==='string'&&x.n.trim())nameSet(id,x.n);});
 }
 function areaSave(){
   const m={}, z=(typeof D!=='undefined'&&D&&D.__areas0)||{};
-  areaPanelRooms().forEach(r=>{const o=z[r.id]; if(o&&(o.a!==r.areaM2||o.p!==areaIsApprox(r)))m[r.id]={a:r.areaM2,p:areaIsApprox(r),by:r.area_by||''};});
+  areaPanelRooms().forEach(r=>{const o=z[r.id]; if(!o)return; const sa=o.a!==r.areaM2||o.p!==areaIsApprox(r), sn=o.n!==String(r.name||'');
+    if(sa||sn)m[r.id]={a:r.areaM2,p:areaIsApprox(r),by:r.area_by||'',...(sn?{n:String(r.name||'')}:{})};});
   lsPut(AREA_KEY,m);
 }
-async function areaApply(id,v){
-  let res=null;
-  try{ const M=await sceneModule(); res=M&&M.editArea?M.editArea(areaRoomsFor(areaPanelRooms()),id,v,null):null; }catch(e){ res=null; }
-  if(!res)return false;   // модуль не загрузился или число не принято — ничего не меняем, окно скажет об этом
-  res.rooms.forEach(x=>areaSet(x.id,x.area,x.area_approx===true,x.area_by)); AREA_CHECK=!!res.check;
-  areaSave(); flatPlan(); try{drawHome(true);}catch(e){}
-  return true;
+async function areaCompute(id,v){
+  try{ const M=await sceneModule(); return M&&M.editArea?M.editArea(areaRoomsFor(areaPanelRooms()),id,v,null):null; }catch(e){ return null; }
 }
+function areaShow(){ areaSave(); flatPlan(); try{drawHome(true);}catch(e){} }
+async function areaApply(id,v,name){
+  let res=null;
+  if(v!=null){ res=await areaCompute(id,v); if(!res)return false; }   // модуль не загрузился или число не принято — ничего не меняем, окно скажет об этом
+  if(res){ res.rooms.forEach(x=>areaSet(x.id,x.area,x.area_approx===true,x.area_by)); AREA_CHECK=!!res.check; }
+  if(name!=null)nameSet(id,name);
+  areaShow(); return true;
+}
+// «Как было» без ключа: комната — к значениям листа; площади, которые пересчитались вслед за ней (не правленные человеком), — тоже
+function areaWas(id){ const o=((typeof D!=='undefined'&&D&&D.__areas0)||{})[id], r=areaPanelRooms().find(x=>x.id===id); return o&&r&&(o.a!==r.areaM2||o.p!==areaIsApprox(r)||o.n!==String(r.name||''))?o:null; }
+function areaKakBylo(id){
+  const z=D.__areas0||{}, o=z[id]; if(!o)return;
+  areaPanelRooms().forEach(r=>{const q=z[r.id]; if(q&&(r.id===id||r.area_by!=='человек'))areaSet(r.id,q.a,q.p,undefined);});
+  nameSet(id,o.n); AREA_CHECK=false; areaShow();
+}
+// с ключом владельца ручная правка идёт новой версией листа на сервере («Доработать», без нейросети): мост даёт скрипт `sotnya.ts`
+const areaServer=()=>typeof window.__etazhiRuchnaya==='function'?window.__etazhiRuchnaya:null;
+function areaServerWas(id){ const r=areaPanelRooms().find(x=>x.id===id); return r&&r.src_id?((window.__etazhiPravki||[]).find(q=>q.komnata===r.src_id)||null):null; }
+function areaRid(){ return 'r'+Date.now().toString(36)+Math.random().toString(36).slice(2,10); }
 function areaBanner(){
   if(!areaOn())return '';
   const EN=LANG==='en', T=(ru,en)=>EN?en:ru, any=areaPanelRooms().some(areaIsApprox);
@@ -4840,25 +4876,53 @@ function areaZones(svg){
 }
 function areaEdit(id){
   const r=areaPanelRooms().find(x=>x.id===id); if(!r)return;
-  const EN=LANG==='en', T=(ru,en)=>EN?en:ru, ap=areaIsApprox(r), h=(homeRooms().find(x=>x.id===id)||{});
+  const EN=LANG==='en', T=(ru,en)=>EN?en:ru, ap=areaIsApprox(r), h=(homeRooms().find(x=>x.id===id)||{}), cur=String(r.name||h.title||'');
   const old=document.getElementById('areaEd'); if(old)old.remove();
   const bk=document.createElement('div'); bk.id='areaEd'; bk.setAttribute('role','dialog'); bk.setAttribute('aria-modal','true');
   bk.style.cssText='position:fixed;inset:0;z-index:9600;background:rgba(30,27,25,.55);display:flex;align-items:center;justify-content:center;padding:16px';
-  const bt='border:0;border-radius:999px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer';
+  const bt='border:0;border-radius:999px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer', fld='font:inherit;font-size:20px;padding:9px 12px;border:1px solid #d8cfc6;border-radius:10px', lab='display:block;font-size:13px;color:#6d655e;margin-bottom:4px';
+  // «Как было» — только у уже правленой комнаты: с ключом — запись сервера, без ключа — значения листа до правок этого браузера
+  const srv=areaServer(), was=srv?areaServerWas(id):areaWas(id), wasName=was?String(was.bylo?was.bylo.name:was.n||''):'', wasA=was?(was.bylo?was.bylo.areaM2:was.a):null;
+  const wasTxt=was?T('Как было','Restore original')+': '+escHtml(wasName)+(wasA!=null?', '+String(wasA).replace('.',EN?'.':',')+' '+T('м²','m²'):''):'';
   bk.innerHTML=`<form style="background:#fff;border-radius:16px;padding:18px 18px 14px;width:min(340px,100%);box-shadow:0 12px 40px rgba(0,0,0,.3);color:#292524;font:inherit">`+
-    `<b style="display:block;font-size:17px;margin-bottom:4px">${escHtml(String(h.title||r.name||id))}</b>`+
-    `<div style="font-size:13px;line-height:1.4;color:#6d655e;margin-bottom:10px">${ap?T('Площадь примерная. Введите точную — остальные примерные пересчитаются по пропорции плана','The area is approximate. Enter the exact one — other approximate areas will be recalculated by the plan proportions'):T('Площадь комнаты. Поправите — примерные площади других комнат пересчитаются','Room area. Once corrected, approximate areas of other rooms are recalculated')}</div>`+
-    `<label style="display:flex;align-items:center;gap:8px"><input data-a="in" type="text" inputmode="decimal" autocomplete="off" aria-label="${T('Площадь, м²','Area, m²')}" style="flex:1;min-width:0;font:inherit;font-size:20px;padding:9px 12px;border:1px solid #d8cfc6;border-radius:10px"><span>${T('м²','m²')}</span></label>`+
+    `<label style="${lab}">${T('Название','Name')}</label>`+
+    `<input data-a="nm" type="text" maxlength="60" autocomplete="off" aria-label="${T('Название','Name')}" style="${fld};width:100%;box-sizing:border-box;margin-bottom:14px">`+
+    `<label style="${lab}">${T('Площадь, м²','Area, m²')}</label>`+
+    `<label style="display:flex;align-items:center;gap:8px"><input data-a="in" type="text" inputmode="decimal" autocomplete="off" aria-label="${T('Площадь, м²','Area, m²')}" style="${fld};flex:1;min-width:0"><span>${T('м²','m²')}</span></label>`+
+    `<div style="font-size:13px;line-height:1.4;color:#6d655e;margin-top:8px">${ap?T('Площадь примерная. Введите точную — остальные примерные пересчитаются по пропорции плана','The area is approximate. Enter the exact one — other approximate areas will be recalculated by the plan proportions'):T('Поправите площадь — примерные площади других комнат пересчитаются','Once the area is corrected, approximate areas of other rooms are recalculated')}</div>`+
     `<div data-a="err" style="color:#a1452b;font-size:13px;min-height:18px;margin-top:4px"></div>`+
+    (was?`<div style="margin:2px 0 8px"><a href="#" data-a="kb" style="font-size:13px;color:#b06a4a;text-decoration:underline;cursor:pointer">${wasTxt}</a></div>`:'')+
     `<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button type="button" data-a="no" style="${bt};background:#f1ece6;color:#292524">${T('Отмена','Cancel')}</button><button type="submit" data-a="ok" style="${bt};background:#b06a4a;color:#fff">${T('Сохранить','Save')}</button></div></form>`;
-  const q=n=>bk.querySelector('[data-a="'+n+'"]'), inp=q('in'), close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true);}, esc=e=>{if(e.key==='Escape'){e.preventDefault(); e.stopPropagation(); close();}};
-  inp.value=String(r.areaM2==null?'':r.areaM2).replace('.',EN?'.':',');
+  const q=n=>bk.querySelector('[data-a="'+n+'"]'), inp=q('in'), nm=q('nm'), close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true);}, esc=e=>{if(e.key==='Escape'){e.preventDefault(); e.stopPropagation(); close();}};
+  nm.value=cur; inp.value=String(r.areaM2==null?'':r.areaM2).replace('.',EN?'.':',');
+  const rid=areaRid(), srcOf=i=>{const x=areaPanelRooms().find(y=>y.id===i); return x&&x.src_id?String(x.src_id):'';};
+  const fail=e=>{q('err').textContent=e==='busy'?T('Сначала решите по доработке этого листа','First decide on the pending rework of this sheet'):e==='stale'?T('Лист уже изменился — обновите страницу','The sheet has changed — reload the page'):T('Не получилось сохранить, попробуйте ещё раз','Could not save, please try again'); q('ok').disabled=false; if(q('kb'))q('kb').style.pointerEvents='';};
   document.addEventListener('keydown',esc,true);
   q('no').onclick=close; bk.addEventListener('click',e=>{if(e.target===bk)close();});
-  bk.querySelector('form').onsubmit=async e=>{e.preventDefault(); const v=areaParse(inp.value);
+  if(was)q('kb').onclick=async e=>{e.preventDefault(); q('ok').disabled=true; q('kb').style.pointerEvents='none';
+    if(!srv){areaKakBylo(id); close(); return;}
+    const j=await srv({komnata:srcOf(id),kak_bylo:true,rid}).catch(()=>({ok:false,error:'set'})); if(j.ok)location.reload(); else fail(j.error);};
+  bk.querySelector('form').onsubmit=async e=>{e.preventDefault();
+    const n=nm.value.trim(), v=areaParse(inp.value), len=[...n].length;
+    if(!len){q('err').textContent=T('Введите название','Enter a name'); nm.focus(); return;}
+    if(len>60){q('err').textContent=T('Название — не длиннее 60 знаков','The name must be at most 60 characters'); nm.focus(); return;}
     if(!v){q('err').textContent=T('Введите число больше нуля','Enter a number above zero'); inp.focus(); return;}
-    q('ok').disabled=true; const ok=await areaApply(id,v); if(!ok){q('err').textContent=T('Не получилось пересчитать площади, попробуйте ещё раз','Could not recalculate the areas, please try again'); q('ok').disabled=false; return;} close();};
-  document.body.appendChild(bk); inp.focus(); inp.select();
+    const nameCh=n!==cur, areaCh=v!==r.areaM2||ap;     // менять можно одно из двух; ничего не менялось — просто закрыть
+    if(!nameCh&&!areaCh){close(); return;}
+    q('ok').disabled=true;
+    if(srv){
+      const body={komnata:srcOf(id),rid};
+      if(nameCh)body.name=n;
+      if(areaCh){
+        const res=await areaCompute(id,v); if(!res){fail('set'); return;}
+        body.ploshchad=v;
+        body.drugie=res.rooms.filter(x=>x.id!==id&&srcOf(x.id)&&x.area>0&&x.area<=500).map(x=>({komnata:srcOf(x.id),ploshchad:x.area,primernaya:x.area_approx===true})).slice(0,60);
+      }
+      const j=await srv(body).catch(()=>({ok:false,error:'set'})); if(j.ok)location.reload(); else fail(j.error);   // страница перезагружается, как после «Оставить»: данные — версии с новой подписью
+      return;
+    }
+    const ok=await areaApply(id,areaCh?v:null,nameCh?n:null); if(!ok){fail('set'); return;} close();};
+  document.body.appendChild(bk); (q('nm')).focus(); nm.select();
 }
 function flatPlan(){
   areaRestore();

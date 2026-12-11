@@ -41,9 +41,9 @@ export const rebuildStatusPath = (id: string): string => `/api/trial/${id}/rebui
 /** Готовые фото ЭТОГО задания (T-20261112-115): покупатель — без поиска, агент — с `?k=` (ворота как у данных тура). Заказ фото
  *  (`photoPath`) агент тоже шлёт с `?k=` — так сервер пишет, кто снимал. */
 export const photosPath = (id: string): string => `/api/trial/${id}/photos`;
-/** «Доработать» на странице сотни (T-20261211-dorabotka): две ручки ВЛАДЕЛЬЦА, только с `?o=<ключ>` и известными параметрами. Право — ключом и выключателем
+/** «Доработать» на странице сотни (T-20261211-dorabotka): три ручки ВЛАДЕЛЬЦА (с ручной правкой названия/площади), только с `?o=<ключ>` и известными параметрами. Право — ключом и выключателем
  *  ETAZHI_DORABOTKA на сервере; здесь пропуск лишь для того, чтобы запрос страницы дошёл. Выключатель `dorabotka` в `tur-ekran.json` (false — пропуска нет). */
-export const DORABOTKA_PATHS = ["/api/etazhi/dorabotka", "/api/etazhi/dorabotka/reshenie"];
+export const DORABOTKA_PATHS = ["/api/etazhi/dorabotka", "/api/etazhi/dorabotka/reshenie", "/api/etazhi/dorabotka/ruchnaya"];
 const dorabotkaJs = (): string => JSON.stringify((TUR_EKRAN as Record<string, unknown>).dorabotka === false ? [] : DORABOTKA_PATHS);
 const FRAME_PATH = "/api/render/frame";
 const JOB_PATH = "/api/job";

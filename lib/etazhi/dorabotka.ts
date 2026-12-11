@@ -7,10 +7,11 @@
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { dorabotkaPlan1, dorabotkaSlug, type DorabotkaIn, type DorabotkaPlan1, type DorabotkaPlan1In, type DorabotkaReshenieIn, type DorabotkaWorkerIn } from "@/contracts/etazhi-dorabotka";
+import { dorabotkaPlan1, dorabotkaSlug, type DorabotkaIn, type DorabotkaPlan1, type DorabotkaPlan1In, type DorabotkaPravka, type DorabotkaReshenieIn, type DorabotkaRuchnaya, type DorabotkaWorkerIn } from "@/contracts/etazhi-dorabotka";
 import CFG from "@/lib/etazhi/dorabotka.json";
 import { randomToken, TOKEN_RE } from "@/lib/token";
 import { trialDir } from "@/lib/trial/config";
+import { opisanie, pravit } from "@/lib/etazhi/ruchnaya-pravka";
 
 export const dorabotkaOn = (env: Record<string, string | undefined> = process.env): boolean => env.ETAZHI_DORABOTKA === "1";
 
@@ -28,13 +29,18 @@ export type Zadanie = Omit<DorabotkaIn, "request_id"> & {
   lease: string | null;
   leaseUntil: number | null;
   prichina: string | null;
-  itog: Omit<Extract<DorabotkaWorkerIn, { ishod: "gotovo" }>, "ishod" | "id" | "lease"> | null;
+  itog: (Omit<Extract<DorabotkaWorkerIn, { ishod: "gotovo" }>, "ishod" | "id" | "lease"> & {
+    /** Ручная версия (название/площадь): накопленные правки комнат и версия, чей тур лежит в основе (null — файл тура на странице). */
+    pravki?: DorabotkaPravka[]; tur_ot?: number | null;
+  }) | null;
   /** Что человек решил по запросу; null — ещё не решал. */
   reshenie: Reshenie;
   /** Итог принят кнопкой «Доработать ещё». */
   peredNovoj: boolean;
   /** Кто поставил: вход один — ссылка владельца. */
   kto: string;
+  /** Ручная правка названия/площади (без нейросети): в потолки запросов не входит. */
+  ruchnaya?: boolean;
 };
 export type Limit = "limit_hour" | "limit_day" | null;
 
@@ -150,7 +156,7 @@ async function tekushayaVersiya(stranica: string, list: string): Promise<number>
 const postavitVersiyu = (stranica: string, list: string, tekushaya: number) => zapisatFajl(putLista(stranica, list), { tekushaya });
 
 function limit(all: Zadanie[], now: Date): Limit {
-  const za = (ms: number) => all.filter((z) => now.getTime() - Date.parse(z.createdAt) < ms).length;
+  const za = (ms: number) => all.filter((z) => !z.ruchnaya && now.getTime() - Date.parse(z.createdAt) < ms).length;
   if (za(86_400_000) >= CFG.sutki_max) return "limit_day";
   return za(3_600_000) >= CFG.chas_max ? "limit_hour" : null;
 }
@@ -177,6 +183,45 @@ export function postavit(inp: DorabotkaIn, now = new Date()): Promise<Postavleno
     await zapisat({ ...rest, id, requestId: request_id, status: "queued", createdAt: at, updatedAt: at, attempts: 0,
       lease: null, leaseUntil: null, prichina: null, itog: null, reshenie: null, peredNovoj: false, kto: "владелец" });
     return { ok: true, id, povtor: false };
+  });
+}
+
+export type PostavlenaRuchnaya =
+  | { ok: true; id: string; povtor: boolean; versiya: number }
+  | { ok: false; error: "unknown_page" | "busy" | "stale" | "no_base" | "net_komnaty" | "net_izmeneniya" | "net_pravki" };
+
+/**
+ * Ручная правка комнаты (название и/или площадь, «Как было») — НОВАЯ версия листа сразу, без воркера и нейросети: версия N+1 = база с новой подписью,
+ * прежняя версия цела, вернуть можно кнопкой «Вернуть эту» (`reshit … vernut`). База — показанная версия (`baza`): 1 — файл плана версии 1, дальше — итог оставленной доработки.
+ * Тот же порядок проверок, что у `postavit`: повтор по `request_id` → занято (есть нерешённый запрос) → устарело (`baza` не показана). В потолки запросов не входит.
+ */
+export function postavitRuchnuyu(inp: DorabotkaRuchnaya, now = new Date()): Promise<PostavlenaRuchnaya> {
+  return poOcheredi(async (): Promise<PostavlenaRuchnaya> => {
+    if (!znakomayaStranica(inp.stranica)) return { ok: false, error: "unknown_page" };
+    const lista = (await vse(now)).filter(togoZhe(inp.stranica, inp.list));
+    const same = lista.find((z) => z.requestId === inp.request_id);
+    if (same) return { ok: true, id: same.id, povtor: true, versiya: same.itog?.versiya ?? 0 };
+    if (lista.some(derzhit)) return { ok: false, error: "busy" };
+    if (inp.baza !== (await tekushayaVersiya(inp.stranica, inp.list))) return { ok: false, error: "stale" };
+    const osn = inp.baza === 1 ? null : [...lista].reverse().find((z) => z.reshenie === "ostavleno" && z.itog?.versiya === inp.baza)?.itog ?? null;
+    const sborka = inp.baza === 1 ? await plan1(inp.stranica, inp.list) : osn && { plan: osn.plan, result: osn.result };
+    if (!sborka) return { ok: false, error: "no_base" };
+    const { request_id, baza, stranica, list, komnata, name, ploshchad, drugie, kak_bylo } = inp;
+    const r = pravit(sborka, osn?.pravki ?? [], { komnata, name, ploshchad, drugie, kak_bylo });
+    if ("error" in r) return { ok: false, error: r.error };
+    const versiya = Math.max(1, ...lista.map((z) => z.itog?.versiya ?? 0)) + 1;
+    const at = now.toISOString();
+    const id = randomToken();
+    const turOt = baza === 1 ? null : osn?.tur ? baza : osn?.tur_ot ?? null;
+    await zapisat({
+      stranica, list, baza, uroven: null, oblast: "ves_plan", tekst: opisanie(sborka, r, komnata, kak_bylo === true), id, requestId: request_id,
+      status: "done", createdAt: at, updatedAt: at, attempts: 0, lease: null, leaseUntil: null, prichina: null,
+      itog: { versiya, plan: r.plan, result: r.result, bylo: { plan: sborka.plan, result: sborka.result }, vne: { n: 0, elementy: [] }, izmeneniya: r.izmeneniya,
+        zametki: "", sek: 0, pravki: r.pravki, tur_ot: turOt },
+      reshenie: "ostavleno", peredNovoj: false, kto: "владелец", ruchnaya: true,
+    });
+    await postavitVersiyu(stranica, list, versiya);
+    return { ok: true, id, povtor: false, versiya };
   });
 }
 
@@ -262,6 +307,25 @@ export function turTekushij(stranica: string, list: string, now = new Date()): P
     if (tek === 1) return null;
     const z = (await vse(now)).filter(togoZhe(stranica, list)).reverse().find((q) => q.reshenie === "ostavleno" && q.itog?.versiya === tek);
     return z?.itog?.tur ?? null;
+  });
+}
+
+/**
+ * Тур показанной версии и ручные правки комнат поверх него (страница накладывает их на данные тура). Ручная версия своего тура не хранит:
+ * тур — от версии `tur_ot` (null — файл на странице, `tur: null`). Нечего подставлять (версия 1, чужая страница, нет ни тура, ни правок) — null.
+ */
+export function turIPravki(stranica: string, list: string, now = new Date()): Promise<{ tur: Record<string, unknown> | null; pravki: DorabotkaPravka[] } | null> {
+  return poOcheredi(async () => {
+    if (!znakomayaStranica(stranica) || !dorabotkaSlug.safeParse(list).success) return null;
+    const tek = await tekushayaVersiya(stranica, list);
+    if (tek === 1) return null;
+    const lista = (await vse(now)).filter(togoZhe(stranica, list)).reverse();
+    const ostavlena = (v: number) => lista.find((q) => q.reshenie === "ostavleno" && q.itog?.versiya === v)?.itog ?? null;
+    const itog = ostavlena(tek);
+    if (!itog) return null;
+    const pravki = itog.pravki ?? [];
+    const tur = itog.tur ?? (itog.tur_ot ? ostavlena(itog.tur_ot)?.tur ?? null : null);
+    return tur || pravki.length ? { tur: tur ?? null, pravki } : null;
   });
 }
 
