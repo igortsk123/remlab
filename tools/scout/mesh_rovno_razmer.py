@@ -52,6 +52,18 @@ LEVEL_ITER = 4            # доворотов низа по виду после
 GUARD_YAW_DEG = float(_R.get('guard_yaw_deg', 2.0))     # поворот в плане по вертикальным граням после шага
 GUARD_ANG_DEG = float(_R.get('guard_angle_deg', 2.0))   # угол между главными направлениями граней: 90 ± это
 ANGLE_WORSE_DEG = float(_R.get('angle_worse_deg', 2.0))  # угол после хуже исходного больше чем на это — отказ
+LEAN_ROLES = tuple(_R.get('lean_roles', ['стол', 'стул']))              # типы с прямыми стойками: наклон стоек вбок снимается
+LEAN_FIX_MIN_DEG = float(_R.get('lean_fix_min_deg', 1.5))               # меньше — шум, не правим
+LEAN_REFUSE_DEG = float(_R.get('lean_refuse_deg', 5.0))                 # больше — отказ, форма переделывается
+LEAN_ZONE = tuple(_R.get('lean_zone', [0.04, 0.40]))                    # нижняя зона высоты, где только стойки/ножки
+LEAN_COHERENCE = float(_R.get('lean_coherence', 0.75))                  # стойки завалены вместе (одно направление), а не разведены: |среднее| / средняя длина
+LEGS_ROLES = tuple(_R.get('legs_roles', ['стул', 'кресло']))            # круглое сиденье: поворот в плане по ножкам и спинке
+FEET_ZONE = float(_R.get('feet_zone', 0.08))                            # «ножки» = облако у пола, доля высоты
+LEGS_BACK_TOL = float(_R.get('legs_back_tol_deg', 20.0))                # ножки и спинка расходятся больше — «не измерено»
+REAR_NARROW_MAX = float(_R.get('rear_narrow_max', 0.05))                # зад уже переда больше — отказ, новая форма
+REAR_FILL_MIN = float(_R.get('rear_fill_min', 0.80))                    # «прямоугольный»: заполнение плана не меньше
+REAR_EDGE = float(_R.get('rear_edge', 0.12))                            # ширину сравниваем на этой доле глубины от задней и передней кромок
+REAR_SKIP_ROLES = tuple(_R.get('rear_skip_roles', ['стул', 'стол', 'кресло', 'лампа', 'вешалка']))   # ножки/стойки: контур плана — не корпус
 STRETCH_LOOK = float(_R.get('stretch_look', 0.40))      # растяжка больше — «проверить» (файл есть, смотрим глазом)
 FACES_SHARE_MIN = 0.10     # доля вертикальных граней по площади: меньше — план «не измерено»
 FACES_R_MIN = 0.30         # концентрация направлений граней: меньше — круглое/без порядка, «не измерено»
@@ -183,6 +195,131 @@ def plan_fix(v, f):
     return Y, rep
 
 
+def _role_in(role, words):
+    r = (role or '').lower()
+    return any(w in r for w in words)
+
+
+def _rect_yaw(p):
+    """Поворот наименьшего (по площади) прямоугольника облака точек плана p (N×2: x, z) к осям, ° (−45…45); None — точек мало."""
+    from scipy.spatial import ConvexHull
+    if len(p) < 4:
+        return None
+    try:
+        h = p[ConvexHull(p).vertices]
+    except Exception:
+        return None
+    best = (1e18, 0.0)
+    for i in range(len(h)):
+        e = h[(i + 1) % len(h)] - h[i]
+        a = math.atan2(e[1], e[0])
+        c, s = math.cos(-a), math.sin(-a)
+        q = h @ np.array([[c, -s], [s, c]]).T
+        area = (q[:, 0].max() - q[:, 0].min()) * (q[:, 1].max() - q[:, 1].min())
+        if area < best[0] - 1e-12:
+            best = (area, math.degrees(a))
+    return (best[1] + 45) % 90 - 45
+
+
+def legs_yaw(t):
+    """Поворот в плане по НОЖКАМ и СПИНКЕ, не по контуру сиденья (круглое сиденье контура-прямоугольника не даёт). t — выровненные вершины (y вверх, низ на минимуме).
+    Ножки — облако у пола (нижние FEET_ZONE высоты): наименьший прямоугольник; спинка — центр верхней трети относительно центра ножек: её направление должно ложиться на ту же ось,
+    иначе (разошлось > LEGS_BACK_TOL°) — «не измерено». -> (поворот °, отчёт) или (None, причина)."""
+    H = float(t[:, 1].max() - t[:, 1].min())
+    y0 = float(t[:, 1].min())
+    feet = t[t[:, 1] < y0 + FEET_ZONE * H][:, [0, 2]]
+    ya = _rect_yaw(feet)
+    if ya is None:
+        return None, 'ножек не нашли'
+    top = t[t[:, 1] > y0 + 0.65 * H][:, [0, 2]]
+    info = {'по_ножкам_град': round(ya, 1)}
+    if len(top):
+        b = top.mean(0) - feet.mean(0)
+        size = float(max(np.ptp(t[:, 0]), np.ptp(t[:, 2])))
+        if np.linalg.norm(b) > 0.05 * size:
+            yb = (math.degrees(math.atan2(b[1], b[0])) + 45) % 90 - 45
+            d = abs((ya - yb + 45) % 90 - 45)
+            info['по_спинке_град'] = round(yb, 1)
+            if d > LEGS_BACK_TOL:
+                return None, 'ножки (%.1f°) и спинка (%.1f°) не сходятся' % (ya, yb)
+    return ya, info
+
+
+def lean_posts(t):
+    """Наклон стоек вбок (сдвиг: все стойки завалены в одну сторону, а не разведены): центры горизонтальных срезов нижней зоны (LEAN_ZONE высоты) уходят вбок с ростом высоты.
+    Разведённые в разные стороны ножки центр не сдвигают — это форма. -> (наклон по x °, наклон по z °) или None."""
+    y0, H = float(t[:, 1].min()), float(t[:, 1].max() - t[:, 1].min())
+    p, y = t[:, [0, 2]], t[:, 1]
+    feet = p[y < y0 + 0.04 * H]
+    if len(feet) < 8:
+        return None
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    size = float(max(np.ptp(t[:, 0]), np.ptp(t[:, 2])))
+    tr = cKDTree(feet)
+    pairs = tr.query_pairs(0.04 * size, output_type='ndarray')
+    n = len(feet)
+    import scipy.sparse as sp
+    g = sp.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n)) if len(pairs) else sp.coo_matrix((n, n))
+    _, lab = connected_components(g, directed=False)
+    cnt = np.bincount(lab)
+    cent = np.array([feet[lab == i].mean(0) for i in range(len(cnt)) if cnt[i] >= 5])
+    if len(cent) < 2:
+        return None
+    bands = []
+    for a, b in ((LEAN_ZONE[0] + 0.02, LEAN_ZONE[0] + 0.12), (LEAN_ZONE[1] - 0.10, LEAN_ZONE[1])):
+        m = (y >= y0 + a * H) & (y < y0 + b * H)
+        bands.append((p[m], float(y[m].mean()) if m.any() else 0.0))
+    (pa, ya), (pb, yb) = bands
+    if len(pa) < 20 or len(pb) < 20 or yb - ya < 0.1 * H:
+        return None
+    ctr = cKDTree(cent)
+    va = []
+    for i in range(len(cent)):
+        ca = pa[ctr.query(pa)[1] == i]
+        cb = pb[ctr.query(pb)[1] == i]
+        if len(ca) < 8 or len(cb) < 8:
+            continue
+        va.append((cb.mean(0) - ca.mean(0)) / (yb - ya))
+    if len(va) < 2:
+        return None
+    va = np.array(va)
+    mean = va.mean(0)
+    coh = float(np.linalg.norm(mean) / max(float(np.linalg.norm(va, axis=1).mean()), 1e-9))
+    if coh < LEAN_COHERENCE:                                # стойки разведены по-разному — это форма, не завал
+        return 0.0, 0.0, 0.0, 0.0
+    sx, sz = float(mean[0]), float(mean[1])
+    return math.degrees(math.atan(sx)), math.degrees(math.atan(sz)), sx, sz
+
+
+def rear_narrow(t):
+    """Зад уже переда у прямоугольного предмета: ширина (по x) у задней кромки против передней (перёд — +z), доля. Не прямоугольный (заполнение плана < REAR_FILL_MIN) — None."""
+    x, z = t[:, 0], t[:, 2]
+    W, D = float(np.ptp(x)), float(np.ptp(z))
+    if W <= 0 or D <= 0:
+        return None
+    p = t[:, [0, 2]]
+    try:
+        from scipy.spatial import ConvexHull
+        fill = float(ConvexHull(p).volume / (W * D))
+    except Exception:
+        return None
+    if fill < REAR_FILL_MIN:
+        return None
+    z1, z0 = float(z.max()), float(z.min())
+    poly = p[ConvexHull(p).vertices]
+
+    def width(zz):                                     # ширина выпуклого контура плана на линии z = zz
+        xs = []
+        for i in range(len(poly)):
+            a, b = poly[i], poly[(i + 1) % len(poly)]
+            if (a[1] - zz) * (b[1] - zz) <= 0 and a[1] != b[1]:
+                xs.append(a[0] + (b[0] - a[0]) * (zz - a[1]) / (b[1] - a[1]))
+        return (max(xs) - min(xs)) if len(xs) >= 2 else 0.0
+    wf, wb = width(z1 - REAR_EDGE * D), width(z0 + REAR_EDGE * D)
+    return (wf - wb) / max(wf, 1e-9)
+
+
 def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=None, align_plan=True):
     """Ровно → в плане по граням → размер по вершинам v (метры); f — грани (для плана; нет — шаг плана пропускается).
     -> (M 3×3, shift, отчёт, причина отказа или ''). v' = M·v + shift."""
@@ -205,8 +342,31 @@ def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=
         if f is not None and align_plan:
             Y, prep = plan_fix(t, f)
             rep.update(prep)
+            if prep.get('в_плане') == 'не измерено' and _role_in(role, LEGS_ROLES):      # круглое сиденье: по ножкам и спинке
+                ly, linfo = legs_yaw(t)
+                rep['по_ножкам'] = linfo
+                if ly is not None and abs(ly) > PLAN_YAW_FIX_MIN:
+                    Y = _yaw_mat(-math.radians(ly)) @ Y
+                    rep['повернуто_в_плане'] = round(ly, 1)
             R = Y @ R
             t = v @ R.T
+        if f is not None and align_plan and (role or '').lower() in LEAN_ROLES:                    # стойки столов и стульев: наклон вбок — как скос в плане
+            ln = lean_posts(t)
+            if ln is not None:
+                rep['наклон_стоек_град'] = [round(ln[0], 1), round(ln[1], 1)]
+                if max(abs(ln[0]), abs(ln[1])) > LEAN_REFUSE_DEG:
+                    return None, None, rep, 'стойки наклонены вбок на %.1f° (> %g°): форма переделывается' % (max(abs(ln[0]), abs(ln[1])), LEAN_REFUSE_DEG)
+                if max(abs(ln[0]), abs(ln[1])) > LEAN_FIX_MIN_DEG:
+                    S = np.array([[1.0, -ln[2], 0.0], [0.0, 1.0, 0.0], [0.0, -ln[3], 1.0]])
+                    R = S @ R
+                    t = v @ R.T
+                    rep['наклон_стоек_снят'] = True
+        if f is not None and align_plan and not _role_in(role, REAR_SKIP_ROLES):
+            rn = rear_narrow(t)
+            if rn is not None:
+                rep['зад_уже_переда_%'] = round(100 * float(rn), 1)
+                if rn > REAR_NARROW_MAX:
+                    return None, None, rep, 'зад уже переда на %.0f %% (> %.0f %%) у прямоугольного предмета: форма переделывается' % (100 * rn, 100 * REAR_NARROW_MAX)
         lo, hi = t.min(0), t.max(0)
         size = hi - lo
         tgt = np.array(card_cm, float) / 100.0
@@ -519,6 +679,53 @@ def selftest():
                 chk('угол после хуже исходного (90 → 84) → «отказ» (%s)' % fail, bool(fail))
             finally:
                 FP.angles = real
+    # 7. правила на тип (T-20261211-razmer/5, директор 11.12): стойки, круглое сиденье, зад уже переда
+    rng = np.random.default_rng(7)
+    ys = np.linspace(0.0, 0.74, 60)
+    feet_xz = np.array([[-0.6, -0.3], [0.6, -0.3], [-0.6, 0.3], [0.6, 0.3]])
+
+    def table(shear=0.0, splay=0.0):                                   # 4 стойки + столешница; shear — завал всех стоек вбок (x += shear·y), splay — разводка наружу
+        pts = []
+        for fx, fz in feet_xz:
+            for y in ys[:-6]:
+                c = np.array([fx + shear * y + np.sign(fx) * splay * y, fz])
+                pts.append(np.c_[c[0] + rng.normal(0, 0.01, 6), np.full(6, y), c[1] + rng.normal(0, 0.01, 6)])
+        top = np.c_[rng.uniform(-0.7, 0.7, 800), np.full(800, 0.74), rng.uniform(-0.4, 0.4, 800)]
+        return np.vstack(pts + [top])
+    nofaces = np.zeros((0, 3), int)
+    ln = lean_posts(table(0.20))
+    chk('стойки завалены вбок на ~11° — замер %.1f°' % ln[0], abs(ln[0] - math.degrees(math.atan(0.2))) < 1.0 and abs(ln[1]) < 1.0)
+    ln = lean_posts(table(0.0, splay=0.20))
+    chk('стойки разведены наружу (форма) — не завал: замер %.1f°' % ln[0], abs(ln[0]) < 0.5)
+    t3 = table(0.20)
+    M, shift, rep, why = plan(t3, (140.0, 74.0, 80.0), 'стол обеденный', f=nofaces)
+    chk('стол, стойки > %g° — отказ «форма переделывается» (%s)' % (LEAN_REFUSE_DEG, why), M is None and 'стойки наклонены' in why)
+    t3 = table(0.06)                                                   # ~3.4°: снимается тем же приёмом, что скос в плане
+    M, shift, rep, why = plan(t3, (140.0, 74.0, 80.0), 'стол обеденный', f=nofaces)
+    after = lean_posts(t3 @ M.T)
+    chk('стол, стойки 3.4° — завал снят (после %.2f°), габарит по карточке (%s)' % (after[0], why), M is not None and not why and rep.get('наклон_стоек_снят') and abs(after[0]) < 0.3)
+    M, shift, rep, why = plan(table(0.20), (140.0, 74.0, 80.0), 'диван', f=nofaces)
+    chk('диван (без прямых стоек) завал стоек не мерим', 'наклон_стоек_град' not in rep)
+    # круглое сиденье: поворот по ножкам и спинке
+    th = math.radians(25)
+    Rm = np.array([[math.cos(th), 0, math.sin(th)], [0, 1, 0], [-math.sin(th), 0, math.cos(th)]])
+    seat = np.c_[0.25 * np.cos(np.linspace(0, 6.28, 300)), np.full(300, 0.45), 0.25 * np.sin(np.linspace(0, 6.28, 300))]
+    legs = np.vstack([np.c_[np.full(30, fx) + rng.normal(0, 0.005, 30), np.linspace(0, 0.45, 30), np.full(30, fz) + rng.normal(0, 0.005, 30)] for fx, fz in ((-0.2, -0.2), (0.2, -0.2), (-0.2, 0.2), (0.2, 0.2))])
+    back = np.c_[rng.uniform(-0.2, 0.2, 200), rng.uniform(0.5, 0.9, 200), np.full(200, -0.25)]
+    chair = np.vstack([seat, legs, back]) @ Rm.T
+    ly, info = legs_yaw(chair)
+    chk('круглое сиденье: поворот по ножкам и спинке %s ≈ ±25° (спинка сошлась: %s)' % (None if ly is None else round(ly, 1), info), ly is not None and abs(abs(ly) - 25) < 2.0)
+    # зад уже переда
+    sl, sf2 = P._box(np.array([1.2, 0.45, 0.5]), cells=8)
+    trap = sl.copy()
+    trap[:, 0] *= 1 - 0.20 * (trap[:, 2].max() - trap[:, 2]) / np.ptp(trap[:, 2])          # у задней кромки (z мин.) на 20 % уже
+    chk('прямоугольник: зад не уже (%.1f %%)' % (100 * (rear_narrow(sl) or 0)), abs(rear_narrow(sl) or 0) < 0.02)
+    rn = rear_narrow(trap)
+    chk('трапеция: зад уже переда на %.0f %% > %.0f %%' % (100 * (rn or 0), 100 * REAR_NARROW_MAX), rn is not None and rn > REAR_NARROW_MAX)
+    M, shift, rep, why = plan(trap, (120.0, 45.0, 50.0), 'банкетка', f=sf2)
+    chk('банкетка-трапеция — отказ «форма переделывается» (%s)' % why, M is None and 'зад уже переда' in why)
+    M, shift, rep, why = plan(trap, (120.0, 45.0, 50.0), 'стул', f=sf2)
+    chk('стул с ножками контур плана не проверяем (%s)' % why, 'зад_уже_переда_%' not in rep)
     print('ИТОГ: %d из %d' % (sum(ok), len(ok)))
     return 0 if all(ok) else 1
 
