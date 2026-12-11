@@ -33,10 +33,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mesh_c_glb as G  # noqa: E402
 import mesh_c_pose as P  # noqa: E402
 
-GUARD_SIZE = 0.03          # габарит по вершинам против карточки, по каждой стороне
-GUARD_TILT_DEG = 1.0       # низ после шага ровный
-GUARD_YAW_DEG = 2.0        # поворот в плане по вертикальным граням после шага
-GUARD_ANG_DEG = 2.0        # угол между двумя главными направлениями граней в плане: 90 ± это
+RULES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'mesh-razmer.json')
+
+
+def _rules():
+    """Числа шага — одно место: rules/mesh-razmer.json (нет файла — прежние значения)."""
+    try:
+        with open(RULES_PATH, encoding='utf-8') as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+_R = _rules()
+GUARD_SIZE = float(_R.get('guard_size', 0.03))          # габарит по вершинам против карточки, по каждой стороне
+GUARD_TILT_DEG = float(_R.get('guard_tilt_deg', 1.0))   # низ после шага ровный
+LEVEL_ITER = 4            # доворотов низа по виду после масштаба
+GUARD_YAW_DEG = float(_R.get('guard_yaw_deg', 2.0))     # поворот в плане по вертикальным граням после шага
+GUARD_ANG_DEG = float(_R.get('guard_angle_deg', 2.0))   # угол между главными направлениями граней: 90 ± это
+ANGLE_WORSE_DEG = float(_R.get('angle_worse_deg', 0.5))  # угол после хуже исходного больше чем на это — отказ
+STRETCH_LOOK = float(_R.get('stretch_look', 0.40))      # растяжка больше — «проверить» (файл есть, смотрим глазом)
 FACES_SHARE_MIN = 0.10     # доля вертикальных граней по площади: меньше — план «не измерено»
 FACES_R_MIN = 0.30         # концентрация направлений граней: меньше — круглое/без порядка, «не измерено»
 PLAN_YAW_FIX_MIN = 0.3     # меньший поворот в плане не правим (шум)
@@ -44,7 +60,7 @@ PLAN_ANG_FIX_MIN = 0.3     # меньший скос не правим
 PLAN_ANG_FIX_MAX = 15.0    # скос больше — это форма, а не ошибка камеры: не правим, сторож скажет
 BOTTOM_SHARE = 0.75        # доля нижней грани среди нижних граней: меньше — низ неясен, не поворачиваем
 LEVEL_MIN_DEG = 0.2        # меньший наклон не поворачиваем (шум)
-STRETCH_LIMIT = 0.40       # растяжка/сжатие по оси больше (от общего равного масштаба) — форма «проверить»
+STRETCH_LIMIT = float(_R.get('stretch_refuse', 0.60))   # растяжка по оси больше (от общего равного масштаба) — отказ, файла нет
 NO_LEVEL_ROLES = ('ковёр', 'картина', 'зеркало')     # плоскости с фото — не наши меши
 DOWN = np.array([0.0, -1.0, 0.0])
 GLTFPACK = shutil.which('gltfpack') or os.path.expanduser('~/.local/bin/gltfpack')
@@ -154,36 +170,45 @@ def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=
         return None, None, rep, 'ковёр/картина/зеркало: плоскость с фото, не меш'
     n, deg, share = bottom(v)
     rep.update({'наклон_до_град': round(deg, 1), 'доля_низа': round(share, 2)})
-    R = np.eye(3)
     if share < BOTTOM_SHARE and not force_level:
         return None, None, rep, 'низ неясен (доля нижней грани %.2f < %.2f): не поворачиваю, пометка' % (share, BOTTOM_SHARE)
-    if deg >= LEVEL_MIN_DEG:
-        R = rot_to_down(n)
-    t = v @ R.T
-    if f is not None and align_plan:
-        Y, prep = plan_fix(t, f)
-        rep.update(prep)
-        R = Y @ R
+    n_lvl, deg_lvl = n, deg
+    for _it in range(LEVEL_ITER):                  # низ у цоколя/ножек — несколько почти параллельных граней: после неравного масштаба наибольшей может стать другая
+        R = np.eye(3)
+        if deg_lvl >= LEVEL_MIN_DEG:
+            R = rot_to_down(n_lvl)
         t = v @ R.T
-    lo, hi = t.min(0), t.max(0)
-    size = hi - lo
-    tgt = np.array(card_cm, float) / 100.0
-    s = tgt / np.maximum(size, 1e-9)
-    ratio = s / float(np.exp(np.log(s).mean()))
-    s2 = tgt[[2, 1, 0]] / np.maximum(size, 1e-9)
-    r2 = s2 / float(np.exp(np.log(s2).mean()))
-    dev, dev2 = float(np.abs(np.log(ratio)).sum()), float(np.abs(np.log(r2)).sum())
-    rep.update({'габарит_ровный_см': [round(float(x) * 100, 1) for x in size], 'искажение_формы': [round(float(x), 2) for x in ratio]})
-    if dev2 < 0.7 * dev and dev > 0.45:
-        return None, None, rep, 'оси карточки переставлены? сходится только в порядке Г-В-Ш (отклонение %.2f → %.2f)' % (dev, dev2)
-    rep['растяжка_макс_%'] = round(100 * float(np.abs(ratio - 1).max()))
-    if np.abs(ratio - 1).max() > stretch_limit:
-        return None, None, rep, 'растяжка по оси %.0f %% > %.0f %% от равного масштаба: форма «проверить»' % (100 * np.abs(ratio - 1).max(), 100 * stretch_limit)
-    M = np.diag(s) @ R
-    lo2, hi2 = lo * s, hi * s
-    shift = np.array([-(lo2[0] + hi2[0]) / 2, -lo2[1], -(lo2[2] + hi2[2]) / 2])
-    rep['масштаб'] = [round(float(x), 4) for x in s]
-    rep['повернуто'] = deg >= LEVEL_MIN_DEG
+        if f is not None and align_plan:
+            Y, prep = plan_fix(t, f)
+            rep.update(prep)
+            R = Y @ R
+            t = v @ R.T
+        lo, hi = t.min(0), t.max(0)
+        size = hi - lo
+        tgt = np.array(card_cm, float) / 100.0
+        s = tgt / np.maximum(size, 1e-9)
+        ratio = s / float(np.exp(np.log(s).mean()))
+        s2 = tgt[[2, 1, 0]] / np.maximum(size, 1e-9)
+        r2 = s2 / float(np.exp(np.log(s2).mean()))
+        dev, dev2 = float(np.abs(np.log(ratio)).sum()), float(np.abs(np.log(r2)).sum())
+        rep.update({'габарит_ровный_см': [round(float(x) * 100, 1) for x in size], 'искажение_формы': [round(float(x), 2) for x in ratio]})
+        if dev2 < 0.7 * dev and dev > 0.45:
+            return None, None, rep, 'оси карточки переставлены? сходится только в порядке Г-В-Ш (отклонение %.2f → %.2f)' % (dev, dev2)
+        rep['растяжка_макс_%'] = round(100 * float(np.abs(ratio - 1).max()))
+        if np.abs(ratio - 1).max() > stretch_limit:
+            return None, None, rep, 'растяжка по оси %.0f %% > %.0f %% от равного масштаба: форма «проверить»' % (100 * np.abs(ratio - 1).max(), 100 * stretch_limit)
+        M = np.diag(s) @ R
+        lo2, hi2 = lo * s, hi * s
+        shift = np.array([-(lo2[0] + hi2[0]) / 2, -lo2[1], -(lo2[2] + hi2[2]) / 2])
+        rep['масштаб'] = [round(float(x), 4) for x in s]
+        rep['повернуто'] = deg >= LEVEL_MIN_DEG
+        n2, tilt2, _ = bottom(v @ M.T)
+        if tilt2 <= GUARD_TILT_DEG * 0.5 or _it == LEVEL_ITER - 1:
+            break
+        n_lvl = M.T @ n2                             # плоскость низа из масштабированного вида — обратно в исходную рамку (нормаль: Mᵀ·n)
+        n_lvl /= np.linalg.norm(n_lvl)
+        deg_lvl = 90.0
+    rep['доворотов_низа'] = _it
     return M, shift, rep, ''
 
 
@@ -265,8 +290,52 @@ def vertices(path, work):
     return P.load(flat)[0]
 
 
+def _forma():
+    """Углы формы (forma_pryamo.angles): перед–бок, перед–верх, бок–верх. None — модуля нет (старая база)."""
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'salad', 'trellis')
+    if d not in sys.path:
+        sys.path.append(d)
+    try:
+        import forma_pryamo as FP  # noqa: E402
+        return FP
+    except ImportError:
+        return None
+
+
+ANGLE_KEYS = ('перед_бок', 'перед_верх', 'бок_верх')
+
+
+def angles_guard(v, f, fv, ff):
+    """Углы формы до (исходная модель) и после (готовый файл). -> (отказ[], проверить[], замер).
+    После хуже исходного больше чем на ANGLE_WORSE_DEG — отказ (шаг испортил форму); не 90 ± GUARD_ANG_DEG, но не хуже исходного, и «не измерен», и круглое — «проверить»."""
+    FP = _forma()
+    if FP is None:
+        return [], ['углы формы не измерены: нет forma_pryamo'], {}
+    b, a = FP.angles(v, f), FP.angles(fv, ff)
+    fail, look = [], []
+    for k in ANGLE_KEYS:
+        ab, aa = b.get(k), a.get(k)
+        if aa is None:
+            look.append('%s не измерен' % k)
+        elif ab is not None and abs(aa - 90) > abs(ab - 90) + ANGLE_WORSE_DEG:
+            fail.append('%s %.1f° → %.1f°: хуже исходного' % (k, ab, aa))
+        elif abs(aa - 90) > GUARD_ANG_DEG:
+            look.append('%s %.1f° не 90 ± %g (исходный %s°)' % (k, aa, GUARD_ANG_DEG, ab))
+    if a.get('круглое'):
+        look.append('круглое: углы граней не измеряются')
+    return fail, look, {'до': {k: b.get(k) for k in ANGLE_KEYS}, 'после': {k: a.get(k) for k in ANGLE_KEYS}}
+
+
 def apply(src, dst, card_cm, role='', force_level=False, pack=True, stretch_limit=STRETCH_LIMIT):
-    """Готовый GLB → GLB «ровно и по карточке». -> отчёт; 'готово': True/False, при отказе dst не создаётся (старый файл dst убирается не здесь)."""
+    """Готовый GLB → GLB «ровно и по карточке». -> отчёт с 'статус': готово / проверить / отказ.
+    'готово' (файл создан): True для «готово» и «проверить» — по «проверить» файл есть, но его смотрим глазом (вид сверху); при отказе dst не создаётся."""
+    rep = _apply(src, dst, card_cm, role, force_level, pack, stretch_limit)
+    if 'статус' not in rep:
+        rep['статус'] = 'готово' if rep.get('готово') else 'отказ'
+    return rep
+
+
+def _apply(src, dst, card_cm, role, force_level, pack, stretch_limit):
     with tempfile.TemporaryDirectory(prefix='rovno-razmer-') as work:
         try:
             flat, cut = flatten(src, work)
@@ -295,6 +364,17 @@ def apply(src, dst, card_cm, role='', force_level=False, pack=True, stretch_limi
         if not ok:
             rep.update({'готово': False, 'причина': 'сторож: ' + why})
             return rep
+        a_fail, look, a_m = angles_guard(v, faces, fv, ff)
+        rep['углы_формы'] = a_m
+        if a_fail:
+            rep.update({'готово': False, 'причина': 'сторож углов: ' + '; '.join(a_fail)})
+            return rep
+        if m.get('в_плане') == 'не измерено':
+            look.append('поворот и скос в плане не измерены (граней мало / круглое)')
+        if rep.get('растяжка_макс_%', 0) > 100 * STRETCH_LOOK:
+            look.append('растяжка %s %% > %.0f %%' % (rep['растяжка_макс_%'], 100 * STRETCH_LOOK))
+        rep['проверить'] = look
+        rep['статус'] = 'проверить' if look else 'готово'
         tmp = dst + '.tmp'
         shutil.copyfile(final, tmp)
         os.replace(tmp, dst)
@@ -385,6 +465,29 @@ def selftest():
     chk('минус: скошенный ящик без снятия скоса — сторож роняет (%s)' % g_why, not g_ok and 'углы в плане' in g_why)
     sv, sf = P._sphere()
     chk('круглое: в плане «не измерено», не поворачиваем', faces_dirs(sv, sf) is None and plan_fix(sv, sf)[0].tolist() == np.eye(3).tolist())
+    # 6. три итога: готово / проверить / отказ; числа — из rules/mesh-razmer.json
+    chk('порог растяжки — из rules/mesh-razmer.json (%s)' % STRETCH_LIMIT, STRETCH_LIMIT == float(_R.get('stretch_refuse', STRETCH_LIMIT)) and STRETCH_LOOK < STRETCH_LIMIT)
+    with tempfile.TemporaryDirectory() as td:
+        a, b = os.path.join(td, 'a.glb'), os.path.join(td, 'b.glb')
+        P._glb(a, yawed, f)
+        r = apply(a, b, card, 'стол', pack=False)
+        chk('итог ящика, повёрнутого на 30°: «готово», если углы измерены (%s %s)' % (r['статус'], r.get('проверить')), r['готово'] and (r['статус'] == 'готово' or _forma() is None))
+        P._glb(a, sv, sf)
+        r = apply(a, b, (50, 50, 50), 'пуф', pack=False)
+        chk('итог круглого: «отказ» (низ неясен), не «готово» (%s)' % r['статус'], r['статус'] == 'отказ' and not r['готово'])
+        FP = _forma()
+        if FP is not None:                                           # угол не измерен — «проверить», хуже исходного — «отказ»
+            real = FP.angles
+            try:
+                FP.angles = lambda V, F: {'перед_бок': 90.0, 'перед_верх': None, 'бок_верх': 90.0, 'круглое': False}
+                fail, look, _ = angles_guard(yawed, f, yawed, f)
+                chk('угол не измерен → «проверить», не отказ (%s)' % look, not fail and any('перед_верх не измерен' in x for x in look))
+                seq = iter([{'перед_бок': 90.0, 'перед_верх': 90.0, 'бок_верх': 90.0, 'круглое': False}, {'перед_бок': 84.0, 'перед_верх': 90.0, 'бок_верх': 90.0, 'круглое': False}])
+                FP.angles = lambda V, F: next(seq)
+                fail, look, _ = angles_guard(yawed, f, yawed, f)
+                chk('угол после хуже исходного (90 → 84) → «отказ» (%s)' % fail, bool(fail))
+            finally:
+                FP.angles = real
     print('ИТОГ: %d из %d' % (sum(ok), len(ok)))
     return 0 if all(ok) else 1
 
