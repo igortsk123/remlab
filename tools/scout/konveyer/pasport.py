@@ -168,7 +168,7 @@ class Pasport:
 
     def dobavit_popytku(self, prichina: str, parametry: dict | None = None, generaciya: bool = False, vernut_na: str | None = None, otkaz: dict | None = None) -> int:
         """Запись о попытке. `parametry` (переделка run.py) — полный набор параметров по шагам, с которым идёт следующая попытка; `generaciya` — считается в лимит генераций;
-        `otkaz` {shag, kod} — отказ, из-за которого сделана эта переделка (kod — слово причины без чисел): тот же отказ дважды подряд = стоп."""
+        `otkaz` {shag, kod, rychag} — отказ, из-за которого сделана эта переделка (kod — слово причины без чисел): тот же отказ дважды подряд = стоп."""
         if not str(prichina).strip():
             raise K.KontraktError('попытка без причины')
         nomer = len(self.d['popytki']) + 1
@@ -176,7 +176,7 @@ class Pasport:
         if parametry is not None:
             zap.update(parametry=parametry, generaciya=bool(generaciya), vernut_na=vernut_na)
         if otkaz is not None:
-            zap['otkaz'] = {'shag': str(otkaz.get('shag', '')), 'kod': str(otkaz.get('kod', ''))}
+            zap['otkaz'] = {'shag': str(otkaz.get('shag', '')), 'kod': str(otkaz.get('kod', '')), 'rychag': str(otkaz.get('rychag', ''))}
         self.d['popytki'].append(zap)
         return nomer
 
