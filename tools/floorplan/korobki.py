@@ -35,7 +35,12 @@ def sql_rolej(log=print) -> str:
         scout = str(Path(__file__).resolve().parents[1] / 'scout')
         if scout not in sys.path:
             sys.path.append(scout)
-        import catalog_items as CI                 # лёгкий модуль; room_catalog/hall_catalog читают только свои правила
+        try:
+            import catalog_rules as CR             # чистый модуль без импортов; условие «товар можно показать» — одно на всех (приёмка 74 В-P1)
+            parts = [f"select 'products:' || p.cat_role from products p where {CR.products_shown_sql()}"]
+        except Exception as e:  # noqa: BLE001
+            log('коробки мебели: catalog_rules не загрузился (%s: %s) — products только по наличию, без проверки фото' % (type(e).__name__, e))
+        import catalog_items as CI                # лёгкий модуль; room_catalog/hall_catalog читают только свои правила
         for room in ROOMS:
             try:
                 M = CI._rc(room)
@@ -52,15 +57,20 @@ def sql_rolej(log=print) -> str:
 _TUR: dict = {}                                    # {'m': mtime, 'v': {тип: [ключи]}}
 
 
-def roli_tipov() -> dict:
-    """{тип ответа нейросети: [ключи ролей]} — `roli` из `opus-mebel-tur.json`, как у туров. Типа нет в списке — одна роль `products:<тип>`."""
+def roli_tipov(log=print) -> dict:
+    """{тип ответа нейросети: [ключи ролей]} — `roli` из `opus-mebel-tur.json`, как у туров. Типа нет в списке — одна роль `products:<тип>`.
+    Файл не прочитан — {} И строка в журнал (раз на новую причину, не на каждый предмет): тогда роли берутся по имени типа, кровать/тумба/обувница станут серыми."""
     try:
         m = TUR.stat().st_mtime
         if _TUR.get('m') != m:
             got = (json.loads(TUR.read_text(encoding='utf-8')).get('roli') or {})
-            _TUR.update(m=m, v={str(k): [str(x) for x in v] for k, v in got.items() if isinstance(v, list)})
+            _TUR.update(m=m, v={str(k): [str(x) for x in v] for k, v in got.items() if isinstance(v, list)}, err=None)
         return _TUR['v']
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError) as e:
+        msg = '%s: %s' % (type(e).__name__, e)
+        if _TUR.get('err') != msg:
+            _TUR['err'] = msg
+            log('коробки мебели: файл ролей туров не прочитан (%s) — роли по имени типа, комнатные товары (кровать, тумба, обувница) будут серыми' % msg)
         return {}
 PRIZNAK = 'x-tovar'                                # ключ плана 3D; `x-…` строгая схема planwalk пропускает без жалоб
 
@@ -170,6 +180,7 @@ def dobavit_v_result(res: dict, plan_path, log=print, cfg: dict | None = None, r
         if not vkl(cfg):
             return 0
         plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+        roli_tipov(log)                                  # файл ролей туров не прочитан — строка в журнал сразу, не молча
         n = v_result(res, plan, (roli or roli_kataloga)(), cfg)
         log(f'коробки мебели: на плане {n}')
         return n
@@ -184,6 +195,7 @@ def dobavit_v_plan(plan: dict, log=print, cfg: dict | None = None, roli=None) ->
         cfg = rules() if cfg is None else cfg
         if not vkl(cfg) or not any(isinstance(lv, dict) and lv.get('furniture') for lv in plan.get('levels') or []):
             return plan
+        roli_tipov(log)
         return v_plan(plan, (roli or roli_kataloga)(), cfg)
     except Exception as e:  # noqa: BLE001 — не отнимать кнопку 3D
         log('коробки мебели в 3D: сбой %s: %s — план как есть' % (type(e).__name__, e))

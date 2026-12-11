@@ -13,6 +13,12 @@ sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
 import korobki as K  # noqa: E402
 import plan_edits  # noqa: E402
 
+import importlib.util  # noqa: E402
+_spec = importlib.util.spec_from_file_location('catalog_rules_t', ROOT / 'tools' / 'scout' / 'catalog_rules.py')      # файл по пути: tools/scout не попадает в sys.path всей сессии
+CR = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(CR)
+
+PROD = "select 'products:' || p.cat_role from products p where " + CR.products_shown_sql()      # запрос ролей из products — одно условие «можно показать», общее с каталогом
 PLAN = json.loads((ROOT / 'tests' / 'unit' / 'fixtures' / 'trial-korobki.json').read_text(encoding='utf-8'))
 ROLI = {'products:диван', 'products:шкаф', 'products:пуф', 'products:ковёр'}       # ключи как у туров (`opus-mebel-tur.json:roli`)
 
@@ -111,7 +117,7 @@ def test_roli_i_iz_room_catalog_kak_u_turov():
     ok = lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, 'products:диван\nbedroom:кровать\nbedroom:тумба прикроватная\n', '')
     assert K.roli_kataloga(run=ok) == {'products:диван', 'bedroom:кровать', 'bedroom:тумба прикроватная'}
     sql = seen[0][seen[0].index('-c') + 1]
-    assert K.SQL in sql and sql.count('from room_catalog') == 2 and ' union ' in sql
+    assert PROD in sql and sql.count('from room_catalog') == 2 and ' union ' in sql
     assert "room='bedroom'" in sql and "room='hall'" in sql           # показ — `shown_where` модулей комнат, как у `load_catalog`
     assert seen[0][-2] == '-c' and seen[0].count('-c') == 1          # один запрос, он последний
     assert not any(w in sql.lower() for w in ('insert', 'update ', 'delete', 'drop'))
@@ -140,7 +146,7 @@ def test_sql_rolej_vozvrashchaet_sys_path_proba_sovetnika():
             sql = K.sql_rolej(log=log.append)
         finally:
             CI._rc = real
-        assert sys.path == before and K.SQL in sql and 'room_catalog' not in sql
+        assert sys.path == before and PROD in sql and 'room_catalog' not in sql
         assert len(log) == 2 and all('правило комнаты' in m and 'products остаются' in m for m in log)
         assert Path(importlib.util.find_spec('pipeline').origin).parent == Path(fp)
     finally:
@@ -162,7 +168,61 @@ def test_oshibka_komnaty_ne_snimaet_korobki_s_products(tmp_path):
         sql = K.sql_rolej(log=log.append)
     finally:
         CI._rc = real
-    assert K.SQL in sql and "room='bedroom'" in sql and "room='hall'" not in sql and len(log) == 1 and 'hall' in log[0]
+    assert PROD in sql and "room='bedroom'" in sql and "room='hall'" not in sql and len(log) == 1 and 'hall' in log[0]
+
+
+def test_tovar_v_nalichii_s_mertvym_foto_korobka_seraya():
+    """Приёмка 74 В-P1: «товар есть» — не только in_stock, а то же условие показа, что у каталога (`catalog_rules.products_shown_sql`): фото есть и не мертво.
+    Условие — ровно то, что стоит в запросе ролей (`sql_rolej`); гоняем его на настоящих строках (sqlite понимает coalesce/nullif)."""
+    import sqlite3
+    sql = K.sql_rolej(log=lambda m: None)
+    assert PROD in sql and 'photo_alive' in sql                                   # одно условие, не копия: запрос ролей берёт его из catalog_rules
+    db = sqlite3.connect(':memory:')
+    db.execute('create table products (cat_role text, in_stock int, image_url_hd text, image_url text, photo_alive int)')
+    db.executemany('insert into products values (?,?,?,?,?)', [
+        ('диван', 1, 'http://x/1.jpg', None, None),               # фото не проверяли — показываем (NULL не блокирует)
+        ('шкаф', 1, 'http://x/2.jpg', None, 0),                   # в наличии, фото МЕРТВО — не показываем
+        ('стол обеденный', 1, '', '', 1),                          # адреса фото нет
+        ('стул', 0, 'http://x/4.jpg', None, 1),                   # не в наличии
+        ('пуф', 1, '', 'http://x/5.jpg', 1)])                     # только превью, живое — показываем
+    have = {r[0] for r in db.execute(PROD)}
+    assert have == {'products:диван', 'products:пуф'}
+    got = {t: K.predmet({'type': t, 'center': [1, 1], 'size': [1, 1]}, 100, have, cfg())['goods'] for t in ('диван', 'шкаф', 'стол обеденный', 'стул', 'пуф')}
+    assert got == {'диван': True, 'шкаф': False, 'стол обеденный': False, 'стул': False, 'пуф': True}      # шкаф в наличии с мёртвым фото — коробка серая
+
+
+def test_catalog_rules_ne_zagruzilsya_stroka_v_zhurnal(monkeypatch):
+    """catalog_rules не импортировался: запрос откатывается на «только в наличии» и об этом — строка в журнал (не молча)."""
+    import builtins
+    real, log = builtins.__import__, []
+
+    def fake(name, *a, **kw):
+        if name == 'catalog_rules':
+            raise ImportError('нет модуля')
+        return real(name, *a, **kw)
+    monkeypatch.setattr(builtins, '__import__', fake)
+    sql = K.sql_rolej(log=log.append)
+    monkeypatch.undo()
+    assert K.SQL in sql and any('catalog_rules не загрузился' in m for m in log)
+
+
+def test_fajl_rolej_tur_ne_prochitan_stroka_v_zhurnal(tmp_path, monkeypatch):
+    """Приёмка 74 А-P3: битый или пропавший файл ролей туров — не молча `{}`, а строка в журнал (раз на причину), и в `dobavit_*` тоже."""
+    log = []
+    monkeypatch.setattr(K, 'TUR', tmp_path / 'нет.json')
+    monkeypatch.setattr(K, '_TUR', {})
+    assert K.roli_tipov(log.append) == {} and K.roli_tipov(log.append) == {}
+    assert len(log) == 1 and 'файл ролей туров не прочитан' in log[0]               # одна строка, не на каждый предмет
+    bad = tmp_path / 'битый.json'
+    bad.write_text('{не json', encoding='utf-8')
+    monkeypatch.setattr(K, 'TUR', bad)
+    assert K.roli_tipov(log.append) == {} and len(log) == 2
+    p = tmp_path / 'plan-clean.json'
+    p.write_text(json.dumps(PLAN, ensure_ascii=False), encoding='utf-8')
+    monkeypatch.setattr(K, '_TUR', {})
+    log2, res = [], itog()
+    K.dobavit_v_result(res, p, log=log2.append, cfg=cfg(), roli=lambda: ROLI)
+    assert sum('файл ролей туров не прочитан' in m for m in log2) == 1 and any('коробки мебели: на плане' in m for m in log2)
 
 
 def test_try_etazhi_i_vorker_zovut_shag():

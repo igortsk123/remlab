@@ -17,6 +17,13 @@ from __future__ import annotations
 PHOTO_OK_SQL = "coalesce(p.photo_alive, true)"
 
 
+def products_shown_sql() -> str:
+    """Условие «товар `products p` можно показать» ОДНОЙ формулировкой для потребителей роли (коробки /try, `korobki.py`; как у комнат `room_catalog.shown_where`):
+    в наличии, роль есть, есть адрес фото (HD, иначе превью) и оно не мертво (`PHOTO_OK_SQL`: NULL = не проверяли — не блокирует). Псевдоним таблицы — `p`."""
+    return ("p.in_stock and p.cat_role is not null and coalesce(nullif(p.image_url_hd, ''), nullif(p.image_url, '')) is not null "
+            f"and {PHOTO_OK_SQL}")
+
+
 def availability(media: dict | None) -> str:
     """Наличие в ТРИ состояния (план conv-09, Codex 13.10) по записи `catalog_media.media()`:
     `available` · `unavailable` (нет в каталоге или снят) · `unknown` (фид магазина не приехал — «не знаю»).
