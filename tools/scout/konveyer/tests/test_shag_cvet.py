@@ -2,12 +2,14 @@
 (нужны numpy, scipy, pillow, trimesh, opencv-python-headless):  python tools/scout/konveyer/tests/test_shag_cvet.py"""
 import os
 import sys
-import tempfile
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
+sys.path.append(os.path.join(HERE, '..', '..'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_shag_cvet')
 import shag_cvet as S  # noqa: E402
 
 LAB_GREY = np.array([60.0, 0.0, 0.0])
@@ -157,7 +159,7 @@ def test_e2e_box_colour_fixed_is_proshla():
     if not _have_geo():
         print('  (нет cv2/trimesh — пропуск)')
         return
-    with tempfile.TemporaryDirectory() as d:
+    with remlab_tmp.tmpdir('cvet-') as d:
         foto = _photo_of((170, 115, 90), d)
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (150, 100, 80))                      # модель чуть темнее и тусклее фото
@@ -176,7 +178,7 @@ def test_e2e_box_colour_out_of_reach_is_ne_proshla():
     if not _have_geo():
         print('  (нет cv2/trimesh — пропуск)')
         return
-    with tempfile.TemporaryDirectory() as d:
+    with remlab_tmp.tmpdir('cvet-') as d:
         foto = _photo_of((200, 40, 40), d)                 # красная по фото
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (128, 128, 128))                     # серая модель: за предел сдвига a*b*
@@ -188,7 +190,7 @@ def test_e2e_box_colour_out_of_reach_is_ne_proshla():
 def test_e2e_already_in_merka_is_not_shifted():
     if not _have_geo():
         return
-    with tempfile.TemporaryDirectory() as d:
+    with remlab_tmp.tmpdir('cvet-') as d:
         foto = _photo_of((150, 100, 80), d)
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (150, 100, 80))                      # модель совпадает с фото: сдвига быть не должно
@@ -200,7 +202,7 @@ def test_e2e_already_in_merka_is_not_shifted():
 def test_e2e_original_glb_bytes_untouched():
     if not _have_geo():
         return
-    with tempfile.TemporaryDirectory() as d:
+    with remlab_tmp.tmpdir('cvet-') as d:
         foto = _photo_of((170, 115, 90), d)
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (150, 100, 80))
@@ -221,14 +223,14 @@ def _kont(d):
 
 
 def test_run_without_input_is_ne_provereno_no_files():
-    with tempfile.TemporaryDirectory() as d:
+    with remlab_tmp.tmpdir('cvet-') as d:
         r = S.run(_tovar(d), _kont(d))
     assert r.status == 'ne_provereno' and 'нет файла' in r.prichina and r.vyhod == {}
     r.proverit()
 
 
 def test_run_bad_input_is_ne_provereno_not_crash():
-    with tempfile.TemporaryDirectory() as d:
+    with remlab_tmp.tmpdir('cvet-') as d:
         bad = os.path.join(d, 'x.glb')
         open(bad, 'wb').write(b'not a glb')
         r = S.run(_tovar(d, glb_forma=bad, rgba=bad), _kont(d))
@@ -238,7 +240,7 @@ def test_run_bad_input_is_ne_provereno_not_crash():
 def test_run_packed_input_is_ne_provereno_with_reason_not_indexerror():
     import json
     import struct
-    with tempfile.TemporaryDirectory() as d:
+    with remlab_tmp.tmpdir('cvet-') as d:
         js = json.dumps({'asset': {'version': '2.0'}, 'extensionsUsed': ['EXT_meshopt_compression', 'KHR_mesh_quantization']}).encode()
         js += b' ' * ((4 - len(js) % 4) % 4)
         packed = os.path.join(d, 'packed.glb')
@@ -251,7 +253,7 @@ def test_run_packed_input_is_ne_provereno_with_reason_not_indexerror():
 def test_run_contract_proshla_and_ne_proshla():
     if not _have_geo():
         return
-    with tempfile.TemporaryDirectory() as d:
+    with remlab_tmp.tmpdir('cvet-') as d:
         foto = _photo_of((170, 115, 90), d)
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (150, 100, 80))
@@ -269,7 +271,7 @@ def test_run_contract_proshla_and_ne_proshla():
 def test_run_ne_proshla_returns_file_and_reason():
     if not _have_geo():
         return
-    with tempfile.TemporaryDirectory() as d:
+    with remlab_tmp.tmpdir('cvet-') as d:
         foto = _photo_of((200, 40, 40), d)
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (128, 128, 128))
