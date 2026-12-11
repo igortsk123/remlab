@@ -670,6 +670,9 @@ def _selftest() -> int:
     import tempfile
     bad = 0
 
+    # Сроки ожиданий — множитель SLACK (по умолчанию 5; REMLAB_SELFTEST_SLACK): под нагрузкой prepush/CI жёсткие 3 и 5 с краснели (86ec113bc: тот же приём)
+    SLACK = max(1.0, float(os.environ.get('REMLAB_SELFTEST_SLACK', '5')))
+
     def ok(c, name):
         nonlocal bad
         print(('ok   ' if c else 'FAIL ') + name)
@@ -697,7 +700,7 @@ def _selftest() -> int:
     def snap(h):
         return {'scene_hash': h}
 
-    def wait(q, jid, want=('done', 'error'), t=5.0):
+    def wait(q, jid, want=('done', 'error'), t=5.0 * SLACK):
         t0 = time.time()
         while time.time() - t0 < t:
             v = q.view(jid)
@@ -721,7 +724,7 @@ def _selftest() -> int:
         b = q.submit(snap('h1'), 'k1', ip='1.1.1.1')
         ok(b['status'] == 'done' and b['cached'] and b['job'] == a['job'] and ex.calls == ['h1'], 'тот же ключ после готовности — мгновенно из кэша, рендера нет')
         # одинаковый ключ в работе = одно задание
-        slow = Fake(st, delay=0.4)
+        slow = Fake(st, delay=0.4 * SLACK)      # дублирующий заказ приходит, пока первый ещё считается: под нагрузкой 0,4 с не хватало
         q.executor = slow
         c1 = q.submit(snap('h2'), 'k2', ip='2.2.2.2')
         time.sleep(0.1)
@@ -747,7 +750,7 @@ def _selftest() -> int:
         wait(q, j0['job'])
         for jid in list(st.jobs):
             wait(q, jid)
-        slow.delay = 0.3
+        slow.delay = 0.3 * SLACK
         q.submit(snap('i1'), 'ki1', ip='7.7.7.7')
         time.sleep(0.05)
         q.submit(snap('i2'), 'ki2', ip='7.7.7.7')
@@ -769,7 +772,7 @@ def _selftest() -> int:
         for jid in list(st.jobs):
             wait(q, jid)
         # приоритет: интерактивный обгоняет прогрев; прогрев не голодает после 30 мин
-        slow.delay = 0.3
+        slow.delay = 0.3 * SLACK
         slow.calls.clear()
         q.submit(snap('p0'), 'kp0', ip='6.0.0.0')
         time.sleep(0.05)
@@ -883,7 +886,7 @@ def _selftest() -> int:
         st9 = RenderStore(os.path.join(d, 'j9.json'), os.path.join(d, 'res9'))
         q9 = RenderQueue(st9, Wk(st9))
         j9 = q9.submit(snap('w9'), 'kw9', ip='9.0.0.1')
-        for _ in range(50):
+        for _ in range(int(50 * SLACK)):
             if Wk.woke:
                 break
             time.sleep(0.02)
@@ -945,7 +948,7 @@ def _selftest() -> int:
         def status_of(q_, jid):
             return (q_.view(jid) or {}).get('status')
 
-        def until(cond, t=3.0):
+        def until(cond, t=3.0 * SLACK):
             t0 = time.time()
             while time.time() - t0 < t:
                 if cond():
