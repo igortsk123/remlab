@@ -94,7 +94,7 @@ def render_lit(glb: str, yaw: float, el: float, px: int = 640) -> np.ndarray:
     import cv2
     import forma_check as FC
     V, F, C = _load(glb)
-    V, F, C = _thin(V, F, C, 200000)
+    V, F, C = _thin(V, F, C, 900000)
     xy, z = FC.project(V, yaw, el, px)
     # нормали граней и направление света в системе камеры: свет сверху-слева-спереди относительно взгляда
     a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]

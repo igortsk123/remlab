@@ -225,5 +225,54 @@ with tempfile.TemporaryDirectory() as td:
        any('дыра в задней стенке' in w for w in r1['причины']) and not any('дыра в задней стенке' in w or 'дыры в оболочке' in w for w in r2['причины']), f'{r1["причины"]} | {r2["причины"]}')
 
 
+# ── рябь на плоских гранях корпусной мебели (forma_flat; Торвалль, Сайрис, контроль — рифлёный Трейвис) ─────────────────────────────
+import forma_flat as FL  # noqa: E402
+RF = R['flat']
+
+
+def grid_plane(w, h, z, amp, n=90, ribbed=False, seed=1):
+    """плоскость w×h на глубине z, n×n вершин: амплитуда шума amp (рябь) или синусоидальные рёбра (рифление) вдоль x."""
+    rng = np.random.default_rng(seed)
+    xs, ys = np.meshgrid(np.linspace(-w / 2, w / 2, n), np.linspace(0, h, n))
+    zz = np.full_like(xs, z) + (rng.normal(0, amp, xs.shape) if amp else 0)
+    if ribbed:
+        zz = zz + 0.005 * np.sin(xs / w * 2 * np.pi * 14)
+    V = np.stack([xs.ravel(), ys.ravel(), zz.ravel()], 1)
+    idx = np.arange(n * n).reshape(n, n)
+    a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel()
+    Fq = np.concatenate([np.stack([a, b, c], 1), np.stack([b, d, c], 1)])
+    return trimesh.Trimesh(V, Fq, process=False)
+
+
+def cab_flat(amp, ribbed=False):
+    body = trimesh.util.concatenate([box((1, 2, 0.04), (0, 1, -0.2)), box((0.04, 2, 0.4), (-0.5, 1, 0)), box((0.04, 2, 0.4), (0.5, 1, 0)),
+                                     box((1, 0.04, 0.4), (0, 0.02, 0)), box((1, 0.04, 0.4), (0, 1.98, 0))])
+    return trimesh.util.concatenate([body, grid_plane(0.96, 1.96, 0.2, amp, ribbed=ribbed)])
+
+
+with tempfile.TemporaryDirectory() as td:
+    gr, gf, gb, go = (os.path.join(td, n) for n in ('ryab.glb', 'ryab_flat.glb', 'ribbed.glb', 'ok.glb'))
+    cab_flat(0.0003).export(gr)
+    cab_flat(0.0).export(go)
+    cab_flat(0.0, ribbed=True).export(gb)
+    m_r, m_o, m_b = FL.measure(gr, 0.0, RF), FL.measure(go, 0.0, RF), FL.measure(gb, 0.0, RF)
+    ok('рябь: дверца с шумом нормалей ≥ порога — найдена', m_r['рябь'] and m_r['худшая_мед°'] >= RF['ryab_med_deg'], str(m_r['по_сторонам']))
+    ok('± контроль: гладкая дверца — ряби нет', not m_o['рябь'], str(m_o['по_сторонам']))
+    ok('контроль: рифлёный фасад (волна) — плоскость помечена рифлёной и ряби нет', m_b['рифлёных'] >= 1 and not m_b['рябь'], str(m_b['по_сторонам']))
+    info = FL.flatten_glb(gr, gf, 0.0, RF)
+    m_f = FL.measure(gf, 0.0, RF)
+    ok('выравнивание: рябь исчезла, медиана нормалей < 0,5°', not m_f['рябь'] and m_f['худшая_мед°'] < 0.5 and info['сдвинуто_вершин'] > 1000, f'{m_f["по_сторонам"]} {info}')
+    ok('выравнивание не двигает вершины дальше move_max_h', info['макс_сдвиг_доля_высоты'] <= RF['move_max_h'] + 1e-9, str(info))
+    gb2 = os.path.join(td, 'ribbed_flat.glb')
+    info_b = FL.flatten_glb(gb, gb2, 0.0, RF)
+    ok('рифлёный фасад не сглаживается: вершины фасада остались', np.abs(trimesh.load(gb, force='scene', process=False).dump(concatenate=True).vertices
+                                                                             - trimesh.load(gb2, force='scene', process=False).dump(concatenate=True).vertices)[:, 2].max() < 0.002, str(info_b))
+    png2 = os.path.join(td, 'f2.png')
+    Image.fromarray(np.dstack([np.full((300, 150, 3), 200, np.uint8), np.where(np.ones((300, 150), bool), 255, 0).astype(np.uint8)])).save(png2)
+    ra = FC.check(gr, png2, role='комод', R=R, name='Комод тест')
+    rb = FC.check(gr, png2, role='диван', R=R, name='Диван тест')
+    ok('forma_check: корпусная роль с рябью — причина «рябь»; мягкая роль — не проверяется', any('рябь' in w for w in ra['причины']) and 'грани' not in rb, f'{ra["причины"]} {rb.get("грани")}')
+
+
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)

@@ -333,6 +333,13 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         rep['стенка'] = br
         if br['огрех']:
             why.append(f'дыра в задней стенке: сквозное окно {br["крупнейшее"]} силуэта (≥ {R["back"]["dyra_min"]}), на фото стенка целая — закрыть плоскостью (forma_back.py)')
+    if R.get('flat', {}).get('enabled') and role in R['flat'].get('corpus_roles', []):   # рябь/вмятины на плоских гранях корпусной мебели (forma_flat); рифлёные фасады не считаются
+        import forma_flat as FL
+        fm = FL.measure(glb, (rep.get('силуэт') or {}).get('камера', (0, 8))[0], R['flat'])
+        rep['грани'] = fm
+        for p_ in fm['рябь']:
+            kind = 'вмятины/волна' if p_['нормаль_мед°'] >= R['flat']['dent_med_deg'] else 'рябь'
+            why.append(f'{kind} на плоской грани «{p_["сторона"]}»: нормали гуляют на {p_["нормаль_мед°"]}° (медиана; порог {R["flat"]["ryab_med_deg"]}°), грань {p_["доля_площади"]} площади — выровнять (forma_flat.py)')
     rep['итог'] = 'огрех' if why else 'ok'
     rep['причины'] = why
     return rep
