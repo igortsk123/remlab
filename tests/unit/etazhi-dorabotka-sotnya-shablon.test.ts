@@ -85,7 +85,7 @@ describe("ранняя подмена данных листа (страница 
     const D = JSON.parse((await s.fetch("demo-data.json")).body!);
     const was = ДАННЫЕ();
     expect(D.trial.panels[0].rooms[0]).toMatchObject({ name: "Спальня", kind: "living", areaM2: 21.4, area_by: "человек" });
-    expect(D.trial.panels[0].rooms[1]).toEqual(was.trial.panels[0].rooms[1]);
+    expect(D.trial.panels[0].rooms[1]).toEqual(was.trial.panels[0]!.rooms[1]);
     expect(D.apartment_rooms[0]).toMatchObject({ titleRu: "Спальня", titleEn: "Спальня", name_src: "Спальня", areaM2: 21.4, kind: "living" });
     expect(D.apartment_rooms[1]).toEqual(was.apartment_rooms[1]);
     expect(D.rooms_geo.living).toMatchObject({ title_ru: "Спальня 21.4 м²", title_en: "Спальня 21.4 m²", w: 331 });
