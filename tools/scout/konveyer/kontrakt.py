@@ -154,6 +154,7 @@ class Tovar:
     nomer: str                                                                  # полный «магазин:хеш»
     papka: str                                                                  # папка товара: <прогон>/<магазин>_<хеш>
     fayly: dict = dataclasses.field(default_factory=dict)                       # логическое имя → путь; заполняет run.py из паспорта
+    razresheno: frozenset | None = None                                         # имена, которые шаг вправе читать (`vhod` из shagi.json); None — без ограничения (тесты)
 
     def korotkij(self) -> str:
         return korotkij_nomer(self.nomer)
@@ -168,6 +169,8 @@ class Tovar:
         """Файл, записанный предыдущим шагом. Нет — `NetFayla` (шаг отвечает `ne_provereno`)."""
         if imya not in IMYA_FAYLA:
             raise KontraktError(f'нет такого имени файла: {imya!r} (есть: {", ".join(FAYLY)})')
+        if self.razresheno is not None and imya not in self.razresheno:
+            raise KontraktError(f'шаг читает файл «{imya}», которого нет в его `vhod` (shagi.json): {sorted(self.razresheno)} — иначе смена файла не пересчитает шаг')
         put = self.fayly.get(imya)
         if not put or not os.path.isfile(put):
             raise NetFayla(f'нет файла «{imya}» от предыдущих шагов')

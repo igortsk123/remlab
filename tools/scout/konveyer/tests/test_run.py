@@ -115,7 +115,7 @@ def test_sukhoj_i_povtor():
         assert abs(s['potracheno'] - 0.05) < 1e-9
         n = dict(CHISLO)
         s = R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
-        assert CHISLO == n and s['tovary'][N1]['schitano'] == [] and s['potracheno'] == 0, 'повтор готового стоит 0'
+        assert CHISLO == n and s['tovary'][N1]['schitano'] == [] and s['potracheno_zapusk'] == 0, 'повтор готового стоит 0'
 
 
 def test_smena_vhoda_i_otkaz():
@@ -148,6 +148,57 @@ def test_otkaz_ostanavlivaet_sleduyushchie():
         assert p.zapis('forma')['status'] == 'ne_proshla'
         assert p.zapis('gen')['status'] == 'ne_provereno' and 'не запускался' in p.zapis('gen')['prichina']
         assert CHISLO['gen'] == 0 and s['potracheno'] == 0, 'на отклонённую форму деньги не тратим'
+        # ВТОРОЙ запуск той же командой (настоящий): отказ из паспорта держит следующие шаги — ни вызова, ни денег, ни записей (приёмка 90, P1-1)
+        n = dict(CHISLO)
+        s2 = R.vypolnit([N1], kont(d), cfg, mk_shagi(otkaz_forma=True), log=tihij)
+        assert CHISLO == n and CHISLO['gen'] == 0, 'второй запуск не зовёт gen'
+        assert s2['tovary'][N1]['schitano'] == [] and s2['potracheno_zapusk'] == 0, s2['tovary'][N1]
+        assert P.Pasport.otkryt(K.papka_tovara(d, N1), N1).zapis('forma')['status'] == 'ne_proshla'
+        # и третий, когда форму починили (другая версия шага): считается forma, затем gen
+        s3 = R.vypolnit([N1], kont(d), cfg, {**mk_shagi(), 'forma': (mk_shagi()['forma'][0], '2')}, log=tihij)
+        assert s3['tovary'][N1]['schitano'] == ['forma', 'gen'] and CHISLO['gen'] == 1, s3['tovary'][N1]
+
+
+def test_otkaz_put_ne_puskaet_gen_na_povtore():
+    """put → ne_proshla, но rgba отдан: повтор не должен вызвать генерацию на Salad."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+
+        def put_otkaz(t, k):
+            CHISLO['put'] += 1
+            return K.Rezultat('ne_proshla', prichina='нет ракурса', vyhod={'rgba': _zap(t.novyj_put('rgba'), 'x')})
+        podmena = {**mk_shagi(), 'put': (put_otkaz, '1')}
+        R.vypolnit([N1], kont(d), CFG, podmena, log=tihij)
+        R.vypolnit([N1], kont(d), CFG, podmena, log=tihij)
+        s = R.vypolnit([N1], kont(d), CFG, podmena, log=tihij)
+        assert CHISLO == {'put': 1, 'gen': 0, 'forma': 0}, CHISLO
+        assert s['tovary'][N1]['schitano'] == [] and s['tovary'][N1]['itog'] == 'ne_gotovo'
+
+
+def test_shag_chitaet_tolko_obyavlennoe():
+    with remlab_tmp.tmpdir('konv-') as d:
+        def forma_lezet(t, k):
+            t.fayl('rgba')                                                       # forma объявила только glb_syroy
+            return K.Rezultat('proshla')
+        R.vypolnit([N1], kont(d), CFG, {**mk_shagi(), 'forma': (forma_lezet, '1')}, log=tihij)
+        z = P.Pasport.otkryt(K.papka_tovara(d, N1), N1).zapis('forma')
+        assert z['status'] == 'ne_provereno' and 'vhod' in z['prichina'], z
+    t = K.Tovar(N1, '/x', {'rgba': '/x/rgba.png'}, razresheno=frozenset({'glb_syroy'}))
+    assert raises(K.KontraktError, t.fayl, 'rgba')
+    assert raises(K.NetFayla, t.fayl, 'glb_syroy')
+
+
+def test_potolok_na_papku_a_ne_na_zapusk():
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d, potolok=0.12), CFG, mk_shagi(), log=tihij)          # потрачено 0,05
+        assert R.potracheno_v_papke(d) == 0.05
+        s = R.vypolnit([N2], kont(d, potolok=0.12), CFG, mk_shagi(), log=tihij)      # 0,12 − 0,05 = 0,07 < 0,1: gen не берётся
+        assert s['potracheno_ranshe'] == 0.05 and s['potracheno_zapusk'] == 0
+        assert 'потолок' in P.Pasport.otkryt(K.papka_tovara(d, N2), N2).zapis('gen')['prichina']
+        s = R.vypolnit([N2], kont(d, potolok=0.2), CFG, mk_shagi(), log=tihij)       # потолок подняли — считается
+        assert s['tovary'][N2]['itog'] == 'gotovo' and abs(s['potracheno'] - 0.1) < 1e-9
+        assert R.potracheno_v_papke(os.path.join(d, 'net-takoj')) == 0.0
 
 
 def test_sboj_shaga_ne_valit_progon_i_potolok():

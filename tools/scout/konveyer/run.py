@@ -152,8 +152,14 @@ def vypolnit_tovar(nomer: str, kontekst: K.Kontekst, cfg: dict, podmena: dict | 
             if podmena and imya in podmena and len(podmena[imya]) > 2:
                 f_vnesh = podmena[imya][2]
         vsha = vhod_shaga(imya, sh, versiya, tovar, f_vnesh, kontekst)
+        z = pas.zapis(imya)
         if stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho):
+            if z and z['status'] == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
+                stop = f'шаг {imya} не прошёл: {z.get("prichina", "")}'        # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
             continue                                                             # ничего не изменилось — стоит 0
+        if stop is not None and z and z['status'] == 'ne_provereno' and z.get('vhod_sha') == vsha:
+            continue                                                             # «не запускался» уже записано при том же входе — повтор стоит 0
+        tovar.razresheno = frozenset(sh.get('vhod', []))                        # шаг читает ТОЛЬКО объявленные в shagi.json входы
         t0 = time.time()
         if stop is not None:
             rez = K.ne_provereno(f'не запускался: {stop}')
@@ -192,11 +198,31 @@ def vypolnit_tovar(nomer: str, kontekst: K.Kontekst, cfg: dict, podmena: dict | 
             'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': schitano, 'dollary': round(dollary, 6)}
 
 
+def potracheno_v_papke(papka: str) -> float:
+    """Сумма `dollary_vsego` паспортов всех товаров папки прогона (битый паспорт не считаем — деньги по нему не знаем, шумим в лог не здесь)."""
+    summa = 0.0
+    try:
+        with os.scandir(papka) as it:
+            for e in it:
+                p = os.path.join(e.path, P.IMYA_FAYLA_PASPORTA)
+                if e.is_dir() and os.path.isfile(p):
+                    try:
+                        with open(p, encoding='utf-8') as f:
+                            summa += float(json.load(f).get('dollary_vsego', 0.0))
+                    except (OSError, ValueError, TypeError, AttributeError):
+                        continue
+    except FileNotFoundError:
+        pass
+    return round(summa, 6)
+
+
 def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = None, log=print) -> dict:
     """Весь список. → сводка (пишется в svodka.json)."""
     itogi = [0, {}]
     rezultaty = []
     with Zamok(kontekst.papka_progona):
+        ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
+        kontekst.potracheno = ranshe
         for i, nomer in enumerate(nomera, 1):
             r = vypolnit_tovar(nomer, kontekst, cfg, podmena, log)
             rezultaty.append(r)
@@ -211,6 +237,7 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
                 po_shagam.setdefault(im, {})
                 po_shagam[im][st] = po_shagam[im].get(st, 0) + 1
         svodka = {'suho': kontekst.suho, 'potolok': kontekst.potolok, 'potracheno': round(kontekst.potracheno, 6),
+                  'potracheno_ranshe': round(ranshe, 6), 'potracheno_zapusk': round(kontekst.potracheno - ranshe, 6),
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
                   'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano']} for r in rezultaty}}
         P.zapisat_json_atomno(os.path.join(kontekst.papka_progona, 'svodka.json'), svodka)

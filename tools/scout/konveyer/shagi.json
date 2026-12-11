@@ -14,7 +14,7 @@
            "_about": "цвет по частям при свете тура 0,9 на несжатом файле, мерка по частям; части PartLLM — на Salad; кладёт glb_cvet"},
   "upak": {"modul": "tools.scout.konveyer.shag_upak", "vhod": ["glb_cvet"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
            "_about": "упаковка ≤ 5 000 000 байт со сторожем деталей, SSIM ≥ 0,95, телефонная копия; кладёт glb и glb_tel"},
-  "list": {"modul": "tools.scout.konveyer.list", "vhod": ["glb"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
+  "list": {"modul": "tools.scout.konveyer.list", "vhod": ["glb", "rgba"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
            "_about": "лист для глаза на three.js тура: 6 сторон без света, свет сайта, вид спереди; кладёт list"}
  }
 }
