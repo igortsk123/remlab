@@ -369,7 +369,7 @@ def test_gen_paket_8_tovarov_odin_zapusk_8_zapisej():
 
 def test_gen_paket_chast_otkaz_chast_ok_i_porcii_i_zerna():
     z = Zapusk()
-    kt, ts = put_vse(PACK[:6], zapusk=z, gen_paket_max=4)
+    kt, ts = put_vse(PACK[:6], zapusk=z, paket={'min': 4, 'max': 4, 'grupp': 4})
     rez = G.run_paket(ts, kt)
     zapuski = [c for c in z.calls if '--stop-only' not in c]
     assert len(zapuski) == 2 and sorted(len(c[c.index('--skus') + 1:c.index('--seed')]) for c in zapuski) == [3, 3], 'шесть при максимуме 4 → 3 + 3, а не 4 + 2 (хвост < 4 не оставляем)'

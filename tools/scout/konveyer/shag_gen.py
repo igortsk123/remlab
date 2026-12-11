@@ -7,7 +7,7 @@
 Путь выбирает не этот шаг, а `put`: сколько видов реально лежит в файле входа `rgba` (`views_gate.job_photos`) — столько и берём. Ворота внутри драйверов — вторая линия.
 
 ПАЧКА (совет 92, P1-А): `run_paket(tovary, kontekst) -> {номер: Rezultat}` — все товары одним запуском драйвера (`--skus a b c …`) на одной прогретой машине: холодный старт 7–25 мин
-не платится на каждый товар. Товары с одним путём и зерном идут вместе; пачки по `gen_paket_max` (20) поровну; до `gen_paralleli` (4) пачек одновременно. `run(tovar)` — пачка из одного.
+не платится на каждый товар. Товары с одним путём и зерном идут вместе; пачки по `dop["paket"]["max"]` (20) поровну (`min` — справочно: поровну куски ≥ max/2); до `grupp` (4) пачек одновременно. `run(tovar)` — пачка из одного.
 Попытка переделки — `tovar.popytka` (плоский словарь `povtor.py`): `seed_formy_plus` → вариант зерна формы `fit+d<N>`, `seed_tekstury_plus` → `--seed 42+N`; в хеш входа шага
 идёт через `shagi.json` (`popytka`), хеш считает `run.py`, в `vneshnij_vhod` её нет.
 
@@ -16,7 +16,7 @@
 (это не брак модели, P0-8), но потраченное записывается. Повтор и второе зерно решает не шаг, а `povtor.py`.
 
 `kontekst.dop`: `vyrezki` (папка с inputs.json — строка товара копируется во вход драйвера), `gen_tex_align` ('fit' по умолчанию, 'fit+d1' — другое зерно формы),
-`gen_potolok` (долл. на ТОВАР, по умолчанию 0.35; потолок пачки = × число товаров), `gen_paket_max`, `gen_paralleli`, `gen_image` (образ), `mv_skript`, `zapusk` (функция (cmd, log, env, cwd) → rc; по умолчанию subprocess; в тестах — подставная),
+`gen_potolok` (долл. на ТОВАР, по умолчанию 0.35; потолок пачки = × число товаров), `paket` ({min, max, grupp}), `gen_image` (образ), `mv_skript`, `zapusk` (функция (cmd, log, env, cwd) → rc; по умолчанию subprocess; в тестах — подставная),
 `gen_python` (интерпретатор драйвера).
 """
 import glob
@@ -171,10 +171,11 @@ def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
 
 
 def _porcii(spisok: list, dop: dict) -> list:
-    """Делит товары группы на пачки по `gen_paket_max` (20) поровну: хвост меньше `gen_paket_min` (4) не оставляем — прогрев машины окупается только на пачке."""
-    mx = max(1, int(dop.get('gen_paket_max', PAKET_MAX)))
+    """Делит товары группы на пачки по `dop["paket"]["max"]` (20) поровну: хвоста-обрезка не оставляем — прогрев машины окупается только на пачке."""
+    pk = dop.get('paket') or {}
+    mx = max(1, int(pk.get('max', PAKET_MAX)))
     n = len(spisok)
-    chastej = -(-n // mx)
+    chastej = -(-n // mx)                      # максимум — жёсткий; поровну дают куски ≥ max/2, т. е. выше min, кроме общей мелочи (n < min — одна пачка)
     baza, ostatok = divmod(n, chastej)
     res, i = [], 0
     for j in range(chastej):
@@ -302,7 +303,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
 
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     """Пачка (совет 92, P1-А): все переданные товары — одним запуском на прогретой машине. → {номер: Rezultat}; запись `gen` у КАЖДОГО.
-    Товары с одинаковыми путём и зерном идут вместе (`--skus` со всеми); пачки по `gen_paket_max` (20) поровну, до `gen_paralleli` (4) пачек одновременно.
+    Товары с одинаковыми путём и зерном идут вместе (`--skus` со всеми); пачки по `paket.max` (20) поровну, до `paket.grupp` (4) пачек одновременно.
     Потолок денег — `gen_potolok` на товар × число товаров пачки, и не больше доли остатка прогона; деньги пачки делятся по товарам по сводке."""
     dop = kontekst.dop or {}
     rez, gotovye = {}, []
@@ -328,7 +329,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         except Exception as e:  # noqa: BLE001 — сбой одной пачки не роняет остальные
             return {x['nomer']: K.ne_provereno(f'пачка не запущена: {type(e).__name__}: {str(e)[:150]}') for x in p}
     if zadaniya:
-        with ThreadPoolExecutor(max_workers=max(1, min(int(dop.get('gen_paralleli', PARALLELI)), len(zadaniya)))) as ex:
+        with ThreadPoolExecutor(max_workers=max(1, min(int((dop.get('paket') or {}).get('grupp', PARALLELI)), len(zadaniya)))) as ex:
             for r in ex.map(odno, list(enumerate(zadaniya))):
                 rez.update(r)
     return rez
