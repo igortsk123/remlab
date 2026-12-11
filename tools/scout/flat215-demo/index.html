@@ -4784,6 +4784,7 @@ function areaFit(q,b,P){
       if(t0>=t1)return false; }
     return true; };
   const inside=(x,y)=>P.reduce((n,a,i)=>{const c=P[(i+1)%P.length]; return (a[1]>y)!==(c[1]>y)&&x<a[0]+(y-a[1])*(c[0]-a[0])/(c[1]-a[1])?!n:n;},false);
+  const fits=(x0,y0,x1,y1)=>inside((x0+x1)/2,(y0+y1)/2)&&!P.some((a,m)=>crosses(a,P[(m+1)%P.length],x0+e,y0+e,x1-e,y1-e));
   let best=null, key=null;
   for(let i=0;i<xs.length;i++)for(let j=i+1;j<xs.length;j++){
     const x0=xs[i], x1=xs[j]; if(x1-x0<=2*e||x1<=b.left||x0>=b.right)continue;
@@ -4793,8 +4794,13 @@ function areaFit(q,b,P){
       const over=Math.max(0,Math.min(l+w,b.right)-Math.max(l,b.left))*Math.max(0,Math.min(t+h,b.bottom)-Math.max(t,b.top)); if(!over)continue;
       const now=[Math.min(w,AREA_HIT)*Math.min(h,AREA_HIT), over, w*h, -Math.abs(l-q.l)-Math.abs(t-q.t)];
       if(key){const d=now.findIndex((v,m)=>Math.abs(v-key[m])>1e-6); if(d<0||now[d]<key[d])continue;}
-      if(!inside((x0+x1)/2,(y0+y1)/2)||P.some((a,m)=>crosses(a,P[(m+1)%P.length],x0+e,y0+e,x1-e,y1-e)))continue;
+      if(!fits(x0,y0,x1,y1))continue;
       best={l,t,w,h}; key=now; } }
+  // скошенная стена: сторон по вершинам и подписи мало — 44×44 (меньше, если просили меньше) ищем перебором мест у подписи, ближайшее к `q`
+  const W=Math.min(AREA_HIT,q.w), H=Math.min(AREA_HIT,q.h);
+  if(!best||best.w<W-e||best.h<H-e){ let near=Infinity;
+    for(let x=b.left-W+1;x<b.right;x+=2)for(let y=b.top-H+1;y<b.bottom;y+=2){
+      const d=Math.abs(x-q.l)+Math.abs(y-q.t); if(d<near&&fits(x,y,x+W,y+H)){ near=d; best={l:x,t:y,w:W,h:H}; } } }
   return best;
 }
 function areaZones(svg){

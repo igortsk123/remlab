@@ -403,6 +403,13 @@ describe("зона правки площади — большая (TG 5105, 5110
     const leg = zone(L, true, { left: 10, top: 180, width: 30, height: 14 }).box;
     expect([leg[0]! >= 0, leg[0]! + leg[2]! <= 50, leg[3]! >= 44, hits(leg, 25, 187)]).toEqual([true, true, true, true]);
   });
+  it("скошенная стена: где 44×44 влезает — зона такая и целиком внутри", () => {
+    // трапеция в px: верх 407, низ скошен от 459 (слева) к 441 (справа); подпись у нижней стены справа
+    const P = [[0, 0], [160, 0], [160, 34], [0, 52]], room = { x: 0, y: 0, w: 3.2, d: 1.04, poly: P.map(([x, y]) => [x! / 50, y! / 50]) };
+    const box = zone(room, true, { left: 22, top: 23, width: 62, height: 13 }).box;
+    expect([box[2]! >= 44, box[3]! >= 43, box[1]! >= 0]).toEqual([true, true, true]);
+    for (const x of [box[0]!, box[0]! + box[2]!]) expect(box[1]! + box[3]!).toBeLessThanOrEqual(52 - (18 * x) / 160 + 1.5);   // выше скоса
+  });
   it("комната меньше подписи — зона не шире комнаты; подпись вне контура — прямоугольника нет, нажимается сама", () => {
     const tiny = zone({ x: 0, y: 0, w: 0.6, d: 0.6 }, true, { left: 2, top: 8, width: 34, height: 14 }).box;   // 30×30 px
     expect([tiny[0]! >= 0, tiny[1]! >= 0, tiny[0]! + tiny[2]! <= 30, tiny[1]! + tiny[3]! <= 30]).toEqual([true, true, true, true]);
