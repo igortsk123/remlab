@@ -11,6 +11,7 @@ import { planFillFromPanels } from "@/lib/configurator/plan-joints";
 import { setRuntimeMeshes, type RuntimeEntry } from "@/lib/configurator/mesh-url";
 import { defaultConfiguration, resolveScene } from "@/lib/configurator/resolve";
 import { DESKTOP_QUALITY, FlatViewer, LITE_QUALITY, type QualityProfile, type TopStyle } from "@/lib/viewer3d/viewer";
+import PASSAGES from "@/tools/scout/rules/progulka-prohody.json";
 
 /** Данные тура: те же, что у страницы (`d/<лист>.json`), плюс план этажей `trial.panels[].rooms[].bbox`. */
 export type FlatTourData = DemoData & { trial?: { panels?: Parameters<typeof roomsPosFromPanels>[0] } };
@@ -48,6 +49,10 @@ export interface FlatScene {
   pickRoom(clientX: number, clientY: number): string | null;
   /** «Прогулка»: тап по полу — шаг туда, по окну — подойти к нему (как в 3D комнаты). */
   walkTap(clientX: number, clientY: number): void;
+  /** «Прогулка»: идти в точку плана (см) тем же путём, что тап по полу; ответ — где встанем. */
+  walkTo(xCm: number, yCm: number): { x: number; y: number } | null;
+  /** Где стоит камера: точка плана (см) и курс (градусы). */
+  where(): { x: number; y: number; heading: number };
   /** Комната, на которую смотрим/в которой стоим (null — вся квартира). */
   onRoom(fn: (roomId: string | null) => void): () => void;
   /** Пользовательский жест: поворот (px), приближение (см). Виды сверху; «Сверху» не крутится. */
@@ -92,6 +97,7 @@ export function createFlatScene(canvas: HTMLCanvasElement, opts: FlatSceneOption
     if (v === "walk") viewer.setViewMode("walk");
     else viewer.setTopStyle(STYLE[v]);
   };
+  const unbindKeys = bindWalkKeys(canvas, viewer, () => view === "walk");
   return {
     ready,
     rooms: () => built.apartment.rooms.filter((r) => !r.id.startsWith("fill-")).map((r) => ({ id: r.id, kind: r.kind, titleRu: r.titleRu, titleEn: r.titleEn })),
@@ -107,6 +113,8 @@ export function createFlatScene(canvas: HTMLCanvasElement, opts: FlatSceneOption
       if (aim.kind === "window") viewer.walkToWindow(x, y, rect);
       else if (aim.kind === "floor") viewer.goTo(aim.x, aim.y);
     },
+    walkTo: (x, y) => viewer.goTo(x, y),
+    where: () => viewer.where(),
     onRoom: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     look: (dx, dy) => viewer.look(dx, dy),
     zoom: (d) => viewer.zoom(d),
@@ -115,6 +123,42 @@ export function createFlatScene(canvas: HTMLCanvasElement, opts: FlatSceneOption
     exportFrame: (w, h, t, q) => viewer.exportFrame(w, h, t, q),
     start: () => viewer.start(),
     stop: () => viewer.stop(),
-    dispose: () => viewer.dispose(),
+    dispose: () => { unbindKeys(); viewer.dispose(); },
+  };
+}
+
+const WALK_KEYS = /^(Arrow(Up|Down|Left|Right)|Key[WASD]|Shift(Left|Right))$/;
+
+/** Клавиша ходьбы для прогулки: код или null (не наша, с модификатором, набирают текст). */
+export function walkKey(e: Pick<KeyboardEvent, "code" | "altKey" | "ctrlKey" | "metaKey" | "target">): string | null {
+  if (e.altKey || e.ctrlKey || e.metaKey || !WALK_KEYS.test(e.code)) return null;
+  const t = e.target as { tagName?: string; isContentEditable?: boolean } | null;
+  return t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? "")) ? null : e.code;
+}
+
+/**
+ * ХОДЬБА КЛАВИШАМИ ПО ТУРУ (T-20261210-a4-prohody, владелец TG 4505): стрелки и WASD, пока видна «Прогулка». Слушаем на окне в захвате и
+ * гасим стрелку (`preventDefault`) — листалка листов сотни такие нажатия пропускает, лист не перелистывается под ногами.
+ */
+function bindWalkKeys(canvas: HTMLCanvasElement, viewer: FlatViewer, walking: () => boolean): () => void {
+  if (!PASSAGES.keys || typeof window === "undefined") return () => {};
+  const held = new Set<string>();
+  const release = (): void => { held.forEach((c) => viewer.keyUp(c)); held.clear(); };
+  const down = (e: KeyboardEvent): void => {
+    const code = walkKey(e);
+    if (!code || !walking() || !canvas.getClientRects().length) return;
+    if (!code.startsWith("Shift")) e.preventDefault();
+    held.add(code);
+    viewer.keyDown(code);
+  };
+  const up = (e: KeyboardEvent): void => { if (held.delete(e.code)) viewer.keyUp(e.code); };
+  window.addEventListener("keydown", down, true);
+  window.addEventListener("keyup", up, true);
+  window.addEventListener("blur", release);
+  return () => {
+    release();
+    window.removeEventListener("keydown", down, true);
+    window.removeEventListener("keyup", up, true);
+    window.removeEventListener("blur", release);
   };
 }

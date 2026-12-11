@@ -11,7 +11,7 @@
 import * as THREE from "three";
 
 import type { Opening } from "@/contracts/apartment";
-import { openingIR, revealTunnelBoxes, viewRooms, VIEW_BACK_CM, type IrBackdrop, type OpeningIR, type OpeningMaterial } from "@/lib/viewer3d/opening-ir";
+import { getDoorLeafDeg, leafRotYDeg, openingIR, revealTunnelBoxes, viewRooms, VIEW_BACK_CM, type IrBackdrop, type OpeningIR, type OpeningMaterial } from "@/lib/viewer3d/opening-ir";
 import { WINDOW_VIEWS, windowView } from "@/lib/viewer3d/window-views";
 
 const CM = 0.01;
@@ -190,6 +190,7 @@ export function meshesFromIR(ir: OpeningIR, blocked?: [number, number][]): THREE
     const sub = new THREE.Group();
     sub.position.set(gr.x * CM, gr.y * CM, gr.z * CM);
     sub.rotation.y = (gr.rotYDeg * Math.PI) / 180;
+    if (gr.rotYDeg !== 0) sub.userData.leaf = { rotYDeg: gr.rotYDeg, builtDeg: getDoorLeafDeg() };   // открытое полотно: `poseDoorLeaves` переставит по режиму камеры
     groups.set(name, sub);
     g.add(sub);
   }
@@ -200,6 +201,14 @@ export function meshesFromIR(ir: OpeningIR, blocked?: [number, number][]): THREE
     (x.group ? groups.get(x.group) ?? g : g).add(m);
   });
   return g;
+}
+
+/** Поставить все открытые полотна под `deg` (живая сцена: «Прогулка» — широко, сверху и фото — как на странице). Закрытые не трогает. */
+export function poseDoorLeaves(root: THREE.Object3D, deg: number): void {
+  root.traverse((o) => {
+    const l = o.userData.leaf as { rotYDeg: number; builtDeg: number } | undefined;
+    if (l) o.rotation.y = (leafRotYDeg(l.rotYDeg, l.builtDeg, deg) * Math.PI) / 180;
+  });
 }
 
 export interface OpeningVisualOpts {

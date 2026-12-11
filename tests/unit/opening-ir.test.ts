@@ -3,7 +3,8 @@ import * as THREE from "three";
 
 import type { Room } from "@/contracts/apartment";
 import { openings as demoOpenings } from "@/lib/configurator/fromDemo";
-import { DEFAULT_DOOR_LEAF_DEG, DOOR_HANDLE_Y_CM, DOOR_MEET_GAP_CM, getDoorLeafDeg, openingIR, setDoorLeafDeg, viewRooms, wallRects as irWallRects } from "@/lib/viewer3d/opening-ir";
+import { DEFAULT_DOOR_LEAF_DEG, DOOR_HANDLE_Y_CM, DOOR_MEET_GAP_CM, getDoorLeafDeg, openingIR, setDoorLeafDeg, viewRooms, walkDoorLeafDeg, wallRects as irWallRects } from "@/lib/viewer3d/opening-ir";
+import { meshesFromIR, poseDoorLeaves } from "@/lib/viewer3d/openings";
 import { ceilingLampIR, wallFixturesIR } from "@/lib/viewer3d/fixtures-ir";
 import { joineryOf, wallRects } from "@/lib/viewer3d/rooms";
 import golden from "@/tests/fixtures/opening-golden.json";
@@ -344,5 +345,53 @@ describe("угол открытой двери (setDoorLeafDeg)", () => {
     expect(getDoorLeafDeg()).toBe(DEFAULT_DOOR_LEAF_DEG);
     setDoorLeafDeg(500);
     expect(getDoorLeafDeg()).toBe(DEFAULT_DOOR_LEAF_DEG);
+  });
+});
+
+// СТВОРКИ ПО РЕЖИМУ КАМЕРЫ (приёмка проходов, советник 10.12): в «Прогулке» межкомнатные двери открыты широко (камера идёт сквозь проём),
+// на видах сверху и фото — на угле страницы (30°). Одно правило для всех створок: сцена построена на 30°, `poseDoorLeaves` ставит любой угол.
+describe("створки по режиму камеры (walkDoorLeafDeg, poseDoorLeaves)", () => {
+  const H2 = { wallHeightCm: 260 };
+  const base = { kind: "door" as const, wall: "south" as const, offsetCm: 100, widthCm: 90 };
+  const doors = [base, { ...base, hinge: "right" as const }, { ...base, swingCm: 0 }, { ...base, hinge: "right" as const, swingCm: 0 }, { ...base, widthCm: 180, swingCm: 90 }];
+  const leafYaw = (g: THREE.Object3D): number[] => { const r: number[] = []; g.traverse((o) => { if (o.userData.leaf) r.push(Math.round((o.rotation.y * 180) / Math.PI * 1e6) / 1e6); }); return r; };
+  const irYaw = (o: Parameters<typeof openingIR>[0]): number[] => Object.values(openingIR(o, H2).groups).map((g) => g.rotYDeg).filter((d) => d !== 0);
+  afterEach(() => setDoorLeafDeg(null));
+
+  it("угол прогулки: не уже 90° — на странице 30° это прежние 99°, широкий угол страницы не трогаем", () => {
+    expect(walkDoorLeafDeg()).toBe(DEFAULT_DOOR_LEAF_DEG);
+    setDoorLeafDeg(30);
+    expect(walkDoorLeafDeg()).toBe(DEFAULT_DOOR_LEAF_DEG);
+    expect(getDoorLeafDeg()).toBe(30);
+    setDoorLeafDeg(89);
+    expect(walkDoorLeafDeg()).toBe(DEFAULT_DOOR_LEAF_DEG);
+    setDoorLeafDeg(90);
+    expect(walkDoorLeafDeg()).toBe(90);
+    setDoorLeafDeg(110);
+    expect(walkDoorLeafDeg()).toBe(110);
+  });
+
+  it("сцена на 30°: в прогулке каждая створка (обе петли, обе стороны, двустворчатая) стоит так же, как построенная сразу на 99°; сверху — снова 30°", () => {
+    for (const o of doors) {
+      setDoorLeafDeg(30);
+      const g = meshesFromIR(openingIR(o, H2));
+      const at30 = leafYaw(g);
+      expect(at30, JSON.stringify(o)).toEqual(irYaw(o));
+      poseDoorLeaves(g, walkDoorLeafDeg());
+      setDoorLeafDeg(null);
+      expect(leafYaw(g), JSON.stringify(o)).toEqual(irYaw(o));
+      poseDoorLeaves(g, 30);
+      expect(leafYaw(g), JSON.stringify(o)).toEqual(at30);
+    }
+  });
+
+  it("закрытая входная створка (поворот 0) не двигается", () => {
+    setDoorLeafDeg(30);
+    const g = meshesFromIR(openingIR(base, { ...H2, entrance: true }));
+    poseDoorLeaves(g, 99);
+    expect(leafYaw(g)).toEqual([]);
+    let moved = 0;
+    g.traverse((o) => { if (o.rotation.y !== 0) moved += 1; });
+    expect(moved).toBe(0);
   });
 });
