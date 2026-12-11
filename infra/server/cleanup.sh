@@ -8,6 +8,10 @@
 # = 19 ГБ, диск ушёл в 88%, приёмник мешей начал отвечать 507 — ноды считали меши за деньги и
 # роняли отправку (104 отказа за вечер, 10 часов простоя пула).
 #
+# `|| true` В ШАГАХ 4–4в (11.12). Под `set -e -o pipefail` пустой grep (нет локальных тегов) и отсутствующий тег
+# `remlab-app:latest` обрывали скрипт до снятия старых тегов: сборки копились, диск 92 %. Признак обрыва — в журнале
+# нет строки «disk after».
+#
 # ЗАМОК. Cleanup и деплой не должны бежать одновременно: деплой тегирует/тянет образы, cleanup их
 # перечисляет. Один flock на /opt/remlab/.deploy.lock — CI и deploy.sh берут тот же.
 # Запуск: еженедельно (remlab-cleanup.timer), из disk-watchdog при заполнении, из CI до pull.
@@ -30,7 +34,7 @@ docker ps -a --filter 'name=remlab' --filter 'status=exited' -q | xargs -r docke
 
 # 4. старые теги локального remlab-app, кроме latest/prev (deploy.sh держит актуальные)
 docker images 'remlab-app' --format '{{.Tag}}' 2>/dev/null \
-  | grep -vE '^(latest|prev|<none>)$' | tail -n +3 \
+  | { grep -vE '^(latest|prev|<none>)$' || true; } | tail -n +3 \
   | while read -r t; do [ -n "$t" ] && docker rmi "remlab-app:$t" 2>/dev/null || true; done
 
 # 4б. теги ghcr-образа приложения, кроме используемых. Держим по IMAGE ID (не по тегу): образ
@@ -39,7 +43,7 @@ docker images 'remlab-app' --format '{{.Tag}}' 2>/dev/null \
 # `docker ps --format` поля ImageID не имеет (проверено 04.09 — падал шаблон): id образа
 # каждого РАБОТАЮЩЕГО контейнера берём через inspect самих контейнеров.
 USED=$( { docker ps -q | xargs -r docker inspect --format '{{.Image}}'; \
-          docker image inspect remlab-app:prev remlab-app:latest --format '{{.Id}}' 2>/dev/null; } \
+          docker image inspect remlab-app:prev remlab-app:latest --format '{{.Id}}' 2>/dev/null || true; } \
         | sed 's/^sha256://' | cut -c1-12 | sort -u)
 docker images 'ghcr.io/igortsk123/remlab-app' --format '{{.Tag}} {{.ID}}' 2>/dev/null \
   | while read -r t id; do
@@ -51,7 +55,7 @@ docker images 'ghcr.io/igortsk123/remlab-app' --format '{{.Tag}} {{.ID}}' 2>/dev
 # 4в. теги ghcr-образа сервиса кадров (b2b-08): держим работающий, закреплённый в .env и remlab-draft:prev
 KEEP_D=$( { docker ps -q | xargs -r docker inspect --format '{{.Image}}'; \
             docker image inspect remlab-draft:prev --format '{{.Id}}' 2>/dev/null; \
-            docker image inspect "$(grep -E '^REMLAB_DRAFT_IMAGE=' /opt/remlab/.env 2>/dev/null | cut -d= -f2-)" --format '{{.Id}}' 2>/dev/null; } \
+            docker image inspect "$(grep -E '^REMLAB_DRAFT_IMAGE=' /opt/remlab/.env 2>/dev/null | cut -d= -f2-)" --format '{{.Id}}' 2>/dev/null || true; } \
           | sed 's/^sha256://' | cut -c1-12 | sort -u)
 docker images 'ghcr.io/igortsk123/remlab-draft' --format '{{.Tag}} {{.ID}}' 2>/dev/null \
   | while read -r t id; do
