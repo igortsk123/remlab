@@ -7,6 +7,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..', '..')))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('tests_forma_check')
 import numpy as np  # noqa: E402
 import trimesh  # noqa: E402
 import forma_check as FC  # noqa: E402
