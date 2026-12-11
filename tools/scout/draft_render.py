@@ -3280,25 +3280,14 @@ def _paste_rug(canvas, zbuf, place, cam, W, H, ph) -> bool:
     import scene_mesh as SM
     if ph is None:
         return False
-    # маска ковра — АДАПТИВНО по цвету углов фото (владелец 31.08: кремовый фон карточки
-    # оставался «вторым ковриком» вокруг настоящего при белом пороге)
+    # маска ковра — ОДНО правило роли `rug_mask.py` (T-20261211-kovry, владелец TG 5131: светлый рисунок не съедать): фон = цвета каймы, связанные с краем
+    # кадра широкой областью; внутри контура дыр нет; прямоугольный — оболочка целиком, круглый — эллипс, фигурный — контур. Цвета — с фото магазина.
+    # Фото не принято сторожем (контур мал, дыр много) — всё фото, как раньше при «маска подозрительно мала».
+    import rug_mask as _RM
     src = np.asarray(ph.convert('RGB'), np.float32)
     sh, sw = src.shape[:2]
-    corn = np.concatenate([src[:6, :6].reshape(-1, 3), src[:6, -6:].reshape(-1, 3),
-                           src[-6:, :6].reshape(-1, 3), src[-6:, -6:].reshape(-1, 3)])
-    bg = np.median(corn, axis=0)
-    dist = np.linalg.norm(src - bg, axis=2)
-    msk = (dist > 22).astype(np.uint8) * 255
-    from scipy import ndimage as _ndi
-    msk = (_ndi.binary_closing(msk > 0, iterations=3)).astype(np.uint8) * 255
-    lab, n = _ndi.label(msk > 0)
-    if n:
-        sizes = np.bincount(lab.ravel())[1:]
-        msk = ((lab == (int(np.argmax(sizes)) + 1)) * 255).astype(np.uint8)
-        msk = (_ndi.binary_fill_holes(msk > 0)).astype(np.uint8) * 255
-    cover = float((msk > 128).mean())
-    if cover < 0.30:                           # маска подозрительно мала — берём всё фото
-        msk = np.full(msk.shape, 255, np.uint8)
+    _m, _info = _RM.rug_mask(src.astype(np.uint8))
+    msk = (_m if _info.get('ok') else np.ones(_m.shape, bool)).astype(np.uint8) * 255
     # СИСТЕМНО ДЛЯ ВСЕХ КОВРОВ (владелец 31.08, «ковёр опять с косяком»): на габарит
     # натягиваем ПРЯМОУГОЛЬНИК САМОГО КОВРА (bbox маски), а не всё фото — белые поля
     # карточки смещали узор и давали белёсые рваные края; ориентации не совпали
