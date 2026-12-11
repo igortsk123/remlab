@@ -354,6 +354,22 @@ describe("зона правки площади — большая (TG 5105, 5110
     expect(z.attrs["data-area"]).toBe("living");
     expect(typeof z.onclick).toBe("function");
   });
+  // УЗКАЯ КОМНАТА МЫШЬЮ (разбор тапов 11.12): зона с полями накрывала комнату целиком — 3D было не открыть
+  it("мышью в узкой комнате без свободной полосы: зона = сама подпись, рядом остаётся место под 3D", () => {
+    const upright = { left: 25, top: 4, width: 13, height: 63 };   // «~1,84 м² ✎» вдоль комнаты 42×77 px
+    const { box } = zone({ x: 0, y: 0, w: 0.84, d: 1.54 }, false, upright);
+    expect(box).toEqual([25, 4, 13, 63]);
+    expect(42 - box[2]!).toBeGreaterThanOrEqual(12);
+    const flat = zone({ x: 0, y: 0, w: 0.82, d: 0.58 }, false, { left: 2, top: 8, width: 38, height: 14 }).box;   // 41×29 px
+    expect(flat.slice(2)).toEqual([38, 14]);
+  });
+  it("порог полосы 12 px: хоть с одной стороны есть — поля на месте; пальцем всё как было", () => {
+    const label = { left: 6, top: 8, width: 30, height: 14 };
+    expect(zone({ x: 0, y: 0, w: 1.12, d: 0.8 }, false, label).box.slice(2)).toEqual([30, 14]);   // 56×40: справа 6 px — не полоса, поля долой
+    expect(zone({ x: 0, y: 0, w: 1.24, d: 0.8 }, false, label).box.slice(2)).toEqual([50, 40]);   // 62×40: справа 12 — поля на месте
+    expect(zone({ x: 0, y: 0, w: 0.8, d: 1.2 }, false, label).box.slice(2)).toEqual([40, 44]);    // 40×60: снизу 16
+    expect(zone({ x: 0, y: 0, w: 0.84, d: 1.54 }, true, { left: 25, top: 4, width: 13, height: 63 }).box.slice(2)).toEqual([42, 44]);
+  });
   // комната в px при 50 px на метр; название — строка над площадью
   const nameAt = (left: number, top: number, width: number) => ({ left, right: left + width, top, bottom: top + 16 });
   it("пальцем: вся подпись с полем по 24 px, не меньше 64×56; остальное поле комнаты свободно", () => {
