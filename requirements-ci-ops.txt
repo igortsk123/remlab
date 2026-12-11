@@ -5,3 +5,8 @@
 jsonschema
 rfc8785
 numpy
+# git-конфиг и стражи паспортов (tools/ops/tests/test_git_config_untouched.py, test_prompt_swap.py, tools/scout/tests/test_mesh_type_passports.py): Pillow и PyYAML нужны им — без них selftest стража падает, а prompt_swap молча SKIPPED (приёмка 66, Е)
+pillow
+pyyaml
+scipy
+opencv-python-headless
