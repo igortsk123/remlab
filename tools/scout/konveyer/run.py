@@ -62,7 +62,7 @@ def sha_modulya(mod) -> str:
 def najti_shag(imya: str, cfg_shaga: dict, podmena: dict | None = None):
     """→ (функция run | None, версия кода шага, причина если нет). `podmena` — для тестов: imya → (функция, версия)."""
     if podmena and imya in podmena:
-        f, ver = podmena[imya]
+        f, ver = podmena[imya][:2]
         return f, ver, ''
     modul = cfg_shaga['modul']
     try:
@@ -126,7 +126,10 @@ def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh
         p = tovar.fayly.get(f)
         sha_vhodov[f] = K.sha_fayla(p) if p and os.path.isfile(p) else 'net'
     if f_vnesh:                                                                 # внешний вход шага (фото магазина и т.п.), если шаг его объявил
-        sha_vhodov['vneshnij'] = K.sha_dannyh(f_vnesh(tovar, kontekst))
+        try:
+            sha_vhodov['vneshnij'] = K.sha_dannyh(f_vnesh(tovar, kontekst))
+        except Exception as e:  # noqa: BLE001 — сбой чтения внешнего входа не валит прогон: шаг сам ответит ne_provereno, хеш стабилен
+            sha_vhodov['vneshnij'] = f'oshibka:{type(e).__name__}'
     else:
         sha_vhodov['nomer'] = tovar.nomer
     return K.vhod_sha_shaga(imya, versiya, sha_vhodov)
@@ -152,8 +155,14 @@ def vypolnit_tovar(nomer: str, kontekst: K.Kontekst, cfg: dict, podmena: dict | 
             if podmena and imya in podmena and len(podmena[imya]) > 2:
                 f_vnesh = podmena[imya][2]
         vsha = vhod_shaga(imya, sh, versiya, tovar, f_vnesh, kontekst)
+        z = pas.zapis(imya)
         if stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho):
+            if z and z['status'] == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
+                stop = f'шаг {imya} не прошёл: {z.get("prichina", "")}'        # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
             continue                                                             # ничего не изменилось — стоит 0
+        if stop is not None and z and z['status'] == 'ne_provereno' and z.get('vhod_sha') == vsha:
+            continue                                                             # «не запускался» уже записано при том же входе — повтор стоит 0
+        tovar.razresheno = frozenset(sh.get('vhod', []))                        # шаг читает ТОЛЬКО объявленные в shagi.json входы
         t0 = time.time()
         if stop is not None:
             rez = K.ne_provereno(f'не запускался: {stop}')
@@ -192,11 +201,31 @@ def vypolnit_tovar(nomer: str, kontekst: K.Kontekst, cfg: dict, podmena: dict | 
             'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': schitano, 'dollary': round(dollary, 6)}
 
 
+def potracheno_v_papke(papka: str) -> float:
+    """Сумма `dollary_vsego` паспортов всех товаров папки прогона (битый паспорт не считаем — деньги по нему не знаем, шумим в лог не здесь)."""
+    summa = 0.0
+    try:
+        with os.scandir(papka) as it:
+            for e in it:
+                p = os.path.join(e.path, P.IMYA_FAYLA_PASPORTA)
+                if e.is_dir() and os.path.isfile(p):
+                    try:
+                        with open(p, encoding='utf-8') as f:
+                            summa += float(json.load(f).get('dollary_vsego', 0.0))
+                    except (OSError, ValueError, TypeError, AttributeError):
+                        continue
+    except FileNotFoundError:
+        pass
+    return round(summa, 6)
+
+
 def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = None, log=print) -> dict:
     """Весь список. → сводка (пишется в svodka.json)."""
     itogi = [0, {}]
     rezultaty = []
     with Zamok(kontekst.papka_progona):
+        ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
+        kontekst.potracheno = ranshe
         for i, nomer in enumerate(nomera, 1):
             r = vypolnit_tovar(nomer, kontekst, cfg, podmena, log)
             rezultaty.append(r)
@@ -211,10 +240,22 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
                 po_shagam.setdefault(im, {})
                 po_shagam[im][st] = po_shagam[im].get(st, 0) + 1
         svodka = {'suho': kontekst.suho, 'potolok': kontekst.potolok, 'potracheno': round(kontekst.potracheno, 6),
+                  'potracheno_ranshe': round(ranshe, 6), 'potracheno_zapusk': round(kontekst.potracheno - ranshe, 6),
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
                   'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano']} for r in rezultaty}}
         P.zapisat_json_atomno(os.path.join(kontekst.papka_progona, 'svodka.json'), svodka)
     return svodka
+
+
+def chitat_dop(put: str | None) -> dict:
+    """`--dop файл.json` → `kontekst.dop`: настройки шагов (папки вырезок и входов mv, обход ворот, образ, скрипт mv и т.п.; см. docstring shag_put/shag_gen)."""
+    if not put:
+        return {}
+    with open(put, encoding='utf-8') as f:
+        d = json.load(f)
+    if not isinstance(d, dict):
+        raise K.KontraktError(f'{put}: ожидается объект JSON {{ключ: значение}}')
+    return d
 
 
 def chitat_listy(put: str | None) -> list:
@@ -230,21 +271,23 @@ def main(argv=None) -> int:
     ap.add_argument('--spisok', required=True, help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
     ap.add_argument('--papka', required=True, help='папка прогона (паспорта — в <папка>/<магазин>_<хеш>/pasport.json)')
     ap.add_argument('--suho', action='store_true', help='без Salad: шаги с машиной не вызываются (ne_provereno)')
-    ap.add_argument('--potolok', type=float, default=15.0, help='потолок денег на запуск, долл. (по умолчанию 15)')
+    ap.add_argument('--potolok', type=float, default=15.0, help='потолок денег на папку прогона (с учётом прежних запусков), долл. (по умолчанию 15)')
     ap.add_argument('--listy', help='listy.json прогона (полные номера для коротких); по умолчанию <папка>/listy.json')
     ap.add_argument('--shagi', default=SHAGI_JSON, help='порядок шагов (по умолчанию shagi.json пакета)')
+    ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')
     a = ap.parse_args(argv)
     try:
         cfg = zagruzit_konfig(a.shagi)
         polnye = chitat_listy(a.listy or os.path.join(a.papka, 'listy.json'))
         nomera = K.chitat_spisok(a.spisok, polnye)
+        dop = chitat_dop(a.dop)
     except (K.KontraktError, K.NomerError, OSError, json.JSONDecodeError) as e:
         print('ОШИБКА:', e, file=sys.stderr)
         return 2
     if not nomera:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
         return 2
-    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=a.potolok, versiya_koda=K.versiya_koda())
+    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=a.potolok, versiya_koda=K.versiya_koda(), dop=dop)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)
     except ZamokError as e:
