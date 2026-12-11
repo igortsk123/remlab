@@ -1,6 +1,6 @@
 """Одна боевая команда конвейера на список номеров (P0-1, `konveyer-75-plan-itog.md`, `konveyer-noch-razbivka.md` § 2).
 
-    python3 -m tools.scout.konveyer.run --spisok <файл номеров> --papka <папка прогона> [--suho] [--potolok 15] [--listy <listy.json>] [--shagi <shagi.json>]
+    python3 -m tools.scout.konveyer.run --spisok <файл номеров> --papka <папка прогона> [--suho] [--potolok 14] [--listy <listy.json>] [--shagi <shagi.json>]
 
 • Порядок шагов — только `shagi.json`. Шаг — модуль с `run(tovar, kontekst) -> Rezultat` (`kontrakt.py`); модуля ещё нет — шаг «не подключён»: ne_provereno.
 • Паспорт пишет только `pasport.py`; run.py записывает в него результат каждого шага и итог.
@@ -10,6 +10,22 @@
 • Потолок денег `--potolok` (долл., на этот запуск): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
+• ПАЧКИ (совет 92, P1-А): шаги идут «все товары → шаг», не «товар → все шаги». Если у модуля шага с машиной есть `run_paket(tovary: list[Tovar], kontekst) -> {номер: Rezultat}`,
+    run.py зовёт его ОДИН раз на всех, кому шаг нужен (кто уже посчитан, отказан или без входа — не входит); нет `run_paket` — по одному, как раньше. Пачки внутри
+    (4–20 товаров, до 4 групп) режет сам шаг по `kontekst.dop['paket'] = {'min': 4, 'max': 20, 'grupp': 4}`. Деньги под пачку откладываются заранее (оценка × товаров),
+    не хватает — лишние получают ne_provereno «потолок». Нет ответа на товар / сбой пакета — ne_provereno (деньги шаг записывает в Rezultat.dollary). Параметры попытки — ОДИН
+    договор (приёмка 94): `tovar.popytka` — плоский накопительный словарь `parametry` из `povtor.py` (put, foto_glavnoe, seed_formy_plus, seed_tekstury_plus, chasti_po_materialam,
+    stupen_upak, povorot_kodom, ...) = `parametry` последней записи `popytki` паспорта; `dop['popytka']` и `dop['popytka_po_nomeram']` нет. Шаг читает только `tovar.popytka.get(ключ)`;
+    в хеш входа шага входят только ключи из поля `popytka` его записи в shagi.json (пустое значение — «первая попытка»), хеш считает только run.py. Переделка идёт кругами:
+    после круга решения по всем, переделываемые — в следующий круг ВМЕСТЕ (их gen — одной пачкой).
+• ПЕТЛЯ ПЕРЕДЕЛКИ (совет 91, разбивка § 6, приёмка 93/94): шаг дал ne_proshla → `povtor.reshit(pasport: dict, kontekst)` (пишет р.1) отвечает `Reshenie` (читается через `to_dict()`):
+    reshenie 'popytka' (шаг возврата `shag_vozvrata`, плоский `parametry`, `popytka_tekst`) | 'stop' («не годен») | 'ne_provereno' («отказ без переделки»); kod, shag_otkaza, rychag.
+    run.py пишет попытку в `popytki` (`prichina` = `popytka_tekst` как есть — povtor читает её обратно; `parametry`; `otkaz` {shag, kod}), снимает записи шагов от точки возврата,
+    кладёт `parametry` в `tovar.popytka` и идёт снова. Платная новая генерация — решает run.py по порядку шагов (возврат на gen или раньше; повтор задания — нет).
+    Лимиты run.py держит сам, не доверяя reshit: ≤ 3 генераций и ≤ 0,35 долл. на товар (с оценкой следующего прохода), ≤ 8 переделок, то же предложение дважды — стоп,
+    тот же отказ (шаг + код) дважды подряд — стоп (`dop['otkaz_dvazhdy'] = 'otpechatok'` оставляет только правило повтора), ≤ 6 проходов за запуск;
+    потрачено в папке ≥ 12 долл. — переделки выключены (первые попытки идут; 14 — стоп всего, --potolok); --suho и `dop.peredelka=false` — без переделок.
+    Не лечится / лимит — «не годен: причина; попыток N» (`itog.ne_godem = true`); не пробовали (--suho, 12 долл.) — «отказ без переделки», ne_godem = false.
 Итог `готово` — `kontrakt.schitat_itog` по sha итогового GLB на диске. Сводка прогона — `svodka.json` рядом с товарами.
 """
 import argparse
@@ -120,11 +136,21 @@ class Zamok:
             pass
 
 
+def popytka_shaga(cfg_shaga: dict, tovar: K.Tovar) -> dict:
+    """Часть плоской `tovar.popytka`, которая входит в хеш ЭТОГО шага: ключи из поля `popytka` его записи в shagi.json. Пустое значение (None/0/False — «первая попытка»)
+    ключом не считается: первая попытка и переделка, не менявшая этот ключ, дают один хеш."""
+    pop = getattr(tovar, 'popytka', None) or {}
+    return {k: pop[k] for k in cfg_shaga.get('popytka', []) if pop.get(k) not in (None, 0, False, '')}
+
+
 def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh=None, kontekst=None) -> str:
     sha_vhodov = {}
     for f in cfg_shaga.get('vhod', []):
         p = tovar.fayly.get(f)
         sha_vhodov[f] = K.sha_fayla(p) if p and os.path.isfile(p) else 'net'
+    ps = popytka_shaga(cfg_shaga, tovar)
+    if ps:                                                                      # параметры переделки ЭТОГО шага (ключи — `popytka` в shagi.json): иначе повтор не пересчитает; хеш считает только run.py
+        sha_vhodov['popytka'] = K.sha_dannyh(ps)
     if f_vnesh:                                                                 # внешний вход шага (фото магазина и т.п.), если шаг его объявил
         try:
             sha_vhodov['vneshnij'] = K.sha_dannyh(f_vnesh(tovar, kontekst))
@@ -135,70 +161,323 @@ def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh
     return K.vhod_sha_shaga(imya, versiya, sha_vhodov)
 
 
-def vypolnit_tovar(nomer: str, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = None, log=print) -> dict:
-    """Один товар по всем шагам. → {'nomer', 'itog', 'shagi': {имя: статус}, 'schitano': [имена], 'dollary': новые деньги}."""
-    poryadok = cfg['poryadok']
-    papka = K.papka_tovara(kontekst.papka_progona, nomer)
-    pas = P.Pasport.otkryt(papka, nomer, kontekst.versiya_koda)
-    snyat = pas.proverit_fayly(poryadok)
-    for im, pr in snyat:
-        log(f'   {nomer}: шаг {im} снят — {pr}')
-    tovar = K.Tovar(nomer, papka, pas.fayly())
-    schitano, dollary, stop = [], 0.0, None
-    for imya in poryadok:
-        sh = cfg['shagi'][imya]
-        f, versiya, net = najti_shag(imya, sh, podmena)
-        f_vnesh = None
-        if f is not None:
+class Sostoyanie:
+    """Товар в прогоне: паспорт, файлы, что считали, деньги, причина остановки."""
+
+    def __init__(self, nomer: str, kontekst: K.Kontekst, cfg: dict, log=print):
+        self.nomer = nomer
+        papka = K.papka_tovara(kontekst.papka_progona, nomer)
+        self.pas = P.Pasport.otkryt(papka, nomer, kontekst.versiya_koda)
+        for im, pr in self.pas.proverit_fayly(cfg['poryadok']):
+            log(f'   {nomer}: шаг {im} снят — {pr}')
+        self.tovar = K.Tovar(nomer, papka, self.pas.fayly())
+        self.schitano: list = []
+        self.dollary = 0.0
+        self.stop = None
+        self.prichina_ne_godem = ''
+        self.ne_godem = True
+
+
+def razobrat_shag(imya: str, cfg: dict, podmena: dict | None = None) -> dict:
+    """Всё о шаге для одного круга: функция, версия, внешний вход, пакетный вход `run_paket` (необязателен; подмена — 4-й элемент кортежа)."""
+    sh = cfg['shagi'][imya]
+    f, versiya, net = najti_shag(imya, sh, podmena)
+    f_vnesh = f_paket = None
+    if f is not None:
+        if podmena and imya in podmena:
+            p = podmena[imya]
+            f_vnesh = p[2] if len(p) > 2 else None
+            f_paket = p[3] if len(p) > 3 else None
+        else:
             mod = sys.modules.get(sh['modul'])
             f_vnesh = getattr(mod, 'vneshnij_vhod', None) if mod else None
-            if podmena and imya in podmena and len(podmena[imya]) > 2:
-                f_vnesh = podmena[imya][2]
-        vsha = vhod_shaga(imya, sh, versiya, tovar, f_vnesh, kontekst)
-        z = pas.zapis(imya)
-        if stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho):
-            if z and z['status'] == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
-                stop = f'шаг {imya} не прошёл: {z.get("prichina", "")}'        # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
-            continue                                                             # ничего не изменилось — стоит 0
-        if stop is not None and z and z['status'] == 'ne_provereno' and z.get('vhod_sha') == vsha:
-            continue                                                             # «не запускался» уже записано при том же входе — повтор стоит 0
-        tovar.razresheno = frozenset(sh.get('vhod', []))                        # шаг читает ТОЛЬКО объявленные в shagi.json входы
-        t0 = time.time()
-        if stop is not None:
-            rez = K.ne_provereno(f'не запускался: {stop}')
-        elif f is None:
-            rez = K.ne_provereno(net)
-        elif any(fn not in tovar.fayly or not os.path.isfile(tovar.fayly[fn]) for fn in sh.get('vhod', [])):
-            net_f = [fn for fn in sh.get('vhod', []) if fn not in tovar.fayly or not os.path.isfile(tovar.fayly[fn])]
-            rez = K.ne_provereno(f'нет входа от предыдущих шагов: {", ".join(net_f)}')
-        elif kontekst.suho and sh.get('mashina'):
-            rez = K.ne_provereno('нужна машина (--suho): шаг не вызывался')
-        elif sh.get('mashina') and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0))):
-            rez = K.ne_provereno(f'потолок денег: потрачено {kontekst.potracheno:.3f} из {kontekst.potolok:.2f} долл., шагу нужно ≈ {sh.get("ocenka_dollary", 0)}')
+            f_paket = getattr(mod, 'run_paket', None) if mod else None
+        if not callable(f_paket):
+            f_paket = None
+    return {'imya': imya, 'sh': sh, 'f': f, 'versiya': versiya, 'net': net, 'f_vnesh': f_vnesh, 'f_paket': f_paket}
+
+
+def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
+    """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
+    imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
+    vsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst)
+    z = pas.zapis(imya)
+    if st.stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho):
+        if z and z['status'] == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
+            st.stop = f'шаг {imya} не прошёл: {z.get("prichina", "")}'            # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
+        return 'propusk', None, vsha                                                # ничего не изменилось — стоит 0
+    if st.stop is not None and z and z['status'] == 'ne_provereno' and z.get('vhod_sha') == vsha:
+        return 'propusk', None, vsha                                                # «не запускался» уже записано при том же входе — повтор стоит 0
+    tovar.razresheno = frozenset(sh.get('vhod', []))                               # шаг читает ТОЛЬКО объявленные в shagi.json входы
+    if st.stop is not None:
+        return 'rez', K.ne_provereno(f'не запускался: {st.stop}'), vsha
+    if R['f'] is None:
+        return 'rez', K.ne_provereno(R['net']), vsha
+    net_f = [fn for fn in sh.get('vhod', []) if fn not in tovar.fayly or not os.path.isfile(tovar.fayly[fn])]
+    if net_f:
+        return 'rez', K.ne_provereno(f'нет входа от предыдущих шагов: {", ".join(net_f)}'), vsha
+    if kontekst.suho and sh.get('mashina'):
+        return 'rez', K.ne_provereno('нужна машина (--suho): шаг не вызывался'), vsha
+    if sh.get('mashina') and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0)) + rezerv):
+        return 'rez', K.ne_provereno(f'потолок денег: потрачено {kontekst.potracheno:.3f} из {kontekst.potolok:.2f} долл., шагу нужно ≈ {sh.get("ocenka_dollary", 0)}'
+                                     + (f' (+ {rezerv:.2f} отложено на пачку)' if rezerv else '')), vsha
+    return 'vyzvat', None, vsha
+
+
+def _otvet_shaga(rez) -> K.Rezultat:
+    """Ответ шага → проверенный Rezultat; любая беда → ne_provereno с причиной."""
+    try:
+        if not isinstance(rez, K.Rezultat):
+            raise K.KontraktError(f'шаг вернул {type(rez).__name__}, а не Rezultat')
+        rez.proverit()
+        return rez
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    except K.KontraktError as e:
+        return K.ne_provereno(f'шаг нарушил договор: {e}')
+
+
+def _vyzvat_odin(f, st: Sostoyanie, kontekst: K.Kontekst) -> K.Rezultat:
+    try:
+        return _otvet_shaga(f(st.tovar, kontekst))
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    except K.KontraktError as e:
+        return K.ne_provereno(f'шаг нарушил договор: {e}')
+    except Exception as e:  # noqa: BLE001
+        return K.ne_provereno(f'сбой шага: {type(e).__name__}: {str(e)[:200]}')
+
+
+def _vyzvat_paket(f_paket, sostoyaniya: list, kontekst: K.Kontekst) -> dict:
+    """`run_paket(tovary, kontekst) -> {номер: Rezultat}` ОДИН раз на всех, кому шаг нужен. → {номер: Rezultat}; нет ответа на товар / сбой — ne_provereno."""
+    tovary = [s.tovar for s in sostoyaniya]
+    try:
+        otvet = f_paket(tovary, kontekst)
+        if not isinstance(otvet, dict):
+            raise K.KontraktError(f'run_paket вернул {type(otvet).__name__}, а не словарь {{номер: Rezultat}}')
+    except Exception as e:  # noqa: BLE001
+        pr = f'сбой пакета: {type(e).__name__}: {str(e)[:200]}'
+        return {s.nomer: K.ne_provereno(pr) for s in sostoyaniya}
+    out = {}
+    for s in sostoyaniya:
+        if s.nomer not in otvet:
+            out[s.nomer] = K.ne_provereno('run_paket не вернул результата по этому товару')
         else:
-            try:
-                rez = f(tovar, kontekst)
-                if not isinstance(rez, K.Rezultat):
-                    raise K.KontraktError(f'шаг вернул {type(rez).__name__}, а не Rezultat')
-                rez.proverit()
-            except K.NetFayla as e:
-                rez = K.ne_provereno(str(e))
-            except K.KontraktError as e:
-                rez = K.ne_provereno(f'шаг нарушил договор: {e}')
-            except Exception as e:  # noqa: BLE001
-                rez = K.ne_provereno(f'сбой шага: {type(e).__name__}: {str(e)[:200]}')
-        if not rez.vremya_s:
-            rez.vremya_s = round(time.time() - t0, 3)
-        pas.zapisat_shag(imya, rez, vsha, poryadok)
-        tovar.fayly = pas.fayly()
-        kontekst.potracheno += rez.dollary
-        dollary += rez.dollary
-        schitano.append(imya)
-        if rez.status == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
-            stop = f'шаг {imya} не прошёл: {rez.prichina}'
-    itog = pas.zapisat_itog(cfg['obyazatelnye'])
-    return {'nomer': nomer, 'itog': itog['status'], 'prichina': itog.get('prichina', ''),
-            'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': schitano, 'dollary': round(dollary, 6)}
+            out[s.nomer] = _otvet_shaga(otvet[s.nomer])
+    return out
+
+
+def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: float, cfg: dict, kontekst: K.Kontekst) -> None:
+    if not rez.vremya_s:
+        rez.vremya_s = round(time.time() - t0, 3)
+    st.pas.zapisat_shag(imya, rez, vsha, cfg['poryadok'])
+    st.tovar.fayly = st.pas.fayly()
+    kontekst.potracheno += rez.dollary
+    st.dollary += rez.dollary
+    st.schitano.append(imya)
+    if rez.status == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
+        st.stop = f'шаг {imya} не прошёл: {rez.prichina}'
+
+
+def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | None, log) -> None:
+    """Один круг: ВСЕ товары шаг за шагом (не товар за товаром). Шаг с машиной и `run_paket` — один вызов на всех, кому он нужен (совет 92, P1-А:
+    75 товаров — не 75 холодных стартов); без `run_paket` или без машины — по одному, как раньше."""
+    for st in sostoyaniya:
+        st.stop = None
+    for imya in cfg['poryadok']:
+        R = razobrat_shag(imya, cfg, podmena)
+        if R['f_paket'] is None:
+            for st in sostoyaniya:
+                t0 = time.time()
+                vid, rez, vsha = _plan_shaga(st, R, cfg, kontekst)
+                if vid == 'propusk':
+                    continue
+                if vid == 'vyzvat':
+                    rez = _vyzvat_odin(R['f'], st, kontekst)
+                _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
+            continue
+        t0 = time.time()
+        nuzhny, rezerv, ocenka = [], 0.0, float(R['sh'].get('ocenka_dollary', 0)) if R['sh'].get('mashina') else 0.0
+        for st in sostoyaniya:
+            vid, rez, vsha = _plan_shaga(st, R, cfg, kontekst, rezerv)
+            if vid == 'rez':
+                _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
+            elif vid == 'vyzvat':
+                nuzhny.append((st, vsha))
+                rezerv += ocenka                                                     # деньги под каждого отложены, пока пачка не вернётся
+        if not nuzhny:
+            continue
+        log(f'   шаг {imya}: пачка из {len(nuzhny)} товаров одним вызовом')
+        t0 = time.time()
+        otvety = _vyzvat_paket(R['f_paket'], [s for s, _ in nuzhny], kontekst)
+        for st, vsha in nuzhny:
+            _zapisat_rez(st, imya, otvety[st.nomer], vsha, t0, cfg, kontekst)
+
+
+# ---------- петля переделки (совет 91, § 6 разбивки; владелец TG 5545: «не прошёл — конвейер сам заворачивает на переделку») ----------
+PEREDELKA_POTOLOK = 12.0          # долл. на папку прогона: потрачено ≥ этого — переделки выключены, первые попытки идут дальше (на 14 стоп всего — `--potolok`)
+LIMIT_TOVAR_DOLLARY = 0.35        # на товар за всё время
+LIMIT_GENERACIJ = 3               # первая + 2 переделки
+MAKS_POPYTOK = 8                  # страховка от зацикливания: записей в паспорте на товар
+MAKS_ZA_ZAPUSK = 6                # и проходов за один запуск
+
+
+def tekushchaya_popytka(pas: P.Pasport) -> dict:
+    """Параметры текущей попытки — плоский накопительный словарь povtor (`tovar.popytka`): `parametry` последней записи `popytki` (пусто — первая попытка)."""
+    for p in reversed(pas.d['popytki']):
+        if isinstance(p.get('parametry'), dict):
+            return p['parametry']
+    return {}
+
+
+def zagruzit_povtor(podmena: dict | None):
+    """`povtor.reshit(pasport: dict, kontekst) -> dict | None` (пишет р.1; подмена для тестов — ключ `_povtor`). Нет модуля — None: переделка не подключена, товар «не годен»."""
+    if podmena and '_povtor' in podmena:
+        return podmena['_povtor']
+    try:
+        from . import povtor  # noqa: PLC0415
+    except ImportError:
+        return None
+    return getattr(povtor, 'reshit', None)
+
+
+def generaciya_li(cfg: dict, vernut_na: str) -> bool:
+    """Платная новая генерация — решает run.py по порядку шагов (не на слово `reshit`): возврат на `gen` или раньше (нет `gen` в порядке — на первый шаг с машиной)."""
+    poryadok = cfg['poryadok']
+    if 'gen' in poryadok:
+        gi = poryadok.index('gen')
+    else:
+        gi = next((i for i, s in enumerate(poryadok) if cfg['shagi'][s].get('mashina')), -1)
+    return poryadok.index(vernut_na) <= gi
+
+
+def razobrat_reshenie(r) -> dict:
+    """Ответ `povtor.reshit` → словарь. Принимает `Reshenie` (по `to_dict()`) или готовый словарь с теми же полями:
+    reshenie 'popytka' | 'stop' | 'ne_provereno'; kod, shag_otkaza, prichina, rychag, shag_vozvrata, parametry (плоский, накопительный), popytka_tekst, schitaetsya_generaciej, stoimost_ocenka."""
+    d = r.to_dict() if hasattr(r, 'to_dict') else r
+    if not isinstance(d, dict) or d.get('reshenie') not in ('popytka', 'stop', 'ne_provereno'):
+        return {'reshenie': 'stop', 'prichina': f'povtor.reshit вернул непонятное: {type(r).__name__} {str(d)[:80]}'}
+    return d
+
+
+def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: dict | None = None, cfg: dict | None = None) -> tuple:
+    """→ (решение | None, почему нет, окончательно). «Окончательно» False — переделку не пробовали (--suho, выключена, 12 долл., `ne_provereno` от повтора): товар не объявляется «не годен».
+    `reshit(pasport, kontekst) -> Reshenie` (р.1, `povtor.py`): 'stop' → «не годен: …», 'ne_provereno' → «отказ без переделки», 'popytka' → шаг возврата `shag_vozvrata`
+    и плоский накопительный `parametry` (они станут `tovar.popytka`). Лимиты run.py держит сам, не доверяя повтору: «тот же отказ дважды» (шаг + код с прошлой попыткой),
+    «возврат позже отказа», признак генерации (по порядку шагов, кроме `povtor_zadaniya`), цена следующего прохода ≤ лимита на товар, 3 генерации, 8 переделок.
+    Решение → {'vernut_na', 'popytka' (= parametry), 'prichina' (строка для паспорта; у повтора — `popytka_tekst`, его читает `povtor.razobrat_popytku`), 'generaciya', 'otkaz': {shag, kod}}."""
+    dop = kontekst.dop or {}
+    if kontekst.suho:
+        return None, 'переделка в --suho не запускается', False
+    if not dop.get('peredelka', True):
+        return None, 'переделки выключены (dop.peredelka = false)', False
+    if kontekst.potracheno >= float(dop.get('peredelka_potolok', PEREDELKA_POTOLOK)):
+        return None, f'переделки выключены: потрачено {kontekst.potracheno:.2f} из {float(dop.get("peredelka_potolok", PEREDELKA_POTOLOK)):.0f} долл. (первые попытки идут дальше)', False
+    if pas.d['dollary_vsego'] >= float(dop.get('limit_tovar_dollary', LIMIT_TOVAR_DOLLARY)):
+        return None, f'на товар потрачено {pas.d["dollary_vsego"]:.3f} долл. — лимит {float(dop.get("limit_tovar_dollary", LIMIT_TOVAR_DOLLARY)):.2f}', True
+    if sum(1 for p in pas.d['popytki'] if 'parametry' in p) >= MAKS_POPYTOK:
+        return None, f'переделок уже {MAKS_POPYTOK}', True
+    if reshit is None:
+        return None, 'переделка не подключена (konveyer/povtor.py нет)', True
+    try:
+        d = razobrat_reshenie(reshit(pas.d, kontekst))
+    except Exception as e:  # noqa: BLE001
+        return None, f'povtor.reshit упал: {type(e).__name__}: {str(e)[:120]}', True
+    if d['reshenie'] == 'stop':
+        return None, str(d.get('prichina') or 'повтор: стоп без причины'), True
+    if d['reshenie'] == 'ne_provereno':
+        return None, str(d.get('prichina') or 'повтор: не проверено'), False
+    vernut_na = d.get('shag_vozvrata')
+    parametry = d.get('parametry')
+    if not vernut_na:
+        return None, 'povtor.reshit не назвал шаг возврата (shag_vozvrata)', True
+    if not isinstance(parametry, dict) or not parametry:
+        return None, 'povtor.reshit вернул попытку без parametry', True
+    kod = {'shag': str(d.get('shag_otkaza', '')), 'kod': str(d.get('kod', ''))}
+    if dop.get('otkaz_dvazhdy', 'kod') == 'kod':                                    # 'otpechatok' — остаётся только правило повтора (шаг + причина + числа проверки)
+        proshlyj = next((p.get('otkaz') for p in reversed(pas.d['popytki']) if p.get('otkaz')), None)
+        if proshlyj and proshlyj == kod:
+            return None, f'тот же отказ дважды подряд (шаг {kod["shag"]}, «{kod["kod"]}») — переделка не помогла, стоп', True
+    generaciya = bool(d.get('schitaetsya_generaciej'))
+    if cfg is not None:
+        poryadok = cfg['poryadok']
+        if vernut_na not in poryadok:
+            return None, f'povtor.reshit вернул неизвестный шаг {vernut_na!r}', True
+        if otkaz is not None and otkaz['imya'] in poryadok and poryadok.index(vernut_na) > poryadok.index(otkaz['imya']):
+            return None, f'возврат на {vernut_na} позже отказа на {otkaz["imya"]} — переделка ничего не исправит', True
+        generaciya = generaciya_li(cfg, vernut_na) and d.get('rychag') != 'povtor_zadaniya'      # признак ставит run.py по порядку шагов; повтор задания (сеть/таймаут) — не попытка
+        ocenka = sum(float(cfg['shagi'][s].get('ocenka_dollary', 0)) for s in poryadok[poryadok.index(vernut_na):] if cfg['shagi'][s].get('mashina'))
+        limit = float(dop.get('limit_tovar_dollary', LIMIT_TOVAR_DOLLARY))
+        if pas.d['dollary_vsego'] + ocenka > limit + 1e-9:
+            return None, f'на товар {pas.d["dollary_vsego"]:.3f} + следующий проход ≈ {ocenka:.3f} долл. > лимита {limit:.2f}', True
+    if generaciya:
+        generacij = 1 + sum(1 for p in pas.d['popytki'] if p.get('generaciya'))
+        if generacij >= int(dop.get('limit_generacij', LIMIT_GENERACIJ)):
+            return None, f'уже {generacij} генераций из {int(dop.get("limit_generacij", LIMIT_GENERACIJ))}', True
+    if parametry == tekushchaya_popytka(pas) and pas.d['popytki']:
+        return None, 'повтор предложил то же самое, что уже пробовали', True
+    tekst = str(d.get('popytka_tekst') or '').strip() or f'shag={kod["shag"]}; kod={kod["kod"]}; rychag={d.get("rychag", "")}; {d.get("prichina", "")}'
+    return {'vernut_na': vernut_na, 'popytka': parametry, 'prichina': tekst, 'generaciya': generaciya, 'otkaz': kod, 'rychag': d.get('rychag', ''),
+            'kratko': str(d.get('prichina', ''))}, '', True
+
+
+def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = None, log=print) -> list:
+    """Список товаров: круги «все товары шаг за шагом» (`_krug`), после каждого круга — решения о переделке; переделываемые идут в следующий круг ВМЕСТЕ
+    (их `gen` — одной пачкой). → [{'nomer', 'itog', 'prichina', 'shagi': {имя: статус}, 'schitano': [имена], 'dollary': новые деньги, 'popytok': N}] в порядке `nomera`."""
+    poryadok = cfg['poryadok']
+    if kontekst.dop is None:
+        kontekst.dop = {}
+    sostoyaniya = [Sostoyanie(n, kontekst, cfg, log) for n in nomera]
+    reshit = zagruzit_povtor(podmena)
+    aktivnye = list(sostoyaniya)
+    zaversheno_krugov = 0
+    for krug in range(MAKS_ZA_ZAPUSK):
+        for st in aktivnye:
+            st.tovar.popytka = tekushchaya_popytka(st.pas)                           # параметры попытки ЭТОГО товара: шаг читает `tovar.popytka.get(ключ)`; в хеш входа шага идут ключи из shagi.json
+        _krug(aktivnye, cfg, kontekst, podmena, log)
+        zaversheno_krugov += 1
+        sleduyushchie = []
+        for st in aktivnye:
+            pas = st.pas
+            otkaz = next((z for z in sorted(pas.d['shagi'], key=lambda z: poryadok.index(z['imya']) if z['imya'] in poryadok else 99) if z['status'] == 'ne_proshla'), None)
+            if otkaz is None:
+                continue
+            r, pochemu, okonchatelno = reshenie_o_peredelke(pas, kontekst, reshit, otkaz, cfg)
+            if r is None:
+                st.prichina_ne_godem, st.ne_godem = pochemu, okonchatelno
+                continue
+            if r['vernut_na'] not in poryadok:
+                st.prichina_ne_godem = f'povtor.reshit вернул неизвестный шаг {r["vernut_na"]!r}'
+                continue
+            pas.dobavit_popytku(r['prichina'], parametry=r['popytka'], generaciya=bool(r.get('generaciya')), vernut_na=r['vernut_na'], otkaz=r.get('otkaz'))
+            pas.snyat_posle(r['vernut_na'], poryadok, vklyuchaya=True, prichina=f'переделка: {r["kratko"] or r["prichina"]}')
+            pas.zapisat()
+            st.tovar.fayly = pas.fayly()
+            log(f'   {K.korotkij_nomer(st.nomer)}: переделка {len(pas.d["popytki"])}: {r["kratko"] or r["prichina"]} (назад на {r["vernut_na"]})')
+            sleduyushchie.append(st)
+        if not sleduyushchie:
+            break
+        aktivnye = sleduyushchie
+    else:
+        for st in aktivnye:
+            st.prichina_ne_godem = f'за один запуск уже {MAKS_ZA_ZAPUSK} кругов — стоп (страховка)'
+    rezultaty = []
+    for st in sostoyaniya:
+        pas = st.pas
+        itog = pas.zapisat_itog(cfg['obyazatelnye'])
+        if st.prichina_ne_godem and itog['status'] == 'ne_gotovo':
+            nachalo = 'не годен' if st.ne_godem else 'отказ без переделки'
+            pas.d['itog'].update(ne_godem=bool(st.ne_godem), prichina=f'{nachalo}: {itog.get("prichina", "")}; переделка не идёт — {st.prichina_ne_godem}; попыток {len(pas.d["popytki"])}')
+            pas.zapisat()
+            itog = pas.d['itog']
+        rezultaty.append({'nomer': st.nomer, 'itog': itog['status'], 'prichina': itog.get('prichina', ''), 'popytok': len(pas.d['popytki']),
+                          'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6)})
+    return rezultaty
+
+
+def vypolnit_tovar(nomer: str, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = None, log=print) -> dict:
+    """Один товар (тот же код, список из одного)."""
+    return vypolnit_tovary([nomer], kontekst, cfg, podmena, log)[0]
 
 
 def potracheno_v_papke(papka: str) -> float:
@@ -222,14 +501,15 @@ def potracheno_v_papke(papka: str) -> float:
 def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = None, log=print) -> dict:
     """Весь список. → сводка (пишется в svodka.json)."""
     itogi = [0, {}]
-    rezultaty = []
+    if kontekst.dop is None:
+        kontekst.dop = {}
     with Zamok(kontekst.papka_progona):
         ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
         kontekst.potracheno = ranshe
-        for i, nomer in enumerate(nomera, 1):
-            r = vypolnit_tovar(nomer, kontekst, cfg, podmena, log)
-            rezultaty.append(r)
-            log(f'[{i}/{len(nomera)}] {K.korotkij_nomer(nomer)}  ' + ' '.join(f'{k}:{v}' for k, v in r['shagi'].items()) +
+        kontekst.dop.setdefault('paket', {'min': 4, 'max': 20, 'grupp': 4})      # пачка для шагов с машиной: 4–20 товаров, до 4 групп одновременно (совет 92); шаг читает kontekst.dop['paket']
+        rezultaty = vypolnit_tovary(list(nomera), kontekst, cfg, podmena, log)
+        for i, r in enumerate(rezultaty, 1):
+            log(f'[{i}/{len(nomera)}] {K.korotkij_nomer(r["nomer"])}  ' + ' '.join(f'{k}:{v}' for k, v in r['shagi'].items()) +
                 f'  → {r["itog"]}  (считали: {",".join(r["schitano"]) or "ничего"}; {r["dollary"]:.3f} долл.)')
         itogi[1] = {}
         for r in rezultaty:
@@ -242,7 +522,7 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
         svodka = {'suho': kontekst.suho, 'potolok': kontekst.potolok, 'potracheno': round(kontekst.potracheno, 6),
                   'potracheno_ranshe': round(ranshe, 6), 'potracheno_zapusk': round(kontekst.potracheno - ranshe, 6),
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
-                  'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano']} for r in rezultaty}}
+                  'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano'], 'popytok': r.get('popytok', 0)} for r in rezultaty}}
         P.zapisat_json_atomno(os.path.join(kontekst.papka_progona, 'svodka.json'), svodka)
     return svodka
 
@@ -271,7 +551,7 @@ def main(argv=None) -> int:
     ap.add_argument('--spisok', required=True, help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
     ap.add_argument('--papka', required=True, help='папка прогона (паспорта — в <папка>/<магазин>_<хеш>/pasport.json)')
     ap.add_argument('--suho', action='store_true', help='без Salad: шаги с машиной не вызываются (ne_provereno)')
-    ap.add_argument('--potolok', type=float, default=15.0, help='потолок денег на папку прогона (с учётом прежних запусков), долл. (по умолчанию 15)')
+    ap.add_argument('--potolok', type=float, default=14.0, help='потолок денег на папку прогона (с учётом прежних запусков), долл. (по умолчанию 14: на 14 стоп всего, совет 91)')
     ap.add_argument('--listy', help='listy.json прогона (полные номера для коротких); по умолчанию <папка>/listy.json')
     ap.add_argument('--shagi', default=SHAGI_JSON, help='порядок шагов (по умолчанию shagi.json пакета)')
     ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')

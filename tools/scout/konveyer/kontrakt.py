@@ -154,6 +154,7 @@ class Tovar:
     nomer: str                                                                  # полный «магазин:хеш»
     papka: str                                                                  # папка товара: <прогон>/<магазин>_<хеш>
     fayly: dict = dataclasses.field(default_factory=dict)                       # логическое имя → путь; заполняет run.py из паспорта
+    popytka: dict = dataclasses.field(default_factory=dict)                     # параметры текущей попытки по шагам {шаг: {...}}; ставит run.py (петля переделки), шаг читает свою часть
     razresheno: frozenset | None = None                                         # имена, которые шаг вправе читать (`vhod` из shagi.json); None — без ограничения (тесты)
 
     def korotkij(self) -> str:
