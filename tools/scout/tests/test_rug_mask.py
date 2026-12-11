@@ -238,6 +238,31 @@ src_dr = open(os.path.join(SCOUT, 'draft_render.py'), encoding='utf-8').read()
 body = src_dr[src_dr.index('def _paste_rug'):src_dr.index('def _paste_rug') + 4000]
 check('_paste_rug берёт маску через site_mask (один выключатель на оба пути), а не rug_mask напрямую', 'site_mask(' in body and '_RM.rug_mask(' not in body)
 
+# 20. Ска 3997104765396791777: светлая кремовая кромка карточки слева (≈10 px, зерно бумаги), ковёр тёмный — кромка срезается целиком
+im = card()
+im[60:540, 60:740] = (50, 45, 25)
+rng = np.random.RandomState(5)
+im[60:540, 60:71] = np.clip(np.array((215, 215, 200)) + rng.randint(-14, 15, (480, 11, 3)), 0, 255)
+m, info = RM.rug_mask(im)
+check('светлая кромка слева срезана (тёмный ковёр)', info.get('ok') is True and not m[300, 62] and m[300, 90], str(info))
+# 21. «Тут Рядом Легко Синий» 5357692069031462360: скруглённые углы тёмного ковра на белом — белые уголки в маску не входят, сторона и сам ковёр целы
+im = card()
+yy, xx = np.mgrid[0:600, 0:800]
+rr = 30
+body = (yy >= 110) & (yy < 490) & (xx >= 30) & (xx < 770)
+cx = np.clip(xx, 30 + rr, 770 - 1 - rr)
+cy = np.clip(yy, 110 + rr, 490 - 1 - rr)
+body &= (xx - cx) ** 2 + (yy - cy) ** 2 <= rr * rr
+im[body] = (60, 75, 100)
+m, info = RM.rug_mask(im)
+check('скруглённые углы: белый уголок не в маске, центр ковра в маске', info.get('ok') is True and not m[112, 34] and not m[487, 34] and m[300, 400], str(info))
+# 22. светлый ковёр с рисунком в углу на белом фоне (контраст мал): углы не режем — рисунок у угла остаётся
+im = card()
+im[100:500, 150:650] = (225, 222, 215)
+im[100:140, 150:190] = (200, 190, 180)
+m, info = RM.rug_mask(im)
+check('светлый ковёр: рисунок в углу не срезан', info.get('ok') is True and m[110, 160], str(info))
+
 # 14. скорость: большое фото считается на уменьшенном
 big = np.full((2400, 3200, 3), 255, np.uint8)
 big[400:2000, 600:2600] = (150, 140, 135)

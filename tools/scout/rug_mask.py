@@ -37,7 +37,14 @@ RULES = {
     'side_tol': 9.0,           # срез по сторонам: линия у края отличается от тела ковра (расстояние по RGB) больше этого — тень/кайма
     'side_max': 0.025,         # и не глубже этой доли меньшей стороны
     'side_flat': 14.0,         # срезаемая линия — ровная полоса: 90-й перцентиль отклонения вдоль линии от её медианы не больше этого (рисунок/кромка с узором — не режем)
-    'straight_bg': 0.85,       # прямая сторона: линию у края снимаем, пока не меньше этой доли её точек — цвета фона (прямая полоса, без выемок по светлому рисунку)
+    'side_strong': 3.0,        # «сильная» часть срезаемой полосы — линии дальше от тела, чем side_tol × это; ровность смотрим только по ней
+    'side_bgnear': 80.0,       # полоса не дальше стольких от цвета фона — светлая кромка карточки: допуск ровности ×side_flat_bg
+    'side_flat_bg': 2.0,
+    'corner_min_contrast': 100.0,   # углы режем, только если ковёр от фона дальше этого (светлый ковёр на белом: узор у угла не отличить от фона — не режем)
+    'corner_tol': 0.35,          # допуск «цвет фона» у угла — эта доля контраста тела ковра (не меньше peel_tol)
+    'corner_fill': 0.5,          # кусок угла — остаток скругления, если заполняет не больше этой доли своего прямоугольника (светлая плашка в углу — квадрат, не режем)
+    'corner_depth': 2.0,
+    'straight_bg': 0.85,      # прямая сторона: линию у края снимаем, пока не меньше этой доли её точек — цвета фона (прямая полоса, без выемок по светлому рисунку)
     'text_edge': 0.04,         # надпись считаем только вне полотна и в полосе такой доли меньшей стороны у края кадра или у кромки полотна: рисунок внутри ковра буквами не считается
     'work_px': 800,            # считаем на кадре не больше этого по большей стороне
     'edge_inset': 0.008,     # срез маски внутрь от найденного края, доля меньшей стороны (кромка фото и тень)
@@ -273,6 +280,44 @@ def _peel_background_straight(mask: np.ndarray, px: np.ndarray, cents: list, R: 
     return (out, max(cut.values())) if out.any() else (mask, 0)
 
 
+def _peel_corners(mask: np.ndarray, px: np.ndarray, cents: list, R: dict) -> tuple[np.ndarray, int]:
+    """Скруглённые углы ковра у прямоугольной маски: в окне у каждого угла габарита снимаем куски цвета фона, связанные с границей маски (белые уголки), — не глубже
+    peel_max × corner_depth. Стороны не трогаем (это делают линии). Ковёр, близкий к фону по цвету, не режем. → (маска, число снятых px)."""
+    from scipy import ndimage
+    ys, xs = np.nonzero(mask)
+    if not cents or not len(xs):
+        return mask, 0
+    h, w = mask.shape
+    c = np.array(cents, np.float32)
+    dist_bg = np.min(np.linalg.norm(px.astype(np.float32)[:, :, None, :] - c[None, None], axis=3), axis=2)
+    inner = ndimage.binary_erosion(mask, _disk(max(2, int(min(h, w) * 0.05))))
+    if not inner.any():
+        return mask, 0
+    body = float(np.median(dist_bg[inner]))
+    if body < R['corner_min_contrast']:
+        return mask, 0
+    tol = max(R['peel_tol'], R['corner_tol'] * body)                  # у скруглённого угла пиксели — сглаженная смесь фона и ковра: допуск от контраста ковра
+    x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+    win = max(2, int(min(h, w) * R['peel_max'] * R['corner_depth']))
+    yy, xx = np.mgrid[0:h, 0:w]
+    corner = (((xx - x0 < win) | (x1 - xx < win)) & ((yy - y0 < win) | (y1 - yy < win)))
+    lab, n = ndimage.label(mask & (dist_bg <= R['peel_tol']) & corner)
+    if not n:
+        return mask, 0
+    keep = []
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        area = int((lab[sl] == i).sum())
+        hh_, ww_ = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        if area <= R['corner_fill'] * hh_ * ww_:
+            keep.append(i)                                           # остаток скругления — вогнутый «клин», заполняет малую долю своего прямоугольника; плашка/рисунок — почти весь
+    if not keep:
+        return mask, 0
+    drop = np.isin(lab, keep)
+    drop |= ndimage.binary_dilation(drop, _disk(3)) & mask & (dist_bg <= tol) & corner       # сглаженная кромка угла (смесь фона и ковра) — только рядом со снятым куском, светлый рисунок углов не трогаем
+    out = mask & ~drop
+    return (out, int((mask & ~out).sum())) if out.any() else (mask, 0)
+
+
 def _peel_sides(mask: np.ndarray, px: np.ndarray, R: dict, cents: list | None = None, kept: list | None = None) -> tuple[np.ndarray, list]:
     """Срез по сторонам по ФАКТУ цвета: у каждой стороны снимаем крайние линии, пока их цвет заметно отличается от тела ковра (мягкая тень и светлая кайма карточки —
     не цвет фона, но и не ковёр), не глубже side_max от меньшей стороны. Тело — полоса за этой глубиной. → (маска, [слева, справа, сверху, снизу] px)."""
@@ -315,7 +360,12 @@ def _peel_sides(mask: np.ndarray, px: np.ndarray, R: dict, cents: list | None = 
             far_bg = bgc is not None and float(np.min(np.linalg.norm(bgc - strip, axis=1))) > float(np.linalg.norm(strip - ref))
             if far_bg and kept is not None:
                 kept.append(kind)
-            if far_bg or max(flat(kind, d) for d in range(k)) > R['side_flat']:
+            ks = 0                                                     # «сильная» часть полосы: линии, резко отличные от тела; хвост у тела (переход, мех, узор тела) на ровность не смотрим
+            while ks < k and float(np.linalg.norm(lines(kind, ks) - ref)) > R['side_tol'] * R['side_strong']:
+                ks += 1
+            near_bg = bgc is not None and float(np.min(np.linalg.norm(bgc - strip, axis=1))) <= R['side_bgnear']
+            lim = R['side_flat'] * (R['side_flat_bg'] if near_bg and ks else 1.0)     # светлая, почти фоновая полоса (кремовая кромка карточки) — допуск шире: у неё зерно бумаги; две последние линии сильной части — переход к телу (наклон границы), на ровность не смотрим
+            if far_bg or max(flat(kind, d) for d in range(max(1, ks - 2) if ks else k)) > lim:
                 k = 0                                                  # полоса ближе к ковру, чем к фону (тёмная рамка, кромка своего цвета), или с рисунком — родная кромка, не трогаем
         cut.append(k)
     out = mask.copy()
@@ -448,6 +498,8 @@ def _rug_mask(rgb: np.ndarray, R: dict) -> tuple[np.ndarray, dict]:
     mask, sides = _peel_sides(mask, px, R, info.get('фон') or [], kept)             # тень и светлая кайма карточки по сторонам — по цвету, только полоса фона/тени
     if shape == 'прямоугольный' and info.get('углы') == 90:
         mask, peeled = _peel_background_straight(mask, px, info.get('фон') or [], R)   # у прямоугольного край остаётся прямым: линии, а не куски
+        mask, corners = _peel_corners(mask, px, info.get('фон') or [], R)              # и скруглённые углы ковра: белые уголки в окне у угла габарита
+        info['срезано_углов_px'] = corners
     else:
         mask, peeled = _peel_background(mask, px, info.get('фон') or [], R)   # кайма цвета фона по краю маски — по факту цвета, а не по ширине
     info.update({'форма': shape, 'ok': True, 'причина': '', 'охват_оболочки': round(hull_fill, 3), 'плотность': round(solidity, 3), 'эллипс': round(iou, 3),
