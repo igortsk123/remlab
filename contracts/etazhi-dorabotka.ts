@@ -91,8 +91,45 @@ const resultPole = z.record(z.string(), z.unknown()).refine((r) => Array.isArray
 export const dorabotkaPlan1 = z.object({ plan: planPole, result: resultPole }).strict();
 export const dorabotkaPlan1In = z.object({ stranica: dorabotkaSlug, list: dorabotkaSlug, plan: planPole, result: resultPole }).strict();
 
+/** Ручная правка комнаты (T-20261211-nazvanie-ploshchad, владелец TG 5237/5284): название и/или площадь — новой версией листа, без нейросети и воркера.
+ *  `komnata` — id комнаты в сборке листа (`result.panels[].rooms[].id`, на странице `src_id`). Название 1–60 знаков, площадь 0 < м² ≤ 500; нужно одно из двух
+ *  или `kak_bylo` («Как было» — вернуть название и площадь этой комнаты, какими их прочла нейросеть; ничего другого с ним не шлют). */
+export const RUCHNAYA_NAME_MAX = 60;
+export const RUCHNAYA_M2_MAX = 500;
+export const dorabotkaRuchnaya = z.object({
+  stranica: dorabotkaSlug,
+  list: dorabotkaSlug,
+  /** Показанная сейчас версия листа (как у `dorabotkaIn.baza`). */
+  baza: versiya.default(1),
+  komnata: z.string().regex(/^p\d{1,2}-r\d{1,3}$/),
+  // 1–60 знаков, только печатные: без управляющих (перенос строки, табуляция) и невидимых знаков смены направления текста — то же правило у страницы (nameBad в index.html)
+  name: z.string().trim().min(1).max(RUCHNAYA_NAME_MAX).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u).optional(),
+  ploshchad: z.number().finite().gt(0).max(RUCHNAYA_M2_MAX).optional(),
+  /** Площади других комнат после пересчёта примерных — как их насчитала страница тем же модулем (`lib/trial/areas-approx.ts`), чтобы сервер и страница не разошлись. */
+  drugie: z.array(z.object({
+    komnata: z.string().regex(/^p\d{1,2}-r\d{1,3}$/),
+    ploshchad: z.number().finite().gt(0).max(RUCHNAYA_M2_MAX),
+    primernaya: z.boolean(),
+  }).strict()).max(60).optional(),
+  kak_bylo: z.literal(true).optional(),
+  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+}).strict().refine((r) => (r.kak_bylo
+  ? r.name === undefined && r.ploshchad === undefined && r.drugie === undefined
+  : (r.name !== undefined || r.ploshchad !== undefined) && (r.drugie === undefined || r.ploshchad !== undefined)), { message: "nothing to change" });
+
+/** Что человек правил в комнатах листа (накопительно от версии без правок): страница накладывает это на данные тура версии. `bylo` — как прочла нейросеть. */
+export type DorabotkaPravka = {
+  komnata: string;
+  name: string;
+  areaM2: number | null;
+  area_approx: boolean;
+  area_by: string | null;
+  bylo: { name: string; areaM2: number | null; area_approx: boolean; area_by: string | null };
+};
+
 export type DorabotkaIn = z.infer<typeof dorabotkaIn>;
-export type DorabotkaPlan1 = z.infer<typeof dorabotkaPlan1>;
+export type DorabotkaRuchnaya = z.infer<typeof dorabotkaRuchnaya>;
+export type DorabotkaPlan1= z.infer<typeof dorabotkaPlan1>;
 export type DorabotkaPlan1In = z.infer<typeof dorabotkaPlan1In>;
 export type DorabotkaReshenieIn = z.infer<typeof dorabotkaReshenieIn>;
 export type DorabotkaIzmenenie = z.infer<typeof dorabotkaIzmenenie>;
