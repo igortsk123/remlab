@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Общий шаг «сначала ровно, потом размер» для готовых моделей (T-20261211-razmer, директор 11.12).
+
+Причина шага: нейросеть строит модель в рамке камеры снимка — она наклонена (до ~10°; у стола 36°). Если три масштаба (ширина, высота,
+глубина карточки) наложить на ещё наклонённую модель, а поворот сделать потом, габарит после поворота расходится с карточкой на 10–15 см
+(стол 140×74×60 → 140×61×65), а стенки остаются с перекосом. Верный порядок: снять прежние масштабы → выровнять по нижней грани → масштабировать по карточке.
+
+Правило (общее, без артикулов и чисел под товар):
+  1. прежние неравные масштабы узлов снимаются (остаётся равный — квантование gltfpack): форма берётся такой, какой её дала нейросеть;
+  2. низ — самая большая плоская нижняя грань выпуклой оболочки; поворот минимальный, делает её горизонтальной (рыскание не трогаем: «перёд» остаётся);
+     грань неясная (доля < BOTTOM_SHARE: круглое, мягкое, ножки) — модель НЕ поворачиваем, отказ с причиной (пометка);
+  3. после поворота — ширина (X), высота (Y), глубина (Z) = карточка по осям мира; низ на y=0, центр по x и z;
+  4. всё впечатывается в вершины и нормали (нормали — обратным транспонированным); UV, текстуры и цвет не меняются: перекраска не нужна;
+  5. сторож на выходе читает файл заново: габарит по вершинам против карточки ≤ GUARD_SIZE по каждой стороне и низ ровный ≤ GUARD_TILT_DEG;
+     нарушение — отказ с причиной, выходной файл не создаётся.
+Карточка с переставленными осями (сходится только в порядке Г-В-Ш) или растяжка по оси больше STRETCH_LIMIT — отказ «проверить»: не тянем молча.
+
+  mesh_rovno_razmer.py <in.glb> <out.glb> --cm Ш В Г [--role роль] [--force-level] [--json отчёт.json]
+  mesh_rovno_razmer.py --selftest
+Выход: 0 — готово; 2 — отказ (причина в отчёте). Нужны numpy, scipy; для сжатых (meshopt/квантованных) моделей и для упаковки — gltfpack."""
+import argparse
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mesh_c_glb as G  # noqa: E402
+import mesh_c_pose as P  # noqa: E402
+
+GUARD_SIZE = 0.03          # габарит по вершинам против карточки, по каждой стороне
+GUARD_TILT_DEG = 1.0       # низ после шага ровный
+BOTTOM_SHARE = 0.75        # доля нижней грани среди нижних граней: меньше — низ неясен, не поворачиваем
+LEVEL_MIN_DEG = 0.2        # меньший наклон не поворачиваем (шум)
+STRETCH_LIMIT = 0.40       # растяжка/сжатие по оси больше (от общего равного масштаба) — форма «проверить»
+NO_LEVEL_ROLES = ('ковёр', 'картина', 'зеркало')     # плоскости с фото — не наши меши
+DOWN = np.array([0.0, -1.0, 0.0])
+GLTFPACK = shutil.which('gltfpack') or os.path.expanduser('~/.local/bin/gltfpack')
+
+
+# ---------------- геометрия ----------------
+def bottom(v, sample=60000):
+    """Нижняя грань выпуклой оболочки: (нормаль «вниз» единичная, наклон в градусах от вертикали, доля среди нижних граней)."""
+    from scipy.spatial import ConvexHull
+    p = np.asarray(v, float)
+    p = p[:: max(1, len(p) // sample)]
+    h = ConvexHull(p)
+    tri = p[h.simplices]
+    area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2
+    nrm = h.equations[:, :3]
+    ids = np.where(nrm @ DOWN > math.cos(math.radians(45)))[0]
+    if not len(ids):
+        return DOWN.copy(), 0.0, 0.0
+    top = ids[np.argsort(area[ids])[::-1][:80]]
+    best = max((ids[nrm[ids] @ nrm[i] > math.cos(math.radians(4))] for i in top), key=lambda c: area[c].sum())
+    n = (nrm[best] * area[best][:, None]).sum(0)
+    n /= np.linalg.norm(n)
+    return n, math.degrees(math.acos(float(np.clip(n @ DOWN, -1, 1)))), float(area[best].sum() / area[ids].sum())
+
+
+def rot_to_down(n):
+    """Минимальный поворот, переводящий нормаль n в «вниз» (Родриг)."""
+    n = np.asarray(n, float) / np.linalg.norm(n)
+    ax = np.cross(n, DOWN)
+    K = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
+    return np.eye(3) + K + K @ K / (1 + float(n @ DOWN))
+
+
+def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT):
+    """Ровно → размер по вершинам v (метры). -> (M 3×3, shift, отчёт, причина отказа или ''). v' = M·v + shift."""
+    v = np.asarray(v, float)
+    rep = {'роль': role, 'габарит_было_см': [round(float(x) * 100, 1) for x in v.max(0) - v.min(0)], 'карточка_см': list(card_cm)}
+    if not all(card_cm):
+        return None, None, rep, 'в карточке нет ширины/высоты/глубины'
+    if any(w in role.lower() for w in NO_LEVEL_ROLES):
+        return None, None, rep, 'ковёр/картина/зеркало: плоскость с фото, не меш'
+    n, deg, share = bottom(v)
+    rep.update({'наклон_до_град': round(deg, 1), 'доля_низа': round(share, 2)})
+    R = np.eye(3)
+    if share < BOTTOM_SHARE and not force_level:
+        return None, None, rep, 'низ неясен (доля нижней грани %.2f < %.2f): не поворачиваю, пометка' % (share, BOTTOM_SHARE)
+    if deg >= LEVEL_MIN_DEG:
+        R = rot_to_down(n)
+    t = v @ R.T
+    lo, hi = t.min(0), t.max(0)
+    size = hi - lo
+    tgt = np.array(card_cm, float) / 100.0
+    s = tgt / np.maximum(size, 1e-9)
+    ratio = s / float(np.exp(np.log(s).mean()))
+    s2 = tgt[[2, 1, 0]] / np.maximum(size, 1e-9)
+    r2 = s2 / float(np.exp(np.log(s2).mean()))
+    dev, dev2 = float(np.abs(np.log(ratio)).sum()), float(np.abs(np.log(r2)).sum())
+    rep.update({'габарит_ровный_см': [round(float(x) * 100, 1) for x in size], 'искажение_формы': [round(float(x), 2) for x in ratio]})
+    if dev2 < 0.7 * dev and dev > 0.45:
+        return None, None, rep, 'оси карточки переставлены? сходится только в порядке Г-В-Ш (отклонение %.2f → %.2f)' % (dev, dev2)
+    rep['растяжка_макс_%'] = round(100 * float(np.abs(ratio - 1).max()))
+    if np.abs(ratio - 1).max() > stretch_limit:
+        return None, None, rep, 'растяжка по оси %.0f %% > %.0f %% от равного масштаба: форма «проверить»' % (100 * np.abs(ratio - 1).max(), 100 * stretch_limit)
+    M = np.diag(s) @ R
+    lo2, hi2 = lo * s, hi * s
+    shift = np.array([-(lo2[0] + hi2[0]) / 2, -lo2[1], -(lo2[2] + hi2[2]) / 2])
+    rep['масштаб'] = [round(float(x), 4) for x in s]
+    rep['повернуто'] = deg >= LEVEL_MIN_DEG
+    return M, shift, rep, ''
+
+
+def check(v, card_cm):
+    """Сторож: габарит по вершинам против карточки ≤ GUARD_SIZE по каждой стороне; низ ровный ≤ GUARD_TILT_DEG. -> (ok, причина, замер)."""
+    v = np.asarray(v, float)
+    size = (v.max(0) - v.min(0)) * 100
+    tgt = np.array(card_cm, float)
+    off = np.abs(size / tgt - 1)
+    _, tilt, share = bottom(v)
+    m = {'габарит_см': [round(float(x), 1) for x in size], 'расхождение_%': [round(float(x) * 100, 1) for x in off], 'наклон_низа_град': round(tilt, 2), 'доля_низа': round(share, 2)}
+    why = []
+    if off.max() > GUARD_SIZE:
+        why.append('габарит расходится с карточкой на %.1f %% (допуск %.0f %%)' % (off.max() * 100, GUARD_SIZE * 100))
+    if tilt > GUARD_TILT_DEG:
+        why.append('низ наклонён на %.1f° (допуск %.0f°)' % (tilt, GUARD_TILT_DEG))
+    return not why, '; '.join(why), m
+
+
+# ---------------- GLB ----------------
+def _plain_float(j, rest):
+    """True, если модель — без meshopt/квантования и с единичными узлами: читается напрямую, gltfpack не нужен."""
+    if set(j.get('extensionsUsed', [])) & {'EXT_meshopt_compression', 'KHR_mesh_quantization'}:
+        return False
+    return P._identity_nodes(j)
+
+
+class AffineNode(ValueError):
+    """Узел с матрицей неравного масштаба: после affine_fix в ней и правка формы — снимать нельзя."""
+
+
+def unscale(j):
+    """Снимает неравные масштабы узлов (остаётся равный: геометрический средний). Сдвиги и повороты не трогаем. -> сколько узлов изменено."""
+    n = 0
+    for nd in j.get('nodes', []):
+        if 'matrix' in nd:
+            m = np.array(nd['matrix'], float).reshape(4, 4).T[:3, :3]
+            sv = np.linalg.svd(m, compute_uv=False)
+            if sv.max() / max(sv.min(), 1e-12) > 1.0005:
+                raise AffineNode('матрица узла несёт и исправление формы (affine_fix), не только масштаб по карточке — вслепую не снимаю; собрать заново из исходника до масштаба')
+        if 'scale' in nd:
+            s = np.array(nd['scale'], float)
+            if s.max() / max(s.min(), 1e-12) > 1.0005:
+                g = float(np.exp(np.log(s).mean()))
+                nd['scale'] = [g, g, g]
+                n += 1
+    return n
+
+
+def flatten(src, work, keep_scale=False):
+    """-> (путь к полной несжатой модели с единичными узлами, сколько узлов с неравным масштабом снято). keep_scale — для замера «как есть»."""
+    j, rest = G.read_glb(src)
+    cut = 0 if keep_scale else unscale(j)
+    if cut == 0 and _plain_float(j, rest):
+        return src, 0
+    tmp, flat = os.path.join(work, 'unscaled.glb'), os.path.join(work, 'flat.glb')
+    G.write_glb(tmp, j, rest)
+    r = subprocess.run([GLTFPACK, '-i', tmp, '-o', flat, '-noq'], capture_output=True, text=True, timeout=900)
+    if r.returncode:
+        raise RuntimeError('gltfpack -noq: ' + (r.stderr + r.stdout)[:200])
+    return flat, cut
+
+
+def vertices(path, work):
+    """Вершины модели в мировой рамке (метры) любой упаковки, как есть (масштабы узлов не снимаются)."""
+    flat, _ = flatten(path, work, keep_scale=True)
+    return P.load(flat)[0]
+
+
+def apply(src, dst, card_cm, role='', force_level=False, pack=True, stretch_limit=STRETCH_LIMIT):
+    """Готовый GLB → GLB «ровно и по карточке». -> отчёт; 'готово': True/False, при отказе dst не создаётся (старый файл dst убирается не здесь)."""
+    with tempfile.TemporaryDirectory(prefix='rovno-razmer-') as work:
+        try:
+            flat, cut = flatten(src, work)
+            v, _ = P.load(flat)
+        except AffineNode as e:
+            return {'готово': False, 'affine': True, 'причина': 'affine: %s' % e}
+        except (ValueError, RuntimeError, OSError) as e:
+            return {'готово': False, 'причина': 'не прочитан: %s' % e}
+        M, shift, rep, why = plan(v, card_cm, role, force_level, stretch_limit)
+        rep['масштабов_снято'] = cut
+        if why:
+            rep.update({'готово': False, 'причина': why})
+            return rep
+        out = os.path.join(work, 'out-float.glb')
+        P.bake(flat, out, M, shift)
+        final = out
+        if pack and os.path.exists(GLTFPACK):
+            final = os.path.join(work, 'out-pack.glb')
+            r = subprocess.run([GLTFPACK, '-i', out, '-o', final, '-cc'], capture_output=True, text=True, timeout=900)
+            if r.returncode:
+                rep.update({'готово': False, 'причина': 'gltfpack -cc: ' + (r.stderr + r.stdout)[:200]})
+                return rep
+        ok, why, m = check(vertices(final, work), card_cm)
+        rep['замер_после'] = m
+        if not ok:
+            rep.update({'готово': False, 'причина': 'сторож: ' + why})
+            return rep
+        tmp = dst + '.tmp'
+        shutil.copyfile(final, tmp)
+        os.replace(tmp, dst)
+        rep['готово'] = True
+        return rep
+
+
+# ---------------- проверка себя ----------------
+def selftest():
+    import remlab_tmp  # временное селфтеста — на диске, не в /tmp (T-20261107-13)
+    remlab_tmp.use('mesh_rovno_razmer-selftest')
+    ok = []
+
+    def chk(name, cond):
+        ok.append(bool(cond))
+        print(('ok   ' if cond else 'FAIL ') + name)
+
+    card = (140.0, 74.0, 60.0)                       # стол: Ш×В×Г, см
+    v, f = P._box(np.array(card) / 100 * np.array([0.9, 1.35, 1.1]))     # форма нейросети: пропорции чуть не те, что у карточки
+    tilt = v @ (P.rx(10)).T                           # камера сняла сверху: короб наклонён на 10°
+    # 1. новый порядок: ровно, потом размер
+    M, shift, rep, why = plan(tilt, card)
+    chk('наклон 10° снят, причина отказа пуста (%s)' % why, M is not None and not why and rep['повернуто'])
+    out = tilt @ M.T + shift
+    size = (out.max(0) - out.min(0)) * 100
+    chk('габарит по карточке ±1 %%: %s' % np.round(size, 1).tolist(), np.allclose(size, card, rtol=0.01))
+    chk('низ на y=0, центр по x и z', abs(out[:, 1].min()) < 1e-9 and abs(out[:, 0].min() + out[:, 0].max()) < 1e-9 and abs(out[:, 2].min() + out[:, 2].max()) < 1e-9)
+    g_ok, g_why, g_m = check(out, card)
+    chk('сторож пропускает: %s' % g_m, g_ok)
+    nrm = np.array([[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]], float) @ P.rx(10).T      # нормали боковин наклонённого короба
+    n2 = nrm @ np.linalg.inv(M)          # строки: n′ = (M⁻¹)ᵀ·n
+    n2 /= np.linalg.norm(n2, axis=1, keepdims=True)
+    chk('стенки отвесны: нормали боковин горизонтальны (|y| = %.1e)' % np.abs(n2[:, 1]).max(), np.abs(n2[:, 1]).max() < 1e-9)
+    # 2. ± контроль: старый порядок (масштаб по габариту наклонённой модели, потом поворот) тест роняет
+    s_old = np.array(card) / 100 / (tilt.max(0) - tilt.min(0))
+    old = (tilt * s_old) @ P.rx(-10).T                # три масштаба на наклонённую, поворот потом
+    old = old - old.min(0)
+    g_ok, g_why, g_m = check(old, card)
+    chk('контроль: старый порядок сторож роняет (%s)' % g_why, not g_ok)
+    # 3. сквозной тест файла: тот же короб, файл с прежним неравным масштабом в узле
+    with tempfile.TemporaryDirectory() as td:
+        a, b = os.path.join(td, 'a.glb'), os.path.join(td, 'b.glb')
+        P._glb(a, tilt, f)
+        r = apply(a, b, card, 'стол', pack=False)
+        chk('файл: готово (%s)' % r.get('причина', ''), r['готово'] and os.path.exists(b))
+        vb = vertices(b, td)
+        sz = (vb.max(0) - vb.min(0)) * 100
+        chk('файл: габарит из вершин %s' % np.round(sz, 1).tolist(), np.allclose(sz, card, rtol=0.01))
+        j2, rest2 = G.read_glb(b)
+        nr = G.accessor(j2, G.bin_chunk(rest2), 1)
+        chk('файл: нормали единичные и боковые горизонтальны', abs(np.linalg.norm(nr, axis=1).mean() - 1) < 1e-4 and (np.abs(nr[:, 1]) < 1e-3).mean() > 0.6)
+        j, rest = G.read_glb(a)                                    # прежний неравный масштаб в узле (как в записях р.5): снимается
+        j['nodes'][0]['scale'] = [1.7, 1.2, 0.8]
+        G.write_glb(a, j, rest)
+        r = apply(a, b, card, 'стол', pack=False)
+        vb = vertices(b, td)
+        sz = (vb.max(0) - vb.min(0)) * 100
+        chk('файл с прежним масштабом узла: снят (%s), габарит %s' % (r.get('масштабов_снято'), np.round(sz, 1).tolist()), r['готово'] and r['масштабов_снято'] == 1 and np.allclose(sz, card, rtol=0.01))
+        # 4. отказы
+        r = apply(a, b, (0, 74, 60), 'стол', pack=False)
+        chk('нет размера в карточке — отказ с причиной', not r['готово'] and 'нет ширины' in r['причина'])
+        r = apply(a, b, (400.0, 30.0, 60.0), 'стол', pack=False)
+        chk('растяжка > 40 %% — отказ «проверить» (%s)' % r.get('причина', ''), not r['готово'])
+        sv, sf = P._sphere()
+        P._glb(a, sv, sf)
+        if os.path.exists(b):
+            os.remove(b)
+        r = apply(a, b, (50, 50, 50), 'пуф', pack=False)
+        chk('круглое: низ неясен — не поворачиваем, файл не создан (%s)' % r.get('причина', ''), not r['готово'] and not os.path.exists(b))
+    print('ИТОГ: %d из %d' % (sum(ok), len(ok)))
+    return 0 if all(ok) else 1
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('src', nargs='?')
+    ap.add_argument('dst', nargs='?')
+    ap.add_argument('--cm', nargs=3, type=float, metavar=('Ш', 'В', 'Г'))
+    ap.add_argument('--role', default='')
+    ap.add_argument('--force-level', action='store_true')
+    ap.add_argument('--json')
+    ap.add_argument('--selftest', action='store_true')
+    a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    if not (a.src and a.dst and a.cm):
+        ap.error('нужны <in.glb> <out.glb> --cm Ш В Г')
+    rep = apply(a.src, a.dst, a.cm, a.role, a.force_level)
+    line = json.dumps(rep, ensure_ascii=False)
+    print(line)
+    if a.json:
+        with open(a.json, 'w', encoding='utf-8') as fh:
+            fh.write(line + '\n')
+    return 0 if rep['готово'] else 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())
