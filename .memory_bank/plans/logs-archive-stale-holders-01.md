@@ -1,4 +1,5 @@
 ---
+title: "Забытые процессы не держат папку от переноса (logs_archive)"
 tier: 3
 topic: Автоочистка remlab-logs — забытые «ждуны» и серверы не держат папки
 scope: tools/ops/logs_archive.py, tools/scout/rules/dev-disk.json

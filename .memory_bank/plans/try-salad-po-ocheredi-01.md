@@ -1,4 +1,5 @@
 ---
+title: "/try при наплыве: Salad по очереди — план (код только после слова владельца)"
 tier: 2
 topic: /try при наплыве — счёт плана на Salad по очереди (план, без кода)
 scope: tools/floorplan/worker.py, tools/ops/salad_recount.py, tools/ops/salad_live.py
