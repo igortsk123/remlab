@@ -97,7 +97,7 @@ def _one(engine, sc):
         env['SCENE_OPENINGS'] = json.dumps(sc['openings'])
     import time as _tm
     _t0 = _tm.time()
-    # Предел — по ПРОЦЕССОРУ решателя (rules/acceptance-limits.json: 900 с), по часам стены — только страховка 3600 с: на занятой машине
+    # Предел — по ПРОЦЕССОРУ решателя (rules/acceptance-limits.json: 900 с), по часам стены — только страховка 1800 с (wall_seconds) и общий бюджет шага (ACC_BUDGET_S): на занятой машине
     # (11.12: нагрузка 40+, 11 ложных TIMEOUT из 96) очередь за ядром не должна снимать сцену; настоящий долгий решатель снимается так же (T-20261211-snimok-238/3)
     r, _why, _cpu = _AL.run(args, env, *_AL.limits())
     if r is None:

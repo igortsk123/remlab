@@ -8,6 +8,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import acceptance_limits as AL  # noqa: E402
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('tests_acceptance_limits')  # временное теста — на диске, не в /tmp; папка убирается при выходе
 
 PY = sys.executable
 bad = []
@@ -95,8 +97,59 @@ def main():
     check("'ACC_BUDGET_S': str(AL.step_budget())" in ra, 'resolve_affected кладёт бюджет шага в ACC_BUDGET_S')
     an = open(os.path.join(HERE, 'acceptance_analyze.py'), encoding='utf-8').read()
     check("rec.get('timeout') == 'wall'" in an and "return 'INFRA_CRASH'" in an, 'acceptance_analyze.classify: timeout=wall → INFRA_CRASH')
+    otchet_i_propuski()
     print('ИТОГ: %s' % ('все прошли' if not bad else 'FAIL %d' % len(bad)))
     return 1 if bad else 0
+
+
+def otchet_i_propuski():
+    """Приёмка 76 А (P1): запись сцены стирается, только когда пришла новая; не взятые бюджетом идут в список следующего дня."""
+    import json
+    import tempfile
+    import types
+    import resolve_affected as RA
+    with tempfile.TemporaryDirectory() as d:
+        P = lambda n: os.path.join(d, n)  # noqa: E731
+        RA.REPORT_JL, RA.PENDING, RA.SKIPPED = P('rep.jsonl'), P('old.jsonl'), P('skipped.json')
+        RA.SCENES, RA.SETS = P('scenes.json'), P('sets.json')
+
+        def rec(scene, tag):
+            return json.dumps(dict(scene=scene, ok=True, tag=tag), ensure_ascii=False)
+
+        def report():
+            return [json.loads(l) for l in open(RA.REPORT_JL, encoding='utf-8') if l.strip()]
+
+        # случай 1: бюджет взял A, не взял B — B остаётся со ПРЕЖНЕЙ записью и идёт в список следующего дня
+        open(RA.REPORT_JL, 'w', encoding='utf-8').write('\n'.join([rec('A', 'старая'), rec('B', 'старая'), rec('C', 'старая')]) + '\n')
+        check(RA.drop_from_report({'A', 'B'}) == 2 and [r['scene'] for r in report()] == ['C'], 'drop_from_report: A и B убраны из кэша, C на месте')
+        with open(RA.REPORT_JL, 'a', encoding='utf-8') as f:
+            f.write(rec('A', 'новая') + '\n')                                   # acceptance_run досчитал только A
+        miss = RA.restore_missing({'A', 'B'})
+        got = {r['scene']: r['tag'] for r in report()}
+        check(miss == ['B'] and got == {'A': 'новая', 'B': 'старая', 'C': 'старая'} and len(report()) == 3,
+              'A: прежняя стёрта, пришла новая; B (бюджет не взял): прежняя возвращена, дублей нет', (miss, got))
+        check(RA.load_skipped() == ['B'] and not os.path.exists(RA.PENDING), 'B записана в acceptance-skipped.json, список прежних записей закрыт')
+        # на другой день замен нет, но B берётся в список из-за вчерашнего пропуска
+        json.dump([dict(id='B', set=2), dict(id='C', set=3)], open(RA.SCENES, 'w'))
+        json.dump([], open(RA.SETS, 'w'))
+        fake_h = types.ModuleType('heal_policy')
+        fake_h.affected_sets = lambda hours=24: []
+        fake_s = types.ModuleType('set_identity')
+        fake_s.check = lambda sets: []
+        fake_s.index_map = lambda sets: {}
+        sys.modules['heal_policy'], sys.modules['set_identity'] = fake_h, fake_s
+        scenes, warn = RA.affected_scene_ids(24)
+        check(scenes == ['B'] and not warn, 'следующий день без замен: в список берётся пропущенная B (и только она)', scenes)
+        # случай 2: прогон оборвался (убит) — старые записи в PENDING; при следующем старте возвращаются, никто не потерян
+        open(RA.REPORT_JL, 'w', encoding='utf-8').write(rec('C', 'старая') + '\n')
+        open(RA.PENDING, 'w', encoding='utf-8').write(rec('X', 'старая') + '\n')
+        check(RA.restore_missing(set()) == ['X'] and {r['scene'] for r in report()} == {'C', 'X'} and RA.load_skipped() == ['X'],
+              'оборванный прогон: прежняя запись X возвращена из списка, X — в пропущенных')
+        # случай 3: сцена без прежней записи и без новой — в пропущенные, в отчёт ничего не выдумывается
+        check(RA.restore_missing({'N'}) == ['N'] and 'N' not in {r['scene'] for r in report()}, 'новая сцена без записи: в пропущенных, отчёт без выдумки')
+    # подключение: main возвращает записи после прогона и при старте
+    src = open(os.path.join(HERE, 'resolve_affected.py'), encoding='utf-8').read()
+    check("left = restore_missing(set(scenes))" in src and "restore_missing(set())" in src, 'resolve_affected.main: возврат записей после acceptance_run и при старте после обрыва')
 
 
 if __name__ == '__main__':
