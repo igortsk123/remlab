@@ -28,6 +28,7 @@ SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if SCOUT not in sys.path:
     sys.path.insert(0, SCOUT)
 import views_gate as VG  # noqa: E402  ворота ракурсов (ветка p6)
+import no_3d_gate as NG  # noqa: E402  тип не 3D (ковёр, картина): единый сторож
 
 
 def _key(nomer: str) -> str:
@@ -66,9 +67,48 @@ def _foto_shas(put: str) -> list[str]:
         pass
     return [K.sha_fayla(put)]
 
+def popytka_tovara(dop: dict, nomer: str) -> dict:
+    """Параметры попытки переделки товара из `kontekst.dop["popytka"][номер]` (их кладёт петля `run.py` по решению `povtor.py`): {foto, seed, seed_tex, put}.
+    Имена `povtor.parametry_popytki` (foto_glavnoe, seed_formy_plus, seed_tekstury_plus) принимаются тоже. Нет попытки — нули (первая генерация)."""
+    p = ((dop or {}).get('popytka') or {}).get(nomer) or {}
+    if not isinstance(p, dict):
+        p = {}
+    return {'foto': int(p.get('foto', p.get('foto_glavnoe', 0)) or 0), 'seed': int(p.get('seed', p.get('seed_formy_plus', 0)) or 0),
+            'seed_tex': int(p.get('seed_tex', p.get('seed_tekstury_plus', 0)) or 0), 'put': p.get('put') or None}
+
+
+def _razmery(dop: dict, row: dict, nomer: str):
+    """→ (словарь размеров или None, источник данных есть ли). Размеры — из `dop["razmery"][номер]`, иначе из строки входа."""
+    mapa = dop.get('razmery')
+    rz = (mapa or {}).get(nomer) if isinstance(mapa, dict) else None
+    rz = rz or row.get('razmery')
+    return rz, (isinstance(mapa, dict) or 'razmery' in row)
+
+
+def _razmery_est(rz) -> bool:
+    try:
+        return all(float(rz[x]) > 0 for x in ('sh', 'g', 'v'))
+    except (TypeError, KeyError, ValueError):
+        return False
+
+
+def _vyrezka_pusta(path: str) -> bool:
+    """Вырезка без единого непрозрачного пикселя — генерировать нечего (рычаг `следующее фото`, 0 долл.)."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            a = im.convert('RGBA').getchannel('A')
+            return a.getbbox() is None
+    except Exception:  # noqa: BLE001 — не прочли: пустой не объявляем, шаг дальше решит по воротам
+        return False
+
+
+def _ne_proshla(prichina: str, **kw) -> K.Rezultat:
+    return K.Rezultat(status='ne_proshla', prichina=prichina, **kw)
+
 
 def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
-    """Внешний вход шага для хеша (`run.py`): сменилась вырезка, вход mv, правила/вердикты ворот или обход — шаг пересчитывается; нет — стоит 0."""
+    """Внешний вход шага для хеша (`run.py`): сменилась вырезка, вход mv, правила/вердикты ворот, обход, размеры или попытка товара — шаг пересчитывается; нет — стоит 0."""
     dop = kontekst.dop or {}
     k = _key(tovar.nomer)
     sha = {}
@@ -80,12 +120,15 @@ def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     except OSError:
         sha['pravila'] = 'net'
     sha['obhod'] = (dop.get('obhod') or {}).get(VG.norm(tovar.nomer), '')
+    sha['razmery'] = (dop.get('razmery') or {}).get(tovar.nomer) if isinstance(dop.get('razmery'), dict) else None
+    sha['popytka'] = popytka_tovara(dop, tovar.nomer)
     return sha
 
 
 def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     dop = kontekst.dop or {}
     k, nomer = _key(tovar.nomer), tovar.nomer
+    pop = popytka_tovara(dop, nomer)
     vyrezki = dop.get('vyrezki')
     if not vyrezki:
         return K.ne_provereno('не задана папка вырезок (kontekst.dop["vyrezki"])')
@@ -98,6 +141,19 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     sha_cut = K.sha_fayla(cut)
     if row.get('input_png_sha256') != sha_cut:
         return K.ne_provereno('метка происхождения не совпала с файлом вырезки (файл менялся после записи метки): не берём')
+    # --- отказы входа ДО генерации (совет 91 § 3): тип не 3D, нет размеров — «не годен с причиной», без трат
+    keep, itog = NG.gate([nomer], rows={nomer: row}, say=lambda *a: None, roles_db=lambda s: {}, who='konveyer.put')
+    if not keep:
+        if itog.get('no_3d_role_unknown'):
+            return K.ne_provereno('роль товара не определена (нет `role` в inputs.json): без роли в 3D не отправляем')
+        return _ne_proshla(f'тип не 3D: роль «{row.get("role", "?")}» — в 3D не делаем (ковёр, картина; слово владельца TG 4964/4611)')
+    rz, est_dannye = _razmery(dop, row, nomer)
+    if not _razmery_est(rz):
+        if not est_dannye:
+            return K.ne_provereno('размеры не переданы шагу (kontekst.dop["razmery"]): проверить, что они есть, нечем')
+        return _ne_proshla('нет размеров в карточке: пропорции не проверить — генерацию не запускаем')
+    if _vyrezka_pusta(cut):
+        return _ne_proshla('вырезка пустая: на маске нет ни одного пикселя товара', chisla={'foto_glavnoe': pop['foto']})
     try:
         r = _rules(kontekst)
     except (OSError, ValueError) as e:
@@ -108,14 +164,33 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     chisla = {'rakursov_est': n_av}
     if not pv['known']:
         return K.ne_provereno(f'ракурсы не проверены: {pv["note"]}', chisla=chisla)
+    if n_av == 0:
+        return _ne_proshla(f'нет пригодного фото: ни один кадр карточки не прошёл ворота ракурсов ({pv["note"] or "см. otvergnuty"})', chisla=chisla)
     multi = n_av >= int(r['min_usable'])
     mv_papka = dop.get('mv_vhody')
     mv_file = os.path.join(mv_papka, k + '.rgba.png') if mv_papka else ''
-    if multi and mv_file and os.path.isfile(mv_file):
-        inputs_dir, ist = mv_papka, mv_file
-    else:
-        inputs_dir, ist = vyrezki, cut
     bypass = [f'{a}={p}' for a, p in (dop.get('obhod') or {}).items()]
+    inputs_dir, ist = vyrezki, cut
+    if pop['put'] == 'mv' and not multi:
+        return _ne_proshla(f'нет второго ракурса для mv: пригодных ракурсов {n_av}', chisla=chisla)
+    if pop['foto'] > 0 and pop['put'] != 'mv':                                      # попытка «следующее/другое главное фото»: одно другое фото вместо первого
+        alt = os.path.join(vyrezki, f'{k}.f{pop["foto"]}.rgba.png')
+        meta = ((row.get('foto_dop') or {}).get(str(pop['foto'])) or {})
+        if not os.path.isfile(alt):
+            return _ne_proshla(f'нет пригодного фото: следующего фото №{pop["foto"]} в карточке нет ({alt})', chisla=chisla)
+        if meta.get('input_png_sha256') != K.sha_fayla(alt):
+            return K.ne_provereno(f'у фото №{pop["foto"]} нет метки происхождения или она не совпала (inputs.json: foto_dop): не берём')
+        if _vyrezka_pusta(alt):
+            return _ne_proshla(f'вырезка пустая: фото №{pop["foto"]} без пикселей товара', chisla=chisla)
+        stage = os.path.join(tovar.papka, 'put-foto')
+        os.makedirs(stage, exist_ok=True)
+        ist = os.path.join(stage, k + '.rgba.png')
+        shutil.copyfile(alt, ist)
+        inputs_dir = stage
+        bypass = [*bypass, f'{VG.norm(nomer)}=переделка: другое главное фото №{pop["foto"]} (совет 91, слово владельца TG 5545)']
+        multi = False
+    elif multi and mv_file and os.path.isfile(mv_file):
+        inputs_dir, ist = mv_papka, mv_file
     log = []
     errs, rep = VG.check_launch([nomer], {nomer: row}, bypass_items=bypass, r=r, say=lambda *a: log.append(' '.join(str(x) for x in a)), inputs_dir=inputs_dir)
     rep = rep[0] if rep else {}
@@ -134,18 +209,24 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     put = 'mv' if (multi and not obhod) else 'odno'
     if put == 'mv' and rep.get('taken', 0) < 2:
         return K.ne_provereno('путь mv выбран, но в задании меньше двух видов', chisla=chisla)
+    # P2 приёмки 92: «взято» сверяем и с числом пригодных, не только с «≥ 2» — потерянные виды видны в паспорте
+    zhurnal['vzyato_menshe_prigodnyh'] = bool(put == 'mv' and rep.get('taken', 0) < n_av)
     if obhod:
         prichina_puti = f'обход ворот с причиной: {rep.get("reason")}'
     elif put == 'mv':
         prichina_puti = f'пригодных ракурсов {n_av} ({", ".join(zhurnal["prigodnye"])}), вердикт глазом есть, в задании {rep.get("taken")} вида: {rep.get("taken_from")}'
+        if zhurnal['vzyato_menshe_prigodnyh']:
+            prichina_puti += f' — ВНИМАНИЕ: пригодных {n_av}, во входе mv только {rep.get("taken")}'
     else:
         prichina_puti = f'пригодных ракурсов {n_av}: одно фото законно' + (f' ({pv["note"]})' if pv['note'] else '')
+    if inputs_dir != vyrezki and inputs_dir != mv_papka:
+        prichina_puti += f'; попытка переделки: другое главное фото №{pop["foto"]}'
     dst = tovar.novyj_put('rgba')
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(ist, dst)
-    vhod = {'foto': _foto_shas(dst), 'maska': K.sha_fayla(dst), 'istochnik': os.path.basename(os.path.dirname(os.path.abspath(ist)))}
-    rz = (dop.get('razmery') or {}).get(nomer)
-    if rz:
-        vhod['razmery'] = rz
+    foto = _foto_shas(dst)
+    vhod = {'foto': foto, 'maska': K.sha_fayla(dst), 'istochnik': os.path.basename(os.path.dirname(os.path.abspath(ist))), 'razmery': rz}
     return K.Rezultat(status='proshla', chisla=chisla, vyhod={'rgba': dst},
-                      pasport={'vhod': vhod, 'put': {'put': put, 'prichina': prichina_puti, 'rakursy': zhurnal, 'obhod': obhod}})
+                      pasport={'vhod': vhod, 'put': {'put': put, 'prichina': prichina_puti, 'rakursy': zhurnal, 'obhod': obhod,
+                                                      'rakursov_raznyh': len(foto) if put == 'mv' else n_av, 'foto_vsego': n_av,
+                                                      'vrashchayushcheesya': bool(row.get('vrashchayushcheesya')), 'popytka': pop}})

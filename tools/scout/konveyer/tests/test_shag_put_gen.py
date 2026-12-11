@@ -37,7 +37,10 @@ for d in (F75, VYR, MVV):
     os.makedirs(d)
 
 A, B, F, G_, U = ('112923_200000000000000000' + str(i) for i in range(1, 6))     # A: 2 ракурса + вердикт + вход mv · B: один · F: 2 без вердикта · G_: 2 с вердиктом, входа mv нет · U: не в foto75
-SK = {x: x.replace('_', ':', 1) for x in (A, B, F, G_, U)}
+CARPET, NODIM, EMPTY = '112923_2000000000000000' + '91', '112923_2000000000000000' + '92', '112923_2000000000000000' + '93'   # ковёр (роль не 3D) · нет размеров · пустая маска
+PACK = [f'112923_3000000000000000{i:02d}' for i in range(8)]                 # 8 товаров с одним фото — пачка
+SK = {x: x.replace('_', ':', 1) for x in (A, B, F, G_, U, CARPET, NODIM, EMPTY, *PACK)}
+RAZ = {'sh': 80, 'g': 40, 'v': 70, 'istochnik': 'тест'}
 
 
 def png(path, shape='rect', size=(400, 300), colour=(200, 50, 50, 255)):
@@ -49,7 +52,8 @@ def png(path, shape='rect', size=(400, 300), colour=(200, 50, 50, 255)):
 
 idx, v1 = [], []
 for key, files, vp in ((A, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}), (B, [('v0.png', 'rect')], {}),
-                       (F, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}), (G_, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'})):
+                       (F, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}), (G_, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}),
+                       *[(p, [('v0.png', 'rect')], {}) for p in PACK]):
     os.makedirs(os.path.join(F75, key))
     for n, shp in files:
         png(os.path.join(F75, key, n), shp)
@@ -64,10 +68,16 @@ json.dump({'foto75_dir': F75, 'min_usable': 2, 'same_angle_iou': 0.97, 'mcp_shop
 
 def make_inputs():
     rows = {}
-    for i, key in enumerate((A, B, F, G_, U)):
+    for i, key in enumerate((A, B, F, G_, U, CARPET, NODIM, EMPTY, *PACK)):
         p = os.path.join(VYR, key + '.rgba.png')
-        png(p, 'rect', colour=(10 * i + 5, 80, 120, 255))
-        rows[SK[key]] = {'role': 'диван', 'name': f'тест {i}', 'image_url': f'https://x/{i}.jpg', 'input_png_sha256': K.sha_fayla(p)}
+        if key == EMPTY:
+            Image.new('RGBA', (400, 300), (0, 0, 0, 0)).save(p)                  # маска без единого пикселя товара
+        else:
+            png(p, 'rect', colour=(10 * i + 5, 80, 120, 255))
+        rows[SK[key]] = {'role': 'ковёр' if key == CARPET else 'диван', 'name': f'тест {i}', 'image_url': f'https://x/{i}.jpg', 'input_png_sha256': K.sha_fayla(p)}
+    alt = os.path.join(VYR, B + '.f1.rgba.png')                                  # второе фото карточки B (запасное для переделки) со своей меткой
+    png(alt, 'wide', colour=(30, 160, 60, 255))
+    rows[SK[B]]['foto_dop'] = {'1': {'input_png_sha256': K.sha_fayla(alt)}}
     json.dump(rows, open(os.path.join(VYR, 'inputs.json'), 'w'), ensure_ascii=False)
     # вход mv для A: вырезка + приклеенный zip с двумя разными видами (как у build_mv)
     data = open(os.path.join(VYR, A + '.rgba.png'), 'rb').read()
@@ -83,7 +93,7 @@ make_inputs()
 
 
 def kont(**dop):
-    base = {'vyrezki': VYR, 'mv_vhody': MVV, 'views_rules': RULES}
+    base = {'vyrezki': VYR, 'mv_vhody': MVV, 'views_rules': RULES, 'razmery': {n: RAZ for x, n in SK.items() if x != NODIM}}
     return K.Kontekst(papka_progona=tempfile.mkdtemp(prefix='run-', dir=TMP), versiya_koda='t', dop={**base, **dop}, potolok=15.0)
 
 
@@ -174,17 +184,23 @@ class Zapusk:
             return self.stop_rc
         if self.upast:
             raise OSError('сеть хоста пропала')
-        out, sku = cmd[cmd.index('--out') + 1], cmd[cmd.index('--skus') + 1]
-        k = sku.replace(':', '_', 1)
+        out, i = cmd[cmd.index('--out') + 1], cmd.index('--skus') + 1
+        skus = []
+        while i < len(cmd) and not cmd[i].startswith('--'):
+            skus.append(cmd[i])
+            i += 1
+        seed = cmd[cmd.index('--seed') + 1]
         os.makedirs(out, exist_ok=True)
-        jobs = [{'job_id': k + '-1024-42-0', 'sku': sku, 'status': 'failed' if self.job_error else 'done', 'error': self.job_error}]
+        jobs = [{'job_id': s.replace(':', '_', 1) + f'-1024-{seed}-0', 'sku': s, 'status': 'failed' if self.job_error else 'done', 'error': self.job_error} for s in skus]
         json.dump({'group': 'trellis-g1', 'card': 'RTX 5090 (32 GB)', 'cost_usd_est': self.cost, 'jobs': jobs, 'stopped_by': self.stopped_by}, open(os.path.join(out, 'summary-1.json'), 'w'))
         if self.glb:
-            if '--model' in cmd and cmd[cmd.index('--model') + 1] == 'pixal3d-tex':
-                open(os.path.join(out, f'{k}-1024-42-0-tex.glb'), 'wb').write(b'glb-odno')
-            else:
-                v = np.array([[1, 2, 3], [-4, 5, 6], [7, -8, 9]], np.float32)
-                open(os.path.join(out, f'{k}-1024-42-0.glb'), 'wb').write(G._glb_bytes(v, [0, 1, 2], normals=np.array([[0, 0, 1]] * 3, np.float32)))
+            for s in skus:
+                k = s.replace(':', '_', 1)
+                if '--model' in cmd and cmd[cmd.index('--model') + 1] == 'pixal3d-tex':
+                    open(os.path.join(out, f'{k}-1024-{seed}-0-tex.glb'), 'wb').write(b'glb-odno')
+                else:
+                    v = np.array([[1, 2, 3], [-4, 5, 6], [7, -8, 9]], np.float32)
+                    open(os.path.join(out, f'{k}-1024-{seed}-0.glb'), 'wb').write(G._glb_bytes(v, [0, 1, 2], normals=np.array([[0, 0, 1]] * 3, np.float32)))
         return 0
 
 
@@ -271,6 +287,115 @@ def test_turn_mv_dvazhdy_ravno_ishodnomu_i_cube():
     cube = G.cube_glb(os.path.join(d, 'cube.glb'))
     raw = open(cube, 'rb').read()
     assert raw[:4] == b'glTF' and struct.unpack_from('<I', raw, 8)[0] == len(raw) and _positions(raw).shape == (8, 3)
+
+
+# ---------------------------------------------------------------- put: отказы ДО генерации и попытка переделки (совет 92, P1-Б)
+def test_put_tip_ne_3d_i_net_razmerov_i_pustaya_maska_ne_proshla():
+    kt = kont()
+    r = S.run(tovar(CARPET, kt), kt).proverit()
+    assert r.status == 'ne_proshla' and 'тип не 3D' in r.prichina and not r.vyhod, r
+    r = S.run(tovar(NODIM, kt), kt).proverit()
+    assert r.status == 'ne_proshla' and 'нет размеров' in r.prichina, r
+    r = S.run(tovar(EMPTY, kt), kt).proverit()
+    assert r.status == 'ne_proshla' and 'вырезка пустая' in r.prichina, r             # слова словаря povtor.py: «вырезка пуст» → рычаг «следующее фото»
+    k2 = kont(razmery=None)
+    del k2.dop['razmery']
+    r = S.run(tovar(B, k2), k2)
+    assert r.status == 'ne_provereno' and 'размеры не переданы' in r.prichina, 'нет данных — это не «нет размеров»'
+
+
+def test_put_sleduyushchee_foto_po_popytke():
+    kt = kont(popytka={SK[B]: {'foto': 1, 'seed': 0, 'seed_tex': 0, 'put': None}})
+    r = S.run(tovar(B, kt), kt).proverit()
+    alt = os.path.join(VYR, B + '.f1.rgba.png')
+    assert r.status == 'proshla' and K.sha_fayla(r.vyhod['rgba']) == K.sha_fayla(alt), 'вход шага — второе фото, а не первое'
+    assert 'другое главное фото №1' in r.pasport['put']['prichina'] and r.pasport['put']['popytka']['foto'] == 1 and r.pasport['put']['obhod'] is False, 'один ракурс — ворота не отказывают, обход не нужен'
+    k2 = kont(popytka={SK[B]: {'foto': 2}})
+    r2 = S.run(tovar(B, k2), k2)
+    assert r2.status == 'ne_proshla' and 'нет пригодного фото' in r2.prichina, r2
+    k3 = kont(popytka={SK[B]: {'put': 'mv'}})                                        # mv потребовали, а ракурс один
+    assert S.run(tovar(B, k3), k3).status == 'ne_proshla'
+    # имена параметров прямо из povtor.parametry_popytki работают так же
+    k4 = kont(popytka={SK[B]: {'foto_glavnoe': 1}})
+    assert S.run(tovar(B, k4), k4).pasport['put']['popytka']['foto'] == 1
+
+
+def test_put_pole_paspota_dlya_povtora_i_popytka_v_hesh():
+    kt = kont()
+    r = S.run(tovar(A, kt), kt).proverit()
+    p = r.pasport['put']
+    assert p['rakursov_raznyh'] == 2 and p['foto_vsego'] == 2 and p['vrashchayushcheesya'] is False and r.pasport['vhod']['razmery'] == RAZ
+    kp = kont(popytka={SK[A]: {'seed': 1}})
+    assert S.vneshnij_vhod(tovar(A, kt), kt) != S.vneshnij_vhod(tovar(A, kp), kp), 'попытка меняет хеш входа put'
+    kr = kont(razmery={SK[A]: {**RAZ, 'sh': 81}})
+    assert S.vneshnij_vhod(tovar(A, kt), kt) != S.vneshnij_vhod(tovar(A, kr), kr), 'смена размеров пересчитывает put (P3 приёмки 92)'
+
+
+# ---------------------------------------------------------------- gen: пачка
+def put_vse(keys, **dop):
+    kt = kont(gen_stop_pauza_s=0, **dop)
+    ts = []
+    for key in keys:
+        t = tovar(key, kt)
+        rp = S.run(t, kt).proverit()
+        assert rp.status == 'proshla', (key, rp)
+        t.fayly = dict(rp.vyhod)
+        ts.append(t)
+    return kt, ts
+
+
+def test_gen_paket_8_tovarov_odin_zapusk_8_zapisej():
+    z = Zapusk(tcost=0.16)
+    kt, ts = put_vse(PACK, zapusk=z)
+    rez = G.run_paket(ts, kt)
+    zapuski = [c for c in z.calls if '--stop-only' not in c]
+    assert len(zapuski) == 1, f'пачка = один запуск драйвера, а было {len(zapuski)}'
+    start = zapuski[0]
+    i = start.index('--skus') + 1
+    assert start[i:i + 8] == [SK[p] for p in PACK], 'все 8 товаров в одном --skus'
+    assert sum('--stop-only' in c for c in z.calls) == 1, 'группа гасится один раз'
+    assert len(rez) == 8 and all(r.status == 'proshla' and r.proverit() for r in rez.values())
+    assert all(abs(r.dollary - 0.02) < 1e-9 for r in rez.values()), 'деньги пачки (0,16) поделены поровну между 8'
+    assert all(r.pasport['gen']['paket'] == 8 and r.pasport['gen']['pogashena'] and len(r.pasport['gen']['zapros_sha']) == 64 for r in rez.values())
+    assert len({r.pasport['gen']['zapros_sha'] for r in rez.values()}) == 8, 'у каждого товара свой zapros_sha'
+    assert float(start[start.index('--cap') + 1]) <= 0.35 * 8 + 1e-9, 'потолок пачки = 0,35 × товаров'
+    for p in PACK:
+        assert open(rez[SK[p]].vyhod['glb_syroy'], 'rb').read() == b'glb-odno'
+
+
+def test_gen_paket_chast_otkaz_chast_ok_i_porcii_i_zerna():
+    z = Zapusk()
+    kt, ts = put_vse(PACK[:6], zapusk=z, gen_paket_max=4)
+    rez = G.run_paket(ts, kt)
+    zapuski = [c for c in z.calls if '--stop-only' not in c]
+    assert len(zapuski) == 2 and sorted(len(c[c.index('--skus') + 1:c.index('--seed')]) for c in zapuski) == [3, 3], 'шесть при максимуме 4 → 3 + 3, а не 4 + 2 (хвост < 4 не оставляем)'
+    assert all(r.status == 'proshla' for r in rez.values())
+    # у части товаров попытка с другим зерном → отдельная пачка с другим вариантом и своим хешем входа
+    pop = {SK[PACK[0]]: {'seed': 1}, SK[PACK[1]]: {'seed': 1}, SK[PACK[2]]: {'seed_tex': 1}}
+    z2 = Zapusk()
+    kt, ts = put_vse(PACK[:4], zapusk=z2, popytka=pop)
+    rez = G.run_paket(ts, kt)
+    st = [c for c in z2.calls if '--stop-only' not in c]
+    assert len(st) == 3, 'группы: обычное зерно / зерно формы +1 / зерно текстуры +1'
+    var = {tuple(c[c.index('--skus') + 1:c.index('--seed')]): (c[c.index('--tex-align') + 1], c[c.index('--seed') + 1]) for c in st}
+    assert var[(SK[PACK[0]], SK[PACK[1]])] == ('fit+d1', '42') and var[(SK[PACK[2]],)] == ('fit', '43') and var[(SK[PACK[3]],)] == ('fit', '42')
+    assert rez[SK[PACK[0]]].pasport['gen']['popytka']['seed'] == 1 and rez[SK[PACK[2]]].pasport['gen']['seed'] == 43
+    assert G.vneshnij_vhod(ts[0], kt) != G.vneshnij_vhod(ts[3], kt), 'попытка входит в хеш входа gen'
+
+
+def test_gen_paket_otkaz_po_vhodu_ne_stoit_deneg_i_potolok_po_umolchaniyu():
+    z = Zapusk()
+    kt, ts = put_vse(PACK[:2], zapusk=z)
+    ts.append(K.Tovar(SK[U], K.papka_tovara(kt.papka_progona, SK[U])))                 # у третьего нет файла rgba
+    rez = G.run_paket(ts, kt)
+    assert rez[SK[U]].status == 'ne_provereno' and rez[SK[U]].dollary == 0
+    assert len([c for c in z.calls if '--stop-only' not in c]) == 1 and rez[SK[PACK[0]]].status == 'proshla'
+    kt.potracheno = kt.potolok - 0.1                                                  # остаток 0,1 → потолок пачки не больше остатка
+    z3 = Zapusk()
+    kt3, ts3 = put_vse(PACK[:2], zapusk=z3)
+    kt3.potracheno = kt3.potolok - 0.1
+    G.run_paket(ts3, kt3)
+    assert float(z3.calls[0][z3.calls[0].index('--cap') + 1]) <= 0.1 + 1e-9
 
 
 # ---------------------------------------------------------------- сквозной прогон через run.py
