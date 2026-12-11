@@ -1,10 +1,11 @@
 // «Прогулка» тура: открытая створка двери — тонкая преграда для шага и пути «иди сюда» (T-20261211-stvorka; находка Codex, ход 58).
 // Угол и сторону створки берём там же, где их берёт показ 3D: `walkDoorLeafDeg` (угол в прогулке) и `leafSegments` (петли, сторона).
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import type { Apartment, Room } from "@/contracts/apartment";
 import { walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
-import { canStand, nearOpenLeaf, walkArea } from "@/lib/viewer3d/walk";
+import { BODY_CM, canStand, clearStartOfLeaves, nearOpenLeaf, walkArea } from "@/lib/viewer3d/walk";
 import { followRoute, newRoute, planRoute, slideStep, type Pt } from "@/lib/viewer3d/walk-motion";
 import { leafSegments } from "@/lib/viewer3d/walk-start";
 
@@ -30,6 +31,22 @@ const cross = (a: Pt, b: Pt, [p, q]: [Pt2, Pt2]): boolean => {
   return o(a, b, P) * o(a, b, Q) < 0 && o(P, Q, a) * o(P, Q, b) < 0;
 };
 const crossings = (path: Pt[], l: [Pt2, Pt2]): number => path.slice(1).filter((p, i) => cross(path[i]!, p, l)).length;
+
+/** Идём по пути «иди сюда» кадр за кадром, как тап по полу: след, конечная точка и расстояние до цели (planRoute сам отдаёт путь к ближайшей достижимой точке — `not.toBeNull` цели не доказывает). */
+function walkTo(area: ReturnType<typeof walkArea>, from: Pt, to: Pt): { trail: Pt[]; end: Pt; miss: number } {
+  const plan = planRoute(area, from, to);
+  const trail: Pt[] = [from];
+  if (!plan) return { trail, end: from, miss: Math.hypot(to.x - from.x, to.y - from.y) };
+  const route = newRoute(plan);
+  let pos = from;
+  for (let k = 0; k < 400; k++) {
+    const r = followRoute(area, pos, route, 12);
+    trail.push(r.pos);
+    pos = r.pos;
+    if (r.done) break;
+  }
+  return { trail, end: pos, miss: Math.hypot(to.x - pos.x, to.y - pos.y) };
+}
 
 describe("створка двери — преграда в прогулке", () => {
   const A = { x: 240, y: 110 }, B = { x: 240, y: 175 };
@@ -180,14 +197,50 @@ describe("створка двери — преграда в прогулке", (
       const area = walkArea(flat(), 28, [bed]);
       expect(area.leaves ?? []).toHaveLength(0);
       for (const from of [{ x: 100, y: 40 }, { x: 100, y: 360 }]) {
-        const route = planRoute(area, from, { x: 480, y: 200 });
-        expect(route, `из (${from.x},${from.y})`).not.toBeNull();
+        const w = walkTo(area, from, { x: 480, y: 200 });
+        expect(w.miss, `из (${from.x},${from.y}): дошли до (${Math.round(w.end.x)},${Math.round(w.end.y)})`).toBeLessThan(15);
       }
+      // отрицательный контроль: без снятия полотно запирает — цель не достигнута
+      const locked = walkArea(flat(), 28, [bed], undefined, { relax: false });
+      expect(locked.leaves).toHaveLength(1);
+      expect(walkTo(locked, { x: 100, y: 40 }, { x: 480, y: 200 }).miss).toBeGreaterThan(50);
     });
 
     it("мебель не отрезает закуток — полотно остаётся преградой", () => {
       const small = { x: 40, y: 40, w: 60, d: 60, rot: 0, h: 60 };
       expect(walkArea(flat(), 28, [small]).leaves).toHaveLength(1);
+    });
+  });
+
+  // приёмка 63, P1: полотно снимает с преград только «запирает ли оно пол», а не близость конца к стене
+  describe("снятие полотна — одно правило: запирает ли оно пол", () => {
+    const near = { kind: "door", edge: 1, offsetCm: 50, widthCm: 80 };   // комната 300×400, смещение 50: конец полотна у северной стены
+    const NP = [[0, 0], [300, 0], [300, 400], [0, 400]] as [number, number][];
+    const nearLeaf = (): [Pt2, Pt2] => leafSegments(NP, [near], walkDoorLeafDeg())[0]!;
+    const A2 = { x: 240, y: 30 }, B2 = { x: 240, y: 80 };
+
+    it("комната не заперта → полотно остаётся преградой, и путь (240,30)→(240,80) его обходит и доходит", () => {
+      expect(cross(A2, B2, nearLeaf())).toBe(true);   // прямая действительно поперёк полотна
+      const area = walkArea(apt(rect("a", 0, 0, 300, 400, [near])));
+      expect(area.leaves).toHaveLength(1);
+      expect(area.openLeaves).toHaveLength(1);
+      expect(canStand(area, A2.x, A2.y) && canStand(area, B2.x, B2.y)).toBe(true);
+      const w = walkTo(area, A2, B2);
+      expect(w.miss).toBeLessThan(5);
+      expect(crossings(w.trail, nearLeaf())).toBe(0);
+    });
+
+    it("то же в коробочной комнате (без контура)", () => {
+      const area = walkArea(apt(boxed("a", 0, 0, 300, 400, [{ kind: "door", wall: "east", offsetCm: 50, widthCm: 80 }])));
+      expect(area.leaves).toHaveLength(1);
+      expect(area.openLeaves).toHaveLength(1);
+    });
+
+    it("полотно не пропадает из преград без причины: перегородило бы пол — снимается, нет — остаётся", () => {
+      const lock = walkArea(apt(rect("n", 0, 0, 100, 400, [door])));
+      expect(lock.leaves ?? []).toHaveLength(0);      // узкая комната: полотно делит пол на две большие области — снято
+      expect(lock.openLeaves).toHaveLength(1);
+      expect(walkArea(apt(rect("a", 0, 0, 300, 400, [door]))).leaves).toHaveLength(1);   // широкая — остаётся
     });
   });
 
@@ -225,6 +278,58 @@ describe("створка двери — преграда в прогулке", (
 
     it("проём с isEntrance — полотно закрыто, преграды нет", () => {
       expect(leaves(apt(rect("a", 0, 0, 300, 400, [{ ...door, isEntrance: true }])))).toBe(0);
+    });
+  });
+
+  // приёмка 63, P2: заключительный контроль старта — один для всех путей выбора (основной, запасные, lastResort)
+  describe("заключительный контроль старта: не ближе 10 см к полотну на экране", () => {
+    const dist = (area: ReturnType<typeof walkArea>, p: { x: number; y: number }): number => Math.min(...area.openLeaves!.map(([a, b]) => {
+      const vx = b[0] - a[0], vy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p.x - a[0]) * vx + (p.y - a[1]) * vy) / (vx * vx + vy * vy)));
+      return Math.hypot(p.x - a[0] - vx * t, p.y - a[1] - vy * t);
+    }));
+    const side = (l: [Pt2, Pt2], cm: number): { x: number; y: number } => {   // точка на `cm` от середины полотна, вбок
+      const mx = (l[0][0] + l[1][0]) / 2, my = (l[0][1] + l[1][1]) / 2, vx = l[1][0] - l[0][0], vy = l[1][1] - l[0][1], n = Math.hypot(vx, vy);
+      return { x: mx - (vy / n) * cm, y: my + (vx / n) * cm };
+    };
+
+    it("точка в 3 см от полотна (как e067 other-1) сдвигается: стоять можно, полотна рядом нет, дальше 80 см не уходим", () => {
+      const area = walkArea(apt(rect("a", 0, 0, 300, 400, [door])));
+      const A = { ...area, bodyCm: BODY_CM };
+      const bad = side(leaf(), 3);
+      expect(nearOpenLeaf(area, bad.x, bad.y)).toBe(true);
+      const ok = clearStartOfLeaves(A, bad, (x, y) => x > 0 && x < 300 && y > 0 && y < 400);
+      expect(nearOpenLeaf(area, ok.x, ok.y)).toBe(false);
+      expect(canStand(A, ok.x, ok.y)).toBe(true);
+      expect(Math.hypot(ok.x - bad.x, ok.y - bad.y)).toBeLessThanOrEqual(80);
+      expect(dist(area, ok)).toBeGreaterThanOrEqual(10);
+    });
+
+    it("контроль: точка вдали от полотна остаётся ровно той же", () => {
+      const area = walkArea(apt(rect("a", 0, 0, 300, 400, [door])));
+      const far = { x: 60, y: 60 };
+      expect(nearOpenLeaf(area, far.x, far.y)).toBe(false);
+      expect(clearStartOfLeaves({ ...area, bodyCm: BODY_CM }, far)).toBe(far);
+    });
+
+    it("крошечная комната без места для `canStand` (lastResort): точка отодвигается от полотна внутри комнаты, не наружу", () => {
+      const closet = rect("k", 0, 0, 105, 55, [{ kind: "door", edge: 0, offsetCm: 25, widthCm: 60 }]);
+      const area = walkArea(apt(closet));
+      const A = { ...area, bodyCm: BODY_CM, rooms: [], passages: [] };   // встать негде нигде: `canStand` всюду ложь, остаётся только «подальше от полотна»
+      const inside = (x: number, y: number): boolean => x > 0 && x < 105 && y > 0 && y < 55;
+      const bad = { x: 20, y: 25 };
+      expect(dist(area, bad)).toBeLessThan(10);
+      expect(canStand(A, bad.x, bad.y)).toBe(false);
+      const moved = clearStartOfLeaves(A, bad, inside);
+      expect(inside(moved.x, moved.y)).toBe(true);
+      expect(dist(area, moved)).toBeGreaterThan(dist(area, bad));
+    });
+
+    it("вьюер применяет контроль после ВСЕХ путей выбора: сразу перед постановкой камеры", () => {
+      const src = readFileSync("lib/viewer3d/viewer.ts", "utf8");
+      const tail = src.slice(src.indexOf("if (!best) return;\n    // ЗАКЛЮЧИТЕЛЬНЫЙ КОНТРОЛЬ"));
+      expect(tail.length).toBeLessThan(src.length);
+      expect(tail.indexOf("clearStartOfLeaves(")).toBeGreaterThan(0);
+      expect(tail.indexOf("clearStartOfLeaves(")).toBeLessThan(tail.indexOf("this.pos.set(best.x, best.y)"));
     });
   });
 });

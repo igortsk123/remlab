@@ -37,7 +37,7 @@ import { renderThumbs } from "@/lib/viewer3d/thumbs";
 import { SwapGhosts, standsOn } from "@/lib/viewer3d/swap-ghost";
 import { buildRoom, contoursBesides, buildSurroundings } from "@/lib/viewer3d/rooms";
 import { boxPoints, livePitchDeg, liveSpot, lookPitchRange, LIVE_EYE_CM, type LiveBand, type LivePoint } from "@/lib/viewer3d/live-eye";
-import { blocksWalk, BODY_CM, canStand, frameSpot, inRooms, nearestStandable, nearOpenLeaf, obstacleDistanceCm, walkArea, walkRoomAt, type WalkArea } from "@/lib/viewer3d/walk";
+import { blocksWalk, BODY_CM, canStand, clearStartOfLeaves, frameSpot, inRooms, nearestStandable, nearOpenLeaf, obstacleDistanceCm, walkArea, walkRoomAt, type WalkArea } from "@/lib/viewer3d/walk";
 import { getDoorLeafDeg, walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
 import { poseDoorLeaves } from "@/lib/viewer3d/openings";
 import { isTightRoom, startFrame } from "@/lib/viewer3d/walk-start";
@@ -1815,6 +1815,8 @@ export class FlatViewer {
       }
     }
     if (!best) return;
+    // ЗАКЛЮЧИТЕЛЬНЫЙ КОНТРОЛЬ — для любого пути выбора выше (основной, запасные, «самое свободное»), не только для startFrame (приёмка 63, P2)
+    best = clearStartOfLeaves({ ...this.area, bodyCm: BODY_CM }, best, (x, y) => walkRoomAt(this.apartment, x, y) === room.id);
     this.pos.set(best.x, best.y);
     const dx = lookAt.x - best.x;
     const dy = lookAt.y - best.y;

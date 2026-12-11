@@ -9,7 +9,7 @@ import { isExtra, isFlatOnSurface, planObjects } from "@/lib/viewer3d/build-scen
 import { tourApartment } from "@/lib/viewer3d/flat-scene";
 import { walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
 import { blocksWalk, BODY_CM, canStand, nearOpenLeaf, walkArea, walkRoomAt } from "@/lib/viewer3d/walk";
-import { planRoute } from "@/lib/viewer3d/walk-motion";
+import { followRoute, newRoute, planRoute, type Pt } from "@/lib/viewer3d/walk-motion";
 import { isTightRoom, startFrame } from "@/lib/viewer3d/walk-start";
 
 function load(name: string) {
@@ -20,6 +20,7 @@ function load(name: string) {
   const obstacles = specs.filter((sp) => !isFlatOnSurface(sp as never) && sp.kind !== "bathroom" && !isExtra(sp.slotId) && blocksWalk(sp.placement as never))
     .map((sp) => ({ x: sp.placement.x, y: sp.placement.y, w: sp.placement.wCm, d: sp.placement.dCm, rot: sp.placement.rot, h: sp.placement.hCm }));
   const area = walkArea(apartment, 28, obstacles as never);
+  const strict = walkArea(apartment, 28, obstacles as never, undefined, { relax: false });   // отрицательный контроль: все открытые полотна — преграды без разбора
   const free = { ...area, leaves: [] as [number, number][][] } as typeof area;
   const starts = new Map<string, { x: number; y: number }>();
   for (const r of apartment.rooms as never as { id: string; poly?: [number, number][]; polyOpenings?: unknown[] }[]) {
@@ -32,10 +33,26 @@ function load(name: string) {
       canStand: (x, y) => canStand({ ...area, bodyCm: BODY_CM }, x, y) && !nearOpenLeaf(area, x, y), tight: isTightRoom(r as never), leafDeg: walkDoorLeafDeg() });
     if (st) starts.set(r.id, { x: st.x, y: st.y });
   }
-  return { apartment, area, free, starts };
+  return { apartment, area, strict, free, starts };
 }
 
-const ROUTE_AREA = (a: ReturnType<typeof load>["area"]) => ({ ...a, bodyCm: BODY_CM });
+/** Прогулка ходит по `walkArea` как есть (viewer.ts: planRoute(this.area, …)) — у тура с контурами полуширина тела `body_cm` 12, а не 30; 30 — только для выбора старта (`canStand` в load). */
+const ROUTE_AREA = (a: ReturnType<typeof load>["area"]) => a;
+
+/** Достигнута ли цель: путь «иди сюда» + проход по нему кадр за кадром (followRoute, как в прогулке). `planRoute` сам отдаёт путь к ближайшей достижимой точке, поэтому «путь есть» цели не доказывает — меряем, где человек остановился. */
+function reaches(area: ReturnType<typeof ROUTE_AREA>, from: Pt, to: Pt): { ok: boolean; miss: number } {
+  const plan = planRoute(area, from, to);
+  if (!plan) return { ok: false, miss: Infinity };
+  const route = newRoute(plan);
+  let pos = from;
+  for (let k = 0; k < 600; k++) {
+    const r = followRoute(area, pos, route, 12);
+    pos = r.pos;
+    if (r.done) break;
+  }
+  const miss = Math.hypot(to.x - pos.x, to.y - pos.y);
+  return { ok: miss < 15, miss };
+}
 
 describe("прогулка на настоящих планах: створка не запирает камеру", () => {
   // комната, которую замер советника показал запертой, → её идентификатор
@@ -55,10 +72,8 @@ describe("прогулка на настоящих планах: створка 
       for (const id of ids) {
         if (id === hub) continue;
         const a = starts.get(id)!, b = starts.get(hub)!;
-        const without = planRoute(ROUTE_AREA(free), a, b), withLeaves = planRoute(ROUTE_AREA(area), a, b);
-        if (without && !withLeaves) lost.push(`${id}→${hub}`);
-        const back = planRoute(ROUTE_AREA(free), b, a), backWith = planRoute(ROUTE_AREA(area), b, a);
-        if (back && !backWith) lost.push(`${hub}→${id}`);
+        if (reaches(ROUTE_AREA(free), a, b).ok && !reaches(ROUTE_AREA(area), a, b).ok) lost.push(`${id}→${hub}`);
+        if (reaches(ROUTE_AREA(free), b, a).ok && !reaches(ROUTE_AREA(area), b, a).ok) lost.push(`${hub}→${id}`);
       }
       expect(lost, `${name}: потеряны пути`).toEqual([]);
     });
@@ -78,9 +93,9 @@ describe("прогулка на настоящих планах: створка 
       for (let x = Math.min(...xs) + 20; x < Math.max(...xs); x += 40) {
         for (let y = Math.min(...ys) + 20; y < Math.max(...ys); y += 40) {
           if (!canStand(A, x, y) || nearOpenLeaf(area, x, y)) continue;
-          if (!planRoute(F, from, { x, y })) continue;   // без створок пути не было — не счёт
+          if (!reaches(F, from, { x, y }).ok) continue;   // без створок цель не достигалась — не счёт
           tested++;
-          if (planRoute(A, from, { x, y })) continue;
+          if (reaches(A, from, { x, y }).ok) continue;
           lost++;
           const rid = walkRoomAt(apartment, x, y) ?? "?"; where.set(rid, (where.get(rid) ?? 0) + 1);
           bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x); by0 = Math.min(by0, y); by1 = Math.max(by1, y);
@@ -98,8 +113,9 @@ describe("прогулка на настоящих планах: створка 
       const hub = (apartment.rooms as { id: string }[]).find((r) => r.id === "living")?.id ?? [...starts.keys()][0]!;
       const a = starts.get(room), b = starts.get(hub);
       expect(a && b, `старты ${room} и ${hub}`).toBeTruthy();
-      expect(planRoute(ROUTE_AREA(area), a!, b!), `${room}→${hub}`).not.toBeNull();
-      expect(planRoute(ROUTE_AREA(area), b!, a!), `${hub}→${room}`).not.toBeNull();
+      const there = reaches(ROUTE_AREA(area), a!, b!), back = reaches(ROUTE_AREA(area), b!, a!);
+      expect(there.ok, `${room}→${hub}: не дошли на ${Math.round(there.miss)} см`).toBe(true);
+      expect(back.ok, `${hub}→${room}: не дошли на ${Math.round(back.miss)} см`).toBe(true);
     });
   }
 
@@ -108,9 +124,24 @@ describe("прогулка на настоящих планах: створка 
     const hub = (apartment.rooms as { id: string }[]).find((r) => r.id === "living")?.id ?? [...starts.keys()][0]!;
     const from = starts.get(hub)!, to = { x: 670, y: 330 };
     expect(canStand({ ...area, bodyCm: BODY_CM }, to.x, to.y), "точка стоячая").toBe(true);
-    expect(planRoute(ROUTE_AREA(free), from, to), "без створок путь есть").not.toBeNull();
-    expect(planRoute(ROUTE_AREA(area), from, to), "со створками путь есть").not.toBeNull();
+    expect(reaches(ROUTE_AREA(free), from, to).ok, "без створок цель достигается").toBe(true);
+    const w = reaches(ROUTE_AREA(area), from, to);
+    expect(w.ok, `со створками цель достигается (не дошли на ${Math.round(w.miss)} см)`).toBe(true);
   });
+
+  // ОТРИЦАТЕЛЬНЫЙ КОНТРОЛЬ (приёмка 63, P1-2): те же проверки на плане, где все открытые полотна — преграды (без relaxLeaves), обязаны падать —
+  // иначе тесты выше ничего не доказывают
+  for (const [name, room] of Object.entries(LOCKED)) {
+    it(`${name}: без relaxLeaves из «${room}» до гостиной не дойти — те же проверки падают, со снятием — проходят`, () => {
+      const { apartment, area, strict, starts } = load(name);
+      const hub = (apartment.rooms as { id: string }[]).find((r) => r.id === "living")?.id ?? [...starts.keys()][0]!;
+      const a = starts.get(room)!, b = starts.get(hub)!;
+      const okRelaxed = reaches(ROUTE_AREA(area), a, b).ok && reaches(ROUTE_AREA(area), b, a).ok;
+      const okStrict = reaches(ROUTE_AREA(strict), a, b).ok && reaches(ROUTE_AREA(strict), b, a).ok;
+      expect(okRelaxed, `${name} ${room}: со снятием доходим`).toBe(true);
+      expect(okStrict, `${name} ${room}: без relaxLeaves цель не достигается`).toBe(false);
+    });
+  }
 
   it("e078: полотно, запиравшее кухню, снято с преград, но осталось открытым полотном 3D (старт от него отодвигается)", () => {
     const { area } = load("e078");

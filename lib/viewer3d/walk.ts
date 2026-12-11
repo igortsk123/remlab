@@ -6,7 +6,7 @@
 import { entranceOf, isIsolatedRoom, type Apartment, type Opening, type Room } from "@/contracts/apartment";
 import { closedLeaf, walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
 import { insidePoly, type Pt } from "@/lib/viewer3d/poly-geometry";
-import { leafSegments, openingEdge, type StartOpening } from "@/lib/viewer3d/walk-start";
+import { leafSegments, type StartOpening } from "@/lib/viewer3d/walk-start";
 import RULES from "@/tools/scout/rules/progulka-prohody.json";
 
 export interface Passage {
@@ -216,31 +216,23 @@ function openingsOf(r: Room): StartOpening[] {
  * 99° — путь (240,110)→(240,175) шёл сквозь полотно). Угол створки в прогулке — `walkDoorLeafDeg`, петли и сторона — `leafSegments`
  * (те же, откуда их берёт 3D: `Viewer.poseDoorLeaves`, `opening-ir.ts:doorIR`); своего правила здесь нет.
  *
- * НЕ ЗАПИРАЕМ ЧЕЛОВЕКА: полотно перестаёт быть преградой, если его свободный конец ближе отступа от стен (+ полуширина полотна и запас)
- * к стене — между ним и стеной не пройти, и узкая комната (кладовка, санузел, коридор 1 м) закрылась бы целиком. Стены считаем все,
- * кроме той, на которой стоит дверь (и параллельной стены соседа за ней: она ближе к петле, чем к концу полотна).
+ * НЕ ЗАПИРАЕМ ЧЕЛОВЕКА — ОДНО ПРАВИЛО (приёмка 63, P1: прежний фильтр «конец полотна близко к стене» снимал полотно ещё до проверки пола — комната
+ * 300×400, дверь на ребре 1, смещение 50, ширина 80: путь (240,30)→(240,80) шёл сквозь видимое полотно, хотя комната не заперта): здесь
+ * преграда — КАЖДОЕ открытое полотно, а снимает его с преград только `relaxLeaves` по одному признаку — полотно единственное, что делит пол
+ * на две области (кладовка, санузел, коридор 1 м от этого не закрываются, а стены и мебель держит `canStand`).
  */
-function leafSets(a: Apartment, marginCm: number): { open: [Pt, Pt][]; barriers: [Pt, Pt][] } {
+function leafSets(a: Apartment): { open: [Pt, Pt][]; barriers: [Pt, Pt][] } {
   const deg = walkDoorLeafDeg();
   const rooms = a.rooms.filter((r) => !r.id.startsWith("fill-"));
-  const walls = a.rooms.flatMap((r) => { const o = outlineOf(r); return o.map((p, i): [Pt, Pt] => [p, o[(i + 1) % o.length]!]); });
   const open: [Pt, Pt][] = [], barriers: [Pt, Pt][] = [];
   for (const r of rooms) {
     const outline = outlineOf(r);
-    const gap = (r.poly && r.poly.length >= 3 ? polyMargin(r, marginCm) : marginCm) + LEAF_HALF_CM + 4;
     // полотно, закрытое в 3D (комната без соседей, вход, стена входа), не распахнуто — преграды нет: один признак `closedLeaf`
     const closedOpts = { doorsClosed: isIsolatedRoom(a, r), entranceWall: entranceOf(r).fallbackWall };
     for (const o of openingsOf(r).filter((q) => !closedLeaf(q as Opening, (q as { wall?: string }).wall ?? "", closedOpts))) {
-      const frame = openingEdge(outline, o);
       for (const seg of leafSegments(outline, [o], deg, true)) {
-        open.push(seg);   // полотно на экране есть — камера в него не встаёт (`nearOpenLeaf`), хотя бы оно и не преграда
-        const [hinge, end] = seg;
-        if (walls.every(([p, q]) => {
-          // стена параллельна стене двери (допуск ~3°, как в `polyPassages`)
-          const along = Math.abs((q[0] - p[0]) * (frame?.uy ?? 0) - (q[1] - p[1]) * (frame?.ux ?? 0)) < 0.05 * Math.hypot(q[0] - p[0], q[1] - p[1]);
-          const dEnd = segDist(end[0], end[1], p, q);
-          return (along && segDist(hinge[0], hinge[1], p, q) <= dEnd) || dEnd >= gap;
-        })) barriers.push(seg);
+        open.push(seg);   // полотно на экране есть — камера в него не встаёт (`nearOpenLeaf`), даже если `relaxLeaves` снимет его с преград
+        barriers.push(seg);
       }
     }
   }
@@ -250,6 +242,41 @@ function leafSets(a: Apartment, marginCm: number): { open: [Pt, Pt][]; barriers:
 /** Точка ближе `padCm` (6 см полотна + 4 см расхождения контура и коробки в 3D) к какому-либо открытому полотну на экране (преграда оно или нет) — для выбора старта камеры. */
 export function nearOpenLeaf(area: WalkArea, x: number, y: number, padCm = LEAF_HALF_CM + 4): boolean {
   return !!area.openLeaves?.some(([p, q]) => segDist(x, y, p, q) < padCm);
+}
+
+/**
+ * ЗАКЛЮЧИТЕЛЬНЫЙ КОНТРОЛЬ СТАРТА (приёмка 63, P2): выбранная точка старта не ближе `padCm` к открытому полотну на экране. Общий для ВСЕХ путей выбора —
+ * основного (`startFrame`), запасных (дверь, мягкие проходы, «самое свободное») и `lastResort` (`walk-start.ts:doorwayFrame` в кладовке без `canStand`;
+ * в сохранённом замере e067 other-1 стоял в 3 см от полотна при `stand=true`). Точка у полотна → ближайшая рядом (кольца по 5 см до 80 см), где можно стоять
+ * и полотна нет; стоять негде (крошечная комната) — самая далёкая от полотен точка комнаты. Не нашлось — точка как была. `inside` — «эта точка в той же комнате»
+ * (вьюер подаёт `walkRoomAt`; без него — любая точка зоны прогулки).
+ */
+export function clearStartOfLeaves(area: WalkArea, p: { x: number; y: number }, inside?: (x: number, y: number) => boolean, padCm = LEAF_HALF_CM + 4): { x: number; y: number } {
+  if (!nearOpenLeaf(area, p.x, p.y, padCm)) return p;
+  const here = inside ?? ((x: number, y: number): boolean => inRooms(area, x, y));
+  const leafDist = (x: number, y: number): number => Math.min(1e9, ...(area.openLeaves ?? []).map(([a, b]) => segDist(x, y, a, b)));
+  const ring = (visit: (x: number, y: number) => boolean): void => {
+    for (let r = 5; r <= 80; r += 5) {
+      for (let k = 0; k < 24; k += 1) {
+        const ang = (k / 24) * Math.PI * 2;
+        if (visit(p.x + Math.cos(ang) * r, p.y + Math.sin(ang) * r)) return;
+      }
+    }
+  };
+  const found: { p: { x: number; y: number } | null } = { p: null };
+  ring((x, y) => {
+    if (!here(x, y) || !canStand(area, x, y) || nearOpenLeaf(area, x, y, padCm)) return false;
+    found.p = { x, y };
+    return true;
+  });
+  if (found.p) return found.p;
+  let best = p, top = leafDist(p.x, p.y);
+  ring((x, y) => {
+    const d = leafDist(x, y);
+    if (d > top && here(x, y)) { top = d; best = { x, y }; }
+    return false;
+  });
+  return best;
 }
 
 /**
@@ -296,21 +323,23 @@ export function walkRoomAt(a: Apartment, x: number, y: number): string | null {
   return r ? r.id.split("~")[0]! : null;
 }
 
-export function walkArea(a: Apartment, marginCm = 28, obstacles: Obstacle[] = [], bodyCm?: number): WalkArea {
+export function walkArea(a: Apartment, marginCm = 28, obstacles: Obstacle[] = [], bodyCm?: number, opts: { relax?: boolean } = {}): WalkArea {
   // проходы — между комнатами и пристройками (портал стыка): `passages` видит пристройку «комнатой с той стороны»
   const rooms = walkRooms(a);
   const edged = RULES.poly_passages ? rooms.filter((r) => !!r.poly && r.poly.length >= 3) : [];
   const boxed = rooms.filter((r) => !edged.includes(r));
   // `fill-N` — закрытая коробка дыры плана (`plan-joints.ts`), не комната: встать в неё нельзя. Проход она по-прежнему перегораживает
   // (`polyPassages` видит её третьей комнатой между стенами)
-  const sets = leafSets(a, marginCm);
-  return relaxLeaves({ openLeaves: sets.open, rooms: rooms.filter((r) => !r.id.startsWith("fill-")), passages: [...polyPassages(edged), ...(boxed.length ? passages({ ...a, rooms }, 90, boxed) : [])], marginCm, obstacles,
-    bodyCm: bodyCm ?? (edged.length ? RULES.body_cm : BODY_CM), leaves: sets.barriers });
+  const sets = leafSets(a);
+  const area: WalkArea = { openLeaves: sets.open, rooms: rooms.filter((r) => !r.id.startsWith("fill-")), passages: [...polyPassages(edged), ...(boxed.length ? passages({ ...a, rooms }, 90, boxed) : [])], marginCm, obstacles,
+    bodyCm: bodyCm ?? (edged.length ? RULES.body_cm : BODY_CM), leaves: sets.barriers };
+  // `relax: false` — только для проверок (отрицательный контроль тестов): все открытые полотна — преграды без разбора
+  return opts.relax === false ? area : relaxLeaves(area);
 }
 
 const RELAX_STEP_CM = 10;
 /** Меньше стольких клеток (по 10 см) — не место для старта камеры: закуток за створкой не считаем запертым. */
-const RELAX_MIN_CELLS = 40;
+const RELAX_MIN_CELLS = 10;
 const RELAX_MAX_CELLS = 150000;
 
 /**
@@ -362,7 +391,11 @@ function relaxLeaves(area: WalkArea): WalkArea {
     let drop = -1;
     for (let li = 0; li < live.length && drop < 0; li += 1) {
       const only: WalkArea = { ...area, leaves: [live[li]!] }, rest: WalkArea = { ...area, leaves: live.filter((_, k) => k !== li) };
-      for (let j = 0; j < ny && drop < 0; j += 1) for (let i = 0; i < nx && drop < 0; i += 1) {
+      // шаг (≤ 2 клетки) пересекает полотно, только если его начало рядом с полотном: перебираем клетки в рамке полотна (+3), а не весь пол
+      const [lp, lq] = live[li]!;
+      const iLo = Math.max(0, Math.floor((Math.min(lp[0], lq[0]) - x0) / S) - 3), iHi = Math.min(nx - 1, Math.ceil((Math.max(lp[0], lq[0]) - x0) / S) + 3);
+      const jLo = Math.max(0, Math.floor((Math.min(lp[1], lq[1]) - y0) / S) - 3), jHi = Math.min(ny - 1, Math.ceil((Math.max(lp[1], lq[1]) - y0) / S) + 3);
+      for (let j = jLo; j <= jHi && drop < 0; j += 1) for (let i = iLo; i <= iHi && drop < 0; i += 1) {
         const a = j * nx + i;
         if (!ok[a]) continue;
         for (const [di, dj] of NB) {
