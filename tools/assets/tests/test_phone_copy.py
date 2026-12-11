@@ -211,8 +211,9 @@ ok('копия без метки — не «свежая»', not PC.is_fresh(TMA
 ok('sha256 основной копией не меняется (основная цела)', PC.sha256_file(TMAIN) == res['main_sha256'])
 # ключи текстур — из правила
 FAKE['файл'] = T4
-PC.make(TMAIN, rule_path=RLOW, pack=fake_pack)
-ok('tex_flags: без поля — только сторона текстуры', FAKE['флаги'] == ['-tl', '2048'], str(FAKE['флаги']))
+PC.make(TMAIN, rule_path=write_rule('tf0.json', max_triangles=LIMIT, tex_flags=[]), pack=fake_pack)
+ok('tex_flags: пустое поле — только сторона текстуры', FAKE['флаги'] == ['-tl', '2048'], str(FAKE['флаги']))
+ok('боевое правило: UASTC для цвета стороной 1024 (лист 11.12: ETC1S даёт пятна и сдвиг цвета на ткани)', rule_src.get('tex_flags') == ['-tu', 'color', '-tl', 'color', '1024'], str(rule_src.get('tex_flags')))
 PC.make(TMAIN, rule_path=write_rule('tf.json', max_triangles=LIMIT, tex_flags=['-tu', 'color']), pack=fake_pack)
 ok('tex_flags: ключи из rt-phone.json доходят до упаковщика', FAKE['флаги'] == ['-tl', '2048', '-tu', 'color'], str(FAKE['флаги']))
 if os.path.exists(tdst):
