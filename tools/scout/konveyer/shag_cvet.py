@@ -300,6 +300,16 @@ def _pcc_na_foto(glb_cvet, foto, chasti, sku='tovar'):
         return {'итог': 'не измерено', 'ошибка': f'{type(e).__name__}: {str(e)[:120]}'}
 
 
+def _szhatie_glb(glb: str) -> str:
+    """'' — вершины читаются напрямую; иначе имя расширения (meshopt/квантование), на котором читалка индексов падает IndexError."""
+    import struct
+    with open(glb, 'rb') as f:
+        head = f.read(20)
+        j = json.loads(f.read(struct.unpack('<I', head[12:16])[0]))
+    ext = set(j.get('extensionsUsed') or []) & {'EXT_meshopt_compression', 'KHR_mesh_quantization', 'KHR_draco_mesh_compression'}
+    return ', '.join(sorted(ext))
+
+
 def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, views: list | None = None, rx: float = 0.0, P: dict | None = None, pcc: bool = True) -> dict:
     """Цвет по частям (Б) + мерка по каждой видимой части + paint_color_check. Пишет out_glb (исходный glb не трогает). → отчёт {статус, причина, числа, части, материалы, …}."""
     import cv2
@@ -308,6 +318,9 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     P = {**DEFAULTS, **(P or {})}
     R = dict(CF.rules())
     R.update({'enabled': True, 'l_only': False, 'cluster_l_weight': 0.3, 'dark_l': 0})     # порог тёмного материала не выкидывает товар (директор 11.12 18:23)
+    szhat = _szhatie_glb(glb)
+    if szhat:
+        return {'статус': NE_PROVERENO, 'причина': f'вход сжат ({szhat}): шаг цвета читает несжатый glb_forma (до упаковки), на сжатом не считает', 'числа': {}, 'части': [], 'материалы': [], 'камера': [None, None, None], 'svet_tura': None}
     j, binc, ii, tex, V, F, uvc = CF.load_glb(glb)
     H, Wd = tex.shape[:2]
     if views is None:

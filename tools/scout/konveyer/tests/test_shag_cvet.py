@@ -223,6 +223,19 @@ def test_run_bad_input_is_ne_provereno_not_crash():
     assert r.status == 'ne_provereno' and 'сбой шага цвета' in r.prichina and r.vyhod == {}
 
 
+def test_run_packed_input_is_ne_provereno_with_reason_not_indexerror():
+    import json
+    import struct
+    with tempfile.TemporaryDirectory() as d:
+        js = json.dumps({'asset': {'version': '2.0'}, 'extensionsUsed': ['EXT_meshopt_compression', 'KHR_mesh_quantization']}).encode()
+        js += b' ' * ((4 - len(js) % 4) % 4)
+        packed = os.path.join(d, 'packed.glb')
+        open(packed, 'wb').write(b'glTF' + struct.pack('<III', 2, 20 + len(js), len(js)) + b'JSON' + js)
+        r = S.run(_tovar(d, glb_forma=packed, rgba=packed), _kont(d))
+    assert r.status == 'ne_provereno' and 'вход сжат' in r.prichina and 'meshopt' in r.prichina and r.vyhod == {}
+    r.proverit()
+
+
 def test_run_contract_proshla_and_ne_proshla():
     if not _have_geo():
         return
