@@ -20,6 +20,7 @@
   },
   "back": {"enabled": true, "dyra_noise": 0.001, "dyra_min": 0.005, "foto_naskvoz_max": 0.01, "ring_px": 4, "pad_px": 2},
   "flat": {"enabled": true, "corpus_roles": ["шкаф", "шкаф-купе", "комод", "тумба", "тв-тумба", "тумба прикроватная", "обувница", "стеллаж", "полка", "консоль", "прихожая", "стенка"], "tol_deg": 25, "bin_h": 0.004, "peak_min": 0.04, "ribbed_med_deg": 8.0, "big_share": 0.04, "ryab_med_deg": 1.5, "dent_med_deg": 4.5, "move_max_h": 0.012, "move_max_front_h": 0.0012},
+  "soft": {"enabled": true, "soft_roles": ["диван", "кресло"], "back_roles": ["диван", "кресло"], "no_back_words": ["кушетк", "оттоманк", "козетк", "без спинк", "пуф", "банкетк"], "back_min_h_cm": 65, "back_min": 0.08, "pit_max": 0.2, "grid": 36},
   "niche": {"niche_depth": 0.25, "niche_min": 0.15, "niche_words": ["стеллаж", "полк", "этажерк", "гардероб"]},
   "siluet": {
     "view_px": 256,

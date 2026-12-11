@@ -347,6 +347,46 @@ with tempfile.TemporaryDirectory() as td:
     ok('forma_check: корпусная роль с рябью — причина «рябь»; мягкая роль — не проверяется', any('рябь' in w for w in ra['причины']) and 'грани' not in rb, f'{ra["причины"]} {rb.get("грани")}')
 
 
+# ── мягкая мебель: спинка и пустота внутри (forma_soft; диван Мелоу — спереди годен, спинки нет) ───────────────────────────────
+import forma_soft as FS  # noqa: E402
+RS = R['soft']
+
+
+def sofa(back_h=0.9, hollow=False, depth=0.8):
+    seat = box((1.6, 0.45, depth), (0, 0.225, 0))
+    parts = [seat]
+    if back_h:
+        parts.append(box((1.6, back_h, 0.2), (0, back_h / 2, -depth / 2 + 0.1)))
+    parts += [box((0.2, 0.7, depth), (-0.8, 0.35, 0)), box((0.2, 0.7, depth), (0.8, 0.35, 0))]       # подлокотники
+    m = trimesh.util.concatenate(parts)
+    return m
+
+
+with tempfile.TemporaryDirectory() as td:
+    paths = {}
+    for nm, mesh in (('sofa', sofa()), ('flat', sofa(back_h=0)), ('low', sofa(back_h=0.0, depth=1.2))):
+        paths[nm] = os.path.join(td, nm + '.glb')
+        densify(mesh, 1).export(paths[nm])
+    # пустота: сиденье-«корыто» — между передом и задом глубокий провал
+    tub = trimesh.util.concatenate([box((1.6, 0.9, 0.2), (0, 0.45, 0.3)), box((1.6, 0.9, 0.2), (0, 0.45, -0.3)), box((1.6, 0.1, 0.8), (0, 0.05, 0))])
+    paths['tub'] = os.path.join(td, 'tub.glb')
+    densify(tub, 1).export(paths['tub'])
+    d_ok = FS.defect(paths['sofa'], 0.0, 'диван', 'Диван прямой', RS)
+    ok('диван со спинкой — годен (± контроль)', d_ok['проверяли'] and d_ok['ждём_спинку'] and not d_ok['огрех'] and d_ok['зад_минус_сиденье'] >= RS['back_min'], str(d_ok))
+    d_flat = FS.defect(paths['flat'], 0.0, 'диван', 'Диван прямой', RS)
+    ok('диван без спинки (блок с подлокотниками) — огрех «нет спинки»', d_flat['огрех'] and 'нет спинки' in d_flat['причина'], str(d_flat))
+    d_k = FS.defect(paths['flat'], 0.0, 'диван', 'Кушетка Лаунж', RS)
+    ok('кушетка без спинки не бракуется (спинку не ждём)', not d_k['ждём_спинку'] and not d_k['огрех'], str(d_k))
+    d_low = FS.defect(paths['flat'], 0.0, 'кресло', 'Угловое кресло', RS, dims_h_cm=46)
+    ok('низкое угловое кресло (каталожная высота 46 см) без спинки не бракуется', not d_low['ждём_спинку'] and not d_low['огрех'], str(d_low))
+    d_p = FS.defect(paths['flat'], 0.0, 'пуф', 'Пуф', RS)
+    ok('пуф: проверка не применяется', not d_p['проверяли'] and not d_p['огрех'])
+    d_tub = FS.defect(paths['tub'], 0.0, 'кресло', 'Кресло-корыто', RS, dims_h_cm=50)
+    ok('пустота внутри: провал между передом и задом ≥ pit_max — огрех', d_tub['огрех'] and 'пустота внутри' in d_tub['причина'], str(d_tub))
+    ok('диван со спинкой: пустоты нет', d_ok['провал_под_сиденьем'] > -RS['pit_max'], str(d_ok))
+    R_off = dict(R, soft=dict(RS, enabled=False))
+    ok('карточки правил: soft.enabled читается', R_off['soft']['enabled'] is False and R['soft']['enabled'] is True)
+
 # ── третий итог «не проверено» и выключатель правила (приёмка 11.12) ────────────────────────────────────────────────────────────
 with tempfile.TemporaryDirectory() as td:
     gq, empty_png, full_png = (os.path.join(td, n) for n in ('q.glb', 'empty.png', 'full.png'))
@@ -357,9 +397,9 @@ with tempfile.TemporaryDirectory() as td:
     ok('нет фото → «не проверено» с причиной, не ok', r_nophoto['итог'] == 'не проверено' and any('нет фото' in w for w in r_nophoto['не_проверено']), str(r_nophoto['итог']))
     r_empty = FC.check(gq, empty_png, role='комод', R=R)
     ok('пустая вырезка фото → «не проверено», не ok', r_empty['итог'] == 'не проверено' and any('силуэт не измерен' in w for w in r_empty['не_проверено']), str(r_empty['итог']))
-    r_good = FC.check(gq, full_png, role='диван', R=R)       # мягкая роль: порог провала выше — у синтетической коробки по краю прямоугольного фото остаются полоски
+    r_good = FC.check(gq, full_png, role='пуф', R=R)       # мягкая роль: порог провала выше — у синтетической коробки по краю прямоугольного фото остаются полоски
     ok('± контроль: фото на месте, форма цела — ok (не «не проверено»)', r_good['итог'] == 'ok' and r_good['не_проверено'] == [], str((r_good['итог'], r_good['причины'], r_good['не_проверено'])))
-    ok('код выхода CLI: не проверено = 4, не 0', FC.main([gq, empty_png, '--role', 'комод']) == 4 and FC.main([gq, full_png, '--role', 'диван']) == 0)
+    ok('код выхода CLI: не проверено = 4, не 0', FC.main([gq, empty_png, '--role', 'комод']) == 4 and FC.main([gq, full_png, '--role', 'пуф']) == 0)
     R_off = dict(R, enabled=False)
     r_off = FC.check(gq, full_png, role='комод', R=R_off)
     ok('forma-check.json: enabled=false читается — итог «не проверено», не ok', r_off['итог'] == 'не проверено' and r_off['не_проверено'], str(r_off))

@@ -280,7 +280,7 @@ def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -
 
 
 # ── итог ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None) -> dict:
+def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None, dims_h_cm: float | None = None) -> dict:
     R = R or rules()
     if R.get('enabled') is False:           # выключатель правила (приёмка 11.12): выключено — не «ok», а «не проверено»
         return {'итог': 'не проверено', 'причины': [], 'не_проверено': ['проверка формы выключена правилом (forma-check.json: enabled=false)']}
@@ -349,6 +349,15 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         for p_ in fm['рябь']:
             kind = 'вмятины/волна' if p_['нормаль_мед°'] >= R['flat']['dent_med_deg'] else 'рябь'
             why.append(f'{kind} на плоской грани «{p_["сторона"]}»: нормали гуляют на {p_["нормаль_мед°"]}° (медиана; порог {R["flat"]["ryab_med_deg"]}°), грань {p_["доля_площади"]} площади — выровнять (forma_flat.py)')
+    if R.get('soft', {}).get('enabled') and ((role or '').split() or [''])[0] in R['soft']['soft_roles']:      # диван/кресло: спинка есть, внутри не пусто (forma_soft; Мелоу)
+        import forma_soft as FS
+        if (rep.get('силуэт') or {}).get('iou_допуск') is None:
+            unchecked.append('мягкая мебель: камера не подогнана по фото — спинку и пустоту внутри не проверить')
+        else:
+            sf = FS.defect(glb, rep['силуэт']['камера'][0], role, name, R['soft'], dims_h_cm)
+            rep['спинка'] = sf
+            if sf['огрех']:
+                why.append(sf['причина'])
     if not (photo_path and os.path.exists(photo_path)):
         unchecked.append('нет фото-вырезки: силуэт против фото не сверён')
     rep['итог'] = 'огрех' if why else ('не проверено' if unchecked else 'ok')
@@ -441,8 +450,9 @@ def main(argv=None) -> int:
     ap.add_argument('--role', default=None)
     ap.add_argument('--name', default=None)
     ap.add_argument('--kadr', default=None)
+    ap.add_argument('--dims-h', type=float, default=None, help='высота по каталогу, см: у низкой мягкой мебели (< back_min_h_cm) спинку не ждём')
     a = ap.parse_args(argv)
-    rep = check(a.glb, a.photo, a.role, name=a.name)
+    rep = check(a.glb, a.photo, a.role, name=a.name, dims_h_cm=a.dims_h)
     if a.kadr:
         kadr(a.glb, a.photo, rep, a.kadr)
     rep.pop('_sil', None)
