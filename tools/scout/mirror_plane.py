@@ -65,7 +65,8 @@ CONFLICT_WHITE, CONFLICT_DARK = 195.0, 70.0   # рама по фото «бел�
 HALO_DROP_WOOD, HALO_WOOD_CHROMA = 15, 35   # светлая деревянная рама: падение яркости за каймой ≥ 15 при цветности слоя ≥ 35
 HALO_MAX_FRAC = 0.05        # кайма вырезки не толще 5 % меньшей стороны (у узкой вырезки Андерс 6 слоёв при стороне 141 px)
 HALO_LUMA, HALO_CHROMA, HALO_DROP = 215.0, 25.0, 35.0   # кайма: светлее 215, бесцветнее 25; слой за ней темнее на 35 и больше
-HALO_FRAME_CHROMA, HALO_FRAME_DARK = 30.0, 120.0         # …и это цвет рамы: насыщенный (≥ 30) или тёмный (< 120); светлое серое стекло за белой рамой — не рама
+HALO_PURE_CHROMA = 8.0      # однозначная кайма — нейтральная (белый/серый фон); светлый слой с оттенком (кремовый, песочный, кант) — спорный: не режем, отказ «рама спорная»
+HALO_FRAME_CHROMA, HALO_FRAME_DARK = 30.0, 120.0        # …и это цвет рамы: насыщенный (≥ 30) или тёмный (< 120); светлое серое стекло за белой рамой — не рама
 DECOR_REFUSE, DECOR_DEPTH = 0.04, 0.03   # выступающий декор (силуэт за рамой «отверстие + ширина рамы»): больше 4 % силуэта или глубже 3 % меньшей стороны — «резная рама», отказ
 RING_COVER = 0.97            # рама «отверстие + ширина» лежит в силуэте не меньше чем на 97 % — иначе контур настоящий (волна с овальным стеклом), правило не трогает
 OFFSET_IOU = 0.9            # внутренний контур с фото ≈ равномерный отступ внешнего (IoU ≥) — берём ровный отступ: на перекошенном фото (вид сбоку) рама иначе «уезжает» на одну сторону
@@ -120,7 +121,19 @@ def orient(w: float, h: float, aspect_photo: float) -> tuple[float, float, bool]
 # ——— фото → маски ———
 def peel_halo(im):
     """Срез светлой каймы вырезки (остаток белого фона по контуру): ведущие слои от внешнего края — светлые и бесцветные (не толще `HALO_MAX_FRAC`), а следующий слой
-    темнее на `HALO_DROP` и больше и цветной/тёмный (цвет рамы). Настоящая белая рама: за ней светлое стекло — не срезается. Возвращает копию с обнулённой прозрачностью каймы."""
+    темнее на `HALO_DROP` и больше и цветной/тёмный (цвет рамы). Настоящая белая рама: за ней светлое стекло — не срезается. Режет только однозначную кайму (слои нейтральные, цветность ≤
+    `HALO_PURE_CHROMA`): слой с оттенком (кремовый, песочный) может быть и каймой, и настоящей рамой — не режем (`halo_scan` отдаёт его как спорный). Возвращает копию с обнулённой прозрачностью каймы."""
+    peel, pure, a, dist = halo_scan(im)
+    if not peel or not pure:
+        return im, 0
+    out = im.copy()
+    out[..., 3][a & (dist <= peel)] = 0
+    return out, peel
+
+
+def halo_scan(im):
+    """Кандидат в кайму: (сколько слоёв, однозначна ли она, маска, глубина от края). 0 слоёв — светлого слоя перед рамой нет. Однозначна — все слои нейтральные (цветность ≤ `HALO_PURE_CHROMA`);
+    иначе слой может быть и каймой, и рамой (кремовая, золотой кант) — вызывающий отказывает «рама спорная», а не режет."""
     from scipy import ndimage as ndi
     a = im[..., 3] > 127
     filled = ndi.binary_fill_holes(a)
@@ -133,7 +146,7 @@ def peel_halo(im):
     for d in range(1, kmax + 2):
         m = a & (dist > d - 1) & (dist <= d)
         if m.sum() < 10:
-            return im, 0
+            return 0, False, a, dist
         lay.append((float(np.median(luma[m])), float(np.median(chroma[m]))))
     run = 0
     while run < kmax and lay[run][0] >= HALO_LUMA and lay[run][1] <= HALO_CHROMA:
@@ -144,11 +157,7 @@ def peel_halo(im):
     # светлое дерево темнеет за каймой слабо (на 17–28), но цвет у него резко растёт: тогда хватает меньшего падения яркости при цветности следующего слоя ≥ HALO_WOOD_CHROMA
     drop_ok = nl <= run_l - HALO_DROP or (nl <= run_l - HALO_DROP_WOOD and nc >= HALO_WOOD_CHROMA)
     peel = run if (run and drop_ok and (nc >= HALO_FRAME_CHROMA or nl < HALO_FRAME_DARK)) else 0
-    if not peel:
-        return im, 0
-    out = im.copy()
-    out[..., 3][a & (dist <= peel)] = 0
-    return out, peel
+    return peel, bool(peel) and max(x[1] for x in lay[:peel]) <= HALO_PURE_CHROMA, a, dist
 
 
 def _crop(im):
@@ -178,7 +187,7 @@ def named_colors(colors: str) -> list:
 
 def frame_color_conflict(frame_rgb, colors: str) -> str:
     """Причина отказа, если цвет рамы с фото не сходится ни с одним названным цветом «Цвет рамы»: рама по фото белая, а названы только тёмные/цветные/деревянные/золото, или рама тёмная, а названы
-    только белый/серебро. Сверяем с КАЖДЫМ названным цветом («белый/золото» не пропускает чёрную раму). Пустая строка — сходится, цвет не назван или не узнан."""
+    только белый/серебро/золото. Сверяем с КАЖДЫМ названным цветом («белый/золото» не пропускает чёрную раму). Пустая строка — сходится, цвет не назван или не узнан."""
     cls = named_colors(colors)
     if not cls or None in cls:
         return ''
@@ -186,7 +195,7 @@ def frame_color_conflict(frame_rgb, colors: str) -> str:
     luma, chroma = float(rgb @ np.array([0.2126, 0.7152, 0.0722])), float(rgb.max() - rgb.min())
     if luma >= CONFLICT_WHITE and chroma <= 30 and not set(cls) & {'W', 'G'}:
         return f'цвет рамы по фото белый ({tuple(int(v) for v in rgb)}), по карточке «{colors}» — разошлись (кайма вырезки или не то фото)'
-    if luma < CONFLICT_DARK and set(cls) <= {'W', 'G'}:
+    if luma < CONFLICT_DARK and not set(cls) & {'K', 'D', 'C'}:        # тёмная рама: по карточке должен быть хоть один тёмный/деревянный/цветной; белый, серебро, золото — нет
         return f'цвет рамы по фото тёмный ({tuple(int(v) for v in rgb)}), по карточке «{colors}» — разошлись'
     return ''
 
@@ -471,11 +480,15 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float, colors: 
     находится; сколько срезано — `halo_px`. `colors` — текст цвета карточки (`card_color_text`); рама с фото не сходится с ним → `color_conflict` (причина отказа)."""
     raw = load_cutout(photo_path, peel=False)
     cut, px, disputed = raw, 0, 0
+    cand, pure = halo_scan(raw)[:2]
     if not colors:                                              # цвет рамы неизвестен: светлый слой по краю — кайма или белая рама, не решить; не режем, отказ «рама спорная»
-        disputed = peel_halo(raw)[1]
+        disputed = cand
     elif not light_card(colors):
-        pe, px = peel_halo(raw)
-        cut = _crop(pe) if px else raw
+        if cand and not pure:                                   # слой с оттенком (кремовый, песочный) — и кайма, и настоящая рама возможны: не режем, отказ «рама спорная»
+            disputed = cand
+        else:
+            pe, px = peel_halo(raw)
+            cut = _crop(pe) if px else raw
     r = _analyse(cut, w_cm, h_cm, depth_cm)
     if px and any('отверстие рамы на фото не найдено' in n for n in r['notes']):          # после среза отверстия нет — резали зря (тонкая светлая рама), берём вырезку как есть
         r = _analyse(raw, w_cm, h_cm, depth_cm)
@@ -647,7 +660,7 @@ def refusal_reasons(r: dict) -> list[str]:
     if abs(a_ph - a_card) / max(a_ph, a_card) > ASPECT_WARN:
         out.append(f'пропорция карточки {a_card:.2f} не сходится с фото {a_ph:.2f} (больше {int(ASPECT_WARN * 100)} %) — размеры карточки под вопросом')
     if r.get('frame_disputed'):
-        out.append(f'рама спорная: цвет рамы в карточке не указан, по краю светлый слой {r["frame_disputed"]} px (кайма вырезки или настоящая белая рама) — без цвета рамы не решить')
+        out.append(f'рама спорная: по краю светлый слой {r["frame_disputed"]} px (кайма вырезки или настоящая светлая рама) — по карточке «{r.get("colors") or "цвет рамы не указан"}» не решить; на глаз')
     if r.get('color_conflict'):
         out.append(r['color_conflict'])
     if r.get('gap_share', 0) > GAP_REFUSE:
@@ -1056,7 +1069,7 @@ def selftest() -> bool:
         check(f'цвет: рама по фото белая, карточка «Древесный» → отказ «разошлись»', bool(c_bad['color_conflict']) and any('разошлись' in x for x in refusal_reasons(c_bad)))
         check('− контроль: белая рама при карточке «белый» / без цвета — без отказа по цвету', not c_ok1['color_conflict'] and not c_none['color_conflict'])
         check('− контроль: деревянная рама при карточке «древесный» — без отказа по цвету', not c_ok2['color_conflict'])
-        check('цвет: тёмная рама при карточке «белый» → отказ; золотая карточка не считается белой', bool(frame_color_conflict((40, 40, 40), 'белый')) and not frame_color_conflict((40, 40, 40), 'белый, золотой') and not frame_color_conflict((200, 170, 90), 'золотой'))
+        check('цвет: тёмная рама при карточке «белый» → отказ; золото чёрным не бывает (приёмка 60 п.2: «белый, золотой» и тёмная рама — тоже отказ)', bool(frame_color_conflict((40, 40, 40), 'белый')) and bool(frame_color_conflict((40, 40, 40), 'белый, золотой')) and not frame_color_conflict((200, 170, 90), 'золотой'))
         check('цвет рамы из карточки — только поле «Цвет рамы»; «Цвет», «Цвет основной», название — цвет товара, не рамы', card_color_text({'Цвет рамы': 'Натуральное дерево', 'Цвет': 'Белый'}) == 'натуральное дерево' and card_color_text({'Цвет': 'Чёрный', 'Цвет основной': 'Чёрный', 'Цвет стекла': 'Чёрный'}) == '' and card_color_text({}) == '')
         # приёмка 58 п.2: «Цвет» и «Цвет стекла» чёрные, рама белая, «Цвет рамы» нет — не отказ по цвету; с явным «Цвет рамы» чёрный — отказ
         pb = frame_png('white-black-card.png', (243, 242, 240), (225, 230, 235), fw=30)
@@ -1064,13 +1077,25 @@ def selftest() -> bool:
         check('карточка: «Цвет» и «Цвет стекла» чёрные, «Цвет рамы» нет, рама белая — отказа по цвету нет', not ab['color_conflict'] and not any('разошлись' in x for x in refusal_reasons(ab)))
         check('− контроль: явный «Цвет рамы»=Чёрный при белой раме по фото — отказ «разошлись»', bool(analyse(pb, 32, 42, 3.0, card_color_text({'Цвет рамы': 'Чёрный'}))['color_conflict']))
         check('сверка с каждым названным цветом: «белый/золото» и чёрная рама по фото — отказ; белая или золотая — нет; неузнанный цвет — нет',
-              not frame_color_conflict((243, 242, 240), 'белый/золото') and not frame_color_conflict((40, 40, 40), 'золото') and bool(frame_color_conflict((40, 40, 40), 'белый/серебро'))
+              not frame_color_conflict((243, 242, 240), 'белый/золото') and bool(frame_color_conflict((40, 40, 40), 'золото')) and bool(frame_color_conflict((40, 40, 40), 'белый/серебро'))
+              and bool(frame_color_conflict((20, 20, 20), 'белый/золото')) and not frame_color_conflict((20, 20, 20), 'белый/черный') and not frame_color_conflict((20, 20, 20), 'золото/венге')
               and bool(frame_color_conflict((243, 242, 240), 'золото/черный')) and not frame_color_conflict((243, 242, 240), 'сиреневый') and not frame_color_conflict((243, 242, 240), 'белый, сиреневый'))
         # приёмка 58 п.1: цвет рамы в карточке пустой, по краю белая рама 1 см с золотым кантом — не срезаем, отказ «рама спорная»; контроль: с «белый» — не режется и не отказ, с «золотой» — режется
         pk2 = frame_png('white-kant2.png', (240, 240, 240), (225, 230, 235), fw=10, kant=(200, 160, 60))
         ae, aw_, ag_ = analyse(pk2, 32, 42, 3.0, ''), analyse(pk2, 32, 42, 3.0, 'белый'), analyse(pk2, 32, 42, 3.0, 'золото')
         check(f'цвет рамы неизвестен, белая рама 10 px с золотым кантом: не срезана (halo_px {ae["halo_px"]}), отказ «рама спорная»', ae['halo_px'] == 0 and ae['frame_disputed'] > 0 and any('спорная' in x for x in refusal_reasons(ae)))
         check('− контроль: «Цвет рамы»=белый — не режется, без отказа «спорная»', aw_['halo_px'] == 0 and not any('спорная' in x for x in refusal_reasons(aw_)))
+        # приёмка 60 п.1: светлый край с оттенком (кремовый 10 px) перед рамой дуб/латунь — может быть и каймой, и рамой: не режем, отказ «рама спорная»; ± контроль: нейтральная белая кайма режется
+        for nm, fr in (('oak', (220, 190, 140)), ('brass', (200, 170, 90))):
+            imc = np.zeros((420, 320, 4), np.uint8)
+            imc[..., 3], imc[..., :3] = 255, (245, 238, 225)
+            imc[10:-10, 10:-10, :3] = fr
+            imc[40:-40, 40:-40, :3] = (225, 230, 235)
+            Image.fromarray(imc).save(os.path.join(td, f'cream-{nm}.png'))
+            for col in ('дуб', 'латунь'):
+                acr = analyse(os.path.join(td, f'cream-{nm}.png'), 32, 42, 3.0, col)
+                check(f'кремовый край 10 px, рама {nm}, карточка «{col}»: не срезан (halo_px {acr["halo_px"]}), отказ «рама спорная» ({acr["frame_disputed"]} px)', acr['halo_px'] == 0 and acr['frame_disputed'] > 0 and any('спорная' in x for x in refusal_reasons(acr)))
+        check('− контроль: нейтральная белая кайма (245,243,240) перед деревом, карточка «дерево» — режется, не спорная', ah['halo_px'] >= 5 and not ah['frame_disputed'])
         ac_ = analyse(os.path.join(td, 'wood-halo.png'), 32, 42, 3.0, '')
         check(f'цвет рамы неизвестен, у деревянной рамы белая кайма: срез не делаем, отказ «рама спорная» (halo {ac_["frame_disputed"]} px)', ac_['halo_px'] == 0 and any('спорная' in x for x in refusal_reasons(ac_)))
         an_ = analyse(frame_png('plain.png', (120, 90, 60), (225, 230, 235), fw=30), 32, 42, 3.0, '')
