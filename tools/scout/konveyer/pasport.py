@@ -1,0 +1,257 @@
+"""Паспорт товара — единственное место, где пишется `<папка прогона>/<магазин>_<хеш>/pasport.json` (P0-1, `konveyer-noch-razbivka.md` раздел 2).
+
+Пишет ТОЛЬКО этот модуль, и только атомарно (временный файл рядом → fsync → os.replace): оборванная запись не оставляет пол-файла.
+Шаги паспорт не трогают — их `Rezultat` записывает `run.py` через `Pasport.zapisat_shag`. Хеши файлов считает паспорт сам по диску (шаг
+не может «объявить» чужой sha).
+
+Поля: `skhema`, `nomer`, `versiya_koda` (git SHA), `vhod` {foto:[sha], maska, razmery:{sh,g,v,istochnik}}, `put` {put: odno|mv, prichina},
+`gen` {graf_sha, vesa, vetka, seed, kamera, gpu, zapros_sha}, `shagi` [{imya, status, prichina, chisla, vhod_sha, vyhod:{имя:[путь, sha]},
+vremya_s, dollary}], `popytki` [{nomer, prichina}], `dollary_vsego` (накопительно, повтор без пересчёта не добавляет), `itog` {status, prichina,
+sha_glb, sha_glb_tel}.
+
+ПРАВИЛА (проверены `tests/test_kontrakt.py`):
+  • повтор шага с тем же хешем входа не нужен (`nuzhen_pereschet` → False): стоит 0;
+  • сменился хеш входа — шаг пересчитывается; новый выход (другой sha) или другой статус снимает записи ВСЕХ следующих шагов;
+  • файл из паспорта изменён или удалён на диске (`proverit_fayly`) — запись этого шага и всех следующих снимается, итог «ne_provereno»;
+  • `ne_provereno` после `--suho` не пересчитывается в `--suho`, но при настоящем прогоне пересчитывается.
+"""
+import json
+import os
+import time
+
+from . import kontrakt as K
+
+IMYA_FAYLA_PASPORTA = 'pasport.json'
+
+
+def _atomno(put: str, tekst: str) -> None:
+    papka = os.path.dirname(put)
+    os.makedirs(papka, exist_ok=True)
+    tmp = os.path.join(papka, f'.{os.path.basename(put)}.{os.getpid()}.{time.time_ns()}.tmp')
+    try:
+        with open(tmp, 'x', encoding='utf-8') as f:
+            f.write(tekst)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, put)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def zapisat_json_atomno(put: str, obyekt) -> None:
+    """Любой JSON прогона (паспорт, svodka.json) — только так: временный файл рядом → fsync → os.replace."""
+    _atomno(put, json.dumps(obyekt, ensure_ascii=False, indent=1) + '\n')
+
+
+def novyj(nomer: str, versiya_koda: str = 'neizvestno') -> dict:
+    return {
+        'skhema': K.SHEMA, 'nomer': K.polnyj_nomer(nomer), 'versiya_koda': versiya_koda,
+        'vhod': {}, 'put': {}, 'gen': {}, 'shagi': [], 'popytki': [], 'dollary_vsego': 0.0,
+        'itog': {'status': 'ne_provereno', 'prichina': 'шаги не выполнялись', 'sha_glb': None, 'sha_glb_tel': None},
+    }
+
+
+def proverit_pasport(d: dict) -> list[str]:
+    """Список нарушений формата (пусто — паспорт годный)."""
+    bad = []
+    for k in ('skhema', 'nomer', 'versiya_koda', 'vhod', 'put', 'gen', 'shagi', 'popytki', 'dollary_vsego', 'itog'):
+        if k not in d:
+            bad.append(f'нет поля {k}')
+    if bad:
+        return bad
+    imena = set()
+    for z in d['shagi']:
+        im = z.get('imya')
+        if not im or im in imena:
+            bad.append(f'шаг без имени или повтор имени: {im!r}')
+        imena.add(im)
+        if z.get('status') not in K.STATUSY:
+            bad.append(f'шаг {im}: статус {z.get("status")!r}')
+        if z.get('status') != 'proshla' and not str(z.get('prichina', '')).strip():
+            bad.append(f'шаг {im}: статус {z.get("status")} без причины')
+        if z.get('status') == 'proshla' and not z.get('vhod_sha'):
+            bad.append(f'шаг {im}: «прошла» без хеша входа')
+        if z.get('status') == 'ne_provereno' and z.get('vyhod'):
+            bad.append(f'шаг {im}: ne_provereno с файлами')
+        for imya_f, pair in (z.get('vyhod') or {}).items():
+            if not (isinstance(pair, list) and len(pair) == 2 and K.SHA_RE.match(str(pair[1]))):
+                bad.append(f'шаг {im}: выход {imya_f} без [путь, sha]')
+    if d['itog'].get('status') not in K.STATUSY_ITOGA:
+        bad.append(f'итог: статус {d["itog"].get("status")!r}')
+    if d['itog'].get('status') == 'gotovo':
+        for z in d['shagi']:
+            if z.get('status') not in K.ZACHTENO:
+                bad.append(f'итог «gotovo», а шаг {z.get("imya")} — {z.get("status")}')
+    return bad
+
+
+class Pasport:
+    def __init__(self, papka: str, d: dict):
+        self.papka = papka
+        self.put = os.path.join(papka, IMYA_FAYLA_PASPORTA)
+        self.d = d
+
+    @classmethod
+    def otkryt(cls, papka: str, nomer: str, versiya_koda: str = 'neizvestno') -> 'Pasport':
+        """Есть паспорт — читаем (битый или другого товара — ошибка, не затираем); нет — новый (на диск попадёт при первой записи)."""
+        put = os.path.join(papka, IMYA_FAYLA_PASPORTA)
+        if os.path.exists(put):
+            with open(put, encoding='utf-8') as f:
+                d = json.load(f)
+            if d.get('nomer') != K.polnyj_nomer(nomer):
+                raise K.KontraktError(f'паспорт в {papka} — товара {d.get("nomer")}, а нужен {nomer}')
+            bad = proverit_pasport(d)
+            if bad:
+                raise K.KontraktError(f'паспорт {put} не годен: ' + '; '.join(bad[:5]))
+            d['versiya_koda'] = versiya_koda
+            return cls(papka, d)
+        return cls(papka, novyj(nomer, versiya_koda))
+
+    # ----- чтение -----
+
+    def zapis(self, imya: str) -> dict | None:
+        for z in self.d['shagi']:
+            if z['imya'] == imya:
+                return z
+        return None
+
+    def zapisi(self) -> dict:
+        return {z['imya']: z for z in self.d['shagi']}
+
+    def abs_put(self, put: str) -> str:
+        return put if os.path.isabs(put) else os.path.join(self.papka, put)
+
+    def fayly(self) -> dict:
+        """Логическое имя файла → абсолютный путь по записям шагов (позднее перекрывает раннее). Для `Tovar.fayly`."""
+        out = {}
+        for z in self.d['shagi']:
+            if z['status'] in ('proshla', 'ne_proshla', 'ne_primenyaetsya'):
+                for imya, (put, _sha) in (z.get('vyhod') or {}).items():
+                    out[imya] = self.abs_put(put)
+        return out
+
+    def sha_vyhoda(self, imya_fayla: str) -> str | None:
+        for z in reversed(self.d['shagi']):
+            pair = (z.get('vyhod') or {}).get(imya_fayla)
+            if pair:
+                return pair[1]
+        return None
+
+    def nuzhen_pereschet(self, imya: str, vhod_sha: str, suho: bool = False) -> bool:
+        """Нужно ли считать шаг: записи нет; сменился хеш входа; файл выхода пропал или изменён; `ne_provereno` в настоящем (не --suho) прогоне."""
+        z = self.zapis(imya)
+        if z is None or z.get('vhod_sha') != vhod_sha:
+            return True
+        if z['status'] == 'ne_provereno' and not suho:
+            return True
+        for _imya, (put, sha) in (z.get('vyhod') or {}).items():
+            p = self.abs_put(put)
+            if not os.path.isfile(p) or K.sha_fayla(p) != sha:
+                return True
+        return False
+
+    # ----- запись -----
+
+    def zapisat(self) -> None:
+        bad = proverit_pasport(self.d)
+        if bad:
+            raise K.KontraktError('паспорт не годен, не пишу: ' + '; '.join(bad[:5]))
+        zapisat_json_atomno(self.put, self.d)
+
+    def slit_polya(self, polya: dict) -> None:
+        for k, v in polya.items():
+            if k not in K.POLYA_OT_SHAGA:
+                raise K.KontraktError(f'поле паспорта {k!r} шаг писать не может')
+            self.d[k] = {**self.d.get(k, {}), **v}
+
+    def dobavit_popytku(self, prichina: str) -> int:
+        if not str(prichina).strip():
+            raise K.KontraktError('попытка без причины')
+        nomer = len(self.d['popytki']) + 1
+        self.d['popytki'].append({'nomer': nomer, 'prichina': str(prichina)})
+        return nomer
+
+    def _sbrosit_itog(self, prichina: str) -> None:
+        self.d['itog'] = {'status': 'ne_provereno', 'prichina': prichina, 'sha_glb': None, 'sha_glb_tel': None}
+
+    def snyat_posle(self, imya: str, poryadok, vklyuchaya: bool = False, prichina: str = 'вход изменился') -> list:
+        """Снять записи шагов, что идут ПОСЛЕ `imya` по порядку (и сам `imya`, если `vklyuchaya`). → имена снятых."""
+        poryadok = list(poryadok)
+        if imya not in poryadok:
+            raise K.KontraktError(f'шага {imya!r} нет в порядке {poryadok}')
+        granica = poryadok.index(imya) + (0 if vklyuchaya else 1)
+        snyat_imena = set(poryadok[granica:])
+        snyato = [z['imya'] for z in self.d['shagi'] if z['imya'] in snyat_imena]
+        if snyato:
+            self.d['shagi'] = [z for z in self.d['shagi'] if z['imya'] not in snyat_imena]
+            self._sbrosit_itog(f'сняты шаги {", ".join(snyato)}: {prichina}')
+        return snyato
+
+    def zapisat_shag(self, imya: str, rez: K.Rezultat, vhod_sha: str, poryadok) -> list:
+        """Записать результат шага. → имена снятых следующих шагов (новый выход, другой статус — следующие шаги устарели)."""
+        poryadok = list(poryadok)
+        if imya not in poryadok:
+            raise K.KontraktError(f'шага {imya!r} нет в порядке {poryadok}')
+        rez.proverit()
+        vyhod = {}
+        for imya_f, put in rez.vyhod.items():
+            p = os.path.abspath(put)
+            rel = os.path.relpath(p, self.papka)
+            vyhod[imya_f] = [p if rel.startswith('..') else rel, K.sha_fayla(p)]
+        staraya = self.zapis(imya)
+        novaya = {'imya': imya, 'status': rez.status, 'prichina': rez.prichina, 'chisla': rez.chisla, 'vhod_sha': vhod_sha,
+                  'vyhod': vyhod, 'vremya_s': round(float(rez.vremya_s), 3), 'dollary': round(float(rez.dollary), 6)}
+        izmenilos = staraya is None or staraya['status'] != novaya['status'] or \
+            {k: v[1] for k, v in (staraya.get('vyhod') or {}).items()} != {k: v[1] for k, v in vyhod.items()}
+        snyato = self.snyat_posle(imya, poryadok, prichina=f'шаг {imya} дал другой результат') if izmenilos else []
+        if staraya is None:
+            self.d['shagi'].append(novaya)
+        else:
+            self.d['shagi'][self.d['shagi'].index(staraya)] = novaya
+        self.d['shagi'].sort(key=lambda z: poryadok.index(z['imya']) if z['imya'] in poryadok else len(poryadok))
+        self.d['dollary_vsego'] = round(self.d['dollary_vsego'] + float(rez.dollary), 6)
+        self.slit_polya(rez.pasport)
+        for pr in rez.popytki:
+            self.dobavit_popytku(pr)
+        if izmenilos:                                                            # ничего не изменилось — итог не трогаем
+            self._sbrosit_itog(f'шаг {imya} пересчитан, итог ещё не посчитан')
+        self.zapisat()
+        return snyato
+
+    def proverit_fayly(self, poryadok) -> list:
+        """Сверить с диском: файл выхода пропал или его sha не тот → запись этого шага и всех следующих снимается (перезапись GLB снимает приёмку).
+        → [(шаг, что не так)]."""
+        poryadok = list(poryadok)
+        nashli = []
+        for z in sorted(self.d['shagi'], key=lambda z: poryadok.index(z['imya']) if z['imya'] in poryadok else len(poryadok)):
+            for imya_f, (put, sha) in (z.get('vyhod') or {}).items():
+                p = self.abs_put(put)
+                if not os.path.isfile(p):
+                    nashli.append((z['imya'], f'файла {imya_f} нет'))
+                    break
+                if K.sha_fayla(p) != sha:
+                    nashli.append((z['imya'], f'файл {imya_f} изменён после записи'))
+                    break
+            if nashli:
+                break
+        if nashli:
+            im, pr = nashli[0]
+            self.snyat_posle(im, poryadok, vklyuchaya=True, prichina=pr)
+            self.zapisat()
+        return nashli
+
+    def zapisat_itog(self, obyazatelnye, imya_glb: str = 'glb', imya_glb_tel: str = 'glb_tel') -> dict:
+        """Посчитать итог (`kontrakt.schitat_itog`) и записать. sha «на диске» берётся из файла, а не из паспорта."""
+        sha_zap = self.sha_vyhoda(imya_glb)
+        put = None
+        for z in reversed(self.d['shagi']):
+            if imya_glb in (z.get('vyhod') or {}):
+                put = self.abs_put(z['vyhod'][imya_glb][0])
+                break
+        sha_disk = K.sha_fayla(put) if put and os.path.isfile(put) else None
+        sha_tel = self.sha_vyhoda(imya_glb_tel)
+        self.d['itog'] = K.schitat_itog(self.zapisi(), list(obyazatelnye), sha_zap, sha_disk, sha_tel)
+        self.zapisat()
+        return self.d['itog']
