@@ -39,7 +39,8 @@ for d in (F75, VYR, MVV):
 A, B, F, G_, U = ('112923_200000000000000000' + str(i) for i in range(1, 6))     # A: 2 ракурса + вердикт + вход mv · B: один · F: 2 без вердикта · G_: 2 с вердиктом, входа mv нет · U: не в foto75
 CARPET, NODIM, EMPTY = '112923_2000000000000000' + '91', '112923_2000000000000000' + '92', '112923_2000000000000000' + '93'   # ковёр (роль не 3D) · нет размеров · пустая маска
 PACK = [f'112923_3000000000000000{i:02d}' for i in range(8)]                 # 8 товаров с одним фото — пачка
-SK = {x: x.replace('_', ':', 1) for x in (A, B, F, G_, U, CARPET, NODIM, EMPTY, *PACK)}
+ZERO = '112923_200000000000000094'                                              # 0 пригодных кадров: единственный кадр — «прямоугольный, без вырезки» (правило ошиблось; вердикт директора)
+SK = {x: x.replace('_', ':', 1) for x in (A, B, F, G_, U, CARPET, NODIM, EMPTY, ZERO, *PACK)}
 RAZ = {'sh': 80, 'g': 40, 'v': 70, 'istochnik': 'тест'}
 
 
@@ -52,12 +53,12 @@ def png(path, shape='rect', size=(400, 300), colour=(200, 50, 50, 255)):
 
 idx, v1 = [], []
 for key, files, vp in ((A, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}), (B, [('v0.png', 'rect')], {}),
-                       (F, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}), (G_, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}),
+                       (F, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}), (G_, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 'whole'}), (ZERO, [('v0.png', 'rect')], {}),
                        *[(p, [('v0.png', 'rect')], {}) for p in PACK]):
     os.makedirs(os.path.join(F75, key))
     for n, shp in files:
         png(os.path.join(F75, key, n), shp)
-    idx.append({'id': SK[key], 'files': [{'file': n, 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': False} for n, _ in files]})
+    idx.append({'id': SK[key], 'files': [{'file': n, 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': key == ZERO} for n, _ in files]})
     v1.append({'id': SK[key], 'v1plus_cutouts': [{'view': n, 'tier': t} for n, t in vp.items()]})
 json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
 json.dump({'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
@@ -68,7 +69,7 @@ json.dump({'foto75_dir': F75, 'min_usable': 2, 'same_angle_iou': 0.97, 'mcp_shop
 
 def make_inputs():
     rows = {}
-    for i, key in enumerate((A, B, F, G_, U, CARPET, NODIM, EMPTY, *PACK)):
+    for i, key in enumerate((A, B, F, G_, U, CARPET, NODIM, EMPTY, ZERO, *PACK)):
         p = os.path.join(VYR, key + '.rgba.png')
         if key == EMPTY:
             Image.new('RGBA', (400, 300), (0, 0, 0, 0)).save(p)                  # маска без единого пикселя товара
@@ -164,6 +165,32 @@ def test_put_obhod_tolko_s_prichinoj():
     k2 = kont(obhod={F: ''})
     r2 = S.run(tovar(F, k2), k2)
     assert r2.status == 'ne_provereno', 'обход без причины — не обход'
+
+
+def test_put_obhod_pri_neskolkih_tovarah_chuzhoj_klyuch_ne_valit():
+    """Приёмка 97 P1-1: в dop.obhod несколько ключей (в т.ч. чужих) — put каждого товара берёт только свой; чужой ключ ворота не должны считать опечаткой."""
+    obhod = {F: 'тест: открытые дверцы', ZERO: 'тест: v0 годен', 'ne-sushchestvuet': 'тест: чужой'}
+    kt = kont(obhod=obhod)
+    for chuzhoj in (B, A):                                                      # товар без обхода — как без обхода вообще
+        r = S.run(tovar(chuzhoj, kt), kt).proverit()
+        assert r.status == 'proshla' and r.pasport['put']['obhod'] is False, (chuzhoj, r)
+    rf = S.run(tovar(F, kt), kt).proverit()
+    assert rf.status == 'proshla' and rf.pasport['put']['obhod'] is True and 'открытые дверцы' in rf.pasport['put']['prichina'], rf
+    ba = S.run(tovar(B, kont()), kont()).proverit()
+    assert ba.status == 'proshla'
+
+
+def test_put_obhod_pri_nule_prigodnyh():
+    """Приёмка 97 P1-2: ноль пригодных кадров + обход этого товара → путь «одно фото», obhod=true, причина в паспорте; без обхода — отказ."""
+    k0 = kont()
+    r0 = S.run(tovar(ZERO, k0), k0)
+    assert r0.status == 'ne_proshla' and 'нет пригодного фото' in r0.prichina, r0
+    kt = kont(obhod={ZERO: 'тест: вердикт директора — v0 годен, правило ошиблось', F: 'тест: чужой'})
+    r = S.run(tovar(ZERO, kt), kt).proverit()
+    assert r.status == 'proshla' and r.pasport['put']['put'] == 'odno' and r.pasport['put']['obhod'] is True, r
+    assert 'v0 годен' in r.pasport['put']['prichina'] and r.pasport['put']['rakursy']['est'] == 0, r.pasport['put']
+    ke = kont(obhod={ZERO: ''})
+    assert S.run(tovar(ZERO, ke), ke).status in ('ne_provereno', 'ne_proshla'), 'обход без причины не отпирает ворота'
 
 
 def test_put_vneshnij_vhod_menyaetsya():

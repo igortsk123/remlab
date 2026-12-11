@@ -179,12 +179,15 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     chisla = {'rakursov_est': n_av, 'razmerov_iz_3': _razmerov(rz)}
     if not pv['known']:
         return K.ne_provereno(f'ракурсы не проверены: {pv["note"]}', chisla=chisla)
+    bypass = [f'{a}={p}' for a, p in (dop.get('obhod') or {}).items() if VG.norm(a) == VG.norm(nomer)]      # только СВОЙ ключ: чужой ворота считают опечаткой и валят put (приёмка 97 P1-1)
+    obhod_nol = ''
     if n_av == 0:
-        return _ne_proshla(f'нет пригодного фото: ни один кадр карточки не прошёл ворота ракурсов ({pv["note"] or "см. otvergnuty"})', chisla=chisla)
+        if not bypass:
+            return _ne_proshla(f'нет пригодного фото: ни один кадр карточки не прошёл ворота ракурсов ({pv["note"] or "см. otvergnuty"})', chisla=chisla)
+        obhod_nol = bypass[0].partition('=')[2]            # обход этого товара при нуле пригодных (вердикт директора: v0 годен, правило ошиблось) — путь «одно фото» из вырезки (приёмка 97 P1-2)
     multi = n_av >= int(r['min_usable'])
     mv_papka = dop.get('mv_vhody')
     mv_file = os.path.join(mv_papka, k + '.rgba.png') if mv_papka else ''
-    bypass = [f'{a}={p}' for a, p in (dop.get('obhod') or {}).items()]
     inputs_dir, ist = vyrezki, cut
     if pop['put'] == 'mv' and not multi:
         return _ne_proshla(f'нет второго ракурса для mv: пригодных ракурсов {n_av}', chisla=chisla)
@@ -220,14 +223,14 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         return K.ne_provereno(prichina, chisla=chisla)
     if verdikt == 'zagotovka_mv':                                                   # ключа --zagotovka-mv конвейер не передаёт; на всякий случай — не принимаем
         return K.ne_provereno('ворота вернули «заготовка для mv»: итоговую форму по одному фото конвейер не принимает', chisla=chisla)
-    obhod = verdikt == 'bypass'
+    obhod = verdikt == 'bypass' or bool(obhod_nol)
     put = 'mv' if (multi and not obhod) else 'odno'
     if put == 'mv' and rep.get('taken', 0) < 2:
         return K.ne_provereno('путь mv выбран, но в задании меньше двух видов', chisla=chisla)
     # P2 приёмки 92: «взято» сверяем и с числом пригодных, не только с «≥ 2» — потерянные виды видны в паспорте
     zhurnal['vzyato_menshe_prigodnyh'] = bool(put == 'mv' and rep.get('taken', 0) < n_av)
     if obhod:
-        prichina_puti = f'обход ворот с причиной: {rep.get("reason")}'
+        prichina_puti = f'обход ворот с причиной: {rep.get("reason") or obhod_nol}' + ('; пригодных кадров 0, берём вырезку главного фото' if obhod_nol else '')
     elif put == 'mv':
         prichina_puti = f'пригодных ракурсов {n_av} ({", ".join(zhurnal["prigodnye"])}), вердикт глазом есть, в задании {rep.get("taken")} вида: {rep.get("taken_from")}'
         if zhurnal['vzyato_menshe_prigodnyh']:
