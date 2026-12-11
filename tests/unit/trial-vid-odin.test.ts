@@ -183,14 +183,14 @@ describe("«Поделиться» держит лист сотни (Codex хо�
   });
 });
 
-describe("окно плана на весь экран (TG 5038, 5042, 5043)", () => {
-  const zoom = cut("function zoomOpen(", "bk.appendChild(bb);");
-  const buttons = (kind: string) => run<string[]>(`${zoom.slice(zoom.indexOf("var zbs="), zoom.indexOf(".forEach(function(d){", zoom.indexOf("(kind===\'plan\'?zbs")))}.map(function(d){return d[0];});`.replace("(kind===", "return (kind==="), {
-    kind, T: (ru: string) => ru, close: () => {}, zoomBy: () => {}, apply: () => {}, base: [],
-  });
-  it("у плана-вектора — один крестик; у листа-картинки кнопки масштаба остаются, крестик первым", () => {
-    expect(buttons("plan")).toEqual(["✕"]);
-    expect(buttons("sheet")).toEqual(["✕", "+", "−", "⟲"]);
+describe("окно плана на весь экран (TG 5038, 5042, 5043, 5125)", () => {
+  const zoom = cut("function zoomOpen(", "document.body.appendChild(bk);");
+  it("и у листа, и у плана одна кнопка — крестик; лупа — только мышью и не при перетаскивании", () => {
+    expect(zoom.match(/createElement\('button'\)/g)).toHaveLength(1);
+    expect(zoom).toContain("x.textContent='✕'");
+    expect(zoom).not.toMatch(/'\+'|'−'|'⟲'/);
+    expect(zoom).toContain("e.pointerType==='mouse'");
+    expect(zoom).toContain("lp&&!P.size?pgLens(");
   });
   it("в копии плана комнаты и площади не берут фокус (чёрный овал) и карандашей нет", () => {
     const src = cut("      Array.prototype.forEach.call(svg.querySelectorAll('[data-pen]')", "    } else {");

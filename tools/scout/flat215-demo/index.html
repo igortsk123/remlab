@@ -16179,6 +16179,8 @@ function quizPick(rule, answers, available, styleColours){
 #pgZoom svg :focus{outline:none}
 #pgZoom .pgZB{position:absolute;right:12px;display:flex;flex-direction:column;gap:8px;top:max(10px,env(safe-area-inset-top))}
 #pgZoom .pgZB button{width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#292524;font-size:24px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.2);cursor:pointer}
+#pgZoom .pgZL{position:absolute;left:0;top:0;width:240px;height:240px;border-radius:50%;overflow:hidden;background:#fff;border:3px solid #fff;box-shadow:0 6px 24px rgba(0,0,0,.28);pointer-events:none;display:none;will-change:transform}
+#pgZoom .pgZL svg{cursor:none}
 #pgZoom .pgZT{position:absolute;left:12px;top:max(14px,env(safe-area-inset-top));padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.9);font:600 13px/1.2 system-ui,sans-serif;color:#292524}
 </style>
 <script>
@@ -16195,6 +16197,11 @@ function quizPick(rule, answers, available, styleColours){
   function pgPlanImg(x){ return (x.list||'../img/'+x.id+'-list.jpg').replace(/-list\.jpg$/,'-plan.jpg'); }
   function pgSwipe(dx,dy,dt){ return dt<700&&Math.abs(dx)>=70&&Math.abs(dy)<=Math.abs(dx)*0.5?(dx<0?1:-1):0; }   // влево — следующий лист (+1), вправо — прежний (−1)
   function pgFit(vb,cw,ch){ var sc=Math.min(cw/vb[2],ch/vb[3]); return {sc:sc,ox:(cw-vb[2]*sc)/2,oy:(ch-vb[3]*sc)/2}; }
+  function pgLens(vb,base,px,py,cw,ch,d,k){   // лупа: кадр круга d×d px вокруг точки (px,py) окна, в k раз крупнее текущего; точка мимо рисунка — null
+    var m=Math.min(cw/vb[2],ch/vb[3]), x=vb[0]+vb[2]/2+(px-cw/2)/m, y=vb[1]+vb[3]/2+(py-ch/2)/m, w=d/(m*k);
+    if(x<base[0]||y<base[1]||x>base[0]+base[2]||y>base[1]+base[3])return null;
+    return [x-w/2,y-w/2,w,w];
+  }
   function pgZoom(vb,base,f,px,py,cw,ch){   // приблизить в f раз вокруг точки (px,py) окна; от 1× до 14× базового кадра
     var k=base[2]/vb[2], nk=Math.min(14,Math.max(1,k*f)); f=nk/k; if(Math.abs(f-1)<1e-9)return vb.slice();
     var m=pgFit(vb,cw,ch), ux=vb[0]+(px-m.ox)/m.sc, uy=vb[1]+(py-m.oy)/m.sc, sc=m.sc*f;
@@ -16287,24 +16294,30 @@ function quizPick(rule, answers, available, styleColours){
     bk.appendChild(svg);
     var tt=document.createElement('div'); tt.className='pgZT'; tt.textContent=kind==='plan'?T('Планировка','Floor plan'):T('Исходный лист','Source sheet'); bk.appendChild(tt);
     var bb=document.createElement('div'); bb.className='pgZB';
-    var vb=base.slice();
-    var apply=function(n){ vb=n; svg.setAttribute('viewBox',vb.join(' ')); };
+    var vb=base.slice(), P=new Map(), d0=0, moved=0;
+    var apply=function(n){ vb=n; svg.setAttribute('viewBox',vb.join(' ')); lensAt(); };
     var size=function(){ var r=svg.getBoundingClientRect(); return [r.width||1,r.height||1,r.left,r.top]; };
     var zoomBy=function(f,px,py){ var s=size(); apply(pgZoom(vb,base,f,px==null?s[0]/2:px-s[2],py==null?s[1]/2:py-s[3],s[0],s[1])); };
-    // у плана-вектора — один крестик (TG 5043): приблизить можно щипком, колесом и двойным нажатием; кнопки масштаба остаются у листа-картинки
-    var zbs=[['✕',T('Закрыть','Close'),function(){ close(); }],['+',T('Приблизить','Zoom in'),function(){ zoomBy(1.6); }],['−',T('Отдалить','Zoom out'),function(){ zoomBy(1/1.6); }],['⟲',T('Весь лист','Fit'),function(){ apply(base.slice()); }]];
-    (kind==='plan'?zbs.slice(0,1):zbs).forEach(function(d){
-      var x=document.createElement('button'); x.type='button'; x.textContent=d[0]; x.setAttribute('aria-label',d[1]); x.addEventListener('click',d[2]); x.addEventListener('pointerdown',function(e){ e.stopPropagation(); }); bb.appendChild(x);
-    });
-    bk.appendChild(bb);
-    var P=new Map(), d0=0, moved=0;
+    // и у листа, и у плана — один крестик (TG 5043, 5125): мышью приближает лупа под курсором, ещё — колесо и двойное нажатие, на телефоне — щипок
+    var x=document.createElement('button'); x.type='button'; x.textContent='✕'; x.setAttribute('aria-label',T('Закрыть','Close'));
+    x.addEventListener('click',function(){ close(); }); x.addEventListener('pointerdown',function(e){ e.stopPropagation(); }); bb.appendChild(x);
+    // ЛУПА (TG 5125): круг под курсором мыши — тот же рисунок в LZ раз крупнее текущего; пальцем, при перетаскивании, над крестиком и мимо рисунка её нет
+    var LZ=2.5, ls=svg.cloneNode(true), lens=document.createElement('div'), lp=null; lens.className='pgZL'; lens.setAttribute('aria-hidden','true'); lens.appendChild(ls);
+    var lensAt=function(){
+      var s=size(), c=lp&&!P.size?pgLens(vb,base,lp.x-s[2],lp.y-s[3],s[0],s[1],lens.clientWidth||234,LZ):null;
+      if(!c){ lens.style.display='none'; return; }
+      ls.setAttribute('viewBox',c.join(' ')); lens.style.display='block'; lens.style.transform='translate('+(lp.x-120)+'px,'+(lp.y-120)+'px)';
+    };
+    bk.appendChild(lens); bk.appendChild(bb);
     bk.addEventListener('pointerdown',function(e){ if(e.target.closest('.pgZB'))return; bk.setPointerCapture(e.pointerId); P.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(P.size===2){ var a=Array.from(P.values()); d0=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); } });
+    bk.addEventListener('pointerleave',function(){ lp=null; lensAt(); });
     bk.addEventListener('pointermove',function(e){
-      var p=P.get(e.pointerId); if(!p)return; var dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY; var s=size();
+      lp=e.pointerType==='mouse'&&!e.target.closest('.pgZB')?{x:e.clientX,y:e.clientY}:null;
+      var p=P.get(e.pointerId); if(!p){ lensAt(); return; } var dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY; var s=size();
       if(P.size>=2){ var a=Array.from(P.values()), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); if(d0>0)zoomBy(d/d0,(a[0].x+a[1].x)/2,(a[0].y+a[1].y)/2); d0=d; return; }
       moved+=Math.abs(dx)+Math.abs(dy); apply(pgPan(vb,dx,dy,s[0],s[1]));
     });
-    var up=function(e){ P.delete(e.pointerId); if(P.size<2)d0=0; };
+    var up=function(e){ P.delete(e.pointerId); if(P.size<2)d0=0; lensAt(); };
     bk.addEventListener('pointerup',up); bk.addEventListener('pointercancel',up);
     bk.addEventListener('wheel',function(e){ e.preventDefault(); zoomBy(Math.exp(-e.deltaY*0.0016),e.clientX,e.clientY); },{passive:false});
     bk.addEventListener('dblclick',function(e){ if(e.target.closest('.pgZB'))return; var k=base[2]/vb[2]; if(k>1.05)apply(base.slice()); else zoomBy(2.5,e.clientX,e.clientY); });

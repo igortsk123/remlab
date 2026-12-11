@@ -8,7 +8,7 @@ import { absoluteImagePaths, sheetsIndex } from "@/tools/flat3d/sotnya-sheets.mj
 // Чистые функции достаём из блока «ЛИСТАЛКА СОТНИ» страницы как есть.
 const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 const i = html.indexOf("// PURE BEGIN"), j = html.indexOf("// PURE END");
-const L = (i > 0 && j > i ? new Function(`${html.slice(i, j)}\nreturn {pgNeighbour, pgUrl, pgSwipe, pgFit, pgZoom, pgPan};`)() : {}) as Record<string, any>;
+const L = (i > 0 && j > i ? new Function(`${html.slice(i, j)}\nreturn {pgNeighbour, pgUrl, pgSwipe, pgFit, pgZoom, pgPan, pgLens};`)() : {}) as Record<string, any>;
 const list = [{ id: "e001-aa" }, { id: "e002-bb" }, { id: "e003-cc" }];
 
 describe("листалка: соседние листы и адрес", () => {
@@ -43,6 +43,18 @@ describe("план на весь экран: масштаб и перетаск�
     const far = L.pgZoom(base, base, 1000, 500, 250, cw, ch);
     expect(base[2]! / far[2]).toBeCloseTo(14, 6);
     expect(L.pgZoom(base, base, 0.1, 500, 250, cw, ch)).toEqual(base);   // дальше «весь лист» не уходим
+  });
+  it("лупа: точка под курсором — в центре круга, крупнее в k раз; мимо рисунка лупы нет", () => {
+    // окно 1000×600, рисунок 10×5 → 100 px на единицу, поля сверху и снизу по 50 px
+    const c = L.pgLens([0, 0, 10, 5], [0, 0, 10, 5], 250, 150, 1000, 600, 200, 2.5);
+    expect(c[0] + c[2] / 2).toBeCloseTo(2.5, 6);
+    expect(c[1] + c[3] / 2).toBeCloseTo(1, 6);
+    expect(200 / c[2]).toBeCloseTo(250, 6);
+    expect(L.pgLens([0, 0, 10, 5], [0, 0, 10, 5], 500, 20, 1000, 600, 200, 2.5)).toBeNull();
+    // уже приближено вдвое: центр окна — центр кадра
+    const z = L.pgLens([2, 1, 5, 2.5], [0, 0, 10, 5], 500, 300, 1000, 600, 200, 2.5);
+    expect(z[0] + z[2] / 2).toBeCloseTo(4.5, 6);
+    expect(200 / z[2]).toBeCloseTo(500, 6);
   });
   it("перетаскивание сдвигает кадр на dx/масштаб", () => {
     const p = L.pgPan([0, 0, 10, 5], 100, 0, 1000, 500);
