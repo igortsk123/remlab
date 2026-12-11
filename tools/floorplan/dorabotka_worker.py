@@ -19,11 +19,13 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -39,6 +41,7 @@ DANNYE_DEFAULT = '~/remlab-logs/etazhi-dorabotka'
 OSTAVIT = ('tochki.json', 'breaks.json', 'sverka.json')      # писал раннер у базовой версии; плюс новые answer.txt и plan.json
 PAUZA_S = 5.0
 PAUZA_POZZHE_S = 600.0
+PLAN1_PAUZA_S = 1800.0                    # как часто сверять с сайтом, чьи планы версии 1 ещё не положены
 
 
 class Pozzhe(Exception):
@@ -282,8 +285,9 @@ def sdelat(z, R, dannye, chitat=None, sborka=None):
 
 # ── сайт ────────────────────────────────────────────────────────────────────────────────────────────────
 
-def api(method, body=None, env=os.environ):
-    url = env.get('TRIAL_API_URL', 'https://remont-lab.online').rstrip('/') + '/api/etazhi/dorabotka/worker'
+def api(method, body=None, env=os.environ, put=''):
+    """`put` — хвост адреса ручки воркера: '' — задания, '/plan1…' — план версии 1 листа."""
+    url = env.get('TRIAL_API_URL', 'https://remont-lab.online').rstrip('/') + '/api/etazhi/dorabotka/worker' + put
     req = urllib.request.Request(url, data=None if body is None else json.dumps(body, ensure_ascii=False).encode('utf-8'), method=method,
                                  headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + env.get('TRIAL_WORKER_TOKEN', '')})
     with urllib.request.urlopen(req, timeout=60) as r:
@@ -334,6 +338,49 @@ def shag(R, dannye, zapros=api, delat=sdelat, zanyato=okno_zanyato):
     return otdat(zapros, kto, otvet)
 
 
+SLUG_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,79}$')      # как dorabotkaSlug в контракте сайта
+
+
+def plan1_lista(wd):
+    """Версия 1 листа из рабочей папки — {'plan', 'result'} как у «было» в `sdelat`: plan.json ответа нейросети и result.json сборки.
+    Нет файлов, не разбираются, нет этажей или панелей (страница сотни нарисовала бы пустоту) — None."""
+    try:
+        plan = json.loads((opus_dir(wd) / 'plan.json').read_text(encoding='utf-8'))
+        result = json.loads((Path(wd) / 'result.json').read_text(encoding='utf-8'))
+    except (Otkaz, OSError, ValueError):
+        return None
+    if not (isinstance(plan, dict) and plan.get('levels') and isinstance(result, dict) and result.get('panels')):
+        return None
+    return {'plan': plan, 'result': result}
+
+
+def vylozhit_plan1(R, zapros=api):
+    """Положить на сайт план версии 1 листов, которых там ещё нет (сайт на другой машине и папок пачки не видит; их читает страница сотни:
+    `GET /api/etazhi/dorabotka?…&plan=1`). Только чтение с диска и POST; модель не зовётся, подписка не тратится, файлы пачки не меняются.
+    → {'polozheno': N, 'propuscheno': M}. Отказ сайта по одному листу (4xx) — строка в журнал и дальше; обрыв связи — наружу."""
+    itog = {'polozheno': 0, 'propuscheno': 0}
+    for stranica, koren in sorted((R.get('stranicy') or {}).items()):
+        koren = Path(os.path.expanduser(koren))
+        if not koren.is_dir():
+            continue
+        est = set(zapros('GET', None, put='/plan1?stranica=' + urllib.parse.quote(stranica, safe='')).get('est') or [])
+        for wd in sorted(p for p in koren.iterdir() if p.is_dir() and p.name not in est):
+            p1 = plan1_lista(wd) if SLUG_RE.match(wd.name) else None
+            if not p1:
+                itog['propuscheno'] += 1
+                continue
+            try:
+                zapros('POST', {'stranica': stranica, 'list': wd.name, **p1}, put='/plan1')
+            except urllib.error.HTTPError as e:
+                if e.code not in (400, 404, 413):
+                    raise
+                log('план версии 1 %s %s: сайт не принял (HTTP %d)' % (stranica, wd.name, e.code))
+                itog['propuscheno'] += 1
+                continue
+            itog['polozheno'] += 1
+    return itog
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['sborka']:
@@ -361,7 +408,16 @@ def main(argv=None):
     if not os.environ.get('TRIAL_WORKER_TOKEN'):
         log('нет TRIAL_WORKER_TOKEN в окружении — выход')
         return 2
+    t_plan1 = None
     while True:
+        if t_plan1 is None or time.time() - t_plan1 >= PLAN1_PAUZA_S:         # план версии 1 — в конвейере воркера, модель не нужна
+            t_plan1 = time.time()
+            try:
+                itog = vylozhit_plan1(R)
+                if itog['polozheno']:
+                    log('план версии 1 положен на сайт: %(polozheno)d, пропущено %(propuscheno)d' % itog)
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                log('план версии 1: сайт не отвечает: %s' % e)
         try:
             r = shag(R, dannye_dir())
         except (urllib.error.URLError, OSError, ValueError) as e:

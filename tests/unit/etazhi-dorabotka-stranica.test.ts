@@ -21,7 +21,7 @@ describe("рамка", () => {
     const dolya = { x: 0.1, y: 0.2, w: 0.5, h: 0.4 };
     const oblast = oblastIz(dolya, vb, false);
     expect(oblast).toEqual({ x1: 0.44, y1: 0.93, x2: 4.89, y2: 3.69 });
-    expect(dorabotkaIn.safeParse({ stranica: "s", list: "l", oblast, tekst: "т", request_id: "12345678" }).success).toBe(true);
+    expect(dorabotkaIn.safeParse({ stranica: "s", list: "l", oblast, tekst: "тут", request_id: "12345678" }).success).toBe(true);
     const nazad = dolyaIz(oblast, vb);
     for (const k of ["x", "y", "w", "h"] as const) expect(nazad[k]).toBeCloseTo(dolya[k], 3);
     expect(oblastIz(dolya, vb, true)).toBe("ves_plan");
