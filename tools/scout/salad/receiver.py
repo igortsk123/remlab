@@ -39,11 +39,13 @@ MAX_FILE_MB = float(os.environ.get('MESH_MAX_FILE_MB', '80'))
 # ФОТО «Сделать фото» (T-20261210-p-demofoto): резерв места в 5 ГБ защищает сервер от БОЛЬШИХ комплектов мешей. Рендеру он не нужен: его префиксы
 # (`renderjobs`, `renderassets`) уже ограничены своими потолками (SERVE_MAX_DIR_GB + ASSET_MAX_GB), а метки машины (`ready.json`) — единицы КБ.
 # 10.12 при 3,7 ГБ свободных приёмник отвечал 507 даже на `ready.json` в 300 байт: машина рендера никогда не «прогревалась» и ни один заказ
-# фото не получал кадр. Поэтому для раздаваемых префиксов, ассетов и МАЛЫХ файлов (≤ CTL_MAX_KB) резерв — `MIN_FREE_RENDER_GB`;
-# мешам и всему крупному остальному — прежние `MIN_FREE_GB`.
+# фото не получал кадр. Поэтому для раздаваемых префиксов, ассетов и МЕТОК МАШИНЫ резерв — `MIN_FREE_RENDER_GB`; мешам и всему остальному,
+# в том числе малым json мешей, — прежние `MIN_FREE_GB` (приёмка 66, P2: «не только фото» — малые файлы мешей тоже шли по низкому резерву).
+# Метка машины = малый файл (≤ CTL_MAX_KB) с именем `ready.json` / `controller*.json` в префиксе рендер-машины (`MESH_MACHINE_PREFIXES`).
 MIN_FREE_RENDER_GB = float(os.environ.get('MESH_MIN_FREE_RENDER_GB', '1.5'))
 CTL_MAX_KB = float(os.environ.get('MESH_CTL_MAX_KB', '64'))
-PORT =int(os.environ.get('MESH_SINK_PORT', '8770'))
+MACHINE_PREFIXES = tuple(p.strip().strip('/') for p in os.environ.get('MESH_MACHINE_PREFIXES', 'rendermachine').split(',') if p.strip())
+PORT = int(os.environ.get('MESH_SINK_PORT', '8770'))
 # Слушаем ШЛЮЗ docker-сети, а не 0.0.0.0: так приёмник доступен контейнеру Caddy (он и
 # терминирует TLS для нод), но НЕ поднимается на публичном интерфейсе сервера. Разница
 # существенна: рядом живёт боевая VPN-нода, лишний открытый порт там не нужен.
@@ -145,7 +147,17 @@ def assets_gb() -> float:
     return (_ASSETS['bytes'] + _ASSETS['reserved']) / 2 ** 30
 
 
-def _would_refuse(extra_bytes: int = 0, served: bool = False, asset: bool = False) -> str:
+def is_machine_mark(prefix: str, name: str, n: int) -> bool:
+    """Метка машины рендера: малый файл `ready.json` / `controller*.json` в префиксе рендер-машины. Только она (и раздаваемые префиксы с ассетами)
+    получает низкий резерв места; малый json меша — нет (приёмка 66 P2)."""
+    if not 0 < n <= CTL_MAX_KB * 1024:
+        return False
+    if prefix.strip('/').split('/')[0] not in MACHINE_PREFIXES:
+        return False
+    return name == 'ready.json' or (name.startswith('controller') and name.endswith('.json'))
+
+
+def _would_refuse(extra_bytes: int = 0, served: bool = False, asset: bool = False, mark: bool = False) -> str:
     """Почему PUT на `extra_bytes` получит 507 — или пусто, если место есть. Раздаваемый префикс — свой потолок (`SERVE_MAX_DIR_GB`),
     мешам — `MAX_DIR_GB`; свободное место на диске проверяется общее."""
     if asset:
@@ -156,16 +168,17 @@ def _would_refuse(extra_bytes: int = 0, served: bool = False, asset: bool = Fals
             return f'каталог заданий {served_gb():.2f} ГБ (предел {SERVE_MAX_DIR_GB:g}) — нужна уборка'
     elif dir_gb() + extra_bytes / 2 ** 30 > MAX_DIR_GB:
         return f'каталог {dir_gb():.1f} ГБ (предел {MAX_DIR_GB}) — нужен drain'
-    floor = min_free_for(extra_bytes, served, asset)
+    floor = min_free_for(extra_bytes, served, asset, mark)
     if free_gb() - extra_bytes / 2 ** 30 < floor:
         return f'свободно {free_gb():.1f} ГБ (< {floor:g})'
     return ''
 
 
-def min_free_for(extra_bytes: int, served: bool = False, asset: bool = False) -> float:
-    """Резерв свободного места под этот PUT: рендеру (раздаваемый префикс, ассет) и малым файлам-меткам — меньший `MIN_FREE_RENDER_GB`,
-    остальному (меши) — `MIN_FREE_GB`. Меньший резерв никогда не выше общего (ставят общий ниже — действует он)."""
-    if served or asset or 0 < extra_bytes <= CTL_MAX_KB * 1024:     # 0 — проба «готов ли приёмник» (/health, /ready): мерка мешей
+def min_free_for(extra_bytes: int, served: bool = False, asset: bool = False, mark: bool = False) -> float:
+    """Резерв свободного места под этот PUT: рендеру (раздаваемый префикс, ассет, метка машины `mark`) — меньший `MIN_FREE_RENDER_GB`,
+    остальному (меши, в том числе малые json мешей) — `MIN_FREE_GB`. Меньший резерв никогда не выше общего (ставят общий ниже — действует он).
+    Проба «готов ли приёмник» (/health, /ready: 0 байт) — мерка мешей."""
+    if served or asset or mark:
         return min(MIN_FREE_GB, MIN_FREE_RENDER_GB)
     return MIN_FREE_GB
 
@@ -392,7 +405,7 @@ class Handler(BaseHTTPRequestHandler):
         # чтобы параллельные PUT не прошли гейт все разом (04.09). При отказе сносим staging
         # этого префикса: первые файлы комплекта уже легли и иначе остались бы навсегда.
         with _lock:
-            why = _would_refuse(n, served)
+            why = _would_refuse(n, served, mark=is_machine_mark(prefix, name, n))
             if why:
                 if not served:       # задания рендера не сносим: их убирает исполнитель/уборка, а не отказ PUT
                     # байты уже легших файлов комплекта учтены — вычесть, иначе счётчик только растёт
