@@ -9,14 +9,30 @@ import copy
 import json
 import math
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 RULES = Path(__file__).resolve().parents[1] / 'scout' / 'rules' / 'try-korobki.json'
 UNIT = {'cm': 1.0, 'm': 100.0, 'mm': 0.1}          # = plan_to_result.UNIT
 SQL = 'select distinct cat_role from products where in_stock and cat_role is not null'
+ROOMS = ('bedroom', 'hall')                        # = `opus_mebel_tur.load_catalog`: кровать, тумба прикроватная, обувница… лежат в room_catalog, не в products
 PSQL = ('docker', 'exec', '-e', 'PGOPTIONS=-c default_transaction_read_only=on', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab',
-        '-At', '-v', 'ON_ERROR_STOP=1', '-c', SQL)
+        '-At', '-v', 'ON_ERROR_STOP=1')            # без `-c <запрос>`: запрос — `sql_rolej()`
+
+
+def sql_rolej() -> str:
+    """Роли каталога: products (в наличии) + room_catalog спальни и прихожей по ТОМУ ЖЕ показу (`shown_where`), что у туров (`opus_mebel_tur.load_catalog`).
+    Раньше было одно products → кровать, тумба и обувница всегда «серые» (T-20261211-korobki: 49 из 92 «серых» были ложными)."""
+    scout = str(Path(__file__).resolve().parents[1] / 'scout')
+    if scout not in sys.path:
+        sys.path.append(scout)
+    import catalog_items as CI                     # лёгкий модуль; room_catalog/hall_catalog читают только свои правила
+    parts = [SQL]
+    for room in ROOMS:
+        M = CI._rc(room)
+        parts.append(f'select role from room_catalog where {M.shown_where(M.rules())} and role is not null')
+    return ' union '.join(f'({p})' for p in parts)
 PRIZNAK = 'x-tovar'                                # ключ плана 3D; `x-…` строгая схема planwalk пропускает без жалоб
 
 
@@ -42,7 +58,7 @@ def roli_kataloga(run=subprocess.run, timeout_s: float = 90) -> set:
     zhivoj = run is subprocess.run
     if zhivoj and _ROLI and time.monotonic() - _ROLI['t'] < TTL_S:
         return set(_ROLI['v'])
-    p = run(list(PSQL), capture_output=True, text=True, timeout=timeout_s)
+    p = run([*PSQL, '-c', sql_rolej()], capture_output=True, text=True, timeout=timeout_s)
     if p.returncode != 0:
         raise RuntimeError('база каталога не ответила: ' + (p.stderr or '').strip()[:200])
     got = {s.strip() for s in p.stdout.splitlines() if s.strip()}

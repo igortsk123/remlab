@@ -95,6 +95,22 @@ def test_zapros_rolej_tolko_na_chtenie():
     assert 'PGOPTIONS=-c default_transaction_read_only=on' in seen[0] and K.SQL.startswith('select ')
 
 
+def test_roli_i_iz_room_catalog_kak_u_turov():
+    """T-20261211-korobki: кровать, тумба прикроватная, обувница — в room_catalog; запрос ролей обязан читать и его, тем же показом, что туры."""
+    seen = []
+    ok = lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, 'диван\nкровать\nтумба прикроватная\n', '')
+    assert K.roli_kataloga(run=ok) == {'диван', 'кровать', 'тумба прикроватная'}
+    sql = seen[0][seen[0].index('-c') + 1]
+    assert K.SQL in sql and sql.count('from room_catalog') == 2 and ' union ' in sql
+    assert "room='bedroom'" in sql and "room='hall'" in sql           # показ — `shown_where` модулей комнат, как у `load_catalog`
+    assert seen[0][-2] == '-c' and seen[0].count('-c') == 1          # один запрос, он последний
+    assert not any(w in sql.lower() for w in ('insert', 'update ', 'delete', 'drop'))
+    # кровать теперь «с товаром»: коробка тёплая, а не серая
+    res, plan = itog(), copy.deepcopy(PLAN)
+    got = K.v_plan(plan, K.roli_kataloga(run=ok), cfg())
+    assert {x['type']: x['x-tovar'] for x in got['levels'][0]['furniture']}['кровать'] is True
+
+
 def test_try_etazhi_i_vorker_zovut_shag():
     assert 'korobki_v_result(res, col)' in (ROOT / 'tools' / 'floorplan' / 'try_etazhi.py').read_text(encoding='utf-8')
     assert 'korobki.dobavit_v_plan(plan' in (ROOT / 'tools' / 'floorplan' / 'worker.py').read_text(encoding='utf-8')
