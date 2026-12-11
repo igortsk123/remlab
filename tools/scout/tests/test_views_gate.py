@@ -1,28 +1,38 @@
-"""ВОРОТА «НЕСКОЛЬКО ФОТО» (T-20261211-vorota-mv; слово владельца TG 5377: «если есть несколько фото, обязан брать несколько фото» — жёстко кодом).
+"""ВОРОТА «НЕСКОЛЬКО ФОТО» (T-20261211-vorota-mv; слово владельца TG 5377: «если есть несколько фото, обязан брать несколько фото» — жёстко кодом;
+переделано по приёмке 79).
 
   1) ракурсы товара: пригодные и причина отказа по каждому остальному (прямоугольник-интерьер, нет чистой вырезки, касается рамки, вердикт глазом, повтор угла);
-  2) ворота: 2 ракурса и одно фото → отказ (артикул и список фото); 2 и 2 → идёт; 1 → идёт; нет данных → отказ «ракурсы не проверены»;
-  3) обход — только АРТИКУЛ=причина: с причиной → идёт и записан; без причины → отказ;
-  4) драйвер `trellis_trial.run`: отказ ДО группы и денег (в итоге ворота — отчёт «есть/взято/почему»);
-  5) настройка боевая (`rules/views-gate.json`) читается, вердикты а3 лежат, отключателя нет.
+  2) ворота считают фото по ФАЙЛУ входа (вырезка + приклеенный zip), как его читает воркер; поле `photos` в inputs.json ничего не открывает;
+     2 ракурса и одно фото → отказ; 2 и 2 → идёт; 1 → идёт; нет данных → отказ; нет вердикта глазом при ≥2 ракурсах → отказ;
+  3) обход — только АРТИКУЛ=причина; опечатка в артикуле — ошибка;
+  3б) «заготовка для mv» — только явным ключом и только товару с ≥2 ракурсами; итоговой не считается: `final_gate` пускает форму, когда шаг mv прошёл или отказал с причиной;
+  3в) старые входы (Hunyuan: ssh_run, mesh_queue, mesh_pilot — одно фото из БД): `gate_jobs`;
+  4) драйвер `trellis_trial.run` на настоящем формате входа (как пишет make_inputs): отказ ДО группы и денег;
+  5) боевая настройка: вердикты, отключателя нет, данные не в папке, которую унесёт архиватор.
 
-    python tools/scout/tests/test_views_gate.py     (без сети, БД и платного; папка foto75 — своя, во временной папке)"""
+    python tools/scout/tests/test_views_gate.py     (без сети, БД и платного; папка foto75 — своя, во временной папке, в конце убирается)"""
+import atexit
 import contextlib
+import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import types
+import zipfile
 
 os.environ['NO_3D_DB'] = '0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCOUT = os.path.normpath(os.path.join(HERE, '..'))
-for p in (SCOUT, os.path.join(SCOUT, 'salad'), os.path.join(SCOUT, 'salad', 'trellis')):
+REPO = os.path.normpath(os.path.join(SCOUT, '..', '..'))
+for p in (SCOUT, os.path.join(SCOUT, 'salad'), os.path.join(SCOUT, 'salad', 'trellis'), os.path.join(REPO, 'tools', 'ops')):
     sys.path.insert(0, p)
 import remlab_tmp  # noqa: E402
 remlab_tmp.use('test_views_gate')
 import views_gate as VG  # noqa: E402
+import trellis_trial as T  # noqa: E402
 
 bad = 0
 
@@ -39,6 +49,7 @@ except ImportError:                                              # без PIL п
     Image = None
 
 TMP = tempfile.mkdtemp(prefix='vg-')
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)         # квота /tmp на pakardev: за собой убираем
 F75 = os.path.join(TMP, 'foto75')
 
 
@@ -63,21 +74,22 @@ def make_product(key, files, v1plus, shapes=None):
             {'id': key.replace('_', ':', 1), 'v1plus_cutouts': [{'view': n, 'tier': t} for n, t in v1plus.items()]})
 
 
-A, B, C, D, E = '112923_1000000000000000001', '112923_1000000000000000002', '112923_1000000000000000003', '112923_1000000000000000004', '112923_1000000000000000005'
+A, B, C, D, E, F = ('112923_100000000000000000' + str(i) for i in range(1, 7))
 idx, v1 = [], []
 for key, files, vp, sh in (
-        (A, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None),                                   # 2 разных ракурса
+        (A, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None),                                   # 2 разных ракурса, вердикт глазом «seen»
         (B, [('v0.png', False)], {}, None),                                                                          # один кадр
         (C, [('v0.png', False), ('v1.png', True), ('v2.png', False), ('v3.png', False)], {'v2.png': 'touches_frame', 'v3.png': 'whole'}, None),   # интерьер, касается рамки, годный
         (D, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, {'v1.png': 'rect'}),                        # второй кадр — тот же угол (силуэт совпал)
-        (E, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None)):                                    # вердикт глазом: открытые дверцы
+        (E, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None),                                    # вердикт глазом: открытые дверцы
+        (F, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None)):                                    # 2 ракурса, вердикта глазом НЕТ
     i_, v_ = make_product(key, files, vp, sh)
     idx.append(i_)
     v1.append(v_)
 json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
 json.dump({'rule': 'тест', 'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
 RULES = {'foto75_dir': F75, 'min_usable': 2, 'same_angle_iou': 0.97, 'mcp_shops': ['112923'],
-         'verdicts': {E: {'extra_rejected': 'открытые дверцы (глазом)'}}}
+         'verdicts': {E: {'extra_rejected': 'открытые дверцы (глазом)'}, A: {'seen': 'тест: годен'}, C: {'seen': 'тест: годен'}}}
 json.dump(RULES, open(os.path.join(TMP, 'rules.json'), 'w'))
 os.environ['VIEWS_GATE_RULES'] = os.path.join(TMP, 'rules.json')
 
@@ -86,22 +98,45 @@ def sku(key):
     return key.replace('_', ':', 1)
 
 
-def row(n=1):
-    d = {'input_png_sha256': 'x', 'role': 'диван', 'image_url': 'https://x/1.jpg'}
-    if n > 1:
-        d['photos'] = [f'p{i}.png' for i in range(n)]
-    return d
+# ── вход формы — в формате make_inputs.py: PNG `<товар>.rgba.png` с меткой происхождения + строка inputs.json (role, name, image_url, input_png_sha256, origin, …) ──
+def put_input(d, s, n):
+    """Файл входа так, как его кладёт конвейер: одна вырезка; для n≥2 — вырезка с приклеенным zip (transforms.json + виды), как у build_mv."""
+    data = T.CORIGIN.placeholder_png(T.CORIGIN.example())
+    if n >= 2:
+        frames = [{'file_path': f'view{i}.png', 'name': f'view{i}', 'transform_matrix': [[1, 0, 0, 0]] * 4} for i in range(n)]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            z.writestr('transforms.json', json.dumps({'camera_angle_x': 0.5, 'frames': frames}))
+            for f in frames:
+                z.writestr(f['file_path'], b'x')
+        data += buf.getvalue()
+    open(os.path.join(d, s.replace(':', '_') + '.rgba.png'), 'wb').write(data)
+    return {'role': 'диван', 'name': 'тест', 'hard': False, 'image_url': 'https://x/1.jpg', 'input_png_sha256': hashlib.sha256(data).hexdigest(),
+            'size': [10, 10], 'origin': T.CORIGIN.example(), 'mask': {'verdict': 'ok'}}
 
 
-def chk(skus_rows, bypass=None):
+def mk_inputs(photos, decl=None):
+    """photos: {артикул: сколько видов реально в файле входа}; decl — «декларация» `photos` в inputs.json (ничего не должна открывать)."""
+    d = tempfile.mkdtemp(prefix='vgd-', dir=TMP)
+    inp = {}
+    for s, n in photos.items():
+        inp[s] = put_input(d, s, n)
+        if decl:
+            inp[s]['photos'] = [f'p{i}.png' for i in range(decl)]
+    json.dump(inp, open(os.path.join(d, 'inputs.json'), 'w'))
+    return d, inp
+
+
+def chk(photos, bypass=None, prep=None, decl=None):
+    d, inp = mk_inputs(photos, decl)
     lines = []
-    errs, rep = VG.check_launch(list(skus_rows), skus_rows, bypass, say=lines.append)
+    errs, rep = VG.check_launch(list(photos), inp, bypass, say=lines.append, inputs_dir=d, prep_items=prep)
     return errs, rep, lines
 
 
 print('[1] ракурсы товара')
 pv = VG.product_views(sku(A))
-ok('два разных ракурса — оба пригодны', [u['view'] for u in pv['usable']] == ['v0.png', 'v1.png'] and not pv['rejected'], pv)
+ok('два разных ракурса — оба пригодны, вердикт глазом есть', [u['view'] for u in pv['usable']] == ['v0.png', 'v1.png'] and not pv['rejected'] and pv['eye'], pv)
 pv = VG.product_views(sku(C))
 reasons = {x['view']: x['reason'] for x in pv['rejected']}
 ok('интерьер (прямоугольник) — отвергнут с причиной', 'нет вырезки' in reasons.get('v1.png', ''), reasons)
@@ -114,38 +149,85 @@ if Image is not None:
     ok('тот же угол (силуэт совпал) — не ракурс, причина «повтор»', len(pv['usable']) == 1 and 'повтор' in pv['rejected'][0]['reason'], pv)
 pv = VG.product_views('112923:999999')
 ok('divan.ru вне foto75 — данных нет (known=False)', not pv['known'] and 'не проверены' in pv['note'], pv)
-pv = VG.product_views('555:77', row())
+pv = VG.product_views('555:77', {'image_url': 'https://x/1.jpg'})
 ok('чужой магазин — карточка единственное фото, данные известны', pv['known'] and len(pv['usable']) == 1, pv)
 
-print('[2] ворота')
-errs, rep, lines = chk({sku(A): row(1)})
-ok('2 ракурса и в задании одно фото → ОТКАЗ, в тексте артикул и список фото', len(errs) == 1 and sku(A) in errs[0] and 'v0.png' in errs[0] and 'v1.png' in errs[0], errs)
+print('[2] ворота: фото считаются по файлу входа')
+ok('файл с приклеенным zip на 3 вида → взято 3; одиночная вырезка → 1; нет файла → 0',
+   VG.job_photos('s:1', mk_inputs({'s:1': 3})[0])[0] == 3 and VG.job_photos('s:1', mk_inputs({'s:1': 1})[0])[0] == 1 and VG.job_photos('s:2', mk_inputs({'s:1': 1})[0])[0] == 0)
+errs, rep, lines = chk({sku(A): 1})
+ok('2 ракурса и одно фото в файле → ОТКАЗ, в тексте артикул, список фото и подсказка про заготовку', len(errs) == 1 and sku(A) in errs[0] and 'v0.png' in errs[0] and 'v1.png' in errs[0] and 'zagotovka-mv' in errs[0], errs)
 ok('отчёт: есть 2, взято 1, вердикт refused', rep[0]['available'] == 2 and rep[0]['taken'] == 1 and rep[0]['verdict'] == 'refused', rep)
-errs, rep, _ = chk({sku(A): row(2)})
-ok('2 ракурса и 2 фото в задании → идёт', not errs and rep[0]['verdict'] == 'ok' and rep[0]['taken'] == 2, (errs, rep))
-errs, rep, _ = chk({sku(B): row(1)})
+errs, rep, _ = chk({sku(A): 2})
+ok('2 ракурса и 2 вида в файле → идёт', not errs and rep[0]['verdict'] == 'ok' and rep[0]['taken'] == 2, (errs, rep))
+errs, rep, _ = chk({sku(A): 1}, decl=2)
+ok('приёмка 79: «photos: [2 шт]» в inputs.json при одном фото в файле — НЕ открывает ворота', len(errs) == 1 and rep[0]['verdict'] == 'refused' and rep[0]['taken'] == 1, (errs, rep))
+errs, rep, _ = chk({sku(B): 1})
 ok('1 пригодный ракурс и 1 фото → идёт', not errs and rep[0]['available'] == 1, (errs, rep))
-errs, rep, _ = chk({sku(E): row(1)})
+errs, rep, _ = chk({sku(E): 1})
 ok('второй кадр забракован (дверцы) → пригодный один → одно фото идёт', not errs, errs)
-errs, rep, _ = chk({'112923:999999': row(1)})
+errs, rep, _ = chk({'112923:999999': 1})
 ok('нет данных о ракурсах → ОТКАЗ «ракурсы не проверены» (не молча)', len(errs) == 1 and 'ракурсы не проверены' in errs[0] and rep[0]['verdict'] == 'unchecked', errs)
-errs, rep, lines = chk({sku(B): row(1), sku(A): row(1)})
+errs, rep, lines = chk({sku(B): 1, sku(A): 1})
 ok('журнал: по каждому товару «есть N, взято K»', any(f'ракурсы {sku(B)}: есть 1, взято 1' in x for x in lines) and any(f'ракурсы {sku(A)}: есть 2, взято 1' in x for x in lines), lines)
+errs, rep, _ = chk({sku(F): 2})
+ok('приёмка 79 (P2): ≥2 пригодных ракурса и записи глазом нет → ОТКАЗ «не проверены глазом», даже при 2 фото', len(errs) == 1 and 'не проверены глазом' in errs[0] and rep[0]['verdict'] == 'refused', errs)
+d_, inp_ = mk_inputs({sku(A): 1})
+os.remove(os.path.join(d_, sku(A).replace(':', '_') + '.rgba.png'))
+errs, rep = VG.check_launch([sku(A)], inp_, None, say=lambda m: None, inputs_dir=d_)
+ok('нет файла входа → ОТКАЗ «в задании нет фото»', len(errs) == 1 and 'нет фото' in errs[0], errs)
 
 print('[3] обход — только явно, с причиной')
-errs, rep, lines = chk({sku(A): row(1)}, [f'{sku(A)}=несколько фото вышло хуже, кадр v1 — с дверцей'])
+errs, rep, lines = chk({sku(A): 1}, [f'{sku(A)}=несколько фото вышло хуже, кадр v1 — с дверцей'])
 ok('обход с причиной → идёт; причина в отчёте и в журнале', not errs and rep[0]['verdict'] == 'bypass' and 'вышло хуже' in rep[0]['reason'] and any('ОБХОД' in x and 'вышло хуже' in x for x in lines), (errs, rep, lines))
-errs, rep, _ = chk({sku(A): row(1)}, [f'{sku(A)}='])
+errs, rep, _ = chk({sku(A): 1}, [f'{sku(A)}='])
 ok('обход без причины → отказ', len(errs) >= 1, errs)
-errs, rep, _ = chk({sku(A): row(1)}, [sku(A)])
+errs, rep, _ = chk({sku(A): 1}, [sku(A)])
 ok('обход без «=» и причины → отказ', len(errs) >= 1, errs)
-errs, rep, _ = chk({sku(A): row(1)}, [f'{sku(B)}=причина про другой артикул'])
-ok('обход другого артикула не пускает этот', any(sku(A) in e for e in errs), errs)
-errs, rep, _ = chk({'112923:999999': row(1)}, ['112923:999999=ракурсы у магазина не отдаются, проверил руками'])
+errs, rep, _ = chk({sku(A): 1}, [f'{sku(B)}=причина про другой артикул'])
+ok('обход другого артикула не пускает этот и сам ошибка (артикула нет в запуске)', any(sku(A) in e for e in errs) and any('нет в запуске' in e for e in errs), errs)
+errs, rep, _ = chk({'112923:999999': 1}, ['112923:999999=ракурсы у магазина не отдаются, проверил руками'])
 ok('«ракурсы не проверены» тоже снимается только обходом с причиной', not errs and rep[0]['verdict'] == 'bypass', (errs, rep))
+errs, rep, _ = chk({sku(F): 2}, [f'{sku(F)}=глазом смотрел сам, кадры годны'])
+ok('«не проверены глазом» снимается обходом с причиной', not errs and rep[0]['verdict'] == 'bypass', (errs, rep))
 
-print('[4] драйвер trellis_trial.run — отказ до группы и денег')
-import trellis_trial as T  # noqa: E402
+print('[3б] заготовка для mv и итоговая форма')
+errs, rep, lines = chk({sku(A): 1}, prep=[sku(A)])
+ok('ключ «заготовка для mv» → одно фото идёт, но не итоговая: verdict zagotovka_mv, final=False, строка в журнале', not errs and rep[0]['verdict'] == 'zagotovka_mv' and rep[0]['final'] is False and any('ЗАГОТОВКА' in x for x in lines), (errs, rep, lines))
+errs, rep, _ = chk({sku(A): 1, sku(C): 1}, prep=[sku(A)])
+ok('заготовка названа только для одного: второй многоракурсный всё равно отказан', len(errs) == 1 and sku(C) in errs[0], errs)
+errs, rep, _ = chk({sku(B): 1}, prep=[sku(B)])
+ok('заготовка товару с одним ракурсом (в очереди mv не стоит) → ошибка', len(errs) == 1 and 'не нужна' in errs[0], errs)
+errs, rep, _ = chk({sku(A): 1}, prep=[sku(B)])
+ok('заготовка артикула, которого нет в запуске → ошибка, и этот не пущен', any('нет в запуске' in e for e in errs) and any(sku(A) in e and 'одно фото' in e for e in errs), errs)
+errs, rep, _ = chk({sku(F): 1}, prep=[sku(F)])
+ok('заготовка не обходит «не проверены глазом»', len(errs) == 1 and 'глазом' in errs[0], errs)
+R_ = VG.rules()
+MV_OK, MV_NO = {'статус': 'ok', 'причина': ''}, {'статус': 'отказ', 'причина': 'ракурсов с надёжной позой 1 (нужно ≥2)'}
+ok('final_gate: шаг mv не запускался (None) → форму по одному фото НЕ принимать', VG.final_gate(sku(A), None, r=R_)[0] is False)
+ok('final_gate: шаг mv «ошибка» → не принимать', VG.final_gate(sku(A), {'статус': 'ошибка', 'причина': 'сбой сети'}, r=R_)[0] is False)
+ok('final_gate: шаг mv прошёл (ok) → можно', VG.final_gate(sku(A), MV_OK, r=R_)[0] is True)
+ok('final_gate: шаг mv отказал С причиной → можно, причина в тексте', VG.final_gate(sku(A), MV_NO, r=R_)[0] is True and 'надёжной позой' in VG.final_gate(sku(A), MV_NO, r=R_)[1])
+ok('final_gate: отказ без причины → нельзя', VG.final_gate(sku(A), {'статус': 'отказ', 'причина': ''}, r=R_)[0] is False)
+ok('final_gate: один пригодный ракурс → можно без mv', VG.final_gate(sku(B), None, {'image_url': 'x'}, r=R_)[0] is True)
+ok('final_gate: данных нет / вердикта глазом нет → нельзя', VG.final_gate('112923:999999', MV_OK, r=R_)[0] is False and VG.final_gate(sku(F), MV_OK, r=R_)[0] is False)
+
+print('[3в] старые входы (Hunyuan: ssh_run, mesh_queue, mesh_pilot) — одно фото из БД')
+lines = []
+items = [{'sku': sku(A)}, {'sku': sku(B)}, {'sku': '112923:999999'}, {'sku': '555:77'}]
+kept = VG.gate_jobs(items, lambda j: j['sku'], say=lines.append, who=' (тест)')
+ok('многоракурсный и «нет данных» не пущены, по строке на каждого; один ракурс и чужой магазин идут', [j['sku'] for j in kept] == [sku(B), '555:77'] and sum('НЕ ПУСКАЮ' in x for x in lines) == 2, (kept, lines))
+os.environ['VIEWS_BYPASS'] = f'{sku(A)}=Hunyuan по одному фото, решение директора'
+kept = VG.gate_jobs(items, lambda j: j['sku'], say=lines.append)
+ok('обход VIEWS_BYPASS с причиной пускает ровно названный артикул', [j['sku'] for j in kept] == [sku(A), sku(B), '555:77'], kept)
+os.environ['VIEWS_BYPASS'] = sku(A)
+kept = VG.gate_jobs(items, lambda j: j['sku'], say=lines.append)
+ok('VIEWS_BYPASS без причины не пускает', sku(A) not in [j['sku'] for j in kept], kept)
+os.environ.pop('VIEWS_BYPASS')
+for fn in ('salad/ssh_run.py', 'mesh_queue.py', 'mesh_pilot.py'):
+    ok(f'{fn} зовёт ворота', 'gate_jobs(' in open(os.path.join(SCOUT, fn), encoding='utf-8').read())
+
+print('[4] драйвер trellis_trial.run — отказ до группы и денег (вход в формате make_inputs)')
 
 
 class Boom(Exception):
@@ -158,16 +240,10 @@ class NoTouch:
         raise Boom(n)
 
 
-def drive(skus_rows, bypass=None):
-    d = tempfile.mkdtemp(prefix='vgd-', dir=TMP)
-    inp = {}
-    for s, r in skus_rows.items():
-        p = T.CORIGIN.placeholder_png(T.CORIGIN.example())
-        open(os.path.join(d, s.replace(':', '_') + '.rgba.png'), 'wb').write(p)
-        inp[s] = {**r, 'input_png_sha256': __import__('hashlib').sha256(p).hexdigest(), 'origin': T.CORIGIN.example()}
-    json.dump(inp, open(os.path.join(d, 'inputs.json'), 'w'))
-    a = types.SimpleNamespace(donor='x', set=None, model='trellis2', image='ghcr.io/x/y:t', inputs=d, skus=list(skus_rows), plan='1024:1', seed=42, decimation=500000, texture=2048,
-                              tier='low', cap=3.0, max_min=90, suffix='vg', out=os.path.join(d, 'out'), apply=True, stop_only=False, views_bypass=bypass or [])
+def drive(photos, bypass=None, prep=None, decl=None):
+    d, inp = mk_inputs(photos, decl)
+    a = types.SimpleNamespace(donor='x', set=None, model='trellis2', image='ghcr.io/x/y:t', inputs=d, skus=list(photos), plan='1024:1', seed=42, decimation=500000, texture=2048,
+                              tier='low', cap=3.0, max_min=90, suffix='vg', out=os.path.join(d, 'out'), apply=True, stop_only=False, views_bypass=bypass or [], zagotovka_mv=prep or [])
     buf = io.StringIO()
     res = {}
     with contextlib.redirect_stdout(buf):
@@ -180,29 +256,48 @@ def drive(skus_rows, bypass=None):
     return rc, buf.getvalue(), res
 
 
-rc, out, res = drive({sku(A): row(1)})
+rc, out, res = drive({sku(A): 1})
 ok('2 ракурса, одно фото → код 2, «ворота», артикул и фото в строке; группы нет', rc == 2 and 'ворота «несколько фото»' in out and sku(A) in out and 'v1.png' in out, (rc, out[-400:]))
 ok('в итог прогона ложится отчёт ворот', res.get('views') and res['views'][0]['verdict'] == 'refused', res)
-rc, out, res = drive({sku('112923_999999'.replace('_', ':', 1).replace(':', '_')): row(1)} if False else {'112923:999999': row(1)})
+rc, out, res = drive({sku(A): 1}, decl=2)
+ok('inputs.json с «photos» из двух, а в файле одно → код 2 (декларация не открывает)', rc == 2 and 'ворота «несколько фото»' in out, (rc, out[-300:]))
+rc, out, res = drive({'112923:999999': 1})
 ok('нет данных о ракурсах → код 2 «ракурсы не проверены»', rc == 2 and 'ракурсы не проверены' in out, (rc, out[-300:]))
-rc, out, res = drive({sku(A): row(1)}, [f'{sku(A)}=кадр v1 хуже: дверца открыта, проверил глазом'])
+rc, out, res = drive({sku(A): 1}, [f'{sku(A)}=кадр v1 хуже: дверца открыта, проверил глазом'])
 ok('обход с причиной → ворота пройдены, причина в журнале', rc != 2 and 'ОБХОД' in out and 'дверца открыта' in out and res['views'][0]['verdict'] == 'bypass', (rc, out[-300:]))
-rc, out, res = drive({sku(A): row(2)})
-ok('2 и 2 → ворота пройдены', rc != 2 and 'ворота «несколько фото»' not in out, (rc, out[-300:]))
-rc, out, res = drive({sku(B): row(1)})
+rc, out, res = drive({sku(A): 1}, prep=[sku(A)])
+ok('заготовка для mv → ворота пройдены, в журнале «ЗАГОТОВКА … итоговой НЕ считается»', rc != 2 and 'ЗАГОТОВКА для mv' in out and 'итоговой НЕ считается' in out, (rc, out[-400:]))
+rc, out, res = drive({sku(A): 2})
+ok('2 и 2 (вырезка + zip на два вида) → ворота пройдены', rc != 2 and 'ворота «несколько фото»' not in out, (rc, out[-300:]))
+rc, out, res = drive({sku(B): 1})
 ok('один ракурс → ворота пройдены', rc != 2 and 'ворота «несколько фото»' not in out, (rc, out[-300:]))
-rc, out, res = drive({sku(A): row(1)}, [f'{sku(A)}='])
+rc, out, res = drive({sku(A): 1}, [f'{sku(A)}='])
 ok('обход без причины → код 2', rc == 2, (rc, out[-300:]))
 
-print('[5] боевая настройка')
+print('[5] боевая настройка и данные')
 os.environ.pop('VIEWS_GATE_RULES')
 R = VG.rules()
 ok('rules/views-gate.json читается, порог 2', R['min_usable'] == 2 and 'verdicts' in R)
-ok('вердикты а3 (19 «двухфотных» без новых ракурсов) лежат, три годных (011458, 922245, 559221) не перечислены', len(R['verdicts']) == 20 and not any(k.endswith(x) for k in R['verdicts'] for x in ('011458', '922245', '559221')), len(R['verdicts']))
+ok('вердикты а3: 20 «двухфотных» без новых ракурсов + 3 годных (seen)', len(R['verdicts']) == 23 and sum(1 for v in R['verdicts'].values() if 'seen' in v) == 3 and sum(1 for v in R['verdicts'].values() if 'extra_rejected' in v) == 20, len(R['verdicts']))
 src = open(os.path.join(SCOUT, 'views_gate.py'), encoding='utf-8').read()
 ok('отключателя нет (ни env, ни ключа настройки)', 'enabled' not in src and 'VIEWS_GATE_OFF' not in src and 'enabled' not in json.dumps(R))
+ok('поле `photos` из inputs.json ворота не читают', "get('photos')" not in src and "['photos']" not in src)
 tt = open(os.path.join(SCOUT, 'salad', 'trellis', 'trellis_trial.py'), encoding='utf-8').read()
 ok('trellis_trial зовёт ворота ДО создания группы', tt.index('VG.check_launch(') < tt.index("name = f'trial-{a.model}-{a.suffix}'"))
+# данные не в папке, которую унесёт архиватор: путь назван в отслеживаемом файле репозитория → logs_archive.repo_refs держит папку
+fd = R['foto75_dir']
+name = fd.split('remlab-logs/')[1].split('/')[0] if 'remlab-logs/' in fd else ''
+ok('foto75_dir лежит под remlab-logs/<задача>/ — путь, который архиватор распознаёт', bool(name), fd)
+try:
+    import logs_archive as LA
+    held = LA.repo_refs([name], REPO, [], ['tools'], broad=False) if name else set()
+    ok(f'архиватор логов держит папку {name}: путь назван в репозитории (rules/views-gate.json) — её не унесут на HDD вместе с данными ворот', name in held, held)
+except ImportError as e:
+    ok('архиватор логов импортируется', False, e)
+if os.path.isdir(os.path.expanduser(fd)):
+    ok('данные ворот на месте: index.json и v1plus-vyrezki.json', all(os.path.isfile(os.path.join(os.path.expanduser(fd), f)) for f in ('index.json', 'v1plus-vyrezki.json')), fd)
+else:
+    print(f'  — данных ворот ({fd}) на этой машине нет (CI): проверка существования пропущена; ворота при этом отказывают «ракурсы не проверены», не молчат')
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

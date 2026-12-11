@@ -581,10 +581,12 @@ def stop_group(verify: bool = True, wait_s: int = 240, poll_s: int = 15) -> bool
 # Канон стратегий — ЕДИНСТВЕННЫЙ источник (rules/asset-strategies.json, Codex q27).
 sys.path.insert(0, os.path.join(HERE, '..'))
 import asset_strategy as AS  # noqa: E402
+import views_gate as VG  # noqa: E402 — ворота «несколько фото» (TG 5377)
 
 
 def _mesh_eligible(jobs: list[dict]) -> list[dict]:
     jobs, no_3d = AS.drop_no_3d(jobs, lambda j: j.get('role'), key_of=lambda j: j.get('sku') or j.get('job_id') or '?', say=lambda m: print(m, flush=True))      # ковёр/картина — громко, строка на каждого (слово владельца TG 4964/4611)
+    jobs = VG.gate_jobs(jobs, lambda j: j.get('sku') or j.get('job_id') or '?', say=lambda m: print(m, flush=True), who=' (ssh_run)')      # ворота «несколько фото» (TG 5377, приёмка 79): вход берёт ОДНО фото из БД — товар с ≥2 ракурсами или без данных не пускаем
     out = [j for j in jobs if AS.strategy(j.get('role')) == 'hunyuan3d']
     if len(out) != len(jobs) or no_3d['no_3d_skipped']:
         print(f'не-мешевых по канону: {len(jobs) - len(out)}, из них «не 3D» (ковёр, картина; слово владельца): {no_3d["no_3d_skipped"]} (всего пропущено {len(jobs) - len(out) + no_3d["no_3d_skipped"]})', flush=True)
