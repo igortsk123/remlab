@@ -8,6 +8,8 @@
   --sha        ОЖИДАЕМЫЙ sha256 файла SHA256SUMS снимка (обязателен; «из кода» нет). Не сошёлся — СТОП (код 1), указатель не пишется.
   --otkat-*    (только vkl) куда откатывать; откат-снимок сверяется ЦЕЛИКОМ до записи — иначе откат вёл бы в пустоту. Команда отката идёт в журнал.
   --menyayu    (только vkl) файлы, которыми кандидат отличается от живого, — путями от корня снимка, через запятую (ключ можно повторять).
+  --prompt-sha (vkl) sha256 НОВОГО текста промпта чтения: кандидат, чей planwalk-src/repo/docs/PROMPT.md отличается от живого, без него (или с другим sha) — СТОП (код 1),
+               название файла в сообщении: так обычная сборка/включение не вернёт старый промпт. Замена промпта — prompt_swap.py, он передаёт sha сам.
   --osnovanie  текст основания для журнала (слово владельца/директора); без него запись не делается (код 3).
 БЕЗ --zapis — проверка: всё то же самое, печатает что запишет и строку журнала; ничего не пишет.
 
@@ -40,6 +42,7 @@ import zhivoy as Z  # noqa: E402
 
 # записи сборки о самой папке (шапки, таблицы sha) — цепочка прогона их не исполняет; только в корне снимка
 SLUZHEBNYE = {'SHA256SUMS', 'SHA256SUMS-ORIGINALY', 'SNIMOK.md', 'MANIFEST.md', 'KAK-ZAPUSKAT.md', 'FLOORPLAN-SHA.txt'}
+PROMPT_V_SNIMKE = 'planwalk-src/repo/docs/PROMPT.md'   # промпт чтения Opus в снимке (тот же путь — make_snapshot_sha.py, prompt_swap.py)
 IMYA_SNIMKA = re.compile(r'^\d{8}-\d{4}')
 GRUPPY = (('изменены', 'изменены'), ('новые', 'новые (в живом нет)'), ('пропали', 'пропали (в кандидате нет)'))
 
@@ -142,7 +145,7 @@ def razobrat_menyayu(znacheniya):
     return {os.path.normpath(x.strip()) for v in znacheniya or [] for x in v.split(',') if x.strip()}
 
 
-def storozh_vkl(pointer, snap, menyayu):
+def storozh_vkl(pointer, snap, menyayu, prompt_sha=None):
     """договор + «кандидат против живого»; печатает отчёт. → (код 0|1|3, хвост строки журнала)"""
     try:
         zhivoj, _sha = Z.read_pointer(pointer)
@@ -172,6 +175,15 @@ def storozh_vkl(pointer, snap, menyayu):
     if dog['rc'] != 0:
         print('СТОП · договор «репо ↔ снимок» не сходится — не включаю')
         return 1, ''
+    if any(PROMPT_V_SNIMKE in raz[k] for k, _ in GRUPPY):   # промпт чтения: смена только заявленная, с sha256 нового текста (T-20261211-snimok-238)
+        try:
+            novyj = hashlib.sha256(open(os.path.join(snap, PROMPT_V_SNIMKE), 'rb').read()).hexdigest()
+        except OSError:
+            novyj = None
+        if novyj is None or novyj != (prompt_sha or '').lower():
+            print('СТОП · %s отличается от живого (sha256 %s), а замена промпта не заявлена: --prompt-sha %s — похоже на откат промпта; не включаю'
+                  % (PROMPT_V_SNIMKE, (novyj or 'файла нет')[:12], 'не задан' if not prompt_sha else 'другой (%s)' % prompt_sha[:12]))
+            return 1, ''
     if ne_nazvany:
         print('ОТКАЗ · не названо в --menyayu файлов: %d. Каждый проверить и назвать: --menyayu %s' % (len(ne_nazvany), shlex.quote(','.join(ne_nazvany))))
     if lishnie:
@@ -190,6 +202,7 @@ def main(argv=None):
     ap.add_argument('--otkat-snap')
     ap.add_argument('--otkat-sha')
     ap.add_argument('--menyayu', action='append', metavar='ПУТЬ,ПУТЬ', help='(vkl) все отличия кандидата от живого, путями от корня снимка')
+    ap.add_argument('--prompt-sha', metavar='SHA256', help='(vkl) sha256 нового текста промпта чтения; нужен, если кандидат меняет %s (его даёт prompt_swap.py); иначе СТОП' % PROMPT_V_SNIMKE)
     ap.add_argument('--osnovanie', default='')
     ap.add_argument('--repo', default='—', help='SHA репо снимка (для журнала)')
     ap.add_argument('--zapis', action='store_true')
@@ -222,7 +235,7 @@ def main(argv=None):
         if via_pointer != snap:
             raise Stop('указатель %s читал бы %s, а не %s — относительный путь считается от папки указателя; дайте абсолютный --snap' % (pointer, via_pointer, snap))
         if a.mode == 'vkl':
-            kod, hvost = storozh_vkl(pointer, snap, razobrat_menyayu(a.menyayu))
+            kod, hvost = storozh_vkl(pointer, snap, razobrat_menyayu(a.menyayu), a.prompt_sha)
             if kod:
                 if warn:
                     print(warn)
