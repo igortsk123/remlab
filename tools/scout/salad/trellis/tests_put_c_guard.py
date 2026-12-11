@@ -121,7 +121,9 @@ rc, out = run_main(['--shape-dir', '/x', '--image', 'x:1'])
 ok('main: --shape-dir без comfy → код ≠ 0', rc not in (0, None) and DENY in out, (rc, out))
 rc, out = run_main(['--tex-align', 'fit', '--image', 'x:1'])
 ok('main: --tex-align без comfy → код ≠ 0', rc not in (0, None) and DENY in out, (rc, out))
-rc, out = run_main(['--model', 'pixal3d-tex', '--shape-dir', '/x', '--image', 'x:1'], {'PUT_C_STARY_REZHIM_TG': '4999'})
+with tempfile.TemporaryDirectory() as d:          # входы — свои пустые: умолчание --inputs смотрит в ~/remlab-logs, которого в CI нет
+    json.dump({}, open(os.path.join(d, 'inputs.json'), 'w'))
+    rc, out = run_main(['--model', 'pixal3d-tex', '--shape-dir', '/x', '--image', 'x:1', '--inputs', d], {'PUT_C_STARY_REZHIM_TG': '4999'})
 ok('main: обход пишет в лог номер TG', 'PUT_C_STARY_REZHIM_TG=4999' in out and DENY not in out, (rc, out))
 
 print('[3] итог прогона: metrics.mode')

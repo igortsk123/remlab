@@ -42,13 +42,13 @@ function load(env: Env) {
   const api = new Function(
     "document", "VW", "VJ", "LANG", "TRIAL", "TR_EN", "trPhotoHere", "trKey", "CTA_REAL", "CTA_REAL_EN", "vwPhotoShots", "vwJobHere",
     "VW_PHONE", "requestAnimationFrame", "vwLayout", "vwCtaUi", "vwCamsUi", "vwPhWaitUi", "vwStaleUi", "vwPlanDraw", "e2Head", "vwCamN",
-    "vwPhotoShow", "liveHide", "vwRealistic", "trGoPlan",
+    "vwPhotoShow", "liveHide", "vwRealistic", "trGoPlan", "vwKvartira",
     `${block};return {vwModeUi, vwMode, trPhotoStubUi};`,
   )(
     doc, VW, { job: null }, "ru", () => env.trial, () => false, () => !!env.photoOk, () => env.agentKey ?? "", "Сделать фото", "Take photo",
     () => Array(env.shots).fill({ camera: "C1" }), () => false,
     () => false, noop, noop, noop, noop, noop, noop, noop, noop, () => 2,
-    () => { if (VW.mode === "photo" && !env.shots) api.trPhotoStubUi(); }, noop, noop, noop,
+    () => { if (VW.mode === "photo" && !env.shots) api.trPhotoStubUi(); }, noop, noop, noop, () => false,
   ) as { vwModeUi: () => void; vwMode: (m: string) => void; trPhotoStubUi: () => void };
   return { api, VW, ph, vm, card: () => card };
 }

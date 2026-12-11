@@ -1501,6 +1501,7 @@ class SaladGpuExecutor(SceneExecutor):
                  'data/flat3d/wall-art.json': os.path.join(REPO, 'data', 'flat3d', 'wall-art.json'),
                  'tools/scout/flat_orient.py': os.path.join(REPO, 'tools', 'scout', 'flat_orient.py'),      # wall_art/mirror_plane с 10.12 берут правило ориентации плоских (a1)
                  'tools/scout/rules/flat-orient.json': os.path.join(REPO, 'tools', 'scout', 'rules', 'flat-orient.json'),
+                 'tools/scout/remlab_tmp.py': os.path.join(REPO, 'tools', 'scout', 'remlab_tmp.py'),      # импорт селфтеста flat_orient (только stdlib): test_render_bundle_guard требует везти всё, что импортируется
                  # сторож кадров (render-qa-gate-01, 18.11): render_cycles.py импортирует frame_qa всегда; правила и классы штор — данными
                  'tools/scout/cycles_probe/frame_qa.py': os.path.join(PROBE, 'frame_qa.py'),
                  'data/flat3d/frame-qa-rules.json': os.path.join(REPO, 'data', 'flat3d', 'frame-qa-rules.json'),
