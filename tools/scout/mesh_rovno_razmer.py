@@ -35,6 +35,13 @@ import mesh_c_pose as P  # noqa: E402
 
 GUARD_SIZE = 0.03          # габарит по вершинам против карточки, по каждой стороне
 GUARD_TILT_DEG = 1.0       # низ после шага ровный
+GUARD_YAW_DEG = 2.0        # поворот в плане по вертикальным граням после шага
+GUARD_ANG_DEG = 2.0        # угол между двумя главными направлениями граней в плане: 90 ± это
+FACES_SHARE_MIN = 0.10     # доля вертикальных граней по площади: меньше — план «не измерено»
+FACES_R_MIN = 0.30         # концентрация направлений граней: меньше — круглое/без порядка, «не измерено»
+PLAN_YAW_FIX_MIN = 0.3     # меньший поворот в плане не правим (шум)
+PLAN_ANG_FIX_MIN = 0.3     # меньший скос не правим
+PLAN_ANG_FIX_MAX = 15.0    # скос больше — это форма, а не ошибка камеры: не правим, сторож скажет
 BOTTOM_SHARE = 0.75        # доля нижней грани среди нижних граней: меньше — низ неясен, не поворачиваем
 LEVEL_MIN_DEG = 0.2        # меньший наклон не поворачиваем (шум)
 STRETCH_LIMIT = 0.40       # растяжка/сжатие по оси больше (от общего равного масштаба) — форма «проверить»
@@ -71,8 +78,74 @@ def rot_to_down(n):
     return np.eye(3) + K + K @ K / (1 + float(n @ DOWN))
 
 
-def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT):
-    """Ровно → размер по вершинам v (метры). -> (M 3×3, shift, отчёт, причина отказа или ''). v' = M·v + shift."""
+def faces_dirs(v, f):
+    """Направления вертикальных граней в плане (оси x, z). -> None («не измерено»: круглое / граней мало / нет порядка) или словарь:
+    yaw — поворот главного направления к осям, градусы (−45…45); R — концентрация (0…1); a1, a2 — направления двух главных семейств граней
+    (нормаль в плане, рад) или None; ang — угол между ними, градусы (0…90), или None."""
+    v = np.asarray(v, float)
+    t = v[f]
+    cr = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    ar = np.linalg.norm(cr, axis=1) / 2
+    if ar.sum() <= 0:
+        return None
+    n = cr / np.maximum(2 * ar[:, None], 1e-18)
+    vert = np.abs(n[:, 1]) < 0.35
+    if ar[vert].sum() / ar.sum() < FACES_SHARE_MIN:
+        return None
+    w = ar[vert]
+    phi = np.arctan2(n[vert, 2], n[vert, 0])
+    z = (w * np.exp(4j * phi)).sum() / w.sum()
+    if abs(z) < FACES_R_MIN:
+        return None
+    c0 = float(np.angle(z)) / 4
+
+    def fam(c):
+        dd = np.angle(np.exp(2j * (phi - c))) / 2
+        m = np.abs(dd) < math.radians(15)
+        if w[m].sum() < 0.05 * w.sum():
+            return None
+        return c + float(np.angle((w[m] * np.exp(2j * (phi[m] - c))).sum()) / 2)
+    a1, a2 = fam(c0), fam(c0 + math.pi / 2)
+    ang = None
+    if a1 is not None and a2 is not None:
+        ang = abs(math.degrees(a2 - a1)) % 180
+        ang = min(ang, 180 - ang)
+    return {'yaw': math.degrees(c0), 'R': float(abs(z)), 'a1': a1, 'a2': a2, 'ang': ang}
+
+
+def _yaw_mat(theta):
+    c, s = math.cos(theta), math.sin(theta)
+    return np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]])
+
+
+def plan_fix(v, f):
+    """Поворот в плане по граням и снятие скоса в плане (после выравнивания низа, до масштаба по карточке).
+    -> (Y 3×3, отчёт). Y = Rот(−yaw)·A: A (2×2 в плоскости x,z) делает два направления граней перпендикулярными (ближайшая ортогональная к паре
+    направлений — минимальное искажение), Rот ставит главное направление вдоль осей. «Не измерено» (круглое, граней мало) — Y = единичная."""
+    Y = np.eye(3)
+    rep = {'в_плане': 'не измерено'}
+    d = faces_dirs(v, f)
+    if d is None:
+        return Y, rep
+    rep['в_плане'] = {'поворот_до_град': round(d['yaw'], 1), 'угол_до_град': None if d['ang'] is None else round(d['ang'], 1)}
+    if d['ang'] is not None and PLAN_ANG_FIX_MIN < abs(d['ang'] - 90) <= PLAN_ANG_FIX_MAX:
+        t1 = np.array([-math.sin(d['a1']), math.cos(d['a1'])])        # касательные: нормаль, повёрнутая на 90°
+        t2 = np.array([-math.sin(d['a2']), math.cos(d['a2'])])
+        T = np.stack([t1, t2], axis=1)
+        U, _, Vt = np.linalg.svd(T)
+        A = (U @ Vt) @ np.linalg.inv(T)
+        Y = np.array([[A[0, 0], 0, A[0, 1]], [0, 1, 0], [A[1, 0], 0, A[1, 1]]])
+        rep['скос_снят'] = True
+        d = faces_dirs(v @ Y.T, f) or d
+    if abs(d['yaw']) > PLAN_YAW_FIX_MIN:
+        Y = _yaw_mat(-math.radians(d['yaw'])) @ Y
+        rep['повернуто_в_плане'] = round(d['yaw'], 1)
+    return Y, rep
+
+
+def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=None, align_plan=True):
+    """Ровно → в плане по граням → размер по вершинам v (метры); f — грани (для плана; нет — шаг плана пропускается).
+    -> (M 3×3, shift, отчёт, причина отказа или ''). v' = M·v + shift."""
     v = np.asarray(v, float)
     rep = {'роль': role, 'габарит_было_см': [round(float(x) * 100, 1) for x in v.max(0) - v.min(0)], 'карточка_см': list(card_cm)}
     if not all(card_cm):
@@ -87,6 +160,11 @@ def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT):
     if deg >= LEVEL_MIN_DEG:
         R = rot_to_down(n)
     t = v @ R.T
+    if f is not None and align_plan:
+        Y, prep = plan_fix(t, f)
+        rep.update(prep)
+        R = Y @ R
+        t = v @ R.T
     lo, hi = t.min(0), t.max(0)
     size = hi - lo
     tgt = np.array(card_cm, float) / 100.0
@@ -109,8 +187,10 @@ def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT):
     return M, shift, rep, ''
 
 
-def check(v, card_cm):
-    """Сторож: габарит по вершинам против карточки ≤ GUARD_SIZE по каждой стороне; низ ровный ≤ GUARD_TILT_DEG. -> (ok, причина, замер)."""
+def check(v, card_cm, f=None):
+    """Сторож: габарит по вершинам против карточки ≤ GUARD_SIZE по каждой стороне; низ ровный ≤ GUARD_TILT_DEG;
+    с гранями f — ещё поворот в плане ≤ GUARD_YAW_DEG и угол между главными направлениями граней 90 ± GUARD_ANG_DEG
+    (круглое / граней мало — «не измерено», не отказ). -> (ok, причина, замер)."""
     v = np.asarray(v, float)
     size = (v.max(0) - v.min(0)) * 100
     tgt = np.array(card_cm, float)
@@ -122,6 +202,16 @@ def check(v, card_cm):
         why.append('габарит расходится с карточкой на %.1f %% (допуск %.0f %%)' % (off.max() * 100, GUARD_SIZE * 100))
     if tilt > GUARD_TILT_DEG:
         why.append('низ наклонён на %.1f° (допуск %.0f°)' % (tilt, GUARD_TILT_DEG))
+    if f is not None:
+        d = faces_dirs(v, f)
+        if d is None:
+            m['в_плане'] = 'не измерено'
+        else:
+            m['в_плане'] = {'поворот_град': round(d['yaw'], 1), 'угол_град': None if d['ang'] is None else round(d['ang'], 1)}
+            if abs(d['yaw']) > GUARD_YAW_DEG:
+                why.append('повёрнут в плане на %.1f° (допуск %.0f°)' % (d['yaw'], GUARD_YAW_DEG))
+            if d['ang'] is not None and abs(d['ang'] - 90) > GUARD_ANG_DEG:
+                why.append('прямые углы в плане стали %.1f° (допуск 90 ± %.0f°)' % (d['ang'], GUARD_ANG_DEG))
     return not why, '; '.join(why), m
 
 
@@ -180,12 +270,12 @@ def apply(src, dst, card_cm, role='', force_level=False, pack=True, stretch_limi
     with tempfile.TemporaryDirectory(prefix='rovno-razmer-') as work:
         try:
             flat, cut = flatten(src, work)
-            v, _ = P.load(flat)
+            v, faces = P.load(flat)
         except AffineNode as e:
             return {'готово': False, 'affine': True, 'причина': 'affine: %s' % e}
         except (ValueError, RuntimeError, OSError) as e:
             return {'готово': False, 'причина': 'не прочитан: %s' % e}
-        M, shift, rep, why = plan(v, card_cm, role, force_level, stretch_limit)
+        M, shift, rep, why = plan(v, card_cm, role, force_level, stretch_limit, f=faces)
         rep['масштабов_снято'] = cut
         if why:
             rep.update({'готово': False, 'причина': why})
@@ -199,7 +289,8 @@ def apply(src, dst, card_cm, role='', force_level=False, pack=True, stretch_limi
             if r.returncode:
                 rep.update({'готово': False, 'причина': 'gltfpack -cc: ' + (r.stderr + r.stdout)[:200]})
                 return rep
-        ok, why, m = check(vertices(final, work), card_cm)
+        fv, ff = P.load(flatten(final, work, keep_scale=True)[0])
+        ok, why, m = check(fv, card_cm, ff)
         rep['замер_после'] = m
         if not ok:
             rep.update({'готово': False, 'причина': 'сторож: ' + why})
@@ -273,6 +364,27 @@ def selftest():
             os.remove(b)
         r = apply(a, b, (50, 50, 50), 'пуф', pack=False)
         chk('круглое: низ неясен — не поворачиваем, файл не создан (%s)' % r.get('причина', ''), not r['готово'] and not os.path.exists(b))
+    # 5. поворот и скос в плане (T-20261211-razmer/2): камера сняла вещь вполоборота — габарит по карточке получается, а углы в плане косые
+    yawed = (v @ P.ry(30).T) @ P.rx(10).T                       # повёрнут в плане на 30° и наклонён на 10°
+    M, shift, rep, why = plan(yawed, card, f=f)
+    out = yawed @ M.T + shift
+    g_ok, g_why, g_m = check(out, card, f)
+    chk('плюс: повёрнутый на 30° ящик встал по осям, размер по карточке, сторож пропускает (%s %s)' % (g_why, g_m.get('в_плане')), M is not None and g_ok)
+    s_old = np.array(card) / 100 / ((yawed @ P.rx(-10).T).max(0) - (yawed @ P.rx(-10).T).min(0))
+    old = (yawed @ P.rx(-10).T) * s_old                         # старый порядок: ровно, масштаб по габариту повёрнутого, без поворота в плане
+    g_ok, g_why, _ = check(old, card, f)
+    chk('минус: повёрнутый на 30° ящик по старому порядку — сторож роняет (%s)' % g_why, not g_ok and 'в плане' in g_why)
+    sheared = v.copy()
+    sheared[:, 0] = sheared[:, 0] + 0.176 * sheared[:, 2]       # скос в плане: прямые углы стали ~80°
+    d0 = faces_dirs(sheared, f)
+    M, shift, rep, why = plan(sheared, card, f=f)
+    out = sheared @ M.T + shift
+    g_ok, g_why, g_m = check(out, card, f)
+    chk('скос: было угол %.1f° → стало %s, габарит по карточке, сторож пропускает (%s)' % (d0['ang'], g_m.get('в_плане'), g_why), M is not None and g_ok and abs(d0['ang'] - 90) > 5)
+    g_ok, g_why, _ = check(sheared * (np.array(card) / 100 / (sheared.max(0) - sheared.min(0))), card, f)
+    chk('минус: скошенный ящик без снятия скоса — сторож роняет (%s)' % g_why, not g_ok and 'углы в плане' in g_why)
+    sv, sf = P._sphere()
+    chk('круглое: в плане «не измерено», не поворачиваем', faces_dirs(sv, sf) is None and plan_fix(sv, sf)[0].tolist() == np.eye(3).tolist())
     print('ИТОГ: %d из %d' % (sum(ok), len(ok)))
     return 0 if all(ok) else 1
 
