@@ -440,8 +440,9 @@ def supra_options(a) -> dict | None:
 
 
 def expand_align_jobs(jobs: list[dict], variants: list[dict]) -> list[dict]:
-    """pixal3d-tex: по заданию на каждый вариант; вариантов несколько — id получает суффикс варианта (`…-fit`, `…-fit-g3`), один — id как был."""
-    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if len(variants) > 1 else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'))
+    """pixal3d-tex: по заданию на каждый вариант; вариантов несколько — id получает суффикс варианта (`…-fit`, `…-fit-g3`); один — id как был, КРОМЕ варианта со сдвигом
+    зерна (`+d<N>`, `+t<N>`): его суффикс в имени всегда, иначе повтор записал бы файл поверх прежней формы (приёмка 11.12)."""
+    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if (len(variants) > 1 or v.get('shape_seed') or v.get('tex_seed')) else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'))
             for j in jobs for v in variants]
 
 

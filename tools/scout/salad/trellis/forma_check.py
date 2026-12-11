@@ -282,16 +282,21 @@ def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -
 # ── итог ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None) -> dict:
     R = R or rules()
+    if R.get('enabled') is False:           # выключатель правила (приёмка 11.12): выключено — не «ok», а «не проверено»
+        return {'итог': 'не проверено', 'причины': [], 'не_проверено': ['проверка формы выключена правилом (forma-check.json: enabled=false)']}
     V, F = load_mesh(glb)
     diag = float(np.linalg.norm(V.max(0) - V.min(0)))
     Vn, Fn = load_mesh(glb, skip_patch=True)           # оболочка без «заплатки» задней стенки — для дыр и островов
     Vw, Fw = weld(Vn, Fn, diag * R['weld_tol'])
     rep = {'вершин': int(len(V)), 'граней': int(len(F))}
     why = []
+    unchecked = []                         # что проверить НЕ удалось: итог «не проверено», не «ok» (приёмка 11.12: пустая вырезка/нет фото/тело не измерено проходили молча)
     p = podlozhka(V, R['podlozhka'])
     if role in R['podlozhka'].get('skip_roles', []):        # у лампы широкий диск-основание — норма, не подложка
         p = dict(p, есть=False)
     rep['подложка'] = p
+    if p.get('причина'):
+        unchecked.append(f'подложка не проверена: {p["причина"]}')
     if p['есть']:
         why.append(f'подложка снизу: плита {p["ratio"]}× площади тела, толщина {p["толщина_доля_высоты"]} высоты')
     isl = islands(Vw, Fw, R['ostrova'])
@@ -311,6 +316,8 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         rep['силуэт'] = {k: v for k, v in s.items() if not k.startswith('_')}
         rep['_sil'] = s
         S = R['siluet']
+        if 'iou_допуск' not in s:
+            unchecked.append('силуэт не измерен: пустая вырезка фото или пустая модель (IoU 0,0)')
         if s.get('iou_допуск', 1) < S['iou_tol_min']:
             why.append(f'силуэт не совпадает с фото: IoU с допуском {s.get("iou_допуск")} < {S["iou_tol_min"]} (IoU {s["iou"]})')
         miss_min = S.get('miss_min_soft', S['miss_min']) if role in S.get('soft_roles', []) else S['miss_min']   # у мягкой скруглённой мебели подгонка камеры даёт тонкие полоски по краю — порог выше
@@ -340,8 +347,11 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         for p_ in fm['рябь']:
             kind = 'вмятины/волна' if p_['нормаль_мед°'] >= R['flat']['dent_med_deg'] else 'рябь'
             why.append(f'{kind} на плоской грани «{p_["сторона"]}»: нормали гуляют на {p_["нормаль_мед°"]}° (медиана; порог {R["flat"]["ryab_med_deg"]}°), грань {p_["доля_площади"]} площади — выровнять (forma_flat.py)')
-    rep['итог'] = 'огрех' if why else 'ok'
+    if not (photo_path and os.path.exists(photo_path)):
+        unchecked.append('нет фото-вырезки: силуэт против фото не сверён')
+    rep['итог'] = 'огрех' if why else ('не проверено' if unchecked else 'ok')
     rep['причины'] = why
+    rep['не_проверено'] = unchecked
     return rep
 
 
@@ -435,7 +445,7 @@ def main(argv=None) -> int:
         kadr(a.glb, a.photo, rep, a.kadr)
     rep.pop('_sil', None)
     print(json.dumps(rep, ensure_ascii=False))
-    return 0 if rep['итог'] == 'ok' else 3
+    return {'ok': 0, 'огрех': 3, 'не проверено': 4}.get(rep['итог'], 3)      # 4 = не проверено: годным не считается
 
 
 if __name__ == '__main__':

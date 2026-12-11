@@ -33,10 +33,30 @@ BIREFNET_REPO = 'ZhengPeng7/BiRefNet'
 # Ревизия закреплена полным хешем (T-46/3): без неё transformers тянет свежий код автора и исполняет его без проверки. Смена — только с пробой.
 BIREFNET_REVISION = 'e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4'
 STEPS_ALL = ('main_object',)           # необязательные шаги старой цепочки в едином модуле: только «главный предмет» (роль «стул»); «хвосты у пола» убраны — резали настоящие ножки
-STEPS_OPTIONAL = ('fill_glass', 'keep_lowest')   # шаги по роли, НЕ входят в набор по умолчанию (T-20261210-forma75): зеркало — залить стекло (вырезка съедает прозрачное, форма → шар/клин); стенка — оставить только нижнюю тумбу (ТВ на стене отдельным куском). Включаются явным steps; байты остальных товаров не меняют, CHAIN_VERSION прежний
+STEPS_OPTIONAL = ('fill_glass', 'keep_lowest')   # шаги по РОЛИ (T-20261210-forma75): включает правило rules/cutout-role-steps.json (enabled + roles); `cutout_one.make_input` по умолчанию берёт STEPS_ALL + шаги роли, `check(…, role=)` требует их в метке: зеркало — залить стекло (вырезка съедает прозрачное, форма → шар/клин); стенка — оставить только нижнюю тумбу (ТВ на стене отдельным куском). Включаются явным steps; байты остальных товаров не меняют, CHAIN_VERSION прежний
+ROLE_STEPS_RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'rules', 'cutout-role-steps.json')
+_RS = None
 PNG_KEY = 'remlab.origin'              # ключ текстовой метки внутри PNG
 PICKS = ('none', 'larger_of_two', 'left_of_two')   # шаг «главный предмет»: не резал / взят больший из пары / взят один из двух РАВНЫХ — левый
 FIELDS = ('format', 'method', 'chain_version', 'steps', 'pick', 'mask', 'code', 'photo_sha256', 'pixels_sha256', 'created')
+
+
+def step_roles(step: str) -> tuple:
+    """Роли, для которых шаг включён правилом (rules/cutout-role-steps.json: enabled + roles); выключен или правила нет — пусто."""
+    global _RS
+    if _RS is None:
+        try:
+            _RS = json.load(open(ROLE_STEPS_RULES, encoding='utf-8'))
+        except (OSError, ValueError):
+            _RS = {}
+    r = _RS.get(step) or {}
+    return tuple(r.get('roles') or ()) if r.get('enabled') else ()
+
+
+def required_steps(role: str | None) -> tuple:
+    """Шаги по роли (STEPS_OPTIONAL), которые правило включает для этой роли: именно их метка входа этой роли обязана содержать."""
+    r = ((role or '').split() or [''])[0]
+    return tuple(s for s in STEPS_OPTIONAL if r and r in step_roles(s))
 
 
 def code_version(root: str | None = None) -> str:
@@ -107,8 +127,9 @@ def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str 
             'created': now.astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
 
 
-def check(origin, allowed: list[dict] | None = None) -> list[str]:
-    """Ошибки записи происхождения (пусто = вход сделан актуальной цепочкой). Каждая — фраза для человека, без исключений."""
+def check(origin, allowed: list[dict] | None = None, role: str | None = None) -> list[str]:
+    """Ошибки записи происхождения (пусто = вход сделан актуальной цепочкой). Каждая — фраза для человека, без исключений. С `role` — ещё и шаги цепочки,
+    которые правило включает этой роли (зеркало, стенка), обязаны быть в метке: вход, вырезанный до правила, устарел (CHAIN_VERSION для остальных ролей не меняется)."""
     if not isinstance(origin, dict):
         return ['нет метки происхождения (поле origin): вход сделан не единым модулем вырезки — сделай его заново `salad/trellis/make_inputs.py`']
     errs = []
@@ -124,6 +145,9 @@ def check(origin, allowed: list[dict] | None = None) -> list[str]:
     st = origin.get('steps')
     if not isinstance(st, list) or any(s not in STEPS_ALL + STEPS_OPTIONAL for s in st):
         errs.append(f'steps={st!r}: допустимо подмножество {STEPS_ALL + STEPS_OPTIONAL}')
+    miss_steps = [s for s in required_steps(role) if isinstance(st, list) and s not in st]
+    if miss_steps:
+        errs.append(f'роль {role!r}: правило включает шаги {miss_steps}, а в метке входа их нет (steps={st!r}) — вход сделан до правила, пересчитать')
     if origin.get('pick') not in PICKS:
         errs.append(f'pick={origin.get("pick")!r}: допустимо {PICKS}')
     m = origin.get('mask')
@@ -214,13 +238,13 @@ def placeholder_png(origin: dict) -> bytes:
             + chunk(b'IDAT', zlib.compress(b'\0\0\0\0\0')) + chunk(b'IEND', b''))
 
 
-def check_png(path: str, entry: dict | None = None) -> list[str]:
+def check_png(path: str, entry: dict | None = None, role: str | None = None) -> list[str]:
     """Проверка файла входа: метка внутри PNG есть и актуальна; если дана запись товара `entry` из inputs.json — метка совпадает с её `origin`, а sha256 файла —
     с её `input_png_sha256`."""
     entry = entry or {}
     want = entry.get('origin')
     got = read_png(path)
-    errs = [f'в PNG {os.path.basename(path)}: ' + e for e in check(got)]
+    errs = [f'в PNG {os.path.basename(path)}: ' + e for e in check(got, role=role or entry.get('role'))]
     if got is not None and isinstance(want, dict) and got != want:
         errs.append(f'метка внутри PNG {os.path.basename(path)} расходится с origin в inputs.json')
     sha = entry.get('input_png_sha256')
@@ -239,7 +263,7 @@ def inputs_errors(inputs: dict, skus, inputs_dir: str | None = None) -> list[str
         if not isinstance(e, dict):
             errs.append(f'{sku}: нет записи в inputs.json')
             continue
-        errs += [f'{sku}: {x}' for x in check(e.get('origin'))]
+        errs += [f'{sku}: {x}' for x in check(e.get('origin'), role=e.get('role'))]
         if inputs_dir:
             p = os.path.join(inputs_dir, sku.replace(':', '_') + '.rgba.png')
             if os.path.exists(p):

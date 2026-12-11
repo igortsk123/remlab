@@ -437,6 +437,10 @@ vd = [T.parse_tex_variant(x) for x in ('fit', 'fit+d1', 'fit+f40+d2+t44')]
 jd = T.expand_align_jobs([{'job_id': 'a'}], vd)
 ok('вариант +d<N>: сдвиг зерна формы; по умолчанию None; в id и в задании', [v['shape_seed'] for v in vd] == [None, 1, 2] and [j['shape_seed'] for j in jd] == [None, 1, 2]
    and [j['job_id'] for j in jd] == ['a-fit', 'a-fit-d1', 'a-fit-f40-d2-t44'])
+js1 = T.expand_align_jobs([{'job_id': 'a'}], [T.parse_tex_variant('fit+d1')])
+js0 = T.expand_align_jobs([{'job_id': 'a'}], [T.parse_tex_variant('fit')])
+ok('один вариант со сдвигом зерна: суффикс в имени всегда (повтор не затирает прежнюю форму); без сдвига — id как был',
+   [j['job_id'] for j in js1] == ['a-fit-d1'] and [j['job_id'] for j in js0] == ['a'] and js1[0]['job_id'] != js0[0]['job_id'])
 ok('+d<N>: неверные значения отвергаются', all(T.parse_tex_variant(x) is None for x in ('fit+d0', 'fit+d100', 'fit+dabc', 'fit+d')))
 ok('+t<N>: неверные значения отвергаются', all(T.parse_tex_variant(x) is None for x in ('fit+t0', 'fit+t100000', 'fit+tabc', 'fit+t')))
 G0 = json.loads(json.dumps(W.COMFY_PROMPT))

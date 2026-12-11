@@ -85,7 +85,9 @@ def relief(glb: str, yaw_deg: float, R: dict, px: int = 360) -> dict:
 
 
 def expects_niches(role: str | None, name: str | None, R: dict) -> bool:
+    import re
     s = f'{role or ""} {name or ""}'.lower()
+    s = re.sub(r'\b(?:с|со|без|на)\s+(?:\w+\s+){0,2}?полк\w*', ' ', s)         # «шкаф с полками», «тумба со стеклянной полкой» — закрытая мебель, не открытый стеллаж
     return any(w in s for w in R['niche_words'])
 
 

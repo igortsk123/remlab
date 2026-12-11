@@ -247,29 +247,17 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
     return shape, info
 
 
-# Шаги по роли (T-20261210-forma75, CO.STEPS_OPTIONAL): включаются только явным steps; без них вырезка байт-в-байт прежняя.
-ROLE_STEPS_RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'rules', 'cutout-role-steps.json')   # выключатель и роли каждого шага
-_RS = None
-
-
+# Шаги по роли (T-20261210-forma75, CO.STEPS_OPTIONAL): включает правило rules/cutout-role-steps.json (make_input берёт их по умолчанию для роли) или явный steps; роли вне правила — вырезка прежняя байт-в-байт.
 def step_roles(step: str) -> tuple:
-    """Роли, для которых шаг включён правилом (rules/cutout-role-steps.json: enabled + roles); выключен/нет правила — пусто (вырезка прежняя)."""
-    global _RS
-    if _RS is None:
-        try:
-            _RS = json.load(open(ROLE_STEPS_RULES, encoding='utf-8'))
-        except (OSError, ValueError):
-            _RS = {}
-    r = _RS.get(step) or {}
-    return tuple(r.get('roles') or ()) if r.get('enabled') else ()
+    return CO.step_roles(step)
 
 
 def role_step_names(role: str | None) -> tuple:
     """Дополнительные шаги (CO.STEPS_OPTIONAL), включённые правилом для этой роли."""
-    r = ((role or '').split() or [''])[0]
-    return tuple(s for s in CO.STEPS_OPTIONAL if r in step_roles(s))
+    return CO.required_steps(role)
 
 
+GLASS_MAX_GROW = 1.5                 # заливка стекла без достройки круга не вправе увеличить маску больше чем в 2,5 раза (светлое стекло внутри рамки ~ ×1–2)
 GLASS_RGB = (176, 184, 190)      # нейтральный серо-голубой тон стекла: твёрдая панель, не «пустое»
 
 
@@ -284,15 +272,15 @@ def fill_glass(shape: Image.Image) -> tuple[Image.Image, dict]:
         return shape, {}
     holes = ndimage.binary_fill_holes(a) & ~a
     ys, xs = np.where(a)
-    hull = np.zeros(a.shape, np.uint8)
-    cv2.fillConvexPoly(hull, cv2.convexHull(np.column_stack([xs, ys]).astype(np.int32)), 1)
-    hull = hull.astype(bool)
-    arc = (hull & ~a) if a.sum() < 0.5 * hull.sum() else np.zeros_like(a)          # дуга: тело занимает меньше половины своей оболочки
-    if arc.any():
-        (cx, cy), r = cv2.minEnclosingCircle(np.column_stack([xs, ys]).astype(np.float32))
-        if np.median(np.hypot(xs - cx, ys - cy)) >= 0.9 * r:                      # дуга лежит на окружности (круглое зеркало с разрывом) — достроить круг, а не хорду
+    arc = np.zeros_like(a)
+    if ys.size > 50:                                                      # дуга (кольцо с разрывом): тело ≪ своей выпуклой оболочки и лежит на окружности
+        pts = np.column_stack([xs, ys]).astype(np.float32)
+        (cx, cy), r = cv2.minEnclosingCircle(pts)
+        dist = np.hypot(xs - cx, ys - cy)
+        hull_area = cv2.contourArea(cv2.convexHull(pts))
+        if a.sum() < 0.5 * hull_area and np.median(dist) >= 0.9 * r:       # дуга лежит на окружности: достроить КРУГ; радиус — по телу (75-й перцентиль), не по кончикам лучей
             yy, xx = np.mgrid[:a.shape[0], :a.shape[1]]
-            arc = (np.hypot(xx - cx, yy - cy) <= r) & ~a
+            arc = (np.hypot(xx - cx, yy - cy) <= float(np.percentile(dist, 75)) * 1.02) & ~a
     rgb = arr[..., :3].astype(np.float32) / 255.0
     mx, mn = rgb.max(-1), rgb.min(-1)
     light = a & (mx > 0.78) & ((mx - mn) < 0.12 * np.maximum(mx, 1e-3))
@@ -307,6 +295,8 @@ def fill_glass(shape: Image.Image) -> tuple[Image.Image, dict]:
     glass = holes | arc | inner
     if glass.sum() < 0.01 * a.sum():
         return shape, {}
+    if not arc.any() and glass.sum() > GLASS_MAX_GROW * a.sum():       # фигурная тонкая рамка (волна, солнце): «стекло» оказалось полем фона — заливка испортила бы форму, шаг молчит
+        return shape, {'fill_glass_refused': round(float(glass.sum() / a.sum()), 3)}
     arr[glass, :3] = GLASS_RGB
     arr[glass, 3] = 255
     return Image.fromarray(arr, 'RGBA'), {'fill_glass_px': int(glass.sum()), 'fill_glass_share': round(float(glass.sum() / max(1, (a | glass).sum())), 3)}
