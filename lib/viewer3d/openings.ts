@@ -11,7 +11,7 @@
 import * as THREE from "three";
 
 import type { Opening } from "@/contracts/apartment";
-import { getDoorLeafDeg, leafRotYDeg, openingIR, revealTunnelBoxes, viewRooms, VIEW_BACK_CM, type IrBackdrop, type OpeningIR, type OpeningMaterial } from "@/lib/viewer3d/opening-ir";
+import { closedLeaf, getDoorLeafDeg, leafRotYDeg, openingIR, revealTunnelBoxes, viewRooms, VIEW_BACK_CM, type IrBackdrop, type OpeningIR, type OpeningMaterial } from "@/lib/viewer3d/opening-ir";
 import { WINDOW_VIEWS, windowView } from "@/lib/viewer3d/window-views";
 
 const CM = 0.01;
@@ -232,11 +232,8 @@ export interface OpeningVisualOpts {
   wallCm?: number;
 }
 
-/** Полотно закрыто: все двери закрыты (комната без соседей), проём — вход по флагу `isEntrance`, или стена входа по прежней
- *  эвристике (`entranceOf` → `entranceWall`). */
-export function closedLeaf(o: Opening, side: string, opts: Pick<OpeningVisualOpts, "entranceWall" | "doorsClosed">): boolean {
-  return !!opts.doorsClosed || o.isEntrance === true || opts.entranceWall === side;
-}
+// «Полотно закрыто» — одно правило для 3D и прогулки, живёт в `opening-ir.ts` (T-20261211-stvorka, приёмка 306 P1-1).
+export { closedLeaf };
 
 /** Все проёмы одной стены. `openings` уже в координатах «вдоль стены от её начала». */
 export function buildOpenings(openings: Opening[], side: string, opts: OpeningVisualOpts): THREE.Group {
