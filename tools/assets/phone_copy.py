@@ -63,8 +63,44 @@ def _extents(path: str):
     return V.min(0), V.max(0)
 
 
-def verify(main: str, cand: str, r: dict, extents=_extents) -> list[str]:
-    """Автопроверка телефонной копии `cand` против основной `main` → список проблем (пусто = годна)."""
+def _lost(main: str, cand: str) -> dict:
+    import detail_guard as DG
+    return DG.lost_details(main, cand)
+
+
+def sha256_file(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def stamp(path: str, main_sha: str) -> None:
+    """sha256 основной модели — в `asset.extras.main_sha256` копии: устаревшая `-tel` (основную перенесли, копия осталась) видна сверкой. Остальное содержимое файла не меняется."""
+    js, bin_chunk = RM.parse_glb(open(path, 'rb').read())
+    js.setdefault('asset', {}).setdefault('extras', {})['main_sha256'] = main_sha
+    with open(path, 'wb') as f:
+        f.write(RM.write_glb(js, bin_chunk))
+
+
+def stamped_sha(path: str) -> str | None:
+    """Какой основной соответствует копия (None — метки нет)."""
+    js, _b = RM.parse_glb(open(path, 'rb').read())
+    return ((js.get('asset') or {}).get('extras') or {}).get('main_sha256')
+
+
+def is_fresh(main: str, phone: str) -> bool:
+    """Копия сделана от ЭТОЙ основной (метка совпадает с sha256 основной)."""
+    try:
+        return stamped_sha(phone) == sha256_file(main)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def verify(main: str, cand: str, r: dict, extents=_extents, lost=None) -> list[str]:
+    """Автопроверка телефонной копии `cand` против основной `main` → список проблем (пусто = годна). `lost` — сторож деталей (по умолчанию `detail_guard.lost_details`)."""
     probs: list[str] = []
     fm, fc = facts(main), facts(cand)
     if fc['tris'] > r['max_triangles']:
@@ -85,6 +121,10 @@ def verify(main: str, cand: str, r: dict, extents=_extents) -> list[str]:
         dev = float(max(abs(lo1 - lo0).max(), abs(hi1 - hi0).max())) / scale
         if dev > r['bbox_rel']:
             probs.append(f"габариты расходятся на {dev * 100:.2f} % (допуск {r['bbox_rel'] * 100:.2f} %)")
+    res = (lost or _lost)(main, cand)                         # тонкая ножка/ручка: габарит тот же, а пропала — сторож деталей меряет отклонение поверхности (приёмка 69, P1)
+    if res.get('потеряно'):
+        import detail_guard as DG
+        probs.append('потеряно: ' + DG.names(res))
     return probs
 
 
@@ -99,7 +139,12 @@ def _tmp_in(folder: str):
         tempfile.tempdir = old
 
 
-def make(main: str, rule_path: str | None = None, pack=None, extents=_extents, force: bool = False) -> dict:
+def tex_flags(r: dict) -> list[str]:
+    """Ключи gltfpack для текстур копии: сторона из `texture_side` + добавочные `tex_flags` правила (например `-tu color` — UASTC только для цвета)."""
+    return ['-tl', str(r['texture_side'])] + [str(x) for x in r.get('tex_flags', [])]
+
+
+def make(main: str, rule_path: str | None = None, pack=None, extents=_extents, force: bool = False, lost=None) -> dict:
     """Телефонная копия для `main`. Никогда не бросает исключение: любой сбой → телефон берёт основную, причина в `reason`."""
     out = {'main': main, 'used': 'main', 'path': main, 'phone': None, 'reason': '', 'rows': []}
     try:
@@ -124,17 +169,19 @@ def make(main: str, rule_path: str | None = None, pack=None, extents=_extents, f
             for err in r['simplify_errors']:
                 ratio = min(1.0, r['max_triangles'] * SAFETY / fm['tris'])
                 for step in range(2):                                   # второй заход — поправка доли, если gltfpack промахнулся мимо цели
-                    ok, why = pk(main, new, simplify=ratio, ktx2=True, tex_flags=('-tl', str(r['texture_side'])), error=err)
+                    ok, why = pk(main, new, simplify=ratio, ktx2=True, tex_flags=tex_flags(r), error=err)
                     if not ok or not os.path.exists(new):
                         reasons.append(f'gltfpack -se {err}: {why or "не собрал"}'[:140])
                         break
                     got = facts(new)['tris']
                     out['rows'].append({'se': err, 'доля': round(ratio, 4), 'граней': got})
                     if got <= r['max_triangles']:
-                        probs = verify(main, new, r, extents)
+                        probs = verify(main, new, r, extents, lost)
                         if probs:
                             reasons.append('проверка: ' + '; '.join(probs))
                             break
+                        out['main_sha256'] = sha256_file(main)
+                        stamp(new, out['main_sha256'])
                         os.replace(new, dst)
                         out.update(used='phone', path=dst, reason='', **{'phone_tris': got, 'phone_bytes': os.path.getsize(dst)})
                         return out

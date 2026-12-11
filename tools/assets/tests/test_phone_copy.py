@@ -93,6 +93,7 @@ def fake_pack(src, dst, simplify=0.0, ktx2=True, tex_flags=(), error=None, **kw)
         return False, 'упаковщик отказал'
     shutil.copyfile(f, dst)
     FAKE['вызовов'] += 1
+    FAKE['флаги'] = list(tex_flags)
     return True, ''
 
 
@@ -175,6 +176,47 @@ os.remove(PC.phone_path(GOOD, PC.rule(RLOW))) if os.path.exists(PC.phone_path(GO
 shutil.copyfile(GOOD, dst)
 res = PC.make(MAIN, rule_path=RLOW, pack=lambda *a, **k: (False, 'нет'), extents=ext_fake)
 ok('отказ убирает чужую старую -tel', not os.path.exists(dst), str(res))
+
+# ——— приёмка 69, P1: тонкая ножка. Габарит тот же, граней/частей/материалов столько же — ловит только сторож деталей ———
+def table(div: int, legs: int):
+    top = trimesh.creation.box(extents=(1.0, 0.04, 0.6))
+    for _ in range(div):
+        top = top.subdivide()
+    top.apply_translation((0.0, 0.72, 0.0))
+    parts = [top]
+    for i, (x, z) in enumerate([(-0.48, -0.28), (0.48, -0.28), (-0.48, 0.28), (0.48, 0.28)][:legs]):
+        lg = trimesh.creation.box(extents=(0.015, 0.70, 0.015))
+        lg.apply_translation((x, 0.35, z))
+        parts.append(lg)
+    return trimesh.util.concatenate(parts)
+
+
+TMAIN = scene_glb(os.path.join(TMP, 'table.glb'), [(table(5, 4), 'wood', [180, 140, 90, 255])])
+T4 = scene_glb(os.path.join(TMP, 'table4.glb'), [(table(3, 4), 'wood', [180, 140, 90, 255])])
+T3 = scene_glb(os.path.join(TMP, 'table3.glb'), [(table(3, 3), 'wood', [180, 140, 90, 255])])
+ok('стол: основная тяжелее предела, копии легче', PC.facts(TMAIN)['tris'] > LIMIT >= max(PC.facts(T4)['tris'], PC.facts(T3)['tris']), str((PC.facts(TMAIN), PC.facts(T4), PC.facts(T3))))
+ok('стол: у копий та же ось/части/материалы — прежние проверки ножку не видят', not [p for p in PC.verify(TMAIN, T3, PC.rule(RLOW), lost=lambda a, b: {'потеряно': []}) if 'частей' in p or 'материалов' in p or 'габарит' in p])
+tdst = PC.phone_path(TMAIN, PC.rule(RLOW))
+FAKE['файл'], FAKE['вызовов'] = T3, 0
+res = PC.make(TMAIN, rule_path=RLOW, pack=fake_pack)
+ok('стол с 4 ножками 1,5 см, копия без одной: отказ «потеряно», телефон = основная, -tel нет',
+   res['used'] == 'main' and res['path'] == TMAIN and 'потеряно' in res['reason'] and not os.path.exists(tdst), str(res))
+FAKE['файл'], FAKE['вызовов'] = T4, 0
+res = PC.make(TMAIN, rule_path=RLOW, pack=fake_pack)
+ok('стол с 4 ножками, копия с 4 ножками: принята', res['used'] == 'phone' and os.path.exists(tdst), str(res))
+ok('sha256 основной записан в extras копии, копия «свежая»', PC.stamped_sha(tdst) == PC.sha256_file(TMAIN) == res.get('main_sha256') and PC.is_fresh(TMAIN, tdst), str(res))
+ok('копия остаётся читаемой после метки (части, материалы, грани те же)', (PC.facts(tdst)['parts'], PC.facts(tdst)['materials'], PC.facts(tdst)['tris']) == (PC.facts(T4)['parts'], PC.facts(T4)['materials'], PC.facts(T4)['tris']))
+ok('устаревшая копия видна: другая основная — метка не совпадает', not PC.is_fresh(MAIN, tdst))
+ok('копия без метки — не «свежая»', not PC.is_fresh(TMAIN, T4) and PC.stamped_sha(T4) is None)
+ok('sha256 основной копией не меняется (основная цела)', PC.sha256_file(TMAIN) == res['main_sha256'])
+# ключи текстур — из правила
+FAKE['файл'] = T4
+PC.make(TMAIN, rule_path=RLOW, pack=fake_pack)
+ok('tex_flags: без поля — только сторона текстуры', FAKE['флаги'] == ['-tl', '2048'], str(FAKE['флаги']))
+PC.make(TMAIN, rule_path=write_rule('tf.json', max_triangles=LIMIT, tex_flags=['-tu', 'color']), pack=fake_pack)
+ok('tex_flags: ключи из rt-phone.json доходят до упаковщика', FAKE['флаги'] == ['-tl', '2048', '-tu', 'color'], str(FAKE['флаги']))
+if os.path.exists(tdst):
+    os.remove(tdst)
 
 # ——— настоящий gltfpack на малой модели ———
 GP = RM.GLTFPACK if os.path.exists(RM.GLTFPACK) else shutil.which('gltfpack')
