@@ -16138,7 +16138,9 @@ function quizPick(rule, answers, available, styleColours){
 <!-- ЛИСТАЛКА СОТНИ BEGIN (T-20261209-a4-noch Н1; владелец TG 3910/4244/4417): листы по одному — стрелки, ← →, свайп, номер листа и «Все листы»; рядом с нашим планом
      (ВЕКТОР, SVG страницы, не снимок) — исходный лист; нажатие на кнопку «на весь экран» — масштаб колесом/щипком и перетаскивание, остаётся чётким.
      Список листов — `sheets.json` рядом со страницей (его пишет `tools/flat3d/sotnya-sheets.mjs`); нет файла или листа в нём — этого блока на странице нет.
-     Выключатели — `tools/scout/rules/tur-ekran.json` (`pager`, `sheet_beside`, `plan_zoom`) -->
+     МЕБЕЛЬ НА ПЛАНЕ (T-20261211-mebel-knopka, владелец TG 5188): над векторным планом две кнопки «С мебелью | Без мебели» — мебель (в том числе сантехника и кухня: один слой
+     `[data-tr-furn]`) прячется классом `pg-nofur` на `#flatRooms`, а не пересборкой плана: стены, двери, окна, названия и площади остаются на тех же местах. Выбор держится при листании.
+     Выключатели — `tools/scout/rules/tur-ekran.json` (`pager`, `sheet_beside`, `plan_zoom`, `mebel_knopka`) -->
 <style>
 #pgBar{display:none;align-items:center;gap:6px;box-sizing:border-box;max-width:1180px;margin:32px auto 0;justify-content:center;flex-wrap:wrap;position:relative;padding:0 0 calc(12px + env(safe-area-inset-bottom,0px));font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#292524}
 #pgBar.on{display:flex}
@@ -16155,6 +16157,12 @@ function quizPick(rule, answers, available, styleColours){
 @media(min-width:701px){.pg-src .pg-win{display:flex;align-items:center;justify-content:center;height:640px}.pg-our #flatRooms>svg{height:640px;max-height:none!important}}
 .pg-two .pg-col{min-width:0}
 .pg-cap{margin:0 0 8px;font-size:14px;font-weight:400;color:#6d655e}
+@media(min-width:701px){.pg-cap{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}}
+.pg-fur{display:flex;gap:6px}
+.pg-fur[hidden]{display:none}
+.pg-fur button{white-space:nowrap;min-height:44px;box-sizing:border-box;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-weight:600;font-size:14px;padding:0 16px;cursor:pointer}
+.pg-fur button.on{background:#292524;color:#fff;border-color:#292524}
+#flatRooms.pg-nofur [data-tr-furn],#flatRooms.pg-nofur [data-tr-furn-tip],#flatRooms.pg-nofur [data-tr-furn-legend],#pgZoom.pg-nofur [data-tr-furn],#pgZoom.pg-nofur [data-tr-furn-tip]{display:none}
 .pg-img{display:block;max-width:100%;max-height:100%;border-radius:12px;cursor:zoom-in}
 .pg-seg{display:none;gap:6px;margin:0 0 10px}
 .pg-seg button{flex:1;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-weight:600;font-size:14px;padding:10px 8px;cursor:pointer}
@@ -16164,7 +16172,7 @@ function quizPick(rule, answers, available, styleColours){
 /* заголовок карточки не нужен: «Планировка» уже стоит на кнопке (телефон) и над правой колонкой (ПК); лист без картинки на телефоне кнопок не имеет — там заголовок остаётся */
 #screen-plan .panel:has(#pgTwo:not(.nosrc)) #flatTitle{display:none}
 @media(min-width:701px){#screen-plan .panel:has(#pgTwo) #flatTitle{display:none}}
-@media(max-width:700px){.pg-two{grid-template-columns:minmax(0,1fr)}.pg-seg{display:flex}.pg-two[data-v="our"] .pg-src,.pg-two[data-v="src"] .pg-our{display:none}.pg-cap{display:none}.pg-img{width:100%;max-height:none}.pg-two>#planFoot{grid-column:1}.pg-two[data-v="src"] #planFoot>p{display:none}#pgBar a{position:static;flex-basis:100%;height:36px}}
+@media(max-width:700px){.pg-two{grid-template-columns:minmax(0,1fr)}.pg-seg{display:flex}.pg-two[data-v="our"] .pg-src,.pg-two[data-v="src"] .pg-our{display:none}.pg-cap{display:none}.pg-our .pg-cap{display:block;margin:0}.pg-our .pg-cap>span{display:none}.pg-fur{margin:0 0 10px}.pg-fur button{flex:1}.pg-img{width:100%;max-height:none}.pg-two>#planFoot{grid-column:1}.pg-two[data-v="src"] #planFoot>p{display:none}#pgBar a{position:static;flex-basis:100%;height:36px}}
 #pgGrid{position:fixed;inset:0;z-index:9400;overflow:auto;overscroll-behavior:contain;background:#faf7f3;color:#292524;font:600 14px/1.2 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 #pgGrid .pgGH{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:1400px;margin:0 auto;padding:10px 16px;box-sizing:border-box;background:#faf7f3;font-size:18px}
 #pgGrid .pgGH button{width:44px;height:44px;border-radius:50%;border:1px solid #e4dbd1;background:#fff;color:#292524;font-size:20px;line-height:1;cursor:pointer}
@@ -16181,19 +16189,50 @@ function quizPick(rule, answers, available, styleColours){
 #pgZoom .pgZB button{width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#292524;font-size:24px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.2);cursor:pointer}
 #pgZoom .pgZL{position:absolute;left:0;top:0;width:240px;height:240px;border-radius:50%;overflow:hidden;background:#fff;border:3px solid #fff;box-shadow:0 6px 24px rgba(0,0,0,.28);pointer-events:none;display:none;will-change:transform}
 #pgZoom .pgZL svg{cursor:none}
+#pgZoom .pgZF{position:absolute;left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom));margin:0}
+#pgZoom.pgZP>svg{height:calc(100% - 76px - env(safe-area-inset-bottom,0px))}   /* план вписан над кнопками, а не под ними (директор 11.12): низ плана их не закрывает */
+#pgZoom .pgZF button{box-shadow:0 2px 10px rgba(0,0,0,.2);border-color:#fff}
+#pgZoom .pgZF button.on{border-color:#292524}
 #pgZoom .pgZT{position:absolute;left:12px;top:max(14px,env(safe-area-inset-top));padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.9);font:600 13px/1.2 system-ui,sans-serif;color:#292524}
 </style>
 <script>
 (function(){
   'use strict';
-  var RU=Object.assign({pager:true,sheet_beside:true,plan_zoom:true},window.__TOUR_EKRAN||{});
+  var RU=Object.assign({pager:true,sheet_beside:true,plan_zoom:true,mebel_knopka:true},window.__TOUR_EKRAN||{});
   var en=function(){ return typeof LANG==='string'&&LANG==='en'; };
   var T=function(ru,e){ return en()?e:ru; };
   var $=function(id){ return document.getElementById(id); };
+  // МЕБЕЛЬ НА ПЛАНЕ: выбор — в адресе (`?mebel=0` — без мебели; по умолчанию «С мебелью»): листалка и «Все листы» переносят остальные параметры адреса, поэтому он держится при листании
+  // (хранилище страницы у каждого листа своё — `trial:t41-<лист>:`, там выбор не пережил бы переход)
+  function furOn(){ return pgFurnOn(location.search); }
+  function furHas(){ return !!document.querySelector('#flatRooms svg [data-tr-furn] [data-furn]'); }   // на листе мебели нет — кнопок нет
+  function furApply(){
+    var on=furOn(), has=furHas();
+    [$('flatRooms'),$('pgZoom')].forEach(function(n){ if(n)n.classList.toggle('pg-nofur',has&&!on); });
+    var z=$('pgZoom'); if(z)z.classList.toggle('pgZP',has&&!!z.querySelector('.pgZF'));   // кнопки видны — место под ними занято, план вписан выше
+    Array.prototype.forEach.call(document.querySelectorAll('.pg-fur'),function(g){
+      g.hidden=!has;
+      Array.prototype.forEach.call(g.children,function(b){ var v=(b.getAttribute('data-fur')==='1')===on; b.classList.toggle('on',v); b.setAttribute('aria-pressed',v?'true':'false'); });
+    });
+  }
+  function furSet(on){ var q=pgFurnSearch(location.search,on); history.replaceState(history.state,'',location.pathname+q+location.hash); furApply(); }
+  function furBar(extra){
+    var g=document.createElement('div'); g.className='pg-fur'+(extra?' '+extra:''); g.setAttribute('role','group'); g.setAttribute('aria-label',T('Мебель на плане','Furniture on the plan')); g.hidden=true;
+    [[true,T('С мебелью','With furniture')],[false,T('Без мебели','No furniture')]].forEach(function(d){
+      var b=document.createElement('button'); b.type='button'; b.textContent=d[1]; b.setAttribute('data-fur',d[0]?'1':'0'); b.addEventListener('click',function(){ furSet(d[0]); }); g.appendChild(b);
+    });
+    return g;
+  }
+  function furInit(){   // кнопки — в строке над планом (справа от «Планировка»); план перерисовывается (правка площади, комнаты) — класс и кнопки пересчитываются
+    var cap=document.querySelector('.pg-our .pg-cap'), fr=$('flatRooms'); if(!RU.mebel_knopka||!cap||!fr||cap.querySelector('.pg-fur'))return;
+    cap.appendChild(furBar('')); if(window.MutationObserver)new MutationObserver(furApply).observe(fr,{childList:true}); furApply();
+  }
   // PURE BEGIN — чистые функции (тест достаёт блок из страницы как есть)
   function pgNeighbour(list,id,step){ var i=-1; for(var k=0;k<list.length;k++){ if(list[k].id===id){ i=k; break; } } var j=i+step; return i<0||j<0||j>=list.length?null:list[j]; }
   function pgUrl(search,hash,id){ var q=new URLSearchParams(search); q.set('p',id); q.delete('vse'); return '?'+q.toString()+(hash||''); }
   function pgGridUrl(search,hash,on){ var q=new URLSearchParams(search); if(on)q.set('vse','1'); else q.delete('vse'); return '?'+q.toString()+(hash||''); }
+  function pgFurnOn(search){ return new URLSearchParams(search).get('mebel')!=='0'; }   // «С мебелью» — по умолчанию; в адресе только «без мебели»
+  function pgFurnSearch(search,on){ var q=new URLSearchParams(search); if(on)q.delete('mebel'); else q.set('mebel','0'); var s=q.toString(); return s?'?'+s:''; }
   function pgPlanImg(x){ return (x.list||'../img/'+x.id+'-list.jpg').replace(/-list\.jpg$/,'-plan.jpg'); }
   function pgSwipe(dx,dy,dt){ return dt<700&&Math.abs(dx)>=70&&Math.abs(dy)<=Math.abs(dx)*0.5?(dx<0?1:-1):0; }   // влево — следующий лист (+1), вправо — прежний (−1)
   function pgFit(vb,cw,ch){ var sc=Math.min(cw/vb[2],ch/vb[3]); return {sc:sc,ox:(cw-vb[2]*sc)/2,oy:(ch-vb[3]*sc)/2}; }
@@ -16309,10 +16348,11 @@ function quizPick(rule, answers, available, styleColours){
       ls.setAttribute('viewBox',c.join(' ')); lens.style.display='block'; lens.style.transform='translate('+(lp.x-120)+'px,'+(lp.y-120)+'px)';
     };
     bk.appendChild(lens); bk.appendChild(bb);
-    bk.addEventListener('pointerdown',function(e){ if(e.target.closest('.pgZB'))return; bk.setPointerCapture(e.pointerId); P.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(P.size===2){ var a=Array.from(P.values()); d0=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); } });
+    if(kind==='plan'&&RU.mebel_knopka)bk.appendChild(furBar('pgZF'));   // те же две кнопки и на весь экран (выбор общий)
+    bk.addEventListener('pointerdown',function(e){ if(e.target.closest('.pgZB,.pgZF'))return; bk.setPointerCapture(e.pointerId); P.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(P.size===2){ var a=Array.from(P.values()); d0=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); } });
     bk.addEventListener('pointerleave',function(){ lp=null; lensAt(); });
     bk.addEventListener('pointermove',function(e){
-      lp=e.pointerType==='mouse'&&!e.target.closest('.pgZB')?{x:e.clientX,y:e.clientY}:null;
+      lp=e.pointerType==='mouse'&&!e.target.closest('.pgZB,.pgZF')?{x:e.clientX,y:e.clientY}:null;
       var p=P.get(e.pointerId); if(!p){ lensAt(); return; } var dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY; var s=size();
       if(P.size>=2){ var a=Array.from(P.values()), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); if(d0>0)zoomBy(d/d0,(a[0].x+a[1].x)/2,(a[0].y+a[1].y)/2); d0=d; return; }
       moved+=Math.abs(dx)+Math.abs(dy); apply(pgPan(vb,dx,dy,s[0],s[1]));
@@ -16320,11 +16360,11 @@ function quizPick(rule, answers, available, styleColours){
     var up=function(e){ P.delete(e.pointerId); if(P.size<2)d0=0; lensAt(); };
     bk.addEventListener('pointerup',up); bk.addEventListener('pointercancel',up);
     bk.addEventListener('wheel',function(e){ e.preventDefault(); zoomBy(Math.exp(-e.deltaY*0.0016),e.clientX,e.clientY); },{passive:false});
-    bk.addEventListener('dblclick',function(e){ if(e.target.closest('.pgZB'))return; var k=base[2]/vb[2]; if(k>1.05)apply(base.slice()); else zoomBy(2.5,e.clientX,e.clientY); });
+    bk.addEventListener('dblclick',function(e){ if(e.target.closest('.pgZB,.pgZF'))return; var k=base[2]/vb[2]; if(k>1.05)apply(base.slice()); else zoomBy(2.5,e.clientX,e.clientY); });
     var esc=function(e){ if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(); } };
     function close(){ bk.remove(); document.removeEventListener('keydown',esc,true); }
     document.addEventListener('keydown',esc,true);
-    document.body.appendChild(bk);
+    document.body.appendChild(bk); furApply();
   }
   // ПАНЕЛЬ ПЛАНА: слева «Исходный лист», справа «Планировка» (на телефоне — переключатель из этих двух кнопок, TG 4575/4576)
   function mount(){
@@ -16355,7 +16395,7 @@ function quizPick(rule, answers, available, styleColours){
   function start(j){
     if(!j||!Array.isArray(j.sheets)||!PL)return;
     cur=null; j.sheets.forEach(function(x){ if(x&&x.id===PL)cur=x; }); if(!cur)return;
-    S=j; bar(); keys(); mount(); warm(); if(new URLSearchParams(location.search).has('vse'))gridShow();
+    S=j; bar(); keys(); mount(); furInit(); warm(); if(new URLSearchParams(location.search).has('vse'))gridShow();
     window.__pager={go:go,state:function(){ return {id:PL,n:S.sheets.length,i:S.sheets.indexOf(cur)+1}; }};
   }
   if(RU.pager&&PL){ fetch('sheets.json',{cache:'no-cache'}).then(function(r){ return r.ok?r.json():null; }).then(start).catch(function(){}); }
