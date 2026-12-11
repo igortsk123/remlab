@@ -123,6 +123,10 @@ def proverki(tmp):
         sel = PC.select(units, tolko + [lishnee], str(REPO))
         check(len(sel) > len(PC.ALWAYS) + 1, 'вместе с %s — обычный отбор проверок' % lishnee, len(sel))
     check(os.path.isfile(REPO / PC.PROMPTY_TEST), 'быстрый тест на месте')
+    # T-20261211-snimok-238: замена Opus передаёт zhivoy_set sha256 нового текста (--prompt-sha), без него включатель стопорит смену PROMPT.md
+    ps = (REPO / 'tools/ops/prompt_swap.py').read_text(encoding='utf-8')
+    check("if kto == 'opus':" in ps and "'--prompt-sha', P['sha256']" in ps, 'prompt_swap передаёт --prompt-sha для Opus')
+    check("'--prompt-sha'" in (REPO / 'tools/ops/zhivoy_set.py').read_text(encoding='utf-8'), 'zhivoy_set знает --prompt-sha')
 
 
 if __name__ == '__main__':

@@ -281,3 +281,55 @@ def test_nastoyashchij_dogovor_na_podstavnom_snimke(tmp_path, monkeypatch, capsy
         assert changed
         a += ['--menyayu', ','.join(changed)]
     assert ZS.main(a) == kod, capsys.readouterr().out
+
+
+# ── защита промпта чтения (T-20261211-snimok-238): откат промпта сборкой/включением — СТОП ──
+
+PROMPT = ZS.PROMPT_V_SNIMKE
+TEKST_NOVYJ = 'промпт v-новый\n'
+
+
+@pytest.fixture
+def vor_prompt(tmp_path, monkeypatch):
+    """мир как vor, но в обоих снимках есть промпт чтения, в кандидате — другой текст (откат или замена); временные папки, живой ZHIVOY не трогаем"""
+    monkeypatch.delenv('ZHIVOY_FILE', raising=False)
+    monkeypatch.setattr(ZS.SD, 'proverit', lambda **kw: {'rc': 0, 'oshibki': [], 'ne_prochitano': [], 'zametki': [], 'snimok': None})
+    v = tmp_path / 'voronka'
+    sha_old = mk_snap(v / OLD, dict(OBSHCHIE, **{'a.py': 'x = 1\n', PROMPT: 'промпт v-прежний\n'}))
+    sha_new = mk_snap(v / NEW, dict(OBSHCHIE, **{'a.py': 'x = 1\n', PROMPT: TEKST_NOVYJ}))
+    (v / 'ZHIVOY').write_text('%s\n%s\n' % (OLD, sha_old), encoding='utf-8')
+    return {'v': v, 'sha_old': sha_old, 'sha_new': sha_new, 'ptr': v / 'ZHIVOY', 'jr': v / 'ZHIVOY-ZHURNAL.md'}
+
+
+def test_prompt_drugoj_bez_klyucha_otkaz_nazyvaet_fajl(vor_prompt, capsys):
+    assert ZS.main(vkl_args(vor_prompt, '--zapis', menyayu=PROMPT)) == 1       # файл назван в --menyayu — раньше этого хватало
+    out = capsys.readouterr().out
+    assert 'СТОП' in out and PROMPT in out and 'не задан' in out
+    assert ne_zapisano(vor_prompt)
+
+
+def test_prompt_verhnyj_sha_prohodit(vor_prompt, capsys):
+    sha = hashlib.sha256(TEKST_NOVYJ.encode('utf-8')).hexdigest()
+    assert ZS.main(vkl_args(vor_prompt, '--zapis', '--prompt-sha', sha, menyayu=PROMPT)) == 0, capsys.readouterr().out
+    assert vor_prompt['ptr'].read_text(encoding='utf-8') == '%s\n%s\n' % (NEW, vor_prompt['sha_new'])
+
+
+def test_prompt_neverny_sha_otkaz(vor_prompt, capsys):
+    sha = hashlib.sha256('промпт v-прежний\n'.encode('utf-8')).hexdigest()    # sha ЖИВОГО текста — не того, что в кандидате
+    assert ZS.main(vkl_args(vor_prompt, '--zapis', '--prompt-sha', sha, menyayu=PROMPT)) == 1
+    out = capsys.readouterr().out
+    assert PROMPT in out and 'другой' in out
+    assert ne_zapisano(vor_prompt)
+
+
+def test_prompt_klyuch_ne_nuzhen_esli_prompt_ne_menyaetsya(vor, capsys):
+    assert ZS.main(vkl_args(vor, '--zapis')) == 0, capsys.readouterr().out      # в мире vor промпта в снимках нет — прежнее поведение
+
+
+def test_prompt_propal_v_kandidate_otkaz(vor_prompt, capsys):
+    os.replace(vor_prompt['v'] / NEW / PROMPT, vor_prompt['v'] / NEW / 'drugoe.md')
+    sha = _sums(vor_prompt['v'] / NEW)
+    a = vkl_args(vor_prompt, '--zapis', menyayu='drugoe.md,' + PROMPT)
+    a[a.index('--sha') + 1] = sha
+    assert ZS.main(a) == 1
+    assert 'файла нет' in capsys.readouterr().out

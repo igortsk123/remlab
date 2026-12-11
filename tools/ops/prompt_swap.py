@@ -297,6 +297,8 @@ def zamena(a):
         cmd = [a.py, '-I', os.path.join(repo, 'tools/ops/zhivoy_set.py'), 'vkl', '--snap', snap_arg, '--sha', Z.sha_file(os.path.join(dest, 'SHA256SUMS')),
                '--otkat-snap', zhivoj_kak_v_ukazatele, '--otkat-sha', zhivoj_sha, '--menyayu', ','.join(nashi), '--repo', overlay,
                '--osnovanie', a.osnovanie.strip() or 'сухой прогон', '--voronka', voronka, '--pointer', pointer, '--journal', journal]
+        if kto == 'opus':
+            cmd += ['--prompt-sha', P['sha256']]                       # замена заявлена: sha256 нового текста; без него zhivoy_set видит откат промпта и стопорит
         return zapusk(cmd + (['--zapis'] if zapis else []), 'zhivoy_set')
 
     if nashi:
