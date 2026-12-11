@@ -2088,6 +2088,10 @@ function tr3dBar(){
   head.parentNode.insertBefore(box,head.nextSibling);
 }
 // TR 3D END
+// У КАЖДОЙ КОМНАТЫ — СВОЙ ВАРИАНТ (Codex ход 55): комната без варианта мебели получала чужие товары, адрес и «Фото». Ей — пустой вариант
+// этой комнаты: окно, адрес «#v=», 3D и «назад» идут обычным путём, в шторке — «пока нет товаров»
+function trOwnVariants(vs, geo){ const have=new Set((vs||[]).map(roomIdOf));
+  return (vs||[]).concat(Object.keys(geo||{}).filter(id=>!have.has(id)).map(id=>({id:'bare-'+id, room_id:id, title:'', style:'', items:[], decor:[]}))); }
 function trialSetup(){
   document.body.classList.add('trial');
   if(!D.trial.goods)document.body.classList.add('tr-nogoods');   // старая сборка без товаров — прежний вид без цен и фото (T-20261110-25)
@@ -2099,6 +2103,7 @@ function trialSetup(){
   // стиль, для которого товаров не нашлось, в комнате с другими обставленными стилями — не показываем (выбирать в нём нечего)
   const full=new Set((D.variants||[]).filter(v=>(v.items||[]).length).map(roomIdOf));
   D.variants=(D.variants||[]).filter(v=>(v.items||[]).length||v.pending||v.furniture_state==='pending'||!full.has(roomIdOf(v)));
+  if(vidOdin())D.variants=trOwnVariants(D.variants, D.rooms_geo);
   (D.variants||[]).forEach(v=>{if(varRefused(v)){v.items=[]; v.decor=[];}});   // отказ по комнате: сцена пустая, даже если у варианта остались предметы
   // ковёр — плита (в данных витрины высота 1 см, только для расчёта сцены); сборка задания даёт высоту товара (60 см) — сцена ставила
   // прозрачный короб 3×2 м поверх столика (T-20261109-20/3)
@@ -4744,7 +4749,8 @@ function areaBind(svg){
 // комнаты была одним куском. Комната так мала, что и 44×44 больше этой доли, — правка только по площади с ✎, название открывает 3D
 // (`only`); если вокруг 44×44 не остаётся и AREA_F.free ни в одну сторону, зона сжимается к самой строке площади (она нажимается и вне зоны).
 // Прозрачный прямоугольник лежит ПОД подписями (чужая подпись остаётся своей). Свой `onclick` — чтобы палец считал зону нажимаемой и не
-// отдавал нажатие комнате (само нажатие забирает `areaBind`). Все размеры — px на экране
+// отдавал нажатие комнате (само нажатие забирает `areaBind`). Зона не выходит за контур СВОЕЙ комнаты (`areaFit`, Codex ход 55): иначе
+// нажатие у соседа открывало бы правку чужой площади. Все размеры — px на экране
 const AREA_HIT=44, AREA_PAD=10, AREA_F={w:64,h:56,pad:24,share:0.6,free:12};
 function areaBox(b,R,name,finger,A){
   const mid=(c,len,from,to)=>to-from>=len?Math.max(from+len/2,Math.min(to-len/2,c)):(from+to)/2;
@@ -4765,6 +4771,32 @@ function areaBox(b,R,name,finger,A){
   const q=rw-AREA_HIT<F.free&&rh-AREA_HIT<F.free?fit(Math.min(AREA_HIT,own.r-own.l),Math.min(AREA_HIT,own.b-own.t),AREA_HIT,AREA_HIT):{w:AREA_HIT,h:AREA_HIT};
   return place(q.w,q.h,own,true,true);
 }
+// из прямоугольников внутри контура `P`, задевающих подпись `b`: тот, где зоне ближе всего к 44×44, потом больше подписи в зоне, потом
+// крупнее и с наименьшим сдвигом от желаемой `q`. Стороны — по вершинам контура, краям `q` и подписи. Некуда — null (нажимается подпись)
+function areaFit(q,b,P){
+  const lim=(v,lo,hi)=>Math.max(lo,Math.min(hi,v)), e=0.5;
+  const cand=(i,lo,len,own)=>[...new Set(P.map(p=>lim(p[i],lo-len,lo+2*len)).concat(lo,lo+len,own))].sort((x,y)=>x-y);
+  const xs=cand(0,q.l,q.w,[b.left,b.right]), ys=cand(1,q.t,q.h,[b.top,b.bottom]);
+  const crosses=(a,c,x0,y0,x1,y1)=>{ let t0=0, t1=1; const dx=c[0]-a[0], dy=c[1]-a[1];   // сторона контура заходит внутрь прямоугольника
+    for(const [p,r] of [[-dx,a[0]-x0],[dx,x1-a[0]],[-dy,a[1]-y0],[dy,y1-a[1]]]){
+      if(!p){ if(r<=0)return false; continue; }
+      if(p<0)t0=Math.max(t0,r/p); else t1=Math.min(t1,r/p);
+      if(t0>=t1)return false; }
+    return true; };
+  const inside=(x,y)=>P.reduce((n,a,i)=>{const c=P[(i+1)%P.length]; return (a[1]>y)!==(c[1]>y)&&x<a[0]+(y-a[1])*(c[0]-a[0])/(c[1]-a[1])?!n:n;},false);
+  let best=null, key=null;
+  for(let i=0;i<xs.length;i++)for(let j=i+1;j<xs.length;j++){
+    const x0=xs[i], x1=xs[j]; if(x1-x0<=2*e||x1<=b.left||x0>=b.right)continue;
+    for(let k=0;k<ys.length;k++)for(let n=k+1;n<ys.length;n++){
+      const y0=ys[k], y1=ys[n]; if(y1-y0<=2*e||y1<=b.top||y0>=b.bottom)continue;
+      const w=Math.min(q.w,x1-x0), h=Math.min(q.h,y1-y0), l=lim(q.l,x0,x1-w), t=lim(q.t,y0,y1-h);
+      const over=Math.max(0,Math.min(l+w,b.right)-Math.max(l,b.left))*Math.max(0,Math.min(t+h,b.bottom)-Math.max(t,b.top)); if(!over)continue;
+      const now=[Math.min(w,AREA_HIT)*Math.min(h,AREA_HIT), over, w*h, -Math.abs(l-q.l)-Math.abs(t-q.t)];
+      if(key){const d=now.findIndex((v,m)=>Math.abs(v-key[m])>1e-6); if(d<0||now[d]<key[d])continue;}
+      if(!inside((x0+x1)/2,(y0+y1)/2)||P.some((a,m)=>crosses(a,P[(m+1)%P.length],x0+e,y0+e,x1-e,y1-e)))continue;
+      best={l,t,w,h}; key=now; } }
+  return best;
+}
 function areaZones(svg){
   const m=svg.getScreenCTM&&svg.getScreenCTM(); if(!m||!m.a||!svg.clientWidth)return;   // план скрыт — позовёт ResizeObserver
   const finger=!!(window.matchMedia&&window.matchMedia('(hover:none)').matches);
@@ -4774,12 +4806,12 @@ function areaZones(svg){
     const r=t.__room; if(!r||t.getAttribute('display')==='none')return;
     const n=t.__name, name=n&&n!==t&&n.getAttribute('display')!=='none'?n.getBoundingClientRect():null;
     const P=r.poly&&r.poly.length>=3?r.poly:null, A=(P?Math.abs(P.reduce((s,p,i)=>{const o=P[(i+1)%P.length]; return s+p[0]*o[1]-o[0]*p[1];},0))/2:r.w*r.d)*m.a*m.d;
-    const q=areaBox(t.getBoundingClientRect(),{l:r.x*m.a+m.e,t:r.y*m.d+m.f,r:(r.x+r.w)*m.a+m.e,b:(r.y+r.d)*m.d+m.f},name,finger,A);
+    const b=t.getBoundingClientRect(), q=areaBox(b,{l:r.x*m.a+m.e,t:r.y*m.d+m.f,r:(r.x+r.w)*m.a+m.e,b:(r.y+r.d)*m.d+m.f},name,finger,A);
     if(n&&n!==t){if(finger&&!q.only&&!n.hasAttribute('data-tr-ic'))n.setAttribute('data-area-name',t.getAttribute('data-area')); else n.removeAttribute('data-area-name');}   // пальцем название — тоже правка, если комната не тесная
-    const S=finger&&svg.getBoundingClientRect&&svg.getBoundingClientRect();   // за краем картинки зона не нажимается — сдвигаем внутрь
-    if(S){q.l=Math.max(S.left,Math.min(S.right-q.w,q.l)); q.t=Math.max(S.top,Math.min(S.bottom-q.h,q.t));}
+    const own=(P||[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]]).map(p=>[p[0]*m.a+m.e,p[1]*m.d+m.f]);
+    const hit=areaFit(q,b,own); if(!hit)return;
     const z=document.createElementNS('http://www.w3.org/2000/svg','rect');
-    Object.entries({x:(q.l-m.e)/m.a,y:(q.t-m.f)/m.d,width:q.w/m.a,height:q.h/m.d,fill:'transparent','data-area':t.getAttribute('data-area'),'data-area-hit':'1',style:'cursor:pointer'}).forEach(([k,v])=>z.setAttribute(k,v));
+    Object.entries({x:(hit.l-m.e)/m.a,y:(hit.t-m.f)/m.d,width:hit.w/m.a,height:hit.h/m.d,fill:'transparent','data-area':t.getAttribute('data-area'),'data-area-hit':'1',style:'cursor:pointer'}).forEach(([k,v])=>z.setAttribute(k,v));
     z.onclick=()=>{}; z.onpointerenter=()=>t.classList.add('pl-area-hov'); z.onpointerleave=()=>t.classList.remove('pl-area-hov');
     const top=t.closest('[data-labels]'), host=top||t.parentNode;
     host.insertBefore(z,top?top.firstChild:host.querySelector('text'));
@@ -11549,7 +11581,7 @@ function vwChipText(){ const v=allVariants()[cur]||{}, n=variantCount(v);
 // «Обустроить», если комната ждёт проверки размера (та же кнопка, что на карточке и плане, `data-tr-furnish`)
 function vwNoneHtml(){ const v=allVariants()[cur], EN=LANG==='en';
   if(varPending(v))return `<div class="vnone"><p>${pendSpin}${EN?'Choosing furniture, it will appear here':'Подбираем мебель, она появится здесь'}</p></div>`;
-  if(!varRefused(v))return '';
+  if(!varRefused(v))return vidOdin()&&v&&!(v.items||[]).length?`<div class="vnone"><p>${EN?'No goods in this room yet':'В этой комнате пока нет товаров'}</p></div>`:'';
   const id=roomIdOf(v), aw=roomOutcome(id)==='awaiting'&&trCanFurnish();
   return `<div class="vnone" data-outcome="${escHtml(roomOutcome(id)||'')}"><p>${escHtml(varNoneTxt(v))}${aw?(EN?'. You can furnish it as is, sizes will be approximate.':'. Можно обустроить как есть, размеры будут примерными.'):''}</p>`+
     (aw?`<button class="btn tr-fur" type="button" data-tr-furnish="${escHtml(id)}">${EN?'Furnish':'Обустроить'}</button>`:'')+`</div>`; }
@@ -15982,7 +16014,7 @@ function quizPick(rule, answers, available, styleColours){
   function shotOn(){ var s=$('shot'); return !!s&&s.classList.contains('on'); }
   function toRoom(mode){   // «Фото» / «Интерьер» из видов: окно той комнаты, где человек сейчас
     var id=picked||here||fromRoom, i=id?variantOfRoom(id):-1, was=shotOn();
-    if(i<0&&!was){ if(typeof toast==='function')toast(T('Нажмите на комнату','Tap a room')); return; }
+    if(i<0&&(id||!was)){ if(typeof toast==='function')toast(id?T('В этой комнате пока нет товаров','No goods in this room yet'):T('Нажмите на комнату','Tap a room')); return; }
     close();
     if(i>=0&&(!was||i!==cur))vwOpenVariant(i);
     vwMode(mode);
@@ -16025,7 +16057,7 @@ function quizPick(rule, answers, available, styleColours){
     if(inWin&&$('vkBox').classList.contains('on')){ setStyle(style, roomId||undefined); return; }   // уже в окне — только сменить вид
     if(vidOdin()){
       nest();   // до открытия окна: живую сцену комнаты тогда не поднимают
-      if(!shotOn()){ var wi=variantOfRoom(roomId); vwOpenVariant(wi<0?0:wi); vwMode('walk'); }
+      if(!shotOn()){ var wi=roomId?variantOfRoom(roomId):0; if(wi>=0){ vwOpenVariant(wi); vwMode('walk'); } }
       if(!shotOn())unnest();
     }
     var my=++token;

@@ -330,7 +330,7 @@ describe("комната на плане вместо кнопки «3D», пл�
 
 describe("зона правки площади — большая (TG 5105, 5110)", () => {
   type Z = { attrs: Record<string, string | number>; setAttribute: (k: string, v: string | number) => void; onclick?: () => void };
-  type Room = { x: number; y: number; w: number; d: number };
+  type Room = { x: number; y: number; w: number; d: number; poly?: number[][] };
   const dropped: string[] = [];
   // 50 px на метр без сдвига: прямоугольник зоны обратно в px, чтобы сверять с правилом
   const zone = (room: Room, finger = false, label = { left: 80, top: 80, width: 40, height: 14 }, title: object | null = null, frame: object | null = null) => {
@@ -341,11 +341,11 @@ describe("зона правки площади — большая (TG 5105, 5110
     const name = !title ? undefined : "getBoundingClientRect" in title ? title : { getAttribute: () => null, hasAttribute: () => false, setAttribute: () => {}, removeAttribute: () => {}, getBoundingClientRect: () => title };
     const text = { classList, __room: room, __name: name, parentNode: host, closest: () => null, getBoundingClientRect: () => rect, getAttribute: (k: string) => (k === "data-area" ? "living" : null) };
     const svg = { clientWidth: 500, ...(frame ? { getBoundingClientRect: () => frame } : {}), getScreenCTM: () => ({ a: 50, d: 50, e: 0, f: 0 }), querySelectorAll: (q: string) => (q === "text[data-area]" ? [text] : []) };
-    run<void>(`${cut("const AREA_HIT=", "\n")}\n${fn("areaBox")}\n${fn("areaZones")}\nareaZones(svg);`, {
+    run<void>(`${cut("const AREA_HIT=", "\n")}\n${fn("areaBox")}\n${fn("areaFit")}\n${fn("areaZones")}\nareaZones(svg);`, {
       svg, window: { matchMedia: () => ({ matches: finger }) }, document: { createElementNS: (): Z => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) },
     });
     const z = added[0]!, px = (k: string) => Math.round(Number(z.attrs[k]) * 50);
-    return { z, box: [px("x"), px("y"), px("width"), px("height")] };
+    return { z, box: z ? [px("x"), px("y"), px("width"), px("height")] : [] };
   };
   const big = { x: 0, y: 0, w: 6, d: 6 };   // 300×300 px
   it("мышью: не меньше 44×44 px, с полем вокруг числа, и считается нажимаемой", () => {
@@ -382,10 +382,31 @@ describe("зона правки площади — большая (TG 5105, 5110
     expect(tiny.box[2]).toBeGreaterThanOrEqual(34);
     expect(tiny.set).toEqual([]);
   });
-  it("пальцем: узкая комната у края плана — зона целиком внутри картинки, за краем она не нажимается", () => {
-    const narrow = { x: 0, y: 0, w: 0.6, d: 6 }, label = { left: 2, top: 80, width: 20, height: 14 };
-    expect(zone(narrow, true, label).box.slice(0, 3)).toEqual([-19, expect.any(Number), 68]);
-    expect(zone(narrow, true, label, null, { left: 0, top: 0, right: 500, bottom: 500 }).box.slice(0, 3)).toEqual([0, expect.any(Number), 68]);
+  // ЗОНА НЕ ВЫХОДИТ ИЗ СВОЕЙ КОМНАТЫ (Codex ход 55): иначе нажатие у соседа открывало правку чужой площади
+  const hits = (box: number[], x: number, y: number) => box.length === 4 && x > box[0]! && x < box[0]! + box[2]! && y > box[1]! && y < box[1]! + box[3]!;
+  it("две соседние узкие комнаты: нажатие по ту сторону стены в зону не попадает — ни пальцем, ни мышью", () => {
+    for (const finger of [true, false]) {
+      const a = zone({ x: 0, y: 0, w: 0.8, d: 3 }, finger, { left: 14, top: 60, width: 12, height: 14 }).box;   // x 0…40 px
+      const b = zone({ x: 0.8, y: 0, w: 0.8, d: 3 }, finger, { left: 54, top: 60, width: 12, height: 14 }).box;   // x 40…80 px
+      for (let y = 20; y < 120; y += 4) {
+        expect([hits(a, 41, y), hits(b, 39, y)]).toEqual([false, false]);
+      }
+      expect([hits(a, 20, 67), hits(b, 60, 67), a[2], b[2]]).toEqual([true, true, 40, 40]);
+    }
+  });
+  it("Г-образная комната: зона не заходит в вырез (там сосед), а где 44×44 влезают — сдвигается и остаётся такой", () => {
+    // м → 50 px: верхняя полка 200×100, ножка шириной 50 вниз до 250; вырез x 50…200, y 100…250
+    const L = { x: 0, y: 0, w: 4, d: 5, poly: [[0, 0], [4, 0], [4, 2], [1, 2], [1, 5], [0, 5]] };
+    const inNotch = (b: number[]) => b[0]! + b[2]! > 50.5 && b[1]! + b[3]! > 100.5;
+    const top = zone(L, true, { left: 90, top: 80, width: 40, height: 14 }).box;
+    expect([inNotch(top), top[2]! >= 44, top[3]! >= 44, hits(top, 110, 87)]).toEqual([false, true, true, true]);
+    const leg = zone(L, true, { left: 10, top: 180, width: 30, height: 14 }).box;
+    expect([leg[0]! >= 0, leg[0]! + leg[2]! <= 50, leg[3]! >= 44, hits(leg, 25, 187)]).toEqual([true, true, true, true]);
+  });
+  it("комната меньше подписи — зона не шире комнаты; подпись вне контура — прямоугольника нет, нажимается сама", () => {
+    const tiny = zone({ x: 0, y: 0, w: 0.6, d: 0.6 }, true, { left: 2, top: 8, width: 34, height: 14 }).box;   // 30×30 px
+    expect([tiny[0]! >= 0, tiny[1]! >= 0, tiny[0]! + tiny[2]! <= 30, tiny[1]! + tiny[3]! <= 30]).toEqual([true, true, true, true]);
+    expect(zone({ x: 0, y: 0, w: 1, d: 1 }, true, { left: 80, top: 80, width: 40, height: 14 }).box).toEqual([]);
   });
   it("пальцем название открывает правку, мышью — нет", () => {
     for (const finger of [true, false]) {
@@ -412,6 +433,44 @@ describe("зона правки площади — большая (TG 5105, 5110
     expect(zone(big, false, { left: 2, top: 2, width: 40, height: 14 }).box.slice(0, 2)).toEqual([0, 0]);
     const [x, , w] = zone({ x: 0, y: 0, w: 1, d: 6 }, false, { left: 10, top: 80, width: 40, height: 14 }).box;
     expect(x! + w! / 2).toBeCloseTo(25, 0);
+  });
+});
+
+describe("у каждой комнаты — свой вариант (Codex ход 55)", () => {
+  type V = { id: string; room_id: string; items?: unknown[] };
+  const own = (vs: V[], geo: Record<string, unknown>) =>
+    run<V[]>(`${cut("function roomIdOf(", "\n")}\n${cut("function trOwnVariants(", "\nfunction trialSetup(")}\nreturn trOwnVariants(vs, geo);`, { vs, geo });
+  const living = { id: "opus-living", room_id: "living", items: [{}] };
+  const all = own([living], { living: {}, "hall-1": {} });
+  it("комнате без мебели — пустой вариант этой комнаты; обставленные не трогаются", () => {
+    expect(all.map((v) => [v.id, v.room_id, v.items?.length])).toEqual([["opus-living", "living", 1], ["bare-hall-1", "hall-1", 0]]);
+    expect(own(all, { living: {}, "hall-1": {} })).toHaveLength(2);
+  });
+  it("комната → товары → адрес → другой вид → обратно в комнату с мебелью: каждый раз своя комната", () => {
+    const log: string[] = [];
+    const st = { cur: 0, hash: "#plan", shot: false };
+    const api = run<{ chip: (id: string) => void; toRoom: (mode: string, id: string) => void }>(
+      `var picked=null, here=null, fromRoom=null, cur=0;
+       function vwOpenVariant(i){cur=i; st.cur=i; st.shot=true; st.hash="#v="+all[i].id;}
+       ${cut("  function variantOfRoom(id){", "\n  // ТОВАРЫ ТЕКУЩЕЙ КОМНАТЫ")}
+       ${cut("  function toRoom(mode){", "\n  function closeAll(){")}
+       return {chip:function(id){ var i=variantOfRoom(id); if(i>=0)vwOpenVariant(i); }, toRoom:function(m,id){ here=id; toRoom(m); }};`,
+      { all, st, allVariants: () => all, roomIdOf: (v: V) => v.room_id, shotOn: () => st.shot, close: () => {}, vwMode: (m: string) => log.push(m), toast: (s: string) => log.push(s), T: (ru: string) => ru },
+    );
+    const now = () => [all[st.cur]!.room_id, all[st.cur]!.items!.length, st.hash];
+    api.chip("living"); expect(now()).toEqual(["living", 1, "#v=opus-living"]);
+    api.chip("hall-1"); expect(now()).toEqual(["hall-1", 0, "#v=bare-hall-1"]);
+    api.toRoom("photo", "hall-1"); expect([now(), log.at(-1)]).toEqual([["hall-1", 0, "#v=bare-hall-1"], "photo"]);
+    api.chip("living"); expect(now()).toEqual(["living", 1, "#v=opus-living"]);
+    api.toRoom("walk", "balcony-9"); expect([now()[0], log.at(-1)]).toEqual(["living", "В этой комнате пока нет товаров"]);   // чужую не подставляем
+  });
+  it("в шторке пустой комнаты — «пока нет товаров», RU и EN; /demo — как было", () => {
+    const html1 = (lang: string, odin: boolean) => run<string>(`${fn("vwNoneHtml")}\nreturn vwNoneHtml();`, {
+      allVariants: () => [all[1]], cur: 0, LANG: lang, vidOdin: () => odin, varPending: () => false, varRefused: () => false,
+    });
+    expect(html1("ru", true)).toContain("В этой комнате пока нет товаров");
+    expect(html1("en", true)).toContain("No goods in this room yet");
+    expect(html1("ru", false)).toBe("");
   });
 });
 
