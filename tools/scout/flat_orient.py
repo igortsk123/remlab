@@ -182,6 +182,8 @@ def catalog_report(out_tsv: str | None = None) -> str:
 
 # ——— самопроверка ———
 def selftest() -> int:
+    import remlab_tmp  # временное селфтеста — на диске, не в /tmp (T-20261107-13)
+    remlab_tmp.use('flat_orient-selftest')
     import tempfile
 
     import numpy as np

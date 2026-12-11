@@ -560,6 +560,13 @@ class Views(unittest.TestCase):
 class RunpodDriverStops(unittest.TestCase):
     """Драйвер пода: «контейнер не встал» (RUNNING, uptime 0, /health нет) — удаляем через container-min, не ждём потолка (директор 20.11, под cef3upb6ek9udf)."""
 
+    def setUp(self):
+        # роль товара — из теста, не из dev-БД: в CI её нет, а товар без роли сторож `no_3d_gate` в 3D не пускает (843bb8743)
+        from unittest import mock
+        p = mock.patch.object(S.NG, 'db_roles', side_effect=lambda skus: {k: 'диван' for k in skus})
+        p.start()
+        self.addCleanup(p.stop)
+
     class FakeApi:
         def __init__(self):
             self.calls = []

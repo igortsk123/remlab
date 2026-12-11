@@ -18,6 +18,8 @@ import time
 SCOUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCOUT)
 
+import remlab_tmp  # noqa: E402 — временное на диске, не в /tmp (T-20261107-13)
+remlab_tmp.use('test_photo_alive_shown')
 import img_alive as IA  # noqa: E402
 import mesh_photo as MP  # noqa: E402
 

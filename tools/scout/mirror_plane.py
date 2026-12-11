@@ -382,6 +382,8 @@ def batch(cards_json: str, inputs_dir: str, out_dir: str, role: str = 'зерк�
 
 
 def selftest() -> bool:
+    import remlab_tmp  # временное селфтеста — на диске, не в /tmp (T-20261107-13)
+    remlab_tmp.use('mirror_plane-selftest')
     import tempfile
     import cv2
     import trimesh

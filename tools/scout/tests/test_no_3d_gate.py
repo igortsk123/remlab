@@ -24,6 +24,8 @@ ROOT = os.path.normpath(os.path.join(SCOUT, '..', '..'))
 for p in (SCOUT, os.path.join(SCOUT, 'salad'), os.path.join(SCOUT, 'salad', 'trellis'), os.path.join(SCOUT, 'salad', 'stage'), os.path.join(SCOUT, 'stablegen'),
           os.path.join(SCOUT, 'runpod', 'ultratex'), os.path.join(ROOT, 'tools', 'assets')):
     sys.path.insert(0, p)
+import remlab_tmp  # noqa: E402 — временное на диске, не в /tmp (T-20261107-13)
+remlab_tmp.use('test_no_3d_gate')
 import asset_strategy as AS  # noqa: E402
 import no_3d_gate as NG  # noqa: E402
 
