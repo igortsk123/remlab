@@ -93,6 +93,23 @@ def apply_flat(src, shape, rules: dict):
     return Image.fromarray(rgba, 'RGBA'), info
 
 
+def is_rug(role: str | None, rules: dict) -> bool:
+    return role == 'ковёр' and bool((rules.get('rug') or {}).get('enabled'))
+
+
+def apply_rug(src, shape, rules: dict):
+    """Роль «ковёр» (T-20261211-kovry): вместо вырезки нейросети — маска по фото магазина (`rug_mask.py`), цвета с исходного фото, дыр внутри контура нет.
+    PIL: фото + вырезка полного холста RGBA → (RGBA, info). Фото не принято сторожем — вырезка как есть, info['ok'] = False (посмотреть глазом)."""
+    from PIL import Image
+    import rug_mask as RM
+    rgb = np.asarray(src.convert('RGB'))
+    m, info = RM.rug_mask(rgb, (rules.get('rug') or {}).get('rules'))
+    if not info.get('ok') or info.get('форма') == 'весь кадр':
+        return shape, info
+    rgba = np.dstack([rgb, np.where(m, 255, 0).astype(np.uint8)])
+    return Image.fromarray(rgba, 'RGBA'), info
+
+
 def holes_share(alpha: np.ndarray) -> float:
     """Доля прозрачного внутри внешнего контура маски (замкнутые просветы)."""
     from scipy import ndimage

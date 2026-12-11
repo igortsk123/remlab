@@ -9,6 +9,7 @@
 !tools/scout/rules/improve-rooms.json
 !tools/scout/rules/photo-set-roles.json
 !tools/scout/rules/photo-tariffs.json
+!tools/scout/rules/cut-checks.json
 !tools/scout/draft_service.py
 !tools/scout/draft_guard.py
 !tools/scout/draft_jobs.py
@@ -28,4 +29,6 @@
 !tools/scout/env_keys.py
 !tools/scout/orient_policy.py
 !tools/scout/styles.json
+!tools/scout/rug_mask.py
+!tools/scout/cut_checks.py
 **/__pycache__

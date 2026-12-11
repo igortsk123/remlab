@@ -74,7 +74,13 @@ def main() -> int:
         try:
             raw = PRE.fetch(url)
             shape, cut, info, origin = CO1.make_input(raw, role)
-            if (checks.get('holes') or {}).get('fix_enabled') and CC.is_flat(role, checks):
+            if CC.is_rug(role, checks):                                  # ковёр: маска по фото магазина, не вырезка сети (T-20261211-kovry)
+                shape, _rug = CC.apply_rug(Image.open(io.BytesIO(raw)), shape, checks)
+                px = CO.pixels_sha256(shape)
+                if px != origin['pixels_sha256']:
+                    cut = PRE.trim_alpha(shape)
+                    origin = {**origin, 'pixels_sha256': px, 'rug_mask': _rug.get('форма')}
+            elif (checks.get('holes') or {}).get('fix_enabled') and CC.is_flat(role, checks):
                 shape, filled = CC.apply_flat(Image.open(io.BytesIO(raw)), shape, checks)
                 px = CO.pixels_sha256(shape)
                 if px != origin['pixels_sha256']:                        # метка происхождения держит хеш содержимого — любое изменение точек её обновляет
