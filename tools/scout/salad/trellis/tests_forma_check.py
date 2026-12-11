@@ -141,6 +141,11 @@ with tempfile.TemporaryDirectory() as td:
 # шаги вырезки по роли (cutout_one.role_steps): стекло зеркала и «только нижний предмет»
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..')))
 from PIL import Image  # noqa: E402
+try:
+    import torch  # noqa: F401
+except ImportError:                      # CI без torch: preprocess использует его только внутри функций (как в tests_cutout_one.py)
+    import types
+    sys.modules['torch'] = types.ModuleType('torch')
 import cutout_one as C1  # noqa: E402
 import cutout_origin as CO  # noqa: E402
 
