@@ -338,6 +338,8 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         ph = np.array(Image.open(photo_path).convert('RGBA')) if photo_path and os.path.exists(photo_path) else None
         br = FB.defect(glb, (rep.get('силуэт') or {}).get('камера', (0, 8))[0], ph, rep['ниши']['ждём_ниши'], R['back'])
         rep['стенка'] = br
+        if br.get('не_проверено'):
+            unchecked.append(br['не_проверено'])
         if br['огрех']:
             why.append(f'дыра в задней стенке: сквозное окно {br["крупнейшее"]} силуэта (≥ {R["back"]["dyra_min"]}), на фото стенка целая — закрыть плоскостью (forma_back.py)')
     if R.get('flat', {}).get('enabled') and role in R['flat'].get('corpus_roles', []):   # рябь/вмятины на плоских гранях корпусной мебели (forma_flat); рифлёные фасады не считаются

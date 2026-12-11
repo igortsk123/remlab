@@ -152,10 +152,9 @@ img = Image.fromarray(fr, 'RGBA')
 new, info = C1.role_steps(img, 'зеркало', ('fill_glass',))
 na = np.asarray(new)
 ok('зеркало: прозрачная середина залита (альфа 255, цвет стекла)', na[100, 100, 3] == 255 and tuple(na[100, 100, :3]) == C1.GLASS_RGB and info.get('fill_glass_px', 0) > 10000, str(info))
-new2, info2 = C1.role_steps(img, 'комод', ('fill_glass',))
-ok('не зеркало: вырезка не тронута', not info2 and np.asarray(new2)[100, 100, 3] == 0)
+ok('не зеркало: набор шагов по умолчанию пуст — вырезка не тронута', C1.role_step_names('комод') == () and not C1.role_steps(img, 'комод', C1.role_step_names('комод'))[1])
 new3, info3 = C1.role_steps(img, 'зеркало', ())
-ok('шаг не включён: вырезка не тронута', not info3 and np.asarray(new3)[100, 100, 3] == 0)
+ok('шаг не назван в steps: вырезка не тронута', not info3 and np.asarray(new3)[100, 100, 3] == 0)
 ring = np.zeros((300, 300, 4), np.uint8)
 import cv2  # noqa: E402
 cv2.ellipse(ring, (150, 150), (120, 120), 0, 20, 330, (60, 60, 60, 255), 4)      # дуга с разрывом, как кольцевое зеркало
@@ -170,13 +169,14 @@ CO._RS = {'fill_glass': {'enabled': True, 'roles': ['зеркало']}, 'keep_lo
 kl, ki = C1.role_steps(Image.fromarray(tw, 'RGBA'), 'стенка', ('keep_lowest',))
 ka = np.asarray(kl)
 ok('стенка: ТВ над тумбой убран, тумба и декор остались', ka[50, 200, 3] == 0 and ka[240, 200, 3] == 255 and ka[195, 155, 3] == 255 and ki.get('keep_lowest_dropped') == 1, str(ki))
-kb, kbi = C1.role_steps(Image.fromarray(tw, 'RGBA'), 'комод', ('keep_lowest',))
-ok('другая роль: ТВ не трогаем', not kbi and np.asarray(kb)[50, 200, 3] == 255)
+kb, kbi = C1.role_steps(Image.fromarray(tw, 'RGBA'), 'комод', C1.role_step_names('комод'))
+ok('другая роль: набор по умолчанию пуст — ТВ не трогаем', not kbi and np.asarray(kb)[50, 200, 3] == 255)
 ok('правило включено: зеркало → fill_glass, стенка и тв-тумба → keep_lowest, комод → ничего',
    C1.role_step_names('зеркало') == ('fill_glass',) and C1.role_step_names('стенка') == ('keep_lowest',) and C1.role_step_names('тв-тумба') == ('keep_lowest',) and C1.role_step_names('комод') == ())
 CO._RS = {'fill_glass': {'enabled': False, 'roles': ['зеркало']}, 'keep_lowest': {'enabled': True, 'roles': ['стенка']}}
-ok('выключатель enabled=false: шаг молчит, у выключенной роли шагов нет',
-   C1.role_step_names('зеркало') == () and not C1.role_steps(img, 'зеркало', ('fill_glass',))[1] and C1.role_step_names('тв-тумба') == ())
+ok('выключатель enabled=false: у выключенной роли шагов по умолчанию нет',
+   C1.role_step_names('зеркало') == () and C1.role_step_names('тв-тумба') == ())
+ok('явный steps при выключенном правиле РАБОТАЕТ (метка не врёт): fill_glass применён', C1.role_steps(img, 'зеркало', ('fill_glass',))[1].get('fill_glass_px', 0) > 10000)
 CO._RS = _saved
 rules_json = json.load(open(CO.ROLE_STEPS_RULES, encoding='utf-8'))
 ok('рабочее правило: keep_lowest ВЫКЛЮЧЕН (срезал навесной шкаф у стенки без ТВ), fill_glass включён',
@@ -195,26 +195,28 @@ e_mirror, e_chest, e_none = CO.check(_o, role='зеркало'), CO.check(_o, ro
 ok('старая метка (без шагов): у зеркала устарела, у комода и без роли годна', any('fill_glass' in e for e in e_mirror) and e_chest == [] and e_none == [], f'{e_mirror} {e_chest} {e_none}')
 ok('метка с нужным шагом у зеркала годна', CO.check(dict(_o, steps=['fill_glass']), role='зеркало') == [], str(CO.check(dict(_o, steps=['fill_glass']), role='зеркало')))
 ok('CHAIN_VERSION не поднят (прочие входы не пересчитываются)', CO.CHAIN_VERSION == 'c2')
-# фигурные тонкие рамки (волна, солнце): заливка не портит форму; круг достраивается
+# замкнутое отверстие рамки заливается ВСЕГДА: прямоугольник, квадрат, овал × рамка 6/14/24 px на поле 400 (приёмка 303: при росте > 2,5× шаг молчал)
+for nm, (w_, h_) in (('прямоугольник', (320, 200)), ('квадрат', (240, 240)), ('овал', (320, 200))):
+    for th in (6, 14, 24):
+        fr_ = np.zeros((400, 400, 4), np.uint8)
+        cx_, cy_ = 200, 200
+        if nm == 'овал':
+            cv2.ellipse(fr_, (cx_, cy_), (w_ // 2, h_ // 2), 0, 0, 360, (60, 60, 60, 255), th)
+        else:
+            cv2.rectangle(fr_, (cx_ - w_ // 2, cy_ - h_ // 2), (cx_ + w_ // 2, cy_ + h_ // 2), (60, 60, 60, 255), th)
+        gi, ginfo = C1.fill_glass(Image.fromarray(fr_, 'RGBA'))
+        ga = np.asarray(gi)[..., 3]
+        k_ = 0.68 if nm == 'овал' else 1.0                       # у овала берём вписанный прямоугольник (углы габарита лежат вне овала)
+        inner_ = ga[int(cy_ - k_ * (h_ // 2 - th - 3)):int(cy_ + k_ * (h_ // 2 - th - 3)), int(cx_ - k_ * (w_ // 2 - th - 3)):int(cx_ + k_ * (w_ // 2 - th - 3))]
+        ok(f'{nm}, рамка {th} px: середина залита целиком, наружу не вылезло', inner_.min() == 255 and ga[5, 5] == 0 and ga[cy_, 5] == 0, str(ginfo))
 sun = np.zeros((400, 400, 4), np.uint8)
 cv2.circle(sun, (200, 200), 90, (60, 60, 60, 255), 6)
 for k in range(12):
     ang = k * np.pi / 6
     cv2.line(sun, (int(200 + 100 * np.cos(ang)), int(200 + 100 * np.sin(ang))), (int(200 + 190 * np.cos(ang)), int(200 + 190 * np.sin(ang))), (60, 60, 60, 255), 6)
 sn, si = C1.fill_glass(Image.fromarray(sun, 'RGBA'))
-grow_sun = (np.asarray(sn)[..., 3] > 127).sum() / max(1, (sun[..., 3] > 127).sum())
-ok('«солнце» (кольцо с лучами): площадь маски не вырастает больше чем в 2,5× (ядро-диск внутри кольца допустимо, поле между лучами — нет)', grow_sun < 2.5, f'{grow_sun:.2f} {si}')
-wave = np.zeros((300, 400, 4), np.uint8)
-xs_ = np.arange(20, 380)
-for x_ in xs_:
-    y1 = int(70 + 25 * np.sin(x_ / 25.0)); y2 = int(230 + 25 * np.sin(x_ / 25.0))
-    wave[y1:y1 + 6, x_] = (60, 60, 60, 255)
-    wave[y2:y2 + 6, x_] = (60, 60, 60, 255)
-wave[70:236, 20:26] = (60, 60, 60, 255)
-wave[70:236, 374:380] = (60, 60, 60, 255)
-wn, wi = C1.fill_glass(Image.fromarray(wave, 'RGBA'))
-grow_wave = (np.asarray(wn)[..., 3] > 127).sum() / max(1, (wave[..., 3] > 127).sum())
-ok('«волна» (волнистая тонкая рамка с замкнутой серединой): заливка допустима только внутри рамки, площадь не вырастает > 2,5×', grow_wave < 2.5, f'{grow_wave:.2f} {wi}')
+sa = np.asarray(sn)[..., 3]
+ok('«солнце»: стекло в кольце залито, поле между лучами снаружи — нет (кольцо замкнуто, лучи открыты)', sa[200, 200] == 255 and sa[200 + 150, 200 + 40] == 0 and sa[10, 10] == 0, str(si))
 errs = CO.check({'format': 1, 'method': 'cutout_one', 'chain_version': 'c2', 'steps': ['fill_glass'], 'pick': 'none',
                  'mask': {'source': 'birefnet-full-cpu-fp32', 'repo': CO.BIREFNET_REPO, 'revision': CO.BIREFNET_REVISION}, 'code': 'abcdef123',
                  'photo_sha256': '0' * 64, 'pixels_sha256': '1' * 64, 'created': '2026-12-10T22:00:00Z'})
@@ -259,9 +261,24 @@ with tempfile.TemporaryDirectory() as td:
     ok('тип без ниш — не огрех', not dn['огрех'], str(dn))
     do = FB.defect(g_hole, 0.0, photo_alpha((110, 190, 55, 95)), True, RB)
     ok('открытый стеллаж без задней стенки (на фото насквозь тоже) — не огрех, не закрывать', not do['огрех'] and do['фото_насквозь'] >= RB['foto_naskvoz_max'], str(do))
-    cr = FB.close_holes(g_hole, g_fix, 0.0, RB)
+    cr = FB.close_holes(g_hole, g_fix, 0.0, RB, photo_rgba=photo_alpha(), expects=True)
     dfix = FB.defect(g_fix, 0.0, photo_alpha(), True, RB)
     ok('close_holes: окно закрыто плоскостью, повторная проверка чистая', cr['закрыто'] > 0 and not dfix['огрех'] and dfix['крупнейшее'] < RB['dyra_min'], f'{cr} {dfix}')
+    g_x = os.path.join(td, 'cab_x.glb')
+    r_nophoto = FB.close_holes(g_hole, g_x, 0.0, RB, photo_rgba=None, expects=True)
+    ok('close_holes без фото — отказ, файл не пишется', r_nophoto['закрыто'] == 0 and 'отказ' in r_nophoto and not os.path.exists(g_x), str(r_nophoto))
+    r_open = FB.close_holes(g_hole, g_x, 0.0, RB, photo_rgba=photo_alpha((110, 190, 55, 95)), expects=True)
+    ok('close_holes: окно есть и на фото (открытый стеллаж) — не закрывает', r_open['закрыто'] == 0 and not os.path.exists(g_x), str(r_open))
+    r_type = FB.close_holes(g_hole, g_x, 0.0, RB, photo_rgba=photo_alpha(), expects=False)
+    ok('close_holes: тип не ждёт стенку — не закрывает', r_type['закрыто'] == 0 and not os.path.exists(g_x), str(r_type))
+    dnp = FB.defect(g_hole, 0.0, None, True, RB)
+    ok('defect без фото: «не проверено», не огрех', not dnp['огрех'] and dnp['не_проверено'], str(dnp))
+    rnp = FC.check(g_hole, None, role='шкаф', R=R, name='Гардероб тест')
+    ok('check без фото: итог «не проверено», «на фото стенка целая» не выдумывается', rnp['итог'] == 'не проверено' and not any('дыра в задней стенке' in w for w in rnp['причины']), str(rnp['итог']))
+    # окно по месту: две «фото»-дырки в других местах не снимают огрех с окна, которого на фото нет
+    far = photo_alpha((20, 60, 20, 40))
+    dfar = FB.defect(g_hole, 0.0, far, True, RB)
+    ok('окно считается по месту: прозрачное на фото в другом месте не снимает огрех', dfar['огрех'] and dfar['окна_без_фото'], str(dfar))
     ok('заплатка названа back_wall_patch; проверка оболочки её не считает',
        FC.PATCH_NAME in trimesh.load(g_fix, force='scene').geometry and len(FC.load_mesh(g_fix, skip_patch=True)[1]) == len(FC.load_mesh(g_hole)[1]))
     Image.fromarray(photo_alpha()).save(png)
@@ -310,6 +327,16 @@ with tempfile.TemporaryDirectory() as td:
     ok('выравнивание: рябь исчезла, медиана нормалей < 0,5°', not m_f['рябь'] and m_f['худшая_мед°'] < 0.5 and info['сдвинуто_вершин'] > 1000, f'{m_f["по_сторонам"]} {info}')
     ok('выравнивание не двигает вершины дальше move_max_h', info['макс_сдвиг_доля_высоты'] <= RF['move_max_h'] + 1e-9, str(info))
     gb2 = os.path.join(td, 'ribbed_flat.glb')
+    # филёнка 4 и 8 мм на двухметровом шкафу — настоящий рельеф, выравнивание его не стирает (приёмка 303); рябь рядом при этом уходит
+    for dep in (0.004, 0.008, 0.015):
+        cabp = trimesh.util.concatenate([cab_flat(0.0003), grid_plane(0.5, 1.0, 0.2 - dep, 0.0, n=40).apply_translation([0, 0.5, 0])])
+        gp, gp2 = os.path.join(td, f'fil{dep}.glb'), os.path.join(td, f'fil{dep}_f.glb')
+        cabp.export(gp)
+        FL.flatten_glb(gp, gp2, 0.0, RF)
+        Vp0 = trimesh.load(gp, force='scene', process=False).dump(concatenate=True).vertices
+        Vp1 = trimesh.load(gp2, force='scene', process=False).dump(concatenate=True).vertices
+        pan = np.abs(Vp0[:, 2] - (0.2 - dep)) < 1e-6
+        ok(f'филёнка {int(dep * 1000)} мм не стёрта выравниванием', pan.sum() > 100 and np.abs(Vp1[pan, 2] - Vp0[pan, 2]).max() < 1e-4, f'{pan.sum()} {np.abs(Vp1[pan, 2] - Vp0[pan, 2]).max()}')
     info_b = FL.flatten_glb(gb, gb2, 0.0, RF)
     ok('рифлёный фасад не сглаживается: вершины фасада остались', np.abs(trimesh.load(gb, force='scene', process=False).dump(concatenate=True).vertices
                                                                              - trimesh.load(gb2, force='scene', process=False).dump(concatenate=True).vertices)[:, 2].max() < 0.002, str(info_b))

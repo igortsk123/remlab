@@ -33,7 +33,7 @@ BIREFNET_REPO = 'ZhengPeng7/BiRefNet'
 # Ревизия закреплена полным хешем (T-46/3): без неё transformers тянет свежий код автора и исполняет его без проверки. Смена — только с пробой.
 BIREFNET_REVISION = 'e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4'
 STEPS_ALL = ('main_object',)           # необязательные шаги старой цепочки в едином модуле: только «главный предмет» (роль «стул»); «хвосты у пола» убраны — резали настоящие ножки
-STEPS_OPTIONAL = ('fill_glass', 'keep_lowest')   # шаги по РОЛИ (T-20261210-forma75): включает правило rules/cutout-role-steps.json (enabled + roles); `cutout_one.make_input` по умолчанию берёт STEPS_ALL + шаги роли, `check(…, role=)` требует их в метке: зеркало — залить стекло (вырезка съедает прозрачное, форма → шар/клин); стенка — оставить только нижнюю тумбу (ТВ на стене отдельным куском). Включаются явным steps; байты остальных товаров не меняют, CHAIN_VERSION прежний
+STEPS_OPTIONAL = ('fill_glass', 'keep_lowest')   # шаги по РОЛИ (T-20261210-forma75): включает правило rules/cutout-role-steps.json (enabled + roles); `cutout_one.make_input` по умолчанию берёт STEPS_ALL + шаги роли, `check(…, role=)` требует их в метке: зеркало — залить стекло (вырезка съедает прозрачное, форма → шар/клин); стенка — оставить только нижнюю тумбу (ТВ на стене отдельным куском). Набор по роли включает правило (шаг keep_lowest сейчас выключен) или явный steps вызывающего — метка пишет только применённое; байты остальных товаров не меняют, CHAIN_VERSION прежний
 ROLE_STEPS_RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'rules', 'cutout-role-steps.json')
 _RS = None
 PNG_KEY = 'remlab.origin'              # ключ текстовой метки внутри PNG

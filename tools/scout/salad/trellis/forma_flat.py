@@ -133,7 +133,8 @@ def flatten_glb(glb: str, out_glb: str, yaw_deg: float, R: dict) -> dict:
         vs = np.unique(F[p['грани']].ravel())
         vs = vs[~taken[vs]]
         sh = (V[vs] @ p['нормаль']) - p['d']
-        keep = np.abs(sh) <= R['move_max_h'] * H           # далеко от плоскости (кромка, ручка) — не трогаем
+        lim = (R['move_max_h'] if p['сторона'] == 'зад' else R.get('move_max_front_h', R['move_max_h'])) * H     # задняя стенка — плоская доска, любая вмятина лишняя; перед/бока/верх — филёнка 4–8 мм настоящая: двигаем только рябь
+        keep = np.abs(sh) <= lim           # далеко от плоскости (кромка, ручка, филёнка) — не трогаем
         vs, sh = vs[keep], sh[keep]
         V2[vs] = V[vs] - sh[:, None] * p['нормаль'][None, :]
         taken[vs] = True

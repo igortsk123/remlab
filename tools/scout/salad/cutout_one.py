@@ -257,7 +257,7 @@ def role_step_names(role: str | None) -> tuple:
     return CO.required_steps(role)
 
 
-GLASS_MAX_GROW = 1.5                 # заливка стекла без достройки круга не вправе увеличить маску больше чем в 2,5 раза (светлое стекло внутри рамки ~ ×1–2)
+GLASS_ARC_COVER = 0.6                # достройка круга снаружи — только если тело занимает ≥ 60 % окружности; замкнутые отверстия рамки заливаются ВСЕГДА (приёмка 11.12, 303)
 GLASS_RGB = (176, 184, 190)      # нейтральный серо-голубой тон стекла: твёрдая панель, не «пустое»
 
 
@@ -278,7 +278,9 @@ def fill_glass(shape: Image.Image) -> tuple[Image.Image, dict]:
         (cx, cy), r = cv2.minEnclosingCircle(pts)
         dist = np.hypot(xs - cx, ys - cy)
         hull_area = cv2.contourArea(cv2.convexHull(pts))
-        if a.sum() < 0.5 * hull_area and np.median(dist) >= 0.9 * r:       # дуга лежит на окружности: достроить КРУГ; радиус — по телу (75-й перцентиль), не по кончикам лучей
+        ang = np.floor((np.arctan2(ys - cy, xs - cx) + np.pi) / (2 * np.pi) * 72).astype(int) % 72
+        cover = len(np.unique(ang)) / 72.0                                  # какую долю окружности занимает тело: дуга с разрывом ≥ 60 %, лучи/волна — меньше
+        if a.sum() < 0.5 * hull_area and np.median(dist) >= 0.9 * r and cover >= GLASS_ARC_COVER:       # дуга лежит на окружности: достроить КРУГ; радиус — по телу (75-й перцентиль), не по кончикам лучей
             yy, xx = np.mgrid[:a.shape[0], :a.shape[1]]
             arc = (np.hypot(xx - cx, yy - cy) <= float(np.percentile(dist, 75)) * 1.02) & ~a
     rgb = arr[..., :3].astype(np.float32) / 255.0
@@ -295,8 +297,6 @@ def fill_glass(shape: Image.Image) -> tuple[Image.Image, dict]:
     glass = holes | arc | inner
     if glass.sum() < 0.01 * a.sum():
         return shape, {}
-    if not arc.any() and glass.sum() > GLASS_MAX_GROW * a.sum():       # фигурная тонкая рамка (волна, солнце): «стекло» оказалось полем фона — заливка испортила бы форму, шаг молчит
-        return shape, {'fill_glass_refused': round(float(glass.sum() / a.sum()), 3)}
     arr[glass, :3] = GLASS_RGB
     arr[glass, 3] = 255
     return Image.fromarray(arr, 'RGBA'), {'fill_glass_px': int(glass.sum()), 'fill_glass_share': round(float(glass.sum() / max(1, (a | glass).sum())), 3)}
@@ -324,13 +324,13 @@ def keep_lowest(shape: Image.Image) -> tuple[Image.Image, dict]:
 
 
 def role_steps(shape: Image.Image, role: str | None, steps) -> tuple[Image.Image, dict]:
-    """Шаги по роли (STEPS_OPTIONAL) над готовой вырезкой; роль не из списка шага — шаг молчит."""
+    """Шаги STEPS_OPTIONAL над готовой вырезкой: применяется каждый шаг, названный в steps (метка пишет ровно то, что сделано). Набор по роли решает make_input (правило cutout-role-steps.json); явный steps — решение вызывающего, правило его не гасит."""
     info = {}
     r = ((role or '').split() or [''])[0]
-    if 'fill_glass' in steps and r in step_roles('fill_glass'):
+    if 'fill_glass' in steps:
         shape, i = fill_glass(shape)
         info.update(i)
-    if 'keep_lowest' in steps and r in step_roles('keep_lowest'):
+    if 'keep_lowest' in steps:
         shape, i = keep_lowest(shape)
         info.update(i)
     return shape, info
