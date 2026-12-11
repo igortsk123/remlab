@@ -296,6 +296,9 @@ def test_put_tip_ne_3d_i_net_razmerov_i_pustaya_maska_ne_proshla():
     kt = kont()
     r = S.run(tovar(CARPET, kt), kt).proverit()
     assert r.status == 'ne_proshla' and 'тип не 3D' in r.prichina and not r.vyhod, r
+    kz = kont(roli={SK[U]: 'ковёр'}, vyrezki=os.path.join(TMP, 'pusto'))                 # роль из dop['roli']: вырезки у ковра нет, и она не нужна
+    rz_ = S.run(tovar(U, kz), kz).proverit()
+    assert rz_.status == 'ne_proshla' and 'тип не 3D' in rz_.prichina, rz_
     r = S.run(tovar(NODIM, kt), kt).proverit()
     assert r.status == 'ne_proshla' and 'нет размеров' in r.prichina, r
     r = S.run(tovar(EMPTY, kt), kt).proverit()

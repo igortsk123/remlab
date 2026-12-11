@@ -140,6 +140,11 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     k, nomer = _key(tovar.nomer), tovar.nomer
     pop = popytka_tovara(tovar)
     vyrezki = dop.get('vyrezki')
+    role0 = (_inputs(vyrezki).get(nomer) or {}).get('role') or (dop.get('roli') or {}).get(nomer)       # тип проверяем раньше вырезки: ковёр и картине вырезка не нужна
+    if role0:
+        keep0, itog0 = NG.gate([nomer], rows={nomer: {'role': role0}}, say=lambda *a: None, roles_db=lambda s: {}, who='konveyer.put')
+        if not keep0 and not itog0.get('no_3d_role_unknown'):
+            return _ne_proshla(f'тип не 3D: роль «{role0}» — в 3D не делаем (ковёр, картина; слово владельца TG 4964/4611)')
     if not vyrezki:
         return K.ne_provereno('не задана папка вырезок (kontekst.dop["vyrezki"])')
     cut = os.path.join(vyrezki, k + '.rgba.png')
