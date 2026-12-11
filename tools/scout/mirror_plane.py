@@ -34,10 +34,11 @@ FRAME_DELTA = 60.0           # евклид по RGB: пиксель внутр�
 OPEN_CONTOUR = 0.6           # площадь заполненной маски / площадь выпуклой оболочки меньше этого — вырезка = только контур рамы (с разрывами): силуэт = оболочка
 PRIMITIVE_IOU = 0.96         # форма по образцу (прямоугольник/эллипс/стадион/арка), если совпала с маской не хуже; иначе свободный контур
 FRAME_PHOTO_MIN_CM, FRAME_PHOTO_MAX_CM = 0.8, 8.0   # ширина рамы по фото зажата этими пределами; отверстия на фото нет — правило демо (`frame_cm`)
-FRAME_KEEP = 0.8             # стекло не ближе этой доли ширины рамы к краю (рама видна и там, где в вырезке разрыв)
+PROFILE_STEPS, PROFILE_BEVEL, PROFILE_BEVEL_DEPTH = 3, 0.35, 0.4     # профиль рамы: 3 ступени скоса у лица; ширина скоса — 35 % ширины рамы, не более 40 % глубины
+FRAME_KEEP = 0.8            # стекло не ближе этой доли ширины рамы к краю (рама видна и там, где в вырезке разрыв)
 DEFAULT_FRAME_RGB = (60, 60, 60)
-CONTOUR_POINTS = 160         # точек свободного контура после выравнивания
-SMOOTH_SIGMA = 2.0           # сглаживание свободного контура, точек
+CONTOUR_POINTS = 240         # точек свободного контура после выравнивания
+SMOOTH_SIGMA = 1.0           # сглаживание свободного контура, точек
 THIN_RING = 0.1              # непрозрачных пикселей меньше этой доли силуэта — вырезка = тонкое кольцо рамы
 RING_BAND, RING_INLIERS =0.08, 0.85   # кольцо без замкнутости: эллипс по пикселям, если ≥85 % пикселей лежат в полосе ±8 % радиуса
 OFFSET_IOU = 0.9             # внутренний контур с фото ≈ равномерный отступ внешнего (IoU ≥) — берём ровный отступ: на перекошенном фото (вид сбоку) рама иначе «уезжает» на одну сторону
@@ -307,6 +308,31 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
             'glass_share': round(float(g.sum() / max(1, sil.sum())), 3)}
 
 
+def frame_profile(O, G, depth_cm: float, frame_cm_: float):
+    """Рама ЛЮБОГО контура (круг, волна, свободная форма) одним правилом: тело — выдавливание «внешний контур минус стекло» на всю глубину; у лицевой кромки — ступенчатый
+    скос (`PROFILE_STEPS` ступеней): внешний край сходит внутрь, внутренний (у стекла) — расходится наружу, как у настоящей рамы со скруглённым профилем. Ступени — те же
+    контуры, сдвинутые shapely.buffer, поэтому форма не зависит от вида контура и от товара. Ширина скоса — доля ширины рамы (`PROFILE_BEVEL`), не больше доли глубины."""
+    import trimesh
+    bevel = min(frame_cm_ * PROFILE_BEVEL, depth_cm * PROFILE_BEVEL_DEPTH)
+    n = PROFILE_STEPS
+    step_h = min(depth_cm * 0.5, bevel * 1.2) / n
+    if bevel < 0.05 or step_h < 0.02:
+        return trimesh.creation.extrude_polygon(O.difference(G), depth_cm)
+    parts = [trimesh.creation.extrude_polygon(O.difference(G), depth_cm - n * step_h)]
+    for i in range(1, n + 1):
+        d = bevel * i / n                                                     # сдвиг контуров на этой ступени: к лицу — всё больше
+        ring_i = O.buffer(-d).difference(G.buffer(d))
+        if ring_i.is_empty:
+            break
+        pieces = list(ring_i.geoms) if ring_i.geom_type == 'MultiPolygon' else [ring_i]
+        for pc in pieces:
+            if pc.geom_type == 'Polygon' and pc.area > 1e-4:
+                part = trimesh.creation.extrude_polygon(pc, step_h)
+                part.apply_translation([0, 0, depth_cm - (n - i + 1) * step_h])
+                parts.append(part)
+    return trimesh.util.concatenate(parts)
+
+
 def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: float, metal: bool = False) -> dict:
     import trimesh
     from shapely.geometry import Polygon
@@ -322,7 +348,7 @@ def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: flo
     D = depth_cm * m
     back_t = min(0.004, D * 0.2)
     recess = min(0.005, D * 0.25)
-    ring = trimesh.creation.extrude_polygon(O.difference(G), depth_cm)          # контуры в см: z 0…Г → после масштаба и сдвига −Г/2…Г/2
+    ring = frame_profile(O, G, depth_cm, r['frame_cm'])                          # контуры в см: z 0…Г → после масштаба и сдвига −Г/2…Г/2
     ring.apply_scale(m)
     ring.apply_translation([0, 0, -D / 2])
     back = trimesh.creation.extrude_polygon(G, back_t / m)
@@ -445,6 +471,44 @@ def selftest() -> bool:
         Image.fromarray(im).save(p)
         r = build(p, os.path.join(td, 'hg.glb'), 40, 80, 4.0)
         check(f'песочные часы → свободный контур ({r["outer_kind"]}, IoU {r["outer_iou"]})', r['outer_kind'] == 'свободный')
+    # волна (плавная кривая рама, как у «Онежца») — рама повторяет контур фото; ± контроль: прямоугольник/эллипс по габариту волну НЕ повторяют (проверка различает)
+    with tempfile.TemporaryDirectory() as td:
+        from PIL import Image
+        from shapely.geometry import Polygon as _Poly
+        Wp, Hp = 300, 600
+        yy = np.linspace(20, Hp - 20, 200)
+        half = 95 + 45 * np.sin((yy - 20) / (Hp - 40) * 2 * math.pi * 1.0 + math.pi / 2)        # ширина рамы по высоте: «песочные часы» с плавными боками
+        wave = np.vstack([np.column_stack([Wp / 2 + half, yy]), np.column_stack([Wp / 2 - half, yy])[::-1]])
+        im = np.zeros((Hp, Wp, 4), np.uint8)
+        out = np.zeros((Hp, Wp), np.uint8)
+        cv2.fillPoly(out, [np.round(wave).astype(np.int32)], 1)
+        im[out > 0] = (73, 47, 32, 255)
+        hole = _Poly(wave).buffer(-34)
+        cv2.fillPoly(im, [np.round(np.array(hole.exterior.coords)).astype(np.int32)], (225, 230, 235, 255))
+        p = os.path.join(td, 'wave.png')
+        Image.fromarray(im).save(p)
+        wc, hc = 50.0, 100.0
+        a = analyse(p, wc, hc, 4.0)
+        bx0, by0, bx1, by1 = wave[:, 0].min(), wave[:, 1].min(), wave[:, 0].max(), wave[:, 1].max()
+        exp = _Poly(np.column_stack([(wave[:, 0] - bx0) / (bx1 - bx0) * wc - wc / 2, -((wave[:, 1] - by0) / (by1 - by0) * hc - hc / 2)])).buffer(0)
+        got = _Poly(a['outer']).buffer(0)
+        iou = got.intersection(exp).area / got.union(exp).area
+        check(f'волна: внешний контур рамы повторяет фото (IoU {iou:.3f} ≥ 0.985)', iou >= 0.985 and a['outer_kind'] == 'свободный')
+        rect = _Poly([(-wc / 2, -hc / 2), (wc / 2, -hc / 2), (wc / 2, hc / 2), (-wc / 2, hc / 2)])
+        iou_rect = rect.intersection(exp).area / rect.union(exp).area
+        check(f'− контроль: прямоугольник по габариту волну НЕ повторяет (IoU {iou_rect:.3f} < 0.97) — проверка различает', iou_rect < 0.9)
+        o = os.path.join(td, 'wave.glb')
+        r = build(p, o, wc, hc, 4.0)
+        sc = trimesh.load(o)
+        ext = (sc.bounds[1] - sc.bounds[0]) * 100
+        check(f'волна: габарит Ш×В×Г = карточка ±1 мм ({np.round(ext, 2)})', abs(ext[0] - wc) < 0.1 and abs(ext[1] - hc) < 0.1 and abs(ext[2] - 4.0) < 0.2)
+        rv = sc.geometry['rama'].vertices
+        z_top, z_bot = rv[:, 2].max(), rv[:, 2].min()
+        w_top = np.ptp(rv[np.isclose(rv[:, 2], z_top, atol=1e-6)][:, 0])
+        w_bot = np.ptp(rv[np.isclose(rv[:, 2], z_bot, atol=1e-6)][:, 0])
+        check(f'профиль рамы: лицевая кромка уже основания (скос: {w_top * 100:.1f} < {w_bot * 100:.1f} см)', w_top < w_bot - 0.005)
+        check(f'волна: ≤ 5 МБ ({r["МБ"]}), геометрия — рама, подложка, стекло', r['МБ'] <= 5 and set(sc.geometry) == {'rama', 'podlozhka', 'steklo-zerkalo'})
+        check('профиль рамы: у тонкой рамы (< 0.05 см скоса) — прежняя плоская, без ступеней', len(frame_profile(_Poly([(0, 0), (10, 0), (10, 10), (0, 10)]), _Poly([(0.3, 0.3), (9.7, 0.3), (9.7, 9.7), (0.3, 9.7)]), 2.0, 0.1).faces) < 80)
     print('ИТОГ', sum(ok), 'из', len(ok))
     return all(ok)
 

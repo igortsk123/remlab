@@ -301,7 +301,7 @@ runtime-текстура (KTX2) — уйдёт при переходе на пе
   середина предмета на месте; почти квадрат и вырезка из нескольких крупных кусков — верим карточке. Код —
   `lib/configurator/flat-orient.ts` (`orientFlat`, вызовы в `fromDemo.ts` для предметов и `wallArtItems`); правила одни на Python и TS —
   `tools/scout/rules/flat-orient.json` (`enabled`, `porog`, роли зеркало / зеркало в ванную / картина); общий эталон
-  `tools/scout/tests/flat_orient_cases.json`. Зеркало кодом — `tools/scout/mirror_plane.py` (рама и стекло по контурам вырезки).
+  `tools/scout/tests/flat_orient_cases.json`. Зеркало кодом — `tools/scout/mirror_plane.py` (рама и стекло по контурам вырезки; рама любого контура — выдавливание «внешний контур минус стекло» со ступенчатым скосом у лица, `frame_profile`; контур свободной формы — 240 точек, верность по IoU ≈ 0,997; selftest — круг, прямоугольник, волна, ± контроль).
 - **Новое после 01.12 (не расписано):** кит `box` — мебель без модели тура этажей (`lib/viewer3d/kits/box.ts`); угол полотна двери
   `opening-ir.ts:setDoorLeafDeg` (по умолчанию 99°, страница этажей — 30°); `walk-aim.ts:isShadeOverlay` — тень стыка не стена и не пол.
 - **«Фото» — живой снимок** (16.10): ракурсы окна считает сборка демо тем же блоком страницы (`index.html:camPair`; при одной
