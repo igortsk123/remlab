@@ -85,6 +85,23 @@ def test_konfig_boevoj():
         assert raises(K.KontraktError, R.zagruzit_konfig, plohoj)
 
 
+def test_shagi_chitayut_tolko_obyavlennye_v_shagi_json():
+    """Боевой shagi.json: всё, что модуль шага берёт через `tovar.fayl('имя')`, объявлено в его `vhod` (иначе Tovar.fayl → KontraktError → ne_provereno в бою).
+    Проверяется для модулей, которые есть в сборке (р.2/4/6/… приходят по мере слияния веток)."""
+    import re
+    c = R.zagruzit_konfig()
+    for im in c['poryadok']:
+        modul = c['shagi'][im]['modul']
+        put = os.path.join(ROOT, *modul.split('.')) + '.py'
+        if not os.path.isfile(put):
+            continue
+        with open(put, encoding='utf-8') as f:
+            kod = f.read()
+        chitaet = set(re.findall(r"\btovar\.fayl\(\s*['\"]([a-z_]+)['\"]\s*\)", kod))
+        lishnee = chitaet - set(c['shagi'][im]['vhod'])
+        assert not lishnee, f'шаг {im} ({modul}) читает {sorted(lishnee)}, а в shagi.json vhod = {c["shagi"][im]["vhod"]}'
+
+
 def test_shagi_ne_podklyucheny_ne_proshli():
     """Боевые шаги ещё не написаны: модуля нет → ne_provereno «не подключён», итог не «готово»."""
     with remlab_tmp.tmpdir('konv-') as d:

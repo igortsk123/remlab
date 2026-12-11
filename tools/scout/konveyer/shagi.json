@@ -8,7 +8,7 @@
           "_about": "выбор пути (одно фото / несколько) по воротам ракурсов views_gate; кладёт rgba и поля паспорта vhod, put"},
   "gen": {"modul": "tools.scout.konveyer.shag_gen", "vhod": ["rgba"], "mashina": true, "ocenka_dollary": 0.12, "versiya": "1",
           "_about": "генерация формы и цвета одним воркфлоу ComfyUI на Salad; кладёт glb_syroy и поле паспорта gen"},
-  "forma": {"modul": "tools.scout.konveyer.shag_forma", "vhod": ["glb_syroy"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
+  "forma": {"modul": "tools.scout.konveyer.shag_forma", "vhod": ["glb_syroy", "rgba"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
             "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"},
   "cvet": {"modul": "tools.scout.konveyer.shag_cvet", "vhod": ["glb_forma", "rgba"], "mashina": true, "ocenka_dollary": 0.02, "versiya": "1",
            "_about": "цвет по частям при свете тура 0,9 на несжатом файле, мерка по частям; части PartLLM — на Salad; кладёт glb_cvet"},
