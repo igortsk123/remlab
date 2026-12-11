@@ -1,6 +1,6 @@
 """Одна боевая команда конвейера на список номеров (P0-1, `konveyer-75-plan-itog.md`, `konveyer-noch-razbivka.md` § 2).
 
-    python3 -m tools.scout.konveyer.run --spisok <файл номеров> --papka <папка прогона> [--suho] [--potolok 15] [--listy <listy.json>] [--shagi <shagi.json>]
+    python3 -m tools.scout.konveyer.run --spisok <файл номеров> --papka <папка прогона> [--suho] [--potolok 14] [--listy <listy.json>] [--shagi <shagi.json>]
 
 • Порядок шагов — только `shagi.json`. Шаг — модуль с `run(tovar, kontekst) -> Rezultat` (`kontrakt.py`); модуля ещё нет — шаг «не подключён»: ne_provereno.
 • Паспорт пишет только `pasport.py`; run.py записывает в него результат каждого шага и итог.
@@ -21,7 +21,7 @@
     'generaciya': bool ← платная новая генерация, считается в лимит 3}. run.py пишет попытку в `popytki` (с `parametry`), снимает записи шагов от точки возврата,
     кладёт параметры в `kontekst.dop['popytka']` (шаг читает свою часть `dop['popytka'][<шаг>]`, она же входит в хеш входа ЭТОГО шага) и идёт снова.
     Лимиты run.py держит сам, не доверяя reshit: ≤ 3 генераций и ≤ 0,35 долл. на товар, ≤ 8 переделок, то же предложение дважды — стоп, ≤ 6 проходов за запуск;
-    потрачено в папке ≥ 12 долл. — переделки выключены (первые попытки идут; 15 — стоп всего, `--potolok`); --suho и `dop.peredelka=false` — без переделок.
+    потрачено в папке ≥ 12 долл. — переделки выключены (первые попытки идут; 14 — стоп всего, --potolok); --suho и `dop.peredelka=false` — без переделок.
     Не лечится / лимит — «не годен: причина; попыток N» (`itog.ne_godem = true`); не пробовали (--suho, 12 долл.) — «отказ без переделки», ne_godem = false.
 Итог `готово` — `kontrakt.schitat_itog` по sha итогового GLB на диске. Сводка прогона — `svodka.json` рядом с товарами.
 """
@@ -30,6 +30,7 @@ import importlib
 import inspect
 import json
 import os
+import re
 import sys
 import time
 
@@ -335,8 +336,32 @@ def zagruzit_povtor(podmena: dict | None):
     return getattr(povtor, 'reshit', None)
 
 
-def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit) -> tuple:
-    """→ (решение | None, почему нет, окончательно). «Окончательно» False — переделку не пробовали (--suho, выключена, 12 долл.): товар не объявляется «не годен». Решение — словарь `reshit`: {'vernut_na': шаг, 'popytka': {шаг: {параметры}}, 'prichina': строка, 'generaciya': bool}.
+def kod_otkaza(zapis_shaga: dict) -> str:
+    """Слово причины отказа без чисел — по нему run.py узнаёт «тот же отказ». Берётся: `chisla.prichina_kod` шага (его пишет сам шаг, напр. forma) →
+    слово до «:» в причине («proporcii: …») → причина без цифр и знаков, первые 60 знаков."""
+    kod = (zapis_shaga.get('chisla') or {}).get('prichina_kod')
+    if isinstance(kod, str) and kod.strip():
+        return kod.strip()
+    pr = str(zapis_shaga.get('prichina', '')).strip().lower()
+    m = re.match(r'^([a-z][a-z0-9_]{2,40}):', pr)
+    if m:
+        return m.group(1)
+    return re.sub(r'[\d\W_]+', ' ', pr).strip()[:60]
+
+
+def generaciya_li(cfg: dict, vernut_na: str) -> bool:
+    """Платная новая генерация — решает run.py по порядку шагов (не на слово `reshit`): возврат на `gen` или раньше (нет `gen` в порядке — на первый шаг с машиной)."""
+    poryadok = cfg['poryadok']
+    if 'gen' in poryadok:
+        gi = poryadok.index('gen')
+    else:
+        gi = next((i for i, s in enumerate(poryadok) if cfg['shagi'][s].get('mashina')), -1)
+    return poryadok.index(vernut_na) <= gi
+
+
+def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: dict | None = None, cfg: dict | None = None) -> tuple:
+    """→ (решение | None, почему нет, окончательно). `otkaz` — запись шага-отказа из паспорта, `cfg` — shagi.json: по ним run.py сам проверяет «тот же отказ дважды»,
+    «возврат позже отказа», признак генерации и цену следующего прохода (≤ лимита на товар). «Окончательно» False — переделку не пробовали (--suho, выключена, 12 долл.): товар не объявляется «не годен». Решение — словарь `reshit`: {'vernut_na': шаг, 'popytka': {шаг: {параметры}}, 'prichina': строка, 'generaciya': bool}.
     `reshit` вернул None или {'ne_godem': причина} — товар «не годен с причиной». Лимиты run.py держит сам, независимо от `reshit` (страховка от его ошибки)."""
     dop = kontekst.dop or {}
     if kontekst.suho:
@@ -349,6 +374,12 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit) -> tuple:
         return None, f'на товар потрачено {pas.d["dollary_vsego"]:.3f} долл. — лимит {float(dop.get("limit_tovar_dollary", LIMIT_TOVAR_DOLLARY)):.2f}', True
     if sum(1 for p in pas.d['popytki'] if 'parametry' in p) >= MAKS_POPYTOK:
         return None, f'переделок уже {MAKS_POPYTOK}', True
+    kod = None
+    if otkaz is not None:
+        kod = {'shag': otkaz['imya'], 'kod': kod_otkaza(otkaz)}
+        proshlyj = next((p.get('otkaz') for p in reversed(pas.d['popytki']) if p.get('otkaz')), None)
+        if proshlyj and proshlyj == kod:
+            return None, f'тот же отказ дважды подряд (шаг {kod["shag"]}, «{kod["kod"]}») — переделка не помогла, стоп', True
     if reshit is None:
         return None, 'переделка не подключена (konveyer/povtor.py нет)', True
     try:
@@ -363,12 +394,25 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit) -> tuple:
         return None, 'povtor.reshit не назвал шаг возврата', True
     if not isinstance(r.get('popytka'), dict) or not str(r.get('prichina', '')).strip():
         return None, 'povtor.reshit вернул решение без popytka{} или prichina', True
+    if cfg is not None:
+        poryadok = cfg['poryadok']
+        if r['vernut_na'] not in poryadok:
+            return None, f'povtor.reshit вернул неизвестный шаг {r["vernut_na"]!r}', True
+        if otkaz is not None and otkaz['imya'] in poryadok and poryadok.index(r['vernut_na']) > poryadok.index(otkaz['imya']):
+            return None, f'возврат на {r["vernut_na"]} позже отказа на {otkaz["imya"]} — переделка ничего не исправит', True
+        r = dict(r, generaciya=generaciya_li(cfg, r['vernut_na']))                 # признак ставит run.py, а не reshit
+        ocenka = sum(float(cfg['shagi'][s].get('ocenka_dollary', 0)) for s in poryadok[poryadok.index(r['vernut_na']):] if cfg['shagi'][s].get('mashina'))
+        limit = float(dop.get('limit_tovar_dollary', LIMIT_TOVAR_DOLLARY))
+        if pas.d['dollary_vsego'] + ocenka > limit + 1e-9:
+            return None, f'на товар {pas.d["dollary_vsego"]:.3f} + следующий проход ≈ {ocenka:.3f} долл. > лимита {limit:.2f}', True
     if r.get('generaciya'):
         generacij = 1 + sum(1 for p in pas.d['popytki'] if p.get('generaciya'))
         if generacij >= int(dop.get('limit_generacij', LIMIT_GENERACIJ)):
             return None, f'уже {generacij} генераций из {int(dop.get("limit_generacij", LIMIT_GENERACIJ))}', True
     if r['popytka'] == tekushchaya_popytka(pas) and pas.d['popytki']:
         return None, 'повтор предложил то же самое, что уже пробовали', True
+    if kod:
+        r = dict(r, otkaz=kod)
     return r, '', True
 
 
@@ -393,14 +437,14 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             otkaz = next((z for z in sorted(pas.d['shagi'], key=lambda z: poryadok.index(z['imya']) if z['imya'] in poryadok else 99) if z['status'] == 'ne_proshla'), None)
             if otkaz is None:
                 continue
-            r, pochemu, okonchatelno = reshenie_o_peredelke(pas, kontekst, reshit)
+            r, pochemu, okonchatelno = reshenie_o_peredelke(pas, kontekst, reshit, otkaz, cfg)
             if r is None:
                 st.prichina_ne_godem, st.ne_godem = pochemu, okonchatelno
                 continue
             if r['vernut_na'] not in poryadok:
                 st.prichina_ne_godem = f'povtor.reshit вернул неизвестный шаг {r["vernut_na"]!r}'
                 continue
-            pas.dobavit_popytku(f'{otkaz["imya"]}: {otkaz.get("prichina", "")} → {r["prichina"]}', parametry=r['popytka'], generaciya=bool(r.get('generaciya')), vernut_na=r['vernut_na'])
+            pas.dobavit_popytku(f'{otkaz["imya"]}: {otkaz.get("prichina", "")} → {r["prichina"]}', parametry=r['popytka'], generaciya=bool(r.get('generaciya')), vernut_na=r['vernut_na'], otkaz=r.get('otkaz'))
             pas.snyat_posle(r['vernut_na'], poryadok, vklyuchaya=True, prichina=f'переделка: {r["prichina"]}')
             pas.zapisat()
             st.tovar.fayly = pas.fayly()
@@ -502,7 +546,7 @@ def main(argv=None) -> int:
     ap.add_argument('--spisok', required=True, help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
     ap.add_argument('--papka', required=True, help='папка прогона (паспорта — в <папка>/<магазин>_<хеш>/pasport.json)')
     ap.add_argument('--suho', action='store_true', help='без Salad: шаги с машиной не вызываются (ne_provereno)')
-    ap.add_argument('--potolok', type=float, default=15.0, help='потолок денег на папку прогона (с учётом прежних запусков), долл. (по умолчанию 15)')
+    ap.add_argument('--potolok', type=float, default=14.0, help='потолок денег на папку прогона (с учётом прежних запусков), долл. (по умолчанию 14: на 14 стоп всего, совет 91)')
     ap.add_argument('--listy', help='listy.json прогона (полные номера для коротких); по умолчанию <папка>/listy.json')
     ap.add_argument('--shagi', default=SHAGI_JSON, help='порядок шагов (по умолчанию shagi.json пакета)')
     ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')
