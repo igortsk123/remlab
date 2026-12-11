@@ -185,6 +185,18 @@ def test_e2e_box_colour_out_of_reach_is_ne_proshla():
         assert rep['части'][0]['статус'] == 'ne_ok' and rep['части'][0]['ΔE'] > 5.0
 
 
+def test_e2e_already_in_merka_is_not_shifted():
+    if not _have_geo():
+        return
+    with tempfile.TemporaryDirectory() as d:
+        foto = _photo_of((150, 100, 80), d)
+        glb = os.path.join(d, 'forma.glb')
+        _box_glb(glb, (150, 100, 80))                      # модель совпадает с фото: сдвига быть не должно
+        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False)
+        assert rep['материалы'][0]['сдвиг'] == [0.0, 0.0, 0.0] and 'уже в мерке' in rep['материалы'][0]['почему']
+        assert rep['статус'] == S.PROSHLA, (rep['статус'], rep['причина'])
+
+
 def test_e2e_original_glb_bytes_untouched():
     if not _have_geo():
         return

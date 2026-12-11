@@ -376,11 +376,41 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         p_, b_ = divmod(sid, 6)
         w_ = np.array([e[2] for e in es], float)
         ent_pb[(p_, b_)] = (CF._wmed(np.array([e[0] for e in es]), w_), CF._wmed(np.array([e[1] for e in es]), w_), float(w_.sum()))
+    def merka_vseh(fcol_):
+        """Мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели с раскраской fcol_."""
+        rep_: dict = {}
+        for p in range(NP):
+            best = None
+            for v in vs:
+                img_v, _i, _m = CF.render_flat2(V2, F, fcol_, lab_f, v['yaw'], v['el'], PX)
+                m = CF.erode(CF.erode(v['msk'] & v['pm'], R['edge_px']) & (v['ids'] == p), 1)
+                if m.sum() < P['min_px']:
+                    continue
+                a, b = _svetlye(v['pr'][m], R, P['win']), _svetlye(img_v[m], R, P['win'])
+                if a is None or b is None:
+                    continue
+                if best is None or m.sum() > best[0]:
+                    best = (int(m.sum()), a[0], b[0], v['name'])
+            row = {'имя': nmx[p], 'доля': round(share[p], 4)}
+            if best is None:
+                row.update({'статус': 'ne_provereno', 'почему': 'не видна на фото или мало точек'})
+            else:
+                mr = merka_chasti(best[1], best[2], P)
+                row.update({'статус': 'ok' if mr['ok'] else 'ne_ok', 'ΔL': mr['ΔL'], 'ΔE': mr['ΔE'], 'точек': best[0], 'кадр': best[3], 'фото_Lab': [round(float(x), 1) for x in best[1]], 'модель_Lab': [round(float(x), 1) for x in best[2]]})
+            rep_[p] = row
+        return rep_
+
+    pre = merka_vseh(fa)                       # мерка модели ДО сдвига: часть уже в мерке — не трогаем (подбор по самой освещённой стороне иначе ломает тёмное с тенями — Кела 216007)
     sf = np.zeros((H, Wd, 3), np.float32)
     mat_rep = []
     for ps in gm['группы']:
         ents = {k_: v for k_, v in ent_pb.items() if k_[0] in ps and v[2] >= 2 * P['min_px']}
         row = {'части': [nmx[p] for p in ps], 'доля': round(sum(share[p] for p in ps), 3)}
+        pre_st = [pre[p]['статус'] for p in ps]
+        if 'ok' in pre_st and 'ne_ok' not in pre_st:
+            row.update({'сдвиг': [0.0, 0.0, 0.0], 'почему': 'модель уже в мерке до сдвига — без сдвига', 'до_сдвига': {nmx[p]: {k_: pre[p].get(k_) for k_ in ('ΔL', 'ΔE')} for p in ps if pre[p]['статус'] == 'ok'}})
+            mat_rep.append(row)
+            continue
         if not ents:
             row.update({'сдвиг': None, 'почему': 'нет хорошо видимых точек на фото — без сдвига'})
             mat_rep.append(row)
@@ -397,27 +427,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
     A.write_glb(out_glb, nj, nb)
     # мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели «после»
-    fcol = CF.face_colors(new_tex, uvc)
-    chasti_rep: dict = {}
-    for p in range(NP):
-        best = None
-        for v in vs:
-            img_v, _i, _m = CF.render_flat2(V2, F, fcol, lab_f, v['yaw'], v['el'], PX)
-            m = CF.erode(CF.erode(v['msk'] & v['pm'], R['edge_px']) & (v['ids'] == p), 1)
-            if m.sum() < P['min_px']:
-                continue
-            a, b = _svetlye(v['pr'][m], R, P['win']), _svetlye(img_v[m], R, P['win'])
-            if a is None or b is None:
-                continue
-            if best is None or m.sum() > best[0]:
-                best = (int(m.sum()), a[0], b[0], v['name'])
-        row = {'имя': nmx[p], 'доля': round(share[p], 4)}
-        if best is None:
-            row.update({'статус': 'ne_provereno', 'почему': 'не видна на фото или мало точек'})
-        else:
-            mr = merka_chasti(best[1], best[2], P)
-            row.update({'статус': 'ok' if mr['ok'] else 'ne_ok', 'ΔL': mr['ΔL'], 'ΔE': mr['ΔE'], 'точек': best[0], 'кадр': best[3], 'фото_Lab': [round(float(x), 1) for x in best[1]], 'модель_Lab': [round(float(x), 1) for x in best[2]]})
-        chasti_rep[p] = row
+    chasti_rep = merka_vseh(CF.face_colors(new_tex, uvc))
     pc = _pcc_na_foto(out_glb, foto, chasti) if pcc else None
     status, why, nums = itog_shaga(chasti_rep, dict(enumerate(share)), pc, P)
     return {'статус': status, 'причина': why, 'числа': nums, 'части': [chasti_rep[p] for p in range(NP)], 'материалы': mat_rep, 'без_сдвига': {nmx[p]: w for p, w in gm['без_сдвига'].items()},
