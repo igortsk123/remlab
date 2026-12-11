@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 
 import type { Apartment, Room } from "@/contracts/apartment";
 import { walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
-import { BODY_CM, canStand, clearStartOfLeaves, nearOpenLeaf, walkArea } from "@/lib/viewer3d/walk";
+import { BODY_CM, canStand, clearStartOfLeaves, nearOpenLeaf, nearestStandable, walkArea } from "@/lib/viewer3d/walk";
 import { followRoute, newRoute, planRoute, slideStep, type Pt } from "@/lib/viewer3d/walk-motion";
-import { leafSegments } from "@/lib/viewer3d/walk-start";
+import { leafSegments, startFrame } from "@/lib/viewer3d/walk-start";
 
 const rect = (id: string, x: number, y: number, w: number, d: number, polyOpenings: object[]): Room =>
   ({ id, kind: "living", titleRu: id, titleEn: id, x, y, w, d, heightCm: 270, openings: [],
@@ -344,6 +344,45 @@ describe("створка двери — преграда в прогулке", (
       const out = clearStartOfLeaves(area, { x: 3, y: 100 }, (x, y) => x > 0 && x < 100 && y > 0 && y < 200);
       expect(nearOpenLeaf(area, out.x, out.y)).toBe(false);
       expect(canStand(area, out.x, out.y)).toBe(true);
+    });
+
+    // приёмка 65 Б: комната целиком под (высокой) мебелью — камера в мебель не встаёт ни в одном пути; выбор комнаты при этом работает (остальные тесты прогулки)
+    describe("комната 100×200 целиком под мебелью", () => {
+      const door2 = { kind: "door", edge: 2, offsetCm: 20, widthCm: 60 };
+      const room = rect("m", 0, 0, 100, 200, [door2]);
+      const nb = rect("nb", 110, 0, 100, 200, []);
+      const wardrobe = { x: 50, y: 100, wCm: 100, dCm: 200, rot: 0, hCm: 200 };        // шкаф во весь пол: высокое — преграда (низкое глаз перешагивает: санузел)
+      const area = walkArea(apt(room, nb), 28, [{ x: 50, y: 100, w: 100, d: 200, rot: 0, h: 200 }]);
+      const A = { ...area, bodyCm: BODY_CM };
+      const poly = room.poly as [number, number][];
+
+      it("стоять негде нигде; запасные пути вьюера (nearestStandable) ничего не находят — вьюер кончает на `if (!best) return`", () => {
+        for (let x = 1; x < 100; x += 3) for (let y = 1; y < 200; y += 3) expect(canStand(A, x, y)).toBe(false);
+        expect(nearestStandable(A, 50, 100, 8, 6)).toBeNull();
+        expect(nearestStandable(A, 30, 170, 8, 6)).toBeNull();
+      });
+
+      it("startFrame (обычная и тесная комната, вплоть до lastResort) не отдаёт точки в мебели: null", () => {
+        for (const tight of [false, true]) {
+          const f = startFrame({ poly, openings: [door2] as never, items: [wardrobe] as never, canStand: (x, y) => canStand(A, x, y), tight });
+          expect(f).toBeNull();
+        }
+      });
+
+      it("контроль: тот же шкаф вполовину пола — старт есть и стоячий", () => {
+        const half = walkArea(apt(room, nb), 28, [{ x: 50, y: 150, w: 100, d: 100, rot: 0, h: 200 }]);
+        const H = { ...half, bodyCm: BODY_CM };
+        const f = startFrame({ poly, openings: [door2] as never, items: [{ ...wardrobe, y: 150, dCm: 100 }] as never, canStand: (x, y) => canStand(H, x, y) });
+        expect(f).not.toBeNull();
+        expect(canStand(H, f!.x, f!.y)).toBe(true);
+      });
+
+      it("вьюер: заключительный контроль стоит ПОСЛЕ `if (!best) return;` — пустой старт до него не доходит", () => {
+        const src = readFileSync("lib/viewer3d/viewer.ts", "utf8");
+        const iRet = src.indexOf("if (!best) return;\n    // ЗАКЛЮЧИТЕЛЬНЫЙ КОНТРОЛЬ"), iClr = src.indexOf("clearStartOfLeaves({");
+        expect(iRet).toBeGreaterThan(0);
+        expect(iClr).toBeGreaterThan(iRet);
+      });
     });
 
     it("вьюер применяет контроль после ВСЕХ путей выбора: сразу перед постановкой камеры", () => {
