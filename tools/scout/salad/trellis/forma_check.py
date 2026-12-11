@@ -298,7 +298,7 @@ def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -
 
 
 # ── итог ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None, dims_h_cm: float | None = None) -> dict:
+def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None, dims_h_cm: float | None = None, card_params: dict | None = None) -> dict:
     R = R or rules()
     if R.get('enabled') is False:           # выключатель правила (приёмка 11.12): выключено — не «ok», а «не проверено»
         return {'итог': 'не проверено', 'причины': [], 'не_проверено': ['проверка формы выключена правилом (forma-check.json: enabled=false)'], 'версия': code_version(R)}
@@ -359,6 +359,18 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
                     why.append(zr['причина'])
                 else:
                     rep.setdefault('подсказки', []).append(zr['причина'])       # не отказ, пока замер даёт > 1 ложного (директор 11.12)
+    Rp = R.get('prop') or {}
+    if Rp.get('enabled') and role not in Rp.get('skip_roles', []):    # пропорции против карточки (диван Брера — глубокое «корыто» при ok): отношения глубина/длина и высота/длина
+        import forma_prop as FPR
+        pr = FPR.report(V, card_params, Rp, role)
+        rep['пропорции'] = pr
+        if pr.get('не_проверено'):
+            unchecked.append('пропорции: ' + pr['не_проверено'])
+        elif pr['огрех']:
+            if Rp.get('refuse'):
+                why.append(pr['причина'])
+            else:
+                rep.setdefault('подсказки', []).append(pr['причина'])
     if 'niche' in R:                         # глубина ниш (лучи вдоль фронта): считаем всегда, огрех — только там, где по типу на фото ниша
         import forma_niche as FN
         cam = (rep.get('силуэт') or {}).get('камера') or (0, 8)
@@ -488,8 +500,9 @@ def main(argv=None) -> int:
     ap.add_argument('--name', default=None)
     ap.add_argument('--kadr', default=None)
     ap.add_argument('--dims-h', type=float, default=None, help='высота по каталогу, см: у низкой мягкой мебели (< back_min_h_cm) спинку не ждём')
+    ap.add_argument('--params', default=None, help='JSON полей карточки («Размеры: … габаритная»): пропорции модели сверяются с карточкой; нет — «не проверено»')
     a = ap.parse_args(argv)
-    rep = check(a.glb, a.photo, a.role, name=a.name, dims_h_cm=a.dims_h)
+    rep = check(a.glb, a.photo, a.role, name=a.name, dims_h_cm=a.dims_h, card_params=json.loads(a.params) if a.params else None)
     if a.kadr:
         kadr(a.glb, a.photo, rep, a.kadr)
     rep.pop('_sil', None)
