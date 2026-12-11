@@ -34,6 +34,9 @@ FRAME_DELTA = 60.0           # евклид по RGB: пиксель внутр�
 OPEN_CONTOUR = 0.6           # площадь заполненной маски / площадь выпуклой оболочки меньше этого — вырезка = только контур рамы (с разрывами): силуэт = оболочка
 PRIMITIVE_IOU = 0.96         # форма по образцу (прямоугольник/эллипс/стадион/арка), если совпала с маской не хуже; иначе свободный контур
 FRAME_PHOTO_MIN_CM, FRAME_PHOTO_MAX_CM = 0.8, 8.0   # ширина рамы по фото зажата этими пределами; отверстия на фото нет — правило демо (`frame_cm`)
+THIN_RATIO = 0.1                               # меньшая сторона меньше 10 % большей — это не зеркало 4×97, а толщина попала в «ширину»
+ASPECT_WARN = 0.2                              # карточка и фото расходятся по пропорции больше чем на 20 % — предупреждение в `notes`
+DEPTH_MAX_FRAC, DEPTH_DEFAULT = 0.25, 3.0     # толщина зеркала не больше четверти меньшей стороны, иначе карточке не верим — типовые 3 см
 PROFILE_STEPS, PROFILE_BEVEL, PROFILE_BEVEL_DEPTH = 3, 0.35, 0.4     # профиль рамы: 3 ступени скоса у лица; ширина скоса — 35 % ширины рамы, не более 40 % глубины
 FRAME_KEEP = 0.8            # стекло не ближе этой доли ширины рамы к краю (рама видна и там, где в вырезке разрыв)
 DEFAULT_FRAME_RGB = (60, 60, 60)
@@ -57,10 +60,29 @@ def parse_card_dims(params: dict, name: str = '') -> tuple[float, float, float] 
     if w and h:
         return w, h, d or 3.0
     w, h, d = num('Ширина'), num('Высота'), num('Длина')
-    if w and h:
+    if w and h and d:
+        # магазины по-разному называют поля (у одних «Длина» — толщина, у других «Ширина»): толщина зеркала — НАИМЕНЬШИЙ из трёх размеров; из остальных
+        # «Высота» — высота (если она не толщина), второй — ширина; ориентацию потом сверяет `orient` по фото
+        vals = {'Ширина': w, 'Высота': h, 'Длина': d}
+        tk = min(vals, key=vals.get)
+        rest = {k: v for k, v in vals.items() if k != tk}
+        if 'Высота' in rest:
+            return rest['Ширина' if 'Ширина' in rest else 'Длина'], rest['Высота'], vals[tk]
+        a, b = rest['Ширина'], rest['Длина']
+        return a, b, vals[tk]
+    t3 = re.search(r'(\d+(?:[.,]\d+)?)\s*[xх×]\s*(\d+(?:[.,]\d+)?)\s*[xх×]\s*(\d+(?:[.,]\d+)?)', name or '')
+    if w and h and (min(w, h) / max(w, h) >= THIN_RATIO or not t3):
         return w, h, d or 3.0
+    if t3:                                   # в полях нет третьего размера (одно из двух — толщина), а в названии три числа: толщина — наименьшее, ориентацию сверит фото
+        v = sorted(float(x.replace(',', '.')) for x in t3.groups())
+        return v[1], v[2], v[0]
     m = re.search(r'(\d+)\s*[xх×]\s*(\d+)', name or '')
     return (float(m.group(1)), float(m.group(2)), 3.0) if m else None
+
+
+def sane_depth(w: float, h: float, d: float) -> float:
+    """Толщина зеркала из карточки: нет, 0 или больше DEPTH_MAX_FRAC меньшей стороны (в карточках бывает «35» вместо «3,5») → типовая DEPTH_DEFAULT."""
+    return d if d and 0 < d <= DEPTH_MAX_FRAC * min(w, h) else DEPTH_DEFAULT
 
 
 def orient(w: float, h: float, aspect_photo: float) -> tuple[float, float, bool]:
@@ -399,10 +421,16 @@ def batch(cards_json: str, inputs_dir: str, out_dir: str, role: str = 'зерк�
         if not dims or not os.path.exists(photo):
             res.append({'sku': sku, 'ошибка': 'нет габаритов в карточке' if not dims else f'нет вырезки {photo}'})
             continue
+        dims = (dims[0], dims[1], sane_depth(*dims))
         out = os.path.join(out_dir, sku.replace(':', '_') + '-mirror.glb')
         metal = 'метал' in str((c.get('params') or {}).get('Материал рамы', '') + (c.get('params') or {}).get('Материал', '')).lower()
         r = build(photo, out, *dims, metal=metal)
         r.update({'sku': sku, 'name': c.get('name'), 'glb': out})
+        cut = load_cutout(photo)
+        a_ph, a_card = cut.shape[1] / cut.shape[0], min(dims[0], dims[1]) / max(dims[0], dims[1])
+        a_ph = min(a_ph, 1 / a_ph)
+        if abs(a_ph - a_card) / max(a_ph, a_card) > ASPECT_WARN:
+            r.setdefault('notes', []).append(f'пропорция карточки {a_card:.2f} не сходится с фото {a_ph:.2f} (больше {int(ASPECT_WARN * 100)} %) — размеры карточки под вопросом')
         res.append(r)
     return res
 
@@ -438,6 +466,12 @@ def selftest() -> bool:
     check('габариты: «Размеры: …габаритная»', parse_card_dims({'Размеры: Длина габаритная': '80см', 'Размеры: Высота габаритная': '80см', 'Размеры: Глубина габаритная': '2.5см'}) == (80, 80, 2.5))
     check('габариты: Ширина/Высота/Длина-толщина', parse_card_dims({'Ширина': '101см', 'Высота': '51см', 'Длина': '3см'}) == (101, 51, 3))
     check('габариты: из названия', parse_card_dims({}, 'Зеркало 80x170')[:2] == (80, 170))
+    check('габариты: «Ширина» — толщина, «Длина» — ширина (74×125×4)', parse_card_dims({'Длина': '74', 'Высота': '125', 'Ширина': '4'}) == (74, 125, 4))
+    check('габариты: толщина — наименьший из трёх (84×180×7)', parse_card_dims({'Длина': '84', 'Высота': '180', 'Ширина': '7'}) == (84, 180, 7))
+    check('габариты: − контроль, прежний порядок не сломан (круглое 70×70, толщина 4)', parse_card_dims({'Длина': '70', 'Высота': '70', 'Ширина': '4'}) == (70, 70, 4))
+    check('габариты: «Ширина 4, Высота 97» без третьей + в названии 97х4х97 → 97×97, толщина 4', parse_card_dims({'Высота': '97', 'Ширина': '4'}, 'Зеркало Эфиопия 97х4х97 см') == (97, 97, 4))
+    check('габариты: − контроль, нормальные две стороны (60×90) названием не перебиваются', parse_card_dims({'Ширина': '60', 'Высота': '90'}, 'Зеркало 60х3х90')[:2] == (60, 90))
+    check('глубина: нереальная (35 см у зеркала 44×156) → типовая 3 см', sane_depth(44, 156, 35) == 3.0 and sane_depth(80, 170, 4.5) == 4.5 and sane_depth(60, 60, 0) == 3.0)
     check('ориентация: карточка «лежит», фото «стоит» → Ш и В меняются', orient(101, 51, 0.45) == (51, 101, True))
     check('ориентация: сошлось → без перемены', orient(80, 170, 0.47)[2] is False and orient(80, 80, 1.0)[2] is False)
     check('рама: зажата 1,5…4 см, 6 % меньшей', frame_cm(10, 10) == 1.5 and frame_cm(200, 300) == 4.0 and abs(frame_cm(50, 100) - 3.0) < 1e-9)
