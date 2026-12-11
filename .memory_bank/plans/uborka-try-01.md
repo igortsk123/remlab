@@ -1,4 +1,5 @@
 ---
+title: "Уборка /try — первые шаги (2 ч, параллельно)"
 tier: 2
 topic: Уборка пайплайна /try — один источник истины, тесты без вранья (план Astra, первые шаги)
 scope: tools/floorplan (try_etazhi, try_vtoroj_prohod, try_polnyj, etazhi/*), tests/floorplan
