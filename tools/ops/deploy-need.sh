@@ -107,8 +107,10 @@ selftest() {
   printf '.github/workflows/deploy.yml\n' | check_list 1 ".github/"
 
   t=$(mktemp -d); s=$(mktemp -d); trap 'rm -rf "$t" "$s"' RETURN
+  # личность — окружением, не `git config` (общий .git/config делят все рабочие копии; T-20261211-gitconfig); selftest — отдельный процесс, утечки наружу нет
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
   (
-    cd "$t" && git init -q && git config user.email t@t && git config user.name t
+    cd "$t" && git init -q
     mkdir -p app docs .memory_bank && echo a > app/x.ts && echo d > docs/d.md && git add . && git commit -qm c1
     echo m > .memory_bank/m.md && git add . && git commit -qm docs
     git mv app/x.ts docs/x.ts && git commit -qm moved

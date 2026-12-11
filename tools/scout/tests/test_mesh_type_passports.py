@@ -810,15 +810,13 @@ def _guard_example():
     with tempfile.TemporaryDirectory() as td:
         td = os.path.realpath(td)
 
-        def g(*a):
-            return subprocess.run(['git', '-C', td] + list(a), capture_output=True, text=True, env=genv)
+        def g(*a):      # личность — аргументами `-c`, не `git config`: общий .git/config (его делят все рабочие копии) тест не пишет (T-20261211-gitconfig)
+            return subprocess.run(['git', '-C', td, '-c', 'user.email=t@t', '-c', 'user.name=t'] + list(a), capture_output=True, text=True, env=genv)
         subprocess.run(['git', 'init', '-q', td], capture_output=True, text=True, env=genv)
         top = g('rev-parse', '--show-toplevel').stdout.strip()
         if os.path.realpath(top) != td:
             ok(False, f'самопроверка стража: временное репо не изолировано (верх {top!r}) — прекращено без записей')
             return
-        g('config', 'user.email', 't@t')
-        g('config', 'user.name', 't')
         os.makedirs(os.path.join(td, 'tools/scout/salad'))
         open(os.path.join(td, 'tools/scout/mesh_type_passports.py'), 'w').write('a')
         open(os.path.join(td, 'tools/scout/salad/x.py'), 'w').write('a')
@@ -845,10 +843,8 @@ def test_e_hook_env():
         clean = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
 
         def dg(*a):
-            return subprocess.run(['git', '-C', td] + list(a), capture_output=True, text=True, env=clean)
+            return subprocess.run(['git', '-C', td, '-c', 'user.email=d@d', '-c', 'user.name=d'] + list(a), capture_output=True, text=True, env=clean)
         subprocess.run(['git', 'init', '-q', td], capture_output=True, text=True, env=clean)
-        dg('config', 'user.email', 'd@d')
-        dg('config', 'user.name', 'd')
         open(os.path.join(td, 'f.txt'), 'w').write('x')
         dg('add', '-A')
         dg('commit', '-qm', 'база')
