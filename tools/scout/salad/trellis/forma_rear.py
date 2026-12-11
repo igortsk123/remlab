@@ -19,8 +19,9 @@ def _wrap(a: np.ndarray) -> np.ndarray:
     return (a + 180.0) % 360.0 - 180.0
 
 
-def front_azimuth(V: np.ndarray, F: np.ndarray, cam_yaw: float) -> float:
-    """азимут (градусы, atan2(x, z)) направления «перед» корпуса: ось — из нормалей граней, сторона — ближайшая к камере фото."""
+def front_azimuth(V: np.ndarray, F: np.ndarray, cam_yaw: float, axis_ratio: float = 1.12) -> float:
+    """азимут (градусы, atan2(x, z)) направления «перед» корпуса: ось — из нормалей граней, пара перед/зад — по короткой стороне основания (если она заметно короче:
+    отношение сторон ≥ axis_ratio), иначе по площади граней; сторона — ближайшая к камере фото."""
     e1, e2 = V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]
     n = np.cross(e1, e2)
     A = np.linalg.norm(n, axis=1) / 2
@@ -28,12 +29,20 @@ def front_azimuth(V: np.ndarray, F: np.ndarray, cam_yaw: float) -> float:
     w = A * (np.abs(n[:, 1]) < 0.3)                          # почти вертикальные грани
     a = np.degrees(np.arctan2(n[:, 0], n[:, 2]))
     th = np.degrees(np.angle(np.sum(w * np.exp(1j * np.radians(4 * a))))) / 4.0       # ориентация корпуса по модулю 90°
-    best, best_area = th, -1.0
-    for k in (0, 1):                                         # пара перед/зад — та, у которой площадь граней больше
-        c = th + 90.0 * k
-        s = float(w[(np.abs(_wrap(a - c)) < 22.5) | (np.abs(_wrap(a - c - 180.0)) < 22.5)].sum())
-        if s > best_area:
-            best, best_area = c, s
+    ext = []                                                 # размер основания вдоль нормали каждой пары (чем меньше — тем «уже» корпус в эту сторону)
+    for k in (0, 1):
+        t = np.radians(th + 90.0 * k)
+        d = V[:, 0] * np.sin(t) + V[:, 2] * np.cos(t)
+        ext.append(float(np.ptp(d)))
+    if max(ext) / max(min(ext), 1e-9) >= axis_ratio:         # корпус заметно уже в одну сторону: фронт — широкая грань, т.е. нормаль вдоль КОРОТКОЙ стороны основания (обувница 275262: по площади выходила боковина)
+        best = th + 90.0 * int(np.argmin(ext))
+    else:
+        best, best_area = th, -1.0
+        for k in (0, 1):                                     # основание почти квадратное — пара перед/зад та, у которой площадь граней больше
+            c = th + 90.0 * k
+            s = float(w[(np.abs(_wrap(a - c)) < 22.5) | (np.abs(_wrap(a - c - 180.0)) < 22.5)].sum())
+            if s > best_area:
+                best, best_area = c, s
     return float(best if abs(_wrap(np.array(best - cam_yaw))) <= 90.0 else _wrap(np.array(best + 180.0)))
 
 
@@ -41,7 +50,7 @@ def rear_share(V: np.ndarray, F: np.ndarray, yaw: float, R: dict) -> dict:
     """V (N,3), F (M,3) — мировые координаты; yaw — камера фото. Вид сзади: доля силуэта на ближайшей к задней камере плоскости."""
     import cv2
     from scipy import ndimage
-    phi = np.radians(front_azimuth(V, F, yaw))
+    phi = np.radians(front_azimuth(V, F, yaw, float(R.get("axis_ratio", 1.12))))
     c, s = np.cos(phi), np.sin(phi)
     Vr = np.stack([V[:, 0] * c - V[:, 2] * s, V[:, 1], V[:, 0] * s + V[:, 2] * c], axis=1)      # перед корпуса → +z
     px = int(R.get('px', 320))

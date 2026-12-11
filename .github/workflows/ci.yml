@@ -360,6 +360,7 @@ jobs:
             requirements-ci-scout-render.txt
             services/planner-solver/requirements.txt
       - run: pip install -r requirements-ci-scout-render.txt
+      - run: pip install pytest && python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py -q -p no:cacheprovider   # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
       - run: python tools/scout/scene_checks.py --selftest   # ворота артефактов сцены демо (demo-05 п.1)
       - run: python tools/scout/tests/test_chandelier.py   # люстра гостиной: размер по мешу, подвес укорачивается до нормы, следующая — только если не влез корпус (T-20261112-66)
       - run: python tools/scout/tests/test_page_photo.py   # фото со страницы товара для магазина с мёртвыми адресами: 404 → замена, живой и товар с мешем не трогаем, вежливость (≤2 запроса/с, свой User-Agent, повтор с паузой), кэш, общее правило без имени магазина — на синтетике, без сети и базы (T-20261209-01, владелец TG 4981)

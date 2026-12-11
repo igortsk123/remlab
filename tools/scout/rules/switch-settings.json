@@ -69,9 +69,11 @@
   "tools/scout/rules/cut-checks.json",
   "tools/scout/rules/cut-floor-shadow.json",
   "tools/scout/rules/cut-kromki.json",
-  "tools/scout/rules/divan-alpha.json"
+  "tools/scout/rules/divan-alpha.json",
+  "tools/scout/rules/color-fidelity.json"
  ],
  "skip_files": {
+  "tools/scout/rules/mesh-razmer.json": "пороги шага «ровно → в плане → размер по карточке» (T-20261211-razmer, директор 11.12, совет 71 В P2): растяжка, допуски сторожа — только числа, выключателей нет; модуль tools/scout/mesh_rovno_razmer.py с самотестом в CI; вызывается шагом forma конвейера tools/scout/konveyer (ночь 11.12, приёмка 90)",
   "tools/scout/rules/mesh-c-pose.json": "правило «выпрямить корпус до растяжки по карточке» (T-20261210, владелец TG 4483/4484): модуль tools/scout/mesh_c_pose.py с самотестом в CI; в конвейер main НЕ подключено — шаг «поза» (вызов apply перед разбором GLB) живёт в скрипте конвейера С в папке задачи; в реестр правил его вносит директор при вливании вместе с потребителем",
   "tools/scout/rules/progulka-prohody.json": "проходы «Прогулки» между комнатами (T-20261210-a4-prohody, владелец TG 4505): геометрия ходьбы по туру и выключатель poly_passages — не покраска и не конвейер мешей; читает lib/viewer3d/walk.ts",
   "tools/scout/rules/progulka-tesnye.json": "камера «Прогулки» в тесных санузлах и кладовках (T-20261210-a4-kamera, владелец TG 4468): порог площади и выключатель doorway — выбор точки показа, не покраска и не конвейер мешей; читает lib/viewer3d/walk-start.ts",
@@ -150,6 +152,7 @@
   "tools/floorplan/etazhi/steny/steny_ten_config.json": "исследование «стены в тени» круга 4 (steny_core/steny_ten): путь /try его не зовёт — не правило /try; все флаги выкл, решение — по итогам круга"
  },
  "settings": {
+  "tools/scout/rules/color-fidelity.json#enabled": "общий выключатель шага «поправка цвета по частям после краски» (color_fidelity.py, шаг cvet конвейера tools/scout/konveyer, ADR-0554, ночь 11.12 приёмка 94): false — цвет не правится, модель остаётся как после краски; мерка ΔL ≥ −5, ΔE ≤ 5 — числа, не выключатели",
   "tools/scout/rules/rt-phone.json#enabled": "общий выключатель шага «версия модели для телефона» (T-20261211-szhatie, phone_copy.py): false — шаг ничего не делает, основные модели не затрагиваются (и так не меняются ни на байт); это не правило покраски и не меш, а включение отдельного файла рядом",
   "tools/floorplan/etazhi/rules/sudya_balkony.json#vkl_privyazka": "параллельная привязка ограждения балкона к тонкой черте листа (T-20261203-14j): функция sudya_balkony.privyazat есть и проверена тестами и меркой на 33 листах, но в конвейер /try НЕ подключена — пока не шаг; выкл по умолчанию; подключать отдельной задачей после слова владельца и тогда вписать правилом в реестр",
   "tools/floorplan/etazhi/rules/podtyazhka.json#polosa_jac": "настройка скорости подтяжки стен (T-20261202-6 ч.2, a8b984fce): подгонка полос с аналитической матрицей производных, ×2,4 быстрее; ВЫКЛ — ответ побитово прежний, вкл даёт сдвиги стен 0,1–0,3 см у ~1 % подгонок; не правило товара и не конвейер, включает директор по слову владельца",
