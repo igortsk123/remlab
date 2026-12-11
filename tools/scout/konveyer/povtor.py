@@ -68,6 +68,7 @@ PRICHINY = {
     'lishnij_kusok':        {'shag': 'forma', 'slova': ('лишний', 'лишний кусок', 'отдельный кусок', 'отдельные куски'), 'rychagi': _PEREKOS},
     'naklon':               {'shag': 'forma', 'slova': ('наклон',), 'rychagi': _PEREKOS},
     'perekos':              {'shag': 'forma', 'slova': ('перекос',), 'rychagi': _PEREKOS},
+    'forma_drugoe':         {'shag': 'forma', 'slova': (), 'rychagi': _DYRA},               # шаг формы не узнал причину и сам отправил её по пути группы А (приёмка 94): рычаги — как у дыры
     # cvet (форму не трогаем)
     'cvet':                 {'shag': 'cvet',  'slova': ('цвет', 'δe', 'мерка', 'не с фото'), 'rychagi': ('pereschet_chastej', 'zerno_tekstury')},
     # upak
@@ -80,14 +81,26 @@ _PO_UMOLCHANIYU = {'cvet': 'cvet', 'upak': 'ves', 'gen': 'net_fajla'}   # у э�
 _ORDER_FORMA_KLYUCHEJ = ('povorot_v_plane', 'net_polki', 'dyra', 'neverna_glubina', 'proporcii', 'trapeciya', 'visyashchaya_nozhka', 'perekos', 'naklon', 'lishnij_kusok')
 
 
+# Коды, которыми шаги называют свои отказы сами (приёмка 94): сводим к словарю. Упаковка: P_DETAL/P_RAZMER/P_SSIM из `shag_upak.py`.
+ALIASY = {'detal_poteryana_pri_szhatii': 'detali_propali', 'bolshe_predela': 'ves', 'ssim_nizkiy': 'ssim'}
+
+
+def _kod_shaga(shag: str, kod) -> str | None:
+    kod = ALIASY.get(kod, kod)
+    return kod if kod in PRICHINY and PRICHINY[kod]['shag'] == shag else None
+
+
 def klassificirovat(shag: str, prichina: str = '', chisla: dict | None = None) -> str:
-    """Причина отказа шага → код из `PRICHINY` (или `neizvestno`). Явный код: «kod=trapeciya …» или «kod:trapeciya» — главнее слов."""
+    """Причина отказа шага → код из `PRICHINY` (или `neizvestno`). Явный код главнее слов: «kod=trapeciya …», «proporcii: …» (так пишет шаг формы),
+    `chisla['kod']` / `chisla['prichina_kod']`; названия кодов упаковки — через `ALIASY`."""
     tekst = str(prichina or '').strip().lower()
-    m = re.match(r'^kod\s*[=:]\s*([a-z_0-9]+)', tekst)
-    if m and m.group(1) in PRICHINY and PRICHINY[m.group(1)]['shag'] == shag:
-        return m.group(1)
-    if isinstance(chisla, dict) and chisla.get('kod') in PRICHINY and PRICHINY[chisla['kod']]['shag'] == shag:
-        return chisla['kod']
+    m = re.match(r'^(?:kod\s*[=:]\s*)?([a-z_0-9]+)\s*(?:[:;]|$)', tekst)
+    if m and _kod_shaga(shag, m.group(1)):
+        return _kod_shaga(shag, m.group(1))
+    if isinstance(chisla, dict):
+        for kl in ('kod', 'prichina_kod'):
+            if _kod_shaga(shag, chisla.get(kl)):
+                return _kod_shaga(shag, chisla.get(kl))
     kandidaty = [k for k in (_ORDER_FORMA_KLYUCHEJ if shag == 'forma' else PRICHINY) if PRICHINY[k]['shag'] == shag]
     for k in kandidaty:
         if any(s in tekst for s in PRICHINY[k]['slova']):
@@ -235,7 +248,7 @@ def reshit(pasport: dict, kontekst, otkaz: dict | None = None) -> Reshenie:
         return Reshenie('stop', prichina='нет отказа шага — переделывать нечего')
     shag = z.get('shag') or z.get('imya') or ''
     chisla = z.get('chisla') or {}
-    kod = z.get('kod') if z.get('kod') in PRICHINY else klassificirovat(shag, z.get('prichina', ''), chisla)
+    kod = _kod_shaga(shag, z.get('kod')) or klassificirovat(shag, z.get('prichina', ''), chisla)
     st = sostoyanie(pasport)
     tekst_otkaza = str(z.get('prichina') or kod)
     otpechatok = otpechatok_otkaza(shag, kod, chisla)

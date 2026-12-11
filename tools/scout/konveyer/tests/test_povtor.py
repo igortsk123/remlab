@@ -82,7 +82,47 @@ def test_kazhdyj_kod_slovarya_celyj():
     for kod, p in V.PRICHINY.items():
         assert p['shag'] in ('put', 'gen', 'forma', 'cvet', 'upak'), kod
         assert p['rychagi'] and all(r in V.STOIMOST and r in V.SHAG_VOZVRATA for r in p['rychagi']), kod
-        assert V.klassificirovat(p['shag'], p['slova'][0]) in V.PRICHINY, kod
+        assert V.klassificirovat(p['shag'], p['slova'][0] if p['slova'] else f'kod={kod}') == kod, kod
+
+
+def test_kody_shagov_svedeny_k_slovaryu():
+    """Приёмка 94, P2: шаг формы пишет «код: текст» + chisla.prichina_kod, упаковка — свои имена; forma_drugoe есть в словаре."""
+    kl = V.klassificirovat
+    assert kl('forma', 'proporcii: пропорции против карточки') == 'proporcii'
+    assert kl('forma', 'что-то', {'prichina_kod': 'trapeciya'}) == 'trapeciya'
+    assert kl('forma', 'forma_drugoe: непонятный огрех') == 'forma_drugoe'
+    assert kl('upak', 'detal_poteryana_pri_szhatii: ручка 3 см') == 'detali_propali'
+    assert kl('upak', 'bolshe_predela') == 'ves'
+    assert kl('upak', 'ssim_nizkiy') == 'ssim'
+    assert kl('upak', 'x', {'kod': 'bolshe_predela'}) == 'ves'
+    assert kl('cvet', 'proporcii: чужой код') == 'cvet'                          # код чужого шага не годится
+    for alias, kod in V.ALIASY.items():
+        assert kod in V.PRICHINY, alias
+
+
+def test_forma_drugoe_idet_putyom_gruppy_A_kak_dyra():
+    d = pasp(prichina='forma_drugoe: непонятный огрех', chisla={'prichina_kod': 'forma_drugoe', 'gruppa_peredelki': 'A'})
+    pr = projti(d, 'forma', 'forma_drugoe: непонятный огрех')
+    assert rychagi_iz(pr)[:2] == ['mv', 'drugoe_foto'] and pr[0].kod == 'forma_drugoe'
+
+
+def test_upak_pod_imenami_shaga_upakovki_idyot_po_lestnice():
+    d = pasp(shag='upak', prichina='detal_poteryana_pri_szhatii: ручка')
+    pr = projti(d, 'upak', 'detal_poteryana_pri_szhatii: ручка')
+    assert rychagi_iz(pr) == ['stupen_upak'] * 3 and pr[0].kod == 'detali_propali' and pr[-1].reshenie == 'stop'
+
+
+def test_parametry_ploskie_i_nakopitelnye_s_klyuchami_shagi_json():
+    """Договор попытки (приёмка 94, P1-1): `parametry` — один плоский словарь, накопительный; ключи — имена povtor.py, их читают `tovar.popytka.get('<ключ>')`."""
+    klyuchi = {'nomer', 'rychag', 'put', 'foto_glavnoe', 'seed_formy_plus', 'seed_tekstury_plus', 'chasti_po_materialam', 'stupen_upak', 'povorot_kodom', 'povtor_zadaniya'}
+    d = pasp(prichina='наклон 7°')
+    prev = None
+    for r in [x for x in projti(d, 'forma', 'наклон 7°', dollary_za_popytku=0.0) if x.reshenie == 'popytka']:
+        assert klyuchi <= set(r.parametry) and not any(isinstance(v, (dict, list)) for v in r.parametry.values()), r.parametry
+        if prev:                                                                                    # прежняя смена не пропала (накопительно)
+            assert r.parametry['seed_formy_plus'] >= prev['seed_formy_plus']
+        prev = r.parametry
+    assert prev['seed_formy_plus'] == 1 and prev['put'] == 'mv'
 
 
 # ---------- forma: порядок рычагов ----------
