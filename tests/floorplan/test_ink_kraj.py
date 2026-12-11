@@ -86,7 +86,7 @@ def _fit(vf_path, sheet, plan, out):
     env = dict(os.environ, CORRECT_V2='1', SOFT_INK='1', OMP_NUM_THREADS='1')     # среда как overlay_status на /try
     for k in ('INK_PALE', 'INK_THICK', 'INK_LAYERS', 'KEEP_FRAME'):
         env.pop(k, None)
-    r = subprocess.run([sys.executable, '-B', '-I', vf_path, '--plan', plan, '--sheet', sheet, '--out', out], env=env, capture_output=True, text=True, timeout=300)
+    r = subprocess.run([sys.executable, '-B', '-I', vf_path, '--plan', plan, '--sheet', sheet, '--out', out], env=env, capture_output=True, text=True, timeout=900)   # срок теста: prepush гонит шаги разом, машина под нагрузкой (load 50+) — проверка прежняя
     assert r.returncode == 0, r.stderr[-400:]
     return json.load(open(os.path.join(out, 'fit.json'), encoding='utf-8'))
 

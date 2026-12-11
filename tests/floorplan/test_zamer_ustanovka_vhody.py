@@ -139,7 +139,7 @@ def test_isklyuchenie_posle_kazhdogo_dejstviya_vhoda(rabota2, monkeypatch, rezhi
 
 
 KOD_UBIT2 = ('import os, sys\nsys.path.insert(0, sys.argv[1])\nsys.path.append(sys.argv[2])\nsys.path.insert(0, sys.argv[3])\nimport json\nfrom pathlib import Path\n'
-             'import try_polnyj as TP\nimport test_zamer_ustanovka_vhody as V\n'
+             'import try_polnyj as TP\nimport test_zamer_ustanovka_vhody as V\nV.TE._zamer_timeout = (lambda z: (lambda: max(z(), 900.0)))(V.TE._zamer_timeout)\n'
              'opus, plans = Path(sys.argv[4]), Path(sys.argv[5])\nlist_ = plans / "s1" / "plan.png"\nfit = json.loads((opus / "overlay" / "fit.json").read_text(encoding="utf-8"))\n'
              'if sys.argv[7] == "bez-obmena":\n    def _net(a, b):\n        raise OSError(38, "нет обмена")\n    TP._obmen = _net\n'
              'TP._kontrol_hook = lambda s: os._exit(9) if s == sys.argv[6] else None\n'
@@ -215,7 +215,7 @@ def test_vhod_zamera_pod_zamkom_chuzhaya_kopiya_ne_snositsya(rabota2, tmp_path, 
     _smenit_plan(opus / 'plan-clean.json')
     flag = tmp_path / 'flag'
     kod = ('import sys, time\nsys.path.insert(0, sys.argv[1])\nsys.path.append(sys.argv[2])\nsys.path.insert(0, sys.argv[3])\nimport json\nfrom pathlib import Path\n'
-           'import try_polnyj as TP\nimport test_zamer_ustanovka_vhody as V\n'
+           'import try_polnyj as TP\nimport test_zamer_ustanovka_vhody as V\nV.TE._zamer_timeout = (lambda z: (lambda: max(z(), 900.0)))(V.TE._zamer_timeout)\n'
            'opus, plans = Path(sys.argv[4]), Path(sys.argv[5])\nfit = json.loads((opus / "overlay" / "fit.json").read_text(encoding="utf-8"))\n'
            'def hook(s):\n    if s == "zamer-shapka":\n        Path(sys.argv[6]).write_text("v kopii")\n        t = time.time()\n'
            '        while not Path(sys.argv[6] + ".go").exists() and time.time() - t < 600:\n            time.sleep(0.05)\n'

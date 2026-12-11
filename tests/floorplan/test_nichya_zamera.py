@@ -65,7 +65,7 @@ print(json.dumps({
 
 def _progon(zerno):
     r = subprocess.run([sys.executable, '-c', PROGON, str(ETAZHI)], env=dict(os.environ, PYTHONHASHSEED=zerno, PYTHONDONTWRITEBYTECODE='1'),
-                       capture_output=True, text=True, timeout=300)
+                       capture_output=True, text=True, timeout=900)
     assert r.returncode == 0, r.stderr[-2000:]
     return json.loads(r.stdout.strip().splitlines()[-1])
 
