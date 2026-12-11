@@ -410,6 +410,17 @@ describe("зона правки площади — большая (TG 5105, 5110
     expect([box[2]! >= 44, box[3]! >= 43, box[1]! >= 0]).toEqual([true, true, true]);
     for (const x of [box[0]!, box[0]! + box[2]!]) expect(box[1]! + box[3]!).toBeLessThanOrEqual(52 - (18 * x) / 160 + 1.5);   // выше скоса
   });
+  // 60 % — не жёсткий предел (Codex ход 56, решение директора): в тесной комнате правка важнее доли, но зона в контуре и 3D есть где нажать
+  it("тесная комната: зона внутри контура, под 3D остаётся полоса не уже 10 px — даже когда зона больше 60 %", () => {
+    for (const [w, h] of [[40, 60], [40, 56], [50, 45], [60, 40]]) {
+      const box = zone({ x: 0, y: 0, w: w! / 50, d: h! / 50 }, true, { left: 5, top: 8, width: 30, height: 14 }).box;
+      const [x, y, zw, zh] = box as [number, number, number, number];
+      expect([x >= 0, y >= 0, x + zw <= w!, y + zh <= h!]).toEqual([true, true, true, true]);
+      expect(Math.max(x, y, w! - x - zw, h! - y - zh)).toBeGreaterThanOrEqual(10);   // сплошная полоса комнаты без правки
+    }
+    const [, , zw, zh] = zone({ x: 0, y: 0, w: 0.8, d: 1.2 }, true, { left: 5, top: 8, width: 30, height: 14 }).box;
+    expect((zw! * zh!) / (40 * 60)).toBeGreaterThan(0.6);   // 73 % — правило, а не ошибка
+  });
   it("комната меньше подписи — зона не шире комнаты; подпись вне контура — прямоугольника нет, нажимается сама", () => {
     const tiny = zone({ x: 0, y: 0, w: 0.6, d: 0.6 }, true, { left: 2, top: 8, width: 34, height: 14 }).box;   // 30×30 px
     expect([tiny[0]! >= 0, tiny[1]! >= 0, tiny[0]! + tiny[2]! <= 30, tiny[1]! + tiny[3]! <= 30]).toEqual([true, true, true, true]);
@@ -452,6 +463,25 @@ describe("у каждой комнаты — свой вариант (Codex хо
   it("комнате без мебели — пустой вариант этой комнаты; обставленные не трогаются", () => {
     expect(all.map((v) => [v.id, v.room_id, v.items?.length])).toEqual([["opus-living", "living", 1], ["bare-hall-1", "hall-1", 0]]);
     expect(own(all, { living: {}, "hall-1": {} })).toHaveLength(2);
+  });
+  // ЗАГРУЗКА СТРАНИЦЫ (Codex ход 56): настоящие цепочка `dataFetch()…` и `trialSetup` — уберут вызов, и проверка упадёт
+  const load = (win: Record<string, unknown>) => {
+    const chain = cut("dataFetch().then(r=>trDataEtag", "\n  .catch(e=>{if(window.__pgDone)");
+    const data = { trial: { goods: true }, variants: [living], rooms_geo: { living: {}, "hall-1": {} }, room: {} };
+    const nothing = () => {};
+    return run<Promise<{ variants: V[] }>>(
+      `var D=null;\n${odinSrc}\n${cut("function roomIdOf(", "\n")}\n${cut("function trOwnVariants(", "\nfunction trialSetup(")}\n${fn("trialSetup")}\nreturn ${chain}\n.then(function(){return D;});`,
+      {
+        dataFetch: () => Promise.resolve({}), trDataEtag: () => ({ json: () => data }), pageReady: () => Promise.resolve(), roomsAlias: (d: unknown) => d,
+        TRIAL: () => true, trImgAbs: nothing, init: nothing, camsFill: nothing, window: win, Event: class {},
+        document: { body: { classList: { add: nothing } }, getElementById: () => null, dispatchEvent: nothing, title: "" },
+        TR_EN: () => false, varRefused: () => false, trialPlanFromPanels: nothing, trialHead: nothing, trialPoll: nothing, trRebuildInit: nothing, tcfInit: nothing,
+      },
+    );
+  };
+  it("загрузка страницы тура даёт каждой комнате вариант; встройка — данные как есть", async () => {
+    expect((await load({})).variants.map((v) => v.id)).toEqual(["opus-living", "bare-hall-1"]);
+    expect((await load({ __EMBED: 1 })).variants.map((v) => v.id)).toEqual(["opus-living"]);
   });
   it("комната → товары → адрес → другой вид → обратно в комнату с мебелью: каждый раз своя комната", () => {
     const log: string[] = [];
