@@ -16224,7 +16224,7 @@ function quizPick(rule, answers, available, styleColours){
     return g;
   }
   function furInit(){   // кнопки — в строке над планом (справа от «Планировка»); план перерисовывается (правка площади, комнаты) — класс и кнопки пересчитываются
-    var cap=document.querySelector('.pg-our .pg-cap'), fr=$('flatRooms'); if(!RU.mebel_knopka||!cap||!fr||cap.querySelector('.pg-fur'))return;
+    var cap=document.querySelector('.pg-our .pg-cap'), fr=$('flatRooms'); if(!RU.mebel_knopka||window.__EMBED||!cap||!fr||cap.querySelector('.pg-fur'))return;   // встройка — как была: без кнопок
     cap.appendChild(furBar('')); if(window.MutationObserver)new MutationObserver(furApply).observe(fr,{childList:true}); furApply();
   }
   // PURE BEGIN — чистые функции (тест достаёт блок из страницы как есть)

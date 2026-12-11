@@ -51,7 +51,7 @@ const mk = (): Node => {
   };
   return n;
 };
-const make = (opts: { search?: string; furniture?: boolean; ru?: Record<string, unknown>; cap?: boolean }) => {
+const make = (opts: { search?: string; furniture?: boolean; ru?: Record<string, unknown>; cap?: boolean; embed?: boolean }) => {
   const loc = { search: opts.search ?? "?p=e001-aa", pathname: "/t/", hash: "#plan" };
   const flat = mk(), cap = mk(), zoom = mk();
   flat.id = "flatRooms";
@@ -68,7 +68,7 @@ const make = (opts: { search?: string; furniture?: boolean; ru?: Record<string, 
   const src = part("function furOn(", "// PURE BEGIN");
   const api = new Function("MutationObserver", "pgFurnOn", "pgFurnSearch", "location", "history", "document", "window", "$", "RU", "T",
     `${src}\nreturn {furOn, furHas, furApply, furSet, furBar, furInit};`)(
-    MO, pure.pgFurnOn, pure.pgFurnSearch, loc, hist, doc, { MutationObserver: MO }, (id: string) => (id === "flatRooms" ? flat : id === "pgZoom" ? zoom : null),
+    MO, pure.pgFurnOn, pure.pgFurnSearch, loc, hist, doc, { MutationObserver: MO, ...(opts.embed ? { __EMBED: 1 } : {}) }, (id: string) => (id === "flatRooms" ? flat : id === "pgZoom" ? zoom : null),
     { mebel_knopka: true, ...(opts.ru ?? {}) }, (ru: string) => ru) as Record<string, (...a: never[]) => unknown> & { furBar(x: string): Node; furInit(): void; furSet(on: boolean): void; furApply(): void };
   return { api, loc, flat, cap, zoom, observers };
 };
@@ -133,6 +133,13 @@ describe("кнопки на плане: нет там, где не нужны", 
     const p = make({ furniture: true, ru: { mebel_knopka: false }, search: "?p=e001-aa&mebel=0" });
     p.api.furInit();
     expect(p.cap.kids).toHaveLength(0);
+    expect(p.flat.cls.has("pg-nofur")).toBe(false);
+  });
+  it("встройка (window.__EMBED) — кнопок нет и план не слушаем, даже при включённом выключателе", () => {
+    const p = make({ furniture: true, search: "?p=e001-aa&mebel=0", embed: true });
+    p.api.furInit();
+    expect(p.cap.kids).toHaveLength(0);
+    expect(p.observers).toHaveLength(0);
     expect(p.flat.cls.has("pg-nofur")).toBe(false);
   });
   it("нет строки над планом (/demo, встройка: листалка не стартует без sheets.json и ?p=) — ничего не делаем", () => {
