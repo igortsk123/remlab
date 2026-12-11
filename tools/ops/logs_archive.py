@@ -228,12 +228,14 @@ def sizes(path: str) -> tuple[int, int]:
     return total, freed
 
 
-REF_PREFIXES = (b'remlab-logs/', b'remlab-logs-arhiv/')   # папку держит упоминание ИМЕННО пути до неё, а не имени (номер задачи в комментарии, «T-20261211-arhiv» в тексте)
+REF_PREFIXES = (b'remlab-logs/', b'remlab-logs-arhiv/')   # ПЕРЕНОС: папку держит упоминание ИМЕННО пути до неё, а не имени (номер задачи в комментарии, «T-20261211-arhiv» в тексте).
+# УДАЛЕНИЕ с HDD — широко (`broad=True`): любое упоминание имени держит папку, в т. ч. `Path.home() / "remlab-logs" / имя` и `ROOT / имя` (приёмка 64 P1: путь собран кодом, подстроки пути нет);
+# перенос оставляет ссылку на месте, ошибиться узко не опасно, удаление необратимо.
 REF_WARNS: list = []                                    # строки «поиск ссылок не удался» за этот запуск (main печатает: молча «всё названо» — переносили бы ноль неделями)
 
 
-def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list | None = None) -> set:
-    """Какие из имён встречаются в отслеживаемых файлах репозитория как часть пути `remlab-logs/<имя>` или `remlab-logs-arhiv/<имя>` (подстрокой); `scope` — только эти пути (код), иначе весь репозиторий.
+def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list | None = None, broad: bool = False) -> set:
+    """Какие из имён встречаются в отслеживаемых файлах репозитория как часть пути `remlab-logs/<имя>` или `remlab-logs-arhiv/<имя>` (подстрокой; `broad=True` — как угодно, любое упоминание имени, для удаления); `scope` — только эти пути (код), иначе весь репозиторий.
     ОДИН проход по файлам из `git ls-files` (T-20261208-44): прежний `git grep -F -f` перебирал все имена на каждой строке и на ~170 именах не укладывался
     в 300 с — все папки молча считались названными. Не смогли проверить — по-прежнему считаем, что ссылаются на всё, но пишем WARN в REF_WARNS."""
     if not names:
@@ -262,7 +264,7 @@ def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list |
                     continue                                    # подмодуль и прочее не файл
             except FileNotFoundError:
                 continue                                        # удалён в рабочей копии, но ещё в индексе
-            for n in [n for n, b in left.items() if any(pre + b in data for pre in REF_PREFIXES)]:      # только путь remlab-logs/<имя>: голый номер задачи в тексте папку не держит (11.12, приёмка 62)
+            for n in [n for n, b in left.items() if (b in data if broad else any(pre + b in data for pre in REF_PREFIXES))]:      # только путь remlab-logs/<имя>: голый номер задачи в тексте папку не держит (11.12, приёмка 62)
                 found.add(n)
                 del left[n]
         return found
@@ -845,7 +847,7 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
             continue
         dirs.append(n)
     scope = r.get('refs_scope')
-    code = refs(dirs, repo) if refs else repo_refs(dirs, repo, r.get('refs_exclude') or [], scope)
+    code = refs(dirs, repo) if refs else repo_refs(dirs, repo, r.get('refs_exclude') or [], scope, broad=True)      # удаление — широко
     lv = live() if live else live_refs(r['src'])
     pm = plans(dirs, repo) if plans else plan_mentions(dirs, repo)
     todo = []
@@ -866,7 +868,7 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
     return todo, skipped
 
 
-def prune_one(c: dict, r: dict, now: float | None = None, live=None) -> tuple[bool, str]:
+def prune_one(c: dict, r: dict, now: float | None = None, live=None, repo: str | None = None, refs=None) -> tuple[bool, str]:
     """Удаление одной папки на HDD: перепроверка (внутри dst, не ссылка, не стала живой/свежей) → rmtree → висячая ссылка на основном диске (только ведущая ровно сюда)."""
     n, p = c['name'], c['path']
     dst = os.path.realpath(os.path.expanduser(r['dst']))
@@ -890,6 +892,10 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None) -> tuple[bo
     kp = keep_in(p)
     if kp:
         return False, f'❗ {n}: хранить всегда ({kp}) — отказ удалять'
+    if repo is not None:                                             # код мог получить ссылку после выбора кандидатов: перед rmtree — широкая перепроверка
+        hit_ref = (refs([n], repo) if refs else repo_refs([n], repo, r.get('refs_exclude') or [], r.get('refs_scope'), broad=True))
+        if n in hit_ref:
+            return False, f'❗ {n}: имя упомянуто в коде репозитория — отказ удалять'
     hm = half_moved(r, n)
     if hm:
         return False, f'❗ {n}: {hm} — отказ удалять'
@@ -1173,7 +1179,7 @@ def big_outputs(infos: list, repo: str, r: dict) -> list:
             total, freed = sizes(full) if os.path.isdir(full) else (os.lstat(full).st_size, os.lstat(full).st_size if os.lstat(full).st_nlink == 1 else 0)
             if total >= thr:
                 rows.append({'wt': inf['path'], 'entry': n, 'kind': 'не отслеживается' if c == '??' else 'в .gitignore', 'total': total, 'freed': freed})
-    refd = repo_refs(sorted({os.path.basename(x['entry'].rstrip('/')) for x in rows}), repo, r.get('refs_exclude') or []) if rows else set()
+    refd = repo_refs(sorted({os.path.basename(x['entry'].rstrip('/')) for x in rows}), repo, r.get('refs_exclude') or [], broad=True) if rows else set()
     for x in rows:
         x['ref'] = os.path.basename(x['entry'].rstrip('/')) in refd
     rows.sort(key=lambda x: -x['freed'])
@@ -1509,7 +1515,7 @@ def main(argv: list) -> int:
         pr = pg = 0
         pfails = []
         for c in hdd_todo:
-            ok_, line = prune_one(c, r)
+            ok_, line = prune_one(c, r, repo=repo)
             print('  ' + line)
             alert_line = f'логи на HDD: {line}'
             try:
