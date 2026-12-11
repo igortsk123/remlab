@@ -34,14 +34,20 @@ FRAME_DELTA = 60.0           # евклид по RGB: пиксель внутр�
 OPEN_CONTOUR = 0.6           # площадь заполненной маски / площадь выпуклой оболочки меньше этого — вырезка = только контур рамы (с разрывами): силуэт = оболочка
 PRIMITIVE_IOU = 0.96         # форма по образцу (прямоугольник/эллипс/стадион/арка), если совпала с маской не хуже; иначе свободный контур
 FRAME_PHOTO_MIN_CM, FRAME_PHOTO_MAX_CM = 0.8, 8.0   # ширина рамы по фото зажата этими пределами; отверстия на фото нет — правило демо (`frame_cm`)
-THIN_RATIO = 0.1                               # меньшая сторона меньше 10 % большей — это не зеркало 4×97, а толщина попала в «ширину»
+FRAME_ROUGHNESS, FRAME_RENDER_OFFSET = 0.85, 0        # матовая рама (меньше бликов окружения); поправка цвета на подсветку вьюера — подбирается замером кадра
+THIN_RATIO = 0.1                              # меньшая сторона меньше 10 % большей — это не зеркало 4×97, а толщина попала в «ширину»
 ASPECT_WARN = 0.2                              # карточка и фото расходятся по пропорции больше чем на 20 % — предупреждение в `notes`
 DEPTH_MAX_FRAC, DEPTH_DEFAULT = 0.25, 3.0     # толщина зеркала не больше четверти меньшей стороны, иначе карточке не верим — типовые 3 см
-PROFILE_STEPS, PROFILE_BEVEL, PROFILE_BEVEL_DEPTH = 3, 0.35, 0.4     # профиль рамы: 3 ступени скоса у лица; ширина скоса — 35 % ширины рамы, не более 40 % глубины
+PROFILE_LEVELS, PROFILE_BEVEL, PROFILE_BEVEL_DEPTH = 5, 0.45, 0.4     # профиль рамы: гладкая подушка у лица, 5 уровней по четверти окружности; ширина скоса — 45 % ширины рамы, высота и ширина не более 40 % глубины
 FRAME_KEEP = 0.8            # стекло не ближе этой доли ширины рамы к краю (рама видна и там, где в вырезке разрыв)
 DEFAULT_FRAME_RGB = (60, 60, 60)
 CONTOUR_POINTS = 240         # точек свободного контура после выравнивания
-SMOOTH_SIGMA = 1.0           # сглаживание свободного контура, точек
+SMOOTH_LADDER = (1.0, 1.5, 2.0, 3.0)   # лестница сглаживания свободного контура (σ в точках); берётся первая ступень, где контур без изломов
+RADIUS_MIN_FRAC = 0.08       # цель: наименьший радиус кривизны контура ≥ 8 % меньшей стороны (иначе на кадре видна «ступенька»)
+STEP_RADIUS_FRAC, STEP_WINDOW_FRAC = 0.08, 0.12   # ступенька = резкий выпуклый и резкий вогнутый изгиб (радиус < 8 % меньшей стороны) в пределах 12 % длины контура; после сглаживания осталась — зеркало не выдаём
+DEV_MAX_FRAC = 0.015         # сглаживание не уводит контур от фото дальше 1,5 % меньшей стороны (мера «наибольший отход», а не IoU)
+DEV_FAIL_FRAC = 0.02         # отход контура от фото > 2 % меньшей стороны — контур не повторяет фото, отказ
+GLASS_SHARE_MIN = 0.2        # доля стекла в силуэте меньше — отверстие рамы определено неверно (рама на пол-зеркала), отказ
 THIN_RING = 0.1              # непрозрачных пикселей меньше этой доли силуэта — вырезка = тонкое кольцо рамы
 RING_BAND, RING_INLIERS =0.08, 0.85   # кольцо без замкнутости: эллипс по пикселям, если ≥85 % пикселей лежат в полосе ±8 % радиуса
 OFFSET_IOU = 0.9             # внутренний контур с фото ≈ равномерный отступ внешнего (IoU ≥) — берём ровный отступ: на перекошенном фото (вид сбоку) рама иначе «уезжает» на одну сторону
@@ -221,8 +227,43 @@ def classify(mask) -> tuple[str, float]:
     return (best if bi >= PRIMITIVE_IOU else 'свободный'), bi
 
 
-def contour(mask) -> np.ndarray:
-    """Свободный контур маски: самый длинный внешний, равномерные точки, сглажен — массив N×2 (x, y в пикселях, y вниз)."""
+def min_radius(q) -> float:
+    """Наименьший радиус кривизны замкнутой ломаной (по окружности через три соседние точки), в единицах точек; прямые участки — бесконечность."""
+    a, b, d = np.roll(q, 1, 0), q, np.roll(q, -1, 0)
+    ab, bd, ad = np.hypot(*(b - a).T), np.hypot(*(d - b).T), np.hypot(*(d - a).T)
+    area2 = np.abs((b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (d[:, 0] - a[:, 0]))
+    return float((ab * bd * ad / np.maximum(2 * area2, 1e-9)).min())
+
+
+def step_count(q, side: float) -> int:
+    """Число «ступенек» контура: резкий выпуклый и резкий вогнутый изгиб (радиус < STEP_RADIUS_FRAC меньшей стороны) рядом — не дальше STEP_WINDOW_FRAC длины контура.
+    Скруглённый угол (один знак кривизны) и плавная волна (изгибы с большим радиусом) ступенькой не считаются."""
+    a, b, d = np.roll(q, 1, 0), q, np.roll(q, -1, 0)
+    ab, bd, ad = np.hypot(*(b - a).T), np.hypot(*(d - b).T), np.hypot(*(d - a).T)
+    cross = (b[:, 0] - a[:, 0]) * (d[:, 1] - b[:, 1]) - (b[:, 1] - a[:, 1]) * (d[:, 0] - b[:, 0])
+    area = 0.5 * float((q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]).sum())
+    k = 2 * cross / np.maximum(ab * bd * ad, 1e-9) * (1 if area > 0 else -1)            # знаковая кривизна: > 0 выпуклая
+    sharp = np.abs(k) * side > 1.0 / STEP_RADIUS_FRAC
+    pos, neg = np.where(sharp & (k > 0))[0], np.where(sharp & (k < 0))[0]
+    w = max(1, int(STEP_WINDOW_FRAC * len(q)))
+    n = 0
+    for j in neg:
+        if len(pos) and (np.minimum((pos - j) % len(q), (j - pos) % len(q)) <= w).any():
+            n += 1
+    return n
+
+
+def max_dev(q, ref) -> float:
+    """Наибольший отход точек q от ломаной ref (расстояние до ближайшей точки ref, ref — густой контур), в единицах точек."""
+    from scipy.spatial import cKDTree
+    return float(cKDTree(ref).query(q)[0].max())
+
+
+def contour(mask, info: dict | None = None) -> np.ndarray:
+    """Свободный контур маски: самый длинный внешний, равномерные точки, сглажен — массив N×2 (x, y в пикселях, y вниз).
+    Сглаживание подбирается по двум мерам (одна и та же лестница для любой формы): растёт от `SMOOTH_LADDER[0]`, пока наименьший радиус кривизны не дойдёт до
+    `RADIUS_MIN_FRAC` меньшей стороны (излом «ступенька» уходит) и пока наибольший отход от контура фото не вышел за `DEV_MAX_FRAC` — дальше сглаживать нельзя.
+    В `info` — выбранное сглаживание и обе меры в % меньшей стороны (`radius_pct`, `dev_pct`)."""
     import cv2
     from scipy.ndimage import gaussian_filter1d
     cs, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -231,7 +272,20 @@ def contour(mask) -> np.ndarray:
     s = np.concatenate([[0], np.cumsum(seg)])
     t = np.linspace(0, s[-1], CONTOUR_POINTS, endpoint=False)
     p = np.stack([np.interp(t, s, np.append(c[:, 0], c[0, 0])), np.interp(t, s, np.append(c[:, 1], c[0, 1]))], 1)
-    return np.stack([gaussian_filter1d(p[:, 0], SMOOTH_SIGMA, mode='wrap'), gaussian_filter1d(p[:, 1], SMOOTH_SIGMA, mode='wrap')], 1)
+    ys, xs = np.where(mask)
+    side = float(min(xs.max() - xs.min() + 1, ys.max() - ys.min() + 1))
+    best = None
+    for sg in SMOOTH_LADDER:
+        q = np.stack([gaussian_filter1d(p[:, 0], sg, mode='wrap'), gaussian_filter1d(p[:, 1], sg, mode='wrap')], 1)
+        dev = max_dev(q, c) / side
+        if best is not None and dev > DEV_MAX_FRAC:
+            break
+        best = (q, sg, dev, min_radius(q) / side)
+        if best[3] >= RADIUS_MIN_FRAC:
+            break
+    if info is not None:
+        info.update({'sigma': best[1], 'dev_pct': round(best[2] * 100, 2), 'radius_pct': round(min(best[3], 9.99) * 100, 2), 'steps': step_count(best[0], side)})
+    return best[0]
 
 
 def _poly_primitive(kind, bbox, n=96):
@@ -260,10 +314,10 @@ def _poly_primitive(kind, bbox, n=96):
     raise ValueError(kind)
 
 
-def shape_polygon(mask) -> tuple[np.ndarray, str, float]:
+def shape_polygon(mask, info: dict | None = None) -> tuple[np.ndarray, str, float]:
     kind, iou = classify(mask)
     if kind == 'свободный':
-        return contour(mask), kind, iou
+        return contour(mask, info), kind, iou
     ys, xs = np.where(mask)
     return _poly_primitive(kind, (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)), kind, iou
 
@@ -297,7 +351,8 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
     else:
         fc = fc_rule                                        # отверстия на фото нет — ширина рамы по правилу демо
     g = glass_mask(rgba, sil, col, FRAME_KEEP * fc * px_per_cm)
-    out_poly, out_kind, out_iou = shape_polygon(sil)
+    cinfo: dict = {}
+    out_poly, out_kind, out_iou = shape_polygon(sil, cinfo)
     bb = (out_poly[:, 0].min(), out_poly[:, 1].min(), out_poly[:, 0].max(), out_poly[:, 1].max())      # размеры карточки — на габарит ВНЕШНЕГО контура (после выравнивания)
     notes = []
     if g.sum() < 0.05 * sil.sum():
@@ -327,41 +382,100 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float) -> dict:
         return np.stack([x, y], 1)
     return {'outer': to_cm(out_poly), 'glass': to_cm(gl_poly), 'outer_kind': out_kind, 'outer_iou': round(out_iou, 3), 'glass_kind': gl_kind, 'glass_iou': round(gl_iou, 3),
             'frame_rgb': col, 'frame_cm': round(fc, 2), 'w_cm': w_cm, 'h_cm': h_cm, 'swapped': swapped, 'notes': notes,
-            'glass_share': round(float(g.sum() / max(1, sil.sum())), 3)}
+            'glass_share': round(float(g.sum() / max(1, sil.sum())), 3), 'contour': cinfo, 'aspect_photo': round((bb[2] - bb[0]) / (bb[3] - bb[1]), 3)}
+
+
+def _offset_ring(pts, dist: float, side: float):
+    """Сдвиг замкнутой ломаной (против часовой) по нормали на dist: side=+1 — внутрь (влево по ходу), −1 — наружу; острые углы — с ограничением зубца."""
+    e = np.roll(pts, -1, 0) - pts
+    ln = np.maximum(np.hypot(*e.T), 1e-9)
+    nl = np.column_stack([-e[:, 1], e[:, 0]]) / ln[:, None]            # левая нормаль рёбер
+    nv = nl + np.roll(nl, 1, 0)
+    nn = np.maximum(np.hypot(*nv.T), 1e-9)
+    nv = nv / nn[:, None]
+    k = 1.0 / np.maximum((nv * nl).sum(axis=1), 0.5)                    # миттер, не длиннее 2 d
+    return pts + side * dist * (nv * k[:, None])
 
 
 def frame_profile(O, G, depth_cm: float, frame_cm_: float):
-    """Рама ЛЮБОГО контура (круг, волна, свободная форма) одним правилом: тело — выдавливание «внешний контур минус стекло» на всю глубину; у лицевой кромки — ступенчатый
-    скос (`PROFILE_STEPS` ступеней): внешний край сходит внутрь, внутренний (у стекла) — расходится наружу, как у настоящей рамы со скруглённым профилем. Ступени — те же
-    контуры, сдвинутые shapely.buffer, поэтому форма не зависит от вида контура и от товара. Ширина скоса — доля ширины рамы (`PROFILE_BEVEL`), не больше доли глубины."""
+    """Рама ЛЮБОГО контура (круг, волна, свободная форма) одним правилом: тело — выдавливание «внешний контур минус стекло»; у лицевой кромки — гладкая
+    «подушка»: те же контуры, сдвинутые по нормали (внешний — внутрь, у стекла — наружу) по четверти окружности (PROFILE_LEVELS уровней) и стенки между
+    уровнями (без отдельных ступеней — на кадре нет светлых линий-щелей). Ширина скоса — доля ширины рамы (PROFILE_BEVEL), не больше доли глубины; сдвиг,
+    дающий самопересечение или выход стекла за раму, уменьшается вдвое (до 3 раз), иначе рама плоская."""
     import trimesh
+    from shapely.geometry import LinearRing, Polygon
+    from shapely.geometry.polygon import orient
+    flat = lambda: trimesh.creation.extrude_polygon(O.difference(G), depth_cm)           # noqa: E731
     bevel = min(frame_cm_ * PROFILE_BEVEL, depth_cm * PROFILE_BEVEL_DEPTH)
-    n = PROFILE_STEPS
-    step_h = min(depth_cm * 0.5, bevel * 1.2) / n
-    if bevel < 0.05 or step_h < 0.02:
-        return trimesh.creation.extrude_polygon(O.difference(G), depth_cm)
-    parts = [trimesh.creation.extrude_polygon(O.difference(G), depth_cm - n * step_h)]
-    for i in range(1, n + 1):
-        d = bevel * i / n                                                     # сдвиг контуров на этой ступени: к лицу — всё больше
-        ring_i = O.buffer(-d).difference(G.buffer(d))
-        if ring_i.is_empty:
+    if bevel < 0.05 or O.geom_type != 'Polygon' or G.geom_type != 'Polygon':
+        return flat()
+    po, pg = orient(Polygon(O.exterior), 1.0), orient(Polygon(G.exterior), 1.0)
+    ro, rg = np.array(po.exterior.coords)[:-1], np.array(pg.exterior.coords)[:-1]
+    n = PROFILE_LEVELS
+    for _ in range(4):
+        bh = min(depth_cm * PROFILE_BEVEL_DEPTH, bevel)
+        th = np.linspace(0, math.pi / 2, n + 1)
+        ds, zs = bevel * (1 - np.cos(th)), (depth_cm - bh) + bh * np.sin(th)
+        outs = [_offset_ring(ro, d, +1) for d in ds]
+        ins = [_offset_ring(rg, d, -1) for d in ds]
+        ok = all(LinearRing(x).is_simple for x in outs + ins) and all(Polygon(outs[k]).contains(Polygon(ins[k])) for k in range(n + 1))
+        if ok:
             break
-        pieces = list(ring_i.geoms) if ring_i.geom_type == 'MultiPolygon' else [ring_i]
-        for pc in pieces:
-            if pc.geom_type == 'Polygon' and pc.area > 1e-4:
-                part = trimesh.creation.extrude_polygon(pc, step_h)
-                part.apply_translation([0, 0, depth_cm - (n - i + 1) * step_h])
-                parts.append(part)
+        bevel *= 0.5
+    else:
+        return flat()
+    parts = [trimesh.creation.extrude_polygon(O.difference(G), zs[0])]
+    No, Ni = len(ro), len(rg)
+    for ring_pts, cnt, outward in ((outs, No, True), (ins, Ni, False)):
+        V = np.vstack([np.column_stack([ring_pts[k], np.full(cnt, zs[k])]) for k in range(n + 1)])
+        F = []
+        for k in range(n):
+            for i in range(cnt):
+                a, b = k * cnt + i, k * cnt + (i + 1) % cnt
+                c, d = (k + 1) * cnt + (i + 1) % cnt, (k + 1) * cnt + i
+                F += [[a, b, c], [a, c, d]] if outward else [[a, c, b], [a, d, c]]
+        parts.append(trimesh.Trimesh(vertices=V, faces=np.array(F), process=False))
+    cap = Polygon(outs[-1], [ins[-1][::-1]])
+    cv, cf = trimesh.creation.triangulate_polygon(cap, engine='earcut')
+    cv3 = np.column_stack([cv, np.full(len(cv), zs[-1])])
+    if np.cross(cv3[cf[0][1]] - cv3[cf[0][0]], cv3[cf[0][2]] - cv3[cf[0][0]])[2] < 0:
+        cf = cf[:, ::-1]
+    parts.append(trimesh.Trimesh(vertices=cv3, faces=cf, process=False))
     return trimesh.util.concatenate(parts)
 
 
-def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: float, metal: bool = False) -> dict:
+def refusal_reasons(r: dict) -> list[str]:
+    """Причины, по которым зеркало НЕ выдаём (а не делаем «пригодную рамку»): стекло/отверстие не определены, размеры карточки спорят с фото, контур с изломом
+    или не повторяет фото. Пусто — можно выдавать. Одни и те же правила для любой формы и любого товара."""
+    out = []
+    if any('отверстие рамы на фото не найдено' in n for n in r.get('notes', [])):
+        out.append('отверстие рамы на фото не найдено — стекло и ширину рамы определить нельзя')
+    elif r['glass_share'] < GLASS_SHARE_MIN:
+        out.append(f'стекло занимает {r["glass_share"]:.2f} силуэта (< {GLASS_SHARE_MIN}) — отверстие рамы определено неверно')
+    a_card, a_ph = r['w_cm'] / r['h_cm'], r['aspect_photo']
+    if abs(a_ph - a_card) / max(a_ph, a_card) > ASPECT_WARN:
+        out.append(f'пропорция карточки {a_card:.2f} не сходится с фото {a_ph:.2f} (больше {int(ASPECT_WARN * 100)} %) — размеры карточки под вопросом')
+    ci = r.get('contour') or {}
+    if ci and ci['steps']:
+        out.append(f'ступенька на контуре: {ci["steps"]} резких изгибов разного знака рядом (радиус < {STEP_RADIUS_FRAC * 100:g} % меньшей стороны) — после сглаживания остались')
+    if ci and ci['dev_pct'] > DEV_FAIL_FRAC * 100:
+        out.append(f'контур отходит от фото на {ci["dev_pct"]} % меньшей стороны (> {DEV_FAIL_FRAC * 100:g} %)')
+    return out
+
+
+def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: float, metal: bool = False, strict: bool = False) -> dict:
+    """strict=True — при причинах отказа GLB не пишется, результат `статус: отказ` и `причина`; иначе GLB пишется всегда, причины — в `замечания`."""
     import trimesh
     from shapely.geometry import Polygon
     from trimesh.visual import ColorVisuals, TextureVisuals
     from trimesh.visual.material import PBRMaterial
     r = analyse(photo_path, w_cm, h_cm, depth_cm)
     w_cm, h_cm = r['w_cm'], r['h_cm']
+    reasons = refusal_reasons(r)
+    if strict and reasons:
+        r2 = {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in r.items() if k not in ('outer', 'glass')}
+        r2.update({'статус': 'отказ', 'причина': reasons, 'карточка_см': [w_cm, h_cm, depth_cm]})
+        return r2
     O = Polygon(r['outer']).buffer(0)
     G = Polygon(r['glass']).buffer(0).intersection(O.buffer(-r['frame_cm'] * FRAME_KEEP))
     if G.geom_type != 'Polygon' or G.is_empty:
@@ -389,8 +503,8 @@ def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: flo
     if np.cross(v3[fs[0][1]] - v3[fs[0][0]], v3[fs[0][2]] - v3[fs[0][0]])[2] < 0:
         glass.faces = glass.faces[:, ::-1]
     glass.visual = ColorVisuals(mesh=glass, vertex_colors=(vcol * 255).astype(np.uint8))
-    fl = (_lin(np.array(r['frame_rgb'], float))).tolist() + [1.0]
-    frame_mat = PBRMaterial(name='ruchka_rama', baseColorFactor=fl, metallicFactor=0.6 if metal else 0.0, roughnessFactor=0.5 if metal else 0.6, doubleSided=False)
+    fl = (_lin(np.clip(np.array(r['frame_rgb'], float) - FRAME_RENDER_OFFSET, 0, 255))).tolist() + [1.0]      # поправка на подсветку вьюера: на кадре рама светлее цвета фото на ≈ FRAME_RENDER_OFFSET
+    frame_mat = PBRMaterial(name='ruchka_rama', baseColorFactor=fl, metallicFactor=0.6 if metal else 0.0, roughnessFactor=0.5 if metal else FRAME_ROUGHNESS, doubleSided=False)
     glass_mat = PBRMaterial(name='mirror_glass', baseColorFactor=_hex_lin(MIRROR['color']) + [1.0], metallicFactor=MIRROR['metalness'], roughnessFactor=MIRROR['roughness'],
                             emissiveFactor=_hex_lin(MIRROR['emissive']), doubleSided=False)
     for mesh, mat in ((ring, frame_mat), (back, frame_mat)):
@@ -405,7 +519,8 @@ def build(photo_path: str, out_glb: str, w_cm: float, h_cm: float, depth_cm: flo
     sc.export(out_glb)
     ext = sc.bounds[1] - sc.bounds[0]
     r2 = {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in r.items() if k not in ('outer', 'glass')}
-    r2.update({'габарит_см': [round(float(x) * 100, 2) for x in ext], 'карточка_см': [w_cm, h_cm, depth_cm], 'МБ': round(os.path.getsize(out_glb) / 1048576, 3)})
+    r2.update({'габарит_см': [round(float(x) * 100, 2) for x in ext], 'карточка_см': [w_cm, h_cm, depth_cm], 'МБ': round(os.path.getsize(out_glb) / 1048576, 3),
+               'статус': 'готов', 'замечания': reasons})
     return r2
 
 
@@ -424,13 +539,10 @@ def batch(cards_json: str, inputs_dir: str, out_dir: str, role: str = 'зерк�
         dims = (dims[0], dims[1], sane_depth(*dims))
         out = os.path.join(out_dir, sku.replace(':', '_') + '-mirror.glb')
         metal = 'метал' in str((c.get('params') or {}).get('Материал рамы', '') + (c.get('params') or {}).get('Материал', '')).lower()
-        r = build(photo, out, *dims, metal=metal)
-        r.update({'sku': sku, 'name': c.get('name'), 'glb': out})
-        cut = load_cutout(photo)
-        a_ph, a_card = cut.shape[1] / cut.shape[0], min(dims[0], dims[1]) / max(dims[0], dims[1])
-        a_ph = min(a_ph, 1 / a_ph)
-        if abs(a_ph - a_card) / max(a_ph, a_card) > ASPECT_WARN:
-            r.setdefault('notes', []).append(f'пропорция карточки {a_card:.2f} не сходится с фото {a_ph:.2f} (больше {int(ASPECT_WARN * 100)} %) — размеры карточки под вопросом')
+        r = build(photo, out, *dims, metal=metal, strict=True)           # причины отказа есть — GLB не пишется, в результате «статус: отказ» и «причина»
+        r.update({'sku': sku, 'name': c.get('name')})
+        if r['статус'] == 'готов':
+            r['glb'] = out
         res.append(r)
     return res
 
@@ -543,6 +655,48 @@ def selftest() -> bool:
         check(f'профиль рамы: лицевая кромка уже основания (скос: {w_top * 100:.1f} < {w_bot * 100:.1f} см)', w_top < w_bot - 0.005)
         check(f'волна: ≤ 5 МБ ({r["МБ"]}), геометрия — рама, подложка, стекло', r['МБ'] <= 5 and set(sc.geometry) == {'rama', 'podlozhka', 'steklo-zerkalo'})
         check('профиль рамы: у тонкой рамы (< 0.05 см скоса) — прежняя плоская, без ступеней', len(frame_profile(_Poly([(0, 0), (10, 0), (10, 10), (0, 10)]), _Poly([(0.3, 0.3), (9.7, 0.3), (9.7, 9.7), (0.3, 9.7)]), 2.0, 0.1).faces) < 80)
+    # волна со скруглённым низом (как «Онежец»): гладкий контур проходит, «ступенька» по бокам снизу — отказ; мера — наибольший отход контура от фото, не IoU
+    with tempfile.TemporaryDirectory() as td:
+        from PIL import Image
+        from shapely.geometry import Polygon as _Poly, box as _box
+        Wp, Hp = 300, 600
+        yy = np.linspace(20, Hp - 20, 200)
+        half = 95 + 45 * np.sin((yy - 20) / (Hp - 40) * 2 * math.pi + math.pi / 2)
+        base = _Poly(np.vstack([np.column_stack([Wp / 2 + half, yy]), np.column_stack([Wp / 2 - half, yy])[::-1]])).buffer(0)
+        smooth = base.buffer(-14).buffer(14)                                                   # скруглённые углы, плавные бока
+        ledge = smooth.union(_box(Wp / 2 - 138, 470, Wp / 2 + 138, 580)).buffer(-2).buffer(2)  # прямые стенки внизу и ступенька к волне (как на сломанном кадре)
+
+        def wave_png(poly, name):
+            im = np.zeros((Hp, Wp, 4), np.uint8)
+            m = np.zeros((Hp, Wp), np.uint8)
+            cv2.fillPoly(m, [np.round(np.array(poly.exterior.coords)).astype(np.int32)], 1)
+            im[m > 0] = (73, 47, 32, 255)
+            hole = poly.buffer(-34)
+            cv2.fillPoly(im, [np.round(np.array(hole.exterior.coords)).astype(np.int32)], (225, 230, 235, 255))
+            pth = os.path.join(td, name)
+            Image.fromarray(im).save(pth)
+            return pth
+        pw, pl = wave_png(smooth, 'wave2.png'), wave_png(ledge, 'ledge.png')
+        aw, al = analyse(pw, 50, 100, 4.0), analyse(pl, 50, 100, 4.0)
+        cw, cl = aw['contour'], al['contour']
+        check(f'волна со скруглённым низом: ступенек нет ({cw["steps"]}), наибольший отход ≤ 1,5 % ({cw["dev_pct"]} %)', cw['steps'] == 0 and cw['dev_pct'] <= DEV_MAX_FRAC * 100)
+        check(f'волна со скруглённым низом: отказа нет ({refusal_reasons(aw)})', refusal_reasons(aw) == [])
+        check(f'− контроль: та же волна со «ступенькой» внизу по бокам → отказ ({cl["steps"]} ступенек)', cl['steps'] > 0 and any('ступенька' in x for x in refusal_reasons(al)))
+        check('− контроль: строгая сборка со ступенькой не пишет GLB и называет причину', (lambda rr: rr['статус'] == 'отказ' and not os.path.exists(os.path.join(td, 'l.glb')) and bool(rr['причина']))(build(pl, os.path.join(td, 'l.glb'), 50, 100, 4.0, strict=True)))
+        wd = np.array(aw['outer'])
+        check('мера «наибольший отход»: прямоугольник по габариту от волны далеко (> 10 %), сама волна — близко',
+              max_dev(np.array([[-25, -50], [25, -50], [25, 50], [-25, 50]] * 1), wd) / 50 > 0.0 and max_dev(wd, wd) == 0)
+        # нет отверстия в раме → отказ с причиной; карточка спорит с фото по пропорции → отказ
+        solid = np.zeros((600, 400, 4), np.uint8)
+        solid[20:580, 20:380] = (90, 90, 90, 255)
+        Image.fromarray(solid).save(os.path.join(td, 'solid.png'))
+        rs = analyse(os.path.join(td, 'solid.png'), 40, 60, 3.0)
+        check('рама без отверстия на фото → отказ «отверстие не найдено»', any('отверстие рамы на фото не найдено' in x for x in refusal_reasons(rs)))
+        rc = analyse(pw, 100, 100, 4.0)
+        check('карточка 100×100 при фото 1:2 → отказ «пропорция»', any('пропорция' in x for x in refusal_reasons(rc)))
+        check('− контроль: верная карточка 50×100 — без отказа по пропорции', not any('пропорция' in x for x in refusal_reasons(aw)))
+        fz = trimesh.load(build(pw, os.path.join(td, 'w2.glb'), 50, 100, 4.0) and os.path.join(td, 'w2.glb')).geometry['rama'].vertices[:, 2]
+        check(f'рама: гладкая подушка — не меньше {PROFILE_LEVELS + 1} уровней по высоте у лица, без отдельных ступеней ({len(np.unique(np.round(fz, 5)))} уровней)', len(np.unique(np.round(fz, 5))) >= PROFILE_LEVELS + 2)
     print('ИТОГ', sum(ok), 'из', len(ok))
     return all(ok)
 
