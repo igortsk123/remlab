@@ -78,6 +78,21 @@ def describe(pts: np.ndarray, depth: float, ext: float, lo, hi, unit_cm: float, 
             'площадь_см2': round(area_cm2, 1), 'срезано_см': round(depth * unit_cm, 2), 'центр': [round(float(x), 4) for x in pts.mean(0)]}
 
 
+_BEFORE: dict = {}
+
+
+def _before(path: str, n: int, seed: int):
+    """Выборка точек «до» — один раз на файл (лестница зовёт сторожа по несколько раз с одним «до»); держим одну запись."""
+    key = (os.path.abspath(path), os.path.getmtime(path), os.path.getsize(path), n, seed)
+    if key not in _BEFORE:
+        _BEFORE.clear()
+        with tempfile.TemporaryDirectory(prefix='detail-guard-') as td:
+            V0, F0 = _load(path, td)
+        P0, area0 = _sample(V0, F0, n, np.random.default_rng(seed + 1))
+        _BEFORE[key] = (V0.min(0), V0.max(0), float((V0.max(0) - V0.min(0)).max()), P0, area0, len(F0))
+    return _BEFORE[key]
+
+
 def lost_details(before: str, after: str, rules: dict | None = None, unit_cm: float = 100.0) -> dict:
     """→ {'потеряно': [детали], 'допуск_см', 'шаг_см', 'габарит_см', 'граней_до', 'граней_после'}. unit_cm — сантиметров в единице GLB (метр → 100)."""
     from scipy.sparse import coo_matrix
@@ -85,13 +100,11 @@ def lost_details(before: str, after: str, rules: dict | None = None, unit_cm: fl
     from scipy.spatial import cKDTree
     R = dict(RULES, **(rules or {}))
     rng = np.random.default_rng(R['seed'])
+    lo, hi, ext, P0, area0, nF0 = _before(before, R['samples_before'], R['seed'])
     with tempfile.TemporaryDirectory(prefix='detail-guard-') as td:
-        V0, F0 = _load(before, td)
         V1, F1 = _load(after, td)
-    lo, hi = V0.min(0), V0.max(0)
-    ext = float((hi - lo).max())
-    P0, area0 = _sample(V0, F0, R['samples_before'], rng)
     P1, area1 = _sample(V1, F1, R['samples_after'], rng)
+    F0 = range(nF0)
     step1 = (area1 / len(P1)) ** 0.5
     step0 = (area0 / len(P0)) ** 0.5
     tol = max(R['tol_rel'] * ext, R['tol_floor_x'] * step1)
@@ -111,7 +124,7 @@ def lost_details(before: str, after: str, rules: dict | None = None, unit_cm: fl
                 out.append(describe(far[m], float(dfar[m].max()), ext, lo, hi, unit_cm, area))
     out.sort(key=lambda x: -x['площадь_см2'])
     return {'потеряно': out, 'допуск_см': round(tol * unit_cm, 2), 'шаг_см': round(step1 * unit_cm, 2), 'габарит_см': round(ext * unit_cm, 1),
-            'граней_до': int(len(F0)), 'граней_после': int(len(F1))}
+            'граней_до': int(nF0), 'граней_после': int(len(F1))}
 
 
 def names(res: dict) -> str:
