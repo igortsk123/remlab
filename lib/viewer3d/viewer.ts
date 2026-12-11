@@ -37,7 +37,7 @@ import { renderThumbs } from "@/lib/viewer3d/thumbs";
 import { SwapGhosts, standsOn } from "@/lib/viewer3d/swap-ghost";
 import { buildRoom, contoursBesides, buildSurroundings } from "@/lib/viewer3d/rooms";
 import { boxPoints, livePitchDeg, liveSpot, lookPitchRange, LIVE_EYE_CM, type LiveBand, type LivePoint } from "@/lib/viewer3d/live-eye";
-import { blocksWalk, BODY_CM, canStand, frameSpot, inRooms, nearestStandable, obstacleDistanceCm, walkArea, walkRoomAt, type WalkArea } from "@/lib/viewer3d/walk";
+import { blocksWalk, BODY_CM, canStand, frameSpot, inRooms, nearestStandable, nearOpenLeaf, obstacleDistanceCm, walkArea, walkRoomAt, type WalkArea } from "@/lib/viewer3d/walk";
 import { getDoorLeafDeg, walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
 import { poseDoorLeaves } from "@/lib/viewer3d/openings";
 import { isTightRoom, startFrame } from "@/lib/viewer3d/walk-start";
@@ -1751,7 +1751,8 @@ export class FlatViewer {
     // без голой стены во весь кадр и не в окно (`walk-start.ts`). Не нашлось точки — прежний выбор ниже.
     if (room.poly && room.poly.length >= 3) {
       const st = startFrame({ poly: room.poly as [number, number][], openings: room.polyOpenings ?? [], items: obstacles, tvs,
-        canStand: (x, y) => canStand({ ...this.area, bodyCm: BODY_CM }, x, y), tight: isTightRoom(room as Parameters<typeof isTightRoom>[0]), leafDeg: walkDoorLeafDeg() });
+        // старт — не в открытом полотне на экране, даже снятом с преград (приёмка 306 P2: 5 стартов из 699 ближе 6 см к полотну 3D)
+        canStand: (x, y) => canStand({ ...this.area, bodyCm: BODY_CM }, x, y) && !nearOpenLeaf(this.area, x, y), tight: isTightRoom(room as Parameters<typeof isTightRoom>[0]), leafDeg: walkDoorLeafDeg() });
       if (st) { best = { x: st.x, y: st.y }; lookAt = st.target; }
     }
     for (const cand of best ? [] : candidates) {

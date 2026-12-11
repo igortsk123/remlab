@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Apartment, Room } from "@/contracts/apartment";
 import { walkDoorLeafDeg } from "@/lib/viewer3d/opening-ir";
-import { canStand, walkArea } from "@/lib/viewer3d/walk";
+import { canStand, nearOpenLeaf, walkArea } from "@/lib/viewer3d/walk";
 import { followRoute, newRoute, planRoute, slideStep, type Pt } from "@/lib/viewer3d/walk-motion";
 import { leafSegments } from "@/lib/viewer3d/walk-start";
 
@@ -188,6 +188,18 @@ describe("створка двери — преграда в прогулке", (
     it("мебель не отрезает закуток — полотно остаётся преградой", () => {
       const small = { x: 40, y: 40, w: 60, d: 60, rot: 0, h: 60 };
       expect(walkArea(flat(), 28, [small]).leaves).toHaveLength(1);
+    });
+  });
+
+  // приёмка 306 P2: старт отодвигается от всех открытых полотен, в том числе снятых с преград (узкая комната — полотно не запирает)
+  describe("открытые полотна, не ставшие преградой, — для старта", () => {
+    it("узкая комната 100 × 400: преграды нет, но полотно на экране — nearOpenLeaf его знает", () => {
+      const area = walkArea(apt(rect("n", 0, 0, 100, 400, [door])));
+      expect(area.leaves ?? []).toHaveLength(0);
+      expect(area.openLeaves).toHaveLength(1);
+      const [p, q] = area.openLeaves![0]!;
+      expect(nearOpenLeaf(area, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2)).toBe(true);
+      expect(nearOpenLeaf(area, 30, 350)).toBe(false);
     });
   });
 
