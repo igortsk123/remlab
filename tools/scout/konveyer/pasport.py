@@ -166,11 +166,15 @@ class Pasport:
                 raise K.KontraktError(f'поле паспорта {k!r} шаг писать не может')
             self.d[k] = {**self.d.get(k, {}), **v}
 
-    def dobavit_popytku(self, prichina: str) -> int:
+    def dobavit_popytku(self, prichina: str, parametry: dict | None = None, generaciya: bool = False, vernut_na: str | None = None) -> int:
+        """Запись о попытке. `parametry` (переделка run.py) — полный набор параметров по шагам, с которым идёт следующая попытка; `generaciya` — считается в лимит генераций."""
         if not str(prichina).strip():
             raise K.KontraktError('попытка без причины')
         nomer = len(self.d['popytki']) + 1
-        self.d['popytki'].append({'nomer': nomer, 'prichina': str(prichina)})
+        zap = {'nomer': nomer, 'prichina': str(prichina)}
+        if parametry is not None:
+            zap.update(parametry=parametry, generaciya=bool(generaciya), vernut_na=vernut_na)
+        self.d['popytki'].append(zap)
         return nomer
 
     def _sbrosit_itog(self, prichina: str) -> None:
