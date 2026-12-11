@@ -31,6 +31,7 @@ from shapely.geometry import LineString, Point, Polygon  # noqa: E402
 from shapely.geometry.polygon import orient  # noqa: E402
 from shapely.ops import nearest_points  # noqa: E402
 
+import catalog_rules as CR  # noqa: E402
 import korobki as K  # noqa: E402
 import opus_dveri as OD  # noqa: E402
 import opus_stulya as OS  # noqa: E402
@@ -122,7 +123,7 @@ def load_catalog(cfg: dict, fetch=None, has_mesh=None, foto=None) -> dict:
     fetch = fetch or CI.fetch
     rows: dict = {}
     for r in fetch(f"select cat_role, shop_mid, external_id, name, w_cm, d_cm, h_cm, {MP.photo_sql(None)}, len_cm, dia_cm "
-                   "from products where in_stock and cat_role is not null"):
+                   f"from products p where {CR.products_shown_sql()}"):    # то же условие показа, что у коробок /try (korobki.sql_rolej): товар с мёртвым фото в тур не ставим
         rows.setdefault(f'products:{r[0]}', []).append((r[1:], 'products'))
     for room in ('bedroom', 'hall'):
         M = CI._rc(room)

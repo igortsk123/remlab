@@ -87,6 +87,31 @@ def test_barnyj_stul_ne_berom():
     assert [p['sid'] for p in got['стул']] == ['1_c']
 
 
+def test_tur_i_korobki_berut_odno_uslovie_pokaza_tovara():
+    """Приёмка 76 В: туры и коробки /try — один и тот же `catalog_rules.products_shown_sql()` (не копия). Товар с мёртвым фото в тур не ставим, как и коробка его «товаром» не считает."""
+    import catalog_rules as CR
+    seen = []
+    O.load_catalog(CFG, fetch=lambda sql: seen.append(sql) or [], has_mesh=lambda *a: None)
+    tour_sql = next(s for s in seen if 'from products' in s)
+    box_sql = next(s for s in O.K.sql_rolej(log=lambda *a: None).split(' union ') if 'from products' in s)
+    assert CR.products_shown_sql() in tour_sql
+    assert CR.products_shown_sql() in box_sql
+    assert 'in_stock and cat_role is not null' not in tour_sql          # прежнее «только наличие» (без фото) — не осталось
+
+
+def test_tovar_s_mertvym_foto_v_tur_ne_popadaet():
+    import sqlite3
+    c = sqlite3.connect(':memory:')
+    c.execute('create table products (cat_role text, shop_mid int, external_id text, name text, w_cm real, d_cm real, h_cm real, image_url_hd text, image_url text,'
+              ' len_cm real, dia_cm real, in_stock int, photo_alive int)')
+    row = lambda eid, alive, hd='u', stock=1: ('стул', 1, eid, 'Стул мягкий', 45, 50, 90, hd, None, None, None, stock, alive)  # noqa: E731
+    c.executemany('insert into products values (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                  [row('live', 1), row('unknown', None), row('dead', 0), row('nophoto', 1, hd=''), row('out', 1, stock=0)])
+    fetch = lambda sql: [list(r) for r in c.execute(sql)] if 'from products' in sql else []  # noqa: E731
+    got = O.load_catalog(CFG, fetch=fetch, has_mesh=lambda *a: None)
+    assert sorted(p['sid'] for p in got['стул']) == ['1_live', '1_unknown']          # NULL «не проверяли» не блокирует; мёртвое фото, нет фото, нет в наличии — нет
+
+
 PLAN = {'units': 'm', 'levels': [{'furniture': [
     {'id': 'f1', 'type': 'диван', 'room': 'r1', 'center': [2.5, 3.5], 'size': [2.2, 0.9], 'rotation': 180},
     {'id': 'f2', 'type': 'ванна', 'room': 'r1', 'center': [0.4, 1.0], 'size': [1.7, 0.7], 'rotation': 90},
