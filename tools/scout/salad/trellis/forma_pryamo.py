@@ -334,7 +334,10 @@ def guard(ang, R, straightened=False, kind=None):
         why.append(f'форма клином: противоположные грани не параллельны на {wedge}° (допуск {R.get("parallel_tol", PARALLEL_TOL):g}°) (forma_pryamo.py)')
     if (not rnd) and not free and abs(ang.get('поворот_плана', 0.0)) > float(R.get('plan_yaw_max', PLAN_YAW_MAX)) and ang.get('заполнение_плана', 0) >= PLAN_FILL_MIN:
         unm.append(f'глазом: план повёрнут на {ang["поворот_плана"]}° относительно осей — предмет стоит не фасадом вперёд (допуск {R.get("plan_yaw_max", PLAN_YAW_MAX):g}°)')
-    if straightened and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and ang['верх_от_горизонта'] > tmax:
+    tilt = ang['верх_от_горизонта']
+    if straightened and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and kind in ('soft', 'eye', 'other') and tmax < tilt <= float(R.get('tilt_eye_max', tmax)):
+        unm.append(f'глазом: верх от горизонта {tilt}° (больше {tmax:g}°, до отказа {R.get("tilt_eye_max", tmax):g}°) — сиденье, спинка/сиденье наклонены законно, решает глаз')
+    elif straightened and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and tilt > tmax:
         why.append(f'форма наклонена: верх от горизонта {ang["верх_от_горизонта"]}° (не больше {tmax:g})')
     return why, unm
 
