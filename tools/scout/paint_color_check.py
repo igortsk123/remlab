@@ -15,8 +15,12 @@
 
 ВХОД (по одному товару, раскладка папки конвейера `konv/`): glb/<sku>.glb (итог; допускается сжатый meshopt — разжимаем gltfpack во временную папку), in/<sku>.glb (меш, на
 котором стоят метки частей), parts/<sku>/{faces.npy,names.json} (метка части на грань меша in/), img/<sku>-f.jpg (фото), rec/<sku>.json (цвет частей на фото, `цвет.части[].фото_Lab`).
-ВЫХОД: словарь `{sku, итог: 'проходит'|'брак'|'не измерено', причины: [...], части: {...}, пары: [...], чужой_цвет: {...}, пропущено?: [...]}` (+ json на диск через `--out`).
-Метки частей не легли на меш (нет файла, на котором их ставили) — проверка 2 идёт без них, в отчёте `пропущено`.
+  (2б) color_missing — обратная к 2: цвет, который есть на фото (хроматический: дерево, красное…), а в модели его нет (белая непокрашенная модель при фото с деревом). Белое у модели
+                     прощается не больше доли белого/нейтрального на фото, и только если фото вообще достигает белого (серый диван без светлых мест — не белый).
+ВЫХОД: словарь `{sku, итог: 'проходит'|'проверено частично'|'брак'|'не измерено', причины: [...], измерено: {части: доля площади, чужой_цвет, нет_в_модели}, части, пары, чужой_цвет, нет_в_модели,
+покрытие, пропущено?}` (+ json на диск через `--out`). «Проходит» — только когда метки легли, цвет на фото известен у частей ≥ cover.min_parts_frac площади, предмет на фото выделился и
+стекла/зеркал нет; иначе «проверено частично» с долей измеренной площади (видна в таблице `all` и в json). Тёмное (L < dark.l_below) сверяется мягче по светлоте и оттенку;
+части «стекло/зеркало» (exclude_parts.words) не считаются, но помечаются. Проверка только помечает «посмотреть глазом», перекраску не запускает.
 
   paint_color_check.py run <konv-папка> <sku> [--out dir]       один товар
   paint_color_check.py all <konv-папка> [--out dir]             все готовые GLB папки (glb/*.glb), каждый товар своим процессом (память ≈ 0,4 ГБ), таблица в stdout
@@ -56,10 +60,25 @@ def srgb_to_lab(rgb: np.ndarray) -> np.ndarray:
     return np.stack([116 * f[:, 1] - 16, 500 * (f[:, 0] - f[:, 1]), 200 * (f[:, 1] - f[:, 2])], axis=1)
 
 
-def delta_e(a, b, l_weight: float = 1.0) -> np.ndarray:
-    """Разность цвета в Lab (CIE76), светлота с весом `l_weight`: цвет без света — светлота на фото зависит от освещения."""
-    d = np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64)
-    return np.sqrt((l_weight * d[..., 0]) ** 2 + d[..., 1] ** 2 + d[..., 2] ** 2)
+def lab_w(lab, l_weight: float, dark_l: float | None = None, dark_weight: float | None = None, ab_weight: float = 1.0, ab_ramp: float = 15.0) -> np.ndarray:
+    """Lab с весом светлоты: L' = l_weight·L; у тёмного (L < dark_l) вес мягче — dark_weight (в тёмном блик и свет на фото меняют L сильнее всего). Кусочно-линейно, непрерывно.
+    Оттенок в тени тоже шумит (JPEG, тень на фото): у тёмного a, b умножаем на ab_weight, к нормальному весу 1 — плавно на ab_ramp единицах светлоты выше dark_l."""
+    x = np.array(lab, dtype=np.float64, copy=True)
+    L = x[..., 0].copy()
+    if dark_l is not None and dark_weight is not None:
+        x[..., 0] = np.where(L < dark_l, dark_weight * L + (l_weight - dark_weight) * dark_l, l_weight * L)
+        if ab_weight != 1.0:
+            f = ab_weight + (1.0 - ab_weight) * np.clip((L - dark_l) / max(ab_ramp, 1e-9), 0.0, 1.0)
+            x[..., 1] *= f
+            x[..., 2] *= f
+    else:
+        x[..., 0] = l_weight * L
+    return x
+
+
+def delta_e(a, b, l_weight: float = 1.0, dark_l: float | None = None, dark_weight: float | None = None) -> np.ndarray:
+    """Разность цвета в Lab (CIE76), светлота с весом `l_weight` (цвет без света — светлота на фото зависит от освещения), у тёмного — мягче (`dark_*`)."""
+    return np.linalg.norm(lab_w(a, l_weight, dark_l, dark_weight) - lab_w(b, l_weight, dark_l, dark_weight), axis=-1)
 
 
 def chroma(lab: np.ndarray) -> np.ndarray:
@@ -187,63 +206,130 @@ def color_excess(lab: np.ndarray, area: np.ndarray, photo_px: np.ndarray, rules:
     Цвета модели складываем в клетки `cell` (Lab). Для цвета клетки: M — доля площади модели в радиусе `radius_de` (ΔE со взвешенной светлотой), P — доля предмета на фото в том же радиусе.
     Вес «лишнего» у граней клетки = 1 − ratio·P/M (не меньше 0, не больше 1): цвет, занимающий на модели не больше `ratio`-кратной доли того, что на фото, — норма
     (задний бок фото не видит, нужен запас). Возвращает (лишнее на грань в долях площади модели, «чужой» признак на грань: вес ≥ 0,5)."""
-    from scipy.spatial import cKDTree
     c = rules['color_excess']
-    lw = c.get('l_weight', rules['l_weight'])
+    wgt, _ = _excess_weights(lab, area, photo_px, rules, c['ratio'], c['white_forgive'], c['min_cluster_frac'], c['min_peak_frac'])
     tot = float(area.sum()) or 1.0
-    w = np.array([lw, 1.0, 1.0])
-    step = max(1, len(photo_px) // int(c['photo_sample']))
-    tp = cKDTree(photo_px[::step] * w)
-    n_ph = float(len(photo_px[::step]))
-    key = np.floor(lab / c['cell']).astype(np.int64)
+    return area / tot * wgt, wgt >= 0.5
+
+
+def _coords(lab: np.ndarray, rules: dict) -> np.ndarray:
+    """Координаты для сравнения цветов модели и фото: Lab с мягким весом светлоты, у тёмного — ещё мягче."""
+    c = rules['color_excess']
+    dk = rules['dark']
+    return lab_w(lab, c.get('l_weight', rules['l_weight']), dk['l_below'], dk['l_weight'], dk['ab_weight'], dk['ab_ramp'])
+
+
+def _bins(x: np.ndarray, wt: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Точки цвета → клетки: (центры клеток по взвешенному среднему, доля веса, номер клетки на точку)."""
+    key = np.floor(x / cell).astype(np.int64)
     _, inv = np.unique(key, axis=0, return_inverse=True)
     inv = inv.ravel()
-    a = np.bincount(inv, weights=area)
-    m = a / tot
-    cen = np.stack([np.bincount(inv, weights=area * lab[:, k]) / np.maximum(a, 1e-12) for k in range(3)], axis=1)
+    a = np.bincount(inv, weights=wt)
+    cen = np.stack([np.bincount(inv, weights=wt * x[:, k]) / np.maximum(a, 1e-12) for k in range(3)], axis=1)
+    return cen, a / max(float(wt.sum()), 1e-12), inv
+
+
+def _photo_white_share(px: np.ndarray, c: dict) -> float:
+    """Сколько предмета на фото «белое с тенями»: доля нейтральных (chroma ≤ white_photo_chroma_max) пикселей светлее white_shade_l_min, но только если фото вообще достигает белого
+    (нейтральных пикселей с L ≥ white_photo_l_min не меньше white_reach_frac). Белый шкаф в тени — тёмные и светлые нейтральные оттенки одного белого; серый диван без светлых мест — не белый."""
+    neutral = chroma(px) <= c['white_photo_chroma_max']
+    if float(np.mean(neutral & (px[:, 0] >= c['white_photo_l_min']))) < c['white_reach_frac']:
+        return 0.0
+    return float(np.mean(neutral & (px[:, 0] >= c['white_shade_l_min'])))
+
+
+def _excess_weights(lab: np.ndarray, area: np.ndarray, ref_px: np.ndarray, rules: dict, ratio: float, white_forgive: float,
+                    min_cluster: float, min_peak: float, ref_area: np.ndarray | None = None, ref_white_share: float | None = None) -> tuple[np.ndarray, dict]:
+    """Вес «лишнего» на точку цвета `lab` (площади `area`) относительно опорного набора `ref_px` (для прямой проверки — цвета фото, для обратной — цвета модели)."""
+    from scipy.spatial import cKDTree
+    c = rules['color_excess']
+    x = _coords(lab, rules)
+    xr = _coords(ref_px, rules)
+    cen, m, inv = _bins(x, area, c['cell'])
     r = float(c['radius_de'])
-    p_ph = np.asarray(tp.query_ball_point(cen * w, r=r, return_length=True), dtype=np.float64) / n_ph
-    tm = cKDTree(cen * w)
-    m_near = np.array([m[nb].sum() for nb in tm.query_ball_point(cen * w, r=r)])
-    wgt = np.clip(1.0 - c['ratio'] * p_ph / np.maximum(m_near, 1e-12), 0.0, 1.0)[inv]
+    if ref_area is None:                                              # опора — пиксели фото: считаем точно по выборке
+        step = max(1, len(xr) // int(c['photo_sample']))
+        tr = cKDTree(xr[::step])
+        p_ref = np.asarray(tr.query_ball_point(cen, r=r, return_length=True), dtype=np.float64) / float(len(xr[::step]))
+    else:                                                             # опора — грани модели с площадью: по клеткам
+        cen_r, m_r, _ = _bins(xr, ref_area, c['cell'])
+        tr = cKDTree(cen_r)
+        p_ref = np.array([m_r[nb].sum() for nb in tr.query_ball_point(cen, r=r)])
+    tm = cKDTree(cen)
+    m_near = np.array([m[nb].sum() for nb in tm.query_ball_point(cen, r=r)])
+    wgt_bin = np.clip(1.0 - ratio * p_ref / np.maximum(m_near, 1e-12), 0.0, 1.0)
+    wgt = wgt_bin[inv]
+    # Белое: светлота белого на фото зависит от света (тень, ракурс), у модели текстура чисто белая. Прощаем белое модели, но не больше доли белого на фото (× white_forgive):
+    # непокрашенная белая модель при фото с деревом/цветом — не прощается (поправка по приёмке 305).
+    if white_forgive > 0:
+        ph_white = ref_white_share if ref_white_share is not None else _photo_white_share(ref_px, c)
+        is_white = (lab[:, 0] >= c['white_model_l_min']) & (chroma(lab) <= c['white_model_chroma_max'])
+        sw = float(area[is_white].sum() / (area.sum() or 1.0))
+        if sw > 0:
+            f = min(1.0, white_forgive * ph_white / sw)
+            wgt = np.where(is_white, wgt * (1.0 - f), wgt)
     # Брак цвета — связное цветовое пятно (серый бок, розовая полоса). Россыпь мелких «чужих» цветов (книги, вазы, узор) — шум занятой фотографии: берём только скопления цветов
-    # (клетки с лишним, связанные друг с другом в радиусе `radius_de`), у которых сумма лишнего не меньше `min_cluster_frac`.
+    # (клетки с лишним, связанные друг с другом в радиусе `radius_de`), у которых сумма лишнего не меньше `min_cluster_frac`, а самая тяжёлая клетка — не меньше `min_peak_frac`.
+    tot = float(area.sum()) or 1.0
     bins_ex = np.bincount(inv, weights=area / tot * wgt)
-    cand = np.where(np.bincount(inv, weights=wgt * area) / np.maximum(a, 1e-12) > 0.05)[0]
-    keep = np.zeros(len(a), dtype=bool)
+    bw = np.bincount(inv, weights=wgt * area) / np.maximum(np.bincount(inv, weights=area), 1e-12)
+    cand = np.where(bw > 0.05)[0]
+    keep = np.zeros(len(cen), dtype=bool)
     if len(cand):
         import scipy.sparse as sp
         from scipy.sparse.csgraph import connected_components
-        sub = cKDTree(cen[cand] * w)
+        sub = cKDTree(cen[cand])
         pairs = sub.query_pairs(r=r, output_type='ndarray')
         g = sp.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(cand), len(cand)))
         _, comp = connected_components(g, directed=False)
         tot_by = np.bincount(comp, weights=bins_ex[cand])
         peak_by = np.zeros(comp.max() + 1)
         np.maximum.at(peak_by, comp, bins_ex[cand])                 # самая «тяжёлая» клетка скопления: у брака есть ядро, у россыпи — одни крошки
-        keep[cand] = (tot_by[comp] >= c['min_cluster_frac']) & (peak_by[comp] >= c['min_peak_frac'])
+        keep[cand] = (tot_by[comp] >= min_cluster) & (peak_by[comp] >= min_peak)
     wgt = np.where(keep[inv], wgt, 0.0)
-    # белое на светлой фото: светлота белого на фото зависит от света (тень, ракурс), у модели текстура — чистая белая; это не брак цвета
-    ph_white = float(np.mean((photo_px[:, 0] >= c['white_photo_l_min']) & (chroma(photo_px) <= c['white_photo_chroma_max'])))
-    if ph_white >= c['white_photo_frac_min']:
-        wgt = np.where((lab[:, 0] >= c['white_model_l_min']) & (chroma(lab) <= c['white_model_chroma_max']), 0.0, wgt)
-    return area / tot * wgt, wgt >= 0.5
+    return wgt, {}
+
+
+def photo_color_missing(lab: np.ndarray, area: np.ndarray, photo_px: np.ndarray, rules: dict) -> tuple[float, list[float] | None]:
+    """Обратная проверка: цвет, который есть на фото, а в модели его нет (на фото — дерево/цвет, модель вся белая). Доля предмета на фото, чьего цвета в модели не хватает
+    (масса модели в радиусе меньше 1/ratio_rev массы фото), и цвет этого пятна (Lab) либо None. Скопление с ядром — как в прямой проверке; белое модели не прощается."""
+    c = rules['color_excess']
+    # у фото каждый пиксель — единица площади, «опорный набор» — цвета модели с их площадью
+    wgt, _ = _excess_weights(photo_px, np.ones(len(photo_px)), lab, rules, c['ratio_rev'], 0.0, c['min_cluster_frac_rev'], c['min_peak_frac_rev'], ref_area=area)
+    wgt = np.where(chroma(photo_px) >= c['rev_chroma_min'], wgt, 0.0)           # нейтральные оттенки (тени, блики) от света зависят и от цвета модели не отличаются; ищем пропавший ЦВЕТ — дерево, красное, синее
+    share = float(wgt.sum() / len(photo_px))
+    if share <= 0:
+        return 0.0, None
+    sel = wgt >= 0.5
+    return share, (wmedian_lab(photo_px[sel], np.ones(int(sel.sum()))) if sel.any() else None)
 
 
 # ───────────────────────────── разбор ─────────────────────────────
-def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo_px: np.ndarray, rules: dict) -> dict:
-    """Числа по товару (без вердикта): части (цвет в модели / на фото / ΔE), пары частей, серое пятно."""
+def _excluded(name: str, rules: dict) -> bool:
+    low = name.lower()
+    return any(w.lower() in low for w in rules['exclude_parts']['words'])
+
+
+def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo_px: np.ndarray, rules: dict, labels_ok: bool = True) -> dict:
+    """Числа по товару (без вердикта): части (цвет в модели / на фото / ΔE), пары частей, чужой цвет, цвет фото, которого нет в модели, покрытие проверок."""
     lab, area, centers = face_colors(final)
     lw = rules['l_weight']
+    dk = rules['dark']
     tot = float(area.sum()) or 1.0
     by_name: dict[str, np.ndarray] = {}
     for pid in np.unique(labels):
         nm = names.get(str(int(pid)), 'part%d' % int(pid))
         by_name[nm] = (by_name[nm] | (labels == pid)) if nm in by_name else (labels == pid)
+    excl = np.zeros(len(lab), dtype=bool)
+    excluded = {}
     parts = {}
     for nm, msk in by_name.items():
         a = area[msk]
         if not len(a) or a.sum() <= 0:
+            continue
+        if _excluded(nm, rules):                                   # стекло и зеркало: цвет — отражение, с текстуры и с фото не сверить; не считаем, но говорим об этом
+            excl |= msk
+            excluded[nm] = round(float(a.sum()) / tot, 3)
             continue
         ml = np.array(wmedian_lab(lab[msk], a))
         rec = rec_parts.get(nm) or {}
@@ -251,33 +337,48 @@ def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo
         d = {'доля_площади': round(float(a.sum()) / tot, 3), 'модель_Lab': ml.tolist(), 'граней': int(msk.sum())}
         if pl and (rec.get('голосов') or 0) >= rules['part']['min_votes']:
             pl = np.array(pl, dtype=np.float64)
-            de = delta_e(lab[msk], pl, lw)
+            de = delta_e(lab[msk], pl, lw, dk['l_below'], dk['l_weight'])
             d['фото_Lab'] = pl.tolist()
-            d['ΔE_медианы'] = round(float(delta_e(ml, pl, lw)), 2)
+            d['ΔE_медианы'] = round(float(delta_e(ml, pl, lw, dk['l_below'], dk['l_weight'])), 2)
             d['доля_далёких'] = round(float(a[de > rules['part_vs_photo']['far_de']].sum() / a.sum()), 3)
         parts[nm] = d
     names_ph = [k for k, v in parts.items() if 'фото_Lab' in v and v['доля_площади'] >= rules['part']['min_area_frac']]
     pairs = []
+    sm = rules['same_material']
     for i, p in enumerate(names_ph):
         for q in names_ph[i + 1:]:
-            lw_pair = rules['same_material'].get('l_weight', lw)      # «верх светлее низа» — это и есть брак: светлоту считаем полностью
-            dp = float(delta_e(np.array(parts[p]['фото_Lab']), np.array(parts[q]['фото_Lab']), lw_pair))
-            dm = float(delta_e(np.array(parts[p]['модель_Lab']), np.array(parts[q]['модель_Lab']), lw_pair))
+            lw_pair = sm.get('l_weight', lw)                      # «верх светлее низа» — это и есть брак: светлоту считаем почти полностью
+            dp = float(delta_e(np.array(parts[p]['фото_Lab']), np.array(parts[q]['фото_Lab']), lw_pair, dk['l_below'], sm['dark_l_weight']))
+            dm = float(delta_e(np.array(parts[p]['модель_Lab']), np.array(parts[q]['модель_Lab']), lw_pair, dk['l_below'], sm['dark_l_weight']))
             pairs.append({'части': [p, q], 'ΔE_фото': round(dp, 2), 'ΔE_модель': round(dm, 2)})
     ce = {'доля_площади': 0.0, 'na': True}
+    miss = {'доля_фото': 0.0, 'na': True}
     if len(photo_px):
-        ex, alien = color_excess(lab, area, photo_px, rules)
+        sub = ~excl
+        ex = np.zeros(len(lab))
+        alien = np.zeros(len(lab), dtype=bool)
+        if sub.any():
+            ex_s, alien_s = color_excess(lab[sub], area[sub], photo_px, rules)
+            ex[sub] = ex_s * (area[sub].sum() / tot)               # доля площади ВСЕЙ модели (стекло/зеркало не считаем)
+            alien[sub] = alien_s
         ce = {'доля_площади': round(float(ex.sum()), 4), 'na': False}
         if alien.any():
             ce['цвет_Lab'] = wmedian_lab(lab[alien], area[alien])
             ce['серый'] = bool(chroma(np.array(ce['цвет_Lab'])) <= rules['color_excess']['grey_chroma_max'])
-            sel = [(nm, float(ex[m].sum())) for nm, m in by_name.items()]
+            sel = [(nm, float(ex[m].sum())) for nm, m in by_name.items() if nm not in excluded]
             ce['по_частям'] = {nm: round(v, 4) for nm, v in sorted(sel, key=lambda t: -t[1]) if v > 0.0005}
-    return {'части': parts, 'пары': pairs, 'чужой_цвет': ce}
+        if sub.any():
+            share, col = photo_color_missing(lab[sub], area[sub], photo_px, rules)
+            miss = {'доля_фото': round(share, 4), 'na': False}
+            if col:
+                miss['цвет_Lab'] = col
+    cover = float(sum(parts[k]['доля_площади'] for k in names_ph)) if labels_ok else 0.0
+    return {'части': parts, 'пары': pairs, 'чужой_цвет': ce, 'нет_в_модели': miss,
+            'покрытие': {'метки': bool(labels_ok), 'части': round(cover, 3), 'исключено': excluded, 'исключено_доля': round(float(sum(excluded.values())), 3)}}
 
 
 def verdict(meas: dict, rules: dict) -> dict:
-    """Числа + пороги → итог и причины (по-русски). Нет ни одной измеримой проверки — «не измерено», не «проходит»."""
+    """Числа + пороги → итог и причины (по-русски): брак / проверено частично / проходит / не измерено. Проверка только помечает «посмотреть глазом», перекраску сама не запускает."""
     why = []
     r1, r2, r3 = rules['same_material'], rules['color_excess'], rules['part_vs_photo']
     for pr in meas['пары']:
@@ -287,6 +388,9 @@ def verdict(meas: dict, rules: dict) -> dict:
     if not g.get('na') and g['доля_площади'] >= r2['min_area_frac']:
         what = 'серое непокрашенное место' if g.get('серый') else 'цвет'
         why.append({'проверка': 'color_excess', 'причина': '%s, которого нет на фото (в том числе сзади): %.1f %% площади (%s)' % (what, 100 * g['доля_площади'], ', '.join('%s %.1f %%' % (k, 100 * v) for k, v in list(g.get('по_частям', {}).items())[:3])), **g})
+    mi = meas['нет_в_модели']
+    if not mi.get('na') and mi['доля_фото'] >= r2['min_area_frac_rev']:
+        why.append({'проверка': 'color_missing', 'причина': 'цвет с фото, которого нет в модели: %.1f %% предмета на фото (Lab %s)' % (100 * mi['доля_фото'], mi.get('цвет_Lab')), **mi})
     n_meas = 0
     for nm, p in meas['части'].items():
         if 'ΔE_медианы' not in p or p['доля_площади'] < rules['part']['min_area_frac']:
@@ -294,11 +398,24 @@ def verdict(meas: dict, rules: dict) -> dict:
         n_meas += 1
         if p['ΔE_медианы'] > r3['median_de'] or p['доля_далёких'] > r3['far_frac']:
             why.append({'проверка': 'part_vs_photo', 'часть': nm, 'причина': 'часть %s: цвет в модели далёк от цвета на фото (ΔE медианы %.1f, далёких %.0f %% площади)' % (nm, p['ΔE_медианы'], 100 * p['доля_далёких']), 'ΔE_медианы': p['ΔE_медианы'], 'доля_далёких': p['доля_далёких']})
+    cov = meas['покрытие']
+    out = {'измерено': {'части': cov['части'], 'чужой_цвет': not g.get('na', True), 'нет_в_модели': not mi.get('na', True)}}
     if why:
-        return {'итог': 'брак', 'причины': why}
-    if n_meas == 0 and meas['чужой_цвет'].get('na'):
-        return {'итог': 'не измерено', 'причины': [{'проверка': 'все', 'причина': 'нет ни цвета частей на фото, ни самого фото'}]}
-    return {'итог': 'проходит', 'причины': []}
+        return {'итог': 'брак', 'причины': why, **out}
+    if n_meas == 0 and g.get('na'):
+        return {'итог': 'не измерено', 'причины': [{'проверка': 'все', 'причина': 'нет ни цвета частей на фото, ни самого фото'}], **out}
+    gaps = []
+    if not cov['метки']:
+        gaps.append('метки частей не легли на меш — проверки по частям (1, 3) не сделаны, измерено 0 % площади частей')
+    elif cov['части'] < rules['cover']['min_parts_frac']:
+        gaps.append('цвет на фото известен у частей на %.0f %% площади (нужно ≥ %.0f %%) — проверки по частям (1, 3) частичные' % (100 * cov['части'], 100 * rules['cover']['min_parts_frac']))
+    if g.get('na'):
+        gaps.append('предмет на фото не выделился (белый на белом фоне?) — проверки «чужой цвет» и «цвет с фото» не сделаны')
+    if cov['исключено']:
+        gaps.append('стекло/зеркало не сверяли (%s): %.0f %% площади' % (', '.join(cov['исключено']), 100 * cov['исключено_доля']))
+    if gaps:
+        return {'итог': 'проверено частично', 'причины': [{'проверка': 'покрытие', 'причина': t} for t in gaps], **out}
+    return {'итог': 'проходит', 'причины': [], **out}
 
 
 def _read_json(p: str):
@@ -314,26 +431,31 @@ def check_sku(konv: str, sku: str, rules: dict | None = None) -> dict:
         photo = os.path.join(konv, 'img', sku + '-f.jpg')
         rec = _read_json(os.path.join(konv, 'rec', sku + '.json')) if os.path.exists(os.path.join(konv, 'rec', sku + '.json')) else {}
         rec_parts = {p['часть']: p for p in (rec.get('цвет') or {}).get('части', [])}
-        names = _read_json(os.path.join(konv, 'parts', sku, 'names.json'))
         with tempfile.TemporaryDirectory(prefix='cvet-check-') as tmp:
             final = load_final(os.path.join(konv, 'glb', sku + '.glb'), tmp)
             _, _, centers = face_colors(final)
-            skipped = []
+            labels_ok = True
             try:
+                names = _read_json(os.path.join(konv, 'parts', sku, 'names.json'))
                 labels = label_faces(centers, [os.path.join(konv, 'in', sku + '.glb'), (rec.get('форма') or {}).get('glb')], os.path.join(konv, 'parts', sku, 'faces.npy'))
-            except Exception as e:  # noqa: BLE001 — метки не легли на меш: «чужой цвет» (проверка 2) от меток не зависит, проверки по частям пропускаем и говорим об этом
+            except Exception as e:  # noqa: BLE001 — метки не легли на меш: «чужой цвет» (проверка 2) от меток не зависит; проверки по частям не делаем и говорим об этом громко (итог «проверено частично»)
                 labels = np.zeros(len(centers), dtype=np.int64)
-                names, rec_parts = {'0': 'всё'}, {}
-                skipped = ['проверки по частям (1, 3) пропущены: %s' % str(e)[:140]]
+                names, rec_parts, labels_ok = {'0': 'всё'}, {}, False
+                out['пропущено'] = ['проверки по частям (1, 3) пропущены: %s' % str(e)[:140]]
             px = photo_lab(photo, rules) if os.path.exists(photo) else np.zeros((0, 3))
-            meas = measure(final, labels, names, rec_parts, px, rules)
+            meas = measure(final, labels, names, rec_parts, px, rules, labels_ok)
         out.update(verdict(meas, rules))
-        if skipped:
-            out['пропущено'] = skipped
-        out.update({'части': meas['части'], 'пары': meas['пары'], 'чужой_цвет': meas['чужой_цвет']})
+        out.update({'части': meas['части'], 'пары': meas['пары'], 'чужой_цвет': meas['чужой_цвет'], 'нет_в_модели': meas['нет_в_модели'], 'покрытие': meas['покрытие']})
     except Exception as e:  # noqa: BLE001 — отчёт, не падение: «не измерено» с причиной
         out.update({'итог': 'не измерено', 'причины': [{'проверка': 'вход', 'причина': '%s: %s' % (type(e).__name__, str(e)[:200])}]})
     return out
+
+
+def summary_line(sku: str, r: dict) -> str:
+    """Строка таблицы: товар · итог · (измерено частей N %) · причины. «Проверено частично» видно всегда, с долей измеренной площади."""
+    cov = r.get('измерено') or {}
+    extra = ' (части %.0f %%)' % (100 * cov['части']) if r['итог'] in ('проверено частично', 'проходит') and 'части' in cov else ''
+    return '%-34s %-18s %s' % (sku, r['итог'] + extra, '; '.join(x['причина'] for x in r['причины'])[:200])
 
 
 def main(argv: list[str]) -> int:
@@ -361,7 +483,7 @@ def main(argv: list[str]) -> int:
             if outd:
                 with open(os.path.join(outd, s + '.json'), 'w', encoding='utf-8') as f:
                     json.dump(r, f, ensure_ascii=False, indent=1)
-        print('%-34s %-12s %s' % (s, r['итог'], '; '.join(x['причина'] for x in r['причины'])[:200]), flush=True)
+        print(summary_line(s, r), flush=True)
     return 0
 
 

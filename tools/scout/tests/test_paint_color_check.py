@@ -106,8 +106,15 @@ def _part(share, model, photo=None, votes=999):
     return d
 
 
+def _meas(parts, pairs=(), ce=None, miss=None, cover=None, labels=True, excluded=None):
+    """Числа товара для verdict(): по умолчанию всё измерено и чисто."""
+    cov = cover if cover is not None else round(sum(p['доля_площади'] for p in parts.values() if 'фото_Lab' in p), 3)
+    return {'части': parts, 'пары': list(pairs), 'чужой_цвет': ce or {'доля_площади': 0.0, 'na': False}, 'нет_в_модели': miss or {'доля_фото': 0.0, 'na': False},
+            'покрытие': {'метки': labels, 'части': cov, 'исключено': excluded or {}, 'исключено_доля': round(sum((excluded or {}).values()), 3)}}
+
+
 def test_verdict_same_material_and_part_vs_photo():
-    ok = {'части': {'A': _part(0.5, [70, 1, 6], [70.5, 1, 6])}, 'пары': [], 'чужой_цвет': {'доля_площади': 0.0, 'na': False}}
+    ok = _meas({'A': _part(0.6, [70, 1, 6], [70.5, 1, 6])})
     assert C.verdict(ok, RULES)['итог'] == 'проходит'
     # проверка 1: на фото части одного цвета (ΔE 2.5), в модели — верх темнее на 7
     pair = {'части': ['Seat', 'Seat Support'], 'ΔE_фото': 2.5, 'ΔE_модель': 7.1}
@@ -116,7 +123,7 @@ def test_verdict_same_material_and_part_vs_photo():
     # в модели те же различия, что на фото (разные материалы) — не брак
     assert C.verdict(dict(ok, пары=[{'части': ['a', 'b'], 'ΔE_фото': 14.0, 'ΔE_модель': 13.0}]), RULES)['итог'] == 'проходит'
     # проверка 3: часть в модели красная, на фото синяя
-    far = {'части': {'A': dict(_part(0.5, [50, 60, 40], [50, -10, -50]), доля_далёких=0.9)}, 'пары': [], 'чужой_цвет': {'доля_площади': 0.0, 'na': False}}
+    far = _meas({'A': dict(_part(0.6, [50, 60, 40], [50, -10, -50]), доля_далёких=0.9)})
     r = C.verdict(far, RULES)
     assert r['итог'] == 'брак' and r['причины'][0]['проверка'] == 'part_vs_photo', r
     # проверка 2 в вердикте
@@ -131,7 +138,7 @@ def test_same_material_pair_from_real_numbers():
     bad_model = (np.array([58.87, -1.47, 5.46]), np.array([65.49, 0.94, 6.8]))             # «низ» темнее «верха»
     photo = (np.array([68.0, 0.6, 7.1]), np.array([70.5, 0.6, 6.7]))
     pr = {'части': ['Seat Support', 'Seat'], 'ΔE_фото': float(C.delta_e(photo[0], photo[1], lw)), 'ΔE_модель': float(C.delta_e(bad_model[0], bad_model[1], lw))}
-    base = {'части': {}, 'пары': [pr], 'чужой_цвет': {'доля_площади': 0.0, 'na': False}}
+    base = _meas({'A': _part(0.6, [70, 1, 6], [70.5, 1, 6])}, pairs=[pr])
     assert C.verdict(base, RULES)['итог'] == 'брак', pr
     # хорошие модели: максимальные расхождения «модель − фото» среди пар одного цвета на фото (замер по папке конвейера) — не брак
     for dp, dm in ((2.2, 5.0), (1.5, 5.3), (3.9, 5.6), (2.8, 3.1), (0.8, 1.5)):
@@ -140,12 +147,161 @@ def test_same_material_pair_from_real_numbers():
 
 
 def test_verdict_nothing_measured_is_not_pass():
-    nothing = {'части': {'A': _part(0.5, [70, 1, 6])}, 'пары': [], 'чужой_цвет': {'доля_площади': 0.0, 'na': True}}
+    nothing = _meas({'A': _part(0.5, [70, 1, 6])}, ce={'доля_площади': 0.0, 'na': True}, miss={'доля_фото': 0.0, 'na': True}, cover=0.0)
     assert C.verdict(nothing, RULES)['итог'] == 'не измерено'
 
 
+def test_verdict_partial_is_never_a_silent_pass():
+    """Приёмка 305: без меток / с малой долей измеренных частей / без выделенного предмета на фото / со стеклом — не «проходит», а «проверено частично» с причиной и долей."""
+    good = {'A': _part(0.6, [70, 1, 6], [70.5, 1, 6])}
+    assert C.verdict(_meas(good), RULES)['итог'] == 'проходит'
+    r = C.verdict(_meas(good, labels=False, cover=0.0), RULES)
+    assert r['итог'] == 'проверено частично' and 'метки' in r['причины'][0]['причина'], r
+    r = C.verdict(_meas({'A': _part(0.3, [70, 1, 6], [70.5, 1, 6])}), RULES)                      # цвет на фото известен у 30 % площади (< порога покрытия)
+    assert r['итог'] == 'проверено частично' and r['измерено']['части'] == 0.3, r
+    r = C.verdict(_meas(good, ce={'доля_площади': 0.0, 'na': True}, miss={'доля_фото': 0.0, 'na': True}), RULES)      # белая мебель на белом фоне: проверок 2 не было
+    assert r['итог'] == 'проверено частично' and 'не выделился' in r['причины'][0]['причина'], r
+    r = C.verdict(_meas(good, excluded={'Glass Top': 0.2}), RULES)
+    assert r['итог'] == 'проверено частично' and 'Glass Top' in r['причины'][0]['причина'], r
+    line = C.summary_line('sku', C.verdict(_meas({'A': _part(0.3, [70, 1, 6], [70.5, 1, 6])}), RULES))
+    assert 'проверено частично (части 30 %)' in line, line                                          # в таблице `all` доля видна
+    bad = C.verdict(_meas(good, ce={'доля_площади': 0.2, 'na': False, 'серый': True}, labels=False, cover=0.0), RULES)
+    assert bad['итог'] == 'брак', bad                                                              # брак приоритетнее «частично»
+
+
+def test_verdict_color_missing_from_model():
+    miss = _meas({'A': _part(0.6, [70, 1, 6], [70.5, 1, 6])}, miss={'доля_фото': 0.4, 'na': False, 'цвет_Lab': [70, 15, 40]})
+    r = C.verdict(miss, RULES)
+    assert r['итог'] == 'брак' and r['причины'][0]['проверка'] == 'color_missing', r
+
+
+def test_white_model_forgiven_only_up_to_white_on_photo():
+    """Приёмка 305 P1: белая непокрашенная модель при фото «пол-дерева, пол-белого» — брак; а белый шкаф в тени — норма; светло-серый диван (на фото нет белого) с белой моделью — брак."""
+    white = lab_cloud([99.6, 0, 0], 1000, 0.05)
+    area = np.ones(len(white))
+    half = np.vstack([lab_cloud([75, 12, 30], 3000, 2.0), lab_cloud([93, 0, 1], 3000, 1.0)])               # на фото половина дерева, половина белого
+    miss, col = C.photo_color_missing(white, area, half, RULES)                                              # обратная: дерева в модели нет
+    assert miss >= RULES['color_excess']['min_area_frac_rev'] and col is not None and col[2] > 15, (miss, col)
+    shaded = np.vstack([lab_cloud([88, 0, 1], 1500, 1.5), lab_cloud([70, 0, 1], 2500, 3.0), lab_cloud([52, 0, 1], 1500, 3.0)])    # белый шкаф: свет и тени одного белого
+    ex2, _ = C.color_excess(white, area, shaded, RULES)
+    assert ex2.sum() < RULES['color_excess']['min_area_frac'], ex2.sum()
+    sofa = lab_cloud([77, 0, 1], 5000, 1.5)                                                                  # светло-серый диван: белого на фото нет
+    ex3, _ = C.color_excess(white, area, sofa, RULES)
+    assert ex3.sum() >= RULES['color_excess']['min_area_frac'], ex3.sum()
+    miss2, _ = C.photo_color_missing(white, area, shaded, RULES)                                             # нейтральные тени от света — не «пропавший цвет»
+    assert miss2 < RULES['color_excess']['min_area_frac_rev'], miss2
+
+
+def test_dark_is_compared_softly():
+    """Приёмка 305: чёрная модель чуть светлее/темнее чёрной на фото (блик) — не брак; чёрная против светлого фото — брак."""
+    px = lab_cloud([12, 1, 1], 5000, 3.0)
+    lab = lab_cloud([24, 1, 1], 800, 1.0)
+    ex, _ = C.color_excess(lab, np.ones(len(lab)), px, RULES)
+    assert ex.sum() < RULES['color_excess']['min_area_frac'], ex.sum()
+    ex2, _ = C.color_excess(lab_cloud([12, 1, 1], 800, 1.0), np.ones(800), lab_cloud([75, 5, 10], 5000, 3.0), RULES)
+    assert ex2.sum() > 0.9, ex2.sum()
+
+
+def _final(boxes, tex):
+    """Синтетический итог: список (центр, размер, uv) → {'verts','faces','uv','tex'} без файла."""
+    import trimesh
+    v, f, uv, off = [], [], [], 0
+    for c, s, u in boxes:
+        b = trimesh.creation.box(extents=[s, s, s])
+        v.append(b.vertices + np.array(c))
+        f.append(b.faces + off)
+        uv.append(np.tile(np.array(u, dtype=np.float64), (len(b.vertices), 1)))
+        off += len(b.vertices)
+    return {'verts': np.concatenate(v), 'faces': np.concatenate(f), 'uv': np.concatenate(uv), 'tex': tex}
+
+
+def _tex(colors):
+    t = np.zeros((16, 16 * len(colors), 3), dtype=np.uint8)
+    for i, c in enumerate(colors):
+        t[:, 16 * i:16 * (i + 1)] = c
+    return t
+
+
+def test_measure_excludes_glass_and_mirror_parts():
+    tex = _tex([(200, 120, 50), (90, 150, 200)])
+    fin = _final([((0, 0, 0), 1.0, (0.25, 0.5)), ((3, 0, 0), 1.0, (0.75, 0.5))], tex)
+    n = len(fin['faces']) // 2
+    labels = np.array([0] * n + [1] * n)
+    names = {'0': 'Frame', '1': 'Glass Top'}
+    lab_frame = C.srgb_to_lab(np.array([[200, 120, 50]], dtype=np.uint8))[0]
+    rec = {'Frame': {'фото_Lab': lab_frame.tolist(), 'голосов': 999}}
+    px = lab_cloud(lab_frame, 5000, 1.0)
+    m = C.measure(fin, labels, names, rec, px, RULES)
+    assert 'Glass Top' in m['покрытие']['исключено'] and abs(m['покрытие']['исключено_доля'] - 0.5) < 0.01, m['покрытие']
+    assert 'Glass Top' not in m['части'] and 'Frame' in m['части']
+    assert m['чужой_цвет']['доля_площади'] < 0.01, m['чужой_цвет']                                          # синее стекло не считается «чужим цветом»
+    assert C.verdict(m, RULES)['итог'] == 'проверено частично'
+
+
+def test_load_final_labels_and_check_sku_on_synthetic_glb():
+    """Чтение настоящего GLB (UV, текстура, Lab), перенос меток по ближайшей грани и весь check_sku на папке в раскладке конвейера."""
+    import json
+    import trimesh
+    from PIL import Image
+    colors = [(200, 120, 50), (90, 150, 200)]
+    tex = _tex(colors)
+    fin = _final([((0, 0, 0), 1.0, (0.25, 0.5)), ((3, 0, 0), 1.0, (0.75, 0.5))], tex)
+    mesh = trimesh.Trimesh(vertices=fin['verts'], faces=fin['faces'], process=False,
+                           visual=trimesh.visual.TextureVisuals(uv=fin['uv'], material=trimesh.visual.material.PBRMaterial(baseColorTexture=Image.fromarray(tex))))
+    with tempfile.TemporaryDirectory() as d:
+        konv = os.path.join(d, 'konv')
+        sku = 's1'
+        for sub in ('glb', 'in', 'parts/' + sku, 'img', 'rec'):
+            os.makedirs(os.path.join(konv, sub))
+        mesh.export(os.path.join(konv, 'glb', sku + '.glb'))
+        mesh.export(os.path.join(konv, 'in', sku + '.glb'))
+        n = len(mesh.faces) // 2
+        np.save(os.path.join(konv, 'parts', sku, 'faces.npy'), np.array([0] * n + [1] * n))
+        with open(os.path.join(konv, 'parts', sku, 'names.json'), 'w', encoding='utf-8') as f:
+            json.dump({'0': 'Top', '1': 'Base'}, f)
+        # чтение GLB: цвет граней = цвет текстуры в их UV
+        fin2 = C.load_final(os.path.join(konv, 'glb', sku + '.glb'), d)
+        lab, area, cen = C.face_colors(fin2)
+        want = C.srgb_to_lab(np.array(colors, dtype=np.uint8))
+        assert np.abs(lab[:n] - want[0]).max() < 1.0 and np.abs(lab[n:] - want[1]).max() < 1.0, (lab[:2], want)
+        assert area.min() > 0 and abs(area.sum() - 12.0) < 1e-6, area.sum()                                  # 2 куба 1×1×1 → 12 м²
+        lb = C.label_faces(cen, [os.path.join(konv, 'in', sku + '.glb')], os.path.join(konv, 'parts', sku, 'faces.npy'))
+        assert (lb[:n] == 0).all() and (lb[n:] == 1).all(), lb
+        try:
+            C.label_faces(cen, [os.path.join(konv, 'in', sku + '.glb')], os.path.join(d, 'nofile.npy'))
+            raise AssertionError('метки без файла должны падать')
+        except (OSError, ValueError):
+            pass
+        # фото: два цвета на фоне конвейера; rec — цвет частей на фото
+        im = np.full((400, 400, 3), (237, 241, 245), dtype=np.uint8)
+        im[100:300, 60:200] = colors[0]
+        im[100:300, 200:340] = colors[1]
+        Image.fromarray(im).save(os.path.join(konv, 'img', sku + '-f.jpg'), quality=100)
+        rec = {'цвет': {'части': [{'часть': 'Top', 'фото_Lab': C.srgb_to_lab(np.array([colors[0]], dtype=np.uint8))[0].tolist(), 'голосов': 999},
+                                  {'часть': 'Base', 'фото_Lab': C.srgb_to_lab(np.array([colors[1]], dtype=np.uint8))[0].tolist(), 'голосов': 999}]}}
+        with open(os.path.join(konv, 'rec', sku + '.json'), 'w', encoding='utf-8') as f:
+            json.dump(rec, f)
+        r = C.check_sku(konv, sku, RULES)
+        assert r['итог'] == 'проходит' and r['измерено']['части'] >= 0.99, r
+        # перекрашено: модель поменяла цвета частей местами — брак (проверка 3), хотя метки легли
+        tex2 = _tex(colors[::-1])
+        mesh.visual = trimesh.visual.TextureVisuals(uv=fin['uv'], material=trimesh.visual.material.PBRMaterial(baseColorTexture=Image.fromarray(tex2)))
+        mesh.export(os.path.join(konv, 'glb', sku + '.glb'))
+        r2 = C.check_sku(konv, sku, RULES)
+        assert r2['итог'] == 'брак' and any(x['проверка'] == 'part_vs_photo' for x in r2['причины']), r2
+        # метки не легли на меш (число граней не совпало): проверки по частям не сделаны — «проверено частично», не «проходит»
+        np.save(os.path.join(konv, 'parts', sku, 'faces.npy'), np.array([0] * (n - 1)))
+        mesh.visual = trimesh.visual.TextureVisuals(uv=fin['uv'], material=trimesh.visual.material.PBRMaterial(baseColorTexture=Image.fromarray(tex)))
+        mesh.export(os.path.join(konv, 'glb', sku + '.glb'))
+        r3 = C.check_sku(konv, sku, RULES)
+        assert r3['итог'] == 'проверено частично' and r3['измерено']['части'] == 0.0 and r3.get('пропущено'), r3
+        # нет файла итога — «не измерено» с причиной, не падение
+        os.remove(os.path.join(konv, 'glb', sku + '.glb'))
+        assert C.check_sku(konv, sku, RULES)['итог'] == 'не измерено'
+
+
 def test_rules_and_no_ids_in_code():
-    for k in ('l_weight', 'part', 'photo', 'same_material', 'color_excess', 'part_vs_photo'):
+    for k in ('l_weight', 'dark', 'exclude_parts', 'cover', 'part', 'photo', 'same_material', 'color_excess', 'part_vs_photo'):
         assert k in RULES, k
     for path in (C.__file__, C.RULES_PATH):
         txt = open(path, encoding='utf-8').read()
