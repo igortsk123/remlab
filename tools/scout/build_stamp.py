@@ -41,7 +41,7 @@ DEMO_INPUTS = (
     _S + 'dev-tmp.json', _S + 'flat-orient.json', _S + 'hall-roles.json', _S + 'improve-rooms.json', _S + 'mesh-asset-decisions.json',
     _S + 'mesh-color-guard.json', _S + 'mesh-grey-top.json', _S + 'mesh-photo.json', _S + 'mesh-pinned.json', _S + 'mesh-priority.json', _S + 'mesh-quarantine.json',
     _S + 'mesh-queue-demo.json', _S + 'mesh-ready.json', _S + 'openai_prices.json', _S + 'photo-set-roles.json', _S + 'photo-tariffs.json', _S + 'practice_priors.json', _S + 'price-segments.json', _S + 'quiz.json',
-    _S + 'room-mesh-want.json', _S + 'room-profile.schema.json', _S + 'style-axes.json', _S + 'style-color-policy.json',
+    _S + 'room-mesh-want.json', _S + 'room-profile.schema.json', _S + 'style-axes.json', _S + 'style-color-policy.json', _S + 'views-gate.json',
     _S + 'profiles/',
 )
 
