@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""Тесты forma_check.py (T-20261210-forma75) на синтетических сетках: чистая коробка = ok; коробка с подложкой = огрех «подложка»; широкое место НЕ у низа (стол) = не подложка;
+два далёких куска = «лишний кусок», деталь внутри габарита тела — нет; открытая дыра в стенке = «дыра»; силуэт против фото: чистая коробка ok, провал и лишнее ловятся.
+Нужны numpy, scipy, trimesh, cv2, PIL; без сети и видеокарты.   python3 tools/scout/salad/trellis/tests_forma_check.py"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..', '..')))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('tests_forma_check')
+import numpy as np  # noqa: E402
+import trimesh  # noqa: E402
+import forma_check as FC  # noqa: E402
+
+bad = 0
+
+
+def ok(name, cond, extra=''):
+    global bad
+    print(('  ✓ ' if cond else '  ✗ ') + name + (f' — {extra}' if extra and not cond else ''))
+    bad += 0 if cond else 1
+
+
+R = FC.rules()
+
+
+def box(ext, pos):
+    b = trimesh.creation.box(extents=ext)
+    b.apply_translation(pos)
+    return b
+
+
+def vf(*parts):
+    m = trimesh.util.concatenate(parts)
+    return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
+
+
+def densify(m, n=3):
+    for _ in range(n):
+        m = m.subdivide()
+    return m
+
+
+# шкаф 0.4×1.0×0.3 на полу (низ y=0), плотная сетка — чтобы срезы по высоте содержали вершины
+body = densify(box((0.4, 1.0, 0.3), (0, 0.5, 0)))
+V, F = vf(body)
+p = FC.podlozhka(V, R['podlozhka'])
+ok('чистая коробка: подложки нет', not p['есть'], str(p))
+plate = densify(box((0.9, 0.03, 0.8), (0, 0.015, 0)))
+V, F = vf(body, plate)
+p = FC.podlozhka(V, R['podlozhka'])
+ok('коробка + плита у пола шире тела: подложка есть', p['есть'] and p['ratio'] > 3, str(p))
+top = densify(box((0.9, 0.04, 0.8), (0, 0.98, 0)))
+V, F = vf(body, top)
+p = FC.podlozhka(V, R['podlozhka'])
+ok('широкое место у ВЕРХА (столешница) — не подложка', not p['есть'], str(p))
+foot = densify(box((0.46, 0.03, 0.36), (0, 0.015, 0)))
+V, F = vf(body, foot)
+p = FC.podlozhka(V, R['podlozhka'])
+ok('цоколь чуть шире тела (×1,4 площади, порог 2) — не подложка', not p['есть'], str(p))
+
+# куски
+far = box((0.3, 0.3, 0.3), (2.0, 0.15, 0))
+V, F = vf(body, far)
+Vw, Fw = FC.weld(V, F, 1e-4)
+isl = FC.islands(Vw, Fw, R['ostrova'])
+ok('далёкий отдельный кусок — лишний', len(isl['лишних']) == 1, str(isl))
+near = box((0.1, 0.1, 0.1), (0.1, 0.5, 0.0))
+V, F = vf(body, near)
+Vw, Fw = FC.weld(V, F, 1e-4)
+isl = FC.islands(Vw, Fw, R['ostrova'])
+ok('отдельная деталь ВНУТРИ габарита тела — не остров', len(isl['лишних']) == 0, str(isl))
+
+# дыра: коробка без одной стенки (открытый контур по краю стенки)
+bx = trimesh.creation.box(extents=(1, 1, 1))
+keep = np.ones(len(bx.faces), bool)
+keep[np.where(bx.face_normals[:, 2] > 0.9)[0]] = False       # убрали переднюю стенку
+Vh, Fh = np.asarray(bx.vertices, float), np.asarray(bx.faces)[keep]
+Vw, Fw = FC.weld(Vh, Fh, 1e-4)
+hs = FC.holes(Vw, Fw, R['dyry'] | {'hole_min_edges': 4})
+ok('сетка без стенки: крупная дыра найдена', len(hs['крупные']) == 1, str(hs))
+Vw, Fw = FC.weld(np.asarray(bx.vertices, float), np.asarray(bx.faces), 1e-4)
+ok('замкнутая коробка: дыр нет', FC.holes(Vw, Fw, R['dyry'])['крупные'] == [], '')
+
+# силуэт: «фото» = вид спереди той же коробки
+import cv2  # noqa: E402
+from PIL import Image  # noqa: E402
+
+Vb, Fb = vf(densify(box((0.5, 1.0, 0.3), (0, 0.5, 0)), 2))
+m = FC.sil(*FC.thin(Vb, Fb, 100000), 0, 8, 512, cam=((Vb.min(0) + Vb.max(0)) / 2, float(np.linalg.norm(Vb.max(0) - Vb.min(0)) / 2)))
+photo = np.zeros(m.shape + (4,), np.uint8)
+photo[m] = (120, 120, 120, 255)
+Rs = R['siluet']
+s = FC.silhouette_check(Vb, Fb, photo, Rs)
+ok('силуэт: та же коробка — провала и лишнего нет', s['провал_макс_кусок'] < 0.005 and s['лишнее_макс_кусок'] < 0.005 and s['iou_допуск'] > 0.95, str({k: v for k, v in s.items() if not k.startswith('_')}))
+ph2 = photo.copy()
+ys, xs = np.where(m)
+cx, cy = int(xs.mean()), int(ys.mean())
+cv2.rectangle(ph2, (cx - 35, cy - 90), (cx + 35, cy + 20), (0, 0, 0, 0), -1)          # в «фото» дырка, а модель сплошная → лишнее у модели
+s2 = FC.silhouette_check(Vb, Fb, ph2, Rs)
+ok('силуэт: в фото дырка, в модели нет — «лишнее» ≥ рабочего порога extra_min (не «чуть больше шума»); без дырки — ниже порога', s2['лишнее_макс_кусок'] >= Rs['extra_min'] > s['лишнее_макс_кусок'], f"{s2['лишнее_макс_кусок']} порог {Rs['extra_min']} без дырки {s['лишнее_макс_кусок']}")
+Vp, Fp = vf(densify(box((0.5, 1.0, 0.3), (0, 0.5, 0)), 2))
+keep = ~((np.abs(Vp[Fp][:, :, 0].mean(1)) < 0.1) & (Vp[Fp][:, :, 1].mean(1) > 0.4) & (Vp[Fp][:, :, 1].mean(1) < 0.7))
+s3 = FC.silhouette_check(Vp, Fp[keep], photo, Rs)
+ok('силуэт: у модели вырезан кусок насквозь, в фото сплошное — «провал» ловится', s3['провал_макс_кусок'] >= Rs['miss_min'], str({k: v for k, v in s3.items() if not k.startswith('_')}))
+
+import forma_niche as _FN0  # noqa: E402
+_Rn = FC.rules()['niche']
+ok('слово «полк»: открытый стеллаж/полка ждёт ниши, закрытый шкаф «с полками» — нет',
+   _FN0.expects_niches('стеллаж', 'Стеллаж Кашемир', _Rn) and _FN0.expects_niches('полка', 'Полка навесная', _Rn) and _FN0.expects_niches('гардероб', 'Гардероб Дели', _Rn)
+   and not _FN0.expects_niches('шкаф', 'Шкаф двухдверный с полками', _Rn) and not _FN0.expects_niches('тумба', 'Тумба со стеклянной полкой', _Rn)
+   and _FN0.expects_niches('шкаф', 'Книжный шкаф, стеллаж с полками', _Rn), 'expects_niches')
+
+# глубина ниш: стеллаж из 4 полок с открытым фронтом и задней стенкой против плоской плиты того же габарита (вся «полка» нарисована на плоскости)
+import forma_niche as FN  # noqa: E402
+import tempfile  # noqa: E402
+
+RN = R['niche']
+ok('слова ниш: стеллаж/полка/гардероб — ждём ниши, комод — нет',
+   FN.expects_niches('шкаф', 'Стеллаж 220', RN) and FN.expects_niches('полка', 'Полка Стор', RN) and FN.expects_niches('шкаф', 'Модуль для гардероба', RN)
+   and not FN.expects_niches('комод', 'Комод Изи', RN))
+back = box((0.4, 2.0, 0.02), (0, 1.0, -0.14))
+side_l, side_r = box((0.02, 2.0, 0.3), (-0.19, 1.0, 0)), box((0.02, 2.0, 0.3), (0.19, 1.0, 0))
+boards = [box((0.4, 0.02, 0.3), (0, y, 0)) for y in (0.01, 0.5, 1.0, 1.5, 1.99)]
+shelf = trimesh.util.concatenate([back, side_l, side_r] + boards)
+slab = box((0.4, 2.0, 0.3), (0, 1.0, 0))
+with tempfile.TemporaryDirectory() as td:
+    pa, pb = os.path.join(td, 'shelf.glb'), os.path.join(td, 'slab.glb')
+    shelf.export(pa)
+    slab.export(pb)
+    rs, rp = FN.relief(pa, 0, RN), FN.relief(pb, 0, RN)
+    ok('стеллаж с глубокими нишами: доля ниш ≥ порога', rs['ниши_доля'] >= RN['niche_min'], str(rs))
+    ok('плоская плита: ниш нет', rp['ниши_доля'] < 0.05, str(rp))
+    # кадр со светом строится и не пуст
+    lit = FN.render_lit(pa, 20, 8, 160)
+    ok('кадр со светом: RGBA, есть силуэт', lit.shape == (160, 160, 4) and (lit[..., 3] > 0).sum() > 500, str(lit.shape))
+
+# шаги вырезки по роли (cutout_one.role_steps): стекло зеркала и «только нижний предмет»
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..')))
+from PIL import Image  # noqa: E402
+import cutout_one as C1  # noqa: E402
+import cutout_origin as CO  # noqa: E402
+
+ok('дополнительные шаги не входят в набор по умолчанию (байты прочих товаров прежние)', CO.STEPS_ALL == ('main_object',) and set(CO.STEPS_OPTIONAL) == {'fill_glass', 'keep_lowest'})
+fr = np.zeros((200, 200, 4), np.uint8)
+fr[20:180, 20:180] = (90, 60, 40, 255)
+fr[40:160, 40:160] = (250, 250, 250, 0)            # рамка с прозрачной серединой (стекло вырезано)
+img = Image.fromarray(fr, 'RGBA')
+new, info = C1.role_steps(img, 'зеркало', ('fill_glass',))
+na = np.asarray(new)
+ok('зеркало: прозрачная середина залита (альфа 255, цвет стекла)', na[100, 100, 3] == 255 and tuple(na[100, 100, :3]) == C1.GLASS_RGB and info.get('fill_glass_px', 0) > 10000, str(info))
+ok('не зеркало: набор шагов по умолчанию пуст — вырезка не тронута', C1.role_step_names('комод') == () and not C1.role_steps(img, 'комод', C1.role_step_names('комод'))[1])
+new3, info3 = C1.role_steps(img, 'зеркало', ())
+ok('шаг не назван в steps: вырезка не тронута', not info3 and np.asarray(new3)[100, 100, 3] == 0)
+ring = np.zeros((300, 300, 4), np.uint8)
+import cv2  # noqa: E402
+cv2.ellipse(ring, (150, 150), (120, 120), 0, 20, 330, (60, 60, 60, 255), 4)      # дуга с разрывом, как кольцевое зеркало
+ra, ri = C1.role_steps(Image.fromarray(ring, 'RGBA'), 'зеркало', ('fill_glass',))
+ok('кольцо с разрывом: середина залита кругом', np.asarray(ra)[150, 150, 3] == 255 and np.asarray(ra)[150, 250, 3] == 255 and ri.get('fill_glass_px', 0) > 20000, str(ri))
+tw = np.zeros((300, 400, 4), np.uint8)
+tw[10:110, 100:300] = (20, 20, 20, 255)             # ТВ сверху
+tw[200:280, 10:390] = (200, 190, 180, 255)          # тумба снизу
+tw[190:200, 150:160] = (120, 100, 90, 255)          # декор прямо на тумбе (мелкий, касается) — остаётся
+_saved = CO._RS
+CO._RS = {'fill_glass': {'enabled': True, 'roles': ['зеркало']}, 'keep_lowest': {'enabled': True, 'roles': ['стенка', 'тв-тумба']}}     # шаги включены (проверка самих шагов)
+kl, ki = C1.role_steps(Image.fromarray(tw, 'RGBA'), 'стенка', ('keep_lowest',))
+ka = np.asarray(kl)
+ok('стенка: ТВ над тумбой убран, тумба и декор остались', ka[50, 200, 3] == 0 and ka[240, 200, 3] == 255 and ka[195, 155, 3] == 255 and ki.get('keep_lowest_dropped') == 1, str(ki))
+kb, kbi = C1.role_steps(Image.fromarray(tw, 'RGBA'), 'комод', C1.role_step_names('комод'))
+ok('другая роль: набор по умолчанию пуст — ТВ не трогаем', not kbi and np.asarray(kb)[50, 200, 3] == 255)
+ok('правило включено: зеркало → fill_glass, стенка и тв-тумба → keep_lowest, комод → ничего',
+   C1.role_step_names('зеркало') == ('fill_glass',) and C1.role_step_names('стенка') == ('keep_lowest',) and C1.role_step_names('тв-тумба') == ('keep_lowest',) and C1.role_step_names('комод') == ())
+CO._RS = {'fill_glass': {'enabled': False, 'roles': ['зеркало']}, 'keep_lowest': {'enabled': True, 'roles': ['стенка']}}
+ok('выключатель enabled=false: у выключенной роли шагов по умолчанию нет',
+   C1.role_step_names('зеркало') == () and C1.role_step_names('тв-тумба') == ())
+ok('явный steps при выключенном правиле РАБОТАЕТ (метка не врёт): fill_glass применён', C1.role_steps(img, 'зеркало', ('fill_glass',))[1].get('fill_glass_px', 0) > 10000)
+CO._RS = _saved
+rules_json = json.load(open(CO.ROLE_STEPS_RULES, encoding='utf-8'))
+ok('рабочее правило: keep_lowest ВЫКЛЮЧЕН (срезал навесной шкаф у стенки без ТВ), fill_glass включён',
+   rules_json['keep_lowest']['enabled'] is False and rules_json['fill_glass']['enabled'] is True and C1.role_step_names('стенка') == ())
+# стенка БЕЗ ТВ: навесной шкаф сверху + нижняя тумба — с рабочим правилом ничего не срезается
+nt = np.zeros((300, 400, 4), np.uint8)
+nt[10:110, 100:300] = (200, 190, 180, 255)
+nt[200:280, 10:390] = (200, 190, 180, 255)
+_, nti = C1.role_steps(Image.fromarray(nt, 'RGBA'), 'стенка', C1.CO.STEPS_ALL + C1.role_step_names('стенка'))
+ok('стенка без ТВ: с рабочим правилом верхний шкаф не срезается', not nti and True, str(nti))
+# метка входа: у роли с включённым шагом старая метка (без шага) — устарела; у прочих ролей та же метка годна
+_o = {'format': 1, 'method': 'cutout_one', 'chain_version': 'c2', 'steps': [], 'pick': 'none',
+      'mask': {'source': 'birefnet-full-cpu-fp32', 'repo': CO.BIREFNET_REPO, 'revision': CO.BIREFNET_REVISION}, 'code': 'abcdef123',
+      'photo_sha256': '0' * 64, 'pixels_sha256': '1' * 64, 'created': '2026-12-10T22:00:00Z'}
+e_mirror, e_chest, e_none = CO.check(_o, role='зеркало'), CO.check(_o, role='комод'), CO.check(_o)
+ok('старая метка (без шагов): у зеркала устарела, у комода и без роли годна', any('fill_glass' in e for e in e_mirror) and e_chest == [] and e_none == [], f'{e_mirror} {e_chest} {e_none}')
+ok('метка с нужным шагом у зеркала годна', CO.check(dict(_o, steps=['fill_glass']), role='зеркало') == [], str(CO.check(dict(_o, steps=['fill_glass']), role='зеркало')))
+ok('CHAIN_VERSION не поднят (прочие входы не пересчитываются)', CO.CHAIN_VERSION == 'c2')
+# замкнутое отверстие рамки заливается ВСЕГДА: прямоугольник, квадрат, овал × рамка 6/14/24 px на поле 400 (приёмка 303: при росте > 2,5× шаг молчал)
+for nm, (w_, h_) in (('прямоугольник', (320, 200)), ('квадрат', (240, 240)), ('овал', (320, 200))):
+    for th in (6, 14, 24):
+        fr_ = np.zeros((400, 400, 4), np.uint8)
+        cx_, cy_ = 200, 200
+        if nm == 'овал':
+            cv2.ellipse(fr_, (cx_, cy_), (w_ // 2, h_ // 2), 0, 0, 360, (60, 60, 60, 255), th)
+        else:
+            cv2.rectangle(fr_, (cx_ - w_ // 2, cy_ - h_ // 2), (cx_ + w_ // 2, cy_ + h_ // 2), (60, 60, 60, 255), th)
+        gi, ginfo = C1.fill_glass(Image.fromarray(fr_, 'RGBA'))
+        ga = np.asarray(gi)[..., 3]
+        k_ = 0.68 if nm == 'овал' else 1.0                       # у овала берём вписанный прямоугольник (углы габарита лежат вне овала)
+        inner_ = ga[int(cy_ - k_ * (h_ // 2 - th - 3)):int(cy_ + k_ * (h_ // 2 - th - 3)), int(cx_ - k_ * (w_ // 2 - th - 3)):int(cx_ + k_ * (w_ // 2 - th - 3))]
+        ok(f'{nm}, рамка {th} px: середина залита целиком, наружу не вылезло', inner_.min() == 255 and ga[5, 5] == 0 and ga[cy_, 5] == 0, str(ginfo))
+sun = np.zeros((400, 400, 4), np.uint8)
+cv2.circle(sun, (200, 200), 90, (60, 60, 60, 255), 6)
+for k in range(12):
+    ang = k * np.pi / 6
+    cv2.line(sun, (int(200 + 100 * np.cos(ang)), int(200 + 100 * np.sin(ang))), (int(200 + 190 * np.cos(ang)), int(200 + 190 * np.sin(ang))), (60, 60, 60, 255), 6)
+sn, si = C1.fill_glass(Image.fromarray(sun, 'RGBA'))
+sa = np.asarray(sn)[..., 3]
+ok('«солнце»: стекло в кольце залито, поле между лучами снаружи — нет (кольцо замкнуто, лучи открыты)', sa[200, 200] == 255 and sa[200 + 150, 200 + 40] == 0 and sa[10, 10] == 0, str(si))
+errs = CO.check({'format': 1, 'method': 'cutout_one', 'chain_version': 'c2', 'steps': ['fill_glass'], 'pick': 'none',
+                 'mask': {'source': 'birefnet-full-cpu-fp32', 'repo': CO.BIREFNET_REPO, 'revision': CO.BIREFNET_REVISION}, 'code': 'abcdef123',
+                 'photo_sha256': '0' * 64, 'pixels_sha256': '1' * 64, 'created': '2026-12-10T22:00:00Z'})
+ok('метка происхождения принимает дополнительный шаг', errs == [], str(errs))
+
+# ── сквозная дыра в задней стенке (forma_back; Дели) ──────────────────────────────────────────────────────────────────────────
+import forma_back as FB  # noqa: E402
+RB = R['back']
+
+
+def cabinet(window):
+    """открытый шкаф 1×2×0.2: боковины, дно, крыша, полка, задняя стенка из 4 плит вокруг окна window=(x0,x1,y0,y1) или целая."""
+    parts = [box((0.05, 2, 0.2), (-0.475, 1, 0)), box((0.05, 2, 0.2), (0.475, 1, 0)), box((1, 0.05, 0.2), (0, 0.025, 0)), box((1, 0.05, 0.2), (0, 1.975, 0)),
+             box((0.9, 0.04, 0.16), (0, 1.0, 0.0))]
+    z = -0.075
+    if window is None:
+        parts.append(box((1, 2, 0.05), (0, 1, z)))
+    else:
+        x0, x1, y0, y1 = window
+        parts += [box((x0 + 0.5, 2, 0.05), ((x0 - 0.5) / 2, 1, z)), box((0.5 - x1, 2, 0.05), ((x1 + 0.5) / 2, 1, z)),
+                  box((x1 - x0, y0, 0.05), ((x0 + x1) / 2, y0 / 2, z)), box((x1 - x0, 2 - y1, 0.05), ((x0 + x1) / 2, (2 + y1) / 2, z))]
+    return trimesh.util.concatenate(parts)
+
+
+def photo_alpha(window=None):
+    a = np.zeros((300, 150, 4), np.uint8)
+    a[10:290, 10:140] = (200, 200, 200, 255)
+    if window:
+        a[window[0]:window[1], window[2]:window[3], 3] = 0
+    return a
+
+
+with tempfile.TemporaryDirectory() as td:
+    g_hole, g_whole, g_fix, png = (os.path.join(td, n) for n in ('cab_hole.glb', 'cab_whole.glb', 'cab_fixed.glb', 'foto.png'))
+    cabinet((-0.2, 0.2, 0.9, 1.4)).export(g_hole)
+    cabinet(None).export(g_whole)
+    dh = FB.defect(g_hole, 0.0, photo_alpha(), True, RB)
+    ok('шкаф с окном в задней стенке: огрех «дыра в стенке», фото целое', dh['огрех'] and dh['крупнейшее'] >= RB['dyra_min'], str(dh))
+    dw = FB.defect(g_whole, 0.0, photo_alpha(), True, RB)
+    ok('± контроль: шкаф с целой стенкой — дыры нет', not dw['огрех'] and dw['крупнейшее'] < RB['dyra_min'], str(dw))
+    dn = FB.defect(g_hole, 0.0, photo_alpha(), False, RB)
+    ok('тип без ниш — не огрех', not dn['огрех'], str(dn))
+    do = FB.defect(g_hole, 0.0, photo_alpha((110, 190, 55, 95)), True, RB)
+    ok('открытый стеллаж без задней стенки (на фото насквозь тоже) — не огрех, не закрывать', not do['огрех'] and do['фото_насквозь'] >= RB['foto_naskvoz_max'], str(do))
+    cr = FB.close_holes(g_hole, g_fix, 0.0, RB, photo_rgba=photo_alpha(), expects=True)
+    dfix = FB.defect(g_fix, 0.0, photo_alpha(), True, RB)
+    ok('close_holes: окно закрыто плоскостью, повторная проверка чистая', cr['закрыто'] > 0 and not dfix['огрех'] and dfix['крупнейшее'] < RB['dyra_min'], f'{cr} {dfix}')
+    g_x = os.path.join(td, 'cab_x.glb')
+    r_nophoto = FB.close_holes(g_hole, g_x, 0.0, RB, photo_rgba=None, expects=True)
+    ok('close_holes без фото — отказ, файл не пишется', r_nophoto['закрыто'] == 0 and 'отказ' in r_nophoto and not os.path.exists(g_x), str(r_nophoto))
+    r_open = FB.close_holes(g_hole, g_x, 0.0, RB, photo_rgba=photo_alpha((110, 190, 55, 95)), expects=True)
+    ok('close_holes: окно есть и на фото (открытый стеллаж) — не закрывает', r_open['закрыто'] == 0 and not os.path.exists(g_x), str(r_open))
+    r_type = FB.close_holes(g_hole, g_x, 0.0, RB, photo_rgba=photo_alpha(), expects=False)
+    ok('close_holes: тип не ждёт стенку — не закрывает', r_type['закрыто'] == 0 and not os.path.exists(g_x), str(r_type))
+    dnp = FB.defect(g_hole, 0.0, None, True, RB)
+    ok('defect без фото: «не проверено», не огрех', not dnp['огрех'] and dnp['не_проверено'], str(dnp))
+    rnp = FC.check(g_hole, None, role='шкаф', R=R, name='Гардероб тест')
+    ok('check без фото: итог «не проверено», «на фото стенка целая» не выдумывается', rnp['итог'] == 'не проверено' and not any('дыра в задней стенке' in w for w in rnp['причины']), str(rnp['итог']))
+    # окно по месту: две «фото»-дырки в других местах не снимают огрех с окна, которого на фото нет
+    far = photo_alpha((20, 60, 20, 40))
+    dfar = FB.defect(g_hole, 0.0, far, True, RB)
+    ok('окно считается по месту: прозрачное на фото в другом месте не снимает огрех', dfar['огрех'] and dfar['окна_без_фото'], str(dfar))
+    ok('заплатка названа back_wall_patch; проверка оболочки её не считает',
+       FC.PATCH_NAME in trimesh.load(g_fix, force='scene').geometry and len(FC.load_mesh(g_fix, skip_patch=True)[1]) == len(FC.load_mesh(g_hole)[1]))
+    Image.fromarray(photo_alpha()).save(png)
+    r1 = FC.check(g_hole, png, role='шкаф', R=R, name='Гардероб тест')
+    r2 = FC.check(g_fix, png, role='шкаф', R=R, name='Гардероб тест')
+    ok('forma_check.check: шкаф с окном — причина «дыра в задней стенке»; закрытый — нет, и «дыр в оболочке» от заплатки нет',
+       any('дыра в задней стенке' in w for w in r1['причины']) and not any('дыра в задней стенке' in w or 'дыры в оболочке' in w for w in r2['причины']), f'{r1["причины"]} | {r2["причины"]}')
+
+
+# ── рябь на плоских гранях корпусной мебели (forma_flat; Торвалль, Сайрис, контроль — рифлёный Трейвис) ─────────────────────────────
+import forma_flat as FL  # noqa: E402
+RF = R['flat']
+
+
+def grid_plane(w, h, z, amp, n=90, ribbed=False, seed=1):
+    """плоскость w×h на глубине z, n×n вершин: амплитуда шума amp (рябь) или синусоидальные рёбра (рифление) вдоль x."""
+    rng = np.random.default_rng(seed)
+    xs, ys = np.meshgrid(np.linspace(-w / 2, w / 2, n), np.linspace(0, h, n))
+    zz = np.full_like(xs, z) + (rng.normal(0, amp, xs.shape) if amp else 0)
+    if ribbed:
+        zz = zz + 0.005 * np.sin(xs / w * 2 * np.pi * 14)
+    V = np.stack([xs.ravel(), ys.ravel(), zz.ravel()], 1)
+    idx = np.arange(n * n).reshape(n, n)
+    a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel()
+    Fq = np.concatenate([np.stack([a, b, c], 1), np.stack([b, d, c], 1)])
+    return trimesh.Trimesh(V, Fq, process=False)
+
+
+def cab_flat(amp, ribbed=False):
+    body = trimesh.util.concatenate([box((1, 2, 0.04), (0, 1, -0.2)), box((0.04, 2, 0.4), (-0.5, 1, 0)), box((0.04, 2, 0.4), (0.5, 1, 0)),
+                                     box((1, 0.04, 0.4), (0, 0.02, 0)), box((1, 0.04, 0.4), (0, 1.98, 0))])
+    return trimesh.util.concatenate([body, grid_plane(0.96, 1.96, 0.2, amp, ribbed=ribbed)])
+
+
+with tempfile.TemporaryDirectory() as td:
+    gr, gf, gb, go = (os.path.join(td, n) for n in ('ryab.glb', 'ryab_flat.glb', 'ribbed.glb', 'ok.glb'))
+    cab_flat(0.0003).export(gr)
+    cab_flat(0.0).export(go)
+    cab_flat(0.0, ribbed=True).export(gb)
+    m_r, m_o, m_b = FL.measure(gr, 0.0, RF), FL.measure(go, 0.0, RF), FL.measure(gb, 0.0, RF)
+    ok('рябь: дверца с шумом нормалей ≥ порога — найдена', m_r['рябь'] and m_r['худшая_мед°'] >= RF['ryab_med_deg'], str(m_r['по_сторонам']))
+    ok('± контроль: гладкая дверца — ряби нет', not m_o['рябь'], str(m_o['по_сторонам']))
+    ok('контроль: рифлёный фасад (волна) — плоскость помечена рифлёной и ряби нет', m_b['рифлёных'] >= 1 and not m_b['рябь'], str(m_b['по_сторонам']))
+    info = FL.flatten_glb(gr, gf, 0.0, RF)
+    m_f = FL.measure(gf, 0.0, RF)
+    ok('выравнивание: рябь исчезла, медиана нормалей < 0,5°', not m_f['рябь'] and m_f['худшая_мед°'] < 0.5 and info['сдвинуто_вершин'] > 1000, f'{m_f["по_сторонам"]} {info}')
+    ok('выравнивание не двигает вершины дальше move_max_h', info['макс_сдвиг_доля_высоты'] <= RF['move_max_h'] + 1e-9, str(info))
+    gb2 = os.path.join(td, 'ribbed_flat.glb')
+    # филёнка 4 и 8 мм на двухметровом шкафу — настоящий рельеф, выравнивание его не стирает (приёмка 303); рябь рядом при этом уходит
+    for dep in (0.004, 0.008, 0.015):
+        cabp = trimesh.util.concatenate([cab_flat(0.0003), grid_plane(0.5, 1.0, 0.2 - dep, 0.0, n=40).apply_translation([0, 0.5, 0])])
+        gp, gp2 = os.path.join(td, f'fil{dep}.glb'), os.path.join(td, f'fil{dep}_f.glb')
+        cabp.export(gp)
+        FL.flatten_glb(gp, gp2, 0.0, RF)
+        Vp0 = trimesh.load(gp, force='scene', process=False).dump(concatenate=True).vertices
+        Vp1 = trimesh.load(gp2, force='scene', process=False).dump(concatenate=True).vertices
+        pan = np.abs(Vp0[:, 2] - (0.2 - dep)) < 1e-6
+        ok(f'филёнка {int(dep * 1000)} мм не стёрта выравниванием', pan.sum() > 100 and np.abs(Vp1[pan, 2] - Vp0[pan, 2]).max() < 1e-4, f'{pan.sum()} {np.abs(Vp1[pan, 2] - Vp0[pan, 2]).max()}')
+    info_b = FL.flatten_glb(gb, gb2, 0.0, RF)
+    ok('рифлёный фасад не сглаживается: вершины фасада остались', np.abs(trimesh.load(gb, force='scene', process=False).dump(concatenate=True).vertices
+                                                                             - trimesh.load(gb2, force='scene', process=False).dump(concatenate=True).vertices)[:, 2].max() < 0.002, str(info_b))
+    png2 = os.path.join(td, 'f2.png')
+    Image.fromarray(np.dstack([np.full((300, 150, 3), 200, np.uint8), np.where(np.ones((300, 150), bool), 255, 0).astype(np.uint8)])).save(png2)
+    ra = FC.check(gr, png2, role='комод', R=R, name='Комод тест')
+    rb = FC.check(gr, png2, role='диван', R=R, name='Диван тест')
+    ok('forma_check: корпусная роль с рябью — причина «рябь»; мягкая роль — не проверяется', any('рябь' in w for w in ra['причины']) and 'грани' not in rb, f'{ra["причины"]} {rb.get("грани")}')
+
+
+# ── мягкая мебель: спинка и пустота внутри (forma_soft; диван Мелоу — спереди годен, спинки нет) ───────────────────────────────
+import forma_soft as FS  # noqa: E402
+RS = R['soft']
+
+
+def sofa(back_h=0.9, hollow=False, depth=0.8):
+    seat = box((1.6, 0.45, depth), (0, 0.225, 0))
+    parts = [seat]
+    if back_h:
+        parts.append(box((1.6, back_h, 0.2), (0, back_h / 2, -depth / 2 + 0.1)))
+    parts += [box((0.2, 0.7, depth), (-0.8, 0.35, 0)), box((0.2, 0.7, depth), (0.8, 0.35, 0))]       # подлокотники
+    m = trimesh.util.concatenate(parts)
+    return m
+
+
+with tempfile.TemporaryDirectory() as td:
+    paths = {}
+    for nm, mesh in (('sofa', sofa()), ('flat', sofa(back_h=0)), ('low', sofa(back_h=0.0, depth=1.2))):
+        paths[nm] = os.path.join(td, nm + '.glb')
+        densify(mesh, 1).export(paths[nm])
+    # пустота: сиденье-«корыто» — между передом и задом глубокий провал
+    tub = trimesh.util.concatenate([box((1.6, 0.9, 0.2), (0, 0.45, 0.3)), box((1.6, 0.9, 0.2), (0, 0.45, -0.3)), box((1.6, 0.1, 0.8), (0, 0.05, 0))])
+    paths['tub'] = os.path.join(td, 'tub.glb')
+    densify(tub, 1).export(paths['tub'])
+    d_ok = FS.defect(paths['sofa'], 0.0, 'диван', 'Диван прямой', RS)
+    ok('диван со спинкой — годен (± контроль)', d_ok['проверяли'] and d_ok['ждём_спинку'] and not d_ok['огрех'] and d_ok['зад_минус_сиденье'] >= RS['back_min'], str(d_ok))
+    d_flat = FS.defect(paths['flat'], 0.0, 'диван', 'Диван прямой', RS)
+    ok('диван без спинки (блок с подлокотниками) — огрех «нет спинки»', d_flat['огрех'] and 'нет спинки' in d_flat['причина'], str(d_flat))
+    d_k = FS.defect(paths['flat'], 0.0, 'диван', 'Кушетка Лаунж', RS)
+    ok('кушетка без спинки не бракуется (спинку не ждём)', not d_k['ждём_спинку'] and not d_k['огрех'], str(d_k))
+    d_low = FS.defect(paths['flat'], 0.0, 'кресло', 'Угловое кресло', RS, dims_h_cm=46)
+    ok('низкое угловое кресло (каталожная высота 46 см) без спинки не бракуется', not d_low['ждём_спинку'] and not d_low['огрех'], str(d_low))
+    d_p = FS.defect(paths['flat'], 0.0, 'пуф', 'Пуф', RS)
+    ok('пуф: проверка не применяется', not d_p['проверяли'] and not d_p['огрех'])
+    d_tub = FS.defect(paths['tub'], 0.0, 'кресло', 'Кресло-корыто', RS, dims_h_cm=50)
+    ok('пустота внутри: провал между передом и задом ≥ pit_max — огрех', d_tub['огрех'] and 'пустота внутри' in d_tub['причина'], str(d_tub))
+    ok('диван со спинкой: пустоты нет', d_ok['провал_под_сиденьем'] > -RS['pit_max'], str(d_ok))
+    R_off = dict(R, soft=dict(RS, enabled=False))
+    ok('карточки правил: soft.enabled читается', R_off['soft']['enabled'] is False and R['soft']['enabled'] is True)
+
+# ── третий итог «не проверено» и выключатель правила (приёмка 11.12) ────────────────────────────────────────────────────────────
+with tempfile.TemporaryDirectory() as td:
+    gq, empty_png, full_png = (os.path.join(td, n) for n in ('q.glb', 'empty.png', 'full.png'))
+    densify(cabinet(None), 4).export(gq)
+    Image.fromarray(np.zeros((300, 150, 4), np.uint8)).save(empty_png)
+    Image.fromarray(photo_alpha()).save(full_png)
+    r_nophoto = FC.check(gq, None, role='комод', R=R)
+    ok('нет фото → «не проверено» с причиной, не ok', r_nophoto['итог'] == 'не проверено' and any('нет фото' in w for w in r_nophoto['не_проверено']), str(r_nophoto['итог']))
+    r_empty = FC.check(gq, empty_png, role='комод', R=R)
+    ok('пустая вырезка фото → «не проверено», не ok', r_empty['итог'] == 'не проверено' and any('силуэт не измерен' in w for w in r_empty['не_проверено']), str(r_empty['итог']))
+    r_good = FC.check(gq, full_png, role='пуф', R=R)       # мягкая роль: порог провала выше — у синтетической коробки по краю прямоугольного фото остаются полоски
+    ok('± контроль: фото на месте, форма цела — ok (не «не проверено»)', r_good['итог'] == 'ok' and r_good['не_проверено'] == [], str((r_good['итог'], r_good['причины'], r_good['не_проверено'])))
+    ok('код выхода CLI: не проверено = 4, не 0', FC.main([gq, empty_png, '--role', 'комод']) == 4 and FC.main([gq, full_png, '--role', 'пуф']) == 0)
+    R_off = dict(R, enabled=False)
+    r_off = FC.check(gq, full_png, role='комод', R=R_off)
+    ok('forma-check.json: enabled=false читается — итог «не проверено», не ok', r_off['итог'] == 'не проверено' and r_off['не_проверено'], str(r_off))
+
+print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
+sys.exit(1 if bad else 0)

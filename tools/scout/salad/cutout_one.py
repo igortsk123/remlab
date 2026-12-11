@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import time
 
@@ -137,9 +138,9 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
     """Цепочка до обрезки: полнокадровая RGBA-вырезка + info. Отдельно от `chain_cut`, чтобы замеры считали маску в координатах кадра.
     `steps` — необязательные шаги старой цепочки (см. docstring модуля); пустой набор = прежняя цепочка `cutout_sync.chain_shape` байт-в-байт."""
     steps = frozenset(steps)
-    bad = sorted(steps - set(CO.STEPS_ALL))
+    bad = sorted(steps - set(CO.STEPS_ALL) - set(CO.STEPS_OPTIONAL))
     if bad:
-        raise ValueError(f'неизвестные шаги цепочки {bad}: допустимо {CO.STEPS_ALL}')
+        raise ValueError(f'неизвестные шаги цепочки {bad}: допустимо {CO.STEPS_ALL + CO.STEPS_OPTIONAL}')
     try:
         refined, info = hybrid_mask.refine(src, net, role=role)
     except Exception as e:  # noqa: BLE001 — гибрид не должен ронять шаг; факт отказа виден
@@ -217,6 +218,8 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
     if 'main_object' in steps and ((role or '').split() or [''])[0] in MAIN_OBJECT_ROLES:
         shape, dual = pick_main_object(shape)
         info.update(dual)
+    shape, rs = role_steps(shape, role, steps)          # шаги по роли (зеркало: залить стекло; стенка: только тумба) — только если включены явно
+    info.update(rs)
     # мягкий край по известному белому фону (аналитика, T-104/5): α = min(α, α_цвет) в полосе кромки, цвет — F; F ≈ B → α сети не трогаем
     if act:
         t0 = time.time()
@@ -241,6 +244,95 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
         info['edge_keep'] = kept
     if steps:      # только у входа формы: ночная оценка (steps пуст) своих отчётов не меняет
         info['chain'] = {'version': CO.CHAIN_VERSION, 'steps': sorted(steps)}
+    return shape, info
+
+
+# Шаги по роли (T-20261210-forma75, CO.STEPS_OPTIONAL): включает правило rules/cutout-role-steps.json (make_input берёт их по умолчанию для роли) или явный steps; роли вне правила — вырезка прежняя байт-в-байт.
+def step_roles(step: str) -> tuple:
+    return CO.step_roles(step)
+
+
+def role_step_names(role: str | None) -> tuple:
+    """Дополнительные шаги (CO.STEPS_OPTIONAL), включённые правилом для этой роли."""
+    return CO.required_steps(role)
+
+
+GLASS_ARC_COVER = 0.6                # достройка круга снаружи — только если тело занимает ≥ 60 % окружности; замкнутые отверстия рамки заливаются ВСЕГДА (приёмка 11.12, 303)
+GLASS_RGB = (176, 184, 190)      # нейтральный серо-голубой тон стекла: твёрдая панель, не «пустое»
+
+
+def fill_glass(shape: Image.Image) -> tuple[Image.Image, dict]:
+    """Залить стекло зеркала в вырезке: (1) замкнутые дыры рамки; (2) незамкнутая дуга (кольцо с разрывом) — выпуклая оболочка минус маска; (3) светлое малонасыщенное
+    пятно ВНУТРИ маски, не касающееся её края (стекло цвета фона). Альфа → 255, цвет → GLASS_RGB. Нечего заливать — вырезка та же, info={}."""
+    import cv2
+    from scipy import ndimage
+    arr = np.array(shape.convert('RGBA'))
+    a = arr[..., 3] > 127
+    if a.sum() < 100:
+        return shape, {}
+    holes = ndimage.binary_fill_holes(a) & ~a
+    ys, xs = np.where(a)
+    arc = np.zeros_like(a)
+    if ys.size > 50:                                                      # дуга (кольцо с разрывом): тело ≪ своей выпуклой оболочки и лежит на окружности
+        pts = np.column_stack([xs, ys]).astype(np.float32)
+        (cx, cy), r = cv2.minEnclosingCircle(pts)
+        dist = np.hypot(xs - cx, ys - cy)
+        hull_area = cv2.contourArea(cv2.convexHull(pts))
+        ang = np.floor((np.arctan2(ys - cy, xs - cx) + np.pi) / (2 * np.pi) * 72).astype(int) % 72
+        cover = len(np.unique(ang)) / 72.0                                  # какую долю окружности занимает тело: дуга с разрывом ≥ 60 %, лучи/волна — меньше
+        if a.sum() < 0.5 * hull_area and np.median(dist) >= 0.9 * r and cover >= GLASS_ARC_COVER:       # дуга лежит на окружности: достроить КРУГ; радиус — по телу (75-й перцентиль), не по кончикам лучей
+            yy, xx = np.mgrid[:a.shape[0], :a.shape[1]]
+            arc = (np.hypot(xx - cx, yy - cy) <= float(np.percentile(dist, 75)) * 1.02) & ~a
+    rgb = arr[..., :3].astype(np.float32) / 255.0
+    mx, mn = rgb.max(-1), rgb.min(-1)
+    light = a & (mx > 0.78) & ((mx - mn) < 0.12 * np.maximum(mx, 1e-3))
+    light = ndimage.binary_opening(light, iterations=4)
+    lab, n = ndimage.label(light)
+    inner = np.zeros_like(a)
+    edge = ~ndimage.binary_erosion(a, iterations=max(3, int(0.01 * max(a.shape))))        # полоса у края маски
+    for i in range(1, n + 1):
+        c = lab == i
+        if c.sum() >= 0.02 * a.sum() and not (c & edge).any():
+            inner |= c
+    glass = holes | arc | inner
+    if glass.sum() < 0.01 * a.sum():
+        return shape, {}
+    arr[glass, :3] = GLASS_RGB
+    arr[glass, 3] = 255
+    return Image.fromarray(arr, 'RGBA'), {'fill_glass_px': int(glass.sum()), 'fill_glass_share': round(float(glass.sum() / max(1, (a | glass).sum())), 3)}
+
+
+def keep_lowest(shape: Image.Image) -> tuple[Image.Image, dict]:
+    """Оставить только нижний предмет: куски крупнее 2 % маски, целиком лежащие ВЫШЕ верхней кромки самого нижнего крупного куска (ТВ над тумбой), убираются. Мелкий сор не трогаем."""
+    from scipy import ndimage
+    arr = np.array(shape.convert('RGBA'))
+    a = arr[..., 3] > 8
+    lab, n = ndimage.label(a, structure=np.ones((3, 3)))
+    if n < 2:
+        return shape, {}
+    tot = int(a.sum())
+    boxes = ndimage.find_objects(lab)
+    sizes = [int((lab == i).sum()) for i in range(1, n + 1)]
+    big = [i for i in range(n) if sizes[i] >= 0.02 * tot]
+    low = max(big, key=lambda i: boxes[i][0].stop)
+    drop = [i for i in big if i != low and boxes[i][0].stop <= boxes[low][0].start]
+    if not drop:
+        return shape, {}
+    for i in drop:
+        arr[lab == i + 1, 3] = 0
+    return Image.fromarray(arr, 'RGBA'), {'keep_lowest_dropped': len(drop), 'keep_lowest_px': int(sum(sizes[i] for i in drop))}
+
+
+def role_steps(shape: Image.Image, role: str | None, steps) -> tuple[Image.Image, dict]:
+    """Шаги STEPS_OPTIONAL над готовой вырезкой: применяется каждый шаг, названный в steps (метка пишет ровно то, что сделано). Набор по роли решает make_input (правило cutout-role-steps.json); явный steps — решение вызывающего, правило его не гасит."""
+    info = {}
+    r = ((role or '').split() or [''])[0]
+    if 'fill_glass' in steps:
+        shape, i = fill_glass(shape)
+        info.update(i)
+    if 'keep_lowest' in steps:
+        shape, i = keep_lowest(shape)
+        info.update(i)
     return shape, info
 
 
@@ -295,7 +387,7 @@ def chain_native(shape: Image.Image, meta: dict) -> tuple[Image.Image, dict]:
     return cut, info
 
 
-def make_input(raw: bytes, role: str | None, steps=CO.STEPS_ALL, net: Image.Image | None = None, native: tuple | None = None):
+def make_input(raw: bytes, role: str | None, steps=None, net: Image.Image | None = None, native: tuple | None = None):
     """ВХОД ФОРМЫ из байтов фото: сырая маска (`mask_cpu`; `net` — готовая, только для тестов) → `chain_cut` → запись происхождения.
     `native` = (байты PNG, shape, meta) из `divan_alpha.native_for` — «готовая альфа магазина»: сети и чисток нет, `chain_native`, в метке источник `divan-mcp-alpha`
     (допущен только записью в `rules/cutout-mask-sources.json`; без неё `cutout_origin.check` вход откажет). Тогда `raw` не используется: исходное фото — PNG.
@@ -312,6 +404,8 @@ def make_input(raw: bytes, role: str | None, steps=CO.STEPS_ALL, net: Image.Imag
         net, mask_src, mask_w = mask_net(src)
         if mask_src == CO.MASK_SOURCE:
             cache = MC.label()         # правила кэша масок — в метке (только когда кэш включён и маска реально шла через `mask_cpu`; выключен — метка прежняя)
+    if steps is None:
+        steps = tuple(CO.STEPS_ALL) + role_step_names(role)         # набор по умолчанию + шаги, включённые правилом для роли (зеркало, стенка/тв-тумба)
     shape, cut, info = chain_cut(src, net, role=role, steps=steps)
     origin = CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'), mask_cache=cache,
                       **({'mask_source': mask_src, 'mask_weights': mask_w} if mask_src != CO.MASK_SOURCE else {}))
