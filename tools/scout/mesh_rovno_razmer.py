@@ -86,6 +86,30 @@ def bottom(v, sample=60000):
     return n, math.degrees(math.acos(float(np.clip(n @ DOWN, -1, 1)))), float(area[best].sum() / area[ids].sum())
 
 
+def bottom_min_tilt(v, sample=60000, share=0.30):
+    """Наклон ближайшей к горизонту ЗНАЧИМОЙ нижней грани (площадь ≥ share от наибольшей), °. У цоколя/ножек несколько почти параллельных нижних граней (разброс 2–3°):
+    предмет стоит ровно, если ровна любая из существенных, — какая из них «наибольшая» после упаковки/неравного масштаба, случайно (Брисон 864005). -> (наклон, число значимых граней)."""
+    from scipy.spatial import ConvexHull
+    p = np.asarray(v, float)
+    p = p[:: max(1, len(p) // sample)]
+    h = ConvexHull(p)
+    tri = p[h.simplices]
+    area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2
+    nrm = h.equations[:, :3]
+    ids = np.where(nrm @ DOWN > math.cos(math.radians(45)))[0]
+    if not len(ids):
+        return 0.0, 0
+    cl = []
+    for i in ids[np.argsort(area[ids])[::-1][:80]]:
+        c = ids[nrm[ids] @ nrm[i] > math.cos(math.radians(1.0))]
+        n = (nrm[c] * area[c][:, None]).sum(0)
+        n /= np.linalg.norm(n)
+        cl.append((float(area[c].sum()), math.degrees(math.acos(float(np.clip(n @ DOWN, -1, 1))))))
+    top = max(a for a, _ in cl)
+    good = [t for a, t in cl if a >= share * top]
+    return min(good), len(good)
+
+
 def rot_to_down(n):
     """Минимальный поворот, переводящий нормаль n в «вниз» (Родриг)."""
     n = np.asarray(n, float) / np.linalg.norm(n)
@@ -221,7 +245,9 @@ def check(v, card_cm, f=None):
     tgt = np.array(card_cm, float)
     off = np.abs(size / tgt - 1)
     _, tilt, share = bottom(v)
-    m = {'габарит_см': [round(float(x), 1) for x in size], 'расхождение_%': [round(float(x) * 100, 1) for x in off], 'наклон_низа_град': round(tilt, 2), 'доля_низа': round(share, 2)}
+    tilt_min, n_good = bottom_min_tilt(v)
+    tilt = min(tilt, tilt_min)                  # ровно стоит — значит, ровна любая из существенных нижних граней
+    m = {'габарит_см': [round(float(x), 1) for x in size], 'расхождение_%': [round(float(x) * 100, 1) for x in off], 'наклон_низа_град': round(tilt, 2), 'доля_низа': round(share, 2), 'значимых_нижних_граней': n_good}
     why = []
     if off.max() > GUARD_SIZE:
         why.append('габарит расходится с карточкой на %.1f %% (допуск %.0f %%)' % (off.max() * 100, GUARD_SIZE * 100))
