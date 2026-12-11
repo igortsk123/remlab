@@ -1,0 +1,274 @@
+"""Договор частей конвейера (P0-1, `konveyer-noch-razbivka.md` раздел 2). На этом файле стоят все шаги: менять — только по слову директора.
+
+СТАТУС ШАГА — ровно одно из четырёх (`STATUSY`):
+  proshla          — проверка выполнена и пройдена;
+  ne_proshla       — выполнена и не пройдена (обязательна причина — из словаря `povtor.py`);
+  ne_provereno     — нет данных или нет машины (`--suho`, нет файла, сбой сети). НИКОГДА не считается «прошла»;
+  ne_primenyaetsya — шаг к товару не относится (причина обязательна: «зеркало — кодом»).
+
+ШАГ — функция `run(tovar: Tovar, kontekst: Kontekst) -> Rezultat`. Вход читает ТОЛЬКО из `tovar.fayl("<имя>")` — файл, записанный
+предыдущим шагом (имена — `FAYLY`). Свои файлы пишет в папку товара (`tovar.novyj_put(<имя>)`) и возвращает их в `Rezultat.vyhod`.
+Шаг не пишет паспорт и не зовёт другой шаг; поля паспорта верхнего уровня (`vhod`, `put`, `gen`) отдаёт в `Rezultat.pasport`,
+запись делает `pasport.py` через `run.py`.
+
+ИТОГ считает `run.py` функцией `schitat_itog` отсюда: «готово» = все обязательные шаги `proshla` или `ne_primenyaetsya` и итоговый
+sha файла на диске совпадает с записанным в паспорте. Любая перезапись GLB снимает статусы следующих шагов (`pasport.py`).
+"""
+import dataclasses
+import hashlib
+import json
+import os
+import re
+import subprocess
+
+SHEMA = 1                                                                       # версия формата паспорта
+
+STATUSY = ('proshla', 'ne_proshla', 'ne_provereno', 'ne_primenyaetsya')
+STATUSY_ITOGA = ('gotovo', 'ne_gotovo', 'ne_provereno')
+ZACHTENO = ('proshla', 'ne_primenyaetsya')                                      # что считается выполненным для итога
+
+# логические имена файлов товара → имя на диске (шаг может положить и своё, но логическое имя — из этого списка)
+IMYA_FAYLA = {
+    'rgba': 'rgba.png',
+    'glb_syroy': 'glb_syroy.glb',
+    'glb_forma': 'glb_forma.glb',
+    'glb_cvet': 'glb_cvet.glb',
+    'glb': 'glb.glb',
+    'glb_tel': 'glb-tel.glb',
+    'list': 'list.jpg',
+}
+FAYLY = tuple(IMYA_FAYLA)
+
+SHAGI_PO_UMOLCHANIYU = ('put', 'gen', 'forma', 'cvet', 'upak', 'list')           # порядок живёт в shagi.json; это запас для тестов
+POLYA_OT_SHAGA = ('vhod', 'put', 'gen')                                          # поля паспорта верхнего уровня, которые может отдать шаг
+
+SHA_RE = re.compile(r'^[0-9a-f]{64}$')
+NOMER_RE = re.compile(r'^(\d+)[:_](\d+)$')                                       # «магазин:хеш» или «магазин_хеш» (имя папки)
+KOROTKIJ_RE = re.compile(r'^\d{6}$')
+
+
+class KontraktError(ValueError):
+    """Нарушен договор (плохой статус, нет причины, чужой файл) — это ошибка кода шага, а не брак товара."""
+
+
+class NetFayla(KontraktError):
+    """Шаг просит файл, которого предыдущий шаг не записал. Шаг отвечает на это `ne_provereno`, а не падает."""
+
+
+class NomerError(ValueError):
+    """Номер не разобран или не найден в списке."""
+
+
+# ---------- номера и папки ----------
+
+def razobrat_nomer(s: str) -> tuple[str, str]:
+    m = NOMER_RE.match((s or '').strip())
+    if not m:
+        raise NomerError(f'не номер «магазин:хеш»: {s!r}')
+    return m.group(1), m.group(2)
+
+
+def polnyj_nomer(s: str) -> str:
+    magazin, hesh = razobrat_nomer(s)
+    return f'{magazin}:{hesh}'
+
+
+def korotkij_nomer(nomer: str) -> str:
+    """Последние 6 цифр хеша."""
+    return razobrat_nomer(nomer)[1][-6:]
+
+
+def papka_tovara(papka_progona: str, nomer: str) -> str:
+    magazin, hesh = razobrat_nomer(nomer)
+    return os.path.join(papka_progona, f'{magazin}_{hesh}')
+
+
+def razreshit_nomer(s: str, polnye=()) -> str:
+    """Полный номер — как есть (если дан список `polnye` — он обязан там быть). Короткий (6 цифр) — по списку полных, ровно одно совпадение."""
+    s = (s or '').strip()
+    polnye = list(polnye)
+    if KOROTKIJ_RE.match(s):
+        nashli = sorted(p for p in polnye if korotkij_nomer(p) == s)
+        if not nashli:
+            raise NomerError(f'короткий номер {s} не найден в списке полных ({len(polnye)} номеров)')
+        if len(nashli) > 1:
+            raise NomerError(f'короткий номер {s} неоднозначен: {", ".join(nashli)}')
+        return nashli[0]
+    pn = polnyj_nomer(s)
+    if polnye and pn not in polnye:
+        raise NomerError(f'номер {pn} не найден в списке ({len(polnye)} номеров)')
+    return pn
+
+
+def chitat_spisok(put: str, polnye=()) -> list[str]:
+    """Файл номеров: по номеру на строку, `#` — комментарий, пустые пропускаются, повторы убираются с сохранением порядка."""
+    out, seen = [], set()
+    with open(put, encoding='utf-8') as f:
+        for stroka in f:
+            stroka = stroka.split('#', 1)[0].strip()
+            if not stroka:
+                continue
+            n = razreshit_nomer(stroka.split()[0], polnye)
+            if n not in seen:
+                seen.add(n)
+                out.append(n)
+    return out
+
+
+# ---------- хеши ----------
+
+def sha_fayla(put: str) -> str:
+    h = hashlib.sha256()
+    with open(put, 'rb') as f:
+        for kusok in iter(lambda: f.read(1 << 20), b''):
+            h.update(kusok)
+    return h.hexdigest()
+
+
+def sha_dannyh(obj) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')).hexdigest()
+
+
+def vhod_sha_shaga(imya_shaga: str, versiya_shaga: str, sha_vhodov: dict) -> str:
+    """Хеш входа шага: имя, версия кода шага и sha входных файлов. Сменился любой — шаг пересчитывается, не сменился — стоит 0."""
+    return sha_dannyh({'shag': imya_shaga, 'versiya': versiya_shaga, 'vhody': dict(sorted(sha_vhodov.items()))})
+
+
+def versiya_koda(repo: str | None = None) -> str:
+    """git SHA рабочей копии; «-gryaznoe», если в tools/scout/konveyer есть непроведённые правки; нет git — «neizvestno»."""
+    repo = repo or os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+    try:
+        sha = subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=20).stdout.strip()
+        if not re.match(r'^[0-9a-f]{40}$', sha):
+            return 'neizvestno'
+        gryaz = subprocess.run(['git', '-C', repo, 'status', '--porcelain', '--', 'tools/scout/konveyer'], capture_output=True, text=True, timeout=20).stdout.strip()
+        return sha + ('-gryaznoe' if gryaz else '')
+    except (OSError, subprocess.SubprocessError):
+        return 'neizvestno'
+
+
+# ---------- товар, контекст, результат ----------
+
+@dataclasses.dataclass
+class Tovar:
+    nomer: str                                                                  # полный «магазин:хеш»
+    papka: str                                                                  # папка товара: <прогон>/<магазин>_<хеш>
+    fayly: dict = dataclasses.field(default_factory=dict)                       # логическое имя → путь; заполняет run.py из паспорта
+    razresheno: frozenset | None = None                                         # имена, которые шаг вправе читать (`vhod` из shagi.json); None — без ограничения (тесты)
+
+    def korotkij(self) -> str:
+        return korotkij_nomer(self.nomer)
+
+    def novyj_put(self, imya: str) -> str:
+        """Куда шагу писать свой файл с логическим именем."""
+        if imya not in IMYA_FAYLA:
+            raise KontraktError(f'нет такого имени файла: {imya!r} (есть: {", ".join(FAYLY)})')
+        return os.path.join(self.papka, IMYA_FAYLA[imya])
+
+    def fayl(self, imya: str) -> str:
+        """Файл, записанный предыдущим шагом. Нет — `NetFayla` (шаг отвечает `ne_provereno`)."""
+        if imya not in IMYA_FAYLA:
+            raise KontraktError(f'нет такого имени файла: {imya!r} (есть: {", ".join(FAYLY)})')
+        if self.razresheno is not None and imya not in self.razresheno:
+            raise KontraktError(f'шаг читает файл «{imya}», которого нет в его `vhod` (shagi.json): {sorted(self.razresheno)} — иначе смена файла не пересчитает шаг')
+        put = self.fayly.get(imya)
+        if not put or not os.path.isfile(put):
+            raise NetFayla(f'нет файла «{imya}» от предыдущих шагов')
+        return put
+
+
+@dataclasses.dataclass
+class Kontekst:
+    papka_progona: str
+    suho: bool = False                                                          # без Salad: шаги, которым нужна машина, отвечают ne_provereno
+    potolok: float = 15.0                                                       # потолок денег на прогон, долл.
+    potracheno: float = 0.0                                                     # уже потрачено в этом прогоне, долл.
+    versiya_koda: str = 'neizvestno'
+    dop: dict = dataclasses.field(default_factory=dict)                         # прочее для шагов (список полных номеров, пути и т.п.)
+
+    def ostatok(self) -> float:
+        return max(0.0, self.potolok - self.potracheno)
+
+    def mozhno_potratit(self, dollary: float) -> bool:
+        return (not self.suho) and self.potracheno + dollary <= self.potolok + 1e-9
+
+
+@dataclasses.dataclass
+class Rezultat:
+    status: str
+    prichina: str = ''
+    chisla: dict = dataclasses.field(default_factory=dict)                      # числа проверки (углы, ΔE, байты…) — в паспорт как есть
+    vyhod: dict = dataclasses.field(default_factory=dict)                       # логическое имя файла → путь (записал сам шаг)
+    vremya_s: float = 0.0
+    dollary: float = 0.0
+    pasport: dict = dataclasses.field(default_factory=dict)                     # только ключи из POLYA_OT_SHAGA
+    popytki: list = dataclasses.field(default_factory=list)                     # причины новых попыток (строки) — в паспорт «popytki»
+
+    def __post_init__(self):
+        """`vyhod`: имя → путь. Шаги, читавшие запись паспорта (`{имя: [путь, sha]}`), отдают пару — принимаем её и сводим к пути; sha из пары
+        обязан совпасть с файлом (паспорт всё равно пересчитает sha по диску сам)."""
+        for imya, v in list(self.vyhod.items()):
+            if isinstance(v, (list, tuple)) and len(v) == 2 and isinstance(v[0], str):
+                if os.path.isfile(v[0]) and v[1] and sha_fayla(v[0]) != v[1]:
+                    raise KontraktError(f'файл «{imya}»: sha в паре не совпал с файлом {v[0]!r}')
+                self.vyhod[imya] = v[0]
+
+    def proverit(self) -> 'Rezultat':
+        """Договор: возвращает себя или поднимает KontraktError."""
+        if self.status not in STATUSY:
+            raise KontraktError(f'статус {self.status!r} не из {STATUSY}')
+        if self.status != 'proshla' and not str(self.prichina).strip():
+            raise KontraktError(f'статус {self.status} без причины')
+        if self.status == 'ne_provereno' and self.vyhod:
+            raise KontraktError('ne_provereno не может отдавать файлы (непроверенное не должно выглядеть проверенным)')
+        for imya, put in self.vyhod.items():
+            if imya not in IMYA_FAYLA:
+                raise KontraktError(f'файл с именем {imya!r} не из {FAYLY}')
+            if not isinstance(put, str) or not os.path.isfile(put):
+                raise KontraktError(f'файл «{imya}» не записан: {put!r}')
+        for k in self.pasport:
+            if k not in POLYA_OT_SHAGA:
+                raise KontraktError(f'шаг не пишет поле паспорта {k!r} (можно: {", ".join(POLYA_OT_SHAGA)})')
+        if self.dollary < 0 or self.vremya_s < 0:
+            raise KontraktError('отрицательные деньги или время')
+        try:
+            json.dumps([self.chisla, self.pasport, self.popytki], ensure_ascii=False)
+        except TypeError as e:
+            raise KontraktError(f'числа или поля паспорта не сохраняются в JSON: {e}') from e
+        return self
+
+
+def ne_provereno(prichina: str, **kw) -> Rezultat:
+    return Rezultat(status='ne_provereno', prichina=prichina, **kw)
+
+
+def ne_primenyaetsya(prichina: str, **kw) -> Rezultat:
+    return Rezultat(status='ne_primenyaetsya', prichina=prichina, **kw)
+
+
+# ---------- итог товара ----------
+
+def schitat_itog(zapisi: dict, obyazatelnye, sha_zapisannyj: str | None, sha_na_diske: str | None, sha_tel: str | None = None) -> dict:
+    """Итог по записям шагов (`zapisi`: имя шага → запись паспорта). «Готово» — только когда все обязательные шаги `proshla`/`ne_primenyaetsya`
+    и sha итогового GLB на диске равен записанному в паспорте. `ne_provereno` и отсутствие записи НИКОГДА не дают «готово»."""
+    itog = {'status': 'ne_provereno', 'prichina': '', 'sha_glb': sha_zapisannyj, 'sha_glb_tel': sha_tel}
+    for imya in obyazatelnye:
+        z = zapisi.get(imya)
+        if z is not None and z.get('status') == 'ne_proshla':
+            itog.update(status='ne_gotovo', prichina=f'шаг {imya}: {z.get("prichina", "")}'.strip())
+            return itog
+    for imya in obyazatelnye:
+        z = zapisi.get(imya)
+        if z is None:
+            itog['prichina'] = f'шаг {imya} не выполнялся'
+            return itog
+        if z.get('status') not in ZACHTENO:
+            itog['prichina'] = f'шаг {imya}: {z.get("status")} — {z.get("prichina", "")}'.strip()
+            return itog
+    if not sha_zapisannyj or not sha_na_diske:
+        itog['prichina'] = 'нет итогового файла или его sha'
+    elif sha_zapisannyj != sha_na_diske:
+        itog['prichina'] = 'итоговый файл изменён после проверки (sha не совпал)'
+    else:
+        itog.update(status='gotovo', prichina='')
+    return itog

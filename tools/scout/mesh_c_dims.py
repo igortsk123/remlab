@@ -50,6 +50,50 @@ def card_dims(params):
     return (hs[0], got['D'] if 'D' in got else hs[1], got['H']), ''
 
 
+_FLAT = {'L': 'Длина', 'W': 'Ширина', 'D': 'Глубина', 'H': 'Высота'}
+_FLAT_RX = re.compile(r'\s*(\d+(?:[.,]\d+)?)\s*(см|мм)?\s*')
+FLAT_BARE_MAX = 400.0     # голое число без единицы больше этого — см или мм, не угадываем (единицы — задача dim_resolver по магазину)
+FLAT_MAX_CM = 500.0       # даже с «см» больше этого — ошибка фида (комод «1050см», шкаф «2400см»: это мм с чужой подписью), не разбираем
+
+
+def _cm_flat(v):
+    """Значение плоского поля → см или None. Берём только «N», «N см», «Nсм», «N мм» целиком; «N/N», «N-N», «N+N», «от…», «Dxx» — не разбираем (не придумываем)."""
+    m = _FLAT_RX.fullmatch(str(v))
+    if not m:
+        return None
+    x = float(m.group(1).replace(',', '.'))
+    if m.group(2) == 'мм':
+        x /= 10.0
+    elif m.group(2) is None and x > FLAT_BARE_MAX:
+        return None
+    return x if 0 < x <= FLAT_MAX_CM else None
+
+
+def card_dims_flat(params):
+    """card_dims + запасной разбор плоских полей «Длина/Ширина/Глубина/Высота» (у ~половины карточек каталога нет «Размеры: …габаритная»).
+    Плоские поля берутся ТОЛЬКО если основной разбор ничего не дал — уже разобранный размер не меняется никогда; пробелы основного набора (напр. нет «Размеры: Высота»)
+    дополняются плоскими полями. Нет двух горизонталей или высоты — (None, причина), как в card_dims."""
+    cm, why = card_dims(params)
+    if cm is not None:
+        return cm, why
+    got = {}
+    for k, rx in _KEYS.items():
+        for name, v in (params or {}).items():
+            if re.search(rx, name) and _cm(v):
+                got[k] = _cm(v)
+    for k, name in _FLAT.items():
+        if k not in got and name in (params or {}):
+            x = _cm_flat(params[name])
+            if x:
+                got[k] = x
+    hs = sorted((got[k] for k in ('L', 'W', 'D') if k in got), reverse=True)
+    if 'H' not in got:
+        return None, why or 'в карточке нет высоты габаритной — не тянуть'
+    if len(hs) < 2:
+        return None, why or 'в карточке меньше двух горизонтальных габаритов — не тянуть'
+    return (hs[0], got['D'] if 'D' in got else hs[1], got['H']), ''
+
+
 def scales(ext, cm):
     """ext=(X,Y,Z) модели; cm=(Дл,Гл,В) см -> scale по осям X,Y,Z."""
     L, D, H = [v / 100 for v in cm]
@@ -107,6 +151,13 @@ def selftest():
     check('без глубины: длина и ширина → Дл=большая, Гл=меньшая', card_dims({k: v for k, v in sofa.items() if 'Глубина' not in k})[0] == (237.0, 170.0, 85.0))
     check('нет высоты — не тянуть', card_dims({k: v for k, v in sofa.items() if 'Высота' not in k})[0] is None)
     check('нет размеров — не тянуть', card_dims({'Цвет': 'белый'})[0] is None and card_dims({})[0] is None)
+    flat = {'Длина': '163', 'Ширина': '41 см', 'Высота': '81см'}
+    check('плоские поля (card_dims их не читает; card_dims_flat — читает): 163×41×81', card_dims(flat)[0] is None and card_dims_flat(flat) == ((163.0, 41.0, 81.0), ''))
+    check('плоские поля: «мм» → см, голое число > 400 и «1050см» (> 500) — не угадываем', card_dims_flat({'Длина': '1630 мм', 'Ширина': '410мм', 'Высота': '810 мм'})[0] == (163.0, 41.0, 81.0)
+          and card_dims_flat({'Длина': '1630', 'Ширина': '41', 'Высота': '81'})[0] is None and card_dims_flat({'Длина': '52см', 'Ширина': '1050см', 'Высота': '75см'})[0] is None)
+    check('плоские поля: «N/N», «N-N», «от N до N» не разбираем', all(card_dims_flat({'Длина': '100', 'Ширина': '50', 'Высота': v})[0] is None for v in ('80/90', '80-90', 'от 80 до 90 см')))
+    check('уже разобранная карточка не меняется, плоские поля её не трогают', card_dims_flat({**sofa, 'Длина': '10', 'Ширина': '10', 'Глубина': '10', 'Высота': '10'}) == card_dims(sofa))
+    check('основной набор без высоты + плоская высота → достраивается', card_dims_flat({'Размеры: Длина габаритная': '200см', 'Размеры: Ширина габаритная': '90см', 'Высота': '80'})[0] == (200.0, 90.0, 80.0))
     check('один горизонтальный размер — не тянуть', card_dims({'Размеры: Длина габаритная': '200см', 'Размеры: Высота габаритная': '80см'})[0] is None)
     # синтетический GLB: коробка 1.0 × 0.4 × 0.5 со сдвигом узла и поворотом на 90° вокруг Y (X и Z меняются местами)
     q = [0, 0.70710678, 0, 0.70710678]
