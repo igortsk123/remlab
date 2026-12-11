@@ -52,7 +52,9 @@ DEV_FAIL_FRAC = 0.02         # отход контура от фото > 2 % м�
 GLASS_SHARE_MIN = 0.2        # доля стекла в силуэте меньше — отверстие рамы определено неверно (рама на пол-зеркала), отказ
 THIN_RING = 0.1              # непрозрачных пикселей меньше этой доли силуэта — вырезка = тонкое кольцо рамы
 RING_BAND, RING_INLIERS =0.08, 0.85   # кольцо без замкнутости: эллипс по пикселям, если ≥85 % пикселей лежат в полосе ±8 % радиуса
-HALO_MAX_FRAC = 0.04         # кайма вырезки не толще 4 % меньшей стороны
+CORNER_MIN_FRAC = 0.03       # радиус скругления углов от 3 % меньшей стороны — «скруглённый прямоугольник» (острые углы были бы ошибкой формы)
+CORNER_WINDOW = 0.3          # окно меры углов: 30 % меньшей стороны (R до 30 % — дальше это уже стадион)
+HALO_MAX_FRAC = 0.04        # кайма вырезки не толще 4 % меньшей стороны
 HALO_LUMA, HALO_CHROMA, HALO_DROP = 215.0, 25.0, 35.0   # кайма: светлее 215, бесцветнее 25; слой за ней темнее на 35 и больше
 HALO_FRAME_CHROMA, HALO_FRAME_DARK = 30.0, 120.0         # …и это цвет рамы: насыщенный (≥ 30) или тёмный (< 120); светлое серое стекло за белой рамой — не рама
 DECOR_REFUSE, DECOR_DEPTH = 0.04, 0.03   # выступающий декор (силуэт за рамой «отверстие + ширина рамы»): больше 4 % силуэта или глубже 3 % меньшей стороны — «резная рама», отказ
@@ -384,7 +386,23 @@ def shape_polygon(mask, info: dict | None = None) -> tuple[np.ndarray, str, floa
     if kind == 'свободный':
         return contour(mask, info), kind, iou
     ys, xs = np.where(mask)
-    return _poly_primitive(kind, (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)), kind, iou
+    bbox = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
+    if kind == 'прямоугольник':                                # IoU к прямоугольнику не видит скруглённых углов (R 25 % меньшей стороны — IoU 0,97): отдельная мера по углам
+        r = corner_radius(mask, bbox)
+        if r >= CORNER_MIN_FRAC * min(bbox[2] - bbox[0], bbox[3] - bbox[1]):
+            from shapely.geometry import box
+            rr = box(*bbox).buffer(-r).buffer(r, resolution=16)
+            return np.array(rr.exterior.coords)[:-1], 'скруглённый прямоугольник', iou
+    return _poly_primitive(kind, bbox), kind, iou
+
+
+def corner_radius(mask, bbox) -> float:
+    """Радиус скругления углов прямоугольной маски, px: в окне у каждого угла пустая площадь = (1 − π/4) R², берём среднее по четырём углам."""
+    x0, y0, x1, y1 = bbox
+    s = max(3, int(min(x1 - x0, y1 - y0) * CORNER_WINDOW))
+    wins = (mask[y0:y0 + s, x0:x0 + s], mask[y0:y0 + s, x1 - s:x1], mask[y1 - s:y1, x0:x0 + s], mask[y1 - s:y1, x1 - s:x1])
+    empty = float(np.mean([(~w).sum() for w in wins]))
+    return math.sqrt(empty / (1 - math.pi / 4))
 
 
 # ——— сборка модели ———
@@ -834,6 +852,31 @@ def selftest() -> bool:
         got_min = ow.exterior.distance(gw.exterior)
         check(f'рама по месту: самое узкое место как на фото ({got_min:.2f} см при {want_min:.2f}, ±30 %), а не средняя ширина {av["frame_cm"]} см', abs(got_min - want_min) <= 0.3 * want_min and got_min < 0.6 * av['frame_cm'])
         check(f'− контроль: ровный отступ на среднюю ширину в талии был бы {av["frame_cm"]} см — шире фото в {av["frame_cm"] / want_min:.1f} раза', av['frame_cm'] > 1.5 * want_min)
+    # скруглённый прямоугольник 60×120, углы R 15 см: «прямоугольник» по IoU (0,97), но углы — скруглены; ± контроль: острый и почти острый (R 1 %) остаются прямоугольником
+    with tempfile.TemporaryDirectory() as td:
+        from PIL import Image
+
+        def rr_png(name, r_px, w=300, h=600):
+            im = np.zeros((h, w, 4), np.uint8)
+            m = np.zeros((h, w), np.uint8)
+            cv2.rectangle(m, (r_px, 0), (w - 1 - r_px, h - 1), 1, -1)
+            cv2.rectangle(m, (0, r_px), (w - 1, h - 1 - r_px), 1, -1)
+            for cx, cy in ((r_px, r_px), (w - 1 - r_px, r_px), (r_px, h - 1 - r_px), (w - 1 - r_px, h - 1 - r_px)):
+                cv2.circle(m, (cx, cy), r_px, 1, -1)
+            im[m > 0] = (70, 40, 20, 255)
+            hole = np.zeros((h, w), np.uint8)
+            cv2.rectangle(hole, (40, 40), (w - 41, h - 41), 1, -1)
+            im[hole > 0] = (225, 230, 235, 255)
+            pth = os.path.join(td, name)
+            Image.fromarray(im).save(pth)
+            return pth
+        rr15, rr1, rr0 = analyse(rr_png('r15.png', 75), 60, 120, 3.0), analyse(rr_png('r1.png', 3), 60, 120, 3.0), analyse(rr_png('r0.png', 0), 60, 120, 3.0)
+        po = np.array(rr15['outer'])
+        from shapely.geometry import Point as _Pt, Polygon as _Pg
+        corner_gap = _Pg(po).distance(_Pt(30, 60))                                                      # от угла габарита до контура
+        check(f'скруглённый прямоугольник (R 15 см): форма «{rr15["outer_kind"]}», угол срезан на {corner_gap:.1f} см (ожидаем ≈ 6,2 = 15·(√2−1))', rr15['outer_kind'] == 'скруглённый прямоугольник' and abs(corner_gap - 6.2) < 1.2)
+        check(f'− контроль: R 1 % (3 px из 300) и острый — прямоугольник ({rr1["outer_kind"]}, {rr0["outer_kind"]})', rr1['outer_kind'] == 'прямоугольник' and rr0['outer_kind'] == 'прямоугольник')
+        check(f'скруглённый прямоугольник: мера радиуса ≈ 75 px ({corner_radius(np.asarray(Image.open(os.path.join(td, "r15.png")))[..., 3] > 0, (0, 0, 300, 600)):.0f})', abs(corner_radius(np.asarray(Image.open(os.path.join(td, "r15.png")))[..., 3] > 0, (0, 0, 300, 600)) - 75) < 8)
     # кайма вырезки (остаток светлого фона по контуру) — не рама: срезается, цвет и габарит берутся по раме; ± контроль: настоящая белая рама остаётся белой и целой
     with tempfile.TemporaryDirectory() as td:
         from PIL import Image

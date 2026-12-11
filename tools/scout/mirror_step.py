@@ -94,11 +94,24 @@ def run(skus: list[str], out_dir: str, cutouts: str | None = None, loader=None) 
     res = []
     for sku in skus:
         j = one(sku, cards.get(sku), out_dir, cutouts)
+        glb = os.path.join(out_dir, file_stem(sku) + '-mirror.glb')
+        if j['статус'] != 'готов' and os.path.exists(glb):        # прежний GLB этого товара рядом с отказом выглядел бы годным — убираем с имени, не удаляя
+            n, old = 0, glb + '.old'
+            while os.path.exists(old):
+                n += 1
+                old = f'{glb}.old{n}'
+            os.replace(glb, old)
+            j['прежний_glb'] = old
         with open(os.path.join(out_dir, file_stem(sku) + '-mirror.json'), 'w', encoding='utf-8') as f:
             json.dump(j, f, ensure_ascii=False, indent=1)
         res.append(j)
+    journal = []                                                   # сводка — из журналов товаров папки, а не только этого запуска (иначе прежние пропадают)
+    for name in sorted(os.listdir(out_dir)):
+        if name.endswith('-mirror.json'):
+            with open(os.path.join(out_dir, name), encoding='utf-8') as f:
+                journal.append(json.load(f))
     with open(os.path.join(out_dir, 'mirror-journal.json'), 'w', encoding='utf-8') as f:
-        json.dump(res, f, ensure_ascii=False, indent=1)
+        json.dump(journal, f, ensure_ascii=False, indent=1)
     return res
 
 
@@ -144,6 +157,22 @@ def selftest() -> bool:
         check('− контроль: фото не принято оценщиком → отказ', by['1:badphoto']['статус'] == 'отказ' and 'оценщиком' in by['1:badphoto']['причина'][0])
         check('нет вырезки / габаритов / товара → «ошибка» с причиной', all(by[k]['статус'] == 'ошибка' and by[k]['причина'] for k in ('1:nocut', '1:nodims', '1:ghost')))
         check('номер с подчёркиванием принят как с двоеточием', norm_sku('112923_125') == '112923:125' and norm_sku('112923:125') == '112923:125')
+        # повторный запуск в ту же папку: товар был «готов», теперь отказ → прежний GLB переименован в .old (не удалён), журнал — отказ
+        cards2 = dict(cards)
+        cards2['1:good'] = card('зеркало', 'shaB')                  # фото сменилось на раму без отверстия
+        glb_good = os.path.join(out, '1_good-mirror.glb')
+        had = os.path.exists(glb_good)
+        res2 = run(['1:good'], out, cut, loader=lambda s: cards2)
+        check(f'повтор: «готов» → «отказ»: -mirror.glb убран, лежит .old ({had}; {os.path.exists(glb_good)}; {os.path.exists(glb_good + ".old")})',
+              had and res2[0]['статус'] == 'отказ' and not os.path.exists(glb_good) and os.path.exists(glb_good + '.old') and res2[0].get('прежний_glb') == glb_good + '.old')
+        out_b = os.path.join(td, 'out_b')
+        run(['1:good'], out_b, cut, loader=lambda s: cards)
+        rb = run(['1:good'], out_b, cut, loader=lambda s: cards)
+        check('− контроль: повтор готового (фото прежнее) → GLB на месте, .old не плодится', rb[0]['статус'] == 'готов' and os.path.exists(os.path.join(out_b, '1_good-mirror.glb')) and not os.path.exists(os.path.join(out_b, '1_good-mirror.glb.old')))
+        # сводка: запуск на один товар не стирает прежних
+        journal = json.load(open(os.path.join(out, 'mirror-journal.json'), encoding='utf-8'))
+        check(f'сводка собрана из журналов папки: после запуска на один номер остались все 7 ({len(journal)})', len(journal) == 7 and {x['sku'] for x in journal} == set(by))
+        check('сводка: «1:good» — свежий статус (отказ), не прежний', next(x for x in journal if x['sku'] == '1:good')['статус'] == 'отказ')
     print('ИТОГ', sum(ok), 'из', len(ok))
     return all(ok)
 
