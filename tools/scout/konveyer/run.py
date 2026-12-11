@@ -23,7 +23,7 @@
     run.py пишет попытку в `popytki` (`prichina` = `popytka_tekst` как есть — povtor читает её обратно; `parametry`; `otkaz` {shag, kod}), снимает записи шагов от точки возврата,
     кладёт `parametry` в `tovar.popytka` и идёт снова. Платная новая генерация — решает run.py по порядку шагов (возврат на gen или раньше; повтор задания — нет).
     Лимиты run.py держит сам, не доверяя reshit: ≤ 3 генераций и ≤ 0,35 долл. на товар (с оценкой следующего прохода), ≤ 8 переделок, то же предложение дважды — стоп,
-    тот же отказ (шаг + код) дважды подряд — стоп (`dop['otkaz_dvazhdy'] = 'otpechatok'` оставляет только правило повтора), ≤ 6 проходов за запуск;
+    тот же отказ (шаг + код + рычаг) дважды подряд — стоп страховкой run.py (`dop['otkaz_dvazhdy']`: 'otpechatok' — умолчание, 'kod' — грубее, без рычага, 'net' — только отпечаток повтора), ≤ 6 проходов за запуск;
     потрачено в папке ≥ 12 долл. — переделки выключены (первые попытки идут; 14 — стоп всего, --potolok); --suho и `dop.peredelka=false` — без переделок.
     Не лечится / лимит — «не годен: причина; попыток N» (`itog.ne_godem = true`); не пробовали (--suho, 12 долл.) — «отказ без переделки», ne_godem = false.
 Итог `готово` — `kontrakt.schitat_itog` по sha итогового GLB на диске. Сводка прогона — `svodka.json` рядом с товарами.
@@ -393,11 +393,14 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: di
         return None, 'povtor.reshit не назвал шаг возврата (shag_vozvrata)', True
     if not isinstance(parametry, dict) or not parametry:
         return None, 'povtor.reshit вернул попытку без parametry', True
-    kod = {'shag': str(d.get('shag_otkaza', '')), 'kod': str(d.get('kod', ''))}
-    if dop.get('otkaz_dvazhdy', 'kod') == 'kod':                                    # 'otpechatok' — остаётся только правило повтора (шаг + причина + числа проверки)
+    kod = {'shag': str(d.get('shag_otkaza', '')), 'kod': str(d.get('kod', '')), 'rychag': str(d.get('rychag', ''))}
+    rezhim = dop.get('otkaz_dvazhdy', 'otpechatok')                                 # решение советника (приёмка 95): умолчание — отпечаток повтора + страховка «шаг + код + рычаг»
+    if rezhim != 'net':
         proshlyj = next((p.get('otkaz') for p in reversed(pas.d['popytki']) if p.get('otkaz')), None)
-        if proshlyj and proshlyj == kod:
-            return None, f'тот же отказ дважды подряд (шаг {kod["shag"]}, «{kod["kod"]}») — переделка не помогла, стоп', True
+        if proshlyj:
+            klyuchi = ('shag', 'kod') if rezhim == 'kod' else ('shag', 'kod', 'rychag')   # 'kod' — грубее: любой рычаг; цепочка рычагов povtor тогда обрывается
+            if all(proshlyj.get(k) == kod[k] for k in klyuchi) and (rezhim == 'kod' or 'rychag' in proshlyj):
+                return None, f'тот же отказ дважды подряд (шаг {kod["shag"]}, «{kod["kod"]}», рычаг {kod["rychag"] or "—"}) — переделка не помогла, стоп', True
     generaciya = bool(d.get('schitaetsya_generaciej'))
     if cfg is not None:
         poryadok = cfg['poryadok']

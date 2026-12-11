@@ -344,13 +344,32 @@ def test_tot_zhe_otkaz_dvazhdy_stop():
         z = s['tovary'][N1]
         assert CHISLO['gen'] == 2 and z['popytok'] == 1 and 'тот же отказ дважды' in z['prichina'] and z['prichina'].startswith('не годен'), (CHISLO, z)
         p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
-        assert p.d['popytki'][0]['otkaz'] == {'shag': 'forma', 'kod': 'дыра'}, p.d['popytki']
+        assert p.d['popytki'][0]['otkaz'] == {'shag': 'forma', 'kod': 'дыра', 'rychag': 'zerno_formy'}, p.d['popytki']
+
+
+def reshit_cheredovanie_rychagov(pas, kontekst):
+    """Тот же отказ («дыра»), но рычаги чередуются: зерно формы → другое фото → зерно формы …"""
+    zerno = zerno_sled(pas)
+    rychag = ('zerno_formy', 'drugoe_foto')[len(pas['popytki']) % 2]
+    return reshenie(pas, 'gen', {'rychag': rychag, 'seed_formy_plus': zerno}, f'дыра → {rychag}', rychag=rychag)
+
+
+def test_stop_otkaza_po_rychagu_umolchanie_otpechatok():
+    """Приёмка 95: умолчание dop.otkaz_dvazhdy = 'otpechatok' — стоп при том же шаге + коде + РЫЧАГЕ; другой рычаг на тот же код — цепочка идёт;
+    'kod' — грубее (любой рычаг, одна переделка на код); 'net' — run.py по отказу не останавливает (остаётся отпечаток повтора и лимит 3 генераций)."""
+    for rezhim, gen_ozhid, tekst in ((None, 3, 'генераций'), ('otpechatok', 3, 'генераций'), ('kod', 2, 'тот же отказ дважды'), ('net', 3, 'генераций')):
+        with remlab_tmp.tmpdir('konv-') as d:
+            for k in CHISLO:
+                CHISLO[k] = 0
+            dop = {} if rezhim is None else {'otkaz_dvazhdy': rezhim}
+            s = R.vypolnit([N1], K.Kontekst(d, versiya_koda='t', dop=dop), CFG, {**shagi_peredelki(zerno_nuzhno=9), '_povtor': reshit_cheredovanie_rychagov}, log=tihij)
+            assert CHISLO['gen'] == gen_ozhid and tekst in s['tovary'][N1]['prichina'], (rezhim, CHISLO, s['tovary'][N1])
     with remlab_tmp.tmpdir('konv-') as d:
-        # переключатель: dop.otkaz_dvazhdy='otpechatok' оставляет только правило повтора — run.py сам по коду не останавливает
+        # тот же рычаг при том же коде — стоп по умолчанию, при 'net' — нет
         for k in CHISLO:
             CHISLO[k] = 0
-        s = R.vypolnit([N1], K.Kontekst(d, versiya_koda='t', dop={'otkaz_dvazhdy': 'otpechatok'}), CFG, {**shagi_peredelki(zerno_nuzhno=9), '_povtor': reshit_zerno}, log=tihij)
-        assert CHISLO['gen'] == 3 and 'тот же отказ' not in s['tovary'][N1]['prichina'] and 'генераций' in s['tovary'][N1]['prichina'], (CHISLO, s['tovary'][N1])
+        s = R.vypolnit([N1], K.Kontekst(d, versiya_koda='t', dop={'otkaz_dvazhdy': 'net'}), CFG, {**shagi_peredelki(zerno_nuzhno=9), '_povtor': reshit_zerno}, log=tihij)
+        assert CHISLO['gen'] == 3 and 'тот же отказ' not in s['tovary'][N1]['prichina'], (CHISLO, s['tovary'][N1])
 
 
 def test_generaciya_i_dengi_reshaet_run():
