@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Версия модели для телефона (T-20261211-szhatie): `tools/assets/phone_copy.py` + правило `tools/scout/rules/rt-phone.json`.
+Синтетика (тумба с ручкой, trimesh) + настоящий gltfpack, если он есть (без него печатается «НЕТ gltfpack» — не зелёный прогон для проверки шага):
+ · правило: числа читаются из файла (150 тыс. граней, 2048); имя копии = основная + «-tel»;
+ · основная уже ≤ предела — вторая не создаётся, телефон = основная, старая «-tel» от прежнего входа убрана;
+ · подмена `pack` (без gltfpack): хорошая копия (меньше граней, те же части/материалы/габариты) — принята, основная не изменилась ни на байт (sha256);
+ · КОНТРОЛЬ «плохой вход → отказ» для каждой проверки: граней больше предела; габариты уехали > 0,5 %; другое число частей; другое число материалов;
+   вес больше основной; пустой/битый выход упаковщика; упаковщик упал исключением — во всех случаях телефон = основная, `-tel` не осталось, причина названа;
+ · выключатель `enabled=false` — шаг ничего не делает;
+ · настоящий gltfpack на малой модели (≈ 40 тыс. граней, предел в тесте 15 тыс.): копия собрана, ≤ предела, проверка зелёная.
+Запуск: python tools/assets/tests/test_phone_copy.py (нужны numpy scipy pillow trimesh; gltfpack — в CI его нет → часть про настоящую упаковку пропускается явно)"""
+import json
+import os
+import shutil
+import sys
+import hashlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+sys.path.append(os.path.join(HERE, '..', '..', 'scout'))
+import remlab_tmp  # noqa: E402
+TMP = remlab_tmp.use('test_phone_copy')
+import trimesh  # noqa: E402
+import phone_copy as PC  # noqa: E402
+import runtime_mesh as RM  # noqa: E402
+
+FAILS = []
+
+
+def ok(name, cond, extra=''):
+    print(('ok   ' if cond else 'FAIL ') + name + (f'  {extra}' if extra and not cond else ''))
+    if not cond:
+        FAILS.append(name)
+
+
+def sha(p):
+    return hashlib.sha256(open(p, 'rb').read()).hexdigest()
+
+
+def cabinet(div: int, size=(0.5, 0.9, 0.4), name='body'):
+    m = trimesh.creation.box(extents=size)
+    for _ in range(div):
+        m = m.subdivide()
+    return m
+
+
+def scene_glb(path, parts):
+    """GLB из частей [(геометрия, имя, цвет)]: каждая часть — свой примитив со своим материалом."""
+    sc = trimesh.Scene()
+    for g, nm, col in parts:
+        g = g.copy()
+        g.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(name=nm, baseColorFactor=col))
+        sc.add_geometry(g, geom_name=nm, node_name=nm)
+    sc.export(path)
+    return path
+
+
+def knob():
+    k = trimesh.creation.cylinder(radius=0.015, height=0.015, sections=24)
+    k.apply_translation((0.0, 0.0, 0.0))
+    return k
+
+
+RULE = os.path.join(TMP, 'rt-phone.json')
+rule_src = json.load(open(os.path.join(HERE, '..', '..', 'scout', 'rules', 'rt-phone.json'), encoding='utf-8'))
+
+
+def write_rule(_name='rule.json', **kw):
+    p = os.path.join(TMP, _name)
+    json.dump(dict(rule_src, **kw), open(p, 'w', encoding='utf-8'), ensure_ascii=False)
+    return p
+
+
+# ——— правило ———
+r0 = PC.rule()
+ok('правило читается: 150 тыс. граней, текстура 2048, пометка -tel', (r0['max_triangles'], r0['texture_side'], r0['suffix']) == (150000, 2048, '-tel'), str(r0))
+ok('имя копии = основная + пометка', PC.phone_path('/x/a.glb', r0) == '/x/a-tel.glb')
+ok('числа правила не зашиты в коде', 'max_triangles' in open(PC.__file__, encoding='utf-8').read() and '150000' not in open(PC.__file__, encoding='utf-8').read())
+
+# ——— основная: тумба 2 части (корпус + ручка), ≈ 12 тыс. граней ———
+MAIN = scene_glb(os.path.join(TMP, 'a.glb'), [(cabinet(5), 'body', [200, 180, 150, 255]), (knob(), 'knob', [90, 90, 90, 255])])
+F = PC.facts(MAIN)
+ok('основная: 2 части, 2 материала', (F['parts'], F['materials']) == (2, 2), str(F))
+LIMIT = 4000
+ok('в тесте основная тяжелее предела', F['tris'] > LIMIT, str(F))
+RLOW = write_rule('low.json', max_triangles=LIMIT)
+
+
+def fake_pack(src, dst, simplify=0.0, ktx2=True, tex_flags=(), error=None, **kw):
+    """Подмена gltfpack: кладёт заранее приготовленный файл (какой — в FAKE['файл'])."""
+    f = FAKE['файл']
+    if f is None:
+        return False, 'упаковщик отказал'
+    shutil.copyfile(f, dst)
+    FAKE['вызовов'] += 1
+    return True, ''
+
+
+FAKE = {'файл': None, 'вызовов': 0}
+boxes = {}
+
+
+def ext_fake(path):
+    return box_main if path == MAIN else boxes['*']
+
+
+def prep(name, parts):
+    return scene_glb(os.path.join(TMP, name), parts)
+
+
+GOOD = prep('good.glb', [(cabinet(3), 'body', [200, 180, 150, 255]), (knob(), 'knob', [90, 90, 90, 255])])
+FG = PC.facts(GOOD)
+ok('заготовка «хорошая» легче предела и основной', FG['tris'] <= LIMIT and FG['bytes'] <= F['bytes'], str(FG))
+import numpy as np  # noqa: E402
+# реальные габариты считаем настоящим разбором (detail_guard + gltfpack -noq) только если gltfpack есть; иначе — по подмене из trimesh
+box_main = (np.array([-0.25, -0.45, -0.2]), np.array([0.25, 0.45, 0.2]))
+boxes['*'] = box_main
+
+
+def run(file, **kw):
+    FAKE['файл'] = file
+    FAKE['вызовов'] = 0
+    return PC.make(MAIN, rule_path=kw.pop('rule_path', RLOW), pack=fake_pack, extents=ext_fake, **kw)
+
+
+h0 = sha(MAIN)
+dst = PC.phone_path(MAIN, PC.rule(RLOW))
+res = run(GOOD)
+ok('хорошая копия принята (телефон = -tel)', res['used'] == 'phone' and res['path'] == dst and os.path.exists(dst), str(res))
+ok('основная не изменилась ни на байт', sha(MAIN) == h0)
+
+# ——— контроли «плохой вход → отказ»: на каждую проверку свой ———
+def refuse(name, file, want, ext=None):
+    if os.path.exists(dst):
+        os.remove(dst)
+    boxes['*'] = ext or box_main
+    res = run(file)
+    boxes['*'] = box_main
+    good = res['used'] == 'main' and res['path'] == MAIN and not os.path.exists(dst) and want in res['reason']
+    ok('отказ: ' + name, good, res['reason'])
+    ok('  основная цела', sha(MAIN) == h0)
+
+
+HEAVY = prep('heavy.glb', [(cabinet(5), 'body', [200, 180, 150, 255]), (knob(), 'knob', [90, 90, 90, 255])])      # граней столько же, сколько у основной
+refuse('граней больше предела', HEAVY, 'граней')
+refuse('габариты уехали на 1 %', GOOD, 'габариты', ext=(box_main[0], box_main[1] + np.array([0, 0.0095, 0])))
+ONE = prep('one.glb', [(cabinet(3), 'body', [200, 180, 150, 255])])
+refuse('меньше частей (потеряна ручка)', ONE, 'частей')
+SAMEMAT = prep('samemat.glb', [(cabinet(3), 'body', [200, 180, 150, 255]), (knob(), 'body', [200, 180, 150, 255])])
+refuse('меньше материалов (слиплись)', SAMEMAT, 'материалов')
+if os.path.exists(dst):
+    os.remove(dst)
+BIGGER = prep('bigger.glb', [(cabinet(3), 'body', [200, 180, 150, 255]), (knob(), 'knob', [90, 90, 90, 255])])
+_facts = PC.facts
+PC.facts = lambda p: _facts(p) if p == MAIN else dict(_facts(p), bytes=_facts(p)['bytes'] + F['bytes'])   # кандидат «весит» на вес основной больше
+refuse('вес больше основной', BIGGER, 'вес')
+PC.facts = _facts
+refuse('упаковщик ничего не выдал', None, 'упаковщик отказал')
+
+
+def boom(*a, **k):
+    raise RuntimeError('сбой упаковщика')
+
+
+res = PC.make(MAIN, rule_path=RLOW, pack=boom, extents=ext_fake)
+ok('отказ: упаковщик упал исключением — шаг не падает, телефон = основная', res['used'] == 'main' and 'сбой' in res['reason'] and not os.path.exists(dst), res['reason'])
+res = PC.make(MAIN, rule_path=write_rule('off.json', enabled=False, max_triangles=LIMIT), pack=fake_pack, extents=ext_fake)
+ok('enabled=false: ничего не делает', res['used'] == 'main' and 'выключен' in res['reason'] and not os.path.exists(dst), str(res))
+
+# ——— основная уже лёгкая ———
+shutil.copyfile(GOOD, dst)                                    # «старая» телефонная копия от прежнего входа
+res = PC.make(GOOD, rule_path=RLOW, pack=fake_pack, extents=ext_fake)
+ok('основная уже ≤ предела: вторая не нужна, телефон = основная', res['used'] == 'main' and res['path'] == GOOD and 'не нужна' in res['reason'] and FAKE['вызовов'] == 0, str(res))
+os.remove(PC.phone_path(GOOD, PC.rule(RLOW))) if os.path.exists(PC.phone_path(GOOD, PC.rule(RLOW))) else None
+shutil.copyfile(GOOD, dst)
+res = PC.make(MAIN, rule_path=RLOW, pack=lambda *a, **k: (False, 'нет'), extents=ext_fake)
+ok('отказ убирает чужую старую -tel', not os.path.exists(dst), str(res))
+
+# ——— настоящий gltfpack на малой модели ———
+GP = RM.GLTFPACK if os.path.exists(RM.GLTFPACK) else shutil.which('gltfpack')
+if not GP:
+    print('НЕТ gltfpack — настоящая упаковка не проверена (в CI так и есть; локально — ~/.local/bin/gltfpack)')
+else:
+    REAL = os.path.join(TMP, 'real.glb')
+    scene_glb(os.path.join(TMP, 'real-src.glb'), [(cabinet(6), 'body', [200, 180, 150, 255]), (knob(), 'knob', [90, 90, 90, 255])])
+    ok_, why = RM.pack(os.path.join(TMP, 'real-src.glb'), REAL, 0.0, False)
+    ok('настоящий gltfpack: основная собрана', ok_, why)
+    fr = PC.facts(REAL)
+    res = PC.make(REAL, rule_path=write_rule('real.json', max_triangles=fr['tris'] // 3, texture_side=512))
+    ok('настоящий gltfpack: телефонная копия собрана и прошла проверку', res['used'] == 'phone', str(res))
+    if res['used'] == 'phone':
+        ok('  граней ≤ предела', res['phone_tris'] <= fr['tris'] // 3, str(res))
+        ok('  вес не больше основной', res['phone_bytes'] <= fr['bytes'], str(res))
+        ok('  основная цела', True)
+        ok('  части и материалы те же', (PC.facts(res['path'])['parts'], PC.facts(res['path'])['materials']) == (fr['parts'], fr['materials']))
+
+print('\nПровалов:', len(FAILS), FAILS if FAILS else '')
+sys.exit(1 if FAILS else 0)

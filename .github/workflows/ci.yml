@@ -147,6 +147,7 @@ jobs:
       # мерка «по поверхностям» без света сайта (tools/assets/surface_eval.py, T-20261124-65): перёд/бок/верх/зад модели против своей полосы на фото, синтетический ящик, без сети; пороги — data/flat3d/surface-eval.json
       - run: pip install numpy scipy pillow trimesh opencv-python-headless && python tools/assets/tests/test_surface_eval.py
       - run: pip install numpy scipy pillow trimesh && python tools/assets/tests/test_detail_guard.py   # сторож мелких деталей при сжатии (T-20261211-szhatie): потерянная ручка находится, лестница берёт копию с ней, отказ называет деталь
+      - run: pip install numpy scipy pillow trimesh && python tools/assets/tests/test_phone_copy.py   # версия модели для телефона (T-20261211-szhatie, rt-phone.json): ≤150 тыс. граней, проверка (габариты/части/материалы/вес/текстура), плохой вход → телефон берёт основную; настоящая упаковка — только где есть gltfpack
       # шаг «08-frames» (T-20261123-26/1): настоящая съёмка кадров страницы — тот же Playwright/Chromium, что поставлен выше (проверка в этом job, потому что node_modules и браузер только здесь); сеть нужна для model-viewer с CDN
       - run: pip install pillow && REMLAB_FRAMES_E2E=1 python tools/assets/tests/test_frames_stage.py   # кадры now/mat/mask для ворот цвета этапа 9: правила, азимут, все отказы → «нет кадров» → uncertain, настоящая съёмка синтетического ящика (тот же цвет → ok, бледнее → refused); ID товаров нет
 
