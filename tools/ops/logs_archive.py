@@ -275,6 +275,58 @@ def repo_refs(names: list, repo: str, exclude: list | None = None, scope: list |
         return set(names)
 
 
+PROC_ROOT = '/proc'                                      # тесты подставляют поддельный /proc
+UNIT_SUFFIXES = ('.service', '.timer', '.path', '.socket', '.mount', '.automount', '.target', '.conf')
+SECRET_PARTS = ('env', 'secret', 'token', 'credential', 'password', 'key')    # такие файлы и папки не читаем (EnvironmentFile, _secrets, *.env)
+
+
+def _is_secret_path(rel: str) -> bool:
+    return any(any(w in part.lower() for w in SECRET_PARTS) for part in rel.split('/'))
+
+
+def service_refs(names: list, units_dir: str | None = None, crontab=None) -> set:
+    """Какие из имён названы службой вне git: юнитом systemd пользователя (`~/.config/systemd/user/**`: .service/.timer/.path/.socket/.conf drop-in) или crontab (`crontab -l`).
+    Подстрока имени в тексте — держит (широко, как для удаления). Файлы env и секреты НЕ читаются (имя/путь содержит env/secret/token/key…; `EnvironmentFile=` не раскрываем).
+    Не смогли прочитать (каталог, файл, crontab) — держим ВСЕ имена и пишем WARN: удаление необратимо (приёмка 65)."""
+    if not names:
+        return set()
+    texts: list = []
+    try:
+        base = os.path.expanduser(units_dir or '~/.config/systemd/user')
+        if os.path.isdir(base):
+            def onerr(e):
+                raise e
+            for dp, dn, fn in os.walk(base, onerror=onerr):
+                dn[:] = [d for d in dn if not _is_secret_path(os.path.relpath(os.path.join(dp, d), base))]
+                for f in fn:
+                    rel = os.path.relpath(os.path.join(dp, f), base)
+                    if _is_secret_path(rel) or not f.endswith(UNIT_SUFFIXES):
+                        continue
+                    full = os.path.join(dp, f)
+                    if os.path.islink(full) and not os.path.exists(full):
+                        continue                              # висячая ссылка (enable без цели) — читать нечего
+                    with open(full, 'r', encoding='utf-8', errors='replace') as fh:
+                        texts.append(fh.read())
+        if crontab is None:
+            try:
+                cp = subprocess.run(['crontab', '-l'], capture_output=True, text=True, timeout=20)
+            except FileNotFoundError:                          # программы crontab нет вовсе (минимальный образ, CI) — crontab'а нет
+                cp = subprocess.CompletedProcess(['crontab', '-l'], 1, '', 'no crontab (программы нет)')
+            if cp.returncode == 0:
+                texts.append(cp.stdout)
+            elif 'no crontab' not in (cp.stderr or '').lower():
+                raise OSError(f'crontab -l код {cp.returncode}: {(cp.stderr or "").strip()[:120]}')
+        else:
+            texts.append(crontab())
+    except (OSError, subprocess.SubprocessError) as e:
+        line = f'WARN:logs_archive_services: чтение юнитов/crontab не удалось ({type(e).__name__}: {str(e)[:160]}) — все {len(names)} папок считаю названными службой: ничего не удаляю'
+        if line not in REF_WARNS:
+            REF_WARNS.append(line)
+        return set(names)
+    blob = '\n'.join(texts)
+    return {n for n in names if n in blob}
+
+
 def worktree_paths(repo: str) -> set:
     try:
         r = subprocess.run(['git', '-C', repo, 'worktree', 'list', '--porcelain'], capture_output=True, text=True, timeout=60)
@@ -803,7 +855,7 @@ def half_moved(r: dict, name: str) -> str:
     return ''
 
 
-def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live=None, plans=None) -> tuple[list, list]:
+def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live=None, plans=None, busy=None, services=None) -> tuple[list, list]:
     """(удалил бы с HDD, оставляю с причинами). Запись: {name, path, total, age_d}. Возраст — от самого позднего: свежий файл внутри / момент переноса."""
     now = time.time() if now is None else now
     hp = r.get('hdd_prune') or {}
@@ -850,10 +902,14 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
     code = refs(dirs, repo) if refs else repo_refs(dirs, repo, r.get('refs_exclude') or [], scope, broad=True)      # удаление — широко
     lv = live() if live else live_refs(r['src'])
     pm = plans(dirs, repo) if plans else plan_mentions(dirs, repo)
+    svc = services(dirs) if services else service_refs(dirs)                  # юниты systemd пользователя и crontab — вне git (приёмка 65)
     todo = []
     for n in dirs:
         if n in code:
             skipped.append((n, 'на имя ссылается код/правила/CI'))
+            continue
+        if n in svc:
+            skipped.append((n, 'названа службой (юнит systemd пользователя или crontab; не смогли прочитать — тоже держим)'))
             continue
         why = hold_of(n, lv)
         if why:
@@ -863,12 +919,16 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
             skipped.append((n, f'названа в действующем плане {pm[n]}'))
             continue
         p = os.path.join(dst, n)
+        who = (busy or (lambda q: busy_by(q, proc_root=PROC_ROOT)))(p)           # как при переносе, но по ФАКТИЧЕСКОМУ пути на HDD; stale_h не передаём — забытый ждун при удалении тоже держит
+        if who:
+            skipped.append((n, f'занята: {who}'))
+            continue
         total, _ = sizes(p)
         todo.append({'name': n, 'path': p, 'total': total, 'age_d': round((now - max(newest_mtime(p), moved_at(r, n, p))) / 86400, 1)})
     return todo, skipped
 
 
-def prune_one(c: dict, r: dict, now: float | None = None, live=None, repo: str | None = None, refs=None) -> tuple[bool, str]:
+def prune_one(c: dict, r: dict, now: float | None = None, live=None, repo: str | None = None, refs=None, busy=None, services=None) -> tuple[bool, str]:
     """Удаление одной папки на HDD: перепроверка (внутри dst, не ссылка, не стала живой/свежей) → rmtree → висячая ссылка на основном диске (только ведущая ровно сюда)."""
     n, p = c['name'], c['path']
     dst = os.path.realpath(os.path.expanduser(r['dst']))
@@ -905,6 +965,11 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None, repo: str |
     ro = readonly_dirs(p)
     if ro:
         return False, f'❗ {n}: {ro_reason(ro)} — удаление не начато'
+    if n in (services([n]) if services else service_refs([n])):
+        return False, f'❗ {n}: названа службой (юнит systemd пользователя или crontab) — отказ удалять'
+    who = (busy or (lambda q: busy_by(q, proc_root=PROC_ROOT)))(p)              # ПРЯМО перед rmtree: cwd/открытый файл внутри папки, в т. ч. через ссылку с основного диска
+    if who:
+        return False, f'❗ {n}: занята ({who}) — отказ удалять'
     try:
         shutil.rmtree(p)
     except OSError as e:                                             # сбой одной папки не роняет проход: часть могла уже уйти — разбор руками
