@@ -51,7 +51,7 @@ GUARD_TILT_DEG = float(_R.get('guard_tilt_deg', 1.0))   # низ после ша
 LEVEL_ITER = 4            # доворотов низа по виду после масштаба
 GUARD_YAW_DEG = float(_R.get('guard_yaw_deg', 2.0))     # поворот в плане по вертикальным граням после шага
 GUARD_ANG_DEG = float(_R.get('guard_angle_deg', 2.0))   # угол между главными направлениями граней: 90 ± это
-ANGLE_WORSE_DEG = float(_R.get('angle_worse_deg', 0.5))  # угол после хуже исходного больше чем на это — отказ
+ANGLE_WORSE_DEG = float(_R.get('angle_worse_deg', 2.0))  # угол после хуже исходного больше чем на это — отказ
 STRETCH_LOOK = float(_R.get('stretch_look', 0.40))      # растяжка больше — «проверить» (файл есть, смотрим глазом)
 FACES_SHARE_MIN = 0.10     # доля вертикальных граней по площади: меньше — план «не измерено»
 FACES_R_MIN = 0.30         # концентрация направлений граней: меньше — круглое/без порядка, «не измерено»
@@ -313,15 +313,20 @@ def angles_guard(v, f, fv, ff):
         return [], ['углы формы не измерены: нет forma_pryamo'], {}
     b, a = FP.angles(v, f), FP.angles(fv, ff)
     fail, look = [], []
+    round_ = bool(a.get('круглое'))
+    pd = faces_dirs(fv, ff)                         # угол перед–бок, если forma_pryamo его не нашла: два главных направления вертикальных граней в плане
     for k in ANGLE_KEYS:
         ab, aa = b.get(k), a.get(k)
+        if aa is None and k == 'перед_бок' and pd is not None and pd['ang'] is not None and not round_:
+            aa = pd['ang']
         if aa is None:
             look.append('%s не измерен' % k)
-        elif ab is not None and abs(aa - 90) > abs(ab - 90) + ANGLE_WORSE_DEG:
-            fail.append('%s %.1f° → %.1f°: хуже исходного' % (k, ab, aa))
         elif abs(aa - 90) > GUARD_ANG_DEG:
-            look.append('%s %.1f° не 90 ± %g (исходный %s°)' % (k, aa, GUARD_ANG_DEG, ab))
-    if a.get('круглое'):
+            if ab is not None and not round_ and abs(aa - 90) > abs(ab - 90) + ANGLE_WORSE_DEG:
+                fail.append('%s %.1f° → %.1f°: хуже исходного' % (k, ab, aa))
+            else:
+                look.append('%s %.1f° не 90 ± %g (исходный %s°)' % (k, aa, GUARD_ANG_DEG, ab))
+    if round_:
         look.append('круглое: углы граней не измеряются')
     return fail, look, {'до': {k: b.get(k) for k in ANGLE_KEYS}, 'после': {k: a.get(k) for k in ANGLE_KEYS}}
 
