@@ -18,7 +18,6 @@ review_after: 2027-01-09
 
 **Чем НЕЛЬЗЯ** (ADR-0145): промптом; чисткой фото (`tools/scout/salad/photo_color.py`); обратным делением альбедо; перегоном с другим seed.
 
-Свой seed/CFG покраски — только опытные поля `_paint_seed`/`_paint_cfg` (`tools/scout/salad/pipeline.py`; ADR-0145).
 
 **Мерка.** Рендер БЕЗ света (`UNLIT=1`, `tools/scout/mesh_render.py`) против фото, разница в стопах + гейт на коллапс (чёрный: `tools/scout/salad/color_o2.py:COLLAPSE_Y`);
 знак совпал с 43 слепыми отметками в 89% (`archive/evidence/owner-marks-mesh-color-0109.txt`).
@@ -39,4 +38,5 @@ review_after: 2027-01-09
 `tools/scout/salad/recolor_window.py`, откат `recolor_rollback.sh`.
 **«Серая крышка» (ADR-0436, 0447):** детектор `tools/scout/mesh_grey_top.py` (`gt-v5` с 20.11 — и серое любой яркости, если на фото серого нет; мерка gt-v4: 92/92, 7 ложных из 3013) + мягкий карантин;
 разметка — `tools/scout/rules/mesh-grey-top-labels.json`; детали — Tier 2 § «серая крышка». Урок 711.
+**ADR-0554:** свет тура 0,9; цвет — только по частям, мерка ΔL ≥ −5, ΔE ≤ 5 (урок 1323).
 **Tier 2:** `../domain/viz-fidelity-playbook.md` (§ «Pixal3D 10.12»: сдвиг систематический — не sRGB/int8/зерно) · [[mesh-pipeline]] · ADR-0145.
