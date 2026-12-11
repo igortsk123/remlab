@@ -669,5 +669,120 @@ Rtl, _ = FY.orientation(Vtl, box_mesh((1.6, 0.9, 0.4), 0.0, 25.0)[1])
 _h_raw, _h_str = float(np.ptp(Vtl[:, 1])), float(np.ptp((Vtl @ Rtl.T)[:, 1]))
 ok('пропорции по выпрямленным вершинам: у ящика, наклонённого на 25°, высота после выпрямления ≈ 0,9 (по сырым — раздута)', abs(_h_str - 0.9) < 0.02 and _h_raw > 0.95, str((_h_raw, _h_str)))
 
+# ── приёмка 11.12 (директор, комод Изи): третий угол бок–верх — сдвиг в плоскости фасада ──
+def facade_shear(ex, deg):
+    """Ящик, у которого кромки фасада (плоскость z = const) наклонены вбок на deg: x += y·tan(deg). Перед–бок и перед–верх остаются 90°, меняется только бок–верх."""
+    b = trimesh.creation.box(extents=ex)
+    Vb = np.asarray(b.vertices, float).copy()
+    Vb[:, 0] += Vb[:, 1] * np.tan(np.radians(deg))
+    return Vb, np.asarray(b.faces, np.int64)
+
+
+for deg in (5.0, 3.0):
+    Vh, Fh = facade_shear((1.6, 0.9, 0.4), deg)
+    ah = FY.angles(Vh, Fh)
+    wh, uh = FY.guard(ah, RY, straightened=True)
+    ok(f'ящик со сдвигом {deg:g}° в плоскости фасада: перед–бок и перед–верх 90°, бок–верх {90 - deg:g}° — отказ «бок–верх»',
+       abs(ah['перед_бок'] - 90) < 0.5 and abs(ah['перед_верх'] - 90) < 0.5 and abs(ah['бок_верх'] - (90 - deg)) < 0.5 and any('бок–верх' in x for x in wh), str((ah, wh)))
+Vh1, Fh1 = facade_shear((1.6, 0.9, 0.4), 1.0)
+ok('сдвиг 1° в плоскости фасада — в допуске 2°, отказа нет', not FY.guard(FY.angles(Vh1, Fh1), RY, straightened=True)[0])
+ok('прямой ящик: бок–верх 90°', abs(FY.angles(*box_mesh((1.6, 0.9, 0.4), 0.0, 0.0))['бок_верх'] - 90) < 0.5)
+_, ush = verdict(*facade_shear((1.6, 0.9, 0.4), 5.0))
+Vd, Fd = facade_shear((1.6, 0.9, 0.4), 5.0)
+Ad, idd = FY.affine_fix(Vd, Fd, 8.0)
+ok('affine_fix: ящик со сдвигом 5° → матрица; после неё углы 90 ± 0,5 и отказа нет', Ad is not None and not FY.guard(FY.angles(Vd @ Ad.T, Fd), RY, straightened=True)[0]
+   and max(abs(FY.angles(Vd @ Ad.T, Fd)[k] - 90) for k in ('перед_бок', 'перед_верх', 'бок_верх')) < 0.5, str((idd, None if Ad is None else FY.angles(Vd @ Ad.T, Fd))))
+ok('affine_fix: размеры «грань–грань» после правки те же (1,6 × 0,9 × 0,4 ± 1 %)', sorted(np.round(np.ptp(Vd @ Ad.T, axis=0), 2)) == [0.4, 0.9, 1.6] or np.allclose(np.ptp(Vd @ Ad.T, axis=0), [1.6, 0.9, 0.4], rtol=0.02), str(np.ptp(Vd @ Ad.T, axis=0)))
+ok('affine_fix: определитель > 0, нет зеркала', np.linalg.det(Ad) > 0.9)
+Vd10, Fd10 = facade_shear((1.6, 0.9, 0.4), 10.0)
+A10, i10 = FY.affine_fix(Vd10, Fd10, 8.0)
+ok('affine_fix: сдвиг 10° больше предела 8° — отказ (None), причина названа', A10 is None and '10' in i10 or (A10 is None and 'предел' in i10), str(i10))
+Vq, Fq = shear_box((1.0, 0.8, 1.0), 50.0)
+Aq, iq = FY.affine_fix(Vq, Fq, 8.0)
+ok('affine_fix: косая 40° (план 1×1 под 50°) — не правим', Aq is None, str(iq))
+# круглые: перед–верх меряем, отклонение > 2° — «глазом», не отказ и не «годна»
+fr = trimesh.creation.cylinder(radius=0.4, height=0.4, sections=8)       # восьмигранник: контур круглый (0,95), боковые грани плоские — пик нормалей находится
+Vf = np.asarray(fr.vertices, float)[:, [0, 2, 1]].copy()
+Vf[:, [0, 2]] *= (1 - 0.5315 * Vf[:, [1]])                       # конус ножки: наклон боковой грани ≈ 12° (как у стула)
+wf, uf = verdict(Vf, np.asarray(fr.faces, np.int64))
+af = FY.angles(Vf, np.asarray(fr.faces, np.int64))
+ok('круглая форма с наклоном боковой грани 12°: перед–верх меряем (≈ 78°), итог «глазом» — не отказ и не «годна»', af['круглое'] and 70 < af['перед_верх'] < 85 and not wf and any(x.startswith('глазом') for x in uf), str((af, wf, uf)))
+ok('настоящий пуф: «глазом» нет (перед–верх 90°)', not any(x.startswith('глазом') for x in verdict(Vp, Fp)[1]))
+
+# ── правила директора 11.12 (verdikty.md): 1 поворот плана, 2 оторванный кусок, 3 «глазом» там, где углы неприменимы, 4 мягкая мебель — допуск 3° ──
+_R = dict(RY)
+ok('п.4: допуск мягкой мебели 3°, роли диван/кресло/пуф/кровать — в правиле', _R.get('angle_tol_soft') == 3.0 and FY.role_kind('диван', 'Диван прямой Кела', _R) == 'soft' and FY.role_kind('кресло', 'Угловое кресло', _R) == 'soft')
+ok('п.3: роли лампа/торшер/стул — «глазом»; «Настольная лампа» — лампа, не стол; журнальный стол — корпусной', FY.role_kind('лампа', 'Настольная лампа Дэнди', _R) == 'eye' and FY.role_kind('стул полубарный', 'Стул Эйлин', _R) == 'eye'
+   and FY.role_kind('столик', 'Журнальный стол Алонсо', _R) == 'corpus')
+Vs25, Fs25 = facade_shear((1.6, 0.9, 0.4), 2.5)                                 # перекос 2,5°: у коробки — отказ, у мягкой мебели (допуск 3°) — нет
+a25 = FY.angles(Vs25, Fs25)
+ok('п.4: перекос 2,5° — обычная мебель отказ, мягкая — годна', bool(FY.guard(a25, _R, straightened=True)[0]) and not FY.guard(a25, _R, straightened=True, kind='soft')[0], str(a25))
+Vs5, Fs5 = facade_shear((1.6, 0.9, 0.4), 5.0)
+w5, u5 = FY.guard(FY.angles(Vs5, Fs5), _R, straightened=True, kind='eye')
+ok('п.3: лампа/стул с перекосом 5° — не отказ, а «глазом: …»', not w5 and any(x.startswith('глазом') and 'бок–верх' in x for x in u5), str((w5, u5)))
+free_ang = {'круглое': False, 'перед_бок': 84.0, 'перед_верх': 90.0, 'бок_верх': 90.0, 'доля_верха': 0.3, 'верх_от_горизонта': 0.0, 'заполнение_плана': 0.6, 'поворот_плана': 0.0}
+wf2, uf2 = FY.guard(free_ang, _R, straightened=True)
+ok('п.3: свободная столешница (заполнение плана 0,6 < 0,75) — углы «глазом», не отказ', not wf2 and any(x.startswith('глазом') for x in uf2), str((wf2, uf2)))
+rect_ang = dict(free_ang, заполнение_плана=0.95)
+ok('прямоугольный план (0,95) с тем же перекосом 6° — отказ, как раньше', bool(FY.guard(rect_ang, _R, straightened=True)[0]))
+# п.1: поворот плана — выравнивание по наименьшему прямоугольнику
+Vr25, Fr25 = box_mesh((1.6, 0.9, 0.4), 25.0, 0.0)
+my, fl_ = FY.plan_mar(Vr25)
+ok('п.1: наименьший прямоугольник плана повёрнутого на 25° ящика — 25° (по модулю), заполнение ≈ 1', abs(abs(my) - 25.0) < 0.6 and fl_ > 0.98, str((my, fl_)))
+_old = FY.ANISO_MIN
+FY.ANISO_MIN = 5.0                                                              # граней-опоры «нет» (анизотропия ниже порога) — работает запасной путь по плану
+try:
+    Rpl, ipl = FY.orientation(Vr25, Fr25)
+finally:
+    FY.ANISO_MIN = _old
+my2, _ = FY.plan_mar(Vr25 @ Rpl.T)
+ok('п.1: запасной поворот по плану ставит предмет фасадом вперёд (остаток < 0,6°), пометка «по_плану»', abs(my2) < 0.6 and 'по_плану' in ipl, str((my2, ipl)))
+ok('п.1: после выпрямления остаток поворота плана > 3° — «глазом: предмет стоит не фасадом вперёд»', any(x.startswith('глазом') and 'повёрнут' in x for x in FY.guard(dict(rect_ang, перед_бок=90.0, поворот_плана=12.0), _R, straightened=True)[1]))
+# приёмка b9a82fdfa, P1: наклонная спинка/подлокотник у сидений — перед–верх и бок–верх «глазом», не отказ; у корпусных — отказ
+_base = {'круглое': False, 'перед_бок': 90.0, 'доля_верха': 0.3, 'верх_от_горизонта': 0.0, 'заполнение_плана': 0.95, 'поворот_плана': 0.0}
+_k = lambda role, name='': FY.role_kind(role, name, _R)  # noqa: E731
+for nm, role, pv, bv in (('стул со спинкой 15°', 'стул', 75.0, 90.0), ('кресло со спинкой 12°', 'кресло', 78.0, 90.0), ('кресло с подлокотником 10°', 'кресло', 90.0, 80.0),
+                         ('диван, спинка 14°', 'диван', 76.0, 90.0), ('кровать, изголовье 11°', 'кровать', 79.0, 90.0)):
+    w_, u_ = FY.guard(dict(_base, перед_верх=pv, бок_верх=bv), _R, straightened=True, kind=_k(role))
+    ok(f'P1: {nm} — без отказа, «глазом»', not w_ and any(x.startswith('глазом') for x in u_), str((w_, u_)))
+w_, u_ = FY.guard(dict(_base, перед_верх=85.0, бок_верх=90.0), _R, straightened=True, kind=_k('шкаф', 'Шкаф Лесли'))
+ok('P1: шкаф с перед–верх 85° — отказ', bool(w_) and _k('шкаф') == 'corpus', str((w_, u_)))
+w_, u_ = FY.guard(dict(_base, перед_верх=85.0, бок_верх=90.0), _R, straightened=True)
+ok('P1: kind не задан — по-прежнему строго (отказ)', bool(w_))
+ok('P1: перед–бок у кресла 15° — по-прежнему отказ (законна только наклонная «верх»-грань)', bool(FY.guard(dict(_base, перед_бок=75.0, перед_верх=90.0, бок_верх=90.0), _R, straightened=True, kind=_k('кресло', 'Кресло'))[0]))
+# п.2: оторванный кусок
+isl_main = trimesh.creation.box(extents=(1.0, 1.0, 1.0)).subdivide().subdivide().subdivide()
+isl_far = trimesh.creation.box(extents=(0.3, 0.3, 0.3)).subdivide()          # коробка куска ВНУТРИ коробки тела, но кусок не касается тела (вешалка Изи графит, Вест)
+isl_near = trimesh.creation.box(extents=(0.3, 0.3, 0.3)).subdivide()         # вершина куска в 1 см от угла тела: касается — не оторван
+isl_near.apply_translation((0.66, 0.66, 0.66))
+RO = R['ostrova']
+
+
+def _isl(a, b):
+    cc = trimesh.util.concatenate([a, b])
+    Vw_, Fw_ = FC.weld(np.asarray(cc.vertices, float), np.asarray(cc.faces, np.int64), 1e-4)
+    return FC.islands(Vw_, Fw_, RO)['лишних']
+
+
+ex = _isl(isl_main, isl_far)
+ok('п.2: кусок внутри габарита тела, но с зазором ≥ 5 % габарита, доля ≥ 2 % — «оторван» (лишний кусок с зазором)', bool(ex) and ex[0].get('зазор_доля', 0) >= 0.05, str(ex))
+ok('п.2: кусок почти касается тела (зазор ≈ 1 %) — не отказ', not _isl(isl_main, isl_near), str(_isl(isl_main, isl_near)))
+# трапеция / клин: противоположные грани не параллельны
+def trapezoid(h=0.5, top_half=0.9):
+    P = [(-1.0, 0.0), (1.0, 0.0), (top_half, 1.0), (-top_half, 1.0)]
+    Vt = np.array([(x, y0, z) for y0 in (0.0, h) for x, z in P], float)
+    Ft = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7)] + [(i, (i + 1) % 4, 4 + (i + 1) % 4) for i in range(4)] + [(i, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
+    return Vt, np.asarray(Ft, np.int64)
+
+
+Vt_, Ft_ = trapezoid()
+at_ = FY.angles(Vt_, Ft_)
+wt_, ut_ = FY.guard(at_, _R, straightened=True)
+ok('трапеция в плане (бока клином ≈ 11°): противоположные грани не параллельны — отказ «клином»', max(at_.get('непараллельно_перед', 0), at_.get('непараллельно_бок', 0)) > 5 and any('клином' in x for x in wt_), str((at_, wt_)))
+At_, it_ = FY.affine_fix(Vt_, Ft_, 8.0)
+ok('affine_fix: трапеция — не правим (клин аффинно не лечится)', At_ is None, str(it_))
+wb_, _ = verdict(*box_mesh((1.6, 0.9, 0.4), 20.0, 8.0))
+ok('прямой ящик: «клином» нет', not any('клином' in x for x in wb_))
+
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)

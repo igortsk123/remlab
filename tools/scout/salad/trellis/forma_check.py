@@ -115,6 +115,21 @@ def podlozhka(V: np.ndarray, R: dict) -> dict:
 
 
 # ── 2. острова, 3. дыры ────────────────────────────────────────────────────────────────────────────────────────────────────
+def _surface_samples(V: np.ndarray, F: np.ndarray, n: int) -> np.ndarray:
+    """n точек на гранях (по площади, зерно фиксировано) + вершины: чтобы расстояние между кусками считалось по поверхностям."""
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    ar = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    if ar.sum() <= 0:
+        return V[np.unique(F)]
+    rng = np.random.default_rng(0)
+    idx = rng.choice(len(F), size=n, p=ar / ar.sum())
+    u, v = rng.random(n), rng.random(n)
+    f = u + v > 1
+    u[f], v[f] = 1 - u[f], 1 - v[f]
+    pts = a[idx] + (b[idx] - a[idx]) * u[:, None] + (c[idx] - a[idx]) * v[:, None]
+    return np.concatenate([pts, V[np.unique(F)]])
+
+
 def islands(Vw: np.ndarray, Fw: np.ndarray, R: dict) -> dict:
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -131,16 +146,25 @@ def islands(Vw: np.ndarray, Fw: np.ndarray, R: dict) -> dict:
     mlo, mhi = Vw[mv].min(0), Vw[mv].max(0)
     pad = R['island_pad'] * diag_all
     extra = []
+    gap_min, gap_share, gap_size = R.get('gap_min'), R.get('gap_min_share', 0.0005), R.get('gap_min_size', 0.05)
+    tree = None
     for c in order[1:]:
         share = cnt[c] / cnt[main]
-        if share < R['island_min_share']:
+        if share < (min(R['island_min_share'], gap_share) if gap_min else R['island_min_share']):
             break
         vi = np.unique(Fw[fl == c])
         P = Vw[vi]
         size = float(np.linalg.norm(P.max(0) - P.min(0))) / diag_all
         inside = bool(np.all(P.min(0) <= mhi + pad) and np.all(P.max(0) >= mlo - pad))     # коробка куска пересекает коробку тела: часть изделия (плинтус, абажур, дверца), не «остров»
-        if size >= R['island_min_size'] and not inside:
+        if share >= R['island_min_share'] and size >= R['island_min_size'] and not inside:
             extra.append({'граней': int(cnt[c]), 'доля_к_главному': round(float(share), 4), 'габарит_доля': round(size, 3)})
+        elif gap_min and size >= gap_size and share >= gap_share:        # оторванный кусок в стороне от тела (директор 11.12, п.2): доля площади мала, но зазор виден — коробка куска может лежать «внутри» коробки тела
+            if tree is None:
+                from scipy.spatial import cKDTree
+                tree = cKDTree(_surface_samples(Vw, Fw[fl == main], 40000))
+            gap = float(tree.query(_surface_samples(Vw, Fw[fl == c], 3000))[0].min()) / diag_all      # расстояние между ПОВЕРХНОСТЯМИ (точки на гранях), а не вершин: касающиеся плиты и створки зазором не считаются
+            if gap >= gap_min:
+                extra.append({'граней': int(cnt[c]), 'доля_к_главному': round(float(share), 4), 'габарит_доля': round(size, 3), 'зазор_доля': round(gap, 3)})
     return {'кусков_всего': int(nc), 'лишних': extra}
 
 
@@ -332,7 +356,7 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         Rm, info = FPY.orientation(Vn, Fn)
         ang = FPY.angles(Vn @ Rm.T, Fn)
         rep['углы'] = dict(ang, снято=info)
-        bad, unm = FPY.guard(ang, Ry, straightened=True)
+        bad, unm = FPY.guard(ang, Ry, straightened=True, kind=FPY.role_kind(role, name, Ry))
         if bad and Ry.get('refuse'):
             why.extend(bad)
         elif bad:

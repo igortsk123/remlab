@@ -18,7 +18,11 @@ MIN_STEP_DEG = 0.3
 
 
 ROUND_CIRC_MIN = 0.90          # «круглое» — по КОНТУРУ ПЛАНА (вид сверху): 4π·площадь/периметр² выпуклой оболочки; круг 1,0, шестиугольник 0,91, квадрат 0,785, прямоугольник 0,5×0,4 — 0,776
-YAW_EYE_DEG = 40.0             # поворот больше этого — «какая грань перёд» решает глаз
+PARALLEL_TOL = 5.0             # противоположные грани коробки: непараллельность больше этого — отказ (трапеция, клин: Сайрис обувница, Неста)
+PLAN_FILL_ROTATE = 0.70        # поворот плана по наименьшему прямоугольнику — от этого заполнения (Могенс 0,71); «свободная форма» для углов — ниже PLAN_FILL_MIN
+PLAN_FILL_MIN = 0.75          # заполнение наименьшего прямоугольника плана: ниже — свободная форма (трапеция, столешница-«амёба»), прямоугольник плана не опора
+PLAN_YAW_MAX = 3.0             # поворот плана после выпрямления больше этого — «глазом» (предмет стоит не фасадом вперёд)
+YAW_EYE_DEG = 40.0            # поворот больше этого — «какая грань перёд» решает глаз
 
 
 def _hull2d(P):
@@ -54,6 +58,50 @@ def plan_circularity(V):
     A = 0.5 * abs(float(np.dot(x, np.roll(z, -1)) - np.dot(z, np.roll(x, -1))))
     Pm = float(np.linalg.norm(H - np.roll(H, -1, axis=0), axis=1).sum())
     return 0.0 if Pm <= 0 else float(4 * np.pi * A / Pm ** 2)
+
+
+def plan_mar(V):
+    """Наименьший прямоугольник плана (вид сверху, оси X и Z) по выпуклой оболочке: → (поворот°, в (−45, 45], заполнение). Заполнение = площадь оболочки / площадь прямоугольника:
+    у ящика ≈ 1, у трапеции и свободной столешницы заметно меньше. Поворот — на сколько повёрнут план относительно осей мира (правило директора 11.12: выравнивать по наименьшему прямоугольнику плана)."""
+    V = np.asarray(V, float)
+    xz = V[:, [0, 2]]
+    d = float(np.ptp(xz, axis=0).max())
+    if d <= 0:
+        return 0.0, 0.0
+    q = np.unique(np.round(xz / d * 4000).astype(np.int64), axis=0).astype(float)
+    H = _hull2d(q)
+    if len(H) < 3:
+        return 0.0, 0.0
+    A = 0.5 * abs(float(np.dot(H[:, 0], np.roll(H[:, 1], -1)) - np.dot(H[:, 1], np.roll(H[:, 0], -1))))
+    best = None
+    E = np.roll(H, -1, axis=0) - H
+    for e in E:
+        L = float(np.hypot(*e))
+        if L <= 0:
+            continue
+        u = e / L
+        w = np.array([-u[1], u[0]])
+        a, b = H @ u, H @ w
+        area = float((a.max() - a.min()) * (b.max() - b.min()))
+        if best is None or area < best[0]:
+            best = (area, float(np.degrees(np.arctan2(u[1], u[0]))))
+    if best is None or best[0] <= 0:
+        return 0.0, 0.0
+    yaw = (best[1] + 45.0) % 90.0 - 45.0
+    return yaw, min(1.0, A / best[0])
+
+
+def role_kind(role, name, R):
+    """Вид мебели для сторожа углов (правила директора 11.12): 'eye' — углы неприменимы (лампа, спинка стула): «глазом», не отказ; 'soft' — мягкая мебель: допуск angle_tol_soft; иначе None.
+    Слово роли/названия с начала: «стол» — да, «настольная лампа» — только лампа."""
+    import re
+    toks = re.findall(r'[а-яёa-z]+', ((role or '') + ' ' + (name or '')).lower())
+    for kind, key in (('eye', 'eye_roles'), ('soft', 'soft_roles')):
+        if any(t.startswith(w) for t in toks for w in R.get(key, [])):
+            return kind
+    if any(t.startswith(w) for t in toks for w in R.get('corpus_roles', [])):
+        return 'corpus'                                                              # корпусная мебель: единый список в rules (corpus_roles), перед–верх — строго
+    return 'other'                                                                   # сиденья/неизвестное: наклон «верх» законен (спинка, подлокотник) — не отказ
 
 
 def is_round(V):
@@ -132,15 +180,19 @@ def orientation(V, F, cam_yaw=None):
     horiz = np.abs(nr[:, 1]) < 0.5
     th = np.arctan2(nr[horiz, 0], nr[horiz, 2])
     w = a[horiz]
-    if w.sum() <= 0:
-        info['не_вращали'] = 'нет боковых граней'
-        return R, info
-    z = np.sum(w * np.exp(4j * th))
-    info['анизотропия'] = round(float(abs(z) / w.sum()), 3)
-    if info['анизотропия'] < ANISO_MIN:
-        info['не_вращали'] = 'круглое/органика — поворот не снимаем'
-        return R, info
-    yaw = float(np.degrees(np.angle(z)) / 4.0)          # (−45, 45]: наименьший поворот — «перед» не теряется
+    z = np.sum(w * np.exp(4j * th)) if w.sum() > 0 else 0j
+    info['анизотропия'] = round(float(abs(z) / w.sum()), 3) if w.sum() > 0 else 0.0
+    yaw = None
+    if w.sum() > 0 and info['анизотропия'] >= ANISO_MIN:
+        yaw = float(np.degrees(np.angle(z)) / 4.0)       # (−45, 45]: наименьший поворот — «перед» не теряется
+    else:                                                # поворот в плане (правило директора 11.12, п.1): граней-опоры нет — выравниваем по наименьшему прямоугольнику плана
+        myaw, fill = plan_mar(V @ R.T)
+        if fill >= PLAN_FILL_ROTATE and plan_circularity(V @ R.T) < ROUND_CIRC_MIN:
+            yaw = -myaw                                   # азимут нормали грани = −направление ребра плана
+            info['по_плану'] = round(fill, 3)
+        else:
+            info['не_вращали'] = 'нет боковых граней' if w.sum() <= 0 else 'круглое/органика — поворот не снимаем'
+            return R, info
     if cam_yaw is not None:                              # из четырёх положений — ближайшее к камере фото: после поворота на −yaw камера окажется на азимуте cam_yaw − yaw
         cands = [yaw + 90.0 * k for k in (-1, 0, 1, 2)]
         yaw = min(cands, key=lambda c: abs((cam_yaw - c + 180.0) % 360.0 - 180.0))
@@ -154,9 +206,8 @@ def orientation(V, F, cam_yaw=None):
     return R, info
 
 
-def angles(V, F):
-    """Углы формы: перед–бок, перед–верх, верх от горизонта (°). Нормали — из вершин. None — не нашли пару боковых граней."""
-    n, a = normals_area(V, F)
+def _axes(n, a):
+    """Три оси коробки по нормалям граней: → (top, доля_верха, s1, s2). s1 — самая большая боковая грань («перёд»), s2 — вторая боковая под углом ≥ 40° к первой с долей ≥ 5 % (или None)."""
     top, tsh = top_axis(n, a)
     side = []
     for az in range(0, 180, 12):
@@ -166,28 +217,91 @@ def angles(V, F):
             if abs(d[1]) < 0.45 and sh > 0:
                 side.append((sh, d))
     side.sort(key=lambda x: -x[0])
+    if not side:
+        return top, tsh, None, None, side
+    s1 = side[0]
+    s2 = next((s for s in side if abs(s[1] @ s1[1]) < 0.77 and s[0] > 0.05), None)
+    return top, tsh, s1[1], (None if s2 is None else s2[1]), side
+
+
+def _ang(u, v):
+    return round(float(np.degrees(np.arccos(min(1.0, abs(float(u @ v)))))), 2)
+
+
+def _nonparallel(side, s, min_share=0.04):
+    """Противоположные грани коробки не параллельны (трапеция/клин в плане): другой пик нормалей на той же оси (4–25° от s) с долей площади ≥ min_share. Нормали противоположных граней
+    складываются в одну ось знаком (|n·d|), поэтому у параллельных пик один; у трапеции — два, отстоящих на угол клина. → наибольший такой угол, ° (0 — нет)."""
+    best = 0.0
+    for sh, d in side:
+        c = abs(float(np.asarray(d) @ s))
+        if sh >= min_share and 0.906 < c < 0.9976:
+            best = max(best, float(np.degrees(np.arccos(min(1.0, c)))))
+    return round(best, 2)
+
+
+def angles(V, F):
+    """Углы формы: перед–бок, перед–верх, бок–верх (сдвиг в плоскости фасада: кромки фасада наклонены вбок), верх от горизонта (°). Нормали — из вершин. None — не нашли пару боковых граней."""
+    n, a = normals_area(V, F)
+    top, tsh, s1, s2, side = _axes(n, a)
     circ = plan_circularity(V)
-    out = {'верх_от_горизонта': round(float(np.degrees(np.arccos(min(1.0, abs(top[1]))))), 2), 'доля_верха': round(tsh, 3), 'перед_бок': None, 'перед_верх': None, 'анизотропия': 0.0,
+    out = {'верх_от_горизонта': round(float(np.degrees(np.arccos(min(1.0, abs(top[1]))))), 2), 'доля_верха': round(tsh, 3), 'перед_бок': None, 'перед_верх': None, 'бок_верх': None, 'анизотропия': 0.0,
            'круглость_плана': round(circ, 3), 'круглое': bool(circ >= ROUND_CIRC_MIN)}
+    myaw, mfill = plan_mar(V)
+    out['поворот_плана'] = round(myaw, 2)
+    out['заполнение_плана'] = round(mfill, 3)
     hz = np.abs(n[:, 1]) < 0.5
     if hz.any() and a[hz].sum() > 0:                      # у круглого (лампа, пуф) боковые грани «во все стороны» — углов перед–бок и перед–верх у него нет
         out['анизотропия'] = round(float(abs(np.sum(a[hz] * np.exp(4j * np.arctan2(n[hz, 0], n[hz, 2])))) / a[hz].sum()), 3)
-    if not side:
+    if s1 is None:
         return out
-    s1 = side[0]
-    out['перед_верх'] = round(float(np.degrees(np.arccos(min(1.0, abs(s1[1] @ top))))), 2)
-    s2 = next((s for s in side if abs(s[1] @ s1[1]) < 0.77 and s[0] > 0.05), None)
+    out['перед_верх'] = _ang(s1, top)
+    out['непараллельно_перед'] = _nonparallel(side, s1)
     if s2 is not None:
-        out['перед_бок'] = round(float(np.degrees(np.arccos(min(1.0, abs(s1[1] @ s2[1]))))), 2)
+        out['перед_бок'] = _ang(s1, s2)
+        out['бок_верх'] = _ang(s2, top)
+        out['непараллельно_бок'] = _nonparallel(side, s2)
     return out
 
 
-def guard(ang, R, straightened=False):
-    """→ (отказы, не_измерено). Отказы: перед–бок и перед–верх 90 ± tol; верх от горизонта ≤ tilt_max (только у выпрямленной формы).
+def affine_fix(V, F, max_deg=8.0):
+    """Аффинная правка косой КОРОБКИ: три измеренные оси (перёд, бок, верх) приводим к прямым углам. V уже выпрямлена `orientation` (верх ≈ +Y, грани ≈ по осям).
+    → (A 3×3, info) или (None, причина). Новые координаты = (n_x·v, t·v, n_z·v): плоскости граней остаются теми же, меняются только углы между ними, размеры «грань–грань» сохраняются.
+    Отказ (None): ось не найдена, доля верха < 8 %, любой из трёх углов отклоняется от 90° больше max_deg, оси перёд и бок попадают на одну ось мира. Мягкую/органичную мебель вызывающий код сюда не пускает (роли в rules)."""
+    n, a = normals_area(V, F)
+    top, tsh, s1, s2, side = _axes(n, a)
+    if s1 is None or s2 is None:
+        return None, 'не нашли две боковые грани'
+    if tsh < TOP_SHARE_MIN:
+        return None, f'верхняя грань мала ({tsh:.2f} < {TOP_SHARE_MIN})'
+    wedge = max(_nonparallel(side, s1), _nonparallel(side, s2))
+    if wedge > PARALLEL_TOL:
+        return None, f'противоположные грани не параллельны ({wedge}° > {PARALLEL_TOL:g}°) — клин/трапеция, аффинно не лечится'
+    dev = {'перед_бок': abs(_ang(s1, s2) - 90.0), 'перед_верх': abs(_ang(s1, top) - 90.0), 'бок_верх': abs(_ang(s2, top) - 90.0)}
+    worst = max(dev.values())
+    if worst > max_deg:
+        return None, f'угол отклоняется на {worst:.1f}° (предел {max_deg:g}°)'
+    ax = []
+    for s in (s1, s2):
+        i = 0 if abs(s[0]) >= abs(s[2]) else 2
+        ax.append((i, s if s[i] > 0 else -s))
+    if ax[0][0] == ax[1][0]:
+        return None, 'перёд и бок на одной оси мира'
+    rows = {ax[0][0]: ax[0][1], ax[1][0]: ax[1][1]}
+    t = top if top[1] > 0 else -top
+    A = np.array([rows[0], t, rows[2]], float)
+    if np.linalg.det(A) <= 0.5:
+        return None, 'правка зеркалит или схлопывает форму'
+    return A, {'снято_отклонение': {k: round(v, 2) for k, v in dev.items()}, 'наибольшее': round(worst, 2)}
+
+
+def guard(ang, R, straightened=False, kind=None):
+    """→ (отказы, не_измерено). Отказы: перед–бок, перед–верх и бок–верх 90 ± tol; верх от горизонта ≤ tilt_max (только у выпрямленной формы).
     Не измерено (приёмка 11.12): угол, который у НЕкруглой формы найти не удалось (нет второй боковой грани / нет боковых граней) — это НЕ «годна», проверка кладёт его в «не проверено».
-    Круглое — по контуру плана (`круглое`, `is_round`), не по анизотропии граней; у круглого углов перед–бок/перед–верх нет — не отказ и не «не измерено»."""
+    Круглое — по контуру плана (`круглое`, `is_round`), не по анизотропии граней; у круглого перед–бок/бок–верх нет, перед–верх меряем: отклонение больше tol — запись «глазом: …» в не_измерено (не отказ и не «годна»; приёмка 11.12)."""
     why, unm = [], []
     tol, tmax = float(R.get('angle_tol', 2.0)), float(R.get('tilt_max', 1.0))
+    if kind == 'soft':                                                              # мягкая мебель: отказ с 87,5–88° слишком строг (диван Кела, кресло Телсо; директор 11.12, п.4)
+        tol = float(R.get('angle_tol_soft', 3.0))
     rnd = ang['круглое'] if 'круглое' in ang else ang.get('анизотропия', 1.0) < ANISO_MIN
     if not rnd:
         if ang.get('перед_бок') is None:
@@ -198,6 +312,25 @@ def guard(ang, R, straightened=False):
             unm.append('перед–верх не измерен: боковых граней не нашли')
         elif ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['перед_верх'] - 90.0) > tol:
             why.append(f'углы формы косые: перед–верх {ang["перед_верх"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
+        if ang.get('бок_верх') is not None and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['бок_верх'] - 90.0) > tol:      # сдвиг в плоскости фасада: кромки фасада наклонены вбок (комод Изи, приёмка 11.12)
+            why.append(f'углы формы косые: бок–верх {ang["бок_верх"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
+    elif ang.get('перед_верх') is not None and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['перед_верх'] - 90.0) > tol:
+        unm.append(f'глазом: перед–верх {ang["перед_верх"]}° у круглой формы (больше {tol:g}°) — спинка и конус ножки у стула наклонены законно, решает глаз')
+    free = (not rnd) and ang.get('заполнение_плана', 1.0) < PLAN_FILL_MIN         # свободная форма плана (трапеция, столешница-«амёба»): прямоугольник плана не опора
+    if kind in ('soft', 'eye', 'other'):                                             # сиденья и мягкая мебель: спинка/подлокотник наклонены законно — перед–верх и бок–верх «глазом», не отказ (приёмка b9a82fdfa, P1)
+        top_w = [w for w in why if 'перед–верх' in w or 'бок–верх' in w]
+        unm.extend('глазом: ' + w.replace('углы формы косые: ', 'углы ') for w in top_w)
+        why = [w for w in why if w not in top_w]
+    worst = max([abs(ang[k] - 90.0) for k in ('перед_бок', 'перед_верх', 'бок_верх') if ang.get(k) is not None] or [0.0])
+    free_eye = free and bool(R.get('free_eye')) and worst <= float(R.get('free_eye_max_dev', 15.0))   # «глазом» — только при умеренном перекосе: 45° у свободной формы — по-прежнему отказ
+    if kind == 'eye' or free_eye:           # углы неприменимы (лампа, спинка стула, свободная столешница): «глазом», не отказ (директор 11.12, п.3)
+        unm.extend('глазом: ' + w.replace('углы формы косые: ', 'углы ') for w in why if w.startswith('углы формы косые'))
+        why = [w for w in why if not w.startswith('углы формы косые')]
+    wedge = max(ang.get('непараллельно_перед', 0.0), ang.get('непараллельно_бок', 0.0))
+    if (not rnd) and not free and kind != 'eye' and wedge > float(R.get('parallel_tol', PARALLEL_TOL)):       # трапеция/клин: противоположные грани не параллельны — отказ (Сайрис обувница, Неста; директор 11.12)
+        why.append(f'форма клином: противоположные грани не параллельны на {wedge}° (допуск {R.get("parallel_tol", PARALLEL_TOL):g}°) (forma_pryamo.py)')
+    if (not rnd) and not free and abs(ang.get('поворот_плана', 0.0)) > float(R.get('plan_yaw_max', PLAN_YAW_MAX)) and ang.get('заполнение_плана', 0) >= PLAN_FILL_MIN:
+        unm.append(f'глазом: план повёрнут на {ang["поворот_плана"]}° относительно осей — предмет стоит не фасадом вперёд (допуск {R.get("plan_yaw_max", PLAN_YAW_MAX):g}°)')
     if straightened and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and ang['верх_от_горизонта'] > tmax:
         why.append(f'форма наклонена: верх от горизонта {ang["верх_от_горизонта"]}° (не больше {tmax:g})')
     return why, unm
