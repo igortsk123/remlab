@@ -62,7 +62,7 @@ def sha_modulya(mod) -> str:
 def najti_shag(imya: str, cfg_shaga: dict, podmena: dict | None = None):
     """→ (функция run | None, версия кода шага, причина если нет). `podmena` — для тестов: imya → (функция, версия)."""
     if podmena and imya in podmena:
-        f, ver = podmena[imya]
+        f, ver = podmena[imya][:2]
         return f, ver, ''
     modul = cfg_shaga['modul']
     try:
@@ -126,7 +126,10 @@ def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh
         p = tovar.fayly.get(f)
         sha_vhodov[f] = K.sha_fayla(p) if p and os.path.isfile(p) else 'net'
     if f_vnesh:                                                                 # внешний вход шага (фото магазина и т.п.), если шаг его объявил
-        sha_vhodov['vneshnij'] = K.sha_dannyh(f_vnesh(tovar, kontekst))
+        try:
+            sha_vhodov['vneshnij'] = K.sha_dannyh(f_vnesh(tovar, kontekst))
+        except Exception as e:  # noqa: BLE001 — сбой чтения внешнего входа не валит прогон: шаг сам ответит ne_provereno, хеш стабилен
+            sha_vhodov['vneshnij'] = f'oshibka:{type(e).__name__}'
     else:
         sha_vhodov['nomer'] = tovar.nomer
     return K.vhod_sha_shaga(imya, versiya, sha_vhodov)
@@ -244,6 +247,17 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
     return svodka
 
 
+def chitat_dop(put: str | None) -> dict:
+    """`--dop файл.json` → `kontekst.dop`: настройки шагов (папки вырезок и входов mv, обход ворот, образ, скрипт mv и т.п.; см. docstring shag_put/shag_gen)."""
+    if not put:
+        return {}
+    with open(put, encoding='utf-8') as f:
+        d = json.load(f)
+    if not isinstance(d, dict):
+        raise K.KontraktError(f'{put}: ожидается объект JSON {{ключ: значение}}')
+    return d
+
+
 def chitat_listy(put: str | None) -> list:
     if not put or not os.path.isfile(put):
         return []
@@ -257,21 +271,23 @@ def main(argv=None) -> int:
     ap.add_argument('--spisok', required=True, help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
     ap.add_argument('--papka', required=True, help='папка прогона (паспорта — в <папка>/<магазин>_<хеш>/pasport.json)')
     ap.add_argument('--suho', action='store_true', help='без Salad: шаги с машиной не вызываются (ne_provereno)')
-    ap.add_argument('--potolok', type=float, default=15.0, help='потолок денег на запуск, долл. (по умолчанию 15)')
+    ap.add_argument('--potolok', type=float, default=15.0, help='потолок денег на папку прогона (с учётом прежних запусков), долл. (по умолчанию 15)')
     ap.add_argument('--listy', help='listy.json прогона (полные номера для коротких); по умолчанию <папка>/listy.json')
     ap.add_argument('--shagi', default=SHAGI_JSON, help='порядок шагов (по умолчанию shagi.json пакета)')
+    ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')
     a = ap.parse_args(argv)
     try:
         cfg = zagruzit_konfig(a.shagi)
         polnye = chitat_listy(a.listy or os.path.join(a.papka, 'listy.json'))
         nomera = K.chitat_spisok(a.spisok, polnye)
+        dop = chitat_dop(a.dop)
     except (K.KontraktError, K.NomerError, OSError, json.JSONDecodeError) as e:
         print('ОШИБКА:', e, file=sys.stderr)
         return 2
     if not nomera:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
         return 2
-    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=a.potolok, versiya_koda=K.versiya_koda())
+    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=a.potolok, versiya_koda=K.versiya_koda(), dop=dop)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)
     except ZamokError as e:

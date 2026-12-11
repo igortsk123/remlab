@@ -87,12 +87,34 @@ def test_konfig_boevoj():
 def test_shagi_ne_podklyucheny_ne_proshli():
     """Боевые шаги ещё не написаны: модуля нет → ne_provereno «не подключён», итог не «готово»."""
     with remlab_tmp.tmpdir('konv-') as d:
-        s = R.vypolnit([N1], kont(d), R.zagruzit_konfig(), log=tihij)
+        cfg = R.zagruzit_konfig()
+        for im in cfg['poryadok']:                                               # модули боевых шагов уже есть — подставляем несуществующие
+            cfg['shagi'][im]['modul'] = f'tools.scout.konveyer.shag_netu_{im}'
+        s = R.vypolnit([N1], kont(d), cfg, log=tihij)
         z = s['tovary'][N1]
         assert z['itog'] == 'ne_provereno'
         p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
         assert all(x['status'] == 'ne_provereno' for x in p.d['shagi']) and len(p.d['shagi']) == 6
         assert 'не подключён' in p.zapis('put')['prichina']
+
+
+def test_dop_iz_komandy_i_sboj_vneshnego_vhoda():
+    """`--dop файл.json` кладёт настройки в kontekst.dop (шагам put/gen нужны папки вырезок и т.п.); сбой `vneshnij_vhod` не валит прогон."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        papka = os.path.join(d, 'progon')
+        _zap(os.path.join(papka, 'listy.json'), json.dumps({N1: 1.0}))
+        sp = _zap(os.path.join(d, 'spisok.txt'), '258224\n')
+        dopf = _zap(os.path.join(d, 'dop.json'), json.dumps({'vyrezki': '/net/takoj', 'obhod': {'112923:1': 'тест'}}))
+        assert R.main(['--spisok', sp, '--papka', papka, '--suho', '--dop', dopf]) == 0
+        assert R.chitat_dop(dopf) == {'vyrezki': '/net/takoj', 'obhod': {'112923:1': 'тест'}}
+        assert raises(K.KontraktError, R.chitat_dop, _zap(os.path.join(d, 'bad.json'), '[1]'))
+        assert R.main(['--spisok', sp, '--papka', papka, '--dop', os.path.join(d, 'net.json')]) == 2
+
+        def lomaet(t, k):
+            raise ValueError('нет правил')
+        podmena = {**mk_shagi(), 'put': (mk_shagi()['put'][0], '1', lomaet)}
+        s = R.vypolnit([N2], kont(d), CFG, podmena, log=tihij)                      # не падает
+        assert s['tovarov'] == 1
 
 
 def test_sukhoj_i_povtor():
