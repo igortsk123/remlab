@@ -32,11 +32,21 @@ def stop(fn):
     return None
 
 
+def isolate_git_env():
+    """Временный репозиторий — свой конфиг и своя личность. Не наследуем GIT_DIR/GIT_INDEX_FILE хука (иначе `git -C tmp` работает в НАСТОЯЩЕМ репозитории), глобальный/системный конфиг
+    не читаем, автора задаём окружением — `git config user.*` в общий `.git/config` (его делят все рабочие копии) этот тест не пишет никогда (T-20261211-gitconfig)."""
+    for k in [k for k in os.environ if k.startswith('GIT_')]:
+        del os.environ[k]
+    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@example.invalid',
+                      GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@example.invalid')
+
+
 def g(repo, *a):
     return subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True, check=True).stdout.strip()
 
 
 def main():
+    isolate_git_env()
     tmp = Path(tempfile.mkdtemp(prefix='prompt-swap-test-'))
     try:
         proverki(tmp)
@@ -54,8 +64,7 @@ def proverki(tmp):
     for f in ('tools/floorplan/prompty_aktivnye.py', 'tools/floorplan/rules/tipy_pomeshchenij.json'):
         shutil.copy(REPO / f, repo / f)
     g(repo, 'init', '-q', '-b', 'main')
-    g(repo, 'config', 'user.email', 't@example.invalid')
-    g(repo, 'config', 'user.name', 't')
+    assert os.path.realpath(g(repo, 'rev-parse', '--show-toplevel')) == os.path.realpath(str(repo)), 'временное репо не изолировано — прекращено без записей'
     (repo / 'chuzhoe.txt').write_text('1\n')
     g(repo, 'add', '-A')
     g(repo, 'commit', '-qm', 'baza')
