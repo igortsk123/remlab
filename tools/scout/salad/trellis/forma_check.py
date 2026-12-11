@@ -9,6 +9,8 @@
 Запуск:  forma_check.py <model.glb> <photo.rgba.png> [--role шкаф] [--kadr out.jpg] → json в stdout; код выхода 0 = ok, 3 = огрех.
 Только numpy/scipy/trimesh/cv2/PIL; платного нет, GPU не нужен."""
 import argparse
+import glob
+import hashlib
 import json
 import os
 import sys
@@ -25,6 +27,22 @@ FOV_DEG = 25.0
 
 def rules() -> dict:
     return json.load(open(RULES, encoding='utf-8'))
+
+
+def _code_hash() -> str:
+    h = hashlib.md5()
+    for f in sorted(glob.glob(os.path.join(HERE, 'forma_*.py'))):
+        with open(f, 'rb') as fh:
+            h.update(os.path.basename(f).encode() + fh.read())
+    return h.hexdigest()
+
+
+CODE_HASH = _code_hash()        # один раз при загрузке модуля: долгий процесс, у которого дерево потом правили, отвечает тем кодом, что реально загружен (Холден 11.12: ok → огрех от правки дерева)
+
+
+def code_version(R: dict | None = None) -> str:
+    """Отпечаток (12 знаков) загруженного кода forma_*.py и порогов R, по которым считали ответ: один вход и два разных ответа → сравнить версии."""
+    return hashlib.md5((CODE_HASH + json.dumps(R if R is not None else {}, sort_keys=True, ensure_ascii=False, default=str)).encode()).hexdigest()[:12]
 
 
 # ── загрузка ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -283,7 +301,7 @@ def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -
 def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None, dims_h_cm: float | None = None) -> dict:
     R = R or rules()
     if R.get('enabled') is False:           # выключатель правила (приёмка 11.12): выключено — не «ok», а «не проверено»
-        return {'итог': 'не проверено', 'причины': [], 'не_проверено': ['проверка формы выключена правилом (forma-check.json: enabled=false)']}
+        return {'итог': 'не проверено', 'причины': [], 'не_проверено': ['проверка формы выключена правилом (forma-check.json: enabled=false)'], 'версия': code_version(R)}
     V, F = load_mesh(glb)
     diag = float(np.linalg.norm(V.max(0) - V.min(0)))
     Vn, Fn = load_mesh(glb, skip_patch=True)           # оболочка без «заплатки» задней стенки — для дыр и островов
@@ -365,6 +383,7 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     rep['итог'] = 'огрех' if why else ('не проверено' if unchecked else 'ok')
     rep['причины'] = why
     rep['не_проверено'] = unchecked
+    rep['версия'] = code_version(R)
     return rep
 
 

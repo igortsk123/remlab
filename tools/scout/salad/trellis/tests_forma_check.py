@@ -435,5 +435,30 @@ with tempfile.TemporaryDirectory() as td:
     r_off = FC.check(gq, full_png, role='комод', R=R_off)
     ok('forma-check.json: enabled=false читается — итог «не проверено», не ok', r_off['итог'] == 'не проверено' and r_off['не_проверено'], str(r_off))
 
+    # ── повторяемость и версия кода (Холден 11.12: ok → огрех от смены кода в рабочей копии, не от случайности) ──────────────────────────────────────────
+    import json as _json
+    import shutil
+    import subprocess
+    outs = {_json.dumps(FC.check(gq, full_png, role='пуф', R=R), sort_keys=True, default=str) for _ in range(10)}
+    ok('forma_check.check: 10 запусков на одном GLB и фото — один и тот же ответ', len(outs) == 1, str(len(outs)))
+    ver = _json.loads(next(iter(outs)))['версия']
+    ok('в ответе есть «версия» из 12 знаков', isinstance(ver, str) and len(ver) == 12, str(ver))
+    ok('«версия» есть и при enabled=false (итог «не проверено»)', len(r_off.get('версия', '')) == 12, str(r_off))
+    ok('«версия» зависит от переданных порогов R: другой порог — другая версия, тот же — та же',
+       FC.code_version(R) != FC.code_version(dict(R, weld_tol=R['weld_tol'] * 2)) and FC.code_version(R) == FC.code_version(dict(R)) and r_off['версия'] == FC.code_version(R_off))
+    # процесс, у которого после загрузки правили файлы, отвечает загруженным кодом: версия при загрузке ≠ пересчёт с диска не нужен, версия не должна «подхватить» правку
+    cp = os.path.join(td, 'trellis_copy')
+    os.makedirs(cp)
+    for _f in os.listdir(HERE):
+        if _f.startswith('forma_') and _f.endswith('.py'):
+            shutil.copy(os.path.join(HERE, _f), cp)
+    prog = ("import sys, json; sys.path.insert(0, %r); import forma_check as F; a = F.code_version({}); "
+            "open(%r, 'a').write('\\n# правка после загрузки\\n'); b = F.code_version({}); print(json.dumps([a, b]))") % (cp, os.path.join(cp, 'forma_flat.py'))
+    pr = subprocess.run([sys.executable, '-I', '-W', 'ignore', '-c', prog], capture_output=True, text=True)
+    va, vb = _json.loads(pr.stdout.strip().splitlines()[-1]) if pr.stdout.strip() else (None, None)
+    ok('правка forma_*.py ПОСЛЕ загрузки модуля версию не меняет (отпечаток считается один раз при загрузке)', va is not None and va == vb, pr.stderr[-200:])
+    pr2 = subprocess.run([sys.executable, '-I', '-W', 'ignore', '-c', "import sys, json; sys.path.insert(0, %r); import forma_check as F; print(F.code_version({}))" % cp], capture_output=True, text=True)
+    ok('новый процесс после правки файла — уже другая версия', pr2.stdout.strip() and pr2.stdout.strip() != va, pr2.stdout[-80:] + pr2.stderr[-120:])
+
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)
