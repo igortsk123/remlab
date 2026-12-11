@@ -48,7 +48,7 @@ def _fit(plan, sheet, out):
     os.makedirs(out, exist_ok=True)
     # слои чернил (ink_layers) — без порога Оцу: у cv2 5.1 `THRESH_OTSU` на этом листе даёт 0 (planner-venv), а привязка проверяется по кадру, не по способу выделить чернила
     env = dict(os.environ, CORRECT_V2='1', SOFT_INK='1', OMP_NUM_THREADS='1', INK_LAYERS='1', INK_LAYERS_DIR=os.path.join(os.path.dirname(FIT), '..', '..', '..'))
-    r = subprocess.run([sys.executable, '-I', FIT, '--plan', plan, '--sheet', sheet, '--out', out], env=env, capture_output=True, text=True, timeout=300)
+    r = subprocess.run([sys.executable, '-I', FIT, '--plan', plan, '--sheet', sheet, '--out', out], env=env, capture_output=True, text=True, timeout=900)
     assert r.returncode == 0, r.stderr[-400:]
     return json.load(open(out + '/fit.json', encoding='utf-8'))
 

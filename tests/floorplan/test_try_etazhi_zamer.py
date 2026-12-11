@@ -365,6 +365,8 @@ def test_pechat_po_fakticheskim_vhodam_podmena_fit_ruki_posle_peremera_ne_izmere
         assert k["timeout"] == 120.0
         raise subprocess.TimeoutExpired(a[0], k["timeout"])
     monkeypatch.setattr(TE.subprocess, "run", vis)
+    # тест проверяет БОЕВОЙ срок (правила → 120 с): conftest подменяет его тестовым 900, здесь возвращаем настоящую функцию
+    monkeypatch.setattr(TE, "_zamer_timeout", getattr(TE._zamer_timeout, "__wrapped__", TE._zamer_timeout))
     why = TE.nalozhenie_itoga(ctx, opus / "plan-clean.json", list_, poisk["fit_g2"])
     assert why and "TimeoutExpired" in why and (opus / "overlay" / "walls.csv").read_bytes() == walls_do
     assert json.loads((opus / "overlay" / "zamer.json").read_text(encoding="utf-8"))["ustarel"] is True and "perezamer_itoga" in ctx.shagi

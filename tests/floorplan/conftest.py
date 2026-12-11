@@ -30,7 +30,10 @@ def _srok_perezamera_v_testah():
     TE = sys.modules.get('try_etazhi')
     was = getattr(TE, '_zamer_timeout', None)
     if was is not None:
-        TE._zamer_timeout = lambda: max(float(was()), _SROK_TESTA_S)
+        def testovyj_srok() -> float:
+            return max(float(was()), _SROK_TESTA_S)
+        testovyj_srok.__wrapped__ = was                   # боевая функция — тесту, который проверяет именно боевой срок (test_try_etazhi_zamer)
+        TE._zamer_timeout = testovyj_srok
     try:
         yield
     finally:
