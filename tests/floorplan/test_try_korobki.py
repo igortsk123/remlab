@@ -14,7 +14,7 @@ import korobki as K  # noqa: E402
 import plan_edits  # noqa: E402
 
 PLAN = json.loads((ROOT / 'tests' / 'unit' / 'fixtures' / 'trial-korobki.json').read_text(encoding='utf-8'))
-ROLI = {'диван', 'шкаф', 'пуф', 'ковёр'}
+ROLI = {'products:диван', 'products:шкаф', 'products:пуф', 'products:ковёр'}       # ключи как у туров (`opus-mebel-tur.json:roli`)
 
 
 def cfg(**kw):
@@ -56,8 +56,18 @@ def test_vkl_korobki_rovno_kak_v_otvete(tmp_path):
 
 
 def test_rol_kataloga_shkaf_kupe_i_banketka():
-    got = {t: K.predmet({'type': t, 'center': [1, 1], 'size': [1, 1]}, 100, {'шкаф', 'пуф'}, cfg())['goods'] for t in ('шкаф-купе', 'банкетка', 'кровать', 'шкаф')}
+    got = {t: K.predmet({'type': t, 'center': [1, 1], 'size': [1, 1]}, 100, {'products:шкаф', 'products:пуф'}, cfg())['goods'] for t in ('шкаф-купе', 'банкетка', 'кровать', 'шкаф')}
     assert got == {'шкаф-купе': True, 'банкетка': True, 'кровать': False, 'шкаф': True}
+
+
+def test_roli_odin_spisok_s_turami():
+    """Коробки читают `roli` туров (второго списка нет): письменный стол → bedroom:«стол рабочий», прихожая (модуль) → hall:«прихожая»; типа нет в списке — products:<тип>."""
+    tur = json.loads(K.TUR.read_text(encoding='utf-8'))['roli']
+    assert K.roli_tipov() == tur and 'rol' not in K.rules()
+    one = lambda t, have: K.predmet({'type': t, 'center': [1, 1], 'size': [1, 1]}, 100, have, cfg())['goods']
+    assert one('письменный стол', {'bedroom:стол рабочий'}) and not one('письменный стол', {'products:письменный стол'})
+    assert one('прихожая (модуль)', {'hall:прихожая'}) and one('банкетка', {'hall:банкетка'}) and one('банкетка', {'products:пуф'})
+    assert one('холодильник', {'products:холодильник'}) and not one('холодильник', {'products:диван'})        # типа нет в `roli` туров → то же имя в products
 
 
 def test_vysota_iz_otveta_inache_tipovaya():
@@ -90,16 +100,16 @@ def test_baza_ne_otvetila_korobok_net(tmp_path):
 
 def test_zapros_rolej_tolko_na_chtenie():
     seen = []
-    ok = lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, 'диван\nшкаф\n', '')
-    assert K.roli_kataloga(run=ok) == {'диван', 'шкаф'}
+    ok = lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, 'products:диван\nproducts:шкаф\n', '')
+    assert K.roli_kataloga(run=ok) == {'products:диван', 'products:шкаф'}
     assert 'PGOPTIONS=-c default_transaction_read_only=on' in seen[0] and K.SQL.startswith('select ')
 
 
 def test_roli_i_iz_room_catalog_kak_u_turov():
     """T-20261211-korobki: кровать, тумба прикроватная, обувница — в room_catalog; запрос ролей обязан читать и его, тем же показом, что туры."""
     seen = []
-    ok = lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, 'диван\nкровать\nтумба прикроватная\n', '')
-    assert K.roli_kataloga(run=ok) == {'диван', 'кровать', 'тумба прикроватная'}
+    ok = lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, 'products:диван\nbedroom:кровать\nbedroom:тумба прикроватная\n', '')
+    assert K.roli_kataloga(run=ok) == {'products:диван', 'bedroom:кровать', 'bedroom:тумба прикроватная'}
     sql = seen[0][seen[0].index('-c') + 1]
     assert K.SQL in sql and sql.count('from room_catalog') == 2 and ' union ' in sql
     assert "room='bedroom'" in sql and "room='hall'" in sql           # показ — `shown_where` модулей комнат, как у `load_catalog`
@@ -109,6 +119,50 @@ def test_roli_i_iz_room_catalog_kak_u_turov():
     res, plan = itog(), copy.deepcopy(PLAN)
     got = K.v_plan(plan, K.roli_kataloga(run=ok), cfg())
     assert {x['type']: x['x-tovar'] for x in got['levels'][0]['furniture']}['кровать'] is True
+
+
+def test_sql_rolej_vozvrashchaet_sys_path_proba_sovetnika():
+    """Проба советника (ответ 72): после `sql_rolej` следующий `import pipeline` берёт tools/floorplan, а не tools/scout (там pipeline лезет в сеть). Без сети: смотрим `find_spec`."""
+    import importlib.util
+    fp, sc = str(ROOT / 'tools' / 'floorplan'), str(ROOT / 'tools' / 'scout')
+    saved, mods = list(sys.path), {k: sys.modules.pop(k) for k in ('pipeline',) if k in sys.modules}
+    try:
+        sys.path[:] = [fp] + [p for p in saved if p not in (fp, sc)]
+        before = list(sys.path)
+        K.sql_rolej(log=lambda m: None)
+        assert sys.path == before
+        assert Path(importlib.util.find_spec('pipeline').origin).parent == Path(fp)
+        # и при ошибке: правило комнаты не прочиталось → путь тот же, комната пропущена, products остаются, строка в журнал
+        import catalog_items as CI
+        real, log = CI._rc, []
+        CI._rc = lambda room: (_ for _ in ()).throw(ValueError('битое правило'))
+        try:
+            sql = K.sql_rolej(log=log.append)
+        finally:
+            CI._rc = real
+        assert sys.path == before and K.SQL in sql and 'room_catalog' not in sql
+        assert len(log) == 2 and all('правило комнаты' in m and 'products остаются' in m for m in log)
+        assert Path(importlib.util.find_spec('pipeline').origin).parent == Path(fp)
+    finally:
+        sys.path[:] = saved
+        sys.modules.update(mods)
+
+
+def test_oshibka_komnaty_ne_snimaet_korobki_s_products(tmp_path):
+    """Сбой правила ОДНОЙ комнаты: запрос всё равно строится (products + вторая комната), а не «все коробки сняты»."""
+    import catalog_items as CI
+    real, log = CI._rc, []
+
+    def flaky(room):
+        if room == 'hall':
+            raise ValueError('битое правило прихожей')
+        return real(room)
+    CI._rc = flaky
+    try:
+        sql = K.sql_rolej(log=log.append)
+    finally:
+        CI._rc = real
+    assert K.SQL in sql and "room='bedroom'" in sql and "room='hall'" not in sql and len(log) == 1 and 'hall' in log[0]
 
 
 def test_try_etazhi_i_vorker_zovut_shag():
