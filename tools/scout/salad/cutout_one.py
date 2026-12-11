@@ -137,9 +137,9 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
     """Цепочка до обрезки: полнокадровая RGBA-вырезка + info. Отдельно от `chain_cut`, чтобы замеры считали маску в координатах кадра.
     `steps` — необязательные шаги старой цепочки (см. docstring модуля); пустой набор = прежняя цепочка `cutout_sync.chain_shape` байт-в-байт."""
     steps = frozenset(steps)
-    bad = sorted(steps - set(CO.STEPS_ALL))
+    bad = sorted(steps - set(CO.STEPS_ALL) - set(CO.STEPS_OPTIONAL))
     if bad:
-        raise ValueError(f'неизвестные шаги цепочки {bad}: допустимо {CO.STEPS_ALL}')
+        raise ValueError(f'неизвестные шаги цепочки {bad}: допустимо {CO.STEPS_ALL + CO.STEPS_OPTIONAL}')
     try:
         refined, info = hybrid_mask.refine(src, net, role=role)
     except Exception as e:  # noqa: BLE001 — гибрид не должен ронять шаг; факт отказа виден
@@ -217,6 +217,8 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
     if 'main_object' in steps and ((role or '').split() or [''])[0] in MAIN_OBJECT_ROLES:
         shape, dual = pick_main_object(shape)
         info.update(dual)
+    shape, rs = role_steps(shape, role, steps)          # шаги по роли (зеркало: залить стекло; стенка: только тумба) — только если включены явно
+    info.update(rs)
     # мягкий край по известному белому фону (аналитика, T-104/5): α = min(α, α_цвет) в полосе кромки, цвет — F; F ≈ B → α сети не трогаем
     if act:
         t0 = time.time()
@@ -241,6 +243,85 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
         info['edge_keep'] = kept
     if steps:      # только у входа формы: ночная оценка (steps пуст) своих отчётов не меняет
         info['chain'] = {'version': CO.CHAIN_VERSION, 'steps': sorted(steps)}
+    return shape, info
+
+
+# Шаги по роли (T-20261210-forma75, CO.STEPS_OPTIONAL): включаются только явным steps; без них вырезка байт-в-байт прежняя.
+GLASS_ROLES = ('зеркало',)       # fill_glass: BiRefNet принимает стекло за фон → форма «шар» (кольцо с дужкой) или «клин» (светлое стекло внутри рамки)
+LOWEST_ROLES = ('стенка',)       # keep_lowest: на фото ТВ на стене отдельным куском над тумбой — форма нужна только у тумбы
+GLASS_RGB = (176, 184, 190)      # нейтральный серо-голубой тон стекла: твёрдая панель, не «пустое»
+
+
+def fill_glass(shape: Image.Image) -> tuple[Image.Image, dict]:
+    """Залить стекло зеркала в вырезке: (1) замкнутые дыры рамки; (2) незамкнутая дуга (кольцо с разрывом) — выпуклая оболочка минус маска; (3) светлое малонасыщенное
+    пятно ВНУТРИ маски, не касающееся её края (стекло цвета фона). Альфа → 255, цвет → GLASS_RGB. Нечего заливать — вырезка та же, info={}."""
+    import cv2
+    from scipy import ndimage
+    arr = np.array(shape.convert('RGBA'))
+    a = arr[..., 3] > 127
+    if a.sum() < 100:
+        return shape, {}
+    holes = ndimage.binary_fill_holes(a) & ~a
+    ys, xs = np.where(a)
+    hull = np.zeros(a.shape, np.uint8)
+    cv2.fillConvexPoly(hull, cv2.convexHull(np.column_stack([xs, ys]).astype(np.int32)), 1)
+    hull = hull.astype(bool)
+    arc = (hull & ~a) if a.sum() < 0.5 * hull.sum() else np.zeros_like(a)          # дуга: тело занимает меньше половины своей оболочки
+    if arc.any():
+        (cx, cy), r = cv2.minEnclosingCircle(np.column_stack([xs, ys]).astype(np.float32))
+        if np.median(np.hypot(xs - cx, ys - cy)) >= 0.9 * r:                      # дуга лежит на окружности (круглое зеркало с разрывом) — достроить круг, а не хорду
+            yy, xx = np.mgrid[:a.shape[0], :a.shape[1]]
+            arc = (np.hypot(xx - cx, yy - cy) <= r) & ~a
+    rgb = arr[..., :3].astype(np.float32) / 255.0
+    mx, mn = rgb.max(-1), rgb.min(-1)
+    light = a & (mx > 0.78) & ((mx - mn) < 0.12 * np.maximum(mx, 1e-3))
+    light = ndimage.binary_opening(light, iterations=4)
+    lab, n = ndimage.label(light)
+    inner = np.zeros_like(a)
+    edge = ~ndimage.binary_erosion(a, iterations=max(3, int(0.01 * max(a.shape))))        # полоса у края маски
+    for i in range(1, n + 1):
+        c = lab == i
+        if c.sum() >= 0.02 * a.sum() and not (c & edge).any():
+            inner |= c
+    glass = holes | arc | inner
+    if glass.sum() < 0.01 * a.sum():
+        return shape, {}
+    arr[glass, :3] = GLASS_RGB
+    arr[glass, 3] = 255
+    return Image.fromarray(arr, 'RGBA'), {'fill_glass_px': int(glass.sum()), 'fill_glass_share': round(float(glass.sum() / max(1, (a | glass).sum())), 3)}
+
+
+def keep_lowest(shape: Image.Image) -> tuple[Image.Image, dict]:
+    """Оставить только нижний предмет: куски крупнее 2 % маски, целиком лежащие ВЫШЕ верхней кромки самого нижнего крупного куска (ТВ над тумбой), убираются. Мелкий сор не трогаем."""
+    from scipy import ndimage
+    arr = np.array(shape.convert('RGBA'))
+    a = arr[..., 3] > 8
+    lab, n = ndimage.label(a, structure=np.ones((3, 3)))
+    if n < 2:
+        return shape, {}
+    tot = int(a.sum())
+    boxes = ndimage.find_objects(lab)
+    sizes = [int((lab == i).sum()) for i in range(1, n + 1)]
+    big = [i for i in range(n) if sizes[i] >= 0.02 * tot]
+    low = max(big, key=lambda i: boxes[i][0].stop)
+    drop = [i for i in big if i != low and boxes[i][0].stop <= boxes[low][0].start]
+    if not drop:
+        return shape, {}
+    for i in drop:
+        arr[lab == i + 1, 3] = 0
+    return Image.fromarray(arr, 'RGBA'), {'keep_lowest_dropped': len(drop), 'keep_lowest_px': int(sum(sizes[i] for i in drop))}
+
+
+def role_steps(shape: Image.Image, role: str | None, steps) -> tuple[Image.Image, dict]:
+    """Шаги по роли (STEPS_OPTIONAL) над готовой вырезкой; роль не из списка шага — шаг молчит."""
+    info = {}
+    r = ((role or '').split() or [''])[0]
+    if 'fill_glass' in steps and r in GLASS_ROLES:
+        shape, i = fill_glass(shape)
+        info.update(i)
+    if 'keep_lowest' in steps and r in LOWEST_ROLES:
+        shape, i = keep_lowest(shape)
+        info.update(i)
     return shape, info
 
 

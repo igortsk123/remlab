@@ -17,6 +17,8 @@ import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)                 # python -I не добавляет каталог скрипта — соседние модули (forma_niche) иначе не найти
 RULES = os.path.join(HERE, '..', '..', 'rules', 'forma-check.json')
 FOV_DEG = 25.0
 
@@ -275,7 +277,7 @@ def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -
 
 
 # ── итог ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None) -> dict:
+def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | None = None, name: str | None = None) -> dict:
     R = R or rules()
     V, F = load_mesh(glb)
     diag = float(np.linalg.norm(V.max(0) - V.min(0)))
@@ -312,6 +314,14 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
             why.append(f'в модели провал там, где в фото предмет: кусок {s["провал_макс_кусок"]} площади')
         if s.get('лишнее_макс_кусок', 0) >= S['extra_min']:
             why.append(f'в модели лишнее вне силуэта фото: кусок {s["лишнее_макс_кусок"]} площади')
+    if 'niche' in R:                         # глубина ниш (лучи вдоль фронта): считаем всегда, огрех — только там, где по типу на фото ниша
+        import forma_niche as FN
+        cam = (rep.get('силуэт') or {}).get('камера') or (0, 8)
+        nr = FN.relief(glb, cam[0], R['niche'])
+        nr['ждём_ниши'] = FN.expects_niches(role, name, R['niche'])
+        rep['ниши'] = nr
+        if nr['ждём_ниши'] and nr['ниши_доля'] < R['niche']['niche_min']:
+            why.append(f'пустая коробка: ниши глубже {R["niche"]["niche_depth"]} габарита занимают {nr["ниши_доля"]} силуэта (< {R["niche"]["niche_min"]}), а по типу на фото ниши')
     rep['итог'] = 'огрех' if why else 'ok'
     rep['причины'] = why
     return rep
@@ -371,6 +381,11 @@ def kadr(glb: str, photo_path: str, rep: dict, out: str) -> None:
     cam = (rep.get('силуэт') or {}).get('камера') or (0, 8)
     mid = crop_box(render_color(glb, cam[0], cam[1], 640), h)
     panels = [left, mid]
+    try:                                     # кадр СО СВЕТОМ: ниши темнее, глубина видна (forma_niche.render_lit)
+        import forma_niche as FN
+        panels.append(crop_box(FN.render_lit(glb, cam[0], cam[1], 640), h))
+    except Exception as e:  # noqa: BLE001 — кадр со светом не должен ронять проверку
+        print(f'кадр со светом: {type(e).__name__}: {str(e)[:80]}', file=sys.stderr)
     if s and '_M' in s:
         M, miss, extra = s['_M'], s['_miss'], s['_extra']
         img = np.full(M.shape + (3,), 240, np.uint8)
@@ -391,9 +406,10 @@ def main(argv=None) -> int:
     ap.add_argument('glb')
     ap.add_argument('photo')
     ap.add_argument('--role', default=None)
+    ap.add_argument('--name', default=None)
     ap.add_argument('--kadr', default=None)
     a = ap.parse_args(argv)
-    rep = check(a.glb, a.photo, a.role)
+    rep = check(a.glb, a.photo, a.role, name=a.name)
     if a.kadr:
         kadr(a.glb, a.photo, rep, a.kadr)
     rep.pop('_sil', None)

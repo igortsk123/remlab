@@ -103,5 +103,66 @@ keep = ~((np.abs(Vp[Fp][:, :, 0].mean(1)) < 0.1) & (Vp[Fp][:, :, 1].mean(1) > 0.
 s3 = FC.silhouette_check(Vp, Fp[keep], photo, Rs)
 ok('силуэт: у модели вырезан кусок насквозь, в фото сплошное — «провал» ловится', s3['провал_макс_кусок'] >= Rs['miss_min'], str({k: v for k, v in s3.items() if not k.startswith('_')}))
 
+# глубина ниш: стеллаж из 4 полок с открытым фронтом и задней стенкой против плоской плиты того же габарита (вся «полка» нарисована на плоскости)
+import forma_niche as FN  # noqa: E402
+import tempfile  # noqa: E402
+
+RN = R['niche']
+ok('слова ниш: стеллаж/полка/гардероб — ждём ниши, комод — нет',
+   FN.expects_niches('шкаф', 'Стеллаж 220', RN) and FN.expects_niches('полка', 'Полка Стор', RN) and FN.expects_niches('шкаф', 'Модуль для гардероба', RN)
+   and not FN.expects_niches('комод', 'Комод Изи', RN))
+back = box((0.4, 2.0, 0.02), (0, 1.0, -0.14))
+side_l, side_r = box((0.02, 2.0, 0.3), (-0.19, 1.0, 0)), box((0.02, 2.0, 0.3), (0.19, 1.0, 0))
+boards = [box((0.4, 0.02, 0.3), (0, y, 0)) for y in (0.01, 0.5, 1.0, 1.5, 1.99)]
+shelf = trimesh.util.concatenate([back, side_l, side_r] + boards)
+slab = box((0.4, 2.0, 0.3), (0, 1.0, 0))
+with tempfile.TemporaryDirectory() as td:
+    pa, pb = os.path.join(td, 'shelf.glb'), os.path.join(td, 'slab.glb')
+    shelf.export(pa)
+    slab.export(pb)
+    rs, rp = FN.relief(pa, 0, RN), FN.relief(pb, 0, RN)
+    ok('стеллаж с глубокими нишами: доля ниш ≥ порога', rs['ниши_доля'] >= RN['niche_min'], str(rs))
+    ok('плоская плита: ниш нет', rp['ниши_доля'] < 0.05, str(rp))
+    # кадр со светом строится и не пуст
+    lit = FN.render_lit(pa, 20, 8, 160)
+    ok('кадр со светом: RGBA, есть силуэт', lit.shape == (160, 160, 4) and (lit[..., 3] > 0).sum() > 500, str(lit.shape))
+
+# шаги вырезки по роли (cutout_one.role_steps): стекло зеркала и «только нижний предмет»
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..')))
+from PIL import Image  # noqa: E402
+import cutout_one as C1  # noqa: E402
+import cutout_origin as CO  # noqa: E402
+
+ok('дополнительные шаги не входят в набор по умолчанию (байты прочих товаров прежние)', CO.STEPS_ALL == ('main_object',) and set(CO.STEPS_OPTIONAL) == {'fill_glass', 'keep_lowest'})
+fr = np.zeros((200, 200, 4), np.uint8)
+fr[20:180, 20:180] = (90, 60, 40, 255)
+fr[40:160, 40:160] = (250, 250, 250, 0)            # рамка с прозрачной серединой (стекло вырезано)
+img = Image.fromarray(fr, 'RGBA')
+new, info = C1.role_steps(img, 'зеркало', ('fill_glass',))
+na = np.asarray(new)
+ok('зеркало: прозрачная середина залита (альфа 255, цвет стекла)', na[100, 100, 3] == 255 and tuple(na[100, 100, :3]) == C1.GLASS_RGB and info.get('fill_glass_px', 0) > 10000, str(info))
+new2, info2 = C1.role_steps(img, 'комод', ('fill_glass',))
+ok('не зеркало: вырезка не тронута', not info2 and np.asarray(new2)[100, 100, 3] == 0)
+new3, info3 = C1.role_steps(img, 'зеркало', ())
+ok('шаг не включён: вырезка не тронута', not info3 and np.asarray(new3)[100, 100, 3] == 0)
+ring = np.zeros((300, 300, 4), np.uint8)
+import cv2  # noqa: E402
+cv2.ellipse(ring, (150, 150), (120, 120), 0, 20, 330, (60, 60, 60, 255), 4)      # дуга с разрывом, как кольцевое зеркало
+ra, ri = C1.role_steps(Image.fromarray(ring, 'RGBA'), 'зеркало', ('fill_glass',))
+ok('кольцо с разрывом: середина залита кругом', np.asarray(ra)[150, 150, 3] == 255 and np.asarray(ra)[150, 250, 3] == 255 and ri.get('fill_glass_px', 0) > 20000, str(ri))
+tw = np.zeros((300, 400, 4), np.uint8)
+tw[10:110, 100:300] = (20, 20, 20, 255)             # ТВ сверху
+tw[200:280, 10:390] = (200, 190, 180, 255)          # тумба снизу
+tw[190:200, 150:160] = (120, 100, 90, 255)          # декор прямо на тумбе (мелкий, касается) — остаётся
+kl, ki = C1.role_steps(Image.fromarray(tw, 'RGBA'), 'стенка', ('keep_lowest',))
+ka = np.asarray(kl)
+ok('стенка: ТВ над тумбой убран, тумба и декор остались', ka[50, 200, 3] == 0 and ka[240, 200, 3] == 255 and ka[195, 155, 3] == 255 and ki.get('keep_lowest_dropped') == 1, str(ki))
+kb, kbi = C1.role_steps(Image.fromarray(tw, 'RGBA'), 'комод', ('keep_lowest',))
+ok('другая роль: ТВ не трогаем', not kbi and np.asarray(kb)[50, 200, 3] == 255)
+errs = CO.check({'format': 1, 'method': 'cutout_one', 'chain_version': 'c2', 'steps': ['fill_glass'], 'pick': 'none',
+                 'mask': {'source': 'birefnet-full-cpu-fp32', 'repo': CO.BIREFNET_REPO, 'revision': CO.BIREFNET_REVISION}, 'code': 'abcdef123',
+                 'photo_sha256': '0' * 64, 'pixels_sha256': '1' * 64, 'created': '2026-12-10T22:00:00Z'})
+ok('метка происхождения принимает дополнительный шаг', errs == [], str(errs))
+
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)

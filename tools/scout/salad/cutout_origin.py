@@ -33,6 +33,7 @@ BIREFNET_REPO = 'ZhengPeng7/BiRefNet'
 # Ревизия закреплена полным хешем (T-46/3): без неё transformers тянет свежий код автора и исполняет его без проверки. Смена — только с пробой.
 BIREFNET_REVISION = 'e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4'
 STEPS_ALL = ('main_object',)           # необязательные шаги старой цепочки в едином модуле: только «главный предмет» (роль «стул»); «хвосты у пола» убраны — резали настоящие ножки
+STEPS_OPTIONAL = ('fill_glass', 'keep_lowest')   # шаги по роли, НЕ входят в набор по умолчанию (T-20261210-forma75): зеркало — залить стекло (вырезка съедает прозрачное, форма → шар/клин); стенка — оставить только нижнюю тумбу (ТВ на стене отдельным куском). Включаются явным steps; байты остальных товаров не меняют, CHAIN_VERSION прежний
 PNG_KEY = 'remlab.origin'              # ключ текстовой метки внутри PNG
 PICKS = ('none', 'larger_of_two', 'left_of_two')   # шаг «главный предмет»: не резал / взят больший из пары / взят один из двух РАВНЫХ — левый
 FIELDS = ('format', 'method', 'chain_version', 'steps', 'pick', 'mask', 'code', 'photo_sha256', 'pixels_sha256', 'created')
@@ -79,9 +80,9 @@ def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str 
     if shape is None and pixels is None:
         raise ValueError('нужна готовая вырезка (shape) — хеш её содержимого входит в запись')
     st = sorted(set(steps))
-    bad = [s for s in st if s not in STEPS_ALL]
+    bad = [s for s in st if s not in STEPS_ALL + STEPS_OPTIONAL]
     if bad:
-        raise ValueError(f'неизвестные шаги цепочки {bad}: допустимо {STEPS_ALL}')
+        raise ValueError(f'неизвестные шаги цепочки {bad}: допустимо {STEPS_ALL + STEPS_OPTIONAL}')
     if pick not in PICKS:
         raise ValueError(f'pick={pick!r}: допустимо {PICKS}')
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -121,8 +122,8 @@ def check(origin, allowed: list[dict] | None = None) -> list[str]:
     if origin.get('chain_version') != CHAIN_VERSION:
         errs.append(f'версия цепочки {origin.get("chain_version")!r} ≠ актуальной {CHAIN_VERSION!r} — вход устарел, пересчитать')
     st = origin.get('steps')
-    if not isinstance(st, list) or any(s not in STEPS_ALL for s in st):
-        errs.append(f'steps={st!r}: допустимо подмножество {STEPS_ALL}')
+    if not isinstance(st, list) or any(s not in STEPS_ALL + STEPS_OPTIONAL for s in st):
+        errs.append(f'steps={st!r}: допустимо подмножество {STEPS_ALL + STEPS_OPTIONAL}')
     if origin.get('pick') not in PICKS:
         errs.append(f'pick={origin.get("pick")!r}: допустимо {PICKS}')
     m = origin.get('mask')
