@@ -574,5 +574,51 @@ for bad_p, what in ((None, 'карточки нет'), ({}, 'пустая кар
     ok(f'{what} — «не измерено», не ok и не огрех', r['проверяли'] is False and r.get('не_проверено') and 'огрех' not in r, str(r))
 ok('правило prop: включено, отказ true, порог между годными (≤ 1,53) и Брерой (1,75)', RP['enabled'] is True and RP['refuse'] is True and 1.53 < RP['max_dev'] < 1.75)
 
+# ── выпрямление и сторож углов (T-20261211-rovno): прямые углы после масштаба по осям мира ──
+import forma_pryamo as FY  # noqa: E402
+RY = R['pryamo']
+
+
+def tilt_rot(V, yaw_deg, tilt_deg):
+    """Как сырая форма нейросети: ящик, повёрнутый вокруг вертикали и наклонённый вокруг X."""
+    t = np.radians(tilt_deg)
+    Vt = np.stack([V[:, 0], V[:, 1] * np.cos(t) - V[:, 2] * np.sin(t), V[:, 1] * np.sin(t) + V[:, 2] * np.cos(t)], 1)
+    return rotV(Vt, yaw_deg)
+
+
+def box_mesh(ex, yaw, tilt, shear=0.0):
+    b = trimesh.creation.box(extents=ex)
+    Vb = np.asarray(b.vertices, float)
+    Vb = Vb + np.stack([shear * Vb[:, 2], 0 * Vb[:, 1], 0 * Vb[:, 0]], 1)
+    return tilt_rot(Vb, yaw, tilt), np.asarray(b.faces, np.int64)
+
+
+Vq, Fq = box_mesh((1.6, 0.9, 0.4), 20.0, 8.0)
+a_raw = FY.angles(Vq, Fq)
+Rq, iq = FY.orientation(Vq, Fq)
+ok('ящик повёрнут на 20° и наклонён на 8°: выпрямление находит поворот ≈ 20° и наклон ≈ 8°', abs(abs(iq['поворот']) - 20) < 1.5 and abs(iq['наклон'] - 8) < 1.0, str(iq))
+a_str = FY.angles(Vq @ Rq.T, Fq)
+ok('после выпрямления: верх от горизонта ≤ 1°, перед–бок и перед–верх 90 ± 2°', a_str['верх_от_горизонта'] <= RY['tilt_max'] and abs(a_str['перед_бок'] - 90) <= RY['angle_tol'] and abs(a_str['перед_верх'] - 90) <= RY['angle_tol'], str(a_str))
+Sq = np.array([1.3, 0.8, 1.6])                              # масштаб по осям МИРА в родительском узле: подгонка под карточку
+ok('сперва выпрямить, потом масштаб по осям мира (родитель scale, дочерний поворот): углы остаются 90°', not FY.guard(FY.angles((Vq @ Rq.T) * Sq, Fq), RY, straightened=True), str(FY.angles((Vq @ Rq.T) * Sq, Fq)))
+a_old = FY.angles(Vq * Sq, Fq)
+ok('прежний порядок (масштаб по осям мира у повёрнутой формы) косит: перед–бок уходит от 90° больше чем на 5° — ради этого и выпрямляем сперва', a_old['перед_бок'] is not None and abs(a_old['перед_бок'] - 90) > 5, str(a_old))
+okA, _, whyA = FY.stretch_ok((1, 1, 1), (1.8, 1.0, 1.0), 0.40)
+okB, _, _ = FY.stretch_ok((1, 1, 1), (1.2, 1.0, 1.0), 0.40)
+ok('stretch_ok: по оси больше 40 % — отказ с причиной, до 40 % — можно', (not okA) and 'заново' in whyA and okB, whyA)
+Vc, Fc = box_mesh((1.6, 0.9, 0.4), 20.0, 8.0, shear=0.6)     # форма, косая сама по себе (параллелограмм в плане)
+ac = FY.angles(*(lambda Rm: (Vc @ Rm.T, Fc))(FY.orientation(Vc, Fc)[0]))
+ok('косая сама по себе форма (параллелограмм ≈ 59°) после выпрямления остаётся косой — сторож её ловит', bool(FY.guard(ac, RY, straightened=True)), str(ac))
+gd = os.path.join(os.environ.get('TMPDIR', '/tmp'), 'pryamo-test')
+os.makedirs(gd, exist_ok=True)
+g_ok, g_skew = os.path.join(gd, 'ok.glb'), os.path.join(gd, 'skew.glb')
+trimesh.Trimesh(Vq, Fq, process=False).export(g_ok)
+trimesh.Trimesh(Vc, Fc, process=False).export(g_skew)
+r_ok = FC.check(g_ok, None, 'комод', R, 'тест')
+r_sk = FC.check(g_skew, None, 'комод', R, 'тест')
+ok('forma_check: ровный ящик, повёрнутый на 20° и наклонённый на 8° — без причин «углы формы» (поворот и наклон снимаются до проверки)', not any('углы формы' in w or 'наклонена' in w for w in r_ok['причины']), str(r_ok['причины']))
+ok('forma_check: косой ящик — причина «углы формы косые», итог огрех', any('углы формы косые' in w for w in r_sk['причины']) and r_sk['итог'] == 'огрех', str(r_sk['причины']))
+ok('правило pryamo: включено, отказ true, допуск 2°, наклон ≤ 1°', RY['enabled'] is True and RY['refuse'] is True and RY['angle_tol'] == 2.0 and RY['tilt_max'] == 1.0)
+
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)

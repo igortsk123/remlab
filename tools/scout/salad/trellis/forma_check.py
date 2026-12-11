@@ -325,9 +325,20 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     rep['дыры'] = hs
     if len(hs['крупные']) >= 1:
         why.append(f'дыры в оболочке: {len(hs["крупные"])} контуров ≥ {R["dyry"]["hole_min_size"]} габарита (крупнейший {hs["крупные"][0]["габарит_доля"]})')
+    Ry = R.get('pryamo') or {}
+    if Ry.get('enabled') and role not in Ry.get('skip_roles', []):        # сторож углов (T-20261211-rovno): сырая форма ровная, но повёрнута и наклонена; снимаем это и меряем углы — косая сама по себе форма дальше не идёт
+        import forma_pryamo as FPY
+        Rm, info = FPY.orientation(Vn, Fn)
+        ang = FPY.angles(Vn @ Rm.T, Fn)
+        rep['углы'] = dict(ang, снято=info)
+        bad = FPY.guard(ang, Ry, straightened=True)
+        if bad and Ry.get('refuse'):
+            why.extend(bad)
+        elif bad:
+            rep.setdefault('подсказки', []).extend(bad)
     if photo_path and os.path.exists(photo_path):
         Vs, Fs = V, F
-        if p['есть']:                       # плита растягивает рамку модели и даёт ложные «провалы» — силуэт считаем без неё (она уже названа огрехом)
+        if p['есть']:                     # плита растягивает рамку модели и даёт ложные «провалы» — силуэт считаем без неё (она уже названа огрехом)
             ycut = V[:, 1].min() + (p['толщина_доля_высоты'] + 0.015) * (V[:, 1].max() - V[:, 1].min())
             Fs = F[V[F][:, :, 1].mean(1) > ycut]
         s = silhouette_check(Vs, Fs, np.array(Image.open(photo_path).convert('RGBA')), R['siluet'])
