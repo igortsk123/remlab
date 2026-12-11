@@ -1,6 +1,6 @@
 // «Доработать» на этажах (план etazhi-dorabotka-01, T-20261208-23): выключатель, доступ, очередь файлами, потолки, аренда воркера.
 
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ vi.mock("@/lib/ratelimit/http", () => ({ guard: async () => null }));
 import { POST as reshenie } from "@/app/api/etazhi/dorabotka/reshenie/route";
 import { GET as pageGet, POST as pagePost } from "@/app/api/etazhi/dorabotka/route";
 import { GET as workerGet, POST as workerPost } from "@/app/api/etazhi/dorabotka/worker/route";
+import { GET as w1Get, POST as w1Post } from "@/app/api/etazhi/dorabotka/worker/plan1/route";
 import CFG from "@/lib/etazhi/dorabotka.json";
 import { dorabotkaIn, dorabotkaIzmenenie, dorabotkaWorkerIn, type DorabotkaIzmenenie } from "@/contracts/etazhi-dorabotka";
 import OBRAZEC from "../fixtures/dorabotka-izmeneniya.json";
@@ -78,7 +79,7 @@ describe("доработка этажей: ручки", () => {
   });
 
   it("негодное тело: пустой текст, слишком длинный, пустая рамка, лишнее поле", async () => {
-    for (const b of [body({ tekst: "   " }), body({ tekst: "я".repeat(CFG.tekst_max + 1) }), body({ oblast: { x1: 1, y1: 0, x2: 1, y2: 2 } }),
+    for (const b of [body({ tekst: "   " }), body({ tekst: "  да " }), body({ tekst: "я".repeat(CFG.tekst_max + 1) }), body({ oblast: { x1: 1, y1: 0, x2: 1, y2: 2 } }),
       body({ list: "../etc" }), body({ lishnee: 1 })]) expect((await post(b)).status).toBe(400);
     expect((await post(body({ stranica: "chuzhaya" }))).status).toBe(404);
   });
@@ -231,5 +232,97 @@ describe("доработка этажей: очередь", () => {
     expect(await zakonchit(gotovo(p.id, a.lease!), posle)).toBe(false);
     expect(await zakonchit({ ishod: "otkaz", id: p.id, lease: b.lease!, prichina: "лист не собрался" }, posle)).toBe(true);
     expect(await zadanie(p.id, posle)).toMatchObject({ status: "failed", prichina: "лист не собрался" });
+  });
+});
+
+describe("план версии 1 (plan=1): только чтение файла", () => {
+  const PLAN = { plan: { levels: [{ id: "L0", walls: [] }], image_px: [100, 80] }, result: { panels: [{ id: "p0", rooms: [] }] } };
+  const kladem = async (list: string, data: string) => {
+    await mkdir(path.join(dir, "etazhi-dorabotka", "plan1"), { recursive: true });
+    await writeFile(path.join(dir, "etazhi-dorabotka", "plan1", `${STR}__${list}.json`), data, "utf8");
+  };
+  const plan1Get = (q: string, key = `o=${KEY}`) => pageGet(new Request(`http://localhost/api/etazhi/dorabotka?${key}&${q}`));
+
+  it("файл лежит — страница получает plan и result как есть, и только их", async () => {
+    await kladem("e001", JSON.stringify({ ...PLAN }));
+    const r = await plan1Get(`stranica=${STR}&list=e001&plan=1`);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: true, ...PLAN });
+  });
+
+  it("файла нет, битый, не той формы или велик — 404 no_plan (а не пустой рисунок и не 500)", async () => {
+    const net = await plan1Get(`stranica=${STR}&list=e001&plan=1`);
+    expect([net.status, (await net.json()).error]).toEqual([404, "no_plan"]);
+    const plohie: [string, string][] = [
+      ["e002", "{не json"],
+      ["e003", JSON.stringify({ plan: { levels: [] }, result: PLAN.result })],
+      ["e004", JSON.stringify({ plan: PLAN.plan, result: { panels: [] } })],
+      ["e005", JSON.stringify({ ...PLAN, lishnee: 1 })],
+      ["e006", JSON.stringify(PLAN) + " ".repeat(8 * 1024 * 1024)],
+    ];
+    for (const [list, data] of plohie) {
+      await kladem(list, data);
+      const r = await plan1Get(`stranica=${STR}&list=${list}&plan=1`);
+      expect([list, r.status]).toEqual([list, 404]);
+    }
+  });
+
+  it("те же замки, что у остальных GET: ключ, выключатель, чужая страница, имя листа с обходом папок", async () => {
+    await kladem("e001", JSON.stringify(PLAN));
+    expect((await plan1Get(`stranica=${STR}&list=e001&plan=1`, "o=nope")).status).toBe(404);
+    expect((await plan1Get(`stranica=chuzhaya&list=e001&plan=1`)).status).toBe(404);
+    expect((await plan1Get(`stranica=${STR}&list=${encodeURIComponent("../e001")}&plan=1`)).status).toBe(400);
+    vi.stubEnv("ETAZHI_DORABOTKA", "");
+    expect((await plan1Get(`stranica=${STR}&list=e001&plan=1`)).status).toBe(404);
+  });
+
+  describe("кладёт воркер DEV (worker/plan1)", () => {
+    const wurl = (q = "") => `http://localhost/api/etazhi/dorabotka/worker/plan1${q}`;
+    const wPost = (b: unknown, token = TOKEN) => w1Post(new Request(wurl(), { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(b) }));
+    const wGet = (q: string, token = TOKEN) => w1Get(new Request(wurl(q), { headers: { authorization: `Bearer ${token}` } }));
+    const zapis = (over: Record<string, unknown> = {}) => ({ stranica: STR, list: "e001-abc", ...PLAN, ...over });
+
+    it("воркер положил — страница тут же читает те же plan и result; доклад «что уже есть» растёт", async () => {
+      expect((await (await wGet(`?stranica=${STR}`)).json()).est).toEqual([]);
+      expect((await wPost(zapis())).status).toBe(200);
+      expect((await wPost(zapis({ list: "e002-abc" }))).status).toBe(200);
+      expect((await (await wGet(`?stranica=${STR}`)).json()).est).toEqual(["e001-abc", "e002-abc"]);
+      expect(await (await plan1Get(`stranica=${STR}&list=e001-abc&plan=1`)).json()).toEqual({ ok: true, ...PLAN });
+    });
+
+    it("повторная запись заменяет файл целиком; недописанных .part не остаётся", async () => {
+      await wPost(zapis());
+      const novyj = { plan: { levels: [{ id: "L9" }] }, result: { panels: [{ id: "p9" }] } };
+      expect((await wPost(zapis(novyj))).status).toBe(200);
+      expect(await (await plan1Get(`stranica=${STR}&list=e001-abc&plan=1`)).json()).toEqual({ ok: true, ...novyj });
+      expect((await readdir(path.join(dir, "etazhi-dorabotka", "plan1"))).sort()).toEqual([`${STR}__e001-abc.json`]);
+    });
+
+    it("замки: без токена 401, выключено 404, чужая страница 404, негодное тело 400, велик 413 — файл не появляется", async () => {
+      expect((await wPost(zapis(), "x")).status).toBe(401);
+      expect((await wGet(`?stranica=${STR}`, "x")).status).toBe(401);
+      expect((await wPost(zapis({ stranica: "chuzhaya" }))).status).toBe(404);
+      expect((await wGet("?stranica=chuzhaya")).status).toBe(404);
+      for (const b of [zapis({ list: "../e001" }), zapis({ result: { panels: [] } }), zapis({ plan: { levels: [] } }), zapis({ lishnee: 1 }), { stranica: STR }]) {
+        expect((await wPost(b)).status, JSON.stringify(b).slice(0, 60)).toBe(400);
+      }
+      expect((await wPost(zapis({ result: { panels: [{ x: "я".repeat(9 * 1024 * 1024) }] } }))).status).toBe(413);
+      expect((await readdir(path.join(dir, "etazhi-dorabotka")).catch(() => [] as string[])).includes("plan1")).toBe(false);
+      vi.stubEnv("ETAZHI_DORABOTKA", "");
+      expect((await wPost(zapis())).status).toBe(404);
+      expect((await wGet(`?stranica=${STR}`)).status).toBe(404);
+    });
+
+    it("страница не может положить план: ключ владельца для POST worker/plan1 не годится", async () => {
+      const r = await w1Post(new Request(wurl(`?o=${KEY}`), { method: "POST", body: JSON.stringify(zapis()) }));
+      expect(r.status).toBe(401);
+    });
+  });
+
+  it("ручка ничего не пишет и не меняет прежние ответы: без plan=1 — история листа как была", async () => {
+    await kladem("e001", JSON.stringify(PLAN));
+    await plan1Get(`stranica=${STR}&list=e001&plan=1`);
+    expect(await listSost("e001")).toMatchObject({ ok: true, istoriya: [], tekushaya: 1 });
+    expect((await plan1Get(`stranica=${STR}&list=e001&plan=0`)).status).toBe(200);
   });
 });

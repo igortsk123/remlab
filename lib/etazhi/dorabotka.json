@@ -16,6 +16,17 @@
   "plan_max_bytes": 1000000,
   "_why_stranicy": "страница этажей → папка листов пачки на pakardev (из неё берётся версия 1); чужую страницу сайт не принимает",
   "stranicy": {
-    "etazhi-v4-0812-nejroset": "~/remlab-logs/T-20261208-11/nejroset/rab"
-  }
+    "etazhi-v4-0812-nejroset": "~/remlab-logs/T-20261208-11/nejroset/rab",
+    "etazhi-sotnya-a5": "~/remlab-logs/etazhi-sotnya-a5-listy"
+  },
+  "_why_tur": "страницы, чьи листы — туры `t/d/<лист>.json` (сотня): воркер вместе с версией собирает и тур этой версии (`dorabotka_tur.py`), страница после «Оставить» берёт его вместо файла на сервере. Каталог товаров — тот же файл, из которого собрана страница (`pachka.py` → `build/katalog.json`); без него тур не собирается, версия остаётся без тура (страница честно показывает прежнюю).",
+  "tur": {
+    "etazhi-sotnya-a5": {
+      "katalog": "~/remlab-logs/T-20261209-04/sotnya-main/build/katalog.json",
+      "dimg": "~/remlab-logs/T-20261210-a5-try/vylozhit-d/dimg",
+      "tury": "~/remlab-logs/T-20261210-a5-try/vylozhit-d/t/d",
+      "kamery_s": 300
+    }
+  },
+  "tur_max_bytes": 3000000
 }

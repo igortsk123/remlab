@@ -8,6 +8,15 @@
     d.appendChild(s); d.appendChild(b); (document.body||h).appendChild(d); };
   timer=setTimeout(function(){ window.__pgDone(false); },20000);
 })();</script>
+<script>/* «ДОРАБОТАТЬ» НА СОТНЕ (T-20261211-dorabotka, владелец TG 5196): после «Оставить» лист открывается по данным ОСТАВЛЕННОЙ версии. Только владелец (`?o=`), лист (`?p=`), страница
+   `/test/<имя>/…`, не встройка и выключатель `tur-ekran.json#dorabotka`. Сервер отдаёт тур показанной версии (`GET /api/etazhi/dorabotka?…&tur=1`); версия 1, выключено, обрыв — запрос идёт как был.
+   Встаёт ДО строки `__dataP` ниже (она просит `demo-data.json` из шапки) */
+(function(){try{var q=new URLSearchParams(location.search),o=q.get('o'),p=(q.get('p')||'').replace(/[^a-z0-9-]/g,'').slice(0,40),m=/^\/test\/([a-z0-9-]{1,60})\//.exec(location.pathname),E=window.__TOUR_EKRAN||{};
+if(!o||!p||!m||window.__EMBED||E.dorabotka!==true)return;
+var F=window.fetch;window.fetch=function(i,x){var u=String(i&&i.url||i); if(u!=='demo-data.json')return F.call(window,i,x);
+  var url='/api/etazhi/dorabotka?'+new URLSearchParams({o:o,stranica:m[1],list:p,tur:'1'});
+  return F.call(window,url,{cache:'no-store',referrerPolicy:'origin'}).then(function(r){return r.ok?r.json():null;}).then(function(j){
+    return j&&j.tur?new Response(JSON.stringify(j.tur),{status:200,headers:{'content-type':'application/json'}}):F.call(window,i,x);},function(){return F.call(window,i,x);});};}catch(e){}})();</script>
 <script>/* ссылку на коллекцию `#c=<id>` запоминаем ДО того, как страница перепишет адрес на открытый вариант (b2b-05) */
 window.__collHash=(String(location.hash).match(/^#c=([A-Za-z0-9_-]{22})/)||[])[1]||'';
 /* адрес, с которым пришли (onb-03, опрос): глубокая ссылка `#v/#c/#fav/#plan` и `?style=` — обход опроса; позже страница их переписывает сама */
@@ -16254,8 +16263,9 @@ function quizPick(rule, answers, available, styleColours){
   // PURE END
   var PL=(new URLSearchParams(location.search).get('p')||'').replace(/[^a-z0-9-]/g,'').slice(0,40);
   var S=null, cur=null;
-  function modalOpen(){ return !!$('pgGrid')||!!($('vkBox')&&$('vkBox').classList.contains('on'))||!!$('areaEd')||!!$('pgZoom')||!!$('trSrcZoom')||!!($('shot')&&$('shot').classList.contains('on')); }
+  function modalOpen(){ return !!$('pgGrid')||!!$('dsot')||!!($('vkBox')&&$('vkBox').classList.contains('on'))||!!$('areaEd')||!!$('pgZoom')||!!$('trSrcZoom')||!!($('shot')&&$('shot').classList.contains('on')); }
   function go(step){
+    if($('dsot'))return;   // открыта панель «Доработать»: лист не листается (рамка и текст не должны пропасть)
     var n=pgNeighbour(S.sheets,PL,step); if(!n)return;
     location.assign(location.pathname+pgUrl(location.search,location.hash,n.id));
   }
@@ -16401,6 +16411,8 @@ function quizPick(rule, answers, available, styleColours){
     cur=null; j.sheets.forEach(function(x){ if(x&&x.id===PL)cur=x; }); if(!cur)return;
     S=j; bar(); keys(); mount(); furInit(); warm(); if(new URLSearchParams(location.search).has('vse'))gridShow();
     window.__pager={go:go,state:function(){ return {id:PL,n:S.sheets.length,i:S.sheets.indexOf(cur)+1}; }};
+    // «Доработать» (T-20261211-dorabotka): скрипт грузится только по ссылке владельца (`?o=`), при включённом выключателе и не во встройке; кнопка появляется, лишь когда ручка сервера включена
+    if(RU.dorabotka===true&&!window.__EMBED&&new URLSearchParams(location.search).has('o')){ var ds=document.createElement('script'); ds.src='dorabotka-sotni.js'; document.body.appendChild(ds); }
   }
   if(RU.pager&&PL){ fetch('sheets.json',{cache:'no-cache'}).then(function(r){ return r.ok?r.json():null; }).then(start).catch(function(){}); }
 })();

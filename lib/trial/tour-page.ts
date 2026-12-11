@@ -41,6 +41,10 @@ export const rebuildStatusPath = (id: string): string => `/api/trial/${id}/rebui
 /** Готовые фото ЭТОГО задания (T-20261112-115): покупатель — без поиска, агент — с `?k=` (ворота как у данных тура). Заказ фото
  *  (`photoPath`) агент тоже шлёт с `?k=` — так сервер пишет, кто снимал. */
 export const photosPath = (id: string): string => `/api/trial/${id}/photos`;
+/** «Доработать» на странице сотни (T-20261211-dorabotka): две ручки ВЛАДЕЛЬЦА, только с `?o=<ключ>` и известными параметрами. Право — ключом и выключателем
+ *  ETAZHI_DORABOTKA на сервере; здесь пропуск лишь для того, чтобы запрос страницы дошёл. Выключатель `dorabotka` в `tur-ekran.json` (false — пропуска нет). */
+export const DORABOTKA_PATHS = ["/api/etazhi/dorabotka", "/api/etazhi/dorabotka/reshenie"];
+const dorabotkaJs = (): string => JSON.stringify((TUR_EKRAN as Record<string, unknown>).dorabotka === false ? [] : DORABOTKA_PATHS);
 const FRAME_PATH = "/api/render/frame";
 const JOB_PATH = "/api/job";
 
@@ -97,8 +101,8 @@ P.key=function(i){var k=own(this)[i];return k==null?null:k.slice(PRE.length);};
 P.clear=function(){own(this).forEach(function(k){R.call(this,k);},this);};
 Object.defineProperty(P,'length',{configurable:true,enumerable:true,get:function(){return own(this).length;}});
 var BLOCK=${BLOCK};
-var OK=${JSON.stringify([rebuildPath(id), listingPath(id), photoPath(id), photosPath(id), roomEditPath(id), openingEditPath(id), confirmPath(id), FRAME_PATH])},JOB=${JSON.stringify(JOB_PATH)},DEV=${JSON.stringify(devCardPaths())},KEYED=${JSON.stringify([editsPath(id), rebuildStatusPath(id), photoPath(id), photosPath(id)])};
-function fine(x){return x.search?((x.pathname===JOB&&/^\\?id=[A-Za-z0-9_-]{1,64}$/.test(x.search))||(DEV.indexOf(x.pathname)>=0&&/^\\?lang=(?:ru|en)&demo=1$/.test(x.search))||(KEYED.indexOf(x.pathname)>=0&&/^\\?k=[A-Za-z0-9_-]{22}$/.test(x.search))):OK.indexOf(x.pathname)>=0;}
+var OK=${JSON.stringify([rebuildPath(id), listingPath(id), photoPath(id), photosPath(id), roomEditPath(id), openingEditPath(id), confirmPath(id), FRAME_PATH])},JOB=${JSON.stringify(JOB_PATH)},DOR=${dorabotkaJs()},DEV=${JSON.stringify(devCardPaths())},KEYED=${JSON.stringify([editsPath(id), rebuildStatusPath(id), photoPath(id), photosPath(id)])};
+function fine(x){return x.search?((DOR.indexOf(x.pathname)>=0&&/^\\?o=[A-Za-z0-9_-]{32,128}(?:&(?:stranica|list|plan|tur|id)=[A-Za-z0-9_-]{1,128})*$/.test(x.search))||(x.pathname===JOB&&/^\\?id=[A-Za-z0-9_-]{1,64}$/.test(x.search))||(DEV.indexOf(x.pathname)>=0&&/^\\?lang=(?:ru|en)&demo=1$/.test(x.search))||(KEYED.indexOf(x.pathname)>=0&&/^\\?k=[A-Za-z0-9_-]{22}$/.test(x.search))):OK.indexOf(x.pathname)>=0;}
 function bad(u,ok){try{var x=new URL(String(u),document.baseURI);return x.origin===location.origin&&BLOCK.test(x.pathname)&&!(ok&&fine(x));}catch(e){return false;}}
 var F=window.fetch;
 window.fetch=function(i,o){if(bad(i&&i.url||i,1))return Promise.resolve(new Response('{"ok":false,"error":"trial"}',{status:403,headers:{'content-type':'application/json'}}));return F.call(window,i,o);};

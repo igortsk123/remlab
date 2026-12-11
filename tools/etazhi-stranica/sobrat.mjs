@@ -1,5 +1,6 @@
 // Кнопка «Доработать» на готовой странице этажей (T-20261208-34, план etazhi-dorabotka-01, Ф3).
 //   node tools/etazhi-stranica/sobrat.mjs --site <папка страницы с index.html>
+//   node tools/etazhi-stranica/sobrat.mjs --site <папка страницы сотни (t/)> --sotnya   — кладёт `dorabotka-sotni.js`; index.html не правит (его подгружает шаблон тура при `?o=`)
 // Кладёт рядом `dorabotka.js` и вписывает в index.html короткую подгрузку: скрипт грузится только по ссылке с ключом `?o=`,
 // а кнопка появляется только при включённых ручках (`ETAZHI_DORABOTKA=1`). Без этого страница выглядит как была.
 // Повторный запуск переписывает свою же вставку; остальное в папке не трогает. Пересборка страницы генератором вставку стирает —
@@ -32,8 +33,9 @@ const bezServera = {
   },
 };
 
+const sotnya = process.argv.includes("--sotnya");   // страница сотни: свой вход и свои стили, пишется `dorabotka-sotni.js`, index.html не правится (скрипт подгружает сама страница при `?o=`)
 const sborka = (define) => esbuild.build({
-  entryPoints: [path.join(repo, "lib/etazhi/stranica/index.ts")], bundle: true, write: false, minifyWhitespace: true, minifySyntax: true, format: "iife", platform: "browser",
+  entryPoints: [path.join(repo, sotnya ? "lib/etazhi/stranica/index-sotnya.ts" : "lib/etazhi/stranica/index.ts")], bundle: true, write: false, minifyWhitespace: true, minifySyntax: true, format: "iife", platform: "browser",
   target: "es2020", jsx: "automatic", tsconfig: path.join(repo, "tsconfig.json"), loader: { ".module.css": "local-css" }, outdir: "vyhod",
   define: { "process.env.NODE_ENV": '"production"', ...define }, plugins: [bezServera], absWorkingDir: repo, logLevel: "warning", legalComments: "none",
 });
@@ -45,11 +47,16 @@ const pravila = (css.match(/[^{}@]+\{[^{}]*\}/g) ?? [])
   .map((r) => r.replace(/\s*\n\s*/g, "").trim()).join("");
 if (!pravila) throw new Error("не нашёл стилей рисунка плана (plan-edit.module.css)");
 
-const stili = readFileSync(path.join(repo, "lib/etazhi/stranica/dorabotka.css"), "utf8");
+const stili = readFileSync(path.join(repo, sotnya ? "lib/etazhi/stranica/dorabotka-sotni.css" : "lib/etazhi/stranica/dorabotka.css"), "utf8");
 const itog = await sborka({ ETAZHI_PLAN_CSS: JSON.stringify(pravila), ETAZHI_STILI: JSON.stringify(stili) });
 const js = itog.outputFiles.find((f) => f.path.endsWith(".js")).text;
 const versiya = createHash("sha256").update(js).digest("hex").slice(0, 10);
 
+if (sotnya) {
+  writeFileSync(path.join(site, "dorabotka-sotni.js"), js);
+  process.stdout.write(`dorabotka-sotni.js ${Math.round(js.length / 1024)} КБ, версия ${versiya}, в ${site}\n`);
+  process.exit(0);
+}
 const index = path.join(site, "index.html");
 const vstavka = `<!--dorabotka--><script>if(new URLSearchParams(location.search).has('o')){const s=document.createElement('script');s.src='dorabotka.js?v=${versiya}';document.body.append(s)}</script><!--/dorabotka-->\n`;
 const bylo = readFileSync(index, "utf8").replace(/<!--dorabotka-->[\s\S]*?<!--\/dorabotka-->\n/, "");

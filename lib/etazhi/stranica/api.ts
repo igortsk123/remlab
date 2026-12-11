@@ -10,6 +10,7 @@ export type Limit = "limit_hour" | "limit_day" | null;
 export type Zapis = {
   id: string; status: Status; createdAt: string; tekst: string; oblast: Oblast; uroven: string | null; baza: number;
   versiya: number | null; reshenie: Reshenie; pered_novoj?: boolean; kto?: string;
+  prichina?: string | null;
 };
 export type ListSvodka = { list: string; id: string; status: Status; reshenie: Reshenie; tekushaya: number };
 export type ListSostoyanie = { istoriya: Zapis[]; tekushaya: number; limit: Limit };

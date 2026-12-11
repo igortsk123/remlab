@@ -19,11 +19,13 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -39,6 +41,7 @@ DANNYE_DEFAULT = '~/remlab-logs/etazhi-dorabotka'
 OSTAVIT = ('tochki.json', 'breaks.json', 'sverka.json')      # писал раннер у базовой версии; плюс новые answer.txt и plan.json
 PAUZA_S = 5.0
 PAUZA_POZZHE_S = 600.0
+PLAN1_PAUZA_S = 1800.0                    # как часто сверять с сайтом, чьи планы версии 1 ещё не положены
 
 
 class Pozzhe(Exception):
@@ -199,7 +202,9 @@ def kopiya_s_planom(wd_baza, wd_new, plan, raw):
 def env_sborki(env=os.environ):
     """Сборка не читает заново: claude подменён /bin/false, наружу не выйти (мёртвый прокси) — платный вызов не пройдёт."""
     out = {k: v for k, v in env.items() if k not in ('TRIAL_ETAZHI_SNAP', 'no_proxy', 'NO_PROXY')}
-    out.update(TRIAL_READER='etazhi', PYTHONUNBUFFERED='1', OPUS_AGENT_CLAUDE='/bin/false')
+    # HEAVY_SLOT_PRIO=1 — «человек ждёт» (как у загрузки тура /try): сборка идёт в общую очередь тяжёлого (heavy-slot) и без класса стояла бы
+    # за мешами и тестами — на пробе 11.12 сборка e003 простояла в очереди и не уложилась в srok_sborki_s (900 с), человеку — «не получилось»
+    out.update(TRIAL_READER='etazhi', PYTHONUNBUFFERED='1', OPUS_AGENT_CLAUDE='/bin/false', HEAVY_SLOT_PRIO='1')
     for k in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'all_proxy'):
         out[k] = 'http://127.0.0.1:9'
     return out
@@ -216,6 +221,9 @@ def sobrat(wd, srok_s):
     res = Path(wd) / 'result.json'
     if rc != 0 or not res.is_file():
         err = Path(wd) / 'error.json'
+        if err.is_file() and 'DiskLow' in err.read_text(encoding='utf-8'):
+            # сторож диска не пустил тяжёлый шаг (мало места на сервере) — не вина просьбы; страница скажет человеку это словами
+            raise Otkaz('на сервере не хватает места на диске (сторож DiskLow), сборка не запускалась')
         raise Otkaz('лист не собрался (rc=%s): %s' % (rc, err.read_text(encoding='utf-8')[:300] if err.is_file() else 'см. pipeline.log'))
     return json.loads(res.read_text(encoding='utf-8'))
 
@@ -242,8 +250,8 @@ def sborka_v_processe(wd):
     return TE.run_job(a, chain=chain)
 
 
-def sdelat(z, R, dannye, chitat=None, sborka=None):
-    """Одно задание → поля ответа «gotovo». `chitat(vdir, tekst, img, s_ramkoj)` и `sborka(wd, srok)` — подмены для тестов и сухой пробы."""
+def sdelat(z, R, dannye, chitat=None, sborka=None, sdelat_tur=None):
+    """Одно задание → поля ответа «gotovo». `chitat(vdir, tekst, img, s_ramkoj)`, `sborka(wd, srok)` и `sdelat_tur(wd, лист, …)` — подмены для тестов и сухой пробы."""
     t0 = time.time()
     wd1, wd = wd_versii(R, dannye, z['stranica'], z['list'], int(z.get('baza') or 1))
     staryj = json.loads((opus_dir(wd) / 'plan.json').read_text(encoding='utf-8'))
@@ -276,14 +284,36 @@ def sdelat(z, R, dannye, chitat=None, sborka=None):
     # «Было» на экране рисуется из плана и сборки до правки — тем же кодом, что «Стало» (картинки страницы собраны раньше, по прежним правилам)
     byl = wd / 'result.json'
     bylo = {'bylo': {'plan': staryj, 'result': json.loads(byl.read_text(encoding='utf-8'))}} if byl.is_file() else {}
-    return {'versiya': n, 'plan': novyj, 'result': result, **bylo, 'vne': {'n': vne['n'], 'elementy': vne['elementy'][:200]}, 'izmeneniya': izm,
-            'zametki': str(notes or '')[:4000], 'sek': round(time.time() - t0, 1)}
+    tur = tur_versii(z, R, vdir / 'wd', sdelat_tur)
+    return {'versiya': n, 'plan': novyj, 'result': result, **bylo, **({'tur': tur} if tur else {}), 'vne': {'n': vne['n'], 'elementy': vne['elementy'][:200]},
+            'izmeneniya': izm, 'zametki': str(notes or '')[:4000], 'sek': round(time.time() - t0, 1)}
+
+
+_TUR_SREDA = {}                    # страница → (каталог, банк, картинки): читаются один раз за жизнь воркера
+
+
+def tur_versii(z, R, wd, sdelat_tur=None):
+    """Тур версии для страниц, чьи листы — туры (`dorabotka.json` → `tur`). Нет настройки страницы → None. Не собрался — None и строка в журнал:
+    версия от этого не пропадает, страница после «Оставить» честно покажет прежние данные листа (3D этой версии не будет)."""
+    nast = (R.get('tur') or {}).get(z['stranica'])
+    if not nast:
+        return None
+    import dorabotka_tur as DT
+    try:
+        if z['stranica'] not in _TUR_SREDA:
+            _TUR_SREDA[z['stranica']] = DT.zagruzit_okruzhenie(nast)
+        kat, ctx, kart = _TUR_SREDA[z['stranica']]
+        return (sdelat_tur or DT.sobrat_tur)(wd, z['list'], kat, ctx, kart, R.get('tur_max_bytes') or 3_000_000, kamery_s=nast.get('kamery_s', 600))
+    except DT.NetTura as e:
+        log('тур версии не собран (%s %s): %s' % (z['stranica'], z['list'], e))
+        return None
 
 
 # ── сайт ────────────────────────────────────────────────────────────────────────────────────────────────
 
-def api(method, body=None, env=os.environ):
-    url = env.get('TRIAL_API_URL', 'https://remont-lab.online').rstrip('/') + '/api/etazhi/dorabotka/worker'
+def api(method, body=None, env=os.environ, put=''):
+    """`put` — хвост адреса ручки воркера: '' — задания, '/plan1…' — план версии 1 листа."""
+    url = env.get('TRIAL_API_URL', 'https://remont-lab.online').rstrip('/') + '/api/etazhi/dorabotka/worker' + put
     req = urllib.request.Request(url, data=None if body is None else json.dumps(body, ensure_ascii=False).encode('utf-8'), method=method,
                                  headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + env.get('TRIAL_WORKER_TOKEN', '')})
     with urllib.request.urlopen(req, timeout=60) as r:
@@ -334,6 +364,49 @@ def shag(R, dannye, zapros=api, delat=sdelat, zanyato=okno_zanyato):
     return otdat(zapros, kto, otvet)
 
 
+SLUG_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,79}$')      # как dorabotkaSlug в контракте сайта
+
+
+def plan1_lista(wd):
+    """Версия 1 листа из рабочей папки — {'plan', 'result'} как у «было» в `sdelat`: plan.json ответа нейросети и result.json сборки.
+    Нет файлов, не разбираются, нет этажей или панелей (страница сотни нарисовала бы пустоту) — None."""
+    try:
+        plan = json.loads((opus_dir(wd) / 'plan.json').read_text(encoding='utf-8'))
+        result = json.loads((Path(wd) / 'result.json').read_text(encoding='utf-8'))
+    except (Otkaz, OSError, ValueError):
+        return None
+    if not (isinstance(plan, dict) and plan.get('levels') and isinstance(result, dict) and result.get('panels')):
+        return None
+    return {'plan': plan, 'result': result}
+
+
+def vylozhit_plan1(R, zapros=api):
+    """Положить на сайт план версии 1 листов, которых там ещё нет (сайт на другой машине и папок пачки не видит; их читает страница сотни:
+    `GET /api/etazhi/dorabotka?…&plan=1`). Только чтение с диска и POST; модель не зовётся, подписка не тратится, файлы пачки не меняются.
+    → {'polozheno': N, 'propuscheno': M}. Отказ сайта по одному листу (4xx) — строка в журнал и дальше; обрыв связи — наружу."""
+    itog = {'polozheno': 0, 'propuscheno': 0}
+    for stranica, koren in sorted((R.get('stranicy') or {}).items()):
+        koren = Path(os.path.expanduser(koren))
+        if not koren.is_dir():
+            continue
+        est = set(zapros('GET', None, put='/plan1?stranica=' + urllib.parse.quote(stranica, safe='')).get('est') or [])
+        for wd in sorted(p for p in koren.iterdir() if p.is_dir() and p.name not in est):
+            p1 = plan1_lista(wd) if SLUG_RE.match(wd.name) else None
+            if not p1:
+                itog['propuscheno'] += 1
+                continue
+            try:
+                zapros('POST', {'stranica': stranica, 'list': wd.name, **p1}, put='/plan1')
+            except urllib.error.HTTPError as e:
+                if e.code not in (400, 404, 413):
+                    raise
+                log('план версии 1 %s %s: сайт не принял (HTTP %d)' % (stranica, wd.name, e.code))
+                itog['propuscheno'] += 1
+                continue
+            itog['polozheno'] += 1
+    return itog
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['sborka']:
@@ -361,7 +434,16 @@ def main(argv=None):
     if not os.environ.get('TRIAL_WORKER_TOKEN'):
         log('нет TRIAL_WORKER_TOKEN в окружении — выход')
         return 2
+    t_plan1 = None
     while True:
+        if t_plan1 is None or time.time() - t_plan1 >= PLAN1_PAUZA_S:         # план версии 1 — в конвейере воркера, модель не нужна
+            t_plan1 = time.time()
+            try:
+                itog = vylozhit_plan1(R)
+                if itog['polozheno']:
+                    log('план версии 1 положен на сайт: %(polozheno)d, пропущено %(propuscheno)d' % itog)
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                log('план версии 1: сайт не отвечает: %s' % e)
         try:
             r = shag(R, dannye_dir())
         except (urllib.error.URLError, OSError, ValueError) as e:

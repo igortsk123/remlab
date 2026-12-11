@@ -4,6 +4,9 @@
 import { z } from "zod";
 import CFG from "@/lib/etazhi/dorabotka.json";
 
+/** Короче — «пусто» (совет 262, п.4). Кнопка на странице строже: 3 буквы или цифры (`lib/etazhi/stranica/dorabotka-tekst.ts`, тест сверяет числа). */
+export const DORABOTKA_TEKST_MIN = 3;
+
 export const dorabotkaSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/);
 const metry = z.number().finite().min(-1000).max(1000);
 const versiya = z.number().int().min(1).max(999);
@@ -23,7 +26,7 @@ export const dorabotkaIn = z.object({
   /** Этаж плана (`levels[].id`); null — первый. */
   uroven: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/).nullable().default(null),
   oblast: dorabotkaOblast,
-  tekst: z.string().trim().min(1).max(CFG.tekst_max),
+  tekst: z.string().trim().min(DORABOTKA_TEKST_MIN).max(CFG.tekst_max),
   request_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
 }).strict();
 
@@ -68,6 +71,8 @@ export const dorabotkaWorkerIn = z.discriminatedUnion("ishod", [
     result: z.record(z.string(), z.unknown()),
     /** План и сборка листа ДО правки: из них страница рисует «Было» тем же кодом, что «Стало». Нет (старый воркер) — «Было» из картинок страницы. */
     bylo: z.object({ plan: z.record(z.string(), z.unknown()), result: z.record(z.string(), z.unknown()) }).strict().optional(),
+    /** Тур этой версии в формате `t/d/<лист>.json` страницы сотни (`dorabotka_tur.py`); нет — страница после «Оставить» остаётся на прежних данных листа. */
+    tur: z.record(z.string(), z.unknown()).optional(),
     vne: dorabotkaVne,
     izmeneniya: z.array(dorabotkaIzmenenie).max(CFG.izmeneniya_max),
     zametki: z.string().max(4000),
@@ -78,7 +83,17 @@ export const dorabotkaWorkerIn = z.discriminatedUnion("ishod", [
   z.object({ ishod: z.literal("pozzhe"), id: z.string(), lease: z.string(), prichina: z.string().max(2000) }),
 ]);
 
+/** План и сборка листа версии 1 (до первой доработки) — для страницы листа сотни: она рисует «Прежний план» и рамку тем же кодом, что версии 2+
+ *  (`narisovat`). Нужны этажи и панели: без них рисовать нечего. Читает ручка страницы (`GET …&plan=1`); кладёт воркер DEV в своём конвейере
+ *  (`POST …/worker/plan1`, тело — `dorabotkaPlan1In`). */
+const planPole = z.record(z.string(), z.unknown()).refine((p) => Array.isArray(p.levels) && p.levels.length > 0, { message: "no levels" });
+const resultPole = z.record(z.string(), z.unknown()).refine((r) => Array.isArray(r.panels) && r.panels.length > 0, { message: "no panels" });
+export const dorabotkaPlan1 = z.object({ plan: planPole, result: resultPole }).strict();
+export const dorabotkaPlan1In = z.object({ stranica: dorabotkaSlug, list: dorabotkaSlug, plan: planPole, result: resultPole }).strict();
+
 export type DorabotkaIn = z.infer<typeof dorabotkaIn>;
+export type DorabotkaPlan1 = z.infer<typeof dorabotkaPlan1>;
+export type DorabotkaPlan1In = z.infer<typeof dorabotkaPlan1In>;
 export type DorabotkaReshenieIn = z.infer<typeof dorabotkaReshenieIn>;
 export type DorabotkaIzmenenie = z.infer<typeof dorabotkaIzmenenie>;
 export type DorabotkaWorkerIn = z.infer<typeof dorabotkaWorkerIn>;
