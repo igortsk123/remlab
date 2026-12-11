@@ -45,7 +45,8 @@ CONTOUR_POINTS = 240         # точек свободного контура п
 SMOOTH_LADDER = (1.0, 1.5, 2.0, 3.0)   # лестница сглаживания свободного контура (σ в точках); берётся первая ступень, где контур без изломов
 RADIUS_MIN_FRAC = 0.08       # цель: наименьший радиус кривизны контура ≥ 8 % меньшей стороны (иначе на кадре видна «ступенька»)
 STEP_RADIUS_FRAC, STEP_WINDOW_FRAC = 0.08, 0.12   # ступенька = резкий выпуклый и резкий вогнутый изгиб (радиус < 8 % меньшей стороны) в пределах 12 % длины контура; после сглаживания осталась — зеркало не выдаём
-DEV_MAX_FRAC = 0.015         # сглаживание не уводит контур от фото дальше 1,5 % меньшей стороны (мера «наибольший отход», а не IoU)
+LOCAL_RADIUS_FRAC, LOCAL_ITERS = 0.12, 80   # местное сглаживание: цель — радиус кривизны ≥ 12 % меньшей стороны там, где он меньше (в пределах DEV_MAX_FRAC)
+DEV_MAX_FRAC = 0.015        # сглаживание не уводит контур от фото дальше 1,5 % меньшей стороны (мера «наибольший отход», а не IoU)
 DEV_FAIL_FRAC = 0.02         # отход контура от фото > 2 % меньшей стороны — контур не повторяет фото, отказ
 GLASS_SHARE_MIN = 0.2        # доля стекла в силуэте меньше — отверстие рамы определено неверно (рама на пол-зеркала), отказ
 THIN_RING = 0.1              # непрозрачных пикселей меньше этой доли силуэта — вырезка = тонкое кольцо рамы
@@ -227,12 +228,33 @@ def classify(mask) -> tuple[str, float]:
     return (best if bi >= PRIMITIVE_IOU else 'свободный'), bi
 
 
-def min_radius(q) -> float:
-    """Наименьший радиус кривизны замкнутой ломаной (по окружности через три соседние точки), в единицах точек; прямые участки — бесконечность."""
+def radii(q):
+    """Радиус кривизны замкнутой ломаной в каждой точке (по окружности через три соседние точки), в единицах точек; прямые участки — очень большой."""
     a, b, d = np.roll(q, 1, 0), q, np.roll(q, -1, 0)
     ab, bd, ad = np.hypot(*(b - a).T), np.hypot(*(d - b).T), np.hypot(*(d - a).T)
     area2 = np.abs((b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (d[:, 0] - a[:, 0]))
-    return float((ab * bd * ad / np.maximum(2 * area2, 1e-9)).min())
+    return ab * bd * ad / np.maximum(2 * area2, 1e-9)
+
+
+def min_radius(q) -> float:
+    """Наименьший радиус кривизны замкнутой ломаной, в единицах точек."""
+    return float(radii(q).min())
+
+
+def smooth_local(q, ref, side: float):
+    """Местное сглаживание: точки с радиусом кривизны < LOCAL_RADIUS_FRAC меньшей стороны (и по две соседние) сдвигаются к среднему соседей, пока такие есть и наибольший
+    отход от контура фото (`ref`) не вышел за DEV_MAX_FRAC. Убирает излом «склон → вертикаль», не трогая плавные участки и не размывая весь контур."""
+    for _ in range(LOCAL_ITERS):
+        bad = radii(q) < LOCAL_RADIUS_FRAC * side
+        if not bad.any():
+            break
+        idx = bad | np.roll(bad, 1) | np.roll(bad, -1) | np.roll(bad, 2) | np.roll(bad, -2)
+        q2 = q.copy()
+        q2[idx] = 0.5 * q[idx] + 0.25 * (np.roll(q, 1, 0)[idx] + np.roll(q, -1, 0)[idx])
+        if max_dev(q2, ref) / side > DEV_MAX_FRAC:
+            break
+        q = q2
+    return q
 
 
 def step_count(q, side: float) -> int:
@@ -283,9 +305,10 @@ def contour(mask, info: dict | None = None) -> np.ndarray:
         best = (q, sg, dev, min_radius(q) / side)
         if best[3] >= RADIUS_MIN_FRAC:
             break
+    q = smooth_local(best[0], c, side)
     if info is not None:
-        info.update({'sigma': best[1], 'dev_pct': round(best[2] * 100, 2), 'radius_pct': round(min(best[3], 9.99) * 100, 2), 'steps': step_count(best[0], side)})
-    return best[0]
+        info.update({'sigma': best[1], 'dev_pct': round(max_dev(q, c) / side * 100, 2), 'radius_pct': round(min(min_radius(q) / side, 9.99) * 100, 2), 'steps': step_count(q, side)})
+    return q
 
 
 def _poly_primitive(kind, bbox, n=96):
