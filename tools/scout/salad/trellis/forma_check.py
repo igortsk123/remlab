@@ -28,10 +28,13 @@ def rules() -> dict:
 
 
 # ── загрузка ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-def load_mesh(path: str):
+PATCH_NAME = 'back_wall_patch'     # плоскость, которой forma_back закрыла дыру в задней стенке: у неё открытые края — в проверки оболочки (дыры, острова) не входит
+
+
+def load_mesh(path: str, skip_patch: bool = False):
     import trimesh
     s = trimesh.load(path, force='scene')
-    geoms = [g for g in s.geometry.values() if hasattr(g, 'faces') and len(g.faces)]
+    geoms = [g for n, g in s.geometry.items() if hasattr(g, 'faces') and len(g.faces) and not (skip_patch and n == PATCH_NAME)]
     V = np.concatenate([g.vertices for g in geoms]).astype(np.float64)
     off, F = 0, []
     for g in geoms:
@@ -281,7 +284,8 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     R = R or rules()
     V, F = load_mesh(glb)
     diag = float(np.linalg.norm(V.max(0) - V.min(0)))
-    Vw, Fw = weld(V, F, diag * R['weld_tol'])
+    Vn, Fn = load_mesh(glb, skip_patch=True)           # оболочка без «заплатки» задней стенки — для дыр и островов
+    Vw, Fw = weld(Vn, Fn, diag * R['weld_tol'])
     rep = {'вершин': int(len(V)), 'граней': int(len(F))}
     why = []
     p = podlozhka(V, R['podlozhka'])
@@ -322,6 +326,13 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         rep['ниши'] = nr
         if nr['ждём_ниши'] and nr['ниши_доля'] < R['niche']['niche_min']:
             why.append(f'пустая коробка: ниши глубже {R["niche"]["niche_depth"]} габарита занимают {nr["ниши_доля"]} силуэта (< {R["niche"]["niche_min"]}), а по типу на фото ниши')
+    if R.get('back', {}).get('enabled') and 'ниши' in rep:      # сквозная дыра в задней стенке шкафа/стеллажа (Дели): окно в проекции вдоль фронта, на фото стенка есть
+        import forma_back as FB
+        ph = np.array(Image.open(photo_path).convert('RGBA')) if photo_path and os.path.exists(photo_path) else None
+        br = FB.defect(glb, (rep.get('силуэт') or {}).get('камера', (0, 8))[0], ph, rep['ниши']['ждём_ниши'], R['back'])
+        rep['стенка'] = br
+        if br['огрех']:
+            why.append(f'дыра в задней стенке: сквозное окно {br["крупнейшее"]} силуэта (≥ {R["back"]["dyra_min"]}), на фото стенка целая — закрыть плоскостью (forma_back.py)')
     rep['итог'] = 'огрех' if why else 'ok'
     rep['причины'] = why
     return rep
@@ -344,7 +355,10 @@ def render_color(glb: str, yaw: float, el: float, px: int = 512) -> np.ndarray:
             hh, ww = tex.shape[:2]
             col = tex[np.clip(((1 - uv[:, 1]) * hh).astype(int), 0, hh - 1), np.clip((uv[:, 0] * ww).astype(int), 0, ww - 1)]
         except Exception:
-            pass
+            try:                              # без текстуры (заплатка задней стенки) — цвет материала
+                col[:] = np.array(g.visual.material.baseColorFactor[:3], np.uint8)
+            except Exception:
+                pass
         parts_f.append(F + off)
         parts_c.append(col)
         off += len(g.vertices)

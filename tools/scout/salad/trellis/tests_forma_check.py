@@ -174,5 +174,56 @@ errs = CO.check({'format': 1, 'method': 'cutout_one', 'chain_version': 'c2', 'st
                  'photo_sha256': '0' * 64, 'pixels_sha256': '1' * 64, 'created': '2026-12-10T22:00:00Z'})
 ok('метка происхождения принимает дополнительный шаг', errs == [], str(errs))
 
+# ── сквозная дыра в задней стенке (forma_back; Дели) ──────────────────────────────────────────────────────────────────────────
+import forma_back as FB  # noqa: E402
+RB = R['back']
+
+
+def cabinet(window):
+    """открытый шкаф 1×2×0.2: боковины, дно, крыша, полка, задняя стенка из 4 плит вокруг окна window=(x0,x1,y0,y1) или целая."""
+    parts = [box((0.05, 2, 0.2), (-0.475, 1, 0)), box((0.05, 2, 0.2), (0.475, 1, 0)), box((1, 0.05, 0.2), (0, 0.025, 0)), box((1, 0.05, 0.2), (0, 1.975, 0)),
+             box((0.9, 0.04, 0.16), (0, 1.0, 0.0))]
+    z = -0.075
+    if window is None:
+        parts.append(box((1, 2, 0.05), (0, 1, z)))
+    else:
+        x0, x1, y0, y1 = window
+        parts += [box((x0 + 0.5, 2, 0.05), ((x0 - 0.5) / 2, 1, z)), box((0.5 - x1, 2, 0.05), ((x1 + 0.5) / 2, 1, z)),
+                  box((x1 - x0, y0, 0.05), ((x0 + x1) / 2, y0 / 2, z)), box((x1 - x0, 2 - y1, 0.05), ((x0 + x1) / 2, (2 + y1) / 2, z))]
+    return trimesh.util.concatenate(parts)
+
+
+def photo_alpha(window=None):
+    a = np.zeros((300, 150, 4), np.uint8)
+    a[10:290, 10:140] = (200, 200, 200, 255)
+    if window:
+        a[window[0]:window[1], window[2]:window[3], 3] = 0
+    return a
+
+
+with tempfile.TemporaryDirectory() as td:
+    g_hole, g_whole, g_fix, png = (os.path.join(td, n) for n in ('cab_hole.glb', 'cab_whole.glb', 'cab_fixed.glb', 'foto.png'))
+    cabinet((-0.2, 0.2, 0.9, 1.4)).export(g_hole)
+    cabinet(None).export(g_whole)
+    dh = FB.defect(g_hole, 0.0, photo_alpha(), True, RB)
+    ok('шкаф с окном в задней стенке: огрех «дыра в стенке», фото целое', dh['огрех'] and dh['крупнейшее'] >= RB['dyra_min'], str(dh))
+    dw = FB.defect(g_whole, 0.0, photo_alpha(), True, RB)
+    ok('± контроль: шкаф с целой стенкой — дыры нет', not dw['огрех'] and dw['крупнейшее'] < RB['dyra_min'], str(dw))
+    dn = FB.defect(g_hole, 0.0, photo_alpha(), False, RB)
+    ok('тип без ниш — не огрех', not dn['огрех'], str(dn))
+    do = FB.defect(g_hole, 0.0, photo_alpha((110, 190, 55, 95)), True, RB)
+    ok('открытый стеллаж без задней стенки (на фото насквозь тоже) — не огрех, не закрывать', not do['огрех'] and do['фото_насквозь'] >= RB['foto_naskvoz_max'], str(do))
+    cr = FB.close_holes(g_hole, g_fix, 0.0, RB)
+    dfix = FB.defect(g_fix, 0.0, photo_alpha(), True, RB)
+    ok('close_holes: окно закрыто плоскостью, повторная проверка чистая', cr['закрыто'] > 0 and not dfix['огрех'] and dfix['крупнейшее'] < RB['dyra_min'], f'{cr} {dfix}')
+    ok('заплатка названа back_wall_patch; проверка оболочки её не считает',
+       FC.PATCH_NAME in trimesh.load(g_fix, force='scene').geometry and len(FC.load_mesh(g_fix, skip_patch=True)[1]) == len(FC.load_mesh(g_hole)[1]))
+    Image.fromarray(photo_alpha()).save(png)
+    r1 = FC.check(g_hole, png, role='шкаф', R=R, name='Гардероб тест')
+    r2 = FC.check(g_fix, png, role='шкаф', R=R, name='Гардероб тест')
+    ok('forma_check.check: шкаф с окном — причина «дыра в задней стенке»; закрытый — нет, и «дыр в оболочке» от заплатки нет',
+       any('дыра в задней стенке' in w for w in r1['причины']) and not any('дыра в задней стенке' in w or 'дыры в оболочке' in w for w in r2['причины']), f'{r1["причины"]} | {r2["причины"]}')
+
+
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)

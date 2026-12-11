@@ -28,8 +28,11 @@ def _load(glb: str):
             uv = np.asarray(g.visual.uv)[F].mean(1)
             hh, ww = tex.shape[:2]
             col = tex[np.clip(((1 - uv[:, 1]) * hh).astype(int), 0, hh - 1), np.clip((uv[:, 0] * ww).astype(int), 0, ww - 1)]
-        except Exception:  # noqa: BLE001 — без текстуры серый
-            pass
+        except Exception:  # noqa: BLE001 — без текстуры: цвет материала (заплатка задней стенки), иначе серый
+            try:
+                col[:] = np.array(g.visual.material.baseColorFactor[:3], np.uint8)
+            except Exception:  # noqa: BLE001
+                pass
         pf.append(F + off)
         pc.append(col)
         off += len(g.vertices)

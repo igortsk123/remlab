@@ -18,6 +18,7 @@
     "hole_min_size": 0.06,
     "hole_min_edges": 12
   },
+  "back": {"enabled": true, "dyra_noise": 0.001, "dyra_min": 0.005, "foto_naskvoz_max": 0.01, "ring_px": 4, "pad_px": 2},
   "niche": {"niche_depth": 0.25, "niche_min": 0.15, "niche_words": ["стеллаж", "полк", "этажерк", "гардероб"]},
   "siluet": {
     "view_px": 256,
