@@ -3,7 +3,7 @@ tier: 1
 topic: mesh-run
 scope: Прогон мешей — РАБОЧИЙ вариант, старт, остановка
 tier2: "../domain/mesh-run-playbook.md"
-updated: 2026-12-02
+updated: 2026-12-12
 importance: high
 source: manual
 status: working
@@ -17,11 +17,13 @@ review_after: 2027-01-09
 Что НЕ повторять — Tier 2 §5.
 
 > **С 20–22.11 формы делает TRELLIS.2** (ADR-0455/0461, `tools/scout/salad/trellis/trellis_trial.py`, ворота `tools/scout/rules/circle-origin.json`);
-> ниже — ИСТОРИЯ Hunyuan: группа снята 07.11, волн нет (`wave_guard` — `stopped_by_owner`, `~/scout-scenes/wave-guard.log`, 02.12; сверка 28.11 `~/remlab-logs/common-manager/report-sverka-generator.md`).
+> ниже — ИСТОРИЯ Hunyuan: группа снята 07.11, волн нет (`wave_guard` — `stopped_by_owner`, 02.12).
 
 ## История: вариант Hunyuan (образ с 23.10)
-- Образ `mesh-hunyuan:memtrim-d8c51952` (`tools/scout/salad/migrate_groups.py:42`); карты ≥16 ГБ кроме 50xx/4090 (ADR-0315/0316);
-  группа `mesh-q-low-1` (снята 07.11), SSH-запас не работает; только профиль `demo` (ADR-0314); 0,92 ₽/меш, потолок 2 ₽ (ADR-0370). Деньги — [[mesh-pool]].
+- Образ `mesh-hunyuan:memtrim-d8c51952` (`tools/scout/salad/migrate_groups.py:42`), 0,92 ₽/меш (ADR-0370); детали — Tier 2. Деньги — [[mesh-pool]].
+
+> **Настройки (12.12):** «одно фото» = граф шаблона ComfyUI (`tools/scout/konveyer/shag_gen.py`: форма 1536, Remesh 768,
+> сглаживание 20, 700 тыс. граней, текстура 4096); «несколько фото» = Python `pixal3d`. Числа — Tier 2 § 0.
 
 > **Путь С (09.12):** пакет = запуск пробы по шаблону владельца (SHA графа в отчёте); ковёр и картина — не меш нейросетью (урок 1274).
 

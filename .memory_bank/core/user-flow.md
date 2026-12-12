@@ -33,8 +33,7 @@ review_after: 2027-01-07
 «Освежить» и вар.2/3 нет, оплата — заглушка (`app/actions.ts:unlockPack`; кнопка YooKassa — лишь у виз., `app/viz-actions.ts`; вебхук `app/api/pay/yookassa/webhook/route.ts` пишет `pack_unlocked`).
 
 **Избранное (18.10, ADR-0306/0307):** ♡ → коллекция «<Комната> #N» с секретом (`modules/collections/repository.ts`; v3 `roomId/styleId` — `contracts/collection.ts`);
-корзина сертификата по комнатам (`lib/basket/basket.ts`); главная — стили и назначенные комнаты (home-mix-01, `tools/scout/flat215-demo/index.html:homeModel`), липкая шапка, «назад» через `history.state`.
-Карта 1.1, 1.5, 2.13–2.15, 2.33–2.36.
+корзина сертификата по комнатам (`lib/basket/basket.ts`); главная демо — `tools/scout/flat215-demo/index.html:homeModel`.
 
 ## Аналитика
 `lib/analytics.ts` (PostHog, no-op без ключа), сверка 18.11: 17 событий объявлено (`EventName`), 12 эмитится (перечень — Tier 2); цель Метрики `calc_started` — `lib/calc/started-goal.ts`.
