@@ -69,6 +69,7 @@ jobs:
             python3 "$CTX/ci_annotate.py" check.log 96 12
             exit "$rc"
           fi
+          echo "::notice::проверка графов в образе: $(grep -E '✓|✗|ИТОГО' check.log | tr '\n' ' ')"
 
       - name: Публикация в GHCR и порог размера
         run: |
