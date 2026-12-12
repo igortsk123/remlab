@@ -74,3 +74,11 @@ def test_bez_priznakov_trevoga_novaya_gruppa_net_i_zapis_reestra():
     assert not rows['trial-r-reg-1'].startswith('❗') and 'T-1 пачка' in rows['trial-r-reg-1']
     assert rows['trial-n-none-1'].startswith('❗') and 'простаивает — погасить' in rows['trial-n-none-1']
     assert not rows['trial-n-new-1'].startswith('❗')
+
+
+def test_kachaet_obraz_bolshe_30_min_trevoga_dazhe_s_protsessom():
+    procs = [('pakardev', 7, 40, 'python trellis_trial.py --model pixal3d-tex --skus 1:2 --suffix d3dt4')]
+    t = run([grp('trial-pixal3d-tex-d3dt4', status='deploying', start=40), grp('trial-pixal3d-tex-c2g1', status='deploying', start=20)], procs=procs + [('pakardev', 8, 20, 'python trellis_trial.py --suffix c2g1')])
+    rows = {r.split(' · ')[0].lstrip('• ❗'): r for r in t[1:]}
+    assert rows['trial-pixal3d-tex-d3dt4'].startswith('❗') and 'качает образ 40 мин' in rows['trial-pixal3d-tex-d3dt4'] and '> 30' in rows['trial-pixal3d-tex-d3dt4']
+    assert not rows['trial-pixal3d-tex-c2g1'].startswith('❗') and 'качает образ 20 мин' in rows['trial-pixal3d-tex-c2g1']
