@@ -425,12 +425,15 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
 
 
 def publikovat(out: str, sayt: dict, run=subprocess.run) -> None:
-    """Только дописывает и обновляет файлы своей папки на сайте (без --delete)."""
+    """Только дописывает и обновляет файлы своей папки на сайте (без --delete). Страница — отдельной передачей после моделей и фото:
+    внутри одной передачи rsync сортирует имена, и index.html ушёл бы раньше моделей, на которые ссылается."""
     host, papka = sayt['host'], sayt['papka']
     ssh = 'ssh -o BatchMode=yes'
     run([*ssh.split(), host, f'mkdir -p {papka}'], check=True)
-    chto = [p for p in ('modeli', 'foto', 'index.html') if os.path.exists(os.path.join(out, p))]
-    run(['rsync', '-a', '-e', ssh, *[os.path.join(out, p) for p in chto], f'{host}:{papka}/'], check=True)
+    for chto in (('modeli', 'foto'), ('index.html',)):
+        est = [p for p in (os.path.join(out, x) for x in chto) if os.path.exists(p)]
+        if est:
+            run(['rsync', '-a', '-e', ssh, *est, f'{host}:{papka}/'], check=True)
     run([*ssh.split(), host, f'chmod -R a+rX {papka}'], check=True)
 
 

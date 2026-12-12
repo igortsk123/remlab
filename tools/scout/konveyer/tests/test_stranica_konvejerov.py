@@ -156,9 +156,9 @@ def test_publikaciya_nichego_ne_udalyaet(tmp_path):
     sobrat(nastrojka(tmp_path), tmp_path)
     vyzovy = []
     SK.publikovat(str(tmp_path / 'out'), {'host': 'h', 'papka': '/p'}, run=lambda a, **k: vyzovy.append(a))
-    rs = next(a for a in vyzovy if a[0] == 'rsync')
-    assert rs[-1] == 'h:/p/' and not any('delete' in x for a in vyzovy for x in a) and rs[-2].endswith('index.html')   # страница уходит последней
-    assert not any(x.endswith('versii.json') for x in rs)
+    pervaya, vtoraya = [a for a in vyzovy if a[0] == 'rsync']                                       # страница уходит отдельно и последней
+    assert pervaya[-1] == vtoraya[-1] == 'h:/p/' and vtoraya[-2].endswith('index.html') and not any(x.endswith('index.html') for x in pervaya)
+    assert not any('delete' in x for a in vyzovy for x in a) and not any(x.endswith('versii.json') for x in pervaya + vtoraya)
 
 
 def test_nastrojka_v_repozitorii_chitaetsya():
