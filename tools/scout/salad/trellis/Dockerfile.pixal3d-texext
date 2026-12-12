@@ -1,0 +1,22 @@
+# ПОКРАСКА PIXAL3D ПО ВНЕШНЕЙ СЕТКЕ (T-20261212-18, владелец TG 5239: Hunyuan 2.1 → Direct3D → Pixal3D Texture). Режим воркера `pixal3d-tex` (без comfy).
+# По машинному рецепту (`tools/scout/rules/salad-image-recipe.json`): основа — `pixal3d-bw` по digest (код Pixal3D, o_voxel, NAF уже там), сверху ТОЛЬКО веса,
+# слоями по файлу/группе ≤ 5,2 ГиБ, каждый по коммиту; на ноде сети за весами нет. Код апстрима зовёт веса без revision, поэтому рядом пишется refs/main = тот же коммит.
+# DINOv3 выдаётся по запросу: токен — секрет BuildKit, в слои и лог не попадает; пакет образа ЗАКРЫТЫЙ (`mesh-pixal3d-texext`).
+# Модель камеры MoGe-2: прежний репозиторий 11.12 убрал веса из main — берём последний коммит с файлом.
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec
+FROM ${BASE}
+ARG BASE
+ENV HF_HOME=/data/hf HF_HUB_ENABLE_HF_TRANSFER=0
+RUN python3 -m pip install --no-cache-dir -q 'huggingface_hub==0.35.3'
+# слой 1: поток краски Pixal3D 1024 (≈5,17 ГиБ)
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; R,V='TencentARC/Pixal3D','b0cb2e1b794cab9aa0ac38a95d794a4d9337437f'; [print(d(R, f, revision=V)) for f in ('pipeline.json', 'ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16.json', 'ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16.safetensors')]"
+# слой 2: декодер краски и кодировщик внешней формы (≈1,54 ГиБ)
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d('TencentARC/Pixal3D', f, revision='b0cb2e1b794cab9aa0ac38a95d794a4d9337437f')) for f in ('ckpts/tex_dec_next_dc_f16c32_fp16.json', 'ckpts/tex_dec_next_dc_f16c32_fp16.safetensors')]; [print(d('microsoft/TRELLIS.2-4B', f, revision='af44b45f2e35a493886929c6d786e563ec68364d')) for f in ('ckpts/shape_enc_next_dc_f16c32_fp16.json', 'ckpts/shape_enc_next_dc_f16c32_fp16.safetensors')]"
+# слой 3: DINOv3 (≈1,13 ГиБ)
+RUN --mount=type=secret,id=hf_token HF_TOKEN="$(cat /run/secrets/hf_token)" python3 -c "from huggingface_hub import hf_hub_download as d; [print(d('facebook/dinov3-vitl16-pretrain-lvd1689m', f, revision='ea8dc2863c51be0a264bab82070e3e8836b02d51')) for f in ('config.json', 'preprocessor_config.json', 'model.safetensors')]"
+# слой 4: камера по фото, MoGe-2 (≈1,22 ГиБ)
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; print(d('Ruicheng/moge-2-vitl', 'model.pt', revision='39c4d5e957afe587e04eec59dc2bcc3be5ecd968'))"
+# апстрим открывает репозитории без revision (= refs/main): записываем туда ровно те коммиты, что скачаны
+RUN python3 -c "import os; [(os.makedirs(p, exist_ok=True), open(p + '/main', 'w').write(v)) for p, v in (('/data/hf/hub/models--' + r.replace('/', '--') + '/refs', v) for r, v in (('TencentARC/Pixal3D', 'b0cb2e1b794cab9aa0ac38a95d794a4d9337437f'), ('microsoft/TRELLIS.2-4B', 'af44b45f2e35a493886929c6d786e563ec68364d'), ('facebook/dinov3-vitl16-pretrain-lvd1689m', 'ea8dc2863c51be0a264bab82070e3e8836b02d51'), ('Ruicheng/moge-2-vitl', '39c4d5e957afe587e04eec59dc2bcc3be5ecd968')))]"
+ENV HF_HUB_OFFLINE=1
+RUN { echo "Покраска по внешней сетке (T-20261212-18): основа ${BASE}"; du -sh /data/hf; } | tee -a /opt/BUILD_INFO_PIXAL3D_BW.txt
