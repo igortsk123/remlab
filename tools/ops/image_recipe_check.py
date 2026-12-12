@@ -255,7 +255,7 @@ def check_layer_sizes(history: str, max_gib: float = 5.2) -> list:
     fails = []
     for size, by in rows:
         heavy = network_downloads(by) or FETCH_SCRIPT.search(by) or WEIGHT_URL.search(by) or re.search(r'hf_hub_download|snapshot_download', by)
-        if heavy and int(size) > max_gib * 2 ** 30:
+        if heavy and round(int(size) / 2 ** 30, 1) > max_gib:      # точность самого рецепта (один знак): файл 5,201 ГиБ не делится
             fails.append(('4.3', f'слой весов {int(size) / 2 ** 30:.1f} ГиБ больше {max_gib:g}: {by[:80]}'))
     return fails
 

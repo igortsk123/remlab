@@ -1265,6 +1265,20 @@ COMFY_WEIGHTS['both'] = COMFY_WEIGHTS['int8'] + COMFY_WEIGHTS['bf16']      # п�
 COMFY_COMMON = [('Comfy-Org/Pixal3D', 'vae/trellis_2_texture_vae_bf16.safetensors'), ('Comfy-Org/Pixal3D', 'vae/trellis_2_shape_vae_bf16.safetensors'),
                 ('Comfy-Org/Pixal3D', 'clip_vision/dino_v3_L_naf_fp32.safetensors'), ('Comfy-Org/MoGe', 'geometry_estimation/moge_2_vitl_normal_fp16.safetensors'),
                 ('Comfy-Org/BiRefNet', 'background_removal/birefnet.safetensors')]
+# Рецепт образа (T-20261212-14): в образе по рецепту ComfyUI лежит в COMFY_SRC (файл REF = COMFY_REF) — тогда на машине не качаются ни код, ни зависимости;
+# веса берутся строго этих ревизий (те же вшиты в Dockerfile.pixal3d-comfy): с хешем коммита huggingface_hub берёт файл из кэша образа и в сеть не ходит.
+COMFY_SRC = '/opt/comfy'
+COMFY_REVS = {'Comfy-Org/Pixal3D': '18e1dedea2294d98e81a74897e6e760fb268ac07', 'Comfy-Org/TRELLIS.2': '430a9d09b2416687018c8fe8edced2ad4858a439',
+              'Comfy-Org/MoGe': '1484985258ba7ef45c314144fcf0e90924ffbf44', 'Comfy-Org/BiRefNet': '884af709e9b795d89dafbf97f29c8d6a2386f5c6'}
+
+
+def comfy_baked(src: str = None) -> bool:
+    """True — ComfyUI нужного коммита уже в образе (метка `REF`); нет или другой коммит — прежняя установка при старте (старые образы)."""
+    try:
+        with open(os.path.join(src or COMFY_SRC, 'REF'), encoding='utf-8') as fh:
+            return fh.read().strip() == COMFY_REF
+    except OSError:
+        return False
 
 
 def _srgb_lab(rgb):
@@ -1340,9 +1354,12 @@ class ComfyBackend:
         quant = os.environ.get('PIXTEX_COMFY_QUANT', 'int8')
         t0 = time.time()
         STATE['phase'] = 'comfy_install'
-        os.makedirs(self.src, exist_ok=True)
-        self._sh(['bash', '-c', f'curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/{COMFY_REF}.tar.gz | tar xz --strip-components=1 -C {self.src}'], 'исходники ComfyUI')
-        self._sh([sys.executable, '-m', 'pip', 'install', '-q', '-r', os.path.join(self.src, 'requirements.txt')], 'pip install requirements ComfyUI')
+        if comfy_baked():
+            self.src = COMFY_SRC
+        else:
+            os.makedirs(self.src, exist_ok=True)
+            self._sh(['bash', '-c', f'curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/{COMFY_REF}.tar.gz | tar xz --strip-components=1 -C {self.src}'], 'исходники ComfyUI')
+            self._sh([sys.executable, '-m', 'pip', 'install', '-q', '-r', os.path.join(self.src, 'requirements.txt')], 'pip install requirements ComfyUI')
         t_install = time.time() - t0
         STATE['phase'] = 'comfy_weights'
         t = time.time()
@@ -1352,7 +1369,7 @@ class ComfyBackend:
         for sub in ('input', 'output', 'temp', 'user', 'custom_nodes'):
             os.makedirs(os.path.join(self.base, sub), exist_ok=True)
         for repo, fn in COMFY_COMMON + COMFY_WEIGHTS[quant]:
-            cached = hf_hub_download(repo, fn, token=os.environ.get('HF_TOKEN') or None)
+            cached = hf_hub_download(repo, fn, token=os.environ.get('HF_TOKEN') or None, revision=COMFY_REVS[repo])
             link = os.path.join(self.base, 'models', fn)
             if not os.path.lexists(link):
                 os.symlink(cached, link)
