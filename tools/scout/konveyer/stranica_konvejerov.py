@@ -152,6 +152,13 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
             v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True)
             if m and m[0] == 'glb' and m[1] != put:
                 v.update(gotovaya=m[1], sha_gotovoj=sha(m[1]))
+            f = S.fajly_pasporta(papka, d)
+            forma = f.get('glb_forma')
+            if forma:                                                            # шаг forma уже поставил модель: дальше показываем из неё сделанное
+                v['poza_formy'] = True
+                v['forma'] = forma
+            if f.get('glb') and f.get('glb') == v.get('gotovaya'):
+                v['tel'] = f.get('glb_tel') or ''
         if all(v.get('zapas') for v in t['versii'].values()):              # моделей нет — коробка по карточке с пометкой «не дошёл» (zapas.py)
             for papka, d in reversed(spisok):
                 z = d.get('zapas') or {}
@@ -331,9 +338,11 @@ def promezhutochnaya(v: dict) -> bool:
 
 
 def pokazat(t: dict) -> list[dict]:
-    """ОДНА окончательная модель товара (директор 12.12, владелец TG 5715–5719): принятая человеком, иначе самая новая. Промежуточные не показываем."""
-    ryad = [v for v in po_poryadku(t) if not promezhutochnaya(v)]
-    ryad = [v for v in ryad if not v.get('zapas')] or ryad            # настоящая модель главнее коробки
+    """ОДНА модель товара (директор 12.12, владелец TG 5715–5719): принятая человеком, иначе самая новая; промежуточные этапы не показываем.
+    Крашеной нет — последняя достигнутая (форма) с пометкой «брак / не дошёл»: у каждого товара модель с пометкой (TG 5625, приёмка 316)."""
+    vse = po_poryadku(t)
+    vse = [v for v in vse if not v.get('zapas')] or vse              # настоящая модель, даже только форма, главнее коробки
+    ryad = [v for v in vse if not promezhutochnaya(v)] or vse
     return ([v for v in ryad if v['odobrena']] or ryad)[-1:]
 
 
@@ -342,6 +351,8 @@ def vid_tovara(vidimye: list[dict]) -> str:
     if not vidimye:
         return 'net'
     v = vidimye[-1]
+    if promezhutochnaya(v):
+        return 'brak'
     if v['odobrena']:
         return 'ok'
     if v.get('krivo'):
@@ -411,7 +422,7 @@ ATRIBUTY = (S.ATTRS.replace('shadow-intensity="0.6"', 'shadow-intensity="1.4" sh
             + ' auto-rotate auto-rotate-delay="0" rotation-per-second="30deg" camera-orbit="30deg 75deg auto"'
             + ' min-camera-orbit="auto 75deg auto" max-camera-orbit="auto 75deg auto" disable-pan')
 JS = ('<script>var A=' + json.dumps(ATRIBUTY) + ';'
-      'function on(b){if(!b.firstElementChild||b.firstElementChild.tagName!=="MODEL-VIEWER")b.innerHTML=\'<model-viewer src="\'+b.dataset.src+\'" \'+A+\'></model-viewer>\'}'
+      'function on(b){if(!b.firstElementChild||b.firstElementChild.tagName!=="MODEL-VIEWER")b.innerHTML=\'<model-viewer src="\'+(b.dataset.tel&&matchMedia("(max-width:700px)").matches?b.dataset.tel:b.dataset.src)+\'" \'+A+\'></model-viewer>\'}'
       'function off(b){b.textContent="3D-модель загружается…"}'
       'var io=new IntersectionObserver(function(es){es.forEach(function(e){e.isIntersecting?on(e.target):off(e.target)})},{rootMargin:"300px"});'
       'document.querySelectorAll(".mv[data-src]").forEach(function(b){io.observe(b)});'
@@ -458,7 +469,7 @@ def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, ko
     """Шаг «поставить» для ПОКАЗАННОГО файла: низ — по его же вершинам (`ishodnik` — файл без поворота, `kopiya` — копия на странице).
     Угол «перёд к камере» посчитан по сырой модели — обработанной он нужен, только если формовка её не поворачивала (иначе поворот накладывался
     второй раз: шкаф стоял боком и заваленный). Мягкий текстиль и сделанное кодом не поворачиваем."""
-    if v.get('myagkij') or v.get('gruppa') == 'ne3d':
+    if v.get('myagkij') or v.get('gruppa') == 'ne3d' or (obrabotannaya and v.get('poza_formy')):   # поза — из шага forma паспорта
         v.pop('povorot', None)
         v.update(naklon=-1, opora=None, naklon_do=None)
         if kopiya:
@@ -505,14 +516,24 @@ def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool) -> No
     """Копия ОКОНЧАТЕЛЬНОЙ модели (обработанная, если есть, иначе сырая), поставленная на пол; `v['pokaz']` — её путь, `v['krivo']` — стоит криво."""
     v['fajl'] = v.get('fajl') or model_na_stranitsu(v['src'], nomer, v['sha'], out, kesh, szhimat)
     rel2 = v.get('gotovaya_fajl') or ''
-    if v.get('gotovaya'):
-        rel2 = model_na_stranitsu(v['gotovaya'], nomer, K.sha_fayla(v['gotovaya'])[:12], out, kesh, szhimat) or rel2
+    obr = v.get('gotovaya') or (v.get('forma') if v.get('forma') != v.get('src') else '') or ''
+    if obr:
+        rel2 = model_na_stranitsu(obr, nomer, K.sha_fayla(obr)[:12], out, kesh, szhimat) or rel2
     v['gotovaya_fajl'] = rel2
     obrabotannaya = bool(rel2) and os.path.isfile(os.path.join(out, rel2))
     rel = rel2 if obrabotannaya else v['fajl']
     v['pokaz'] = rel
     if rel and os.path.isfile(os.path.join(out, rel)):
-        postavka_versii(v, v.get('gotovaya') if obrabotannaya else v.get('src'), obrabotannaya, os.path.join(out, rel))
+        postavka_versii(v, obr if obrabotannaya else v.get('src'), obrabotannaya, os.path.join(out, rel))
+    v['tel_fajl'] = ''
+    if obrabotannaya and v.get('tel') and os.path.isfile(v['tel']):
+        v['tel_fajl'] = rel2[:-4] + '-tel.glb'
+        dst = os.path.join(out, v['tel_fajl'])
+        if not os.path.exists(dst):
+            shutil.copyfile(v['tel'], dst)
+        NP.postavit(dst, None)
+        if v.get('povorot') is not None:
+            NP.postavit(dst, v['povorot'], NP.vershiny(obr))
     v['krivo'] = (v.get('naklon') or 0) > PS.pravila()['brak_grad'] and v.get('vid') != 'ok' and not v.get('odobrena')
 
 
@@ -542,13 +563,14 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
     if vidimye:
         v = vidimye[-1]
         pochemu = v['pochemu']
+        if promezhutochnaya(v):
+            pochemu = 'Брак / не дошёл: покраски нет.' + (f' Форма: {pochemu}' if v['vid'] == 'brak' else '')
         rel = v.get('pokaz') or ''
-        mv = f'<div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
+        tel = f' data-tel="{v["tel_fajl"]}"' if rel and v.get('tel_fajl') else ''
+        mv = f'<div class=mv data-src="{rel}"{tel}>3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
         glazami = f'<div class=help>проверка: {S.esc(v["proverka"])}</div>' if str(v.get('proverka') or '').startswith('глазами') else ''
         model = f'<div class=ver>{podpis_postavki(v)}{glazami}{mv}</div>'
-    elif t['versii']:
-        pochemu = 'Не дошёл: готова только форма, покраски нет.'
-    slovo = f'{"Брак: " if vid == "brak" else ""}'
+    slovo = 'Брак: ' if vid == 'brak' and not (vidimye and promezhutochnaya(vidimye[-1])) else ''
     return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid, metka)}</div>'
             f'<div class=why>{slovo}{S.esc(pochemu)}</div><div class=pair>{pic}{model}</div></div>')
 
@@ -677,7 +699,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                 v['metka'] = metka_versii(v, k)
             for v in pokazat(t):
                 gotovit(n, v, out, kesh, szhimat and not tolko_novye)
-        metka = lambda n: (pokazat(tovary[n])[-1].get('metka') or '') if pokazat(tovary[n]) and vid_tovara(pokazat(tovary[n])) == 'brak' and not pokazat(tovary[n])[-1].get('krivo') else ''  # noqa: E731
+        metka = lambda n: (pokazat(tovary[n])[-1].get('metka') or '') if pokazat(tovary[n]) and vid_tovara(pokazat(tovary[n])) == 'brak' and not pokazat(tovary[n])[-1].get('krivo') and not promezhutochnaya(pokazat(tovary[n])[-1]) else ''  # noqa: E731
         vidy = {n: vid_tovara(pokazat(t)) for n, t in tovary.items()}
         ryady = sorted(tovary.items(), key=lambda x: (VIDY.index(vidy[x[0]]), imya(x[0]) or x[0]))
         s_modelyu = [(n, t) for n, t in ryady if pokazat(t)]
