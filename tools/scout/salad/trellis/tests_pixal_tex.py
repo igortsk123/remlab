@@ -463,9 +463,18 @@ ok('comfy_tex_overrides: shape_seed 2 — меняются ТОЛЬКО KSampler
 vc = T.parse_tex_variant('fit+m0+r512+q1+w0.5+u1024+h20+e300000+v35+x1')
 ok('токены m/r/q/w/u/h/e/v/x разбираются в comfy_set/fov/stages', vc and vc['comfy_set'] == {'241': {'smooth_iters': 0, 'resolution': 512, 'sign_mode.qef': True, 'band': 0.5}, '94': {'target_resolution': 1024}, '12': {'steps': 20}, '186': {'target_face_count': 300000}}
    and vc['fov'] == 35.0 and vc['stages'] is True)
-ok('токены: неверные значения отвергаются', all(T.parse_tex_variant(x) is None for x in ('fit+m201', 'fit+m-1', 'fit+r500', 'fit+r2048', 'fit+q2', 'fit+w5', 'fit+u1200', 'fit+h0', 'fit+h51', 'fit+e1000', 'fit+v5', 'fit+v91', 'fit+x2', 'fit+rabc')))
+ok('токены: неверные значения отвергаются', all(T.parse_tex_variant(x) is None for x in ('fit+m201', 'fit+m-1', 'fit+r500', 'fit+r2048', 'fit+q2', 'fit+w5', 'fit+u1200', 'fit+h0', 'fit+h51', 'fit+e1000', 'fit+v5', 'fit+v91', 'fit+x3', 'fit+rabc')))
 vj = T.expand_align_jobs([{'job_id': 'a'}], [T.parse_tex_variant('fit+m0')])
 ok('+m0: суффикс в имени всегда и comfy_set едет в задание', vj[0]['job_id'] == 'a-fit-m0' and vj[0]['comfy_set'] == {'241': {'smooth_iters': 0}} and vj[0]['fov'] is None and vj[0]['stages'] is None)
+vx2 = T.parse_tex_variant('fit+x2+m5')
+ok('+x2: только форма (stages + forma_only), +m5 рядом', vx2 and vx2['stages'] is True and vx2['forma_only'] is True and vx2['comfy_set'] == {'241': {'smooth_iters': 5}})
+ok('+x2: forma_only едет в задание, суффикс в имени', T.expand_align_jobs([{'job_id': 'a'}], [vx2])[0]['forma_only'] is True and T.expand_align_jobs([{'job_id': 'a'}], [vx2])[0]['job_id'] == 'a-fit-x2-m5')
+GF = json.loads(json.dumps(W.COMFY_PROMPT))
+W.comfy_add_stages(GF, 'j')
+W.comfy_forma_only(GF)
+ok('forma_only: остаются форма и этапные выходы; узлов текстуры (KSampler 12, VaeDecodeTexture 93) нет, ссылок в пустоту нет, 241 на месте',
+   {'S_sraw', 'S_sremesh', 'S_sdecim', '241', '186', '92'} <= set(GF) and '12' not in GF and '93' not in GF and '322' not in GF
+   and not [1 for k in GF for v in GF[k]['inputs'].values() if isinstance(v, list) and v and v[0] not in GF])
 G3 = json.loads(json.dumps(W.COMFY_PROMPT))
 W.comfy_tex_overrides(G3, {'comfy_set': {'241': {'smooth_iters': 0, 'resolution': 512, 'sign_mode.qef': True}, '94': {'target_resolution': 1024}}}, 0, 1.0)
 ok('comfy_set: меняются ТОЛЬКО RemeshMesh 241 (smooth 0, разрешение 512, qef) и Upsample 94 (1024)', sorted(k for k in G0 if G0[k] != G3[k]) == ['241', '94']

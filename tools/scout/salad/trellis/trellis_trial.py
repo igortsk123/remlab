@@ -401,6 +401,9 @@ def parse_tex_variant(tok: str) -> dict | None:
                 v['fov'] = float(q[1:])
             elif q == 'x1':                                       # промежуточные сетки: после VaeDecodeShapeTrellis · RemeshMesh · DecimateMesh отдельными GLB
                 v['stages'] = True
+            elif q == 'x2':                                       # то же, но ТОЛЬКО форма: узлы текстуры не выполняются (дешевле), итоговый GLB = сырая сетка до Remesh (T-20261212-08, TG 5124)
+                v['stages'] = True
+                v['forma_only'] = True
             else:
                 return None
         except ValueError:
@@ -461,7 +464,7 @@ def supra_options(a) -> dict | None:
 def expand_align_jobs(jobs: list[dict], variants: list[dict]) -> list[dict]:
     """pixal3d-tex: по заданию на каждый вариант; вариантов несколько — id получает суффикс варианта (`…-fit`, `…-fit-g3`); один — id как был, КРОМЕ варианта со сдвигом
     зерна (`+d<N>`, `+t<N>`): его суффикс в имени всегда, иначе повтор записал бы файл поверх прежней формы (приёмка 11.12)."""
-    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if (len(variants) > 1 or v.get('shape_seed') or v.get('tex_seed') or v.get('comfy_set') or v.get('fov') or v.get('stages')) else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'), comfy_set=v.get('comfy_set'), fov=v.get('fov'), stages=v.get('stages'))
+    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if (len(variants) > 1 or v.get('shape_seed') or v.get('tex_seed') or v.get('comfy_set') or v.get('fov') or v.get('stages') or v.get('forma_only')) else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'), comfy_set=v.get('comfy_set'), fov=v.get('fov'), stages=v.get('stages'), forma_only=v.get('forma_only'))
             for j in jobs for v in variants]
 
 
@@ -1171,7 +1174,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     j = pending.pop(0)
                     png = open(os.path.join(a.inputs, f'{j["sku"].replace(":", "_")}.{"hd." if j.get("input") == "hd" else ""}rgba.png'), 'rb').read()
                     pl = {'job_id': j['job_id'], 'image_b64': base64.b64encode(png).decode(), 'pipeline_type': pipeline_type(j['res']), 'seed': j['seed'],
-                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), 'comfy_set': j.get('comfy_set'), 'fov': j.get('fov'), 'stages': j.get('stages'), **(j.get('worker_params') or {}), **mvo, **supo}
+                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), 'comfy_set': j.get('comfy_set'), 'fov': j.get('fov'), 'stages': j.get('stages'), 'forma_only': j.get('forma_only'), **(j.get('worker_params') or {}), **mvo, **supo}
                     c, r, pt = KD.post_job(gw, '/generate', pl, '/job/' + j['job_id'], getattr(a, 'post_timeout', 0), say_fn=say, sleep=sleep)
                     if pt:
                         summary.setdefault('post_timeouts', []).append(pt)

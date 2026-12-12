@@ -1129,6 +1129,19 @@ def comfy_add_stages(api: dict, jid: str) -> None:
         api['S_' + nm] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-stg_{nm}', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['M_' + nm, 0]}}
 
 
+def comfy_forma_only(api: dict) -> None:
+    """T-20261212-08 (TG 5124): только форма — остаются предки этапных выходов `S_*` (после `comfy_add_stages`), остальное (текстура, превью, итоговый Save3DAdvanced) убирается; ComfyUI не считает лишнего."""
+    keep, todo = set(), [k for k in api if k.startswith('S_')]
+    while todo:
+        k = todo.pop()
+        if k in keep:
+            continue
+        keep.add(k)
+        todo += [v[0] for v in api[k]['inputs'].values() if isinstance(v, list) and v and v[0] in api]
+    for k in [k for k in api if k not in keep]:
+        del api[k]
+
+
 class PixalTexBackend:
     """`pixal3d-tex`: форма TRELLIS.2 (готовый GLB, `<job>.mesh.glb`) + краска Pixal3D по одному фото. Грузим ТОЛЬКО то, что нужно покраске: поток краски 1024 и декодер краски из
     `TencentARC/Pixal3D`, кодировщик формы из `microsoft/TRELLIS.2-4B` (у Pixal3D его нет), экстрактор DINOv3 + NAF стадии tex_1024 и MoGe-2 (камера). Потоки формы и структуры не грузятся
@@ -1490,6 +1503,9 @@ class ComfyBackend:
         dump = os.environ.get('PIXTEX_COMFY_DUMP') == '1'
         if dump:                                                              # проба цвета (TG 4378): цвет вокселей (узел 93 → PaintMesh 252 → 282) отдельным GLB; граф шаблона не меняется, только добавлен выход
             api['T9'] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-vox', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['282', 0]}}
+        tex12 = dict(api['12']['inputs'])                                     # текстурный KSampler для отчёта (при `forma_only` узла в графе уже нет)
+        if params.get('forma_only'):
+            comfy_forma_only(api)
         import hashlib
         graph_sha = hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest()
         t = time.time()
@@ -1548,11 +1564,13 @@ class ComfyBackend:
                     dumpres['n93_voxel_colors'] = {'error': 'GLB вокселей не появился'}
             except Exception as e:  # noqa: BLE001
                 dumpres['error'] = f'{type(e).__name__}: {str(e)[:300]}'
+        if params.get('forma_only') and 'sraw' in stage_names:                 # только форма: итоговый файл задания — сырая сетка до Remesh
+            outs = [path[:-4] + '.sraw.glb']
         if not outs:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
         import shutil
         shutil.copyfile(outs[-1], path)
-        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api['12']['inputs']['steps'], 'tex_seed': api['12']['inputs']['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'remesh': {k: api['241']['inputs'].get(k) for k in ('resolution', 'band', 'sign_mode.qef')}, 'up': api['94']['inputs']['target_resolution'], 'variant_files': stage_names, 'fov': params.get('fov'), 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
+        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': tex12['steps'], 'tex_seed': tex12['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'remesh': {k: api['241']['inputs'].get(k) for k in ('resolution', 'band', 'sign_mode.qef')}, 'up': api['94']['inputs']['target_resolution'], 'variant_files': stage_names, 'fov': params.get('fov'), 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
                 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
 
     def on_error(self, e: BaseException) -> dict:
