@@ -76,6 +76,10 @@ jobs:
       - name: BUILD_INFO из образа (версии и коммиты расширений)
         run: docker run --rm --entrypoint cat "$PRIMARY" /opt/BUILD_INFO_PIXAL3D_BW.txt
 
+      - name: Проверка весов БЕЗ СЕТИ (docker run --network none; до публикации — неполный образ не уйдёт)
+        run: |
+          docker run --rm --network none --entrypoint python3 -e HF_HUB_OFFLINE=1 "$PRIMARY" -c "import os,sys; from huggingface_hub import hf_hub_download as d; L=(('Comfy-Org/Pixal3D','vae/trellis_2_texture_vae_bf16.safetensors'),('Comfy-Org/Pixal3D','vae/trellis_2_shape_vae_bf16.safetensors'),('Comfy-Org/Pixal3D','clip_vision/dino_v3_L_naf_fp32.safetensors'),('Comfy-Org/MoGe','geometry_estimation/moge_2_vitl_normal_fp16.safetensors'),('Comfy-Org/BiRefNet','background_removal/birefnet.safetensors'),('Comfy-Org/Pixal3D','diffusion_models/pixal3d_int8_convrot.safetensors'),('Comfy-Org/TRELLIS.2','diffusion_models/trellis_2_int8_convrot.safetensors')); miss=[f for r,f in L if not os.path.getsize(d(r,f,local_files_only=True))>0]; tot=sum(os.path.getsize(d(r,f,local_files_only=True)) for r,f in L); print('без сети: файлов',len(L),'нет:',miss,'всего ГиБ',round(tot/2**30,2)); sys.exit(1 if (miss or tot<13.5*2**30) else 0)"
+
       - name: Публикация в GHCR (основной адрес, при отказе — запасной)
         id: push
         run: |
@@ -94,8 +98,8 @@ jobs:
             echo "### Образ пути С Pixal3D (5090) С ВЕСАМИ int8 ВНУТРИ"
             echo "- адрес: \`$TARGET\`"
             echo "- digest: \`$DIGEST\`"
-            echo "- сжатый размер в реестре: **${GB} ГБ** (лимит Salad 35, наш порог 30)"
+            echo "- сжатый размер в реестре: **${GB} ГБ** (лимит Salad 35, наш порог 28)"
             echo "- коммит: \`${GITHUB_SHA}\`"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
-          python3 -c "import sys; sys.exit(1 if $COMPRESSED/2**30 > 30 else 0)" || { echo "::error::образ больше 30 ГБ"; exit 1; }
+          python3 -c "import sys; sys.exit(1 if $COMPRESSED/2**30 > 28 else 0)" || { echo "::error::образ больше 28 ГиБ сжатого (гейт плана; предел Salad 35)"; exit 1; }
