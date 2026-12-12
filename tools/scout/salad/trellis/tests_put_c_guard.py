@@ -152,5 +152,14 @@ ok('ключ «1:9» из inputs и «1_9@r2» из списка — один т
 k4, r4 = T.drop_no_3d_skus(['1_9'], {'1:9': {}}, {'1:9': {'role': 'картина'}}, lambda s: None)
 ok('роль только в наборе под другим видом ключа — находится (картина отсеяна)', k4 == [] and r4['no_3d_skipped'] == 1, (k4, r4))
 
+print('[5] конвейер 3: режим comfy-vbmv (TG 5491/5495)')
+V = ['PIXTEX_SHAPE_FROM=comfy-vbmv']
+ok('comfy-vbmv с --shape-dir и графом воркера по правилу → пускает', T.put_c_guard(ns(model='pixal3d-tex', shape_dir='/x', worker_env=V), {}, R) is None, T.put_c_guard(ns(model='pixal3d-tex', shape_dir='/x', worker_env=V), {}, R))
+ok('без --shape-dir → отказ', 'shape-dir' in (T.put_c_guard(ns(model='pixal3d-tex', worker_env=V), {}, R) or ''), None)
+ok('с --tex-align → отказ', T.put_c_guard(ns(model='pixal3d-tex', shape_dir='/x', tex_align='fit', worker_env=V), {}, R) is not None, None)
+ok('граф не тот (другая сумма в правиле) → отказ', 'не совпадает' in (T.put_c_guard(ns(model='pixal3d-tex', shape_dir='/x', worker_env=V), {}, dict(R, vbmv_sha256_kanon='0' * 64)) or ''), None)
+ok('версия узлов не та → отказ', 'версия' in (T.put_c_guard(ns(model='pixal3d-tex', shape_dir='/x', worker_env=V), {}, dict(R, vbmv_ext_ref='0' * 40)) or ''), None)
+ok('после comfy-vbmv задан другой режим (действует последнее) → отказ', T.put_c_guard(ns(model='pixal3d-tex', shape_dir='/x', worker_env=V + ['PIXTEX_SHAPE_FROM=ours']), {}, R) is not None, None)
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

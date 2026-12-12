@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import time
 import types
 import urllib.request
@@ -191,6 +192,31 @@ ok('d3from512: каскад автора 512 → 1024', api2['D3Cond']['inputs']
 ok('пропавший файл не роняет задание и назван в ответе', 'c-d3d' not in res2['variant_files'] and res2['d3d']['mesh_lost'] == ['c-d3d'], res2.get('d3d'))
 api3, res3, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'rgb': True}})
 ok('d3rgb (проба E): вместо нормалей — сама вырезка 302, узла MoGeRender нет', api3['D3Cond']['inputs']['front_image'] == ['302', 0] and 'D3Nrm' not in api3 and res3['d3d']['cond'] == 'rgb')
+jobs_dir = W.JOBS_DIR
+with tempfile.TemporaryDirectory() as jd:
+    W.JOBS_DIR = jd
+    with open(os.path.join(jd, 't1.ref.png'), 'wb') as f:
+        f.write(b'ref-png')
+    api4, res4, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'ref_image': True, 'd3d': {'ref': 'lotus'}})
+W.JOBS_DIR = jobs_dir
+ok('d3ref: образец Direct3D — своя картинка (LoadImage), не нормали и не вырезка; маска по кадру 302 прежняя',
+   api4['D3Cond']['inputs']['front_image'] == ['D3Ref', 0] and api4['D3Ref']['class_type'] == 'LoadImage' and api4['D3Ref']['inputs']['image'].startswith('ref_')
+   and 'D3Nrm' not in api4 and api4['D3Mask']['inputs']['image'] == ['302', 0] and res4['d3d']['cond'] == 'ref:lotus', res4.get('d3d'))
+try:
+    run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'ref': 'lotus'}})
+    ok('d3ref без картинки задания — отказ', False)
+except ValueError as e:
+    ok('d3ref без картинки задания — отказ', 'd3ref' in str(e), str(e))
+ref_variant = T.parse_tex_variant('fit+d3ext+d3from512+d3refgptn')
+ok('токен d3ref<имя> разобран; пустое имя и чужие знаки — отказ', ref_variant['d3d'] == {'ext': True, 'from512': True, 'ref': 'gptn'}
+   and T.parse_tex_variant('fit+d3ref') is None and T.parse_tex_variant('fit+d3ref../x') is None, ref_variant)
+with tempfile.TemporaryDirectory() as rd:
+    before = T.d3d_ref_missing(rd, ['1:2'], [ref_variant])
+    with open(os.path.join(rd, '1_2.gptn.ref.png'), 'wb') as f:
+        f.write(b'abc')
+    ok('нет файла образца — названо до группы; есть — уходит в задание', len(before) == 1 and T.d3d_ref_missing(rd, ['1:2'], [ref_variant]) == []
+       and T.d3d_ref_missing(None, ['1:2'], [ref_variant]) != [] and T.d3d_ref_payload(rd, {'sku': '1:2', 'd3d': ref_variant['d3d']}) == {'ref_image_b64': 'YWJj'}
+       and T.d3d_ref_payload(rd, {'sku': '1:2'}) == {}, before)
 for bad_params, text in (({'align': 'official'}, 'только вариант fit'), ({'d3d': {'res': 2048}}, '1024 или 1536')):
     try:
         run_job(W.ComfyD3DBackend, dict(job_id='t1', **bad_params))
@@ -271,6 +297,74 @@ with tempfile.TemporaryDirectory() as d:
     a = types.SimpleNamespace(model='pixal3d-tex', shape_dir=None, tex_align=None, worker_env=D3D_ENV)
     ok('в пробе граф-шаблон тоже обязан совпадать', 'не совпадает' in (T.put_c_guard(a, {}, None, w) or ''), T.put_c_guard(a, {}, None, w))
 ok('сверка итога считает пробу «не по шаблону»', len(T.put_c_summary_errors({'jobs': [{'sku': 'a', 'status': 'done', 'metrics': {'mode': 'comfy_d3d'}}]})) == 1)
+
+print('[5] конвейер 3 (T-20261212-18): уточнение внешней сетки и совмещение с фото')
+tok = T.parse_tex_variant('fit+d3ext+d3from512+d3rgb')
+ok('токен d3ext — внешняя сетка', bool(tok) and tok['d3d'] == {'ext': True, 'from512': True, 'rgb': True}, tok)
+with tempfile.TemporaryDirectory() as jd:
+    old_jobs, W.JOBS_DIR = W.JOBS_DIR, jd
+    try:
+        with open(os.path.join(jd, 'e1.mesh.glb'), 'w') as fh:
+            fh.write('mesh')
+        d3x = {'ext': True, 'from512': True, 'rgb': True}
+        api, res, _glb, _files = run_job(W.ComfyD3DBackend, {'job_id': 'e1', 'align': 'fit', 'texture_mesh': True, 'd3d': d3x})
+        kinds = [n['class_type'] for n in api.values()]
+        ok('сохраняется один файл — уточнённая сетка', kinds.count('Save3DAdvanced') == 1 and api['EXTs']['inputs']['filename_prefix'] == '3d/e1-ext', kinds.count('Save3DAdvanced'))
+        ok('Direct3D читает чужую сетку из файла', api['D3Cond']['inputs']['mesh'] == ['EXT2', 0] and api['EXT1']['inputs']['model_file'] == '3d/e1.glb')
+        ok('вход картинки — вырезка (RGB, рецепт §3)', api['D3Cond']['inputs']['front_image'] == ['302', 0] and 'D3Nrm' not in api)
+        unets = sorted(n['inputs']['unet_name'] for n in api.values() if n['class_type'] == 'UNETLoader')
+        ok('из моделей грузится только Direct3D 512 → 1024', unets == ['direct3d_v3_1024_int8_convrot.safetensors', 'direct3d_v3_512_int8_convrot.safetensors'], unets)
+        ok('формы и краски шаблона в графе нет', not ({'92', '93', '322', '23', '18', '3', '12'} & set(api)), sorted({'92', '93', '322', '23', '18', '3', '12'} & set(api)))
+        ok('все ссылки графа ведут на существующие узлы', all(v[0] in api for n in api.values() for v in n['inputs'].values() if isinstance(v, list)))
+        ok('ответ: режим comfy_d3d_ext', res['mode'] == 'comfy_d3d_ext' and res['variant_files'] == [], res.get('mode'))
+        try:
+            run_job(W.ComfyD3DBackend, {'job_id': 'e2', 'align': 'fit', 'd3d': d3x})
+            ok('d3ext без формы → отказ', False)
+        except ValueError:
+            ok('d3ext без формы → отказ', True)
+    finally:
+        W.JOBS_DIR = old_jobs
+
+import numpy as np  # noqa: E402
+import trimesh  # noqa: E402
+import shape_align as SA  # noqa: E402
+# несимметричная форма: брус и куб на одном его краю
+shape = trimesh.util.concatenate([trimesh.creation.box((1.0, 0.4, 0.3)), trimesh.creation.box((0.3, 0.4, 0.3), trimesh.transformations.translation_matrix((0.35, 0.4, 0.0)))])
+shape = shape.subdivide().subdivide()
+dist = float(0.5 / np.tan(SA.FOV_RAD / 2))
+cube, _c, _s, _R = W.to_cube(shape.vertices, 90.0, 0.0)
+u, v, _d = W.project_cube(cube, SA.FOV_RAD, dist, 1.3)
+mask = W.surface_mask(u, v, shape.faces, 512)
+rgba = Image.fromarray(np.dstack([np.full(mask.shape + (3,), 120, np.uint8), (mask * 255).astype(np.uint8)]), 'RGBA')
+turned, pose = SA.align(shape, rgba)
+ok('поза найдена: поворот 90° и силуэт совпал', turned is not None and abs(((pose['yaw_deg'] - 90) + 180) % 360 - 180) <= 6 and pose['iou'] > 0.85, (pose['yaw_deg'], pose['iou']))
+back = SA.restore(turned, pose)
+ok('возврат в свои оси — вершины на месте', float(np.abs(np.asarray(back.vertices) - np.asarray(shape.vertices)).max()) < 1e-6)
+thin = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
+thin.paste((10, 10, 10, 255), (124, 8, 132, 248))
+cube = W.to_cube(np.asarray(shape.vertices), 16.0, 8.0)[0]     # фото под углом: поворот и наклон вместе (тумба Дигарс: пошаговый поиск оставлял «в лоб»)
+u, v, _d = W.project_cube(cube, SA.FOV_RAD, dist, 1.3)
+mask = W.surface_mask(u, v, shape.faces, 512) > 0
+slant = Image.fromarray(np.dstack([np.full(mask.shape + (3,), 120, np.uint8), (mask * 255).astype(np.uint8)]), 'RGBA')
+_t, p16 = SA.align(shape, slant)
+ok('фото под углом 16°/8° — поза найдена', abs(p16['yaw_deg'] - 16) <= 5 and abs(p16['pitch_deg'] - 8) <= 5, (p16['yaw_deg'], p16['pitch_deg'], p16['iou'], p16['iou_stepwise']))
+none, bad_pose = SA.align(shape, thin)
+ok('силуэт не совпал → сетка не отдаётся', none is None and bad_pose['iou'] < W.MIN_FIT_IOU, bad_pose['iou'])
+
+# comfy-vbmv (TG 5495): граф файла владельца поверх готовой сетки
+g = W.comfy_vbmv_graph('j1')
+links = [v for n in g.values() for v in n['inputs'].values() if isinstance(v, list)]
+ok('vbmv: все связи графа ведут к существующим узлам', links and all(x[0] in g for x in links), [x for x in links if x[0] not in g])
+ok('vbmv: сетка задания и фото — входы графа', g['10']['inputs']['glb_path'] == 'j1.glb' and g['14']['inputs']['image'] == 'in_j1.png')
+ok('vbmv: значения файла владельца', (g['27']['inputs']['seed'], g['27']['inputs']['texture_steps'], g['27']['inputs']['resolution'], g['27']['inputs']['texture_size']) == (12345, 12, 1024, 2048))
+os.environ.update(MODEL='pixal3d-tex', PIXTEX_SHAPE_FROM='comfy-vbmv')
+ok('vbmv: режим выбирается переменной', type(W.backend()).__name__ == 'ComfyVBBackend')
+_ext = tempfile.mkdtemp()
+open(os.path.join(_ext, 'nodes.py'), 'w', encoding='utf-8').write('    sparseconfig.set_attn_backend(sparse_backend)\n')
+W.patch_vbmv_sdpa(_ext)
+ok('vbmv: разреженное внимание — sdpa, не xformers', open(os.path.join(_ext, 'nodes.py'), encoding='utf-8').read() == "    sparseconfig.set_attn_backend('sdpa')\n")
+for k in ('MODEL', 'PIXTEX_SHAPE_FROM'):
+    os.environ.pop(k, None)
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

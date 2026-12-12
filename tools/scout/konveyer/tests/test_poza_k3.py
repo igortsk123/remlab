@@ -1,0 +1,205 @@
+"""Конвейер 3: доворот под камеру фото, обратный доворот в комнату и порог совмещения (TG 5597/5602). Без сети и денег."""
+import json
+import os
+import types
+
+import numpy as np
+import pytest
+
+pytest.importorskip('cv2')
+pytest.importorskip('scipy')
+
+from tools.scout.konveyer import povtor  # noqa: E402
+from tools.scout.konveyer import poza_k3 as Z  # noqa: E402
+from tools.scout.konveyer import shag_gen_k3 as G  # noqa: E402
+
+
+def _telo():
+    """Несимметричная «тумба»: корпус, полка сверху слева и ножка спереди справа."""
+    P, _ = Z._libs()
+    chasti = [((1.4, 0.45, 0.4), (0.0, 0.3, 0.0)), ((0.4, 0.15, 0.4), (-0.5, 0.6, 0.0)), ((0.08, 0.1, 0.08), (0.6, 0.03, 0.16)), ((0.08, 0.1, 0.08), (-0.6, 0.03, -0.16))]
+    V, F, n = [], [], 0
+    for razmer, centr in chasti:
+        v, f = P._box(np.array(razmer))
+        v = v - (v.min(0) + v.max(0)) / 2 + np.array(centr)
+        V.append(v)
+        F.append(f + n)
+        n += len(v)
+    return np.vstack(V), np.vstack(F)
+
+
+def _foto(path, V, F, az, el):
+    """Вырезка «фото»: силуэт тела, снятого камерой (азимут, высота)."""
+    import cv2
+    from PIL import Image
+    W = V @ Z.povorot(az, el).T
+    xy = np.stack([W[:, 0], -W[:, 1]], 1)
+    xy -= xy.min(0)
+    pts = np.round((xy * 380 / xy.max() + 10) * 16).astype(np.int32)[F]
+    m = np.zeros((400, 400), np.uint8)
+    for t in pts:
+        cv2.fillConvexPoly(m, t, 255, lineType=cv2.LINE_8, shift=4)
+    Image.fromarray(np.dstack([m, m, m, m])).save(path)
+
+
+def test_povorot_stavit_kameru_speredi():
+    az, el = np.radians(-18), np.radians(7)
+    kamera = np.array([np.cos(el) * np.sin(az), np.sin(el), np.cos(el) * np.cos(az)])
+    assert np.allclose(kamera @ Z.povorot(-18, 7).T, [0, 0, 1], atol=1e-9)
+
+
+def test_pod_kameru_i_obratno(tmp_path):
+    P, _ = Z._libs()
+    V, F = _telo()
+    forma, rgba = str(tmp_path / 'rovno.glb'), str(tmp_path / 'foto.png')
+    P._glb(forma, V, F)
+    _foto(rgba, V, F, -16, 8)
+    poza = Z.pod_kameru(forma, rgba, str(tmp_path / 'kamera.glb'))
+    assert abs(poza['az'] + 16) <= 3 and abs(poza['el'] - 8) <= 3, poza
+    assert poza['godna'] and poza['iou'] > 0.95 > poza['iou_rovno'], poza
+    # «покраска» вернула сетку в других осях и масштабе — в комнате она всё равно ровная
+    pokr = str(tmp_path / 'pokr.glb')
+    P.bake(str(tmp_path / 'kamera.glb'), pokr, np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float) * 1.3, [0.2, 0.1, -0.3])
+    r = Z.v_komnatu(pokr, str(tmp_path / 'kamera.glb'), str(tmp_path / 'komnata.glb'))
+    assert r['ok'], r
+    _, A, _ = Z.chitat(str(tmp_path / 'komnata.glb'), str(tmp_path))
+    ga, gv = A.max(0) - A.min(0), V.max(0) - V.min(0)
+    assert np.allclose(ga / ga.max(), gv / gv.max(), atol=0.01), (ga, gv)
+    assert abs(A[:, 1].min()) < 1e-5
+
+
+def test_porog_sovmeshcheniya_brak_i_kod(tmp_path):
+    forma = tmp_path / 'forma.glb'
+    forma.write_bytes(b'x')
+    (tmp_path / 'forma.glb.poza.json').write_text(json.dumps({'az': 0, 'el': 0, 'iou': 0.87, 'iou_rovno': 0.87}), encoding='utf-8')
+    nomer = '1:2'
+    r = G.run(types.SimpleNamespace(nomer=nomer), types.SimpleNamespace(dop={'k3_forma': {nomer: str(forma)}}))
+    assert r.status == 'ne_proshla' and r.chisla['iou_sovmeshcheniya'] == 0.87 and r.chisla['iou_porog'] == 0.90
+    assert povtor.PRICHINY['sovmeshchenie']['shag'] == 'gen'
+    assert any(s in r.prichina.lower() for s in povtor.PRICHINY['sovmeshchenie']['slova'])
+
+
+def _fake_tovar(tmp_path, nomer):
+    papka = tmp_path / nomer.replace(':', '_')
+    papka.mkdir()
+    (papka / 'rgba.png').write_bytes(b'png')
+    return types.SimpleNamespace(nomer=nomer, papka=str(papka), fayl=lambda imya: str(papka / 'rgba.png'),
+                                 novyj_put=lambda imya: str(papka / 'gen' / 'syroy.glb'))
+
+
+def test_paket_odin_zapusk_pokraski_i_gasim_tolko_vzyatuyu(tmp_path, monkeypatch):
+    """Два годных товара — один запуск покраски на оба; брак по порогу в покраску не идёт; гасится только взятая этим запуском группа."""
+    komandy = []
+
+    def zapusk(cmd, log, env, cwd):
+        komandy.append(cmd)
+        if '--stop-only' not in cmd:
+            out = cmd[cmd.index('--out') + 1]
+            os.makedirs(out, exist_ok=True)
+            for k in cmd[cmd.index('--skus') + 1:cmd.index('--suffix')]:
+                open(os.path.join(out, k.replace(':', '_', 1) + '-1024-43-0-tex.glb'), 'wb').write(b'g')
+            with open(log, 'a', encoding='utf-8') as f:
+                f.write('группа trial-chuzhaya занята\nготовая группа trial-moya: взята под замок, окружение переписано\n')
+        return 0
+
+    def v_komnatu(pokr, forma, dst):
+        open(dst, 'wb').write(b'k')
+        return {'ok': True, 'nevyazka': 0.001}
+
+    monkeypatch.setattr(Z, 'v_komnatu', v_komnatu)
+    vyr = tmp_path / 'vyr'
+    vyr.mkdir()
+    nomera = ['1:11', '1:22', '1:33']
+    (vyr / 'inputs.json').write_text(json.dumps({n: {'role': 'tumba'} for n in nomera}), encoding='utf-8')
+    formy = {}
+    for n, iou in zip(nomera, (0.95, 0.96, 0.87)):
+        p = tmp_path / (n.replace(':', '_') + '-1024-43-0.clean.glb')
+        p.write_bytes(b'f')
+        (tmp_path / (p.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, 'iou': iou}), encoding='utf-8')
+        formy[n] = str(p)
+    kontekst = types.SimpleNamespace(dop={'zapusk': zapusk, 'k3_forma': formy, 'vyrezki': str(vyr)}, papka_progona=str(tmp_path / 'progon'), ostatok=lambda: 1.0)
+    rez = G.run_paket([_fake_tovar(tmp_path, n) for n in nomera], kontekst)
+    assert [rez[n].status for n in nomera] == ['proshla', 'proshla', 'ne_proshla']
+    zapuski = [c for c in komandy if '--stop-only' not in c]
+    gashenie = [c for c in komandy if '--stop-only' in c]
+    assert rez['1:33'].vyhod['glb_syroy'].endswith('syroy.glb') and 'без покраски' in rez['1:33'].pasport['gen']['vetka']   # брак — модель с пометкой
+    assert len(zapuski) == 1 and '--apply' in zapuski[0] and zapuski[0][zapuski[0].index('--skus') + 1:zapuski[0].index('--suffix')] == nomera[:2]
+    assert 'PIXTEX_SHAPE_FROM=comfy-vbmv' in zapuski[0]
+    assert [c[c.index('--reuse', c.index('--stop-only')) + 1] for c in gashenie] == ['trial-moya'] and '--shape-dir' in gashenie[0]
+    # повтор того же прогона: покрашенное берётся с диска, машина не запускается
+    komandy.clear()
+    tovary = [types.SimpleNamespace(nomer=n, papka=str(tmp_path / n.replace(':', '_')), fayl=lambda imya: 'x', novyj_put=lambda imya, n=n: str(tmp_path / n.replace(':', '_') / 'gen' / 'syroy.glb'))
+              for n in nomera[:2]]
+    assert [r.status for r in G.run_paket(tovary, kontekst).values()] == ['proshla', 'proshla'] and komandy == []
+
+
+def test_peredelka_berjot_novoe_zerno_i_ne_berjot_staruyu_formu(tmp_path):
+    """Зерно +1 (povtor.py): своё зерно и своя папка; форма первой попытки и заготовки из dop не берутся."""
+    staraya = tmp_path / 'k3-forma' / 'out-a'
+    staraya.mkdir(parents=True)
+    (staraya / '1_11-1024-42-0.glb').write_bytes(b'a')
+    kontekst = types.SimpleNamespace(papka_progona=str(tmp_path), dop={'k3_formy_hy': str(tmp_path / 'k3-forma')})
+    assert G._variant(types.SimpleNamespace()) == (42, '')
+    seed, var = G._variant(types.SimpleNamespace(popytka={'seed_formy_plus': 1}))
+    assert (seed, var) == (43, 'z43f0')
+    assert G._gotovaya_forma_hy(kontekst, '1_11').endswith('1_11-1024-42-0.glb')
+    assert G._gotovaya_forma_hy(kontekst, '1_11', var) is None
+    novaya = tmp_path / 'k3-forma' / var / 'out-b'
+    novaya.mkdir(parents=True)
+    (novaya / '1_11-1024-43-0.glb').write_bytes(b'b')
+    assert G._gotovaya_forma_hy(kontekst, '1_11', var).endswith('1_11-1024-43-0.glb')
+
+
+def test_pered_generatora_ne_razvorachivaetsya():
+    """Поза 18° оставляет перёд к камере; разворот постановки на 180° распознаётся и снимается."""
+    a = np.radians(18.0)
+    poza = [[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]]
+    krugom = [[-1, 0, 0], [0, 1, 0], [0, 0, -1]]
+    assert not G._pered_otvernut(poza)
+    assert G._pered_otvernut(poza, krugom)
+    V = np.array([[0.0, 0.0, 0.0], [2.0, 1.0, 4.0], [0.5, 0.0, 3.0]])
+    W = G._na_180(V)
+    assert np.allclose(W[2], [1.5, 0.0, 1.0]) and np.allclose(G._na_180(W), V)
+
+
+def test_stranica_pokazyvaet_sovpadenie_s_foto():
+    from tools.scout.konveyer import stranica as S
+    z = {'imya': 'gen', 'status': 'ne_proshla', 'prichina': 'совмещение формы с фото: IoU 87 % < 90 %', 'chisla': {'iou_sovmeshcheniya': 0.87, 'iou_porog': 0.9}}
+    d = {'shagi': [z], 'itog': {'status': 'brak'}, 'popytki': []}
+    assert S.razobrat(d, 'тв-тумба') == ('forma', 'Брак: форма не совпала с фото — не красили.')
+    assert '87 %' in S.stroka_sovmeshcheniya(d) and '90 %' in S.stroka_sovmeshcheniya(d)
+    assert S.stroka_sovmeshcheniya({'shagi': []}) == ''
+
+
+def test_porcii_po_mashinam_ne_melche_chetyreh():
+    assert [len(p) for p in G._porcii(list(range(73)), 3)] == [25, 24, 24]
+    assert [len(p) for p in G._porcii(list(range(5)), 3)] == [5] and G._porcii([], 3) == []
+
+
+def test_sboj_posle_formy_i_vozvrata_dayot_model(tmp_path, monkeypatch):
+    from tools.scout.konveyer import shag_gen_k3 as S
+
+    class Tovar:
+        nomer = 'd:1'
+
+        def novyj_put(self, imya):
+            return str(tmp_path / 'out' / f'{imya}.glb')
+
+    hy = tmp_path / 'hy.glb'
+    hy.write_bytes(b'forma')
+    x = {'tovar': Tovar(), 'nomer': 'd:1', 'k': 'd_1', 'dollary': 0.0, 'forma': None, 'hy': str(hy), 'seed': 42, 'var': ''}
+
+    def upal(kontekst, x):
+        raise RuntimeError('упал')
+
+    monkeypatch.setattr(S, '_ustavit', upal)
+    r = S._odna_poza(None, x)
+    assert r.status == 'ne_provereno'                                   # сбой кода — не брак, повтор пересчитает
+    assert open(r.vyhod['glb_syroy'], 'rb').read() == b'forma' and r.pasport['gen']['seed'] == 42
+
+    monkeypatch.setattr(S, '_porog', lambda forma: ({}, None))
+    monkeypatch.setattr(S.Z, 'v_komnatu', lambda *a: {'ok': False, 'prichina': 'оси не сошлись'})
+    x.update(forma=str(hy), pokr=str(hy))
+    r = S._v_komnatu(x)
+    assert r.status == 'ne_proshla' and 'оси не сошлись' in r.prichina and 'без краски' in r.prichina
+    assert open(r.vyhod['glb_syroy'], 'rb').read() == b'forma'
