@@ -1,0 +1,91 @@
+"""Шаг `forma` с ОБЩЕЙ постановкой (`postanovka.py`, a1): модель есть всегда, приговор — пометкой (владелец 12.12 TG 5646, конвейер 2, T-20261212-12).
+
+Покрашенная сырая сетка → постановка (низ, поворот, перёд по фото, мерки, опоры) → размер по карточке → `glb_forma`. Брак и «не проверено» товар не останавливают:
+файл пишется при любом исходе, статус `proshla` только у годной без замечаний; иначе `ne_proshla` с причиной, начинающейся с «брак», «решает глаз» или «не проверено»
+(договор запрещает файл при `ne_provereno`). Порядок шагов с таким правилом — `shagi-k2.json` (`ostanovka_posle_otkaza: false`). Деньги 0.
+"""
+import json
+import os
+import shutil
+import tempfile
+import time
+
+import numpy as np
+
+from . import kodom as KD
+from . import kontrakt as K
+from . import postanovka as PS
+from . import shag_forma as F
+
+
+def vneshnij_vhod(tovar, kontekst) -> dict:
+    return {**F.vneshnij_vhod(tovar, kontekst), 'postanovka': K.sha_fayla(PS.__file__)}
+
+
+def masshtaby(gabarit_m, card_sm) -> list:
+    """Растяжка по осям Ш, В, Г до карточки; нет числа в карточке — среднее геометрическое остальных; нет ни одного — 1."""
+    s = [(c / 100.0 / max(float(g), 1e-9)) if c else None for g, c in zip(gabarit_m, card_sm or [None] * 3)]
+    est = [x for x in s if x]
+    sr = float(np.exp(np.log(est).mean())) if est else 1.0
+    return [x or sr for x in s]
+
+
+def prigovor(h: dict) -> tuple[str, str]:
+    """Итог постановки → (полоса, причина для паспорта)."""
+    if h['status'] == 'brak':
+        return 'brak', 'брак: ' + '; '.join(f'{p["kod"]}: {p["tekst"]}' for p in h['prichiny'])
+    if h.get('ne_provereno'):
+        return 'ne_provereno', 'не проверено: ' + '; '.join(h['ne_provereno'])
+    if h.get('glazom'):
+        return 'glazom', 'решает глаз: ' + '; '.join(str(x[1] if isinstance(x, (list, tuple)) else x) for x in h['glazom'])
+    return 'godna', ''
+
+
+def postavit(glb_syroy: str, dst: str, h: dict, card_sm) -> dict:
+    """Впечатать поворот постановки (нет его — сетка как есть) и размер карточки в покрашенную сетку; низ на y = 0, центр по x и z. → числа."""
+    _, _, P = PS._libs()
+    import mesh_rovno_razmer as RR
+    M = np.asarray(h['M'], float) if h.get('M') is not None else np.eye(3)
+    with tempfile.TemporaryDirectory(prefix='forma-post-') as td:
+        flat, _cut = RR.flatten(glb_syroy, td)
+        V = np.asarray(P.load(flat)[0], float) @ M.T
+        s = masshtaby(V.max(0) - V.min(0), card_sm)
+        M2 = np.diag(s) @ M
+        V2 = V * s
+        sdvig = -np.array([(V2[:, 0].min() + V2[:, 0].max()) / 2, V2[:, 1].min(), (V2[:, 2].min() + V2[:, 2].max()) / 2])
+        tmp = os.path.join(td, 'glb_forma.glb')
+        P.bake(flat, tmp, M2, sdvig)
+        shutil.copyfile(tmp, dst)
+    sr = float(np.exp(np.log(s).mean()))
+    return {'povernuto_postanovkoj': h.get('M') is not None, 'gabarit_sm': [round(float(x) * 100, 1) for x in V2.max(0) - V2.min(0)],
+            'rastyazhka_osi_pct': [round(100 * (x / sr - 1), 1) for x in s]}
+
+
+def run(tovar, kontekst):
+    t0 = time.time()
+    if KD.est(tovar):
+        return KD.propustit(tovar, 'glb_syroy', 'glb_forma', 'форма')
+    R = F._rules(kontekst)
+    kar = F.kartochka(tovar, kontekst)
+    if any(w == (kar['role'] or '').lower() for w in R['ploskie_roli']):
+        return K.ne_primenyaetsya(f'{kar["role"]}: плоскость с фото, не меш — делается кодом', vremya_s=round(time.time() - t0, 2))
+    src, rgba = tovar.fayl('glb_syroy'), tovar.fayl('rgba')
+    card = kar.get('card_cm')
+    kar['params'] = kar.get('params') or (F._fake_params(card) if card and all(card) else {})
+    try:
+        h = PS.postanovka(src, rgba, kar)
+    except Exception as e:  # noqa: BLE001 — сбой нашей постановки не брак товара и не повод остаться без модели
+        h = {'status': 'ne_provereno', 'ne_provereno': [f'постановка упала: {type(e).__name__}: {str(e)[:120]}'], 'prichiny': []}
+    polosa, why = prigovor(h)
+    if not card:
+        polosa, why = ('brak' if polosa == 'brak' else 'ne_provereno'), (why or 'не проверено') + '; нет размеров карточки'
+    dst = tovar.novyj_put('glb_forma')
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    chisla = {'polosa': polosa, 'karta_sm': card, 'rol': kar['role'], 'prichiny_kody': sorted({p['kod'] for p in h.get('prichiny') or []}),
+              'zametki': h.get('zametki') or [], 'shagi_postanovki': h.get('shagi') or {}}
+    try:
+        chisla.update(postavit(src, dst, h, card))
+    except Exception as e:  # noqa: BLE001
+        return K.ne_provereno(f'сырой файл не поставлен: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 2))
+    return K.Rezultat(status='proshla' if polosa == 'godna' else 'ne_proshla', prichina=why[:600], vyhod={'glb_forma': dst},
+                      chisla=json.loads(json.dumps(chisla, ensure_ascii=False, default=str)), vremya_s=round(time.time() - t0, 2))

@@ -188,7 +188,7 @@ def razobrat_shag(imya: str, cfg: dict, podmena: dict | None = None) -> dict:
     """Всё о шаге для одного круга: функция, версия, внешний вход, пакетный вход `run_paket` (необязателен; подмена — 4-й элемент кортежа)."""
     sh = cfg['shagi'][imya]
     f, versiya, net = najti_shag(imya, sh, podmena)
-    f_vnesh = f_paket = bez = None
+    f_vnesh = f_paket = bez = gotovo = None
     if f is not None:
         if podmena and imya in podmena:
             p = podmena[imya]
@@ -199,14 +199,15 @@ def razobrat_shag(imya: str, cfg: dict, podmena: dict | None = None) -> dict:
             f_vnesh = getattr(mod, 'vneshnij_vhod', None) if mod else None
             f_paket = getattr(mod, 'run_paket', None) if mod else None
             bez = getattr(mod, 'bez_mashiny', None) if mod else None
+            gotovo = getattr(mod, 'gotovo_bez_mashiny', None) if mod else None
         if not callable(f_paket):
             f_paket = None
-    return {'imya': imya, 'sh': sh, 'f': f, 'versiya': versiya, 'net': net, 'f_vnesh': f_vnesh, 'f_paket': f_paket, 'bez': bez}
+    return {'imya': imya, 'sh': sh, 'f': f, 'versiya': versiya, 'net': net, 'f_vnesh': f_vnesh, 'f_paket': f_paket, 'bez': bez, 'gotovo': gotovo}
 
 
-def nuzhna_mashina(R: dict, tovar: K.Tovar) -> bool:
-    """Шаг с машиной в shagi.json, но модуль сам говорит, что этому товару она не нужна (`bez_mashiny`: модель из кода)."""
-    return bool(R['sh'].get('mashina')) and not (R.get('bez') and R['bez'](tovar))
+def nuzhna_mashina(R: dict, tovar: K.Tovar, kontekst: K.Kontekst | None = None) -> bool:
+    """Шаг с машиной в shagi.json, но модуль сам говорит, что этому товару она не нужна (`bez_mashiny`: модель из кода; `gotovo_bez_mashiny`: результат уже посчитан)."""
+    return bool(R['sh'].get('mashina')) and not (R.get('bez') and R['bez'](tovar)) and not (R.get('gotovo') and R['gotovo'](tovar, kontekst))
 
 
 def _kod_bez_novogo_vhoda(st: Sostoyanie, sh: dict, z: dict | None, dsha: str, kontekst: K.Kontekst) -> bool:
@@ -231,7 +232,14 @@ def _ne_prim_zapomnit(st: Sostoyanie, imya: str, status: str, prichina: str, cfg
 def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
     """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
     imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
-    vsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst)
+    zamena = cfg.get('zamena_vhoda') or {}                                        # брак не останавливает (shagi-k2.json): шаг не дал файла — дальше идёт предыдущий
+    for imya_f in sh.get('vhod', []):
+        zapas = zamena.get(imya_f)
+        while zapas and imya_f not in tovar.fayly:
+            if zapas in tovar.fayly:
+                tovar.fayly[imya_f] = tovar.fayly[zapas]
+            zapas = zamena.get(zapas)
+    vsha =vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst)
     z = pas.zapis(imya)
     dsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst, bez_koda=True)
     st.dannye[imya] = dsha
@@ -257,7 +265,7 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
     net_f = [fn for fn in sh.get('vhod', []) if fn not in tovar.fayly or not os.path.isfile(tovar.fayly[fn])]
     if net_f:
         return 'rez', K.ne_provereno(f'нет входа от предыдущих шагов: {", ".join(net_f)}'), vsha
-    mashina = nuzhna_mashina(R, tovar)
+    mashina = nuzhna_mashina(R, tovar, kontekst)
     if kontekst.suho and mashina:
         return 'rez', K.ne_provereno('нужна машина (--suho): шаг не вызывался'), vsha
     if mashina and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0)) + rezerv):
@@ -360,7 +368,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
                 _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
             elif vid == 'vyzvat':
                 nuzhny.append((st, vsha))
-                rezerv += ocenka if nuzhna_mashina(R, st.tovar) else 0.0             # деньги под каждого отложены, пока пачка не вернётся
+                rezerv += ocenka if nuzhna_mashina(R, st.tovar, kontekst) else 0.0   # деньги под каждого отложены, пока пачка не вернётся
         if not nuzhny:
             continue
         log(f'   шаг {imya}: пачка из {len(nuzhny)} товаров одним вызовом')

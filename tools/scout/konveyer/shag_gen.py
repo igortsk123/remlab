@@ -18,6 +18,11 @@
 `kontekst.dop`: `vyrezki` (папка с inputs.json — строка товара копируется во вход драйвера), `gen_tex_align` ('fit' по умолчанию, 'fit+d1' — другое зерно формы),
 `gen_potolok` (долл. на ТОВАР, по умолчанию 0.35; потолок пачки = × число товаров), `paket` ({min, max, grupp}), `gen_image` (образ), `mv_skript`, `zapusk` (функция (cmd, log, env, cwd) → rc; по умолчанию subprocess; в тестах — подставная),
 `gen_python` (интерпретатор драйвера).
+
+Другой конвейер той же командой (конвейер 2 «Pixal3D + Direct3D», T-20261212-12) — только ключами dop, без них всё как раньше:
+`gen_worker_env` ({ИМЯ: значение} вместо PIXTEX_SHAPE_FROM=comfy), `gen_image` (образ с весами), `gen_vid` (какой файл задания брать: `<задание>.<вид>.glb`; тогда же
+сверяется совмещение с сеткой до уточнения `<задание>.glb`, `sovmeshchenie.py`), `gen_gotovye` ([папки] с уже посчитанными файлами заданий — берём без машины, за 0 долл.),
+`gen_max_min` / `gen_ready_min` (пределы драйвера в минутах, 100 / 45: большой пачке на одной машине мало).
 """
 import glob
 import json
@@ -35,6 +40,7 @@ import numpy as np
 from . import kodom as KD
 from . import kontrakt as K
 from . import shag_put as PUT
+from . import sovmeshchenie as SOV
 
 SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 SALAD_DIR = os.path.join(SCOUT, 'salad')
@@ -149,9 +155,11 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
         dop_klyuchi = ['--inputs', stage]
     else:
         skript, model = TRELLIS, TEX
+        if dop.get('gen_worker_env'):
+            model = TEX[:2] + [x for imya, zn in sorted(dop['gen_worker_env'].items()) for x in ('--worker-env', f'{imya}={zn}')]
         dop_klyuchi = ['--inputs', stage, '--shape-dir', os.path.join(stage, 'forma-c'), '--tex-align', variant]
     obshchie_vse = [*model, *obshchie] if put == 'odno' else [*obshchie, *model]
-    start = [py, '-u', skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', '--max-min', '100', '--ready-min', '45',
+    start = [py, '-u', skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', '--max-min', str(dop.get('gen_max_min') or 100), '--ready-min', str(dop.get('gen_ready_min') or 45),
              '--suffix', suf, '--out', out, '--apply']
     if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
         start += ['--create-wait-min', str(dop['gen_create_wait_min'])]
@@ -188,7 +196,62 @@ def obhod_iz_pasporta(tovar: K.Tovar) -> str:
 def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     """Что ещё, кроме `rgba`, меняет результат: вариант зерна, образ, путь mv-скрипта и ПОПЫТКА товара (зерно формы/текстуры из `povtor.py`) — сменилась, шаг пересчитывается."""
     dop = kontekst.dop or {}
-    return {'variant': dop.get('gen_tex_align', 'fit'), 'image': dop.get('gen_image') or IMAGE, 'mv_skript': dop.get('mv_skript') or '', 'obhod': obhod_iz_pasporta(tovar)}
+    res = {'variant': dop.get('gen_tex_align', 'fit'), 'image': dop.get('gen_image') or IMAGE, 'mv_skript': dop.get('mv_skript') or '', 'obhod': obhod_iz_pasporta(tovar)}
+    res.update({klyuch: dop[klyuch] for klyuch in ('gen_worker_env', 'gen_vid') if dop.get(klyuch)})      # ключей нет — вход прежний, посчитанное не пересчитывается
+    got = gotovyj_glb(tovar.nomer, dop)
+    if got:
+        res['gotovyj'] = K.sha_fayla(got[0])
+    return res
+
+
+def _hvost(dop: dict) -> str:
+    return f'.{dop["gen_vid"]}.glb' if dop.get('gen_vid') else '.glb'
+
+
+def _vetka(dop: dict, put: str) -> str:
+    return 'pixal3d-mv' if put == 'mv' else 'pixal3d-tex/' + (dop.get('gen_worker_env') or {}).get('PIXTEX_SHAPE_FROM', 'comfy')
+
+
+def gotovyj_glb(nomer: str, dop: dict) -> tuple[str, str] | None:
+    """Уже посчитанный файл задания из `gen_gotovye` → (нужный файл, сетка до уточнения) | None. Только базовое задание: зерно шаблона, без вариантов d<N> и d3…"""
+    hvost = _hvost(dop)
+    imya = re.compile(rf'^{re.escape(nomer.replace(":", "_", 1))}-1024-{SEED}-0(-tex)?(-fit)?{re.escape(hvost)}$')
+    for shablon in dop.get('gen_gotovye') or []:
+        for p in sorted(glob.glob(os.path.join(os.path.expanduser(shablon), '*.glb'))):
+            if imya.match(os.path.basename(p)):
+                return p, p[:-len(hvost)] + '.glb'
+    return None
+
+
+def gotovo_bez_mashiny(tovar: K.Tovar, kontekst: K.Kontekst) -> bool:
+    """`run.py`: посчитанному товару машина и деньги не нужны. Переделка с другим зерном — уже новый расчёт."""
+    pop = PUT.popytka_tovara(tovar)
+    return not pop['seed'] and not pop['seed_tex'] and gotovyj_glb(tovar.nomer, kontekst.dop or {}) is not None
+
+
+def _sovmeshchenie(dop: dict, baza: str, glb: str) -> tuple[dict, str]:
+    """Уточнённая сетка на месте исходной? (только при `gen_vid`; краска берётся из исходной). → (числа, причина брака или '')."""
+    if not dop.get('gen_vid'):
+        return {}, ''
+    try:
+        s = SOV.sravnit_faily(baza, glb)
+    except Exception as e:  # noqa: BLE001 — не измерилось ≠ брак; пачку не роняем
+        return {'sovmeshchenie': f'не проверено: {type(e).__name__}: {str(e)[:100]}'}, ''
+    if s['verdict'] != 'ok':
+        return {'iou_min': s['min']}, f'уточнённая сетка не совмещается с исходной: IoU силуэта {s["min"]} < {SOV.POROG} — краска не с того места'
+    return {'iou_min': s['min']}, ''
+
+
+def _iz_gotovogo(tovar: K.Tovar, dop: dict) -> K.Rezultat:
+    glb, baza = gotovyj_glb(tovar.nomer, dop)
+    chisla, otkaz = _sovmeshchenie(dop, baza, glb)
+    gen = {'vesa': dop.get('gen_image') or IMAGE, 'vetka': _vetka(dop, 'odno'), 'seed': SEED, 'istochnik': glb}
+    if otkaz:
+        return K.Rezultat(status='ne_proshla', prichina=otkaz, chisla=chisla, pasport={'gen': gen})
+    dst = tovar.novyj_put('glb_syroy')
+    shutil.copyfile(glb, dst)
+    return K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, pasport={'gen': gen}, popytki=['odno: взято уже посчитанное'],
+                      chisla={**chisla, 'dollary': 0.0, 'put': 'odno', 'sha_glb_syroy': K.sha_fayla(dst)[:16]})
 
 
 def _porcii(spisok: list, dop: dict) -> list:
@@ -216,6 +279,8 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
         rgba = tovar.fayl('rgba')
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
+    if gotovo_bez_mashiny(tovar, kontekst):
+        return _iz_gotovogo(tovar, dop)
     try:
         with open(os.path.join(dop.get('vyrezki') or '', 'inputs.json'), encoding='utf-8') as f:
             row = json.load(f).get(nomer)
@@ -309,18 +374,22 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
     for x in spisok:
         nomer, k, tovar = x['nomer'], x['k'], x['tovar']
         zapros = K.sha_dannyh({'put': put, 'variant': variant if put == 'odno' else 'mv', 'image': dop.get('gen_image') or IMAGE, 'rgba': K.sha_fayla(x['rgba']), 'seed': x['seed']})
-        gen = {'graf_sha': graf, 'vesa': dop.get('gen_image') or IMAGE, 'vetka': 'pixal3d-tex/comfy' if put == 'odno' else 'pixal3d-mv',
+        gen = {'graf_sha': graf, 'vesa': dop.get('gen_image') or IMAGE, 'vetka': _vetka(dop, put),
                'seed': x['seed'] if variant == 'fit' or put == 'mv' else f'{x["seed"]}:{variant}', 'kamera': 'fit' if put == 'odno' else 'mv-pozy',
                'gpu': gpu, 'zapros_sha': zapros, 'gruppa': gruppa, 'pogashena': pogashena, 'paket': len(spisok), 'popytka': x['popytka']}
         popytki = [f'{put}: {variant if put == "odno" else "по позам"}']
         if not pogashena:
             gen['predupr'] = 'гашение группы не подтверждено — проверить руками'
         d = dollary.get(nomer, 0.0)
-        glb = _najti_glb(out, k, put, x['seed'])
+        glb = _najti_glb(out, k, put, x['seed'], dop.get('gen_vid') or '')
         if not glb:
             kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else _prichina_kod(svodki, [j for j in jobs if _tovar_zadaniya(j, nomer, k)] or jobs, rc, log, nomer)
             res[nomer] = K.Rezultat(status='ne_provereno', prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
                                     pasport={'gen': gen}, popytki=popytki, chisla={'dollary': d, 'prichina_kod': kod})
+            continue
+        sovm, otkaz = _sovmeshchenie(dop, glb[:-len(_hvost(dop))] + '.glb', glb) if put == 'odno' else ({}, '')
+        if otkaz:
+            res[nomer] = K.Rezultat(status='ne_proshla', prichina=otkaz, dollary=d, vremya_s=vremya, pasport={'gen': gen}, popytki=popytki, chisla={**sovm, 'dollary': d})
             continue
         dst = tovar.novyj_put('glb_syroy')
         try:
@@ -332,7 +401,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
             res[nomer] = K.Rezultat(status='ne_provereno', prichina=f'GLB получен, но не обработан: {type(e).__name__}: {str(e)[:150]}', dollary=d, pasport={'gen': gen}, popytki=popytki)
             continue
         res[nomer] = K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, dollary=d, vremya_s=vremya, pasport={'gen': gen}, popytki=popytki,
-                                chisla={'dollary': d, 'put': put, 'sha_glb_syroy': K.sha_fayla(dst)[:16], 'fotografij': x['n_foto'], 'paket': len(spisok)})
+                                chisla={**sovm, 'dollary': d, 'put': put, 'sha_glb_syroy': K.sha_fayla(dst)[:16], 'fotografij': x['n_foto'], 'paket': len(spisok)})
     return res
 
 
@@ -404,11 +473,11 @@ def _graf_sha() -> str:
         return 'neizvestno'
 
 
-def _najti_glb(out: str, k: str, put: str, seed: int = SEED) -> str | None:
+def _najti_glb(out: str, k: str, put: str, seed: int = SEED, vid: str = '') -> str | None:
     if put == 'mv':
         p = os.path.join(out, f'{k}-1024-{seed}-0.glb')
         return p if os.path.isfile(p) else None
-    got = sorted(glob.glob(os.path.join(out, f'{k}-1024-*-tex*.glb')))
+    got = sorted(glob.glob(os.path.join(out, f'{k}-1024-*-tex*.{vid}.glb' if vid else f'{k}-1024-*-tex*.glb')))
     return got[0] if got else None
 
 
