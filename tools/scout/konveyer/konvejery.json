@@ -6,7 +6,8 @@
   "kartochki": [
     "~/remlab-logs/T-20261211-konveyer/progon-B/dop-B2.json",
     "~/remlab-logs/T-20261211-konveyer/os/dop-dognat.json",
-    "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/vhod/dop.json"
+    "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/vhod/dop.json",
+    "~/remlab-logs/T-20261212-25/vhod-1a/dop.json"
   ],
   "kesh": ["/mnt/hdd/remlab-logs/T-20261212-11/stranica/modeli"],
   "konvejery": [

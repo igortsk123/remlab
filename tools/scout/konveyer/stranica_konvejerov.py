@@ -412,8 +412,7 @@ JS = ('<script>var A=' + json.dumps(ATRIBUTY) + ';'
       'var h=location.hash.slice(1),first=document.querySelector(".tabs button");tab(document.querySelector(\'section[data-k="\'+h+\'"]\')?h:first.dataset.k);'
       'document.addEventListener("click",function(e){var f=e.target.closest("a.foto");if(!f)return;e.preventDefault();var d=document.createElement("div");d.id="big";'
       'd.innerHTML=\'<img alt="фото товара крупно" src="\'+f.getAttribute("href")+\'">\';d.onclick=function(ev){if(ev.target.tagName==="IMG"&&!d.classList.contains("full"))d.classList.add("full");else d.remove()};document.body.appendChild(d)});'
-      'document.addEventListener("click",function(e){var a=e.target.closest(".alt");if(!a)return;var b=a.previousElementSibling,was=b.dataset.src;'
-      'b.dataset.src=a.dataset.src;a.dataset.src=was;var t=a.textContent;a.textContent=a.dataset.t;a.dataset.t=t;off(b);on(b)});</script>')
+      '</script>')
 
 
 def metka_versii(v: dict, k: dict) -> str:
@@ -585,7 +584,7 @@ def chitat_spisok(put) -> list[str]:
         return []
 
 
-def schet_spiska(spisok: list[str], tovary: dict) -> dict:
+def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> dict:
     """Счётчик по списку: у скольких товаров есть модель и с какой пометкой; «кодом» — модель построена не нейросетью."""
     out = dict(modelej=0, goden=0, brak=0, proverka=0, kodom=0, nedostayet=[])
     for n in spisok:
@@ -595,7 +594,7 @@ def schet_spiska(spisok: list[str], tovary: dict) -> dict:
             out['nedostayet'].append(n)
             continue
         out['modelej'] += 1
-        vid = vid_tovara(vidimye)
+        vid = (vidy or {}).get(n) or vid_tovara(vidimye)
         out['goden' if vid == 'ok' else 'brak' if vid == 'brak' else 'proverka'] += 1
         out['kodom'] += '/kodom' in str(vidimye[-1].get('src') or '')
     out['ne_doshel'] = len(out['nedostayet'])
@@ -683,11 +682,11 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in tovary.items() if t['versii']}
         stroka75 = ''
         if spisok:
-            scheta[key] = schet_spiska(spisok, tovary)
+            scheta[key] = schet_spiska(spisok, tovary, vidy)
             itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a != 'nedostayet'}
             stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({len(s_modelyu)})</button>')
-        telo = (stroka75 + f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'  + f' · не проверен {schet["?"]}</div>'
+        telo = (stroka75 + f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'  + '</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
