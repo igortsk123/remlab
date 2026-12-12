@@ -8,9 +8,11 @@
     "paint-stop-reasons.json",
     "heavy-slot-guard.json",
     "rules-guard.json",
-    "paid-switches.json"
+    "paid-switches.json",
+    "salad-image-recipe.json",
+    "izmer-pix-tovary.json"
   ],
-  "_exclude_why": "paint-stop-reasons.json — справочник причин остановок (tools/scout/paint_stops.py, T-20261127-175/11): сторож и отчёт, значений покраски не меняет; без exclude каждая новая причина двигала бы метку набора и ворота №10 отказывали бы; его хеш печатает сводка остановок, на экзамене справочник заморожен. heavy-slot-guard.json — настройки сторожа тяжёлых слотов машины (tools/ops/heavy_slot.py): к покраске не относится. rules-guard.json — настройки стража правил (tools/ops/rules_guard.py, T-20261127-175/3: сроки, пути, папки прогонов `bypass_runs_dirs`): значений покраски не меняет; без exclude каждая новая папка прогона двигала бы метку набора (Fable proverka-t175, 28.11). Первые три — вне метки (директор/Fable 27–28.11). paid-switches.json — список платных включателей машины рендера (T-20261128 prewarm, сторож tools/scout/tests/test_paid_switches.py): имена переменных окружения и пути, к покраске не относится; вердикт Fable 28.11: правки списка метку не двигают.",
+  "_exclude_why": "salad-image-recipe.json — рецепт образа Salad (пункты, пределы, печать «_seal», ссылка «_sovetnik»; читают tools/ops/image_recipe_check.py и recipe_seal.py): инфраструктура, не покраска; izmer-pix-tovary.json — список товаров одного замера (T-20261212-08). paint-stop-reasons.json — справочник причин остановок (tools/scout/paint_stops.py, T-20261127-175/11): сторож и отчёт, значений покраски не меняет; без exclude каждая новая причина двигала бы метку набора и ворота №10 отказывали бы; его хеш печатает сводка остановок, на экзамене справочник заморожен. heavy-slot-guard.json — настройки сторожа тяжёлых слотов машины (tools/ops/heavy_slot.py): к покраске не относится. rules-guard.json — настройки стража правил (tools/ops/rules_guard.py, T-20261127-175/3: сроки, пути, папки прогонов `bypass_runs_dirs`): значений покраски не меняет; без exclude каждая новая папка прогона двигала бы метку набора (Fable proverka-t175, 28.11). Первые три — вне метки (директор/Fable 27–28.11). paid-switches.json — список платных включателей машины рендера (T-20261128 prewarm, сторож tools/scout/tests/test_paid_switches.py): имена переменных окружения и пути, к покраске не относится; вердикт Fable 28.11: правки списка метку не двигают.",
   "env": [
     "DELIGHT_RULES",
     "RT_WEIGHT_RULES",

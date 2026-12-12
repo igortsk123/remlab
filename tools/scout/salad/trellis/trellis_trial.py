@@ -1383,8 +1383,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         if prof_name:
             summary['work_type'] = prof_name
         ok_stop = KD.stop_until_verified(lambda: BR.stop_and_verify(name), name, say, sleep, clock)
-        if ok_stop:
-            beater.stop()                                  # отметку не обновляем — сторож на сервере уберёт её по остановленной группе; пока не подтверждено — продолжаем отмечать      # сбой сети при гашении — повтор до подтверждения «0 нод» (T-20261212-17 п.1)
+        beater.stop()                                      # после ПОПЫТКИ гашения — при любом исходе: неподтверждённую группу добьёт серверный сторож (отметка протухнет за 10 мин → trial-guard гасит); вечная отметка скрыла бы живую брошенную группу (совет 306 п.1)
         if ok_stop:
             KD.holder_do('clear', name)
         summary['stop_verified'] = ok_stop
